@@ -168,8 +168,8 @@ public sealed class Issue533LabResultDatabaseTests : Issue533LabResultTestBase
         await AssertRejectedAsync(App, f.C, CloneLink.Replace("@req", "NULL", StringComparison.Ordinal), bad, LinkArgs(f.Link1, 2, p1, o1).Where(a => a.Item1 != "req").ToArray());
         // 値の版は 1 だけ（訂正は M3-05）
         await AssertRejectedAsync(App, f.C, """
-            INSERT INTO orders.lab_result (tenant_id, id, report_id, item_code, item_name, version_number, value_kind, value_text, value_numeric, unit, reference_low, reference_high, reference_text, lab_flag, import_id)
-            SELECT tenant_id, gen_random_uuid(), report_id, 'V2', item_name, 2, value_kind, value_text, value_numeric, unit, reference_low, reference_high, reference_text, lab_flag, import_id FROM orders.lab_result LIMIT 1
+            INSERT INTO orders.lab_result (tenant_id, id, report_id, item_code, item_name, version_number, value_kind, value_text, value_numeric, unit, reference_low, reference_high, reference_text, lab_flag, import_id, item_no)
+            SELECT tenant_id, gen_random_uuid(), report_id, 'V2', item_name, 2, value_kind, value_text, value_numeric, unit, reference_low, reference_high, reference_text, lab_flag, import_id, item_no FROM orders.lab_result LIMIT 1
             """, [Check]);
         // 数の値は numeric が要る・文字の値には要らない、基準の下限 > 上限、印の閉じた集合
         foreach (var set in new[] { "value_numeric = NULL", "reference_low = 9, reference_high = 1", "lab_flag = 'Z'", "unit = NULL", "value_kind = 'x'" })

@@ -114,11 +114,12 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 
 | モジュール | 責任 |
 | --- | --- |
-| `Zero.Modules.Orders` | 訂正の取り込み（6.4）、確認の表と規則（5.4・6.5）、取消の知らせ（6.7）、患者の結果の表・未確認の一覧・確認の API（7節）、時系列の口の実装（6.8）、設定の定義（5.6）、書き出し（12節） |
+| `Zero.Modules.Orders` | 訂正の取り込み（6.4）、確認の表と規則（5.4・6.5）、取消の知らせ（6.7）、患者の結果の表・未確認の一覧・確認の API（7節）、時系列の口の実装（6.8）、設定の値と変更の履歴の保存（5.6。Kernel の `ITenantSettingWriter`（書く口）と `ITenantSettingListing`（一覧に出す口）を実装する）、書き出し（12節） |
 | `Zero.Modules.Records` | 変えない（既存の `IPatientTimelineSource` を Orders が実装する。M3-06 で引用の口を定める） |
 | `Zero.Modules.Patients` | 公開の口 `IPatientIdentityMatching` に、（患者、基本情報の版の番号）ごとの照合の情報を引く読みを足す（6.9。#733 で書き出しの確かめ用に `IPortablePatientCheck.GetMatchIdentitiesAsync` として作った読みと同じ中身を、通常の口に出す）。患者の表示（患者番号・氏名）の読みは既存の口を使う |
 | `Zero.Modules.Access` | 変えない。`lab_result.confirm`（医師）、`record_history.read`（医師・看護師・管理栄養士）、`IStaffDirectory.GetStaffOperationStatesAsync`（確認する医師が今 `lab_result.confirm` を持つか。3.3）・表示の名前を使う。`IsActivePhysicianAsync` は #84 まで医師の職種を持つ職員をすべて真と返すので、使っていない医師の見分けには使わない |
-| `Zero.Modules.Settings` | 変えない（Orders が定義を登録する） |
+| `Zero.Kernel` | 設定の一覧に出す口 `ITenantSettingListing`（`Zero.Kernel.Settings`）を足す。Access の `GET /api/settings` が、権限の行の後に、この口を実装したモジュールの行を鍵の順に足す（5.6） |
+| `Zero.Modules.Settings` | 変えない（設定の値は Orders が自分の表に持つ。5.6） |
 | `Zero.LabResultFiles` | 変えない（訂正も同じ形式・同じ部品で読む。取り込みメモ 3.2 の守りはそのまま） |
 | web | 画面（13節。`ux-designer` が足す） |
 
@@ -166,6 +167,11 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 - 一意：既存の `UNIQUE (tenant_id, report_id, item_code, version_number)` に加え、部分の一意の索引 `(tenant_id, report_id, item_code, correction_id) WHERE correction_id IS NOT NULL`（1つの訂正で同じ項目に2つの版を作らない）。
 - **版の続き方をトリガーで守る**（BEFORE INSERT）：`version_number = 1` なら同じ報告・同じ項目の行がないこと、`n > 1` なら `n-1` があること。
 - 値の行の `import_id` は、改訂1の値なら報告の `import_id`、訂正の値なら訂正の `import_id` と同じ（アプリで守り、書き出しの確かめ（書き出しの 20.5 の (R)）が確かめる）。
+- **項目の順 `item_no smallint NOT NULL`**（`CHECK (item_no >= 1)`。PR #874 の画面の確認の必須4への設計担当の判断 issuecomment-7799956304）：検査会社のファイルの行の順を残し、画面の項目を検査会社の並び（同じ報告の HbA1c → 空腹時血糖 など）で出す。
+  - 最初に届いた報告では、ファイルの行の順に 1..n。訂正では、版1の項目の番号を引き継ぎ（版2以降も同じ番号）、訂正で初めて現れた項目には、今の最大の番号の次から、ファイルの行の順に振る（ファイルの先頭にあっても最後に足す。前に見た並びを動かさないため）。
+  - 部分の一意の索引 `ux_lab_result_item_no (tenant_id, report_id, item_no) WHERE version_number = 1`（同じ報告の版1で番号が重ならない）。版の続き方のトリガー（`orders.lab_result_version_guard`）が、版2以降の番号が前の版と同じことを確かめる。
+  - 移行 `20261218010000_LabResultItemOrder` は列を足し、既にある行を報告ごとに項目の符号の順（`COLLATE "C"`）で埋める。値の行は追記だけ（`lab_result_immutable` のトリガーが UPDATE を拒む）なので、同じ移行の中でだけトリガーを止めて埋め、すぐ戻す（RLS の FORCE も同じ移行の中で外して戻す）。移行の後もトリガーが効いていることは、`Issue534ItemOrderTests.After_the_item_order_migration_even_the_owner_cannot_update_or_delete_a_stored_value_because_the_append_only_trigger_is_back_on` が確かめる（トリガーが有効（`tgenabled = 'O'`）であることと、所有者の接続で、CHECK・NOT NULL を満たす値（今の値のまま）の UPDATE 2つと DELETE が、トリガーの符号 `ZR005` と「追記だけの表」の文で拒まれること。アプリの接続は権限で先に止まり、CHECK に反する値の UPDATE は CHECK で止まるので、トリガーが無効でも通ってしまう。既存の `Issue533LabResultDatabaseTests` はこの2つの形でしか確かめていないので、根拠にしない。PR #874 のセキュリティの再確認 M1）。
+  - 読み出しは項目の順で並べる（7.2 の項目と版の履歴、項目名の要約 `itemNames`、7.1 の系列の並び（13.7））。
 
 ### 5.4 確認 `lab_result_review`・`lab_result_review_item`（REQ-604 の2・4・6）
 
@@ -221,6 +227,13 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 
 - `lab_result_import.corrected_report_count integer NOT NULL DEFAULT 0 CHECK (corrected_report_count >= 0)`。取り込みメモ 5.2 の `CHECK (report_count = new_report_count + duplicate_report_count)` を `report_count = new_report_count + duplicate_report_count + corrected_report_count` に置き換える（既存の行は0で成り立つ）。
 - 設定（ADR-0014。Orders が定義を宣言する）：`orders.lab_review.highlight_after_days`。区分 `ClinicalRule`、整数 1〜90、**既定は値なし（目立たせない）**（REQ-604 の5。`tenant-settings.md` 4.3 の「診療ルールの値の既定は使わない」）。設定の画面に出す例は `open-questions.md` 4.1 の V-02（7日。【推測】、「医師の確認前」）。
+- 設定の値の置き場と形（architect の答え：#534 の issuecomment-7790073872 の案A。介護連携の設定 `CareSettings` と同じ形。ADR は要らない）：
+  - 表 `orders.setting`（今の値）：`tenant_id`、`key`（`^orders\.[a-z0-9_.]{1,100}$` の CHECK）、`value jsonb`、`revision bigint`（1以上）、`updated_at`、`updated_by`。主キー (`tenant_id`, `key`)。更新できる（SELECT・INSERT・UPDATE）。
+  - 表 `orders.setting_change`（変更の履歴。追記だけ）：`tenant_id`、`id`、`key`、`revision`、`old_value jsonb`、`value jsonb`（既定に戻したときは null）、`reason`（1〜500字）、`changed_by`、`changed_at`。主キー (`tenant_id`, `id`)、(`tenant_id`, `key`, `revision`) で一意。UPDATE・DELETE・TRUNCATE をトリガーで拒む（SELECT・INSERT だけ）。
+  - 値の形：JSON の整数 1〜90。文字・小数・範囲の外は 400（`tenant-settings.md` の書く口の形）。`useDefault` は値をなし（既定）に戻す。古い `revision` での書き込みは 409。
+  - 変更のたびに監査 `settings.changed` を1件（`target_type` は `orders_setting_change`、`target_id` は変更の行の ID。理由と値は監査に入れない）。
+  - 読めない値（表の値が範囲の外・整数でない・形の違う JSON）は、目立たせない（`overdue` を常に false）側に倒し、7.3 の `highlightAfterDaysSource` を `failSafe` にする（`tenant-settings.md` 4.4）。設定の一覧（`GET /api/settings`）でも、その行は `source = failSafe`・`value = null` で出す。
+  - 書き出しは 12節。
 
 ### 5.7 拒んだ訂正 `lab_result_import_rejection_report`・`lab_result_blocked_correction_ack`（PR #826 の臨床安全レビューの必須1）
 
@@ -285,7 +298,7 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
    2. 保存した報告のすべての項目の符号が、訂正にもある。なければ 400 `report-item-missing`（行の番号は訂正の報告の最初の行・受付番号・欄 `itemCode`。欠けた符号は返さない）。
    3. 訂正の報告日が、その報告の今の改訂の報告日以後。前なら 400 `report-date-regressed`（古い報告が後から届いた疑い。黙って新しい値を古い値で置き換えない）【推測】。
 4. 訂正を受ける報告ごとに、報告の勧告ロック（取り込みメモ 6.3 と同じ鍵）を**報告 ID の順に**取る。ロックの順は「医療機関の取り込みの勧告ロック → 受付の行（ID の順）→ 報告の勧告ロック（ID の順）→ 行 → 監査」。手の結び付け・取消（受付の行 → 報告のロック）、確認（報告のロック。6.5）と順が逆にならない。ロックの下で、2・3の比べを読み直して決め直す。
-5. 訂正の行（`revision_no` = 今の最大＋1）を足し、項目ごとに：値の欄が今の版と同じなら何も足さない。違えば版を1つ上げた値の行（`correction_id` は訂正の行）。訂正で初めて現れた項目は版1の値の行（`correction_id` は訂正の行）。変わった項目も新しい項目もない訂正（報告日だけが違う）も訂正の行として残す（「再報告」。確認の状態は変わらない）。
+5. 訂正の行（`revision_no` = 今の最大＋1）を足し、項目ごとに：値の欄が今の版と同じなら何も足さない。違えば版を1つ上げた値の行（`correction_id` は訂正の行）。訂正で初めて現れた項目は版1の値の行（`correction_id` は訂正の行）。項目の順（`item_no`。5.3）は版1の番号を引き継ぎ、初めて現れた項目は最後に足す。変わった項目も新しい項目もない訂正（報告日だけが違う）も訂正の行として残す（「再報告」。確認の状態は変わらない）。
 6. 照合（取り込みメモ 6.2）はやり直さない。結び付け・取消・`initial_outcome` は変わらない（3の1で識別が同じことを確かめたため）。照合できなかった報告の訂正も同じ形で入り、一覧（取り込みメモ 7.3）の印の要約は今の値から作る。
 7. 件数：取り込みの行の `corrected_report_count` に数える。応答（取り込みメモ 7.2）に `correctedReportCount` を足す。
 8. 監査：訂正ごとに `lab_report.corrected`（報告 ID、患者 ID（生きている結び付けがあれば）、訂正の改訂の番号）。
@@ -360,13 +373,13 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 
 ## 7. API
 
-権限：患者ごとの読み（7.1・7.2 の患者の結果）は `record_history.read`（医師・看護師・管理栄養士。REQ-701 の REQ-302 の行。表を変えない）。未確認の一覧・確認・既読は `lab_result.confirm`（医師。REQ-701 の REQ-604 の行）。報告の詳細（7.2）は今の `lab_result.import.view`（医事職員を含む照合のため）か `record_history.read` のどちらか。本文の知らない項目は 400。書き込みの 409 は中身を返さない。患者ごとの読みは応答の先頭に `patientId` を置き、`IPatientAccessAudit.OpenAsync` を通す。
+権限：患者ごとの読み（7.1・7.2 の患者の結果）は `record_history.read`（医師・看護師・管理栄養士。REQ-701 の REQ-302 の行。表を変えない）。未確認の一覧・確認・既読は `lab_result.confirm`（医師。REQ-701 の REQ-604 の行）。報告の詳細（7.2）は今の `lab_result.import.view`（医事職員を含む照合のため）か `record_history.read` のどちらか（口の上で `RequireAnyOperation` で2つを受ける。管理栄養士は記録の時系列から 7.2 を開く。PR #874 のコードレビューの必須 M1）。ただし生きている結び付けのない報告（照合できなかった報告、結び付けを取り消した報告）は患者の記録ではないので、`lab_result.import.view` がないと 403（拒否の記録を残す）。本文の知らない項目は 400。書き込みの 409 は中身を返さない。患者ごとの読みは応答の先頭に `patientId` を置き、`IPatientAccessAudit.OpenAsync` を通す。
 
 | API | 内容 |
 | --- | --- |
 | 7.1 `GET /api/patients/{patientId}/lab-results?from=&before=` | 患者の結果の表。先頭に `patientId`、`pendingCount`（この患者の未確認の報告の数。確認する医師によらない。X.参照のタブの件数）。`series[]`：系列の鍵（`sourceId`・`itemCode`・`unit`）、検査会社の名前、項目の名前、値の種類、`otherUnitSeries`、点の並び（6.3 の項目ごとの中身）。`reports[]`：報告 ID、採取日、報告日、検査会社、結び付け（番号・方法・`identityDiffer`・`differingFields`・指示 ID・確認する医師）、確認の状態、`correctionState`、`blockedCorrection`（6.10 の1。なければ null）、最後の確認（医師・日時）、検査会社の印の要約、`hasOutOfReference`。期間は採取日。目標値・換算値の項目はない |
-| 7.2 `GET /api/lab-reports/{reportId}`（取り込みメモ 7.7 を広げる） | 先頭に `patientId`（今の生きている結び付けの患者。ないときは null。PR #826 の臨床安全レビューの推奨1。画面はこれを開いている患者と照らす。13節）。足すもの：`blockedCorrections[]`（6.10 の2。拒否の ID・日時・理由。医事職員の読みにも出す）、`orderedTests[]`（結び付けが指示を指すとき、その指示の検査の名前の一覧。HZ-526 の当座の手当て。15節）、検査会社（`sourceId`・`code`・`name`。PR #655 の qa 推奨1）、改訂の一覧（番号・報告日・取り込みの日時）、項目ごとの版の履歴（版・値・単位・基準範囲・検査会社の印・`referenceComparison`・改訂の番号）、確認の履歴（確認ごとに医師・日時・見た値の版。取り消した結び付けの確認も、その結び付けの下に出す）、結び付けの履歴に `differingFields`、今の確認の状態。患者への `OpenAsync` は今のとおり履歴に出る患者ごと |
-| 7.3 `GET /api/lab-reviews/pending?scope=mine\|all&limit=` | 未確認の一覧（6.6）。先頭に `totalCount`・`urgentCount`、`highlightAfterDays`（設定の値か null）、`scope=all` では `reviewerInactiveCount`・`blockedCorrectionCount`。行：報告 ID、患者を見分ける組（下の「患者を見分ける組」）、項目の名前の並び、採取日、報告日、検査会社の名前、`hasOutOfReference`、検査会社の印の要約、確認の状態（未確認・未確認（訂正あり）、`scope=all` の印だけの行は確認済み）、`correctionState`、`blockedCorrection`、`pendingSince`・`pendingDays`・`overdue`、確認する医師と `reviewerActive`（`scope=all` のとき）、前に自分が確認したか。`scope=mine` には `unlinkNotices[]`（6.7。患者は前の患者）と `blockedCorrectionNotices[]`（6.10 の3。患者は今の結び付けの患者）を付け、どちらにも患者を見分ける組を置く。**患者を見分ける組**（`items[]`・`unlinkNotices[]`・`blockedCorrectionNotices[]` に共通。受付一覧 `GET /api/encounters`（visit-flow 7.1）の行と同じ名前・同じ形で、入れ子にせず行の中に平たく並べる）：`patientId`、`patientNumber`、`name`、`nameKana`、`birthDate`（`yyyy-MM-dd`）、`age`（サーバーが日本の日付で求めた満年齢。端末の時計で数えない）、`sex`（`male`・`female`・`other`・`unknown` の符号。表示の言葉は画面が決める）、`hasSameKana`、`hasActiveIdentityLink`（どれも `PatientBanner` から）。組み立て：(1) 行と2種類の知らせに出る患者 ID をまとめて `IPatientDirectory.GetBannersAsync` を1回呼び、患者 ID を鍵にして行の中でだけ組を作る（並び順で組み合わせない。HZ-010）。(2) 値は患者の今の版から取る（取消の知らせの前の患者も今の版。結び付けたときに比べた版は 7.2 の `differingFields`）。(3) 患者 ID に当たる `PatientBanner` がなければ、欠けた行や識別の欄が null の行を出さず、応答全体を失敗にする（受付一覧と同じ）。(4) ログと例外の文に患者の情報を出さない。`items[]` は `OpenAsync` を呼ばずに識別情報を返すので、`patients.md` 5節の「`OpenAsync` を呼ばずに識別情報を返してよい口」の表に行を足した（PR #835 のセキュリティのレビューの必須1。返す範囲・呼ばない理由・監査・`scope=all` が日を限らないことは、その行に書いた）。2種類の知らせは表の例外にせず、下の注のとおり出た患者ごとに `patient.viewed` を残す。（architect の答え：#534 の issuecomment-7749495265。PR #835 で書き換えた。ADR は要らない） |
+| 7.2 `GET /api/lab-reports/{reportId}`（取り込みメモ 7.7 を広げる） | 先頭に `patientId`（今の生きている結び付けの患者。ないときは null。PR #826 の臨床安全レビューの推奨1。画面はこれを開いている患者と照らす。13節）。足すもの：`blockedCorrections[]`（6.10 の2。拒否の ID・日時・理由。医事職員の読みにも出す）、`orderedTests[]`（結び付けが指示を指すとき、その指示の検査の名前の一覧。HZ-526 の当座の手当て。15節）、検査会社（`sourceId`・`code`・`name`。PR #655 の qa 推奨1）、改訂の一覧（番号・報告日・取り込みの日時）、項目ごとの版の履歴（版・値・単位・基準範囲・検査会社の印・`referenceComparison`・改訂の番号。項目と版の履歴は項目の順 `item_no`（5.3）で並べる）、確認の履歴（確認ごとに医師・日時・見た値の版・`byMe`（読んだ職員自身の確認か。画面の「あなたが先に確認済み」の文に使う。PR #874 の画面の確認の必須7）。取り消した結び付けの確認も、その結び付けの下に出す）、結び付けの履歴に `differingFields`、今の確認の状態。患者への `OpenAsync` は今のとおり履歴に出る患者ごと |
+| 7.3 `GET /api/lab-reviews/pending?scope=mine\|all&limit=` | 未確認の一覧（6.6）。先頭に `totalCount`・`urgentCount`、`highlightAfterDays`（設定の値か null）と `highlightAfterDaysSource`（`stored`＝保存した値、`default`＝値なし（既定）、`failSafe`＝保存した値が読めず目立たせない側に倒した。5.6。issuecomment-7790073872）、`scope=all` では `reviewerInactiveCount`・`blockedCorrectionCount`。行：報告 ID、患者を見分ける組（下の「患者を見分ける組」）、項目の名前の並び、採取日、報告日、検査会社の名前、`hasOutOfReference`、検査会社の印の要約、確認の状態（未確認・未確認（訂正あり）、`scope=all` の印だけの行は確認済み）、`correctionState`、`blockedCorrection`、`pendingSince`・`pendingDays`・`overdue`、確認する医師と `reviewerActive`（`scope=all` のとき）、前に自分が確認したか。`scope=mine` には `unlinkNotices[]`（6.7。患者は前の患者）と `blockedCorrectionNotices[]`（6.10 の3。患者は今の結び付けの患者）を付け、どちらにも患者を見分ける組を置く。**患者を見分ける組**（`items[]`・`unlinkNotices[]`・`blockedCorrectionNotices[]` に共通。受付一覧 `GET /api/encounters`（visit-flow 7.1）の行と同じ名前・同じ形で、入れ子にせず行の中に平たく並べる）：`patientId`、`patientNumber`、`name`、`nameKana`、`birthDate`（`yyyy-MM-dd`）、`age`（サーバーが日本の日付で求めた満年齢。端末の時計で数えない）、`sex`（`male`・`female`・`other`・`unknown` の符号。表示の言葉は画面が決める）、`hasSameKana`、`hasActiveIdentityLink`（どれも `PatientBanner` から）。組み立て：(1) 行と2種類の知らせに出る患者 ID をまとめて `IPatientDirectory.GetBannersAsync` を1回呼び、患者 ID を鍵にして行の中でだけ組を作る（並び順で組み合わせない。HZ-010）。(2) 値は患者の今の版から取る（取消の知らせの前の患者も今の版。結び付けたときに比べた版は 7.2 の `differingFields`）。(3) 患者 ID に当たる `PatientBanner` がなければ、欠けた行や識別の欄が null の行を出さず、応答全体を失敗にする（受付一覧と同じ）。(4) ログと例外の文に患者の情報を出さない。`items[]` は `OpenAsync` を呼ばずに識別情報を返すので、`patients.md` 5節の「`OpenAsync` を呼ばずに識別情報を返してよい口」の表に行を足した（PR #835 のセキュリティのレビューの必須1。返す範囲・呼ばない理由・監査・`scope=all` が日を限らないことは、その行に書いた）。2種類の知らせは表の例外にせず、下の注のとおり出た患者ごとに `patient.viewed` を残す。（architect の答え：#534 の issuecomment-7749495265。PR #835 で書き換えた。ADR は要らない） |
 | 7.4 `GET /api/lab-reviews/pending/count` | `{ mine, all, reviewerInactive, unlinkNotices, blockedCorrectionNotices }`（左の列の件数。体験の設計 3.3 の UI-4-4。読めないときは画面が「（件数を読み込めません）」） |
 | 7.5 `POST /api/lab-reports/{reportId}/reviews` | 6.5。201 で確認の ID・医師・日時 |
 | 7.6 `POST /api/lab-reports/{reportId}/links/{linkNo}/unlink-notices/ack` | 6.7 |
@@ -471,6 +484,8 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 - 新しい表（`lab_report_correction`・`lab_result_review`・`lab_result_review_item`・`lab_result_unlink_ack`・`lab_result_import_rejection_report`・`lab_result_blocked_correction_ack`）と足した列（`lab_result.correction_id`、`lab_result_import.corrected_report_count`）を、書き出しの 4.2 の表・20.4 の項目の種類・20.5 の取り込みの確かめに足し、形の版を1つ上げる。古い版の書き出しは、訂正・確認・既読を0件として読み、`corrected_report_count` を0とする（足すだけの変更。5.4 の版の決まり）。
 - 取り込みの確かめに足すもの（規則の符号は実装の PR で決める）：訂正の番号の続き方と、訂正の値の `import_id` が訂正の `import_id` と同じ（(R)）。訂正の報告の識別の欄は、元の DB で報告の行に1つしかないので照らす相手がない（6.4 の3の1は取り込みのときにだけ効く）。確認の時刻が結び付けの時刻以後で、取り消した結び付けなら取消の時刻以前。確認の項目が、確認の時刻にその項目の今の版だった（確認の時刻より前に入った版のうち最大）。確認した職員が、その時点で `lab_result.confirm` を持つ（時点の職種）。既読の職員が、その結び付けで確認した職員。確認の行の `item_count` が項目の行の数と同じ。拒んだ訂正の子の行の報告が、同じ医療機関の報告で、子の行の `content_sha256` が32バイト。取り込めていない訂正の既読の職員が、既読の結び付けの確認する医師か、その結び付けで確認した職員。古い版の書き出しは、拒んだ訂正の子の行と既読を0件として読む（印は付かない。古い書き出しには、どの報告の訂正を拒んだかの情報がないため）。
 - 書き出しの 20.5 の (R) の「値の版は1から欠けずに続く」は、版2以降が入っても書き直さずに使う（20.2 で決めたとおり）。
+- 項目の順（5.3 の `item_no`）を、同じ形の版18の値の行の項目 `itemNo` として書き出す。取り込みの確かめ：項目がない行は共通の `field.missing`、1より小さい番号は `value.invalid`、同じ報告の版1の番号の重なりは `value.duplicate`、版2以降の番号が同じ報告・同じ項目の版1と違うものは `orders.lab_result_item_no_mismatch`。版17以前の書き出しは、報告ごとに項目の符号の順（序数の比べ）で1から振る（移行で既存の行を埋めた決まりと同じ）。
+- 設定の2つの表（5.6。issuecomment-7790073872 の案A。介護連携の設定と同じ扱い）：`orders.setting_change` を項目の種類 `orders.setting_change`（`orders/setting_change.ndjson`。項目 `id`・`key`・`revision`・`oldValue`・`value`・`reason`・`changedAt`・`changedBy`。鍵と `revision` の順）として同じ形の版で書き出す。`orders.setting` は書き出さず、取り込みのときに鍵ごとの最大の `revision` の行から作り直す。取り込みの確かめ：知らない鍵と読めない値は `orders.setting_invalid`、鍵ごとの `revision` が1から欠けずに続かない・`oldValue` が前の行の `value` と合わないものは `orders.setting_history_inconsistent`、変更した職員がその時点で `settings.update` を持たないものは職員の規則で拒む。古い版の書き出しは、変更の履歴を0件（値なし）として読む。
 - PR #766 の推奨（チケット #534 のコメント）：(1) 検査会社の符号の重なりを `id` の `value.duplicate` でなく `code` の違反として報告し、セットの名前の重なり（`ak_lab_set_name`）を DB の制約任せにせず `name` の `value.duplicate` にする（`OrdersPortability.Lab.cs`）。(2) 拒んだ取り込みの記録（`orders/lab_result_import_rejection.ndjson`）の `code`・`fieldName`・`accessionNo` を細工する試験を足し、取り込みの出力に値が出ないことを縛る。
 
 ## 13. 画面と操作の流れ
@@ -620,7 +635,7 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 - **時系列の表**：行＝系列（項目の名前（単位）と検査会社。6.1）、列＝報告（採取日）。列は**古い日が左、新しい日が右**（グラフの時間の向きと揃える）で、開いたときは右端（新しい日）まで送っておく。項目の列は左に留め、列の見出しの行は縦のスクロールで上に留める（どのますがどの報告の値かと、報告の印を、下の系列を読む間も見せる。PR #835 の臨床安全レビューの必須1）。列の見出しに採取日と状態（未確認・確認済み・訂正あり）と取り込めていない訂正の印。列の見出し（採取日）を選ぶと右の面にその報告が開く。行を選ぶとグラフがその系列になる。
 - **表のます**：値（届いた文字）と、範囲外なら「基準範囲より上／下」の枠のラベル、検査会社の印があれば「検査会社の印：H」、訂正があれば「訂正あり（第2版）」、その報告に取り込めていない訂正があれば「取り込めていない訂正あり」（注意の形。見出しの印に加えて、ますごとにも出す。値と印を離さないため。必須1）。範囲内の値には何も添えず、基準範囲がない数の値には「範囲なし」、文字の値（`not-compared`）には「比べていない」を添える（範囲内と見分ける。`(2+)` のような値で検査会社の印がないとき、異常がないように見せない。UI-4-1。PR #835 の臨床安全レビューの推奨2）。値のない日は「―」。
 - **単位の違う系列**：別の行に分け、項目の列の3段目に「単位が違う系列あり（mg/L）」と相手の単位を文字で出す。2つの行は隣に並べる（6.1）。
-- **系列の並び**：系列の名前の順でなく、最も新しい報告の項目の順（検査会社の順）【推測】：報告の紙と同じ順で探せるため。
+- **系列の並び**：系列の名前の順でなく、最も新しい報告の項目の順（検査会社の順）【推測】：報告の紙と同じ順で探せるため。項目の順は値の行の `item_no`（5.3）。期間の中で最も新しい報告にある系列をその報告の項目の順に先に、その報告にない系列は、その系列の最も新しい報告の新しい順、その中ではその報告の項目の順。最後は符号・単位・検査会社で決まった順にする（設計担当の判断 PR #874 issuecomment-7799956304）。
 - **グラフ**（REQ-603 の2）：選んだ系列1つだけ。横は採取日（日の間隔に比例）、縦は値（軸の目盛りに単位を書く）。点は数の値（`valueNumeric`）だけで、点のそばに届いた文字のまま値を出す（HZ-529）。訂正のある点は「7.5（訂正あり）」、取り込めていない訂正のある報告の点は「7.6（取り込めていない訂正あり）」（注意の形の文字。点の形は変えず、文字で示す。必須1）。点をつなぐ細い線は値をつなぐだけ（傾向線・平均・回帰を描かない）。**基準範囲は点ごとの灰の縦の帯**で描き（その点の結果に付いて届いた範囲。範囲が日で違えば帯の長さが変わる）、範囲を横いっぱいの帯にしない（6.2 の「その結果の範囲とだけ比べる」を図でも守る）。目標値の線・色の塗り分けは描かない。文字の値（`<0.5` など）は点を描かず、グラフの下に「点なし（文字の値）：2026/09/19 <0.5」と出す。数の値が1つもない系列は「この項目は文字の値だけのため、グラフはありません。」。グラフには、同じ点の並びを読み上げに渡す文（`aria-label`）を付け、点ごとの「訂正あり」「取り込めていない訂正あり」も同じ言葉で入れる（目で見る人と読み上げで聞く人で、印の有無を変えない）。
 - **右の面**：開いた報告（13.4）。何も開いていないときは「表の列の見出し（採取日）を選ぶと、ここに報告を開きます。」。医師は［確認済みにする］を出し、看護師・管理栄養士には出さない（状態のラベルは出す）。
 - **1366×768**：表は約3系列が見え、残りは区画の中でスクロールする。グラフの高さは 150px に抑える（見本で確かめた）。
@@ -775,6 +790,8 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 ## 15. 危険事象（`hazards.md` に実装の PR で書く。PR #826 の臨床安全レビューの必須3）
 
 取り込みメモ 12節と同じ形。番号は HZ-501〜599 の領域で、同時に進むほかのチケットと重ならないよう実装の PR で振る（今の最後は HZ-529）。`hazards.md` の書き直しは実装の PR（分担は analyst）で行い、ここでは直す項目と中身を結び付ける。
+
+実装の PR #874 で書き入れた（PR #874 の臨床安全レビューの必須 M4）。15.1 の項目はそれぞれの行を直し、15.2 の (a)〜(h) を HZ-540〜547（(a)＝HZ-540 から順に (h)＝HZ-547）、同じレビューの必須 M2（「これまで」に別の検査会社の系列の値を前の値として並べる）を HZ-548 とした。HZ-530〜539 は、栄養指導の記録（`nutrition-records.md` 12節。HZ-515〜519 と HZ-530 以降を使う予定）と重ならないよう空けた。試験の名前と、まだ確かめていないこと（LV-21・13.8 の通し試験・LP と知らせの画面など）は `hazards.md` の各行にある。
 
 ### 15.1 既存の項目で直すもの
 

@@ -102,7 +102,7 @@ async function startExamination(page: Page): Promise<void> {
 
 /** 画面の検査の面で、新しい指示を書き、検査を1つ足し、次回の受診時・外注を選び、確かめて確定する。確かめの画面に visit の患者IDが出ることを確かめる（LU-5）。 */
 async function orderAndFinalize(page: Page, visit: Visit, labTest: LabTest): Promise<void> {
-  await page.getByRole('tab', { name: /^検査/ }).click()
+  await page.getByRole('tab', { name: /^検査(（|$)/ }).click()
   const panel = page.getByRole('tabpanel')
   await panel.getByRole('button', { name: '新しい検査の指示を書く' }).click()
   const box = panel.getByRole('combobox', { name: '検査を足す' })

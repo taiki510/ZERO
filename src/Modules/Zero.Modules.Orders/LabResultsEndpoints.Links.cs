@@ -56,6 +56,7 @@ internal static partial class LabResultsEndpoints
                 reason = UnmatchedReasonOf(i.Report, i.UnlinkedAt),
                 unlinkedAt = i.UnlinkedAt,
                 importedAt = i.ImportedAt,
+                blockedCorrection = BlockedJson(i.Blocked), // 取り込めていない訂正の印（lab-results-review.md 6.10 の2）
             }).ToList(),
         });
     }
@@ -425,8 +426,8 @@ internal static partial class LabResultsEndpoints
     // ---- 報告の詳細（7.7） ----
 
     private static async Task<IResult> DetailAsync(
-        Guid reportId, string? accessReason, HttpContext context, LabResultStore store, IStaffDirectory staffDirectory, IPatientAccessAudit access, IUnitOfWork unitOfWork,
-        CancellationToken ct)
+        Guid reportId, string? accessReason, HttpContext context, LabResultStore store, IStaffDirectory staffDirectory, IPatientAccessAudit access,
+        IPatientIdentityMatching patientVersions, IUnitOfWork unitOfWork, IAuthorizationDenialLog denials, IAuditRecorder recorder, CancellationToken ct)
     {
         var report = await store.ReportAsync(reportId, ct);
         if (report is null)
@@ -439,6 +440,21 @@ internal static partial class LabResultsEndpoints
         var unlinks = (await store.UnlinksOfReportAsync(report.Id, ct)).ToDictionary(u => u.LinkId);
         var live = links.FirstOrDefault(l => !unlinks.ContainsKey(l.Id));
 
+        // 7.2 は lab_result.import.view（照合のため。医事職員を含む）か record_history.read（患者ごとの読み。管理栄養士を含む）のどちらかで読める（7節）。
+        // record_history.read だけの職員（管理栄養士）は、患者の結果として読むので、生きている結び付けのある報告だけを読める。照合できなかった報告・取り消した
+        // 報告は、今までどおり lab_result.import.view がないとして 403 にし、拒否を記録する（照合の画面の読みを広げない。LR-12）。
+        if (live is null && !await staffDirectory.CanStaffPerformAsync(store.CurrentStaff, Operation.LabResultImportView, ct))
+        {
+            using var timeout = new CancellationTokenSource(DenialRecordTimeout);
+            await unitOfWork.RollbackAsync(timeout.Token);
+            await unitOfWork.BeginAsync(timeout.Token);
+            await denials.RecordAsync(Operation.LabResultImportView.Id, timeout.Token);
+            // 認可の仕組み（OperationDenialRecorder）で拒んだときと同じく、監査にも拒否を残す（報告の ID・患者は入れない）。
+            recorder.Record(new AuditEvent(AuditAction.AuthorizationDenied, AuditOutcome.Denied));
+            await unitOfWork.CommitAsync(timeout.Token);
+            return Results.Problem(statusCode: StatusCodes.Status403Forbidden);
+        }
+
         // 履歴に出る患者（今の結び付けの患者と、取り消した結び付けの患者）のそれぞれについて閲覧の記録を積む（取り消した後も前の患者の ID を返すため）。
         foreach (var patient in links.Select(l => l.PatientId).Distinct())
         {
@@ -448,32 +464,66 @@ internal static partial class LabResultsEndpoints
             }
         }
 
-        var results = await store.ResultsOfReportAsync(report.Id, ct);
+        // lab-results-review.md 7.2：版の履歴・改訂・確認の履歴・取り込めていない訂正・指示の検査・違った欄・今の確認の状態を足す。
+        var versions = await store.ResultVersionsOfReportAsync(report.Id, ct);
+        var revisions = await store.RevisionsOfReportAsync(report.Id, ct);
+        var reviews = await store.ReviewsOfReportAsync(report.Id, ct);
+        var blocked = await store.BlockedCorrectionsOfReportAsync(report.Id, ct);
+        var source = (await store.SourcesAsync(ct)).Single(s => s.Id == report.SourceId);
+        var summary = live is null ? null : (await store.LiveReportSummariesAsync(null, report.Id, ct)).SingleOrDefault();
+        var orderedTests = live?.LabOrderId is { } order ? await store.OrderedTestsAsync(order, ct) : [];
+        // 違った欄（6.9）は結び付けごと（取り消した結び付けを含む）に求める。
+        var linkDiffering = new Dictionary<Guid, IReadOnlyList<string>>();
+        foreach (var l in links.Where(l => l.Method == "manual"))
+        {
+            var one = await DifferingFieldsAsync(store, patientVersions, [(l.ReportId, l.LabOrderId, l.PatientId, l.DemographicsVersion, l.Method)], ct);
+            linkDiffering[l.Id] = one.GetValueOrDefault(l.ReportId) ?? [];
+        }
+
+        var revisionOf = revisions.Where(r => r.CorrectionId is not null).ToDictionary(r => r.CorrectionId!.Value, r => r.RevisionNo);
+        var current = versions.GroupBy(v => v.ItemCode, StringComparer.Ordinal).Select(g => g.MaxBy(v => v.VersionNumber)!).ToList();
+        var versionById = versions.ToDictionary(v => v.Id);
         var names = await StaffRefsAsync(staffDirectory,
-            links.SelectMany(l => new[] { l.LinkedBy, l.ReviewerStaffId }).Concat(unlinks.Values.Select(u => u.UnlinkedBy)), ct);
+            links.SelectMany(l => new[] { l.LinkedBy, l.ReviewerStaffId }).Concat(unlinks.Values.Select(u => u.UnlinkedBy)).Concat(reviews.Select(w => w.ReviewedBy)), ct);
         await unitOfWork.CommitAsync(ct);
+        object ValueJson(LabResultVersionRow v) => new
+        {
+            resultId = v.Id,
+            versionNumber = v.VersionNumber,
+            revisionNo = v.CorrectionId is { } c ? revisionOf.GetValueOrDefault(c) : (short)1,
+            itemCode = v.ItemCode,
+            itemName = v.ItemName,
+            valueKind = v.ValueKind,
+            value = v.ValueText,
+            valueText = v.ValueText,
+            valueNumeric = Normalized(v.ValueNumeric),
+            unit = v.Unit,
+            referenceLow = DecimalText(v.ReferenceLow),
+            referenceHigh = DecimalText(v.ReferenceHigh),
+            referenceText = v.ReferenceText,
+            labFlag = v.LabFlag,
+            referenceComparison = LabReportCorrections.ReferenceComparison(v.ValueKind, v.ValueNumeric, v.ReferenceLow, v.ReferenceHigh),
+            correctionState = CorrectionStateOf(v.VersionNumber, v.CorrectionId is not null),
+        };
         return Results.Ok(new
         {
             patientId = live?.PatientId,
             reportId = report.Id,
             accessionNo = report.AccessionNo,
+            source = new { sourceId = source.Id, code = source.Code, name = source.Name },
             subject = SubjectJson(report),
             collectedOn = Iso(report.CollectedOn),
-            reportedOn = Iso(report.ReportedOn),
+            reportedOn = Iso(revisions[^1].ReportedOn),
             initialOutcome = report.InitialOutcome,
             unmatchedReason = report.UnmatchedReason,
-            results = results.Select(r => new
-            {
-                itemCode = r.ItemCode,
-                itemName = r.ItemName,
-                valueKind = r.ValueKind,
-                value = r.Value.Text,
-                unit = r.Unit.Text,
-                referenceLow = r.ReferenceLow,
-                referenceHigh = r.ReferenceHigh,
-                referenceText = r.ReferenceText,
-                labFlag = r.LabFlag,
-            }).ToList(),
+            reviewState = summary?.ReviewState,
+            correctionState = current.Any(v => v.CorrectionId is not null) ? "corrected" : "none",
+            blockedCorrections = blocked.Select(b => new { rejectionId = b.RejectionId, rejectedAt = b.RejectedAt, reason = b.Reason }).ToList(),
+            orderedTests,
+            revisions = revisions.Select(r => new { revisionNo = r.RevisionNo, reportedOn = Iso(r.ReportedOn), importedAt = r.ImportedAt }).ToList(),
+            items = current.Select(ValueJson).ToList(),
+            results = current.Select(ValueJson).ToList(),
+            history = versions.Select(ValueJson).ToList(),
             links = links.Select(l => new
             {
                 linkNo = l.LinkNo,
@@ -481,11 +531,26 @@ internal static partial class LabResultsEndpoints
                 labOrderId = l.LabOrderId,
                 method = l.Method,
                 identityDiffer = l.IdentityDiffer,
+                differingFields = linkDiffering.GetValueOrDefault(l.Id) ?? [],
                 reason = l.Reason,
                 reviewer = names(l.ReviewerStaffId),
                 linkedBy = names(l.LinkedBy),
                 linkedAt = l.LinkedAt,
                 unlink = unlinks.TryGetValue(l.Id, out var u) ? new { reason = u.Reason, unlinkedBy = names(u.UnlinkedBy), unlinkedAt = u.UnlinkedAt } : null,
+                reviews = reviews.Where(w => w.LinkId == l.Id).Select(w => new
+                {
+                    reviewId = w.Id,
+                    reviewedBy = names(w.ReviewedBy),
+                    reviewedAt = w.ReviewedAt,
+                    // 呼んだ職員の確認か（13.5 の 409 already-reviewed の文を「あなた」と「別の医師」で分けるため。画面は自分の職員 ID を持たない）。
+                    byMe = w.ReviewedBy == store.CurrentStaff.Value,
+                    items = w.ResultIds.Where(versionById.ContainsKey).Select(id => new
+                    {
+                        resultId = id,
+                        itemCode = versionById[id].ItemCode,
+                        versionNumber = versionById[id].VersionNumber,
+                    }).ToList(),
+                }).ToList(),
             }).ToList(),
         });
     }

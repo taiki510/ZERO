@@ -36,7 +36,7 @@
 | HZ-201〜299 | 予約と患者集団の継続管理（予約の状態、台帳の登録、受診中断の抽出、担当の割当・引継ぎ・閉じ方） | REQ-101、REQ-801〜811（`care.md`。#555 で #273 の設計と実装から書き起こした） |
 | HZ-301〜399 | 書き出し・取り込み（医療機関単位の書き出し、空の DB への取り込み、復元・引っ越し） | REQ-703・NFR-015、NFR-016・NFR-017、`docs/specs/tenant-export.md`（#274）、ADR-0028 |
 | HZ-401〜499 | 患者の安全情報（アレルギー・既往歴・他院の処方薬の記録と表示） | REQ-205・206、REQ-204 の5、REQ-402 の8（M3）、REQ-701 |
-| HZ-501〜599 | 検査の指示・栄養指導の依頼・検査結果の取り込みと照合（指示の照合、「次回の受診時」の印、記録の確定との関係、セット、結果の患者への結び付け） | REQ-410、REQ-412、REQ-601、REQ-602、`lab-orders-and-nutrition-requests.md`（#532・#537）、`lab-results-import.md`（#533）、ADR-0042、ADR-0045 |
+| HZ-501〜599 | 検査の指示・栄養指導の依頼・検査結果の取り込みと照合（指示の照合、「次回の受診時」の印、記録の確定との関係、セット、結果の患者への結び付け、結果の表示と医師の確認） | REQ-410、REQ-412、REQ-601、REQ-602、REQ-603、REQ-604、`lab-orders-and-nutrition-requests.md`（#532・#537）、`lab-results-import.md`（#533）、`lab-results-review.md`（#534）、ADR-0042、ADR-0045 |
 
 M3 で足す見込みの領域（処方・検査の指示・検査結果の取り込み。記録・受付の流れは M2.5 で HZ-101〜 として足した。たとえば「記録や処方を別の患者の画面で入れる」「検査結果が別の患者に結び付く」「確定した記録が上書きされる」）は、その設計メモを書くときに行を足す。
 
@@ -193,7 +193,9 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 対策：REQ-204 の1・3（帯2に識別情報を常に出す、保存していない入力を新しい患者に引き継がない、切り替える前に知らせる）、UI-3-1・3-3・3-6〜3-8。患者を開く口と閉じる口を1つずつにし、画面Cを患者ごとに作り直し、読み込みの間は前の患者の内容を出さない（`patients-ui.md` 2.2節）。登録の画面では前の患者を閉じ、帯2に「新しい患者を登録しています」と出す（同3節）。ロックで業務画面ごと消し、ロックを解いて開き直すのは同じ利用者のときだけ。
 - 確かめている試験：帯2「新しい患者の登録中は、前の患者を出さずに『新しい患者を登録しています』と出す」／画面「REQ-202（臨床安全の必須1）：…別の人なら B2 に戻る」（閉じる口で知らせも消える）「入力のある登録の画面を離れるときは確かめ、既定は『この画面に残る』」「住所の変更の保存の応答が、別の患者を開いた後に届いても…」（離れる前の確かめを含む）／土台「設定した時間、操作がないと、業務画面の内容が消え、ロック画面が出る」「ロック画面で『別の利用者でログインする』を選ぶと、前の利用者の業務画面を出さずにログイン画面になる（NFR-012 の3）」
 - 過去の記録の一覧（#424、`web/src/records/history.test.tsx`）：`REQ-302-1`（患者IDを要求に入れ、行に患者ID・記録ID・版IDを持たせる）。応答の患者・行の患者が開いている患者と違えば何も出さない（`HZ-006：応答の患者ID・行の患者IDが…`）。通し（`web/e2e/record-history.e2e.ts`）：2つのタブで P1・P1' の過去の記録を開き、それぞれに自分の患者の記録だけが出る。
+- 検査結果の画面（#534、`lab-results-review.md` 13.8 の LS-2・LS-6。PR #874）：診察画面の参照の面の「検査結果」（LX）と検査結果の画面（LR）の読み（7.1・7.2）に「開いた回」の印を持たせ、患者を切り替えた後・タブを開き直した後に届いた前の患者の応答を捨てる。確かめている試験：`web/src/labResults/labResults.patientMatch.test.tsx` の「LS-2：患者を切り替えた後に届いた前の患者の応答を捨てる（HZ-006）」（LX・LR のそれぞれで）`LS2_P1 の 7.1 の応答を遅らせ、P1′ に切り替えて P1′ の結果が出た後に返しても、P1 の値が出ない`・`LS2_P1 の報告の 7.2 の応答を遅らせ、P1′ に切り替えた後に返しても、P1 の報告の値が出ず、P1′ の画面から P1 の報告を確認できない`。ロック・セッションの失効（401・403）で LX の読みと確かめの窓が患者の情報を残さないことは、`web/src/labResults/labResults.review.test.tsx` の「確認で 403 を受けたら枠にセッションを問い直させ…」「読み（7.1）で 401・403 を受けたら枠に渡す…」（PR #874 の画面の確認の必須1）。
 - まだ確かめていないこと：
+  - 検査結果の画面（#534）：LS-6（開き直したときに患者を開き直してから読む）には名前で結び付いた試験がない。設計メモ 13.8 の通し試験（2つのタブで P1・P1' を開き、P1 を開いた直後に P1' の遅れた 7.1 の応答が来ても出ない）は、PR #874 では流しておらず、#534 の残り。未確認の結果の一覧（LP）・知らせ・LR への入口はまだ作っておらず、そこからの切り替え（LS-4）は未確認。
   - REQ-204 と NFR-027 の受入条件の全体（帯2の作り直し、架空の患者を2人以上開き替えて表示が切り替わる画面の試験、条件ごとの試験）は #88 で、まだない。
   - 画面の側の患者ID・版の行のID・印のIDが素の `string` で、引数の取り違えを型で止められない（#224 の推奨5、#88 の受入条件。サーバーが 404 で止める）。
   - 患者に結び付く画面の中にも対象の患者の氏名とIDを出す（UI-3-7）：処方の面（#421）では、同じタブで P1 の処方の面（下書き・写す元の候補・アレルギー「あり」）から P1' に切り替えて、P1' の画面に P1 の処方・候補・アレルギーが出ないことを、通し（処方）「HZ-006・HZ-007・UI-3-7：同じタブで P1 の処方の面…」で確かめた。写す元の候補の見出しに開いている患者を書くことは、処方画面 `PU4_写す元の候補の見出しに開いている患者を書き…` で確かめた。記録の画面での同じ確かめはまだない。
@@ -206,7 +208,9 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 確かめている試験：#89 のアレルギー・既往歴・他院の処方薬の読む口（設計メモ `patient-background.md` 10.5節の表）は、`HZ007_late_allergy_open_response_of_previous_patient_is_discarded`・`HZ006_response_with_other_patient_id_in_same_open_session_shows_unreadable`（`web/src/shell/Workspace.issue89.test.tsx`）、`HZ007_late_reread_after_write_or_conflict_of_previous_patient_is_discarded(write/conflict)`・`HZ007_late_medical_open_response_of_previous_patient_is_discarded`・`HZ007_late_response_is_discarded_in_visit_screen_section_k2(open/reread_after_write/other_patient_id)`・`HZ006_…(7.2)`（`Workspace.issue89.late.test.tsx`）、`HZ007_late_refresh_response_of_previous_patient_is_discarded(R4/R5 × 成功/失敗、7.1・7.2)`・`HZ006_…(refresh)`（`web/src/patients/background/background.test.tsx`）。基本情報の画面は、画面「患者の取り違え：遅れて届いた応答」の6本（前の患者の読み直しが、別の患者を開いた後に届いても／失敗で届いても／ロックを解いた後の読み直しが…／続けて2人を開いたとき…／住所の変更の保存の応答が、別の患者を開いた後に届いても…／保存が版の食い違い（409）で返り…）。PR #224 で、直しを1つずつ外すと対応する試験が落ちることを確かめた。
 - 確かめている試験（処方。#421）：通し（処方）「HZ-007・PU-3：P1 の処方の一覧・写す元の候補・アレルギーの読みの応答を遅らせ、P1' を開いた後に届かせても、P1' の画面に P1 の内容が出ない」（本物のブラウザで要求を止めて再現した）。処方画面 `PU3_一覧の応答の patientId が別の患者なら…`・`PU3_一覧の応答の encounterId が別の受付なら…`・`PU3_写す元の候補の応答の patientId が別の患者なら…`・`PU3_薬の検索の古い応答が後から届いても…`。
 - 過去の記録の一覧（#424）：`HZ-006・007：患者を切り替えたとき、遅れて届いた前の患者の応答で一覧が入れ替わらず…`（`web/src/records/history.test.tsx`。条件の印を付けた世代で、頼んだときと違う応答は捨てる。患者を切り替えると枠が画面を作り直す）。
+- 検査結果の画面（#534、`lab-results-review.md` 13.8 の LS-1。PR #874）：LX・LR の読み（7.1・7.2）は、応答の先頭の `patientId` を画面が持つ開いている患者の ID と照らし（照らす相手を応答から取らない）、違えば「検査結果を読み込めませんでした」にして値を出さない。7.2 の `patientId` が null（結び付けがない）なら出さず、確認の要求も出さない。確かめている試験：`web/src/labResults/labResults.patientMatch.test.tsx` の「LS-1：応答の先頭の patientId が開いている患者と違えば表示に使わない（HZ-007）」（LX・LR のそれぞれで）`LS1_7.1 の応答の patientId が開いている患者と違えば「検査結果を読み込めませんでした」にし、その値を出さない`・`LS1_7.2 の応答の patientId が開いている患者と違う・null なら、その報告の値を出さず、確認の要求も出さない`。過去の記録の画面の検査結果の行（13.10）は、`web/src/records/history.labReport.test.tsx` の「報告の行の患者が開いている患者と違えば、何も出さない（HZ-007）」。
 - まだ確かめていないこと：
+  - 検査結果の画面（#534）：本物のブラウザ（通し）では再現していない（設計メモ 13.8 の通し試験は #534 の残り）。
   - 患者の基本情報の画面では、本物のブラウザ（通し）で再現していない（処方の面だけ通しで再現した）。
   - 同じ患者の読み直しが重なったときの通し番号（`reloadSeq`）には試験がない。
   - 開くのをやめた・開けなかったときも世代が進み、いまの患者の読み直しが捨てられて古い表示が残る（#88 への申し送りの(4)。取り違えではなく古い表示で、次の保存は版の照合で止まる）。
@@ -218,7 +222,9 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 害：別人の識別情報・連絡先・印が変わる。
 - 対策：REQ-204 の4、NFR-027 の3・4。開いている患者はタブごとに持ち、サーバーのセッションに「開いている患者」を持たない。要求は対象の患者を必ずパスで指す（`patients-ui.md` 2.2節）。版・印は行のIDで受け、その行がパスの患者のものでなければ 404（`patients.md` 2節の NFR-027 の3）。
 - 確かめている試験：API受入 `NFR027_3_a_correction_pointing_at_another_patients_version_gives_404_and_changes_neither_patient`・`NFR027_3_an_acknowledgement_for_another_patients_version_gives_404_and_the_review_stays`・`NFR027_3_the_404_for_a_mismatched_version_equals_the_404_for_a_nonexistent_version_byte_for_byte`・`NFR027_3_removing_a_link_through_a_patient_who_is_not_part_of_it_gives_404_and_keeps_the_link`・`Spec8_a_correction_is_audited_with_the_patient_who_was_changed_and_not_the_other`／通し「12節の5・9'：…2つのタブで別の患者を開き、片方の保存がもう片方に書かれない」
+- 検査結果の確認（#534、`lab-results-review.md` 6.5 の4・13.8 の LS-3。PR #874）：確認の要求の `patientId` は開いている患者の ID、`linkNo`・`resultIds` は確かめの窓に出した 7.2 の応答から取る。サーバーはロックの下で `linkNo`・`patientId`・`resultIds` を今の生きている結び付けと照らし、違えば 409 で何も書かない。確かめている試験：画面 `web/src/labResults/labResults.patientMatch.test.tsx` の `LS3_窓を開いた後に、別の resultIds（訂正の版2）を返す 7.2 にしても、送る patientId・linkNo・resultIds は窓に出した応答の値のまま`・`LS3_報告を出した後・窓を開く前に訂正が届いても、窓は読み直さず出した値（7.40）を並べ、その値の ID で送る`／サーバー `tests/Zero.Api.Tests/Orders/Issue534ReviewAcceptanceTests.cs` の `LV8_reviewing_with_another_patients_id_is_409_context_mismatch_with_a_denied_audit_and_nothing_is_written_in_both_directions`・`LV8_reviewing_after_an_unlink_is_409_not_linked_and_with_the_old_link_no_after_relinking_is_409_link_conflict_and_nothing_is_written`・`LV7_a_review_with_the_result_ids_shown_before_a_correction_arrived_is_409_changed_since_view_and_nothing_is_written`。
 - まだ確かめていないこと：
+  - 検査結果の確認（#534）：設計メモ 13.8 の通し試験（2つのタブで P1・P1' を開き、P1' のタブの LX で確認済みにしても P1 の報告が確認済みにならない）は、PR #874 では流しておらず、#534 の残り。
   - 2つのタブで同じ患者を同時に変更する流れ（`patients-ui.md` 12節の9・11）の通し試験はない。サーバーの版の照合で後の保存が 409 になることは API受入 `Spec5_5_two_staff_correcting_at_once_leave_one_new_version_and_one_409` で確かめた。
   - 記録・受付での同じ守り（NFR-027 の3・4）は M2.5 で作る（HZ-101、`docs/specs/visit-flow.md`）。処方での守りは #421 で作り、HZ-113 に書いた（処方照合・通し（処方）の試験）。
 
@@ -241,6 +247,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 対策：REQ-203 の3。一覧の行は、患者ごとの今の版から組み立てる（`patients.md` 4.8節）。
 - 確かめている試験：API組 `REQ203_1_every_surface_shows_each_patients_own_number_and_identity_in_all_four_fields`・`REQ202_1_duplicate_candidate_rows_carry_each_candidates_own_number_and_identity`／受付API `REQ105_1_every_list_row_carries_its_own_patients_current_identity_even_for_look_alike_patients_and_after_a_correction`・`REQ105_1_list_rows_show_same_kana_and_mark_flags_and_the_current_version_values_after_a_correction`（受付一覧の行。#244）
 - 管理栄養士の一覧（#537、`tests/Zero.Api.Tests/Orders/Issue537NutritionWorklistAcceptanceTests.cs`）：`NR3_HZ010_every_request_and_appointment_row_carries_its_own_patients_number_name_and_age_on_the_asked_date_even_after_a_correction`（4項目がすべて違う2人で、片方の氏名・生年月日を訂正して版をずらした後に、依頼の行と予約の行のそれぞれの患者番号・氏名・年齢（`?date=` の日の時点）が、その行の患者IDの患者の今の版のもの）。画面の行は #752 で確かめる。
+- 検査結果の未確認の一覧と知らせ（#534、`lab-results-review.md` 6.6・7.3 の「患者を見分ける組」。PR #874）：一覧の行・取消の知らせ・取り込めていない訂正の知らせは、行の患者 ID の患者の今の版から組み、患者の表示が欠けた不整合では応答全体を失敗にする。確かめている試験：`tests/Zero.Api.Tests/Orders/Issue534PendingListAcceptanceTests.cs` の `LV22_each_pending_row_and_notice_carries_the_identity_set_of_its_own_patient_P1_and_P1prime_with_same_kana_and_different_birth_dates`・`LV22_each_blocked_correction_notice_carries_the_identity_set_of_its_own_live_link_patient_P1_and_P1prime_never_swapped`・`LV19_the_detail_patient_id_is_the_current_live_link_patient_and_null_after_unlinking`、`Issue534MissingBannerTests.cs` の `LV22_when_a_row_patients_banner_is_missing_the_whole_pending_list_fails_and_no_row_is_shown_without_its_identity`。画面の側（LP の行と知らせの組を組み替えない LS-7）は、LP・知らせを作っていないので未確認（#534 の残り）。
 - 過去の記録の一覧（#424、`tests/Zero.Api.Tests/Records/Issue424RecordHistoryTests.cs`）：`REQ302_1_history_of_each_patient_has_only_that_patients_records_…`（同じ読みの別の患者 P1・P1' で、応答の各行が要求した患者の記録だけ）。
 - 受付一覧の器への載せ替え（#819。#775 を含む）：一覧が 1366 の幅で横にはみ出すので（16px の12列と状態の列の印。`ui-writing.md` UW-6-6）、一覧の区画の中だけを横にスクロールさせ、患者ID・氏名（取り違えの印を含む）・カナの列を左に留める（共通部品の表 `Table` の `sticky` の列。PR #828 の臨床安全の推奨 R1）。右端まで送っても、行の患者を見分ける列と取り違えの印が見えたまま。選んだ行は受付IDで持ち、帯に患者ID・氏名（カナ）・生年月日（年齢）を出す。確かめている試験：通し試験 `web/e2e/reception-frame.e2e.ts` の「#819 PM の回答の2・UW-6-6・R1（HZ-010）…」、画面の試験 `web/src/reception/reception.issue819.test.tsx` の「HZ-010・7節：…」（読み直しで並びが変わる・ダブルクリック・帯の［患者を開く］）と「HZ-010・UI-3-10（順番を変えても成り立つ。種 819／7750／20261215）」。
 - まだ確かめていないこと：
@@ -257,6 +264,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 対策：REQ-203 の4、REQ-209 の7、REQ-703、NFR-015（行単位のセキュリティと照会の共通フィルタ。ADR-0004）。別の医療機関の患者は「存在しない」と同じ応答にする。
 - 確かめている試験：API安全 `ISO_reads_other_tenants_patients_are_invisible_to_open_search_candidates_review_counts_and_the_links_list`・`ISO_writes_correction_acknowledgement_link_and_removal_through_other_tenants_ids_give_404_and_change_nothing`・`ISO_a_request_id_used_in_another_tenant_does_not_return_that_tenants_patient`／API記録 `REQ209_7_a_patient_of_another_tenant_cannot_be_the_other_side_and_the_400_equals_the_one_for_a_nonexistent_id`／分離（全エンドポイントの事例）／受付API `ISO_another_clinics_user_cannot_read_or_write_an_encounter_and_the_answer_equals_that_of_a_nonexistent_id`・`ISO_two_clinics_with_the_same_patient_number_and_same_day_do_not_see_each_others_same_day_conflict`／受付DB `row_level_security_hides_reception_rows_without_a_tenant_and_from_another_tenant_and_refuses_foreign_writes`・`an_encounter_cannot_point_at_a_department_of_another_tenant`／受付遷移 `ISO_another_clinic_cannot_lock_an_encounter_so_it_cannot_be_moved`／分離（受付）（受付の6つの口。#244）
 - 確かめている試験（#245）：記録API `ISO_another_clinics_physician_cannot_read_create_save_or_finalize_and_the_answer_equals_that_of_a_nonexistent_id`／記録DB `row_level_security_hides_records_rows_without_a_tenant_and_from_another_tenant_and_refuses_foreign_writes`・`a_version_or_draft_cannot_point_at_a_record_of_another_patient_or_another_record`
+- 確かめている試験（#534。PR #874）：`tests/Zero.Api.Tests/Orders/Issue534PendingListAcceptanceTests.cs` の `LV19_another_tenants_reports_reviews_and_notices_never_appear_and_review_ack_and_reads_across_tenants_are_404`・`LV19_another_tenants_blocked_correction_notice_marked_row_and_count_never_appear_and_acking_its_real_rejection_is_404_and_writes_nothing`、`LV11_one_tenants_setting_never_applies_to_another_tenants_pending_list_or_settings_list`（`Issue534HighlightSettingTests.cs`）／分離（`TenantIsolation/OrdersCases.cs` に #534 の口を足した）
 - まだ確かめていないこと：特になし（M3 で足すエンドポイントは、そのつど分離の事例を足す）。書き出し・取り込み（#274）の経路で他の医療機関のデータが混ざる危険は HZ-302 に書いた。
 
 ### HZ-012 他の医療機関に書き出した姓・名が、院内で表示している氏名と違う形で渡り、受け手が取り違える
@@ -1600,6 +1608,8 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 
 `docs/specs/lab-results-import.md` 12節の表を、#533 の実装の PR で書いた。番号は、同時に進む栄養指導の依頼（#537）と重ならないよう HZ-520 から振った。試験の略号：結果取込＝`tests/Zero.Api.Tests/Orders/Issue533ImportAcceptanceTests.cs`、結果結付＝`Issue533ManualLinkAcceptanceTests.cs`、結果DB＝`Issue533LabResultDatabaseTests.cs`、結果順番＝`Issue533LabResultOrderIndependenceTests.cs`、結果構造＝`Issue533LabResultStructureTests.cs`、結果実装＝`Issue533ImplementationTests.cs`（いずれも同じフォルダ）。設計メモ 10.1 の「わざと壊す」8つの確かめの結果は PR #655 の本文にある。
 
+検査結果の表示と医師の確認（#534、`docs/specs/lab-results-review.md` 15節）の実装の PR #874 で、HZ-522・526〜529 を直し、15.2 の (a)〜(h) を HZ-540〜547 として、PR #874 の臨床安全レビューで見つかった「検査会社をまたいで前の値を並べる」を HZ-548 として足した。番号は、栄養指導の記録（`nutrition-records.md` 12節）が HZ-515〜519 と HZ-530 以降を使う予定なので、重ならないよう HZ-540 から振った。試験の略号（いずれも `tests/Zero.Api.Tests/Orders/`）：確認受入＝`Issue534ReviewAcceptanceTests.cs`、表示訂正＝`Issue534DisplayAndCorrectionAcceptanceTests.cs`、一覧受入＝`Issue534PendingListAcceptanceTests.cs`、確認DB＝`Issue534LabReviewDatabaseTests.cs`、確認順番＝`Issue534LabReviewOrderIndependenceTests.cs`、確認追加＝`Issue534ClinicalSafetyFollowUpTests.cs`、日数設定＝`Issue534HighlightSettingTests.cs`、項目の順＝`Issue534ItemOrderTests.cs`。画面の略号（いずれも `web/src/`）：結果照合画面＝`labResults/labResults.patientMatch.test.tsx`、結果画面＝`labResults/labResults.review.test.tsx`、結果文字＝`labResults/labText.test.ts`、時系列の結果＝`records/history.labReport.test.tsx`。設計メモ 10.1 の「わざと壊す」7つの確かめの結果は PR #874 の本文にある（5つは落ち、1つは生き残り、1つは流していない。下の HZ-522・HZ-528）。
+
 ### HZ-520 検査結果が自動で別の患者に結び付く
 
 - 起こりうること：指示の識別子か患者番号の片方が誤ったファイル、取り消した・確定していない指示、生年月日・性別の違う報告が、自動で誰かの記録に入る。同じ読みの P1・P1' の取り違え（CASE-01）。
@@ -1620,9 +1630,14 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 
 - 起こりうること：保存の途中で失敗し、前半の報告だけが入る。同じファイル・同じ受付番号を二度取り込む。中身の違う同じ受付番号（訂正・中間報告の後の最終報告）が黙って捨てられる・上書きされる。画面の再送で同じ `requestId` が使い回され、別のファイルを取り込んだ・別の報告を結び付けた・別の結び付けを取り消したと思わせる。
 - 害：残りの結果が来ていないと誤解する、古い値で判断する、結び付け・取消が済んだと思い込んで別の患者の結果が残る。
-- 対策：1ファイルを1つのトランザクションで入れ、失敗すれば何も残さない（6.1 の7）。同じファイルは SHA-256 で一度だけ（200 `alreadyImported`）、同じ受付番号で同じ中身は数えるだけ、違う中身はファイルごと 400 `report-changed`。`requestId` は、取り込み（ファイルの要約値）・手の結び付け（報告・患者・指示）・取消（結び付け・患者）を前の要求と比べ、1つでも違えば 409 `request-id-reused` で何も書かない（6.1 の3、6.3 の2、6.4 の2）。表は追記だけで、所有者でも書き換えられない。
-- 確かめている試験：結果取込 `LR3_…`（2件）・`LR5_when_the_last_report_fails_to_save_…`・`LR18c_reusing_a_request_id_for_another_file_…`／結果結付 `LR18a_reusing_a_request_id_for_another_report_patient_or_order_…`・`LR18b_reusing_a_request_id_when_unlinking_another_report_or_patient_…`／結果DB `DB_the_app_connection_can_only_select_and_insert_…`
-- まだ確かめていないこと：中身の違う受付番号が1件あると、同じファイルのほかの患者の結果（緊急の印のものを含む）も入らない。拒否の画面の表示（どの受付番号か、緊急の結果は検査会社の連絡で扱うこと）は、画面のチケット #713 で確かめる。拒否の符号・受付番号は、拒んだ取り込みの行（設計メモ 5.5）に残り、監査がその行を指す（結果実装 `LR4_the_rejection_code_line_field_accession_and_file_hash_are_kept_…`）。
+- 対策：1ファイルを1つのトランザクションで入れ、失敗すれば何も残さない（6.1 の7）。同じファイルは SHA-256 で一度だけ（200 `alreadyImported`）、同じ受付番号で同じ中身は数えるだけ。前のどの改訂とも違う中身は、訂正として値の版で受ける（#534。`lab-results-review.md` 3.2・6.4）。識別の欄が変わる・項目が欠ける・報告日が戻る訂正は、それぞれ 400 `report-identity-changed`・`report-item-missing`・`report-date-regressed` でファイルごと拒む。前の改訂と同じ中身は取り込み済み（古い送付で今の値を戻さない）。拒んだときは、ファイルの中の既にある報告に当たる中身の違う報告をすべて子の行に残し（5.7）、その報告に「取り込めていない訂正」の印を付けて、確認した医師に既読にするまで知らせる（6.10）。印は報告の見出し・報告の並び・件数の行・「これまで」の各値・LR の表のます・過去の記録の検査結果の行に文字で出す（13.3・13.4・13.6・13.10）。#534 の前の `report-changed` はなくなった。`requestId` は、取り込み（ファイルの要約値）・手の結び付け（報告・患者・指示）・取消（結び付け・患者）を前の要求と比べ、1つでも違えば 409 `request-id-reused` で何も書かない（6.1 の3、6.3 の2、6.4 の2）。表は追記だけで、所有者でも書き換えられない。
+- 確かめている試験：結果取込 `LR3_the_same_file_twice_is_200_alreadyImported_and_no_row_changes_…`・`LR3_same_accession_with_a_changed_identity_rejects_the_whole_file_and_nothing_enters_but_a_reordered_same_report_is_not_a_change`（#534 で `report-changed` から `report-identity-changed` に書き換わった）・`LR5_when_the_last_report_fails_to_save_…`・`LR18c_reusing_a_request_id_for_another_file_…`／結果結付 `LR18a_reusing_a_request_id_for_another_report_patient_or_order_…`・`LR18b_reusing_a_request_id_when_unlinking_another_report_or_patient_…`／結果DB `DB_the_app_connection_can_only_select_and_insert_…`
+- 確かめている試験（#534。PR #874）：表示訂正 `LV6_a_correction_whose_identity_field_changed_rejects_the_whole_file_with_report_identity_changed_and_records_the_blocked_report`・`LV6_a_correction_missing_an_item_is_report_item_missing_a_regressed_report_date_is_report_date_regressed_and_resending_an_older_revision_does_not_roll_back`・`LV18_a_blocked_correction_marks_a_reviewed_report_everywhere_keeps_its_values_and_state_notifies_the_reviewer_until_acked_and_the_mark_survives_the_ack`・`LV18_after_unlinking_a_blocked_report_and_relinking_it_to_another_patient_the_mark_and_a_notice_follow_the_new_link`／確認追加 `LV18_a_doctor_who_reviewed_but_is_not_the_assigned_reviewer_is_notified_of_a_blocked_correction_and_can_ack_it_once`／確認受入 `LV5_a_correction_of_one_item_returns_a_reviewed_report_to_pending_corrected_…`・`LV5_a_correction_that_only_adds_an_item_also_returns_the_report_to_pending_corrected_…`／確認DB `LV15_db_rejects_skipped_versions_…`／結果実装 `LR4_the_rejection_code_line_field_accession_and_file_hash_are_kept_…`（拒んだ行に `report-identity-changed` と欄 `sex` が残る形に書き換わった）／結果画面「取り込めていない訂正の届いた日は日本時間の日付（協定世界時の先頭10文字にしない。HZ-522）」「報告の並びの印は印ごとに分け…」。わざと壊す確かめ（PR #874 の本文）：6.4 の3の1（識別の欄の比べ）を外すと LV6 の7件、6.4 の2を「最後の改訂と比べる」にすると LV6 の送り直しの試験、最初の違反で止めると LV18 の2件が落ちた。
+- まだ確かめていないこと：
+  - 拒んだ後に正しい値を入れる道と、印を閉じる操作がない（設計メモ 14節の3）。報告に分ける前に拒んだファイル（形の誤りなど）の訂正には印が付かない。
+  - 拒んだ訂正の照会の1つ目の条件（子の行の中身が改訂1と違う）を外しても試験が落ちなかった（PR #874 の変異の5。API の操作では改訂1と同じ中身の子の行を作れない）。細工した書き出しの試験を足すかは #534 の残り。
+  - LR の表のますと過去の記録の行の印は画面に作ったが、LP・知らせ・グラフ・「項目ごと」は作っていない（13.14 の4の全部の場所に出ることは、#534 の残りの画面で確かめる）。
+  - 中身の違う受付番号が1件あると、同じファイルのほかの患者の結果（緊急の印のものを含む）も入らない。拒否の画面の表示（どの受付番号か、緊急の結果は検査会社の連絡で扱うこと）は、画面のチケット #713 で確かめる。拒否の符号・受付番号は、拒んだ取り込みの行（設計メモ 5.5）に残り、監査がその行を指す（結果実装 `LR4_the_rejection_code_line_field_accession_and_file_hash_are_kept_…`）。
 
 ### HZ-523 壊れた・細工したファイルで記録が変わる、ZERO が止まる、日本時間の早朝にその日の報告が拒まれる
 
@@ -1652,25 +1667,33 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 
 - 起こりうること：HbA1c と空腹時血糖の指示に、HbA1c だけの報告が結び付く（検体を分けた、検査会社が分けて送った）。
 - 害：指示が「結果あり」になり、6.5 で「本日の検査あり」が消える。残りの検査が行われていない・結果が来ていないことに気づかない。
-- 対策：今はない（設計メモ 6.5 は指示の検査と結果の項目を照らさない。14節の2）。
-- 確かめている試験：なし。
-- まだ確かめていないこと：指示の検査と結果の項目の対応を決めるまで（14節の2。M3-05 の表示の設計）、この危険は残る。
+- 対策：指示の検査と結果の項目は照らさない（`lab-results-import.md` 6.5・14節の2）。当座の手当てとして、確認の窓（LC）と報告の詳細に、指示した検査の名前（7.2 の `orderedTests`）と届いた項目を並べて出し、医師が見比べて気づけるようにする（照らさない。#534、`lab-results-review.md` 7.2・13.4・13.5）。
+- 確かめている試験：なし。設計メモ 10.1 の LV-21（7.2 の `orderedTests` に指示の2つの検査の名前、項目に HbA1c だけが出る）の名前を持つ試験は PR #874 にない。画面の試験の架空の応答は `orderedTests` を持つが、指示と項目の並べ方を確かめてはいない。
+- まだ確かめていないこと：LV-21 の試験（#534 の残り）。並べて出すのは気づかせるためで、残りの検査が採られないこと自体は防がない。指示の検査と結果の項目の対応表を決めるまで（#64 の後の項目の対応表のチケット。設計メモ 14節の8）、この危険は残る。
 
 ### HZ-527 確認する医師が使っていない医師のまま結び付き、結果が誰にも確認されずに埋もれる
 
 - 起こりうること：指示した医師が退職・休みで使っていない医師になった後に、その指示の結果が結び付く（確認する医師は指示の書き手。HZ-506 と同じ型）。
 - 害：正しい患者の結果が、誰にも確認されない。
-- 対策：M3-04 では結び付けを止めない（止めると結果が届かない）。M3-05 で確認の割り当ての付け替えと、使っていない医師が確認する結果の一覧を作る（設計メモ 11節）。
-- 確かめている試験：なし（M3-05 の試験）。
-- まだ確かめていないこと：M3-05 まで残る。
+- 対策：結び付けは止めない（止めると結果が届かない）。医師なら誰でも確認できる（#534、`lab-results-review.md` 3.3）。確認する医師によらない全部の未確認（`scope=all`）を医師なら誰でも開け、確認する医師が今 `lab_result.confirm` を持たない行（職種を外した職員）を先に並べ、件数（`reviewerInactiveCount`）を出す（6.6、7.3・7.4）。付け替えは REQ-604 の3。この対策は埋もれる危険を「減らす」もので、「防ぐ」ものではない。
+- 確かめている試験（#534。PR #874）：一覧受入 `LV10_mine_lists_only_reports_I_review_or_previously_reviewed_and_all_lists_every_pending_report_that_any_physician_can_review`・`LV10_a_report_whose_reviewer_lost_the_physician_role_is_reviewer_active_false_listed_first_counted_and_reviewable_by_another_physician`・`LV10_order_is_urgent_flag_first_then_oldest_pending_since_and_total_and_urgent_counts_are_correct_beyond_the_limit`・`LV11_pending_since_is_the_link_time_and_moves_to_the_correction_import_time_and_overdue_is_always_false_without_the_setting`・`LV11_with_the_setting_7_a_report_becomes_overdue_on_day_7_and_not_on_day_6`／日数設定 `LV11_*`（5件。読めない設定値は目立たせないに戻る、既定は値なし、医療機関ごと、管理者だけが変えられる）
+- まだ確かめていないこと：
+  - #84 までは、職種を外していない退職者を「使っていない医師」と見分けられない。休みは #84 の後も表せない。
+  - 目立たせる日数の既定は値なし（ADR-0014）で、ほかの医師が `scope=all` を開かなければ見つからない。
+  - 未確認の結果の一覧の画面（LP）と左の列の件数は作っていない（#534 の残り）。今は API の一覧だけで、医師が `scope=all` を開く画面の入口がない。
 
 ### HZ-528 結び付けの取消の後、前の患者に結果・確認・引用が残る。結び付け直しで確認が引き継がれる
 
 - 起こりうること：別の患者に結び付いた結果を取り消し、正しい患者に結び付け直す。
 - 害：前の患者の記録に別人の値が残り、それで判断する。前の患者で付けた確認が、結び付け直した結果の確認として読まれる。
 - 対策：取消は追記の行で、取り消した結び付けは「生きている結び付け」から外れ、報告は照合できなかった一覧に戻り、指示は「指示済み」に戻る。結び付け直しは新しい番号の結び付けで、前の結び付けを指すもの（確認・対応・引用）は引き継がない（設計メモ 3.4・6.4・11節）。
+- 対策（確認。#534、`lab-results-review.md` 5.4・5.5・6.5・6.7）：確認の行は結び付けを `(link_id, patient_id)`・`(link_id, report_id)` の複合の外部キーで指し、取り消した結び付けの確認は数えず、取り消した結び付けに確認を足せない（トリガー）。結び付け直しは新しい確認する医師の一覧に「未確認」で出る。確認済みの報告の結び付けを取り消すと、確認した医師に既読にするまで知らせ（`unlinkNotices`）、確認していない医師は既読にできない。過去の記録の時系列には生きている結び付けの報告だけが出る。
 - 確かめている試験：結果結付 `LR8_unlinking_returns_the_report_to_the_unmatched_list_and_the_order_to_Ordered_and_relinking_to_another_patient_gets_a_new_link_number_…`／結果実装 `LR10_a_next_visit_order_is_counted_on_the_next_visit_before_its_result_and_not_after_and_comes_back_when_the_link_is_undone`
-- まだ確かめていないこと：確認（M3-05）と記録への引用（M3-06）はまだない。取り消した結び付けの確認が外れること、引用した記録の書き手に知らせるかは、それぞれのチケットで確かめる。
+- 確かめている試験（確認。#534、PR #874）：一覧受入 `LV9_unlinking_a_reviewed_report_removes_it_from_the_previous_patient_and_notifies_each_reviewer_until_acked_and_others_cannot_ack`・`LV9_relinking_to_another_patient_starts_unreviewed_for_the_new_reviewer_and_the_previous_review_does_not_count`／確認受入 `LV8_reviewing_after_an_unlink_is_409_not_linked_and_with_the_old_link_no_after_relinking_is_409_link_conflict_and_nothing_is_written`／確認DB `LV8_db_rejects_a_review_whose_patient_or_report_differs_from_its_link_and_an_item_that_points_at_another_reports_value`・`LV8_db_rejects_a_review_on_an_unlinked_link_and_the_app_cannot_update_or_delete_reviews_items_or_acks`／確認順番 `LV16_reviewed_means_every_current_value_was_seen_on_the_live_link_and_unlinked_reports_never_show_in_any_order`／確認追加 `LV16_every_review_row_has_an_item_count_equal_to_its_item_rows_after_reviews_corrections_and_re_reviews`／表示訂正 `LV13_the_record_history_lists_live_linked_reports_for_physician_nurse_and_dietitian_but_not_for_the_clerk_and_never_unlinked_ones`／日数設定 `LV9_reading_the_pending_list_with_an_unlink_notice_adds_exactly_one_patient_viewed_for_the_previous_patient`。画面：結果画面「確認の間に結び付けが別の患者に移ったら、断られた知らせを報告の外に出し、報告を外して「もうこの患者の結果ではありません」を足す（13.5）」「取消だけ（409 lab-report-not-linked）で表の報告が残らないときも同じ知らせを出す」（PR #874 の臨床安全の必須 M3）。わざと壊す確かめ（PR #874 の本文）：確認の状態の照会で生きている結び付けの条件を外すと `LV9_relinking_…` が落ちた。確認の項目の複合の外部キーを外す変異は流していない（移行の書き換えになるため。`LV8_db_rejects_…` が外部キーの違反を直接照らす）。
+- まだ確かめていないこと：
+  - 記録への引用（M3-06）はまだない。引用した記録の書き手に知らせるかは、そのチケットで確かめる。
+  - 取消の知らせを画面で既読にする操作（13.7 の［確かめたと記録する］と確かめの窓）は作っていない（#534 の残り。HZ-546）。
+  - 取り消した前の患者を、今の患者の LX を開くたびに 7.2 が開く（PR #874 の臨床安全の推奨 R6）。前の患者の閲覧の記録がこの医師の名で残り、開く理由を求める設定では今の患者の報告を読めない・確認できないことがある。直す時期は関連する次の変更（architect に確かめる）。
 
 ### HZ-529 値の桁・単位を読み違える
 
@@ -1679,7 +1702,90 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 対策：値は届いた文字と数の両方を持ち、文字から数への変換は部品の書式の確かめの1か所に限る（4.3 の14・15、5.3）。指数表記・全角の数字は `field-invalid` で拒む。単位は換算せず届いたとおり持ち、空は「単位なし」（NULL にしない）。
 - 対策（書き出しの取り込み。#733）：書き出しの取り込みも数を書き出しから入れず、届いた文字（`valueText`）を部品の同じ1か所の変換（`LabResultFieldRules.TryParseNumber`。読み取りと同じ関数）に通して作る。数の書式に通らない文字は `value.invalid`、`valueNumeric` の項目を持つ行は知らない項目として拒む（`tenant-export.md` 20.4）。基準範囲は元の文字を持たないので、小数点以下6桁の10進の文字列で書き、JSON の数は受けない。確かめている試験：`Issue733LabExportTests.Lab_Import_RefusesAResultRowThatCarriesValueNumeric`、`Lab_RoundTrip_AllFifteenLabItemTypesSurviveExportAndImport`（`7.40`・`-0.5`・`0.123456`・`123456789` の文字と数が元と同じ）、細工 v4・v5・v13。
 - 確かめている試験：結果取込 `LR1_import_keeps_item_value_text_and_number_unit_reference_dates_and_source_and_round_trips_7_40_minus_0_5_and_empty_unit`・`LR14_comma_control_characters_invisible_characters_…`／結果実装 `LR4_a_rejected_file_changes_nothing_and_is_audited_once_…`（`1e3`）
-- まだ確かめていないこと：`<0.5` のような不等号つきの値は文字の値で、数として扱わない（設計メモ 14節の3。M3-05 で決める）。表示の桁の扱いは M3-05。
+- 対策（表示。#534、`lab-results-review.md` 6.1〜6.3・13.3・13.4）：不等号つきの値は文字の値で数として扱わない（グラフに点を出さず、比べは `not-compared`）。表示は届いた文字（`valueText`）のまま。数から文字を作り直さない。数はグラフの位置と基準範囲との比べにだけ使う。系列は（検査会社、項目の符号、単位）で分け、単位の違う値を同じ列に並べない（`otherUnitSeries` で別の単位の系列があることだけを知らせる）。
+- 確かめている試験（#534。PR #874）：表示訂正 `LV1_series_are_keyed_by_source_item_code_and_unit_so_percent_and_mmol_per_mol_and_empty_unit_never_share_a_column`・`LV2_reference_comparison_uses_only_the_lab_range_with_inclusive_bounds_and_the_lab_flag_is_returned_unchanged_even_when_they_disagree`（LV-20 の部分：`7.40`・`6.20`・`<0.5` が 7.1・7.2 の応答に届いた文字のまま出て、`7.40` の数が 7.4。7.3 の応答と `-0.5`・`0.123456` の文字の形は確かめていない）・`LV3_responses_have_no_target_value_converted_value_or_difference_fields_…`
+- まだ確かめていないこと：
+  - 画面で表と確かめの窓に `7.40` がそのまま出ることを名指しで確かめる試験はない（画面の試験の架空の応答は `7.40` を使い、LS-3 の試験は窓に `7.40` が並ぶことを見ている）。グラフ（`<0.5` に点を出さない）は作っていない（#534 の残り）。
+  - LX の「これまで」と LR の列の「単位が違う系列あり（…）」の添え書き（13.3。PR #874 の臨床安全の推奨 R3）は画面に作ったが、画面の試験はない。単位の違う値は並べないので読み違えは起きないが、添え書きが消えると別の単位の経過に気づけない。
+  - 検査会社をまたいで前の値を並べる危険は HZ-548。
+
+### 検査結果の表示と医師の確認（#534）
+
+`lab-results-review.md` 15.2 の (a)〜(h) と、PR #874 の臨床安全レビュー（必須 M2）で見つかった1件。試験の略号は「検査結果の取り込みと照合（#533）」の冒頭の段落。
+
+### HZ-540 検査会社の訂正を拒んだ後、検査会社が誤りと分かっている前の値が、今の値・確認済みのまま医師に出続ける
+
+- 起こりうること：検査会社が、識別の欄（患者番号・性別など）を変えた訂正、項目を取り下げた訂正、報告日の戻った訂正を送る。ZERO はファイルごと拒み、報告は前の改訂の値と「確認済み」のまま残る（15.2 の (a)。HZ-522 の「古い値で判断する」の裏側）。
+- 害：取り違え（識別が変わる訂正）なら別人の値で、項目の取り下げ・報告日の戻りなら誤りの値で、医師が説明・治療を判断する。
+- 対策：拒んだ訂正を子の行に残し、報告に「取り込めていない訂正」の印を付け、確認した医師に既読にするまで知らせる。既読にしても印は残る（`lab-results-review.md` 3.2、5.7、6.10、9節の「訂正を拒んだ後」）。印は文字で、報告の見出し・報告の並び・件数の行・「これまで」の各値（注意の形）・LR の表のます・過去の記録の検査結果の行に出す（13.3・13.4・13.6・13.10）。
+- 確かめている試験：表示訂正 `LV18_a_blocked_correction_marks_a_reviewed_report_everywhere_keeps_its_values_and_state_notifies_the_reviewer_until_acked_and_the_mark_survives_the_ack`・`LV18_after_unlinking_a_blocked_report_and_relinking_it_to_another_patient_the_mark_and_a_notice_follow_the_new_link`／確認追加 `LV18_a_doctor_who_reviewed_but_is_not_the_assigned_reviewer_is_notified_of_a_blocked_correction_and_can_ack_it_once`／結果画面「取り込めていない訂正の届いた日は日本時間の日付…（HZ-522）」「報告の並びの印は印ごとに分け…」／時系列の結果「検査結果の報告の行が混ざった応答でも、記録を出し、報告の行を値なしで、状態・訂正・印の文字つきで出す」
+- まだ確かめていないこと：正しい値を入れる道と印を閉じる操作がない（設計メモ 14節の3）。報告に分ける前に拒んだファイルには印が付かない。知らせの画面（左の列・LP）・グラフの点と読み上げ・「項目ごと」の表は作っていない（#534 の残り）。
+
+### HZ-541 指示した医師でない医師が確認し、指示した医師の一覧から黙って消える
+
+- 起こりうること：医師なら誰でも確認できる（3.3 の【推測】）ので、指示した医師Aの患者の報告を医師Bが確認する（15.2 の (b)）。
+- 害：医師Aが、自分の指示の結果が届き確認されたことを知らないまま、次の判断（追加の検査・説明）を漏らす。
+- 対策：7.2 の確認の履歴に医師・日時を残し、報告の表示に出す。確認の後に訂正で戻った報告は、前に確認した医師の一覧にも出す。409 `already-reviewed` の文は、自分か別の医師かを分けて書く（13.5）。
+- 確かめている試験：確認受入 `LV5_a_correction_of_one_item_returns_a_reviewed_report_to_pending_corrected_for_the_ordering_and_the_previous_reviewer_and_keeps_the_previous_review`／確認追加 `LV5_the_review_history_in_the_report_detail_names_the_value_versions_each_doctor_saw`／結果画面「409 already-reviewed の後は、読み直した確認の履歴から自分か別の医師かを分けて書く（byMe=…）」
+- まだ確かめていないこと：指示した医師への知らせは作っていない。本番前に決める（設計メモ 14節の2）。
+
+### HZ-542 誤って確認すると取り下げられず、一覧から消える
+
+- 起こりうること：医師が見ていない（見たつもりの）報告を確認済みにする（15.2 の (c)）。
+- 害：その報告が誰の一覧にも出なくなり、異常値への対応が漏れる。
+- 対策：確認はその報告を開いた表示からだけ行い、確かめの窓（LC）に患者の全部の識別・全項目の値・「取り消せません」の文を出し、最初のフォーカスは［やめる］にする（6.5、13.5）。
+- 確かめている試験：確認受入 `LV4_reviewing_records_the_reviewing_physician_and_time_removes_the_report_from_pending_and_does_not_change_any_value`／結果照合画面 `LS3_*`（2件。窓に出した値の ID で送る）。最初のフォーカスが［やめる］であることを名指しで確かめる画面の試験はない（PR #874 の画面の確認で手で見た）。
+- まだ確かめていないこと：確認の取り下げは作っていない。本番前に決める（設計メモ 14節の1。M3-07 と合わせて）。
+
+### HZ-543 検査会社の印と、ZERO が基準範囲と比べた印を取り違える
+
+- 起こりうること：検査会社の `H` と、ZERO の比べの `within` が食い違う（15.2 の (d)）。
+- 害：どちらかを相手のものと読み、異常を見落とす・正常を異常と読む。
+- 対策：比べは Orders の中の1か所で、検査会社の印は計算し直さず別の項目で返す（6.2）。画面は別の言葉（「検査会社の印：H」と「基準範囲より上」）・別の見た目・別の置き場で出し、色を付けない。範囲内の値には何も添えず、範囲がない数は「範囲なし」、文字の値は「比べていない」（13.4・13.6）。
+- 確かめている試験：表示訂正 `LV2_reference_comparison_uses_only_the_lab_range_with_inclusive_bounds_and_the_lab_flag_is_returned_unchanged_even_when_they_disagree`／結果画面「報告の並びの印は印ごとに分け、緊急の印は注意の形、範囲外は枠のラベルにする…」
+- まだ確かめていないこと：報告の表示と LR の表のますでの出し分け（「検査会社の印：H」「範囲なし」「比べていない」）を名指しで確かめる画面の試験はない（PR #874 で画面に作り、撮影で見た）。
+
+### HZ-544 確認の画面を開いた後に訂正・取消・結び付け直しが届き、古い値・古い結び付けのまま確認する
+
+- 起こりうること：医師が LX で報告を開き、確かめの窓を出している間に、訂正の取り込み・結び付けの取消・別の患者への結び付け直しが通る（15.2 の (e)）。
+- 害：医師が見ていない値（訂正の値）が確認済みになる。取り消した結び付け・別の患者の結果を確認する。断られたことに気づかず、別の人の値をこの患者の値として読み続ける。
+- 対策：ロックの下で `linkNo`・`patientId`・`resultIds` の集合を今と比べ、違えば 409 で何も書かない（6.5 の3〜5、5.4 のトリガー）。画面は、断られた知らせを報告の表示の外（報告の並びの上）に出し、読み直した報告がもうこの患者のものでなければ「この報告は、もうこの患者の結果ではありません。」を足す（13.5。PR #874 の臨床安全の必須 M3）。
+- 確かめている試験：確認受入 `LV7_a_review_with_the_result_ids_shown_before_a_correction_arrived_is_409_changed_since_view_and_nothing_is_written`・`LV7_a_review_and_a_correction_sent_at_the_same_time_never_leave_a_reviewed_report_with_a_value_the_physician_did_not_see`・`LV8_reviewing_after_an_unlink_is_409_not_linked_…`／確認DB `LV8_db_*`（2件）／確認順番 `LV16_reviewed_means_every_current_value_was_seen_on_the_live_link_and_unlinked_reports_never_show_in_any_order`／結果画面「確認の間に結び付けが別の患者に移ったら…」「取消だけ（409 lab-report-not-linked）で…」。わざと壊す確かめ（PR #874 の本文）：6.5 の5（値の集合の比べ）を外すと LV7 の2件が落ちた。
+- まだ確かめていないこと：409 `lab-report-changed-since-view` の文を画面で起こして見ていない（コードの文を設計の表と照らしただけ。PR #874 の画面の確認の「見ていないこと」）。
+
+### HZ-545 一覧・知らせの行で、ある患者の患者 ID と別の患者の氏名が組み合わさる、別の医療機関の報告・知らせが出る
+
+- 起こりうること：未確認の一覧・取消の知らせ・取り込めていない訂正の知らせの行を組み立てるときに、別の患者の識別情報が混ざる。別の医療機関の報告が出る（15.2 の (f)。HZ-010・HZ-011 の型）。
+- 害：別人の結果を開いて確認する。別の医療機関の患者の情報を見る。
+- 対策：行は行の患者 ID の患者の今の版から組み、表示が欠けたら応答全体を失敗にする（6.6、7.3）。別の医療機関の報告・知らせは「存在しない」と同じ応答（7節）。
+- 確かめている試験：一覧受入 `LV22_*`（2件）・`LV19_*`（3件）／`Issue534MissingBannerTests.cs` の `LV22_when_a_row_patients_banner_is_missing_…`。HZ-010・HZ-011 にも書いた。
+- まだ確かめていないこと：画面の側（LS-7）は、LP・知らせを作っていないので未確認（#534 の残り）。
+
+### HZ-546 結び付けの取消の知らせを誤って記録して消し、前の患者への訂正の連絡の判断が漏れる
+
+- 起こりうること：取り込めていない訂正の知らせを片付けるつもりで、隣の取消の知らせを記録する（15.2 の (g)）。
+- 害：取消をした報告は前の患者の表・時系列から消えているので判断の入口がなくなり、別の人の検査値を本人の値として伝えたままになる。
+- 対策：取消の知らせの記録だけ確かめの窓を出し、前の患者の識別と「元に戻せません」を出し、最初のフォーカスは［やめる］。知らせを種類ごとにまとめる（13.7）。サーバーは、確認していない医師の既読を 403 にする（6.7）。
+- 確かめている試験：一覧受入 `LV9_unlinking_a_reviewed_report_removes_it_from_the_previous_patient_and_notifies_each_reviewer_until_acked_and_others_cannot_ack`（サーバーの側）。画面の試験（LV-23 の 13.7 の部分）はない。
+- まだ確かめていないこと：知らせの画面と確かめの窓は作っていない（#534 の残り）。記録した取消の知らせを後から読み直す表示はない（置くなら 7.3 を広げるので architect の確かめが要る）。
+
+### HZ-547 検査会社が緊急の印を付けなかった危険な値が、範囲外のほかの値と同じ見た目で埋もれる
+
+- 起こりうること：高いカリウムに検査会社の `HH` が付かない（15.2 の (h)）。
+- 害：「基準範囲より上」の 1px の枠だけになり、医師が急ぎの対応を漏らす。
+- 対策：色を付けない。緊急の目立たせ方は検査会社の P・HH・LL の印に任せる（13.4）。ZERO 独自の閾値を持たないのは、医療機器プログラムに当たらない線を守るため（ADR-0007）。
+- 確かめている試験：なし。
+- まだ確かめていないこと：院内で独自の「至急の値」を持つか、検査会社からの電話連絡などの運用で補うかは医学的な判断で、オーナーの判断が要る。**本番前に見直す**（PR #874 の臨床安全レビューの「オーナーへの確認事項」）。
+
+### HZ-548 「これまで」の前の値に、別の検査会社の系列の値を並べる
+
+- 起こりうること：同じ患者に2つの検査会社（院内の分析装置を検査会社として登録したものと外注、検査会社の切り替えなど）の結果があり、項目の符号と単位が重なる。医師が LX で報告を開くと、「これまで」に別の検査会社の値が前の値として並ぶ（PR #874 の臨床安全の必須 M2。直す前の実装は系列を符号と単位だけで探していた）。
+- 害：符号は検査会社ごとの番号なので、別の検査（または別の測り方）の値を、この項目の前回の値として読み、経過を誤って判断する。REQ-603 の1 の「検査会社をまたいでつながない」が画面で破れる。
+- 対策：系列は（検査会社、項目の符号、単位）で分ける（6.1）。画面の「これまで」は、開いた報告の検査会社（7.2 の `source.sourceId`）・項目・単位が同じ系列だけで探す（13.3）。
+- 確かめている試験：表示訂正 `LV1_series_are_keyed_by_source_item_code_and_unit_…`（サーバーの系列の分け方）／結果画面「「これまで」は開いた報告と同じ検査会社の系列の値だけ（別の検査会社の同じ符号・単位の値を前の値にしない。6.1・REQ-603 の1）」
+- まだ確かめていないこと：LR のグラフ・「項目ごと」の表は作っていない（作るときに同じ鍵で系列を選ぶことを試験で確かめる）。
+
+過去の記録の画面への追記（#534。PR #874 の臨床安全の必須 M1）：時系列の口に検査結果の報告（`lab-report`）を足すと、知らない種類の行をすべて処方として読んでいた過去の記録の画面が応答全体を読めなくなり、検査結果のある患者で記録・処方が1件も出なくなった（見読性。前回の処方・経過を確かめないまま診療を進める）。PR #874 で、検査結果の行を別に読み、値を出さずに状態・訂正・印の文字つきで出すように直した（`lab-results-review.md` 13.10）。確かめている試験：時系列の結果「検査結果の報告の行が混ざった応答でも、記録を出し…」「検査結果を読めない職種で lab-report が除かれた種類に挙がっても、応答を読めなくしない」。まだ確かめていないこと：時系列に新しい種類を足すたびに、古い画面が応答全体を読めなくなる型は残る（画面の読み出しが知らない種類を拒む作り）。時系列の口に種類を足す変更では、その応答を読む画面（過去の記録の画面 H）の試験に新しい種類の行を混ぜる。
 
 HZ-501 への追記（#533）：結果が今結び付いている指示（`ResultAvailable`）は「本日の検査あり」に数えない（検査の指示メモ 3.2）。結果が来た検査をもう一度採らないため。間の受診で採った結果が予定の受診の前に結び付いた場合も、予定の受診に印は出ない。指示より前に採った検体を手で結び付けて印が消える経路は HZ-525、一部の検査だけの報告で印が消える経路は HZ-526。確かめている試験：結果実装 `LR10_a_next_visit_order_is_counted_on_the_next_visit_before_its_result_and_not_after_…`・`HZ501_a_result_drawn_at_an_in_between_visit_and_linked_before_the_planned_visit_…`。
 
@@ -1757,4 +1863,5 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-17：#882（PR #879 の臨床安全レビューの必須1）で、HZ-145 の「まだ確かめていないこと」に、K-I3 の「本日の受付」の添え書き（`insurance.md` 13.8）がまだないこと・理由・害と今の守り・いつ作るかを足した。添え書きの受入条件の案は `insurance.md` 13.8 に書いた。
 - 2026-12-17：PR #872（#819）の臨床安全の再確認の必須 S2 で、HZ-010 に、右の端に留めた受付一覧の状態の列が、狭い幅・ブラウザの拡大・縦のスクロールバーで患者を見分ける列を覆う危険と、患者を見分ける列と両方入るときだけ留める対策・通し試験・留めない幅を、HZ-146・HZ-501 にその対策と試験を書き添えた。推奨 R3 で、HZ-010 に性別を見るには横に送ることを書き添えた。
 - 2026-12-17：PR #872（#819）の画面の確認の必須 M1・M2 で、HZ-010・HZ-146・HZ-501 に、氏名・カナの長い患者のいる日は状態の列を狭める形で留める対策、氏名10字・カナ12〜13字の日の通し試験、留めない幅（狭める形の幅で決め直した値）を書き添え、試験の名前とそこで確かめたデータ・大きさを合わせた。
+- 2026-12-17：#534 の実装の PR #874 で、`lab-results-review.md` 15節を書き入れた（PR #874 の臨床安全レビューの必須 M4、画面の確認の必須10）。HZ-522（`report-changed` をなくし、訂正を値の版で受け、識別の欄・項目の欠け・報告日の戻りを拒んで印を付ける形に）・HZ-526（指示した検査の名前を並べる当座の手当て。LV-21 の試験はまだない）・HZ-527（医師なら誰でも確認でき、`scope=all` で使っていない医師の行を先に並べる。「減らす」対策）・HZ-528（確認の行の複合の外部キー・トリガー・取消の知らせ）・HZ-529（届いた文字のまま出す、不等号つきの値を数にしない、系列の鍵）を直した。HZ-006・007・008・010・011 に、検査結果の画面の LS-1〜LS-3 の画面の試験（`labResults.patientMatch.test.tsx`）とサーバーの LV-8・LV-19・LV-22 を結び付けた。15.2 の (a)〜(h) を HZ-540〜547 として、レビューで見つかった「検査会社をまたいで前の値を並べる」（必須 M2）を HZ-548 として足し、時系列に新しい種類を足すと過去の記録の画面が読めなくなる型（必須 M1）を追記した。番号は栄養指導の記録が使う予定の HZ-515〜519・HZ-530 以降と重ならないよう HZ-540 から振った。設計メモ 15節に振った番号を書いた。
 - 2026-12-17：#545（M3-16 受付一覧の残り）の設計メモの PR #901 の臨床安全レビューの必須 S1〜S4・推奨 R1・R3〜R5・R7 とコードレビューの必須 M1・M2 で、HZ-157〜166（手での戻し・表示名・絞り込み・自動の反映）を足した。HZ-109・HZ-115・HZ-127・HZ-129・HZ-142・HZ-152・HZ-153 の「M3-16 で」「M3 で」の記述を、設計で満たすこと（今日の受付で、会計連携の側に何も始まっていない「診察終了」だけ戻せる）と満たさないこと（ZERO の外での対応が続く）に書き直した（`reception-list-remaining.md` 15.3）。試験の名前は受入テストの PR で書き入れる。

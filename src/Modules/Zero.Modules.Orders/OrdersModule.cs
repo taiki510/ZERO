@@ -76,6 +76,8 @@ public static class OrdersModule
         "orders.lab_order", "orders.lab_order_content", "orders.lab_order_item", "orders.lab_order_version", "orders.lab_order_cancellation", // 検査の指示（#532、5.1節）
         "orders.lab_result_import", "orders.lab_report", "orders.lab_result", "orders.lab_result_link", "orders.lab_result_unlink",
         "orders.lab_result_import_rejection", // 検査結果（#533、lab-results-import.md 5節）
+        "orders.lab_report_correction", "orders.lab_result_review", "orders.lab_result_review_item", "orders.lab_result_unlink_ack",
+        "orders.lab_result_import_rejection_report", "orders.lab_result_blocked_correction_ack", // 検査結果の確認（#534、lab-results-review.md 5節）
         "orders.nutrition_request", "orders.nutrition_request_version", "orders.nutrition_request_cancellation",
         "orders.nutrition_request_acceptance", // 栄養指導の依頼（#537、lab-orders-and-nutrition-requests.md 5.1節）
     ];
@@ -107,6 +109,11 @@ public static class OrdersModule
         services.AddScoped<IPatientTimelineSource, LabOrderTimelineSource>();
         // 検査結果の取り込みと照合（#533、docs/specs/lab-results-import.md）。
         services.AddScoped<LabResultStore>();
+        services.AddScoped<IPatientTimelineSource, LabReportTimelineSource>(); // 検査結果（#534、lab-results-review.md 6.8）
+        // Orders の設定（目立たせる日数。lab-results-review.md 5.6）。Access の仮の置き場所 /api/settings が Kernel の口を通して使う。
+        services.AddScoped<OrdersSettingStore>();
+        services.AddScoped<Zero.Kernel.Settings.ITenantSettingWriter>(sp => sp.GetRequiredService<OrdersSettingStore>());
+        services.AddScoped<Zero.Kernel.Settings.ITenantSettingListing>(sp => sp.GetRequiredService<OrdersSettingStore>());
         // 栄養指導の依頼と管理栄養士の一覧（#537、docs/specs/lab-orders-and-nutrition-requests.md）：受付の取消の口（生きている依頼がある。6.5節）。
         // 記録の確定の口は上の OrderDraftsOfEncounter がまとめて返す。
         services.AddScoped<NutritionRequestStore>();

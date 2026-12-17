@@ -26,16 +26,25 @@ internal static class PermissionSettingEndpoints
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(16 * 1024)); // tenant-settings.md 8節
     }
 
-    private static async Task<IResult> ListAsync(AccessDbContext db, IUnitOfWork unitOfWork, CancellationToken cancellationToken)
+    private static async Task<IResult> ListAsync(
+        AccessDbContext db, IUnitOfWork unitOfWork, [FromServices] IEnumerable<ITenantSettingListing> listings, CancellationToken cancellationToken)
     {
         await unitOfWork.BeginAsync(cancellationToken);
         var rows = await db.PermissionSettingValues.AsNoTracking().ToListAsync(cancellationToken);
+
+        // ほかのモジュールが持つ設定（#534 の architect の答え）。中身の意味は知らず、区分 Permission の定義の後に並べるだけ。
+        var others = new List<TenantSettingListItem>();
+        foreach (var listing in listings)
+        {
+            others.AddRange(await listing.ListAsync(cancellationToken));
+        }
+
         await unitOfWork.RollbackAsync(cancellationToken);
-        return Results.Ok(PermissionSettings.All.Select(definition =>
+        var permissions = PermissionSettings.All.Select(definition =>
         {
             var row = rows.FirstOrDefault(r => r.Key == definition.Key);
             var effective = PermissionSettings.ReadStored(definition, row?.Value);
-            return new
+            return (object)new
             {
                 key = definition.Key,
                 category = "permission",
@@ -46,7 +55,21 @@ internal static class PermissionSettingEndpoints
                 source = row?.Value is null ? "default" : effective is null ? "failSafe" : "stored",
                 revision = row?.Revision ?? 0,
             };
-        }).ToList());
+        });
+        var moduleSettings = others.OrderBy(o => o.Key, StringComparer.Ordinal).Select(o => (object)new
+        {
+            key = o.Key,
+            category = o.Category,
+            valueType = o.ValueType,
+            min = o.Min,
+            max = o.Max,
+            unit = o.Unit,
+            defaultValue = o.DefaultValue,
+            value = o.Value,
+            source = o.Source,
+            revision = o.Revision,
+        });
+        return Results.Ok(permissions.Concat(moduleSettings).ToList());
     }
 
     private static async Task<IResult> PutAsync(

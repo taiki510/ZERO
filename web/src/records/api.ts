@@ -571,6 +571,47 @@ function parseHistoryLabOrder(x: unknown): HistoryLabOrder {
   }
 }
 
+/**
+ * 時系列に足した検査結果の報告（lab-results-review.md 6.8・13.10。#534）。値は返らない（報告の要約だけ）。読めるのは医師・看護師・管理栄養士。
+ * 知らない状態は「未確認」の側に倒す（確認済みと読ませない）。
+ */
+export type HistoryLabReport = {
+  readonly patientId: string
+  readonly reportId: string
+  readonly clinicalAt: string
+  readonly collectedOn: string
+  readonly reportedOn: string
+  readonly sourceName: string
+  readonly itemNames: string
+  readonly reviewState: 'pending' | 'pending-corrected' | 'reviewed'
+  readonly corrected: boolean
+  readonly hasUrgentFlag: boolean
+  readonly hasOutOfReference: boolean
+  readonly blockedCorrection: boolean
+}
+
+function parseHistoryLabReport(x: unknown): HistoryLabReport {
+  const f = rec(x)
+  const state = f.reviewState === 'reviewed' || f.reviewState === 'pending-corrected' ? f.reviewState : 'pending'
+  return {
+    patientId: str(f.patientId, '患者ID'),
+    reportId: str(f.reportId, '報告ID'),
+    clinicalAt: str(f.clinicalAt, '採取日'),
+    collectedOn: str(f.collectedOn, '採取日'),
+    reportedOn: str(f.reportedOn, '届いた日'),
+    sourceName: typeof f.sourceName === 'string' ? f.sourceName : '',
+    itemNames: typeof f.itemNames === 'string' ? f.itemNames : '',
+    reviewState: state,
+    corrected: f.correctionState === 'corrected',
+    hasUrgentFlag: f.hasUrgentFlag === true,
+    hasOutOfReference: f.hasOutOfReference === true,
+    blockedCorrection: isRecord(f.blockedCorrection),
+  }
+}
+
+/** 時系列の他のモジュールの項目のうち、画面が種類ごとに分けて読むもの（ここに挙げない種類は処方として読み、形が違えば止める）。 */
+const separatelyReadItemTypes = new Set(['preinterview', 'lab-order', 'lab-report'])
+
 export type HistoryOtherDraft = {
   readonly patientId: string
   readonly recordId: string
@@ -590,10 +631,12 @@ export type RecordHistory = {
   readonly prescriptions: readonly HistoryPrescription[]
   /** 確定した検査の指示（#532、lab-orders-ui.md 10節）。読めない職種には空。 */
   readonly labOrders: readonly HistoryLabOrder[]
+  /** 検査結果の報告（#534、lab-results-review.md 6.8・13.10）。値は返らない。読めない職種には空。 */
+  readonly labReports: readonly HistoryLabReport[]
   /** 予診（#531、preinterview.md 6.8）。今の版を、測った日時を診療の日時として持つ。管理栄養士には身長・体重だけ（withheld）。 */
   readonly preinterviews: readonly HistoryPreinterview[]
   /** 権限のため一覧に出さなかった項目の種類（中身・件数は返らない）。「ない」ではなく「見せていない」を伝えるのに使う。 */
-  readonly omittedItemTypes: readonly HistoryRecordType[]
+  readonly omittedItemTypes: readonly (HistoryRecordType | 'lab-report')[]
   readonly truncated: boolean
   readonly otherDrafts: readonly HistoryOtherDraft[]
 }
@@ -634,7 +677,7 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
     return {
       patientId: str(r.patientId, '患者ID'),
       omittedItemTypes: r.omittedItemTypes === undefined ? [] : list(r.omittedItemTypes).map((t) => {
-        if (t === 'physician_soap' || t === 'prescription' || t === 'preinterview' || t === 'lab-order') return t
+        if (t === 'physician_soap' || t === 'prescription' || t === 'preinterview' || t === 'lab-order' || t === 'lab-report') return t
         throw new UnexpectedResponseError('記録の種類の形が違います')
       }),
       truncated: r.truncated === true,
@@ -675,7 +718,8 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
         return { ...parsePreinterviewRow(f), patientId: str(f.patientId, '患者ID'), encounterId: str(f.encounterId, '受付ID'), clinicalAt: str(f.clinicalAt, '診療の日時'), author: staffRef(f.author) }
       }),
       labOrders: list(r.otherItems).filter((x) => isRecord(x) && x.recordType === 'lab-order').map(parseHistoryLabOrder),
-      prescriptions: list(r.otherItems).filter((x) => !(isRecord(x) && (x.recordType === 'preinterview' || x.recordType === 'lab-order'))).map((x): HistoryPrescription => {
+      labReports: list(r.otherItems).filter((x) => isRecord(x) && x.recordType === 'lab-report').map(parseHistoryLabReport),
+      prescriptions: list(r.otherItems).filter((x) => !(isRecord(x) && typeof x.recordType === 'string' && separatelyReadItemTypes.has(x.recordType))).map((x): HistoryPrescription => {
         const f = rec(x)
         if (f.recordType !== 'prescription') throw new UnexpectedResponseError('記録の種類の形が違います')
         // 状態と取消の印は必ず読む。取消した処方を「確定」と出さないため（HZ-139）。状態と取消の有無が食い違えば、出さずに止める。
