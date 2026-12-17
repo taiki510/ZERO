@@ -59,4 +59,4 @@ table.list td .st .mark.muted { border-color: transparent; color: var(--zero-col
 .soap-col { min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: var(--zero-panel-gap); }
 .soap-col > .notice { margin: 0; }
 /* 1600px 未満（記録の面と指示の面が縦に並ぶ）：知らせの分を指示の面から取り、SOAP の欄の高さ（V-02）を保つ */
-.write.with-notice { grid-template-rows: minmax(0, 2.6fr) minmax(0, 1fr); }
+.write.with-notice { grid-template-rows: minmax(0, 4.2fr) minmax(0, 1fr); }
