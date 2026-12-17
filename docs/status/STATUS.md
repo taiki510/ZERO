@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-17 PM の周 02:28 UTC 頃（clinical-safety #888 は要修正〔必須1：試験の表〕。architect #538 を直しに再起動。取り込めるPRなし）
+最終更新：2026-12-17 PM の周 02:33 UTC 頃（architect #538 が #888 を直して完了。clinical-safety #888 を再確認に起動〔前の結果 7a2fd43b、先端 cada3954〕。取り込めるPRなし）
 
 ## 今の段階
 
@@ -16,7 +16,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 
 ## 進行中
 
-担当（12-17 00:15〜02:20 UTC 起動）：developer #872（S2 の直し、opus・high）、devops #886（コードの要修正の直し）、developer #539（opus・high、土台 61d9928。PR #887 の衝突は解消済み、CI待ち）、developer #534（opus・high、#874 のブランチの続き）、architect #538（PR #888 の直し、02:27 起動）。担当は5（上限）。#888 は臨床安全が要修正（先端 7a2fd43b。必須1：設計メモ 11.1 の試験の表に NG-8・NG-5 の識別の試験を足す。推奨6件は文だけで足せるものを足す）。architect が直したら臨床安全を再確認（前の結果 7a2fd43b）。設計メモと ADR-0053 は区分2：週次報告で知らせる。画面の節は ux-designer が #752 の後に書く。Orders への移行は #534・#539 が main に入った後。
+担当（12-17 00:15〜02:32 UTC 起動）：developer #872（S2 の直し、opus・high）、devops #886（コードの要修正の直し）、developer #539（opus・high、土台 61d9928。PR #887 の衝突は解消済み、CI落ち〔バックエンド〕を扱い中）、developer #534（opus・high、#874 のブランチの続き）、clinical-safety-reviewer #888（再確認、02:32 起動）。担当は5（上限）。#888 は architect が直した（先端 cada3954。NG-5・NG-8 の試験を足し、推奨6件を足した）。臨床安全が再確認中（前の結果 7a2fd43b）。設計メモと ADR-0053 は区分2：週次報告で知らせる。画面の節は ux-designer が #752 の後に書く。Orders への移行は #534・#539 が main に入った後。
 - **main のCI**：5392c79（#877 の取り込み）で画面の試験1件が落ちた（`web/src/records/addendaReview.test.tsx` の UI-7-4・UI-4-2、focus。ファイルは #656 から変わらず、直前の main の CI は通過）。不安定な試験（#714 の類）か #879 の影響かを、失敗したジョブの再実行で切り分けた結果、再実行で通過した（不安定な試験。#714 の類）。また落ちたら devops に直させる。
 
 - **#534（段3、M3-05、リスクA）**：受入テスト #854（実装前の確かめは「足りる」）、実装 PR #874（サーバー側まで。前の CI は、バックエンドの2件と画面の受入テスト LS-1〜3 が、まだない画面を読んで落ちた。今は CI 待ち）。architect は設定の置き場に答え済み（案A修正。#534 のコメント）、devops は `DatabasePrivilegeRules.cs`・`DatabasePrivilegeManifest.cs` に6表を足し済み（a90b8cfe。関門のファイル。#874 に `gate-change-approved` が要る。コード・セキュリティの承認を先端に対して取ってから付ける）。developer-534（12-17 00:16 UTC 起動）が、architect の答えで LV3・LV11 の Pending を外し、LV9・LV13・LV22、画面（設計 #835）、PR 本文の直しを受け持つ。architect の勧めで、チケット2件の候補（ADR-0014 への設定の置き場の書き足し／Audit・CareSupport・BillingLink の設定を `GET /api/settings` の一覧に並べる）。落ちている2件の名前は CI の結果で確かめる。前の担当が見つけた「開発担当のコミット 4999a8d0 が受入テストの中身を変えている」点は、次の担当に完了の定義に照らして確かめさせる。ハザード一覧（設計15節）の更新は analyst。同じブランチに複数の担当を同時に動かさない（本文は developer が直す）。
