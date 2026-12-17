@@ -82,6 +82,35 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         });
     }
 
+    /// <summary>版19で足した受付の設定の変更の記録のファイル（#545、reception-list-remaining.md 10節）。</summary>
+    internal static readonly string[] ReceptionSettingFiles = ["reception/setting_change.ndjson"];
+
+    /// <summary>
+    /// 今の書き出しを、版18の形（受付の設定の変更の記録のファイルと目録の行、受付の遷移の requestId がない。#545 より前）に直す。
+    /// 古い版を名乗りながら新しいファイル・項目を持つ書き出しは拒まれるので、除いてから版を下げる（手での戻しのない場面に使う）。
+    /// </summary>
+    internal static void MakeVersion18(string folder)
+    {
+        foreach (var path in ReceptionSettingFiles)
+            File.Delete(Path.Combine(folder, path));
+        if (File.Exists(Path.Combine(folder, "reception/encounter_status_change.ndjson")))
+        {
+            Rewrite(folder, "reception/encounter_status_change.ndjson", rows =>
+            {
+                foreach (var row in rows) row.Remove("requestId");
+                return rows;
+            });
+        }
+
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 18;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => ReceptionSettingFiles.Contains((string?)f!["path"])).ToList())
+                files.Remove(entry);
+        });
+    }
+
     /// <summary>版18で足した検査結果の訂正・医師の確認・既読・拒んだ訂正の6つのファイル（#534、lab-results-review.md 12節）。</summary>
     internal static readonly string[] LabReviewFiles =
     [
@@ -97,6 +126,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     /// </summary>
     internal static void MakeVersion17(string folder)
     {
+        MakeVersion18(folder);
         foreach (var path in LabReviewFiles)
             File.Delete(Path.Combine(folder, path));
         foreach (var (file, field) in new[]
@@ -491,7 +521,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(18, (int?)ManifestOf(folder)["formatVersion"]); // #534（検査結果の訂正・確認）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
+        Assert.Equal(19, (int?)ManifestOf(folder)["formatVersion"]); // #545（手での戻しと受付の設定）で版19、#534（検査結果の訂正・確認）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();

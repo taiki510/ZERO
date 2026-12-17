@@ -256,9 +256,9 @@ public sealed class Issue534LabReviewExportTests : TenantExportTestBase
         foreach (var (table, rows) in original)
             Assert.True(rows.SequenceEqual(imported[table]), $"表 {table} の行が元と違う（元 {rows.Count} 行、取り込み先 {imported[table].Count} 行）");
 
-        // 6つのファイルがあり、目録の files に項目の種類つきで載る。形の版は18
+        // 6つのファイルがあり、目録の files に項目の種類つきで載る。形の版は18以上（#545 で19に上げた）
         var manifest = ManifestOf(folder);
-        Assert.Equal(18, (int)manifest["formatVersion"]!);
+        Assert.Equal(19, (int)manifest["formatVersion"]!);
         var listed = manifest["files"]!.AsArray().ToDictionary(f => (string)f!["path"]!, f => (string?)f!["itemType"]);
         foreach (var table in NewTables)
         {

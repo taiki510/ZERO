@@ -109,6 +109,7 @@ internal static class TenantExportTableCatalog
         ["reception.encounter_insurance_selection"] = Same("reception.encounter_insurance_selection"),
         ["reception.encounter_insurance_selection_member"] = Same("reception.encounter_insurance_selection_member"),
         ["reception.encounter_eligibility_check"] = Same("reception.encounter_eligibility_check"),
+        ["reception.setting_change"] = Same("reception.setting_change"), // 受付の設定（状態の表示名）の変更の記録（#545。形の版19）
 
         ["records.__ef_migrations_history"] = NotTenantData(Migrations),
         ["records.clinical_record"] = Same("records.clinical_record"),
