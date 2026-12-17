@@ -37,8 +37,16 @@ export function BillingSettingsScreen({ canUpdate }: { canUpdate: boolean }) {
     }
   }, [n, failureText])
 
-  if (settings === 'loading') return <p role="status">会計連携の設定を読み込んでいます…</p>
-  if ('error' in settings) return <Notice kind="error">{settings.error}</Notice>
+  // 読み込み中・読み込めなかったときも画面の見出しは出す（何の画面かを見失わない。experience-design.md 7節の V-01。
+  // 管理者のログインの直後の行き先になったので（3.5。#819）、読めなかったときもこの画面にいることが分かるようにする）。
+  if (settings === 'loading' || 'error' in settings) {
+    return (
+      <section aria-labelledby="billing-settings-title">
+        <h1 id="billing-settings-title">会計連携の設定</h1>
+        {settings === 'loading' ? <p role="status">会計連携の設定を読み込んでいます…</p> : <Notice kind="error">{settings.error}</Notice>}
+      </section>
+    )
+  }
 
   const trimmed = reason.trim()
   const target = choice ?? settings.receiptVisitOwner

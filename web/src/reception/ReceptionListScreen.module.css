@@ -1,0 +1,232 @@
+/*
+ * 受付一覧（画面R1）。器は一覧の型（docs/specs/experience-design.md 4節・5.3、visual-design.md 6節）。#819 の画面の設計。
+ * 本体の高さいっぱいに置き（Workspace の mainWork）、上から ①見出しの行 ②絞り込みの行 ③知らせ ④一覧 ⑤選んだ行の帯。
+ * ページはスクロールさせず、④の区画だけが縦横にスクロールする（3.1、UW-6-6）。①②③⑤は動かない。
+ */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+/* ① 見出しの行：1段目に画面の名前・診療日・件数・要対応の件数、2段目に何時時点・読み直し・受付を作る */
+.head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  /* 上下は刻み1（画面の設計は刻み2。1366×660 で一覧の2段の行を6行見せるため、帯と合わせて 16px を一覧に回した） */
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+/* 項目の間でだけ折り返す（項目の中では折り返さない） */
+.headLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.headItem {
+  white-space: nowrap;
+}
+
+.asOf {
+  color: var(--zero-color-text-muted);
+  white-space: nowrap;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+/* ② 絞り込みの行：左から項目を並べる（M3-16 の状態・担当医の絞り込みは、会計連携の左に入る） */
+.filters {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-5);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+.filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--zero-space-2);
+  white-space: nowrap;
+}
+
+.select {
+  box-sizing: border-box;
+  min-height: var(--zero-control-height);
+  padding: 0 var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-body);
+}
+
+.select:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+/* ③ 知らせ：一覧の区画の上に置き、一覧と一緒にスクロールさせない（出ている間は一覧が短くなる） */
+.notices {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-4) 0;
+}
+
+/* ④ 一覧：残りの高さを取り、この区画の中だけを縦横にスクロールする。列の見出しは表の部品が上に留める */
+.list {
+  /* 2段の行が多い一覧なので、ますの上下の余白を刻みの半分にする（V-05：1366×660 で6行。見た目の値の名前の中で選ぶ） */
+  --zero-table-cell-padding-y: var(--zero-space-half);
+  /*
+   * ますの左右の余白も刻み1にする（列の間は 8px）。1366 の幅で、患者を見分ける列（受付〜生年月日（年齢））と右の端に留める状態の列の間に、
+   * 縦のスクロールバー（約17px）より大きい余りを取るため（PR #872 の臨床安全の必須 S2）。余りがないと、行が多くて縦のスクロールバーが出た
+   * Windows の画面で状態の列を留められなくなる（覆わないよう部品が留めるのをやめ、状態の列が横に送る前の位置から外れる）。
+   */
+  --zero-table-cell-padding-x: var(--zero-space-1);
+  flex: 1 1 auto;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--zero-color-surface);
+}
+
+.message {
+  margin: 0;
+  padding: var(--zero-space-3) var(--zero-space-4);
+  color: var(--zero-color-text-muted);
+}
+
+/* 受付の列の「予約」（時刻と同じ段に 14px で並べる） */
+.appointment {
+  margin-left: var(--zero-space-2);
+  font-size: var(--zero-font-size-sub);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/*
+ * 状態の列：左に状態のラベル、その右に印（画面の設計は「1段目にラベル、2段目に印」。PR #872 の臨床安全の必須 S1 の直しで変えた）。
+ * 状態の列は一覧の右の端に留めるので（Table の stickyEnd）、列の幅を、1366 の幅でも患者を見分ける左の列（患者ID〜生年月日（年齢））を
+ * 覆わない幅に収める。その幅でラベルの下に印を置くと、印の多い行が3段になり V-05 の行の数に届かないため、ラベルを印の左に置く。
+ */
+.status {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--zero-space-1);
+}
+
+/*
+ * 印：横に並べ、入らなければ印の単位で次の行へ送る（印の中では折り返さない。#819 の画面の設計の④）。
+ * 幅は 14px の文字22.5個分に決めておく（一覧が横にはみ出すと表はどの列も最も狭い幅に縮めるので、最大でなく幅で決める）。
+ * 「要対応：記録はすべて取消」と「本日の検査あり」、「資格確認：…」と「保険：未選択」は、それぞれ1行に収まる。
+ */
+.marks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1);
+  width: calc(var(--zero-font-size-sub) * 22.5);
+}
+
+/* 資格確認と保険の印のまとまり：この2つは同じ行に並べる（#775 の1） */
+.markGroup {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  gap: var(--zero-space-1);
+}
+
+/*
+ * 状態の列を狭める形（表が data-sticky-end-fit="compact" を付けたとき。PR #872 の画面の確認の必須 M1）。
+ * 氏名・カナの長い患者がいて、今の形では患者を見分ける列と状態の列が区画に両方入らない日に、留めるのをやめる前に使う。
+ * 印の幅を、いちばん長い印（注意の形の「資格確認：確認できなかった」。14px の文字13個と余白・2px の枠）が入る 15字分に狭め、
+ * 資格確認と保険の印のまとまりも印の単位で折り返す（#775 の1 から外れるのは、この形のときだけ）。行は高くなるが、注意の印は横に送らずに見える。
+ */
+.list table[data-sticky-end-fit='compact'] .marks {
+  width: calc(var(--zero-font-size-sub) * 15);
+}
+
+.list table[data-sticky-end-fit='compact'] .markGroup {
+  flex-wrap: wrap;
+}
+
+/*
+ * 会計連携の列：この列だけ文で折り返してよい。ただし一覧は横にはみ出して細い列が押し縮められるので、文字10個分の幅は取る
+ * （「送れない（確定した記録がない）」を2行までに収め、3段の行を作らない。V-05 の行の数）。
+ */
+.billing {
+  display: block;
+  min-width: calc(var(--zero-font-size-body) * 10);
+}
+
+.billing > [data-mark] {
+  white-space: normal;
+}
+
+/* ⑤ 選んだ行の帯：本体の下に留める。上に 2px の濃い線 */
+.band {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  /* 上下は刻み1（見出しの行と同じ理由） */
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+
+.bandIdentity {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* ボタンの並び。ボタンの文字は折り返さず、入らないときはボタン単位で次の行へ送る（VD-5-8）。選んでいないときも高さを取る */
+.bandActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  min-height: var(--zero-control-height);
+}
+
+.bandNote {
+  margin: 0;
+  color: var(--zero-color-text-muted);
+}
+
+/* 取り消せない理由：ボタンの並びの次の行に、右へ寄せて 14px の補足の色で（VD-5-8 の (1)、VD-5-3）。理由のない行でも高さを取る */
+.bandHint {
+  margin: 0;
+  min-height: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense));
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+  text-align: right;
+}
