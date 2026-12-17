@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：結び付けの取消の知らせを確かめたと記録する窓（#534）</title>
+<link rel="stylesheet" href="lab.css">
+</head>
+<body>
+<!--
+  docs/specs/lab-results-review.md 13.7 の、結び付けの取消の知らせの［確かめたと記録する］を押した後の確かめの窓（下の一覧は lab-notices.html と同じ）。
+  取消をした報告は前の患者の表・時系列・一覧から消えるので、判断の入口はこの知らせだけ。記録すると消えて戻せないので重い操作として窓を出す
+  （PR #835 の臨床安全レビューの必須2。ui-guidelines.md 5節）。最初のフォーカスは［やめる］。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">開いている患者はいません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#" aria-current="page">未確認の結果（3件）</a></li>
+        <li class="indent"><a href="#">全部の未確認（6件）</a></li>
+        <li class="indent"><a href="#">知らせ（2件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>未確認の結果</h1>
+        <span>3件（うち検査会社の緊急の印あり 1件）</span>
+        <span class="sub">12:40 時点の内容</span>
+        <button>一覧を読み直す</button>
+        <span class="spacer"></span>
+      </div>
+      <div class="screen-body">
+        <div class="filters">
+          <span class="seg" role="group" aria-label="範囲">
+            <button aria-pressed="false">自分が確認する結果（3件）</button><button aria-pressed="false">全部の未確認（6件。確認する医師が使っていない 1件）</button><button aria-pressed="true">知らせ（2件）</button>
+          </span>
+          <span class="sub">あなたが確認する・確認した結果に起きたこと。確かめたと記録するまで出し続けます。</span>
+        </div>
+        <!-- 知らせ：既に確認した結果に起きたこと。確かめたと記録するまで出し続ける（設計メモ 6.7・6.10） -->
+        <!-- 知らせは種類ごとにまとめ、まとまりごとに小見出しを置く。取消のまとまりを上に（13.7。種類の違う知らせを取り違えて記録しない） -->
+        <section class="notices" aria-label="知らせ（2件）">
+          <h2 class="notice-group">結び付けの取消（1件）</h2>
+          <div class="notice caution" role="status">
+            <b>注意</b>
+            <div class="body">
+              <span><b>結び付けを取り消した結果</b>　前の患者：患者ID <span class="mono">0000102</span>　架空 春子（カクウ ハルコ）　<span class="mono">1961/07/02</span>（満65歳）　女　<span class="mark">同じ読みの患者あり</span></span>
+              <span>採取 2026/12/01　HbA1c ほか4項目。あなたが 12/03 10:15 に確認済みにした結果です。架空 花子（医事職員）が 12/11 16:02 に結び付けを取り消しました（理由：別の患者の検体だった）。</span>
+              <span>この結果をもとに患者に伝えたことがあれば、訂正の連絡が要るかを判断してください。</span>
+            </div>
+            <!-- 取消の知らせの記録だけは確かめの窓を出す（重い操作。見本 lab-notice-confirm.html） -->
+            <div class="acts"><button>確かめたと記録する</button></div>
+          </div>
+          <h2 class="notice-group">取り込めていない訂正（1件）</h2>
+          <div class="notice caution" role="status">
+            <b>注意</b>
+            <div class="body">
+              <span><b>取り込めていない訂正</b>　患者ID <span class="mono">0000101</span>　架空 春子（カクウ ハルコ）　<span class="mono">1958/03/14</span>（満68歳）　女　<span class="mark">同じ読みの患者あり</span>　<span class="state">確認済み</span>（あなたが確認）</span>
+              <span>採取 2026/10/17　架空検査センター。検査会社の訂正が 10/24 に届きましたが、取り込めていません（理由：前の報告にあった項目が欠けていた）。表の値は訂正の前の値です。訂正の中身は検査会社に確かめてください。</span>
+            </div>
+            <div class="acts"><button>結果を開く</button><button>確かめたと記録する</button></div>
+          </div>
+        </section>
+      </div>
+      <div></div>
+    </main>
+  </div>
+</div>
+<div class="dialog-backdrop" role="presentation">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+    <h2 id="dlg-title">結び付けの取消の知らせを確かめたと記録する</h2>
+    <div class="who">前の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000102</b>　<span class="mono">1961/07/02</span>（満65歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+    <p class="ctx">検査：採取 2026/12/01　HbA1c ほか4項目。あなたが 12/03 10:15 に確認済みにした結果</p>
+    <p class="ctx">取消：架空 花子（医事職員）　12/11 16:02（理由：別の患者の検体だった）</p>
+    <p>記録すると、この知らせは消え、元に戻せません。この結果をもとに患者に伝えたことがあれば、訂正の連絡が要るかを判断してから記録してください。</p>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy">記録する</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

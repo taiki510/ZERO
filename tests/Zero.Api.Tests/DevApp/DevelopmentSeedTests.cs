@@ -17,6 +17,9 @@ public sealed partial class DevelopmentSeedTests : AuthTestBase
 {
     private static readonly string[] Seed = [DevelopmentSeed.Command];
 
+    /// <summary>ログインできる架空の利用者（AllUsers）のほかに、患者の生成器の登録者「架空 データ生成」（dev-generator。#91）が1人入る。</summary>
+    private const int GeneratorUsers = 1;
+
     private static IConfiguration OwnerConfig(string connectionString) =>
         new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:ZeroMigration"] = connectionString })
@@ -37,7 +40,7 @@ public sealed partial class DevelopmentSeedTests : AuthTestBase
 
         Assert.Equal(0, await RunSeedAsync(TestHostEnvironment.Testing));
 
-        Assert.Equal(DevelopmentSeed.AllUsers.Count, await CountUsersAsync());
+        Assert.Equal(DevelopmentSeed.AllUsers.Count + GeneratorUsers, await CountUsersAsync());
         foreach (var user in DevelopmentSeed.AllUsers.Select(DevUser))
         {
             var browser = NewBrowser();
@@ -56,7 +59,7 @@ public sealed partial class DevelopmentSeedTests : AuthTestBase
         var output = new StringWriter();
         Assert.Equal(0, await RunSeedAsync(TestHostEnvironment.Testing, output));
 
-        Assert.Equal(DevelopmentSeed.AllUsers.Count, await CountUsersAsync());
+        Assert.Equal(DevelopmentSeed.AllUsers.Count + GeneratorUsers, await CountUsersAsync());
         Assert.Contains("すでに入っています", output.ToString(), StringComparison.Ordinal);
     }
 
@@ -135,7 +138,7 @@ public sealed partial class DevelopmentSeedTests : AuthTestBase
         var output = new StringWriter();
         Assert.Equal(0, await RunSeedAsync(TestHostEnvironment.Testing, output));
 
-        Assert.Equal(DevelopmentSeed.AllUsers.Count, await CountUsersAsync());
+        Assert.Equal(DevelopmentSeed.AllUsers.Count + GeneratorUsers, await CountUsersAsync());
         Assert.DoesNotContain("すでに入っています", output.ToString(), StringComparison.Ordinal);
     }
 

@@ -15,7 +15,7 @@ M2（共通中核）で作るもの（医療機関・認証・利用者・職員
 | --- | --- | --- | --- | --- | --- |
 | `Zero.Modules.Platform`（既存） | `platform` | システムの稼働状態、DBインスタンスの識別 | `instance` | 分けない（システム全体で1行） | 既存 |
 | `Zero.Modules.Tenancy` | `tenancy` | 医療機関の台帳（作成・有効・無効）、医療機関ごとの設定の保存と変更の記録（設定の型・キー・既定値は #81） | `tenant`、設定のテーブル（#81 で決める） | `tenant` は分けない（台帳そのもの）。設定は分ける | #82、#81 |
-| `Zero.Modules.Access` | `access` | 利用者（ログインの単位）、認証（パスワード・二要素・ロック・セッション・自動ロック）、職員、職種、操作ごとの権限、権限付与の申請と承認、管理者権限の一覧 | 利用者、二要素の登録、職員、職員の職種、権限の組み合わせ、権限変更の申請と承認 | 分ける | #83、#84、#85 |
+| `Zero.Modules.Access` | `access` | 利用者（ログインの単位）、認証（パスワード・二要素・ロック・セッション・自動ロック）、職員、職種、操作ごとの権限、権限付与の申請と承認、管理者権限の一覧、医療機関の届け出た情報（運用の台帳。処方箋・文書に刷る名称・所在地・医療機関コードなど。医療機関そのものは Tenancy） | 利用者、二要素の登録、職員、職員の職種、権限の組み合わせ、権限変更の申請と承認、医療機関の届け出た情報の版（`facility_profile_version`） | 分ける | #83、#84、#85、#910（ADR-0056 の決定4） |
 | `Zero.Modules.Audit` | `audit` | 業務の操作の記録と監査ログ（追記だけ）、改ざんの検出、検索（設計は ADR-0012 と `docs/specs/audit-integrity-chain.md`） | 監査ログ（`audit_entry`）、要約値（`chain_checkpoint`）、医療機関に結びつかない事象の記録（6節） | 分ける（医療機関に結びつかない事象の表を除く） | #86 |
 | `Zero.Modules.Patients` | `patients` | 患者の登録・検索・重複の疑い・基本情報の訂正・同一人物の疑いの印、アレルギー・既往・服薬歴、保険 | 患者、患者の基本情報の版、同一人物の疑いの印、アレルギー、既往、服薬歴、保険 | 分ける | #87、#88、#89、#90 |
 
@@ -59,6 +59,7 @@ Zero.Api     →  すべて（組み立てるだけ）
 - 新しいモジュール（M3 の診療録・受付・処方など）は、Kernel・Audit・Access・Patients を参照してよい。M3 の設計メモで向きを足す。
   - M2.5 で Reception・Records・BillingLink と模擬の相手 `Zero.ReceiptSystem.Mock` を足した（`Patients ← Reception ← Records ← BillingLink`。`docs/specs/visit-flow.md` 4.1節、ADR-0023）。
   - M3-04（#533）で、検査結果のファイルの読みの部品 `Zero.LabResultFiles` を足した（`Orders → Zero.LabResultFiles`。部品は何も参照しない。`docs/specs/lab-results-import.md` 3.2節、ADR-0045）。
+  - #91 で、架空患者データの生成器 `Zero.SyntheticData` を足した（`Zero.SyntheticData → Kernel, Audit, Patients`。モジュールではなく、表・スキーマ・エンドポイントを持たない。Access・Tenancy は参照せず、参照されてよいのは Zero.Api だけ。中身は `internal` で、`InternalsVisibleTo` で Zero.Api と試験にだけ見せる。`docs/specs/synthetic-patients.md` 3.1節）。患者の登録の公開の口 `IPatientRegistrar` を参照してよい製品のアセンブリは Patients と `Zero.SyntheticData` だけ（構造の試験が確かめる）。
 - この向きは、各プロジェクトの参照を読む自動テスト（#82 で置く。`tests/Zero.Api.Tests` で、アセンブリの参照の一覧を上の表と比べる）で確かめる。
 
 ## 4. 公開する型とメソッドの概略

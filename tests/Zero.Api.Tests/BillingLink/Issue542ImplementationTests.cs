@@ -36,7 +36,7 @@ public sealed class Issue542ImplementationTests : Issue542Base
         var response = await ConfirmSettlementAsync(s.Clerk, c.EncounterId, c.PatientId, InquiryIdOf(inquiry));
         var text = await response.Content.ReadAsStringAsync(Ct);
         Assert.True(response.StatusCode == HttpStatusCode.OK, text);
-        Assert.DoesNotContain("48217", text, StringComparison.Ordinal);
+        IdentifierNoise.AssertNumberNotShown("48217", text); // GUID・日付と重なっても落ちない（#705）
         Assert.Equal("manual", (string?)JsonNode.Parse(text)!["confirmation"]!["mode"]);
         await AssertSettledAsync(c.EncounterId);
 
@@ -176,7 +176,7 @@ public sealed class Issue542ImplementationTests : Issue542Base
         Assert.Equal("found", (string?)settlement["state"]);
         Assert.Equal((string?)inquiry["inquiredAt"], (string?)settlement["inquiredAt"]);
         var text = list.ToJsonString();
-        Assert.DoesNotContain("48217", text, StringComparison.Ordinal);
+        IdentifierNoise.AssertNumberNotShown("48217", text); // GUID・日付と重なっても落ちない（#705）
         Assert.DoesNotContain(invoice, text, StringComparison.Ordinal);
 
         // 次の照会で決められなくなった（伝票の組が2つ）：一覧も最新の結果に変わる（古い found を残さない）。

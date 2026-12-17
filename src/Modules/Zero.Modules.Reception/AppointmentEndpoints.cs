@@ -283,13 +283,13 @@ internal static partial class AppointmentEndpoints
     // ---- 作成（7.1節） ----
 
     private sealed record CreateRequest(
-        Guid RequestId, PatientId Patient, AppointmentStore.Content Content, bool SameDayAcknowledged, bool IdentityLinkAcknowledged);
+        Guid RequestId, PatientId Patient, AppointmentStore.Content Content, bool SameDayAcknowledged, bool IdentityLinkAcknowledged, EncounterId? SourceEncounter);
 
     private static async Task<IResult> CreateAsync(
         JsonElement body, HttpContext context, AppointmentStore store, IPatientDirectory patients, IStaffDirectory staff, IUnitOfWork unitOfWork,
-        IAuditRecorder recorder, CancellationToken ct)
+        IAuditRecorder recorder, IEncounterDirectory encounters, CancellationToken ct)
     {
-        var input = RequestBody.Read(body, ["requestId", "patientId", .. ContentFields, "sameDayAcknowledged", "identityLinkAcknowledged"]);
+        var input = RequestBody.Read(body, ["requestId", "patientId", .. ContentFields, "sameDayAcknowledged", "identityLinkAcknowledged", "sourceEncounterId"]);
         if (!Guid.TryParse(input.String("requestId", "予約の識別子が正しくありません"), out var requestId) || requestId == Guid.Empty)
         {
             input.Errors["requestId"] = ["予約の識別子が正しくありません"];
@@ -299,6 +299,21 @@ internal static partial class AppointmentEndpoints
         var content = ReadContent(input, required: true);
         var sameDay = input.Bool("sameDayAcknowledged", "同じ日の予約の確かめの形が正しくありません");
         var acknowledged = input.Bool("identityLinkAcknowledged", "同一人物の疑いの確かめの形が正しくありません");
+
+        // 目安から取る予約の、目安を記録した受付（任意。next-visit-guide.md 6.6）。保存しない。
+        EncounterId? source = null;
+        if (input.Has("sourceEncounterId"))
+        {
+            if (EncounterId.TryParse(input.String("sourceEncounterId", "目安の受付の指定が正しくありません"), out var sourceId))
+            {
+                source = sourceId;
+            }
+            else
+            {
+                input.Errors["sourceEncounterId"] = ["目安の受付の指定が正しくありません"];
+            }
+        }
+
         if (input.ErrorResult() is { } invalid)
         {
             return invalid;
@@ -313,15 +328,71 @@ internal static partial class AppointmentEndpoints
         var request = new CreateRequest(requestId, patient!.Value,
             new AppointmentStore.Content(content.ServiceDate!.Value, content.StartTime!.Value, content.DurationMinutes!.Value, content.Department!.Value,
                 content.Physician, content.Kind!, content.Memo),
-            sameDay, acknowledged);
+            sameDay, acknowledged, source);
         await unitOfWork.BeginAsync(ct);
-        return await CreateCoreAsync(request, context, store, patients, staff, unitOfWork, retried: false, ct);
+        return await CreateCoreAsync(request, context, store, patients, staff, unitOfWork, encounters, recorder, retried: false, ct);
+    }
+
+    /// <summary>
+    /// 目安の受付の照らし（next-visit-guide.md 6.6 の1〜4）。冪等キーの照らしより前に置き、送り直しでも今回の本文で確かめる（別の患者の受付を添えた送り直しを 200 にしない）。
+    /// 通れば null。本文に受付・目安の中身・患者を入れない。
+    /// </summary>
+    private static async Task<IResult?> CheckSourceEncounterAsync(
+        CreateRequest request, IEncounterDirectory encounters, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
+    {
+        if (request.SourceEncounter is not { } sourceId)
+        {
+            return null;
+        }
+
+        var source = await encounters.GetAsync(sourceId, ct);
+        if (source is null)
+        {
+            // 別の医療機関の受付も実在しない受付と同じ本文（REQ-703）。
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status404NotFound, "source-encounter-not-found", "次回の目安の受付が見つかりません");
+        }
+
+        if (source.PatientId != request.Patient)
+        {
+            // 取り違えの未遂（HZ-204）：何も書かず、拒否の記録を新しいトランザクションで残す（患者は受付の行の値）。
+            await unitOfWork.RollbackAsync(ct);
+            using var timeout = new CancellationTokenSource(DenialRecordTimeout);
+            await recorder.RecordFailureAsync(
+                new AuditEvent(AuditAction.ReceptionAppointmentCreated, AuditOutcome.Denied)
+                {
+                    Patient = source.PatientId,
+                    Target = new AuditTarget(AuditTargetType.Encounter, AuditTargetId.From(sourceId.Value)),
+                },
+                timeout.Token);
+            return Problem(StatusCodes.Status409Conflict, "appointment-source-patient-mismatch",
+                "次回の目安の受付の患者と、予約の患者が違います。受付一覧から選び直してください");
+        }
+
+        if (source.Status == EncounterStatus.Cancelled)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status409Conflict, "source-encounter-cancelled", "次回の目安の受付は取り消されています");
+        }
+
+        if (request.Content.ServiceDate <= source.ServiceDate)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Problem(StatusCodes.Status422UnprocessableEntity, "appointment-not-after-source-encounter", "次回の目安の受付の日より後の日にしてください");
+        }
+
+        return null;
     }
 
     private static async Task<IResult> CreateCoreAsync(
         CreateRequest request, HttpContext context, AppointmentStore store, IPatientDirectory patients, IStaffDirectory staff, IUnitOfWork unitOfWork,
-        bool retried, CancellationToken ct)
+        IEncounterDirectory encounters, IAuditRecorder recorder, bool retried, CancellationToken ct)
     {
+        if (await CheckSourceEncounterAsync(request, encounters, unitOfWork, recorder, ct) is { } sourceRejected)
+        {
+            return sourceRejected;
+        }
+
         // 冪等キーの照らしは、業務の確かめより先（送り直しが、1回目に自分が作った予約に当たって 409・422 にならないように。6.6節 v0.5）。
         if (await store.ByRequestIdAsync(store.CurrentStaff, request.RequestId, ct) is { } existing)
         {
@@ -382,7 +453,7 @@ internal static partial class AppointmentEndpoints
             {
                 await unitOfWork.RollbackAsync(ct);
                 await unitOfWork.BeginAsync(ct);
-                return await CreateCoreAsync(request, context, store, patients, staff, unitOfWork, retried: true, ct);
+                return await CreateCoreAsync(request, context, store, patients, staff, unitOfWork, encounters, recorder, retried: true, ct);
             }
 
             await unitOfWork.RollbackAsync(ct);
@@ -399,7 +470,7 @@ internal static partial class AppointmentEndpoints
             // 同じ requestId を同時に送った。やり直して同じ鍵の結果を読み直す（visit-flow.md 6.0 の最後の決まり）。
             await unitOfWork.RollbackAsync(ct);
             await unitOfWork.BeginAsync(ct);
-            return await CreateCoreAsync(request, context, store, patients, staff, unitOfWork, retried: true, ct);
+            return await CreateCoreAsync(request, context, store, patients, staff, unitOfWork, encounters, recorder, retried: true, ct);
         }
 
         await unitOfWork.CommitAsync(ct);

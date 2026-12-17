@@ -13,6 +13,9 @@
 #            利用者ごとに残して使い回す（続けて呼んでも、同じ刻みのワンタイムコードを使い回さない）
 #   deps     画面の依存部品を入れる（web で npm ci。browse・e2e・album・ui-book の前に要る。#799）
 #   logs     アプリのログ（docker compose logs の引数をそのまま渡せる。例: logs --tail 50）
+#   generate <医療機関コード> <人数> <種>
+#            架空の患者を足す（#91・#849。運用者の手順 --generate-synthetic-patients を移行のサービスで動かす）。同じ種なら同じ患者に
+#            なり、もう一度流しても増えない。人数は 1〜50000、種は 0 以上の整数。本番の構成では動かない。先に up しておく
 #   psql     作業コピーのDBに psql でつなぐ（管理用の利用者。引数はそのまま psql に渡す）
 #   stop     止める（コンテナとDBの中身は残す。up で再開）
 #   down     コンテナを消す（DBの中身は残す）
@@ -349,7 +352,8 @@ print_info() {
                       ほかに医師の2人目 dev-doctor-b（架空 医師B。代表症例の医師B。#396）
   パスワード        : $DEV_PASSWORD（全員共通。開発専用の値）
   ワンタイムコード  : scripts/dev-app.sh code で出す（同じ利用者で続けてログインするときは code --next）
-  患者              : まだ入っていない（患者のモジュール #87 と生成器 #91 の後）
+  患者              : 架空の患者が30人入っている（生成器 #91。姓が「架空」で始まる。登録した職員は「架空 データ生成」。カナの先頭「カクウ」で探せる。
+                      同じ種で同じ患者になり、もう一度入れても増えない）
   レセコンの受付    : 模擬の相手が、どの医療機関でも、その日に初めて触れたときに2件置く（#429。billing-link-m3.md 6.6）
                       RS0001（カクウ　レセタロウ・1960-04-01 と合う）、RS0002（合わない）。診療科 01・医師 D0001
                       上の氏名カナ・生年月日で患者を画面から登録し、RS0001 を対応づけると、持ち主が receipt_system の流れを試せる
@@ -583,7 +587,16 @@ cmd_e2e() {
   local out
   out="$(screens_dir)"
   printf 'dev-app: ブラウザの通し試験を流します（失敗したときの画面と記録の置き場：%s/test-results）\n' "$out"
-  browser_run "$out" browser node /web/node_modules/@playwright/test/cli.js test "$@"
+  local rc=0
+  browser_run "$out" browser node /web/node_modules/@playwright/test/cli.js test "$@" || rc=$?
+  if (( rc != 0 )); then
+    # 試験が落ちたとき、アプリのログも置き場に残す（試験の画面側は 500 などの結果しか見えず、原因の例外が分からない。#714）。
+    # 架空のデータの環境のログで、患者情報は出さない決まり。置けなくても試験の結果は変えない。
+    mkdir -p "$out/test-results" 2>/dev/null || true
+    compose logs --no-color --tail 3000 app > "$out/test-results/app.log" 2>&1 || true
+    printf 'dev-app: 試験が落ちたので、アプリのログを %s/test-results/app.log に残しました\n' "$out" >&2
+  fi
+  return "$rc"
 }
 
 cmd_album() {
@@ -775,6 +788,13 @@ case "${1:-}" in
     ;;
   login) cmd_login "${2:-}" ;;
   logs) shift; compose logs "$@" app ;;
+  generate)
+    shift
+    [[ "$#" -eq 3 ]] || die "使い方: scripts/dev-app.sh generate <医療機関コード> <人数> <種>（例: generate kakuu-dev 100 7）"
+    app_url >/dev/null || die "起動していません（先に scripts/dev-app.sh up）"
+    # up の --seed-dev-data と同じく、移行のサービス（所有者の接続と環境名 LocalCompose）で動かす。本番の構成で止める確かめは手順の側にある
+    compose run --rm --no-deps app-migrate --generate-synthetic-patients "$1" "$2" "$3"
+    ;;
   psql) shift; compose exec db psql -U zero -d zero "$@" ;;
   stop) compose stop ;;
   down) compose down --remove-orphans ;;

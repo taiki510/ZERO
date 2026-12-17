@@ -91,8 +91,10 @@ public sealed class Issue533LabResultOrderIndependenceTests : Issue533LabResultT
                     {
                         if (accessions.Count == 0) break;
                         var existing = accessions[random.Next(accessions.Count)];
-                        var changed = (await ImportAsync(c.S.Clerk, File([R($"OC{serial++:D3}", "", "", c.Today), rowsOf[existing]("9.99")])));
-                        Assert.Equal("report-changed", CodeOf(changed));
+                        // 識別の欄（性別）を変えた訂正は拒む（#534 の lab-results-review.md 6.4。値だけの訂正は受けるようになった）
+                        var changed = (await ImportAsync(c.S.Clerk, File([R($"OC{serial++:D3}", "", "", c.Today),
+                            rowsOf[existing]("9.99").Replace(",M,", ",F,", StringComparison.Ordinal)])));
+                        Assert.Equal("report-identity-changed", CodeOf(changed));
                         expectNoChange = true;
                         break;
                     }

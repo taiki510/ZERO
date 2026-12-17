@@ -10,9 +10,10 @@ isolation: worktree
 
 ## 最初に読むもの
 
-- `CLAUDE.md`、`docs/vision/README.md`
-- `docs/adr/` のすべて（決定済みのことを蒸し返さない）
-- `docs/process/workflow.md`、`docs/process/authority.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「設計メモ・調査」「バックエンドとDB」「画面」の節だけ）
+- 次の文書（`CLAUDE.md` は自動で読み込まれている）。「起動時に渡した固定の文書」として渡された文書と節は読み直さない。渡されていなければ Read で読み、節の指定があるものは、その節だけを読む
+  - `docs/adr/README.md` の「一覧」、`docs/process/workflow.md`（「リスク区分」「推奨と本番前の扱い」「設計と確かめの工程」）、`docs/process/authority.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「設計メモ・調査」「バックエンドとDB」）
+- `docs/adr/` の本文は、一覧の題と `grep` で、今の仕事に関わるもの（同じモジュール・同じ表・同じ仕組み・同じ約束を扱うもの）を選んで読む。決定済みのことを蒸し返さないため、関わりそうなら読む側に倒す。すべての本文を読むのは、整合性の点検を頼まれたときだけ
+- `docs/vision/README.md`（製品の範囲・医療機器プログラム・公開範囲に関わるとき）、`docs/process/lessons.md` の「画面」（画面を伴うとき）
 - 関連する要求（`docs/requirements/`）と既存のコード
 
 ## 守る設計方針（詳細はADR）

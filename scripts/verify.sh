@@ -34,6 +34,22 @@ source .claude/hooks/verify-state.sh
 verify_root="$(git rev-parse --show-toplevel 2>/dev/null || true)"
 verify_start_state="$(verify_worktree_state || true)"
 
+# 実装前の受入テストのブランチか（#881。workflow.md の「1件の作業の流れ」2）。ブランチ名が test/ で始まり、main との差（未コミットを含む）が
+# 試験と文書だけのとき。判定は CI と同じ scripts/ci-select-jobs.sh の規則（acceptance=true）を使う。判定できないときは false（ふつうに全部流す）。
+# 外すのは、バックエンドの Status=Pending の試験と、画面の試験（vitest）だけ。ビルド・lint・型検査・スクリプトの試験は流す
+verify_acceptance=false
+verify_branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+if [[ "$verify_branch" == test/* ]]; then
+  verify_base="$(git merge-base origin/main HEAD 2>/dev/null || true)"
+  if [[ -n "$verify_base" ]]; then
+    verify_changed="$({ git -c core.quotePath=false diff --no-renames --name-only "$verify_base"; git ls-files --others --exclude-standard; } 2>/dev/null)"
+    if printf '%s\n' "$verify_changed" | scripts/ci-select-jobs.sh pull_request "$verify_branch" --files 2>/dev/null | grep -qx 'acceptance=true'; then
+      verify_acceptance=true
+      echo "verify: 実装前の受入テストのブランチ（$verify_branch）。Status=Pending のバックエンド試験と画面の試験（vitest）は流しません（#881）"
+    fi
+  fi
+fi
+
 step "コンテナイメージの固定（ワークフローと compose.yaml の一致。検査そのものの試験も含む）"
 scripts/test-check-image-pins.sh
 
@@ -47,9 +63,29 @@ dotnet restore --locked-mode
 step "重い試験の枠を取る（バックエンドのビルドと試験。同時に流す数の上限）"
 heavy_slot_acquire "バックエンドのビルドと試験"
 step "バックエンド: ビルド（警告はエラー）"
-dotnet build --no-restore -c Release 9>&-
+# 出力はファイルに受けてから表示する（パイプにすると、dotnet が裏に残す MSBuild のノードが出力の口を持ったままで、終わりを待ち続けうる）
+build_log="$(mktemp)"
+build_rc=0
+dotnet build --no-restore -c Release >"$build_log" 2>&1 9>&- || build_rc=$?
+cat "$build_log"
+# MSBuild の子プロセスが異常終了した（MSB4166。資源の不足とみられる。#881）ときだけ、ビルドサーバーを止め、並列度を下げて1回だけ流し直す。
+# コンパイルの誤り・警告（エラー扱い）では流し直さない。流し直しても落ちれば、そのまま失敗にする
+if (( build_rc != 0 )) && grep -q 'MSB4166' "$build_log"; then
+  echo "verify: MSBuild の子プロセスが異常終了しました（MSB4166）。ビルドサーバーを止め、並列度を2に下げて1回だけ流し直します。"
+  dotnet build-server shutdown 9>&- || true
+  dotnet build --no-restore -c Release -maxcpucount:2 9>&-
+elif (( build_rc != 0 )); then
+  rm -f "$build_log"
+  exit "$build_rc"
+fi
+rm -f "$build_log"
 step "バックエンド: テスト"
-with_remote_flag dotnet test --no-build -c Release 9>&-
+if [[ "$verify_acceptance" == true ]]; then
+  # 実装前の受入テストのブランチ（#881）：実装がないと落ちる前提の試験（Status=Pending）だけを外す。ビルド・ほかの試験は流す
+  with_remote_flag dotnet test --no-build -c Release --filter-not-trait "Status=Pending" 9>&-
+else
+  with_remote_flag dotnet test --no-build -c Release 9>&-
+fi
 heavy_slot_release
 
 step "重い試験の同時実行の上限の試験（使い捨ての枠の置き場で、待つ・待ちの上限・止められた担当の枠が外れる）"
@@ -85,6 +121,9 @@ scripts/test-dev-app.sh
 step "チケットごとの総量の記録の試験（偽の gh と偽の担当の記録）"
 scripts/test-ticket-metrics.sh
 
+step "PMの周の初めの状況確認の試験（偽の gh と偽の担当）"
+scripts/test-pm-status.sh
+
 step "クラウドのセッションで使う gh の代わりの試験（偽の gh api）"
 scripts/cloud/test-gh-rest.sh
 
@@ -98,7 +137,11 @@ step "役割ごとの関門のフックの試験（Agent ツールで動かし�
 .claude/hooks/test-agent-role.sh
 
 step "画面: lint・型検査・テスト・ビルド"
-(cd web && npm ci --no-audit --no-fund && npm run check)
+if [[ "$verify_acceptance" == true ]]; then
+  (cd web && npm ci --no-audit --no-fund && npm run lint && npm run typecheck && npm run build)
+else
+  (cd web && npm ci --no-audit --no-fund && npm run check)
+fi
 
 if [[ "${1:-}" == "--full" ]]; then
   step "重い試験の枠を取る（コンテナのビルドとブラウザの通し試験。同時に流す数の上限）"

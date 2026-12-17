@@ -132,6 +132,7 @@ ADR-0016 の「右のモジュールは左のどれを参照してもよいが�
 | `IEncounterRecordPresence` | Reception | Records | 受付を取り消せるか（記録の有無） | 起動を止める |
 | `IEncounterBillingStatusSource` | Reception | BillingLink | 受付一覧に連携の状態を出す | 起動を止める |
 | `IReceiptSystemAdapter` | BillingLink | 模擬の相手（M4 で ORCA の部品） | レセコンとのやりとり | 起動を止める |
+| `IEncounterRevertBlockers`（#545） | Reception | BillingLink | 受付の状態を手で戻してよいか（会計連携の側で何か始まっていれば止める。`reception-list-remaining.md` 5.2） | 起動を止める |
 
 「起動を止める」口は、受付の取消と一覧の正しさがそれに頼るため（記録の有無が分からないまま取り消させない）。起動時の確かめは、各モジュールの `Add<名前>Module` の後に `Zero.Api` が DI の登録を確かめて行う。
 
@@ -503,7 +504,7 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 | 送信の操作 | BillingLink → `BillingSubmittedAsync` | `examination_finished` → `awaiting_billing` | 変えずに成功（送り直し・照会） | 409 `encounter-cancelled` |
 | 受付を取り消す | Reception（7.1） | `accepted`・`pre_examined`・`in_examination` → `cancelled`（記録・予診がないときだけ。409 の本文 `remainingRecordKinds`） | `examination_finished` 以降は 409 `encounter-has-records`（記録があるため） | 変えずに成功（同じ理由・同じ職員の二度押し）か 409 |
 
-状態は後ろへは戻らない（手での戻しは M3、理由つき。10.1）。 「会計済みにする」（`awaiting_billing`・`examination_finished` → `settled`）の行は `billing-link-m3.md` 14.3（#542）。
+状態は後ろへは戻らない（手での戻しは M3、理由つき。10.1。#545 で `docs/specs/reception-list-remaining.md` 4節・ADR-0055 に決めた：`cause = 'manual_revert'` で、予診済み・診察中・診察終了から一つ前の段へだけ戻す）。 「会計済みにする」（`awaiting_billing`・`examination_finished` → `settled`）の行は `billing-link-m3.md` 14.3（#542）。
 
 ### 6.2 記録の確定（#245）
 
@@ -782,6 +783,7 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 ### 10.1 受付の残り（状態の手での戻し、予診済み・栄養指導中、名前の設定）
 
 - 手での戻しは、`encounter_status_change` の `cause` に `'manual'` を足し、`reason` を必須にする CHECK を足す。表の形は変わらない。
+  - #545 で `docs/specs/reception-list-remaining.md`（ADR-0055）に決めた：符号は `manual_revert`、二重送信の鍵 `request_id` の列を足す（表の形はこの列だけ変わる）。戻せる組・会計連携の事実で止める口（`IEncounterRevertBlockers`）・表示名の設定（`reception.status_labels`）・一覧の自動の反映は同メモを正とする。
 - 状態を足す（`pre_examined` など）は、`to_status` の CHECK と Reception の遷移の表と順位に足す。いまの状態の行と複合の外部キーはそのまま。
 - 名前の設定（REQ-105 の4）は、符号を変えずに表示名だけを設定（ADR-0014）で持つ。会計連携が使う符号は消せない、を Reception の遷移の表で守る。
 - 予約からの受付（REQ-103 の1）は、`reception.appointment` を足し、受付に `appointment_id`（NULL 可）を足す。#306 で決めた（`docs/specs/appointments.md`、ADR-0031）：予約は `reception.appointment`・`appointment_event`・`appointment_state` の3つで持ち、受付の `appointment_id` は受付を作るときだけ入れ、外部キーに患者を含める。受付の取消（6.4）は結び付いた予約を「予約済み」に戻し、記録の確定（6.2）は予約を「受診済み」にする（どちらも Reception の中）。ロックの順は appointments.md 6.6。
@@ -804,6 +806,8 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 - 版の閲覧・出力：`record_version` をそのまま読む。
 
 ### 10.4 代行入力・看護記録・栄養指導の記録・受付なしの記録
+
+> 栄養指導の記録は #538（ADR-0053）で `docs/specs/nutrition-records.md` に決めた（種類 `nutrition_guidance`、時間・形の列と版のトリガー、種類ごとの別の API と操作 `record.nutrition.write`）。細部は同メモを正とする。
 
 - `record_type` と `record_context` の CHECK に値を足す。代行入力は `record_draft` と `record_version` に `entered_by`（入力者）と `instructing_physician`（指示した医師）を足し、5.2 の `finalized_by = author` の CHECK を置き換える（版の表の CHECK の置き換えは所有者の移行で行い、既存の行は条件を満たす）。
 

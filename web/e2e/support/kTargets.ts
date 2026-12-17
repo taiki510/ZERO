@@ -1,0 +1,43 @@
+// 場面ごとの手数の目標（体験の設計 docs/specs/experience-design.md 6節の K-01〜K-10）。#857
+// 通し試験（case01.e2e.ts）の出力で、場面の数と並べて読むための写し。合否にはしない（6節の「合否ではなく」）。
+// 表との一致は kTargets.test.ts が6節の表から読んで確かめる。6節を直したら、ここも直す。
+
+export type KTarget = {
+  readonly id: string
+  /** 目標：入力を除く操作 */
+  readonly operations: number
+  /** 目標：画面の移り変わり */
+  readonly screenChanges: number
+}
+
+export const K_TARGETS: readonly KTarget[] = [
+  { id: 'K-01', operations: 4, screenChanges: 1 },
+  { id: 'K-02', operations: 3, screenChanges: 1 },
+  { id: 'K-03', operations: 3, screenChanges: 0 },
+  { id: 'K-04', operations: 3, screenChanges: 0 },
+  { id: 'K-05', operations: 4, screenChanges: 0 },
+  { id: 'K-06', operations: 2, screenChanges: 0 },
+  { id: 'K-07', operations: 3, screenChanges: 1 },
+  { id: 'K-08', operations: 4, screenChanges: 1 },
+  { id: 'K-10', operations: 6, screenChanges: 1 },
+  { id: 'K-09', operations: 5, screenChanges: 1 },
+]
+
+/** case01.e2e.ts の場面（id の頭の番号）と K の対応。対応する K がない場面は載せない。 */
+const SCENE_TO_K: Readonly<Record<string, { k: string; note?: string }>> = {
+  '1': { k: 'K-01' },
+  '4': { k: 'K-02', note: '場面は患者を探す手順を含むため、目標より多くなる' },
+  '7': { k: 'K-06', note: '今は記録だけの確定（処方・指示は含まない）' },
+  '9': { k: 'K-08' },
+}
+
+export type SceneTarget = KTarget & { readonly sceneNote?: string }
+
+/** 場面の id（「1 受付」など）に対応する K と目標。なければ null。 */
+export function targetForScene(sceneId: string): SceneTarget | null {
+  const m = /^(\d+)(?:\s|$)/.exec(sceneId)
+  const hit = m === null ? undefined : SCENE_TO_K[m[1]]
+  if (hit === undefined) return null
+  const t = K_TARGETS.find((k) => k.id === hit.k)
+  return t === undefined ? null : { ...t, sceneNote: hit.note }
+}

@@ -72,6 +72,8 @@ internal static class TenantExportTableCatalog
         ["access.auth_setting"] = Excluded("settings"),
         ["access.permission_setting"] = Excluded("settings"),
         ["access.permission_setting_change"] = Excluded("settings"),
+        // 医療機関の届け出た情報の版（#910、prescription-slips.md 13節。tenant-export.md 22節、形の版20）。全列を書き出す。
+        ["access.facility_profile_version"] = Same("access.facility_profile_version"),
 
         ["audit.__ef_migrations_history"] = NotTenantData(Migrations),
         ["audit.audit_entry"] = Same("audit.audit_entry"), // 記録庫として（4.1節）
@@ -148,6 +150,16 @@ internal static class TenantExportTableCatalog
         ["orders.lab_result_link"] = Same("orders.lab_result_link"),
         ["orders.lab_result_unlink"] = Same("orders.lab_result_unlink"),
         ["orders.lab_result_import_rejection"] = Same("orders.lab_result_import_rejection"),
+        // 検査結果の訂正・医師の確認・既読・拒んだ訂正（#534、lab-results-review.md 12節。形の版18から）
+        ["orders.lab_report_correction"] = Same("orders.lab_report_correction"),
+        ["orders.lab_result_review"] = Same("orders.lab_result_review"),
+        ["orders.lab_result_review_item"] = Same("orders.lab_result_review_item"),
+        ["orders.lab_result_unlink_ack"] = Same("orders.lab_result_unlink_ack"),
+        ["orders.lab_result_import_rejection_report"] = Same("orders.lab_result_import_rejection_report"),
+        ["orders.lab_result_blocked_correction_ack"] = Same("orders.lab_result_blocked_correction_ack"),
+        // Orders の設定（#534、lab-results-review.md 5.6・12節。継続管理の前例どおり、変更の記録を書き出し、いまの値は作り直す）
+        ["orders.setting"] = Rebuilt,
+        ["orders.setting_change"] = Same("orders.setting_change"),
         // 栄養指導の依頼（#537）。範囲の外のまま #733 より先に main に入ったので、#733 で検査と一緒に入れた（tenant-export.md 20節、#733 の受入条件1。PR #766 の PM の回答）
         ["orders.nutrition_request"] = Same("orders.nutrition_request"),
         ["orders.nutrition_request_draft"] = Same("orders.nutrition_request_draft"),
@@ -165,6 +177,11 @@ internal static class TenantExportTableCatalog
         ["orders.disease_content"] = Same("orders.disease_content"),
         ["orders.disease_content_modifier"] = Same("orders.disease_content_modifier"),
         ["orders.disease_version"] = Same("orders.disease_version"),
+        ["orders.disease_cancellation"] = Same("orders.disease_cancellation"), // 病名の取消（#470、diseases.md 15.9）
+        // 次回の目安と版（#539、next-visit-guide.md 5.5。tenant-export.md 21節、形の版19）。設定 orders.next_visit_guide.overdue_after_days の置き場所
+        // orders.setting・orders.setting_change は #534 の行（上）のとおり書き出す。
+        ["orders.next_visit_guide"] = Same("orders.next_visit_guide"),
+        ["orders.next_visit_guide_version"] = Same("orders.next_visit_guide_version"),
 
         ["billing_link.__ef_migrations_history"] = NotTenantData(Migrations),
         ["billing_link.patient_link"] = Same("billing_link.patient_link"),

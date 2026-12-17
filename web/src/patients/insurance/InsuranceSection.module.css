@@ -1,0 +1,168 @@
+/* 画面Cの節I（保険・資格確認。docs/specs/insurance.md 13.4節）。見た目の値は tokens.css の変数だけを使う（visual-design.md）。 */
+
+.off {
+  margin-block: var(--zero-space-3);
+}
+
+.message:focus {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.kind {
+  margin-block-start: var(--zero-space-3);
+}
+
+.kindHead {
+  display: flex;
+  align-items: center;
+  gap: var(--zero-space-2);
+}
+
+.kindHead h3 {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+.item {
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-control);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  margin-block: var(--zero-space-2);
+  background: var(--zero-color-surface);
+}
+
+.item p {
+  margin-block: var(--zero-space-1);
+}
+
+/* 取り消した保険：灰の地と「取消」のラベル（UI-4-5）。打ち消し線は使わない。 */
+.retracted {
+  background: var(--zero-color-voided-subtle);
+}
+
+.name {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 番号・日付は等幅の数字（VD-3-1。資格確認書と1字ずつ見比べるため。13.3節）。 */
+.numbers {
+  font-family: var(--zero-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.done {
+  margin-inline-start: var(--zero-space-2);
+  font-weight: var(--zero-font-weight-regular);
+  color: var(--zero-color-success);
+}
+
+/* レセコンとの確かめ待ち：左の太い注意の線と、文字の見出しで見分ける（色だけにしない。13.4節）。 */
+.pending {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2);
+  border-inline-start: calc(var(--zero-border-width-strong) * 2) solid var(--zero-color-caution-border);
+  padding: var(--zero-space-1) var(--zero-space-2);
+  margin-block: var(--zero-space-1);
+  background: var(--zero-color-caution-subtle);
+}
+
+.pending:focus {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2);
+  margin-block-start: var(--zero-space-2);
+}
+
+/* 入力の段 I1（押したボタンの位置に開く。13.5節）。 */
+.stage {
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  padding: var(--zero-space-3);
+  margin-block: var(--zero-space-2);
+  background: var(--zero-color-surface);
+}
+
+.stage h4 {
+  margin: 0 0 var(--zero-space-2);
+  font-size: var(--zero-font-size-heading-3);
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
+  gap: var(--zero-space-2) var(--zero-space-3);
+  align-items: start;
+}
+
+.radios {
+  border: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-3);
+  align-items: center;
+}
+
+.radios legend {
+  font-weight: var(--zero-font-weight-bold);
+  padding: 0;
+  margin-block-end: var(--zero-space-1);
+  width: 100%;
+}
+
+.error {
+  width: 100%;
+  color: var(--zero-color-safety);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 別の職員の訂正（13.10節）：文字で両方の値を出す（色だけにしない）。 */
+.other {
+  margin: var(--zero-space-1) 0 0;
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-bold);
+  color: var(--zero-color-caution);
+}
+
+.verify {
+  margin-block-start: var(--zero-space-3);
+}
+
+.history {
+  margin-block-start: var(--zero-space-4);
+  border-block-start: var(--zero-border-width) solid var(--zero-color-border);
+  padding-block-start: var(--zero-space-2);
+}
+
+.history h3 {
+  font-size: var(--zero-font-size-heading-3);
+  margin: 0 0 var(--zero-space-2);
+}
+
+.historyItem h4 {
+  margin: var(--zero-space-2) 0 var(--zero-space-1);
+  font-size: var(--zero-font-size-body);
+}
+
+.versions {
+  margin: 0;
+  padding-inline-start: var(--zero-space-5);
+}
+
+.versions p {
+  margin-block: var(--zero-space-half);
+}

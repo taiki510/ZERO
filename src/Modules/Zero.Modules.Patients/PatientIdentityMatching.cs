@@ -49,6 +49,13 @@ public interface IPatientIdentityMatching
 
     /// <summary>患者IDごとの今の版の識別情報。見えない患者は辞書に入らない。</summary>
     Task<IReadOnlyDictionary<PatientId, PatientMatchIdentity>> GetCurrentAsync(IReadOnlyCollection<PatientId> ids, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// （患者、基本情報の版の番号）ごとの識別情報（lab-results-review.md 4節。結び付けた時点の版と今の版の食い違いを示すため）。
+    /// 見えない患者と、ない版は辞書に入らない。
+    /// </summary>
+    Task<IReadOnlyDictionary<(PatientId Patient, int Version), PatientMatchIdentity>> GetByVersionsAsync(
+        IReadOnlyCollection<(PatientId Patient, int Version)> references, CancellationToken cancellationToken);
 }
 
 internal sealed class PatientIdentityMatching(PatientQueries queries, IUnitOfWork unitOfWork) : IPatientIdentityMatching
@@ -89,6 +96,36 @@ internal sealed class PatientIdentityMatching(PatientQueries queries, IUnitOfWor
         await unitOfWork.BeginAsync(cancellationToken);
         var rows = await ReadAsync(queries.Db.Patients.AsNoTracking().Where(p => list.Contains(p.Id)), cancellationToken);
         return rows.ToDictionary(r => r.PatientId);
+    }
+
+    public async Task<IReadOnlyDictionary<(PatientId Patient, int Version), PatientMatchIdentity>> GetByVersionsAsync(
+        IReadOnlyCollection<(PatientId Patient, int Version)> references, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(references);
+        var result = new Dictionary<(PatientId Patient, int Version), PatientMatchIdentity>();
+        var wanted = references.ToHashSet();
+        if (wanted.Count == 0)
+        {
+            return result;
+        }
+
+        var ids = wanted.Select(r => r.Patient).Distinct().ToList();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var rows = await (from p in queries.Db.Patients.AsNoTracking()
+                          join v in queries.Db.Versions.AsNoTracking() on p.Id equals v.PatientId
+                          where ids.Contains(p.Id)
+                          select new { p.Id, p.PatientNumber, v.Name, v.NameKana, v.BirthDate, v.Sex, v.Version, VersionId = v.Id }).ToListAsync(cancellationToken);
+        foreach (var r in rows)
+        {
+            var key = (r.Id, r.Version);
+            if (wanted.Contains(key))
+            {
+                result[key] = new PatientMatchIdentity(r.Id, new PatientNumber(r.PatientNumber), r.Name, r.NameKana, r.BirthDate, SexCodes.Parse(r.Sex), r.Version,
+                    DemographicsVersionId.From(r.VersionId));
+            }
+        }
+
+        return result;
     }
 
     private async Task<List<PatientMatchIdentity>> ReadAsync(IQueryable<PatientRow> patients, CancellationToken ct)

@@ -160,6 +160,36 @@ public abstract partial class TenantExportTestBase
         }), HttpStatusCode.Created);
     }
 
+    /// <summary>
+    /// 基本の場面（7.3節）の病名の取消（#470、diseases.md 15.9）：受付に病名（糖尿病性腎症。版1だけ）を付け、同じ受付から区分 other で取消す。
+    /// 病名の取消の表に行がある場面にする（行の比較・網羅の試験が取消の表を見逃さないように）。<see cref="SeedBaseDiseaseAsync"/> で病名のマスタを読み込んだ後に呼ぶ。
+    /// 病名は Issue554・Issue470 の試験の病名（ZD0001〜ZD0004）と基本の場面の病名（ZD0005）と重ならないものにする。
+    /// Issue470 の取消の場面（p1・p2）と分けるため、別の患者（p4）の、取り消さない受付に付ける。
+    /// </summary>
+    protected internal static async Task SeedBaseDiseaseCancellationAsync(TestTenant tenant, Browser physician, string encounterId, string patientId, TestDatabase db)
+    {
+        var release = (await TextsAsync(db, "SELECT id::text FROM orders.master_release WHERE tenant_id = @t AND kind = 'disease' AND version = @v",
+            ("t", tenant.Id), ("v", CatalogDiseaseVersion))).Single();
+        var added = await RxOkAsync(await physician.PostAsync($"{Enc}/{encounterId}/diseases", new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId,
+            ["disease"] = new JsonObject
+            {
+                ["name"] = new JsonObject { ["coded"] = true, ["releaseId"] = release, ["code"] = "ZD0006" },
+                ["modifiers"] = new JsonArray(),
+                ["startedOn"] = "2025-06-01",
+                ["suspected"] = false,
+                ["primary"] = false,
+                ["outcome"] = new JsonObject { ["kind"] = "none" },
+            },
+        }), HttpStatusCode.Created);
+        await RxOkAsync(await physician.PostAsync($"/api/diseases/{(string)added["diseaseId"]!}/cancel", new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId, ["versionId"] = (string)added["versionId"]!,
+            ["cause"] = "other", ["reason"] = "架空の取消理由：二重に付けた（基本の場面）",
+        }), HttpStatusCode.OK);
+    }
+
     // ---- 処方の操作（通常の API） ----
 
     private static async Task<JsonNode> RxOkAsync(HttpResponseMessage response, params HttpStatusCode[] expected)

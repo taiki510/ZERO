@@ -158,6 +158,13 @@ export function UiBook() {
               <Mark kind="caution">選び直しが要る：販売中止</Mark>
               <Mark kind="neutral">本日の検査あり</Mark>
             </div>
+            <p className={styles.caption}>受付一覧の行の資格確認（5.4節。「確認済み」だけ枠なしの控えめな文字。#819）：</p>
+            <div className={styles.row}>
+              <Mark kind="caution">資格確認：確認できなかった</Mark>
+              <Mark kind="neutral">資格確認：一部未確認</Mark>
+              <Mark kind="neutral">資格確認：未記録</Mark>
+              <Mark kind="muted">資格確認：確認済み</Mark>
+            </div>
           </section>
 
           <section aria-labelledby="book-notice" className={styles.section}>

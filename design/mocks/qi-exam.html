@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：診察画面の参照の面の問診のまとまりと、処方の面の申告の行（#546）</title>
+<link rel="stylesheet" href="qi.css">
+</head>
+<body>
+<!--
+  docs/specs/questionnaire-intake.md 17.8・17.9 の見本（診察画面X。器は experience-design.md 5.2。見本 visual/exam.html の上に足したもの）。
+  場面：2026/12/17 10:35。医師の架空 一郎が 10:08 に診察を始めた。看護師が 10:04 に確認済みにした問診を、医事職員が 10:11 に直した（アレルギーの申告を「あり」から「なし」に）。
+  医師の画面は 60 秒ごとの読み直しで、開き直さずに知らせを出している。値・氏名はすべて架空。
+  確かめる点：(1) 参照の既定のタブ「本日と前回」の「本日」の組で、問診のまとまりの見出し・アレルギー・服用中の薬が、スクロールせずに見える（V-QI-11）。
+            (2) 処方の面で、帯2と同じ読みのアレルギーの文（台帳）と同じ行の右に、患者の申告の囲みが別の形で出る。処方の最初の2行がまだ見える（V-03。V-QI-04）。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:35 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">未確認の結果（3件）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#">基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a></li>
+          <li class="indent"><a href="#">予診</a></li>
+          <li class="indent"><a href="#">問診（未確認・変更あり）</a></li>
+          <li class="indent"><a href="#" aria-current="page">診察</a></li>
+          <li class="indent"><a href="#">会計連携</a></li>
+          <li><a href="#">過去の記録</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>診察　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span>本日 09:55 受付　糖尿病内科　担当 架空 一郎　再診</span>
+        <span>受付の状態 <span class="state plain">診察中</span></span>
+        <span class="spacer"></span>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="exam-grid">
+          <section class="pane" aria-label="参照">
+            <div class="tabs" role="tablist" aria-label="参照の面">
+              <button role="tab" aria-selected="true">本日と前回</button>
+              <button role="tab">前回まで</button>
+              <button role="tab">検査結果（未確認 1）</button>
+              <button role="tab">病名・既往歴</button>
+            </div>
+            <div class="content">
+              <h3 class="group">本日（2026/12/17）</h3>
+              <!-- 問診のまとまり：予診の上に置く（見落とすと取り違えや処方の判断に響く申告を、最初に目に入る位置へ）。見出しに 日付・本日・状態 -->
+              <section class="ref-block" aria-label="問診（患者の申告）">
+                <div class="group-title">
+                  <h2>問診（患者の申告）　本日 09:58</h2>
+                  <span class="state unconfirmed">未確認（変更あり）</span>
+                </div>
+                <div class="mark timing start" role="status">診察を始めた後に問診が変わりました：書き写しを直した（10:11）</div>
+                <div class="ref-row"><span class="k">アレルギー（申告）</span><b>なし</b><span class="state">変わった</span><span class="sub">確認済みの時点（10:04）は あり：ペニシリン（発疹）</span></div>
+                <div class="ref-row"><span class="k">服用中の薬（申告）</span><span class="unanswered">未入力</span></div>
+                <div class="ref-row"><span class="k">主訴（申告）</span>のどが渇く。体がだるい</div>
+                <div class="ref-row sub">前の確認：架空 看子（看護師）10:04　<span class="mark same">書き写しと同じ職員</span></div>
+                <div class="ref-row sub">画像 1枚　<button class="quiet">問診票を見る</button></div>
+              </section>
+              <hr class="soft">
+              <h2>予診　本日 10:03　<span class="state">記録済み</span>　<span class="sub">記録：架空 看子 看護師</span></h2>
+              <div class="kv">
+                <span>血圧</span><span class="num">138/82 mmHg</span><button class="quiet">O欄に引用</button>
+                <span>脈拍</span><span class="num">72 /分</span><button class="quiet">O欄に引用</button>
+                <span>体重</span><span class="num">58.4 kg</span><button class="quiet">O欄に引用</button>
+              </div>
+              <h3 class="group">前回から（本日でない）</h3>
+              <h2>検査結果　前回（採取 11/14、届いた日 11/16）<span class="state unconfirmed">未確認</span></h2>
+              <div class="kv"><span>HbA1c</span><span class="num">7.4 %</span><button>結果を開く</button></div>
+            </div>
+          </section>
+
+          <div class="write">
+          <section class="soap" aria-label="記録（SOAP）">
+            <div class="soap-head">
+              <span class="state draft">下書き</span>
+              <span>保存しました（10:30）</span>
+              <span>診療の日時 2026/12/17 09:55 <button>直す</button></span>
+              <span class="spacer"></span>
+            </div>
+            <div class="soap-fields">
+              <div class="field"><label>S（患者の訴え）</label><div class="box">のどの渇き、だるさ。間食が増えた。</div></div>
+              <div class="field"><label>O（診察・検査で分かったこと）</label><div class="box"><span class="quote">血圧 138/82 mmHg（本日 予診）</span></div></div>
+              <div class="field"><label>A（評価）</label><div class="box"></div></div>
+              <div class="field"><label>P（計画）</label><div class="box"></div></div>
+            </div>
+          </section>
+          <section class="pane" aria-label="今回の指示">
+            <div class="tabs" role="tablist" aria-label="指示の面">
+              <button role="tab" aria-selected="true">処方（下書き 2）</button>
+              <button role="tab">検査の指示（0）</button>
+              <button role="tab">病名</button>
+            </div>
+            <div class="content">
+              <!-- 台帳の文（帯2と同じ読み）と、患者の申告の行は、同じ行に並べる（高さを足さない。V-03）。申告の行は別の形（枠は1px、色なし、先頭に「患者の申告：」）。「なし」は確認の状態を問わず出さない。ここに出ているのは、確認済みの時点の「あり」から「なし」に変わった場合だけの形で、前の値を必ず添える（17.9 の表）。確認済みの時点の値は、読みの confirmation.confirmedStandardAnswers から出す（60秒ごとの読み直しで履歴を読まない。17.8・17.14） -->
+              <div class="allergy-row">
+                <div class="allergy-line">アレルギー：あり　薬：架空抗菌薬K（発疹）</div>
+                <div class="declared" role="status">
+                  <span><span class="lead">患者の申告：</span>アレルギー なし</span>
+                  <span><span class="state unconfirmed">未確認（変更あり）</span> 確認済みの時点は あり</span>
+                </div>
+              </div>
+              <table class="rows">
+                <thead><tr><th>状態</th><th>薬</th><th>用法・用量</th><th class="num">日数</th></tr></thead>
+                <tbody>
+                  <tr><td><span class="state draft">下書き</span></td><td>架空血糖降下薬X</td><td>1回1錠 1日2回 朝夕食後</td><td class="num">28日分</td></tr>
+                  <tr><td><span class="state draft">下書き</span></td><td>架空降圧薬Y</td><td>1回1錠 1日1回 朝食後</td><td class="num">28日分</td></tr>
+                </tbody>
+              </table>
+              <p><button>薬を足す</button> <button>前回の処方を写す</button></p>
+            </div>
+          </section>
+          </div>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <button class="primary">下書きを保存する</button>
+        <span class="sub">今回確定するもの：記録（下書き）・処方 2件（下書き）</span>
+        <span class="spacer"></span>
+        <button class="heavy">内容を確かめて確定する</button>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

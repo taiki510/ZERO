@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { PermissionProvider } from '../auth/Can'
 import { rolesText } from '../auth/roles'
 import { UnauthorizedError, type Session } from '../auth/session'
-import { fetchReviewCount, ForbiddenError, getPatient, NetworkError, type AccessReason, type Candidate, type IdentityRow, type PatientDetail, type PatientId, type Registered } from '../patients/api'
+import { fetchReviewCount, ForbiddenError, getPatient, NetworkError, type AccessReason, type Candidate, type IdentityRow, type PatientDetail, type PatientId, type Registered, type ReviewItem } from '../patients/api'
 import { digitsOnly, formatBirth, formatPatientNumber, orNone, sameText } from '../patients/format'
 import { LinksScreen, ReviewsScreen } from '../patients/ListScreens'
 import { PatientScreen } from '../patients/PatientScreen'
@@ -41,6 +41,8 @@ import { allergyLook } from '../patients/background/allergyMark'
 import { AllergySection, MedicalSectionView } from '../patients/background/Sections'
 import { summaryText } from '../patients/background/text'
 import { hhmm, useBackgroundRead, type ReadView } from '../patients/background/useBackgroundRead'
+import { InsuranceNotice, InsuranceSection, type InsuranceFocus, type InsuranceStage } from '../patients/insurance/InsuranceSection'
+import { useInsuranceRead } from '../patients/insurance/useInsuranceRead'
 import { SystemStatusPanel } from './SystemStatusPanel'
 import styles from './Workspace.module.css'
 import { CareListScreen, type OpenTaskRequest } from '../care/CareListScreen'
@@ -103,11 +105,16 @@ const PERM = {
   billing: 'billing.operate.view',
   /** 過去の記録（画面H。docs/specs/record-history.md）。医師・看護師・管理栄養士。 */
   history: 'record.history.read.view',
+  /** 検査結果を確認済みにする（docs/specs/lab-results-review.md 7.5。医師だけ）。診察画面の［検査結果］のタブ（LX）に［確認済みにする］を出す。 */
+  labConfirm: 'lab_result.confirm',
   /** 医師の記録を書く（画面H の追記の入口。#548 の AD-1。医師だけ。表示の補助で、最後はサーバーの 403）。 */
   recordWrite: 'record.physician.write',
   /** 予約一覧（画面AP1。appointments.md 13.2）。どちらかの権限（管理栄養士は栄養指導の予約だけ）。 */
   appointments: 'appointment.manage.view',
   nutritionAppointments: 'appointment.manage.nutrition.view',
+  /** 保険を読む（docs/specs/insurance.md 5節。医師・看護師・医事職員）と、書く（医事職員）。 */
+  insuranceView: 'insurance.record.view',
+  insuranceRecord: 'insurance.record',
   /** アレルギー（薬・その他）と既往歴・他院の処方薬を見る（docs/specs/patient-background.md 5.4節）。 */
   allergy: 'allergy.record.view',
   /** 食物アレルギーを見る。 */
@@ -150,9 +157,23 @@ const allergySignature = (a: Allergies) =>
 const medicalSignature = (m: MedicalBackground) =>
   JSON.stringify([m.medicalHistory, m.outsideMedications].map((s) => [s.status, s.stateEventId, s.entries.map((e) => e.versionId), s.discontinuedEntries.map((e) => e.versionId)]))
 
+/**
+ * ログインの直後の行き先（experience-design.md 3.5。#819）。上の行から順に、当たったものにする（複数の職種を持つ職員も同じ）。
+ * 職種は行き先を決めるだけに使い、出すかどうかは権限で決める（権限がなければ次の行へ。許可の判断はサーバー。ADR-0005）。
+ * どれにも当たらなければ、システムの状態（'home'。帯1の［システムの状態］からも開く）。
+ */
+function landingView(roles: readonly string[], can: (permission: string) => boolean): View {
+  const has = (...names: string[]) => names.some((n) => roles.includes(n))
+  if (has('physician', 'nurse', 'clerk') && can(PERM.reception)) return 'reception'
+  if (has('dietitian') && (can(PERM.appointments) || can(PERM.nutritionAppointments))) return 'appointments'
+  if (has('admin') && can(PERM.settingsRead)) return 'billingSettings'
+  return 'home'
+}
+
 export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, onLock, onLogout }: Props) {
   const can = useCallback((p: string) => session.permissions.includes(p), [session.permissions])
-  const [view, setView] = useState<View>(patient !== null ? 'patient' : 'home')
+  // 覚えていた患者を開き直すとき（ロックを解いた後など）は、今のまま基本情報（3.5 の例外）
+  const [view, setView] = useState<View>(() => (patient !== null ? 'patient' : landingView(session.roles, (p) => session.permissions.includes(p))))
   const [opened, setOpened] = useState<Opened | null>(null)
   const [opening, setOpening] = useState<string | null>(patient !== null ? '患者の基本情報を読み込んでいます…' : null)
   const [openError, setOpenError] = useState<string | null>(null)
@@ -164,6 +185,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [reviewCount, setReviewCount] = useState<number | 'error' | null>(null)
   const [searchFocus, setSearchFocus] = useState(0)
   const [patientDirty, setPatientDirty] = useState(false)
+  /** 節I（保険・資格確認）のダイアログ（取り消すの理由）に、保存していない入力があるか（insurance.md 13.6節。UI-3-8）。 */
+  const [insuranceDialogDirty, setInsuranceDialogDirty] = useState(false)
+  /** 節Iの入力の段。token は開いた回の印で、別の回（別の患者・開き直し）には当てない。患者を探す画面へ移って戻っても残す。 */
+  const [insuranceStage, setInsuranceStage] = useState<{ token: number; stage: InsuranceStage | null }>({ token: -1, stage: null })
+  /**
+   * 節Iの中でフォーカスを移す先（画面Gの保険の行から開いたときの版、画面Cの知らせの［保険・資格確認の節に移る］。13.9節）。
+   * patientId はその行の患者で、開いた患者が違えば当てない。
+   */
+  const [insuranceFocus, setInsuranceFocus] = useState<(InsuranceFocus & { patientId: PatientId }) | null>(null)
   /** 診察画面（画面X。visit-flow.md 14.6節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [exam, setExam] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [examDirty, setExamDirty] = useState(false)
@@ -258,6 +288,16 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const allergy = useBackgroundRead(round, 'allergies', can(PERM.allergy) || can(PERM.foodAllergy), parseAllergies, allergySignature, onUnauthorized)
   const medicalVisible = view === 'patient' || view === 'exam'
   const medical = useBackgroundRead(round, 'medical-background', can(PERM.allergy) && medicalVisible, parseMedical, medicalSignature, onUnauthorized)
+  // 節I（保険・資格確認）：画面Cを開いた回ごとに、開いた回の患者と開く理由で読む（insurance.md 13.4・13.6節）。読めない職種は読む口を呼ばない（13.11）。
+  const insurance = useInsuranceRead(round, can(PERM.insuranceView) && view === 'patient', onUnauthorized)
+  const clearInsuranceFocus = useCallback(() => setInsuranceFocus(null), [])
+  const openedStage = opened !== null && insuranceStage.token === opened.token ? insuranceStage.stage : null
+  // 段に保存していない入力があるか（入れた・送った後で結果が分からない・送り直さず捨てるだけの状態。UI-3-8）。
+  const insuranceDirty = insuranceDialogDirty || (openedStage !== null && (openedStage.touched || openedStage.phase !== 'input'))
+  const discardInsuranceInput = useCallback(() => {
+    setInsuranceStage({ token: -1, stage: null })
+    setInsuranceDialogDirty(false)
+  }, [])
   // R2：開いている患者の中で画面を切り替えたとき、帯のアレルギーを読み直す（前の内容は出したまま）。
   const lastView = useRef(view)
   const rereadAllergy = allergy.reread
@@ -381,13 +421,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         // 結び付ける予約は、開いた患者が予約の患者と同じときだけ渡す（違えば渡さない。サーバーも 409 で止める）。
         setAcceptFrom(after?.acceptFrom !== undefined && after.acceptFrom.row.patientId === result.detail.patientId ? { token, ...after.acceptFrom } : null)
         setPatientDirty(false)
+        discardInsuranceInput()
         setView('patient')
         return true
       } finally {
         if (pendingOpen.current === mine) pendingOpen.current = null
       }
     },
-    [loadDetail, keepEncounterScreens],
+    [loadDetail, keepEncounterScreens, discardInsuranceInput],
   )
 
   // ロックを解いた後など、このタブが覚えている患者を、覚えている理由で読み直す。
@@ -454,7 +495,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    * action：押した操作。確かめの見出し・ボタン・文を操作の名前に合わせる（ログアウトなら「ログアウト」と書く。PR #263 の画面のレビューの推奨1）。
    */
   const guard = useCallback(
-    (proceed: () => void, target?: string, action: LeaveAction = 'move') => {
+    (proceed: () => void, target?: string, action: LeaveAction = 'move', keepsPatient = false) => {
       const verb = action === 'logout' ? 'ログアウトしますか' : '移りますか'
       // 診察画面を離れるときは、知らせより先に下書きの保存を試みる（visit-flow.md 14.6節）。保存できなければ確かめる。
       if (view === 'exam' && examDirty && examFlush.current !== null) {
@@ -531,7 +572,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         return
       }
-      if (patientDirty && opened !== null) {
+      // 節I（保険・資格確認）の入力の段は、開いた回の間このタブが持つので、同じ患者のまま別の画面へ移るだけなら捨てない（知らせない）。
+      // 別の患者を開く・患者を閉じる・ログアウトするときは知らせ、切り替えたら捨てて新しい患者に引き継がない（insurance.md 13.6節。UI-3-8）。
+      if (!patientDirty && insuranceDirty && !insuranceDialogDirty && keepsPatient && target === undefined && action === 'move') {
+        proceed()
+        return
+      }
+      // 画面Cの入力（基本情報・受付・予約）と、節Iの入力の段・ダイアログ。
+      if ((patientDirty || insuranceDirty) && opened !== null) {
         setLeavePrompt({
           action,
           message:
@@ -540,6 +588,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               : `保存していない入力があります。${opened.detail.name}さんの画面を閉じて${target}を開きますか。`,
           proceed: () => {
             setPatientDirty(false)
+            discardInsuranceInput()
             proceed()
           },
         })
@@ -549,7 +598,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       setCompare(false)
       proceed()
     },
-    [reg, compare, patientDirty, opened, view, examDirty, historyDirty],
+    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty],
   )
 
   /**
@@ -590,7 +639,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         // 行き先の列から画面L1 を開いたときは、今日・選びなしから読み直す（billing-link-m3-ui.md 3節）。
         if (next === 'receiptVisits') setReceiptList((l) => ({ date: null, select: null, n: l.n + 1 }))
         setView(next)
-      })
+      }, undefined, 'move', next !== 'register')
     },
     [guard, closePatient],
   )
@@ -607,6 +656,20 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   )
 
   const openRow = (row: IdentityRow) => openFromList(row.patientId, identityText(row), row.name)
+
+  /**
+   * 画面G（訂正の確かめ待ち）の行から開く。保険の行なら、開いた後に節Iの、行の versionId の「レセコンとの確かめ待ち」の行にフォーカスを移す
+   * （見つからなければ節Iの見出し。insurance.md 13.9節）。開く口は同じ（開く理由の段も今のまま）。
+   */
+  const openReviewRow = (row: IdentityRow, item: ReviewItem) => {
+    guard(
+      () => {
+        setInsuranceFocus(item.kind === 'insurance' ? { patientId: row.patientId, versionId: item.versionId, n: Date.now() } : null)
+        void openPatient(row.patientId, identityText(row))
+      },
+      `${row.name}さん`,
+    )
+  }
 
   /** 受付一覧の行から診察画面を開く（14.2節）：患者を開く口をそのまま通し、開けたらその受付の診察画面にする。 */
   const openExam = (row: EncounterRow) => {
@@ -884,6 +947,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               <span>職種：{rolesText(session.roles)}</span>
             </p>
             <div className={styles.sessionActions}>
+              {/* システムの状態は、ログインの直後の画面から外したので、帯1から開く（experience-design.md 3.5。#819）。左の列の項目は選ばれていない形になる */}
+              <button type="button" onClick={() => go('home')}>
+                システムの状態
+              </button>
               {/* ロックはログアウトの応答を待つ間も押せる（ログアウトが返ってこなくても、離席の前に画面を隠せる）。 */}
               <button type="button" onClick={onLock}>
                 ロック
@@ -984,7 +1051,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               </div>
             )}
           </nav>
-          <main className={view === 'exam' ? styles.mainWork : styles.main}>
+          {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
+          <main className={view === 'exam' || view === 'reception' ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
@@ -1125,6 +1193,37 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 onOpenOther={openFromList}
                 onDirtyChange={setPatientDirty}
                 onReviewRecorded={loadCount}
+                insuranceNotice={
+                  <InsuranceNotice
+                    view={insurance.view}
+                    onMove={() => setInsuranceFocus({ patientId: opened.ref.patientId, versionId: null, n: Date.now() })}
+                  />
+                }
+                insurance={
+                  <InsuranceSection
+                    who={{
+                      patientId: opened.ref.patientId,
+                      name: opened.detail.name,
+                      nameKana: opened.detail.nameKana,
+                      patientNumber: opened.detail.patientNumber,
+                      birthDate: opened.detail.birthDate,
+                      age: opened.detail.age,
+                      sex: opened.detail.sex,
+                    }}
+                    view={insurance.view}
+                    canWrite={can(PERM.insuranceRecord)}
+                    myName={session.displayName}
+                    onReread={insurance.reread}
+                    onRetry={insurance.retry}
+                    stage={openedStage}
+                    onStageChange={(stage) => setInsuranceStage({ token: opened.token, stage })}
+                    onDirtyChange={setInsuranceDialogDirty}
+                    onReviewRecorded={loadCount}
+                    onUnauthorized={onUnauthorized}
+                    focus={insuranceFocus !== null && insuranceFocus.patientId === opened.ref.patientId ? insuranceFocus : null}
+                    onFocusDone={clearInsuranceFocus}
+                  />
+                }
                 background={
                   <>
                     <AllergySection
@@ -1156,6 +1255,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 registerFlush={registerExamFlush}
                 canPrescribe={can(PERM.prescription)}
                 canReadPreinterview={can(PERM.preinterviewRead)}
+                labResults={can(PERM.history) ? { canConfirm: can(PERM.labConfirm) } : undefined}
                 allergyText={allergyLine(allergy.view)}
                 allergyLook={allergyLook(allergy.view)}
                 onRereadAllergy={() => rereadAllergy('R2')}
@@ -1224,7 +1324,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               ) : (
                 denied
               ))}
-            {view === 'reviews' && (can(PERM.reviews) ? <ReviewsScreen onOpen={openRow} /> : denied)}
+            {view === 'reviews' && (can(PERM.reviews) ? <ReviewsScreen onOpen={openReviewRow} /> : denied)}
             {view === 'links' && (can(PERM.links) ? <LinksScreen onOpen={openRow} /> : denied)}
           </main>
         </div>

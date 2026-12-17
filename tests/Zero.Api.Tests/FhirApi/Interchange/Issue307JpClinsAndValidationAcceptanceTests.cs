@@ -1,6 +1,7 @@
 using System.Collections;
 using System.Reflection;
 using System.Text.Json.Nodes;
+using Zero.SyntheticData;
 
 namespace Zero.Api.Tests.FhirApi.Interchange;
 
@@ -29,10 +30,14 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
 
     [Theory]
     [Trait("Req", "T-L1")]
-    [InlineData("架空　太郎　次郎", "カクウ　タロウ　ジロウ", "架空　太郎", "次郎", "カクウ　タロウ", "ジロウ",
-        "架空 太郎 次郎", "架空 太郎", "次郎", "カクウ タロウ ジロウ", "カクウ タロウ", "ジロウ")]
-    [InlineData("Smith John", "スミス　ジョン", "Smith", "John", "スミス", "ジョン",
-        "Smith John", "Smith", "John", "スミス ジョン", "スミス", "ジョン")]
+    [InlineData(SyntheticPatientCatalog.P1CorrectedName, SyntheticPatientCatalog.P1CorrectedKana, SyntheticPatientCatalog.P1CorrectedFamily, SyntheticPatientCatalog.P1CorrectedGiven,
+        SyntheticPatientCatalog.P1CorrectedKanaFamily, SyntheticPatientCatalog.P1CorrectedKanaGiven,
+        SyntheticPatientCatalog.P1CorrectedNameHalfWidth, SyntheticPatientCatalog.P1CorrectedFamilyHalfWidth, SyntheticPatientCatalog.P1CorrectedGiven,
+        SyntheticPatientCatalog.P1CorrectedKanaHalfWidth, SyntheticPatientCatalog.P1CorrectedKanaFamilyHalfWidth, SyntheticPatientCatalog.P1CorrectedKanaGiven)]
+    [InlineData(SyntheticPatientCatalog.P2Name, SyntheticPatientCatalog.P2Kana, SyntheticPatientCatalog.P2Family, SyntheticPatientCatalog.P2Given,
+        SyntheticPatientCatalog.P2KanaFamily, SyntheticPatientCatalog.P2KanaGiven,
+        SyntheticPatientCatalog.P2Name, SyntheticPatientCatalog.P2Family, SyntheticPatientCatalog.P2Given,
+        SyntheticPatientCatalog.P2KanaHalfWidth, SyntheticPatientCatalog.P2KanaFamily, SyntheticPatientCatalog.P2KanaGiven)]
     public async Task AC5_T_L1_jp_clins_patient_uses_half_width_spaces_and_family_given_in_place(
         string name, string kana, string family, string given, string kanaFamily, string kanaGiven,
         string expectedText, string expectedFamily, string expectedGiven, string expectedKanaText, string expectedKanaFamily, string expectedKanaGiven)
@@ -65,7 +70,7 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
     [Trait("Req", "T-L2")]
     public async Task AC5_T_L2_patient_without_name_parts_is_not_written_for_jp_clins_and_reports_name_parts_missing()
     {
-        var snapshot = await SnapshotWithPartsAsync("架空　太郎　次郎", "カクウ　タロウ　ジロウ", null, null);
+        var snapshot = await SnapshotWithPartsAsync(SyntheticPatientCatalog.P1CorrectedName, SyntheticPatientCatalog.P1CorrectedKana, null, null);
         var (json, diagnostics) = InterchangeReflection.ToJpClinsPatient(snapshot);
         Assert.Null(json); // 推し量って分けない（ADR-0029 の決定3）
         Assert.Contains("name-parts-missing", diagnostics, StringComparison.Ordinal);
@@ -79,17 +84,19 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
     public async Task AC5_T_L1_jp_clins_patient_of_a_corrected_patient_uses_only_the_current_version()
     {
         var s = await SetUpReceptionAsync();
-        var p = await RegisterOkAsync(s.Clerk, Body("架空　一郎", "カクウ　イチロウ", "1980-04-02", "male", null, null, null));
-        await CorrectPatientOkAsync(s.Clerk, p.Id, name: "架空　太郎　次郎", nameKana: "カクウ　タロウ　ジロウ", birthDate: "1981-05-03", reason: "架空の理由：氏名と生年月日の誤記");
+        var p = await RegisterOkAsync(s.Clerk, Body(SyntheticPatientCatalog.OtherName, SyntheticPatientCatalog.OtherKana, "1980-04-02", "male", null, null, null));
+        await CorrectPatientOkAsync(s.Clerk, p.Id, name: SyntheticPatientCatalog.P1CorrectedName, nameKana: SyntheticPatientCatalog.P1CorrectedKana, birthDate: "1981-05-03", reason: "架空の理由：氏名と生年月日の誤記");
         var read = ReadOk(RawBundle(await ExportFhirOkAsync(s.Tenant), p.Id));
         Assert.Equal(2, InterchangeReflection.List(read.Patient!, "Versions").Count); // 場面の前提
-        var snapshot = InterchangeReflection.WithNameParts(read.Patient!, ("架空　太郎", "次郎"), ("カクウ　タロウ", "ジロウ"));
+        var snapshot = InterchangeReflection.WithNameParts(
+            read.Patient!, (SyntheticPatientCatalog.P1CorrectedFamily, SyntheticPatientCatalog.P1CorrectedGiven),
+            (SyntheticPatientCatalog.P1CorrectedKanaFamily, SyntheticPatientCatalog.P1CorrectedKanaGiven));
 
         var (json, diagnostics) = InterchangeReflection.ToJpClinsPatient(snapshot);
         Assert.True(json is not null, $"JP-CLINS 向けに書き出されなかった：{diagnostics}");
         var patient = JsonNode.Parse(json)!;
-        Assert.Equal("架空 太郎 次郎", (string?)patient["name"]![0]!["text"]);
-        Assert.Equal("カクウ タロウ ジロウ", (string?)patient["name"]![1]!["text"]);
+        Assert.Equal(SyntheticPatientCatalog.P1CorrectedNameHalfWidth, (string?)patient["name"]![0]!["text"]);
+        Assert.Equal(SyntheticPatientCatalog.P1CorrectedKanaHalfWidth, (string?)patient["name"]![1]!["text"]);
         Assert.Equal("1981-05-03", (string?)patient["birthDate"]);
         foreach (var old in new[] { "一郎", "イチロウ", "1980-04-02" })
             Assert.DoesNotContain(old, patient.ToJsonString(new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }), StringComparison.Ordinal);
@@ -174,7 +181,7 @@ public sealed class Issue307JpClinsAndValidationAcceptanceTests : Issue307Interc
     public async Task AC2_T_D2_definitions_are_written_with_substituted_urls_and_validate_cleanly()
     {
         var s = await SetUpReceptionAsync();
-        await RegisterOkAsync(s.Clerk, Body("架空　太郎", "カクウ　タロウ", "1980-04-02", "male", null, null, null));
+        await RegisterOkAsync(s.Clerk, Body(SyntheticPatientCatalog.P1Name, SyntheticPatientCatalog.P1Kana, "1980-04-02", "male", null, null, null));
         var folder = await ExportFhirOkAsync(s.Tenant);
         var files = Directory.EnumerateFiles(Path.Combine(folder, "definitions")).ToList();
         Assert.Equal(2, files.Count);

@@ -283,8 +283,33 @@ public sealed record FinalizedDiseaseForBilling(
 /// <summary>
 /// 受付で確定した病名の版を読む公開の口（diseases.md 4.3）。作業の単位のトランザクションの中で呼ぶ。行単位のセキュリティで今の医療機関の行だけを読む。
 /// 病名ごとに、その受付で確定した版のうち版の番号がいちばん大きいもの1つを、病名の版1の確定の時刻・病名の ID の順で返す。その受付で版のない病名は返さない。
+/// 取消した病名の版は返さない（diseases.md 15.2・15.4、REQ-406 の9）。
 /// </summary>
 public interface IEncounterDiseasesForBilling
 {
     Task<IReadOnlyList<FinalizedDiseaseForBilling>> ListAsync(EncounterId encounter, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// その受付で確定した版のうち、病名に取消の行がある版のすべてと、それらの取消の時刻の最大（diseases.md 15.4）。会計連携の「送り直すものなし」の条件と、
+    /// 送った後に取消した病名の数に使う（15.7）。中身は返さない。
+    /// </summary>
+    Task<EncounterDiseaseCancellations> CancellationsAsync(EncounterId encounter, CancellationToken cancellationToken);
+}
+
+/// <summary>受付で確定した版のうち、取消した病名の版の集まり（diseases.md 15.4）。</summary>
+/// <param name="CancelledVersions">取消した病名の版の ID。</param>
+/// <param name="LastCancelledAt">それらの取消の時刻の最大（示すためだけ）。なければ null。</param>
+public sealed record EncounterDiseaseCancellations(IReadOnlySet<DiseaseVersionId> CancelledVersions, DateTimeOffset? LastCancelledAt);
+
+/// <summary>
+/// 病名の版を送った受付の事実（diseases.md 15.4。Orders が定め、BillingLink が実装する。ADR-0023 の決定4）。取消の前の読み・取消の応答で、
+/// 「取消すと、送った後に変わった印が付く受付」を示すために使う。作業の単位のトランザクションの中で呼ぶ。中身は返さない。
+/// </summary>
+public interface IDiseaseSubmissionFacts
+{
+    /// <summary>
+    /// 印を考える受付（取消の受付・来院がレセコンにない受付を除く）で、処方・病名の基準があり、印の比べに使う送った病名の版の集まりに、
+    /// 渡した版のどれかを含む受付（受付の ID の集まり）。
+    /// </summary>
+    Task<IReadOnlyList<EncounterId>> ListSentEncountersAsync(IReadOnlyCollection<DiseaseVersionId> versions, CancellationToken cancellationToken);
 }

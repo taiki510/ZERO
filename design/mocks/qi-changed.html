@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：問診（画面Q）確認済みのあとに変わった問診を、看護師が開いた状態（#546）</title>
+<link rel="stylesheet" href="qi.css">
+</head>
+<body>
+<!--
+  docs/specs/questionnaire-intake.md 17.6 の見本（確認の状態が「未確認（変更あり）」のとき。論点1・2への答え）。
+  場面：2026/12/17 10:20。看護師の架空 看子が 10:04 に確認済みにした後、診察が始まり（10:08）、医事職員の架空 事務子が 10:11 にアレルギーの申告を「あり」から「なし」に直し、10:12 に読めない画像1枚を取り除き、10:13 にスキャンし直した1枚を添付した（差し替え。枚数は同じ2枚）。看子が開き直し、まだ1枚目だけを見ている（2枚目は「まだ見ていない」。17.7）。
+  確かめる点：変わったことが、確認済みの時点の内容と今の内容を並べた表で、書き写しの欄より上に見える。アレルギーの行が先頭。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 看子　職種：看護師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:20 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#">基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a></li>
+          <li class="indent"><a href="#">予診</a></li>
+          <li class="indent"><a href="#" aria-current="page">問診（未確認・変更あり）</a></li>
+          <li class="indent"><a href="#">診察</a></li>
+          <li class="indent"><a href="#">会計連携</a></li>
+          <li><a href="#">過去の記録</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>問診　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span>本日 09:55 受付　糖尿病内科</span>
+        <span>受付の状態 <span class="state plain">診察中</span></span>
+        <span role="region" aria-label="確認の状態"><span class="state unconfirmed">未確認（変更あり）</span></span>
+        <span class="spacer"></span>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="q-grid">
+          <section class="pane" aria-label="問診票の画像">
+            <div class="pane-title">問診票の画像<span class="sub">（画像 2枚。取り除いた画像 1枚）</span><span class="spacer"></span></div>
+            <div class="content">
+              <div class="who-strip" role="region" aria-label="見比べる患者">
+                <span class="lead">見比べる患者</span>
+                <span class="name">架空 春子</span><span>カクウ ハルコ</span>
+                <span class="ids2">患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女</span>
+              </div>
+              <div class="viewer-bar">
+                <div class="thumbs" role="group" aria-label="画像の選び">
+                  <button aria-pressed="true">問診票　1枚目<span class="img-meta">09:58 架空 事務子</span></button>
+                  <button aria-pressed="false">問診票　2枚目<span class="img-meta">10:13 架空 事務子　まだ見ていない</span></button>
+                </div>
+                <span class="spacer"></span>
+                <span class="seg" role="group" aria-label="大きさ"><button aria-pressed="true">幅に合わせる</button><button aria-pressed="false">等倍</button></span>
+                <button>画像を添付する</button>
+              </div>
+              <div class="viewer">
+                <svg class="paper" viewBox="0 0 600 840" role="img" aria-label="問診票の画像 1枚目（添付 09:58 架空 事務子）">
+                  <rect class="sheet" x="2" y="2" width="596" height="836"/>
+                  <text x="40" y="70">問診票</text>
+                  <text x="40" y="130" class="small">氏名</text><text x="120" y="130" class="hand">架空 春子</text>
+                  <line x1="110" y1="140" x2="420" y2="140"/>
+                  <text x="40" y="190" class="small">生年月日</text><text x="150" y="190" class="hand">1958 年 3 月 14 日</text>
+                  <line x1="110" y1="200" x2="470" y2="200"/>
+                  <text x="40" y="270">今日はどうされましたか</text><text x="60" y="320" class="hand">のどが渇く　体がだるい</text>
+                  <line x1="40" y1="330" x2="560" y2="330"/>
+                  <text x="40" y="400">アレルギーはありますか　□なし　■あり</text><text x="60" y="450" class="hand">ペニシリンで発疹</text>
+                  <line x1="40" y1="460" x2="560" y2="460"/>
+                  <text x="40" y="530">いま飲んでいる薬</text>
+                  <line x1="40" y1="580" x2="560" y2="580"/><line x1="40" y1="640" x2="560" y2="640"/>
+                </svg>
+              </div>
+              <div class="pending-hint">
+                <span class="lead">別の患者の問診票なら：</span>
+                <button class="quiet">この画像を取り除く</button>
+                <span class="spacer"></span>
+                <button class="heavy">結び付けを取り消す</button>
+              </div>
+            </div>
+          </section>
+          <section class="pane" aria-label="患者の申告（書き写し）">
+            <div class="pane-title">患者の申告<span class="spacer"></span><span class="sub">10:20 時点の内容</span><button class="quiet">読み直す</button><button class="quiet">問診の履歴を開く</button></div>
+            <div class="content">
+              <div class="confirm-line">
+                <span class="state unconfirmed">未確認（変更あり）</span>
+                <span class="who-did">前の確認：架空 看子（看護師）2026/12/17 10:04　<span class="mark same">書き写しと同じ職員</span></span>
+              </div>
+              <div class="mark timing start">診察を始めた後に問診が変わりました：画像を添付した（10:13）</div>
+              <div class="changed-box" role="region" aria-label="確認済みのあとの変更">
+                <h3><b>確認済みのあとの変更（3件）</b>　確認済みの時点（第1版）と今（第2版）</h3>
+                <table class="diff">
+                  <thead><tr><th>項目</th><th>確認済みの時点</th><th>今</th><th></th></tr></thead>
+                  <tbody>
+                    <tr><td>アレルギー（申告）</td><td>あり：ペニシリン（発疹）</td><td class="chg">なし</td><td><span class="state">変わった</span></td></tr>
+                    <tr><td>画像</td><td>問診票 2枚</td><td class="chg">問診票 2枚（1枚を差し替え）</td><td><span class="state">変わった</span></td></tr>
+                  </tbody>
+                </table>
+                <ul class="mini-list">
+                  <li><span class="mono">10:11</span><span>書き写しを直した（架空 事務子・医事職員）　理由：紙の丸の読み違い</span></li>
+                  <li><span class="mono">10:12</span><span>画像を取り除いた：問診票 2枚目（読めない）（架空 事務子・医事職員）</span></li>
+                  <li><span class="mono">10:13</span><span>画像を添付した：問診票 2枚目（架空 事務子・医事職員）</span></li>
+                </ul>
+                <p class="diff-more">ほか 3項目（服用中の薬・主訴・症状が始まった時期）は変わっていません。</p>
+              </div>
+              <div class="qgroup" role="group" aria-label="アレルギー">
+                <div class="lbl">アレルギー</div>
+                <div class="ctl">
+                  <div class="radios" role="radiogroup" aria-label="アレルギーの申告">
+                    <label><input type="radio" name="al" disabled> あり</label>
+                    <label><input type="radio" name="al" checked> なし</label>
+                    <label><input type="radio" name="al"> 分からない</label>
+                    <button class="quiet">未入力に戻す</button>
+                  </div>
+                  <input type="text" aria-label="アレルギーの詳細">
+                </div>
+              </div>
+              <div class="qgroup" role="group" aria-label="服用中の薬">
+                <div class="lbl">服用中の薬</div>
+                <div class="ctl">
+                  <div class="radios" role="radiogroup" aria-label="服用中の薬の申告">
+                    <label><input type="radio" name="md"> あり</label>
+                    <label><input type="radio" name="md"> なし</label>
+                    <label><input type="radio" name="md"> 分からない</label>
+                    <span class="unanswered">未入力（まだ書き写していません）</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <button class="primary" disabled>書き写しを保存する</button>
+        <span class="sub">書き写し：架空 事務子（医事職員）10:11 に直した（第2版）。保存していない入力はありません。</span>
+        <span class="spacer"></span>
+        <button class="heavy">確認済みにする</button>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

@@ -566,7 +566,9 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         var folder = await ExportOkAsync(x.S.Tenant);
         var manifest = ManifestOf(folder);
 
-        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 1, $"形の版が main の版 {PreviousFormatVersion} の次になっていない（20.6）：{manifest["formatVersion"]}");
+        // 検査は main の版15の次の版16で足した。その後 #470（病名の取消）が版17に、#534（検査結果の訂正・確認）が版18に、#539（次回の目安）が版19に上げたので、
+        // #910（医療機関の届け出た情報）が版20に上げたので、今の書き出しは版16の4つ先（#470・#534・#539・#910 の PR で合わせた）
+        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 5, $"形の版が、検査の版 {PreviousFormatVersion + 1} の4つ先（#470 の病名の取消、#534 の検査結果の訂正・確認、#539 の次回の目安、#910 の医療機関の届け出た情報の版）になっていない（20.6）：{manifest["formatVersion"]}");
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(a => (string?)a!["area"]).ToArray();
         Assert.DoesNotContain("orders_lab", excluded);
         Assert.DoesNotContain(manifest["externalReferences"]!.AsArray(), r => ((string?)r!["target"] ?? "").StartsWith("orders.lab", StringComparison.Ordinal));
@@ -1277,6 +1279,8 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
     /// <summary>今の書き出しを、検査が範囲の外だった版（<see cref="PreviousFormatVersion"/>）の形に直す：検査の15と依頼の5のファイルと目録の行を除き、scope.excluded に orders_lab を戻し、版を下げる。</summary>
     internal static void MakeVersionWithoutLab(string folder)
     {
+        // 版17で足した病名の取消のファイル（#470）を先に除く（古い版を名乗りながら取消のファイルを持つ書き出しは拒まれる）
+        Issue345FormatVersionTests.MakeVersion16(folder);
         // 栄養指導の依頼の5表（#537）も、検査と同じ版から書き出しに入る（tenant-export.md 20節。Issue733NutritionExportTests）ので、古い版には無い
         var removed = LabFiles.Concat(Issue733NutritionExportTests.NutritionFiles).ToArray();
         foreach (var path in removed)

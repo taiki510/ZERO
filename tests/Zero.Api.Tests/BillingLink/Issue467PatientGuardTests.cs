@@ -43,6 +43,10 @@ public sealed class Issue467PatientGuardTests : Issue467Base
             // 2件目だけを別の患者（架空の ID）の版にする（1件でも違えば止めることを見る）
             return list.Select((x, i) => i == list.Count - 1 ? x with { PatientId = PatientId.From(Guid.NewGuid()) } : x).ToList();
         }
+
+        // #470 で口に足した取消の読み（diseases.md 15.4）。この試験は差し替えない。
+        public Task<EncounterDiseaseCancellations> CancellationsAsync(EncounterId encounter, CancellationToken cancellationToken) =>
+            inner.CancellationsAsync(encounter, cancellationToken);
     }
 
     [Theory]

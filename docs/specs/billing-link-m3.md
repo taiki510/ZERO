@@ -568,7 +568,7 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 **削除**：`POST /api/billing-submissions/{submissionId}/deletions`。本文 `{patientId, encounterId, idempotencyKey}`。権限 `billing.operate`。
 
 - 確かめの順は BL-4 メモ 6.2 と同じ（送信の行を読んで本文の患者・受付と照らす → 受付のロック → 二重送信の確かめ → 状態）。
-- 受けるのは、`submissionId` が中途データの送信で、その受付の中途データの最大の `generation` であり、状態が `accepted`・`accepted_with_warning`・`partial`（レセコンに ZERO の中途データがある）のときだけ。`unknown` は 409 `inquiry-required`（先に照会）、`conflict`・`rejected` 系・`not_delivered`・`not_found` は 409 `nothing-to-delete`。受付に ZERO の処方（いまの版）が1つもなく、病名（その受付で確定した版。BL-4b、#467 で足した）もなければ 409 `no-prescriptions-to-resend`（符号は今のまま。削除の後に送り直せず、レセコンの中途データだけが消えるため。レセコンで直接直して「レセコンで直した」を記録する。tenant-export.md 14.2、#433）。同じ `generation` の削除の送信がすでにあれば、同じ鍵なら今の状態、違えば 409 `already-deleting`。（#540 で変更：処方をすべて取消した受付は、送った病名の明細がなく、送った処方の明細の版がすべて取消した処方の版なら削除を受け、削除の後は「送り直すものなし」になる。`no-prescriptions-to-resend` は処方の見えない取り込み先などに絞られる。`prescriptions.md` 15.8 を正とする。）
+- 受けるのは、`submissionId` が中途データの送信で、その受付の中途データの最大の `generation` であり、状態が `accepted`・`accepted_with_warning`・`partial`（レセコンに ZERO の中途データがある）のときだけ。`unknown` は 409 `inquiry-required`（先に照会）、`conflict`・`rejected` 系・`not_delivered`・`not_found` は 409 `nothing-to-delete`。受付に ZERO の処方（いまの版）が1つもなく、病名（その受付で確定した版。BL-4b、#467 で足した）もなければ 409 `no-prescriptions-to-resend`（符号は今のまま。削除の後に送り直せず、レセコンの中途データだけが消えるため。レセコンで直接直して「レセコンで直した」を記録する。tenant-export.md 14.2、#433）。同じ `generation` の削除の送信がすでにあれば、同じ鍵なら今の状態、違えば 409 `already-deleting`。（#540 で変更：処方をすべて取消した受付は、送った病名の明細がなく、送った処方の明細の版がすべて取消した処方の版なら削除を受け、削除の後は「送り直すものなし」になる。`no-prescriptions-to-resend` は処方の見えない取り込み先などに絞られる。`prescriptions.md` 15.8 を正とする。）（#470 で変更：病名の取消を足し、「送り直すものなし」は、今の処方も受付の病名（取消を除く）もなく、送った明細が1件以上あり、送った処方の明細の版がすべて取消した処方の版で、送った病名の明細の版がすべて取消した病名の版のとき真になる。病名だけを送った世代も、送った病名をすべて取消せば削除を受ける。12.3 の病名の部分の今の値（`ListAsync`）は取消した病名の版を含まない。12.5 の `resend-required` も同じ判定を使う。中途データの状態に `cancelledDiseaseCount` を足した。`diseases.md` 15.7 を正とする。）
 - 受付が取消なら 409 `encounter-cancelled`。持ち主は送信の行の `owner`（どちらの持ち主でも、ZERO が送った中途データは ZERO が消す。12.6 と同じ「作った側が消す」）。
 - トランザクション1で削除の送信（`kind = 'medical_data_deletion'`）と試行1を足し、監査 `billing_link.medical_data_deletion_requested` を積む。トランザクションの外で `DeleteMedicalDataAsync`（相手の中途データの識別子 `external_data_ref`。結果の行から）。トランザクション2は billing-link.md 6.0 のとおり。
 
@@ -932,7 +932,7 @@ visit-flow.md 10.1 の「状態を足す」の形のとおりに足す。表の�
   - 誤って会計済みにした受付・別の患者に書いて記録を取り消した受付を取り消したいときは、M3-16 の手での戻し（14.13 の3）で `settled` から戻してから取り消す。それまでは、レセコンの側の取消・返金はレセコンで行い、ZERO の受付は「会計済み」のまま残る。
   - 模擬の相手が、会計を確定した（伝票を置いた）受付の取消を `Rejected` にすること（12.7 の「会計済みの印のある受付は `Rejected`」）は、まだ入れていない。受入テスト `Issue542ConfirmTests.AC3_when_the_receipt_visit_was_cancelled_after_the_found_inquiry_confirming_is_refused` が、レセコンで会計を確定した受付を模擬の相手で取り消す準備を使っているため（受入テストの準備を直してから入れる。PR #592 の申し送り）。ZERO の側は上の 409 で、会計済みの受付について部品の取消を呼ばない。
 - 状態を `switch` で読む所（`EncounterStatusCodes`、Orders の `FinishedStatuses`、Records・処方の終点の符号の写し、Reception の書き出し・取り込み、受付一覧の並びと絞り込み）に `settled` を足す。足し漏れは 14.11 の M3B-27 で、各モジュールの「診察終了の後」の判定に会計済みの受付を当てて確かめる。
-- 戻す操作（誤って会計済みにした）は、この節では作らない。M3-16（状態の手での戻し。理由つき。visit-flow.md 10.1 の `cause = 'manual'`）で `settled` → `awaiting_billing`（か `examination_finished`）を足す。M3-16 の設計に申し送る（14.13 の3）。
+- 戻す操作（誤って会計済みにした）は、この節では作らない。M3-16（状態の手での戻し。理由つき。visit-flow.md 10.1 の `cause = 'manual'`）で `settled` → `awaiting_billing`（か `examination_finished`）を足す。M3-16 の設計に申し送る（14.13 の3）。→ #545 で、`settled` からは戻さないと決めた（14.13 の3 の注、`reception-list-remaining.md` 15.3）。上の箇条の「M3-16 の手での戻しで `settled` から戻してから取り消す」の道もない。
 
 ### 14.4 照会（BillingLink）
 
@@ -1226,4 +1226,5 @@ public sealed record ReceiptInvoice(
 1. PushAPI の会計の通知（`patient_account`）を照会のきっかけにすること、背景の処理で定期に照会すること：M4 の ORCA の部品のときに、BL-8 の背景の処理（ADR-0038）に載せるかと一緒に決める。そのときは遷移の主体 `system` を Reception の CHECK に足す。
 2. 伝票の組が複数のとき（労災と健保を同じ日に受けた、など）と、同じ患者・同じ日・同じ診療科の来院が2つのとき（14.4 の表の10・11）に、職員が伝票を選んで会計済みにする操作：M3 では作らない（どちらの受付も照会からは会計済みにならず、「会計待ち」に残る）。架空の流れで繰り返し要るとなったら、組を選ぶ口と、選んだ組を受付に結ぶ根拠（何で照らすか）を足す。
 3. 誤って会計済みにしたときの戻し：M3-16（状態の手での戻し）の設計で、`settled` から戻す行を足す。戻しても `settlement_confirmation` の行は残し、再び会計済みにする形（行を足すか、`settlement_confirmation_current` を足すか）は M3-16 で決める（今の `UNIQUE (tenant_id, encounter_id)` を変えることになる）。
+   - **#545（M3-16）で決めた：`settled`・`awaiting_billing` からは戻さない**（`reception-list-remaining.md` 4.2・15.3、ADR-0055 の決定1。会計待ち・会計済みは台帳の事実と一致させる）。`settlement_confirmation` の一意制約は変えない。誤って会計済みにした受付・会計済みの後に記録をすべて取消した受付は「会計済み」のまま残り、レセコンの側の取消・返金はレセコンで行う（14.3 の「M3-16 の手での戻しで `settled` から戻してから取り消す」は作らない）。`ambiguous` の受付を進める手当てもない。流れは別のチケットで決める（同 16節の6）。「診察終了」からの戻しは、会計連携の側に何も始まっていないときだけ（BillingLink が `IEncounterRevertBlockers` を実装する。同 5.2）。
 4. 会計確定の後に送った後に変わった印（12.3）が出た受付を、画面でどう目立たせるか：画面の節。12.5 の記録の要否の判断（会計確定かどうかを推し量らない。12.2 の5）は変えない。

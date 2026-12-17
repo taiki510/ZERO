@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：問診の取り違えを直す窓（取り除く・結び付けの取消・結び付け直し・画像を移す）（#546）</title>
+<link rel="stylesheet" href="qi.css">
+</head>
+<body>
+<!--
+  docs/specs/questionnaire-intake.md 17.7 の窓の見本。値・氏名・番号はすべて架空。重い操作の確かめ（UI-5-1〜5-7、visual-design.md 5.9）。
+  1. 画像を取り除く（架空 春子の問診。取り違えた1枚を「別の患者のもの」で取り除く。理由の種類は選んでいる途中）
+  2. 問診の結び付けを取り消す（理由を入れる前。実行は押せない）
+  3. 問診を結び付ける（架空 栄子の受付の画面から、結び付けを待つ問診を選ぶ。見比べるので幅 960px の窓）
+  4. 画像を移す（架空 栄子の問診へ、取り除いた画像を移す。同じく幅 960px）
+  いちばん上の「対象の患者」の枠は、結び付け先・移す先の患者（開いている受付の患者）。取り消す・取り除く元の患者の名前はどこにも出さない（17.7）。
+-->
+<div class="sheet">
+
+<h1>1. 画像を取り除く（架空 春子の問診。［この画像を取り除く］の後）</h1>
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d1">
+    <h2 id="d1" tabindex="-1">画像を取り除く</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女</div>
+    <p class="ctx">受付：本日 09:55 受付　糖尿病内科　担当 架空 一郎</p>
+    <div class="dialog-body">
+      <div class="compare">
+        <div class="thumb">
+          <svg class="paper" viewBox="0 0 600 840" role="img" aria-label="取り除く画像：問診票 2枚目">
+            <rect class="sheet" x="2" y="2" width="596" height="836"/>
+            <text x="40" y="70">問診票</text>
+            <text x="40" y="130" class="small">氏名</text><text x="120" y="130" class="hand">架空 栄子</text>
+            <line x1="110" y1="140" x2="420" y2="140"/>
+            <line x1="40" y1="330" x2="560" y2="330"/><line x1="40" y1="460" x2="560" y2="460"/>
+          </svg>
+        </div>
+        <div class="pick">
+          <p class="img-meta"><b>問診票　2枚目</b>　添付 09:59 架空 事務子　1240×1754 画素</p>
+          <fieldset class="reasons">
+            <legend>取り除く理由</legend>
+            <label><input type="radio" name="rk" checked> 別の患者のもの</label>
+            <label><input type="radio" name="rk"> 読めない（壊れている・途中で切れている・白い）</label>
+            <label><input type="radio" name="rk"> 同じ画像の重複</label>
+            <label><input type="radio" name="rk"> その他（下の理由の文が要ります）</label>
+          </fieldset>
+          <p class="result-line">この患者の画面からは開けなくなり、移す先を待つ画像の一覧に移ります。正しい患者の受付の問診から移せます。</p>
+          <fieldset class="reasons">
+            <legend>取り除いた後</legend>
+            <label><input type="radio" name="dp" checked> 移す先を待つ</label>
+            <label><input type="radio" name="dp"> 置いておく</label>
+          </fieldset>
+          <div class="reason">
+            <label for="r1">理由の文（その他のときは必須。200字まで）</label>
+            <textarea id="r1" aria-describedby="r1h"></textarea>
+            <div class="field-hint" id="r1h">ほかの患者の氏名は書かないでください。この患者の画面に残ります。</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy">画像を取り除く</button>
+    </div>
+  </div>
+</div>
+
+<h1>2. 問診の結び付けを取り消す（［結び付けを取り消す］の後。理由はまだ空）</h1>
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d2">
+    <h2 id="d2" tabindex="-1">問診の結び付けを取り消す</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女</div>
+    <p class="ctx">受付：本日 09:55 受付　糖尿病内科　担当 架空 一郎</p>
+    <p>この受付から問診を外します。画像と書き写しは消えず、正しい患者の受付で結び付け直せます。この患者の画面には、取り消した事実と理由だけが残ります。</p>
+    <div class="dialog-body">
+      <table class="rows">
+        <thead><tr><th>取り消す問診</th><th></th></tr></thead>
+        <tbody>
+          <tr><td>画像</td><td>問診票 2枚・持参の書類 0枚</td></tr>
+          <tr><td>書き写し</td><td>あり（第1版、架空 事務子 09:58）</td></tr>
+          <tr><td>確認の状態</td><td><span class="state unconfirmed">未確認</span></td></tr>
+        </tbody>
+      </table>
+      <fieldset class="reasons">
+        <legend>取り消した後</legend>
+        <label><input type="radio" name="dp2" checked> 結び付け直しを待つ</label>
+        <label><input type="radio" name="dp2"> 置いておく</label>
+      </fieldset>
+      <div class="reason field-error">
+        <label for="r2">理由（必須。200字まで）</label>
+        <textarea id="r2" aria-describedby="r2h"></textarea>
+        <div class="field-hint" id="r2h">ほかの患者の氏名は書かないでください。この患者の画面に残ります。</div>
+      </div>
+    </div>
+    <p class="cannot">取り消せない理由：理由を入れていません。理由を入れると［結び付けを取り消す］を押せます。</p>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy" disabled>結び付けを取り消す</button>
+    </div>
+  </div>
+</div>
+
+<h1>3. 問診を結び付ける（架空 栄子の受付の問診の画面で［結び付けを待つ問診から選ぶ］の後。画像の氏名を見比べる）</h1>
+<div class="dialog-backdrop demo">
+  <div class="dialog wide" role="dialog" aria-modal="true" aria-labelledby="d3">
+    <h2 id="d3" tabindex="-1">問診を結び付ける</h2>
+    <div class="who">対象の患者（結び付け先）：<span class="name">架空 栄子</span>（カクウ エイコ）　患者ID <b class="mono">0000104</b>　<span class="mono">1971/08/02</span>（満55歳）　女</div>
+    <p class="ctx">受付：本日 10:20 受付　糖尿病内科　担当 架空 一郎</p>
+    <p>選んだ問診を、この受付に結び付けます。確認は引き継がれず、「未確認」から始まります。</p>
+    <div class="dialog-body">
+      <div class="compare">
+        <div class="pick" role="listbox" aria-label="結び付けを待つ問診">
+          <div class="row-item selected" role="option" aria-selected="true"><span class="sel">選択中</span><br>10:12 取り消し　架空 看子<br>画像 2枚・書き写しあり<br>理由：受付の取り違え</div>
+          <div class="row-item" role="option" aria-selected="false">09:40 取り消し　架空 事務子<br>画像 1枚・書き写しなし<br>理由：別の日の問診票</div>
+        </div>
+        <div class="pick">
+          <div class="viewer">
+            <svg class="paper" viewBox="0 0 600 840" role="img" aria-label="選んだ問診の画像 1枚目（問診票）">
+              <rect class="sheet" x="2" y="2" width="596" height="836"/>
+              <text x="40" y="70">問診票</text>
+              <text x="40" y="130" class="small">氏名</text><text x="120" y="130" class="hand">架空 栄子</text>
+              <line x1="110" y1="140" x2="420" y2="140"/>
+              <text x="40" y="190" class="small">生年月日</text><text x="150" y="190" class="hand">1971 年 8 月 2 日</text>
+              <line x1="110" y1="200" x2="470" y2="200"/>
+              <line x1="40" y1="330" x2="560" y2="330"/><line x1="40" y1="460" x2="560" y2="460"/>
+            </svg>
+          </div>
+          <dl class="qread">
+            <dt>アレルギー（申告）</dt><dd><span class="unanswered">未入力</span></dd>
+            <dt>服用中の薬（申告）</dt><dd>あり：架空降圧薬Y</dd>
+            <dt>主訴（申告）</dt><dd>めまい</dd>
+          </dl>
+        </div>
+      </div>
+    </div>
+    <label class="ack"><input type="checkbox"> 画像の氏名・生年月日が、上の患者と合っていることを確かめた</label>
+    <p class="cannot">結び付けられない理由：画像の氏名・生年月日を確かめていません。</p>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy" disabled>問診を結び付ける</button>
+    </div>
+  </div>
+</div>
+
+<h1>4. 画像を移す（架空 栄子の問診で［取り除いた画像から移す］の後）</h1>
+<div class="dialog-backdrop demo">
+  <div class="dialog wide" role="dialog" aria-modal="true" aria-labelledby="d4">
+    <h2 id="d4" tabindex="-1">取り除いた画像を、この問診に移す</h2>
+    <div class="who">対象の患者（移す先）：<span class="name">架空 栄子</span>（カクウ エイコ）　患者ID <b class="mono">0000104</b>　<span class="mono">1971/08/02</span>（満55歳）　女</div>
+    <p class="ctx">受付：本日 10:20 受付　糖尿病内科　担当 架空 一郎</p>
+    <p>選んだ画像を、この患者の問診に移します。移すと、この問診の確認は「未確認（変更あり）」になります。</p>
+    <div class="dialog-body">
+      <div class="compare">
+        <div class="pick" role="listbox" aria-label="移す先を待つ画像">
+          <div class="row-item selected" role="option" aria-selected="true"><span class="sel">選択中</span><br>問診票　1240×1754 画素<br>10:08 取り除き　架空 事務子<br>理由：別の患者のもの</div>
+        </div>
+        <div class="pick">
+          <div class="viewer">
+            <svg class="paper" viewBox="0 0 600 840" role="img" aria-label="移す画像（問診票）">
+              <rect class="sheet" x="2" y="2" width="596" height="836"/>
+              <text x="40" y="70">問診票</text>
+              <text x="40" y="130" class="small">氏名</text><text x="120" y="130" class="hand">架空 栄子</text>
+              <line x1="110" y1="140" x2="420" y2="140"/>
+              <text x="40" y="190" class="small">生年月日</text><text x="150" y="190" class="hand">1971 年 8 月 2 日</text>
+              <line x1="110" y1="200" x2="470" y2="200"/>
+              <line x1="40" y1="330" x2="560" y2="330"/><line x1="40" y1="460" x2="560" y2="460"/>
+            </svg>
+          </div>
+        </div>
+      </div>
+    </div>
+    <label class="ack"><input type="checkbox"> 画像の氏名・生年月日が、上の患者と合っていることを確かめた</label>
+    <p class="cannot">移せない理由：画像の氏名・生年月日を確かめていません。</p>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy" disabled>この問診へ移す</button>
+    </div>
+  </div>
+</div>
+
+</div>
+</body>
+</html>

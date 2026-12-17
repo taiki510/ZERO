@@ -50,6 +50,15 @@ export const eligibilityLabels: Record<EligibilitySummary, string> = {
   incomplete: '資格確認：確認が済んでいない保険がある',
 }
 
+/**
+ * 受付一覧（R1）の行の中だけで使う言葉（ui-writing.md 6.5 の短い言葉の表。UW-6-1〜6-4）。表にあるものだけを縮め、ほかは元の言葉のまま。
+ * 選んだ行の帯・保険と資格確認の窓・知らせでは eligibilityLabels（長い言葉）を使う（UW-6-1）。
+ */
+export const eligibilityRowLabels: Record<EligibilitySummary, string> = {
+  ...eligibilityLabels,
+  incomplete: '資格確認：一部未確認',
+}
+
 /** 期間の判定（受付の診療日で。insurance.md 7.1節の InsuranceValidity）。 */
 export type Validity = 'within' | 'not_yet_valid' | 'expired' | 'unspecified'
 
@@ -107,31 +116,45 @@ export type CandidateList = {
   readonly versions: readonly CandidateInsurance[]
 }
 
-const relationshipLabels: Record<string, string> = { insured: '本人', dependent: '家族' }
+export const relationshipLabels: Record<string, string> = { insured: '本人', dependent: '家族' }
 
-/** 期間の文字（YYYY/MM/DD〜YYYY/MM/DD。UI-8-7）。開始日・終了日のどちらもなければ「期間の記録なし」。 */
+/**
+ * 期間の文字（insurance.md 13.3節。UI-8-7）。片方だけなら記録のない側を「（開始日の記録なし）」「（終了日の記録なし）」と書き、
+ * どちらもなければ「期間の記録なし」。節I・ダイアログ・受付の対話が同じこの関数を使う（画面ごとに書かない。UI-4-2・UW-1-3）。
+ * 片方を空のまま「期間 2026/04/01〜」と書くと、終了日の記録がないのか読み落としたのか分からないため（#90 で 13.3節に合わせた）。
+ */
 export function periodText(from: string | null, to: string | null): string {
   if (from === null && to === null) return '期間の記録なし'
-  return `期間 ${from === null ? '' : formatDate(from)}〜${to === null ? '' : formatDate(to)}`
+  return `期間 ${from === null ? '（開始日の記録なし）' : formatDate(from)}〜${to === null ? '（終了日の記録なし）' : formatDate(to)}`
 }
 
-/** 版の中身から画面に出す名前を作る（M2）。値のない項目は書かない（受給者番号だけは「なし」と書く）。 */
-export function insuranceLabel(k: InsuranceKind, v: Record<string, unknown>): string {
-  const period = periodText(optStr(v.validFrom), optStr(v.validTo))
+export const insuranceKindLabels: Record<InsuranceKind, string> = { medical: '主保険', public_expense: '公費' }
+
+/**
+ * 保険の名前（13.3節）の番号の部分。主保険は保険者番号・記号・番号・枝番・本人／家族（記録のない項目は書かない）、
+ * 公費は負担者番号・受給者番号（受給者番号の記録がなければ「受給者番号なし」と書く。書かないと受給者番号のある別の受給者証と同じに見える）。
+ * 種類と期間は含めない（節Iは種類をラベルで、期間を次の行で出す）。
+ */
+export function insuranceNumbers(k: InsuranceKind, v: Record<string, unknown>): string {
   if (k === 'medical') {
     const relationship = optStr(v.insuredRelationship)
-    const parts = [
+    return [
       `保険者番号 ${optStr(v.insurerNumber) ?? '―'}`,
       optStr(v.insuredSymbol) === null ? null : `記号 ${optStr(v.insuredSymbol)}`,
       `番号 ${optStr(v.insuredNumber) ?? '―'}`,
       optStr(v.insuredBranch) === null ? null : `枝番 ${optStr(v.insuredBranch)}`,
       relationship === null ? null : (relationshipLabels[relationship] ?? null),
-      period,
-    ].filter((p) => p !== null)
-    return `主保険 ${parts.join('・')}`
+    ]
+      .filter((p) => p !== null)
+      .join('・')
   }
   const recipient = optStr(v.recipientNumber)
-  return `公費 負担者番号 ${optStr(v.payerNumber) ?? '―'}・${recipient === null ? '受給者番号なし' : `受給者番号 ${recipient}`}・${period}`
+  return `負担者番号 ${optStr(v.payerNumber) ?? '―'}・${recipient === null ? '受給者番号なし' : `受給者番号 ${recipient}`}`
+}
+
+/** 版の中身から画面に出す名前を作る（M2・13.3節）：種類・番号・期間。値のない項目は書かない（受給者番号だけは「なし」と書く）。 */
+export function insuranceLabel(k: InsuranceKind, v: Record<string, unknown>): string {
+  return `${insuranceKindLabels[k]} ${insuranceNumbers(k, v)}・${periodText(optStr(v.validFrom), optStr(v.validTo))}`
 }
 
 function version(insuranceId: string, k: InsuranceKind, value: unknown): CandidateInsurance {

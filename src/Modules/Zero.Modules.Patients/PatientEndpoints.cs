@@ -92,8 +92,7 @@ internal static class PatientEndpoints
     // ---- 5.1 登録 ----
 
     private static async Task<IResult> RegisterAsync(
-        JsonElement body, HttpContext context, PatientQueries queries, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant,
-        IServiceProvider services, CancellationToken ct)
+        JsonElement body, HttpContext context, PatientQueries queries, IPatientRegistrar registrar, IUnitOfWork unitOfWork, IServiceProvider services, CancellationToken ct)
     {
         var input = PatientBody.Read(body, "requestId", "name", "nameKana", "birthDate", "sex", "postalCode", "address", "phone", "duplicateDecision");
         var requestIdText = input.String("requestId", "登録の識別子が正しくありません");
@@ -118,87 +117,37 @@ internal static class PatientEndpoints
             return input.ErrorResult()!;
         }
 
-        var staff = CurrentStaff(user);
-        await unitOfWork.BeginAsync(ct);
-        if (await ByRequestIdAsync(queries, requestId, ct) is { } existing)
+        // 検査を通った入力だけを口に渡す（本文の誤りと基本情報の誤りを1つの本文にまとめて返す今の応答を変えない。synthetic-patients.md 4節）。
+        var result = await registrar.RegisterAsync(new PatientRegistrationRequestId(requestId), ReadDemographics(input), decided is null ? null : new DuplicateDecision([.. decided]), ct);
+        switch (result.Kind)
         {
-            return await SameRequestAsync(queries, existing, demographics, staff, ct);
+            case PatientRegistrationKind.Registered:
+                context.Response.Headers.Location = $"/api/patients/{result.PatientId}";
+                return Results.Json(RegistrationResponse(result), statusCode: StatusCodes.Status201Created);
+            case PatientRegistrationKind.AlreadyRegistered:
+                return Results.Ok(RegistrationResponse(result));
+            case PatientRegistrationKind.Invalid:
+                return Results.ValidationProblem(result.Errors!.ToDictionary(e => e.Key, e => e.Value));
+            case PatientRegistrationKind.RequestIdReused:
+                object? registered = result.PatientId is { } reusedId && result.PatientNumber is { } reusedNumber
+                    ? new { patientId = reusedId.Value, patientNumber = reusedNumber.ToString() }
+                    : null;
+                return Problem(StatusCodes.Status409Conflict, "request-id-reused", "この登録は既に別の内容で受け付けています", new() { ["registeredPatient"] = registered });
+            case PatientRegistrationKind.DuplicateCandidates:
+                // 候補の行は、口が返した後の読み取りのトランザクションで読む（synthetic-patients.md 4節）。口が patient.searched を積んでいる。
+                await unitOfWork.BeginAsync(ct);
+                try
+                {
+                    return await CandidatesProblemAsync(queries, [.. result.CandidatePatientIds!], result.Truncated, services, ct);
+                }
+                finally
+                {
+                    await unitOfWork.RollbackAsync(CancellationToken.None);
+                }
+
+            default:
+                throw new InvalidOperationException("登録の結果の種類が一覧にありません。");
         }
-
-        // 手順3：ロックの前の確かめ。候補があり、見せた候補のすべてを含む「別人として登録」がなければ、何も登録しない。
-        var candidates = await queries.CandidatesAsync(demographics.NameKanaKey, demographics.BirthDate, null, ct);
-        if (candidates.Count > 0 && (decided is null || !candidates.All(decided.Contains)))
-        {
-            // 同じ requestId の同時の要求が、手順2と手順3の照会のあいだにコミットすると、その患者が候補に見える（READ COMMITTED は
-            // 照会ごとに見え方が新しくなる）。候補を返す前に同じ requestId をもう一度探し、あれば手順2と同じ扱いにする（#380 の CI で見つけた競合）。
-            if (await ByRequestIdAsync(queries, requestId, ct) is { } registeredMeanwhile)
-            {
-                return await SameRequestAsync(queries, registeredMeanwhile, demographics, staff, ct);
-            }
-
-            var conflict = await CandidatesProblemAsync(queries, candidates, services, ct);
-            recorder.Record(new AuditEvent(AuditAction.PatientSearched, AuditOutcome.Succeeded));
-            await unitOfWork.CommitAsync(ct);
-            return conflict;
-        }
-
-        // 手順4：連番の行をロックして本体を得る。ここから同じ医療機関の登録は1件ずつになる。
-        // 医療機関はいまの医療機関（ITenantContext）から取り、パラメータで渡す。行単位のセキュリティの WITH CHECK も、別の医療機関の行を拒む。
-        var tenantId = tenant.Required.Value;
-        var numberBody = await queries.Db.Database.SqlQuery<long>($"""
-            INSERT INTO patients.patient_number_counter (tenant_id, last_body)
-            VALUES ({tenantId}, 1)
-            ON CONFLICT (tenant_id) DO UPDATE SET last_body = patients.patient_number_counter.last_body + 1
-            RETURNING last_body AS "Value"
-            """).ToListAsync(ct);
-
-        // 手順5：ロックの下でもう一度確かめる（同じ requestId の同時の要求、待つ間に登録された候補）。
-        if (await ByRequestIdAsync(queries, requestId, ct) is not null)
-        {
-            await unitOfWork.RollbackAsync(ct);
-            return await AgainAsync(queries, unitOfWork, requestId, demographics, staff, ct);
-        }
-
-        candidates = await queries.CandidatesAsync(demographics.NameKanaKey, demographics.BirthDate, null, ct);
-        if (candidates.Count > 0 && (decided is null || !candidates.All(decided.Contains)))
-        {
-            var conflict = await CandidatesProblemAsync(queries, candidates, services, ct);
-            await recorder.RecordFailureAsync(new AuditEvent(AuditAction.PatientSearched, AuditOutcome.Succeeded), CancellationToken.None);
-            return conflict;
-        }
-
-        // 手順6：患者・版1・見せた候補を書く。
-        var patient = new PatientRow
-        {
-            Id = PatientId.New(),
-            PatientNumber = PatientNumber.FromBody(numberBody.Single()).Value,
-            RegistrationRequestId = requestId,
-            DuplicateCheck = candidates.Count == 0 ? "no_candidates" : "registered_as_distinct",
-            RegisteredBy = staff,
-        };
-        var version = NewVersion(patient.Id, 1, PatientChangeKind.Registration, demographics, null, staff);
-        queries.Db.Patients.Add(patient);
-        queries.Db.Versions.Add(version);
-        foreach (var candidate in candidates)
-        {
-            queries.Db.DismissedCandidates.Add(new DismissedCandidateRow { PatientId = patient.Id, CandidatePatientId = candidate });
-        }
-
-        try
-        {
-            await queries.Db.SaveChangesAsync(ct);
-        }
-        catch (DbUpdateException ex) when (IsUniqueViolation(ex))
-        {
-            // 手順8：手順5でも見えない時機の同時送信。手順2と同じ扱いに読み替える。
-            await unitOfWork.RollbackAsync(ct);
-            return await AgainAsync(queries, unitOfWork, requestId, demographics, staff, ct);
-        }
-
-        recorder.Record(new AuditEvent(AuditAction.PatientRegistered, AuditOutcome.Succeeded) { Patient = patient.Id, Target = AuditTarget.OfPatient(patient.Id) });
-        await unitOfWork.CommitAsync(ct);
-        context.Response.Headers.Location = $"/api/patients/{patient.Id}";
-        return Results.Json(RegistrationResponse(patient, version), statusCode: StatusCodes.Status201Created);
     }
 
     private static HashSet<PatientId>? ReadDecision(JsonElement decision)
@@ -251,62 +200,19 @@ internal static class PatientEndpoints
         return sawKind && sawIds ? ids : null;
     }
 
-    private static Task<PatientRow?> ByRequestIdAsync(PatientQueries queries, Guid requestId, CancellationToken ct) =>
-        queries.Db.Patients.AsNoTracking().SingleOrDefaultAsync(p => p.RegistrationRequestId == requestId, ct);
-
-    private static async Task<IResult> AgainAsync(PatientQueries queries, IUnitOfWork unitOfWork, Guid requestId, Demographics demographics, StaffId staff, CancellationToken ct)
+    private static object RegistrationResponse(PatientRegistrationResult result) => new
     {
-        await unitOfWork.BeginAsync(ct);
-        var existing = await ByRequestIdAsync(queries, requestId, ct)
-            ?? throw new InvalidOperationException("同じ登録の識別子の患者が見つかりません。");
-        return await SameRequestAsync(queries, existing, demographics, staff, ct);
-    }
-
-    /// <summary>手順2：同じ requestId の患者がいる。中身と職員が同じなら 200（監査は足さない）、違えば 409 request-id-reused。</summary>
-    private static async Task<IResult> SameRequestAsync(PatientQueries queries, PatientRow existing, Demographics demographics, StaffId staff, CancellationToken ct)
-    {
-        var first = await queries.Db.Versions.AsNoTracking().SingleAsync(v => v.PatientId == existing.Id && v.Version == 1, ct);
-        var stored = PatientQueries.ToDemographics(first);
-        if (existing.RegisteredBy == staff && stored.SameIdentity(demographics) && stored.SameContact(demographics))
-        {
-            return Results.Ok(RegistrationResponse(existing, first));
-        }
-
-        object? registered = existing.RegisteredBy == staff
-            ? new { patientId = existing.Id.Value, patientNumber = existing.PatientNumber.ToString(CultureInfo.InvariantCulture) }
-            : null;
-        return Problem(StatusCodes.Status409Conflict, "request-id-reused", "この登録は既に別の内容で受け付けています", new() { ["registeredPatient"] = registered });
-    }
-
-    private static object RegistrationResponse(PatientRow patient, DemographicsVersionRow version) => new
-    {
-        patientId = patient.Id.Value,
-        patientNumber = patient.PatientNumber.ToString(CultureInfo.InvariantCulture),
-        demographicsVersionId = version.Id,
-        demographicsVersion = version.Version,
+        patientId = result.PatientId!.Value.Value,
+        patientNumber = result.PatientNumber!.Value.ToString(),
+        demographicsVersionId = result.DemographicsVersionId,
+        demographicsVersion = result.DemographicsVersion,
     };
 
-    private static DemographicsVersionRow NewVersion(PatientId patient, int number, string kind, Demographics d, string? reason, StaffId staff) => new()
-    {
-        Id = Guid.NewGuid(),
-        PatientId = patient,
-        Version = number,
-        ChangeKind = kind,
-        Name = d.Name,
-        NameKana = d.NameKana,
-        NameKanaKey = d.NameKanaKey,
-        BirthDate = d.BirthDate,
-        Sex = SexCodes.Code(d.Sex),
-        PostalCode = d.PostalCode,
-        Address = d.Address,
-        Phone = d.Phone,
-        Reason = reason,
-        RecordedBy = staff,
-    };
+    private static DemographicsVersionRow NewVersion(PatientId patient, int number, string kind, Demographics d, string? reason, StaffId staff) =>
+        PatientRegistrar.NewVersion(patient, number, kind, d, reason, staff);
 
-    private static async Task<IResult> CandidatesProblemAsync(PatientQueries queries, List<PatientId> candidates, IServiceProvider services, CancellationToken ct)
+    private static async Task<IResult> CandidatesProblemAsync(PatientQueries queries, List<PatientId> shown, bool truncated, IServiceProvider services, CancellationToken ct)
     {
-        var shown = candidates.Take(SearchLimit).ToList();
         var rows = await queries.IdentityRowsAsync(shown, ct);
         var visit = services.GetService<IPatientVisitInfo>();
         var lastVisits = visit is null ? null : await visit.GetLastVisitDatesAsync(shown, ct);
@@ -323,7 +229,7 @@ internal static class PatientEndpoints
         {
             ["visitInfoAvailable"] = visit is not null,
             ["candidates"] = items,
-            ["truncated"] = candidates.Count > SearchLimit,
+            ["truncated"] = truncated,
         });
     }
 
@@ -688,6 +594,9 @@ internal static class PatientEndpoints
         var previous = await queries.Db.Versions.AsNoTracking().Where(v => demographicsPatients.Contains(v.PatientId)).ToListAsync(ct);
         var insuranceIds = shownInsurance.Select(v => v.InsuranceId).Distinct().ToList();
         var previousInsurance = await queries.Db.InsuranceVersions.AsNoTracking().Where(v => insuranceIds.Contains(v.InsuranceId)).ToListAsync(ct);
+        // 件の種類（主保険・公費）。画面Gで「保険（主保険）」「保険（公費）」と出し、同じ患者の主保険と公費の確かめ待ちを見分けるため（insurance.md 13.12 の要望1）。
+        // 番号ではなく種類だけで、一覧を読める職種はみな保険を読める（5.7節の包含）ので、新しく漏れる情報はない。
+        var insuranceKinds = await queries.Db.Insurances.AsNoTracking().Where(e => insuranceIds.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.Kind, ct);
         var rows = await queries.IdentityRowsAsync(patientIds, ct);
         var staff = await queries.StaffRefsAsync(shown.Select(v => v.RecordedBy).Concat(shownInsurance.Select(v => v.RecordedBy)), ct);
         var items = new List<object>();
@@ -716,6 +625,7 @@ internal static class PatientEndpoints
                     kind = "insurance",
                     patient = insuredRow,
                     insuranceId = iv.InsuranceId,
+                    insuranceKind = insuranceKinds[iv.InsuranceId],
                     versionId = iv.Id,
                     version = iv.Version,
                     changeKind = iv.ChangeKind,

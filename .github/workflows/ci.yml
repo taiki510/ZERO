@@ -272,6 +272,8 @@ jobs:
         run: scripts/host/test-agents.sh
       - name: チケットごとの総量の記録の試験（scripts/ticket-metrics.sh。偽の gh と偽の担当の記録で数え方を確かめる。#276）
         run: scripts/test-ticket-metrics.sh
+      - name: PMの周の初めの状況確認の試験（scripts/pm-status.sh。偽の gh と偽の担当で、まとめ方と読めないときの扱いを確かめる）
+        run: scripts/test-pm-status.sh
       - name: クラウドのセッションで使う gh の代わりの試験（scripts/cloud/gh-path/gh。偽の gh api で、送る要求と出力を確かめる。#675）
         run: scripts/cloud/test-gh-rest.sh
       - name: 重い試験の同時実行の上限の試験（scripts/heavy-slot.sh。使い捨ての枠の置き場で、待つ・待ちの上限・止められた担当の枠が外れることを確かめる。#638）
