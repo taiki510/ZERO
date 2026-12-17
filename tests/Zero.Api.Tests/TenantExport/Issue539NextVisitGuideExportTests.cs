@@ -72,6 +72,9 @@ public sealed class Issue539NextVisitGuideExportTests : TenantExportTestBase
     private async Task<GuideScenario> SeedAsync()
     {
         var s = await SetUpReceptionAsync("kakuu-01", "架空第一クリニック");
+        // 取り込みは管理者のいない医療機関を拒む（access.no_admin）。往復が通らず、拒む試験が Orders の規則より先に別の理由で止まらないよう、
+        // 管理者を1人置く（Issue548ExportTests・Issue447PrescriptionExportTests と同じ形。PR #887 でテスト担当が足した）。
+        await CreateStaffAsync(s.Tenant, "test-admin-01", "試験 管理者一", Zero.Api.Tests.Authorization.Role.Admin);
         // サーバーの今日（予約の一覧の serverToday。受付の診療日と同じ時計）
         var today = DateOnly.ParseExact((string)(await JsonOf(await s.Clerk.GetAsync("/api/appointments")))!["serverToday"]!, "yyyy-MM-dd", CultureInfo.InvariantCulture);
         string Day(int days) => today.AddDays(days).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
