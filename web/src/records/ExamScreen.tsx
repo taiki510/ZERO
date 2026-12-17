@@ -15,6 +15,7 @@ import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../disease
 import { PrescriptionPanel, type PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
 import { LabOrderPanel, type LabSummary } from '../labOrders/LabOrderPanel'
 import { timingLabels as labTimingLabels } from '../labOrders/format'
+import { LabResultsExam } from '../labResults/LabResultsExam'
 import { fetchEncounter, isBeforeExamination, type EncounterDetail } from '../reception/api'
 import { PreinterviewPanel } from './PreinterviewPanel'
 import { allergyMarkClass, type AllergyLook } from '../patients/background/allergyMark'
@@ -58,6 +59,8 @@ type Props = {
   registerFlush: (flush: (() => Promise<ExamFlushResult>) | null) => void
   /** 節K2（既往歴・他院の処方薬。docs/specs/patient-background.md 13.5節）。参照の面の［病名・既往歴］のタブに置く（#666。experience-design.md 5.2）。 */
   background?: ReactNode
+  /** 参照の面の［検査結果］のタブ（LX。lab-results-review.md 13.3）を出すか（7.1 を読む権限 record.history.read.view）と、［確認済みにする］を出すか（lab_result.confirm。医師だけ）。表示の補助で、許可はサーバー。 */
+  labResults?: { canConfirm: boolean }
   /** 処方の面（docs/specs/prescriptions-ui.md 2.1節）を出すか（処方を読む権限 order.confirm.view。医師だけ）。表示の補助で、許可はサーバー。 */
   canPrescribe?: boolean
   /** 帯2と同じアレルギーの文（処方の確定の確かめに出す。prescriptions-ui.md 5節）。 */
@@ -147,13 +150,13 @@ type OrderTab = 'prescription' | 'lab' | 'disease'
 const orderTabs: readonly OrderTab[] = ['prescription', 'lab', 'disease']
 const orderTabNames: Record<OrderTab, string> = { prescription: '処方', lab: '検査', disease: '病名' }
 /** 参照の面のタブ（5.2 の X.参照）。 */
-type RefTab = 'today' | 'past' | 'background'
+type RefTab = 'today' | 'past' | 'lab' | 'background'
 
 function newRequestId(): string {
   return crypto.randomUUID()
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false }: Props) {
   const env = useContext(PatientsEnvContext)
   const [encounter, setEncounter] = useState<EncounterDetail | null>(null)
   const [records, setRecords] = useState<EncounterRecords | null>(null)
@@ -190,6 +193,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const [tab, setTab] = useState<OrderTab>('prescription')
   /** 参照の面のタブ。既定は「本日と前回」（5.2 の参照の面の決まりの5）。この画面は患者・受付を開くたびに作り直すので、前のタブを引き継がない。 */
   const [refTab, setRefTab] = useState<RefTab>('today')
+  /** ［検査結果］のタブを開いた回数（開くたびに開く報告を選び直す。lab-results-review.md 13.3）と、タブの名前の未確認の件数（7.1 の pendingCount）。 */
+  const [labOpenCount, setLabOpenCount] = useState(0)
+  const [labPending, setLabPending] = useState<number | null | undefined>(undefined)
   const [rxSummary, setRxSummary] = useState<PrescriptionSummary>(null)
   const [rxDirty, setRxDirty] = useState(false)
   const [dxSummary, setDxSummary] = useState<DiseaseSummary>(null)
@@ -825,14 +831,38 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
 
   const loadingNote = <p className={styles.paneNote}>読み込んでいます…</p>
   // 参照の面のタブ（5.2 の参照の面）。既定は「本日と前回」で、開くたびにこのタブで始める（決まりの5。この画面は患者・受付を開くたびに作り直す）。
+  // ［検査結果］のタブ（LX。lab-results-review.md 13.3）。件数をタブの名前に出すため、タブを開く前から 7.1 を読む（keepMounted）。
+  const labLabel = labPending === null ? '検査結果（件数を読み込めません）' : labPending !== undefined && labPending > 0 ? `検査結果（未確認 ${labPending}）` : '検査結果'
+  // 受付を読み込む間は LX を作らない（読み込み後の面で作り直すと 7.1 を二度読むため）。
+  const labTab = (loaded: boolean): TabItem[] =>
+    labResults === undefined
+      ? []
+      : [
+          {
+            id: 'lab',
+            label: labLabel,
+            panel: loaded ? <LabResultsExam patient={patient} canConfirm={labResults.canConfirm} openCount={labOpenCount} onPendingCount={setLabPending} /> : loadingNote,
+          },
+        ]
   const refTabItems = (loaded: { today: ReactNode; past: ReactNode; background: ReactNode } | null): TabItem[] => [
     { id: 'today', label: '本日と前回', panel: loaded?.today ?? loadingNote },
     { id: 'past', label: '前回まで', panel: loaded?.past ?? loadingNote },
+    ...labTab(loaded !== null),
     { id: 'background', label: '病名・既往歴', panel: loaded?.background ?? loadingNote },
   ]
   const refPane = (items: TabItem[]) => (
     <section aria-label="参照" className={styles.pane}>
-      <Tabs label="参照の面" tabs={items} selectedId={refTab} onSelect={(id) => setRefTab(id as RefTab)} keepMounted fill />
+      <Tabs
+        label="参照の面"
+        tabs={items}
+        selectedId={refTab}
+        onSelect={(id) => {
+          if (id === 'lab' && refTab !== 'lab') setLabOpenCount((n) => n + 1)
+          setRefTab(id as RefTab)
+        }}
+        keepMounted
+        fill
+      />
     </section>
   )
   /** 指示の面（5.2 の X.指示）。処方・検査・病名の面は同時に作り、切り替えでは隠すだけにする（見えていなくても保存を続ける）。 */

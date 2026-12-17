@@ -103,6 +103,8 @@ const PERM = {
   billing: 'billing.operate.view',
   /** 過去の記録（画面H。docs/specs/record-history.md）。医師・看護師・管理栄養士。 */
   history: 'record.history.read.view',
+  /** 検査結果を確認済みにする（docs/specs/lab-results-review.md 7.5。医師だけ）。診察画面の［検査結果］のタブ（LX）に［確認済みにする］を出す。 */
+  labConfirm: 'lab_result.confirm',
   /** 医師の記録を書く（画面H の追記の入口。#548 の AD-1。医師だけ。表示の補助で、最後はサーバーの 403）。 */
   recordWrite: 'record.physician.write',
   /** 予約一覧（画面AP1。appointments.md 13.2）。どちらかの権限（管理栄養士は栄養指導の予約だけ）。 */
@@ -1156,6 +1158,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 registerFlush={registerExamFlush}
                 canPrescribe={can(PERM.prescription)}
                 canReadPreinterview={can(PERM.preinterviewRead)}
+                labResults={can(PERM.history) ? { canConfirm: can(PERM.labConfirm) } : undefined}
                 allergyText={allergyLine(allergy.view)}
                 allergyLook={allergyLook(allergy.view)}
                 onRereadAllergy={() => rereadAllergy('R2')}

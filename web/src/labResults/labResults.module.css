@@ -1,0 +1,222 @@
+/* 検査結果の表示（lab-results-review.md 13.3〜13.6。見本 design/mocks/lab-exam.html・lab-results.html・lab-confirm.html）。
+   見た目の値は tokens.css の変数だけを使う。比べと検査会社の印には色を付けない（13.4 の「色」）。 */
+
+.root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+  min-height: 0;
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  font-size: var(--zero-font-size-sub);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.muted {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.reportList {
+  max-height: calc(3 * (var(--zero-control-height) + var(--zero-space-1)));
+  overflow-y: auto;
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-control);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.reportRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  width: 100%;
+  min-height: var(--zero-control-height);
+  padding: 0 var(--zero-space-2);
+  border: 0;
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.reportRow[aria-current='true'] {
+  background: var(--zero-color-accent-subtle);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.report {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+  padding: var(--zero-space-2) var(--zero-space-3);
+}
+
+.reportHead {
+  position: sticky;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  background: var(--zero-color-surface);
+  padding-bottom: var(--zero-space-1);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.reportTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+}
+
+.items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+}
+
+.item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 var(--zero-space-2);
+  padding: var(--zero-space-1) 0;
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.itemName {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.value {
+  font-family: var(--zero-font-mono);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.itemMeta {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 基準範囲より上・下：1px の実線の枠のラベル（色なし）。範囲内・比べていない：枠なしの淡い文字。 */
+.outside {
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  padding: 0 var(--zero-space-1);
+}
+
+.quiet {
+  color: var(--zero-color-text-muted);
+}
+
+/* 検査会社の緊急の印・取り込めていない訂正：注意の形（2px の破線、茶の文字）。 */
+.caution {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  color: var(--zero-color-caution);
+  border-radius: var(--zero-radius-control);
+  padding: 0 var(--zero-space-1);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.history {
+  grid-column: 1 / -1;
+  font-size: var(--zero-font-size-sub);
+  color: var(--zero-color-text-muted);
+}
+
+.split {
+  display: grid;
+  grid-template-columns: minmax(0, 58fr) minmax(0, 42fr);
+  gap: var(--zero-space-3);
+  min-height: 0;
+}
+
+.tableWrap {
+  overflow: auto;
+  max-height: 60vh;
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-panel);
+}
+
+.table {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: var(--zero-font-size-sub);
+}
+
+.table th,
+.table td {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  border-right: var(--zero-border-width) solid var(--zero-color-border);
+  vertical-align: top;
+  background: var(--zero-color-surface);
+}
+
+.table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.table tbody th {
+  position: sticky;
+  left: 0;
+  text-align: left;
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-half);
+  align-items: flex-end;
+}
+
+.colButton {
+  border: 0;
+  background: none;
+  padding: 0;
+  font: inherit;
+  color: var(--zero-color-accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.dialogTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--zero-font-size-sub);
+}
+
+.dialogTable th,
+.dialogTable td {
+  text-align: left;
+  padding: var(--zero-space-1);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
