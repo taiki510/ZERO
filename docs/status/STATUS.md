@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-17 PM の周 21:45 UTC 頃（#841 を取り込んだ。developer-545 は終わりの検査中、developer-538 は実装中でどちらも keep。使用量5時間枠79%）
+最終更新：2026-12-17 PM の周 22:10 UTC 頃（#924 が main と衝突（Button.tsx の1か所）していたので developer-545 に解消を連絡。developer-538・545 は keep。使用量5時間枠81%）
 
 ## 今の段階
 
@@ -18,7 +18,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 
 動いている担当：
 - #916（#534）：取り込み済み（12-17 20:4x UTC。squash）。推奨：画面の ConfirmDialog の［やめる］（LabReport.tsx）は素の button のまま（#921・#922 に申し送る）、HZ-555・556 は #534 の残りで直す。作業コピー w-20261217T192907Z-code-reviewer-916 は未コミットの変更があり消せず残した（`--force` は使わない。ローカルのブランチ feat/534-lab-results-screens-3 も残る）。
-- #924（#545、先端 2dbb9a14）：devops-924 が main を取り込んで衝突を解き（形の版21、`DatabasePrivilegeRules.cs` に `reception.setting_change` の行、次回の目安の項目を ReceptionListBuilder へ移した）、終わった。関門の変更検知は落ち（想定どおり。コード・セキュリティの承認が出てから `gate-change-approved` を付ける）、CIは実行中。developer-545（20261217T204152Z、opus・3時間、このブランチへプッシュするのはこの担当だけ）が残りの画面（14.9・14.8・状態の名前を読む共通の仕組み・aria-disabled・撮影と見比べ・tenant-export.md の表）と設計メモの直し（3.2 B・12.1 RL-10 は実装に合わせる）、PR本文の直しを進める。次：レビュー3者・動作確認・画面の確認（最初のレビューをそろえて起動）。5.2 の「中途データの送信の行があれば止める」分かれは試験で通っていない。
+- #924（#545、先端 a467dc0f）：devops-924 が main を取り込んで衝突を解いた（形の版21、`DatabasePrivilegeRules.cs` に `reception.setting_change` の行、次回の目安の項目を ReceptionListBuilder へ移した）が、その後 #916 が main に入り、web/src/ui/Button.tsx の1か所で再び衝突（12-18 07:10 JST に確認）。GitHub が CONFLICTING のため新しい先端でCIが動かない。developer-545 に main の取り込みと解消を連絡済み（次の周で、解けてCIが動いたかを確かめる）。関門の変更検知は想定どおり落ちる（コード・セキュリティの承認が出てから `gate-change-approved` を付ける）。developer-545（20261217T204152Z、opus・3時間、このブランチへプッシュするのはこの担当だけ）が残りの画面（14.9・14.8・状態の名前を読む共通の仕組み・aria-disabled・撮影と見比べ・tenant-export.md の表）と設計メモの直し（3.2 B・12.1 RL-10 は実装に合わせる）、PR本文の直しを進める。次：レビュー3者・動作確認・画面の確認（最初のレビューをそろえて起動）。5.2 の「中途データの送信の行があれば止める」分かれは試験で通っていない。
 - #538（M3-09）：developer-538（20261217T204029Z、opus・3時間）が受入テストのPR #891（先端 26db356）の上に実装のPRを作る。
 - #918 は取り込み済み。推奨3件（書き出しの分離試験が新しい表を見ない・設計メモ 9.2 の監査の補足の記述ずれ・起動時の確かめの文言）は M3-12c（#541）で直す。
 
