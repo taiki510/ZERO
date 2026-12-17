@@ -87,10 +87,12 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     [
         "orders/lab_report_correction.ndjson", "orders/lab_result_review.ndjson", "orders/lab_result_review_item.ndjson", "orders/lab_result_unlink_ack.ndjson",
         "orders/lab_result_import_rejection_report.ndjson", "orders/lab_result_blocked_correction_ack.ndjson",
+        // 同じ版18で足した Orders の設定の変更の履歴（#534。lab-results-review.md 5.6・12節）
+        "orders/setting_change.ndjson",
     ];
 
     /// <summary>
-    /// 今の書き出しを、版17の形（検査結果の訂正・確認・既読・拒んだ訂正の6つのファイルと目録の行、値の行の correctionId・取り込みの行の correctedReportCount がない。
+    /// 今の書き出しを、版17の形（検査結果の訂正・確認・既読・拒んだ訂正の6つのファイルと Orders の設定の変更の履歴のファイルと目録の行、値の行の correctionId・取り込みの行の correctedReportCount がない。
     /// #534 より前）に直す。古い版を名乗りながら新しいファイル・項目を持つ書き出しは拒まれるので、除いてから版を下げる（訂正・確認のない場面に使う）。
     /// </summary>
     internal static void MakeVersion17(string folder)
