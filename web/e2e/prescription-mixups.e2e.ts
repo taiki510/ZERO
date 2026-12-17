@@ -462,7 +462,7 @@ test("HZ-007・PU-3：P1 の処方の一覧・写す元の候補・アレルギ�
   const slowAllergy = await holdGets(page, (path) => path.startsWith(`/api/patients/${p1.patientId}/allergies`))
   // #666：指示の面は開いたときから［処方］のタブを選んでいる（experience-design.md 5.2 の見本）。タブを「移った」ときの読み直し（R2）を
   // 起こすため、いったん［検査］に移ってから［処方］に戻る
-  await page.getByRole('tablist', { name: '指示の面' }).getByRole('tab', { name: /^検査/ }).click()
+  await page.getByRole('tablist', { name: '指示の面' }).getByRole('tab', { name: /^検査(（|$)/ }).click()
   await page.getByRole('tab', { name: ui.prescriptionTab }).click()
   await expect.poll(slowList.count, { message: 'P1 の処方の一覧の読みが出ていない' }).toBeGreaterThanOrEqual(1)
   await expect.poll(slowAllergy.count, { message: '処方のタブに移ったときに P1 のアレルギーを読み直していない' }).toBeGreaterThanOrEqual(1)

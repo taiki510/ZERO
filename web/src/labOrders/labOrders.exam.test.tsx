@@ -159,7 +159,7 @@ describe('画面X の検査のタブと記録の確定（lab-orders-ui.md 2.1・
     // 理由の文は1つだけ（処方・検査で2行に分けない）
     expect(bar.querySelectorAll('.field-hint')).toHaveLength(1)
     fireEvent.click(screen.getByRole('button', { name: '検査の面を開く' }))
-    expect(screen.getByRole('tab', { name: /^検査/ }).getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByRole('tab', { name: /^検査(（|$)/ }).getAttribute('aria-selected')).toBe('true')
   })
 
   it('4.8：記録の確定で 409 open-order-drafts を受けたら検査の一覧を読み直し、残っている検査の下書きの行を出す', async () => {

@@ -15,17 +15,39 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
+/*
+ * ますの左右の余白は既定で刻み2。列の多い一覧は、置いた区画で --zero-table-cell-padding-x を刻みの名前で狭めてよい
+ * （見た目の値の一覧（tokens.css）にはまだない、部品の任意の口。既定の値は刻み2）
+ */
 .table th,
 .table td {
-  padding: var(--zero-table-cell-padding-y) var(--zero-space-2);
+  padding: var(--zero-table-cell-padding-y) var(--zero-table-cell-padding-x, var(--zero-space-2));
   border-bottom: var(--zero-border-width) solid var(--zero-color-border);
   text-align: left;
   vertical-align: top;
 }
 
+/* 読み上げだけの表の名前（画面の見出しの行に名前があるとき） */
+.captionHidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* 横にスクロールしても左に留める列（患者を見分ける列。UW-6-6）。left は部品が列の幅から決める。地を塗り、送った列の文字を透かさない */
+.table td.sticky {
+  position: sticky;
+  z-index: 1;
+  background: var(--zero-color-surface);
+}
+
 .table th {
   position: sticky;
   top: 0;
+  z-index: 2;
   border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
   background: var(--zero-color-surface-muted);
   font-size: var(--zero-font-size-sub);
@@ -42,6 +64,29 @@
 
 .table .noWrap {
   white-space: nowrap;
+}
+
+/* 留める列の見出し：上にも左にも留まり、留める行のますの上に重なる */
+.table th.sticky {
+  z-index: 3;
+}
+
+/*
+ * 右の端に留める列（横に送らなくても見えなければならない列。HZ-146・HZ-501）。本来の位置が区画の右の外にあるあいだ、右の端に重ねて描く。
+ * この形を当てるのは、患者を見分ける列（keepClear）と両方が区画に入るときだけ（部品が幅を測って決める。PR #872 の S2）。
+ * 地を塗り、下に送った列の文字を透かさない。左に 1px の濃い線を引き、下に列が隠れていることを示す（色だけにしない）。
+ */
+.table .stickyEnd {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--zero-color-surface);
+  box-shadow: inset var(--zero-border-width) 0 0 0 var(--zero-color-border-strong);
+}
+
+.table th.stickyEnd {
+  z-index: 3;
+  background: var(--zero-color-surface-muted);
 }
 
 .interactive {

@@ -50,6 +50,15 @@ export const eligibilityLabels: Record<EligibilitySummary, string> = {
   incomplete: '資格確認：確認が済んでいない保険がある',
 }
 
+/**
+ * 受付一覧（R1）の行の中だけで使う言葉（ui-writing.md 6.5 の短い言葉の表。UW-6-1〜6-4）。表にあるものだけを縮め、ほかは元の言葉のまま。
+ * 選んだ行の帯・保険と資格確認の窓・知らせでは eligibilityLabels（長い言葉）を使う（UW-6-1）。
+ */
+export const eligibilityRowLabels: Record<EligibilitySummary, string> = {
+  ...eligibilityLabels,
+  incomplete: '資格確認：一部未確認',
+}
+
 /** 期間の判定（受付の診療日で。insurance.md 7.1節の InsuranceValidity）。 */
 export type Validity = 'within' | 'not_yet_valid' | 'expired' | 'unspecified'
 

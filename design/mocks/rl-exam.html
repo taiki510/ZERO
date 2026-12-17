@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：戻した受付を診察画面で開いたときの知らせ（#545）</title>
+<link rel="stylesheet" href="rl.css">
+</head>
+<body>
+<!--
+  docs/specs/reception-list-remaining.md 14.8 の見本（条件 A）。器は docs/specs/experience-design.md 5.2（見た目の見本 visual/exam.html）のまま。
+  場面：rl-revert.html の続き。D0 = 2026/12/12 10:42 に医師（架空 一郎）が、別の患者の受付で記録を確定したことに気づき、
+  この受付を「診察終了」から「診察中」に戻し、確定した記録を取消した。処方・検査の指示の確定と予診は残っている。
+  11:20、別の医師（架空 三郎）が、この受付を診察画面で開いた。生きている確定記録はないが、一度「診察終了」に進んだ受付なので、
+  X.記録の上に知らせを出す（記録が生きているかでは判定しない。PR #903 の臨床安全の S2）。
+  値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 三郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（11:20 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">未確認の結果</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#">基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a></li>
+          <li class="indent"><a href="#">予診</a></li>
+          <li class="indent"><a href="#" aria-current="page">診察</a></li>
+          <li class="indent"><a href="#">会計連携</a></li>
+          <li><a href="#">過去の記録</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>診察　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span>本日 09:55 受付　糖尿病内科　担当 架空 一郎　再診</span>
+        <span>受付の状態 <span class="state plain">診察中</span></span>
+        <span class="spacer"></span>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="exam-grid">
+          <section class="pane" aria-label="参照">
+            <div class="tabs" role="tablist" aria-label="参照の面">
+              <button role="tab" aria-selected="true">本日と前回</button>
+              <button role="tab">前回まで</button>
+              <button role="tab">検査結果（未確認 0）</button>
+              <button role="tab">病名・既往歴</button>
+            </div>
+            <div class="content">
+              <h3 class="group">本日（12/12）</h3>
+              <p>予診 本日 09:58 確定　血圧 152/94 mmHg　脈拍 88 /分　随時血糖 212 mg/dL</p>
+              <h3 class="group">前回から（本日でない）</h3>
+              <p>処方 前回（11/14）確定　架空血糖降下薬X ほか 1件　28日分</p>
+              <p>記録 前回（11/14）確定　P：次回 HbA1c</p>
+            </div>
+          </section>
+
+          <div class="write with-notice">
+          <div class="soap-col">
+          <!-- 14.8 の条件 A：状態が「診察中」、manualRevertCount ≥ 1、everExaminationFinished が真。記録が生きているかは問わない -->
+          <div class="notice info" role="status"><b>お知らせ</b> この受付は「診察終了」から戻されています。前に確定した記録・処方・検査の指示・病名と、参照の「本日」の予診を確かめ、別の患者のものなら取消してください。記録を確定し直すと「診察終了」になります（処方の確定だけでは会計連携に送れません）。</div>
+
+          <section class="soap" aria-label="記録（SOAP）">
+            <div class="soap-head">
+              <span class="state draft">下書き</span>
+              <span class="sub">まだ保存していません</span>
+              <span class="sub">この受付の記録：取消 1件</span><button>取消を表示</button>
+              <span class="spacer"></span>
+            </div>
+            <div class="soap-fields">
+              <div class="field"><label>S（患者の訴え）</label><div class="box"></div></div>
+              <div class="field"><label>O（診察・検査で分かったこと）</label><div class="box"></div></div>
+              <div class="field"><label>A（評価）</label><div class="box"></div></div>
+              <div class="field"><label>P（計画）</label><div class="box"></div></div>
+            </div>
+          </section>
+          </div>
+
+          <section class="pane" aria-label="今回の指示">
+            <div class="tabs" role="tablist" aria-label="指示の面">
+              <button role="tab" aria-selected="true">処方（確定 1）</button>
+              <button role="tab">検査の指示（確定 1）</button>
+              <button role="tab">病名</button>
+            </div>
+            <div class="content">
+              <p><span class="state confirmed">確定</span> 10:31 架空 一郎　架空降圧薬Y 錠 5 mg　1回1錠　1日1回 朝食後　28日分　<button>取消する</button></p>
+            </div>
+          </section>
+          </div>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <button class="primary">下書きを保存する</button>
+        <span class="sub">今回確定するもの：記録（下書き）</span>
+        <span class="spacer"></span>
+        <button class="heavy">内容を確かめて確定する</button>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

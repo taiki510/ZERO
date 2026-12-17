@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：受付一覧の処方箋の知らせと［処方箋を印刷する］（#541）</title>
+<link rel="stylesheet" href="ps.css">
+<link rel="stylesheet" href="rl.css">
+</head>
+<body>
+<!--
+  docs/specs/prescription-slips.md 17.9 の見本（上）と、「処方箋の対応待ち」の一覧（下）。D0 = 2026/12/17 10:25、医事職員。
+  受付一覧：見出しの行の1行目に「処方箋の対応：2件（前の日を含む）」。状態の列の2段目に「処方箋：古い紙の始末が要る」（注意の形）。
+  選んだ行の帯：［処方箋を印刷する］は［保険と資格確認］の後・［次の予約を取る］の前。先頭（既定の操作）は［会計連携を開く］のまま。
+  値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span>患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#" aria-current="page">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">処方箋の対応待ち（2件）</a></li>
+        <li><a href="#">レセコンの受付</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>受付一覧</h1>
+        <span>2026/12/17（木）</span>
+        <span>受付 9件（うち取消 0件）</span>
+        <span>会計連携の要対応：0件</span>
+        <a href="#" class="link">処方箋の対応：2件（前の日を含む）</a>
+        <span class="br"></span>
+        <span class="sub">10:25 時点の内容</span>
+        <button>一覧を読み直す</button>
+        <span>状態の列の注意：2件</span>
+        <span class="spacer"></span>
+        <button>受付を作る（患者を探す）</button>
+      </div>
+      <div class="screen-body">
+        <div class="filters">
+          <span class="fgroup" role="group" aria-label="状態で絞る"><span class="k">状態</span>
+            <button aria-pressed="true">すべて</button><button aria-pressed="false">予診待ち</button><button aria-pressed="false">診察待ち</button><button aria-pressed="false">診察終了</button><button aria-pressed="false">会計待ち</button>
+          </span>
+          <span>担当医 <select><option>すべて</option></select></span>
+        </div>
+        <div class="list-wrap">
+        <table class="list">
+          <thead><tr><th>受付</th><th>待ち</th><th>患者ID</th><th>氏名</th><th>カナ</th><th>生年月日（年齢）</th><th>性別</th><th>診療科</th><th>担当医</th><th>来院</th><th>状態</th><th>会計連携</th></tr></thead>
+          <tbody>
+            <tr class="selected" aria-selected="true"><td>09:55 予約<span class="row-mark"><b>選択中</b></span></td><td>―</td><td class="mono">0000101</td><td>架空 春子<span class="row-mark">同じ読みの患者あり</span></td><td>カクウ ハルコ</td><td>1958/03/14（満68歳）</td><td>女</td><td>糖尿病内科</td><td>架空 一郎</td><td>再診</td>
+              <td><span class="st"><span class="state plain">会計待ち</span><span class="marks"><span class="mark caution">処方箋：古い紙の始末が要る</span><span class="mark muted">資格確認：確認済み</span></span></span></td><td>受理</td></tr>
+            <tr><td>10:10</td><td>―</td><td class="mono">0000262</td><td>架空 四郎</td><td>カクウ シロウ</td><td>1949/09/09（満77歳）</td><td>男</td><td>糖尿病内科</td><td>架空 一郎</td><td>再診</td>
+              <td><span class="st"><span class="state plain">会計待ち</span><span class="marks"><span class="mark muted">資格確認：確認済み</span></span></span></td><td>受理</td></tr>
+            <tr><td>10:34</td><td>―</td><td class="mono">0000277</td><td>架空 五月</td><td>カクウ サツキ</td><td>1983/05/05（満43歳）</td><td>女</td><td>内科</td><td>架空 二郎</td><td>再診</td>
+              <td><span class="st"><span class="state plain">診察終了</span><span class="marks"><span class="mark caution">処方箋：刷り待ち</span><span class="mark muted">資格確認：確認済み</span></span></span></td><td>未送信</td></tr>
+          </tbody>
+        </table>
+        </div>
+      </div>
+      <div class="selected-bar">
+        <div class="who">選んだ行：患者ID <b class="mono">0000101</b>　<b>架空 春子</b>（カクウ ハルコ）1958/03/14（満68歳）　女　09:55 受付　糖尿病内科</div>
+        <div class="acts">
+          <button class="primary">会計連携を開く</button><button>患者を開く</button><button>保険と資格確認</button>
+          <button>処方箋を印刷する</button>
+          <button>次の予約を取る</button>
+          <span class="spacer"></span>
+          <button class="heavy" disabled>受付を取り消す</button>
+        </div>
+        <div class="hint-line"><span class="spacer"></span><span class="why">記録があるため取り消せません</span></div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- 「処方箋の対応待ち」の一覧（業務の組。一覧の型。17.9）。器の帯・列は上と同じなので省き、本体だけを描く -->
+<div class="app">
+  <main>
+    <div class="screen-head">
+      <h1>処方箋の対応待ち</h1>
+      <span>2件（受付の日をまたぐ）</span>
+      <span class="spacer"></span>
+      <span class="sub">10:25 時点の内容</span><button>一覧を読み直す</button>
+    </div>
+    <div class="screen-body">
+      <div class="list-wrap">
+      <table class="list">
+        <thead><tr><th>受付の日</th><th>患者ID</th><th>氏名</th><th>カナ</th><th>生年月日（年齢）</th><th>対応</th><th>紙</th><th>古くなった時刻</th></tr></thead>
+        <tbody>
+          <tr class="selected" aria-selected="true"><td>12/16（火）<span class="row-mark"><b>選択中</b></span></td><td class="mono">0000281</td><td>架空 六太</td><td>カクウ ロクタ</td><td>1966/06/06（満60歳）</td><td><span class="mark caution">古い紙の始末</span></td><td>第1回 交付：記録がありません</td><td>12/17 09:40</td></tr>
+          <tr><td>12/17（木）</td><td class="mono">0000101</td><td>架空 春子</td><td>カクウ ハルコ</td><td>1958/03/14（満68歳）</td><td><span class="mark caution">古い紙の始末</span><br><span class="mark caution">刷り待ち（医師に確かめる）</span></td><td>第1回 交付：記録あり</td><td>12/17 10:05</td></tr>
+        </tbody>
+      </table>
+      </div>
+    </div>
+    <div class="selected-bar">
+      <div class="who">選んだ行：患者ID <b class="mono">0000281</b>　<b>架空 六太</b>（カクウ ロクタ）1966/06/06（満60歳）　男　受付 12/16（火）10:51　糖尿病内科</div>
+      <div class="acts"><button class="primary">処方箋の画面を開く</button></div>
+    </div>
+  </main>
+</div>
+</body>
+</html>

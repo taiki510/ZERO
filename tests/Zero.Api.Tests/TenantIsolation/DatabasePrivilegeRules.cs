@@ -26,6 +26,10 @@ internal static class DatabasePrivilegeRules
             ["audit.chain_checkpoint"] = ["audit"],
             ["audit.setting_change"] = ["audit"],
 
+            // 医療機関の届け出た情報の版（#910、docs/specs/prescription-slips.md 5.1・5.7、ADR-0056 の決定4）。追記だけで、確定版・保存期間あり
+            // （移行 20261217163618_FacilityProfileVersions が zero_app に SELECT・INSERT だけを与える）。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
+            ["access.facility_profile_version"] = ["finalized", "retention"],
+
             // 患者と基本情報の版・印などの記録（#87、docs/specs/patients.md 4節）。行を書き換え・削除させない（REQ-201 の2、REQ-208 の1・4、REQ-209 の6）。
             ["patients.patient"] = ["finalized", "retention"],
             ["patients.demographics_version"] = ["finalized", "retention"],
@@ -124,6 +128,17 @@ internal static class DatabasePrivilegeRules
             ["orders.lab_result_link"] = ["finalized", "retention"],
             ["orders.lab_result_unlink"] = ["finalized", "retention"],
             ["orders.lab_result_import_rejection"] = ["finalized", "retention"],
+            // 検査結果の確認（#534、docs/specs/lab-results-review.md 5節）。訂正・確認・確認の項目・取消の知らせの既読・拒んだ訂正の報告・取り込めていない訂正の既読は
+            // 確定版・保存期間あり。追記だけ（OrdersModule.AppendOnlyTables と同じ。所有者の書き換え・削除・TRUNCATE もトリガーが拒む）。
+            ["orders.lab_report_correction"] = ["finalized", "retention"],
+            ["orders.lab_result_review"] = ["finalized", "retention"],
+            ["orders.lab_result_review_item"] = ["finalized", "retention"],
+            ["orders.lab_result_unlink_ack"] = ["finalized", "retention"],
+            ["orders.lab_result_import_rejection_report"] = ["finalized", "retention"],
+            ["orders.lab_result_blocked_correction_ack"] = ["finalized", "retention"],
+            // Orders の設定（#534、lab-results-review.md 5.6）。いまの値（orders.setting）は書き換える設定の表なので「その他」で載せない。
+            // 変更の記録は追記だけで、care.setting_change・billing_link.setting_change と同じく確定版だけ（保存期間は M5 の要求で決める）。
+            ["orders.setting_change"] = ["finalized"],
             // 栄養指導の依頼（#537、docs/specs/lab-orders-and-nutrition-requests.md 5.1・5.5節、ADR-0042）。依頼・確定した版・取消・受け付けは追記だけ（REQ-412 の1・2）。
             // 下書きは書き換えるが消させない。追記だけの4表は起動時の確かめの一覧 OrdersModule.AppendOnlyTables と同じ（移行 20261213010000_NutritionRequests が
             // zero_app に4表は SELECT・INSERT だけ、下書きは SELECT・INSERT・UPDATE を与える）。
@@ -132,6 +147,9 @@ internal static class DatabasePrivilegeRules
             ["orders.nutrition_request_version"] = ["finalized", "retention"],
             ["orders.nutrition_request_cancellation"] = ["finalized", "retention"],
             ["orders.nutrition_request_acceptance"] = ["finalized", "retention"],
+            // 次回の目安（#539、docs/specs/next-visit-guide.md 5節、ADR-0051）。目安と目安の版は追記だけ（検査の指示・栄養指導の依頼と同じ）。
+            ["orders.next_visit_guide"] = ["finalized", "retention"],
+            ["orders.next_visit_guide_version"] = ["finalized", "retention"],
 
             // 会計連携の台帳と患者の対応（#246、docs/specs/visit-flow.md 5.3節）。追記だけ（REQ-501 の4）。いまの対応は M3 で付け替える（UPDATE を足す）が消させない。
             ["billing_link.patient_link"] = ["finalized", "retention"],

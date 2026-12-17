@@ -40,13 +40,14 @@ internal static partial class LabResultsEndpoints
         api.MapPost("/lab-result-imports", ImportAsync).RequireOperation(Operation.LabResultImport)
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxUploadBodyBytes));
         api.MapGet("/lab-reports/unmatched", UnmatchedAsync).RequireOperation(Operation.LabResultImportView);
-        api.MapGet("/lab-reports/{reportId:guid}", DetailAsync).RequireOperation(Operation.LabResultImportView);
+        api.MapGet("/lab-reports/{reportId:guid}", DetailAsync).RequireAnyOperation(Operation.LabResultImportView, Operation.RecordHistoryReadView);
         api.MapGet("/lab-reports/{reportId:guid}/link-preview", PreviewAsync).RequireOperation(Operation.LabResultImportView);
         api.MapPost("/lab-reports/{reportId:guid}/links", LinkAsync).RequireOperation(Operation.LabResultImport);
         api.MapPost("/lab-reports/{reportId:guid}/links/{linkNo}/unlink", UnlinkAsync).RequireOperation(Operation.LabResultImport);
         api.MapGet("/admin/lab-result-sources", ListSourcesAsync).RequireOperation(Operation.SettingsRead);
         api.MapPost("/admin/lab-result-sources", CreateSourceAsync).RequireOperation(Operation.SettingsUpdate);
         api.MapPut("/admin/lab-result-sources/{sourceId:guid}", UpdateSourceAsync).RequireOperation(Operation.SettingsUpdate);
+        MapReview(api);
     }
 
     // ---- 共通 ----
@@ -183,7 +184,9 @@ internal static partial class LabResultsEndpoints
         "duplicate-item" => "同じ受付番号の中で項目が重なっています",
         "source-unknown" => "登録していない検査会社のファイルです",
         "source-inactive" => "使っていない検査会社のファイルです",
-        "report-changed" => "前に取り込んだ報告と中身が違う受付番号があります（訂正はまだ取り込めません）",
+        "report-identity-changed" => "前に取り込んだ報告と、患者・指示・採取日の欄が違う訂正があります",
+        "report-item-missing" => "前に取り込んだ報告にあった項目が、訂正にありません",
+        "report-date-regressed" => "前に取り込んだ報告より報告日の古い訂正があります",
         _ => "取り込めませんでした",
     };
 
@@ -199,13 +202,14 @@ internal static partial class LabResultsEndpoints
     /// ファイルの名前・氏名・値は、どちらにも入れない。応答は { type, title, status, code, line?, field?, accessionNo? }（値は返さない）。
     /// </summary>
     private static async Task<IResult> RejectAsync(LabResultStore store, IUnitOfWork unitOfWork, IAuditRecorder recorder, RejectedFile? file, int status, string code,
-        int? line = null, string? field = null, string? accessionNo = null)
+        int? line = null, string? field = null, string? accessionNo = null, IReadOnlyList<NewRejectionReport>? blockedReports = null)
     {
         await unitOfWork.RollbackAsync(CancellationToken.None);
         var rejectionId = Guid.NewGuid();
         try
         {
             await store.InsertImportRejectionAsync(rejectionId, code, line, field, accessionNo, file?.Size, file?.Sha256, CancellationToken.None);
+            await store.InsertRejectionReportsAsync(rejectionId, blockedReports ?? [], CancellationToken.None); // 拒んだ訂正の子の行（lab-results-review.md 5.7）
             recorder.Record(new AuditEvent(AuditAction.LabResultImportRejected, AuditOutcome.Failed)
             {
                 Target = new AuditTarget(AuditTargetType.LabResultImportRejection, AuditTargetId.From(rejectionId)),
@@ -410,27 +414,48 @@ internal static partial class LabResultsEndpoints
             return await RejectAsync(store, unitOfWork, recorder, new RejectedFile(size, sha), StatusCodes.Status400BadRequest, "source-inactive", 1, "sourceCode");
         }
 
-        // 5. 同じ検査会社・受付番号の報告が既にあれば中身の要約値を比べる。同じなら数えるだけ、違えばファイル全体を拒む（訂正は M3-05）。
-        var existing = await store.ExistingReportsAsync(source.Id, parsed.Reports.Select(r => r.AccessionNo).ToList(), ct);
+        // 5. 同じ検査会社・受付番号の報告が既にあれば、中身の要約値をその報告のどの改訂とも比べる（lab-results-review.md 6.4）。どれかと同じなら数えるだけ。
+        //    どれとも違えば訂正。識別の欄・項目の欠け・報告日の戻りを、最初の違反で止めずにすべての報告で確かめ、1つでも違えばファイル全体を拒む
+        //    （既にある報告に当たる中身の違う報告を、すべて拒んだ訂正の子の行に残す。5.7）。
+        var existing = await store.ExistingReportStatesAsync(source.Id, parsed.Reports.Select(r => r.AccessionNo).ToList(), ct);
         var fresh = new List<(LabResultFileReport Report, byte[] ContentSha)>();
+        var corrections = new List<(LabResultFileReport Report, ExistingReportState State, byte[] ContentSha)>();
+        var blockedReports = new List<NewRejectionReport>();
+        (string Code, int Line, string Field, string Accession)? firstViolation = null;
         var duplicates = 0;
         foreach (var report in parsed.Reports)
         {
             var contentSha = SHA256.HashData(Encoding.UTF8.GetBytes(report.ContentCanonical));
-            if (existing.TryGetValue(report.AccessionNo, out var previousSha))
+            if (!existing.TryGetValue(report.AccessionNo, out var state))
             {
-                if (!previousSha.AsSpan().SequenceEqual(contentSha))
-                {
-                    await unitOfWork.RollbackAsync(ct);
-                    return await RejectAsync(store, unitOfWork, recorder, new RejectedFile(size, sha), StatusCodes.Status400BadRequest, "report-changed", report.FirstLine,
-                        "accessionNo", report.AccessionNo);
-                }
+                fresh.Add((report, contentSha));
+                continue;
+            }
 
+            if (state.RevisionShas.Any(s => s.AsSpan().SequenceEqual(contentSha)))
+            {
                 duplicates++;
                 continue;
             }
 
-            fresh.Add((report, contentSha));
+            var violation = LabReportCorrections.Violation(report, state);
+            if (violation is { } found)
+            {
+                firstViolation ??= (found.Code, found.Line, found.Field, report.AccessionNo);
+                blockedReports.Add(new NewRejectionReport(state.Report.Id, found.Reason, contentSha));
+            }
+            else
+            {
+                blockedReports.Add(new NewRejectionReport(state.Report.Id, "blocked-by-other", contentSha));
+                corrections.Add((report, state, contentSha));
+            }
+        }
+
+        if (firstViolation is { } first)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return await RejectAsync(store, unitOfWork, recorder, new RejectedFile(size, sha), StatusCodes.Status400BadRequest, first.Code, first.Line, first.Field,
+                first.Accession, blockedReports);
         }
 
         // 6・7. 照合に使う指示の受付を ID の順にロックし、ロックの下で指示の状態を読み直して照合を決める。
@@ -457,11 +482,14 @@ internal static partial class LabResultsEndpoints
             newReports.Add(new NewLabReport(reportId, report.AccessionNo, report.OrderRef.Length == 0 ? null : report.OrderRef,
                 report.PatientNumber.Length == 0 ? null : report.PatientNumber, report.SubjectName, report.SubjectNameKana, report.BirthDate, report.Sex, report.CollectedOn,
                 report.ReportedOn, contentSha, outcome.Reason is null ? "linked" : "unmatched", outcome.Reason));
-            foreach (var item in report.Items)
+            // 項目の順（5.3）：ファイルの行の順に 1..n（読む部品は項目を符号の順で返すので、行の番号で並べ直す）。
+            short itemNo = 0;
+            foreach (var item in report.Items.OrderBy(i => i.Line))
             {
+                itemNo++;
                 newResults.Add(new NewLabResult(reportId, item.ItemCode, item.ItemName, item.Kind == LabResultValueKind.Numeric ? "numeric" : "text",
                     new LabResultValue(item.ValueText, item.ValueNumeric), new LabResultUnit(item.Unit), item.ReferenceLow, item.ReferenceHigh, item.ReferenceText,
-                    item.LabFlag));
+                    item.LabFlag, itemNo));
             }
 
             if (outcome is { Reason: null, Order: { } order, Patient: { } patient })
@@ -471,11 +499,54 @@ internal static partial class LabResultsEndpoints
             }
         }
 
+        // 訂正を受ける報告の勧告ロックを報告 ID の順に取る（6.4 の4。受付の行のロックの後。確認・手の結び付けと順が逆にならない）。
+        // 値は取り込みの勧告ロックの下でしか変わらないので、比べ（2・3）はロックの前に読んだもののまま使える。
+        foreach (var reportId in corrections.Select(c => c.State.Report.Id).Order())
+        {
+            await store.LockReportAsync(reportId, ct);
+        }
+
+        var correctionRows = new List<(Guid Id, Guid ReportId, short RevisionNo, DateOnly ReportedOn, byte[] Sha, short Changed, short Added, Guid? LivePatient)>();
+        foreach (var (report, state, contentSha) in corrections)
+        {
+            var correctionId = Guid.NewGuid();
+            short changed = 0;
+            short added = 0;
+            // 項目の順（5.3・6.4）：既にある項目は版1の番号のまま。訂正で初めて現れた項目は、今の最大の番号の次から訂正のファイルの行の順に付ける。
+            // 今の値は取り込みの勧告ロックの下で読んだもので、同じ報告への訂正どうしで番号は重ならない。
+            var lastItemNo = state.CurrentValues.Count == 0 ? (short)0 : state.CurrentValues.Values.Max(v => v.ItemNo);
+            foreach (var item in report.Items.OrderBy(i => i.Line))
+            {
+                var current = state.CurrentValues.GetValueOrDefault(item.ItemCode);
+                var next = new NewLabResult(state.Report.Id, item.ItemCode, item.ItemName, item.Kind == LabResultValueKind.Numeric ? "numeric" : "text",
+                    new LabResultValue(item.ValueText, item.ValueNumeric), new LabResultUnit(item.Unit), item.ReferenceLow, item.ReferenceHigh, item.ReferenceText,
+                    item.LabFlag, current?.ItemNo ?? 0, CorrectionId: correctionId);
+                if (current is null)
+                {
+                    lastItemNo++;
+                    newResults.Add(next with { ItemNo = lastItemNo });
+                    added++;
+                }
+                else if (!LabReportCorrections.SameValue(current, next))
+                {
+                    newResults.Add(next with { VersionNumber = (short)(current.VersionNumber + 1) });
+                    changed++;
+                }
+            }
+
+            correctionRows.Add((correctionId, state.Report.Id, (short)(state.LastRevisionNo + 1), report.ReportedOn, contentSha, changed, added, state.LivePatientId));
+        }
+
         try
         {
             await store.InsertImportAsync(importId, source.Id, sha, size, fileName, parsed.SenderBatchId, parsed.CreatedAt, parsed.ResultRowCount, parsed.Reports.Count,
-                fresh.Count, newLinks.Count, fresh.Count - newLinks.Count, duplicates, requestId, ct);
+                fresh.Count, newLinks.Count, fresh.Count - newLinks.Count, duplicates, corrections.Count, requestId, ct);
             await store.InsertReportsAsync(source.Id, importId, newReports, ct);
+            foreach (var c in correctionRows)
+            {
+                await store.InsertCorrectionAsync(c.Id, c.ReportId, c.RevisionNo, importId, c.ReportedOn, c.Sha, c.Changed, c.Added, ct);
+            }
+
             await store.InsertResultsAsync(importId, newResults, ct);
             await store.InsertLinksAsync(newLinks, ct);
         }
@@ -495,6 +566,15 @@ internal static partial class LabResultsEndpoints
             recorder.Record(new AuditEvent(AuditAction.LabReportAutoLinked, AuditOutcome.Succeeded) { Patient = patient, Target = ReportTarget(reportId) });
         }
 
+        foreach (var c in correctionRows)
+        {
+            recorder.Record(new AuditEvent(AuditAction.LabReportCorrected, AuditOutcome.Succeeded)
+            {
+                Patient = c.LivePatient is { } live ? PatientId.From(live) : null,
+                Target = ReportTarget(c.ReportId),
+            });
+        }
+
         await unitOfWork.CommitAsync(ct);
         var saved = await store.ImportByShaAsync(sha, ct) ?? throw new InvalidOperationException("取り込みの行が見えません。");
         await unitOfWork.CommitAsync(ct);
@@ -511,6 +591,7 @@ internal static partial class LabResultsEndpoints
         linkedCount = row.LinkedCount,
         unmatchedCount = row.UnmatchedCount,
         duplicateReportCount = row.DuplicateReportCount,
+        correctedReportCount = row.CorrectedReportCount,
         importedBy = row.ImportedBy,
         importedAt = row.ImportedAt,
     };

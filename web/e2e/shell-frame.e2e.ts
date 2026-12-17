@@ -79,6 +79,10 @@ for (const size of sizes) {
     await page.setViewportSize(size)
     await page.goto('/')
     await loginByScreen(page, 'dev-doctor')
+    // ログインの直後の行き先は職種ごとの画面になった（医師は受付一覧。experience-design.md 3.5、#819）。
+    // ここでは本体の区画が1つの画面（システムの状態）で確かめるので、帯1の［システムの状態］から開く。
+    await page.getByRole('banner').getByRole('button', { name: 'システムの状態' }).click()
+    await expect(page.getByRole('heading', { name: 'システム状態' })).toBeVisible()
 
     const header = page.getByRole('banner')
     const main = page.getByRole('main')
@@ -163,6 +167,8 @@ test('UI-2-7・UI-2-1：1366×768 で患者を開いた状態でも、帯1と帯
 test('UI-6-2：システム状態の「状態」は日本語で出る', async ({ page }) => {
   await page.goto('/')
   await loginByScreen(page, 'dev-doctor')
+  // システムの状態は、ログインの直後の画面から帯1の［システムの状態］に移した（experience-design.md 3.5、#819）
+  await page.getByRole('banner').getByRole('button', { name: 'システムの状態' }).click()
   const panel = page.getByRole('region', { name: 'システム状態' })
   await expect(panel).toContainText('正常')
   await expect(panel).not.toContainText(/\bok\b/)
