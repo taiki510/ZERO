@@ -118,6 +118,7 @@ public static class OrdersModule
         // 記録の確定の口は上の OrderDraftsOfEncounter がまとめて返す。
         services.AddScoped<NutritionRequestStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<NutritionRequestStore>());
+        services.AddScoped<IEncounterOpenWork, OrdersOpenWork>(); // 受付に残る指示の種類と件数（#545、reception-list-remaining.md 4.4・5.2）
         return services;
     }
 
