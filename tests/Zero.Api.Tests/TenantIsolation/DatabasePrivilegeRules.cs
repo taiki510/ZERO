@@ -144,10 +144,8 @@ internal static class DatabasePrivilegeRules
             ["orders.nutrition_request_cancellation"] = ["finalized", "retention"],
             ["orders.nutrition_request_acceptance"] = ["finalized", "retention"],
             // 次回の目安（#539、docs/specs/next-visit-guide.md 5節、ADR-0051）。目安と目安の版は追記だけ（検査の指示・栄養指導の依頼と同じ）。
-            // 設定の表 orders.setting は care.setting と同じ書き換える表（性格なし）、設定の変更の記録は care.setting_change と同じく確定版だけ。
             ["orders.next_visit_guide"] = ["finalized", "retention"],
             ["orders.next_visit_guide_version"] = ["finalized", "retention"],
-            ["orders.setting_change"] = ["finalized"],
 
             // 会計連携の台帳と患者の対応（#246、docs/specs/visit-flow.md 5.3節）。追記だけ（REQ-501 の4）。いまの対応は M3 で付け替える（UPDATE を足す）が消させない。
             ["billing_link.patient_link"] = ["finalized", "retention"],
