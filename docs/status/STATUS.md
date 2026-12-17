@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-17 PM の周 09:30 UTC 頃（devops #714 が PR #899 を出して終わった。#887 の最初のレビューのうち臨床安全・コードを起動。担当は5/5）
+最終更新：2026-12-17 PM の周 09:41 UTC 頃（#887 の clinical・code が要修正（記録の文書の古い記述と変異の確かめの根拠）。security を起動、architect #546 が設計 PR #900 を出して終わった。architect #545 を準備で起動。担当は4/5）
 
 ## 今の段階
 
@@ -16,12 +16,13 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 
 ## 進行中
 
-担当（12-17 09:30 UTC、5/5）：developer #874、qa #539（終わりの検査中）、architect #546、clinical-safety-reviewer #887、code-reviewer #887。
+担当（12-17 09:41 UTC、4/5）：developer #874、qa #539（終わりの検査中）、security-reviewer #887（high）、architect #545（準備）。
 
 - **#534（M3-05、リスクA）**：受入テスト #854、実装 PR #874（先端 aa227172 付近。サーバー側と画面の LX・LR・LC）。5役の最初のレビューは出そろい、code・clinical・qa・画面が要修正、security が承認。developer #874（opus・high・3h・push）が必須をまとめて直し中（architect の答え：orders.lab_result に item_no を足す新しい移行、訂正で番号を変えない、書き出し版18。https://github.com/taiki510/ZERO/pull/874#issuecomment-7799956304）。直しの後に analyst で hazards.md（clinical M4）を同じブランチで（同時に動かさない）→5役の再確認（差分だけ）。関門の変更検知は `gate-change-approved` が付くまで落ちるのが正常。残りの画面（LP・件数と知らせ・LH・グラフ・項目ごと・LR の入口、管理栄養士が 7.2 を読めない点）は別の developer で、レビューの直しと同時に動かさない。
-- **#539（M3-10、リスクA）**：受入テスト #880（先端 61d9928）の上に実装 PR #887（先端 297ec259。qa #539 が NV-17 の場面に管理者を足して戻した後）。最初のレビューのうち臨床安全・コード（opus・high・30分）を起動済み。枠が空いたら security（関門 DatabasePrivilegeRules.cs に触る。high）と qa の動作確認を同じ「最初のレビュー」として起動し、4役がそろってから直しにまとめる。承認が先端にそろってから `gate-change-approved`（関門の変更検知の落ちは DatabasePrivilegeRules.cs のため正常）。#874 が先に入る前提で、移行の衝突（orders.setting の二重作成。#874 が入った後に合わせる）。設定の2表を書き出しの範囲の外にした点・設計メモに Orders の設定の保存先の表がない点はレビューで確かめる（architect）。#880 は実装 PR の取り込みの周に閉じる。
+- **#539（M3-10、リスクA）**：受入テスト #880（先端 61d9928）の上に実装 PR #887（先端 297ec259。qa #539 が NV-17 の場面に管理者を足して戻した後）。最初のレビュー：臨床安全・コードは要修正（対象 297ec259。必須：NV-17 を戻したのに hazards.md の HZ-202・tenant-export.md 21節・PR本文の「外している」が残っている、設計メモ 12.1 の変異の確かめがPR本文にない＝壊す箇所は NV-13・7〜9・10・22・18・19・20・21）。security（関門 DatabasePrivilegeRules.cs に触る。high）は起動済み。qa の動作確認は qa #539 が終わってから起動し、4役がそろってから、直しを1回にまとめる（変異の確かめは試験を動かすので developer。文書の直しだけを sonnet に分けない）。推奨：R1 HZ-010 に NV-18・19 を結び付ける、R2 設定の表を書き出しの範囲の外にした点を HZ-545 に残る危険として（#874 との一本化のとき）、R3 目安の一覧の読む量（本番前）。承認が先端にそろってから `gate-change-approved`（関門の変更検知の落ちは DatabasePrivilegeRules.cs のため正常）。#874 が先に入る前提で、移行の衝突（orders.setting の二重作成。#874 が入った後に合わせる）。設定の2表を書き出しの範囲の外にした点・設計メモに Orders の設定の保存先の表がない点はレビューで確かめる（architect）。#880 は実装 PR の取り込みの周に閉じる。
 - **#714（main のCI）**：devops #714 が終わった。500（GET /api/reception/options）の原因は確定できず、落ちたときにアプリのログを成果物（test-results/app.log）に残す PR #899（`Refs #714`、リスクC・CI待ち、`scripts/dev-app.sh` の e2e だけ）を出した。#714 は開いたまま。main でまた落ちたら app.log で原因を読む。
-- **#546（M3-17、リスクA）**：設計の準備。architect #546（opus・high・90分・pr）が設計メモと ADR（画像・ファイルの保存先、外から来るファイルの隔離）を書いている。受入テスト・画面の設計はその後。
+- **#546（M3-17、リスクA）**：設計メモと ADR-0054 の PR #900（Refs #546。CI待ち）。画像は Reception の追記だけの表に持ち、`src/Zero.ImageFiles/` で構造だけ確かめる。実装 PR では `DatabasePrivilegeRules.cs` の変更と `gate-change-approved` が要る。CIが通ったら clinical-safety-reviewer を起動し、取り込み後に qa で受入テスト（QI-01〜21 が観点）と、ux-designer の画面の設計（14節）。architect の提案のチケット（問診の引用・Web 問診・問診項目の管理画面・本番前の保存期間と画像の総量）は取り込み後に起票。
+- **#545（M3-16、リスクA）**：architect #545（opus・high・90分・pr。段3・準備）が設計メモを書いている。Reception と #546 の移行・書き出し版・関門の表の順番を設計メモに書かせた。
 - **#538（M3-09、リスクA）**：設計メモと ADR-0053 は取り込み済み。受入テスト PR #891（先端 26db3568）、臨床安全の実装前の確かめは「足りる」（実装までに補う点：NG-4 の権限の総当たり、NG-14 の書き出し、未読の一覧の行の患者の引き元の見分け、503 と (e) の場面、危険事象の一覧への反映。HZ-010 の行の直しは analyst）。実装は Orders の移行を #534・#539 が main に入った後に着手（同じモジュールの移行を同時に進めない）。画面の節は #752 の後に ux-designer。
 - **#531（M3-02）**：残りは CASE-01 の場面3の e2e（`web/e2e/case01.e2e.ts`）と操作の数の比べ（PI-14）。qa の枠が空き、verify の枠が混まないときに qa で。
 - **#90・#882**：#879・#883 は取り込み済み。K-I3 の添え書きの続きのチケット（画面Cに患者の本日の受付を読む口）は未起票。
@@ -37,7 +38,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 
 ## 次にやること
 
-- 担当の結果を読む。#899：CIが通ったら取り込む（関門の変更検知が出たらコード・セキュリティの承認と `gate-change-approved`）。#887：clinical・code の結果を読み、security（high）と qa の動作確認を枠が空き次第起動。developer #874：直しが出たら analyst で hazards.md、その後5役の再確認（差分だけ）。architect #546：設計メモ PR を確かめる担当（clinical か security）を起動し、取り込み後に analyst/qa で受入テスト。
+- 担当の結果を読む。#899：CIが通ったら取り込む（関門の変更検知が出たらコード・セキュリティの承認と `gate-change-approved`）。#887：security の結果を読み、qa #539 が終わったら qa の動作確認を起動、そろったら developer（opus・high）に直しをまとめる。developer #874：直しが出たら analyst で hazards.md、その後5役の再確認（差分だけ）。#900：CIが通ったら clinical-safety-reviewer（設計の文書の確かめ）。architect #545：設計メモ PR の確かめ。
 - 週次報告：#731（12-14）を出した。次は 12-21。日報は #731 に、12-16 11:55 UTC 以降。
 - 段5：#819〜#825（#659 段2。#819 から）・#712・#730・#776・#777。
 - 並行：段3の次の着手候補は #536、#550・#544・#90 の残り（#612・画面）。#84 は `status:ready`（リスクA・大きいので受入テスト・設計が先）。#848（U-5。画面の設計が先）。本番前・改善候補は着手候補にしない。
