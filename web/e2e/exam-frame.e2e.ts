@@ -391,7 +391,7 @@ test('#666 受入条件2・5.2：診察画面が 参照｜記録｜指示 の面
 
   // 指示の面：処方・検査の指示・病名（書く部分）のタブ
   await expect(orderTabs(page).getByRole('tab', { name: /^処方/ })).toBeVisible()
-  await expect(orderTabs(page).getByRole('tab', { name: /^検査/ })).toBeVisible()
+  await expect(orderTabs(page).getByRole('tab', { name: /^検査(（|$)/ })).toBeVisible()
   await expect(orderTabs(page).getByRole('tab', { name: /^病名/ })).toBeVisible()
   // 「記録」のタブで SOAP を隠す形（今の縦積みのタブ）はもうない：処方のタブを選んでも SOAP の4欄は見えたまま（P-10）
   await orderTabs(page).getByRole('tab', { name: /^処方/ }).click()
@@ -706,7 +706,7 @@ test('#666 HZ-408・P-14：アレルギーを読み直して帯2の文が変わ�
 
   // 別の経路で記録が増えた（API）。処方の面に移り直すと読み直す（prescriptions-ui.md 2.1 の R2）
   await recordDrugAllergy(page, visit.patientId, '架空降圧薬Z（試験）')
-  await orderTabs(page).getByRole('tab', { name: /^検査/ }).click()
+  await orderTabs(page).getByRole('tab', { name: /^検査(（|$)/ }).click()
   await orderTabs(page).getByRole('tab', { name: /^処方/ }).click()
   await expect(band2(page).getByText(/アレルギー[：:]\s*あり/)).toBeVisible()
   const after = await bandAllergyText(page)
@@ -1311,7 +1311,7 @@ test('#666 PR #779 画面の必須1・HZ-408・HZ-401・VD-5-5：処方の面の
   await compare('未確認', /^アレルギー[：:]\s*未確認/)
   // あり（API で記録を足し、処方のタブに移り直して読み直す）
   await recordDrugAllergy(page, visit.patientId, '架空抗菌薬M（試験）')
-  await orderTabs(page).getByRole('tab', { name: /^検査/ }).click()
+  await orderTabs(page).getByRole('tab', { name: /^検査(（|$)/ }).click()
   await compare('あり', /^アレルギー[：:]\s*あり/)
   // なし（確認済み）
   for (const category of ['drug', 'food', 'other']) {
