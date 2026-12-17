@@ -3,7 +3,8 @@
 //   - V-05（experience-design.md 7節。#827 で直した数）：すべての行に2段目の印がある日に、1366×768 で8行以上、1366×660 で6行以上の一覧の行が、
 //     見出しの行・列の見出し・選んだ行の帯と一緒に、ページをスクロールせずに見える。
 //   - VD-3-2：一覧の文字は 16px（15px に下げない。#819 の PM の回答の2）。
-//   - #775-1・VD-5-10：状態の列の2段目の印は1行に並び、取り違えの印より強い形の印を同じ行に置かない。「資格確認：確認済み」は枠なしの 14px。
+//   - #775-1・VD-5-10：状態の列の2段目の「資格確認：…」「保険：未選択」は1行にまとまり（ほかの印とは印の単位で折り返し、2行まで。PR #872 の S1 で変えた）、
+//     取り違えの印より強い形の印を同じ行に置かない。「資格確認：確認済み」は枠なしの 14px。
 //   - #775-3・VD-5-8：選んだ行の帯のボタンの文字は折り返さず、取り消せない理由はボタンの並びの次の行。↑↓ で行を移っても帯のボタンの位置が動かない。
 //   - #819 の PM の回答の2・UW-6-6・PR #828 の申し送り R1（HZ-010）：一覧が横にはみ出すときは一覧の区画の中だけを横にスクロールさせ、
 //     横にスクロールしても患者ID・氏名（取り違えの印を含む）・カナの列が見えたまま。
@@ -168,7 +169,7 @@ for (const size of [
   { width: 1366, height: 768 },
   { width: 1920, height: 1080 },
 ]) {
-  test(`#775-1・VD-3-2・VD-5-10：${size.width}×${size.height} で、一覧の文字は16px、状態の列の2段目の印は1行に並び、取り違えの印より強い形の印がない`, async ({ page }) => {
+  test(`#775-1・VD-3-2・VD-5-10：${size.width}×${size.height} で、一覧の文字は16px、状態の列の2段目の資格確認と保険の印は1行にまとまり（印の単位で折り返し2行まで）、取り違えの印より強い形の印がない`, async ({ page }) => {
     await page.setViewportSize(size)
     await serveList(page, busyDay())
     await openReception(page)
@@ -180,9 +181,18 @@ for (const size of [
     for (let i = 0; i < count; i++) {
       const r = bodyRows(page).nth(i)
       const statusCell = r.locator('td').nth(10)
-      const marks = await statusCell.locator('[data-mark]').evaluateAll((ms) => ms.map((m) => Math.round(m.getBoundingClientRect().top)))
+      const marks = await statusCell.locator('[data-mark]').evaluateAll((ms) => ms.map((m) => ({ text: m.textContent ?? '', top: Math.round(m.getBoundingClientRect().top) })))
       expect(marks.length, `行 ${i + 1} の状態の列に2段目の印がない（#530 の後はすべての行に資格確認の印がある）`).toBeGreaterThan(0)
-      expect(Math.max(...marks) - Math.min(...marks), `行 ${i + 1} の状態の列の2段目の印が1行に並んでいない（#775 の1）`).toBeLessThanOrEqual(2)
+      // PR #872 の臨床安全の必須 S1 の直しで変えた（元は「すべての印が1行に並ぶ」）。状態の列を、1366 の幅でも横に送らずに見える幅（右の端に留める）に
+      // 収めるため、2段目は印の単位で折り返す（#819 の画面の設計の④の元の指示）。#775 の1の「資格確認：…」「保険：未選択」は同じ1行にまとまる。
+      const insurance = marks.filter((m) => m.text.startsWith('資格確認：') || m.text.startsWith('保険：')).map((m) => m.top)
+      expect(Math.max(...insurance) - Math.min(...insurance), `行 ${i + 1} の「資格確認：…」「保険：未選択」が1行にまとまっていない（#775 の1）`).toBeLessThanOrEqual(2)
+      const tops = marks.map((m) => m.top).sort((a, b) => a - b)
+      const lines = tops.filter((t, k) => k === 0 || t - (tops[k - 1] as number) > 2).length
+      expect(lines, `行 ${i + 1} の状態の列の2段目の印が3行以上に分かれている`).toBeLessThanOrEqual(2)
+      for (const mark of await statusCell.locator('[data-mark]').all()) {
+        expect(await textLines(mark), `行 ${i + 1} の印「${await mark.textContent()}」の中で文字が折り返している（印の単位で送る）`).toBe(1)
+      }
 
       const styles = await r.locator('[data-mark]').evaluateAll((ms) =>
         ms.map((m) => {

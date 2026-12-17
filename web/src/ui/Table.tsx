@@ -16,6 +16,12 @@ export type Column<T> = {
    * 留める列は、留める列どうしの幅を足した位置で左に留まる。表は、横にスクロールする区画の中に置くこと。
    */
   sticky?: boolean
+  /**
+   * 横にスクロールしても右の端に留める列（受付の状態と注意の印のように、横に送らなくても見えなければならない列。HZ-146・HZ-501）。
+   * 列の本来の位置が区画の右の外にあるあいだは右の端に重ねて描き、右の端まで送ると本来の位置に戻る（その右の列も見える）。
+   * 1つの表で1列だけにする（2列にすると重なる）。この列の幅は、区画の幅から左の列（患者を見分ける列）の幅を引いた残りより十分に狭くすること。
+   */
+  stickyEnd?: boolean
 }
 
 type Props<T> = {
@@ -89,7 +95,7 @@ export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, 
       <thead>
         <tr>
           {columns.map((c) => (
-            <th key={c.key} scope="col" className={cellClass(c)} style={stickyStyle(c, lefts)} data-sticky={c.sticky === true ? c.key : undefined}>
+            <th key={c.key} scope="col" className={cellClass(c)} style={stickyStyle(c, lefts)} data-sticky={c.sticky === true ? c.key : undefined} data-sticky-end={c.stickyEnd === true ? 'true' : undefined}>
               {c.header}
             </th>
           ))}
@@ -169,8 +175,9 @@ export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, 
   )
 }
 
-function cellClass(c: { numeric?: boolean; noWrap?: boolean; sticky?: boolean }): string | undefined {
-  return [c.numeric === true ? styles.numeric : '', c.noWrap === true ? styles.noWrap : '', c.sticky === true ? styles.sticky : ''].filter(Boolean).join(' ') || undefined
+function cellClass(c: { numeric?: boolean; noWrap?: boolean; sticky?: boolean; stickyEnd?: boolean }): string | undefined {
+  const names = [c.numeric === true ? styles.numeric : '', c.noWrap === true ? styles.noWrap : '', c.sticky === true ? styles.sticky : '', c.stickyEnd === true ? styles.stickyEnd : '']
+  return names.filter(Boolean).join(' ') || undefined
 }
 
 function stickyStyle(c: { key: string; sticky?: boolean }, lefts: Readonly<Record<string, number>>): { left: number } | undefined {

@@ -100,18 +100,27 @@ function statusMarks(row: EncounterRow): ReactNode[] {
     )
   }
   // 資格確認のまとめと、保険が選ばれていない受付（reception-insurance.md 6.3・6.4節。#530）。行の中だけの短い言葉で出す（ui-writing.md 6.5）
+  // 2段目は印の単位で折り返すが、資格確認と保険の印は1つのまとまりにして、同じ行に並べる（#775 の1）
+  const insurance: ReactNode[] = []
   if (row.eligibility !== null) {
-    marks.push(
+    insurance.push(
       <Mark key="eligibility" kind={eligibilityMarkKinds[row.eligibility]}>
         {eligibilityRowLabels[row.eligibility]}
       </Mark>,
     )
   }
   if (row.insuranceSelected === false) {
-    marks.push(
+    insurance.push(
       <Mark key="insurance" kind="neutral">
         保険：未選択
       </Mark>,
+    )
+  }
+  if (insurance.length > 0) {
+    marks.push(
+      <span key="insurance-group" className={styles.markGroup}>
+        {insurance}
+      </span>,
     )
   }
   return marks
@@ -294,6 +303,9 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     {
       key: 'status',
       header: '状態',
+      // 状態の列は、一覧が横にはみ出しても右の端に留める（HZ-146・HZ-501・UI-4-3。PR #872 の臨床安全の必須 S1）。
+      // 列の並び（5.3）は変えず、横に送らなくても、受付の状態のラベルと注意の印・本日の検査ありが見えるようにする
+      stickyEnd: true,
       cell: (row) => {
         const marks = statusMarks(row)
         return (

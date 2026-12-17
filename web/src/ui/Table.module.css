@@ -67,6 +67,23 @@
   z-index: 3;
 }
 
+/*
+ * 右の端に留める列（横に送らなくても見えなければならない列。HZ-146・HZ-501）。本来の位置が区画の右の外にあるあいだ、右の端に重ねて描く。
+ * 地を塗り、下に送った列の文字を透かさない。左に 1px の濃い線を引き、下に列が隠れていることを示す（色だけにしない）。
+ */
+.table .stickyEnd {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  background: var(--zero-color-surface);
+  box-shadow: inset var(--zero-border-width) 0 0 0 var(--zero-color-border-strong);
+}
+
+.table th.stickyEnd {
+  z-index: 3;
+  background: var(--zero-color-surface-muted);
+}
+
 .interactive {
   cursor: pointer;
 }
