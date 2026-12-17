@@ -21,7 +21,11 @@ export type DetailState = { kind: 'none' } | { kind: 'loading' } | { kind: 'erro
  */
 export type ReloadOutcome = 'kept' | 'gone' | 'other'
 
-export function useLabResults(patientId: string, from: string | undefined, choose: (table: LabTable) => string | null) {
+/**
+ * accessReason は、患者を開いたときに選んだ開く理由（なければ null）。7.1・7.2 の読みにそのまま付ける（予約・受付のない患者で、
+ * 医療機関が理由を求める設定のとき、付けないと 403 になる。過去の記録の読みと同じ）。
+ */
+export function useLabResults(patientId: string, from: string | undefined, choose: (table: LabTable) => string | null, accessReason: string | null = null) {
   const env = useContext(PatientsEnvContext)
   const [table, setTable] = useState<TableState>({ kind: 'loading' })
   const [detail, setDetail] = useState<DetailState>({ kind: 'none' })
@@ -55,7 +59,7 @@ export function useLabResults(patientId: string, from: string | undefined, choos
       }
       setDetail({ kind: 'loading' })
       try {
-        const result = await getLabReport(reportId)
+        const result = await getLabReport(reportId, accessReason)
         if (mine !== detailGeneration.current) return // 前の回の応答（LS-2）
         if (!result.ok) {
           setDetail({ kind: 'error', text: readFailedText })
@@ -77,7 +81,7 @@ export function useLabResults(patientId: string, from: string | undefined, choos
         setDetail({ kind: 'error', text: readFailedText })
       }
     },
-    [patientId, passToShell],
+    [patientId, accessReason, passToShell],
   )
 
   const load = useCallback(
@@ -85,7 +89,7 @@ export function useLabResults(patientId: string, from: string | undefined, choos
       const mine = ++generation.current
       setTable({ kind: 'loading' })
       try {
-        const result = await getLabTable(patientId, from)
+        const result = await getLabTable(patientId, from, accessReason)
         if (mine !== generation.current) return 'other' // 患者を切り替えた後・開き直した後に届いた前の応答（LS-2）
         if (!result.ok || result.value.patientId !== patientId) {
           ++detailGeneration.current
@@ -111,7 +115,7 @@ export function useLabResults(patientId: string, from: string | undefined, choos
         return 'other'
       }
     },
-    [patientId, from, openReport, choose, passToShell],
+    [patientId, from, accessReason, openReport, choose, passToShell],
   )
 
   // 患者・期間が変わったら、前の患者の結果を描く前に消す（LS-6）。

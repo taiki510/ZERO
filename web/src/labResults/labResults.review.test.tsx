@@ -183,7 +183,8 @@ describe('PR #874 のレビューの直し：LX（13.3〜13.5）', () => {
     })
     show()
     await confirmOpenReport()
-    expect(await screen.findByText(/この報告の結び付けが変わりました（取消か結び付け直し）。確認済みにしていません。この報告は、もうこの患者の結果ではありません。/)).toBeTruthy()
+    // どの報告のことかを採取日で書く（読み直した後に別の報告が開いても「この報告」を取り違えない。PR #874 の動作確認の推奨）
+    expect(await screen.findByText(/この報告（採取 2026\/12\/01）の結び付けが変わりました（取消か結び付け直し）。確認済みにしていません。この報告は、もうこの患者の結果ではありません。/)).toBeTruthy()
     expect(screen.queryByText(/7\.40/)).toBeNull()
     expect(screen.queryByText(/検査結果を読み込めませんでした/)).toBeNull()
   })

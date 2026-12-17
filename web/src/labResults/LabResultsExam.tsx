@@ -165,7 +165,15 @@ export function LabResultsExam({ patient, canConfirm, openCount, onPendingCount 
         <span>見方：報告ごと</span>
         <span className={styles.spacer} />
         <span className={styles.muted}>{formatTime(table.at.toISOString())} 時点</span>
-        <Button variant="quiet" onClick={() => void reload(openReportId)}>
+        <Button
+          variant="quiet"
+          onClick={() => {
+            // 読み直したら、前の確認の知らせを残さない（どの報告の知らせか分からなくなる。PR #874 の動作確認の推奨）
+            setNotice(null)
+            setListNotice(null)
+            void reload(openReportId)
+          }}
+        >
           読み直す
         </Button>
       </div>
@@ -176,7 +184,15 @@ export function LabResultsExam({ patient, canConfirm, openCount, onPendingCount 
           {blocked.slice(0, 3).map((r, i) => (
             <span key={r.reportId}>
               {i > 0 && '、'}
-              <button type="button" className={styles.colButton} onClick={() => void openReport(r.reportId)}>
+              <button
+                type="button"
+                className={styles.colButton}
+                onClick={() => {
+                  setNotice(null)
+                  setListNotice(null)
+                  void openReport(r.reportId)
+                }}
+              >
                 {formatDate(r.collectedOn).slice(5)}
               </button>
             </span>

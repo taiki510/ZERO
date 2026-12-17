@@ -266,13 +266,23 @@ export function parseDetail(v: unknown): LabReportDetail {
   }
 }
 
-export function getLabTable(patientId: string, from?: string): Promise<ApiResult<LabTable>> {
-  const query = from === undefined ? '' : `?from=${encodeURIComponent(from)}`
+/**
+ * 7.1 の読み。accessReason は、患者を開いたときに選んだ開く理由（予約・受付のない患者で、医療機関が理由を求める設定のときに要る。
+ * 付けないと 403 access-reason-required になる）。過去の記録の読み（records/api.ts）と同じ形で付ける。
+ */
+export function getLabTable(patientId: string, from?: string, accessReason: string | null = null): Promise<ApiResult<LabTable>> {
+  const params = new URLSearchParams()
+  if (from !== undefined) params.set('from', from)
+  if (accessReason !== null) params.set('accessReason', accessReason)
+  const text = params.toString()
+  const query = text === '' ? '' : `?${text}`
   return call('GET', `/api/patients/${encodeURIComponent(patientId)}/lab-results${query}`, parseTable)
 }
 
-export function getLabReport(reportId: string): Promise<ApiResult<LabReportDetail>> {
-  return call('GET', `/api/lab-reports/${encodeURIComponent(reportId)}`, parseDetail)
+/** 7.2 の読み。accessReason は 7.1 と同じ（開いた患者の閲覧の記録に使う）。 */
+export function getLabReport(reportId: string, accessReason: string | null = null): Promise<ApiResult<LabReportDetail>> {
+  const query = accessReason === null ? '' : `?accessReason=${encodeURIComponent(accessReason)}`
+  return call('GET', `/api/lab-reports/${encodeURIComponent(reportId)}${query}`, parseDetail)
 }
 
 export type ReviewBody = { readonly requestId: string; readonly patientId: string; readonly linkNo: number; readonly resultIds: readonly string[] }
