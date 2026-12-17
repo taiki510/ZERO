@@ -1464,6 +1464,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 <LabResultsScreen
                   key={`${opened.ref.patientId}:${opened.token}:${labResultsOpen?.n ?? 0}`}
                   patient={opened.detail}
+                  // 患者を開いたときの開く理由を 7.1・7.2 の読みに付ける（理由を求める設定で、LP・過去の記録から開いた予約のない患者を読むため）
+                  accessReason={opened.ref.accessReason}
                   canConfirm={can(PERM.labConfirm)}
                   // 開く報告は、その報告を開いた患者が開いている患者と同じときだけ渡す（別の患者の報告 ID を当てない。LS-4）
                   initialReportId={labResultsOpen !== null && labResultsOpen.patientId === opened.ref.patientId ? (labResultsOpen.reportId ?? undefined) : undefined}

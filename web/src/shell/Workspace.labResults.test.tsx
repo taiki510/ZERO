@@ -120,25 +120,35 @@ function reportDetail(p: typeof p1, reportId: string) {
   }
 }
 
-function fakeServer(opts: { countFails?: boolean } = {}) {
+const problem = (status: number, type: string) => json({ type: `urn:zero:problem:${type}`, title: 'x', status }, status)
+
+/**
+ * reasonRequired：医療機関が開く理由を求める設定で、予約・受付のない患者を読む場合。患者の読み（3.x）・7.1・7.2 は、
+ * accessReason がないと 403 access-reason-required を返す（サーバーの PatientAccessAudit と同じ）。
+ */
+function fakeServer(opts: { countFails?: boolean; reasonRequired?: boolean } = {}) {
   const urls: string[] = []
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
+      const full = String(input)
       const method = init?.method ?? 'GET'
-      urls.push(`${method} ${url}`)
+      urls.push(`${method} ${full}`)
+      const [url = '', queryText = ''] = full.split('?')
+      const params = new URLSearchParams(queryText)
+      const readsPatient = /^\/api\/patients\/p-[12](\/lab-results)?$/.test(url) || url.startsWith('/api/lab-reports/')
+      if (opts.reasonRequired === true && method === 'GET' && readsPatient && !params.has('accessReason')) return problem(403, 'access-reason-required')
+      if (full === '/api/lab-reviews/pending/count')
+        return opts.countFails === true ? json({ status: 500 }, 500) : json({ mine: 2, all: 3, reviewerInactive: 1, unlinkNotices: 1, blockedCorrectionNotices: 0 })
       if (url === '/api/patients/correction-reviews/count') return json({ count: 0 })
       if (url === '/api/system/status') return json({ status: 'ok', instanceId: 'x', instanceCreatedAt: '2026-12-01T00:00:00Z', applicationVersion: '0' })
-      if (url === '/api/lab-reviews/pending/count')
-        return opts.countFails === true ? json({ status: 500 }, 500) : json({ mine: 2, all: 3, reviewerInactive: 1, unlinkNotices: 1, blockedCorrectionNotices: 0 })
       if (url.startsWith('/api/lab-reviews/pending'))
         return json({ totalCount: 2, urgentCount: 0, highlightAfterDays: null, highlightAfterDaysSource: 'default', unlinkNotices: [], blockedCorrectionNotices: [], items: [pendingRow(p1), pendingRow(p2)] })
-      const lab = /^\/api\/patients\/(p-[12])\/lab-results/.exec(url)
+      const lab = /^\/api\/patients\/(p-[12])\/lab-results$/.exec(url)
       if (lab) return json(table(patients[lab[1] as 'p-1' | 'p-2']))
       const rep = /^\/api\/lab-reports\/(r-(p-[12])[^/]*)$/.exec(url)
       if (rep) return json(reportDetail(patients[rep[2] as 'p-1' | 'p-2'], rep[1]!))
-      const pat = /^\/api\/patients\/(p-[12])(\?.*)?$/.exec(url)
+      const pat = /^\/api\/patients\/(p-[12])$/.exec(url)
       if (pat && method === 'GET') return json(detail(patients[pat[1] as 'p-1' | 'p-2']))
       return new Response('', { status: 404 })
     }),
@@ -193,6 +203,28 @@ describe('REQ-604-1 左の列の未確認の結果と LP からの入口（13.7�
     expect(urls.some((u) => u.startsWith('GET /api/patients/p-1/lab-results'))).toBe(false)
     // 左の列の「開いている患者」の組に［検査結果］が出て、選ばれている
     expect(within(nav()).getByRole('button', { name: '検査結果' }).getAttribute('aria-current')).toBe('page')
+  })
+
+  it('開く理由を求める設定：LP の行から理由を選んで開くと、LR は 7.1・7.2 にその理由を付けて読み、値を出す（理由なしの読みで 403 にしない）', async () => {
+    const urls = fakeServer({ reasonRequired: true })
+    show(physician)
+    fireEvent.click(await within(nav()).findByRole('button', { name: '未確認の結果（2件）' }))
+    fireEvent.click(await screen.findByRole('row', { name: /患者ID 0000102/ }))
+    fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '結果を開く' }))
+
+    const dialog = await screen.findByRole('dialog', { name: /この患者を開く理由を選んでください/ })
+    fireEvent.click(within(dialog).getByRole('radio', { name: 'その他' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '開く' }))
+
+    expect(await screen.findByRole('heading', { name: /検査結果　対象：患者ID 0000102/ })).toBeTruthy()
+    expect(await screen.findByRole('article', { name: '検査結果 採取 2026/12/10' })).toBeTruthy()
+    expect(screen.getByRole('article', { name: '検査結果 採取 2026/12/10' }).textContent).toContain('8.30 %')
+    // 7.1・7.2 は、患者を開いたときに選んだ理由を付けて読む
+    expect(urls).toContain('GET /api/patients/p-2/lab-results?accessReason=other')
+    expect(urls).toContain('GET /api/lab-reports/r-p-2?accessReason=other')
+    // 理由なしの 7.1・7.2 は送っていない（送れば 403 で権限なしの扱いになる）
+    expect(urls.some((u) => u === 'GET /api/patients/p-2/lab-results' || u === 'GET /api/lab-reports/r-p-2')).toBe(false)
+    expect(screen.queryByText(/権限がありません/)).toBeNull()
   })
 
   it('UI-6-10：件数を読めないときは「未確認の結果（件数を読み込めません）」', async () => {

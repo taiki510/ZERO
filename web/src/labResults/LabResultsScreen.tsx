@@ -18,6 +18,8 @@ type Props = {
   /** 受入テストの部品の形（使わない）。 */
   session?: Session
   canConfirm: boolean
+  /** 患者を開いたときに選んだ開く理由（なければ null）。7.1・7.2 の読みに付ける（理由を求める設定で、予約・受付のない患者を読むため）。 */
+  accessReason?: string | null
   /** 開く報告（LP・時系列から渡す）。 */
   initialReportId?: string
   /** 確認の結果が出た（左の列の件数を読み直す。13.5 の「確認の後」）。 */
@@ -43,12 +45,12 @@ function Cell({ p }: { p: LabPoint }) {
   )
 }
 
-export function LabResultsScreen({ patient, canConfirm, initialReportId, onReviewed }: Props) {
+export function LabResultsScreen({ patient, canConfirm, accessReason = null, initialReportId, onReviewed }: Props) {
   const choose = useCallback(
     (table: LabTable) => (initialReportId !== undefined && table.reports.some((r) => r.reportId === initialReportId) ? initialReportId : newestReport(table)),
     [initialReportId],
   )
-  const { table, detail, openReportId, openReport, reload } = useLabResults(patient.patientId, undefined, choose)
+  const { table, detail, openReportId, openReport, reload } = useLabResults(patient.patientId, undefined, choose, accessReason)
   const [confirming, setConfirming] = useState(false)
   const [notice, setNotice] = useState<ReportNotice | null>(null)
   const [sideNotice, setSideNotice] = useState<{ kind: 'warning' | 'error'; text: string } | null>(null)

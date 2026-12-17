@@ -292,6 +292,45 @@ describe('REQ-602-4・HZ-522 LP の知らせ（13.7）', () => {
     expect(unlinkSent.body).toEqual({ requestId: expect.any(String), patientId: 'p-2' })
   })
 
+  it('UI-7-6：知らせを記録して知らせごと消えたら、フォーカスを残っている知らせの最初の操作へ、なければ見出しへ移す（body に落とさない）', async () => {
+    let unlinkAcked = false
+    let blockedAcked = false
+    serve((url, method) => {
+      if (url.startsWith('/api/lab-reviews/pending/count')) return json(count(0, (unlinkAcked ? 0 : 1) + (blockedAcked ? 0 : 1)))
+      if (method === 'POST' && url.endsWith('/unlink-notices/ack')) {
+        unlinkAcked = true
+        return json({ reportId: 'r-gone', linkNo: 1 }, 201)
+      }
+      if (method === 'POST' && url.endsWith('/blocked-corrections/rej-1/ack')) {
+        blockedAcked = true
+        return json({ reportId: 'r-blocked', rejectionId: 'rej-1' }, 201)
+      }
+      if (url.startsWith('/api/lab-reviews/pending'))
+        return json(pending({ items: [], unlinkNotices: unlinkAcked ? [] : [unlinkNotice], blockedCorrectionNotices: blockedAcked ? [] : [blockedNotice] }))
+      return undefined
+    })
+    show('notices')
+    // 取消の知らせ：窓の［記録する］で記録する（窓を開いた元の［確かめたと記録する］は、知らせごと消える）
+    const unlinkButton = within(await screen.findByRole('region', { name: '知らせ（2件）' })).getAllByRole('button', { name: '確かめたと記録する' })[0]!
+    unlinkButton.focus()
+    fireEvent.click(unlinkButton)
+    const dialog = await screen.findByRole('dialog', { name: '結び付けの取消の知らせを確かめたと記録する' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '記録する' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const rest = await screen.findByRole('region', { name: '知らせ（1件）' })
+    // 残っている知らせ（取り込めていない訂正）の最初の操作へ移る
+    await waitFor(() => expect(document.activeElement).toBe(within(rest).getByRole('button', { name: '結果を開く' })))
+    expect(unlinkButton.isConnected).toBe(false)
+
+    // 取り込めていない訂正（窓なし）を記録して、知らせがなくなったら、見出しへ移る
+    const blockedButton = within(rest).getByRole('button', { name: '確かめたと記録する' })
+    blockedButton.focus()
+    fireEvent.click(blockedButton)
+    expect(await screen.findByText('確かめていない知らせはありません。')).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: '未確認の結果', level: 1 })))
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
   it('取消の知らせの記録で通信が切れたら、窓の中に文を出し、送り直しは同じ requestId', async () => {
     let fail = true
     const calls = serve((url, method) => {

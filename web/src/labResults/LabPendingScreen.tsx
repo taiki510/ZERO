@@ -100,6 +100,22 @@ export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Prop
   useEffect(() => {
     selectedRef.current = selectedId
   }, [selectedId])
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  // 知らせを記録した後のフォーカスの置き場（UI-7-6）。押したボタン（窓を開いた元）は、読み直しで知らせごと消えるので、
+  // フォーカスがページの外（body）に落ちる。読み直しが済み、窓が閉じた後に1回だけ、残っている知らせの最初の操作へ、なければ見出しへ移す。
+  // 求めは当てたら空に戻す（部品が消えてまた出ても、もう一度当てない）。
+  const refocusPending = useRef(false)
+  const [refocus, setRefocus] = useState(0)
+  useEffect(() => {
+    if (!refocusPending.current || confirmTarget !== null) return
+    refocusPending.current = false
+    const active = document.activeElement
+    // 職員がその間に別の所へフォーカスを移していたら、動かさない。
+    if (active !== null && active !== document.body && active.isConnected) return
+    const next = scope === 'notices' ? listRef.current?.querySelector<HTMLButtonElement>('button:not([disabled])') : null
+    ;(next ?? headingRef.current)?.focus()
+  }, [refocus, confirmTarget, scope])
 
   const passToShell = useCallback(
     (e: unknown): boolean => {
@@ -193,7 +209,10 @@ export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Prop
         kind: 'done',
         text: `知らせを確かめたと記録しました：${notice.name}（患者ID ${formatPatientNumber(notice.patientNumber)}）（${formatTime(new Date().toISOString())}）。`,
       })
-      void load(scope)
+      void load(scope).then(() => {
+        refocusPending.current = true
+        setRefocus((n) => n + 1)
+      })
       onChanged()
       return { ok: true }
     } catch (e) {
@@ -318,7 +337,7 @@ export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Prop
       <ZeroLook>
         {/* ① 見出しの行 */}
         <div className={styles.head}>
-          <h1 id="lab-pending-title" className={styles.title}>
+          <h1 id="lab-pending-title" ref={headingRef} tabIndex={-1} className={styles.title}>
             未確認の結果
           </h1>
           {list !== null && scope !== 'notices' && <span className={styles.headItem}>{urgentText}</span>}
@@ -366,7 +385,7 @@ export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Prop
           </div>
         )}
         {/* ④ 一覧・知らせの並び（この区画だけスクロールする） */}
-        <div className={styles.list}>
+        <div ref={listRef} className={styles.list}>
           {data === null && busy && (
             <p role="status" className={styles.message}>
               未確認の結果を読み込んでいます…
@@ -541,9 +560,9 @@ function UnlinkAckDialog({ notice, busy, onCancel, onSend }: { notice: UnlinkNot
       {error !== null && <Notice kind="error">{error}</Notice>}
       <DialogActions
         cancel={
-          <button ref={cancelRef} type="button" onClick={onCancel} disabled={busy}>
+          <Button ref={cancelRef} onClick={onCancel} disabled={busy}>
             やめる
-          </button>
+          </Button>
         }
         action={
           <Button
