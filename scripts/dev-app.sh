@@ -13,6 +13,9 @@
 #            利用者ごとに残して使い回す（続けて呼んでも、同じ刻みのワンタイムコードを使い回さない）
 #   deps     画面の依存部品を入れる（web で npm ci。browse・e2e・album・ui-book の前に要る。#799）
 #   logs     アプリのログ（docker compose logs の引数をそのまま渡せる。例: logs --tail 50）
+#   generate <医療機関コード> <人数> <種>
+#            架空の患者を足す（#91・#849。運用者の手順 --generate-synthetic-patients を移行のサービスで動かす）。同じ種なら同じ患者に
+#            なり、もう一度流しても増えない。人数は 1〜50000、種は 0 以上の整数。本番の構成では動かない。先に up しておく
 #   psql     作業コピーのDBに psql でつなぐ（管理用の利用者。引数はそのまま psql に渡す）
 #   stop     止める（コンテナとDBの中身は残す。up で再開）
 #   down     コンテナを消す（DBの中身は残す）
@@ -776,6 +779,13 @@ case "${1:-}" in
     ;;
   login) cmd_login "${2:-}" ;;
   logs) shift; compose logs "$@" app ;;
+  generate)
+    shift
+    [[ "$#" -eq 3 ]] || die "使い方: scripts/dev-app.sh generate <医療機関コード> <人数> <種>（例: generate kakuu-dev 100 7）"
+    app_url >/dev/null || die "起動していません（先に scripts/dev-app.sh up）"
+    # up の --seed-dev-data と同じく、移行のサービス（所有者の接続と環境名 LocalCompose）で動かす。本番の構成で止める確かめは手順の側にある
+    compose run --rm --no-deps app-migrate --generate-synthetic-patients "$1" "$2" "$3"
+    ;;
   psql) shift; compose exec db psql -U zero -d zero "$@" ;;
   stop) compose stop ;;
   down) compose down --remove-orphans ;;
