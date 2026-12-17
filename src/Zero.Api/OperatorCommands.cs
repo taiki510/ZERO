@@ -18,7 +18,9 @@ namespace Zero.Api;
 /// （docs/specs/fhir-interchange.md 6節、<see cref="Zero.Modules.FhirApi.Interchange.FhirExport"/>。HTTP の口からは起動しない。ADR-0033・ADR-0040）</item>
 /// <item><c>--reissue-imported-admin &lt;医療機関コード&gt; &lt;利用者ID&gt;</c>：取り込んだ管理者を1人ずつ、本人と一緒に戻す（同 6.3.2節。
 /// パスワードは標準入力から1行で読む）</item>
-/// <item><c>--seed-dev-data</c>：架空の医療機関と利用者を入れる（開発・試験の構成で、開発用DBにだけ。<see cref="DevelopmentSeed"/>、#164）</item>
+/// <item><c>--seed-dev-data</c>：架空の医療機関・利用者・患者を入れる（開発・試験の構成で、開発用DBにだけ。<see cref="DevelopmentSeed"/>、#164・#91）</item>
+/// <item><c>--generate-synthetic-patients &lt;医療機関コード&gt; &lt;件数&gt; &lt;種&gt;</c>：指定した医療機関に、同じ種から同じ架空の患者を入れる
+/// （開発・試験の構成で、開発用DBにだけ。docs/specs/synthetic-patients.md 5.3節、#91）</item>
 /// </list>
 /// Development・Testing・LocalCompose 以外の環境では、開発用DBの資格情報を使う手順を止める（NFR-060 の2、<see cref="DevelopmentCredentialGuard"/>）。
 /// </summary>
@@ -52,6 +54,11 @@ internal static class OperatorCommands
             if (args.Contains(DevelopmentSeed.Command, StringComparer.Ordinal))
             {
                 return await DevelopmentSeed.RunAsync(configuration, environment, output, cancellationToken);
+            }
+
+            if (ValuesAfter(args, DevelopmentSeed.GenerateCommand, 3) is { } generate)
+            {
+                return await DevelopmentSeed.RunGenerateAsync(configuration, environment, generate, output, cancellationToken);
             }
 
             if (args.Contains("--migrate", StringComparer.Ordinal))
@@ -178,7 +185,7 @@ internal static class OperatorCommands
 
     private static bool IsOperatorCommand(string[] args) =>
         args.Any(a => a is "--migrate" or "--create-tenant" or "--deactivate-tenant" or "--create-initial-admin" or DevelopmentSeed.Command
-            or "--export-tenant" or "--import-tenant" or "--activate-tenant" or "--reissue-imported-admin" or "--export-fhir");
+            or "--export-tenant" or "--import-tenant" or "--activate-tenant" or "--reissue-imported-admin" or "--export-fhir" or DevelopmentSeed.GenerateCommand);
 
     private static string[]? ValuesAfter(string[] args, string name, int count)
     {

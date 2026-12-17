@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：次回の目安の面の状態と、取り除きの窓（#539）</title>
+<link rel="stylesheet" href="nv.css">
+</head>
+<body>
+<!--
+  docs/specs/next-visit-guide.md 14.2・14.3 の状態ごとの見本。台紙に、指示の面「次回の目安」と確定の帯の状態を並べた。
+  A・E：D0 = 2026/12/12 の糖尿病内科の受付（医師 架空 一郎）。B・C・D：2026/12/18（金）の内科の受付（かぜ。医師 架空 二郎）。
+  前の目安は 2026/12/12 の受付の「4週後 → 2027/01/09」。値・氏名はすべて架空。
+-->
+<div class="sheet">
+
+  <section>
+    <h1>A. 保存済み（保存した直後。目安の日と次の予約を並べる）</h1>
+    <div class="pane">
+      <div class="tabs" role="tablist"><button role="tab">処方（下書き 2）</button><button role="tab">検査の指示（1）</button><button role="tab">病名</button><button role="tab" aria-selected="true">次回の目安（保存済み）</button></div>
+      <div class="content">
+        <div class="nv-head">
+          <h2>次回の目安　この受付：本日 09:55 糖尿病内科</h2>
+          <span class="state confirmed">保存済み</span>
+          <span class="spacer"></span>
+          <span class="sub">10:21 架空 一郎</span>
+        </div>
+        <div class="notice success" role="status"><b>完了</b> 次回の目安を保存しました（10:21）。</div>
+        <table class="nv-pair">
+          <tr><th>次回の目安</th><td>4週後 → <b class="mono">2027/01/09</b>（土）</td><td>メモ：次回 HbA1c、栄養指導の後に診察</td></tr>
+          <tr><th>次の予約</th><td><b class="mono">2026/12/26</b>（土）10:00</td><td>栄養指導（予約済み）</td></tr>
+        </table>
+        <p class="sub">次回の検査あり：1件（検査の指示「次回の受診時」）</p>
+        <div class="nv-form"><div class="acts"><button>目安を変える</button><span class="spacer"></span><button>目安を取り除く</button></div></div>
+      </div>
+    </div>
+    <div class="screen-foot">
+      <button class="primary">下書きを保存する</button>
+      <span class="sub">今回確定するもの：記録（下書き）・処方 2件（下書き）</span>
+      <span class="nv-foot"><span class="mark">次回の目安：保存済み（4週後 2027/01/09）</span></span>
+      <span class="spacer"></span>
+      <button class="heavy">内容を確かめて確定する</button>
+    </div>
+  </section>
+
+  <section>
+    <h1>B. 未記録（前の目安が生きている。別の日・別の用件の受診）</h1>
+    <div class="pane">
+      <div class="tabs" role="tablist"><button role="tab">処方（下書き 1）</button><button role="tab">検査の指示（0）</button><button role="tab">病名</button><button role="tab" aria-selected="true">次回の目安（未記録）</button></div>
+      <div class="content">
+        <div class="nv-head">
+          <h2>次回の目安　この受付：本日 10:40 内科</h2>
+          <span class="state plain">未記録</span>
+        </div>
+        <div class="nv-prev">
+          <span class="k">前の目安：</span>前回（12/12 糖尿病内科 架空 一郎）4週後 → <span class="mono">2027/01/09</span>（土）<br>
+          <span class="sub">この受付で保存しなければ、前の目安で予約の有無を見ます。</span>
+        </div>
+        <div class="nv-form">
+          <fieldset>
+            <legend>決め方*</legend>
+            <label class="choice"><input type="radio" name="b2"> 日付</label>
+            <label class="choice"><input type="radio" name="b2"> 何週間後</label>
+            <label class="choice"><input type="radio" name="b2"> 何か月後</label>
+          </fieldset>
+          <p class="field-hint">決め方を選ぶと、数か日付の欄が出ます。</p>
+        </div>
+      </div>
+    </div>
+    <div class="screen-foot">
+      <button class="primary">下書きを保存する</button>
+      <span class="sub">今回確定するもの：記録（下書き）・処方 1件（下書き）</span>
+      <span class="nv-foot"><span class="mark">次回の目安：未記録（前の目安 2027/01/09 で予約を見ます）</span></span>
+      <span class="spacer"></span>
+      <button class="heavy">内容を確かめて確定する</button>
+    </div>
+    <p class="sub">前の目安がないとき：帯は「次回の目安：未記録」だけ。面の「前の目安」の行は「前の目安：なし」。</p>
+  </section>
+
+  <section>
+    <h1>C. 取り除きの窓（理由の種類は既定なし。選ぶと一覧への効き方が出る）</h1>
+    <div class="dialog-backdrop demo">
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-rm">
+        <h2 id="dlg-rm" tabindex="-1">次回の目安を取り除く</h2>
+        <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女</div>
+        <div class="ctx">本日 10:40 受付　内科　担当 架空 二郎</div>
+        <p>この受付の目安：4週後 → <b class="mono">2027/01/15</b>（金）　メモなし　（10:52 架空 二郎）</p>
+        <div class="dialog-body">
+          <fieldset class="nv-choices">
+            <legend>取り除く理由*</legend>
+            <label class="choice"><input type="radio" name="c"> 別の患者・別の受付に入れた（取り違え）</label>
+            <label class="choice"><input type="radio" name="c" checked> この受診では次回の目安を出さない</label>
+          </fieldset>
+          <div class="notice caution" role="status"><b>注意</b> 前の目安（12/12 糖尿病内科・2027/01/09）も含めて、この患者は「次回の目安・予約なし」の一覧に載らなくなります。</div>
+          <div class="nv-form"><div class="row"><label for="rm-r">理由の文</label><input id="rm-r" class="memo" value=""><span class="field-hint">任意。200文字まで</span></div></div>
+        </div>
+        <div class="acts">
+          <button>やめる</button>
+          <span class="spacer"></span>
+          <button class="heavy">次回の目安を出さない</button>
+        </div>
+      </div>
+    </div>
+    <p class="sub">「取り違え」を選んだとき：知らせは「この目安はなかったものになり、前の目安（12/12 糖尿病内科・2027/01/09）で予約の有無を見ます。」、ボタンは［取り違えとして取り除く］。前の目安がなければ「前の目安はありません。この患者は一覧に載らなくなります。」</p>
+  </section>
+
+  <section>
+    <h1>D. 出さない（withdrawn の後）／ E. 同時に別の医師が変えた（409）</h1>
+    <div class="pane">
+      <div class="tabs" role="tablist"><button role="tab">処方（下書き 1）</button><button role="tab">検査の指示（0）</button><button role="tab">病名</button><button role="tab" aria-selected="true">次回の目安（出さない）</button></div>
+      <div class="content">
+        <div class="nv-head"><h2>次回の目安　この受付：本日 10:40 内科</h2><span class="state voided">出さない</span><span class="spacer"></span><span class="sub">10:55 架空 二郎</span></div>
+        <p>この受診では次回の目安を出さないことにしました。前の目安（12/12・2027/01/09）も、予約の有無を見る元になりません。</p>
+        <div class="nv-form"><div class="acts"><button>目安を記録する</button></div></div>
+      </div>
+    </div>
+    <div class="screen-foot">
+      <span class="sub">今回確定するもの：記録（下書き）</span>
+      <span class="nv-foot"><span class="mark">次回の目安：出さない（前の目安 2027/01/09 も見ません）</span></span>
+      <span class="spacer"></span>
+      <button class="heavy">内容を確かめて確定する</button>
+    </div>
+    <p class="sub">前の目安が同じ日の別の受付の「記録」のとき（<code>priorGuide.baseDate</code> がこの受付と同じ日）：同じ日の「記録」は「出さない」に打ち消されない（6.7 の1）ので、文は「同じ日の別の受付（09:10）の目安（2027/01/09）で、予約の有無を見ます。」、帯は「次回の目安：出さない（同じ日の別の受付の目安 2027/01/09 で予約を見ます）」。</p>
+    <div class="pane nv-gap">
+      <div class="content">
+        <div class="notice error" role="alert"><b>エラー</b> 保存できませんでした。ほかの職員がこの目安を変えました。今の目安：6週後 → 2027/01/23（土）（10:22 架空 三郎）。入れた値は残してあります。置き換えるときは、もう一度［目安を保存する］を押してください。</div>
+        <div class="nv-form nv-editing">
+          <div class="row"><input class="num" value="4" aria-label="週の数"> 週後 → <b class="mono">2027/01/09</b>（土）</div>
+          <div class="acts"><button>入力をやめる</button><span class="spacer"></span><button class="primary">目安を保存する</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+</div>
+</body>
+</html>

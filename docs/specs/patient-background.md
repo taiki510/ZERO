@@ -701,7 +701,7 @@ HZ-406 の「確かめている試験」には、上の表の名前を実装の 
 
 ## 12. モジュールの公開する型と、他のモジュールに足すもの
 
-- Patients：この設計の口はすべて HTTP。**他のモジュールに公開するメソッドは足さない**。`IPatientDirectory.GetBannerAsync` など職種を照らさずに患者の情報を返す公開メソッドに、アレルギーの状態を足さない（REQ-205 の13の最後）。M3 の処方の画面は 7.1 の口を画面から呼ぶ。サーバーの中で他のモジュールがアレルギーを読む必要が出たら、そのとき職種の範囲を引数でなく `ICurrentUser` から決める口を設計する。
+- Patients：この設計の口はすべて HTTP。**他のモジュールに公開する読みのメソッドは足さない**（書き込みの口 `IPatientAllergyRecorder.CreateAsync` を、架空患者データの生成器のためだけに足した。#91 の SD-2、`synthetic-patients.md` 8節。参照してよい製品のアセンブリは Patients と `Zero.SyntheticData` だけで、構造の試験が確かめる。結果は ID・版の番号・種類だけで、原因・症状を返さない）。`IPatientDirectory.GetBannerAsync` など職種を照らさずに患者の情報を返す公開メソッドに、アレルギーの状態を足さない（REQ-205 の13の最後）。M3 の処方の画面は 7.1 の口を画面から呼ぶ。サーバーの中で他のモジュールがアレルギーを読む必要が出たら、そのとき職種の範囲を引数でなく `ICurrentUser` から決める口を設計する。
 - Access：`RequireAnyOperation(params Operation[])`（5.4節）。`authorization.md` 3.1節に一文を足す。
 - Kernel：`ICurrentUser` に読み取りだけの `SessionId`（今のセッションの ID。認証されていなければ null）を足し、Access の `CurrentUser` がセッションのクッキーの値から返す（7.1節の `openToken` をセッションに結ぶため）。Patients は Access のクッキーの中の項目の名前を直接読まない。Data Protection は ASP.NET Core の標準の部品（セッションのクッキーで既に使っている鍵の置き場）で、依存部品は増えない。
 - Audit：`IPatientAccessAudit.OpenAsync` に対象の引数（9節）、`AuditAction` と `AuditTargetType` の追加。`audit-integrity-chain.md` 12.3節の一覧も直す。

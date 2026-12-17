@@ -22,13 +22,31 @@ namespace Zero.Api;
 /// （<see cref="DevelopmentCredentialGuard"/>）ので、(2) で環境名を誤って Development にした本番のDBにも入らない。
 /// </para>
 /// <para>
-/// 患者：患者のモジュール（#87）と架空患者データの生成器（#91）がまだないので、入れていない。できたら <see cref="RunAsync"/> の
-/// 「患者」の段で生成器を呼ぶ（生成器は公開した型とメソッド経由で登録する。#91 の受入条件）。
+/// (3) 患者を書き込む実行用の接続文字列（<c>Zero</c>）のパスワードも開発用の値でなければ止める（<see cref="EnsureAppConnectionAllowed"/>）。
+/// </para>
+/// <para>
+/// 患者：架空患者データの生成器（Zero.SyntheticData、#91）が、患者の登録の公開の口（IPatientRegistrar）経由で
+/// <see cref="PatientCount"/> 人を入れる（種は <see cref="PatientSeed"/>。登録した職員は「架空 データ生成」）。
 /// </para>
 /// </summary>
 internal static class DevelopmentSeed
 {
     public const string Command = "--seed-dev-data";
+
+    /// <summary>運用者の手順：指定した医療機関に、同じ種から同じ架空の患者を入れる（<see cref="RunGenerateAsync"/>）。</summary>
+    public const string GenerateCommand = "--generate-synthetic-patients";
+
+    /// <summary>初期データの架空の患者の種と人数（固定の値。同じ種なら同じ患者になる。synthetic-patients.md 5.3節）。</summary>
+    public const int PatientSeed = 91;
+
+    public const int PatientCount = 30;
+
+    /// <summary>生成器の登録者（登録した職員と監査の操作者が、生成したことの印になる。誰もログインできない）。<see cref="AllUsers"/> には入れない。</summary>
+    public const string GeneratorLoginId = "dev-generator";
+
+    public const string GeneratorDisplayName = "架空 データ生成";
+
+    private const string AppLoginRole = "zero_app_login";
 
     /// <summary>架空の医療機関のコード（ログインの画面で入れる）。</summary>
     public const string TenantCodeText = "kakuu-dev";
@@ -87,6 +105,7 @@ internal static class DevelopmentSeed
     public static async Task<int> RunAsync(IConfiguration configuration, IHostEnvironment environment, TextWriter output, CancellationToken cancellationToken)
     {
         var owner = EnsureAllowed(configuration, environment);
+        var appConnection = EnsureAppConnectionAllowed(configuration, owner, Command); // 患者を書き込む実行用の接続も、DB に触れる前に確かめる
         var code = TenantCode.Parse(TenantCodeText);
 
         // 設定の値だけに頼らない2つ目の守り：ほかの医療機関が1件でもあるDBは、開発用の資格情報で作ったものでも本物のDBかもしれないので入れない。
@@ -116,18 +135,123 @@ internal static class DevelopmentSeed
 
         // 会計連携の医師・診療科の対応（billing-link-m3.md 6.1、#427）：来院の送信は対応がないと 409 なので、医師の利用者すべてと有効な診療科に入れる。
         var linksAdded = await SeedBillingLinksAsync(owner, tenant, cancellationToken);
-        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0)
+
+        // 患者：生成器（Zero.SyntheticData）が、患者の登録の公開の口（IPatientRegistrar）経由で入れる（#91。synthetic-patients.md 5.3節）。
+        // 同じ種からは同じ識別子になるので、2回目以降は既存の患者が返り、増えない。
+        var generator = await EnsureGeneratorAsync(owner, tenant, cancellationToken);
+        var patients = await SyntheticData.SyntheticPatients.RunAsync(appConnection, tenant, generator.User, generator.Staff, PatientSeed, PatientCount, cancellationToken);
+
+        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0 && patients.Registered == 0 && patients.BackgroundWritten == 0)
         {
             await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");
             return 0;
         }
 
-        // 患者：#87（患者のモジュール）と #91（生成器）の後に、ここで生成器を呼ぶ。
         await output.WriteLineAsync(
             $"架空のデータを入れました：医療機関 {TenantCodeText}、利用者 {string.Join("・", Users.Select(u => u.LoginId))}" +
             $"（ほかに医師B {string.Join("・", CaseUsers.Select(u => u.LoginId))}）、" +
-            $"診療科 {string.Join("・", ReceptionModule.DevelopmentDepartments.Select(d => d.Name))}、架空の医薬品・用法のマスタ。患者はまだ入れていません（#91 の後）。");
+            $"診療科 {string.Join("・", ReceptionModule.DevelopmentDepartments.Select(d => d.Name))}、架空の医薬品・用法のマスタ、" +
+            $"架空の患者 {patients.Registered + patients.AlreadyRegistered} 人（保険 {patients.InsurancesRecorded + patients.InsurancesAlready} 件、" +
+            $"アレルギー {patients.AllergiesCreated + patients.AllergiesAlready} 件。登録した職員は「{GeneratorDisplayName}」）。");
+        if (patients.Skipped > 0)
+        {
+            await output.WriteLineAsync($"架空の患者のうち {patients.Skipped} 人は、同じ読みと生年月日の患者がいたため入れていません。");
+        }
+
         return 0;
+    }
+
+    /// <summary>
+    /// 生成器の登録者「架空 データ生成」（<see cref="GeneratorLoginId"/>、医事職員）を、なければ作り、利用者IDと職員IDを返す
+    /// （synthetic-patients.md 3.2節）。パスワードと2つ目の要素の鍵はその都度作る乱数で、どこにも出さない（誰もログインできない職員）。
+    /// 本番の構成で呼ばせない確かめ（<see cref="EnsureAllowed"/>）は、呼ぶ側が先に通す。
+    /// </summary>
+    internal static async Task<(UserId User, StaffId Staff)> EnsureGeneratorAsync(string owner, TenantId tenant, CancellationToken cancellationToken)
+    {
+        if (await AccessModule.FindUserAndStaffByLoginIdAsync(owner, tenant, GeneratorLoginId, cancellationToken) is { } existing)
+        {
+            return existing;
+        }
+
+        var password = "Kakuu-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+        var secret = System.Security.Cryptography.RandomNumberGenerator.GetBytes(SecondFactorSecret().Length);
+        await AccessModule.CreateDevelopmentUserAsync(owner, tenant, GeneratorLoginId, GeneratorDisplayName, password, [StaffRole.Clerk], secret, cancellationToken);
+        return await AccessModule.FindUserAndStaffByLoginIdAsync(owner, tenant, GeneratorLoginId, cancellationToken)
+               ?? throw new InvalidOperationException("作ったはずの生成器の登録者が見つかりません。");
+    }
+
+    /// <summary>
+    /// 運用者の手順 <c>--generate-synthetic-patients &lt;医療機関コード&gt; &lt;件数&gt; &lt;種&gt;</c>（#91 の受入条件2）。指定した医療機関に、同じ種から同じ架空の患者を入れる。
+    /// 開発・試験の構成と開発用DBの資格情報（所有者・実行用）でだけ動く（DB に触れる前に確かめる。5.4節）。
+    /// 終了コード：0 成功、1 何もせず終了（医療機関・引数の誤り）、2 入れられなかった件があった。
+    /// </summary>
+    public static async Task<int> RunGenerateAsync(IConfiguration configuration, IHostEnvironment environment, string[] values, TextWriter output, CancellationToken cancellationToken)
+    {
+        var owner = EnsureAllowed(configuration, environment, GenerateCommand);
+        var appConnection = EnsureAppConnectionAllowed(configuration, owner, GenerateCommand);
+        if (!int.TryParse(values[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var count)
+            || count is < 1 or > SyntheticData.SyntheticPatientGenerator.MaxCount
+            || !int.TryParse(values[2], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var seed))
+        {
+            await output.WriteLineAsync($"件数は 1〜{SyntheticData.SyntheticPatientGenerator.MaxCount}、種は 0〜{int.MaxValue} の整数で指定してください（何も入れていません）。");
+            return 1;
+        }
+
+        var tenant = await TenancyModule.FindActiveTenantAsync(owner, TenantCode.Parse(values[0]), cancellationToken);
+        if (tenant is null)
+        {
+            await output.WriteLineAsync("その医療機関コードの有効な医療機関は見つかりません（何も入れていません）。");
+            return 1;
+        }
+
+        var generator = await EnsureGeneratorAsync(owner, tenant.Value, cancellationToken);
+        var result = await SyntheticData.SyntheticPatients.RunAsync(appConnection, tenant.Value, generator.User, generator.Staff, seed, count, cancellationToken);
+        await output.WriteLineAsync(
+            $"架空の患者を生成しました：入れた {result.Registered} 人、すでにあった {result.AlreadyRegistered} 人、入れられなかった {result.Skipped} 人" +
+            "（同じ読みと生年月日の患者がいた、または登録の識別子が別の中身で使われていた）。");
+        await output.WriteLineAsync(
+            $"保険：入れた {result.InsurancesRecorded} 件、すでにあった {result.InsurancesAlready} 件、入れられなかった {result.InsurancesSkipped} 件。" +
+            $"アレルギー：入れた {result.AllergiesCreated} 件、すでにあった {result.AllergiesAlready} 件、入れられなかった {result.AllergiesSkipped} 件。");
+        return result.Skipped > 0 || result.BackgroundSkipped > 0 ? 2 : 0;
+    }
+
+    /// <summary>
+    /// 生成器が書き込む実行用の接続文字列を返す（synthetic-patients.md 5.4節の (3)）。<c>ConnectionStrings:Zero</c> があればそれを使い、
+    /// パスワードが開発用の値でなければ、DB に触れる前に止める。なければ、所有者の接続（確かめ済みの開発用DB）の接続先に、実行用の開発用の資格情報で入る。
+    /// </summary>
+    internal static string EnsureAppConnectionAllowed(IConfiguration configuration, string owner, string command)
+    {
+        if (configuration.GetConnectionString("Zero") is not { Length: > 0 } configured)
+        {
+            // 設定がないときは、確かめ済みの開発用DB（所有者の接続が開発用）の接続先に、実行用の開発用の資格情報で入る（5.4節。compose の移行のサービスと同じ）。
+            return new NpgsqlConnectionStringBuilder(owner)
+            {
+                Username = AppLoginRole,
+                Password = DevelopmentCredentialGuard.AppDevelopmentPassword,
+            }.ConnectionString;
+        }
+
+        string? user, password;
+        try
+        {
+            var builder = new NpgsqlConnectionStringBuilder(configured);
+            (user, password) = (builder.Username, builder.Password);
+        }
+        catch (ArgumentException)
+        {
+            (user, password) = (null, null);
+        }
+
+        // 書き込みは実行用の役割（zero_app_login）と、その開発用のパスワードに限る。管理用（スーパーユーザー zero と zero_dev）や所有者は、
+        // 行単位のセキュリティが効かない・効かせ方が違うので、パスワードが開発用の値でも通さない（#845 のレビュー セキュリティ R2）。
+        if (!string.Equals(user?.Trim(), AppLoginRole, StringComparison.Ordinal)
+            || !string.Equals(password?.Trim(), DevelopmentCredentialGuard.AppDevelopmentPassword, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException(
+                $"{command} は開発用DB（deploy/compose.yaml の資格情報で作ったDB）にだけ使えます。ConnectionStrings:Zero が開発用の実行用の役割（{AppLoginRole}）の資格情報ではありません（#91）。");
+        }
+
+        return configured;
     }
 
     /// <summary>
@@ -215,14 +339,14 @@ internal static class DevelopmentSeed
     ];
 
     /// <summary>使ってよい構成か確かめ、所有者の接続文字列を返す。だめなら <see cref="InvalidOperationException"/>（DBには触れない）。</summary>
-    internal static string EnsureAllowed(IConfiguration configuration, IHostEnvironment environment)
+    internal static string EnsureAllowed(IConfiguration configuration, IHostEnvironment environment, string command = Command)
     {
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(environment);
         if (!(environment.IsDevelopment() || environment.IsEnvironment("Testing") || environment.IsEnvironment(DevelopmentCredentialGuard.LocalComposeEnvironment)))
         {
             throw new InvalidOperationException(
-                $"{Command} は開発・試験の構成でだけ使えます（環境 {environment.EnvironmentName} では使えません。#164）。");
+                $"{command} は開発・試験の構成でだけ使えます（環境 {environment.EnvironmentName} では使えません。#164）。");
         }
 
         var owner = configuration.GetConnectionString("ZeroMigration") is { Length: > 0 } value
@@ -242,7 +366,7 @@ internal static class DevelopmentSeed
         if (password is null || !DevelopmentCredentialGuard.DevelopmentPasswords.Contains(password.Trim(), StringComparer.Ordinal))
         {
             throw new InvalidOperationException(
-                $"{Command} は開発用DB（deploy/compose.yaml の資格情報で作ったDB）にだけ使えます。ConnectionStrings:ZeroMigration が開発用の値ではありません（#164）。");
+                $"{command} は開発用DB（deploy/compose.yaml の資格情報で作ったDB）にだけ使えます。ConnectionStrings:ZeroMigration が開発用の値ではありません（#164）。");
         }
 
         return owner;

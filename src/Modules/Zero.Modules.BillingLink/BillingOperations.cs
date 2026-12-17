@@ -684,18 +684,22 @@ internal sealed class BillingOperations(
 
         // 削除の後に送り直しが要るか（prescriptions.md 15.8 の4）。削除が deleted のときだけ真偽を返し、それ以外は null（値は読むときに決め、台帳に持たない）。
         bool? resendRequired = null;
+        var diseaseCancellations = await diseases.CancellationsAsync(encounterId, ct);
         if (snapshot.LatestMedicalData is { } md && snapshot.DeletionStatus(md) == Outcomes.Deleted)
         {
             var facts = await prescriptionFacts.GetAsync(encounterId, ct);
-            resendRequired = !EncounterLedger.NothingToResend(md, facts, (await diseases.ListAsync(encounterId, ct)).Count);
+            resendRequired = !EncounterLedger.NothingToResend(md, facts, (await diseases.ListAsync(encounterId, ct)).Count, diseaseCancellations);
         }
+
+        // 送った後に取消した病名の数（diseases.md 15.7 の4。名前・理由は返さない）。
+        var cancelledDiseaseCount = snapshot.CancelledDiseaseCount(diseaseCancellations);
 
         await unitOfWork.RollbackAsync(ct);
         return Results.Ok(new
         {
             state = StateJson(state),
             // 中途データの状態（billing-medical-data.md 6.3。来院の送信の状態とまとめない）。
-            medicalData = StateJson(medicalData with { AwaitingBillingMark = medicalData.AwaitingBillingMark ?? "not_tried" }, resendRequired),
+            medicalData = StateJson(medicalData with { AwaitingBillingMark = medicalData.AwaitingBillingMark ?? "not_tried" }, resendRequired, cancelledDiseaseCount),
             attempts = attempts.Select(a => AttemptJson(a.Attempt, a.Submission)).ToList(),
             mode = view.Mode == BillingLinkMode.ReceiptVisitLink ? "receipt_visit_link" : "submission",
             visitLink = link is { } v
@@ -729,7 +733,7 @@ internal sealed class BillingOperations(
     }
 
     /// <summary>連携の今の状態（visit-flow.md 7.3 の state）。患者番号・送った内容は入れない（相手の識別子と符号だけは画面が出すために返す）。</summary>
-    internal static object StateJson(LedgerState state, bool? resendRequired = null) => new
+    internal static object StateJson(LedgerState state, bool? resendRequired = null, int? cancelledDiseaseCount = null) => new
     {
         status = BillingStatusRules.StatusCode(state.View.Status),
         previousAttemptNotDelivered = state.View.PreviousAttemptNotDelivered,
@@ -760,6 +764,8 @@ internal sealed class BillingOperations(
         serverNow = state.DbNow,
         // 中途データの削除の後に送り直しが要るか（prescriptions.md 15.8 の4。削除が deleted のときだけ値。来院の送信の状態では null）。
         resendRequired,
+        // 中途データの、送った後に取消した病名の版の数（diseases.md 15.7 の4。#470。中途データの状態だけ。来院の送信の状態では null）。
+        cancelledDiseaseCount,
     };
 
     private static object AttemptJson(LastAttempt attempt, BillingSubmissionId? submission) => new

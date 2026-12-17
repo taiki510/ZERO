@@ -165,6 +165,7 @@ internal static class TenantExportTableCatalog
         ["orders.disease_content"] = Same("orders.disease_content"),
         ["orders.disease_content_modifier"] = Same("orders.disease_content_modifier"),
         ["orders.disease_version"] = Same("orders.disease_version"),
+        ["orders.disease_cancellation"] = Same("orders.disease_cancellation"), // 病名の取消（#470、diseases.md 15.9）
 
         ["billing_link.__ef_migrations_history"] = NotTenantData(Migrations),
         ["billing_link.patient_link"] = Same("billing_link.patient_link"),

@@ -143,7 +143,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         var manifest = ManifestOf(folder);
         Assert.Equal("zero.tenant-export", (string?)manifest["format"]);
-        Assert.Equal(16, (int?)manifest["formatVersion"]); // #733 の検査で版16。#548 の追記で版15。#530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
+        Assert.Equal(17, (int?)manifest["formatVersion"]); // #470 の病名の取消で版17。#733 の検査で版16。#548 の追記で版15。#530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
         Assert.True(Guid.TryParse((string?)manifest["exportId"], out _));
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$", (string?)manifest["createdAt"] ?? "");
         Assert.Equal(s.Tenant.Id.ToString(), (string?)manifest["tenant"]!["id"]);
@@ -299,7 +299,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         foreach (var (table, _, file, _) in InScope.Where(t => t.Table is not "patients.patient_number_counter"))
         {
             var key = table is "records.record_draft" or "records.record_voiding" or "records.record_draft_discard" ? "record_id" : table is "patients.identity_link_removal" ? "link_id" : table is "patients.registration_dismissed_candidate" ? "patient_id"
-                : table is "orders.prescription_line" or "orders.prescription_line_timing_dose" or "orders.disease_content_modifier" ? "content_id" : table is "orders.prescription_draft" or "orders.prescription_cancellation" ? "prescription_id" : "id"; // 処方・病名の id の列のない表（#447・#554・#540）
+                : table is "orders.prescription_line" or "orders.prescription_line_timing_dose" or "orders.disease_content_modifier" ? "content_id" : table is "orders.prescription_draft" or "orders.prescription_cancellation" ? "prescription_id" : table is "orders.disease_cancellation" ? "disease_id" : "id"; // 処方・病名の id の列のない表（#447・#554・#540・#470）
             if (table is "reception.encounter_state" or "reception.patient_day" or "reception.appointment_state") continue;
             var otherKeys = await TextsAsync(Root.Database, $"SELECT {key}::text FROM {table} WHERE tenant_id = @t", ("t", other.Id));
             var (uuids, serials) = (otherKeys.Where(k => Guid.TryParse(k, out _)).ToList(), otherKeys.Where(k => !Guid.TryParse(k, out _)).ToList());

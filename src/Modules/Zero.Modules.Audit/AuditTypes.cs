@@ -195,6 +195,9 @@ public sealed partial class AuditAction
     public static readonly AuditAction DiseaseAdded = Define("disease.added", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction DiseaseVersionFinalized = Define("disease.version_finalized", ChainKind.Audit, requiresPatient: true);
 
+    /// <summary>病名の取消（#470、diseases.md 15.8）。対象は病名（取消した版と区分は取消の行から辿れる）。病名・理由は入れない。</summary>
+    public static readonly AuditAction DiseaseCancelled = Define("disease.cancelled", ChainKind.Audit, requiresPatient: true);
+
     /// <summary>病名の取り違えの未遂（本文の患者・受付・前提の版が、受付・病名と合わない。書く操作と版の履歴の口。8節）。患者は受付か病名の行の値。</summary>
     public static readonly AuditAction DiseaseContextMismatch = Define("disease.context_mismatch", ChainKind.Audit, requiresPatient: true);
 
