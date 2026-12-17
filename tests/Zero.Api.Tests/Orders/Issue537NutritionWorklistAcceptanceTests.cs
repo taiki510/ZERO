@@ -153,7 +153,7 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
     [Fact]
     [Trait("Req", "REQ-412-2")]
     [Trait("Req", "REQ-107-2")]
-    public async Task NR3_accepting_records_the_dietitian_and_time_and_the_request_leaves_later_days_but_an_unaccepted_one_stays_for_any_day()
+    public async Task NR3_accepting_records_the_dietitian_and_time_and_an_accepted_request_without_a_record_stays_for_any_day_like_an_unaccepted_one()
     {
         var (c, dietitian, staff) = await WithDietitianAsync();
         var today = await ServerTodayAsync(c.S.Clerk);
@@ -174,13 +174,13 @@ public sealed class Issue537NutritionWorklistAcceptanceTests : Issue537Nutrition
         var physicianView = Assert.Single((await ListNrOkAsync(c.S.Physician, c.E1))["finalized"]!.AsArray())!;
         Assert.Equal(staff.StaffId.ToString(), (string)physicianView["acceptance"]!["acceptedBy"]!["staffId"]!);
 
-        // 次の日の一覧：受け付けた依頼は外れ、受け付けていない依頼は残る（日付によらない）
+        // 次の日・前の日の一覧：受け付けていない依頼も、記録のない受け付けた依頼も残る（日付によらない）。
+        // #538 の nutrition-records.md 6.8 の (b) が依頼メモ 6.8 の2（受け付けた依頼は受け付けた日だけ）を置き換えた（ADR-0053 の決定5。#538 の PR で直した）
         var tomorrow = await WorklistOkAsync(dietitian, today.AddDays(1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
-        Assert.Null(RequestRow(tomorrow, accepted));
+        Assert.NotNull(RequestRow(tomorrow, accepted));
         Assert.NotNull(RequestRow(tomorrow, waiting));
-        // 前の日の一覧でも、その日に受け付けていない受け付け済みの依頼は出ない
         var yesterday = await WorklistOkAsync(dietitian, today.AddDays(-1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
-        Assert.Null(RequestRow(yesterday, accepted));
+        Assert.NotNull(RequestRow(yesterday, accepted));
     }
 
     [Fact]
