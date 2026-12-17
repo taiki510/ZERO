@@ -9,6 +9,10 @@ namespace Zero.Modules.Reception.Migrations
     /// <inheritdoc />
     public partial class ManualRevertAndSettingChange : Migration
     {
+        private static readonly string[] ManualRequestColumns = ["tenant_id", "changed_by", "request_id"];
+
+        private static readonly string[] SettingRevisionColumns = ["tenant_id", "key", "revision"];
+
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
@@ -56,7 +60,7 @@ namespace Zero.Modules.Reception.Migrations
                 name: "ux_encounter_status_change_manual_request",
                 schema: "reception",
                 table: "encounter_status_change",
-                columns: new[] { "tenant_id", "changed_by", "request_id" },
+                columns: ManualRequestColumns,
                 unique: true,
                 filter: "request_id IS NOT NULL");
 
@@ -88,7 +92,7 @@ namespace Zero.Modules.Reception.Migrations
                 name: "ux_setting_change_key_revision",
                 schema: "reception",
                 table: "setting_change",
-                columns: new[] { "tenant_id", "key", "revision" },
+                columns: SettingRevisionColumns,
                 unique: true);
 
             // 受付の設定の変更の記録（#545、reception-list-remaining.md 6.3）：医療機関ごとの分離（tenant-isolation.md 4.2節）と、

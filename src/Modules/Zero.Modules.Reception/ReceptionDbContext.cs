@@ -617,6 +617,10 @@ internal static class EncounterStatusCodes
 
     public const string SqlList = "'accepted','pre_examined','in_examination','examination_finished','awaiting_billing','settled','cancelled'";
 
+    /// <summary>7つの状態の符号のどれかか（要求の本文の検査）。</summary>
+    public static bool IsCode(string code) =>
+        code is Accepted or PreExamined or InExamination or ExaminationFinished or AwaitingBilling or Settled or Cancelled;
+
     public static string Code(EncounterStatus status) => status switch
     {
         EncounterStatus.Accepted => Accepted,
