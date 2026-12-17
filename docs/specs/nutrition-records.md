@@ -1,0 +1,595 @@
+# 栄養指導の記録（構造・データ・API）
+
+- チケット：#538（M3-09、リスクA）。この設計メモは実装の前の設計で、チケットを閉じない
+- ADR：**ADR-0053**（この設計メモで決めた、記録の種類の足し方・依頼への結び付け方・依頼の取消との関係・未読の持ち方・管理栄養士の一覧の閉じ方）。従うもの：ADR-0023（ロックの順）、ADR-0024（記録・下書き・確定した版の表）、ADR-0037（取消・破棄の追記だけの表）、ADR-0042（依頼は Orders、管理栄養士の一覧は Orders が読む、権限は REQ-701 の表を変えない）、ADR-0052（口の識別子は Records の側の専用の型）
+- 形の元：`docs/specs/visit-flow.md`（5.2・6.2・6.3。以下「VF メモ」）、`docs/specs/record-corrections.md`（以下「RC メモ」。#422 の訂正・取消・破棄・版）、`docs/specs/record-addenda.md`（以下「追記メモ」。種類を足して同じ表を通す前例）、`docs/specs/lab-orders-and-nutrition-requests.md`（以下「依頼メモ」。#537）、`docs/specs/lab-results-review.md`（以下「確認メモ」。版を指す既読・取消の知らせの前例）。書いていないこと（共通の表の決まり、冪等キー、`expectedRevision`、拒否の記録）はこれらのとおり
+- 要求：`docs/requirements/m3-m5-remaining-scope.md` の M3-09 と3節の共通の受入条件、REQ-306 の1〜5、REQ-412 の3、REQ-701（栄養指導の記録の行、医師の記録の行）、CASE-01 の場面8・CASE-01-R8・CASE-01-S4
+- 画面と操作の流れは範囲の外で、画面設計担当（`ux-designer`）がこの設計メモに節を足す（15節）。ここでは画面が使う API とデータの形と、画面の節に必ず入れることを決める
+
+## 1. 目的と利用場面
+
+管理栄養士が、医師の依頼（#537）を受けて行った栄養指導を、依頼に結び付けて記録し、確定する。確定すると、依頼した医師に「栄養指導の記録あり（未読）」と分かる。CASE-01 の場面8（10:40、管理栄養士A、個別 30分）と R8 を満たす。
+
+| 誰が | いつ・どんな状況で | 何をする |
+| --- | --- | --- |
+| 管理栄養士（栄養指導室か診察室の隣。ノートPC 1366×768。患者の前で話を聞きながら、または指導の後にまとめて書く。キーボード中心） | 一覧（依頼メモ 6.8）から患者を選び、受け付けた依頼を見て指導した | 依頼を選んで（または「依頼なし」で）記録を作り、指導の日時・時間（分）・形・内容を書いて確定する。誤りに気づいたら理由つきで訂正する。別の患者に書いたら理由つきで取消す |
+| 管理栄養士 | 指導の前に、前回の栄養指導の記録・体重の経過・HbA1c を見る | 時系列（REQ-302）で栄養指導の記録を職種「管理栄養士」で読む。体重・身長は予診（REQ-106）の形で記録し、時系列で読む（REQ-306 の4。3.7） |
+| 医師（依頼した医師。診察の合間、次の診察の前） | 自分が出した依頼の記録が確定した | 未読の一覧と、依頼の一覧で「栄養指導の記録あり（未読）」に気づき、記録を開いて読み、「読んだ」にする。訂正されたら「訂正あり（未読）」でもう一度気づく。読んだ記録が取消されたら知らせで気づく |
+| 医師・看護師（依頼していない職員） | 患者の経過を見る | 時系列で栄養指導の記録を読む（REQ-701 の「閲」） |
+| 医事職員 | ― | 記録の中身は見ない（REQ-701 の ×）。会計連携に入れるのは M3-14 |
+
+危ないこと（12節で危険事象の案にする）：
+
+- 別の患者の依頼に記録を結び付ける、別の患者の受付に記録を書く（共通の【患者の照合】、HZ-006・007 の形）
+- 取消した依頼（別の患者に出したもの）の中身で指導・記録する（依頼メモ 15節の5）
+- 受け付けた依頼が、記録のないまま管理栄養士の一覧から消え、指導が漏れる（HZ-512 の「まだ確かめていないこと」）
+- 依頼した医師が記録の確定・訂正・取消に気づかない
+- 管理栄養士が医師の SOAP を書く・確定する、医師が栄養指導の記録を書く（職種と記録の種類の取り違え）
+- 栄養指導の記録が医師の SOAP として扱われる（受付が「診察終了」に進む、会計連携の「確定した記録」に数えられる、医師の受付の記録の一覧に SOAP として出る）
+- ソフトが献立・指導の方針を作る（[R-SaMD] F-30。CASE-01-S4）
+
+範囲の外（作り直しなしに足せる形にする。13節）：栄養指導を会計連携の中途データに入れる（M3-14）、受付の状態「栄養指導中」（REQ-107 の3）、栄養指導だけの受診の受付の進め方（14節の5）、テンプレート（M3-18）、受付なしの栄養指導の記録、代行入力（REQ-307）、栄養指導の記録への追記・書き直し、O欄への引用を栄養指導の記録で使うこと（ADR-0052 は医師の SOAP だけ）、FHIR への変換。
+
+## 2. 関連する要求と、満たす場所
+
+| 要求・受入条件 | 満たす場所 |
+| --- | --- |
+| REQ-306 の1（依頼に結び付く。依頼のない記録も書けて「依頼なし」と出る） | 5.2 の `nutrition_request_id`（NULL 可）、6.1、7.1・7.4 の `nutritionRequest`（NULL なら画面は「依頼なし」） |
+| REQ-306 の2（指導の日時・時間（分）・形・内容） | 5.3（日時は既存の `clinical_at`、時間・形は新しい列、内容は4欄）、6.3 |
+| REQ-306 の3（管理栄養士が確定。依頼した医師の画面で「記録あり（未読）」） | 3.3（別の口と権限）、6.3、3.5・5.4・6.6・7.3 |
+| REQ-306 の4（体重・身長は REQ-106 と同じ形で記録し、時系列で使う） | 3.7（予診の身長・体重の範囲をそのまま使う。新しい表を作らない） |
+| REQ-306 の5・CASE-01-S4（献立・推奨をソフトが作らない） | 4.4、6.1 の手順7（空の下書き。時間・形にも既定を置かない） |
+| REQ-412 の3（記録が確定すると依頼した医師に分かる） | 3.5、6.6、7.3 |
+| REQ-701（管理栄養士は医師の SOAP を書けず確定できない。医師は栄養指導の記録を読める） | 3.3、8節。看護師も読める（「閲」） |
+| M3-09：共通の【患者の照合】（記録を依頼に結び付けるときに、記録の患者と依頼の患者を照らす） | 6.0・6.1 の手順5。画面の側は 15節 |
+| M3-09：訂正・取消・版は医師の記録と同じ（#422 の形） | 3.1（同じ表・同じ DB の守り）、6.4 |
+| M3-09：受け付けた依頼のうち記録のないものは、受け付けた日の後も一覧に残る | 3.6、6.8 の (b) |
+| M3-09：取消した依頼には記録を結び付けられない（409）。受け付けた後に取消した依頼は、記録を書き始める前に一覧と依頼の画面で「取消」と分かる | 6.1 の手順5（409 `nutrition-request-cancelled`）、3.4（記録のある依頼は取消せない）、6.8 の (d)、7.6 |
+| CASE-01-R8（依頼と、それに結び付いた確定した記録（日時・時間・形・内容・記録した管理栄養士）が残り、医師Aの画面で記録があると分かる） | 5.2〜5.4、6.6、7.3。11.2 で通す |
+| 共通の受入条件：M3 で増えたデータを #274 の範囲に | 10節 |
+
+## 3. 比べた案と選んだもの
+
+### 3.1 記録の種類の足し方（ADR-0053 の決定1）
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. ADR-0024 の記録・下書き・確定した版の表（`records.clinical_record`・`record_draft`・`record_version`）に、種類 `nutrition_guidance` を足す。内容は既存の4欄、指導の日時は既存の `clinical_at`、時間（分）と形は下書きと版に NULL 可の列を足し、「栄養指導の記録の版には必ずあり、ほかの種類の版には必ずない」を版の追加のトリガーで守る | VF メモ 10.4 と ADR-0024 が見込んだ形。#422 の守り（版の表の権限、書き手への複合の外部キー、取消・破棄の追記だけの表、勧告ロック、理由の CHECK）がそのまま当たり、訂正・取消・版の閲覧・書き出しを作り直さない。追記（#548）が同じ形で種類を足した前例があり、種類で分ける既存の照会は新しい種類を拾わない（4.3） | 採る |
+| B. 栄養指導の記録だけの表（記録・下書き・版・取消・破棄）を Records に作る | 訂正・取消・破棄・版の閲覧・書き出しの手順と DB の守りを複製する。#422 の守りの直しが2か所に要る | 採らない |
+| C. 時間・形を、版と1対1の別の表に持つ | 「栄養指導の版には必ず1行ある」を外部キーで書けず（版の行の後に入れる行の有無）、遅延のトリガーが要る。下書きの側にも別の表が要る | 採らない |
+| D. 版の表に種類の写しの列を足し、時間・形の有無を CHECK で守る | 既存の版の行（医師の SOAP と追記）に種類を書き込む移行が要り、確定した版を書き換えない約束（ADR-0024）に反する | 採らない |
+
+内容の欄：栄養指導の記録も SOAP の4欄（`subjective`・`objective`・`assessment`・`plan`）に書く。全部が空の確定を拒む既存の CHECK（`ck_record_version_not_all_blank`）をそのまま当てる。【推測】栄養指導の記録は SOAP の形で書くことが多い（栄養管理の記録の一般的な書き方）。1つの自由記述で足りると分かったら、画面だけで1欄に見せる（DB は変えない。追記メモ 3.1 と同じ逃げ道）。P 欄に書くのは管理栄養士で、ソフトは何も入れない（4.4）。
+
+### 3.2 依頼への結び付け方と【患者の照合】（ADR-0053 の決定2）
+
+Records は Orders を参照できない（依存の向き `Reception ← Records ← Orders`。ADR-0036）。依頼の行は Orders の表にある。
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 記録の行（`clinical_record`。変えない行）に依頼の ID と依頼した医師の写しを持つ。結び付けは記録を作るときだけ決め、後から変えない。依頼の患者・状態は、Records が定め Orders が実装する口 `INutritionRequestLinks` で、ロックの下で読んで照らす（6.1）。DB では Records の中の守り（列の組の CHECK、既読の行の外部キー）だけを置き、モジュールをまたぐ照らしは取り込みでも Orders が確かめる（10節） | 依存の向きのとおり。依頼した医師は依頼の行で変わらない値（依頼メモ 5.5）なので、写しが食い違うことはない。写しがあるので、医師ごとの未読の一覧が Records の1つの照会で引ける（3.5）。結び付けを変える操作がないので、誤った結び付けは取消して書き直すだけで、版をまたいで結び付け先が変わる読み違いが起きない | 採る |
+| B. `records` から `orders.nutrition_request` へ DB の外部キー `(tenant_id, nutrition_request_id, patient_id)` を張る | 患者の一致を DB で守れる。しかし Records のスキーマが Orders のスキーマに依存し、移行の順と依存の向きが逆になる（ADR-0002 の「他のモジュールの表を直接触らない」） | 採らない |
+| C. 結び付けを Orders の表（依頼ごとの「記録の結び付け」）に持つ | 記録の作成（Records）から Orders に書く口が要り、依存の向きに逆らう（ADR-0042 の決定2 が B を採らなかった理由と同じ） | 採らない |
+| D. 結び付けを下書き・版の列にし、訂正で変えられるようにする | 版ごとに結び付け先が違いうる。「医師Aの依頼の記録」が訂正で医師Bの依頼に移ると、未読・一覧の意味が変わる。誤りは取消して書き直せば足りる | 採らない |
+
+照らすこと（6.1 の手順5。どれもロックの下で読み直す）：
+
+1. 依頼が見える（別の医療機関の依頼は存在しないのと同じ 404）。
+2. **依頼の患者が、記録の受付の患者と同じ**（違えば 409 `nutrition-request-patient-mismatch`。何も書かず、拒否の記録。取り違えの未遂）。
+3. 依頼に今の確定版がある（下書きだけの依頼は 409 `nutrition-request-not-finalized`）。
+4. 依頼に取消の行がない（409 `nutrition-request-cancelled`。M3-09 の受入条件）。
+5. 依頼を受け付けてある（409 `nutrition-request-not-accepted`）。受け付けた管理栄養士でなくても結び付けられる（受け付けた人が休みでも指導できる。依頼メモ 15節の4 の「受け付けの取消」はこれで要らないと考え、作らない）。
+6. 依頼の受付の診療日が、記録の受付の診療日以前（409 `nutrition-request-after-guidance`。指導より後に出た依頼に結び付けない）。
+
+1つの依頼に、記録を複数結び付けてよい。【推測】外来栄養食事指導は初回の月に2回まで算定でき（`representative-cases.md` の [P-栄養指導]【要確認】）、1つの依頼で2回指導することがありうる。依頼ごとに1つに限ると、2回目は「依頼なし」になり、医師に分からない。
+
+**ロック**：記録の作成は、記録の受付と依頼の受付の2つの受付の行をロックする。ADR-0023 の決定5（受付の行 → 自分の行 → 監査）に、「受付の行を2つ取るときは `EncounterId` の小さい順」を足す（ADR-0053 の決定2）。依頼の取消・受け付け（依頼メモ 6.7・6.9）は依頼の受付の行をロックするので、結び付けと取消・受け付けは同じ行で1件ずつになる。
+
+### 3.3 管理栄養士の確定の認可（ADR-0053 の決定1の一部）
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 栄養指導の記録の書く操作を別の API（`/api/nutrition-records/…`、`/api/encounters/{id}/nutrition-records`）にし、入口を `record.nutrition.write` にする。医師の記録の API（`/api/records/…`）は今のまま `record.physician.write`。中の手順は同じ部品を種類を渡して使い、どちらの API も記録の種類が自分の種類でなければ 404（別の医療機関と同じ本文）にする | 入口の操作で職種が決まり、「データを読んでから権限を決める」入口を作らない。管理栄養士が医師の API を呼ぶと、記録を読む前に 403 になり拒否の記録が残る（REQ-701 の5）。医師が栄養指導の API を呼んでも同じ | 採る |
+| B. 今の `/api/records/…` を共通にし、入口は2つの操作のどちらかにして、記録の種類を読んでから要る操作を確かめる | 種類の確かめを1か所でも書き漏らすと、管理栄養士が医師の記録を確定できる（書き手の確かめが最後の守りになるだけ） | 採らない |
+
+- 新しい操作の識別子は足さない。`PermissionTable` の既存の行 `record.nutrition.write`（医師・看護師は閲、管理栄養士○、医事職員・管理者×）をそのまま使う（REQ-701 の表、`Req701Table` の写しは変えない）。
+- 書き手だけが下書きを保存・確定でき、訂正・取消・破棄も書き手だけ（RC メモの決まりのまま。管理栄養士どうしでも他人の記録は直せない）。DB の守り（書き手への複合の外部キー、`CHECK (finalized_by = author)`、`CHECK (voided_by = author)`）がそのまま当たる。
+- 職種そのものは DB では確かめない（今の医師の記録と同じ）。取り込みは時点の職種で確かめる（10節）。
+
+### 3.4 依頼の取消と、結び付いた記録（ADR-0053 の決定3。依頼メモ 15節の5）
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 生きている栄養指導の記録（RC メモ 4.2 の「生きている」：破棄していない確定前の下書きがあるか、確定した版があり取消していない）が結び付いた依頼は、取消を 409 `nutrition-request-has-records` で止める。管理栄養士が先に記録を破棄・取消してから、医師が依頼を取消す | 取消の行は依頼ごとに1つのまま。「取消した依頼に生きた記録が結び付いている」形ができないので、記録の側は依頼の取消を見ずに済む（記録を作るときだけ照らす）。追記メモ 3.3 の V1 と同じ形 | 採る |
+| B. 取消を許し、記録に「依頼は取消」と出す | 記録が正しいか（指導は本当にその患者に行われたか）を誰も判断しないまま残る。時系列・未読・会計連携（M3-14）のすべてで依頼の取消を読む必要がある | 採らない |
+| C. 依頼の取消で、結び付いた記録も取消す | 記録の取消は書き手だけ（ADR-0037）に反する | 採らない |
+
+残る危険：記録の書き手（管理栄養士）が不在だと、依頼を取消せない。指導が済んだ後の依頼の取消は害が小さい（管理栄養士の一覧からは消えている）と考え、RC メモ 15節の3 の見直す条件（書き手以外に取消を広げる）に足す。
+
+### 3.5 「栄養指導の記録あり（未読）」の持ち方（ADR-0053 の決定4）
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. Records に、依頼した医師が読んだ版を指す追記だけの行（`records.nutrition_record_read`）を持つ。未読は列に持たず、「今の確定版に、依頼した医師の既読の行がない」で読むときに決める。訂正で新しい版ができると、また未読になる（前の版を読んでいれば「訂正あり（未読）」）。読んだ記録が取消されたら、取消の知らせの既読（`records.nutrition_record_void_ack`）を持つまで知らせを出す | 確認メモ 5.4・5.5（版を指す確認、取消の知らせの既読）と同じ形。既読の行の外部キーで「依頼した医師だけ」「同じ記録の確定した版だけ」を DB で守れる。記録を開いただけでは既読にしない（明示の操作） | 採る |
+| B. 依頼の側（Orders）に「記録を見た」を持つ | 読むのは記録の版で、版は Records にある。版を指す外部キーが張れない | 採らない |
+| C. 記録を開いた閲覧の記録（監査）から未読を決める | 監査の連鎖を状態の照会に使うことになり、閲覧の記録の形（REQ-704 の2：中身の列を持たない）と合わない | 採らない |
+| D. 1つの記録に1つの既読（版を指さない） | 訂正の後に未読へ戻す規則が、時刻の前後の比べになる（確認メモ 3.1 の C を採らなかった理由と同じ） | 採らない |
+
+- 未読を出すのは**依頼した医師だけ**（REQ-306 の3・REQ-412 の3）。依頼のない記録は誰の未読にもならない。ほかの医師も記録は読めるが、既読の操作はできない（403。DB の外部キーも拒む）。
+- 未読は何も止めない（診療・会計の操作を妨げない）。
+- 状態（医師ごと）：`unread`（未読）、`unread_corrected`（訂正あり（未読）。前の版を読んでいる）、`read`（既読）、`voided_unacknowledged`（取消（未確かめ）。どれかの版を読んだ後に取消された）、`voided`（読む前に取消された。知らせを出さない）。確定前の下書きだけの記録は対象外（医師には「記録中」とだけ出す。7.6）。
+
+### 3.6 管理栄養士の一覧の閉じ方（ADR-0053 の決定5。依頼メモ 6.8 の2 を置き換える）
+
+依頼メモ 6.8 の2 は、受け付けた依頼を受け付けた日だけ出す。M3-09 の受入条件は、記録のない受け付け済みの依頼を後の日も出すこと、受け付けた後に取消した依頼を記録の前に「取消」と分かるようにすることを求める。
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 受け付けた依頼は、生きている確定した栄養指導の記録が結び付くまで、日付によらず出す（記録中の下書きがあれば「記録中」）。受け付けた後に取消した依頼は、管理栄養士が「取消を確かめた」と記録する（`orders.nutrition_request_cancellation_ack`）まで、日付によらず「取消」の印で出す | 指導が終わるまで依頼が見え続け、取消は確かめた人と時刻が残る。閉じる条件が事実（記録の版・確かめの行）だけで決まる | 採る |
+| B. 受け付けた後に取消した依頼は、取消した日だけ出す | 後日の予約の日に、受け付けた管理栄養士が覚えていた依頼の中身で指導しうる（依頼メモ 15節の7 の3つ目の危険） | 採らない |
+| C. 一定の日数だけ出す | 日数の既定は根拠がなく、過ぎると黙って消える | 採らない |
+
+取消の確かめは、確かめた後も依頼を開けば「取消」と読める（依頼の取消の行は残る）ので、軽い操作（確かめの窓なし）でよい（`lessons.md` の「確かめたと記録する操作の重さ」）。画面の節で決める。
+
+### 3.7 体重・身長（REQ-306 の4）
+
+予診（`preinterview.md`。ADR-0043）の管理栄養士の範囲（身長・体重の標準の項目だけ、`preinterview.record.height_weight`）を、そのまま使う。栄養指導の記録に測定値の欄を作らない。理由：同じ患者・同じ日の体重を2か所に持つと二重の正本になり（ADR-0003 の「二重の正本を持たない」と同じ考え）、時系列・引用（M3-06）・療養計画書（M3-20b）が2か所を読むことになる。予診は受付に結び付くので、栄養指導の記録と同じ受付に記録できる。画面の節で、栄養指導の記録の画面から予診の身長・体重を記録できる入口を置くかを決める（15節）。
+
+## 4. モジュールと責任
+
+### 4.1 変えるモジュール
+
+| モジュール | 変えること |
+| --- | --- |
+| Records | 記録の表の列・CHECK・トリガー（5.2・5.3）、新しい2つの表（5.4）、栄養指導の記録の API（7.1〜7.3）、時系列・版の閲覧に栄養指導の項目（7.4）、口 `INutritionRequestLinks` の定義と起動時の確かめ、公開の読み `INutritionRecordFacts`（4.2）、種類で分ける既存の照会の確かめ（4.3）、書き出し・取り込み（10節） |
+| Orders | `INutritionRequestLinks` の実装、依頼の取消の手順（6.5）、管理栄養士の一覧の規則（6.8）、依頼の読みに記録の要約（7.5・7.6）、結び付けられる依頼の読み（7.6）、取消の確かめの表（5.5）と API、取り込みの確かめ（10節） |
+| Reception・BillingLink | 変えない（4.3） |
+| 画面 | 15節（ux-designer） |
+
+依存の向き（`Kernel ← … ← Reception ← Records ← Orders ← BillingLink`）は変えない。
+
+### 4.2 公開する型・口
+
+| 口・型 | 定める | 実装する | 中身 | 登録がないとき |
+| --- | --- | --- | --- | --- |
+| `NutritionRequestRef`（`readonly record struct`、`IGuidIdentifier`） | Records | ― | Records の側の依頼の識別子（ADR-0052 の「口の識別子は Records の側の専用の型」）。Orders は自分の `NutritionRequestId` と口の境界で相互に変える | ― |
+| `INutritionRequestLinks` | Records | Orders | `Task<NutritionRequestLinkInfo?> GetAsync(NutritionRequestRef, CancellationToken)`。`NutritionRequestLinkInfo(PatientId Patient, EncounterId Encounter, DateOnly ServiceDate, StaffId RequestedBy, bool HasCurrentVersion, bool Cancelled, bool Accepted)`。見えなければ null。中身（目的など）は返さない。作業の単位のトランザクションの中で呼ぶ（ロックは呼ぶ側が先に取る。6.1） | 起動を止める（なければ照合なしに結び付けてしまうため） |
+| `INutritionRecordFacts` | Records | Records | Orders（と後の BillingLink）が使う読み。`GetByRequestsAsync(IReadOnlyCollection<NutritionRequestRef>, StaffId? viewer, ct)` → 依頼ごとに `NutritionRequestRecordSummary(bool HasLiveRecord, bool HasLiveFinalizedRecord, int OpenDraftCount, IReadOnlyList<NutritionRecordSummaryItem> Finalized)`、`NutritionRecordSummaryItem(RecordId, int VersionNumber, StaffId Author, DateTimeOffset FinalizedAt, DateTimeOffset ClinicalAt, NutritionRecordReadState? ReadStateForViewer)`（`viewer` が依頼した医師のときだけ値。ほかは null）。`ListRequestsFinalizedOnAsync(DateOnly, ct)`（その日（Asia/Tokyo）に確定した生きている記録の依頼）。中身（4欄）は返さない | ― |
+| `NutritionRecordReadState` | Records | ― | 3.5 の5つの状態の列挙 | ― |
+
+- Orders の `NutritionRequestsEndpoints` などは `INutritionRecordFacts` を Records の公開の型として使う（依存の向きのとおり）。
+- `INutritionRequestLinks` の起動時の確かめは、既存の `IEncounterOpenOrderDrafts` と同じ置き場所（宿主か Records の側）に置く。
+
+### 4.3 種類で分ける既存の場所（新しい種類を拾う・拾わないを1つずつ決める）
+
+`lessons.md` の「状態の値を足して、状態で分ける処理が漏れる」（予診の PI-08 と同じ形）。実装の PR は `record_type`・`RecordCodes`・`RecordKinds` を grep して、下の表にない場所があれば足す。試験 NG-12 は、種類の一覧（`RecordCodes` の全部）と下の表を照らす。
+
+| 場所 | 栄養指導の記録の扱い |
+| --- | --- |
+| `IEncounterProgress.RecordFinalizedAsync`（VF メモ 6.2 の手順7） | 呼ばない（管理栄養士の確定で受付を「診察終了」に進めない） |
+| 記録の確定の `IEncounterOpenOrderDrafts`（処方・指示の下書きで止める） | 確かめない（医師の下書きで管理栄養士の確定を止めない） |
+| `IEncounterRecordPresence`（`LiveRecords`。受付の取消を止める） | 数える（種類で絞っていない今のまま。生きている栄養指導の記録のある受付は取り消せない） |
+| `IEncounterRecordFacts`（会計連携の確定した記録の件数・時刻・変化） | 数えない（`physician_soap` だけの今のまま。M3-14 で栄養指導の送信を決める） |
+| `IEncounterRecordStateSource`（受付一覧の「記録はすべて取消」） | 数えない（今のまま） |
+| `GET /api/encounters/{id}/records`（医師の受付ごとの記録の一覧。医師だけ） | 出さない（医師の種類だけに絞る。今の照会が種類で絞っていなければ絞りを足す） |
+| 時系列（`RecordKinds.ProfessionByType`） | `nutrition_guidance` → `dietitian` を足す（7.4） |
+| 版の一覧と中身（RC メモ 7.3） | 出す（栄養指導の項目を足す。7.4） |
+| 書き直しの写す元（RC メモ 6.4） | 写す元にしない（候補を `physician_soap` に絞る。写す元の種類が違えば今の 400） |
+| 追記の元（追記メモ 5.3 のトリガー） | 元にしない（既存のトリガーが `physician_soap` 以外を拒む） |
+| 引用（ADR-0052） | 使わない（栄養指導の下書きの保存は引用を受けない） |
+| `IFhirInterchangeRecordReads`（FHIR の往復変換） | 返さない（照会を種類で絞る。知らない種類で例外にしない） |
+| 記録の作成の `open-draft-exists`（同じ職員・同じ受付・同じ種類） | 今のまま（種類が違えば医師の下書きと別） |
+| 確定の `clinical-at-outside-service-date` | 当てる（指導の日時は受付の診療日の中） |
+
+### 4.4 持たないもの（[R-SaMD] F-30、REQ-306 の5、CASE-01-S4）
+
+- 記録の欄の既定の文・候補・自動の挿入（献立・エネルギー量・指導の方針）。作成した直後の下書きは4欄とも空。サーバーは文字を検証（長さ・制御文字）して保存するだけ。
+- 指導の時間・形の既定値。どちらも管理栄養士が選ぶ（作成の時点では NULL。既定を置くと、選ばずに確定した誤りが見えなくなる。依頼メモ 4.4 と同じ向き）。
+- 依頼の中身を記録の欄に写すこと（依頼の目的・注意点は画面で並べて見せるだけ）。写すと、医師の書いた方針が管理栄養士の記録として確定する。
+- テンプレート（M3-18）を栄養指導の記録に使うかは、そのチケットで F-30 に照らして決める。
+
+## 5. データモデル
+
+`records` スキーマと `orders` スキーマ。共通の決まりは VF メモ 5節・RC メモ 5節（`tenant_id` を先頭にした一意・外部キー、行単位のセキュリティ（FORCE）、`NO ACTION`、時刻は DB の `now()`、職員は `ICurrentUser.StaffId`）。既存の表の変更は所有者の移行ファイルで行い、既存の行（医師の SOAP と追記）は新しい列の NULL で新しい CHECK を満たす。確定した版・記録・取消・破棄の行を書き換えない（列の追加は既定値なしの `ALTER TABLE … ADD COLUMN`）。
+
+### 5.1 表の一覧と権限
+
+| 表 | 性格 | `zero_app` の権限 | 変更 |
+| --- | --- | --- | --- |
+| `records.clinical_record` | 確定版・保存期間あり | SELECT、INSERT | 列と CHECK を足す（5.2） |
+| `records.record_draft` | 保存期間あり（下書き） | SELECT、INSERT、UPDATE | 列を足す（5.3） |
+| `records.record_version` | 確定版・保存期間あり | SELECT、INSERT | 列を足し、トリガーに分岐を足す（5.3） |
+| `records.record_voiding` | 確定版・保存期間あり | SELECT、INSERT | 一意を足す（5.4 の参照先） |
+| `records.nutrition_record_read` | 確定版・保存期間あり | SELECT、INSERT | 新しい（5.4） |
+| `records.nutrition_record_void_ack` | 確定版・保存期間あり | SELECT、INSERT | 新しい（5.4） |
+| `orders.nutrition_request_cancellation`・`orders.nutrition_request_acceptance` | 確定版・保存期間あり | SELECT、INSERT | 一意を足す（5.5 の参照先） |
+| `orders.nutrition_request_cancellation_ack` | 確定版・保存期間あり | SELECT、INSERT | 新しい（5.5） |
+
+- 性格 `finalized` の表が3つ増えるので、関門のファイル（`DatabasePrivilegeRules.cs`）の変更と `gate-change-approved` が要る。追記だけの表の一覧（`RecordsModule.AppendOnlyTables`・`OrdersModule.AppendOnlyTables`。`DatabaseRoleGuard` の7）と、医療機関で分ける表（`IsolatedTables`）に足す。
+
+### 5.2 `records.clinical_record`
+
+| 変更 | 内容 |
+| --- | --- |
+| `ck_clinical_record_type` の置き換え | `record_type IN ('physician_soap', 'physician_addendum', 'nutrition_guidance')` |
+| `nutrition_request_id`（新しい列、`uuid`） | NULL 可（NULL は「依頼なし」）。`CHECK (nutrition_request_id IS NULL OR record_type = 'nutrition_guidance')` |
+| `nutrition_requested_by`（新しい列、`uuid`） | NULL 可。依頼した医師の写し（依頼の `author`。依頼の行は変わらないので食い違わない）。`CHECK ((nutrition_request_id IS NULL) = (nutrition_requested_by IS NULL))` |
+| 一意（新しい） | `UNIQUE (tenant_id, id, patient_id, nutrition_requested_by)`（既読・取消の確かめの外部キーの参照先。`nutrition_requested_by` が NULL の行は参照されない） |
+| 索引（新しい） | `(tenant_id, nutrition_request_id)`（依頼から記録を引く。4.2）、`(tenant_id, nutrition_requested_by)`（医師ごとの未読。7.3） |
+
+- 依頼の患者が記録の患者と同じこと・依頼が受け付け済みで取消していないことは、モジュールをまたぐので DB では守らない（3.2 の B を採らない）。6.1 のロックの下の照らしと、取り込みの Orders の確かめ（10節）で守る。
+- `lessons.md` の「CHECK は OR の片方が NULL で素通りする」：上の2つの CHECK は、`record_type` が非NULL・`nutrition_request_id` の NULL を明示して比べる形なので、NULL の行で素通りしない。試験 NG-1 で NULL の組を一時表に当てて確かめる。
+
+### 5.3 `records.record_draft`・`records.record_version`
+
+| 列（両方の表に足す） | 型 | 制約 |
+| --- | --- | --- |
+| `guidance_minutes` | `smallint` | NULL 可。`CHECK (guidance_minutes IS NULL OR guidance_minutes BETWEEN 1 AND 600)`（入力の形式の検査で、指導の時間の目安ではない） |
+| `guidance_form` | `text` | NULL 可。`CHECK (guidance_form IS NULL OR guidance_form IN ('individual','group'))`（個別・集団） |
+
+- 指導の日時は既存の `clinical_at`（診療の日時）を使う（REQ-306 の2）。作成のときは作成の時刻（DB の `now()`）を入れ、管理栄養士が直す（6.1 の手順7）。確定のときは受付の診療日の中であることを今の確かめで見る。
+- 形の値は REQ-306 の2 の「個別・集団など」の2つから始める。電話・情報通信機器などの形は、栄養食事指導の算定要件の調査（R-06）と M3-14 の会計連携で要ると分かったら、CHECK に値を足す移行で足す（今の行は変えない）。
+- **版の追加のトリガー**（RC メモ 5.4 の `record_version` の BEFORE INSERT の関数に分岐を足す。SQLSTATE `ZR002`）：記録の `record_type` を読み、`nutrition_guidance` なら `guidance_minutes`・`guidance_form` がどちらも非NULL、それ以外なら両方 NULL でなければ拒む。アプリは確定の手順で先に 400 `nutrition-record-incomplete` を返す（6.3）。
+- 下書きの列はトリガーで縛らない（書きかけで NULL を許す）。医師の種類の下書きに値が入る道はない（医師の API の本文に項目がない。7.1）ので、版のトリガーが最後の守りになる。
+- 守る列のトリガー（`records.record_draft_keep_identity()`）は変えない（時間・形は保存で変わる中身）。
+- 版の表の新しい列は、確定のときに下書きの値を写す（VF メモ 6.2 の手順6。訂正の版も同じ）。
+
+### 5.4 既読と取消の確かめ（Records、追記だけ）
+
+`records.nutrition_record_read`（依頼した医師が版を読んだ）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id`・`version_id`・`read_by` | `uuid` | 主キー `(tenant_id, version_id, read_by)`（同じ版の既読は1つ） |
+| `record_id`・`version_number` | `uuid`・`integer` | 非NULL。`FOREIGN KEY (tenant_id, version_id, record_id, version_number) REFERENCES records.record_version (tenant_id, id, record_id, version_number)`（**同じ記録の確定した版だけ**） |
+| `patient_id` | `uuid` | 非NULL。`FOREIGN KEY (tenant_id, record_id, patient_id, read_by) REFERENCES records.clinical_record (tenant_id, id, patient_id, nutrition_requested_by)`（**既読にできるのは依頼した医師だけで、依頼のある栄養指導の記録だけ**） |
+| `read_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `read_request_id` | `uuid` | 非NULL、`UNIQUE (tenant_id, read_by, read_request_id)` |
+
+`records.nutrition_record_void_ack`（読んだ記録の取消の知らせを、依頼した医師が確かめた）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id`・`record_id`・`acked_by` | `uuid` | 主キー |
+| `patient_id` | `uuid` | 非NULL。`FOREIGN KEY (tenant_id, record_id, patient_id) REFERENCES records.record_voiding (tenant_id, record_id, patient_id)`（**取消した記録だけ**。取消の表に `UNIQUE (tenant_id, record_id, patient_id)` を足す）、`FOREIGN KEY (tenant_id, record_id, patient_id, acked_by) REFERENCES records.clinical_record (tenant_id, id, patient_id, nutrition_requested_by)`（**依頼した医師だけ**） |
+| `acked_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `ack_request_id` | `uuid` | 非NULL、`UNIQUE (tenant_id, acked_by, ack_request_id)` |
+
+**既読の状態**（列に持たず、Records の中の1つの照会 `NutritionRecordReadStates` で決める。未読の一覧・依頼の読みの要約・版の読みが同じ照会を通る）：記録ごと・依頼した医師ごとに
+
+| 状態 | 条件 |
+| --- | --- |
+| `voided_unacknowledged` | 取消の行があり、その医師の既読の行がどれかの版にあり、取消の確かめの行がない |
+| `voided` | 取消の行があり、上でない |
+| `read` | 取消の行がなく、今の確定版（版の番号の最大）にその医師の既読の行がある |
+| `unread_corrected` | 取消の行がなく、今の確定版に既読の行がなく、前の版に既読の行がある |
+| `unread` | 取消の行がなく、確定した版があり、どの版にも既読の行がない |
+
+- 確定した版がない記録（下書きだけ・版1を破棄した記録）は状態を持たない。
+- 取消の後の既読・取消の前の取消の確かめは、アプリが 409 で止める（6.6）。既読の行を取消の後に入れても状態は `voided_unacknowledged` のまま変わらない（害はない）ので、DB では止めない。
+
+### 5.5 取消の確かめ（Orders、追記だけ。3.6）
+
+`orders.nutrition_request_cancellation_ack`
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id`・`nutrition_request_id` | `uuid` | 主キー（確かめは依頼ごとに1つ。どの管理栄養士が確かめても一覧から外れる） |
+| `patient_id` | `uuid` | 非NULL。`FOREIGN KEY (tenant_id, nutrition_request_id, patient_id) REFERENCES orders.nutrition_request_cancellation (tenant_id, nutrition_request_id, patient_id)` と `FOREIGN KEY (tenant_id, nutrition_request_id, patient_id) REFERENCES orders.nutrition_request_acceptance (tenant_id, nutrition_request_id, patient_id)`（**受け付けてから取消した依頼だけ**。取消・受け付けの表にそれぞれ `UNIQUE (tenant_id, nutrition_request_id, patient_id)` を足す） |
+| `acked_by` | `uuid` | 非NULL（管理栄養士。職種はアプリの認可で確かめる） |
+| `acked_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `ack_request_id` | `uuid` | 非NULL、`UNIQUE (tenant_id, acked_by, ack_request_id)` |
+
+## 6. 手順
+
+すべて1つの作業の単位のトランザクション。ロックの順は RC メモ 6節（受付の行 → 記録ごとの勧告ロック → 自分の行 → 監査）。受付の行を2つ取るのは記録の作成（6.1）だけで、`EncounterId` の小さい順に取る（3.2）。冪等キーの確かめは受付のロックの後。
+
+### 6.0 照合（すべての操作に共通。共通の【患者の照合】）
+
+- 受付をパスに持つ作成（6.1）は、受付の患者を正とし、本文の `patientId` と違えば 409 `record-context-mismatch`（VF メモ 6.3 と同じ）。
+- 記録をパスに持つ操作（保存・確定・訂正の作成・取消・破棄）は、本文の `patientId`・`encounterId` を記録の患者・受付と照らす（RC メモ 6.0 と同じ。409 `record-context-mismatch`）。既読・取消の確かめ（6.6）は本文の `patientId` を記録の患者と照らす（受付をまたぐ一覧から開くため、`encounterId` は求めない）。
+- 結び付け（6.1 の手順5）は、依頼の患者を記録の受付の患者と照らす（409 `nutrition-request-patient-mismatch`）。
+- どれも何も書かず、拒否の記録を残す（取り違えの未遂）。
+- 記録の種類が API の種類と違えば 404（`/api/nutrition-records/…` に医師の記録の ID、`/api/records/…` に栄養指導の記録の ID。存在しない ID と同じ本文。3.3）。
+
+### 6.1 記録の作成（REQ-306 の1、M3-09 の照合）
+
+`POST /api/encounters/{encounterId}/nutrition-records`（本文：`requestId`、`patientId`、`nutritionRequestId`（NULL なら依頼なし）。`record.nutrition.write`）
+
+1. `nutritionRequestId` があれば、`INutritionRequestLinks.GetAsync` で依頼の受付を読む（ロックなし。ロックの順を決めるためだけ）。null なら 404 `nutrition-request-not-found`（別の医療機関の依頼も同じ本文）。
+2. パスの受付と依頼の受付を、`EncounterId` の小さい順に `IEncounterProgress.LockAsync`（同じ受付なら1回）。パスの受付が見えなければ 404。依頼の受付が見えなければ（起きないはずの不整合）404 `nutrition-request-not-found`。依頼の受付が取消されていても止めない（取消した依頼の受付は取り消せる。依頼の状態は手順5で見る）。
+3. パスの受付の患者と本文の `patientId` を照らす（6.0）。
+4. 冪等キー（VF メモ 6.3 の手順2）：同じ職員・同じ `requestId` の記録があれば、受付・患者・種類・`nutrition_request_id` がすべて同じなら 200 で同じ記録と下書きの `revision`、1つでも違えば 409 `request-id-reused`（前の記録の中身・依頼は返さない）。取消の受付なら 409 `encounter-cancelled`。
+5. `nutritionRequestId` があれば、ロックの下で `INutritionRequestLinks.GetAsync` を読み直し、3.2 の「照らすこと」の2〜6 を順に確かめる。1で読んだ値は使わない。
+6. 同じ職員・同じ受付・同じ種類の確定していない記録があれば 409 `open-draft-exists`（VF メモ 6.3 の手順4）。
+7. 記録の行（`record_type = 'nutrition_guidance'`、`nutrition_request_id`、`nutrition_requested_by` に5で読んだ依頼した医師）と版1の下書き（4欄は空、`guidance_minutes`・`guidance_form` は NULL、`clinical_at` は DB の `now()`、`revision = 1`）を足す。受付の状態は変えない。
+8. 監査 `record.draft_created`（対象は記録。依頼は記録の行から辿れる）。
+
+### 6.2 保存
+
+`PUT /api/nutrition-records/{recordId}/draft`（本文：`patientId`、`encounterId`、`expectedRevision`、`clinicalAt`、`guidanceMinutes`（NULL 可）、`guidanceForm`（NULL 可）、`subjective`・`objective`・`assessment`・`plan`、`correctionReason`（版2以降だけ））
+
+VF メモ 6.3 の保存と RC メモ 6.2 のとおり（受付のロックは取らない、下書きの `FOR UPDATE`、照合、作成者、破棄・確定済み、`revision`、`clinicalAtOutsideServiceDate` を返すが止めない）。`guidanceMinutes` は 1〜600 の整数（範囲の外は 400 `guidance-minutes-out-of-range`）、`guidanceForm` は `individual`・`group`（ほかは 400）。本文に知らない項目（引用など）があれば 400。監査 `record.draft_saved`。
+
+### 6.3 確定
+
+`POST /api/nutrition-records/{recordId}/finalize`（本文：`requestId`、`patientId`、`encounterId`、`expectedRevision`）
+
+VF メモ 6.2 の手順1〜6・8 と RC メモ 6.2 の足したもののとおり。違うところ：
+
+- 手順4の後：`guidance_minutes`・`guidance_form` のどちらかが NULL なら 400 `nutrition-record-incomplete`（どちらが欠けたかを返す）。`IEncounterOpenOrderDrafts` は呼ばない（4.3）。
+- 手順7（`RecordFinalizedAsync`）は呼ばない（4.3）。
+- 版の行に `guidance_minutes`・`guidance_form` を写す。
+- 依頼の取消を確かめ直さない（生きている記録が結び付いた依頼は取消せない（3.4）ので、下書きが生きている間に依頼が取消されることはない）。
+- 応答：`recordId`、`versionId`、`versionNumber`、`finalizedAt`（`encounterStatus` は返さない。変えないため）。
+
+### 6.4 訂正・取消・破棄（#422 の形）
+
+RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records/{recordId}/corrections`・`…/void`・`…/discard` にし、権限を `record.nutrition.write` にする。訂正の下書きは最新の版の4欄・`clinical_at`・`guidance_minutes`・`guidance_form` を写す。訂正で依頼の結び付けは変えない（3.2 の D）。取消の応答の `encounterRecordsAllVoided` は返さない（医師の記録だけの値のため）。
+
+- 取消・破棄で記録が生きていなくなると、その依頼は取消せるようになる（3.4）。
+- 書き直し（RC メモ 6.4）は栄養指導の記録では作らない（4.3。別の患者に書いた記録は取消し、正しい患者の受付で新しく書く。14節の3）。
+- 追記（#548）は栄養指導の記録を元にしない（4.3）。
+
+### 6.5 依頼の取消の変更（Orders。依頼メモ 6.7・6.4）
+
+依頼メモ 6.4 の手順（6.7 が依頼に当てたもの）の5の後に足す：`INutritionRecordFacts.GetByRequestsAsync([この依頼])` の `HasLiveRecord` が真なら 409 `nutrition-request-has-records`（本文は生きている記録の件数と、記録ごとの書き手（`staffId`・表示名）・状態（`draft`・`finalized`）だけ。中身を返さない）。依頼の受付の行のロックの下で読むので、記録の作成（6.1。同じ受付の行をロックする）と1件ずつになる。
+
+### 6.6 既読と取消の確かめ（REQ-306 の3、REQ-412 の3）
+
+`POST /api/nutrition-records/{recordId}/reads`（本文：`requestId`、`patientId`、`versionId`。入口 `record.nutrition.write.view`）
+
+1. 記録を読む（見えなければ 404。種類が栄養指導でなければ 404）。本文の `patientId` と照らす（6.0）。
+2. 冪等キー：同じ職員・同じ `requestId` の既読の行があれば、記録・患者・版が同じなら 200 で同じ結果、違えば 409 `request-id-reused`。
+3. 今の職員が記録の `nutrition_requested_by` でなければ 403 `not-requesting-physician`（拒否の記録。依頼のない記録も同じ）。
+4. 取消の行があれば 409 `record-voided`（取消の確かめを使う）。
+5. `versionId` が今の確定版でなければ 409 `version-not-latest`（今の版の ID だけを返す。医師が古い版を読んで「読んだ」にしない）。
+6. 同じ版の既読があれば 200（前の結果。行を足さない）。なければ既読の行を足す。監査 `record.nutrition_read_marked`。
+7. 主キー・`read_request_id` の一意の違反は、新しいトランザクションで2から一度だけやり直す（依頼メモ 6.9 の7と同じ）。
+
+受付のロック・記録の勧告ロックは取らない。訂正の確定と同時に走って古い版に既読が付いても、新しい版は未読のままで、害はない（状態は今の版で決まる）。
+
+`POST /api/nutrition-records/{recordId}/void-acknowledgements`（本文：`requestId`、`patientId`）：上の1〜3と同じ。取消の行がなければ 409 `record-not-voided`。今の職員の既読の行がどの版にもなければ 409 `nothing-to-acknowledge`（読む前に取消された記録には知らせを出さないため）。既にあれば 200。監査 `record.nutrition_void_acknowledged`。
+
+### 6.7 未読の一覧
+
+`GET /api/nutrition-records/unread`（入口 `record.nutrition.write.view`）：今の職員が `nutrition_requested_by` の記録のうち、状態が `unread`・`unread_corrected`・`voided_unacknowledged` のもの（上限100件、`truncated`）。依頼した医師でない職員（看護師・管理栄養士など）は空。
+
+- 行：`recordId`、`patient`（`patientId`・`patientNumber`・氏名・生年月日・性別。今の基本情報の版）、`nutritionRequestId`、`state`、`versionId`・`versionNumber`（今の確定版）、`author`（管理栄養士の `staffId`・表示名）、`finalizedAt`、`clinicalAt`、`guidanceMinutes`・`guidanceForm`、取消なら `voidedAt`。4欄・取消の理由は返さない。
+- 中身を返さないので `OpenAsync` を呼ばない（処方メモの `open-corrections` と同じ扱い）。範囲は自分の依頼に結び付いた記録だけ。患者の識別の欄を返すので、実装の PR で `patients.md` 5節の「OpenAsync なしで識別情報を返してよい口」の表に行を足す（`lessons.md`。PR #835 の前例）。
+- 中身は版の読み（RC メモ 7.3 の `GET /api/records/{recordId}/versions/{versionId}`。`OpenAsync` を通す）で見る。
+
+### 6.8 管理栄養士の一覧の変更（Orders。依頼メモ 6.8 の2 を置き換える）
+
+依頼メモ 6.8 の2 を次に置き換える。今の確定版がある依頼のうち、次のどれかに当たるものを出す（重ねて当たっても1行）。
+
+| | 条件 | 日付 |
+| --- | --- | --- |
+| (a) | 受け付けていない、取消していない | 日付によらない（今のまま） |
+| (b) | 受け付けた、取消していない、生きている確定した栄養指導の記録が結び付いていない（下書きだけなら「記録中」） | 日付によらない（新しい。M3-09 の受入条件） |
+| (c) | `?date=` の日に受け付けた（取消・記録の有無によらない） | その日（今のまま） |
+| (d) | 受け付けた後に取消した、取消の確かめがない | 日付によらない（新しい。「取消」の印） |
+| (e) | `?date=` の日に確定した生きている栄養指導の記録が結び付いている（`INutritionRecordFacts.ListRequestsFinalizedOnAsync`） | その日（新しい。その日の仕事の振り返り） |
+
+- 記録の有無は `INutritionRecordFacts.GetByRequestsAsync` を1回呼んで決める（依頼ごとに往復しない）。(b) を決めるために、受け付けて取消していない依頼をすべて渡す。【推測】診療所の規模（依頼は週に十件ほど）なら数千件でも1回の照会で足りる。11.2 で5000件の架空の依頼で測る。
+- 行に `record`（`state`：`none`・`drafting`・`finalized`、`finalizedCount`、`lastFinalizedAt`）、`cancellationAcknowledgement`（`ackedBy`・`ackedAt` か null）を足す。記録の中身は返さない。
+- 中身を出すかと閲覧の記録は依頼メモ 6.8 の6 のまま（今日の受付で決める）。
+
+取消の確かめ：`POST /api/nutrition-requests/{nutritionRequestId}/cancellation-acknowledgements`（本文：`requestId`、`patientId`。`record.nutrition.write`）。依頼を読み（404）、本文の `patientId` と照らし（409 `nutrition-request-context-mismatch`）、冪等キー（同じ職員・同じ `requestId` の行の依頼・患者が同じなら 200、違えば 409 `request-id-reused`）、受け付けていない・取消していなければ 409 `nutrition-request-not-cancelled-after-acceptance`、既にあれば 200（前の結果）、なければ行を足す。監査 `nutrition_request.cancellation_acknowledged`。ロックは取らない（取消・受け付けの行は追記だけで戻らないので、確かめた後に条件が崩れない）。
+
+## 7. API
+
+本文の知らない項目は 400。書き込みの応答と 409 は記録の中身を返さない（VF メモ 7.2）。読みの応答の先頭に、受付・記録から決めた `encounterId`・`patientId` を置く（画面が開いている患者と照らすため）。
+
+### 7.1 栄養指導の記録を書く（入口 `record.nutrition.write`。管理栄養士）
+
+| API | 本文 | 応答 |
+| --- | --- | --- |
+| `POST /api/encounters/{encounterId}/nutrition-records` | `requestId`、`patientId`、`nutritionRequestId`（null 可） | 201：`recordId`、`revision`。6.1 |
+| `PUT /api/nutrition-records/{recordId}/draft` | 6.2 | 200：`revision`、`lastDraftedAt`、`clinicalAtOutsideServiceDate` |
+| `POST /api/nutrition-records/{recordId}/finalize` | `requestId`、`patientId`、`encounterId`、`expectedRevision` | 200：6.3 |
+| `POST /api/nutrition-records/{recordId}/corrections` | `requestId`、`patientId`、`encounterId`、`baseVersionId` | 201：`recordId`、`versionNumber`、`revision` |
+| `POST /api/nutrition-records/{recordId}/void` | `requestId`、`patientId`、`encounterId`、`versionId`、`reason` | 200：`recordId`、`voidedAt` |
+| `POST /api/nutrition-records/{recordId}/discard` | `patientId`、`encounterId`、`versionNumber`、`attemptNumber`、`expectedRevision`、`reason` | 200：`recordId`、`versionNumber`、`discardedAt` |
+
+医師の記録の API（`/api/records/…`、`POST /api/encounters/{id}/records`）の本文には栄養指導の項目（`guidanceMinutes` など）を足さない（知らない項目で 400）。
+
+### 7.2 受付ごとの栄養指導の記録（入口 `record.nutrition.write.view`。医師・看護師・管理栄養士）
+
+`GET /api/encounters/{encounterId}/nutrition-records`：先頭に `encounterId`・`patientId`。RC メモ 7.2 と同じ3つの配列（`finalizedVersions`・`myDrafts`・`otherDrafts`）を栄養指導の種類だけで返す。`finalizedVersions` と `myDrafts` の行に `guidanceMinutes`・`guidanceForm`・`nutritionRequest`（`nutritionRequestId`・`requestedBy`（`staffId`・表示名）か null）を足す。取消した記録の4欄は画面が既定で畳む（RC メモ 7.2 の注と同じ）。患者の情報を返すので `OpenAsync` を呼ぶ（今日の受付の有無・理由。対象は受付の記録）。`myDrafts` は書き手が今の職員の下書きだけ（医師・看護師には空）。
+
+### 7.3 未読と既読（入口 `record.nutrition.write.view`）
+
+| API | 内容 |
+| --- | --- |
+| `GET /api/nutrition-records/unread` | 6.7 |
+| `POST /api/nutrition-records/{recordId}/reads` | 6.6。200：`recordId`、`versionId`、`readAt`、`state`（`read`） |
+| `POST /api/nutrition-records/{recordId}/void-acknowledgements` | 6.6。200：`recordId`、`ackedAt` |
+
+### 7.4 時系列・版の閲覧（入口 `record.history.read.view`。今のまま）
+
+- 時系列（`record-history.md` 2節）：栄養指導の記録の行を、種類 `nutrition_guidance`・職種 `dietitian` で足す（`profession=dietitian`・`recordType=nutrition_guidance` で絞れる）。行に `guidanceMinutes`・`guidanceForm`・`nutritionRequest`（`nutritionRequestId`・`requestedBy` か null）を足す。取消は `includeVoided` のときだけ印つき、版2以降は「訂正あり（第N版）」（RC メモ 7.4 のまま）。
+- 版の一覧と中身（RC メモ 7.3）：栄養指導の記録でも同じ API で読み、記録の項目に `nutritionRequest`、版の中身に `guidanceMinutes`・`guidanceForm` を足す。読んだ職員が依頼した医師なら `readStateForViewer`（3.5 の状態）と、その職員が既読にした版の ID の一覧を足す（画面が「読んだ」を出すか決める）。
+
+### 7.5 医師の依頼の一覧（Orders。依頼メモ 7.5 の変更）
+
+`GET /api/encounters/{encounterId}/nutrition-requests` の `finalized` の各行に `records` を足す：`openDraftCount`（記録中の下書きの数）、`finalized`（`recordId`・`versionNumber`・`author`・`finalizedAt`・`clinicalAt`・`readStateForViewer`）。`INutritionRecordFacts.GetByRequestsAsync(…, viewer: 今の職員)` を1回呼ぶ。中身（4欄）は返さない（読むのは 7.4）。`cancelled` の行には記録がない（3.4）。
+
+### 7.6 管理栄養士の読み（Orders）
+
+- `GET /api/nutrition-worklist?date=`：6.8。
+- `GET /api/nutrition-requests/{nutritionRequestId}`（依頼メモ 7.6）に `records`（7.5 と同じ形。`readStateForViewer` は null）と `cancellationAcknowledgement` を足す。取消した依頼は応答の `cancelled` が真で、画面は記録を書き始める入口を出さない（M3-09 の受入条件。15節）。
+- 新しい `GET /api/patients/{patientId}/nutrition-requests/linkable`（`record.nutrition.write`）：その患者の、結び付けられる依頼（今の確定版がある、取消していない、受け付けてある）を確定の新しい順に（上限50）。先頭に `patientId`。行：`nutritionRequestId`・`versionId`・`requestedBy`・`finalizedAt`・依頼の受付の診療日・`purpose`・`requestedGuidance`・`cautions`・`acceptance`・`records`（7.5 の形）。依頼の中身を返すので `OpenAsync` を呼ぶ（依頼メモ 6.8 の6 と同じ。理由の設定で今日の受付がなく理由がなければ 403 `access-reason-required`）。記録の作成の画面は、この一覧から依頼を選ぶか「依頼なし」を選ぶ（一覧の行から始めるときは、その依頼を選んだ状態で開く）。
+- `POST /api/nutrition-requests/{nutritionRequestId}/cancellation-acknowledgements`：6.8。
+
+## 8. 権限と監査
+
+| 操作 | 操作の識別子 | 医師 | 看護師 | 管理栄養士 | 医事職員 | 管理者 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 栄養指導の記録の作成・保存・確定・訂正・取消・破棄（7.1） | `record.nutrition.write` | × | × | ○（書き手だけ） | × | × |
+| 受付ごとの栄養指導の記録（7.2）、未読の一覧と既読・取消の確かめ（7.3） | `record.nutrition.write.view` | 閲（既読は依頼した医師だけ） | 閲 | ○ | × | × |
+| 時系列・版の閲覧（7.4） | `record.history.read.view` | ○ | ○ | ○ | × | × |
+| 医師の記録（SOAP）の書く操作 | `record.physician.write` | ○ | × | × | × | × |
+| 結び付けられる依頼・取消の確かめ（7.6） | `record.nutrition.write` | × | × | ○ | × | × |
+
+- 新しい操作の識別子は足さない（3.3）。
+- 監査（`AuditAction` に足すのは太字。すべて `audit` の連鎖。患者IDは書いた行・読んだ行の患者。中身・理由は入れない（REQ-704 の2））：
+
+| 符号 | 対象 | いつ |
+| --- | --- | --- |
+| `record.draft_created`・`draft_saved`・`finalized`・`correction_started`・`voided`・`draft_discarded`（既存） | 記録・版 | 6.1〜6.4（種類は対象の記録から辿れる） |
+| **`record.nutrition_read_marked`** | 版 | 6.6 |
+| **`record.nutrition_void_acknowledged`** | 記録 | 6.6 |
+| **`nutrition_request.cancellation_acknowledged`** | 依頼 | 6.8 |
+| 既存の `patient.viewed`・`patient.viewed_without_appointment` | 受付の記録・版・依頼 | 7.2・7.4・7.6 の読み |
+
+- 照合の 409、職種の 403、依頼した医師でない既読の 403 は拒否の記録に残す（`denied`）。
+- 記録の文字・依頼の文字は監査ログとアプリのログに出さない。
+
+## 9. 失敗したとき・誤って使われたときの扱い
+
+| 場面 | 扱い |
+| --- | --- |
+| 管理栄養士が医師の記録の API（作成・保存・確定・訂正・取消・破棄）を呼ぶ | 403（入口の操作）。拒否の記録。何も書かない |
+| 医師・看護師・医事職員が栄養指導の記録の書く API を呼ぶ | 403。拒否の記録 |
+| `/api/nutrition-records/…` に医師の記録の ID、`/api/records/…` に栄養指導の記録の ID | 404（存在しない ID と同じ本文） |
+| 別の患者の受付・別のタブから作成・保存・確定・訂正・取消・破棄 | 409 `record-context-mismatch`。何も書かない |
+| 別の患者の依頼を選んで作成 | 409 `nutrition-request-patient-mismatch`。何も書かない。拒否の記録 |
+| 取消した依頼・受け付けていない依頼・下書きだけの依頼・指導の後に出た依頼に結び付ける | 409 `nutrition-request-cancelled`・`nutrition-request-not-accepted`・`nutrition-request-not-finalized`・`nutrition-request-after-guidance` |
+| 別の医療機関の依頼の ID | 404 `nutrition-request-not-found`（存在しない ID と同じ） |
+| 記録の作成と依頼の取消が同時に届く | 依頼の受付の行のロックで順に並ぶ。作成が先なら取消は 409 `nutrition-request-has-records`、取消が先なら作成は 409 `nutrition-request-cancelled`。「取消した依頼に生きた記録」は残らない |
+| 2つの受付の行を逆の順で待ち合う | 起きない（`EncounterId` の小さい順。3.2） |
+| 時間・形のない確定 | 400 `nutrition-record-incomplete`。DB のトリガーも拒む |
+| 4欄がすべて空の確定 | 400 `all-fields-empty`（今のまま）。DB の CHECK も拒む |
+| 指導の日時が受付の診療日の外 | 確定で 400 `clinical-at-outside-service-date`（保存は受け付ける） |
+| 生きている記録が結び付いた依頼を医師が取消す | 409 `nutrition-request-has-records`（件数・書き手・状態だけ） |
+| 依頼した医師でない医師が「読んだ」にする | 403 `not-requesting-physician`。DB の外部キーも拒む |
+| 古い版を「読んだ」にする（別の画面で訂正された） | 409 `version-not-latest` |
+| 取消した記録を「読んだ」にする | 409 `record-voided`（取消の確かめを使う） |
+| 読む前に取消された記録の取消を確かめる | 409 `nothing-to-acknowledge` |
+| 受け付けていない・取消していない依頼の取消を確かめる | 409 `nutrition-request-not-cancelled-after-acceptance`。DB の外部キーも拒む |
+| 二度押し・結果が分からない（503 `commit-outcome-unknown`） | `requestId` で同じ結果。同じ `requestId` が別の対象（別の受付・別の患者・別の依頼・別の記録・別の版）に送られたら 409 `request-id-reused`（6.1 の4・6.6 の2・6.8） |
+| `INutritionRequestLinks` の登録がない | 起動を止める |
+| 栄養指導の記録だけがある受付を取り消す | 409 `encounter-has-records`（記録を破棄・取消してから） |
+
+## 10. 書き出し・取り込み（`tenant-export.md` に実装の PR で足す。#609 の方針）
+
+#609 の方針（患者のデータは範囲に入れることを先に考え、範囲の外にするなら `scope.excluded` に理由つきで載せる）と `tenant-export.md` 20.2 の A（表・列を足す PR は、同じ PR で書き出しに入れ、形の版を上げる）に従い、**この チケットの実装の PR で範囲に入れる**。範囲の外に置く理由はない（記録の中身・既読・取消の確かめは、移った先で欠けると、未読が出直す・取消した依頼が一覧に戻る）。
+
+- 範囲に足す：`records.clinical_record` の2列（`nutritionRequestId`・`nutritionRequestedBy`）、`records.record_draft`・`records.record_version` の2列（`guidanceMinutes`・`guidanceForm`）、`records.nutrition_record_read`、`records.nutrition_record_void_ack`、`orders.nutrition_request_cancellation_ack`。形の版を1つ上げる。7.1 の (2) 目録の網羅に新しい列と表を割り当てる。
+- 入れる順：Records の中は、版 → 既読、取消 → 取消の確かめ（外部キーの向き）。Orders の中は、取消・受け付け → 取消の確かめ。Records は Orders より前に入る（6.2 の手順5）。
+- 取り込みで確かめること：
+
+| 区分 | 確かめること | 確かめる側 | 規則の符号（案） |
+| --- | --- | --- | --- |
+| (V) | 時間は1〜600、形は決まった値。種類が栄養指導でない下書き・版に時間・形がない、栄養指導の版にはある（DB のトリガーと同じ） | Records | `value.invalid`・`value.out_of_range` |
+| 時点の職種（3.3 の (B)） | 栄養指導の記録の作成・下書きの保存・確定・訂正の作成・取消・破棄は、その時点で `record.nutrition.write`。医師の種類は今のまま `record.physician.write`（種類ごとに分ける） | Records | `role.not_held_at_time` |
+| (O) | 既読の `readBy` と取消の確かめの `ackedBy` は記録の `nutritionRequestedBy`（DB の外部キーでも止まる）。取消の確かめは、その医師の既読がどれかの版にある記録だけ（6.6）。既読・確かめは指す版の確定・取消の後 | Records | `records.nutrition_read_not_requester`・`records.nutrition_void_ack_without_read`・`records.time_out_of_order` |
+| (A) モジュールをまたぐ（Orders の取り込みが、同じトランザクションで Records の公開の読みを通して確かめる。BillingLink が Reception の遷移を確かめる前例と同じ） | 記録の `nutritionRequestId` の依頼が書き出しの中にあり、**依頼の患者が記録の患者と同じ**、依頼の作成者が `nutritionRequestedBy` と同じ、記録の作成の時点で依頼を受け付けてある（受け付けの `acceptedAt` が記録の `createdAt` 以前）、依頼の受付の診療日が記録の受付の診療日以前 | Orders | `orders.nutrition_record_request_missing`・`orders.nutrition_record_request_patient_mismatch`・`orders.nutrition_record_requester_mismatch`・`orders.nutrition_record_before_acceptance`・`orders.nutrition_record_before_request` |
+| (O) | 取消した依頼に生きている栄養指導の記録が結び付いていない（3.4） | Orders | `orders.nutrition_request_cancelled_with_live_record` |
+| 時点の職種 | 取消の確かめの `ackedBy` は時点で `record.nutrition.write` | Orders | `role.not_held_at_time` |
+
+- 古い版：形の版を上げる前の書き出しには栄養指導の記録がない（種類がなかった）ので、知らせは要らない。既読・取消の確かめのファイルを持つ古い版の書き出しは、知らない項目の種類として拒む（20.6 と同じ）。
+- 細工の試験（11.1 の NG-14）：記録の `patientId` だけを同じ医療機関の別の患者に書き換え（版・下書き・既読もそろえて DB の外部キーを通す）、依頼は元の患者のまま → `orders.nutrition_record_request_patient_mismatch` で拒む。既読の `readBy` を別の医師にする → DB とアプリで拒む。取消した依頼に生きた記録を結び付ける → 拒む。
+
+## 11. どう確かめるか
+
+### 11.1 受入テストの一覧（qa が実装より先に書く元。実 DB。`tests/Zero.Api.Tests/Records/`・`Orders/`。名前に `NG-xx` と受入条件を入れる）
+
+| 番号 | 受入条件・要求 | 確かめること |
+| --- | --- | --- |
+| NG-1 | DB の守り（5節） | 実行用の接続で：`record_type` が決まった値でない行、依頼の列が栄養指導でない種類にある行、`nutrition_request_id` と `nutrition_requested_by` の片方だけの行（NULL の組を一時表に当てる。`lessons.md` の CHECK と NULL）が拒まれる。栄養指導の版で時間・形のどちらかが NULL、医師の SOAP・追記の版に時間・形がある INSERT をトリガーが拒む（`ZR002`）。時間 0・601、形 `phone` を CHECK が拒む。既読の行：依頼した医師でない `read_by`、依頼のない記録、別の記録の版、別の患者を指す行を外部キーが拒む。取消の確かめ：取消していない記録、依頼した医師でない職員を拒む。依頼の取消の確かめ：受け付けていない・取消していない依頼を拒む。新しい3つの表が `finalized` で UPDATE・DELETE・TRUNCATE が拒まれ、起動時の確かめと行単位のセキュリティ（FORCE）に載る |
+| NG-2 | REQ-306 の1〜3、CASE-01-R8 | 管理栄養士が、受け付けた依頼に結び付けて記録を作り、指導の日時・時間 30・形 `individual`・内容を保存して確定する。版に時間・形・日時・4欄・書き手（管理栄養士）・確定した職員が残る。受付の状態が変わらない（`accepted` のままの受付、`examination_finished` の受付の両方で）。時系列・版の読みで依頼（依頼した医師）が出る |
+| NG-3 | REQ-306 の1（依頼なし） | `nutritionRequestId = null` で作って確定できる。時系列・受付ごとの読み・版の読みで `nutritionRequest` が null。誰の未読の一覧にも出ない。既読の API が 403 `not-requesting-physician` |
+| NG-4 | REQ-701（管理栄養士は医師の SOAP を書けない。医師は読める） | 管理栄養士が医師の記録の作成・保存・確定・訂正・取消・破棄の API を呼ぶと 403 で何も書かれず、拒否の記録が残る。医師・看護師・医事職員・管理者が栄養指導の記録の書く API を呼ぶと 403。`/api/nutrition-records/…` に医師の記録の ID、`/api/records/…` に栄養指導の記録の ID を送ると 404（存在しない ID と同じ本文）。医師・看護師は受付ごとの読み・時系列・版で栄養指導の記録を読め、医事職員は 403。権限の設定をどう変えても医師以外は医師の記録を確定できない（既存の形に栄養指導の API を足す） |
+| NG-5 | 共通の【患者の照合】 | P1 の受付で、P1' の依頼（受け付け済み）を選んで作ると 409 `nutrition-request-patient-mismatch`、記録が増えず、拒否の記録が残る。本文の `patientId` が受付の患者と違うと 409 `record-context-mismatch`。保存・確定・訂正・取消・破棄・既読・取消の確かめに別の患者・別の受付を入れて 409。別の医療機関の依頼の ID は 404（存在しない ID と同じ本文） |
+| NG-6 | M3-09（取消した依頼に結び付けない） | 取消した依頼 409 `nutrition-request-cancelled`、受け付けていない依頼 409 `nutrition-request-not-accepted`、下書きだけの依頼 409 `nutrition-request-not-finalized`、記録の受付より後の診療日の受付で出た依頼 409 `nutrition-request-after-guidance`。どれも何も書かれない。受け付けた管理栄養士と別の管理栄養士でも結び付けられる。1つの依頼に2つ目の記録を結び付けられる |
+| NG-7 | 3.4（記録のある依頼の取消） | 下書きだけの記録・確定した記録が結び付いた依頼の医師の取消が 409 `nutrition-request-has-records`（本文に4欄がない）。記録を破棄・取消した後は取消せる。記録の作成と依頼の取消を同時に送る（試験の中で片方のトランザクションに依頼の受付の行のロックを持たせて止め、もう片方を送ってから放す。ミリ秒の待ちで判定しない）と、結果は「作成だけ（取消は 409）」か「取消だけ（作成は 409）」で、取消の行と生きた記録が両方ある状態にならない。記録の受付と依頼の受付が違う2つの作成を、ロックの順が逆になる組で同時に送ってもデッドロックしない |
+| NG-8 | REQ-306 の3・REQ-412 の3（未読） | 確定すると、依頼した医師の未読の一覧に `unread` で出て、ほかの医師・看護師の一覧には出ない。医師の依頼の一覧（7.5）の行に記録と `readStateForViewer = unread`。「読んだ」で一覧から消え `read`。訂正（版2）の確定で `unread_corrected` で戻り、版2を読むと消える。版1の ID で「読んだ」を送ると 409 `version-not-latest`。読んだ後に取消されると `voided_unacknowledged` で出て、取消の確かめで消える。読む前に取消されたものは出ず、取消の確かめは 409 `nothing-to-acknowledge`。依頼した医師でない医師の「読んだ」は 403 で行が増えない。下書きだけの記録は一覧に出ない |
+| NG-9 | M3-09（一覧の閉じ方。6.8） | 受け付けて記録のない依頼が、受け付けた日の次の日・1週間後の一覧に出る（(b)）。記録を下書きで作ると「記録中」、確定すると次の日から出ず、確定した日の一覧には「記録あり」で出る（(e)）。受け付けた後に取消した依頼は、次の日以降も「取消」で出て、管理栄養士が取消を確かめると出なくなる（(d)）。医師の取消の確かめは 403。受け付けていない・取消していない依頼の取消の確かめは 409。中身を出すかと閲覧の記録は依頼メモの NR-3・NR-7 のまま |
+| NG-10 | 訂正・取消・版（#422 の形） | RC メモ 12.1 の REQ-321・REQ-323・破棄・版の閲覧の試験の形を栄養指導の記録に当てる：書き手だけ（ほかの管理栄養士は 403）、理由の空・全角の空白で 400 と CHECK、取消の後の訂正の 409、破棄の後の保存・確定の 409、版の一覧の状態（`current`・`superseded`・`voided`）と、どの版も確定した時点の時間・形・4欄。訂正で依頼の結び付けが変わらない |
+| NG-11 | REQ-306 の5・CASE-01-S4 | 作成の応答と下書きの読みで4欄が空、時間・形が null（サーバーが何も入れない）。依頼の中身が記録のどの欄にも写っていない。知らない項目（引用、目標値など）は 400。時間・形のない確定は 400 `nutrition-record-incomplete` |
+| NG-12 | 4.3（種類で分ける場所） | 管理栄養士の確定で受付が「診察終了」に進まない。`IEncounterRecordFacts` の件数・時刻・変化に栄養指導の記録が入らない（医師の記録を取消し、栄養指導の記録だけが生きている「診察終了」の受付で、送信が `no-finalized-record` で止まる）。医師の受付ごとの記録の一覧に出ない。受付一覧の「記録はすべて取消」に影響しない。書き直しの候補・追記の元にならない。FHIR の往復変換の読みに出ない。生きている栄養指導の記録がある受付は取り消せない（409 `encounter-has-records`）が、破棄・取消の後は取り消せる。あわせて、`RecordCodes` の種類の一覧と 4.3 の表の行を照らし、表にない種類があれば落ちる試験を置く |
+| NG-13 | REQ-302、場面8 | 時系列に栄養指導の記録が職種 `dietitian`・種類 `nutrition_guidance` で出て、`profession=dietitian` で絞れる。管理栄養士が前回の栄養指導の記録を読める。取消は `includeVoided` のときだけ印つき |
+| NG-14 | 10節（書き出し） | 往復：栄養指導の記録（依頼あり・依頼なし・訂正・取消・破棄）、既読（版1・版2）、取消の確かめ、依頼の取消の確かめを含む共通の場面で、行の比較・目録の網羅・書き出し直しのバイト一致。取り込み先で未読の一覧・管理栄養士の一覧・依頼の一覧の本文が元と同じ。細工（10節の表の規則ごと）を何も書かずに拒む |
+| NG-15 | 主な防御の順番の試験（`design-and-verification.md` 3.5） | P1・P1'（同じ読み）に依頼を出し、操作（依頼の受け付け・取消、記録の作成（依頼あり・なし、相手の患者の依頼で）・保存・確定・訂正・取消・破棄、既読、取消の確かめ、相手の受付・記録の ID で送る）を `System.Random(538)` で並べた列を流し、毎回「記録の患者と結び付いた依頼の患者が同じ」「取消した依頼に生きた記録が結び付いていない」「確定した版の行が変わらない」「依頼した医師の状態が、今の版の既読の有無と取消の行から決まる値と同じ」を確かめる。落ちたら種と操作の列を出す |
+| NG-16 | 冪等キー（`lessons.md` の「規則だけ書いて試験の計画を忘れる」） | 作成：P1 の受付で `requestId = R` で作った後、同じ管理栄養士が P2 の受付・同じ受付の別の依頼に同じ R を送ると 409 `request-id-reused` で記録が増えない。同じ本文の送り直しは 200 で記録は1つ。既読・取消の確かめ・依頼の取消の確かめ：A に R で送った後、別の記録・別の依頼に同じ R で 409、同じ本文で 200 |
+
+わざと壊す確かめ（実装の PR の「確かめたこと」に書く）：6.1 の手順5の患者の照らしを外す（NG-5・NG-15 が落ちる）、依頼の取消の `nutrition-request-has-records` を外す（NG-7）、記録の作成で依頼の受付の行のロックを外す（NG-7 の同時の試験）、版のトリガーの種類の分岐を外す（NG-1）、既読の外部キーから `nutrition_requested_by` を外す（NG-1・NG-8）、確定で `RecordFinalizedAsync` を種類で分けずに呼ぶ（NG-12）、一覧の (b) を外す（NG-9）、状態の照会で版の番号の最大でなく既読の有無だけを見る（NG-8 の `unread_corrected`）。
+
+画面の試験は 15節で ux-designer が並べる。15節の「必ず入れること」の1〜8は画面の試験にする。
+
+### 11.2 実装の後に動かして確かめること（PR の「確かめたこと」）
+
+- 架空のデータで CASE-01 の場面6・8 を API と画面で通す：医師Aが依頼を出し、管理栄養士Aが一覧で受け付け、同じ受付に記録（10:40、個別、30分）を書いて確定し、医師Aの画面に「栄養指導の記録あり（未読）」が出て、開いて「読んだ」にする。R8 の合否を `case-measurements.md` に書く。
+- curl で、管理栄養士の医師の記録の API、別の患者の依頼での作成、取消した依頼での作成、依頼した医師でない医師の「読んだ」、記録のある依頼の取消を送り、応答と DB の行を見る。ログに記録の文字・依頼の文字が出ていないことを見る。
+- 空の DB と架空のデータの入った DB に移行を当て、既存の記録・下書き・版の行が変わらないこと（移行の前後で比べる）を見る。
+- 管理栄養士の一覧の応答の時間を、受け付けた依頼5000件（架空）で、6.8 の変更の前後で比べる。
+
+## 12. 危険事象（`hazards.md` への書き入れの案）
+
+実装の PR が書き入れる。新しい項目の番号は HZ-501〜599 の空き（HZ-515〜519）を実装の PR で振る。HZ-512 は「対策」「まだ確かめていないこと」を直す。
+
+| 案 | 起こりうること | 害 | 対策（この設計） | 確かめる試験 | 残る危険 |
+| --- | --- | --- | --- | --- | --- |
+| (a) 別の患者の依頼に記録を結び付ける・別の患者の受付に書く | 管理栄養士が P1 の画面を開いたまま、一覧から P1' の依頼を選ぶ。P1' の受付に P1 の指導を書く | 別人の記録として残り、依頼した医師が別の患者の指導を読む | 6.0・6.1 の照合（受付の患者と本文、依頼の患者と受付の患者。ロックの下で読み直す）。結び付けを後から変えない。取り込みの (A) | NG-5・NG-15・NG-14 | DB では患者の一致を守らない（モジュールをまたぐため。3.2 の B）。アプリの照合を外す誤りは、取り込みの確かめと順番の試験でしか見つからない |
+| (b) 取消した依頼の中身で指導・記録する | 受け付けた後に医師が依頼を取消した（別の患者に出した）のに、管理栄養士が覚えていた中身で後日指導する | 別の患者のための指導が行われる | 取消した依頼には結び付けられない（409）。受け付けた後の取消は、確かめるまで一覧に「取消」で残る（6.8 の (d)）。生きた記録のある依頼は取消せない（3.4） | NG-6・NG-7・NG-9 | 管理栄養士が依頼を開かず、記録を「依頼なし」で書けば止まらない（画面で「依頼なし」を選ぶときに、この患者の取消した依頼を出すかは 15節で決める） |
+| (c) 受け付けた依頼が記録のないまま一覧から消える | 後日の予約で指導するとき、受け付けた日の次の日に一覧から消える | 栄養指導が漏れる | 受け付けた依頼は、生きている確定した記録が結び付くまで日付によらず出す（6.8 の (b)） | NG-9 | 記録を確定せず下書きのまま放置すると「記録中」で残り続ける（漏れの向きではない） |
+| (d) 依頼した医師が記録の確定・訂正・取消に気づかない | 確定しても医師の画面に出ない。訂正された版を読まない。読んだ記録が取消されたのに、その内容で次の方針を決める | 指導の結果が診療に反映されない。誤った記録に基づく判断 | 版を指す既読（3.5）。訂正で「訂正あり（未読）」、読んだ記録の取消は確かめるまで知らせ。未読の一覧と依頼の一覧の両方に出す | NG-8 | 依頼した医師が不在（退職・長期の休み）だと誰の未読にもならない（14節の2） |
+| (e) 職種と記録の種類の取り違え | 管理栄養士が医師の SOAP を書く・確定する。医師が栄養指導の記録を書く | 誰が書いた記録か（REQ-320 の真正性）が崩れる | 種類ごとの API と入口の操作（3.3）、種類が違えば 404、書き手への外部キー。取り込みの時点の職種 | NG-4・NG-14 | 1人が医師と管理栄養士の職種を両方持つと両方書ける（REQ-701 の4 のとおり） |
+| (f) 栄養指導の記録が医師の SOAP として扱われる | 管理栄養士の確定で受付が「診察終了」に進む。会計連携の「確定した記録」に数えられ、医師の記録がないまま送れる。医師の受付の記録の一覧に SOAP として出る | 診察前に受付が進み、医師の記録が漏れる。会計が医師の診察なしに送られる | 種類で分ける場所の表（4.3）と、表と種類の一覧を照らす試験 | NG-12 | 表にない場所が後から足されたとき（新しい読みの口）。実装の PR で grep する |
+| (g) ソフトが記録の中身を作る | 作成の時点で欄に方針・献立の文が入る、時間・形に既定が入る | 管理栄養士が決めていない内容が確定する（F-30 の該当側） | 空の下書き、既定なし、依頼の中身を写さない（4.4） | NG-11 | テンプレート（M3-18）は別に決める |
+| (h) 依頼を取消せない | 生きた記録のある依頼は取消せず、書き手の管理栄養士が不在だと閉じない | 誤った依頼が依頼の一覧に残る（指導は済んでいる） | ― | ― | RC メモ 15節の3 の見直す条件に足す（3.4） |
+
+## 13. 作り直しなしに足せること・チケットの順
+
+| 後のもの | 受け方 |
+| --- | --- |
+| 会計連携（M3-14） | BillingLink が `INutritionRecordFacts` に受付ごとの読み（確定した栄養指導の記録・時間・形）を足して使う。`IEncounterRecordFacts` に入れるかはそのチケットで決める |
+| 受付の状態「栄養指導中」（REQ-107 の3） | 栄養指導の記録の作成か確定を契機に `IEncounterProgress` の遷移を足すかを、そのチケットで決める（今は受付の状態を変えない） |
+| テンプレート（M3-18） | 下書きの保存の本文は変えず、画面が4欄に入れる。F-30 に照らして使えるかを決める |
+| 看護記録（REQ-305） | 同じ形（種類を足し、別の API と操作 `record.nursing.write`、種類で分ける場所の表に行） |
+| 依頼した医師の付け替え・不在 | 既読の外部キーは `nutrition_requested_by` を見る。付け替えるなら、付け替えの追記だけの表と、既読の外部キーの参照先の置き換えが要る（14節の2） |
+| FHIR | 栄養指導の記録の版を DocumentReference（category で区別）に境界で変換する（往復変換のチケット） |
+| 形の値（電話・情報通信機器など） | CHECK に値を足す移行（5.3） |
+
+作る順（1つの PR でも分けてもよい。同時に進む #534（PR #874）・#539（PR #887）が Orders に移行を足しているので、**Orders の移行（N9-d の取消の確かめの表）は、その2つが main に入った後**にする。Records だけの段は並べて進めてよい）：
+
+- N9-a（Records）：表と列（5.2・5.3）、記録の作成・保存・確定・訂正・取消・破棄（6.1〜6.4）、受付ごとの読み・時系列・版（7.2・7.4）、種類で分ける場所（4.3）、口 `INutritionRequestLinks` の定義と、Orders の実装（Orders は移行なしのコードだけ）
+- N9-b（Records）：既読と取消の確かめ（5.4・6.6・6.7）、`INutritionRecordFacts`
+- N9-c（Orders、移行なし）：依頼の取消の変更（6.5）、依頼の読みの要約（7.5・7.6）、結び付けられる依頼（7.6）
+- N9-d（Orders、移行あり）：取消の確かめの表（5.5）、一覧の規則（6.8）
+- N9-e：書き出し・取り込み（10節）。N9-a〜d と同じ PR に入れるか、最後の段で入れる（形の版は1回だけ上げる）
+- 画面（15節の後。#752 の管理栄養士の一覧の画面の後）
+
+## 14. 未決事項
+
+1. 栄養指導の記録の内容を SOAP の4欄にしたこと（3.1）：架空の流れで1つの自由記述で足りると分かったら、画面だけで1欄に見せる。
+2. 依頼した医師が不在のとき（3.5）：今は依頼した医師だけの未読で、誰も読まなければ残り続ける（何も止めない）。確認メモ 3.3 のように「使っていない医師の分」の一覧を置くか、依頼した医師を付け替えるかは、本番の前の検討で決める（13節）。
+3. 別の患者に書いた栄養指導の記録の書き直し：今は取消して新しく書く（写す道を作らない。6.4）。同じ内容を写したい場面が架空の流れで繰り返し出たら、RC メモ 6.4 の形（取消の行で縛る）を栄養指導に広げる。
+4. 「依頼なし」で書くときに、その患者の取消した依頼・受け付けていない依頼を画面で知らせるか（12節の (b) の残り）：画面の節（15節）で決める。
+5. 栄養指導だけの受診（医師の診察がない受付）：受付は `accepted` のまま、会計連携の送信は `no-finalized-record` で止まる（医師の記録がないため）。REQ-107 の3（栄養指導中）と M3-14 で、受付の進め方と送信の条件を決める。CASE-01 は医師の診察と同じ受付なので、M3-09 の範囲では困らない。
+6. 指導の形の値（5.3）：R-06（栄養食事指導の算定要件の原文）の調査の結果で足す。
+7. 1つの依頼に結び付ける記録の数（3.2）：今は制限しない。架空の流れで、1回の依頼に1回の指導が普通と分かり、2つ目の結び付けが誤りの兆しになるなら、2つ目に確かめを置く。
+
+## 15. 画面と操作の流れ
+
+（画面設計担当 `ux-designer` が足す。**要る。重さは「新しい画面・面を足す」**（`design-and-verification.md` 2.1 の表の1行目。設計メモの節に、見本（`design/mocks/`）つきで書き、確かめてから取り込む）。確かめる担当は `clinical-safety-reviewer`（診療と取り違えに関わる）。API とデータの形との整合は architect が見る。管理栄養士の一覧の画面（#752、依頼メモ 14節）の上に足すので、#752 の画面の設計の後に書く。）
+
+画面ごとに読む API と使う項目（表示・並び替え・絞り込みに使う値）を対応づけ、応答にない項目は API への頼みに載せる（`lessons.md`、PR #835）。新しい面：
+
+- 管理栄養士の「栄養指導の記録」の面（記録の作成・保存・確定・訂正・取消・破棄。依頼を選ぶか「依頼なし」を選ぶ。依頼の目的・注意点を並べて読む。予診の身長・体重を記録する入口を置くか（3.7））
+- 管理栄養士の一覧（#752）の変更（6.8 の (a)〜(e) の見分け、「記録中」「記録あり」「取消」の印、取消の確かめ）
+- 医師の「栄養指導の記録あり（未読）」の出し方（未読の一覧の置き場、依頼の一覧の行の状態、記録を開いて「読んだ」にする流れ、「訂正あり（未読）」「取消（未確かめ）」の知らせ）
+- 時系列の栄養指導の記録の行（職種「管理栄養士」、依頼の有無、時間・形）
+
+画面の節に必ず入れること（この設計の約束。画面の試験にする）：
+
+1. 記録の作成・保存・確定・既読・取消の確かめは、開いている患者の切り替えの共通の仕組み（#224）を通した画面からだけ送り、送る `patientId` は画面の患者。応答の `patientId`・`encounterId` が開いている患者・受付と違えば出さない。一覧・未読の一覧から開くときも同じ（共通の【患者の照合】の画面の側）。
+2. 依頼を選ぶ一覧（7.6 の `linkable`）は、開いている患者の依頼だけを出す。選んだ依頼の依頼した医師・確定の日時・目的を、確定の確かめの窓にも出す。
+3. 取消した依頼は、一覧と依頼の画面で「取消」と分かり、記録を書き始める入口を出さない（M3-09 の受入条件）。
+4. 「依頼なし」の記録は、時系列・受付ごとの読み・版で「依頼なし」と文字で出す（REQ-306 の1）。`nutritionRequest` が null の行を空欄にしない。
+5. 作成した直後の下書きは4欄が空で、時間・形は選ばれていない（既定を出さない。4.4）。依頼の中身を記録の欄に写す操作を置かない。
+6. 医師の画面で、未読・訂正あり（未読）・取消（未確かめ）を文字で見分けられる（色だけにしない）。「読んだ」は記録の今の版を開いた表示からだけ押せ、送る `versionId` は表示した版。409 `version-not-latest` のときは新しい版を読み直す。
+7. 取消した記録の4欄は既定で畳む（RC メモ 7.2 の注と同じ）。
+8. 管理栄養士の画面に、医師の SOAP を書く・確定する入口を出さない。医師の画面に栄養指導の記録を書く入口を出さない（権限のない操作の表示は ui-guidelines のとおり）。
