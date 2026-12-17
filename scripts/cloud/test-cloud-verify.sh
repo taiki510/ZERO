@@ -68,7 +68,7 @@ V="$root/scripts/verify.sh"
 save_line="$(grep -n '^remote_flag_save$' "$V" | cut -d: -f1)"
 unset_line="$(grep -n '^unset CLAUDE_CODE_REMOTE$' "$V" | cut -d: -f1)"
 check "印を覚えてから消す（消す行は今までどおりある。#680）" '[[ -n "$save_line" && -n "$unset_line" && "$save_line" -lt "$unset_line" ]]'
-check "印を付け直す呼び出しは、dotnet test と scripts/dev-app.sh up の2つだけ" \
+check "印を付け直す呼び出しは、dotnet test の2つ（受入ブランチで Pending を外す形と、ふつうの形）と scripts/dev-app.sh up の3つだけ" \
   '[[ "$(grep -E "^ *with_remote_flag " "$V" | sed -E "s/^ *with_remote_flag //; s/ 9>&-$//" | tr "\n" "|")" == "dotnet test --no-build -c Release --filter-not-trait \"Status=Pending\"|dotnet test --no-build -c Release|scripts/dev-app.sh up|" ]]'
 check "印を付け直す呼び出しが、ほかの書き方（変数の前置きや export）で紛れ込んでいない" \
   '! grep -nE "CLAUDE_CODE_REMOTE=|export CLAUDE_CODE_REMOTE|ZERO_SAVED_REMOTE_FLAG" "$V"'

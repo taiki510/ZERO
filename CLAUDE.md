@@ -57,7 +57,7 @@
 - バックエンド：`dotnet build` / `dotnet test`（テストはDBが要る。接続先は環境変数 `ZERO_TEST_DB`、未設定なら開発用DB）
 - 画面：`cd web && npm ci && npm run check`
 - DBスキーマの移行ファイルを作る：`dotnet ef migrations add <名前> --project src/Modules/Zero.Modules.<名前> --startup-project src/Modules/Zero.Modules.<名前> --output-dir Migrations`
-- `dotnet` が見つからないときは `export PATH="$HOME/.dotnet:$PATH"`（仮想マシンでは `scripts/host/setup-dev.sh` が .NET SDK をホームフォルダに入れ、`~/.profile` でパスを通す）
+- 担当のセッションで `dotnet` を使うときは、`scripts/dotnet.sh <引数>`（例：`scripts/dotnet.sh build -c Release`）。パスが通っていなければ `~/.dotnet` を足して `dotnet` を動かす1つのコマンドで、`export PATH=… && dotnet …` のように `&&` でつなぐと権限の判定で止まるため（#881）。バックエンド全体のビルド・試験は重い試験の枠を通す：`bash scripts/heavy-slot.sh run "<何の試験か>" -- scripts/dotnet.sh test --no-build -c Release`（出力を `| tail` などにつながず、1つのコマンドのまま流す）。それでも止まるときは、`scripts/verify.sh` を直接流す（中で dotnet のパスを足す）。オーナーの端末などで手で使うときは、`export PATH="$HOME/.dotnet:$PATH"` でもよい（仮想マシンでは `scripts/host/setup-dev.sh` が .NET SDK をホームフォルダに入れ、`~/.profile` でパスを通す）
 
 ## コードの決まり
 
