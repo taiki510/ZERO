@@ -15,10 +15,13 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
-/* ますの左右の余白は既定で刻み2。列の多い一覧は、置いた区画で --table-cell-padding-x を刻みの名前で狭めてよい */
+/*
+ * ますの左右の余白は既定で刻み2。列の多い一覧は、置いた区画で --zero-table-cell-padding-x を刻みの名前で狭めてよい
+ * （見た目の値の一覧（tokens.css）にはまだない、部品の任意の口。既定の値は刻み2）
+ */
 .table th,
 .table td {
-  padding: var(--zero-table-cell-padding-y) var(--table-cell-padding-x, var(--zero-space-2));
+  padding: var(--zero-table-cell-padding-y) var(--zero-table-cell-padding-x, var(--zero-space-2));
   border-bottom: var(--zero-border-width) solid var(--zero-color-border);
   text-align: left;
   vertical-align: top;

@@ -106,7 +106,7 @@
    * 縦のスクロールバー（約17px）より大きい余りを取るため（PR #872 の臨床安全の必須 S2）。余りがないと、行が多くて縦のスクロールバーが出た
    * Windows の画面で状態の列を留められなくなる（覆わないよう部品が留めるのをやめ、状態の列が横に送る前の位置から外れる）。
    */
-  --table-cell-padding-x: var(--zero-space-1);
+  --zero-table-cell-padding-x: var(--zero-space-1);
   flex: 1 1 auto;
   position: relative;
   min-width: 0;
@@ -159,6 +159,20 @@
   display: inline-flex;
   flex-wrap: nowrap;
   gap: var(--zero-space-1);
+}
+
+/*
+ * 状態の列を狭める形（表が data-sticky-end-fit="compact" を付けたとき。PR #872 の画面の確認の必須 M1）。
+ * 氏名・カナの長い患者がいて、今の形では患者を見分ける列と状態の列が区画に両方入らない日に、留めるのをやめる前に使う。
+ * 印の幅を、いちばん長い印（注意の形の「資格確認：確認できなかった」。14px の文字13個と余白・2px の枠）が入る 15字分に狭め、
+ * 資格確認と保険の印のまとまりも印の単位で折り返す（#775 の1 から外れるのは、この形のときだけ）。行は高くなるが、注意の印は横に送らずに見える。
+ */
+.list table[data-sticky-end-fit='compact'] .marks {
+  width: calc(var(--zero-font-size-sub) * 15);
+}
+
+.list table[data-sticky-end-fit='compact'] .markGroup {
+  flex-wrap: wrap;
 }
 
 /*

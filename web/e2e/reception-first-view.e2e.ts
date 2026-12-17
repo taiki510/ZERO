@@ -6,9 +6,14 @@
 // ただし右の端に留めた列は、区画が狭くなると（狭い画面・ブラウザの拡大・縦のスクロールバー）、患者を見分ける列（患者ID・氏名と取り違えの印・
 // カナ・生年月日（年齢））を覆い、同じ読みの2人を見分けられなくなる（HZ-010）。そこで、状態の列を留めるのは、患者を見分ける列と状態の列が
 // 両方入る幅のときだけにした（S2。共通部品の表 Table の keepClear）。入らない幅では状態の列を留めず、横に送って見る。
-// この試験は、
-//   - S1：1366×768・1366×660・1920×1080 の横に送る前の位置で、すべての行の状態のラベルと印が区画の中に見え、患者を見分ける列も覆われない。
-//     1366 の幅では、生年月日（年齢）の列と状態の列の間に、縦のスクロールバー（約17px）より大きい余りがある
+// 氏名・カナの長い患者が1人いるだけで、1366×768 の 100% でも両方は入らなくなるので（画面の確認の必須 M1）、留めるのをやめる前に、
+// 状態の列を狭める形（印の幅を15字分にし、資格確認と保険の印も印の単位で折り返す。Table の data-sticky-end-fit="compact"）で測り直す。
+// この試験は、印の多い日（markedDay。氏名・カナが短い）と、患者を見分ける列が最も押し出されやすい日（longNameDay。氏名10字・カナ13字の
+// 同じ読みの2人と同一人物の疑いの印、カナ12字の患者）の両方で、
+//   - S1・M1：1366×768・1366×660・1920×1080（100%・スクロールバーなし）の横に送る前の位置で、すべての行の状態のラベルと印が区画の中に見え、
+//     患者を見分ける列も覆われない。1366 の幅では、生年月日（年齢）の列と状態の列の間に、縦のスクロールバー（約17px）より大きい余りがある
+//   - S2・M2：1366×768 で縦のスクロールバーが出たときも状態の列を留める（longNameDay では狭める形で）。1093×614 では留めない
+//     （1280×720・1242×698 は、データによって留める・留めないが変わる。どちらでも患者を見分ける列は覆わない）
 //   - S2：縦のスクロールバーが幅を取る場合（区画の右と下にスクロールバーと同じ幅の枠を足して、見える幅を狭める）と、
 //     1366 の 110%・125% の拡大に当たる 1242×698・1093×614、1280×720 で、患者を見分ける列のますの文字が、左の端・真ん中・右の端の
 //     どの点でも覆われていない。状態の列を留めているときはすべての印が見え、留めていないときは見出しの行の件数が見える
@@ -74,6 +79,25 @@ function markedDay(): Json[] {
   return rows
 }
 
+/**
+ * 患者を見分ける列が最も押し出されやすい日（PR #872 の画面の確認の必須 M1・M2。experience-design.md 10節）：markedDay に、
+ * 氏名が全角10字・カナが13字の同じ読みの2人（片方に同一人物の疑いの印。取り違えの印が氏名のますに2つ並ぶ）と、カナ12字の患者を足した日。
+ * 氏名・カナの列が広がり、今の形の状態の列は 1366×768 の区画に患者を見分ける列と両方は入らない。表は状態の列を狭める形で留める。
+ */
+function longNameDay(): Json[] {
+  const rows = markedDay()
+  Object.assign(rows[10] as Json, { name: '架空川原　美知恵莉子', nameKana: 'カクウガワ　ジュンイチロウ', hasSameKana: true, hasActiveIdentityLink: true })
+  Object.assign(rows[11] as Json, { name: '架空河原　美知恵莉子', nameKana: 'カクウガワ　ジュンイチロウ', hasSameKana: true, birthDate: '1962-02-12' })
+  Object.assign(rows[12] as Json, { name: '試験川　花子', nameKana: 'ハセガワ　ジュンイチロウ', eligibility: 'not_verified', recordsAllVoided: true, labDueCount: 1, insuranceSelected: false })
+  return rows
+}
+
+/** 試験に流す日。名前は試験の名前に入れ、どのデータで確かめたかを読めるようにする。 */
+const days = [
+  { name: '印の多い日（氏名・カナの短い患者だけ）', items: markedDay },
+  { name: '氏名10字・カナ12〜13字の同じ読みの2人と同一人物の疑いの印のある日', items: longNameDay },
+] as const
+
 async function serveList(page: Page, items: Json[]): Promise<void> {
   await page.route('**/api/encounters', async (route: Route) => {
     if (route.request().method() !== 'GET') return route.fallback()
@@ -111,6 +135,8 @@ async function takeScrollbarSpace(page: Page): Promise<void> {
     n.style.borderBottom = `${px}px solid rgb(200 200 200)`
   }, scrollbarPx)
   await expect.poll(async () => (await listArea(page)).clientWidth, 'スクロールバーの分だけ区画の見える幅が狭まらない').toBe(before - scrollbarPx)
+  // 表は大きさの変わった次の描画の前に留める形を決め直す（Table の useStickyEndPinned）。その描き直しが済むまで待つ
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 100)))))
 }
 
 /** 列の名前から、行のますの番号を引く（列の並びが変わっても、試験が別の列を見ないように）。 */
@@ -268,14 +294,20 @@ async function birthToStatusGap(page: Page): Promise<{ birthRight: number; statu
   })
 }
 
-for (const size of [
+/** 状態の列の形（今の形 full か、狭める形 compact か。共通部品の表が、留めるために選んだ形）。 */
+async function statusFit(page: Page): Promise<string | null> {
+  return table(page).getAttribute('data-sticky-end-fit')
+}
+
+const s1Sizes = [
   { width: 1366, height: 768 },
   { width: 1366, height: 660 },
   { width: 1920, height: 1080 },
-]) {
-  test(`PR #872 S1・HZ-146・HZ-501・UI-4-3：${size.width}×${size.height} の横に送る前の位置で、すべての行の状態のラベルと注意の印・本日の検査ありが一覧の区画の中に見え、患者を見分ける列も隠れない`, async ({ page }) => {
+] as const
+for (const [day, size] of days.flatMap((d) => s1Sizes.map((s) => [d, s] as const))) {
+  test(`PR #872 S1・M1・HZ-146・HZ-501・UI-4-3：${day.name}に、${size.width}×${size.height}（100%・スクロールバーなし）の横に送る前の位置で、すべての行の状態のラベルと注意の印・本日の検査ありが一覧の区画の中に見え、患者を見分ける列も隠れない`, async ({ page }) => {
     await page.setViewportSize(size)
-    await serveList(page, markedDay())
+    await serveList(page, day.items())
     await openReception(page)
 
     const start = await listArea(page)
@@ -284,8 +316,9 @@ for (const size of [
     await expectRowsSeen(page, `${size.width}×${size.height}`, { birth: true, status: true })
 
     // S2 の直すこと2：1366 の幅でも、生年月日（年齢）の列と状態の列の間に、縦のスクロールバー（約17px）より大きい余りがある
+    // （氏名・カナの長い日は、状態の列を狭める形で留めたうえでの余り。M1）
     const gap = await birthToStatusGap(page)
-    test.info().annotations.push({ type: '生年月日（年齢）と状態の列の間', description: `${size.width}×${size.height}：${Math.round(gap.statusLeft - gap.birthRight)}px` })
+    test.info().annotations.push({ type: '生年月日（年齢）と状態の列の間', description: `${size.width}×${size.height}：${Math.round(gap.statusLeft - gap.birthRight)}px（状態の列の形：${await statusFit(page)}）` })
     expect(gap.statusLeft - gap.birthRight, `${size.width}×${size.height}：生年月日（年齢）の列と状態の列の間が ${scrollbarPx}px 以下`).toBeGreaterThan(scrollbarPx)
 
     // 会計連携の列がどこまで入るか（1366 の幅では入らない。見出しの行の件数と絞り込みで補う）
@@ -313,17 +346,22 @@ for (const size of [
 
 // S2：区画が 1366×768 の 100% より狭いとき。pinned は、状態の列を留めることを求める大きさ（1366×768 で縦のスクロールバーが出たとき。S2 の直すこと2）と、
 // 留めないことを求める大きさ（1093×614：患者を見分ける列と状態の列が入らない。部品の守りが働くこと）。null はどちらでもよく、どちらでも患者を見分ける列は覆わない。
+// 氏名・カナの長い日（longNameDay）は、1366×768 でスクロールバーが出たとき（状態の列を狭める形で留めることを求める。M1・M2）と、
+// 1280×720 でスクロールバーが出たとき（狭める形でも入らず、留めない幅）と、1093×614 で流す。
 for (const c of [
-  { width: 1366, height: 768, scrollbar: true, pinned: true, note: '1366×768 で行が多く縦のスクロールバーが出た' },
-  { width: 1280, height: 720, scrollbar: false, pinned: null, note: '1280×720 の画面' },
-  { width: 1280, height: 720, scrollbar: true, pinned: null, note: '1280×720 の画面で縦のスクロールバーが出た' },
-  { width: 1242, height: 698, scrollbar: true, pinned: null, note: '1366×768 を 110% に拡大し、縦のスクロールバーが出た' },
-  { width: 1093, height: 614, scrollbar: false, pinned: false, note: '1366×768 を 125% に拡大した' },
-  { width: 1093, height: 614, scrollbar: true, pinned: false, note: '1366×768 を 125% に拡大し、縦のスクロールバーが出た' },
+  { width: 1366, height: 768, scrollbar: true, pinned: true, day: days[0], note: '1366×768 で行が多く縦のスクロールバーが出た' },
+  { width: 1366, height: 768, scrollbar: true, pinned: true, day: days[1], note: '1366×768 で行が多く縦のスクロールバーが出た' },
+  { width: 1280, height: 720, scrollbar: false, pinned: null, day: days[0], note: '1280×720 の画面' },
+  { width: 1280, height: 720, scrollbar: true, pinned: null, day: days[0], note: '1280×720 の画面で縦のスクロールバーが出た' },
+  { width: 1280, height: 720, scrollbar: true, pinned: null, day: days[1], note: '1280×720 の画面で縦のスクロールバーが出た' },
+  { width: 1242, height: 698, scrollbar: true, pinned: null, day: days[0], note: '1366×768 を 110% に拡大し、縦のスクロールバーが出た' },
+  { width: 1093, height: 614, scrollbar: false, pinned: false, day: days[0], note: '1366×768 を 125% に拡大した' },
+  { width: 1093, height: 614, scrollbar: true, pinned: false, day: days[0], note: '1366×768 を 125% に拡大し、縦のスクロールバーが出た' },
+  { width: 1093, height: 614, scrollbar: true, pinned: false, day: days[1], note: '1366×768 を 125% に拡大し、縦のスクロールバーが出た' },
 ] as const) {
-  test(`PR #872 S2・HZ-010・HZ-146・HZ-501：${c.note}（${c.width}×${c.height}${c.scrollbar ? '、スクロールバー 17px' : ''}）とき、患者ID・氏名と取り違えの印・カナ・生年月日（年齢）のますの文字を状態の列が覆わない。状態の列は留めれば印がすべて見え、留めなければ横に送って見え、見出しの行の件数が出る`, async ({ page }) => {
+  test(`PR #872 S2・M2・HZ-010・HZ-146・HZ-501：${c.day.name}に、${c.note}（${c.width}×${c.height}${c.scrollbar ? '、スクロールバー 17px' : ''}）とき、患者ID・氏名と取り違えの印・カナ・生年月日（年齢）のますの文字を状態の列が覆わない。${c.pinned === true ? '状態の列を右の端に留め、印がすべて見える' : c.pinned === false ? '状態の列は留めず、横に送って見え、見出しの行の件数が出る' : '状態の列は留めれば印がすべて見え、留めなければ横に送って見え、見出しの行の件数が出る'}`, async ({ page }) => {
     await page.setViewportSize({ width: c.width, height: c.height })
-    await serveList(page, markedDay())
+    await serveList(page, c.day.items())
     await openReception(page)
     if (c.scrollbar) await takeScrollbarSpace(page)
 
@@ -333,7 +371,7 @@ for (const c of [
     const gap = await birthToStatusGap(page)
     test.info().annotations.push({
       type: '状態の列',
-      description: `${c.note}：区画の見える幅 ${start.clientWidth}px・表の幅 ${start.scrollWidth}px。状態の列を${pinned ? '右の端に留めた' : '留めない'}（生年月日（年齢）の右の端から状態の列の左の端まで ${Math.round(gap.statusLeft - gap.birthRight)}px）`,
+      description: `${c.day.name}・${c.note}：区画の見える幅 ${start.clientWidth}px・表の幅 ${start.scrollWidth}px。状態の列を${pinned ? `右の端に留めた（形：${await statusFit(page)}）` : '留めない'}（生年月日（年齢）の右の端から状態の列の左の端まで ${Math.round(gap.statusLeft - gap.birthRight)}px）`,
     })
     if (c.pinned !== null) expect(pinned, `${c.note}：状態の列を${c.pinned ? '留めていない' : '留めている'}`).toBe(c.pinned)
     if (pinned) expect(gap.statusLeft - gap.birthRight, `${c.note}：状態の列を留めたのに、生年月日（年齢）の列に重なる`).toBeGreaterThanOrEqual(0)

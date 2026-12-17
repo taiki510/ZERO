@@ -21,7 +21,9 @@ export type Column<T> = {
    * 列の本来の位置が区画の右の外にあるあいだは右の端に重ねて描き、右の端まで送ると本来の位置に戻る（その右の列も見える）。
    * 1つの表で1列だけにする（2列にすると重なる）。
    * 留めるのは、区画の見える幅（縦のスクロールバーを除いた幅）に、keepClear の列（表の左の端からその列の右の端まで）とこの列が両方入るときだけ。
-   * 入らない幅（狭い画面・ブラウザの拡大・縦のスクロールバー）では留めず、この列は横に送って見る
+   * 入らないときは、留めるのをやめる前に、表に data-sticky-end-fit="compact" を付けて測り直す。置いた画面は、この属性の下でこの列を
+   * 狭める形（印を折り返すなど）を CSS で決めてよい（氏名・カナの長い患者のいる日でも留められるように。PR #872 の画面の確認の必須 M1）。
+   * 狭めても入らない幅（狭い画面・ブラウザの拡大・縦のスクロールバー）では留めず（data-sticky-end-fit は full に戻す）、この列は横に送って見る
    * （患者を見分ける列を覆わない。PR #872 の臨床安全の必須 S2、HZ-010）。留めているかは、表の data-sticky-end（pinned・unpinned）に出す。
    */
   stickyEnd?: boolean
@@ -243,25 +245,53 @@ function measureStickyLefts(table: HTMLTableElement | null, set: (update: (prev:
 /**
  * 右の端に留める列（stickyEnd）を、今の幅で留めてよいか。区画の見える幅（clientWidth。縦のスクロールバーを除く）に、
  * 表の左の端から keepClear のいちばん右の列の右の端までと、stickyEnd の列とが両方入るときだけ留める（HZ-010。PR #872 の S2）。
+ * 今の形（full）で入らなければ、列を狭める形（compact）で測り直す（PR #872 の画面の確認の M1。decideStickyEnd）。
  * 測る前と、区画が見つからないときは留めない（患者を見分ける列を覆う側に倒さない）。描くたびと、表・区画の大きさが変わったとき
- * （画面の幅・ブラウザの拡大・縦のスクロールバーが出た・消えた）に測り直す。留めても外しても列の幅は変わらないので、測り直しで行き来しない。
+ * （画面の幅・ブラウザの拡大・縦のスクロールバーが出た・消えた）に測り直す。留めても外しても列の幅は変わらず、狭める形は測るたびに
+ * full から決め直すので、測り直しで行き来しない。
  */
 function useStickyEndPinned(tableRef: RefObject<HTMLTableElement | null>, anyEnd: boolean, rows: readonly unknown[], columns: readonly unknown[]): boolean {
   const [pinned, setPinned] = useState(false)
   // 行や列が変わったら測る（中身が変わると列の幅が変わる）
   useLayoutEffect(() => {
-    if (anyEnd) setPinned(stickyEndFits(tableRef.current))
+    if (anyEnd) setPinned(decideStickyEnd(tableRef.current) !== 'none')
   }, [tableRef, anyEnd, rows, columns])
   useLayoutEffect(() => {
     const table = tableRef.current
     if (!anyEnd || table === null || typeof ResizeObserver === 'undefined') return
-    const observer = new ResizeObserver(() => setPinned(stickyEndFits(table)))
+    // 狭める形に変えると表の大きさが変わるので、知らせの中では測らず、次の描画の前に測る（大きさの知らせを同じ回の中で繰り返させない）
+    let frame: number | null = null
+    const observer = new ResizeObserver(() => {
+      if (frame !== null) cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        frame = null
+        setPinned(decideStickyEnd(table) !== 'none')
+      })
+    })
     observer.observe(table)
     const area = scrollArea(table)
     if (area !== null) observer.observe(area)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      if (frame !== null) cancelAnimationFrame(frame)
+    }
   }, [tableRef, anyEnd])
   return anyEnd && pinned
+}
+
+/**
+ * stickyEnd の列を留める形を決め、表の data-sticky-end-fit に出す（置いた画面の CSS が、この属性で列の形を変える）。
+ * full：今の形で入る。compact：狭める形でなら入る。none：狭めても入らない（留めない。列は今の形（full）に戻す）。
+ * 属性を変えるたびに幅を測り直す（getBoundingClientRect がその場で配置を計算する）。
+ */
+function decideStickyEnd(table: HTMLTableElement | null): 'full' | 'compact' | 'none' {
+  if (table === null) return 'none'
+  table.dataset.stickyEndFit = 'full'
+  if (stickyEndFits(table)) return 'full'
+  table.dataset.stickyEndFit = 'compact'
+  if (stickyEndFits(table)) return 'compact'
+  table.dataset.stickyEndFit = 'full'
+  return 'none'
 }
 
 /** 表を横にスクロールさせる区画（overflow-x が auto か scroll の、いちばん近い祖先）。 */
