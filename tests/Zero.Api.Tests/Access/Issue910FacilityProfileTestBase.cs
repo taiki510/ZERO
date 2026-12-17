@@ -33,7 +33,6 @@ namespace Zero.Api.Tests.Access;
 /// </list>
 /// 架空のデータだけを使う（名称は「架空甲内科」「架空乙内科」、医療機関コードは実在の割り当てにならない値）。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "910")]
 public abstract class Issue910FacilityProfileTestBase : PatientsTestBase
 {

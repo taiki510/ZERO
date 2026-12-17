@@ -4,7 +4,6 @@ namespace Zero.Api.Tests.Access;
 /// #910 の受入条件のうち、他の文書を直すもの（設計メモ docs/specs/prescription-slips.md の 16節）。リポジトリのファイルだけを読む
 /// （Authorization/ClientRequirementsTests と同じ形）。実装前の受入テスト（qa が実装より先に書いた）。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "910")]
 public sealed class Issue910FacilityProfileDocumentTests
 {

@@ -180,6 +180,9 @@ public sealed partial class AuditAction
     public static readonly AuditAction NextVisitGuideViewed = Define("next_visit_guide.viewed", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction NextVisitGuideUnbookedListViewed = Define("next_visit_guide.unbooked_list_viewed", ChainKind.Audit);
 
+    // 医療機関の届け出た情報の版の記録（#910、docs/specs/prescription-slips.md 9.2）。患者を持たない。対象は版の行。名称・所在地・電話などの値は入れない。
+    public static readonly AuditAction FacilityProfileRecorded = Define("facility.profile_recorded", ChainKind.Audit);
+
     // 検査のセット（#532、8節）。患者を持たない。対象はセット（名前・項目はセットの行にある）。
     public static readonly AuditAction LabSetCreated = Define("lab_set.created", ChainKind.Audit);
     public static readonly AuditAction LabSetUpdated = Define("lab_set.updated", ChainKind.Audit);
@@ -475,6 +478,9 @@ public sealed class AuditTargetType
 
     /// <summary>次回の目安の版（orders.next_visit_guide_version の行。#539）。</summary>
     public static readonly AuditTargetType NextVisitGuideVersion = new("next_visit_guide_version");
+
+    /// <summary>医療機関の届け出た情報の版（access.facility_profile_version の行。#910、docs/specs/prescription-slips.md 9.2）。</summary>
+    public static readonly AuditTargetType FacilityProfileVersion = new("facility_profile_version");
 
     /// <summary>管理栄養士の一覧の閲覧（対象のIDは患者ID。中身を入れた行の患者ごとに1件。lab-orders-and-nutrition-requests.md 6.8 の6、#537）。</summary>
     public static readonly AuditTargetType NutritionWorklist = new("nutrition_worklist");

@@ -567,8 +567,8 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         var manifest = ManifestOf(folder);
 
         // 検査は main の版15の次の版16で足した。その後 #470（病名の取消）が版17に、#534（検査結果の訂正・確認）が版18に、#539（次回の目安）が版19に上げたので、
-        // 今の書き出しは版16の3つ先（#470・#534・#539 の PR で合わせた）
-        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 4, $"形の版が、検査の版 {PreviousFormatVersion + 1} の3つ先（#470 の病名の取消、#534 の検査結果の訂正・確認、#539 の次回の目安の版）になっていない（20.6）：{manifest["formatVersion"]}");
+        // #910（医療機関の届け出た情報）が版20に上げたので、今の書き出しは版16の4つ先（#470・#534・#539・#910 の PR で合わせた）
+        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 5, $"形の版が、検査の版 {PreviousFormatVersion + 1} の4つ先（#470 の病名の取消、#534 の検査結果の訂正・確認、#539 の次回の目安、#910 の医療機関の届け出た情報の版）になっていない（20.6）：{manifest["formatVersion"]}");
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(a => (string?)a!["area"]).ToArray();
         Assert.DoesNotContain("orders_lab", excluded);
         Assert.DoesNotContain(manifest["externalReferences"]!.AsArray(), r => ((string?)r!["target"] ?? "").StartsWith("orders.lab", StringComparison.Ordinal));

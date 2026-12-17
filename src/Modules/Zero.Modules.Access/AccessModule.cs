@@ -49,6 +49,13 @@ public static class AccessModule
         "HEAD {*path:nonfile}",
     ];
 
+    /// <summary>
+    /// 追記だけの表（zero_app に SELECT・INSERT だけを与える。起動時の確かめ <c>DatabaseRoleGuard</c> の7で、UPDATE・DELETE・TRUNCATE・TRIGGER を
+    /// 持っていないことを確かめる）。医療機関の届け出た情報の版（#910、docs/specs/prescription-slips.md 5.1・5.7）。
+    /// 関門のファイル（DatabasePrivilegeRules）で性格「確定版」とした access の表は、すべてここに載せる（Issue910FacilityProfileDatabaseTests が確かめる）。
+    /// </summary>
+    public static readonly IReadOnlyList<string> AppendOnlyTables = ["access.facility_profile_version"];
+
     public static IServiceCollection AddAccessModule(this IServiceCollection services)
     {
         // 権限の設定の定義が、医師だけの操作に触れず、表の「△」の外に広げないこと（tenant-settings.md 6.1、T-F3）。違えば起動しない。
@@ -62,6 +69,7 @@ public static class AccessModule
         services.AddLoginProtection(); // ログインの入口の守り（#146、authentication.md 12節）
         services.AddScoped<StaffService>();
         services.AddScoped<IStaffDirectory, StaffDirectory>();
+        services.AddScoped<IFacilityProfileDirectory, FacilityProfileDirectory>(); // #910（prescription-slips.md 4.2）
         services.AddScoped<IAuthorizationDenialLog, AuthorizationDenialLog>();
         services.AddScoped<IAuthorizationHandler, OperationAuthorizationHandler>();
         services.AddSingleton<IAuthorizationMiddlewareResultHandler, OperationDenialRecorder>();
@@ -141,6 +149,7 @@ public static class AccessModule
         AuthEndpoints.Map(api);
         StaffEndpoints.Map(api);
         PermissionSettingEndpoints.Map(api);
+        FacilityProfileEndpoints.Map(api); // #910（prescription-slips.md 8.2）
         return api;
     }
 
@@ -251,6 +260,42 @@ public static class AccessModule
             .ToListAsync(cancellationToken);
         await unitOfWork.CommitAsync(cancellationToken);
         return rows.ToDictionary(r => r.LoginId.ToString(), r => r.Id, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// 開発・試験の構成でだけ使う：医療機関の届け出た情報の版がなければ、架空の値で版1を入れる（docs/specs/prescription-slips.md 5.7 の開発の種まき、#910）。
+    /// 実在の医療機関の値にならないもの（名称「架空内科クリニック」、医療機関コード「0000000」など）だけを使う。入れたら true。
+    /// 所有者の接続で動く。internal（Zero.Api にだけ見せる）。
+    /// </summary>
+    internal static async Task<bool> SeedDevelopmentFacilityProfileAsync(string ownerConnectionString, TenantId tenant, StaffId admin, CancellationToken cancellationToken = default)
+    {
+        await using var services = AccessOperator.OwnerServices(ownerConnectionString);
+        await using var scope = services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
+        if (await db.FacilityProfileVersions.AsNoTracking().AnyAsync(cancellationToken))
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            return false;
+        }
+
+        db.FacilityProfileVersions.Add(new FacilityProfileVersionRecord
+        {
+            Id = Guid.NewGuid(),
+            Version = 1,
+            Name = "架空内科クリニック",
+            Address = "架空県架空市架空町1-1",
+            Phone = "000-0000-0000",
+            PrefectureCode = "13",
+            InstitutionCode = "0000000",
+            RecordedBy = admin,
+            RequestId = Guid.NewGuid(),
+        });
+        await db.SaveChangesAsync(cancellationToken);
+        await unitOfWork.CommitAsync(cancellationToken);
+        return true;
     }
 
     /// <summary>

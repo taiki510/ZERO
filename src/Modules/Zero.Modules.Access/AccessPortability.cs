@@ -205,9 +205,17 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
     internal static readonly PortableItemType RoleChange = new("access.staff_role_change", "access/staff_role_change.ndjson",
         ["id", "staffId", "changedBy", "changedAt", "rolesBefore", "rolesAfter", "reason"]);
 
+    /// <summary>形の版で、医療機関の届け出た情報の版を足した版（#910、docs/specs/prescription-slips.md 13節。tenant-export.md 22節）。</summary>
+    internal const int FacilityProfileSinceFormatVersion = 20;
+
+    /// <summary>医療機関の届け出た情報の版（#910）。全列を書き出す（版の表が正本で、作り直す行はない）。</summary>
+    internal static readonly PortableItemType FacilityProfile = new("access.facility_profile_version", "access/facility_profile_version.ndjson",
+        ["id", "version", "prevVersion", "name", "address", "phone", "prefectureCode", "institutionCode", "recordedAt", "recordedBy", "requestId"],
+        SinceFormatVersion: FacilityProfileSinceFormatVersion);
+
     public string Section => "access";
 
-    public IReadOnlyList<PortableItemType> ItemTypes { get; } = [User, Staff, RoleChange];
+    public IReadOnlyList<PortableItemType> ItemTypes { get; } = [User, Staff, RoleChange, FacilityProfile];
 
     public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
     {
@@ -216,6 +224,12 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
         await WriteAsync(writer, Staff, "SELECT id, user_id, roles, created_at FROM access.staff WHERE tenant_id = @tenant ORDER BY id", cancellationToken);
         await WriteAsync(writer, RoleChange,
             "SELECT id, staff_id, changed_by, changed_at, roles_before, roles_after, reason FROM access.staff_role_change WHERE tenant_id = @tenant ORDER BY id",
+            cancellationToken);
+        await WriteAsync(writer, FacilityProfile,
+            """
+            SELECT id, version, prev_version, name, address, phone, prefecture_code, institution_code, recorded_at, recorded_by, request_id
+            FROM access.facility_profile_version WHERE tenant_id = @tenant ORDER BY version
+            """,
             cancellationToken);
     }
 
@@ -241,7 +255,7 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
     public async Task ImportAsync(IPortableReader reader, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
-        var (users, staff, changes) = Parse(reader);
+        var (users, staff, changes, profiles) = Parse(reader);
 
         var tenant = tenantContext.Required.Value;
         foreach (var (id, user) in users)
@@ -275,6 +289,121 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
                 cancellationToken, ("tenant", tenant), ("staff", c.Staff.Value), ("by", c.ChangedBy.Value), ("at", c.At),
                 ("before", c.Before), ("after", c.After), ("reason", c.Reason));
         }
+
+        // 医療機関の届け出た情報の版（#910）。版の番号の順に入れる（前の版への外部キーがあるため）。DB の CHECK・外部キーも取り込みで働く。
+        foreach (var p in profiles)
+        {
+            await ExecuteAsync(
+                """
+                INSERT INTO access.facility_profile_version
+                    (id, tenant_id, version, prev_version, name, address, phone, prefecture_code, institution_code, recorded_at, recorded_by, request_id)
+                VALUES (@id, @tenant, @version, @prev, @name, @address, @phone, @prefecture, @institution, @at, @by, @request)
+                """,
+                cancellationToken, ("id", p.Id), ("tenant", tenant), ("version", p.Version), ("prev", (object?)p.PrevVersion ?? DBNull.Value),
+                ("name", p.Name), ("address", p.Address), ("phone", (object?)p.Phone ?? DBNull.Value), ("prefecture", p.PrefectureCode),
+                ("institution", p.InstitutionCode), ("at", p.RecordedAt), ("by", p.RecordedBy.Value), ("request", p.RequestId));
+        }
+    }
+
+    /// <summary>取り込む医療機関の届け出た情報の版（値の形を確かめた後）。</summary>
+    private sealed record ProfileIn(Guid Id, int Version, int? PrevVersion, string Name, string Address, string? Phone, string PrefectureCode, string InstitutionCode,
+        DateTime RecordedAt, StaffId RecordedBy, Guid RequestId);
+
+    /// <summary>
+    /// 医療機関の届け出た情報の版を読み、確かめる（docs/specs/prescription-slips.md 13節）：値の形（5.7）と文字の共通の拒否は API の境界と同じ関数
+    /// （<see cref="FacilityProfileRules"/>）でかけ、保存の形（前後の空白を除いた形）と違えば拒む。版の番号は 1 から飛ばずに続き、前の版は版−1。
+    /// ID・頼みの ID は重ならない。記録した職員は書き出しの中の職員で、記録した時点に settings.update を持つ職種（管理者）だった。
+    /// 拒む理由には、ファイル・行の番号・項目・規則の符号だけを出し、値は出さない。
+    /// </summary>
+    private static List<ProfileIn> ParseProfiles(IPortableReader reader, StaffRoleTimeline timeline)
+    {
+        var profiles = new List<(PortableRow Row, ProfileIn Profile)>();
+        var ids = new HashSet<Guid>();
+        var requests = new HashSet<Guid>();
+        foreach (var row in reader.Rows(FacilityProfile))
+        {
+            var id = row.Uuid("id");
+            if (id == Guid.Empty || !ids.Add(id))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            var version = row.Number32("version");
+            if (version < 1)
+            {
+                throw row.Violation("version", "value.out_of_range");
+            }
+
+            var prev = row.NullableNumber("prevVersion");
+            if ((version == 1) != (prev is null) || (prev is not null && prev != version - 1))
+            {
+                throw row.Violation("prevVersion", "access.facility_profile_chain_broken");
+            }
+
+            var errors = new Dictionary<string, string[]>();
+            var nameText = row.Text("name");
+            if (FacilityProfileRules.Name(nameText, errors) != nameText)
+            {
+                throw row.Violation("name", "value.invalid");
+            }
+
+            var addressText = row.Text("address");
+            if (FacilityProfileRules.Address(addressText, errors) != addressText)
+            {
+                throw row.Violation("address", "value.invalid");
+            }
+
+            var phone = row.NullableText("phone");
+            if (!FacilityProfileRules.Phone(phone, errors))
+            {
+                throw row.Violation("phone", "value.invalid");
+            }
+
+            var prefecture = row.Text("prefectureCode");
+            if (FacilityProfileRules.Prefecture(prefecture, errors) is null)
+            {
+                throw row.Violation("prefectureCode", "value.invalid");
+            }
+
+            var institution = row.Text("institutionCode");
+            if (FacilityProfileRules.Institution(institution, errors) is null)
+            {
+                throw row.Violation("institutionCode", "value.invalid");
+            }
+
+            var requestId = row.Uuid("requestId");
+            if (!requests.Add(requestId))
+            {
+                throw row.Violation("requestId", "value.duplicate");
+            }
+
+            var recordedAt = row.Timestamp("recordedAt");
+            var recordedBy = row.Id<StaffId>("recordedBy");
+            var roles = timeline.RolesAt(recordedBy, recordedAt);
+            if (roles is null)
+            {
+                throw row.Violation("recordedBy", "reference.missing");
+            }
+
+            if (!StaffRoleTimeline.Allows(roles, Operation.SettingsUpdate))
+            {
+                throw row.Violation("recordedBy", "role.not_held_at_time");
+            }
+
+            profiles.Add((row, new ProfileIn(id, version, prev is null ? null : (int)prev, nameText, addressText, phone, prefecture, institution, recordedAt, recordedBy, requestId)));
+        }
+
+        // 版の番号は 1 から飛ばずに続く（前の版が書き出しの中にある。DB の一意と外部キーと同じ決まり）。
+        var ordered = profiles.OrderBy(p => p.Profile.Version).ToList();
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            if (ordered[i].Profile.Version != i + 1)
+            {
+                throw ordered[i].Row.Violation("version", "access.facility_profile_chain_broken");
+            }
+        }
+
+        return [.. ordered.Select(p => p.Profile)];
     }
 
     /// <summary>
@@ -370,7 +499,10 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
             }
         }
 
-        return new ParsedAccess(users, staff, changes);
+        // 医療機関の届け出た情報の版（#910）。記録した職員の時点の職種は、上で確かめた職種の変更の履歴から決める。
+        var profiles = ParseProfiles(reader, timeline);
+
+        return new ParsedAccess(users, staff, changes, profiles);
     }
 
     /// <summary>
@@ -387,7 +519,8 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
     private sealed record ParsedAccess(
         Dictionary<UserId, (PortableRow Row, LoginId LoginId, string DisplayName, DateTime CreatedAt)> Users,
         Dictionary<StaffId, (PortableRow Row, UserId User, string[] Roles, IReadOnlySet<StaffRole> RoleSet, DateTime CreatedAt)> Staff,
-        List<(PortableRow Row, long Id, StaffId Staff, UserId ChangedBy, DateTime At, string[] Before, string[] After, string Reason)> Changes);
+        List<(PortableRow Row, long Id, StaffId Staff, UserId ChangedBy, DateTime At, string[] Before, string[] After, string Reason)> Changes,
+        List<ProfileIn> Profiles);
 
     private static HashSet<StaffRole> ParseRoles(PortableRow row, string field, string[] names)
     {

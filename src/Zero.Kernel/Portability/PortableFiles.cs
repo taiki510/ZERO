@@ -284,11 +284,12 @@ public sealed class PortableFolderReader : IPortableReader
     /// 18：検査結果の訂正・医師の確認・既読・拒んだ訂正の6つの表（orders/lab_report_correction.ndjson など）と、値の行の correctionId・取り込みの行の
     /// correctedReportCount を足した（#534、lab-results-review.md 12節、tenant-export.md 20.12）。
     /// 19：次回の目安と版（orders/next_visit_guide.ndjson・orders/next_visit_guide_version.ndjson）を足した（#539、next-visit-guide.md 5.5、tenant-export.md 21節）。
+    /// 20：医療機関の届け出た情報の版（access/facility_profile_version.ndjson）を足した（#910、prescription-slips.md 13節、tenant-export.md 22節）。
     /// </summary>
-    public const int CurrentVersion = 19;
+    public const int CurrentVersion = 20;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);

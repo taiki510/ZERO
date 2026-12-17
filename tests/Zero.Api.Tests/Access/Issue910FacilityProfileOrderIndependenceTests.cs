@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Access;
 /// (3) アプリの役割（zero_app_login）で、A の文脈から B の行が見えない（逆も）。
 /// 落ちたときは、種と操作の列（操作の種類と順番だけ。値は出さない）を失敗の文に出す。実装前の受入テスト（qa が実装より先に書いた）。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "910")]
 public sealed class Issue910FacilityProfileOrderIndependenceTests : Issue910FacilityProfileTestBase
 {

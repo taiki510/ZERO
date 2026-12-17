@@ -23,7 +23,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// </list>
 /// 架空のデータだけを使う。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "910")]
 public sealed class Issue910FacilityProfileExportTests : TenantExportTestBase
 {

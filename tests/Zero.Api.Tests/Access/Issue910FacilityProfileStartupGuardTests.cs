@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Access;
 /// 設計メモ docs/specs/prescription-slips.md の 5.1。コードレビューの P2）。TenantIsolation/DatabaseRoleGuardConditionTests と同じ形で、
 /// 使い捨ての DB を移行し、正しい状態で通ることを確かめてから1か所だけ崩す。実装前の受入テスト（qa が実装より先に書いた）。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "910")]
 public sealed class Issue910FacilityProfileStartupGuardTests
 {

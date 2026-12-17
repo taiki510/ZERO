@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.Access;
 /// 医療機関の届け出た情報の記録と読み（#910、PS-27、設計メモ docs/specs/prescription-slips.md の 3.10・5.7・8.2・9.1・9.2）。
 /// 実装前の受入テスト（qa が実装より先に書いた）。PS-27 のうち「医療機関の情報がない医療機関では刷れない」は処方箋の発行（M3-12c）の試験で確かめる。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "910")]
 public sealed class Issue910FacilityProfileAcceptanceTests : Issue910FacilityProfileTestBase
 {

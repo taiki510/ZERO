@@ -126,6 +126,11 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 目安前 | `tests/Zero.Api.Tests/Orders/Issue539PriorGuideAcceptanceTests.cs`（前の目安・後の目安の読みと、取り消した受付の目安） |
 | 目安順 | `tests/Zero.Api.Tests/Orders/Issue539NextVisitOrderIndependenceTests.cs`（操作の順番を変えても成り立つか。#539） |
 | 目安出入 | `tests/Zero.Api.Tests/TenantExport/Issue539NextVisitGuideExportTests.cs`（次回の目安の書き出しと取り込み。#539 の NV-17） |
+| 医療機関情報 | `tests/Zero.Api.Tests/Access/Issue910FacilityProfileAcceptanceTests.cs`（医療機関の届け出た情報の記録と読み・権限・競合・送り直し・値の形・監査。#910） |
+| 医療機関情報DB | `tests/Zero.Api.Tests/Access/Issue910FacilityProfileDatabaseTests.cs`（DB の CHECK・一意・外部キー・権限、関門の性格。#910） |
+| 医療機関情報分離 | `tests/Zero.Api.Tests/Access/Issue910FacilityProfileIsolationTests.cs`（医療機関の分離。PS-29） |
+| 医療機関情報順 | `tests/Zero.Api.Tests/Access/Issue910FacilityProfileOrderIndependenceTests.cs`（操作の順番を変えても成り立つか。#910） |
+| 医療機関情報出入 | `tests/Zero.Api.Tests/TenantExport/Issue910FacilityProfileExportTests.cs`（書き出しと取り込み。#910） |
 
 ## 出典
 
@@ -1848,6 +1853,19 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験：目安一覧 `NV11_REQ605_5_without_the_setting_nobody_is_overdue_and_with_14_days_the_boundary_is_14_true_13_false_and_overdue_rows_come_first`・`NV11_an_unreadable_setting_still_returns_the_rows_with_setting_state_unreadable_and_no_overdue_mark`
 - まだ確かめていないこと：画面での「設定が読めない」の出し方（画面は未作成）。
 
+### 処方箋に刷る医療機関の届け出た情報（#910。M3-12a）
+
+材料は `prescription-slips.md` の 11節の HZ-566 の案。処方箋の印刷の HZ-560〜565 は、発行を作る M3-12c の実装の PR で足す（番号は 11節の案のまま。HZ-560〜565 を空けておく）。
+
+### HZ-566 医療機関の情報が空・誤って刷られる、別の医療機関の情報が刷られる
+
+- 起こりうること：処方箋の「保険医療機関の所在地及び名称」「電話番号」「都道府県番号」「医療機関コード」が、記録されていないまま・形の誤った値のまま刷られる。別の医療機関の情報が読み出されて刷られる。
+- 害：薬局が医療機関を取り違える・問い合わせ先が分からない。請求の医療機関コードが合わない。
+- 対策：届け出た情報は Access の版の表（`access.facility_profile_version`）に追記だけで持ち、書けるのは `settings.update` を持つ管理者だけ（3.10・8.2）。値の形は型（`PrefectureCode`・`MedicalInstitutionCode`）と API の境界と DB の CHECK の両方で拒む（5.7。名称・所在地の制御文字も DB で拒む）。期待の版の食い違い・頼みの ID の使い回しは 409 で何も書かない。医療機関の分離は Access の文脈の照会の共通フィルタと行単位のセキュリティの二重（5.7）。情報がなければ印刷を止め、刷った版の ID を発行に残すのは M3-12c（3.10）。
+- 確かめている試験：医療機関情報 `PS27_without_a_version_the_read_is_404_and_the_admin_records_version_1_then_2_and_reads_the_latest`・`PS27_malformed_values_unknown_fields_and_missing_fields_are_400_and_nothing_is_written`／医療機関情報DB `PS27_the_database_refuses_malformed_prefecture_institution_code_phone_name_and_address_from_the_app_connection`／医療機関情報分離 `PS29_each_tenants_api_read_shows_only_its_own_current_version`・`PS29_each_tenants_directory_get_current_returns_only_its_own_current_version`・`PS29_get_version_with_another_tenants_version_id_returns_null_and_with_its_own_returns_that_version`・`PS29_a_tenant_without_a_version_reads_404_and_null_while_another_tenant_has_one`・`PS29_row_security_alone_hides_the_other_tenants_rows_from_the_app_role_and_refuses_writing_them`／医療機関情報出入 `PS27_export_a_value_the_api_would_refuse_is_refused_on_import_too`
+- 確かめている試験（順番）：医療機関情報順 `PS29_in_any_order_each_tenant_reads_only_its_own_latest_version_and_recorded_versions_never_change`（種 910・91001・20261217）
+- まだ確かめていないこと：PS-27 の「医療機関の情報がない医療機関では刷れない」（409 `facility-profile-missing`）と、PS-29 の「A の処方の発行の写しの `facility` に B の値が出ない」「B に版がなく A にだけあるとき、B の職員の発行は `facility-profile-missing` で止まる」は、発行の機能（M3-12c）の受入テストで確かめる（このチケットには発行がない）。医療機関コードの検証番号の規則は、出典で確かめられるまで当てていない（5.7）。届け出た値そのものの正しさ（地方厚生局への届け出と合っているか）はソフトでは確かめられない（管理者が記録する）。
+
 HZ-501 への追記（#539）：受付一覧の行に `nextVisitLabCount`（その受付で「次回の受診時」に出した、今の検査の指示の数）を出す。目安と並べて、次の受診で採る検査があることを受付・予約の側で読めるようにする。確かめている試験：目安受付 `NV15_REQ512_2_3_encounter_rows_carry_the_guide_summary_without_memo_the_next_visit_lab_count_and_the_next_appointment`。
 
 HZ-501 への追記（#533）：結果が今結び付いている指示（`ResultAvailable`）は「本日の検査あり」に数えない（検査の指示メモ 3.2）。結果が来た検査をもう一度採らないため。間の受診で採った結果が予定の受診の前に結び付いた場合も、予定の受診に印は出ない。指示より前に採った検体を手で結び付けて印が消える経路は HZ-525、一部の検査だけの報告で印が消える経路は HZ-526。確かめている試験：結果実装 `LR10_a_next_visit_order_is_counted_on_the_next_visit_before_its_result_and_not_after_…`・`HZ501_a_result_drawn_at_an_in_between_visit_and_linked_before_the_planned_visit_…`。
@@ -1929,3 +1947,4 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-17：#534 の実装の PR #874 で、`lab-results-review.md` 15節を書き入れた（PR #874 の臨床安全レビューの必須 M4、画面の確認の必須10）。HZ-522（`report-changed` をなくし、訂正を値の版で受け、識別の欄・項目の欠け・報告日の戻りを拒んで印を付ける形に）・HZ-526（指示した検査の名前を並べる当座の手当て。LV-21 の試験はまだない）・HZ-527（医師なら誰でも確認でき、`scope=all` で使っていない医師の行を先に並べる。「減らす」対策）・HZ-528（確認の行の複合の外部キー・トリガー・取消の知らせ）・HZ-529（届いた文字のまま出す、不等号つきの値を数にしない、系列の鍵）を直した。HZ-006・007・008・010・011 に、検査結果の画面の LS-1〜LS-3 の画面の試験（`labResults.patientMatch.test.tsx`）とサーバーの LV-8・LV-19・LV-22 を結び付けた。15.2 の (a)〜(h) を HZ-540〜547 として、レビューで見つかった「検査会社をまたいで前の値を並べる」（必須 M2）を HZ-548 として足し、時系列に新しい種類を足すと過去の記録の画面が読めなくなる型（必須 M1）を追記した。番号は栄養指導の記録が使う予定の HZ-515〜519・HZ-530 以降と重ならないよう HZ-540 から振った。設計メモ 15節に振った番号を書いた。
 - 2026-12-17：#545（M3-16 受付一覧の残り）の設計メモの PR #901 の臨床安全レビューの必須 S1〜S4・推奨 R1・R3〜R5・R7 とコードレビューの必須 M1・M2 で、HZ-157〜166（手での戻し・表示名・絞り込み・自動の反映）を足した。HZ-109・HZ-115・HZ-127・HZ-129・HZ-142・HZ-152・HZ-153 の「M3-16 で」「M3 で」の記述を、設計で満たすこと（今日の受付で、会計連携の側に何も始まっていない「診察終了」だけ戻せる）と満たさないこと（ZERO の外での対応が続く）に書き直した（`reception-list-remaining.md` 15.3）。試験の名前は受入テストの PR で書き入れる。
 - 2026-12-17：#539（次回の目安と次の予約）の実装で、HZ-549〜554（別の患者の画面での目安、目安から別の患者で予約、一覧・受付一覧の行の組み合わせ、取り消し・別の用件の予約や受診での取り漏れ、別の日の目安による打ち消し、設定が読めないとき）を足し、HZ-501 に受付一覧の「次回の受診時」の検査の数を追記した。番号は、はじめ HZ-540〜545 で振ったが、先に取り込まれた #534（PR #874）の HZ-540〜548 と重なったので、main の取り込みで HZ-549 からに付け直した。同じ PR で、HZ-202 に本体の一覧と書き出しの取り込みの対策と、操作の順番を入れ替える試験（`ORDER_HZ202_…`）と、書き出しの取り込みの拒否の試験（NV-17）を、HZ-551 に患者の照合の順番の試験を書き添えた。PR #887 の臨床安全の推奨 R1 で、HZ-010 に一覧の行と受付一覧の次の予約の試験（NV-18・NV-19）を結んだ。
+- 2026-12-17：#910（M3-12a 医療機関の届け出た情報）の実装で、`prescription-slips.md` 11節の案から HZ-566 を足した（発行に関わる「まだ確かめていないこと」は M3-12c）。処方箋の印刷の HZ-560〜565 は M3-12c の実装の PR で足す。

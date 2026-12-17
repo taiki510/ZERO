@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Access;
 /// PS-29 のうち「A の処方の発行の写しの facility に B の値が出ない」「B に版がなく A にだけあるとき、B の発行は facility-profile-missing で止まる」は、
 /// 処方箋の発行（M3-12c）の受入テストで確かめる（このチケットには発行がない）。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "910")]
 public sealed class Issue910FacilityProfileIsolationTests : Issue910FacilityProfileTestBase
 {

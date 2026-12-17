@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Access;
 /// 各場面は、正しい行（通る）と1か所だけ崩した行（拒まれる）を並べ、試験の SQL が別の理由で落ちていないことを確かめる。
 /// SQLSTATE は、CHECK は 23514、一意は 23505、外部キーは 23503、NOT NULL は 23502、権限は 42501。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "910")]
 public sealed class Issue910FacilityProfileDatabaseTests : Issue910FacilityProfileTestBase
 {
