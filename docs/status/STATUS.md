@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-17 PM の周 15:35 UTC 頃（使用量17%。担当4/5は全員 keep。#541 の K-10 の直しは終わりの検査中。#913 の ux-designer は #541 が終わってから起動）
+最終更新：2026-12-17 PM の周 15:48 UTC 頃（使用量24%。担当5/5。qa #910 が受入テスト PR #914 を出し、実装前の確かめ（セキュリティ）を起動。#541 の K-10 の直しは終わりの検査中。#913 の ux-designer は #541 が終わってから起動）
 
 ## 今の段階
 
@@ -16,7 +16,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 
 ## 進行中
 
-担当（12-17 15:26 UTC、4/5）：developer #545（続き。先端 afb99a5a の上。3時間。opus・high。区切りごとにプッシュ。関門の行 `DatabasePrivilegeRules.cs` は PR の後に devops が同じブランチへ足す）、developer #534（続き。15:23 UTC 起動。opus・high・90分・pr。前の担当がプッシュした feat/534-lab-results-screens の先端 f2fa4087 の上で verify を通して PR にする）、developer #541（PR #913 の CI の直し：`kTargets.ts` に K-10 を足す。sonnet・30分・push）、qa #910（M3-12a の受入テスト。15:25 UTC 起動。opus・high・1時間・pr。ブランチ test/910-facility-profile）。PR #913 の最初のレビュー（臨床安全・architect）は2者とも「要修正」で終了・ack 済み（必須：臨床安全 S1〜S4＝分量欄の文字切れ・確かめの窓の値が 8.1 の応答にない・「開いた回」の照らし・始末の窓、architect M1〜M3＝段で割る規則を正本の節に反映・段の数え方・受付一覧の件数の読み直し）。developer #541 の K-10 の直しが終わりしだい、ux-designer を1回で起動して全員の指摘をまとめて直させる（同じブランチに同時に動かさない）。CI の実行機が混み、CI が長く pending になる。レビュー担当が `gh pr comment` を投稿できない件（本文の行頭の `#`）は #811 に再発を書き、起動の指示で `--body-file` を指定して回避している。
+担当（12-17 15:26 UTC、4/5）：developer #545（続き。先端 afb99a5a の上。3時間。opus・high。区切りごとにプッシュ。関門の行 `DatabasePrivilegeRules.cs` は PR の後に devops が同じブランチへ足す）、developer #534（続き。15:23 UTC 起動。opus・high・90分・pr。前の担当がプッシュした feat/534-lab-results-screens の先端 f2fa4087 の上で verify を通して PR にする）、developer #541（PR #913 の CI の直し：`kTargets.ts` に K-10 を足す。sonnet・30分・push）、qa #910（M3-12a の受入テスト。PR #914 を出した（先端 7ebb249c。終わりの検査中）。実装前の確かめ（security-reviewer。分離・権限・追記だけが中心なので）を 15:48 UTC に起動済み。「足りる」が付いたら、その先端の上に実装の PR を作る（関門の行は devops）。#911 は Orders の画面が落ち着いてから）。PR #913 の最初のレビュー（臨床安全・architect）は2者とも「要修正」で終了・ack 済み（必須：臨床安全 S1〜S4＝分量欄の文字切れ・確かめの窓の値が 8.1 の応答にない・「開いた回」の照らし・始末の窓、architect M1〜M3＝段で割る規則を正本の節に反映・段の数え方・受付一覧の件数の読み直し）。developer #541 の K-10 の直しが終わりしだい、ux-designer を1回で起動して全員の指摘をまとめて直させる（同じブランチに同時に動かさない）。CI の実行機が混み、CI が長く pending になる。レビュー担当が `gh pr comment` を投稿できない件（本文の行頭の `#`）は #811 に再発を書き、起動の指示で `--body-file` を指定して回避している。
 
 - **#534（M3-05、リスクA）**：実装 PR #874 を取り込み済み（3e366ef。サーバー側と画面の LX・LR・LC）。推奨は全部 #534 に申し送り済み。#534 は開いたまま（`status:ready`）。残りの画面（LP・件数と知らせ・LH・グラフ・項目ごと・LR の入口、管理栄養士が 7.2 を読めない点。セキュリティ R5）は developer で、同じモジュールの #887 の後に着手する（同時に動かさない）。developer #534 を起動済み（14:17 UTC。opus・high・3時間。画面を区切って PR にしてよい）。古い作業コピー w-20261217T114148Z-developer-874（未追跡の `.work-874/` あり）がブランチ feat/534-lab-results-review を使用中なので、新しい担当には別のブランチ名を伝えた。
 - **#539（M3-10、リスクA）**：バックエンド（NV-a〜NV-c）は PR #887 で取り込み済み（12-17 14:19 UTC）、#880 は閉じた。画面（設計メモ `next-visit-guide.md` 14節。画面の設計は済み）が残るので #539 は `status:ready` で開いたまま。画面の実装は #534 の残りの画面と同じ Orders なので、#534 の後。推奨は #539 に申し送り済み（HZ-010・HZ-545 の直しは analyst、書き出しの値の範囲の試験は画面の PR のとき）。本番前 #908、改善候補 #909。`scripts/ticket-metrics.sh` は #539 を閉じる周に。重い試験の枠が権限の確かめで止まる点は #811。
