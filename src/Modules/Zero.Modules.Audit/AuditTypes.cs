@@ -545,6 +545,9 @@ public sealed class AuditTargetType
     /// <summary>継続管理の設定の変更の記録（care.setting_change の行。#273）。</summary>
     public static readonly AuditTargetType CareSettingChange = new("care_setting_change");
 
+    /// <summary>Orders の設定の変更の記録（orders.setting_change の行。#534、docs/specs/lab-results-review.md 5.6）。</summary>
+    public static readonly AuditTargetType OrdersSettingChange = new("orders_setting_change");
+
     private AuditTargetType(string code) => Code = code;
 
     public string Code { get; }

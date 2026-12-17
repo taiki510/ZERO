@@ -163,6 +163,11 @@ internal static class DatabasePrivilegeManifest
         ["orders.lab_result_unlink_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.lab_result_import_rejection_report"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.lab_result_blocked_correction_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // Orders の設定（#534、lab-results-review.md 5.6。care.setting・care.setting_change と同じ形）。いまの値は書き換える。変更の記録は追記だけ（トリガーも拒む）。
+        // 変更の記録の性格は care.setting_change と同じ「確定版」にするのが筋だが、正本の関門のファイル DatabasePrivilegeRules.cs にまだ載っていないので、
+        // ここは性格なしの写し（基盤担当が関門のファイルに ["orders.setting_change"] = ["finalized"] を足すときに、ここにも [Finalized] を付ける）。
+        ["orders.setting"] = new("SELECT", "INSERT", "UPDATE"),
+        ["orders.setting_change"] = new("SELECT", "INSERT"),
         // 栄養指導の依頼（#537、docs/specs/lab-orders-and-nutrition-requests.md 5.1・5.5節）。依頼・確定した版・取消・受け付けは追記だけ（OrdersModule.AppendOnlyTables と同じ）。
         // 下書きは書き換えるが消させない。性格（依頼・版・取消・受け付けは「確定版・保存期間あり」、下書きは「保存期間あり」）の正本は関門のファイル
         // DatabasePrivilegeRules.cs で、ここはその写し（PR #743 で両方に載せた）。

@@ -274,8 +274,8 @@ internal static partial class LabResultsEndpoints
     }
 
     private static async Task<IResult> PendingAsync(
-        string? scope, int? limit, LabResultStore store, IPatientDirectory patients, IStaffDirectory staffDirectory, IUnitOfWork unitOfWork, IAuditRecorder recorder,
-        CancellationToken ct)
+        string? scope, int? limit, LabResultStore store, OrdersSettingStore settings, IPatientDirectory patients, IStaffDirectory staffDirectory, IUnitOfWork unitOfWork,
+        IAuditRecorder recorder, CancellationToken ct)
     {
         scope ??= "mine";
         if (scope is not ("mine" or "all") || limit is < 1 or > 500)
@@ -293,7 +293,8 @@ internal static partial class LabResultsEndpoints
             .Distinct().Select(PatientId.From).ToList();
         var banners = await patients.GetBannersAsync(patientIds, ct);
         var names = await StaffRefsAsync(staffDirectory, page.Select(r => r.Summary.ReviewerStaffId).Concat(unlinkNotices.Select(n => n.UnlinkedBy)), ct);
-        int? highlightAfterDays = null; // 設定 orders.lab_review.highlight_after_days の読み（5.6）はまだ作っていない。既定は値なし＝目立たせない
+        // 目立たせる日数（5.6）。既定は値なし＝目立たせない。保存値が読めなければ値なしに倒し、出どころ failSafe を応答に出す（ADR-0014。画面が読めないことを示す）。
+        var (highlightAfterDays, highlightSource) = await settings.ReadHighlightAfterDaysAsync(ct);
         var items = page.Select(r =>
         {
             var s = r.Summary;
@@ -331,6 +332,7 @@ internal static partial class LabResultsEndpoints
             ["totalCount"] = rows.Count,
             ["urgentCount"] = rows.Count(r => r.Summary.HasUrgentFlag),
             ["highlightAfterDays"] = highlightAfterDays,
+            ["highlightAfterDaysSource"] = OrdersSettingKeys.SourceName(highlightSource),
             ["items"] = items,
         };
         if (scope == "all")

@@ -110,6 +110,10 @@ public static class OrdersModule
         // 検査結果の取り込みと照合（#533、docs/specs/lab-results-import.md）。
         services.AddScoped<LabResultStore>();
         services.AddScoped<IPatientTimelineSource, LabReportTimelineSource>(); // 検査結果（#534、lab-results-review.md 6.8）
+        // Orders の設定（目立たせる日数。lab-results-review.md 5.6）。Access の仮の置き場所 /api/settings が Kernel の口を通して使う。
+        services.AddScoped<OrdersSettingStore>();
+        services.AddScoped<Zero.Kernel.Settings.ITenantSettingWriter>(sp => sp.GetRequiredService<OrdersSettingStore>());
+        services.AddScoped<Zero.Kernel.Settings.ITenantSettingListing>(sp => sp.GetRequiredService<OrdersSettingStore>());
         // 栄養指導の依頼と管理栄養士の一覧（#537、docs/specs/lab-orders-and-nutrition-requests.md）：受付の取消の口（生きている依頼がある。6.5節）。
         // 記録の確定の口は上の OrderDraftsOfEncounter がまとめて返す。
         services.AddScoped<NutritionRequestStore>();

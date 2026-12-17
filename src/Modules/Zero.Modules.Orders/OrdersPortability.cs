@@ -232,7 +232,7 @@ internal sealed partial class OrdersPortableSection(
         MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Cancellation, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion,
         DiseaseCancellationItem,
         LabSet, LabSetItem, LabOrder, LabContent, LabItem, LabDraft, LabVersion, LabCancellation, LabSource, LabImport, LabReport, LabResult, LabLink, LabUnlink,
-        LabRejection, LabCorrection, LabReview, LabReviewItem, LabUnlinkAck, LabRejectionReport, LabBlockedAck, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
+        LabRejection, LabCorrection, LabReview, LabReviewItem, LabUnlinkAck, LabRejectionReport, LabBlockedAck, SettingChange, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
     ];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
@@ -284,6 +284,7 @@ internal sealed partial class OrdersPortableSection(
             """, cancellationToken);
         await ExportDiseasesAsync(writer, cancellationToken);
         await ExportLabAsync(writer, cancellationToken);
+        await ExportSettingsAsync(writer, cancellationToken);
         await ExportNutritionAsync(writer, cancellationToken);
     }
 
@@ -968,6 +969,7 @@ internal sealed partial class OrdersPortableSection(
 
         await ImportDiseasesAsync(reader, releases, cancellationToken);
         await ImportLabAsync(reader, releases, cancellationToken);
+        await ImportSettingsAsync(reader, cancellationToken);
         await ImportNutritionAsync(reader, cancellationToken);
     }
 

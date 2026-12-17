@@ -155,6 +155,9 @@ internal static class TenantExportTableCatalog
         ["orders.lab_result_unlink_ack"] = Same("orders.lab_result_unlink_ack"),
         ["orders.lab_result_import_rejection_report"] = Same("orders.lab_result_import_rejection_report"),
         ["orders.lab_result_blocked_correction_ack"] = Same("orders.lab_result_blocked_correction_ack"),
+        // Orders の設定（#534、lab-results-review.md 5.6・12節。継続管理の前例どおり、変更の記録を書き出し、いまの値は作り直す）
+        ["orders.setting"] = Rebuilt,
+        ["orders.setting_change"] = Same("orders.setting_change"),
         // 栄養指導の依頼（#537）。範囲の外のまま #733 より先に main に入ったので、#733 で検査と一緒に入れた（tenant-export.md 20節、#733 の受入条件1。PR #766 の PM の回答）
         ["orders.nutrition_request"] = Same("orders.nutrition_request"),
         ["orders.nutrition_request_draft"] = Same("orders.nutrition_request_draft"),

@@ -210,7 +210,6 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
     }
 
     [Fact]
-    [Trait("Status", "Pending")] // 設定 orders.lab_review.highlight_after_days の置き場が決まっていない（#534 の【相談】architect）
     [Trait("Req", "REQ-604-5")]
     public async Task LV11_with_the_setting_7_a_report_becomes_overdue_on_day_7_and_not_on_day_6()
     {

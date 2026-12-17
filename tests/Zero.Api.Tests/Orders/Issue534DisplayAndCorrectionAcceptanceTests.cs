@@ -89,7 +89,6 @@ public sealed partial class Issue534DisplayAndCorrectionAcceptanceTests : Issue5
 
     [Fact]
     [Trait("Req", "CASE-01-S3")]
-    [Trait("Status", "Pending")] // 設定 orders.lab_review.highlight_after_days の置き場（設定の一覧への載せ方）が決まっていない（#534 の【相談】architect）
     [Trait("Req", "REQ-603-4")]
     public async Task LV3_responses_have_no_target_value_converted_value_or_difference_fields_and_no_setting_compares_lab_values_with_a_threshold()
     {
