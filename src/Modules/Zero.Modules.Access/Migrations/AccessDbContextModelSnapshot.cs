@@ -18,7 +18,7 @@ namespace Zero.Modules.Access.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("access")
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -162,6 +162,97 @@ namespace Zero.Modules.Access.Migrations
                     b.ToTable("authorization_denial", "access", t =>
                         {
                             t.HasCheckConstraint("ck_authorization_denial_operation", "operation ~ '^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)*$' AND char_length(operation) <= 100");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.FacilityProfileVersionRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Address")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("address");
+
+                    b.Property<string>("InstitutionCode")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("institution_code");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<string>("Phone")
+                        .HasColumnType("text")
+                        .HasColumnName("phone");
+
+                    b.Property<string>("PrefectureCode")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("prefecture_code");
+
+                    b.Property<int?>("PrevVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("prev_version");
+
+                    b.Property<DateTimeOffset>("RecordedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("recorded_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("RecordedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recorded_by");
+
+                    b.Property<Guid>("RequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("request_id");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id")
+                        .HasName("pk_facility_profile_version");
+
+                    b.HasAlternateKey("TenantId", "Version")
+                        .HasName("ak_facility_profile_version_tenant_id_version");
+
+                    b.HasIndex("TenantId", "PrevVersion")
+                        .HasDatabaseName("ix_facility_profile_version_tenant_id_prev_version");
+
+                    b.HasIndex("TenantId", "RequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_facility_profile_version_tenant_id_request_id");
+
+                    b.ToTable("facility_profile_version", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_facility_profile_version_address", "char_length(address) BETWEEN 1 AND 200 AND btrim(address, ' 　') <> '' AND address !~ '[[:cntrl:]]'");
+
+                            t.HasCheckConstraint("ck_facility_profile_version_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("ck_facility_profile_version_institution_code", "institution_code ~ '^[0-9]{7}$'");
+
+                            t.HasCheckConstraint("ck_facility_profile_version_name", "char_length(btrim(name, ' 　')) BETWEEN 1 AND 100 AND name !~ '[[:cntrl:]]'");
+
+                            t.HasCheckConstraint("ck_facility_profile_version_phone", "phone IS NULL OR phone ~ '^[0-9]{2,5}-[0-9]{1,4}-[0-9]{3,4}$'");
+
+                            t.HasCheckConstraint("ck_facility_profile_version_prefecture_code", "prefecture_code ~ '^(0[1-9]|[1-3][0-9]|4[0-7])$'");
+
+                            t.HasCheckConstraint("ck_facility_profile_version_prev_version_chain", "prev_version IS NULL OR prev_version = version - 1");
+
+                            t.HasCheckConstraint("ck_facility_profile_version_prev_version_first", "(version = 1) = (prev_version IS NULL)");
+
+                            t.HasCheckConstraint("ck_facility_profile_version_version", "version >= 1");
                         });
                 });
 
@@ -612,6 +703,16 @@ namespace Zero.Modules.Access.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_authorization_denial_user_account_tenant_id_actor_user_id");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.FacilityProfileVersionRecord", b =>
+                {
+                    b.HasOne("Zero.Modules.Access.FacilityProfileVersionRecord", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "PrevVersion")
+                        .HasPrincipalKey("TenantId", "Version")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_facility_profile_version_facility_profile_version_tenant_id");
                 });
 
             modelBuilder.Entity("Zero.Modules.Access.PasswordResetRecord", b =>
