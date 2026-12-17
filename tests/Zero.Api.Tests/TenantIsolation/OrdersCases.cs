@@ -860,3 +860,69 @@ internal sealed class AcceptNutritionRequestCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.PostAsJsonAsync($"/api/nutrition-requests/{Guid.NewGuid()}/accept", new { requestId = Guid.NewGuid(), patientId = Guid.NewGuid(), expectedVersionId = Guid.NewGuid() }, ct);
 }
+
+// 次回の目安の記録・取り除き・読みと「目安はあるが予約がない」の一覧（#539、docs/specs/next-visit-guide.md 7.1）の分離の事例。分離そのものの確かめ
+// （別の医療機関の受付の読み・書きが実在しない受付と同じ 404、一覧・受付一覧に別の医療機関の目安・予約が出ない）は
+// Orders/Issue539UnbookedListAcceptanceTests.cs の NV12_REQ703_… と Orders/Issue539PriorGuideAcceptanceTests.cs の NV21_… が、表の行単位の分離が有効なことは TenantCatalogTests が確かめる。
+// ResourceIds のキー：encounter（Bの受付）、patient（Bの患者）。
+
+internal sealed class ReadNextVisitGuideCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/next-visit-guide";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{b.ResourceIds["encounter"]}/next-visit-guide?patientId={b.ResourceIds["patient"]}", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{Guid.NewGuid()}/next-visit-guide?patientId={Guid.NewGuid()}", ct);
+}
+
+internal sealed class RecordNextVisitGuideCase : ITenantIsolationCase
+{
+    public string Method => "PUT";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/next-visit-guide";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PutAsJsonAsync($"/api/encounters/{b.ResourceIds["encounter"]}/next-visit-guide", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PutAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/next-visit-guide", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) => new
+    {
+        requestId = Guid.NewGuid(), patientId = patient, expectedVersionNumber = (int?)null, basis = "weeks", intervalCount = 4,
+    };
+}
+
+internal sealed class RemoveNextVisitGuideCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/next-visit-guide/remove";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{b.ResourceIds["encounter"]}/next-visit-guide/remove", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/next-visit-guide/remove", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) => new
+    {
+        requestId = Guid.NewGuid(), patientId = patient, expectedVersionNumber = 1, cause = "mixup", reason = "架空の理由：取り違え",
+    };
+}
+
+internal sealed class UnbookedNextVisitGuidesCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/next-visit-guides/unbooked";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/next-visit-guides/unbooked", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}

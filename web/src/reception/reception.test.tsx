@@ -485,7 +485,7 @@ describe('画面R2：受付を作る（REQ-103 の2〜4・6・7、visit-flow.md 
 
     expect(await within(panel).findByText(/本日すでに同じ診療科（内科）の受付があります（09:12 受付）/)).toBeTruthy()
     const reason = within(panel).getByLabelText(/二つ目の受付を作るときは/)
-    expect(document.activeElement).toBe(reason)
+    await vi.waitFor(() => expect(document.activeElement).toBe(reason))
     const button = within(panel).getByRole('button', { name: '理由を付けて受付する' }) as HTMLButtonElement
     expect(button.disabled).toBe(true)
     expect((within(panel).getByRole('radio', { name: '内科' }) as HTMLInputElement).checked).toBe(true)

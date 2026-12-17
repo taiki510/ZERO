@@ -47,6 +47,9 @@ public static class ReceptionModule
         services.AddScoped<ReceptionSettingStore>();
         services.AddScoped<Zero.Kernel.Settings.ITenantSettingWriter>(sp => sp.GetRequiredService<ReceptionSettingStore>());
         services.AddScoped<Zero.Kernel.Settings.ITenantSettingListing>(sp => sp.GetRequiredService<ReceptionSettingStore>());
+        // 次回の目安の判定のための予約・受付の事実の読み（#539、next-visit-guide.md 4.2）。受付一覧の「次の予約」も同じ定義で読む。
+        services.AddScoped<NextVisitFactsStore>();
+        services.AddScoped<INextVisitFacts>(sp => sp.GetRequiredService<NextVisitFactsStore>());
         services.AddScoped<StandardApiReceptionReads>();
         services.AddScoped<IStandardApiAppointmentReads>(sp => sp.GetRequiredService<StandardApiReceptionReads>());
         services.AddScoped<IStandardApiEncounterReads>(sp => sp.GetRequiredService<StandardApiReceptionReads>());

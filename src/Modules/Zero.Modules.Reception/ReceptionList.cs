@@ -19,7 +19,7 @@ namespace Zero.Modules.Reception;
 /// </summary>
 internal sealed class ReceptionListBuilder(
     EncounterStore store, IPatientDirectory patients, IStaffDirectory staff, IEncounterBillingStatusSource billing, IEncounterRecordStateSource recordStates,
-    IEncounterOrderStateSource orderStates, IEnumerable<IEncounterRevertBlockers> blockers, ReceptionSettingStore settings)
+    IEncounterOrderStateSource orderStates, IEnumerable<IEncounterRevertBlockers> blockers, ReceptionSettingStore settings, NextVisitFactsStore nextVisits)
 {
     /// <summary>版を作る直列化（応答と同じ Web の既定。キーの名前は組み立てで決めている）。</summary>
     private static readonly JsonSerializerOptions VersionJson = new(JsonSerializerDefaults.Web);
@@ -42,6 +42,7 @@ internal sealed class ReceptionListBuilder(
         var records = await recordStates.GetAsync(rows.Select(r => r.e.Id).ToList(), ct);
         var orders = await ReceptionEndpoints.OrderStatesAsync(store, orderStates, summaries, ct);
         var insurance = await EncounterInsuranceReads.SummariesAsync(store.Db, rows.Select(r => r.e.Id).ToList(), ct);
+        var nextAppointments = await ReceptionEndpoints.NextAppointmentsAsync(nextVisits, summaries, ct);
 
         // 手での戻し（4.2・4.5・7.1）：遷移の事実は Reception の行だけで決め、会計連携の止めは戻せる行だけに聞く（ロックは取らない。操作はロックの下でやり直す）。
         var facts = await RevertRules.FactsAsync(store.Db, rows.Select(r => r.e.Id).ToList(), ct);
@@ -92,6 +93,11 @@ internal sealed class ReceptionListBuilder(
 
                 // 「本日の検査あり」の数（REQ-410 の5、lab-orders-and-nutrition-requests.md 6.6）。検査の名前は返さない（医事職員も見る）。取消した受付は0。
                 labDueCount = r.Status != EncounterStatusCodes.Cancelled && orders.TryGetValue(r.e.Id, out var ol) ? ol.LabDueCount : 0,
+
+                // 次回の目安の要約・「次回の検査あり」・次の予約（#539、next-visit-guide.md 6.5）。メモの中身・検査の名前は返さない。取消した受付は出さない。
+                nextVisitGuide = r.Status != EncounterStatusCodes.Cancelled && orders.TryGetValue(r.e.Id, out var og) ? ReceptionEndpoints.NextVisitGuideJson(og.NextVisitGuide) : null,
+                nextVisitLabCount = r.Status != EncounterStatusCodes.Cancelled && orders.TryGetValue(r.e.Id, out var on) ? on.NextVisitLabCount : 0,
+                nextAppointment = nextAppointments.TryGetValue(r.e.Id, out var na) ? ReceptionEndpoints.NextAppointmentJson(na) : null,
 
                 // 処方の印（#540、prescriptions.md 15.7）：処方はすべて取消（診察終了・会計待ち・戻した診察中）、処方の訂正中、処方箋の再発行が要る。
                 prescriptionsAllCancelled = (r.Status is EncounterStatusCodes.ExaminationFinished or EncounterStatusCodes.AwaitingBilling || revertedFromFinished)

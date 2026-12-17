@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：画面 PS「処方箋」（#541）訂正の後、刷り待ちと古い紙の始末</title>
+<link rel="stylesheet" href="ps.css">
+</head>
+<body>
+<!--
+  docs/specs/prescription-slips.md 17.2 の見本。D0 = 2026/12/17 10:20、医事職員（架空 事務子）。
+  場面：09:50 に第1回（第1版）を刷り、09:52 に渡したと記録した。10:05 に医師が処方を第2版に訂正した。
+  左の面：処方 第2版、刷れない理由なし、知らせ2つ（古い紙の始末・刷り待ち）、発行した紙1枚（古い版の紙）。
+  右の面：第2版の印刷の前の見本。医事職員なので［この版の処方箋を出さないと記録する］は出さない（医師だけ。17.5）。
+  値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="k">患者ID</span><span class="pid mono">0000101</span><span>カクウ ハルコ</span><span class="name">架空 春子</span><span>1958/03/14（満68歳）</span><span>女</span></div>
+    <div class="marks"><span class="mark">同じ読みの患者あり</span><span class="mark allergy">アレルギー：あり（薬）</span><span class="stamp sub">10:18 時点</span></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">処方箋の対応待ち（2件）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者：架空 春子（0000101）</h2>
+        <ul>
+          <li><a href="#">患者の基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a>
+            <ul class="indent">
+              <li><a href="#">会計連携</a></li>
+              <li><a href="#" aria-current="page">処方箋</a></li>
+            </ul>
+          </li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>処方箋</h1>
+        <span><b>架空 春子</b>（患者ID <span class="mono">0000101</span>）</span>
+        <span>本日 09:55 受付　糖尿病内科　担当 架空 一郎</span>
+        <span class="spacer"></span>
+        <span class="sub">10:20 時点の内容</span><button>読み直す</button>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="ps-grid">
+          <section class="pane" aria-label="この受付の院外処方">
+            <div class="tabs"><span>この受付の院外処方（1件）</span></div>
+            <div class="content">
+              <div class="rx-head"><h2>処方 第2版（院外）</h2><span class="sub">確定 10:05 架空 一郎（第1版を訂正）</span></div>
+              <div><b>刷れない理由：なし</b></div>
+              <div class="notice caution"><b>注意</b> 処方が第2版に訂正され、第1回の紙は古い版の紙になりました。患者が持ち帰りました（交付 09:52 架空 事務子）。薬局に連絡し、［始末を記録する］で記録してください。</div>
+              <div class="notice caution"><b>注意</b> 訂正の後の版（第2版）の処方箋をまだ刷っていません。刷るか出さないかを医師に確かめてください。</div>
+              <h3 class="group">発行した紙（1枚）</h3>
+              <div class="slips">
+                <div class="slip-row outdated">
+                  <div class="l1"><b>第1回</b><span>版1</span><span>発行 12/17 09:50 架空 事務子</span><span>発行の番号 <span class="mono">3F9A21C0-1</span></span></div>
+                  <div class="l2"><span>状態：<span class="slip-state">古い版の紙（始末が要る）</span></span><span>交付：記録あり 09:52 架空 事務子</span><span>始末：―</span><span class="spacer"></span><button class="primary">始末を記録する</button><button>控えを見る</button></div>
+                </div>
+              </div>
+            </div>
+          </section>
+          <section class="pane" aria-label="印刷の前の見本">
+            <div class="tabs"><span>印刷の前の見本</span></div>
+            <div class="content">
+              <div class="preview-wrap">
+                <span class="ptitle">印刷の前の見本（まだ発行していません）　処方 第2版　A5 で1枚</span>
+                <div class="sheet">
+                  <div class="title">処方箋<small>（この処方箋は、どの保険薬局でも有効です。）</small></div>
+                  <table>
+                    <colgroup><col class="c22"><col><col class="c26"><col></colgroup>
+                    <tr><th>公費負担者番号</th><td></td><th>保険者番号</th><td class="mono">06139999</td></tr>
+                    <tr><th>公費負担医療の受給者番号</th><td></td><th>記号・番号</th><td class="mono">架空12・3456（枝番）01</td></tr>
+                  </table>
+                  <table>
+                    <colgroup><col class="c9"><col><col class="c22"><col></colgroup>
+                    <tr><th rowspan="3">患者</th><td><span class="pname">架空 春子</span></td><th>保険医療機関の所在地及び名称</th><td>架空県架空市架空町1-1　架空内科クリニック</td></tr>
+                    <tr><td>昭和33年3月14日（1958年）（満68歳）　女</td><th>電話番号</th><td class="mono">000-0000-0000</td></tr>
+                    <tr><td>区分：被保険者</td><th>保険医氏名</th><td>架空 一郎<span class="seal">印</span></td></tr>
+                    <tr><th colspan="2">都道府県番号 13　点数表番号 1　医療機関コード 0000000</th><th>交付年月日</th><td>令和8年12月17日</td></tr>
+                  </table>
+                  <div class="rx-area">
+                    <div class="flags">変更不可（医療上必要）・患者希望（空）　　処方</div>
+                    <div class="rx-line"><div class="r1"><span>1) 架空インスリン注 300単位キット</span><span class="qty">投与総量 3キット（製剤量）</span></div><div class="r2">1回 朝6単位・昼4単位・夕8単位（製剤量）　1日3回 毎食直前　28日分</div></div>
+                    <div class="rx-line"><div class="r1"><span>2) 架空メトホル錠 250mg</span><span class="qty">1日分量 500mg【原薬量】</span></div><div class="r2">1回250mg【原薬量】　1日2回 朝夕食後　28日分</div></div>
+                    <div class="rx-blank"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line x1="0" y1="100" x2="100" y2="0"/></svg><span>以下余白</span></div>
+                  </div>
+                  <table><colgroup><col class="c12"><col></colgroup><tr><th>備考</th><td>処方の訂正による再発行。先に発行した処方箋は使用しないでください。</td></tr></table>
+                  <div class="margin"><span>患者番号 <span class="mono">0000101</span></span><span>発行の番号（発行のときに決まる）</span><span class="spacer"></span><span>1枚中1枚目</span></div>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <span class="target">対象：処方 第2版（院外）　訂正の後の版の第1枚</span>
+        <span class="spacer"></span>
+        <button class="primary">内容を確かめて印刷する</button>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

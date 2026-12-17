@@ -179,6 +179,15 @@ public sealed partial class AuditAction
     public static readonly AuditAction NutritionRequestCancelled = Define("nutrition_request.cancelled", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction NutritionRequestAccepted = Define("nutrition_request.accepted", ChainKind.Audit, requiresPatient: true);
 
+    // 次回の目安（#539、docs/specs/next-visit-guide.md 8.2節）。患者IDは目安の行（受付から写した値）から取る。メモ・取り除きの理由は入れない。
+    public static readonly AuditAction NextVisitGuideRecorded = Define("next_visit_guide.recorded", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction NextVisitGuideRemoved = Define("next_visit_guide.removed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction NextVisitGuideViewed = Define("next_visit_guide.viewed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction NextVisitGuideUnbookedListViewed = Define("next_visit_guide.unbooked_list_viewed", ChainKind.Audit);
+
+    // 医療機関の届け出た情報の版の記録（#910、docs/specs/prescription-slips.md 9.2）。患者を持たない。対象は版の行。名称・所在地・電話などの値は入れない。
+    public static readonly AuditAction FacilityProfileRecorded = Define("facility.profile_recorded", ChainKind.Audit);
+
     // 検査のセット（#532、8節）。患者を持たない。対象はセット（名前・項目はセットの行にある）。
     public static readonly AuditAction LabSetCreated = Define("lab_set.created", ChainKind.Audit);
     public static readonly AuditAction LabSetUpdated = Define("lab_set.updated", ChainKind.Audit);
@@ -469,6 +478,15 @@ public sealed class AuditTargetType
     /// <summary>栄養指導の依頼の確定した版（orders.nutrition_request_version の行。#537）。</summary>
     public static readonly AuditTargetType NutritionRequestVersion = new("nutrition_request_version");
 
+    /// <summary>次回の目安（orders.next_visit_guide の行。#539）。</summary>
+    public static readonly AuditTargetType NextVisitGuide = new("next_visit_guide");
+
+    /// <summary>次回の目安の版（orders.next_visit_guide_version の行。#539）。</summary>
+    public static readonly AuditTargetType NextVisitGuideVersion = new("next_visit_guide_version");
+
+    /// <summary>医療機関の届け出た情報の版（access.facility_profile_version の行。#910、docs/specs/prescription-slips.md 9.2）。</summary>
+    public static readonly AuditTargetType FacilityProfileVersion = new("facility_profile_version");
+
     /// <summary>管理栄養士の一覧の閲覧（対象のIDは患者ID。中身を入れた行の患者ごとに1件。lab-orders-and-nutrition-requests.md 6.8 の6、#537）。</summary>
     public static readonly AuditTargetType NutritionWorklist = new("nutrition_worklist");
 
@@ -553,7 +571,7 @@ public sealed class AuditTargetType
     /// <summary>継続管理の設定の変更の記録（care.setting_change の行。#273）。</summary>
     public static readonly AuditTargetType CareSettingChange = new("care_setting_change");
 
-    /// <summary>Orders の設定の変更の記録（orders.setting_change の行。#534、docs/specs/lab-results-review.md 5.6）。</summary>
+    /// <summary>Orders の設定の変更の記録（orders.setting_change の行。#534、docs/specs/lab-results-review.md 5.6。#539 の次回の目安の設定も同じ）。</summary>
     public static readonly AuditTargetType OrdersSettingChange = new("orders_setting_change");
 
     private AuditTargetType(string code) => Code = code;

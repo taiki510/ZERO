@@ -52,7 +52,7 @@ internal sealed partial class OrdersPortableSection
                 throw row.Violation("key", SettingInvalidRule);
             }
 
-            if (!SettingValueReadable(row.NullableText("value")))
+            if (!SettingValueReadable(row.Text("key"), row.NullableText("value")))
             {
                 throw row.Violation("value", SettingInvalidRule);
             }
@@ -121,7 +121,8 @@ internal sealed partial class OrdersPortableSection
         }
     }
 
-    private static bool SettingValueReadable(string? stored)
+    /// <summary>キーごとの定義で値を確かめる（目立たせる日数は 1〜90、次回の目安の「過ぎた」の日数は 1〜365。<see cref="OrdersSettingKeys.TryParse"/>）。</summary>
+    private static bool SettingValueReadable(string key, string? stored)
     {
         if (stored is null)
         {
@@ -131,7 +132,7 @@ internal sealed partial class OrdersPortableSection
         try
         {
             using var document = JsonDocument.Parse(stored);
-            return OrdersSettingKeys.TryParseHighlightAfterDays(document.RootElement, out _, out _);
+            return OrdersSettingKeys.TryParse(key, document.RootElement, out _, out _);
         }
         catch (JsonException)
         {

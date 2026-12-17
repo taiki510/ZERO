@@ -26,6 +26,10 @@ internal static class DatabasePrivilegeRules
             ["audit.chain_checkpoint"] = ["audit"],
             ["audit.setting_change"] = ["audit"],
 
+            // 医療機関の届け出た情報の版（#910、docs/specs/prescription-slips.md 5.1・5.7、ADR-0056 の決定4）。追記だけで、確定版・保存期間あり
+            // （移行 20261217163618_FacilityProfileVersions が zero_app に SELECT・INSERT だけを与える）。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
+            ["access.facility_profile_version"] = ["finalized", "retention"],
+
             // 患者と基本情報の版・印などの記録（#87、docs/specs/patients.md 4節）。行を書き換え・削除させない（REQ-201 の2、REQ-208 の1・4、REQ-209 の6）。
             ["patients.patient"] = ["finalized", "retention"],
             ["patients.demographics_version"] = ["finalized", "retention"],
@@ -63,6 +67,10 @@ internal static class DatabasePrivilegeRules
             ["reception.encounter_insurance_selection"] = ["finalized", "retention"],
             ["reception.encounter_insurance_selection_member"] = ["finalized", "retention"],
             ["reception.encounter_eligibility_check"] = ["finalized", "retention"],
+
+            // 受付の設定（状態の表示名）の変更の記録（#545、reception-list-remaining.md 6.3）。追記だけで、billing_link.setting_change・care.setting_change と
+            // 同じく確定版だけ（保存期間は M5 の要求で決める）。
+            ["reception.setting_change"] = ["finalized"],
 
             // 診療録の記録・下書き・確定した版（#245、docs/specs/visit-flow.md 5.2節、ADR-0024）。記録と確定した版は追記だけ（REQ-320 の3）。
             // 下書きは書き換えるが消させない。
@@ -143,6 +151,9 @@ internal static class DatabasePrivilegeRules
             ["orders.nutrition_request_version"] = ["finalized", "retention"],
             ["orders.nutrition_request_cancellation"] = ["finalized", "retention"],
             ["orders.nutrition_request_acceptance"] = ["finalized", "retention"],
+            // 次回の目安（#539、docs/specs/next-visit-guide.md 5節、ADR-0051）。目安と目安の版は追記だけ（検査の指示・栄養指導の依頼と同じ）。
+            ["orders.next_visit_guide"] = ["finalized", "retention"],
+            ["orders.next_visit_guide_version"] = ["finalized", "retention"],
 
             // 会計連携の台帳と患者の対応（#246、docs/specs/visit-flow.md 5.3節）。追記だけ（REQ-501 の4）。いまの対応は M3 で付け替える（UPDATE を足す）が消させない。
             ["billing_link.patient_link"] = ["finalized", "retention"],

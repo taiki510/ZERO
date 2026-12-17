@@ -72,6 +72,8 @@ internal static class TenantExportTableCatalog
         ["access.auth_setting"] = Excluded("settings"),
         ["access.permission_setting"] = Excluded("settings"),
         ["access.permission_setting_change"] = Excluded("settings"),
+        // 医療機関の届け出た情報の版（#910、prescription-slips.md 13節。tenant-export.md 22節、形の版20）。全列を書き出す。
+        ["access.facility_profile_version"] = Same("access.facility_profile_version"),
 
         ["audit.__ef_migrations_history"] = NotTenantData(Migrations),
         ["audit.audit_entry"] = Same("audit.audit_entry"), // 記録庫として（4.1節）
@@ -109,7 +111,7 @@ internal static class TenantExportTableCatalog
         ["reception.encounter_insurance_selection"] = Same("reception.encounter_insurance_selection"),
         ["reception.encounter_insurance_selection_member"] = Same("reception.encounter_insurance_selection_member"),
         ["reception.encounter_eligibility_check"] = Same("reception.encounter_eligibility_check"),
-        ["reception.setting_change"] = Same("reception.setting_change"), // 受付の設定（状態の表示名）の変更の記録（#545。形の版19）
+        ["reception.setting_change"] = Same("reception.setting_change"), // 受付の設定（状態の表示名）の変更の記録（#545。形の版21）
 
         ["records.__ef_migrations_history"] = NotTenantData(Migrations),
         ["records.clinical_record"] = Same("records.clinical_record"),
@@ -177,6 +179,10 @@ internal static class TenantExportTableCatalog
         ["orders.disease_content_modifier"] = Same("orders.disease_content_modifier"),
         ["orders.disease_version"] = Same("orders.disease_version"),
         ["orders.disease_cancellation"] = Same("orders.disease_cancellation"), // 病名の取消（#470、diseases.md 15.9）
+        // 次回の目安と版（#539、next-visit-guide.md 5.5。tenant-export.md 21節、形の版19）。設定 orders.next_visit_guide.overdue_after_days の置き場所
+        // orders.setting・orders.setting_change は #534 の行（上）のとおり書き出す。
+        ["orders.next_visit_guide"] = Same("orders.next_visit_guide"),
+        ["orders.next_visit_guide_version"] = Same("orders.next_visit_guide_version"),
 
         ["billing_link.__ef_migrations_history"] = NotTenantData(Migrations),
         ["billing_link.patient_link"] = Same("billing_link.patient_link"),

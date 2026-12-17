@@ -179,9 +179,14 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
     else firstRef.current?.focus()
   }, [options, needsAck, needsBirth, choices.length, appointment])
 
+  // 理由の欄は送信中（locked）だと disabled で、フォーカスを受けられない。409 の結果が先に描画され
+  // phase が 'input' に戻るのが後になる順序でも移るよう、入力に戻ったときに、この 409 ごとに1回だけ移す。
+  const focusedSameDay = useRef<typeof sameDay>(null)
   useEffect(() => {
-    if (sameDay !== null) reasonRef.current?.focus()
-  }, [sameDay])
+    if (sameDay === null || locked || focusedSameDay.current === sameDay) return
+    focusedSameDay.current = sameDay
+    reasonRef.current?.focus()
+  }, [sameDay, locked])
 
   const empty = options !== null && (options.departments.length === 0 || options.physicians.length === 0)
 

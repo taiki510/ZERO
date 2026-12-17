@@ -136,12 +136,18 @@ internal static class DevelopmentSeed
         // 会計連携の医師・診療科の対応（billing-link-m3.md 6.1、#427）：来院の送信は対応がないと 409 なので、医師の利用者すべてと有効な診療科に入れる。
         var linksAdded = await SeedBillingLinksAsync(owner, tenant, cancellationToken);
 
+        // 医療機関の届け出た情報（処方箋に刷る名称・所在地など。prescription-slips.md 5.7、#910）：版がなければ架空の値で版1を入れる。記録した職員は開発の管理者。
+        var adminStaff = (await AccessModule.ListStaffIdsByLoginIdAsync(owner, tenant, cancellationToken)).TryGetValue(Users[0].LoginId, out var adminId)
+            ? adminId
+            : throw new InvalidOperationException("開発の管理者の職員が見つかりません。");
+        var facilityProfileAdded = await AccessModule.SeedDevelopmentFacilityProfileAsync(owner, tenant, adminStaff, cancellationToken);
+
         // 患者：生成器（Zero.SyntheticData）が、患者の登録の公開の口（IPatientRegistrar）経由で入れる（#91。synthetic-patients.md 5.3節）。
         // 同じ種からは同じ識別子になるので、2回目以降は既存の患者が返り、増えない。
         var generator = await EnsureGeneratorAsync(owner, tenant, cancellationToken);
         var patients = await SyntheticData.SyntheticPatients.RunAsync(appConnection, tenant, generator.User, generator.Staff, PatientSeed, PatientCount, cancellationToken);
 
-        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0 && patients.Registered == 0 && patients.BackgroundWritten == 0)
+        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0 && !facilityProfileAdded && patients.Registered == 0 && patients.BackgroundWritten == 0)
         {
             await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");
             return 0;
@@ -150,7 +156,7 @@ internal static class DevelopmentSeed
         await output.WriteLineAsync(
             $"架空のデータを入れました：医療機関 {TenantCodeText}、利用者 {string.Join("・", Users.Select(u => u.LoginId))}" +
             $"（ほかに医師B {string.Join("・", CaseUsers.Select(u => u.LoginId))}）、" +
-            $"診療科 {string.Join("・", ReceptionModule.DevelopmentDepartments.Select(d => d.Name))}、架空の医薬品・用法のマスタ、" +
+            $"診療科 {string.Join("・", ReceptionModule.DevelopmentDepartments.Select(d => d.Name))}、架空の医薬品・用法のマスタ、架空の医療機関の届け出た情報、" +
             $"架空の患者 {patients.Registered + patients.AlreadyRegistered} 人（保険 {patients.InsurancesRecorded + patients.InsurancesAlready} 件、" +
             $"アレルギー {patients.AllergiesCreated + patients.AllergiesAlready} 件。登録した職員は「{GeneratorDisplayName}」）。");
         if (patients.Skipped > 0)
