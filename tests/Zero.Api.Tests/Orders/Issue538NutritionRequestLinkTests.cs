@@ -1,6 +1,5 @@
 using System.Net;
 using Npgsql;
-using Zero.Api.Tests.Auth;
 
 namespace Zero.Api.Tests.Orders;
 

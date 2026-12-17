@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Zero.Api.Tests.Auth;
 
 namespace Zero.Api.Tests.Orders;
 

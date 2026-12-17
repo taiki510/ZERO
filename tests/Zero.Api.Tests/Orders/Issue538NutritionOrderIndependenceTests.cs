@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using Npgsql;
-using Zero.Api.Tests.Auth;
 
 namespace Zero.Api.Tests.Orders;
 
