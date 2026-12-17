@@ -8,7 +8,7 @@ namespace Zero.Api.Tests.TenantExport;
 /// <summary>
 /// 次回の目安の書き出し・取り込み（#539 の 12.1 の NV-17、作る順 NV-d、リスクA）の受入試験。書き出しの実装（NV-d）より先に、PR #887 の上でテスト担当が書いた。
 /// 根拠は docs/specs/next-visit-guide.md の 5.5（範囲に入れる2表、書き出しの形の版を1つ上げる、取り込みで確かめること・拒む符号、入れる順）と 5.3 の1・2、12.1 の NV-17。
-/// NV-d は後続の担当の作業なので、どの試験も Status=Pending を付けた（NV-d の PR で外す）。
+/// 書いた時点では NV-d がなかったので Status=Pending を付けていた。NV-d を同じ PR #887 に入れたので外した。
 ///
 /// 実装の型はまだないので、運用者の手順（--export-tenant / --import-tenant）・HTTP の API・DB の表・書き出しのファイルだけを使う。
 /// 設計メモにない点で推測したもの（NV-d で食い違えば、試験か設計メモのどちらかを直す）：
@@ -130,7 +130,6 @@ public sealed class Issue539NextVisitGuideExportTests : TenantExportTestBase
     // ======================= 往復 =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NV-17")]
     [Trait("Req", "#274-8.1")]
     public async Task NV17_guides_and_all_versions_round_trip_unchanged_and_the_format_version_is_raised_by_one()
@@ -160,7 +159,6 @@ public sealed class Issue539NextVisitGuideExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NV-17")]
     public async Task NV17_every_column_of_the_two_guide_tables_is_written_to_the_export()
     {
@@ -181,7 +179,6 @@ public sealed class Issue539NextVisitGuideExportTests : TenantExportTestBase
     // ======================= 細工の拒否（5.5。件数とハッシュ値は書き直して目録の確かめを通す） =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NV-17")]
     [Trait("Hazard", "HZ-202")]
     public async Task NV17_a_file_where_a_cancelled_encounter_still_has_a_set_guide_is_refused_whole()
@@ -195,7 +192,6 @@ public sealed class Issue539NextVisitGuideExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NV-17")]
     [Trait("Hazard", "HZ-202")]
     public async Task NV17_a_guide_moved_to_another_patient_than_its_encounter_is_refused_whole()
@@ -210,7 +206,6 @@ public sealed class Issue539NextVisitGuideExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NV-17")]
     public async Task NV17_a_guide_whose_service_date_differs_from_its_encounter_is_refused_whole()
     {

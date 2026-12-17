@@ -49,6 +49,18 @@ public static class OrdersPortability
     /// </summary>
     public const int DiseaseCancellationSinceFormatVersion = 17;
 
+    /// <summary>
+    /// 次回の目安と版（orders.next_visit_guide・orders.next_visit_guide_version）を足した形の版（next-visit-guide.md 5.5、tenant-export.md 21節。#539）。
+    /// 実装の時点の main の版17（#470）の次。古い版は目安0件として読む（目安はこの版と同時に作ったので、古い版の医療機関に目安はない）。
+    /// </summary>
+    public const int NextVisitGuideSinceFormatVersion = 18;
+
+    /// <summary>目安の患者・診療日が、目安の受付の患者・診療日と違う、の規則の符号（next-visit-guide.md 5.5・5.3 の1）。</summary>
+    public const string NextVisitGuideEncounterMismatchRule = "orders.next_visit_guide_encounter_mismatch";
+
+    /// <summary>取り消した受付に、今の版が「記録」の目安がある、の規則の符号（next-visit-guide.md 5.5・5.3 の2）。</summary>
+    public const string NextVisitGuideOnCancelledEncounterRule = "orders.next_visit_guide_on_cancelled_encounter";
+
     /// <summary>形の版7・8の書き出しには病名がない、の知らせの符号（16.6）。版6以下は <see cref="NotInExportRule"/> がこれを含む。</summary>
     public const string DiseaseNotInExportRule = "orders.disease_not_in_export";
 
@@ -226,6 +238,7 @@ internal sealed partial class OrdersPortableSection(
         DiseaseCancellationItem,
         LabSet, LabSetItem, LabOrder, LabContent, LabItem, LabDraft, LabVersion, LabCancellation, LabSource, LabImport, LabReport, LabResult, LabLink, LabUnlink,
         LabRejection, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
+        NextVisitGuide, NextVisitGuideVersion,
     ];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
@@ -278,6 +291,7 @@ internal sealed partial class OrdersPortableSection(
         await ExportDiseasesAsync(writer, cancellationToken);
         await ExportLabAsync(writer, cancellationToken);
         await ExportNutritionAsync(writer, cancellationToken);
+        await ExportNextVisitGuidesAsync(writer, cancellationToken);
     }
 
     // ---- 何かを書く前の確かめ：マスタの参照（15.5 の (M)） ----
@@ -962,6 +976,7 @@ internal sealed partial class OrdersPortableSection(
         await ImportDiseasesAsync(reader, releases, cancellationToken);
         await ImportLabAsync(reader, releases, cancellationToken);
         await ImportNutritionAsync(reader, cancellationToken);
+        await ImportNextVisitGuidesAsync(reader, cancellationToken);
     }
 
     /// <summary>

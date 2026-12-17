@@ -124,6 +124,13 @@ internal static class OrdersExportCatalog
             "nutritionRequestId", "patientId", "author", "cancelledVersionId", "cancelledVersionNumber", "cause", "reason", "cancelledBy", "cancelledAt", "cancelRequestId",
         ],
         ["orders/nutrition_request_acceptance.ndjson"] = ["nutritionRequestId", "patientId", "acceptedVersionId", "acceptedBy", "acceptedAt", "acceptRequestId"],
+        // 次回の目安と版（#539、next-visit-guide.md 5.5。形の版18）。項目の名前は列の名前の lowerCamelCase（Issue539NextVisitGuideExportTests の N1）
+        ["orders/next_visit_guide.ndjson"] = ["id", "encounterId", "patientId", "serviceDate", "createdAt", "createdBy"],
+        ["orders/next_visit_guide_version.ndjson"] =
+        [
+            "id", "guideId", "patientId", "baseDate", "versionNumber", "previousVersionNumber", "previousKind", "kind", "basis", "intervalCount", "targetDate", "memo",
+            "removalCause", "removalReason", "requestId", "recordedAt", "recordedBy",
+        ],
     };
 
     /// <summary>15.4 の項目の種類ごとの並べ方。</summary>
@@ -162,6 +169,8 @@ internal static class OrdersExportCatalog
         ["orders/nutrition_request_version.ndjson"] = ["nutritionRequestId", "versionNumber"],
         ["orders/nutrition_request_cancellation.ndjson"] = ["nutritionRequestId"],
         ["orders/nutrition_request_acceptance.ndjson"] = ["nutritionRequestId"],
+        ["orders/next_visit_guide.ndjson"] = ["id"], // #539（next-visit-guide.md 5.5）
+        ["orders/next_visit_guide_version.ndjson"] = ["guideId", "versionNumber"],
     };
 
     /// <summary>

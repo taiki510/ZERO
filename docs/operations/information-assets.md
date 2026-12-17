@@ -192,6 +192,10 @@ ZERO が扱うデータの種類と、保存する場所、患者情報を含む
 | `nutrition_request_version` | 依頼の確定した版（目的・指導の内容・注意） | 診療 | 保存・追記 | 書き出す |
 | `nutrition_request_cancellation` | 依頼の取消（理由） | 診療 | 保存・追記 | 書き出す |
 | `nutrition_request_acceptance` | 依頼の受け付け | 診療 | 保存・追記 | 書き出す |
+| `next_visit_guide` | 次回の目安（患者・受付・基準の日。受付ごとに1つ。#539） | 診療 | 保存・追記 | 書き出す |
+| `next_visit_guide_version` | 目安の版（決め方・目安の日・メモ・取り除きの理由。追記だけ） | 診療 | 保存・追記 | 書き出す |
+| `setting` | Orders の設定の値（`orders.next_visit_guide.overdue_after_days` など） | なし | 定めなし | 範囲外 |
+| `setting_change` | 上の設定の変更の記録（前後・理由） | なし（理由に患者名を書かない運用） | 追記・期間未定 | 範囲外 |
 
 ### 3.9 BillingLink（`billing_link`）：会計連携の台帳
 

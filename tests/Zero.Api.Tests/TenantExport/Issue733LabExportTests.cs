@@ -566,8 +566,8 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         var folder = await ExportOkAsync(x.S.Tenant);
         var manifest = ManifestOf(folder);
 
-        // 検査は main の版15の次の版16で足した。その後 #470（病名の取消）が版17に上げたので、今の書き出しは版16のさらに次（#470 の PR で main を取り込むときに合わせた）
-        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 2, $"形の版が、検査の版 {PreviousFormatVersion + 1} の次（#470 の病名の取消の版）になっていない（20.6）：{manifest["formatVersion"]}");
+        // 検査は main の版15の次の版16で足した。その後 #470（病名の取消）が版17に、#539（次回の目安）が版18に上げたので、今の書き出しは版16の2つ先（#470・#539 の PR で合わせた）
+        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 3, $"形の版が、検査の版 {PreviousFormatVersion + 1} の2つ先（#470 の病名の取消、#539 の次回の目安の版）になっていない（20.6）：{manifest["formatVersion"]}");
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(a => (string?)a!["area"]).ToArray();
         Assert.DoesNotContain("orders_lab", excluded);
         Assert.DoesNotContain(manifest["externalReferences"]!.AsArray(), r => ((string?)r!["target"] ?? "").StartsWith("orders.lab", StringComparison.Ordinal));

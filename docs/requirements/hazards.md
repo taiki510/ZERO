@@ -124,6 +124,8 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 目安受付 | `tests/Zero.Api.Tests/Orders/Issue539NextVisitReceptionAcceptanceTests.cs`（受付一覧の目安・次の予約と、目安から取る予約） |
 | 目安一覧 | `tests/Zero.Api.Tests/Orders/Issue539UnbookedListAcceptanceTests.cs`（次回の予約がない患者の一覧） |
 | 目安前 | `tests/Zero.Api.Tests/Orders/Issue539PriorGuideAcceptanceTests.cs`（前の目安・後の目安の読みと、取り消した受付の目安） |
+| 目安順 | `tests/Zero.Api.Tests/Orders/Issue539NextVisitOrderIndependenceTests.cs`（操作の順番を変えても成り立つか。#539） |
+| 目安出入 | `tests/Zero.Api.Tests/TenantExport/Issue539NextVisitGuideExportTests.cs`（次回の目安の書き出しと取り込み。#539 の NV-17。試験の場面を直して戻すまで PR #887 から外している） |
 
 ## 出典
 
@@ -884,8 +886,10 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 
 - 起こりうること：架空の患者が予約を電話で取り消し、取り直さないまま、または診察の後に次の予約を立てないまま、受診が途切れる。抽出の条件が「予定日を過ぎて受診がない」だけだと、過ぎた予定がないので拾えない（E2 の S10・S25）。
 - 害：受診が途切れた患者に誰も連絡しない。
-- 対策：抽出の条件に「最終受診からの期間」（C2）を「予定の超過」（C1）と並べて置く（どちらも事務的な条件。値は設定で、既定は使わない。ADR-0014）。どの条件で抽出したかを利用者に見せる（F-23 の非該当側の条件）。使っていない条件と、設定が読めないため使っていない条件を、別の文でいつも見せる（REQ-803 の1・2・8、`care-followup.md` 6.3・7.1・8.1。#273）。
+- 対策：抽出の条件に「最終受診からの期間」（C2）を「予定の超過」（C1）と並べて置く（どちらも事務的な条件。値は設定で、既定は使わない。ADR-0014）。どの条件で抽出したかを利用者に見せる（F-23 の非該当側の条件）。使っていない条件と、設定が読めないため使っていない条件を、別の文でいつも見せる（REQ-803 の1・2・8、`care-followup.md` 6.3・7.1・8.1。#273）。本体の「次回の目安があり、予約がない患者」の一覧（#539、`next-visit-guide.md` 6.7）は、目安の後に予約を取り消して取り直していない患者を `cancelled` で、予約を取らなかった患者を `not_booked` で載せる（設定によらない。HZ-543）。書き出しの取り込みは、取り消した受付に今の版が「記録」の目安が残るファイルを全体で拒む（5.5。取り違えたままの目安が一覧の元にならない）。
 - 確かめている試験（#273）：継続実装 `HZ202_E2_S10_S25_C1_alone_does_not_pick_cancelled_or_unbooked_but_C2_does_with_no_visit_in_lookback`、継続通し `HZ202_C2_off_does_not_pick_cancelled_and_not_rebooked_patient_and_limitation_is_shown`・`AC_range4_conditions_default_to_unused_and_nothing_is_picked_and_user_is_told`・`AC_range4_conditions_show_value_and_which_condition_picked_the_patient_CASE02_S4`・`AC_range4_unreadable_condition_setting_is_shown_as_unreadable_not_as_not_configured`・`AC_boundary_C2_is_picked_at_exactly_42_days_not_at_41_E2_S03_S04`
+- 確かめている試験（#539）：目安順 `ORDER_HZ202_the_unbooked_list_matches_the_6_7_rules_after_every_step_whatever_the_order_of_guides_removals_encounter_cancels_bookings_and_cancellations`（種 539・5391・53911、各36手。目安の記録・`mixup`・`withdrawn`・受付の取消・予約・予約の取り消し・来院せずを乱数で並べ、毎手の後に一覧の全行（載るか・区分・目安の日・基準の日・行の受付・最後に取り消した予約・`latestVisitAfterGuide`・件数）を、試験の中に 6.7 の文から書いた規則と比べる。`overdue` は見ない）／目安一覧 `NV7_HZ202_a_patient_who_cancelled_and_did_not_rebook_is_listed_as_cancelled_with_the_last_cancellation_and_disappears_after_rebooking`／目安前 `NV22_HZ202_a_withdrawn_or_mixup_guide_on_a_cancelled_encounter_stops_deciding_and_the_previous_guide_lists_the_patient_again`
+- まだ確かめていないこと（#539）：書き出しの取り込みの拒否（NV-17。目安出入 `NV17_a_file_where_a_cancelled_encounter_still_has_a_set_guide_is_refused_whole`・`NV17_a_guide_moved_to_another_patient_than_its_encounter_is_refused_whole`）は、試験の場面に管理者がいないため取り込みが Access の確かめ（`access.no_admin`）で先に止まり、PR #887 から外した。場面を直して戻すまで、自動の試験では確かめていない（手元で場面に管理者を足して通ることと、確かめを外すと落ちることは見た。PR #887 の本文）。
 - まだ確かめていないこと：C2 を使わない設定（既定）のままだと、この患者は拾えない（対策の限界。使っていないことは条件の表示と `limitations` に出す）。受診を診療科で絞るかは、#273 で「絞らない」と決め、条件の表示に出すことにした（試験は継続通し `HZ_range6_visit_after_the_appointment_for_another_reason_counts_as_a_visit_and_the_limitation_is_shown`）。その結果、予定日の後に別の用件で受診した患者・別の用件の先の予約がある患者が拾えない危険は HZ-216 に分けた。条件の表示を画面に出すこと（M5-02）。
 
 ### HZ-203 取り消した作業がある予定に新しい作業が作られず、割当済みに見える
@@ -1629,7 +1633,8 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：別の患者に電話する。予約があると見誤って帰す。
 - 対策：3つの読みの結果を患者ID・受付ID を鍵にして組み合わせる（設計メモ 6.5・6.8。HZ-010 に結び付ける）。重ねて読む受付の集まりは、渡した受付の部分集合でなければ例外で止める。
 - 確かめている試験：目安一覧 `NV18_HZ010_every_list_row_carries_its_own_patients_identity_category_cancellation_target_date_and_encounter_even_after_a_correction`／目安受付 `NV19_HZ010_each_encounter_row_shows_the_next_appointment_of_its_own_patient_and_the_same_reading_neighbour_without_one_shows_null`／目安前 `NV21_HZ010_prior_and_later_guides_come_only_from_the_encounters_own_patient_not_from_other_patients_or_another_clinic`・`NV22_f_in_one_list_call_X_with_a_live_withdrawn_stays_unlisted_and_Y_with_a_cancelled_withdrawn_is_listed_regardless_of_others_cancellations`
-- まだ確かめていないこと：操作の順番を乱数で入れ替える試験はまだない。
+- 確かめている試験（順番）：目安順 `ORDER_patient_check_guides_and_bookings_never_cross_patients_or_clinics_and_versions_are_append_only_in_any_order`（種 887・8871・88711、各40手。毎手、一覧の行の受付がその行の患者の受付であることも見る）
+- まだ確かめていないこと：受付一覧の `nextAppointment` は、順番を入れ替える試験では見ていない（NV-19 の決まった場面だけ）。
 
 ### HZ-543 予約を取り消して取り直していない、または別の用件の予約・受診で、定期の受診の取り漏れが一覧から消える
 
@@ -1733,4 +1738,4 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-17：#882（PR #879 の臨床安全レビューの必須1）で、HZ-145 の「まだ確かめていないこと」に、K-I3 の「本日の受付」の添え書き（`insurance.md` 13.8）がまだないこと・理由・害と今の守り・いつ作るかを足した。添え書きの受入条件の案は `insurance.md` 13.8 に書いた。
 - 2026-12-17：PR #872（#819）の臨床安全の再確認の必須 S2 で、HZ-010 に、右の端に留めた受付一覧の状態の列が、狭い幅・ブラウザの拡大・縦のスクロールバーで患者を見分ける列を覆う危険と、患者を見分ける列と両方入るときだけ留める対策・通し試験・留めない幅を、HZ-146・HZ-501 にその対策と試験を書き添えた。推奨 R3 で、HZ-010 に性別を見るには横に送ることを書き添えた。
 - 2026-12-17：PR #872（#819）の画面の確認の必須 M1・M2 で、HZ-010・HZ-146・HZ-501 に、氏名・カナの長い患者のいる日は状態の列を狭める形で留める対策、氏名10字・カナ12〜13字の日の通し試験、留めない幅（狭める形の幅で決め直した値）を書き添え、試験の名前とそこで確かめたデータ・大きさを合わせた。
-- 2026-12-17：#539（次回の目安と次の予約）の実装で、HZ-540〜545（別の患者の画面での目安、目安から別の患者で予約、一覧・受付一覧の行の組み合わせ、取り消し・別の用件の予約や受診での取り漏れ、別の日の目安による打ち消し、設定が読めないとき）を足し、HZ-501 に受付一覧の「次回の受診時」の検査の数を追記した。番号は同時に進むチケットと重ならないよう HZ-540 から振った。
+- 2026-12-17：#539（次回の目安と次の予約）の実装で、HZ-540〜545（別の患者の画面での目安、目安から別の患者で予約、一覧・受付一覧の行の組み合わせ、取り消し・別の用件の予約や受診での取り漏れ、別の日の目安による打ち消し、設定が読めないとき）を足し、HZ-501 に受付一覧の「次回の受診時」の検査の数を追記した。番号は同時に進むチケットと重ならないよう HZ-540 から振った。同じ PR で、HZ-202 に本体の一覧と書き出しの取り込みの対策と、操作の順番を入れ替える試験（`ORDER_HZ202_…`）と、書き出しの試験（NV-17）を外したことを、HZ-542 に患者の照合の順番の試験を書き添えた。

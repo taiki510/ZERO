@@ -82,6 +82,26 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         });
     }
 
+    /// <summary>版18で足した次回の目安と版のファイル（#539、next-visit-guide.md 5.5）。</summary>
+    internal static readonly string[] NextVisitGuideFiles = ["orders/next_visit_guide.ndjson", "orders/next_visit_guide_version.ndjson"];
+
+    /// <summary>
+    /// 今の書き出しを、版17の形（次回の目安と版のファイルと目録の行がない。#539 より前）に直す。古い版を名乗りながら目安のファイルを持つ書き出しは拒まれるので、
+    /// 除いてから版を下げる（目安のある場面では、目安なしとして読まれる）。
+    /// </summary>
+    internal static void MakeVersion17(string folder)
+    {
+        foreach (var path in NextVisitGuideFiles)
+            File.Delete(Path.Combine(folder, path));
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 17;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => NextVisitGuideFiles.Contains((string?)f!["path"])).ToList())
+                files.Remove(entry);
+        });
+    }
+
     /// <summary>版17で足した病名の取消のファイル（#470、diseases.md 15.9）。</summary>
     internal static readonly string[] DiseaseCancellationFiles = ["orders/disease_cancellation.ndjson"];
 
@@ -91,6 +111,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     /// </summary>
     internal static void MakeVersion16(string folder)
     {
+        MakeVersion17(folder);
         foreach (var path in DiseaseCancellationFiles)
             File.Delete(Path.Combine(folder, path));
         RewriteManifest(folder, m =>
@@ -451,7 +472,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(17, (int?)ManifestOf(folder)["formatVersion"]); // #470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
+        Assert.Equal(18, (int?)ManifestOf(folder)["formatVersion"]); // #539（次回の目安）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();

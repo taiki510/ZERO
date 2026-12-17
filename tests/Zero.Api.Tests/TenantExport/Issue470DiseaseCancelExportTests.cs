@@ -197,6 +197,8 @@ public sealed class Issue470DiseaseCancelExportTests : TenantExportTestBase
     /// <summary>X2：取消のファイルと目録の行を除き、形の版を1つ下げる（取消の版の前の版の形）。</summary>
     private static void MakeVersionBeforeCancellation(string folder)
     {
+        // 取消の版（17）の後に足した次回の目安（版18、#539）のファイルを先に除いて版17にする（古い版を名乗りながら目安のファイルを持つ書き出しは拒まれる）
+        Issue345FormatVersionTests.MakeVersion17(folder);
         File.Delete(Path.Combine(folder, CancellationFile));
         RewriteManifest(folder, m =>
         {
@@ -531,6 +533,7 @@ public sealed class Issue470DiseaseCancelExportTests : TenantExportTestBase
         // 古い版を名乗りながら取消のファイルを持つ書き出しは、知らない項目の種類として拒む（15.9。PortableItemType.SinceFormatVersion）
         var x = await SeedCancellationScenarioAsync(withCancelledEncounter: false);
         var lying = Clone(await ExportOkAsync(x.S.Tenant));
+        Issue345FormatVersionTests.MakeVersion17(lying); // 版18の目安のファイルを除き、取消のファイルだけが「前の版にないファイル」になるようにする（#539）
         RewriteManifest(lying, m => m["formatVersion"] = (int)m["formatVersion"]! - 1);
         var target = await NewTargetAsync();
 

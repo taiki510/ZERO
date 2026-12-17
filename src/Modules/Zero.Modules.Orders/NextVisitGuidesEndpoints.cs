@@ -26,16 +26,18 @@ internal static class NextVisitGuidesEndpoints
 
     private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
 
-    private const int MemoMaxLength = 500;
+    /// <summary>メモの上限（DB の CHECK と同じ。書き出しの取り込みも同じ値で確かめる）。</summary>
+    internal const int MemoMaxLength = 500;
 
-    private const int ReasonMaxLength = 200;
+    /// <summary>取り除きの理由の上限（DB の CHECK と同じ。書き出しの取り込みも同じ値で確かめる）。</summary>
+    internal const int ReasonMaxLength = 200;
 
     /// <summary>目安の日の上限（基準の日から。入力の誤りを止めるためのもので、診療ルールではない。5.2節）。</summary>
-    private const int MaxDaysAhead = 731;
+    internal const int MaxDaysAhead = 731;
 
-    private const int MaxWeeks = 104;
+    internal const int MaxWeeks = 104;
 
-    private const int MaxMonths = 24;
+    internal const int MaxMonths = 24;
 
     /// <summary>判定の文の符号の並び（7.1。画面はこの符号を文にして条件を見せる。REQ-605 の5）。</summary>
     private static readonly string[] Rules =
