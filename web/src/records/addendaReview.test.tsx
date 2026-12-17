@@ -3,7 +3,7 @@
 // 2：［この追記を取消にする］を書き手にだけ出し、追記の操作の結果が一覧の読み直しの後もカードの中に残る（UI-6-2、UI-4-7）。
 // 3：追記の下書きの書きかけを、画面X・画面H の両方から「保存していない入力」の確かめに届ける（UI-3-8、UI-6-3）。
 // 4・5（形と文字の大きさ）は CSS なので、ここでは当てる class だけを見る（見た目は実際のブラウザで確かめる）。
-import { act, cleanup, configure, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import type { PatientDetail } from '../patients/api'
@@ -167,7 +167,8 @@ describe('画面X：有効な追記のある元の［取消にする］の知ら
     const text = await within(card).findByText(/この記録には有効な追記が1件あります/)
     expect(text.closest('.notice')!.className).toContain('notice-warning')
     expect(text.textContent).toContain('この記録はまだ取消されていません')
-    expect(document.activeElement?.contains(text)).toBe(true)
+    // フォーカスは知らせを出した後の effect で移る。findBy* は DOM が変わった時点で終わるので、待ってから同じことを確かめる（#714）
+    await waitFor(() => expect(document.activeElement?.contains(text)).toBe(true))
     // 知らせは元の記録のカード（［取消にする］のある article）の中で、追記の節より前にある
     const section = within(card).getByRole('region', { name: '記録1の追記' })
     expect(text.compareDocumentPosition(section) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -194,9 +195,10 @@ describe('画面X：追記の下書き（必須3・4、推奨1）', () => {
     expect(editor.className).toContain('addendum-draft')
     const s = within(editor).getByLabelText(/S（患者の訴え）/)
     expect(s.closest('.soap-box')).not.toBeNull() // 記録の下書きと同じ並び（ラベルの下に幅いっぱいの欄）
-    expect(document.activeElement).toBe(s)
+    // フォーカスは下書きを出した後の effect で移る。findBy* は DOM が変わった時点で終わるので、待ってから同じことを確かめる（#714）
+    await waitFor(() => expect(document.activeElement).toBe(s))
     fireEvent.click(within(editor).getByRole('button', { name: 'A（評価）・P（計画）の欄も開く' }))
-    expect(document.activeElement).toBe(within(editor).getByLabelText(/A（評価）/))
+    await waitFor(() => expect(document.activeElement).toBe(within(editor).getByLabelText(/A（評価）/)))
   })
 
   it('UI-3-8：追記の下書きに保存していない入力があるまま受付一覧へ移ろうとすると、確かめを出し、［この画面に残る］で入力が残る', async () => {
@@ -326,7 +328,7 @@ describe('画面H：追記の取消の入口と結果（必須2。UI-6-2、UI-4-
     const card = within(screen.getByRole('list', { name: /診療の日時の新しい順/ })).getByText('古い受付の訴え').closest('article')!
     const text = within(card).getByText('追記を取消できるのは、その追記を書いた医師だけです。')
     expect(text.closest('.notice')!.className).toContain('notice-error')
-    expect(document.activeElement?.contains(text)).toBe(true)
+    await waitFor(() => expect(document.activeElement?.contains(text)).toBe(true))
     expect(within(card).getByText('古い記録への追記')).toBeTruthy()
   })
 

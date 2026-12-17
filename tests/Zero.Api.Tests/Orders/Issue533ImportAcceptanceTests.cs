@@ -163,7 +163,7 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
 
     [Fact]
     [Trait("Req", "REQ-601-6")]
-    public async Task LR3_same_accession_with_different_content_rejects_the_whole_file_as_report_changed_and_nothing_enters_but_a_reordered_same_report_is_not_a_change()
+    public async Task LR3_same_accession_with_a_changed_identity_rejects_the_whole_file_and_nothing_enters_but_a_reordered_same_report_is_not_a_change()
     {
         var c = await LrSetupAsync();
         var two = new[] { R("E-1", c.O1, c.N1, c.Today, item: "HBA1C"), R("E-1", c.O1, c.N1, c.Today, item: "FPG", itemName: "空腹時血糖", value: "110", unit: "mg/dL", low: "70", high: "109") };
@@ -174,10 +174,12 @@ public sealed class Issue533ImportAcceptanceTests : Issue533LabResultTestBase
         Assert.Equal(1, (int)reordered["duplicateReportCount"]!);
         Assert.Equal(1, (int)reordered["newReportCount"]!);
         before = await RowsAsync(c.S.Tenant);
-        // 値が違う（訂正）。同じファイルのほかの新しい報告も入らない（全部か無しか）
-        var changed = await ImportAsync(c.S.Clerk, File([R("E-3", c.O2, c.N2, c.Today, person: 2), R("E-1", c.O1, c.N1, c.Today, item: "HBA1C", value: "9.90"), two[1]]));
+        // 識別の欄（性別）が違う訂正。同じファイルのほかの新しい報告も入らない（全部か無しか）。値だけが違う訂正は #534 から訂正として受ける
+        // （lab-results-review.md 6.4 が report-changed を置き換えた。値の訂正の受け方は Issue534 の LV-5・LV-6）
+        var changed = await ImportAsync(c.S.Clerk, File([R("E-3", c.O2, c.N2, c.Today, person: 2), R("E-1", c.O1, c.N1, c.Today, item: "HBA1C", value: "9.90", sex: "F"),
+            two[1].Replace(",M,", ",F,", StringComparison.Ordinal)]));
         Assert.Equal(HttpStatusCode.BadRequest, changed.Status);
-        Assert.Equal("report-changed", CodeOf(changed));
+        Assert.Equal("report-identity-changed", CodeOf(changed));
         Assert.Equal(before, await RowsAsync(c.S.Tenant));
         Assert.Equal("7.40", (string)(await ScalarAdminAsync("SELECT value_text FROM orders.lab_result WHERE tenant_id = @t AND item_code = 'HBA1C' AND report_id = (SELECT id FROM orders.lab_report WHERE tenant_id = @t AND accession_no = 'E-1')", ("t", c.S.Tenant.Id)))!);
     }

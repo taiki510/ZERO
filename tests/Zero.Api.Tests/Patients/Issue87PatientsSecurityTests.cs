@@ -267,6 +267,9 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
             "GET api/patients/{}/insurance-combination-links",
             "POST api/patients/{}/insurance-combination-links",
             "POST api/patients/{}/insurance-combination-links/{}/removal",
+            // 患者の検査結果の表（#534、lab-results-review.md 7.1）。Orders のモジュールが足す。先頭に patientId を置き、閲覧の記録（OpenAsync）を通す。
+            // 試験は Orders/Issue534DisplayAndCorrectionAcceptanceTests.cs（LV-1・LV-2 ほか）と TenantIsolation/OrdersCases.cs。
+            "GET api/patients/{}/lab-results",
         ];
 
         var actual = Services.GetServices<EndpointDataSource>()

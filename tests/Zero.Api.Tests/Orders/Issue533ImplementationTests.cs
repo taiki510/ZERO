@@ -389,12 +389,13 @@ public sealed class Issue533ImplementationTests : Issue533LabResultTestBase
         var field = await RejectionPointedByLastAuditAsync(c.S.Tenant);
         Assert.Equal(new RejectionRow("field-invalid", 2, "value", null, badField.Length, 32), field);
 
-        // 検査会社の訂正（report-changed）：どの受付番号か、が残る（訂正の連絡を検査会社に求めるべきかを後から見分ける）
+        // 検査会社の訂正で識別の欄が変わった（report-identity-changed。#534 の lab-results-review.md 6.4 が report-changed を置き換えた）：
+        // どの受付番号のどの欄か、が残る（訂正の連絡を検査会社に求めるべきかを後から見分ける）
         await ImportOkAsync(c.S.Clerk, File([R("RJ-2", c.O1, c.N1, c.Today, value: "7.1")]));
-        var changed = File([R("RJ-2", c.O1, c.N1, c.Today, value: "7.2")], batch: "B-0002");
-        Assert.Equal("report-changed", CodeOf(await ImportAsync(c.S.Clerk, changed)));
+        var changed = File([R("RJ-2", c.O1, c.N1, c.Today, value: "7.2", sex: "F")], batch: "B-0002");
+        Assert.Equal("report-identity-changed", CodeOf(await ImportAsync(c.S.Clerk, changed)));
         var report = await RejectionPointedByLastAuditAsync(c.S.Tenant);
-        Assert.Equal(new RejectionRow("report-changed", 2, "accessionNo", "RJ-2", changed.Length, 32), report);
+        Assert.Equal(new RejectionRow("report-identity-changed", 2, "sex", "RJ-2", changed.Length, 32), report);
 
         // 上限を超えるファイル：読むのを途中でやめるので、大きさと要約値は無い（符号だけで file-too-large と見分けられる）
         var huge = new byte[1_048_576 + 1];

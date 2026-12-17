@@ -194,6 +194,13 @@ public sealed partial class AuditAction
     public static readonly AuditAction LabReportLinked = Define("lab_report.linked", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction LabReportUnlinked = Define("lab_report.unlinked", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction LabReportsUnmatchedViewed = Define("lab_reports.unmatched_viewed", ChainKind.Audit);
+    // 検査結果の確認（#534、docs/specs/lab-results-review.md 8節）。対象は報告。値・氏名・理由の文字は入れない。
+    // 訂正は、生きている結び付けがあるときだけ患者を持つ（照合できなかった報告の訂正もある）。未確認の一覧の読みは複数の患者を出すので患者を持たない。
+    public static readonly AuditAction LabReportReviewed = Define("lab_report.reviewed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabReportCorrected = Define("lab_report.corrected", ChainKind.Audit);
+    public static readonly AuditAction LabReportUnlinkNoticeAcked = Define("lab_report.unlink_notice_acked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabReportBlockedCorrectionAcked = Define("lab_report.blocked_correction_acked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabReviewsPendingViewed = Define("lab_reviews.pending_viewed", ChainKind.Audit);
     public static readonly AuditAction LabResultSourceCreated = Define("lab_result_source.created", ChainKind.Audit);
     public static readonly AuditAction LabResultSourceUpdated = Define("lab_result_source.updated", ChainKind.Audit);
 
@@ -469,9 +476,6 @@ public sealed class AuditTargetType
     /// <summary>次回の目安の版（orders.next_visit_guide_version の行。#539）。</summary>
     public static readonly AuditTargetType NextVisitGuideVersion = new("next_visit_guide_version");
 
-    /// <summary>指示のモジュールの設定の変更の記録（orders.setting_change の行。#539）。</summary>
-    public static readonly AuditTargetType OrdersSettingChange = new("orders_setting_change");
-
     /// <summary>管理栄養士の一覧の閲覧（対象のIDは患者ID。中身を入れた行の患者ごとに1件。lab-orders-and-nutrition-requests.md 6.8 の6、#537）。</summary>
     public static readonly AuditTargetType NutritionWorklist = new("nutrition_worklist");
 
@@ -552,6 +556,9 @@ public sealed class AuditTargetType
 
     /// <summary>継続管理の設定の変更の記録（care.setting_change の行。#273）。</summary>
     public static readonly AuditTargetType CareSettingChange = new("care_setting_change");
+
+    /// <summary>Orders の設定の変更の記録（orders.setting_change の行。#534、docs/specs/lab-results-review.md 5.6。#539 の次回の目安の設定も同じ）。</summary>
+    public static readonly AuditTargetType OrdersSettingChange = new("orders_setting_change");
 
     private AuditTargetType(string code) => Code = code;
 

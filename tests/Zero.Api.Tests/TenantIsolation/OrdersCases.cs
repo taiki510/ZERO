@@ -599,6 +599,91 @@ internal sealed class UnlinkLabReportCase : ITenantIsolationCase
         clientOfA.PostAsJsonAsync($"/api/lab-reports/{Guid.NewGuid()}/links/1/unlink", Body(Guid.NewGuid()), ct);
 }
 
+// 検査結果の表示と医師の確認（#534、docs/specs/lab-results-review.md 7節）の分離の事例。別の医療機関の報告・確認・知らせが出ないこと、
+// 確認・既読が 404 で何も書かないことは Orders/Issue534PendingListAcceptanceTests.cs の LV19 が確かめる。
+
+internal sealed class PatientLabResultsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/patients/{patientId}/lab-results";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/patients/{LabResultCaseIds.Of(b, "patient")}/lab-results", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/patients/{Guid.NewGuid()}/lab-results", ct);
+}
+
+internal sealed class PendingLabReviewsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/lab-reviews/pending";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/lab-reviews/pending?scope=all", ct); // 医療機関を入力に取らない
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class PendingLabReviewCountCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/lab-reviews/pending/count";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/lab-reviews/pending/count", ct); // 医療機関を入力に取らない
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class ReviewLabReportCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/lab-reports/{reportId:guid}/reviews";
+
+    private static object Body(Guid patient) => new { requestId = Guid.NewGuid(), patientId = patient, linkNo = 1, resultIds = new[] { Guid.NewGuid() } };
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/lab-reports/{LabResultCaseIds.Of(b, "labReport")}/reviews", Body(LabResultCaseIds.Of(b, "patient")), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/lab-reports/{Guid.NewGuid()}/reviews", Body(Guid.NewGuid()), ct);
+}
+
+internal sealed class AckLabUnlinkNoticeCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/lab-reports/{reportId:guid}/links/{linkNo}/unlink-notices/ack";
+
+    private static object Body(Guid patient) => new { requestId = Guid.NewGuid(), patientId = patient };
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/lab-reports/{LabResultCaseIds.Of(b, "labReport")}/links/1/unlink-notices/ack", Body(LabResultCaseIds.Of(b, "patient")), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/lab-reports/{Guid.NewGuid()}/links/1/unlink-notices/ack", Body(Guid.NewGuid()), ct);
+}
+
+internal sealed class AckLabBlockedCorrectionCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/lab-reports/{reportId:guid}/blocked-corrections/{rejectionId:guid}/ack";
+
+    private static object Body(Guid patient) => new { requestId = Guid.NewGuid(), patientId = patient };
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/lab-reports/{LabResultCaseIds.Of(b, "labReport")}/blocked-corrections/{Guid.NewGuid()}/ack", Body(LabResultCaseIds.Of(b, "patient")), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/lab-reports/{Guid.NewGuid()}/blocked-corrections/{Guid.NewGuid()}/ack", Body(Guid.NewGuid()), ct);
+}
+
 internal sealed class ListLabResultSourcesCase : ITenantIsolationCase
 {
     public string Method => "GET";

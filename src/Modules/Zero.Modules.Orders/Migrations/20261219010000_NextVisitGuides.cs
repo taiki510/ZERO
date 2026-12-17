@@ -5,20 +5,21 @@ using Zero.Kernel.Data;
 namespace Zero.Modules.Orders.Migrations;
 
 /// <summary>
-/// 次回の目安と版の表（docs/specs/next-visit-guide.md 5.1・5.2節、#539、ADR-0051）と、Orders の設定の保存先（orders.setting・orders.setting_change。
-/// care.setting・care.setting_change と同じ形。ADR-0014。設定 orders.next_visit_guide.overdue_after_days の置き場所）。
+/// 次回の目安と版の表（docs/specs/next-visit-guide.md 5.1・5.2節、#539、ADR-0051）。
+/// 設定 orders.next_visit_guide.overdue_after_days の置き場所（orders.setting・orders.setting_change）は、#534 の移行
+/// <see cref="OrdersSettings"/>（20261217010000_OrdersSettings）が作った表を使い、この移行では作らない。#534 の移行より後に当たるよう、時刻をその後に置く。
 /// 表は SQL で作る（EF のモデルには載せない。<see cref="OrdersDbContext"/>）。目安には下書きを置かず、版は追記だけ（3.2節）。
 /// 版の CHECK は 5.2 の式のまま（NULL になれる列で結果が NULL にならない形）。版の患者と基準の日は、目安の行への複合の外部キーで縛る（5.3 の1）。
 /// </summary>
 [DbContext(typeof(OrdersDbContext))]
-[Migration("20261217010000_NextVisitGuides")]
+[Migration("20261219010000_NextVisitGuides")]
 public sealed class NextVisitGuides : Migration
 {
     /// <summary>医療機関で分ける表（この移行で足すすべての表）。</summary>
-    private static readonly string[] IsolatedTables = ["next_visit_guide", "next_visit_guide_version", "setting", "setting_change"];
+    private static readonly string[] IsolatedTables = ["next_visit_guide", "next_visit_guide_version"];
 
     /// <summary>追記だけの表（OrdersModule.AppendOnlyTables と同じ表）。</summary>
-    private static readonly string[] AppendOnlyTables = ["next_visit_guide", "next_visit_guide_version", "setting_change"];
+    private static readonly string[] AppendOnlyTables = ["next_visit_guide", "next_visit_guide_version"];
 
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
@@ -92,35 +93,6 @@ public sealed class NextVisitGuides : Migration
                     REFERENCES orders.next_visit_guide_version (tenant_id, guide_id, version_number, kind) ON DELETE RESTRICT
             );
             CREATE INDEX ix_next_visit_guide_version_tenant_id_patient_id ON orders.next_visit_guide_version (tenant_id, patient_id);
-
-            CREATE TABLE orders.setting (
-                tenant_id uuid NOT NULL,
-                key text NOT NULL,
-                value jsonb,
-                revision bigint NOT NULL,
-                updated_at timestamptz NOT NULL,
-                updated_by uuid NOT NULL,
-                CONSTRAINT pk_setting PRIMARY KEY (tenant_id, key),
-                CONSTRAINT ck_setting_key CHECK (key ~ '^orders\.[a-z0-9_.]{1,100}$'),
-                CONSTRAINT ck_setting_revision CHECK (revision >= 1)
-            );
-
-            CREATE TABLE orders.setting_change (
-                id uuid NOT NULL,
-                tenant_id uuid NOT NULL,
-                key text NOT NULL,
-                revision bigint NOT NULL,
-                old_value jsonb,
-                value jsonb,
-                reason text NOT NULL,
-                changed_by uuid NOT NULL,
-                changed_at timestamptz NOT NULL,
-                CONSTRAINT pk_setting_change PRIMARY KEY (tenant_id, id),
-                CONSTRAINT ak_setting_change_revision UNIQUE (tenant_id, key, revision),
-                CONSTRAINT ck_setting_change_key CHECK (key ~ '^orders\.[a-z0-9_.]{1,100}$'),
-                CONSTRAINT ck_setting_change_reason CHECK (char_length(btrim(reason)) BETWEEN 1 AND 500),
-                CONSTRAINT ck_setting_change_revision CHECK (revision >= 1)
-            );
             """);
 
         // 医療機関ごとの分離（docs/specs/tenant-isolation.md 4.2節）。
@@ -129,13 +101,11 @@ public sealed class NextVisitGuides : Migration
             migrationBuilder.EnableTenantIsolation("orders", table);
         }
 
-        // 実行用の利用者の権限（5.1節の表）。設定のいまの値だけ UPDATE を与える（care.setting と同じ）。
+        // 実行用の利用者の権限（5.1節の表）。
         foreach (var table in AppendOnlyTables)
         {
             migrationBuilder.Sql($"GRANT SELECT, INSERT ON orders.{table} TO zero_app;");
         }
-
-        migrationBuilder.Sql("GRANT SELECT, INSERT, UPDATE ON orders.setting TO zero_app;");
     }
 
     /// <inheritdoc />
@@ -143,8 +113,6 @@ public sealed class NextVisitGuides : Migration
     {
         ArgumentNullException.ThrowIfNull(migrationBuilder);
         migrationBuilder.Sql("""
-            DROP TABLE IF EXISTS orders.setting_change;
-            DROP TABLE IF EXISTS orders.setting;
             DROP TABLE IF EXISTS orders.next_visit_guide_version;
             DROP TABLE IF EXISTS orders.next_visit_guide;
             """);

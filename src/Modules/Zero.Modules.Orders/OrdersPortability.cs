@@ -30,6 +30,13 @@ public static class OrdersPortability
     /// </summary>
     public const int LabSinceFormatVersion = 16;
 
+    /// <summary>
+    /// 検査結果の訂正・医師の確認・既読・拒んだ訂正の6つの項目の種類と、値の行の correctionId・取り込みの行の correctedReportCount を足した形の版
+    /// （lab-results-review.md 12節、tenant-export.md 20.12、#534）。実装の時点の main の版17（#470）の次。
+    /// 古い版は、訂正・確認・既読・拒んだ訂正を0件、correctedReportCount を0として読む（足すだけの変更。5.4）。
+    /// </summary>
+    public const int LabReviewSinceFormatVersion = 18;
+
     /// <summary>形の版15以下の書き出しには検査の指示・結果がない、の知らせの符号（20.6）。</summary>
     public const string LabNotInExportRule = "orders.lab_not_in_export";
 
@@ -51,9 +58,9 @@ public static class OrdersPortability
 
     /// <summary>
     /// 次回の目安と版（orders.next_visit_guide・orders.next_visit_guide_version）を足した形の版（next-visit-guide.md 5.5、tenant-export.md 21節。#539）。
-    /// 実装の時点の main の版17（#470）の次。古い版は目安0件として読む（目安はこの版と同時に作ったので、古い版の医療機関に目安はない）。
+    /// 版18（#534 の検査結果の確認）の次。古い版は目安0件として読む（目安はこの版と同時に作ったので、古い版の医療機関に目安はない）。
     /// </summary>
-    public const int NextVisitGuideSinceFormatVersion = 18;
+    public const int NextVisitGuideSinceFormatVersion = 19;
 
     /// <summary>目安の患者・診療日が、目安の受付の患者・診療日と違う、の規則の符号（next-visit-guide.md 5.5・5.3 の1）。</summary>
     public const string NextVisitGuideEncounterMismatchRule = "orders.next_visit_guide_encounter_mismatch";
@@ -237,7 +244,7 @@ internal sealed partial class OrdersPortableSection(
         MasterReference, Prescription, Content, Line, TimingDose, Draft, Version, Cancellation, Disease, DiseaseContent, DiseaseContentModifier, DiseaseVersion,
         DiseaseCancellationItem,
         LabSet, LabSetItem, LabOrder, LabContent, LabItem, LabDraft, LabVersion, LabCancellation, LabSource, LabImport, LabReport, LabResult, LabLink, LabUnlink,
-        LabRejection, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
+        LabRejection, LabCorrection, LabReview, LabReviewItem, LabUnlinkAck, LabRejectionReport, LabBlockedAck, SettingChange, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
         NextVisitGuide, NextVisitGuideVersion,
     ];
 
@@ -290,6 +297,7 @@ internal sealed partial class OrdersPortableSection(
             """, cancellationToken);
         await ExportDiseasesAsync(writer, cancellationToken);
         await ExportLabAsync(writer, cancellationToken);
+        await ExportSettingsAsync(writer, cancellationToken);
         await ExportNutritionAsync(writer, cancellationToken);
         await ExportNextVisitGuidesAsync(writer, cancellationToken);
     }
@@ -975,6 +983,7 @@ internal sealed partial class OrdersPortableSection(
 
         await ImportDiseasesAsync(reader, releases, cancellationToken);
         await ImportLabAsync(reader, releases, cancellationToken);
+        await ImportSettingsAsync(reader, cancellationToken);
         await ImportNutritionAsync(reader, cancellationToken);
         await ImportNextVisitGuidesAsync(reader, cancellationToken);
     }

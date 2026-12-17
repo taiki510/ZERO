@@ -281,12 +281,14 @@ public sealed class PortableFolderReader : IPortableReader
     /// 15：記録の追記の3列（records/clinical_record.ndjson の addendumOfRecordId・addendumOfVersionId・addendumOfVersionNumber）を足した（#548、record-addenda.md 10節）。
     /// 16：検査の指示・検査のセット・検査結果の15の表（orders/lab_*.ndjson）と、栄養指導の依頼の5表（orders/nutrition_request*.ndjson）を足した（#733、tenant-export.md 20.6・20.11）。
     /// 17：病名の取消（orders/disease_cancellation.ndjson）を足した（#470、diseases.md 15.9）。
-    /// 18：次回の目安と版（orders/next_visit_guide.ndjson・orders/next_visit_guide_version.ndjson）を足した（#539、next-visit-guide.md 5.5、tenant-export.md 21節）。
+    /// 18：検査結果の訂正・医師の確認・既読・拒んだ訂正の6つの表（orders/lab_report_correction.ndjson など）と、値の行の correctionId・取り込みの行の
+    /// correctedReportCount を足した（#534、lab-results-review.md 12節、tenant-export.md 20.12）。
+    /// 19：次回の目安と版（orders/next_visit_guide.ndjson・orders/next_visit_guide_version.ndjson）を足した（#539、next-visit-guide.md 5.5、tenant-export.md 21節）。
     /// </summary>
-    public const int CurrentVersion = 18;
+    public const int CurrentVersion = 19;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);

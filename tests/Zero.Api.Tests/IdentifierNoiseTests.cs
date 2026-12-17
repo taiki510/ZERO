@@ -40,4 +40,51 @@ public sealed class IdentifierNoiseTests
     {
         Assert.False(IdentifierNoise.ContainsOutsideIds($"74{Guid7421}21", "7421"));
     }
+
+    // ---------- #705：数字だけの番号・金額は、日付・時刻・ハッシュ・GUID の数字の並びと重なっても落ちず、値として出れば落ちる ----------
+
+    /// <summary>2026-12-17 の main の CI（実行 50003583595）で AC1 を落とした監査の行のハッシュの一部（試験の架空の値）。</summary>
+    private const string CiHash = "9a21207eb94c5d74910da3b12482176e0b0bcc2";
+
+    [Theory]
+    [InlineData("48217", "(1,\"" + CiHash + "\",\"2026-12-17 08:23:52.123456+00\")")] // 監査の行のハッシュの16進
+    [InlineData("13", "{\"meta\":{\"lastUpdated\":\"2026-12-13T09:13:05.13+09:00\"}}")] // FHIR の日付・時刻（記号で区切られる）
+    [InlineData("13", "{\"date\":\"2026-12-13\",\"time\":\"13:05\"}")]
+    [InlineData("13", "(\"2026-11-13 13:13:13.13+00\")")] // PostgreSQL の timestamptz の文字の形
+    [InlineData("13", "{\"traceId\":\"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01\"}")] // traceId の16進
+    [InlineData("13", "{\"id\":\"20261213-00013\"}")] // 日付から作る識別子（#703）
+    [InlineData("7421", "{\"tenant\":\"" + Guid7421 + "\"}")] // GUID の1区切りと同じ値
+    [InlineData("48217", "{\"name\":\"\\u4821\\u7e48217\"}")] // 逃がし書き（ToJsonString）の中
+    public void Issue705_a_number_inside_dates_hashes_or_ids_is_not_shown(string value, string text)
+    {
+        Assert.False(IdentifierNoise.ContainsNumber(text, value));
+        IdentifierNoise.AssertNumberNotShown(value, text);
+    }
+
+    [Theory]
+    [InlineData("48217", "(1,\"" + CiHash + "\",48217,\"2026-12-17 08:23:52.123456+00\")")] // 監査の行の列として出た
+    [InlineData("48217", "{\"billed\":{\"yen\":48217}}")]
+    [InlineData("48217", "billed=48217")] // Plain の形
+    [InlineData("13", "{\"date\":\"2026-12-13\",\"number\":\"13\"}")] // 日付の隣に値として出た
+    [InlineData("13", "患者番号13を照会した")] // 日本語に挟まれていても出たと数える（\b では見落とす）
+    [InlineData("13", "番号 13")]
+    [InlineData("13", "{\"id\":\"" + Guid7421 + "\",\"n\":\"13\"}")]
+    [InlineData("13", "_13_")]
+    [InlineData("13", "(13)")]
+    public void Issue705_a_number_shown_as_a_value_is_found(string value, string text)
+    {
+        Assert.True(IdentifierNoise.ContainsNumber(text, value));
+        var thrown = Assert.Throws<Xunit.Sdk.XunitException>(() => IdentifierNoise.AssertNumberNotShown(value, text, "監査の行"));
+        Assert.Equal($"監査の行に {value} が出ている", thrown.Message);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("12-13")]
+    [InlineData("1.5")]
+    [InlineData("１３")]
+    public void Issue705_a_value_with_symbols_is_refused_so_that_stripping_cannot_hide_it(string value)
+    {
+        Assert.Throws<ArgumentException>(() => IdentifierNoise.ContainsNumber("2026-12-13 12-13 1.5", value));
+    }
 }

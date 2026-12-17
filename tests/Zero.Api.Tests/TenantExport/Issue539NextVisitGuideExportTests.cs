@@ -24,8 +24,11 @@ namespace Zero.Api.Tests.TenantExport;
 [Trait("Issue", "539")]
 public sealed class Issue539NextVisitGuideExportTests : TenantExportTestBase
 {
-    /// <summary>NV-d を取り込む時点の main の書き出しの形の版（この試験を書いた時点は #470 の版17）。目安を入れた版はこれの次（5.5 の「1つ上げる」）。</summary>
-    private const int PreviousFormatVersion = 17;
+    /// <summary>
+    /// NV-d を取り込む時点の main の書き出しの形の版（この試験を書いた時点は #470 の版17。#534 が先に取り込まれて main は版18になったので、N2 のとおり実装の PR で合わせた）。
+    /// 目安を入れた版はこれの次（5.5 の「1つ上げる」）。
+    /// </summary>
+    private const int PreviousFormatVersion = 18;
 
     private const string GuideFile = "orders/next_visit_guide.ndjson";
     private const string VersionFile = "orders/next_visit_guide_version.ndjson";

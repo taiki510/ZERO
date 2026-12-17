@@ -96,7 +96,7 @@ public sealed class Issue308FhirAuthorizationAcceptanceTests : FhirApiTestBase
             Assert.Equal(403, read.Status);
             Assert.Equal("forbidden", read.IssueCode);
             Assert.DoesNotContain("架空　太郎", read.Json, StringComparison.Ordinal);
-            Assert.DoesNotContain(p1.Number, read.Json, StringComparison.Ordinal);
+            IdentifierNoise.AssertNumberNotShown(p1.Number, read.Json); // 本文の日付・時刻・GUID と重なっても落ちない（#705）
         }
 
         Assert.Equal(deniedBefore + 4, await CountDenialRowsAsync(s.Tenant));
