@@ -9,13 +9,14 @@
 <!--
   docs/specs/prescription-slips.md 17.7 の見本。様式第二号の欄を A5 縦に置いた印字の型。値・氏名・番号はすべて架空。
   左：第2回（再発行、紛失）の型。最も長い架空の値（薬名200文字・補足200文字）の行1つは、撮って数えると18段で、処方の欄（15段）からはみ出す（補足の終わりと「以下余白」が切れる）。
-  このため 17.7 で、1行で1枚に入らない行は印刷を止める（line-too-long-for-slip）。段の数（1段の字の数 22・32）は、この見本を撮って数えた。
+  このため 17.7 で、どのページにも入らない行は印刷を止める（line-too-long-for-slip）。段の数（1段の字の数 薬名22・分量15・用法と補足32）は、この見本を撮って数えた。
+  （3）：分量の文字が長い行（時点ごとに異なる、桁の多い成分量・投与総量）。分量の列は折り返し、1段目は薬名と分量の多い方の段数で数える。折り返しても切れない。
   右：第1回。ふつうの内服7行（各2段＝14段）と「以下余白」。
   紙は印刷用の要素（#slip-print）にだけ置き、画面の中では刷らない（17.8）。この見本は型を見るためのもので、印刷用ではない。
 -->
 <div class="sheets">
 <figure>
-<figcaption>（1）最も長い値の行1つ（18段）：処方の欄からはみ出す（17.7 で印刷を止める行）</figcaption>
+<figcaption>（1）最も長い値の行1つ：はみ出す（印刷を止める行）</figcaption>
 <div class="sheet">
   <div class="reissue">再発行（第2回）</div>
   <div class="title">処方箋<small>（この処方箋は、どの保険薬局でも有効です。）</small></div>
@@ -54,7 +55,7 @@
 </figure>
 
 <figure>
-<figcaption>（2）第1回・ふつうの内服7行（14段）</figcaption>
+<figcaption>（2）ふつうの内服7行（14段）</figcaption>
 <div class="sheet">
   <div class="title">処方箋<small>（この処方箋は、どの保険薬局でも有効です。）</small></div>
   <table>
@@ -79,6 +80,43 @@
     <div class="rx-line"><div class="r1"><span>5) 架空軟膏 0.1%</span><span class="qty">投与総量 20g（製剤量）</span></div><div class="r2">1日2回 患部に塗る　28日分</div></div>
     <div class="rx-line"><div class="r1"><span>6) 架空貼付剤 20mg</span><span class="qty">投与総量 14枚（製剤量）</span></div><div class="r2">1回1枚（製剤量）　1日1回 腰に貼る　14日分</div></div>
     <div class="rx-line"><div class="r1"><span>7) 架空鎮痛錠 60mg</span><span class="qty">1回分量 1錠（製剤量）</span></div><div class="r2">1回1錠（製剤量）　頓用 痛いとき　10回分</div></div>
+    <div class="rx-blank"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line x1="0" y1="100" x2="100" y2="0"/></svg><span>以下余白</span></div>
+    <div class="flags">リフィル可（　）回</div>
+  </div>
+  <table>
+    <colgroup><col class="c12"><col></colgroup>
+    <tr><th>備考</th><td></td></tr>
+    <tr><th>保険医署名</th><td class="h5"></td></tr>
+    <tr><th>調剤済年月日</th><td>保険薬局の所在地及び名称・保険薬剤師氏名（薬局が書く）</td></tr>
+    <tr><th>第2公費</th><td>公費負担者番号（　）　受給者番号（　）</td></tr>
+  </table>
+  <div class="margin"><span>患者番号 <span class="mono">0000262</span></span><span>発行の番号 <span class="mono">7B20D4E1-1</span></span><span class="spacer"></span><span>1枚中1枚目</span></div>
+</div>
+</figure>
+
+<figure>
+<figcaption>（3）分量の文字が長い行：列で折り返し、段に数える</figcaption>
+<div class="sheet">
+  <div class="title">処方箋<small>（この処方箋は、どの保険薬局でも有効です。）</small></div>
+  <table>
+    <colgroup><col class="c22"><col><col class="c26"><col></colgroup>
+    <tr><th>公費負担者番号</th><td class="mono"></td><th>保険者番号</th><td class="mono">06139999</td></tr>
+    <tr><th>公費負担医療の受給者番号</th><td class="mono"></td><th>被保険者証・被保険者手帳の記号・番号</th><td class="mono">架空12・3456（枝番）01</td></tr>
+  </table>
+  <table>
+    <colgroup><col class="c9"><col><col class="c22"><col></colgroup>
+    <tr><th rowspan="3">患者</th><td><span class="pname">架空 四郎</span></td><th>保険医療機関の所在地及び名称</th><td>架空県架空市架空町1-1　架空内科クリニック</td></tr>
+    <tr><td>昭和24年9月9日（1949年）（満77歳）　男</td><th>電話番号</th><td class="mono">000-0000-0000</td></tr>
+    <tr><td>区分：被保険者</td><th>保険医氏名</th><td>架空 一郎<span class="seal">印</span></td></tr>
+    <tr><th colspan="2">都道府県番号 <span class="mono">13</span>　点数表番号 <span class="mono">1</span>　医療機関コード <span class="mono">0000000</span></th><th>交付年月日</th><td>令和8年12月17日</td></tr>
+    <tr><th colspan="2">処方箋の使用期間（空欄）</th><td colspan="2" class="tiny">特に記載のある場合を除き、交付の日を含めて4日以内に保険薬局に提出すること。</td></tr>
+  </table>
+  <div class="rx-area" aria-label="処方">
+    <div class="flags">変更不可（医療上必要）・患者希望（空）　　処方</div>
+    <div class="rx-line"><div class="r1"><span>1) 架空血糖降下錠 10mg</span><span class="qty">1日分量 時点ごとに異なる（用法及び用量の欄）</span></div><div class="r2">朝2錠（製剤量）・夕1錠（製剤量）　毎食後　28日分</div></div>
+    <div class="rx-line"><div class="r1"><span>2) 架空散剤 1%</span><span class="qty">1日分量 1234.5mg【原薬量】</span></div><div class="r2">1回411.5mg【原薬量】　1日3回 毎食後　14日分</div></div>
+    <div class="rx-line"><div class="r1"><span>3) 架空インスリン注 300単位キット</span><span class="qty">投与総量 1234.5キット（製剤量）</span></div><div class="r2">朝12単位　夕8単位　28日分</div></div>
+    <div class="rx-line"><div class="r1"><span>4) 架空アムロ錠 5mg</span><span class="qty">1日分量 1錠（製剤量）</span></div><div class="r2">1回1錠（製剤量）　1日1回 朝食後　28日分</div></div>
     <div class="rx-blank"><svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line x1="0" y1="100" x2="100" y2="0"/></svg><span>以下余白</span></div>
     <div class="flags">リフィル可（　）回</div>
   </div>

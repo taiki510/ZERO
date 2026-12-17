@@ -10,6 +10,7 @@
   docs/specs/prescription-slips.md 17.5 の見本。記録は直せない（5.6）ので重い操作の窓。
   （1）交付の記録がある紙：開いた直後。どちらも選んでいないので［始末を記録する］は押せない（UI-5-7）。
   （2）交付の記録がない紙：「手元にある」と書かない（4.3）。「薬局に連絡した」を選んだ後。
+  （3）今の紙を始末する窓：紙の状態を文字で出し、有効な処方箋がなくなることを記録の前に書く（17.5。臨床安全の S4）。
   値・氏名・薬局はすべて架空。
 -->
 <div class="dialog-backdrop demo">
@@ -59,6 +60,32 @@
       <button>やめる</button>
       <span class="spacer"></span>
       <button class="heavy">始末を記録する</button>
+    </div>
+  </div>
+</div>
+
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="ps3-title">
+    <h2 id="ps3-title">今の紙の始末を記録する</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女</div>
+    <p class="ctx">本日 09:55 受付　糖尿病内科　担当 架空 一郎</p>
+    <div class="dialog-body">
+      <p><b>第2回</b>　版2　発行 12/17 10:20 架空 事務子　発行の番号 <span class="mono">3F9A21C0-2</span></p>
+      <p>紙の状態：<b>今の紙</b>（この処方の有効な処方箋です）</p>
+      <div class="notice caution"><b>注意</b> この紙は今の紙です。始末を記録すると、この処方の有効な処方箋がなくなります。患者が紙を返したときだけ記録してください。古い版の紙を始末するときは、閉じて、その紙の行の［始末を記録する］を押してください。</div>
+      <div class="notice caution"><b>注意</b> 患者が持ち帰りました（交付 10:22 架空 事務子）。薬局に連絡してください。</div>
+      <fieldset class="choices">
+        <legend>どちらで記録するか</legend>
+        <label><input type="radio" name="outcome3"> 回収した（手元で破棄した）</label>
+        <label><input type="radio" name="outcome3"> 薬局に連絡した（紙が手元にない）</label>
+      </fieldset>
+      <p>この紙の始末を記録します。記録した後は直せません。</p>
+      <p class="cannot">記録できない理由：回収したか、薬局に連絡したかを選んでいません</p>
+    </div>
+    <div class="acts">
+      <button>やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy" disabled>始末を記録する</button>
     </div>
   </div>
 </div>

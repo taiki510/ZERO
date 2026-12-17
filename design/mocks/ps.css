@@ -69,7 +69,8 @@
 .sheet .rx-area .flags { font-size: var(--slip-font-label); border-bottom: var(--slip-line) solid var(--zero-color-text); }
 .sheet .rx-line { border-bottom: var(--slip-line) solid var(--zero-color-border-strong); }
 .sheet .rx-line .r1 { display: grid; grid-template-columns: 82mm 1fr; }
-.sheet .rx-line .qty { text-align: right; white-space: nowrap; }
+.sheet .rx-line .qty { text-align: right; }
+.sheet .rx-line .r1, .sheet .rx-line .r2, .sheet .rx-line .r3 { overflow-wrap: anywhere; }
 .sheet .rx-line .r2, .sheet .rx-line .r3 { padding-left: 4mm; }
 .sheet .rx-blank { flex: 1; position: relative; min-height: var(--slip-row); text-align: right; font-size: var(--slip-font-label); }
 .sheet .rx-blank svg { position: absolute; inset: 0; width: 100%; height: 100%; }
