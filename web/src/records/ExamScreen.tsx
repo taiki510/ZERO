@@ -156,6 +156,21 @@ function newRequestId(): string {
   return crypto.randomUUID()
 }
 
+/**
+ * 戻した受付の知らせ（reception-list-remaining.md 14.8。HZ-158・HZ-159）。戻した職員と後で診る医師は別の人になりうるので、診察画面で残るものと確定し直しを示す。
+ * 条件は状態・manualRevertCount・everExaminationFinished だけで決め、記録が生きているかは使わない（記録をすべて取消して戻した受付でも出す）。「診察終了」以後は出さない。
+ */
+function revertedNoticeOf(encounter: EncounterDetail): string | null {
+  if (encounter.manualRevertCount < 1) return null
+  if (encounter.status === 'in_examination' && encounter.everExaminationFinished) {
+    return 'この受付は「診察終了」から戻されています。前に確定した記録・処方・検査の指示・病名と、参照の「本日」の予診を確かめ、別の患者のものなら取消してください。記録を確定し直すと「診察終了」になります（処方の確定だけでは会計連携に送れません）。'
+  }
+  if (!encounter.everExaminationFinished && (encounter.status === 'accepted' || encounter.status === 'pre_examined' || encounter.status === 'in_examination')) {
+    return 'この受付は状態を戻したことがあります。前に書いた下書きと、参照の「本日」の予診を確かめ、別の患者のものなら破棄・取消してください（予診は予診の面で取消します）。'
+  }
+  return null
+}
+
 export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false }: Props) {
   const env = useContext(PatientsEnvContext)
   const [encounter, setEncounter] = useState<EncounterDetail | null>(null)
@@ -910,6 +925,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
 
   const started = !isBeforeExamination(encounter.status) // 予診済みも「診察を始める前」（preinterview.md 6.6）
   const readOnly = !started || block !== null || confirm !== null || encounter.status === 'cancelled'
+  const revertedNotice = revertedNoticeOf(encounter)
   const outsideDate = draft.outside && clinicalInput === null
   const canFinalize = draft.recordId !== null || !allBlank(form)
   const rxDrafts = canPrescribe && rxSummary !== null ? rxSummary.drafts : 0
@@ -1144,11 +1160,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             {startInfo !== null && <Notice kind="info">{startInfo}</Notice>}
             {message !== null && <Notice kind="error">{message}</Notice>}
 
+            {revertedNotice !== null && encounter.status === 'in_examination' && <Notice kind="info">{revertedNotice}</Notice>}
+
             {encounter.status === 'cancelled' || block?.kind === 'cancelled' ? (
               <Notice kind="error">この受付は取り消されています。受付一覧を読み直してください。</Notice>
             ) : !started ? (
               <div>
                 <p>この受付はまだ「{statusLabels[encounter.status]}」です。患者を呼んだら［診察を始める］を押してください（受付の状態が「診察中」になります）。</p>
+                {revertedNotice !== null && <Notice kind="info">{revertedNotice}</Notice>}
                 <button type="button" ref={startRef} className="primary" onClick={() => void doStart()}>
                   診察を始める
                 </button>

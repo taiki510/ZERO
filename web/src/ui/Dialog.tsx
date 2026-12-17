@@ -108,10 +108,25 @@ function focusLost(dialog: HTMLElement): boolean {
 }
 
 /** 確かめのダイアログの、対象の患者の枠（5.9節の2。UI-5-1）。氏名は見出しと同じ大きさの太字にし、見出しより小さくしない（VD-3-3）。 */
-export function DialogPatient({ name, nameKana, patientNumber, birth, sex }: { name: string; nameKana?: string; patientNumber: ReactNode; birth: string; sex: string }) {
+export function DialogPatient({
+  name,
+  nameKana,
+  patientNumber,
+  birth,
+  sex,
+  label = '対象の患者',
+}: {
+  name: string
+  nameKana?: string
+  patientNumber: ReactNode
+  birth: string
+  sex: string
+  /** 枠の頭の言葉。画面の設計が「対象の患者：」の型（UW の 3.4）を決めた窓は、その形を渡す（#545 の戻す窓）。 */
+  label?: string
+}) {
   return (
     <div className={styles.patient} data-part="dialog-patient">
-      <span className={styles.patientLabel}>対象の患者</span>
+      <span className={styles.patientLabel}>{label}</span>
       <span className={styles.patientName}>{name}</span>
       {nameKana !== undefined && <span>（{nameKana}）</span>}
       <span>
