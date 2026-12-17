@@ -52,6 +52,12 @@ public sealed record PortablePreinterviewRecordedTransition(EncounterId Encounte
 
 public sealed record PortableExaminationFinishedEncounter(EncounterId Encounter, PatientId Patient, DateOnly ServiceDate);
 
+/// <summary>
+/// 取り込んだ受付の遷移のうち、「診察終了」からの手での戻し（cause = manual_revert、fromStatus = examination_finished。#545、reception-list-remaining.md 10節）。
+/// 会計連携の取り込みが、戻しの時点で送信・照会・会計済みの行か、終わっていない確定と同時の送信の仕事がなかったことを確かめる（7.2 の手順8）。
+/// </summary>
+public sealed record PortableExaminationFinishedRevert(EncounterId Encounter, DateTime ChangedAt);
+
 /// <summary>取り込みの中で、他のモジュールの行の受付を確かめる公開の口（ADR-0016）。Reception の取り込みの後に呼ぶ。</summary>
 public interface IPortableEncounterCheck
 {
@@ -72,6 +78,9 @@ public interface IPortableEncounterCheck
 
     /// <summary>いまの医療機関の受付の遷移のうち、予診を記録した遷移（cause = preinterview_recorded）のすべて（受付・番号の順。preinterview.md 14節、#531）。</summary>
     Task<IReadOnlyList<PortablePreinterviewRecordedTransition>> GetPreinterviewRecordedTransitionsAsync(CancellationToken cancellationToken);
+
+    /// <summary>いまの医療機関の受付の遷移のうち、「診察終了」からの手での戻しのすべて（受付・番号の順。#545、reception-list-remaining.md 10節）。</summary>
+    Task<IReadOnlyList<PortableExaminationFinishedRevert>> GetExaminationFinishedRevertsAsync(CancellationToken cancellationToken);
 }
 
 /// <summary>取り込みの中で、他のモジュールの行の診療科を確かめる公開の口（tenant-export.md 14.5節の (A)、ADR-0016）。Reception の取り込みの後に呼ぶ。</summary>
@@ -193,6 +202,24 @@ internal sealed class PortableEncounterCheck(IUnitOfWork unitOfWork, ITenantCont
 
         return result;
     }
+
+    public async Task<IReadOnlyList<PortableExaminationFinishedRevert>> GetExaminationFinishedRevertsAsync(CancellationToken cancellationToken)
+    {
+        var result = new List<PortableExaminationFinishedRevert>();
+        await using var command = PortableSql.Command(unitOfWork, tenantContext, """
+            SELECT encounter_id, changed_at FROM reception.encounter_status_change
+            WHERE tenant_id = @tenant AND cause = @cause AND from_status = @from ORDER BY encounter_id, sequence
+            """);
+        command.Parameters.AddWithValue("cause", Causes.ManualRevert);
+        command.Parameters.AddWithValue("from", EncounterStatusCodes.ExaminationFinished);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            result.Add(new PortableExaminationFinishedRevert(new EncounterId(reader.GetGuid(0)), reader.GetDateTime(1)));
+        }
+
+        return result;
+    }
 }
 
 /// <summary>
@@ -224,11 +251,25 @@ internal sealed class ReceptionPortableSection(
     /// changedBy は staff のときだけ値を持つ。
     /// </summary>
     internal static readonly PortableItemType StatusChange = new("reception.encounter_status_change", "reception/encounter_status_change.ndjson",
-        ["id", "encounterId", "sequence", "fromStatus", "toStatus", "cause", "reason", "sourceId", "changedAt", "changedBy", "changedByKind"],
-        FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal) { ["changedByKind"] = ChangedByKindSinceVersion });
+        ["id", "encounterId", "sequence", "fromStatus", "toStatus", "cause", "reason", "sourceId", "changedAt", "changedBy", "changedByKind", "requestId"],
+        FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal) { ["changedByKind"] = ChangedByKindSinceVersion, ["requestId"] = ManualRevertSinceVersion });
 
     /// <summary>遷移の主体の種類を足した形の版。</summary>
     internal const int ChangedByKindSinceVersion = 5;
+
+    /// <summary>手での戻しの二重送信の鍵（requestId）と受付の設定の変更の記録を足した形の版（#545、reception-list-remaining.md 10節）。前の版は戻しの行を持たない。</summary>
+    internal const int ManualRevertSinceVersion = 19;
+
+    /// <summary>受付の設定の変更の記録（6.3。billing_link.setting_change と同じ形。形の版19）。</summary>
+    internal static readonly PortableItemType SettingChange = new("reception.setting_change", "reception/setting_change.ndjson",
+        ["id", "key", "revision", "oldValue", "value", "reason", "changedBy", "changedAt"], SinceFormatVersion: ManualRevertSinceVersion);
+
+    // 手での戻しの行を拒む理由（10節。業務の道の 7.2 の手順を1つずつ写す）。
+    internal const string RevertNotAllowedRule = "reception.revert_not_allowed";
+    internal const string RevertTargetMismatchRule = "reception.revert_target_mismatch";
+    internal const string RevertReasonMissingRule = "reception.revert_reason_missing";
+    internal const string RevertRequestIdMissingRule = "reception.revert_request_id_missing";
+    internal const string RevertNotOnServiceDateRule = "reception.revert_not_on_service_date";
 
     /// <summary>遷移の主体の種類が範囲の外か、CHECK の組（system は原因 billing_submitted だけ・system なら changedBy が null・staff なら changedBy がある）に合わない。</summary>
     internal const string ChangedByKindRule = "reception.changed_by_kind_invalid";
@@ -244,6 +285,54 @@ internal sealed class ReceptionPortableSection(
             _ => false,
         };
         return valid ? kind : throw row.Violation("changedByKind", ChangedByKindRule);
+    }
+
+    /// <summary>手での戻しの二重送信の鍵（版18以下には項目がなく、戻しの行もない）。</summary>
+    private static Guid? RequestIdOf(PortableRow row, int formatVersion) =>
+        formatVersion >= ManualRevertSinceVersion ? row.NullableUuid("requestId") : null;
+
+    /// <summary>
+    /// 手での戻しの行（10節）。業務の道（EncounterRevertEndpoints、7.2）の手順を、取り込みで確かめられるものだけ写す：理由（1〜200字）と requestId があり、
+    /// 職員ごとに requestId が重ならず、戻した日（Asia/Tokyo）が受付の診療日で、「診察中」からの戻しは「診察終了」に進んだことがない受付で、
+    /// 戻す先が最も新しい診察の開始の直前の状態（手順7）。会計連携の止め（手順8）は会計連携の取り込みが、時点の権限は職員の確かめが見る。
+    /// </summary>
+    private static void ValidateRevert(
+        PortableRow row, string from, string to, DateTime at, DateOnly serviceDate, bool everFinished, string? latestStartFrom, int formatVersion,
+        HashSet<(Guid By, Guid Request)> requests)
+    {
+        var reason = row.NullableText("reason");
+        if (RevertRules.NormalizeReason(reason) is not { } normalized || normalized != reason)
+        {
+            throw row.Violation("reason", RevertReasonMissingRule);
+        }
+
+        if (RequestIdOf(row, formatVersion) is not { } request)
+        {
+            throw row.Violation("requestId", RevertRequestIdMissingRule);
+        }
+
+        if (!row.IsNull("changedBy") && !requests.Add((row.Uuid("changedBy"), request)))
+        {
+            throw row.Violation("requestId", "value.duplicate");
+        }
+
+        if (DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(at, Tokyo)) != serviceDate)
+        {
+            throw row.Violation("changedAt", RevertNotOnServiceDateRule);
+        }
+
+        if (from == EncounterStatusCodes.InExamination)
+        {
+            if (everFinished)
+            {
+                throw row.Violation("fromStatus", RevertNotAllowedRule);
+            }
+
+            if (to != latestStartFrom)
+            {
+                throw row.Violation("toStatus", RevertTargetMismatchRule);
+            }
+        }
     }
 
     private static int FormatVersionOf(IPortableReader reader) =>
@@ -317,13 +406,21 @@ internal sealed class ReceptionPortableSection(
         // #433 で会計連携の取消の送信を往復させて見つけた（一覧に無く、取消のある医療機関を取り込めなかった）。
         (EncounterStatusCodes.ExaminationFinished, EncounterStatusCodes.Cancelled, Causes.Cancelled),
         (EncounterStatusCodes.AwaitingBilling, EncounterStatusCodes.Cancelled, Causes.Cancelled),
+
+        // 手での戻し（#545、reception-list-remaining.md 4.2 の表）。戻した後に通常の操作で進む組（受付済み・予診済みからの診察の開始、予診、
+        // 診察中からの確定・取消）は上にある。
+        (EncounterStatusCodes.PreExamined, EncounterStatusCodes.Accepted, Causes.ManualRevert),
+        (EncounterStatusCodes.InExamination, EncounterStatusCodes.Accepted, Causes.ManualRevert),
+        (EncounterStatusCodes.InExamination, EncounterStatusCodes.PreExamined, Causes.ManualRevert),
+        (EncounterStatusCodes.ExaminationFinished, EncounterStatusCodes.InExamination, Causes.ManualRevert),
     ];
 
     public string Section => "reception";
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
 
-    public IReadOnlyList<PortableItemType> ItemTypes { get; } = [Department, Encounter, StatusChange, Appointment, AppointmentEvent, InsuranceSelection, InsuranceSelectionMember, EligibilityCheck];
+    public IReadOnlyList<PortableItemType> ItemTypes { get; } =
+        [Department, Encounter, StatusChange, Appointment, AppointmentEvent, InsuranceSelection, InsuranceSelectionMember, EligibilityCheck, SettingChange];
 
     public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
     {
@@ -335,8 +432,12 @@ internal sealed class ReceptionPortableSection(
             FROM reception.encounter WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
         await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, StatusChange, """
-            SELECT id, encounter_id, sequence, from_status, to_status, cause, reason, source_id, changed_at, changed_by, changed_by_kind
+            SELECT id, encounter_id, sequence, from_status, to_status, cause, reason, source_id, changed_at, changed_by, changed_by_kind, request_id
             FROM reception.encounter_status_change WHERE tenant_id = @tenant ORDER BY encounter_id, sequence
+            """, cancellationToken);
+        await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, SettingChange, """
+            SELECT id, key, revision, old_value::text AS old_value, value::text AS value, reason, changed_by, changed_at
+            FROM reception.setting_change WHERE tenant_id = @tenant ORDER BY key, revision
             """, cancellationToken);
         await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, Appointment, """
             SELECT id, patient_id, created_at, created_by, identity_link_acknowledged, create_request_id
@@ -415,10 +516,13 @@ internal sealed class ReceptionPortableSection(
         }
 
         var last = new Dictionary<EncounterId, (int Sequence, string Status, DateTime At)>();
+        var revertRequests = new HashSet<(Guid By, Guid Request)>();
         foreach (var group in changes.GroupBy(c => c.Encounter))
         {
             string? previous = null;
             var expected = 1;
+            var everFinished = false;
+            string? latestStartFrom = null;
             foreach (var (row, _, sequence) in group.OrderBy(c => c.Sequence))
             {
                 var from = row.NullableText("fromStatus");
@@ -435,10 +539,28 @@ internal sealed class ReceptionPortableSection(
                 }
 
                 var at = row.Timestamp("changedAt");
+                if (cause == Causes.ManualRevert)
+                {
+                    ValidateRevert(row, from!, to, at, encounters[group.Key].ServiceDate, everFinished, latestStartFrom, formatVersion, revertRequests);
+                }
+                else if (RequestIdOf(row, formatVersion) is not null)
+                {
+                    // requestId は手での戻しの行だけが持つ（10節。DB の CHECK でも止まる）。
+                    throw row.Violation("requestId", "value.invalid");
+                }
+
+                everFinished |= to == EncounterStatusCodes.ExaminationFinished;
+                if (cause == Causes.ExaminationStarted)
+                {
+                    latestStartFrom = from;
+                }
+
                 var operation = cause switch
                 {
                     Causes.ExaminationStarted or Causes.RecordFinalized => Operation.PhysicianRecordWrite,
                     Causes.Accepted or Causes.Cancelled => Operation.AppointmentManage,
+                    // 手での戻し：業務の道（7.2 の手順4）と同じ操作。「診察終了」からは医師の記録、ほかは受付の操作。
+                    Causes.ManualRevert => RevertRules.RequiredOperation(from!),
                     // 予診の記録の遷移：予診を記録できる職員は、少なくとも身長・体重の予診を記録できる（#531、preinterview.md 8節。中身に要る操作は Records の版で確かめる）。
                     Causes.PreinterviewRecorded => Operation.PreinterviewHeightWeightRecord,
                     _ => null, // 会計連携へ送った遷移：ここでは職員の実在だけを確かめる。会計連携の取り込みが、sourceId が同じ受付の送信を指すことと、changedBy がその送信の requestedBy（時点の billing.operate を確かめた職員）と同じことを確かめる（3.3節・14.5節）
@@ -487,6 +609,7 @@ internal sealed class ReceptionPortableSection(
         }
 
         var insurance = await ValidateInsuranceAsync(reader, encounters, staffUses, cancellationToken);
+        var settings = await ValidateSettingsAsync(reader, staffUses, cancellationToken);
 
         await staffCheck.RequireAllAsync(staffUses, cancellationToken);
 
@@ -525,11 +648,21 @@ internal sealed class ReceptionPortableSection(
         {
             await Exec("""
                 INSERT INTO reception.encounter_status_change
-                  (id, tenant_id, encounter_id, sequence, from_status, to_status, cause, reason, source_id, changed_at, changed_by, changed_by_kind)
-                VALUES (@id, @tenant, @encounter, @sequence, @from, @to, @cause, @reason, @source, @at, @by, @byKind)
+                  (id, tenant_id, encounter_id, sequence, from_status, to_status, cause, reason, source_id, changed_at, changed_by, changed_by_kind, request_id)
+                VALUES (@id, @tenant, @encounter, @sequence, @from, @to, @cause, @reason, @source, @at, @by, @byKind, @request)
                 """, cancellationToken, ("id", row.Uuid("id")), ("encounter", encounter.Value), ("sequence", sequence), ("from", row.NullableText("fromStatus")),
                 ("to", row.Text("toStatus")), ("cause", row.Text("cause")), ("reason", row.NullableText("reason")), ("source", row.NullableUuid("sourceId")),
-                ("at", row.Timestamp("changedAt")), ("by", row.NullableUuid("changedBy")), ("byKind", ChangedByKindOf(row, formatVersion)));
+                ("at", row.Timestamp("changedAt")), ("by", row.NullableUuid("changedBy")), ("byKind", ChangedByKindOf(row, formatVersion)),
+                ("request", RequestIdOf(row, formatVersion)));
+        }
+
+        foreach (var row in settings)
+        {
+            await Exec("""
+                INSERT INTO reception.setting_change (id, tenant_id, key, revision, old_value, value, reason, changed_by, changed_at)
+                VALUES (@id, @tenant, @key, @revision, @old::jsonb, @value::jsonb, @reason, @by, @at)
+                """, cancellationToken, ("id", row.Uuid("id")), ("key", row.Text("key")), ("revision", row.Number("revision")), ("old", row.NullableText("oldValue")),
+                ("value", row.NullableText("value")), ("reason", row.Text("reason")), ("by", row.Uuid("changedBy")), ("at", row.Timestamp("changedAt")));
         }
 
         // 作り直す（4.2節）：いまの状態 ＝ 遷移の番号が最大の行。同じ患者・同じ日の件数 ＝ 受付の件数（取り消した受付も含む）。
@@ -834,6 +967,78 @@ internal sealed class ReceptionPortableSection(
         }
 
         return appointments;
+    }
+
+    /// <summary>
+    /// 受付の設定の変更の記録（10節。billing_link.setting_change の取り込みと同じ形）。キーは定義のあるものだけ、値（と1つ前の値）は PUT の口と同じ検証
+    /// （<see cref="StatusLabelRules.TryParseStored"/>）に通る（null は既定に戻した記録）。revision はキーごとに1から欠けずに続き、oldValue は1つ前の value、
+    /// 変えた利用者の職員はその時点で settings.update を持つ。入れる順（キー・revision の順）で返す。
+    /// </summary>
+    private async Task<List<PortableRow>> ValidateSettingsAsync(
+        IPortableReader reader, List<(PortableRow Row, string Field, PortableStaffUse Use)> staffUses, CancellationToken cancellationToken)
+    {
+        var rows = reader.Rows(SettingChange);
+        foreach (var row in rows)
+        {
+            if (row.Text("key") != StatusLabelRules.Key)
+            {
+                throw row.Violation("key", "value.unknown_setting_key");
+            }
+
+            foreach (var field in new[] { "value", "oldValue" })
+            {
+                if (row.NullableText(field) is { } stored && !StatusLabelRules.TryParseStored(stored, out _))
+                {
+                    throw row.Violation(field, "value.invalid");
+                }
+            }
+        }
+
+        var ordered = new List<PortableRow>();
+        foreach (var group in rows.GroupBy(r => r.Text("key")).OrderBy(g => g.Key, StringComparer.Ordinal))
+        {
+            string? previous = null;
+            var expected = 1L;
+            foreach (var row in group.OrderBy(r => r.Number("revision")))
+            {
+                if (row.Number("revision") != expected++)
+                {
+                    throw row.Violation("revision", "reception.setting_revision_broken");
+                }
+
+                // 1つ前の値と同じ中身か（jsonb の書き出しの文字の形に頼らず、読んだ中身で比べる）。
+                if (!SameStoredValue(row.NullableText("oldValue"), previous))
+                {
+                    throw row.Violation("oldValue", "reception.setting_revision_broken");
+                }
+
+                previous = row.NullableText("value");
+                ordered.Add(row);
+            }
+        }
+
+        var staffOf = await staffCheck.StaffOfUsersAsync(rows.Select(r => r.Id<UserId>("changedBy")).ToList(), cancellationToken);
+        foreach (var row in rows)
+        {
+            if (!staffOf.TryGetValue(row.Id<UserId>("changedBy"), out var staff))
+            {
+                throw row.Violation("changedBy", "reference.missing");
+            }
+
+            staffUses.Add((row, "changedBy", new PortableStaffUse(staff, new DateTimeOffset(row.Timestamp("changedAt"), TimeSpan.Zero), Operation.SettingsUpdate)));
+        }
+
+        return ordered;
+    }
+
+    private static bool SameStoredValue(string? a, string? b)
+    {
+        if (a is null || b is null)
+        {
+            return a is null && b is null;
+        }
+
+        return System.Text.Json.Nodes.JsonNode.DeepEquals(System.Text.Json.Nodes.JsonNode.Parse(a), System.Text.Json.Nodes.JsonNode.Parse(b));
     }
 
     private Task Exec(string sql, CancellationToken cancellationToken, params (string Name, object? Value)[] parameters) =>

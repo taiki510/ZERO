@@ -18,7 +18,6 @@ namespace Zero.Api.Tests.Reception;
 /// </para>
 /// 指示・依頼・病名は本物の API で作る（検査・病名のマスタは管理用の接続で入れる。Issue532LabTestBase・Issue467Base と同じ値の一部）。架空の値だけを使う。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue545OpenWorkOrdersTests : Issue545Base
 {
     private const string HbA1c = "ZL9001";

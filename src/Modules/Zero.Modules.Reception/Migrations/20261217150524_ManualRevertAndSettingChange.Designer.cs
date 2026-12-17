@@ -803,7 +803,7 @@ namespace Zero.Modules.Reception.Migrations
 
                             t.HasCheckConstraint("ck_encounter_status_change_manual_revert", "cause <> 'manual_revert' OR (from_status IS NOT NULL AND (from_status, to_status) IN (('pre_examined','accepted'), ('in_examination','accepted'), ('in_examination','pre_examined'), ('examination_finished','in_examination')))");
 
-                            t.HasCheckConstraint("ck_encounter_status_change_reason", "(cause IN ('cancelled','manual_revert') AND reason IS NOT NULL AND char_length(btrim(reason)) BETWEEN 1 AND 200) OR (cause NOT IN ('cancelled','manual_revert') AND reason IS NULL)");
+                            t.HasCheckConstraint("ck_encounter_status_change_reason", "(cause IN ('cancelled','manual_revert') AND reason IS NOT NULL AND char_length(btrim(reason, ' ' || chr(9) || chr(10) || chr(13) || chr(12288))) BETWEEN 1 AND 200) OR (cause NOT IN ('cancelled','manual_revert') AND reason IS NULL)");
 
                             t.HasCheckConstraint("ck_encounter_status_change_request_id", "(cause = 'manual_revert') = (request_id IS NOT NULL)");
 

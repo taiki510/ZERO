@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Reception;
 /// 状態の表示名の設定と読む口（REQ-105 の4。HZ-164）、一覧の版と自動の読み直しの口（REQ-105 の5。HZ-165）、状態の履歴（7.3）の受入試験（#545、リスクA）。
 /// 実装より先に、実装者とは別に qa が書いた。設計メモ docs/specs/reception-list-remaining.md の 6.3・7.1・7.3〜7.5・8節、12.1 の RL-15・RL-16・RL-18・RL-29。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue545LabelsRefreshHistoryTests : Issue545Base
 {
     private static JsonObject Labels(params (string Code, string Name)[] pairs)

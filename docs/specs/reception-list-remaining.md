@@ -344,7 +344,7 @@ public interface IEncounterOpenWork
 | 行の `manualRevertCount` | この受付の手での戻しの数（`cause = 'manual_revert'` の遷移の行の数）。確定し直して `lastManualRevert` が `null` に戻った後も残る。医事職員が、「診察終了」から戻されて処方などが足された受付を、確定し直した後も一覧で見分けるため（PR #901 の臨床安全の R5。HZ-160） |
 | 行の `recordsAllVoided`・`prescriptionsAllCancelled`（既存） | 条件を広げる（4.5 の2）：戻した「診察中」の受付にも出す |
 
-`GET /api/encounters/{encounterId}`（既存。日付を問わない）の応答に、`statusSequence`、`revert`（上と同じ形。今日の受付でなければ `null`）、`manualRevertCount`、`everExaminationFinished` と、次の `openWork` を足す。診察画面の見出しから戻すとき・一覧から戻すダイアログを開くときに使う。
+`GET /api/encounters/{encounterId}`（既存。日付を問わない）の応答に、`statusSequence`、`revert`（上と同じ形。今日の受付でなければ `null`）、`manualRevertCount`、`everExaminationFinished`、`statusLabels`・`statusLabelsSource`（上と同じ。RL-15 が1件の応答にも求める）と、次の `openWork` を足す。診察画面の見出しから戻すとき・一覧から戻すダイアログを開くときに使う。
 
 | 項目 | 中身 |
 | --- | --- |

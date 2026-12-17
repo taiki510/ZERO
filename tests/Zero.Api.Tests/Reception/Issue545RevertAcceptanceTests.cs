@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Reception;
 /// 設計メモ docs/specs/reception-list-remaining.md の 4節（戻せる遷移の表・不変条件）、7.1・7.2（口と手順）、9節（失敗の扱い）、12.1 の RL-01〜09・19・22・23・25〜28。
 /// 会計連携で止まる場面（RL-10・12・17）は <see cref="Issue545RevertBillingTests"/>。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue545RevertAcceptanceTests : Issue545Base
 {
     /// <summary>from の状態の今日の受付を作る。看護師のブラウザも返す（予診に使う）。</summary>

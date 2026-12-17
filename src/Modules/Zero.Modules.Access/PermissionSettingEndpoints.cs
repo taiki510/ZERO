@@ -169,7 +169,8 @@ internal static class PermissionSettingEndpoints
             errors["useDefault"] = ["true か false で指定してください。"];
         }
 
-        var hasValue = body.TryGetProperty("value", out var value);
+        // value の null は「送らない」と同じに読む（既定に戻すとき、画面が value: null を添えて送っても通す。#545 の状態の表示名の設定）。
+        var hasValue = body.TryGetProperty("value", out var value) && value.ValueKind != JsonValueKind.Null;
         if (useDefault == hasValue)
         {
             errors["value"] = [useDefault ? "既定値に戻すときは value を送らないでください。" : "値を指定してください。"];

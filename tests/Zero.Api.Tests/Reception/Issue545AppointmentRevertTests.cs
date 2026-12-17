@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Reception;
 /// 実装より先に、実装者とは別に qa が書いた。設計メモ docs/specs/reception-list-remaining.md の 4.3・5.3、appointments.md 6.2・6.4。
 /// 予約と記録の補助（Issue368Base）の上に置く（会計連携の補助とは別の基底なので、戻しの口はここで直接呼ぶ）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue545AppointmentRevertTests : Issue368Base
 {
     private async Task<long> SequenceAsync(string encounterId) =>

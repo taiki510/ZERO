@@ -421,7 +421,8 @@ internal static class ReceptionEndpoints
 
     private static async Task<IResult> GetAsync(
         EncounterId encounterId, EncounterStore store, IStaffDirectory staff, IEncounterOrderStateSource orderStates, IPatientInsuranceDirectory insurances,
-        [FromServices] IEnumerable<IEncounterRevertBlockers> blockers, [FromServices] IEnumerable<IEncounterOpenWork> openWork, IUnitOfWork unitOfWork, CancellationToken ct)
+        [FromServices] IEnumerable<IEncounterRevertBlockers> blockers, [FromServices] IEnumerable<IEncounterOpenWork> openWork, ReceptionSettingStore settings,
+        IUnitOfWork unitOfWork, CancellationToken ct)
     {
         var summary = await store.GetAsync(encounterId, ct);
         if (summary is null)
@@ -449,6 +450,7 @@ internal static class ReceptionEndpoints
             remaining = await RevertRules.OpenWorkAsync(openWork, summary.EncounterId, ct);
         }
 
+        var labels = await settings.ReadLabelsAsync(ct);
         await unitOfWork.CommitAsync(ct);
 
         // 患者の識別情報は返さない（画面は GET /api/patients/{patientId} で開き、閲覧の記録はそこで残る。7.1節）。
@@ -472,6 +474,8 @@ internal static class ReceptionEndpoints
             manualRevertCount = facts.ManualRevertCount,
             everExaminationFinished = facts.EverFinished,
             openWork = remaining,
+            statusLabels = labels.Labels,
+            statusLabelsSource = labels.Source,
         });
     }
 

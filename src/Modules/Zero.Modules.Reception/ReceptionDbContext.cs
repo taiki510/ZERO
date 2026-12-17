@@ -118,8 +118,9 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_encounter_status_change_cause",
                     "cause IN ('accepted','examination_started','record_finalized','billing_submitted','settlement_confirmed','cancelled','preinterview_recorded','manual_revert')");
                 // 理由は取消と手での戻しだけ（#545、reception-list-remaining.md 6.1）。cause は非NULL なので左右の項が NULL にならない。
+                // 空白だけの理由を DB でも拒む（btrim の既定は半角の空白だけなので、タブ・改行・全角の空白も除く。RL-14）。
                 t.HasCheckConstraint("ck_encounter_status_change_reason",
-                    "(cause IN ('cancelled','manual_revert') AND reason IS NOT NULL AND char_length(btrim(reason)) BETWEEN 1 AND 200) OR (cause NOT IN ('cancelled','manual_revert') AND reason IS NULL)");
+                    "(cause IN ('cancelled','manual_revert') AND reason IS NOT NULL AND char_length(btrim(reason, ' ' || chr(9) || chr(10) || chr(13) || chr(12288))) BETWEEN 1 AND 200) OR (cause NOT IN ('cancelled','manual_revert') AND reason IS NULL)");
                 // 手での戻しの二重送信の鍵は戻しの行だけ（6.1）。
                 t.HasCheckConstraint("ck_encounter_status_change_request_id", "(cause = 'manual_revert') = (request_id IS NOT NULL)");
                 // 手での戻しの組（4.2 の表）。from_status IS NOT NULL を明示する（NULL の行で IN が NULL になり CHECK を素通りするため。lessons）。

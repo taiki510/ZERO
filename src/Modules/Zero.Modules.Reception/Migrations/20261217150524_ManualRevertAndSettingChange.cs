@@ -80,7 +80,7 @@ namespace Zero.Modules.Reception.Migrations
                 name: "ck_encounter_status_change_reason",
                 schema: "reception",
                 table: "encounter_status_change",
-                sql: "(cause IN ('cancelled','manual_revert') AND reason IS NOT NULL AND char_length(btrim(reason)) BETWEEN 1 AND 200) OR (cause NOT IN ('cancelled','manual_revert') AND reason IS NULL)");
+                sql: "(cause IN ('cancelled','manual_revert') AND reason IS NOT NULL AND char_length(btrim(reason, ' ' || chr(9) || chr(10) || chr(13) || chr(12288))) BETWEEN 1 AND 200) OR (cause NOT IN ('cancelled','manual_revert') AND reason IS NULL)");
 
             migrationBuilder.AddCheckConstraint(
                 name: "ck_encounter_status_change_request_id",

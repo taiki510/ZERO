@@ -17,7 +17,6 @@ namespace Zero.Api.Tests.Reception;
 /// 元の DB の行は本物の API（戻し・設定・会計連携の送信・背景の処理の一回り）で作る。書き出し・取り込みの部品は #434 の試験（Issue434ExportTests）と同じ形。
 /// 拒む理由の符号のうち設計メモに名前のないものは推測した（<see cref="Issue545Base.RevertImportRules"/>）。架空の値だけを使う。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue545ExportTests : Issue545Base, IAsyncLifetime
 {
     private const string Changes = "reception/encounter_status_change.ndjson";
