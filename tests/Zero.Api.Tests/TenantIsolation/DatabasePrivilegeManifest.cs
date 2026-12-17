@@ -156,13 +156,13 @@ internal static class DatabasePrivilegeManifest
         ["orders.lab_result_unlink"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // 検査結果の確認（#534、docs/specs/lab-results-review.md 5節）。訂正・確認・確認の項目・取消の知らせの既読・拒んだ訂正の報告・取り込めていない訂正の既読は追記だけ
         // （OrdersModule.AppendOnlyTables と同じ。所有者の書き換え・削除・TRUNCATE もトリガーが拒む）。設計メモの性格は「確定版・保存期間あり」だが、正本の関門のファイル
-        // DatabasePrivilegeRules.cs は開発担当が変えられないので、基盤担当が同じPRで両方に [Finalized, Retention] を載せるまで、ここでは性格を付けない（lessons の #259）。
-        ["orders.lab_report_correction"] = new("SELECT", "INSERT"),
-        ["orders.lab_result_review"] = new("SELECT", "INSERT"),
-        ["orders.lab_result_review_item"] = new("SELECT", "INSERT"),
-        ["orders.lab_result_unlink_ack"] = new("SELECT", "INSERT"),
-        ["orders.lab_result_import_rejection_report"] = new("SELECT", "INSERT"),
-        ["orders.lab_result_blocked_correction_ack"] = new("SELECT", "INSERT"),
+        // DatabasePrivilegeRules.cs にも同じ性格を載せてある（基盤担当が同じPRで両方に載せた。lessons の #259）。
+        ["orders.lab_report_correction"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_result_review"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_result_review_item"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_result_unlink_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_result_import_rejection_report"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_result_blocked_correction_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // 栄養指導の依頼（#537、docs/specs/lab-orders-and-nutrition-requests.md 5.1・5.5節）。依頼・確定した版・取消・受け付けは追記だけ（OrdersModule.AppendOnlyTables と同じ）。
         // 下書きは書き換えるが消させない。性格（依頼・版・取消・受け付けは「確定版・保存期間あり」、下書きは「保存期間あり」）の正本は関門のファイル
         // DatabasePrivilegeRules.cs で、ここはその写し（PR #743 で両方に載せた）。

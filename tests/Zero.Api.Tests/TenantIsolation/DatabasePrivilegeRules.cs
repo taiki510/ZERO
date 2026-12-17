@@ -124,6 +124,14 @@ internal static class DatabasePrivilegeRules
             ["orders.lab_result_link"] = ["finalized", "retention"],
             ["orders.lab_result_unlink"] = ["finalized", "retention"],
             ["orders.lab_result_import_rejection"] = ["finalized", "retention"],
+            // 検査結果の確認（#534、docs/specs/lab-results-review.md 5節）。訂正・確認・確認の項目・取消の知らせの既読・拒んだ訂正の報告・取り込めていない訂正の既読は
+            // 確定版・保存期間あり。追記だけ（OrdersModule.AppendOnlyTables と同じ。所有者の書き換え・削除・TRUNCATE もトリガーが拒む）。
+            ["orders.lab_report_correction"] = ["finalized", "retention"],
+            ["orders.lab_result_review"] = ["finalized", "retention"],
+            ["orders.lab_result_review_item"] = ["finalized", "retention"],
+            ["orders.lab_result_unlink_ack"] = ["finalized", "retention"],
+            ["orders.lab_result_import_rejection_report"] = ["finalized", "retention"],
+            ["orders.lab_result_blocked_correction_ack"] = ["finalized", "retention"],
             // 栄養指導の依頼（#537、docs/specs/lab-orders-and-nutrition-requests.md 5.1・5.5節、ADR-0042）。依頼・確定した版・取消・受け付けは追記だけ（REQ-412 の1・2）。
             // 下書きは書き換えるが消させない。追記だけの4表は起動時の確かめの一覧 OrdersModule.AppendOnlyTables と同じ（移行 20261213010000_NutritionRequests が
             // zero_app に4表は SELECT・INSERT だけ、下書きは SELECT・INSERT・UPDATE を与える）。
