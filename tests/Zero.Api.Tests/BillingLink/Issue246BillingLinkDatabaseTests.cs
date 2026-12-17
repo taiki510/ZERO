@@ -316,7 +316,7 @@ public sealed class Issue246BillingLinkDatabaseTests : BillingLinkTestBase
         Assert.Null((await JsonOf(response))!["encounterId"]); // 別の患者の受付の ID を返さない
         Assert.DoesNotContain(a.EncounterId, text, StringComparison.Ordinal);
         Assert.DoesNotContain(a.PatientId, text, StringComparison.Ordinal);
-        Assert.DoesNotContain(a.ZeroNumber, text, StringComparison.Ordinal);
+        IdentifierNoise.AssertNumberNotShown(a.ZeroNumber, text); // 日付・traceId と重なっても落ちない（#705）
         Assert.Equal(1, await SubmissionsAsync(s.Tenant));
         Assert.Equal(1, Mock().ReceivedCount(s.Tenant.Id));
     }

@@ -28,7 +28,7 @@ public sealed class Issue542ConfirmTests : Issue542Base
 
         Assert.True(response.StatusCode == HttpStatusCode.OK, $"{(int)response.StatusCode}: {text}");
         Assert.Contains("manual", text, StringComparison.Ordinal);
-        Assert.DoesNotContain("48217", text, StringComparison.Ordinal); // 応答に金額・伝票番号を返さない
+        IdentifierNoise.AssertNumberNotShown("48217", text); // 応答に金額・伝票番号を返さない（GUID・日付と重なっても落ちない。#705）
         await AssertSettledAsync(c.EncounterId);
         Assert.Equal(1, await ConfirmationsAsync(s.Tenant));
         Assert.Equal(1, await ConfirmedInvoicesAsync(s.Tenant));
@@ -246,7 +246,7 @@ public sealed class Issue542ConfirmTests : Issue542Base
         var text = await again.Content.ReadAsStringAsync(Ct);
 
         Assert.Equal(HttpStatusCode.OK, again.StatusCode);
-        Assert.DoesNotContain("48217", text, StringComparison.Ordinal);
+        IdentifierNoise.AssertNumberNotShown("48217", text);
         Assert.Equal(rows, await Written542Async(s.Tenant));
         Assert.Equal(audits, await AuditCountAsync(s.Tenant, "billing_link.settlement_confirmed"));
     }
@@ -279,7 +279,7 @@ public sealed class Issue542ConfirmTests : Issue542Base
         var text = await response.Content.ReadAsStringAsync(Ct);
 
         await AssertProblemAsync(response, HttpStatusCode.Conflict, "encounter-already-settled");
-        Assert.DoesNotContain("48217", text, StringComparison.Ordinal);
+        IdentifierNoise.AssertNumberNotShown("48217", text);
         Assert.Equal(1, await ConfirmationsAsync(s.Tenant));
     }
 

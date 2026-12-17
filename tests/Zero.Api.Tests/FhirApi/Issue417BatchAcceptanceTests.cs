@@ -271,7 +271,7 @@ public sealed class Issue417BatchAcceptanceTests : Issue417BatchTestBase
             Assert.Equal(403, e.Status);
             Assert.Equal("forbidden", e.IssueCode);
             Assert.DoesNotContain("架空　太郎", e.Json, StringComparison.Ordinal);
-            Assert.DoesNotContain(p1.Number, e.Json, StringComparison.Ordinal);
+            IdentifierNoise.AssertNumberNotShown(p1.Number, e.Json); // 本文の日付・時刻・GUID と重なっても落ちない（#705）
         });
         Assert.Equal(deniedBefore + 4, await CountDenialRowsAsync(s.Tenant)); // entry ごとの拒否の記録（1件の読みと同じ）
         Assert.Equal(1, await CountFhirAuditAsync(s.Tenant, "fhir.patient_read", p1.Id, "denied"));
