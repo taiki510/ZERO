@@ -170,7 +170,7 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 - **項目の順 `item_no smallint NOT NULL`**（`CHECK (item_no >= 1)`。PR #874 の画面の確認の必須4への設計担当の判断 issuecomment-7799956304）：検査会社のファイルの行の順を残し、画面の項目を検査会社の並び（同じ報告の HbA1c → 空腹時血糖 など）で出す。
   - 最初に届いた報告では、ファイルの行の順に 1..n。訂正では、版1の項目の番号を引き継ぎ（版2以降も同じ番号）、訂正で初めて現れた項目には、今の最大の番号の次から、ファイルの行の順に振る（ファイルの先頭にあっても最後に足す。前に見た並びを動かさないため）。
   - 部分の一意の索引 `ux_lab_result_item_no (tenant_id, report_id, item_no) WHERE version_number = 1`（同じ報告の版1で番号が重ならない）。版の続き方のトリガー（`orders.lab_result_version_guard`）が、版2以降の番号が前の版と同じことを確かめる。
-  - 移行 `20261218010000_LabResultItemOrder` は列を足し、既にある行を報告ごとに項目の符号の順（`COLLATE "C"`）で埋める。値の行は追記だけ（`lab_result_immutable` のトリガーが UPDATE を拒む）なので、同じ移行の中でだけトリガーを止めて埋め、すぐ戻す（RLS の FORCE も同じ移行の中で外して戻す）。移行の後も UPDATE が拒まれることは既存の試験（`Issue533LabResultDatabaseTests`）が確かめる。
+  - 移行 `20261218010000_LabResultItemOrder` は列を足し、既にある行を報告ごとに項目の符号の順（`COLLATE "C"`）で埋める。値の行は追記だけ（`lab_result_immutable` のトリガーが UPDATE を拒む）なので、同じ移行の中でだけトリガーを止めて埋め、すぐ戻す（RLS の FORCE も同じ移行の中で外して戻す）。移行の後もトリガーが効いていることは、`Issue534ItemOrderTests.After_the_item_order_migration_even_the_owner_cannot_update_or_delete_a_stored_value_because_the_append_only_trigger_is_back_on` が確かめる（トリガーが有効（`tgenabled = 'O'`）であることと、所有者の接続で、CHECK・NOT NULL を満たす値（今の値のまま）の UPDATE 2つと DELETE が、トリガーの符号 `ZR005` と「追記だけの表」の文で拒まれること。アプリの接続は権限で先に止まり、CHECK に反する値の UPDATE は CHECK で止まるので、トリガーが無効でも通ってしまう。既存の `Issue533LabResultDatabaseTests` はこの2つの形でしか確かめていないので、根拠にしない。PR #874 のセキュリティの再確認 M1）。
   - 読み出しは項目の順で並べる（7.2 の項目と版の履歴、項目名の要約 `itemNames`、7.1 の系列の並び（13.7））。
 
 ### 5.4 確認 `lab_result_review`・`lab_result_review_item`（REQ-604 の2・4・6）

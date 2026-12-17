@@ -9,6 +9,7 @@ namespace Zero.Api.Tests.Orders;
 /// 実装の PR の直し（開発担当）が書いた。架空のデータだけを使う。
 /// - 版1の番号はファイルの行の順で 1..n。訂正では版1の番号を引き継ぎ、訂正で初めて現れた項目は最後に足す（ファイルの先頭にあっても）
 /// - DB は、番号の欠け（NULL）・0・同じ報告の版1の重なり・版2以降で版1と違う番号を拒む
+/// - 番号を埋める移行が止めて戻した追記だけのトリガーが、移行の後も所有者の UPDATE・DELETE を拒む（PR #874 のセキュリティの再確認 M1）
 /// - 7.2 は、検査結果の取り込みの閲覧か記録の時系列の閲覧のどちらかで読める（管理栄養士は記録から 7.2 を開ける）。結び付いていない報告は取り込みの閲覧が要る
 /// </summary>
 public sealed class Issue534ItemOrderTests : Issue534LabReviewTestBase
@@ -72,9 +73,13 @@ public sealed class Issue534ItemOrderTests : Issue534LabReviewTestBase
         FROM orders.lab_report_correction x WHERE x.id = @src
         """;
 
-    private async Task<PostgresException?> TryAsync(Guid tenant, params (string Sql, (string Name, object? Value)[] Parameters)[] statements)
+    private Task<PostgresException?> TryAsync(Guid tenant, params (string Sql, (string Name, object? Value)[] Parameters)[] statements) =>
+        TryOnAsync(Root.Database.ConnectionString, tenant, statements);
+
+    /// <summary>医療機関を設定した1つのトランザクションで文を順に流し、最初の拒否を返す（最後は必ず取り消す）。</summary>
+    private static async Task<PostgresException?> TryOnAsync(string connectionString, Guid tenant, params (string Sql, (string Name, object? Value)[] Parameters)[] statements)
     {
-        await using var connection = new NpgsqlConnection(Root.Database.ConnectionString);
+        await using var connection = new NpgsqlConnection(connectionString);
         await connection.OpenAsync(Ct);
         await using var tx = await connection.BeginTransactionAsync(Ct);
         await using (var set = new NpgsqlCommand("SELECT set_config('zero.tenant_id', @t, true)", connection, tx))
@@ -131,5 +136,59 @@ public sealed class Issue534ItemOrderTests : Issue534LabReviewTestBase
 
         Assert.Null(await TryAsync(t, newCorrection, Result(hba1c2, "HBA1C", 1, 3, revision3))); // 版3が版2と同じ番号なら通る
         Assert.NotNull(await TryAsync(t, newCorrection, Result(hba1c2, "HBA1C", 2, 3, revision3))); // 版3が版2と違う番号
+    }
+
+    /// <summary>
+    /// 移行 20261218010000_LabResultItemOrder は、既にある行に番号を埋めるため、追記だけのトリガー lab_result_immutable を止めて戻す（設計メモ 5.3）。
+    /// 戻し忘れ（ENABLE の行の抜け・別の表の名前）を、そのトリガーでしか止まらない操作で見る（PR #874 のセキュリティの再確認 M1、lessons「全員」）：
+    /// - 所有者（移行の役割）の接続で流す。アプリの接続は権限（42501）で先に止まり、トリガーがなくても通ってしまう
+    /// - CHECK・NOT NULL を満たす値（今の値のまま）の UPDATE と DELETE にする。CHECK に反する値では、トリガーがなくても CHECK で拒まれる
+    /// - 拒まれた理由を、トリガーの符号（ZR005）と文（追記だけの表）に絞る
+    /// - 所有者の接続でその行が見えることを先に確かめる（FORCE ROW LEVEL SECURITY で行が見えなければ、0行の更新で黙って通るので空振りしない）
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-601-5")]
+    public async Task After_the_item_order_migration_even_the_owner_cannot_update_or_delete_a_stored_value_because_the_append_only_trigger_is_back_on()
+    {
+        var v = await LvSetupAsync();
+        var reportId = await LinkedReportAsync(v, "ORD-IMM");
+        var hba1c = Guid.Parse(await ResultIdAsync(reportId, "HBA1C", 1));
+        var t = v.S.Tenant.Id;
+        var owner = Root.Database.OwnerConnectionString;
+
+        Assert.Equal("O", (await ScalarAdminAsync("""
+            SELECT g.tgenabled::text FROM pg_trigger g JOIN pg_class c ON c.oid = g.tgrelid JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'orders' AND c.relname = 'lab_result' AND g.tgname = 'lab_result_immutable'
+            """))?.ToString());
+
+        // 空振りしないこと：所有者の接続で、この医療機関の値の行が見える
+        await using (var connection = new NpgsqlConnection(owner))
+        {
+            await connection.OpenAsync(Ct);
+            await using var tx = await connection.BeginTransactionAsync(Ct);
+            await using (var set = new NpgsqlCommand("SELECT set_config('zero.tenant_id', @t, true)", connection, tx))
+            {
+                set.Parameters.AddWithValue("t", t.ToString());
+                await set.ExecuteScalarAsync(Ct);
+            }
+
+            await using var count = new NpgsqlCommand("SELECT count(*) FROM orders.lab_result WHERE id = @id", connection, tx);
+            count.Parameters.AddWithValue("id", hba1c);
+            Assert.Equal(1L, (long)(await count.ExecuteScalarAsync(Ct))!);
+            await tx.RollbackAsync(Ct);
+        }
+
+        foreach (var sql in new[]
+                 {
+                     "UPDATE orders.lab_result SET item_name = item_name WHERE id = @id",
+                     "UPDATE orders.lab_result SET item_no = item_no WHERE id = @id", // この移行が埋めた列
+                     "DELETE FROM orders.lab_result WHERE id = @id",
+                 })
+        {
+            var error = await TryOnAsync(owner, t, (sql, [("id", hba1c)]));
+            Assert.True(error is not null, $"所有者の接続で拒まれなかった：{sql}");
+            Assert.Equal(Zero.Modules.Orders.OrdersModule.LabResultGuardSqlState, error!.SqlState);
+            Assert.Contains("追記だけの表", error.MessageText, StringComparison.Ordinal);
+        }
     }
 }
