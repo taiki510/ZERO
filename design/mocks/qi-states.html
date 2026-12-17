@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：問診（画面Q）の状態ごとの表示（空・読み込み・失敗・権限・同時に変更・画像の誤り）（#546）</title>
+<link rel="stylesheet" href="qi.css">
+</head>
+<body>
+<!--
+  docs/specs/questionnaire-intake.md 17.11 の見本。画面Qの面の中身だけを、状態ごとに並べた（帯1・帯2・行き先の列は qi-intake.html のとおり）。値・氏名はすべて架空。
+  知らせは visual-design.md 5.8 の部品（エラー・注意・完了・お知らせ）で、文の型は ui-writing.md 3節。
+-->
+<div class="sheet">
+
+<div class="frame-demo">
+  <h2>1. この受付に問診がない（空。読み込みの失敗と別の形）</h2>
+  <p>この受付に問診はありません。</p>
+  <p><button>問診票の画像を添付する</button> <button>書き写しだけで始める</button></p>
+  <div class="pending-hint">
+    <span class="lead">別の受付で取り消した問診・取り除いた画像を使うとき：</span>
+    <button class="quiet">結び付けを待つ問診から選ぶ</button>
+    <button class="quiet">取り除いた画像から移す</button>
+  </div>
+  <p class="q-note">「この受付から取り消した問診」があるときは、このすぐ下に、取り消した日時・職員・理由を出す（8.）。</p>
+</div>
+
+<div class="frame-demo">
+  <h2>2. 読み込み中・読み込めなかった</h2>
+  <p role="status">問診を読み込んでいます…</p>
+  <div class="notice error" role="alert"><b>エラー</b><span>問診を読み込めませんでした。問診がないのではありません。［読み直す］を押してください。</span></div>
+  <p><button>読み直す</button></p>
+</div>
+
+<div class="frame-demo">
+  <h2>3. 画像の読み込み中・読み込めなかった・別の患者のものとして取り除いた画像（履歴）</h2>
+  <div class="viewer auto"><span class="loading" role="status">画像を読み込んでいます…</span></div>
+  <div class="notice error" role="alert"><b>エラー</b><span>この画像を読み込めませんでした。［画像を読み直す］を押してください。</span></div>
+  <div class="notice info"><b>お知らせ</b><span>別の患者のものとして取り除いた画像です（架空 事務子、10:08）。この患者の画面では開けません。</span></div>
+</div>
+
+<div class="frame-demo">
+  <h2>4. 画像を添付できなかった（添付した後も、問診・画像の枚数・書き写しは変わらない）</h2>
+  <div class="notice error" role="alert"><b>エラー</b><span>この形式の画像は添付できません。JPEG か PNG で添付してください（スキャナの保存形式を JPEG にしてください）。</span></div>
+  <div class="notice error" role="alert"><b>エラー</b><span>画像が 5 MB を超えています。スキャナの設定を JPEG・グレーにするか、解像度を下げて、もう一度添付してください。</span></div>
+  <div class="notice error" role="alert"><b>エラー</b><span>画像を読み取れませんでした。壊れているか、途中で切れています。もう一度スキャンして添付してください。</span></div>
+  <div class="notice error" role="alert"><b>エラー</b><span>画像が大きすぎます（1辺 10,000 画素、1枚 3,000 万画素まで）。解像度を下げて、もう一度添付してください。</span></div>
+  <div class="notice error" role="alert"><b>エラー</b><span>この問診の画像は 10枚までです。不要な画像を取り除いてから、もう一度添付してください。</span></div>
+  <p class="viewer-bar"><span role="status">画像を添付しています…（添付が済むまで、［画像を添付する］は押せません）</span></p>
+</div>
+
+<div class="frame-demo">
+  <h2>5. 保存の結果（書き写しの保存。UI-4-7：次の操作まで残す）</h2>
+  <div class="notice success" role="status"><b>完了</b><span>書き写しを保存しました（10:05）。</span></div>
+  <div class="notice error" role="alert"><b>エラー</b><span>保存できませんでした。入力は残っています。通信を確かめて、もう一度［書き写しを保存する］を押してください。</span></div>
+  <div class="notice error" role="alert"><b>エラー</b><span>書き写しの形に誤りがあります。入力は残っています。下の誤りの欄を直して、もう一度［書き写しを保存する］を押してください。</span></div>
+  <p><button disabled>保存しています…</button></p>
+</div>
+
+<div class="frame-demo">
+  <h2>6. 確認済みの問診を直すとき：直す理由の欄が現れる（保存の前。理由が空のあいだ［書き写しを保存する］は押せない）</h2>
+  <div class="reason field-error">
+    <label for="r6">直す理由（必須。200字まで）</label>
+    <textarea id="r6" aria-describedby="r6h" aria-invalid="true"></textarea>
+    <div class="field-hint" id="r6h">確認済みの問診を直します。理由は問診の履歴に残ります。</div>
+    <div class="field-msg-error">直す理由を入れてください。</div>
+  </div>
+  <p><button class="primary" disabled>書き写しを保存する</button> <span class="sub">理由を入れると押せます。</span></p>
+</div>
+
+<div class="frame-demo">
+  <h2>7. 別の職員が先に変更した（409。入力は残し、最新の内容と見比べさせる。自分が先に保存したときは別の文）</h2>
+  <div class="notice caution" role="status"><b>注意</b><span>別の職員（架空 事務子）が先に変更しました（10:06、画像を添付した）。最新の内容に読み直しました。あなたの入力は残っています。最新の内容と見比べてから、もう一度［書き写しを保存する］を押してください。</span></div>
+  <div class="notice caution" role="status"><b>注意</b><span>この問診は、あなたが先に保存しています（10:06）。内容を読み直しました。</span></div>
+  <div class="notice caution" role="status"><b>注意</b><span>この問診は、この受付から取り消されました（架空 看子、10:12）。入力は画面に残していますが、保存できません。</span></div>
+</div>
+
+<div class="frame-demo">
+  <h2>8. 前の受付・患者の画面：「この受付から取り消した問診」（中身は出さない。7.2 の unlinkedFromThisEncounter）</h2>
+  <ul class="mini-list">
+    <li><b>この受付から取り消した問診</b></li>
+    <li><span class="mono">10:12</span><span>架空 看子（看護師）が取り消した。理由：受付の取り違え。画像と書き写しはこの画面では開けません。</span></li>
+  </ul>
+  <p class="q-note">取り消した問診は、正しい患者の受付の問診の画面で、［結び付けを待つ問診から選ぶ］から結び付け直します。</p>
+</div>
+
+<div class="frame-demo">
+  <h2>9. 取消の受付（読むだけ。画像の取り除きと結び付けの取消だけできる）</h2>
+  <div class="notice caution" role="status"><b>注意</b><span>この受付は取消です。画像の取り除きと、結び付けの取消だけできます。</span></div>
+</div>
+
+<div class="frame-demo">
+  <h2>10. 読むだけの職種（管理栄養士）。書き写し・確認・取り除き・取消のボタンは出さない（許可はサーバー）</h2>
+  <p class="q-note">画像の面：画像と見比べる患者の帯は同じ。［画像を添付する］・［この画像を取り除く］・［結び付けを取り消す］は出さない。書き写しの面：欄は読むだけの形（読むだけの欄の形。入力欄にしない）。操作の帯：［書き写しを保存する］・［確認済みにする］は出さない。</p>
+  <div class="notice caution" role="status"><b>注意</b><span>この操作の権限がありません。必要なら管理者に頼んでください。</span></div>
+  <p class="q-note">↑ 書き込みを試みて 403 になったときだけ出す。管理者がこの画面を開いたとき（読みも 403）は「この画面を使う権限がありません。必要なら管理者に頼んでください。」</p>
+</div>
+
+<div class="frame-demo">
+  <h2>11. 問診の中身がない（作った直後・全部取り除いた後）</h2>
+  <p>問診票（中身なし）。画像も書き写しもありません。</p>
+  <p><button>問診票の画像を添付する</button> <button class="heavy" disabled>確認済みにする</button> <span class="sub">画像か書き写しを足すと押せます。</span></p>
+</div>
+
+</div>
+</body>
+</html>

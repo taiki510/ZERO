@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：問診を確認済みにする確かめの窓（#546）</title>
+<link rel="stylesheet" href="qi.css">
+</head>
+<body>
+<!--
+  docs/specs/questionnaire-intake.md 17.7 の確かめの窓（重い操作。UI-5-1〜5-7）。qi-changed.html の［確認済みにする］を押した直後。
+  並びは visual-design.md 5.9 の VD-5-7：見出し → 対象の患者 → 患者の枠のすぐ下の行（受付・書き写し・画像）→ 何が起きるか → 内容の全体（スクロール）→ 確かめの欄 → 確認済みにできない理由 → 操作の列。
+  最初のフォーカスは［やめる］（UI-5-4）。確かめのチェックを入れるまで［確認済みにする］は押せない（UI-5-7）。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 看子　職種：看護師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:20 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul><li><a href="#">受付一覧</a></li><li><a href="#">予約一覧</a></li><li><a href="#">患者を探す（F2）</a></li></ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#">基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a></li>
+          <li class="indent"><a href="#">予診</a></li>
+          <li class="indent"><a href="#" aria-current="page">問診（未確認・変更あり）</a></li>
+          <li class="indent"><a href="#">診察</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>問診　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span class="state unconfirmed">未確認（変更あり）</span>
+        <span class="spacer"></span>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body"></div>
+      <div class="screen-foot"><button class="primary" disabled>書き写しを保存する</button><span class="spacer"></span><button class="heavy">確認済みにする</button></div>
+    </main>
+  </div>
+</div>
+<div class="dialog-backdrop" role="presentation">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+    <h2 id="dlg-title">問診を確認済みにする</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女</div>
+    <p class="ctx">受付：本日 09:55 受付　糖尿病内科　担当 架空 一郎</p>
+    <p class="ctx">書き写し：架空 事務子（医事職員）2026/12/17 10:11（第2版）</p>
+    <p>次の内容を確認済みにします。確認済みにした記録（あなたの名前と日時）は消せません。この後に問診が変わったときは、もう一度確認済みにします。</p>
+    <div class="dialog-body">
+      <table class="rows">
+        <thead><tr><th>項目</th><th>申告（今の内容）</th><th>前の確認（10:04）からの変更</th></tr></thead>
+        <tbody>
+          <tr><td>アレルギー</td><td class="changed"><b>なし</b></td><td><span class="state">変わった</span> 前：あり：ペニシリン（発疹）</td></tr>
+          <tr><td>画像</td><td>問診票 2枚<br>1枚目（添付 09:58 架空 事務子）見た<br>2枚目（添付 10:13 架空 事務子）<span class="unanswered">まだ見ていない</span></td><td><span class="state">変わった</span> 前：問診票 2枚（10:12〜10:13 に2枚目を差し替え）</td></tr>
+          <tr><td>服用中の薬</td><td><span class="unanswered">未入力</span></td><td>変わっていません</td></tr>
+          <tr><td>主訴</td><td>のどが渇く。体がだるい</td><td>変わっていません</td></tr>
+          <tr><td>症状が始まった時期</td><td><span class="unanswered">未入力</span></td><td>変わっていません</td></tr>
+          <tr><td>自由記述</td><td><span class="unanswered">未入力</span></td><td>変わっていません</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <label class="ack"><input type="checkbox" disabled> 画像の氏名・生年月日が、上の患者と合っていることを確かめた</label>
+    <p class="cannot">確認済みにできない理由：まだ見ていない画像があります（2枚目）。窓を閉じて、画像の枠で見てください。</p>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy" disabled>確認済みにする</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>
