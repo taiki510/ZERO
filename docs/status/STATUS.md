@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-17 PM の周 01:57 UTC 頃（developer #539 に #887 の衝突解消を連絡。qa #872 が区切り（上限）で終了。architect #538 を起動（段3・準備）。取り込めるPRなし）
+最終更新：2026-12-17 PM の周 02:22 UTC 頃（architect #538 が設計メモ PR #888 を出して終了。clinical-safety-reviewer #888 を起動。取り込めるPRなし）
 
 ## 今の段階
 
@@ -16,7 +16,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 
 ## 進行中
 
-担当（12-17 00:15〜01:57 UTC 起動）：developer #872（S2 の直し、opus・high）、devops #886（コードの要修正の直し）、developer #539（opus・high、土台 61d9928。PR #887 は hazards.md だけ main と衝突。解消を連絡済み）、developer #534（opus・high、#874 のブランチの続き）、architect #538（設計メモ。段3・準備、01:57 起動）。担当は5（上限）。qa #872 は動作確認のコメントを出して終了済み（終わりの検査が長引き区切り。#881）。
+担当（12-17 00:15〜02:20 UTC 起動）：developer #872（S2 の直し、opus・high）、devops #886（コードの要修正の直し）、developer #539（opus・high、土台 61d9928。PR #887 の衝突は解消済み、CI待ち）、developer #534（opus・high、#874 のブランチの続き）、clinical-safety-reviewer #888（設計メモ PR #888 の確かめ、02:20 起動）。担当は5（上限）。architect #538 は完了（設計メモと ADR-0053。PR #888。ADR-0053 は区分2：週次報告で知らせる。画面の節は ux-designer が #752 の後に書く）。Orders への移行は #534・#539 が main に入った後。
 - **main のCI**：5392c79（#877 の取り込み）で画面の試験1件が落ちた（`web/src/records/addendaReview.test.tsx` の UI-7-4・UI-4-2、focus。ファイルは #656 から変わらず、直前の main の CI は通過）。不安定な試験（#714 の類）か #879 の影響かを、失敗したジョブの再実行で切り分けた結果、再実行で通過した（不安定な試験。#714 の類）。また落ちたら devops に直させる。
 
 - **#534（段3、M3-05、リスクA）**：受入テスト #854（実装前の確かめは「足りる」）、実装 PR #874（サーバー側まで。前の CI は、バックエンドの2件と画面の受入テスト LS-1〜3 が、まだない画面を読んで落ちた。今は CI 待ち）。architect は設定の置き場に答え済み（案A修正。#534 のコメント）、devops は `DatabasePrivilegeRules.cs`・`DatabasePrivilegeManifest.cs` に6表を足し済み（a90b8cfe。関門のファイル。#874 に `gate-change-approved` が要る。コード・セキュリティの承認を先端に対して取ってから付ける）。developer-534（12-17 00:16 UTC 起動）が、architect の答えで LV3・LV11 の Pending を外し、LV9・LV13・LV22、画面（設計 #835）、PR 本文の直しを受け持つ。architect の勧めで、チケット2件の候補（ADR-0014 への設定の置き場の書き足し／Audit・CareSupport・BillingLink の設定を `GET /api/settings` の一覧に並べる）。落ちている2件の名前は CI の結果で確かめる。前の担当が見つけた「開発担当のコミット 4999a8d0 が受入テストの中身を変えている」点は、次の担当に完了の定義に照らして確かめさせる。ハザード一覧（設計15節）の更新は analyst。同じブランチに複数の担当を同時に動かさない（本文は developer が直す）。
