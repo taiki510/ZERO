@@ -34,7 +34,6 @@ public sealed class Issue539PriorGuideAcceptanceTests : Issue539NextVisitTestBas
     // ---------- NV-20 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Hazard", "HZ-202")]
     public async Task NV20_a_set_prior_guide_shows_its_encounter_dates_department_acceptance_time_doctor_and_memo_flag_but_not_the_memo()
@@ -66,7 +65,6 @@ public sealed class Issue539PriorGuideAcceptanceTests : Issue539NextVisitTestBas
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Hazard", "HZ-202")]
     public async Task NV20_prior_guide_is_chosen_like_the_list_mixup_skips_withdrawn_stops_same_day_set_wins_two_sets_take_the_earlier_and_its_own_guide_is_never_used()
@@ -157,7 +155,6 @@ public sealed class Issue539PriorGuideAcceptanceTests : Issue539NextVisitTestBas
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     public async Task NV20_later_guide_base_date_is_the_newest_later_day_with_a_set_or_withdrawn_guide_ignoring_mixup_and_the_same_day()
     {
@@ -184,7 +181,6 @@ public sealed class Issue539PriorGuideAcceptanceTests : Issue539NextVisitTestBas
     // ---------- NV-21 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Req", "REQ-703")]
     [Trait("Hazard", "HZ-010")]
@@ -232,7 +228,6 @@ public sealed class Issue539PriorGuideAcceptanceTests : Issue539NextVisitTestBas
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Hazard", "HZ-001")]
     public async Task NV21_the_409_404_and_403_responses_of_the_guide_read_carry_no_prior_or_later_guide_dates_department_or_doctor()
@@ -264,7 +259,6 @@ public sealed class Issue539PriorGuideAcceptanceTests : Issue539NextVisitTestBas
     // ---------- NV-22 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Hazard", "HZ-202")]
     public async Task NV22_HZ202_a_withdrawn_or_mixup_guide_on_a_cancelled_encounter_stops_deciding_and_the_previous_guide_lists_the_patient_again()
@@ -303,7 +297,6 @@ public sealed class Issue539PriorGuideAcceptanceTests : Issue539NextVisitTestBas
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Hazard", "HZ-202")]
     public async Task NV22_d_same_day_two_withdrawn_guides_stay_unlisted_when_one_encounter_is_cancelled_and_fall_back_when_both_are()
@@ -328,7 +321,6 @@ public sealed class Issue539PriorGuideAcceptanceTests : Issue539NextVisitTestBas
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Hazard", "HZ-202")]
     public async Task NV22_e_the_guide_read_drops_a_cancelled_encounters_withdrawn_guide_from_later_guide_base_date_and_prior_guide()
@@ -358,7 +350,6 @@ public sealed class Issue539PriorGuideAcceptanceTests : Issue539NextVisitTestBas
     /// 取消の読みの結果を目安の行に組み合わせるときに受付の ID を鍵にしていなければ（日や患者で組む、並びの位置で組む）、X か Y の答えが変わる。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Req", "REQ-703")]
     [Trait("Hazard", "HZ-202")]

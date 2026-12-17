@@ -15,7 +15,6 @@ public sealed class Issue539UnbookedListAcceptanceTests : Issue539NextVisitTestB
     // ---------- NV-6 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Hazard", "HZ-202")]
     public async Task NV6_REQ512_4_a_patient_who_left_without_booking_is_listed_as_not_booked_with_the_guide_and_a_patient_without_guide_is_not()
@@ -68,7 +67,6 @@ public sealed class Issue539UnbookedListAcceptanceTests : Issue539NextVisitTestB
     // ---------- NV-7 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Hazard", "HZ-202")]
     public async Task NV7_HZ202_a_patient_who_cancelled_and_did_not_rebook_is_listed_as_cancelled_with_the_last_cancellation_and_disappears_after_rebooking()
@@ -102,7 +100,6 @@ public sealed class Issue539UnbookedListAcceptanceTests : Issue539NextVisitTestB
     // ---------- NV-8 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Hazard", "HZ-202")]
     public async Task NV8_REQ512_4_noshow_and_an_appointment_restored_by_encounter_cancellation_count_as_booked_but_a_visited_appointment_does_not()
@@ -139,7 +136,6 @@ public sealed class Issue539UnbookedListAcceptanceTests : Issue539NextVisitTestB
     // ---------- NV-9 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Hazard", "HZ-216")]
     public async Task NV9_HZ216_same_day_appointments_do_not_count_a_preexisting_later_booking_counts_until_visited_and_any_kind_counts()
@@ -180,7 +176,6 @@ public sealed class Issue539UnbookedListAcceptanceTests : Issue539NextVisitTestB
     // ---------- NV-10 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Hazard", "HZ-202")]
     [Trait("Hazard", "HZ-216")]
@@ -228,7 +223,6 @@ public sealed class Issue539UnbookedListAcceptanceTests : Issue539NextVisitTestB
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Hazard", "HZ-202")]
     public async Task NV10_on_the_same_day_a_set_guide_beats_withdrawn_even_if_withdrawn_was_recorded_later_two_sets_pick_the_earlier_target_and_all_withdrawn_is_not_listed()
@@ -268,7 +262,6 @@ public sealed class Issue539UnbookedListAcceptanceTests : Issue539NextVisitTestB
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     public async Task NV10_recording_a_new_guide_at_a_later_visit_makes_the_new_guide_decide()
     {
@@ -288,7 +281,6 @@ public sealed class Issue539UnbookedListAcceptanceTests : Issue539NextVisitTestB
     // ---------- NV-11 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-605-5")]
     public async Task NV11_REQ605_5_without_the_setting_nobody_is_overdue_and_with_14_days_the_boundary_is_14_true_13_false_and_overdue_rows_come_first()
     {
@@ -330,7 +322,6 @@ public sealed class Issue539UnbookedListAcceptanceTests : Issue539NextVisitTestB
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-605-5")]
     public async Task NV11_an_unreadable_setting_still_returns_the_rows_with_setting_state_unreadable_and_no_overdue_mark()
     {
@@ -350,7 +341,6 @@ public sealed class Issue539UnbookedListAcceptanceTests : Issue539NextVisitTestB
     // ---------- NV-12 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-703")]
     public async Task NV12_REQ703_the_list_encounter_rows_and_guide_reads_never_show_another_clinics_guides_or_appointments()
     {
@@ -396,7 +386,6 @@ public sealed class Issue539UnbookedListAcceptanceTests : Issue539NextVisitTestB
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701")]
     public async Task NV12_REQ701_a_dietitian_gets_403_on_the_list_and_on_the_guide_read_and_the_body_has_no_guide()
     {
@@ -429,7 +418,6 @@ public sealed class Issue539UnbookedListAcceptanceTests : Issue539NextVisitTestB
     /// 目安・予約を作った後に B の氏名と生年月日を訂正して版をずらし、行に今の版の値が出ることを見る。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-4")]
     [Trait("Hazard", "HZ-010")]
     public async Task NV18_HZ010_every_list_row_carries_its_own_patients_identity_category_cancellation_target_date_and_encounter_even_after_a_correction()

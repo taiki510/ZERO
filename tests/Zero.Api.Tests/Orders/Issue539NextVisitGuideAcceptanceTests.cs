@@ -14,7 +14,6 @@ public sealed class Issue539NextVisitGuideAcceptanceTests : Issue539NextVisitTes
     // ---------- NV-1 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-1")]
     public async Task NV1_REQ512_1_physician_records_a_date_a_weeks_and_a_months_guide_with_memo_and_each_is_kept_as_version_1()
     {
@@ -69,7 +68,6 @@ public sealed class Issue539NextVisitGuideAcceptanceTests : Issue539NextVisitTes
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-1")]
     [Trait("Req", "REQ-701")]
     [InlineData(Role.Nurse)]
@@ -100,7 +98,6 @@ public sealed class Issue539NextVisitGuideAcceptanceTests : Issue539NextVisitTes
     // ---------- NV-2 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-1")]
     public async Task NV2_a_change_adds_version_2_and_keeps_version_1_and_saving_the_same_content_adds_no_version()
     {
@@ -132,7 +129,6 @@ public sealed class Issue539NextVisitGuideAcceptanceTests : Issue539NextVisitTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-1")]
     public async Task NV2_resending_the_same_requestId_returns_200_without_a_new_version_but_other_content_or_another_encounter_is_409_request_id_reused()
     {
@@ -170,7 +166,6 @@ public sealed class Issue539NextVisitGuideAcceptanceTests : Issue539NextVisitTes
     // ---------- NV-3 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-1")]
     public async Task NV3_period_target_dates_are_computed_like_DateOnly_AddMonths_month_end_and_leap_year_and_4_weeks_is_28_days()
     {
@@ -197,7 +192,6 @@ public sealed class Issue539NextVisitGuideAcceptanceTests : Issue539NextVisitTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-1")]
     public async Task NV3_bodies_whose_target_is_not_after_the_visit_out_of_range_or_mismatched_are_400_and_nothing_is_written()
     {
@@ -233,7 +227,6 @@ public sealed class Issue539NextVisitGuideAcceptanceTests : Issue539NextVisitTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-1")]
     public async Task NV3_db_checks_and_foreign_keys_reject_rows_inserted_without_the_application()
     {
@@ -303,7 +296,6 @@ public sealed class Issue539NextVisitGuideAcceptanceTests : Issue539NextVisitTes
     // ---------- NV-4 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-1")]
     [Trait("Hazard", "HZ-001")]
     public async Task NV4_patient_check_recording_removing_or_reading_with_another_patients_id_is_409_context_mismatch_writes_nothing_and_leaves_a_denial()
@@ -339,7 +331,6 @@ public sealed class Issue539NextVisitGuideAcceptanceTests : Issue539NextVisitTes
     // ---------- NV-5 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-1")]
     public async Task NV5_two_saves_with_the_same_expected_version_at_once_let_only_one_through_and_the_other_is_409_changed()
     {
@@ -374,7 +365,6 @@ public sealed class Issue539NextVisitGuideAcceptanceTests : Issue539NextVisitTes
     // ---------- NV-14 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-1")]
     [Trait("Hazard", "HZ-202")]
     public async Task NV14_a_set_guide_blocks_cancelling_the_encounter_but_after_mixup_or_withdrawn_it_can_be_cancelled_and_then_no_guide_can_be_recorded_or_removed()
@@ -423,7 +413,6 @@ public sealed class Issue539NextVisitGuideAcceptanceTests : Issue539NextVisitTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-1")]
     public async Task NV14_removing_a_guide_that_is_not_set_is_409_not_set_and_a_removed_guide_can_be_recorded_again_as_a_new_version()
     {

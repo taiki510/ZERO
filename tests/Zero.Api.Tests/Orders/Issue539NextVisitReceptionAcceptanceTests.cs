@@ -12,7 +12,6 @@ public sealed class Issue539NextVisitReceptionAcceptanceTests : Issue539NextVisi
     // ---------- NV-15 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-2")]
     [Trait("Req", "REQ-512-3")]
     [Trait("Case", "CASE-01-R11")]
@@ -73,7 +72,6 @@ public sealed class Issue539NextVisitReceptionAcceptanceTests : Issue539NextVisi
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-3")]
     [Trait("Req", "REQ-512-4")]
     public async Task NV15_next_appointment_counts_booked_and_noshow_after_the_visit_date_but_not_same_day_visited_or_cancelled_ones()
@@ -97,7 +95,6 @@ public sealed class Issue539NextVisitReceptionAcceptanceTests : Issue539NextVisi
     // ---------- NV-19 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-3")]
     [Trait("Hazard", "HZ-010")]
     public async Task NV19_HZ010_each_encounter_row_shows_the_next_appointment_of_its_own_patient_and_the_same_reading_neighbour_without_one_shows_null()
@@ -135,7 +132,6 @@ public sealed class Issue539NextVisitReceptionAcceptanceTests : Issue539NextVisi
     // ---------- NV-13 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-3")]
     [Trait("Hazard", "HZ-204")]
     public async Task NV13_HZ204_booking_another_patient_from_a_guides_encounter_is_409_source_patient_mismatch_creates_nothing_and_leaves_a_denial()
@@ -166,7 +162,6 @@ public sealed class Issue539NextVisitReceptionAcceptanceTests : Issue539NextVisi
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-3")]
     [Trait("Hazard", "HZ-204")]
     public async Task NV13_a_resend_with_the_same_requestId_is_checked_again_so_a_mismatched_source_is_409_not_200()
@@ -187,7 +182,6 @@ public sealed class Issue539NextVisitReceptionAcceptanceTests : Issue539NextVisi
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-512-3")]
     public async Task NV13_a_cancelled_source_is_409_a_date_not_after_the_visit_is_422_and_an_unknown_or_other_clinics_encounter_is_the_same_404()
     {

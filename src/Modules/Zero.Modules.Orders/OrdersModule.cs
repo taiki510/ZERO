@@ -78,6 +78,8 @@ public static class OrdersModule
         "orders.lab_result_import_rejection", // 検査結果（#533、lab-results-import.md 5節）
         "orders.nutrition_request", "orders.nutrition_request_version", "orders.nutrition_request_cancellation",
         "orders.nutrition_request_acceptance", // 栄養指導の依頼（#537、lab-orders-and-nutrition-requests.md 5.1節）
+        "orders.next_visit_guide", "orders.next_visit_guide_version", // 次回の目安（#539、next-visit-guide.md 5.1節）
+        "orders.setting_change", // 指示のモジュールの設定の変更の記録（#539。care.setting_change と同じ形）
     ];
 
     /// <summary>Kernel の作業の単位の接続を使う。AddRecordsModule の後に呼ぶ。受付の取消の口（処方がある）と、記録の確定の口（処方の下書きがある）も登録する。</summary>
@@ -111,6 +113,12 @@ public static class OrdersModule
         // 記録の確定の口は上の OrderDraftsOfEncounter がまとめて返す。
         services.AddScoped<NutritionRequestStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<NutritionRequestStore>());
+        // 次回の目安（#539、docs/specs/next-visit-guide.md）：受付の取消の口（今の版が「記録」の目安がある。6.4節）。受付一覧の要約は上の OrderStatesOfEncounter がまとめて返す。
+        services.AddScoped<NextVisitGuideStore>();
+        services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<NextVisitGuideStore>());
+        // 指示のモジュールの設定（ADR-0014。orders.next_visit_guide.overdue_after_days）。
+        services.AddScoped<OrdersSettingStore>();
+        services.AddScoped<Zero.Kernel.Settings.ITenantSettingWriter>(sp => sp.GetRequiredService<OrdersSettingStore>());
         return services;
     }
 
@@ -122,6 +130,7 @@ public static class OrdersModule
         LabOrdersEndpoints.Map(api);
         LabResultsEndpoints.Map(api);
         NutritionRequestsEndpoints.Map(api); // 栄養指導の依頼と管理栄養士の一覧（#537）
+        NextVisitGuidesEndpoints.Map(api); // 次回の目安と「目安はあるが予約がない」の一覧（#539）
         return api;
     }
 
