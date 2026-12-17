@@ -742,6 +742,9 @@ cmd_run() {
   # 担当の時間の上限の既定（4時間）にそろえる（0 の意味を実機で確かめていないので、有限の値にする）
   unset ZERO_PM_CYCLE ZERO_PM_RECOVERED ZERO_AGENTS_MANUAL ZERO_AGENTS_LOOP
   export ZERO_AGENT_ROLE="$role" ZERO_AGENT_ID="$id" CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=14400000
+  # 再確認は差分だけを読むので、役割ごとの固定の文書を起動時に渡さない（scripts/host/claude-transport.py）
+  unset ZERO_AGENT_RECHECK
+  if grep -q '再確認（差分だけ）' "$d/prompt.txt"; then export ZERO_AGENT_RECHECK=1; fi
   local args=(-p --agent "$role" --permission-mode auto --permission-prompts none
     --max-budget-usd "$agent_budget" --output-format stream-json --verbose --effort "${effort:-medium}")
   [[ -n "$model" ]] && args+=(--model "$model")

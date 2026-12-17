@@ -21,9 +21,11 @@ hooks:
 
 ## 最初に読むもの
 
-- `CLAUDE.md`（コードの決まり）、`docs/process/workflow.md` の「リスク区分」「設計と確かめの工程」「1件の作業の流れ」「記録」、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「バックエンドとDB」「試験」「画面」の節だけ。設計メモを書くときは「設計メモ・調査」の節も）
-- チケット（`gh issue view <番号> --comments`）、関連する要求・設計メモ・ADR。画面を作るなら、画面の設計（設計メモの「画面」の節か、チケットの `【画面の設計】` のコメント）と見本（`design/mocks/`）、画面の決まり（安全 `docs/specs/ui-guidelines.md`・見た目 `docs/specs/visual-design.md`・文言 `docs/specs/ui-writing.md`）、共通部品（`web/src/ui/`）も
+- 次の文書（`CLAUDE.md` は自動で読み込まれている）。「起動時に渡した固定の文書」として渡された文書と節は読み直さない。渡されていなければ Read で読み、節の指定があるものは、その節だけを読む
+  - `docs/process/workflow.md`（「リスク区分」「設計と確かめの工程」「1件の作業の流れ」「記録」）、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「バックエンドとDB」「試験」「画面」。設計メモを書くときは「設計メモ・調査」も）
+- チケット（`gh issue view <番号> --comments`）、関連する要求・設計メモ・ADR。画面を作るなら、画面の設計（設計メモの「画面」の節か、チケットの `【画面の設計】` のコメント）と見本（`design/mocks/`）、画面の決まり（安全 `docs/specs/ui-guidelines.md`・見た目 `docs/specs/visual-design.md`・文言 `docs/specs/ui-writing.md`）、共通部品（`web/src/ui/`）も。決まりの文書は長いので、`grep -n "^##"` で節を見て、作る部品・状態・文言に当たる節を選んで読む（患者の表示・状態の見分け・取り返しのつかない操作に触るときは、安全の決まりのその節を必ず読む）
 - 先に取り込まれているべきPR（受入テストのPRなど）があれば、その内容
+- 直し（要修正の指摘、CIの失敗、衝突の解消）を頼まれたときは、指摘と、PRの差分のうち指摘に関わるところ、指摘が挙げる文書の節から読み始め、足りないところだけを足して読む。最初の実装のときの読み物を全部読み直さない。複数のレビューの指摘を渡されたら、全部を読んでから、まとめて1回で直す
 
 ## 進め方
 
