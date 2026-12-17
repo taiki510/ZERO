@@ -163,6 +163,10 @@ EOF
 )"
 check "- で始まる指示も、そのまま標準入力で渡す" 'wait_done "$ID1b" && grep -qx -- "- PR #263 をレビューしてください" "$st/$ID1b/prompt.txt" && grep -qx -- "stdin=- PR #263 をレビューしてください" "$F/agent-2.txt"'
 "$A" ack "$ID1b"
+reset_fake
+ID1c="$(cd "$R" && "$A" start code-reviewer 264 <<<'PR #264 の再確認（差分だけ）。前の結果：0123456')"
+check "再確認の担当にだけ、固定の文書を渡さない印を付ける" 'wait_done "$ID1c" && grep -qx "ZERO_AGENT_RECHECK=1" "$F/agent-1.txt" && ! grep -q "^ZERO_AGENT_RECHECK=" "$a"'
+"$A" ack "$ID1c"
 
 echo "== 2. 起動したセッションが終わっても止まらない =="
 reset_fake; echo 4 >"$F/agent.sleep"

@@ -57,6 +57,14 @@
 - 作業 VM で `scripts/host/install-pm-loop.sh --prepare` を実行する。試験結果と停止済みの旧起動経路を確認した後、運転設定と `zero-pm-loop.service` を有効にする。初回は `journalctl -u zero-pm-loop.service` と担当の最終報告を確認する。作業 VM にあった旧認証は、移行した監視役までの疎通を確かめてから撤去する。
 - 戻すときは `zero-pm-loop.service` を停止・無効にし、担当の停止を確認する。実行先設定と NFS は PM、担当、監視役が利用しなくなった後で取り外せる。クラウド方式へ戻す場合は [旧方式の切り替え手順](host-setup.md#クラウドへの切り替えと戻し方) を参照する。
 
+## 起動時に渡す固定の文書
+
+PM と担当が毎回読む文書は、実行 VM の `claude-transport.py` が起動時にまとめて渡す（`PM_DOCUMENTS`・`ROLE_DOCUMENTS`）。同じ役割の起動が1時間以内に続くと、この部分はキャッシュから読まれ、読むたびに払う費用が小さくなる。
+
+- 渡すのは、その役割がいつも読む文書と節だけにする。仕事によって要る・要らないが分かれるものは、担当の定義（`.claude/agents/`）に「どんなときに読むか」を書く。再確認（差分だけ）の担当と、起動の少ない役割（`analyst`・`researcher`・`product-reviewer`・`dev-lead`）には渡さない。
+- 節の見出しを変えるときは、表の見出しも同じPRで変える。表にある見出しが文書にないと、その役割には何も渡らず、担当が自分で読む（動きはするが、費用が戻る）。`scripts/host/test-claude-transport.py` が食い違いを止める。
+- 表を変えたら、実行 VM の `claude-transport.py` を管理者が入れ直す。担当の定義を変えたときは、プロファイルも入れ直す。
+
 ## 担当の Bash で止まる形（#799）
 
 プロファイルは `blockReadsOutsideWorkingDirectories` と `blockWritesOutsideWorkingDirectories` を有効にする（`install-claude-profile.sh`）。読み取りの範囲は、Bash のコマンドの字面から読む先を確かめる。確かめられない形は「人に尋ねる」になり、PM・担当は `--permission-prompts none` で動くので、尋ねずに断られる（承認する人はいない）。2026-12-15 に担当の実行環境で確かめた、止まる形と代わりの形：

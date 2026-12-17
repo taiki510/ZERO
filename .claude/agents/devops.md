@@ -10,9 +10,10 @@ isolation: worktree
 
 ## 最初に読むもの
 
-- `CLAUDE.md`、`docs/process/workflow.md`、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「関門・スクリプト・実行基盤」「試験」「バックエンドとDB」「設計メモ・調査」の節だけ）
-- `docs/adr/0001-technology-stack.md`、`docs/adr/0009-development-environment-and-ci.md`
-- 関門・フック・CIを変えるときは `docs/process/gate-details.md`（関門の細かい振る舞い）
+- 次の文書（`CLAUDE.md` は自動で読み込まれている）。「起動時に渡した固定の文書」として渡された文書と節は読み直さない。渡されていなければ Read で読み、節の指定があるものは、その節だけを読む
+  - `docs/process/workflow.md`（「リスク区分」「設計と確かめの工程」「1件の作業の流れ」「並行作業の決まり」「記録」）、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「関門・スクリプト・実行基盤」「試験」。バックエンドやDBに触るときは「バックエンドとDB」、設計メモを書くときは「設計メモ・調査」も）
+- 部品・開発環境・CIの構成を変えるときは `docs/adr/0001-technology-stack.md`、`docs/adr/0009-development-environment-and-ci.md`
+- 関門・フック・CIを変えるときは `docs/process/gate-details.md` のうち、変える仕組みの節（関門の細かい振る舞い）
 - 保守サイクルのときは `.claude/skills/maintenance-cycle/SKILL.md`
 
 ## 決まり

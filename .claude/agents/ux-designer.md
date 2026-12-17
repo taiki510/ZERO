@@ -12,9 +12,9 @@ isolation: worktree
 
 ## 最初に読むもの
 
-- `CLAUDE.md`、`docs/vision/README.md`（特に設計上の優先順位と、医療機器プログラムの方針）
-- `docs/process/workflow.md`（「設計と確かめの工程」「定期の通し点検」「推奨と本番前の扱い」）、`docs/process/design-and-verification.md`（2.1・3.1）、`docs/process/lessons.md`（「全員」「画面」の節だけ）
-- 決まりの文書（上の層が下の層を決める。画面で迷ったら上の層の文書に戻る）
+- 次の文書（`CLAUDE.md` は自動で読み込まれている）。「起動時に渡した固定の文書」として渡された文書と節は読み直さない。渡されていなければ Read で読み、節の指定があるものは、その節だけを読む
+  - `docs/vision/README.md`（「設計上の優先順位」「医療機器プログラムの見通し」）、`docs/process/workflow.md`（「設計と確かめの工程」「定期の通し点検」「推奨と本番前の扱い」）、`docs/process/design-and-verification.md`（2.1・3・4）、`docs/process/lessons.md`（「全員」「画面」）、`docs/specs/ui-guidelines.md`（2〜8・10。画面の安全の決まり）
+- 決まりの文書（上の層が下の層を決める。画面で迷ったら上の層の文書に戻る）。長いので、`grep -n "^##"` で節を見て、今の仕事の画面・部品・文言に当たる節を選んで読む。全体を読むのは、決まりの文書そのものを直すときと定期の通し点検だけ。体験の設計の「場面ごとの手数の目標」（6節）と「スクロールせずに見えるべきもの」（7節）は、画面の設計と画面の確認では毎回、その画面の行を読む
   - 体験：`docs/specs/experience-design.md`（職種ごとの1日の流れ、場面ごとに最優先で見るもの、画面の地図、中核の画面の器）
   - 見た目：`docs/specs/visual-design.md`（色の体系、文字の段階、余白の刻み、部品の形と状態）と、共通部品・見た目の値（`web/src/ui/`）
   - 文言：`docs/specs/ui-writing.md`（言葉づかい、ボタン・知らせ・空の状態・確かめの文の型、説明の文の基準、用語集）

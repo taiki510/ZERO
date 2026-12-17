@@ -29,13 +29,61 @@ AUDIT_TOOLS = ["--output-format", "json", "--allowedTools", "Read(./**)", "Grep(
                "Edit", "Write", "NotebookEdit", "Read(~/.config/**)", "Read(~/.claude/**)",
                "Read(~/.claude.json)", "Read(~/.ssh/**)", "Read(~/.local/**)",
                "Read(~/.gitconfig)", "Read(~/ZERO/**)", "Read(./.git/**)"]
-STANDING_DOCUMENTS = ("docs/process/authority.md", "docs/process/workflow.md",
-                      "docs/process/lessons.md")
+WORKFLOW = "docs/process/workflow.md"
+DONE = "docs/process/definition-of-done.md"
+VERIFICATION = "docs/process/design-and-verification.md"
+LESSONS = "docs/process/lessons.md"
+VISION = "docs/vision/README.md"
+# The documents each session reads every time, given at launch so the prompt cache is shared
+# between launches of the same role. No headings means the whole file. Documents that change
+# most often come last, because a change invalidates the cache from there on.
+PM_DOCUMENTS = (("docs/process/authority.md",), (WORKFLOW,), (LESSONS, "全員", "PM"))
+ROLE_DOCUMENTS = {
+    "developer": (
+        (DONE,), (VERIFICATION,),
+        (WORKFLOW, "リスク区分", "設計と確かめの工程", "1件の作業の流れ", "記録"),
+        (LESSONS, "全員", "バックエンドとDB", "試験", "画面")),
+    "qa": (
+        (DONE,), (VERIFICATION,),
+        (WORKFLOW, "リスク区分", "推奨と本番前の扱い", "設計と確かめの工程", "1件の作業の流れ", "記録"),
+        (LESSONS, "全員", "試験", "画面")),
+    "devops": (
+        (DONE,), (VERIFICATION,),
+        (WORKFLOW, "リスク区分", "設計と確かめの工程", "1件の作業の流れ", "並行作業の決まり", "記録"),
+        (LESSONS, "全員", "関門・スクリプト・実行基盤", "試験")),
+    "architect": (
+        ("docs/process/authority.md",), (VERIFICATION,), ("docs/adr/README.md", "一覧"),
+        (WORKFLOW, "リスク区分", "推奨と本番前の扱い", "設計と確かめの工程"),
+        (LESSONS, "全員", "バックエンドとDB", "設計メモ・調査")),
+    "ux-designer": (
+        (VISION, "設計上の優先順位（10）", "医療機器プログラムの見通し（06、2026年12月1日整理）"),
+        ("docs/specs/ui-guidelines.md", "2. 配置", "3. 患者の表示", "4. 状態の見分け",
+         "5. 取り返しのつかない操作の確かめ方", "6. 失敗したときの表示", "7. キーボード操作",
+         "8. 文字・色", "10. 画面の設計メモと画面の確認で見ること"),
+        (VERIFICATION, "2.1 事前の設計が要るとき", "3. 作った後の確かめ", "4. 道具"),
+        (WORKFLOW, "推奨と本番前の扱い", "設計と確かめの工程", "定期の通し点検"),
+        (LESSONS, "全員", "画面")),
+    "code-reviewer": (
+        (DONE,), (VERIFICATION,), (WORKFLOW, "リスク区分", "推奨と本番前の扱い"),
+        (LESSONS, "全員", "バックエンドとDB", "試験", "画面")),
+    "security-reviewer": (
+        ("docs/adr/0002-modular-monolith.md", "決定"),
+        ("docs/adr/0005-network-exposure-and-authentication.md", "背景（論点）", "決定"),
+        (VISION, "設計上の優先順位（10）", "主な決定事項（2026年11月30日〜12月1日、09）",
+         "試作時から確認する終了条件（10 の7節）"),
+        (WORKFLOW, "リスク区分", "推奨と本番前の扱い"),
+        (LESSONS, "全員", "バックエンドとDB", "試験")),
+    "clinical-safety-reviewer": (
+        (VISION, "設計上の優先順位（10）", "医療機器プログラムの見通し（06、2026年12月1日整理）",
+         "電子保存の3原則（06）", "初期に作らないもの（03）", "実患者使用前の関門（06）"),
+        (WORKFLOW, "リスク区分", "推奨と本番前の扱い"),
+        (LESSONS, "全員", "試験", "画面")),
+}
 STANDING_HEADER = (
     "# 起動時に渡した固定の文書\n\n"
-    "以下は、この周の作業コピーにある文書の写し（lessons.md は「全員」と「PM」の節だけ）。"
-    "同じファイルを読み直さなくてよい。\n")
-SESSION_ENV = ("ZERO_PM_CYCLE", "ZERO_AGENT_ROLE", "ZERO_AGENT_ID",
+    "以下は、起動した時点の作業コピーにある文書の写し（見出しに節の名前があるものは、その節だけ）。"
+    "ここにある文書と節は読み直さなくてよい。ここにない節が要るときは、その節だけを読む。\n")
+SESSION_ENV = ("ZERO_PM_CYCLE", "ZERO_AGENT_ROLE", "ZERO_AGENT_ID", "ZERO_AGENT_RECHECK",
                "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS")
 SHELL_ENV = SESSION_ENV + ("CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID",
                            "CLAUDE_ENV_FILE", "CLAUDE_EFFORT")
@@ -263,10 +311,17 @@ def claude_args(args, probe, audit):
     return args
 
 
-def lesson_sections(text):
-    """Keep the lessons the PM reads each cycle (everyone, PM)."""
-    sections = re.split(r"(?m)^(?=## )", text)
-    return "".join(part for part in sections if part.split("\n", 1)[0] in ("## 全員", "## PM"))
+def pick_sections(text, headings):
+    """Return the named sections with their subsections, or None when a heading is missing."""
+    found = []
+    for heading in headings:
+        start = re.search(rf"(?m)^(##+) {re.escape(heading)}[ \t]*$", text)
+        if start is None:
+            return None
+        rest = text[start.end():]
+        end = re.search(rf"(?m)^#{{2,{len(start[1])}}} ", rest)
+        found.append(start[0] + (rest[:end.start()] if end else rest).rstrip())
+    return "\n\n".join(found)
 
 
 def read_workspace_file(cwd, name):
@@ -294,24 +349,33 @@ def read_workspace_file(cwd, name):
     return data.decode("utf-8")
 
 
-def standing_documents(cwd):
-    """Join the PM's fixed documents so their prompt prefix stays cached across cycles.
+def standing_documents(cwd, documents):
+    """Join the documents a session always reads so their prompt prefix stays cached.
 
-    Returns None when any is unavailable; the PM then reads them itself. Documents that
-    change most often come last, because a change invalidates the cache from there on.
+    Returns None when any is unavailable; the session then reads them itself.
     """
     parts = [STANDING_HEADER]
-    for name in STANDING_DOCUMENTS:
+    for name, *headings in documents:
         try:
             text = read_workspace_file(cwd, name)
         except (OSError, UnicodeDecodeError):
             return None
-        if name.endswith("lessons.md"):
-            text = lesson_sections(text)
-        if not text.strip():
+        if headings:
+            text = pick_sections(text, headings)
+        if not text or not text.strip():
             return None
-        parts.append(f"===== {name} =====\n{text.strip()}\n")
+        label = f"{name}（{'、'.join(headings)}）" if headings else name
+        parts.append(f"===== {label} =====\n{text.strip()}\n")
     return "\n".join(parts)
+
+
+def documents_for(args, env):
+    if env.get("ZERO_PM_CYCLE") == "1" and args[1].startswith("/pm-cycle "):
+        return PM_DOCUMENTS
+    # A recheck reads only the new diff, so the full set would be carried for nothing.
+    if "--agent" in args and env.get("ZERO_AGENT_RECHECK") != "1":
+        return ROLE_DOCUMENTS.get(args[args.index("--agent") + 1])
+    return None
 
 
 def receive(mode, config):
@@ -348,12 +412,12 @@ def receive(mode, config):
             args += ["--strict-mcp-config"]
             if not audit:
                 args += ["--setting-sources", "user"]
-                if env.get("ZERO_PM_CYCLE") == "1" and args[1].startswith("/pm-cycle "):
-                    standing = standing_documents(cwd)
-                    if standing:
-                        document = Path(empty) / "standing.md"
-                        document.write_text(standing, encoding="utf-8")
-                        args += ["--append-system-prompt-file", str(document)]
+                documents = documents_for(args, env)
+                standing = documents and standing_documents(cwd, documents)
+                if standing:
+                    document = Path(empty) / "standing.md"
+                    document.write_text(standing, encoding="utf-8")
+                    args += ["--append-system-prompt-file", str(document)]
 
         # The receiver's private home contains the credential. Only the FD reaches Claude.
         secret = Path(config["token"]).read_bytes().strip()

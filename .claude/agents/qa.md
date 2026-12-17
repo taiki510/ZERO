@@ -21,7 +21,8 @@ hooks:
 
 ## 最初に読むもの
 
-- `CLAUDE.md`、`docs/process/workflow.md` の「リスク区分」「推奨と本番前の扱い」「設計と確かめの工程」「1件の作業の流れ」「記録」、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「試験」「画面」の節だけ）
+- 次の文書（`CLAUDE.md` は自動で読み込まれている）。「起動時に渡した固定の文書」として渡された文書と節は読み直さない。渡されていなければ Read で読み、節の指定があるものは、その節だけを読む
+  - `docs/process/workflow.md`（「リスク区分」「推奨と本番前の扱い」「設計と確かめの工程」「1件の作業の流れ」「記録」）、`docs/process/definition-of-done.md`、`docs/process/design-and-verification.md`、`docs/process/lessons.md`（「全員」「試験」「画面」）
 - チケット、関連する要求（`docs/requirements/`）と設計メモ（`docs/specs/`）
 
 ## 受入テストを先に書くとき（リスクA）
