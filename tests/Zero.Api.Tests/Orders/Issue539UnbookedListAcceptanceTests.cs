@@ -355,6 +355,9 @@ public sealed class Issue539UnbookedListAcceptanceTests : Issue539NextVisitTestB
         await SetDateGuideOkAsync(b.S.Physician, ebOld, pb, b.Today.AddDays(-2), "架空のメモ：第二の目安");
         await SetDateGuideOkAsync(b.S.Physician, eb, pb, b.Today.AddDays(28));
         var bAppt = await SeedBookedAsync(b.S, pb, b.Today.AddDays(50), "09:00");
+        // B の予約は取り消しておく。予約済みのままだと、基にする目安（ebOld、基準の日 D−30）より後の数える予約になり、
+        // pb は B の一覧にも載らない（6.7 の2）。載らない場面では、A の一覧に B の目安・予約が混ざる誤りを見つけられない（PR #887 でテスト担当が直した）
+        await CancelApptOkAsync(b.S, bAppt, pb);
         await RemoveGuideOkAsync(b.S.Physician, eb, pb, "mixup");
 
         var listA = await UnbookedOkAsync(a.S.Clerk);
@@ -362,8 +365,13 @@ public sealed class Issue539UnbookedListAcceptanceTests : Issue539NextVisitTestB
         var rawA = await (await UnbookedAsync(a.S.Clerk)).Content.ReadAsStringAsync(Ct);
         Assert.DoesNotContain(pb, rawA);
         Assert.DoesNotContain(ebOld, rawA);
+        Assert.DoesNotContain(bAppt, rawA);
+        // B の一覧には、B の目安（mixup を飛ばした ebOld）と B の取り消した予約で pb が載る（A の一覧が空振りでないことの裏付け）
         var listB = await UnbookedOkAsync(b.S.Clerk);
         Assert.Equal([pb], RowsOf(listB).Select(r => (string)r!["patientId"]!).ToArray());
+        var rowB = UnbookedRow(listB, pb)!;
+        Assert.Equal(Expect("cancelled", ebOld, b.Today.AddDays(-2)), Summary(rowB));
+        Assert.Equal(bAppt, (string)rowB["latestCancellation"]!["appointmentId"]!);
         Assert.DoesNotContain(pa, await (await UnbookedAsync(b.S.Clerk)).Content.ReadAsStringAsync(Ct));
 
         // 受付一覧（A）は B の目安・予約を出さない
