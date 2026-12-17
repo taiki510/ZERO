@@ -397,12 +397,21 @@ export function fetchReviewCount(): Promise<ApiResult<number>> {
   })
 }
 
+/**
+ * 確かめ待ちの行（patients.md 5.7節・insurance.md 5.7節）。kind は demographics（基本情報）・insurance（保険）で、
+ * 表にない kind の行も落とさずに持つ（画面Gが「不明な種類（符号）」と出す。13.9節）。保険の行は番号を持たない（5.7節）。
+ */
 export type ReviewItem = {
+  readonly kind: string
   readonly patient: IdentityRow
   readonly versionId: string
   readonly changedFields: readonly string[]
   readonly recordedAt: string
   readonly recordedBy: StaffRef
+  /** 保険の行だけ：訂正（updated）か取消（retracted）か。 */
+  readonly changeKind: string | null
+  /** 保険の行だけ：主保険（medical）か公費（public_expense）か（13.12 の要望1。来なければ null）。 */
+  readonly insuranceKind: string | null
 }
 
 export function fetchReviews(): Promise<ApiResult<{ items: ReviewItem[]; truncated: boolean }>> {
@@ -412,11 +421,15 @@ export function fetchReviews(): Promise<ApiResult<{ items: ReviewItem[]; truncat
       items: list(r.items).map((i) => {
         const x = rec(i)
         return {
+          // kind のない古い応答は基本情報の行として読む（保険の行を足す前の形。patients.md 5.7節）。
+          kind: typeof x.kind === 'string' ? x.kind : 'demographics',
           patient: parseIdentityRow(x.patient),
           versionId: str(x.versionId, '版の識別子'),
-          changedFields: list(x.changedFields).filter((f): f is string => typeof f === 'string'),
+          changedFields: Array.isArray(x.changedFields) ? x.changedFields.filter((f): f is string => typeof f === 'string') : [],
           recordedAt: str(x.recordedAt, '日時'),
           recordedBy: parseStaff(x.recordedBy),
+          changeKind: optStr(x.changeKind),
+          insuranceKind: optStr(x.insuranceKind),
         }
       }),
       truncated: r.truncated === true,

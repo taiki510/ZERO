@@ -594,6 +594,9 @@ internal static class PatientEndpoints
         var previous = await queries.Db.Versions.AsNoTracking().Where(v => demographicsPatients.Contains(v.PatientId)).ToListAsync(ct);
         var insuranceIds = shownInsurance.Select(v => v.InsuranceId).Distinct().ToList();
         var previousInsurance = await queries.Db.InsuranceVersions.AsNoTracking().Where(v => insuranceIds.Contains(v.InsuranceId)).ToListAsync(ct);
+        // 件の種類（主保険・公費）。画面Gで「保険（主保険）」「保険（公費）」と出し、同じ患者の主保険と公費の確かめ待ちを見分けるため（insurance.md 13.12 の要望1）。
+        // 番号ではなく種類だけで、一覧を読める職種はみな保険を読める（5.7節の包含）ので、新しく漏れる情報はない。
+        var insuranceKinds = await queries.Db.Insurances.AsNoTracking().Where(e => insuranceIds.Contains(e.Id)).ToDictionaryAsync(e => e.Id, e => e.Kind, ct);
         var rows = await queries.IdentityRowsAsync(patientIds, ct);
         var staff = await queries.StaffRefsAsync(shown.Select(v => v.RecordedBy).Concat(shownInsurance.Select(v => v.RecordedBy)), ct);
         var items = new List<object>();
@@ -622,6 +625,7 @@ internal static class PatientEndpoints
                     kind = "insurance",
                     patient = insuredRow,
                     insuranceId = iv.InsuranceId,
+                    insuranceKind = insuranceKinds[iv.InsuranceId],
                     versionId = iv.Id,
                     version = iv.Version,
                     changeKind = iv.ChangeKind,
