@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-17 PM の周 01:43 UTC 頃（臨床安全が #872 を再び要修正（S2）。developer #872 を起動して直させる。枠5で満杯。取り込めるPRなし）
+最終更新：2026-12-17 PM の周 01:46 UTC 頃（担当5人とも keep。枠5で満杯。取り込めるPRなし。#887 は PR 作成直後で CI 待ち）
 
 ## 今の段階
 
