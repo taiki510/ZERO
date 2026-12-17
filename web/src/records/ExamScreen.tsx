@@ -9,7 +9,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, Notice, PatientNumber, Tabs, toClinicInputValue, type TabItem } from '../ui'
+import { Button, Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, Notice, PatientNumber, Tabs, toClinicInputValue, type TabItem } from '../ui'
 import styles from './ExamScreen.module.css'
 import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../diseases/DiseasePanel'
 import { PrescriptionPanel, type PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
@@ -19,7 +19,11 @@ import { LabResultsExam } from '../labResults/LabResultsExam'
 import { fetchEncounter, isBeforeExamination, type EncounterDetail } from '../reception/api'
 import { PreinterviewPanel } from './PreinterviewPanel'
 import { allergyMarkClass, type AllergyLook } from '../patients/background/allergyMark'
-import { formatTime, statusLabels, visitKindLabels } from '../reception/format'
+import { formatTime, visitKindLabels } from '../reception/format'
+import { useStatusLabels } from '../reception/statusLabelsContext'
+import { RevertDialog } from '../reception/RevertDialog'
+import { openWorkSummary, revertDoneText } from '../reception/revertText'
+import { useHasPermission } from '../auth/permissions'
 import {
   allBlank,
   createRecord,
@@ -73,6 +77,13 @@ type Props = {
   accessReason?: string | null
   /** 予診の面を出すか（preinterview.record.view か height_weight.view。#531）。 */
   canReadPreinterview?: boolean
+  /**
+   * 状態を戻した後に、診察画面を開き直す（記録・指示の面を空にしてから読む。reception-list-remaining.md 14.8、UI-6-1）。
+   * notice は開き直した画面の上に出す完了の知らせ。省くと［状態を戻す］を出さない。
+   */
+  onReopen?: (notice: string) => void
+  /** 開き直した画面に出す完了の知らせ（onReopen で渡したもの）。 */
+  reopenNotice?: string | null
 }
 
 const emptySoap: Soap = { subjective: '', objective: '', assessment: '', plan: '' }
@@ -171,7 +182,11 @@ function revertedNoticeOf(encounter: EncounterDetail): string | null {
   return null
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null }: Props) {
+  const statusLabels = useStatusLabels()
+  const canExamWrite = useHasPermission('record.physician.write')
+  const canManageReception = useHasPermission('appointment.manage')
+  const [revertOpen, setRevertOpen] = useState(false)
   const env = useContext(PatientsEnvContext)
   const [encounter, setEncounter] = useState<EncounterDetail | null>(null)
   const [records, setRecords] = useState<EncounterRecords | null>(null)
@@ -926,6 +941,19 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const started = !isBeforeExamination(encounter.status) // 予診済みも「診察を始める前」（preinterview.md 6.6）
   const readOnly = !started || block !== null || confirm !== null || encounter.status === 'cancelled'
   const revertedNotice = revertedNoticeOf(encounter)
+  /** 戻した受付の知らせを記録の面の上に置くか（「診察中」のとき。「受付済み」「予診済み」は［診察を始める］の上。14.8） */
+  const columnNotice = revertedNotice !== null && encounter.status === 'in_examination'
+  // ［状態を戻す］の出し分け（14.8。14.6 の表と同じ。表示の補助で、許可はサーバー）。開き直す口がないときは出さない
+  const revertOption =
+    onReopen !== undefined &&
+    encounter.status !== 'cancelled' &&
+    encounter.revert !== null &&
+    encounter.statusSequence !== null &&
+    (encounter.revert.operation === 'record.physician.write' ? canExamWrite : encounter.revert.operation === 'appointment.manage' ? canManageReception : false)
+      ? encounter.revert
+      : null
+  /** 保存していない入力（戻した後は画面を開き直すので、入力があるうちは戻させない）。 */
+  const anyDirty = dirty || rxDirty || labDirty || dxDirty !== false || addendaDirty.size > 0
   const outsideDate = draft.outside && clinicalInput === null
   const canFinalize = draft.recordId !== null || !allBlank(form)
   const rxDrafts = canPrescribe && rxSummary !== null ? rxSummary.drafts : 0
@@ -1118,6 +1146,16 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         <span>
           受付の状態：<strong>{statusLabels[encounter.status]}</strong>
         </span>
+        {/* ［状態を戻す］（14.8）：出し分けは受付一覧の帯と同じ（14.6 の表。1件の受付の応答の revert と自分の権限）。窓を開くだけなので、ふつうの形 */}
+        {revertOption !== null && (
+          <Button
+            disabled={revertOption.blockedBy !== null || anyDirty}
+            disabledReason={revertOption.blockedBy !== null ? '会計連携で送信などが始まったため、状態を戻せません' : anyDirty ? '保存していない入力があるため、まだ戻せません（保存するか破棄してください）' : undefined}
+            onClick={() => setRevertOpen(true)}
+          >
+            状態を戻す
+          </Button>
+        )}
         <span className={styles.spacer} />
         <button type="button" ref={backRef} onClick={onBack}>
           受付一覧に戻る
@@ -1127,7 +1165,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       <div className={styles.panes}>
         {refPane(refTabItems({ today: todayPanel, past: pastPanel, background: backgroundPanel }))}
 
-        <div className={styles.write}>
+        <div className={[styles.write, columnNotice ? styles.withNotice : ''].filter(Boolean).join(' ')}>
+          {/*
+            戻した受付の知らせ（「診察中」のとき）と記録の面を1つの列にまとめ、知らせを記録の面の上に置く（14.8。見本 rl-exam.html）。
+            1600px 未満では知らせの分を指示の面から取り、SOAP の欄の高さ（V-02）を保つ。1600px 以上でも知らせは記録の列の上に残る
+          */}
+          <div className={styles.soapCol}>
+          {columnNotice && <Notice kind="info">{revertedNotice}</Notice>}
           {/* 記録の面（SOAP の4欄と、記録の状態・診療の日時）。医師がいちばん長くいる所（5.2 の優先順位の2） */}
           <section aria-label="記録（SOAP）" className={styles.recordPane}>
             <div className={styles.recordHead}>
@@ -1157,10 +1201,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             )}
 
             {finalizedNotice !== null && <Notice kind="done">{finalizedNotice}</Notice>}
+            {reopenNotice !== null && reopenNotice !== '' && <Notice kind="done">{reopenNotice}</Notice>}
             {startInfo !== null && <Notice kind="info">{startInfo}</Notice>}
             {message !== null && <Notice kind="error">{message}</Notice>}
 
-            {revertedNotice !== null && encounter.status === 'in_examination' && <Notice kind="info">{revertedNotice}</Notice>}
 
             {encounter.status === 'cancelled' || block?.kind === 'cancelled' ? (
               <Notice kind="error">この受付は取り消されています。受付一覧を読み直してください。</Notice>
@@ -1347,6 +1391,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             </section>
 
           </section>
+          </div>
 
           {ordersPane(orderItems)}
         </div>
@@ -1522,6 +1567,39 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           error={discardOpen.error}
           onCancel={() => setDiscardOpen(null)}
           onSubmit={(reason) => void sendDiscard(reason)}
+        />
+      )}
+      {revertOpen && revertOption !== null && onReopen !== undefined && (
+        <RevertDialog
+          row={{
+            encounterId: encounter.encounterId,
+            patientId: encounter.patientId,
+            status: encounter.status,
+            statusSequence: encounter.statusSequence,
+            revert: encounter.revert,
+            name: patient.name,
+            nameKana: patient.nameKana,
+            patientNumber: patient.patientNumber,
+            birthDate: patient.birthDate,
+            age: patient.age,
+            sex: patient.sex,
+            acceptedAt: encounter.acceptedAt,
+            department: encounter.department,
+            attendingPhysician: encounter.attendingPhysician,
+            visitKind: encounter.visitKind,
+          }}
+          labels={statusLabels}
+          onClose={(reload) => {
+            setRevertOpen(false)
+            // 別の職員が先に変えた・読めなかったなど、サーバーの状態が画面と違うと分かったときは開き直す
+            if (reload) onReopen('')
+          }}
+          onDone={(result) => {
+            setRevertOpen(false)
+            const done = revertDoneText(patient, statusLabels, result.revertedAt, result.from, result.to)
+            const left = result.openWork.length > 0 ? `この受付に残っているもの：${openWorkSummary(result.openWork)}。別の患者のものなら、それぞれの面で取消・破棄してください。` : ''
+            onReopen(left === '' ? done : `${done}${left}`)
+          }}
         />
       )}
     </section>

@@ -41,6 +41,6 @@ export function openWorkSummary(items: readonly OpenWorkItem[]): string {
 }
 
 /** 完了の知らせ（14.7 の 200 の行）。 */
-export function revertDoneText(row: EncounterRow, labels: StatusLabels, at: string, from: EncounterStatus, to: EncounterStatus): string {
+export function revertDoneText(row: Pick<EncounterRow, 'patientNumber' | 'name'>, labels: StatusLabels, at: string, from: EncounterStatus, to: EncounterStatus): string {
   return `受付の状態を戻しました（${formatTime(at)}）：患者ID ${formatPatientNumber(row.patientNumber)} ${row.name} 「${labels[from]}」→「${labels[to]}」。`
 }

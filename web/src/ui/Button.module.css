@@ -16,7 +16,7 @@
 }
 
 /* 触れたとき：地を変えるだけ。意味を持たせない */
-.button:hover:not(:disabled) {
+.button:hover:not(:disabled):not([aria-disabled='true']) {
   background: var(--zero-color-surface-muted);
 }
 
@@ -57,8 +57,10 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
-/* 押せない：破線の枠と 4.5:1 の文字。薄くして読めなくしない（VD-5-3） */
-.button:disabled {
+/* 押せない：破線の枠と 4.5:1 の文字。薄くして読めなくしない（VD-5-3）。
+   aria-disabled は、押せない間もフォーカスを残したいボタン（受付一覧の［一覧を読み直す］。reception-list-remaining.md 14.5）に使う */
+.button:disabled,
+.button[aria-disabled='true'] {
   border-style: dashed;
   border-color: var(--zero-color-border-control);
   background: var(--zero-color-disabled-bg);

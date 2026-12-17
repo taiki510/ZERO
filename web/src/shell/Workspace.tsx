@@ -30,6 +30,8 @@ import { PreinterviewPanel } from '../records/PreinterviewPanel'
 import { HistoryScreen } from '../records/HistoryScreen'
 import { fetchEncounter, type EncounterRow } from '../reception/api'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
+import { StatusLabelSettingsScreen } from '../reception/StatusLabelSettingsScreen'
+import { StatusLabelsProvider } from '../reception/StatusLabelsProvider'
 import type { AppointmentListRow, AppointmentRow } from '../appointments/api'
 import { AppointmentListScreen } from '../appointments/AppointmentListScreen'
 import { identityText, PatientsEnvContext } from '../patients/env'
@@ -83,6 +85,7 @@ type View =
   | 'receiptVisits'
   | 'receiptMatch'
   | 'billingSettings'
+  | 'statusLabelSettings'
   | 'care'
   | 'careTask'
 
@@ -197,6 +200,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 診察画面（画面X。visit-flow.md 14.6節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [exam, setExam] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [examDirty, setExamDirty] = useState(false)
+  /**
+   * 診察画面で状態を戻した後の開き直し（reception-list-remaining.md 14.8）。n を進めて診察画面を作り直し、notice を開き直した画面に出す。
+   * at はどの受付・どの開いた回の画面で戻したか（別の受付・別の回の画面に知らせを持ち込まない）。
+   */
+  const [examReopen, setExamReopen] = useState<{ n: number; at: string; notice: string }>({ n: 0, at: '', notice: '' })
   /** 過去の記録（画面H）の追記の下書きの書きかけ（#548）。 */
   const [historyDirty, setHistoryDirty] = useState(false)
   /** 会計連携（画面B。visit-flow.md 14.8節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
@@ -935,6 +943,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
 
   return (
     <PermissionProvider permissions={session.permissions}>
+      <StatusLabelsProvider>
       <PatientsEnvContext.Provider value={env}>
         <div className={styles.frame}>
         <header className={styles.header}>
@@ -1019,6 +1028,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {navItem('links', '同一人物の疑いの一覧', PERM.links)}
                 {can(PERM.careExtract) && navItem('care', '継続管理（対応候補）', PERM.careRead)}
                 {navItem('billingSettings', '会計連携の設定', PERM.settingsRead)}
+                {navItem('statusLabelSettings', '受付の状態の名前の設定', PERM.settingsRead)}
               </ul>
             </div>
             {/*
@@ -1109,6 +1119,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 denied
               ))}
             {view === 'billingSettings' && (can(PERM.settingsRead) ? <BillingSettingsScreen canUpdate={can(PERM.settingsUpdate)} /> : denied)}
+            {view === 'statusLabelSettings' && (can(PERM.settingsRead) ? <StatusLabelSettingsScreen canUpdate={can(PERM.settingsUpdate)} /> : denied)}
             {view === 'appointments' &&
               (can(PERM.appointments) || can(PERM.nutritionAppointments) ? (
                 <AppointmentListScreen
@@ -1247,10 +1258,16 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
             {view === 'exam' && exam !== null && opened !== null && opened.ref.patientId === exam.patientId && (
               <ExamScreen
-                key={`${exam.encounterId}:${opened.token}`}
+                key={`${exam.encounterId}:${opened.token}:${examReopen.at === `${exam.encounterId}:${opened.token}` ? examReopen.n : 0}`}
                 encounterId={exam.encounterId}
                 patient={opened.detail}
                 onBack={() => go('reception')}
+                onReopen={(notice) => {
+                  const at = `${exam.encounterId}:${opened.token}`
+                  setExamDirty(false)
+                  setExamReopen((r) => ({ n: r.n + 1, at, notice }))
+                }}
+                reopenNotice={examReopen.at === `${exam.encounterId}:${opened.token}` ? examReopen.notice : null}
                 onDirtyChange={setExamDirty}
                 registerFlush={registerExamFlush}
                 canPrescribe={can(PERM.prescription)}
@@ -1353,6 +1370,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           </Dialog>
         )}
       </PatientsEnvContext.Provider>
+      </StatusLabelsProvider>
     </PermissionProvider>
   )
 }

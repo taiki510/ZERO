@@ -260,7 +260,7 @@ internal sealed class ReceptionPortableSection(
     /// <summary>手での戻しの二重送信の鍵（requestId）と受付の設定の変更の記録を足した形の版（#545、reception-list-remaining.md 10節）。前の版は戻しの行を持たない。</summary>
     internal const int ManualRevertSinceVersion = 21;
 
-    /// <summary>受付の設定の変更の記録（6.3。billing_link.setting_change と同じ形。形の版19）。</summary>
+    /// <summary>受付の設定の変更の記録（6.3。billing_link.setting_change と同じ形。形の版21）。</summary>
     internal static readonly PortableItemType SettingChange = new("reception.setting_change", "reception/setting_change.ndjson",
         ["id", "key", "revision", "oldValue", "value", "reason", "changedBy", "changedAt"], SinceFormatVersion: ManualRevertSinceVersion);
 

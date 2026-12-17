@@ -403,6 +403,40 @@ export function fetchStatusLabels(): Promise<ApiResult<StatusLabels | null>> {
   return call('GET', '/api/reception/status-labels', (v) => parseStatusLabels(rec(v).statusLabels))
 }
 
+/** 状態の表示名の設定のキー（6.3）。 */
+export const statusLabelsSettingKey = 'reception.status_labels'
+
+/**
+ * 状態の表示名の設定のいまの値（GET /api/settings の reception.status_labels の行。settings.read）。
+ * labels は保存した名前を既定に重ねた7つ（読めない・既定なら既定の名前）。source は stored・default・failSafe。revision は保存の expectedRevision。
+ */
+export type StatusLabelsSetting = { readonly labels: StatusLabels | null; readonly source: 'stored' | 'default' | 'failSafe'; readonly revision: number }
+
+export function fetchStatusLabelsSetting(): Promise<ApiResult<StatusLabelsSetting>> {
+  return call('GET', '/api/settings', (v): StatusLabelsSetting => {
+    const row = list(v).map(rec).find((r) => r.key === statusLabelsSettingKey)
+    if (row === undefined) throw new UnexpectedResponseError('状態の表示名の設定がありません')
+    const source = row.source
+    if (source !== 'stored' && source !== 'default' && source !== 'failSafe') throw new UnexpectedResponseError('設定の出どころの形が違います')
+    if (typeof row.revision !== 'number' || !Number.isInteger(row.revision) || row.revision < 0) throw new UnexpectedResponseError('設定の版の形が違います')
+    return { labels: row.value === null || row.value === undefined ? null : parseStatusLabels(row.value), source, revision: row.revision }
+  })
+}
+
+/**
+ * 状態の表示名を保存する（PUT /api/settings/reception.status_labels。settings.update。tenant-settings.md 8節の形）。
+ * overrides は既定と違う名前だけ。空なら既定に戻す（useDefault）。
+ */
+export function putStatusLabels(overrides: Partial<Record<EncounterStatus, string>>, expectedRevision: number, reason: string): Promise<ApiResult<{ revision: number }>> {
+  const useDefault = Object.keys(overrides).length === 0
+  const body = useDefault ? { useDefault: true, expectedRevision, reason } : { value: overrides, useDefault: false, expectedRevision, reason }
+  return call('PUT', `/api/settings/${statusLabelsSettingKey}`, (v) => {
+    const r = rec(v)
+    if (typeof r.revision !== 'number') throw new UnexpectedResponseError('設定の版の形が違います')
+    return { revision: r.revision }
+  }, body)
+}
+
 /** 状態の履歴の1行（7.3）。changedBy は職員なら名前つき、自動なら null。理由は取消と手での戻しだけ。 */
 export type StatusTransition = {
   readonly sequence: number

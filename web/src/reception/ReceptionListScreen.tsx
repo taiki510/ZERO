@@ -1,7 +1,7 @@
 // 画面R1：受付一覧（docs/specs/visit-flow.md 14.3節）と、画面R3：受付を取り消す（14.5節）。
 // 器は一覧の型（docs/specs/experience-design.md 4節・5.3）：見出しの行 ＋ 絞り込みの行 ＋ 知らせ ＋ 一覧（区画の中でスクロール。列の見出しは留める）＋ 選んだ行の帯（下に留める）。
 // 画面の設計は #819 の【画面の設計】のコメント（ADR-0047）。ページはスクロールさせず、一覧の区画だけがスクロールする（3.1）。
-// 一覧は今日の受付だけ。自動の反映はしない（#244 に入れない）。読み直すのは、開いたとき・［一覧を読み直す］・取り消した後。
+// 一覧は今日の受付だけ。読み直すのは、開いたとき・［一覧を読み直す］・自分の操作の後と、見えている間の15秒ごとの自動の反映（#545。reception-list-remaining.md 14.5）。
 // 行ごとにボタンを並べず、選んだ行の患者を「選んだ行の操作の帯」に大きく出してから操作させる（隣の行を押す誤りを防ぐ。UI-2-6）。
 // 選んだ行は受付IDで持つ（行の位置で持たない。読み直しで並びが変わっても帯の患者は変わらない。5.3、HZ-010）。
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
@@ -18,6 +18,7 @@ import { InsuranceDialog } from './InsuranceDialog'
 import { RevertDialog } from './RevertDialog'
 import { StatusHistoryDialog } from './StatusHistoryDialog'
 import { openWorkSummary, revertDoneText } from './revertText'
+import { useReplaceStatusLabels, useStatusLabels } from './statusLabelsContext'
 import { eligibilityRowLabels, type EligibilitySummary } from './insuranceApi'
 import {
   attentionSummary,
@@ -28,7 +29,6 @@ import {
   formatServiceDate,
   formatTime,
   matchesBillingFilter,
-  statusLabels,
   visitKindLabels,
   waitingText,
   type BillingFilter,
@@ -387,7 +387,14 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     return () => document.removeEventListener('visibilitychange', onVisible)
   }, [runRefresh])
 
-  const labels: StatusLabels = list?.statusLabels ?? statusLabels
+  // 状態の名前：一覧の応答の値を出し、共有の名前（ほかの画面が使う）もその値で差し替える（14.9）。応答になければ共有の名前
+  const sharedLabels = useStatusLabels()
+  const replaceSharedLabels = useReplaceStatusLabels()
+  const listLabels = list?.statusLabels ?? null
+  useEffect(() => {
+    if (listLabels !== null) replaceSharedLabels(listLabels)
+  }, [listLabels, replaceSharedLabels])
+  const labels: StatusLabels = listLabels ?? sharedLabels
   const allItems = list?.items ?? []
   // 担当医の絞り込みの選択肢（14.3）：すべて・自分の担当（医師だけ）・その日の担当医（名前の順）。件数は取消を除いた数
   const viewer = list?.viewerStaffId ?? null
@@ -558,7 +565,13 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                       ? `${asOf} 時点の内容（自動の読み直しが止まっています）`
                       : `${asOf} 時点の内容`}
             </span>
-            <Button onClick={() => reload()} disabled={busy}>
+            {/* 読み込み中も disabled にせず aria-disabled で押しても何もしない形にし、フォーカスをボタンに残す（14.5。disabled だとフォーカスが body へ落ちる） */}
+            <Button
+              aria-disabled={busy || undefined}
+              onClick={() => {
+                if (!busy) reload()
+              }}
+            >
               一覧を読み直す
             </Button>
             {list !== null && <span className={styles.headItem}>状態の列の注意：{allItems.filter(hasStatusCaution).length}件</span>}
@@ -837,6 +850,7 @@ const REASON_MAX = 200
 
 /** 画面R3：受付を取り消す（14.5節）。重い操作。最初のフォーカスは理由の欄で、Enter 1回では取り消さない（UI-5-4）。 */
 function CancelDialog({ row, onClose, onDone }: CancelProps) {
+  const labels = useStatusLabels()
   const [reason, setReason] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -894,7 +908,7 @@ function CancelDialog({ row, onClose, onDone }: CancelProps) {
         患者ID <PatientNumber value={row.patientNumber} />　{row.name}（{row.nameKana}）　{formatBirth(row.birthDate, row.age)}　{sexLabels[row.sex]}
       </p>
       <p>
-        本日 {formatTime(row.acceptedAt)} 受付　{row.department.name}　担当 {physicianName(row)}　{visitKindLabels[row.visitKind]}　状態：{statusLabels[row.status]}
+        本日 {formatTime(row.acceptedAt)} 受付　{row.department.name}　担当 {physicianName(row)}　{visitKindLabels[row.visitKind]}　状態：{labels[row.status]}
       </p>
       {row.recordsAllVoided && <p>この受付の医師の記録は、すべて取消されています（取消した記録は消えずに残ります）。</p>}
       {final !== null ? (

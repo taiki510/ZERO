@@ -15,9 +15,17 @@ import { openWorkCleanup as cleanupText, openWorkKindName, openWorkStateNames as
 
 const REASON_MAX = 200
 
+/**
+ * 窓の対象（受付一覧の行か、診察画面の受付と帯2の患者から作る。14.6・14.8）。患者の識別と受付の行、戻す先と遷移の番号。
+ */
+export type RevertTarget = Pick<
+  EncounterRow,
+  'encounterId' | 'patientId' | 'status' | 'statusSequence' | 'revert' | 'name' | 'nameKana' | 'patientNumber' | 'birthDate' | 'age' | 'sex' | 'acceptedAt' | 'department' | 'attendingPhysician' | 'visitKind'
+>
+
 type Props = {
   /** 押したときの行（窓の対象。開いている間は差し替えない）。 */
-  row: EncounterRow
+  row: RevertTarget
   labels: StatusLabels
   /** やめた・閉じた。reloadList が true なら一覧を読み直す。 */
   onClose: (reloadList: boolean) => void

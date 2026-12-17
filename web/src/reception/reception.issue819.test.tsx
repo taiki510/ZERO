@@ -621,9 +621,14 @@ describe('#819 選んだ行の帯のボタン（5.3「既定のものだけ形�
     await openReception()
     fireEvent.click(screen.getByRole('button', { name: '一覧を読み直す' }))
     await screen.findByText('読み込んでいます…')
-    expect((screen.getByRole('button', { name: '一覧を読み直す' }) as HTMLButtonElement).disabled).toBe(true)
+    // 読み込み中の［一覧を読み直す］は disabled でなく aria-disabled で押せない形にし、フォーカスを残す（#545 の 14.5）。押しても読み直さない
+    const reloadButton = screen.getByRole('button', { name: '一覧を読み直す' })
+    expect(reloadButton.getAttribute('aria-disabled')).toBe('true')
     for (const b of within(band()).getAllByRole('button')) expect((b as HTMLButtonElement).disabled, b.textContent ?? '').toBe(true)
     const before = calls.length
+    fireEvent.click(reloadButton)
+    await act(async () => {})
+    expect(calls.slice(before).filter((c) => c.url === '/api/encounters')).toEqual([])
     fireEvent.keyDown(bodyRows()[0], { key: 'Enter' })
     fireEvent.doubleClick(bodyRows()[0])
     await act(async () => {})

@@ -8,7 +8,8 @@ import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Probl
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
-import { formatTime, statusLabels } from '../reception/format'
+import { formatTime } from '../reception/format'
+import { useStatusLabels } from '../reception/statusLabelsContext'
 import type { EncounterStatus } from '../reception/api'
 import {
   createPrescription,
@@ -186,6 +187,7 @@ const formatDate = (iso: string) => formatDateOf(iso)
 const mismatchText = 'この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。'
 
 export function PrescriptionPanel({ encounterId, patient, encounterStatus, allergyText, onRereadAllergy, onSummary, onDirtyChange, registerFlush }: Props) {
+  const statusLabels = useStatusLabels()
   const env = useContext(PatientsEnvContext)
   const [list, setList] = useState<ListView>({ phase: 'loading' })
   const [usages, setUsages] = useState<readonly Usage[] | null>(null)
@@ -622,7 +624,11 @@ export function PrescriptionPanel({ encounterId, patient, encounterStatus, aller
       {notice !== null && <Notice kind="done">{notice}</Notice>}
       {panelBlock !== null && <Notice kind="error">{panelBlock}</Notice>}
       {message !== null && <Notice kind="error">{message}</Notice>}
-      {finished && <Notice kind="info">記録を確定した後の受付には処方を足せません（受付の状態を戻す操作はまだありません）。</Notice>}
+      {finished && (
+        <Notice kind="info">
+          記録を確定した後の受付には処方を足せません。足すときは、見出しの［状態を戻す］で受付を「{statusLabels.in_examination}」に戻してください。
+        </Notice>
+      )}
       {!started && !finished && encounterStatus !== 'cancelled' && <p>この受付はまだ「{statusLabels[encounterStatus]}」です。処方を書くには、記録の面で［診察を始める］を押してください。</p>}
       {data.otherDrafts.map((o) => (
         <Notice key={o.prescriptionId} kind="info">

@@ -8,7 +8,8 @@ import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Probl
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
-import { formatServiceDate, formatTime, statusLabels } from '../reception/format'
+import { formatServiceDate, formatTime } from '../reception/format'
+import { useStatusLabels } from '../reception/statusLabelsContext'
 import type { EncounterStatus } from '../reception/api'
 import {
   cancelLabOrder,
@@ -174,6 +175,7 @@ const finalizedText = (author: { staffId: string; displayName: string | null }, 
 const contentLine = (c: LabContent) => contentLineOf(c)
 
 export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDate, encounterLine, onSummary, onDirtyChange, registerFlush, reloadToken = 0 }: Props) {
+  const statusLabels = useStatusLabels()
   const env = useContext(PatientsEnvContext)
   const [list, setList] = useState<ListView>({ phase: 'loading' })
   const [cards, setCards] = useState<Card[]>([])
@@ -797,7 +799,11 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         )}
       </section>
 
-      {finished && <Notice kind="info">記録を確定した後の受付には検査の指示を足せません（受付の状態を戻す操作はまだありません）。</Notice>}
+      {finished && (
+        <Notice kind="info">
+          記録を確定した後の受付には検査の指示を足せません。足すときは、見出しの［状態を戻す］で受付を「{statusLabels.in_examination}」に戻してください。
+        </Notice>
+      )}
       {!started && !finished && encounterStatus !== 'cancelled' && <p>この受付はまだ「{statusLabels[encounterStatus]}」です。検査の指示を書くには、記録の面で［診察を始める］を押してください。</p>}
       {data.otherDrafts.map((o) => (
         <Notice key={o.labOrderId} kind="info">

@@ -12,7 +12,8 @@ import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, formatDate, sexLabels } from '../patients/format'
 import { Dialog, Notice, PatientNumber } from '../ui'
 import { fetchEncounter, type EncounterDetail } from '../reception/api'
-import { billingCell, formatTime, medicalDataText, statusLabels, visitKindLabels } from '../reception/format'
+import { billingCell, formatTime, medicalDataText, visitKindLabels } from '../reception/format'
+import { useStatusLabels } from '../reception/statusLabelsContext'
 import { guideOf, outcomeLabel } from './format'
 import { SettlementPanel } from './SettlementPanel'
 import styles from './BillingScreen.module.css'
@@ -64,6 +65,7 @@ function newKey(): string {
 }
 
 export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }: Props) {
+  const statusLabels = useStatusLabels()
   const env = useContext(PatientsEnvContext)
   const canOperate = useHasPermission(PERM.operate)
   const [encounter, setEncounter] = useState<EncounterDetail | null>(null)

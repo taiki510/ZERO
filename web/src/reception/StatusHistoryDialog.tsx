@@ -17,7 +17,7 @@ const causeNames: Record<string, string> = {
   billing_submitted: '会計連携への送信',
   settlement_confirmed: '会計済みにした',
   cancelled: '取消',
-  manual_revert: '手で戻した',
+  manual_revert: '状態を戻した', // 14.10 の言葉
 }
 
 type Load = { kind: 'loading' } | { kind: 'ok'; transitions: readonly StatusTransition[]; labels: StatusLabels | null } | { kind: 'failed'; text: string }
