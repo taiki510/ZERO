@@ -1,0 +1,493 @@
+# 受付一覧の残り：状態の手での戻し、表示名の設定、絞り込み、自動の反映（構造・データ・API）
+
+- 状態：設計（実装の前。#545、M3-16）
+- 書いた担当：architect（構造・データ・API）。画面と操作の流れは 14節に `ux-designer` が書き足す
+- 関連：ADR-0055（この設計で決めたこと）、ADR-0023（受付・記録・会計連携の連動とロックの順）、ADR-0014（医療機関ごとの設定）、ADR-0036・ADR-0041（処方の下書きと「診察終了」）、ADR-0035・ADR-0038（会計連携の持ち主と背景の処理）、ADR-0032（開いたままの画面の読み直し）
+- 元の設計：`docs/specs/visit-flow.md`（5.1・6.1・7.1・8・10.1節）、`docs/specs/appointments.md`（6.1節）、`docs/specs/billing-link-m3.md`（14.3節）、`docs/specs/preinterview.md`（6.6節）、`docs/specs/tenant-settings.md`
+
+## 1. 目的と利用場面
+
+受付一覧（REQ-105）の残りの4つを作る。どれも、その日の受付を全職種が同じ一覧で見て、それぞれがどこまで進んだかを取り違えずに把握するためのもの。
+
+| 場面 | 誰が | いつ・どんな状況で | この設計で扱うこと |
+| --- | --- | --- | --- |
+| 状態を手で戻す | 医事職員・看護師・医師 | 「診察中」にしたが患者が検査やトイレで席を外した、別の患者の受付で［診察を始める］を押した、記録を確定したが医師が同じ日にもう一度診ることにした（会計に送る前） | 戻せる遷移の表、理由・戻した人・時刻の履歴、会計連携が使う状態の意味を壊さない決まり（4節） |
+| 状態の表示名を変える | 管理者 | 開設のときや運用を見直すとき。「予診済み」を「測定済み」と呼ぶ、など | 符号を変えずに表示名だけを医療機関ごとの設定で持つ（6.3） |
+| 担当医・状態で絞る | 医師・看護師・医事職員 | 医師が自分の担当の患者だけを見る、医事職員が「診察終了」の行だけを出して会計に送る | 絞り込みの置き場所と、絞り込みに要る項目（3.4、7.1） |
+| 他の職員の変更が反映される | 全職種 | 受付一覧を開いたまま、別の端末で診察が始まった・確定された・会計に送られた | 開き直さずに数十秒以内に一覧へ出す方式と、古い画面からの操作の防ぎ方（3.5・3.6） |
+
+- 端末：診療所の受付・診察室・処置室の Windows のノートPC（1366×768）と据え置きの画面（1920×1080）。受付一覧は朝から夕方まで開いたままにする使い方が主（`docs/specs/experience-design.md`）。
+- 急いでいるか：受付の窓口と診察室は急ぐ。状態を戻すのはまれな操作で、急ぐ場面でも誤って押されないことを優先する。
+
+## 2. 関連する要求と、この設計で満たす場所
+
+| 要求 | 中身 | 満たす場所 |
+| --- | --- | --- |
+| REQ-105 の2（後半） | 職員が手で状態を戻すときは、理由が残る | 4節の戻しの表、6.1 の遷移の行（`manual_revert`・理由・`request_id`）、7.2・7.3 |
+| REQ-105 の3 | 担当医・状態で絞り込める。医師は自分の担当の患者だけを表示できる | 3.4、7.1 の `viewerStaffId`・行の担当医と状態（絞り込みは画面の中で行う） |
+| REQ-105 の4 | 状態の名前を医療機関ごとに変えられる。会計連携が使う状態は消せない | 6.3 の設定 `reception.status_labels`。状態の**種類を足す**ことはこの設計の範囲の外（15節の1） |
+| REQ-105 の5 | 他の職員が状態を変えたら、開き直さなくても数十秒以内に一覧に反映される | 3.5、7.1 の `listVersion` と 7.4 の読み直しの口 |
+| REQ-105 の6・7 | 会計連携の印、一覧から診察画面へ | 既存（#244・#246・#819）。変えない |
+| REQ-301 の1、NFR-027 の3 | 操作の対象の患者を本文で照らす | 7.2 の `patientId` と `expectedSequence` |
+| REQ-704 の2 | 監査は中身を持たない | 8.2（理由は遷移の行にだけ残す） |
+| NFR-012 の2 | 無操作の自動ロック | 7.4 の読み直しの口は無操作の時刻を進めない |
+
+チケット #545 の受入条件との対応：
+
+| #545 の受入条件 | この設計 |
+| --- | --- |
+| 職員が理由を付けて状態を戻せる。戻せる遷移は表で決め、会計連携が使う状態の意味を壊さない（ADR-0023） | 4節（表と不変条件）、5.2（会計連携の事実で止める口）、7.2 |
+| 担当医・状態で絞り込める | 3.4、7.1 |
+| 状態の表示名を設定で変えられる。符号は変えず、会計連携が使う状態は消せない | 6.3。表示名だけを持ち、状態を消す・隠す設定を作らない |
+| 他の職員が変えた状態が、開き直さずに数十秒以内に反映される | 3.5、7.4（15秒ごと） |
+
+## 3. 比べた案と選んだもの
+
+### 3.1 戻せる遷移の決め方
+
+| 案 | 中身 | 判断 |
+| --- | --- | --- |
+| A（採用） | 戻せる組（今の状態 → 戻す先）を表で決め、戻す先はサーバーが決める（一つ前の段へ戻すだけ）。会計連携・処方が状態に結び付けている意味（4.1）を壊す組は表に入れない。「診察終了」から戻すのは、会計連携の側に何も始まっていないときだけ | 状態の意味（4.1 の不変条件）を表の外へ漏らさない。戻す先を利用者に選ばせないので、「受付済み」まで一気に戻して予診の事実と食い違う、のような組み合わせが起きない |
+| B | どの状態からも、それより前のどの状態へも戻せる | 「会計待ち」「会計済み」を戻すと、台帳に送信・会計の確定があるのに状態がその前を指す（ADR-0023 の決定3が頼る事実と状態が食い違う）。会計連携と処方の確かめ（Orders は「診察終了」以後に指示を作らせない）が、戻した後の状態で素通りする |
+| C | 戻す操作を作らず、取消と作り直しだけにする | REQ-105 の2 を満たさない。記録のある受付は取り消せない（visit-flow.md 6.4） |
+
+### 3.2 会計連携の事実で戻しを止める方法
+
+「診察終了」から戻してよいかは、会計連携の台帳（BillingLink の表）の事実で決まる。Reception は BillingLink を参照できない（ADR-0023 の決定1の依存の向き）。
+
+| 案 | 中身 | 判断 |
+| --- | --- | --- |
+| A（採用） | Reception が口 `IEncounterRevertBlockers` を定め、BillingLink が実装して DI に登録する（ADR-0023 の決定4の形。`IEncounterRecordPresence` と同じく複数の実装を許す）。登録がなければ起動を止める | 依存の向きを崩さない。同じ関数を一覧の表示（戻せるか）と操作の確かめの両方で使い、表示と確かめが食い違わない |
+| B | Reception の遷移の履歴だけで決める（「会計待ちに一度も進んでいない」） | 中途データの送信（`billing-medical-data.md`）や会計の照会は受付を「会計待ち」にせずに台帳に行を残すので、履歴だけでは「会計の側で何かが始まった」を見落とす |
+| C | 既存の `IEncounterBillingStatusSource` の答え（`BillingLinkStatusView`）から推し量る | 一覧の表示のための型で、項目が増え続けている。止める条件が表示の型の組み合わせに散り、BillingLink が自分の台帳の規則を持つ（ADR-0023 の決定6）形から外れる |
+
+### 3.3 状態の表示名の持ち方
+
+| 案 | 中身 | 判断 |
+| --- | --- | --- |
+| A（採用） | 符号（`accepted` など）は変えず、医療機関ごとの設定 `reception.status_labels`（符号 → 表示名の組）で表示名だけを上書きする。値は Reception の設定の変更の記録（`reception.setting_change`、追記だけ）に持ち、既存の設定の口（`PUT /api/settings/{key}`、`ITenantSettingWriter`）で変える | visit-flow.md 10.1 の見込みどおり。会計連携・FHIR・書き出しは符号だけを使うので、表示名を変えても他のモジュールに何も波及しない。ADR-0014 の「定義は持つモジュール、値は預かる所」の仮の形（BillingLink・Orders と同じ）に合う |
+| B | 状態の表（符号・名前・順・使うか）を医療機関ごとに持ち、状態を足す・隠すまでできるようにする | REQ-105 の4 の「足す」まで満たすが、足した状態へ誰がいつ進めるか（REQ-107 の3 の「栄養指導中」など）が決まっていない。会計連携・処方が頼る状態を隠せると、意味が壊れる。この版では作らない（15節の1） |
+
+### 3.4 絞り込みの置き場所
+
+| 案 | 中身 | 判断 |
+| --- | --- | --- |
+| A（採用） | 一覧の API はその日の受付をすべて返し（今のまま）、担当医・状態の絞り込みは画面の中で行う。「自分の担当」のために、応答に見ている職員の `viewerStaffId` を足す | 一覧はその日の受付だけで件数が小さい（診療所で1日数十〜百数十件）。絞っても監査の単位（`reception.list_viewed`）と自動の反映の版（3.5）が変わらない。見出しの行の件数（会計連携の要対応など。#872）を、絞り込みと関係なく一日分で数えられる（絞り込みで要対応の行が隠れても、件数で気づける） |
+| B | API に `attendingPhysician`・`status` の条件を足し、サーバーで絞る | 絞り込みを変えるたびに往復と監査が増える。版を条件ごとに持つことになる。見出しの件数のために、絞らない数を別に返す必要がある |
+
+「医師は自分の担当だけを表示できる」は表示の選び方で、認可ではない（医師は他の医師の担当の受付も見てよい。visit-flow.md 8節の `appointment.manage.view`）。
+
+### 3.5 自動の反映の方式
+
+| 案 | 中身 | 判断 |
+| --- | --- | --- |
+| A（採用） | 画面が見えている間、15秒ごとに読み直しの口（7.4）を呼ぶ。サーバーは一覧と同じ組み立てから版（`listVersion`。中身の要約値）を作り、画面の持つ版と同じなら中身を返さず（監査なし）、違えば一覧の全体を返す（監査あり）。読み直しの口はセッションの無操作の時刻を進めない | 一覧に出る項目（状態、会計連携、記録・処方・検査の印、資格確認、患者の識別情報の訂正）は5つのモジュールから集まる。版を一覧と同じ組み立てから作るので、何が変わったら知らせるかを並べる必要がない（並べる作りは抜けやすい。lessons）。変わらない間は患者情報を返さないので、監査の行が15秒ごとに積まれない。患者の背景の読み直し（ADR-0032、`patient-background.md` 8節）と同じく、無操作の時刻を進めない口に分ける |
+| B | 15秒ごとに一覧の全体を読み直す | 端末ごとに1日約2,000件の `reception.list_viewed` が積まれ、監査の連鎖のロックを15秒ごとに取る。監査で「誰が見たか」を読む意味が薄れる |
+| C | サーバーからの押し出し（Server-Sent Events、WebSocket）と PostgreSQL の LISTEN/NOTIFY | 反映は速いが、変わったことを知らせる箇所を5つのモジュールの書き込みのすべてに足す必要があり、抜けると黙って古い一覧が残る。中継機の設定（接続の保持）と接続の数の上限が新しく要る。「数十秒以内」の要求には A で足りる |
+| D | 変わったことの印を Reception の表（いまの状態の `updated_at` の最大など）だけで作る | 会計連携の結果・患者の氏名の訂正・検査の印など、Reception の表の外の変化を拾えない |
+
+間隔の15秒はシステムの構成の値で、医療機関の設定にしない（要求は「数十秒以内」で、医療機関ごとに変える理由がない）。
+
+### 3.6 古い画面からの操作の防ぎ方
+
+自動の反映で一覧の行が入れ替わる・状態が変わる間に、利用者が古い表示を見て操作する危険がある（別の患者の行を押す、既に他の職員が進めた受付を戻す）。
+
+| 案 | 中身 | 判断 |
+| --- | --- | --- |
+| A（採用） | 状態を変える操作の本文に、画面が見た患者（`patientId`）に加えて、見た状態（`fromStatus`）と状態の番号（`expectedSequence`。`encounter_state.last_sequence`）を入れ、サーバーがロックの下で照らす。違えば 409 で何も変えない | 「画面で見た状態から戻す」ことを DB の行で結ぶ（lessons の「操作の対象は比べる版でも結ぶ」）。予約（`appointments.md` の `lastSequence`）と同じ形 |
+| B | 患者の照らし（`patientId`）だけ | 同じ患者の同じ受付で、別の職員が先に進めた・戻した後の状態を、古い画面から戻してしまう |
+
+一覧の行を受付ID で組み、並び順や位置で組まない（HZ-010・HZ-108 の既存の対策）。開いているダイアログの対象は、開いたときの受付ID・患者ID・状態の番号で固定し、自動の反映で差し替えない（13節の画面に要る事実）。
+
+## 4. 状態の意味と、手で戻せる遷移
+
+### 4.1 状態の意味（ほかのモジュールが頼っているもの）
+
+状態は受付の進み具合で、記録・会計連携の結果とは別の軸（visit-flow.md 6.5）。ただし、次の意味にほかのモジュールが頼っている（2026-12-17 にコードで確かめた）。手での戻しは、この意味を壊さない組だけにする。
+
+| 状態 | 意味 | 頼っているもの |
+| --- | --- | --- |
+| `accepted` 受付済み | 受付があり、予診・診察はまだ | Orders（病名・処方・検査・栄養指導の依頼を受ける）、受付の取消 |
+| `pre_examined` 予診済み | 予診（`preinterview.record` の中身）を記録した | 同上（ADR-0043） |
+| `in_examination` 診察中 | 医師が診察を始めた | 同上。会計連携の会計の確定は受けない（`SettlementOperations`） |
+| `examination_finished` 診察終了 | 医師の記録（SOAP）を確定し、確定していない処方の下書きがない（ADR-0036 の決定3） | 会計連携：送ってよい（来院の登録・中途データ・医師の確定と同時の送信・会計の確定）。Orders：新しい指示を作らない（`PrescriptionsEndpoints`・`LabOrdersEndpoints`・`NutritionRequestsEndpoints`・`DiseasesEndpoints`）。予約：受診済み |
+| `awaiting_billing` 会計待ち | 会計連携に送信の操作を台帳に残した | 会計連携（送り直し・照会・訂正の送信）、受付一覧の印 |
+| `settled` 会計済み | 会計の確定を記録した | 会計連携の訂正（会計済みの受付には訂正を送らない）、受付の取消（拒む） |
+| `cancelled` 取消 | 終わり。ここから先へも前へも動かない | 全モジュール |
+
+### 4.2 戻せる遷移の表
+
+| 今の状態 | 戻す先（サーバーが決める） | 戻せる条件 | 要る操作の権限 | 例 |
+| --- | --- | --- | --- | --- |
+| `pre_examined` | `accepted` | なし | `appointment.manage`（医師・看護師・医事職員） | 予診の記録が別の受付のものだった（予診そのものの取消は `record-corrections.md` の操作。状態は自動では戻らない） |
+| `in_examination` | 診察を始める直前の状態（最も新しい `examination_started` の遷移の `from_status`。`accepted` か `pre_examined`） | 受付が一度も `examination_finished` に進んでいない（同じ受付の遷移の履歴に `to_status = 'examination_finished'` の行がない）。医師の記録の確定は必ず受付を「診察終了」に進めるので、これは「この受付に確定した医師の記録がない」と同じ（visit-flow.md 6.1。2件目からの確定は「既に先にいる」） | `appointment.manage` | 別の患者の受付で［診察を始める］を押した。患者が検査で席を外した |
+| `examination_finished` | `in_examination` | 会計連携の側に、この受付について何も始まっていない（5.2 の `IEncounterRevertBlockers` が止めない） | `record.physician.write`（医師だけ） | 確定した後、会計に送る前に、医師がもう一度診ることにした |
+| `accepted`・`awaiting_billing`・`settled`・`cancelled` | 戻せない | ― | ― | 会計待ち・会計済みの後の直しは、記録・処方の訂正と会計連携の訂正の送信（REQ-505、`billing-link-m3.md`）で行う |
+
+- 戻す先を利用者に選ばせない。本文の `toStatus` は「画面が示した戻す先」で、サーバーが決めた戻す先と違えば 409（7.2）。
+- 「診察終了」から戻すのを医師だけにするのは、戻すと処方・検査の指示を新しく作れるようになり、再び「診察終了」に進む道が医師の記録の確定だけだから（下の不変条件3）。医事職員が「医師に戻す」ときは、医師に頼む。
+- 戻した受付は、通常の操作で前へ進む（診察を始める、予診を記録する、記録を確定する）。手で前へ進める操作は作らない。
+
+### 4.3 戻しても保つ不変条件
+
+1. `awaiting_billing` ⇔ 会計連携の台帳にこの受付の送信の操作がある。`settled` ⇔ 会計の確定がある。手での戻しは、この2つの状態に入らず、ここから出ない。
+2. 会計連携の台帳にこの受付の送信・会計の照会・会計の確定の行があるなら、状態は `examination_finished` 以後にある。手での戻しは、この行があるとき「診察終了」から出ない（5.2）。
+3. `examination_finished` に入る道は、医師の記録の確定（`record_finalized`）だけで、そのとき処方の下書きが残っていない（ADR-0036 の決定3）。手での戻しは `examination_finished` に入らない。戻した後に作った処方の下書きは、次の確定で確かめられる。
+4. `accepted`・`pre_examined` の受付には、確定した医師の記録がない。`in_examination` から戻せるのは、一度も「診察終了」に進んでいない受付だけ（4.2）。
+5. 遷移の行は追記だけで、いまの状態は最後の遷移の行き先と DB の複合の外部キーで一致する（visit-flow.md 5.1。変えない）。戻しも遷移の行を1つ足す。
+
+- 予約の「受診済み」（`appointments.md` 6.5）は、「診察終了」から戻しても変えない。「受診済み」は「医師が診て記録を確定した」の意味で、戻しても確定した記録は残るため。再び確定して「診察終了」に進んだときは、既に「受診済み」なので変えない（同 6.5 の「既に `fulfilled` なら変えない」）。`appointments.md` 6.1 が見込んでいた `encounter_reverted` の出来事は足さない（15節の4で同メモを直す）。
+- 医師の確定と同時の送信（ADR-0038、`billing-automation.md`）は、背景の処理が受付の行をロックしてから状態が「診察終了」かを確かめる（`BillingAutomationWorker`）。戻した受付は「診察中」なので送らない。再び確定すると新しい `record_finalized` の遷移の時刻で拾われる（`ListRecordFinalizedSinceAsync` は最も新しい時刻を使う）。
+- 「診察を始めた医師と時刻」（visit-flow.md 7.1 の `start-examination` の応答）は、最も新しい `examination_started` の遷移から取る（戻した後にもう一度始めると、行が2つになる）。実装のときに、遷移の行をきっかけ（`cause`）で1つだけ読む箇所を洗い、最も新しい行を読むことを確かめる（12.1 の RL-17）。
+
+## 5. モジュールと責任
+
+### 5.1 置き場所
+
+すべて Reception（スキーマ `reception`）に置く。依存の向き（ADR-0023 の決定1）は変えない。
+
+| 責任 | 置き場所 |
+| --- | --- |
+| 戻しの表（4.2）・不変条件の確かめ・遷移の行・監査 | Reception |
+| 会計連携の事実で戻しを止める | Reception が口 `IEncounterRevertBlockers` を定め、BillingLink が実装する |
+| 状態の表示名の設定の定義・検証・変更の記録 | Reception（`reception.setting_change`。`ITenantSettingWriter`。#874 が取り込まれていれば `ITenantSettingListing` も） |
+| 設定を変える口（`PUT /api/settings/{key}`） | Access の仮の置き場所（既存。変えない） |
+| 一覧の版・読み直しの口 | Reception |
+| 画面の絞り込み・15秒ごとの読み直し | 画面（`web/src/reception`） |
+
+### 5.2 公開する型と口（Reception）
+
+```csharp
+/// 手での戻しを止める理由（Reception が定め、右のモジュールが実装する。ADR-0023 の決定4）。
+public enum EncounterRevertBlocker
+{
+    /// 会計連携の側で、この受付の送信・会計の照会・会計の確定のどれかが始まっている。
+    BillingActivity,
+}
+
+/// 受付を手で戻してよいかを、右のモジュールが自分の事実で答える口。複数の実装を許す（すべての答えを合わせる）。
+/// 一覧の表示（戻せるか）と、戻す操作のロックの下の確かめの両方で同じ実装を呼ぶ。
+public interface IEncounterRevertBlockers
+{
+    /// 止める受付だけを返す（止めない受付は辞書に入れない）。作業の単位のトランザクションの中で呼ぶ。ロックは取らない。
+    Task<IReadOnlyDictionary<EncounterId, EncounterRevertBlocker>> GetAsync(
+        IReadOnlyCollection<EncounterSummary> encounters, CancellationToken cancellationToken);
+}
+```
+
+- BillingLink の実装の規則：受付について、送信（来院の登録・中途データ。世代と結果を問わない）の行、会計の結果の照会・確定の行のどれかが1件でもあれば `BillingActivity`。患者の対応（患者ごと）と受付の結び付け（`visit_link`）だけでは止めない（結び付けは対応づけで、会計の側の進みではない）。「未送信（同じ日・同じ診療科は別の受付で送信済み）」の受付は、この受付の行がないので止めない。
+- 止める条件は、状態によらず同じ（「診察中」以前の受付には上の行が今の規則ではできない）。Reception は、どの戻しでもこの口を呼ぶ。
+- 起動時の確かめ：`IEncounterRevertBlockers` の実装が1つもなければ起動を止める（visit-flow.md 4.1 の「起動を止める」口に足す）。BillingLink の実装が登録されていることを試験で確かめる。
+- ロックとの関係：戻す操作は、受付の行をロックした後にこの口を呼ぶ。会計連携の行を足す操作（送信・中途データ・照会・確定・背景の処理）は、どれも行を足す前に受付の行をロックする（ADR-0023 の決定5。2026-12-17 に `BillingOperations`・`MedicalDataOperations`・`SettlementOperations`・`CorrectionOperations`・`ReceiptVisitOperations`・`BillingAutomationWorker` で、行を足す前に `IEncounterProgress.LockAsync` を呼んでいることを grep で確かめた）。そのため、確かめた後・遷移を書く前に会計連携の行が足されることはない。この前提を同時の試験で確かめる（RL-12）。
+- `IEncounterProgress` には足さない（戻しは状態を持つ Reception の中の操作で、他のモジュールが呼ぶ連動ではない）。
+
+`EncounterSummary` は変えない。
+
+## 6. データモデル
+
+共通の決まり（医療機関の分離、`tenant_id` を先頭にした一意制約、外部キーの動作、DB の `now()`、職員の列は `ICurrentUser` から）は visit-flow.md 5節のとおり。
+
+### 6.1 `reception.encounter_status_change` に足すもの（移行 1本）
+
+| 変更 | 中身 |
+| --- | --- |
+| `cause` の CHECK | `'manual_revert'` を足す |
+| 列 `request_id uuid NULL` | 手での戻しの二重送信の鍵。`CHECK ((cause = 'manual_revert') = (request_id IS NOT NULL))` |
+| 一意の索引 | `UNIQUE (tenant_id, changed_by, request_id) WHERE request_id IS NOT NULL`（名前 `ux_encounter_status_change_manual_request`） |
+| 理由の CHECK（`ck_encounter_status_change_reason`）を置き換える | `(cause IN ('cancelled','manual_revert') AND reason IS NOT NULL AND char_length(btrim(reason)) BETWEEN 1 AND 200) OR (cause NOT IN ('cancelled','manual_revert') AND reason IS NULL)`。`cause` は非NULL なので左右の項が NULL にならない |
+| 戻しの組の CHECK（新しく `ck_encounter_status_change_manual_revert`） | `cause <> 'manual_revert' OR (from_status IS NOT NULL AND (from_status, to_status) IN (('pre_examined','accepted'), ('in_examination','accepted'), ('in_examination','pre_examined'), ('examination_finished','in_examination')))`。`from_status IS NOT NULL` を明示する（NULL の行で `IN` が NULL になり CHECK を素通りするため。lessons） |
+| 戻しの主体の CHECK | 既存の `ck_encounter_status_change_system_cause`（`changed_by_kind = 'staff' OR cause = 'billing_submitted'`）で、戻しは職員だけになる。変えない |
+| 出どころの CHECK（`ck_encounter_status_change_source`） | 変えない（`manual_revert` は `source_id` が NULL） |
+
+- 4.2 の「戻せる条件」（一度も「診察終了」に進んでいない、会計連携の事実がない）と「戻す先は最も新しい `examination_started` の `from_status`」はアプリ（Reception）で確かめる。DB は組の形だけを守る。
+- `zero_app` の権限は変えない（SELECT・INSERT）。表の性格（確定版・保存期間あり）も変えない。
+- 既存の行は `cause` が `manual_revert` でないので、足す CHECK をすべて満たす。移行の後に `VALIDATE` 済みの制約として足してよい（空の DB と架空データの入った DB の両方に当てる。12.2）。
+
+### 6.2 いまの状態（`reception.encounter_state`）
+
+変えない。戻しも「遷移の行を足す → `last_sequence + 1` と `status` を更新」の同じ手順（visit-flow.md 5.1）。`last_sequence` を一覧と1件の受付の応答で `statusSequence` として返す（7.1）。
+
+### 6.3 状態の表示名の設定
+
+設定のキー：`reception.status_labels`
+
+| 項目 | 値 |
+| --- | --- |
+| 区分 | `Operation`（運用の選択。安全設定の差の一覧には載せない） |
+| 値の型 | 符号 → 表示名の組（JSON のオブジェクト）。上書きする符号だけを持つ。例：`{"pre_examined":"測定済み"}` |
+| 既定値 | `{}`（すべて既定の名前。visit-flow.md 5.1 の表の「名前」と会計済み） |
+| 読めないときの値 | 既定値（`{}`）。表示名は安全に関わる判断に使わないので、最後に有効だった値は使わない。出どころ `failSafe` を一覧の応答に返す（7.1 の `statusLabelsSource`） |
+| 変えられる人 | `settings.update`（今の REQ-701 の表では管理者だけ。ほかの設定と同じ口） |
+
+検証（保存のときにすべて確かめ、1つでも外れたら 400。値は変わらない）：
+
+1. キーは状態の符号（`accepted`・`pre_examined`・`in_examination`・`examination_finished`・`awaiting_billing`・`settled`・`cancelled`）のどれか。知らない符号・重複したキーは拒む。
+2. 表示名は文字列で、前後の空白を除いて1〜10文字（`char_length`）。改行・制御文字（Unicode の Cc・Cf）を含まない。NFC に正規化して保存する。
+3. 上書きした後の7つの表示名（有効な名前）がすべて違う。
+4. どの表示名も、**ほかの状態**の既定の名前と同じでない（例：「受付済み」を「診察中」と呼ぶ、は拒む。医療機関を移った職員や手引きが既定の名前で読むときの取り違えを防ぐ）。
+5. JSON の厳格な変換（未知の形・数・入れ子を拒む。`tenant-settings.md` 4.2）。
+
+- 状態を消す・隠す・足す設定は作らない。会計連携が使う状態（受付済み・診察終了・会計待ち・会計済み）は、この設計では名前を変えられるだけで、消す道がない（REQ-105 の4 の「消せない」）。
+- 表示名は画面だけが使う。符号は API・DB・書き出し・FHIR（`FhirConversion`）・監査で今のまま使い、表示名を写さない。
+- `tenant-settings.md` 4.2 の値の型の一覧に「文字列」はない。表示名は取り違えると危ない値ではないので、短い文字列の組として持つ（同 4.2 の「小さな組」の中の値に、上の検証つきの文字列を許す）。ADR-0055 の決定4に書く。
+
+表 `reception.setting_change`（設定の変更の記録。追記だけで、キーごとに最も新しい `revision` がいまの値。`billing_link.setting_change` と同じ形）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー |
+| `tenant_id` | `uuid` | 非NULL |
+| `key` | `text` | 非NULL、`CHECK (key ~ '^reception\.[a-z0-9_.]{1,100}$')` |
+| `revision` | `bigint` | 非NULL、`CHECK (revision >= 1)`、`UNIQUE (tenant_id, key, revision)` |
+| `old_value` | `jsonb` | 前の値（既定値からなら NULL） |
+| `value` | `jsonb` | 新しい値（既定値に戻したなら NULL） |
+| `reason` | `text` | 非NULL、`CHECK (char_length(btrim(reason)) BETWEEN 1 AND 500)` |
+| `changed_by` | `uuid` | 非NULL（`UserId`） |
+| `changed_at` | `timestamptz` | 非NULL、既定 `now()` |
+
+- 性格：確定版（`billing_link.setting_change`・`care.setting_change` と同じ）。`zero_app` は SELECT・INSERT だけ。関門のファイル（`DatabasePrivilegeRules.cs`）と権限の一覧（`DatabasePrivilegeManifest.cs`）に足すので、実装の PR に `gate-change-approved` と独立レビューが要る。
+- 書き込みは同時の2人の保存を `UNIQUE (tenant_id, key, revision)` で1件にし、負けた方は 409（`expectedRevision` の食い違いと同じ。`tenant-settings.md` 9節）。
+- 監査：`settings.changed`（既存の符号。対象は `reception.setting_change` の `id`。中身・理由は監査に入れない）。
+
+## 7. API
+
+共通の決まり（判定の順、ProblemDetails、偽造リクエスト対策、本文の `patientId` の照らし、別の医療機関は 404）は visit-flow.md 7節のとおり。
+
+### 7.1 受付一覧と1件の受付に足す項目
+
+`GET /api/encounters?serviceDate=`（既存）の応答に足す：
+
+| 項目 | 中身 |
+| --- | --- |
+| `listVersion` | 一覧の版（7.4）。文字列 |
+| `statusLabels` | 7つの符号すべての有効な表示名（`{"accepted":"受付済み", …}`）。設定で上書きしたものと既定を合わせたもの |
+| `statusLabelsSource` | `stored`・`default`・`failSafe`（`tenant-settings.md` 4.4） |
+| `viewerStaffId` | 一覧を読んだ職員の `StaffId`（「自分の担当」の絞り込み用。`ICurrentUser.StaffId`） |
+| 行の `statusSequence` | `encounter_state.last_sequence` |
+| 行の `revert` | 戻せるときの中身、戻せないとき `null`：`{ "to": "<戻す先の符号>", "operation": "appointment.manage" か "record.physician.write", "blockedBy": null か "billingActivity" }`。表（4.2）で戻せない状態・条件（一度も「診察終了」に進んでいない）を満たさないときは `null`。会計連携が止めるときは `blockedBy` に値を入れて返す（画面が「会計の側で始まっているので戻せない」と示せるように）。`operation` は見ている職員が持つかどうかに関係なく、その戻しに要る権限を返す（画面は自分の権限で押せるかを決める。守りはサーバーの 403） |
+| 行の `lastManualRevert` | 最後の遷移が手での戻しのとき：`{ "at": <時刻>, "by": { "staffId", "displayName" }, "from": "<戻す前の符号>" }`。それ以外は `null`。理由は返さない（7.3 の履歴で読む） |
+
+`GET /api/encounters/{encounterId}`（既存）の応答に、`statusSequence` と `revert`（上と同じ形）を足す。診察画面の見出しから戻すときに使う。
+
+- 足した項目に患者の識別情報はない。`patients.md` 5節の「`OpenAsync` なしで識別情報を返してよい口」の表は変えない（受付一覧の行は既にある。lessons）。
+- `revert` の `blockedBy` は一覧を組み立てたときの事実で、ロックを取っていない。操作の確かめはロックの下でやり直す（7.2 の手順7・8）。
+
+### 7.2 状態を手で戻す
+
+`POST /api/encounters/{encounterId}/status-reverts`
+
+- 操作の権限（端点）：`appointment.manage` か `record.physician.write` のどちらか（`RequireAnyOperation`）。どちらも持たなければ 403。
+- 本文：
+
+```json
+{
+  "requestId": "uuid",
+  "patientId": "uuid",
+  "fromStatus": "examination_finished",
+  "toStatus": "in_examination",
+  "expectedSequence": 4,
+  "reason": "1〜200文字"
+}
+```
+
+- 手順（1つのトランザクション）：
+  1. 入力の検査（400）：`requestId`・`patientId` が UUID、`fromStatus`・`toStatus` が状態の符号、`expectedSequence` が1以上の整数、`reason` が前後の空白を除いて1〜200文字（取消の理由と同じ部品 `EncounterCancellationReasons` の規則）。`fromStatus` が 4.2 の表で戻せる状態でない、または `toStatus` がその状態の戻す先になりうる値でない（`in_examination` の戻す先は `accepted`・`pre_examined` のどちらか）なら 400 `revert-not-defined`。
+  2. 表で `fromStatus` の戻しに要る権限（4.2）を職員が持つかを確かめる。持たなければ 403 `revert-not-permitted`。拒否の記録（`authorization.denied`）を残す。患者IDは記録に入れない（受付を読む前の判定。既存の拒否の記録の扱い）。
+  3. `IEncounterProgress.LockAsync` で受付の行をロックする。見えなければ 404（別の医療機関も同じ本文）。
+  4. 受付の患者と `patientId` が違えば 409 `record-context-mismatch`（何も書かない）。
+  5. 同じ職員の同じ `requestId` の遷移の行があれば：同じ受付・同じ `fromStatus`・`toStatus`・同じ理由（正規化した後）なら、その行といまの状態を 200 で返す（何も足さない）。違えば 409 `request-id-reused`。ロックの後に確かめる（visit-flow.md 6.0）。
+  6. いまの状態が `fromStatus` と違う、または `last_sequence` が `expectedSequence` と違えば 409 `encounter-status-changed`（本文にいまの状態の符号と `statusSequence` だけを入れる。患者の識別情報を入れない）。
+  7. サーバーが戻す先を決める（4.2）。`in_examination` から戻すとき、遷移の履歴に `to_status = 'examination_finished'` の行があれば 409 `revert-not-allowed`。決めた戻す先が `toStatus` と違えば 409 `revert-target-changed`（画面が示した戻す先と違う。いまの戻す先を本文に入れる）。取消の受付は、手順1（`cancelled` は戻せない状態で 400）と手順6（いまの状態が `fromStatus` と違う）で止まる。
+  8. `IEncounterRevertBlockers` のすべての実装を呼び、どれかが止めれば 409 `revert-blocked-by-billing`（`blockedBy` を本文に入れる）。
+  9. 遷移の行（`cause = 'manual_revert'`、理由、`request_id`、`changed_by` は今の職員）を足し、いまの状態の行を更新する。
+  10. 監査 `reception.status_reverted`（8.2）を積み、コミットする。
+- 応答 200：`{ "encounterId", "status", "statusSequence", "revertedAt", "revertedBy": { "staffId", "displayName" } }`。患者の識別情報は返さない。
+- 結果が分からない（503 `commit-outcome-unknown`）ときは、画面は同じ `requestId` と同じ本文で送り直す。1回目が保存されていれば手順5で 200 になる。
+- 同じ `requestId` を別の受付に送ると 409 `request-id-reused`（手順5。鍵は職員ごとで、受付ごとではない）。
+
+### 7.3 状態の履歴を読む
+
+`GET /api/encounters/{encounterId}/status-history`
+
+- 操作の権限：`appointment.manage.view`。
+- 応答：受付ID、`patientId`、遷移の行の並び（番号の順）：`sequence`、`fromStatus`、`toStatus`、`cause`、`changedAt`、`changedBy`（職員なら `{ staffId, displayName }`、自動なら `{ kind: "system" }`）、`reason`（`cancelled`・`manual_revert` のときだけ。それ以外は `null`）。応答に `statusLabels`（7.1 と同じ）。
+- 患者の識別情報は返さない（画面は開いている患者の帯で示す）。理由は自由記述なので、監査 `reception.status_history_viewed`（患者ID必須）を積んでコミットした後に返す。
+- 別の医療機関・存在しない受付は 404（同じ本文）。
+
+### 7.4 一覧の版と、自動の読み直しの口
+
+一覧の版 `listVersion`：一覧の応答の中身（`serviceDate`・`statusLabels`・`statusLabelsSource`・`viewerStaffId`・`items`。`serverNow` と `listVersion` 自身は除く）を、一覧の応答と同じ直列化で JSON にし、SHA-256 の要約値を base64url（パディングなし）にした文字列。一覧の組み立て（`ListAsync` の中身）を1つの関数に分け、一覧の口と読み直しの口の両方がそれを使う。版のための別の組み立てを作らない（項目を足したときに版が漏れないため）。
+
+`GET /api/encounters/refresh?serviceDate=&knownVersion=`
+
+- 操作の権限：`appointment.manage.view`（一覧と同じ）。
+- セッションの無操作の時刻を進めない（`DoesNotExtendSessionMetadata`。`patient-background.md` 8節の読み直しの口と同じ）。ロック中のセッションは、ほかの業務の口と同じく拒まれる。
+- `serviceDate` は一覧と同じ規則（今日だけ）。`knownVersion` は任意（なければ必ず中身を返す）。
+- 中身が `knownVersion` と同じ：`{ "changed": false, "listVersion", "serverNow" }`。患者情報を返さないので監査を積まない。
+- 違う：一覧と同じ応答に `"changed": true` を足して返す。監査 `reception.list_refreshed`（`reception.list_viewed` と同じ扱い。患者IDなし）を積んでコミットした後に返す。
+- 読み直しの口は、人が開く一覧の口と同じ範囲の中身を同じ権限で返すだけなので、患者の背景の読み直しのような「人の口で開いた印」（`openToken`）は求めない（一覧には「開いた患者」の前提がない）。
+- 画面の使い方（13節に事実として書き、14節で `ux-designer` が決める）：一覧が見えている間（`document.visibilityState === 'visible'`、セッションがロックしていない）、前の読みから15秒ごとに呼ぶ。タブが見えるようになったとき、前の読みから15秒以上たっていればすぐ呼ぶ。自分が状態を変える操作をした後は、人の口（`GET /api/encounters`）で読み直す。
+
+性能：版を作るために、変わらない間も一覧を組み立てる（受付・患者の帯・職員・会計連携・記録・処方・検査・資格確認の読み）。1日百数十件・端末10台・15秒ごとで、1秒に1回弱の組み立てになる。架空のデータで測る（12.2 の4）。重ければ、見直す条件（ADR-0055）に従って、版を Reception の表だけで先に絞る形などを検討する。
+
+## 8. 権限・監査・ログ
+
+### 8.1 権限
+
+既存の操作だけを使い、`PermissionTable` は変えない。
+
+| 操作 | 医師 | 看護師 | 管理栄養士 | 医事職員 | 管理者 | 使う API |
+| --- | --- | --- | --- | --- | --- | --- |
+| `appointment.manage` | ○ | ○ | × | ○ | × | 予診済み・診察中からの戻し |
+| `record.physician.write`（医師だけ） | ○ | × | × | × | × | 診察終了からの戻し |
+| `appointment.manage.view` | ○ | ○ | × | ○ | × | 一覧、読み直し、1件、履歴 |
+| `settings.update` | × | × | × | × | ○ | 表示名の設定 |
+
+### 8.2 監査（`AuditAction` に足す）
+
+| 符号 | 患者ID | 対象 | いつ |
+| --- | --- | --- | --- |
+| `reception.status_reverted` | 必須（受付の行から） | `encounter_status_change` | 手での戻し（7.2） |
+| `reception.status_history_viewed` | 必須（受付の行から） | `encounter` | 履歴の読み（7.3） |
+| `reception.list_refreshed` | なし | なし | 読み直しの口が中身を返したとき（7.4）。変わらないときは積まない |
+
+- 戻しを既存の `reception.status_changed` にせず別の符号にするのは、監査を読む人が手での戻しだけを拾えるようにするため。理由は監査に入れない（REQ-704 の2）。遷移の行の `reason` に残る。
+- 設定の変更は既存の `settings.changed`。
+
+### 8.3 ログ
+
+- アプリのログに出すのは、相関ID・操作の種類・受付ID・結果の符号だけ。理由・表示名・患者の値を出さない。例外の文言にも入れない（visit-flow.md 9.3）。
+
+## 9. 失敗したとき・誤って使われたときの扱い
+
+| 場面 | 扱い |
+| --- | --- |
+| 権限のない職種が戻す（看護師・医事職員が「診察終了」から戻す、管理栄養士が戻す） | 403。拒否の記録 |
+| 別の医療機関の受付ID | 404（存在しない ID と同じ本文） |
+| 古い画面から別の患者の受付を戻す | 409 `record-context-mismatch`。何も書かない |
+| 他の職員が先に進めた・戻した受付を、古い画面から戻す | 409 `encounter-status-changed`。画面は一覧を読み直す |
+| 二度押し・結果が分からない後の送り直し | 同じ `requestId` で1回分だけ。2回目は 200 で同じ結果 |
+| 同じ `requestId` を別の受付・別の中身に使う | 409 `request-id-reused` |
+| 確定した記録のある「診察中」を「受付済み」に戻す | 409 `revert-not-allowed` |
+| 会計に送った・会計の照会を始めた受付を「診察終了」から戻す | 409 `revert-blocked-by-billing`。画面は記録・処方の訂正と会計連携の訂正の道を示す |
+| 戻すのと同時に会計に送る（職員の送信・医師の確定と同時の送信） | 受付の行のロックで1件ずつ。先に戻せば送信は「診察終了でない」で止まる（既存の 409 `encounter-not-finished` など）。先に送れば戻しは `encounter-status-changed`（会計待ちに進んでいる）か `revert-blocked-by-billing` |
+| 戻すのと同時に医師が記録を確定する | 受付の行のロックで1件ずつ。先に確定すれば戻しは `encounter-status-changed` |
+| 戻した後、処方の下書きを残したまま記録を確定する | 既存の 409 `open-prescription-drafts`（ADR-0036）。戻しで処方の守りは弱まらない |
+| 表示名の設定が規則に外れる（重複、ほかの状態の既定の名前、長すぎる、改行） | 400。値は変わらない |
+| 表示名の保存値が読めない（DB を直接書き換えた、規則が狭まった） | 既定の名前で表示し、`statusLabelsSource: failSafe`。ログにキーと医療機関IDだけ |
+| 読み直しの口が失敗する（通信の途絶、503） | 画面は前の一覧を出したまま、最後に読めた時刻を示す（13節）。次の間隔でまた呼ぶ |
+| 読み直しの口だけを呼び続ける | 無操作の時刻が進まないので、自動ロックと失効は人の操作がないかぎり来る |
+| 監査に書けない | 業務の書き込みも取り消す（ADR-0012） |
+
+## 10. 書き出し・取り込み（ADR-0028）
+
+- 書き出しの形の版を1つ上げる（今は 17。#874・#887 も上げるので、取り込みの順で番号を決める。14節）。
+- `reception.encounter_status_change` の行に `requestId`（`manual_revert` だけ）を足す。古い版のファイルは `requestId` なしで読む（`manual_revert` の行を持たない）。
+- 取り込みの確かめ（`ReceptionPortability`）：
+  - 遷移の組の一覧（`Transitions`）に、4.2 の4つの戻しの組（`cause = manual_revert`）と、戻した後に通常の操作で進む組（既にある組で足りることを確かめる：`accepted → in_examination`、`pre_examined → in_examination`、`in_examination → examination_finished` など）を足す。
+  - `manual_revert` の行の理由・`requestId` がある、`requestId` が職員ごとに重ならない（DB の索引でも止まる）。
+  - 業務の道と同じ確かめ（lessons の「書き出しが元の境界の守りを迂回しない」）：`in_examination` からの戻しの前に `examination_finished` の行がない、`in_examination` からの戻す先がその前の最も新しい `examination_started` の `from_status` と同じ。`examination_finished` からの戻しは、BillingLink の取り込みで、戻しの時刻より前にその受付の送信・照会・確定の行がないこと（BillingLink の取り込みの確かめに足す。BillingLink は Reception の取り込みの後に入る）。
+  - 戻しの職員の時点の権限（`PortableStaffUse`）：`pre_examined`・`in_examination` からは `appointment.manage`、`examination_finished` からは `record.physician.write`。
+- `reception.setting_change` を書き出しの項目に足す（`billing_link.setting_change` と同じ扱い。取り込みでは 6.3 の検証を値に当て、通らない行はファイル全体を拒む）。
+- 往復の試験を1本置く（戻しの行・設定の行を含む医療機関を書き出して取り込み、同じになる）。
+
+## 11. 臨床上の危険事象
+
+`docs/requirements/hazards.md` の HZ-101〜199（受付・診療録・会計連携の流れ）に足す。番号は、受入テストの PR で `analyst` か `qa` が次の空き番号から振る（並行の PR と番号がぶつからないよう、この設計メモでは仮の名前で書く）。
+
+| 仮 | 起こりうること | 害 | この設計の対策 |
+| --- | --- | --- | --- |
+| H-1 | 会計に送った後に「診察終了」から戻し、医師が処方を足したが、会計には前の内容のまま | 会計の漏れ、患者に渡す薬と会計の食い違い | 会計連携の事実があれば戻さない（5.2、4.3 の2）。直しは訂正の道（REQ-505） |
+| H-2 | 古い一覧から、別の患者の行を戻す・先に進んだ受付を戻す | 別の患者の受付の状態が変わり、診察の順番・会計の判断を誤る | `patientId`・`fromStatus`・`expectedSequence` をロックの下で照らす（3.6、7.2） |
+| H-3 | 確定した記録のある受付が「受付済み」に戻り、まだ診ていないと読まれる | 同じ患者を二度診る、記録があるのに取り消そうとする | 一度も「診察終了」に進んでいない受付だけを戻す（4.2、4.3 の4） |
+| H-4 | 表示名を変えて、ある状態を別の状態の名前で呼ぶ | 「会計待ち」と「診察終了」の取り違え、送る・送らないの誤り | 有効な名前の重複と、ほかの状態の既定の名前を拒む（6.3 の3・4） |
+| H-5 | 自動の反映が止まっているのに気づかず、古い状態を見て動く | 診察・会計の順番の誤り | 最後に読めた時刻を示す（13節）。操作はサーバーで照らすので、古い表示からの書き込みは 409 |
+| H-6 | 絞り込みで要対応の行（会計連携の失敗・不明、記録の取消）が隠れる | 対応の漏れ | 見出しの件数は絞り込みと関係なく一日分で数える（3.4。#872 の見出しの件数を保つ） |
+
+## 12. どう確かめるか
+
+### 12.1 受入テストの観点（実装より先にテスト担当が書く。`tests/Zero.Api.Tests/Reception/` の下、`Issue545…`）
+
+| ID | 確かめること | 受入条件 |
+| --- | --- | --- |
+| RL-01 | 表の4つの戻し（予診済み→受付済み、診察中→受付済み、診察中→予診済み、診察終了→診察中）がそれぞれ通り、遷移の行に `manual_revert`・理由・戻した職員・DB の時刻・`request_id` が残り、いまの状態と `statusSequence` が変わる | REQ-105 の2 |
+| RL-02 | 会計待ち・会計済み・取消・受付済みからの戻しは 400 `revert-not-defined`。表にない組（診察終了→受付済み など）は 400 | 表 |
+| RL-03 | 診察中の戻す先が、診察を始める直前の状態になる（受付済みから始めた受付は受付済み、予診済みから始めた受付は予診済み）。違う `toStatus` は 409 `revert-target-changed` | 4.2 |
+| RL-04 | 一度「診察終了」に進んだ後に戻した「診察中」は、さらに受付済み・予診済みへは戻せない（409 `revert-not-allowed`） | 4.3 の4 |
+| RL-05 | 権限：看護師・医事職員は予診済み・診察中から戻せる。診察終了からは医師だけ（看護師・医事職員は 403 `revert-not-permitted`、拒否の記録が残る）。管理栄養士・管理者は 403 | 8.1 |
+| RL-06 | 別の医療機関の受付ID は 404 で、存在しない ID と本文が1バイトも違わない | 分離 |
+| RL-07 | `patientId` が受付の患者と違うと 409 `record-context-mismatch`、何も書かれない（同じ医療機関の別の患者で試す） | 取り違え |
+| RL-08 | `fromStatus` か `expectedSequence` がいまと違うと 409 `encounter-status-changed`、何も書かれない。本文に患者の識別情報がない | 古い画面 |
+| RL-09 | 同じ `requestId` の送り直しは 200 で同じ結果、遷移の行は1つ。同じ `requestId` を別の受付・別の理由で送ると 409 `request-id-reused`。同じ `requestId` を2つ同時に送っても行は1つで、両方が同じ結果 | 冪等 |
+| RL-10 | 会計連携に送信（来院の登録）・中途データの送信・会計の照会・会計の確定のどれかがある受付は「診察終了」から戻せない（409 `revert-blocked-by-billing`）。「未送信（同じ日・同じ診療科は別の受付で送信済み）」と、受付の結び付けだけの受付は戻せる | 4.3 の2 |
+| RL-11 | 戻した後：処方・検査の指示を作れる。処方の下書きを残したまま記録を確定すると 409 `open-prescription-drafts`。下書きを確定してから記録を確定すると「診察終了」に進み、予約は「受診済み」のまま変わらない | 4.3 の3、予約 |
+| RL-12 | 同時：戻しと会計連携の送信（職員の送信と、医師の確定と同時の送信の背景の処理）を同時に流し、どちらの順でも「会計の行があるのに状態が診察中」にならない。戻しと記録の確定を同時に流しても、状態と遷移の行が食い違わない | 5.2 のロック |
+| RL-13 | 主な防御を順番を変えて確かめる（`design-and-verification.md` 3.5）：乱数（種を固定して試験に書く）で、受付・予診・診察開始・確定・戻し・送信・会計の確定・処方の下書きの作成と確定・別の医療機関の職員の読みを並べ、操作ごとに「4.3 の不変条件1〜4」「いまの状態 = 最後の遷移の行き先」「別の医療機関の行が見えない」を確かめる。落ちたら種と操作の列（種類と順番だけ）を出す | 不変条件 |
+| RL-14 | DB：実行用の利用者で、`manual_revert` の行を理由なし・`request_id` なし・表にない組・`from_status` が NULL・職員でない主体で直接足すと CHECK で拒まれる。UPDATE・DELETE は権限で拒まれる。`reception.setting_change` も UPDATE・DELETE が拒まれる | DB の守り |
+| RL-15 | 表示名：上書きが一覧・1件・履歴の `statusLabels` に出る。符号は変わらない（一覧の `status`、FHIR の状態、書き出しの符号）。知らない符号、0文字・11文字、改行、制御文字、重複、ほかの状態の既定の名前、を 400 で拒み、値が変わらない。管理者以外は 403。`expectedRevision` の食い違いは 409。保存値が壊れていると既定の名前と `failSafe` | REQ-105 の4 |
+| RL-16 | 版と読み直し：状態の変化・会計連携の結果・患者の氏名の訂正・処方の印・表示名の変更のそれぞれで `listVersion` が変わる。変わらないとき読み直しの口は `changed: false` で患者情報を返さず監査を積まない。変わったときは一覧と同じ中身と `reception.list_refreshed` を積む。読み直しの口はセッションの無操作の時刻を進めない（呼び続けても、無操作の期限で失効する）。ロック中は拒まれる。今日でない `serviceDate` は 400 | REQ-105 の5 |
+| RL-17 | 戻した後にもう一度診察を始めたとき、`start-examination` の応答の医師と時刻が最も新しい開始の行のものになる。医師の確定と同時の送信が、再び確定した受付を拾う | 4.3 |
+| RL-18 | 履歴：番号の順に遷移が並び、取消と戻しの理由が出る。別の医療機関の受付は 404。`reception.status_history_viewed` が患者ID つきで残る。応答に患者の識別情報がない | 7.3 |
+| RL-19 | 一覧の行の `revert` が、操作の確かめ（7.2）と同じ答えになる（戻せる・戻せない・会計連携で止まる、の各場面で、`revert` が示す戻す先で送ると通り、`null` の行で送ると 409 か 400） | 表示と確かめの一致 |
+| RL-20 | 書き出し：戻しの行と設定の行を含む医療機関の往復。表の外の組、「診察終了」の後の「診察中」からの戻し、理由のない戻し、規則に外れた表示名を入れたファイルは取り込み全体を拒む | 10節 |
+| RL-21 | 起動：`IEncounterRevertBlockers` の実装がないと起動しない。BillingLink の実装が登録されている | 5.2 |
+
+画面の試験（`web/src`・`web/e2e`）の観点は、14節の画面の設計が決まってから `qa` が足す。少なくとも次を入れる：自動の反映で行が増えても選んだ行（受付ID）が変わらない、戻すダイアログを開いたまま読み直しが入っても対象が変わらない、409 `encounter-status-changed` を受けたら一覧を読み直して知らせる、読み直しが続けて失敗すると最後に読めた時刻が出る、絞り込んでも見出しの要対応の件数が一日分のまま。
+
+### 12.2 実装の後に動かして確かめること（実装の PR の「確かめたこと」に書く）
+
+1. 架空データでアプリを起動し、2つのブラウザ（医師と医事職員）で受付一覧を開いたまま、片方で診察を始める・確定する・戻す。もう片方が15秒前後で開き直さずに変わることを見る。
+2. 戻すダイアログを開いたまま、もう片方で同じ受付を進め、戻すと 409 になり一覧が読み直されることを見る。
+3. 移行を、空の DB と架空データの入った DB（M3 の受付・遷移が入ったもの）の両方に当てる。
+4. 架空の受付 150件・端末10台を模して読み直しの口を15秒ごとに呼び、応答時間と DB の負荷を測る（7.4 の性能）。
+5. 読み直しの口だけを呼び続けたセッションが、無操作の期限で失効することを確かめる。
+
+## 13. 画面に要る事実（画面の設計は書かない。14節で `ux-designer` が書く）
+
+- 一覧の行は `encounterId` で組む。自動の反映は行を足す・状態を変える・並びを変えることがある（受付時刻の順は変わらないが、行が足される）。
+- 戻せるかは行の `revert`（7.1）。`blockedBy` があるときは押せないことと理由を示せる。要る権限は `revert.operation`。自分の権限はセッションの `permissions`。
+- 戻す操作に要る入力：理由（1〜200文字、必須）。本文の `fromStatus`・`toStatus`・`expectedSequence`・`patientId` はダイアログを開いたときの行の値で固定する。
+- 409 の種類と画面に要る扱い：`encounter-status-changed`・`revert-target-changed`（一覧を読み直して、変わったことを知らせる）、`revert-not-allowed`・`revert-blocked-by-billing`（戻せない理由と、訂正の道）、`record-context-mismatch`（患者を開き直す）。
+- 戻した受付の印：行の `lastManualRevert`（戻した時刻・職員・戻す前の状態）。理由は履歴（7.3）で読む。
+- 状態の表示名は `statusLabels` から引く。表示名をコードに書かない（`web/src/reception/format.ts` の `statusLabels` は既定の名前の写しになる。一覧の応答の値を優先する）。ほかの画面（診察画面の見出し、会計連携の画面、管理栄養士の一覧）も同じ値を使う。どこで読むか（一覧の応答か、別の口を足すか）は 14節の画面の設計で決め、別の口が要るなら構造の側に相談する（16節の3）。
+- 絞り込み：担当医（行の `attendingPhysician.staffId`）、自分の担当（`viewerStaffId`）、状態（`status`）。絞り込みは画面の中だけで、API は一日分を返す。見出しの件数は絞り込みと関係なく数えられる。
+- 自動の反映：7.4 の画面の使い方。最後に読めた時刻の基準は応答の `serverNow`。
+- PM の申し送り（#545 のコメント）：体験の設計の Q6（医事職員が「送る行」を出す手段。会計連携の列で「未送信（同じ日・同じ診療科は別の受付で送信済み）」（`billing.sameDayVisitSubmittedElsewhere`）・「前回は届かなかった」（`billing.previousAttemptNotDelivered`）を見分けられること）と、PR #872 の推奨の1〜7（状態の列の幅、印の区切り、行の段数、性別の置き場所、留める列の通し試験、読み直しの後のフォーカス、HZ-010 の記載）は、14節の画面の設計で扱う。データの側で足すものはない（必要なら 16節の3 と同じく相談する）。
+
+## 14. 画面
+
+（`ux-designer` が書き足す。体験の設計 `docs/specs/experience-design.md` のどこに当たるか、配置（`design/mocks/` の見本つき）、主な文言、状態ごとの表示（空・読み込み中・失敗・権限なし・同時に別の人が変えた）、戻す操作の確かめ方、絞り込みの置き場所と既定、自動の反映の見せ方、13節の申し送り。）
+
+## 15. 他のチケットとの順番と、他の設計メモへの影響
+
+### 15.1 他のチケットとの順番（衝突しうるファイル）
+
+同じ Reception と共通のファイルを、並行の PR が触っている（2026-12-17 時点）。
+
+| 衝突しうるもの | 並行の PR | 扱い |
+| --- | --- | --- |
+| Reception の移行ファイル（`src/Modules/Zero.Modules.Reception/Migrations/`）とモデルの写し（`ReceptionDbContextModelSnapshot.cs`） | #546（PR #900、問診。設計だけ。実装で Reception に表を足す見込み）、#539（PR #887。`ReceptionEndpoints.cs`・`ReceptionTypes.cs`・`ReceptionModule.cs` を触る） | 後に取り込む方が main を取り込み、移行を作り直す（`dotnet ef migrations add` をやり直し、写しの衝突を手で解かない）。移行の時刻の名前は取り込みの順に並べる |
+| 書き出しの形の版（`src/Zero.Kernel/Portability/PortableFiles.cs` の `CurrentVersion`）と、書き出しの試験の一覧（`TenantExportTableCatalog.cs`・`Issue345FormatVersionTests.cs`・`TenantExportRoundTripTests.cs`） | #534（PR #874）、#539（PR #887）、#546 の実装 | 後に取り込む方が版を1つ上げ直す。`tenant-export.md` の版の一覧の行も同じ |
+| 権限の関門の規則（`DatabasePrivilegeRules.cs`）と権限の一覧（`DatabasePrivilegeManifest.cs`） | PR #874、PR #887、#546 の実装 | 関門のファイルの変更なので `gate-change-approved` が要る。後に取り込む方が行を足し直す |
+| 監査の種類（`src/Modules/Zero.Modules.Audit/AuditTypes.cs`） | PR #874、PR #887、#546 の実装 | 後に取り込む方が足し直す。符号は重ならない（`reception.status_reverted`・`reception.status_history_viewed`・`reception.list_refreshed`） |
+| 設定の一覧の口（`src/Zero.Kernel/Settings/ITenantSettingListing.cs`） | PR #874 が足す | #874 が先に入れば Reception も実装する。後なら、#874 の側が Reception の設定を一覧に足す |
+| `ReceptionEndpoints.cs` の一覧の組み立て（7.4 で1つの関数に分ける） | PR #887（一覧に次回の目安の項目を足す見込み） | 後に取り込む方が、一覧の新しい項目が版の組み立ての中に入っていることを確かめる（RL-16） |
+| 危険事象の一覧（`hazards.md`） | PR #887 | 番号は受入テストの PR で振る（11節） |
+| ADR の番号（ADR-0055） | PR #900 が ADR-0054 | 先に別の PR が 0055 を取れば、取り込みの前に番号を付け直す |
+
+順番の提案：#545 の実装は #539（PR #887）の後に着手すると、`ReceptionEndpoints.cs` の一覧の組み立てを分ける作業が1回で済む。#546 の実装とは同じ周に並べない（どちらも Reception の移行と書き出しの版を足す）。
+
+### 15.2 他の設計メモへの影響（この PR で直したもの）
+
+1. `docs/specs/visit-flow.md` 6.1 の「手での戻しは M3」と 10.1 の `'manual'`：この設計メモを指す（符号は `manual_revert`）。
+2. `docs/specs/visit-flow.md` 4.1 の「起動を止める」口：`IEncounterRevertBlockers` を足す（この設計メモの 5.2 を指す）。
+3. `docs/specs/appointments.md` 6.1 の「`encounter_reverted` を足す」見込み：足さないことにした（4.3）。同メモに注を足した。
+4. 状態の**種類を足す**（REQ-105 の4 の前半、REQ-107 の3 の「栄養指導中」）は、この設計の範囲の外。足すときは、誰が・どの操作で進めるか、会計連携・処方が頼る意味（4.1）とどう並ぶかを決める設計が要る（16節の1）。
+
+## 16. 未決事項
+
+1. 状態の種類を医療機関ごとに足す（REQ-105 の4 の「足したり」、REQ-107 の3）。今の版では作らない。足すときは、足した状態を 4.1 の表のどこに置くか、Orders・会計連携が状態を値と比べる箇所（4.1 の「頼っているもの」）をどう扱うかを先に決める。PM にチケットを作ってもらう（最終報告に書く）。
+2. 受付の取消（visit-flow.md 6.4）にも `expectedSequence` を足すか。取消は記録があれば拒むので、古い画面からの取消の害は戻しより小さい。自動の反映を入れた後の画面の確認で、古い表示からの取消が起きやすいと分かれば足す（改善候補）。
+3. 表示名を一覧以外の画面がどこから読むか（13節）。一覧の応答の値を画面の中で共有するので足りる見込み。足りなければ `GET /api/reception/status-labels`（認証だけ。患者情報なし）を足す。14節の画面の設計で決める。
+4. 読み直しの間隔（15秒）は、架空データの負荷の測定（12.2 の4）で重ければ延ばす（「数十秒以内」の範囲で30秒まで）。
+5. 読み直しで中身を返したときの監査を `reception.list_refreshed` として残すが、件数（行の数）や患者IDを残すかは `reception.list_viewed` に合わせる（今は残さない。今日の一覧だけで、条件を変えて他の患者を順に引き出せないため。visit-flow.md 8節）。
