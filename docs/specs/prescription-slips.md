@@ -1,0 +1,767 @@
+# 処方箋の印刷と交付（構造・データ・API）
+
+- 状態：設計（実装の前。#541、M3-12、リスクA）。この設計メモは #541 を閉じない
+- 書いた担当：architect（構造・データ・API）。画面と操作の流れは 17節に `ux-designer` が書き足す
+- ADR：ADR-0056（この設計で決めた、印刷の作り方・発行の記録の持ち方・投与総量の持ち方・医療機関の情報の置き場所）
+- 関連：ADR-0036・ADR-0041（処方のモジュール・マスタの版・訂正と取消）、ADR-0023（受付との連動とロックの順）、ADR-0014（医療機関ごとの設定）、ADR-0039（書き出しでマスタを参照する）、ADR-0015（医療機関の分離）、ADR-0012（監査）
+- 元の設計：`docs/specs/prescriptions.md`（4.3〜4.4 の量の型と `DoseRules`、5.2〜5.3、13節の2・15、15.9 の M3-12 への申し送り）、`docs/specs/reception-insurance.md`（10節の処方箋が載せる保険）、`docs/specs/insurance.md`（4.5・7.1、12節の6）、`docs/specs/tenant-settings.md`（3.1・3.4）
+- 調査：`docs/research/prescription-form.md`（#905。様式第二号の欄、記載要領、印刷の作り方の候補とライセンス）
+
+## 1. 目的と利用場面
+
+医師が確定した院外処方から、法令と様式（療担規則 様式第二号）の項目をそなえた処方箋を印刷し、患者に渡す（REQ-511、CASE-01 の場面10）。印刷・再発行・交付・古い処方箋の始末の履歴を残す。
+
+| 誰が | いつ・どんな状況で | 何をする | 守ること |
+| --- | --- | --- | --- |
+| 医事職員 | 会計の窓口で、会計と一緒に。何人分もの紙を続けて扱い、急いでいる | 受付の院外処方を選んで印刷し、患者に渡して交付を記録する | 別の患者の紙を刷らない・渡さない。今の確定版だけを刷る。量の基準が値のそばに必ず出る |
+| 医師 | 診察室で（医療機関によっては医師が刷る） | 同じ | 同じ |
+| 看護師 | 医療機関の設定で許したときだけ（REQ-701 の△） | 同じ | 同じ |
+| 医事職員 | 紙詰まり・汚れ・患者の紛失で、もう一度刷る | 理由を付けて再発行する | 再発行と分かる。使用期間が延びない。前の紙を使わないことが紙に書かれる |
+| 医事職員 | 印刷の後に医師が処方を訂正・取消した（REQ-405 の2・4） | 受付一覧の知らせを見て、古い紙を回収するか、持ち帰った後なら薬局に連絡し、その始末を記録する。訂正なら新しい版を刷る | 古い紙と新しい紙が同時に出回ったままにしない。始末の記録まで知らせが消えない |
+
+- 端末：会計の窓口の Windows のノートPC（1366×768）と、つながったプリンター。紙は A5 を標準とする（記載要領 第1の2）。ブラウザは Chromium 系（Edge・Chrome）を主に想定する。
+- 急いでいるか：急ぐ。続けて何人分も刷るので、どの患者の紙かを取り違えないことを最優先にする。
+
+範囲の外（`prescription-form.md` 2.6 と REQ-511 の補足）：電子処方箋（国の基盤への登録、医師の電子署名）、分割指示（様式第二号の二）、リフィル、変更不可・患者希望・一部保険外療養の印、使用期間の記載（4日を超える・3日以内の指定）、残薬への対応の指示、備考の「高一」「高７」など（12節で範囲の外の欄の扱いを決める）。院内処方の薬袋・薬剤情報提供書。
+
+## 2. 関連する要求と、この設計で満たす場所
+
+| 要求 | 中身 | 満たす場所 |
+| --- | --- | --- |
+| REQ-511 の1 | 医師が確定した処方だけを印刷できる | 7.1 の手順4（今の確定版だけ・訂正中は止める）、5.4 の版への複合の外部キー |
+| REQ-511 の2 | 法令・様式の項目、量の基準を値のそばに、基準を印字できない量のある処方は印刷できない | 6節の印字の規則、3.4・3.5・5.2・5.3 の投与総量、7.1 の手順5（止める理由の一覧） |
+| REQ-511 の3 | 印刷した職員・日時・版が残る、再印刷は「再発行」と分かる | 5.4 の `prescription_slip`（発行の鎖）、6.6 の再発行の印字 |
+| REQ-511 の4 | 訂正・取消の後に古い版を印刷できない、印刷済みなら医事職員に知らせる | 7.1 の手順4、4.3 の `SlipReissueRequired`・`SlipPharmacyContactRequired`、7.4 の始末 |
+| REQ-511 の5 | 交付の記録（渡した職員・日時） | 5.5 の `prescription_slip_handover`、7.3 |
+| REQ-511 の6 | 記名押印・署名の扱いを医療機関ごとに設定できる | 3.11 の設定 `orders.prescription_slip.signature_mode` |
+| REQ-405 の2・4 | 印刷の後の訂正・取消を知らせる、持ち帰った後の薬局への連絡 | 4.3、7.4（`prescriptions.md` 15.9 の口に判定の中身を入れる） |
+| REQ-402 の10・14 | 量の基準を処方箋でも取り違えない、1回量と1日量の併記 | 6節 |
+| CASE-01-R10 | 処方箋を交付した記録（印刷した職員・日時）が残っている | 5.4・5.5、12.1 の PS-01・PS-20 |
+| 共通の【患者の照合】（`m3-m5-remaining-scope.md` 3節） | 本文の患者・受付と対象を照らす | 7.0 |
+| 共通の受入条件（分離・認可・監査・書き出し・危険事象） | | 5節の冒頭、9節、13節、11節 |
+
+## 3. 比べた案と選んだもの
+
+### 3.1 印刷の作り方（ADR-0056 の決定1）
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. ブラウザの印刷。サーバーが印字する文字をすべて決めて返し、画面（React）はそれを A5 の型に並べるだけにして `window.print()` で刷る。印刷用の要素は印刷の直前だけ置き、刷った後（`afterprint`）に捨てる | 依存部品を足さない。日本語の文字は端末のフォントで出る。量の書き方は C# の1か所（6節）で決まり、画面は計算しない（`prescriptions.md` 4.4 の決まりと同じ）。発行ごとにサーバーの記録ができる | **採る** |
+| B. サーバーで PDF を作る（QuestPDF・PDFsharp・iText） | 紙の中身がサーバーで固まる。しかし PDFsharp・iText は AGPL、QuestPDF は OSI の認めない独自ライセンスで、OSS ライセンスが未決のこのリポジトリでは区分3（OSSライセンス）に触れる（`prescription-form.md` 4節の1）。日本語のフォントを同梱して埋め込む必要もある | 採らない |
+| B'. サーバーで PuppeteerSharp（MIT）が Chromium を動かして HTML を PDF にする | ライセンスは問題ないが、配布用のコンテナに Chromium とフォントを入れ、本体のプロセスの横でブラウザを動かすことになる。保守の対象と攻撃の面（外の HTML を読む部品が本体の中で動く）が増える。ADR-0007・ADR-0045 の「信頼できないものを読む部品は隔離できる形に」の考えとも合わない | 採らない |
+| C. ブラウザで PDF を作る（pdfmake・@react-pdf/renderer など。MIT） | 依存部品と数 MB 以上のフォントを画面に配る。PDF の中身がサーバーを通らない | 採らない |
+
+A の弱いところと、その受け方：
+
+- **紙に何が出たかをサーバーは知らない。** 記録は「サーバーが印字の中身を出した（印刷の操作をした）」の記録になる。そこで、出した中身そのもの（5.4 の `content`）と要約値を発行の行に残し、紙にはその発行の番号を刷る（6.6）。紙と記録を番号で突き合わせられる。
+- **印刷の設定（倍率・余白・ブラウザが足すヘッダーとフッター）に左右される。** `@page { size: A5; margin: 0 }` で余白を印刷用の要素の内側に持つ（ページの余白を0にすると Chromium はヘッダー・フッターを刷らないとされるが、一次資料では確かめていない【要確認】。実装の後に実際の印刷の画面で確かめ、出るなら画面の文言で印刷の画面の設定を案内する。12.3・17節の5）。倍率は印字の型（17節）が枠からはみ出さないことを通し試験で確かめる（12.2）。
+- **開いたままの古い印刷用のページから刷り直すのを、サーバーは止められない。** 印刷用の要素は、発行の応答を受けてから `afterprint` までしか画面に置かない（17節で ux-designer が型を決める）。アプリのほかの画面を Ctrl+P で刷ると、印刷用の CSS がアプリの中身を隠し「この画面は処方箋ではありません」とだけ出す。発行の応答は `Cache-Control: no-store` にする。控え（7.5）は画面で見るだけで、印刷用の CSS は控えを刷らない。残る道（印刷の画面で「PDF に保存」したファイルから後で刷る、画面を写して刷る）は止められないので、刷った紙はその発行の番号を持つ同じ紙になる、という形で残りの危険（HZ-565）に書く。
+- **PDF のファイルが要るとき**（NFR-031 の「PDF など」）：今は要らない。要るときは、ブラウザの「PDF に保存」で足りるかを M3-20 で見る。試験では Playwright の `page.pdf()`（Chromium）で印刷用の CSS のページを A5 の PDF にして確かめる（12.2）。
+
+M3-20（文書出力。療養計画書・紹介状）も同じ作り方を使う見込み（`m3-m5-remaining-scope.md` M3-20 の「先に必要なもの」）。共通にするのは「サーバーが印字の中身を決め、発行を記録し、画面は並べるだけ・印刷用の要素は刷る間だけ」の作りで、表や API は共通にしない（文書の種類ごとに版と確定の形が違う）。
+
+### 3.2 1枚の単位
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 1回の発行＝1つの処方の今の確定版 | 発行の行が1つの版を指し、再発行・訂正の後の発行の意味が版で決まる（3.6）。同じ受付に院外の処方が2つあれば紙が2枚になる | **採る** |
+| B. 1回の発行＝受付の院外の処方のすべて | 紙は1枚で済むが、1枚が複数の処方の版を指し、どれか1つの訂正で紙全体の扱いが変わる。発行の行と版の対応が多対多になる | 採らない（受付の院外の処方は普通1つで、2つになるのは医師が分けたときだけ。困ったら見直す。15節の1） |
+
+行が A5 の1枚に入りきらないときは、サーバーが行をページに割り（ページあたりの行の数は 17節で ux-designer が決める定数）、どのページにも患者の識別・発行の番号・「N枚中M枚目」を刷る（6.7）。画面で行を割ると、はみ出した行が隠れても気づけないため、割り方はサーバーが決めて中身に残す。
+
+### 3.3 印字の中身をどこで作り、何を残すか
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. サーバーが印字する文字（量の書き方、和暦の日付、再発行の文など）をすべて作り、発行の行に写し（`content`。jsonb）と要約値を残す。画面は写しを並べるだけ | 何を刷ったかが後から分かる（医療機関の情報・保険・患者の氏名が後で直されても）。量の書き方は C# の1か所で試験できる | **採る** |
+| B. 発行の行には版と保険の版などの参照だけを持ち、刷るたび・見るたびに組み立て直す | 参照の先（医療機関の情報・患者の基本情報）が変わると、同じ発行の控えが刷った紙と違って見える | 採らない |
+| C. 写しを列ごとの表に持つ | 印字の行は版の行から作る派生の値で、判断の元にしない。列にしても守る値がない（量の値・単位・基準の正本は版の行で、DB の制約がかかっている） | 採らない |
+
+写しは正本ではない。量・単位・基準の正本は版の行（`prescriptions.md` 5.3）のままで、写しを読んで処方や会計に使う道は作らない。写しに jsonb を使うのは、取り違えると危ない値を型で持つ決まり（CLAUDE.md）の例外ではなく、出した書面の記録だから（`record-quotations.md` の「値の写し」と同じ考え。ADR-0052）。写しを作る前の値は型で受け渡す。
+
+### 3.4 投与総量の持ち方（注射薬・外用薬。`prescription-form.md` 3節の2 (a)。ADR-0056 の決定3）
+
+記載要領 第5の7(2)：分量は、内服薬は1日分量、内服用滴剤・注射薬・外用薬は投与総量、屯服薬は1回分量。今の処方の行は投与総量を持たない（`prescriptions.md` 13節の2）。糖尿病内科で中心になるインスリンも、今のままでは「1日量 ○単位・28日分」だけが刷られ、薬局が交付するキット・本の数を決められない。
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 医師が投与総量を入れる。処方の行に「投与総量」の数値と単位を、1回量・1日量とは**別の型・別の列**で持つ。単位は、薬ごとにマスタが持つ「投与総量に使える単位」（キット・本・g・枚など）だけ。**投与総量に使える単位をマスタに持つ薬の行は、投与総量がないと中身が揃わない（確定・印刷できない）** | キット・本の数は、1日量×日数だけでは決まらない医師の判断（空打ち、使い始めの廃棄、残薬）。値・単位・基準を型と外部キーで守れる（REQ-402 の2・10 と同じ形）。どの薬に要るかをマスタで決めるので、内服用滴剤にも同じ形で広げられる | **採る** |
+| B. 1日量×日数と包装の規格（1キット＝300単位など）から計算する | 端数の切り上げ・使い始めの廃棄の規則をソフトが決めることになり、決めた規則の誤りが全員の処方に出る。時点ごとの量やスライドの処方で計算が成り立たない | 採らない |
+| C. 量の型の `DosePer` に `Total` を足す | 投与総量は1回量・1日量と並ぶもう1つの「基準」ではなく、用法及び用量（1回量・回数・日数）とは別に要る量。`DosePer` に入れると、1回量の代わりに投与総量だけを入れた行が作れ、用法及び用量の1回量が欠ける | 採らない |
+| D. 印刷のときに投与総量を入れ、処方の版には持たない | 医師の確定していない量が処方箋に載る。確定した版と紙が食い違う | 採らない |
+
+型：Orders の公開の型に `readonly record struct TotalQuantity(DoseAmount Amount, TotalUnitCode Unit)` を足す（基準は常に製剤量。`DoseQuantity` と別の型にして、1回量・1日量の引数に投与総量を渡す誤りをコンパイルで止める）。`TotalUnitCode` は `DoseUnitCode` と同じ書式の別の型。
+
+どの薬に要るか：`orders.drug_total_unit`（5.2）にその薬の行が1つ以上あれば要る。DB の制約では「要る」を守れない（別の表の行があるかで決まる）ので、アプリが保存（`complete` の判定）・確定・印刷の3か所で確かめる。DB が守るのは「あるならその薬に使える単位・桁で、値・単位・桁が揃っている」まで（5.3）。今の確定版でインスリンの行に投与総量がない処方は、印刷で止まり（7.1 の `total-quantity-missing`）、医師が訂正（`prescriptions.md` 15節）で投与総量を足す。
+
+架空のマスタ：新しい版（`zero-fictional-master-2026.12.4.json`）で、`ZX0101`・`ZXI001`（架空インスリン注）に投与総量の単位 `kit`（キット、桁0）を足し、外用の架空薬（軟膏 `g` 桁1、貼付剤 `sheet` 枚 桁0）を足す。名前は実在の製品名にしない。古い版の行を指す処方の行は今の版でないので、確定で止まる今の決まり（`prescriptions.md` 6.3 の手順5）のまま。
+
+### 3.5 屯服の分量（`prescription-form.md` 3節の2 (b)）
+
+屯服（用法の1日の回数がない＝頓用。`orders.usage.times_per_day IS NULL`）は、分量を1回分量で書く。
+
+- 印字：分量の欄に「1回分量」、用法及び用量に1回量・用法の名前（「頓用 痛いとき」）・回数（「10回分」）。1日量は刷らない（求められていない。決まらない）。
+- 印刷できないもの：頓用で量を1日量（`per = daily`）で入れた行（1回量に換算できない。`DoseRules.OnceFromDaily` が `usage-has-no-daily-count`）、頓用を日数で出す行（何回分か分からない）。どちらも 7.1 で止める。
+- 入力でも止める：保存で、頓用の用法に1日量の量を入れた行は 400 `as-needed-requires-once`、頓用の用法に日数（`duration.kind = days`）を入れた行は 400 `as-needed-requires-times` にする（`prescriptions.md` 6.7 に足す）。今の架空のマスタの頓用は回数で出す（`duration_kind = times`）ので、後者は新しいマスタの誤りを拾う守り。
+
+### 3.6 再発行・訂正の後の発行・古い処方箋の始末（ADR-0056 の決定2）
+
+起こること：同じ処方の紙が2枚以上出回ると、2つの薬局で二重に調剤されうる（電子処方箋の運用通知も、紙に出し直すときは重複して調剤されないようにと書く。`prescription-form.md` 2.6）。再発行の書き方の決まりは一次資料に見つからなかった（同 2.3）ので、次は設計の選択【推測】である。
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. 処方ごとに発行を番号の鎖（第1回、第2回…）で追記だけの表に持つ。2回目以降はすべて「再発行」と刷り、理由の区分を要る項目にする。版が変わった後の発行は区分 `correction`（訂正後）。**古い版の紙**（訂正・取消で今の確定版でなくなった版の発行）は、「回収した」か「薬局に連絡した」の**始末の記録**ができるまで受付一覧に知らせを出し続ける。同じ版の再発行は、前の紙について紙に「前の処方箋を使わない」文を刷る | 発行の順と版の関係を DB の外部キーと CHECK で守れる（5.4）。知らせの消え方が「始末したと職員が記録した」に結び付き、訂正後の紙を刷っただけで古い紙が出回ったまま知らせが消えることがない | **採る** |
+| B. 再発行のとき、前の紙を「無効にした」と記録すれば足りるとする（始末の記録を分けない） | 紙は手元にないことが多く（患者の紛失、持ち帰り）、記録しても薬局の側の紙は無効にならない。記録が実態を言い当てない | 採らない |
+| C. `prescriptions.md` 15.9 の2の文言どおり「再発行か回収の記録」で知らせを消す | 訂正後の紙を刷っただけで、患者が持ち帰った古い版の紙について薬局への連絡の記録がないまま知らせが消える（REQ-405 の4 が残る） | 採らない（15.9 の2 をこの節で置き換える。16節） |
+
+同じ版の再発行では始末の記録を求めない（求めるのは版が今でなくなった発行だけ）。同じ版の紙が2枚出回っても中身は同じで、二重の調剤の危険は残るが、紙の「再発行」の文と番号で薬局が気づく形にとどめる（残りの危険 HZ-561。電子処方箋の重複の確かめのような仕組みは紙にはない）。理由の区分が `lost`（紛失）のときは、7.1 の応答と画面で「前の紙が見つかったら使わないよう患者に伝える」を示す（17節）。
+
+### 3.7 交付年月日と使用期間
+
+記載要領：交付年月日は「患者に処方箋を交付した年月日」、使用期間は交付の日を含めて4日以内なら書かない（`prescription-form.md` 2.3・2.5）。
+
+- 新しい版の最初の発行（第1回と訂正後）：交付年月日は発行した日（医療機関の地域の日付。Asia/Tokyo）。
+- 同じ版の再発行：交付年月日は、その版の最初の発行の交付年月日のまま（再発行で使用期間を延ばさない。延ばすと元の紙と新しい紙が同時に使える期間が延びる）。DB の CHECK で守る（5.4）。
+- 再発行の日が、その交付年月日から数えて4日を過ぎていれば、応答に `usePeriodElapsed: true` を返し、画面は「使用期間を過ぎています。薬局で受け付けられません。医師に相談してください」を示す（刷ることは止めない。止めるかどうかを決めるのは医師で、医師は新しい処方を出す）。4日はシステムの値（法令の原則）で、医療機関の設定にしない。
+- 使用期間の欄は刷らない（空欄＝4日以内）。4日を超える・3日以内の指定は範囲の外（15節の4）。
+- 発行の日と交付の記録（7.3）の日が違ってもよい（刷った翌日に渡す）。交付の記録は実際に渡した時刻を残し、紙の交付年月日は書き換えない。
+
+### 3.8 訂正中の処方の印刷（`prescriptions.md` 15.9 の2 で M3-12 に回された問い）
+
+訂正の下書き（版2以降で、確定も破棄もしていないもの）がある処方は**印刷を止める**（409 `correction-in-progress`。書き手の職員の ID だけを返す）。会計連携の送信を止めたのと同じ理由（`prescriptions.md` 15.3 の3。医師が誤りと分かった版を、印を見落として渡さない）。医事職員は医師に訂正の確定か破棄を頼む。書き手が不在で止まり続ける残りは HZ-141 の既存の残り（HZ-124 と同じ）に足す。
+
+### 3.9 保険の載せ方（`reception-insurance.md` 10節。HZ-013・HZ-014・HZ-145 の続き）
+
+処方箋に載せる保険は、**処方の受付の今の保険の選択**の版（位置0の主保険、位置1〜の公費）。Reception に公開の読み `IEncounterInsuranceSelectionReader`（`reception-insurance.md` 10節の形）を足し、Orders が受付の ID で読み、Patients の `IPatientInsuranceDirectory.CheckVersionsAsync(処方の患者, 版)`・`GetVersionAsync` で中身を読む（患者と組でしか引けない口。別の患者の版は「ない」）。
+
+| 受付の選択 | 扱い |
+| --- | --- |
+| 選択の行がない（選んでいない） | 印刷を止める（409 `insurance-not-selected`）。黙って空の保険で刷らない |
+| 空の組を選んだ（保険なしと選んだ） | 保険の欄を空にして刷る（公費・保険の欄は空欄でよい。記載要領 第1） |
+| 選んだ版が今の版でない・件が取り消された | 止める（409 `insurance-selection-stale`）。受付で選び直す |
+| 選んだ版がその処方の患者のものでない（`CheckVersionsAsync` が「その患者の版でない」） | 止める（409 `insurance-patient-mismatch`）。Reception の DB の外部キーで受付の患者と選択の患者は同じなので、普通は起きない。起きたら取り違えの未遂として拒否の記録を残す |
+| 公費が3つ以上 | 止める（409 `insurance-too-many-public-expenses`）。様式の公費の欄は2つ（第1公費・第2公費）。3つ以上は範囲の外（15節の5） |
+| 交付年月日が保険の有効期間の外（`InsuranceValidity.On` が `NotYetValid`・`Expired`） | 刷ることは止めず、応答に `insuranceOutOfPeriod` を返し、画面が示す（M3-01 の「選ぶことは止めない」と同じ） |
+
+発行の行には、使った選択の番号と保険の版の ID を残す（5.4）。刷った後に保険が直された・取り消されたことは、発行の一覧（8.1）で `insuranceChangedSincePrint` として読むときに決めて示す（受付一覧の知らせにはしない。保険の訂正は確かめ待ちの一覧と会計連携の対応で既に知らせる。HZ-014）。
+
+### 3.10 医療機関の情報の置き場所（ADR-0056 の決定4。`insurance.md` 12節の6）
+
+様式の「保険医療機関の所在地及び名称」「電話番号」「都道府県番号」「点数表番号」「医療機関コード（7桁）」を持つ所が今ない（`prescription-form.md` 3節の1）。
+
+| 案 | 内容 | 採否 |
+| --- | --- | --- |
+| A. Tenancy に、医療機関の届け出た情報の版の表 `tenancy.facility_profile_version`（医療機関で分ける、追記だけ）を置き、公開の読み `IFacilityProfileDirectory` を足す | 医療機関そのものの情報で、処方箋のほかに文書（M3-20 の紹介状）・FHIR（保険医療機関コードの OID。`fhir-interchange.md` 3.4）も使う。Tenancy は Orders・Records・FhirApi のどれからも参照できる（依存の向き） | **採る** |
+| B. 医療機関ごとの設定（`tenant-settings.md` の (A)）に持つ | 設定は自由な文字列を持たない決まり（同 3.4）。名称・所在地は自由な文字列で、版を辿りたい | 採らない |
+| C. Orders の表に持つ | 文書（Records か Documents）が Orders を参照できず、同じ情報を二重に持つことになる | 採らない |
+
+- 書けるのは `settings.update` を持つ職員（管理者）。点数表番号は医科の `1` に固定し、持たない（この試作は医科だけ）。
+- 情報がない医療機関では印刷を止める（409 `facility-profile-missing`）。
+- 発行の行には、使った版の ID を残す（5.4。後で住所が変わっても控えは刷った紙のまま）。
+- Tenancy の今の表 `tenancy.tenant` は医療機関で分けない表だが、この表は医療機関で分ける（`tenant_id` と行単位のセキュリティ）。Tenancy の中に医療機関で分ける表のための DB の文脈を足す（実装の形は開発担当が決める。分離の目録の試験に載せる）。
+
+### 3.11 記名押印・署名（REQ-511 の6、Q-16、OQ-15）
+
+医療機関ごとの設定 `orders.prescription_slip.signature_mode`（区分 `Operation`。列挙）：
+
+| 値 | 刷るもの |
+| --- | --- |
+| `seal`（既定） | 確定した医師の氏名を刷り、その右に押印の枠（「印」）を刷る。医師が紙に押印する（記名押印） |
+| `signature` | 氏名を刷らず、署名の欄だけを刷る。医師が紙に署名する |
+
+- 印影の画像を刷る選択肢は作らない。押印に代えてよいかを一次資料で確かめられていない（`prescription-form.md` 2.5【要確認】）。実在の患者に使う前の判断（区分3「実在の患者に使い始めること」）に残す（15節の6）。
+- 刷る氏名は、確定した版の `finalized_by` の職員の表示名（Access の `IStaffDirectory.GetDisplayNamesAsync`）。表示名が保険医の登録の氏名と同じであることは運用の前提（15節の7）。
+- 発行の行に、使った値（`signature_mode`）を残す。
+- 電子署名（HPKI）は作らない（NFR-064、OQ-15）。後で署名を付けるときは、発行の行の要約値（`content_sha256`）に署名する形で足せる。
+
+### 3.12 様式にあって試作で持たない欄
+
+様式の欄は印字の型（17節）にすべて置くが、次は値を刷らない（空欄・印なし）。空欄の意味が法令上の既定（後発医薬品への変更可、リフィルでない、使用期間4日以内、残薬は指示なし）と同じになる欄だけを空欄にする。
+
+| 欄 | 空欄の意味 | 持たない理由と残り |
+| --- | --- | --- |
+| 変更不可（医療上必要）・患者希望 | 変更してよい・銘柄の希望なし | 処方の項目にない。足すときは保険医署名欄の扱いと一緒に（15節の3） |
+| 一部保険外療養（2027-03-01 施行の様式） | ― | 今の様式（2026-06-01）で刷る。施行の前に様式の版を足す（15節の2） |
+| リフィル可（回） | リフィルでない | 範囲の外 |
+| 処方箋の使用期間 | 交付の日を含めて4日以内 | 3.7 |
+| 残薬への対応の指示 | 指示なし | 範囲の外 |
+| 備考の「６歳」「高一」「高７」「高８」「高９」、麻薬の免許番号、14日を超えた理由など | ― | 負担の区分を記録していない（`insurance.md` 12節の1）。備考には補足（行の `note`）と再発行の文（6.6）だけを刷る。15節の3 |
+
+## 4. モジュールと責任
+
+### 4.1 受け持ち
+
+| モジュール | 受け持つこと |
+| --- | --- |
+| Orders | 投与総量（マスタの表、行の列、型、保存・確定の確かめ、写す・訂正で写す）。処方箋の発行・交付・始末の表と API、印字の規則（6節）、印刷できるかの判定、受付一覧への知らせの判定（`IPrescriptionSlipState` の中身）。設定 `orders.prescription_slip.signature_mode` |
+| Reception | 公開の読み `IEncounterInsuranceSelectionReader` を足す。`EncounterOrderState` に `SlipPharmacyContactRequired` を足し、受付一覧の行に `prescriptionSlipPharmacyContactRequired` を足す |
+| Tenancy | `tenancy.facility_profile_version`、公開の読み `IFacilityProfileDirectory`、管理者の API |
+| Patients | 変えない（`IPatientDirectory`・`IPatientInsuranceDirectory`・`InsuranceValidity` を使う） |
+| Access | 変えない（操作 `prescription.print`・`prescription.print.view` と設定 `staff.prescription_print_roles` は既にある。`IStaffDirectory` を使う） |
+| Audit | 操作の種類と対象の種類を足す（9.2） |
+| 画面 | ux-designer が 17節を書く |
+
+`m3-m5-remaining-scope.md` 6.2 は M3-12 の「触る」を Orders だけ（Patients は使うだけ）としていたが、この設計で Reception（公開の読みと型）と Tenancy（新しい表）にも触る。PM は組を見直す（14節で分け方を示す）。
+
+依存の向き：Orders → Tenancy・Reception・Patients・Access は今の `AllowedReferences` の中。Tenancy は今のまま（Kernel・Audit だけ）。
+
+### 4.2 足す公開の口
+
+| 口 | 定める | 実装する | 中身 |
+| --- | --- | --- | --- |
+| `IEncounterInsuranceSelectionReader`（新） | Reception | Reception | `Task<EncounterInsuranceSelectionSnapshot?> GetCurrentAsync(EncounterId, CancellationToken)`。選択の行がなければ `null`。あれば選択の番号（`Sequence`）と中身（位置・種類 `InsuranceKind`・`InsuranceId`・`InsuranceVersionId`）。患者の識別情報と保険の番号は持たない（番号は Patients の口で患者と組で読む）。BillingLink の組合せ番号の送信（`reception-insurance.md` 10節）も後で同じ口を使う |
+| `IFacilityProfileDirectory`（新） | Tenancy | Tenancy | `Task<FacilityProfile?> GetCurrentAsync(CancellationToken)`（今の医療機関の今の版。なければ `null`）、`Task<FacilityProfile?> GetVersionAsync(FacilityProfileVersionId, CancellationToken)` |
+| `TotalQuantity`・`TotalUnitCode`（新しい型） | Orders | ― | 3.4 |
+| `EncounterOrderState`（型を変える） | Reception | Orders | `SlipPharmacyContactRequired` を足す。`SlipReissueRequired` の意味を 4.3 に決める |
+
+### 4.3 受付一覧への知らせの判定（`prescriptions.md` 15.9 の口の中身）
+
+発行の状態（読むときに決め、行に持たない。ADR-0023 の決定3）：
+
+| 状態 | 条件 |
+| --- | --- |
+| `current`（今の紙） | 発行の版がその処方の今の確定版で、処方が取消されておらず、同じ処方にそれより後の発行がなく、始末の記録がない |
+| `replaced`（再発行で置き換わった紙） | 同じ版のより後の発行がある。始末の記録はなくてよい（3.6） |
+| `outdated`（古い版の紙） | 発行の版が今の確定版でない（訂正で置き換わった、処方が取消された）。始末の記録がない |
+| `settled`（始末した紙） | 始末の記録がある |
+
+- `SlipReissueRequired`（処方ごと、受付ごと）：その処方・受付に `outdated` の発行が1つでもある。意味は「古い版の紙の始末と、訂正なら新しい版の発行が要る」。`IPrescriptionSlipState.ReissueRequiredAsync` の中身にする（`NoPrintedPrescriptionSlips` を置き換える）。
+- `SlipPharmacyContactRequired`（新）：その `outdated` の発行のうち、交付の記録があるもの（患者が持ち帰った）が1つでもある。REQ-405 の4。
+- 訂正の確定・取消の応答の `printedSlipAffected`（`prescriptions.md` 15.6.2・15.6.3）：その操作で `outdated` になった発行があれば真（確定・取消の手順の中で、同じ勧告ロックの下で数える）。
+- 訂正の後に新しい版をまだ刷っていないことは、`outdated` の紙の始末を済ませても受付一覧の知らせからは消える。新しい版を刷るかは発行の一覧（8.1）の処方ごとの `slipStatus`（`not-printed`・`printed`）で見る。【推測】：始末の後も知らせを残すと、刷る必要のない場面（取消の後、院外から院内への切り替えの訂正）で消えなくなる。
+
+## 5. データモデル
+
+共通は `prescriptions.md` 5節・5.3 の冒頭のとおり（`tenant_id` と行単位のセキュリティ（FORCE）、一意制約・外部キーは `tenant_id` を先頭に、外部キーは NO ACTION・RESTRICT、スキーマをまたぐ外部キーは張らない、時刻は DB の `now()`、職員の列は `ICurrentUser.StaffId` から、複合の外部キーの列は非NULL）。自由記述の文字の項目は `patients.md` 4.3節の共通の拒否（制御文字・書式の文字・対になっていないサロゲート）を通す。
+
+### 5.1 表の一覧と権限
+
+| 表 | 性格 | `zero_app` の権限 |
+| --- | --- | --- |
+| `orders.drug_total_unit` | その他（マスタ） | SELECT |
+| `orders.prescription_slip` | 確定版・保存期間あり | SELECT、INSERT |
+| `orders.prescription_slip_handover` | 確定版・保存期間あり | SELECT、INSERT |
+| `orders.prescription_slip_settlement` | 確定版・保存期間あり | SELECT、INSERT |
+| `tenancy.facility_profile_version` | 確定版・保存期間あり | SELECT、INSERT |
+
+- 性格 `finalized` の表を足すので、関門のファイル（`DatabasePrivilegeRules.cs`）の変更と `gate-change-approved` が要る（移行・権限の一覧と同じ PR で載せる）。起動時の確かめ（`DatabaseRoleGuard` の7）の追記だけの表の一覧に、`OrdersModule.AppendOnlyTables` と Tenancy の一覧から渡す。
+- `orders.drug_total_unit` には、今のマスタの表と同じく UPDATE・DELETE を拒むトリガー（`orders.master_row_immutable()`、`ZR002`）と TRUNCATE を拒むトリガーを置く（`prescriptions.md` 3.2・13節の18）。
+
+### 5.2 マスタ：`orders.drug_total_unit`（薬ごとの投与総量に使える単位。版ごと）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id`・`release_id`・`drug_code` | `uuid`・`uuid`・`text` | 非NULL。`FOREIGN KEY (tenant_id, release_id, drug_code) REFERENCES orders.drug` |
+| `unit_code` | `text` | 非NULL（`TotalUnitCode`。例 `kit`・`g`・`sheet`）。`drug_unit.unit_code` と同じ書式の CHECK |
+| `unit_label` | `text` | 非NULL、1〜20文字（表示名。例 `キット`・`g`・`枚`） |
+| `decimals` | `smallint` | 非NULL、`CHECK (decimals BETWEEN 0 AND 3)` |
+
+- 主キー `(tenant_id, release_id, drug_code, unit_code)`。`UNIQUE (tenant_id, release_id, drug_code, unit_code, decimals)`（処方の行の外部キーの参照先）。
+- マスタのファイルの薬に `totalUnits`（`code`・`label`・`decimals` の配列。投与総量の要らない薬では書かない）を足す。版の要約値（`content_sha256`）は今のまま、ファイルの `drugs` の項目をそのまま直列化した JSON から作る（`OrdersModule` のマスタの読み込み。2026-12-17 にコードで確かめた）。**要約値の作り方を変えず、今の版のファイル（2026.12.1〜.3）にも手を入れない**（`totalUnits: []` を足すだけでも要約値が変わり、読み込み直しが `master-version-content-changed` で止まり、古い書き出しの取り込みも止まる。12.1 の PS-41）。
+- 写す・訂正で写すときの「今の版に同じ内容であるか」（`prescriptions.md` 6.4 の3）に、投与総量の単位の集まりが同じことを足す。
+
+### 5.3 処方の行：`orders.prescription_line` に足す列
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `total_amount` | `numeric(14,4)` | NULL 可（投与総量がない）。`CHECK (total_amount > 0)`、`CHECK (total_amount = round(total_amount, total_unit_decimals))` |
+| `total_unit` | `text` | NULL 可 |
+| `total_unit_decimals` | `smallint` | NULL 可 |
+
+- `CHECK ((total_amount IS NULL) = (total_unit IS NULL) AND (total_unit IS NULL) = (total_unit_decimals IS NULL))`（揃っているか、すべてないか。片方だけ NULL の行で外部キーを素通りしない）。式は `IS NULL` の比べだけで書き、NULL で素通りしない（lessons の OR と NULL）。
+- `FOREIGN KEY (tenant_id, drug_release_id, drug_code, total_unit, total_unit_decimals) REFERENCES orders.drug_total_unit (tenant_id, release_id, drug_code, unit_code, decimals)`（**選んだ薬に投与総量の単位としてある単位・その桁だけ**）。3つの列が NULL の行は外部キーを確かめない。これは `prescriptions.md` 5.3 の冒頭の「NULL 可の外部キーは、意味として『ない』を表すものに限る」に当たる（投与総量がない）。5.3 の冒頭の一覧に足す（16節）。
+- `CHECK (NOT content_complete OR …)` で「要る薬で揃っている」は守れない（3.4）。アプリが守る（7.6）。
+- 既存の行はすべて3つの列が NULL で、どの CHECK も満たす（移行で行を書き換えない）。
+- `prescription_line_timing_dose` は変えない（投与総量は行に1つ）。
+- 保存・一覧・版の一覧・写す元の候補の行の項目に `total`（`amount`・`unit`・`unitLabel`）を足す（API は `prescriptions.md` 7.2・7.3 の行の形に足す。量と同じく文字列で受け、`DoseAmount.Parse(text, decimals)` で読む）。
+- 量の型：`LineDose` は変えず、行に `TotalQuantity?` を足す（`UniformDose`・`TimedDoses` のどちらとも組める。インスリンの時点ごとの量＋投与総量）。
+
+### 5.4 発行：`orders.prescription_slip`（1回の印刷で1行。追記だけ）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー（`PrescriptionSlipId`） |
+| `tenant_id`・`prescription_id`・`patient_id` | `uuid` | 非NULL |
+| `version_id`・`version_number`・`prescriber` | `uuid`・`integer`・`uuid` | 非NULL。`FOREIGN KEY (tenant_id, version_id, prescription_id, patient_id, version_number, prescriber) REFERENCES orders.prescription_version (tenant_id, id, prescription_id, patient_id, version_number, finalized_by)`（**同じ処方・同じ患者の確定した版だけ。刷る医師はその版を確定した医師**）。版の表に、この参照先の一意制約を足す |
+| `issue_number` | `smallint` | 非NULL、`CHECK (issue_number BETWEEN 1 AND 999)`、`UNIQUE (tenant_id, prescription_id, issue_number)`（処方ごとの通し番号。同時の発行の片方を一意の違反で止める） |
+| `prev_issue_number`・`prev_version_number`・`prev_slip_date` | `smallint`・`integer`・`date` | NULL 可。`CHECK ((issue_number = 1) = (prev_issue_number IS NULL))`、`CHECK ((prev_issue_number IS NULL) = (prev_version_number IS NULL) AND (prev_issue_number IS NULL) = (prev_slip_date IS NULL))`、`CHECK (prev_issue_number IS NULL OR prev_issue_number = issue_number - 1)`。`FOREIGN KEY (tenant_id, prescription_id, prev_issue_number, prev_version_number, prev_slip_date) REFERENCES orders.prescription_slip (tenant_id, prescription_id, issue_number, version_number, slip_date)`（**前の発行の番号・版・交付年月日を写し違えない**） |
+| `reissue_cause` | `text` | NULL 可。`CHECK (reissue_cause IN ('correction','print_failed','damaged','lost','other'))`、`CHECK ((issue_number = 1) = (reissue_cause IS NULL))`、`CHECK (prev_version_number IS NULL OR (prev_version_number <= version_number AND ((coalesce(reissue_cause, '') = 'correction') = (prev_version_number < version_number))))`（**版が変わった発行はちょうど `correction`、同じ版の再発行は `correction` 以外**。`reissue_cause` が NULL でも素通りしないよう `coalesce` で比べる） |
+| `reissue_reason` | `text` | NULL 可。`CHECK (reissue_reason IS NULL OR char_length(btrim(reissue_reason)) BETWEEN 1 AND 200)`、`CHECK (reissue_cause IS DISTINCT FROM 'other' OR reissue_reason IS NOT NULL)`（`other` は理由が要る） |
+| `slip_date` | `date` | 非NULL（交付年月日）。`CHECK (prev_slip_date IS NULL OR (prev_version_number < version_number AND slip_date >= prev_slip_date) OR (prev_version_number = version_number AND slip_date = prev_slip_date))`（**同じ版の再発行は交付年月日を変えない**。3.7） |
+| `form_edition` | `text` | 非NULL、`CHECK (form_edition IN ('2026-06-01'))`（様式の版。版を足すときに CHECK を広げる。15節の2） |
+| `signature_mode` | `text` | 非NULL、`CHECK (signature_mode IN ('seal','signature'))` |
+| `patient_demographics_version` | `integer` | 非NULL（刷った患者の基本情報の版。ADR-0022） |
+| `facility_profile_version_id` | `uuid` | 非NULL（Tenancy の版。外部キーは張らない） |
+| `insurance_selection_sequence` | `integer` | 非NULL、`CHECK (insurance_selection_sequence >= 1)`（受付の保険の選択の番号。選択の行がない受付では刷らない。3.9） |
+| `insurance_version_ids` | `uuid[]` | 非NULL（位置の順。保険なしを選んだなら空） |
+| `page_count` | `smallint` | 非NULL、`CHECK (page_count BETWEEN 1 AND 20)` |
+| `content` | `jsonb` | 非NULL（印字の中身の写し。6.8） |
+| `content_schema` | `smallint` | 非NULL、`CHECK (content_schema = 1)` |
+| `content_sha256` | `text` | 非NULL、`CHECK (content_sha256 ~ '^[0-9a-f]{64}$')`（`content` の正規化した JSON の SHA-256） |
+| `issued_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `issued_by` | `uuid` | 非NULL（`StaffId`） |
+| `issue_request_id` | `uuid` | 非NULL、`UNIQUE (tenant_id, issued_by, issue_request_id)` |
+
+- `UNIQUE (tenant_id, id, patient_id)`（交付・始末の外部キーの参照先）、`UNIQUE (tenant_id, prescription_id, issue_number, version_number, slip_date)`（前の発行の外部キーの参照先）。
+- 索引：`(tenant_id, prescription_id)`。
+- 「古い版を刷らない」「訂正中は刷らない」「取消した処方は刷らない」は DB のトリガーにしない。書き出しの取り込みでは、刷った後に訂正・取消された版の発行が正しく入るため（`prescriptions.md` 15.5 の写す元と同じ判断）。アプリが処方の勧告ロックの下で確かめる（7.1）。
+- `prescription_version` に `UNIQUE (tenant_id, id, prescription_id, patient_id, version_number, finalized_by)` を足す（行は書き換えない）。
+
+### 5.5 交付：`orders.prescription_slip_handover`（1つの発行に1行まで。追記だけ）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id`・`slip_id` | `uuid` | 主キー（1つの紙を2度渡さない） |
+| `patient_id` | `uuid` | 非NULL。`FOREIGN KEY (tenant_id, slip_id, patient_id) REFERENCES orders.prescription_slip (tenant_id, id, patient_id)` |
+| `handed_at` | `timestamptz` | 非NULL、既定 `now()` |
+| `handed_by` | `uuid` | 非NULL |
+| `request_id` | `uuid` | 非NULL、`UNIQUE (tenant_id, handed_by, request_id)` |
+
+### 5.6 始末：`orders.prescription_slip_settlement`（1つの発行に1行まで。追記だけ）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `tenant_id`・`slip_id` | `uuid` | 主キー |
+| `patient_id` | `uuid` | 非NULL。交付と同じ外部キー |
+| `outcome` | `text` | 非NULL、`CHECK (outcome IN ('retrieved','pharmacy_notified'))`（`retrieved`＝紙を回収した・手元で破棄した、`pharmacy_notified`＝患者が持ち帰った後で薬局に連絡した） |
+| `note` | `text` | NULL 可、`CHECK (note IS NULL OR char_length(btrim(note)) BETWEEN 1 AND 200)` |
+| `settled_at`・`settled_by` | | 非NULL |
+| `request_id` | `uuid` | 非NULL、`UNIQUE (tenant_id, settled_by, request_id)` |
+
+所有者のトリガー（`SECURITY INVOKER`、`zero_app` に EXECUTE を与えない。SQLSTATE は Orders の次の空き。処方の勧告ロック（`prescriptions.md` 15.5 と同じ式・同じ定数）を取ってから読む）：
+
+| 対象 | いつ | 拒むもの |
+| --- | --- | --- |
+| `prescription_slip_handover` | BEFORE INSERT | その発行に始末の行がある（始末した紙を渡さない） |
+| `prescription_slip_settlement` | BEFORE INSERT | `outcome = 'pharmacy_notified'` なのに、その発行に交付の行がない（渡していない紙について薬局に連絡したとは書かない） |
+
+取り込みの順（発行 → 交付 → 始末）で、どちらも正しい書き出しを拒まない。
+
+### 5.7 医療機関の情報：`tenancy.facility_profile_version`（追記だけ）
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | `uuid` | 主キー（`FacilityProfileVersionId`） |
+| `tenant_id` | `uuid` | 非NULL。行単位のセキュリティ（FORCE） |
+| `version` | `integer` | 非NULL、`CHECK (version >= 1)`、`UNIQUE (tenant_id, version)` |
+| `prev_version` | `integer` | `CHECK ((version = 1) = (prev_version IS NULL))`、`CHECK (prev_version IS NULL OR prev_version = version - 1)`、`FOREIGN KEY (tenant_id, prev_version) REFERENCES tenancy.facility_profile_version (tenant_id, version)` |
+| `name` | `text` | 非NULL、前後の空白を除いて1〜100文字（届け出た名称） |
+| `address` | `text` | 非NULL、1〜200文字（届け出た所在地） |
+| `phone` | `text` | NULL 可（省略できる。記載要領）、`CHECK (phone ~ '^[0-9]{2,5}-[0-9]{1,4}-[0-9]{3,4}$')`（アプリの境界の正規表現は末尾を `\z` にする）。保存の形はハイフン区切りの半角数字 |
+| `prefecture_code` | `text` | 非NULL、`CHECK (prefecture_code ~ '^(0[1-9]\|[1-3][0-9]\|4[0-7])$')`（表の中なので `\|` と書いた。実際の式の区切りは `|`） |
+| `institution_code` | `text` | 非NULL、`CHECK (institution_code ~ '^[0-9]{7}$')`（保険医療機関の医療機関コード。ログインの医療機関コードとは別。数として扱わず先頭の0を落とさない） |
+| `recorded_at`・`recorded_by` | | 非NULL |
+| `request_id` | `uuid` | 非NULL、`UNIQUE (tenant_id, request_id)` |
+
+- 今の版：`version` の最も大きい行。
+- 値の型（Tenancy の公開の型）：`MedicalInstitutionCode`（7桁）、`PrefectureCode`。医療機関コードの検証番号の規則は、出典（厚生労働省の資料）で確かめられたときだけ境界の検査に足す（`insurance.md` 4.2 の保険者番号と同じ扱い。lessons「正しさが頼る外部の仕様は出典と確認日を付ける」）。
+- 正規表現の末尾は `\z`（.NET。lessons の `$` と改行）。DB の `~` は `$` でよい。
+- 開発の種まきの架空の値：名称「架空内科クリニック」、所在地「架空県架空市架空町1-1」、電話「000-0000-0000」、都道府県番号「13」、医療機関コード「0000000」。実在の医療機関の値にならないものを使う（0000000 は割り当てのない値と**推測**。実装の PR で検証番号の規則に照らして確かめる）。
+
+## 6. 印字の規則（量の書き方。サーバーの1か所 `PrescriptionSlipComposer`）
+
+`prescriptions.md` 4.4 の `DoseRules` の結果だけを使い、自分で計算しない。換算できない（`NotConvertible`）ときは値を作らず、印刷を止める（7.1 の手順5）。
+
+`PrescriptionSlipComposer` は DB も時計も読まない純粋な部品にする。今日の日付（医療機関の地域の日付）・版の行・マスタの行・患者・保険・医療機関の情報・設定の値は、呼ぶ側（7.1 の手順7・8）が読んで渡す（lessons：UTC で動く環境では日本時間の0〜9時に日付がずれる）。単体の試験は、日付の境界（元号の切り替わり、年齢の誕生日の前日・当日、4日目・5日目）を表で当てる。
+
+### 6.1 基準の書き方
+
+| 入れた基準 | 値のそばに刷る文字 |
+| --- | --- |
+| 製剤量（`product`） | 「（製剤量）」 |
+| 成分量（`ingredient`） | 「【原薬量】」（検討会報告書が求める書き方。`prescription-form.md` 2.4。画面・API の「成分量」と同じ意味であることは画面の用語集に書く） |
+
+- 投与総量は常に製剤量なので「（製剤量）」を付ける。
+- 入れた基準のまま刷り、もう一方の基準への換算（成分量 ⇔ 製剤量）は刷らない（紙の上の数を増やさない。換算は確定前の確認（`review`）で医師が見る）。
+
+### 6.2 分量の欄と、用法及び用量の欄
+
+| 行の種類（判定の順） | 分量の欄 | 用法及び用量の欄 |
+| --- | --- | --- |
+| 1. 投与総量がある行（薬に投与総量の単位がある） | 「投与総量」＋投与総量（例「3キット（製剤量）」） | 1回量＋用法の名前＋日数か回数 |
+| 2. 頓用（用法の1日の回数がない） | 「1回分量」＋1回量 | 1回量＋用法の名前＋回数（「10回分」） |
+| 3. それ以外（内服） | 「1日分量」＋1日量 | 1回量＋用法の名前＋日数 |
+
+1回量・1日量の求め方：
+
+| 入れた形 | 1回量 | 1日量（3 の行だけ） | 止める場合 |
+| --- | --- | --- | --- |
+| 1回量（`uniform`・`once`） | 入れた値 | `DailyFromOnce` | ― |
+| 1日量（`uniform`・`daily`） | `OnceFromDaily` | 入れた値 | 1回量が求まらない（`not-exactly-divisible`）→ `once-not-convertible`。頓用で1日量 → `as-needed-requires-once` |
+| 時点ごと（`per_timing`） | 時点ごとに並べる（「朝6単位・昼4単位・夕8単位（製剤量）」） | `DailyFromTimed`。時点ごとに違えば「時点ごとに異なる（用法及び用量の欄）」と刷る（REQ-402 の14） | ― |
+
+例（架空）：
+
+- 内服：分量「1日分量 3錠（製剤量）」、用法及び用量「1回1錠（製剤量）　1日3回 毎食後　28日分」
+- 成分量で入れた内服：分量「1日分量 750mg【原薬量】」、用法及び用量「1回250mg【原薬量】　1日3回 毎食後　28日分」
+- インスリン：分量「投与総量 3キット（製剤量）」、用法及び用量「1回 朝6単位・昼4単位・夕8単位（製剤量）　1日3回 毎食直前　28日分」
+- 頓用：分量「1回分量 1錠（製剤量）」、用法及び用量「1回1錠（製剤量）　頓用 痛いとき　10回分」
+
+- 数の書き方は正規の10進の表記（末尾の0を落とす。`1.50` は `1.5`）。全角にしない。「,」を使わない。
+- 回数・時点は用法のマスタの名前を日本語のまま刷る。「×3」「3×」「分3」は刷らない（報告書が排除する書き方。「分3」を使わないのは設計の選択。`prescription-form.md` 3節の2）。
+- 行の補足（`note`）は「留意事項」として用法及び用量の下に刷る。補足の量の確かめ（REQ-402 の3）は確定で済んでいる。
+- 薬名は行の `drug_name`（選んだときの名前の写し）。約束処方・記号での省略はしない。
+- 最後の行の下は斜線と「以下余白」で余白を示す（記載要領 第5の7。型は 17節）。
+
+### 6.3 患者の欄
+
+- 氏名（今の基本情報の版。確定の後に氏名が訂正されていれば、訂正した氏名を刷る）、生年月日（和暦と西暦を併記。例「昭和33年4月5日（1958年）」。元号の切り替わりの日の表は Orders の中に1つ置き、境界の日の試験を置く）、年齢（交付年月日の時点の満年齢。医師法施行規則 第21条の「年齢」。様式に欄はないので生年月日の横に「（満68歳）」と刷る【推測】：`prescription-form.md` 2.1 の注）、性別（男・女）、区分（被保険者・被扶養者。主保険の `insured_relationship`。主保険がなければ印なし）。
+- 欄外に患者番号（医療機関の中の番号）と発行の番号を小さく刷る（窓口で紙と画面を照らすため。17節）。
+
+### 6.4 保険の欄
+
+主保険の保険者番号（6桁は右詰め）・記号・番号・枝番、第1公費・第2公費の公費負担者番号・受給者番号（位置1・2。記載要領 第2の1の左上・右下）。番号は数字の文字列のまま（先頭の0を落とさない）。
+
+### 6.5 医療機関・医師の欄
+
+所在地・名称・電話番号・都道府県番号・点数表番号（`1`）・医療機関コード、医師の氏名と押印の枠か署名の欄（3.11）。
+
+### 6.6 交付年月日と再発行の文
+
+- 交付年月日：和暦（「令和8年12月17日」）。3.7 の規則。
+- 2回目以降の発行は、上の余白に「再発行（第N回）」を大きく刷る。
+- 備考に次の文を刷る【推測。一次資料に定めがない。`prescription-form.md` 2.3】：
+  - 同じ版の再発行：「再発行。YYYY年M月D日（第1回の発行の日）に発行した処方箋は使用しないでください。」
+  - 訂正後（`correction`）：「処方の訂正による再発行。先に発行した処方箋は使用しないでください。」
+- 欄外の発行の番号：`<発行の ID の先頭8文字（大文字の16進）>-<第N回>`（例 `3F9A21C0-2`）。控え（7.5）と紙を照らすための番号で、意味を持たせない。
+
+### 6.7 ページ
+
+行をサーバーが1ページあたり `SlipLinesPerPage` 行（17節で決める定数）で割る。どのページにも、患者の欄・交付年月日・医療機関と医師の欄・発行の番号・「N枚中M枚目」を刷る（2ページ目以降に患者の識別がない紙を作らない。REQ-331 の11 と同じ考え）。
+
+### 6.8 写し（`content`）の形
+
+```json
+{
+  "schema": 1,
+  "formEdition": "2026-06-01",
+  "slipLabel": "3F9A21C0-2",
+  "issueNumber": 2,
+  "reissue": { "cause": "lost", "headline": "再発行（第2回）", "remark": "再発行。令和8年12月17日に発行した処方箋は使用しないでください。" },
+  "slipDate": "2026-12-17", "slipDateText": "令和8年12月17日",
+  "patient": { "patientNumber": "…", "name": "…", "birthDateText": "昭和33年4月5日（1958年）", "ageText": "満68歳", "sex": "male", "relationship": "insured" },
+  "insurance": { "insurerNumber": "…", "symbol": "…", "number": "…", "branch": "…", "publicExpenses": [ { "payerNumber": "…", "recipientNumber": "…" } ] },
+  "facility": { "name": "…", "address": "…", "phone": "…", "prefectureCode": "13", "scoreTableCode": "1", "institutionCode": "0000000" },
+  "prescriber": { "name": "…", "signatureMode": "seal" },
+  "pages": [ { "pageNumber": 1, "pageCount": 1, "lines": [ { "lineNo": 1, "drugName": "…", "quantityLabel": "1日分量", "quantityText": "3錠（製剤量）", "directionsText": "1回1錠（製剤量）　1日3回 毎食後　28日分", "noteText": null } ] } ],
+  "remarks": [ "…" ]
+}
+```
+
+- `insurance` は保険なしを選んだとき `null`。`reissue` は第1回で `null`。
+- 画面はこの文字をそのまま並べ、足し算・書き換え・省略をしない（はみ出しは 12.2 の通し試験で見る）。文字は React の文字として描き、HTML として解釈しない（`dangerouslySetInnerHTML` を使わない。取り込みで入った写しも同じ）。
+
+## 7. 手順
+
+すべて1つの作業の単位のトランザクション。ロックの順は `prescriptions.md` 15.6 と同じ「処方の受付の行（`LockAsync`）→ 処方の勧告ロック → 自分の行 → 監査」。訂正の確定・取消も同じ順で同じ鍵を取るので、発行・交付・始末と訂正・取消は1件ずつ並ぶ。
+
+### 7.0 照合（すべての書き込みに共通。共通の【患者の照合】）
+
+- 処方・発行をパスに持つ操作は、本文の `patientId`・`encounterId` を、処方の行の患者・受付と照らし、違えば 409 `prescription-context-mismatch`（発行をパスに持つ操作も同じ符号）。何も書かない。取り違えの未遂として拒否の記録を残す（`prescriptions.md` 8節と同じ扱い）。
+- 発行の操作は、本文の `versionId`（画面が見ている版）を処方の今の確定版と照らし、違えば 409 `version-not-latest`（今の版の番号だけを返す）。
+- 交付・始末は、本文の `slipId` がパスの処方の発行であることを、発行の行の `prescription_id`・`patient_id` で照らす（発行をパスに持つので、発行の行から処方を読み、本文の患者・受付と照らす）。
+
+### 7.1 発行（印刷）
+
+`POST /api/prescriptions/{prescriptionId}/slips`（本文：`requestId`、`patientId`、`encounterId`、`versionId`、`reissue`（2回目以降は必須。`cause`・`reason`））
+
+1. 処方の行を読む（見えなければ 404）。7.0 の照合。操作の権限 `prescription.print`（ない職員は 403。何も書かない）。
+2. `LockAsync(処方の受付)`。取消の受付なら 409 `encounter-cancelled`。
+3. 同じ職員の同じ `requestId` の発行があれば：同じ処方・同じ `versionId` で、その発行の状態（4.3）が今も `current` なら、200 で同じ発行（写しを含む）を返す（結果の分からない送信の送り直し。新しい行は作らない。手順10の閲覧の記録も積む）。状態が `current` でなければ（送り直すまでの間に訂正・取消・始末があった）409 `slip-not-current` で写しを返さない（古い版の紙を送り直しで刷らせない）。処方か `versionId` が違えば 409 `request-id-reused`。冪等キーの確かめは、手順4の今の版の確かめより先に行う（送り直しを `version-not-latest` と取り違えない）。
+4. 処方の勧告ロックを取る。取消した処方なら 409 `prescription-cancelled`。`versionId` が今の確定版（`CurrentFinalizedVersions`）でなければ 409 `version-not-latest`。訂正の下書きがあれば 409 `correction-in-progress`（3.8）。院内処方（`dispensing = inside`）なら 409 `not-outside-dispensing`。
+5. 印刷できるかを判定する（8.1 の `blockers` と同じ関数）。1つでもあれば 409 `slip-not-printable`（`blockers`：符号と行の番号。中身は返さない）：
+   - 行ごと：`total-quantity-missing`（3.4）、`once-not-convertible`・`as-needed-requires-once`・`as-needed-requires-times`（6.2・3.5）
+   - 処方ごと：`facility-profile-missing`（3.10）、`insurance-not-selected`・`insurance-selection-stale`・`insurance-patient-mismatch`・`insurance-too-many-public-expenses`（3.9）
+6. 前の発行を読む（その処方の最後の `issue_number`）：
+   - 前の発行がなく `reissue` がある → 400 `reissue-not-allowed`。
+   - 前の発行があり `reissue` がない → 409 `slip-already-issued`（前の発行の番号・日時・発行した職員だけを返す。画面は「すでに印刷されています。再発行しますか」を示す。二度押し・2つの端末の同時の印刷で、黙って2枚目を刷らない）。
+   - 前の発行の版が今の版より古い → 区分は `correction` に決まる。本文の `cause` が `correction` 以外なら 400 `reissue-cause-mismatch`。同じ版なら `correction` は 400。`other` で理由がなければ 400 `reissue-reason-required`。
+7. 交付年月日を決める（3.7）。同じ版の再発行で、交付年月日から4日を過ぎていれば `usePeriodElapsed` を真にする。
+8. 印字の中身を作る（6節）。患者の基本情報の今の版、医療機関の情報の今の版、受付の保険の選択と版の中身、医師の表示名、設定の `signature_mode` を読む。写しの要約値を作る。
+9. 発行の行を足す（`issue_number` は最後 + 1。前の発行の列を写す）。一意の違反（同時の発行）は 409 `slip-already-issued` に直す。
+10. `IPatientAccessAudit.OpenAsync`（応答が患者の識別情報と処方の中身を返すため）。監査 `prescription.printed`（対象は発行。補足に版の ID と第N回）。
+
+応答 201：`slipId`、`issueNumber`、`slipDate`、`usePeriodElapsed`、`insuranceOutOfPeriod`、`document`（6.8 の写し）。ヘッダー `Cache-Control: no-store`。
+
+### 7.2 再発行
+
+7.1 と同じ口で `reissue` を付けて送る。区分：`correction`（訂正後。サーバーが決まりで確かめる）、`print_failed`（紙が出なかった）、`damaged`（汚れ・破れ。手元で破棄した）、`lost`（患者が紛失した）、`other`（理由が要る）。
+
+### 7.3 交付の記録
+
+`POST /api/prescription-slips/{slipId}/handover`（本文：`requestId`、`patientId`、`encounterId`）。権限 `prescription.print`。
+
+1. 発行を読む（404）。発行の処方の行を読み、7.0 の照合。
+2. `LockAsync(受付)`、処方の勧告ロック。
+3. 同じ職員の同じ `requestId` の交付があれば、同じ紙なら 200 で同じ結果、別の紙なら 409 `request-id-reused`。この紙に別の要求の交付の行があれば 409 `slip-already-handed-over`（渡した職員・時刻だけ）。
+4. 発行の状態（4.3）が `current` でなければ 409 `slip-not-current`（状態の符号 `replaced`・`outdated`・`settled` を返す）。**古い版・置き換わった紙・始末した紙を渡したと記録させない**（窓口で古い紙を手に取ったときに止める）。
+5. 交付の行を足す。監査 `prescription.slip_handed_over`。
+
+### 7.4 古い処方箋の始末の記録
+
+`POST /api/prescription-slips/{slipId}/settlement`（本文：`requestId`、`patientId`、`encounterId`、`outcome`、`note`（任意））。権限 `prescription.print`。
+
+1〜2. 7.3 と同じ。
+3. 同じ職員の同じ `requestId` の始末があれば、同じ紙なら 200、別の紙なら 409 `request-id-reused`。この紙に別の要求の始末の行があれば 409 `slip-already-settled`。この確かめは手順4・5の状態の確かめより先に行う（始末の後は状態が `settled` に変わるため）。
+4. `outcome = pharmacy_notified` で交付の行がなければ 409 `slip-not-handed-over`（DB のトリガーも拒む）。
+5. 状態が `current` の紙も始末できる（患者が紙を返した、など）。そのときは応答に `currentSlipSettled: true` を返し、画面は「この処方の処方箋で有効なものがなくなりました」を示す。
+6. 始末の行を足す。監査 `prescription.slip_settled`。
+
+### 7.5 控えを見る
+
+`GET /api/prescription-slips/{slipId}`（権限 `prescription.print.view`）：発行の行と写し（`document`）、発行の状態（4.3）、交付・始末の記録。先頭に `prescriptionId`・`patientId`・`encounterId`。`OpenAsync` を呼ぶ。応答に `printable: false` を付け、画面は「控え（印刷用ではありません）」と出して印刷用の CSS の対象にしない（3.1）。
+
+### 7.6 処方の保存・確定の変更（`prescriptions.md` 6.3・6.7）
+
+- 保存：行に `total` を受ける（`amount` は文字列、`unit`、本文の版の薬に投与総量の単位がない・違う単位は 400 `total-unit-not-allowed`、桁は 4.4 の規則の符号）。`complete` は「投与総量の単位をマスタに持つ薬の行に投与総量がある」を足して決める。頓用の行の 3.5 の 400 を足す。
+- 確定：手順4の `prescription-incomplete` に「投与総量がない」行が含まれる（揃っていない行の番号と理由 `total-quantity-missing`）。
+- 一覧・保存の応答の `review`：行に `total`（`amount`・`unitLabel`）を足す（換算はしない）。
+- 写す・訂正で写す：投与総量の列も写す（`prescriptions.md` 6.4 の3。今の版に同じ内容でなければ元の版を指したまま `availability` の印）。
+
+## 8. API
+
+### 8.1 受付の処方箋の一覧
+
+`GET /api/encounters/{encounterId}/prescription-slips`（権限 `prescription.print.view`）。先頭に `encounterId`・`patientId`（受付から決めた値。画面が開いている受付と照らす。`prescriptions.md` 7.3 と同じ）。`OpenAsync` を呼ぶ。
+
+`prescriptions`：この受付の院外の処方（今の確定版があるもの、取消したもののうち発行があるもの）ごとに：
+
+| 項目 | 中身 |
+| --- | --- |
+| `prescriptionId`・`versionId`・`versionNumber` | 今の確定版（取消なら取消した版） |
+| `state` | `current`・`cancelled` |
+| `correctionInProgress` | 訂正の下書きがあるか（書き手の ID と版の番号） |
+| `slipStatus` | `not-printed`（今の版の `current` の発行がない）・`printed` |
+| `printable`・`blockers` | 7.1 の手順4・5 と同じ関数の結果（符号と行の番号）。訂正中・取消・院内も `blockers` に入れる |
+| `preview` | 今の版を今刷るとしたときの行（6.8 の `pages[].lines` と同じ形）。発行はしない |
+| `slips` | 発行ごとに `slipId`、`issueNumber`、`slipLabel`、`versionNumber`、`isCurrentVersion`、`status`（4.3）、`issuedAt`、`issuedBy`（`staffId`・`displayName`）、`reissueCause`・`reissueReason`、`slipDate`、`handover`（`handedAt`・`handedBy`）か `null`、`settlement`（`outcome`・`note`・`settledAt`・`settledBy`）か `null`、`insuranceChangedSincePrint` |
+| `slipReissueRequired`・`slipPharmacyContactRequired` | 4.3 |
+
+`insurance`：受付の保険の選択の状態（`ok`・`none-selected`・`not-selected`・`stale`・`too-many-public-expenses`）と `outOfPeriod`。`facilityProfile`：`ok`・`missing`。
+
+- 院内の処方は返さない（処方箋を作らない）。
+- この口は処方の中身（薬名・量）を、医師でない職員（医事職員・設定で許した看護師）に返す。REQ-701 の表で処方箋の印刷を許された職員は、刷る紙で中身を見るので、印刷の権限で見せる（`order.confirm.view` の範囲は変えない。`prescriptions.md` 13節の15 にこの決着を書く。16節）。返すのは今の確定版と取消した版の印字の行だけで、下書き・版の履歴・訂正の理由は返さない。
+
+### 8.2 書き込みと控え
+
+| API | 権限 | 本文 | 応答 |
+| --- | --- | --- | --- |
+| `POST /api/prescriptions/{prescriptionId}/slips` | `prescription.print` | 7.1 | 201（7.1）。`no-store` |
+| `POST /api/prescription-slips/{slipId}/handover` | `prescription.print` | `requestId`、`patientId`、`encounterId` | 200：`slipId`、`handedAt` |
+| `POST /api/prescription-slips/{slipId}/settlement` | `prescription.print` | `requestId`、`patientId`、`encounterId`、`outcome`、`note` | 200：`slipId`、`settledAt`、`currentSlipSettled` |
+| `GET /api/prescription-slips/{slipId}` | `prescription.print.view` | ― | 7.5 |
+| `GET /api/facility-profile` | `settings.read` | ― | 今の版（なければ 404） |
+| `POST /api/facility-profile/versions` | `settings.update` | `requestId`、`expectedVersion`（初回は 0）、`name`、`address`、`phone`、`prefectureCode`、`institutionCode` | 201。`expectedVersion` が違えば 409 `facility-profile-version-conflict` |
+
+- 本文の知らない項目は 400。書き込みの 409 は中身を返さない（`prescriptions.md` 7節と同じ）。
+- 受付一覧（Reception）：行に `prescriptionSlipPharmacyContactRequired` を足す（`prescriptionSlipReissueRequired` は今の項目のまま、4.3 の意味で値が入る）。版を比べる読み直し（ADR-0055 の決定5）の組み立ての関数に入るので、読み直しにも自動で入る。
+
+## 9. 権限・監査
+
+### 9.1 権限（REQ-701 の表を変えない）
+
+| 操作 | 医師 | 看護師 | 管理栄養士 | 医事職員 |
+| --- | --- | --- | --- | --- |
+| 発行・再発行・交付・始末（`prescription.print`） | ○ | △（`staff.prescription_print_roles`） | × | ○ |
+| 受付の処方箋の一覧・控え（`prescription.print.view`） | ○ | △に従う | × | ○ |
+| 医療機関の情報を書く（`settings.update`） | 管理者だけ | | | |
+
+- 発行で刷る医師は、確定した版の医師（DB の外部キー）。刷る職員（`issued_by`）とは別。
+- 試験：REQ-701 の表と `PermissionTable` に照らし、管理栄養士・設定で許していない看護師で 403 と何も書かれないこと、許した看護師で通ること。
+
+### 9.2 監査
+
+| 符号 | 患者ID | 対象 | いつ |
+| --- | --- | --- | --- |
+| `prescription.printed`（既にある） | 必須 | `prescription_slip` | 7.1（補足に版の ID・第N回・区分） |
+| `prescription.slip_handed_over`（新） | 必須 | `prescription_slip` | 7.3 |
+| `prescription.slip_settled`（新） | 必須 | `prescription_slip` | 7.4（補足に `outcome`。`note` は入れない） |
+| `facility.profile_recorded`（新） | ― | `facility_profile_version` | 8.2 |
+| `patient.viewed` など | 必須 | `patient` | 7.1・7.5・8.1（`OpenAsync`） |
+
+- 患者の識別情報か処方の中身を返す応答（lessons の「ついでに今の状態を返す」応答も数える）：発行の 201 と送り直しの 200（7.1 の手順3）、控え（7.5）、受付の処方箋の一覧（8.1）。どれも `OpenAsync` を呼ぶ。409・交付・始末の 200 は識別情報も中身も返さない（発行の番号・職員・時刻・符号だけ）。
+- 薬名・量・保険の番号・再発行の理由・始末の補足は、監査ログとアプリのログに出さない。
+- 409 `prescription-context-mismatch`・`insurance-patient-mismatch` は取り違えの未遂として拒否の記録に残す。`version-not-latest`・`slip-already-issued`・`slip-not-current` は通常の競合・拒否として拒否の記録に残す。
+- 対象の種類（`AuditTargetType`）に `PrescriptionSlip`・`FacilityProfileVersion` を足し、`audit-integrity-chain.md` 12.3 の一覧も直す。
+
+## 10. 失敗したとき・誤って使われたときの扱い
+
+| 場面 | 扱い |
+| --- | --- |
+| 別のタブ・別の患者の画面から刷る・交付・始末 | 409 `prescription-context-mismatch`、何も書かない、拒否の記録 |
+| 画面で見ている版の後に医師が訂正した | 409 `version-not-latest`。画面は一覧を読み直す |
+| 取消した処方・訂正中の処方・院内処方を刷る | 409 `prescription-cancelled`・`correction-in-progress`・`not-outside-dispensing` |
+| 投与総量がない・1回量が求まらない・頓用の形が合わない | 409 `slip-not-printable`（行の番号つき）。医師が訂正する |
+| 医療機関の情報がない、保険を選んでいない・古い・公費が3つ以上 | 409 `slip-not-printable`（`facility-profile-missing`・`insurance-*`） |
+| 二度押し・2つの端末で同時に刷る | 同じ `requestId` は同じ発行。別の `requestId` の2枚目は 409 `slip-already-issued`（再発行の理由を付けて送り直す）。同時の INSERT は一意制約で片方だけ |
+| 結果が分からない（503 `commit-outcome-unknown`） | 同じ `requestId` で送り直す（手順3。新しい発行は作らない） |
+| 印刷の画面で取りやめた・紙が詰まった | 発行の記録は残る（サーバーは紙を知らない）。刷り直しは再発行（`print_failed`）。紙には「再発行」と出る（3.1。HZ-565） |
+| 古い版・置き換わった紙を渡そうとする | 交付の記録が 409 `slip-not-current` |
+| 交付していない紙に「薬局に連絡した」 | 409 `slip-not-handed-over`。DB のトリガーも拒む |
+| 同じ版の再発行を交付年月日から4日の後に刷る | 刷れる。`usePeriodElapsed` を返し画面が示す |
+| 保険の有効期間の外 | 刷れる。`insuranceOutOfPeriod` を返し画面が示す |
+| 権限のない職員 | 403、何も書かない |
+| 別の医療機関の処方・発行の ID | 404（行単位のセキュリティ） |
+| 開いたままの古い印刷用のページから刷り直す・保存した PDF から刷る | 止められない。紙は同じ発行の番号を持つ（3.1。HZ-565） |
+| ブラウザが印刷用の CSS を読まない・倍率を変えた | 枠のはみ出しは通し試験で見る（12.2）。実際のプリンターの差は確かめていないこと（12.3） |
+
+## 11. 危険事象（`hazards.md` への反映案。実装の PR で analyst か実装者が書く）
+
+番号は `m3-m5-remaining-scope.md` 3節の決まり（処方箋は HZ-501〜599）に従い、空いている HZ-560 から使う。領域の表の HZ-501〜599 の行に「処方箋の印刷と交付（REQ-511、`prescription-slips.md`、ADR-0056）」を足す。
+
+**新しい危険事象にするか、HZ-114 の追記にするかの決め方**：HZ-114 は医師の**入力**での基準・単位の取り違えで、起こす人と場面が違う。紙の上の書き方の欠け・誤読（薬局が読み違える）は新しい行（HZ-563）にする。投与総量の**入力**（単位の取り違え、桁）は HZ-114 に追記する（入力の守りは同じ形の型と外部キー）。
+
+| ID（案） | 起こりうること | 対策（この設計） | 確かめる試験（12.1） |
+| --- | --- | --- | --- |
+| HZ-560 | 古い版・取消した処方・訂正中の処方の処方箋を刷る、古い紙を渡す | 今の確定版だけを勧告ロックの下で確かめて刷る（7.1 の4）。訂正中は止める（3.8）。交付は `current` の紙だけ（7.3 の4）。印刷の後の訂正・取消で受付一覧の知らせ（4.3） | PS-02〜PS-05、PS-21、PS-30 |
+| HZ-561 | 再発行・訂正後の発行で、元の紙と新しい紙が同時に出回り、二重に調剤される。再発行で使用期間が延びる | 発行の鎖と区分（5.4）、紙の「再発行」と備考の文（6.6）、同じ版の再発行は交付年月日を変えない（DB の CHECK。3.7）、古い版の紙は始末の記録まで知らせ続け、持ち帰った紙は薬局への連絡の知らせ（4.3）。残り：同じ版の紙が2枚出回ることは止められない（紙に書く文と番号で薬局が気づく形） | PS-10〜PS-14、PS-31・PS-32 |
+| HZ-562 | 別の患者・別の受付の処方箋を刷る・渡す（2つのタブ、窓口で続けて刷る） | 7.0 の照合（409）、発行・交付・始末の患者の複合の外部キー、どのページにも患者の識別と発行の番号（6.3・6.7）、交付の記録は発行の ID で結ぶ | PS-06・PS-07、PS-22、PS-40 |
+| HZ-563 | 処方箋の量の書き方が欠ける・誤って読まれる（注射・外用の投与総量の欠け、屯服の1回量、成分量を製剤量と読む、1日量を1回量と読む） | 6節の規則（分量の欄の名前、基準の文字、【原薬量】）、投与総量の必須（3.4）、止める理由（7.1 の5）、画面は写しを並べるだけ | PS-15〜PS-19 |
+| HZ-564 | 取り消した・古い版の保険、選んでいない保険、別の患者の保険で処方箋が出る（HZ-013・HZ-014・HZ-145 の続き） | 3.9（選択がない・古い・別の患者は止める）。刷った保険の版を発行に残し、後の訂正を一覧で示す | PS-23〜PS-26 |
+| HZ-565 | 印刷の記録と紙の実態が違う（取りやめた印刷が「印刷済み」、刷り直しが「再発行」、開いたままのページ・保存した PDF からの刷り直しが記録に残らない） | 記録は「中身を出した」で、紙の番号で照らす（3.1）。印刷用の要素は刷る間だけ、`no-store`、控えは刷れない。残り：保存した PDF・画面の写しからの刷り直し | PS-08、PS-42（通し試験） |
+| HZ-566 | 医療機関の情報（名称・医療機関コード）が空・誤って刷られる | 情報がなければ止める（3.10）。値の型と CHECK（5.7）。版を発行に残す。残り：誤った値を管理者が入れること（検証番号の規則は未確認） | PS-27 |
+
+既存の行の直し：
+
+- HZ-114：「まだ確かめていないこと」の「全量（外用・注射の本数）は扱わない」を、投与総量の対策（3.4・5.2・5.3、型 `TotalQuantity`、保存・確定の確かめ）と試験（PS-15・PS-16・PS-43）に置き換える。
+- HZ-141：「印刷は M3-12」を、印刷は 409 `correction-in-progress` で止める（3.8）と試験 PS-04 に置き換える。書き手が不在のときの残りに印刷も足す。
+- HZ-013・HZ-014：「まだ確かめていないこと」に HZ-564 への参照を足す。
+- HZ-145：処方箋の側の守りとして HZ-564 を参照する。
+
+## 12. どう確かめるか
+
+### 12.1 受入テストで確かめる受入条件（実装より先にテスト担当が書く。リスクA）
+
+重要な条件（患者の識別・状態の移り変わり・失敗したときの扱い）に ★ を付けた。実装前の確かめはこの ★ が試験に入っているかを見る。
+
+**発行（印刷）**
+
+- PS-01 ★：医師が確定した院外処方を医事職員が刷ると 201 で、発行の行に刷った職員・時刻・版・第1回が残り、写しの要約値が `content` と一致する（CASE-01-R10）。
+- PS-02 ★：下書きだけの処方、取消した処方、院内処方は刷れず、発行の行が増えない。
+- PS-03 ★：画面が見ている版の後に医師が訂正を確定していると 409 `version-not-latest` で、何も書かれない。訂正の後の版は刷れる。
+- PS-04 ★：訂正の下書きがある処方は 409 `correction-in-progress`。破棄・確定の後は刷れる（HZ-141）。
+- PS-05 ★：取消した処方・訂正で置き換わった版を、古い `versionId` で刷ろうとすると 409 で何も書かれない（REQ-511 の4）。
+- PS-06 ★：本文の `patientId`・`encounterId` を別の患者（同じ読みの P1'）・別の受付にすると 409 `prescription-context-mismatch` で何も書かれず、拒否の記録が残る（共通の【患者の照合】）。
+- PS-07 ★：別の医療機関の職員が処方の ID で刷ると 404。
+- PS-08 ★：同じ `requestId` の送り直しは同じ発行を返し、行が増えない。同じ `requestId` を別の処方に送ると 409 `request-id-reused`。送り直しの前に医師が訂正を確定していると 409 `slip-not-current` で写しを返さない。別の `requestId` で2枚目を送ると 409 `slip-already-issued`。同時に2つ送ると発行は1つ。
+- PS-09：管理栄養士・設定で許していない看護師は 403 で何も書かれず、設定で許した看護師は刷れる。
+
+**再発行・訂正後**
+
+- PS-10 ★：同じ版の再発行は理由の区分が要り、第2回の写しに「再発行（第2回）」と備考の文が入り、交付年月日が第1回と同じ。区分 `correction` は 400。
+- PS-11 ★：訂正の後の版の最初の発行は区分 `correction` に限られ、交付年月日は発行の日。
+- PS-12 ★：DB：同じ版で交付年月日の違う第2回、版が変わったのに `correction` でない発行、版が戻る発行、前の番号の飛ぶ発行、別の処方・別の患者の版を指す発行、刷る医師が確定した医師でない発行が、実行用の接続の直接の INSERT で拒まれる。
+- PS-13：同じ版の再発行を交付年月日から4日の後に刷ると `usePeriodElapsed = true`、3日目なら偽（境界）。
+- PS-14：`other` で理由がない再発行は 400、DB も拒む。
+
+**量の書き方**
+
+- PS-15 ★：内服・成分量の内服・インスリン（時点ごと＋投与総量）・頓用の架空の処方の写しが、6.2 の例の文字と一致する（分量の欄の名前、基準の文字、【原薬量】、1日量の「時点ごとに異なる」）。
+- PS-16 ★：投与総量の単位を持つ薬の行に投与総量がない確定版は 409 `slip-not-printable`（`total-quantity-missing`、行の番号）で刷れない。
+- PS-17 ★：1日量で入れて1回量に割り切れない行は `once-not-convertible` で刷れない。頓用で1日量・日数の行は刷れない。
+- PS-18：写しのどの文字にも「×3」「3×」「分3」と全角の数字・「,」がない。
+- PS-19：行がページあたりの行数を超える処方は複数ページに割られ、どのページの写しにも患者の欄・発行の番号・「N枚中M枚目」がある。
+
+**交付・始末・知らせ**
+
+- PS-20 ★：今の紙の交付を記録すると、渡した職員・時刻が残る。同じ紙の2度目は 409（同じ `requestId` の送り直しは 200）。同じ `requestId` を別の紙の交付に送ると 409 `request-id-reused`。始末も同じ形（送り直しは始末の後の状態でも 200、別の紙なら 409）。
+- PS-21 ★：置き換わった紙・古い版の紙・始末した紙の交付は 409 `slip-not-current` で何も書かれない。
+- PS-22 ★：交付・始末の本文の患者・受付が違うと 409 で何も書かれない。
+- PS-30 ★：刷った処方を訂正・取消すと、訂正の確定・取消の応答の `printedSlipAffected` が真、受付一覧のその受付の行だけ `prescriptionSlipReissueRequired` が真。交付していれば `prescriptionSlipPharmacyContactRequired` も真。
+- PS-31 ★：古い版の紙の始末（回収）を記録すると知らせが消える。訂正後の紙を刷っただけでは消えない。交付していない紙の `pharmacy_notified` は 409（DB のトリガーも拒む）。
+- PS-32：始末した紙の交付は DB のトリガーで拒まれる。
+
+**保険・医療機関・設定**
+
+- PS-23 ★：保険を選んでいない受付の処方は刷れない。保険なしを選んだ受付は保険の欄が空で刷れる。
+- PS-24 ★：選んだ保険を直した・取り消した後は `insurance-selection-stale` で刷れない。選び直すと刷れ、写しは新しい版の番号。
+- PS-25：公費が3つの選択は刷れない。2つなら第1公費・第2公費に入る。
+- PS-26：交付年月日が保険の有効期間の外でも刷れ、`insuranceOutOfPeriod` が真。
+- PS-27：医療機関の情報がない医療機関では刷れない。書けるのは `settings.update` を持つ職員だけで、`expectedVersion` の競合は 409。値の形の誤り（都道府県番号 48、医療機関コード 6桁・末尾の改行）は 400、DB も拒む。
+- PS-28：設定 `signature_mode = signature` の写しには医師の氏名がなく署名の欄、既定では氏名と押印の枠。
+
+**順番を変えても成り立つか**（`design-and-verification.md` 3.5）
+
+- PS-40 ★：P1・P1'（同じ読み）の受付と処方を用意し、操作（発行、再発行、交付、始末、訂正の作成・確定・破棄、取消、相手の ID で送る）を `System.Random(541)` などの固定の種で並べた列を流し、操作ごとに次を確かめる。「どの発行も、作られた時点でその処方の今の確定版を指し、訂正の下書きがなかった」「`current` の紙は処方ごとに高々1枚」「交付の記録はその時点で `current` だった紙にだけある」「`SlipReissueRequired` が、始末のない古い版の紙があることと一致する」「P1' の操作で P1 の発行・交付・始末が増えない」。落ちたら種と操作の列を出す。
+
+**投与総量（処方の側）**
+
+- PS-41：マスタの新しい版（`totalUnits` あり）を読み込め、今の版（2026.12.1〜.3）の読み込み直しが要約値の違いで止まらない（今の版の要約値が変わっていない）。`drug_total_unit` の UPDATE・DELETE・TRUNCATE が所有者でも拒まれる。
+- PS-43 ★：投与総量の単位でない単位・桁を超える値・片方だけの投与総量の行が、API で 400、実行用の接続の直接の INSERT でも拒まれる。投与総量の単位を持たない薬（内服）に投与総量を入れると拒まれる。投与総量の要る薬の行は揃わず（`complete = false`）、確定が 400。写すと投与総量も写る。
+
+**わざと壊す確かめ**（実装の PR に書く）：7.1 の手順4の今の版の確かめを外す（PS-03・PS-05 が落ちる）、訂正中の止めを外す（PS-04）、7.0 の照合を外す（PS-06・PS-22）、7.3 の手順4を外す（PS-21）、`SlipReissueRequired` の判定を「再発行があれば消える」に変える（PS-31）、同じ版の交付年月日の CHECK を外す（PS-12）、投与総量の要る判定を外す（PS-16・PS-43）。
+
+### 12.2 画面と通し試験
+
+- 通し試験（`web/e2e/`）：2つのタブで P1・P1' の受付を開き、P1' のタブで刷っても P1 の発行が増えず、P1 の印刷用のページに P1' の氏名が出ない（逆も）。CASE-01 の場面10（医事職員が刷って交付を記録する）を `case01.e2e.ts` に足す。
+- 印刷用のページを Playwright の `page.pdf({ format: 'A5' })` で PDF にし、ページ数が写しの `pageCount` と同じで、最も長い架空の値（薬名200文字・補足200文字・氏名と所在地の上限）でも枠からはみ出さない（要素の大きさを測る）。`afterprint` の後に印刷用の要素がないこと、アプリの画面を印刷の CSS で開くと「この画面は処方箋ではありません」だけになることを見る。
+- 画面の側の試験は 17節に ux-designer が並べる。
+
+### 12.3 実装の後に動かして確かめること（PR の「確かめたこと」）
+
+- 架空のデータで CASE-01 の場面10 を画面で通し、実際の Chromium の印刷の画面（ヘッドレスでなく）で、A5・余白0・倍率100% でヘッダー・フッター（URL・日付）が出ないことを見る。出るなら印刷の画面の設定の手順を画面の文言に入れる（17節）。実際のプリンターでの差は確かめられないので「確かめていないこと」に書く。
+- curl で、別の患者の処方の ID で刷る・古い版で刷る・古い紙を交付する・訂正中に刷る、を送り、応答と DB の行を見る。ログに薬名・量・保険の番号が出ないことを見る。
+- 空の DB と、架空のデータ（確定したインスリンの処方を含む）の入った DB の両方に移行を当てる（行の新しい列が NULL で CHECK を満たし、インスリンの処方は印刷で `total-quantity-missing` になる）。
+
+## 13. 書き出し・取り込み（`tenant-export.md` に節を足す）
+
+- 項目の種類 `orders.prescription_slip`・`orders.prescription_slip_handover`・`orders.prescription_slip_settlement`・`tenancy.facility_profile_version` を足す。`orders.prescription_line` に `totalAmount`・`totalUnit`・`totalUnitDecimals` を足す。形の版を1つ上げる（実装の時点の最新 + 1）。古い版の書き出しは、投与総量なし・発行なし・医療機関の情報なしとして取り込む。
+- マスタは今のまま書き出さない（ADR-0039）。新しい版のマスタのファイル（`totalUnits` を含む）を取り込み先の ZERO が持っていなければ、今の規則どおり取り込みを止める。
+- 入れる順：処方の版の後に発行（番号の順）、その後に交付、始末。DB の外部キー・CHECK・トリガー（5.6）は取り込みでも働く。
+- 取り込みで確かめること（規則の符号で、どのファイルの何行目かを出して拒む）：発行の患者が処方の患者と同じ（`orders.slip_mismatch`）、発行の写しの要約値が `content` から作り直した値と同じ（`orders.slip_content_digest_mismatch`）、発行の時点で刷った職員が `prescription.print` を持つ職種（`IPortableStaffCheck`。看護師は `staff.prescription_print_roles` の時点の値を読めないので、看護師の発行は受け入れるかを実装の PR で決め、決めた規則を書く）、交付・始末の職員も同じ、医療機関の情報の版のつながり。
+- 発行の `facility_profile_version_id` が取り込み先にあること（同じ書き出しの中で入る）。
+- 元の入口（API）が境界でかける検査を、取り込みでも同じ関数でかける（lessons「書き出し・取り込みの範囲に表を足すとき」）：医療機関の情報の値の形（5.7）と文字の共通の拒否、再発行の理由・始末の補足の長さと文字、投与総量の桁と単位（行の外部キーと同じ確かめ）、発行の鎖・区分・交付年月日の規則（5.4 の CHECK と同じ規則をアプリでも当てて、どのファイルの何行目かを出す）。写し（`content`）は要約値を照らすだけで中身は解釈しないが、画面は文字としてだけ描く（6.8）。
+
+## 14. チケットの分け方（PM へ）
+
+触るモジュールが Orders・Reception・Tenancy に広がった（4.1）ので、次の分け方を勧める。どれもこの設計メモを「設計」の欄に書けば、新しい設計メモは要らない。
+
+| 案 | 目的 | 受入条件 | 依存 | リスク | 触るモジュール |
+| --- | --- | --- | --- | --- | --- |
+| M3-12a 医療機関の情報 | 処方箋・文書に刷る医療機関の届け出た情報を持つ | 5.7・8.2、PS-27、書き出し（13節の該当分）、分離・権限・監査の共通の受入条件 | なし | B（新しい表だが、患者・記録の約束を作らない。値の取り違えは HZ-566 で印刷の側が止める） | Tenancy |
+| M3-12b 投与総量 | 注射・外用の投与総量を処方に入れ、確定で揃っていることを求める | 3.4・3.5・5.2・5.3・7.6、PS-41・PS-43、HZ-114 の追記、書き出し（行の列） | なし | A（用量・単位） | Orders |
+| M3-12c 処方箋の発行・交付・始末 | REQ-511 の1〜6 | 3.6〜3.9・4.3・5.4〜5.6・6〜11・13節、PS-01〜PS-40、HZ-560〜566、CASE-01-R10 | M3-12a、M3-12b、#90（済み） | A | Orders、Reception（公開の読みと型） |
+| M3-12d 画面 | 17節の画面 | 17節の受入条件 | M3-12c（API）と 17節の取り込み | A（どの患者の紙かを見せる・確定の操作の画面） | 画面 |
+
+M3-12a と M3-12b は同時に進められる（別のモジュール）。M3-12c と M3-12d は1つのチケットにまとめてもよい（画面の設計が先に取り込まれていれば）。#541 は M3-12c に当て、ほかを新しいチケットにするかは PM が決める。
+
+## 15. 未決事項
+
+1. 1枚に受付の院外の処方をまとめるか（3.2 の B）。同じ受付で院外の処方を2つに分ける場面が架空の流れで繰り返し出たら見直す。
+2. 様式の版の追加：2027-03-01 施行の様式（処方欄に「一部保険外療養」の列）を、施行の日より前に足す（`form_edition` の CHECK を広げ、交付年月日で版を選ぶ）。対象医薬品の告示と記載要領の書き方は未確認（`prescription-form.md` 5節）。PM はこの日付の入った改善候補のチケットを起こす。
+3. 変更不可・患者希望・備考の負担の区分（「高一」など）・14日を超えた理由：処方・保険の項目を足すときに。
+4. 使用期間の指定（4日を超える・3日以内）：処方の項目に足すときに、3.7 の再発行の規則と合わせて決める。
+5. 公費が3つ以上の受付（様式の欄は2つ）。
+6. 印影の画像：実在の患者に使う前に、押印に代えてよいかの照会をオーナーが判断する（区分3。`prescription-form.md` 4節の2）。今は作らない。
+7. 刷る医師の氏名を、職員の表示名とは別の「保険医の登録の氏名」の項目に持つか（表示名に通称を使う医療機関で食い違う）。Access の職員の項目を足すチケットで。
+8. 内服用滴剤：架空のマスタに足すときは、投与総量の単位をマスタに持たせれば同じ形で動く（3.4）。
+9. 会計連携（レセコン）への投与総量の送信：今は送らない（`billing-medical-data.md` 4.4・11節の3）。注射・外用の請求に要るので、BL の次の変更で決める。
+10. FHIR：投与総量は MedicationRequest の `dispenseRequest.quantity` に変換できる。変換のチケットで。
+11. 院内処方の薬袋・薬剤情報提供書：範囲の外。
+
+## 16. 他の文書の変える箇所（実装の PR で直す。食い違いを残さないため、この PR では印だけ足す）
+
+- `prescriptions.md` 13節の2：この設計の 3.4 で決めた（印を足した）。13節の15：処方箋の印刷を許された職員には、受付の処方箋の一覧（8.1）で今の確定版の印字の行を見せる、で決着（印を足した）。15.9 の2：3.6 の C のとおり、知らせを消すのは古い版の紙の始末の記録（4.3）で、訂正中の印刷は止める（3.8）（印を足した）。5.3 の冒頭の NULL 可の外部キーの一覧に投与総量を足す、6.4 の3・6.7・7.2・7.3 に投与総量を足す（実装の PR）。
+- `reception-insurance.md` 10節の「処方箋（M3-12）が載せる保険」：3.9 で決めた（印を足した）。
+- `insurance.md` 12節の6：3.10 で決めた（印を足した）。
+- `m3-m5-remaining-scope.md` 6.2 の M3-12 の行：触るモジュールに Reception・Tenancy を足す（PM が組を見直すときに直す）。
+- `hazards.md`：11節の反映（実装の PR）。
+- `tenant-export.md`：13節（実装の PR）。
+- `audit-integrity-chain.md` 12.3：9.2 の対象の種類（実装の PR）。
+
+## 17. 画面と操作の流れ
+
+画面の設計は `ux-designer` がこの節に書く（新しい面を足すので、`design-and-verification.md` 2.1 の表の「機能の設計メモの『画面』の節に見本つき」に当たる。見本は `design/mocks/` の HTML）。確かめは `clinical-safety-reviewer`（どの患者の紙かを見せる・確定に当たる操作）と、API・データの形との整合を architect が見る。
+
+この設計から画面の設計に渡すこと（ux-designer への問い）：
+
+1. 置き場所：医事職員が刷る面（受付一覧の行から開く会計の面か、受付1件の面か）と、医師が診察画面から刷る入口。体験の設計（`experience-design.md`）のどこに当たるか。
+2. 印字の型（A5）：様式第二号の欄の配置、6.8 の写しの各項目の置き場所、欄外の患者番号と発行の番号、「再発行（第N回）」の見出し、斜線と「以下余白」、押印の枠と署名の欄。**1ページあたりの行の数（`SlipLinesPerPage`）**を、最も長い架空の値で枠に入る数として決める（サーバーの定数にする）。
+3. 刷る前の確かめ：どの患者のどの処方の紙かを、氏名・生年月日・患者番号・薬の行（`preview`）で示す形。`blockers` の符号ごとの文言（誰に何を頼むか。とくに `total-quantity-missing` と `correction-in-progress` は医師に頼む）。
+4. 再発行の流れ：`slip-already-issued` を受けたときの確かめ、理由の区分の選び方、`lost` のときの患者への伝え方、`usePeriodElapsed`・`insuranceOutOfPeriod` の示し方。
+5. 印刷用の要素を刷る間だけ置く作り（3.1）と、アプリの画面を印刷したときの「この画面は処方箋ではありません」。ヘッダー・フッターが出たときの印刷の画面の設定の案内。
+6. 交付の記録の操作（刷った直後に渡すとき・後で渡すとき）、古い紙の始末の操作（受付一覧の2つの知らせから辿る流れ）、控えの見せ方（印刷用ではないことが分かる形）。
+7. 医療機関の情報を書く管理者の面（設定の画面のどこか）。
+8. 文言の決まり（`ui-writing.md`）に足す語：投与総量、1日分量・1回分量、【原薬量】（画面の「成分量」との関係）、再発行、始末（回収・薬局に連絡）。
+
+この相談は #541 にも `【相談】ux-designer` として書いた。
