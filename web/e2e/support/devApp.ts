@@ -4,7 +4,7 @@
 // 架空の利用者のパスワードと2つ目の要素の鍵は開発専用の値（scripts/dev-app.sh、src/Zero.Api/DevelopmentSeed.cs と同じ）。
 // 本番の構成では使えない（--seed-dev-data は開発・試験の環境名と開発用DBの資格情報のときだけ動く）。
 import { createHmac } from 'node:crypto'
-import type { BrowserContext, Locator, Page } from '@playwright/test'
+import type { BrowserContext, Locator, Page, Response } from '@playwright/test'
 
 export const devTenant = 'kakuu-dev'
 export const devPassword = 'Kakuu-Pass-Dev01'
@@ -68,15 +68,42 @@ async function waitForNextStep(): Promise<void> {
 }
 
 /**
+ * 回数の制限（429）で断られたときに、入れ直しを待ってよい時間の合計。
+ * 通し試験は全部が1つのブラウザのコンテナ（同じ接続元）からログインするので、ログインの多い試験が続くと、
+ * 接続元ごとの上限（既定 1分に30回、滑る窓。src/Modules/Zero.Modules.Access/LoginProtection.cs の L1）に当たる（#714）。
+ * 窓の長さ（60秒）と1区切り（10秒）を待てば、窓の中の古い要求が抜けて必ず空く。
+ * 試験ごとの持ち時間（playwright.config.ts の 120秒。長い試験は 240秒）の中に収まる長さにする。
+ */
+const rateLimitedWaitBudgetMs = 75_000
+
+/** ログインの要求か（再認証も同じ入口。web/src/auth/session.ts の login）。 */
+function isLoginRequest(response: Response): boolean {
+  return response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/api/auth/login')
+}
+
+/** 429 の Retry-After（秒）。読めない・ありえない値は 10秒（L1・L2 の既定の1区切り）として扱う。 */
+function retryAfterMs(response: Response): number {
+  const seconds = Number(response.headers()['retry-after'])
+  return Number.isInteger(seconds) && seconds >= 1 && seconds <= 60 ? seconds * 1000 : 10_000
+}
+
+/**
  * パスワードとワンタイムコードを入れて送り、container（フォームやダイアログ）が消えるのを待つ。
  * 「ログインできませんでした」と断られたら、別の実行が同じ刻みのコードを使った見込みが高いので、次の刻みで1回だけ入れ直す。
  * 入れ直しても断られたら止める（失敗が続くと利用者がロックされるので、それ以上は試さない）。
+ * 回数の制限（429）で断られたときは、サーバーはパスワードもコードも照合していない（AuthEndpoints.cs の LoginAsync で、
+ * 照合の前に断る）ので、失敗の回数に数えず、コードの刻みも使っていないものとして、Retry-After だけ待って入れ直す（#714）。
  */
 async function submitWithFreshCode(container: Locator, userId: string, submitName: string): Promise<void> {
   const failed = container.getByRole('alert')
+  const page = container.page()
+  let rateLimitedWaitedMs = 0
   for (let attempt = 1; ; attempt++) {
+    const stepBefore = lastStepByUser.get(userId)
     await container.getByLabel('パスワード').fill(devPassword)
     await container.getByLabel('ワンタイムコード').fill(await freshCode(userId))
+    // 応答の状態（429 かどうか）を見るために、押す前から待ち始める。値にして捨てられるよう、失敗は undefined にする。
+    const responded = page.waitForResponse(isLoginRequest, { timeout: 30_000 }).catch(() => undefined)
     await container.getByRole('button', { name: submitName }).click()
     // 負けた側の待ちは、ページを閉じたときに失敗で終わる。拾わずに放っておくと処理されない失敗になるので、値にして捨てる。
     const outcome = await Promise.race([
@@ -85,6 +112,20 @@ async function submitWithFreshCode(container: Locator, userId: string, submitNam
     ])
     if (outcome === 'done') return
     if (outcome === 'timeout') throw new Error(`${userId} の認証の結果が30秒以内に画面に出ませんでした`)
+    const response = await responded
+    if (response?.status() === 429) {
+      const wait = retryAfterMs(response) + 500
+      if (rateLimitedWaitedMs + wait > rateLimitedWaitBudgetMs) {
+        throw new Error(`${userId} のログインが回数の制限で断られ続けました（${Math.round(rateLimitedWaitedMs / 1000)}秒待った）: ${(await failed.textContent()) ?? ''}`)
+      }
+      // 照合されていないので、この刻みのコードは使っていない。覚えた刻みを戻し、入れ直しの回数にも数えない。
+      if (stepBefore === undefined) lastStepByUser.delete(userId)
+      else lastStepByUser.set(userId, stepBefore)
+      rateLimitedWaitedMs += wait
+      attempt--
+      await page.waitForTimeout(wait)
+      continue
+    }
     if (attempt >= 2) throw new Error(`${userId} で認証できませんでした: ${(await failed.textContent()) ?? ''}`)
     // 断られた刻みは使えないものとして覚え、次の刻みまで待ってから入れ直す。
     lastStepByUser.set(userId, Math.floor(Date.now() / 30_000))
