@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-17 PM の周 01:05 UTC 頃（担当5人（上限）。security-reviewer #886 が要修正のため devops を直しで起動。code-reviewer #886 は直しの後）
+最終更新：2026-12-17 PM の周 01:10 UTC 頃（devops #886 が直しをプッシュ（decdcd0d）→ security-reviewer を再確認で起動。main の CI の画面1件落ちを再実行で切り分け中。担当5人（上限））
 
 ## 今の段階
 
@@ -16,7 +16,8 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 
 ## 進行中
 
-担当（12-17 00:15〜00:48 UTC 起動）：devops #881（sonnet、終わりのフックの直し）、qa #872（動作確認）、developer #539（opus・high、土台 61d9928）、developer #534（opus・high、#874 のブランチの続き）、developer #872（opus・high、臨床安全 S1 の直し。main との衝突も解く旨を連絡済み）。担当は5（上限）。analyst #883 は終了（衝突を解消してプッシュ済み、先端 8367f53b）。
+担当（12-17 00:15〜01:09 UTC 起動）：security-reviewer #886（sonnet、再確認）、qa #872（動作確認。コメントは出済みで調査を続行中、持ち時間60分の終わりに区切らせる）、developer #539（opus・high、土台 61d9928）、developer #534（opus・high、#874 のブランチの続き）、developer #872（opus・high、臨床安全 S1 の直し。main との衝突も解く旨を連絡済み）。担当は5（上限）。analyst #883 は終了し PR #883 は取り込み済み（00:52 UTC）。
+- **main のCI**：5392c79（#877 の取り込み）で画面の試験1件が落ちた（`web/src/records/addendaReview.test.tsx` の UI-7-4・UI-4-2、focus。ファイルは #656 から変わらず、直前の main の CI は通過）。不安定な試験（#714 の類）か #879 の影響かを、失敗したジョブの再実行（実行 49942865065）で切り分け中。また落ちたら devops に直させる。
 
 - **#534（段3、M3-05、リスクA）**：受入テスト #854（実装前の確かめは「足りる」）、実装 PR #874（サーバー側まで。前の CI は、バックエンドの2件と画面の受入テスト LS-1〜3 が、まだない画面を読んで落ちた。今は CI 待ち）。architect は設定の置き場に答え済み（案A修正。#534 のコメント）、devops は `DatabasePrivilegeRules.cs`・`DatabasePrivilegeManifest.cs` に6表を足し済み（a90b8cfe。関門のファイル。#874 に `gate-change-approved` が要る。コード・セキュリティの承認を先端に対して取ってから付ける）。developer-534（12-17 00:16 UTC 起動）が、architect の答えで LV3・LV11 の Pending を外し、LV9・LV13・LV22、画面（設計 #835）、PR 本文の直しを受け持つ。architect の勧めで、チケット2件の候補（ADR-0014 への設定の置き場の書き足し／Audit・CareSupport・BillingLink の設定を `GET /api/settings` の一覧に並べる）。落ちている2件の名前は CI の結果で確かめる。前の担当が見つけた「開発担当のコミット 4999a8d0 が受入テストの中身を変えている」点は、次の担当に完了の定義に照らして確かめさせる。ハザード一覧（設計15節）の更新は analyst。同じブランチに複数の担当を同時に動かさない（本文は developer が直す）。
 - **#539（段3、M3-10、リスクA）**：受入テスト PR #880（先端 61d9928。CI は通過＝試験を流さない。NV-1〜15・18〜22 の40件）。臨床安全の実装前の確かめは「足りる」（61d9928。担当がコメントを書けず PM が転記）。developer-539（opus・high、12-17 00:15 UTC 起動）が、そのブランチの上で実装中（関門のファイルが要れば基盤担当と gate-change-approved）。NV-16（通し）・NV-17（書き出し）・順番を入れ替える試験は実装の PR までに足す（qa）。設計メモに Orders の設定の保存先の表がない（設計の段の抜け。architect）。#539 の申し送りは #539 のコメントにある。#880 は実装 PR の取り込みの周に閉じる。
@@ -26,14 +27,14 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」。2026-12-10
 - **#535（段3、M3-06、リスクA）**：画面の設計 PR #875 を 12-17 に取り込み、推奨を #535 に申し送った。実装は #534 の実装の後。#536 は #534 の後に設計の要否を確かめる。
 - **#846（段2、オーナーの priority:high）**：#853・#852・#855〜#858 は済み。探索の評価は `qa` に頼み、次の通し点検とその次の2回だけ試す。#846 は閉じない。次の週次報告の周で、画面の指標に「画面の設計が構造・要求を直させた件数」を1行足す。
 - **#841（Dependabot）**：`@playwright/test` を上げられるのは 12-17 20:00 UTC 以降で保留。
-- **#881（devops、type:infra）**：終わりのフック（verify.sh）の直し。PR #886（関門のファイル）。security-reviewer は要修正（c86b474。必須1：verify.sh が自分で呼ぶ関門の試験 test-heavy-slot.sh 3件・cloud/test-cloud-verify.sh 1件が落ちる）。devops（12-17 01:04 UTC 起動、sonnet）が期待値を完全一致のまま直す。直しの後、コード・セキュリティを再確認（関門のPR）→ 両方承認なら gate-change-approved。
+- **#881（devops、type:infra）**：終わりのフック（verify.sh）の直し。PR #886（関門のファイル。先端 decdcd0d）。security-reviewer は c86b474 で要修正（必須1：関門の試験の期待値）→ devops が完全一致のまま直して完了。security-reviewer の再確認を起動済み（12-17 01:09 UTC）。コードの最初のレビュー（code-reviewer）は枠が空き次第。両方が先端を承認したら gate-change-approved を付けて取り込む。
 - #228（priority:high、`status:in-progress`）：中身は #622 で標準の手順になっている。ラベルの付け直しはオーナー判断なので触らない。
 - PM の下書きは `artifacts/pm-tmp/` に置く。
 - PM の再開の後に確かめること：#744（使用枠の減り）、#746（周の数・1周あたりのトークン）、#747（クラウドの担当の verify）にそれぞれコメント。
 
 ## 次にやること
 
-- 担当の結果を読む。#872 の ux-designer（画面の確認）は枠が空き次第。#883 は CI が通ったら取り込む（臨床安全は承認済み）。
+- 担当の結果を読む。枠が空き次第：code-reviewer #886（最初のレビュー）、#872 の ux-designer（画面の確認）、K-I3 の添え書きの続きのチケット（#882 の後続。architect・ux-designer の判断）。main のCI の再実行の結果を確かめる。
 - #874 は CI が通り、developer-534 がプッシュした後に、code・security（関門のファイルに触るので最初の security は high）・clinical-safety を起動する。
 - 週次報告：#731（12-14）を出した。次は 12-21。日報は #731 に、12-16 11:55 UTC 以降。
 - 段5：#819〜#825（#659 段2。#819 から）・#712・#730・#776・#777（#775 は #819 に含める）。
