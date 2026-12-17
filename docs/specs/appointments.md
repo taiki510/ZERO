@@ -328,6 +328,7 @@ CHECK (
 1. 受付のいまの状態の行をロックし、記録の有無を確かめる（今のまま）。
 2. 受付を `cancelled` にする遷移を足す（今のまま）。
 3. 受付の `appointment_id` が NULL でなければ、その予約のいまの状態の行をロックする。状態が `arrived` で最後の出来事の `encounter_id` がこの受付なら、出来事 `encounter_cancelled` を足して `booked` に戻す。それ以外の状態（受付の取消は記録がないときだけなので、`fulfilled` は今の規則では起きない）は不具合の印として、**予約の行は変えずに残し**、受付の取消は通す。食い違いは監査 `reception.appointment_inconsistency_detected`（8.2）とログ（警告。予約と受付の ID だけ。8.3）で知らせる（v0.6。14節の8、344周の決定。誤った受付を取り消せない害のほうが、予約の食い違いより大きいため）。
+   - #545（M3-16）で、`fulfilled` を戻す条件に「取消の前の状態が `in_examination`」を足す（`reception-list-remaining.md` 4.3・5.3、ADR-0055 の決定6）。「診察終了」から手で戻した「診察中」の受付は、記録をすべて取消すと取り消せ（`record-corrections.md` 6.6）、そのとき予約が「受診済み」のまま残ると 6.2 の不変条件1(c) を破るため。`fulfilled` の予約に結び付いた「診察中」の受付は、手で戻した受付だけなので、戻しのない受付の扱いは変わらない。今のコード（`EncounterStore.ReturnAppointmentOnCancelAsync`）は `examination_finished`・`awaiting_billing` のときだけ `fulfilled` を戻す。
 4. 監査：`reception.encounter_cancelled` と `reception.appointment_status_changed`。
 
 既に取り消した受付の取消の送り直し（二度押し、`commit-outcome-unknown` の後の送り直し）は、今のコードのとおり手順1の手前で 200 を返し、手順3を通さない（予約に触れない）。その間に同じ予約から別の受付が作られて予約が `arrived` になっていても、送り直しは予約を変えず、例外にもならない。応答の「戻した予約の ID」（7.2）は、予約のいまの状態からでなく、この受付を指す `encounter_cancelled` の出来事から引く（なければ返さない）（v0.2。PR #341 のコードのレビューの推奨1）。
