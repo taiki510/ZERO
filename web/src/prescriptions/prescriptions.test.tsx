@@ -208,3 +208,46 @@ describe('PU-1：書き込みの本文には開いた受付の値だけ', () => 
     expect(screen.getByRole('button', { name: '前回の処方を写す' }).hasAttribute('disabled')).toBe(false)
   })
 })
+
+describe('#545 14.8・PR #924 の臨床安全の S1：記録を確定した後の受付の案内は、［状態を戻す］が押せる形で出ているときだけ［状態を戻す］へ向ける', () => {
+  const showFinished = (status: 'examination_finished' | 'awaiting_billing', revertable: boolean) =>
+    render(
+      <PrescriptionPanel
+        encounterId="e-1"
+        patient={patient}
+        encounterStatus={status}
+        allergyText="アレルギー：未確認"
+        onRereadAllergy={() => undefined}
+        onSummary={() => undefined}
+        onDirtyChange={() => undefined}
+        registerFlush={() => undefined}
+        revertable={revertable}
+      />,
+    )
+  const toRevert = '足すときは、見出しの［状態を戻す］で受付を「診察中」に戻してください。'
+  const correctionWay = 'この受付は状態を戻せないため、直すときは、記録・処方の訂正と、会計連携の訂正の送信で行います。'
+
+  it('今日の「診察終了」で戻せる受付（revertable）：［状態を戻す］で「診察中」に戻すよう案内する', async () => {
+    serve((url) => (url === '/api/encounters/e-1/prescriptions' ? emptyList() : undefined))
+    showFinished('examination_finished', true)
+    expect(await screen.findByText(/記録を確定した後の受付には処方を足せません/)).toBeTruthy()
+    expect(document.body.textContent).toContain(toRevert)
+    expect(document.body.textContent).not.toContain(correctionWay)
+  })
+
+  it('「診察終了」でも戻せない受付（会計連携の止め・前の日・要る操作がない）：［状態を戻す］へ案内せず、訂正の道を示す', async () => {
+    serve((url) => (url === '/api/encounters/e-1/prescriptions' ? emptyList() : undefined))
+    showFinished('examination_finished', false)
+    expect(await screen.findByText(/記録を確定した後の受付には処方を足せません/)).toBeTruthy()
+    expect(document.body.textContent).toContain(correctionWay)
+    expect(document.body.textContent).not.toContain('［状態を戻す］')
+  })
+
+  it('「会計待ち」の受付：［状態を戻す］へ案内せず、訂正の道を示す', async () => {
+    serve((url) => (url === '/api/encounters/e-1/prescriptions' ? emptyList() : undefined))
+    showFinished('awaiting_billing', false)
+    expect(await screen.findByText(/記録を確定した後の受付には処方を足せません/)).toBeTruthy()
+    expect(document.body.textContent).toContain(correctionWay)
+    expect(document.body.textContent).not.toContain('［状態を戻す］')
+  })
+})

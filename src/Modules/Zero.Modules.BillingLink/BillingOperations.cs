@@ -107,6 +107,13 @@ internal sealed class BillingOperations(
             return await RollbackAsync(Problem(StatusCodes.Status409Conflict, "no-finalized-record", "確定した記録がない受付は送れません"), ct);
         }
 
+        // 3a. 「診察終了」から手で戻した受付は、確定した記録があっても「診察中」なので送らない（#545、reception-list-remaining.md 9節。
+        // 確かめずに進むと、外へ送った後に遷移で止まる）。中途データの送信と同じ符号。
+        if (locked.Status < EncounterStatus.ExaminationFinished)
+        {
+            return await RollbackAsync(Problem(StatusCodes.Status409Conflict, "encounter-not-finished", "診察が終わっていない受付は送れません"), ct);
+        }
+
         // 4. 患者の対応があること（REQ-501 の5）。対応と送る中身の患者は、本文でなく受付の行の患者から取る（上の照合が後の手直しで崩れても、
         // 別の患者の番号で来院を登録しない。守りを二重にする。HZ-106、PR #287 の臨床安全の推奨1）。
         var encounterPatient = locked.PatientId;

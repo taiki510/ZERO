@@ -473,3 +473,46 @@ describe('段L5：本日の検査（9節。LU-7、REQ-410 の5）', () => {
     expect(screen.queryByText('この受付に当たる検査の指示はありません')).toBeNull()
   })
 })
+
+describe('#545 14.8・PR #924 の臨床安全の S1：記録を確定した後の受付の案内は、［状態を戻す］が押せる形で出ているときだけ［状態を戻す］へ向ける', () => {
+  const showFinished = (status: 'examination_finished' | 'awaiting_billing', revertable: boolean) =>
+    render(
+      <LabOrderPanel
+        encounterId="e-1"
+        patient={taro}
+        encounterStatus={status}
+        serviceDate="2026-12-04"
+        encounterLine="本日 09:02 受付　内科　担当 架空 一郎　再診"
+        onSummary={() => undefined}
+        onDirtyChange={() => undefined}
+        registerFlush={() => undefined}
+        revertable={revertable}
+      />,
+    )
+  const toRevert = '足すときは、見出しの［状態を戻す］で受付を「診察中」に戻してください。'
+  const correctionWay = 'この受付は状態を戻せないため、直すときは、記録・処方の訂正と、会計連携の訂正の送信で行います。'
+
+  it('今日の「診察終了」で戻せる受付（revertable）：［状態を戻す］で「診察中」に戻すよう案内する', async () => {
+    serve((url) => (url === '/api/encounters/e-1/lab-orders' ? list() : undefined))
+    showFinished('examination_finished', true)
+    expect(await screen.findByText(/記録を確定した後の受付には検査の指示を足せません/)).toBeTruthy()
+    expect(document.body.textContent).toContain(toRevert)
+    expect(document.body.textContent).not.toContain(correctionWay)
+  })
+
+  it('「診察終了」でも戻せない受付：［状態を戻す］へ案内せず、訂正の道を示す', async () => {
+    serve((url) => (url === '/api/encounters/e-1/lab-orders' ? list() : undefined))
+    showFinished('examination_finished', false)
+    expect(await screen.findByText(/記録を確定した後の受付には検査の指示を足せません/)).toBeTruthy()
+    expect(document.body.textContent).toContain(correctionWay)
+    expect(document.body.textContent).not.toContain('［状態を戻す］')
+  })
+
+  it('「会計待ち」の受付：［状態を戻す］へ案内せず、訂正の道を示す', async () => {
+    serve((url) => (url === '/api/encounters/e-1/lab-orders' ? list() : undefined))
+    showFinished('awaiting_billing', false)
+    expect(await screen.findByText(/記録を確定した後の受付には検査の指示を足せません/)).toBeTruthy()
+    expect(document.body.textContent).toContain(correctionWay)
+    expect(document.body.textContent).not.toContain('［状態を戻す］')
+  })
+})

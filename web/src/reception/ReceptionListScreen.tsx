@@ -1,7 +1,7 @@
 // 画面R1：受付一覧（docs/specs/visit-flow.md 14.3節）と、画面R3：受付を取り消す（14.5節）。
 // 器は一覧の型（docs/specs/experience-design.md 4節・5.3）：見出しの行 ＋ 絞り込みの行 ＋ 知らせ ＋ 一覧（区画の中でスクロール。列の見出しは留める）＋ 選んだ行の帯（下に留める）。
 // 画面の設計は #819 の【画面の設計】のコメント（ADR-0047）。ページはスクロールさせず、一覧の区画だけがスクロールする（3.1）。
-// 一覧は今日の受付だけ。自動の反映はしない（#244 に入れない）。読み直すのは、開いたとき・［一覧を読み直す］・取り消した後。
+// 一覧は今日の受付だけ。読み直すのは、開いたとき・［一覧を読み直す］・自分の操作の後と、見えている間の15秒ごとの自動の反映（#545。reception-list-remaining.md 14.5）。
 // 行ごとにボタンを並べず、選んだ行の患者を「選んだ行の操作の帯」に大きく出してから操作させる（隣の行を押す誤りを防ぐ。UI-2-6）。
 // 選んだ行は受付IDで持つ（行の位置で持たない。読み直しで並びが変わっても帯の患者は変わらない。5.3、HZ-010）。
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
@@ -13,8 +13,12 @@ import { RowIdentityMarks } from '../patients/RowIdentityMarks'
 import { PatientsEnvContext, useFailureText } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
 import { Button, Dialog, Mark, Notice, PatientNumber, StateLabel, Table, ZeroLook, type Column, type MarkKind } from '../ui'
-import { cancelEncounter, fetchEncounters, type EncounterList, type EncounterRow } from './api'
+import { cancelEncounter, fetchEncounters, refreshEncounters, type EncounterList, type EncounterRow, type EncounterStatus, type StatusLabels } from './api'
 import { InsuranceDialog } from './InsuranceDialog'
+import { RevertDialog } from './RevertDialog'
+import { StatusHistoryDialog } from './StatusHistoryDialog'
+import { openWorkSummary, revertDoneText } from './revertText'
+import { useReplaceStatusLabels, useStatusLabels } from './statusLabelsContext'
 import { eligibilityRowLabels, type EligibilitySummary } from './insuranceApi'
 import {
   attentionSummary,
@@ -25,7 +29,6 @@ import {
   formatServiceDate,
   formatTime,
   matchesBillingFilter,
-  statusLabels,
   visitKindLabels,
   waitingText,
   type BillingFilter,
@@ -34,6 +37,7 @@ import styles from './ReceptionListScreen.module.css'
 
 const PERM = {
   manage: 'appointment.manage',
+  manageView: 'appointment.manage.view',
   read: 'patient.basic.read',
   exam: 'record.physician.write',
   billing: 'billing.operate.view',
@@ -91,6 +95,20 @@ function statusMarks(row: EncounterRow): ReactNode[] {
     )
   }
   if (row.status === 'cancelled') return marks
+  // 戻した受付の印（#545、reception-list-remaining.md 14.4。HZ-160）。「診察終了」以後で戻したことのある受付だけ注意の形
+  if (row.lastManualRevert !== null) {
+    marks.push(
+      <Mark key="reverted" kind="neutral">
+        {`状態を戻した（${formatTime(row.lastManualRevert.at)}）`}
+      </Mark>,
+    )
+  } else if (row.manualRevertCount >= 1) {
+    marks.push(
+      <Mark key="reverted" kind={revertCautionStatuses.includes(row.status) ? 'caution' : 'neutral'}>
+        状態を戻したことあり
+      </Mark>,
+    )
+  }
   // 本日の検査あり（lab-orders-ui.md 8節）：数は出さない（指示の数で、項目の数ではないため）。数の読めない行（null）には出さない（見出しの文で知らせる）
   if (row.labDueCount !== null && row.labDueCount > 0) {
     marks.push(
@@ -126,6 +144,54 @@ function statusMarks(row: EncounterRow): ReactNode[] {
   return marks
 }
 
+/**
+ * 状態の列に注意の形の印がある受付か（14.5 の「状態の列の注意：N件」。PR #872 の申し送り1、HZ-146）。statusMarks の注意の形と同じ条件：
+ * 要対応：記録はすべて取消（状態によらない）、資格確認：確認できなかった、状態を戻したことあり（注意の形のとき）。
+ */
+function hasStatusCaution(row: EncounterRow): boolean {
+  if (row.recordsAllVoided) return true
+  if (row.status === 'cancelled') return false
+  if (row.eligibility !== null && eligibilityMarkKinds[row.eligibility] === 'caution') return true
+  return row.lastManualRevert === null && row.manualRevertCount >= 1 && revertCautionStatuses.includes(row.status)
+}
+
+/** 戻したことのある受付の印を注意の形にする状態（会計連携に送る・送った後。14.4）。 */
+const revertCautionStatuses: readonly EncounterStatus[] = ['examination_finished', 'awaiting_billing', 'settled']
+
+/** 状態の絞り込み（14.3）。［予診待ち］［診察待ち］は状態の組の名前で、設定で変わらない。［診察終了］［会計待ち］は状態の名前（設定の名前）を使う。 */
+type StatusFilter = 'all' | 'preinterview_wait' | 'exam_wait' | 'examination_finished' | 'awaiting_billing'
+
+const statusFilterOrder: readonly StatusFilter[] = ['all', 'preinterview_wait', 'exam_wait', 'examination_finished', 'awaiting_billing']
+
+function statusFilterName(f: StatusFilter, labels: StatusLabels): string {
+  switch (f) {
+    case 'all':
+      return 'すべて'
+    case 'preinterview_wait':
+      return '予診待ち'
+    case 'exam_wait':
+      return '診察待ち'
+    default:
+      return labels[f]
+  }
+}
+
+function matchesStatusFilter(row: EncounterRow, f: StatusFilter): boolean {
+  switch (f) {
+    case 'all':
+      return true
+    case 'preinterview_wait':
+      return row.status === 'accepted'
+    case 'exam_wait':
+      return row.status === 'accepted' || row.status === 'pre_examined'
+    default:
+      return row.status === f
+  }
+}
+
+/** 自動の反映の間隔（13節・7.4）。 */
+const REFRESH_MS = 15_000
+
 /** 画面を開いてから、利用者がフォーカスを動かしていない（何も選んでいないか、開いたときの要素のまま）。 */
 function focusUntouchedSince(atOpen: Element | null): boolean {
   const now = document.activeElement
@@ -141,6 +207,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   const canBilling = useHasPermission(PERM.billing)
   const canPreinterview = useHasPermission(PERM.preinterview) && onOpenPreinterview !== undefined
   const canOpen = useHasPermission(PERM.read)
+  /** 状態の履歴を読める（7.3 の口の権限。表示の補助で、許可はサーバー）。 */
+  const canViewHistory = useHasPermission(PERM.manageView)
   const env = useContext(PatientsEnvContext)
   const [list, setList] = useState<EncounterList | null>(null)
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
@@ -150,7 +218,30 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
    * 画面を開き直したら「すべて」に戻す（この部品を作り直すので、初めの値に戻る）。
    */
   const [filter, setFilter] = useState<BillingFilter>('all')
+  /** 状態の絞り込み（14.3）。会計連携の絞り込みと同じく、タブの中に持ち、読み直しでは保つ。 */
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
+  /** 担当医の絞り込み（14.3）：'all'・'mine'（自分の担当）・職員ID。 */
+  const [physicianFilter, setPhysicianFilter] = useState<string>('all')
   const [cancelTarget, setCancelTarget] = useState<EncounterRow | null>(null)
+  /** 状態を戻す窓の対象（押したときの行。14.7）。 */
+  const [revertTarget, setRevertTarget] = useState<EncounterRow | null>(null)
+  /** 状態の履歴の窓の対象（14.10）。 */
+  const [historyTarget, setHistoryTarget] = useState<EncounterRow | null>(null)
+  /** 戻した後の、受付に残るものの注意（14.7 の 200 の行）。 */
+  const [revertLeft, setRevertLeft] = useState<string | null>(null)
+  /** 自動の読み直しが続けて失敗した（14.5）。 */
+  const [stalled, setStalled] = useState(false)
+  /**
+   * 一覧の応答の順（13節・14.5。HZ-165）：人の口の読みと自動の読み直しに、頼んだ順の番号を振る。後に頼んだ応答を当てた後は、先に頼んだ応答を捨てる。
+   */
+  const issued = useRef(0)
+  const applied = useRef(0)
+  /** 読み終えるたびに進める（次の自動の読み直しを、前の読みから15秒後にする）。 */
+  const [readTick, setReadTick] = useState(0)
+  const listRef = useRef<EncounterList | null>(null)
+  useEffect(() => {
+    listRef.current = list
+  }, [list])
   const [insuranceTarget, setInsuranceTarget] = useState<EncounterRow | null>(null)
   const [done, setDone] = useState<string | null>(null)
   /** 受付の取消で予約が戻らなかった（予約から作った受付なのに restoredAppointmentId がない。HZ-206。appointments.md 13.10）。 */
@@ -169,6 +260,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   useEffect(() => {
     selectedRef.current = selectedId
   }, [selectedId])
+  /** 状態の［すべて］（［絞り込みを外す］を押したら、ここへフォーカスを移す。押したボタンが消えるため。14.3、UI-7-6。PR #924 の M5）。 */
+  const allStatusRef = useRef<HTMLButtonElement>(null)
   /**
    * 画面を開いたときにフォーカスがあった要素（初めの読み込みの後に、行へフォーカスを移してよいかを決める）。
    * ログインの直後の行き先になったので（experience-design.md 3.5。#819）、読み込みの間に利用者が帯1の［ログアウト］などへ
@@ -193,13 +286,22 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
 
   useEffect(() => {
     let live = true
+    const mine = ++issued.current
     fetchEncounters()
       .then((r) => {
         if (!live) return
+        setReadTick((t) => t + 1)
         if (!r.ok) {
           setLoad({ kind: 'failed', message: '受付一覧を読み込めませんでした。時間をおいて、［一覧を読み直す］を押してください。' })
           return
         }
+        if (mine < applied.current) {
+          // 後に頼んだ自動の読み直しの応答を、もう当てている（古い一覧で上書きしない。HZ-165）
+          setLoad({ kind: 'ok' })
+          return
+        }
+        applied.current = mine
+        setStalled(false)
         const wanted = request.select ?? selectedRef.current
         const chosen = wanted !== null && r.value.items.some((i) => i.encounterId === wanted) ? wanted : (r.value.items[0]?.encounterId ?? null)
         setList(r.value)
@@ -210,6 +312,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
       })
       .catch((e: unknown) => {
         if (!live) return
+        setReadTick((t) => t + 1)
         if (e instanceof UnauthorizedError) {
           env.onUnauthorized()
           return
@@ -232,10 +335,94 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     }
   }, [request, env])
 
+  /**
+   * 自動の反映（13節・7.4・14.5）：一覧が見えている間、前の読みから15秒ごとに読み直しの口を呼ぶ。変わっていれば行をその場で差し替え、
+   * 選んだ受付（受付ID）とフォーカスのある行は保つ（帯の患者は変わらない。HZ-010）。続けて2回失敗したら、時刻を注意の形にする。
+   */
+  const failures = useRef(0)
+  const waitingVisible = useRef(false)
+  const runRefresh = useCallback(() => {
+    const current = listRef.current
+    if (current === null || current.listVersion === null) return
+    if (document.visibilityState === 'hidden') {
+      waitingVisible.current = true
+      return
+    }
+    const mine = ++issued.current
+    refreshEncounters(current.serviceDate, current.listVersion)
+      .then((r) => {
+        if (!r.ok) throw new Error('読み直しに失敗')
+        failures.current = 0
+        setStalled(false)
+        if (mine < applied.current) return // 後に頼んだ読みを当てた後（HZ-165）
+        applied.current = mine
+        const v = r.value
+        if (v.changed) setList(v.list)
+        else setList((l) => (l === null ? l : { ...l, serverNow: v.serverNow }))
+      })
+      .catch((e: unknown) => {
+        if (e instanceof UnauthorizedError) {
+          env.onUnauthorized()
+          return
+        }
+        failures.current++
+        if (failures.current >= 2) setStalled(true)
+      })
+      .finally(() => setReadTick((t) => t + 1))
+  }, [env])
+
+  const hasList = list !== null
+  useEffect(() => {
+    if (!hasList) return
+    const timer = setTimeout(runRefresh, REFRESH_MS)
+    return () => clearTimeout(timer)
+  }, [readTick, hasList, runRefresh])
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && waitingVisible.current) {
+        waitingVisible.current = false
+        runRefresh()
+      }
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => document.removeEventListener('visibilitychange', onVisible)
+  }, [runRefresh])
+
+  // 状態の名前：一覧の応答の値を出し、共有の名前（ほかの画面が使う）もその値で差し替える（14.9）。応答になければ共有の名前
+  const sharedLabels = useStatusLabels()
+  const replaceSharedLabels = useReplaceStatusLabels()
+  const listLabels = list?.statusLabels ?? null
+  useEffect(() => {
+    if (listLabels !== null) replaceSharedLabels(listLabels)
+  }, [listLabels, replaceSharedLabels])
+  const labels: StatusLabels = listLabels ?? sharedLabels
   const allItems = list?.items ?? []
-  const items = allItems.filter((i) => matchesBillingFilter(i, filter))
+  // 担当医の絞り込みの選択肢（14.3）：すべて・自分の担当（医師だけ）・その日の担当医（名前の順）。件数は取消を除いた数
+  const viewer = list?.viewerStaffId ?? null
+  const liveRows = allItems.filter((i) => i.status !== 'cancelled')
+  const physicianOptions = [...new Map(allItems.map((i) => [i.attendingPhysician.staffId, physicianName(i)])).entries()]
+    .map(([staffId, name]) => ({ staffId, name, count: liveRows.filter((i) => i.attendingPhysician.staffId === staffId).length }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'ja'))
+  const showMine = canExam && viewer !== null
+  const physicianWanted = physicianFilter === 'all' ? null : physicianFilter === 'mine' ? (showMine ? viewer : null) : physicianFilter
+  const items = allItems.filter(
+    (i) => matchesBillingFilter(i, filter) && matchesStatusFilter(i, statusFilter) && (physicianWanted === null || i.attendingPhysician.staffId === physicianWanted),
+  )
+  const physicianFilterName =
+    physicianWanted === null ? null : physicianFilter === 'mine' ? '自分の担当' : (physicianOptions.find((o) => o.staffId === physicianWanted)?.name ?? '担当医')
+  const filterNames = [statusFilter !== 'all' ? statusFilterName(statusFilter, labels) : null, physicianFilterName, filter !== 'all' ? billingFilterLabels[filter] : null]
+    .filter((n) => n !== null)
+    .join('・')
+  const filtering = filterNames !== ''
   // 絞り込みで隠れた行は選ばない（隠れた行を選んだまま、操作の帯から別の患者の操作をしない。6.3）。
   const selected = items.find((i) => i.encounterId === selectedId) ?? null
+  /**
+   * 選んでいた受付が絞り込み（自動の反映で状態が変わって外れたときを含む）で隠れたか（14.3 の「選んだ行」。PR #924 の画面の確認の M8）。
+   * 隠れている間は、帯にも操作にもその受付を使わず（selected が null）、帯でそのことを知らせる。別の行を自動で選ばない（HZ-010）。
+   * 受付ID は持ったままにするので、絞り込みを外すと、職員が選んだ同じ受付が帯に戻る（別の受付にはならない）。
+   */
+  const selectionHidden = list !== null && selectedId !== null && selected === null && filtering && allItems.some((i) => i.encounterId === selectedId)
   const busy = load.kind === 'loading'
 
   /** 行の上の Enter（とダブルクリック）で働く既定の操作（14.3節）。医師は診察画面、看護師は予診（#531）、それ以外の職種は会計連携を開く（医事職員の主な仕事）。取消の行では何もしない。 */
@@ -315,7 +502,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
         return (
           <span className={styles.status}>
             {/* 受付の状態はラベルにする（5.3節・UI-4-3）。状態ごとに色を付けない（VD-2-7）。取消は「取消」の形 */}
-            {row.status === 'cancelled' ? <StateLabel kind="voided" /> : <StateLabel kind="plain">{statusLabels[row.status]}</StateLabel>}
+            {row.status === 'cancelled' ? <StateLabel kind="voided" /> : <StateLabel kind="plain">{labels[row.status]}</StateLabel>}
             {marks.length > 0 && <span className={styles.marks}>{marks}</span>}
           </span>
         )
@@ -333,7 +520,24 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   ]
 
   const actions = selected === null ? [] : bandActions(selected)
-  const hint = selected === null || selected.status === 'cancelled' ? null : cancelHint(selected)
+  const cancelReason = selected === null || selected.status === 'cancelled' || !canManage ? null : cancelHint(selected)
+  // ［状態を戻す］の出し分け（14.6 の表。表示の補助で、許可はサーバー）：戻せる行で、要る操作を持つ職員だけに出す。会計連携の止めがあれば押せない形
+  const revertOf = (row: EncounterRow) =>
+    row.status !== 'cancelled' && row.revert !== null && row.statusSequence !== null && (row.revert.operation === PERM.exam ? canExam : row.revert.operation === PERM.manage ? canManage : false)
+      ? row.revert
+      : null
+  const revertOption = selected === null ? null : revertOf(selected)
+  const revertBlocked = revertOption !== null && revertOption.blockedBy !== null
+  const hint = [revertBlocked ? '会計連携で送信などが始まったため、状態を戻せません' : null, cancelReason].filter((h) => h !== null && h !== '').join('／')
+  /** 帯の下の行の左：戻した受付の長い言葉（14.4 の表）。 */
+  const revertedText =
+    selected === null || selected.status === 'cancelled'
+      ? null
+      : selected.lastManualRevert !== null
+        ? `状態を戻しました：${formatTime(selected.lastManualRevert.at)} ${selected.lastManualRevert.by.displayName ?? '（名前のない職員）'}（「${labels[selected.lastManualRevert.from]}」から）`
+        : selected.manualRevertCount >= 1
+          ? `この受付は状態を戻したことがあります（${selected.manualRevertCount}回）`
+          : null
 
   return (
     <section aria-labelledby="reception-title" className={styles.screen}>
@@ -358,12 +562,27 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
             )}
           </div>
           <div className={styles.headLine}>
-            <span role="status" className={styles.asOf}>
-              {busy ? '読み込んでいます…' : asOf === null ? '' : load.kind === 'failed' ? `${asOf} 時点の内容（読み直しに失敗）` : `${asOf} 時点の内容`}
+            <span role="status" className={[styles.asOf, stalled && !busy ? styles.asOfStalled : ''].filter(Boolean).join(' ')}>
+              {busy
+                ? '読み込んでいます…'
+                : asOf === null
+                  ? ''
+                  : load.kind === 'failed'
+                    ? `${asOf} 時点の内容（読み直しに失敗）`
+                    : stalled
+                      ? `${asOf} 時点の内容（自動の読み直しが止まっています）`
+                      : `${asOf} 時点の内容`}
             </span>
-            <Button onClick={() => reload()} disabled={busy}>
+            {/* 読み込み中も disabled にせず aria-disabled で押しても何もしない形にし、フォーカスをボタンに残す（14.5。disabled だとフォーカスが body へ落ちる） */}
+            <Button
+              aria-disabled={busy || undefined}
+              onClick={() => {
+                if (!busy) reload()
+              }}
+            >
               一覧を読み直す
             </Button>
+            {list !== null && <span className={styles.headItem}>状態の列の注意：{allItems.filter(hasStatusCaution).length}件</span>}
             <span className={styles.spacer} />
             {canOpen && <Button onClick={onSearch}>受付を作る（患者を探す）</Button>}
           </div>
@@ -371,6 +590,51 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
         {/* ② 絞り込みの行（留める）。M3-16 の状態・担当医の絞り込みは、この行の会計連携の左に入る */}
         {list !== null && (
           <div className={styles.filters}>
+            <span className={styles.filter} role="group" aria-label="状態で絞る">
+              <span aria-hidden="true">状態</span>
+              <span className={styles.statusButtons}>
+                {statusFilterOrder.map((f) => (
+                  <Button
+                    key={f}
+                    ref={f === 'all' ? allStatusRef : undefined}
+                    variant="quiet"
+                    aria-pressed={statusFilter === f}
+                    onClick={() => {
+                      setStatusFilter(f)
+                      setFocusTarget(null)
+                      setDone(null)
+                    }}
+                  >
+                    {statusFilterName(f, labels)}
+                  </Button>
+                ))}
+              </span>
+            </span>
+            <span className={styles.filter}>
+              <label htmlFor="reception-physician-filter">担当医</label>
+              <select
+                id="reception-physician-filter"
+                className={styles.select}
+                value={physicianFilter}
+                onChange={(e) => {
+                  setPhysicianFilter(e.target.value)
+                  setFocusTarget(null)
+                  setDone(null)
+                }}
+              >
+                <option value="all">すべて</option>
+                {showMine && (
+                  <option value="mine">
+                    自分の担当（{physicianOptions.find((o) => o.staffId === viewer)?.name ?? '担当の受付なし'}）（{liveRows.filter((i) => i.attendingPhysician.staffId === viewer).length}件）
+                  </option>
+                )}
+                {physicianOptions.map((o) => (
+                  <option key={o.staffId} value={o.staffId}>
+                    {o.name}（{o.count}件）
+                  </option>
+                ))}
+              </select>
+            </span>
             <span className={styles.filter}>
               <label htmlFor="reception-billing-filter">会計連携で絞る</label>
               <select
@@ -389,20 +653,32 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                 ))}
               </select>
             </span>
-            {filter !== 'all' && (
+            {filtering && (
               <span className={styles.filter}>
+                {/* 何で絞っているかは、押しているボタンと欄の値で読む（14.3。文に絞り込みの名前を入れると長くなり、1366 の幅で行が折れる。PR #924 の M7） */}
                 <span role="status">
-                  絞り込み中：{billingFilterLabels[filter]} {items.length}件／全 {allItems.length}件
+                  絞り込み中　{items.length}件／全 {allItems.length}件
                 </span>
-                <Button onClick={() => changeFilter('all')}>絞り込みを外す</Button>
+                <Button
+                  onClick={() => {
+                    changeFilter('all')
+                    setStatusFilter('all')
+                    setPhysicianFilter('all')
+                    // 押したボタンは消えるので、状態の［すべて］へ移す（14.3、UI-7-6。PR #924 の M5）
+                    allStatusRef.current?.focus()
+                  }}
+                >
+                  絞り込みを外す
+                </Button>
               </span>
             )}
           </div>
         )}
         {/* ③ 知らせ（あるときだけ）。一覧と一緒にスクロールさせない */}
-        {(done !== null || notRestored || load.kind === 'failed') && (
+        {(done !== null || notRestored || revertLeft !== null || load.kind === 'failed') && (
           <div className={styles.notices}>
             {done !== null && <Notice kind="done">{done}</Notice>}
+            {revertLeft !== null && <Notice kind="warning">{revertLeft}</Notice>}
             {notRestored && (
               <Notice kind="warning">
                 要確認：受付は取り消しましたが、結び付いていた予約を予約済みに戻せませんでした（予約の状態が受付と食い違っています）。予約一覧で確かめ、管理者に知らせてください。
@@ -421,7 +697,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
           {list !== null && allItems.length === 0 && load.kind === 'ok' && <p className={styles.message}>本日（{formatServiceDate(list.serviceDate)}）の受付はまだありません。</p>}
           {list !== null && allItems.length > 0 && items.length === 0 && (
             <p className={styles.message}>
-              {billingFilterLabels[filter]}の受付はありません（絞り込み中。全 {allItems.length}件）。
+              {filterNames}の受付はありません（絞り込み中。全 {allItems.length}件）。
             </p>
           )}
           {items.length > 0 && (
@@ -431,7 +707,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
               columns={columns}
               rows={items}
               rowKey={(row) => row.encounterId}
-              rowLabel={(row) => `${formatTime(row.acceptedAt)} 受付  ${rowIdentity(row)}  ${row.department.name}  ${statusLabels[row.status]}`}
+              rowLabel={(row) => `${formatTime(row.acceptedAt)} 受付  ${rowIdentity(row)}  ${row.department.name}  ${labels[row.status]}`}
               emptyText=""
               selectedKey={selectedId}
               isVoided={(row) => row.status === 'cancelled'}
@@ -448,11 +724,16 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
           <section aria-label="選んだ行の操作" className={styles.band}>
             <p className={styles.bandIdentity}>
               {selected === null ? (
-                '受付を選んでいません。一覧の行を選んでください。'
+                selectionHidden ? (
+                  '選んだ受付は一覧にありません（絞り込みから外れました）。一覧の行を選んでください。'
+                ) : (
+                  '受付を選んでいません。一覧の行を選んでください。'
+                )
               ) : (
                 <>
                   選んだ行：患者ID <PatientNumber value={selected.patientNumber} />
-                  {`　${selected.name}（${selected.nameKana}）　${formatBirth(selected.birthDate, selected.age)}　${formatTime(selected.acceptedAt)} 受付　${selected.department.name}`}
+                  {/* 性別も帯の識別の文に入れる（14.4・14.6 の見本。状態の列が右の端に留まって性別の列が覆われても帯で読める。PR #924 の M6・Q4） */}
+                  {`　${selected.name}（${selected.nameKana}）　${formatBirth(selected.birthDate, selected.age)}　${sexLabels[selected.sex]}　${formatTime(selected.acceptedAt)} 受付　${selected.department.name}`}
                 </>
               )}
             </p>
@@ -463,25 +744,61 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                   {a.label}
                 </Button>
               ))}
-              {selected !== null && selected.status !== 'cancelled' && canManage && (
+              {selected !== null && selected.status !== 'cancelled' && (canManage || revertOption !== null) && (
                 <>
                   <span className={styles.spacer} />
-                  <Button
-                    variant="heavy"
-                    disabled={busy || !canCancelEncounter(selected)}
-                    onClick={() => {
-                      setDone(null)
-                      setNotRestored(false)
-                      setCancelTarget(selected)
-                    }}
-                  >
-                    受付を取り消す
-                  </Button>
+                  {/* ［状態を戻す］は伸びる空きの右（出る・出ないで左の開くボタンが動かない）。窓を開くだけなので、ふつうの形（14.6） */}
+                  {revertOption !== null && (
+                    <span className={styles.revertGap}>
+                      <Button
+                        disabled={busy || revertBlocked}
+                        onClick={() => {
+                          setDone(null)
+                          setRevertLeft(null)
+                          setNotRestored(false)
+                          setRevertTarget(selected)
+                        }}
+                      >
+                        状態を戻す
+                      </Button>
+                    </span>
+                  )}
+                  {canManage && (
+                    <Button
+                      variant="heavy"
+                      disabled={busy || !canCancelEncounter(selected)}
+                      onClick={() => {
+                        setDone(null)
+                        setRevertLeft(null)
+                        setNotRestored(false)
+                        setCancelTarget(selected)
+                      }}
+                    >
+                      受付を取り消す
+                    </Button>
+                  )}
                 </>
               )}
             </div>
-            {/* 取り消せない理由は、ボタンの並びの次の行に右へ寄せて出す（VD-5-8・VD-5-3）。取り消せる職員には、理由のない行でもこの行の高さを取り、行を移っても帯の高さとボタンの位置を変えない */}
-            {canManage && <p className={styles.bandHint}>{hint ?? ''}</p>}
+            {/* 帯の下の行：左に戻した受付の長い言葉、右に取り消せない・戻せない理由（VD-5-8・VD-5-3）。理由のない行でもこの行の高さを取り、行を移っても帯の高さとボタンの位置を変えない */}
+            {(canManage || canExam) && (
+              <div className={styles.bandFoot}>
+                {revertedText !== null && selected !== null && (
+                  <p className={styles.bandReverted}>
+                    {revertedText}
+                    {canViewHistory && (
+                      <>
+                        {' '}
+                        <Button variant="quiet" onClick={() => setHistoryTarget(selected)}>
+                          状態の履歴を見る
+                        </Button>
+                      </>
+                    )}
+                  </p>
+                )}
+                <p className={styles.bandHint}>{hint}</p>
+              </div>
+            )}
           </section>
         )}
       </ZeroLook>
@@ -493,6 +810,25 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
             const target = insuranceTarget
             setInsuranceTarget(null)
             if (changed) reload({ select: target.encounterId, focus: true })
+          }}
+        />
+      )}
+      {historyTarget !== null && <StatusHistoryDialog row={historyTarget} labels={labels} onClose={() => setHistoryTarget(null)} />}
+      {revertTarget !== null && (
+        <RevertDialog
+          row={revertTarget}
+          labels={labels}
+          onClose={(reloadList) => {
+            const target = revertTarget
+            setRevertTarget(null)
+            if (reloadList) reload({ select: target.encounterId, focus: true })
+          }}
+          onDone={(result) => {
+            const target = revertTarget
+            setRevertTarget(null)
+            setDone(revertDoneText(target, labels, result.revertedAt, result.from, result.to))
+            setRevertLeft(result.openWork.length > 0 ? `この受付に残っているもの：${openWorkSummary(result.openWork)}。別の患者のものなら、診察画面で取消・破棄してください。` : null)
+            reload({ select: target.encounterId, focus: true })
           }}
         />
       )}
@@ -531,6 +867,7 @@ const REASON_MAX = 200
 
 /** 画面R3：受付を取り消す（14.5節）。重い操作。最初のフォーカスは理由の欄で、Enter 1回では取り消さない（UI-5-4）。 */
 function CancelDialog({ row, onClose, onDone }: CancelProps) {
+  const labels = useStatusLabels()
   const [reason, setReason] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -588,7 +925,7 @@ function CancelDialog({ row, onClose, onDone }: CancelProps) {
         患者ID <PatientNumber value={row.patientNumber} />　{row.name}（{row.nameKana}）　{formatBirth(row.birthDate, row.age)}　{sexLabels[row.sex]}
       </p>
       <p>
-        本日 {formatTime(row.acceptedAt)} 受付　{row.department.name}　担当 {physicianName(row)}　{visitKindLabels[row.visitKind]}　状態：{statusLabels[row.status]}
+        本日 {formatTime(row.acceptedAt)} 受付　{row.department.name}　担当 {physicianName(row)}　{visitKindLabels[row.visitKind]}　状態：{labels[row.status]}
       </p>
       {row.recordsAllVoided && <p>この受付の医師の記録は、すべて取消されています（取消した記録は消えずに残ります）。</p>}
       {final !== null ? (

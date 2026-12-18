@@ -104,6 +104,11 @@ public sealed partial class AuditAction
     public static readonly AuditAction ReceptionStatusChanged = Define("reception.status_changed", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction ReceptionListViewed = Define("reception.list_viewed", ChainKind.Audit);
 
+    // 受付一覧の残り（#545、docs/specs/reception-list-remaining.md 8.2節）。理由・表示名は入れない（遷移の行・設定の変更の記録に残る）。
+    public static readonly AuditAction ReceptionStatusReverted = Define("reception.status_reverted", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction ReceptionStatusHistoryViewed = Define("reception.status_history_viewed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction ReceptionListRefreshed = Define("reception.list_refreshed", ChainKind.Audit);
+
     // 受付の保険の選択と資格確認（#530、docs/specs/reception-insurance.md 7.2節）。保険者番号・記号・番号、保険の ID の並びは入れない（中身は対象の行から辿る）。
     public static readonly AuditAction ReceptionInsuranceSelected = Define("reception.insurance_selected", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction ReceptionEligibilityChecked = Define("reception.eligibility_checked", ChainKind.Audit, requiresPatient: true);
@@ -532,6 +537,9 @@ public sealed class AuditTargetType
 
     /// <summary>会計連携の設定の変更の記録（billing_link.setting_change の行。#429）。</summary>
     public static readonly AuditTargetType BillingLinkSettingChange = new("billing_link_setting_change");
+
+    /// <summary>受付の設定の変更の記録（reception.setting_change の行。#545）。</summary>
+    public static readonly AuditTargetType ReceptionSettingChange = new("reception_setting_change");
 
     /// <summary>レセコンの受付の一覧を見た記録（billing_link.receipt_visit_list_view の行。見た日付と件数。#429）。</summary>
     public static readonly AuditTargetType ReceiptVisitListView = new("receipt_visit_list_view");

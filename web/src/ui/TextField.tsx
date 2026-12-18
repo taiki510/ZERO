@@ -11,6 +11,11 @@ type FrameProps = {
   error?: string | null
   /** 欄の右に出す単位（UI-8-5。単位は欄の外に文字で書く）。 */
   unit?: string
+  /**
+   * ラベルを画面に出さず、読み上げだけにする（表の行の中の欄で、列の見出しと行の見出しが欄の名前を示しているとき。
+   * 受付の状態の名前の設定の「新しい名前」の列など。reception-list-remaining.md 14.9）。
+   */
+  labelHidden?: boolean
 }
 
 function useFrame({ hint, error }: FrameProps) {
@@ -24,7 +29,7 @@ function useFrame({ hint, error }: FrameProps) {
 function Frame({ frame, props, children }: { frame: ReturnType<typeof useFrame>; props: FrameProps; children: ReactNode }) {
   return (
     <div className={[styles.field, frame.invalid ? styles.invalid : ''].filter(Boolean).join(' ')}>
-      <label htmlFor={frame.id} className={styles.label}>
+      <label htmlFor={frame.id} className={props.labelHidden === true ? 'visually-hidden' : styles.label}>
         {props.label}
       </label>
       <span className={styles.control}>
@@ -52,8 +57,8 @@ type TextFieldProps = FrameProps &
   }
 
 /** 1行の入力欄。読むだけの欄（readOnly）は淡い地にし、書き換えられないことを hint に書く（5.2節）。 */
-export function TextField({ label, hint, error, unit, numeric = false, className, ...rest }: TextFieldProps) {
-  const props = { label, hint, error, unit }
+export function TextField({ label, hint, error, unit, labelHidden, numeric = false, className, ...rest }: TextFieldProps) {
+  const props = { label, hint, error, unit, labelHidden }
   const frame = useFrame(props)
   return (
     <Frame frame={frame} props={props}>
@@ -71,8 +76,8 @@ export function TextField({ label, hint, error, unit, numeric = false, className
 type TextAreaProps = FrameProps & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'id' | 'aria-invalid' | 'aria-describedby'>
 
 /** 複数行の入力欄。 */
-export function TextArea({ label, hint, error, unit, className, ...rest }: TextAreaProps) {
-  const props = { label, hint, error, unit }
+export function TextArea({ label, hint, error, unit, labelHidden, className, ...rest }: TextAreaProps) {
+  const props = { label, hint, error, unit, labelHidden }
   const frame = useFrame(props)
   return (
     <Frame frame={frame} props={props}>
@@ -84,8 +89,8 @@ export function TextArea({ label, hint, error, unit, className, ...rest }: TextA
 type SelectFieldProps = FrameProps & Omit<SelectHTMLAttributes<HTMLSelectElement>, 'id' | 'aria-invalid' | 'aria-describedby'>
 
 /** 選ぶ欄。 */
-export function SelectField({ label, hint, error, unit, className, children, ...rest }: SelectFieldProps) {
-  const props = { label, hint, error, unit }
+export function SelectField({ label, hint, error, unit, labelHidden, className, children, ...rest }: SelectFieldProps) {
+  const props = { label, hint, error, unit, labelHidden }
   const frame = useFrame(props)
   return (
     <Frame frame={frame} props={props}>
