@@ -617,7 +617,7 @@ Orders の `IEncounterRecordPresence.HasAnyRecordAsync` に「その受付で確
 0. 本文の形を確かめる（知らない項目、欠け、GUID の形、`cause` が値の外は 400 `invalid-cancel-cause`、理由が空・空白だけ（全角の空白を含む）は 400 `cancel-reason-required`、500文字超は 400 `cancel-reason-too-long`）。何も読まず、何も書かない。
 1. 病名の行を読む（見えなければ、別の医療機関を含め 404）。本文の `patientId` が病名の患者と違えば 409 `disease-context-mismatch`（6.1）。
 2. `LockAsync(本文の encounterId)`。見えなければ 404。受付の患者が本文の `patientId` と違えば 409 `disease-context-mismatch`。
-3. 同じ職員の同じ `requestId` の取消の行があれば：同じ病名・同じ受付・同じ `versionId`・同じ `cause`・同じ理由なら 200 で1回目と同じ応答（取消の日時も同じ。1回目の後に操作した受付が取り消されていても同じ応答を返すため、状態の確かめより先に置く）。違えば 409 `request-id-reused`（1回目の病名・患者の ID を返さない。REQ-406 の5）。
+3. 同じ職員の同じ `requestId` の取消の行があれば：同じ病名・同じ受付・同じ `versionId`・同じ `cause`・同じ理由なら 200 で1回目と同じ応答（`sentEncounterCount` を除く。下の段落。取消の日時も同じ。1回目の後に操作した受付が取り消されていても同じ応答を返すため、状態の確かめより先に置く）。違えば 409 `request-id-reused`（1回目の病名・患者の ID を返さない。REQ-406 の5）。
 3a. 受付が取消なら 409 `encounter-cancelled`。それ以外の状態（`accepted`〜`settled`）は受ける（REQ-406 の7）。
 4. 勧告ロック（6.0）。
 5. その病名に取消の行があれば 409 `disease-already-cancelled`（取消の日時・職員を返さない。画面は読み直す）。
@@ -628,8 +628,8 @@ Orders の `IEncounterRecordPresence.HasAnyRecordAsync` に「その受付で確
 
 応答（200。中身・理由を返さない）：`diseaseId`、`cancelledAt`、`cause`、`encounterId`（操作した受付）、`sentEncounterCount`（取消で印が付く受付の数）。画面は `cause = mixup` なら「正しい患者の病名はまだ付いていない」を示す（REQ-406 の11。応答の `cause` で決め、画面の入力の値で決めない）。
 
-- `sentEncounterCount` は診断のための値で、**画面は使わない**（`diseases-ui.md` 14.9。#848。診察室の画面に数を出さず、取消の前の読みの `sentEncounters` の日付で示す）。再送（手順3）の応答は、`cancelledAt`・`cause`・`diseaseId`・`encounterId` は1回目と同じで、`sentEncounterCount` は取消の後に読み直した値でよい（1回目と同じ数でなくてよい）。DZ-34・DZ-38 の「同じ応答」の確かめは、数を除いた項目に絞る（実装のPRで試験を直す。architect の確認が要る）。
-- 503 `commit-outcome-unknown` のときは同じ `requestId` で送り直す（手順3で同じ応答）。
+- `sentEncounterCount` は、応答の時点で、この病名の版を送った受付の数（1回目は取消の直後、再送はその時点で読み直した数）。**画面は使わない**（`diseases-ui.md` 14.9。#848。診察室の画面に数を出さず、取消の前の読みの `sentEncounters` の日付で示す）。再送（手順3）の応答は、`cancelledAt`・`cause`・`diseaseId`・`encounterId` は1回目と同じで、`sentEncounterCount` は1回目と同じ数でなくてよい（手順3の「1回目と同じ応答」は、`sentEncounterCount` を除く）。試験は今のままでよい：DZ-34 は再送で `cancelledAt` が1回目と同じことを確かめ、数は比べない。DZ-38 は1回目の応答の数が送った受付の数と同じことを確かめる。DZ-34 に `cause`・`diseaseId`・`encounterId` の比べを足すのは実装のPRの仕事（期待値を緩める変更ではない）。
+- 503 `commit-outcome-unknown` のときは同じ `requestId` で送り直す（手順3で同じ応答。`sentEncounterCount` を除く）。
 - 権限がない（看護師・管理栄養士・医事職員）は 403 で何も書かず、拒否の記録を残す（今の `order.confirm` の扱い）。
 
 #### 15.5.2 取消の前の読み（REQ-406 の19）
@@ -696,7 +696,7 @@ Orders の `IEncounterRecordPresence.HasAnyRecordAsync` に「その受付で確
 4. **送った後に取消した病名の示し（REQ-406 の15）**：中途データの状態（`billing-link-m3.md` 12.4 の「状態」。今 `resendRequired` を返している応答）に `cancelledDiseaseCount` を足す：処方・病名の基準 M の、印の比べに使う送った病名の版の集まりのうち、`EncounterDiseaseCancellations.CancelledVersions` に入る版の数（0 なら示さない）。名前・理由は返さない。画面はこれで「送った後に取消した病名がある。レセコンの病名を確かめて直す」を示す（中途データの削除でレセコンの病名が消えるかは【要確認】なので、削除で消えると決めつけた文言にしない）。
 5. **会計済みの受付（`settled`）で医事職員に何をさせるか**（REQ-406 の15 の最後）：
    - API は変えない。会計済みの受付でも、削除・新しい世代の送り直し・「レセコンで直した」の記録は今までどおり受ける（`billing-link-m3.md` 14.3「中途データの削除・送り直しは会計済みの後も止めない」。処方の取消・記録の取消と同じ扱いにそろえ、病名だけ違う 409 を作らない）。「送り直すものなし」の削除（3）も会計済みの受付で受ける（レセコンが会計確定の後の削除を拒めば、今の `rejected`「レセコンで訂正が要る」になる）。
-   - 画面は、受付の状態が `settled` で印か `cancelledDiseaseCount > 0` があるとき、削除・送り直しを主の操作として出さない。示すのは「レセコンで病名を確かめて直す。請求の済んだ月の訂正・返戻の扱いは ZERO の外で行う」と、主の操作として「レセコンで直した」の記録（`fixed_at_receipt`）。削除は、医事職員が別の操作として選べる位置に置く（文言と置き場は画面の節。`billing-link-m3-ui.md` に ux-designer が足す）。
+   - 画面は、受付の状態が `settled` で印か `cancelledDiseaseCount > 0` があるとき、削除・送り直しを主の操作として出さない。示すのは「レセコンで病名を確かめて直す。請求の済んだ月の訂正・返戻の扱いは ZERO の外で行う」と、主の操作として「レセコンで直した」の記録（`fixed_at_receipt`）。削除は、医事職員が別の操作として選べる位置に置く（文言と置き場は `diseases-ui.md` 14.8。`billing-link-m3-ui.md` 6.2 から 14.8 を指す）。
    - 理由：会計済みの後に削除・送り直しへ進むと締めた会計と食い違う（REQ-406 の15）。一方、API で止めると、レセコンで会計を戻した後に ZERO から直す道がなくなり、処方の取消と扱いが分かれる。止めるかどうかは、会計確定の後の中途データの削除をレセコンがどう扱うか（M4 の ORCA の部品で確かめる。【要確認】）が分かってから決め直す（15.14 の2）。
 
 ### 15.8 監査とログ
