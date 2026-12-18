@@ -119,6 +119,8 @@ internal static class TenantExportTableCatalog
         ["records.record_version"] = Same("records.record_version"),
         ["records.record_voiding"] = Same("records.record_voiding"),
         ["records.record_draft_discard"] = Same("records.record_draft_discard"),
+        ["records.nutrition_record_read"] = Same("records.nutrition_record_read"), // #538（nutrition-records.md 10節）
+        ["records.nutrition_record_void_ack"] = Same("records.nutrition_record_void_ack"),
         ["records.measurement_item"] = Same("records.measurement_item"), // #531（tenant-export.md 18節）
         ["records.measurement_item_change"] = Same("records.measurement_item_change"),
         ["records.preinterview"] = Same("records.preinterview"),
@@ -167,6 +169,7 @@ internal static class TenantExportTableCatalog
         ["orders.nutrition_request_version"] = Same("orders.nutrition_request_version"),
         ["orders.nutrition_request_cancellation"] = Same("orders.nutrition_request_cancellation"),
         ["orders.nutrition_request_acceptance"] = Same("orders.nutrition_request_acceptance"),
+        ["orders.nutrition_request_cancellation_ack"] = Same("orders.nutrition_request_cancellation_ack"), // #538（nutrition-records.md 10節）
         ["orders.prescription"] = Same("orders.prescription"),
         ["orders.prescription_content"] = Same("orders.prescription_content"),
         ["orders.prescription_line"] = Same("orders.prescription_line"),

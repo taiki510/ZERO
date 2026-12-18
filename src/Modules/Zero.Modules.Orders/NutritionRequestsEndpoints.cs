@@ -11,6 +11,7 @@ using Zero.Modules.Access;
 using Zero.Modules.Audit;
 using Zero.Modules.Patients;
 using Zero.Modules.Reception;
+using Zero.Modules.Records;
 
 namespace Zero.Modules.Orders;
 
@@ -20,7 +21,7 @@ namespace Zero.Modules.Orders;
 /// → 業務の判断（409・作成者でない 403）。書き込みの 409 は依頼の中身を返さない。
 /// 依頼の中身は医師の入れた3つの自由記述だけで、サーバーは長さと制御文字を確かめて保存するだけ（既定の文・候補・目標・方針を入れない。4.4節、[R-SaMD] F-30、REQ-412 の4）。
 /// </summary>
-internal static class NutritionRequestsEndpoints
+internal static partial class NutritionRequestsEndpoints
 {
     private static readonly TimeSpan DenialRecordTimeout = TimeSpan.FromSeconds(10);
 
@@ -45,6 +46,7 @@ internal static class NutritionRequestsEndpoints
         api.MapGet("/nutrition-worklist", WorklistAsync).RequireOperation(Operation.NutritionRecordWriteView);
         api.MapGet("/nutrition-requests/{nutritionRequestId}", OpenAsync).RequireOperation(Operation.NutritionRecordWriteView);
         api.MapPost("/nutrition-requests/{nutritionRequestId}/accept", AcceptAsync).RequireOperation(Operation.NutritionRecordWrite);
+        MapRecordLinks(api); // 栄養指導の記録との結び付き（#538、nutrition-records.md 6.8・7.6）
     }
 
     // ---- 共通 ----
@@ -586,12 +588,12 @@ internal static class NutritionRequestsEndpoints
 
     private static Task<IResult> CancelAsync(
         NutritionRequestId nutritionRequestId, JsonElement body, NutritionRequestStore store, IEncounterProgress progress, IUnitOfWork unitOfWork, IAuditRecorder recorder,
-        IAuthorizationDenialLog denials, CancellationToken ct) =>
-        CancelCoreAsync(nutritionRequestId, body, store, progress, unitOfWork, recorder, denials, retried: false, ct);
+        IAuthorizationDenialLog denials, INutritionRecordFacts recordFacts, IStaffDirectory staffDirectory, CancellationToken ct) =>
+        CancelCoreAsync(nutritionRequestId, body, store, progress, unitOfWork, recorder, denials, recordFacts, staffDirectory, retried: false, ct);
 
     private static async Task<IResult> CancelCoreAsync(
         NutritionRequestId nutritionRequestId, JsonElement body, NutritionRequestStore store, IEncounterProgress progress, IUnitOfWork unitOfWork, IAuditRecorder recorder,
-        IAuthorizationDenialLog denials, bool retried, CancellationToken ct)
+        IAuthorizationDenialLog denials, INutritionRecordFacts recordFacts, IStaffDirectory staffDirectory, bool retried, CancellationToken ct)
     {
         // 1. 依頼を読む（見えなければ 404）。照合（患者と受付の両方）。受付の行をロックし、以下の確かめはすべてロックの下で読み直して行う。
         var request = await store.RequestAsync(nutritionRequestId.Value, ct);
@@ -675,6 +677,14 @@ internal static class NutritionRequestsEndpoints
             return Conflict("nutrition-request-version-conflict", "栄養指導の依頼の版が変わっています。開き直してください");
         }
 
+        // 5の2. 生きている栄養指導の記録が結び付いていれば 409（nutrition-records.md 6.5、ADR-0053 の決定3）。依頼の受付の行のロックの下で読むので、
+        //      記録の作成（同じ受付の行をロックする）と1件ずつになる。本文は件数と、記録ごとの書き手・状態だけ（中身を返さない）。
+        if (await HasRecordsConflictAsync(request, recordFacts, staffDirectory, ct) is { } hasRecords)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return hasRecords;
+        }
+
         // 6. 取消の行を足す。受け付けた後でも取り消せる（一覧に「取消」の印で出る。6.8 の2）。受付の状態は変えない。
         try
         {
@@ -684,7 +694,7 @@ internal static class NutritionRequestsEndpoints
         {
             // 7. ロックを通らない書き込みの道ができたときの守り。戻して1から一度だけやり直す（2で同じ結果か request-id-reused、4で already-cancelled になる）。
             await unitOfWork.RollbackAsync(ct);
-            return await CancelCoreAsync(nutritionRequestId, body, store, progress, unitOfWork, recorder, denials, retried: true, ct);
+            return await CancelCoreAsync(nutritionRequestId, body, store, progress, unitOfWork, recorder, denials, recordFacts, staffDirectory, retried: true, ct);
         }
 
         var cancelled = await store.CancellationAsync(request.Id, ct) ?? throw new InvalidOperationException("取消の行が見えません。");
@@ -697,7 +707,7 @@ internal static class NutritionRequestsEndpoints
 
     private static async Task<IResult> ListAsync(
         EncounterId encounterId, string? accessReason, NutritionRequestStore store, IEncounterDirectory encounters, IStaffDirectory staffDirectory,
-        IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
+        IPatientAccessAudit access, INutritionRecordFacts recordFacts, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         await unitOfWork.BeginAsync(ct);
         var summary = await encounters.GetAsync(encounterId, ct);
@@ -727,9 +737,12 @@ internal static class NutritionRequestsEndpoints
         }
 
         var acceptances = (await store.AcceptancesAsync(ids, ct)).ToDictionary(a => a.NutritionRequestId);
+        // 結び付いた栄養指導の記録（nutrition-records.md 7.5）。1回で読む。readStateForViewer は今の職員が依頼した医師の記録だけ。
+        var recordSummaries = await RecordSummariesAsync(recordFacts, current.Select(v => v.NutritionRequestId), store.CurrentStaff, ct);
         var names = await StaffRefsAsync(staffDirectory,
             current.Select(v => v.Author).Concat(cancelledVersions.Select(v => v.Author)).Concat(drafts.Select(d => d.Author))
-                .Concat(cancellations.Select(c => c.CancelledBy)).Concat(acceptances.Values.Select(a => a.AcceptedBy)), ct);
+                .Concat(cancellations.Select(c => c.CancelledBy)).Concat(acceptances.Values.Select(a => a.AcceptedBy))
+                .Concat(RecordAuthors(recordSummaries.Values)), ct);
 
         var finalized = current.Select(v => new
         {
@@ -744,6 +757,7 @@ internal static class NutritionRequestsEndpoints
             acceptance = AcceptanceJson(acceptances.GetValueOrDefault(v.NutritionRequestId), names),
             // 依頼した医師が今の職員か（画面が［取消にする］を出すかの補助。許可は取消の 403 not-order-author）。
             authoredByMe = v.Author == staff,
+            records = RecordsJson(recordSummaries[v.NutritionRequestId], names),
         }).ToList();
         var cancelled = cancellations.Select(c =>
         {
@@ -793,7 +807,7 @@ internal static class NutritionRequestsEndpoints
 
     private static async Task<IResult> WorklistAsync(
         string? date, NutritionRequestStore store, IAppointmentSchedule appointments, IEncounterDirectory encounters, IPatientDirectory patients,
-        IStaffDirectory staffDirectory, IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
+        IStaffDirectory staffDirectory, IPatientAccessAudit access, INutritionRecordFacts recordFacts, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         DateOnly? asked = null;
         if (date is not null)
@@ -814,13 +828,31 @@ internal static class NutritionRequestsEndpoints
         // 1. その日の栄養指導の予約。
         var booked = await appointments.ListNutritionGuidanceOnDateAsync(day, ct);
 
-        // 2. 依頼：確定版があり、取消も受け付けもしていないもの（日付によらない）と、その日に受け付けたもの（取消していれば印を付ける）。
-        var requestIds = await store.WorklistRequestIdsAsync(day, ct);
+        // 2. 依頼（nutrition-records.md 6.8 の (a)〜(e)。重ねて当たっても1行）。候補を DB で絞り、(b) の「生きている確定した記録がない」と (e) は
+        //    記録のモジュールの読みを1回ずつ呼んで決める（依頼ごとに往復しない）。
+        var candidates = await store.WorklistCandidateIdsAsync(day, ct);
+        var finalizedOnDay = (await recordFacts.ListRequestsFinalizedOnAsync(day, ct)).Select(r => r.Value).ToList();
+        var allIds = candidates.Concat(finalizedOnDay).Distinct().ToList();
+        var cancelledIds = (await store.CancellationsAsync(allIds, ct)).Select(c => c.NutritionRequestId).ToHashSet();
+        var acceptances = (await store.AcceptancesAsync(allIds, ct)).ToDictionary(a => a.NutritionRequestId);
+        var cancellationAcks = (await store.CancellationAcksAsync(allIds, ct)).ToDictionary(a => a.NutritionRequestId);
+        var recordSummaries = await RecordSummariesAsync(recordFacts, allIds, null, ct);
+        var finalizedOnDaySet = finalizedOnDay.ToHashSet();
+        bool Shown(Guid id)
+        {
+            var accepted = acceptances.TryGetValue(id, out var acceptance);
+            var cancelled = cancelledIds.Contains(id);
+            return (!accepted && !cancelled) // (a)
+                || (accepted && !cancelled && !recordSummaries[id].HasLiveFinalizedRecord) // (b)
+                || (accepted && TokyoDate(acceptance!.AcceptedAt) == day) // (c)
+                || (accepted && cancelled && !cancellationAcks.ContainsKey(id)) // (d)
+                || finalizedOnDaySet.Contains(id); // (e)
+        }
+
+        var requestIds = allIds.Where(Shown).ToList();
         var requests = await store.RequestsAsync(requestIds, ct);
         var versions = (await store.LatestVersionsAsync(requestIds, ct)).ToDictionary(v => v.NutritionRequestId);
-        var cancelledIds = (await store.CancellationsAsync(requestIds, ct)).Select(c => c.NutritionRequestId).ToHashSet();
-        var acceptances = (await store.AcceptancesAsync(requestIds, ct)).ToDictionary(a => a.NutritionRequestId);
-        var ordered = requestIds.Select(id => requests.Single(r => r.Id == id)).ToList();
+        var ordered = requests.Where(r => versions.ContainsKey(r.Id)).OrderBy(r => r.CreatedAt).ThenBy(r => r.Id).ToList();
 
         // 3. 1・2の患者の、その日の受付（取消を除く）と、2の患者の今日の受付。中身を出すか・閲覧の記録は今日の受付で決める（予約は数えない）。
         var requestPatients = ordered.Select(r => PatientId.From(r.PatientId)).Distinct().ToList();
@@ -844,7 +876,8 @@ internal static class NutritionRequestsEndpoints
             return chosen is null ? null : new { encounterId = chosen.EncounterId.Value, status = EncounterStatusCodeNames.Of(chosen.Status) };
         }
 
-        var names = await StaffRefsAsync(staffDirectory, versions.Values.Select(v => v.Author).Concat(acceptances.Values.Select(a => a.AcceptedBy)), ct);
+        var names = await StaffRefsAsync(staffDirectory, versions.Values.Select(v => v.Author).Concat(acceptances.Values.Select(a => a.AcceptedBy))
+            .Concat(cancellationAcks.Values.Select(a => a.AckedBy)), ct);
 
         // 5. 予約と依頼は別の行のまま返す（同じ患者の予約と依頼を1行にまとめない。まとめの誤りで依頼が隠れないため）。
         var appointmentRows = booked.Select(a => new
@@ -875,6 +908,8 @@ internal static class NutritionRequestsEndpoints
                 cautions = withheld ? null : version.Text.Cautions,
                 acceptance = AcceptanceJson(acceptances.GetValueOrDefault(r.Id), names),
                 cancelled = cancelledIds.Contains(r.Id),
+                cancellationAcknowledgement = CancellationAckJson(cancellationAcks.GetValueOrDefault(r.Id), names),
+                record = WorklistRecordJson(recordSummaries[r.Id]),
                 encounter = EncounterJson(patient, r.EncounterId),
             };
         }).ToList();
@@ -899,7 +934,7 @@ internal static class NutritionRequestsEndpoints
 
     private static async Task<IResult> OpenAsync(
         NutritionRequestId nutritionRequestId, string? accessReason, NutritionRequestStore store, IPatientVisitInfo visits, IStaffDirectory staffDirectory,
-        IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
+        IPatientAccessAudit access, INutritionRecordFacts recordFacts, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         await unitOfWork.BeginAsync(ct);
         var request = await store.RequestAsync(nutritionRequestId.Value, ct);
@@ -920,7 +955,11 @@ internal static class NutritionRequestsEndpoints
 
         var cancellation = await store.CancellationAsync(request.Id, ct);
         var acceptance = await store.AcceptanceAsync(request.Id, ct);
-        var names = await StaffRefsAsync(staffDirectory, new[] { version.Author }.Concat(acceptance is null ? [] : [acceptance.AcceptedBy]), ct);
+        var cancellationAck = await store.CancellationAckAsync(request.Id, ct);
+        // 結び付いた栄養指導の記録（nutrition-records.md 7.6。7.5 と同じ形で、readStateForViewer は null）。
+        var recordSummary = (await RecordSummariesAsync(recordFacts, [request.Id], null, ct))[request.Id];
+        var names = await StaffRefsAsync(staffDirectory, new[] { version.Author }.Concat(acceptance is null ? [] : [acceptance.AcceptedBy])
+            .Concat(cancellationAck is null ? [] : [cancellationAck.AckedBy]).Concat(RecordAuthors([recordSummary])), ct);
         await unitOfWork.CommitAsync(ct); // 閲覧の記録を書いてから患者の情報を返す（ADR-0012）
 
         // 先頭に patientId・encounterId（画面が開いている患者と照らす。共通の【患者の照合】）。
@@ -937,6 +976,8 @@ internal static class NutritionRequestsEndpoints
             cautions = version.Text.Cautions,
             acceptance = AcceptanceJson(acceptance, names),
             cancelled = cancellation is not null,
+            cancellationAcknowledgement = CancellationAckJson(cancellationAck, names),
+            records = RecordsJson(recordSummary, names),
         });
     }
 

@@ -185,7 +185,8 @@ internal sealed class PortablePrescriptionCheck(IUnitOfWork unitOfWork, ITenantC
 /// 拒む理由には、ファイル・行の番号・項目・規則の符号だけを出し、値（種類・出典・版の文字を含む）は出さない。
 /// </summary>
 internal sealed partial class OrdersPortableSection(
-    IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck, IPortableEncounterCheck encounterCheck)
+    IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck, IPortableEncounterCheck encounterCheck,
+    Zero.Modules.Records.IPortableNutritionRecordLinks nutritionRecordLinks)
     : ITenantPortableSection
 {
     private const int Since = OrdersPortability.SinceFormatVersion;
@@ -245,7 +246,7 @@ internal sealed partial class OrdersPortableSection(
         DiseaseCancellationItem,
         LabSet, LabSetItem, LabOrder, LabContent, LabItem, LabDraft, LabVersion, LabCancellation, LabSource, LabImport, LabReport, LabResult, LabLink, LabUnlink,
         LabRejection, LabCorrection, LabReview, LabReviewItem, LabUnlinkAck, LabRejectionReport, LabBlockedAck, SettingChange, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
-        NextVisitGuide, NextVisitGuideVersion,
+        NextVisitGuide, NextVisitGuideVersion, NutritionCancellationAck,
     ];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;

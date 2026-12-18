@@ -24,6 +24,9 @@ internal sealed record NutritionCancellationRow(Guid NutritionRequestId, Guid Pa
 
 internal sealed record NutritionAcceptanceRow(Guid NutritionRequestId, Guid PatientId, Guid AcceptedVersionId, Guid AcceptedBy, DateTimeOffset AcceptedAt, Guid AcceptRequestId);
 
+/// <summary>受け付けた後に取消した依頼を、管理栄養士が確かめた記録（nutrition-records.md 5.5。追記だけ）。</summary>
+internal sealed record NutritionCancellationAckRow(Guid NutritionRequestId, Guid PatientId, Guid AckedBy, DateTimeOffset AckedAt, Guid AckRequestId);
+
 internal sealed class NutritionRequestStore(PrescriptionStore db) : IEncounterRecordPresence
 {
     public StaffId CurrentStaff => db.CurrentStaff;
@@ -161,21 +164,63 @@ internal sealed class NutritionRequestStore(PrescriptionStore db) : IEncounterRe
             MapAcceptance, ct, ("b", acceptedBy), ("q", requestId))).SingleOrDefault();
 
     /// <summary>
-    /// 管理栄養士の一覧に出す依頼（6.8 の2）：確定した版があり、(a) 取消も受け付けもしていないもの（日付によらない）、または
-    /// (b) <paramref name="date"/>（Asia/Tokyo の日付）に受け付けたもの（取消の有無によらない。取消していれば呼ぶ側が印を付ける）。
+    /// 管理栄養士の一覧の候補（nutrition-records.md 6.8。依頼メモ 6.8 の2 を置き換えた）：確定した版があり、
+    /// (a)・(b) 取消していないもの（日付によらない。(b) の「生きている確定した記録がない」は記録のモジュールの読みで呼ぶ側が絞る）、
+    /// (c) <paramref name="date"/>（Asia/Tokyo の日付）に受け付けたもの（取消・記録の有無によらない）、
+    /// (d) 受け付けた後に取消し、取消の確かめがないもの（日付によらない）。(e) は記録のモジュールの読みで呼ぶ側が足す。
     /// 受け付けと取消の時刻の前後では決めない（時刻の比べで行が一覧から消える読み方を作らない）。
     /// </summary>
-    public Task<List<Guid>> WorklistRequestIdsAsync(DateOnly date, CancellationToken ct) =>
+    public Task<List<Guid>> WorklistCandidateIdsAsync(DateOnly date, CancellationToken ct) =>
         db.QueryAsync($"""
             SELECT o.id FROM orders.nutrition_request o
             WHERE EXISTS (SELECT 1 FROM orders.nutrition_request_version v WHERE v.tenant_id = o.tenant_id AND v.nutrition_request_id = o.id)
               AND (
-                (NOT EXISTS (SELECT 1 FROM orders.nutrition_request_cancellation x WHERE x.tenant_id = o.tenant_id AND x.nutrition_request_id = o.id)
-                 AND NOT EXISTS (SELECT 1 FROM orders.nutrition_request_acceptance a WHERE a.tenant_id = o.tenant_id AND a.nutrition_request_id = o.id))
+                NOT EXISTS (SELECT 1 FROM orders.nutrition_request_cancellation x WHERE x.tenant_id = o.tenant_id AND x.nutrition_request_id = o.id)
                 OR EXISTS (SELECT 1 FROM orders.nutrition_request_acceptance a
-                           WHERE a.tenant_id = o.tenant_id AND a.nutrition_request_id = o.id AND (a.accepted_at AT TIME ZONE 'Asia/Tokyo')::date = @d))
+                           WHERE a.tenant_id = o.tenant_id AND a.nutrition_request_id = o.id AND (a.accepted_at AT TIME ZONE 'Asia/Tokyo')::date = @d)
+                OR (EXISTS (SELECT 1 FROM orders.nutrition_request_acceptance a WHERE a.tenant_id = o.tenant_id AND a.nutrition_request_id = o.id)
+                    AND NOT EXISTS (SELECT 1 FROM orders.nutrition_request_cancellation_ack k WHERE k.tenant_id = o.tenant_id AND k.nutrition_request_id = o.id)))
             ORDER BY o.created_at, o.id
             """, r => r.GetGuid(0), ct, ("d", date));
+
+    /// <summary>
+    /// 患者の、記録を結び付けられる依頼（nutrition-records.md 7.6 の linkable）：今の確定版がある（取消していない）、受け付けてある。確定の新しい順に上限まで。
+    /// 患者の条件は SQL に入れる（ほかの患者の依頼を読まない。HZ-010）。
+    /// </summary>
+    public Task<List<NutritionVersionRow>> LinkableVersionsAsync(Guid patient, int limit, CancellationToken ct) =>
+        db.QueryAsync($"""
+            SELECT {VersionColumns} FROM orders.nutrition_request_version v
+            WHERE v.patient_id = @p AND {CurrentVersionCondition}
+              AND EXISTS (SELECT 1 FROM orders.nutrition_request_acceptance a WHERE a.tenant_id = v.tenant_id AND a.nutrition_request_id = v.nutrition_request_id)
+            ORDER BY v.finalized_at DESC, v.id
+            LIMIT @limit
+            """, MapVersion, ct, ("p", patient), ("limit", limit));
+
+    // ---- 取消の確かめ（nutrition-records.md 5.5） ----
+
+    private const string CancellationAckColumns = "nutrition_request_id, patient_id, acked_by, acked_at, ack_request_id";
+
+    private static NutritionCancellationAckRow MapCancellationAck(DbDataReader r) =>
+        new(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetFieldValue<DateTimeOffset>(3), r.GetGuid(4));
+
+    public async Task<NutritionCancellationAckRow?> CancellationAckAsync(Guid request, CancellationToken ct) =>
+        (await db.QueryAsync($"SELECT {CancellationAckColumns} FROM orders.nutrition_request_cancellation_ack WHERE nutrition_request_id = @o", MapCancellationAck, ct,
+            ("o", request))).SingleOrDefault();
+
+    public Task<List<NutritionCancellationAckRow>> CancellationAcksAsync(IReadOnlyCollection<Guid> requests, CancellationToken ct) =>
+        db.QueryAsync($"SELECT {CancellationAckColumns} FROM orders.nutrition_request_cancellation_ack WHERE nutrition_request_id = ANY(@o)", MapCancellationAck, ct,
+            ("o", requests.Distinct().ToArray()));
+
+    /// <summary>同じ職員の同じ requestId の取消の確かめ（UNIQUE (tenant_id, acked_by, ack_request_id) で1つに決まる）。</summary>
+    public async Task<NutritionCancellationAckRow?> CancellationAckByRequestAsync(Guid ackedBy, Guid requestId, CancellationToken ct) =>
+        (await db.QueryAsync($"SELECT {CancellationAckColumns} FROM orders.nutrition_request_cancellation_ack WHERE acked_by = @b AND ack_request_id = @q",
+            MapCancellationAck, ct, ("b", ackedBy), ("q", requestId))).SingleOrDefault();
+
+    public Task InsertCancellationAckAsync(NutritionRequestRow request, Guid requestId, CancellationToken ct) =>
+        db.ExecAsync("""
+            INSERT INTO orders.nutrition_request_cancellation_ack (tenant_id, nutrition_request_id, patient_id, acked_by, acked_at, ack_request_id)
+            VALUES (@t, @o, @p, @by, now(), @q)
+            """, ct, ("t", TenantId), ("o", request.Id), ("p", request.PatientId), ("by", CurrentStaff.Value), ("q", requestId));
 
     // ---- 書き込み ----
 

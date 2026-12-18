@@ -108,6 +108,9 @@ internal static class DatabasePrivilegeManifest
         // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["records.record_voiding"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["records.record_draft_discard"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // 栄養指導の記録の既読と取消の確かめ（#538、docs/specs/nutrition-records.md 5.1・5.4）。追記だけ。
+        ["records.nutrition_record_read"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["records.nutrition_record_void_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #531（docs/specs/preinterview.md 5.1節、ADR-0043）。予診の4つの表は追記だけ（SELECT・INSERT）。測定の項目は UPDATE まで（名前・範囲・順・有効）、
         // 項目の変更の履歴は追記だけ。DELETE はどの表にも与えない。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["records.measurement_item"] = new(["SELECT", "INSERT", "UPDATE"]),
@@ -182,6 +185,8 @@ internal static class DatabasePrivilegeManifest
         ["orders.nutrition_request_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.nutrition_request_cancellation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.nutrition_request_acceptance"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // 受け付けた後に取消した依頼の取消の確かめ（#538、docs/specs/nutrition-records.md 5.5）。追記だけ。
+        ["orders.nutrition_request_cancellation_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.lab_result_import_rejection"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #539（docs/specs/next-visit-guide.md 5節）。目安と目安の版は追記だけ。設定の表は #534 の行（上）を共有する。性格の正本は DatabasePrivilegeRules で、ここはその写し。
         ["orders.next_visit_guide"] = new(["SELECT", "INSERT"], [Finalized, Retention]),

@@ -271,6 +271,14 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
         ["records.record_voiding.voided_version_id"] = "書き出さない", ["records.record_voiding.voided_version_number"] = "一致",
         ["records.record_voiding.reason"] = "一致", ["records.record_voiding.voided_by"] = "一致",
         ["records.record_voiding.voided_at"] = "一致", ["records.record_voiding.void_request_id"] = "書き出さない",
+        // 栄養指導の記録（#538）：FHIR の往復変換の読みは医師の SOAP だけを返す（nutrition-records.md 4.3 の表の IFhirInterchangeRecordReads・範囲の外。
+        // 変換は往復変換のチケットで足す。同 15節）。種類の列は医師の SOAP では NULL で、栄養指導の記録の版の列も医師の SOAP では NULL（版のトリガー）
+        ["records.clinical_record.nutrition_request_id"] = "書き出さない（栄養指導の記録だけの列。#538）",
+        ["records.clinical_record.nutrition_requested_by"] = "書き出さない（栄養指導の記録だけの列。#538）",
+        ["records.record_version.guidance_minutes"] = "書き出さない（栄養指導の記録だけの列。#538）",
+        ["records.record_version.guidance_form"] = "書き出さない（栄養指導の記録だけの列。#538）",
+        ["records.nutrition_record_read.*"] = "書き出さない（栄養指導の記録の既読。#538）",
+        ["records.nutrition_record_void_ack.*"] = "書き出さない（栄養指導の記録の取消の確かめ。#538）",
         // 下書き（確定した記録でない）
         ["records.record_draft.*"] = "書き出さない",
         ["records.record_draft_discard.*"] = "書き出さない",
