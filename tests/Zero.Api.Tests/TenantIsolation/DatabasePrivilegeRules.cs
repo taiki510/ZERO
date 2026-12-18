@@ -147,6 +147,11 @@ internal static class DatabasePrivilegeRules
             ["orders.nutrition_request_version"] = ["finalized", "retention"],
             ["orders.nutrition_request_cancellation"] = ["finalized", "retention"],
             ["orders.nutrition_request_acceptance"] = ["finalized", "retention"],
+            // 栄養指導の記録（#538、docs/specs/nutrition-records.md 5.4・5.5・表の一覧、ADR-0053）。依頼した医師の既読・読んだ記録の取消の知らせの確かめ・
+            // 受け付けた依頼の取消の確かめは追記だけ（SELECT・INSERT だけ。確定版・保存期間あり）。起動時の確かめの一覧 RecordsModule.AppendOnlyTables・OrdersModule.AppendOnlyTables と同じ。
+            ["records.nutrition_record_read"] = ["finalized", "retention"],
+            ["records.nutrition_record_void_ack"] = ["finalized", "retention"],
+            ["orders.nutrition_request_cancellation_ack"] = ["finalized", "retention"],
             // 次回の目安（#539、docs/specs/next-visit-guide.md 5節、ADR-0051）。目安と目安の版は追記だけ（検査の指示・栄養指導の依頼と同じ）。
             ["orders.next_visit_guide"] = ["finalized", "retention"],
             ["orders.next_visit_guide_version"] = ["finalized", "retention"],
