@@ -270,7 +270,7 @@ BL-4 では、ORCA の部品のうち、応答の `Api_Result` を部品の結�
   7a. 送る前の確かめ（3節の7。来院の送信の手順5a と同じ形）：`preList` を持っていなければ、トランザクションを取り消して抜け、トランザクションの外で `FindMedicalDataAsync`（結び付けの患者番号・診療日・診療科）を呼ぶ。`Unknown` なら 503 `receipt-medical-data-list-unavailable`。読めたら `PreSendList` を持ってトランザクション1をはじめから入り直す（手順1〜7をもう一度通す。抜けている間に取消・送信・結び付けの付け替えが起きても、入り直しで止まる）。`preList` を持っていれば、返った中途データのうち、この医療機関の中途データの送信の結果（`external_data_ref`）に載っていないものが1つでもあれば 409 `receipt-medical-data-exists`（件数だけを返す。相手の識別子・患者の情報は返さない）。どれも何も書かない。
   8. `IEncounterPrescriptionContents.ListCurrentFinalizedAsync` で確定した処方を読み、4.4 で行ごとに送る量を決める。請求用コードのない行は 409 `drug-claim-code-missing`、変換できない行は 409 `dose-not-convertible`（どちらもすべての当たった行をまとめて返す）。BL-4b の後は病名も読む（11節）：`IEncounterDiseasesForBilling.ListAsync` が返す版（その受付で確定した、病名ごとの最新の版）をすべて明細にする。返った版の患者が受付の患者と違えば送らずに 500（diseases.md 4.3）。`IsCurrent` では選ばない（diseases.md 12節の未決3。#467 で決めた）。病名が50を超えれば 409 `medical-data-too-large`。手順9の「送るものがない」は、処方の明細も病名もないとき。下見の応答は `drugs` と並べて `diseases`（各行に `versionId`・`claimCode`・`coded`・`name`・修飾語・開始日・疑い・主病・転帰と、版の変わり方 `changeKind`）を返す。
   9. 明細が1つもなければ 409 `medical-data-empty`（送るものがない。医事職員はレセコンで直接入れる）。
-  10. `submission`（`owner` は今の持ち主の設定ではなく `visit_link.owner` を写す）と明細の行と試行1を足す。受付が `examination_finished` なら `IEncounterProgress.BillingSubmittedAsync`（「会計待ち」へ。`receipt_system` の受付はここで初めて進む。`awaiting_billing` なら呼ばない）。監査 `billing_link.medical_data_submitted`（受付・患者・明細の件数）を積み、コミットする。
+  10. `submission`（`owner` は今の持ち主の設定ではなく `visit_link.owner` を写す）と明細の行と試行1を足す。受付が `examination_finished` なら `IEncounterProgress.BillingSubmittedAsync`（「会計待ち」へ。`receipt_system` の受付はここで初めて進む。`awaiting_billing` なら呼ばない）。監査 `billing_link.medical_data_submitted`（患者と送信の ID。監査の行は中身・件数の列を持たない。明細の件数は送信の行の列が持つ。#543 の設計で実装に合わせて直した）を積み、コミットする。
 - トランザクションの外：`SubmitMedicalDataAsync`（時間の上限は来院の送信と同じ。部品が投げた例外は `unknown`）。
 - トランザクション2：結果の行と監査を書いてコミットする。
 - その後：6.6 の「会計待ち」の印。
@@ -471,7 +471,8 @@ ADR-0058 を書いた。外部へ送る中身の範囲と送るきっかけの�
 | `lab_item_count` | `integer` | NULL 可。`CHECK ((kind = 'medical_data' OR lab_item_count IS NULL) AND (lab_item_count IS NULL OR lab_item_count >= 0))` |
 | `nutrition_item_count` | `integer` | 同じ形 |
 
-- NULL は「この節より前に送った中途データ」（検査・栄養指導を送る前）。新しい中途データの行の必須は、既存の NOT VALID の CHECK `ck_submission_new_visit_registration_required` に `AND (kind <> 'medical_data' OR (lab_item_count IS NOT NULL AND nutrition_item_count IS NOT NULL))` を足して作り直す（NOT VALID の CHECK は1つにまとめる #427 の決まり。BL-5 12.13 の5 と同じ手順）。
+- 2列は、NULL か非NULL かをそろえる：`CHECK ((lab_item_count IS NULL) = (nutrition_item_count IS NULL))`（既存の行は両方 NULL なので、NOT VALID にせず検証して付ける）。
+- NULL は「この節より前に送った中途データ」（検査・栄養指導を送る前）。**新しい中途データの行の必須は DB の CHECK にせず、アプリが必ず入れる**（`manual_resolution.disease_versions` と同じ形。C# の書く口は件数を null にできない `int` で受け、新しい行の件数が非NULL であることを LN-09 で確かめる）。NOT VALID の CHECK `ck_submission_new_visit_registration_required` には足さない。理由：書き出しの `BillingLinkPortability.CountLegacySubmissionsAsync` はこの CHECK の式をカタログから読み、式が偽の行が1件でもあれば書き出し全体を `billing_link.legacy_submission_present` で断る（`tenant-export.md` 14.2 の A）。足すと、#543 の前に中途データを送った医療機関の書き出しがすべて止まり、取り込みでも前の版の書き出しにある中途データの行（件数 NULL）が INSERT で拒まれる。件数 NULL の行は「比べない」に倒れる（12.7 の2）ので、アプリの誤りで新しい行に NULL が入ると印が出なくなる。この危険は、書く口の型（null にできない）と LN-09 の試験で塞ぐ（#543 のコードレビュー M1 の案 (a)）。
 - `ck_submission_medical_data_items` を置き換える：`CHECK (kind <> 'medical_data' OR (drug_item_count IS NOT NULL AND disease_item_count IS NOT NULL AND drug_item_count + disease_item_count + COALESCE(lab_item_count, 0) + COALESCE(nutrition_item_count, 0) >= 1))`（検査か栄養指導だけの中途データを許す。`COALESCE` で NULL の素通りを作らない）。
 - 件数と明細の行の数が合うことは、アプリが書くときに確かめ、試験で見る（4.1 と同じ）。
 
@@ -518,13 +519,14 @@ ADR-0058 を書いた。外部へ送る中身の範囲と送るきっかけの�
 
 | 口 | 定める・実装する | 中身 |
 | --- | --- | --- |
-| `IEncounterLabOrdersForBilling`（新） | Orders・Orders | `ListAsync(EncounterId)` → `EncounterLabOrdersForBilling(SameDay, DueFromEarlier, NutritionRequestsAwaitingRecord)`。`SameDay`：その受付で出した、検査の日が「当日」で確定して取消していない指示の今の版（`FinalizedLabOrderForBilling(LabOrderId, LabOrderVersionId, PatientId, EncounterId, string Destination, Items)`、行は `(OrderItemNo, LabTestCode, TestName, string? ClaimCode)`。請求用コードは行が指す版の値、ない版は null）。`DueFromEarlier`：前の受付で出た「次回の受診時」「日付」の指示で、指示メモ 3.2 の規則でこの受付に当たり、結果のないもの（指示の日・指示した医師・検査の名前だけ。7.4 の「本日の検査」と同じ照会）。`NutritionRequestsAwaitingRecord`：その受付で出した、確定して取消していない栄養指導の依頼のうち、生きている確定した記録が結び付いていないものの数（`INutritionRecordFacts.GetByRequestsAsync` で決める。依存の向き Records ← Orders のとおり） |
-| 同上 | 同上 | `GetFactsManyAsync(IReadOnlyCollection<EncounterId>)` → 受付ごとに `EncounterLabOrderFacts(CurrentSameDayVersions, CancelledSameDayVersions, LastChangedAt?)`。「当日」の指示の今の確定版の ID の集まり（取消を除く）と、取消した「当日」の指示の確定版の ID の集まり、最後の確定・取消の時刻（示すためだけ）。指示のない受付も空の集まりで返す |
+| `IEncounterLabOrdersForBilling`（新） | Orders・Orders | `ListAsync(EncounterId)` → `EncounterLabOrdersForBilling(SameDay, DueFromEarlier, NutritionRequestsAwaitingRecord)`。`SameDay`：その受付で出した、検査の日が「当日」で確定して取消していない指示の今の版（`FinalizedLabOrderForBilling(LabOrderId, LabOrderVersionId, PatientId, EncounterId, string Destination, Items)`、行は `(OrderItemNo, LabTestCode, TestName, string? ClaimCode)`。請求用コードは行が指す版の値、ない版は null）。`DueFromEarlier`：前の受付で出た「次回の受診時」「日付」の指示で、指示メモ 3.2 の規則でこの受付に当たり、結果のないもの（`LabOrderDueForBilling(LabOrderId, PatientId, EncounterId OrderEncounterId, 指示の日, 指示した医師, 検査の名前)`。7.4 の「本日の検査」と同じ照会で、**この受付の患者の指示だけ**を返す。前回の受診日も、この受付の患者の受付から決める）。`NutritionRequestsAwaitingRecord`：その受付で出した、確定して取消していない栄養指導の依頼のうち、生きている確定した記録が結び付いていないものの数（`INutritionRecordFacts.GetByRequestsAsync` で決める。依存の向き Records ← Orders のとおり） |
+| 同上 | 同上 | `GetFactsManyAsync(IReadOnlyCollection<EncounterId>)` → 受付ごとに `EncounterLabOrderFacts(CurrentSameDayVersions, CancelledSameDayVersions, LastChangedAt?)`。「当日」の指示の今の確定版の ID の集まり（取消を除く）と、取消した「当日」の指示の**すべての**確定版の ID の集まり（最後の版だけでなく。今は訂正がなく版1だけ。12.7 の7）、最後の確定・取消の時刻（示すためだけ）。指示のない受付も空の集まりで返す |
 | `INutritionRecordFacts`（既存に足す） | Records・Records | `ListForBillingAsync(EncounterId)` → `EncounterNutritionRecordsForBilling(Finalized, OpenDraftCount, OpenDraftAuthors)`。`Finalized`：その受付の、確定した版があり取消していない栄養指導の記録の今の版（`FinalizedNutritionRecordForBilling(RecordId, RecordVersionId, int VersionNumber, PatientId, EncounterId, DateTimeOffset ClinicalAt, int GuidanceMinutes, GuidanceForm Form, NutritionRequestRef? Request, StaffId Author)`）。`OpenDraftCount`：確定も破棄もしていない栄養指導の下書きの数（版1の下書きと訂正の下書きの両方）。`OpenDraftAuthors`：その書き手（409 の本文に使う） |
 | 同上 | 同上 | `GetEncounterFactsManyAsync(IReadOnlyCollection<EncounterId>)` → 受付ごとに `EncounterNutritionRecordFacts(CurrentVersions, VoidedRecords, LastChangedAt?)`。生きている確定した記録の今の版の ID の集まり、取消した記録の ID の集まり、最後の確定・取消の時刻（示すためだけ） |
 
-- 返った指示・記録の患者・受付が送る受付のものと違えば、送らずに 500（起きないはずの不整合。病名の 6.1 の手順8 と同じ）。
-- 栄養記録メモ 4.3 の表の `IEncounterRecordFacts` の行は「数えない」のまま（12.3 の8）。
+- 返った指示・記録の患者・受付が送る受付のものと違えば、送らずに 500（起きないはずの不整合。病名の 6.1 の手順8 と同じ）。`SameDay`・`Finalized` は患者と受付の両方を照らす。`DueFromEarlier` はもともと別の受付の指示なので、**患者だけ**を照らす（`PatientId` が送る受付の患者と違えば 500。下見でも同じ。`OrderEncounterId` が送る受付と同じなら、当日の扱いと食い違うので同じく 500）。まとめ読み（`…ManyAsync`）は、返った受付の ID ごとに組を作り、頼んでいない受付の ID が返れば 500（並びの順に頼らない）。
+- 栄養記録メモ 4.3 の表の `IEncounterRecordFacts` の行は「数えない」のまま（12.3 の8）。新しい `INutritionRecordFacts.ListForBillingAsync`・`GetEncounterFactsManyAsync` は種類で分ける新しい読みなので、同じ表に「栄養指導だけを数える」行として足す（実装の PR。12.15。HZ-519 の「表にない場所が後から足されたとき」に当てる）。医師の記録が混ざらないことは LN-04 で確かめる。
+- 口の名前：`IEncounterLabOrdersForBilling.ListAsync` が栄養指導の依頼の数も返すのは、どちらも Orders が持つ指示を1回の読みで返すため。名前から読みにくいので、実装の PR で `IEncounterOrdersForBilling` に広げるか依頼の数を別の口に分けるかを決める（コードレビューの R3。関連する次の変更で）。
 - 依存の向き（`Kernel ← … ← Reception ← Records ← Orders ← BillingLink`）は変えない。Orders・Records が自分で定めて自分で実装する口なので、起動時の登録の確かめは足さない（`IEncounterPrescriptionContents` と同じ）。
 
 ### 12.6 送信の手順（6.1 に足すこと）
@@ -538,7 +540,7 @@ ADR-0058 を書いた。外部へ送る中身の範囲と送るきっかけの�
   - 明細の数の上限：検査 200 行・栄養指導 20 件を超えれば 409 `medical-data-too-large`（病名の50と同じ符号）。
   - 処方・病名・検査・栄養指導の明細は、同じトランザクションの中の読みから作る。どれかで止まれば何も書かない。確かめの順は処方（今の `drug-claim-code-missing`・`dose-not-convertible`）→ 病名 → 検査（`lab-claim-code-missing`）→ 栄養指導の上限で、先に当たった 409 を返す（それぞれ、その種類の当たった行をすべて返す）。
 - 手順9（送るものがない）：処方・病名・検査・栄養指導のどれの明細もないとき 409 `medical-data-empty`。
-- 手順10（書く）：送信の行に `lab_item_count`・`nutrition_item_count`（0 を含む）を入れ、明細の行を同じトランザクションで足す。監査 `billing_link.medical_data_submitted` の件数に検査・栄養指導を足す（中身は入れない）。
+- 手順10（書く）：送信の行に `lab_item_count`・`nutrition_item_count`（0 を含む。必ず入れる。12.4）を入れ、明細の行を同じトランザクションで足す。監査 `billing_link.medical_data_submitted` の行は変えない（患者と送信の ID だけ。件数は送信の行の列が持つ）。
 - 送り直し（6.2）・同じ世代の送り直しの確かめ（BL-5 12.4）・新しい世代（BL-5 12.4。手順3〜10 を通り、指示と記録を読み直す）は、この節の部分も含めて行う。
 - 自動の送信（BL-8）：手順の中心が同じなので、`open-nutrition-record-drafts`・`lab-claim-code-missing` は `billing-automation.md` 8.3 の「ほかの 409」（`blocked`）に入る。
 
@@ -546,9 +548,10 @@ ADR-0058 を書いた。外部へ送る中身の範囲と送るきっかけの�
 
 - `labs`：送る検査（指示の ID・版の ID・行番号・検査の名前・請求用コード・外注か院内か）。止まる理由（`lab-claim-code-missing` と当たった行）。
 - `nutrition`：送る栄養指導（指導の日時・時間（分）・形・依頼の有無・記録した職員の表示名・版の番号）。中身は返さない。下書きがあれば止まる理由（`open-nutrition-record-drafts` と件数・書き手）。
-- `labsNotSent`：`DueFromEarlier`（前の受付で出た、この受付に当たる検査。指示の日・指示した医師・検査の名前）。「ZERO からは送らない。採ったならレセコンで入れる」と示すため（文言は画面設計担当）。
+- `labsNotSent`：`DueFromEarlier`（前の受付で出た、この受付の患者の、この受付に当たる検査。指示の日・指示した医師・検査の名前）。「ZERO からは送らない。採ったならレセコンで入れる」と示すため（文言は画面設計担当）。患者の照らしは 12.5 のとおり。
 - `nutritionRequestsAwaitingRecord`：この受付の依頼で、記録がまだないものの数（送った後に記録が確定すると印が付くことを、送る前に気づかせるため）。止めない。
-- 権限・閲覧の監査は今の下見のまま（`billing.operate.view`）。検査の名前・指導の時間と形は、処方の薬の名前と同じく下見で見せてよい範囲とする。栄養指導の記録の中身は REQ-701 で医事職員が見ないので返さない。
+- 権限・閲覧の監査は今の下見のまま（`billing.operate.view`。`PermissionTable` で医師・看護師は閲、医事職員は○、管理栄養士・管理者は×）。下見で見せてよい範囲は、処方の薬の名前と同じく、送る検査（`labs`）・送らない前の受付の検査（`labsNotSent`。この受付の患者の指示だけ）の検査の名前・指示の日・指示した医師、栄養指導の実施の事実（`nutrition`。日時・時間・形・依頼の有無・書き手の表示名）、409 `open-nutrition-record-drafts` の件数と書き手の表示名とする。栄養指導の記録の中身は REQ-701 で医事職員が見ないので返さない。`labsNotSent` は、医事職員が検査の名前を見る新しい道（今まで受付一覧では件数だけ。指示メモ 6.6）で、照らす範囲が1つの受付から患者の受付全体に広がるので、患者の絞りを LN-15 と壊す確かめ (4) で確かめる。
+- REQ-701 の表（`docs/requirements/common.md`）に、病名の行の「×（会計連携の下見で、送る病名だけを見る）」と同じ形で、医事職員の見る範囲を足す（実装の PR。12.15）：検査の指示を見る行（今は確定の行だけ）を足し、医事職員は「×（会計連携の下見で、送る当日の検査と、この受付に当たる前の受付の検査の名前だけを見る）」、栄養指導の記録の行は今の「×」に「（会計連携の下見で、実施の事実（日時・時間・形・依頼の有無・書き手）だけを見る。中身は見ない）」を添える。
 
 ### 12.7 送った後に変わった印（BL-5 12.3 に足す）
 
@@ -559,17 +562,19 @@ ADR-0058 を書いた。外部へ送る中身の範囲と送るきっかけの�
 
 1. 基準 M・記録の基準 R・印を考える受付は BL-5 12.3 のまま。来院だけを送った受付では、この2つの部分を比べない（処方と同じ。レセコンに ZERO の中途データがないため）。
 2. M の `lab_item_count` が NULL（この節より前に送った）なら検査の部分を、`nutrition_item_count` が NULL なら栄養指導の部分を比べない（BL-5 12.8 の「病名の明細がまだ送られないなら病名の部分を比べない」と同じ）。
-3. 12.5 の「レセコンで直した」の記録（BL-5 12.5）があれば、その写し（`lab_order_versions`・`nutrition_record_versions`）と比べる。最後の記録の写しが NULL（この節より前の記録）なら、その部分は M の明細と比べる（2 に当たれば比べない）。
+3. 12.5 の「レセコンで直した」の記録（BL-5 12.5）があれば、その写し（`lab_order_versions`・`nutrition_record_versions`）と比べる。最後の記録の写しが NULL（この節より前の記録）なら、その部分は M の明細と比べる（2 に当たれば比べない）。**2 と 3 の順**：比べる相手は、(i) 最後の「直した」の写しが非NULL ならその写し、(ii) でなければ M の件数が非NULL なら M の明細、(iii) どちらでもなければ比べない、の順で決める。M の件数が NULL（古い）でも、その後の「直した」の記録が写しを持てば、その写しと比べる（写しは、その時点で医事職員がレセコンと合わせた集まりなので）。LN-08 で確かめる。
 4. 集まりが違えば「変わった」。`changedAfterSubmission.parts` に `lab_orders`・`nutrition` を足す。`lastChangedAt` は今の部分の最後の時刻の大きい方（示すためだけ）。
 5. **不変条件**（試験で確かめる）：送った検査の明細の版の集まり＝送った時点の `CurrentSameDayVersions`、送った栄養指導の明細の版の集まり＝送った時点の `CurrentVersions`。どちらも手順8 が今の集まりをすべて明細にし、明細にできない行が1つでもあれば送らないことで成り立つ。
 6. 時計の前後に頼らない：比べるのは版の ID の集まりだけで、送信の `requested_at` と、指示の確定・取消や記録の `clinical_at`・確定・取消の時刻（どれも別々のトランザクションの `now()`）を比べない（`lessons.md`）。送信のトランザクション1は受付の行をロックして読み、版・取消の表は追記だけなので、ロックの前に始まり後にコミットした確定・取消も、後の読みで必ず集まりの違いとして見える。
-7. 印になる操作：当日の指示の取消（指示メモ 6.4）、記録の確定（送った後の新しい記録）・訂正（新しい版）・取消（栄養記録メモ 6.4）、受付の状態の手での戻し（ADR-0055）の後に足した当日の指示。検査の指示の訂正（版2。指示メモ 3.5）を足したときも、版の ID が変わるので印になる（作り直さない）。「次回の受診時」「日付」の指示の確定・取消は、送らないので印にならない。
+7. 印になる操作：当日の指示の取消（指示メモ 6.4）、記録の確定（送った後の新しい記録）・訂正（新しい版）・取消（栄養記録メモ 6.4）、受付の状態の手での戻し（ADR-0055）の後に足した当日の指示。検査の指示の訂正（版2。指示メモ 3.5）は今はない（`ck_lab_order_draft_version_number`）。訂正を足すチケットで、当日でなくなった版（訂正で検査の日を「当日」から「次回の受診時」に変えた）と、訂正の後に取消した指示の古い版（送った版1）を、12.8 の「送り直すものなし」と `CancelledSameDayVersions` の扱いに足す（今の形のままだと、送った版1が取消の集まりにも今の集まりにも入らず、削除の後に `medical-data-empty` で送り直せない。12.17 の7）。印そのものは版の ID が変われば出る。「次回の受診時」「日付」の指示の確定・取消は、送らないので印にならない。
 8. 印を出す口：受付一覧と画面B（BL-5 12.3 の4）。受付一覧は受付ごとに呼ばず、まとめて読む口（12.5 の `…ManyAsync`）を使う。
 
 ### 12.8 削除と送り直し（BL-5 12.4・12.5 に足す）
 
 - 新しい世代は手順8 を通り直すので、取消した当日の指示・取消した栄養指導の記録は入らず、新しく確定した記録・訂正した版が入る。
 - 「送り直すものなし」の判定（BL-5 12.4 の #540・#470 の変更の続き）を広げる：**今の処方も、受付の病名（取消を除く）も、当日の検査の指示の今の版も、生きている確定した栄養指導の記録もなく、送った明細が1件以上あり、送った処方の明細の版がすべて取消した処方の版で、送った病名の明細の版がすべて取消した病名の版で、送った検査の明細の版がすべて取消した当日の指示の版（`CancelledSameDayVersions`）で、送った栄養指導の明細の記録がすべて取消した記録（`VoidedRecords`）のとき真**。削除を受けるかの判定（BL-5 12.4）と 12.5 の `resend-required` が同じ判定を使う（今の1つの判定を広げ、写さない）。符号 `no-prescriptions-to-resend` は今のまま。
+- **削除を受ける前提も広げる**：削除の確かめ（`CorrectionOperations.cs` の削除の口。今は「今の処方の版が0で、受付の病名も0で、『送り直すものなし』でなければ 409 `no-prescriptions-to-resend`」）の手前の前提を、「**今の処方も、受付の病名（取消を除く）も、当日の検査の指示の今の版も、生きている確定した栄養指導の記録もなく**、『送り直すものなし』でもなければ 409」に広げる（BL-5 12.4 の「受付に ZERO の処方（いまの版）が1つもなく、病名もなければ 409」の前提を、この節で検査・栄養指導まで広げたと読む）。広げないと、検査か栄養指導だけの中途データの中身が変わった受付や、処方を全部取消して栄養指導の記録が残る受付で、印が出るのに削除が 409 になり、ZERO の中にある正しい明細を送り直せない（#543 のコードレビュー M2）。409 の案内の文も「送り直す処方・病名・検査・栄養指導がない」に直す（画面の文言は画面設計担当）。
+- 「送り直すものなし」の判定を呼ぶ3か所（削除の確かめ・下見と状態の `resendRequired`・「直した」の確かめ）が、同じ広げた判定と、同じ今の集まり（12.5 の `GetFactsManyAsync`・`GetEncounterFactsManyAsync` か受付ごとの読み）を使うことを、実装の PR で照らす。
 - 「レセコンで直した」（`fixed_at_receipt`）を記録するときは、その時点の `CurrentSameDayVersions`・`CurrentVersions` を写しに入れる。
 
 ### 12.9 部品の口と模擬の相手（5節に足す）
@@ -580,7 +585,7 @@ public sealed record ReceiptMedicalDataSubmission(
     IReadOnlyList<MedicalDataLabItem> Labs, IReadOnlyList<MedicalDataNutritionItem> Nutrition);
 ```
 
-- 部品の約束：検査は請求用コード・外注か院内かをそのまま項目に入れ、点数・判断料・採血料を足さない（算定はレセコン）。栄養指導は実施の事実だけを相手の形に表し（ORCA ではコメントの項目などを M4 で決める）、**算定の項目を選ばない**。表せない明細は `Rejected(item-not-representable)` を返し、黙って落とす・別の項目にしない（5節の C15 と同じ）。部品は入力と応答の本文をログに出さない（今の決まり）。
+- 部品の約束：検査は請求用コード・外注か院内かをそのまま項目に入れ、点数・判断料・採血料を足さない（算定はレセコン）。栄養指導は実施の事実だけを相手の形に表し（ORCA ではコメントの項目などを M4 で決める）、**算定の項目を選ばない**。表せない明細は `Rejected(item-not-representable)` を返し、黙って落とす・別の項目にしない（5節の C15 と同じ）。部品は入力と応答の本文をログに出さない（今の決まり）。明細の ZERO の内部の ID（`lab_order_id`・`lab_order_version_id`・`record_id`・`record_version_id`・`recorded_by`・`nutrition_request_id`）は、台帳での照合と印のために持つもので、相手（レセコン）の項目に入れない。入れる要があると M4 の ORCA の部品の設計で分かったら、何のためかを書いて決める（セキュリティの R1）。
 - `partial_registered` の値 `drugs` は「診療行為の部分（薬・検査・栄養指導）だけが残った」の意味で使う（ORCA の `21`。値の名前は変えない。画面の文言は画面設計担当）。
 - 模擬の相手：記憶に検査・栄養指導の明細を型のまま持つ。C15 を「検査・栄養指導の明細も送った値のまま届く。栄養指導の明細に算定の項目がない」に広げる。C18「検査か栄養指導だけの中途データ（薬・病名なし）を受け付ける」を足す。M4 の ORCA の部品の受入条件に含める。
 
@@ -588,27 +593,28 @@ public sealed record ReceiptMedicalDataSubmission(
 
 #609 の方針と `tenant-export.md` 20.2 の A に従い、**実装の PR で範囲に入れる**（形の版を、実装の時点の main の版の次に上げる）。
 
-- 書き出す：`billing_link/submission_lab_item.ndjson`・`submission_nutrition_item.ndjson`（項目は表の列の lowerCamelCase）、`submission` の `labItemCount`・`nutritionItemCount`、`manual_resolution` の `labOrderVersions`・`nutritionRecordVersions`。前の版の書き出しは、件数・写しを NULL（この節より前の行）として読み、新しい明細を0件として読む。前の版を名乗りながらこれらを持つ書き出しは拒む。
+- 書き出す：`billing_link/submission_lab_item.ndjson`・`submission_nutrition_item.ndjson`（項目は表の列の lowerCamelCase）、`submission` の `labItemCount`・`nutritionItemCount`、`manual_resolution` の `labOrderVersions`・`nutritionRecordVersions`。前の版の書き出しは、件数・写しを NULL（この節より前の行）として読み、新しい明細を0件として読む。前の版を名乗りながらこれらを持つ書き出しは拒む。新しい版の書き出しでも、#543 の前に送った中途データの行は件数 NULL のまま書き出し、NULL のまま取り込む（件数の必須を NOT VALID の CHECK に入れないので、`billing_link.legacy_submission_present` にも取り込みの INSERT の拒否にも当たらない。12.4）。件数 NULL の行は、2列がそろって NULL で、その送信を指す検査・栄養指導の明細の行が0件であることを確かめる（違えば `billing_link.lab_item_mismatch`）。`tenant-export.md` 14.2 の「M2.5 の形の送信の行」の対象は変えない。
 - 取り込みの確かめ（`tenant-export.md` 15.5 の (C) と同じ形。lessons の「書き出し・取り込みの範囲に表を足すときは元の入口の検査を照らす」）：
   - `submission_lab_item`：版が見え、版の指示が `labOrderId`、**指示の患者・受付が送信の `patientId`・`encounterId` と同じ**、指示の検査の日が「当日」、版の中身に `orderItemNo` の行があり、検査の符号・名前・外注か院内か・行が指す版の請求用コードが送った値と同じ（Orders の取り込みの確かめの口に足す）。見えない版は `reference.missing`、違えば `billing_link.lab_item_mismatch`。
-  - `submission_nutrition_item`：記録が見え、種類が `nutrition_guidance`、**記録の患者・受付が送信の患者・受付と同じ**、版が記録の版で番号が同じ、`guidedAt`・時間・形・依頼・書き手が版・記録の行の事実と同じ（Records の取り込みの確かめの口に足す）。違えば `billing_link.nutrition_item_mismatch`。
+  - `submission_nutrition_item`：記録が見え、種類が `nutrition_guidance`、**記録の患者・受付が送信の患者・受付と同じ**、版が記録の版で番号が同じ、`guidedAt`・時間・形・依頼・書き手が版・記録の行の事実と同じ（Records の取り込みの確かめの口に足す）。見えない記録・版（別の医療機関のものを含む）は `reference.missing`、違えば `billing_link.nutrition_item_mismatch`。
   - 件数と明細の行の数、`item_no` の範囲・重なり、一意（同じ版の行・同じ記録の2行目は `value.duplicate`）は、元の入口と同じに確かめる。
+  - `manual_resolution` の `labOrderVersions`・`nutritionRecordVersions`（病名の `diseaseVersions` の確かめと同じ形。`tenant-export.md` 16.5 と、その試験の細工 (q5)・(p5)）：各版が見えること（見えない版は、別の医療機関の版を含めて `reference.missing`）。`labOrderVersions` の各版は、指示の患者・受付が「直した」の行の受付（とその患者）と同じで、検査の日が「当日」の指示の版であること。`nutritionRecordVersions` の各版は、種類が `nutrition_guidance` の記録の版で、記録の患者・受付が行の受付（とその患者）と同じであること。違えば `billing_link.lab_item_mismatch`・`billing_link.nutrition_item_mismatch`。写しの重なりは `value.duplicate`。写しは 12.7 の3 で今の集まりと比べるので、別の患者の版や今の集まりに合わせた細工が入ると、印が出続けるか、送った後の取消を見落とす（HZ-111）。
 - 取り込みに「時刻の前後」の規則を足さない（送信の時刻と記録・指示の確定の時刻を比べない。lessons）。
 
 ### 12.11 監査とログ
 
-- 監査の行は今の形（中身の列を持たない。REQ-704 の2）。`billing_link.medical_data_submitted` の件数（検査・栄養指導を足す）だけを足す。
+- 監査の行は変えない（中身・件数の列を持たない。REQ-704 の2。`billing_link.medical_data_submitted` は今のとおり患者と送信の ID だけ）。検査・栄養指導の件数は送信の行の列（12.4）が持つ。
 - ログに、検査の名前・請求用コード・栄養指導の時間・形・記録の ID を出さない（今の明細と同じ。MD-15 を広げる）。
 
 ### 12.12 失敗したとき
 
 | 場面 | 扱い |
 | --- | --- |
-| 当日の検査の行が古い版（請求用コードなし）を指す | 409 `lab-claim-code-missing`（当たった行をすべて返す）。何も書かない。医師が指示を取消して新しく出し直すか、医事職員がレセコンで入れる |
+| 当日の検査の行が古い版（請求用コードなし）を指す | 409 `lab-claim-code-missing`（当たった行をすべて返す）。何も書かない。案内は、医事職員がレセコンで入れる道を先に示す。医師が指示を取消して新しく出し直すのは、検体を外注へ出す前だけ（出した後に取消すと、検査会社が古い指示の ID で返す結果が取消した指示に結び付かず、手で結び付けるまで宙に浮く。`lab-results-import.md` 5.4。画面の文言は画面設計担当） |
 | 栄養指導の記録を書いている途中（下書き・訂正の下書き） | 409 `open-nutrition-record-drafts`（件数と書き手）。管理栄養士が確定か破棄をしてから送る |
 | 書き手の管理栄養士が不在で、下書きが残る | 送れない（処方の訂正の下書きと同じ。HZ-531 の型）。12.17 の3 |
 | 当たる受付で「次回の受診時」の検査を採った | 送らない。下見に `labsNotSent` で示し、医事職員がレセコンで入れる（ADR-0058 の決定1） |
-| 当日の検査を採らずに患者が帰った | 送る（確定した当日の指示を実施と読む【推測】）。医師が指示を取消すと「送った後に変わった」の印が付き、削除と新しい世代で直す |
+| 当日の検査を採らずに患者が帰った | 送る（確定した当日の指示を実施と読む【推測】）。医師が指示を取消すと「送った後に変わった」の印が付き、削除と新しい世代で直す。ただし取消せるのは指示を書いた医師だけ（指示メモ 6.4 の3）で、採っていないと知るのは看護師・医事職員である。その医師が不在のときは、レセコンで直して「レセコンで直した」を記録する道しかなく、ZERO には結果の来ない当日の指示が「指示済み」のまま残る（残る危険。12.14 の (a)。採らずに帰った当日の指示を見つける抽出は M5-08 の範囲で、今はない） |
 | 送った後に栄養指導の記録が確定・訂正・取消された | 印（`nutrition`）。削除と新しい世代で送り直す。会計確定の後は「レセコンで直した」を記録する（BL-5 12.5） |
 | 依頼はあるが、記録の前に送る | 送れる（止めない）。下見に `nutritionRequestsAwaitingRecord` を示す。後で記録が確定すると印が付く |
 | 医師の確定と同時に送る設定（BL-8）で、栄養指導の前に送られた | 指導の記録の確定で印が付き、削除と送り直しが要る。既定はこの設定を使わない（12.17 の4） |
@@ -620,26 +626,30 @@ public sealed record ReceiptMedicalDataSubmission(
 
 #### 12.13.1 受入テスト（qa が実装より先に書く元。実 DB。名前に `LN-xx` と受入条件を入れる）
 
-**重要な受入条件**（実装前の確かめで、受入テストに入っているかを見てほしいもの）：LN-01（当日だけを送り、「次回の受診時」を送らない）、LN-04（確定した栄養指導の記録だけを送り、中身・算定の項目を持たない）、LN-06（送った後の取消・訂正・新しい確定で印が出る、時計に頼らない）、LN-07（送り直しが取消・訂正を反映する）、LN-13（順番を変えても成り立つ）。
+**重要な受入条件**（実装前の確かめで、受入テストに入っているかを見てほしいもの）：LN-01（当日だけを送り、「次回の受診時」を送らない）、LN-04（確定した栄養指導の記録だけを送り、中身・算定の項目を持たない）、LN-06（送った後の取消・訂正・新しい確定で印が出る、時計に頼らない）、LN-07（送り直しが取消・訂正を反映する）、LN-13（順番を変えても成り立つ）、LN-15（別の患者・別の医療機関の指示・記録が混ざらない）。
+
+完了の定義の失敗の場合との対応：権限なし → LN-10。別の患者・別の医療機関 → LN-15（取り込みの細工は LN-12）。二重送信・途中で止まる → LN-16（同じ鍵の送り直し・同時の2つの送信は既存の `Issue430SendTests` の `MD12_the_same_idempotency_key_returns_the_current_state_and_a_different_key_is_409_already_submitted`・`MD12_two_sends_at_the_same_time_with_different_keys_make_one_submission_and_one_received_and_the_other_is_409` の守りを使い、検査・栄養指導の明細が二重にならないことを足す）。入力の誤り → LN-03・LN-05・LN-09。通信の途絶 → 既存の BL-4 の「不明」と照会（MD-07 など）をそのまま使う（中身の比べは 6.1 の残る見落としのまま。該当なしとしない）。
 
 | 番号 | 確かめること |
 | --- | --- |
 | LN-01 | 当日の確定した検査の指示が、行が指す版の請求用コード・名前・外注か院内かのまま明細になり、模擬の相手に同じ値で届く。**「次回の受診時」「日付」の指示は、指示を出した受付で送られない**（CASE-01 の D0 の形）。下書き・破棄・取消した指示は送られない。検査だけの受付（処方・病名なし）も送れる（`medical-data-empty` にならない）。送った明細の版の集まり＝送った時点の `CurrentSameDayVersions`（不変条件） |
 | LN-02 | 前の受付で出た「次回の受診時」の指示が当たる受付では、その検査は送られず、下見の `labsNotSent` に出る。結果が結び付いた指示は出ない。当たる受付を取り消しても、送った明細は変わらない |
 | LN-03 | 請求用コードのない版を指す当日の行を含む受付は 409 `lab-claim-code-missing` で、すべての当たった行が返り、台帳にも模擬の相手にも何も残らない。処方の `dose-not-convertible` と同時に当たると、先に処方の 409 が返り、やはり何も書かない（12.6 の確かめの順） |
-| LN-04 | 確定して取消していない栄養指導の記録の今の版が、指導の日時・時間・形・依頼の有無・書き手のまま明細になり、模擬の相手に届く。**明細・下見・模擬の相手のどこにも記録の4欄と算定の項目がない**。依頼のない記録も `nutrition_request_id` NULL で送られる。依頼だけ（記録なし）の受付では栄養指導は送られず、下見に `nutritionRequestsAwaitingRecord` が出る。取消した記録・訂正前の版は送られない。送った明細の版の集まり＝送った時点の `CurrentVersions`（不変条件） |
+| LN-04 | 確定して取消していない栄養指導の記録の今の版が、指導の日時・時間・形・依頼の有無・書き手のまま明細になり、模擬の相手に届く。**明細・下見・模擬の相手のどこにも記録の4欄と算定の項目がない**。依頼のない記録も `nutrition_request_id` NULL で送られる。依頼だけ（記録なし）の受付では栄養指導は送られず、下見に `nutritionRequestsAwaitingRecord` が出る。取消した記録・訂正前の版は送られない。同じ受付の医師の記録（確定した SOAP）は栄養指導の明細・下見・`CurrentVersions` に混ざらない（種類で分ける読み。HZ-519）。送った明細の版の集まり＝送った時点の `CurrentVersions`（不変条件） |
 | LN-05 | 栄養指導の記録の下書き（版1）・訂正の下書きがある受付は 409 `open-nutrition-record-drafts`（件数と書き手。中身・記録の ID なし）で何も書かない。破棄・確定の後は送れる。検査の指示・依頼の下書きは 409 `open-order-drafts` |
 | LN-06 | 印：送った後に、当日の指示の取消、栄養指導の記録の新しい確定・訂正・取消をそれぞれ行うと `parts` に `lab_orders`・`nutrition` が出る。「次回の受診時」の指示の確定・取消、栄養指導の依頼の確定・受け付けでは出ない。**時計の見落とし**：取消・確定のトランザクションを送信のトランザクション1より先に始め、送信のコミットの後にコミットしても印が出る（時刻で比べる変異で落ちる）。来院だけを送った受付では出ない。この節より前の中途データの行（件数 NULL）では、当日の指示・栄養指導があっても出ない |
-| LN-07 | 送り直し：中身が変わった後の同じ世代の送り直しは 409 `source-changed-since-submission` で模擬に届かない。削除 → 新しい世代で、取消した指示・記録が入らず、訂正した版・新しい記録が入る。当日の指示をすべて取消し、栄養指導の記録をすべて取消し、ほかの明細もない受付は「送り直すものなし」で削除を受け、削除の後は送り直しが要らない（12.8。判定から検査・栄養指導を外す変異で落ちる） |
-| LN-08 | 「レセコンで直した」：記録すると検査・栄養指導の部分の印も消え、さらに変われば戻る。写しが NULL の古い記録は M の明細と比べる |
-| LN-09 | DB：明細の表の CHECK（NULL を当てた行を含む。`send_trigger`・形・時間の範囲・書式・`item_no` の範囲）、来院の送信を指す明細、`ck_submission_medical_data_items` の置き換え（検査だけ・栄養指導だけの行は通り、全部0の行は拒む。件数 NULL の新しい中途データの行は NOT VALID の CHECK が拒む）、`manual_resolution` の写しの CHECK を所有者の接続で確かめる。`zero_app` は明細の表に UPDATE・DELETE できない |
+| LN-07 | 送り直し：中身が変わった後の同じ世代の送り直しは 409 `source-changed-since-submission` で模擬に届かない。削除 → 新しい世代で、取消した指示・記録が入らず、訂正した版・新しい記録が入る。当日の指示をすべて取消し、栄養指導の記録をすべて取消し、ほかの明細もない受付は「送り直すものなし」で削除を受け、削除の後は送り直しが要らない（12.8。判定から検査・栄養指導を外す変異で落ちる）。**削除の前提**（12.8）：(1) 検査か栄養指導だけの中途データ（処方・病名なし）を送った後に栄養指導の記録を訂正した受付で、削除が受けられ（409 `no-prescriptions-to-resend` にならない）、新しい世代で訂正した版が送られる。(2) 処方と栄養指導を送った後に処方を全部取消した受付で、削除が受けられ、削除の後の `resendRequired` が真で、新しい世代に栄養指導だけが入る（前提を広げない変異で落ちる） |
+| LN-08 | 「レセコンで直した」：記録すると検査・栄養指導の部分の印も消え、さらに変われば戻る。写しが NULL の古い記録は M の明細と比べる。M の件数が NULL（古い）で、その後の「直した」の記録が写しを持つときは、その写しと比べる（12.7 の3 の順。写しの後の当日の指示の取消で印が出る） |
+| LN-09 | DB：明細の表の CHECK（NULL を当てた行を含む。`send_trigger`・形・時間の範囲・書式・`item_no` の範囲）、来院の送信を指す明細、`ck_submission_medical_data_items` の置き換え（検査だけ・栄養指導だけの行は通り、全部0の行は拒む）、件数の2列の片方だけが NULL の行は拒む（両方 NULL の行は DB では通る。12.4）、`manual_resolution` の写しの CHECK を所有者の接続で確かめる。`zero_app` は明細の表に UPDATE・DELETE できない。アプリが書いた新しい中途データの行（処方だけ・検査だけ・栄養指導だけ・来院の後の新しい世代）は、件数の2列がどれも非NULL（0 を含む） |
 | LN-10 | 権限と見せる範囲：`billing.operate` のない職員は送信が 403、`billing.operate.view` のない職員は下見が 403。医事職員の下見に栄養指導の中身が出ない。ログ・監査に検査の名前・請求用コード・栄養指導の時間・形・記録の ID が出ない（ログの捕まえ） |
 | LN-11 | 組C の C15（広げたもの）・C18 |
-| LN-12 | 書き出し・取り込みの往復で明細・件数・写しが戻る。明細の患者・受付・値を書き換えた書き出しは `billing_link.lab_item_mismatch`・`billing_link.nutrition_item_mismatch` で拒まれる（確かめを外す変異で落ちる） |
+| LN-12 | 書き出し・取り込みの往復で明細・件数・写しが戻る。#543 の前の形の中途データの行（件数 NULL。試験の準備で所有者の接続から作る）がある医療機関も、書き出しが `billing_link.legacy_submission_present` にならず、往復で件数 NULL のまま戻り、その受付では検査・栄養指導の部分を比べない。細工（どれも何も書かずに拒む。病名の (q1)〜(q5)・(p4)・(p5) と同じ形）：明細と「直した」の写し（`labOrderVersions`・`nutritionRecordVersions`）のそれぞれで、同じ医療機関の別の患者の版にした・同じ患者の別の受付の版にした（`billing_link.lab_item_mismatch`・`billing_link.nutrition_item_mismatch`）、別の医療機関の版にした（`reference.missing`。その医療機関の台帳が変わらない）。明細の値（検査の符号・請求用コード・時間・形）だけを書き換えた・「次回の受診時」の指示の版にした（mismatch）。件数 NULL の行に明細の行を足した（mismatch）。確かめを外す変異と、行単位のセキュリティの外で引く変異で落ちる |
 | LN-13 | 順番の試験（`design-and-verification.md` 3.5。種を固定）：当日の指示の確定・取消、「次回の受診時」の指示の確定、栄養指導の記録の確定・訂正・取消、送信、削除、新しい世代、「直した」を乱数で並べた列を流し、操作ごとに「印の `lab_orders`・`nutrition` が出る ⇔ 基準の写しと今の集まりが違う」「最大の世代の明細の版の集まり＝その世代を送った時点の集まり」「『次回の受診時』の指示が明細に入らない」を確かめる。落ちたら種と操作の列を出す |
 | LN-14 | 栄養指導だけの受付（医師の記録なし）は今のまま 409 `no-finalized-record`。管理栄養士の確定で受付が進まない（栄養記録メモ NG-12 が通り続ける） |
+| LN-15 | 別の患者・別の医療機関：同じ日に、同じ読み・同じ生年月日の別の患者 P2 の受付に、当日の検査の指示、前回の受付の「次回の受診時」の指示（P2 にも当たる受付がある）、確定した栄養指導の記録とその下書き、記録のない栄養指導の依頼を置く。P1 の送信の明細・下見（`labs`・`nutrition`・`labsNotSent`・`nutritionRequestsAwaitingRecord`）・409 `open-nutrition-record-drafts` の件数と書き手・模擬の相手に、P2 のものが1つも出ない。P2 の指示の取消・記録の訂正で、受付一覧のまとめ読み（`…ManyAsync`）で P1 の受付に印が出ず、P2 の受付だけに出る。別の医療機関の同じ形のデータも出ない。`DueFromEarlier` が別の患者の指示を返すように差し替えた口では、送信・下見が 500 で何も書かない（12.5 の照らし） |
+| LN-16 | 二重送信・途中で止まる：同じ鍵の送り直しは今の状態を返し、検査・栄養指導の明細の行が増えない。違う鍵の同時の2つの送信は送信1件・明細1組。明細の書き込み（検査か栄養指導）を試験の差し込みで失敗させると、送信の行・処方・病名・検査・栄養指導の明細・監査・受付の遷移のどれも残らず、模擬の相手に届かない（LN-03 の形） |
 
-壊して確かめる（3.5 の最後の項。主な防御を作るので行う）：(1) 手順8 で `SameDay` の絞りを外して確定した指示をすべて明細にする → LN-01 が落ちる、(2) 印の比べを送信の時刻と最後の変更の時刻の比べにする → LN-06 の時計の見落としが落ちる、(3) 明細に記録の4欄の写しを足す → LN-04 が落ちる。壊した箇所と落ちた試験を実装の PR の「確かめたこと」に書く。
+壊して確かめる（3.5 の最後の項。主な防御を作るので行う）：(1) 手順8 で `SameDay` の絞りを外して確定した指示をすべて明細にする → LN-01 が落ちる、(2) 印の比べを送信の時刻と最後の変更の時刻の比べにする → LN-06 の時計の見落としが落ちる、(3) 明細に記録の4欄の写しを足す → LN-04 が落ちる、(4) `DueFromEarlier`・`SameDay`・栄養指導の読みの照会から患者（または受付）の絞りを外す → LN-15 が落ちる（LN-02 だけでは落ちない形を含める）、(5) 削除の前提（12.8）を処方・病名だけに戻す → LN-07 の削除の前提の2つが落ちる。壊した箇所と落ちた試験を実装の PR の「確かめたこと」に書く。
 
 #### 12.13.2 実装の後に動かして確かめること
 
@@ -649,9 +659,11 @@ public sealed record ReceiptMedicalDataSubmission(
 
 ### 12.14 危険事象の一覧への書き足し（#543 の実装の PR で analyst に頼む）
 
-- HZ-111：検査・栄養指導の部分を、送った明細の版の集まりと今の集まりの比べで印にする（12.7）。試験 LN-06・LN-07・LN-13。「まだ確かめていないこと」に、「次回の受診時」の検査が当たる受付で送られないこと（REQ-411 まで）を足す。
+- HZ-111：検査・栄養指導の部分を、送った明細の版の集まりと今の集まりの比べで印にする（12.7）。試験 LN-06・LN-07・LN-13。「まだ確かめていないこと」に、「次回の受診時」の検査が当たる受付で送られないこと（REQ-411 まで）を足す。最初の「対策」に残る「送信の `requested_at` と最後の確定・訂正・取消の時刻を比べた印」の書きぶりは、#431 の対策（版の集まりの比べ、時計に頼らない）と食い違うので一緒に直す（main に前からある問題。臨床安全のレビュー）。
+- HZ-106（別の患者の会計）：検査・栄養指導の部分の対策として、受付ごとの読みとまとめ読みで返った患者・受付を照らして違えば 500（12.5。`DueFromEarlier` は患者を照らす）と、試験 LN-15・取り込みの細工 LN-12 を足す。
+- HZ-519：`INutritionRecordFacts` の新しい2つの読みを、栄養記録メモ 4.3 の種類で分ける場所の表の行として当てる（LN-04）。
 - 新しい危険事象の案（番号は analyst が決める）：
-  - (a) 実施していない検査を請求する：「次回の受診時」の指示を指示の受付で送る、当たる受付の読みで別の用件の受診に送る。対策：当日の指示だけを送る（ADR-0058 の決定1、LN-01・LN-02）。残る危険：当日の指示で採らずに帰った患者（印と医師の取消で直す）。
+  - (a) 実施していない検査を請求する：「次回の受診時」の指示を指示の受付で送る、当たる受付の読みで別の用件の受診に送る。対策：当日の指示だけを送る（ADR-0058 の決定1、LN-01・LN-02）。残る危険：当日の指示で採らずに帰った患者（印と医師の取消で直す）。取消せるのは指示を書いた医師だけで、採っていないと知る看護師・医事職員は取消せない。医師が不在ならレセコンで直して「直した」を記録するしかなく、ZERO には結果の来ない当日の指示が「指示済み」のまま残り、それを見つける抽出はない（M5-08 は「次回の受診時」だけが対象。12.12）。
   - (b) 採った検査が会計に届かない（送り漏れ）：「次回の受診時」の検査は ZERO から送らない。対策：下見の `labsNotSent`（LN-02）。REQ-411 で閉じる。
   - (c) ソフトが栄養指導の算定の項目を選ぶ、または記録の中身が医事職員・レセコン・ログに出る。対策：明細に算定の項目・中身の列を持たない（12.4、LN-04・LN-10）、部品は表せなければ拒む（12.9）。
   - (d) 指導の前に送り、指導の記録が会計に届かない。対策：下書きで止める（LN-05）、記録の確定で印（LN-06）、下見の `nutritionRequestsAwaitingRecord`。
@@ -664,9 +676,14 @@ public sealed record ReceiptMedicalDataSubmission(
 | `orders.lab_test.claim_code` の移行と、架空の検査マスタの新しい版 `zero-fictional-lab-master-2026.12.2.json`（目録 `OrderMasterCatalog` に足す） | Orders |
 | `IEncounterLabOrdersForBilling`（`ListAsync`・`GetFactsManyAsync`） | Orders |
 | `INutritionRecordFacts` の `ListForBillingAsync`・`GetEncounterFactsManyAsync` | Records |
-| `submission` の2列・CHECK の作り直し、`submission_lab_item`・`submission_nutrition_item`、`manual_resolution` の2列 | BillingLink の移行 |
+| `submission` の2列と2列をそろえる CHECK、`ck_submission_medical_data_items` の作り直し（NOT VALID の CHECK には足さない。12.4）、`submission_lab_item`・`submission_nutrition_item`、`manual_resolution` の2列 | BillingLink の移行 |
 | 関門のファイル（`DatabasePrivilegeRules.cs`）に2つの表の性格、`AppendOnlyTables`・`IsolatedTables` | 関門（`gate-change-approved`） |
-| 手順8・9・10、下見の4項目、印の2つの部分、「送り直すものなし」、「直した」の写し | BillingLink |
+| 手順8・9・10、下見の4項目、返った患者・受付の照らし（`DueFromEarlier` は患者）、印の2つの部分、「送り直すものなし」、削除を受ける前提の広げ（12.8）と 409 の案内の文、「直した」の写し | BillingLink |
+| `IEncounterLabOrdersForBilling.DueFromEarlier` の患者の絞りと `PatientId`・`OrderEncounterId` | Orders |
+| REQ-701 の表に、医事職員が下見で見る検査・栄養指導の範囲（12.6 の最後の項目） | `docs/requirements/common.md`（`PermissionTable` と照らす） |
+| 栄養記録メモ 4.3 の種類で分ける場所の表に、`ListForBillingAsync`・`GetEncounterFactsManyAsync` の行 | `nutrition-records.md` |
+| 情報資産の一覧に、新しい2つの表と `submission`・`manual_resolution` の列 | `docs/operations/information-assets.md` |
+| `billing-link-m3.md` 12.4 の削除の前提の文（処方・病名 → 処方・病名・検査・栄養指導） | `billing-link-m3.md` |
 | 部品の口の2つの明細、模擬の相手の記憶・C15 の広げ・C18 | BillingLink・`Zero.ReceiptSystem.Mock` |
 | 書き出し・取り込み（形の版、2つのファイル、項目、確かめの口と規則の符号） | `tenant-export.md` の版の一覧と節、BillingLink・Orders・Records |
 | 危険事象（12.14） | `hazards.md`（analyst） |
@@ -681,9 +698,10 @@ public sealed record ReceiptMedicalDataSubmission(
 
 | 番号 | 事項 | 今の扱い |
 | --- | --- | --- |
-| 1 | 「次回の受診時」「日付」の検査の送り方 | 送らない（下見で示す）。REQ-411（検体の採取の記録）のチケットで、送るきっかけ `specimen_collected` を足し、採取した受付で送る。当日の指示も採取に揃えるかを、そのときに ADR-0058 を見直して決める |
+| 1 | 「次回の受診時」「日付」の検査の送り方 | 送らない（下見で示す）。REQ-411（検体の採取の記録）のチケットで、送るきっかけ `specimen_collected` を足し、採取した受付で送る。当日の指示も採取に揃えるかを、そのときに ADR-0058 を見直して決める。切り替えの時に、それまで `labsNotSent` を見て医事職員がレセコンに手で入れた検査を、ZERO からも送って二重にしない扱い（切り替えの前に採取した分は送らない、など）も決める |
 | 2 | 栄養指導だけの受付（医師の記録がない） | 送らない（`no-finalized-record`）。REQ-107 の3（「栄養指導中」）のチケットで、受付の進め方と送る条件（`finalized_record_count` の CHECK を含む）を決める（栄養記録メモ 14節の5） |
 | 3 | 栄養指導の記録の下書きが置き去りにされ、送れない | 書き手が確定か破棄をする（HZ-531 の型）。書き手以外に破棄を広げるかは、`record-corrections.md` 15節の3 の見直す条件に足す |
 | 4 | 医師の確定と同時に送る設定（BL-8）と同じ日の栄養指導 | 指導の前に送られ、記録の確定で印が付く。困るなら、BL-8 の待つ条件（「この受付の依頼で記録のないものがある間は待つ」）を足すチケットにする |
 | 5 | 栄養指導を ORCA でどう表すか（コメントの項目か、算定の項目が要るか）【要確認】 | M4 の ORCA の部品で WebORCA に当てて決める。算定の項目が要ると分かったら、医療機関の設定で持つ案を ADR-0006 に照らして決め直す（ADR-0058 の見直す条件） |
 | 6 | 検査の外注・院内を ORCA でどう表すか【要確認】 | 明細に持って送る。M4 で表し方を決める（表せなければ `item-not-representable`） |
+| 7 | 検査の指示の訂正（版2）を足したときの「送り直すものなし」 | 今は訂正がない。訂正を足すチケットで、当日でなくなった版と、訂正の後に取消した指示の古い版を、`CancelledSameDayVersions`（すべての確定版）と 12.8 の判定に足す（12.7 の7。指示メモ 15節の未決に申し送る） |
