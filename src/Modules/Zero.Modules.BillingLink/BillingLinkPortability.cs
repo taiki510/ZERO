@@ -558,6 +558,7 @@ internal sealed partial class BillingLinkPortableSection(
             .Concat(reader.Rows(SettlementConfirmation).Select(r => r.Id<EncounterId>("encounterId")))
             .ToHashSet();
         var encounters = await encounterCheck.GetAsync(encounterIds, cancellationToken);
+        await CheckRevertsAsync(reader, submissions.Values, cancellationToken);
 
         PortableEncounterFacts Encounter(PortableRow row, string field = "encounterId") =>
             encounters.TryGetValue(row.Id<EncounterId>(field), out var facts) ? facts : throw row.Violation(field, "reference.missing");
@@ -1297,6 +1298,42 @@ internal sealed partial class BillingLinkPortableSection(
         }
 
         return result;
+    }
+
+    /// <summary>手での戻しの時点で、戻しを止める会計連携の行があった（#545、reception-list-remaining.md 10節。業務の道の 7.2 の手順8を写す）。</summary>
+    internal const string RevertBlockedByBillingRule = "billing_link.revert_blocked_by_billing";
+
+    /// <summary>
+    /// 「診察終了」からの手での戻しの時点で、その受付に送信・照会・会計済みの行がなく、終わっていない確定と同時の送信の仕事もなかった
+    /// （RevertBlockers の取り込みの側。業務の道は今の行を見るが、取り込みは戻しの時刻より前の行を数える）。仕事は、戻しより前に見つけ、
+    /// 戻しの時点で終わっていなかった（終わりがないか、終わりの時刻が戻しより後）ものを止めとして数える。
+    /// </summary>
+    private async Task CheckRevertsAsync(IPortableReader reader, IEnumerable<PortableRow> submissions, CancellationToken cancellationToken)
+    {
+        var reverts = await encounterCheck.GetExaminationFinishedRevertsAsync(cancellationToken);
+        if (reverts.Count == 0)
+        {
+            return;
+        }
+
+        var blockers = new List<(EncounterId Encounter, DateTime From, DateTime? Until, PortableRow Row, string Field)>();
+        blockers.AddRange(submissions.Select(r => (r.Id<EncounterId>("encounterId"), r.Timestamp("requestedAt"), (DateTime?)null, r, "requestedAt")));
+        blockers.AddRange(reader.Rows(SettlementInquiry).Select(r => (r.Id<EncounterId>("encounterId"), r.Timestamp("inquiredAt"), (DateTime?)null, r, "inquiredAt")));
+        blockers.AddRange(reader.Rows(SettlementConfirmation).Select(r => (r.Id<EncounterId>("encounterId"), r.Timestamp("confirmedAt"), (DateTime?)null, r, "confirmedAt")));
+        var outcomes = reader.Rows(AutoSendOutcome).GroupBy(r => r.Uuid("requestId")).ToDictionary(g => g.Key, g => g.First().Timestamp("decidedAt"));
+        blockers.AddRange(reader.Rows(AutoSendRequest).Select(r => (r.Id<EncounterId>("encounterId"), r.Timestamp("detectedAt"),
+            outcomes.TryGetValue(r.Uuid("id"), out var decided) ? decided : (DateTime?)null, r, "detectedAt")));
+
+        foreach (var revert in reverts)
+        {
+            foreach (var blocker in blockers.Where(b => b.Encounter == revert.Encounter))
+            {
+                if (blocker.From < revert.ChangedAt && (blocker.Until is null || blocker.Until > revert.ChangedAt))
+                {
+                    throw blocker.Row.Violation(blocker.Field, RevertBlockedByBillingRule);
+                }
+            }
+        }
     }
 
     /// <summary>

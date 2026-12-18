@@ -8,7 +8,9 @@ import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Probl
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
-import { formatServiceDate, formatTime, statusLabels } from '../reception/format'
+import { formatServiceDate, formatTime } from '../reception/format'
+import { useStatusLabels } from '../reception/statusLabelsContext'
+import { finishedNotRevertableText } from '../reception/revertText'
 import type { EncounterStatus } from '../reception/api'
 import {
   cancelLabOrder,
@@ -70,6 +72,8 @@ type Props = {
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
   /** 増えるたびに一覧を読み直す（記録の確定が下書きで止まったとき。4.8節）。 */
   reloadToken?: number
+  /** 見出しの［状態を戻す］が押せる形で出ているか（処方の面と同じ。出ていないときに［状態を戻す］へ案内しない。PR #924 の臨床安全の S1）。 */
+  revertable?: boolean
 }
 
 const autosaveDelayMs = 3000
@@ -173,7 +177,8 @@ const finalizedText = (author: { staffId: string; displayName: string | null }, 
 
 const contentLine = (c: LabContent) => contentLineOf(c)
 
-export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDate, encounterLine, onSummary, onDirtyChange, registerFlush, reloadToken = 0 }: Props) {
+export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDate, encounterLine, onSummary, onDirtyChange, registerFlush, reloadToken = 0, revertable = false }: Props) {
+  const statusLabels = useStatusLabels()
   const env = useContext(PatientsEnvContext)
   const [list, setList] = useState<ListView>({ phase: 'loading' })
   const [cards, setCards] = useState<Card[]>([])
@@ -797,7 +802,13 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
         )}
       </section>
 
-      {finished && <Notice kind="info">記録を確定した後の受付には検査の指示を足せません（受付の状態を戻す操作はまだありません）。</Notice>}
+      {finished && (
+        <Notice kind="info">
+          {revertable
+            ? <>記録を確定した後の受付には検査の指示を足せません。足すときは、見出しの［状態を戻す］で受付を「{statusLabels.in_examination}」に戻してください。</>
+            : finishedNotRevertableText('検査の指示')}
+        </Notice>
+      )}
       {!started && !finished && encounterStatus !== 'cancelled' && <p>この受付はまだ「{statusLabels[encounterStatus]}」です。検査の指示を書くには、記録の面で［診察を始める］を押してください。</p>}
       {data.otherDrafts.map((o) => (
         <Notice key={o.labOrderId} kind="info">

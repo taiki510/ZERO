@@ -11,8 +11,9 @@ import type { PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatBirth, formatDate, formatPatientNumber, orNone, sexLabels } from '../patients/format'
 import { Notice, PatientNumber } from '../ui'
-import { existingAcceptedAt, fetchOptions, type ReceptionOptions, type VisitKind } from '../reception/api'
-import { formatServiceDate, formatTime, statusLabels, visitKindLabels } from '../reception/format'
+import { existingAcceptedAt, fetchOptions, type ReceptionOptions, type StatusLabels, type VisitKind } from '../reception/api'
+import { formatServiceDate, formatTime, visitKindLabels } from '../reception/format'
+import { useStatusLabels } from '../reception/statusLabelsContext'
 import { linkCandidates, otherEncounters, preselectedAppointment, problemText, receiptDepartmentText, receiptPhysicianText } from './receiptFormat'
 import { createFromReceiptVisit, linkReceiptVisit, type LinkAnswer, type ReceiptVisitRow, type ZeroEncounter } from './receiptVisitsApi'
 import type { ApiResult, Problem } from '../patients/api'
@@ -58,11 +59,12 @@ function bookable(rows: readonly AppointmentRow[], today: string): AppointmentRo
 }
 
 
-function encounterLine(e: ZeroEncounter): string {
+function encounterLine(e: ZeroEncounter, statusLabels: StatusLabels): string {
   return `${formatTime(e.acceptedAt)} 受付　${e.departmentName}　担当 ${e.attendingPhysician.displayName ?? '（名前のない職員）'}　${visitKindLabels[e.visitKind]}　受付の状態：${statusLabels[e.status]}`
 }
 
 export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBack, onOpenBilling, onSearchPatient, onOpenPatientScreen }: Props) {
+  const statusLabels = useStatusLabels()
   const failureText = useFailureText()
   const headingRef = useRef<HTMLHeadingElement>(null)
   const [requestId] = useState(() => crypto.randomUUID())
@@ -437,7 +439,7 @@ export function ReceiptMatchScreen({ row, date, today, patient, canCreate, onBac
                     onKeyDown={blockEnter}
                   />
                   <label htmlFor={`candidate-${c.encounterId}`}>
-                    {encounterLine(c)}（結び付けなし）
+                    {encounterLine(c, statusLabels)}（結び付けなし）
                     {row.receiptPhysician?.staffId !== null && row.receiptPhysician !== null && c.attendingPhysician.staffId !== row.receiptPhysician.staffId && (
                       <span className="attention-mark">担当医がレセコンの受付（{physicianLabel}）と違います</span>
                     )}

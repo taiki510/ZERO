@@ -219,9 +219,73 @@ export type EncounterRow = IdentityRow & {
   readonly eligibility: EligibilitySummary | null
   /** 今の選択に保険が1件以上あるか（6.4節）。読めなければ null。 */
   readonly insuranceSelected: boolean | null
+  /** 遷移の番号（いまの状態の版。戻すときの expectedSequence。reception-list-remaining.md 7.1）。読めなければ null（戻させない）。 */
+  readonly statusSequence: number | null
+  /** 今戻せるなら、戻す先・要る操作・止め（7.1）。戻せなければ null。 */
+  readonly revert: RevertOption | null
+  /** 最後の遷移が手での戻しなら、その時刻・職員・戻す前の状態（7.1）。 */
+  readonly lastManualRevert: ManualRevertMark | null
+  /** この受付の手での戻しの数（確定し直した後も残る。HZ-160）。 */
+  readonly manualRevertCount: number
 }
 
-export type EncounterList = { readonly serviceDate: string; readonly serverNow: string; readonly items: readonly EncounterRow[] }
+/** 戻す先と、要る操作（appointment.manage か record.physician.write）。blockedBy があれば、会計連携の行があって戻せない（7.1）。 */
+export type RevertOption = { readonly to: EncounterStatus; readonly operation: string; readonly blockedBy: string | null }
+
+export type ManualRevertMark = { readonly at: string; readonly by: StaffRef; readonly from: EncounterStatus }
+
+/** 状態の表示名（7つの符号すべての有効な名前。reception-list-remaining.md 6.3・7.1）。 */
+export type StatusLabels = Readonly<Record<EncounterStatus, string>>
+
+export type EncounterList = {
+  readonly serviceDate: string
+  readonly serverNow: string
+  readonly items: readonly EncounterRow[]
+  /** 一覧の版（読み直しの口の knownVersion。7.4）。 */
+  readonly listVersion: string | null
+  /** 状態の表示名（応答になければ null。既定の名前で出す）。 */
+  readonly statusLabels: StatusLabels | null
+  /** 見ている職員（担当医の絞り込みの「自分の担当」）。 */
+  readonly viewerStaffId: string | null
+}
+
+function revertOption(value: unknown): RevertOption | null {
+  if (!isRecord(value)) return null
+  return { to: encounterStatus(value.to), operation: str(value.operation, '要る操作'), blockedBy: typeof value.blockedBy === 'string' ? value.blockedBy : null }
+}
+
+function manualRevertMark(value: unknown): ManualRevertMark | null {
+  if (!isRecord(value)) return null
+  return { at: str(value.at, '戻した時刻'), by: staffRef(value.by), from: encounterStatus(value.from) }
+}
+
+/** 状態の表示名。7つの符号すべてが文字列でなければ null（混ざった名前で出さない）。 */
+export function parseStatusLabels(value: unknown): StatusLabels | null {
+  if (!isRecord(value)) return null
+  const result: Partial<Record<EncounterStatus, string>> = {}
+  for (const s of encounterStatuses) {
+    const v = value[s]
+    if (typeof v !== 'string' || v === '') return null
+    result[s] = v
+  }
+  return result as StatusLabels
+}
+
+function count(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : 0
+}
+
+function parseEncounterList(v: unknown): EncounterList {
+  const r = rec(v)
+  return {
+    serviceDate: str(r.serviceDate, '診療日'),
+    serverNow: str(r.serverNow, 'サーバーの時刻'),
+    items: list(r.items).map(parseEncounterRow),
+    listVersion: typeof r.listVersion === 'string' ? r.listVersion : null,
+    statusLabels: parseStatusLabels(r.statusLabels),
+    viewerStaffId: typeof r.viewerStaffId === 'string' ? r.viewerStaffId : null,
+  }
+}
 
 export function parseEncounterRow(value: unknown): EncounterRow {
   const r = rec(value)
@@ -249,6 +313,10 @@ export function parseEncounterRow(value: unknown): EncounterRow {
     labDueCount: typeof r.labDueCount === 'number' && Number.isInteger(r.labDueCount) && r.labDueCount >= 0 ? r.labDueCount : null,
     eligibility: parseEligibility(r.eligibility),
     insuranceSelected: typeof r.insuranceSelected === 'boolean' ? r.insuranceSelected : null,
+    statusSequence: typeof r.statusSequence === 'number' && Number.isInteger(r.statusSequence) ? r.statusSequence : null,
+    revert: revertOption(r.revert),
+    lastManualRevert: manualRevertMark(r.lastManualRevert),
+    manualRevertCount: count(r.manualRevertCount),
   }
 }
 
@@ -265,6 +333,26 @@ export type EncounterDetail = {
   readonly attendingPhysician: StaffRef
   readonly visitKind: VisitKind
   readonly status: EncounterStatus
+  /** 以下は #545（reception-list-remaining.md 7.1）。読めなければ null・0・偽。 */
+  readonly statusSequence: number | null
+  readonly revert: RevertOption | null
+  readonly manualRevertCount: number
+  readonly everExaminationFinished: boolean
+  /** この受付に残るもの（revert が null なら null）。 */
+  readonly openWork: readonly OpenWorkItem[] | null
+}
+
+/** 受付に残るもの（種類・下書きか確定か・件数。7.1）。種類は知らない値も隠さずに持つ。 */
+export type OpenWorkItem = { readonly kind: string; readonly state: 'draft' | 'finalized'; readonly count: number }
+
+function openWorkItems(value: unknown): readonly OpenWorkItem[] | null {
+  if (!Array.isArray(value)) return null
+  return value.map((v) => {
+    const r = rec(v)
+    if (r.state !== 'draft' && r.state !== 'finalized') throw new UnexpectedResponseError('残るものの状態の形が違います')
+    if (typeof r.count !== 'number' || !Number.isInteger(r.count) || r.count < 0) throw new UnexpectedResponseError('残るものの件数の形が違います')
+    return { kind: str(r.kind, '残るものの種類'), state: r.state, count: r.count }
+  })
 }
 
 export type CreateBody = {
@@ -294,10 +382,116 @@ export function fetchOptions(): Promise<ApiResult<ReceptionOptions>> {
 
 /** 今日の受付の一覧（M2.5 は今日だけ。serviceDate を渡さず、サーバーの今日に任せる）。 */
 export function fetchEncounters(): Promise<ApiResult<EncounterList>> {
-  return call('GET', '/api/encounters', (v) => {
+  return call('GET', '/api/encounters', parseEncounterList)
+}
+
+/** 読み直しの口の応答（7.4）。変わっていなければ一覧を持たない。 */
+export type Refreshed = { readonly changed: false; readonly listVersion: string; readonly serverNow: string } | { readonly changed: true; readonly list: EncounterList }
+
+/** 自動の反映の読み直し（7.4。セッションの無操作の時刻を進めない口）。 */
+export function refreshEncounters(serviceDate: string, knownVersion: string): Promise<ApiResult<Refreshed>> {
+  const query = `serviceDate=${encodeURIComponent(serviceDate)}&knownVersion=${encodeURIComponent(knownVersion)}`
+  return call('GET', `/api/encounters/refresh?${query}`, (v): Refreshed => {
     const r = rec(v)
-    return { serviceDate: str(r.serviceDate, '診療日'), serverNow: str(r.serverNow, 'サーバーの時刻'), items: list(r.items).map(parseEncounterRow) }
+    if (r.changed === false) return { changed: false, listVersion: str(r.listVersion, '一覧の版'), serverNow: str(r.serverNow, 'サーバーの時刻') }
+    return { changed: true, list: parseEncounterList(r) }
   })
+}
+
+/** 状態の表示名を読む口（7.5）。 */
+export function fetchStatusLabels(): Promise<ApiResult<StatusLabels | null>> {
+  return call('GET', '/api/reception/status-labels', (v) => parseStatusLabels(rec(v).statusLabels))
+}
+
+/** 状態の表示名の設定のキー（6.3）。 */
+export const statusLabelsSettingKey = 'reception.status_labels'
+
+/**
+ * 状態の表示名の設定のいまの値（GET /api/settings の reception.status_labels の行。settings.read）。
+ * labels は保存した名前を既定に重ねた7つ（読めない・既定なら既定の名前）。source は stored・default・failSafe。revision は保存の expectedRevision。
+ */
+export type StatusLabelsSetting = { readonly labels: StatusLabels | null; readonly source: 'stored' | 'default' | 'failSafe'; readonly revision: number }
+
+export function fetchStatusLabelsSetting(): Promise<ApiResult<StatusLabelsSetting>> {
+  return call('GET', '/api/settings', (v): StatusLabelsSetting => {
+    const row = list(v).map(rec).find((r) => r.key === statusLabelsSettingKey)
+    if (row === undefined) throw new UnexpectedResponseError('状態の表示名の設定がありません')
+    const source = row.source
+    if (source !== 'stored' && source !== 'default' && source !== 'failSafe') throw new UnexpectedResponseError('設定の出どころの形が違います')
+    if (typeof row.revision !== 'number' || !Number.isInteger(row.revision) || row.revision < 0) throw new UnexpectedResponseError('設定の版の形が違います')
+    return { labels: row.value === null || row.value === undefined ? null : parseStatusLabels(row.value), source, revision: row.revision }
+  })
+}
+
+/**
+ * 状態の表示名を保存する（PUT /api/settings/reception.status_labels。settings.update。tenant-settings.md 8節の形）。
+ * overrides は既定と違う名前だけ。空なら既定に戻す（useDefault）。
+ */
+export function putStatusLabels(overrides: Partial<Record<EncounterStatus, string>>, expectedRevision: number, reason: string): Promise<ApiResult<{ revision: number }>> {
+  const useDefault = Object.keys(overrides).length === 0
+  const body = useDefault ? { useDefault: true, expectedRevision, reason } : { value: overrides, useDefault: false, expectedRevision, reason }
+  return call('PUT', `/api/settings/${statusLabelsSettingKey}`, (v) => {
+    const r = rec(v)
+    if (typeof r.revision !== 'number') throw new UnexpectedResponseError('設定の版の形が違います')
+    return { revision: r.revision }
+  }, body)
+}
+
+/** 状態の履歴の1行（7.3）。changedBy は職員なら名前つき、自動なら null。理由は取消と手での戻しだけ。 */
+export type StatusTransition = {
+  readonly sequence: number
+  readonly fromStatus: EncounterStatus | null
+  readonly toStatus: EncounterStatus
+  readonly cause: string
+  readonly changedAt: string
+  readonly changedBy: StaffRef | null
+  readonly reason: string | null
+}
+
+export type StatusHistory = { readonly encounterId: string; readonly patientId: PatientId; readonly transitions: readonly StatusTransition[]; readonly statusLabels: StatusLabels | null }
+
+/** 受付の状態の履歴（7.3。閲覧の記録が残る）。 */
+export function fetchStatusHistory(encounterId: string): Promise<ApiResult<StatusHistory>> {
+  return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}/status-history`, (v) => {
+    const r = rec(v)
+    return {
+      encounterId: str(r.encounterId, '受付ID'),
+      patientId: pid(r.patientId),
+      statusLabels: parseStatusLabels(r.statusLabels),
+      transitions: list(r.transitions).map((t) => {
+        const x = rec(t)
+        if (typeof x.sequence !== 'number') throw new UnexpectedResponseError('遷移の番号の形が違います')
+        return {
+          sequence: x.sequence,
+          fromStatus: x.fromStatus === null ? null : encounterStatus(x.fromStatus),
+          toStatus: encounterStatus(x.toStatus),
+          cause: str(x.cause, 'きっかけ'),
+          changedAt: str(x.changedAt, '時刻'),
+          changedBy: isRecord(x.changedBy) && typeof x.changedBy.staffId === 'string' ? staffRef(x.changedBy) : null,
+          reason: typeof x.reason === 'string' ? x.reason : null,
+        }
+      }),
+    }
+  })
+}
+
+export type RevertBody = {
+  readonly requestId: string
+  readonly patientId: PatientId
+  readonly fromStatus: EncounterStatus
+  readonly toStatus: EncounterStatus
+  readonly expectedSequence: number
+  readonly reason: string
+}
+
+export type Reverted = { readonly encounterId: string; readonly status: EncounterStatus; readonly revertedAt: string; readonly openWork: readonly OpenWorkItem[] }
+
+/** 受付の状態を手で戻す（7.2）。送り直しは同じ requestId と同じ本文で（二重にならない）。 */
+export function revertEncounterStatus(encounterId: string, body: RevertBody): Promise<ApiResult<Reverted>> {
+  return call('POST', `/api/encounters/${encodeURIComponent(encounterId)}/status-reverts`, (v) => {
+    const r = rec(v)
+    return { encounterId: str(r.encounterId, '受付ID'), status: encounterStatus(r.status), revertedAt: str(r.revertedAt, '戻した時刻'), openWork: openWorkItems(r.openWork) ?? [] }
+  }, body)
 }
 
 export function fetchEncounter(encounterId: string): Promise<ApiResult<EncounterDetail>> {
@@ -312,6 +506,11 @@ export function fetchEncounter(encounterId: string): Promise<ApiResult<Encounter
       attendingPhysician: staffRef(r.attendingPhysician),
       visitKind: visitKind(r.visitKind),
       status: encounterStatus(r.status),
+      statusSequence: typeof r.statusSequence === 'number' && Number.isInteger(r.statusSequence) ? r.statusSequence : null,
+      revert: revertOption(r.revert),
+      manualRevertCount: count(r.manualRevertCount),
+      everExaminationFinished: r.everExaminationFinished === true,
+      openWork: openWorkItems(r.openWork),
     }
   })
 }

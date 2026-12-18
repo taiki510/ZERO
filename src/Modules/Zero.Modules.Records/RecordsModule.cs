@@ -60,6 +60,9 @@ public static class RecordsModule
         services.AddScoped<PreinterviewStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<PreinterviewStore>());
         services.AddScoped<IPatientTimelineSource, PreinterviewTimelineSource>();
+
+        // 受付に残る記録・予診の種類と件数（#545、reception-list-remaining.md 4.4・5.2。表示のための口）。
+        services.AddScoped<IEncounterOpenWork, RecordOpenWork>();
         return services;
     }
 
