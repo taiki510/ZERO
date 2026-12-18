@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：病名を取消にする確かめの窓（D5）：前の日の受付から取消す形（#848）</title>
+<link rel="stylesheet" href="dc.css">
+</head>
+<body>
+<!--
+  docs/specs/diseases-ui.md 14.3 の見本（#928 の臨床安全 S1 で足した）。
+  場面：2026/12/18 に、医師が 2026/12/10 の会計済みの受付の診察画面を開き（受付一覧の過去の日から）、その受付で付けた病名「2型糖尿病」の［取消にする］を押した。
+  この病名は 12/10 の受付で付けた（createdInThisEncounter = true）が、12/14 の受付で主病に変えた版がある。
+  操作している受付で付けた病名でも、診療日が今日より前（注意の (b)）なので、前からある病名の注意とチェックが出る。
+  「本日」はどこにも出さない（操作している受付は今日ではない）。受付を指す札には日付を入れる。
+  付け直せる受付は、今日の受付（2026/12/18 の受付。操作している受付とは別）。
+  値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dc3-title">
+    <h2 id="dc3-title" tabindex="-1">病名を取消にする</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+    <p class="ctx">操作している受付：2026/12/10 14:00 受付　糖尿病内科　担当 架空 二郎　会計済み</p>
+    <p>次の病名を取消にします。取消にした病名は元に戻せません。</p>
+    <div class="dialog-body dz5">
+      <table class="kv">
+        <tr><th>取消にする病名</th><td><span class="disease">2型糖尿病</span><br>疑い：なし　主病：はい　開始日 2026/12/10　転帰：継続</td></tr>
+        <tr><th>付いた受付・版</th><td>この受付（2026/12/10）　第2版（版は2つ）</td></tr>
+        <tr><th>付け直せる受付</th><td>2026/12/18 の受付（本日・診察中）</td></tr>
+      </table>
+      <div class="notice caution"><b>注意</b><span>2026/12/10 の受付で付いた病名です（今日付けた病名ではありません）。取消にすると、ほかの受付の版も含めて病名ごと外れます。</span></div>
+      <div class="notice caution"><b>注意</b><span>会計連携で送られています（2026/12/10 の受付）。取消にすると、その受付に「送った後に変わった」の印が付きます。</span></div>
+      <div class="radios" role="radiogroup" aria-labelledby="dc3-kind">
+        <span class="sec-title" id="dc3-kind">区分</span>
+        <label><input type="radio" name="c3"> 取り違え（別の患者・別の受付に付けた）</label>
+        <label><input type="radio" name="c3"> その他（二重に付けたなど）</label>
+      </div>
+      <div class="reason-field">
+        <label for="r3">理由（1〜500文字。空白だけは入れられません）</label>
+        <div class="box" id="r3"></div>
+      </div>
+      <div class="ack"><label><input type="checkbox"> 前の日・ほかの受付の版がある病名を、その版も含めて病名ごと取消にすることを確かめた</label></div>
+      <table class="versions">
+        <caption class="sec-title" style="text-align:left">版の履歴（新しい順）</caption>
+        <thead><tr><th>版</th><th>変わり方</th><th>確定した受付の日</th><th>確定</th></tr></thead>
+        <tbody>
+          <tr><td>第2版（今の版）</td><td>主病・疑いの変更</td><td>2026/12/14</td><td>2026/12/14 10:20</td></tr>
+          <tr><td>第1版</td><td>付けた</td><td>2026/12/10</td><td>2026/12/10 14:12</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="cannot">確定できない理由：区分と理由が未入力です。確かめのチェックが入っていません。</div>
+    <div class="acts">
+      <button>やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy" disabled>取消にする</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

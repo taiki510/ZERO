@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：病名を取消にする確かめの窓、付け直せる受付がない形（D5。#848）</title>
+<link rel="stylesheet" href="dc.css">
+</head>
+<body>
+<!--
+  docs/specs/diseases-ui.md 14.3 の見本。HZ-152 のいちばん重い形。
+  場面：診察終了の受付を開いて、本態性高血圧症（正しい病名。前の受付から付いていて版が2つ）を取消そうとしている。
+  この患者には、病名を付けられる受付（受付済み・診察中）がない。区分・理由・確かめのチェックがまだで、［取消にする］が押せない。
+  確かめのチェックは、前からある病名と、付け直せる受付がないときの2つだけ（どちらも、正しい病名を戻せない形で外すことを防ぐ）。
+  版が2つ以上のときだけ、内容の最後に版の履歴を出す。「付け直せる受付」の行は、あるときだけ出す（ないときは注意の知らせで出す）。
+  値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dc2-title">
+    <h2 id="dc2-title" tabindex="-1">病名を取消にする</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+    <p class="ctx">操作している受付：2026/12/18 09:55 受付（本日）　糖尿病内科　担当 架空 一郎　診察終了</p>
+    <p>次の病名を取消にします。取消にした病名は元に戻せません。</p>
+    <div class="dialog-body dz5">
+      <table class="kv">
+        <tr><th>取消にする病名</th><td><span class="disease">本態性高血圧症</span><br>疑い：なし　主病：いいえ　開始日 2026/10/09　転帰：継続</td></tr>
+        <tr><th>付いた受付・版</th><td>2026/10/09 の受付（<b>操作している受付と別</b>）　第2版（版は2つ）</td></tr>
+      </table>
+      <div class="notice caution"><b>注意</b><span>2026/10/09 の受付で付いた病名です（操作している受付で付けた病名ではありません）。取消にすると、ほかの受付の版も含めて病名ごと外れます。</span></div>
+      <div class="notice caution"><b>注意</b><span>この患者には、病名を付けられる受付（受付済み・診察中）がありません。誤って取消にすると、次の受付まで付け直せません。</span></div>
+      <div class="radios" role="radiogroup" aria-labelledby="dc2-kind">
+        <span class="sec-title" id="dc2-kind">区分</span>
+        <label><input type="radio" name="c2"> 取り違え（別の患者・別の受付に付けた）</label>
+        <label><input type="radio" name="c2"> その他（二重に付けたなど）</label>
+      </div>
+      <div class="reason-field">
+        <label for="r2">理由（1〜500文字。空白だけは入れられません）</label>
+        <div class="box" id="r2"></div>
+      </div>
+      <div class="ack"><label><input type="checkbox"> 前の日・ほかの受付の版がある病名を、その版も含めて病名ごと取消にすることを確かめた</label></div>
+      <div class="ack"><label><input type="checkbox"> 付け直せる受付がなく、誤って取消にすると次の受付まで付け直せないことを確かめた</label></div>
+      <table class="versions">
+        <caption class="sec-title" style="text-align:left">版の履歴（新しい順）</caption>
+        <thead><tr><th>版</th><th>変わり方</th><th>確定した受付の日</th><th>確定</th></tr></thead>
+        <tbody>
+          <tr><td>第2版（今の版）</td><td>主病・疑いの変更</td><td>2026/11/06</td><td>2026/11/06 09:20</td></tr>
+          <tr><td>第1版</td><td>付けた</td><td>2026/10/09</td><td>2026/10/09 10:12</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="cannot">確定できない理由：区分と理由が未入力です。確かめのチェックが2つ入っていません。</div>
+    <div class="acts">
+      <button>やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy" disabled>取消にする</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>
