@@ -169,7 +169,7 @@ Records は Orders を参照できない（依存の向き `Reception ← Record
 | `IEncounterProgress.RecordFinalizedAsync`（VF メモ 6.2 の手順7） | 呼ばない（管理栄養士の確定で受付を「診察終了」に進めない） |
 | 記録の確定の `IEncounterOpenOrderDrafts`（処方・指示の下書きで止める） | 確かめない（医師の下書きで管理栄養士の確定を止めない） |
 | `IEncounterRecordPresence`（`LiveRecords`。受付の取消を止める） | 数える（種類で絞っていない今のまま。生きている栄養指導の記録のある受付は取り消せない） |
-| `IEncounterRecordFacts`（会計連携の確定した記録の件数・時刻・変化） | 数えない（`physician_soap` だけの今のまま。M3-14 で栄養指導の送信を決める） |
+| `IEncounterRecordFacts`（会計連携の確定した記録の件数・時刻・変化） | 数えない（`physician_soap` だけの今のまま。M3-14 で栄養指導の送信を決める。→ #543 で決めた：数えないまま、送信は `INutritionRecordFacts` の別の読みで行う。`billing-medical-data.md` 12.3 の8） |
 | `IEncounterRecordStateSource`（受付一覧の「記録はすべて取消」） | 数えない（今のまま） |
 | `GET /api/encounters/{id}/records`（医師の受付ごとの記録の一覧。医師だけ） | 出さない（医師の種類だけに絞る。今の照会が種類で絞っていなければ絞りを足す） |
 | 時系列（`RecordKinds.ProfessionByType`） | `nutrition_guidance` → `dietitian` を足す（7.4） |
@@ -547,7 +547,7 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 
 | 後のもの | 受け方 |
 | --- | --- |
-| 会計連携（M3-14） | BillingLink が `INutritionRecordFacts` に受付ごとの読み（確定した栄養指導の記録・時間・形）を足して使う。`IEncounterRecordFacts` に入れるかはそのチケットで決める |
+| 会計連携（M3-14） | BillingLink が `INutritionRecordFacts` に受付ごとの読み（確定した栄養指導の記録・時間・形）を足して使う。`IEncounterRecordFacts` に入れるかはそのチケットで決める。→ #543 で決めた：`IEncounterRecordFacts` には入れず、`INutritionRecordFacts` に受付ごとの読みを足す。送るのは確定した記録の実施の事実だけ（中身・算定の項目は送らない。`billing-medical-data.md` 12節、ADR-0058） |
 | 受付の状態「栄養指導中」（REQ-107 の3） | 栄養指導の記録の作成か確定を契機に `IEncounterProgress` の遷移を足すかを、そのチケットで決める（今は受付の状態を変えない） |
 | テンプレート（M3-18） | 下書きの保存の本文は変えず、画面が4欄に入れる。F-30 に照らして使えるかを決める |
 | 看護記録（REQ-305） | 同じ形（種類を足し、別の API と操作 `record.nursing.write`、種類で分ける場所の表に行） |
