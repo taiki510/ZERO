@@ -1,0 +1,116 @@
+/* 受付の状態の名前の設定（reception-list-remaining.md 14.9。見本 design/mocks/rl-settings.html）。見た目の値は変数だけを使う（visual-design.md）。 */
+.screen {
+  display: grid;
+  align-content: start;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--zero-space-4);
+  flex-wrap: wrap;
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+.head h1 {
+  font-size: var(--zero-font-size-heading-1);
+  margin: 0;
+}
+
+.sub {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.body {
+  display: grid;
+  gap: var(--zero-space-3);
+  padding: var(--zero-space-3) var(--zero-space-4);
+  max-width: calc(69 * var(--zero-space-4));
+}
+
+.lead {
+  margin: 0;
+}
+
+.hint {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  margin: 0;
+}
+
+.failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-3) var(--zero-space-4);
+}
+
+.names,
+.compare {
+  border-collapse: collapse;
+  background: var(--zero-color-surface);
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  justify-self: start;
+}
+
+.names th,
+.names td,
+.compare th,
+.compare td {
+  text-align: left;
+  vertical-align: top;
+  padding: var(--zero-space-1) var(--zero-space-3);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  white-space: nowrap;
+}
+
+.names thead th,
+.compare thead th {
+  color: var(--zero-color-text-muted);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.names tbody th,
+.compare tbody th {
+  font-weight: var(--zero-font-weight-regular);
+}
+
+/* 誤りの文は欄の下で折り返す（列を広げすぎない） */
+.names td {
+  white-space: normal;
+}
+
+.names input {
+  width: calc(12 * var(--zero-space-4));
+}
+
+/* 変えた行（文字で「変更する」も出す。色だけにしない） */
+.names td.changed,
+.names td.changed input,
+.compare tr.changed td,
+.compare tr.changed th {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.reason textarea {
+  width: 100%;
+  max-width: calc(45 * var(--zero-space-4));
+}
+
+.actions {
+  display: flex;
+  gap: var(--zero-space-3);
+  align-items: center;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.reasonText {
+  white-space: pre-wrap;
+}

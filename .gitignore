@@ -486,6 +486,12 @@ $RECYCLE.BIN/
 .claude/worktrees/
 .claude/agent-memory-local/
 
+# 作業 VM の Claude アカウント設定
+claude-runtimes
+claude-runtimes.lock
+claude-runtime.ssh
+pm.env
+
 # 手元の作業用
 *.local
 

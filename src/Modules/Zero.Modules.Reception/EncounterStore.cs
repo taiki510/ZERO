@@ -268,9 +268,11 @@ internal sealed class EncounterStore(
         var locked = await Appointments.LockAsync(appointment, ct) ?? throw new InvalidOperationException("受付が指す予約が見えません（外部キーの下で起きないはずの食い違い）。");
         // 来院、または記録がすべて取消された「診察終了」の受付の取消での「受診済み」（#422、record-corrections.md 6.6）で、最後の出来事がこの受付なら戻す。
         // 会計連携へ送った「会計待ち」の受付も、レセコンの受付を取り消した後（billing-link-m3.md 12.6。#431）なら同じく戻す。
+        // 「診察終了」から手で戻した「診察中」の受付の取消も同じく戻す（#545、reception-list-remaining.md 4.3。受診済みの予約に結び付いた「診察中」は戻した受付だけ）。
         // それより前の受付の「受診済み」は、今までどおり食い違いとして知らせる（14節の8）。
         var returnable = locked.State.Status == AppointmentCodes.Arrived
-            || (locked.State.Status == AppointmentCodes.Fulfilled && cancelledFrom is EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling);
+            || (locked.State.Status == AppointmentCodes.Fulfilled
+                && cancelledFrom is EncounterStatus.InExamination or EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling);
         if (returnable && locked.Last.EncounterId == encounter.Id.Value)
         {
             await Appointments.AppendAsync(locked, AppointmentCodes.Booked, AppointmentCodes.Causes.EncounterCancelled, AppointmentStore.Content.Of(locked.Last), null, null, ct);
@@ -298,9 +300,15 @@ internal sealed class EncounterStore(
     /// </summary>
     public async Task<StatusChangeRow> TransitionAsync(
         EncounterId encounter, PatientId patient, StateRow state, EncounterStatus to, string cause, string? reason, Guid? source, CancellationToken ct,
-        EncounterTransitionActor? actor = null)
+        EncounterTransitionActor? actor = null, Guid? requestId = null)
     {
-        // 主体を渡さない遷移（受付・診察の開始・記録の確定・取消）は今の職員（ADR-0038 決定4 の範囲の外）。
+        // 手での戻しだけが二重送信の鍵を持つ（DB の CHECK と同じ。#545、reception-list-remaining.md 6.1）。
+        if ((cause == Causes.ManualRevert) != (requestId is not null))
+        {
+            throw new ArgumentException("手での戻しの遷移だけが二重送信の鍵を持ちます。", nameof(requestId));
+        }
+
+        // 主体を渡さない遷移（受付・診察の開始・記録の確定・取消・手での戻し）は今の職員（ADR-0038 決定4 の範囲の外）。
         var changedBy = actor is null ? CurrentStaff : actor.StaffId;
         var change = new StatusChangeRow
         {
@@ -314,6 +322,7 @@ internal sealed class EncounterStore(
             SourceId = source,
             ChangedBy = changedBy,
             ChangedByKind = changedBy is null ? "system" : "staff",
+            RequestId = requestId,
         };
         db.StatusChanges.Add(change);
         await db.SaveChangesAsync(ct);
@@ -328,7 +337,8 @@ internal sealed class EncounterStore(
             throw new InvalidOperationException("受付のいまの状態の行を進められませんでした（ロックの下で起きないはずの食い違い）。");
         }
 
-        if (cause != Causes.Cancelled)
+        // 取消と手での戻しは、呼ぶ側が別の符号の監査を積む（手での戻しは reception.status_reverted。8.2）。
+        if (cause is not (Causes.Cancelled or Causes.ManualRevert))
         {
             recorder.Record(new AuditEvent(AuditAction.ReceptionStatusChanged, AuditOutcome.Succeeded)
             {

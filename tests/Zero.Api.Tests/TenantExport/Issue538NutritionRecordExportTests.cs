@@ -9,7 +9,7 @@ namespace Zero.Api.Tests.TenantExport;
 /// <summary>
 /// 栄養指導の記録（#538、M3-09、リスクA）の書き出し・取り込みの受入試験（NG-14）。
 /// 根拠：docs/specs/nutrition-records.md 10節（範囲に足すもの・入れる順・取り込みで確かめることの表・細工の試験）と 11.1 の NG-14、
-/// docs/specs/tenant-export.md 23節（形の版21、ファイルと項目の名前、規則の符号）。
+/// docs/specs/tenant-export.md 23節（形の版22、ファイルと項目の名前、規則の符号）。
 /// 実装の PR（#926）の上で qa が書いた（受入テストの PR #891 では未着手だった。実装の型は使わず、運用者の手順・HTTP の API・DB の表・書き出しのファイルだけを使う）。
 ///
 /// 決まっていなくて推測した点（食い違えば、試験か設計メモのどちらかを直す）：
@@ -53,7 +53,7 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
         "orders.nutrition_request_cancellation", "orders.nutrition_request_acceptance", "orders.nutrition_request_cancellation_ack",
     ];
 
-    /// <summary>版21で足した3つのファイル（項目の種類は表の名前）。</summary>
+    /// <summary>版22で足した3つのファイル（項目の種類は表の名前）。</summary>
     private static readonly (string File, string ItemType)[] NewFiles =
     [
         (ReadFile, "records.nutrition_record_read"), (VoidAckFile, "records.nutrition_record_void_ack"), (NrCancellationAckFile, "orders.nutrition_request_cancellation_ack"),
@@ -301,9 +301,9 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
         AssertNgSnapshotsEqual(original, await NgSnapshotAsync(target.Database, t), "取り込み先");
         AssertSnapshotsEqual(originalAll, await SnapshotAsync(target.Database, t), "取り込み先（範囲の全部）");
 
-        // (2) 目録：形の版21、新しい3つのファイルが項目の種類つきで files にあり、行の数が元と同じ。記録の新しい項目がファイルにある
+        // (2) 目録：形の版22（はじめ版21で書いたが、#545 が先に版21を使ったので合わせた）、新しい3つのファイルが項目の種類つきで files にあり、行の数が元と同じ。記録の新しい項目がファイルにある
         var manifest = ManifestOf(folder);
-        Assert.Equal(21, (int?)manifest["formatVersion"]);
+        Assert.Equal(22, (int?)manifest["formatVersion"]);
         var listed = manifest["files"]!.AsArray().ToDictionary(f => (string)f!["path"]!, f => (string?)f!["itemType"]);
         foreach (var (file, itemType) in NewFiles)
         {
@@ -369,17 +369,19 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
 
     [Fact]
     [Trait("Req", "M3-09")]
-    public async Task NG14_an_export_that_claims_version_20_but_carries_the_new_files_is_refused_and_writes_nothing()
+    public async Task NG14_an_export_that_claims_version_21_but_carries_the_new_files_is_refused_and_writes_nothing()
     {
-        // 版20以下を名乗りながら新しいファイルを持つ書き出しは、知らない項目の種類として拒む（tenant-export.md 23節の「古い版」、20.6）
+        // 版21以下を名乗りながら新しいファイルを持つ書き出しは、知らない項目の種類として拒む（tenant-export.md 23節の「古い版」、20.6）。
+        // はじめ版20で書いたが、#545 が先に版21を使い、#538 は版22になったので、すぐ前の版21に合わせた（版20を名乗ると #545 の受付の設定のファイルでも拒まれ、
+        // 栄養指導の記録のファイルで拒まれることを確かめなくなるため）
         var x = await SeedNgScenarioAsync();
         var folder = Clone(await ExportOkAsync(x.S.Tenant));
-        RewriteManifest(folder, m => m["formatVersion"] = 20);
+        RewriteManifest(folder, m => m["formatVersion"] = 21);
         var target = await NewTargetAsync();
 
         var (exit, output) = await ImportAsync(target, folder);
 
-        Assert.True(exit != 0, $"版20を名乗る書き出しが拒まれなかった（出力：{output}）");
+        Assert.True(exit != 0, $"版21を名乗る書き出しが拒まれなかった（出力：{output}）");
         await AssertNothingWrittenAsync(target, x.S.Tenant);
     }
 

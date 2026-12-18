@@ -264,7 +264,7 @@ class TransportTest(unittest.TestCase):
         worker.mkdir(parents=True)
         (worker / "meta").write_text(f"runtime=preferred\nstarted={int(time.time())}\n")
         command[2] = ('. "$1"; . "$3"; '
-                      'zero_runtime_select "$2" zero_runtime_has_pending_quota_action; rc=$?; '
+                      'zero_runtime_select "$2" zero_runtime_has_pending_action; rc=$?; '
                       'printf "%s\\n" "${ZERO_CLAUDE_RUNTIME:-}"; exit "$rc"')
         command.append(TRANSPORT.with_name("agent-status.sh"))
         deferred = subprocess.run(command, env={**self.env, "MODE": "capped"},
@@ -281,6 +281,75 @@ class TransportTest(unittest.TestCase):
         self.assertEqual((failback.returncode, failback.stdout), (5, b"\n"))
         self.assertEqual((state / "usage-check-standby.kv").read_text(),
                          "stage=stop\nresume_at=210\n")
+
+    def test_account_settings_control_launch_and_both_usage_windows(self):
+        config = self.root / ".config/zero"
+        config.mkdir(parents=True)
+        accounts = config / "claude-runtimes"
+        accounts.write_bytes(b"# Accounts in priority order\r\n\r\n"
+                             b"fixture-alpha on 5h=80/85 weekly=90/95\r\n"
+                             b"fixture-beta on 5h=90/95 weekly=80/90 # standby\r\nlegacy")
+        (config / "pm.env").write_text("ZERO_USAGE_LIMIT_5H=83\nZERO_USAGE_LIMIT_7D=92\n")
+        calls = self.root / "calls"
+        response = self.root / "usage"
+        openssh = self.root / "ssh"
+        openssh.write_text(f'#!/bin/bash\necho "${{!#}}" >>"{calls}"\ncat "{response}"\n')
+        usage_check = TRANSPORT.parents[1] / "usage-check.sh"
+
+        def usage(name, *args):
+            env = {**self.env, "ZERO_CLAUDE_RUNTIME": name}
+            return subprocess.run(["bash", usage_check, *args], env=env, capture_output=True, text=True)
+
+        def probe(five, weekly):
+            reset = int(time.time()) + 3600
+            response.write_text(json.dumps({
+                "type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
+                    "five_hour": {"utilization": five, "resetsAt": reset},
+                    "seven_day": {"utilization": weekly, "resetsAt": reset},
+                }},
+            }) + "\n")
+
+        summary = usage("", "--accounts")
+        self.assertEqual(summary.returncode, 0, summary.stderr)
+        self.assertEqual([line.split() for line in summary.stdout.splitlines()[1:]], [
+            ["fixture-alpha", "on", "80/85%", "90/95%"], ["fixture-beta", "on", "90/95%", "80/90%"],
+            ["legacy", "on", "83/98%", "92/98%"],
+        ])
+        self.assertFalse(calls.exists())
+
+        probe(0.85, 0.70)
+        first = usage("fixture-alpha", "--kv")
+        self.assertEqual(first.returncode, 3, first.stderr)
+        self.assertIn("stopped_by=five_hour\n", first.stdout)
+        self.assertEqual(usage("fixture-beta", "--kv").returncode, 0)
+        self.assertEqual(usage("fixture-beta", "--audit").returncode, 3)
+        probe(0.70, 0.80)
+        second = usage("fixture-beta", "--kv")
+        self.assertEqual(second.returncode, 3, second.stderr)
+        self.assertIn("stage=wrapup\n", second.stdout)
+        self.assertIn("paused_by=seven_day\n", second.stdout)
+        self.assertEqual(usage("fixture-alpha", "--kv").returncode, 0)
+
+        accounts.write_text("fixture-alpha off 5h=80/85 weekly=90/95\nfixture-beta off weekly=80/90\n")
+        calls.unlink()
+        self.assertEqual(usage("fixture-alpha", "--kv").returncode, 6)
+        self.assertEqual(usage("fixture-beta", "--audit").returncode, 6)
+        attempted_launch = subprocess.run([
+            "bash", "-c", '. "$1"; zero_claude timeout 5s claude -p hello',
+            "_", TRANSPORT.with_name("load-env.sh"),
+        ], env={**self.env, "ZERO_CLAUDE_RUNTIME": "fixture-alpha"}, capture_output=True)
+        self.assertEqual(attempted_launch.returncode, 125)
+        self.assertFalse(calls.exists())
+
+        for bad_row in ("fixture-beta of", "fixture-beta on 5h=90/80", "fixture-beta on weekly=090/95", "fixture-beta on 5h=1/101",
+                        "fixture-beta on weekly=70/80 weekly=80/90", "fixture-alpha"):
+            with self.subTest(row=bad_row):
+                accounts.write_text(f"fixture-alpha on\n{bad_row}\n")
+                invalid = usage("", "--accounts")
+                self.assertEqual(invalid.returncode, 4)
+                self.assertIn("claude-runtimes:2", invalid.stderr)
+                self.assertEqual(usage("fixture-alpha", "--kv").returncode, 4)
+                self.assertFalse(calls.exists())
 
     def test_disconnect_cancels_receiver(self):
         pid_path = self.work / "pid"

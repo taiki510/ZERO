@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：看護師の予診の画面の「病名」の段（読むだけ。#848）</title>
+<link rel="stylesheet" href="dc.css">
+</head>
+<body>
+<!--
+  docs/specs/diseases-ui.md 14.6 の見本。看護師の予診の画面（P）の中の段D6「病名」。
+  置き場：今の予診の画面と同じ積み方で、段L5「本日の検査」の下、予診の入力の上（Workspace.tsx の PreinterviewPanel の前）。予診の画面を2つの面に載せ替える（段2-3）ときは、右の面の段L5の下に移す。
+  場面：2026/12/18 10:02、看護師 架空 看子。架空 春子の本日 09:55 の受付で予診を始める前。病名は読むだけ：操作を出さない（押せない操作も置かない）。
+  dc-list.html の続きの患者。脂質異常症（取消にした病名）はこの段に出ない。版・確定した医師・訂正の印・取消は出さない（サーバーが返さない。REQ-407 の2）。
+  値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 看子　職種：看護師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="k">患者ID</span><span class="pid mono">0000101</span><span>カクウ ハルコ</span><span class="name">架空 春子</span><span>1958/03/14（満68歳）</span><span>女</span></div>
+    <div class="marks"><span class="mark">同じ読みの患者あり</span><span class="mark allergy">アレルギー：あり（薬）</span><span class="stamp sub">10:01 時点</span></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者：架空 春子（0000101）</h2>
+        <ul>
+          <li><a href="#">患者の基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a>
+            <ul class="indent">
+              <li><a href="#" aria-current="page">予診</a></li>
+            </ul>
+          </li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>予診</h1>
+        <span><b>架空 春子</b>（患者ID <span class="mono">0000101</span>）</span>
+        <span>本日 09:55 受付　糖尿病内科</span>
+        <span class="state plain">受付済み</span>
+        <span class="spacer"></span>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="dz" style="gap: var(--zero-space-2);">
+          <div class="placeholder">段L5「本日の検査」（`lab-orders-ui.md` 9節。この見本の対象外）：本日の検査：なし</div>
+
+          <section class="stage" aria-labelledby="dz6-title">
+            <div class="head">
+              <h2 id="dz6-title">病名（今の病名）　対象：患者ID 0000101　架空 春子</h2>
+              <span class="spacer"></span>
+              <span class="sub">10:01 時点</span><button>読み直す</button>
+            </div>
+            <div class="sub"><b>継続中（3件）</b>　医師が確定した今の病名です。</div>
+            <table class="list">
+              <thead><tr><th style="width:11em">印</th><th>病名</th><th style="width:7em">開始日</th></tr></thead>
+              <tbody>
+                <tr><td><span class="mark">主病</span></td><td class="name-cell"><b>2型糖尿病</b></td><td>2026/10/09</td></tr>
+                <tr><td><span class="mark">疑い</span></td><td><b>本態性高血圧症</b></td><td>2026/12/18</td></tr>
+                <tr><td><span class="mark">マスタにない病名</span></td><td><b class="uncoded">架空の自由記述の病名</b></td><td>2026/11/06</td></tr>
+              </tbody>
+            </table>
+            <div class="group-line"><b>転帰済み（1件）</b><button aria-expanded="false">表示する</button></div>
+          </section>
+
+          <div class="placeholder">予診の入力（`PreinterviewPanel`。この見本の対象外）：測った日時／体温／血圧／脈拍／体重 … ［予診を記録する］</div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

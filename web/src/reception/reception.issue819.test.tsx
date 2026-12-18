@@ -389,7 +389,7 @@ describe('#819 患者の識別：選んだ行の帯（HZ-001・HZ-010・UI-3-10�
     expect(text()).not.toContain(birth(taro))
   })
 
-  it('#819 画面の設計2の②・4節：絞り込みで選んだ行が外れたら、帯は残して「受付を選んでいません。一覧の行を選んでください。」を出し、隠れた行の患者の操作ボタンを出さない', async () => {
+  it('#819 画面の設計2の②・4節（文は #545 の 14.3 で置き換え）：絞り込みで選んだ行が外れたら、帯は残して「選んだ受付は一覧にありません（絞り込みから外れました）。一覧の行を選んでください。」を出し、隠れた行の患者の操作ボタンを出さない', async () => {
     const rejected: BillingView = { ...notSubmitted, status: 'rejected', rejectionCategory: 'auth_failure' }
     fakeServer({ lists: [() => json(listBody([row(taro), row(taro2, { encounterId: 'e-2', status: 'awaiting_billing', billing: rejected })]))] })
     renderWorkspace(session(['clerk'], [...clerkPermissions, 'billing.operate.view']))
@@ -397,13 +397,14 @@ describe('#819 患者の識別：選んだ行の帯（HZ-001・HZ-010・UI-3-10�
     expect(band().textContent).toContain(num7(taro))
 
     fireEvent.change(screen.getByLabelText('会計連携で絞る'), { target: { value: 'rejected' } })
-    await waitFor(() => expect(band().textContent).toContain('受付を選んでいません。一覧の行を選んでください。'))
+    await waitFor(() => expect(band().textContent).toContain('選んだ受付は一覧にありません（絞り込みから外れました）。一覧の行を選んでください。'))
     expect(band().textContent).not.toContain(num7(taro))
     expect(within(band()).queryAllByRole('button')).toHaveLength(0)
     expect(bodyRows()).toHaveLength(1)
     expect(bodyRows()[0].getAttribute('aria-label')).toContain(num7(taro2))
     // 絞り込み中の文と［絞り込みを外す］（②の行）
-    expect(screen.getByText(/絞り込み中：拒否 1件／全 2件/)).toBeTruthy()
+    // 何で絞っているかは欄の値で読む（#545 の 14.3。文に絞り込みの名前を入れない）
+    expect(screen.getByText(/^絞り込み中\s1件／全 2件$/)).toBeTruthy()
     expect(screen.getByRole('button', { name: '絞り込みを外す' })).toBeTruthy()
   })
 
@@ -621,9 +622,14 @@ describe('#819 選んだ行の帯のボタン（5.3「既定のものだけ形�
     await openReception()
     fireEvent.click(screen.getByRole('button', { name: '一覧を読み直す' }))
     await screen.findByText('読み込んでいます…')
-    expect((screen.getByRole('button', { name: '一覧を読み直す' }) as HTMLButtonElement).disabled).toBe(true)
+    // 読み込み中の［一覧を読み直す］は disabled でなく aria-disabled で押せない形にし、フォーカスを残す（#545 の 14.5）。押しても読み直さない
+    const reloadButton = screen.getByRole('button', { name: '一覧を読み直す' })
+    expect(reloadButton.getAttribute('aria-disabled')).toBe('true')
     for (const b of within(band()).getAllByRole('button')) expect((b as HTMLButtonElement).disabled, b.textContent ?? '').toBe(true)
     const before = calls.length
+    fireEvent.click(reloadButton)
+    await act(async () => {})
+    expect(calls.slice(before).filter((c) => c.url === '/api/encounters')).toEqual([])
     fireEvent.keyDown(bodyRows()[0], { key: 'Enter' })
     fireEvent.doubleClick(bodyRows()[0])
     await act(async () => {})
@@ -728,6 +734,55 @@ function commonAncestor(a: HTMLElement, b: HTMLElement): HTMLElement {
   if (n === null) throw new Error('共通の祖先がありません')
   return n
 }
+
+describe('#545 14.3・14.4（PR #924 の画面の確認の M5・M6・M8）：選んだ行の帯の性別、選んだ行が絞り込みで隠れたとき、［絞り込みを外す］の後のフォーカス', () => {
+  const twoRows = () => [row(taro), row(hanako, { encounterId: 'e-3', status: 'examination_finished', acceptedAt: '2026-12-15T00:31:00Z' })]
+
+  it('M6・HZ-001：選んだ行の帯の識別の文に、生年月日（年齢）の後へ性別を入れる（性別の列が状態の列に覆われても帯で読める）', async () => {
+    fakeServer({ lists: [() => json(listBody(twoRows()))] })
+    renderWorkspace()
+    await openReception()
+    await waitFor(() => expect(band().textContent).toContain(num7(taro)))
+    expect(band().textContent).toContain(`${birth(taro)}　男　09:02 受付`)
+    fireEvent.click(bodyRows()[1])
+    await waitFor(() => expect(band().textContent).toContain(num7(hanako)))
+    expect(band().textContent).toContain(`${birth(hanako)}　女　09:31 受付`)
+  })
+
+  it('M8・HZ-010：選んだ受付が状態の絞り込みで隠れたら、帯に「選んだ受付は一覧にありません（絞り込みから外れました）。…」を出して操作を出さず、見えている別の行を自動で選ばない', async () => {
+    fakeServer({ lists: [() => json(listBody(twoRows()))] })
+    renderWorkspace()
+    await openReception()
+    await waitFor(() => expect(band().textContent).toContain(num7(taro)))
+    fireEvent.click(within(screen.getByRole('group', { name: '状態で絞る' })).getByRole('button', { name: '診察終了' }))
+    await waitFor(() => expect(band().textContent).toContain('選んだ受付は一覧にありません（絞り込みから外れました）。一覧の行を選んでください。'))
+    expect(band().textContent).not.toContain(num7(taro))
+    expect(band().textContent).not.toContain(num7(hanako))
+    expect(bodyRows()).toHaveLength(1)
+    expect(selectedRows()).toHaveLength(0)
+    expect(within(band()).queryAllByRole('button')).toHaveLength(0)
+  })
+
+  it('M5・UI-7-6：［絞り込みを外す］を押すと、押したボタンは消え、フォーカスは body でなく状態の［すべて］に移る。帯は隠れたことの文を出し続けない', async () => {
+    fakeServer({ lists: [() => json(listBody(twoRows()))] })
+    renderWorkspace()
+    await openReception()
+    await waitFor(() => expect(band().textContent).toContain(num7(taro)))
+    const statusGroup = screen.getByRole('group', { name: '状態で絞る' })
+    fireEvent.click(within(statusGroup).getByRole('button', { name: '診察終了' }))
+    const clear = await screen.findByRole('button', { name: '絞り込みを外す' })
+    clear.focus()
+    fireEvent.click(clear)
+    await waitFor(() => expect(screen.queryByRole('button', { name: '絞り込みを外す' })).toBeNull())
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement).toBe(within(statusGroup).getByRole('button', { name: 'すべて' }))
+    expect(within(statusGroup).getByRole('button', { name: 'すべて' }).getAttribute('aria-pressed')).toBe('true')
+    expect(band().textContent).not.toContain('絞り込みから外れました')
+    expect(bodyRows()).toHaveLength(2)
+    // 絞り込みを外すと、職員が選んだ同じ受付が帯に戻る（別の受付を選ばない）
+    expect(band().textContent).toContain(num7(taro))
+  })
+})
 
 /** 種を固定した乱数（mulberry32）。依存部品を足さずに、同じ種で同じ列を作る。 */
 function mulberry32(seed: number): () => number {

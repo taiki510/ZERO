@@ -123,6 +123,7 @@ public static class OrdersModule
         services.AddScoped<NutritionRequestStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<NutritionRequestStore>());
         services.AddScoped<INutritionRequestLinks, NutritionRequestLinks>(); // 栄養指導の記録の結び付け（#538、nutrition-records.md 4.2）
+        services.AddScoped<IEncounterOpenWork, OrdersOpenWork>(); // 受付に残る指示の種類と件数（#545、reception-list-remaining.md 4.4・5.2）
         // 次回の目安（#539、docs/specs/next-visit-guide.md）：受付の取消の口（今の版が「記録」の目安がある。6.4節）。受付一覧の要約は上の OrderStatesOfEncounter がまとめて返す。
         services.AddScoped<NextVisitGuideStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<NextVisitGuideStore>());

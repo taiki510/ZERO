@@ -89,6 +89,63 @@ internal sealed class CancelEncounterCase : ITenantIsolationCase
         clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/cancel", new { patientId = Guid.NewGuid(), reason = "試験" }, ct);
 }
 
+// 受付一覧の残り（#545、docs/specs/reception-list-remaining.md 7.2〜7.5）。別の医療機関の受付は、存在しない受付と同じ 404。
+// 実際に何も書かれないこと・名前が混ざらないことは Reception/Issue545RevertAcceptanceTests.cs の RL06 と Issue545LabelsRefreshHistoryTests.cs の RL29 が確かめる。
+internal sealed class RevertEncounterStatusCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/status-reverts";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{b.ResourceIds["encounter"]}/status-reverts", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/encounters/{Guid.NewGuid()}/status-reverts", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) => new
+    {
+        requestId = Guid.NewGuid(), patientId = patient, fromStatus = "in_examination", toStatus = "accepted", expectedSequence = 2, reason = "試験",
+    };
+}
+
+internal sealed class EncounterStatusHistoryCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/status-history";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{b.ResourceIds["encounter"]}/status-history", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{Guid.NewGuid()}/status-history", ct);
+}
+
+internal sealed class RefreshEncountersCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/encounters/refresh";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/encounters/refresh", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class ReceptionStatusLabelsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/reception/status-labels";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/reception/status-labels", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
 // 受付の保険の選択と資格確認（#530、docs/specs/reception-insurance.md 6.1・6.2節）。別の医療機関の受付は、存在しない受付と同じ 404。
 // 実際に何も書かれないことは Reception/Insurance/Issue530SelectionTests.cs の REQ703 の試験と、順番を変える試験（種 530003）が確かめる。
 internal sealed class SelectEncounterInsuranceCase : ITenantIsolationCase

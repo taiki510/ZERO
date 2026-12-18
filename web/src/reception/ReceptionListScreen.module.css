@@ -81,6 +81,11 @@
   color: var(--zero-color-text);
   font-family: var(--zero-font-sans);
   font-size: var(--zero-font-size-body);
+  /*
+   * 欄の幅は、選んでいる値の長さに合わせる（いちばん長い選択肢の幅にしない）。既定の値（すべて）の日に、
+   * 絞り込みの行を 1366 の幅で1行に収めるため（14.3。PR #924 の画面の確認の M7）。この指定を読まないブラウザは今までの幅のまま。
+   */
+  field-sizing: content;
 }
 
 .select:focus-visible {
@@ -229,4 +234,43 @@
   font-size: var(--zero-font-size-sub);
   line-height: var(--zero-line-height-dense);
   text-align: right;
+}
+
+/* 帯の下の行（#545、reception-list-remaining.md 14.6）：左に戻した受付の長い言葉、右に取り消せない・戻せない理由 */
+.bandFoot {
+  display: flex;
+  align-items: baseline;
+  gap: var(--zero-space-4);
+}
+
+.bandFoot .bandHint {
+  flex: 1 1 auto;
+}
+
+.bandReverted {
+  margin: 0;
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* ［状態を戻す］と［受付を取り消す］の間（刻み4。14.6） */
+.revertGap {
+  margin-right: var(--zero-space-2);
+}
+
+/* 状態の絞り込みのボタン（14.3）：押しているものは地と下線と太字で見分ける（色だけにしない） */
+.statusButtons {
+  display: inline-flex;
+  gap: var(--zero-space-half);
+}
+
+.statusButtons button[aria-pressed='true'] {
+  background: var(--zero-color-accent-subtle);
+  font-weight: var(--zero-font-weight-bold);
+  text-decoration: underline;
+}
+
+.asOfStalled {
+  color: var(--zero-color-caution);
+  font-weight: var(--zero-font-weight-bold);
 }

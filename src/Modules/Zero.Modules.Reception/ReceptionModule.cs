@@ -42,6 +42,11 @@ public static class ReceptionModule
         services.AddScoped<IDepartmentDirectory>(sp => sp.GetRequiredService<EncounterStore>());
         services.AddScoped<IPatientVisitInfo>(sp => sp.GetRequiredService<EncounterStore>());
         services.AddScoped<IAppointmentSchedule>(sp => sp.GetRequiredService<EncounterStore>()); // 管理栄養士の一覧（#537、lab-orders-and-nutrition-requests.md 4.2節）
+        // 受付一覧の残り（#545、docs/specs/reception-list-remaining.md）：一覧の組み立て（一覧と読み直しの口が共有）と、状態の表示名の設定。
+        services.AddScoped<ReceptionListBuilder>();
+        services.AddScoped<ReceptionSettingStore>();
+        services.AddScoped<Zero.Kernel.Settings.ITenantSettingWriter>(sp => sp.GetRequiredService<ReceptionSettingStore>());
+        services.AddScoped<Zero.Kernel.Settings.ITenantSettingListing>(sp => sp.GetRequiredService<ReceptionSettingStore>());
         // 次回の目安の判定のための予約・受付の事実の読み（#539、next-visit-guide.md 4.2）。受付一覧の「次の予約」も同じ定義で読む。
         services.AddScoped<NextVisitFactsStore>();
         services.AddScoped<INextVisitFacts>(sp => sp.GetRequiredService<NextVisitFactsStore>());
@@ -58,7 +63,12 @@ public static class ReceptionModule
     public static void EnsureDependenciesRegistered(IServiceProviderIsService services)
     {
         ArgumentNullException.ThrowIfNull(services);
-        foreach (var type in new[] { typeof(IEncounterRecordPresence), typeof(IEncounterBillingStatusSource), typeof(IEncounterRecordStateSource), typeof(IEncounterReceiptCancellationCheck), typeof(IEncounterOrderStateSource) })
+        // 手での戻しの止め（会計連携）と、受付に残るもの（記録・指示）の口も、なければ起動を止める（#545、reception-list-remaining.md 5.2）。
+        foreach (var type in new[]
+                 {
+                     typeof(IEncounterRecordPresence), typeof(IEncounterBillingStatusSource), typeof(IEncounterRecordStateSource), typeof(IEncounterReceiptCancellationCheck),
+                     typeof(IEncounterOrderStateSource), typeof(IEncounterRevertBlockers), typeof(IEncounterOpenWork),
+                 })
         {
             if (!services.IsService(type))
             {
@@ -71,6 +81,8 @@ public static class ReceptionModule
     public static IEndpointRouteBuilder MapReceptionEndpoints(this IEndpointRouteBuilder api)
     {
         ReceptionEndpoints.Map(api);
+        EncounterRevertEndpoints.Map(api);
+        ReceptionListEndpoints.Map(api);
         EncounterInsuranceEndpoints.Map(api);
         AppointmentEndpoints.Map(api);
         return api;

@@ -20,9 +20,10 @@ public static class RecordsPortability
 
     /// <summary>
     /// 栄養指導の記録（記録の依頼の2列、下書き・版の時間・形の2列、既読・取消の確かめの2表）を足した形の版（#538、nutrition-records.md 10節）。
-    /// 実装の時点の main の版20（#910）の次。古い版には栄養指導の記録がない（種類がなかった）ので、知らせは要らない。
+    /// はじめ main の版20（#910）の次の版21で作ったが、#545（手での戻しと受付の設定）が先に版21を使ったので、その次。
+    /// 古い版には栄養指導の記録がない（種類がなかった）ので、知らせは要らない。
     /// </summary>
-    public const int NutritionSinceFormatVersion = 21;
+    public const int NutritionSinceFormatVersion = 22;
 
     /// <summary>診療録の部分を登録する。AddZeroKernel と、Access・Patients・Reception の書き出し・取り込みの登録の後に呼ぶ。</summary>
     public static IServiceCollection AddRecordsPortability(this IServiceCollection services)

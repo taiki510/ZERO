@@ -98,7 +98,7 @@ public sealed class Issue910FacilityProfileExportTests : TenantExportTestBase
         var (target, folder) = await RoundTripAsync(sc.Tenant);
 
         Assert.Equal(before, await ProfileRowsAsync(target.Database, sc.Tenant.Id));
-        Assert.Equal(PreviousFormatVersion + 2, (int?)ManifestOf(folder)["formatVersion"]); // 届け出た情報は版20で足し、#538（栄養指導の記録）が版21に上げた（#538 の PR で合わせた）
+        Assert.Equal(PreviousFormatVersion + 3, (int?)ManifestOf(folder)["formatVersion"]); // 医療機関の情報で版20、その後 #545（手での戻しと受付の設定）が版21に、#538（栄養指導の記録）が版22に上げた（#545・#538 の PR で合わせた）
         Assert.Equal(2, RowsOf(folder, ProfileFile).Count);
         Assert.Contains(ManifestOf(folder)["files"]!.AsArray(), f => (string?)f!["path"] == ProfileFile && (string?)f["itemType"] == ProfileTable);
     }
@@ -123,14 +123,7 @@ public sealed class Issue910FacilityProfileExportTests : TenantExportTestBase
     {
         var sc = await SeedAsync();
         var folder = Clone(await ExportOkAsync(sc.Tenant));
-        Issue345FormatVersionTests.MakeVersion20(folder); // 版21（#538）の栄養指導の記録のファイル・項目を先に除く（#538 の PR で足した）
-        File.Delete(Path.Combine(folder, ProfileFile));
-        RewriteManifest(folder, m =>
-        {
-            m["formatVersion"] = PreviousFormatVersion;
-            var files = m["files"]!.AsArray();
-            foreach (var entry in files.Where(f => (string?)f!["path"] == ProfileFile).ToList()) files.Remove(entry);
-        });
+        Issue345FormatVersionTests.MakeVersion19(folder); // 医療機関の情報のファイルと、版21（#545）で足した受付の設定・版22（#538）で足した栄養指導の記録のファイル・項目を外して版19にする
 
         var target = await NewTargetAsync();
         await ImportOkAsync(target, folder);
@@ -144,6 +137,7 @@ public sealed class Issue910FacilityProfileExportTests : TenantExportTestBase
     {
         var sc = await SeedAsync();
         var folder = Clone(await ExportOkAsync(sc.Tenant));
+        Issue345FormatVersionTests.MakeVersion20(folder); // 版21（#545）・版22（#538）で足したものだけを外す（医療機関の情報のファイルは残す）
         RewriteManifest(folder, m => m["formatVersion"] = PreviousFormatVersion); // 古い版を名乗りながら新しいファイルを持つ
 
         var target = await NewTargetAsync();

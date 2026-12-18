@@ -68,6 +68,10 @@ internal static class DatabasePrivilegeRules
             ["reception.encounter_insurance_selection_member"] = ["finalized", "retention"],
             ["reception.encounter_eligibility_check"] = ["finalized", "retention"],
 
+            // 受付の設定（状態の表示名）の変更の記録（#545、reception-list-remaining.md 6.3）。追記だけで、billing_link.setting_change・care.setting_change と
+            // 同じく確定版だけ（保存期間は M5 の要求で決める）。
+            ["reception.setting_change"] = ["finalized"],
+
             // 診療録の記録・下書き・確定した版（#245、docs/specs/visit-flow.md 5.2節、ADR-0024）。記録と確定した版は追記だけ（REQ-320 の3）。
             // 下書きは書き換えるが消させない。
             ["records.clinical_record"] = ["finalized", "retention"],

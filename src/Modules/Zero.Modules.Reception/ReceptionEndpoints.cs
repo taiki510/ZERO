@@ -39,7 +39,7 @@ internal static class ReceptionEndpoints
 
     // ---- 共通 ----
 
-    private static IResult Problem(int status, string type, string title, Dictionary<string, object?>? extra = null)
+    internal static IResult Problem(int status, string type, string title, Dictionary<string, object?>? extra = null)
     {
         var body = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
@@ -58,12 +58,12 @@ internal static class ReceptionEndpoints
     private static IResult Invalid(string field, string message) => Results.ValidationProblem(new Dictionary<string, string[]> { [field] = [message] });
 
     /// <summary>本文の患者が受付の患者と食い違う（古い画面・別のタブ）。本文に受付の実際の患者（ID・氏名）を入れない（7節）。</summary>
-    private static IResult ContextMismatch() =>
+    internal static IResult ContextMismatch() =>
         Problem(StatusCodes.Status409Conflict, "record-context-mismatch", "開いている患者と受付の患者が違います。患者を開き直してください");
 
-    private static bool IsUniqueViolation(DbUpdateException ex) => ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
+    internal static bool IsUniqueViolation(DbUpdateException ex) => ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation };
 
-    private static string Iso(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    internal static string Iso(DateOnly date) => date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
     /// <summary>
     /// 理由の文を整える（前後の空白を除く）。無い・空白だけ・200文字を超える・NUL を含むものは誤り（null）。誤りの文に入力の値を含めない。
@@ -86,7 +86,7 @@ internal static class ReceptionEndpoints
         return trimmed;
     }
 
-    private static PatientId? ReadPatientId(RequestBody input)
+    internal static PatientId? ReadPatientId(RequestBody input)
     {
         var text = input.String("patientId", "患者の指定が正しくありません");
         if (PatientId.TryParse(text, out var patient))
@@ -98,7 +98,7 @@ internal static class ReceptionEndpoints
         return null;
     }
 
-    private static async Task<Func<StaffId, object>> StaffRefsAsync(IStaffDirectory staff, IEnumerable<StaffId> ids, CancellationToken ct)
+    internal static async Task<Func<StaffId, object>> StaffRefsAsync(IStaffDirectory staff, IEnumerable<StaffId> ids, CancellationToken ct)
     {
         var names = await staff.GetDisplayNamesAsync(ids.Distinct().ToList(), ct);
         return id => new { staffId = id.Value, displayName = names.TryGetValue(id, out var name) ? name : null };
@@ -284,98 +284,29 @@ internal static class ReceptionEndpoints
     // ---- 受付一覧 ----
 
     private static async Task<IResult> ListAsync(
-        string? serviceDate, EncounterStore store, IPatientDirectory patients, IStaffDirectory staff, IEncounterBillingStatusSource billing,
-        IEncounterRecordStateSource recordStates, IEncounterOrderStateSource orderStates, NextVisitFactsStore nextVisits, IUnitOfWork unitOfWork, IAuditRecorder recorder,
-        CancellationToken ct)
+        string? serviceDate, EncounterStore store, ReceptionListBuilder builder, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
     {
         var (now, today) = await store.ClockAsync(ct);
 
         // M2.5 は今日の受付だけ（過去の日の一覧を順に引き出せないようにする。visit-flow.md 7.1・8節）。
-        if (serviceDate is not null
-            && (!DateOnly.TryParseExact(serviceDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var asked) || asked != today))
+        if (!ReceptionListBuilder.IsToday(serviceDate, today))
         {
             await unitOfWork.RollbackAsync(ct);
             return Invalid("serviceDate", "今日の受付だけを見られます");
         }
 
-        var rows = await (from e in store.Db.Encounters.AsNoTracking()
-                          join s in store.Db.States.AsNoTracking() on e.Id equals s.EncounterId
-                          join d in store.Db.Departments.AsNoTracking() on e.DepartmentId equals d.Id
-                          where e.ServiceDate == today
-                          orderby e.AcceptedAt, e.Id
-                          select new { e, s.Status, DepartmentCode = d.Code, DepartmentName = d.Name }).ToListAsync(ct);
-
-        // 識別情報は患者ごとの今の版から、患者IDを鍵にして組み合わせる（受付の行に氏名を写していない。並び順で組み合わせない。HZ-010・HZ-108）。
-        var banners = await patients.GetBannersAsync(rows.Select(r => r.e.PatientId).Distinct().ToList(), ct);
-        var physicians = await StaffRefsAsync(staff, rows.Select(r => r.e.AttendingPhysician), ct);
-        var summaries = rows.Select(r => new EncounterSummary(r.e.Id, r.e.PatientId, r.e.ServiceDate, r.e.AcceptedAt, r.e.DepartmentId, r.DepartmentCode, r.DepartmentName,
-            r.e.AttendingPhysician, VisitKinds.Parse(r.e.VisitKind), EncounterStatusCodes.Parse(r.Status), r.e.AppointmentId)).ToList();
-        var statuses = await billing.GetStatusesAsync(summaries, ct);
-        var records = await recordStates.GetAsync(rows.Select(r => r.e.Id).ToList(), ct);
-        var orders = await OrderStatesAsync(store, orderStates, summaries, ct);
-        var insurance = await EncounterInsuranceReads.SummariesAsync(store.Db, rows.Select(r => r.e.Id).ToList(), ct);
-        var nextAppointments = await NextAppointmentsAsync(nextVisits, summaries, ct);
-
-        var items = rows.Select(r =>
-        {
-            var banner = banners.TryGetValue(r.e.PatientId, out var b)
-                ? b
-                : throw new InvalidOperationException("受付の患者の識別情報を読めませんでした。");
-            var link = statuses.TryGetValue(r.e.Id, out var v) ? v : BillingLinkStatusView.NotSubmitted(false);
-            return new
-            {
-                encounterId = r.e.Id.Value,
-                status = r.Status,
-                patientId = banner.PatientId.Value,
-                patientNumber = banner.PatientNumber.ToString(),
-                name = banner.Name,
-                nameKana = banner.NameKana,
-                birthDate = Iso(banner.BirthDate),
-                age = banner.Age,
-                sex = SexCode(banner.Sex),
-                hasSameKana = banner.HasSameKana,
-                hasActiveIdentityLink = banner.ActiveIdentityLinks.Count > 0,
-                acceptedAt = r.e.AcceptedAt,
-                department = new { id = r.e.DepartmentId.Value, code = r.DepartmentCode, name = r.DepartmentName },
-                attendingPhysician = physicians(r.e.AttendingPhysician),
-                visitKind = r.e.VisitKind,
-                appointmentId = r.e.AppointmentId?.Value,
-                billing = BillingJson(link),
-
-                // 記録がすべて取消された「診察終了」「会計待ち」の受付の印（#422、record-corrections.md 7.5）。
-                recordsAllVoided = r.Status is EncounterStatusCodes.ExaminationFinished or EncounterStatusCodes.AwaitingBilling or EncounterStatusCodes.Settled
-                    && records.TryGetValue(r.e.Id, out var rs) && rs.AllVoided,
-
-                // 「本日の検査あり」の数（REQ-410 の5、lab-orders-and-nutrition-requests.md 6.6）。検査の名前は返さない（医事職員も見る）。取消した受付は0。
-                labDueCount = r.Status != EncounterStatusCodes.Cancelled && orders.TryGetValue(r.e.Id, out var ol) ? ol.LabDueCount : 0,
-
-                // 次回の目安の要約・「次回の検査あり」・次の予約（#539、next-visit-guide.md 6.5）。メモの中身・検査の名前は返さない。取消した受付は出さない。
-                nextVisitGuide = r.Status != EncounterStatusCodes.Cancelled && orders.TryGetValue(r.e.Id, out var og) ? NextVisitGuideJson(og.NextVisitGuide) : null,
-                nextVisitLabCount = r.Status != EncounterStatusCodes.Cancelled && orders.TryGetValue(r.e.Id, out var on) ? on.NextVisitLabCount : 0,
-                nextAppointment = nextAppointments.TryGetValue(r.e.Id, out var na) ? NextAppointmentJson(na) : null,
-
-                // 処方の印（#540、prescriptions.md 15.7）：処方はすべて取消（診察終了・会計待ち）、処方の訂正中、処方箋の再発行が要る（M3-12 までは常に偽）。
-                prescriptionsAllCancelled = r.Status is EncounterStatusCodes.ExaminationFinished or EncounterStatusCodes.AwaitingBilling
-                    && orders.TryGetValue(r.e.Id, out var os) && os.AllCancelled,
-                prescriptionCorrectionInProgress = orders.TryGetValue(r.e.Id, out var oc) && oc.HasOpenCorrectionDraft,
-                prescriptionSlipReissueRequired = orders.TryGetValue(r.e.Id, out var op) && op.SlipReissueRequired,
-
-                // 受付の資格確認のまとめと、保険が選ばれているか（#530、reception-insurance.md 6.3・6.4節）。Reception の表だけで決める（行ごとに Patients を呼ばない）。
-                eligibility = EligibilityCodes.Summary(insurance[r.e.Id].Summary),
-                insuranceSelected = insurance[r.e.Id].InsuranceSelected,
-            };
-        }).ToList();
-
+        // 一覧の組み立ては読み直しの口と同じ関数（版 listVersion も同じ中身から作る。#545、reception-list-remaining.md 7.4）。
+        var (content, version) = await builder.BuildAsync(today, ct);
         recorder.Record(new AuditEvent(AuditAction.ReceptionListViewed, AuditOutcome.Succeeded));
         await unitOfWork.CommitAsync(ct);
-        return Results.Ok(new { serviceDate = Iso(today), serverNow = now, items });
+        return Results.Ok(ReceptionListBuilder.Response(content, version, now));
     }
 
     /// <summary>
     /// 受付の集まりの指示の状態（受付一覧・受付の読み）。前回の受診日は Reception が1回の照会で決めて添える（ADR-0042 の決定2）。
     /// 処方の印（#540）は取消した受付にも出すので、取消した受付も渡す。取消した受付には前回の受診日を添えず、その「本日の検査あり」の数は呼ぶ側が使わない（6.6節）。
     /// </summary>
-    private static async Task<IReadOnlyDictionary<EncounterId, EncounterOrderState>> OrderStatesAsync(
+    internal static async Task<IReadOnlyDictionary<EncounterId, EncounterOrderState>> OrderStatesAsync(
         EncounterStore store, IEncounterOrderStateSource orderStates, List<EncounterSummary> summaries, CancellationToken ct)
     {
         if (summaries.Count == 0)
@@ -395,12 +326,12 @@ internal static class ReceptionEndpoints
     /// <summary>
     /// 受付ごとの次の予約（6.5）。取消した受付には出さない（渡さない）。行と患者の組は、その行の受付の患者で引き、受付の ID を鍵にする（NV-19。HZ-010）。
     /// </summary>
-    private static Task<IReadOnlyDictionary<EncounterId, NextAppointmentFact>> NextAppointmentsAsync(
+    internal static Task<IReadOnlyDictionary<EncounterId, NextAppointmentFact>> NextAppointmentsAsync(
         NextVisitFactsStore nextVisits, List<EncounterSummary> summaries, CancellationToken ct) =>
         nextVisits.NextAppointmentsAsync(
             summaries.Where(s => s.Status != EncounterStatus.Cancelled).Select(s => (s.EncounterId, s.PatientId, s.ServiceDate)).ToList(), ct);
 
-    private static object? NextVisitGuideJson(NextVisitGuideSummary? guide) => guide is null ? null : new
+    internal static object? NextVisitGuideJson(NextVisitGuideSummary? guide) => guide is null ? null : new
     {
         guideId = guide.GuideId.Value,
         versionNumber = guide.VersionNumber,
@@ -410,7 +341,7 @@ internal static class ReceptionEndpoints
         hasMemo = guide.HasMemo,
     };
 
-    private static object NextAppointmentJson(NextAppointmentFact appointment) => new
+    internal static object NextAppointmentJson(NextAppointmentFact appointment) => new
     {
         appointmentId = appointment.AppointmentId.Value,
         serviceDate = Iso(appointment.ServiceDate),
@@ -428,7 +359,7 @@ internal static class ReceptionEndpoints
         _ => throw new ArgumentOutOfRangeException(nameof(sex), sex, null),
     };
 
-    private static object BillingJson(BillingLinkStatusView view) => new
+    internal static object BillingJson(BillingLinkStatusView view) => new
     {
         status = StatusCode(view.Status),
         differentItems = view.DifferentItems,
@@ -517,6 +448,7 @@ internal static class ReceptionEndpoints
 
     private static async Task<IResult> GetAsync(
         EncounterId encounterId, EncounterStore store, IStaffDirectory staff, IEncounterOrderStateSource orderStates, IPatientInsuranceDirectory insurances,
+        [FromServices] IEnumerable<IEncounterRevertBlockers> blockers, [FromServices] IEnumerable<IEncounterOpenWork> openWork, ReceptionSettingStore settings,
         NextVisitFactsStore nextVisits, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         var summary = await store.GetAsync(encounterId, ct);
@@ -529,6 +461,23 @@ internal static class ReceptionEndpoints
         var physicians = await StaffRefsAsync(staff, [summary.AttendingPhysician], ct);
         var orders = await OrderStatesAsync(store, orderStates, [summary], ct);
         var (insuranceSelection, eligibilityChecks, eligibility) = await InsuranceOfAsync(store, staff, insurances, summary, ct);
+
+        // 手での戻し（#545、reception-list-remaining.md 7.1）。今日の受付でなければ revert は null。戻せない受付のために他のモジュールを呼ばない（openWork も null）。
+        var (_, today) = await store.ClockAsync(ct);
+        var statusCode = EncounterStatusCodes.Code(summary.Status);
+        var sequence = await store.Db.States.AsNoTracking().Where(s => s.EncounterId == summary.EncounterId).Select(s => s.LastSequence).SingleAsync(ct);
+        var facts = (await RevertRules.FactsAsync(store.Db, [summary.EncounterId], ct)).GetValueOrDefault(summary.EncounterId, TransitionFacts.None);
+        var target = summary.ServiceDate == today ? RevertRules.TargetOf(statusCode, facts) : null;
+        object? revert = null;
+        IReadOnlyList<object>? remaining = null;
+        if (target is not null)
+        {
+            var blocked = await RevertRules.BlockersAsync(blockers, [summary], ct);
+            revert = RevertRules.RevertJson(target, statusCode, blocked.TryGetValue(summary.EncounterId, out var b) ? b : null);
+            remaining = await RevertRules.OpenWorkAsync(openWork, summary.EncounterId, ct);
+        }
+
+        var labels = await settings.ReadLabelsAsync(ct);
         var nextAppointments = await NextAppointmentsAsync(nextVisits, [summary], ct);
         await unitOfWork.CommitAsync(ct);
 
@@ -551,6 +500,13 @@ internal static class ReceptionEndpoints
             insuranceSelection,
             eligibilityChecks,
             eligibility,
+            statusSequence = sequence,
+            revert,
+            manualRevertCount = facts.ManualRevertCount,
+            everExaminationFinished = facts.EverFinished,
+            openWork = remaining,
+            statusLabels = labels.Labels,
+            statusLabelsSource = labels.Source,
         });
     }
 
@@ -664,9 +620,11 @@ internal static class ReceptionEndpoints
         }
 
         // 診察を始めた医師と時刻（受付済みから確定で直に診察終了に進んだ受付では、その遷移がないので null。7.1節）。
+        // 手で戻した後にもう一度始めると開始の行が2つになるので、最も新しい行から取る（#545、reception-list-remaining.md 4.3、RL-17）。
         var started = await store.Db.StatusChanges.AsNoTracking()
             .Where(c => c.EncounterId == rows.Encounter.Id && c.Cause == Causes.ExaminationStarted)
-            .Select(c => new { ChangedBy = c.ChangedBy!.Value, c.ChangedAt }).SingleOrDefaultAsync(ct); // 診察の開始は職員の遷移だけ（system は billing_submitted だけ。CHECK）
+            .OrderByDescending(c => c.Sequence)
+            .Select(c => new { ChangedBy = c.ChangedBy!.Value, c.ChangedAt }).FirstOrDefaultAsync(ct); // 診察の開始は職員の遷移だけ（system は billing_submitted だけ。CHECK）
         var refs = started is null ? null : await StaffRefsAsync(staff, [started.ChangedBy], ct);
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(new

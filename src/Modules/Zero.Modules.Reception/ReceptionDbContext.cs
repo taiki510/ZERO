@@ -46,6 +46,9 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
 
     public DbSet<EligibilityCheckRow> EligibilityChecks => Set<EligibilityCheckRow>();
 
+    /// <summary>受付の設定の変更の記録（reception.setting_change。追記だけ。#545、reception-list-remaining.md 6.3）。</summary>
+    public DbSet<ReceptionSettingChangeRow> SettingChanges => Set<ReceptionSettingChangeRow>();
+
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options
             .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", ReceptionModule.Schema))
@@ -59,6 +62,7 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
         configurationBuilder.Properties<EncounterId>().HaveConversion<GuidIdentifierValueConverter<EncounterId>>();
         configurationBuilder.Properties<DepartmentId>().HaveConversion<GuidIdentifierValueConverter<DepartmentId>>();
         configurationBuilder.Properties<AppointmentId>().HaveConversion<GuidIdentifierValueConverter<AppointmentId>>();
+        configurationBuilder.Properties<UserId>().HaveConversion<GuidIdentifierValueConverter<UserId>>();
     }
 
     protected override void BuildModel(ModelBuilder modelBuilder)
@@ -111,9 +115,18 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_encounter_status_change_first", "(sequence = 1) = (from_status IS NULL)");
                 t.HasCheckConstraint("ck_encounter_status_change_from_status", $"from_status IS NULL OR from_status IN ({EncounterStatusCodes.SqlList})");
                 t.HasCheckConstraint("ck_encounter_status_change_to_status", $"to_status IN ({EncounterStatusCodes.SqlList})");
-                t.HasCheckConstraint("ck_encounter_status_change_cause", "cause IN ('accepted','examination_started','record_finalized','billing_submitted','settlement_confirmed','cancelled','preinterview_recorded')");
+                t.HasCheckConstraint("ck_encounter_status_change_cause",
+                    "cause IN ('accepted','examination_started','record_finalized','billing_submitted','settlement_confirmed','cancelled','preinterview_recorded','manual_revert')");
+                // 理由は取消と手での戻しだけ（#545、reception-list-remaining.md 6.1）。cause は非NULL なので左右の項が NULL にならない。
+                // 空白だけの理由を DB でも拒む（btrim の既定は半角の空白だけなので、タブ・改行・全角の空白も除く。RL-14）。
                 t.HasCheckConstraint("ck_encounter_status_change_reason",
-                    "(cause = 'cancelled' AND reason IS NOT NULL AND char_length(btrim(reason)) BETWEEN 1 AND 200) OR (cause <> 'cancelled' AND reason IS NULL)");
+                    "(cause IN ('cancelled','manual_revert') AND reason IS NOT NULL AND char_length(btrim(reason, ' ' || chr(9) || chr(10) || chr(13) || chr(12288))) BETWEEN 1 AND 200) OR (cause NOT IN ('cancelled','manual_revert') AND reason IS NULL)");
+                // 手での戻しの二重送信の鍵は戻しの行だけ（6.1）。
+                t.HasCheckConstraint("ck_encounter_status_change_request_id", "(cause = 'manual_revert') = (request_id IS NOT NULL)");
+                // 手での戻しの組（4.2 の表）。from_status IS NOT NULL を明示する（NULL の行で IN が NULL になり CHECK を素通りするため。lessons）。
+                t.HasCheckConstraint("ck_encounter_status_change_manual_revert",
+                    "cause <> 'manual_revert' OR (from_status IS NOT NULL AND (from_status, to_status) IN "
+                    + "(('pre_examined','accepted'), ('in_examination','accepted'), ('in_examination','pre_examined'), ('examination_finished','in_examination')))");
                 t.HasCheckConstraint("ck_encounter_status_change_source",
                     "(cause IN ('record_finalized','billing_submitted','settlement_confirmed','preinterview_recorded')) = (source_id IS NOT NULL)");
                 // 会計済み（billing-link-m3.md 14.3）：to_status = 'settled' は原因 settlement_confirmed だけ（source_id は会計済みの記録。上の CHECK で非NULL）。
@@ -129,6 +142,27 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
             entity.HasAlternateKey(x => new { x.TenantId, x.EncounterId, x.Sequence });
             entity.HasAlternateKey(x => new { x.TenantId, x.EncounterId, x.Sequence, x.ToStatus });
             entity.HasOne<EncounterRow>().WithMany().HasForeignKey(x => new { x.TenantId, x.EncounterId }).HasPrincipalKey(e => new { e.TenantId, e.Id }).OnDelete(DeleteBehavior.Restrict);
+
+            // 手での戻しの二重送信の鍵（職員ごと。6.1）。
+            entity.HasIndex(x => new { x.TenantId, x.ChangedBy, x.RequestId }).IsUnique().HasFilter("request_id IS NOT NULL")
+                .HasDatabaseName("ux_encounter_status_change_manual_request");
+        });
+
+        // 受付の設定の変更の記録（6.3。billing_link.setting_change と同じ形）。追記だけ（zero_app は SELECT・INSERT）。キーごとに最も新しい revision がいまの値。
+        modelBuilder.Entity<ReceptionSettingChangeRow>(entity =>
+        {
+            entity.ToTable("setting_change", t =>
+            {
+                t.HasCheckConstraint("ck_setting_change_key", "key ~ '^reception\\.[a-z0-9_.]{1,100}$'");
+                t.HasCheckConstraint("ck_setting_change_revision", "revision >= 1");
+                t.HasCheckConstraint("ck_setting_change_reason", "char_length(btrim(reason)) BETWEEN 1 AND 500");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.OldValue).HasColumnType("jsonb");
+            entity.Property(x => x.Value).HasColumnType("jsonb");
+            entity.Property(x => x.ChangedAt).HasDefaultValueSql("now()");
+            entity.HasIndex(x => new { x.TenantId, x.Key, x.Revision }).IsUnique().HasDatabaseName("ux_setting_change_key_revision");
         });
 
         modelBuilder.Entity<StateRow>(entity =>
@@ -368,6 +402,33 @@ internal sealed class StatusChangeRow : ITenantScoped
 
     /// <summary>主体の種類（staff・system）。system は原因 billing_submitted の行だけ（CHECK）。</summary>
     public string ChangedByKind { get; set; } = "staff";
+
+    /// <summary>手での戻しの二重送信の鍵（cause = manual_revert の行だけ。CHECK。#545、reception-list-remaining.md 6.1）。</summary>
+    public Guid? RequestId { get; set; }
+}
+
+/// <summary>受付の設定の変更の記録（reception.setting_change。追記だけ。6.3）。</summary>
+internal sealed class ReceptionSettingChangeRow : ITenantScoped
+{
+    public Guid Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public required string Key { get; set; }
+
+    public long Revision { get; set; }
+
+    /// <summary>前の値（JSON。既定値からなら null）。</summary>
+    public string? OldValue { get; set; }
+
+    /// <summary>新しい値（JSON。既定値に戻したなら null）。</summary>
+    public string? Value { get; set; }
+
+    public required string Reason { get; set; }
+
+    public UserId ChangedBy { get; set; }
+
+    public DateTimeOffset ChangedAt { get; set; }
 }
 
 /// <summary>受付のいまの状態（受付ごとに1行。ロックの対象）。</summary>
@@ -557,6 +618,10 @@ internal static class EncounterStatusCodes
 
     public const string SqlList = "'accepted','pre_examined','in_examination','examination_finished','awaiting_billing','settled','cancelled'";
 
+    /// <summary>7つの状態の符号のどれかか（要求の本文の検査）。</summary>
+    public static bool IsCode(string code) =>
+        code is Accepted or PreExamined or InExamination or ExaminationFinished or AwaitingBilling or Settled or Cancelled;
+
     public static string Code(EncounterStatus status) => status switch
     {
         EncounterStatus.Accepted => Accepted,
@@ -592,6 +657,9 @@ internal static class Causes
     public const string SettlementConfirmed = "settlement_confirmed";
     public const string Cancelled = "cancelled";
     public const string PreinterviewRecorded = "preinterview_recorded";
+
+    /// <summary>職員が理由を付けて一つ前の段へ戻した（#545、reception-list-remaining.md 4.2）。</summary>
+    public const string ManualRevert = "manual_revert";
 }
 
 internal static class VisitKinds

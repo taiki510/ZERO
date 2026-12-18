@@ -20,6 +20,8 @@
 #   15  監視役の緊急停止（ラベル audit-stop の開いた Issue）があるため、起動しなかった（ADR-0017）
 #   16  運転設定を確かめられないため、起動しなかった（#169。main を最新にできず、origin にも尋ねられない、
 #       STATUS.md に運転設定の行がない、など。手元の古い運転設定では判断しない）
+#   17  上限に達したか休止中の実行先の担当を処理してから、起動先を選び直す
+#   18  登録済みの実行先がすべて休止中
 #
 # 環境変数（~/.config/zero/pm.env に書いてもよい）：
 #   ZERO_PM_BUDGET_USD  1回の使用量の上限（Claude Code がAPIの定価で換算した概算。既定 40。scripts/agents.sh で
@@ -153,7 +155,7 @@ if [[ -e "$zero_runtime_config" ]]; then
   # shellcheck source=scripts/host/agent-status.sh
   . scripts/host/agent-status.sh
   zero_selected_usage=""
-  zero_runtime_select "$repo/scripts/usage-check.sh" zero_runtime_has_pending_quota_action
+  zero_runtime_select "$repo/scripts/usage-check.sh" zero_runtime_has_pending_action
   usage_rc=$?
   usage_kv="$zero_selected_usage"
   if (( usage_rc == 0 )); then
@@ -174,7 +176,8 @@ printf '%s\n' "$usage_kv" >"$state_dir/usage-check.kv"
 case "$usage_rc" in
   0) ;;
   3) echo "$(now_jst) 使用量が上限に近いため、Claude を起動しません。"; exit 12 ;;
-  5) echo "$(now_jst) 上限に達した実行先の担当を処理してから次の周を起動します。"; exit 17 ;;
+  5) echo "$(now_jst) 使用量または休止設定に従って担当を区切るか止めてから、次の周を起動します。"; exit 17 ;;
+  6) echo "$(now_jst) 登録済みの実行先がすべて休止中のため、Claude を起動しません。"; exit 18 ;;
   *) echo "$(now_jst) 使用量を測れなかったため、Claude を起動しません。"; exit 13 ;;
 esac
 kv_value() { sed -n "s/^$2=//p" <<<"$1" | head -n 1; }

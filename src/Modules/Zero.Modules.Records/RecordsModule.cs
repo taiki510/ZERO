@@ -66,6 +66,9 @@ public static class RecordsModule
         // 栄養指導の記録（#538、docs/specs/nutrition-records.md 4.2）。依頼の側（オーダー）が読む口。
         services.AddScoped<NutritionRecordStore>();
         services.AddScoped<INutritionRecordFacts>(sp => sp.GetRequiredService<NutritionRecordStore>());
+
+        // 受付に残る記録・予診の種類と件数（#545、reception-list-remaining.md 4.4・5.2。表示のための口）。
+        services.AddScoped<IEncounterOpenWork, RecordOpenWork>();
         return services;
     }
 

@@ -1,0 +1,92 @@
+/*
+ * 病名の取消（U-5。#848、docs/specs/diseases-ui.md 14節）と、看護師・管理栄養士の病名の読みの見本で足す見た目。
+ * 値は visual/tokens.css の変数から読む（visual/components.css が読み込む）。色や大きさの直接の値は書かない。
+ * 外部から何も読み込まない。
+ */
+@import url("visual/components.css");
+
+/* ---------- 医師の病名の一覧（面D1） ---------- */
+.dz { padding: var(--zero-space-2) var(--zero-space-3); display: grid; gap: var(--zero-space-2); align-content: start; }
+.dz .head { display: flex; gap: var(--zero-space-3); align-items: baseline; flex-wrap: wrap; }
+.dz .head h2 { margin: 0; font-size: var(--zero-font-size-heading-2); }
+.dz .head .spacer { flex: 1; }
+.dz table.list td, .dz table.list th { white-space: normal; padding-left: var(--zero-space-2); padding-right: var(--zero-space-2); }
+.dz table.list tr.ops td { border-bottom: var(--zero-border-width) solid var(--zero-color-border); padding-top: 0; }
+.dz table.list tr.data td { border-bottom: 0; }
+.dz .opsrow { display: flex; gap: var(--zero-space-2); align-items: center; }
+/* 取消の入口は、ほかの行の操作から間を空けて右の端に置く（UI-2-6） */
+.dz .opsrow .cancel { margin-left: auto; }
+.dz .opsrow .gap { flex: 1; }
+.dz button { min-height: var(--zero-control-height-small); font-size: var(--zero-font-size-sub); }
+.dz .name-cell { font-weight: var(--zero-font-weight-bold); }
+.uncoded { text-decoration: underline dashed; }
+.dz .done-line { color: var(--zero-color-text-muted); }
+.dz .group-line { display: flex; gap: var(--zero-space-3); align-items: center; padding: var(--zero-space-1) 0; border-top: var(--zero-border-width) solid var(--zero-color-border); }
+.dz .group-line b { font-size: var(--zero-font-size-body); }
+.dz .footnote { color: var(--zero-color-text-muted); font-size: var(--zero-font-size-sub); }
+
+/* 取消した病名の行（取消の帯つき。打ち消し線は使わない。UI 4節） */
+.cancelled-block { border: var(--zero-border-width) solid var(--zero-color-border); background: var(--zero-color-voided-subtle); border-radius: var(--zero-radius-control); display: grid; }
+.cancelled-row { padding: var(--zero-space-2) var(--zero-space-3); display: grid; gap: var(--zero-space-1); border-bottom: var(--zero-border-width) solid var(--zero-color-border); }
+.cancelled-row:last-child { border-bottom: 0; }
+.cancelled-row .l1 { display: flex; gap: var(--zero-space-3); align-items: baseline; flex-wrap: wrap; }
+.cancelled-row .l1 b { font-size: var(--zero-font-size-body); }
+.cancelled-row .l2 { color: var(--zero-color-text); font-size: var(--zero-font-size-sub); }
+.cancelled-row .reason { font-weight: var(--zero-font-weight-bold); }
+
+/* 版の履歴（段D3）の上の取消の帯 */
+.cancel-band { border: var(--zero-border-width-strong) solid var(--zero-color-border-strong); background: var(--zero-color-voided-subtle); padding: var(--zero-space-2) var(--zero-space-3); display: grid; gap: var(--zero-space-1); border-radius: var(--zero-radius-control); }
+.cancel-band .l1 { display: flex; gap: var(--zero-space-3); align-items: baseline; flex-wrap: wrap; }
+.history { background: var(--zero-color-surface); }
+.history td.old { background: var(--zero-color-voided-subtle); }
+
+/* ---------- 取消の前の確かめの窓（D5） ---------- */
+.dialog .dialog-body.dz5 { gap: var(--zero-space-2); }
+.dialog table.kv { border-collapse: collapse; width: 100%; }
+.dialog table.kv th, .dialog table.kv td { text-align: left; vertical-align: top; padding: var(--zero-space-1) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); }
+.dialog table.kv th { width: 9em; color: var(--zero-color-text-muted); font-weight: var(--zero-font-weight-regular); font-size: var(--zero-font-size-sub); white-space: nowrap; }
+.dialog table.kv td.disease { font-size: var(--zero-font-size-heading-2); font-weight: var(--zero-font-weight-bold); }
+.dialog .versions { border-collapse: collapse; width: 100%; font-size: var(--zero-font-size-sub); }
+.dialog .versions th, .dialog .versions td { text-align: left; padding: var(--zero-space-half) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); }
+.dialog .versions th { color: var(--zero-color-text-muted); font-weight: var(--zero-font-weight-regular); }
+.dialog .choices { display: grid; gap: var(--zero-space-1); border: 0; padding: 0; margin: 0; }
+.dialog .choices legend { font-weight: var(--zero-font-weight-bold); margin-bottom: var(--zero-space-1); padding: 0; }
+.dialog .choices label { display: flex; gap: var(--zero-space-2); align-items: center; font-weight: var(--zero-font-weight-regular); }
+.dialog .reason-field { display: grid; gap: var(--zero-space-1); }
+.dialog .reason-field .box { min-height: calc(var(--zero-control-height) * 1.6); }
+.dialog .sec-title { font-weight: var(--zero-font-weight-bold); }
+.dialog .ack label { font-weight: var(--zero-font-weight-regular); }
+.dialog ul.plain { margin: var(--zero-space-1) 0 0; padding-left: var(--zero-space-5); }
+
+/* ---------- 看護師・管理栄養士の病名の読み（段D6。読むだけ） ---------- */
+.stage { border: var(--zero-border-width) solid var(--zero-color-border); border-radius: var(--zero-radius-panel); background: var(--zero-color-surface); box-shadow: var(--zero-shadow-panel); padding: var(--zero-space-2) var(--zero-space-3); display: grid; gap: var(--zero-space-2); }
+.stage .head { display: flex; gap: var(--zero-space-3); align-items: baseline; flex-wrap: wrap; }
+.stage .head h2 { margin: 0; font-size: var(--zero-font-size-heading-3); }
+.stage .head .spacer { flex: 1; }
+.stage button { min-height: var(--zero-control-height-small); font-size: var(--zero-font-size-sub); }
+.stage table.list td, .stage table.list th { white-space: normal; padding-left: var(--zero-space-2); padding-right: var(--zero-space-2); }
+.stage .group-line { display: flex; gap: var(--zero-space-3); align-items: center; border-top: var(--zero-border-width) solid var(--zero-color-border); padding-top: var(--zero-space-1); }
+/* 古い表示：注意の見た目（2px の破線、茶の文字）と「古い表示」の文字。赤系にしない（UI-8-4） */
+.stage.stale { border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border); }
+.stage.stale table.list td { color: var(--zero-color-text); }
+.read-grid { height: 100%; display: grid; gap: var(--zero-panel-gap); padding: var(--zero-panel-gap); grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-content: start; }
+.read-grid .side { display: grid; gap: var(--zero-panel-gap); align-content: start; }
+.placeholder { border: var(--zero-border-width-strong) dashed var(--zero-color-border-control); border-radius: var(--zero-radius-panel); padding: var(--zero-space-3); color: var(--zero-color-text-muted); }
+
+/* ---------- 会計連携（画面B）の示し ---------- */
+.bl { padding: var(--zero-space-2) var(--zero-space-4); display: grid; gap: var(--zero-space-2); align-content: start; max-width: 1100px; }
+.bl h2 { margin: 0; font-size: var(--zero-font-size-heading-2); }
+.bl .acts { display: flex; gap: var(--zero-space-3); align-items: center; flex-wrap: wrap; }
+.bl .acts .spacer { flex: 1; }
+.bl .primary-note { font-size: var(--zero-font-size-sub); color: var(--zero-color-text-muted); }
+
+/* 確かめの窓の区分は1行に並べる（内容の区画をできるだけ短くする。1366×660 でも区分・理由・確かめのチェックまで届くように） */
+.dialog .radios { display: flex; gap: var(--zero-space-4); align-items: center; flex-wrap: wrap; }
+.dialog .radios .sec-title { margin-right: var(--zero-space-1); }
+.dialog .radios label { display: flex; gap: var(--zero-space-1); align-items: center; font-weight: var(--zero-font-weight-regular); }
+.dialog .reason-field .box { min-height: calc(var(--zero-control-height) * 1.4); }
+
+/* 確かめの窓D5：行の間を1段詰め（内容の区画を長くする）、病名は表の中で大きく出す */
+.dialog { gap: var(--zero-space-2); }
+.dialog table.kv td { overflow-wrap: anywhere; }
+.dialog table.kv .disease { font-size: var(--zero-font-size-heading-2); font-weight: var(--zero-font-weight-bold); }

@@ -271,8 +271,8 @@ stall_check_progress() {
   [[ "$manual" == 1 ]] && return 0
   case "$rc" in
     0|10) ;;
-    11|12|15)
-      # 意図した待ち（停止・使用量の待ち・緊急停止）：止まりの始まりを今に進める。GitHub には問い合わせない
+    11|12|15|18)
+      # 意図した待ち：止まりの始まりを今に進める。GitHub には問い合わせない
       if [[ -f "$pfile" ]] && grep -q '^since=' "$pfile"; then
         sed "s/^since=.*/since=${now}/" "$pfile" >"$pfile.tmp" && mv -f "$pfile.tmp" "$pfile"
       fi
@@ -322,9 +322,9 @@ stall_check_progress() {
 # ---- PMの周が回っていない（連続運転の中から） ----
 stall_check_cycle() {
   local ref started reason started_file="$stall_state/stall-watch-started"
-  # 運転設定の「停止」と、監視役の緊急停止（監視役と owner-notify.sh が知らせる）は、意図した止まり。
+  # 運転設定の「停止」、監視役の緊急停止、全実行先の休止は、意図した止まり。
   # 停止が明けた時刻を基準にするため、停止の間は基準を今に書き直す
-  if [[ "$rc" == 11 || "$rc" == 15 ]]; then echo "$now" >"$started_file"; return 0; fi
+  if [[ "$rc" == 11 || "$rc" == 15 || "$rc" == 18 ]]; then echo "$now" >"$started_file"; return 0; fi
   ref="$(tail -n 1 "$stall_state/stall-watch-pm-cycles" 2>/dev/null)"
   started="$(head -n 1 "$started_file" 2>/dev/null)"
   if [[ "$started" =~ ^[0-9]+$ ]] && (( started > now )); then echo "$now" >"$started_file"; started=$now; fi

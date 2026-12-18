@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：病名を取消にする確かめの窓（D5。#848）</title>
+<link rel="stylesheet" href="dc.css">
+</head>
+<body>
+<!--
+  docs/specs/diseases-ui.md 14.3 の見本。面D1 の［取消にする］で開く確かめの窓（重い操作。V-07 と同じ形：患者と操作は留め、内容の区画だけがスクロールする）。
+  場面は dc-list.html の続き。脂質異常症（12/10 に別の医師が、同じ読みの別の患者と取り違えて付けた）を、診察中の受付から取消す。
+  前の受付から付いている病名・会計連携で送った受付がある・付け直せる受付がある。区分と理由を入れ、確かめのチェックを入れて［取消にする］が押せる状態。
+  内容の表は3行（病名と内容／付いた受付・版／付け直せる受付）。会計連携で送った受付と「前の受付から付いている」は、あるときだけ注意の知らせで出す。
+  付け直せる受付がない形（HZ-152 のいちばん重い形）は dc-confirm-noaddable.html。前の日の受付から、その受付で付けた病名を取消す形は dc-confirm-pastday.html。
+  受付を指す札には必ず日付を入れ、「本日」は今日の受付にだけ添える（#928 の臨床安全 S1）。付け直せる受付の時刻は応答に無いので出さない。診療科・担当医は画面X の受付の見出しの値（#928 の設計 M1）。
+  開いたときのフォーカスは見出し。Enter 1回では取消にならない（UI-5-4）。
+  値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dc1-title">
+    <h2 id="dc1-title" tabindex="-1">病名を取消にする</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+    <p class="ctx">操作している受付：2026/12/18 09:55 受付（本日）　糖尿病内科　担当 架空 一郎　診察中</p>
+    <p>次の病名を取消にします。取消にした病名は元に戻せません。</p>
+    <div class="dialog-body dz5">
+      <table class="kv">
+        <tr><th>取消にする病名</th><td><span class="disease">脂質異常症</span><br>疑い：なし　主病：いいえ　開始日 2026/12/10　転帰：継続</td></tr>
+        <tr><th>付いた受付・版</th><td>2026/12/10 の受付（<b>操作している受付と別</b>）　第1版（版は1つ）</td></tr>
+        <tr><th>付け直せる受付</th><td>この受付（2026/12/18・本日・診察中）</td></tr>
+      </table>
+      <div class="notice caution"><b>注意</b><span>2026/12/10 の受付で付いた病名です（操作している受付で付けた病名ではありません）。取消にすると、ほかの受付の版も含めて病名ごと外れます。</span></div>
+      <div class="notice caution"><b>注意</b><span>会計連携で送られています（2026/12/10 の受付）。取消にすると、その受付に「送った後に変わった」の印が付きます。</span></div>
+      <div class="radios" role="radiogroup" aria-labelledby="dc1-kind">
+        <span class="sec-title" id="dc1-kind">区分</span>
+        <label><input type="radio" name="c1" checked> 取り違え（別の患者・別の受付に付けた）</label>
+        <label><input type="radio" name="c1"> その他（二重に付けたなど）</label>
+      </div>
+      <div class="reason-field">
+        <label for="r1">理由（1〜500文字。空白だけは入れられません）</label>
+        <div class="box" id="r1">同じ読みの別の患者（患者ID 0000102）の病名を付けた。</div>
+      </div>
+      <div class="ack"><label><input type="checkbox" checked> 前の日・ほかの受付の版がある病名を、その版も含めて病名ごと取消にすることを確かめた</label></div>
+    </div>
+    <div class="acts">
+      <button>やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy">取消にする</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

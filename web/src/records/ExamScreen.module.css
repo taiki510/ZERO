@@ -64,6 +64,30 @@
   min-height: 0;
 }
 
+/*
+ * 戻した受付の知らせ（reception-list-remaining.md 14.8。見本 rl-exam.html の .soap-col）：知らせと記録の面を1つの列にまとめる。
+ * 1600px 以上で .write が display: contents になり列が3つに分かれても、知らせは記録の面の上に残る。
+ */
+.soapCol {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--zero-panel-gap);
+  min-height: 0;
+}
+
+.withNotice .soapCol {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.soapCol > :not(section) {
+  margin: 0;
+}
+
+/* 1600px 未満（記録の面と指示の面が縦に並ぶ）：知らせの分を指示の面から取り、SOAP の欄の高さ（V-02）を保つ（見本の .write.with-notice） */
+.write.withNotice {
+  grid-template-rows: minmax(0, 4.2fr) minmax(0, 1fr);
+}
+
 /* 参照の面・指示の面：タブの列を留め、中身だけがスクロールする */
 .pane {
   min-height: 0;
