@@ -36,7 +36,7 @@ internal sealed class PortableNutritionRecordLinks(IUnitOfWork unitOfWork, ITena
                                                      WHERE k.tenant_id = d.tenant_id AND k.record_id = d.record_id
                                                        AND k.version_number = d.version_number AND k.attempt_number = d.attempt_number)))
             FROM records.clinical_record r
-            WHERE r.nutrition_request_id IS NOT NULL AND r.encounter_id IS NOT NULL
+            WHERE r.tenant_id = @tenant AND r.nutrition_request_id IS NOT NULL AND r.encounter_id IS NOT NULL
             ORDER BY r.id
             """);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);

@@ -646,6 +646,8 @@ internal sealed partial class OrdersPortableSection
                 throw Refuse("orders.nutrition_record_requester_mismatch");
             }
 
+            // 受け付けの時刻と記録の作成の時刻は別々のトランザクションの now() だが、作成は、ロックの下で読み直した受け付けの時刻が自分の now() より後なら
+            // 新しいトランザクションでやり直す（nutrition-records.md 6.1 の手順5。PR #926 のコード M1）ので、正しい操作で作ったデータでは逆にならない。
             if (!acceptances.TryGetValue(id, out var acceptance) || new DateTimeOffset(acceptance.AcceptedAt, TimeSpan.Zero) > link.CreatedAt)
             {
                 throw Refuse("orders.nutrition_record_before_acceptance");

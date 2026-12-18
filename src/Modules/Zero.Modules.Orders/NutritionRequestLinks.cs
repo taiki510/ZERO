@@ -30,6 +30,6 @@ internal sealed class NutritionRequestLinks(NutritionRequestStore store, IEncoun
         var acceptance = await store.AcceptanceAsync(row.Id, cancellationToken);
         return new NutritionRequestLinkInfo(
             PatientId.From(row.PatientId), EncounterId.From(row.EncounterId), encounter.ServiceDate, StaffId.From(row.Author),
-            HasCurrentVersion: version is not null, Cancelled: cancellation is not null, Accepted: acceptance is not null);
+            HasCurrentVersion: version is not null, Cancelled: cancellation is not null, AcceptedAt: acceptance?.AcceptedAt);
     }
 }

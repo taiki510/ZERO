@@ -293,6 +293,22 @@ internal static partial class RecordsEndpoints
                 return refused;
             }
 
+            // 受け付けの時刻が、このトランザクションの始まり（記録の created_at になる now）より後：同時に送られ、受け付けが先に依頼の受付のロックを取った。
+            // このまま作ると created_at が accepted_at より前になり、取り込みの orders.nutrition_record_before_acceptance が正しいデータを拒む（PR #926 のコード M1）。
+            // 受け付けはコミット済みなので、新しいトランザクションで一度だけやり直す（やり直しの now は受け付けの後になる）。
+            if (link.AcceptedAt is { } acceptedAt && acceptedAt > now)
+            {
+                if (retried)
+                {
+                    // やり直しは、受け付けのコミットの後に始まるので起きない。起きたら何も書かずに止める。
+                    throw new InvalidOperationException("やり直した作成の始まりが、依頼の受け付けより前でした（起きないはずの順）。");
+                }
+
+                store.Db.ChangeTracker.Clear();
+                await unitOfWork.RollbackAsync(ct);
+                return await NutritionCreateCoreAsync(encounterId, body, context, store, progress, encounters, links, unitOfWork, recorder, retried: true, ct);
+            }
+
             requestedBy = link.RequestedBy;
         }
 
@@ -500,11 +516,13 @@ internal static partial class RecordsEndpoints
     };
 
     private static async Task<IResult> NutritionUnreadAsync(
-        RecordStore store, NutritionRecordStore nutrition, IPatientDirectory patients, IStaffDirectory staffDirectory, IUnitOfWork unitOfWork, CancellationToken ct)
+        RecordStore store, NutritionRecordStore nutrition, IPatientDirectory patients, IStaffDirectory staffDirectory, IUnitOfWork unitOfWork, IAuditRecorder recorder,
+        CancellationToken ct)
     {
         await unitOfWork.BeginAsync(ct);
         var staff = store.CurrentStaff;
         // 範囲は今の職員が依頼した医師である記録だけ（依頼した医師でない職員は空）。中身を返さないので閲覧の記録（OpenAsync）は呼ばない（6.7）。
+        // 識別情報を返すので、一覧を読んだ記録（患者IDなし）を1件残す（patients.md 5節の表の行。記録をコミットできなければ一覧を返さない）。
         var states = await nutrition.UnreadForAsync(staff, ct);
         var ids = states.Keys.ToList();
         var records = await store.Db.Records.AsNoTracking().Where(r => ids.Contains(r.Id)).ToListAsync(ct);
@@ -548,7 +566,8 @@ internal static partial class RecordsEndpoints
                 voidedAt = voiding?.VoidedAt,
             };
         }).ToList();
-        await unitOfWork.RollbackAsync(ct);
+        recorder.Record(new AuditEvent(AuditAction.RecordNutritionUnreadViewed, AuditOutcome.Succeeded));
+        await unitOfWork.CommitAsync(ct);
         return Results.Ok(new { items, truncated });
     }
 
@@ -586,8 +605,10 @@ internal static partial class RecordsEndpoints
 
         if (record.PatientId != patient.Value)
         {
+            // 別の患者の行から送った（取り違えの未遂）。何も書かず、拒否を記録に残す（6.0・8節）。
             await unitOfWork.RollbackAsync(ct);
-            return ContextMismatch();
+            return await DenyNutritionAsync(recorder, AuditAction.RecordNutritionReadMarked, record.PatientId,
+                new AuditTarget(AuditTargetType.ClinicalRecord, AuditTargetId.From(record.Id.Value)), ContextMismatch());
         }
 
         // 2. 冪等キー：同じ職員・同じ requestId の既読があれば、記録・患者・版が同じなら同じ結果、違えば 409。
@@ -696,8 +717,10 @@ internal static partial class RecordsEndpoints
 
         if (record.PatientId != patient.Value)
         {
+            // 別の患者の行から送った（取り違えの未遂）。何も書かず、拒否を記録に残す（6.0・8節）。
             await unitOfWork.RollbackAsync(ct);
-            return ContextMismatch();
+            return await DenyNutritionAsync(recorder, AuditAction.RecordNutritionVoidAcknowledged, record.PatientId,
+                new AuditTarget(AuditTargetType.ClinicalRecord, AuditTargetId.From(record.Id.Value)), ContextMismatch());
         }
 
         var staff = store.CurrentStaff;

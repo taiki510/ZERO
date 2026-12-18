@@ -136,6 +136,9 @@ public sealed partial class AuditAction
     public static readonly AuditAction RecordNutritionReadMarked = Define("record.nutrition_read_marked", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction RecordNutritionVoidAcknowledged = Define("record.nutrition_void_acknowledged", ChainKind.Audit, requiresPatient: true);
 
+    // 栄養指導の記録の未読の一覧を読んだ（6.7、patients.md 5節の表の行）。複数の患者を出すので患者を持たない（lab_reviews.pending_viewed と同じ）。
+    public static readonly AuditAction RecordNutritionUnreadViewed = Define("record.nutrition_unread_viewed", ChainKind.Audit);
+
     /// <summary>確定した記録への追記の下書きを作った（#548、docs/specs/record-addenda.md 8節）。患者は元の記録の患者（＝追記の患者）、対象は追記の記録。本文は入れない。</summary>
     public static readonly AuditAction RecordAddendumCreated = Define("record.addendum_created", ChainKind.Audit, requiresPatient: true);
 

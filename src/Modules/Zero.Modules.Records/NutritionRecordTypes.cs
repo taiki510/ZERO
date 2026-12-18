@@ -31,9 +31,14 @@ public readonly record struct NutritionRequestRef : IGuidIdentifier<NutritionReq
 /// <param name="RequestedBy">依頼した医師（依頼の作成者。依頼の行で変わらない）。</param>
 /// <param name="HasCurrentVersion">確定した版があるか（下書きだけの依頼は偽。取消した依頼でも確定していれば真で、取消は <paramref name="Cancelled"/> で見分ける）。</param>
 /// <param name="Cancelled">取消の行があるか。</param>
-/// <param name="Accepted">受け付けの行があるか。</param>
+/// <param name="AcceptedAt">受け付けの時刻（受け付けのトランザクションの DB の <c>now()</c>）。受け付けていなければ null。作成は、これが自分のトランザクションの
+/// 始まりより後ならやり直す（nutrition-records.md 6.1 の手順5。取り込みの「記録の作成の時点で受け付けてある」を、同時の操作でも保つため）。</param>
 public sealed record NutritionRequestLinkInfo(
-    PatientId Patient, EncounterId Encounter, DateOnly ServiceDate, StaffId RequestedBy, bool HasCurrentVersion, bool Cancelled, bool Accepted);
+    PatientId Patient, EncounterId Encounter, DateOnly ServiceDate, StaffId RequestedBy, bool HasCurrentVersion, bool Cancelled, DateTimeOffset? AcceptedAt)
+{
+    /// <summary>受け付けの行があるか。</summary>
+    public bool Accepted => AcceptedAt is not null;
+}
 
 /// <summary>
 /// 栄養指導の依頼を読む口（nutrition-records.md 4.2、ADR-0053 の決定2）。Records が定め、Orders が実装する（Records は Orders を参照できないため）。
