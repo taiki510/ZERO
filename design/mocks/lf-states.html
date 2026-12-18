@@ -10,6 +10,7 @@
   docs/specs/lab-result-followups.md 13節の、状態ごとの表示の見本（詳細 LF2 の上の部分と、一覧・失敗の表示）。1つずつ別の場面の抜き出し。値・氏名はすべて架空。
   A：取り込めていない訂正（検体の取り違えの疑い）。B：伝えて閉じた後に分かった。C：対応済み（後で結び付けが取り消された）。D：結び付けの取消により中止（値を出さない）。
   E：種類が1件もない。F：一覧が空・読み込めない・権限がない。G：同時に別の人が変えた。
+  H：医事職員の担当の指示に「結果が訂正された」の印（6.6 の8・13.6 の2）。値の表・値・［訂正後の値を見たと記録する］を出さない（API も値を返さない）。
 -->
 <div class="parts" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
 
@@ -93,6 +94,27 @@
     <div class="acts"><button>最新の内容を読み直す</button></div></div>
   <p class="demo-label" style="margin-top: var(--zero-space-2)">自分の二重送信・別のタブのとき（「別の職員」と書かない）</p>
   <div class="notice info" role="status"><b>確認</b><span>この指示は、あなたが先に対応済みにしています（13:20）。</span></div>
+</section>
+
+<section aria-label="H 医事職員と訂正">
+  <h2>H　医事職員の担当の指示に「結果が訂正された」の印（医事職員が開いたとき）</h2>
+  <p class="demo-label">詳細の上。患者ID 0000244 架空 秋子／受診の案内（担当：医事職員）／対応待ち。値の表は置かない（空の枠も置かない）</p>
+  <div class="notice caution" role="status"><b>注意</b>
+    <div class="body">
+      <span class="headline"><b>結果が訂正されました（12/17 09:12。変わった項目：HbA1c）。</b></span>
+      <span>訂正後の値は、医事職員の画面には出ません。看護師か医師に、訂正後の値を見たと記録するよう頼んでください。</span>
+      <span class="sub">医師が指示を取り下げて、指示し直すこともあります。</span>
+    </div>
+  </div>
+  <div class="lf-heavy-row" style="margin-top: var(--zero-space-2)"><button class="heavy" disabled>対応済みにする</button><span class="cannot">看護師か医師が訂正後の値を見たと記録するまで、対応済みにできません。</span></div>
+  <p class="demo-label" style="margin-top: var(--zero-space-2)">閉じた指示のとき（対応済み 12/16 11:20 電話で伝えた）</p>
+  <div class="notice caution" role="status"><b>注意</b>
+    <div class="body">
+      <span class="headline"><b>伝えた後に、結果が訂正されました。</b></span>
+      <span>この結果は 12/16 11:20 に電話で伝えて対応済みにしています。訂正が 12/17 09:12 に届きました（変わった項目：HbA1c）。伝え直しが要るかを、医師に確かめてください。</span>
+      <span>訂正後の値は、医事職員の画面には出ません。看護師か医師に、訂正後の値を見たと記録するよう頼んでください。</span>
+    </div>
+  </div>
 </section>
 
 </div>
