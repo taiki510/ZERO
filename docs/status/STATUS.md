@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-18 PM の周 10:30 UTC 頃（起動なし。#936 は code-reviewer-936 待ちで、そろったら architect に直しを1回で。#935 は ux-designer が直しを push 済みで撮影・本文の仕上げ中、終わったら臨床安全が再確認。#934 は CI（バックエンド）待ち、#933 は main と衝突・developer-546 の終わりの検査待ち。担当4人を keep。main の CI は枠待ち）。週間78%
+最終更新：2026-12-18 PM の周 10:32 UTC 頃（#936 の3者の要修正がそろい architect-543 に直しを1回で起動。#935 は直しの push 済みで臨床安全の再確認（差分だけ）を起動。#934 は CI（バックエンド）待ち、#933 は main と衝突・developer-546 の終わりの検査待ち。担当 developer 2人を keep）。週間78%
 
 ## 今の段階
 
@@ -17,11 +17,11 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 ## 進行中
 
 動いている担当：
-- #543（M3-14。段3・準備）：設計メモ（billing-medical-data.md 12節）と ADR-0058 は PR #936（design/543-billing-lab-nutrition、先端 d4e8029）。臨床安全・セキュリティは要修正。必須：S1＝`DueFromEarlier` に患者IDを持たせ、別の患者・別の医療機関の試験を LN に足す／M1＝前の受付の指示（labsNotSent）の患者の絞りの試験と REQ-701 の見える範囲／M2＝書き出し・取り込みで `labOrderVersions`・`nutritionRecordVersions` の患者・受付の確かめと細工の試験（tenant-export.md 16.5 の病名の形）。推奨 R は臨床安全 R1〜R6・セキュリティ R1・R2（どれも関連する次の変更で）。code-reviewer-936（20261218T102338Z）が 10:23 UTC から。3者がそろったら architect を1回だけ起動して直させ、直った後に差分だけの再確認。ADR-0058 は区分2として週次報告に載せ、取り込んだら decisions.md に1行。取り込み後 → qa の受入テスト → 実装（受入条件 LN-01〜14。関門の DatabasePrivilegeRules.cs の行は実装の PR で devops）。未決（ORCA が栄養指導を算定の項目なしで受けるか＝M4、栄養指導だけの受付＝REQ-107 の3）。
+- #543（M3-14。段3・準備）：設計メモ（billing-medical-data.md 12節）と ADR-0058 は PR #936（design/543-billing-lab-nutrition、先端 d4e8029）。臨床安全・セキュリティ・コードの3者とも要修正（そろった）。必須：臨床安全・セキュリティは S1＝`DueFromEarlier` に患者IDを持たせ別の患者・別の医療機関の試験を LN に足す／M1＝前の受付の指示（labsNotSent）の患者の絞りの試験と REQ-701 の見える範囲／M2＝書き出し・取り込みで `labOrderVersions`・`nutritionRecordVersions` の患者・受付の確かめと細工の試験。コード M1＝件数2列を NOT VALID の CHECK に入れると書き出しの CountLegacySubmissionsAsync が legacy で全部止まる／M2＝削除の確かめの手前の前提（CorrectionOperations.cs 116行）が広がっていない。推奨はどれも関連する次の変更で。architect-543（20261218T103154Z。opus・high・1時間・push）が 10:31 UTC から1回でまとめて直す。直った後に3者の再確認（差分だけ）。ADR-0058 は区分2として週次報告に載せ、取り込んだら decisions.md に1行。取り込み後 → qa の受入テスト → 実装（受入条件 LN-01〜14。関門の DatabasePrivilegeRules.cs の行は実装の PR で devops）。未決（ORCA が栄養指導を算定の項目なしで受けるか＝M4、栄養指導だけの受付＝REQ-107 の3）。
 - #934（#848 の実装のPR）：developer-848 が 09:52 UTC に出した。CI（バックエンド）が結果待ち。通ったら、リスクAの3者（最初のレビューをそろえて）・動作確認（qa）・画面の確認（ux-designer）を同じ周に起動する。
 - #546（M3-17）：developer-546（20261218T085801Z。opus・high・3時間・pr）が 08:58 UTC から続き。前の担当は使用量で区切り、書きかけ（画像の部品 Zero.ImageFiles と、バックエンドの表・API・監査の種類）を origin/feat/546-questionnaire-intake（7c9149ac）にプッシュ済み。PRはまだ。土台は受入テストのPR #902 の先端 1e4ab39（臨床安全「足りる」）。関門のファイルは触らず要る行を報告させ、終わった後に devops が同じブランチで足す。QI-19 は qa が独立に書いて実装のPRに含める、QI-20 の通し試験は実装の後に qa。QI-28 は直した後まだ流していない。
 - #848（U-5。段3）：受入テストのPR #930 の先端 d055e316 を臨床安全が「足りる」と確かめた（09:00 UTC。「今日」を Asia/Tokyo で決めることと、取消の POST が 409 encounter-cancelled の2点は試験に入った）。実装のPRは developer-848（20261218T090238Z。opus・high・3時間・pr）が 09:02 UTC から、その先端の上の feat/848-disease-cancel-ui に作る。BL-5 の操作は #848 の中で作る（DC-V8 の2本が HZ-156(c) の唯一の画面の試験のため）。#928 の推奨は #848 のコメントに申し送り済み（セキュリティ R1・コード R2〜R4・臨床安全 R6）。HZ-152 への追記（S1 の形）は analyst（後で）。
-- #536（M3-07。段3・準備）：設計メモ・ADR-0057 は PR #932 で取り込み済み。13節の画面の設計は PR #935（見本8点・体験の設計と安全の決まりへの追記を含む）。臨床安全が要修正（M1：医事職員には API が訂正の前後の値を返さず、値を見た記録は医師・看護師だけ、医事担当の指示は医事職員が閉じられない。PM はこの4点を採る）。直しは ux-designer-935（20261218T101806Z。medium・60分・push）が 10:18 UTC から。直ったら臨床安全が再確認（差分だけ。前の結果 fc4d744）→ 承認で取り込み → qa の受入テスト → 実装（#926 の取り込みの後）。推奨 R2・R3 は実装のPRで、R1 は直し担当が同時に直してよい。確認の取り下げ（lab-results-review.md 14節の1。本番前）をチケットにするかは PM が判断する。`ui-writing.md` 6節の対応の用語の足しと、lessons.md「画面」への案（見出しの行に印を足す設計は1366幅で折り返さないか先に撮る）は実装のPR・取り込み後に反映する。
+- #536（M3-07。段3・準備）：設計メモ・ADR-0057 は PR #932 で取り込み済み。13節の画面の設計は PR #935（見本8点・体験の設計と安全の決まりへの追記を含む）。臨床安全が要修正（M1：医事職員には API が訂正の前後の値を返さず、値を見た記録は医師・看護師だけ、医事担当の指示は医事職員が閉じられない。PM はこの4点を採る）。直しは 80119169 で push 済み（ux-designer-935 は終わった）。clinical-safety-reviewer-935（20261218T103044Z。sonnet・30分・comment。差分79行・前の結果 fc4d744）が 10:30 UTC から再確認 → 承認で取り込み。lessons.md「画面」に案を足した → qa の受入テスト → 実装（#926 の取り込みの後）。推奨 R2・R3 は実装のPRで、R1 は直し担当が同時に直してよい。確認の取り下げ（lab-results-review.md 14節の1。本番前）をチケットにするかは PM が判断する。`ui-writing.md` 6節の対応の用語の足しと、lessons.md「画面」への案（見出しの行に印を足す設計は1366幅で折り返さないか先に撮る）は実装のPR・取り込み後に反映する。
 - #933（#546 の実装のPR。土台は #902 の先端 1e4ab39）：developer-546 が 09:48 UTC に PR を出し、試験を流している最中（PR本文はこれから）。関門の変更検知が「警告・型検査を抑制する記述を追加」で落ちている（`#nullable disable`・`null!`・SuppressMessage CA2100 の3か所）。developer-546 が終わったら、PR本文の「確かめたこと」を確かめ、コード・セキュリティ・臨床安全（最初のレビューをそろえて）と動作確認（qa）を起動する。この3か所をコード・セキュリティが妥当と承認してから `gate-change-approved` を付ける。
 
 開いているPR：
