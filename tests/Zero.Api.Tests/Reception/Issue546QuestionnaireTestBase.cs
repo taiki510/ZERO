@@ -310,8 +310,18 @@ public abstract class Issue546QuestionnaireTestBase : RecordsTestBase
         return (sha, original);
     }
 
+    /// <summary>
+    /// 管理用の接続で1つの値を読む。Npgsql の ExecuteScalar は timestamptz を DateTime（UTC）で返すので、この部品では DateTimeOffset にして返す
+    /// （試験が時刻を DateTimeOffset で比べるため。実装の合わせ込み）。
+    /// </summary>
+    protected new async Task<object?> ScalarAdminAsync(string sql, params (string Name, object Value)[] parameters)
+    {
+        var value = await base.ScalarAdminAsync(sql, parameters);
+        return value is DateTime { Kind: DateTimeKind.Utc } time ? new DateTimeOffset(time) : value;
+    }
+
     protected async Task<string> EncounterStatusAdminAsync(string encounterId) =>
-        (string)(await ScalarAdminAsync("SELECT status FROM reception.encounter WHERE id = @e", ("e", Guid.Parse(encounterId))))!;
+        (string)(await ScalarAdminAsync("SELECT status FROM reception.encounter_state WHERE encounter_id = @e", ("e", Guid.Parse(encounterId))))!;
 
     /// <summary>
     /// 実行用の接続（zero_app_login。表の所有者ではない）で、医療機関を設定したトランザクションの中で sql を流し、DB が拒んだときの SQLSTATE を返す（通れば null）。

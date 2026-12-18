@@ -96,6 +96,15 @@ internal sealed class QuestionnaireStore(IUnitOfWork unitOfWork, ITenantContext 
             ORDER BY l.linked_at, l.id LIMIT 1
             """, ReadLink, ct, ("e", encounter));
 
+    /// <summary>
+    /// この問診が、その受付・患者の組から取り消されたことがあるか（前の結び付けに取消の行がある）。今の結び付けが別の受付にあるとき、
+    /// 前の受付の画面からの操作を「取り違え」でなく「取り消された問診」（409 questionnaire-unlinked）として答えるために使う（6.1・9節）。
+    /// </summary>
+    public async Task<bool> WasUnlinkedFromAsync(Guid questionnaire, Guid encounter, Guid patient, CancellationToken ct) =>
+        await ScalarAsync<bool>("""
+            SELECT EXISTS (SELECT 1 FROM reception.questionnaire_unlink u WHERE u.questionnaire_id = @q AND u.encounter_id = @e AND u.patient_id = @p)
+            """, ct, ("q", questionnaire), ("e", encounter), ("p", patient));
+
     /// <summary>変更の行を足し、状態の番号を進める（5.2）。変更の時刻（トランザクションの now()）を返す。</summary>
     public async Task<DateTimeOffset> AddChangeAsync(Guid questionnaire, int number, string kind, Guid by, CancellationToken ct)
     {

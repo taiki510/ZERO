@@ -248,6 +248,12 @@ internal static class QuestionnaireEndpoints
             """, x => (Q: x.GetGuid(0), At: x.GetFieldValue<DateTimeOffset>(1), By: x.GetGuid(2), Reason: x.GetString(3), Disposition: x.GetString(4), Images: x.GetInt64(5), Entry: x.GetBoolean(6), Change: x.GetInt32(7)),
             ct, ("all", includeSetAside == true));
         await d.Views.LoadNamesAsync(rows.Select(r => r.By), ct);
+        // 一覧も持ち主のない申告（取消の理由・入力の有無）を読むことなので、出した問診ごとに閲覧を残す（7.5。患者IDなし、対象は問診）
+        foreach (var r in rows)
+        {
+            d.Recorder.Record(new AuditEvent(AuditAction.QuestionnaireUnlinkedViewed, AuditOutcome.Succeeded) { Target = Target(AuditTargetType.Questionnaire, r.Q) });
+        }
+
         await d.Store.UnitOfWork.CommitAsync(ct);
         return Results.Json(new Dictionary<string, object?>
         {

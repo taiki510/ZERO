@@ -51,7 +51,10 @@ internal static class QuestionnaireWriteEndpoints
 
         if (link.EncounterId != encounter || link.PatientId != patient || r.Encounter.PatientId.Value != patient)
         {
-            return (null, await d.MismatchAsync(patient, target));
+            // 前に本文の受付・患者から取り消され、別の受付へ結び付け直された問診は、前の受付の画面からは「取り消された問診」と同じに答える（9節）
+            return r.Encounter.PatientId.Value == patient && await d.Store.WasUnlinkedFromAsync(questionnaire, encounter, patient, ct)
+                ? (null, await d.UnlinkedAsync(patient, target))
+                : (null, await d.MismatchAsync(patient, target));
         }
 
         return (locked, null);
