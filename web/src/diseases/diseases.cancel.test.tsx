@@ -2,6 +2,7 @@
 // 画面の設計の正本は docs/specs/diseases-ui.md 14節（DU-8〜DU-12・DC-V1〜DC-V9）、API の形の正本は docs/specs/diseases.md 15.5。
 // 要求：REQ-406 の10・11・19、REQ-407 の8。危険事象：HZ-125・HZ-152・HZ-155。偽の API で確かめる（通し試験は web/e2e/disease-cancel.e2e.ts）。
 // 「今日」は試験の時計で 2026-12-18 10:30（Asia/Tokyo）に固定する（DC-V2 の「今日の日付は試験の時計で固定する」）。架空の患者・架空の病名だけを使う。
+// ただし「DU-10・14.3：「今日」は Asia/Tokyo で決める」の2本は、日本時間と UTC で日付が分かれる時刻（UTC 2026-12-17 15:30）と、端末の時間帯 UTC で動かす。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
@@ -682,6 +683,70 @@ describe('DC-V2・14.3：前からある病名・付け直せる受付・送っ�
     expect(t).not.toContain('付いた病名です')
     expect(within(d).getAllByRole('checkbox')).toHaveLength(1)
   })
+
+  // 「今日」は医療機関の地域の日付（Asia/Tokyo）で決める（14.3 の (b)・DU-10、HZ-152 の (b)。#930 の実装前の確かめ（臨床安全）の1）。
+  // 時計は日本時間と UTC で日付が分かれる時刻（日本時間 2026-12-18 00:30＝UTC 2026-12-17 15:30）にし、UTC の時刻で与える。
+  // 端末の時間帯も UTC にして、UTC の日付（toISOString）でも端末の地域の日付でも「今日」を決めると落ちる形にする（UW-4-2 と同じ。web/src/ui/format.test.ts）。
+  describe('DU-10・14.3：「今日」は Asia/Tokyo で決める（時計は日本時間 2026-12-18 00:30＝UTC 2026-12-17 15:30、端末の時間帯は UTC）', () => {
+    const env = (globalThis as unknown as { process: { env: { TZ?: string } } }).process.env
+    let tzBefore: string | undefined
+    beforeEach(() => {
+      tzBefore = env.TZ
+      env.TZ = 'UTC'
+      vi.setSystemTime(new Date('2026-12-17T15:30:00Z'))
+    })
+    afterEach(() => {
+      if (tzBefore === undefined) delete env.TZ
+      else env.TZ = tzBefore
+    })
+
+    it('DC-V2_(d)_S1_Asia/Tokyo_日本時間 0:30（UTC では前の日）に、前の日（2026/12/17）の会計済みの受付で付けた病名を取消す：前からある病名の注意 (b) とチェックが出て、「本日」がどこにも出ない', async () => {
+      scene({
+        preview: () =>
+          json(
+            preview({
+              serviceDate: '2026-12-17',
+              acceptedAt: '2026-12-17T05:00:00Z',
+              status: 'settled',
+              created: { encounterId: 'e-1', serviceDate: '2026-12-17', createdInThisEncounter: true },
+              versions: [{ versionNumber: 1, changeKind: 'added', encounterId: 'e-1', serviceDate: '2026-12-17' }],
+              addable: [],
+            }),
+          ),
+      })
+      show({ status: 'settled', serviceDate: '2026-12-17', encounterLine: '本日 14:00 受付　糖尿病内科　担当 架空 二郎　再診' })
+      const d = await openCancel()
+      const t = norm(d)
+      expect(t).toContain('2026/12/17 の受付で付いた病名です（今日付けた病名ではありません）。取消にすると、ほかの受付の版も含めて病名ごと外れます。')
+      expect(within(d).getByRole('checkbox', { name: '前の日・ほかの受付の版がある病名を、その版も含めて病名ごと取消にすることを確かめた' })).toBeTruthy()
+      expect(t).toMatch(/操作している受付：2026\/12\/17 14:00 受付\s*糖尿病内科\s*担当 架空 二郎\s*会計済み/)
+      expect(t).toContain('この受付（2026/12/17）')
+      expect(t).not.toContain('本日')
+    })
+
+    it('DC-V2_(a)_Asia/Tokyo_日本時間 0:30（UTC では前の日）に、今日（2026/12/18）の受付で付けた病名を取消す：前からある病名の注意 (b) とチェックを出さず、札は「この受付（2026/12/18・本日）」', async () => {
+      scene({
+        preview: () =>
+          json(
+            preview({
+              serviceDate: '2026-12-18',
+              acceptedAt: '2026-12-17T15:05:00Z',
+              created: { encounterId: 'e-1', serviceDate: '2026-12-18', createdInThisEncounter: true },
+              versions: [{ versionNumber: 1, changeKind: 'added', encounterId: 'e-1', serviceDate: '2026-12-18' }],
+              addable: [{ encounterId: 'e-1', serviceDate: '2026-12-18', status: 'in_examination' }],
+            }),
+          ),
+      })
+      show({ serviceDate: '2026-12-18', encounterLine: '本日 00:05 受付　糖尿病内科　担当 架空 一郎　再診' })
+      const d = await openCancel()
+      const t = norm(d)
+      expect(t).not.toMatch(/付いた病名です|変えた版がある病名です/)
+      expect(within(d).queryAllByRole('checkbox')).toHaveLength(0)
+      expect(t).toContain('この受付（2026/12/18・本日）')
+      expect(t).toContain('この受付（2026/12/18・本日・診察中）')
+      expect(t).toMatch(/操作している受付：2026\/12\/18 00:05 受付（本日）/)
+    })
+  })
 })
 
 describe('DC-V3・14.3：揃うまで押せない、Enter・二度押しで送らない（REQ-406 の1・5・19、UI-5-4・UI-5-7）', () => {
@@ -1034,6 +1099,25 @@ describe('14.10：取消の前の読み・取消の失敗の表示（REQ-406 の
     await screen.findByText('この病名は、すでに取消にされています。一覧を読み直しました。')
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(document.activeElement?.textContent ?? '').toContain('この病名は、すでに取消にされています。')
+  })
+
+  // 取消の前の読みは通り、取消（POST）までの間に受付が取消された場合（#930 の実装前の確かめ（臨床安全）の2。DC-V4 の「加えて」）。
+  it('14.10_DC-V4_取消が 409 encounter-cancelled なら、窓を閉じて取消の受付の表示にし、フォーカスは面D1 の見出し（body でない）。取消にしたと出さず、送り直さない', async () => {
+    const calls = scene({ cancel: () => problem(409, 'encounter-cancelled') })
+    show()
+    const d = await openCancel()
+    fill(d)
+    fireEvent.click(sendButton(d))
+    await waitFor(() => expect(posts(calls)).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByText(/この受付は取り消されています/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '取消にする' })).toBeNull()
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body))
+    expect(document.activeElement?.textContent ?? '').toMatch(/さんの病名/)
+    expect(screen.queryByText(/を取消にしました/)).toBeNull()
+    expect(screen.queryByText(/正しい患者の病名はまだ付いていません/)).toBeNull()
+    await wait(30)
+    expect(posts(calls)).toHaveLength(1)
   })
 
   it('14.10_取消が 409 request-id-reused なら、窓を閉じて知らせ、フォーカスは知らせ', async () => {
