@@ -65,6 +65,9 @@
       "zero.contracts.fhirread": {
         "type": "Project"
       },
+      "zero.imagefiles": {
+        "type": "Project"
+      },
       "zero.kernel": {
         "type": "Project",
         "dependencies": {
@@ -180,6 +183,7 @@
           "EFCore.NamingConventions": "[10.0.1, )",
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "Zero.ImageFiles": "[1.0.0, )",
           "Zero.Kernel": "[1.0.0, )",
           "Zero.Modules.Access": "[1.0.0, )",
           "Zero.Modules.Audit": "[1.0.0, )",

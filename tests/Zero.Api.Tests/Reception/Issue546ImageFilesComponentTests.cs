@@ -21,7 +21,6 @@ namespace Zero.Api.Tests.Reception;
 /// C3 結果は名前が InspectedImage か ImageRejection の型（どちらも、共通の基底の型の派生でよい）。拒否の符号は Code の項目（文字か列挙）で、
 ///    綴りの '-' を除いて小文字で比べる（format-unsupported・FormatUnsupported のどちらでもよい）。InspectedImage は SanitizedBytes（byte[]・ReadOnlyMemory&lt;byte&gt; など）と Orientation を持つ。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue546ImageFilesComponentTests
 {
     private static string RepoRoot()
