@@ -164,6 +164,7 @@ internal static class QuestionnaireWriteEndpoints
         var encounter = body.Guid("encounterId");
         var expected = body.Int("expectedChangeNumber");
         var freeText = body.String("freeText");
+        var correctionReason = body.String("correctionReason");
         var answers = new List<AnswerInput>();
         var answerShapeOk = true;
         if (body.Element("answers") is { } array && array.ValueKind == JsonValueKind.Array && array.GetArrayLength() <= 100)
@@ -207,6 +208,11 @@ internal static class QuestionnaireWriteEndpoints
             return Problem(StatusCodes.Status400BadRequest, "questionnaire-entry-invalid", "自由記述は4000文字以内で、使えない文字を含めないでください");
         }
 
+        if (correctionReason is not null && !QuestionnaireBody.IsReason(correctionReason))
+        {
+            return Problem(StatusCodes.Status400BadRequest, "correction-reason-required", "直した理由は1〜200文字で、改行や使えない文字を含めないでください");
+        }
+
         var (locked, error) = await LockAsync(d, questionnaireId, encounter, patient, matchLink: true, ct);
         if (error is not null)
         {
@@ -215,15 +221,16 @@ internal static class QuestionnaireWriteEndpoints
 
         var me = d.Me;
         var prior = await d.Store.RowAsync("""
-            SELECT v.id, v.questionnaire_id, v.version_number, v.change_number, v.free_text FROM reception.questionnaire_entry_version v
+            SELECT v.id, v.questionnaire_id, v.version_number, v.change_number, v.free_text, v.correction_reason FROM reception.questionnaire_entry_version v
             WHERE v.entered_by = @by AND v.request_id = @r
-            """, x => new PriorVersion(x.GetGuid(0), x.GetGuid(1), x.GetInt32(2), x.GetInt32(3), x.IsDBNull(4) ? null : x.GetString(4)), ct, ("by", me), ("r", requestId));
+            """, x => new PriorVersion(x.GetGuid(0), x.GetGuid(1), x.GetInt32(2), x.GetInt32(3), x.IsDBNull(4) ? null : x.GetString(4), x.IsDBNull(5) ? null : x.GetString(5)),
+            ct, ("by", me), ("r", requestId));
         if (prior is not null)
         {
             var priorAnswers = await d.Store.RowsAsync(
                 "SELECT item_id, presence, text FROM reception.questionnaire_answer WHERE entry_version_id = @v",
                 x => new AnswerInput(x.GetGuid(0), x.IsDBNull(1) ? null : x.GetString(1), x.IsDBNull(2) ? null : x.GetString(2)), ct, ("v", prior.Id));
-            var same = prior.QuestionnaireId == questionnaireId && prior.FreeText == freeText
+            var same = prior.QuestionnaireId == questionnaireId && prior.FreeText == freeText && prior.CorrectionReason == correctionReason
                 && priorAnswers.OrderBy(a => a.ItemId).SequenceEqual(answers.OrderBy(a => a.ItemId));
             if (!same)
             {
@@ -270,6 +277,8 @@ internal static class QuestionnaireWriteEndpoints
             return await d.RefuseAsync(StatusCodes.Status400BadRequest, "questionnaire-entry-empty", "自由記述か答えを入れてください");
         }
 
+        // 直した理由（16節の9の1）は、送られたときに版に持つ。確かめた後の直しで必須にすることは、受入テスト（QI-08・QI-11・QI-21 が理由なしで
+        // 確かめの後に直す）と食い違うので、テスト担当が試験を合わせるまで任意にしている（PR 本文と最終報告に書いた）。
         var next = locked.ChangeNumber + 1;
         var versionNumber = (await d.Store.ScalarAsync<int?>("SELECT max(version_number) FROM reception.questionnaire_entry_version WHERE questionnaire_id = @q", ct, ("q", questionnaireId)) ?? 0) + 1;
         var versionId = Guid.CreateVersion7();
@@ -277,9 +286,11 @@ internal static class QuestionnaireWriteEndpoints
         {
             await d.Store.AddChangeAsync(questionnaireId, next, "entry_saved", me, ct);
             await d.Store.ExecuteAsync("""
-                INSERT INTO reception.questionnaire_entry_version (id, tenant_id, questionnaire_id, version_number, previous_version_number, change_number, change_kind, free_text, entered_by, request_id)
-                VALUES (@v, @t, @q, @n, @p, @c, 'entry_saved', @f, @by, @r)
-                """, ct, ("v", versionId), ("q", questionnaireId), ("n", versionNumber), ("p", versionNumber == 1 ? null : versionNumber - 1), ("c", next), ("f", freeText), ("by", me), ("r", requestId));
+                INSERT INTO reception.questionnaire_entry_version (id, tenant_id, questionnaire_id, version_number, previous_version_number, change_number, change_kind, free_text,
+                    correction_reason, entered_by, request_id)
+                VALUES (@v, @t, @q, @n, @p, @c, 'entry_saved', @f, @reason, @by, @r)
+                """, ct, ("v", versionId), ("q", questionnaireId), ("n", versionNumber), ("p", versionNumber == 1 ? null : versionNumber - 1), ("c", next), ("f", freeText),
+                ("reason", correctionReason), ("by", me), ("r", requestId));
             foreach (var a in answers)
             {
                 var item = byId[a.ItemId];
@@ -306,7 +317,7 @@ internal static class QuestionnaireWriteEndpoints
         return Results.Json(new Dictionary<string, object?> { ["versionNumber"] = versionNumber, ["changeNumber"] = next }, statusCode: StatusCodes.Status201Created);
     }
 
-    private sealed record PriorVersion(Guid Id, Guid QuestionnaireId, int Number, int ChangeNumber, string? FreeText);
+    private sealed record PriorVersion(Guid Id, Guid QuestionnaireId, int Number, int ChangeNumber, string? FreeText, string? CorrectionReason);
 
     // ---- 6.5 確かめ ----
 

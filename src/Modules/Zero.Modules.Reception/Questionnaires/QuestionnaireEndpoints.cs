@@ -213,6 +213,7 @@ internal static class QuestionnaireEndpoints
                 {
                     ["versionNumber"] = v.Number, ["changeNumber"] = v.ChangeNumber, ["enteredAt"] = v.EnteredAt, ["enteredBy"] = views.Staff(v.EnteredBy),
                     ["freeText"] = v.FreeText, ["answers"] = QuestionnaireViews.AnswerJson(own), ["unansweredStandardKinds"] = QuestionnaireViews.Unanswered(own),
+                    ["correctionReason"] = v.CorrectionReason,
                 };
             }).ToList(),
             ["images"] = images.Select(i =>

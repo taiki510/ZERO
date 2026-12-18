@@ -158,6 +158,9 @@ namespace Zero.Modules.Reception.Migrations
                     change_number integer NOT NULL,
                     change_kind text NOT NULL CONSTRAINT ck_questionnaire_entry_version_change_kind CHECK (change_kind = 'entry_saved'),
                     free_text text NULL CONSTRAINT ck_questionnaire_entry_version_free_text CHECK (free_text IS NULL OR (char_length(free_text) BETWEEN 1 AND 4000 AND free_text !~ {{NoControlExceptNewline}})),
+                    -- 直した理由（16節の9の1）。確かめの後の直しで必須にするかはアプリが受付のロックの下で決める（表をまたぐので CHECK にできない）
+                    correction_reason text NULL CONSTRAINT ck_questionnaire_entry_version_correction_reason CHECK (correction_reason IS NULL OR (char_length(correction_reason) BETWEEN 1 AND 200
+                        AND btrim(correction_reason, ' ' || chr(12288)) <> '' AND correction_reason !~ {{NoControl}})),
                     entered_by uuid NOT NULL,
                     entered_at timestamptz NOT NULL DEFAULT now(),
                     request_id uuid NOT NULL,

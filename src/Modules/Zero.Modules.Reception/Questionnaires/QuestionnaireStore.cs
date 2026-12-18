@@ -105,12 +105,17 @@ internal sealed class QuestionnaireStore(IUnitOfWork unitOfWork, ITenantContext 
             SELECT EXISTS (SELECT 1 FROM reception.questionnaire_unlink u WHERE u.questionnaire_id = @q AND u.encounter_id = @e AND u.patient_id = @p)
             """, ct, ("q", questionnaire), ("e", encounter), ("p", patient));
 
-    /// <summary>変更の行を足し、状態の番号を進める（5.2）。変更の時刻（トランザクションの now()）を返す。</summary>
+    /// <summary>
+    /// 変更の行を足し、状態の番号を進める（5.2）。変更の時刻を返す。時刻は、受付と状態の行のロックを取った後の clock_timestamp() にする
+    /// （16節の12の (a)。トランザクションを始めた時刻 now() だと、受付のロックを待つ間に先にコミットした診察の開始・記録の確定より前の時刻になり、
+    /// 診察の後の変更を changeTiming = none と読み違える。ロックの後の時刻は、先にコミットした遷移の時刻より必ず後になる）。
+    /// 呼び出し元は、どれも 6.0 の手順でロックを取った後に呼ぶ。
+    /// </summary>
     public async Task<DateTimeOffset> AddChangeAsync(Guid questionnaire, int number, string kind, Guid by, CancellationToken ct)
     {
         var at = await ScalarAsync<DateTimeOffset>("""
-            INSERT INTO reception.questionnaire_change (tenant_id, questionnaire_id, change_number, previous_change_number, kind, changed_by)
-            VALUES (@t, @q, @n, @p, @k, @by) RETURNING changed_at
+            INSERT INTO reception.questionnaire_change (tenant_id, questionnaire_id, change_number, previous_change_number, kind, changed_by, changed_at)
+            VALUES (@t, @q, @n, @p, @k, @by, clock_timestamp()) RETURNING changed_at
             """, ct, ("q", questionnaire), ("n", number), ("p", number == 1 ? null : number - 1), ("k", kind), ("by", by));
         if (number > 1)
         {

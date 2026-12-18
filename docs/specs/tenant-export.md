@@ -334,6 +334,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 
 - `format` と `formatVersion` で形を決める。`producer` は記録のためで、取り込みの可否の判断には使わない（判断は `formatVersion` だけ）。
 - `files` の `sha256` は、ファイルのバイト列の SHA-256。取り込みは、書き込む前に全ファイルの件数とハッシュ値を確かめる。これは運ぶ途中の壊れを見つけるためで、改ざんを防ぐ署名ではない（12節の4）。
+- バイト列の項目の種類（版22から。#546 の問診票の画像 `reception.questionnaire_image_content`。23節）は、1件1ファイルで、`files` に1件ごとに1行を置く。`path` は `<フォルダ>/<ID>`（ID は小文字の GUID）、`count` はバイト数、`sha256` はそのファイルの SHA-256。NDJSON の種類と違い、0件ならファイルも行もない。取り込みは、目録にないファイル・目録の行にないファイル・同じ ID の2行を拒み、読むときに大きさと SHA-256 をもう一度確かめる（`file.hash_mismatch`）。
 - `tenant` は1つだけ。2つ以上の医療機関を書く場所がない。
 
 ### 5.3 項目の種類
@@ -398,6 +399,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版18（#534。実装の時点の main の版17（#470）の次）：検査結果の訂正・医師の確認・既読・拒んだ訂正の6つの項目の種類（`orders/lab_report_correction.ndjson`・`lab_result_review.ndjson`・`lab_result_review_item.ndjson`・`lab_result_unlink_ack.ndjson`・`lab_result_import_rejection_report.ndjson`・`lab_result_blocked_correction_ack.ndjson`）と、`orders/lab_result.ndjson` の `correctionId`・`itemNo`・`orders/lab_result_import.ndjson` の `correctedReportCount` を足した。読める版は `[1, …, 18]`。版17以下は6つを0件、`correctedReportCount` を0として読む。中身は 20.12。
 - 版19（#539。はじめ版17（#470）の次の版18で作ったが、#534 が先に版18を使ったので、その次）：次回の目安と版の2つの項目の種類（`orders/next_visit_guide.ndjson`・`next_visit_guide_version.ndjson`）を足した。読める版は `[1, …, 19]`。版18以下の書き出しには目安のファイルがなく、0件として読む（目安はこの版と同時に作ったので、古い版の医療機関に目安はない。知らせは出さない）。版18以下を名乗りながら目安のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 21節。
 - 版21（#545。実装の時点の main の版20（#910 の医療機関の届け出た情報の版）の次。設計メモでは版19としていたが、#539 が版19、#910 が版20を先に使った）：受付の遷移（`reception/encounter_status_change.ndjson`）に手での戻しの二重送信の鍵 `requestId`（`manual_revert` の行だけ。ほかは null）を足し、受付の設定の変更の記録の項目の種類 `reception.setting_change`（`reception/setting_change.ndjson`）を足した。読める版は `[1, …, 21]`。版20以下の書き出しには設定のファイルがなく0件として読み、遷移の行は `requestId` なしで読む。版20以下を名乗りながら設定のファイルや `requestId` を持つ書き出しは、知らない項目の種類・項目として拒む。取り込みは手での戻しの行を業務の道と同じに確かめ（理由・`requestId`・職員ごとの重なり・戻した日・戻せる組・戻す先・時点の権限）、`examination_finished` からの戻しは BillingLink の取り込みが会計連携の行との前後を確かめる（`billing_link.revert_blocked_by_billing`）。中身は `reception-list-remaining.md` 10節。
+- 版22（#546。実装の時点の main の版21（#545）の次）：問診の11の項目の種類（`reception/questionnaire*.ndjson`）と、問診票の画像のバイト列の種類 `reception.questionnaire_image_content`（`reception/questionnaire_image_content/<画像ID>`。1枚1ファイル。5.2 のバイト列の行）を足した。読める版は `[1, …, 22]`。版21以下の書き出しには問診のファイルがなく0件として読む。版21以下を名乗りながら問診のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 23節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -2133,3 +2135,46 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 **古い版**：版19以下の書き出しには医療機関の情報のファイルがなく、0件として読む（医療機関の情報なしとして取り込む。処方箋を刷る前に管理者が記録する）。版19以下を名乗りながらこのファイルを持つ書き出しは、知らない項目の種類として拒む。
 
 **試験**：`Issue910FacilityProfileExportTests`（往復で行が変わらない・形の版が1つ上がる・全列が書き出される、版19として医療機関の情報なしで取り込める、版19を名乗って新しいファイルを持つと拒む、版のつながりが切れていると拒む、記録した職員が管理者でないと拒む、API が拒む値（都道府県番号・医療機関コード・電話・名称の制御文字と書式の文字・空の所在地）を取り込みでも拒む）。目録の振り分けは `TenantExportTableCoverageTests`、形の版は `Issue345FormatVersionTests`（`MakeVersion19`）などの版の数の試験。
+
+## 23. 問診を範囲に足す（#546。`questionnaire-intake.md` 11節）
+
+問診の取り込みと確認（M3-17）の Reception の13表のうち、`questionnaire_state` を除く12表を範囲に入れた。`questionnaire_state`（今の変更の番号）は書き出さず、取り込み先で問診ごとの変更の最大の番号から作り直す（`appointment_state` と同じ）。
+
+**項目の種類**（形の版22。項目の名前は列の名前の lowerCamelCase。`tenant_id` は書かない。ハッシュ値は小文字の16進）：
+
+| 項目の種類 | ファイル | 項目 |
+| --- | --- | --- |
+| `reception.questionnaire_item` | `reception/questionnaire_item.ndjson` | `id`・`code`・`kind`・`standardKind`・`name`・`displayOrder`・`active`・`revision` |
+| `reception.questionnaire_item_change` | `reception/questionnaire_item_change.ndjson` | `id`・`itemId`・`kind`・`name`・`displayOrder`・`active`・`revision`・`changedBy`・`changedAt` |
+| `reception.questionnaire` | `reception/questionnaire.ndjson` | `id`・`createdBy`・`createdAt`・`createRequestId` |
+| `reception.questionnaire_change` | `reception/questionnaire_change.ndjson` | `questionnaireId`・`changeNumber`・`previousChangeNumber`・`kind`・`changedBy`・`changedAt` |
+| `reception.questionnaire_link` | `reception/questionnaire_link.ndjson` | `id`・`questionnaireId`・`linkNumber`・`changeNumber`・`encounterId`・`patientId`・`linkedBy`・`linkedAt`・`requestId` |
+| `reception.questionnaire_unlink` | `reception/questionnaire_unlink.ndjson` | `id`・`linkId`・`questionnaireId`・`encounterId`・`patientId`・`changeNumber`・`reason`・`disposition`・`unlinkedBy`・`unlinkedAt`・`requestId` |
+| `reception.questionnaire_entry_version` | `reception/questionnaire_entry_version.ndjson` | `id`・`questionnaireId`・`versionNumber`・`previousVersionNumber`・`changeNumber`・`freeText`・`correctionReason`・`enteredBy`・`enteredAt`・`requestId` |
+| `reception.questionnaire_answer` | `reception/questionnaire_answer.ndjson` | `id`・`entryVersionId`・`itemId`・`itemKind`・`itemName`・`presence`・`text` |
+| `reception.questionnaire_image` | `reception/questionnaire_image.ndjson` | `id`・`questionnaireId`・`changeNumber`・`kind`・`mediaType`・`byteSize`・`width`・`height`・`orientation`・`sha256`・`originalSha256`・`transferredFromImageId`・`transferredFromReason`・`attachedBy`・`attachedAt`・`requestId` |
+| `reception.questionnaire_image_removal` | `reception/questionnaire_image_removal.ndjson` | `id`・`imageId`・`questionnaireId`・`imageSha256`・`changeNumber`・`reasonKind`・`reason`・`disposition`・`removedBy`・`removedAt`・`requestId` |
+| `reception.questionnaire_confirmation` | `reception/questionnaire_confirmation.ndjson` | `id`・`questionnaireId`・`linkId`・`encounterId`・`patientId`・`confirmedThroughChangeNumber`・`confirmedProfession`・`confirmedBy`・`confirmedAt`・`requestId` |
+| `reception.questionnaire_image_content`（バイト列。5.2） | `reception/questionnaire_image_content/<画像ID>` | 画像のバイト列そのもの（位置情報などを落とした後のもの）。目録に1枚ごとに大きさと SHA-256。書き出しは1枚ずつ流す |
+
+`correctionReason`（確かめた後に入力を直した理由。任意）は、実装の PR で `questionnaire_entry_version` に足した列（`questionnaire-intake.md` 16節の9の1・6.9 の履歴に出す直した理由）。
+
+**取り込みで確かめること**（`questionnaire-intake.md` 11節の表のとおり。どれかに反したら全体を取り消す。拒む理由には、ファイル・行の番号・項目・規則の符号だけを出し、値は出さない）：
+
+| 確かめること | 規則の符号 |
+| --- | --- |
+| 項目の名前・答えの文字・自由記述・直した理由・取消の理由・取り除きの理由の長さと制御文字（API の境界と同じ検査） | `value.invalid` |
+| 変更の番号が問診ごとに1から飛びなく続き、中身の行（結び付け・取消・入力の版・画像・取り除き）がちょうど1つずつ、種類が合う | `reception.questionnaire_change_chain_broken` |
+| 確かめが、取り消していない結び付けの後の番号を指し、問診の変更の範囲の中にある | `reception.questionnaire_confirmation_invalid` |
+| 画像の行ごとにファイルがあり、大きさが1〜5 MiB、行の `byteSize`・`sha256` と同じ。行のないファイルがない | `reception.questionnaire_image_mismatch` |
+| ファイルに `Zero.ImageFiles` を当てて拒否にならず、出力が入力と同じで、形式・幅・高さ・向きが行と同じ | `reception.questionnaire_image_not_sanitized` |
+| 移した画像が `wrong_patient` で取り除いた画像を指し、ハッシュ値・形式・画素・向き・バイト列が元と同じ | `reception.questionnaire_image_transfer_invalid` |
+| 書いた職員が書き出しの中にいて、その時点で `questionnaire.import` を持つ（項目の変更は `settings.update`） | `reference.missing`・`role.not_held_at_time` |
+| `confirmedProfession` が確かめた時点の職種から決まる値（看護師 → 医事職員 → 医師の順） | `reception.questionnaire_profession_mismatch` |
+| 入れた後、1つの受付に生きている問診が2つない。取り消した受付に生きている問診がない | `reception.questionnaire_duplicate_live`・`reception.questionnaire_on_cancelled_encounter` |
+
+入れる順：項目 → 項目の変更 → 問診 → 変更の番号 → 作り直す今の番号 → 問診ごとに変更の番号の順で中身の行（移した画像は元の画像の取り除きの後、確かめはその結び付けの取消の前）。DB のトリガー（結び付けの番号の続き方・取消の順・確かめの範囲）・外部キー・一意も取り込みで働く。
+
+**古い版**：版21以下の書き出しには問診のファイルがなく、0件として読む。版21以下を名乗りながら問診のファイルを持つ書き出しは、知らない項目の種類として拒む。
+
+**試験**：受入テストの QI-19（テスト担当）と、実装者の往復の試験 `Issue546QuestionnaireExportImplementationTests`（画像・確かめ・直した理由・取り除きと移し・結び付けの取消を往復させ、12表の行と画像のバイト列が同じ。画像のファイルを1バイト変えると丸ごと拒む）。目録の振り分けは `TenantExportTableCoverageTests`（バイト列の種類は、親の画像の行が0件のときだけファイルがなくてよい）、形の版は `Issue345FormatVersionTests`（`MakeVersion21`）。

@@ -226,7 +226,7 @@ internal sealed class PortableEncounterCheck(IUnitOfWork unitOfWork, ITenantCont
 /// 受付（tenant-export.md 4.2節・5.3節）。受付のいまの状態（encounter_state）と、同じ患者・同じ日のロックの行（patient_day）は書き出さず、
 /// 状態の遷移の履歴と受付から、決まった規則で作り直す（4.2節、ADR-0028 の決定6）。
 /// </summary>
-internal sealed class ReceptionPortableSection(
+internal sealed partial class ReceptionPortableSection(
     IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck, IPortableInsuranceCheck insuranceCheck)
     : ITenantPortableSection
 {
@@ -420,7 +420,8 @@ internal sealed class ReceptionPortableSection(
     public IReadOnlyList<PortableNotice> Notices => _notices;
 
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
-        [Department, Encounter, StatusChange, Appointment, AppointmentEvent, InsuranceSelection, InsuranceSelectionMember, EligibilityCheck, SettingChange];
+        [Department, Encounter, StatusChange, Appointment, AppointmentEvent, InsuranceSelection, InsuranceSelectionMember, EligibilityCheck, SettingChange,
+         .. QuestionnaireItemTypes];
 
     public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
     {
@@ -460,6 +461,7 @@ internal sealed class ReceptionPortableSection(
             SELECT id, encounter_id, patient_id, sequence, outcome, method, insurance_id, target_kind, patient_verification_id, request_id, checked_at, checked_by
             FROM reception.encounter_eligibility_check WHERE tenant_id = @tenant ORDER BY encounter_id, sequence
             """, cancellationToken);
+        await ExportQuestionnairesAsync(writer, cancellationToken);
     }
 
     public Task ValidateAsync(IPortableReader reader, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -706,6 +708,9 @@ internal sealed class ReceptionPortableSection(
         }
 
         await InsertInsuranceAsync(insurance, cancellationToken);
+
+        // 問診（#546）。受付と状態を入れた後（結び付けが受付と患者の組を外部キーで指し、取り消した受付を状態で数えるため）
+        await ImportQuestionnairesAsync(reader, cancellationToken);
     }
 
     private sealed record InsuranceRows(List<PortableRow> Selections, List<PortableRow> Members, List<PortableRow> Checks);

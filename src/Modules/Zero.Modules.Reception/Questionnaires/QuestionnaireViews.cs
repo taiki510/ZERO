@@ -40,7 +40,7 @@ internal sealed class QuestionnaireViews(QuestionnaireStore store, IStaffDirecto
 
     internal sealed record ChangeRow(int Number, string Kind, Guid By, DateTimeOffset At, bool Transferred);
 
-    internal sealed record VersionRow(Guid Id, int Number, int ChangeNumber, string? FreeText, Guid EnteredBy, DateTimeOffset EnteredAt);
+    internal sealed record VersionRow(Guid Id, int Number, int ChangeNumber, string? FreeText, Guid EnteredBy, DateTimeOffset EnteredAt, string? CorrectionReason);
 
     internal sealed record AnswerRow(Guid VersionId, Guid ItemId, string ItemKind, string ItemName, string? StandardKind, string? Presence, string? Text);
 
@@ -60,9 +60,10 @@ internal sealed class QuestionnaireViews(QuestionnaireStore store, IStaffDirecto
 
     public Task<List<VersionRow>> VersionsAsync(Guid q, CancellationToken ct) =>
         store.RowsAsync("""
-            SELECT id, version_number, change_number, free_text, entered_by, entered_at FROM reception.questionnaire_entry_version
+            SELECT id, version_number, change_number, free_text, entered_by, entered_at, correction_reason FROM reception.questionnaire_entry_version
             WHERE questionnaire_id = @q ORDER BY version_number
-            """, r => new VersionRow(r.GetGuid(0), r.GetInt32(1), r.GetInt32(2), r.IsDBNull(3) ? null : r.GetString(3), r.GetGuid(4), r.GetFieldValue<DateTimeOffset>(5)), ct, ("q", q));
+            """, r => new VersionRow(r.GetGuid(0), r.GetInt32(1), r.GetInt32(2), r.IsDBNull(3) ? null : r.GetString(3), r.GetGuid(4), r.GetFieldValue<DateTimeOffset>(5),
+                r.IsDBNull(6) ? null : r.GetString(6)), ct, ("q", q));
 
     public Task<List<AnswerRow>> AnswersAsync(Guid q, CancellationToken ct) =>
         store.RowsAsync("""

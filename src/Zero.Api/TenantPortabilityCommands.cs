@@ -246,7 +246,7 @@ internal static class TenantPortabilityCommands
         {
             foreach (var itemType in section.ItemTypes.Where(t => t.SinceFormatVersion <= importedVersion))
             {
-                await output.WriteLineAsync($"  {itemType.Name}\t{reader.Rows(itemType).Count} 件" + (section.Section == "audit" ? "（記録庫として検証しただけで、表には入れていません）" : string.Empty));
+                await output.WriteLineAsync($"  {itemType.Name}\t{(itemType.Blob ? reader.Blobs(itemType).Count : reader.Rows(itemType).Count)} 件" + (section.Section == "audit" ? "（記録庫として検証しただけで、表には入れていません）" : string.Empty));
             }
         }
 

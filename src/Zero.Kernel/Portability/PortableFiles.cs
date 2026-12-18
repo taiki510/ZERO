@@ -86,6 +86,40 @@ public sealed class PortableFolderWriter : IPortableWriter
         _files.Add(new PortableFileEntry(itemType.Path, itemType.Name, count, Convert.ToHexStringLower(sha.GetHashAndReset())));
     }
 
+    public async Task WriteBlobAsync(PortableItemType itemType, Guid id, Stream content, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(itemType);
+        ArgumentNullException.ThrowIfNull(content);
+        if (!itemType.Blob)
+        {
+            throw new InvalidOperationException($"項目の種類 {itemType.Name} はバイト列の種類ではありません。");
+        }
+
+        var relative = itemType.Path + id.ToString("D", CultureInfo.InvariantCulture);
+        if (_files.Any(f => f.Path == relative))
+        {
+            throw new InvalidOperationException($"項目の種類 {itemType.Name} の同じ件をすでに書きました。");
+        }
+
+        var path = System.IO.Path.Combine(_folder, relative.Replace('/', System.IO.Path.DirectorySeparatorChar));
+        CreateOwnerOnlyDirectory(System.IO.Path.GetDirectoryName(path)!);
+        using var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        long size = 0;
+        var buffer = new byte[81920];
+        await using (var stream = CreateOwnerOnlyFile(path))
+        {
+            int read;
+            while ((read = await content.ReadAsync(buffer, cancellationToken)) > 0)
+            {
+                sha.AppendData(buffer, 0, read);
+                await stream.WriteAsync(buffer.AsMemory(0, read), cancellationToken);
+                size += read;
+            }
+        }
+
+        _files.Add(new PortableFileEntry(relative, itemType.Name, size, Convert.ToHexStringLower(sha.GetHashAndReset())));
+    }
+
     /// <summary>目録を書く（最後に書く。6.1節の3）。</summary>
     public async Task WriteManifestAsync(JsonObject manifest, CancellationToken cancellationToken)
     {
@@ -287,21 +321,27 @@ public sealed class PortableFolderReader : IPortableReader
     /// 20：医療機関の届け出た情報の版（access/facility_profile_version.ndjson）を足した（#910、prescription-slips.md 13節、tenant-export.md 22節）。
     /// 21：受付の遷移の requestId（手での戻しの二重送信の鍵）と、受付の設定の変更の記録（reception/setting_change.ndjson）を足した
     /// （#545、reception-list-remaining.md 10節）。
+    /// 22：問診の11の表（reception/questionnaire*.ndjson）と、画像のバイト列（reception/questionnaire_image_content/ の1枚1ファイル。目録の files に
+    /// 1枚ごとの行）を足した（#546、questionnaire-intake.md 11節、tenant-export.md 23節）。
     /// </summary>
-    public const int CurrentVersion = 21;
+    public const int CurrentVersion = 22;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private readonly Dictionary<string, IReadOnlyList<PortableRow>> _rows;
+    private readonly Dictionary<string, IReadOnlyList<PortableBlob>> _blobs;
     private readonly JsonObject _manifest;
+    private readonly string _folder;
 
-    private PortableFolderReader(JsonObject manifest, Dictionary<string, IReadOnlyList<PortableRow>> rows)
+    private PortableFolderReader(string folder, JsonObject manifest, Dictionary<string, IReadOnlyList<PortableRow>> rows, Dictionary<string, IReadOnlyList<PortableBlob>> blobs)
     {
+        _folder = folder;
         _manifest = manifest;
         _rows = rows;
+        _blobs = blobs;
     }
 
     public JsonObject Manifest => _manifest;
@@ -359,6 +399,8 @@ public sealed class PortableFolderReader : IPortableReader
         // 目録の files と、知っている項目の種類（その版にあるもの）と、フォルダの中のファイルが、ちょうど同じであること（5.4節）。
         var expected = itemTypes.Where(t => t.SinceFormatVersion <= formatVersion).ToDictionary(t => t.Name, StringComparer.Ordinal);
         var listed = new Dictionary<string, (PortableItemType Type, long Count, string Sha256)>(StringComparer.Ordinal);
+        var blobs = new Dictionary<string, List<PortableBlob>>(StringComparer.Ordinal);
+        var blobPaths = new HashSet<string>(StringComparer.Ordinal);
         foreach (var file in files)
         {
             if (file is not JsonObject entry)
@@ -373,21 +415,39 @@ public sealed class PortableFolderReader : IPortableReader
                 throw new PortableImportException(ManifestPath, null, "files", "manifest.unknown_item_type");
             }
 
-            if (path != type.Path || listed.ContainsKey(itemType))
-            {
-                throw new PortableImportException(ManifestPath, null, "files", "manifest.file_path_mismatch");
-            }
-
             if (entry["count"] is not JsonValue countValue || !countValue.TryGetValue<long>(out var count) || count < 0
                 || ManifestText(entry, "sha256") is not { Length: 64 } sha256)
             {
                 throw new PortableImportException(ManifestPath, null, "files", "manifest.file_entry_invalid");
             }
 
+            if (type.Blob)
+            {
+                // 名前は小文字の UUID だけ（フォルダの外を指す名前・別の書き方の UUID を拒む）
+                var name = path is not null && path.StartsWith(type.Path, StringComparison.Ordinal) ? path[type.Path.Length..] : null;
+                if (name is null || !Guid.TryParseExact(name, "D", out var id) || id.ToString("D", CultureInfo.InvariantCulture) != name || !blobPaths.Add(path!))
+                {
+                    throw new PortableImportException(ManifestPath, null, "files", "manifest.file_path_mismatch");
+                }
+
+                if (!blobs.TryGetValue(type.Name, out var list))
+                {
+                    blobs[type.Name] = list = [];
+                }
+
+                list.Add(new PortableBlob(type.Name, path!, id, count, sha256));
+                continue;
+            }
+
+            if (path != type.Path || listed.ContainsKey(itemType))
+            {
+                throw new PortableImportException(ManifestPath, null, "files", "manifest.file_path_mismatch");
+            }
+
             listed[itemType] = (type, count, sha256);
         }
 
-        if (expected.Keys.FirstOrDefault(k => !listed.ContainsKey(k)) is { } missingType)
+        if (expected.Values.Where(t => !t.Blob).Select(t => t.Name).FirstOrDefault(k => !listed.ContainsKey(k)) is { } missingType)
         {
             throw new PortableImportException(expected[missingType].Path, null, null, "manifest.item_type_missing");
         }
@@ -396,10 +456,11 @@ public sealed class PortableFolderReader : IPortableReader
             .Select(f => System.IO.Path.GetRelativePath(folder, f).Replace('\\', '/'))
             .Where(p => p != ManifestPath)
             .ToHashSet(StringComparer.Ordinal);
-        if (onDisk.Count != listed.Count || listed.Values.Any(l => !onDisk.Contains(l.Type.Path)))
+        var allListed = listed.Values.Select(l => l.Type.Path).Concat(blobPaths).ToHashSet(StringComparer.Ordinal);
+        if (onDisk.Count != allListed.Count || allListed.Any(p => !onDisk.Contains(p)))
         {
-            var unexpected = onDisk.FirstOrDefault(p => listed.Values.All(l => l.Type.Path != p));
-            var absent = listed.Values.FirstOrDefault(l => !onDisk.Contains(l.Type.Path)).Type?.Path;
+            var unexpected = onDisk.FirstOrDefault(p => !allListed.Contains(p));
+            var absent = allListed.FirstOrDefault(p => !onDisk.Contains(p));
             throw unexpected is not null
                 ? new PortableImportException("-", null, null, "folder.file_not_in_manifest")
                 : new PortableImportException(absent ?? "-", null, null, "folder.file_missing");
@@ -422,7 +483,39 @@ public sealed class PortableFolderReader : IPortableReader
             rows[type.Name] = ParseLines(type, bytes, count, formatVersion);
         }
 
-        return new PortableFolderReader(manifest, rows);
+        return new PortableFolderReader(folder, manifest, rows, blobs.ToDictionary(kv => kv.Key, kv => (IReadOnlyList<PortableBlob>)kv.Value, StringComparer.Ordinal));
+    }
+
+    public IReadOnlyList<PortableBlob> Blobs(PortableItemType itemType)
+    {
+        ArgumentNullException.ThrowIfNull(itemType);
+        return itemType.Blob ? _blobs.GetValueOrDefault(itemType.Name, []) : throw new InvalidOperationException($"項目の種類 {itemType.Name} はバイト列の種類ではありません。");
+    }
+
+    public async Task<byte[]> ReadBlobAsync(PortableBlob blob, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(blob);
+        if (!_blobs.TryGetValue(blob.ItemType, out var known) || !known.Contains(blob))
+        {
+            throw new InvalidOperationException("目録にない件を読もうとしました。");
+        }
+
+        var path = System.IO.Path.Combine(_folder, blob.Path.Replace('/', System.IO.Path.DirectorySeparatorChar));
+        // 目録の大きさより大きいファイルは読み切らない（大きさの食い違いとして拒む）
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (stream.Length != blob.Size || blob.Size > int.MaxValue)
+        {
+            throw new PortableImportException(blob.Path, null, null, "file.hash_mismatch");
+        }
+
+        var bytes = new byte[blob.Size];
+        await stream.ReadExactlyAsync(bytes, cancellationToken);
+        if (!string.Equals(Convert.ToHexStringLower(SHA256.HashData(bytes)), blob.Sha256, StringComparison.Ordinal))
+        {
+            throw new PortableImportException(blob.Path, null, null, "file.hash_mismatch");
+        }
+
+        return bytes;
     }
 
     private static List<PortableRow> ParseLines(PortableItemType type, byte[] bytes, long expectedCount, int formatVersion)

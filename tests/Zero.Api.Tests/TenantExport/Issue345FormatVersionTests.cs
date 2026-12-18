@@ -82,6 +82,39 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         });
     }
 
+    /// <summary>版22で足した問診のファイル（#546、questionnaire-intake.md 11節）。画像のバイト列のフォルダ（1枚1ファイル）も含む。</summary>
+    internal static readonly string[] QuestionnaireFiles =
+    [
+        "reception/questionnaire_item.ndjson", "reception/questionnaire_item_change.ndjson", "reception/questionnaire.ndjson", "reception/questionnaire_change.ndjson",
+        "reception/questionnaire_link.ndjson", "reception/questionnaire_unlink.ndjson", "reception/questionnaire_entry_version.ndjson",
+        "reception/questionnaire_answer.ndjson", "reception/questionnaire_image.ndjson", "reception/questionnaire_image_removal.ndjson",
+        "reception/questionnaire_confirmation.ndjson",
+    ];
+
+    /// <summary>画像のバイト列のフォルダ（版22。#546）。</summary>
+    internal const string QuestionnaireImageContentFolder = "reception/questionnaire_image_content/";
+
+    /// <summary>
+    /// 今の書き出しを、版21の形（問診のファイル・画像のフォルダと目録の行がない。#546 より前）に直す。古い版を名乗りながら新しいファイルを持つ書き出しは
+    /// 拒まれるので、除いてから版を下げる（#546 の PR で足した。問診のある場面では、問診なしとして読まれる）。
+    /// </summary>
+    internal static void MakeVersion21(string folder)
+    {
+        foreach (var path in QuestionnaireFiles)
+            File.Delete(Path.Combine(folder, path));
+        var images = Path.Combine(folder, QuestionnaireImageContentFolder);
+        if (Directory.Exists(images))
+            Directory.Delete(images, recursive: true);
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 21;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => QuestionnaireFiles.Contains((string?)f!["path"])
+                                                   || ((string?)f!["path"])?.StartsWith(QuestionnaireImageContentFolder, StringComparison.Ordinal) == true).ToList())
+                files.Remove(entry);
+        });
+    }
+
     /// <summary>版21で足した受付の設定の変更の記録のファイル（#545、reception-list-remaining.md 10節）。</summary>
     internal static readonly string[] ReceptionSettingFiles = ["reception/setting_change.ndjson"];
 
@@ -91,6 +124,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     /// </summary>
     internal static void MakeVersion20(string folder)
     {
+        MakeVersion21(folder);
         foreach (var path in ReceptionSettingFiles)
             File.Delete(Path.Combine(folder, path));
         if (File.Exists(Path.Combine(folder, "reception/encounter_status_change.ndjson")))
@@ -562,7 +596,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(21, (int?)ManifestOf(folder)["formatVersion"]); // #545（手での戻しと受付の設定）で版21、#910（医療機関の届け出た情報）で版20、#539（次回の目安）で版19、#534（検査結果の訂正・確認）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
+        Assert.Equal(22, (int?)ManifestOf(folder)["formatVersion"]); // #546（問診）で版22、#545（手での戻しと受付の設定）で版21、#910（医療機関の届け出た情報）で版20、#539（次回の目安）で版19、#534（検査結果の訂正・確認）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();
