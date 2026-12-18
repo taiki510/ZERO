@@ -48,7 +48,7 @@
 #       動いている担当に連絡を送る（#319。docs/specs/agent-messaging.md）。連絡は担当の受け箱に置かれ、担当が次に道具を
 #       使うとき（か、終えようとしたとき）に、フック（.claude/hooks/agent-inbox.sh）がPMからの連絡として1回だけ渡す。
 #       4000バイトまで。送った時刻・受け取った時刻・中身は担当の記録に残り、show に出る。
-#   scripts/agents.sh wrapup <ID> [猶予] [--by usage|stop|audit]
+#   scripts/agents.sh wrapup <ID> [猶予] [--by usage|stop|audit|runtime]
 #       動いている担当に、定型の「区切って終える」を送る。担当は書きかけをコミットしてプッシュし、済んだこと・残り・
 #       次の一手を最終報告に書いて終える（verify が通らないと終われないフックは引き止めない）。猶予（10・90s・15m・1h の形。
 #       数字だけなら分。既定10分、1時間まで）を過ぎても動いていれば、stop と同じに止める。区切った担当は list・show に
@@ -56,7 +56,7 @@
 #       期限は「時間の上限＋上限の猶予」を越えないように丸める（丸めたことを出力と担当への知らせに書く）。
 #       --by は連続運転の本体（ZERO_AGENTS_LOOP=1）だけが使う（#320。docs/specs/agent-usage-stages.md）：使用量が上限に
 #       達した（usage）、運転設定が「停止」（stop）、監視役の緊急停止（audit）。記録は wrapup の by= と、messages.log の
-#       種類 wrapup-usage・wrapup-stop・wrapup-audit（PMの手当てには数えない）。
+#       実行先の休止は runtime。種類 wrapup-usage・wrapup-stop・wrapup-audit・wrapup-runtime（PMの手当てには数えない）。
 #   scripts/agents.sh keep <ID> <理由>
 #       PMが「続けさせる」と決めたことを担当の記録（messages.log）に残す。担当には何も送らない。見張り
 #       （scripts/host/stall-watch.sh）は、これと tell・wrapup・stop を「PMが手を打った」として読む（#311）。
@@ -173,6 +173,7 @@ by_label() {
     usage) echo "使用量の上限" ;;
     stop) echo "運転設定の停止" ;;
     audit) echo "監視役の緊急停止" ;;
+    runtime) echo "Claude 実行先の休止" ;;
     *) echo "PMの指示" ;;
   esac
 }
@@ -470,7 +471,7 @@ cmd_wrapup() {
     case "$1" in
       --by)
         by="${2:-}"; shift $(( $# >= 2 ? 2 : 1 ))
-        case "$by" in usage|stop|audit) ;; *) echo "--by は usage・stop・audit のどれかです：${by}" >&2; exit 2 ;; esac ;;
+        case "$by" in usage|stop|audit|runtime) ;; *) echo "--by は usage・stop・audit・runtime のどれかです：${by}" >&2; exit 2 ;; esac ;;
       *)
         if [[ -z "$id" ]]; then id=$1
         elif [[ -z "$grace_arg" ]]; then grace_arg=$1
@@ -671,7 +672,9 @@ cmd_start() {
     ZERO_CLAUDE_RUNTIME="$runtime" "$repo/scripts/usage-check.sh" >/dev/null 2>&1
     n=$?
   fi
-  if (( n != 0 )); then
+  if (( n == 6 )); then
+    echo "Claude の実行先が休止中のため、担当を起動しません。" >&2; exit 3
+  elif (( n != 0 )); then
     echo "使用量が上限に近いか、測れないため、起動しません（scripts/usage-check.sh の終了コード ${n}）。" >&2; exit 3
   fi
 
