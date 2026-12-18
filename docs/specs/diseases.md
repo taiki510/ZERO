@@ -628,6 +628,7 @@ Orders の `IEncounterRecordPresence.HasAnyRecordAsync` に「その受付で確
 
 応答（200。中身・理由を返さない）：`diseaseId`、`cancelledAt`、`cause`、`encounterId`（操作した受付）、`sentEncounterCount`（取消で印が付く受付の数）。画面は `cause = mixup` なら「正しい患者の病名はまだ付いていない」を示す（REQ-406 の11。応答の `cause` で決め、画面の入力の値で決めない）。
 
+- `sentEncounterCount` は診断のための値で、**画面は使わない**（`diseases-ui.md` 14.9。#848。診察室の画面に数を出さず、取消の前の読みの `sentEncounters` の日付で示す）。再送（手順3）の応答は、`cancelledAt`・`cause`・`diseaseId`・`encounterId` は1回目と同じで、`sentEncounterCount` は取消の後に読み直した値でよい（1回目と同じ数でなくてよい）。DZ-34・DZ-38 の「同じ応答」の確かめは、数を除いた項目に絞る（実装のPRで試験を直す。architect の確認が要る）。
 - 503 `commit-outcome-unknown` のときは同じ `requestId` で送り直す（手順3で同じ応答）。
 - 権限がない（看護師・管理栄養士・医事職員）は 403 で何も書かず、拒否の記録を残す（今の `order.confirm` の扱い）。
 
@@ -804,7 +805,7 @@ ADR-0032 の決定4（患者の背景の読み直し）のうち、周期の読�
 
 ### 15.13 画面の節（U-5）への申し送り
 
-ux-designer が `diseases-ui.md` に U-5 の節を足す。API とデータの形はこの節が正。約束に当たる点：
+ux-designer が `diseases-ui.md` に U-5 の節を足す（**14節に書いた**。#848）。API とデータの形はこの節が正。約束に当たる点：
 
 - ［取消にする］は医師の一覧の今の病名の行だけに出す。押したら取消の前の読みを呼び、15.5.2 の値を示す画面（重い操作の確かめ。REQ-406 の19）を出す。応答の先頭の `encounterId`・`patientId` を開いている受付・帯2と照らし、合わなければ示さない。`createdInThisEncounter = false` のときは「前の受付から付いている病名。取消すと前からの版も含めて病名ごと外れる」、`addableEncounters` が空のときは「誤って取消すと次の受付まで付け直せない」、`sentEncounters` があるときは「送った受付に印が付く」を示す。戻せないことは常に示す。
 - 取消の本文の `versionId` は取消の前の読みが返した今の版（一覧の値でなく）、`patientId`・`encounterId` は開いている受付から入れる。`requestId` は取消を始めるたびに作り、患者を切り替えたら作り直す（HZ-125）。

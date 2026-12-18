@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：会計連携（画面B）の、送った後に取消した病名の示し（#848）</title>
+<link rel="stylesheet" href="dc.css">
+</head>
+<body>
+<!--
+  docs/specs/diseases-ui.md 14.8 の見本（REQ-406 の15。billing-link-m3-ui.md の画面Bの「中途データの状態」の中の知らせ）。
+  「送った後に変わった」の印の置き場と形は BL-5 の画面の設計に従う（ここでは変えない）。この見本が決めるのは、取消した病名の示しの文と、会計済みの受付での操作の並びだけ。
+  上の枠：会計待ちの受付。送った病名が取消された。レセコンで病名を確かめて直す。削除・送り直しは今までどおり（主の操作）。
+  下の枠：会計済みの受付。同じ示しに加えて、削除・送り直しを主の操作にしない：主は［レセコンで直した］。削除は、間を空けた別の組に、すすめないことを書いて置く。
+  数は出さない：cancelledDiseaseCount は取消した病名の「版」の数で、病名の件数ではない（版が2つの病名は 2）。0 でなければ示す。
+  削除でレセコンの病名が消えるかは確かめていないので、消えると決めつけた文にしない（REQ-406 の15 の【要確認】）。
+  値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="k">患者ID</span><span class="pid mono">0000101</span><span>カクウ ハルコ</span><span class="name">架空 春子</span><span>1958/03/14（満68歳）</span><span>女</span></div>
+    <div class="marks"><span class="mark">同じ読みの患者あり</span><span class="mark allergy">アレルギー：あり（薬）</span><span class="stamp sub">10:40 時点</span></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者：架空 春子（0000101）</h2>
+        <ul>
+          <li><a href="#">患者の基本情報</a></li>
+          <li><a href="#">2026/12/10 の受付</a>
+            <ul class="indent">
+              <li><a href="#" aria-current="page">会計連携</a></li>
+            </ul>
+          </li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>会計連携</h1>
+        <span><b>架空 春子</b>（患者ID <span class="mono">0000101</span>）</span>
+        <span>2026/12/10 14:00 受付　糖尿病内科　担当 架空 二郎</span>
+        <span class="spacer"></span>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="bl">
+          <h2>① 会計待ちの受付（受付の状態：<span class="state plain">会計待ち</span>）：中途データの状態</h2>
+          <div class="card">
+            <div class="row"><span class="state confirmed">受理</span><span>2026/12/10 14:31 に送信（架空 事務子）</span><span class="mark caution">送った後に変わった</span></div>
+            <div class="notice caution" role="status"><b>注意</b><span>送った後に、病名が取消されました。レセコンの病名を確かめて、ZERO の内容に直してください。</span></div>
+            <div class="acts">
+              <button class="primary">中途データを削除する</button>
+              <button>レセコンで直した</button>
+              <span class="spacer"></span>
+              <span class="primary-note">削除した後は、新しい内容で送り直します（取消した病名は送りません）。</span>
+            </div>
+          </div>
+
+          <h2>② 会計済みの受付（受付の状態：<span class="state plain">会計済み</span>）：中途データの状態</h2>
+          <div class="card">
+            <div class="row"><span class="state confirmed">受理</span><span>2026/12/10 14:31 に送信（架空 事務子）</span><span class="mark caution">送った後に変わった</span></div>
+            <div class="notice caution" role="status"><b>注意</b><span>会計済みの受付です。送った後に、病名が取消されました。レセコンで病名を確かめて、直してください。請求の済んだ月の訂正・返戻の扱いは、ZERO の外で行います。</span></div>
+            <div class="acts">
+              <button class="primary">レセコンで直した</button>
+              <span class="spacer"></span>
+            </div>
+            <hr class="soft">
+            <div class="row" style="margin: 0;">
+              <span class="primary-note">会計済みの受付では、中途データの削除・送り直しをすすめません（締めた会計と食い違うことがあります）。</span>
+              <span style="flex:1"></span>
+              <button>中途データを削除する</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

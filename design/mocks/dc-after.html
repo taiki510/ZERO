@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：病名を取消にした後の面D1・取消の段・版の履歴（#848）</title>
+<link rel="stylesheet" href="dc.css">
+</head>
+<body>
+<!--
+  docs/specs/diseases-ui.md 14.4・14.5 の見本。dc-confirm.html の窓1で［取消にする］を押した後（10:34）。
+  上：完了の知らせ（次の操作まで残す。UI-4-7）と、区分が「取り違え」のときだけ出す注意「正しい患者の病名はまだ付いていません」（REQ-406 の11。応答の cause で決める）。
+  中：今の病名は2件に減った。「取消（2件）」を開いた状態：取消の帯（取消の印・取消した職員・日時・区分・理由）。打ち消し線は使わない。印（主病・疑い）は出さない。
+  下：取消した病名の［履歴を見る］で開く版の履歴（段D3）。上に取消の帯、最後の版の状態に「取消」。操作の入口は出さない（DU-1）。
+  取消にしたあとのフォーカスは完了の知らせ（見出し「完了」）。取消にしたボタンは行ごと消えるため（UI-7-6）。
+  値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="k">患者ID</span><span class="pid mono">0000101</span><span>カクウ ハルコ</span><span class="name">架空 春子</span><span>1958/03/14（満68歳）</span><span>女</span></div>
+    <div class="marks"><span class="mark">同じ読みの患者あり</span><span class="mark allergy">アレルギー：あり（薬）</span><span class="stamp sub">10:34 時点</span></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者：架空 春子（0000101）</h2>
+        <ul>
+          <li><a href="#">患者の基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a>
+            <ul class="indent">
+              <li><a href="#" aria-current="page">診察</a></li>
+            </ul>
+          </li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>診察</h1>
+        <span><b>架空 春子</b>（患者ID <span class="mono">0000101</span>）</span>
+        <span>本日 09:55 受付　糖尿病内科　担当 架空 一郎</span>
+        <span class="state plain">診察中</span>
+        <span class="spacer"></span>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <section class="pane" aria-label="病名" style="margin: var(--zero-space-2);">
+          <div class="tabs" role="tablist">
+            <span role="tab" aria-selected="false">記録</span>
+            <span role="tab" aria-selected="false">処方</span>
+            <span role="tab" aria-selected="true">病名（継続 2・この受付で確定 1）</span>
+          </div>
+          <div class="content">
+            <div class="dz">
+              <div class="notice success" role="status" tabindex="-1"><b>完了</b><span>架空 春子 さんの病名「脂質異常症」を取消にしました（10:34）。</span></div>
+              <div class="notice caution" role="status"><b>注意</b><span>正しい患者の病名は、まだ付いていません。ほかの患者へは写されません。正しい患者の受付を開いて、病名を付けてください。</span></div>
+              <div class="head">
+                <h2>患者ID 0000101　架空 春子 さんの病名（今の版）</h2>
+                <span class="spacer"></span>
+                <span class="sub">10:34 時点</span><button>読み直す</button>
+                <button class="primary">病名を付ける</button>
+              </div>
+              <div class="sub"><b>継続中（2件）</b></div>
+              <table class="list">
+                <thead><tr><th style="width:11em">印</th><th>病名</th><th style="width:7em">開始日</th><th style="width:13em">版・変わり方</th><th style="width:14em">確定</th></tr></thead>
+                <tbody>
+                  <tr class="data"><td><span class="mark">主病</span></td><td class="name-cell">2型糖尿病</td><td>2026/10/09</td><td>第1版</td><td>架空 一郎 2026/10/09 10:12</td></tr>
+                  <tr class="ops"><td colspan="5"><div class="opsrow"><button>転帰を付ける</button><button>主病・疑いを変える</button><button>訂正する</button><span class="gap"></span><button class="cancel">取消にする</button></div></td></tr>
+                  <tr class="data"><td><span class="mark">疑い</span></td><td class="name-cell">本態性高血圧症</td><td>2026/12/18</td><td>第1版　<span class="state confirmed">この受付で確定</span></td><td>架空 一郎 2026/12/18 10:12</td></tr>
+                  <tr class="ops"><td colspan="5"><div class="opsrow"><button>転帰を付ける</button><button>主病・疑いを変える</button><button>訂正する</button><span class="gap"></span><button class="cancel">取消にする</button></div></td></tr>
+                </tbody>
+              </table>
+              <div class="group-line"><b>転帰済み（0件）</b></div>
+              <div class="group-line"><b>取消（2件）</b><button aria-expanded="true">隠す</button><span class="footnote">取消した病名は今の病名ではありません。新しい取消の順に並べています。</span></div>
+              <div class="cancelled-block">
+                <div class="cancelled-row">
+                  <div class="l1"><span class="state voided">取消</span><b>脂質異常症</b><span>開始日 2026/12/10　最後の版：第1版</span><span class="spacer" style="flex:1"></span><button>履歴を見る</button></div>
+                  <div class="l2">取消：架空 一郎　2026/12/18 10:34　区分：取り違え　取消した受付：本日 09:55</div>
+                  <div class="l2">理由：<span class="reason">同じ読みの別の患者（患者ID 0000102）の病名を付けた。</span></div>
+                </div>
+                <div class="cancelled-row">
+                  <div class="l1"><span class="state voided">取消</span><b>慢性胃炎</b><span>開始日 2026/11/20　最後の版：第1版</span><span style="flex:1"></span><button>履歴を見る</button></div>
+                  <div class="l2">取消：架空 二郎　2026/12/12 15:10　区分：その他　取消した受付：2026/12/12 の受付</div>
+                  <div class="l2">理由：<span class="reason">同じ病名を二重に付けたため。</span></div>
+                </div>
+              </div>
+
+              <h2 style="margin:var(--zero-space-3) 0 0;font-size:var(--zero-font-size-heading-2)">脂質異常症の版（新しい順）</h2>
+              <div class="cancel-band">
+                <div class="l1"><span class="state voided">取消</span><b>この病名は取消にされています。今の病名ではありません。</b></div>
+                <div>取消：架空 一郎　2026/12/18 10:34　区分：取り違え　取り消したときの版：第1版</div>
+                <div>理由：<b>同じ読みの別の患者（患者ID 0000102）の病名を付けた。</b></div>
+              </div>
+              <table class="list history">
+                <thead><tr><th style="width:5em">版</th><th style="width:9em">状態</th><th style="width:9em">変わり方</th><th>内容</th><th style="width:14em">確定</th></tr></thead>
+                <tbody>
+                  <tr><td>第1版</td><td><span class="state voided">取消</span></td><td>付けた</td><td>脂質異常症　開始日 2026/12/10　転帰：継続</td><td>架空 二郎 2026/12/10 14:02</td></tr>
+                </tbody>
+              </table>
+              <div class="footnote">病名の一覧：ZERO架空マスタ 病名 2026.12.1／修飾語 2026.12.1</div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
