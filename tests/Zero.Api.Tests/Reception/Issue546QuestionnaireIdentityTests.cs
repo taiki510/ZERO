@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Reception;
 /// 問診（#546）の受入試験のうち、患者の識別（どの患者・どの受付の問診か）に当たるもの：QI-01・QI-02・QI-03・QI-22・QI-25・QI-26・QI-28。
 /// 実装前の受入テスト（qa が実装より先に書いた）。設計メモ docs/specs/questionnaire-intake.md 6.1・6.6・6.7・6.9・6.10・7.3・7.5・7.6。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue546QuestionnaireIdentityTests : Issue546QuestionnaireTestBase
 {
     // ---- QI-01：作成・結び付け直しの照合 ----

@@ -97,11 +97,12 @@ internal static class DatabaseRoleGuard
     /// 条件7で確かめる追記だけの表：監査ログ（<see cref="Zero.Modules.Audit.AuditModule.AppendOnlyTables"/>）と、診療録の記録・確定した版
     /// （<see cref="Zero.Modules.Records.RecordsModule.AppendOnlyTables"/>。docs/specs/visit-flow.md 5.2節、ADR-0024）と、会計連携の台帳の5つの表
     /// （<see cref="Zero.Modules.BillingLink.BillingLinkModule.AppendOnlyTables"/>。visit-flow.md 5.3節）と、医療機関の届け出た情報の版
-    /// （<see cref="Zero.Modules.Access.AccessModule.AppendOnlyTables"/>。#910、docs/specs/prescription-slips.md 5.1）。
+    /// （<see cref="Zero.Modules.Access.AccessModule.AppendOnlyTables"/>。#910、docs/specs/prescription-slips.md 5.1）と、問診の確定版
+    /// （<see cref="Zero.Modules.Reception.ReceptionModule.AppendOnlyTables"/>。#546、docs/specs/questionnaire-intake.md 5節）。
     /// </summary>
     internal static IReadOnlyList<string> AppendOnlyTables { get; } =
         [.. Zero.Modules.Audit.AuditModule.AppendOnlyTables, .. Zero.Modules.Records.RecordsModule.AppendOnlyTables, .. Zero.Modules.Orders.OrdersModule.AppendOnlyTables, .. Zero.Modules.BillingLink.BillingLinkModule.AppendOnlyTables,
-         .. Zero.Modules.Access.AccessModule.AppendOnlyTables];
+         .. Zero.Modules.Access.AccessModule.AppendOnlyTables, .. Zero.Modules.Reception.ReceptionModule.AppendOnlyTables];
 
     /// <summary>
     /// 7：追記だけの表（<see cref="AppendOnlyTables"/>：監査ログと、診療録の記録・確定した版）に、zero_app が UPDATE（列単位を含む）・DELETE・TRUNCATE・TRIGGER のどれかを持つ。

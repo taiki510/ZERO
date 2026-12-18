@@ -20,6 +20,25 @@ public static class ReceptionModule
     public const string Schema = "reception";
 
     /// <summary>
+    /// 起動時の確かめ（DatabaseRoleGuard の条件7）で、実行用の利用者が UPDATE・DELETE・TRUNCATE・TRIGGER を持たないことを確かめる追記だけの表。
+    /// 問診の確定版の表（docs/specs/questionnaire-intake.md 5.1〜5.6。#546）。questionnaire_item・questionnaire_state は UPDATE を持つので載せない。
+    /// </summary>
+    public static readonly IReadOnlyList<string> AppendOnlyTables =
+    [
+        "reception.questionnaire",
+        "reception.questionnaire_change",
+        "reception.questionnaire_item_change",
+        "reception.questionnaire_link",
+        "reception.questionnaire_unlink",
+        "reception.questionnaire_entry_version",
+        "reception.questionnaire_answer",
+        "reception.questionnaire_image",
+        "reception.questionnaire_image_content",
+        "reception.questionnaire_image_removal",
+        "reception.questionnaire_confirmation",
+    ];
+
+    /// <summary>
     /// encounter_state の守る列（tenant_id・encounter_id）の書き換えを拒むトリガーが出す SQLSTATE（visit-flow.md 5節の共通の決まり）。
     /// 主キー・外部キー・行単位のセキュリティの誤り（23505・23503・42501）と見分けるため、独自の符号にする。
     /// </summary>
@@ -50,6 +69,12 @@ public static class ReceptionModule
         // 次回の目安の判定のための予約・受付の事実の読み（#539、next-visit-guide.md 4.2）。受付一覧の「次の予約」も同じ定義で読む。
         services.AddScoped<NextVisitFactsStore>();
         services.AddScoped<INextVisitFacts>(sp => sp.GetRequiredService<NextVisitFactsStore>());
+        // 問診の取り込みと確認（#546、docs/specs/questionnaire-intake.md）。生きている問診のある受付は取り消せない（6.8）。
+        services.AddScoped<Questionnaires.QuestionnaireStore>();
+        services.AddScoped<Questionnaires.QuestionnaireViews>();
+        services.AddScoped<Questionnaires.QuestionnaireOpenToken>();
+        services.AddScoped<Questionnaires.QuestionnaireDeps>();
+        services.AddScoped<IEncounterRecordPresence, Questionnaires.QuestionnairePresence>();
         services.AddScoped<StandardApiReceptionReads>();
         services.AddScoped<IStandardApiAppointmentReads>(sp => sp.GetRequiredService<StandardApiReceptionReads>());
         services.AddScoped<IStandardApiEncounterReads>(sp => sp.GetRequiredService<StandardApiReceptionReads>());
@@ -85,6 +110,7 @@ public static class ReceptionModule
         ReceptionListEndpoints.Map(api);
         EncounterInsuranceEndpoints.Map(api);
         AppointmentEndpoints.Map(api);
+        Questionnaires.QuestionnaireEndpoints.Map(api);
         return api;
     }
 

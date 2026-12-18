@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Reception;
 /// 各場面は、正しい組（通る）と1か所だけ崩した組（拒まれる）を並べ、試験の SQL が別の理由で落ちていないことを確かめる。
 /// SQLSTATE は、外部キーは 23503、CHECK は 23514、一意は 23505、NOT NULL は 23502、権限は 42501。所有者のトリガーの SQLSTATE は設計メモにないので、拒まれたこと（null でない）だけを見る。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue546QuestionnaireDatabaseTests : Issue546QuestionnaireTestBase
 {
     private sealed record Q(World W, string Id, string Image, int Change);

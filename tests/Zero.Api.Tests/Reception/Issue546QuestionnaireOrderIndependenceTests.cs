@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.Reception;
 /// 試験の側に「期待の模型」（問診ごとの今の結び付けの患者、生きている画像、別の患者のものとして取り除いた画像、確かめた番号）を持ち、操作ごとに、
 /// 3人の患者の受付の読み・画像の配信・DB の変更の番号を模型と照らす。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue546QuestionnaireOrderIndependenceTests : Issue546QuestionnaireTestBase
 {
     private sealed class Model

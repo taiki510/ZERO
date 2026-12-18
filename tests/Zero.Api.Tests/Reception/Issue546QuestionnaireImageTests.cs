@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Reception;
 /// 問診（#546）の受入試験のうち、外から来るファイル（画像）の受け取り・付帯の情報の落とし方・配信の見出し・監査とログ：QI-04・QI-06・QI-07・QI-15・QI-18。
 /// 実装前の受入テスト（qa が実装より先に書いた）。設計メモ docs/specs/questionnaire-intake.md 3.3・6.3・7.3・8節・9節、ADR-0054 の決定3、NFR-036。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue546QuestionnaireImageTests : Issue546QuestionnaireTestBase
 {
     // ---- QI-04：受けないファイル ----

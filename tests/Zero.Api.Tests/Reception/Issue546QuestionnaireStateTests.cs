@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Reception;
 /// 問診（#546）の受入試験のうち、状態の移り変わりと失敗したときの扱い：QI-08・QI-09・QI-10・QI-11・QI-12・QI-13・QI-16・QI-17・QI-23・QI-24。
 /// 実装前の受入テスト（qa が実装より先に書いた）。設計メモ docs/specs/questionnaire-intake.md 5.7・6.2〜6.9・7.2・7.4・9節。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue546QuestionnaireStateTests : Issue546QuestionnaireTestBase
 {
     private static async Task<string> StateOfAsync(Browser b, Person546 p) =>
