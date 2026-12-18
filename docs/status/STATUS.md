@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-18 PM の周 10:45 UTC 頃（#936 は architect-543 の直し d30fa93 を3者の再確認に起動。#935 は kTargets の直し c6ec6d7e を push 済みで CI 待ち。#934 はバックエンド CI 待ち。#933 は developer-546 の終わりの検査中。#911 は qa-911 が受入テスト中）。週間79%
+最終更新：2026-12-18 PM の周 10:50 UTC 頃（#936 を取り込み、#543 の受入テストに qa-543 を起動。main の CI の落ち［MSBuild の子ノード異常終了］を再実行。#935・#934 は CI 待ち、#933 は developer-546 の終わりの検査中、#911 は qa-911 が受入テスト中）。週間79%
 
 ## 今の段階
 
@@ -17,7 +17,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 ## 進行中
 
 動いている担当：
-- #543（M3-14。段3・準備）：設計メモ（billing-medical-data.md 12節）と ADR-0058 は PR #936（design/543-billing-lab-nutrition）。3者の最初のレビューは要修正（先端 d4e8029）。architect-543 が1回でまとめて直し、先端 d30fa93 にプッシュ済み（件数の2列は DB の CHECK に入れずアプリが必ず値を入れる＝区分2・週次報告に載せる。`DueFromEarlier` に患者を持たせる。削除を受ける前提を広げる。「レセコンで直した」の写しも取り込みで確かめる）。3者の再確認（差分80行・前の結果 d4e8029）を 10:43 UTC に起動：clinical-safety-reviewer-936（opus・high。取り違えの必須があったため）、code-reviewer-936・security-reviewer-936（sonnet・medium）。承認がそろえば取り込み、decisions.md に1行。取り込み後 → qa の受入テスト → 実装（受入条件 LN-01〜16。関門の DatabasePrivilegeRules.cs の行は実装の PR で devops）。未決（ORCA が栄養指導を算定の項目なしで受けるか＝M4、栄養指導だけの受付＝REQ-107 の3）。
+- #543（M3-14。段3）：設計メモ（billing-medical-data.md 12節）と ADR-0058 は PR #936 で 10:47 UTC に取り込み済み（3者が d30fa93 を承認。件数の2列は DB の CHECK に入れずアプリが必ず値を入れる＝区分2・週次報告に載せる）。qa-543（20261218T104925Z。opus・high・2時間・pr）が実装前の受入テスト（test/543-billing-lab-nutrition。LN-01〜16。推奨 R1・R2 は #543 のコメントに申し送り済み）を書く。出たら臨床安全が実装前の確かめ → 実装（関門の DatabasePrivilegeRules.cs の行は実装の PR で devops）。未決（ORCA が栄養指導を算定の項目なしで受けるか＝M4、栄養指導だけの受付＝REQ-107 の3）。
 - #911（M3-12b。段3）：qa-911（20261218T103826Z。opus・high・2時間・pr）が 10:38 UTC から実装前の受入テストを書く。出たら臨床安全（用量・単位）が実装前の確かめ。
 - #935 の CI（画面）：kTargets.test の落ち（K-11〜13 の写し漏れ）を ux-designer-935b が c6ec6d7e で直した（手元で16件通過）。CI 待ち。通れば取り込みの検査で、臨床安全の承認（80119169）だけで足りるかを確かめる。承認の後に試験の補助コード `kTargets.ts` が変わったので、検査が求めれば code-reviewer に差分だけ見てもらう。
 - #934（#848 の実装のPR）：developer-848 が 09:52 UTC に出した（最終報告は読んで ack 済み。画面Bの新しい操作は未確認→qa の動作確認で見る、設計 4.1 の［履歴を見る］を第1版の行にも出した点は画面の確認で見る）。バックエンドの CI が35分で取り消されたので 10:36 UTC に再実行した。通ったら、リスクAの3者（最初のレビューをそろえて）・動作確認（qa）・画面の確認（ux-designer）を同じ周に起動する。
