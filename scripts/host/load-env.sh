@@ -47,8 +47,8 @@ unset ZERO_NTFY_TOPIC
 zero_claude() {
   if [[ -e "$zero_runtime_config" ]]; then
     local runtime="${ZERO_CLAUDE_RUNTIME:-}" duration
-    if ! zero_runtime_known "$runtime"; then
-      echo "Claude Code の実行先を確かめられません。" >&2
+    if ! zero_runtime_enabled "$runtime"; then
+      echo "稼働中の Claude Code 実行先を確かめられません（${runtime:-指定なし}）。" >&2
       return 125
     fi
     [[ "${1:-}" == timeout ]] || return 125

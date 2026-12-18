@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：処方箋を印刷する窓（#541）</title>
+<link rel="stylesheet" href="ps.css">
+</head>
+<body>
+<!--
+  docs/specs/prescription-slips.md 17.3 の見本。PS の［内容を確かめて印刷する］で開く確かめの窓（V-07 の形：患者と操作は留め、内容の区画だけがスクロールする）。
+  場面：D0 = 2026/12/17 10:21、医事職員。処方 第2版（訂正の後の版）を刷る。前の第1回の紙の始末がまだ（17.4 の注意）。
+  開いたときのフォーカスは見出し。Enter 1回で発行しない。値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="pc-title">
+    <h2 id="pc-title" tabindex="-1">処方箋を印刷する（訂正の後の版）</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女</div>
+    <p class="ctx">本日 09:55 受付　糖尿病内科　担当 架空 一郎　処方 第2版（院外。確定 10:05 架空 一郎）</p>
+    <div class="dialog-body">
+      <p>次の処方箋を発行して印刷します。発行は記録に残り、取り消せません。刷り直すと「再発行」になります。</p>
+      <p>処方の訂正による再発行（第1版 → 第2版）として、第2回を発行します。</p>
+      <div class="notice caution"><b>注意</b> 第1回の紙（第1版）の始末がまだです。新しい紙を刷っても、古い紙の始末は別に記録してください。</div>
+      <table class="rx">
+        <thead><tr><th>行</th><th>薬名</th><th>分量</th><th>用法及び用量</th></tr></thead>
+        <tbody>
+          <tr><td class="num">1</td><td>架空インスリン注 300単位キット</td><td>投与総量 3キット（製剤量）</td><td>1回 朝6単位・昼4単位・夕8単位（製剤量）　1日3回 毎食直前　28日分</td></tr>
+          <tr><td class="num">2</td><td>架空メトホル錠 250mg</td><td>1日分量 500mg【原薬量】</td><td>1回250mg【原薬量】　1日2回 朝夕食後　28日分</td></tr>
+        </tbody>
+      </table>
+      <dl class="kv2">
+        <dt>保険</dt><dd>主保険：保険者番号 <span class="mono">06139999</span>　記号・番号 架空12・3456（枝番）01　被保険者／公費：なし</dd>
+        <dt>医療機関</dt><dd>架空内科クリニック（医療機関コード <span class="mono">0000000</span>）</dd>
+        <dt>医師</dt><dd>架空 一郎（記名押印。紙に押印してください）</dd>
+        <dt>交付年月日</dt><dd>令和8年12月17日（本日）</dd>
+        <dt>紙</dt><dd>A5 で1枚</dd>
+      </dl>
+      <p class="field-hint">印刷の画面で、用紙「A5」、余白「なし」、倍率「100%」、「ヘッダーとフッター」を外す、になっているかを確かめてください。</p>
+    </div>
+    <div class="acts">
+      <button>やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy">印刷する</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

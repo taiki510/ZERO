@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：病名の読みの段（段D6）の状態ごとの表示（#848）</title>
+<link rel="stylesheet" href="dc.css">
+</head>
+<body>
+<!--
+  docs/specs/diseases-ui.md 14.6・14.7 の見本。看護師・管理栄養士・医師の「病名の読み」の状態ごとの表示を並べた（実際は1つずつ出る）。
+  管理栄養士の栄養指導の画面（N。M3-09）では、同じ部品を、依頼（目的・注意点）の下に置く。ここでは部品だけを見せる。
+  場面：2026/12/18 10:12、管理栄養士 架空 栄養子が架空 春子（0000101）の受付を開いている。
+  ① 読めた直後　② 古い表示（最後に読めてから3分を超えた）　③ 読み直しに失敗した　④ 病名がない　⑤ 読み込み中　⑥ 読み込めなかった（まだ一度も読めていない）
+  古い表示は、2px の破線の枠と「古い表示」の文字と注意の知らせで出す（色だけにしない。赤系にしない）。表の中身は残す（隠さない）。
+  値・氏名はすべて架空。
+-->
+<div class="parts" style="grid-template-columns: repeat(auto-fill, minmax(560px, 1fr));">
+
+  <section class="stage" aria-label="①読めた直後">
+    <div class="head"><h2>病名（今の病名）　対象：患者ID 0000101　架空 春子</h2><span class="spacer"></span><span class="sub">10:12 時点</span><button>読み直す</button></div>
+    <div class="sub"><b>継続中（3件）</b>　医師が確定した今の病名です。</div>
+    <table class="list">
+      <thead><tr><th style="width:11em">印</th><th>病名</th><th style="width:7em">開始日</th></tr></thead>
+      <tbody>
+        <tr><td><span class="mark">主病</span></td><td><b>2型糖尿病</b></td><td>2026/10/09</td></tr>
+        <tr><td><span class="mark">疑い</span></td><td><b>本態性高血圧症</b></td><td>2026/12/18</td></tr>
+        <tr><td><span class="mark">マスタにない病名</span></td><td><b class="uncoded">架空の自由記述の病名</b></td><td>2026/11/06</td></tr>
+      </tbody>
+    </table>
+    <div class="group-line"><b>転帰済み（1件）</b><button aria-expanded="false">表示する</button></div>
+  </section>
+
+  <section class="stage stale" aria-label="②古い表示">
+    <div class="head"><h2>病名（今の病名）　対象：患者ID 0000101　架空 春子</h2><span class="mark caution">古い表示</span><span class="spacer"></span><span class="sub">10:12 時点</span><button class="primary">読み直す</button></div>
+    <div class="notice caution" role="status"><b>注意</b><span>この病名は 10:12 に読んだ内容です（3分以上前）。医師が病名を取消・訂正していても、まだ反映されていません。［読み直す］を押してください。</span></div>
+    <div class="sub"><b>継続中（3件）</b></div>
+    <table class="list">
+      <thead><tr><th style="width:11em">印</th><th>病名</th><th style="width:7em">開始日</th></tr></thead>
+      <tbody>
+        <tr><td><span class="mark">主病</span></td><td><b>2型糖尿病</b></td><td>2026/10/09</td></tr>
+        <tr><td><span class="mark">疑い</span></td><td><b>本態性高血圧症</b></td><td>2026/12/18</td></tr>
+        <tr><td><span class="mark">マスタにない病名</span></td><td><b class="uncoded">架空の自由記述の病名</b></td><td>2026/11/06</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="stage stale" aria-label="③読み直しに失敗した">
+    <div class="head"><h2>病名（今の病名）　対象：患者ID 0000101　架空 春子</h2><span class="mark caution">古い表示</span><span class="spacer"></span><span class="sub">10:12 時点</span><button class="primary">読み直す</button></div>
+    <div class="notice error" role="alert"><b>エラー</b><span>病名を読み直せませんでした（10:19）。表示は 10:12 の内容です。通信を確かめて、もう一度［読み直す］を押してください。</span></div>
+    <div class="sub"><b>継続中（3件）</b></div>
+    <table class="list">
+      <thead><tr><th style="width:11em">印</th><th>病名</th><th style="width:7em">開始日</th></tr></thead>
+      <tbody>
+        <tr><td><span class="mark">主病</span></td><td><b>2型糖尿病</b></td><td>2026/10/09</td></tr>
+        <tr><td><span class="mark">疑い</span></td><td><b>本態性高血圧症</b></td><td>2026/12/18</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section class="stage" aria-label="④病名がない">
+    <div class="head"><h2>病名（今の病名）　対象：患者ID 0000101　架空 春子</h2><span class="spacer"></span><span class="sub">10:12 時点</span><button>読み直す</button></div>
+    <p>この患者の病名は、まだ付いていません。医師が確定した病名だけを出します。</p>
+  </section>
+
+  <section class="stage" aria-label="⑤読み込み中">
+    <div class="head"><h2>病名（今の病名）　対象：患者ID 0000101　架空 春子</h2></div>
+    <p class="sub">病名を読み込んでいます…</p>
+  </section>
+
+  <section class="stage" aria-label="⑥読み込めなかった">
+    <div class="head"><h2>病名（今の病名）　対象：患者ID 0000101　架空 春子</h2></div>
+    <div class="notice error" role="alert"><b>エラー</b><span>病名を読み込めませんでした。病名がないのではありません。通信を確かめて、［読み直す］を押してください。</span><button class="primary">読み直す</button></div>
+  </section>
+
+</div>
+</body>
+</html>

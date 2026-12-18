@@ -1495,6 +1495,50 @@ EXTRA_ENV="ZERO_CLEANUP_LEFTOVERS=1" run_loop 1
 sleep 2
 check "1時間たたないうちの次の周では、片付けを動かさない" '[[ ! -s "$F/docker.log" ]]'
 
+echo "== 24. Claude 実行先ごとの休止と使用量 =="
+cat >"$T/bin/ssh" <<'EOF'
+#!/usr/bin/env python3
+import json, os, pathlib, struct, sys
+
+size, = struct.unpack('!I', sys.stdin.buffer.read(4))
+request = json.loads(sys.stdin.buffer.read(size))
+kind = 'probe' if request['probe'] else 'pm'
+fake = pathlib.Path(os.environ['ZT_FAKE_DIR'])
+with (fake / 'calls.log').open('a') as calls:
+    print(f'ssh {kind} {sys.argv[-1]}', file=calls)
+sys.stdout.write((fake / f'{kind}.out').read_text())
+EOF
+chmod +x "$T/bin/ssh"
+accounts="$HOME/.config/zero/claude-runtimes"
+mkdir -p "${accounts%/*}"
+printf 'fixture-alpha on 5h=80/85\nfixture-beta off 5h=90/95\n' >"$accounts"
+ua_agent 20261206T010000Z-developer-661
+ua_agent 20261206T010000Z-developer-662
+a6="$st/agents/20261206T010000Z-developer-661"; b6="$st/agents/20261206T010000Z-developer-662"
+echo runtime=fixture-alpha >>"$a6/meta"; echo runtime=fixture-beta >>"$b6/meta"
+probe 0.88 0.20; pm false "NEXT_CYCLE=idle"
+EXTRA_ENV="$UA_ENV" run_loop 1
+check "fixture-alpha の使用率で fixture-alpha の担当を止め、休止中の fixture-beta の担当には区切りを送る" '[[ $(cat "$a6/stopped_reason") == usage-stop && ! -e "$b6/stopped" ]] && grep -qx by=runtime "$b6/wrapup" && [[ $(count pm) == 0 ]] && ! grep -q " fixture-beta$" "$F/calls.log"'
+ua_clean
+
+printf 'fixture-alpha off 5h=80/85\nfixture-beta off 5h=90/95\n' >"$accounts"
+EXTRA_ENV="$UA_ENV" run_loop 1
+check "全実行先の休止中は問い合わせも起動もせず、連続運転は待機する" '[[ ! -s "$F/calls.log" && ! -e "$st/pm-loop-stall-since" && ! -e "$st/claude-runtime-current" ]] && grep -q "すべて休止中" "$F/loop.log"'
+: >"$F/loop.log"
+(
+  for (( attempt = 0; attempt < 30; attempt++ )); do
+    grep -q '次の周は' "$F/loop.log" && break
+    sleep 1
+  done
+  printf 'fixture-alpha off 5h=80/85\nfixture-beta on 5h=90/95\n' >"$accounts.tmp"
+  mv "$accounts.tmp" "$accounts"
+) &
+account_edit_pid=$!
+EXTRA_ENV="$UA_ENV ZERO_LOOP_STOPPED_WAIT_SEC=90" run_loop 2
+wait "$account_edit_pid"
+check "待機中に fixture-beta を on に戻すと待機を切り上げて fixture-beta だけで起動する" '[[ $(count pm) == 1 && "$(cat "$st/claude-runtime-current")" == fixture-beta ]] && grep -q "設定が変わったため" "$F/loop.log" && ! grep -q " fixture-alpha$" "$F/calls.log"'
+rm -f "$accounts" "$T/bin/ssh"
+
 echo
 echo "結果：成功 ${pass}、失敗 ${failn}"
 (( failn == 0 ))

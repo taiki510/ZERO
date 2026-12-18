@@ -7,7 +7,7 @@ import { staffName } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import type { PatientId } from '../patients/patientId'
 import { formatDateTime, fromClinicInputValue, Notice, toClinicInputValue } from '../ui'
-import { statusLabels } from '../reception/format'
+import { useStatusLabels } from '../reception/statusLabelsContext'
 import {
   fetchMeasurementItems,
   fetchPreinterviews,
@@ -72,6 +72,7 @@ function localNow(): string {
 
 /** 受付の予診の面。 */
 export function PreinterviewPanel({ encounterId, patientId, accessReason, canRecord, onRecorded }: Props) {
+  const statusLabels = useStatusLabels()
   const failure = useFailureText()
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' })
   const [items, setItems] = useState<readonly MeasurementItem[] | null>(null)

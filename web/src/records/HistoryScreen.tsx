@@ -8,7 +8,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { staffName, type PatientDetail, type StaffRef } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatPatientNumber } from '../patients/format'
-import { Notice } from '../ui'
+import { formatDate, Notice, StateLabel } from '../ui'
+import { ReportMarks, ReviewStateLabel } from '../labResults/LabReport'
 import { describeHistoryFilter, professionLabels, recordTypeLabels, formatDateTime } from './historyFormat'
 import { lineSummary } from '../prescriptions/format'
 import { cancelCauseText, destinationLabels, groupBySpecimen, timingText } from '../labOrders/format'
@@ -25,6 +26,7 @@ import {
   type HistoryRecordType,
   type HistoryPreinterview,
   type HistoryLabOrder,
+  type HistoryLabReport,
   type HistoryPrescription,
   type HistoryPrescriptionCancellation,
   type HistoryRow,
@@ -40,6 +42,8 @@ type Props = {
   canWriteAddendum?: boolean
   /** 追記の下書きに保存していない入力があるかを Workspace に知らせる（別の患者を開く前などの確かめ。UI-3-8。#548 の画面の確認の必須3）。 */
   onDirtyChange?: (dirty: boolean) => void
+  /** 検査結果の行の［検査結果の画面で開く］（lab-results-review.md 13.10。同じ患者の検査結果の画面 LR でその報告を開く）。なければボタンを出さない。 */
+  onOpenLabReport?: (reportId: string) => void
 }
 
 type Result = { kind: 'ok'; history: RecordHistory } | { kind: 'failed'; message: string }
@@ -51,7 +55,7 @@ type Result = { kind: 'ok'; history: RecordHistory } | { kind: 'failed'; message
  */
 type State = { for: string; cond: string; result: Result } | null
 
-export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange }: Props) {
+export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onOpenLabReport }: Props) {
   const failure = useFailureText()
   const [draftFilter, setDraftFilter] = useState<HistoryFilter>(noHistoryFilter)
   const [filter, setFilter] = useState<HistoryFilter>(noHistoryFilter)
@@ -96,7 +100,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
         }
         // 開いている患者と違う記録が混ざっていたら、何も出さない（取り違えを防ぐ）。
         const h = r.value
-        if (h.patientId !== patient.patientId || h.records.some((x) => x.patientId !== patient.patientId) || h.prescriptions.some((x) => x.patientId !== patient.patientId) || h.labOrders.some((x) => x.patientId !== patient.patientId) || h.preinterviews.some((x) => x.patientId !== patient.patientId) || h.otherDrafts.some((x) => x.patientId !== patient.patientId)) {
+        if (h.patientId !== patient.patientId || h.records.some((x) => x.patientId !== patient.patientId) || h.prescriptions.some((x) => x.patientId !== patient.patientId) || h.labOrders.some((x) => x.patientId !== patient.patientId) || h.labReports.some((x) => x.patientId !== patient.patientId) || h.preinterviews.some((x) => x.patientId !== patient.patientId) || h.otherDrafts.some((x) => x.patientId !== patient.patientId)) {
           setState({ for: requestKey, cond: condKey, result: { kind: 'failed', message: '開いている患者と違う記録が返ったため、表示しません。患者を開き直してください。' } })
           return
         }
@@ -207,7 +211,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
           </button>
         </>
       )}
-      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onChanged={() => setReload((n) => n + 1)} dirtyOf={addendaDirtyOf} />}
+      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onChanged={() => setReload((n) => n + 1)} dirtyOf={addendaDirtyOf} onOpenLabReport={onOpenLabReport} />}
     </section>
   )
 }
@@ -217,6 +221,7 @@ type Entry =
   | { readonly kind: 'prescription'; readonly row: HistoryPrescription }
   | { readonly kind: 'preinterview'; readonly row: HistoryPreinterview }
   | { readonly kind: 'lab-order'; readonly row: HistoryLabOrder }
+  | { readonly kind: 'lab-report'; readonly row: HistoryLabReport }
 
 /** 記録と処方を、診療の日時の新しい順に並べ合わせる（サーバーの並びと同じ。同じ時刻は、並べ合わせる前の順のまま）。 */
 function mergeEntries(history: RecordHistory): Entry[] {
@@ -225,6 +230,7 @@ function mergeEntries(history: RecordHistory): Entry[] {
     ...history.prescriptions.map((row): Entry => ({ kind: 'prescription', row })),
     ...history.preinterviews.map((row): Entry => ({ kind: 'preinterview', row })),
     ...history.labOrders.map((row): Entry => ({ kind: 'lab-order', row })),
+    ...history.labReports.map((row): Entry => ({ kind: 'lab-report', row })),
   ]
   return all.sort((a, b) => Date.parse(b.row.clinicalAt) - Date.parse(a.row.clinicalAt))
 }
@@ -237,6 +243,7 @@ function HistoryList({
   canWriteAddendum,
   onChanged,
   dirtyOf,
+  onOpenLabReport,
 }: {
   history: RecordHistory
   appliedText: string | null
@@ -245,9 +252,10 @@ function HistoryList({
   canWriteAddendum: boolean
   onChanged: () => void
   dirtyOf: (recordId: string) => (dirty: boolean) => void
+  onOpenLabReport?: (reportId: string) => void
 }) {
   const entries = mergeEntries(history)
-  const omittedText = history.omittedItemTypes.length === 0 ? null : history.omittedItemTypes.map((t) => (t === 'preinterview' ? '予診の一部（身長・体重のほか）' : recordTypeLabels[t])).join('、')
+  const omittedText = history.omittedItemTypes.length === 0 ? null : history.omittedItemTypes.map((t) => (t === 'preinterview' ? '予診の一部（身長・体重のほか）' : t === 'lab-report' ? '検査結果' : recordTypeLabels[t])).join('、')
   return (
     <>
       {history.otherDrafts.some((d) => d.addendumOfRecordId === null) && (
@@ -268,6 +276,10 @@ function HistoryList({
             ) : e.kind === 'lab-order' ? (
               <li key={`lab:${e.row.versionId}`}>
                 <LabOrderItem row={e.row} />
+              </li>
+            ) : e.kind === 'lab-report' ? (
+              <li key={`labr:${e.row.reportId}`}>
+                <LabReportItem row={e.row} onOpen={onOpenLabReport} />
               </li>
             ) : e.kind === 'prescription' ? (
               <li key={`rx:${e.row.versionId}`}>
@@ -446,6 +458,42 @@ function LabOrderContent({ row }: { row: HistoryLabOrder }) {
       </p>
       <p className="lab-items">{groupBySpecimen(row.items)}</p>
     </>
+  )
+}
+
+/**
+ * 検査結果の報告の行（lab-results-review.md 6.8・13.10）。値は出さず、採取日・届いた日・検査会社・項目の名前と、状態・訂正・印を文字で出す。
+ * 日付は採取日。［検査結果の画面で開く］で、同じ患者の検査結果の画面（LR）にその報告を開く（患者は開き直さない）。
+ */
+function LabReportItem({ row, onOpen }: { row: HistoryLabReport; onOpen?: (reportId: string) => void }) {
+  const names = row.itemNames.split('・').filter((n) => n !== '')
+  const items = names.length === 0 ? '' : names.length === 1 ? names[0] : `${names[0]} ほか${names.length - 1}項目`
+  return (
+    <article className="finalized-record" data-lab-report-id={row.reportId} data-patient-id={row.patientId}>
+      <h3>
+        検査結果　採取 {formatDate(row.collectedOn)}（届いた日 {formatDate(row.reportedOn).slice(5)}）{'　'}
+        <ReviewStateLabel state={row.reviewState} />
+        {row.corrected && (
+          <>
+            {' '}
+            <StateLabel kind="corrected">訂正あり</StateLabel>
+          </>
+        )}
+      </h3>
+      <p>
+        {row.sourceName}　{items}
+      </p>
+      <p>
+        <ReportMarks urgent={row.hasUrgentFlag} outside={row.hasOutOfReference} blocked={row.blockedCorrection} />
+      </p>
+      {onOpen !== undefined && (
+        <p>
+          <button type="button" onClick={() => onOpen(row.reportId)}>
+            検査結果の画面で開く
+          </button>
+        </p>
+      )}
+    </article>
   )
 }
 

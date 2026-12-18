@@ -1,5 +1,5 @@
 // ボタン（visual-design.md 5.1節）。種類は、主な操作（塗り。1画面に1つ）・通常・控えめ・重い操作（塗らない太い枠）の4つ。
-import { useId, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useId, type ButtonHTMLAttributes, type ReactNode, type Ref } from 'react'
 import styles from './Button.module.css'
 
 export type ButtonVariant = 'normal' | 'primary' | 'quiet' | 'heavy'
@@ -15,16 +15,19 @@ type Props = Omit<ButtonHTMLAttributes<HTMLButtonElement>, 'children'> & {
   busyText?: string
   /** 押せないときの理由（UI-5-7・VD-5-3）。押せないときだけ、ボタンの後ろに文字で出す。 */
   disabledReason?: string
+  /** ボタンの要素（確かめの窓の最初のフォーカスを［やめる］に置くときなど。Dialog の initialFocus に渡す）。 */
+  ref?: Ref<HTMLButtonElement>
 }
 
 /** ボタン。既定の type は button（フォームの中で、押すつもりのない送信をしない）。 */
-export function Button({ variant = 'normal', busy = false, busyText, disabledReason, disabled, className, type = 'button', children, ...rest }: Props) {
+export function Button({ variant = 'normal', busy = false, busyText, disabledReason, disabled, className, type = 'button', children, ref, ...rest }: Props) {
   const reasonId = useId()
   const off = disabled === true || busy
   const showReason = off && !busy && disabledReason !== undefined && disabledReason !== ''
   const button = (
     <button
       {...rest}
+      ref={ref}
       type={type}
       disabled={off}
       aria-busy={busy || undefined}

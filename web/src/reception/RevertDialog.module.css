@@ -1,0 +1,58 @@
+/* 状態を戻す窓（reception-list-remaining.md 14.7）。見た目の値は変数だけを使う（visual-design.md）。 */
+.change {
+  font-size: var(--zero-font-size-heading-2);
+  margin: 0 0 var(--zero-space-1);
+}
+
+.heading {
+  font-size: var(--zero-font-size-body);
+  font-weight: var(--zero-font-weight-bold);
+  margin: var(--zero-space-3) 0 var(--zero-space-1);
+}
+
+.table {
+  border-collapse: collapse;
+  margin-bottom: var(--zero-space-1);
+}
+
+.table th,
+.table td {
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  padding: var(--zero-space-half) var(--zero-space-2);
+  text-align: left;
+}
+
+.table th {
+  background: var(--zero-color-surface-muted);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-1);
+}
+
+.reason {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-half);
+  margin-top: var(--zero-space-3);
+}
+
+.reason textarea {
+  font: inherit;
+  width: 100%;
+}
+
+.hint {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  margin: 0;
+}
+
+.fieldError {
+  color: var(--zero-color-safety);
+  margin: 0;
+}

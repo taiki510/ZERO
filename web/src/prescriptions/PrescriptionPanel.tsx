@@ -8,7 +8,9 @@ import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Probl
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
-import { formatTime, statusLabels } from '../reception/format'
+import { formatTime } from '../reception/format'
+import { useStatusLabels } from '../reception/statusLabelsContext'
+import { finishedNotRevertableText } from '../reception/revertText'
 import type { EncounterStatus } from '../reception/api'
 import {
   createPrescription,
@@ -53,6 +55,11 @@ type Props = {
   onSummary: (summary: PrescriptionSummary) => void
   onDirtyChange: (dirty: boolean) => void
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
+  /**
+   * 見出しの［状態を戻す］が押せる形で出ているか（今日の「診察終了」で、会計連携の止めがなく、要る操作を持つとき。14.6・14.8）。
+   * 出ていないときに［状態を戻す］へ案内しない（PR #924 の臨床安全の S1）。
+   */
+  revertable?: boolean
 }
 
 const autosaveDelayMs = 3000
@@ -185,7 +192,8 @@ const formatDate = (iso: string) => formatDateOf(iso)
 
 const mismatchText = 'この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。'
 
-export function PrescriptionPanel({ encounterId, patient, encounterStatus, allergyText, onRereadAllergy, onSummary, onDirtyChange, registerFlush }: Props) {
+export function PrescriptionPanel({ encounterId, patient, encounterStatus, allergyText, onRereadAllergy, onSummary, onDirtyChange, registerFlush, revertable = false }: Props) {
+  const statusLabels = useStatusLabels()
   const env = useContext(PatientsEnvContext)
   const [list, setList] = useState<ListView>({ phase: 'loading' })
   const [usages, setUsages] = useState<readonly Usage[] | null>(null)
@@ -622,7 +630,13 @@ export function PrescriptionPanel({ encounterId, patient, encounterStatus, aller
       {notice !== null && <Notice kind="done">{notice}</Notice>}
       {panelBlock !== null && <Notice kind="error">{panelBlock}</Notice>}
       {message !== null && <Notice kind="error">{message}</Notice>}
-      {finished && <Notice kind="info">記録を確定した後の受付には処方を足せません（受付の状態を戻す操作はまだありません）。</Notice>}
+      {finished && (
+        <Notice kind="info">
+          {revertable
+            ? <>記録を確定した後の受付には処方を足せません。足すときは、見出しの［状態を戻す］で受付を「{statusLabels.in_examination}」に戻してください。</>
+            : finishedNotRevertableText('処方')}
+        </Notice>
+      )}
       {!started && !finished && encounterStatus !== 'cancelled' && <p>この受付はまだ「{statusLabels[encounterStatus]}」です。処方を書くには、記録の面で［診察を始める］を押してください。</p>}
       {data.otherDrafts.map((o) => (
         <Notice key={o.prescriptionId} kind="info">

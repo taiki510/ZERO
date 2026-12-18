@@ -88,7 +88,7 @@ internal static class OrdersExportCatalog
         ["orders/lab_result_import.ndjson"] =
         [
             "id", "sourceId", "fileSha256", "fileSize", "fileName", "senderBatchId", "fileCreatedAt", "resultRowCount", "reportCount", "newReportCount", "linkedCount",
-            "unmatchedCount", "duplicateReportCount", "importedBy", "importedAt", "requestId",
+            "unmatchedCount", "duplicateReportCount", "importedBy", "importedAt", "requestId", "correctedReportCount", // correctedReportCount は #534（版18）
         ],
         ["orders/lab_report.ndjson"] =
         [
@@ -98,7 +98,7 @@ internal static class OrdersExportCatalog
         ["orders/lab_result.ndjson"] =
         [
             "id", "reportId", "itemCode", "itemName", "versionNumber", "valueKind", "valueText", "unit", "referenceLow", "referenceHigh", "referenceText", "labFlag",
-            "importId",
+            "importId", "correctionId", // correctionId は #534（版18）
         ],
         ["orders/lab_result_link.ndjson"] =
         [
@@ -107,6 +107,15 @@ internal static class OrdersExportCatalog
         ],
         ["orders/lab_result_unlink.ndjson"] = ["linkId", "reportId", "patientId", "reason", "unlinkedBy", "unlinkedAt", "requestId"],
         ["orders/lab_result_import_rejection.ndjson"] = ["id", "code", "lineNo", "fieldName", "accessionNo", "fileSize", "fileSha256", "rejectedBy", "rejectedAt"],
+        // 検査結果の訂正・医師の確認・既読・拒んだ訂正の6つの項目の種類（#534、版18。lab-results-review.md 12節）。項目の名前は列の名前の lowerCamelCase
+        ["orders/lab_report_correction.ndjson"] = ["id", "reportId", "revisionNo", "importId", "reportedOn", "contentSha256", "changedItemCount", "addedItemCount"],
+        ["orders/lab_result_review.ndjson"] = ["id", "linkId", "patientId", "reportId", "reviewedBy", "reviewedAt", "itemCount", "requestId"],
+        ["orders/lab_result_review_item.ndjson"] = ["reviewId", "resultId", "reportId"],
+        ["orders/lab_result_unlink_ack.ndjson"] = ["linkId", "staffId", "patientId", "ackedAt", "requestId"],
+        ["orders/lab_result_import_rejection_report.ndjson"] = ["rejectionId", "reportId", "reason", "contentSha256"],
+        ["orders/lab_result_blocked_correction_ack.ndjson"] = ["rejectionId", "reportId", "staffId", "linkId", "patientId", "ackedAt", "requestId"],
+        // Orders の設定の変更の記録（#534、版18。lab-results-review.md 5.6・12節。care.setting_change と同じ形。orders.setting は作り直す）
+        ["orders/setting_change.ndjson"] = ["id", "key", "revision", "oldValue", "value", "reason", "changedAt", "changedBy"],
         // 栄養指導の依頼の5つの項目の種類（#733、tenant-export.md 20.11。#537 の表を検査と同じ版で入れた）。項目の名前は列の名前の lowerCamelCase
         ["orders/nutrition_request.ndjson"] = ["id", "patientId", "encounterId", "author", "createdAt", "createRequestId"],
         ["orders/nutrition_request_draft.ndjson"] =
@@ -124,6 +133,13 @@ internal static class OrdersExportCatalog
             "nutritionRequestId", "patientId", "author", "cancelledVersionId", "cancelledVersionNumber", "cause", "reason", "cancelledBy", "cancelledAt", "cancelRequestId",
         ],
         ["orders/nutrition_request_acceptance.ndjson"] = ["nutritionRequestId", "patientId", "acceptedVersionId", "acceptedBy", "acceptedAt", "acceptRequestId"],
+        // 次回の目安と版（#539、next-visit-guide.md 5.5。形の版19）。項目の名前は列の名前の lowerCamelCase（Issue539NextVisitGuideExportTests の N1）
+        ["orders/next_visit_guide.ndjson"] = ["id", "encounterId", "patientId", "serviceDate", "createdAt", "createdBy"],
+        ["orders/next_visit_guide_version.ndjson"] =
+        [
+            "id", "guideId", "patientId", "baseDate", "versionNumber", "previousVersionNumber", "previousKind", "kind", "basis", "intervalCount", "targetDate", "memo",
+            "removalCause", "removalReason", "requestId", "recordedAt", "recordedBy",
+        ],
     };
 
     /// <summary>15.4 の項目の種類ごとの並べ方。</summary>
@@ -157,11 +173,20 @@ internal static class OrdersExportCatalog
         ["orders/lab_result_link.ndjson"] = ["reportId", "linkNo"],
         ["orders/lab_result_unlink.ndjson"] = ["linkId"],
         ["orders/lab_result_import_rejection.ndjson"] = ["id"],
+        ["orders/lab_report_correction.ndjson"] = ["reportId", "revisionNo"], // #534（版18。lab-results-review.md 12節）
+        ["orders/lab_result_review.ndjson"] = ["id"],
+        ["orders/lab_result_review_item.ndjson"] = ["reviewId", "resultId"],
+        ["orders/lab_result_unlink_ack.ndjson"] = ["linkId", "staffId"],
+        ["orders/lab_result_import_rejection_report.ndjson"] = ["rejectionId", "reportId"],
+        ["orders/lab_result_blocked_correction_ack.ndjson"] = ["rejectionId", "reportId", "staffId"],
+        ["orders/setting_change.ndjson"] = ["key", "revision"],
         ["orders/nutrition_request.ndjson"] = ["id"], // #733（20.11）
         ["orders/nutrition_request_draft.ndjson"] = ["nutritionRequestId", "versionNumber"],
         ["orders/nutrition_request_version.ndjson"] = ["nutritionRequestId", "versionNumber"],
         ["orders/nutrition_request_cancellation.ndjson"] = ["nutritionRequestId"],
         ["orders/nutrition_request_acceptance.ndjson"] = ["nutritionRequestId"],
+        ["orders/next_visit_guide.ndjson"] = ["id"], // #539（next-visit-guide.md 5.5）
+        ["orders/next_visit_guide_version.ndjson"] = ["guideId", "versionNumber"],
     };
 
     /// <summary>

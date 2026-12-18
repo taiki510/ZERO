@@ -44,6 +44,9 @@ internal sealed class AccessDbContext : TenantScopedDbContext
 
     public DbSet<PermissionSettingChange> PermissionSettingChanges => Set<PermissionSettingChange>();
 
+    /// <summary>医療機関の届け出た情報の版（#910、docs/specs/prescription-slips.md 5.7）。追記だけ。</summary>
+    public DbSet<FacilityProfileVersionRecord> FacilityProfileVersions => Set<FacilityProfileVersionRecord>();
+
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options
             .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", AccessModule.Schema))
@@ -160,6 +163,44 @@ internal sealed class AccessDbContext : TenantScopedDbContext
         });
 
         BuildAuthorizationModel(modelBuilder, userId);
+        BuildFacilityProfileModel(modelBuilder);
+    }
+
+    /// <summary>
+    /// 医療機関の届け出た情報の版（#910、docs/specs/prescription-slips.md 5.7）。CHECK は 5.7 の式のまま。名称・所在地の制御文字も DB で拒む（PS-27 の「DB も拒む」）。
+    /// 版のつながりは自分の表への複合の外部キー（前の版が同じ医療機関にあること）で縛る。行単位のセキュリティと権限（SELECT・INSERT だけ）は移行の SQL。
+    /// </summary>
+    private static void BuildFacilityProfileModel(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<FacilityProfileVersionRecord>(entity =>
+        {
+            entity.ToTable("facility_profile_version", t =>
+            {
+                t.HasCheckConstraint("ck_facility_profile_version_version", "version >= 1");
+                t.HasCheckConstraint("ck_facility_profile_version_prev_version_first", "(version = 1) = (prev_version IS NULL)");
+                t.HasCheckConstraint("ck_facility_profile_version_prev_version_chain", "prev_version IS NULL OR prev_version = version - 1");
+                t.HasCheckConstraint("ck_facility_profile_version_name",
+                    $"char_length(btrim(name, {FacilityProfileRules.SqlSpaces})) BETWEEN 1 AND {FacilityProfileRules.NameMaxLength} AND name !~ '[[:cntrl:]]'");
+                t.HasCheckConstraint("ck_facility_profile_version_address",
+                    $"char_length(address) BETWEEN 1 AND {FacilityProfileRules.AddressMaxLength} AND btrim(address, {FacilityProfileRules.SqlSpaces}) <> '' AND address !~ '[[:cntrl:]]'");
+                t.HasCheckConstraint("ck_facility_profile_version_phone", "phone IS NULL OR phone ~ '^[0-9]{2,5}-[0-9]{1,4}-[0-9]{3,4}$'");
+                t.HasCheckConstraint("ck_facility_profile_version_prefecture_code", "prefecture_code ~ '^(0[1-9]|[1-3][0-9]|4[0-7])$'");
+                t.HasCheckConstraint("ck_facility_profile_version_institution_code", "institution_code ~ '^[0-9]{7}$'");
+                t.HasCheckConstraint("ck_facility_profile_version_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.HasAlternateKey(x => new { x.TenantId, x.Version });
+            entity.HasIndex(x => new { x.TenantId, x.RequestId }).IsUnique();
+            entity.Property(x => x.Name).IsRequired();
+            entity.Property(x => x.Address).IsRequired();
+            entity.Property(x => x.PrefectureCode).IsRequired();
+            entity.Property(x => x.InstitutionCode).IsRequired();
+            entity.Property(x => x.RecordedAt).HasDefaultValueSql("now()").ValueGeneratedOnAdd();
+            entity.Property(x => x.RecordedBy).IsRequired();
+            entity.HasOne<FacilityProfileVersionRecord>().WithMany().HasForeignKey(x => new { x.TenantId, x.PrevVersion })
+                .HasPrincipalKey(v => new { v.TenantId, v.Version }).OnDelete(DeleteBehavior.Restrict);
+        });
     }
 
     /// <summary>職員・職種・操作ごとの認可の表（#85）。行単位のセキュリティ・権限・関数は移行の SQL にある。</summary>

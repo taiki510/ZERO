@@ -76,8 +76,12 @@ public static class OrdersModule
         "orders.lab_order", "orders.lab_order_content", "orders.lab_order_item", "orders.lab_order_version", "orders.lab_order_cancellation", // 検査の指示（#532、5.1節）
         "orders.lab_result_import", "orders.lab_report", "orders.lab_result", "orders.lab_result_link", "orders.lab_result_unlink",
         "orders.lab_result_import_rejection", // 検査結果（#533、lab-results-import.md 5節）
+        "orders.lab_report_correction", "orders.lab_result_review", "orders.lab_result_review_item", "orders.lab_result_unlink_ack",
+        "orders.lab_result_import_rejection_report", "orders.lab_result_blocked_correction_ack", // 検査結果の確認（#534、lab-results-review.md 5節）
         "orders.nutrition_request", "orders.nutrition_request_version", "orders.nutrition_request_cancellation",
         "orders.nutrition_request_acceptance", // 栄養指導の依頼（#537、lab-orders-and-nutrition-requests.md 5.1節）
+        "orders.next_visit_guide", "orders.next_visit_guide_version", // 次回の目安（#539、next-visit-guide.md 5.1節）
+        "orders.setting_change", // Orders の設定の変更の記録（#534 の移行が作る。#539 の設定も使う。care.setting_change と同じ形）
     ];
 
     /// <summary>Kernel の作業の単位の接続を使う。AddRecordsModule の後に呼ぶ。受付の取消の口（処方がある）と、記録の確定の口（処方の下書きがある）も登録する。</summary>
@@ -107,10 +111,20 @@ public static class OrdersModule
         services.AddScoped<IPatientTimelineSource, LabOrderTimelineSource>();
         // 検査結果の取り込みと照合（#533、docs/specs/lab-results-import.md）。
         services.AddScoped<LabResultStore>();
+        services.AddScoped<IPatientTimelineSource, LabReportTimelineSource>(); // 検査結果（#534、lab-results-review.md 6.8）
+        // Orders の設定（目立たせる日数。lab-results-review.md 5.6。次回の目安の「過ぎた」の日数。next-visit-guide.md 6.8 の4）。
+        // Access の仮の置き場所 /api/settings が Kernel の口を通して使う。
+        services.AddScoped<OrdersSettingStore>();
+        services.AddScoped<Zero.Kernel.Settings.ITenantSettingWriter>(sp => sp.GetRequiredService<OrdersSettingStore>());
+        services.AddScoped<Zero.Kernel.Settings.ITenantSettingListing>(sp => sp.GetRequiredService<OrdersSettingStore>());
         // 栄養指導の依頼と管理栄養士の一覧（#537、docs/specs/lab-orders-and-nutrition-requests.md）：受付の取消の口（生きている依頼がある。6.5節）。
         // 記録の確定の口は上の OrderDraftsOfEncounter がまとめて返す。
         services.AddScoped<NutritionRequestStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<NutritionRequestStore>());
+        services.AddScoped<IEncounterOpenWork, OrdersOpenWork>(); // 受付に残る指示の種類と件数（#545、reception-list-remaining.md 4.4・5.2）
+        // 次回の目安（#539、docs/specs/next-visit-guide.md）：受付の取消の口（今の版が「記録」の目安がある。6.4節）。受付一覧の要約は上の OrderStatesOfEncounter がまとめて返す。
+        services.AddScoped<NextVisitGuideStore>();
+        services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<NextVisitGuideStore>());
         return services;
     }
 
@@ -122,6 +136,7 @@ public static class OrdersModule
         LabOrdersEndpoints.Map(api);
         LabResultsEndpoints.Map(api);
         NutritionRequestsEndpoints.Map(api); // 栄養指導の依頼と管理栄養士の一覧（#537）
+        NextVisitGuidesEndpoints.Map(api); // 次回の目安と「目安はあるが予約がない」の一覧（#539）
         return api;
     }
 

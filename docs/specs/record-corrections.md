@@ -369,7 +369,7 @@ A で「確定と破棄の両方はない」「取消の後に版・下書きが
 
 （BL-5 #431 で変更：`awaiting_billing` の 409 `encounter-billing-submitted` は、BillingLink が実装する口 `IEncounterReceiptCancellationCheck` の答えに置き換える。`billing-link-m3.md` 12.6 を正とする。）
 
-- 予約（`appointments.md` 6.4 の手順3）：予約が `fulfilled` で、最後の出来事の受付がこの受付なら、出来事 `encounter_cancelled` を足して `booked` に戻す（`fulfilled` → `booked` を出来事の種類と前後の状態の CHECK に足す）。`arrived` のときは今のまま。それ以外は今のまま不具合の印として通す。`appointments.md` 6.2 の不変条件（予約の「受診済み」は取り消していない受付が結び付いているときだけ）は、同じトランザクションで戻すので保たれる。
+- 予約（`appointments.md` 6.4 の手順3）：予約が `fulfilled` で、最後の出来事の受付がこの受付なら、出来事 `encounter_cancelled` を足して `booked` に戻す（`fulfilled` → `booked` を出来事の種類と前後の状態の CHECK に足す）。`arrived` のときは今のまま。それ以外は今のまま不具合の印として通す。`appointments.md` 6.2 の不変条件（予約の「受診済み」は取り消していない受付が結び付いているときだけ）は、同じトランザクションで戻すので保たれる。#545（M3-16）で、「診察終了」から手で戻した「診察中」の受付の取消でも、同じく `fulfilled` を `booked` に戻す（`reception-list-remaining.md` 4.3・4.5、`appointments.md` 6.4 の手順3 の注）。表の `in_examination` の行（生きている記録・処方がなければ取消せる）は変えない。
 - 記録の取消（6.3）と受付の取消は同じ受付の行をロックするので、「数えた後に生きている記録ができる」は起きない（今の 6.4 と同じ理由）。書き直し（6.4）は別の患者の受付に記録を作るので、取消す受付の数えには入らない。
 
 ## 7. API

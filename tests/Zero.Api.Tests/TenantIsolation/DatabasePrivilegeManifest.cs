@@ -45,6 +45,9 @@ internal static class DatabasePrivilegeManifest
         ["access.login_source_state"] = new("SELECT", "INSERT", "UPDATE", "DELETE"),
         // #188。片付けの記録（件数と境目）。追記だけ。性格は「その他」（access.password_reset と同じ扱い）。
         ["access.login_source_cleanup"] = new("SELECT", "INSERT"),
+        // #910（docs/specs/prescription-slips.md 5.1・5.7）。医療機関の届け出た情報の版は追記だけ（性格「確定版・保存期間あり」）。
+        // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
+        ["access.facility_profile_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #86（docs/specs/audit-integrity-chain.md 3.1・3.3・12節）。監査ログは追記だけ（NFR-017 の1）。
         // 性格「監査ログ」の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["audit.__ef_migrations_history"] = new(),
@@ -92,6 +95,9 @@ internal static class DatabasePrivilegeManifest
         ["reception.encounter_insurance_selection"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["reception.encounter_insurance_selection_member"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["reception.encounter_eligibility_check"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // 受付の設定（状態の表示名）の変更の記録（#545、reception-list-remaining.md 6.3）。billing_link.setting_change と同じ「確定版」。
+        // 性格の正本は関門のファイル DatabasePrivilegeRules.cs で、その行は基盤担当が同じブランチで足す
+        ["reception.setting_change"] = new(["SELECT", "INSERT"], [Finalized]),
         // #245（docs/specs/visit-flow.md 5.2節、ADR-0024）。記録と確定した版は追記だけ（SELECT・INSERT。確定した版を書き換え・削除させない。REQ-320 の3）。
         // 下書きは UPDATE まで（保存のたびに書き換える）。DELETE はどの表にも与えない（下書きの破棄は M3）。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["records.__ef_migrations_history"] = new(),
@@ -154,6 +160,20 @@ internal static class DatabasePrivilegeManifest
         ["orders.lab_result"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.lab_result_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.lab_result_unlink"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // 検査結果の確認（#534、docs/specs/lab-results-review.md 5節）。訂正・確認・確認の項目・取消の知らせの既読・拒んだ訂正の報告・取り込めていない訂正の既読は追記だけ
+        // （OrdersModule.AppendOnlyTables と同じ。所有者の書き換え・削除・TRUNCATE もトリガーが拒む）。設計メモの性格は「確定版・保存期間あり」だが、正本の関門のファイル
+        // DatabasePrivilegeRules.cs にも同じ性格を載せてある（基盤担当が同じPRで両方に載せた。lessons の #259）。
+        ["orders.lab_report_correction"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_result_review"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_result_review_item"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_result_unlink_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_result_import_rejection_report"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_result_blocked_correction_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // Orders の設定（#534、lab-results-review.md 5.6。care.setting・care.setting_change と同じ形）。いまの値は書き換える。変更の記録は追記だけ（トリガーも拒む）。
+        // 変更の記録の性格は care.setting_change・billing_link.setting_change と同じ「確定版」。性格の正本は関門のファイル DatabasePrivilegeRules.cs で、
+        // ここはその写し（PR #874 で両方に載せた）。
+        ["orders.setting"] = new("SELECT", "INSERT", "UPDATE"),
+        ["orders.setting_change"] = new(["SELECT", "INSERT"], [Finalized]),
         // 栄養指導の依頼（#537、docs/specs/lab-orders-and-nutrition-requests.md 5.1・5.5節）。依頼・確定した版・取消・受け付けは追記だけ（OrdersModule.AppendOnlyTables と同じ）。
         // 下書きは書き換えるが消させない。性格（依頼・版・取消・受け付けは「確定版・保存期間あり」、下書きは「保存期間あり」）の正本は関門のファイル
         // DatabasePrivilegeRules.cs で、ここはその写し（PR #743 で両方に載せた）。
@@ -163,6 +183,9 @@ internal static class DatabasePrivilegeManifest
         ["orders.nutrition_request_cancellation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.nutrition_request_acceptance"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.lab_result_import_rejection"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #539（docs/specs/next-visit-guide.md 5節）。目安と目安の版は追記だけ。設定の表は #534 の行（上）を共有する。性格の正本は DatabasePrivilegeRules で、ここはその写し。
+        ["orders.next_visit_guide"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.next_visit_guide_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #246（docs/specs/visit-flow.md 5.3節、billing-link.md 5.3節）。会計連携の台帳と患者の対応は5つとも追記だけ（SELECT・INSERT。REQ-501 の4）。
         // いまの対応（patient_link_current）の付け替えは M3 で UPDATE を足す。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["billing_link.__ef_migrations_history"] = new(),
