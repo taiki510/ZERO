@@ -389,4 +389,118 @@ describe('REQ-105-2 #545 14.8：診察画面の見出しの［状態を戻す］
     expect(posted[0].body).toMatchObject({ patientId: taro.patientId, fromStatus: 'examination_finished', toStatus: 'in_examination', expectedSequence: 4, reason: '確定の後にもう一度診る' })
     await waitFor(() => expect(screen.getByText(/受付の状態：/).textContent).toBe('受付の状態：診察中'))
   })
+
+  // ---- PR #924 の最初のレビューの直し ----
+
+  /** ［診察を始める］の前後で1件の受付の読みの答えを変える偽のサーバー（M1）。 */
+  function startServer(before: Record<string, unknown>, after: Record<string, unknown>) {
+    let started = false
+    const to = (after.revert as { to: string }).to
+    return server([], () => json({ encounterId: 'e-1', status: to, revertedAt: '2026-12-15T01:45:00Z', openWork: [] }), (url, method) => {
+      if (url === '/api/encounters/e-1/start-examination' && method === 'POST') {
+        started = true
+        return json({ status: 'in_examination', startedNow: true, startedBy: doctor, startedAt: '2026-12-15T01:44:00Z' })
+      }
+      if (url === '/api/encounters/e-1' && method === 'GET') return json(detailOf(started ? after : before))
+      return null
+    })
+  }
+
+  it('PR #924 の M1：「受付済み」の受付で［診察を始める］を押すと、1件の受付を読み直して見出しに［状態を戻す］を出し、窓は読み直した戻す先（受付済み）と番号で開いて送る', async () => {
+    const calls = startServer(
+      { status: 'accepted', statusSequence: 1, everExaminationFinished: false, revert: null, openWork: null },
+      { status: 'in_examination', statusSequence: 2, everExaminationFinished: false, revert: { to: 'accepted', operation: 'appointment.manage', blockedBy: null }, openWork: [] },
+    )
+    const header = await openExam()
+    expect(within(header).queryByRole('button', { name: '状態を戻す' })).toBeNull()
+    fireEvent.click(await screen.findByRole('button', { name: '診察を始める' }))
+    const button = await within(header).findByRole('button', { name: '状態を戻す' })
+    expect(header.textContent).toContain('受付の状態：診察中')
+    fireEvent.click(button)
+    const dialog = await screen.findByRole('dialog', { name: '受付の状態を戻す' })
+    await waitFor(() => expect(dialog.textContent).toContain('「診察中」から「受付済み」に戻します'))
+    fireEvent.change(within(dialog).getByLabelText(/戻す理由/), { target: { value: '別の患者の受付で始めた' } })
+    await waitFor(() => expect((within(dialog).getByRole('button', { name: '状態を戻す' }) as HTMLButtonElement).disabled).toBe(false))
+    fireEvent.click(within(dialog).getByRole('button', { name: '状態を戻す' }))
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url === '/api/encounters/e-1/status-reverts')).toHaveLength(1))
+    const posted = calls.find((c) => c.method === 'POST' && c.url === '/api/encounters/e-1/status-reverts')
+    expect(posted?.body).toMatchObject({ patientId: taro.patientId, fromStatus: 'in_examination', toStatus: 'accepted', expectedSequence: 2 })
+    expect(document.body.textContent).not.toContain('別の職員が先に')
+  })
+
+  it('PR #924 の M1：「予診済み」の受付で［診察を始める］を押すと、窓は前の読みの戻す先（受付済み）でなく、読み直した戻す先（予診済み）で開き、「別の職員が先に変えました」と出さない', async () => {
+    const calls = startServer(
+      { status: 'pre_examined', statusSequence: 2, everExaminationFinished: false, revert: { to: 'accepted', operation: 'appointment.manage', blockedBy: null }, openWork: [] },
+      { status: 'in_examination', statusSequence: 3, everExaminationFinished: false, revert: { to: 'pre_examined', operation: 'appointment.manage', blockedBy: null }, openWork: [] },
+    )
+    const header = await openExam()
+    fireEvent.click(await screen.findByRole('button', { name: '診察を始める' }))
+    await waitFor(() => expect(header.textContent).toContain('受付の状態：診察中'))
+    const button = await within(header).findByRole('button', { name: '状態を戻す' })
+    fireEvent.click(button)
+    const dialog = await screen.findByRole('dialog', { name: '受付の状態を戻す' })
+    expect(dialog.textContent).toContain('「診察中」から「予診済み」に戻します')
+    expect(dialog.textContent).not.toContain('「診察中」から「受付済み」に戻します')
+    fireEvent.change(within(dialog).getByLabelText(/戻す理由/), { target: { value: '別の患者の受付で始めた' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '状態を戻す' }))
+    await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url === '/api/encounters/e-1/status-reverts')).toHaveLength(1))
+    expect(calls.find((c) => c.method === 'POST' && c.url === '/api/encounters/e-1/status-reverts')?.body).toMatchObject({ fromStatus: 'in_examination', toStatus: 'pre_examined', expectedSequence: 3 })
+    expect(document.body.textContent).not.toContain('別の職員が先に')
+  })
+
+  const v1 = { subjective: '試験の訴え', objective: '', assessment: '', plan: '', addenda: [], voiding: null, rewriteOf: null, recordId: 'r-1', versionId: 'v-1', versionNumber: 1, author: doctor, finalizedAt: '2026-12-15T01:00:00Z', finalizedBy: doctor, clinicalAt: '2026-12-15T00:30:00Z', lastDraftedAt: '2026-12-15T01:00:00Z' }
+  const correctionDraft = { subjective: '試験の訴え（書き足し）', objective: '', assessment: '', plan: '', recordId: 'r-1', versionNumber: 2, attemptNumber: 1, baseVersionId: 'v-1', correctionReason: '書き足す', rewriteOf: null, revision: 3, clinicalAt: '2026-12-15T00:30:00Z', clinicalAtOutsideServiceDate: false, lastDraftedAt: '2026-12-15T01:50:00Z' }
+  const withCorrection = (url: string, method: string) =>
+    url === '/api/encounters/e-1/records' && method === 'GET' ? json({ encounterId: 'e-1', patientId: taro.patientId, finalizedVersions: [v1], myDrafts: [correctionDraft], otherDrafts: [] }) : null
+
+  it('PR #924 の M2：「診察終了」から戻した「診察中」の受付で訂正を確定するとき、確かめの窓は受付の状態が「診察終了」になると出す（「変わりません」と出さない）', async () => {
+    server([() => json(detailOf({ status: 'in_examination', statusSequence: 4, manualRevertCount: 1, everExaminationFinished: true, revert: null, openWork: null }))], undefined, withCorrection)
+    await openExam()
+    fireEvent.click(await screen.findByRole('button', { name: '内容を確かめて訂正を確定する' }))
+    const dialog = await screen.findByRole('dialog', { name: '訂正を確定する' })
+    expect(dialog.textContent).toContain('受付の状態は「診察終了」になります。')
+    expect(dialog.textContent).not.toContain('受付の状態は変わりません')
+  })
+
+  it('PR #924 の M2：「診察終了」のままの受付で訂正を確定するときは、今までどおり「受付の状態は変わりません」と出す', async () => {
+    server([() => json(detailOf({ revert: null, openWork: null }))], undefined, withCorrection)
+    await openExam()
+    fireEvent.click(await screen.findByRole('button', { name: '内容を確かめて訂正を確定する' }))
+    const dialog = await screen.findByRole('dialog', { name: '訂正を確定する' })
+    expect(dialog.textContent).toContain('受付の状態は変わりません。')
+    expect(dialog.textContent).not.toContain('になります')
+  })
+
+  it('PR #924 の動作確認の Q3：保存していない入力があるときに［状態を戻す］で開いた窓を Esc で閉じると、フォーカスは body でなく［状態を戻す］に戻る（UI-7-6）', async () => {
+    server([inExamination], undefined, (url, method) => {
+      if (url === '/api/encounters/e-1/records' && method === 'POST') return json({ recordId: 'r-1', revision: 1 })
+      if (url === '/api/records/r-1/draft' && method === 'PUT') return json({ revision: 2, lastDraftedAt: '2026-12-15T01:44:00Z', clinicalAtOutsideServiceDate: false })
+      return null
+    })
+    const header = await openExam()
+    const button = await within(header).findByRole('button', { name: '状態を戻す' })
+    fireEvent.change(screen.getByLabelText(/^S（/), { target: { value: '試験の訴え：書きかけ' } })
+    fireEvent.click(button)
+    const dialog = await screen.findByRole('dialog', { name: '受付の状態を戻す' })
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '受付の状態を戻す' })).toBeNull())
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement).toBe(within(header).getByRole('button', { name: '状態を戻す' }))
+  })
+
+  it('PR #924 の画面の確認の M4：「診察中」から「受付済み」に戻して開き直すと、完了の知らせ（残るものを含む）へ記録の面を動かしてフォーカスを置き、［診察を始める］には置かない', async () => {
+    const back = () => json(detailOf({ status: 'accepted', statusSequence: 4, everExaminationFinished: false, manualRevertCount: 1, revert: null, openWork: null }))
+    server(
+      [inExamination, inExamination, inExamination, back],
+      () => json({ encounterId: 'e-1', status: 'accepted', revertedAt: '2026-12-15T01:45:00Z', openWork: [{ kind: 'clinical_record', state: 'draft', count: 1 }] }),
+    )
+    const header = await openExam()
+    fireEvent.click(await within(header).findByRole('button', { name: '状態を戻す' }))
+    const dialog = await screen.findByRole('dialog', { name: '受付の状態を戻す' })
+    await within(dialog).findByText(/戻します/)
+    fireEvent.change(within(dialog).getByLabelText(/戻す理由/), { target: { value: '別の患者の受付で始めた' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '状態を戻す' }))
+    await waitFor(() => expect(document.activeElement?.textContent ?? '').toMatch(/受付の状態を戻しました（\d\d:\d\d）.*この受付に残っているもの：医師の記録（下書き）1件。/))
+    expect(screen.getByRole('button', { name: '診察を始める' })).not.toBe(document.activeElement)
+  })
 })

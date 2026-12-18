@@ -260,6 +260,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   useEffect(() => {
     selectedRef.current = selectedId
   }, [selectedId])
+  /** 状態の［すべて］（［絞り込みを外す］を押したら、ここへフォーカスを移す。押したボタンが消えるため。14.3、UI-7-6。PR #924 の M5）。 */
+  const allStatusRef = useRef<HTMLButtonElement>(null)
   /**
    * 画面を開いたときにフォーカスがあった要素（初めの読み込みの後に、行へフォーカスを移してよいかを決める）。
    * ログインの直後の行き先になったので（experience-design.md 3.5。#819）、読み込みの間に利用者が帯1の［ログアウト］などへ
@@ -415,6 +417,12 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   const filtering = filterNames !== ''
   // 絞り込みで隠れた行は選ばない（隠れた行を選んだまま、操作の帯から別の患者の操作をしない。6.3）。
   const selected = items.find((i) => i.encounterId === selectedId) ?? null
+  /**
+   * 選んでいた受付が絞り込み（自動の反映で状態が変わって外れたときを含む）で隠れたか（14.3 の「選んだ行」。PR #924 の画面の確認の M8）。
+   * 隠れている間は、帯にも操作にもその受付を使わず（selected が null）、帯でそのことを知らせる。別の行を自動で選ばない（HZ-010）。
+   * 受付ID は持ったままにするので、絞り込みを外すと、職員が選んだ同じ受付が帯に戻る（別の受付にはならない）。
+   */
+  const selectionHidden = list !== null && selectedId !== null && selected === null && filtering && allItems.some((i) => i.encounterId === selectedId)
   const busy = load.kind === 'loading'
 
   /** 行の上の Enter（とダブルクリック）で働く既定の操作（14.3節）。医師は診察画面、看護師は予診（#531）、それ以外の職種は会計連携を開く（医事職員の主な仕事）。取消の行では何もしない。 */
@@ -588,6 +596,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                 {statusFilterOrder.map((f) => (
                   <Button
                     key={f}
+                    ref={f === 'all' ? allStatusRef : undefined}
                     variant="quiet"
                     aria-pressed={statusFilter === f}
                     onClick={() => {
@@ -646,14 +655,17 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
             </span>
             {filtering && (
               <span className={styles.filter}>
+                {/* 何で絞っているかは、押しているボタンと欄の値で読む（14.3。文に絞り込みの名前を入れると長くなり、1366 の幅で行が折れる。PR #924 の M7） */}
                 <span role="status">
-                  絞り込み中：{filterNames} {items.length}件／全 {allItems.length}件
+                  絞り込み中　{items.length}件／全 {allItems.length}件
                 </span>
                 <Button
                   onClick={() => {
                     changeFilter('all')
                     setStatusFilter('all')
                     setPhysicianFilter('all')
+                    // 押したボタンは消えるので、状態の［すべて］へ移す（14.3、UI-7-6。PR #924 の M5）
+                    allStatusRef.current?.focus()
                   }}
                 >
                   絞り込みを外す
@@ -712,11 +724,16 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
           <section aria-label="選んだ行の操作" className={styles.band}>
             <p className={styles.bandIdentity}>
               {selected === null ? (
-                '受付を選んでいません。一覧の行を選んでください。'
+                selectionHidden ? (
+                  '選んだ受付は一覧にありません（絞り込みから外れました）。一覧の行を選んでください。'
+                ) : (
+                  '受付を選んでいません。一覧の行を選んでください。'
+                )
               ) : (
                 <>
                   選んだ行：患者ID <PatientNumber value={selected.patientNumber} />
-                  {`　${selected.name}（${selected.nameKana}）　${formatBirth(selected.birthDate, selected.age)}　${formatTime(selected.acceptedAt)} 受付　${selected.department.name}`}
+                  {/* 性別も帯の識別の文に入れる（14.4・14.6 の見本。状態の列が右の端に留まって性別の列が覆われても帯で読める。PR #924 の M6・Q4） */}
+                  {`　${selected.name}（${selected.nameKana}）　${formatBirth(selected.birthDate, selected.age)}　${sexLabels[selected.sex]}　${formatTime(selected.acceptedAt)} 受付　${selected.department.name}`}
                 </>
               )}
             </p>

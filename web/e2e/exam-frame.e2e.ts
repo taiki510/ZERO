@@ -360,6 +360,38 @@ for (const size of [sizes.small, sizes.standard]) {
   })
 }
 
+// ───────────────────────── #545 PR #924 の画面の確認の M3：見出しの行に［状態を戻す］が出て折れても V-02 ─────────────────────────
+
+for (const size of [sizes.small, sizes.standard]) {
+  test(`#545 PR #924 の画面の確認の M3・V-02：${size.width}×${size.height} で、氏名の長い患者の「診察中」の見出しの行に［状態を戻す］が出て行が折れても、SOAP の4欄が下限の行数だけ見える`, async ({ page }) => {
+    test.setTimeout(180000)
+    await page.setViewportSize(size)
+    await page.goto('/')
+    await loginByScreen(page, 'dev-clerk')
+    // 見出しの行を最も押し出す形：長い氏名（見出しに出る）。画面の確認で折れた氏名と同じ長さ
+    const visit = await prepareVisit(page, '試験 長谷川原 美智恵子', '1958-03-14')
+    await logout(page)
+
+    await loginByScreen(page, 'dev-doctor')
+    await openExam(page, visit)
+    await startExamination(page)
+    // ［診察を始める］の直後に、1件の受付を読み直して［状態を戻す］が出る（PR #924 の M1）
+    const head = page.locator('header').filter({ has: examHeading(page, visit.number) })
+    await expect(head.getByRole('button', { name: '状態を戻す' })).toBeVisible()
+    await expectPageDoesNotScroll(page)
+    const headHeight = await head.evaluate((el) => el.getBoundingClientRect().height)
+    await expectSoapFieldsVisible(page, size, `［診察を始める］の直後、見出しの行に［状態を戻す］がある（見出しの高さ ${headHeight.toFixed(0)}px）`)
+
+    // 受付一覧から開き直したときも同じ（画面の確認で折れて SOAP が 3.70 行になった場面）
+    await openExam(page, visit)
+    await expect(head.getByRole('button', { name: '状態を戻す' })).toBeVisible()
+    await expectPageDoesNotScroll(page)
+    const reopenedHeight = await head.evaluate((el) => el.getBoundingClientRect().height)
+    await expectSoapFieldsVisible(page, size, `開き直した「診察中」、見出しの行に［状態を戻す］がある（見出しの高さ ${reopenedHeight.toFixed(0)}px）`)
+    expect(await recordFinalizeButtonInViewport(page), '確定の帯の［内容を確かめて確定する］がスクロールせずに見えない').toBe(true)
+  })
+}
+
 // ───────────────────────── 受入条件2・5.2：診察画面の4区画と、1920×1080 の3列 ─────────────────────────
 
 test('#666 受入条件2・5.2：診察画面が 参照｜記録｜指示 の面と確定の帯に分かれ、今ある中身がそれぞれの区画にある。1920×1080 では3列が同時に見える', async ({ page }) => {

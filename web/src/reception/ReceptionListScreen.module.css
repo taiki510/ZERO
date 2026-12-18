@@ -81,6 +81,11 @@
   color: var(--zero-color-text);
   font-family: var(--zero-font-sans);
   font-size: var(--zero-font-size-body);
+  /*
+   * 欄の幅は、選んでいる値の長さに合わせる（いちばん長い選択肢の幅にしない）。既定の値（すべて）の日に、
+   * 絞り込みの行を 1366 の幅で1行に収めるため（14.3。PR #924 の画面の確認の M7）。この指定を読まないブラウザは今までの幅のまま。
+   */
+  field-sizing: content;
 }
 
 .select:focus-visible {

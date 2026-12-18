@@ -1300,10 +1300,6 @@ internal sealed partial class BillingLinkPortableSection(
         return result;
     }
 
-    /// <summary>
-    /// 設定の変更の記録（14.5 の (B)）。キーは定義のあるものだけ、値（と1つ前の値）は定義の型に読める（null は既定に戻した記録で正しい）、
-    /// revision はキーごとに1から欠けずに続き、oldValue は1つ前の value、変えた職員はその時点で settings.update を持つ。入れる順（キー・revision の順）で返す。
-    /// </summary>
     /// <summary>手での戻しの時点で、戻しを止める会計連携の行があった（#545、reception-list-remaining.md 10節。業務の道の 7.2 の手順8を写す）。</summary>
     internal const string RevertBlockedByBillingRule = "billing_link.revert_blocked_by_billing";
 
@@ -1340,6 +1336,10 @@ internal sealed partial class BillingLinkPortableSection(
         }
     }
 
+    /// <summary>
+    /// 設定の変更の記録（14.5 の (B)）。キーは定義のあるものだけ、値（と1つ前の値）は定義の型に読める（null は既定に戻した記録で正しい）、
+    /// revision はキーごとに1から欠けずに続き、oldValue は1つ前の value、変えた職員はその時点で settings.update を持つ。入れる順（キー・revision の順）で返す。
+    /// </summary>
     private async Task<List<PortableRow>> ValidateSettingsAsync(IPortableReader reader, List<(PortableRow Row, string Field, PortableStaffUse Use)> staffUses, CancellationToken cancellationToken)
     {
         var rows = reader.Rows(SettingChange);

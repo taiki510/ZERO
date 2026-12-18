@@ -540,7 +540,10 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
 
     [Fact]
     [Trait("Req", "REQ-105-2")]
-    public async Task REQ105_2_status_moves_only_by_the_defined_operations_and_there_is_no_way_to_set_it_by_hand()
+    // 名前（PR #924 の臨床安全の S3、reception-list-remaining.md 15.2 の7）：#545 で手での戻し（POST status-reverts）を作ったので、
+    // 「手で状態を変える道がない」とは言わず、確かめている範囲（状態を直接指定する道がないこと）だけを名乗る。
+    // 手での戻しの道（status-reverts）で表にない組・前へ進める組が 400 になることは Issue545RevertAcceptanceTests の RL02 が確かめる。
+    public async Task REQ105_2_status_moves_only_by_the_defined_operations_and_there_is_no_path_to_set_a_status_directly()
     {
         var s = await SetUpReceptionAsync();
         var patient = await RegisterOkAsync(s.Clerk, Person(1));
@@ -549,7 +552,7 @@ public sealed class Issue244ReceptionAcceptanceTests : ReceptionTestBase
         Assert.Equal(HttpStatusCode.OK, (await StartAsync(s.Physician, id, patient.Id)).StatusCode);
         Assert.Equal("in_examination", RowOf(await ListAsync(s.Clerk), id)!["status"]!.GetValue<string>());
 
-        // 手での戻し・直接の指定は作らない（M3）。経路がない
+        // 状態を直接指定する道はない（手での戻しは #545 の status-reverts だけで、ここでは試さない。RL02 が確かめる）
         foreach (var path in new[] { $"{Enc}/{id}/status", $"{Enc}/{id}/revert", $"{Enc}/{id}/reopen" })
         {
             var response = await s.Clerk.PostAsync(path, new JsonObject { ["patientId"] = patient.Id, ["status"] = "accepted", ["reason"] = "戻す" });

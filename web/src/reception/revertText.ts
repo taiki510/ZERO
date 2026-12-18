@@ -44,3 +44,11 @@ export function openWorkSummary(items: readonly OpenWorkItem[]): string {
 export function revertDoneText(row: Pick<EncounterRow, 'patientNumber' | 'name'>, labels: StatusLabels, at: string, from: EncounterStatus, to: EncounterStatus): string {
   return `受付の状態を戻しました（${formatTime(at)}）：患者ID ${formatPatientNumber(row.patientNumber)} ${row.name} 「${labels[from]}」→「${labels[to]}」。`
 }
+
+/**
+ * 記録を確定した後の受付で、見出しの［状態を戻す］が押せる形で出ていないとき（会計待ち以後・会計連携の止めがある・前の日・要る操作がない）の、
+ * 処方・検査の指示の面の案内（PR #924 の臨床安全の S1）。戻せない受付で［状態を戻す］へ案内せず、14.7 の 409 `revert-blocked-by-billing` の文と同じ訂正の道を示す。
+ */
+export function finishedNotRevertableText(what: '処方' | '検査の指示'): string {
+  return `記録を確定した後の受付には${what}を足せません。この受付は状態を戻せないため、直すときは、記録・処方の訂正と、会計連携の訂正の送信で行います。`
+}
