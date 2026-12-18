@@ -240,9 +240,11 @@ describe('REQ-105-2 #545 14.8：診察画面の見出しの［状態を戻す］
     ...over,
   })
 
-  function server(details: (() => Response)[], revertReply?: () => Response) {
+  function server(details: (() => Response)[], revertReply?: () => Response, extra?: Route) {
     let detailIndex = 0
-    return fakeFetch((url, method) => {
+    return fakeFetch((url, method, body) => {
+      const handled = extra === undefined ? null : extra(url, method, body)
+      if (handled !== null) return handled
       if (url === '/api/patients/correction-reviews/count') return json({ count: 0 })
       if (url === '/api/system/status') return json({ status: 'ok', instanceId: 'x', instanceCreatedAt: '2026-12-01T00:00:00Z', applicationVersion: '0' })
       if (url === '/api/reception/status-labels') return json({ statusLabels: defaults, statusLabelsSource: 'default' })
@@ -321,6 +323,49 @@ describe('REQ-105-2 #545 14.8：診察画面の見出しの［状態を戻す］
     const button = await within(header).findByRole('button', { name: '状態を戻す' })
     expect((button as HTMLButtonElement).disabled).toBe(true)
     expect(header.textContent).toContain('会計連携で送信などが始まったため、状態を戻せません')
+  })
+
+  const inExamination = () =>
+    json(detailOf({ status: 'in_examination', statusSequence: 3, everExaminationFinished: false, revert: { to: 'pre_examined', operation: 'appointment.manage', blockedBy: null }, openWork: [] }))
+
+  it('SOAP に書いて保存していない間も［状態を戻す］は押せる形のまま、見出しの行に理由の文を出さない（見出しを2行に折らない。V-02）。押すと下書きを保存してから窓を開く', async () => {
+    const calls = server([inExamination], undefined, (url, method) => {
+      if (url === '/api/encounters/e-1/records' && method === 'POST') return json({ recordId: 'r-1', revision: 1 })
+      if (url === '/api/records/r-1/draft' && method === 'PUT') return json({ revision: 2, lastDraftedAt: '2026-12-15T01:44:00Z', clinicalAtOutsideServiceDate: false })
+      return null
+    })
+    const header = await openExam()
+    const button = await within(header).findByRole('button', { name: '状態を戻す' })
+    fireEvent.change(screen.getByLabelText(/^S（/), { target: { value: '試験の訴え：書きかけ' } })
+    await waitFor(() => expect((screen.getByRole('button', { name: '下書きを保存する' }) as HTMLButtonElement).disabled).toBe(false))
+    expect((button as HTMLButtonElement).disabled).toBe(false)
+    expect(header.textContent).not.toContain('戻せません')
+    const readsBefore = calls.filter((c) => c.method === 'GET' && c.url === '/api/encounters/e-1').length
+    fireEvent.click(button)
+    await screen.findByRole('dialog', { name: '受付の状態を戻す' })
+    const firstSave = calls.findIndex((c) => c.method === 'PUT' && c.url === '/api/records/r-1/draft')
+    expect(firstSave).toBeGreaterThanOrEqual(0)
+    expect(calls[firstSave].body).toMatchObject({ subjective: '試験の訴え：書きかけ', patientId: taro.patientId, encounterId: 'e-1' })
+    // 窓の読み（残るもの）は、保存が済んでから頼む
+    await waitFor(() => expect(calls.filter((c) => c.method === 'GET' && c.url === '/api/encounters/e-1').length).toBeGreaterThan(readsBefore))
+    const lastRead = calls.map((c, i) => (c.method === 'GET' && c.url === '/api/encounters/e-1' ? i : -1)).reduce((a, b) => Math.max(a, b), -1)
+    expect(lastRead).toBeGreaterThan(firstSave)
+  })
+
+  it('保存できないとき（下書きの保存が 500）は窓を開かず、記録の面に誤りを出し、［状態を戻す］はまた押せる', async () => {
+    server([inExamination], undefined, (url, method) => {
+      if (url === '/api/encounters/e-1/records' && method === 'POST') return json({ recordId: 'r-1', revision: 1 })
+      if (url === '/api/records/r-1/draft' && method === 'PUT') return json({}, 500)
+      return null
+    })
+    const header = await openExam()
+    const button = await within(header).findByRole('button', { name: '状態を戻す' })
+    fireEvent.change(screen.getByLabelText(/^S（/), { target: { value: '試験の訴え：書きかけ' } })
+    fireEvent.click(button)
+    const record = screen.getByRole('region', { name: '記録（SOAP）' })
+    await waitFor(() => expect(within(record).getAllByRole('alert').length).toBeGreaterThan(0))
+    await waitFor(() => expect((within(header).getByRole('button', { name: '状態を戻す' }) as HTMLButtonElement).disabled).toBe(false))
+    expect(screen.queryByRole('dialog', { name: '受付の状態を戻す' })).toBeNull()
   })
 
   it('窓で戻すと、送った本文が窓の対象の受付・患者・状態で、診察画面を開き直して（受付を読み直して）完了と残るものを出す', async () => {

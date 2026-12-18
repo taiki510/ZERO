@@ -187,6 +187,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const canExamWrite = useHasPermission('record.physician.write')
   const canManageReception = useHasPermission('appointment.manage')
   const [revertOpen, setRevertOpen] = useState(false)
+  /** ［状態を戻す］を押した後、窓を開く前の保存の間（二度押しを止める）。 */
+  const [revertSaving, setRevertSaving] = useState(false)
   const env = useContext(PatientsEnvContext)
   const [encounter, setEncounter] = useState<EncounterDetail | null>(null)
   const [records, setRecords] = useState<EncounterRecords | null>(null)
@@ -962,6 +964,35 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       : null
   /** 保存していない入力（戻した後は画面を開き直すので、入力があるうちは戻させない）。 */
   const anyDirty = dirty || rxDirty || labDirty || dxDirty !== false || addendaDirty.size > 0
+  /**
+   * ［状態を戻す］を押したとき（14.8）。戻した後は画面を開き直す（入力の欄を空にして読み直す）ので、保存していない入力があれば、
+   * 画面を離れるときと同じ保存（記録・処方・検査の下書き）をしてから窓を開く。保存できない入力（入れかけの病名・追記、保存の失敗）が
+   * 残るときは窓を開かず、記録の面の知らせに理由を出す。
+   * 入力の間はボタンを押せない形にして理由の文を見出しの行に出すと、見出しの行が2行に折れて SOAP の欄が V-02 の行数を割るため、
+   * 押せる形のまま押したときに確かめる（#666 の受入条件3。PR #924 の CI）。
+   */
+  const pressRevert = async (): Promise<void> => {
+    if (!anyDirty) {
+      setRevertOpen(true)
+      return
+    }
+    setRevertSaving(true)
+    try {
+      const saved = await saveBoth()
+      if (saved === true) {
+        setRevertOpen(true)
+        return
+      }
+      const notReverted = '状態を戻していません。'
+      if (saved === 'disease-unknown') setMessage(`病名を確定できたかどうか分かっていません。${notReverted}先に病名のタブで［確定されたか確かめる］を押してください。`)
+      else if (saved === 'disease-input') setMessage(`入れかけの病名があります（病名は確定するまで保存されません）。${notReverted}病名を確定するか入力を消してから、もう一度［状態を戻す］を押してください。`)
+      else if (saved === 'addendum-input') setMessage(`追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。${notReverted}追記を保存するか入力を消してから、もう一度［状態を戻す］を押してください。`)
+      // 保存の失敗は、記録の面・処方の面・検査の面がそれぞれ理由を出している。記録の面に理由がまだなければ、戻していないことを出す
+      else setMessage((prev) => prev ?? `保存できなかった入力があるため、${notReverted}保存してから、もう一度［状態を戻す］を押してください。`)
+    } finally {
+      setRevertSaving(false)
+    }
+  }
   const outsideDate = draft.outside && clinicalInput === null
   const canFinalize = draft.recordId !== null || !allBlank(form)
   const rxDrafts = canPrescribe && rxSummary !== null ? rxSummary.drafts : 0
@@ -1157,9 +1188,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         {/* ［状態を戻す］（14.8）：出し分けは受付一覧の帯と同じ（14.6 の表。1件の受付の応答の revert と自分の権限）。窓を開くだけなので、ふつうの形 */}
         {revertOption !== null && (
           <Button
-            disabled={revertOption.blockedBy !== null || anyDirty}
-            disabledReason={revertOption.blockedBy !== null ? '会計連携で送信などが始まったため、状態を戻せません' : anyDirty ? '保存していない入力があるため、まだ戻せません（保存するか破棄してください）' : undefined}
-            onClick={() => setRevertOpen(true)}
+            disabled={revertOption.blockedBy !== null}
+            disabledReason={revertOption.blockedBy !== null ? '会計連携で送信などが始まったため、状態を戻せません' : undefined}
+            busy={revertSaving}
+            busyText="保存しています…"
+            onClick={() => void pressRevert()}
           >
             状態を戻す
           </Button>
