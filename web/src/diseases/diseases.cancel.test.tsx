@@ -267,6 +267,13 @@ function cancelledGroup(n: number): HTMLElement {
   return el
 }
 
+/** 開いた取消の段の、取消した病名1件の枠（病名から、理由の行を含むところまで上る）。 */
+function itemOf(name: string): HTMLElement {
+  let el: HTMLElement = screen.getByText(name)
+  while (el.parentElement !== null && !/理由：/.test(el.textContent ?? '')) el = el.parentElement
+  return el
+}
+
 /** 前の受付（2026-12-10）で付き、その受付を会計連携で送った病名（DC-V2 の (b)）。 */
 const fromEarlier = (o: PreviewOpts = {}) =>
   preview({
@@ -842,7 +849,7 @@ describe('DC-V5・14.5：取消した病名の見え方（REQ-406 の10、HZ-121
     show({ onSummary: (s) => (summary = s) })
     await screen.findByRole('table', { name: /継続中（1件）/ })
     const g = cancelledGroup(2)
-    expect(norm(g)).toContain('取消した病名は今の病名ではありません。')
+    expect(norm(document.body)).toContain('取消した病名は今の病名ではありません。')
     expect(within(g).getByRole('button', { name: '表示する' }).getAttribute('aria-expanded')).toBe('false')
     expect(screen.queryByText('架空の取消した病名A')).toBeNull()
     expect(screen.queryByText('架空の取消した病名B')).toBeNull()
@@ -857,21 +864,22 @@ describe('DC-V5・14.5：取消した病名の見え方（REQ-406 の10、HZ-121
     const a = await screen.findByText('架空の取消した病名A')
     const b = screen.getByText('架空の取消した病名B')
     expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    const g = cancelledGroup(2)
-    const t = norm(g)
-    expect(t).toMatch(/取消\s*架空の取消した病名A\s*開始日 2026\/12\/10\s*最後の版：第1版/)
-    expect(t).toContain('取消：架空 一郎 2026/12/18 10:34 区分：取り違え')
-    expect(t).toContain('取消：架空 二郎 2026/12/12 15:10 区分：その他')
-    expect(t).toContain(`理由：${'架空の理由：同じ読みの別の患者（患者ID 0056780）の病名を付けた。'.repeat(3)}`)
-    expect(t).toContain('理由：架空の理由：同じ病名を二重に付けたため。')
-    expect(within(g).queryByText(/主病|疑い/)).toBeNull()
-    const buttons = within(g)
-      .getAllByRole('button')
-      .map((x) => x.textContent)
-      .filter((x) => x !== '隠す')
-    expect(buttons).toEqual(['履歴を見る', '履歴を見る'])
-    expect(g.querySelector('s, del, strike')).toBeNull()
-    for (const el of Array.from(g.querySelectorAll<HTMLElement>('*'))) expect(el.style.textDecoration).not.toContain('line-through')
+    expect(within(cancelledGroup(2)).getByRole('button', { name: '隠す' }).getAttribute('aria-expanded')).toBe('true')
+    const ia = itemOf('架空の取消した病名A')
+    const ib = itemOf('架空の取消した病名B')
+    const ta = norm(ia)
+    expect(ta).toMatch(/取消\s*架空の取消した病名A\s*開始日 2026\/12\/10\s*最後の版：第1版/)
+    expect(ta).toMatch(/取消：架空 一郎\s*2026\/12\/18 10:34\s*区分：取り違え/)
+    expect(ta).toContain(`理由：${'架空の理由：同じ読みの別の患者（患者ID 0056780）の病名を付けた。'.repeat(3)}`)
+    const tb = norm(ib)
+    expect(tb).toMatch(/取消：架空 二郎\s*2026\/12\/12 15:10\s*区分：その他/)
+    expect(tb).toContain('理由：架空の理由：同じ病名を二重に付けたため。')
+    for (const item of [ia, ib]) {
+      expect(within(item).queryByText(/主病|疑い/)).toBeNull()
+      expect(within(item).getAllByRole('button').map((x) => x.textContent)).toEqual(['履歴を見る'])
+      expect(item.querySelector('s, del, strike')).toBeNull()
+      for (const el of [item, ...Array.from(item.querySelectorAll<HTMLElement>('*'))]) expect(el.style.textDecoration).not.toContain('line-through')
+    }
   })
 
   it('DC-V5_取消が0件なら取消の段を出さない', async () => {
@@ -893,11 +901,11 @@ describe('DC-V5・14.5：取消した病名の見え方（REQ-406 の10、HZ-121
     show()
     await screen.findByRole('table', { name: /継続中（1件）/ })
     fireEvent.click(within(cancelledGroup(1)).getByRole('button', { name: '表示する' }))
-    fireEvent.click(within(cancelledGroup(1)).getByRole('button', { name: '履歴を見る' }))
+    fireEvent.click(within(itemOf('架空の取消した病名A')).getByRole('button', { name: '履歴を見る' }))
     const history = await screen.findByRole('region', { name: '病名の版の履歴' })
     await within(history).findByText(/この病名は取消にされています。今の病名ではありません。/)
     const t = norm(history)
-    expect(t).toContain('取消：架空 一郎 2026/12/18 10:34 区分：取り違え 取り消したときの版：第1版')
+    expect(t).toMatch(/取消：架空 一郎\s*2026\/12\/18 10:34\s*区分：取り違え\s*取り消したときの版：第1版/)
     expect(t).toContain(`理由：${'架空の理由：同じ読みの別の患者（患者ID 0056780）の病名を付けた。'.repeat(3)}`)
     const versionRows = within(within(history).getByRole('table')).getAllByRole('row')
     expect(norm(versionRows[versionRows.length - 1])).toContain('取消')
