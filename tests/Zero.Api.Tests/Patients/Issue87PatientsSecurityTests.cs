@@ -271,7 +271,7 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
             // 試験は Orders/Issue534DisplayAndCorrectionAcceptanceTests.cs（LV-1・LV-2 ほか）と TenantIsolation/OrdersCases.cs。
             "GET api/patients/{}/lab-results",
             // 患者の、栄養指導の記録を結び付けられる依頼（#538、nutrition-records.md 7.6）。Orders のモジュールが足す。先頭に patientId を置き、閲覧の記録（OpenAsync）を通す。
-            // 試験は Orders/Issue538NutritionRequestLinkTests.cs ほか（NG5_HZ010_linkable_…）と TenantIsolation/NutritionRecordCases.cs。
+            // 試験は Orders/Issue538NutritionRecordAcceptanceTests.cs（NG5_HZ010_linkable_…）と TenantIsolation/NutritionRecordCases.cs。
             "GET api/patients/{}/nutrition-requests/linkable",
         ];
 

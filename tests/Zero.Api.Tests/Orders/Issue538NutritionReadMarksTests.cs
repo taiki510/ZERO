@@ -81,7 +81,7 @@ public sealed class Issue538NutritionReadMarksTests : Issue538NutritionRecordTes
         var c = await NgSetUpAsync();
         var (requestId, _) = await AcceptedNrAsync(c.S.Physician, c.Dietitian, c.P1, c.E1);
         var (readFirst, readVersion) = await FinalizedNgAsync(c.Dietitian, c.E1, c.P1, requestId);
-        var second = await CreateOkAsync(c.S.Clerk, CreateBody(c.P1, c.S));
+        var second = await SameDayEncounterAsync(c.S, c.P1);
         var (unreadVoided, unreadVersion) = await FinalizedNgAsync(c.Dietitian, second, c.P1, requestId);
 
         Assert.Equal(HttpStatusCode.OK, (await MarkReadAsync(c.S.Physician, readFirst, c.P1, readVersion)).StatusCode);
@@ -132,8 +132,9 @@ public sealed class Issue538NutritionReadMarksTests : Issue538NutritionRecordTes
     /// 未読の一覧の患者の識別（HZ-010、lessons.md「受入テスト」の(8)。管理栄養士の一覧の NR3_HZ010 と同じ形）：患者番号・氏名・生年月日・性別の4項目がすべて違う
     /// P1・P1'（読みの同じ組も入れる）の両方に、医師Aの依頼に結び付いた確定した記録を作り、片方の氏名・生年月日を訂正して患者の版をずらした後に、
     /// 未読の一覧の各行の患者番号・氏名・生年月日・性別が、その行の recordId の記録の患者の今の版のものであること。
-    /// 行の順と患者の組を取り違えた誤り（別の行の患者を出す）と、患者の古い版を出す誤りで落ちる。記録の患者と依頼の患者は照合で必ず同じなので、
-    /// 設計メモ 11.1 の「わざと壊す確かめ」の「依頼の受付の患者から引く」誤りは、この試験では見分けられない（PR 本文に書いた）。
+    /// 行の順と患者の組を取り違えた誤り（別の行の記録の患者から引く）と、患者の古い版を出す誤り（確定した時点の患者の版から引く。b は確定の後に訂正する）で落ちる。
+    /// 記録の患者と依頼の患者は照合で必ず同じなので、設計メモ 11.1 の「わざと壊す確かめ」の「依頼の受付の患者から引く」誤りは、この試験では見分けられない。
+    /// #888 の臨床安全の推奨（#538 への申し送り）のとおり、落ちる変異は上の2つに替える（PR #926 の本文に書いた）。
     /// </summary>
     [Fact]
     [Trait("Req", "REQ-412-3")]
@@ -171,6 +172,9 @@ public sealed class Issue538NutritionReadMarksTests : Issue538NutritionRecordTes
 
         var items = await UnreadItemsAsync(s.Physician);
         Assert.Equal(3, items.Count);
+        // P1・P1'（同じ読みの a と same）と b の3つの記録の行が、どれも一覧に出る（#888 の臨床安全の推奨。1行に寄せる・片方を落とす誤りで落ちる）
+        foreach (var (recordId, owner) in records)
+            Assert.True(UnreadRow(items, recordId) is not null, $"{recordId}（患者 {owner.Number}）の行が未読の一覧にない");
         foreach (var (recordId, owner) in records)
         {
             var patient = UnreadRow(items, recordId)!["patient"]!;

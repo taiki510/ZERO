@@ -107,7 +107,7 @@ public sealed class Issue538NutritionRecordKindsTests : Issue538NutritionRecordT
         var c = await NgSetUpAsync();
         var (ngId, ngVersion) = await FinalizedNgAsync(c.Dietitian, c.E1, c.P1, null);
         await VoidNgOkAsync(c.Dietitian, ngId, c.P1, c.E1, ngVersion);
-        var second = await CreateOkAsync(c.S.Clerk, CreateBody(c.P1, c.S));
+        var second = await SameDayEncounterAsync(c.S, c.P1);
 
         // 書き直しの写す元の候補に出ない（4.3）。写す元に指すと 400
         var sources = await c.S.Physician.GetAsync($"{Rec}/rewrite-sources?encounterId={second}");

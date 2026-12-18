@@ -38,7 +38,7 @@ public sealed class Issue538NutritionRecordDatabaseTests : Issue538NutritionReco
         var (soapDraft, soapRevision) = await CreateDraftOkAsync(c.S.Physician, c.E2, c.P2);
         await SaveOkAsync(c.S.Physician, soapDraft, c.P2, c.E2, soapRevision, "架空の訴え", "", "", "");
         // 依頼に結び付いて取消した記録
-        var (voided, voidedVersion) = await FinalizedNgAsync(c.Dietitian, (await CreateOkAsync(c.S.Clerk, CreateBody(c.P1, c.S))), c.P1, request);
+        var (voided, voidedVersion) = await FinalizedNgAsync(c.Dietitian, (await SameDayEncounterAsync(c.S, c.P1)), c.P1, request);
         var voidedEncounter = (string)(await ScalarAdminAsync("SELECT encounter_id::text FROM records.clinical_record WHERE id = @r", ("r", Guid.Parse(voided))))!;
         await VoidNgOkAsync(c.Dietitian, voided, c.P1, voidedEncounter, voidedVersion);
         // 受け付けてから取消した依頼と、受け付けずに取消した依頼

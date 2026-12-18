@@ -371,7 +371,7 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
         var (unaccepted, _) = await FinalizedNrAsync(c.S.Physician, c.P1, c.E1, "架空の目的：受け付け前");
         var (draftOnly, _) = await CreateNrOkAsync(c.S.Physician, c.E1, c.P1);
         // 記録の受付より後の診療日の受付で出た依頼：同じ患者の2つ目の受付で依頼を出し、記録の受付（E1）の診療日を1日前にずらす
-        var later = await CreateOkAsync(c.S.Clerk, CreateBody(c.P1, c.S));
+        var later = await SameDayEncounterAsync(c.S, c.P1);
         var (laterRequest, _) = await AcceptedNrAsync(c.S.Physician, c.Dietitian, c.P1, later, "架空の目的：指導の後の依頼");
         await ShiftServiceDateAsync(c.E1, -1);
         var before = await NgTablesFingerprintAsync(c.S.Tenant);
@@ -392,7 +392,7 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
         var c = await NgSetUpAsync();
         var (requestId, _) = await AcceptedNrAsync(c.S.Physician, c.Dietitian, c.P1, c.E1);
         // 前の受付の依頼に、今日の受付で2回目の記録を結び付ける（同じ日・前の日の受付の依頼は結び付けられる）
-        var second = await CreateOkAsync(c.S.Clerk, CreateBody(c.P1, c.S));
+        var second = await SameDayEncounterAsync(c.S, c.P1);
 
         var (first, _) = await FinalizedNgAsync(c.Dietitian2, c.E1, c.P1, requestId); // 受け付けたのは Dietitian、書くのは Dietitian2
         var (secondRecord, _) = await FinalizedNgAsync(c.Dietitian, second, c.P1, requestId);
@@ -422,15 +422,21 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
         Assert.Equal(30, (int)draft["guidanceMinutes"]!);
         Assert.Equal("individual", (string)draft["guidanceForm"]!);
         Assert.Equal("版1の聞き取り", (string)draft["subjective"]!);
-        // 理由が空・全角の空白だけなら 400
+        // 理由が空・全角の空白だけなら確定が 400 correction-reason-required で、版が増えない（record-corrections.md 6.2：理由は下書きの一部として保存は受け付け、
+        // 確定のときに確かめる。6.4 がこの手順を栄養指導の記録に当てる）。
+        // （実装前の受入テスト 26db356 は保存で 400 を期待していて、設計と食い違っていた。#538 の実装の PR で、テスト担当が直した）
         var at = await EncounterAcceptedAtAsync(c.E1);
+        var revision = (int)created["revision"]!;
         foreach (var blank in new[] { "", "　　" })
         {
-            var refused = await SaveNgAsync(c.Dietitian, recordId, NgSaveBody(c.P1, c.E1, (int)created["revision"]!, at, 60, "group", "版2の聞き取り", correctionReason: blank));
-            Assert.True(refused.StatusCode == HttpStatusCode.BadRequest, $"理由「{blank}」の保存が {(int)refused.StatusCode}");
+            revision = await SaveNgOkAsync(c.Dietitian, recordId, NgSaveBody(c.P1, c.E1, revision, at, 60, "group", "版2の聞き取り", correctionReason: blank));
+            var versionsBefore = await CountAsync("SELECT count(*) FROM records.record_version WHERE record_id = @r", ("r", Guid.Parse(recordId)));
+            var refused = await FinalizeNgAsync(c.Dietitian, recordId, c.P1, c.E1, revision);
+            await AssertProblemAsync(refused, HttpStatusCode.BadRequest, "correction-reason-required");
+            Assert.Equal(versionsBefore, await CountAsync("SELECT count(*) FROM records.record_version WHERE record_id = @r", ("r", Guid.Parse(recordId))));
         }
 
-        var revision = await SaveNgOkAsync(c.Dietitian, recordId, NgSaveBody(c.P1, c.E1, (int)created["revision"]!, at, 60, "group", "版2の聞き取り", correctionReason: "架空の理由：時間の誤記"));
+        revision = await SaveNgOkAsync(c.Dietitian, recordId, NgSaveBody(c.P1, c.E1, revision, at, 60, "group", "版2の聞き取り", correctionReason: "架空の理由：時間の誤記"));
         var v2 = await FinalizeNgOkAsync(c.Dietitian, recordId, c.P1, c.E1, revision);
 
         Assert.Equal(v1Row, await NgVersionRowAsync(v1)); // 版1は変わらない
@@ -557,7 +563,7 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
     {
         var c = await NgSetUpAsync();
         var (previous, _) = await FinalizedNgAsync(c.Dietitian, c.E1, c.P1, null, s: "架空の前回の聞き取り");
-        var second = await CreateOkAsync(c.S.Clerk, CreateBody(c.P1, c.S));
+        var second = await SameDayEncounterAsync(c.S, c.P1);
         var (voided, voidedVersion) = await FinalizedNgAsync(c.Dietitian, second, c.P1, null, s: "架空の取消す聞き取り");
         await VoidNgOkAsync(c.Dietitian, voided, c.P1, second, voidedVersion);
         var (soapId, soapRevision) = await CreateDraftOkAsync(c.S.Physician, second, c.P1);

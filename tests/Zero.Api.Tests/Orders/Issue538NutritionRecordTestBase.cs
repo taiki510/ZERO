@@ -68,6 +68,13 @@ public abstract class Issue538NutritionRecordTestBase : Issue537NutritionTestBas
         return new NgCtx(c.S, c.P1, c.E1, c.P2, c.E2, d1, d1s, d2, d2s, nurse, ph2, ph2s);
     }
 
+    /// <summary>
+    /// 同じ日の同じ患者の2つ目以降の受付。受付は同じ日の2件目に理由を求める（#244。理由がなければ 409 same-day-encounter-exists）。
+    /// 実装前の受入テスト（26db356）は理由なしで作っていて、準備で落ちた（#538 の実装の PR で、テスト担当が直した）。
+    /// </summary>
+    protected static Task<string> SameDayEncounterAsync(Setup s, string patientId) =>
+        CreateOkAsync(s.Clerk, CreateBody(patientId, s, sameDayReason: "架空の理由：同じ日の栄養指導の受付"));
+
     /// <summary>医師（既定は医師A）が依頼を作って確定し、管理栄養士が受け付ける。(依頼ID, 版ID) を返す。</summary>
     protected static async Task<(string Id, string VersionId)> AcceptedNrAsync(Browser physician, Browser dietitian, string patientId, string encounterId,
         string purpose = "架空の試験：食事の量の見直しをお願いします", string cautions = "架空の注意：特になし")

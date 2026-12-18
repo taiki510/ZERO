@@ -36,26 +36,49 @@ public sealed class Issue538NutritionRequestLinkTests : Issue538NutritionRecordT
         Assert.Equal(1, await CountNrCancellationsAsync(c.S.Tenant));
     }
 
-    private async Task WaitUntilBlockedByAsync(NpgsqlConnection holder, int expected)
+    /// <summary>
+    /// holder が持つロックを、直接か、待ち行列の前の要求を経て待っている接続が <paramref name="expected"/> 本になるまで待つ（上限15秒。固定の待ちで合否を決めない）。
+    /// 2つ目の要求は holder でなく1つ目の要求の後ろで行のロックを待つことがある（pg_blocking_pids には holder でなく1つ目の要求が出る）ので、
+    /// 待ちの鎖をたどって holder に行き着くものを数える。見張る要求のどれかが先に終われば、ロックを待たずに進んだので落とす。
+    /// （実装前の受入テスト 26db356 は holder に直接止められたものだけを数えていて成り立たなかった。#538 の実装の PR で、テスト担当が直した）
+    /// </summary>
+    private async Task WaitUntilBlockedByAsync(NpgsqlConnection holder, int expected, params Task[] watched)
     {
-        for (var i = 0; i < 200; i++)
+        var until = DateTime.UtcNow.AddSeconds(15);
+        while (true)
         {
-            var blocked = await CountAsync("SELECT count(*) FROM pg_stat_activity WHERE @p = ANY(pg_blocking_pids(pid))", ("p", holder.ProcessID));
+            var blocked = await CountAsync("""
+                WITH RECURSIVE chain(pid) AS (
+                    SELECT a.pid FROM pg_stat_activity a WHERE a.datname = current_database() AND @p = ANY(pg_blocking_pids(a.pid))
+                    UNION
+                    SELECT a.pid FROM pg_stat_activity a JOIN chain c ON c.pid = ANY(pg_blocking_pids(a.pid)) WHERE a.datname = current_database()
+                )
+                SELECT count(*) FROM chain
+                """, ("p", holder.ProcessID));
             if (blocked >= expected) return;
-            await Task.Delay(50, Ct);
+            var finished = watched.FirstOrDefault(t => t.IsCompleted);
+            if (finished is not null)
+                throw new Xunit.Sdk.XunitException($"要求がロックを待たずに終わった（待っていたのは {blocked} 本。依頼の受付の行をロックしていない）");
+            if (DateTime.UtcNow > until)
+                throw new Xunit.Sdk.XunitException($"{expected} 件の要求が受付の行のロックを待っていない（待っていたのは {blocked} 本）");
+            await Task.Delay(20, Ct);
         }
-
-        throw new Xunit.Sdk.XunitException($"{expected} 件の要求が受付の行のロックを待っていない（依頼の受付の行をロックしていない）");
     }
 
+    /// <summary>
+    /// 受付の今の状態の行（reception.encounter_state。受付のロック IEncounterProgress.LockAsync が FOR UPDATE で取る行。#434 の試験と同じ）を、
+    /// 管理用の接続で ID の順に FOR UPDATE で取り、トランザクションを返す（放すまで、その受付をロックする要求を待たせる）。
+    /// （実装前の受入テスト 26db356 は reception.encounter の行を取っていて、要求は待たずに進んだ。#538 の実装の PR で、テスト担当が直した）
+    /// </summary>
     private async Task<(NpgsqlConnection Connection, NpgsqlTransaction Tx)> HoldEncounterRowsAsync(params string[] encounterIds)
     {
         var connection = new NpgsqlConnection(Root.Database.AdminConnectionString);
         await connection.OpenAsync(Ct);
         var tx = await connection.BeginTransactionAsync(Ct);
-        await using var command = new NpgsqlCommand("SELECT id FROM reception.encounter WHERE id = ANY(@e) ORDER BY id FOR UPDATE", connection, tx);
+        await using var command = new NpgsqlCommand(
+            "SELECT count(*) FROM (SELECT encounter_id FROM reception.encounter_state WHERE encounter_id = ANY(@e) ORDER BY encounter_id FOR UPDATE) x", connection, tx);
         command.Parameters.AddWithValue("e", encounterIds.Select(Guid.Parse).ToArray());
-        await command.ExecuteNonQueryAsync(Ct);
+        Assert.Equal((long)encounterIds.Distinct().Count(), (long)(await command.ExecuteScalarAsync(Ct))!);
         return (connection, tx);
     }
 
@@ -68,7 +91,7 @@ public sealed class Issue538NutritionRequestLinkTests : Issue538NutritionRecordT
     {
         var c = await NgSetUpAsync();
         var (requestId, versionId) = await AcceptedNrAsync(c.S.Physician, c.Dietitian, c.P1, c.E1);
-        var recordEncounter = await CreateOkAsync(c.S.Clerk, CreateBody(c.P1, c.S)); // 記録の受付は依頼の受付と別
+        var recordEncounter = await SameDayEncounterAsync(c.S, c.P1); // 記録の受付は依頼の受付と別
 
         var (holder, tx) = await HoldEncounterRowsAsync(c.E1);
         Task<HttpResponseMessage> create, cancel;
@@ -86,7 +109,7 @@ public sealed class Issue538NutritionRequestLinkTests : Issue538NutritionRecordT
                 create = CreateNgAsync(c.Dietitian, recordEncounter, c.P1, requestId);
             }
 
-            await WaitUntilBlockedByAsync(holder, 2);
+            await WaitUntilBlockedByAsync(holder, 2, create, cancel);
             await tx.RollbackAsync(Ct);
         }
 
@@ -118,7 +141,7 @@ public sealed class Issue538NutritionRequestLinkTests : Issue538NutritionRecordT
     public async Task NG7_two_creations_that_lock_the_same_two_encounters_in_opposite_path_order_both_succeed_without_a_deadlock()
     {
         var c = await NgSetUpAsync();
-        var other = await CreateOkAsync(c.S.Clerk, CreateBody(c.P1, c.S));
+        var other = await SameDayEncounterAsync(c.S, c.P1);
         var (onE1, _) = await AcceptedNrAsync(c.S.Physician, c.Dietitian, c.P1, c.E1, "架空の目的：E1の依頼");
         var (onOther, _) = await AcceptedNrAsync(c.S.Physician, c.Dietitian, c.P1, other, "架空の目的：別の受付の依頼");
 
@@ -128,7 +151,7 @@ public sealed class Issue538NutritionRequestLinkTests : Issue538NutritionRecordT
         {
             x = CreateNgAsync(c.Dietitian, other, c.P1, onE1);   // パスは other、依頼は E1
             y = CreateNgAsync(c.Dietitian2, c.E1, c.P1, onOther); // パスは E1、依頼は other
-            await WaitUntilBlockedByAsync(holder, 2);
+            await WaitUntilBlockedByAsync(holder, 2, x, y);
             await tx.RollbackAsync(Ct);
         }
 
