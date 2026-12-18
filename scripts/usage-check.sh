@@ -3,10 +3,11 @@
 # 使用率を直接取る公式の方法がないため、空のフォルダで最小のモデルに1往復だけ問い合わせ、
 # 出力（stream-json）に含まれる rate_limit_event の行から読み取る。1回の消費は入力400トークンほど。
 #
-# 使い方：scripts/usage-check.sh [--kv]
+# 使い方：scripts/usage-check.sh [--kv|--accounts]
+#   --accounts：登録順、稼働状態、PMと担当のしきい値を表示する（Claude への問い合わせなし）
 #   既定：人が読む形で表示する
 #   --kv：ほかのスクリプトが読む「名前=値」の行を標準出力に出す（人が読む形は標準エラーに出す）
-#     decision=continue|pause|unknown
+#     decision=continue|pause|unknown|disabled
 #     five_hour_pct / seven_day_pct            使用率（%、小数1桁まで。読めなければ空）
 #     five_hour_resets_at / seven_day_resets_at リセット時刻（Unix 時刻、秒）
 #     five_hour_status / seven_day_status       allowed / allowed_warning / rejected など
@@ -15,12 +16,13 @@
 #     stage=ok|near|wrapup|stop                 使用量の段階（#320。docs/specs/agent-usage-stages.md）
 #       ok      続行
 #       near    続行だが上限に近い（5時間枠は上限の10ポイント手前、週間枠は2ポイント手前から）。連続運転は測る間隔を縮める
-#       wrapup  上限に達した（decision=pause と同じ）。新しい担当を起動せず、動いている全担当に「区切って終える」を送る
+#       wrapup  上限に達した（decision=pause）。連続運転が、その実行先で動いている担当に「区切って終える」を送る
 #       stop    止める使用率に達したか、5時間枠・週間枠の状態が rejected。まだ終わっていない担当を止める
 #     stopped_by                                止める理由になった枠（stage=stop のとき）
 #     reason                                    測れないときの理由
+#     runtime_policy                            測定に使った実行先の設定（実行先を登録している場合）
 #
-# 終了コード：0 続行、3 区切る、4 測れない（そのほかの値も「測れない」として扱うこと）。段階 stop も終了コードは 3
+# 終了コード：0 続行、3 区切る（stop を含む）、4 測れない、6 実行先が休止中
 #
 # 環境変数（~/.config/zero/pm.env に書いてもよい）：
 #   ZERO_USAGE_LIMIT_5H     5時間枠で、新しい作業を始めてよい使用率の上限。ここから全担当を区切らせる（%、既定 95。
@@ -40,16 +42,15 @@ repo="$(cd "$(dirname "$0")/.." && pwd)"
 . "$repo/scripts/host/load-env.sh"
 
 format=human
+audit=0
 case "${1:-}" in
   "") ;;
   --kv) format=kv ;;
-  *) echo "使い方：scripts/usage-check.sh [--kv]" >&2; exit 4 ;;
+  --accounts) format=accounts ;;
+  --audit) audit=1 ;; # audit-cycle.sh から呼ぶ
+  *) echo "使い方：scripts/usage-check.sh [--kv|--accounts]" >&2; exit 4 ;;
 esac
 
-limit_5h="${ZERO_USAGE_LIMIT_5H:-95}"
-limit_7d="${ZERO_USAGE_LIMIT_7D:-95}"
-stop_5h="${ZERO_USAGE_STOP_5H:-98}"
-stop_7d="${ZERO_USAGE_STOP_7D:-98}"
 model="${ZERO_USAGE_MODEL:-haiku}"
 probe_timeout="${ZERO_USAGE_TIMEOUT:-2m}"
 
@@ -63,15 +64,44 @@ unknown() {
   exit 4
 }
 
-for limit in "$limit_5h" "$limit_7d" "$stop_5h" "$stop_7d"; do
-  if ! [[ "$limit" =~ ^[0-9]+$ ]] || (( limit < 1 || limit > 100 )); then
-    unknown "上限の設定（ZERO_USAGE_LIMIT_5H / ZERO_USAGE_LIMIT_7D / ZERO_USAGE_STOP_5H / ZERO_USAGE_STOP_7D）は 1〜100 の整数で書く"
+usage_thresholds() {
+  local five=$1 weekly=$2 value
+  limit_5h="${ZERO_USAGE_LIMIT_5H:-95}"; stop_5h="${ZERO_USAGE_STOP_5H:-98}"
+  limit_7d="${ZERO_USAGE_LIMIT_7D:-95}"; stop_7d="${ZERO_USAGE_STOP_7D:-98}"
+  if [[ "$five" != - ]]; then
+    if (( ! audit )); then
+      limit_5h="${five%/*}"
+    elif zero_usage_percent "$limit_5h" && (( ${five%/*} < limit_5h )); then
+      limit_5h="${five%/*}"
+    fi
+    stop_5h="${five#*/}"
   fi
-done
-# 止める使用率が、新しい作業を始める上限（区切らせる使用率）より低いと、区切りを送る前に止めてしまう
-if (( stop_5h < limit_5h || stop_7d < limit_7d )); then
-  unknown "止める使用率（ZERO_USAGE_STOP_5H / ZERO_USAGE_STOP_7D）は、上限（ZERO_USAGE_LIMIT_5H / ZERO_USAGE_LIMIT_7D）以上にする"
+  if [[ "$weekly" != - ]]; then
+    if (( ! audit )); then
+      limit_7d="${weekly%/*}"
+    elif zero_usage_percent "$limit_7d" && (( ${weekly%/*} < limit_7d )); then
+      limit_7d="${weekly%/*}"
+    fi
+    stop_7d="${weekly#*/}"
+  fi
+  for value in "$limit_5h" "$limit_7d" "$stop_5h" "$stop_7d"; do
+    zero_usage_percent "$value" || unknown "使用率のしきい値は 1〜100 の整数で書く"
+  done
+  if (( stop_5h < limit_5h || stop_7d < limit_7d )); then
+    unknown "止める使用率は、新しい作業を始める上限以上にする"
+  fi
+}
+
+if [[ "$format" == accounts ]]; then
+  rows="$(zero_runtime_rows)" || exit 4
+  printf '%-32s %-4s %-14s %s\n' '実行先' '状態' '5h (区切り/停止)' 'weekly (区切り/停止)'
+  while read -r name enabled five weekly; do
+    usage_thresholds "$five" "$weekly"
+    printf '%-32s %-4s %-14s %s\n' "$name" "$enabled" "${limit_5h}/${stop_5h}%" "${limit_7d}/${stop_7d}%"
+  done <<<"$rows"
+  exit 0
 fi
+
 # 実行先の設定（~/.config/zero/claude-runtimes）がある環境で、実行先が渡されていないときの実行先（#798）。
 # 実行先は claude-transport.py が PM・担当のシェルに渡さないため、ここで引く。名前は設定にあるものだけを使う。
 #   - 担当のセッション（ZERO_AGENT_ID がある）：その担当に割り当てた実行先（担当の記録の meta の runtime=）。
@@ -88,6 +118,19 @@ if [[ -e "$zero_runtime_config" && -z "${ZERO_CLAUDE_RUNTIME:-}" ]]; then
     export ZERO_CLAUDE_RUNTIME
   fi
 fi
+
+five=-; weekly=-; row=""
+if [[ -e "$zero_runtime_config" ]]; then
+  runtime="${ZERO_CLAUDE_RUNTIME:-}"
+  row="$(zero_runtime_row "$runtime")" || unknown "実行先を確かめられない（${runtime:-指定なし}）"
+  read -r _ enabled five weekly <<<"$row"
+  if [[ "$enabled" == off ]]; then
+    human "判定：実行先 ${runtime} は休止中"
+    if [[ "$format" == kv ]]; then printf 'decision=disabled\n'; fi
+    exit 6
+  fi
+fi
+usage_thresholds "$five" "$weekly"
 commands=(jq timeout)
 if [[ -e "$zero_runtime_config" ]]; then commands+=(python3 ssh); else commands+=(claude); fi
 for cmd in "${commands[@]}"; do
@@ -190,5 +233,6 @@ case "$decision" in
 esac
 if [[ "$format" == kv ]]; then
   printf '%s\n' "$kv"
+  if [[ -n "$row" ]]; then printf 'runtime_policy=%s\n' "$row"; fi
 fi
 exit "$rc"

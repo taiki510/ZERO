@@ -118,10 +118,11 @@ if [[ -e "$zero_runtime_config" ]]; then
   fi
 fi
 usage_text="$(ZERO_USAGE_LIMIT_5H="${ZERO_AUDIT_LIMIT_5H:-90}" ZERO_USAGE_LIMIT_7D="${ZERO_AUDIT_LIMIT_7D:-95}" \
-  "$repo/scripts/usage-check.sh" 2>&1)"
+  "$repo/scripts/usage-check.sh" --audit 2>&1)"
 case $? in
   0) ;;
   3) log "使用量が上限に近いため、今回は動かしません。"; alert_if_stalled; exit 0 ;;
+  6) log "$usage_text"; exit 0 ;;
   *) log "使用量を測れなかったため、今回は動かしません。"; alert_if_stalled; exit 0 ;;
 esac
 

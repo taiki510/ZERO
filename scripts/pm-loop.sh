@@ -451,12 +451,23 @@ track_stall() {
 sleep_until() {
   local target=$1 now step
   while now=$(date +%s); (( now < target )); do
+    if runtime_config_changed; then return 0; fi
     stall_watch_during_wait "$rc" "$recover_rc" "${resume_at:-}"
     usage_stage_tick
     step=600
-    [[ -n "$(agent_running_ids | head -n 1)" ]] && step=$agent_poll
+    if [[ -f "$zero_runtime_config" || -n "$(agent_running_ids | head -n 1)" ]]; then step=$agent_poll; fi
     sleep $(( target - now < step ? target - now : step ))
   done
+}
+
+runtime_config_stamp() { stat -Lc '%i %s %y' "$zero_runtime_config" 2>/dev/null || true; }
+
+runtime_config_changed() {
+  if [[ "$(runtime_config_stamp)" != "$runtime_config_at_cycle" ]]; then
+    log "Claude 実行先の設定が変わったため、待ち終えて次の周に入ります。"
+    return 0
+  fi
+  return 1
 }
 
 # この周が始まった後に終わり、PMがまだ読んだ印（ack）を付けていない担当がいるか（scripts/agents.sh。ADR-0025）。
@@ -613,7 +624,7 @@ usage_pct_text() {
 # usage-check.kv の新しい方）が、間隔（上限に近い・超えたときは短い間隔）より新しければそれを使い、古ければ測る。
 # 結果を usage_kv に入れる。測れない・測らなかったら 1
 usage_stage_read() {
-  local runtime=${1:-} now f m newest="" newest_m=0 interval watch="$usage_watch_file" files
+  local runtime=${1:-} policy=${2:-} now f m newest="" newest_m=0 interval watch="$usage_watch_file" files
   now=$(date +%s)
   if [[ -n "$runtime" ]]; then
     watch="$state_dir/usage-watch-${runtime}.kv"
@@ -629,7 +640,10 @@ usage_stage_read() {
   if [[ -n "$newest" ]] && grep -qE '^stage=(near|wrapup|stop)$' "$newest" 2>/dev/null; then interval=$usage_watch_near; fi
   if [[ -n "$newest" ]] && (( now - newest_m < interval )); then
     usage_kv="$(cat "$newest" 2>/dev/null)"
-    return 0
+    if [[ -z "$runtime" || "$(kv_get "$usage_kv" runtime_policy)" == "$policy" ||
+          ( -z "$(kv_get "$usage_kv" stage)" && ! "$zero_runtime_config" -nt "$newest" ) ]]; then
+      return 0
+    fi
   fi
   if ! loop_repo_trusted; then
     log "使用量の見張り：作業コピーがレビューを経た main のままか確かめられないため、今回は測りません。"
@@ -645,7 +659,7 @@ usage_stage_read() {
 }
 
 # 動いている担当のうち、まだ区切りを頼まれていない担当に「区切って終える」を送る：
-#   stage_wrapup_all <by：usage|stop|audit> <猶予（秒）> <pm-wake.txt に書く出来事>
+#   stage_wrapup_all <by：usage|stop|audit|runtime> <猶予（秒）> <pm-wake.txt に書く出来事>
 # すでに区切りを頼まれている担当（PMの wrapup・上限・前の段階）には送り直さない（その猶予で終わる。98%の止めと
 # 緊急停止の猶予の後の止めが、最後の守り）
 stage_wrapup_all() {
@@ -707,7 +721,7 @@ usage_stage_tick() {
     local -A running_runtimes=()
     while read -r id; do
       runtime="$(as_meta "$id" runtime)"
-      if zero_runtime_known "$runtime"; then running_runtimes["$runtime"]=1; fi
+      if [[ "$runtime" =~ ^[a-z][a-z0-9_-]{0,31}$ ]]; then running_runtimes["$runtime"]=1; fi
     done < <(agent_running_ids)
     for runtime in "${!running_runtimes[@]}"; do usage_stage_apply "$runtime"; done
   else
@@ -716,9 +730,20 @@ usage_stage_tick() {
 }
 
 usage_stage_apply() {
-  local runtime=$1 stage
-  usage_stage_read "$runtime" || return 0
+  local runtime=$1 stage policy=""
+  if [[ -n "$runtime" ]]; then
+    policy="$(zero_runtime_row "$runtime")" || return 0
+    if [[ "$policy" == "$runtime off "* ]]; then
+      stage_wrapup_all runtime "$stop_wrapup_grace" "実行先の休止で区切らせた" "$runtime"
+      return 0
+    fi
+  fi
+  usage_stage_read "$runtime" "$policy" || return 0
   stage="$(kv_get "$usage_kv" stage)"
+  if [[ -n "$runtime" && -n "$stage" ]] &&
+      [[ "$(kv_get "$usage_kv" runtime_policy)" != "$(zero_runtime_row "$runtime")" ]]; then
+    return 0
+  fi
   case "$stage" in
     wrapup) stage_wrapup_all usage "$usage_wrapup_grace" "使用量で区切らせた（$(usage_pct_text "$usage_kv")）" "$runtime" ;;
     stop) stage_stop_all usage "使用量で止めた（$(usage_pct_text "$usage_kv")）" "$runtime" ;;
@@ -734,7 +759,7 @@ ops_stage_after_cycle() {
     15)
       [[ "$(head -n 1 "$audit_seen_file" 2>/dev/null)" =~ ^[0-9]+$ ]] || date +%s >"$audit_seen_file"
       stage_wrapup_all audit "$audit_wrapup_grace" "緊急停止で区切らせた" ;;
-    0|10|12|13|17)
+    0|10|12|13|17|18)
       # pm-cycle.sh が緊急停止を確かめて、なかった周だけで記録を消す（11・14・16・失敗の周は緊急停止を確かめていない）
       rm -f "$audit_seen_file" ;;
   esac
@@ -746,6 +771,7 @@ ops_stage_after_cycle() {
 sleep_until_or_agent_done() {
   local target=$1 since=$2 now
   while now=$(date +%s); (( now < target )); do
+    if runtime_config_changed; then return 0; fi
     if supervise_agents "$since"; then
       log "担当の見張りに新しい出来事があるため、待ち終えて次の周に入ります。"
       return 0
@@ -763,6 +789,7 @@ sleep_until_or_agent_done() {
 while true; do
   iteration=$(( iteration + 1 ))
   cycle_started=$(date +%s)
+  runtime_config_at_cycle="$(runtime_config_stamp)"
   resume_at=""
   stall_heartbeat
   log "${iteration}周目を始めます。"
@@ -831,7 +858,10 @@ while true; do
       log "運転設定を確かめられなかったため（main を最新にできないか、運転設定の行がない）、少し待って確かめ直します。" ;;
     17)
       wait=$agent_poll
-      log "上限に達した実行先の担当を処理してから、起動先を選び直します。" ;;
+      log "使用量または休止設定に従って担当を処理してから、起動先を選び直します。" ;;
+    18)
+      wait=$stopped_wait
+      log "Claude 実行先がすべて休止中のため、待ちます。" ;;
     *)
       fails=$(( fails + 1 ))
       wait=$fail_wait
@@ -852,8 +882,8 @@ while true; do
       supervise_handed
       close_alert "$now"
       rm -f "$stall_file" ;;
-    11|12|15|17)
-      # 意図した待ち（停止、使用量のリセット待ち、監視役の緊急停止。緊急停止は監視役がオーナーに知らせる）は数えない
+    11|12|15|17|18)
+      # 停止、使用量のリセット、監視役の緊急停止、実行先の休止など、意図した待ちは数えない
       rm -f "$stall_file" ;;
     *)
       if (( recover_rc != 1 )); then
