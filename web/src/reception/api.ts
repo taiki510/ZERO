@@ -133,6 +133,22 @@ export type MedicalDataView = {
   readonly partialRegistered: readonly string[]
   /** 「会計待ち」の印（marked・failed・not_tried）。 */
   readonly awaitingBillingMark: string | null
+  /** 今の世代の中途データの送信（削除・レセコンで直した の対象。billing-link-m3.md 12.4・12.5）。 */
+  readonly submissionId: string | null
+  /** 送った後に変わった部分（drugs・diseases。billing-link-m3.md 12.3）。変わっていなければ null。 */
+  readonly changedAfterSubmission: { readonly parts: readonly string[] } | null
+  /** 今の世代の削除の状態（deleting・deleted・rejected・unknown・still_present・not_delivered）。削除していなければ null。 */
+  readonly deletion: string | null
+  /** 削除が deleted のとき、送り直しが要るか（送るものがなければ false）。それ以外は null。 */
+  readonly resendRequired: boolean | null
+  /** 送った後に取消された病名の数（diseases.md 15.7 の4）。画面には数を出さない（14.9）。 */
+  readonly cancelledDiseaseCount: number | null
+}
+
+function deletionStatus(value: unknown): string | null {
+  if (typeof value === 'string') return value
+  if (typeof value === 'object' && value !== null && typeof (value as Record<string, unknown>).status === 'string') return (value as Record<string, unknown>).status as string
+  return null
 }
 
 export function parseMedicalDataView(value: unknown): MedicalDataView | null {
@@ -146,6 +162,14 @@ export function parseMedicalDataView(value: unknown): MedicalDataView | null {
     warningCode: typeof r.warningCode === 'string' ? r.warningCode : null,
     partialRegistered: Array.isArray(r.partialRegistered) ? r.partialRegistered.filter((x): x is string => typeof x === 'string') : [],
     awaitingBillingMark: typeof r.awaitingBillingMark === 'string' ? r.awaitingBillingMark : null,
+    submissionId: typeof r.submissionId === 'string' ? r.submissionId : null,
+    changedAfterSubmission:
+      typeof r.changedAfterSubmission === 'object' && r.changedAfterSubmission !== null
+        ? { parts: Array.isArray((r.changedAfterSubmission as Record<string, unknown>).parts) ? ((r.changedAfterSubmission as Record<string, unknown>).parts as unknown[]).filter((x): x is string => typeof x === 'string') : [] }
+        : null,
+    deletion: deletionStatus(r.deletion),
+    resendRequired: typeof r.resendRequired === 'boolean' ? r.resendRequired : null,
+    cancelledDiseaseCount: typeof r.cancelledDiseaseCount === 'number' ? r.cancelledDiseaseCount : null,
   }
 }
 

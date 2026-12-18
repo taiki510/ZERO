@@ -1,0 +1,89 @@
+/* 面D1 の取消まわり（docs/specs/diseases-ui.md 14.4・14.5・14.7。見本 design/mocks/dc-list.html）。 */
+
+/* 古い表示：一覧の枠を注意の色の破線にする（14.7。表の中身は消さない）。 */
+.stale {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  padding: var(--zero-space-2);
+}
+
+/* 「HH:MM 時点」・古い表示の印・［読み直す］の行。 */
+.fresh {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  margin: 0 0 var(--zero-space-2);
+  color: var(--zero-color-text-muted);
+}
+
+/* 行の［取消にする］は、ほかの操作と離して置く（14.2）。 */
+.cancelEntry {
+  margin-left: var(--zero-space-4);
+}
+
+/* 取消にした後の完了の知らせと、取り違えの注意（14.4）。 */
+.after {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+}
+
+.after p {
+  margin: 0;
+}
+
+/* 取消の段（14.5）。 */
+.cancelled {
+  margin-top: var(--zero-space-4);
+}
+
+.cancelledHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  margin: 0;
+}
+
+.cancelledList {
+  list-style: none;
+  margin: var(--zero-space-2) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+}
+
+/* 取消した病名は打ち消し線を使わず、取消の地の色と印で見分ける（HZ-121）。 */
+.cancelledItem {
+  background: var(--zero-color-voided-subtle);
+  padding: var(--zero-space-2) var(--zero-space-3);
+}
+
+.cancelledLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+}
+
+.cancelledName {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.cancelledMeta,
+.cancelledReason {
+  margin: var(--zero-space-1) 0 0;
+}
+
+/* 段D3 の取消の帯（14.5）。 */
+.cancelBand {
+  background: var(--zero-color-voided-subtle);
+  border: var(--zero-border-width-strong) solid var(--zero-color-border);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  margin-bottom: var(--zero-space-2);
+}
+
+.cancelBand p {
+  margin: 0;
+}

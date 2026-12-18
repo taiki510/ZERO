@@ -15,6 +15,7 @@ import { fetchEncounter, type EncounterDetail } from '../reception/api'
 import { billingCell, formatTime, medicalDataText, visitKindLabels } from '../reception/format'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { guideOf, outcomeLabel } from './format'
+import { MedicalDataCorrection } from './MedicalDataCorrection'
 import { SettlementPanel } from './SettlementPanel'
 import styles from './BillingScreen.module.css'
 import {
@@ -646,6 +647,17 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
             </p>
           )
         })()}
+        <MedicalDataCorrection
+          encounterId={encounterId}
+          patient={patient}
+          encounterStatus={encounter.status}
+          serviceDate={encounter.serviceDate}
+          md={ledger?.medicalData ?? null}
+          canOperate={canOperate}
+          onUnauthorized={env.onUnauthorized}
+          onForbidden={env.onForbidden}
+          onReload={reload}
+        />
         {showSameDay !== null && (
           <div className="billing-attention billing-guide">
             <p>{sameDayText(showSameDay)}</p>

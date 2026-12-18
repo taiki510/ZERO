@@ -24,6 +24,7 @@ import { ReceiptMatchScreen } from '../billing/ReceiptMatchScreen'
 import { ReceiptVisitsScreen } from '../billing/ReceiptVisitsScreen'
 import { fetchBillingSettings, type ReceiptVisitOwner, type ReceiptVisitRow } from '../billing/receiptVisitsApi'
 import { todayIso } from '../billing/receiptFormat'
+import { DiseaseReadStage } from '../diseases/DiseaseReadStage'
 import { LabDueStage } from '../labOrders/LabDueStage'
 import { ExamScreen, type ExamFlushResult } from '../records/ExamScreen'
 import { PreinterviewPanel } from '../records/PreinterviewPanel'
@@ -137,6 +138,8 @@ const PERM = {
   preinterviewRead: 'preinterview.record.height_weight.view',
   /** 本日の検査（段L5。lab-orders-ui.md 9節）を見る。医師・看護師。 */
   specimenCollectView: 'specimen.collect.view',
+  /** 今の病名を読む（段D6。diseases-ui.md 14.6）。看護師・管理栄養士。医師は診察画面の面D1 を使う。 */
+  diseaseRead: 'disease.read.view',
   /** レセコンの受付の一覧と照らし合わせ（画面L1・L2。billing-link-m3-ui.md 2節）。医事職員。持ち主の設定が receipt_system のときだけ行き先の列に出す。 */
   receiptVisits: 'billing.operate',
   /** レセコンの受付から ZERO の受付を作る（形A。表示の補助で、最後はサーバーの 403）。 */
@@ -1420,13 +1423,23 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   <h2 id="preinterview-title">予診　対象：患者ID <PatientNumber value={opened.detail.patientNumber} />　{opened.detail.name}</h2>
                   {/* 段L5：本日の検査（lab-orders-ui.md 9節）。specimen.collect.view（医師・看護師）のときだけ。管理栄養士には出さない（読むと 403 のため） */}
                   {can(PERM.specimenCollectView) && <LabDueStage key={`lab-due:${preinterview.encounterId}:${opened.token}`} encounterId={preinterview.encounterId} patient={opened.detail} />}
-                  <PreinterviewPanel
-                    key={`${preinterview.encounterId}:${opened.token}`}
-                    encounterId={preinterview.encounterId}
-                    patientId={opened.ref.patientId}
-                    accessReason={opened.ref.accessReason}
-                    canRecord
-                  />
+                  {/* 段D6（今の病名。diseases-ui.md 14.6）は、予診の入力の右の面に置く。入力の上に積むと、継続中6件で 1366×660 の入力が画面の外へ押される（DC-V6 の実測） */}
+                  <div className={can(PERM.diseaseRead) ? styles.preinterviewColumns : undefined}>
+                    <div className={styles.preinterviewMain}>
+                      <PreinterviewPanel
+                        key={`${preinterview.encounterId}:${opened.token}`}
+                        encounterId={preinterview.encounterId}
+                        patientId={opened.ref.patientId}
+                        accessReason={opened.ref.accessReason}
+                        canRecord
+                      />
+                    </div>
+                    {can(PERM.diseaseRead) && (
+                      <aside className={styles.preinterviewSide} aria-label="右の面（今の病名）">
+                        <DiseaseReadStage key={`disease-read:${preinterview.encounterId}:${opened.token}`} encounterId={preinterview.encounterId} patient={opened.detail} />
+                      </aside>
+                    )}
+                  </div>
                   <div className="form-actions">
                     <button type="button" onClick={() => go('reception')}>
                       受付一覧に戻る

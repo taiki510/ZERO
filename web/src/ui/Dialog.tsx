@@ -115,6 +115,7 @@ export function DialogPatient({
   birth,
   sex,
   label = '対象の患者',
+  marks,
 }: {
   name: string
   nameKana?: string
@@ -123,6 +124,8 @@ export function DialogPatient({
   sex: string
   /** 枠の頭の言葉。画面の設計が「対象の患者：」の型（UW の 3.4）を決めた窓は、その形を渡す（#545 の戻す窓）。 */
   label?: string
+  /** 帯2と同じ患者の印（同じ読みの患者ありなど。Mark で渡す）。窓のために患者を別に読まない（#848 の窓D5。DU-5）。 */
+  marks?: ReactNode
 }) {
   return (
     <div className={styles.patient} data-part="dialog-patient">
@@ -134,6 +137,7 @@ export function DialogPatient({
       </span>
       <span>{birth}</span>
       <span>{sex}</span>
+      {marks}
     </div>
   )
 }

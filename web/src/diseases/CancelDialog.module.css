@@ -1,0 +1,70 @@
+/* 取消の前の確かめの窓D5（docs/specs/diseases-ui.md 14.3。見本 design/mocks/dc-confirm*.html）。窓の行の間は詰める（--zero-space-2）。 */
+.line {
+  margin: 0;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+}
+
+.kv {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.kv th,
+.kv td {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.kv th {
+  width: 9em;
+  color: var(--zero-color-text-muted);
+  font-weight: var(--zero-font-weight-regular);
+  white-space: nowrap;
+}
+
+/* 取消にする病名：18px の太字（14.3 の内容の表）。 */
+.disease {
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 未コード化の病名：破線の下線（4.1）。 */
+.uncoded {
+  text-decoration: underline dashed;
+}
+
+/* 理由の欄は窓の幅いっぱいにする（最大500文字を読み返せるように）。 */
+.content textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.title {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.ack {
+  display: block;
+}
+
+.error {
+  margin: 0;
+  color: var(--zero-color-safety);
+  font-weight: var(--zero-font-weight-bold);
+}

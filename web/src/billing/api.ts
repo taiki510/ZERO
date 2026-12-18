@@ -179,6 +179,24 @@ export function resend(submissionId: string, patientId: PatientId, encounterId: 
   return call('POST', `/api/billing-submissions/${encodeURIComponent(submissionId)}/resends`, parseState, { attemptKey, patientId, encounterId })
 }
 
+/** 応答の中身は使わない（操作の後に状態を読み直す）。 */
+const ignoreBody = (): null => null
+
+/** 中途データの削除（billing-link-m3.md 12.4。BL-5）。鍵は確かめの窓を開くたびに作り、結果が分かるまで作り直さない。 */
+export function deleteMedicalData(submissionId: string, patientId: PatientId, encounterId: string, idempotencyKey: string): Promise<ApiResult<null>> {
+  return call('POST', `/api/billing-submissions/${encodeURIComponent(submissionId)}/deletions`, ignoreBody, { patientId, encounterId, idempotencyKey })
+}
+
+/** 「レセコンで直した」の記録（billing-link-m3.md 12.5。kind = fixed_at_receipt）。 */
+export function recordFixedAtReceipt(encounterId: string, patientId: PatientId, submissionId: string, idempotencyKey: string): Promise<ApiResult<null>> {
+  return call('POST', `/api/encounters/${encodeURIComponent(encounterId)}/billing-manual-resolutions`, ignoreBody, { patientId, kind: 'fixed_at_receipt', submissionId, idempotencyKey })
+}
+
+/** 削除した後の新しい世代の送り直し（billing-link-m3.md 12.4）。 */
+export function resendMedicalData(encounterId: string, patientId: PatientId, replacesSubmissionId: string, idempotencyKey: string): Promise<ApiResult<null>> {
+  return call('POST', `/api/encounters/${encodeURIComponent(encounterId)}/medical-data-submissions`, ignoreBody, { idempotencyKey, patientId, replacesSubmissionId })
+}
+
 /** 409 same-day-visit-already-submitted の、同じ患者の別の受付（なければ null。別の患者の受付はサーバーが返さない）。 */
 export function sameDayEncounterOf(body: Record<string, unknown>): string | null {
   return typeof body.encounterId === 'string' ? body.encounterId : null

@@ -8,18 +8,25 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Dialog, Notice, PatientNumber } from '../ui'
+import { Button, Dialog, Mark, Notice, PatientNumber, StateLabel, formatTime } from '../ui'
 import type { EncounterStatus } from '../reception/api'
+import { useStatusLabels } from '../reception/statusLabelsContext'
 import {
   addDisease,
+  cancelDisease,
   changeDisease,
   duplicatesOf,
+  fetchCancellationPreview,
   fetchDiseases,
   fetchHistory,
   outcomeOrder,
   searchDiseaseMaster,
   searchModifierMaster,
   unavailableItems,
+  type CancelBody,
+  type CancelResult,
+  type CancelledDisease,
+  type Cancellation,
   type DiseaseBody,
   type DiseaseHistory,
   type DiseaseVersion,
@@ -29,6 +36,10 @@ import {
   type ModifierPosition,
   type Outcome,
 } from './api'
+import { CancelDialog, cancelUnknownText, type CancelState } from './CancelDialog'
+import { cancelBlockers, clinicToday, requiredAcks } from './cancelText'
+import { rereadFailedText, staleText, useRereadWhenVisible, useStale, withReadTimeout } from './fresh'
+import styles from './DiseasePanel.module.css'
 import { changeKindLabels, formatAt, formatDay, marksOf, outcomeLabels, previewDisplayName, sameDiseaseKey, sortRows, trimName, uncodedMark, versionText } from './format'
 
 export type DiseaseSummary = { open: number; changedHere: number } | null
@@ -102,6 +113,16 @@ type HistoryView = { diseaseId: string; title: string; view: { phase: 'loading' 
 
 const mismatchText = (changed: boolean) =>
   `この画面は、開いている患者・受付と合いません。病名は${changed ? '変えていません' : '付けていません'}。受付一覧から開き直してください。`
+
+// 取消の窓・面D1 の知らせの文（diseases-ui.md 14.10）
+const previewFailedText = '取消の前の確認を読み込めませんでした。取消にはしていません。［やめる］を押して、もう一度やり直してください。'
+const previewMismatchText = '取消の前の確認を読み込めませんでした。［やめる］を押して、もう一度やり直してください。'
+const previewNotFoundText = 'この病名か受付を読み込めませんでした。取消にはしていません。［やめる］を押して、受付一覧から開き直してください。'
+const alreadyCancelledText = 'この病名は、すでに取消にされています。一覧を読み直しました。'
+const cancelMismatchText = 'この画面は、開いている患者・受付と合いません。病名は取消にしていません。受付一覧から開き直してください。'
+const conflictClosedText = 'この病名は、別の画面で変えられています。取消にはしていません。一覧を読み直しました。もう一度［取消にする］から確かめてください。'
+const mixupText = '正しい患者の病名は、まだ付いていません。ほかの患者へは写されません。正しい患者の受付を開いて、病名を付けてください。'
+const causeLabels: Record<CancelledDisease['cancellation']['cause'], string> = { mixup: '取り違え', other: 'その他' }
 
 function newRequestId(): string {
   return crypto.randomUUID()
@@ -235,6 +256,43 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
   const [message, setMessage] = useState<string | null>(null)
   const [done, setDone] = useState<{ diseaseId: string; text: string } | null>(null)
   const [showClosed, setShowClosed] = useState(false)
+  const statusLabels = useStatusLabels()
+  /** 取消の窓D5（14.3）。開いている間は、ほかの病名の取消を開かない。 */
+  const [cancel, setCancel] = useState<CancelState | null>(null)
+  /** 結果が分からないまま窓D5 を閉じた取消（14.10・7.1）。同じ requestId・同じ本文で送り直すだけにする。 */
+  const [pendingCancel, setPendingCancel] = useState<{ diseaseId: string; body: CancelBody; displayName: string } | null>(null)
+  /** 取消にした後の完了の知らせ（14.4）。 */
+  const [cancelDone, setCancelDone] = useState<string | null>(null)
+  /** 取り違えの取消の後の注意（14.4）。閉じる操作を置かず、患者・受付を替える（面を作り直す）まで残す。 */
+  const [mixupNotice, setMixupNotice] = useState(false)
+  /** 取消の失敗で窓を閉じたときの知らせ（14.10）。 */
+  const [cancelNotice, setCancelNotice] = useState<string | null>(null)
+  const [showCancelled, setShowCancelled] = useState(false)
+  /** 最後に一覧を読めた時刻（14.7）と、その後の読み直しに失敗した時刻。 */
+  const [lastReadAt, setLastReadAt] = useState<number | null>(null)
+  const [rereadFailedAt, setRereadFailedAt] = useState<number | null>(null)
+  const stale = useStale(lastReadAt)
+  /** 取消の窓の「開いた回」（窓を閉じたら増やし、遅れて届いた取消の前の読みを当てない。DU-3）。 */
+  const cancelSeq = useRef(0)
+  const cancelSending = useRef(false)
+  const uid = useId()
+  const headingId = `${uid}-heading`
+  const cancelButtonId = (diseaseId: string) => `${uid}-cancel-${diseaseId}`
+  // 取消の後・失敗の後のフォーカス（描いた後に置く。置き終えたら空にする）
+  const focusTarget = useRef<string | null>(null)
+  const [, setFocusTick] = useState(0)
+  useEffect(() => {
+    const id = focusTarget.current
+    if (id === null) return
+    const el = document.getElementById(id)
+    if (el === null) return
+    el.focus()
+    focusTarget.current = null
+  })
+  const focusOn = (id: string) => {
+    focusTarget.current = id
+    setFocusTick((n) => n + 1)
+  }
   // 確定した行にフォーカスを置く（行が描かれた後に置くため、効果で行う）。
   // 置く先は ref に持ち、置き終えたら ref を空にする（効果の中で setState しない）。focusRequest は描き直しを起こすためだけの数
   const focusRowRef = useRef<string | null>(null)
@@ -287,19 +345,32 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
 
   const loadList = useCallback(async (): Promise<EncounterDiseases | null> => {
     const mine = ++listSeq.current
+    // 前に読めた表があれば、読み直しの失敗では表を消さず、古い表示とエラーの知らせにする（14.7）
+    const had = listRef.current.phase === 'ok'
     try {
-      const r = await fetchDiseases(encounterId, accessReason)
+      const r = await withReadTimeout(fetchDiseases(encounterId, accessReason))
       if (!alive.current || mine !== listSeq.current) return null
-      if (!r.ok || !matches(r.value)) {
+      if (r.ok && !matches(r.value)) {
         setList({ phase: 'failed' })
         return null
       }
+      if (!r.ok) {
+        if (had) setRereadFailedAt(Date.now())
+        else setList({ phase: 'failed' })
+        return null
+      }
       setList({ phase: 'ok', data: r.value })
+      setLastReadAt(Date.now())
+      setRereadFailedAt(null)
       return r.value
     } catch (error) {
       if (!alive.current || mine !== listSeq.current) return null
-      setList({ phase: 'failed' })
       const text = failure(error, '病名を読み込めませんでした')
+      if (had) {
+        setRereadFailedAt(Date.now())
+        return null
+      }
+      setList({ phase: 'failed' })
       if (text !== '') setMessage(text)
       return null
     }
@@ -311,6 +382,10 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     })()
   }, [loadList])
 
+  // タブが見えるようになったとき、前に読んでから15秒以上なら読み直す（14.7。見えている間の周期の読み直しはしない）
+  const reread = useCallback(() => void loadList(), [loadList])
+  useRereadWhenVisible(lastReadAt, reread)
+
   // タブの名前の件数（2.1節）。
   useEffect(() => {
     if (list.phase !== 'ok') {
@@ -320,16 +395,20 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     onSummary({ open: list.data.current.filter((r) => r.outcome === 'none').length, changedHere: list.data.current.filter((r) => r.changedInThisEncounter).length })
   }, [list, onSummary])
 
-  const dirty: DiseaseDirty = pending !== null || confirm?.phase === 'unknown' ? 'unknown' : form !== null && hasInput(form) ? 'input' : false
+  const dirty: DiseaseDirty =
+    pending !== null || confirm?.phase === 'unknown' || pendingCancel !== null || cancel?.phase === 'unknown' || cancel?.phase === 'sending'
+      ? 'unknown' : form !== null && hasInput(form) ? 'input' : false
   useEffect(() => {
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
 
   const rows = list.phase === 'ok' ? list.data.current : []
-  const finished = finishedBlock || encounterStatus === 'examination_finished' || encounterStatus === 'awaiting_billing'
+  const finished = finishedBlock || encounterStatus === 'examination_finished' || encounterStatus === 'awaiting_billing' || encounterStatus === 'settled'
   const cancelled = cancelledBlock || encounterStatus === 'cancelled'
   const started = encounterStatus === 'in_examination' || encounterStatus === 'accepted'
-  const locked = panelBlock !== null || pending !== null || confirm !== null
+  const locked = panelBlock !== null || pending !== null || confirm !== null || cancel !== null || pendingCancel !== null
+  /** ［取消にする］を押せるか（14.2：受付済み・記録の確定の後でも押せる。取消の受付では出さない）。 */
+  const canCancel = list.phase === 'ok' && !cancelled && !locked
   const canOperate = list.phase === 'ok' && started && encounterStatus !== 'accepted' && !finished && !cancelled && !locked
   const showEntries = !finished && !cancelled
 
@@ -357,18 +436,19 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     setForm(null)
   }
 
-  const openHistory = async (row: DiseaseVersion) => {
+  /** 段D3 を開く。取消した病名（14.5）も同じ読みで開く（帯は応答の cancellation で出す）。 */
+  const openHistory = async (diseaseId: string, title: string) => {
     const mine = ++historySeq.current
-    setHistory({ diseaseId: row.diseaseId, title: row.displayName + (row.primary ? '（主病）' : ''), view: { phase: 'loading' } })
+    setHistory({ diseaseId, title, view: { phase: 'loading' } })
     try {
-      const r = await fetchHistory(row.diseaseId, encounterId, accessReason)
+      const r = await fetchHistory(diseaseId, encounterId, accessReason)
       if (!alive.current || mine !== historySeq.current) return
-      const ok = r.ok && matches(r.value) && r.value.diseaseId === row.diseaseId
-      setHistory({ diseaseId: row.diseaseId, title: row.displayName + (row.primary ? '（主病）' : ''), view: ok ? { phase: 'ok', data: r.value } : { phase: 'failed' } })
+      const ok = r.ok && matches(r.value) && r.value.diseaseId === diseaseId
+      setHistory({ diseaseId, title, view: ok ? { phase: 'ok', data: r.value } : { phase: 'failed' } })
       if (!r.ok && r.problem.type === 'disease-context-mismatch') setPanelBlock(mismatchText(false))
     } catch (error) {
       if (!alive.current || mine !== historySeq.current) return
-      setHistory({ diseaseId: row.diseaseId, title: row.displayName, view: { phase: 'failed' } })
+      setHistory({ diseaseId, title, view: { phase: 'failed' } })
       const text = failure(error, '版の履歴を読み込めませんでした')
       if (text !== '') setMessage(text)
     }
@@ -551,10 +631,249 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     if (blockersOf(next, serviceDate).length === 0) openConfirm(next)
   }
 
+  // ── 取消（14節） ──
+
+  /** 窓D5 を、取消の前の読みが届いていない形にして読みを頼む。届いた応答は、この回の窓・押した病名・開いた受付と患者に合うときだけ使う（DU-3・DU-9）。 */
+  const readPreview = async (diseaseId: string) => {
+    const mine = cancelSeq.current
+    const setPreview = (preview: CancelState['preview']) =>
+      setCancel((c) => (c === null || c.diseaseId !== diseaseId || mine !== cancelSeq.current ? c : { ...c, preview }))
+    const close = () => {
+      cancelSeq.current += 1
+      setCancel(null)
+    }
+    setPreview({ phase: 'loading' })
+    try {
+      const r = await fetchCancellationPreview(diseaseId, encounterId, accessReason)
+      if (!alive.current || mine !== cancelSeq.current) return
+      if (r.ok) {
+        if (matches(r.value) && r.value.disease.diseaseId === diseaseId) setPreview({ phase: 'ok', data: r.value })
+        else setPreview({ phase: 'failed', text: previewMismatchText, canReread: false })
+        return
+      }
+      const p = r.problem
+      switch (p.type) {
+        case 'encounter-cancelled':
+          close()
+          setCancelledBlock(true)
+          focusOn(headingId)
+          return
+        case 'disease-already-cancelled':
+          close()
+          setCancelNotice(alreadyCancelledText)
+          await loadList()
+          focusOn(`${uid}-notice`)
+          return
+        case 'disease-context-mismatch':
+          close()
+          setPanelBlock(cancelMismatchText)
+          focusOn(`${uid}-block`)
+          return
+      }
+      if (p.status === 404) setPreview({ phase: 'failed', text: previewNotFoundText, canReread: false })
+      else setPreview({ phase: 'failed', text: previewFailedText, canReread: true })
+    } catch (error) {
+      if (!alive.current || mine !== cancelSeq.current) return
+      failure(error, '取消の前の確認を読み込めませんでした')
+      setPreview({ phase: 'failed', text: previewFailedText, canReread: true })
+    }
+  }
+
+  /** 行の［取消にする］：先に窓を開き（読み込みの間は［やめる］だけ）、取消の前の読みを頼む（14.3）。窓を開くたびに新しい requestId。 */
+  const openCancel = (row: DiseaseVersion) => {
+    if (!canCancel) return
+    setCancelDone(null)
+    setCancelNotice(null)
+    setMessage(null)
+    cancelSeq.current += 1
+    setCancel({
+      diseaseId: row.diseaseId,
+      requestId: newRequestId(),
+      preview: { phase: 'loading' },
+      cause: null,
+      reason: '',
+      acks: { older: false, noAddable: false },
+      phase: 'input',
+      conflict: null,
+      reasonError: null,
+      causeError: null,
+      sentBody: null,
+    })
+    void readPreview(row.diseaseId)
+  }
+
+  /** ［やめる］・Esc。結果が分からない取消は、面D1 の上に同じ操作を残す（7.1 の3）。 */
+  const closeCancel = () => {
+    const c = cancel
+    if (c === null || c.phase === 'sending' || cancelSending.current) return
+    cancelSeq.current += 1
+    setCancel(null)
+    if (c.phase === 'unknown' && c.sentBody !== null) {
+      setPendingCancel({ diseaseId: c.diseaseId, body: c.sentBody, displayName: c.preview.phase === 'ok' ? c.preview.data.disease.displayName : '' })
+      void loadList()
+      return
+    }
+    focusOn(cancelButtonId(c.diseaseId))
+  }
+
+  const onCancelled = async (result: CancelResult, displayName: string) => {
+    cancelSeq.current += 1
+    setCancel(null)
+    setPendingCancel(null)
+    setCancelNotice(null)
+    setCancelDone(`${patient.name} さんの病名「${displayName}」を取消にしました（${formatTime(result.cancelledAt)}）。`)
+    // 正しい患者への注意は、画面の入力でなくサーバーの応答の cause で決める（14.4）
+    if (result.cause === 'mixup') setMixupNotice(true)
+    setHistory((h) => (h?.diseaseId === result.diseaseId ? null : h))
+    await loadList()
+    if (!alive.current) return
+    focusOn(`${uid}-done`)
+  }
+
+  /** 取消の要求。窓から送るとき（c あり）と、結果が分からないまま閉じた後に面D1 から送り直すとき（c なし）がある。 */
+  const postCancel = async (diseaseId: string, body: CancelBody, displayName: string, c: CancelState | null) => {
+    if (cancelSending.current) return
+    cancelSending.current = true
+    if (c !== null) setCancel({ ...c, phase: 'sending', sentBody: body, reasonError: null, causeError: null, conflict: null })
+    const unknown = () => {
+      if (c !== null) setCancel({ ...c, phase: 'unknown', sentBody: body, reasonError: null, causeError: null, conflict: null })
+    }
+    const closeWith = () => {
+      cancelSeq.current += 1
+      setCancel(null)
+      setPendingCancel(null)
+    }
+    try {
+      const r = await cancelDisease(diseaseId, body)
+      if (!alive.current) return
+      if (r.ok) {
+        await onCancelled(r.value, displayName)
+        return
+      }
+      const p = r.problem
+      if (p.status === 503 || p.type === 'commit-outcome-unknown') {
+        unknown()
+        return
+      }
+      switch (p.type) {
+        case 'disease-version-conflict': {
+          // 今の版を読み直す。区分・理由は残し、確かめのチェックは外す（新しい版の内容で確かめ直す。14.10）
+          if (c === null) {
+            closeWith()
+            setCancelNotice(conflictClosedText)
+            await loadList()
+            focusOn(`${uid}-notice`)
+            return
+          }
+          const n = typeof p.body.currentVersionNumber === 'number' ? p.body.currentVersionNumber : null
+          setCancel({ ...c, phase: 'input', sentBody: null, requestId: newRequestId(), acks: { older: false, noAddable: false }, conflict: { currentVersionNumber: n }, reasonError: null, causeError: null })
+          void loadList()
+          await readPreview(diseaseId)
+          return
+        }
+        case 'disease-already-cancelled':
+          closeWith()
+          setCancelNotice(alreadyCancelledText)
+          await loadList()
+          focusOn(`${uid}-notice`)
+          return
+        case 'encounter-cancelled':
+          closeWith()
+          setCancelledBlock(true)
+          focusOn(headingId)
+          return
+        case 'disease-context-mismatch':
+          closeWith()
+          setPanelBlock(cancelMismatchText)
+          focusOn(`${uid}-block`)
+          return
+        case 'request-id-reused':
+          closeWith()
+          setCancelNotice('同じ操作が別の内容で送られています。画面を読み直してください。')
+          focusOn(`${uid}-notice`)
+          return
+      }
+      if (p.status === 400 && c !== null) {
+        const causeBad = 'cause' in p.errors || p.type === 'cancel-cause-invalid'
+        setCancel({
+          ...c,
+          phase: 'input',
+          sentBody: null,
+          requestId: newRequestId(),
+          causeError: causeBad ? (p.errors.cause ?? '区分を選んでください。') : null,
+          reasonError: causeBad ? null : (p.errors.reason ?? '理由を1〜500文字で書いてください（空白だけは入れられません）。'),
+        })
+        window.setTimeout(() => {
+          const sel = causeBad ? '[role="dialog"] input[type="radio"]' : '[role="dialog"] textarea'
+          document.querySelector<HTMLElement>(sel)?.focus()
+        }, 0)
+        return
+      }
+      if (p.status === 404) {
+        closeWith()
+        setCancelNotice(previewNotFoundText)
+        focusOn(`${uid}-notice`)
+        return
+      }
+      closeWith()
+      setCancelNotice('取消にできませんでした。取消にはしていません。時間をおいて、もう一度やり直してください。')
+      focusOn(`${uid}-notice`)
+    } catch (error) {
+      if (!alive.current) return
+      if (error instanceof NetworkError) {
+        unknown()
+        return
+      }
+      const text = failure(error, '取消にできませんでした')
+      closeWith()
+      if (text !== '') {
+        setCancelNotice(`${text}（取消にはしていません）`)
+        focusOn(`${uid}-notice`)
+      }
+    } finally {
+      cancelSending.current = false
+    }
+  }
+
+  /** 窓D5 の送る操作（Enter では送らない。押せない理由があれば送らない）。 */
+  const sendCancel = () => {
+    const c = cancel
+    if (c === null || c.phase === 'sending') return
+    if (c.phase === 'unknown' && c.sentBody !== null) {
+      void postCancel(c.diseaseId, c.sentBody, c.preview.phase === 'ok' ? c.preview.data.disease.displayName : '', c)
+      return
+    }
+    if (c.preview.phase !== 'ok') return
+    const data = c.preview.data
+    const need = requiredAcks(data, clinicToday())
+    const missing = (need.older && !c.acks.older ? 1 : 0) + (need.noAddable && !c.acks.noAddable ? 1 : 0)
+    if (c.cause === null || cancelBlockers({ cause: c.cause, reason: c.reason, missingAcks: missing }) !== null) return
+    const body: CancelBody = { requestId: c.requestId, patientId: patient.patientId, encounterId, versionId: data.disease.versionId, cause: c.cause, reason: trimName(c.reason) }
+    void postCancel(c.diseaseId, body, data.disease.displayName, c)
+  }
+
+  /** 画面X の受付の見出しの文から、診療科と担当医を取り出す（窓D5 の受付の行。日付と時刻は取消の前の読みの値を使う）。 */
+  const lineParts = encounterLine.split('　')
+  const department = lineParts[1] ?? ''
+  const physician = lineParts[2] ?? ''
+
   const statusLine = (() => {
-    if (panelBlock !== null) return <Notice kind="error">{panelBlock}</Notice>
+    if (panelBlock !== null)
+      return (
+        <Notice kind="error">
+          <span id={`${uid}-block`} tabIndex={-1}>
+            {panelBlock}
+          </span>
+        </Notice>
+      )
     if (cancelled) return <Notice kind="warning">この受付は取り消されています。受付一覧を読み直してください。</Notice>
-    if (finished) return <p>記録を確定した後の受付では、病名を付けたり変えたりできません。</p>
+    if (finished)
+      return (
+        <p>
+          <span>記録を確定した後の受付では、病名を付けたり変えたりできません。</span>
+          <span>取り違えて付けた病名は、［取消にする］で取り消せます。</span>
+        </p>
+      )
     if (encounterStatus === 'accepted') return <p>記録の面で［診察を始める］を押すと、病名を付けたり変えたりできます。</p>
     return null
   })()
@@ -568,6 +887,10 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
   const sorted = sortRows(rows)
   const unknownSentence = '病名を確定できたかどうか分かっていません。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には付きません）。'
 
+  const cancelledRows = list.phase === 'ok' ? list.data.cancelled : []
+  const old = stale || rereadFailedAt !== null
+  const readAtText = lastReadAt === null ? '' : formatTime(lastReadAt)
+
   return (
     <div className="disease-panel">
       {statusLine}
@@ -580,8 +903,35 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
           </button>
         </Notice>
       )}
-      <section aria-label="病名の一覧">
-        <h3>
+      {pendingCancel !== null && (
+        <Notice kind="warning">
+          <span>{cancelUnknownText}</span>{' '}
+          <Button variant="primary" onClick={() => void postCancel(pendingCancel.diseaseId, pendingCancel.body, pendingCancel.displayName, null)}>
+            取消にできたか確かめる
+          </Button>
+        </Notice>
+      )}
+      {cancelNotice !== null && (
+        <Notice kind="warning">
+          <span id={`${uid}-notice`} tabIndex={-1}>
+            {cancelNotice}
+          </span>
+        </Notice>
+      )}
+      {(cancelDone !== null || mixupNotice) && (
+        <div className={styles.after}>
+          {cancelDone !== null && (
+            <p>
+              <strong id={`${uid}-done`} tabIndex={-1} role="status">
+                {cancelDone}
+              </strong>
+            </p>
+          )}
+          {mixupNotice && <Notice kind="warning">{mixupText}</Notice>}
+        </div>
+      )}
+      <section aria-label="病名の一覧" className={list.phase === 'ok' && old ? styles.stale : undefined}>
+        <h3 id={headingId} tabIndex={-1}>
           {patientHeading}{' '}
           {showEntries && (
             <button type="button" disabled={!canOperate} onClick={() => openForm('add', null)} id="disease-add">
@@ -589,6 +939,17 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
             </button>
           )}
         </h3>
+        {list.phase === 'ok' && lastReadAt !== null && (
+          <p className={styles.fresh}>
+            <span>{readAtText} 時点</span>
+            {old && <Mark kind="caution">古い表示</Mark>}
+            <Button variant={old ? 'primary' : 'normal'} onClick={() => void loadList()}>
+              読み直す
+            </Button>
+          </p>
+        )}
+        {list.phase === 'ok' && lastReadAt !== null && rereadFailedAt !== null && <Notice kind="error">{rereadFailedText(formatTime(rereadFailedAt), readAtText)}</Notice>}
+        {list.phase === 'ok' && lastReadAt !== null && rereadFailedAt === null && stale && <Notice kind="warning">{staleText(readAtText)}</Notice>}
         {list.phase === 'loading' && <p role="status">病名を読み込んでいます…</p>}
         {list.phase === 'failed' && (
           <Notice kind="error">
@@ -600,7 +961,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
         )}
         {list.phase === 'ok' && rows.length === 0 && (
           <p>
-            患者ID <PatientNumber value={patient.patientNumber} /> {patient.name} さんの病名はまだありません。
+            患者ID <PatientNumber value={patient.patientNumber} /> <span>{patient.name}</span> さんの病名はまだありません。
           </p>
         )}
         {list.phase === 'ok' && rows.length > 0 && (
@@ -611,8 +972,12 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
               done={done}
               actions={showEntries}
               canOperate={canOperate}
+              showCancel={!cancelled}
+              canCancel={canCancel}
+              cancelButtonId={cancelButtonId}
               onOpen={openForm}
-              onHistory={(r) => void openHistory(r)}
+              onCancel={openCancel}
+              onHistory={(r) => void openHistory(r.diseaseId, r.displayName + (r.primary ? '（主病）' : ''))}
             />
             <p>
               転帰済み（{sorted.closed.length}件）{' '}
@@ -629,16 +994,43 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
                 done={done}
                 actions={showEntries}
                 canOperate={canOperate}
+                showCancel={!cancelled}
+                canCancel={canCancel}
+                cancelButtonId={cancelButtonId}
                 onOpen={openForm}
-                onHistory={(r) => void openHistory(r)}
+                onCancel={openCancel}
+                onHistory={(r) => void openHistory(r.diseaseId, r.displayName + (r.primary ? '（主病）' : ''))}
               />
             )}
             <p className="disease-source">病名の一覧：{masterLine(rows)}</p>
           </>
         )}
+        {cancelledRows.length > 0 && (
+          <CancelledGroup
+            rows={cancelledRows}
+            open={showCancelled}
+            onToggle={() => setShowCancelled((s) => !s)}
+            onHistory={(r) => void openHistory(r.diseaseId, `${r.displayName}（取消）`)}
+          />
+        )}
       </section>
 
       {history !== null && <HistorySection history={history} onClose={() => setHistory(null)} />}
+
+      {cancel !== null && (
+        <CancelDialog
+          state={cancel}
+          patient={patient}
+          department={department}
+          physician={physician}
+          statusLabels={statusLabels}
+          today={clinicToday()}
+          onChange={(patch) => setCancel((c) => (c === null || c.phase !== 'input' ? c : { ...c, ...patch, ...('reason' in patch ? { reasonError: null } : {}), ...('cause' in patch ? { causeError: null } : {}) }))}
+          onCancel={closeCancel}
+          onSend={sendCancel}
+          onReread={() => void readPreview(cancel.diseaseId)}
+        />
+      )}
 
       {form !== null && (
         <FormSection
@@ -709,15 +1101,25 @@ function DiseaseTable({
   done,
   actions,
   canOperate,
+  showCancel,
+  canCancel,
+  cancelButtonId,
   onOpen,
+  onCancel,
   onHistory,
 }: {
   caption: string
   rows: readonly DiseaseVersion[]
   done: { diseaseId: string; text: string } | null
+  /** 付ける・変える操作（転帰・主病と疑い・訂正）を出すか。 */
   actions: boolean
   canOperate: boolean
+  /** ［取消にする］を出すか（取消の受付では出さない。14.2）。 */
+  showCancel: boolean
+  canCancel: boolean
+  cancelButtonId: (diseaseId: string) => string
   onOpen: (mode: Mode, row: DiseaseVersion) => void
+  onCancel: (row: DiseaseVersion) => void
   onHistory: (row: DiseaseVersion) => void
 }) {
   // 継続中の行は転帰の欄を出さない（4.1節）。
@@ -733,7 +1135,7 @@ function DiseaseTable({
           {showOutcome && <th scope="col">転帰</th>}
           <th scope="col">版・変わり方</th>
           <th scope="col">確定</th>
-          {actions && <th scope="col">操作</th>}
+          <th scope="col">操作</th>
         </tr>
       </thead>
       <tbody>
@@ -755,26 +1157,36 @@ function DiseaseTable({
             <td>
               {staffName(r.finalizedBy)} {formatAt(r.finalizedAt)}
             </td>
-            {actions && (
-              <td>
-                <button type="button" disabled={!canOperate} onClick={() => onOpen('outcome', r)}>
-                  転帰を付ける
-                </button>{' '}
-                {r.outcome === 'none' && (
-                  <button type="button" disabled={!canOperate} onClick={() => onOpen('updated', r)}>
-                    主病・疑いを変える
-                  </button>
-                )}{' '}
-                <button type="button" disabled={!canOperate} onClick={() => onOpen('corrected', r)}>
-                  訂正する
-                </button>{' '}
-                {r.versionNumber > 1 && (
-                  <button type="button" onClick={() => onHistory(r)}>
-                    履歴を見る
-                  </button>
-                )}
-              </td>
-            )}
+            <td>
+              {actions && (
+                <>
+                  <button type="button" disabled={!canOperate} onClick={() => onOpen('outcome', r)}>
+                    転帰を付ける
+                  </button>{' '}
+                  {r.outcome === 'none' && (
+                    <button type="button" disabled={!canOperate} onClick={() => onOpen('updated', r)}>
+                      主病・疑いを変える
+                    </button>
+                  )}{' '}
+                  <button type="button" disabled={!canOperate} onClick={() => onOpen('corrected', r)}>
+                    訂正する
+                  </button>{' '}
+                </>
+              )}
+              {/* 版の履歴は第1版の行からも開ける（取消の前に、付けた受付と版を確かめられるように。#930 の受入テスト 14.2・DC-V4） */}
+              <button type="button" onClick={() => onHistory(r)}>
+                履歴を見る
+              </button>
+              {showCancel && (
+                <>
+                  {' '}
+                  {/* 取消は重い操作なので、ほかの操作と離して行の終わりに置く（14.2、UI-2-6） */}
+                  <Button id={cancelButtonId(r.diseaseId)} className={styles.cancelEntry} disabled={!canCancel} onClick={() => onCancel(r)}>
+                    取消にする
+                  </Button>
+                </>
+              )}
+            </td>
           </tr>
         ))}
       </tbody>
@@ -782,9 +1194,53 @@ function DiseaseTable({
   )
 }
 
-function versionStateText(versions: readonly DiseaseHistory['versions'][number][], index: number): string {
+/** 取消の段（14.5）。既定で畳み、件数と「今の病名ではない」ことは畳んだままでも見せる。取消した病名は打ち消し線を使わず、取消の印と地の色で見分ける（HZ-121）。 */
+function CancelledGroup({ rows, open, onToggle, onHistory }: { rows: readonly CancelledDisease[]; open: boolean; onToggle: () => void; onHistory: (row: CancelledDisease) => void }) {
+  return (
+    <div className={styles.cancelled}>
+      <p className={styles.cancelledHead}>
+        <span>取消（{rows.length}件）</span>
+        <Button variant="quiet" aria-expanded={open} onClick={onToggle}>
+          {open ? '隠す' : '表示する'}
+        </Button>
+        <span>取消した病名は今の病名ではありません。</span>
+      </p>
+      {open && (
+        <ul className={styles.cancelledList}>
+          {rows.map((r) => (
+            <li key={r.diseaseId} className={styles.cancelledItem}>
+              <div className={styles.cancelledLine}>
+                <StateLabel kind="voided">取消</StateLabel>
+                <span className={styles.cancelledName}>{r.displayName}</span>
+                <span>{`開始日 ${formatDay(r.startedOn)}　最後の版：第${r.versionNumber}版`}</span>
+                <Button variant="quiet" onClick={() => onHistory(r)}>
+                  履歴を見る
+                </Button>
+              </div>
+              <CancellationLines c={r.cancellation} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+/** 取消した医師・日時・区分と理由の全文（取消の段と、段D3 の取消の帯）。 */
+function CancellationLines({ c, withVersion = false }: { c: Cancellation; withVersion?: boolean }) {
+  return (
+    <>
+      <p className={styles.cancelledMeta}>
+        {`取消：${staffName(c.cancelledBy)}　${formatAt(c.cancelledAt)}　区分：${causeLabels[c.cause]}${withVersion ? `　取り消したときの版：第${c.cancelledVersionNumber}版` : ''}`}
+      </p>
+      <p className={styles.cancelledReason}>{`理由：${c.reason}`}</p>
+    </>
+  )
+}
+
+function versionStateText(versions: readonly DiseaseHistory['versions'][number][], index: number, cancellation: Cancellation | null): string {
   const next = versions.find((v) => v.versionNumber === versions[index].versionNumber + 1)
-  if (next === undefined) return '今の版'
+  if (next === undefined) return cancellation !== null && cancellation.cancelledVersionNumber === versions[index].versionNumber ? '取消' : '今の版'
   return next.changeKind === 'corrected' ? `訂正済み（第${next.versionNumber}版に置き換え）` : `置き換え済み（第${next.versionNumber}版）`
 }
 
@@ -821,6 +1277,14 @@ function HistorySection({ history, onClose }: { history: HistoryView; onClose: (
       </h3>
       {view.phase === 'loading' && <p role="status">版の履歴を読み込んでいます…</p>}
       {view.phase === 'failed' && <Notice kind="error">版の履歴を読み込めませんでした。</Notice>}
+      {view.phase === 'ok' && view.data.cancellation !== null && (
+        <div className={styles.cancelBand}>
+          <p>
+            <StateLabel kind="voided">取消</StateLabel> <strong>この病名は取消にされています。今の病名ではありません。</strong>
+          </p>
+          <CancellationLines c={view.data.cancellation} withVersion />
+        </div>
+      )}
       {view.phase === 'ok' && (
         <table className="versions-table">
           <thead>
@@ -839,7 +1303,7 @@ function HistorySection({ history, onClose }: { history: HistoryView; onClose: (
               .map(({ v, i }) => (
                 <tr key={v.versionId}>
                   <td>第{v.versionNumber}版</td>
-                  <td>{versionStateText(view.data.versions, i)}</td>
+                  <td>{versionStateText(view.data.versions, i, view.data.cancellation)}</td>
                   <td>
                     {changeKindLabels[v.changeKind]}
                     {v.changeKind === 'corrected' && ` 理由：「${v.correctionReason ?? ''}」`}
