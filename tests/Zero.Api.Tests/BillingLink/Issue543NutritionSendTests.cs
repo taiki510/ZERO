@@ -34,10 +34,14 @@ public sealed class Issue543NutritionSendTests : Issue543Base
         // 依頼つきの記録（30分・個別）、依頼のない記録（20分・集団 → 25分に訂正した版2）、確定して取消した記録。同じ受付の医師の記録（SOAP）は確定済み
         var r = await Ready543Async(request: true);
         var (_, dietitianStaff) = await DietitianOfAsync(r.S);
-        var at = await GuidedAtAsync(r.EncounterId);
+        // 指導の日時は、今より前で（先の日時は 400）、受付の後の秒にそろえる（受付の診療日の中。日付をまたがない）
+        var accepted = await GuidedAtAsync(r.EncounterId);
+        if (await DbNowAsync() - accepted < TimeSpan.FromSeconds(4)) await Task.Delay(TimeSpan.FromSeconds(4), Ct);
+        var now = await DbNowAsync();
+        var at = new DateTimeOffset(now.Ticks - (now.Ticks % TimeSpan.TicksPerSecond), now.Offset).AddSeconds(-3);
         var withRequest = await FinalizedNgAsync(r.S, r.EncounterId, r.PatientId, r.RequestId, 30, "individual", at);
-        var corrected = await CorrectNgAsync(r, await FinalizedNgAsync(r.S, r.EncounterId, r.PatientId, null, 20, "group", at.AddMinutes(10)), 25);
-        var voided = await FinalizedNgAsync(r.S, r.EncounterId, r.PatientId, null, 40, "individual", at.AddMinutes(20));
+        var corrected = await CorrectNgAsync(r, await FinalizedNgAsync(r.S, r.EncounterId, r.PatientId, null, 20, "group", at.AddSeconds(1)), 25);
+        var voided = await FinalizedNgAsync(r.S, r.EncounterId, r.PatientId, null, 40, "individual", at.AddSeconds(2));
         await VoidNgAsync(r, voided);
 
         var state = await SendMdOkAsync(r.R);
@@ -49,7 +53,7 @@ public sealed class Issue543NutritionSendTests : Issue543Base
         var expected = new[]
         {
             new NutritionItemRow(1, Guid.Parse(withRequest.RecordId), Guid.Parse(withRequest.VersionId), 1, at, 30, "individual", Guid.Parse(r.RequestId!), dietitianStaff.StaffId),
-            new NutritionItemRow(2, Guid.Parse(corrected.RecordId), Guid.Parse(corrected.VersionId), 2, at.AddMinutes(10), 25, "group", null, dietitianStaff.StaffId),
+            new NutritionItemRow(2, Guid.Parse(corrected.RecordId), Guid.Parse(corrected.VersionId), 2, at.AddSeconds(1), 25, "group", null, dietitianStaff.StaffId),
         };
         Assert.True(expected.SequenceEqual(rows), $"栄養指導の明細が違う。\n期待：{string.Join("\n", expected)}\n実際：{string.Join("\n", rows)}");
         // 不変条件：送った明細の版の集まり＝送った時点の CurrentVersions（医師の記録の版・取消した記録・訂正前の版を含まない）
