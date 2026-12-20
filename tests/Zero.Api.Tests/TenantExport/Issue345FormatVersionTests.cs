@@ -82,6 +82,29 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         });
     }
 
+    /// <summary>版23で処方の行に足した投与総量の項目（#911、prescription-slips.md 13節）。</summary>
+    internal static readonly string[] LineTotalFields = ["totalAmount", "totalUnit", "totalUnitDecimals"];
+
+    /// <summary>
+    /// 今の書き出しを、版22の形（処方の行の投与総量の3項目がない。#911 より前）に直す。古い版を名乗りながら新しい項目を持つ書き出しは拒まれるので、
+    /// 除いてから版を下げる（prescription-slips.md 13節。#911 の PR で足した）。
+    /// </summary>
+    internal static void MakeVersion22(string folder)
+    {
+        if (File.Exists(Path.Combine(folder, "orders/prescription_line.ndjson")))
+        {
+            Rewrite(folder, "orders/prescription_line.ndjson", rows =>
+            {
+                foreach (var row in rows)
+                    foreach (var field in LineTotalFields)
+                        row.Remove(field);
+                return rows;
+            });
+        }
+
+        RewriteManifest(folder, m => m["formatVersion"] = 22);
+    }
+
     /// <summary>版22で足した栄養指導の記録の既読・取消の確かめと、依頼の取消の確かめのファイル（#538、nutrition-records.md 10節）。</summary>
     internal static readonly string[] NutritionRecordFiles =
     [
@@ -95,6 +118,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     /// </summary>
     internal static void MakeVersion21(string folder)
     {
+        MakeVersion22(folder);
         foreach (var path in NutritionRecordFiles)
             File.Delete(Path.Combine(folder, path));
         foreach (var (file, fields) in new[]
