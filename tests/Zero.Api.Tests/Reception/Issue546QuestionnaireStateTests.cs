@@ -212,7 +212,8 @@ public sealed class Issue546QuestionnaireStateTests : Issue546QuestionnaireTestB
         var results = await Task.WhenAll(
             UnlinkAsync(w.Clerk, q, w.P1.PatientId, w.P1.EncounterId, 1, requestId: id),
             UnlinkAsync(w.Clerk, q, w.P1.PatientId, w.P1.EncounterId, 1, requestId: id));
-        Assert.Equal([HttpStatusCode.Created, HttpStatusCode.OK], results.Select(r => r.StatusCode).Order().ToArray());
+        // Order() は列挙の値の順（OK=200 が Created=201 より前）に並べるので、期待も同じ順に書く
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Created], results.Select(r => r.StatusCode).Order().ToArray());
         Assert.Equal(1L, await CountAdminAsync("SELECT count(*) FROM reception.questionnaire_unlink WHERE questionnaire_id = @q", ("q", Guid.Parse(q))));
     }
 
@@ -537,6 +538,7 @@ public sealed class Issue546QuestionnaireStateTests : Issue546QuestionnaireTestB
 
         var denials = await DenialsAsync(w.Tenant);
         var otherSession = NewBrowser();
+        Clock.Advance(TimeSpan.FromSeconds(31)); // 同じワンタイムコードを使い回さない（使い回しはログインで拒まれる。Issue245RecordsAcceptanceTests と同じ）。印の寿命よりずっと短い
         Assert.Equal(HttpStatusCode.OK, (await otherSession.LoginAsync(w.S.PhysicianStaff.User, Clock.GetUtcNow())).StatusCode);
         var tampered = token[..^2] + (token[^2] == 'A' ? "BB" : "AA");
         var refused = new[]
