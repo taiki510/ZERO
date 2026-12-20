@@ -46,6 +46,7 @@ namespace Zero.Modules.Reception.Migrations
                         OR (standard_kind IN ('chief_complaint','onset') AND kind = 'text')
                         OR (standard_kind IN ('current_medications','allergies') AND kind = 'presence')),
                     CONSTRAINT ux_questionnaire_item_code UNIQUE (tenant_id, code),
+                    CONSTRAINT ux_questionnaire_item_tenant_id UNIQUE (tenant_id, id),
                     CONSTRAINT ux_questionnaire_item_kind UNIQUE (tenant_id, id, kind)
                 );
                 CREATE UNIQUE INDEX ux_questionnaire_item_active_standard ON reception.questionnaire_item (tenant_id, standard_kind) WHERE active AND standard_kind IS NOT NULL;
@@ -53,7 +54,7 @@ namespace Zero.Modules.Reception.Migrations
                 CREATE TABLE reception.questionnaire_item_change (
                     id uuid NOT NULL PRIMARY KEY,
                     tenant_id uuid NOT NULL,
-                    item_id uuid NOT NULL REFERENCES reception.questionnaire_item (id) ON DELETE RESTRICT,
+                    item_id uuid NOT NULL,
                     kind text NOT NULL CONSTRAINT ck_questionnaire_item_change_kind CHECK (kind IN ('created','updated')),
                     name text NOT NULL,
                     display_order integer NOT NULL,
@@ -61,7 +62,9 @@ namespace Zero.Modules.Reception.Migrations
                     revision integer NOT NULL,
                     changed_by uuid NOT NULL,
                     changed_at timestamptz NOT NULL DEFAULT now(),
-                    CONSTRAINT ux_questionnaire_item_change_revision UNIQUE (tenant_id, item_id, revision)
+                    CONSTRAINT ux_questionnaire_item_change_revision UNIQUE (tenant_id, item_id, revision),
+                    -- 外部キーは医療機関を含める（別の医療機関の項目を指せない。tenant-isolation.md 4.3節、TenantCatalogTests）
+                    CONSTRAINT fk_questionnaire_item_change_item FOREIGN KEY (tenant_id, item_id) REFERENCES reception.questionnaire_item (tenant_id, id) ON DELETE RESTRICT
                 );
 
                 CREATE TABLE reception.questionnaire (
