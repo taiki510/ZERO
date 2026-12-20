@@ -151,6 +151,10 @@ check "フックの上限（require-verify.sh の hook_timeout）が、settings.
   '[[ -n "$ht" && "$st_to" == "$ht" && "$sst_to" == "$ht" && "$def_to" == "$ht " ]]'
 check "枠を取った後の見込み（heavy_reserve）が、CIのバックエンドのジョブの上限より長く、待ちに使える時間が残る" \
   '[[ -n "$hr" && -n "$ci_backend" ]] && (( hr > ci_backend * 60 && ht - hr - 60 > 0 ))'
+# 時間切れの記録の手順（#946）が使う上限の値が、ジョブの timeout-minutes と一致する（推奨 R1：別々に直し忘れない）
+ci_summary_to="$(grep -E '^ +ZERO_JOB_TIMEOUT_MINUTES: *' "$src/.github/workflows/ci.yml" | sed -E 's/^ +ZERO_JOB_TIMEOUT_MINUTES: *//' | sort -u | tr '\n' ' ')"
+check "ci.yml の時間切れの記録の上限（ZERO_JOB_TIMEOUT_MINUTES）が、バックエンドのジョブの timeout-minutes と一致する" \
+  '[[ -n "$ci_backend" && "$ci_summary_to" == "$ci_backend " ]]'
 
 V="$T/rv-repo"
 git init -q "$V" && mkdir -p "$V/scripts" || exit 1
