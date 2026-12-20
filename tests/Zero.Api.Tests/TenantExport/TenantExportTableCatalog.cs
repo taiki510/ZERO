@@ -200,6 +200,8 @@ internal static class TenantExportTableCatalog
         ["billing_link.submission_drug_item"] = Same("billing_link.submission_drug_item"),
         ["billing_link.submission_drug_item_timing"] = Same("billing_link.submission_drug_item_timing"),
         ["billing_link.submission_disease_item"] = Same("billing_link.submission_disease_item"),
+        ["billing_link.submission_lab_item"] = Same("billing_link.submission_lab_item"), // #543（形の版23）
+        ["billing_link.submission_nutrition_item"] = Same("billing_link.submission_nutrition_item"), // #543（形の版23）
         ["billing_link.visit_link"] = Same("billing_link.visit_link"),
         ["billing_link.awaiting_billing_mark"] = Same("billing_link.awaiting_billing_mark"),
         ["billing_link.manual_resolution"] = Same("billing_link.manual_resolution"),
