@@ -72,6 +72,22 @@ internal static class DatabasePrivilegeRules
             // 同じく確定版だけ（保存期間は M5 の要求で決める）。
             ["reception.setting_change"] = ["finalized"],
 
+            // 問診の取り込みと確認（#546、docs/specs/questionnaire-intake.md 5.0、移行 20261218100000_QuestionnaireIntake）。問診・変更・結び付け・外した記録・回答の版・
+            // 回答・画像・画像の中身・画像の取り下げ・確認は追記だけ（SELECT・INSERT だけ）で、確定版・保存期間あり。
+            // 項目の一覧（questionnaire_item）と今の変更の番号（questionnaire_state）は UPDATE まで与える「その他」なので載せない（書き換えさせない列はトリガーが拒む）。
+            // DatabasePrivilegeManifest.Tables の問診の13表の行と同じ。
+            ["reception.questionnaire_item_change"] = ["finalized", "retention"],
+            ["reception.questionnaire"] = ["finalized", "retention"],
+            ["reception.questionnaire_change"] = ["finalized", "retention"],
+            ["reception.questionnaire_link"] = ["finalized", "retention"],
+            ["reception.questionnaire_unlink"] = ["finalized", "retention"],
+            ["reception.questionnaire_entry_version"] = ["finalized", "retention"],
+            ["reception.questionnaire_answer"] = ["finalized", "retention"],
+            ["reception.questionnaire_image"] = ["finalized", "retention"],
+            ["reception.questionnaire_image_content"] = ["finalized", "retention"],
+            ["reception.questionnaire_image_removal"] = ["finalized", "retention"],
+            ["reception.questionnaire_confirmation"] = ["finalized", "retention"],
+
             // 診療録の記録・下書き・確定した版（#245、docs/specs/visit-flow.md 5.2節、ADR-0024）。記録と確定した版は追記だけ（REQ-320 の3）。
             // 下書きは書き換えるが消させない。
             ["records.clinical_record"] = ["finalized", "retention"],
