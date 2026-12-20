@@ -151,7 +151,7 @@ public sealed class Issue421PrescriptionDatabaseTests : OrdersTestBase
             Assert.False((bool)(await ScalarAdminAsync($"SELECT has_any_column_privilege('zero_app_login', 'orders.{table}', 'UPDATE')"))!, $"{table} の列の UPDATE");
         }
 
-        foreach (var table in new[] { "master_release", "master_current", "drug", "drug_unit", "usage" })
+        foreach (var table in new[] { "master_release", "master_current", "drug", "drug_unit", "drug_total_unit", "usage" }) // drug_total_unit は #911
         {
             foreach (var privilege in new[] { "INSERT", "UPDATE", "DELETE", "TRUNCATE" })
                 Assert.False((bool)(await ScalarAdminAsync($"SELECT has_table_privilege('zero_app_login', 'orders.{table}', '{privilege}')"))!, $"{table} {privilege}");

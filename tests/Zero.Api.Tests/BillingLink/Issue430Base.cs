@@ -65,12 +65,14 @@ public abstract class Issue430Base : Issue429Base
     /// ZXT001 架空薬A錠 250（錠・小数1桁、含量 250mg/錠、請求用コード 990000011）、ZXN001 架空薬N錠（含量なし、990000029）、
     /// ZXI001 架空インスリン注（単位・小数0桁、注射、990000037）、ZXC001 架空薬C錠（請求用コードなし＝NULL）。用法 ZU0103・ZU0101・ZU0900 は 2026.12.2 と同じ。
     /// 同じ医療機関でもう一度呼んでも行は増えない（同じ中身の読み込み直し）。
+    /// #911 から、注射の行（ZXI001）は投与総量がないと確定できない。2026.12.3 には投与総量の単位がないので、上の4つの薬と用法を同じ中身で写し、
+    /// ZXI001 に投与総量の単位（キット・小数0桁）を足した 2026.12.4 を読み込む。
     /// </summary>
     protected async Task<Masters> SeedMastersAsync(TestTenant tenant)
     {
         await Zero.Modules.Orders.OrdersModule.LoadMasterAsync(Root.Database.OwnerConnectionString, new TenantId(tenant.Id),
-            TenantExport.TenantExportTestBase.CatalogMasterJson(TenantExport.TenantExportTestBase.CatalogDrugVersion3), Ct);
-        var release = await TenantExport.TenantExportTestBase.CatalogReleaseOfAsync(Root.Database, tenant.Id, TenantExport.TenantExportTestBase.CatalogDrugVersion3);
+            TenantExport.TenantExportTestBase.CatalogMasterJson(TenantExport.TenantExportTestBase.CatalogTotalVersion), Ct);
+        var release = await TenantExport.TenantExportTestBase.CatalogReleaseOfAsync(Root.Database, tenant.Id, TenantExport.TenantExportTestBase.CatalogTotalVersion);
         return new Masters(release.DrugRelease, release.UsageRelease);
     }
 
@@ -114,8 +116,13 @@ public abstract class Issue430Base : Issue429Base
     /// <summary>1回量 250mg・成分量、1日3回、14日。送る量は1日量 3錠（DailyFromOnce の後に ProductFromIngredient）。</summary>
     protected static JsonObject IngredientOnceLine(Masters m, int lineNo = 1) => Line(m, lineNo, DrugA, Uniform("250", "mg", "once", "ingredient"), Tid, "14");
 
-    /// <summary>インスリンの時点ごとの量 朝4・昼6・夕8単位、14日。時点ごとのまま送る（足して1日量にしない）。</summary>
-    protected static JsonObject TimedLine(Masters m, int lineNo = 1) => Line(m, lineNo, DrugInsulin, PerTiming(("morning", "4"), ("noon", "6"), ("evening", "8")), Tid, "14");
+    /// <summary>インスリンの時点ごとの量 朝4・昼6・夕8単位、14日、投与総量 1キット（#911）。時点ごとのまま送る（足して1日量にしない）。</summary>
+    protected static JsonObject TimedLine(Masters m, int lineNo = 1)
+    {
+        var line = Line(m, lineNo, DrugInsulin, PerTiming(("morning", "4"), ("noon", "6"), ("evening", "8")), Tid, "14");
+        line["total"] = new JsonObject { ["amount"] = "1", ["unit"] = "kit" };
+        return line;
+    }
 
     /// <summary>頓用 1回量 1錠、5回。送る量は1回量 1錠（変換なし）。</summary>
     protected static JsonObject PrnLine(Masters m, int lineNo = 1) => Line(m, lineNo, DrugA, Uniform("1"), Prn, "5", "times");

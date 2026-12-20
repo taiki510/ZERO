@@ -8,7 +8,7 @@ namespace Zero.Api.Tests.Orders;
 
 /// <summary>
 /// 注射・外用の投与総量を処方に入れ、確定で揃っていることを求める（#911、M3-12b、リスクA）の受入試験のうち、API で確かめるもの。
-/// 実装より先に qa が、実装者とは独立に書いた。実装前なので Status=Pending（実装の PR で外す）。
+/// 実装より先に qa が、実装者とは独立に書いた。
 /// 受入条件（設計メモ docs/specs/prescription-slips.md）：
 /// PS-43（投与総量の単位でない単位・桁を超える値・片方だけの投与総量の行が API で 400。内服に入れると拒む。注射・外用の行は投与総量がないと揃わず確定が 400。写すと投与総量も写る）、
 /// PS-16 の処方の側（注射・外用の薬の行に投与総量がない処方は確定で止まる。行の版によらない。止まった古い版の処方は、訂正で今の版の薬を選び直して投与総量を入れると確定できる）、
@@ -17,7 +17,6 @@ namespace Zero.Api.Tests.Orders;
 /// DB の守りは Issue911TotalQuantityDatabaseTests、マスタの読み込みは Issue911TotalUnitMasterTests、書き出しは TenantExport/Issue911TotalQuantityExportTests、
 /// 順番を入れ替えても成り立つことは Issue911TotalQuantityOrderIndependenceTests。推測した点は <see cref="Issue911TotalQuantityTestBase"/> の T1〜T6。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "911")]
 public sealed class Issue911TotalQuantityAcceptanceTests : Issue911TotalQuantityTestBase
 {

@@ -49,6 +49,12 @@ export type Dose =
 
 export type Availability = 'ok' | 'drug-unavailable' | 'usage-unavailable' | 'release-outdated'
 
+/** 投与総量の単位（マスタの totalUnits の1つ。#911、prescription-slips.md 5.2）。 */
+export type TotalUnit = { readonly code: string; readonly label: string; readonly decimals: number }
+
+/** 行の投与総量（製剤の数。prescription-slips.md 3.4・7.6）。 */
+export type LineTotal = { readonly amount: string; readonly unit: string; readonly unitLabel: string }
+
 export type RxLine = {
   readonly lineNo: number
   readonly drugReleaseId: string
@@ -64,6 +70,12 @@ export type RxLine = {
   readonly duration: { readonly kind: 'days' | 'times'; readonly value: string } | null
   readonly note: string
   readonly availability: Availability | null
+  /** 投与総量（ないときは null）。 */
+  readonly total: LineTotal | null
+  /** この行の薬（行の版）が投与総量を要るか（注射・外用）。 */
+  readonly totalRequired: boolean
+  /** 行の版のこの薬の投与総量の単位（選べるもの）。 */
+  readonly totalUnits: readonly TotalUnit[]
 }
 
 /** review の1つの量（換算できたもの・入れたもの）か、変換できない理由。 */
@@ -79,6 +91,11 @@ export type ReviewLine = {
   readonly ingredient: ReviewQuantity
   readonly noteHasQuantity: boolean
   readonly blocking: readonly string[]
+  /** 投与総量（確定前の確認の「投与総量」の列。比べ・計算はしない。prescription-slips.md 17.11）。 */
+  readonly total: { readonly amount: string; readonly unitLabel: string } | null
+  readonly totalRequired: boolean
+  /** 投与総量が要るのにないときの理由（not-entered・reselect-current-drug・master-update-required）。 */
+  readonly totalQuantityCause: string | null
 }
 
 export type CopiedFrom = {
@@ -151,6 +168,17 @@ function dose(value: unknown): Dose | null {
   throw new UnexpectedResponseError('量の形が違います')
 }
 
+function totalUnits(value: unknown): TotalUnit[] {
+  if (value === null || value === undefined) return []
+  return list(value).map((u) => ({ code: str(rec(u).code, '投与総量の単位'), label: str(rec(u).label, '投与総量の単位'), decimals: num(rec(u).decimals, '桁') }))
+}
+
+function lineTotal(value: unknown): LineTotal | null {
+  if (value === null || value === undefined) return null
+  const r = rec(value)
+  return { amount: str(r.amount, '投与総量'), unit: str(r.unit, '投与総量の単位'), unitLabel: str(r.unitLabel, '投与総量の単位') }
+}
+
 function availability(value: unknown): Availability | null {
   if (value === 'ok' || value === 'drug-unavailable' || value === 'usage-unavailable' || value === 'release-outdated') return value
   return null
@@ -174,6 +202,9 @@ export function parseRxLine(value: unknown): RxLine {
     duration: duration === null ? null : { kind: duration.kind === 'times' ? 'times' : 'days', value: str(duration.value, '日数') },
     note: str(r.note, '補足'),
     availability: availability(r.availability),
+    total: lineTotal(r.total),
+    totalRequired: r.totalRequired === true,
+    totalUnits: totalUnits(r.totalUnits),
   }
 }
 
@@ -202,6 +233,9 @@ export function parseReview(value: unknown): ReviewLine[] {
       ingredient: quantity(r.ingredient),
       noteHasQuantity: r.noteHasQuantity === true,
       blocking: list(r.blocking).map((b) => str(b, '止める理由')),
+      total: r.total === null || r.total === undefined ? null : { amount: str(rec(r.total).amount, '投与総量'), unitLabel: str(rec(r.total).unitLabel, '投与総量の単位') },
+      totalRequired: r.totalRequired === true,
+      totalQuantityCause: optStr(r.totalQuantityCause),
     }
   })
 }
@@ -274,6 +308,9 @@ export type Drug = {
   readonly strength: { readonly amount: string; readonly unit: string } | null
   readonly route: string
   readonly units: readonly DrugUnit[]
+  /** 投与総量が要る薬か（注射・外用）と、その単位（#911）。 */
+  readonly totalRequired: boolean
+  readonly totalUnits: readonly TotalUnit[]
 }
 export type Usage = {
   readonly releaseId: string
@@ -300,6 +337,8 @@ function parseDrugs(value: unknown): Drug[] {
       strength: strength === null ? null : { amount: str(strength.amount, '含量'), unit: str(strength.unit, '含量の単位') },
       route: str(r.route, '経路'),
       units: list(r.units).map((u) => ({ code: str(rec(u).code, '単位'), label: str(rec(u).label, '単位'), substance: substance(rec(u).substance), decimals: num(rec(u).decimals, '桁') })),
+      totalRequired: r.totalRequired === true,
+      totalUnits: totalUnits(r.totalUnits),
     }
   })
 }
@@ -329,6 +368,8 @@ export type SaveLine = {
   usageCode?: string
   duration?: { kind: 'days' | 'times'; value: string }
   note: string
+  /** 投与総量（注射・外用の行だけ。入れていなければ送らない）。 */
+  total?: { amount: string; unit: string }
 }
 
 export type SaveResult = {

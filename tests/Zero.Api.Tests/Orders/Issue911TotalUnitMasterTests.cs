@@ -8,7 +8,7 @@ using Zero.Modules.Orders;
 namespace Zero.Api.Tests.Orders;
 
 /// <summary>
-/// 投与総量の単位のマスタ（#911、M3-12b、リスクA）の読み込みの受入試験。実装より先に qa が、実装者とは独立に書いた。実装前なので Status=Pending。
+/// 投与総量の単位のマスタ（#911、M3-12b、リスクA）の読み込みの受入試験。実装より先に qa が、実装者とは独立に書いた。
 /// 受入条件（docs/specs/prescription-slips.md）：
 /// PS-38（マスタの新しい版のファイルで、注射・外用の薬に totalUnits がないものは読み込みが master-total-units-missing で拒まれる。今の版（2026.12.1〜.3）の読み込み直しは拒まれない。3.4 の R6）、
 /// PS-41（マスタの新しい版（totalUnits あり）を読み込め、今の版の読み込み直しが要約値の違いで止まらない＝今の版の要約値が変わっていない）、
@@ -21,7 +21,6 @@ namespace Zero.Api.Tests.Orders;
 /// M2 「新しい版」はファイルの version の値で決まり、2026.12.1〜.3 より後の版（2026.12.9・2026.12.10・2027.1.1）はどれも対象。文字列の大小で比べる実装は 2026.12.10 を古い版と取り違えるので、それも当てる。
 /// M3 2026.12.4 の外用の薬の符号は設計メモにないので、版の中の route = 'external' の行から探す。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "911")]
 public sealed class Issue911TotalUnitMasterTests : OrdersTestBase
 {

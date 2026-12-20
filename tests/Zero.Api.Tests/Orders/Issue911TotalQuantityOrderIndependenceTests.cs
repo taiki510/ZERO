@@ -8,7 +8,7 @@ namespace Zero.Api.Tests.Orders;
 
 /// <summary>
 /// 投与総量（#911、M3-12b、リスクA）の主な防御が、操作の順番を乱数（種を固定）で入れ替えても成り立つことの試験
-/// （docs/process/design-and-verification.md の 3.5）。実装より先に qa が、実装者とは独立に書いた。実装前なので Status=Pending。
+/// （docs/process/design-and-verification.md の 3.5）。実装より先に qa が、実装者とは独立に書いた。
 /// 同じ読みの患者 P1・P1'（Person(1)・Person(2)）の受付を2つ開き、作成・写す・保存（正しい投与総量・投与総量なし・取り違えた単位・桁を超える値・内服に投与総量）・確定・
 /// 訂正の作成と、相手の患者・受付を名指しした操作、今の版の切り替え（同じ内容の2つの版の間）を、固定の種で並べて流す。毎回の操作の後に確かめる不変条件：
 ///  I1 確定した版の行のうち、投与経路が注射・外用の薬の行は、どれも投与総量を持つ（PS-16 の処方の側・PS-43。3.4 の「要る」の判定は行の版によらない）。
@@ -19,7 +19,6 @@ namespace Zero.Api.Tests.Orders;
 ///  I6 取り違えた単位・桁を超える値・内服の投与総量を含む保存は 400 で、正しい行だけの保存は 200（順番によらず同じ答え）。
 /// 落ちたら種と操作の列（操作の種類・どちらの受付か・行の種類。氏名などの値は出さない）を出す。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "911")]
 public sealed class Issue911TotalQuantityOrderIndependenceTests : Issue911TotalQuantityTestBase
 {

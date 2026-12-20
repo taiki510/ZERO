@@ -3,7 +3,7 @@ using Npgsql;
 namespace Zero.Api.Tests.Orders;
 
 /// <summary>
-/// 投与総量（#911、M3-12b、リスクA）の DB の守りの受入試験。実装より先に qa が、実装者とは独立に書いた。実装前なので Status=Pending。
+/// 投与総量（#911、M3-12b、リスクA）の DB の守りの受入試験。実装より先に qa が、実装者とは独立に書いた。
 /// 受入条件（docs/specs/prescription-slips.md）：
 /// PS-43 の DB の側（投与総量の単位でない単位・桁を超える値・片方だけの投与総量の行・内服の薬の投与総量を、実行用の接続の直接の INSERT でも拒む。5.3 の CHECK と外部キー）、
 /// PS-41 の DB の側（orders.drug_total_unit の UPDATE・DELETE・TRUNCATE が所有者でも拒まれる。5.1・5.2）、
@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Orders;
 /// PostgreSQL は NOT NULL・CHECK → 一意 → 外部キーの順に確かめる（lessons の「試験」）ので、CHECK に当たる行は外部キーを満たす値で作ってある。
 /// 推測した点：5.3 の CHECK 「揃っているか、すべてないか」の名前は照らさない（SQLSTATE だけを見る）。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "911")]
 public sealed class Issue911TotalQuantityDatabaseTests : Issue911TotalQuantityTestBase
 {

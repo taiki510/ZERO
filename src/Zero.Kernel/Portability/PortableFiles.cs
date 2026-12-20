@@ -290,11 +290,12 @@ public sealed class PortableFolderReader : IPortableReader
     /// 22：栄養指導の記録（records/clinical_record.ndjson の nutritionRequestId・nutritionRequestedBy、record_draft・record_version の guidanceMinutes・guidanceForm、
     /// records/nutrition_record_read.ndjson・records/nutrition_record_void_ack.ndjson・orders/nutrition_request_cancellation_ack.ndjson）を足した
     /// （#538、nutrition-records.md 10節、tenant-export.md 23節。はじめ版21で作ったが、#545 が先に版21を使ったので、その次）。
+    /// 23：処方の行の投与総量（orders/prescription_line.ndjson の totalAmount・totalUnit・totalUnitDecimals）を足した（#911、prescription-slips.md 13節）。
     /// </summary>
-    public const int CurrentVersion = 22;
+    public const int CurrentVersion = 23;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);

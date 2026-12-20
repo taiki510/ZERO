@@ -1,5 +1,6 @@
 using System.Net;
 using System.Reflection;
+using System.Text.Json.Nodes;
 
 namespace Zero.Api.Tests.BillingLink;
 
@@ -288,22 +289,30 @@ public sealed class Issue430SendTests : Issue430Base
     [Fact]
     [Trait("Req", "REQ-501-8")]
     [Trait("Hazard", "HZ-111")]
-    public async Task MD03_a_prn_usage_line_with_a_daily_dose_is_409_dose_not_convertible_and_nothing_is_written_nor_sent()
+    public async Task MD03_a_prn_usage_line_with_a_daily_dose_is_refused_when_saved_400_as_needed_requires_once_and_never_reaches_the_send()
     {
-        // 頓用（1日の回数がない用法）の行に1日量（per=daily）が入っている。1回量にも製剤量にも直せないので、変換できる行（1行目）があっても受付ごと送らない。
-        // 処方の保存・確定がこの形を拒むなら、ReadyAsync の準備で落ちる：その場合は、この試験を保存・確定側の拒否の試験に置き換える。
-        var r = await ReadyAsync(prescriptions: m => [[OnceLine(m, 1), Line(m, 2, DrugA, Uniform("3", "tablet", "daily"), Prn, "5", "times")]]);
-        var before = await MdWrittenAsync(r.S.Tenant);
+        // 頓用（1日の回数がない用法）の行に1日量（per=daily）が入っている。1回量にも製剤量にも直せない。
+        // #911（prescription-slips.md 3.5）から、処方の保存がこの形を 400 as-needed-requires-once で拒むので、前の注のとおり、送信の 409 の試験を保存側の拒否の試験に置き換えた。
+        // 変換できない行の送信の 409 dose-not-convertible は、ほかの MD03（NotConvertibleLine）が引き続き確かめる。
+        var r = await ReadyAsync(link: false, finalizeRecord: false); // 記録の確定の前（処方を足せる）。来院の送信もしない
+        var created = await r.S.Physician.PostAsync($"{Enc}/{r.EncounterId}/prescriptions", new JsonObject { ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = r.PatientId });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var draft = (await JsonOf(created))!;
 
-        var body = await AssertStatusAsync(await SendMdAsync(r), HttpStatusCode.Conflict, "dose-not-convertible");
+        var saved = await r.S.Physician.SendAsync(HttpMethod.Put, $"/api/prescriptions/{(string)draft["prescriptionId"]!}/draft", new JsonObject
+        {
+            ["patientId"] = r.PatientId,
+            ["encounterId"] = r.EncounterId,
+            ["expectedRevision"] = (int)draft["revision"]!,
+            ["dispensing"] = "outside",
+            ["lines"] = new JsonArray(Line(r.M, 1, DrugA, Uniform("3", "tablet", "daily"), Prn, "5", "times")),
+        });
 
-        Assert.Equal(before, await MdWrittenAsync(r.S.Tenant));
+        Assert.Equal(HttpStatusCode.BadRequest, saved.StatusCode);
+        var errors = (await JsonOf(saved))!["errors"]!.AsArray();
+        Assert.Contains(errors, e => (string?)e!["code"] == "as-needed-requires-once" && (int?)e["lineNo"] == 1 && (string?)e["field"] == "dose.per");
         Assert.Equal(0, await MdSubmissionsAsync(r.S.Tenant));
         Assert.Empty(Md().Received(r.S.Tenant.Id));
-        Assert.Equal(0, _calls["FindMedicalDataAsync"]);
-        Assert.Equal(0, _calls["SubmitMedicalDataAsync"]);
-        var lines = body!["lines"]?.AsArray() ?? throw new Xunit.Sdk.XunitException($"本文に lines がない（推測 (3)）：{body.ToJsonString()}");
-        Assert.Equal(2, (int?)Assert.Single(lines)!["lineNo"]);
     }
 
     [Fact]

@@ -4,14 +4,13 @@ using Zero.Api.Tests.Auth;
 namespace Zero.Api.Tests.DevApp;
 
 /// <summary>
-/// 3.4 の申し送り（臨床安全の R9。#911、M3-12b の受入条件）：2026.12.4 の単位の一覧を配布物に入れ、起動時に読み込む。実装より先に qa が書いた。実装前なので Status=Pending。
+/// 3.4 の申し送り（臨床安全の R9。#911、M3-12b の受入条件）：2026.12.4 の単位の一覧を配布物に入れ、起動時に読み込む。実装より先に qa が書いた。
 /// 今、マスタを医療機関に読み込む起動の道は開発の種まき（--seed-dev-data。DevelopmentSeed → OrdersModule.SeedDevelopmentMastersAsync）だけで、
 /// 本物のマスタの読み込みのコマンドは M4 の前（prescriptions.md 3.2・OQ-09）。そこで、種まきの後に、医療機関の今の医薬品の版が 2026.12.4 で、
 /// 架空インスリン注に投与総量の単位（キット）があること（＝注射の処方を確定できる状態）を確かめる。
 /// 推測した点：種まきは 2026.12.4 を医薬品・用法の今の版にする（今の種まきが 2026.12.2 を今の版にしているのと同じ形）。
 /// 読み込まれていないときの応答（「マスタの更新が要る」と見分けられる）は Orders/Issue911TotalQuantityAcceptanceTests の PS16_R9 の試験。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "911")]
 public sealed class Issue911DevelopmentSeedTotalUnitTests : AuthTestBase
 {

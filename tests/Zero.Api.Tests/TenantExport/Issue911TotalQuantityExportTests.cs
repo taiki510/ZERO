@@ -7,7 +7,7 @@ namespace Zero.Api.Tests.TenantExport;
 /// 投与総量を書き出し・取り込みに入れる（#911、M3-12b、リスクA。設計メモ docs/specs/prescription-slips.md の 13節のうち「orders.prescription_line に
 /// totalAmount・totalUnit・totalUnitDecimals を足す。形の版を1つ上げる。古い版の書き出しは投与総量なしとして取り込む」と、
 /// 「元の入口（API）が境界でかける検査を取り込みでも同じ関数でかける：投与総量の桁と単位（行の外部キーと同じ確かめ）」）の受入試験。
-/// 実装より先に qa が、実装者とは独立に書いた。実装前なので Status=Pending。
+/// 実装より先に qa が、実装者とは独立に書いた。
 ///
 /// 実装の型はまだないので、運用者の手順（--export-tenant / --import-tenant）・HTTP の API・DB の表・書き出しのファイルだけを使う。
 /// マスタは埋め込みの目録の 2026.12.4（#911 の実装で足す）を <see cref="TenantExportTestBase.LoadCatalogMasterAsync"/> で読み込む。
@@ -21,7 +21,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// </list>
 /// 架空のデータだけを使う。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "911")]
 public sealed class Issue911TotalQuantityExportTests : TenantExportTestBase
 {
