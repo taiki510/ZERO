@@ -2179,4 +2179,4 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 **古い版**：版22以下の書き出しには明細のファイルも件数・写しの項目もなく、明細を0件、件数・写しを NULL（#543 より前の行）として読む。版22以下を名乗りながら新しいファイル・項目を持つ書き出しは拒む。
 
-**試験**：往復と細工の18通り（`Issue543ExportTests`。テスト担当が書いた）、往復の目録と項目（`BillingLinkExportCatalog`）、版を下げる補助 `Issue345FormatVersionTests.MakeVersion22`。
+**試験**：往復と細工の18通り（`Issue543ExportTests`。テスト担当が書いた）、往復の目録と項目（`BillingLinkExportCatalog`）、版を下げる補助 `Issue345FormatVersionTests.MakeVersion22`。会計連携の全部の表に行がある場面での往復（`Issue433BillingLinkExportTests` の往復の試験。場面の受理した受付に当日の検査の指示と栄養指導の記録を置き、2つの明細と「直した」の写しの行を持たせる。版を下げる試験の場面には置かない）。

@@ -151,7 +151,7 @@ public sealed class Issue539NextVisitGuideExportTests : TenantExportTestBase
         var (target, folder) = await RoundTripAsync(sc.Tenant);
 
         AssertSnapshotsEqual(before, await GuideSnapshotAsync(target.Database, sc.Tenant.Id), "次回の目安の往復：");
-        Assert.Equal(PreviousFormatVersion + 4, (int?)ManifestOf(folder)["formatVersion"]); // 目安は版19で足し、#910（医療機関の届け出た情報）が版20に、#545（手での戻しと受付の設定）が版21に、#538（栄養指導の記録）が版22に上げた（それぞれの PR で合わせた）
+        Assert.Equal(PreviousFormatVersion + 5, (int?)ManifestOf(folder)["formatVersion"]); // 目安は版19で足し、#910（医療機関の届け出た情報）が版20に、#545（手での戻しと受付の設定）が版21に、#538（栄養指導の記録）が版22に、#543（会計連携の検査・栄養指導の明細）が版23に上げた（それぞれの PR で合わせた）
         Assert.Equal(3, RowsOf(folder, GuideFile).Count);
         Assert.Equal(7, RowsOf(folder, VersionFile).Count);
         // 取り込んだ後も、目安の患者・診療日は受付の患者・診療日と同じ（5.3 の1）
