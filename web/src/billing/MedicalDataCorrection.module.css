@@ -32,3 +32,8 @@
 .note {
   color: var(--zero-color-text-muted);
 }
+
+/* 確かめの窓の「対象の受付」「レセコンの受付」の行（窓D5 の受付の行と同じく、行の間を詰める）。 */
+.line {
+  margin: 0;
+}

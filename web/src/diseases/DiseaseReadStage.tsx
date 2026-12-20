@@ -16,6 +16,8 @@ type Props = {
   encounterId: string
   /** 開いている患者（見出しに書く。要求には入れない）。 */
   patient: Pick<PatientDetail, 'patientId' | 'patientNumber' | 'name'>
+  /** 患者を開いたときの理由（前の日の受付など、サーバーが理由を求めるとき。予診の画面と同じ値を渡す。PR #934 のセキュリティ R1・臨床安全 R3）。 */
+  accessReason: string | null
 }
 
 type View = { phase: 'loading' } | { phase: 'failed' } | { phase: 'ok'; rows: readonly CurrentDisease[] }
@@ -25,7 +27,7 @@ export function DiseaseReadStage(props: Props) {
   return <Stage key={`${props.encounterId}:${props.patient.patientId}`} {...props} />
 }
 
-function Stage({ encounterId, patient }: Props) {
+function Stage({ encounterId, patient, accessReason }: Props) {
   const env = useContext(PatientsEnvContext)
   const [view, setView] = useState<View>({ phase: 'loading' })
   const [lastReadAt, setLastReadAt] = useState<number | null>(null)
@@ -54,7 +56,7 @@ function Stage({ encounterId, patient }: Props) {
       else setView({ phase: 'failed' })
     }
     try {
-      const r = await withReadTimeout(fetchCurrentDiseases(encounterId, null))
+      const r = await withReadTimeout(fetchCurrentDiseases(encounterId, accessReason))
       if (!alive.current || mine !== seq.current) return
       if (!r.ok) {
         fail()
@@ -73,7 +75,7 @@ function Stage({ encounterId, patient }: Props) {
       else if (error instanceof ForbiddenError) env.onForbidden()
       fail()
     }
-  }, [encounterId, patient.patientId, env])
+  }, [encounterId, patient.patientId, accessReason, env])
 
   useEffect(() => {
     void (async () => {

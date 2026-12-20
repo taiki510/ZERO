@@ -135,14 +135,22 @@ export type MedicalDataView = {
   readonly awaitingBillingMark: string | null
   /** 今の世代の中途データの送信（削除・レセコンで直した の対象。billing-link-m3.md 12.4・12.5）。 */
   readonly submissionId: string | null
-  /** 送った後に変わった部分（drugs・diseases。billing-link-m3.md 12.3）。変わっていなければ null。 */
-  readonly changedAfterSubmission: { readonly parts: readonly string[] } | null
   /** 今の世代の削除の状態（deleting・deleted・rejected・unknown・still_present・not_delivered）。削除していなければ null。 */
   readonly deletion: string | null
   /** 削除が deleted のとき、送り直しが要るか（送るものがなければ false）。それ以外は null。 */
   readonly resendRequired: boolean | null
   /** 送った後に取消された病名の数（diseases.md 15.7 の4）。画面には数を出さない（14.9）。 */
   readonly cancelledDiseaseCount: number | null
+}
+
+/** 送った後に変わった部分（records・prescriptions・diseases。billing-link-m3.md 12.3 の4）。受付で1つで、来院の状態（state）の側だけに入る。 */
+export type ChangedAfterSubmission = { readonly parts: readonly string[] }
+
+/** 送った後に変わった印を読む（なければ null）。中途データの状態の側には入らない（サーバーは常に null を返す。PR #934 の動作確認 M1）。 */
+export function parseChangedAfterSubmission(value: unknown): ChangedAfterSubmission | null {
+  if (typeof value !== 'object' || value === null) return null
+  const parts = (value as Record<string, unknown>).parts
+  return { parts: Array.isArray(parts) ? parts.filter((x): x is string => typeof x === 'string') : [] }
 }
 
 function deletionStatus(value: unknown): string | null {
@@ -163,10 +171,6 @@ export function parseMedicalDataView(value: unknown): MedicalDataView | null {
     partialRegistered: Array.isArray(r.partialRegistered) ? r.partialRegistered.filter((x): x is string => typeof x === 'string') : [],
     awaitingBillingMark: typeof r.awaitingBillingMark === 'string' ? r.awaitingBillingMark : null,
     submissionId: typeof r.submissionId === 'string' ? r.submissionId : null,
-    changedAfterSubmission:
-      typeof r.changedAfterSubmission === 'object' && r.changedAfterSubmission !== null
-        ? { parts: Array.isArray((r.changedAfterSubmission as Record<string, unknown>).parts) ? ((r.changedAfterSubmission as Record<string, unknown>).parts as unknown[]).filter((x): x is string => typeof x === 'string') : [] }
-        : null,
     deletion: deletionStatus(r.deletion),
     resendRequired: typeof r.resendRequired === 'boolean' ? r.resendRequired : null,
     cancelledDiseaseCount: typeof r.cancelledDiseaseCount === 'number' ? r.cancelledDiseaseCount : null,

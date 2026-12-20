@@ -5,7 +5,7 @@
 import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult, type StaffRef } from '../patients/api'
 import type { PatientId } from '../patients/patientId'
-import { parseBillingView, parseMedicalDataView, type BillingView, type MedicalDataView } from '../reception/api'
+import { parseBillingView, parseChangedAfterSubmission, parseMedicalDataView, type BillingView, type ChangedAfterSubmission, type MedicalDataView } from '../reception/api'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -75,6 +75,8 @@ export type BillingState = BillingView & {
   readonly lastAttempt: Attempt | null
   readonly externalVisitRef: string | null
   readonly serverNow: string
+  /** 送った後に変わった印（受付で1つ。billing-link-m3.md 12.3 の4）。中途データの直しの操作（BL-5）の出し分けに使う。 */
+  readonly changedAfterSubmission?: ChangedAfterSubmission | null
 }
 
 export function parseState(value: unknown): BillingState {
@@ -89,6 +91,7 @@ export function parseState(value: unknown): BillingState {
     lastAttempt: last,
     externalVisitRef: optStr(r.externalVisitRef, 'レセコンの受付'),
     serverNow: str(r.serverNow, 'サーバーの時刻'),
+    changedAfterSubmission: parseChangedAfterSubmission(r.changedAfterSubmission),
   }
 }
 

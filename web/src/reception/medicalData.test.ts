@@ -15,7 +15,7 @@ const base: BillingView = {
 }
 
 function md(status: MedicalDataView['status'], extra: Partial<MedicalDataView> = {}): MedicalDataView {
-  return { status, previousAttemptNotDelivered: false, needsInquiry: status === 'unknown', warningCode: null, partialRegistered: [], awaitingBillingMark: 'not_tried', submissionId: null, changedAfterSubmission: null, deletion: null, resendRequired: null, cancelledDiseaseCount: null, ...extra }
+  return { status, previousAttemptNotDelivered: false, needsInquiry: status === 'unknown', warningCode: null, partialRegistered: [], awaitingBillingMark: 'not_tried', submissionId: null, deletion: null, resendRequired: null, cancelledDiseaseCount: null, ...extra }
 }
 
 const row = (billing: BillingView) => ({ status: 'awaiting_billing' as const, billing })

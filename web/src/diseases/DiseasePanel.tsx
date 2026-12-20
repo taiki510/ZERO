@@ -711,6 +711,8 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     if (c.phase === 'unknown' && c.sentBody !== null) {
       setPendingCancel({ diseaseId: c.diseaseId, body: c.sentBody, displayName: c.preview.phase === 'ok' ? c.preview.data.disease.displayName : '' })
       void loadList()
+      // 開いた行の［取消にする］は押せなくなるので、面D1 の上に残した［取消にできたか確かめる］にフォーカスを置く（UI-7-6。面がそこまでスクロールする。PR #934 の画面 M2）
+      focusOn(`${uid}-cancel-retry`)
       return
     }
     focusOn(cancelButtonId(c.diseaseId))
@@ -906,7 +908,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
       {pendingCancel !== null && (
         <Notice kind="warning">
           <span>{cancelUnknownText}</span>{' '}
-          <Button variant="primary" onClick={() => void postCancel(pendingCancel.diseaseId, pendingCancel.body, pendingCancel.displayName, null)}>
+          <Button id={`${uid}-cancel-retry`} variant="primary" onClick={() => void postCancel(pendingCancel.diseaseId, pendingCancel.body, pendingCancel.displayName, null)}>
             取消にできたか確かめる
           </Button>
         </Notice>
@@ -920,12 +922,13 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
       )}
       {(cancelDone !== null || mixupNotice) && (
         <div className={styles.after}>
+          {/* 完了の知らせは共通部品の Notice（完了。UI-6-9）。フォーカスは知らせの文に置く（14.4。PR #934 の画面 M1） */}
           {cancelDone !== null && (
-            <p>
-              <strong id={`${uid}-done`} tabIndex={-1} role="status">
+            <Notice kind="done">
+              <span id={`${uid}-done`} tabIndex={-1}>
                 {cancelDone}
-              </strong>
-            </p>
+              </span>
+            </Notice>
           )}
           {mixupNotice && <Notice kind="warning">{mixupText}</Notice>}
         </div>

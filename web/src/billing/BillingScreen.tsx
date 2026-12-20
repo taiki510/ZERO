@@ -650,10 +650,12 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
         <MedicalDataCorrection
           encounterId={encounterId}
           patient={patient}
-          encounterStatus={encounter.status}
-          serviceDate={encounter.serviceDate}
+          encounter={encounter}
           md={ledger?.medicalData ?? null}
+          changedAfterSubmission={state.changedAfterSubmission ?? null}
+          externalVisitRef={ledger?.visitLink?.externalVisitRef ?? state.externalVisitRef}
           canOperate={canOperate}
+          busy={busy}
           onUnauthorized={env.onUnauthorized}
           onForbidden={env.onForbidden}
           onReload={reload}

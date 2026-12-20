@@ -1436,7 +1436,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     </div>
                     {can(PERM.diseaseRead) && (
                       <aside className={styles.preinterviewSide} aria-label="右の面（今の病名）">
-                        <DiseaseReadStage key={`disease-read:${preinterview.encounterId}:${opened.token}`} encounterId={preinterview.encounterId} patient={opened.detail} />
+                        <DiseaseReadStage key={`disease-read:${preinterview.encounterId}:${opened.token}`} encounterId={preinterview.encounterId} patient={opened.detail} accessReason={opened.ref.accessReason} />
                       </aside>
                     )}
                   </div>
