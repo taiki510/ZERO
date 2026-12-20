@@ -140,6 +140,14 @@ internal static class DatabasePrivilegeRules
             ["orders.lab_result_unlink_ack"] = ["finalized", "retention"],
             ["orders.lab_result_import_rejection_report"] = ["finalized", "retention"],
             ["orders.lab_result_blocked_correction_ack"] = ["finalized", "retention"],
+            // 検査結果への対応（#536、docs/specs/lab-result-followups.md 5節）。追記だけ（OrdersModule.AppendOnlyTables と同じ）。
+            // 対応の種類（lab_followup_kind。名前・扱いの並び・active を書き換える設定の表）は lab_result_source と同じく「その他」なので載せない。
+            ["orders.lab_followup"] = ["finalized", "retention"],
+            ["orders.lab_followup_action"] = ["finalized", "retention"],
+            ["orders.lab_followup_withdrawal"] = ["finalized", "retention"],
+            ["orders.lab_followup_correction_ack"] = ["finalized", "retention"],
+            ["orders.lab_followup_unlink_ack"] = ["finalized", "retention"],
+            ["orders.lab_followup_blocked_ack"] = ["finalized", "retention"],
             // Orders の設定（#534、lab-results-review.md 5.6）。いまの値（orders.setting）は書き換える設定の表なので「その他」で載せない。
             // 変更の記録は追記だけで、care.setting_change・billing_link.setting_change と同じく確定版だけ（保存期間は M5 の要求で決める）。
             ["orders.setting_change"] = ["finalized"],
