@@ -502,8 +502,10 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         var eFinished1 = await CreateOkAsync(clerk, CreateBody(p1.Id, setup));
         // #447（tenant-export.md 15.9 の1）：処方。マスタは埋め込みの目録のファイル（2026.12.2）を読み込む。診察終了の受付（p1）に確定した処方（時点ごとの量の行つき）、
         // 診察中の受付（p4）に下書きの処方（記録の確定の前に作る。記録の確定の後の受付には処方を作れない）
+        // #911：時点ごとの量の行は内服の錠にした（2026.12.2 の注射には投与総量の単位がなく、確定できないため。投与総量のある場面は Issue911TotalQuantityExportTests が 2026.12.4 で作る）
         var masters = await LoadCatalogMasterAsync(tenant, CatalogDrugVersion2);
-        await FinalizedPrescriptionAsync(physician, eFinished1, p1.Id, [], CatalogLine(masters, 1, CatalogDrugA, CatalogUniform("1.5")), CatalogLine(masters, 2, CatalogInsulin, CatalogPerTiming(("morning", "4"), ("noon", "6"), ("evening", "8")), days: "14"));
+        await FinalizedPrescriptionAsync(physician, eFinished1, p1.Id, [], CatalogLine(masters, 1, CatalogDrugA, CatalogUniform("1.5")),
+            CatalogLine(masters, 2, CatalogTimedTablet, CatalogPerTimingIn("tablet", ("morning", "1"), ("noon", "0.5"), ("evening", "1")), days: "14"));
         // #540（prescriptions.md 15.10）：同じ受付に、訂正した処方（破棄した試み1と確定した版2）と取消した処方
         await SeedPrescriptionCorrectionsAsync(physician, eFinished1, p1.Id, CatalogLine(masters, 1, CatalogDrugA, CatalogUniform("1"), days: "7"));
         // #554（tenant-export.md 16節）：病名。同じ受付（p1。記録の確定の前）に、付けた版と疑いを付けた版（修飾語つき）

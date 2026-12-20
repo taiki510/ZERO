@@ -65,10 +65,15 @@ internal sealed class MasterIndex
 
     // ---- 今の版と同じ内容か（6.4節の3） ----
 
+    /// <summary>
+    /// 薬が同じ内容か。投与総量の単位の集まり（符号・表示名・桁）が同じことも求める（prescription-slips.md 5.2）。集まりが違えば、行は元の版を指したまま写り、
+    /// 元の版の単位の投与総量を持ったまま「今の版で使えない」の印が付く（今の版の単位で黙って読み替えない）。
+    /// </summary>
     private static bool SameDrug(DrugRow a, DrugRow b, string? unit) =>
         a.Code == b.Code && a.Name == b.Name && a.NameKana == b.NameKana && a.ProductUnit == b.ProductUnit && a.StrengthAmount == b.StrengthAmount
         && a.StrengthUnit == b.StrengthUnit && a.Route == b.Route && b.Available
-        && (unit is null || (a.Unit(unit) is { } ua && b.Unit(unit) is { } ub && ua == ub));
+        && (unit is null || (a.Unit(unit) is { } ua && b.Unit(unit) is { } ub && ua == ub))
+        && a.TotalUnits.OrderBy(u => u.UnitCode, StringComparer.Ordinal).SequenceEqual(b.TotalUnits.OrderBy(u => u.UnitCode, StringComparer.Ordinal));
 
     private static bool SameUsage(UsageRow a, UsageRow b) =>
         a.Code == b.Code && a.Name == b.Name && a.Timings.SequenceEqual(b.Timings) && a.TimesPerDay == b.TimesPerDay && a.DurationKind == b.DurationKind && b.Available;
@@ -143,7 +148,76 @@ internal sealed class MasterIndex
 
     // ---- 揃っているか（5.3節の DB で守れないもの） ----
 
-    public bool IsComplete(LineRow line)
+    /// <summary>
+    /// 行が揃っているか：量・用法・日数（時点ごとの量なら用法の時点のすべて）があり、投与総量の要る薬（注射・外用）なら投与総量がある
+    /// （prescription-slips.md 3.4・7.6。保存の complete・確定・M3-12c の印刷が、この判定と <see cref="TotalMissing"/> を使う）。
+    /// </summary>
+    public bool IsComplete(LineRow line) => IsDoseComplete(line) && TotalMissing(line) is null;
+
+    /// <summary>
+    /// 投与総量が要るのにない行の、その理由の細目（ない・要らない行は null）。要るかは行が指す版の薬の投与経路で決める（行の版に単位があるかでは決めない。3.4 の S3）。
+    /// 医師が原因を取り違えて訂正を繰り返さないよう（3.4 の R9）、次の3つに分ける。
+    /// <list type="bullet">
+    /// <item><c>not-entered</c>：行の版の薬に投与総量の単位がある。医師が入れていない。</item>
+    /// <item><c>reselect-current-drug</c>：行の版の薬に単位はないが、今の版の同じ薬にはある。今の版の薬を選び直して入れる（古い版を指す行。3.4）。</item>
+    /// <item><c>master-update-required</c>：今の版の同じ薬にも単位がない（2026.12.4 を読み込む前の環境など）。医師の入力では直せず、マスタの更新が要る。</item>
+    /// </list>
+    /// </summary>
+    public string? TotalMissing(LineRow line)
+    {
+        var drug = Drug(line.DrugReleaseId, line.DrugCode);
+        if (drug is null)
+        {
+            // 行の薬はマスタの外部キーで守られている。読めないなら「要る」の側に倒す（止まる向き）。
+            return line.TotalAmount is null ? TotalCauses.MasterUpdateRequired : null;
+        }
+
+        if (!drug.TotalRequired || line.TotalAmount is not null)
+        {
+            return null;
+        }
+
+        if (drug.TotalUnits.Count > 0)
+        {
+            return TotalCauses.NotEntered;
+        }
+
+        return Current.Drug is { } current && Drug(current.Id, line.DrugCode) is { TotalUnits.Count: > 0 }
+            ? TotalCauses.ReselectCurrentDrug
+            : TotalCauses.MasterUpdateRequired;
+    }
+
+    /// <summary>投与総量のない理由の細目の文（確定の 400 の行ごとに返す。画面はこの文をそのまま出す。3.4 の R9）。</summary>
+    public static string TotalMissingMessage(string cause) => cause switch
+    {
+        TotalCauses.NotEntered => "投与総量（製剤量）を入れてください。",
+        TotalCauses.ReselectCurrentDrug => "古い版のマスタの薬です。今の版の薬を選び直して、投与総量を入れてください。",
+        _ => "医薬品マスタにこの薬の投与総量の単位がありません。マスタの更新が要ります（管理者に連絡してください）。処方を直しても確定できません。",
+    };
+
+    /// <summary>投与総量の欠けの細目の符号（確定の 400 の totalQuantityCause。3.4 の R9）。</summary>
+    public static class TotalCauses
+    {
+        public const string NotEntered = "not-entered";
+        public const string ReselectCurrentDrug = "reselect-current-drug";
+        public const string MasterUpdateRequired = "master-update-required";
+    }
+
+    /// <summary>行の投与総量を型に戻す（DB の値は CHECK と外部キーで守られているので、戻せなければ不具合）。ない行は null。</summary>
+    public static TotalQuantity? TotalOf(LineRow line)
+    {
+        if (line.TotalAmount is not decimal amount)
+        {
+            return null;
+        }
+
+        return TotalUnitCode.TryParse(line.TotalUnit, out var unit) && line.TotalUnitDecimals is short decimals && DoseAmount.TryCreate(amount, decimals, out var value)
+            ? new TotalQuantity(value, unit)
+            : throw new InvalidOperationException("処方の行の投与総量を読めません。");
+    }
+
+    /// <summary>量・用法・日数（時点ごとの量なら用法の時点のすべて）が揃っているか（投与総量は見ない。<see cref="TotalMissing"/> と組んで <see cref="IsComplete"/>）。</summary>
+    public bool IsDoseComplete(LineRow line)
     {
         if (line.DoseMode is null || line.UsageCode is null || line.DurationValue is null)
         {
@@ -186,6 +260,10 @@ internal sealed class MasterIndex
             ["usageVersion"] = usageRelease?.Version,
             ["duration"] = line.DurationKind is null ? null : new { kind = line.DurationKind, value = line.DurationValue!.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) },
             ["note"] = line.Note,
+            // 投与総量（prescription-slips.md 5.3・7.6）。ない行は null。totalRequired・totalUnits は行が指す版の薬の値（画面が投与総量の欄を出すか、単位の選びに使う。17.11）
+            ["total"] = TotalJson(line, drug),
+            ["totalRequired"] = drug?.TotalRequired ?? false,
+            ["totalUnits"] = (drug?.TotalUnits ?? []).Select(u => new { code = u.UnitCode, label = u.Label, decimals = (int)u.Decimals }).ToList(),
         };
         if (availability is not null)
         {
@@ -196,6 +274,11 @@ internal sealed class MasterIndex
     }
 
     private static string Text(decimal value) => (value / 1.000000000000000000000000000000000m).ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>行の投与総量（amount・unit・unitLabel。量と同じく文字列。換算しない）。ない行は null。</summary>
+    private static object? TotalJson(LineRow line, DrugRow? drug) => TotalOf(line) is { } total
+        ? new { amount = total.Amount.ToString(), unit = total.Unit.Value, unitLabel = drug?.TotalUnit(total.Unit.Value)?.Label ?? total.Unit.Value }
+        : null;
 
     private static object? DoseJson(LineRow line) => line.DoseMode switch
     {
@@ -216,9 +299,15 @@ internal sealed class MasterIndex
     public object ReviewJson(LineRow line, string availability)
     {
         var blocking = new List<string>();
-        if (!IsComplete(line))
+        if (!IsDoseComplete(line))
         {
             blocking.Add("incomplete");
+        }
+
+        var totalMissing = TotalMissing(line);
+        if (totalMissing is not null)
+        {
+            blocking.Add(TotalQuantityRules.Missing);
         }
 
         if (availability != Availability.Ok)
@@ -229,12 +318,17 @@ internal sealed class MasterIndex
         var drug = Drug(line.DrugReleaseId, line.DrugCode);
         var usage = Usage(line.UsageReleaseId, line.UsageCode);
         var (once, daily, ingredient) = drug is null ? (Missing("incomplete"), Missing("incomplete"), Missing("incomplete")) : Conversions(line, drug, usage);
+        // 投与総量は換算も比べもせず、入れた値をそのまま並べる（1日量・日数の隣に置いて医師が食い違いに気づけるように。3.4・7.6。臨床安全の R5）
+        var total = TotalOf(line) is { } t ? new { amount = t.Amount.ToString(), unitLabel = drug?.TotalUnit(t.Unit.Value)?.Label ?? t.Unit.Value } : null;
         return new
         {
             lineNo = (int)line.LineNo,
             once,
             daily,
             ingredient,
+            total,
+            totalRequired = drug?.TotalRequired ?? false,
+            totalQuantityCause = totalMissing,
             noteHasQuantity = NoteHasQuantity(line.Note),
             blocking,
         };

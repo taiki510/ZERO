@@ -133,6 +133,7 @@ internal static class TenantExportTableCatalog
         ["orders.master_current"] = NotExported("order_masters"),
         ["orders.drug"] = NotExported("order_masters"),
         ["orders.drug_unit"] = NotExported("order_masters"),
+        ["orders.drug_total_unit"] = NotExported("order_masters"), // #911 投与総量の単位（drug_unit と同じく、出典・版で埋め込みのマスタから読み直す）
         ["orders.usage"] = NotExported("order_masters"),
         ["orders.disease_master"] = NotExported("order_masters"),
         ["orders.disease_modifier_master"] = NotExported("order_masters"),
@@ -200,8 +201,8 @@ internal static class TenantExportTableCatalog
         ["billing_link.submission_drug_item"] = Same("billing_link.submission_drug_item"),
         ["billing_link.submission_drug_item_timing"] = Same("billing_link.submission_drug_item_timing"),
         ["billing_link.submission_disease_item"] = Same("billing_link.submission_disease_item"),
-        ["billing_link.submission_lab_item"] = Same("billing_link.submission_lab_item"), // #543（形の版23）
-        ["billing_link.submission_nutrition_item"] = Same("billing_link.submission_nutrition_item"), // #543（形の版23）
+        ["billing_link.submission_lab_item"] = Same("billing_link.submission_lab_item"), // #543（形の版24）
+        ["billing_link.submission_nutrition_item"] = Same("billing_link.submission_nutrition_item"), // #543（形の版24）
         ["billing_link.visit_link"] = Same("billing_link.visit_link"),
         ["billing_link.awaiting_billing_mark"] = Same("billing_link.awaiting_billing_mark"),
         ["billing_link.manual_resolution"] = Same("billing_link.manual_resolution"),

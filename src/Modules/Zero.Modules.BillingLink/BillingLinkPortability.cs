@@ -35,8 +35,8 @@ internal sealed partial class BillingLinkPortableSection(
     IPortableDiseaseCheck diseaseCheck, IPortableInsuranceCheck insuranceCheck, IPortableLabOrderCheck labOrderCheck, IPortableRecordVersionCheck recordVersionCheck)
     : ITenantPortableSection
 {
-    /// <summary>送った検査・栄養指導の明細と、件数・「直した」の写しを足した形の版（billing-medical-data.md 12.10。#543）。</summary>
-    internal const int LabNutritionSinceVersion = 23;
+    /// <summary>送った検査・栄養指導の明細と、件数・「直した」の写しを足した形の版（billing-medical-data.md 12.10。#543。はじめ版23で作ったが、#911 が先に版23を使ったので、その次）。</summary>
+    internal const int LabNutritionSinceVersion = 24;
 
     /// <summary>検査の明細・「直した」の写しが指す指示の版が、送信・記録の患者・受付・当日・送った値と合わない（12.10）。</summary>
     internal const string LabItemMismatchRule = "billing_link.lab_item_mismatch";
@@ -109,7 +109,7 @@ internal sealed partial class BillingLinkPortableSection(
     internal static readonly PortableItemType DepartmentLink = Type("department_link",
         ["id", "departmentId", "receiptDepartmentCode", "linkedAt", "linkedBy", "replacesLinkId", "reason"]);
 
-    /// <summary>送信（版23で検査・栄養指導の件数を足した。前の版の行は NULL として読む。billing-medical-data.md 12.10）。</summary>
+    /// <summary>送信（版24で検査・栄養指導の件数を足した。前の版の行は NULL として読む。billing-medical-data.md 12.10）。</summary>
     internal static readonly PortableItemType Submission = new("billing_link.submission", "billing_link/submission.ndjson",
     [
         "id", "encounterId", "patientId", "kind", "generation", "idempotencyKey", "requestedAt", "requestedBy", "patientLinkId", "externalPatientNumber",
@@ -146,14 +146,14 @@ internal sealed partial class BillingLinkPortableSection(
         "isPrimary", "outcome", "outcomeOn",
     ], SinceFormatVersion: DiseaseItemSinceVersion);
 
-    /// <summary>送った検査の明細（形の版23。billing-medical-data.md 12.10）。前の版の書き出しにはなく、0件として読む。</summary>
+    /// <summary>送った検査の明細（形の版24。billing-medical-data.md 12.10）。前の版の書き出しにはなく、0件として読む。</summary>
     internal static readonly PortableItemType LabItem = new("billing_link.submission_lab_item", "billing_link/submission_lab_item.ndjson",
     [
         "submissionId", "submissionKind", "itemNo", "labOrderId", "labOrderVersionId", "orderItemNo", "sendTrigger", "testCode", "testClaimCode", "testName",
         "destination",
     ], SinceFormatVersion: LabNutritionSinceVersion);
 
-    /// <summary>送った栄養指導の明細（形の版23。12.10）。記録の中身・算定の項目は持たない。</summary>
+    /// <summary>送った栄養指導の明細（形の版24。12.10）。記録の中身・算定の項目は持たない。</summary>
     internal static readonly PortableItemType NutritionItem = new("billing_link.submission_nutrition_item", "billing_link/submission_nutrition_item.ndjson",
     [
         "submissionId", "submissionKind", "itemNo", "recordId", "recordVersionId", "recordVersionNumber", "guidedAt", "guidanceMinutes", "guidanceForm",
@@ -169,7 +169,7 @@ internal sealed partial class BillingLinkPortableSection(
     internal static readonly PortableItemType AwaitingBillingMark = Type("awaiting_billing_mark",
         ["id", "submissionId", "submissionKind", "visitLinkId", "outcome", "errorCode", "triedAt", "triedBy", "triedByKind"], "triedByKind");
 
-    /// <summary>「直した」の記録（版23で検査・栄養指導の写しを足した。前の版の行は NULL として読む。12.10）。</summary>
+    /// <summary>「直した」の記録（版24で検査・栄養指導の写しを足した。前の版の行は NULL として読む。12.10）。</summary>
     internal static readonly PortableItemType ManualResolution = new("billing_link.manual_resolution", "billing_link/manual_resolution.ndjson",
     [
         "id", "seq", "encounterId", "patientId", "kind", "submissionId", "visitLinkId", "recordChangeCount", "prescriptionVersions", "diseaseVersions",
@@ -1326,7 +1326,7 @@ internal sealed partial class BillingLinkPortableSection(
     /// 送った検査の明細と「直した」の写しが指す指示の版を確かめる（billing-medical-data.md 12.10）。見えない版（別の医療機関の版を含む）は reference.missing、
     /// 見えるが指示・患者・受付・当日・行・送った値（検査の符号・名前・請求用コード・外注か院内か）のどれかが違えば billing_link.lab_item_mismatch。
     /// 件数が NULL の送信（#543 より前の行）を指す明細も lab_item_mismatch（古い行には明細がない）。件数と行の数、同じ送信の中の同じ行の2行目も確かめる。
-    /// 版23より前の書き出しには明細も写しもない（0件・NULL として読む）。
+    /// 版24より前の書き出しには明細も写しもない（0件・NULL として読む）。
     /// </summary>
     private async Task ValidateLabReferencesAsync(
         IPortableReader reader, Dictionary<Guid, PortableRow> submissions, IEnumerable<PortableRow> resolutions, CancellationToken cancellationToken)

@@ -43,6 +43,14 @@ export function lineErrorText(code: string, allowedDecimals: number | null): str
       return 'この用法は用法の一覧にありません。選び直してください'
     case 'duration-kind-mismatch':
       return '日数・回数の種類が用法と合いません'
+    case 'total-unit-not-allowed':
+      return 'この薬の投与総量に使えない単位です。単位を選び直してください'
+    case 'total-incomplete':
+      return '投与総量は数と単位の両方を入れてください'
+    case 'as-needed-requires-once':
+      return '頓用の量は1回量で入れてください'
+    case 'as-needed-requires-times':
+      return '頓用は回数で入れてください'
     default:
       return '入力を確かめてください'
   }
@@ -66,6 +74,30 @@ export function quantityText(q: ReviewQuantity): string {
   return `${q.amount}${q.unitLabel}（${substanceLabels[q.substance]}）`
 }
 
+/** 投与総量（いつも製剤量。prescription-slips.md 17.11 の「3キット（製剤量）」）。 */
+export function totalText(total: { readonly amount: string; readonly unitLabel: string }): string {
+  return `${total.amount}${total.unitLabel}（製剤量）`
+}
+
+/** 投与総量が要るのにないときの理由（確定できない理由。サーバーの totalQuantityCause）。 */
+export function totalMissingText(cause: string | null): string {
+  switch (cause) {
+    case 'reselect-current-drug':
+      return '投与総量の単位がない古い一覧の薬です。今の一覧の薬を選び直して、投与総量を入れてください'
+    case 'master-update-required':
+      return '医薬品マスタにこの薬の投与総量の単位がありません。マスタの更新が要ります（管理者に連絡してください）'
+    default:
+      return '投与総量（製剤量）が入っていません'
+  }
+}
+
+/** review の止める理由の1つを文にする（行の番号は呼ぶ側で付ける）。 */
+export function blockingText(code: string, cause: string | null, availability: Availability | null): string {
+  if (code === 'incomplete') return '量・用法・日数のどれかが空です'
+  if (code === 'total-quantity-missing') return totalMissingText(cause)
+  return availability !== null && availability !== 'ok' ? availabilityLabels[availability] : '選び直しが要ります'
+}
+
 export function durationText(kind: 'days' | 'times', value: string): string {
   return kind === 'days' ? `${value}日分` : `${value}回分`
 }
@@ -73,5 +105,6 @@ export function durationText(kind: 'days' | 'times', value: string): string {
 /** 処方の1行を1つの文にする（薬・量・用法・日数）。 */
 export function lineSummary(l: RxLine): string {
   const dose = l.dose === null ? '量なし' : l.dose.mode === 'uniform' ? `${perLabels[l.dose.per]} ${l.dose.amount}${l.unitLabel ?? l.dose.unit}` : `時点ごと ${timedText(l.dose.doses, l.unitLabel ?? l.dose.unit)}`
-  return `${l.drugName} ${dose} ${l.usageName ?? ''} ${l.duration === null ? '' : durationText(l.duration.kind, l.duration.value)}`.trim()
+  const total = l.total === null ? '' : ` 投与総量 ${totalText(l.total)}`
+  return `${l.drugName} ${dose} ${l.usageName ?? ''} ${l.duration === null ? '' : durationText(l.duration.kind, l.duration.value)}${total}`.trim()
 }

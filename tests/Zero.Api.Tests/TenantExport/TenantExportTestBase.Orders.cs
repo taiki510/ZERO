@@ -31,6 +31,15 @@ public abstract partial class TenantExportTestBase
     /// <summary>架空インスリン注U（単位・小数0桁）。</summary>
     protected internal const string CatalogInsulin = "ZX0101";
 
+    /// <summary>
+    /// 架空経口血糖降下薬X錠 50（錠・小数1桁。2026.12.2 と 2026.12.3 で同じ）。時点ごとの量の行に使う内服の薬。
+    /// #911 から注射・外用の行は投与総量がないと確定できず、2026.12.2・2026.12.3 には投与総量の単位がないので、これらの版で確定する時点ごとの量の行は内服の錠にする。
+    /// </summary>
+    protected internal const string CatalogTimedTablet = "ZX0002";
+
+    /// <summary>投与総量の単位を持つ埋め込みの版（#911。注射・外用の行を確定する場面はこの版を読み込む）。</summary>
+    protected internal const string CatalogTotalVersion = "2026.12.4";
+
     protected internal const string CatalogTid = "ZU0103";
     protected internal const string CatalogQd = "ZU0101";
     protected internal const string CatalogBedtime = "ZU0104";
@@ -94,10 +103,13 @@ public abstract partial class TenantExportTestBase
         ["mode"] = "uniform", ["amount"] = amount, ["unit"] = unit, ["per"] = per, ["substance"] = substance,
     };
 
-    protected internal static JsonObject CatalogPerTiming(params (string Timing, string Amount)[] doses) => new()
+    protected internal static JsonObject CatalogPerTiming(params (string Timing, string Amount)[] doses) => CatalogPerTimingIn("unit", doses);
+
+    /// <summary>時点ごとの量（単位を選ぶ。内服の錠なら "tablet"）。</summary>
+    protected internal static JsonObject CatalogPerTimingIn(string unit, params (string Timing, string Amount)[] doses) => new()
     {
         ["mode"] = "per_timing",
-        ["unit"] = "unit",
+        ["unit"] = unit,
         ["substance"] = "product",
         ["doses"] = new JsonArray([.. doses.Select(d => (JsonNode?)new JsonObject { ["timing"] = d.Timing, ["amount"] = d.Amount })]),
     };

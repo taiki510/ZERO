@@ -14,10 +14,21 @@ namespace Zero.Modules.Orders;
 
 internal sealed record DrugUnitRow(string UnitCode, string Label, string Substance, short Decimals);
 
+/// <summary>薬の投与総量に使える単位（orders.drug_total_unit の行。prescription-slips.md 5.2）。</summary>
+internal sealed record DrugTotalUnitRow(string UnitCode, string Label, short Decimals);
+
 internal sealed record DrugRow(Guid ReleaseId, string Code, string Name, string NameKana, string ProductUnit, decimal? StrengthAmount, string? StrengthUnit,
     string Route, bool Available, IReadOnlyList<DrugUnitRow> Units)
 {
+    /// <summary>投与総量に使える単位（版ごと。注射・外用の薬だけが持つ。内服の薬と、2026.12.4 より前の版の薬は空。5.2）。</summary>
+    public IReadOnlyList<DrugTotalUnitRow> TotalUnits { get; init; } = [];
+
     public DrugUnitRow? Unit(string? code) => code is null ? null : Units.FirstOrDefault(u => u.UnitCode == code);
+
+    public DrugTotalUnitRow? TotalUnit(string? code) => code is null ? null : TotalUnits.FirstOrDefault(u => u.UnitCode == code);
+
+    /// <summary>投与総量の要る薬か（投与経路で決める。3.4）。</summary>
+    public bool TotalRequired => TotalQuantityRules.IsRequired(Route);
 
     public DrugStrength? Strength => StrengthAmount is decimal a && DoseUnitCode.TryParse(StrengthUnit, out var unit) ? new DrugStrength(a, unit) : null;
 }
@@ -32,7 +43,17 @@ internal sealed record TimedRow(string Timing, decimal Amount);
 internal sealed record LineRow(
     short LineNo, Guid DrugReleaseId, string DrugCode, string DrugName,
     string? DoseMode, decimal? DoseAmount, string? DoseUnit, string? DoseSubstance, short? DoseUnitDecimals, string? DosePer,
-    Guid? UsageReleaseId, string? UsageCode, string? DurationKind, int? DurationValue, string Note, IReadOnlyList<TimedRow> Timed);
+    Guid? UsageReleaseId, string? UsageCode, string? DurationKind, int? DurationValue, string Note, IReadOnlyList<TimedRow> Timed)
+{
+    /// <summary>投与総量の数（prescription-slips.md 5.3。3つの列は揃っているか、すべて null）。</summary>
+    public decimal? TotalAmount { get; init; }
+
+    /// <summary>投与総量の単位の符号（drug_total_unit.unit_code）。</summary>
+    public string? TotalUnit { get; init; }
+
+    /// <summary>投与総量の単位の小数の桁（外部キーで薬のマスタの桁と照らす）。</summary>
+    public short? TotalUnitDecimals { get; init; }
+}
 
 internal sealed record PrescriptionRow(Guid Id, Guid PatientId, Guid EncounterId, Guid Author, Guid? CopiedFromVersionId, DateTimeOffset CreatedAt, Guid CreateRequestId);
 
@@ -195,8 +216,16 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
             WHERE release_id = ANY(@r) AND drug_code = ANY(@c) ORDER BY unit_code
             """, r => (Release: r.GetGuid(0), Drug: r.GetString(1), Unit: new DrugUnitRow(r.GetString(2), r.GetString(3), r.GetString(4), r.GetInt16(5))), ct,
             ("r", drugs.Select(d => d.Release).Distinct().ToArray()), ("c", drugs.Select(d => d.Code).Distinct().ToArray()));
+        var totals = await QueryAsync("""
+            SELECT release_id, drug_code, unit_code, unit_label, decimals FROM orders.drug_total_unit
+            WHERE release_id = ANY(@r) AND drug_code = ANY(@c) ORDER BY unit_code
+            """, r => (Release: r.GetGuid(0), Drug: r.GetString(1), Unit: new DrugTotalUnitRow(r.GetString(2), r.GetString(3), r.GetInt16(4))), ct,
+            ("r", drugs.Select(d => d.Release).Distinct().ToArray()), ("c", drugs.Select(d => d.Code).Distinct().ToArray()));
         return drugs.Select(d => new DrugRow(d.Release, d.Code, d.Name, d.Kana, d.ProductUnit, d.StrengthAmount, d.StrengthUnit, d.Route, d.Available,
-            units.Where(u => u.Release == d.Release && u.Drug == d.Code).Select(u => u.Unit).ToList())).ToList();
+            units.Where(u => u.Release == d.Release && u.Drug == d.Code).Select(u => u.Unit).ToList())
+        {
+            TotalUnits = totals.Where(u => u.Release == d.Release && u.Drug == d.Code).Select(u => u.Unit).ToList(),
+        }).ToList();
     }
 
     /// <summary>版と符号の組の薬（行の読みと保存の確かめ）。</summary>
@@ -319,11 +348,16 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
             """, r => (Content: r.GetGuid(0), Line: r.GetInt16(1), Row: new TimedRow(r.GetString(2), r.GetDecimal(3))), ct, ("c", ids));
         var lines = await QueryAsync("""
             SELECT content_id, line_no, drug_release_id, drug_code, drug_name, dose_mode, dose_amount, dose_unit, dose_substance, dose_unit_decimals, dose_per,
-                   usage_release_id, usage_code, duration_kind, duration_value, note
+                   usage_release_id, usage_code, duration_kind, duration_value, note, total_amount, total_unit, total_unit_decimals
             FROM orders.prescription_line WHERE content_id = ANY(@c) ORDER BY content_id, line_no
             """, r => (Content: r.GetGuid(0), Row: new LineRow(r.GetInt16(1), r.GetGuid(2), r.GetString(3), r.GetString(4), NullableString(r, 5), Nullable<decimal>(r, 6),
                 NullableString(r, 7), NullableString(r, 8), Nullable<short>(r, 9), NullableString(r, 10), Nullable<Guid>(r, 11), NullableString(r, 12),
-                NullableString(r, 13), Nullable<int>(r, 14), r.GetString(15), [])), ct, ("c", ids));
+                NullableString(r, 13), Nullable<int>(r, 14), r.GetString(15), [])
+            {
+                TotalAmount = Nullable<decimal>(r, 16),
+                TotalUnit = NullableString(r, 17),
+                TotalUnitDecimals = Nullable<short>(r, 18),
+            }), ct, ("c", ids));
         var result = ids.ToDictionary(id => id, _ => new List<LineRow>());
         foreach (var (content, row) in lines)
         {
@@ -464,11 +498,13 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
         {
             await ExecAsync("""
                 INSERT INTO orders.prescription_line (tenant_id, content_id, content_complete, line_no, drug_release_id, drug_code, drug_name,
-                    dose_mode, dose_amount, dose_unit, dose_substance, dose_unit_decimals, dose_per, usage_release_id, usage_code, duration_kind, duration_value, note)
-                VALUES (@t, @c, @cc, @n, @dr, @dc, @dn, @dm, @da, @du, @ds, @dd, @dp, @ur, @uc, @dk, @dv, @note)
+                    dose_mode, dose_amount, dose_unit, dose_substance, dose_unit_decimals, dose_per, usage_release_id, usage_code, duration_kind, duration_value, note,
+                    total_amount, total_unit, total_unit_decimals)
+                VALUES (@t, @c, @cc, @n, @dr, @dc, @dn, @dm, @da, @du, @ds, @dd, @dp, @ur, @uc, @dk, @dv, @note, @ta, @tu, @td)
                 """, ct, ("t", TenantId), ("c", contentId), ("cc", complete), ("n", line.LineNo), ("dr", line.DrugReleaseId), ("dc", line.DrugCode), ("dn", line.DrugName),
                 ("dm", line.DoseMode), ("da", line.DoseAmount), ("du", line.DoseUnit), ("ds", line.DoseSubstance), ("dd", line.DoseUnitDecimals), ("dp", line.DosePer),
-                ("ur", line.UsageReleaseId), ("uc", line.UsageCode), ("dk", line.DurationKind), ("dv", line.DurationValue), ("note", line.Note));
+                ("ur", line.UsageReleaseId), ("uc", line.UsageCode), ("dk", line.DurationKind), ("dv", line.DurationValue), ("note", line.Note),
+                ("ta", line.TotalAmount), ("tu", line.TotalUnit), ("td", line.TotalUnitDecimals));
             foreach (var timed in line.Timed)
             {
                 await ExecAsync("""

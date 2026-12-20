@@ -82,17 +82,17 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         });
     }
 
-    /// <summary>版23で足した会計連携の送った検査・栄養指導の明細のファイル（#543、billing-medical-data.md 12.10）。</summary>
+    /// <summary>版24で足した会計連携の送った検査・栄養指導の明細のファイル（#543、billing-medical-data.md 12.10。はじめ版23で作ったが、#911 が先に版23を使ったので、その次）。</summary>
     internal static readonly string[] LabNutritionItemFiles =
     [
         "billing_link/submission_lab_item.ndjson", "billing_link/submission_nutrition_item.ndjson",
     ];
 
     /// <summary>
-    /// 今の書き出しを、版22の形（会計連携の検査・栄養指導の明細の2つのファイルと目録の行、送信の件数の2列、「直した」の写しの2列がない。#543 より前）に直す。
+    /// 今の書き出しを、版23の形（会計連携の検査・栄養指導の明細の2つのファイルと目録の行、送信の件数の2列、「直した」の写しの2列がない。#543 より前）に直す。
     /// 古い版を名乗りながら新しいファイル・項目を持つ書き出しは拒まれるので、除いてから版を下げる（検査・栄養指導を送っていない場面に使う。#543 の PR で足した）。
     /// </summary>
-    internal static void MakeVersion22(string folder)
+    internal static void MakeVersion23(string folder)
     {
         foreach (var path in LabNutritionItemFiles)
             File.Delete(Path.Combine(folder, path));
@@ -114,11 +114,35 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
 
         RewriteManifest(folder, m =>
         {
-            m["formatVersion"] = 22;
+            m["formatVersion"] = 23;
             var files = m["files"]!.AsArray();
             foreach (var entry in files.Where(f => LabNutritionItemFiles.Contains((string?)f!["path"])).ToList())
                 files.Remove(entry);
         });
+    }
+
+    /// <summary>版23で処方の行に足した投与総量の項目（#911、prescription-slips.md 13節）。</summary>
+    internal static readonly string[] LineTotalFields = ["totalAmount", "totalUnit", "totalUnitDecimals"];
+
+    /// <summary>
+    /// 今の書き出しを、版22の形（処方の行の投与総量の3項目がない。#911 より前）に直す。古い版を名乗りながら新しい項目を持つ書き出しは拒まれるので、
+    /// 除いてから版を下げる（prescription-slips.md 13節。#911 の PR で足した）。版24の項目（#543）も先に除く（#543 の PR で合わせた）。
+    /// </summary>
+    internal static void MakeVersion22(string folder)
+    {
+        MakeVersion23(folder);
+        if (File.Exists(Path.Combine(folder, "orders/prescription_line.ndjson")))
+        {
+            Rewrite(folder, "orders/prescription_line.ndjson", rows =>
+            {
+                foreach (var row in rows)
+                    foreach (var field in LineTotalFields)
+                        row.Remove(field);
+                return rows;
+            });
+        }
+
+        RewriteManifest(folder, m => m["formatVersion"] = 22);
     }
 
     /// <summary>版22で足した栄養指導の記録の既読・取消の確かめと、依頼の取消の確かめのファイル（#538、nutrition-records.md 10節）。</summary>
@@ -645,7 +669,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(23, (int?)ManifestOf(folder)["formatVersion"]); // #543（会計連携の検査・栄養指導の明細）で版23、#538（栄養指導の記録）で版22、#545（手での戻しと受付の設定）で版21、#910（医療機関の届け出た情報）で版20、#539（次回の目安）で版19、#534（検査結果の訂正・確認）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
+        Assert.Equal(24, (int?)ManifestOf(folder)["formatVersion"]); // #543（会計連携の検査・栄養指導の明細）で版24、#911（処方の行の投与総量）で版23、#538（栄養指導の記録）で版22、#545（手での戻しと受付の設定）で版21、#910（医療機関の届け出た情報）で版20、#539（次回の目安）で版19、#534（検査結果の訂正・確認）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();
