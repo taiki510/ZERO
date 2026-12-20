@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-20 PM の周 10:58 UTC 頃（枠5が満杯のため新しい起動なし。developer-543 は #939 を出しCI待ちだけなので wrapup で区切らせ、枠を空ける。ほかの4人は keep。取り込みなし）。週間78%・5時間枠68%
+最終更新：2026-12-20 PM の周 11:10 UTC 頃（developer-543 が区切りの猶予切れで止まり、枠が空いたので qa-543 を起動して #939 の受入テストの誤り (a)〜(d) を直させる。ほかの4人は keep。取り込みなし）。週間79%・5時間枠74%
 
 ## 今の段階
 
@@ -19,7 +19,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 動いている担当（12-20 09:22〜09:24 UTC に起動）：
 - developer-546（20261220T092234Z。opus・high・2時間・push）：#933（#546 の実装のPR。土台は #902 の先端 1e4ab39）の続き。main との衝突の解消、関門の抑制3か所（`#nullable disable`・`null!`・CA2100）の整理、落ちている試験約14件の特定と直し、PR本文を今の状態に。QI-10 の `two_identical_unlinks`・QI-24 の `refresh_route` は試験側の誤りの疑いで直さずテスト担当の確認待ち。終わった後 → devops が同じブランチで `DatabasePrivilegeRules.cs` に11行を足す（`#933` 本文参照）→ qa が QI-19・QI-29 を独立に書く → コード・セキュリティ・臨床安全（最初のレビューをそろえて）と動作確認。QI-20 の通し試験は画面の後。画面（17節）は続きのチケット。
 - #934（#848 の実装のPR。先端 c1f80bf）：最初のレビューがそろった（security 承認、code・clinical・画面・動作確認は要修正）。09:43 起動：developer-934（20261220T094316Z。opus・high・2.5時間・push）が全員の必須をまとめて直す（BL-5 の本物の応答の形 `state.changedAfterSubmission` への合わせ、BL-5 の画面の設計の節と試験、窓に受付、フォーカス、Notice、危険事象の一覧）。受入テストの偽のサーバーの形合わせは別コミットで、qa の確認が要る。直した後 → code・clinical・画面・動作確認の再確認（差分だけ）。BL-5 を別チケットに切り出す案は採らない。
-- 09:38 起動：developer-543（20261220T093827Z。opus・high・3時間・pr。#543 の実装のPR #939 を出しCI待ち（#937 の先端 58412a9 の上）。10:58 に wrapup で区切らせた（枠を空ける）。終わった後 → devops が同じブランチで `DatabasePrivilegeRules.cs` に必要な行を足す → コード・セキュリティ・臨床安全と動作確認）。
+- #543 の実装のPR #939（先端 7e4bdc91、#937 の先端 58412a9 の上）：developer-543 は wrapup の猶予切れで止まった（verify 未通過。最終報告は読み済み）。11:10 起動：qa-543（20261220T111049Z。opus・high・1時間・push）が #939 のブランチで受入テストの誤り (a) ExportTests の場面づくり、(b) LN04_R9、(c) LN09 の件数、(d) LN03・LN15 の差し替えを直す。同じブランチに同時に担当を動かさない。次の順：devops が `DatabasePrivilegeRules.cs` に `submission_lab_item`・`submission_nutrition_item` の行を足す → developer が既にある書き出しの往復の試験6本の追随（版23）と verify・PR本文を直す → コード・セキュリティ・臨床安全と動作確認。
 - 09:45 起動：qa-536（20261220T094516Z。opus・high・90分・pr）が #536 の実装前の受入テストを書いた。PR #938（先端 e073023）を出し、終わりの検査中。臨床安全の実装前の確かめは「足りる」（e073023）。
 - 10:24 起動：developer-536（20261220T102452Z。opus・high・3時間・pr）が #536 の実装のPRを #938 の先端 e073023 の上に作る。終わった後 → devops が `DatabasePrivilegeRules.cs` に行を足す → コード・セキュリティ・臨床安全と動作確認。
 
