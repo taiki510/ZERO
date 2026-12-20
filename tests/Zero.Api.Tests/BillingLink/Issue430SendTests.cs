@@ -292,8 +292,9 @@ public sealed class Issue430SendTests : Issue430Base
     public async Task MD03_a_prn_usage_line_with_a_daily_dose_is_refused_when_saved_400_as_needed_requires_once_and_never_reaches_the_send()
     {
         // 頓用（1日の回数がない用法）の行に1日量（per=daily）が入っている。1回量にも製剤量にも直せない。
-        // #911（prescription-slips.md 3.5）から、処方の保存がこの形を 400 as-needed-requires-once で拒むので、前の注のとおり、送信の 409 の試験を保存側の拒否の試験に置き換えた。
-        // 変換できない行の送信の 409 dose-not-convertible は、ほかの MD03（NotConvertibleLine）が引き続き確かめる。
+        // #911（prescription-slips.md 3.5）から、処方の保存がこの形を 400 as-needed-requires-once で拒む（保存の側の守り）。
+        // 保存で拒んでも、#911 の前に確定した版・書き出しから取り込んだ版・それを写した下書き（保存せずに確定できる）には残りうるので、
+        // 送信の側の守り（MedicalDataDoseBasis の頓用の枝）は、次の試験 MD03_a_prn_usage_line_with_a_daily_dose_left_from_before_911_… が確かめる。
         var r = await ReadyAsync(link: false, finalizeRecord: false); // 記録の確定の前（処方を足せる）。来院の送信もしない
         var created = await r.S.Physician.PostAsync($"{Enc}/{r.EncounterId}/prescriptions", new JsonObject { ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = r.PatientId });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -313,6 +314,72 @@ public sealed class Issue430SendTests : Issue430Base
         Assert.Contains(errors, e => (string?)e!["code"] == "as-needed-requires-once" && (int?)e["lineNo"] == 1 && (string?)e["field"] == "dose.per");
         Assert.Equal(0, await MdSubmissionsAsync(r.S.Tenant));
         Assert.Empty(Md().Received(r.S.Tenant.Id));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-501-8")]
+    [Trait("Hazard", "HZ-111")]
+    public async Task MD03_a_prn_usage_line_with_a_daily_dose_left_from_before_911_is_409_dose_not_convertible_and_nothing_is_written_nor_sent()
+    {
+        // 頓用（1日の回数がない用法）の行に1日量（per=daily）が入った確定版。#911 の前に確定した版（取り込んだ版・それを写して保存せずに確定した版も同じ形）は、
+        // 新しい実装の API の保存では作れないので、所有者の接続で入れる（Issue911TotalQuantityAcceptanceTests.InsertLegacyInsulinVersionAsync と同じ道）。
+        // 1回量にも製剤量にも直せないので、変換できる行（1行目）があっても受付ごと送らない（MedicalDataDoseBasis の頓用の枝。HZ-111）。
+        var r = await ReadyAsync(prescriptions: _ => [], beforeRecordFinalized: InsertLegacyPrnDailyVersionAsync);
+        var before = await MdWrittenAsync(r.S.Tenant);
+
+        var body = await AssertStatusAsync(await SendMdAsync(r), HttpStatusCode.Conflict, "dose-not-convertible");
+
+        Assert.Equal(before, await MdWrittenAsync(r.S.Tenant));
+        Assert.Equal(0, await MdSubmissionsAsync(r.S.Tenant));
+        Assert.Empty(Md().Received(r.S.Tenant.Id));
+        Assert.Equal(0, _calls["FindMedicalDataAsync"]);
+        Assert.Equal(0, _calls["SubmitMedicalDataAsync"]);
+        var lines = body!["lines"]?.AsArray() ?? throw new Xunit.Sdk.XunitException($"本文に lines がない（推測 (3)）：{body.ToJsonString()}");
+        Assert.Equal(2, (int?)Assert.Single(lines)!["lineNo"]);
+    }
+
+    /// <summary>
+    /// 1行目：架空薬A錠 1回 1.5錠・1日3回・28日（変換できる）、2行目：架空薬A錠 1日量 3錠・頓用・5回（変換できない）の確定版を、所有者の接続で入れる。
+    /// 書き手・確定者は準備の医師。
+    /// </summary>
+    private async Task InsertLegacyPrnDailyVersionAsync(Setup s, Masters m, string patientId, string encounterId)
+    {
+        var (rx, content, version) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        await using var connection = new Npgsql.NpgsqlConnection(Root.Database.OwnerConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        await using (var set = new Npgsql.NpgsqlCommand("SELECT set_config('zero.tenant_id', @t, true)", connection, tx))
+        {
+            set.Parameters.AddWithValue("t", s.Tenant.Id.ToString());
+            await set.ExecuteScalarAsync(Ct);
+        }
+
+        await using var insert = new Npgsql.NpgsqlCommand("""
+            INSERT INTO orders.prescription (id, tenant_id, patient_id, encounter_id, author, create_request_id)
+            VALUES (@rx, @t, @p, @e, @a, gen_random_uuid());
+            INSERT INTO orders.prescription_content (id, tenant_id, prescription_id, patient_id, dispensing, complete, created_by)
+            VALUES (@c, @t, @rx, @p, 'outside', true, @a);
+            INSERT INTO orders.prescription_line (tenant_id, content_id, content_complete, line_no, drug_release_id, drug_code, drug_name,
+                dose_mode, dose_amount, dose_unit, dose_substance, dose_unit_decimals, dose_per, usage_release_id, usage_code, duration_kind, duration_value, note)
+            VALUES (@t, @c, true, 1, @dr, @drug, @name, 'uniform', 1.5, 'tablet', 'product', 1, 'once', @ur, @tid, 'days', 28, ''),
+                   (@t, @c, true, 2, @dr, @drug, @name, 'uniform', 3, 'tablet', 'product', 1, 'daily', @ur, @prn, 'times', 5, '');
+            INSERT INTO orders.prescription_version (id, tenant_id, prescription_id, patient_id, version_number, supersedes_version_id, correction_reason, content_id,
+                content_complete, author, finalized_by, finalized_from_revision, finalize_request_id, patient_demographics_version)
+            VALUES (@v, @t, @rx, @p, 1, NULL, NULL, @c, true, @a, @a, 1, gen_random_uuid(), 1);
+            INSERT INTO orders.prescription_draft (tenant_id, prescription_id, version_number, patient_id, author, content_id, revision, last_drafted_at, finalized_version_id)
+            VALUES (@t, @rx, 1, @p, @a, @c, 1, now(), @v);
+            """, connection, tx);
+        foreach (var (name, value) in new (string, object)[]
+                 {
+                     ("rx", rx), ("t", s.Tenant.Id), ("p", Guid.Parse(patientId)), ("e", Guid.Parse(encounterId)), ("a", s.PhysicianStaff.StaffId),
+                     ("c", content), ("v", version), ("dr", m.DrugRelease), ("drug", DrugA), ("name", DrugAName), ("ur", m.UsageRelease), ("tid", Tid), ("prn", Prn),
+                 })
+        {
+            insert.Parameters.AddWithValue(name, value);
+        }
+
+        await insert.ExecuteNonQueryAsync(Ct);
+        await tx.CommitAsync(Ct);
     }
 
     [Fact]

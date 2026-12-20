@@ -880,6 +880,7 @@ internal sealed partial class OrdersPortableSection(
         // 中身の complete は、行が1つ以上あり、すべての行に量と用法・日数があり、時点ごとの量の行は用法の時点がすべて揃っているときだけ true（MasterIndex.IsComplete と同じ）。
         // 投与総量の要る薬（注射・外用）の行に投与総量がない中身は、complete が true でも false でも受ける（#911 の前に揃った中身は true のまま残り、
         // その後に保存した中身は false になる。どちらも元の DB にありうる。確定・印刷は MasterIndex が改めて止める。3.4）。
+        // 確定で止めることは Issue911FinalizeRecheckTests が、complete = true のまま投与総量のない下書きで確かめる。
         foreach (var content in contents.Values)
         {
             var contentLines = lines.Values.Where(l => l.Content == content.Id).ToList();

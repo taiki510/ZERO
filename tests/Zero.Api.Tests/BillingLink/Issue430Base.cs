@@ -188,9 +188,12 @@ public abstract class Issue430Base : Issue429Base
     /// 中途データを送れる受付を用意する。owner が zero なら、来院を送って受理（visit_link ができる）まで、receipt_system ならレセコンの受付を結び付けるまで進める。
     /// prescriptions の各要素が1件の処方（その行）。処方は記録の確定の前に確定する（prescriptions.md 3.3：記録の確定の後は処方を作れない）。
     /// number を渡すと、その患者番号（故障の値など）で患者を対応づける。link = false なら結び付け（来院の送信・レセコンの受付の結び付け）をしない。
+    /// beforeRecordFinalized を渡すと、API で処方を確定した後・記録の確定の前に呼ぶ（引数は準備、マスタ、患者の ID、受付の ID）。
+    /// 新しい実装の API では作れない、前から残る処方の確定版を所有者の接続で入れるため（#911 の MD03）。
     /// </summary>
     protected async Task<Ready> ReadyAsync(string owner = ZeroOwner, Func<Masters, JsonObject[][]>? prescriptions = null, Setup? setup = null, Masters? masters = null,
-        int person = 1, string? number = null, bool link = true, bool finalizeRecord = true, string department = "01")
+        int person = 1, string? number = null, bool link = true, bool finalizeRecord = true, string department = "01",
+        Func<Setup, Masters, string, string, Task>? beforeRecordFinalized = null)
     {
         var s = setup ?? await SetUpReceptionAsync();
         var m = masters ?? await SeedMastersAsync(s.Tenant);
@@ -205,6 +208,7 @@ public abstract class Issue430Base : Issue429Base
         var rxs = new List<Rx430>();
         foreach (var lines in (prescriptions ?? (mm => [[OnceLine(mm)]]))(m))
             rxs.Add(await FinalizedRxAsync(s, e, p.PatientId, lines));
+        if (beforeRecordFinalized is not null) await beforeRecordFinalized(s, m, p.PatientId, e);
         if (finalizeRecord) Assert.Equal(HttpStatusCode.OK, (await FinalizeAsync(s.Physician, recordId, p.PatientId, e, revision)).StatusCode);
 
         string? visitSubmission = null;
