@@ -82,7 +82,10 @@ jobs:
     # （2026-12-10 の成功した run：1分ごとの負荷の平均が7前後で11.5分、30前後で18〜20分。試験は4036件）。
     # 負荷が高いと通る run も20分の手前まで来ており、PR の run が上限で取り消され、再実行でさらに負荷が増えていた。
     # 試験が速くなっても、上限は負荷の高いときの成功の最長（約20分）の1.5倍以上を保つ。
-    timeout-minutes: 35
+    # 35分から39分にした（#946）。同じ仮想マシンで CI と担当の verify が重なり、33分かかる run や35分を超えて取り消される run が続いた。
+    # 39分は scripts/test-heavy-slot.sh の連動（枠の予約 2400 秒 > 上限の秒数）を満たす最大の値。一時の手当てで、根本は負荷の重なり
+    # （試験を2つのジョブに分ける案は別チケットで設計する）。時間切れで取り消されたときは、最後の手順がジョブの要約に書く。
+    timeout-minutes: 39
     services:
       postgres:
         image: postgres:17-trixie@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
@@ -117,6 +120,10 @@ jobs:
           --health-timeout 3s
           --health-retries 30
     steps:
+      # 時間切れの検出に使う開始時刻（最後の手順が経過時間を出す。#946）
+      - name: ジョブの開始時刻を記録する
+        shell: bash
+        run: echo "ZERO_JOB_START_EPOCH=$(date +%s)" >>"$GITHUB_ENV"
       # 止められた git が作業フォルダに残したロックファイルを、チェックアウトの前に消す（#517・#518）。
       # セルフホストのランナーは作業フォルダを使い回す。取り消し（concurrency の cancel-in-progress）が actions/checkout の
       # git fetch の途中に当たると .git/refs/remotes/origin/*.lock などが残り、そのランナーの以後のチェックアウトが
@@ -145,7 +152,7 @@ jobs:
       # 同じ仮想マシンで同時に流す CI のバックエンドの試験を2本までにする（#812。scripts/heavy-slot.sh の枠。ランナー3台は
       # 同じ利用者で動くので、その利用者のホームの枠を分け合う。担当の手元の枠とは別で、担当の verify は CI を待たせない）。
       # 枠は負荷を下げるためのもので、検査ではない：待ちの上限（8分）に達したとき、枠を取れないときも、警告を出して試験を流す
-      # （試験を飛ばすことはない）。待ちはジョブの上限（35分）に含まれる。上限を延ばすときは scripts/test-heavy-slot.sh の連動を見る
+      # （試験を飛ばすことはない）。待ちはジョブの上限（39分）に含まれる。上限を延ばすときは scripts/test-heavy-slot.sh の連動を見る
       - name: テスト
         env:
           ZERO_TEST_DB: Host=localhost;Port=${{ job.services.postgres.ports['5432'] }};Username=zero;Password=zero_ci
@@ -161,6 +168,19 @@ jobs:
             echo "::warning::CI の試験の枠を取れなかったため（終了コード ${slot_rc}）、枠なしで試験を流します（#812）"
           fi
           dotnet test --no-build -c Release 9>&-
+      # 取り消されたとき、上限に近い経過時間なら時間切れと要約に書く（#946。検査ではなく見分けのための記録。
+      # 別の取り消し（新しいプッシュによる concurrency の取り消しなど）は経過時間が短いので書かない）。
+      # この手順に別の上限は付けない（試験の手順を今より早く打ち切らないため）
+      - name: 時間切れの記録（取り消されたときだけ）
+        if: ${{ cancelled() }}
+        shell: bash
+        run: |
+          start="${ZERO_JOB_START_EPOCH:-}"
+          [[ "$start" =~ ^[0-9]+$ ]] || exit 0
+          elapsed=$(( $(date +%s) - start ))
+          if (( elapsed >= (39 - 2) * 60 )); then
+            echo "### バックエンドのジョブが上限（39分）で打ち切られた可能性が高い（経過 $(( elapsed / 60 )) 分。#946）" >>"$GITHUB_STEP_SUMMARY"
+          fi
 
   frontend:
     name: 画面（lint・型検査・テスト・ビルド）
