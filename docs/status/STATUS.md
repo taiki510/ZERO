@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-20 PM の周 19:40 UTC 頃（#933 のコードレビューが出て3者とも要修正。動作確認 qa-933 を起動、直しはその後に1回で。#940 はコードレビューだけ起動、残りは枠待ち。取り込みなし。週間89%）
+最終更新：2026-12-20 PM の周 19:45 UTC 頃（qa-945 の動作確認が承認で終了。#940 のセキュリティレビューを起動。臨床安全・動作確認は枠待ち。取り込みなし。週間89%）
 
 ## 今の段階
 
@@ -20,8 +20,9 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 - developer-945（opus・high・1h・push）：#945（#911、リスクA）の要修正を1回で直す。コード M1（頓用・1日量の送信側の試験 MD03 を戻す）・M2（確定の `incomplete.Count > 0` の試験）・M3（受入条件 15.7 を本文の表に）と、臨床安全 M1・M2（同じ中身）。セキュリティ・動作確認は承認。直したら観点に触れる役割（コード・臨床安全）だけ再確認（差分300行超は opus）。本文を直す担当は developer-945 だけ。同じブランチに他の担当を動かさない。
 - developer-543（opus・high・2h・push）：#939（#543 実装のPR）のバックエンド12件の失敗（`42501 permission denied for table encounter_status_change` ほか）を直す。PR は関門のファイル（`DatabasePrivilegeRules.cs`・`DatabasePrivilegeManifest.cs`）を既に変えている（承認の後に `gate-change-approved`）。直した後、CI が通ったら最初のレビュー（コード・セキュリティ・臨床安全・動作確認）を同じ周に起こす。
 - qa-933（opus・high・60m・comment）：#933 の動作確認（最初のレビューをそろえるため。先端 f3dae017）。
-- code-reviewer-940（opus・high・30m・comment）：#940（先端 f6e3aac4）の最初のコードレビュー。次の周で security-reviewer（high。関門のファイルに触る）・clinical-safety-reviewer・qa（動作確認）を枠が空いたら起こす。全部そろってから直しを起こす。
-- qa-945（動作確認）は承認を出して、終わりの検査中。終わったら ack。
+- code-reviewer-940（opus・high・30m・comment）：#940（先端 f6e3aac4）の最初のコードレビュー。security-reviewer-940 は起動済み。clinical-safety-reviewer・qa（動作確認）を枠が空いたら起こす。全部そろってから直しを起こす。
+- security-reviewer-940（opus・high・30m・comment）：#940 の最初のセキュリティレビュー。
+- qa-945（動作確認）は承認で終了（ack 済み）。
 
 #933 の直し待ち（コード・セキュリティ・臨床安全は要修正で出済み）：コード M1（書き出しの取り込みで、結び付けの患者と受付の患者の食い違いを DB の外部キーだけで拒んでいる。アプリで `reference.patient_mismatch` を先に出し、設計メモ11節・tenant-export.md 24節と試験の符号を1つに合わせる）、セキュリティ M1（問診の読みの口4つが `IPatientAccessAudit.OpenAsync` を通っていない）、臨床安全 M1〜M4（確認済みの問診の直しの理由が任意、取り除きの送り直しで理由の種類を比べない、hazards.md に HZ-601〜がない、設計メモ 5.2・5.7 の直し。M1 は受入テスト QI-08・11・21 の直しを qa、M3 は analyst に頼む）。qa-933 が出たら全員の必須をまとめて developer（opus・high）を1回起こす。関門のファイルに触れるので、直した後のコード・セキュリティの承認の後に `gate-change-approved`。
 
