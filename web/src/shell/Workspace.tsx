@@ -52,6 +52,7 @@ import { newCareListCache } from '../care/listCache'
 import { CareTaskScreen } from '../care/CareTaskScreen'
 import { LabPendingScreen, type LabPendingScope, type OpenLabReport } from '../labResults/LabPendingScreen'
 import { LabResultsScreen } from '../labResults/LabResultsScreen'
+import { LabFollowUpsScreen } from '../labFollowUps/LabFollowUpsScreen'
 import { getPendingCount, type PendingCount } from '../labResults/pendingApi'
 import { fetchConditions, type PatientKey } from '../care/api'
 
@@ -93,6 +94,7 @@ type View =
   | 'careTask'
   | 'labPending'
   | 'labResults'
+  | 'labFollowUps'
 
 /** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
 type LeaveAction = 'move' | 'logout'
@@ -113,6 +115,8 @@ const PERM = {
   billing: 'billing.operate.view',
   /** 過去の記録（画面H。docs/specs/record-history.md）。医師・看護師・管理栄養士。 */
   history: 'record.history.read.view',
+  /** 結果への対応（LF2。docs/specs/lab-result-followups.md 13.2）：看護師・医事職員・医師、管理栄養士は読むだけ。 */
+  labFollowUps: 'lab_result.respond.view',
   /** 検査結果を確認済みにする（docs/specs/lab-results-review.md 7.5。医師だけ）。診察画面の［検査結果］のタブ（LX）に［確認済みにする］を出す。 */
   labConfirm: 'lab_result.confirm',
   /** 未確認の結果の一覧（LP）と左の列の件数（lab-results-review.md 7.3・7.4・13.7。医師だけ）。 */
@@ -1178,6 +1182,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                       </button>
                     </li>
                   )}
+                  {/* 結果への対応（LF2。lab-result-followups.md 13.2）。開いた後に指示の並びと詳細を出す */}
+                  {can(PERM.labFollowUps) && (
+                    <li>
+                      <button type="button" className={styles.navItem} aria-current={view === 'labFollowUps' ? 'page' : undefined} onClick={() => setView('labFollowUps')}>
+                        結果への対応
+                      </button>
+                    </li>
+                  )}
                 </ul>
               </div>
             )}
@@ -1488,6 +1500,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   initialReportId={labResultsOpen !== null && labResultsOpen.patientId === opened.ref.patientId ? (labResultsOpen.reportId ?? undefined) : undefined}
                   onReviewed={loadLabCount}
                 />
+              ) : (
+                denied
+              ))}
+            {view === 'labFollowUps' &&
+              opened !== null &&
+              (can(PERM.labFollowUps) ? (
+                <LabFollowUpsScreen key={`${opened.ref.patientId}:${opened.token}`} patient={opened.detail} session={session} accessReason={opened.ref.accessReason} />
               ) : (
                 denied
               ))}

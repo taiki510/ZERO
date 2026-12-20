@@ -172,6 +172,16 @@ internal static class DatabasePrivilegeManifest
         ["orders.lab_result_unlink_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.lab_result_import_rejection_report"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.lab_result_blocked_correction_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // 検査結果への対応（#536、docs/specs/lab-result-followups.md 5節）。対応の種類は設定の表（名前・扱い・担当の職種・active・並びを変える。符号・削除はトリガーが拒む）。
+        // 指示・対応の記録・取り下げ・訂正の確かめ・取消の確かめ・取り込めていない訂正の確かめは追記だけ（OrdersModule.AppendOnlyTables と同じ。所有者の書き換え・削除・
+        // TRUNCATE もトリガーが拒む）。性格は「確定版・保存期間あり」（設計メモ 5節）。正本の関門のファイル DatabasePrivilegeRules.cs の行は基盤担当が同じPRで足す。
+        ["orders.lab_followup_kind"] = new("SELECT", "INSERT", "UPDATE"),
+        ["orders.lab_followup"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_followup_action"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_followup_withdrawal"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_followup_correction_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_followup_unlink_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.lab_followup_blocked_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // Orders の設定（#534、lab-results-review.md 5.6。care.setting・care.setting_change と同じ形）。いまの値は書き換える。変更の記録は追記だけ（トリガーも拒む）。
         // 変更の記録の性格は care.setting_change・billing_link.setting_change と同じ「確定版」。性格の正本は関門のファイル DatabasePrivilegeRules.cs で、
         // ここはその写し（PR #874 で両方に載せた）。

@@ -16,6 +16,13 @@ internal static class LabTextRules
     public static bool IsValidSetName(string name) =>
         name.Length is >= 1 and <= 50 && name == name.Trim() && !name.Any(char.IsControl);
 
+    /// <summary>
+    /// 見えない・向きを変える文字（一般カテゴリ Cf）と行・段落の区切り（Zl・Zp）がある（取り込みメモ 4.1 の集合のうち、改行・タブを許す自由記述に当てる分。
+    /// 対応の種類の名前・指示のメモ・記録のメモ。lab-result-followups.md 5.1・5.2）。
+    /// </summary>
+    public static bool HasInvisibleOrBidi(string text) =>
+        text.EnumerateRunes().Any(r => Rune.GetUnicodeCategory(r) is UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator);
+
     /// <summary>検査会社の名前：空白だけでない1〜60文字、制御文字なし（LabResultsEndpoints の ReadSourceName）。</summary>
     public static bool IsValidSourceName(string name) =>
         name.Trim().Length != 0 && name.Length <= 60 && !name.Any(char.IsControl);

@@ -86,8 +86,8 @@ internal sealed partial class LabResultStore(PrescriptionStore db)
 
     /// <summary>報告の勧告ロック（同じ報告の結び付け・取消を1件ずつにする。6.3・6.4）。</summary>
     public Task LockReportAsync(Guid report, CancellationToken ct) =>
-        db.QueryAsync("SELECT pg_advisory_xact_lock(hashtextextended('orders.lab-report:' || @t || ':' || @r, 0))", _ => 0, ct,
-            ("t", TenantId.ToString()), ("r", report.ToString()));
+        db.QueryAsync("SELECT pg_advisory_xact_lock(hashtextextended(@prefix || @t || ':' || @r, @seed))", _ => 0, ct,
+            ("prefix", OrdersModule.LabReportLockPrefix), ("t", TenantId.ToString()), ("r", report.ToString()), ("seed", OrdersModule.LabReportLockSeed));
 
     // ---- 検査会社（5.1） ----
 
