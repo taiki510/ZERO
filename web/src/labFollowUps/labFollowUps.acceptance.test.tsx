@@ -105,7 +105,7 @@ const correctionMark = { correctionId: 'c-2', importedAt: '2026-12-17T00:12:00Z'
 const correctionValues = { items: [{ itemName: 'HbA1c', beforeValue: '7.43', afterValue: '9.37', unit: '%', resultId: 'res-v2' }] }
 
 type Call = { url: string; method: string; body: Record<string, unknown> | null }
-type Handler = (url: string, method: string, body: Record<string, unknown> | null) => Response | Promise<Response> | undefined
+type Handler = (url: string, method: string, body: Record<string, unknown> | null) => Response | Promise<Response | undefined> | undefined
 
 function serve(handler: Handler) {
   const calls: Call[] = []
