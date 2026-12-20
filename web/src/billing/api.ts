@@ -5,7 +5,7 @@
 import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult, type StaffRef } from '../patients/api'
 import type { PatientId } from '../patients/patientId'
-import { parseBillingView, parseMedicalDataView, type BillingView, type MedicalDataView } from '../reception/api'
+import { parseBillingView, parseChangedAfterSubmission, parseMedicalDataView, type BillingView, type ChangedAfterSubmission, type MedicalDataView } from '../reception/api'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -75,6 +75,8 @@ export type BillingState = BillingView & {
   readonly lastAttempt: Attempt | null
   readonly externalVisitRef: string | null
   readonly serverNow: string
+  /** 送った後に変わった印（受付で1つ。billing-link-m3.md 12.3 の4）。中途データの直しの操作（BL-5）の出し分けに使う。 */
+  readonly changedAfterSubmission?: ChangedAfterSubmission | null
 }
 
 export function parseState(value: unknown): BillingState {
@@ -89,6 +91,7 @@ export function parseState(value: unknown): BillingState {
     lastAttempt: last,
     externalVisitRef: optStr(r.externalVisitRef, 'レセコンの受付'),
     serverNow: str(r.serverNow, 'サーバーの時刻'),
+    changedAfterSubmission: parseChangedAfterSubmission(r.changedAfterSubmission),
   }
 }
 
@@ -177,6 +180,24 @@ export function inquire(submissionId: string, patientId: PatientId, encounterId:
 
 export function resend(submissionId: string, patientId: PatientId, encounterId: string, attemptKey: string): Promise<ApiResult<BillingState>> {
   return call('POST', `/api/billing-submissions/${encodeURIComponent(submissionId)}/resends`, parseState, { attemptKey, patientId, encounterId })
+}
+
+/** 応答の中身は使わない（操作の後に状態を読み直す）。 */
+const ignoreBody = (): null => null
+
+/** 中途データの削除（billing-link-m3.md 12.4。BL-5）。鍵は確かめの窓を開くたびに作り、結果が分かるまで作り直さない。 */
+export function deleteMedicalData(submissionId: string, patientId: PatientId, encounterId: string, idempotencyKey: string): Promise<ApiResult<null>> {
+  return call('POST', `/api/billing-submissions/${encodeURIComponent(submissionId)}/deletions`, ignoreBody, { patientId, encounterId, idempotencyKey })
+}
+
+/** 「レセコンで直した」の記録（billing-link-m3.md 12.5。kind = fixed_at_receipt）。 */
+export function recordFixedAtReceipt(encounterId: string, patientId: PatientId, submissionId: string, idempotencyKey: string): Promise<ApiResult<null>> {
+  return call('POST', `/api/encounters/${encodeURIComponent(encounterId)}/billing-manual-resolutions`, ignoreBody, { patientId, kind: 'fixed_at_receipt', submissionId, idempotencyKey })
+}
+
+/** 削除した後の新しい世代の送り直し（billing-link-m3.md 12.4）。 */
+export function resendMedicalData(encounterId: string, patientId: PatientId, replacesSubmissionId: string, idempotencyKey: string): Promise<ApiResult<null>> {
+  return call('POST', `/api/encounters/${encodeURIComponent(encounterId)}/medical-data-submissions`, ignoreBody, { idempotencyKey, patientId, replacesSubmissionId })
 }
 
 /** 409 same-day-visit-already-submitted の、同じ患者の別の受付（なければ null。別の患者の受付はサーバーが返さない）。 */
