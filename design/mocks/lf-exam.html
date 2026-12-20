@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：診察画面の「受診時に説明」の件数と、報告の対応（#536）</title>
+<link rel="stylesheet" href="lf.css">
+</head>
+<body>
+<!--
+  docs/specs/lab-result-followups.md 13節の見本。lab-exam.html（#534）の診察画面に、次の2つを足した。
+  (1) 開いている「受診時に説明」の指示の数（openExplainAtVisitCount。0件なら出さない）を、参照の面のタブの名前（どの面を開いていても見える）と、タブの中の先頭の行に出す。
+      本体の見出しの行は 1366 で受付一覧に戻るが折り返して2行になる（実測）ので置かない。帯2にも置かない（診療上の情報を帯2に置かない。体験の設計 3.1）。
+  (2) X.参照「検査結果」の開いた報告に「対応」の欄（指示・状態・［受診時に説明したと記録する］）。確認済みで指示のない報告は「対応の指示なし」（HZ-575）。
+  場面：2026/12/18 10:10、医師Aが診察中。2日前に自分が指示した「受診時に説明」が開いたまま残っている。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:05 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">未確認の結果（4件）</a></li>
+        <li class="indent"><a href="#">全部の未確認（7件）</a></li>
+        <li class="indent"><a href="#">知らせ（2件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#">基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a></li>
+          <li class="indent"><a href="#">予診</a></li>
+          <li class="indent"><a href="#" aria-current="page">診察</a></li>
+          <li class="indent"><a href="#">会計連携</a></li>
+          <li><a href="#">過去の記録</a></li>
+          <li><a href="#">検査結果（未確認 0）</a></li>
+          <li><a href="#">結果への対応（開いている 1件）</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>診察　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span>本日 09:55 受付　糖尿病内科　担当 架空 一郎　再診</span>
+        <span>受付の状態 <span class="state plain">診察中</span></span>
+        <span class="spacer"></span>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="exam-grid">
+          <section class="pane" aria-label="参照">
+            <div class="tabs" role="tablist" aria-label="参照の面">
+              <button role="tab">本日と前回</button>
+              <button role="tab">前回まで</button>
+              <button role="tab" aria-selected="true">検査結果（未確認 0・受診時に説明 1）</button>
+              <button role="tab">病名・既往歴</button>
+            </div>
+            <div class="content">
+              <div class="blocked-count" role="note"><span class="mark caution">受診時に説明する結果：1件</span>（2026/11/14 の報告）</div>
+              <div class="lab-toolbar">
+                <span class="seg" role="group" aria-label="見方">
+                  <button aria-pressed="true">報告ごと</button><button aria-pressed="false">項目ごと</button>
+                </span>
+                <span class="spacer"></span>
+                <span class="sub">10:08 時点</span>
+                <button class="quiet">読み直す</button>
+              </div>
+              <!-- 取り込めていない訂正の件数の行（13.3）：この患者の報告にあるときだけ。日付を押すとその報告を開く -->
+              <div class="blocked-count" role="note"><span class="mark blocked">取り込めていない訂正あり 1件</span>（<button class="link">2026/10/17</button>）</div>
+              <!-- 報告の並び：採取日の新しい順。開いている報告は「選択中」。区画の中でスクロール -->
+              <div class="reports">
+                <table class="rows">
+                  <thead><tr><th></th><th>採取日</th><th>状態</th><th>印</th></tr></thead>
+                  <tbody>
+                    <tr class="selected" aria-selected="true"><td><span class="sel">選択中</span></td><td class="mono">2026/11/14</td><td><span class="state">確認済み</span></td><td><span class="cmp">基準範囲外あり</span></td></tr>
+                    <tr><td></td><td class="mono">2026/10/17</td><td><span class="state">確認済み</span></td><td class="wrap"><span class="mark blocked">取り込めていない訂正あり</span> <span class="cmp">基準範囲外あり</span></td></tr>
+                    <tr><td></td><td class="mono">2026/09/19</td><td><span class="state">確認済み</span> <span class="state">訂正あり</span></td><td><span class="cmp">基準範囲外あり</span></td></tr>
+                  </tbody>
+                </table>
+              </div>
+              <!-- 開いた報告。見出しの行（採取日・本日か前回か・状態・［確認済みにする］）は区画の上に留まる -->
+              <section class="report" aria-label="開いている報告">
+                <div class="report-head">
+                  <div class="line1">
+                    <h2>検査結果　前回（採取 2026/11/14）</h2>
+                    <span class="state">確認済み</span>
+                    <span class="spacer"></span>
+                  </div>
+                  <div class="sub">届いた日 2026/11/16　架空検査センター　<span class="nowrap">受付番号 <span class="mono">K-20261114-0031</span></span></div>
+                  <!-- 対応の欄：報告の見出しの行の中に置く（項目を読む前に目に入る）。確認済みで指示がなければ「対応の指示なし」と［対応を指示する］ -->
+                  <div class="line1" aria-label="対応">
+                    <b>対応：</b><span>受診時に説明</span><span class="state plain">対応待ち</span>
+                    <span class="sub">指示 架空 一郎 12/16 15:05　メモ：数値の説明</span>
+                    <span class="spacer"></span>
+                    <button class="heavy">受診時に説明したと記録する</button>
+                  </div>
+                </div>
+                <div class="report-body">
+                  <div class="items">
+                    <div class="item">
+                      <span class="name">HbA1c（NGSP）</span><span class="val">7.4<span class="u">%</span></span>
+                      <div class="line2"><span><span class="k">基準範囲</span> 4.6〜6.2</span><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></div>
+                      <div class="hist">これまで：<span class="h">7.6 %（10/17。<span class="hist-blocked">取り込めていない訂正あり</span>）</span><span class="h">7.5 %（09/19。<span class="hist-corrected">訂正あり</span>）</span></div>
+                    </div>
+                    <div class="item">
+                      <span class="name">空腹時血糖</span><span class="val">132<span class="u">mg/dL</span></span>
+                      <div class="line2"><span><span class="k">基準範囲</span> 73〜109</span><span class="cmp">基準範囲より上</span><span class="labflag">検査会社の印：<b>H</b></span></div>
+                      <div class="hist">これまで：<span class="h">141 mg/dL（10/17。<span class="hist-blocked">取り込めていない訂正あり</span>）</span><span class="h">128 mg/dL（09/19）</span></div>
+                    </div>
+                    <div class="item">
+                      <span class="name">LDLコレステロール</span><span class="val">118<span class="u">mg/dL</span></span>
+                      <div class="line2"><span><span class="k">基準範囲</span> 65〜139</span><span class="cmp none">基準範囲内</span><span class="labflag">検査会社の印：なし</span></div>
+                      <div class="hist">これまで：124 mg/dL（10/17。<span class="hist-blocked">取り込めていない訂正あり</span>）</div>
+                    </div>
+                    <div class="item">
+                      <span class="name">中性脂肪</span><span class="val">148<span class="u">mg/dL</span></span>
+                      <div class="line2"><span><span class="k">基準範囲</span> 30〜149</span><span class="cmp none">基準範囲内</span><span class="labflag">検査会社の印：なし</span></div>
+                      <div class="hist">これまで：162 mg/dL（10/17。<span class="hist-blocked">取り込めていない訂正あり</span>）</div>
+                    </div>
+                    <div class="item">
+                      <span class="name">クレアチニン</span><span class="val">0.70<span class="u">mg/dL</span></span>
+                      <div class="line2"><span><span class="k">基準範囲</span> 0.46〜0.79</span><span class="cmp none">基準範囲内</span><span class="labflag">検査会社の印：なし</span></div>
+                      <div class="hist">これまで：0.68 mg/dL（09/19）</div>
+                    </div>
+                    <div class="item">
+                      <span class="name">尿糖（定性）</span><span class="val">(-)<span class="u"></span></span>
+                      <div class="line2"><span><span class="k">基準</span> (-)</span><span class="cmp none">比べていない（文字の値）</span><span class="labflag">検査会社の印：なし</span></div>
+                      <div class="hist">これまで：(-)（10/17。<span class="hist-blocked">取り込めていない訂正あり</span>）</div>
+                    </div>
+                  </div>
+                  <!-- 結び付けが自動のときは、指示と結び付けを項目の後に置く。手で結び付けた・違いがあったときは、項目の前に置く（13.4） -->
+                  <p class="meta"><span class="k">指示した検査：</span>HbA1c、空腹時血糖、脂質（11/14 架空 一郎）　<span class="k">届いた項目：</span>6項目</p>
+                  <p class="meta"><span class="k">結び付け：</span>自動（患者ID・生年月日・性別が一致）　<span class="k">確認する医師：</span>架空 一郎</p>
+                  <p class="sub">確認の履歴：なし　<button class="link">版と確認の履歴を開く</button></p>
+                </div>
+              </section>
+            </div>
+          </section>
+
+          <div class="write">
+          <section class="soap" aria-label="記録（SOAP）">
+            <div class="soap-head">
+              <span class="state draft">下書き</span>
+              <span>保存しました（10:07）</span>
+              <span>診療の日時 2026/12/18 09:55 <button>直す</button></span>
+              <span class="spacer"></span>
+            </div>
+            <div class="soap-fields">
+              <div class="field"><label>S（患者の訴え）</label><div class="box is-focus">低血糖の症状なし。間食が増えた（夕方）。</div></div>
+              <div class="field"><label>O（診察・検査で分かったこと）</label><div class="box"></div></div>
+              <div class="field"><label>A（評価）</label><div class="box"></div></div>
+              <div class="field"><label>P（計画）</label><div class="box"></div></div>
+            </div>
+          </section>
+          <section class="pane" aria-label="今回の指示">
+            <div class="tabs" role="tablist" aria-label="指示の面">
+              <button role="tab" aria-selected="true">処方（下書き 0）</button>
+              <button role="tab">検査の指示（0）</button>
+              <button role="tab">病名</button>
+            </div>
+            <div class="content">
+              <div class="allergy-line">アレルギー：あり　薬：架空抗菌薬K（発疹）</div>
+              <p class="sub">処方はまだありません。</p>
+              <p><button>薬を足す</button> <button>前回の処方を写す</button></p>
+            </div>
+          </section>
+          </div>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <button class="primary">下書きを保存する</button>
+        <span class="sub">今回確定するもの：記録（下書き）</span>
+        <span class="spacer"></span>
+        <button class="heavy">内容を確かめて確定する</button>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

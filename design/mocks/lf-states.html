@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：結果への対応の状態の見せ方（#536）</title>
+<link rel="stylesheet" href="lf.css">
+</head>
+<body>
+<!--
+  docs/specs/lab-result-followups.md 13節の、状態ごとの表示の見本（詳細 LF2 の上の部分と、一覧・失敗の表示）。1つずつ別の場面の抜き出し。値・氏名はすべて架空。
+  A：取り込めていない訂正（検体の取り違えの疑い）。B：伝えて閉じた後に分かった。C：対応済み（後で結び付けが取り消された）。D：結び付けの取消により中止（値を出さない）。
+  E：種類が1件もない。F：一覧が空・読み込めない・権限がない。G：同時に別の人が変えた。
+  H：医事職員の担当の指示に「結果が訂正された」の印（6.6 の8・13.6 の2）。値の表・値・［訂正後の値を見たと記録する］を出さない（API も値を返さない）。
+-->
+<div class="parts" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
+
+<section aria-label="A 取り違えの疑い">
+  <h2>A　取り込めていない訂正（検体の取り違えの疑い。対応待ちのまま）</h2>
+  <p class="demo-label">詳細の上。患者ID 0000187 架空 冬美／電話で連絡／対応待ち</p>
+  <div class="lf-alerts">
+    <div class="notice caution suspect" role="status"><b>注意</b>
+      <div class="body">
+        <span class="headline"><b>検体の取り違えの疑いがあります。この結果を伝えないでください。医師に確かめてください。</b></span>
+        <span>検査会社の訂正が 12/17 09:12 に届きましたが、取り込めていません（理由：識別の欄が違う）。表の値は訂正の前の値です。</span>
+        <div class="acts"><button>見たと記録する</button><span class="sub">記録しても、対応済みにはできません。</span></div>
+      </div>
+    </div>
+  </div>
+  <div class="lf-heavy-row" style="margin-top: var(--zero-space-2)"><button class="heavy" disabled>対応済みにする</button><span class="cannot">検体の取り違えの疑いが消えるまで、対応済みにできません。</span></div>
+  <p class="sub">医師は、指示の詳細から［指示を取り下げる］を選べます（理由を入れる）。</p>
+</section>
+
+<section aria-label="B 閉じた後に分かった">
+  <h2>B　伝えて対応済みにした後に、取り込めていない訂正が届いた</h2>
+  <p class="demo-label">詳細の上。患者ID 0000312 架空 秋人／電話で連絡／対応済み（12/17 11:50 電話で伝えた）</p>
+  <div class="notice caution suspect" role="status"><b>注意</b>
+    <div class="body">
+      <span class="headline"><b>伝えた後に、取り込めていない訂正が分かりました。</b></span>
+      <span>この結果は 12/17 11:50 に電話で伝えて対応済みにしています。検査会社の訂正が 12/18 08:30 に届きましたが、取り込めていません（理由：前の報告にあった項目が欠けていた）。伝え直しが要るかを、医師に確かめてください。</span>
+      <div class="acts"><button>見たと記録する</button></div>
+    </div>
+  </div>
+</section>
+
+<section aria-label="C 後で取消">
+  <h2>C　対応済みの後に、結び付けが取り消された</h2>
+  <p class="demo-label">詳細の見出しの行と指示の欄。値・訂正の印は出さない（API が返さない）。結果への移り方もない</p>
+  <div class="screen-head" style="position: static">
+    <h1 style="font-size: var(--zero-font-size-heading-2)">結果への対応　対象：患者ID <span class="mono">0000102</span>　架空 春子</h1>
+    <span class="state confirmed">対応済み（後で結び付けが取り消された）</span>
+  </div>
+  <div class="notice caution suspect" role="status" style="margin-top: var(--zero-space-2)"><b>注意</b>
+    <div class="body">
+      <span class="headline"><b>この患者に、別の患者の結果を伝えた可能性があります。訂正の連絡が要るかを判断してください。</b></span>
+      <span>12/11 16:02 に架空 花子（医事職員）が結び付けを取り消しました（理由：別の患者の検体だった）。この指示は 12/09 14:30 に電話で伝えて対応済みにしています。</span>
+      <div class="acts"><button>確かめたと記録する</button></div>
+    </div>
+  </div>
+</section>
+
+<section aria-label="D 中止">
+  <h2>D　結び付けの取消により中止（連絡していない）</h2>
+  <p class="demo-label">一覧の行（閉じたもの）と詳細の1行</p>
+  <table class="list" aria-label="中止の行">
+    <thead><tr><th>患者ID</th><th>氏名（カナ）</th><th>対応</th><th>状態</th></tr></thead>
+    <tbody><tr><td class="mono">0000102</td><td>架空 春子<span class="row-mark">カクウ ハルコ</span></td><td class="wrap">電話で連絡</td><td class="wrap"><span class="state voided">結び付けの取消により中止</span><span class="row2">連絡の記録なし</span></td></tr></tbody>
+  </table>
+  <p>この結果は、この患者のものではありませんでした。対応は続けません。</p>
+</section>
+
+<section aria-label="E 種類なし">
+  <h2>E　対応の種類が1件も登録されていない（医師が指示するとき）</h2>
+  <div class="notice caution" role="status"><b>注意</b><span>対応の種類が登録されていないため、対応を指示できません。管理者に登録を頼んでください。</span></div>
+</section>
+
+<section aria-label="F 空と失敗">
+  <h2>F　空・読み込み中・失敗・権限なし（一覧）</h2>
+  <div class="stack">
+    <p class="demo-label">空</p>
+    <div class="notice info" role="status"><b>該当なし</b><span>看護師の対応待ちはありません（絞り込み：開いているもの）。</span></div>
+    <p class="demo-label">読み込み中</p>
+    <div class="notice info" role="status"><b>読み込み中</b><span>対応待ちを読み込んでいます…</span></div>
+    <p class="demo-label">読み込めない（空と別の見た目）</p>
+    <div class="notice error" role="alert"><b>エラー</b><span>対応待ちを読み込めませんでした。通信を確かめて、［一覧を読み直す］を押してください。</span></div>
+    <p class="demo-label">権限がない</p>
+    <div class="notice info" role="status"><b>権限なし</b><span>この画面を使う権限がありません。必要なら管理者に頼んでください。</span></div>
+  </div>
+</section>
+
+<section aria-label="G 同時に別の人">
+  <h2>G　同時に別の人が変えた</h2>
+  <div class="notice error" role="alert"><b>エラー</b>
+    <div class="body"><span>架空 花子（医事職員）が先に対応済みにしました（13:20）。記録はしていません。</span><span>入力した内容は残っています。最新の内容を読み直して、続けるか決めてください。</span></div>
+    <div class="acts"><button>最新の内容を読み直す</button></div></div>
+  <p class="demo-label" style="margin-top: var(--zero-space-2)">自分の二重送信・別のタブのとき（「別の職員」と書かない）</p>
+  <div class="notice info" role="status"><b>確認</b><span>この指示は、あなたが先に対応済みにしています（13:20）。</span></div>
+</section>
+
+<section aria-label="H 医事職員と訂正">
+  <h2>H　医事職員の担当の指示に「結果が訂正された」の印（医事職員が開いたとき）</h2>
+  <p class="demo-label">詳細の上。患者ID 0000244 架空 秋子／受診の案内（担当：医事職員）／対応待ち。値の表は置かない（空の枠も置かない）</p>
+  <div class="notice caution" role="status"><b>注意</b>
+    <div class="body">
+      <span class="headline"><b>結果が訂正されました（12/17 09:12。変わった項目：HbA1c）。</b></span>
+      <span>訂正後の値は、医事職員の画面には出ません。看護師か医師に、訂正後の値を見たと記録するよう頼んでください。</span>
+      <span class="sub">医師が指示を取り下げて、指示し直すこともあります。</span>
+    </div>
+  </div>
+  <div class="lf-heavy-row" style="margin-top: var(--zero-space-2)"><button class="heavy" disabled>対応済みにする</button><span class="cannot">看護師か医師が訂正後の値を見たと記録するまで、対応済みにできません。</span></div>
+  <p class="demo-label" style="margin-top: var(--zero-space-2)">閉じた指示のとき（対応済み 12/16 11:20 電話で伝えた）</p>
+  <div class="notice caution" role="status"><b>注意</b>
+    <div class="body">
+      <span class="headline"><b>伝えた後に、結果が訂正されました。</b></span>
+      <span>この結果は 12/16 11:20 に電話で伝えて対応済みにしています。訂正が 12/17 09:12 に届きました（変わった項目：HbA1c）。伝え直しが要るかを、医師に確かめてください。</span>
+      <span>訂正後の値は、医事職員の画面には出ません。看護師か医師に、訂正後の値を見たと記録するよう頼んでください。</span>
+    </div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>
