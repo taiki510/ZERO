@@ -43,9 +43,9 @@ public abstract class Issue534LabReviewTestBase : Issue533LabResultTestBase
         public Guid DoctorAId => C.S.PhysicianStaff.StaffId;
     }
 
-    protected async Task<LvCtx> LvSetupAsync()
+    protected async Task<LvCtx> LvSetupAsync(string tenantCode = "kakuu-01", string tenantName = "架空第一クリニック")
     {
-        var c = await LrSetupAsync();
+        var c = await LrSetupAsync(tenantCode, tenantName);
         var (doctorB, doctorBStaff) = await StaffOfAsync(c.S.Tenant, Role.Physician, 41);
         var (nurse, _) = await StaffOfAsync(c.S.Tenant, Role.Nurse, 42);
         var (dietitian, _) = await StaffOfAsync(c.S.Tenant, Role.Dietitian, 43);

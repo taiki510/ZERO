@@ -55,9 +55,9 @@ public abstract class Issue536LabFollowUpTestBase : Issue534LabReviewTestBase
         public Browser Admin => V.Admin;
     }
 
-    protected async Task<LfCtx> LfSetupAsync()
+    protected async Task<LfCtx> LfSetupAsync(string tenantCode = "kakuu-01", string tenantName = "架空第一クリニック")
     {
-        var v = await LvSetupAsync();
+        var v = await LvSetupAsync(tenantCode, tenantName);
         var (doctorC, doctorCStaff) = await StaffOfAsync(v.S.Tenant, Role.Physician, 45);
         var (doctorD, _) = await StaffOfAsync(v.S.Tenant, Role.Physician, 46);
         // 5.1 の開発の種まきと同じ3つ（受診時に説明・電話で連絡・受診の案内）に、担当が医事職員の種類を1つ足す

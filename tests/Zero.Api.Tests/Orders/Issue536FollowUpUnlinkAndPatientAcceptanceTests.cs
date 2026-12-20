@@ -172,7 +172,11 @@ public sealed class Issue536FollowUpUnlinkAndPatientAcceptanceTests : Issue536La
         var y = Yesterday(f.C);
         await ImportOkAsync(f.Clerk, Batch(TwoItems(f.C, "F8-1", collected: y, reported: f.C.Today, viaOrder: false, hba1c: "9.73", fpg: "211")));
         Assert.Equal("report-identity-changed", CodeOf(await ImportAsync(f.Clerk, Batch(TwoItems(f.C, "F8-1", collected: y, reported: f.C.Today, viaOrder: false, hba1c: "9.84", number: f.C.N2)))));
-        Assert.Equal(PendingCorrected, (string)ReportOf(await LabResultsOkAsync(f.DoctorA, f.C.P2), reportId)!["reviewState"]!);
+        // P2 の側は訂正を受け持つ：結び付け直した新しい結び付けには確認がないので、確認の状態は「未確認」（確認メモ 5.4 の表。
+        // 「未確認（訂正あり）」は、その結び付けに確認が1つ以上あるときだけ）。訂正の事実は確認の状態と別の「訂正あり」の印（7.1 の correctionState）で出る
+        var p2Report = ReportOf(await LabResultsOkAsync(f.DoctorA, f.C.P2), reportId)!;
+        Assert.Equal(Pending, (string)p2Report["reviewState"]!);
+        Assert.Equal("corrected", (string)p2Report["correctionState"]!);
 
         foreach (var id in p1Ids)
         {
@@ -332,7 +336,7 @@ public sealed class Issue536FollowUpUnlinkAndPatientAcceptanceTests : Issue536La
     public async Task LF13_another_tenant_cannot_read_or_write_instructions_even_with_the_same_kind_codes()
     {
         var f = await LfSetupAsync();
-        var g = await LfSetupAsync(); // 別の医療機関。同じ種類の符号・同じ受付番号
+        var g = await LfSetupAsync("kakuu-02", "架空第二クリニック"); // 別の医療機関（医療機関コードは一意なので別のコード）。同じ種類の符号・同じ受付番号
         var r1 = await ReviewedReportAsync(f, "F13-1");
         var r2 = await ReviewedReportAsync(g, "F13-1");
         var id = await InstructOkAsync(f.DoctorA, r1, f.C.P1, f.KindPhone);
