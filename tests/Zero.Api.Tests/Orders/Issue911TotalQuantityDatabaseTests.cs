@@ -8,7 +8,8 @@ namespace Zero.Api.Tests.Orders;
 /// PS-43 の DB の側（投与総量の単位でない単位・桁を超える値・片方だけの投与総量の行・内服の薬の投与総量を、実行用の接続の直接の INSERT でも拒む。5.3 の CHECK と外部キー）、
 /// PS-41 の DB の側（orders.drug_total_unit の UPDATE・DELETE・TRUNCATE が所有者でも拒まれる。5.1・5.2）、
 /// 5.1（zero_app は drug_total_unit に SELECT だけ）・5節の冒頭（tenant_id と行単位のセキュリティ）・5.2 の表の CHECK。
-/// SQLSTATE：CHECK 23514、外部キー 23503、一意 23505、権限 42501、マスタの書き換えの拒否 ZR002（prescriptions.md 3.2 の orders.master_row_immutable()）。
+/// SQLSTATE：CHECK 23514、外部キー 23503、一意 23505、権限 42501、マスタの書き換えの拒否 ZR002（prescriptions.md 3.2 の orders.master_row_immutable()）、
+/// 指している表がある TRUNCATE の拒否 0A000（PostgreSQL の外部キーの検査）。
 /// PostgreSQL は NOT NULL・CHECK → 一意 → 外部キーの順に確かめる（lessons の「試験」）ので、CHECK に当たる行は外部キーを満たす値で作ってある。
 /// 推測した点：5.3 の CHECK 「揃っているか、すべてないか」の名前は照らさない（SQLSTATE だけを見る）。
 /// </summary>
@@ -19,6 +20,7 @@ public sealed class Issue911TotalQuantityDatabaseTests : Issue911TotalQuantityTe
     private const string ForeignKey = "23503";
     private const string Unique = "23505";
     private const string Privilege = "42501";
+    private static readonly string[] TruncateRefused = ["0A000", "ZR002"]; // 外部キーの検査か、TRUNCATE を拒むトリガー
 
     private string App => Root.Database.ConnectionString;
 
@@ -156,13 +158,28 @@ public sealed class Issue911TotalQuantityDatabaseTests : Issue911TotalQuantityTe
     [InlineData("UPDATE orders.drug_total_unit SET unit_code = 'pen' WHERE drug_code = 'ZXJ001'")]
     [InlineData("DELETE FROM orders.drug_total_unit WHERE drug_code = 'ZXJ001'")]
     [InlineData("DELETE FROM orders.drug_total_unit")]
-    [InlineData("TRUNCATE orders.drug_total_unit")]
+    [InlineData("TRUNCATE orders.drug_total_unit CASCADE")]
     public async Task PS41_even_the_owner_cannot_update_delete_or_truncate_a_loaded_total_unit_row_ZR002(string sql)
     {
+        // TRUNCATE は CASCADE で当てる。処方の行がこの表を外部キー（5.3）で指すので、CASCADE なしの TRUNCATE は
+        // トリガーより先に外部キーの検査（0A000）で拒まれ、トリガーが外れていても落ちない。CASCADE は外部キーでは止まらず
+        // 指している表まで消すので、TRUNCATE を拒むトリガー（drug_total_unit_no_truncate）だけで止まる（Issue466 の DZ08 と同じ形）。
         var f = await FixtureAsync();
         var error = await TryAsync(Owner, f.S.Tenant.Id, sql);
         Assert.True(error is not null, $"拒まれなかった：{sql}");
         Assert.Equal("ZR002", error!.SqlState);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-402-9")]
+    public async Task PS41_even_the_owner_cannot_truncate_drug_total_unit_without_cascade_either()
+    {
+        // CASCADE なしの TRUNCATE も拒まれる。先に当たるのは外部キーの検査（0A000：指している表がある）で、
+        // 外部キーがなくなってもトリガー（ZR002）が止める。どちらでも拒まれていれば足り、トリガーが効いていることは上の CASCADE の試験が確かめる。
+        var f = await FixtureAsync();
+        var error = await TryAsync(Owner, f.S.Tenant.Id, "TRUNCATE orders.drug_total_unit");
+        Assert.True(error is not null, "拒まれなかった：TRUNCATE orders.drug_total_unit");
+        Assert.Contains(error!.SqlState, TruncateRefused);
     }
 
     [Fact]

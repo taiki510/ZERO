@@ -290,7 +290,8 @@ public sealed class Issue911TotalQuantityAcceptanceTests : Issue911TotalQuantity
     public async Task PS16_R9_the_finalize_400_tells_apart_a_missing_master_unit_list_from_a_total_the_physician_has_not_entered()
     {
         // 3.4 の R9：読み込まれていないときの total-quantity-missing の応答で「マスタの更新が要る」と分かる（医師が原因を取り違えて訂正を繰り返さない）。
-        // 見分け方の項目名は設計メモにないので、行1について返すオブジェクト（行の番号を持つもの）の中身が、2つの場合で違うことを見る（ID は除いて比べる）。
+        // 見分け方の項目名は受入テストを書いた時点の設計メモになかったので、行1について返すオブジェクト（行の番号を持つもの）の中身が、2つの場合で違うことを見る（ID は除いて比べる）。
+        // 最後に、実装のPRで決まった理由の符号（totalQuantityCause）も照らす。
         var (s, mOld, p, e) = await OneTotalEncounterAsync(withTotalUnits: false);
         var (rxOld, revOld) = await EmptyRxAsync(s, p, e);
         revOld = await SaveRxOkAsync(s.Physician, rxOld, p, e, revOld, InsulinLine(mOld, 1, null));
@@ -309,6 +310,19 @@ public sealed class Issue911TotalQuantityAcceptanceTests : Issue911TotalQuantity
         Assert.Equal(OnlyLine1, LinesFlagged(notEnteredJson, "total-quantity-missing"));
 
         Assert.NotEqual(LineEntries(notEnteredJson, 1), LineEntries(unloadedJson, 1));
+
+        // 実装のPR（#945）で設計メモ（prescriptions.md 7.2）に項目名が入ったので、理由の符号そのもので見分ける（#943 の臨床安全の申し送り）。
+        // 版の番号や薬の名前の違いだけでは通らない。
+        Assert.Equal("master-update-required", (string?)Line1Problem(unloadedJson)["totalQuantityCause"]);
+        Assert.Equal("not-entered", (string?)Line1Problem(notEnteredJson)["totalQuantityCause"]);
+    }
+
+    /// <summary>確定の 400 の <c>lineProblems</c> から行1のものを取る（prescriptions.md 7.2）。</summary>
+    private static JsonObject Line1Problem(JsonNode? body)
+    {
+        var problems = body?["lineProblems"] as JsonArray;
+        Assert.NotNull(problems);
+        return Assert.IsType<JsonObject>(Assert.Single(problems, x => (int?)x?["lineNo"] == 1));
     }
 
     /// <summary>行の番号（名前に line を含む整数の項目）が lineNo のオブジェクトを、ID・traceId を伏せた JSON の文字列にして集める。</summary>
