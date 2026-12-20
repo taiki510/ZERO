@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Orders;
 /// 対応の表の DB での最後の守り（LF-6・LF-10 の DB の側）と、主な防御が操作の順番を乱数（種を固定）で入れ替えても成り立つこと（LF-17。design-and-verification.md 3.5）。
 /// #536、リスクA。実装より先に qa が書いた（実装前の受入テスト）。所有者の接続で、CHECK を満たす行を直接 INSERT し、トリガー（ZR007）・外部キー（23503）が拒むことを見る。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue536FollowUpDatabaseAndOrderTests : Issue536LabFollowUpTestBase
 {
     private const string ForeignKey = "23503";

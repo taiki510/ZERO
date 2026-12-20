@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Orders;
 /// 403 の符号は 6.6 の4 の判定の順に従う：値を読めない職員（医事職員）は担当かどうかに関わらず cannot-read-values が先、
 /// 値を読めるが担当でない職員（管理栄養士）は not-assignee（PR #935 のコードレビュー R2）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue536FollowUpCorrectionAcceptanceTests : Issue536LabFollowUpTestBase
 {
     // ---------- LF-9 ----------

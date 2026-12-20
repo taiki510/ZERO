@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Orders;
 /// 連絡の試みと対応済み（REQ-605 の3・4）、状態の移り変わりと誤記の印・取り下げ、冪等キー、認可、種類の設定、監査。
 /// 設計メモ docs/specs/lab-result-followups.md 10.1 の LF-1〜LF-6・LF-12・LF-14・LF-16・LF-18。実装より先に qa が書いた（実装前の受入テスト）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed partial class Issue536FollowUpAcceptanceTests : Issue536LabFollowUpTestBase
 {
     // ---------- LF-1 ----------

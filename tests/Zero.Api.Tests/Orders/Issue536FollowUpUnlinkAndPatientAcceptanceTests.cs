@@ -6,7 +6,6 @@ namespace Zero.Api.Tests.Orders;
 /// 結び付けの取消と対応（REQ-602 の5・6、HZ-528・HZ-572）と、共通の【患者の照合】（HZ-570、CASE-03-S1、HZ-010）、医療機関の分離。
 /// 設計メモ docs/specs/lab-result-followups.md 10.1 の LF-7・LF-8・LF-10（API の側）・LF-11・LF-13・LF-15。実装より先に qa が書いた（実装前の受入テスト）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue536FollowUpUnlinkAndPatientAcceptanceTests : Issue536LabFollowUpTestBase
 {
     // ---------- LF-7 ----------
