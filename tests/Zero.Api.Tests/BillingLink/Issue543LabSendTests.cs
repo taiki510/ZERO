@@ -187,13 +187,15 @@ public sealed class Issue543LabSendTests : Issue543Base
     public async Task LN03_same_day_rows_pointing_to_a_version_without_claim_codes_are_409_lab_claim_code_missing_listing_every_hit_row_and_nothing_is_written_or_sent()
     {
         // 請求用コードのない古い版（2026.12.1）を指す当日の指示2件（3行）と、新しい版を指す当日の指示1件。今の版の値で引き直して送らない
-        var r = await Ready543Async(labs:
+        // 持ち主は receipt_system（zero では来院の送信で受付が先に「会計待ち」に進むので、「中途データの送信で進まない」を確かめられない。設計メモ 6.1 の手順10）
+        var r = await Ready543Async(ReceiptSystemOwner, labs:
         [
             new LabSpec(SameDay, [Hba1c, Fpg], OldRelease: true),
             new LabSpec(SameDay, [Hdl], OldRelease: true),
             Lab(SameDay, Tg),
         ]);
         Assert.Null(await ClaimCodeOfAsync(r.LabOf(Hba1c).Release, Hba1c)); // 前提：古い版には請求用コードがない
+        Assert.Equal("examination_finished", await EncounterStatusAsync(r.EncounterId)); // 前提：送る前は「診察終了」
         var before = await Written543Async(r.S.Tenant);
 
         var response = await SendMdAsync(r.R);

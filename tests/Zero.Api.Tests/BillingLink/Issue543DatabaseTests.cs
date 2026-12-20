@@ -25,6 +25,31 @@ public sealed class Issue543DatabaseTests : Issue543Base
         return (r, md, r.R.VisitSubmissionId!);
     }
 
+    /// <summary>
+    /// <paramref name="sql"/> を流して SQLSTATE を返し（通れば null）、通っても通らなくても元に戻す。
+    /// 共通の <see cref="Issue430Base.SqlStateOfAsync"/> は通った文を残すので、同じ行を順に書き換えて1か所だけ違う形を当てる試験では、前の場面が次の場面に残る。
+    /// </summary>
+    private static async Task<string?> SqlStateUndoneAsync(Npgsql.NpgsqlConnection connection, Npgsql.NpgsqlTransaction tx, string sql, params (string Name, object? Value)[] parameters)
+    {
+        await using (var savepoint = new Npgsql.NpgsqlCommand("SAVEPOINT qa543", connection, tx)) await savepoint.ExecuteNonQueryAsync(Ct);
+        try
+        {
+            await using var command = new Npgsql.NpgsqlCommand(sql, connection, tx);
+            foreach (var (name, value) in parameters) command.Parameters.AddWithValue(name, value ?? DBNull.Value);
+            await command.ExecuteNonQueryAsync(Ct);
+            return null;
+        }
+        catch (Npgsql.PostgresException ex)
+        {
+            return ex.SqlState;
+        }
+        finally
+        {
+            await using (var rollback = new Npgsql.NpgsqlCommand("ROLLBACK TO SAVEPOINT qa543", connection, tx)) await rollback.ExecuteNonQueryAsync(Ct);
+            await using (var release = new Npgsql.NpgsqlCommand("RELEASE SAVEPOINT qa543", connection, tx)) await release.ExecuteNonQueryAsync(Ct);
+        }
+    }
+
     private static string Describe(IEnumerable<(string Case, string? Expected, string? Actual)> results) =>
         string.Join("\n", results.Where(x => x.Expected != x.Actual).Select(x => $"{x.Case}：期待 {x.Expected ?? "通る"}、実際 {x.Actual ?? "通った"}"));
 
@@ -134,7 +159,7 @@ public sealed class Issue543DatabaseTests : Issue543Base
         {
             var output = new List<(string, string?, string?)>();
             foreach (var (name, id, set, expected) in cases)
-                output.Add((name, expected, await SqlStateOfAsync(c, tx, $"UPDATE billing_link.submission SET {set} WHERE id = @s", ("s", Guid.Parse(id)))));
+                output.Add((name, expected, await SqlStateUndoneAsync(c, tx, $"UPDATE billing_link.submission SET {set} WHERE id = @s", ("s", Guid.Parse(id)))));
             return output;
         });
 

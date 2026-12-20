@@ -121,12 +121,15 @@ public sealed class Issue543DueFromEarlierSwapTests : Issue543Base
     [Trait("Hazard", "HZ-106")]
     public async Task LN15_when_due_from_earlier_returns_another_patients_order_the_send_and_preview_are_500_and_nothing_is_written()
     {
+        // 持ち主は receipt_system（zero では来院の送信で受付が先に「会計待ち」に進むので、「中途データの送信で進まない」を確かめられない。設計メモ 6.1 の手順10）
         var s = await SetUpReceptionAsync();
+        await SetOwnerAsync(s, ReceiptSystemOwner);
         var person1 = await PatientAsync(s, 1, NewNumber());
         var person2 = await TwinPatientAsync(s, 2, person1, NewNumber());
         await EarlierEncounterWithLabAsync(s, person1.PatientId, 7, Lab(NextVisit, Ldl));
-        var p1 = await Ready543Async(setup: s, patient: person1, labs: [Lab(SameDay, Hba1c)]);
+        var p1 = await Ready543Async(ReceiptSystemOwner, setup: s, patient: person1, labs: [Lab(SameDay, Hba1c)]);
         Assert.Contains(LabNames[Ldl], Plain((await PreviewOkAsync(s.Clerk, p1.EncounterId))["labsNotSent"]), StringComparison.Ordinal); // 前提：差し替える前は読める
+        Assert.Equal("examination_finished", await EncounterStatusAsync(p1.EncounterId)); // 前提：送る前は「診察終了」
 
         SwapPatientTo = Guid.Parse(person2.PatientId);
         SwapDueFromEarlier = true;

@@ -254,10 +254,20 @@ public abstract class Issue543Base : Issue434Base
         Assert.True(accepted.StatusCode == HttpStatusCode.OK, $"依頼の受け付けが {(int)accepted.StatusCode}: {await accepted.Content.ReadAsStringAsync(Ct)}");
     }
 
-    protected sealed record Ng543(string RecordId, string VersionId, int VersionNumber, string? RequestId, int Minutes, string Form);
+    protected sealed record Ng543(string RecordId, string VersionId, int VersionNumber, string? RequestId, int Minutes, string Form)
+    {
+        /// <summary>確定した版の指導の日時（訂正の補助は、時間だけを変え、この日時のまま保存し直す）。</summary>
+        public DateTimeOffset GuidedAt { get; init; }
+    }
 
-    /// <summary>指導の日時（どの記録も同じ値にする。書き出しの細工で「受付・患者だけが違う」形を作るため。受付の診療日の中に入る、受付の受付時刻）。</summary>
-    protected async Task<DateTimeOffset> GuidedAtAsync(string encounterId) => await AcceptedAtAsync(encounterId);
+    /// <summary>
+    /// 既定の指導の日時：受付の受付時刻を、受付の診療日（東京）へ日の単位でずらしたもの（確定は診療日の外の日時を 400 clinical-at-outside-service-date で拒む。
+    /// 診療日をずらしていない受付では受付時刻そのもの）。受付ごとに値が違うので、書き出しの細工で別の記録を指すときは、日時も相手の版の値にそろえる。
+    /// </summary>
+    protected async Task<DateTimeOffset> GuidedAtAsync(string encounterId) =>
+        (DateTimeOffset)(DateTime)(await ScalarAdminAsync("""
+            SELECT accepted_at + (service_date - (accepted_at AT TIME ZONE 'Asia/Tokyo')::date) * interval '1 day' FROM reception.encounter WHERE id = @i
+            """, ("i", Guid.Parse(encounterId))))!;
 
     private static JsonObject NgBody(string patientId, string encounterId, int revision, DateTimeOffset clinicalAt, int minutes, string form, string? correctionReason = null)
     {
@@ -302,9 +312,10 @@ public abstract class Issue543Base : Issue434Base
     protected async Task<Ng543> FinalizedNgAsync(Setup s, string encounterId, string patientId, string? requestId, int minutes = 30, string form = "individual",
         DateTimeOffset? guidedAt = null)
     {
-        var (recordId, revision, _, _) = await NgDraftAsync(s, encounterId, patientId, requestId, minutes, form, guidedAt);
+        var at = guidedAt ?? await GuidedAtAsync(encounterId);
+        var (recordId, revision, _, _) = await NgDraftAsync(s, encounterId, patientId, requestId, minutes, form, at);
         var versionId = await FinalizeNgOkAsync(s, recordId, patientId, encounterId, revision);
-        return new Ng543(recordId, versionId, 1, requestId, minutes, form);
+        return new Ng543(recordId, versionId, 1, requestId, minutes, form) { GuidedAt = at };
     }
 
     protected Task<Ng543> FinalizedNgAsync(Ready543 r, bool withRequest = false, int minutes = 30, string form = "individual") =>
@@ -322,7 +333,7 @@ public abstract class Issue543Base : Issue434Base
         return (string)JsonNode.Parse(text)!["versionId"]!;
     }
 
-    /// <summary>訂正の下書きを作る（確定しない）。(revision, 版の番号, 試みの番号) を返す。</summary>
+    /// <summary>訂正の下書きを作る（確定しない。時間だけを変え、指導の日時は元の版のまま）。(revision, 版の番号, 試みの番号) を返す。</summary>
     protected async Task<(int Revision, int VersionNumber, int AttemptNumber)> NgCorrectionDraftAsync(Setup s, string encounterId, string patientId, Ng543 ng, int minutes)
     {
         var (dietitian, _) = await DietitianOfAsync(s);
@@ -334,7 +345,7 @@ public abstract class Issue543Base : Issue434Base
         Assert.True(started.StatusCode == HttpStatusCode.Created, $"栄養指導の記録の訂正の作成が {(int)started.StatusCode}: {startedText}");
         var json = JsonNode.Parse(startedText)!;
         var saved = await dietitian.SendAsync(HttpMethod.Put, $"/api/nutrition-records/{ng.RecordId}/draft",
-            NgBody(patientId, encounterId, (int)json["revision"]!, await GuidedAtAsync(encounterId), minutes, ng.Form, "架空の理由：時間の誤記"));
+            NgBody(patientId, encounterId, (int)json["revision"]!, ng.GuidedAt, minutes, ng.Form, "架空の理由：時間の誤記"));
         var savedText = await saved.Content.ReadAsStringAsync(Ct);
         Assert.True(saved.StatusCode == HttpStatusCode.OK, $"栄養指導の記録の訂正の保存が {(int)saved.StatusCode}: {savedText}");
         return ((int)JsonNode.Parse(savedText)!["revision"]!, (int?)json["versionNumber"] ?? ng.VersionNumber + 1, (int?)json["attemptNumber"] ?? 1);

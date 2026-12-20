@@ -48,7 +48,8 @@ public sealed class Issue543ExportTests : Issue543Base, IAsyncLifetime
 
     /// <summary>
     /// X：当日の検査2件（HbA1c・空腹時血糖）と「次回の受診時」の指示（LDL。送らない）と栄養指導の記録を送り、空腹時血糖を取消して「直した」を記録した受付。
-    /// Y：同じ医療機関の別の患者の、当日の検査と栄養指導の記録。X2：X の患者の別の受付（3日前）の、当日の検査と栄養指導の記録。
+    /// Y：同じ医療機関の別の患者の、当日の検査と栄養指導の記録。X2：X の患者の別の受付（3日前）の、当日の検査と栄養指導の記録
+    /// （X2 は診療日と受付時刻をどちらも3日前にずらす。指導の日時は X2 の受付時刻＝診療日の中）。
     /// </summary>
     private sealed record Ledger(Setup S, Ready543 X, string MdX, Ng543 XNg, Lab543 XNextVisit, Ready543 Y, Ng543 YNg, Lab543 X2Lab, Ng543 X2Ng);
 
@@ -65,6 +66,8 @@ public sealed class Issue543ExportTests : Issue543Base, IAsyncLifetime
         var y = await Ready543Async(setup: s, person: people + 2, labs: [Lab(SameDay, Hba1c)]);
         var yNg = await FinalizedNgAsync(y);
         var (x2, x2Lab) = await EarlierEncounterWithLabAsync(s, x.PatientId, 3, Lab(SameDay, Hba1c));
+        // 受付時刻も診療日にそろえる（取り込みは「診療日＝受付時刻の東京の日付」を確かめる。reception.service_date_mismatch）
+        Assert.Equal(1, await ExecAdminAsync("UPDATE reception.encounter SET accepted_at = accepted_at - interval '3 days' WHERE id = @e", ("e", Guid.Parse(x2))));
         var x2Ng = await FinalizedNgAsync(s, x2, x.PatientId, null);
         return new Ledger(s, x, md, xNg, x.LabOf(Ldl), y, yNg, x2Lab, x2Ng);
     }
@@ -239,6 +242,8 @@ public sealed class Issue543ExportTests : Issue543Base, IAsyncLifetime
                         row["recordVersionId"] = otherNg.VersionId;
                         row["recordVersionNumber"] = otherNg.VersionNumber;
                         row["nutritionRequestId"] = otherNg.RequestId;
+                        // 指導の日時も相手の版の値にそろえる（受付ごとに日時が違う。そろえないと日時の食い違いで拒まれ、患者・受付の照らしを確かめたことにならない）
+                        row["guidedAt"] = otherNg.GuidedAt.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", System.Globalization.CultureInfo.InvariantCulture);
                     }
                     else if (tamper.Contains("_lab_", StringComparison.Ordinal))
                     {
