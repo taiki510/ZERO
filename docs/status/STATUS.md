@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-20 PM の周 21:35 UTC 頃（#939 のバックエンドCIの落ち2件を qa-939 に直させた。#940 は先端 9ba73ba9 のバックエンドCI待ち。週間94%なので新しい着手は控える）
+最終更新：2026-12-20 PM の周 21:40 UTC 頃（#940 のバックエンドCI（9ba73ba9）が通ったので、コード・セキュリティ・臨床安全の再確認を起こした。動作確認は通し試験の後。週間95%で新しい着手は控える）
 
 ## 今の段階
 
@@ -18,7 +18,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 
 動いている担当：
 - qa-939（opus・high・60m・push）：21:31 起動。#939（先端 adb706ce、main 取り込み済み）のバックエンドCIの落ち2件（`Issue911TotalQuantityExportTests` PS43 の版の合わせ込み。developer-543 の報告）を、試験の中身を変えずに直す。プッシュしたら終える。終わったら、新しい先端のバックエンドCIが通ってから #939 の最初のレビュー（コード・セキュリティ・臨床安全・動作確認）を同じ周で起こす。関門のファイル（`DatabasePrivilegeRules.cs`・`DatabasePrivilegeManifest.cs`）を変えている（承認の後に `gate-change-approved`）。
-- developer-536 は区切って終えた（#940 の直しは 06:04 に先端 9ba73ba9 をプッシュ済み。手元の verify は未通過で、バックエンドCI 実行 50679782164 が結果）。#940 のバックエンドCIが通ったら、再確認（コード・臨床安全・動作確認＋関門のためセキュリティ。前の結果のハッシュからの差分）を同じ周で起こし、承認の後に `gate-change-approved`（`DatabasePrivilegeRules.cs` に触れる。関門の変更検知の落ちは想定内）。落ちたら原因を読んで直しの担当を起動する。
+- 再確認（#940、先端 9ba73ba9、前の結果 f6e3aac4 からの差分約800行・opus・high・30m・comment）：code-reviewer-940・security-reviewer-940・clinical-safety-reviewer-940 を 21:35 に起動。承認が出たら `gate-change-approved`（`DatabasePrivilegeRules.cs` に触れる。関門の変更検知の落ちは想定内）。画面の通し試験（ブラウザ。実行 50679782164）が終わったら qa（動作確認の再確認）を起こす。落ちたら原因を読んで直しの担当を起動する。
 - main の CI（847a5960）：運用のスクリプトの `test-heavy-slot.sh` の1件で落ちた後、失敗したジョブを再実行中。#714 に記録。再び落ちたら devops に調べさせる。
 - #951：`scripts/heavy-slot.sh` に実行権がなく、担当が重い試験の枠を使えない（devops。`status:ready`。週間枠に余裕ができたら着手）。
 
