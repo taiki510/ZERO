@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：対応待ちの一覧の「知らせ」（#536）</title>
+<link rel="stylesheet" href="lf.css">
+</head>
+<body>
+<!--
+  docs/specs/lab-result-followups.md 13節の LF1 の［知らせ］の範囲（結び付けの取消。6.7）の見本。看護師。lab-notices.html（医師の知らせ）と同じ形。
+  取消した結果を、患者に伝えていた（contactedPatient）知らせは、注意を強くして、訂正の連絡が要るかを判断するよう文で促す。中止だけの知らせは弱く。
+  結果の値は出さない（6.9）。［確かめたと記録する］は確かめの窓（lf-dialogs.html の3）。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 美咲　職種：看護師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">開いている患者はいません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">対応待ち（5件）</a></li>
+        <li class="indent"><a href="#" aria-current="page">知らせ（2件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>対応待ち</h1>
+        <span>知らせ 2件（うち患者に伝えていた 1件）</span>
+        <span class="sub">13:10 時点の内容</span>
+        <button>一覧を読み直す</button>
+        <span class="spacer"></span>
+      </div>
+      <div class="screen-body">
+        <div class="filters">
+          <span class="seg" role="group" aria-label="範囲">
+            <button aria-pressed="false">看護師の対応待ち（5件）</button><button aria-pressed="true">知らせ（2件）</button><button aria-pressed="false">閉じたもの</button>
+          </span>
+          <span class="sub">結び付けを取り消した結果への対応です。確かめたと記録するまで出し続けます。</span>
+        </div>
+        <section class="notices" aria-label="知らせ（2件）">
+          <h2 class="notice-group">患者に伝えていた（1件）</h2>
+          <div class="notice caution suspect" role="status">
+            <b>注意</b>
+            <div class="body">
+              <span><b>この患者に、別の患者の結果を伝えた可能性があります。訂正の連絡が要るかを判断してください。</b></span>
+              <span>前の患者：患者ID <span class="mono">0000102</span>　架空 春子（カクウ ハルコ）　<span class="mono">1961/07/02</span>（満65歳）　女　<span class="mark">同じ読みの患者あり</span></span>
+              <span>対応：電話で連絡（指示 架空 一郎 12/09 10:05）。12/09 14:30 に架空 美咲（看護師）が電話で伝え、対応済みにしました。採取 2026/12/01　HbA1c ほか4項目。</span>
+              <span>架空 花子（医事職員）が 12/11 16:02 に結び付けを取り消しました（理由：別の患者の検体だった）。</span>
+            </div>
+            <div class="acts"><button>患者を開く</button><button>確かめたと記録する</button></div>
+          </div>
+          <h2 class="notice-group">中止になった（1件）</h2>
+          <div class="notice caution" role="status">
+            <b>注意</b>
+            <div class="body">
+              <span><b>結び付けの取消により、対応を中止しました。</b>　患者ID <span class="mono">0000330</span>　架空 太郎（カクウ タロウ）　<span class="mono">1966/10/10</span>（満60歳）　男</span>
+              <span>対応：受診の案内（指示 架空 二郎 12/10 16:00）。連絡の記録はありません。採取 2026/12/08　脂質 ほか2項目。取消：12/12 11:20 架空 花子（理由：別の患者の検体だった）。</span>
+            </div>
+            <div class="acts"><button>確かめたと記録する</button></div>
+          </div>
+        </section>
+      </div>
+      <div></div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：訂正の後に確認し直す窓に、その報告の対応を並べる（#536）</title>
+<link rel="stylesheet" href="lf.css">
+</head>
+<body>
+<!--
+  docs/specs/lab-result-followups.md 13節の見本。lab-confirm.html（確認の確かめの窓）の、報告が「未確認（訂正あり）」でその報告に指示があるときの形。
+  窓の「やめる」と［確認済みにする］は lab-confirm.html と同じ位置・同じ形。違うのは、値の表の後に「この報告への対応」の欄が足されること。
+  医師は、訂正の前後で今の指示のままでよいか（そのまま確認済みにする）、取り下げて指示し直すか、閉じた指示で伝え直しが要るかを、確認の前に見て決める。
+  「患者に伝えた」＝その指示に、取り消されていない完了か、つながった試みがある。出どころは API への頼み（設計メモ 14.2 の R5 の申し送り）。値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop demo" role="presentation" style="display: grid; justify-items: center;">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+    <h2 id="dlg-title">訂正された検査結果を確認済みにする</h2>
+    <div class="who">対象の患者：<span class="name">架空 夏男</span>（カクウ ナツオ）　患者ID <b class="mono">0000215</b>　<span class="mono">1970/05/08</span>（満56歳）　男</div>
+    <p class="ctx">検査：採取 2026/12/14　届いた日 2026/12/16　架空検査センター　訂正：12/17 18:02 に取り込み（第2版）</p>
+    <div class="dialog-body">
+      <table class="rows">
+        <thead><tr><th>項目</th><th class="num">確認したときの値</th><th class="num">今の値</th><th>単位</th><th>基準範囲との比べ</th></tr></thead>
+        <tbody>
+          <tr><td>HbA1c（NGSP）</td><td class="num">8.2</td><td class="num changed">8.0</td><td>%</td><td><span class="cmp">基準範囲より上</span></td></tr>
+          <tr><td>空腹時血糖</td><td class="num">152</td><td class="num">152</td><td>mg/dL</td><td><span class="cmp">基準範囲より上</span></td></tr>
+        </tbody>
+      </table>
+      <p class="sub">ほかの 4項目は、訂正で変わっていません。</p>
+      <h3 style="font-size: var(--zero-font-size-heading-3); margin: var(--zero-space-2) 0 var(--zero-space-1)">この報告への対応（2件）</h3>
+      <table class="rows">
+        <thead><tr><th>対応</th><th>状態</th><th>患者に伝えたか</th><th>指示</th><th></th></tr></thead>
+        <tbody>
+          <tr><td>受診の案内（来週の予約の相談）</td><td><span class="state plain">連絡がつかず残す</span>（2回）</td><td><b>伝えていません</b>（つながった連絡なし）</td><td>架空 一郎 <span class="mono">12/15 09:40</span></td><td><button class="quiet">取り下げる</button></td></tr>
+          <tr><td>電話で連絡（予約の前倒し）</td><td><span class="state confirmed">対応済み</span></td><td><b>伝えました</b>（12/16 11:20 電話）</td><td>架空 一郎 <span class="mono">12/15 09:40</span></td><td><span class="sub">伝え直しが要るときは、確認の後に新しく指示します</span></td></tr>
+        </tbody>
+      </table>
+      <p class="sub">確認済みにしても、開いている指示はそのまま残ります。看護師は、確認し直した後に対応済みにできます。</p>
+    </div>
+    <p>この報告の訂正後の値を確認済みにします。確認済みにすると、未確認の結果の一覧から消えます。取り消せません。</p>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy">確認済みにする</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

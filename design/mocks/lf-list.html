@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：対応待ちの一覧（#536）</title>
+<link rel="stylesheet" href="lf.css">
+</head>
+<body>
+<!--
+  docs/specs/lab-result-followups.md 13節の画面 LF1（対応待ちの一覧。業務の組）の見本。一覧の型（受付一覧・未確認の結果の一覧 lab-pending.html と同じ形）。
+  場面：2026/12/18 13:10、看護師が外来の合間に、自分の職種（看護師）の対応待ちから電話する患者を選ぶ（F-看護-3、CASE-03 の場面3）。患者を開いていない。
+  並び：確かめが要る印のあるもの（取り込めていない訂正・結果が訂正された・取消の知らせ）を先に、その中と残りは指示の古い順。値・検査会社の印では並べない。
+  医事職員でも同じ画面（担当の種類だけが「医事職員」のもの）。医師は「自分が指示した」が足される。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 美咲　職種：看護師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">開いている患者はいません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#" aria-current="page">対応待ち（5件）</a></li>
+        <li class="indent"><a href="#">知らせ（1件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>対応待ち</h1>
+        <span>5件（結果が訂正された 1件・取り込めていない訂正 1件）</span>
+        <span class="sub">13:10 時点の内容</span>
+        <button>一覧を読み直す</button>
+        <span class="spacer"></span>
+      </div>
+      <div class="screen-body">
+        <div class="filters">
+          <span class="seg" role="group" aria-label="範囲">
+            <button aria-pressed="true">看護師の対応待ち（5件）</button><button aria-pressed="false">知らせ（1件）</button><button aria-pressed="false">閉じたもの</button>
+          </span>
+          <span class="sub">並び：確かめが要るもの → 指示の古い順</span>
+        </div>
+        <section class="notices" aria-label="知らせ">
+          <div class="notice caution" role="status"><b>注意</b><span>確かめていない知らせが 1件あります（結び付けの取消 1件）。患者に別の人の結果を伝えた可能性があります。</span><span class="spacer"></span><button>知らせを開く</button></div>
+        </section>
+        <div class="list-wrap">
+          <table class="list" aria-label="看護師の対応待ち">
+            <thead><tr><th></th><th>患者ID</th><th>氏名（カナ）</th><th>生年月日</th><th>性別</th><th>対応</th><th>結果</th><th>指示</th><th>状態</th><th>確かめ</th></tr></thead>
+            <tbody>
+              <tr class="selected" aria-selected="true"><td><span class="sel">選択中</span></td><td class="mono">0000187</td><td>架空 冬美<span class="row-mark">カクウ フユミ</span></td><td class="mono">1982/01/21</td><td>女</td><td class="wrap">電話で連絡<span class="row2">受診の相談</span></td><td class="wrap mono">12/15 採取<span class="row2">HbA1c ほか3項目</span></td><td class="wrap">架空 一郎<span class="row2 mono">12/16 10:20</span></td><td class="wrap"><span class="state plain">対応待ち</span></td><td class="wrap"><span class="marks-col"><span class="mark blocked">取り込めていない訂正あり</span><span class="mark blocked">検体の取り違えの疑い</span></span></td></tr>
+              <tr><td></td><td class="mono">0000215</td><td>架空 夏男<span class="row-mark">カクウ ナツオ</span></td><td class="mono">1970/05/08</td><td>男</td><td class="wrap">受診の案内<span class="row2">来週の予約の相談</span></td><td class="wrap mono">12/14 採取<span class="row2">HbA1c ほか5項目</span></td><td class="wrap">架空 一郎<span class="row2 mono">12/15 09:40</span></td><td class="wrap"><span class="state plain">連絡がつかず残す</span><span class="row2">2回・最後 12/17 16:20 つながらなかった</span></td><td class="wrap"><span class="marks-col"><span class="mark caution">結果が訂正された</span><span class="mark caution">医師が訂正後の値をまだ確認していません</span></span></td></tr>
+              <tr><td></td><td class="mono">0000101</td><td>架空 春子<span class="row-mark">カクウ ハルコ</span><span class="row-mark"><span class="mark">同じ読みの患者あり</span></span></td><td class="mono">1958/03/14</td><td>女</td><td class="wrap">電話で連絡<span class="row2">予約の前倒しの相談</span></td><td class="wrap mono">12/14 採取<span class="row2">HbA1c ほか4項目</span></td><td class="wrap">架空 二郎<span class="row2 mono">12/16 15:05</span></td><td class="wrap"><span class="state plain">対応待ち</span></td><td class="wrap"><span class="sub">印なし</span></td></tr>
+              <tr><td></td><td class="mono">0000312</td><td>架空 秋人<span class="row-mark">カクウ アキト</span></td><td class="mono">1975/09/09</td><td>男</td><td class="wrap">電話で連絡<span class="row2">（メモなし）</span></td><td class="wrap mono">12/16 採取<span class="row2">脂質 ほか2項目</span></td><td class="wrap">架空 一郎<span class="row2 mono">12/17 11:30</span></td><td class="wrap"><span class="state plain">対応待ち</span></td><td class="wrap"><span class="sub">印なし</span></td></tr>
+              <tr><td></td><td class="mono">0000404</td><td>架空 千春<span class="row-mark">カクウ チハル</span></td><td class="mono">1991/02/02</td><td>女</td><td class="wrap">受診の案内<span class="row2">結果の説明の予約</span></td><td class="wrap mono">12/17 採取<span class="row2">甲状腺 ほか1項目</span></td><td class="wrap">架空 二郎<span class="row2 mono">12/17 14:10</span></td><td class="wrap"><span class="state plain">連絡がつかず残す</span><span class="row2">1回・最後 12/17 17:05 留守電に残した</span></td><td class="wrap"><span class="sub">印なし</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <!-- 選んだ行の帯：確認済みにする・対応済みにする操作は置かない（内容を見ずに閉じない。詳細からだけ） -->
+      <div class="selected-bar">
+        <span class="who">選んだ行：患者ID <b class="mono">0000187</b>　架空 冬美（カクウ フユミ）　<span class="mono">1982/01/21</span>（満44歳）　女　電話で連絡　<span class="mark blocked">検体の取り違えの疑い</span></span>
+        <div class="acts"><button class="primary">患者を開いて対応する</button><span class="sub">患者を開き、この指示の詳細を出します。電話と記録は、その画面からです。</span></div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
