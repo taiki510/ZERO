@@ -43,6 +43,21 @@ public static class OrdersModule
     public const string LabResultGuardSqlState = "ZR005";
 
     /// <summary>
+    /// 検査結果への対応の表の守り（取消・取り下げ・閉じた指示への行、生きている完了の重なり、after_unlink の食い違い、種類の符号・扱い・担当の書き換え）を拒む
+    /// トリガーが出す SQLSTATE（lab-result-followups.md 5節。#536）。
+    /// </summary>
+    public const string LabFollowUpGuardSqlState = "ZR007";
+
+    /// <summary>
+    /// 報告ごとの勧告ロックの鍵の前置き（lab-results-import.md 6.3。hashtextextended に渡す文字列の頭）。アプリ（LabResultStore.LockReportAsync）と
+    /// 対応の表のトリガー（lab-result-followups.md 5節）の両方がこの定数から式を組む。
+    /// </summary>
+    internal const string LabReportLockPrefix = "orders.lab-report:";
+
+    /// <summary>報告ごとの勧告ロックの鍵の種（hashtextextended の第2引数）。</summary>
+    internal const long LabReportLockSeed = 0;
+
+    /// <summary>
     /// 処方ごとの勧告ロックの鍵の前置き（hashtextextended に渡す文字列の頭。6.4 の2・15.5）。アプリ（PrescriptionStore）と移行のトリガーの両方がこの定数から式を組む。
     /// </summary>
     internal const string PrescriptionLockPrefix = "orders.prescription:";
@@ -82,6 +97,8 @@ public static class OrdersModule
         "orders.nutrition_request_acceptance", // 栄養指導の依頼（#537、lab-orders-and-nutrition-requests.md 5.1節）
         "orders.nutrition_request_cancellation_ack", // 受け付けた後に取消した依頼の取消の確かめ（#538、nutrition-records.md 5.5）
         "orders.next_visit_guide", "orders.next_visit_guide_version", // 次回の目安（#539、next-visit-guide.md 5.1節）
+        "orders.lab_followup", "orders.lab_followup_action", "orders.lab_followup_withdrawal", "orders.lab_followup_correction_ack",
+        "orders.lab_followup_unlink_ack", "orders.lab_followup_blocked_ack", // 検査結果への対応（#536、lab-result-followups.md 5節）
         "orders.setting_change", // Orders の設定の変更の記録（#534 の移行が作る。#539 の設定も使う。care.setting_change と同じ形）
     ];
 
@@ -183,6 +200,40 @@ public static class OrdersModule
         }
 
         return loaded;
+    }
+
+    /// <summary>
+    /// 開発用の架空の対応の種類（lab-result-followups.md 5.1）を、所有者の接続で医療機関に入れる（開発の種まき）。同じ符号の種類がなければ入れ、入れた数を返す。
+    /// 【推測】CASE-01・CASE-03 と REQ-605 に出る3つ。本番の医療機関の一覧は管理者が作る（既定の行をコードに持たない）。
+    /// </summary>
+    internal static async Task<int> SeedDevelopmentFollowUpKindsAsync(string ownerConnectionString, TenantId tenant, StaffId updatedBy, CancellationToken cancellationToken = default)
+    {
+        // 医療機関は Kernel の作業の単位で渡す（医療機関の設定を書くのは Kernel だけ。NFR-015 の2）。所有者の接続で動く（LoadMasterAsync と同じ形）。
+        await using var provider = OwnerServices(ownerConnectionString);
+        await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var connection = (NpgsqlConnection)unitOfWork.Connection;
+        var tx = (NpgsqlTransaction)unitOfWork.Transaction;
+
+        int added;
+        await using (var insert = new NpgsqlCommand("""
+            INSERT INTO orders.lab_followup_kind (tenant_id, id, code, name, handling, assignee_role, active, display_order, updated_at, updated_by)
+            SELECT @t, gen_random_uuid(), v.code, v.name, v.handling, v.role, true, v.ord, now(), @by
+            FROM (VALUES ('explain_at_visit', '受診時に説明', 'explain_at_visit', 'physician', 1::smallint),
+                         ('phone', '電話で連絡', 'contact', 'nurse', 2::smallint),
+                         ('visit_guidance', '受診の案内', 'contact', 'nurse', 3::smallint)) AS v(code, name, handling, role, ord)
+            WHERE NOT EXISTS (SELECT 1 FROM orders.lab_followup_kind k WHERE k.tenant_id = @t AND k.code = v.code)
+            """, connection, tx))
+        {
+            insert.Parameters.AddWithValue("t", tenant.Value);
+            insert.Parameters.AddWithValue("by", updatedBy.Value);
+            added = await insert.ExecuteNonQueryAsync(cancellationToken);
+        }
+
+        await unitOfWork.CommitAsync(cancellationToken);
+        return added;
     }
 
     /// <summary>マスタのファイル（JSON）を読み込む。読み込んだ版の数を返す（同じ中身の読み込み直しは 0）。読み込んだ版をその種類の今の版にする。</summary>

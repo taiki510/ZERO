@@ -51,6 +51,10 @@ internal static class TenantExportTableCatalog
     private const string PatientBackgroundGap =
         "アレルギー・既往歴・他院の処方薬（#89）。tenant-export.md 4.2 は「v1 の範囲外・M2 の区切りで足す」とするが、書き出しにも目録の scope.excluded にもない（#597 で見つけた。範囲に足すか excluded に載せるかは PM がチケットにする）";
 
+    private const string LabFollowUpGap =
+        "検査結果への対応の7表（#536、lab-result-followups.md 12節）。設計メモ 12節は実装の PR で書き出し・取り込み（形の版を1つ上げる）を足すとするが、PR #536 の実装の PR では"
+        + "入れる順（結び付け → 確認 → 指示と記録 → 取消 → 取消の後の印）の組み込みが間に合わず、後続の作業に回した（PR 本文の「確かめていないこと」）。書き出しに入れるまで本番で使わない";
+
     /// <summary>キーは schema.table。</summary>
     internal static readonly IReadOnlyDictionary<string, Disposition> Tables = new Dictionary<string, Disposition>(StringComparer.Ordinal)
     {
@@ -161,6 +165,13 @@ internal static class TenantExportTableCatalog
         ["orders.lab_result_unlink_ack"] = Same("orders.lab_result_unlink_ack"),
         ["orders.lab_result_import_rejection_report"] = Same("orders.lab_result_import_rejection_report"),
         ["orders.lab_result_blocked_correction_ack"] = Same("orders.lab_result_blocked_correction_ack"),
+        ["orders.lab_followup_kind"] = KnownGap(LabFollowUpGap),
+        ["orders.lab_followup"] = KnownGap(LabFollowUpGap),
+        ["orders.lab_followup_action"] = KnownGap(LabFollowUpGap),
+        ["orders.lab_followup_withdrawal"] = KnownGap(LabFollowUpGap),
+        ["orders.lab_followup_correction_ack"] = KnownGap(LabFollowUpGap),
+        ["orders.lab_followup_unlink_ack"] = KnownGap(LabFollowUpGap),
+        ["orders.lab_followup_blocked_ack"] = KnownGap(LabFollowUpGap),
         // Orders の設定（#534、lab-results-review.md 5.6・12節。継続管理の前例どおり、変更の記録を書き出し、いまの値は作り直す）
         ["orders.setting"] = Rebuilt,
         ["orders.setting_change"] = Same("orders.setting_change"),

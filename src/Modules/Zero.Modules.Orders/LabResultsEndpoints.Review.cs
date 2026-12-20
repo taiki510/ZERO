@@ -29,6 +29,7 @@ internal static partial class LabResultsEndpoints
         api.MapPost("/lab-reports/{reportId:guid}/reviews", ReviewAsync).RequireOperation(Operation.LabResultConfirm);
         api.MapPost("/lab-reports/{reportId:guid}/links/{linkNo}/unlink-notices/ack", UnlinkAckAsync).RequireOperation(Operation.LabResultConfirm);
         api.MapPost("/lab-reports/{reportId:guid}/blocked-corrections/{rejectionId:guid}/ack", BlockedAckAsync).RequireOperation(Operation.LabResultConfirm);
+        MapFollowUps(api);
     }
 
     // ---- 共通の形 ----
@@ -129,6 +130,7 @@ internal static partial class LabResultsEndpoints
         var inPeriod = summaries.Where(s => (fromDate is null || s.CollectedOn >= fromDate) && (beforeDate is null || s.CollectedOn < beforeDate)).ToList();
         var differing = await DifferingFieldsAsync(store, patientVersions, inPeriod.Select(s => (s.ReportId, s.LabOrderId, s.PatientId, s.DemographicsVersion, s.Method)), ct);
         var names = await StaffRefsAsync(staffDirectory, inPeriod.Select(s => s.ReviewerStaffId).Concat(inPeriod.Select(s => s.LastReviewedBy).OfType<Guid>()), ct);
+        var followUps = await FollowUpSummariesOfPatientAsync(store, staffDirectory, patient.Value, ct); // 報告ごとの指示の要約（#536。結果への対応の設計メモ 6.9）
         await unitOfWork.CommitAsync(ct);
 
         var blockedByReport = summaries.ToDictionary(s => s.ReportId, s => s.Blocked);
@@ -188,6 +190,7 @@ internal static partial class LabResultsEndpoints
                 hasUrgentFlag = s.HasUrgentFlag,
                 hasAbnormalFlag = s.HasAbnormalFlag,
                 hasOutOfReference = s.HasOutOfReference,
+                followUps = followUps[s.LinkId].ToList(),
             }).ToList(),
         });
     }
@@ -298,6 +301,8 @@ internal static partial class LabResultsEndpoints
             .Distinct().Select(PatientId.From).ToList();
         var banners = await patients.GetBannersAsync(patientIds, ct);
         var names = await StaffRefsAsync(staffDirectory, page.Select(r => r.Summary.ReviewerStaffId).Concat(unlinkNotices.Select(n => n.UnlinkedBy)), ct);
+        // 取り消した結び付けを指す指示（#536。結果への対応の設計メモ 6.7）：知らせに、指示ごとの状態と、取消の時点で患者に伝えていたか（contactedPatient）を添える
+        var unlinkedFollowUps = (await store.FollowUpsOfLinksAsync(unlinkNotices.Select(n => n.ReportId).ToList(), ct)).ToLookup(x => x.LinkId);
         // 目立たせる日数（5.6）。既定は値なし＝目立たせない。保存値が読めなければ値なしに倒し、出どころ failSafe を応答に出す（ADR-0014。画面が読めないことを示す）。
         var (highlightAfterDays, highlightSource) = await settings.ReadHighlightAfterDaysAsync(ct);
         var items = page.Select(r =>
@@ -357,6 +362,11 @@ internal static partial class LabResultsEndpoints
                 ["unlinkedAt"] = n.UnlinkedAt,
                 ["unlinkedBy"] = names(n.UnlinkedBy),
                 ["unlinkReason"] = n.Reason,
+                ["followUps"] = unlinkedFollowUps[n.LinkId].Select(x => new
+                {
+                    followUpId = x.Id, code = x.Kind.Code, name = x.Kind.Name, assigneeRole = x.Kind.AssigneeRole, state = LabFollowUpState.Of(x),
+                    contactedPatient = LabFollowUpState.ContactedPatient(x),
+                }).ToList(),
             })).ToList();
             body["blockedCorrectionNotices"] = blockedNotices.Select(s => With(IdentitySet(banners, s.PatientId), new Dictionary<string, object?>(StringComparer.Ordinal)
             {
@@ -564,7 +574,8 @@ internal static partial class LabResultsEndpoints
             return await ContextMismatchAsync(unitOfWork, denials, recorder, AuditAction.LabReportUnlinkNoticeAcked, PatientId.From(unlink.PatientId), report.Id);
         }
 
-        if (!await store.ReviewedLinkAsync(link.Id, ct))
+        // 確認した医師に加えて、対応を指示した医師も既読にできる（#536。結果への対応の設計メモ 6.7。知らせは指示した医師にも出る）
+        if (!await store.ReviewedOrInstructedLinkAsync(link.Id, ct))
         {
             await unitOfWork.RollbackAsync(ct);
             return NotReviewer();
