@@ -106,7 +106,7 @@ public sealed class Issue911TotalQuantityExportTests : TenantExportTestBase
         var (target, folder) = await RoundTripAsync(x.S.Tenant);
 
         Assert.Equal(before, await TotalsAsync(target.Database, x.S.Tenant.Id));
-        Assert.Equal(PreviousFormatVersion + 1, (int?)ManifestOf(folder)["formatVersion"]);
+        Assert.Equal(PreviousFormatVersion + 2, (int?)ManifestOf(folder)["formatVersion"]); // 投与総量で版23、その後 #543（会計連携の検査・栄養指導の明細）が版24に上げた（#543 の PR で合わせた）
         var rows = RowsOf(folder, LineFile);
         var insulin = Assert.Single(rows, IsInsulinWithTotal);
         Assert.Equal("3.0000", Text(insulin["totalAmount"])); // 量と同じく小数点以下4桁の10進の文字列（X1）
@@ -141,6 +141,7 @@ public sealed class Issue911TotalQuantityExportTests : TenantExportTestBase
         // 古い版の書き出し（投与総量のなかった時代）は、投与総量なしとして取り込む。注射の確定版も、投与総量のない古い処方としてそのまま入る
         var x = await SeedAsync();
         var folder = Clone(await ExportOkAsync(x.S.Tenant));
+        Issue345FormatVersionTests.MakeVersion23(folder); // 版24（#543）で足したファイル・項目だけを先に外す（#543 の PR で合わせた）
         Rewrite(folder, LineFile, rows =>
         {
             foreach (var row in rows)
@@ -166,6 +167,7 @@ public sealed class Issue911TotalQuantityExportTests : TenantExportTestBase
     {
         var x = await SeedAsync();
         var folder = Clone(await ExportOkAsync(x.S.Tenant));
+        Issue345FormatVersionTests.MakeVersion23(folder); // 版24（#543）で足したものだけを外す（投与総量の項目は残す。#543 のファイルで拒まれるだけにならないよう、#543 の PR で合わせた）
         RewriteManifest(folder, m => m["formatVersion"] = PreviousFormatVersion); // 古い版を名乗りながら投与総量の項目を持つ
 
         var target = await NewTargetAsync();
