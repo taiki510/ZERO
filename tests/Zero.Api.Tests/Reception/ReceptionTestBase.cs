@@ -22,9 +22,27 @@ public abstract class ReceptionTestBase : PatientsTestBase
 
     protected sealed record Setup(TestTenant Tenant, Browser Clerk, Browser Physician, TestStaff PhysicianStaff, Guid Internal, Guid Diabetes, Guid ClerkStaffId);
 
+    /// <summary>
+    /// 受付の診療日はサーバーの「今日」（Asia/Tokyo）で決まる。受付を2つ作って記録を書き直す試験などが日本時間の0時をまたぐと、
+    /// 診療日が食い違って 409 になる（#714。main の CI 50624930423、UTC 15:00:00 ちょうどに落ちた）。
+    /// 0時の <see cref="MidnightGuardWindow"/> 前から0時までの間に準備へ入るときは、0時を過ぎるまで待つ（最長でも窓の長さ。実時計で見る。DB の now() も実時計）。
+    /// </summary>
+    private static readonly TimeSpan MidnightGuardWindow = TimeSpan.FromSeconds(90);
+
+    protected static async Task WaitPastTokyoMidnightIfNearAsync()
+    {
+        var tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
+        var now = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, tokyo);
+        var nextMidnight = new DateTimeOffset(now.Date.AddDays(1), now.Offset);
+        var remaining = nextMidnight - now;
+        if (remaining <= MidnightGuardWindow)
+            await Task.Delay(remaining + TimeSpan.FromSeconds(1), TestContext.Current.CancellationToken);
+    }
+
     /// <summary>架空の医療機関に、診療科2つ（内科・糖尿病内科）、医事職員、医師を用意する。</summary>
     protected async Task<Setup> SetUpReceptionAsync(string code = "kakuu-01", string name = "架空第一クリニック")
     {
+        await WaitPastTokyoMidnightIfNearAsync();
         var tenant = await CreateTenantAsync(code, name);
         var (clerk, clerkStaff) = await LoginStaffAsync(tenant, "test-user-01", "架空 事務一", Role.Clerk);
         var staff = await CreateStaffAsync(tenant, "test-user-11", "架空 医師一", Role.Physician);
