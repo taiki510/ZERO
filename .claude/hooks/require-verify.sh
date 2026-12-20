@@ -24,7 +24,9 @@ parallel_window=5000000000
 # 止めない誤りとして扱い、担当は verify を通さずに終われてしまうので、「待ち＋ビルド・試験 < この上限」になるようにする。
 hook_timeout=3000
 # 重い試験の枠（scripts/heavy-slot.sh。#638）を取ってから verify が終わるまでに見込む時間（秒）。CIのバックエンドのジョブの
-# 上限（35分。.github/workflows/ci.yml）に、そのあとの軽い手順（スクリプトの試験・画面の検査）の5分を足したもの。
+# 上限（35分。.github/workflows/ci.yml）に、そのあとの軽い手順（スクリプトの試験・画面の検査）の5分を足して決めた。
+# CIの上限は一時の手当てで39分にした（#946）が、この値は変えていない。軽い手順に残る余りは5分から1分に減り、
+# 手元の重い区間が CI の上限の近くまでかかる負荷では、フック（hook_timeout）が打ち切りうる（試験の分割の #947 で見直す）。
 # 枠の待ちは「呼ばれてから hook_timeout − heavy_reserve − 60秒」までで打ち切る（ZERO_HEAVY_WAIT_UNTIL）。理由と根拠は
 # docs/process/gate-details.md の「手元の重い試験の同時実行の上限」
 heavy_reserve=2400
