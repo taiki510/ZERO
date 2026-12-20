@@ -33,6 +33,7 @@ internal static class OrdersExportCatalog
         [
             "contentId", "lineNo", "drugMasterSource", "drugMasterVersion", "drugCode", "drugName", "doseMode", "doseAmount", "doseUnit", "doseSubstance",
             "doseUnitDecimals", "dosePer", "usageMasterSource", "usageMasterVersion", "usageCode", "durationKind", "durationValue", "note",
+            "totalAmount", "totalUnit", "totalUnitDecimals", // 投与総量（#911、prescription-slips.md 13節。形の版23）
         ],
         [TimingFile] = ["contentId", "lineNo", "timing", "amount"],
         [DraftFile] =
@@ -220,5 +221,5 @@ internal static class OrdersExportCatalog
     public static readonly IReadOnlySet<string> ReleaseIdColumns = new HashSet<string>(StringComparer.Ordinal) { "drug_release_id", "usage_release_id", "disease_release_id", "modifier_release_id" };
 
     /// <summary>書き出さないマスタの表（15.4。行の比較では、版の ID を (種類, 出典, 版) に置き換えて元と同じことを確かめる）。</summary>
-    public static readonly string[] MasterTables = ["orders.master_release", "orders.master_current", "orders.drug", "orders.drug_unit", "orders.usage"];
+    public static readonly string[] MasterTables = ["orders.master_release", "orders.master_current", "orders.drug", "orders.drug_unit", "orders.drug_total_unit", "orders.usage"];
 }

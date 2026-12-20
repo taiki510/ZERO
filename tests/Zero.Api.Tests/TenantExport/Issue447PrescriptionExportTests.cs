@@ -67,10 +67,11 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
     /// 7.3節の場面（<see cref="TenantExportTestBase.SeedScenarioAsync"/>。患者4人・受付の5つの状態・記録。#447 で処方を2件足した）に、15.9 の1の処方を足す。
     /// 埋め込みの 2026.12.2 と 2026.12.3 を読み込み、今の版を 2026.12.2 にしてから作り、最後に今の版を 2026.12.3 にする。
     /// <list type="bullet">
-    /// <item>RxA（p1）：4行（院外。0.5錠の1回量、インスリンの時点ごとの量（朝・昼・夕）、成分量の1日量で補足に量のある行（確かめて確定）、頓用の回数）を確定</item>
+    /// <item>RxA（p1）：4行（院外。0.5錠の1回量、錠の時点ごとの量（朝・昼・夕）、成分量の1日量で補足に量のある行（確かめて確定）、頓用の回数）を確定。
+    /// 時点ごとの量の行は #911 まではインスリンだった。#911 から注射の行は投与総量がないと確定できず、2026.12.2 に投与総量の単位がないので内服の錠にした</item>
     /// <item>RxG（p2。管理者一＝医師も持つ が作る）：2026.12.3 で名前の変わる薬を、2026.12.2 で確定</item>
     /// <item>RxB（p1）：RxA の版を写して確定。RxC（p1、院内）：RxB の版を写して確定（写した元のつながりの長さ2）</item>
-    /// <item>RxD（p3）：寝る前のインスリンの時点ごとの量。中身を2回保存してから確定</item>
+    /// <item>RxD（p3）：寝る前の錠の時点ごとの量（#911 まではインスリン）。中身を2回保存してから確定</item>
     /// <item>RxE（p2）：量のない行と用法のない行の下書き（受付済みの受付。確定も破棄もしていない）</item>
     /// <item>RxF（p3）：保存してから破棄した下書き。その後、受付の記録を確定（診察終了）</item>
     /// <item>RxJ（p3）：1行（1.5錠）の確定（細工の的）</item>
@@ -100,7 +101,7 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
         var ea = await Encounter(p1);
         var (rxA, va) = await FinalizedPrescriptionAsync(doc, ea, p1, [3],
             CatalogLine(r2, 1, CatalogDrugA, CatalogUniform("0.5")),
-            CatalogLine(r2, 2, CatalogInsulin, CatalogPerTiming(("morning", "4"), ("noon", "6"), ("evening", "8"))),
+            CatalogLine(r2, 2, CatalogTimedTablet, CatalogPerTimingIn("tablet", ("morning", "2"), ("noon", "1"), ("evening", "1.5"))),
             CatalogLine(r2, 3, CatalogDrugA, CatalogUniform("250", "mg", "daily", "ingredient"), CatalogQd, "7", note: "朝2錠を追加（架空の補足）"),
             CatalogLine(r2, 4, CatalogDrugA, CatalogUniform("1"), CatalogPrn, "5", "times"));
 
@@ -119,8 +120,8 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
         // RxD（寝る前。中身を2回保存）
         var ed = await Encounter(p3);
         var (rxD, revD) = await CreatePrescriptionAsync(doc, ed, p3);
-        revD = await SavePrescriptionAsync(doc, rxD, ed, p3, revD, "outside", CatalogLine(r2, 1, CatalogInsulin, CatalogPerTiming(("bedtime", "10")), CatalogBedtime, "14"));
-        revD = await SavePrescriptionAsync(doc, rxD, ed, p3, revD, "outside", CatalogLine(r2, 1, CatalogInsulin, CatalogPerTiming(("bedtime", "12")), CatalogBedtime, "14"));
+        revD = await SavePrescriptionAsync(doc, rxD, ed, p3, revD, "outside", CatalogLine(r2, 1, CatalogTimedTablet, CatalogPerTimingIn("tablet", ("bedtime", "1")), CatalogBedtime, "14"));
+        revD = await SavePrescriptionAsync(doc, rxD, ed, p3, revD, "outside", CatalogLine(r2, 1, CatalogTimedTablet, CatalogPerTimingIn("tablet", ("bedtime", "1.5")), CatalogBedtime, "14"));
         var vd = await FinalizePrescriptionAsync(doc, rxD, ed, p3, revD);
 
         // RxE（量のない行・用法のない行の下書き）
@@ -332,7 +333,7 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
         {
             ["orders.master_release"] = await TextsAsync(db, "SELECT (to_jsonb(t) - 'tenant_id' - 'id' - 'loaded_at')::text FROM orders.master_release t WHERE t.tenant_id = @t ORDER BY 1", ("t", tenantId)),
         };
-        foreach (var table in new[] { "orders.master_current", "orders.drug", "orders.drug_unit", "orders.usage" })
+        foreach (var table in new[] { "orders.master_current", "orders.drug", "orders.drug_unit", "orders.drug_total_unit", "orders.usage" })
             result[table] = await TextsAsync(db, $"SELECT ((to_jsonb(t) - 'tenant_id' - 'release_id') || jsonb_build_object('release', {Release}))::text FROM {table} t WHERE t.tenant_id = @t ORDER BY 1", ("t", tenantId));
         return result;
     }
@@ -1095,9 +1096,11 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
         "drug|ZERO架空マスタ|2026.12.1|4023a27dc041e6bf46669939c93b022c0954d3000262843d0427a09cd8789430",
         "drug|ZERO架空マスタ|2026.12.2|64d38cae2cf7bf7be6c0721b864b550d24ff096e029789108487c1adb03cb036",
         "drug|ZERO架空マスタ|2026.12.3|d22f12aaaf058498b53eaccdc1ab567b15fcea9667e022fb04fdb5449eb967de", // #447 の実装で足した版（15.3）
+        "drug|ZERO架空マスタ|2026.12.4|fc62fb104520b1b5a077c0c601e89d91722087ede38954f7461636e277062105", // #911 の実装で足した版（投与総量の単位。prescription-slips.md 3.4）
         "usage|ZERO架空マスタ|2026.12.1|2d5e2b2fa6fe09ca884b11f6e90173c8e367487c4e651dec535f027650d87bf4",
         "usage|ZERO架空マスタ|2026.12.2|ec4a813e9509102f5be466d068268e1a501f296ffa2a0440751b94e39f4ce57d",
         "usage|ZERO架空マスタ|2026.12.3|219a615e70456c73481a84d31e9542dd5400db6f7fcd29d1ec3d80c1cefa76c3", // #447 の実装で足した版（15.3）
+        "usage|ZERO架空マスタ|2026.12.4|c502ba8281bc38be4fb91d0add49af60219e347028b75f70a42e52a07ded21e9", // #911 の実装で足した版
     ];
 
     [Fact]

@@ -244,6 +244,22 @@ internal static partial class NumberText
 /// <summary>基準つきの量（数値・単位・1回量か1日量か・製剤量か成分量か）。4つのどれも欠けた値は作れない。</summary>
 public readonly record struct DoseQuantity(DoseAmount Amount, DoseUnitCode Unit, DosePer Per, DoseSubstance Substance);
 
+/// <summary>
+/// 投与総量（注射・外用の薬の、処方全体で交付する量。prescription-slips.md 3.4、ADR-0056 の決定3）。基準は常に製剤量。
+/// 1回量・1日量（<see cref="DoseQuantity"/>）とは別の型にして、1回量・1日量の引数に投与総量を渡す誤りをコンパイルで止める（3.4 の C を採らない）。
+/// </summary>
+public readonly record struct TotalQuantity(DoseAmount Amount, TotalUnitCode Unit);
+
+/// <summary>投与総量の要る薬か（prescription-slips.md 3.4）。行が指す版の薬の投与経路で決める（行の版に投与総量の単位があるかでは決めない。臨床安全の S3・R6）。</summary>
+public static class TotalQuantityRules
+{
+    /// <summary>投与経路が注射（injection）か外用（external）なら要る。保存（complete）・確定・印刷が、この1つの関数で決める。</summary>
+    public static bool IsRequired(string route) => route is "injection" or "external";
+
+    /// <summary>投与総量のない行の理由の符号（確定の 400 prescription-incomplete と review の blocking。7.6）。</summary>
+    public const string Missing = "total-quantity-missing";
+}
+
 /// <summary>時点ごとの量の1つ（時点ごとの量は常に1回量）。</summary>
 public readonly record struct TimedDose(UsageTiming Timing, DoseAmount Amount);
 

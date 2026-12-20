@@ -127,6 +127,7 @@ internal static class DatabasePrivilegeManifest
         ["orders.master_current"] = new("SELECT"),
         ["orders.drug"] = new("SELECT"),
         ["orders.drug_unit"] = new("SELECT"),
+        ["orders.drug_total_unit"] = new("SELECT"), // #911 投与総量の単位のマスタ（drug_unit と同じく読むだけ）
         ["orders.usage"] = new("SELECT"),
         ["orders.prescription"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.prescription_content"] = new(["SELECT", "INSERT"], [Finalized, Retention]),

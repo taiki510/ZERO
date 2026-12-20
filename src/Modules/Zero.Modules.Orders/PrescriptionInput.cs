@@ -7,9 +7,16 @@ internal sealed record LineError(int? LineNo, string Field, string Code, int? Al
 
 /// <summary>保存の本文の1行を、形だけ読んだもの（マスタと照らす前）。</summary>
 internal sealed record RawLine(
-    int LineNo, Guid DrugReleaseId, string DrugCode, RawDose? Dose, Guid? UsageReleaseId, string? UsageCode, string? DurationKind, string? DurationValue, string Note);
+    int LineNo, Guid DrugReleaseId, string DrugCode, RawDose? Dose, Guid? UsageReleaseId, string? UsageCode, string? DurationKind, string? DurationValue, string Note)
+{
+    /// <summary>投与総量（prescription-slips.md 5.3・7.6）。送らなかった（null を含む）行は null。</summary>
+    public RawTotal? Total { get; init; }
+}
 
 internal sealed record RawDose(string? Mode, string? Amount, string? Unit, string? Per, string? Substance, IReadOnlyList<(string? Timing, string? Amount)>? Doses);
+
+/// <summary>投与総量の数（文字列で受ける）と単位の符号。形を読んだ時点で両方ある。</summary>
+internal sealed record RawTotal(string Amount, string Unit);
 
 /// <summary>
 /// 保存の本文の lines を読む（docs/specs/prescriptions.md 6.7・7.2節、4.4節の読み取りの規則）。誤りは行ごとに集め、1つでもあれば何も書かない。
@@ -20,7 +27,10 @@ internal static class PrescriptionInput
     public const int MaxLines = 50;
     private const int MaxText = 32;
 
-    private static readonly string[] LineKeys = ["lineNo", "drugReleaseId", "drugCode", "dose", "usageReleaseId", "usageCode", "duration", "note"];
+    private static readonly string[] LineKeys = ["lineNo", "drugReleaseId", "drugCode", "dose", "usageReleaseId", "usageCode", "duration", "note", "total"];
+
+    /// <summary>投与総量の項目。基準（substance・per）は送らせない（基準は常に製剤量。prescription-slips.md 3.4）。</summary>
+    private static readonly string[] TotalKeys = ["amount", "unit"];
     private static readonly string[] DoseKeys = ["mode", "amount", "unit", "per", "substance", "doses"];
     private static readonly string[] TimedKeys = ["timing", "amount"];
     private static readonly string[] DurationKeys = ["kind", "value"];
@@ -183,6 +193,29 @@ internal static class PrescriptionInput
                 }
             }
 
+            // 投与総量（5.3・7.6）：数と単位の両方を文字列で送る。片方だけ・知らない項目・形の誤りは 400（量の dose-incomplete と同じ扱い。何も保存しない）。
+            RawTotal? total = null;
+            if (Prop(item, "total") is { } tv)
+            {
+                if (!OnlyKeys(tv, TotalKeys))
+                {
+                    errors.Add(new LineError(lineNo, "total", "invalid-value"));
+                }
+                else
+                {
+                    var totalAmount = Str(tv, "amount", errors, lineNo, "total.amount");
+                    var totalUnit = Str(tv, "unit", errors, lineNo, "total.unit");
+                    if (totalAmount is null || totalUnit is null)
+                    {
+                        errors.Add(new LineError(lineNo, "total", "total-incomplete"));
+                    }
+                    else
+                    {
+                        total = new RawTotal(totalAmount, totalUnit);
+                    }
+                }
+            }
+
             var note = Prop(item, "note") is null ? "" : Str(item, "note", errors, lineNo, "note") ?? "";
             if (note.Length > 200)
             {
@@ -195,7 +228,7 @@ internal static class PrescriptionInput
 
             if (errors.Count == before)
             {
-                result.Add(new RawLine(lineNo.Value, drugRelease!.Value, drugCode!, dose, usageRelease, usageCode, durationKind, durationValue, note));
+                result.Add(new RawLine(lineNo.Value, drugRelease!.Value, drugCode!, dose, usageRelease, usageCode, durationKind, durationValue, note) { Total = total });
             }
         }
 
@@ -351,19 +384,66 @@ internal static class PrescriptionInput
                 }
             }
 
+            // 頓用（用法の1日の回数がない）は、分量を1回量と回数で出す（prescription-slips.md 3.5。prescriptions.md 6.7 に足した）。
+            // 1日量は1回量に換算できず、日数では何回分か分からないので、保存で止める。
+            if (usage is { TimesPerDay: null })
+            {
+                if (line.Dose is { Mode: "uniform", Per: "daily" })
+                {
+                    errors.Add(new LineError(n, "dose.per", "as-needed-requires-once"));
+                }
+
+                if (line.DurationKind == "days")
+                {
+                    errors.Add(new LineError(n, "duration.kind", "as-needed-requires-times"));
+                }
+            }
+
+            // 投与総量（5.3・7.6）：本文の版のその薬の投与総量の単位だけ（1回量の単位・別の薬の単位・表示名・大文字小文字の違いは拒む）。桁は単位の桁（4.4 の規則。丸めない）。
+            decimal? totalAmount = null;
+            DrugTotalUnitRow? totalUnit = null;
+            string? normalizedTotal = null;
+            if (line.Total is { } rawTotal)
+            {
+                totalUnit = drug.TotalUnit(rawTotal.Unit);
+                if (totalUnit is null)
+                {
+                    errors.Add(new LineError(n, "total.unit", "total-unit-not-allowed"));
+                }
+                else
+                {
+                    var parsed = DoseAmount.Parse(rawTotal.Amount.Length > MaxText ? "x" : rawTotal.Amount, totalUnit.Decimals);
+                    normalizedTotal = parsed.Normalized;
+                    if (parsed.Error is not null)
+                    {
+                        errors.Add(new LineError(n, "total.amount", parsed.Error, parsed.Error == DoseParseErrors.TooManyDecimals ? totalUnit.Decimals : null));
+                    }
+                    else
+                    {
+                        totalAmount = parsed.Amount!.Value.Value;
+                    }
+                }
+            }
+
             if (errors.Count != before)
             {
                 continue;
             }
 
             lines.Add(new LineRow((short)n, line.DrugReleaseId, drug.Code, drug.Name, mode, amount, unit, substance, decimals, per,
-                usage is null ? null : line.UsageReleaseId, usage?.Code, line.DurationKind, durationValue, line.Note, timed));
+                usage is null ? null : line.UsageReleaseId, usage?.Code, line.DurationKind, durationValue, line.Note, timed)
+            {
+                TotalAmount = totalAmount,
+                TotalUnit = totalAmount is null ? null : totalUnit!.UnitCode,
+                TotalUnitDecimals = totalAmount is null ? null : totalUnit!.Decimals,
+            });
             normalized.Add(new
             {
                 lineNo = n,
                 amount = normalizedAmount,
                 doses = normalizedDoses.Count == 0 ? null : normalizedDoses,
                 duration = durationValue?.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                total = normalizedTotal,
             });
         }
 

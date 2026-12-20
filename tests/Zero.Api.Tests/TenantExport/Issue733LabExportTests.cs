@@ -568,8 +568,8 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
 
         // 検査は main の版15の次の版16で足した。その後 #470（病名の取消）が版17に、#534（検査結果の訂正・確認）が版18に、#539（次回の目安）が版19に、
         // #910（医療機関の届け出た情報）が版20に、#545（手での戻しと受付の設定）が版21に、#538（栄養指導の記録）が版22に上げたので、今の書き出しは版16の6つ先
-        // （#470・#534・#539・#910・#545・#538 の PR で合わせた）
-        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 7, $"形の版が、検査の版 {PreviousFormatVersion + 1} の6つ先（#470 の病名の取消、#534 の検査結果の訂正・確認、#539 の次回の目安、#910 の医療機関の届け出た情報、#545 の手での戻しと受付の設定、#538 の栄養指導の記録の版）になっていない（20.6）：{manifest["formatVersion"]}");
+        // （#470・#534・#539・#910・#545・#538 の PR で合わせた）。#911（処方の行の投与総量）が版23に上げたので7つ先（#911 の PR で合わせた）
+        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 8, $"形の版が、検査の版 {PreviousFormatVersion + 1} の7つ先（#470 の病名の取消、#534 の検査結果の訂正・確認、#539 の次回の目安、#910 の医療機関の届け出た情報、#545 の手での戻しと受付の設定、#538 の栄養指導の記録、#911 の処方の行の投与総量の版）になっていない（20.6）：{manifest["formatVersion"]}");
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(a => (string?)a!["area"]).ToArray();
         Assert.DoesNotContain("orders_lab", excluded);
         Assert.DoesNotContain(manifest["externalReferences"]!.AsArray(), r => ((string?)r!["target"] ?? "").StartsWith("orders.lab", StringComparison.Ordinal));

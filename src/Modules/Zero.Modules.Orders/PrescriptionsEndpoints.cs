@@ -201,6 +201,9 @@ internal static partial class PrescriptionsEndpoints
                 strength = d.StrengthAmount is decimal a ? new { amount = (a / 1.0000000000000000000000000000m).ToString(System.Globalization.CultureInfo.InvariantCulture), unit = d.StrengthUnit } : null,
                 route = d.Route,
                 units = d.Units.Select(u => new { code = u.UnitCode, label = u.Label, substance = u.Substance, decimals = (int)u.Decimals }).ToList(),
+                // 投与総量（prescription-slips.md 3.4・5.2）：要るか（投与経路で決める）と、使える単位。画面は要る薬の行にだけ投与総量の欄を出す（17.11）
+                totalRequired = d.TotalRequired,
+                totalUnits = d.TotalUnits.Select(u => new { code = u.UnitCode, label = u.Label, decimals = (int)u.Decimals }).ToList(),
             }).ToList(),
         });
     }
@@ -606,13 +609,44 @@ internal static partial class PrescriptionsEndpoints
         var content = await store.ContentAsync(draft.ContentId, ct);
         var lines = (await store.LinesAsync([content.Id], ct))[content.Id];
         var masters = await MasterIndex.LoadAsync(store, lines, ct);
-        if (!content.Complete)
+        // 揃っているかは、保存のときの complete だけでなく、今読んだ行でも同じ関数で確かめる（投与総量の要る薬の行。prescription-slips.md 3.4・7.6）。
+        // 移行の前に保存した下書き（complete = true のまま投与総量のない注射・外用の行）も、ここで止まる。
+        var incomplete = lines.Where(l => !masters.IsComplete(l)).ToList();
+        if (!content.Complete || incomplete.Count > 0)
         {
             await unitOfWork.RollbackAsync(ct);
-            return Problem(StatusCodes.Status400BadRequest, "prescription-incomplete", "揃っていない行があるため、確定できません", new()
-            {
-                ["lines"] = lines.Where(l => !masters.IsComplete(l)).Select(l => (int)l.LineNo).ToList(),
-            });
+            var masterUpdate = incomplete.Any(l => masters.TotalMissing(l) == MasterIndex.TotalCauses.MasterUpdateRequired);
+            return Problem(StatusCodes.Status400BadRequest, "prescription-incomplete",
+                masterUpdate
+                    ? "医薬品マスタに投与総量の単位がない薬の行があるため、確定できません。マスタの更新が要ります"
+                    : "揃っていない行があるため、確定できません",
+                new()
+                {
+                    ["lines"] = incomplete.Select(l => (int)l.LineNo).ToList(),
+                    // 行ごとの理由（7.6：揃っていない行の番号と理由 total-quantity-missing）。投与総量の欠けは細目（3.4 の R9：マスタの更新が要るのか、医師が入れていないのか）と文を添える
+                    ["lineProblems"] = incomplete.Select(l =>
+                    {
+                        var reasons = new List<string>();
+                        var cause = masters.TotalMissing(l);
+                        if (!masters.IsDoseComplete(l))
+                        {
+                            reasons.Add("incomplete");
+                        }
+
+                        if (cause is not null)
+                        {
+                            reasons.Add(TotalQuantityRules.Missing);
+                        }
+
+                        return new
+                        {
+                            lineNo = (int)l.LineNo,
+                            reasons,
+                            totalQuantityCause = cause,
+                            message = cause is null ? null : MasterIndex.TotalMissingMessage(cause),
+                        };
+                    }).ToList(),
+                });
         }
 
         // 5. 各行の薬・用法を今の版で確かめる（REQ-403 の3）。

@@ -133,6 +133,7 @@ internal static class TenantExportTableCatalog
         ["orders.master_current"] = NotExported("order_masters"),
         ["orders.drug"] = NotExported("order_masters"),
         ["orders.drug_unit"] = NotExported("order_masters"),
+        ["orders.drug_total_unit"] = NotExported("order_masters"), // #911 投与総量の単位（drug_unit と同じく、出典・版で埋め込みのマスタから読み直す）
         ["orders.usage"] = NotExported("order_masters"),
         ["orders.disease_master"] = NotExported("order_masters"),
         ["orders.disease_modifier_master"] = NotExported("order_masters"),
