@@ -71,8 +71,9 @@ internal static partial class RecordsEndpoints
         // 1. 元の記録を読む（見えなければ 404。別の医療機関の記録は存在しないのと同じ）。本文の患者・受付と照らす（6.0）。
         var now = await store.NowAsync(ct);
         var original = await store.Db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.Id == recordId, ct);
-        if (original is null)
+        if (original is null || !RecordApi.Physician.Owns(original))
         {
+            // 栄養指導の記録は医師の記録の API では存在しないのと同じ（追記の元にしない。nutrition-records.md 4.3・6.0）。
             await unitOfWork.RollbackAsync(ct);
             return NotFoundResults.NotFound();
         }

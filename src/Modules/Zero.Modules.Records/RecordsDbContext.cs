@@ -44,6 +44,12 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
 
     public DbSet<RecordDraftDiscardRow> Discards => Set<RecordDraftDiscardRow>();
 
+    /// <summary>栄養指導の記録の既読（依頼した医師が版を読んだ。#538、nutrition-records.md 5.4）。</summary>
+    public DbSet<NutritionRecordReadRow> NutritionReads => Set<NutritionRecordReadRow>();
+
+    /// <summary>読んだ栄養指導の記録の取消の知らせの確かめ（#538、nutrition-records.md 5.4）。</summary>
+    public DbSet<NutritionRecordVoidAckRow> NutritionVoidAcks => Set<NutritionRecordVoidAckRow>();
+
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options
             .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", RecordsModule.Schema))
@@ -57,6 +63,7 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
         configurationBuilder.Properties<EncounterId>().HaveConversion<GuidIdentifierValueConverter<EncounterId>>();
         configurationBuilder.Properties<RecordId>().HaveConversion<GuidIdentifierValueConverter<RecordId>>();
         configurationBuilder.Properties<RecordVersionId>().HaveConversion<GuidIdentifierValueConverter<RecordVersionId>>();
+        configurationBuilder.Properties<NutritionRequestRef>().HaveConversion<GuidIdentifierValueConverter<NutritionRequestRef>>();
         configurationBuilder.Properties<PreinterviewId>().HaveConversion<GuidIdentifierValueConverter<PreinterviewId>>();
         configurationBuilder.Properties<PreinterviewVersionId>().HaveConversion<GuidIdentifierValueConverter<PreinterviewVersionId>>();
         configurationBuilder.Properties<MeasurementItemId>().HaveConversion<GuidIdentifierValueConverter<MeasurementItemId>>();
@@ -77,7 +84,11 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_clinical_record_context", "record_context IN ('encounter')");
                 t.HasCheckConstraint("ck_clinical_record_encounter", "(record_context = 'encounter') = (encounter_id IS NOT NULL)");
                 // 追記（physician_addendum）は #548（record-addenda.md 5.1）。元の記録・元の版を指す列の CHECK・外部キー・所有者のトリガーは移行の SQL にある。
-                t.HasCheckConstraint("ck_clinical_record_type", "record_type IN ('physician_soap', 'physician_addendum')");
+                // 栄養指導の記録（nutrition_guidance）は #538（nutrition-records.md 5.2、ADR-0053）。
+                t.HasCheckConstraint("ck_clinical_record_type", "record_type IN ('physician_soap', 'physician_addendum', 'nutrition_guidance')");
+                // 依頼の列は栄養指導の記録だけ。依頼と依頼した医師はそろって NULL かそろって値（どちらの辺も NULL にならない形。lessons の CHECK と NULL）。
+                t.HasCheckConstraint("ck_clinical_record_nutrition_request_type", "nutrition_request_id IS NULL OR record_type = 'nutrition_guidance'");
+                t.HasCheckConstraint("ck_clinical_record_nutrition_request_pair", "(nutrition_request_id IS NULL) = (nutrition_requested_by IS NULL)");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).ValueGeneratedNever();
@@ -89,6 +100,10 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
             entity.HasIndex(x => new { x.TenantId, x.EncounterId });
             // 元の記録から追記を引く（record-addenda.md 7節。元の取消のトリガーもこの順で探す）。
             entity.HasIndex(x => new { x.TenantId, x.AddendumOfRecordId });
+            // 依頼から記録を引く・医師ごとの未読（nutrition-records.md 5.2）。既読・取消の確かめの外部キーの参照先の一意
+            // (tenant_id, id, patient_id, nutrition_requested_by) は NULL になれる列を含むので移行の SQL にある（EF の代替キーにできない）。
+            entity.HasIndex(x => new { x.TenantId, x.NutritionRequestId });
+            entity.HasIndex(x => new { x.TenantId, x.NutritionRequestedBy });
         });
 
         modelBuilder.Entity<RecordDraftRow>(entity =>
@@ -101,6 +116,8 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_record_draft_revision", "revision >= 1");
                 t.HasCheckConstraint("ck_record_draft_fields",
                     $"{FieldChecks("subjective")} AND {FieldChecks("objective")} AND {FieldChecks("assessment")} AND {FieldChecks("plan")}");
+                t.HasCheckConstraint("ck_record_draft_guidance_minutes", GuidanceMinutesCheck);
+                t.HasCheckConstraint("ck_record_draft_guidance_form", GuidanceFormCheck);
             });
             // 試みの番号を主キーに入れる（破棄の後に同じ版の訂正をやり直す。record-corrections.md 3.3・5.2）。試み・訂正の元・理由・作成の冪等キーの
             // CHECK と外部キー（前の試みの破棄、一つ前の版、書き手）は移行の SQL にある。
@@ -140,6 +157,10 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
 
                 // M2.5 では書き手本人だけが確定する（REQ-320 の1）。代行入力（REQ-307、M3）で置き換える（visit-flow.md 10.4節）。
                 t.HasCheckConstraint("ck_record_version_finalized_by_author", "finalized_by = author");
+
+                // 栄養指導の時間・形（#538、nutrition-records.md 5.3）。種類ごとの有無は版の追加のトリガー（移行の SQL、ZR002）が守る。
+                t.HasCheckConstraint("ck_record_version_guidance_minutes", GuidanceMinutesCheck);
+                t.HasCheckConstraint("ck_record_version_guidance_form", GuidanceFormCheck);
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).ValueGeneratedNever();
@@ -172,8 +193,31 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
             entity.HasKey(x => new { x.TenantId, x.RecordId, x.VersionNumber, x.AttemptNumber });
         });
 
+        // 栄養指導の記録の既読と取消の確かめ（#538、nutrition-records.md 5.4）。追記だけ。複合の外部キー（依頼した医師だけ・同じ記録の確定した版だけ・
+        // 取消した記録だけ）は移行の SQL にある（EF のモデルには出ない）。
+        modelBuilder.Entity<NutritionRecordReadRow>(entity =>
+        {
+            entity.ToTable("nutrition_record_read");
+            entity.HasKey(x => new { x.TenantId, x.VersionId, x.ReadBy });
+            entity.HasIndex(x => new { x.TenantId, x.ReadBy, x.ReadRequestId }).IsUnique();
+            entity.HasIndex(x => new { x.TenantId, x.RecordId });
+        });
+
+        modelBuilder.Entity<NutritionRecordVoidAckRow>(entity =>
+        {
+            entity.ToTable("nutrition_record_void_ack");
+            entity.HasKey(x => new { x.TenantId, x.RecordId, x.AckedBy });
+            entity.HasIndex(x => new { x.TenantId, x.AckedBy, x.AckRequestId }).IsUnique();
+        });
+
         BuildPreinterviewModel(modelBuilder);
     }
+
+    /// <summary>指導の時間（分）の形式の検査（1〜600。指導の時間の目安ではない。nutrition-records.md 5.3）。</summary>
+    internal const string GuidanceMinutesCheck = "guidance_minutes IS NULL OR guidance_minutes BETWEEN 1 AND 600";
+
+    /// <summary>指導の形（個別・集団。nutrition-records.md 5.3）。</summary>
+    internal const string GuidanceFormCheck = "guidance_form IS NULL OR guidance_form IN ('individual', 'group')";
 }
 
 /// <summary>記録（1件1行、変えない）。受付と患者に結び付く。</summary>
@@ -215,6 +259,15 @@ internal sealed class ClinicalRecordRow : ITenantScoped
 
     /// <summary><see cref="AddendumOfVersionId"/> の版の番号。追記の訂正の後も変わらない。追記でなければ null。</summary>
     public int? AddendumOfVersionNumber { get; set; }
+
+    /// <summary>
+    /// 結び付いた栄養指導の依頼（#538、nutrition-records.md 5.2）。栄養指導の記録で依頼があるときだけ値があり、NULL は「依頼なし」。作成のときだけ決め、後から変えない。
+    /// 依頼の患者が記録の患者と同じことはモジュールをまたぐので DB では守らず、作成のロックの下の照合と取り込みの確かめで守る（3.2）。
+    /// </summary>
+    public NutritionRequestRef? NutritionRequestId { get; set; }
+
+    /// <summary>依頼した医師の写し（依頼の作成者。依頼の行は変わらないので食い違わない）。<see cref="NutritionRequestId"/> とそろって NULL か値（DB の CHECK）。</summary>
+    public StaffId? NutritionRequestedBy { get; set; }
 }
 
 /// <summary>下書き（版ごとに1行）。確定した後は保存を受け付けない（アプリが 409）。正式な内容は確定した版の表だけにある。</summary>
@@ -259,6 +312,12 @@ internal sealed class RecordDraftRow : ITenantScoped
     /// <summary>診療の日時（作るときに受付時刻を入れ、医師が直せる。REQ-303 の3）。</summary>
     public DateTimeOffset ClinicalAt { get; set; }
 
+    /// <summary>栄養指導の時間（分。1〜600）。栄養指導の記録の下書きだけ。書きかけは NULL（既定を置かない。nutrition-records.md 4.4）。</summary>
+    public short? GuidanceMinutes { get; set; }
+
+    /// <summary>栄養指導の形（individual・group）。栄養指導の記録の下書きだけ。書きかけは NULL。</summary>
+    public string? GuidanceForm { get; set; }
+
     /// <summary>保存のたびに1つ増やす（開いたときの値と比べる）。</summary>
     public int Revision { get; set; }
 
@@ -299,6 +358,12 @@ internal sealed class RecordVersionRow : ITenantScoped
     public DateTimeOffset ClinicalAt { get; set; }
 
     public DateTimeOffset LastDraftedAt { get; set; }
+
+    /// <summary>栄養指導の時間（分）。栄養指導の記録の版には必ずあり、ほかの種類の版には必ずない（版の追加のトリガー。nutrition-records.md 5.3）。</summary>
+    public short? GuidanceMinutes { get; set; }
+
+    /// <summary>栄養指導の形（individual・group）。有無の決まりは <see cref="GuidanceMinutes"/> と同じ。</summary>
+    public string? GuidanceForm { get; set; }
 
     public StaffId Author { get; set; }
 
@@ -365,6 +430,44 @@ internal sealed class RecordDraftDiscardRow : ITenantScoped
     public DateTimeOffset DiscardedAt { get; set; }
 }
 
+/// <summary>依頼した医師が栄養指導の記録の版を読んだ（版ごと・医師ごとに1行、追記だけ。#538、nutrition-records.md 5.4）。</summary>
+internal sealed class NutritionRecordReadRow : ITenantScoped
+{
+    public TenantId TenantId { get; private set; }
+
+    public RecordVersionId VersionId { get; set; }
+
+    public StaffId ReadBy { get; set; }
+
+    public RecordId RecordId { get; set; }
+
+    public int VersionNumber { get; set; }
+
+    public PatientId PatientId { get; set; }
+
+    /// <summary>読んだ時刻（DB の now()）。</summary>
+    public DateTimeOffset ReadAt { get; set; }
+
+    public Guid ReadRequestId { get; set; }
+}
+
+/// <summary>読んだ栄養指導の記録の取消の知らせを、依頼した医師が確かめた（記録ごと・医師ごとに1行、追記だけ。#538、nutrition-records.md 5.4）。</summary>
+internal sealed class NutritionRecordVoidAckRow : ITenantScoped
+{
+    public TenantId TenantId { get; private set; }
+
+    public RecordId RecordId { get; set; }
+
+    public StaffId AckedBy { get; set; }
+
+    public PatientId PatientId { get; set; }
+
+    /// <summary>確かめた時刻（DB の now()）。</summary>
+    public DateTimeOffset AckedAt { get; set; }
+
+    public Guid AckRequestId { get; set; }
+}
+
 /// <summary>記録の文脈・種類の符号（visit-flow.md 5.2節）。DB の CHECK と同じ一覧。</summary>
 internal static class RecordCodes
 {
@@ -373,6 +476,12 @@ internal static class RecordCodes
 
     /// <summary>医師の追記（確定した医師の記録に、後から分かったことを足す別の記録。#548、record-addenda.md 3.1）。</summary>
     public const string PhysicianAddendum = "physician_addendum";
+
+    /// <summary>管理栄養士の栄養指導の記録（#538、nutrition-records.md 3.1、ADR-0053）。書く API と入口の操作は医師の記録と別（3.3）。</summary>
+    public const string NutritionGuidance = "nutrition_guidance";
+
+    /// <summary>栄養指導の形の符号（DB の CHECK と同じ一覧。nutrition-records.md 5.3）。</summary>
+    public static readonly IReadOnlyList<string> GuidanceForms = ["individual", "group"];
 }
 
 /// <summary>dotnet ef で移行ファイルを作るときだけ使う。実際のDBには接続しない。</summary>

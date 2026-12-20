@@ -18,7 +18,7 @@ namespace Zero.Modules.Records.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("records")
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -56,6 +56,14 @@ namespace Zero.Modules.Records.Migrations
                     b.Property<Guid?>("EncounterId")
                         .HasColumnType("uuid")
                         .HasColumnName("encounter_id");
+
+                    b.Property<Guid?>("NutritionRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("nutrition_request_id");
+
+                    b.Property<Guid?>("NutritionRequestedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("nutrition_requested_by");
 
                     b.Property<Guid>("PatientId")
                         .HasColumnType("uuid")
@@ -101,6 +109,12 @@ namespace Zero.Modules.Records.Migrations
                     b.HasIndex("TenantId", "EncounterId")
                         .HasDatabaseName("ix_clinical_record_tenant_id_encounter_id");
 
+                    b.HasIndex("TenantId", "NutritionRequestId")
+                        .HasDatabaseName("ix_clinical_record_tenant_id_nutrition_request_id");
+
+                    b.HasIndex("TenantId", "NutritionRequestedBy")
+                        .HasDatabaseName("ix_clinical_record_tenant_id_nutrition_requested_by");
+
                     b.HasIndex("TenantId", "Author", "CreateRequestId")
                         .IsUnique()
                         .HasDatabaseName("ix_clinical_record_tenant_id_author_create_request_id");
@@ -111,7 +125,11 @@ namespace Zero.Modules.Records.Migrations
 
                             t.HasCheckConstraint("ck_clinical_record_encounter", "(record_context = 'encounter') = (encounter_id IS NOT NULL)");
 
-                            t.HasCheckConstraint("ck_clinical_record_type", "record_type IN ('physician_soap', 'physician_addendum')");
+                            t.HasCheckConstraint("ck_clinical_record_nutrition_request_pair", "(nutrition_request_id IS NULL) = (nutrition_requested_by IS NULL)");
+
+                            t.HasCheckConstraint("ck_clinical_record_nutrition_request_type", "nutrition_request_id IS NULL OR record_type = 'nutrition_guidance'");
+
+                            t.HasCheckConstraint("ck_clinical_record_type", "record_type IN ('physician_soap', 'physician_addendum', 'nutrition_guidance')");
                         });
                 });
 
@@ -251,6 +269,89 @@ namespace Zero.Modules.Records.Migrations
                         .HasDatabaseName("ix_measurement_item_tenant_id_code");
 
                     b.ToTable("measurement_item", "records");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.NutritionRecordReadRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("version_id");
+
+                    b.Property<Guid>("ReadBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("read_by");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<DateTimeOffset>("ReadAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("read_at");
+
+                    b.Property<Guid>("ReadRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("read_request_id");
+
+                    b.Property<Guid>("RecordId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("record_id");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("version_number");
+
+                    b.HasKey("TenantId", "VersionId", "ReadBy")
+                        .HasName("pk_nutrition_record_read");
+
+                    b.HasIndex("TenantId", "RecordId")
+                        .HasDatabaseName("ix_nutrition_record_read_tenant_id_record_id");
+
+                    b.HasIndex("TenantId", "ReadBy", "ReadRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_nutrition_record_read_tenant_id_read_by_read_request_id");
+
+                    b.ToTable("nutrition_record_read", "records");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.NutritionRecordVoidAckRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("RecordId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("record_id");
+
+                    b.Property<Guid>("AckedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("acked_by");
+
+                    b.Property<Guid>("AckRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("ack_request_id");
+
+                    b.Property<DateTimeOffset>("AckedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("acked_at");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.HasKey("TenantId", "RecordId", "AckedBy")
+                        .HasName("pk_nutrition_record_void_ack");
+
+                    b.HasIndex("TenantId", "AckedBy", "AckRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_nutrition_record_void_ack_tenant_id_acked_by_ack_request_id");
+
+                    b.ToTable("nutrition_record_void_ack", "records");
                 });
 
             modelBuilder.Entity("Zero.Modules.Records.PreinterviewMeasurementRow", b =>
@@ -598,6 +699,14 @@ namespace Zero.Modules.Records.Migrations
                         .HasColumnType("uuid")
                         .HasColumnName("finalized_version_id");
 
+                    b.Property<string>("GuidanceForm")
+                        .HasColumnType("text")
+                        .HasColumnName("guidance_form");
+
+                    b.Property<short?>("GuidanceMinutes")
+                        .HasColumnType("smallint")
+                        .HasColumnName("guidance_minutes");
+
                     b.Property<DateTimeOffset>("LastDraftedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("last_drafted_at");
@@ -641,6 +750,10 @@ namespace Zero.Modules.Records.Migrations
                     b.ToTable("record_draft", "records", t =>
                         {
                             t.HasCheckConstraint("ck_record_draft_fields", "char_length(subjective) <= 20000 AND char_length(objective) <= 20000 AND char_length(assessment) <= 20000 AND char_length(plan) <= 20000");
+
+                            t.HasCheckConstraint("ck_record_draft_guidance_form", "guidance_form IS NULL OR guidance_form IN ('individual', 'group')");
+
+                            t.HasCheckConstraint("ck_record_draft_guidance_minutes", "guidance_minutes IS NULL OR guidance_minutes BETWEEN 1 AND 600");
 
                             t.HasCheckConstraint("ck_record_draft_revision", "revision >= 1");
 
@@ -686,6 +799,14 @@ namespace Zero.Modules.Records.Migrations
                     b.Property<int>("FinalizedFromRevision")
                         .HasColumnType("integer")
                         .HasColumnName("finalized_from_revision");
+
+                    b.Property<string>("GuidanceForm")
+                        .HasColumnType("text")
+                        .HasColumnName("guidance_form");
+
+                    b.Property<short?>("GuidanceMinutes")
+                        .HasColumnType("smallint")
+                        .HasColumnName("guidance_minutes");
 
                     b.Property<DateTimeOffset>("LastDraftedAt")
                         .HasColumnType("timestamp with time zone")
@@ -769,6 +890,10 @@ namespace Zero.Modules.Records.Migrations
                             t.HasCheckConstraint("ck_record_version_finalized_by_author", "finalized_by = author");
 
                             t.HasCheckConstraint("ck_record_version_finalized_from_revision", "finalized_from_revision >= 1");
+
+                            t.HasCheckConstraint("ck_record_version_guidance_form", "guidance_form IS NULL OR guidance_form IN ('individual', 'group')");
+
+                            t.HasCheckConstraint("ck_record_version_guidance_minutes", "guidance_minutes IS NULL OR guidance_minutes BETWEEN 1 AND 600");
 
                             t.HasCheckConstraint("ck_record_version_not_all_blank", "length(btrim(subjective, E' \\t\\n\\r\\f\\x0B　')) + length(btrim(objective, E' \\t\\n\\r\\f\\x0B　')) + length(btrim(assessment, E' \\t\\n\\r\\f\\x0B　')) + length(btrim(plan, E' \\t\\n\\r\\f\\x0B　')) > 0");
 

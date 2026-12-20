@@ -130,13 +130,18 @@ internal static partial class RecordsEndpoints
 
     // ---- 訂正の下書きを作る（6.1） ----
 
-    private static async Task<IResult> StartCorrectionAsync(
-        RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
+    private static Task<IResult> StartCorrectionAsync(
+        RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
+        StartCorrectionCoreAsync(RecordApi.Physician, recordId, body, store, progress, unitOfWork, recorder, ct);
+
+    private static async Task<IResult> StartCorrectionCoreAsync(
+        RecordApi api, RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IUnitOfWork unitOfWork, IAuditRecorder recorder,
+        CancellationToken ct)
     {
-        // 1. 記録を読む（見えなければ 404）。本文の患者・受付と照らす（6.0）。
+        // 1. 記録を読む（見えなければ 404。種類が API の種類と違っても 404）。本文の患者・受付と照らす（6.0）。
         var now = await store.NowAsync(ct);
         var record = await store.Db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.Id == recordId, ct);
-        if (record is null)
+        if (record is null || !api.Owns(record))
         {
             await unitOfWork.RollbackAsync(ct);
             return NotFoundResults.NotFound();
@@ -235,6 +240,8 @@ internal static partial class RecordsEndpoints
             Assessment = latest.Assessment,
             Plan = latest.Plan,
             ClinicalAt = latest.ClinicalAt,
+            GuidanceMinutes = latest.GuidanceMinutes, // 栄養指導の記録の時間・形も写す（nutrition-records.md 6.4。医師の記録は NULL のまま）
+            GuidanceForm = latest.GuidanceForm,
             Revision = 1,
             LastDraftedAt = now,
         });
@@ -252,13 +259,18 @@ internal static partial class RecordsEndpoints
 
     // ---- 取消（6.3） ----
 
-    private static async Task<IResult> VoidAsync(
+    private static Task<IResult> VoidAsync(
         RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IEncounterDirectory encounters, IStaffDirectory staffDirectory,
-        IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
+        IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
+        VoidCoreAsync(RecordApi.Physician, recordId, body, store, progress, encounters, staffDirectory, unitOfWork, recorder, ct);
+
+    private static async Task<IResult> VoidCoreAsync(
+        RecordApi api, RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IEncounterDirectory encounters,
+        IStaffDirectory staffDirectory, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
     {
         var now = await store.NowAsync(ct);
         var record = await store.Db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.Id == recordId, ct);
-        if (record is null)
+        if (record is null || !api.Owns(record))
         {
             await unitOfWork.RollbackAsync(ct);
             return NotFoundResults.NotFound();
@@ -373,6 +385,12 @@ internal static partial class RecordsEndpoints
 
     private static async Task<object> VoidedBodyAsync(RecordStore store, IEncounterDirectory encounters, ClinicalRecordRow record, DateTimeOffset voidedAt, CancellationToken ct)
     {
+        if (record.RecordType == RecordCodes.NutritionGuidance)
+        {
+            // 栄養指導の記録は、受付の状態・医師の記録の「すべて取消」を返さない（医師の記録だけの値のため。nutrition-records.md 6.4）。
+            return new { recordId = record.Id.Value, voidedAt };
+        }
+
         var encounter = record.EncounterId ?? throw new InvalidOperationException("受付のない記録は #422 では取消しません。");
         var summary = await encounters.GetAsync(encounter, ct) ?? throw new InvalidOperationException("記録の受付が見えません。");
         return new
@@ -386,12 +404,17 @@ internal static partial class RecordsEndpoints
 
     // ---- 下書きの破棄（6.5） ----
 
-    private static async Task<IResult> DiscardAsync(
-        RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
+    private static Task<IResult> DiscardAsync(
+        RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
+        DiscardCoreAsync(RecordApi.Physician, recordId, body, store, progress, unitOfWork, recorder, ct);
+
+    private static async Task<IResult> DiscardCoreAsync(
+        RecordApi api, RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IUnitOfWork unitOfWork, IAuditRecorder recorder,
+        CancellationToken ct)
     {
         var now = await store.NowAsync(ct);
         var record = await store.Db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.Id == recordId, ct);
-        if (record is null)
+        if (record is null || !api.Owns(record))
         {
             await unitOfWork.RollbackAsync(ct);
             return NotFoundResults.NotFound();
@@ -506,9 +529,10 @@ internal static partial class RecordsEndpoints
         }
 
         var source = await store.Db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.Id == sourceId, ct);
-        if (source is null)
+        if (source is null || !RecordApi.Physician.Owns(source))
         {
-            return await RefuseAsync(NotFoundResults.NotFound()); // 別の医療機関の記録は存在しないのと同じ
+            // 別の医療機関の記録・栄養指導の記録は存在しないのと同じ（栄養指導の記録は写す元にしない。nutrition-records.md 4.3・6.0）
+            return await RefuseAsync(NotFoundResults.NotFound());
         }
 
         await store.LockRecordAsync(source.Id, ct);
@@ -677,18 +701,18 @@ internal static partial class RecordsEndpoints
         : "superseded";
 
     private static async Task<IResult> VersionsAsync(
-        RecordId recordId, string? accessReason, RecordStore store, IPatientVisitInfo visit, IStaffDirectory staffDirectory, IPatientAccessAudit access,
-        IUnitOfWork unitOfWork, CancellationToken ct) =>
-        await VersionsCoreAsync(recordId, null, accessReason, store, visit, staffDirectory, access, unitOfWork, ct);
+        RecordId recordId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, IPatientVisitInfo visit, IStaffDirectory staffDirectory,
+        IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct) =>
+        await VersionsCoreAsync(recordId, null, accessReason, store, nutrition, visit, staffDirectory, access, unitOfWork, ct);
 
     private static async Task<IResult> VersionAsync(
-        RecordId recordId, RecordVersionId versionId, string? accessReason, RecordStore store, IPatientVisitInfo visit, IStaffDirectory staffDirectory,
-        IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct) =>
-        await VersionsCoreAsync(recordId, versionId, accessReason, store, visit, staffDirectory, access, unitOfWork, ct);
+        RecordId recordId, RecordVersionId versionId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, IPatientVisitInfo visit,
+        IStaffDirectory staffDirectory, IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct) =>
+        await VersionsCoreAsync(recordId, versionId, accessReason, store, nutrition, visit, staffDirectory, access, unitOfWork, ct);
 
     private static async Task<IResult> VersionsCoreAsync(
-        RecordId recordId, RecordVersionId? versionId, string? accessReason, RecordStore store, IPatientVisitInfo visit, IStaffDirectory staffDirectory,
-        IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
+        RecordId recordId, RecordVersionId? versionId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, IPatientVisitInfo visit,
+        IStaffDirectory staffDirectory, IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         await unitOfWork.BeginAsync(ct);
         var record = await store.Db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.Id == recordId, ct);
@@ -741,7 +765,7 @@ internal static partial class RecordsEndpoints
 
         var names = await StaffRefsAsync(staffDirectory,
             versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }).Append(record.Author).Concat(voiding is null ? [] : [voiding.VoidedBy])
-                .Concat(addendumRows.Select(x => x.Latest.Author)), ct);
+                .Concat(addendumRows.Select(x => x.Latest.Author)).Concat(record.NutritionRequestedBy is { } by ? [by] : []), ct);
         object? addendumOf = record.AddendumOfRecordId is { } of ? new { recordId = of.Value, versionNumber = record.AddendumOfVersionNumber } : null;
         var addendaJson = addendumRows.Select(x => new
         {
@@ -808,6 +832,14 @@ internal static partial class RecordsEndpoints
                 plan = one.Plan,
                 addendumOf,
             };
+        }
+
+        if (record.RecordType == RecordCodes.NutritionGuidance)
+        {
+            // 栄養指導の記録（#538、nutrition-records.md 7.4）：依頼、版の時間・形、読んだ職員が依頼した医師なら読みの状態と既読にした版。
+            var json = await NutritionVersionsExtrasAsync(result, record, one, store, nutrition, names, ct);
+            await unitOfWork.CommitAsync(ct);
+            return Results.Ok(json);
         }
 
         await unitOfWork.CommitAsync(ct); // 閲覧の記録を書いてから患者の情報を返す（ADR-0012）

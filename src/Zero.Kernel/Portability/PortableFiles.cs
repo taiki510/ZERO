@@ -321,13 +321,16 @@ public sealed class PortableFolderReader : IPortableReader
     /// 20：医療機関の届け出た情報の版（access/facility_profile_version.ndjson）を足した（#910、prescription-slips.md 13節、tenant-export.md 22節）。
     /// 21：受付の遷移の requestId（手での戻しの二重送信の鍵）と、受付の設定の変更の記録（reception/setting_change.ndjson）を足した
     /// （#545、reception-list-remaining.md 10節）。
-    /// 22：問診の11の表（reception/questionnaire*.ndjson）と、画像のバイト列（reception/questionnaire_image_content/ の1枚1ファイル。目録の files に
-    /// 1枚ごとの行）を足した（#546、questionnaire-intake.md 11節、tenant-export.md 23節）。
+    /// 22：栄養指導の記録（records/clinical_record.ndjson の nutritionRequestId・nutritionRequestedBy、record_draft・record_version の guidanceMinutes・guidanceForm、
+    /// records/nutrition_record_read.ndjson・records/nutrition_record_void_ack.ndjson・orders/nutrition_request_cancellation_ack.ndjson）を足した
+    /// （#538、nutrition-records.md 10節、tenant-export.md 23節。はじめ版21で作ったが、#545 が先に版21を使ったので、その次）。
+    /// 23：問診の11の表（reception/questionnaire*.ndjson）と、画像のバイト列（reception/questionnaire_image_content/ の1枚1ファイル。目録の files に
+    /// 1枚ごとの行）を足した（#546、questionnaire-intake.md 11節、tenant-export.md 24節。はじめ版22で作ったが、#538 が先に版22を使ったので、その次）。
     /// </summary>
-    public const int CurrentVersion = 22;
+    public const int CurrentVersion = 23;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);

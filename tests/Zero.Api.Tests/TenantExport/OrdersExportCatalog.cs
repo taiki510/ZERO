@@ -133,6 +133,8 @@ internal static class OrdersExportCatalog
             "nutritionRequestId", "patientId", "author", "cancelledVersionId", "cancelledVersionNumber", "cause", "reason", "cancelledBy", "cancelledAt", "cancelRequestId",
         ],
         ["orders/nutrition_request_acceptance.ndjson"] = ["nutritionRequestId", "patientId", "acceptedVersionId", "acceptedBy", "acceptedAt", "acceptRequestId"],
+        // 依頼の取消の確かめ（#538、nutrition-records.md 5.5・10節。形の版22）
+        ["orders/nutrition_request_cancellation_ack.ndjson"] = ["nutritionRequestId", "patientId", "ackedBy", "ackedAt", "ackRequestId"],
         // 次回の目安と版（#539、next-visit-guide.md 5.5。形の版19）。項目の名前は列の名前の lowerCamelCase（Issue539NextVisitGuideExportTests の N1）
         ["orders/next_visit_guide.ndjson"] = ["id", "encounterId", "patientId", "serviceDate", "createdAt", "createdBy"],
         ["orders/next_visit_guide_version.ndjson"] =
@@ -185,6 +187,7 @@ internal static class OrdersExportCatalog
         ["orders/nutrition_request_version.ndjson"] = ["nutritionRequestId", "versionNumber"],
         ["orders/nutrition_request_cancellation.ndjson"] = ["nutritionRequestId"],
         ["orders/nutrition_request_acceptance.ndjson"] = ["nutritionRequestId"],
+        ["orders/nutrition_request_cancellation_ack.ndjson"] = ["nutritionRequestId"], // #538
         ["orders/next_visit_guide.ndjson"] = ["id"], // #539（next-visit-guide.md 5.5）
         ["orders/next_visit_guide_version.ndjson"] = ["guideId", "versionNumber"],
     };

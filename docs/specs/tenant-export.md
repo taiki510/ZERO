@@ -334,7 +334,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 
 - `format` と `formatVersion` で形を決める。`producer` は記録のためで、取り込みの可否の判断には使わない（判断は `formatVersion` だけ）。
 - `files` の `sha256` は、ファイルのバイト列の SHA-256。取り込みは、書き込む前に全ファイルの件数とハッシュ値を確かめる。これは運ぶ途中の壊れを見つけるためで、改ざんを防ぐ署名ではない（12節の4）。
-- バイト列の項目の種類（版22から。#546 の問診票の画像 `reception.questionnaire_image_content`。23節）は、1件1ファイルで、`files` に1件ごとに1行を置く。`path` は `<フォルダ>/<ID>`（ID は小文字の GUID）、`count` はバイト数、`sha256` はそのファイルの SHA-256。NDJSON の種類と違い、0件ならファイルも行もない。取り込みは、目録にないファイル・目録の行にないファイル・同じ ID の2行を拒み、読むときに大きさと SHA-256 をもう一度確かめる（`file.hash_mismatch`）。
+- バイト列の項目の種類（版23から。#546 の問診票の画像 `reception.questionnaire_image_content`。24節）は、1件1ファイルで、`files` に1件ごとに1行を置く。`path` は `<フォルダ>/<ID>`（ID は小文字の GUID）、`count` はバイト数、`sha256` はそのファイルの SHA-256。NDJSON の種類と違い、0件ならファイルも行もない。取り込みは、目録にないファイル・目録の行にないファイル・同じ ID の2行を拒み、読むときに大きさと SHA-256 をもう一度確かめる（`file.hash_mismatch`）。
 - `tenant` は1つだけ。2つ以上の医療機関を書く場所がない。
 
 ### 5.3 項目の種類
@@ -399,7 +399,8 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版18（#534。実装の時点の main の版17（#470）の次）：検査結果の訂正・医師の確認・既読・拒んだ訂正の6つの項目の種類（`orders/lab_report_correction.ndjson`・`lab_result_review.ndjson`・`lab_result_review_item.ndjson`・`lab_result_unlink_ack.ndjson`・`lab_result_import_rejection_report.ndjson`・`lab_result_blocked_correction_ack.ndjson`）と、`orders/lab_result.ndjson` の `correctionId`・`itemNo`・`orders/lab_result_import.ndjson` の `correctedReportCount` を足した。読める版は `[1, …, 18]`。版17以下は6つを0件、`correctedReportCount` を0として読む。中身は 20.12。
 - 版19（#539。はじめ版17（#470）の次の版18で作ったが、#534 が先に版18を使ったので、その次）：次回の目安と版の2つの項目の種類（`orders/next_visit_guide.ndjson`・`next_visit_guide_version.ndjson`）を足した。読める版は `[1, …, 19]`。版18以下の書き出しには目安のファイルがなく、0件として読む（目安はこの版と同時に作ったので、古い版の医療機関に目安はない。知らせは出さない）。版18以下を名乗りながら目安のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 21節。
 - 版21（#545。実装の時点の main の版20（#910 の医療機関の届け出た情報の版）の次。設計メモでは版19としていたが、#539 が版19、#910 が版20を先に使った）：受付の遷移（`reception/encounter_status_change.ndjson`）に手での戻しの二重送信の鍵 `requestId`（`manual_revert` の行だけ。ほかは null）を足し、受付の設定の変更の記録の項目の種類 `reception.setting_change`（`reception/setting_change.ndjson`）を足した。読める版は `[1, …, 21]`。版20以下の書き出しには設定のファイルがなく0件として読み、遷移の行は `requestId` なしで読む。版20以下を名乗りながら設定のファイルや `requestId` を持つ書き出しは、知らない項目の種類・項目として拒む。取り込みは手での戻しの行を業務の道と同じに確かめ（理由・`requestId`・職員ごとの重なり・戻した日・戻せる組・戻す先・時点の権限）、`examination_finished` からの戻しは BillingLink の取り込みが会計連携の行との前後を確かめる（`billing_link.revert_blocked_by_billing`）。中身は `reception-list-remaining.md` 10節。
-- 版22（#546。実装の時点の main の版21（#545）の次）：問診の11の項目の種類（`reception/questionnaire*.ndjson`）と、問診票の画像のバイト列の種類 `reception.questionnaire_image_content`（`reception/questionnaire_image_content/<画像ID>`。1枚1ファイル。5.2 のバイト列の行）を足した。読める版は `[1, …, 22]`。版21以下の書き出しには問診のファイルがなく0件として読む。版21以下を名乗りながら問診のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 23節。
+- 版22（#538。はじめ main の版20の次の版21で作ったが、#545 が先に版21を使ったので、その次）：栄養指導の記録（`records/clinical_record.ndjson` の `nutritionRequestId`・`nutritionRequestedBy`、`records/record_draft.ndjson`・`records/record_version.ndjson` の `guidanceMinutes`・`guidanceForm`、`records/nutrition_record_read.ndjson`・`records/nutrition_record_void_ack.ndjson`・`orders/nutrition_request_cancellation_ack.ndjson`）を足した。読める版は `[1, …, 22]`。版21以下の書き出しには栄養指導の記録がなく、知らせは出さない。版21以下を名乗りながらこれらのファイル・項目を持つ書き出しは、知らない項目の種類・項目として拒む。中身と取り込みの確かめは 23節。
+- 版23（#546。実装の時点の main の版22（#538）の次。はじめ版22で作ったが、#538 が先に版22を使ったので、その次）：問診の11の項目の種類（`reception/questionnaire*.ndjson`）と、問診票の画像のバイト列の種類 `reception.questionnaire_image_content`（`reception/questionnaire_image_content/<画像ID>`。1枚1ファイル。5.2 のバイト列の行）を足した。読める版は `[1, …, 23]`。版22以下の書き出しには問診のファイルがなく0件として読む。版22以下を名乗りながら問診のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 24節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -2136,11 +2137,31 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 **試験**：`Issue910FacilityProfileExportTests`（往復で行が変わらない・形の版が1つ上がる・全列が書き出される、版19として医療機関の情報なしで取り込める、版19を名乗って新しいファイルを持つと拒む、版のつながりが切れていると拒む、記録した職員が管理者でないと拒む、API が拒む値（都道府県番号・医療機関コード・電話・名称の制御文字と書式の文字・空の所在地）を取り込みでも拒む）。目録の振り分けは `TenantExportTableCoverageTests`、形の版は `Issue345FormatVersionTests`（`MakeVersion19`）などの版の数の試験。
 
-## 23. 問診を範囲に足す（#546。`questionnaire-intake.md` 11節）
+## 23. 栄養指導の記録を範囲に足す（#538。`nutrition-records.md` 10節）
+
+形の版22（はじめ版21で作ったが、#545 が先に版21を使ったので、その次）。範囲に足したもの：`records/clinical_record.ndjson` の `nutritionRequestId`・`nutritionRequestedBy`、`records/record_draft.ndjson`・`records/record_version.ndjson` の `guidanceMinutes`・`guidanceForm`、`records/nutrition_record_read.ndjson`（`recordId`・`versionId`・`versionNumber`・`patientId`・`readBy`・`readAt`・`readRequestId`）、`records/nutrition_record_void_ack.ndjson`（`recordId`・`patientId`・`ackedBy`・`ackedAt`・`ackRequestId`）、`orders/nutrition_request_cancellation_ack.ndjson`（`nutritionRequestId`・`patientId`・`ackedBy`・`ackedAt`・`ackRequestId`）。
+
+取り込みで確かめること（規則の符号）：
+
+| 確かめること | 確かめる側 | 規則の符号 |
+| --- | --- | --- |
+| 依頼の2列は栄養指導の記録だけで、そろって有るか無いか。時間は1〜600、形は `individual`・`group`。栄養指導でない下書き・版に時間・形がなく、栄養指導の版にはある | Records | `value.invalid`・`value.out_of_range`・`value.required` |
+| 作成・保存・確定・取消・破棄の時点の職種は、栄養指導の記録なら `record.nutrition.write`（医師の記録は今のまま `record.physician.write`）。確定した版と下書きの時間・形が同じ | Records | `role.not_held_at_time`・`records.version_differs_from_draft` |
+| 既読・取消の確かめの職員は記録の依頼した医師。既読は同じ記録・同じ患者の確定した版を指し、確定の後。取消の確かめは取消した記録で、その医師の既読があり、取消の後 | Records | `records.nutrition_read_not_requester`・`records.nutrition_void_ack_without_read`・`records.time_out_of_order`・`reference.missing`・`reference.patient_mismatch` |
+| 記録の依頼が書き出しの中にあり、依頼の患者が記録の患者と同じ、依頼の作成者が依頼した医師と同じ、記録の作成の時点で受け付けてある（受け付けの `acceptedAt` が記録の `createdAt` 以前。別々のトランザクションの `now()` どうしの比べだが、記録の作成は、ロックの下で読み直した受け付けの時刻が自分の `now()` より後ならやり直すので（`nutrition-records.md` 6.1 の手順5。PR #926 のコード M1）、同時に送られた正しい操作でも逆にならない）、依頼の受付の診療日が記録の受付の診療日以前（Orders の取り込みが、Records の公開の読み `IPortableNutritionRecordLinks` で照らす） | Orders | `orders.nutrition_record_request_missing`・`orders.nutrition_record_request_patient_mismatch`・`orders.nutrition_record_requester_mismatch`・`orders.nutrition_record_before_acceptance`・`orders.nutrition_record_before_request` |
+| 取消した依頼に生きている栄養指導の記録がない | Orders | `orders.nutrition_request_cancelled_with_live_record` |
+| 取消の確かめは受け付けてから取消した依頼だけで、取消・受け付けの後。確かめた職員は時点で `record.nutrition.write` | Orders | `reference.missing`・`orders.time_out_of_order`・`role.not_held_at_time` |
+
+入れる順：Records の中は、記録 → 版 → 既読 → 下書き・破棄 → 取消 → 取消の確かめ。Orders の中は、依頼 → 版 → 下書き → 受け付け → 取消 → 取消の確かめ。Records は Orders より前に入る（記録の結び付きは、Records の取り込みが入れた行を Orders の取り込みが読んで照らす）。記録のモジュールの外の値で拒む理由は、記録のファイル（`records/clinical_record.ndjson`）と規則の符号だけで示し、行の番号と値は出さない。
+
+**古い版**：版21以下の書き出しには栄養指導の記録がない（種類がなかった）ので、知らせは出さない。版21以下を名乗りながら新しいファイルを持つ書き出しは、知らない項目の種類として拒む（20.6 と同じ）。
+
+**試験**：往復の目録と項目（`TenantExportRoundTripTests`）、表の振り分け（`TenantExportTableCoverageTests`）。往復と、細工した書き出しを拒む試験（`nutrition-records.md` 11.1 の NG-14）は `Issue538NutritionRecordExportTests`（テスト担当が書いた。依頼の受付の診療日の規則 `orders.nutrition_record_before_request` の細工はまだない）。記録の作成と受け付けが同時に送られても、作った記録がこの規則に反しないことは `Issue538NutritionReviewFixTests`。
+## 24. 問診を範囲に足す（#546。`questionnaire-intake.md` 11節）
 
 問診の取り込みと確認（M3-17）の Reception の13表のうち、`questionnaire_state` を除く12表を範囲に入れた。`questionnaire_state`（今の変更の番号）は書き出さず、取り込み先で問診ごとの変更の最大の番号から作り直す（`appointment_state` と同じ）。
 
-**項目の種類**（形の版22。項目の名前は列の名前の lowerCamelCase。`tenant_id` は書かない。ハッシュ値は小文字の16進）：
+**項目の種類**（形の版23。項目の名前は列の名前の lowerCamelCase。`tenant_id` は書かない。ハッシュ値は小文字の16進）：
 
 | 項目の種類 | ファイル | 項目 |
 | --- | --- | --- |
@@ -2175,6 +2196,6 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 入れる順：項目 → 項目の変更 → 問診 → 変更の番号 → 作り直す今の番号 → 問診ごとに変更の番号の順で中身の行（移した画像は元の画像の取り除きの後、確かめはその結び付けの取消の前）。DB のトリガー（結び付けの番号の続き方・取消の順・確かめの範囲）・外部キー・一意も取り込みで働く。
 
-**古い版**：版21以下の書き出しには問診のファイルがなく、0件として読む。版21以下を名乗りながら問診のファイルを持つ書き出しは、知らない項目の種類として拒む。
+**古い版**：版22以下の書き出しには問診のファイルがなく、0件として読む。版22以下を名乗りながら問診のファイルを持つ書き出しは、知らない項目の種類として拒む。
 
-**試験**：受入テストの QI-19（テスト担当）と、実装者の往復の試験 `Issue546QuestionnaireExportImplementationTests`（画像・確かめ・直した理由・取り除きと移し・結び付けの取消を往復させ、12表の行と画像のバイト列が同じ。画像のファイルを1バイト変えると丸ごと拒む）。目録の振り分けは `TenantExportTableCoverageTests`（バイト列の種類は、親の画像の行が0件のときだけファイルがなくてよい）、形の版は `Issue345FormatVersionTests`（`MakeVersion21`）。
+**試験**：受入テストの QI-19（テスト担当）と、実装者の往復の試験 `Issue546QuestionnaireExportImplementationTests`（画像・確かめ・直した理由・取り除きと移し・結び付けの取消を往復させ、12表の行と画像のバイト列が同じ。画像のファイルを1バイト変えると丸ごと拒む）。目録の振り分けは `TenantExportTableCoverageTests`（バイト列の種類は、親の画像の行が0件のときだけファイルがなくてよい）、形の版は `Issue345FormatVersionTests`（`MakeVersion22`）。

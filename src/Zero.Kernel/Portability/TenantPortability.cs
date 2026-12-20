@@ -19,7 +19,7 @@ public sealed record PortableItemType(
 {
     /// <summary>
     /// バイト列の項目の種類（<see cref="Blob"/> が真）。<see cref="Path"/> はフォルダ（末尾の / まで）で、1件1ファイルを「フォルダ＋名前（小文字の UUID）」に置く。
-    /// 目録の files には1件ごとに1行（count はバイト数）を書く。0件なら目録に行がない（#546、docs/specs/questionnaire-intake.md 11節、tenant-export.md 23節）。
+    /// 目録の files には1件ごとに1行（count はバイト数）を書く。0件なら目録に行がない（#546、docs/specs/questionnaire-intake.md 11節、tenant-export.md 24節）。
     /// </summary>
     public static PortableItemType BlobFolder(string name, string folder, int sinceFormatVersion) =>
         new(name, folder.EndsWith('/') ? folder : throw new ArgumentException("フォルダは / で終えてください。", nameof(folder)), [], sinceFormatVersion, Blob: true);
