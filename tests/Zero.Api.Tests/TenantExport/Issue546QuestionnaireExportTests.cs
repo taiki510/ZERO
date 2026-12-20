@@ -253,7 +253,9 @@ public sealed class Issue546QuestionnaireExportTests : TenantExportTestBase
         var (exit, output) = await ImportAsync(target, folder);
         Assert.True(exit != 0, $"細工した書き出しを受け入れた（規則 {string.Join("・", rules)}）");
         Assert.True(rules.Any(rule => output.Contains(rule, StringComparison.Ordinal)), $"拒んだ理由が規則 {string.Join("・", rules)} でない：{output}");
-        Assert.DoesNotContain(sc.Tenant.Id.ToString(), await TenantsOfAsync(target.Database));
+        // 細工はどれも目録の確かめを通すので、取り込みのトランザクションの中で拒まれる。医療機関の行は無効のまま残り、データは0行（tenant-export.md 10節）
+        Assert.Equal(0L, await CountAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", sc.Tenant.Id)));
+        Assert.Equal(0L, await CountAsync(target.Database, "SELECT count(*) FROM patients.patient WHERE tenant_id = @t", ("t", sc.Tenant.Id)));
         Assert.Equal(0L, await CountAsync(target.Database, "SELECT count(*) FROM reception.encounter WHERE tenant_id = @t", ("t", sc.Tenant.Id)));
         foreach (var table in Tables)
         {
@@ -294,7 +296,10 @@ public sealed class Issue546QuestionnaireExportTests : TenantExportTestBase
                 // qA の結び付け（と、その結び付けを組で指す確かめ）の患者を P2 にする。受付 e1 の患者は P1 のまま
                 Edit(folder, LinkFile, r => (string?)r["questionnaireId"] == sc.QA, r => r["patientId"] = sc.P2);
                 Edit(folder, ConfirmationFile, r => (string?)r["questionnaireId"] == sc.QA, r => r["patientId"] = sc.P2);
-                rules = ["reference.patient_mismatch"];
+                // questionnaire-intake.md 11節の表は「結び付けの患者が受付の患者と同じ（同じスキーマの外部キーが拒む）」で符号を reference.patient_mismatch（案）とし、
+                // tenant-export.md 24節はアプリの確かめを置かず DB の外部キーに任せた。今の実装は複合の外部キー fk_questionnaire_link_encounter（受付と患者の組）で拒む。
+                // どちらで拒んでも取り違えは入らないので両方を受け、どちらだったかは PR 本文に書いた（アプリの確かめを足すなら符号を1つに絞る）
+                rules = ["reference.patient_mismatch", "fk_questionnaire_link_encounter"];
                 break;
             case "q-d":
                 // qA の最後の変更（8：img3 の取り除き）を 9 にし、中身の行も 9 を指す（8 が抜ける）
@@ -322,9 +327,10 @@ public sealed class Issue546QuestionnaireExportTests : TenantExportTestBase
             }
 
             case "q-f" when tamper.Contains("confirmer", StringComparison.Ordinal):
-                // qB の確かめの職員を管理栄養士（questionnaire.import は閲覧だけ。看護師・医事職員・医師のどれでもない）にする
+                // qB の確かめの職員を管理栄養士（questionnaire.import は閲覧だけ。看護師・医事職員・医師のどれでもない）にする。
+                // questionnaire.import を持つのは看護師・医事職員・医師だけなので、tenant-export.md 24節の「書いた職員がその時点で questionnaire.import を持つ」で先に拒まれる
                 Edit(folder, ConfirmationFile, r => (string?)r["questionnaireId"] == sc.QB, r => r["confirmedBy"] = sc.DietitianId.ToString());
-                rules = ["role.not_held_at_time", "reception.questionnaire_profession_mismatch"];
+                rules = ["role.not_held_at_time"];
                 break;
             case "q-f":
                 // 看護師の確かめの職種を医事職員にする（職員は看護師のまま）
