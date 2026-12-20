@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-20 PM の周 19:20 UTC 頃（担当5人が上限のため新しい起動なし。qa-945・developer-945 を keep。#940 はバックエンドCI待ち。取り込みなし。週間88%）
+最終更新：2026-12-20 PM の周 19:30 UTC 頃（#933 のセキュリティ・臨床安全が要修正で終了、コードレビューを起動。#940 はバックエンドCI待ち。取り込みなし。週間89%）
 
 ## 今の段階
 
@@ -19,7 +19,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 動いている担当（12-20 19:12〜19:15 UTC に起動）：
 - developer-945（opus・high・1h・push）：#945（#911、リスクA）の要修正を1回で直す。コード M1（頓用・1日量の送信側の試験 MD03 を戻す）・M2（確定の `incomplete.Count > 0` の試験）・M3（受入条件 15.7 を本文の表に）と、臨床安全 M1・M2（同じ中身）。セキュリティ・動作確認は承認。直したら観点に触れる役割（コード・臨床安全）だけ再確認（差分300行超は opus）。本文を直す担当は developer-945 だけ。同じブランチに他の担当を動かさない。
 - developer-543（opus・high・2h・push）：#939（#543 実装のPR）のバックエンド12件の失敗（`42501 permission denied for table encounter_status_change` ほか）を直す。PR は関門のファイル（`DatabasePrivilegeRules.cs`・`DatabasePrivilegeManifest.cs`）を既に変えている（承認の後に `gate-change-approved`）。直した後、CI が通ったら最初のレビュー（コード・セキュリティ・臨床安全・動作確認）を同じ周に起こす。
-- security-reviewer-933・clinical-safety-reviewer-933（high・30m・comment）：#933（#546 バックエンド・書き出し、リスクA。土台 #902 の先端 1e4ab39、先端 f3dae017）の最初のレビュー。コードレビューと動作確認（qa）は枠が空いたら、他が出る前に起こす（要修正が出ても、残りの最初のレビューが出るまで直しは起動しない）。関門のファイルに触れるので、コード・セキュリティの承認の後に `gate-change-approved`。
+- code-reviewer-933（opus・high・30m・comment）：#933（#546 バックエンド・書き出し、リスクA。土台 #902 の先端 1e4ab39、先端 f3dae017）の最初のコードレビュー。セキュリティ（M1：問診の読みの口4つが `IPatientAccessAudit.OpenAsync` を通っていない）・臨床安全（M1：確認済みの問診の直しの理由が任意、M2：取り除きの送り直しで理由の種類を比べない、M3：hazards.md に問診の危険事象 HZ-601〜がない、M4：設計メモ 5.2・5.7 の直し。M1 は受入テスト QI-08・11・21 の直しを qa、M3 は analyst に頼む）は要修正で出済み（12-20 19:24 UTC）。コードレビューが出たら、動作確認（qa）の要否を決め、全員の必須の指摘をまとめて直しを1回で起こす。関門のファイルに触れるので、直した後のコード・セキュリティの承認の後に `gate-change-approved`。
 - qa-945（動作確認）は承認を出して、終わりの検査中。終わったら ack。
 
 開いているPR：
