@@ -336,11 +336,12 @@ internal sealed partial class LabResultStore
     /// <summary>
     /// 当てはまる拒否のうち、この指示の確かめの行（同じ中身を含む）のないものすべてに行を足す（6.6a の5）。画面が出していた拒否の行は要求の requestId で、
     /// ほかの行は requestId と拒否の ID から決まる値で書く（行ごとに一意。同じ要求の送り直しでも同じ値になる）。足した行の数を返す。
+    /// 決まる値は SHA-256 の先頭16バイト（暗号の用途ではないが、弱い要約の関数をコードに入れない。AuthDesignTests の ADR-0005 の検査）。
     /// </summary>
     public Task<int> InsertFollowUpBlockedAcksAsync(LabFollowUpFacts f, Guid shownRejection, Guid requestId, CancellationToken ct) =>
         Db.ExecAsync("""
             INSERT INTO orders.lab_followup_blocked_ack (tenant_id, followup_id, rejection_id, report_id, patient_id, acked_by, acked_at, request_id)
-            SELECT @t, @f, b.rejection_id, b.report_id, @p, @me, now(), CASE WHEN b.rejection_id = @shown THEN @q ELSE md5(@q::text || ':' || b.rejection_id::text)::uuid END
+            SELECT @t, @f, b.rejection_id, b.report_id, @p, @me, now(), CASE WHEN b.rejection_id = @shown THEN @q ELSE encode(substr(sha256(convert_to(@q::text || ':' || b.rejection_id::text, 'UTF8')), 1, 16), 'hex')::uuid END
             FROM orders.lab_report r
             JOIN orders.lab_result_import_rejection_report b ON b.tenant_id = r.tenant_id AND b.report_id = r.id
             JOIN orders.lab_result_import_rejection j ON j.tenant_id = b.tenant_id AND j.id = b.rejection_id

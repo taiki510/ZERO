@@ -204,14 +204,14 @@ public static class OrdersModule
     /// </summary>
     internal static async Task<int> SeedDevelopmentFollowUpKindsAsync(string ownerConnectionString, TenantId tenant, StaffId updatedBy, CancellationToken cancellationToken = default)
     {
-        await using var connection = new NpgsqlConnection(ownerConnectionString);
-        await connection.OpenAsync(cancellationToken);
-        await using var tx = await connection.BeginTransactionAsync(cancellationToken);
-        await using (var set = new NpgsqlCommand("SELECT set_config('zero.tenant_id', @t, true)", connection, tx))
-        {
-            set.Parameters.AddWithValue("t", tenant.Value.ToString());
-            await set.ExecuteScalarAsync(cancellationToken);
-        }
+        // 医療機関は Kernel の作業の単位で渡す（医療機関の設定を書くのは Kernel だけ。NFR-015 の2）。所有者の接続で動く（LoadMasterAsync と同じ形）。
+        await using var provider = OwnerServices(ownerConnectionString);
+        await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
+        var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
+        await unitOfWork.BeginAsync(cancellationToken);
+        var connection = (NpgsqlConnection)unitOfWork.Connection;
+        var tx = (NpgsqlTransaction)unitOfWork.Transaction;
 
         int added;
         await using (var insert = new NpgsqlCommand("""
@@ -228,7 +228,7 @@ public static class OrdersModule
             added = await insert.ExecuteNonQueryAsync(cancellationToken);
         }
 
-        await tx.CommitAsync(cancellationToken);
+        await unitOfWork.CommitAsync(cancellationToken);
         return added;
     }
 

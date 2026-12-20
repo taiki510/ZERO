@@ -214,7 +214,7 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
 
     [Fact]
     [Trait("Req", "REQ-702-2")]
-    public async Task Spec5_the_registered_endpoints_under_api_patients_are_exactly_the_ten_in_the_design_so_an_added_endpoint_cannot_skip_the_tests()
+    public async Task Spec5_the_registered_endpoints_under_api_patients_are_exactly_those_in_the_design_so_an_added_endpoint_cannot_skip_the_tests()
     {
         await CreateTenantAsync("kakuu-01", "架空第一クリニック");
         string[] expected =
@@ -270,6 +270,10 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
             // 患者の検査結果の表（#534、lab-results-review.md 7.1）。Orders のモジュールが足す。先頭に patientId を置き、閲覧の記録（OpenAsync）を通す。
             // 試験は Orders/Issue534DisplayAndCorrectionAcceptanceTests.cs（LV-1・LV-2 ほか）と TenantIsolation/OrdersCases.cs。
             "GET api/patients/{}/lab-results",
+            // 患者ごとの、検査結果への対応の指示の読み（#536、lab-result-followups.md 7.2・7.4）。Orders のモジュールが足す。先頭に patientId を置き、閲覧の記録（OpenAsync）を通す。
+            // 指示の患者がパスの患者でなければ 404。試験は Orders/Issue536*（LF-8・LF-13 ほか）と TenantIsolation/LabFollowUpCases.cs。
+            "GET api/patients/{}/lab-followups",
+            "GET api/patients/{}/lab-followups/{}",
             // 患者の、栄養指導の記録を結び付けられる依頼（#538、nutrition-records.md 7.6）。Orders のモジュールが足す。先頭に patientId を置き、閲覧の記録（OpenAsync）を通す。
             // 試験は Orders/Issue538NutritionRecordAcceptanceTests.cs（NG5_HZ010_linkable_…）と TenantIsolation/NutritionRecordCases.cs。
             "GET api/patients/{}/nutrition-requests/linkable",
