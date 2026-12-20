@@ -66,7 +66,8 @@ internal static class QuestionnaireImageEndpoints
         }
 
         // 3. 部品で確かめる（宣言の Content-Type は判定に使わない）
-        ImageInspectionResult result;
+        // 部品が例外で止まったときは結果なし（null）とし、下で「読めない」として拒む
+        ImageInspectionResult? result;
         try
         {
             result = ImageFileInspector.Inspect(original, ImageLimits.Default);
@@ -74,7 +75,7 @@ internal static class QuestionnaireImageEndpoints
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             LogInspectorFailure(d.Logger, e.GetType().Name, original.Length);
-            result = null!;
+            result = null;
         }
 
         if (result is not InspectedImage image)
@@ -101,10 +102,10 @@ internal static class QuestionnaireImageEndpoints
         }
 
         var me = d.Me;
-        var prior = await d.Store.RowsAsync("""
+        var prior = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT id, questionnaire_id, original_sha256, kind, change_number, width, height, media_type, transferred_from_image_id IS NOT NULL
             FROM reception.questionnaire_image WHERE attached_by = @by AND request_id = @r
-            """, x => (Id: x.GetGuid(0), Q: x.GetGuid(1), Original: x.GetFieldValue<byte[]>(2), Kind: x.GetString(3), Change: x.GetInt32(4), W: x.GetInt32(5), H: x.GetInt32(6), Media: x.GetString(7), Moved: x.GetBoolean(8)),
+            """), x => (Id: x.GetGuid(0), Q: x.GetGuid(1), Original: x.GetFieldValue<byte[]>(2), Kind: x.GetString(3), Change: x.GetInt32(4), W: x.GetInt32(5), H: x.GetInt32(6), Media: x.GetString(7), Moved: x.GetBoolean(8)),
             ct, ("by", me), ("r", request));
         if (prior.Count > 0)
         {
@@ -138,11 +139,11 @@ internal static class QuestionnaireImageEndpoints
         try
         {
             await d.Store.AddChangeAsync(questionnaireId, next, "image_attached", me, ct);
-            await d.Store.ExecuteAsync("""
+            await d.Store.ExecuteAsync(new NpgsqlCommand("""
                 INSERT INTO reception.questionnaire_image (id, tenant_id, questionnaire_id, change_number, change_kind, kind, media_type, byte_size, width, height, orientation, sha256, original_sha256, attached_by, request_id)
                 VALUES (@id, @t, @q, @n, 'image_attached', @k, @m, @size, @w, @h, @o, @sha, @osha, @by, @r);
                 INSERT INTO reception.questionnaire_image_content (tenant_id, image_id, byte_size, sha256, content) VALUES (@t, @id, @size, @sha, @bytes);
-                """, ct, ("id", id), ("q", questionnaireId), ("n", next), ("k", kind), ("m", mediaType), ("size", stored.Length), ("w", image.Width), ("h", image.Height),
+                """), ct, ("id", id), ("q", questionnaireId), ("n", next), ("k", kind), ("m", mediaType), ("size", stored.Length), ("w", image.Width), ("h", image.Height),
                 ("o", (short)image.Orientation), ("sha", sha), ("osha", originalSha), ("by", me), ("r", request), ("bytes", stored));
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
@@ -211,12 +212,12 @@ internal static class QuestionnaireImageEndpoints
     }
 
     internal static Task<List<(byte[] Bytes, string Media, string? Removal)>> ContentAsync(QuestionnaireDeps d, Guid questionnaire, Guid image, CancellationToken ct) =>
-        d.Store.RowsAsync("""
+        d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT c.content, i.media_type, r.reason_kind FROM reception.questionnaire_image i
             JOIN reception.questionnaire_image_content c ON c.tenant_id = i.tenant_id AND c.image_id = i.id
             LEFT JOIN reception.questionnaire_image_removal r ON r.tenant_id = i.tenant_id AND r.image_id = i.id
             WHERE i.questionnaire_id = @q AND i.id = @i
-            """, x => (x.GetFieldValue<byte[]>(0), x.GetString(1), x.IsDBNull(2) ? null : x.GetString(2)), ct, ("q", questionnaire), ("i", image));
+            """), x => (x.GetFieldValue<byte[]>(0), x.GetString(1), x.IsDBNull(2) ? null : x.GetString(2)), ct, ("q", questionnaire), ("i", image));
 
     /// <summary>7.3：照合の後、画像を (問診, 画像) の組で引く。wrong_patient で取り除いた画像は 409（中身なし）。</summary>
     internal static async Task<IResult> ContentOfLinkedAsync(Guid questionnaireId, Guid imageId, Guid? patientId, Guid? encounterId, HttpContext http, QuestionnaireDeps d)
@@ -290,12 +291,12 @@ internal static class QuestionnaireImageEndpoints
     {
         var ct = http.RequestAborted;
         await d.Store.UnitOfWork.BeginAsync(ct);
-        var rows = await d.Store.RowsAsync("""
+        var rows = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT c.content, i.media_type FROM reception.questionnaire_image i
             JOIN reception.questionnaire_image_content c ON c.tenant_id = i.tenant_id AND c.image_id = i.id
             JOIN reception.questionnaire_image_removal r ON r.tenant_id = i.tenant_id AND r.image_id = i.id AND r.reason_kind = 'wrong_patient'
             WHERE i.id = @i AND NOT EXISTS (SELECT 1 FROM reception.questionnaire_image t WHERE t.tenant_id = i.tenant_id AND t.transferred_from_image_id = i.id)
-            """, x => (Bytes: x.GetFieldValue<byte[]>(0), Media: x.GetString(1)), ct, ("i", imageId));
+            """), x => (Bytes: x.GetFieldValue<byte[]>(0), Media: x.GetString(1)), ct, ("i", imageId));
         if (rows.Count == 0)
         {
             return await d.NotFoundAsync();

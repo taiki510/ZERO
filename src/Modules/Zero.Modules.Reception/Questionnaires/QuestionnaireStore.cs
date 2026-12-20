@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using Npgsql;
 using Zero.Kernel.Data;
 using Zero.Kernel.Tenancy;
@@ -16,11 +15,12 @@ internal sealed class QuestionnaireStore(IUnitOfWork unitOfWork, ITenantContext 
 
     public IUnitOfWork UnitOfWork => unitOfWork;
 
-    // CA2100 抑制の理由：sql の呼び出し元は Questionnaires フォルダの中の定数・固定の文字列だけ（grep で確認）。外からの値はパラメータで渡す。
-    [SuppressMessage("Security", "CA2100:Review SQL queries for security vulnerabilities", Justification = "呼び出し元は固定の SQL だけ")]
-    private NpgsqlCommand Command(string sql, (string Name, object? Value)[] parameters)
+    // 呼び出し元は SQL を new NpgsqlCommand(<文字列リテラル>) で作って渡す（BillingAutomationStore と同じ形）。SQL の文字列は呼び出しの場所で
+    // 定数になり、定数でない SQL を渡せば呼び出しの場所で CA2100 が止める（このクラスで CA2100 を抑制しない）。ここでは接続・トランザクション・値を付けるだけ。
+    private NpgsqlCommand Prepare(NpgsqlCommand command, (string Name, object? Value)[] parameters)
     {
-        var command = new NpgsqlCommand(sql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+        command.Connection = (NpgsqlConnection)unitOfWork.Connection;
+        command.Transaction = (NpgsqlTransaction)unitOfWork.Transaction;
         command.Parameters.AddWithValue("t", Tenant);
         foreach (var (name, value) in parameters)
         {
@@ -30,15 +30,15 @@ internal sealed class QuestionnaireStore(IUnitOfWork unitOfWork, ITenantContext 
         return command;
     }
 
-    public async Task<int> ExecuteAsync(string sql, CancellationToken ct, params (string Name, object? Value)[] parameters)
+    public async Task<int> ExecuteAsync(NpgsqlCommand sql, CancellationToken ct, params (string Name, object? Value)[] parameters)
     {
-        await using var command = Command(sql, parameters);
+        await using var command = Prepare(sql, parameters);
         return await command.ExecuteNonQueryAsync(ct);
     }
 
-    public async Task<T?> ScalarAsync<T>(string sql, CancellationToken ct, params (string Name, object? Value)[] parameters)
+    public async Task<T?> ScalarAsync<T>(NpgsqlCommand sql, CancellationToken ct, params (string Name, object? Value)[] parameters)
     {
-        await using var command = Command(sql, parameters);
+        await using var command = Prepare(sql, parameters);
         var value = await command.ExecuteScalarAsync(ct);
         // Npgsql の ExecuteScalar は timestamptz を DateTime（UTC）で返すので、DateTimeOffset を求められたら変える。
         return value switch
@@ -49,9 +49,9 @@ internal sealed class QuestionnaireStore(IUnitOfWork unitOfWork, ITenantContext 
         };
     }
 
-    public async Task<List<T>> RowsAsync<T>(string sql, Func<NpgsqlDataReader, T> map, CancellationToken ct, params (string Name, object? Value)[] parameters)
+    public async Task<List<T>> RowsAsync<T>(NpgsqlCommand sql, Func<NpgsqlDataReader, T> map, CancellationToken ct, params (string Name, object? Value)[] parameters)
     {
-        await using var command = Command(sql, parameters);
+        await using var command = Prepare(sql, parameters);
         await using var reader = await command.ExecuteReaderAsync(ct);
         var list = new List<T>();
         while (await reader.ReadAsync(ct))
@@ -62,7 +62,7 @@ internal sealed class QuestionnaireStore(IUnitOfWork unitOfWork, ITenantContext 
         return list;
     }
 
-    public async Task<T?> RowAsync<T>(string sql, Func<NpgsqlDataReader, T> map, CancellationToken ct, params (string Name, object? Value)[] parameters)
+    public async Task<T?> RowAsync<T>(NpgsqlCommand sql, Func<NpgsqlDataReader, T> map, CancellationToken ct, params (string Name, object? Value)[] parameters)
         where T : class =>
         (await RowsAsync(sql, map, ct, parameters)).FirstOrDefault();
 
@@ -70,11 +70,11 @@ internal sealed class QuestionnaireStore(IUnitOfWork unitOfWork, ITenantContext 
 
     /// <summary>問診の状態の行を FOR UPDATE でロックして、今の変更の番号を返す（見えなければ null）。</summary>
     public Task<int?> LockStateAsync(Guid questionnaire, CancellationToken ct) =>
-        ScalarAsync<int?>("SELECT last_change_number FROM reception.questionnaire_state WHERE questionnaire_id = @q FOR UPDATE", ct, ("q", questionnaire));
+        ScalarAsync<int?>(new NpgsqlCommand("SELECT last_change_number FROM reception.questionnaire_state WHERE questionnaire_id = @q FOR UPDATE"), ct, ("q", questionnaire));
 
     /// <summary>今の変更の番号（ロックしない）。</summary>
     public Task<int?> ChangeNumberAsync(Guid questionnaire, CancellationToken ct) =>
-        ScalarAsync<int?>("SELECT last_change_number FROM reception.questionnaire_state WHERE questionnaire_id = @q", ct, ("q", questionnaire));
+        ScalarAsync<int?>(new NpgsqlCommand("SELECT last_change_number FROM reception.questionnaire_state WHERE questionnaire_id = @q"), ct, ("q", questionnaire));
 
     private const string LinkColumns = "l.id, l.questionnaire_id, l.link_number, l.change_number, l.encounter_id, l.patient_id, l.linked_by, l.linked_at";
 
@@ -83,27 +83,27 @@ internal sealed class QuestionnaireStore(IUnitOfWork unitOfWork, ITenantContext 
 
     /// <summary>今の結び付け（取消のない結び付け。0か1）。</summary>
     public Task<LinkRow?> CurrentLinkAsync(Guid questionnaire, CancellationToken ct) =>
-        RowAsync($"""
+        RowAsync(new NpgsqlCommand($"""
             SELECT {LinkColumns} FROM reception.questionnaire_link l
             WHERE l.questionnaire_id = @q AND NOT EXISTS (SELECT 1 FROM reception.questionnaire_unlink u WHERE u.tenant_id = l.tenant_id AND u.link_id = l.id)
-            """, ReadLink, ct, ("q", questionnaire));
+            """), ReadLink, ct, ("q", questionnaire));
 
     /// <summary>受付に今結び付いている問診（生きている問診）。</summary>
     public Task<LinkRow?> LiveLinkOnEncounterAsync(Guid encounter, CancellationToken ct) =>
-        RowAsync($"""
+        RowAsync(new NpgsqlCommand($"""
             SELECT {LinkColumns} FROM reception.questionnaire_link l
             WHERE l.encounter_id = @e AND NOT EXISTS (SELECT 1 FROM reception.questionnaire_unlink u WHERE u.tenant_id = l.tenant_id AND u.link_id = l.id)
             ORDER BY l.linked_at, l.id LIMIT 1
-            """, ReadLink, ct, ("e", encounter));
+            """), ReadLink, ct, ("e", encounter));
 
     /// <summary>
     /// この問診が、その受付・患者の組から取り消されたことがあるか（前の結び付けに取消の行がある）。今の結び付けが別の受付にあるとき、
     /// 前の受付の画面からの操作を「取り違え」でなく「取り消された問診」（409 questionnaire-unlinked）として答えるために使う（6.1・9節）。
     /// </summary>
     public async Task<bool> WasUnlinkedFromAsync(Guid questionnaire, Guid encounter, Guid patient, CancellationToken ct) =>
-        await ScalarAsync<bool>("""
+        await ScalarAsync<bool>(new NpgsqlCommand("""
             SELECT EXISTS (SELECT 1 FROM reception.questionnaire_unlink u WHERE u.questionnaire_id = @q AND u.encounter_id = @e AND u.patient_id = @p)
-            """, ct, ("q", questionnaire), ("e", encounter), ("p", patient));
+            """), ct, ("q", questionnaire), ("e", encounter), ("p", patient));
 
     /// <summary>
     /// 変更の行を足し、状態の番号を進める（5.2）。変更の時刻を返す。時刻は、受付と状態の行のロックを取った後の clock_timestamp() にする
@@ -113,13 +113,13 @@ internal sealed class QuestionnaireStore(IUnitOfWork unitOfWork, ITenantContext 
     /// </summary>
     public async Task<DateTimeOffset> AddChangeAsync(Guid questionnaire, int number, string kind, Guid by, CancellationToken ct)
     {
-        var at = await ScalarAsync<DateTimeOffset>("""
+        var at = await ScalarAsync<DateTimeOffset>(new NpgsqlCommand("""
             INSERT INTO reception.questionnaire_change (tenant_id, questionnaire_id, change_number, previous_change_number, kind, changed_by, changed_at)
             VALUES (@t, @q, @n, @p, @k, @by, clock_timestamp()) RETURNING changed_at
-            """, ct, ("q", questionnaire), ("n", number), ("p", number == 1 ? null : number - 1), ("k", kind), ("by", by));
+            """), ct, ("q", questionnaire), ("n", number), ("p", number == 1 ? null : number - 1), ("k", kind), ("by", by));
         if (number > 1)
         {
-            await ExecuteAsync("UPDATE reception.questionnaire_state SET last_change_number = @n WHERE questionnaire_id = @q", ct, ("q", questionnaire), ("n", number));
+            await ExecuteAsync(new NpgsqlCommand("UPDATE reception.questionnaire_state SET last_change_number = @n WHERE questionnaire_id = @q"), ct, ("q", questionnaire), ("n", number));
         }
 
         return at;
@@ -127,17 +127,17 @@ internal sealed class QuestionnaireStore(IUnitOfWork unitOfWork, ITenantContext 
 
     /// <summary>生きている画像（取り除いていない画像）の数。</summary>
     public async Task<long> LiveImageCountAsync(Guid questionnaire, CancellationToken ct) =>
-        await ScalarAsync<long>("""
+        await ScalarAsync<long>(new NpgsqlCommand("""
             SELECT count(*) FROM reception.questionnaire_image i
             WHERE i.questionnaire_id = @q AND NOT EXISTS (SELECT 1 FROM reception.questionnaire_image_removal r WHERE r.tenant_id = i.tenant_id AND r.image_id = i.id)
-            """, ct, ("q", questionnaire));
+            """), ct, ("q", questionnaire));
 
     /// <summary>受付の患者と状態（ロックしない読み。見えなければ null）。</summary>
     public Task<EncounterBrief?> EncounterAsync(Guid encounter, CancellationToken ct) =>
-        RowAsync("""
+        RowAsync(new NpgsqlCommand("""
             SELECT e.patient_id, s.status, e.service_date FROM reception.encounter e JOIN reception.encounter_state s ON s.tenant_id = e.tenant_id AND s.encounter_id = e.id
             WHERE e.id = @e
-            """, r => new EncounterBrief(r.GetGuid(0), r.GetString(1), r.GetFieldValue<DateOnly>(2)), ct, ("e", encounter));
+            """), r => new EncounterBrief(r.GetGuid(0), r.GetString(1), r.GetFieldValue<DateOnly>(2)), ct, ("e", encounter));
 }
 
 internal sealed record LinkRow(Guid Id, Guid QuestionnaireId, int LinkNumber, int ChangeNumber, Guid EncounterId, Guid PatientId, Guid LinkedBy, DateTimeOffset LinkedAt);

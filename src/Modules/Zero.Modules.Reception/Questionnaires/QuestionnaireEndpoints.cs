@@ -85,9 +85,9 @@ internal static class QuestionnaireEndpoints
 
         var link = await d.Store.LiveLinkOnEncounterAsync(encounterId.Value, ct);
         var questionnaire = link is null ? null : await d.Views.BuildAsync(link, ct);
-        var unlinked = await d.Store.RowsAsync("""
+        var unlinked = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT questionnaire_id, unlinked_at, unlinked_by, reason FROM reception.questionnaire_unlink WHERE encounter_id = @e ORDER BY unlinked_at, id
-            """, x => (Q: x.GetGuid(0), At: x.GetFieldValue<DateTimeOffset>(1), By: x.GetGuid(2), Reason: x.GetString(3)), ct, ("e", encounterId.Value));
+            """), x => (Q: x.GetGuid(0), At: x.GetFieldValue<DateTimeOffset>(1), By: x.GetGuid(2), Reason: x.GetString(3)), ct, ("e", encounterId.Value));
         await d.Views.LoadNamesAsync(unlinked.Select(u => u.By), ct);
         d.Recorder.Record(new AuditEvent(AuditAction.PatientViewed, AuditOutcome.Succeeded)
         {
@@ -114,7 +114,7 @@ internal static class QuestionnaireEndpoints
     {
         var ct = http.RequestAborted;
         await d.Store.UnitOfWork.BeginAsync(ct);
-        var rows = await d.Store.RowsAsync("""
+        var rows = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT l.questionnaire_id, l.encounter_id, e.service_date, s.last_change_number,
                    (SELECT max(c.confirmed_through_change_number) FROM reception.questionnaire_confirmation c WHERE c.tenant_id = l.tenant_id AND c.link_id = l.id),
                    (SELECT count(*) FROM reception.questionnaire_image i WHERE i.tenant_id = l.tenant_id AND i.questionnaire_id = l.questionnaire_id
@@ -125,7 +125,7 @@ internal static class QuestionnaireEndpoints
             JOIN reception.questionnaire_state s ON s.tenant_id = l.tenant_id AND s.questionnaire_id = l.questionnaire_id
             WHERE l.patient_id = @p AND NOT EXISTS (SELECT 1 FROM reception.questionnaire_unlink u WHERE u.tenant_id = l.tenant_id AND u.link_id = l.id)
             ORDER BY e.service_date DESC, l.linked_at DESC
-            """, x => new Dictionary<string, object?>
+            """), x => new Dictionary<string, object?>
         {
             ["questionnaireId"] = x.GetGuid(0),
             ["encounterId"] = x.GetGuid(1),
@@ -173,11 +173,11 @@ internal static class QuestionnaireEndpoints
         var answers = await views.AnswersAsync(questionnaireId, ct);
         var images = await views.ImagesAsync(questionnaireId, ct);
         var confirmations = (await views.ConfirmationsAsync(questionnaireId, ct)).Where(c => c.LinkId == link.Id).ToList();
-        var links = await d.Store.RowsAsync("""
+        var links = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT l.link_number, l.linked_at, l.linked_by, l.patient_id = @p, u.unlinked_at, u.unlinked_by, u.reason
             FROM reception.questionnaire_link l LEFT JOIN reception.questionnaire_unlink u ON u.tenant_id = l.tenant_id AND u.link_id = l.id
             WHERE l.questionnaire_id = @q ORDER BY l.link_number
-            """, x => (Number: x.GetInt32(0), LinkedAt: x.GetFieldValue<DateTimeOffset>(1), LinkedBy: x.GetGuid(2), Same: x.GetBoolean(3),
+            """), x => (Number: x.GetInt32(0), LinkedAt: x.GetFieldValue<DateTimeOffset>(1), LinkedBy: x.GetGuid(2), Same: x.GetBoolean(3),
                 UnlinkedAt: x.IsDBNull(4) ? (DateTimeOffset?)null : x.GetFieldValue<DateTimeOffset>(4), UnlinkedBy: x.IsDBNull(5) ? (Guid?)null : x.GetGuid(5), Reason: x.IsDBNull(6) ? null : x.GetString(6)),
             ct, ("q", questionnaireId), ("p", link.PatientId));
         await views.LoadNamesAsync(
@@ -236,7 +236,7 @@ internal static class QuestionnaireEndpoints
     {
         var ct = http.RequestAborted;
         await d.Store.UnitOfWork.BeginAsync(ct);
-        var rows = await d.Store.RowsAsync("""
+        var rows = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT u.questionnaire_id, u.unlinked_at, u.unlinked_by, u.reason, u.disposition,
                    (SELECT count(*) FROM reception.questionnaire_image i WHERE i.tenant_id = u.tenant_id AND i.questionnaire_id = u.questionnaire_id
                       AND NOT EXISTS (SELECT 1 FROM reception.questionnaire_image_removal r WHERE r.tenant_id = i.tenant_id AND r.image_id = i.id)),
@@ -246,7 +246,7 @@ internal static class QuestionnaireEndpoints
             JOIN reception.questionnaire_state s ON s.tenant_id = u.tenant_id AND s.questionnaire_id = u.questionnaire_id AND s.last_change_number = u.change_number
             WHERE (@all OR u.disposition = 'awaiting_relink')
             ORDER BY u.unlinked_at DESC, u.id
-            """, x => (Q: x.GetGuid(0), At: x.GetFieldValue<DateTimeOffset>(1), By: x.GetGuid(2), Reason: x.GetString(3), Disposition: x.GetString(4), Images: x.GetInt64(5), Entry: x.GetBoolean(6), Change: x.GetInt32(7)),
+            """), x => (Q: x.GetGuid(0), At: x.GetFieldValue<DateTimeOffset>(1), By: x.GetGuid(2), Reason: x.GetString(3), Disposition: x.GetString(4), Images: x.GetInt64(5), Entry: x.GetBoolean(6), Change: x.GetInt32(7)),
             ct, ("all", includeSetAside == true));
         await d.Views.LoadNamesAsync(rows.Select(r => r.By), ct);
         // 一覧も持ち主のない申告（取消の理由・入力の有無）を読むことなので、出した問診ごとに閲覧を残す（7.5。患者IDなし、対象は問診）
@@ -280,9 +280,9 @@ internal static class QuestionnaireEndpoints
         var versions = await views.VersionsAsync(questionnaireId, ct);
         var answers = await views.AnswersAsync(questionnaireId, ct);
         var images = await views.ImagesAsync(questionnaireId, ct);
-        var last = await d.Store.RowsAsync("""
+        var last = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT unlinked_at, unlinked_by, reason, disposition FROM reception.questionnaire_unlink WHERE questionnaire_id = @q ORDER BY change_number DESC LIMIT 1
-            """, x => (At: x.GetFieldValue<DateTimeOffset>(0), By: x.GetGuid(1), Reason: x.GetString(2), Disposition: x.GetString(3)), ct, ("q", questionnaireId));
+            """), x => (At: x.GetFieldValue<DateTimeOffset>(0), By: x.GetGuid(1), Reason: x.GetString(2), Disposition: x.GetString(3)), ct, ("q", questionnaireId));
         var latest = versions.LastOrDefault();
         await views.LoadNamesAsync([.. versions.Select(v => v.EnteredBy), .. images.Select(i => i.AttachedBy), .. last.Select(l => l.By)], ct);
         d.Recorder.Record(new AuditEvent(AuditAction.QuestionnaireUnlinkedViewed, AuditOutcome.Succeeded) { Target = Target(AuditTargetType.Questionnaire, questionnaireId) });
@@ -313,13 +313,13 @@ internal static class QuestionnaireEndpoints
     {
         var ct = http.RequestAborted;
         await d.Store.UnitOfWork.BeginAsync(ct);
-        var rows = await d.Store.RowsAsync("""
+        var rows = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT i.id, i.kind, i.media_type, i.width, i.height, r.removed_at, r.removed_by, r.reason, r.disposition
             FROM reception.questionnaire_image_removal r JOIN reception.questionnaire_image i ON i.tenant_id = r.tenant_id AND i.id = r.image_id
             WHERE r.reason_kind = 'wrong_patient' AND (@all OR r.disposition = 'awaiting_transfer')
               AND NOT EXISTS (SELECT 1 FROM reception.questionnaire_image t WHERE t.tenant_id = r.tenant_id AND t.transferred_from_image_id = r.image_id)
             ORDER BY r.removed_at DESC, r.id
-            """, x => (Id: x.GetGuid(0), Kind: x.GetString(1), Media: x.GetString(2), W: x.GetInt32(3), H: x.GetInt32(4), At: x.GetFieldValue<DateTimeOffset>(5), By: x.GetGuid(6),
+            """), x => (Id: x.GetGuid(0), Kind: x.GetString(1), Media: x.GetString(2), W: x.GetInt32(3), H: x.GetInt32(4), At: x.GetFieldValue<DateTimeOffset>(5), By: x.GetGuid(6),
                 Reason: x.IsDBNull(7) ? null : x.GetString(7), Disposition: x.GetString(8)), ct, ("all", includeSetAside == true));
         await d.Views.LoadNamesAsync(rows.Select(r => r.By), ct);
         await d.Store.UnitOfWork.CommitAsync(ct);
@@ -343,7 +343,7 @@ internal static class QuestionnaireEndpoints
     private sealed record ItemRow(Guid Id, string Code, string Kind, string? StandardKind, string Name, int Order, bool Active, int Revision);
 
     private static Task<List<ItemRow>> ItemsAsync(QuestionnaireDeps d, CancellationToken ct) =>
-        d.Store.RowsAsync("SELECT id, code, kind, standard_kind, name, display_order, active, revision FROM reception.questionnaire_item ORDER BY display_order, code",
+        d.Store.RowsAsync(new NpgsqlCommand("SELECT id, code, kind, standard_kind, name, display_order, active, revision FROM reception.questionnaire_item ORDER BY display_order, code"),
             x => new ItemRow(x.GetGuid(0), x.GetString(1), x.GetString(2), x.IsDBNull(3) ? null : x.GetString(3), x.GetString(4), x.GetInt32(5), x.GetBoolean(6), x.GetInt32(7)), ct);
 
     private static Dictionary<string, object?> ItemJson(ItemRow i) => new()
@@ -362,19 +362,19 @@ internal static class QuestionnaireEndpoints
 
     private static async Task InsertItemAsync(QuestionnaireDeps d, Guid id, string code, string kind, string? standard, string name, int order, CancellationToken ct)
     {
-        await d.Store.ExecuteAsync("""
+        await d.Store.ExecuteAsync(new NpgsqlCommand("""
             INSERT INTO reception.questionnaire_item (id, tenant_id, code, kind, standard_kind, name, display_order) VALUES (@id, @t, @code, @kind, @std, @name, @order)
-            """, ct, ("id", id), ("code", code), ("kind", kind), ("std", standard), ("name", name), ("order", order));
+            """), ct, ("id", id), ("code", code), ("kind", kind), ("std", standard), ("name", name), ("order", order));
         await ItemChangedAsync(d, id, "created", name, order, true, 1, ct);
     }
 
     private static async Task ItemChangedAsync(QuestionnaireDeps d, Guid item, string kind, string name, int order, bool active, int revision, CancellationToken ct)
     {
         var change = Guid.CreateVersion7();
-        await d.Store.ExecuteAsync("""
+        await d.Store.ExecuteAsync(new NpgsqlCommand("""
             INSERT INTO reception.questionnaire_item_change (id, tenant_id, item_id, kind, name, display_order, active, revision, changed_by)
             VALUES (@id, @t, @i, @k, @name, @order, @active, @rev, @by)
-            """, ct, ("id", change), ("i", item), ("k", kind), ("name", name), ("order", order), ("active", active), ("rev", revision), ("by", d.Me));
+            """), ct, ("id", change), ("i", item), ("k", kind), ("name", name), ("order", order), ("active", active), ("rev", revision), ("by", d.Me));
         d.Recorder.Record(new AuditEvent(AuditAction.QuestionnaireItemChanged, AuditOutcome.Succeeded) { Target = Target(AuditTargetType.QuestionnaireItemChange, change) });
     }
 
@@ -382,7 +382,7 @@ internal static class QuestionnaireEndpoints
     {
         var ct = http.RequestAborted;
         await d.Store.UnitOfWork.BeginAsync(ct);
-        await d.Store.ExecuteAsync("SELECT pg_advisory_xact_lock(hashtextextended('reception.questionnaire_item:' || @t::text, 0))", ct);
+        await d.Store.ExecuteAsync(new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended('reception.questionnaire_item:' || @t::text, 0))"), ct);
         var items = await ItemsAsync(d, ct);
         var added = 0;
         foreach (var (kind, name, answerKind, order) in StandardItems)
@@ -466,7 +466,7 @@ internal static class QuestionnaireEndpoints
         }
 
         await d.Store.UnitOfWork.BeginAsync(ct);
-        var current = await d.Store.ScalarAsync<int?>("SELECT revision FROM reception.questionnaire_item WHERE id = @i FOR UPDATE", ct, ("i", itemId));
+        var current = await d.Store.ScalarAsync<int?>(new NpgsqlCommand("SELECT revision FROM reception.questionnaire_item WHERE id = @i FOR UPDATE"), ct, ("i", itemId));
         if (current is null)
         {
             return await d.NotFoundAsync();
@@ -479,7 +479,7 @@ internal static class QuestionnaireEndpoints
 
         try
         {
-            await d.Store.ExecuteAsync("UPDATE reception.questionnaire_item SET name = @name, display_order = @order, active = @active, revision = revision + 1 WHERE id = @i", ct,
+            await d.Store.ExecuteAsync(new NpgsqlCommand("UPDATE reception.questionnaire_item SET name = @name, display_order = @order, active = @active, revision = revision + 1 WHERE id = @i"), ct,
                 ("i", itemId), ("name", name), ("order", order.Value), ("active", active.Value));
             await ItemChangedAsync(d, itemId, "updated", name, order.Value, active.Value, current.Value + 1, ct);
         }

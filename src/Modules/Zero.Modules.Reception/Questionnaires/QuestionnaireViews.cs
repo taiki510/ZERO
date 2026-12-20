@@ -51,38 +51,38 @@ internal sealed class QuestionnaireViews(QuestionnaireStore store, IStaffDirecto
     internal sealed record ConfirmationRow(Guid Id, Guid LinkId, int Through, string Profession, Guid By, DateTimeOffset At);
 
     public Task<List<ChangeRow>> ChangesAsync(Guid q, CancellationToken ct) =>
-        store.RowsAsync("""
+        store.RowsAsync(new NpgsqlCommand("""
             SELECT c.change_number, c.kind, c.changed_by, c.changed_at,
                    EXISTS (SELECT 1 FROM reception.questionnaire_image i WHERE i.tenant_id = c.tenant_id AND i.questionnaire_id = c.questionnaire_id
                            AND i.change_number = c.change_number AND i.transferred_from_image_id IS NOT NULL)
             FROM reception.questionnaire_change c WHERE c.questionnaire_id = @q ORDER BY c.change_number
-            """, r => new ChangeRow(r.GetInt32(0), r.GetString(1), r.GetGuid(2), r.GetFieldValue<DateTimeOffset>(3), r.GetBoolean(4)), ct, ("q", q));
+            """), r => new ChangeRow(r.GetInt32(0), r.GetString(1), r.GetGuid(2), r.GetFieldValue<DateTimeOffset>(3), r.GetBoolean(4)), ct, ("q", q));
 
     public Task<List<VersionRow>> VersionsAsync(Guid q, CancellationToken ct) =>
-        store.RowsAsync("""
+        store.RowsAsync(new NpgsqlCommand("""
             SELECT id, version_number, change_number, free_text, entered_by, entered_at, correction_reason FROM reception.questionnaire_entry_version
             WHERE questionnaire_id = @q ORDER BY version_number
-            """, r => new VersionRow(r.GetGuid(0), r.GetInt32(1), r.GetInt32(2), r.IsDBNull(3) ? null : r.GetString(3), r.GetGuid(4), r.GetFieldValue<DateTimeOffset>(5),
+            """), r => new VersionRow(r.GetGuid(0), r.GetInt32(1), r.GetInt32(2), r.IsDBNull(3) ? null : r.GetString(3), r.GetGuid(4), r.GetFieldValue<DateTimeOffset>(5),
                 r.IsDBNull(6) ? null : r.GetString(6)), ct, ("q", q));
 
     public Task<List<AnswerRow>> AnswersAsync(Guid q, CancellationToken ct) =>
-        store.RowsAsync("""
+        store.RowsAsync(new NpgsqlCommand("""
             SELECT a.entry_version_id, a.item_id, a.item_kind, a.item_name, it.standard_kind, a.presence, a.text
             FROM reception.questionnaire_answer a
             JOIN reception.questionnaire_entry_version v ON v.tenant_id = a.tenant_id AND v.id = a.entry_version_id
             JOIN reception.questionnaire_item it ON it.tenant_id = a.tenant_id AND it.id = a.item_id
             WHERE v.questionnaire_id = @q ORDER BY it.display_order, it.code
-            """, r => new AnswerRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), N(r, 4), N(r, 5), N(r, 6)), ct, ("q", q));
+            """), r => new AnswerRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), N(r, 4), N(r, 5), N(r, 6)), ct, ("q", q));
 
     public Task<List<ImageRow>> ImagesAsync(Guid q, CancellationToken ct) =>
-        store.RowsAsync("""
+        store.RowsAsync(new NpgsqlCommand("""
             SELECT i.id, i.change_number, i.kind, i.media_type, i.byte_size, i.width, i.height, i.orientation, i.attached_by, i.attached_at,
                    i.transferred_from_image_id IS NOT NULL, r.reason_kind, r.reason, r.disposition, r.removed_by, r.removed_at, r.change_number,
                    EXISTS (SELECT 1 FROM reception.questionnaire_image t WHERE t.tenant_id = i.tenant_id AND t.transferred_from_image_id = i.id)
             FROM reception.questionnaire_image i
             LEFT JOIN reception.questionnaire_image_removal r ON r.tenant_id = i.tenant_id AND r.image_id = i.id
             WHERE i.questionnaire_id = @q ORDER BY i.change_number
-            """, ReadImage, ct, ("q", q));
+            """), ReadImage, ct, ("q", q));
 
     public static ImageRow ReadImage(NpgsqlDataReader r) =>
         new(r.GetGuid(0), r.GetInt32(1), r.GetString(2), r.GetString(3), r.GetInt32(4), r.GetInt32(5), r.GetInt32(6), r.GetInt16(7), r.GetGuid(8),
@@ -90,10 +90,10 @@ internal sealed class QuestionnaireViews(QuestionnaireStore store, IStaffDirecto
             r.IsDBNull(15) ? null : r.GetFieldValue<DateTimeOffset>(15), r.IsDBNull(16) ? null : r.GetInt32(16), r.GetBoolean(17));
 
     public Task<List<ConfirmationRow>> ConfirmationsAsync(Guid q, CancellationToken ct) =>
-        store.RowsAsync("""
+        store.RowsAsync(new NpgsqlCommand("""
             SELECT id, link_id, confirmed_through_change_number, confirmed_profession, confirmed_by, confirmed_at FROM reception.questionnaire_confirmation
             WHERE questionnaire_id = @q ORDER BY confirmed_through_change_number, confirmed_at, id
-            """, r => new ConfirmationRow(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), r.GetString(3), r.GetGuid(4), r.GetFieldValue<DateTimeOffset>(5)), ct, ("q", q));
+            """), r => new ConfirmationRow(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), r.GetString(3), r.GetGuid(4), r.GetFieldValue<DateTimeOffset>(5)), ct, ("q", q));
 
     private static string? N(NpgsqlDataReader r, int i) => r.IsDBNull(i) ? null : r.GetString(i);
 
@@ -134,10 +134,10 @@ internal sealed class QuestionnaireViews(QuestionnaireStore store, IStaffDirecto
 
         // 診察との前後（5.7）：今の結び付けの後の変更のうち最後の時刻を、受付の最初の診察中・診察終了の遷移と比べる
         var last = changes.Where(c => c.Number >= link.ChangeNumber && c.Kind != "unlinked").MaxBy(c => c.Number)!;
-        var transitions = await store.RowsAsync("""
+        var transitions = await store.RowsAsync(new NpgsqlCommand("""
             SELECT min(changed_at) FILTER (WHERE to_status = 'in_examination'), min(changed_at) FILTER (WHERE to_status = 'examination_finished')
             FROM reception.encounter_status_change WHERE encounter_id = @e
-            """, r => (Started: r.IsDBNull(0) ? (DateTimeOffset?)null : r.GetFieldValue<DateTimeOffset>(0), Finished: r.IsDBNull(1) ? (DateTimeOffset?)null : r.GetFieldValue<DateTimeOffset>(1)),
+            """), r => (Started: r.IsDBNull(0) ? (DateTimeOffset?)null : r.GetFieldValue<DateTimeOffset>(0), Finished: r.IsDBNull(1) ? (DateTimeOffset?)null : r.GetFieldValue<DateTimeOffset>(1)),
             ct, ("e", link.EncounterId));
         var (started, finished) = transitions.Single();
         var timing = finished is { } f && last.At > f ? "after-examination-finished" : started is { } s && last.At > s ? "after-examination-started" : "none";

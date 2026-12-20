@@ -97,11 +97,11 @@ internal static class QuestionnaireWriteEndpoints
         }
 
         var me = d.Me;
-        var existing = await d.Store.RowsAsync("""
+        var existing = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT q.id, l.encounter_id, l.patient_id FROM reception.questionnaire q
             JOIN reception.questionnaire_link l ON l.tenant_id = q.tenant_id AND l.questionnaire_id = q.id AND l.link_number = 1
             WHERE q.created_by = @by AND q.create_request_id = @r
-            """, x => (Id: x.GetGuid(0), Encounter: x.GetGuid(1), Patient: x.GetGuid(2)), ct, ("by", me), ("r", requestId));
+            """), x => (Id: x.GetGuid(0), Encounter: x.GetGuid(1), Patient: x.GetGuid(2)), ct, ("by", me), ("r", requestId));
         if (existing.Count > 0)
         {
             var e = existing[0];
@@ -127,13 +127,13 @@ internal static class QuestionnaireWriteEndpoints
         var q = Guid.CreateVersion7();
         try
         {
-            await d.Store.ExecuteAsync("INSERT INTO reception.questionnaire (id, tenant_id, created_by, create_request_id) VALUES (@q, @t, @by, @r)", ct, ("q", q), ("by", me), ("r", requestId));
+            await d.Store.ExecuteAsync(new NpgsqlCommand("INSERT INTO reception.questionnaire (id, tenant_id, created_by, create_request_id) VALUES (@q, @t, @by, @r)"), ct, ("q", q), ("by", me), ("r", requestId));
             await d.Store.AddChangeAsync(q, 1, "linked", me, ct);
-            await d.Store.ExecuteAsync("""
+            await d.Store.ExecuteAsync(new NpgsqlCommand("""
                 INSERT INTO reception.questionnaire_link (id, tenant_id, questionnaire_id, link_number, change_number, change_kind, encounter_id, patient_id, linked_by, request_id)
                 VALUES (@l, @t, @q, 1, 1, 'linked', @e, @p, @by, @r);
                 INSERT INTO reception.questionnaire_state (tenant_id, questionnaire_id, last_change_number) VALUES (@t, @q, 1);
-                """, ct, ("l", Guid.CreateVersion7()), ("q", q), ("e", encounterId.Value), ("p", patient), ("by", me), ("r", requestId));
+                """), ct, ("l", Guid.CreateVersion7()), ("q", q), ("e", encounterId.Value), ("p", patient), ("by", me), ("r", requestId));
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
         {
@@ -220,15 +220,15 @@ internal static class QuestionnaireWriteEndpoints
         }
 
         var me = d.Me;
-        var prior = await d.Store.RowAsync("""
+        var prior = await d.Store.RowAsync(new NpgsqlCommand("""
             SELECT v.id, v.questionnaire_id, v.version_number, v.change_number, v.free_text, v.correction_reason FROM reception.questionnaire_entry_version v
             WHERE v.entered_by = @by AND v.request_id = @r
-            """, x => new PriorVersion(x.GetGuid(0), x.GetGuid(1), x.GetInt32(2), x.GetInt32(3), x.IsDBNull(4) ? null : x.GetString(4), x.IsDBNull(5) ? null : x.GetString(5)),
+            """), x => new PriorVersion(x.GetGuid(0), x.GetGuid(1), x.GetInt32(2), x.GetInt32(3), x.IsDBNull(4) ? null : x.GetString(4), x.IsDBNull(5) ? null : x.GetString(5)),
             ct, ("by", me), ("r", requestId));
         if (prior is not null)
         {
             var priorAnswers = await d.Store.RowsAsync(
-                "SELECT item_id, presence, text FROM reception.questionnaire_answer WHERE entry_version_id = @v",
+                new NpgsqlCommand("SELECT item_id, presence, text FROM reception.questionnaire_answer WHERE entry_version_id = @v"),
                 x => new AnswerInput(x.GetGuid(0), x.IsDBNull(1) ? null : x.GetString(1), x.IsDBNull(2) ? null : x.GetString(2)), ct, ("v", prior.Id));
             var same = prior.QuestionnaireId == questionnaireId && prior.FreeText == freeText && prior.CorrectionReason == correctionReason
                 && priorAnswers.OrderBy(a => a.ItemId).SequenceEqual(answers.OrderBy(a => a.ItemId));
@@ -252,11 +252,11 @@ internal static class QuestionnaireWriteEndpoints
         }
 
         // 入力の確かめ（6.4 の4）：項目が有効（今の版にある項目は無効の後も持ち越せる）、同じ項目が2回ない、答えの形が項目の形と合う、長さ・制御文字
-        var items = await d.Store.RowsAsync("SELECT id, kind, name, active FROM reception.questionnaire_item", x => (Id: x.GetGuid(0), Kind: x.GetString(1), Name: x.GetString(2), Active: x.GetBoolean(3)), ct);
-        var carried = await d.Store.RowsAsync("""
+        var items = await d.Store.RowsAsync(new NpgsqlCommand("SELECT id, kind, name, active FROM reception.questionnaire_item"), x => (Id: x.GetGuid(0), Kind: x.GetString(1), Name: x.GetString(2), Active: x.GetBoolean(3)), ct);
+        var carried = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT a.item_id FROM reception.questionnaire_answer a JOIN reception.questionnaire_entry_version v ON v.tenant_id = a.tenant_id AND v.id = a.entry_version_id
             WHERE v.questionnaire_id = @q AND v.version_number = (SELECT max(version_number) FROM reception.questionnaire_entry_version WHERE questionnaire_id = @q)
-            """, x => x.GetGuid(0), ct, ("q", questionnaireId));
+            """), x => x.GetGuid(0), ct, ("q", questionnaireId));
         var byId = items.ToDictionary(i => i.Id);
         var seen = new HashSet<Guid>();
         foreach (var a in answers)
@@ -280,24 +280,24 @@ internal static class QuestionnaireWriteEndpoints
         // 直した理由（16節の9の1）は、送られたときに版に持つ。確かめた後の直しで必須にすることは、受入テスト（QI-08・QI-11・QI-21 が理由なしで
         // 確かめの後に直す）と食い違うので、テスト担当が試験を合わせるまで任意にしている（PR 本文と最終報告に書いた）。
         var next = locked.ChangeNumber + 1;
-        var versionNumber = (await d.Store.ScalarAsync<int?>("SELECT max(version_number) FROM reception.questionnaire_entry_version WHERE questionnaire_id = @q", ct, ("q", questionnaireId)) ?? 0) + 1;
+        var versionNumber = (await d.Store.ScalarAsync<int?>(new NpgsqlCommand("SELECT max(version_number) FROM reception.questionnaire_entry_version WHERE questionnaire_id = @q"), ct, ("q", questionnaireId)) ?? 0) + 1;
         var versionId = Guid.CreateVersion7();
         try
         {
             await d.Store.AddChangeAsync(questionnaireId, next, "entry_saved", me, ct);
-            await d.Store.ExecuteAsync("""
+            await d.Store.ExecuteAsync(new NpgsqlCommand("""
                 INSERT INTO reception.questionnaire_entry_version (id, tenant_id, questionnaire_id, version_number, previous_version_number, change_number, change_kind, free_text,
                     correction_reason, entered_by, request_id)
                 VALUES (@v, @t, @q, @n, @p, @c, 'entry_saved', @f, @reason, @by, @r)
-                """, ct, ("v", versionId), ("q", questionnaireId), ("n", versionNumber), ("p", versionNumber == 1 ? null : versionNumber - 1), ("c", next), ("f", freeText),
+                """), ct, ("v", versionId), ("q", questionnaireId), ("n", versionNumber), ("p", versionNumber == 1 ? null : versionNumber - 1), ("c", next), ("f", freeText),
                 ("reason", correctionReason), ("by", me), ("r", requestId));
             foreach (var a in answers)
             {
                 var item = byId[a.ItemId];
-                await d.Store.ExecuteAsync("""
+                await d.Store.ExecuteAsync(new NpgsqlCommand("""
                     INSERT INTO reception.questionnaire_answer (id, tenant_id, entry_version_id, item_id, item_kind, item_name, presence, text)
                     VALUES (@id, @t, @v, @i, @k, @name, @pr, @tx)
-                    """, ct, ("id", Guid.CreateVersion7()), ("v", versionId), ("i", a.ItemId), ("k", item.Kind), ("name", item.Name), ("pr", a.Presence), ("tx", a.Text));
+                    """), ct, ("id", Guid.CreateVersion7()), ("v", versionId), ("i", a.ItemId), ("k", item.Kind), ("name", item.Name), ("pr", a.Presence), ("tx", a.Text));
             }
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
@@ -341,7 +341,7 @@ internal static class QuestionnaireWriteEndpoints
 
         var me = d.Me;
         var prior = await d.Store.RowsAsync(
-            "SELECT questionnaire_id, confirmed_through_change_number FROM reception.questionnaire_confirmation WHERE confirmed_by = @by AND request_id = @r",
+            new NpgsqlCommand("SELECT questionnaire_id, confirmed_through_change_number FROM reception.questionnaire_confirmation WHERE confirmed_by = @by AND request_id = @r"),
             x => (Q: x.GetGuid(0), Through: x.GetInt32(1)), ct, ("by", me), ("r", requestId));
         if (prior.Count > 0)
         {
@@ -360,7 +360,7 @@ internal static class QuestionnaireWriteEndpoints
         }
 
         var hasContent = await d.Store.LiveImageCountAsync(questionnaireId, ct) > 0
-            || await d.Store.ScalarAsync<long>("SELECT count(*) FROM reception.questionnaire_entry_version WHERE questionnaire_id = @q", ct, ("q", questionnaireId)) > 0;
+            || await d.Store.ScalarAsync<long>(new NpgsqlCommand("SELECT count(*) FROM reception.questionnaire_entry_version WHERE questionnaire_id = @q"), ct, ("q", questionnaireId)) > 0;
         if (!hasContent)
         {
             return await d.RefuseAsync(StatusCodes.Status409Conflict, "questionnaire-empty", "画像も入力もない問診は確認済みにできません");
@@ -370,10 +370,10 @@ internal static class QuestionnaireWriteEndpoints
         var id = Guid.CreateVersion7();
         try
         {
-            await d.Store.ExecuteAsync("""
+            await d.Store.ExecuteAsync(new NpgsqlCommand("""
                 INSERT INTO reception.questionnaire_confirmation (id, tenant_id, questionnaire_id, link_id, encounter_id, patient_id, confirmed_through_change_number, confirmed_profession, confirmed_by, request_id)
                 VALUES (@id, @t, @q, @l, @e, @p, @n, @prof, @by, @r)
-                """, ct, ("id", id), ("q", questionnaireId), ("l", link.Id), ("e", link.EncounterId), ("p", link.PatientId), ("n", expected), ("prof", await d.ProfessionAsync(ct)), ("by", me), ("r", requestId));
+                """), ct, ("id", id), ("q", questionnaireId), ("l", link.Id), ("e", link.EncounterId), ("p", link.PatientId), ("n", expected), ("prof", await d.ProfessionAsync(ct)), ("by", me), ("r", requestId));
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
         {
@@ -423,7 +423,7 @@ internal static class QuestionnaireWriteEndpoints
             return error;
         }
 
-        var image = await d.Store.RowsAsync("SELECT sha256 FROM reception.questionnaire_image WHERE questionnaire_id = @q AND id = @i", x => x.GetFieldValue<byte[]>(0), ct,
+        var image = await d.Store.RowsAsync(new NpgsqlCommand("SELECT sha256 FROM reception.questionnaire_image WHERE questionnaire_id = @q AND id = @i"), x => x.GetFieldValue<byte[]>(0), ct,
             ("q", questionnaireId), ("i", imageId));
         if (image.Count == 0)
         {
@@ -431,7 +431,7 @@ internal static class QuestionnaireWriteEndpoints
         }
 
         var me = d.Me;
-        var removed = await d.Store.RowsAsync("SELECT removed_by, request_id, change_number FROM reception.questionnaire_image_removal WHERE image_id = @i",
+        var removed = await d.Store.RowsAsync(new NpgsqlCommand("SELECT removed_by, request_id, change_number FROM reception.questionnaire_image_removal WHERE image_id = @i"),
             x => (By: x.GetGuid(0), Request: x.GetGuid(1), Change: x.GetInt32(2)), ct, ("i", imageId));
         if (removed.Count > 0)
         {
@@ -444,7 +444,7 @@ internal static class QuestionnaireWriteEndpoints
             return await d.RefuseAsync(StatusCodes.Status409Conflict, "questionnaire-image-removed", "この画像は既に取り除かれています");
         }
 
-        if (await d.Store.ScalarAsync<long>("SELECT count(*) FROM reception.questionnaire_image_removal WHERE removed_by = @by AND request_id = @r", ct, ("by", me), ("r", requestId)) > 0)
+        if (await d.Store.ScalarAsync<long>(new NpgsqlCommand("SELECT count(*) FROM reception.questionnaire_image_removal WHERE removed_by = @by AND request_id = @r"), ct, ("by", me), ("r", requestId)) > 0)
         {
             return await d.RequestIdReusedAsync();
         }
@@ -459,10 +459,10 @@ internal static class QuestionnaireWriteEndpoints
         try
         {
             await d.Store.AddChangeAsync(questionnaireId, next, "image_removed", me, ct);
-            await d.Store.ExecuteAsync("""
+            await d.Store.ExecuteAsync(new NpgsqlCommand("""
                 INSERT INTO reception.questionnaire_image_removal (id, tenant_id, image_id, questionnaire_id, image_sha256, change_number, change_kind, reason_kind, reason, disposition, removed_by, request_id)
                 VALUES (@id, @t, @i, @q, @sha, @n, 'image_removed', @rk, @reason, @disp, @by, @r)
-                """, ct, ("id", id), ("i", imageId), ("q", questionnaireId), ("sha", image[0]), ("n", next), ("rk", reasonKind), ("reason", reason), ("disp", disposition), ("by", me), ("r", requestId));
+                """), ct, ("id", id), ("i", imageId), ("q", questionnaireId), ("sha", image[0]), ("n", next), ("rk", reasonKind), ("reason", reason), ("disp", disposition), ("by", me), ("r", requestId));
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
         {
@@ -510,9 +510,9 @@ internal static class QuestionnaireWriteEndpoints
 
         // 冪等キーを照合と状態の確かめより先に確かめる（6.7 の3）。取消の行は患者・受付・理由を持つので、行と本文を比べることが照合を兼ねる
         var me = d.Me;
-        var prior = await d.Store.RowsAsync("""
+        var prior = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT questionnaire_id, encounter_id, patient_id, reason, disposition, change_number FROM reception.questionnaire_unlink WHERE unlinked_by = @by AND request_id = @r
-            """, x => (Q: x.GetGuid(0), E: x.GetGuid(1), P: x.GetGuid(2), Reason: x.GetString(3), Disposition: x.GetString(4), Change: x.GetInt32(5)), ct, ("by", me), ("r", requestId));
+            """), x => (Q: x.GetGuid(0), E: x.GetGuid(1), P: x.GetGuid(2), Reason: x.GetString(3), Disposition: x.GetString(4), Change: x.GetInt32(5)), ct, ("by", me), ("r", requestId));
         if (prior.Count > 0)
         {
             var p = prior[0];
@@ -547,10 +547,10 @@ internal static class QuestionnaireWriteEndpoints
         try
         {
             await d.Store.AddChangeAsync(questionnaireId, next, "unlinked", me, ct);
-            await d.Store.ExecuteAsync("""
+            await d.Store.ExecuteAsync(new NpgsqlCommand("""
                 INSERT INTO reception.questionnaire_unlink (id, tenant_id, link_id, questionnaire_id, encounter_id, patient_id, change_number, change_kind, reason, disposition, unlinked_by, request_id)
                 VALUES (@id, @t, @l, @q, @e, @p, @n, 'unlinked', @reason, @disp, @by, @r)
-                """, ct, ("id", id), ("l", link.Id), ("q", questionnaireId), ("e", link.EncounterId), ("p", link.PatientId), ("n", next), ("reason", reason), ("disp", disposition), ("by", me), ("r", requestId));
+                """), ct, ("id", id), ("l", link.Id), ("q", questionnaireId), ("e", link.EncounterId), ("p", link.PatientId), ("n", next), ("reason", reason), ("disp", disposition), ("by", me), ("r", requestId));
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
         {
@@ -601,7 +601,7 @@ internal static class QuestionnaireWriteEndpoints
         }
 
         var me = d.Me;
-        var prior = await d.Store.RowsAsync("SELECT questionnaire_id, encounter_id, patient_id, link_number, change_number FROM reception.questionnaire_link WHERE linked_by = @by AND request_id = @r",
+        var prior = await d.Store.RowsAsync(new NpgsqlCommand("SELECT questionnaire_id, encounter_id, patient_id, link_number, change_number FROM reception.questionnaire_link WHERE linked_by = @by AND request_id = @r"),
             x => (Q: x.GetGuid(0), E: x.GetGuid(1), P: x.GetGuid(2), Link: x.GetInt32(3), Change: x.GetInt32(4)), ct, ("by", me), ("r", requestId));
         if (prior.Count > 0)
         {
@@ -636,15 +636,15 @@ internal static class QuestionnaireWriteEndpoints
         }
 
         var next = number.Value + 1;
-        var linkNumber = (await d.Store.ScalarAsync<int?>("SELECT max(link_number) FROM reception.questionnaire_link WHERE questionnaire_id = @q", ct, ("q", questionnaireId)) ?? 0) + 1;
+        var linkNumber = (await d.Store.ScalarAsync<int?>(new NpgsqlCommand("SELECT max(link_number) FROM reception.questionnaire_link WHERE questionnaire_id = @q"), ct, ("q", questionnaireId)) ?? 0) + 1;
         var id = Guid.CreateVersion7();
         try
         {
             await d.Store.AddChangeAsync(questionnaireId, next, "linked", me, ct);
-            await d.Store.ExecuteAsync("""
+            await d.Store.ExecuteAsync(new NpgsqlCommand("""
                 INSERT INTO reception.questionnaire_link (id, tenant_id, questionnaire_id, link_number, change_number, change_kind, encounter_id, patient_id, linked_by, request_id)
                 VALUES (@id, @t, @q, @ln, @n, 'linked', @e, @p, @by, @r)
-                """, ct, ("id", id), ("q", questionnaireId), ("ln", linkNumber), ("n", next), ("e", encounterId.Value), ("p", patient), ("by", me), ("r", requestId));
+                """), ct, ("id", id), ("q", questionnaireId), ("ln", linkNumber), ("n", next), ("e", encounterId.Value), ("p", patient), ("by", me), ("r", requestId));
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
         {
@@ -685,9 +685,9 @@ internal static class QuestionnaireWriteEndpoints
         }
 
         var me = d.Me;
-        var prior = await d.Store.RowsAsync("""
+        var prior = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT id, questionnaire_id, transferred_from_image_id, change_number, width, height, media_type FROM reception.questionnaire_image WHERE attached_by = @by AND request_id = @r
-            """, x => (Id: x.GetGuid(0), Q: x.GetGuid(1), From: x.IsDBNull(2) ? (Guid?)null : x.GetGuid(2), Change: x.GetInt32(3), W: x.GetInt32(4), H: x.GetInt32(5), Media: x.GetString(6)),
+            """), x => (Id: x.GetGuid(0), Q: x.GetGuid(1), From: x.IsDBNull(2) ? (Guid?)null : x.GetGuid(2), Change: x.GetInt32(3), W: x.GetInt32(4), H: x.GetInt32(5), Media: x.GetString(6)),
             ct, ("by", me), ("r", requestId));
         if (prior.Count > 0)
         {
@@ -701,13 +701,13 @@ internal static class QuestionnaireWriteEndpoints
             return Results.Ok(ImageCreated(p.Id, p.Change, p.W, p.H, p.Media));
         }
 
-        var misfiled = await d.Store.ScalarAsync<long>("SELECT count(*) FROM reception.questionnaire_image_removal WHERE image_id = @s AND reason_kind = 'wrong_patient'", ct, ("s", source));
+        var misfiled = await d.Store.ScalarAsync<long>(new NpgsqlCommand("SELECT count(*) FROM reception.questionnaire_image_removal WHERE image_id = @s AND reason_kind = 'wrong_patient'"), ct, ("s", source));
         if (misfiled == 0)
         {
             return await d.RefuseAsync(StatusCodes.Status404NotFound, "questionnaire-misfiled-image-not-found", "移せる画像が見つかりません");
         }
 
-        if (await d.Store.ScalarAsync<long>("SELECT count(*) FROM reception.questionnaire_image WHERE transferred_from_image_id = @s", ct, ("s", source)) > 0)
+        if (await d.Store.ScalarAsync<long>(new NpgsqlCommand("SELECT count(*) FROM reception.questionnaire_image WHERE transferred_from_image_id = @s"), ct, ("s", source)) > 0)
         {
             return await AlreadyTransferredAsync(d);
         }
@@ -732,21 +732,21 @@ internal static class QuestionnaireWriteEndpoints
         try
         {
             await d.Store.AddChangeAsync(questionnaireId, next, "image_attached", me, ct);
-            await d.Store.ExecuteAsync("""
+            await d.Store.ExecuteAsync(new NpgsqlCommand("""
                 INSERT INTO reception.questionnaire_image (id, tenant_id, questionnaire_id, change_number, change_kind, kind, media_type, byte_size, width, height, orientation, sha256, original_sha256,
                     transferred_from_image_id, transferred_from_reason, attached_by, request_id)
                 SELECT @id, @t, @q, @n, 'image_attached', s.kind, s.media_type, s.byte_size, s.width, s.height, s.orientation, s.sha256, s.original_sha256, s.id, 'wrong_patient', @by, @r
                 FROM reception.questionnaire_image s WHERE s.id = @s;
                 INSERT INTO reception.questionnaire_image_content (tenant_id, image_id, byte_size, sha256, content)
                 SELECT @t, @id, c.byte_size, c.sha256, c.content FROM reception.questionnaire_image_content c WHERE c.image_id = @s;
-                """, ct, ("id", id), ("q", questionnaireId), ("n", next), ("by", me), ("r", requestId), ("s", source));
+                """), ct, ("id", id), ("q", questionnaireId), ("n", next), ("by", me), ("r", requestId), ("s", source));
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
         {
             return e.ConstraintName == "ux_questionnaire_image_transferred_from" ? await AlreadyTransferredAsync(d) : await d.RequestIdReusedAsync();
         }
 
-        var created = await d.Store.RowsAsync("SELECT width, height, media_type FROM reception.questionnaire_image WHERE id = @id", x => (W: x.GetInt32(0), H: x.GetInt32(1), Media: x.GetString(2)), ct, ("id", id));
+        var created = await d.Store.RowsAsync(new NpgsqlCommand("SELECT width, height, media_type FROM reception.questionnaire_image WHERE id = @id"), x => (W: x.GetInt32(0), H: x.GetInt32(1), Media: x.GetString(2)), ct, ("id", id));
         d.Recorder.Record(new AuditEvent(AuditAction.QuestionnaireImageTransferred, AuditOutcome.Succeeded)
         {
             Patient = PatientId.From(locked.Link!.PatientId), Target = Target(AuditTargetType.QuestionnaireImage, id),
