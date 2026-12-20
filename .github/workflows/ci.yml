@@ -170,16 +170,20 @@ jobs:
           dotnet test --no-build -c Release 9>&-
       # 取り消されたとき、上限に近い経過時間なら時間切れと要約に書く（#946。検査ではなく見分けのための記録。
       # 別の取り消し（新しいプッシュによる concurrency の取り消しなど）は経過時間が短いので書かない）。
-      # この手順に別の上限は付けない（試験の手順を今より早く打ち切らないため）
+      # この手順に別の上限は付けない（試験の手順を今より早く打ち切らないため）。
+      # ZERO_JOB_TIMEOUT_MINUTES はジョブの timeout-minutes と同じ値にする（scripts/test-heavy-slot.sh が確かめる）
       - name: 時間切れの記録（取り消されたときだけ）
         if: ${{ cancelled() }}
         shell: bash
+        env:
+          ZERO_JOB_TIMEOUT_MINUTES: 39
         run: |
           start="${ZERO_JOB_START_EPOCH:-}"
           [[ "$start" =~ ^[0-9]+$ ]] || exit 0
+          [[ "$ZERO_JOB_TIMEOUT_MINUTES" =~ ^[0-9]+$ ]] || exit 0
           elapsed=$(( $(date +%s) - start ))
-          if (( elapsed >= (39 - 2) * 60 )); then
-            echo "### バックエンドのジョブが上限（39分）で打ち切られた可能性が高い（経過 $(( elapsed / 60 )) 分。#946）" >>"$GITHUB_STEP_SUMMARY"
+          if (( elapsed >= (ZERO_JOB_TIMEOUT_MINUTES - 2) * 60 )); then
+            echo "### バックエンドのジョブが上限（${ZERO_JOB_TIMEOUT_MINUTES}分）で打ち切られた可能性が高い（経過 $(( elapsed / 60 )) 分。#946）" >>"$GITHUB_STEP_SUMMARY"
           fi
 
   frontend:
