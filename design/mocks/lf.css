@@ -1,0 +1,51 @@
+/*
+ * 検査結果への対応の指示と記録（#536、docs/specs/lab-result-followups.md 13節）の見本で足す見た目。
+ * 値はすべて visual/tokens.css の変数から読む（lab.css → visual/components.css が読み込む）。色や文字の大きさの直接の値を書かない。
+ * 外部から何も読み込まない。
+ */
+@import url("lab.css");
+
+/* 一覧の2段目（状態の列・対応の列）。1段目の下に小さく積む */
+table.list td .row2 { display: block; font-size: var(--zero-font-size-sub); color: var(--zero-color-text); margin-top: var(--zero-space-half); }
+table.list td .marks-col { display: flex; flex-direction: column; gap: var(--zero-space-half); align-items: flex-start; }
+table.list td .marks-col .mark { white-space: normal; }
+
+/* 詳細：左（指示・記録）と右（連絡先・記録する・結果の概要） */
+.lf-grid { display: grid; gap: var(--zero-panel-gap); padding: var(--zero-panel-gap); grid-template-columns: minmax(0, 58fr) minmax(360px, 42fr); align-items: start; }
+.lf-grid > .col { display: grid; gap: var(--zero-panel-gap); min-width: 0; }
+.lf-card { background: var(--zero-color-surface); border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-panel); padding: var(--zero-space-2) var(--zero-space-3); display: grid; gap: var(--zero-space-1); }
+.lf-card > h2 { margin: 0; font-size: var(--zero-font-size-heading-3); display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+.lf-card > h2 .spacer { flex: 1; }
+.lf-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--zero-space-half) var(--zero-space-3); margin: 0; }
+.lf-kv dt { color: var(--zero-color-text-muted); font-size: var(--zero-font-size-sub); }
+.lf-kv dd { margin: 0; }
+/* 注意の知らせ（取り込めていない訂正・訂正の印・医師の確認待ち）。詳細の一番上に並べる */
+.lf-alerts { display: grid; gap: var(--zero-space-1); }
+.lf-alerts .notice { align-items: flex-start; }
+.lf-alerts .notice .body { display: grid; gap: var(--zero-space-half); flex: 1; }
+.lf-alerts .notice .acts { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+/* 取り違えの疑い：注意の枠より強く（太い破線の枠＋太字）。赤にしない（UI-8-4） */
+.notice.suspect { border-width: var(--zero-border-width-strong); border-style: dashed; }
+.notice.suspect .headline { font-weight: var(--zero-font-weight-bold); }
+/* 記録する書式（軽い操作。確かめの窓を出さない） */
+.lf-form { display: grid; gap: var(--zero-space-2); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.lf-form .wide { grid-column: 1 / -1; }
+.lf-form.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.lf-form.three .wide2 { grid-column: span 1; }
+.lf-form .f { display: grid; gap: var(--zero-space-half); align-content: start; }
+.lf-form input, .lf-form select, .lf-form textarea { width: 100%; box-sizing: border-box; }
+.lf-form .acts { grid-column: 1 / -1; display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+.lf-form label.inline { display: flex; gap: var(--zero-space-2); align-items: center; font-weight: var(--zero-font-weight-regular); }
+.lf-card { min-width: 0; overflow-x: auto; }
+.lf-card table.rows td.nw { white-space: nowrap; }
+.lf-heavy-row { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+.lf-heavy-row .spacer { flex: 1; }
+/* 前の値と今の値を並べる表（訂正の印） */
+table.rows td.changed { font-weight: var(--zero-font-weight-bold); }
+/* 窓の中の段（確認のあとの「続けて対応を指示する」） */
+.dialog .step { border-top: var(--zero-border-width) solid var(--zero-color-border-strong); padding-top: var(--zero-space-2); display: grid; gap: var(--zero-space-2); }
+.dialog .step h3 { margin: 0; font-size: var(--zero-font-size-heading-3); }
+.dialog .lf-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.dialog .done { display: flex; gap: var(--zero-space-2); align-items: center; }
+.dialog-backdrop.demo .dialog { margin-bottom: var(--zero-space-5); }
+.demo-label { font-size: var(--zero-font-size-sub); color: var(--zero-color-text-muted); margin: 0 0 var(--zero-space-1); }

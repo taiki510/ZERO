@@ -1,0 +1,39 @@
+/* 画面B の中途データの直しの操作（BL-5、diseases-ui.md 14.8。見本 design/mocks/dc-billing.html の .acts・hr.soft）。 */
+.ops {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+}
+
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  margin: var(--zero-space-2) 0;
+}
+
+/* 会計済みの受付で、主の操作の組から間を空ける区切り（14.8）。 */
+.divider {
+  border: 0;
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+  margin: var(--zero-space-2) 0;
+  width: 100%;
+}
+
+/* すすめない操作の組：文をすぐ左に置き、ボタンは右に寄せる。 */
+.apart {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-3);
+}
+
+.note {
+  color: var(--zero-color-text-muted);
+}
+
+/* 確かめの窓の「対象の受付」「レセコンの受付」の行（窓D5 の受付の行と同じく、行の間を詰める）。 */
+.line {
+  margin: 0;
+}

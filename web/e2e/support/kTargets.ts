@@ -1,4 +1,4 @@
-// 場面ごとの手数の目標（体験の設計 docs/specs/experience-design.md 6節の K-01〜K-10）。#857
+// 場面ごとの手数の目標（体験の設計 docs/specs/experience-design.md 6節の K-01〜K-13）。#857
 // 通し試験（case01.e2e.ts）の出力で、場面の数と並べて読むための写し。合否にはしない（6節の「合否ではなく」）。
 // 表との一致は kTargets.test.ts が6節の表から読んで確かめる。6節を直したら、ここも直す。
 
@@ -20,6 +20,9 @@ export const K_TARGETS: readonly KTarget[] = [
   { id: 'K-07', operations: 3, screenChanges: 1 },
   { id: 'K-08', operations: 4, screenChanges: 1 },
   { id: 'K-10', operations: 6, screenChanges: 1 },
+  { id: 'K-11', operations: 5, screenChanges: 1 },
+  { id: 'K-12', operations: 2, screenChanges: 0 },
+  { id: 'K-13', operations: 2, screenChanges: 0 },
   { id: 'K-09', operations: 5, screenChanges: 1 },
 ]
 

@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：結果への対応の確かめの窓（#536）</title>
+<link rel="stylesheet" href="lf.css">
+<style>
+  body { overflow: auto; }
+</style>
+</head>
+<body>
+<!--
+  docs/specs/lab-result-followups.md 13節の、重い操作の確かめの窓の見本（実際は1つずつ、画面の上に重ねて出す。ここでは並べて見せる。窓を重ねない）。
+  1：対応済みにする（看護師）。2：受診時に説明したと記録する（医師、診察画面から）。3：取消の知らせを確かめたと記録する（メモつき）。4：指示を取り下げる（医師。誤記の印も同じ形）。
+  どれも最初のフォーカスは［やめる］（UI-5-4）。理由・方法が要るものは、空のままでは実行を押せず、理由を文で出す（UI-5-7）。値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop demo" role="presentation" style="display: grid; gap: var(--zero-space-5); justify-items: center;">
+
+  <div>
+  <p class="demo-label">1　対応済みにする（看護師。詳細 LF2 の［対応済みにする］の後）。方法が未選択の状態</p>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d1">
+    <h2 id="d1">対応済みにする</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+    <p class="ctx">対応：電話で連絡　メモ：予約の前倒しの相談　指示：架空 二郎（医師）<span class="mono"> 12/16 15:05</span></p>
+    <p class="ctx">結果：採取 2026/12/14　HbA1c ほか4項目　<span class="state">確認済み</span>　連絡の試み：なし</p>
+    <div class="dialog-body">
+      <div class="lf-form">
+        <div class="f"><label for="c-m">伝えた方法</label><select id="c-m"><option value="">選んでください</option><option>電話</option><option>手紙</option><option>来院時に直接</option><option>その他</option></select></div>
+        <div class="f"><label for="c-d">伝えた日</label><input id="c-d" type="text" value="2026/12/18"><span class="field-hint">例：2026/12/15</span></div>
+        <div class="f"><label for="c-t">時刻</label><input id="c-t" type="text" value="13:16"><span class="field-hint">24時間制。例：09:55</span></div>
+        <div class="f wide"><label for="c-n">メモ（任意）</label><input id="c-n" type="text"></div>
+      </div>
+    </div>
+    <p>対応済みにします。伝え終えた記録として残り、対応待ちの一覧から消えます。間違えて記録したときは、誤記の印で戻せます。</p>
+    <p class="cannot">伝えた方法を選んでください。</p>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy" disabled>対応済みにする</button>
+    </div>
+  </div>
+  </div>
+
+  <div>
+  <p class="demo-label">2　受診時に説明したと記録する（医師。診察画面 X の検査結果から。lf-exam.html）。受付は開いている受付に固定</p>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d2">
+    <h2 id="d2">受診時に説明したと記録する</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+    <p class="ctx">受付：本日 2026/12/18 09:55　糖尿病内科　再診（この受付で説明したと記録します）</p>
+    <p class="ctx">結果：採取 2026/12/14　HbA1c ほか4項目　<span class="state">確認済み</span>　対応：受診時に説明（指示：架空 一郎 <span class="mono">12/16 15:05</span>）</p>
+    <div class="dialog-body">
+      <div class="lf-form">
+        <div class="f"><label for="e-d">説明した日</label><input id="e-d" type="text" value="2026/12/18"><span class="field-hint">例：2026/12/15</span></div>
+        <div class="f"><label for="e-t">時刻</label><input id="e-t" type="text" value="10:12"><span class="field-hint">24時間制。例：09:55</span></div>
+        <div class="f"><label for="e-n">メモ（任意）</label><input id="e-n" type="text"></div>
+      </div>
+    </div>
+    <p>説明した記録として残り、対応待ちの一覧から消えます。診察の記録（SOAP）への書き込みは、別に行います。間違えて記録したときは、誤記の印で戻せます。</p>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy">説明したと記録する</button>
+    </div>
+  </div>
+  </div>
+
+  <div>
+  <p class="demo-label">3　取消の知らせを確かめたと記録する（看護師。lf-notices.html の［確かめたと記録する］の後）</p>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d3">
+    <h2 id="d3">結び付けの取消の知らせを確かめたと記録する</h2>
+    <div class="who">前の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000102</b>　<span class="mono">1961/07/02</span>（満65歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+    <p class="ctx">取消：架空 花子（医事職員）　12/11 16:02（理由：別の患者の検体だった）</p>
+    <p class="ctx">この患者への対応：電話で連絡（指示 架空 一郎 12/09 10:05）。12/09 14:30 に架空 美咲（看護師）が電話で伝えて対応済み</p>
+    <div class="dialog-body">
+      <div class="lf-form"><div class="f wide"><label for="u-n">メモ（任意。訂正の連絡が要るかの判断など）</label><textarea id="u-n" rows="2"></textarea></div></div>
+    </div>
+    <p>記録すると、この知らせは消え、元に戻せません。この患者に伝えた結果について、訂正の連絡が要るかを判断してから記録してください。</p>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy">記録する</button>
+    </div>
+  </div>
+  </div>
+
+  <div>
+  <p class="demo-label">4　指示を取り下げる（医師）。理由が空の状態。［誤記の印を付ける］の窓も同じ形（見出しと本文だけ違う）</p>
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="d4">
+    <h2 id="d4">指示を取り下げる</h2>
+    <div class="who">対象の患者：<span class="name">架空 冬美</span>（カクウ フユミ）　患者ID <b class="mono">0000187</b>　<span class="mono">1982/01/21</span>（満44歳）　女</div>
+    <p class="ctx">対応：電話で連絡　メモ：受診の相談　指示：架空 一郎（医師）<span class="mono"> 12/16 10:20</span>　状態：対応待ち</p>
+    <p class="ctx">結果：採取 2026/12/15　HbA1c ほか3項目　<span class="mark blocked">取り込めていない訂正あり</span> <span class="mark blocked">検体の取り違えの疑い</span></p>
+    <div class="dialog-body">
+      <div class="lf-form"><div class="f wide"><label for="w-r">取り下げる理由（必須）</label><textarea id="w-r" rows="2"></textarea></div></div>
+    </div>
+    <p>取り下げます。対応待ちの一覧から消え、取り下げた指示は元に戻せません。続けるときは、あらためて指示します。</p>
+    <p class="cannot">理由を入れてください。</p>
+    <div class="acts">
+      <button class="is-focus">やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy" disabled>取り下げる</button>
+    </div>
+  </div>
+  </div>
+
+</div>
+</body>
+</html>

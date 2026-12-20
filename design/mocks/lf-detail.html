@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：結果への対応の詳細（#536）</title>
+<link rel="stylesheet" href="lf.css">
+</head>
+<body>
+<!--
+  docs/specs/lab-result-followups.md 13節の画面 LF2（対応の詳細。開いている患者の組）の見本。
+  場面：2026/12/18 13:14、看護師が一覧（lf-list.html）で夏男さんの行から［患者を開いて対応する］を押して開いた。
+  最も難しい状態：連絡がつかず残す（2回）。指示の後に検査会社の訂正が届き、医師はまだ訂正後の値を確認し直していない。
+  そのため［対応済みにする］は押せず、理由を文で出している。連絡の試みは記録できる。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 美咲　職種：看護師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000215</b></span>
+      <span><span class="k">カナ</span>カクウ ナツオ</span>
+      <span class="name">架空 夏男</span>
+      <span><span class="k">生年月日</span><span class="mono">1970/05/08</span>（満56歳）</span>
+      <span><span class="k">性別</span>男</span>
+    </div>
+    <div class="marks">
+      <span class="mark allergy">アレルギー：未確認</span>
+      <span class="sub stamp">（13:14 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">対応待ち（5件）</a></li>
+        <li class="indent"><a href="#">知らせ（1件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 夏男<br>（<span class="mono">0000215</span>）</h2>
+        <ul>
+          <li><a href="#">基本情報</a></li>
+          <li><a href="#">過去の記録</a></li>
+          <li><a href="#">検査結果</a></li>
+          <li><a href="#" aria-current="page">結果への対応（開いている 1件）</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>結果への対応　対象：患者ID <span class="mono">0000215</span>　架空 夏男</h1>
+        <span>受診の案内　<span class="state plain">連絡がつかず残す</span>（2回）</span>
+        <span class="spacer"></span>
+        <button>対応待ちの一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="lf-grid">
+          <div class="col">
+            <!-- 確かめが要る知らせは、詳細の一番上（電話の前に目に入る位置）に並べる -->
+            <div class="lf-alerts">
+              <div class="notice caution" role="status"><b>注意</b>
+                <div class="body">
+                  <span class="headline"><b>結果が訂正されました</b>（12/17 18:02 に検査会社の訂正を取り込み。変わった項目：HbA1c）</span>
+                  <span>訂正の前の値を伝えていないか確かめてください。訂正の前後の値は下の表です。</span>
+                  <div class="acts"><button>訂正後の値を見たと記録する</button></div>
+                </div>
+              </div>
+              <div class="notice caution" role="status"><b>注意</b>
+                <div class="body">
+                  <span class="headline"><b>医師が訂正後の値をまだ確認していません</b></span>
+                  <span>確認し直すまで、対応済みにできません。連絡の試みは記録できます。</span>
+                </div>
+              </div>
+            </div>
+            <section class="lf-card" aria-label="指示">
+              <h2>指示 <span class="mark">対応：受診の案内（看護師）</span></h2>
+              <dl class="lf-kv">
+                <dt>メモ</dt><dd>来週の予約の相談</dd>
+                <dt>指示した人</dt><dd>架空 一郎（医師）　<span class="mono">12/15 09:40</span></dd>
+                <dt>結果</dt><dd>採取 2026/12/14　架空検査センター　HbA1c ほか5項目　<span class="state unconfirmed">未確認（訂正あり）</span><br><span class="sub">12/15 09:38 に架空 一郎が確認済みにした後、訂正が届きました。</span></dd>
+              </dl>
+            </section>
+            <section class="lf-card" aria-label="訂正の前後の値">
+              <h2>訂正の前後の値</h2>
+              <table class="rows">
+                <thead><tr><th>項目</th><th class="num">指示のときの値</th><th class="num">今の値</th><th>単位</th><th>訂正</th></tr></thead>
+                <tbody>
+                  <tr><td>HbA1c（NGSP）</td><td class="num">8.2</td><td class="num changed">8.0</td><td>%</td><td>訂正あり（第2版）</td></tr>
+                </tbody>
+              </table>
+              <p class="sub">ほかの 5項目は、訂正で変わっていません。</p>
+            </section>
+            <section class="lf-card" aria-label="対応の記録">
+              <h2>対応の記録（2件）</h2>
+              <table class="rows">
+                <thead><tr><th>日時</th><th>方法</th><th>結果</th><th>記録した人</th><th>メモ</th><th></th></tr></thead>
+                <tbody>
+                  <tr><td class="mono nw">12/17 16:20</td><td class="nw">電話</td><td>つながらなかった</td><td>架空 美咲（看護師）</td><td>呼び出しのみ</td><td><button class="quiet">誤記の印を付ける</button></td></tr>
+                  <tr><td class="mono nw">12/16 17:40</td><td class="nw">電話</td><td>つながらなかった</td><td>架空 花子（医事職員）</td><td>（なし）</td><td><button class="quiet">誤記の印を付ける</button></td></tr>
+                </tbody>
+              </table>
+            </section>
+          </div>
+          <div class="col">
+            <section class="lf-card" aria-label="連絡先">
+              <h2>連絡先 <span class="sub">基本情報から</span><span class="spacer"></span><span class="mono" style="font-size: var(--zero-font-size-heading-2)">000-0000-0000</span></h2>
+            </section>
+            <section class="lf-card" aria-label="連絡の試みを記録する">
+              <h2>連絡の試みを記録する</h2>
+              <form class="lf-form three" onsubmit="return false">
+                <div class="f"><label for="a-d">連絡した日</label><input id="a-d" type="text" value="2026/12/18"><span class="field-hint">例：2026/12/15</span></div>
+                <div class="f"><label for="a-t">時刻</label><input id="a-t" type="text" value="13:15"><span class="field-hint">24時間制。例：09:55</span></div>
+                <div class="f"><label for="a-m">方法</label><select id="a-m"><option>電話</option><option>手紙</option><option>来院時に直接</option><option>その他</option></select></div>
+                <div class="f"><label for="a-r">結果</label><select id="a-r"><option value="">選んでください</option><option>つながった</option><option>つながらなかった</option><option>留守電に残した</option><option>番号が違った</option><option>その他</option></select></div>
+                <div class="f wide2"><label for="a-n">メモ（任意）</label><input id="a-n" type="text"></div>
+                <div class="f" style="align-content: end"><button>連絡の試みを記録する</button></div>
+                <span class="sub wide">記録は残り、日時と記録した人が付きます。つながったときは、伝え終えたら下の［対応済みにする］を使います。</span>
+              </form>
+            </section>
+            <section class="lf-card" aria-label="対応済みにする">
+              <h2>伝え終えたとき</h2>
+              <div class="lf-heavy-row"><button class="heavy" disabled>対応済みにする</button><span class="cannot">医師が訂正後の値を確認し直すまで、対応済みにできません。</span></div>
+              <p class="sub">伝えた内容は、対応済みにするとき方法と日時で記録します。</p>
+            </section>
+            <section class="lf-card" aria-label="結果への移り方">
+              <h2>結果</h2>
+              <p>採取 2026/12/14　HbA1c ほか5項目</p>
+              <div class="row"><button>この報告の結果を開く</button><span class="sub">検査結果の画面で値を見ます。</span></div>
+            </section>
+          </div>
+        </div>
+      </div>
+      <div></div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
