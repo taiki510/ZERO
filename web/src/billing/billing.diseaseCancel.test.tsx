@@ -70,7 +70,8 @@ const medicalData = (cancelledDiseaseCount: number | null) => ({
   warningCode: null,
   partialRegistered: [],
   awaitingBillingMark: 'marked',
-  changedAfterSubmission: cancelledDiseaseCount !== null && cancelledDiseaseCount > 0 ? { parts: ['diseases'], lastChangedAt: '2026-12-18T05:34:00Z' } : null,
+  // 送った後に変わった印は受付で1つで、来院の状態（state）の側だけに入る（billing-link-m3.md 12.3 の4、SubmissionLedger）。中途データの状態の側は常に null。
+  changedAfterSubmission: null,
   receiptVisitCancellation: null,
   visitCancellation: null,
   deletion: null,
@@ -81,7 +82,14 @@ const medicalData = (cancelledDiseaseCount: number | null) => ({
   cancelledDiseaseCount,
 })
 
+/** 来院の状態（state）。取消した病名があれば、受付の「送った後に変わった」の印（parts に diseases）をここに入れる（本物のサーバーと同じ形。PR #934 の動作確認 M1）。 */
+const stateOf = (md: ReturnType<typeof medicalData>) => ({
+  ...visitState,
+  changedAfterSubmission: md.cancelledDiseaseCount !== null && md.cancelledDiseaseCount > 0 ? { parts: ['diseases'], lastChangedAt: '2026-12-18T05:34:00Z' } : null,
+})
+
 function fakeServer(encounterStatus: 'awaiting_billing' | 'settled', md: ReturnType<typeof medicalData>) {
+  const state = stateOf(md)
   const row = {
     encounterId: 'e-1',
     status: encounterStatus,
@@ -98,7 +106,7 @@ function fakeServer(encounterStatus: 'awaiting_billing' | 'settled', md: ReturnT
     department: { id: 'dep-1', code: '01', name: '内科' },
     attendingPhysician: doctor,
     visitKind: 'first',
-    billing: { ...visitState, medicalData: md },
+    billing: { ...state, medicalData: md },
   }
   vi.stubGlobal(
     'fetch',
@@ -110,7 +118,7 @@ function fakeServer(encounterStatus: 'awaiting_billing' | 'settled', md: ReturnT
       if (url === '/api/encounters' && method === 'GET') return json({ serviceDate: '2026-12-18', serverNow, items: [row] })
       if (url === '/api/encounters/e-1')
         return json({ encounterId: 'e-1', patientId: 'p-1', serviceDate: '2026-12-18', acceptedAt, department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'first', status: encounterStatus })
-      if (url === '/api/encounters/e-1/billing-submissions' && method === 'GET') return json({ state: visitState, attempts: [visitState.lastAttempt], medicalData: md })
+      if (url === '/api/encounters/e-1/billing-submissions' && method === 'GET') return json({ state, attempts: [visitState.lastAttempt], medicalData: md })
       if (url === '/api/encounters/e-1/settlement') return json({ settlement: { state: 'none', inquiryId: null, inquiredAt: null, inquiredBy: null, cause: null, candidateCount: null, invoices: [], confirmation: null, allowedActions: ['inquire'] } })
       if (url === '/api/patients/p-1/receipt-system-link') return json({ externalPatientNumber: '12345', linkedAt: '2026-12-01T00:00:00Z', linkedBy: clerkStaff, verification: 'not_verified' })
       if (/^\/api\/patients\/p-1(\?.*)?$/.test(url) && method === 'GET') return json(detail)
