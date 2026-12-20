@@ -87,6 +87,13 @@
   color: var(--zero-color-text-muted);
 }
 
+/* 確かめの窓の中の知らせ（13.8 の最後の項目・13.9）。操作の列のすぐ上に置く */
+.dialogProblem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+}
+
 .records {
   margin: 0;
   padding: 0;

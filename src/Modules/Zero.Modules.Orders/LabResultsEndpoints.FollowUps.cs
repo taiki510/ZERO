@@ -47,6 +47,25 @@ internal static partial class LabResultsEndpoints
 
     private static IResult RequestIdReused() => Conflict("request-id-reused", "この要求は既に別の内容で受け付けています");
 
+    private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
+
+    /// <summary>
+    /// 受診時に説明の完了の日時（occurred_at）を、受付の診療日と照らす（設計メモ 14.2 の臨床安全 R2。6.2 の7・6.4 の3）。
+    /// 今より後は 400 occurred-in-future（DB の CHECK に当てて 500 にしない）。日本の日付が受付の診療日と違えば 400 occurred-not-on-visit-day
+    /// （「どの受診で説明したか」の記録が受付と食い違わないため）。日時を省いた指示の口は、DB の now() を入れるので照らさない。
+    /// </summary>
+    private static IResult? VisitTimeRefused(DateTimeOffset occurredAt, DateOnly serviceDate, DateTimeOffset now)
+    {
+        if (occurredAt > now)
+        {
+            return BadRequest("occurred-in-future", "日時が今より後になっています");
+        }
+
+        return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(occurredAt, Tokyo).DateTime) != serviceDate
+            ? BadRequest("occurred-not-on-visit-day", "説明した日時が、この受付の診療日ではありません")
+            : null;
+    }
+
     /// <summary>開いていない指示への書き込みの 409（6.3 の4。状態で符号を分ける）。</summary>
     private static IResult NotOpen(string state) => state switch
     {
@@ -455,6 +474,12 @@ internal static partial class LabResultsEndpoints
                 return Conflict("encounter-not-today", "受診時に説明は、今日の受付で記録してください");
             }
 
+            if (occurredAt is { } at && VisitTimeRefused(at, encounter.ServiceDate, await store.NowAsync(ct)) is { } badTime)
+            {
+                await unitOfWork.RollbackAsync(ct);
+                return badTime;
+            }
+
             if (await store.BlockedOfReportAsync(report.Id, ct) is not null)
             {
                 var rejections = await store.BlockedCorrectionsOfReportAsync(report.Id, ct);
@@ -683,6 +708,11 @@ internal static partial class LabResultsEndpoints
             if (encounter.ServiceDate != await store.ImportDateAsync(ct))
             {
                 return new(null, Conflict("encounter-not-today", "受診時に説明は、今日の受付で記録してください"));
+            }
+
+            if (VisitTimeRefused(occurredAt, encounter.ServiceDate, await store.NowAsync(ct)) is { } badTime)
+            {
+                return new(null, badTime);
             }
         }
 

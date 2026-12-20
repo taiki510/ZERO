@@ -37,6 +37,7 @@ export type FollowUpAction = {
   readonly result: string | null
   readonly note: string | null
   readonly recordedBy: StaffRef | null
+  readonly recordedAt: string | null
   readonly retraction: { readonly note: string | null; readonly recordedBy: StaffRef | null; readonly recordedAt: string | null } | null
 }
 
@@ -66,6 +67,11 @@ export type FollowUpDetail = {
   readonly unlinkAcked: boolean
   readonly correctionValuesWithheld: boolean
   readonly correctionValues: readonly CorrectionValue[]
+  /**
+   * 報告の今の値の ID の全部（7.4 の correctionValues.currentResultIds）。訂正の印の確かめ（6.6 の4）は、これをそのまま送る。
+   * 値の並べ（correctionValues）は変わった項目だけなので、そこから ID を作ると一部の項目だけが訂正された報告で 409 になる（PR #940 の M1・S1）。
+   */
+  readonly currentResultIds: readonly string[]
   readonly actions: readonly FollowUpAction[]
 }
 
@@ -80,6 +86,7 @@ function action(value: unknown): FollowUpAction {
     result: optStr(a.result),
     note: optStr(a.note),
     recordedBy: staff(a.recordedBy),
+    recordedAt: optStr(a.recordedAt),
     retraction: x ? { note: optStr(x.note), recordedBy: staff(x.recordedBy), recordedAt: optStr(x.recordedAt) } : null,
   }
 }
@@ -92,6 +99,7 @@ export function parseDetail(value: unknown): FollowUpDetail {
   const mark = isRecord(b.correctionMark) ? b.correctionMark : null
   const blocked = isRecord(b.blockedCorrection) ? b.blockedCorrection : null
   const values = isRecord(b.correctionValues) ? list(b.correctionValues.items) : []
+  const currentIds = isRecord(b.correctionValues) ? list(b.correctionValues.currentResultIds) : []
   return {
     patientId: str(b.patientId, '患者ID'),
     followUpId: str(b.followUpId, '指示の ID'),
@@ -129,6 +137,7 @@ export function parseDetail(value: unknown): FollowUpDetail {
           const r = rec(v)
           return { itemName: str(r.itemName, '項目の名前'), beforeValue: optStr(r.beforeValue), afterValue: str(r.afterValue, '値'), unit: optStr(r.unit) ?? '', resultId: str(r.resultId, '値の ID') }
         }),
+    currentResultIds: unlinked ? [] : currentIds.map((v) => str(v, '値の ID')),
     actions: list(b.actions).map(action),
   }
 }
@@ -182,6 +191,10 @@ export const recordAttempt = (followUpId: string, patientId: string, requestId: 
 
 export const recordCompletion = (followUpId: string, patientId: string, requestId: string, occurredAt: string, method: string, note: string): Promise<ApiResult<null>> =>
   call('POST', `/api/lab-followups/${enc(followUpId)}/actions`, ignore, { requestId, patientId, entryKind: 'completion', occurredAt, method, note: note === '' ? null : note })
+
+/** 誤記の印（6.5。entryKind = retraction）。理由（note）は必須。 */
+export const recordRetraction = (followUpId: string, patientId: string, requestId: string, retractsActionId: string, note: string): Promise<ApiResult<null>> =>
+  call('POST', `/api/lab-followups/${enc(followUpId)}/actions`, ignore, { requestId, patientId, entryKind: 'retraction', retractsActionId, note })
 
 export const ackCorrection = (followUpId: string, patientId: string, requestId: string, correctionId: string, resultIds: readonly string[]): Promise<ApiResult<null>> =>
   call('POST', `/api/lab-followups/${enc(followUpId)}/correction-acks`, ignore, { requestId, patientId, correctionId, resultIds })

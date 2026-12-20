@@ -210,6 +210,9 @@ internal static partial class LabResultsEndpoints
         var pairs = f.Unlinked is null && canReadValues && f.Correction is { ChangedItemNames.Count: > 0 }
             ? await store.FollowUpValuePairsAsync(f.ReportId, f.ReviewId, ct)
             : [];
+        // 訂正の印の確かめ（6.6 の4）が送る resultIds の出どころ：報告の今の値の ID の全部（値は含めない）。値の並べ（pairs）は変わった項目だけなので、
+        // 画面がそこから ID を作ると、一部の項目だけが訂正された報告で必ず 409 になる（PR #940 のコード M1・臨床安全 S1）。値の並べを返す職員にだけ返す。
+        List<Guid> currentResultIds = pairs.Count == 0 ? [] : await store.CurrentResultIdsAsync(f.ReportId, ct);
         var names = await StaffRefsAsync(staffDirectory, StaffOf([f]), ct);
         await unitOfWork.CommitAsync(ct);
 
@@ -226,6 +229,7 @@ internal static partial class LabResultsEndpoints
                     itemCode = p.ItemCode, itemName = p.ItemName, beforeResultId = p.BeforeResultId, beforeValue = p.BeforeValue, resultId = p.AfterResultId,
                     afterValue = p.AfterValue, unit = p.Unit, referenceText = p.ReferenceText, labFlag = p.LabFlag,
                 }).ToList(),
+                currentResultIds = currentResultIds.Order().ToList(),
             };
         return Results.Ok(body);
     }

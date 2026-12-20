@@ -1,16 +1,40 @@
 // LF2 結果への対応の詳細（docs/specs/lab-result-followups.md 13.4・13.6・13.8・13.9。見本 design/mocks/lf-detail.html・lf-states.html・lf-dialogs.html）。
 // 開いている患者の画面。応答の先頭の patientId を開いている患者と照らし、違う応答・患者を切り替える前に頼んだ遅れた応答は出さずに捨てる（FS-1・FS-2）。
 // 記録・確かめの要求の patientId は、開いている患者（FS-3）。値を出すのは訂正の前後の値の表だけで、表は応答が値を持つときだけ作る（FS-8。職種から推し量らない）。
+// 確かめの窓を開いた後に内容が変わった（別の職員が先に閉じた・訂正が届いた・結び付けが取り消された）ときの 409 は、窓の中で知らせ、
+// 詳細を読み直して、読み直した内容で確かめ直させる（13.8 の最後の項目・13.9 の「同時に別の人が変えた」。UI-5-2。PR #940 の動作確認の必須1）。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Session } from '../auth/session'
 import type { PatientDetail } from '../patients/api'
-import { Button, Dialog, DialogActions, DialogBody, DialogPatient, Notice, Panel, SelectField, StateLabel, Table, TextArea, TextField, formatDateTime, formatPatientNumber, formatTime, fromClinicInputValue, toClinicInputValue } from '../ui'
-import { ackBlocked, ackCorrection, ackUnlink, getFollowUpDetail, recordAttempt, recordCompletion, type FollowUpAction, type FollowUpDetail } from './api'
+import { formatBirth, sexLabels } from '../patients/format'
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  DialogBody,
+  DialogContext,
+  DialogPatient,
+  Mark,
+  Notice,
+  Panel,
+  SelectField,
+  StateLabel,
+  Table,
+  TextArea,
+  TextField,
+  formatDateTime,
+  formatPatientNumber,
+  formatTime,
+  fromClinicInputValue,
+  toClinicInputValue,
+} from '../ui'
+import { ackBlocked, ackCorrection, ackUnlink, getFollowUpDetail, recordAttempt, recordCompletion, recordRetraction, type FollowUpAction, type FollowUpDetail } from './api'
 import styles from './LabFollowUpDetail.module.css'
 import { followUpStateText } from './state'
 
 const RESULT_TEXT: Record<string, string> = { reached: 'つながった', not_reached: 'つながらなかった', message_left: '留守電に残した', wrong_number: '番号が違った', other: 'その他' }
 const METHOD_TEXT: Record<string, string> = { phone: '電話', letter: '手紙', in_person: '来院時に直接', other: 'その他', explained_at_visit: '受診時に説明' }
+const REVIEW_TEXT: Record<string, string> = { reviewed: '確認済み', pending: '未確認', 'pending-corrected': '未確認（訂正あり）' }
 
 type Load = { kind: 'loading' } | { kind: 'failed'; forbidden: boolean } | { kind: 'ok'; detail: FollowUpDetail }
 
@@ -34,9 +58,9 @@ function problemText(type: string, status: number): string {
     case 'lab-followup-link-unlinked':
       return 'この結果の結び付けが変わりました。記録していません。読み直してください。'
     case 'lab-followup-completed':
-      return 'この指示は、すでに対応済みになっています。'
+      return 'この指示は、すでに対応済みになっています。記録していません。'
     case 'lab-followup-withdrawn':
-      return 'この指示は、すでに取り下げになっています。'
+      return 'この指示は、すでに取り下げになっています。記録していません。'
     case 'lab-followup-correction-unacknowledged':
       return '先に［訂正後の値を見たと記録する］を押してください。'
     case 'lab-report-not-reviewed':
@@ -48,13 +72,46 @@ function problemText(type: string, status: number): string {
     case 'cannot-read-values':
       return '訂正後の値を見たと記録できるのは、看護師か医師です。看護師か医師に頼んでください。'
     case 'lab-report-changed-since-view':
-      return '表示した後に、この結果が変わりました。記録していません。読み直してください。'
+      return '表示した後に、この結果が変わりました。記録していません。最新の内容で確かめ直してください。'
+    case 'already-retracted':
+      return 'この記録には、すでに誤記の印があります。記録していません。'
     default:
       return status === 403 ? 'この操作の権限がありません。必要なら管理者に頼んでください。' : '記録できませんでした。入力は残っています。通信を確かめて、もう一度押してください。'
   }
 }
 
-type DialogKind = 'complete' | 'correction' | 'unlink' | null
+/** 打ち消されていない完了（読み直した詳細から「誰が先に閉じたか」を出す。13.9）。 */
+const liveCompletion = (d: FollowUpDetail) => d.actions.find((a) => a.entryKind === 'completion' && a.retraction === null) ?? null
+
+/** 窓を開いた後に別の職員が先に変えた 409 の文（13.9）。読み直した詳細から、誰が・いつを出す。 */
+function staleText(type: string, status: number, fresh: FollowUpDetail | null): string {
+  if (type === 'lab-followup-completed' && fresh !== null) {
+    const done = liveCompletion(fresh)
+    if (done !== null) return `${who(done.recordedBy)}が先に対応済みにしました（${done.recordedAt ? formatTime(new Date(done.recordedAt)) : '時刻不明'}）。記録はしていません。`
+  }
+  return problemText(type, status)
+}
+
+type DialogKind = { kind: 'complete' } | { kind: 'correction' } | { kind: 'unlink' } | { kind: 'retract'; actionId: string }
+
+/** 窓の中の知らせ（13.8 の最後の項目）。stale は「内容が変わったので読み直して確かめ直す」形。 */
+type DialogProblem = { text: string; stale: boolean }
+
+/** 409 のうち、窓を開いた後に指示・結果が変わったことを表すもの（読み直して確かめ直させる）。 */
+const STALE_TYPES = new Set([
+  'lab-followup-completed',
+  'lab-followup-withdrawn',
+  'lab-followup-stopped',
+  'lab-followup-link-unlinked',
+  'lab-report-not-linked',
+  'lab-report-link-conflict',
+  'lab-report-changed-since-view',
+  'lab-followup-correction-unacknowledged',
+  'lab-report-not-reviewed',
+  'lab-followup-identity-suspect',
+  'lab-followup-blocked-correction-unacknowledged',
+  'already-retracted',
+])
 
 export function LabFollowUpDetail({
   patient,
@@ -74,9 +131,9 @@ export function LabFollowUpDetail({
   const round = useRef(0)
   // 知らせは、出した患者と指示に結び付けて持つ（別の患者・指示に切り替えたら出さない。lessons「画面」の #259）
   const target = `${patient.patientId}:${followUpId}`
-  const [messageFor, setMessageFor] = useState<{ target: string; kind: 'done' | 'error'; text: string } | null>(null)
+  const [messageFor, setMessageFor] = useState<{ target: string; kind: 'done' | 'error' | 'warning'; text: string } | null>(null)
   const message = messageFor !== null && messageFor.target === target ? messageFor : null
-  const setMessage = (m: { kind: 'done' | 'error'; text: string } | null) => setMessageFor(m === null ? null : { ...m, target })
+  const setMessage = (m: { kind: 'done' | 'error' | 'warning'; text: string } | null) => setMessageFor(m === null ? null : { ...m, target })
   const [busy, setBusy] = useState(false)
   // 連絡の試みの書式（13.4 の4）。結果には既定を置かない
   const [occurredAt, setOccurredAt] = useState(nowInput)
@@ -84,30 +141,44 @@ export function LabFollowUpDetail({
   const [result, setResult] = useState('')
   const [note, setNote] = useState('')
   const [formError, setFormError] = useState<string | null>(null)
-  const [dialog, setDialog] = useState<DialogKind>(null)
+  const [dialog, setDialogState] = useState<DialogKind | null>(null)
+  const [dialogProblem, setDialogProblem] = useState<DialogProblem | null>(null)
   const [completeMethod, setCompleteMethod] = useState('')
   const [completeAt, setCompleteAt] = useState(nowInput)
   const [dialogNote, setDialogNote] = useState('')
+  const [retractReason, setRetractReason] = useState('')
   const cancelRef = useRef<HTMLButtonElement>(null)
   const canRespond = session.permissions.includes('lab_result.respond')
+  const canConfirm = session.permissions.includes('lab_result.confirm')
+
+  const openDialog = (d: DialogKind | null) => {
+    setDialogProblem(null)
+    setDialogState(d)
+  }
+
+  /** 詳細を読む。応答の患者・指示が開いているものと違えば null（FS-1）。後から頼んだ読みがあれば、前の応答は捨てる（FS-2）。 */
+  const fetchDetail = useCallback(async (): Promise<{ mine: boolean; detail: FollowUpDetail | null; forbidden: boolean }> => {
+    const mine = ++round.current
+    const r = await getFollowUpDetail(patient.patientId, followUpId, accessReason).catch(() => null)
+    if (mine !== round.current) return { mine: false, detail: null, forbidden: false }
+    if (r === null || !r.ok) return { mine: true, detail: null, forbidden: r !== null && !r.ok && r.problem.status === 403 }
+    if (r.value.patientId !== patient.patientId || r.value.followUpId !== followUpId) return { mine: true, detail: null, forbidden: false }
+    return { mine: true, detail: r.value, forbidden: false }
+  }, [patient.patientId, followUpId, accessReason])
 
   const read = useCallback(async () => {
-    // 開いた回の印：患者・指示を切り替えた後に届いた前の応答は捨てる（FS-2）
-    const mine = ++round.current
     setLoad({ kind: 'loading' })
-    const r = await getFollowUpDetail(patient.patientId, followUpId, accessReason).catch(() => null)
-    if (mine !== round.current) return
-    if (r === null || !r.ok) {
-      setLoad({ kind: 'failed', forbidden: r !== null && !r.ok && r.problem.status === 403 })
-      return
-    }
-    // 応答の患者が開いている患者でなければ出さない（FS-1）
-    if (r.value.patientId !== patient.patientId || r.value.followUpId !== followUpId) {
-      setLoad({ kind: 'failed', forbidden: false })
-      return
-    }
-    setLoad({ kind: 'ok', detail: r.value })
-  }, [patient.patientId, followUpId, accessReason])
+    const got = await fetchDetail()
+    if (!got.mine) return
+    setLoad(got.detail === null ? { kind: 'failed', forbidden: got.forbidden } : { kind: 'ok', detail: got.detail })
+  }, [fetchDetail])
+
+  /** 窓を開いたまま読み直す（読み込み中に切り替えず、窓の内容を読み直した内容にする）。読めなければ今の内容を残す。 */
+  const refresh = useCallback(async (): Promise<FollowUpDetail | null> => {
+    const got = await fetchDetail()
+    if (got.mine && got.detail !== null) setLoad({ kind: 'ok', detail: got.detail })
+    return got.detail
+  }, [fetchDetail])
 
   useEffect(() => {
     const gen = round
@@ -142,21 +213,68 @@ export function LabFollowUpDetail({
   if (f.correctionMark) reasons.push(f.correctionValuesWithheld ? '看護師か医師が訂正後の値を見たと記録するまで、対応済みにできません。' : '先に［訂正後の値を見たと記録する］を押してください。')
   if (blocked && !blocked.identitySuspect && !blocked.acknowledged) reasons.push('先に［見たと記録する］を押してください。')
 
+  /** 誤記の印を付けられる記録か（6.5。受診時に説明の完了の印は医師だけ）。 */
+  const canRetract = (a: FollowUpAction) => canRespond && a.retraction === null && (a.method !== 'explained_at_visit' || canConfirm)
+  const retractTarget = dialog?.kind === 'retract' ? (f.actions.find((a) => a.actionId === dialog.actionId) ?? null) : null
+
+  /** 開いている窓の操作が、読み直した内容でもまだできるか（できなければ窓を閉じる）。 */
+  const stillApplies = (d: DialogKind, x: FollowUpDetail): boolean => {
+    switch (d.kind) {
+      case 'complete':
+        return (x.state === 'pending' || x.state === 'unreached') && x.correctionMark === null && (x.reportReviewState === null || x.reportReviewState === 'reviewed') && (x.blockedCorrection === null || (!x.blockedCorrection.identitySuspect && x.blockedCorrection.acknowledged))
+      case 'correction':
+        return x.correctionMark !== null && !x.correctionValuesWithheld
+      case 'unlink':
+        return x.linkUnlinked !== null && !x.unlinkAcked
+      case 'retract':
+        return x.actions.some((a) => a.actionId === d.actionId && a.retraction === null)
+    }
+  }
+
   const send = async (run: (requestId: string) => Promise<{ ok: boolean; problem?: { type: string; status: number } }>, done: string) => {
-    if (busy) return
+    if (busy) return false
+    const inDialog = dialog !== null
     setBusy(true)
     setMessage(null)
+    setDialogProblem(null)
     const r = await run(newRequestId()).catch(() => null)
     setBusy(false)
     if (r === null || !r.ok) {
-      setMessage({ kind: 'error', text: r?.problem ? problemText(r.problem.type, r.problem.status) : problemText('', 0) })
+      const type = r?.problem?.type ?? ''
+      const status = r?.problem?.status ?? 0
+      if (status === 409 && STALE_TYPES.has(type)) {
+        // 窓を開いた後に内容が変わった：実行せずに知らせ、詳細と指示の並びを読み直す（窓の後ろの画面も今の状態にする）
+        const fresh = await refresh()
+        onChanged?.()
+        const text = staleText(type, status, fresh)
+        if (inDialog) setDialogProblem({ text, stale: true })
+        else setMessage({ kind: 'warning', text })
+        return false
+      }
+      const text = problemText(type, status)
+      if (inDialog) setDialogProblem({ text, stale: false })
+      else setMessage({ kind: 'error', text })
       return false
     }
-    setDialog(null)
+    openDialog(null)
     setMessage({ kind: 'done', text: `${done}（${formatTime(new Date())}）。` })
     onChanged?.()
     await read()
     return true
+  }
+
+  /** ［最新の内容を読み直す］：読み直した内容でまだ同じ操作ができれば窓に残して確かめ直させ、できなければ窓を閉じて知らせを画面に残す。 */
+  const reloadInDialog = async () => {
+    if (dialog === null) return
+    const problem = dialogProblem
+    const fresh = await refresh()
+    onChanged?.()
+    if (fresh !== null && stillApplies(dialog, fresh)) {
+      setDialogProblem(null)
+      return
+    }
+    openDialog(null)
+    if (problem !== null) setMessage({ kind: 'warning', text: problem.text })
   }
 
   const submitAttempt = async () => {
@@ -182,8 +300,49 @@ export function LabFollowUpDetail({
     }
   }
 
+  // 窓の対象の患者の枠（UI-5-1）。帯2と同じ識別（氏名・カナ・患者ID・生年月日と年齢・性別・同じ読みの印）を出す（PR #940 のコード M3）。
   const patientBox = (
-    <DialogPatient name={patient.name} patientNumber={formatPatientNumber(patient.patientNumber)} birth={String((patient as { birthDate?: string }).birthDate ?? '')} sex="" />
+    <DialogPatient
+      name={patient.name}
+      nameKana={patient.nameKana}
+      patientNumber={formatPatientNumber(patient.patientNumber)}
+      birth={formatBirth(patient.birthDate, patient.age)}
+      sex={sexLabels[patient.sex]}
+      marks={patient.hasSameKana ? <Mark kind="identity">同じ読みの患者あり</Mark> : undefined}
+    />
+  )
+  const followUpLine = (
+    <p>
+      対応：{f.name}　メモ：{f.memo ?? '（メモなし）'}　指示：{who(f.instructedBy)} {formatDateTime(f.instructedAt)}
+    </p>
+  )
+  const resultLine = (
+    <p>
+      結果：{f.collectedOn ? `採取 ${f.collectedOn}` : ''} {f.itemNames ?? ''}
+      {f.reportReviewState !== null && `　${REVIEW_TEXT[f.reportReviewState] ?? f.reportReviewState}`}　連絡の試み：{f.attemptCount > 0 ? `${f.attemptCount}回` : 'なし'}
+    </p>
+  )
+  // 窓の中の知らせ（13.8 の最後の項目・13.9）。操作の列のすぐ上に置き、押したボタンから見える位置にする（lessons「画面」の PR #657 M6）
+  const problemBox =
+    dialogProblem === null ? null : (
+      <div className={styles.dialogProblem}>
+        <Notice kind={dialogProblem.stale ? 'warning' : 'error'}>
+          {dialogProblem.text}
+          {dialogProblem.stale && '入力した内容は残っています。'}
+        </Notice>
+        {dialogProblem.stale && (
+          <div>
+            <Button onClick={() => void reloadInDialog()}>最新の内容を読み直す</Button>
+          </div>
+        )}
+      </div>
+    )
+  const staleBlocked = dialogProblem?.stale === true
+  const completeAtValue = fromClinicInputValue(completeAt)
+  const cancelButton = (
+    <Button ref={cancelRef} onClick={() => openDialog(null)}>
+      やめる
+    </Button>
   )
 
   return (
@@ -275,7 +434,7 @@ export function LabFollowUpDetail({
             </Panel>
           )}
           <Panel title="対応の記録">
-            {f.actions.length === 0 ? <p>対応の記録はありません。</p> : <Records actions={f.actions} />}
+            {f.actions.length === 0 ? <p>対応の記録はありません。</p> : <Records actions={f.actions} canRetract={canRetract} onRetract={(a) => { setRetractReason(''); openDialog({ kind: 'retract', actionId: a.actionId }) }} />}
           </Panel>
         </div>
         <div className={[styles.column, styles.side].join(' ')}>
@@ -310,7 +469,7 @@ export function LabFollowUpDetail({
             <Panel title="伝え終えたとき">
               <div className={styles.form}>
                 <div>
-                  <Button variant="heavy" disabled={reasons.length > 0} onClick={() => setDialog('complete')}>
+                  <Button variant="heavy" disabled={reasons.length > 0} onClick={() => openDialog({ kind: 'complete' })}>
                     対応済みにする
                   </Button>
                 </div>
@@ -327,7 +486,7 @@ export function LabFollowUpDetail({
           {!unlinked && canRespond && (f.correctionMark || (blocked && !blocked.acknowledged)) && (
             <Panel title="確かめ">
               <div className={styles.row}>
-                {f.correctionMark && !f.correctionValuesWithheld && <Button onClick={() => setDialog('correction')}>訂正後の値を見たと記録する</Button>}
+                {f.correctionMark && !f.correctionValuesWithheld && <Button onClick={() => openDialog({ kind: 'correction' })}>訂正後の値を見たと記録する</Button>}
                 {blocked && !blocked.acknowledged && blocked.rejectionId && (
                   <Button onClick={() => void send((q) => ackBlocked(f.followUpId, patient.patientId, q, blocked.rejectionId!), '見たと記録しました')}>見たと記録する</Button>
                 )}
@@ -336,19 +495,20 @@ export function LabFollowUpDetail({
           )}
           {unlinked && canRespond && !f.unlinkAcked && (
             <Panel title="取消の知らせ">
-              <Button onClick={() => setDialog('unlink')}>確かめたと記録する</Button>
+              <Button onClick={() => openDialog({ kind: 'unlink' })}>確かめたと記録する</Button>
             </Panel>
           )}
         </div>
       </div>
 
-      {dialog === 'complete' && (
-        <Dialog title="対応済みにする" onCancel={() => setDialog(null)} initialFocus={cancelRef}>
+      {dialog?.kind === 'complete' && (
+        <Dialog title="対応済みにする" onCancel={() => openDialog(null)} initialFocus={cancelRef}>
           {patientBox}
+          <DialogContext>
+            {followUpLine}
+            {resultLine}
+          </DialogContext>
           <DialogBody label="対応済みにする内容">
-            <p>
-              {f.name}　{f.memo ?? '（メモなし）'}　指示 {who(f.instructedBy)}　連絡の試み {f.attemptCount}回
-            </p>
             <SelectField label="伝えた方法" value={completeMethod} onChange={(e) => setCompleteMethod(e.target.value)}>
               <option value="">選んでください</option>
               <option value="phone">電話</option>
@@ -360,22 +520,20 @@ export function LabFollowUpDetail({
             <TextArea label="メモ" value={dialogNote} onChange={(e) => setDialogNote(e.target.value)} maxLength={500} />
             <p>対応済みにします。伝え終えた記録として残り、対応待ちの一覧から消えます。間違えて記録したときは、誤記の印で戻せます。</p>
           </DialogBody>
+          {problemBox}
           <DialogActions
-            cancel={
-              <Button ref={cancelRef} onClick={() => setDialog(null)}>
-                やめる
-              </Button>
-            }
+            cancel={cancelButton}
             action={
               <Button
                 variant="heavy"
                 busy={busy}
                 busyText="対応済みにしています…"
-                disabled={completeMethod === ''}
-                disabledReason="伝えた方法を選んでください。"
-                onClick={() =>
-                  void send((q) => recordCompletion(f.followUpId, patient.patientId, q, fromClinicInputValue(completeAt) ?? new Date().toISOString(), completeMethod, dialogNote), '対応済みにしました')
-                }
+                disabled={completeMethod === '' || completeAtValue === null || staleBlocked}
+                disabledReason={staleBlocked ? '最新の内容を読み直してください。' : completeMethod === '' ? '伝えた方法を選んでください。' : '伝えた日時を入れてください。'}
+                onClick={() => {
+                  if (completeAtValue === null) return
+                  void send((q) => recordCompletion(f.followUpId, patient.patientId, q, completeAtValue, completeMethod, dialogNote), '対応済みにしました')
+                }}
               >
                 対応済みにする
               </Button>
@@ -383,9 +541,10 @@ export function LabFollowUpDetail({
           />
         </Dialog>
       )}
-      {dialog === 'correction' && f.correctionMark && (
-        <Dialog title="訂正後の値を見たと記録する" onCancel={() => setDialog(null)} initialFocus={cancelRef}>
+      {dialog?.kind === 'correction' && f.correctionMark && (
+        <Dialog title="訂正後の値を見たと記録する" onCancel={() => openDialog(null)} initialFocus={cancelRef}>
           {patientBox}
+          <DialogContext>{followUpLine}</DialogContext>
           <DialogBody label="訂正の前後の値">
             <ul>
               {f.correctionValues.map((v) => (
@@ -396,20 +555,18 @@ export function LabFollowUpDetail({
             </ul>
             <p>記録すると、『結果が訂正された』の印が消えます。元に戻せません。</p>
           </DialogBody>
+          {problemBox}
           <DialogActions
-            cancel={
-              <Button ref={cancelRef} onClick={() => setDialog(null)}>
-                やめる
-              </Button>
-            }
+            cancel={cancelButton}
             action={
               <Button
                 variant="heavy"
                 busy={busy}
                 busyText="記録しています…"
-                onClick={() =>
-                  void send((q) => ackCorrection(f.followUpId, patient.patientId, q, f.correctionMark!.correctionId, f.correctionValues.map((v) => v.resultId)), '記録しました')
-                }
+                disabled={staleBlocked || f.currentResultIds.length === 0}
+                disabledReason={staleBlocked ? '最新の内容を読み直してください。' : '値を読み込めていません。最新の内容を読み直してください。'}
+                // 送る ID は、詳細が返した今の値の ID の全部（変わった項目の並べからは作らない。PR #940 のコード M1・臨床安全 S1）
+                onClick={() => void send((q) => ackCorrection(f.followUpId, patient.patientId, q, f.correctionMark!.correctionId, f.currentResultIds), '記録しました')}
               >
                 訂正後の値を見たと記録する
               </Button>
@@ -417,22 +574,67 @@ export function LabFollowUpDetail({
           />
         </Dialog>
       )}
-      {dialog === 'unlink' && (
-        <Dialog title="取消の知らせを確かめたと記録する" onCancel={() => setDialog(null)} initialFocus={cancelRef}>
+      {dialog?.kind === 'unlink' && (
+        <Dialog title="取消の知らせを確かめたと記録する" onCancel={() => openDialog(null)} initialFocus={cancelRef}>
           {patientBox}
           <DialogBody label="取消の知らせ">
             <p>訂正の連絡が要るかを判断してから記録してください。</p>
             <TextArea label="メモ" value={dialogNote} onChange={(e) => setDialogNote(e.target.value)} maxLength={500} />
           </DialogBody>
+          {problemBox}
           <DialogActions
-            cancel={
-              <Button ref={cancelRef} onClick={() => setDialog(null)}>
-                やめる
+            cancel={cancelButton}
+            action={
+              <Button
+                variant="heavy"
+                busy={busy}
+                busyText="記録しています…"
+                disabled={staleBlocked}
+                disabledReason="最新の内容を読み直してください。"
+                onClick={() => void send((q) => ackUnlink(f.followUpId, patient.patientId, q, dialogNote), '記録しました')}
+              >
+                確かめたと記録する
               </Button>
             }
+          />
+        </Dialog>
+      )}
+      {dialog?.kind === 'retract' && (
+        <Dialog title="誤記の印を付ける" onCancel={() => openDialog(null)} initialFocus={cancelRef}>
+          {patientBox}
+          <DialogContext>
+            {followUpLine}
+            {retractTarget !== null && (
+              <p>
+                打ち消す記録：{retractTarget.occurredAt ? formatDateTime(retractTarget.occurredAt) : ''} {METHOD_TEXT[retractTarget.method ?? ''] ?? ''}{' '}
+                {retractTarget.entryKind === 'completion' ? '対応済み' : (RESULT_TEXT[retractTarget.result ?? ''] ?? '')}　記録 {who(retractTarget.recordedBy)}
+              </p>
+            )}
+          </DialogContext>
+          <DialogBody label="誤記の印を付ける内容">
+            <TextArea label="誤記の理由（必須）" value={retractReason} onChange={(e) => setRetractReason(e.target.value)} maxLength={500} />
+            <p>
+              {retractTarget?.entryKind === 'completion'
+                ? '誤記の印を付けます。この対応済みの記録は打ち消され、指示は開いた状態（対応待ち）に戻ります。印は元に戻せません。正しい内容は、あらためて記録します。'
+                : '誤記の印を付けます。この連絡の試みの記録は打ち消され、試みの回数から外れます。印は元に戻せません。正しい内容は、あらためて記録します。'}
+            </p>
+          </DialogBody>
+          {problemBox}
+          <DialogActions
+            cancel={cancelButton}
             action={
-              <Button variant="heavy" busy={busy} busyText="記録しています…" onClick={() => void send((q) => ackUnlink(f.followUpId, patient.patientId, q, dialogNote), '記録しました')}>
-                確かめたと記録する
+              <Button
+                variant="heavy"
+                busy={busy}
+                busyText="記録しています…"
+                disabled={retractReason.trim() === '' || retractTarget === null || staleBlocked}
+                disabledReason={staleBlocked ? '最新の内容を読み直してください。' : '理由を入れてください。'}
+                onClick={() => {
+                  if (retractTarget === null) return
+                  void send((q) => recordRetraction(f.followUpId, patient.patientId, q, retractTarget.actionId, retractReason.trim()), '誤記の印を付けました')
+                }}
+              >
+                誤記の印を付ける
               </Button>
             }
           />
@@ -442,7 +644,7 @@ export function LabFollowUpDetail({
   )
 }
 
-function Records({ actions }: { actions: readonly FollowUpAction[] }) {
+function Records({ actions, canRetract, onRetract }: { actions: readonly FollowUpAction[]; canRetract: (a: FollowUpAction) => boolean; onRetract: (a: FollowUpAction) => void }) {
   return (
     <ul className={styles.records}>
       {actions.map((a) => (
@@ -455,6 +657,14 @@ function Records({ actions }: { actions: readonly FollowUpAction[] }) {
             <span>
               　誤記の印：{a.retraction.note ?? ''}（{who(a.retraction.recordedBy)} {a.retraction.recordedAt ? formatDateTime(a.retraction.recordedAt) : ''}）
             </span>
+          )}
+          {canRetract(a) && (
+            <>
+              {' '}
+              <Button variant="quiet" onClick={() => onRetract(a)}>
+                誤記の印を付ける
+              </Button>
+            </>
           )}
         </li>
       ))}
