@@ -2178,7 +2178,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | `reception.questionnaire_confirmation` | `reception/questionnaire_confirmation.ndjson` | `id`・`questionnaireId`・`linkId`・`encounterId`・`patientId`・`confirmedThroughChangeNumber`・`confirmedProfession`・`confirmedBy`・`confirmedAt`・`requestId` |
 | `reception.questionnaire_image_content`（バイト列。5.2） | `reception/questionnaire_image_content/<画像ID>` | 画像のバイト列そのもの（位置情報などを落とした後のもの）。目録に1枚ごとに大きさと SHA-256。書き出しは1枚ずつ流す |
 
-`correctionReason`（確かめた後に入力を直した理由。任意）は、実装の PR で `questionnaire_entry_version` に足した列（`questionnaire-intake.md` 16節の9の1・6.9 の履歴に出す直した理由）。
+`correctionReason`（入力を直した理由。今の結び付けに確かめがある問診への入力では API が必須にする。確かめの前は任意）は、実装の PR で `questionnaire_entry_version` に足した列（`questionnaire-intake.md` 5.4・6.4 の5・16節の9の1）。取り込みでは書式（`value.invalid`）だけを確かめ、「確かめの後の版に理由がある」ことは確かめない（表をまたぐ API の規則。取り違え・記録の改ざんの経路でなく、理由が欠けた版を足す書き出しは、版の作成者・時刻とともにそのまま入る）。
 
 **取り込みで確かめること**（`questionnaire-intake.md` 11節の表のとおり。どれかに反したら全体を取り消す。拒む理由には、ファイル・行の番号・項目・規則の符号だけを出し、値は出さない）：
 
@@ -2186,7 +2186,9 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | --- | --- |
 | 項目の名前・答えの文字・自由記述・直した理由・取消の理由・取り除きの理由の長さと制御文字（API の境界と同じ検査） | `value.invalid` |
 | 変更の番号が問診ごとに1から飛びなく続き、中身の行（結び付け・取消・入力の版・画像・取り除き）がちょうど1つずつ、種類が合う | `reception.questionnaire_change_chain_broken` |
-| 確かめが、取り消していない結び付けの後の番号を指し、問診の変更の範囲の中にある | `reception.questionnaire_confirmation_invalid` |
+| 結び付けの受付が書き出しの中にあり、**結び付けの患者が受付の患者と同じ**（HZ-601・HZ-619 の取り違えの経路。DB の複合の外部キー `fk_questionnaire_link_encounter` でも止まるが、20節の決まりのとおり、何かを書く前に行の番号つきの規則の符号で拒む。最初の実装は外部キーに任せ、この行を置いていなかった。PR #933 のコードレビュー M1） | `reference.missing`・`reference.patient_mismatch` |
+| 取消・確かめの `linkId` が同じ問診の結び付けを指し、`encounterId`・`patientId` が指す結び付けと同じ（DB の複合の外部キーでも止まる） | `reference.missing`・`reference.patient_mismatch` |
+| 確かめが、取り消していない結び付けの後の番号を指し、問診の最後の変更の番号以下（問診の変更の範囲の中）にある | `reception.questionnaire_confirmation_invalid` |
 | 画像の行ごとにファイルがあり、大きさが1〜5 MiB、行の `byteSize`・`sha256` と同じ。行のないファイルがない | `reception.questionnaire_image_mismatch` |
 | ファイルに `Zero.ImageFiles` を当てて拒否にならず、出力が入力と同じで、形式・幅・高さ・向きが行と同じ | `reception.questionnaire_image_not_sanitized` |
 | 移した画像が `wrong_patient` で取り除いた画像を指し、ハッシュ値・形式・画素・向き・バイト列が元と同じ | `reception.questionnaire_image_transfer_invalid` |
@@ -2198,4 +2200,4 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 **古い版**：版22以下の書き出しには問診のファイルがなく、0件として読む。版22以下を名乗りながら問診のファイルを持つ書き出しは、知らない項目の種類として拒む。
 
-**試験**：受入テストの QI-19（テスト担当）と、実装者の往復の試験 `Issue546QuestionnaireExportImplementationTests`（画像・確かめ・直した理由・取り除きと移し・結び付けの取消を往復させ、12表の行と画像のバイト列が同じ。画像のファイルを1バイト変えると丸ごと拒む）。目録の振り分けは `TenantExportTableCoverageTests`（バイト列の種類は、親の画像の行が0件のときだけファイルがなくてよい）、形の版は `Issue345FormatVersionTests`（`MakeVersion22`）。
+**試験**：受入テストの QI-19（テスト担当。細工ごとに拒んだ規則の符号を照らす。結び付けの患者を同じ医療機関の別の患者に書き換えた q-c は `reference.patient_mismatch` だけを期待し、アプリの確かめを外すと外部キーの拒否になって落ちる。PR #933）と、実装者の往復の試験 `Issue546QuestionnaireExportImplementationTests`（画像・確かめ・直した理由・取り除きと移し・結び付けの取消を往復させ、12表の行と画像のバイト列が同じ。画像のファイルを1バイト変えると丸ごと拒む）。目録の振り分けは `TenantExportTableCoverageTests`（バイト列の種類は、親の画像の行が0件のときだけファイルがなくてよい）、形の版は `Issue345FormatVersionTests`（`MakeVersion22`）。

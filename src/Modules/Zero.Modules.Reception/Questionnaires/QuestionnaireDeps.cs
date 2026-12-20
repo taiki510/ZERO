@@ -11,7 +11,7 @@ namespace Zero.Modules.Reception.Questionnaires;
 /// <summary>問診の口が使う部品をまとめたもの（要求ごと）。</summary>
 internal sealed partial class QuestionnaireDeps(
     QuestionnaireStore store, QuestionnaireViews views, EncounterStore encounters, IAuditRecorder recorder, IStaffDirectory staff, ICurrentUser user,
-    QuestionnaireOpenToken openToken, ILogger<QuestionnaireDeps> logger)
+    QuestionnaireOpenToken openToken, IPatientAccessAudit access, ILogger<QuestionnaireDeps> logger)
 {
     /// <summary>拒否の記録の上限の時間。要求の取り消し（RequestAborted）とは切り離す（接続を切って記録を避けられないように）。</summary>
     private static readonly TimeSpan DenialRecordTimeout = TimeSpan.FromSeconds(10);
@@ -80,6 +80,37 @@ internal sealed partial class QuestionnaireDeps(
     }
 
     public static AuditTarget Target(AuditTargetType type, Guid id) => new(type, AuditTargetId.From(id));
+
+    /// <summary>受付が今日（DB の時刻の Asia/Tokyo の日付）で、取り消されていないか（閲覧の記録の「受付あり・なし」。予診の読みと同じ決め方）。</summary>
+    public async Task<bool> IsTodayAsync(EncounterBrief encounter, CancellationToken ct)
+    {
+        var (_, today) = await encounters.ClockAsync(ct);
+        return encounter.ServiceDate == today && encounter.Status != EncounterStatusCodes.Cancelled;
+    }
+
+    /// <summary>
+    /// 患者の情報を返す読みの前に、閲覧の記録を共通の確かめ（<see cref="IPatientAccessAudit.OpenAsync(PatientId, bool, string?, AuditTarget?, CancellationToken)"/>）に通す
+    /// （REQ-702 の1〜3。questionnaire-intake.md 6.9）。受付のない患者を開くときの理由の設定と、<c>patient.viewed_without_appointment</c> の記録はここで決まる。
+    /// null なら続けてよい（閲覧の記録は積んである）。理由が要るのにないときは 403 <c>access-reason-required</c>（拒否は記録済み。トランザクションは取り消されている）、
+    /// 理由の符号が誤りなら 400。
+    /// </summary>
+    public async Task<IResult?> OpenAsync(Guid patient, bool hasVisitToday, string? accessReason, AuditTarget target, CancellationToken ct)
+    {
+        switch (await access.OpenAsync(PatientId.From(patient), hasVisitToday, accessReason, target, ct))
+        {
+            case PatientOpenDecision.ReasonRequired:
+                return Problem(StatusCodes.Status403Forbidden, "access-reason-required", "開く理由を選んでください");
+            case PatientOpenDecision.InvalidReason:
+                using (var timeout = new CancellationTokenSource(DenialRecordTimeout))
+                {
+                    await store.UnitOfWork.RollbackAsync(timeout.Token);
+                }
+
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["accessReason"] = ["開く理由の指定が正しくありません"] });
+            default:
+                return null;
+        }
+    }
 
     /// <summary>確かめた職種（5.6）：看護師の職種を持てば nurse、なければ医事職員なら clerk、なければ physician。職種は職種で決まる操作で見分ける。</summary>
     public async Task<string> ProfessionAsync(CancellationToken ct)

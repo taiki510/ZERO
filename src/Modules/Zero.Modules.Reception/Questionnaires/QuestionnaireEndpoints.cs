@@ -29,10 +29,10 @@ internal static class QuestionnaireEndpoints
 
         api.MapPost("/encounters/{encounterId}/questionnaires", QuestionnaireWriteEndpoints.CreateAsync).RequireOperation(write);
         api.MapPost("/encounters/{encounterId}/questionnaire-links", QuestionnaireWriteEndpoints.RelinkAsync).RequireOperation(write);
-        api.MapGet("/encounters/{encounterId}/questionnaire", (EncounterId encounterId, Guid? patientId, HttpContext http, QuestionnaireDeps d) =>
-            ReadAsync(encounterId, patientId, refresh: false, http, d)).RequireOperation(read);
-        api.MapGet("/encounters/{encounterId}/questionnaire/refresh", (EncounterId encounterId, Guid? patientId, HttpContext http, QuestionnaireDeps d) =>
-            ReadAsync(encounterId, patientId, refresh: true, http, d)).RequireOperation(read).WithMetadata(DoesNotExtendSessionMetadata.Instance);
+        api.MapGet("/encounters/{encounterId}/questionnaire", (EncounterId encounterId, Guid? patientId, string? accessReason, HttpContext http, QuestionnaireDeps d) =>
+            ReadAsync(encounterId, patientId, accessReason, refresh: false, http, d)).RequireOperation(read);
+        api.MapGet("/encounters/{encounterId}/questionnaire/refresh", (EncounterId encounterId, Guid? patientId, string? accessReason, HttpContext http, QuestionnaireDeps d) =>
+            ReadAsync(encounterId, patientId, accessReason, refresh: true, http, d)).RequireOperation(read).WithMetadata(DoesNotExtendSessionMetadata.Instance);
         api.MapGet("/patients/{patientId:guid}/questionnaires", PatientListAsync).RequireOperation(read);
 
         // 画像の受け取りは本文をそのまま読む（multipart・フォームを使わない。一時ファイルを作らない。3.3）。上限は 5 MiB（QuestionnaireImageEndpoints.MaxBytes）。
@@ -55,7 +55,7 @@ internal static class QuestionnaireEndpoints
 
     // ---- 7.2 受付ごとの読み・自動の読み直し ----
 
-    private static async Task<IResult> ReadAsync(EncounterId encounterId, Guid? patientId, bool refresh, HttpContext http, QuestionnaireDeps d)
+    private static async Task<IResult> ReadAsync(EncounterId encounterId, Guid? patientId, string? accessReason, bool refresh, HttpContext http, QuestionnaireDeps d)
     {
         var ct = http.RequestAborted;
         if (patientId is not { } patient)
@@ -83,18 +83,20 @@ internal static class QuestionnaireEndpoints
             return await d.MismatchAsync(patient, Target(AuditTargetType.Encounter, encounterId.Value));
         }
 
+        // 患者の情報を読む前に、閲覧の記録を共通の確かめに通す（受付が今日でなければ受付のない閲覧。理由の設定もここで効く。6.9）
+        var viewed = Target(refresh ? AuditTargetType.QuestionnaireRefresh : AuditTargetType.Encounter, encounterId.Value);
+        if (await d.OpenAsync(patient, await d.IsTodayAsync(encounter, ct), accessReason, viewed, ct) is { } denied)
+        {
+            return denied;
+        }
+
         var link = await d.Store.LiveLinkOnEncounterAsync(encounterId.Value, ct);
         var questionnaire = link is null ? null : await d.Views.BuildAsync(link, ct);
         var unlinked = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT questionnaire_id, unlinked_at, unlinked_by, reason FROM reception.questionnaire_unlink WHERE encounter_id = @e ORDER BY unlinked_at, id
             """), x => (Q: x.GetGuid(0), At: x.GetFieldValue<DateTimeOffset>(1), By: x.GetGuid(2), Reason: x.GetString(3)), ct, ("e", encounterId.Value));
         await d.Views.LoadNamesAsync(unlinked.Select(u => u.By), ct);
-        d.Recorder.Record(new AuditEvent(AuditAction.PatientViewed, AuditOutcome.Succeeded)
-        {
-            Patient = PatientId.From(patient),
-            Target = Target(refresh ? AuditTargetType.QuestionnaireRefresh : AuditTargetType.Encounter, encounterId.Value),
-        });
-        await d.Store.UnitOfWork.CommitAsync(ct);
+        await d.Store.UnitOfWork.CommitAsync(ct); // 閲覧の記録を書いてから患者の情報を返す
         return Results.Json(new Dictionary<string, object?>
         {
             ["patientId"] = patient,
@@ -110,10 +112,18 @@ internal static class QuestionnaireEndpoints
 
     // ---- 7.2 患者ごとの一覧 ----
 
-    private static async Task<IResult> PatientListAsync(Guid patientId, HttpContext http, QuestionnaireDeps d)
+    private static async Task<IResult> PatientListAsync(Guid patientId, string? accessReason, HttpContext http, QuestionnaireDeps d)
     {
         var ct = http.RequestAborted;
         await d.Store.UnitOfWork.BeginAsync(ct);
+
+        // 応答が空でも閲覧に数える（どの受付に問診があるかを読んだことになるため。8節の表）。今日の受付の有無は患者で決める（患者ごとの読み。検査結果の表と同じ）
+        var hasVisitToday = await d.Encounters.HasVisitTodayAsync(PatientId.From(patientId), ct);
+        if (await d.OpenAsync(patientId, hasVisitToday, accessReason, Target(AuditTargetType.QuestionnaireList, patientId), ct) is { } denied)
+        {
+            return denied;
+        }
+
         var rows = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT l.questionnaire_id, l.encounter_id, e.service_date, s.last_change_number,
                    (SELECT max(c.confirmed_through_change_number) FROM reception.questionnaire_confirmation c WHERE c.tenant_id = l.tenant_id AND c.link_id = l.id),
@@ -135,18 +145,13 @@ internal static class QuestionnaireEndpoints
             ["hasEntry"] = x.GetBoolean(6),
         }, ct, ("p", patientId));
 
-        // 応答が空でも残す（どの受付に問診があるかを読んだことになるため。8節の表）
-        d.Recorder.Record(new AuditEvent(AuditAction.PatientViewed, AuditOutcome.Succeeded)
-        {
-            Patient = PatientId.From(patientId), Target = Target(AuditTargetType.QuestionnaireList, patientId),
-        });
         await d.Store.UnitOfWork.CommitAsync(ct);
         return Results.Json(new Dictionary<string, object?> { ["patientId"] = patientId, ["items"] = rows });
     }
 
     // ---- 7.2 履歴 ----
 
-    private static async Task<IResult> HistoryAsync(Guid questionnaireId, Guid? patientId, Guid? encounterId, HttpContext http, QuestionnaireDeps d)
+    private static async Task<IResult> HistoryAsync(Guid questionnaireId, Guid? patientId, Guid? encounterId, string? accessReason, HttpContext http, QuestionnaireDeps d)
     {
         var ct = http.RequestAborted;
         if (patientId is not { } patient || encounterId is not { } encounter)
@@ -167,6 +172,12 @@ internal static class QuestionnaireEndpoints
             return await d.MismatchAsync(patient, target);
         }
 
+        var linkedEncounter = await d.Store.EncounterAsync(link.EncounterId, ct) ?? throw new InvalidOperationException("結び付けの受付が見えません。");
+        if (await d.OpenAsync(link.PatientId, await d.IsTodayAsync(linkedEncounter, ct), accessReason, Target(AuditTargetType.QuestionnaireHistory, questionnaireId), ct) is { } denied)
+        {
+            return denied;
+        }
+
         var views = d.Views;
         var changes = await views.ChangesAsync(questionnaireId, ct);
         var versions = await views.VersionsAsync(questionnaireId, ct);
@@ -184,10 +195,6 @@ internal static class QuestionnaireEndpoints
             [.. changes.Select(c => c.By), .. versions.Select(v => v.EnteredBy), .. images.Select(i => i.AttachedBy), .. images.Where(i => i.RemovedBy is not null).Select(i => i.RemovedBy!.Value),
              .. confirmations.Select(c => c.By), .. links.Select(l => l.LinkedBy), .. links.Where(l => l.UnlinkedBy is not null).Select(l => l.UnlinkedBy!.Value)], ct);
 
-        d.Recorder.Record(new AuditEvent(AuditAction.PatientViewed, AuditOutcome.Succeeded)
-        {
-            Patient = PatientId.From(link.PatientId), Target = Target(AuditTargetType.QuestionnaireHistory, questionnaireId),
-        });
         await d.Store.UnitOfWork.CommitAsync(ct);
         return Results.Json(new Dictionary<string, object?>
         {

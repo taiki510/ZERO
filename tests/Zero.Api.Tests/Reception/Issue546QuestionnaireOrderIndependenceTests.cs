@@ -59,9 +59,22 @@ public sealed class Issue546QuestionnaireOrderIndependenceTests : Issue546Questi
                     trail.Add("添付");
                     break;
                 case 2 when linked is { } l:
-                    await EntryOkAsync(w.Clerk, l.Key, l.Value.LinkedTo!, await ChangeNumberAsync(l.Key), $"架空の申告{step}");
+                    if (l.Value.ConfirmedThrough is null)
+                    {
+                        await EntryOkAsync(w.Clerk, l.Key, l.Value.LinkedTo!, await ChangeNumberAsync(l.Key), $"架空の申告{step}");
+                    }
+                    else
+                    {
+                        // 今の結び付けに確かめがあるので、理由なしは 400 で番号が進まない（6.4 の5。PR #933 の臨床安全 M1）。理由を付けて直す
+                        var before = await ChangeNumberAsync(l.Key);
+                        var refused = await EntryAsync(w.Clerk, l.Key, l.Value.LinkedTo!.PatientId, l.Value.LinkedTo.EncounterId, before, $"架空の申告{step}", []);
+                        Assert.True(refused.StatusCode == HttpStatusCode.BadRequest, Fail($"確かめの後の理由なしの入力が {(int)refused.StatusCode}"));
+                        Assert.True(before == await ChangeNumberAsync(l.Key), Fail("確かめの後の理由なしの入力で番号が進んだ"));
+                        await CorrectOkAsync(w.Clerk, l.Key, l.Value.LinkedTo!, before, $"架空の申告{step}");
+                    }
+
                     l.Value.HasEntry = true;
-                    trail.Add("入力");
+                    trail.Add(l.Value.ConfirmedThrough is null ? "入力" : "入力（確かめの後。理由つき）");
                     break;
                 case 3 when linked is { } l && (l.Value.HasEntry || l.Value.LiveImages.Count > 0):
                     var n = await ChangeNumberAsync(l.Key);

@@ -129,7 +129,8 @@ internal sealed partial class ReceptionPortableSection
 
     private sealed record QRemovalIn(PortableRow Row, Guid Image, Guid Questionnaire, int Change, string ReasonKind);
 
-    private async Task ImportQuestionnairesAsync(IPortableReader reader, CancellationToken ct)
+    private async Task ImportQuestionnairesAsync(
+        IPortableReader reader, Dictionary<EncounterId, (PortableRow Row, PatientId Patient, DateOnly ServiceDate, AppointmentId? Appointment)> encounters, CancellationToken ct)
     {
         var items = reader.Rows(QuestionnaireItem);
         var itemChanges = reader.Rows(QuestionnaireItemChange);
@@ -252,14 +253,43 @@ internal sealed partial class ReceptionPortableSection
             throw orphan.Violation("changeNumber", "reception.questionnaire_change_chain_broken");
         }
 
-        // ---- 確かめ：取り消した結び付けを指していない（取消より前の番号）・結び付けより前の番号を指していない ----
+        // ---- 結び付けの患者が受付の患者と同じ（11節。DB の複合の外部キーも拒むが、規則の符号と行の番号で先に拒む。tenant-export.md 20節・24節）。
+        // 取消・確かめの受付と患者は、指す結び付けと同じ ----
         var linkRows = links.ToDictionary(l => l.Uuid("id"));
+        foreach (var row in links)
+        {
+            if (!encounters.TryGetValue(row.Id<EncounterId>("encounterId"), out var encounter))
+            {
+                throw row.Violation("encounterId", "reference.missing");
+            }
+
+            if (encounter.Patient != row.Id<PatientId>("patientId"))
+            {
+                throw row.Violation("patientId", "reference.patient_mismatch");
+            }
+        }
+
+        foreach (var row in unlinks.Concat(confirmations))
+        {
+            if (!linkRows.TryGetValue(row.Uuid("linkId"), out var link) || link.Uuid("questionnaireId") != row.Uuid("questionnaireId"))
+            {
+                throw row.Violation("linkId", "reference.missing");
+            }
+
+            if (link.Uuid("encounterId") != row.Uuid("encounterId") || link.Uuid("patientId") != row.Uuid("patientId"))
+            {
+                throw row.Violation("patientId", "reference.patient_mismatch");
+            }
+        }
+
+        // ---- 確かめ：取り消した結び付けを指していない（取消より前の番号）・結び付けより前の番号を指していない・問診の最後の変更の番号を超えない ----
         var unlinkOfLink = unlinks.ToDictionary(u => u.Uuid("linkId"));
+        var lastChangeOf = changeKinds.Keys.GroupBy(k => k.Q).ToDictionary(g => g.Key, g => g.Max(k => k.N));
         foreach (var row in confirmations)
         {
             var through = row.Number32("confirmedThroughChangeNumber");
-            if (!linkRows.TryGetValue(row.Uuid("linkId"), out var link) || link.Uuid("questionnaireId") != row.Uuid("questionnaireId")
-                || through < link.Number32("changeNumber")
+            var link = linkRows[row.Uuid("linkId")];
+            if (through < link.Number32("changeNumber") || through > lastChangeOf[link.Uuid("questionnaireId")]
                 || (unlinkOfLink.TryGetValue(link.Uuid("id"), out var unlink) && through >= unlink.Number32("changeNumber")))
             {
                 throw row.Violation("confirmedThroughChangeNumber", "reception.questionnaire_confirmation_invalid");

@@ -220,7 +220,8 @@ internal static class QuestionnaireImageEndpoints
             """), x => (x.GetFieldValue<byte[]>(0), x.GetString(1), x.IsDBNull(2) ? null : x.GetString(2)), ct, ("q", questionnaire), ("i", image));
 
     /// <summary>7.3：照合の後、画像を (問診, 画像) の組で引く。wrong_patient で取り除いた画像は 409（中身なし）。</summary>
-    internal static async Task<IResult> ContentOfLinkedAsync(Guid questionnaireId, Guid imageId, Guid? patientId, Guid? encounterId, HttpContext http, QuestionnaireDeps d)
+    internal static async Task<IResult> ContentOfLinkedAsync(
+        Guid questionnaireId, Guid imageId, Guid? patientId, Guid? encounterId, string? accessReason, HttpContext http, QuestionnaireDeps d)
     {
         var ct = http.RequestAborted;
         if (patientId is not { } patient || encounterId is not { } encounter)
@@ -249,6 +250,14 @@ internal static class QuestionnaireImageEndpoints
         if (rows[0].Removal == "wrong_patient")
         {
             return await d.RefuseAsync(StatusCodes.Status409Conflict, "questionnaire-image-misfiled", "この画像は別の患者のものとして取り除かれています");
+        }
+
+        // 中身を返す前に、閲覧の記録を共通の確かめに通す（受付が今日でなければ受付のない閲覧。理由の設定もここで効く。6.9）。
+        // そのうえで、画像ごとの閲覧 questionnaire.image_viewed も残す（8節の表。どの画像を読んだかを辿るため）
+        var linkedEncounter = await d.Store.EncounterAsync(link.EncounterId, ct) ?? throw new InvalidOperationException("結び付けの受付が見えません。");
+        if (await d.OpenAsync(link.PatientId, await d.IsTodayAsync(linkedEncounter, ct), accessReason, Target(AuditTargetType.QuestionnaireImage, imageId), ct) is { } denied)
+        {
+            return denied;
         }
 
         d.Recorder.Record(new AuditEvent(AuditAction.QuestionnaireImageViewed, AuditOutcome.Succeeded)

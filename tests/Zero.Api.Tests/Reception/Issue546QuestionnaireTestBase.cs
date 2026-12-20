@@ -124,7 +124,8 @@ public abstract class Issue546QuestionnaireTestBase : RecordsTestBase
         return a;
     }
 
-    protected static Task<HttpResponseMessage> EntryAsync(Browser b, string q, string patientId, string encounterId, int expected, string? freeText, JsonObject[] answers, Guid? requestId = null)
+    protected static Task<HttpResponseMessage> EntryAsync(Browser b, string q, string patientId, string encounterId, int expected, string? freeText, JsonObject[] answers, Guid? requestId = null,
+        string? correctionReason = null)
     {
         var body = new JsonObject
         {
@@ -135,12 +136,24 @@ public abstract class Issue546QuestionnaireTestBase : RecordsTestBase
             ["answers"] = new JsonArray([.. answers]),
         };
         if (freeText is not null) body["freeText"] = freeText;
+        if (correctionReason is not null) body["correctionReason"] = correctionReason;
         return b.PostAsync($"{QBase}/{q}/entries", body);
     }
 
     protected static async Task<(int VersionNumber, int ChangeNumber)> EntryOkAsync(Browser b, string q, Person546 p, int expected, string? freeText, params JsonObject[] answers)
     {
         var r = await EntryAsync(b, q, p.PatientId, p.EncounterId, expected, freeText, answers);
+        Assert.Equal(HttpStatusCode.Created, r.StatusCode);
+        var json = (await JsonOf(r))!;
+        return ((int)json["versionNumber"]!, (int)json["changeNumber"]!);
+    }
+
+    /// <summary>確かめた後の直し（6.4 の5・16節の9の1）：直した理由を付けて入力する。今の結び付けに確かめがある問診では理由が要る（なければ 400 correction-reason-required）。</summary>
+    protected const string CorrectionReason = "架空の書き写しの誤りを直した";
+
+    protected static async Task<(int VersionNumber, int ChangeNumber)> CorrectOkAsync(Browser b, string q, Person546 p, int expected, string? freeText, params JsonObject[] answers)
+    {
+        var r = await EntryAsync(b, q, p.PatientId, p.EncounterId, expected, freeText, answers, correctionReason: CorrectionReason);
         Assert.Equal(HttpStatusCode.Created, r.StatusCode);
         var json = (await JsonOf(r))!;
         return ((int)json["versionNumber"]!, (int)json["changeNumber"]!);

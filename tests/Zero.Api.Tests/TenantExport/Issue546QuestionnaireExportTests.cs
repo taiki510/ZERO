@@ -80,6 +80,15 @@ public sealed class Issue546QuestionnaireExportTests : TenantExportTestBase
         return PostOkAsync(b, $"/api/questionnaires/{q}/entries", body, "入力");
     }
 
+    /// <summary>確かめた後の直し（理由が要る。questionnaire-intake.md 6.4 の5）。理由は書き出しの版の correctionReason として往復する。</summary>
+    private static Task<int> CorrectAsync(Browser b, string q, string e, string p, int expected, params JsonObject[] answers)
+    {
+        var body = Body(e, p, expected);
+        body["answers"] = new JsonArray([.. answers]);
+        body["correctionReason"] = "架空の書き写しの誤りを直した";
+        return PostOkAsync(b, $"/api/questionnaires/{q}/entries", body, "確かめた後の入力");
+    }
+
     private static async Task ConfirmAsync(Browser b, string q, string e, string p, int expected) =>
         await CreatedAsync(await b.PostAsync($"/api/questionnaires/{q}/confirmations", Body(e, p, expected)), "確かめ");
 
@@ -127,7 +136,7 @@ public sealed class Issue546QuestionnaireExportTests : TenantExportTestBase
         (var img2, n) = await AttachAsync(c, qa, e[0], p[0], n, Issue546ImageSamples.Jpeg(new() { Width = 12, Height = 10 }), "image/jpeg");
         n = await EntryAsync(c, qa, e[0], p[0], n, Answer(item["allergies"], "yes", "架空の薬A"), Answer(item["current_medications"], "no"));
         await ConfirmAsync(nurse, qa, e[0], p[0], n);
-        n = await EntryAsync(c, qa, e[0], p[0], n, Answer(item["allergies"], "no"));
+        n = await CorrectAsync(c, qa, e[0], p[0], n, Answer(item["allergies"], "no"));
         n = await RemoveAsync(c, qa, img2, e[0], p[0], n, "wrong_patient");
         (var img3, n) = await AttachAsync(c, qa, e[0], p[0], n, Issue546ImageSamples.Png(), "image/png");
         n = await RemoveAsync(c, qa, img3, e[0], p[0], n, "unreadable");
@@ -296,10 +305,9 @@ public sealed class Issue546QuestionnaireExportTests : TenantExportTestBase
                 // qA の結び付け（と、その結び付けを組で指す確かめ）の患者を P2 にする。受付 e1 の患者は P1 のまま
                 Edit(folder, LinkFile, r => (string?)r["questionnaireId"] == sc.QA, r => r["patientId"] = sc.P2);
                 Edit(folder, ConfirmationFile, r => (string?)r["questionnaireId"] == sc.QA, r => r["patientId"] = sc.P2);
-                // questionnaire-intake.md 11節の表は「結び付けの患者が受付の患者と同じ（同じスキーマの外部キーが拒む）」で符号を reference.patient_mismatch（案）とし、
-                // tenant-export.md 24節はアプリの確かめを置かず DB の外部キーに任せた。今の実装は複合の外部キー fk_questionnaire_link_encounter（受付と患者の組）で拒む。
-                // どちらで拒んでも取り違えは入らないので両方を受け、どちらだったかは PR 本文に書いた（アプリの確かめを足すなら符号を1つに絞る）
-                rules = ["reference.patient_mismatch", "fk_questionnaire_link_encounter"];
+                // questionnaire-intake.md 11節・tenant-export.md 24節：結び付けの患者が受付の患者と違えば、アプリが何かを書く前に reference.patient_mismatch で拒む
+                // （DB の複合の外部キー fk_questionnaire_link_encounter も拒むが、それに任せない。PR #933 のコードレビュー M1 で符号を1つに絞った）
+                rules = ["reference.patient_mismatch"];
                 break;
             case "q-d":
                 // qA の最後の変更（8：img3 の取り除き）を 9 にし、中身の行も 9 を指す（8 が抜ける）

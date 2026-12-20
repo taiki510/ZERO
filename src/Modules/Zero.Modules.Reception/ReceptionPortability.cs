@@ -710,7 +710,7 @@ internal sealed partial class ReceptionPortableSection(
         await InsertInsuranceAsync(insurance, cancellationToken);
 
         // 問診（#546）。受付と状態を入れた後（結び付けが受付と患者の組を外部キーで指し、取り消した受付を状態で数えるため）
-        await ImportQuestionnairesAsync(reader, cancellationToken);
+        await ImportQuestionnairesAsync(reader, encounters, cancellationToken);
     }
 
     private sealed record InsuranceRows(List<PortableRow> Selections, List<PortableRow> Members, List<PortableRow> Checks);

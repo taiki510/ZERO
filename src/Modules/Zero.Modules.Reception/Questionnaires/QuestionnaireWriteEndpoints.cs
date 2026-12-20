@@ -251,6 +251,14 @@ internal static class QuestionnaireWriteEndpoints
             return await d.EncounterCancelledAsync();
         }
 
+        // 確かめた後の直し（16節の9の1。6.4 の5）：今の結び付けに確かめがある問診への入力は、直した理由（1〜200文字）を求める。受付と状態の行をロックした下で数えるので、
+        // 確かめと入力が同時に来ても、確かめの後の入力が理由なしで通ることはない。結び付け直した後は今の結び付けに確かめがないので、理由は要らない
+        if (correctionReason is null
+            && await d.Store.ScalarAsync<long>(new NpgsqlCommand("SELECT count(*) FROM reception.questionnaire_confirmation WHERE link_id = @l"), ct, ("l", locked.Link!.Id)) > 0)
+        {
+            return await d.RefuseAsync(StatusCodes.Status400BadRequest, "correction-reason-required", "確認済みの問診を直すときは、直した理由を入れてください");
+        }
+
         // 入力の確かめ（6.4 の4）：項目が有効（今の版にある項目は無効の後も持ち越せる）、同じ項目が2回ない、答えの形が項目の形と合う、長さ・制御文字
         var items = await d.Store.RowsAsync(new NpgsqlCommand("SELECT id, kind, name, active FROM reception.questionnaire_item"), x => (Id: x.GetGuid(0), Kind: x.GetString(1), Name: x.GetString(2), Active: x.GetBoolean(3)), ct);
         var carried = await d.Store.RowsAsync(new NpgsqlCommand("""
@@ -277,8 +285,7 @@ internal static class QuestionnaireWriteEndpoints
             return await d.RefuseAsync(StatusCodes.Status400BadRequest, "questionnaire-entry-empty", "自由記述か答えを入れてください");
         }
 
-        // 直した理由（16節の9の1）は、送られたときに版に持つ。確かめた後の直しで必須にすることは、受入テスト（QI-08・QI-11・QI-21 が理由なしで
-        // 確かめの後に直す）と食い違うので、テスト担当が試験を合わせるまで任意にしている（PR 本文と最終報告に書いた）。
+        // 直した理由（16節の9の1）は版に持つ。確かめの前の直しでも、送られたら残す（任意）
         var next = locked.ChangeNumber + 1;
         var versionNumber = (await d.Store.ScalarAsync<int?>(new NpgsqlCommand("SELECT max(version_number) FROM reception.questionnaire_entry_version WHERE questionnaire_id = @q"), ct, ("q", questionnaireId)) ?? 0) + 1;
         var versionId = Guid.CreateVersion7();
@@ -431,14 +438,24 @@ internal static class QuestionnaireWriteEndpoints
         }
 
         var me = d.Me;
-        var removed = await d.Store.RowsAsync(new NpgsqlCommand("SELECT removed_by, request_id, change_number FROM reception.questionnaire_image_removal WHERE image_id = @i"),
-            x => (By: x.GetGuid(0), Request: x.GetGuid(1), Change: x.GetInt32(2)), ct, ("i", imageId));
+        var removed = await d.Store.RowsAsync(new NpgsqlCommand("""
+            SELECT removed_by, request_id, change_number, reason_kind, reason, disposition FROM reception.questionnaire_image_removal WHERE image_id = @i
+            """), x => (By: x.GetGuid(0), Request: x.GetGuid(1), Change: x.GetInt32(2), Kind: x.GetString(3), Reason: x.IsDBNull(4) ? null : x.GetString(4),
+                Disposition: x.IsDBNull(5) ? null : x.GetString(5)), ct, ("i", imageId));
         if (removed.Count > 0)
         {
             if (removed[0].By == me && removed[0].Request == requestId)
             {
+                // 送り直しは、中身（理由の種類・文・扱い・番号）が1回目と同じときだけ 200。違えば 409 request-id-reused で何も書かない（6.6。取消の送り直し 6.7 の3 と同じ形）。
+                // 理由を選び直した送り直しが、前の理由のまま成功に見えないため（PR #933 の臨床安全 M2）
+                var r0 = removed[0];
+                if (r0.Kind != reasonKind || r0.Reason != reason || r0.Disposition != disposition || r0.Change != expected + 1)
+                {
+                    return await d.RequestIdReusedAsync();
+                }
+
                 await d.Store.UnitOfWork.CommitAsync(ct);
-                return Results.Ok(new Dictionary<string, object?> { ["changeNumber"] = removed[0].Change });
+                return Results.Ok(new Dictionary<string, object?> { ["changeNumber"] = r0.Change });
             }
 
             return await d.RefuseAsync(StatusCodes.Status409Conflict, "questionnaire-image-removed", "この画像は既に取り除かれています");

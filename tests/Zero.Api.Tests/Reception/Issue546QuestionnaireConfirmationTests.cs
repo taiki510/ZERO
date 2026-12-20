@@ -112,7 +112,7 @@ public sealed class Issue546QuestionnaireConfirmationTests : Issue546Questionnai
         var (_, n) = await EntryOkAsync(w.Nurse, q, p, 1, "架空の自由記述", Answer(w.Item["allergies"], "yes", "架空の薬A"));
         (_, n) = await AttachOkAsync(w.Clerk, q, p, n);
         await ConfirmOkAsync(w.Physician, q, p, n);
-        (var version2, _) = await EntryOkAsync(w.Clerk, q, p, n, "架空の自由記述（直し）", Answer(w.Item["allergies"], "no"));
+        (var version2, _) = await CorrectOkAsync(w.Clerk, q, p, n, "架空の自由記述（直し）", Answer(w.Item["allergies"], "no"));
         Assert.Equal(2, version2);
         var c = await ConfirmationAsync(w.Clerk, p);
         Assert.Equal("changed-after-confirmation", (string?)c["state"]);
@@ -162,7 +162,7 @@ public sealed class Issue546QuestionnaireConfirmationTests : Issue546Questionnai
 
         // A が書き写しを直して確かめ直す
         var (p, q, _, n) = await ConfirmedByAAsync(w);
-        (_, n) = await EntryOkAsync(w.Nurse, q, p, n, null, Answer(w.Item["chief_complaint"], text: "架空の主訴（直し）"));
+        (_, n) = await CorrectOkAsync(w.Nurse, q, p, n, null, Answer(w.Item["chief_complaint"], text: "架空の主訴（直し）"));
         await ConfirmOkAsync(w.Nurse, q, p, n);
         Assert.True((bool?)(await ConfirmationAsync(w.Clerk, p))["confirmedByAlsoChanged"], "A が直して確かめ直したのに false");
 
@@ -189,7 +189,7 @@ public sealed class Issue546QuestionnaireConfirmationTests : Issue546Questionnai
 
         // B が直して、A が確かめ直す
         var (p, q, _, n) = await ConfirmedByAAsync(w);
-        (_, n) = await EntryOkAsync(nurseB, q, p, n, null, Answer(w.Item["chief_complaint"], text: "架空の主訴（直し）"));
+        (_, n) = await CorrectOkAsync(nurseB, q, p, n, null, Answer(w.Item["chief_complaint"], text: "架空の主訴（直し）"));
         await ConfirmOkAsync(w.Nurse, q, p, n);
         Assert.False((bool?)(await ConfirmationAsync(w.Clerk, p))["confirmedByAlsoChanged"] ?? true, "B の直しを A の変更に数えた");
 
@@ -277,7 +277,7 @@ public sealed class Issue546QuestionnaireConfirmationTests : Issue546Questionnai
         var q = await CreateQOkAsync(w.Clerk, p);
         var (_, n) = await EntryOkAsync(w.Clerk, q, p, 1, null, Answer(w.Item["allergies"], "yes", "架空の薬A"));
         await ConfirmOkAsync(w.Nurse, q, p, n);
-        (_, n) = await EntryOkAsync(w.Clerk, q, p, n, null, Answer(w.Item["allergies"], "no"), Answer(w.Item["current_medications"], "yes", "架空の薬B"));
+        (_, n) = await CorrectOkAsync(w.Clerk, q, p, n, null, Answer(w.Item["allergies"], "no"), Answer(w.Item["current_medications"], "yes", "架空の薬B"));
         var (read, _) = await ReadOkAsync(w.Physician, p);
         var c = read["questionnaire"]!["confirmation"]!;
         Assert.Equal(["allergies", "current_medications"], c["confirmedStandardAnswers"]!.AsArray().Select(a => (string?)a!["standardKind"]));
@@ -358,7 +358,7 @@ public sealed class Issue546QuestionnaireConfirmationTests : Issue546Questionnai
         Assert.Equal("entry_saved", (string?)(await QuestionnaireAsync(w.Clerk, p))["lastChangeKind"]);
         await ConfirmOkAsync(w.Physician, q, p, n); // 確かめ（番号 3）
         (_, n) = await AttachOkAsync(w.Clerk, q, p, n, Issue546ImageSamples.Png()); // 4 image_attached
-        (_, n) = await EntryOkAsync(w.Clerk, q, p, n, null, Answer(w.Item["chief_complaint"], text: "架空の主訴")); // 5 entry_saved（版2）
+        (_, n) = await CorrectOkAsync(w.Clerk, q, p, n, null, Answer(w.Item["chief_complaint"], text: "架空の主訴")); // 5 entry_saved（版2。確かめの後なので理由つき）
         n = await RemoveOkAsync(w.Clerk, q, image1, p, n, "unreadable"); // 6 image_removed
         Assert.Equal("image_removed", (string?)(await QuestionnaireAsync(w.Clerk, p))["lastChangeKind"]);
         n = await TransferOkAsync(w.Clerk, q, p, n, misfiled[0]); // 7 image_transferred（DB は image_attached）

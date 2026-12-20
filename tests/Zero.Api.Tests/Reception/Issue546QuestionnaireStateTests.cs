@@ -44,8 +44,18 @@ public sealed class Issue546QuestionnaireStateTests : Issue546QuestionnaireTestB
         Assert.Contains(w.NurseStaff.StaffId.ToString(), c["confirmedBy"]!.ToJsonString(), StringComparison.OrdinalIgnoreCase);
         Assert.Equal(1L, await AuditAsync(w.Tenant, "questionnaire.confirmed", w.P1.PatientId));
 
-        // 入力の直し → changed-after-confirmation、確かめ直し → confirmed、画像の追加 → changed、確かめ直し、取り除き → changed
-        (_, n) = await EntryOkAsync(w.Clerk, q, w.P1, n, null, Answer(w.Item["chief_complaint"], text: "架空の咳と熱"));
+        // 確かめた後の直しに理由がなければ 400 correction-reason-required で何も書かない（6.4 の5・16節の9の1。PR #933 の臨床安全 M1）
+        var unchanged = await FingerprintAsync(w.Tenant);
+        await AssertProblemAsync(await EntryAsync(w.Clerk, q, w.P1.PatientId, w.P1.EncounterId, n, null, [Answer(w.Item["chief_complaint"], text: "架空の咳と熱")]),
+            HttpStatusCode.BadRequest, "correction-reason-required");
+        Assert.Equal(unchanged, await FingerprintAsync(w.Tenant));
+        Assert.Equal(n, await ChangeNumberAsync(q));
+        Assert.Equal("confirmed", await StateOfAsync(w.Physician, w.P1));
+
+        // 入力の直し（理由つき） → changed-after-confirmation、確かめ直し → confirmed、画像の追加 → changed、確かめ直し、取り除き → changed
+        (_, n) = await CorrectOkAsync(w.Clerk, q, w.P1, n, null, Answer(w.Item["chief_complaint"], text: "架空の咳と熱"));
+        Assert.Equal(CorrectionReason, (string)(await ScalarAdminAsync(
+            "SELECT correction_reason FROM reception.questionnaire_entry_version WHERE questionnaire_id = @q AND change_number = @n", ("q", Guid.Parse(q)), ("n", n)))!);
         Assert.Equal("changed-after-confirmation", await StateOfAsync(w.Physician, w.P1));
         Assert.Equal(HttpStatusCode.Created, (await ConfirmAsync(w.Nurse, q, w.P1.PatientId, w.P1.EncounterId, n)).StatusCode);
         (_, n) = await AttachOkAsync(w.Clerk, q, w.P1, n, Issue546ImageSamples.Png());
@@ -70,6 +80,51 @@ public sealed class Issue546QuestionnaireStateTests : Issue546QuestionnaireTestB
         foreach (var by in new[] { w.S.ClerkStaffId, w.S.PhysicianStaff.StaffId })
             professions.Add((string)(await ScalarAdminAsync("SELECT confirmed_profession FROM reception.questionnaire_confirmation WHERE questionnaire_id = @q AND confirmed_by = @b", ("q", Guid.Parse(q)), ("b", by)))!);
         Assert.Equal(["clerk", "physician"], professions);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-102-4")]
+    [Trait("Req", "REQ-102-6")]
+    public async Task QI08_a_correction_reason_is_required_only_while_the_current_link_has_a_confirmation_and_not_after_relinking()
+    {
+        var w = await WorldAsync();
+        var q = await CreateQOkAsync(w.Clerk, w.P1);
+
+        // 確かめの前の直しは理由なしで通る（書き写しの途中の直し。6.4 の5）
+        var (_, n) = await EntryOkAsync(w.Clerk, q, w.P1, 1, null, Answer(w.Item["allergies"], presence: "yes", text: "架空の薬D"));
+        (_, n) = await EntryOkAsync(w.Clerk, q, w.P1, n, null, Answer(w.Item["allergies"], presence: "yes", text: "架空の薬E"));
+        Assert.Equal(HttpStatusCode.Created, (await ConfirmAsync(w.Nurse, q, w.P1.PatientId, w.P1.EncounterId, n)).StatusCode);
+
+        // 確かめた後：理由なし・空白だけ・長すぎる理由は 400 で、版も変更も増えない
+        var unchanged = await FingerprintAsync(w.Tenant);
+        foreach (var reason in new string?[] { null, "　 ", new string('あ', 201) })
+        {
+            await AssertProblemAsync(await EntryAsync(w.Clerk, q, w.P1.PatientId, w.P1.EncounterId, n, null, [Answer(w.Item["allergies"], presence: "no")], correctionReason: reason),
+                HttpStatusCode.BadRequest, "correction-reason-required");
+        }
+
+        Assert.Equal(unchanged, await FingerprintAsync(w.Tenant));
+        Assert.Equal("confirmed", await StateOfAsync(w.Physician, w.P1));
+
+        // 理由つきなら通り、理由が版に残り、履歴にも出る
+        (_, n) = await CorrectOkAsync(w.Clerk, q, w.P1, n, null, Answer(w.Item["allergies"], presence: "no"));
+        var history = (await JsonOf(await HistoryAsync(w.Physician, q, w.P1.PatientId, w.P1.EncounterId)))!;
+        Assert.Equal(CorrectionReason, (string?)history["entries"]!.AsArray()[^1]!["correctionReason"]);
+        Assert.Null(history["entries"]!.AsArray()[0]!["correctionReason"]);
+
+        // 取り消して P2 の受付に結び付け直すと、今の結び付けに確かめがないので、理由なしで通る（確かめは unconfirmed から始まる。6.7 の3）
+        n = await UnlinkOkAsync(w.Clerk, q, w.P1, n);
+        n = await RelinkOkAsync(w.Clerk, w.P2, q, n);
+        Assert.Equal("unconfirmed", await StateOfAsync(w.Physician, w.P2));
+        (_, n) = await EntryOkAsync(w.Clerk, q, w.P2, n, null, Answer(w.Item["allergies"], presence: "unknown"));
+        Assert.Null(await ScalarAdminAsync(
+            "SELECT correction_reason FROM reception.questionnaire_entry_version WHERE questionnaire_id = @q AND change_number = @n", ("q", Guid.Parse(q)), ("n", n)));
+
+        // 結び付け直した先で確かめると、また理由が要る
+        Assert.Equal(HttpStatusCode.Created, (await ConfirmAsync(w.Nurse, q, w.P2.PatientId, w.P2.EncounterId, n)).StatusCode);
+        await AssertProblemAsync(await EntryAsync(w.Clerk, q, w.P2.PatientId, w.P2.EncounterId, n, null, [Answer(w.Item["allergies"], presence: "no")]),
+            HttpStatusCode.BadRequest, "correction-reason-required");
+        Assert.Equal(n, await ChangeNumberAsync(q));
     }
 
     // ---- QI-09：1つの受付に問診は1つ・受付の取消 ----
@@ -154,6 +209,17 @@ public sealed class Issue546QuestionnaireStateTests : Issue546QuestionnaireTestB
         var removeId = Guid.NewGuid();
         Assert.Equal(HttpStatusCode.Created, (await RemoveAsync(w.Clerk, q, image, w.P1.PatientId, w.P1.EncounterId, n, "unreadable", requestId: removeId)).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await RemoveAsync(w.Clerk, q, image, w.P1.PatientId, w.P1.EncounterId, n, "unreadable", requestId: removeId)).StatusCode);
+        // 同じ requestId で中身を変えた取り除きの送り直し（理由の種類を unreadable から wrong_patient に選び直す、理由の文を足す、番号を変える）は
+        // 409 request-id-reused で何も書かない。取り除きの行は unreadable のまま1つ（6.6。PR #933 の臨床安全 M2。前の理由のまま成功に見せない）
+        await AssertProblemAsync(await RemoveAsync(w.Clerk, q, image, w.P1.PatientId, w.P1.EncounterId, n, "wrong_patient", disposition: "awaiting_transfer", requestId: removeId),
+            HttpStatusCode.Conflict, "request-id-reused");
+        await AssertProblemAsync(await RemoveAsync(w.Clerk, q, image, w.P1.PatientId, w.P1.EncounterId, n, "other", reason: "架空の選び直した理由", requestId: removeId),
+            HttpStatusCode.Conflict, "request-id-reused");
+        await AssertProblemAsync(await RemoveAsync(w.Clerk, q, image, w.P1.PatientId, w.P1.EncounterId, n + 1, "unreadable", requestId: removeId),
+            HttpStatusCode.Conflict, "request-id-reused");
+        Assert.Equal("unreadable", (string)(await ScalarAdminAsync("SELECT reason_kind FROM reception.questionnaire_image_removal WHERE image_id = @i", ("i", Guid.Parse(image))))!);
+        Assert.Equal(0L, await CountAdminAsync("SELECT count(*) FROM reception.questionnaire_image_removal WHERE image_id = @i AND disposition IS NOT NULL", ("i", Guid.Parse(image))));
+        Assert.Equal(n + 1, await ChangeNumberAsync(q));
         await AssertProblemAsync(await RemoveAsync(w.Clerk, q, image, w.P1.PatientId, w.P1.EncounterId, n + 1, "duplicate"), HttpStatusCode.Conflict, "questionnaire-image-removed");
         Assert.Equal(1L, await CountAdminAsync("SELECT count(*) FROM reception.questionnaire_image_removal WHERE questionnaire_id = @q", ("q", Guid.Parse(q))));
     }
@@ -280,7 +346,7 @@ public sealed class Issue546QuestionnaireStateTests : Issue546QuestionnaireTestB
         var (_, n) = await EntryOkAsync(w.Clerk, q, w.P1, 1, null,
             Answer(w.Item["allergies"], presence: "yes", text: "架空の薬B"), Answer(w.Item["current_medications"], presence: "yes", text: "架空の薬C"));
         Assert.Equal(HttpStatusCode.Created, (await ConfirmAsync(w.Nurse, q, w.P1.PatientId, w.P1.EncounterId, n)).StatusCode);
-        (_, n) = await EntryOkAsync(w.Clerk, q, w.P1, n, null, Answer(w.Item["allergies"], presence: "no"));
+        (_, n) = await CorrectOkAsync(w.Clerk, q, w.P1, n, null, Answer(w.Item["allergies"], presence: "no"));
         Assert.Equal(before, await CountAdminAsync(ledgers, ("t", w.Tenant.Id)));
         var (read, _) = await ReadOkAsync(w.Physician, w.P1);
         Assert.Equal("patient-reported", (string)read["questionnaire"]!["provenance"]!);
