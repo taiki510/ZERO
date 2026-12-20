@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
+using Zero.Modules.Reception;
 
 namespace Zero.Modules.Records;
 
@@ -143,6 +144,83 @@ internal sealed class NutritionRecordStore(RecordsDbContext db, IUnitOfWork unit
             result[request] = new NutritionRequestRecordSummary(
                 live.Count > 0, finalized.Count > 0, openDrafts,
                 finalized.OrderBy(f => f.FirstFinalizedAt).Select(f => f.Item).ToList(), live);
+        }
+
+        return result;
+    }
+
+    public async Task<EncounterNutritionRecordsForBilling> ListForBillingAsync(EncounterId encounter, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        EncounterId? key = encounter;
+        var rows = await db.Records.AsNoTracking()
+            .Where(r => r.RecordType == RecordCodes.NutritionGuidance && r.EncounterId == key)
+            .Select(r => new { r.Id, r.PatientId, r.EncounterId, r.NutritionRequestId, r.CreatedAt })
+            .ToListAsync(cancellationToken);
+        var recordIds = rows.Select(r => r.Id).ToList();
+        var versions = await db.Versions.AsNoTracking().Where(v => recordIds.Contains(v.RecordId))
+            .Select(v => new { v.Id, v.RecordId, v.VersionNumber, v.ClinicalAt, v.GuidanceMinutes, v.GuidanceForm, v.Author })
+            .ToListAsync(cancellationToken);
+        var voided = (await db.Voidings.AsNoTracking().Where(x => recordIds.Contains(x.RecordId)).Select(x => x.RecordId).ToListAsync(cancellationToken)).ToHashSet();
+        var drafts = await records.LiveDrafts.Where(d => recordIds.Contains(d.RecordId)).Select(d => new { d.RecordId, d.Author }).ToListAsync(cancellationToken);
+
+        var finalized = new List<(FinalizedNutritionRecordForBilling Item, DateTimeOffset CreatedAt)>();
+        foreach (var r in rows.Where(r => !voided.Contains(r.Id)))
+        {
+            if (versions.Where(v => v.RecordId == r.Id).MaxBy(v => v.VersionNumber) is not { } latest)
+            {
+                continue; // 確定した版がない（下書きだけの）記録は送らない
+            }
+
+            // 栄養指導の確定した版は時間・形を持つ（records.record_version の CHECK）。読めなければ不具合として止める（値は文言に入れない）。
+            if (latest.GuidanceMinutes is not short minutes || !GuidanceFormCodes.TryParse(latest.GuidanceForm, out var form))
+            {
+                throw new InvalidOperationException("栄養指導の記録の確定した版に時間・形がありません。");
+            }
+
+            finalized.Add((new FinalizedNutritionRecordForBilling(r.Id, latest.Id, latest.VersionNumber, r.PatientId, r.EncounterId!.Value, latest.ClinicalAt, minutes, form,
+                r.NutritionRequestId, latest.Author), r.CreatedAt));
+        }
+
+        return new EncounterNutritionRecordsForBilling(
+            finalized.OrderBy(f => f.Item.ClinicalAt).ThenBy(f => f.CreatedAt).ThenBy(f => f.Item.RecordId.Value).Select(f => f.Item).ToList(),
+            drafts.Count, drafts.Select(d => d.Author).Distinct().ToList());
+    }
+
+    public async Task<IReadOnlyDictionary<EncounterId, EncounterNutritionRecordFacts>> GetEncounterFactsManyAsync(
+        IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(encounters);
+        var result = encounters.Distinct().ToDictionary(e => e, _ => EncounterNutritionRecordFacts.None);
+        if (result.Count == 0)
+        {
+            return result;
+        }
+
+        await unitOfWork.BeginAsync(cancellationToken);
+        var keys = result.Keys.Select(e => (EncounterId?)e).ToList();
+        var rows = await db.Records.AsNoTracking()
+            .Where(r => r.RecordType == RecordCodes.NutritionGuidance && keys.Contains(r.EncounterId))
+            .Select(r => new { r.Id, r.EncounterId })
+            .ToListAsync(cancellationToken);
+        var recordIds = rows.Select(r => r.Id).ToList();
+        var versions = await db.Versions.AsNoTracking().Where(v => recordIds.Contains(v.RecordId))
+            .Select(v => new { v.Id, v.RecordId, v.VersionNumber, v.FinalizedAt }).ToListAsync(cancellationToken);
+        var voidings = await db.Voidings.AsNoTracking().Where(x => recordIds.Contains(x.RecordId)).Select(x => new { x.RecordId, x.VoidedAt }).ToListAsync(cancellationToken);
+        foreach (var group in rows.GroupBy(r => r.EncounterId!.Value))
+        {
+            if (!result.ContainsKey(group.Key))
+            {
+                throw new InvalidOperationException("栄養指導の記録の読みが、頼んでいない受付の行を返しました。");
+            }
+
+            var ids = group.Select(r => r.Id).ToHashSet();
+            var voidedIds = voidings.Where(x => ids.Contains(x.RecordId)).Select(x => x.RecordId).ToHashSet();
+            var current = versions.Where(v => ids.Contains(v.RecordId) && !voidedIds.Contains(v.RecordId)).GroupBy(v => v.RecordId)
+                .Select(g => g.MaxBy(v => v.VersionNumber)!.Id).ToHashSet();
+            var last = versions.Where(v => ids.Contains(v.RecordId)).Select(v => (DateTimeOffset?)v.FinalizedAt)
+                .Concat(voidings.Where(x => ids.Contains(x.RecordId)).Select(x => (DateTimeOffset?)x.VoidedAt)).Max();
+            result[group.Key] = new EncounterNutritionRecordFacts(current, voidedIds, last);
         }
 
         return result;

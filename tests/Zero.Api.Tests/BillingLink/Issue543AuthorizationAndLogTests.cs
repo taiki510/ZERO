@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.BillingLink;
 public sealed class Issue543AuthorizationAndLogTests : Issue543Base
 {
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701")]
     [InlineData(Role.Physician, true)]
     [InlineData(Role.Nurse, true)]
@@ -46,7 +45,6 @@ public sealed class Issue543AuthorizationAndLogTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701")]
     [Trait("Hazard", "HZ-531")]
     public async Task LN10_the_clerk_preview_shows_lab_names_and_the_nutrition_facts_but_no_nutrition_record_content()
@@ -61,7 +59,6 @@ public sealed class Issue543AuthorizationAndLogTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-6")]
     [Trait("Hazard", "HZ-531")]
     public async Task LN10_logs_and_audit_carry_neither_lab_names_claim_codes_nor_nutrition_record_ids()

@@ -23,7 +23,6 @@ public sealed class Issue543NutritionSendTests : Issue543Base
     // ======================= LN-04 =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Req", "REQ-505-1")]
     [Trait("Req", "CASE-01-R9")]
@@ -85,7 +84,6 @@ public sealed class Issue543NutritionSendTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Req", "REQ-701")]
     [Trait("Hazard", "HZ-519")]
@@ -110,7 +108,6 @@ public sealed class Issue543NutritionSendTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN04_a_request_without_a_record_is_not_sent_does_not_stop_the_send_and_is_counted_in_nutritionRequestsAwaitingRecord()
@@ -131,7 +128,6 @@ public sealed class Issue543NutritionSendTests : Issue543Base
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     [InlineData(ZeroOwner)]
@@ -153,7 +149,6 @@ public sealed class Issue543NutritionSendTests : Issue543Base
     // ======================= LN-05 =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     [Trait("Hazard", "HZ-531")]
@@ -214,7 +209,6 @@ public sealed class Issue543NutritionSendTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN05_a_lab_order_draft_made_after_reverting_the_encounter_is_409_open_order_drafts_and_nothing_is_written()
@@ -242,7 +236,6 @@ public sealed class Issue543NutritionSendTests : Issue543Base
     // ======================= LN-14 =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-519")]
     public async Task LN14_a_nutrition_only_encounter_without_a_physician_record_is_still_409_no_finalized_record_and_the_dietitians_finalize_does_not_move_the_encounter()

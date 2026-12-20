@@ -18,7 +18,6 @@ public sealed class Issue543OrderPropertyTests : Issue543Base
     private static readonly string[] Codes = [Hba1c, Fpg, RandomGlucose, Hdl, Tg, Creatinine, UricAcid, UrineAlbumin];
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-2")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]

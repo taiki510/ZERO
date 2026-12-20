@@ -26,7 +26,8 @@ internal sealed class BillingOperations(
     SubmissionLedger ledger, AdapterInvoker invoker, IEncounterProgress progress, IEncounterDirectory encounters, IEncounterRecordFacts facts,
     IPatientDirectory patients, IStaffDirectory staff, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant,
     BillingLinkOptions options, BillingLinkSettingStore settings, EncounterLedgerReader snapshots, BillingActorContext actors, ILogger<BillingOperations> logger,
-    Zero.Modules.Orders.IEncounterPrescriptionFacts prescriptionFacts, Zero.Modules.Orders.IEncounterDiseasesForBilling diseases)
+    Zero.Modules.Orders.IEncounterPrescriptionFacts prescriptionFacts, Zero.Modules.Orders.IEncounterDiseasesForBilling diseases,
+    Zero.Modules.Orders.IEncounterLabOrdersForBilling labOrders, Zero.Modules.Records.INutritionRecordFacts nutritionFacts)
 {
     private StaffId Staff => user.StaffId ?? throw new InvalidOperationException("職員でない利用者が会計連携の操作を呼びました。");
 
@@ -695,7 +696,11 @@ internal sealed class BillingOperations(
         if (snapshot.LatestMedicalData is { } md && snapshot.DeletionStatus(md) == Outcomes.Deleted)
         {
             var facts = await prescriptionFacts.GetAsync(encounterId, ct);
-            resendRequired = !EncounterLedger.NothingToResend(md, facts, (await diseases.ListAsync(encounterId, ct)).Count, diseaseCancellations);
+            // 検査・栄養指導も同じ判定に入れる（billing-medical-data.md 12.8。削除の確かめ・「直した」の確かめと同じ1つの判定）。
+            var labs = (await labOrders.GetFactsManyAsync([encounterId], ct)).GetValueOrDefault(encounterId) ?? Zero.Modules.Orders.EncounterLabOrderFacts.None;
+            var nutrition = (await nutritionFacts.GetEncounterFactsManyAsync([encounterId], ct)).GetValueOrDefault(encounterId)
+                ?? Zero.Modules.Records.EncounterNutritionRecordFacts.None;
+            resendRequired = !EncounterLedger.NothingToResend(md, facts, (await diseases.ListAsync(encounterId, ct)).Count, diseaseCancellations, labs, nutrition);
         }
 
         // 送った後に取消した病名の数（diseases.md 15.7 の4。名前・理由は返さない）。

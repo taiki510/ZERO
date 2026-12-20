@@ -72,7 +72,6 @@ public sealed class Issue543ExportTests : Issue543Base, IAsyncLifetime
     // ======================= 往復 =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     [Trait("Hazard", "HZ-106")]
@@ -103,7 +102,6 @@ public sealed class Issue543ExportTests : Issue543Base, IAsyncLifetime
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN12_a_tenant_with_a_legacy_medical_data_row_with_null_counts_exports_without_legacy_submission_present_and_comes_back_with_null_counts()
@@ -132,7 +130,6 @@ public sealed class Issue543ExportTests : Issue543Base, IAsyncLifetime
     // ======================= 細工 =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     [Trait("Hazard", "HZ-111")]

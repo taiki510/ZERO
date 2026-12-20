@@ -35,7 +35,6 @@ public sealed class Issue543PatientIsolationTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task LN15_the_send_preview_and_mock_of_p1_carry_nothing_of_a_same_name_same_birthdate_patient_p2_or_of_another_tenant()
@@ -70,7 +69,6 @@ public sealed class Issue543PatientIsolationTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     [Trait("Hazard", "HZ-531")]
@@ -88,7 +86,6 @@ public sealed class Issue543PatientIsolationTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-2")]
     [Trait("Hazard", "HZ-106")]
     [Trait("Hazard", "HZ-111")]
@@ -120,7 +117,6 @@ public sealed class Issue543DueFromEarlierSwapTests : Issue543Base
     protected override bool WrapDueFromEarlier => true;
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task LN15_when_due_from_earlier_returns_another_patients_order_the_send_and_preview_are_500_and_nothing_is_written()

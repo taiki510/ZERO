@@ -29,6 +29,7 @@ public static class RecordsPortability
     public static IServiceCollection AddRecordsPortability(this IServiceCollection services)
     {
         services.AddScoped<ITenantPortableSection, RecordsPortableSection>();
+        services.AddScoped<IPortableRecordVersionCheck, PortableRecordVersionCheck>(); // 会計連携の栄養指導の明細の確かめ（billing-medical-data.md 12.10。#543）
         services.AddScoped<IPortableNutritionRecordLinks, PortableNutritionRecordLinks>(); // 依頼の側（Orders）の取り込みが確かめる（nutrition-records.md 10節の (A)）
         return services;
     }

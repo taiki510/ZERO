@@ -110,6 +110,8 @@ public static class OrdersModule
         // 受付の指示の状態の口は1つだけ登録できるので、処方の印（#540、prescriptions.md 15.4）と「本日の検査あり」（6.6節）をまとめて返す。
         services.AddScoped<IEncounterOrderStateSource, OrderStatesOfEncounter>();
         services.AddScoped<IPatientTimelineSource, LabOrderTimelineSource>();
+        // 会計連携が読む当日の検査・前の受付の検査・記録のない栄養指導の依頼の数（#543、billing-medical-data.md 12.5）。
+        services.AddScoped<IEncounterLabOrdersForBilling, LabOrdersForBilling>();
         // 検査結果の取り込みと照合（#533、docs/specs/lab-results-import.md）。
         services.AddScoped<LabResultStore>();
         services.AddScoped<IPatientTimelineSource, LabReportTimelineSource>(); // 検査結果（#534、lab-results-review.md 6.8）
@@ -393,11 +395,18 @@ public static class OrdersModule
                 throw new InvalidOperationException("検査のマスタの符号が ZL と4桁の数字ではありません。");
             }
 
+            // 請求用コード（9桁。billing-medical-data.md 12.4、#543）。ない版（2026.12.1）は NULL。書式は値の型で確かめる（DB の CHECK も拒む）。
+            var claimText = (string?)item["claimCode"];
+            if (claimText is not null && !LabTestClaimCode.TryParse(claimText, out _))
+            {
+                throw new InvalidOperationException("検査のマスタの請求用コードが9桁の数字ではありません。");
+            }
+
             await exec("""
-                INSERT INTO orders.lab_test (tenant_id, release_id, release_kind, code, name, name_kana, specimen, available)
-                VALUES (@t, @r, 'lab', @c, @n, @k, @sp, @av)
+                INSERT INTO orders.lab_test (tenant_id, release_id, release_kind, code, name, name_kana, specimen, available, claim_code)
+                VALUES (@t, @r, 'lab', @c, @n, @k, @sp, @av, @claim)
                 """, [("t", tenant.Value), ("r", releaseId), ("c", code.Value), ("n", (string)item["name"]!), ("k", (string)item["nameKana"]!),
-                ("sp", (string)item["specimen"]!), ("av", (bool)item["available"]!)]);
+                ("sp", (string)item["specimen"]!), ("av", (bool)item["available"]!), ("claim", claimText)]);
         }
     }
 

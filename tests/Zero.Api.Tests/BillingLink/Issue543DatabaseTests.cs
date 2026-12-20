@@ -29,7 +29,6 @@ public sealed class Issue543DatabaseTests : Issue543Base
         string.Join("\n", results.Where(x => x.Expected != x.Actual).Select(x => $"{x.Case}：期待 {x.Expected ?? "通る"}、実際 {x.Actual ?? "通った"}"));
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN09_the_lab_item_table_rejects_rows_outside_its_checks_null_values_a_visit_submission_and_a_duplicate_version_row()
@@ -73,7 +72,6 @@ public sealed class Issue543DatabaseTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN09_the_nutrition_item_table_rejects_rows_outside_its_checks_null_values_a_visit_submission_and_a_second_row_of_the_same_record()
@@ -113,7 +111,6 @@ public sealed class Issue543DatabaseTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN09_the_submission_counts_must_be_both_null_or_both_set_non_negative_only_on_medical_data_and_items_of_some_kind_are_required()
@@ -152,7 +149,6 @@ public sealed class Issue543DatabaseTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN09_the_manual_resolution_copies_allow_no_null_element_and_only_belong_to_fixed_at_receipt()
@@ -183,7 +179,6 @@ public sealed class Issue543DatabaseTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
     public async Task LN09_the_app_role_can_only_select_and_insert_on_the_item_tables_and_they_are_isolated_by_tenant()
@@ -205,7 +200,6 @@ public sealed class Issue543DatabaseTests : Issue543Base
     // ======================= アプリが書く行の件数（R1・R2） =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Req", "REQ-505-2")]
     [Trait("Hazard", "HZ-111")]

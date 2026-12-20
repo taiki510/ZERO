@@ -16,7 +16,6 @@ public sealed class Issue543LabSendTests : Issue543Base
     // ======================= LN-01 =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Req", "CASE-01-R9")]
     [Trait("Hazard", "HZ-111")]
@@ -64,7 +63,6 @@ public sealed class Issue543LabSendTests : Issue543Base
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     [InlineData(ZeroOwner)]
@@ -86,7 +84,6 @@ public sealed class Issue543LabSendTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN01_an_encounter_whose_only_lab_order_is_next_visit_and_has_no_other_item_is_still_409_medical_data_empty_and_nothing_is_written()
@@ -102,7 +99,6 @@ public sealed class Issue543LabSendTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-8")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN01_the_preview_shows_the_same_day_labs_to_be_sent_with_name_claim_code_and_destination_and_not_the_next_visit_one_and_writes_and_asks_nothing()
@@ -129,7 +125,6 @@ public sealed class Issue543LabSendTests : Issue543Base
     // ======================= LN-02 =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN02_next_visit_and_date_orders_from_an_earlier_encounter_that_fall_on_this_encounter_are_not_sent_and_are_listed_in_labsNotSent()
@@ -159,7 +154,6 @@ public sealed class Issue543LabSendTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Req", "REQ-505-1")]
     [Trait("Hazard", "HZ-111")]
@@ -188,7 +182,6 @@ public sealed class Issue543LabSendTests : Issue543Base
     // ======================= LN-03 =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN03_same_day_rows_pointing_to_a_version_without_claim_codes_are_409_lab_claim_code_missing_listing_every_hit_row_and_nothing_is_written_or_sent()
@@ -222,7 +215,6 @@ public sealed class Issue543LabSendTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN03_a_dose_not_convertible_prescription_and_a_lab_without_claim_code_return_the_prescription_409_first_and_nothing_is_written()

@@ -116,4 +116,63 @@ public interface INutritionRecordFacts
 
     /// <summary>その日（Asia/Tokyo）に確定した版のある、生きている（取消していない）記録の依頼（6.8 の (e)）。</summary>
     Task<IReadOnlyCollection<NutritionRequestRef>> ListRequestsFinalizedOnAsync(DateOnly serviceDate, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 受付の栄養指導の記録のうち、会計連携へ送るもの（billing-medical-data.md 12.5、#543）：確定した版があり取消していない記録の今の版と、確定も破棄もしていない下書き
+    /// （版1・訂正の下書き）の数と書き手。種類が栄養指導の記録だけを数える（医師の記録は数えない。nutrition-records.md 4.3、HZ-519）。中身（4欄）は返さない。
+    /// </summary>
+    Task<EncounterNutritionRecordsForBilling> ListForBillingAsync(EncounterId encounter, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 受付ごとの栄養指導の記録の版の集まり（12.5・12.7。受付一覧の印）。生きている確定した記録の今の版、取消した記録、最後の確定・取消の時刻（示すためだけ）。
+    /// 頼んだ受付はすべて（記録がなくても）返す。
+    /// </summary>
+    Task<IReadOnlyDictionary<EncounterId, EncounterNutritionRecordFacts>> GetEncounterFactsManyAsync(
+        IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken);
+}
+
+/// <summary>栄養指導の形（records.record_version.guidance_form。nutrition-records.md 5.3）。値を足すときは会計連携の明細の CHECK も同じ PR で広げる。</summary>
+public enum GuidanceForm
+{
+    Individual,
+    Group,
+}
+
+/// <summary>栄養指導の形の DB・API の値。</summary>
+public static class GuidanceFormCodes
+{
+    public static string Of(GuidanceForm form) => form switch
+    {
+        GuidanceForm.Individual => "individual",
+        GuidanceForm.Group => "group",
+        _ => throw new ArgumentOutOfRangeException(nameof(form)),
+    };
+
+    public static bool TryParse(string? code, out GuidanceForm form)
+    {
+        form = code switch
+        {
+            "individual" => GuidanceForm.Individual,
+            "group" => GuidanceForm.Group,
+            _ => (GuidanceForm)(-1),
+        };
+        return Enum.IsDefined(form);
+    }
+}
+
+/// <summary>
+/// 確定して取消していない栄養指導の記録の今の版の、実施の事実（12.5）。中身（4欄）は持たない。<paramref name="Author"/> は記録の書き手（確定した管理栄養士）。
+/// </summary>
+public sealed record FinalizedNutritionRecordForBilling(
+    RecordId RecordId, RecordVersionId RecordVersionId, int VersionNumber, PatientId PatientId, EncounterId EncounterId, DateTimeOffset ClinicalAt, int GuidanceMinutes,
+    GuidanceForm Form, NutritionRequestRef? Request, StaffId Author);
+
+/// <summary>受付の栄養指導の記録（会計連携の読み。12.5）。<paramref name="OpenDraftAuthors"/> は下書きの書き手（重なりなし）。</summary>
+public sealed record EncounterNutritionRecordsForBilling(
+    IReadOnlyList<FinalizedNutritionRecordForBilling> Finalized, int OpenDraftCount, IReadOnlyList<StaffId> OpenDraftAuthors);
+
+/// <summary>受付ごとの栄養指導の記録の版の集まり（12.5・12.7）。</summary>
+public sealed record EncounterNutritionRecordFacts(IReadOnlySet<RecordVersionId> CurrentVersions, IReadOnlySet<RecordId> VoidedRecords, DateTimeOffset? LastChangedAt)
+{
+    public static readonly EncounterNutritionRecordFacts None = new(new HashSet<RecordVersionId>(), new HashSet<RecordId>(), null);
 }

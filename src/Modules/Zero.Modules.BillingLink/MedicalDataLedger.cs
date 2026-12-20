@@ -5,6 +5,7 @@ using Zero.Kernel.Identifiers;
 using Zero.Kernel.Tenancy;
 using Zero.Modules.Orders;
 using Zero.Modules.Reception;
+using Zero.Modules.Records;
 
 namespace Zero.Modules.BillingLink;
 
@@ -171,24 +172,33 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
         return rows;
     }
 
-    /// <summary>中途データの送信の行・薬と病名の明細・時点ごとの量を足す（6.1 の手順10。送信の行と同じトランザクション）。足した行の医療機関を返す。</summary>
+    /// <summary>
+    /// 中途データの送信の行・薬・病名・検査・栄養指導の明細・時点ごとの量を足す（6.1 の手順10・12.6 の手順10。送信の行と同じトランザクション）。足した行の医療機関を返す。
+    /// 中途データの行を足す道（手動の送信・自動の送信・新しい世代）はどれもこの1つの口を通り、検査・栄養指導の件数は明細の一覧の数（null にできない int）で入れる
+    /// （件数 NULL は「この節より前の行」と読まれ、検査・栄養指導の部分を比べなくなる。12.4、HZ-111）。
+    /// </summary>
     public async Task<TenantId> InsertAsync(
         BillingSubmissionId id, EncounterId encounter, PatientId patient, Guid idempotencyKey, BillingActor requestedBy, VisitLink link,
         StaffId attendingPhysician, ReceiptPhysicianCode physician, Guid physicianLinkId, Guid departmentLinkId, DepartmentId departmentId, string visitKind,
-        int finalizedRecordCount, IReadOnlyList<MedicalDrugRow> drugs, IReadOnlyList<MedicalDiseaseRow> diseases, int generation, BillingSubmissionId? previousGeneration, int recordChangeCount, CancellationToken ct)
+        int finalizedRecordCount, IReadOnlyList<MedicalDrugRow> drugs, IReadOnlyList<MedicalDiseaseRow> diseases, IReadOnlyList<MedicalDataLabItem> labs,
+        IReadOnlyList<MedicalDataNutritionItem> nutrition, int generation, BillingSubmissionId? previousGeneration, int recordChangeCount, CancellationToken ct)
     {
         TenantId rowTenant;
         await using (var command = await CommandAsync("""
             INSERT INTO billing_link.submission
               (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_by, requested_by_kind, patient_link_id,
                external_patient_number, service_date, department_code, attending_physician, physician_code, visit_kind, finalized_record_count,
-               visit_time, physician_link_id, department_link_id, department_id, owner, visit_link_id, drug_item_count, disease_item_count, previous_generation_id, record_change_count)
+               visit_time, physician_link_id, department_link_id, department_id, owner, visit_link_id, drug_item_count, disease_item_count, previous_generation_id, record_change_count,
+               lab_item_count, nutrition_item_count)
             VALUES (@id, @t, @e, @p, 'medical_data', @gen, @k, @by, @byKind,
                     (SELECT patient_link_id FROM billing_link.visit_link WHERE tenant_id = @t AND id = @vl), @n, @d, @c, @phys, @pcode, @vk, @count,
-                    NULL, @phlink, @dlink, @dept, @owner, @vl, @drugs, @diseases, @prev, @changes)
+                    NULL, @phlink, @dlink, @dept, @owner, @vl, @drugs, @diseases, @prev, @changes, @labs, @nutrition)
             RETURNING tenant_id
             """, ct))
         {
+            int labCount = labs.Count, nutritionCount = nutrition.Count; // null にできない（12.4）
+            command.Parameters.AddWithValue("labs", labCount);
+            command.Parameters.AddWithValue("nutrition", nutritionCount);
             command.Parameters.AddWithValue("id", id.Value);
             command.Parameters.AddWithValue("e", encounter.Value);
             command.Parameters.AddWithValue("p", patient.Value);
@@ -295,7 +305,99 @@ internal sealed class MedicalDataLedger(IUnitOfWork unitOfWork, ITenantContext t
             await command.ExecuteNonQueryAsync(ct);
         }
 
+        foreach (var item in labs)
+        {
+            await using var command = await CommandAsync("""
+                INSERT INTO billing_link.submission_lab_item
+                  (tenant_id, submission_id, submission_kind, item_no, lab_order_id, lab_order_version_id, order_item_no, send_trigger, test_code, test_claim_code,
+                   test_name, destination)
+                VALUES (@t, @s, 'medical_data', @no, @o, @v, @line, 'same_day_order', @code, @claim, @name, @dest)
+                """, ct);
+            command.Parameters.AddWithValue("s", id.Value);
+            command.Parameters.AddWithValue("no", (short)item.ItemNo);
+            command.Parameters.AddWithValue("o", item.LabOrderId.Value);
+            command.Parameters.AddWithValue("v", item.LabOrderVersionId.Value);
+            command.Parameters.AddWithValue("line", (short)item.OrderItemNo);
+            command.Parameters.AddWithValue("code", item.LabTestCode.Value);
+            command.Parameters.AddWithValue("claim", item.LabTestClaimCode.Value);
+            command.Parameters.AddWithValue("name", item.TestName);
+            command.Parameters.AddWithValue("dest", LabDestinationCodes.Of(item.Destination));
+            await command.ExecuteNonQueryAsync(ct);
+        }
+
+        foreach (var item in nutrition)
+        {
+            await using var command = await CommandAsync("""
+                INSERT INTO billing_link.submission_nutrition_item
+                  (tenant_id, submission_id, submission_kind, item_no, record_id, record_version_id, record_version_number, guided_at, guidance_minutes, guidance_form,
+                   nutrition_request_id, recorded_by)
+                VALUES (@t, @s, 'medical_data', @no, @r, @v, @vn, @at, @min, @form, @req, @by)
+                """, ct);
+            command.Parameters.AddWithValue("s", id.Value);
+            command.Parameters.AddWithValue("no", (short)item.ItemNo);
+            command.Parameters.AddWithValue("r", item.RecordId.Value);
+            command.Parameters.AddWithValue("v", item.RecordVersionId.Value);
+            command.Parameters.AddWithValue("vn", item.VersionNumber);
+            command.Parameters.AddWithValue("at", item.GuidedAt.ToUniversalTime());
+            command.Parameters.AddWithValue("min", (short)item.GuidanceMinutes);
+            command.Parameters.AddWithValue("form", GuidanceFormCodes.Of(item.Form));
+            command.Parameters.Add(new NpgsqlParameter("req", NpgsqlDbType.Uuid) { Value = item.Request is { } request ? request.Value : DBNull.Value });
+            command.Parameters.AddWithValue("by", item.RecordedBy.Value);
+            await command.ExecuteNonQueryAsync(ct);
+        }
+
         return rowTenant;
+    }
+
+    /// <summary>送信の検査の明細を型に戻す（送り直しは同じ内容を送る。指示を読み直さない。6.2・12.6）。</summary>
+    public async Task<IReadOnlyList<MedicalDataLabItem>> ReadLabItemsAsync(BillingSubmissionId submission, CancellationToken ct)
+    {
+        await using var command = await CommandAsync("""
+            SELECT item_no, lab_order_id, lab_order_version_id, order_item_no, test_code, test_name, test_claim_code, destination
+            FROM billing_link.submission_lab_item WHERE tenant_id = @t AND submission_id = @s ORDER BY item_no
+            """, ct);
+        command.Parameters.AddWithValue("s", submission.Value);
+        var items = new List<MedicalDataLabItem>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            // 値は DB の CHECK が形を守っている。読めなければ不具合として止める（値を文言に入れない）。
+            if (!LabTestCode.TryParse(reader.GetString(4), out var code) || !LabTestClaimCode.TryParse(reader.GetString(6), out var claim)
+                || !LabDestinationCodes.TryParse(reader.GetString(7), out var destination))
+            {
+                throw new InvalidOperationException("検査の明細の行の値の形が誤っています。");
+            }
+
+            items.Add(new MedicalDataLabItem(reader.GetInt16(0), LabOrderId.From(reader.GetGuid(1)), LabOrderVersionId.From(reader.GetGuid(2)), reader.GetInt16(3),
+                code, reader.GetString(5), claim, destination));
+        }
+
+        return items;
+    }
+
+    /// <summary>送信の栄養指導の明細を型に戻す（送り直しは同じ内容を送る。記録を読み直さない。6.2・12.6）。</summary>
+    public async Task<IReadOnlyList<MedicalDataNutritionItem>> ReadNutritionItemsAsync(BillingSubmissionId submission, CancellationToken ct)
+    {
+        await using var command = await CommandAsync("""
+            SELECT item_no, record_id, record_version_id, record_version_number, guided_at, guidance_minutes, guidance_form, nutrition_request_id, recorded_by
+            FROM billing_link.submission_nutrition_item WHERE tenant_id = @t AND submission_id = @s ORDER BY item_no
+            """, ct);
+        command.Parameters.AddWithValue("s", submission.Value);
+        var items = new List<MedicalDataNutritionItem>();
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            if (!GuidanceFormCodes.TryParse(reader.GetString(6), out var form))
+            {
+                throw new InvalidOperationException("栄養指導の明細の行の値の形が誤っています。");
+            }
+
+            items.Add(new MedicalDataNutritionItem(reader.GetInt16(0), RecordId.From(reader.GetGuid(1)), RecordVersionId.From(reader.GetGuid(2)), reader.GetInt32(3),
+                reader.GetFieldValue<DateTimeOffset>(4), reader.GetInt16(5), form, reader.IsDBNull(7) ? null : NutritionRequestRef.From(reader.GetGuid(7)),
+                StaffId.From(reader.GetGuid(8))));
+        }
+
+        return items;
     }
 
     /// <summary>送信の病名の明細を型に戻す（送り直しは同じ内容を送る。病名を読み直さない。6.2）。</summary>

@@ -399,6 +399,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版19（#539。はじめ版17（#470）の次の版18で作ったが、#534 が先に版18を使ったので、その次）：次回の目安と版の2つの項目の種類（`orders/next_visit_guide.ndjson`・`next_visit_guide_version.ndjson`）を足した。読める版は `[1, …, 19]`。版18以下の書き出しには目安のファイルがなく、0件として読む（目安はこの版と同時に作ったので、古い版の医療機関に目安はない。知らせは出さない）。版18以下を名乗りながら目安のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 21節。
 - 版21（#545。実装の時点の main の版20（#910 の医療機関の届け出た情報の版）の次。設計メモでは版19としていたが、#539 が版19、#910 が版20を先に使った）：受付の遷移（`reception/encounter_status_change.ndjson`）に手での戻しの二重送信の鍵 `requestId`（`manual_revert` の行だけ。ほかは null）を足し、受付の設定の変更の記録の項目の種類 `reception.setting_change`（`reception/setting_change.ndjson`）を足した。読める版は `[1, …, 21]`。版20以下の書き出しには設定のファイルがなく0件として読み、遷移の行は `requestId` なしで読む。版20以下を名乗りながら設定のファイルや `requestId` を持つ書き出しは、知らない項目の種類・項目として拒む。取り込みは手での戻しの行を業務の道と同じに確かめ（理由・`requestId`・職員ごとの重なり・戻した日・戻せる組・戻す先・時点の権限）、`examination_finished` からの戻しは BillingLink の取り込みが会計連携の行との前後を確かめる（`billing_link.revert_blocked_by_billing`）。中身は `reception-list-remaining.md` 10節。
 - 版22（#538。はじめ main の版20の次の版21で作ったが、#545 が先に版21を使ったので、その次）：栄養指導の記録（`records/clinical_record.ndjson` の `nutritionRequestId`・`nutritionRequestedBy`、`records/record_draft.ndjson`・`records/record_version.ndjson` の `guidanceMinutes`・`guidanceForm`、`records/nutrition_record_read.ndjson`・`records/nutrition_record_void_ack.ndjson`・`orders/nutrition_request_cancellation_ack.ndjson`）を足した。読める版は `[1, …, 22]`。版21以下の書き出しには栄養指導の記録がなく、知らせは出さない。版21以下を名乗りながらこれらのファイル・項目を持つ書き出しは、知らない項目の種類・項目として拒む。中身と取り込みの確かめは 23節。
+- 版23（#543）：会計連携の送った検査・栄養指導の明細（`billing_link/submission_lab_item.ndjson`・`submission_nutrition_item.ndjson`）、送信の `labItemCount`・`nutritionItemCount`、「直した」の記録の `labOrderVersions`・`nutritionRecordVersions`。版22以下の書き出しは、明細を0件、件数・写しを NULL として読む。版22以下を名乗りながらこれらを持つ書き出しは拒む。中身と取り込みの確かめは 24節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -2155,3 +2156,25 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 **古い版**：版21以下の書き出しには栄養指導の記録がない（種類がなかった）ので、知らせは出さない。版21以下を名乗りながら新しいファイルを持つ書き出しは、知らない項目の種類として拒む（20.6 と同じ）。
 
 **試験**：往復の目録と項目（`TenantExportRoundTripTests`）、表の振り分け（`TenantExportTableCoverageTests`）。往復と、細工した書き出しを拒む試験（`nutrition-records.md` 11.1 の NG-14）は `Issue538NutritionRecordExportTests`（テスト担当が書いた。依頼の受付の診療日の規則 `orders.nutrition_record_before_request` の細工はまだない）。記録の作成と受け付けが同時に送られても、作った記録がこの規則に反しないことは `Issue538NutritionReviewFixTests`。
+
+## 24. 会計連携の送った検査・栄養指導の明細を範囲に足す（#543。`billing-medical-data.md` 12.10）
+
+形の版23。範囲に足したもの：`billing_link/submission_lab_item.ndjson`・`billing_link/submission_nutrition_item.ndjson`（項目は表の列の lowerCamelCase）、`billing_link/submission.ndjson` の `labItemCount`・`nutritionItemCount`、`billing_link/manual_resolution.ndjson` の `labOrderVersions`・`nutritionRecordVersions`。#543 より前に送った中途データの行は、件数を NULL のまま書き出し、NULL のまま取り込む（件数の必須は NOT VALID の CHECK に入れないので、`billing_link.legacy_submission_present` に当たらない）。
+
+取り込みで確かめること（規則の符号。確かめるのは BillingLink で、指示の版は Orders の口 `IPortableLabOrderCheck`、記録の版は Records の口 `IPortableRecordVersionCheck` で、いまの医療機関の中だけを引く）：
+
+| 確かめること | 規則の符号 |
+| --- | --- |
+| 検査の明細の指示の版が見える（別の医療機関の版を含め、見えなければ） | `reference.missing` |
+| 検査の明細の版の指示が `labOrderId`、指示の患者・受付が送信の `patientId`・`encounterId` と同じ、検査の日が「当日」、版の中身に `orderItemNo` の行があり、検査の符号・名前・行が指す検査マスタの版の請求用コード・外注か院内かが送った値と同じ。件数 NULL の送信を指す明細はない。件数が明細の行の数と同じ | `billing_link.lab_item_mismatch` |
+| 栄養指導の明細の記録の版が見える | `reference.missing` |
+| 栄養指導の明細の版の記録が `recordId`、種類が `nutrition_guidance`、記録の患者・受付が送信の患者・受付と同じ、版の番号・指導の日時・時間・形・依頼・書き手が版・記録の行と同じ。件数 NULL の送信を指す明細はない。件数が明細の行の数と同じ | `billing_link.nutrition_item_mismatch` |
+| 「直した」の写し `labOrderVersions` の各版が見え、指示の患者・受付が行の患者・受付と同じで「当日」の指示の版 | `reference.missing`・`billing_link.lab_item_mismatch` |
+| 「直した」の写し `nutritionRecordVersions` の各版が見え、種類が `nutrition_guidance`、記録の患者・受付が行の患者・受付と同じ | `reference.missing`・`billing_link.nutrition_item_mismatch` |
+| 同じ送信の中の同じ指示の版・行、同じ記録、同じ `itemNo` の2行目。写しの中の同じ版の2つ目 | `value.duplicate` |
+
+取り込みに時刻の前後の規則は足さない（送信の時刻と指示・記録の確定の時刻を比べない）。
+
+**古い版**：版22以下の書き出しには明細のファイルも件数・写しの項目もなく、明細を0件、件数・写しを NULL（#543 より前の行）として読む。版22以下を名乗りながら新しいファイル・項目を持つ書き出しは拒む。
+
+**試験**：往復と細工の18通り（`Issue543ExportTests`。テスト担当が書いた）、往復の目録と項目（`BillingLinkExportCatalog`）、版を下げる補助 `Issue345FormatVersionTests.MakeVersion22`。

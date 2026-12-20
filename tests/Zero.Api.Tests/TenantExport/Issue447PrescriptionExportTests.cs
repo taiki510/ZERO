@@ -1092,6 +1092,7 @@ public sealed class Issue447PrescriptionExportTests : TenantExportTestBase
         "disease|ZERO架空マスタ|2026.12.1|d5ce17c2f246bd4e4d47c0df53755528de52f6bbd2bad70f9d126f0698b71ada",
         "disease|ZERO架空マスタ|2026.12.2|8f31e1a46db1a5b312e0098d51c40ef079b9ef8a9052e956f7e06ac63f86e97f", // #554 の実装で足した版（tenant-export.md 16.9 の2）
         "lab|ZERO架空マスタ|2026.12.1|7764e611fd144aa1d1717c92a47d67cb243c51813834683b314a7acf08f0a8c8", // #532 の実装で足した版（架空の検査マスタ）
+        "lab|ZERO架空マスタ|2026.12.2|7bfcaadf621a18a56474c1b1a99d72b6666093f282144cc38ebc2f2a9bd0cfb0", // #543 の実装で足した版（請求用コードを持つ架空の検査マスタ。billing-medical-data.md 12.4）
         "drug|ZERO架空マスタ|2026.12.1|4023a27dc041e6bf46669939c93b022c0954d3000262843d0427a09cd8789430",
         "drug|ZERO架空マスタ|2026.12.2|64d38cae2cf7bf7be6c0721b864b550d24ff096e029789108487c1adb03cb036",
         "drug|ZERO架空マスタ|2026.12.3|d22f12aaaf058498b53eaccdc1ab567b15fcea9667e022fb04fdb5449eb967de", // #447 の実装で足した版（15.3）

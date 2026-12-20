@@ -17,7 +17,6 @@ public sealed class Issue543ChangedMarkTests : Issue543Base
     // ======================= LN-06：印が出る =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-1")]
     [Trait("Hazard", "HZ-111")]
     [InlineData(ZeroOwner)]
@@ -34,7 +33,6 @@ public sealed class Issue543ChangedMarkTests : Issue543Base
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-1")]
     [Trait("Hazard", "HZ-111")]
     [Trait("Hazard", "HZ-519")]
@@ -62,7 +60,6 @@ public sealed class Issue543ChangedMarkTests : Issue543Base
     // ======================= LN-06：印が出ない =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN06_cancelling_a_next_visit_order_or_accepting_a_nutrition_request_after_sending_does_not_mark()
@@ -81,7 +78,6 @@ public sealed class Issue543ChangedMarkTests : Issue543Base
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-1")]
     [Trait("Hazard", "HZ-111")]
     [InlineData("lab")]
@@ -134,7 +130,6 @@ public sealed class Issue543ChangedMarkTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN06_a_visit_only_encounter_is_not_marked_by_lab_or_nutrition_changes()
@@ -150,7 +145,6 @@ public sealed class Issue543ChangedMarkTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN06_a_medical_data_row_sent_before_this_change_with_null_counts_does_not_compare_labs_or_nutrition()
@@ -171,7 +165,6 @@ public sealed class Issue543ChangedMarkTests : Issue543Base
     // ======================= LN-07：送り直し =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-2")]
     [Trait("Hazard", "HZ-111")]
     [InlineData("lab")]
@@ -194,7 +187,6 @@ public sealed class Issue543ChangedMarkTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-2")]
     [Trait("Req", "CASE-01-R9")]
     [Trait("Hazard", "HZ-111")]
@@ -226,7 +218,6 @@ public sealed class Issue543ChangedMarkTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-2")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN07_when_every_sent_lab_order_and_nutrition_record_is_cancelled_and_nothing_else_was_sent_the_deletion_is_accepted_and_nothing_is_left_to_resend()
@@ -249,7 +240,6 @@ public sealed class Issue543ChangedMarkTests : Issue543Base
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-2")]
     [Trait("Hazard", "HZ-111")]
     [InlineData("nutrition_corrected")]
@@ -277,7 +267,6 @@ public sealed class Issue543ChangedMarkTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-2")]
     [Trait("Req", "REQ-405-3")]
     [Trait("Hazard", "HZ-111")]
@@ -303,7 +292,6 @@ public sealed class Issue543ChangedMarkTests : Issue543Base
     // ======================= LN-08：「レセコンで直した」 =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN08_fixed_at_receipt_copies_the_current_sets_clears_the_lab_and_nutrition_parts_and_a_later_change_brings_the_mark_back()
@@ -328,7 +316,6 @@ public sealed class Issue543ChangedMarkTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN08_a_fixed_record_with_null_copies_made_before_this_change_is_compared_through_the_M_items()
@@ -347,7 +334,6 @@ public sealed class Issue543ChangedMarkTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-505-3")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN08_an_old_M_with_null_counts_followed_by_a_fixed_record_with_copies_is_compared_to_the_copies()

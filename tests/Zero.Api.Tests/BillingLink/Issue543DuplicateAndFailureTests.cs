@@ -14,7 +14,6 @@ public sealed class Issue543DuplicateAndFailureTests : Issue543Base
         Convert.ToInt64(await ScalarAdminAsync($"SELECT count(*) FROM billing_link.{table} WHERE tenant_id = @t", ("t", tenant)), System.Globalization.CultureInfo.InvariantCulture);
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN16_a_resend_with_the_same_key_returns_the_current_state_and_adds_no_lab_or_nutrition_item_rows()
@@ -36,7 +35,6 @@ public sealed class Issue543DuplicateAndFailureTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     public async Task LN16_four_sends_at_the_same_time_with_different_keys_make_one_submission_with_one_set_of_lab_and_nutrition_items()
@@ -56,7 +54,6 @@ public sealed class Issue543DuplicateAndFailureTests : Issue543Base
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     [Trait("Hazard", "HZ-106")]

@@ -46,7 +46,6 @@ public sealed class Issue543ContractTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     public void LN11_the_adapter_submission_carries_typed_lab_and_nutrition_items_and_the_nutrition_item_has_no_claim_or_content_member()
     {
@@ -69,7 +68,6 @@ public sealed class Issue543ContractTests : Issue543Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
     [Trait("Hazard", "HZ-531")]
@@ -104,7 +102,6 @@ public sealed class Issue543ContractTests : Issue543Base
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-1")]
     [InlineData("labs_only")]
     [InlineData("nutrition_only")]
