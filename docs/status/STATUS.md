@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-21 PM の周 23:50 UTC 頃（#547 の画面の設計 PR #994 の臨床安全の確かめを起動した）
+最終更新：2026-12-21 PM の周 23:55 UTC 頃（#994 の臨床安全の要修正を受けて直しの担当を起動した）
 
 ## 今の段階
 
@@ -17,10 +17,10 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 ## 進行中
 
 - #668（段3）：developer-668 が `refactor/668-reception-insurance-ids` の続き。PR 待ち → `code-reviewer`。
-- #667（段3）：developer-667 が `feat/667-case01-eligibility` の verify と PR。PR 待ち → `code-reviewer`。
+- #667（段3）：PR #995（developer-667 が終わりの検査中）→ CI が通ったら `code-reviewer`。
 - #539（段3・リスクA・画面）：developer-539 が `feat/539-next-visit-screens` の続き（V-02 の通し試験の失敗の直しから）。PR 待ち → 3者のレビュー・`qa`・`ux-designer`。
 - #949（段3・リスクA）：`qa` が受入テスト（`test/949-followup-export`）の続き → 実装前の確かめ（`security-reviewer`）。
-- #547（段3・リスクB）：画面の設計 PR #994 を臨床安全が確かめ中 → 取り込み。サーバー（16節の A）の実装は開発担当の枠が空きしだい（`security-reviewer` も見る。#994 の取り込み後は B の画面も。`Candidates` の共通部品の口を含む）。管理者の画面は #992、予診・栄養指導の呼び出しは #993。
+- #547（段3・リスクB）：画面の設計 PR #994 は臨床安全が要修正（M1）。`ux-designer` が直し中 → 同じ担当で再確認 → 取り込み。サーバー（16節の A）の実装は開発担当の枠が空きしだい（`security-reviewer` も見る。#994 の取り込み後は B の画面も。`Candidates` の共通部品の口を含む）。管理者の画面は #992、予診・栄養指導の呼び出しは #993。
 - #531：残りは通し試験の場面3（PI-14）。同じファイルを触る #667 の取り込み後に起動する。
 - #543：栄養指導の算定項目なしの扱い（M4）・栄養指導だけの受付・12.16 の画面が残り。#546：画面（17節）が残り。
 - 古い作業コピーは `--force` で消さず、#986（`backlog`）で整理する（未コミットの変更が残るもの：developer-933・developer-543・ux-designer-967）。
