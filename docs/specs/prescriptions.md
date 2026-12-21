@@ -301,7 +301,7 @@ abstract record LineDose
 
 ### 5.3 処方
 
-**複合の外部キーの列は非NULL にする（この節のすべての表と 5.2 のマスタ）。** 外部キーは MATCH SIMPLE で、列が1つでも NULL なら確かめを飛ばし、`CHECK (content_complete)` も NULL を通す（#438 のセキュリティ確認で、`content_complete = NULL` の版が別の患者の中身を指せることを一時の DB で確かめた）。同一性（処方・患者・中身）や「揃った中身」を運ぶ列は、表の中で「非NULL」と書いたとおり `NOT NULL` にし、EF のモデルでも NULL を許す型（`bool?`・`Guid?`）にしない。NULL 可の外部キーは、意味として「ない」を表す `copied_from_version_id`・`finalized_version_id`・`supersedes_version_id` と、量・用法の「まだない」（中身が `complete` でないときだけ。上の量の組の CHECK で、`content_complete` の行では非NULL を求める）に限る。
+**複合の外部キーの列は非NULL にする（この節のすべての表と 5.2 のマスタ）。** 外部キーは MATCH SIMPLE で、列が1つでも NULL なら確かめを飛ばし、`CHECK (content_complete)` も NULL を通す（#438 のセキュリティ確認で、`content_complete = NULL` の版が別の患者の中身を指せることを一時の DB で確かめた）。同一性（処方・患者・中身）や「揃った中身」を運ぶ列は、表の中で「非NULL」と書いたとおり `NOT NULL` にし、EF のモデルでも NULL を許す型（`bool?`・`Guid?`）にしない。NULL 可の外部キーは、意味として「ない」を表す `copied_from_version_id`・`finalized_version_id`・`supersedes_version_id` と、量・用法の「まだない」（中身が `complete` でないときだけ。上の量の組の CHECK で、`content_complete` の行では非NULL を求める）と、投与総量の「ない」（`prescription_line` の `total_amount`・`total_unit`・`total_unit_decimals`。3つが揃っているか、すべてないかを CHECK で守る。`orders.drug_total_unit` への外部キー。`prescription-slips.md` 5.3、#911）に限る。
 
 `orders.prescription`（処方。1件1行、変えない）
 
@@ -447,7 +447,7 @@ abstract record LineDose
    - 行のロック（`FOR SHARE`・`FOR UPDATE`）は使わない。PostgreSQL の行ロックの句には表の UPDATE の権限が要り、`zero_app` は `orders.prescription` と版の表に SELECT・INSERT しか持たない（visit-flow.md 5節の「INSERT・SELECT だけの表の行はロックできない」と同じ理由。#438 のセキュリティ確認で一時の DB に当てて確かめた）。**`orders.prescription`・`prescription_version` は SELECT・INSERT のままにし、ロックのために UPDATE を与えない**（与えると、アプリの接続から処方の `patient_id`・`encounter_id`・`copied_from_version_id` を書き換えられる形になる）。勧告ロックは表の権限が要らず、`StaffEndpoints` の `access.staff.roles` と同じ形。
    - REQ-405 の訂正・取消は、**同じ鍵の勧告ロック**を取ってから版・取消の行を足す（行のロックは使わない）。写す側は今の受付 → 元の処方の勧告ロック、訂正の側は元の受付 → 元の処方の勧告ロックの順で、どちらも「受付 → 処方の勧告ロック」の順なので逆順にならない（visit-flow.md 6.0 の「受付の行 → 自分の行」の「自分の行」を勧告ロックで置き換える）。トランザクションの終わりで自動で外れる `_xact_` の版だけを使う。
    - 鍵の衝突（別の処方が同じ 64 ビットの値になる）は、無関係の処方の操作を余分に待たせるだけで、誤りにはならない。
-3. 元の中身の行を、新しい中身に写す。行ごとに、薬の行と単位の行、用法の行が、今の版に**同じ内容で**あれば（コード・名前・製剤の単位・含量・`available = true`・単位の基準と桁が同じ）、今の版を指して写す。同じでなければ、元の版を指したまま写す（DB の外部キーは古い版の行で満たされる）。この行は一覧で印（`availability`）が付き、5の確かめで確定できない（REQ-403 の3）。医師が選び直すと今の版になる。
+3. 元の中身の行を、新しい中身に写す。行ごとに、薬の行と単位の行、用法の行が、今の版に**同じ内容で**あれば（コード・名前・製剤の単位・含量・`available = true`・単位の基準と桁が同じ、投与総量の単位の集まり（符号・表示名・桁）が同じ。#911、`prescription-slips.md` 5.2）、今の版を指して写す。投与総量の列（`total_amount`・`total_unit`・`total_unit_decimals`）も写す。同じでなければ、元の版を指したまま写す（DB の外部キーは古い版の行で満たされる）。この行は一覧で印（`availability`）が付き、5の確かめで確定できない（REQ-403 の3）。医師が選び直すと今の版になる。
 4. 新しい中身の `complete` は、写した行がすべて揃っていれば true（ただし今の版でない行があれば確定は手順5で止まる）。`dispensing` は元のものを写す。
 5. 処方の `copied_from_version_id` に元の版を入れる。元の版・中身は変えない（REQ-403 の1・5）。
 
@@ -472,6 +472,7 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 - 行の薬・単位・用法は本文の符号と、画面が検索した版（`drugReleaseId`・`usageReleaseId`）で受ける。版が今の版でなければ 409 `master-release-changed`（画面はマスタを読み直す）。写した行で古い版のままの行は、変えていなければ古い版のまま受け付ける（6.4 の3）。
 - 量がまだない行（薬だけ選んだ行）は保存できる（中身は `complete = false`）。量の値・単位・基準の**一部だけ**がある行は 400（`dose-incomplete`）。基準・単位のない量の値は、保存でも受け付けない。
 - 用法と日数（回数）は揃えて送る。片方だけの行は 400 `usage-duration-incomplete`（行の CHECK が「用法・日数は全部 NULL か全部ある」なので。#421 の実装で決めた。画面は両方が入るまで送らず、用法だけ選んだ状態は開き直すと消える）。
+- 投与総量（#911。`prescription-slips.md` 3.4・3.5・7.6）：行の `total`（`amount` は文字列、`unit`）を受ける。片方だけは 400 `total-incomplete`。本文の版のその薬に投与総量の単位がない・違う単位は 400 `total-unit-not-allowed`（内服の薬に投与総量を入れたときも）。桁は 4.4 の規則の符号（`total.amount` に付け、`too-many-decimals` なら `allowedDecimals`）。中身の `complete` は、投与総量が要る薬（行の版の薬の `route` が `injection`・`external`）の行に投与総量があることも求める（`MasterIndex.IsComplete`。確定・印刷と同じ1つの判定）。頓用の用法（1日の回数がない）の行は、1日量の量は 400 `as-needed-requires-once`（`dose.per`）、日数の種類が「日」は 400 `as-needed-requires-times`（`duration.kind`）。
 
 ## 7. API
 
@@ -512,6 +513,8 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 - 量・日数は**文字列**で受ける（JSON の数値は浮動小数点として読まれうるため。4.4 の規則で読む）。`dose`・`usageCode`・`duration` は省略できる（量がまだない行）。
 - `substance` は本文で受け、選んだ単位のマスタの `substance` と違えば 400 `dose-basis-mismatch`（画面の取り違えを黙って直さない）。
 - 400 の本文：`errors` に `lineNo`・`field`（`dose.amount`・`doses[1].amount`・`duration.value` など）・`code`（4.4 の理由の符号、`unit-not-allowed`、`timing-not-in-usage` など）・`allowedDecimals`（桁のとき）。
+- 投与総量（#911。注射・外用の行）：行に `"total": { "amount": "3", "unit": "kit" }`（量と同じく文字列。単位はその薬の投与総量の単位だけ。6.7）。`field` は `total`・`total.amount`・`total.unit`。
+- 確定の 400 `prescription-incomplete`（揃っていない行がある）の本文：`lines`（揃っていない行の番号）と `lineProblems`（行ごとに `lineNo`・`reasons`（`incomplete`・`total-quantity-missing`）・`totalQuantityCause`（投与総量がないときだけ。`not-entered`＝医師が入れていない、`reselect-current-drug`＝古い版の薬なので今の版の薬を選び直す、`master-update-required`＝今の版の同じ薬にも投与総量の単位がなく、マスタの更新が要る）・`message`（その行の文。画面はそのまま出せる））。`master-update-required` の行があれば、`title` も「マスタの更新が要ります」と言う（`prescription-slips.md` 3.4 の R9）。
 
 ### 7.3 受付の処方の一覧
 
@@ -523,7 +526,7 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 | `myDrafts` | `prescriptionId`、`versionNumber`、`revision`、`lastDraftedAt`、`copiedFrom`（下。元の `lines` も含む）、`dispensing`、`complete`、`lines`、`review`（下） |
 | `otherDrafts` | `prescriptionId`、`author`（中身を返さない。REQ-302 の4 と同じ） |
 
-`lines` の1件（読み）：書いた値（7.2 と同じ形。量は保存した文字列ではなく正規の10進の表記）に加えて、`drugName`、`drugSource`・`drugVersion`、`usageName`、`usageSource`・`usageVersion`、`unitLabel`、`availability`（`ok`・`drug-unavailable`・`usage-unavailable`・`release-outdated`。下書きと写す元の候補の行にだけ付け、確定した版の行には付けない）。
+`lines` の1件（読み）：書いた値（7.2 と同じ形。量は保存した文字列ではなく正規の10進の表記）に加えて、`drugName`、`drugSource`・`drugVersion`、`usageName`、`usageSource`・`usageVersion`、`unitLabel`、`availability`（`ok`・`drug-unavailable`・`usage-unavailable`・`release-outdated`。下書きと写す元の候補の行にだけ付け、確定した版の行には付けない）、`total`（投与総量の `amount`・`unit`・`unitLabel`。ないときは `null`）、`totalRequired`（行の版の薬が投与総量を要るか）、`totalUnits`（行の版のその薬の投与総量の単位 `code`・`label`・`decimals`。#911）。薬の検索（7.1）の1件にも `totalRequired`・`totalUnits` を足した。
 
 `copiedFrom`（写した元の要約。写していなければ `null`。#442 の問い3）：`versionId`、`versionNumber`、`finalizedAt`、`finalizedBy`（`staffId`・`displayName`）、`dispensing`。`myDrafts` の `copiedFrom` にだけ、元の版の `lines`（`finalized` の行と同じ形。`availability` は付けない）を足す。
 
@@ -537,7 +540,8 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 - `daily`：1日量か `notConvertible`（`varies-by-timing` など）
 - `ingredient`：製剤量で入れた行の成分量か `notConvertible`（`no-strength`）。成分量で入れた行は製剤量。**入れた基準のまま**換算した値で、`once` と同じ形（`per` つき）で返す：1回量で入れた行は1回分、1日量で入れた行は1日分、時点ごとに入れた行は時点ごとの並び（`timed`）。もう一方の基準（1回分から1日分など）の成分量は返さず、画面も掛け算・割り算で作らない（4.4 の `DoseRules` を一か所に保つ。#442 のレビューの必須1）
 - `noteHasQuantity`：補足に量が書かれている（4.5）
-- `blocking`：確定を止める理由の一覧（`incomplete`・`master-entry-unavailable`）
+- `blocking`：確定を止める理由の一覧（`incomplete`・`total-quantity-missing`・`master-entry-unavailable`。`incomplete` は量・用法・日数の欠けだけ）
+- `total`（投与総量の `amount`・`unitLabel`。ないときは `null`。換算も比べもしない）、`totalRequired`、`totalQuantityCause`（投与総量が要るのにないときの理由。7.2 の確定の 400 と同じ符号。#911、`prescription-slips.md` 7.6）
 
 `review` は一覧と保存の応答（7.2）で同じ関数（4.4 の `DoseRules` の結果）から作り、別の計算をしない。
 

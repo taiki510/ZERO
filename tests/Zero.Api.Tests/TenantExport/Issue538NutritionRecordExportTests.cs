@@ -301,10 +301,10 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
         AssertNgSnapshotsEqual(original, await NgSnapshotAsync(target.Database, t), "取り込み先");
         AssertSnapshotsEqual(originalAll, await SnapshotAsync(target.Database, t), "取り込み先（範囲の全部）");
 
-        // (2) 目録：形の版22（はじめ版21で書いたが、#545 が先に版21を使ったので合わせた）の後、#546（問診）が版23に上げた（#546 の PR で合わせた）。
+        // (2) 目録：形の版22（はじめ版21で書いたが、#545 が先に版21を使ったので合わせた）の後、#911（処方の行の投与総量）が版23に、#546（問診）が版24に上げた（#911・#546 の PR で合わせた）。
         // 新しい3つのファイルが項目の種類つきで files にあり、行の数が元と同じ。記録の新しい項目がファイルにある
         var manifest = ManifestOf(folder);
-        Assert.Equal(23, (int?)manifest["formatVersion"]);
+        Assert.Equal(24, (int?)manifest["formatVersion"]);
         var listed = manifest["files"]!.AsArray().ToDictionary(f => (string)f!["path"]!, f => (string?)f!["itemType"]);
         foreach (var (file, itemType) in NewFiles)
         {
@@ -377,7 +377,7 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
         // 栄養指導の記録のファイルで拒まれることを確かめなくなるため）
         var x = await SeedNgScenarioAsync();
         var folder = Clone(await ExportOkAsync(x.S.Tenant));
-        // #546 が版23（問診）を足したので、問診のファイルを先に外す（外さないと問診のファイルでも拒まれ、栄養指導の記録のファイルで拒まれることを確かめなくなる。#546 の PR で合わせた）
+        // #546 が版24（問診）を足したので、問診のファイル（と #911 の版23の投与総量の項目）を先に外す（外さないと問診のファイルでも拒まれ、栄養指導の記録のファイルで拒まれることを確かめなくなる。#546 の PR で合わせた）
         Issue345FormatVersionTests.MakeVersion22(folder);
         RewriteManifest(folder, m => m["formatVersion"] = 21);
         var target = await NewTargetAsync();

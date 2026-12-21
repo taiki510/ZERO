@@ -502,7 +502,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 対策（#422、口だけ）：`IEncounterRecordFacts` が、版1の確定・訂正・取消の最後の時刻と、その最大の `LastChangedAt` を返す（時刻はどれも DB の now()。下書きの保存・破棄は数えない）。取消した記録は確定した記録の件数に数えないので、記録がすべて取消された受付は送信が 409 `no-finalized-record`。送った後に記録をすべて取消した受付は、受付一覧に「記録はすべて取消」の印が出る（`record-corrections.md` 4.2・6.6・7.5）。受付の取消の止め（当初の 409 `encounter-billing-submitted`）は #431 で `IEncounterReceiptCancellationCheck` に置き換えた（HZ-123）。
 - 確かめている試験（#422）：受付と会計 `HZ111_H1_facts_report_the_last_finalize_correction_and_voiding_times_and_a_change_after_sending_is_later_than_the_request`・`HZ111_H1_saving_or_discarding_a_correction_draft_does_not_change_the_facts`・`HZ111_H1_after_a_rejected_send_a_voided_encounter_stays_marked_and_can_be_cancelled_because_nothing_is_at_the_receipt_system`（#431 で期待を置き換えた）・`HZ106_H1_a_finished_encounter_whose_records_are_all_voided_cannot_be_sent_to_billing`
 - 対策（#430、BL-4）：中途データ（処方）は、受付に結び付いた確定済みの処方の今の版だけを送り、下書き・破棄・確定していない記録は送らない（`billing-medical-data.md` 6.1）。送った内容は明細の表（`billing_link.submission_drug_item`・`_timing`）に量の型のまま残し、元の処方の版と行を指す（4.3。BL-5 の「送った後に変わった」の比べの土台）。量は `DoseRules` の決まった規則だけで変換し、変換できない行・請求用コードのない行が1つでもあれば受付ごと送らない（409 `dose-not-convertible`・`drug-claim-code-missing`。4.4）。明細の量の組は DB の CHECK でも縛る（成分量・基準の誤り・時点ごとの量に1日量、を拒む）。
-- 確かめている試験（#430）：中途データ送信 `MD02_MD03_zero_owner_sends_the_finalized_prescription_as_drug_items_with_the_dose_basis_kept_and_the_mock_receives_the_same_items`・`MD02_a_draft_prescription_or_a_discarded_one_is_not_sent_only_the_current_finalized_version_is`・`MD02_an_encounter_whose_record_is_not_finalized_is_409_and_nothing_is_written`・`MD03_a_line_whose_dose_cannot_be_converted_stops_the_whole_encounter_with_409_dose_not_convertible_and_nothing_is_written`・`MD03_a_prn_usage_line_with_a_daily_dose_is_409_dose_not_convertible_and_nothing_is_written_nor_sent`・`MD03_a_drug_without_a_claim_code_is_409_drug_claim_code_missing_listing_every_hit_line`／中途データDB `MD04_a_drug_item_with_ingredient_basis_a_missing_or_wrong_dose_a_wrong_per_or_a_visit_submission_is_rejected`（3f86cd8 で試験の補助を管理用の接続に替えて通る）／中途データ順番 `Order_medical_data_sends_swapped_patients_repeats_inquiries_resends_and_another_clinic_in_any_order_keep_the_guards`（I4）／組C `C15_the_drug_items_arrive_with_the_dose_types_unchanged_and_an_empty_medical_data_is_rejected_E02`。
+- 確かめている試験（#430）：中途データ送信 `MD02_MD03_zero_owner_sends_the_finalized_prescription_as_drug_items_with_the_dose_basis_kept_and_the_mock_receives_the_same_items`・`MD02_a_draft_prescription_or_a_discarded_one_is_not_sent_only_the_current_finalized_version_is`・`MD02_an_encounter_whose_record_is_not_finalized_is_409_and_nothing_is_written`・`MD03_a_line_whose_dose_cannot_be_converted_stops_the_whole_encounter_with_409_dose_not_convertible_and_nothing_is_written`・`MD03_a_prn_usage_line_with_a_daily_dose_left_from_before_911_is_409_dose_not_convertible_and_nothing_is_written_nor_sent`（頓用の行の1日量は送信で受付ごと止める。所有者の接続で入れた確定版で確かめる）・`MD03_a_prn_usage_line_with_a_daily_dose_is_refused_when_saved_400_as_needed_requires_once_and_never_reaches_the_send`（#911 から、保存でもこの形を拒む）。保存で拒んでも、#911 の前に確定した版・書き出しから取り込んだ版・それを写して保存せずに確定した版には頓用の1日量が残りうるので、送信の側の止め（`MedicalDataDoseBasis` の頓用の枝）は保存の側の止めと別に要り、両方を確かめる（PR #945 のコード M1・臨床安全 M2）・`MD03_a_drug_without_a_claim_code_is_409_drug_claim_code_missing_listing_every_hit_line`／中途データDB `MD04_a_drug_item_with_ingredient_basis_a_missing_or_wrong_dose_a_wrong_per_or_a_visit_submission_is_rejected`（3f86cd8 で試験の補助を管理用の接続に替えて通る）／中途データ順番 `Order_medical_data_sends_swapped_patients_repeats_inquiries_resends_and_another_clinic_in_any_order_keep_the_guards`（I4）／組C `C15_the_drug_items_arrive_with_the_dose_types_unchanged_and_an_empty_medical_data_is_rejected_E02`。
 - 対策（#431、BL-5）：「送った後に変わった」の印は、送った時点の写し（記録の確定した版と取消の行の数 `record_change_count`、送った明細の処方の版の集まり）と今の中身の比べで決め、時計の前後に頼らない（`billing-link-m3.md` 12.2 の1・12.3。記録の基準は受付で1つの送信 R）。中身が変わった中途データは同じ世代で送り直さない（409 `source-changed-since-submission`）。受理済みの中途データは、削除（`kind = 'medical_data_deletion'`）が `deleted` になってから新しい世代（`generation` を1つ増やし前の世代を指す）で送り直す（409 `replace-not-allowed`。12.4）。削除がレセコンに拒まれたら「レセコンで訂正が要る」と示し、職員が「レセコンで直した」（`billing_link.manual_resolution`。追記だけ）を記録すると、その時点の写しまで印が消え、さらに変われば戻る（12.5）。**削除済みの世代（新しい世代を送る前の R）を指す「直した」は 409 で受けない**（記録すると印が消えて新しい世代の送り忘れ、またはレセコンの手入力と新しい世代の二重になりうる。#431 のPMの記録・PR #476 の臨床安全の必須1。設計メモ 12.5 にも反映）。
 - 確かめている試験（#431）：印 `Issue431ChangedMarkTests` の M3B17 の試験すべて（特に `M3B17_HZ111_a_voiding_whose_transaction_began_before_the_send_and_committed_after_it_still_marks_the_record_part`）／新しい世代 `Issue431NewGenerationTests.M3B20_resending_the_same_generation_after_the_contents_changed_is_409_source_changed_since_submission_and_does_not_reach_the_mock` ほか／削除 `Issue431DeletionTests`／直した記録 `Issue431ManualResolutionTests`（`M3B18_a_resolution_on_a_deleted_generation_before_the_new_generation_is_409_writes_nothing_and_keeps_the_mark_and_the_resend_needed` を含む）／順番 `Issue431OrderTests.Order_corrections_prescription_changes_sends_deletions_new_generations_and_resolutions_in_any_order_keep_the_mark_and_ledger_guards`／DB `Issue431DatabaseTests`。
 - 対策（#432、BL-6）：台帳とレセコンの照合で、結び付けのある受付の最大の世代の中途データを照会し、ZERO が考える形（受理ならある・削除済みならない）と比べて食い違いを出す（`billing-link-m3.md` 13.4）。削除を送ったが消えていない世代（`rejected`・`still_present`・`not_delivered` など）がレセコンに残っていれば、「直した」の記録がなくても `medical_data_deletion_not_done` で食い違いにする。「レセコンで直した」の記録だけでは一致と数えない（12.5）。
@@ -537,13 +537,17 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 
 ### HZ-114 量の基準（1回量か1日量か、製剤量か成分量か）・単位を取り違える、写すときに基準・単位・時点ごとの量が変わる、補足に書いた量を見落とす
 
-- 起こりうること：医師が1日量のつもりで1回量として入れる（1日 3錠 が 1回 3錠 × 3回 になる）。成分量の 500mg を製剤量の 500錠 と入れる。その薬に使えない単位・桁を超える値を入れる、全角・「,」の数字を別の値として読まれる。前回の処方を写すときに、基準・単位・時点ごとの量（インスリン 朝6・昼4・夕8）が落ちる・変わる。補足の自由記述に書いた量（「1日2錠まで」）が構造化した量と食い違うのを見落とす。
-- 害：過量・過少の投与（数倍の取り違えになりうる）。
+- 起こりうること：医師が1日量のつもりで1回量として入れる（1日 3錠 が 1回 3錠 × 3回 になる）。成分量の 500mg を製剤量の 500錠 と入れる。その薬に使えない単位・桁を超える値を入れる、全角・「,」の数字を別の値として読まれる。前回の処方を写すときに、基準・単位・時点ごとの量（インスリン 朝6・昼4・夕8）が落ちる・変わる。補足の自由記述に書いた量（「1日2錠まで」）が構造化した量と食い違うのを見落とす。注射・外用の投与総量（キット・本・g・枚）に、1回量の単位（「単位」）や別の薬の単位・桁を超える値を入れる、投与総量を入れないまま確定する（#911）。医師が入れた投与総量が、1日量×日数に対して足りない・多すぎる（例：1日18単位×28日分に1キット）。
+- 害：過量・過少の投与（数倍の取り違えになりうる）。投与総量が欠ける・誤ると、薬局が交付するキット・本の数を決められない、または誤った数が交付される。
 - 対策：REQ-402 の2・3・4・10〜14、REQ-404 の5、オーナー判断 #57。量は数値・単位・基準を1つの型（`DoseQuantity`）で持ち、基準・単位のない量は型でも DB の CHECK・外部キーでも保存できない（`prescriptions.md` 4.3・5.3節）。単位はその薬に使える単位・その単位の基準と桁だけ（複合の外部キー）。読み取りは丸めずに拒み理由を返し、全角は半角に直して返し、「,」は拒む（4.4節）。1日量・成分量の換算は `DoseRules` の1か所で、変換できないときは値を出さない。写すときは元の行を全列（時点ごとの量を含む）そのまま写す。確定の確かめ（画面P3）に1回量と1日量を基準・単位・製剤量か成分量かつきで並べ、入れた基準の欄に「入れた量」と添える（`prescriptions-ui.md` 5節）。補足に数字と量の単位があれば確かめを求め、確かめた行を版に残す（4.5節）。量の上限などの判定は作らない（REQ-402 の7）。
+  投与総量（#911。`prescription-slips.md` 3.4・3.5・5.2・5.3・7.6、ADR-0056 の決定3）：投与総量は1回量・1日量と別の型（`TotalQuantity`。基準はいつも製剤量）と別の列で持つ。単位は、行の版のその薬に投与総量の単位としてある単位・その桁だけ（マスタ `orders.drug_total_unit` と複合の外部キー。数と単位は揃っているか、すべてないかを CHECK で守る）。保存の API は境界で同じ確かめをかけ（`total-unit-not-allowed`・桁の符号・片方だけの `total-incomplete`）、書き出しの取り込みも同じ確かめをかける。投与総量が要るかは、行の版の単位の有無でなく薬の投与経路（注射・外用）で決め、要る行に投与総量がなければ中身は揃わず、確定は 400 `prescription-incomplete`（行ごとの `total-quantity-missing` と、医師の入力で直るか・マスタの更新が要るかの理由 `totalQuantityCause`）。写す・訂正で写すときは投与総量も写す。マスタの新しい版で、注射・外用の薬に投与総量の単位がないファイルは読み込みを拒む（`master-total-units-missing`）。投与総量は換算も比べもせず、確定前の確認（画面P3）で1日量の隣に「3キット（製剤量）」と並べる（臨床安全の R5）。
 - 確かめている試験：処方量 `REQ402_4_12_an_invalid_amount_is_400_with_the_reason_code_and_nothing_is_rounded_or_saved`・`REQ402_12_full_width_digits_are_normalized_to_half_width_saved_and_returned_to_the_screen`・`REQ402_2_10_a_unit_not_allowed_for_the_drug_or_a_basis_that_does_not_match_the_unit_is_400_and_not_saved`・`REQ402_2_10_an_amount_without_its_unit_or_basis_is_400_dose_incomplete_even_in_a_draft`・`REQ402_11_14_review_shows_once_and_daily_and_ingredient_amounts_computed_by_the_rules_and_not_convertible_reasons`・`REQ402_13_14_per_timing_doses_are_saved_structured_read_back_finalized_and_the_daily_amount_is_not_convertible_when_they_vary`・`REQ402_3_a_note_with_a_number_and_a_dose_unit_is_flagged_and_finalize_is_409_until_the_physician_acknowledges_the_line`・`REQ402_10_11_the_dose_types_and_the_single_rules_class_exist_and_a_dose_quantity_cannot_be_built_without_unit_per_and_substance`／処方DB `REQ402_2_10_12_a_line_without_unit_or_basis_with_a_unit_not_allowed_or_beyond_the_decimals_is_refused_by_the_database`・`REQ402_13_a_timing_dose_is_only_accepted_on_a_per_timing_line_with_a_known_timing_and_a_positive_amount_within_the_decimals`／処方照合 `REQ403_1_5_the_copy_keeps_a_reference_to_the_source_version_and_changing_and_finalizing_the_copy_leaves_the_source_unchanged`（写すときの基準・単位・時点ごとの量）／処方確定 `REQ404_5_the_review_before_finalize_lists_drug_amount_unit_basis_once_and_daily_usage_and_days_for_every_line`／処方単体（規則ごと）／通し（処方）「H2・HZ-101・REQ-404 の5・HZ-401：…確定の確かめに量・基準・1日量・用法・日数…」（確定の確かめの表の欄）。
+  投与総量（#911）：投与総量受入 `PS43_*`（単位でない単位・桁を超える値・片方だけ・内服への投与総量が 400、写す・訂正で写す、review の total）・`PS16_*`（注射・外用の行に投与総量がない処方は確定が 400。古い版を指す行も止まり、訂正で今の版の薬を選び直すと確定できる）・`PS16_R9_*`／投与総量の理由 `PS16_R9_cause_codes_and_the_message_say_master_update_required_only_when_the_master_lacks_the_units`／確定での当て直し `Issue911FinalizeRecheckTests.PS16_a_draft_saved_complete_before_911_whose_current_insulin_line_has_no_total_is_400_on_finalize_and_no_version_is_made`（中身が `complete = true` のまま今の版の注射の行に投与総量がない下書き。#911 の移行の前に保存した下書きと、投与総量だけが欠ける中身を受ける書き出しの取り込みで入りうる。確定は保存のときの `complete` だけでなく今読んだ行に `MasterIndex.IsComplete` を当て直して 400、版は増えない。`not-entered` と `master-update-required` の両方。PR #945 のコード M2・臨床安全 M1）／投与総量DB `PS43_db_*`・`PS41_*`／投与総量マスタ `PS38_*`・`PS41_*`／投与総量の順番 `ORDER_finalized_injection_and_external_lines_always_have_a_total_of_their_drugs_unit_finalized_versions_never_change_and_patients_never_cross`（不変条件 I1〜I6、種は試験の本文）／投与総量書き出し `PS43_export_*`／画面 `prescriptions.total.test.tsx`（投与総量の欄、確定前の確認の列「3キット（製剤量）」・「―」、理由の文）。
 - まだ確かめていないこと：
   - 製剤量への換算（成分量 ÷ 含量）は、製剤の単位の数が整数になるときだけ出す（300mg ÷ 250mg は「変換できない」）。半錠の換算を出すかは臨床安全のレビューで見る。
-  - 全量（外用・注射の本数）は扱わない（`prescriptions.md` 13節の2）。
+  - 投与総量が1日量×日数に対して足りない・多すぎることは、ソフトは計算も比べもしない（`prescription-slips.md` 3.4 の案 B を採らない）。守りは医師の確定前の確認だけ（残りの危険）。
+  - 内服用滴剤（記載要領では投与総量）は、今の投与経路（`oral`）では内服と見分けられず、投与総量を求めない（`prescription-slips.md` 15節の8）。
+  - 投与総量は会計連携（レセコン）に送らない（`billing-medical-data.md` 4.4。`prescription-slips.md` 15節の9）。
 
 ### HZ-115 記録を確定した後に処方の下書きが残り、「診察終了」の受付から処方が漏れる
 
@@ -1800,7 +1804,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
   - 記録への引用（M3-06）はまだない。引用した記録の書き手に知らせるかは、そのチケットで確かめる。
   - 取消の知らせを画面で既読にする操作（13.7 の［確かめたと記録する］と確かめの窓）は PR #916 で作った。確かめている試験は HZ-546。
   - 取り消した前の患者を、今の患者の LX・LR を開くたびに 7.2 が開く（PR #874 の臨床安全の推奨 R6）。管理栄養士（取り込みの閲覧 `lab_result.import.view` を持たない職員）の読みは、PR #916 で 7.2 の結び付けを生きている結び付けだけに絞り、前の患者の ID・取消の理由・その結び付けでの確認を返さず、前の患者の閲覧の記録も残さないようにした（PR #874 のセキュリティの推奨 R5）。確かめている試験：`tests/Zero.Api.Tests/Orders/Issue534ItemOrderTests.cs` の `R5_a_reader_without_import_view_sees_only_the_live_link_and_not_the_previous_patient_of_an_unlinked_one`（P1 で確認して取り消し、P2 に結び付け直した報告を管理栄養士が読むと、生の本文に P1 の ID と取消の理由がなく、結び付けは P2 の1件だけ、P1 の閲覧の記録が増えず P2 はちょうど1件増える。看護師・医師は今までどおり結び付けの1・2の両方を読む）。照合を受け持つ医師・看護師の読みでは、今も前の患者の閲覧の記録がこの職員の名で残る。開く理由を求める設定では、LR は患者を開いたときに選んだ理由を 7.1・7.2 に付ける（PR #916 のコードレビューの必須 M1）が、7.2 はその理由を前の患者の閲覧の記録にも使う。LX（今日の受付の診察画面から開く）は理由を付けないので、前の患者に今日の受付がないと、7.2 が前の患者の閲覧で 403 になり、今の患者の報告を読めない・確認できないことがある（PR #874 の推奨 R6 のまま）。直す時期は関連する次の変更（architect に確かめる）。管理栄養士の 7.2 には、報告の `subject`（ファイルに書かれた氏名・患者番号など）が今も返る（PR #916 のコードレビューの推奨 R2。返さないか、返す理由を設計 7節に書くかを関連する次の変更で決める）。
-  - 取消の知らせは確認した医師にだけ出る（6.7）。取り消す前の患者の結果を読んで説明・指導した看護師・管理栄養士には何も届かない（PR #916 の臨床安全のレビューの「既存の問題」。記録への引用 M3-06・栄養指導の記録で、引用・説明した人への知らせを決めるときに扱う）。
+  - 取消の知らせ（6.7）は、確認した医師と、その結び付けに対応を指示した医師に出る（#536、`lab-result-followups.md` 6.7）。対応の指示があった結果は、担当の職種（看護師・医事職員など）の対応の一覧の `unlinkNotices` にも、確かめるまで出る（`contactedPatient` が真なら目立たせる）。確かめている試験：`LF7_*`（API）。担当の職種の一覧の画面（LF1）は #950 で作る（HZ-574）。対応の指示を介さずに、取り消す前の患者の結果を読んで説明・指導した看護師・管理栄養士には、今も何も届かない（PR #916 の臨床安全のレビューの「既存の問題」。記録への引用 M3-06・栄養指導の記録で、引用・説明した人への知らせを決めるときに扱う）。
 
 ### HZ-529 値の桁・単位を読み違える
 
@@ -1835,7 +1839,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：医師Aが、自分の指示の結果が届き確認されたことを知らないまま、次の判断（追加の検査・説明）を漏らす。
 - 対策：7.2 の確認の履歴に医師・日時を残し、報告の表示に出す。確認の後に訂正で戻った報告は、前に確認した医師の一覧にも出す。409 `already-reviewed` の文は、自分か別の医師かを分けて書く（13.5）。
 - 確かめている試験：確認受入 `LV5_a_correction_of_one_item_returns_a_reviewed_report_to_pending_corrected_for_the_ordering_and_the_previous_reviewer_and_keeps_the_previous_review`／確認追加 `LV5_the_review_history_in_the_report_detail_names_the_value_versions_each_doctor_saw`／結果画面「409 already-reviewed の後は、読み直した確認の履歴から自分か別の医師かを分けて書く（byMe=…）」
-- まだ確かめていないこと：指示した医師への知らせは作っていない。本番前に決める（設計メモ 14節の2）。
+- まだ確かめていないこと：指示した医師への知らせは作っていない。本番前に決める（設計メモ 14節の2）。M3-07（#536、`lab-result-followups.md`）では確認の取り下げも作らず、対応の指示は確認する医師を持たない（同 11節の「確認の引継ぎ」）ので、この危険は M3-07 で変わらない。確認の取り下げを作るときの対応の指示の扱いは、同 11節の約束と ADR-0057 の「見直す条件」にある。
 
 ### HZ-542 誤って確認すると取り下げられず、一覧から消える
 
@@ -1843,7 +1847,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：その報告が誰の一覧にも出なくなり、異常値への対応が漏れる。
 - 対策：確認はその報告を開いた表示からだけ行い、確かめの窓（LC）に患者の全部の識別・全項目の値・「取り消せません」の文を出し、最初のフォーカスは［やめる］にする（6.5、13.5）。
 - 確かめている試験：確認受入 `LV4_reviewing_records_the_reviewing_physician_and_time_removes_the_report_from_pending_and_does_not_change_any_value`／結果照合画面 `LS3_*`（2件。窓に出した値の ID で送る）。最初のフォーカスが［やめる］であることを名指しで確かめる画面の試験はない（PR #874 の画面の確認で手で見た）。
-- まだ確かめていないこと：確認の取り下げは作っていない。本番前に決める（設計メモ 14節の1。M3-07 と合わせて）。
+- まだ確かめていないこと：確認の取り下げは作っていない。M3-07（#536、`lab-result-followups.md`）でも作らなかった。本番前に決める（設計メモ 14節の1）。作るときは、取り下げた確認を根拠にした開いた対応の指示の扱い（止めるか印か）を同じチケットで決める（`lab-result-followups.md` 11節の約束、ADR-0057 の「見直す条件」）。それまでは、誤った確認の後に出した対応の指示は、医師が取り下げる（`lab-result-followups.md` 6.5。取り下げの画面は #950）。
 
 ### HZ-543 検査会社の印と、ZERO が基準範囲と比べた印を取り違える
 
@@ -1968,6 +1972,8 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 
 材料は `prescription-slips.md` の 11節の HZ-566 の案。処方箋の印刷の HZ-560〜565 は、発行を作る M3-12c の実装の PR で足す（番号は 11節の案のまま。HZ-560〜565 を空けておく）。
 
+HZ-563（処方箋の量の書き方の欠け）の処方の側は #911（M3-12b）で入れた：投与総量が要るかを薬の投与経路で決め（行の版によらない）、注射・外用の行に投与総量がない処方は確定で止める。マスタの新しい版の読み込みで、注射・外用の単位の抜けを拒む（`master-total-units-missing`）。試験は HZ-114 の「投与総量（#911）」の行と、投与総量マスタ `PS38_*`。M3-12c で HZ-563 を足すときに、この段落を写して、印刷の側（409 `slip-not-printable` の `total-quantity-missing`）の対策と試験を足す。
+
 ### HZ-566 医療機関の情報が空・誤って刷られる、別の医療機関の情報が刷られる
 
 - 起こりうること：処方箋の「保険医療機関の所在地及び名称」「電話番号」「都道府県番号」「医療機関コード」が、記録されていないまま・形の誤った値のまま刷られる。別の医療機関の情報が読み出されて刷られる。
@@ -1976,6 +1982,75 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験：医療機関情報 `PS27_without_a_version_the_read_is_404_and_the_admin_records_version_1_then_2_and_reads_the_latest`・`PS27_malformed_values_unknown_fields_and_missing_fields_are_400_and_nothing_is_written`／医療機関情報DB `PS27_the_database_refuses_malformed_prefecture_institution_code_phone_name_and_address_from_the_app_connection`／医療機関情報分離 `PS29_each_tenants_api_read_shows_only_its_own_current_version`・`PS29_each_tenants_directory_get_current_returns_only_its_own_current_version`・`PS29_get_version_with_another_tenants_version_id_returns_null_and_with_its_own_returns_that_version`・`PS29_a_tenant_without_a_version_reads_404_and_null_while_another_tenant_has_one`・`PS29_row_security_alone_hides_the_other_tenants_rows_from_the_app_role_and_refuses_writing_them`／医療機関情報出入 `PS27_export_a_value_the_api_would_refuse_is_refused_on_import_too`
 - 確かめている試験（順番）：医療機関情報順 `PS29_in_any_order_each_tenant_reads_only_its_own_latest_version_and_recorded_versions_never_change`（種 910・91001・20261217）
 - まだ確かめていないこと：PS-27 の「医療機関の情報がない医療機関では刷れない」（409 `facility-profile-missing`）と、PS-29 の「A の処方の発行の写しの `facility` に B の値が出ない」「B に版がなく A にだけあるとき、B の職員の発行は `facility-profile-missing` で止まる」は、発行の機能（M3-12c）の受入テストで確かめる（このチケットには発行がない）。医療機関コードの検証番号の規則は、出典で確かめられるまで当てていない（5.7）。届け出た値そのものの正しさ（地方厚生局への届け出と合っているか）はソフトでは確かめられない（管理者が記録する）。
+
+### 検査結果への対応の指示と記録（#536。M3-07）
+
+材料は `lab-result-followups.md` の 15節の表。試験の名前の頭は、受入テストのクラス（`tests/Zero.Api.Tests/Orders/Issue536*.cs`）と画面の試験（`web/src/labFollowUps/labFollowUps.acceptance.test.tsx`）。PR #940 のレビューの直しで足した試験は、サーバーが `Issue536FollowUpReviewFixTests`、画面が `web/src/labFollowUps/LabFollowUpDetail.test.tsx`（下では「詳細の画面」）。画面の `FS*` と「詳細の画面」の試験は、どれも詳細（LF2 の `LabFollowUpDetail`）だけを描く。#536 の実装の PR #940 で作った画面は詳細だけで、LF1 対応待ちの一覧・知らせ・左の列の件数・X.参照と LR の対応の欄・確認の窓の続きの段・医師の窓（取り下げ・受診時に説明）・電話番号の欄は #950 で作る。書き出しの7表は #949 で入れる（下の HZ-574）。
+
+### HZ-570 別の患者の対応の指示・連絡の記録・完了を、開いている患者のものとして書く
+
+- 起こりうること：一覧の行の取り違え、遅れて届いた応答、同じ読みの患者で、別の患者の指示に記録する・別の患者の指示を開いている患者の画面に出す。
+- 対策：対応の表の複合の外部キー（指示・記録・取り下げ・確かめの行が指示の患者・報告・結び付けと同じ。設計メモ 5.2〜5.7）、書く口の【患者の照合】（409 `lab-result-context-mismatch`。6.2〜6.7）、一覧の行の患者の組を患者 ID を鍵に組む（7.3）、詳細はパスの患者でない指示を 404 にし、画面は応答の `patientId` を開いている患者と照らし、遅れた応答を捨てる（13.4 の5）。
+- 確かめている試験：`LF10_*`・`LF11_*`（`Issue536FollowUpUnlinkAndPatientAcceptanceTests`）、`LF17_*`（`Issue536FollowUpDatabaseAndOrderTests`。種 536・5361・53611）、画面 `FS1_*`・`FS2_*`・`FS3_*`（どれも詳細 LF2 の応答・要求）。確かめの窓の対象の患者の枠（カナ・生年月日と年齢・性別・同じ読みの印。UI-5-1）は詳細の画面の「窓の対象の患者の枠」の試験。
+- まだ確かめていないこと：指示の並び（`LabFollowUpsScreen`。7.2 を読み、応答の `patientId` を照らし、遅れた応答を捨てる）の画面の試験はない（#950）。FS-1・FS-2 の電話番号の読み（画面に電話番号の欄をまだ置いていない。#950）。
+
+### HZ-571 伝えていないのに対応済みになる。誤って閉じたまま戻せない
+
+- 対策：完了は明示の記録だけ（つながった試みでは閉じない。6.1）、対応済みにするは確かめの窓（方法に既定なし。13.8）、誤記の印で戻せる（6.5。詳細 LF2 の対応の記録の行ごとに［誤記の印を付ける］と確かめの窓（理由は必須）を置いた。受診時に説明の完了の印は医師だけ）、冪等キー。窓を開いた後に別の職員が先に対応済みにしたときは、窓の中で知らせ、詳細と指示の並びを読み直す（13.8・13.9。同じ患者にもう一度電話する誤りを減らす）。
+- 確かめている試験：`LF5_*`・`LF6_*`・`LF12_*`（`Issue536FollowUpAcceptanceTests`）。詳細の画面の「誤記の印を付ける」（理由が空の間は押せない、開いている患者で `retraction` を送る、印の付いた行と医師でない職員の受診時に説明の完了には出さない）と「窓を開いた後に別の職員が先に対応済みにした」（409 を窓の中に出し、読み直す）。
+- まだ確かめていないこと：誤記の印の窓の後のフォーカス（FS-7。#950）。LF1 対応待ちの一覧からの流れ（#950）。
+
+### HZ-572 結び付けを取り消した結果に基づき、誤った患者に連絡し続ける・連絡したことに誰も気づかない
+
+- 起こりうること：取消の後も指示が開いたまま残る。取消の後に伝えた記録へ誤記の印を付けて、別人の結果を伝えた知らせが弱まる・消える（PR #932 の臨床安全 S3）。
+- 対策：状態 `stopped_by_unlink`（6.1）、担当の職種と指示した医師への知らせと `contactedPatient`（取消の時点の事実で決め、`after_unlink = true` の印では変えない。6.7）、`after_unlink` の一致をトリガーで確かめる（5.3）。指示した医師への知らせは、確認メモの取消の知らせを「確認した、または指示した医師」に広げた（`/api/lab-reviews/pending` の `unlinkNotices[].followUps[]`）。
+- 確かめている試験：`LF7_*`・`LF8_*`（`Issue536FollowUpUnlinkAndPatientAcceptanceTests`。`LF8_relinking_to_P2_…` は、P1 の側の指示に印・値・確認の状態が出ないことに加えて、結び付け直した先（P2）の報告の確認の状態が「未確認」（`pending`）で、訂正の事実が `correctionState = corrected` で出ることを確かめる。テスト担当が 9f655bf5 で期待を確認メモ 5.4 に合わせた）、`LF17_*`。
+- まだ確かめていないこと：LF1 の知らせの範囲（担当の職種の一覧の `unlinkNotices`）の画面（#950）。今は詳細 LF2 を開いたときだけ、取消の知らせと［確かめたと記録する］が画面に出る。
+
+### HZ-573 訂正の前の値を伝える。訂正後の値を誰も確かめないまま閉じる
+
+- 起こりうること：担当が訂正の印を確かめた後、医師が訂正後の値を見ないまま閉じる（PR #932 の S2）。値を見ていない職種（医事職員）が「訂正後の値を見た」と記録して印を消し、訂正の前の値を伝える。医事職員が API の応答から訂正の前後の値を読む（PR #935 の M1）。
+- 対策：訂正の印は結び付けが生きている指示だけ（6.6 の1）、報告が確認済みでなければ閉じられない（6.4 の5・6）、訂正の印の確かめは `record.history.read` を持つ職種だけ（医事職員は 403 `cannot-read-values`。6.6 の4・8）、値の並べは値を読める職員にだけ返し `correctionValuesWithheld` を返す（7.1）、画面は値の表と［訂正後の値を見たと記録する］を応答で出し分ける（13.6 の2）。
+  画面の［訂正後の値を見たと記録する］が送る `resultIds` は、詳細（7.4）が返す今の値の ID の全部（`correctionValues.currentResultIds`。値の並べを返す職員にだけ返す）。PR #940 の最初の版は変わった項目の ID だけを送り、一部の項目だけが訂正された報告で必ず 409 になって印を消せなかった（コード M1・臨床安全 S1）。
+- 確かめている試験：`LF9_*`（`Issue536FollowUpCorrectionAcceptanceTests`。医事職員と値の (1)〜(4)）、`LF9_one_item_corrected_the_ids_the_detail_returns_are_enough_to_ack_…`（`Issue536FollowUpReviewFixTests`。1項目だけの訂正で、詳細が返す ID で 201、変わった項目の ID だけでは 409、医事職員の詳細に ID の並べが出ない）、`LF17_*`、画面 `FS6_*`・`FS8_*`、詳細の画面の「訂正後の値を見たと記録する：送る resultIds は今の値の全部」（窓が送る `resultIds` が応答の `currentResultIds` と一致する）と「訂正が届いた（409 lab-report-changed-since-view）」（窓の中で知らせ、読み直した値で確かめ直す）。
+- まだ確かめていないこと：確認し直す窓の「この報告への対応」の表（13.7 の3。#950）。
+
+### HZ-574 指示された対応が誰の一覧にも出ない
+
+- 起こりうること（PR #940 の臨床安全 S3 の5で足した経路）：医療機関の書き出し→取り込み（復元・移し替え）で、対応の7表がすべて落ちる。開いた指示が誰の一覧からも消え、「伝えた」「取消の後に伝えていた」の記録も消える。#536 の実装の PR #940 は7表を書き出しに入れていない（`TenantExportTableCatalog` の KnownGap）。
+- 対策：種類の `assignee_role` は変えない（5.1。トリガーが拒む）、一覧の条件（6.8）、完了は明示だけ。書き出しは #949 で7表を入れる。**#949 が取り込まれるまで、この機能の表を持つ医療機関の書き出しを復元・移し替えに使わない（本番で使わない）。**
+- 確かめている試験：`LF4_*`・`LF15_*`・`LF16_*`（API の一覧の口）。
+- まだ確かめていないこと：LF1（担当の職種の対応待ちの一覧・知らせ）と左の列の件数、X.参照・LR の対応の欄、確認の窓の続きの段が画面にまだない（#950）。今は担当の看護師・医事職員が、患者を開いて［結果への対応］を見ないと、自分の担当の指示に気づけない。`LF4_*`・`LF15_*` は一覧の口を確かめているが、画面で誰かの目に入ることは確かめていない。書き出し→取り込みの往復（#949）。
+
+### HZ-575 確認済みにして指示を出さなかった結果が、誰の一覧にも出ない（CASE-03-R6 の穴）
+
+- 対策：患者の結果の表（確認メモ 7.1）の `reports[].followUps[]`（確認済みで指示のない報告は `[]`。画面は「対応の指示なし」と出す。6.9）。
+- 確かめている試験：`LF15_*`（指示した場合）。
+- 残る危険：指示しなかった場合を拾う一覧はない（設計メモ 14.1 の3）。本番前に決める（14.2 の臨床安全 R4）。X.参照・LR の対応の欄（「対応の指示なし」の表示）と、確認の窓の続きの段（13.7）はまだ作っていない（#950）。
+
+### HZ-576 ソフトが値から対応を決める・勧める、病状を告げる文面を作る
+
+- 対策：種類とメモは医師が選ぶ・書く。値から既定・並びを変えない（6.2 の注、13.14）。
+- 確かめている試験：`LF1_the_kind_list_is_in_display_order_has_no_default_…`。
+
+### HZ-577 指示の重なりで同じ患者に二重に電話する、誤った種類の指示が残る
+
+- 対策：同じ結び付け・同じ種類の開いた指示は1つ（6.2 の5。アプリとトリガー）、取り下げ（6.5）。
+- 確かめている試験：`LF2_*`・`LF6_*`。
+
+### HZ-578 「受診時に説明」を別の患者・別の日の受付に結び付ける
+
+- 対策：受付の患者が結び付けの患者と同じ、受付が取消でなく今日（6.2 の4・7、6.4 の3）。説明した日時（`occurred_at`）の日本の日付が受付の診療日と同じでなければ 400 `occurred-not-on-visit-day`、今より後は 400 `occurred-in-future`（指示の口の `completeAtVisit` と記録の口の両方。設計メモ 14.2 の臨床安全 R2。PR #940 のコード M2 で足した。それまでは3日前の日時を今日の受付に付けられ、未来の日時は DB の CHECK で 500 になっていた）。
+- 確かめている試験：`LF3_*`（`Issue536FollowUpAcceptanceTests`）、`LF3_explained_at_visit_with_a_time_not_on_the_encounters_day_is_400_…`（`Issue536FollowUpReviewFixTests`）。
+- まだ確かめていないこと：［受診時に説明したと記録する］の窓（#950）。
+
+### HZ-579 取り込めていない訂正のある結果を伝えて閉じる。閉じた後の拒まれた訂正が担当に届かない
+
+- 対策：指示の印（`blockedCorrection`）と担当の確かめ（6.6a）、`identity-changed` では確かめても閉じられない・ほかは確かめるまで閉じられない（6.4 の7）、画面の押せない理由（13.6 の3）。
+- 確かめている試験：`LF19_*`（`Issue536FollowUpCorrectionAcceptanceTests`）、`LF17_*`、画面 `FS6_*`。
+- 残る危険：連絡の試みは止めないので、画面の印を見落として伝えることはありうる。
+
+HZ-528 への追記（#536）：前の患者（P1）の結び付けを取り消して P2 に結び付け直した後に訂正が届いても、P1 の側に残った対応の指示に訂正の印・取り込めていない訂正の印は付かず、P1 の詳細は値・印・確認の状態を返さない（設計メモ 6.6 の1・3、6.6a の1、7.4）。取消のある指示への確かめの行はトリガーが拒む。確かめている試験：`LF8_*`・`LF17_*`、画面 `FS5_*`。
 
 HZ-501 への追記（#539）：受付一覧の行に `nextVisitLabCount`（その受付で「次回の受診時」に出した、今の検査の指示の数）を出す。目安と並べて、次の受診で採る検査があることを受付・予約の側で読めるようにする。確かめている試験：目安受付 `NV15_REQ512_2_3_encounter_rows_carry_the_guide_summary_without_memo_the_next_visit_lab_count_and_the_next_appointment`。
 
@@ -2267,5 +2342,7 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-17：#534 の画面の PR #916（LP・知らせ・左の列の件数・LR の入口・7.2 の管理栄養士への絞り込み）の臨床安全の必須 S1 で、HZ-006（LS-4）・HZ-010・HZ-545（LS-7）・HZ-522・HZ-540（LP の行の印と取り込めていない訂正の知らせ）・HZ-527（左の列と `scope=all` の入口）・HZ-528（取消の知らせの記録と、管理栄養士の 7.2 の絞り込みの試験 `R5_…`）・HZ-546（知らせと確かめの窓の画面の試験）の「確かめている試験」と「まだ確かめていないこと」を、PR #916 の試験が `expect` で確かめた範囲に合わせて直した。推奨 R1（LP で選んだ報告が開く前にその患者のものでなくなると、LR が同じ患者の別の報告を黙って開く）を HZ-555、推奨 R2（LP の選んだ行の帯の患者が読み直しで知らせなしに替わる）を HZ-556 として足した。番号は、処方箋の設計メモ（`prescription-slips.md`）が使う HZ-560〜566 と重ならないよう HZ-555 から振った。
 - 2026-12-17：#910（M3-12a 医療機関の届け出た情報）の実装で、`prescription-slips.md` 11節の案から HZ-566 を足した（発行に関わる「まだ確かめていないこと」は M3-12c）。処方箋の印刷の HZ-560〜565 は M3-12c の実装の PR で足す。
 - 2026-12-18：#545（M3-16 受付一覧の残り）の実装の PR #924 の臨床安全の必須 S2・S3 で、HZ-157〜166 の「確かめている試験」に受入テスト（RL）と画面の試験の名前を、確かめた範囲で書き入れ、「まだ確かめていないこと」を実装の後の残り（中途データの分かれを試験で通っていない、ほかの面の古い名前と前の版の名前との重なり、絞り込みを既定に戻す確かめがない、など）に直した。HZ-158 に、診察画面の［状態を戻す］が保存していない入力を下書きとして保存してから窓を開く経路と、その下書きを残るものに数えることを書き足した。HZ-166 に、14.3 で決めた絞り込みの持ち方を書き足した。HZ-109 の根拠の試験の名前を、確かめている範囲の `REQ105_2_status_moves_only_by_the_defined_operations_and_there_is_no_path_to_set_a_status_directly` に直し、手での戻しの道を確かめる RL の試験を結んだ。HZ-115 の RL-11 を試験の名前にした。HZ-157 に、処方・検査の面が戻せない受付を［状態を戻す］へ案内しない試験（PR #924 の臨床安全の S1）を結んだ。
+- 2026-12-20：#536（M3-07 検査結果への対応）の実装の PR で、`lab-result-followups.md` 15節の表から HZ-570〜579 を足し、HZ-528 に対応の扱いを追記した。HZ-573 には PR #935 の臨床安全 M1 の経路（値を見ていない職種が「見た」と記録する）を書き入れた。
 - 2026-12-20：#848（病名の取消の画面 U-5）の実装の PR #934 の臨床安全の必須で、HZ-152・HZ-153・HZ-125・HZ-155・HZ-156・HZ-111・HZ-107 の「確かめている試験」に画面の試験（取消画面・病名読み画面・取消連携画面・中途直し画面）と取消通しの名前を、確かめた範囲で書き入れ、「まだ確かめていないこと」から U-5 の画面がないことを外して、残り（破線の枠は画面の確認だけ、面D1 はタブを戻っても読み直さない、会計済みの並びを本物のサーバーで確かめていない、削除の状態が不明などのときの照会・送り直しの操作がない、など）に直した。略号に、取消画面・取消画面実装・病名読み画面・取消連携画面・中途直し画面・取消通しを足した。
+- 2026-12-20：#536 の実装の PR #940 のレビュー（コード M1・M2・M6、臨床安全 S1〜S3、動作確認の必須1）の直しで、HZ-570〜575・HZ-578 を直した。HZ-572 の「まだ確かめていないこと」から、テスト担当が 9f655bf5 で直した LF-8 の期待の誤りの記述を外した。HZ-571 に詳細 LF2 の［誤記の印を付ける］と窓の中の 409 を、HZ-573 に画面が送る `resultIds` の出どころと試験を、HZ-578 に説明した日時の照らしを書き入れた。HZ-574 に書き出しで7表が落ちる経路（#949 まで本番で使わない）と、LF1 などの画面がまだないことを書いた。画面の残りは #950、書き出しは #949。あわせて、設計メモ 14.2 の臨床安全 R1 のとおり、HZ-541・HZ-542 の「まだ確かめていないこと」を M3-07 で確認の取り下げを作らなかったこと・11節の約束・ADR-0057 の見直す条件に書き換え、HZ-528 の「説明・指導した看護師には何も届かない」の行を 6.7 の担当の職種への知らせに合わせて直した。
 - 2026-12-20：#546（M3-17 問診の取り込みと確かめ）の実装の PR #933 の臨床安全の必須 M3 で、領域 HZ-601〜699「問診の取り込みと患者の申告」を足した。`questionnaire-intake.md` 13節の表から HZ-601〜619 を、レビューで見つかった危険事象から HZ-620（取り除きの理由を変えた送り直し。臨床安全 M2）・HZ-621（過去の受付の問診を開く理由なしに読む。セキュリティ M1）・HZ-622（確認済みの問診を理由なしに直す。臨床安全 M1）・HZ-623（読みの時点のずれ。臨床安全 R1）・HZ-624（同じ種類の答えが2つ。臨床安全 R2）を足した。「確かめている試験」は試験の `Assert` が確かめた範囲で書き、画面の側（V-QI・QI-20・遅れて届いた応答）がまだないことを節の冒頭に書いた。HZ-006・HZ-007・HZ-401・HZ-408 に、問診の行への結び付けを書き足した。略号に、問診照合・問診画像・問診状態・問診確かめ・問診確かめ実装・問診DB・問診順番・問診理由・問診部品・問診出入・問診出入実装・分離（問診）を足した。

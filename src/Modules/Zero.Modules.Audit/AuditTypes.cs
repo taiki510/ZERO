@@ -244,6 +244,19 @@ public sealed partial class AuditAction
     public static readonly AuditAction LabReviewsPendingViewed = Define("lab_reviews.pending_viewed", ChainKind.Audit);
     public static readonly AuditAction LabResultSourceCreated = Define("lab_result_source.created", ChainKind.Audit);
     public static readonly AuditAction LabResultSourceUpdated = Define("lab_result_source.updated", ChainKind.Audit);
+    // 検査結果への対応（#536、docs/specs/lab-result-followups.md 8節）。対象は指示。メモ・記録のメモ・理由・方法・結果の文字は入れない（5節の追記だけの表に残る）。
+    // 一覧の読みは複数の患者を出すので患者を持たない。種類の登録・変更は患者を持たない。
+    public static readonly AuditAction LabFollowUpInstructed = Define("lab_followup.instructed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpCompleted = Define("lab_followup.completed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpActionRecorded = Define("lab_followup.action_recorded", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpActionRetracted = Define("lab_followup.action_retracted", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpWithdrawn = Define("lab_followup.withdrawn", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpCorrectionAcked = Define("lab_followup.correction_acked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpBlockedCorrectionAcked = Define("lab_followup.blocked_correction_acked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpUnlinkAcked = Define("lab_followup.unlink_acked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpsViewed = Define("lab_followups.viewed", ChainKind.Audit);
+    public static readonly AuditAction LabFollowUpKindCreated = Define("lab_followup_kind.created", ChainKind.Audit);
+    public static readonly AuditAction LabFollowUpKindUpdated = Define("lab_followup_kind.updated", ChainKind.Audit);
 
     // 病名の確定（#466、docs/specs/diseases.md 8節）。患者IDは病名の行・受付の値から取る。病名・修飾語・日付・訂正の理由は入れない。
     public static readonly AuditAction DiseaseAdded = Define("disease.added", ChainKind.Audit, requiresPatient: true);
@@ -540,6 +553,12 @@ public sealed class AuditTargetType
 
     /// <summary>検査会社（orders.lab_result_source の行。#533）。</summary>
     public static readonly AuditTargetType LabResultSource = new("lab_result_source");
+
+    /// <summary>検査結果への対応の指示（orders.lab_followup の行。#536）。</summary>
+    public static readonly AuditTargetType LabFollowUp = new("lab_followup");
+
+    /// <summary>検査結果への対応の種類（orders.lab_followup_kind の行。#536）。</summary>
+    public static readonly AuditTargetType LabFollowUpKind = new("lab_followup_kind");
 
     /// <summary>病名（orders.disease の行。#466）。</summary>
     public static readonly AuditTargetType Disease = new("disease");

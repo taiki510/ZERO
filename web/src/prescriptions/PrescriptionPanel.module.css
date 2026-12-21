@@ -1,0 +1,15 @@
+/* 処方の面のうち #911 で足した部分（投与総量の欄と、確定前の確認の投与総量の列）。見た目の値は変数だけを使う。 */
+
+/* 投与総量の欄（注射・外用の行だけ。prescription-slips.md 17.11）。量の欄の下に1段で置く */
+.total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1);
+  margin-top: var(--zero-space-1);
+}
+
+/* 確定前の確認で、投与総量が要るのにない行の「未入力」 */
+.totalMissing {
+  font-weight: var(--zero-font-weight-bold);
+}

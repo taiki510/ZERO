@@ -118,6 +118,25 @@ public readonly record struct DoseUnitCode
     public override string ToString() => Value;
 }
 
+/// <summary>
+/// 投与総量の単位の符号（マスタの drug_total_unit.unit_code。例 kit・g・sheet。prescription-slips.md 3.4・5.2）。<see cref="DoseUnitCode"/> と同じ書式の別の型にして、
+/// 1回量・1日量の単位と投与総量の単位を取り違えて渡す誤りをコンパイルで止める。
+/// </summary>
+public readonly record struct TotalUnitCode
+{
+    private TotalUnitCode(string value) => Value = value;
+
+    public string Value { get; }
+
+    public static bool TryParse(string? text, out TotalUnitCode code)
+    {
+        code = MasterCodeFormat.IsValid(text) ? new TotalUnitCode(text) : default;
+        return code.Value is not null;
+    }
+
+    public override string ToString() => Value;
+}
+
 /// <summary>処方の下書きの種類（Records が記録の確定の前に数える。prescriptions.md 4.2節の IEncounterOpenOrderDrafts）。</summary>
 public enum OrderDraftKind
 {

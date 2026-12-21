@@ -45,7 +45,7 @@ internal sealed record LabResultVersionRow(Guid Id, string ItemCode, string Item
 internal sealed record LabReportRevisionRow(short RevisionNo, Guid? CorrectionId, DateOnly ReportedOn, DateTimeOffset ImportedAt, short ChangedItemCount, short AddedItemCount);
 
 /// <summary>取消の知らせ（6.7）。患者は取り消した結び付けの患者。</summary>
-internal sealed record UnlinkNoticeRow(Guid ReportId, short LinkNo, Guid LinkId, Guid PatientId, DateOnly CollectedOn, string ItemNames, DateTimeOffset ReviewedAt,
+internal sealed record UnlinkNoticeRow(Guid ReportId, short LinkNo, Guid LinkId, Guid PatientId, DateOnly CollectedOn, string ItemNames, DateTimeOffset? ReviewedAt,
     DateTimeOffset UnlinkedAt, Guid UnlinkedBy, string Reason);
 
 internal sealed partial class LabResultStore
@@ -321,7 +321,10 @@ internal sealed partial class LabResultStore
 
     // ---- 取消の知らせ（5.5・6.7） ----
 
-    /// <summary>@me が確認した、取り消した結び付けで、@me がまだ既読にしていないもの。</summary>
+    /// <summary>
+    /// @me が確認したか、対応を指示した（#536。結果への対応の設計メモ 6.7）、取り消した結び付けで、@me がまだ既読にしていないもの。
+    /// 確認していない指示した医師の行では、確認の日時は null。
+    /// </summary>
     public Task<List<UnlinkNoticeRow>> UnlinkNoticesForMeAsync(CancellationToken ct) =>
         Db.QueryAsync($"""
             SELECT r.id, l.link_no, l.id, u.patient_id, r.collected_on,
@@ -331,11 +334,12 @@ internal sealed partial class LabResultStore
             FROM orders.lab_result_unlink u
             JOIN orders.lab_result_link l ON l.tenant_id = u.tenant_id AND l.id = u.link_id
             JOIN orders.lab_report r ON r.tenant_id = l.tenant_id AND r.id = l.report_id
-            WHERE EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.tenant_id = l.tenant_id AND w.link_id = l.id AND w.reviewed_by = @me)
+            WHERE (EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.tenant_id = l.tenant_id AND w.link_id = l.id AND w.reviewed_by = @me)
+                   OR EXISTS (SELECT 1 FROM orders.lab_followup x WHERE x.tenant_id = l.tenant_id AND x.link_id = l.id AND x.instructed_by = @me))
               AND NOT EXISTS (SELECT 1 FROM orders.lab_result_unlink_ack a WHERE a.tenant_id = u.tenant_id AND a.link_id = u.link_id AND a.staff_id = @me)
             ORDER BY u.unlinked_at, r.id
             """, r => new UnlinkNoticeRow(r.GetGuid(0), r.GetInt16(1), r.GetGuid(2), r.GetGuid(3), r.GetFieldValue<DateOnly>(4), r.GetString(5),
-            r.GetFieldValue<DateTimeOffset>(6), r.GetFieldValue<DateTimeOffset>(7), r.GetGuid(8), r.GetString(9)), ct, ("me", CurrentStaff.Value));
+            r.IsDBNull(6) ? null : r.GetFieldValue<DateTimeOffset>(6), r.GetFieldValue<DateTimeOffset>(7), r.GetGuid(8), r.GetString(9)), ct, ("me", CurrentStaff.Value));
 
     public async Task<(Guid LinkId, Guid PatientId, DateTimeOffset AckedAt)?> UnlinkAckByRequestAsync(Guid requestId, CancellationToken ct) =>
         (await Db.QueryAsync("SELECT a.link_id, a.patient_id, a.acked_at FROM orders.lab_result_unlink_ack a WHERE a.staff_id = @me AND a.request_id = @q",

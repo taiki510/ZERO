@@ -98,7 +98,7 @@ public sealed class Issue910FacilityProfileExportTests : TenantExportTestBase
         var (target, folder) = await RoundTripAsync(sc.Tenant);
 
         Assert.Equal(before, await ProfileRowsAsync(target.Database, sc.Tenant.Id));
-        Assert.Equal(PreviousFormatVersion + 4, (int?)ManifestOf(folder)["formatVersion"]); // 医療機関の情報で版20、その後 #545（手での戻しと受付の設定）が版21に、#538（栄養指導の記録）が版22に、#546（問診）が版23に上げた（#545・#538・#546 の PR で合わせた）
+        Assert.Equal(PreviousFormatVersion + 5, (int?)ManifestOf(folder)["formatVersion"]); // 医療機関の情報で版20、その後 #545（手での戻しと受付の設定）が版21に、#538（栄養指導の記録）が版22に、#911（処方の行の投与総量）が版23に、#546（問診）が版24に上げた（#545・#538・#911・#546 の PR で合わせた）
         Assert.Equal(2, RowsOf(folder, ProfileFile).Count);
         Assert.Contains(ManifestOf(folder)["files"]!.AsArray(), f => (string?)f!["path"] == ProfileFile && (string?)f["itemType"] == ProfileTable);
     }
@@ -123,7 +123,7 @@ public sealed class Issue910FacilityProfileExportTests : TenantExportTestBase
     {
         var sc = await SeedAsync();
         var folder = Clone(await ExportOkAsync(sc.Tenant));
-        Issue345FormatVersionTests.MakeVersion19(folder); // 医療機関の情報のファイルと、版21（#545）で足した受付の設定・版22（#538）で足した栄養指導の記録・版23（#546）で足した問診のファイル・項目を外して版19にする
+        Issue345FormatVersionTests.MakeVersion19(folder); // 医療機関の情報のファイルと、版21（#545）で足した受付の設定・版22（#538）で足した栄養指導の記録・版23（#911）で足した投与総量・版24（#546）で足した問診のファイル・項目を外して版19にする
 
         var target = await NewTargetAsync();
         await ImportOkAsync(target, folder);
@@ -137,7 +137,7 @@ public sealed class Issue910FacilityProfileExportTests : TenantExportTestBase
     {
         var sc = await SeedAsync();
         var folder = Clone(await ExportOkAsync(sc.Tenant));
-        Issue345FormatVersionTests.MakeVersion20(folder); // 版21（#545）・版22（#538）・版23（#546）で足したものだけを外す（医療機関の情報のファイルは残す）
+        Issue345FormatVersionTests.MakeVersion20(folder); // 版21（#545）・版22（#538）・版23（#911）・版24（#546）で足したものだけを外す（医療機関の情報のファイルは残す）
         RewriteManifest(folder, m => m["formatVersion"] = PreviousFormatVersion); // 古い版を名乗りながら新しいファイルを持つ
 
         var target = await NewTargetAsync();

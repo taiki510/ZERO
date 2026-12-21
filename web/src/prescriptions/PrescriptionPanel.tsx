@@ -37,9 +37,11 @@ import {
   type RxLine,
   type SaveLine,
   type Timing,
+  type TotalUnit,
   type Usage,
 } from './api'
-import { availabilityLabels, durationText, lineErrorText, lineSummary, perLabels, quantityText, substanceLabels, timedText } from './format'
+import styles from './PrescriptionPanel.module.css'
+import { availabilityLabels, blockingText, durationText, lineErrorText, lineSummary, perLabels, quantityText, substanceLabels, timedText, totalText } from './format'
 
 export type PrescriptionSummary = { drafts: number; others: number; finalized: number } | null
 
@@ -76,6 +78,12 @@ type LineForm = {
   days: string
   note: string
   availability: Availability | null
+  /** 投与総量が要る薬（注射・外用）か。要る行にだけ投与総量の欄を出す（prescription-slips.md 17.11）。 */
+  totalRequired: boolean
+  /** 選べる投与総量の単位（行の版のこの薬のもの）。 */
+  totalUnits: readonly TotalUnit[]
+  totalAmount: string
+  totalUnit: string
 }
 
 type SaveState = { kind: 'clean' } | { kind: 'saving' } | { kind: 'saved'; at: string } | { kind: 'failed'; message: string }
@@ -107,7 +115,23 @@ let keySeq = 0
 const newKey = () => `l${++keySeq}`
 
 function emptyLine(): LineForm {
-  return { key: newKey(), drug: null, per: 'once', timedMode: false, unit: '', amount: '', timed: {}, usage: null, days: '', note: '', availability: null }
+  return {
+    key: newKey(),
+    drug: null,
+    per: 'once',
+    timedMode: false,
+    unit: '',
+    amount: '',
+    timed: {},
+    usage: null,
+    days: '',
+    note: '',
+    availability: null,
+    totalRequired: false,
+    totalUnits: [],
+    totalAmount: '',
+    totalUnit: '',
+  }
 }
 
 function lineFromServer(l: RxLine, usages: readonly Usage[]): LineForm {
@@ -134,6 +158,12 @@ function lineFromServer(l: RxLine, usages: readonly Usage[]): LineForm {
     days: l.duration?.value ?? '',
     note: l.note,
     availability: l.availability,
+    totalRequired: l.totalRequired,
+    // 行の版にその単位がなくなっていても（古い版の行）、入れた値は出し続ける
+    totalUnits:
+      l.total !== null && !l.totalUnits.some((u) => u.code === l.total?.unit) ? [...l.totalUnits, { code: l.total.unit, label: l.total.unitLabel, decimals: -1 }] : l.totalUnits,
+    totalAmount: l.total?.amount ?? '',
+    totalUnit: l.total?.unit ?? l.totalUnits[0]?.code ?? '',
   }
 }
 
@@ -155,6 +185,8 @@ function bodyLines(lines: readonly LineForm[]): SaveLine[] {
       line.usageCode = l.usage.code
       line.duration = { kind: l.usage.durationKind, value: l.days }
     }
+    // 投与総量は数を入れたときだけ送る（単位がなければ送ってサーバーの 400 で知らせる）
+    if (l.totalAmount !== '') line.total = { amount: l.totalAmount, unit: l.totalUnit }
     result.push(line)
   })
   return result
@@ -523,7 +555,9 @@ export function PrescriptionPanel({ encounterId, patient, encounterStatus, aller
       return
     }
     updateCard(id, (c) => ({ ...c, review: draft.review, reviewKey: c.savedKey, revision: draft.revision }))
-    const reasons = draft.review.flatMap((r) => r.blocking.map((b) => `行${r.lineNo}：${b === 'incomplete' ? '量・用法・日数のどれかが空です' : '選び直しが要る（薬・用法が今の一覧で使えません）'}`))
+    const reasons = draft.review.flatMap((r) =>
+      r.blocking.map((b) => `行${r.lineNo}：${b === 'incomplete' || b === 'total-quantity-missing' ? blockingText(b, r.totalQuantityCause, null) : '選び直しが要る（薬・用法が今の一覧で使えません）'}`),
+    )
     if (!draft.complete && draft.lines.length === 0) reasons.push('薬が1つもありません')
     if (reasons.length > 0) {
       setBlockers((b) => ({ ...b, [id]: reasons }))
@@ -813,7 +847,7 @@ function DraftCard({
       : review.flatMap((r) =>
           r.blocking.map((b) => {
             const l = card.lines[r.lineNo - 1]
-            return `行${r.lineNo}：${b === 'incomplete' ? '量・用法・日数のどれかが空です' : l?.availability != null && l.availability !== 'ok' ? availabilityLabels[l.availability] : '選び直しが要ります'}`
+            return `行${r.lineNo}：${blockingText(b, r.totalQuantityCause, l?.availability ?? null)}`
           }),
         )
   const shown = blockers !== null && blockers.length > 0 ? blockers : reasons
@@ -932,6 +966,7 @@ function LineEditor({
   onBlur: () => void
 }) {
   const unit = line.drug?.units.find((u) => u.code === line.unit)
+  const totalUnit = line.totalUnits.find((u) => u.code === line.totalUnit)
   const errorFor = (prefix: string) => errors.filter((e) => e.field === prefix || e.field.startsWith(`${prefix}.`) || (prefix === 'dose' && e.field.startsWith('doses[')))
   const doseErrors = errorFor('dose')
   const usageTimings = line.usage?.timings ?? []
@@ -953,6 +988,11 @@ function LineEditor({
                 amount: '',
                 timed: {},
                 availability: null,
+                // 薬を選び直したら投与総量も入れ直す（単位は薬ごと）
+                totalRequired: d.totalRequired,
+                totalUnits: d.totalUnits,
+                totalAmount: '',
+                totalUnit: d.totalUnits[0]?.code ?? '',
               }))
             }
           />
@@ -1001,6 +1041,31 @@ function LineEditor({
             <input type="checkbox" checked={line.timedMode} disabled={readOnly || line.drug === null} onChange={(e) => onChange((l) => ({ ...l, timedMode: e.target.checked }))} />
             時点ごとに量を変える
           </label>
+          {(line.totalRequired || line.totalAmount !== '') && (
+            <span className={styles.total}>
+              <label>
+                投与総量（製剤量）
+                <input
+                  aria-label="投与総量（製剤量）"
+                  inputMode="decimal"
+                  size={6}
+                  value={line.totalAmount}
+                  readOnly={readOnly}
+                  onChange={(e) => onChange((l) => ({ ...l, totalAmount: e.target.value }))}
+                  onBlur={onBlur}
+                />
+              </label>
+              <select aria-label="投与総量の単位" value={line.totalUnit} disabled={readOnly || line.totalUnits.length === 0} onChange={(e) => onChange((l) => ({ ...l, totalUnit: e.target.value }))}>
+                {line.totalUnits.length === 0 && <option value="">（単位がありません）</option>}
+                {line.totalUnits.map((u) => (
+                  <option key={u.code} value={u.code}>
+                    {u.label}
+                  </option>
+                ))}
+              </select>
+              {totalUnit !== undefined && totalUnit.decimals >= 0 && <span className="field-hint">{totalUnit.decimals === 0 ? '整数で' : `小数は${totalUnit.decimals}桁まで`}</span>}
+            </span>
+          )}
         </td>
         <td>
           <select
@@ -1174,6 +1239,7 @@ function ConfirmDialog({
               <th scope="col">薬</th>
               <th scope="col">1回量</th>
               <th scope="col">1日量</th>
+              <th scope="col">投与総量</th>
               <th scope="col">用法</th>
               <th scope="col">日数</th>
             </tr>
@@ -1233,13 +1299,23 @@ function ConfirmRow({ line, review, acked, disabled, onAck }: { line: RxLine; re
         </td>
         <td>{cell(review?.once)}</td>
         <td>{cell(review?.daily)}</td>
+        {/* 投与総量は review の total のまま並べる。1日量×日数との比べ・計算はしない（prescription-slips.md 3.4・17.11） */}
+        <td>
+          {review?.total != null ? (
+            totalText(review.total)
+          ) : review?.totalRequired === true ? (
+            <span className={styles.totalMissing}>未入力</span>
+          ) : (
+            '―'
+          )}
+        </td>
         <td>{line.usageName ?? '—'}</td>
         <td>{line.duration === null ? '—' : durationText(line.duration.kind, line.duration.value)}</td>
       </tr>
       {(ingredient !== undefined && ingredient.kind !== 'none') || line.note !== '' ? (
         <tr className="rx-line-sub">
           <td />
-          <td colSpan={5}>
+          <td colSpan={6}>
             {ingredient !== undefined && ingredient.kind !== 'none' && (
               <span>
                 {ingredient.substance === 'ingredient' ? '成分量にすると' : '製剤量にすると'}{' '}

@@ -62,6 +62,12 @@ public static class OrdersPortability
     /// </summary>
     public const int NextVisitGuideSinceFormatVersion = 19;
 
+    /// <summary>
+    /// 処方の行の投与総量（orders/prescription_line.ndjson の totalAmount・totalUnit・totalUnitDecimals）を足した形の版（prescription-slips.md 13節、#911）。
+    /// 実装の時点の main の版22（#538）の次。古い版は投与総量なしとして入れる（足すだけの変更。5.4）。
+    /// </summary>
+    public const int TotalQuantitySinceFormatVersion = 23;
+
     /// <summary>目安の患者・診療日が、目安の受付の患者・診療日と違う、の規則の符号（next-visit-guide.md 5.5・5.3 の1）。</summary>
     public const string NextVisitGuideEncounterMismatchRule = "orders.next_visit_guide_encounter_mismatch";
 
@@ -200,11 +206,17 @@ internal sealed partial class OrdersPortableSection(
     internal static readonly PortableItemType Content = new("orders.prescription_content", "orders/prescription_content.ndjson",
         ["id", "prescriptionId", "patientId", "dispensing", "complete", "createdAt", "createdBy"], SinceFormatVersion: Since);
 
+    private const int TotalSince = OrdersPortability.TotalQuantitySinceFormatVersion;
+
     internal static readonly PortableItemType Line = new("orders.prescription_line", "orders/prescription_line.ndjson",
     [
         "contentId", "lineNo", "drugMasterSource", "drugMasterVersion", "drugCode", "drugName", "doseMode", "doseAmount", "doseUnit", "doseSubstance",
         "doseUnitDecimals", "dosePer", "usageMasterSource", "usageMasterVersion", "usageCode", "durationKind", "durationValue", "note",
-    ], SinceFormatVersion: Since);
+        "totalAmount", "totalUnit", "totalUnitDecimals",
+    ], SinceFormatVersion: Since, FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal)
+    {
+        ["totalAmount"] = TotalSince, ["totalUnit"] = TotalSince, ["totalUnitDecimals"] = TotalSince,
+    });
 
     internal static readonly PortableItemType TimingDose = new("orders.prescription_line_timing_dose", "orders/prescription_line_timing_dose.ndjson",
         ["contentId", "lineNo", "timing", "amount"], SinceFormatVersion: Since);
@@ -272,7 +284,8 @@ internal sealed partial class OrdersPortableSection(
         // 量は numeric(14,4) の文字列（小数点以下4桁。14.4・15.4）。行の版は、版の ID ではなく出典と版の文字で書く。
         await Write(writer, Line, """
             SELECT l.content_id, l.line_no, dr.source, dr.version, l.drug_code, l.drug_name, l.dose_mode, l.dose_amount::text, l.dose_unit, l.dose_substance,
-                   l.dose_unit_decimals, l.dose_per, ur.source, ur.version, l.usage_code, l.duration_kind, l.duration_value, l.note
+                   l.dose_unit_decimals, l.dose_per, ur.source, ur.version, l.usage_code, l.duration_kind, l.duration_value, l.note,
+                   l.total_amount::text, l.total_unit, l.total_unit_decimals
             FROM orders.prescription_line l
             JOIN orders.master_release dr ON dr.tenant_id = l.tenant_id AND dr.id = l.drug_release_id
             LEFT JOIN orders.master_release ur ON ur.tenant_id = l.tenant_id AND ur.id = l.usage_release_id
@@ -379,7 +392,15 @@ internal sealed partial class OrdersPortableSection(
 
     private sealed record LineIn(
         PortableRow Row, Guid Content, short LineNo, Guid DrugRelease, string DrugCode, string DrugName, string? DoseMode, decimal? DoseAmount, string? DoseUnit,
-        string? DoseSubstance, short? DoseUnitDecimals, string? DosePer, Guid? UsageRelease, string? UsageCode, string? DurationKind, int? DurationValue, string Note);
+        string? DoseSubstance, short? DoseUnitDecimals, string? DosePer, Guid? UsageRelease, string? UsageCode, string? DurationKind, int? DurationValue, string Note)
+    {
+        /// <summary>投与総量（prescription-slips.md 5.3・13節。形の版23より前の書き出しは null）。</summary>
+        public decimal? TotalAmount { get; init; }
+
+        public string? TotalUnit { get; init; }
+
+        public short? TotalUnitDecimals { get; init; }
+    }
 
     private sealed record TimedIn(PortableRow Row, Guid Content, short LineNo, string Timing, decimal Amount);
 
@@ -485,7 +506,19 @@ internal sealed partial class OrdersPortableSection(
 
             var line = new LineIn(row, content.Id, lineNo, drugRelease, row.Text("drugCode"), row.Text("drugName"), row.NullableText("doseMode"), Amount(row, "doseAmount"),
                 row.NullableText("doseUnit"), row.NullableText("doseSubstance"), NullableNumber16(row, "doseUnitDecimals"), row.NullableText("dosePer"),
-                usageRelease, usageCode, row.NullableText("durationKind"), row.IsNull("durationValue") ? null : row.Number32("durationValue"), row.Text("note"));
+                usageRelease, usageCode, row.NullableText("durationKind"), row.IsNull("durationValue") ? null : row.Number32("durationValue"), row.Text("note"))
+            {
+                // 投与総量（13節）。形の版23より前の書き出しには項目がないので null（投与総量なしとして入れる）。
+                TotalAmount = Amount(row, "totalAmount"),
+                TotalUnit = row.NullableText("totalUnit"),
+                TotalUnitDecimals = NullableNumber16(row, "totalUnitDecimals"),
+            };
+            // 3つの項目は揃っているか、すべてないか（ck_prescription_line_total_set と同じ。片方だけで外部キーを素通りさせない）。
+            if ((line.TotalAmount is null) != (line.TotalUnit is null) || (line.TotalUnit is null) != (line.TotalUnitDecimals is null))
+            {
+                throw row.Violation("totalAmount", "orders.line_total_incomplete");
+            }
+
             if (!lines.TryAdd((content.Id, lineNo), line))
             {
                 throw row.Violation("lineNo", "value.duplicate");
@@ -828,12 +861,32 @@ internal sealed partial class OrdersPortableSection(
             }
         }
 
+        // 投与総量（prescription-slips.md 13節）：API の保存と同じ確かめを、行の外部キーと同じ形で当てる。行の版のその薬の投与総量の単位・桁だけで、
+        // 値は正で、その桁に収まる（丸めない）。内服の薬（単位を持たない）の行・1回量の単位・別の薬の単位・桁の違いは拒む。
+        var (routes, totalUnits) = await TotalMasterRowsAsync(cancellationToken);
+        foreach (var line in lines.Values.Where(l => l.TotalAmount is not null))
+        {
+            if (!totalUnits.Contains((line.DrugRelease, line.DrugCode, line.TotalUnit!, line.TotalUnitDecimals!.Value)))
+            {
+                throw line.Row.Violation("totalUnit", "orders.line_total_unit_not_allowed");
+            }
+
+            if (!DoseAmount.TryCreate(line.TotalAmount!.Value, line.TotalUnitDecimals.Value, out _))
+            {
+                throw line.Row.Violation("totalAmount", "orders.line_total_decimals");
+            }
+        }
+
         // 中身の complete は、行が1つ以上あり、すべての行に量と用法・日数があり、時点ごとの量の行は用法の時点がすべて揃っているときだけ true（MasterIndex.IsComplete と同じ）。
+        // 投与総量の要る薬（注射・外用）の行に投与総量がない中身は、complete が true でも false でも受ける（#911 の前に揃った中身は true のまま残り、
+        // その後に保存した中身は false になる。どちらも元の DB にありうる。確定・印刷は MasterIndex が改めて止める。3.4）。
+        // 確定で止めることは Issue911FinalizeRecheckTests が、complete = true のまま投与総量のない下書きで確かめる。
         foreach (var content in contents.Values)
         {
             var contentLines = lines.Values.Where(l => l.Content == content.Id).ToList();
             var complete = contentLines.Count > 0 && contentLines.All(l => IsComplete(l, timed, usages));
-            if (complete != content.Complete)
+            var totalsMissing = contentLines.Any(l => l.TotalAmount is null && TotalQuantityRules.IsRequired(routes.GetValueOrDefault((l.DrugRelease, l.DrugCode)) ?? ""));
+            if (complete != content.Complete && !(complete && totalsMissing))
             {
                 throw content.Row.Violation("complete", "orders.content_complete_mismatch");
             }
@@ -915,13 +968,14 @@ internal sealed partial class OrdersPortableSection(
                     await Exec("""
                         INSERT INTO orders.prescription_line
                           (tenant_id, content_id, content_complete, line_no, drug_release_id, drug_code, drug_name, dose_mode, dose_amount, dose_unit, dose_substance,
-                           dose_unit_decimals, dose_per, usage_release_id, usage_code, duration_kind, duration_value, note)
+                           dose_unit_decimals, dose_per, usage_release_id, usage_code, duration_kind, duration_value, note, total_amount, total_unit, total_unit_decimals)
                         VALUES (@tenant, @content, @complete, @line, @drugRelease, @drugCode, @drugName, @mode, @amount, @unit, @substance, @decimals, @per,
-                                @usageRelease, @usageCode, @durationKind, @durationValue, @note)
+                                @usageRelease, @usageCode, @durationKind, @durationValue, @note, @totalAmount, @totalUnit, @totalDecimals)
                         """, cancellationToken, ("content", content.Id), ("complete", content.Complete), ("line", line.LineNo), ("drugRelease", line.DrugRelease),
                         ("drugCode", line.DrugCode), ("drugName", line.DrugName), ("mode", line.DoseMode), ("amount", line.DoseAmount), ("unit", line.DoseUnit),
                         ("substance", line.DoseSubstance), ("decimals", line.DoseUnitDecimals), ("per", line.DosePer), ("usageRelease", line.UsageRelease),
-                        ("usageCode", line.UsageCode), ("durationKind", line.DurationKind), ("durationValue", line.DurationValue), ("note", line.Note));
+                        ("usageCode", line.UsageCode), ("durationKind", line.DurationKind), ("durationValue", line.DurationValue), ("note", line.Note),
+                        ("totalAmount", line.TotalAmount), ("totalUnit", line.TotalUnit), ("totalDecimals", line.TotalUnitDecimals));
                 }
 
                 foreach (var t in timed.Where(t => t.Content == content.Id).OrderBy(t => t.LineNo).ThenBy(t => t.Timing, StringComparer.Ordinal))
@@ -1071,6 +1125,34 @@ internal sealed partial class OrdersPortableSection(
         }
 
         return (drugs, usages);
+    }
+
+    /// <summary>取り込み先に読み込んだ版の薬の投与経路と、投与総量の単位 (版, 薬, 単位, 桁)（prescription-slips.md 5.2・13節）。</summary>
+    private async Task<(Dictionary<(Guid Release, string Code), string> Routes, HashSet<(Guid Release, string Drug, string Unit, short Decimals)> TotalUnits)>
+        TotalMasterRowsAsync(CancellationToken cancellationToken)
+    {
+        var routes = new Dictionary<(Guid, string), string>();
+        await using (var command = PortableSql.Command(unitOfWork, tenantContext, "SELECT release_id, code, route FROM orders.drug WHERE tenant_id = @tenant"))
+        {
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                routes[(reader.GetGuid(0), reader.GetString(1))] = reader.GetString(2);
+            }
+        }
+
+        var totals = new HashSet<(Guid, string, string, short)>();
+        await using (var command = PortableSql.Command(unitOfWork, tenantContext,
+                         "SELECT release_id, drug_code, unit_code, decimals FROM orders.drug_total_unit WHERE tenant_id = @tenant"))
+        {
+            await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+            while (await reader.ReadAsync(cancellationToken))
+            {
+                totals.Add((reader.GetGuid(0), reader.GetString(1), reader.GetString(2), reader.GetInt16(3)));
+            }
+        }
+
+        return (routes, totals);
     }
 
     /// <summary>

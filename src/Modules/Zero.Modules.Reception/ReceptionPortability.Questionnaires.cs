@@ -9,14 +9,14 @@ using Zero.Modules.Reception.Questionnaires;
 namespace Zero.Modules.Reception;
 
 /// <summary>
-/// 問診の書き出し・取り込み（#546、docs/specs/questionnaire-intake.md 11節、tenant-export.md 24節。形の版23）。
+/// 問診の書き出し・取り込み（#546、docs/specs/questionnaire-intake.md 11節、tenant-export.md 24節。形の版24）。
 /// 11の表を NDJSON に、画像のバイト列を reception/questionnaire_image_content/ に1枚1ファイルで書く。questionnaire_state は書かず、変更の最大の番号から作り直す。
 /// 取り込みは、何かを書く前に 11節の表の確かめを当て（画像の受け取りの確かめを含む）、変更の番号の順に入れる（DB のトリガーが結び付けの番号と確かめの時点を縛るため）。
 /// 値は出さない（規則の符号と項目名だけ）。
 /// </summary>
 internal sealed partial class ReceptionPortableSection
 {
-    private const int QuestionnaireSince = 23;
+    private const int QuestionnaireSince = 24;
     private const int MaxImageBytes = 5 * 1024 * 1024;
 
     internal static readonly PortableItemType QuestionnaireItem = new("reception.questionnaire_item", "reception/questionnaire_item.ndjson",
