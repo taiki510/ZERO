@@ -63,17 +63,29 @@ export function PatientBanner({ patient, registering, loading, notice, onOpenLin
       ) : patient === null ? (
         <p className={styles.empty}>患者を開いていません</p>
       ) : (
+        // 項目名と値を組ごとの箱に入れ、折り返しを組の切れ目でだけ起こす（#966 の画面の設計 2.2。値だけが次の段へ分かれると、
+        // どの項目の値かを読み違える）。並びの順は変えない（体験の設計 3.1）。
         <dl className={styles.fields}>
-          <dt>患者ID</dt>
-          <dd className={`${styles.number} patient-number`}>{formatPatientNumber(patient.patientNumber)}</dd>
-          <dt>カナ</dt>
-          <dd>{patient.kana}</dd>
-          <dt>氏名</dt>
-          <dd className={styles.name}>{patient.name}</dd>
-          <dt>生年月日</dt>
-          <dd>{formatBirth(patient.birthDate, patient.age)}</dd>
-          <dt>性別</dt>
-          <dd>{sexLabels[patient.sex]}</dd>
+          <div className={styles.pair}>
+            <dt>患者ID</dt>
+            <dd className={`${styles.number} patient-number`}>{formatPatientNumber(patient.patientNumber)}</dd>
+          </div>
+          <div className={styles.pair}>
+            <dt>カナ</dt>
+            <dd>{patient.kana}</dd>
+          </div>
+          <div className={styles.pair}>
+            <dt>氏名</dt>
+            <dd className={styles.name}>{patient.name}</dd>
+          </div>
+          <div className={styles.pair}>
+            <dt>生年月日</dt>
+            <dd>{formatBirth(patient.birthDate, patient.age)}</dd>
+          </div>
+          <div className={styles.pair}>
+            <dt>性別</dt>
+            <dd>{sexLabels[patient.sex]}</dd>
+          </div>
         </dl>
       )}
       <div className={styles.marksRow}>

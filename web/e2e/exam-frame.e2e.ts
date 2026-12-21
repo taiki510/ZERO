@@ -1771,3 +1771,113 @@ test('#966 受入条件1・4・UI-3-3・UI-3-6（6節の5行目）：1366×768 �
   expect(Math.abs(backHeight - plainHeight), `普通の患者へ戻した後の帯2の高さ ${backHeight.toFixed(1)}px が、前に開いたとき（${plainHeight.toFixed(1)}px）に戻らない（伸びた高さが残る）`).toBeLessThanOrEqual(1)
   await expectBandsClearOf(page, '普通の患者へ戻して知らせが消えた後', examTargets(page, plain.number, false))
 })
+
+// ───────────────────────── #966（実装者が足した）：識別の段が2段に折り返す患者で、項目名と値の組が分かれない ─────────────────────────
+//
+// 上の受入テストの患者（氏名14字・カナ22字）は、1366 の幅で識別の段（1段目）が1段に収まる（テスト担当が今の main で確かめた）。
+// 点検が見た「性別の「男」だけが次の段へ折り返す」形（撮影集 disease-cancel の 03。DC-V1 の患者：氏名15字・カナ25字、半角の空白）は、
+// 識別の段そのものが折り返すときにしか起きないので、2.2（折り返しは項目名と値の組の切れ目でだけ）を確かめる患者として足す。
+// 加えて、臨床安全の実装前の確かめの推奨（1）：帯2の描き方（組ごとの箱）を変えたので、普通の患者 → 長い患者の向きの切り替えでも、
+// 前の患者の値が帯2に残らないことを確かめる（受入テストの試験Cは、長い患者 → 普通の患者の向きを確かめる）。
+
+/** DC-V1（disease-cancel.e2e.ts）と同じ形の氏名（空白を除いて15字）。 */
+const wrappingPatientName = '試験 長い名前の太郎左衛門之助輔'
+const wrappingKanaTail = 'ナガイナマエノタロウザエモンノスケ'
+
+/** 準備（API。医事職員で）：識別の段が折り返す患者と受付。印（同じ読み・同一人物の疑い 3人）は prepareLongVisit と同じに付ける。 */
+async function prepareWrappingVisit(page: Page): Promise<LongVisit> {
+  const kana = `${uniqueKana()}${wrappingKanaTail}`
+  const birthDate = '1975-05-12'
+  expect(charsWithoutSpaces(wrappingPatientName), '試験の氏名が15字でない').toBe(15)
+  expect(charsWithoutSpaces(kana), '試験のカナが25字でない').toBe(25)
+  const options = (await apiOk(page, 'GET', '/api/reception/options')) as { departments: { id: string; name: string }[]; physicians: { staffId: string; displayName: string }[] }
+  const patient = await registerPatient(page, wrappingPatientName, kana, birthDate, 'male')
+  const physician = options.physicians.find((p) => p.displayName === '架空 医師')
+  expect(physician, '担当医 dev-doctor が受付の選択肢にない').toBeDefined()
+  const encounter = await apiOk(page, 'POST', '/api/encounters', {
+    requestId: crypto.randomUUID(),
+    patientId: patient.patientId,
+    departmentId: options.departments.find((d) => d.name === '内科')!.id,
+    attendingPhysician: physician!.staffId,
+    visitKind: 'first',
+    identityLinkAcknowledged: false,
+  })
+  // 同じ読みの患者（生年月日だけ違う）
+  await registerPatient(page, wrappingPatientName, kana, '1975-05-13', 'male')
+  // 同一人物の疑い 3人（帯2には2人と「ほか 1 人」）
+  const linkedNumbers: string[] = []
+  for (const [i, name] of ['試験　四郎', '試験　五郎', '試験　六郎'].entries()) {
+    const other = await registerPatient(page, name, uniqueKana(), `1961-01-0${i + 1}`, 'male')
+    await apiOk(page, 'POST', `/api/patients/${patient.patientId}/identity-links`, { otherPatientId: other.patientId, reason: '架空の理由：同じ保険証の番号で別の番号に受付がある' })
+    linkedNumbers.push(other.number)
+  }
+  return { kana, name: wrappingPatientName, number: patient.number, patientId: patient.patientId, encounterId: String(encounter.encounterId), birthDate, linkedNumbers }
+}
+
+/**
+ * 帯2の識別の段が何段に並んでいるか。項目名と値（dt・dd）を上から並べ、前の段の下端より下から始まるものを次の段に数える
+ * （氏名の値は字が大きく、同じ段でも上端がずれるので、上端の種類では数えない。値だけが次の段へ折り返した形も段に数える）。
+ */
+async function identityRows(page: Page): Promise<number> {
+  return band2(page)
+    .locator('dl')
+    .evaluate((dl) => {
+      const boxes = [...dl.querySelectorAll('dt, dd')].map((el) => el.getBoundingClientRect()).sort((a, b) => a.top - b.top)
+      let rows = 0
+      let bottom = -Infinity
+      for (const r of boxes) {
+        if (r.top >= bottom - 1) {
+          rows += 1
+          bottom = r.bottom
+        } else {
+          bottom = Math.max(bottom, r.bottom)
+        }
+      }
+      return rows
+    })
+}
+
+test('#966 2.2・受入条件2・V-01（実装者が足した。識別の段が2段に折り返す患者：氏名15字・カナ25字・男・同じ読み・アレルギー・同一人物の疑い3人。撮影集 disease-cancel の 03 の形）：普通の患者から切り替えると、1366×768 で識別の段が2段になっても項目名と値の組が別の段に分かれず、5項目と印の行が帯2の中に省略されずに出て、帯2の下端が左の列（列の箱と、一番上に見えている項目）と見出しの行より上にある。診察を始めた後の 1366×660・1920×1080 でも S の欄まで同じ。切り替えの直後も後も、前の患者の値は帯2に残らない', async ({ page }) => {
+  test.setTimeout(240000)
+  await page.setViewportSize(sizes.standard)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const plain = await prepareVisit(page, '試験 夏子', '1970-07-07')
+  const visit = await prepareWrappingVisit(page)
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  await recordDrugAllergy(page, visit.patientId, '架空薬Ｙ（帯2の折り返しの試験）')
+  const noticeLine = band2(page).getByRole('status')
+  await openExam(page, plain)
+  await expect(noticeLine).toHaveText('', { timeout: 15000 })
+
+  // 普通の患者 → 折り返す患者（臨床安全の推奨（1）の向き）
+  await openExam(page, visit)
+  const plainGone = async (when: string) => {
+    for (const [what, value] of [['氏名', plain.name], ['カナ', plain.kana], ['患者ID', plain.number]] as const) {
+      await expect(band2(page).getByText(value, { exact: true }), `${when}：帯2に前の患者の${what}が残っている`).toHaveCount(0)
+    }
+  }
+  await expect(noticeLine).toContainText(/患者を切り替えました/)
+  await plainGone('切り替えの直後（知らせが出ている間）')
+  expect(await identityRows(page), '1366×768 で識別の段が折り返していない（2.2 を確かめる条件が作れていない）').toBeGreaterThanOrEqual(2)
+  await expectBandsClearOf(page, '1366×768 切り替えの直後（知らせが出ている間）', examTargets(page, visit.number, false))
+  await expectIdentityInsideBand2(page, visit, '1366×768 切り替えの直後（知らせが出ている間）')
+  await expect(noticeLine).toHaveText('', { timeout: 15000 })
+  await plainGone('知らせが消えた後')
+  const standard = await expectBandsClearOf(page, '1366×768 知らせが消えた後', examTargets(page, visit.number, false))
+  await expectIdentityInsideBand2(page, visit, '1366×768 知らせが消えた後')
+  note(`1366×768 識別の段 ${await identityRows(page)}段：帯2 ${standard.band2Height.toFixed(1)}px、帯1＋帯2 ${standard.bandsHeight.toFixed(1)}px`)
+
+  await startExamination(page)
+  for (const size of [sizes.small, sizes.wide]) {
+    await page.setViewportSize(size)
+    await page.waitForTimeout(300)
+    const when = `${size.width}×${size.height}（診察を始めた後）`
+    await expectPageDoesNotScroll(page)
+    const m = await expectBandsClearOf(page, when, examTargets(page, visit.number))
+    await expectIdentityInsideBand2(page, visit, when)
+    note(`${when} 識別の段 ${await identityRows(page)}段：帯2 ${m.band2Height.toFixed(1)}px、帯1＋帯2 ${m.bandsHeight.toFixed(1)}px`)
+  }
+})
