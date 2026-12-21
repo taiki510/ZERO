@@ -267,6 +267,21 @@
   justify-content: flex-end;
 }
 
+/*
+ * 次回の目安の状態（next-visit-guide.md 14.3）：帯の2行目。いちばん長い文でも帯の他の列を狭めないよう、列にまたがる1行にする。
+ * 高さは注意の印（枠つき）の高さに決めておき、文が変わっても帯の高さと確定のボタンの位置を変えない（P-11）。
+ */
+.barGuide {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  min-height: calc(var(--zero-line-height-dense) * var(--zero-font-size-sub) + 2 * var(--zero-border-width-strong));
+  overflow: hidden;
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 控えめの操作（帯の中の［取消した記録を写して書き直す］。visual-design.md 5.1節の控えめと同じ形：薄い枠、14px、高さ 28px） */
 .quietAction {
   min-height: var(--zero-control-height-small);
