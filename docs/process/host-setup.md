@@ -71,7 +71,10 @@ gh api user --jq .login
 
 ```bash
 gh repo clone taiki510/ZERO ~/ZERO
+git -C ~/ZERO config --add remote.origin.fetch '^refs/heads/screen-album'
 ```
+
+2行目は、撮影集のブランチ `screen-album`（`docs/process/design-and-verification.md` の4。画像の置き場）を `git fetch` の取り込みから外す設定。このブランチは main の変更のたびに親のない1コミットで置き換わり、画像（PNG）だけで約80MB（2026-12-21 の実測。#712）あるので、外さないと、作業コピーや担当の複製が `git fetch` のたびに毎回ほぼ丸ごと取ってくる。作業コピー（git worktree）は元のリポジトリの設定を共有するので、`~/ZERO` に1回付ければ全員に効く。すでに取ってきてある仮想マシンにも同じ行を1回実行する。外しても、撮影集は github.com（入口 https://github.com/taiki510/ZERO/blob/screen-album/README.md ）で開くだけで見られ、手元で見たいときは `git fetch origin screen-album` と明示して取る。Git 2.29 以降が要る（Ubuntu 24.04 の 2.43 で `git fetch --dry-run` に `screen-album` が出なくなることを確かめた）。
 
 ### 7. 道具を入れる
 
