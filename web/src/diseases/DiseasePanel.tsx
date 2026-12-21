@@ -62,6 +62,11 @@ type Props = {
   onSummary: (summary: DiseaseSummary) => void
   /** 入れかけの病名（input）・結果の分からない確定（unknown）があるか（帯2で患者を替える・画面を離れる前の確かめに使う。7節・7.1）。 */
   onDirtyChange: (dirty: DiseaseDirty) => void
+  /**
+   * 増えるたびに一覧を読み直す（受付の中で画面を切り替えたとき＝指示の面の［病名］のタブに戻ったとき。diseases-ui.md 14.7、REQ-407 の8、HZ-155。#941）。
+   * 面はタブを離れても消さずに残すので、この契機がないと、最長3分は古い表示の印なしに前の一覧が残る。最初の値では読まない（開いたときの読みは別にある）。
+   */
+  reloadToken?: number
 }
 
 type Mode = 'add' | 'outcome' | 'updated' | 'corrected'
@@ -240,7 +245,7 @@ export function DiseasePanel(props: Props) {
   return <DiseasePanelBody key={`${props.encounterId}:${props.patient.patientId}`} {...props} />
 }
 
-function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, encounterLine, accessReason, onSummary, onDirtyChange }: Props) {
+function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, encounterLine, accessReason, onSummary, onDirtyChange, reloadToken = 0 }: Props) {
   const env = useContext(PatientsEnvContext)
   const [list, setList] = useState<ListView>({ phase: 'loading' })
   const [form, setForm] = useState<Form | null>(null)
@@ -385,6 +390,14 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
   // タブが見えるようになったとき、前に読んでから15秒以上なら読み直す（14.7。見えている間の周期の読み直しはしない）
   const reread = useCallback(() => void loadList(), [loadList])
   useRereadWhenVisible(lastReadAt, reread)
+
+  // ［病名］のタブに戻ったときの読み直し（14.7 の「受付の中で画面を切り替えたとき」。#941）。15秒の待ちは置かない（待ちはタブが見えるようになったときだけの決まり）。
+  // 読みは開いたときと同じ loadList を通す（最後に頼んだ読みだけを当て、開いた受付・患者と照らす。DU-3。面は受付・患者ごとに作り直す）。
+  const firstReloadToken = useRef(reloadToken)
+  useEffect(() => {
+    if (reloadToken === firstReloadToken.current) return
+    reread()
+  }, [reloadToken, reread])
 
   // タブの名前の件数（2.1節）。
   useEffect(() => {

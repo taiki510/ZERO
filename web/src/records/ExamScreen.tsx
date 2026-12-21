@@ -293,6 +293,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const labFlush = useRef<(() => Promise<boolean>) | null>(null)
   /** 記録の確定が下書きで止まったとき、検査の一覧を読み直す（4.8節）。 */
   const [labReload, setLabReload] = useState(0)
+  /** 病名の面に戻ったとき、病名の一覧を読み直す（diseases-ui.md 14.7。#941）。 */
+  const [dxReload, setDxReload] = useState(0)
   const registerLabFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
     labFlush.current = flush
   }, [])
@@ -301,6 +303,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     if (next === 'prescription' && tab !== 'prescription') onRereadAllergy?.()
     // 検査の面に移ったときにも一覧を読み直す（lab-orders-ui.md 2.1節。入力中のカードは残す）。
     if (next === 'lab' && tab !== 'lab') setLabReload((n) => n + 1)
+    // 病名の面に戻ったときにも一覧を読み直す（diseases-ui.md 14.7 の「受付の中で画面を切り替えたとき」。REQ-407 の8、HZ-155。#941）
+    if (next === 'disease' && tab !== 'disease') setDxReload((n) => n + 1)
     setTab(next)
   }
   const registerRxFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
@@ -1248,6 +1252,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               accessReason={accessReason}
               onSummary={setDxSummary}
               onDirtyChange={setDxDirty}
+              reloadToken={dxReload}
             />
           ),
         },
