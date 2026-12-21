@@ -238,6 +238,9 @@ internal static class DatabasePrivilegeManifest
         ["billing_link.submission_drug_item_timing"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #467（BL-4b、billing-medical-data.md 4.3）。送った病名の明細も追記だけで、確定版・保存期間あり。
         ["billing_link.submission_disease_item"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #543（billing-medical-data.md 12節）。送った検査・栄養指導の明細も追記だけで、確定版・保存期間あり。
+        ["billing_link.submission_lab_item"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["billing_link.submission_nutrition_item"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["billing_link.awaiting_billing_mark"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #431（docs/specs/billing-link-m3.md 12.5）。「レセコンで直した」の記録は追記だけ（SELECT・INSERT）。
         ["billing_link.manual_resolution"] = new(["SELECT", "INSERT"], [Finalized, Retention]),

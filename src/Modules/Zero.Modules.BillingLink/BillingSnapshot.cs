@@ -15,6 +15,18 @@ internal sealed record SnapSubmission(
 {
     /// <summary>送った病名の版の集まり（submission_disease_item。BL-4b。12.3 の病名の写し）。</summary>
     public IReadOnlyList<Guid> DiseaseVersions { get; init; } = [];
+
+    /// <summary>
+    /// 送った検査の明細の指示の版の集まり（submission_lab_item。billing-medical-data.md 12.7）。件数 lab_item_count が NULL の行（#543 より前の送信・来院の送信）は null で、
+    /// 検査の部分を比べない。
+    /// </summary>
+    public IReadOnlyList<Guid>? LabVersions { get; init; }
+
+    /// <summary>送った栄養指導の明細の記録の版の集まり（submission_nutrition_item。12.7）。件数 nutrition_item_count が NULL の行は null で、栄養指導の部分を比べない。</summary>
+    public IReadOnlyList<Guid>? NutritionVersions { get; init; }
+
+    /// <summary>送った栄養指導の明細の記録の集まり（「送り直すものなし」の判定。12.8）。</summary>
+    public IReadOnlyList<Guid> NutritionRecords { get; init; } = [];
 }
 
 /// <summary>「レセコンで直した」の記録（12.5）。</summary>
@@ -22,6 +34,12 @@ internal sealed record SnapResolution(Guid Id, string Kind, Guid? SubmissionId, 
 {
     /// <summary>記録の時点の病名の版の集まり（BL-4b より前の記録は null。そのときは送った明細の写しと比べる）。</summary>
     public IReadOnlyList<Guid>? DiseaseVersions { get; init; }
+
+    /// <summary>記録の時点の当日の検査の指示の版の集まり（#543 より前の記録は null。billing-medical-data.md 12.7 の3）。</summary>
+    public IReadOnlyList<Guid>? LabOrderVersions { get; init; }
+
+    /// <summary>記録の時点の栄養指導の記録の版の集まり（#543 より前の記録は null。12.7 の3）。</summary>
+    public IReadOnlyList<Guid>? NutritionRecordVersions { get; init; }
 }
 
 /// <summary>
@@ -112,16 +130,25 @@ internal sealed class EncounterLedger
     /// 削除の確かめ・削除の後の resendRequired・「レセコンで直した」の確かめが、この1つの判定を使う（食い違わない）。
     /// </summary>
     /// <param name="diseaseCancellations">その受付の取消した病名の版（IEncounterDiseasesForBilling.CancellationsAsync）。null は取消なし（#540 の単体の試験の形）。</param>
+    /// <param name="labs">その受付の当日の検査の指示の版の集まり（billing-medical-data.md 12.8。null は当日の指示なし）。</param>
+    /// <param name="nutrition">その受付の栄養指導の記録の版の集まり（12.8。null は記録なし）。</param>
     public static bool NothingToResend(
-        SnapSubmission medicalData, EncounterPrescriptionFacts prescriptions, int currentDiseaseCount, EncounterDiseaseCancellations? diseaseCancellations = null)
+        SnapSubmission medicalData, EncounterPrescriptionFacts prescriptions, int currentDiseaseCount, EncounterDiseaseCancellations? diseaseCancellations = null,
+        EncounterLabOrderFacts? labs = null, EncounterNutritionRecordFacts? nutrition = null)
     {
         ArgumentNullException.ThrowIfNull(medicalData);
         ArgumentNullException.ThrowIfNull(prescriptions);
+        labs ??= EncounterLabOrderFacts.None;
+        nutrition ??= EncounterNutritionRecordFacts.None;
         var cancelled = prescriptions.CancelledVersions.Select(v => v.Value).ToHashSet();
         var cancelledDiseases = (diseaseCancellations?.CancelledVersions ?? new HashSet<DiseaseVersionId>()).Select(v => v.Value).ToHashSet();
-        return prescriptions.CurrentVersions.Count == 0 && currentDiseaseCount == 0
-            && medicalData.DrugVersions.Count + medicalData.DiseaseVersions.Count > 0
-            && medicalData.DrugVersions.All(cancelled.Contains) && medicalData.DiseaseVersions.All(cancelledDiseases.Contains);
+        var cancelledLabs = labs.CancelledSameDayVersions.Select(v => v.Value).ToHashSet();
+        var voidedRecords = nutrition.VoidedRecords.Select(r => r.Value).ToHashSet();
+        var sentLabs = medicalData.LabVersions ?? [];
+        return prescriptions.CurrentVersions.Count == 0 && currentDiseaseCount == 0 && labs.CurrentSameDayVersions.Count == 0 && nutrition.CurrentVersions.Count == 0
+            && medicalData.DrugVersions.Count + medicalData.DiseaseVersions.Count + sentLabs.Count + medicalData.NutritionRecords.Count > 0
+            && medicalData.DrugVersions.All(cancelled.Contains) && medicalData.DiseaseVersions.All(cancelledDiseases.Contains)
+            && sentLabs.All(cancelledLabs.Contains) && medicalData.NutritionRecords.All(voidedRecords.Contains);
     }
 
     /// <summary>
@@ -151,10 +178,14 @@ internal sealed class EncounterLedger
     /// <paramref name="lastDiseaseCancelledAt"/> は、その受付で確定した版の病名の取消の時刻の最大（IEncounterDiseasesForBilling.CancellationsAsync。
     /// diseases.md 15.7 の1。lastChangedAt の候補に足すだけで、印の判定には使わない）。
     /// </summary>
+    /// <param name="labs">その受付の当日の検査の指示の版の集まり（IEncounterLabOrdersForBilling.GetFactsManyAsync。billing-medical-data.md 12.7）。</param>
+    /// <param name="nutrition">その受付の栄養指導の記録の版の集まり（INutritionRecordFacts.GetEncounterFactsManyAsync。12.7）。</param>
     public BillingChangedAfterSubmission? ChangedAfterSubmission(
         EncounterStatus status, EncounterRecordFacts records, EncounterPrescriptionFacts prescriptions, IReadOnlyCollection<Guid>? diseaseVersions,
-        DateTimeOffset? lastDiseaseCancelledAt = null)
+        EncounterLabOrderFacts labs, EncounterNutritionRecordFacts nutrition, DateTimeOffset? lastDiseaseCancelledAt = null)
     {
+        ArgumentNullException.ThrowIfNull(labs);
+        ArgumentNullException.ThrowIfNull(nutrition);
         if (status == EncounterStatus.Cancelled || !VisitPresentAtReceipt || ReceiptVisitCancelled || RecordBasis is not { } basis)
         {
             return null;
@@ -187,6 +218,20 @@ internal sealed class EncounterLedger
             {
                 parts.Add("diseases");
             }
+
+            // 検査・栄養指導（12.7）：比べる相手は (i) 最後の「直した」の写しが非NULL ならその写し、(ii) でなければ M の件数が非NULL なら M の明細、
+            // (iii) どちらでもなければ比べない。版の ID の集まりだけを比べ、時刻は比べない（12.7 の6）。
+            if ((resolution?.LabOrderVersions ?? md.LabVersions) is { } sentLabs
+                && !sentLabs.ToHashSet().SetEquals(labs.CurrentSameDayVersions.Select(v => v.Value)))
+            {
+                parts.Add("lab_orders");
+            }
+
+            if ((resolution?.NutritionRecordVersions ?? md.NutritionVersions) is { } sentNutrition
+                && !sentNutrition.ToHashSet().SetEquals(nutrition.CurrentVersions.Select(v => v.Value)))
+            {
+                parts.Add("nutrition");
+            }
         }
 
         if (parts.Count == 0)
@@ -194,7 +239,10 @@ internal sealed class EncounterLedger
             return null;
         }
 
-        var last = new[] { records.LastChangedAt, prescriptions.LastFinalizedAt, prescriptions.LastCancelledAt, lastDiseaseCancelledAt }.Max();
+        var last = new[]
+        {
+            records.LastChangedAt, prescriptions.LastFinalizedAt, prescriptions.LastCancelledAt, lastDiseaseCancelledAt, labs.LastChangedAt, nutrition.LastChangedAt,
+        }.Max();
         return new BillingChangedAfterSubmission(parts, last);
     }
 
@@ -278,14 +326,19 @@ internal sealed class EncounterLedgerReader(IUnitOfWork unitOfWork, ITenantConte
                            WHERE aa.tenant_id = @t AND aa.submission_id = s.id AND rr.outcome = 'cancelled'),
                    (SELECT coalesce(array_agg(DISTINCT i.prescription_version_id), '{}') FROM billing_link.submission_drug_item i WHERE i.tenant_id = @t AND i.submission_id = s.id),
                    now(),
-                   (SELECT coalesce(array_agg(DISTINCT d.disease_version_id), '{}') FROM billing_link.submission_disease_item d WHERE d.tenant_id = @t AND d.submission_id = s.id)
+                   (SELECT coalesce(array_agg(DISTINCT d.disease_version_id), '{}') FROM billing_link.submission_disease_item d WHERE d.tenant_id = @t AND d.submission_id = s.id),
+                   CASE WHEN s.lab_item_count IS NULL THEN NULL ELSE
+                     (SELECT coalesce(array_agg(DISTINCT l.lab_order_version_id), '{}') FROM billing_link.submission_lab_item l WHERE l.tenant_id = @t AND l.submission_id = s.id) END,
+                   CASE WHEN s.nutrition_item_count IS NULL THEN NULL ELSE
+                     (SELECT coalesce(array_agg(DISTINCT n.record_version_id), '{}') FROM billing_link.submission_nutrition_item n WHERE n.tenant_id = @t AND n.submission_id = s.id) END,
+                   (SELECT coalesce(array_agg(DISTINCT n.record_id), '{}') FROM billing_link.submission_nutrition_item n WHERE n.tenant_id = @t AND n.submission_id = s.id)
             FROM billing_link.submission s
             LEFT JOIN LATERAL (SELECT a.id, a.mode, a.started_at FROM billing_link.submission_attempt a
                                WHERE a.tenant_id = @t AND a.submission_id = s.id ORDER BY a.attempt_number DESC LIMIT 1) a ON true
             LEFT JOIN billing_link.submission_attempt_result r ON r.tenant_id = @t AND r.attempt_id = a.id
             WHERE s.tenant_id = @t AND s.encounter_id = ANY(@e)
             UNION ALL
-            SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, now(), NULL
+            SELECT NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, false, NULL, now(), NULL, NULL, NULL, NULL
             """, ct))
         {
             command.Parameters.AddWithValue("e", ids);
@@ -303,7 +356,13 @@ internal sealed class EncounterLedgerReader(IUnitOfWork unitOfWork, ITenantConte
                     reader.GetGuid(1), reader.GetString(2), reader.GetInt32(3), reader.IsDBNull(4) ? null : reader.GetInt32(4), reader.GetFieldValue<DateTimeOffset>(5),
                     reader.IsDBNull(6) ? null : reader.GetGuid(6), reader.GetGuid(7), reader.IsDBNull(8) ? null : reader.GetString(8),
                     reader.IsDBNull(9) ? null : reader.GetString(9), reader.IsDBNull(10) ? null : reader.GetFieldValue<DateTimeOffset>(10), reader.GetBoolean(11),
-                    reader.GetFieldValue<Guid[]>(12)) { DiseaseVersions = reader.GetFieldValue<Guid[]>(14) }));
+                    reader.GetFieldValue<Guid[]>(12))
+                {
+                    DiseaseVersions = reader.GetFieldValue<Guid[]>(14),
+                    LabVersions = reader.IsDBNull(15) ? null : reader.GetFieldValue<Guid[]>(15),
+                    NutritionVersions = reader.IsDBNull(16) ? null : reader.GetFieldValue<Guid[]>(16),
+                    NutritionRecords = reader.GetFieldValue<Guid[]>(17),
+                }));
             }
         }
 
@@ -320,7 +379,8 @@ internal sealed class EncounterLedgerReader(IUnitOfWork unitOfWork, ITenantConte
 
         var resolutions = new List<(Guid Encounter, SnapResolution Row)>();
         await using (var command = await CommandAsync("""
-            SELECT encounter_id, id, kind, submission_id, seq, record_change_count, prescription_versions, idempotency_key, disease_versions
+            SELECT encounter_id, id, kind, submission_id, seq, record_change_count, prescription_versions, idempotency_key, disease_versions,
+                   lab_order_versions, nutrition_record_versions
             FROM billing_link.manual_resolution WHERE tenant_id = @t AND encounter_id = ANY(@e) ORDER BY seq
             """, ct))
         {
@@ -332,6 +392,8 @@ internal sealed class EncounterLedgerReader(IUnitOfWork unitOfWork, ITenantConte
                     reader.IsDBNull(5) ? null : reader.GetInt32(5), reader.IsDBNull(6) ? null : reader.GetFieldValue<Guid[]>(6), reader.GetGuid(7))
                 {
                     DiseaseVersions = reader.IsDBNull(8) ? null : reader.GetFieldValue<Guid[]>(8),
+                    LabOrderVersions = reader.IsDBNull(9) ? null : reader.GetFieldValue<Guid[]>(9),
+                    NutritionRecordVersions = reader.IsDBNull(10) ? null : reader.GetFieldValue<Guid[]>(10),
                 }));
             }
         }

@@ -1,0 +1,20 @@
+{
+  "comment": "ZERO の架空の検査マスタの版 2026.12.2（docs/specs/billing-medical-data.md 12.4、#543）。2026.12.1 と同じ符号・名前の12件に、架空の請求用コード（9桁。19 で始まる架空の値で、本物の診療行為コードを写していない）を足した。符号（ZL と4桁）も架空の値（#64 の仮の方針。本物のマスタは M4 の前の OQ-09）。",
+  "source": "ZERO架空マスタ",
+  "version": "2026.12.2",
+  "publishedOn": "2026-12-19",
+  "labTests": [
+    { "code": "ZL0001", "name": "HbA1c", "nameKana": "ヘモグロビンエーワンシー", "specimen": "blood", "available": true, "claimCode": "190000001" },
+    { "code": "ZL0002", "name": "空腹時血糖", "nameKana": "クウフクジケットウ", "specimen": "blood", "available": true, "claimCode": "190000002" },
+    { "code": "ZL0003", "name": "随時血糖", "nameKana": "ズイジケットウ", "specimen": "blood", "available": true, "claimCode": "190000003" },
+    { "code": "ZL0004", "name": "AST", "nameKana": "エーエスティー", "specimen": "blood", "available": true, "claimCode": "190000004" },
+    { "code": "ZL0005", "name": "ALT", "nameKana": "エーエルティー", "specimen": "blood", "available": true, "claimCode": "190000005" },
+    { "code": "ZL0006", "name": "LDLコレステロール", "nameKana": "エルディーエルコレステロール", "specimen": "blood", "available": true, "claimCode": "190000006" },
+    { "code": "ZL0007", "name": "HDLコレステロール", "nameKana": "エイチディーエルコレステロール", "specimen": "blood", "available": true, "claimCode": "190000007" },
+    { "code": "ZL0008", "name": "中性脂肪", "nameKana": "チュウセイシボウ", "specimen": "blood", "available": true, "claimCode": "190000008" },
+    { "code": "ZL0009", "name": "血清クレアチニン（eGFR）", "nameKana": "ケッセイクレアチニン", "specimen": "blood", "available": true, "claimCode": "190000009" },
+    { "code": "ZL0010", "name": "尿酸", "nameKana": "ニョウサン", "specimen": "blood", "available": true, "claimCode": "190000010" },
+    { "code": "ZL0011", "name": "尿一般", "nameKana": "ニョウイッパン", "specimen": "urine", "available": true, "claimCode": "190000011" },
+    { "code": "ZL0012", "name": "尿中アルブミン", "nameKana": "ニョウチュウアルブミン", "specimen": "urine", "available": true, "claimCode": "190000012" }
+  ]
+}

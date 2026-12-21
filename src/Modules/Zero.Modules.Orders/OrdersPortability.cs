@@ -92,6 +92,7 @@ public static class OrdersPortability
         services.AddScoped<ITenantPortableSection, OrdersPortableSection>();
         services.AddScoped<IPortablePrescriptionCheck, PortablePrescriptionCheck>();
         services.AddScoped<IPortableDiseaseCheck, PortableDiseaseCheck>();
+        services.AddScoped<IPortableLabOrderCheck, PortableLabOrderCheck>(); // 会計連携の検査の明細の確かめ（billing-medical-data.md 12.10。#543）
         return services;
     }
 

@@ -15,8 +15,9 @@ namespace Zero.Api.Tests.BillingLink;
 /// 通常の書き込みが作る行と同じ形の行を、管理用の接続で既存の行から写して足す（<see cref="TopUpCodesAsync"/>。取り込みの確かめを通る形に限る）。
 /// 受入テストを実装より先に書くテスト担当のPRがなかったので、実装者が書いた（PR本文の「確かめていないこと」に書く）。
 /// 架空のデータだけを使う。
+/// 土台は <see cref="Issue543Base"/>（#543 の検査の指示・栄養指導の記録の補助を往復の場面で使うため。#543 の PR で Issue432Base から替えた。足した補助は設定・既定を変えない）。
 /// </summary>
-public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetime
+public sealed class Issue433BillingLinkExportTests : Issue543Base, IAsyncLifetime
 {
     private const string ImportPassword = "Kakuu-Pass-Import2026x";
     private static readonly string[] AllDifferentItems = ["physician", "department", "visit_time", "registered_at"];
@@ -60,7 +61,12 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
     /// LinkedOnly・ReceiptLinkedOnly は、中途データの送信・印・照合の行が指していない結び付け（細工の試験で、DB の外部キーでなく取り込みの確かめが止めることを見るため。#483 のレビュー）。
     /// </summary>
     /// <param name="settle">Accepted の受付を会計済みにする（形の版8の表。#542）。版7より前の形に直す試験は false（会計済みの遷移は版7にない）。</param>
-    private async Task<Ledger> SeedLedgerAsync(string code = "kakuu-01", string name = "架空第一クリニック", int people = 0, string finalOwner = ReceiptSystemOwner, bool settle = true)
+    /// <param name="labNutrition">
+    /// Accepted の受付に当日の検査の指示と、依頼を受けた栄養指導の記録を置き、送った中途データに検査・栄養指導の明細と「直した」の写しを持たせる（形の版25の表と列。#543）。
+    /// 古い版に直す試験は false（版を下げる補助は栄養指導の記録のない場面に使う。<see cref="Issue345FormatVersionTests.MakeVersion21"/>）。
+    /// </param>
+    private async Task<Ledger> SeedLedgerAsync(string code = "kakuu-01", string name = "架空第一クリニック", int people = 0, string finalOwner = ReceiptSystemOwner, bool settle = true,
+        bool labNutrition = false)
     {
         var s = await SetUpReceptionAsync(code, name);
         var (adminBrowser, admin1) = await AdminOfAsync(s);
@@ -78,8 +84,22 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
         await OwnerAsync(adminBrowser, ZeroOwner, 0);
 
         // zero：来院の受理と結び付け、中途データ（時点ごとの量・小数の量・成分量からの換算・回数の処方）、訂正の後の「直した」、削除、新しい世代
+        string? nutritionRequest = null;
         var accepted = await Ready431Async(setup: s, person: people + 1, prescriptions: m =>
-            [[TimedLine(m), Line(m, 2, DrugA, Uniform("0.5"))], [PrnLine(m), IngredientDailyLine(m, 2)]]);
+            [[TimedLine(m), Line(m, 2, DrugA, Uniform("0.5"))], [PrnLine(m), IngredientDailyLine(m, 2)]],
+            beforeFinalize: labNutrition
+                ? async (setup, encounterId, patientId) =>
+                {
+                    // 検査の指示・栄養指導の依頼は「診察終了」の後には作れないので、記録の確定の前に作る（#543。請求用コードのある検査マスタの版で、当日の2検査）
+                    await CreateLabOrderAsync(setup, encounterId, patientId, Lab(SameDay, Hba1c, Fpg), await LoadLabMasterAsync(setup.Tenant));
+                    nutritionRequest = (await AcceptedRequestAsync(setup, encounterId, patientId)).Id;
+                }
+                : null);
+        if (labNutrition)
+        {
+            await FinalizedNgAsync(s, accepted.EncounterId, accepted.PatientId, nutritionRequest);
+        }
+
         var md1 = await SendMdIdAsync(accepted);
         await CorrectRecordAsync(accepted, accepted.RecordVersionId);
         await FixedAtReceiptOkAsync(accepted, md1, "架空のメモ：レセコンで数量を直した");
@@ -265,7 +285,7 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
     [Trait("Hazard", "HZ-306")]
     public async Task BillingLink_RoundTrip_AllItemTypesAndCodesSurviveExportAndImport()
     {
-        var l = await SeedLedgerAsync();
+        var l = await SeedLedgerAsync(labNutrition: true);
         await TopUpCodesAsync(l);
         await AddInsuranceCombinationsAsync(l);
         var tenant = l.S.Tenant.Id;
@@ -838,6 +858,7 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
         {
             var key = table.EndsWith("_attempt_result", StringComparison.Ordinal) ? "attempt_id"
                 : table.Contains("drug_item", StringComparison.Ordinal) || table.Contains("disease_item", StringComparison.Ordinal) // 明細の表は id の列を持たない（#467 で病名を足した）
+                  || table.Contains("lab_item", StringComparison.Ordinal) || table.Contains("nutrition_item", StringComparison.Ordinal) // #543 の検査・栄養指導の明細も
                   || table.EndsWith("auto_resend_stop", StringComparison.Ordinal) ? "submission_id"
                 : table.EndsWith("auto_send_outcome", StringComparison.Ordinal) ? "request_id" // 版5の2つの表は id の列を持たない（#434）
                 : table.EndsWith("settlement_invoice", StringComparison.Ordinal) ? "inquiry_id"
@@ -1049,7 +1070,7 @@ public sealed class Issue433BillingLinkExportTests : Issue432Base, IAsyncLifetim
             DROP TABLE pg_temp.qa433_copy;
             """, parameters);
 
-    private async Task ExecAdminAsync(string sql, params (string Name, object Value)[] parameters) => await ExecOnAsync(Root.Database, sql, parameters);
+    private new async Task ExecAdminAsync(string sql, params (string Name, object Value)[] parameters) => await ExecOnAsync(Root.Database, sql, parameters);
 
     private static async Task<int> ExecOnAsync(TestDatabase db, string sql, params (string Name, object Value)[] parameters)
     {
