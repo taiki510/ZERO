@@ -226,6 +226,21 @@
   line-height: var(--zero-line-height-dense);
 }
 
+/* 帯の2行目：次回の目安・次回の検査・次の予約（next-visit-guide.md 14.4）。項目の間でだけ折り返し、選んでいないときも1行の高さを取る */
+.bandNext {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--zero-space-4);
+  margin: 0;
+  min-height: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense));
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.bandNext > span {
+  white-space: nowrap;
+}
+
 /* ボタンの並び。ボタンの文字は折り返さず、入らないときはボタン単位で次の行へ送る（VD-5-8）。選んでいないときも高さを取る */
 .bandActions {
   display: flex;
