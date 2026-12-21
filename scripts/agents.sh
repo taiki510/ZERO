@@ -708,6 +708,13 @@ cmd_start() {
 agent_input() {
   local nonce
   cat "$agents_dir/$1/prompt.txt"
+  # コマンドの打ち方（#811）。権限の一覧は変えず、断られて何も読めずに終わるのを減らす指示だけを足す
+  cat <<'COMMANDS'
+
+## コマンドの打ち方
+- コマンドは1つずつ打つ。つないだ形（&&・;・|）、変数・$(…)、引用符を含む込み入った --jq は使わない。
+- 断られたら、同じ操作を押し通さず、許可されている単純なコマンドに分けて作業を続ける。分けても断られたものだけを報告する。
+COMMANDS
   nonce="$(meta_get "$1" nonce)"
   [[ "$nonce" =~ ^[A-Za-z0-9]+$ ]] || return 0
   cat <<PREAMBLE

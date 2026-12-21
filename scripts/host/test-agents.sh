@@ -319,6 +319,7 @@ check "起動のときに合言葉（英数字10文字）と、役割の既定�
 check "担当の標準入力に、PMの指示の後に連絡の受け取り方と合言葉を足す。prompt.txt はPMの指示のまま" 'grep -qx "stdin=$prompt" "$F/agent-$n7.txt" && grep -q "^stdin=.*【PMからの連絡 ${nonce7}】" "$F/agent-$n7.txt" && ! grep -q "合言葉" "$st/$ID7/prompt.txt"'
 OUT="$(printf '範囲を変えます。\033[31m全件の試験は流さない\n' | "$A" tell "$ID7" 2>&1)"; RC=$?
 inb=("$st/$ID7"/inbox/*-tell.txt)
+check "担当の標準入力に、コマンドを1つずつ打つことと、断られたら単純なコマンドに分けることの指示を足す（#811）" 'grep -q "^stdin=## コマンドの打ち方" "$F/agent-$n7.txt" && grep -q "^stdin=- コマンドは1つずつ打つ。つないだ形" "$F/agent-$n7.txt" && grep -q "^stdin=- 断られたら、同じ操作を押し通さず、許可されている単純なコマンドに分けて" "$F/agent-$n7.txt" && ! grep -q "コマンドの打ち方" "$st/$ID7/prompt.txt"'
 check "tell で受け箱に置く。見出しに合言葉を付け、制御文字を取り除く" '[[ $RC == 0 && -f "${inb[0]}" ]] && head -n 1 "${inb[0]}" | grep -q "^【PMからの連絡 ${nonce7}】（連絡。" && grep -qx "範囲を変えます。\[31m全件の試験は流さない" "${inb[0]}"'
 check "list に未受領の連絡の数を出す" 'a_grep list -- "$ID7  developer  #193  実行中（連絡 未受領1件）"'
 check "show に、送った連絡と未受領を出す" 'a_grep show "$ID7" -- "tell  未受領  範囲を変えます。"'
