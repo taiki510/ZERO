@@ -955,7 +955,7 @@ API（受入条件ごと）：
 | `POST /api/prescriptions/{prescriptionId}/finalize`（変更） | 今のまま | 今の応答に `printedSlipAffected` |
 | `POST /api/prescriptions/{prescriptionId}/cancel`（新） | `requestId`、`patientId`、`encounterId`、`versionId`、`cause`、`reason` | 200。15.6.3 |
 | `POST /api/prescriptions/{prescriptionId}/discard`（変更） | 今の本文に `versionNumber`・`attemptNumber` | 今のまま。15.6.4 |
-| `GET /api/prescriptions/open-corrections`（新） | ― | 今の職員が書き手の、確定も破棄もしていない訂正の下書き（版2以降）の一覧。受付・日をまたいで返す。件ごとに `prescriptionId`、`patientId`、患者の表示名（受付一覧と同じ項目。Patients の公開の口で読む）、`encounterId`、受付の診療日、`versionNumber`、`attemptNumber`、作った時刻。処方の中身は返さない。置き去りの訂正の下書きを書き手に見せ、確定か破棄で閉じてもらうため（15.3 の3、15.13）。受付一覧と同じく一覧の読みとして扱い、患者ごとの `OpenAsync` は呼ばない（中身を開くのは受付の処方の一覧で、そこで呼ぶ）。どの画面に出すかは画面の節 |
+| `GET /api/prescriptions/open-corrections`（新） | ― | 今の職員が書き手の、確定も破棄もしていない訂正の下書き（版2以降）の一覧。受付・日をまたいで返す。件ごとに `prescriptionId`、`patientId`、患者の表示名（受付一覧と同じ項目。Patients の公開の口で読む）、`encounterId`、受付の診療日、`versionNumber`、`attemptNumber`、作った時刻。処方の中身は返さない。置き去りの訂正の下書きを書き手に見せ、確定か破棄で閉じてもらうため（15.3 の3、15.13）。受付一覧と同じく一覧の読みとして扱い、患者ごとの `OpenAsync` は呼ばない（中身を開くのは受付の処方の一覧で、そこで呼ぶ）。`patients.md` 5節の「`OpenAsync` を呼ばずに識別情報を返してよい口」の表に載る（#836。一覧の単位の記録は積まない理由もそこ）。どの画面に出すかは画面の節 |
 | `GET /api/prescriptions/{prescriptionId}/versions`（新） | ― | 先頭に `prescriptionId`・`patientId`・`encounterId`。`versions`：版ごとに `versionId`、`versionNumber`、`finalizedAt`、`finalizedBy`（`staffId`・`displayName`）、`correctionReason`、`dispensing`、`lines`（7.3 の確定した版の行と同じ形）、`acknowledgedNoteLines`。`cancellation`：`cancelledVersionNumber`、`cancelledAt`、`cancelledBy`、`cause`、`reason`（なければ `null`）。古い版を開く（REQ-405 の1「古い版は残る」） |
 
 受付の処方の一覧（7.3。変更）：
