@@ -8,6 +8,7 @@ using Zero.Modules.Access;
 using Zero.Modules.Orders;
 using Zero.Modules.Patients;
 using Zero.Modules.Reception;
+using Zero.Modules.Records;
 
 namespace Zero.Modules.BillingLink;
 
@@ -31,9 +32,21 @@ public static class BillingLinkPortability
 internal sealed partial class BillingLinkPortableSection(
     IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck,
     IPortableEncounterCheck encounterCheck, IPortableDepartmentCheck departmentCheck, IPortablePrescriptionCheck prescriptionCheck,
-    IPortableDiseaseCheck diseaseCheck, IPortableInsuranceCheck insuranceCheck)
+    IPortableDiseaseCheck diseaseCheck, IPortableInsuranceCheck insuranceCheck, IPortableLabOrderCheck labOrderCheck, IPortableRecordVersionCheck recordVersionCheck)
     : ITenantPortableSection
 {
+    /// <summary>送った検査・栄養指導の明細と、件数・「直した」の写しを足した形の版（billing-medical-data.md 12.10。#543。はじめ版23で作ったが、#911 が版23、#546 が版24を先に使ったので、その次）。</summary>
+    internal const int LabNutritionSinceVersion = 25;
+
+    /// <summary>検査の明細・「直した」の写しが指す指示の版が、送信・記録の患者・受付・当日・送った値と合わない（12.10）。</summary>
+    internal const string LabItemMismatchRule = "billing_link.lab_item_mismatch";
+
+    /// <summary>栄養指導の明細・「直した」の写しが指す記録の版が、送信・記録の患者・受付・種類・送った値と合わない（12.10）。</summary>
+    internal const string NutritionItemMismatchRule = "billing_link.nutrition_item_mismatch";
+
+    /// <summary>栄養指導の記録の種類（records.clinical_record.record_type。Records の口の値と同じ。種類で分けて照らす。HZ-519）。</summary>
+    private const string NutritionGuidanceRecordType = "nutrition_guidance";
+
     /// <summary>会計連携の項目の種類を足した形の版（tenant-export.md 14.6、5.4節）。</summary>
     internal const int SinceVersion = 4;
 
@@ -96,13 +109,17 @@ internal sealed partial class BillingLinkPortableSection(
     internal static readonly PortableItemType DepartmentLink = Type("department_link",
         ["id", "departmentId", "receiptDepartmentCode", "linkedAt", "linkedBy", "replacesLinkId", "reason"]);
 
-    internal static readonly PortableItemType Submission = Type("submission",
+    /// <summary>送信（版25で検査・栄養指導の件数を足した。前の版の行は NULL として読む。billing-medical-data.md 12.10）。</summary>
+    internal static readonly PortableItemType Submission = new("billing_link.submission", "billing_link/submission.ndjson",
     [
         "id", "encounterId", "patientId", "kind", "generation", "idempotencyKey", "requestedAt", "requestedBy", "patientLinkId", "externalPatientNumber",
         "serviceDate", "departmentCode", "departmentId", "departmentLinkId", "attendingPhysician", "physicianCode", "physicianLinkId", "visitKind", "visitTime",
         "owner", "finalizedRecordCount", "recordChangeCount", "visitLinkId", "drugItemCount", "diseaseItemCount", "targetSubmissionId", "targetKind",
-        "previousGenerationId", "cancellationReason", "requestedByKind",
-    ], "requestedByKind");
+        "previousGenerationId", "cancellationReason", "requestedByKind", "labItemCount", "nutritionItemCount",
+    ], SinceFormatVersion: SinceVersion, FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal)
+    {
+        ["requestedByKind"] = AutomationSinceVersion, ["labItemCount"] = LabNutritionSinceVersion, ["nutritionItemCount"] = LabNutritionSinceVersion,
+    });
 
     internal static readonly PortableItemType Attempt = Type("submission_attempt",
         ["id", "submissionId", "submissionKind", "attemptNumber", "mode", "attemptKey", "startedAt", "startedBy", "startedByKind"], "startedByKind");
@@ -129,6 +146,20 @@ internal sealed partial class BillingLinkPortableSection(
         "isPrimary", "outcome", "outcomeOn",
     ], SinceFormatVersion: DiseaseItemSinceVersion);
 
+    /// <summary>送った検査の明細（形の版25。billing-medical-data.md 12.10）。前の版の書き出しにはなく、0件として読む。</summary>
+    internal static readonly PortableItemType LabItem = new("billing_link.submission_lab_item", "billing_link/submission_lab_item.ndjson",
+    [
+        "submissionId", "submissionKind", "itemNo", "labOrderId", "labOrderVersionId", "orderItemNo", "sendTrigger", "testCode", "testClaimCode", "testName",
+        "destination",
+    ], SinceFormatVersion: LabNutritionSinceVersion);
+
+    /// <summary>送った栄養指導の明細（形の版25。12.10）。記録の中身・算定の項目は持たない。</summary>
+    internal static readonly PortableItemType NutritionItem = new("billing_link.submission_nutrition_item", "billing_link/submission_nutrition_item.ndjson",
+    [
+        "submissionId", "submissionKind", "itemNo", "recordId", "recordVersionId", "recordVersionNumber", "guidedAt", "guidanceMinutes", "guidanceForm",
+        "nutritionRequestId", "recordedBy",
+    ], SinceFormatVersion: LabNutritionSinceVersion);
+
     internal static readonly PortableItemType VisitLink = Type("visit_link",
     [
         "id", "encounterId", "patientId", "patientLinkId", "externalPatientNumber", "serviceDate", "receiptDepartmentCode", "externalVisitRef", "owner",
@@ -138,11 +169,15 @@ internal sealed partial class BillingLinkPortableSection(
     internal static readonly PortableItemType AwaitingBillingMark = Type("awaiting_billing_mark",
         ["id", "submissionId", "submissionKind", "visitLinkId", "outcome", "errorCode", "triedAt", "triedBy", "triedByKind"], "triedByKind");
 
-    internal static readonly PortableItemType ManualResolution = Type("manual_resolution",
+    /// <summary>「直した」の記録（版25で検査・栄養指導の写しを足した。前の版の行は NULL として読む。12.10）。</summary>
+    internal static readonly PortableItemType ManualResolution = new("billing_link.manual_resolution", "billing_link/manual_resolution.ndjson",
     [
         "id", "seq", "encounterId", "patientId", "kind", "submissionId", "visitLinkId", "recordChangeCount", "prescriptionVersions", "diseaseVersions",
-        "note", "idempotencyKey", "resolvedAt", "resolvedBy",
-    ]);
+        "note", "idempotencyKey", "resolvedAt", "resolvedBy", "labOrderVersions", "nutritionRecordVersions",
+    ], SinceFormatVersion: SinceVersion, FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal)
+    {
+        ["labOrderVersions"] = LabNutritionSinceVersion, ["nutritionRecordVersions"] = LabNutritionSinceVersion,
+    });
 
     internal static readonly PortableItemType SettingChange = Type("setting_change",
         ["id", "key", "revision", "oldValue", "value", "reason", "changedBy", "changedAt"]);
@@ -201,7 +236,8 @@ internal sealed partial class BillingLinkPortableSection(
 
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
     [
-        PatientLink, PhysicianLink, DepartmentLink, Submission, Attempt, AttemptResult, DrugItem, DrugItemTiming, DiseaseItem, VisitLink, AwaitingBillingMark,
+        PatientLink, PhysicianLink, DepartmentLink, Submission, Attempt, AttemptResult, DrugItem, DrugItemTiming, DiseaseItem, LabItem, NutritionItem, VisitLink,
+        AwaitingBillingMark,
         ManualResolution, SettingChange, ReconciliationRun, ReconciliationItem, ReceiptVisitListView, AutoSendRequest, AutoSendOutcome, AutoResendStop,
         SettlementInquiry, SettlementInvoice, SettlementConfirmation, SettlementConfirmedInvoice, CombinationLink, CombinationMember, CombinationRemoval,
     ];
@@ -240,7 +276,7 @@ internal sealed partial class BillingLinkPortableSection(
             SELECT id, encounter_id, patient_id, kind, generation, idempotency_key, requested_at, requested_by, patient_link_id, external_patient_number,
                    service_date, department_code, department_id, department_link_id, attending_physician, physician_code, physician_link_id, visit_kind,
                    visit_time::text, owner, finalized_record_count, record_change_count, visit_link_id, drug_item_count, disease_item_count,
-                   target_submission_id, target_kind, previous_generation_id, cancellation_reason, requested_by_kind
+                   target_submission_id, target_kind, previous_generation_id, cancellation_reason, requested_by_kind, lab_item_count, nutrition_item_count
             FROM billing_link.submission WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
         await Write(writer, Attempt, """
@@ -266,6 +302,16 @@ internal sealed partial class BillingLinkPortableSection(
                    is_primary, outcome, outcome_on
             FROM billing_link.submission_disease_item WHERE tenant_id = @tenant ORDER BY submission_id, item_no
             """, cancellationToken);
+        await Write(writer, LabItem, """
+            SELECT submission_id, submission_kind, item_no, lab_order_id, lab_order_version_id, order_item_no, send_trigger, test_code, test_claim_code, test_name,
+                   destination
+            FROM billing_link.submission_lab_item WHERE tenant_id = @tenant ORDER BY submission_id, item_no
+            """, cancellationToken);
+        await Write(writer, NutritionItem, """
+            SELECT submission_id, submission_kind, item_no, record_id, record_version_id, record_version_number, guided_at, guidance_minutes, guidance_form,
+                   nutrition_request_id, recorded_by
+            FROM billing_link.submission_nutrition_item WHERE tenant_id = @tenant ORDER BY submission_id, item_no
+            """, cancellationToken);
         await Write(writer, VisitLink, """
             SELECT id, encounter_id, patient_id, patient_link_id, external_patient_number, service_date, receipt_department_code, external_visit_ref, owner,
                    source_attempt_id, source_attempt_kind, linked_at, linked_by, linked_by_kind
@@ -277,7 +323,7 @@ internal sealed partial class BillingLinkPortableSection(
             """, cancellationToken);
         await Write(writer, ManualResolution, """
             SELECT id, seq, encounter_id, patient_id, kind, submission_id, visit_link_id, record_change_count, prescription_versions::text[],
-                   disease_versions::text[], note, idempotency_key, resolved_at, resolved_by
+                   disease_versions::text[], note, idempotency_key, resolved_at, resolved_by, lab_order_versions::text[], nutrition_record_versions::text[]
             FROM billing_link.manual_resolution WHERE tenant_id = @tenant ORDER BY seq
             """, cancellationToken);
         await Write(writer, SettingChange, """
@@ -693,6 +739,8 @@ internal sealed partial class BillingLinkPortableSection(
 
         await ValidatePrescriptionReferencesAsync(reader, submissions, resolutions.Values, formatVersion, cancellationToken);
         await ValidateDiseaseReferencesAsync(reader, submissions, resolutions.Values, formatVersion, cancellationToken);
+        await ValidateLabReferencesAsync(reader, submissions, resolutions.Values, cancellationToken);
+        await ValidateNutritionReferencesAsync(reader, submissions, resolutions.Values, cancellationToken);
 
         var settings = await ValidateSettingsAsync(reader, staffUses, cancellationToken);
 
@@ -888,6 +936,32 @@ internal sealed partial class BillingLinkPortableSection(
                 ("outcomeOn", row.IsNull("outcomeOn") ? null : row.Date("outcomeOn")));
         }
 
+        foreach (var row in reader.Rows(LabItem))
+        {
+            await Exec("""
+                INSERT INTO billing_link.submission_lab_item
+                  (tenant_id, submission_id, submission_kind, item_no, lab_order_id, lab_order_version_id, order_item_no, send_trigger, test_code, test_claim_code,
+                   test_name, destination)
+                VALUES (@tenant, @submission, @kind, @item, @order, @version, @line, @trigger, @code, @claim, @name, @destination)
+                """, cancellationToken, ("submission", row.Uuid("submissionId")), ("kind", row.Text("submissionKind")), ("item", row.Number16("itemNo")),
+                ("order", row.Uuid("labOrderId")), ("version", row.Uuid("labOrderVersionId")), ("line", row.Number16("orderItemNo")),
+                ("trigger", row.Text("sendTrigger")), ("code", row.Text("testCode")), ("claim", row.Text("testClaimCode")), ("name", row.Text("testName")),
+                ("destination", row.Text("destination")));
+        }
+
+        foreach (var row in reader.Rows(NutritionItem))
+        {
+            await Exec("""
+                INSERT INTO billing_link.submission_nutrition_item
+                  (tenant_id, submission_id, submission_kind, item_no, record_id, record_version_id, record_version_number, guided_at, guidance_minutes, guidance_form,
+                   nutrition_request_id, recorded_by)
+                VALUES (@tenant, @submission, @kind, @item, @record, @version, @number, @at, @minutes, @form, @request, @by)
+                """, cancellationToken, ("submission", row.Uuid("submissionId")), ("kind", row.Text("submissionKind")), ("item", row.Number16("itemNo")),
+                ("record", row.Uuid("recordId")), ("version", row.Uuid("recordVersionId")), ("number", row.Number32("recordVersionNumber")),
+                ("at", row.Timestamp("guidedAt")), ("minutes", row.Number16("guidanceMinutes")), ("form", row.Text("guidanceForm")),
+                ("request", row.NullableUuid("nutritionRequestId")), ("by", row.Uuid("recordedBy")));
+        }
+
         foreach (var row in reader.Rows(AwaitingBillingMark))
         {
             await Exec("""
@@ -905,13 +979,14 @@ internal sealed partial class BillingLinkPortableSection(
             await Exec("""
                 INSERT INTO billing_link.manual_resolution
                   (id, tenant_id, encounter_id, patient_id, kind, submission_id, visit_link_id, record_change_count, prescription_versions, disease_versions, note,
-                   idempotency_key, resolved_at, resolved_by)
-                VALUES (@id, @tenant, @encounter, @patient, @kind, @submission, @link, @count, @rx, @disease, @note, @key, @at, @by)
+                   idempotency_key, resolved_at, resolved_by, lab_order_versions, nutrition_record_versions)
+                VALUES (@id, @tenant, @encounter, @patient, @kind, @submission, @link, @count, @rx, @disease, @note, @key, @at, @by, @labs, @nutrition)
                 """, cancellationToken, ("id", row.Uuid("id")), ("encounter", row.Uuid("encounterId")), ("patient", row.Uuid("patientId")),
                 ("kind", row.Text("kind")), ("submission", row.NullableUuid("submissionId")), ("link", row.NullableUuid("visitLinkId")),
                 ("count", row.IsNull("recordChangeCount") ? null : row.Number32("recordChangeCount")), ("rx", row.NullableUuidArray("prescriptionVersions")),
                 ("disease", row.NullableUuidArray("diseaseVersions")), ("note", row.NullableText("note")), ("key", row.Uuid("idempotencyKey")),
-                ("at", row.Timestamp("resolvedAt")), ("by", row.Uuid("resolvedBy")));
+                ("at", row.Timestamp("resolvedAt")), ("by", row.Uuid("resolvedBy")), ("labs", row.NullableUuidArray("labOrderVersions")),
+                ("nutrition", row.NullableUuidArray("nutritionRecordVersions")));
         }
 
         foreach (var row in settings)
@@ -1247,6 +1322,175 @@ internal sealed partial class BillingLinkPortableSection(
         }
     }
 
+    /// <summary>
+    /// 送った検査の明細と「直した」の写しが指す指示の版を確かめる（billing-medical-data.md 12.10）。見えない版（別の医療機関の版を含む）は reference.missing、
+    /// 見えるが指示・患者・受付・当日・行・送った値（検査の符号・名前・請求用コード・外注か院内か）のどれかが違えば billing_link.lab_item_mismatch。
+    /// 件数が NULL の送信（#543 より前の行）を指す明細も lab_item_mismatch（古い行には明細がない）。件数と行の数、同じ送信の中の同じ行の2行目も確かめる。
+    /// 版25より前の書き出しには明細も写しもない（0件・NULL として読む）。
+    /// </summary>
+    private async Task ValidateLabReferencesAsync(
+        IPortableReader reader, Dictionary<Guid, PortableRow> submissions, IEnumerable<PortableRow> resolutions, CancellationToken cancellationToken)
+    {
+        var items = reader.Rows(LabItem);
+        var resolutionRows = resolutions.Where(r => r.NullableUuidArray("labOrderVersions") is { Length: > 0 }).ToList();
+        var versionIds = items.Select(r => r.Id<LabOrderVersionId>("labOrderVersionId"))
+            .Concat(resolutionRows.SelectMany(r => r.NullableUuidArray("labOrderVersions")!.Select(LabOrderVersionId.From)))
+            .ToHashSet();
+        var facts = await labOrderCheck.GetVersionsAsync(versionIds, cancellationToken);
+        var seenLines = new HashSet<(Guid Submission, Guid Version, int Line)>();
+        var seenItemNos = new HashSet<(Guid Submission, int ItemNo)>();
+        var counts = new Dictionary<Guid, int>();
+        foreach (var row in items)
+        {
+            if (!submissions.TryGetValue(row.Uuid("submissionId"), out var submission))
+            {
+                throw row.Violation("submissionId", "reference.missing");
+            }
+
+            if (submission.IsNull("labItemCount"))
+            {
+                throw row.Violation("submissionId", LabItemMismatchRule); // 件数 NULL の古い行に明細はない（12.10）
+            }
+
+            var versionId = row.Id<LabOrderVersionId>("labOrderVersionId");
+            if (!facts.TryGetValue(versionId, out var version))
+            {
+                throw row.Violation("labOrderVersionId", "reference.missing");
+            }
+
+            var line = row.Number16("orderItemNo");
+            var item = version.Items.FirstOrDefault(i => i.OrderItemNo == line);
+            if (version.LabOrder != row.Id<LabOrderId>("labOrderId") || version.Patient != submission.Id<PatientId>("patientId")
+                || version.Encounter != submission.Id<EncounterId>("encounterId") || version.Timing != "same_day" || item is null
+                || item.TestCode != row.Text("testCode") || item.TestName != row.Text("testName") || item.ClaimCode != row.Text("testClaimCode")
+                || version.Destination != row.Text("destination"))
+            {
+                throw row.Violation("labOrderVersionId", LabItemMismatchRule);
+            }
+
+            if (!seenLines.Add((row.Uuid("submissionId"), versionId.Value, line)) || !seenItemNos.Add((row.Uuid("submissionId"), row.Number16("itemNo"))))
+            {
+                throw row.Violation("labOrderVersionId", "value.duplicate");
+            }
+
+            counts[row.Uuid("submissionId")] = counts.GetValueOrDefault(row.Uuid("submissionId")) + 1;
+        }
+
+        foreach (var submission in submissions.Values.Where(s => !s.IsNull("labItemCount")))
+        {
+            if (submission.Number32("labItemCount") != counts.GetValueOrDefault(submission.Uuid("id")))
+            {
+                throw submission.Violation("labItemCount", LabItemMismatchRule);
+            }
+        }
+
+        // 「直した」の写しは、その受付の当日の指示の今の版（CorrectionOperations）。版の患者・受付が行の患者・受付と同じで、当日の指示の版。
+        foreach (var row in resolutionRows)
+        {
+            var seen = new HashSet<Guid>();
+            foreach (var id in row.NullableUuidArray("labOrderVersions")!)
+            {
+                if (!facts.TryGetValue(LabOrderVersionId.From(id), out var version))
+                {
+                    throw row.Violation("labOrderVersions", "reference.missing");
+                }
+
+                if (version.Patient != row.Id<PatientId>("patientId") || version.Encounter != row.Id<EncounterId>("encounterId") || version.Timing != "same_day")
+                {
+                    throw row.Violation("labOrderVersions", LabItemMismatchRule);
+                }
+
+                if (!seen.Add(id))
+                {
+                    throw row.Violation("labOrderVersions", "value.duplicate");
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// 送った栄養指導の明細と「直した」の写しが指す記録の版を確かめる（billing-medical-data.md 12.10）。見えない版（別の医療機関の版を含む）は reference.missing、
+    /// 見えるが記録・種類（nutrition_guidance）・患者・受付・版の番号・指導の日時・時間・形・依頼・書き手のどれかが違えば billing_link.nutrition_item_mismatch。
+    /// </summary>
+    private async Task ValidateNutritionReferencesAsync(
+        IPortableReader reader, Dictionary<Guid, PortableRow> submissions, IEnumerable<PortableRow> resolutions, CancellationToken cancellationToken)
+    {
+        var items = reader.Rows(NutritionItem);
+        var resolutionRows = resolutions.Where(r => r.NullableUuidArray("nutritionRecordVersions") is { Length: > 0 }).ToList();
+        var versionIds = items.Select(r => r.Id<RecordVersionId>("recordVersionId"))
+            .Concat(resolutionRows.SelectMany(r => r.NullableUuidArray("nutritionRecordVersions")!.Select(RecordVersionId.From)))
+            .ToHashSet();
+        var facts = await recordVersionCheck.GetVersionsAsync(versionIds, cancellationToken);
+        var seenRecords = new HashSet<(Guid Submission, Guid Record)>();
+        var seenItemNos = new HashSet<(Guid Submission, int ItemNo)>();
+        var counts = new Dictionary<Guid, int>();
+        foreach (var row in items)
+        {
+            if (!submissions.TryGetValue(row.Uuid("submissionId"), out var submission))
+            {
+                throw row.Violation("submissionId", "reference.missing");
+            }
+
+            if (submission.IsNull("nutritionItemCount"))
+            {
+                throw row.Violation("submissionId", NutritionItemMismatchRule);
+            }
+
+            if (!facts.TryGetValue(row.Id<RecordVersionId>("recordVersionId"), out var version))
+            {
+                throw row.Violation("recordVersionId", "reference.missing");
+            }
+
+            var guidedAt = new DateTimeOffset(DateTime.SpecifyKind(row.Timestamp("guidedAt"), DateTimeKind.Utc));
+            if (version.Record != row.Id<RecordId>("recordId") || version.RecordType != NutritionGuidanceRecordType
+                || version.Patient != submission.Id<PatientId>("patientId") || version.Encounter != submission.Id<EncounterId>("encounterId")
+                || version.VersionNumber != row.Number32("recordVersionNumber") || version.ClinicalAt.UtcTicks != guidedAt.UtcTicks
+                || version.GuidanceMinutes != row.Number16("guidanceMinutes") || version.GuidanceForm != row.Text("guidanceForm")
+                || version.Request?.Value != row.NullableUuid("nutritionRequestId") || version.Author.Value != row.Uuid("recordedBy"))
+            {
+                throw row.Violation("recordVersionId", NutritionItemMismatchRule);
+            }
+
+            if (!seenRecords.Add((row.Uuid("submissionId"), version.Record.Value)) || !seenItemNos.Add((row.Uuid("submissionId"), row.Number16("itemNo"))))
+            {
+                throw row.Violation("recordId", "value.duplicate");
+            }
+
+            counts[row.Uuid("submissionId")] = counts.GetValueOrDefault(row.Uuid("submissionId")) + 1;
+        }
+
+        foreach (var submission in submissions.Values.Where(s => !s.IsNull("nutritionItemCount")))
+        {
+            if (submission.Number32("nutritionItemCount") != counts.GetValueOrDefault(submission.Uuid("id")))
+            {
+                throw submission.Violation("nutritionItemCount", NutritionItemMismatchRule);
+            }
+        }
+
+        foreach (var row in resolutionRows)
+        {
+            var seen = new HashSet<Guid>();
+            foreach (var id in row.NullableUuidArray("nutritionRecordVersions")!)
+            {
+                if (!facts.TryGetValue(RecordVersionId.From(id), out var version))
+                {
+                    throw row.Violation("nutritionRecordVersions", "reference.missing");
+                }
+
+                if (version.RecordType != NutritionGuidanceRecordType || version.Patient != row.Id<PatientId>("patientId")
+                    || version.Encounter != row.Id<EncounterId>("encounterId"))
+                {
+                    throw row.Violation("nutritionRecordVersions", NutritionItemMismatchRule);
+                }
+
+                if (!seen.Add(id))
+                {
+                    throw row.Violation("nutritionRecordVersions", "value.duplicate");
+                }
+            }
+        }
+    }
+
     private static int FormatVersionOf(IPortableReader reader) =>
         reader.ManifestEntry("formatVersion") is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<int>(out var version) ? version : PortableFolderReader.CurrentVersion;
 
@@ -1408,10 +1652,10 @@ internal sealed partial class BillingLinkPortableSection(
                   (id, tenant_id, encounter_id, patient_id, kind, generation, idempotency_key, requested_at, requested_by, patient_link_id, external_patient_number,
                    service_date, department_code, department_id, department_link_id, attending_physician, physician_code, physician_link_id, visit_kind, visit_time,
                    owner, finalized_record_count, record_change_count, visit_link_id, drug_item_count, disease_item_count, target_submission_id, target_kind,
-                   previous_generation_id, cancellation_reason, requested_by_kind)
+                   previous_generation_id, cancellation_reason, requested_by_kind, lab_item_count, nutrition_item_count)
                 VALUES (@id, @tenant, @encounter, @patient, @kind, @generation, @key, @at, @by, @link, @number, @date, @code, @department, @departmentLink,
                         @physician, @physicianCode, @physicianLink, @visitKind, @time, @owner, @records, @changes, @visitLink, @drugs, @diseases, @target,
-                        @targetKind, @previous, @reason, @byKind)
+                        @targetKind, @previous, @reason, @byKind, @labs, @nutrition)
                 """, cancellationToken, ("id", row.Uuid("id")), ("encounter", row.Uuid("encounterId")), ("patient", row.Uuid("patientId")),
                 ("kind", row.Text("kind")), ("generation", row.Number32("generation")), ("key", row.Uuid("idempotencyKey")), ("at", row.Timestamp("requestedAt")),
                 ("by", row.NullableUuid("requestedBy")), ("link", row.Uuid("patientLinkId")), ("number", row.Text("externalPatientNumber")), ("date", row.Date("serviceDate")),
@@ -1421,7 +1665,8 @@ internal sealed partial class BillingLinkPortableSection(
                 ("records", row.Number32("finalizedRecordCount")), ("changes", NullableInt(row, "recordChangeCount")), ("visitLink", row.NullableUuid("visitLinkId")),
                 ("drugs", NullableInt(row, "drugItemCount")), ("diseases", NullableInt(row, "diseaseItemCount")), ("target", row.NullableUuid("targetSubmissionId")),
                 ("targetKind", row.NullableText("targetKind")), ("previous", row.NullableUuid("previousGenerationId")), ("reason", row.NullableText("cancellationReason")),
-                ("byKind", KindOf(row, "requestedByKind", formatVersion)));
+                ("byKind", KindOf(row, "requestedByKind", formatVersion)), ("labs", NullableInt(row, "labItemCount")),
+                ("nutrition", NullableInt(row, "nutritionItemCount")));
         }
 
         var ids = rows.Select(r => r.Uuid("id")).ToHashSet();

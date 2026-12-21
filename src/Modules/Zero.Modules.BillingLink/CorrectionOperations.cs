@@ -27,9 +27,15 @@ namespace Zero.Modules.BillingLink;
 internal sealed class CorrectionOperations(
     SubmissionLedger ledger, MedicalDataLedger medical, EncounterLedgerReader snapshots, AdapterInvoker invoker, IEncounterProgress progress,
     IEncounterDirectory encounters, IEncounterCancellation cancellation, IEncounterRecordFacts recordFacts, IEncounterPrescriptionFacts prescriptionFacts,
-    IEncounterDiseasesForBilling diseases, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant, BillingLinkOptions options, ILogger<CorrectionOperations> logger)
+    IEncounterDiseasesForBilling diseases, IUnitOfWork unitOfWork, IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant, BillingLinkOptions options, ILogger<CorrectionOperations> logger,
+    IEncounterLabOrdersForBilling labOrders, INutritionRecordFacts nutritionFacts)
 {
     private StaffId Staff => user.StaffId ?? throw new InvalidOperationException("職員でない利用者が会計連携の操作を呼びました。");
+
+    /// <summary>受付の当日の検査の指示と栄養指導の記録の版の集まり（billing-medical-data.md 12.7・12.8。印・削除の前提・「直した」の写しが同じ読みを使う）。</summary>
+    private async Task<(EncounterLabOrderFacts Labs, EncounterNutritionRecordFacts Nutrition)> LabAndNutritionFactsAsync(EncounterId encounter, CancellationToken ct) =>
+        ((await labOrders.GetFactsManyAsync([encounter], ct)).GetValueOrDefault(encounter) ?? EncounterLabOrderFacts.None,
+         (await nutritionFacts.GetEncounterFactsManyAsync([encounter], ct)).GetValueOrDefault(encounter) ?? EncounterNutritionRecordFacts.None);
 
     private const int NoteMaxLength = 200;
 
@@ -111,14 +117,18 @@ internal sealed class CorrectionOperations(
         // 符号は既存のまま no-prescriptions-to-resend（画面・試験が読む）。
         // ただし、処方をすべて取消した受付（送った処方の明細の版がすべて Orders の答える取消した処方の版で、送った病名の明細がない世代）は、
         // 「送り直すものなし」の削除として受ける（prescriptions.md 15.8 の3。#488）。
+        // 検査・栄養指導まで前提を広げる（billing-medical-data.md 12.8）：当日の検査の指示の今の版も、生きている確定した栄養指導の記録もないときだけ止める。
+        // 広げないと、検査か栄養指導だけの中途データの中身が変わった受付で、印が出るのに削除が 409 になり、正しい明細を送り直せない（#543 のコードレビュー M2）。
         var currentPrescriptions = await prescriptionFacts.GetAsync(md.Encounter, ct);
         var currentDiseaseCount = (await diseases.ListAsync(md.Encounter, ct)).Count;
-        if (currentPrescriptions.CurrentVersions.Count == 0 && currentDiseaseCount == 0
+        var (currentLabs, currentNutrition) = await LabAndNutritionFactsAsync(md.Encounter, ct);
+        if (currentPrescriptions.CurrentVersions.Count == 0 && currentDiseaseCount == 0 && currentLabs.CurrentSameDayVersions.Count == 0
+            && currentNutrition.CurrentVersions.Count == 0
             && !EncounterLedger.NothingToResend(snapshot.LatestMedicalData!, currentPrescriptions, currentDiseaseCount,
-                await diseases.CancellationsAsync(md.Encounter, ct)))
+                await diseases.CancellationsAsync(md.Encounter, ct), currentLabs, currentNutrition))
         {
             return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "no-prescriptions-to-resend",
-                "ZERO に送り直す処方・病名がないため、削除を送れません。レセコンで直接直し、「レセコンで直した」を記録してください"), ct);
+                "ZERO に送り直す処方・病名・検査・栄養指導がないため、削除を送れません。レセコンで直接直し、「レセコンで直した」を記録してください"), ct);
         }
 
         var dataRef = await AcceptedDataRefAsync(md.Id, ct) ?? throw new InvalidOperationException("受理した中途データの相手の識別子がありません。");
@@ -467,6 +477,7 @@ internal sealed class CorrectionOperations(
         var records = await recordFacts.GetAsync(encounterId, ct);
         var prescriptions = await prescriptionFacts.GetAsync(encounterId, ct);
         var diseaseVersions = (await diseases.ListAsync(encounterId, ct)).Select(d => d.VersionId.Value).ToArray();
+        var (labFacts, nutritionNow) = await LabAndNutritionFactsAsync(encounterId, ct);
         if (kind == ManualResolutionKinds.FixedAtReceipt)
         {
             var basis = snapshot.RecordBasis;
@@ -479,7 +490,7 @@ internal sealed class CorrectionOperations(
             var deletion = basis.Kind == SubmissionKinds.MedicalData ? snapshot.DeletionStatus(basis) : null;
             // 処方をすべて取消して「送り直すものなし」で削除した世代は、送り直す道がないので記録を受ける（prescriptions.md 15.8 の5）。
             var nothingToResend = deletion == Outcomes.Deleted
-                && EncounterLedger.NothingToResend(basis, prescriptions, diseaseVersions.Length, await diseases.CancellationsAsync(encounterId, ct));
+                && EncounterLedger.NothingToResend(basis, prescriptions, diseaseVersions.Length, await diseases.CancellationsAsync(encounterId, ct), labFacts, nutritionNow);
             if (deletion == Outcomes.Deleted && !nothingToResend)
             {
                 // 削除済みの世代を指す記録は受けない（印が消えて新しい世代の送り忘れ・二重になりうる。#431 のPMの記録）。
@@ -489,7 +500,7 @@ internal sealed class CorrectionOperations(
 
             // 「送り直すものなし」で削除した世代は、送り直す道がないので記録を受ける（diseases.md 15.7 の3、15.12 の DZ-42 (a)(b)。prescriptions.md 15.8 の5）。
             // 削除で処方・病名の基準がなくなり、送った後に変わった印が出なくなっても、レセコンで直したことを記録できるようにする。
-            if (!nothingToResend && snapshot.ChangedAfterSubmission(locked.Status, records, prescriptions, diseaseVersions) is null && deletion != Outcomes.Rejected)
+            if (!nothingToResend && snapshot.ChangedAfterSubmission(locked.Status, records, prescriptions, diseaseVersions, labFacts, nutritionNow) is null && deletion != Outcomes.Rejected)
             {
                 return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "nothing-to-resolve",
                     "送った後の変更も、レセコンで訂正が要る削除もありません"), ct);
@@ -504,8 +515,8 @@ internal sealed class CorrectionOperations(
         var id = Guid.CreateVersion7();
         await using (var command = await CommandAsync("""
             INSERT INTO billing_link.manual_resolution (id, tenant_id, encounter_id, patient_id, kind, submission_id, visit_link_id, record_change_count,
-              prescription_versions, disease_versions, note, idempotency_key, resolved_by)
-            VALUES (@id, @t, @e, @p, @k, @s, @v, @rc, @rx, @dx, @note, @key, @by)
+              prescription_versions, disease_versions, note, idempotency_key, resolved_by, lab_order_versions, nutrition_record_versions)
+            VALUES (@id, @t, @e, @p, @k, @s, @v, @rc, @rx, @dx, @note, @key, @by, @lab, @nut)
             """, ct))
         {
             var fixedAt = kind == ManualResolutionKinds.FixedAtReceipt;
@@ -522,6 +533,15 @@ internal sealed class CorrectionOperations(
             });
             // 病名の写し（12.5：病名は BL-4b の後に非NULL。その受付で確定した病名の版の集まり）。
             command.Parameters.Add(new NpgsqlParameter("dx", NpgsqlDbType.Array | NpgsqlDbType.Uuid) { Value = fixedAt ? diseaseVersions : DBNull.Value });
+            // 検査・栄養指導の写し（billing-medical-data.md 12.8：その時点の当日の指示の今の版・栄養指導の記録の今の版）。
+            command.Parameters.Add(new NpgsqlParameter("lab", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
+            {
+                Value = fixedAt ? labFacts.CurrentSameDayVersions.Select(v => v.Value).ToArray() : DBNull.Value,
+            });
+            command.Parameters.Add(new NpgsqlParameter("nut", NpgsqlDbType.Array | NpgsqlDbType.Uuid)
+            {
+                Value = fixedAt ? nutritionNow.CurrentVersions.Select(v => v.Value).ToArray() : DBNull.Value,
+            });
             command.Parameters.Add(new NpgsqlParameter("note", NpgsqlDbType.Text) { Value = (object?)note ?? DBNull.Value });
             command.Parameters.AddWithValue("key", key);
             command.Parameters.AddWithValue("by", Staff.Value);

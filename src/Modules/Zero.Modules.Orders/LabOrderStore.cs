@@ -396,6 +396,78 @@ internal sealed class LabOrderStore(PrescriptionStore db)
             SELECT DISTINCT l.lab_order_id FROM orders.lab_result_link l WHERE l.lab_order_id = ANY(@o) AND {LabResultStore.LiveLinkCondition}
             """, r => r.GetGuid(0), ct, ("o", orders.ToArray()))).ToHashSet();
 
+    // ---- 会計連携の読み（billing-medical-data.md 12.5、#543） ----
+
+    /// <summary>
+    /// 受付で出した、検査の日が「当日」で確定して取消していない指示の今の版と、その行（確定の順・行番号の順）。請求用コードは行が指す版（test_release_id）の
+    /// lab_test の値で、今の版で引き直さない（ない版は null）。
+    /// </summary>
+    public async Task<List<FinalizedLabOrderForBilling>> SameDayForBillingAsync(Guid encounter, CancellationToken ct)
+    {
+        var rows = await db.QueryAsync($"""
+            SELECT o.id, v.id, o.patient_id, o.encounter_id, c.destination, v.finalized_at, i.item_no, i.test_code, i.test_name, t.claim_code
+            FROM orders.lab_order o
+            JOIN orders.lab_order_version v ON v.tenant_id = o.tenant_id AND v.lab_order_id = o.id
+            JOIN orders.lab_order_content c ON c.tenant_id = v.tenant_id AND c.id = v.content_id
+            JOIN orders.lab_order_item i ON i.tenant_id = c.tenant_id AND i.content_id = c.id
+            LEFT JOIN orders.lab_test t ON t.tenant_id = i.tenant_id AND t.release_id = i.test_release_id AND t.code = i.test_code
+            WHERE o.encounter_id = @e AND c.timing = 'same_day' AND {CurrentVersionCondition}
+            ORDER BY v.finalized_at, v.id, i.item_no
+            """, r => (Order: r.GetGuid(0), Version: r.GetGuid(1), Patient: r.GetGuid(2), Encounter: r.GetGuid(3), Destination: r.GetString(4),
+                FinalizedAt: r.GetFieldValue<DateTimeOffset>(5), ItemNo: (int)r.GetInt16(6), Code: r.GetString(7), Name: r.GetString(8), Claim: NullableString(r, 9)),
+            ct, ("e", encounter));
+        return rows.GroupBy(x => x.Version).Select(g =>
+        {
+            var first = g.First();
+            return new FinalizedLabOrderForBilling(
+                LabOrderId.From(first.Order), LabOrderVersionId.From(first.Version), PatientId.From(first.Patient), EncounterId.From(first.Encounter), first.Destination,
+                first.FinalizedAt,
+                g.Select(x => new FinalizedLabItemForBilling(x.ItemNo,
+                    LabTestCode.TryParse(x.Code, out var code) ? code : throw new InvalidOperationException("検査の指示の行の符号の形が誤っています。"), x.Name, x.Claim)).ToList());
+        }).ToList();
+    }
+
+    /// <summary>
+    /// 受付ごとの、当日の指示の版の集まり（12.5 の GetFactsManyAsync）。今の確定版（取消を除く）、取消した当日の指示のすべての確定版、最後の確定・取消の時刻。
+    /// 頼んだ受付はすべて（指示がなくても）返す。頼んでいない受付の行が返れば不具合として止める。
+    /// </summary>
+    public async Task<IReadOnlyDictionary<EncounterId, EncounterLabOrderFacts>> SameDayFactsAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(encounters);
+        var ids = encounters.Select(e => e.Value).Distinct().ToArray();
+        var result = ids.ToDictionary(EncounterId.From, _ => EncounterLabOrderFacts.None);
+        if (ids.Length == 0)
+        {
+            return result;
+        }
+
+        var rows = await db.QueryAsync("""
+            SELECT o.encounter_id, v.id, v.finalized_at, x.cancelled_at,
+                   NOT EXISTS (SELECT 1 FROM orders.lab_order_version n WHERE n.tenant_id = v.tenant_id AND n.supersedes_version_id = v.id)
+            FROM orders.lab_order o
+            JOIN orders.lab_order_version v ON v.tenant_id = o.tenant_id AND v.lab_order_id = o.id
+            JOIN orders.lab_order_content c ON c.tenant_id = v.tenant_id AND c.id = v.content_id
+            LEFT JOIN orders.lab_order_cancellation x ON x.tenant_id = o.tenant_id AND x.lab_order_id = o.id
+            WHERE o.encounter_id = ANY(@e) AND c.timing = 'same_day'
+            """, r => (Encounter: r.GetGuid(0), Version: r.GetGuid(1), FinalizedAt: r.GetFieldValue<DateTimeOffset>(2), CancelledAt: Nullable<DateTimeOffset>(r, 3),
+                Latest: r.GetBoolean(4)), ct, ("e", ids));
+        foreach (var group in rows.GroupBy(r => r.Encounter))
+        {
+            var key = EncounterId.From(group.Key);
+            if (!result.ContainsKey(key))
+            {
+                throw new InvalidOperationException("当日の指示の読みが、頼んでいない受付の行を返しました。");
+            }
+
+            var current = group.Where(r => r.Latest && r.CancelledAt is null).Select(r => LabOrderVersionId.From(r.Version)).ToHashSet();
+            var cancelled = group.Where(r => r.CancelledAt is not null).Select(r => LabOrderVersionId.From(r.Version)).ToHashSet();
+            var last = group.Select(r => (DateTimeOffset?)r.FinalizedAt).Concat(group.Select(r => r.CancelledAt)).Max();
+            result[key] = new EncounterLabOrderFacts(current, cancelled, last);
+        }
+
+        return result;
+    }
+
     // ---- 他のモジュールが頼る口 ----
 
     /// <summary>受付の取消の 409 で残っている種類として示す符号。</summary>

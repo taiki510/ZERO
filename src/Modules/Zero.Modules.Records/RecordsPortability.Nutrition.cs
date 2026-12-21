@@ -52,6 +52,63 @@ internal sealed class PortableNutritionRecordLinks(IUnitOfWork unitOfWork, ITena
 }
 
 /// <summary>
+/// 記録の版の事実（会計連携の栄養指導の明細の取り込みの確かめ。billing-medical-data.md 12.10）。中身（4欄）は持たない。
+/// <see cref="ToString"/> は版の ID だけを出す。
+/// </summary>
+/// <param name="RecordType">記録の種類（栄養指導は nutrition_guidance。種類で分けて照らす。HZ-519）。</param>
+public sealed record PortableRecordVersionFacts(
+    RecordVersionId Version, RecordId Record, string RecordType, PatientId Patient, EncounterId? Encounter, int VersionNumber, DateTimeOffset ClinicalAt,
+    int? GuidanceMinutes, string? GuidanceForm, NutritionRequestRef? Request, StaffId Author)
+{
+    public override string ToString() => Version.ToString();
+}
+
+/// <summary>
+/// 取り込みの中で、会計連携の行（送った栄養指導の明細・「直した」の写し）が指す記録の版を確かめる公開の口（billing-medical-data.md 12.10）。Records の取り込みの後に呼ぶ。
+/// 作業の単位のトランザクションの中で、アプリの接続（行単位のセキュリティの内側）で、いまの医療機関の中だけを引く。
+/// </summary>
+public interface IPortableRecordVersionCheck
+{
+    /// <summary>いまの医療機関の記録の版の事実。見えない版（存在しない・別の医療機関の版）は結果に含めない。</summary>
+    Task<IReadOnlyDictionary<RecordVersionId, PortableRecordVersionFacts>> GetVersionsAsync(IReadOnlyCollection<RecordVersionId> versions, CancellationToken cancellationToken);
+}
+
+internal sealed class PortableRecordVersionCheck(IUnitOfWork unitOfWork, ITenantContext tenantContext) : IPortableRecordVersionCheck
+{
+    public async Task<IReadOnlyDictionary<RecordVersionId, PortableRecordVersionFacts>> GetVersionsAsync(
+        IReadOnlyCollection<RecordVersionId> versions, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(versions);
+        var ids = versions.Select(v => v.Value).Distinct().ToArray();
+        var result = new Dictionary<RecordVersionId, PortableRecordVersionFacts>();
+        if (ids.Length == 0)
+        {
+            return result;
+        }
+
+        await using var command = PortableSql.Command(unitOfWork, tenantContext, """
+            SELECT v.id, r.id, r.record_type, r.patient_id, r.encounter_id, v.version_number, v.clinical_at, v.guidance_minutes, v.guidance_form,
+                   r.nutrition_request_id, v.author
+            FROM records.record_version v
+            JOIN records.clinical_record r ON r.tenant_id = v.tenant_id AND r.id = v.record_id
+            WHERE v.tenant_id = @tenant AND r.tenant_id = @tenant AND v.id = ANY (@ids)
+            """);
+        command.Parameters.AddWithValue("ids", ids);
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            var version = new RecordVersionId(reader.GetGuid(0));
+            result[version] = new PortableRecordVersionFacts(version, new RecordId(reader.GetGuid(1)), reader.GetString(2), new PatientId(reader.GetGuid(3)),
+                reader.IsDBNull(4) ? null : new EncounterId(reader.GetGuid(4)), reader.GetInt32(5), reader.GetFieldValue<DateTimeOffset>(6),
+                reader.IsDBNull(7) ? null : reader.GetInt16(7), reader.IsDBNull(8) ? null : reader.GetString(8),
+                reader.IsDBNull(9) ? null : new NutritionRequestRef(reader.GetGuid(9)), new StaffId(reader.GetGuid(10)));
+        }
+
+        return result;
+    }
+}
+
+/// <summary>
 /// 栄養指導の記録の書き出し・取り込み（#538、nutrition-records.md 10節）。既読と取消の確かめの2表と、記録・下書き・版の新しい列。
 /// 取り込みでは、時間・形・依頼の列の値（V）と、既読・取消の確かめの決まり（O）を確かめる。依頼の患者との照合（A）は依頼の側（Orders）が行う。
 /// </summary>

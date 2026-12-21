@@ -7,6 +7,7 @@
  */
 .frame {
   --layout-band1-height: 40px;
+  /* 帯2の最小の高さ。内容に合わせて伸びる（#966） */
   --layout-band2-height: 72px;
   --layout-nav-width: 176px;
   display: grid;
@@ -29,7 +30,9 @@
   }
 }
 
-/* 帯1と帯2（role="banner"）。枠の固定の行なので、本体をどれだけスクロールしても動かない（UI-2-1）。 */
+/* 帯1と帯2（role="banner"）。枠の固定の行なので、本体をどれだけスクロールしても動かない（UI-2-1）。
+   行の高さは auto：帯2が内容に合わせて伸びると（最小 --layout-band2-height。#966 の画面の設計 2.1）、.body（左の列と本体）もその分下から始まる。
+   帯の高さを前提にした数（帯の高さを引いた calc や top）を、器にも画面にも書かない。 */
 .header {
   z-index: 10;
 }

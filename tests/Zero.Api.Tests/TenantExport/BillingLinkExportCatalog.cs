@@ -16,7 +16,7 @@ internal static class BillingLinkExportCatalog
             "id", "encounterId", "patientId", "kind", "generation", "idempotencyKey", "requestedAt", "requestedBy", "patientLinkId", "externalPatientNumber", "serviceDate",
             "departmentCode", "departmentId", "departmentLinkId", "attendingPhysician", "physicianCode", "physicianLinkId", "visitKind", "visitTime", "owner",
             "finalizedRecordCount", "recordChangeCount", "visitLinkId", "drugItemCount", "diseaseItemCount", "targetSubmissionId", "targetKind", "previousGenerationId",
-            "cancellationReason", "requestedByKind",
+            "cancellationReason", "requestedByKind", "labItemCount", "nutritionItemCount",
         ],
         ["billing_link/submission_attempt.ndjson"] = ["id", "submissionId", "submissionKind", "attemptNumber", "mode", "attemptKey", "startedAt", "startedBy", "startedByKind"],
         ["billing_link/submission_attempt_result.ndjson"] =
@@ -32,6 +32,16 @@ internal static class BillingLinkExportCatalog
             "submissionId", "submissionKind", "itemNo", "diseaseId", "diseaseVersionId", "diseaseClaimCode", "diseaseName", "modifierCodes", "startedOn", "suspected",
             "isPrimary", "outcome", "outcomeOn",
         ],
+        ["billing_link/submission_lab_item.ndjson"] =
+        [
+            "submissionId", "submissionKind", "itemNo", "labOrderId", "labOrderVersionId", "orderItemNo", "sendTrigger", "testCode", "testClaimCode", "testName",
+            "destination",
+        ],
+        ["billing_link/submission_nutrition_item.ndjson"] =
+        [
+            "submissionId", "submissionKind", "itemNo", "recordId", "recordVersionId", "recordVersionNumber", "guidedAt", "guidanceMinutes", "guidanceForm",
+            "nutritionRequestId", "recordedBy",
+        ],
         ["billing_link/visit_link.ndjson"] =
         [
             "id", "encounterId", "patientId", "patientLinkId", "externalPatientNumber", "serviceDate", "receiptDepartmentCode", "externalVisitRef", "owner",
@@ -41,7 +51,7 @@ internal static class BillingLinkExportCatalog
         ["billing_link/manual_resolution.ndjson"] =
         [
             "id", "seq", "encounterId", "patientId", "kind", "submissionId", "visitLinkId", "recordChangeCount", "prescriptionVersions", "diseaseVersions", "note",
-            "idempotencyKey", "resolvedAt", "resolvedBy",
+            "idempotencyKey", "resolvedAt", "resolvedBy", "labOrderVersions", "nutritionRecordVersions",
         ],
         ["billing_link/setting_change.ndjson"] = ["id", "key", "revision", "oldValue", "value", "reason", "changedBy", "changedAt"],
         ["billing_link/reconciliation_run.ndjson"] = ["id", "serviceDate", "owner", "outcome", "unknownCause", "itemCount", "reconciledAt", "reconciledBy", "initiator"],
@@ -92,6 +102,8 @@ internal static class BillingLinkExportCatalog
         ("billing_link.submission_drug_item", "billing_link/submission_drug_item.ndjson", [], false),
         ("billing_link.submission_drug_item_timing", "billing_link/submission_drug_item_timing.ndjson", [], false),
         ("billing_link.submission_disease_item", "billing_link/submission_disease_item.ndjson", [], false),
+        ("billing_link.submission_lab_item", "billing_link/submission_lab_item.ndjson", [], false),
+        ("billing_link.submission_nutrition_item", "billing_link/submission_nutrition_item.ndjson", [], false),
         ("billing_link.visit_link", "billing_link/visit_link.ndjson", [], false),
         ("billing_link.awaiting_billing_mark", "billing_link/awaiting_billing_mark.ndjson", [], false),
         ("billing_link.manual_resolution", "billing_link/manual_resolution.ndjson", [], true),

@@ -37,6 +37,7 @@ public static class BillingLinkModule
         "billing_link.auto_send_request", "billing_link.auto_send_outcome", "billing_link.auto_resend_stop",
         "billing_link.settlement_inquiry", "billing_link.settlement_invoice", "billing_link.settlement_confirmation", "billing_link.settlement_confirmed_invoice",
         "billing_link.insurance_combination_link", "billing_link.insurance_combination_member", "billing_link.insurance_combination_link_removal",
+        "billing_link.submission_lab_item", "billing_link.submission_nutrition_item",
     ];
 
     /// <summary>

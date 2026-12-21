@@ -9,7 +9,8 @@ namespace Zero.ReceiptSystem.Mock;
 /// 模擬の相手の中途データ（docs/specs/billing-medical-data.md 5.2）。医療機関ごとに「受け付けた中途データ」を記憶に持つ。
 /// <list type="bullet">
 /// <item>同じ患者番号・診療日・診療科の中途データ（削除済みを除く。会計済み・手で入れたものも含む）があれば <c>Unknown(DuplicateSuspected, "80")</c>（エラー80）。</item>
-/// <item>明細（薬と病名）がどちらも空の送信は <c>Rejected("E02")</c>（ZERO が空の中途データを送らないことの守りが外れたら気づくため）。病名だけの送信は受け付ける（BL-4b）。</item>
+/// <item>明細（薬・病名・検査・栄養指導）がどれも空の送信は <c>Rejected("E02")</c>（ZERO が空の中途データを送らないことの守りが外れたら気づくため）。
+/// 病名だけ（BL-4b）・検査か栄養指導だけ（#543 の C18）の送信は受け付ける。</item>
 /// <item>明細は量の型のまま記憶する（基準・単位を変えない。組C の C15）。模擬はどの明細も表せる。</item>
 /// <item>故障は患者番号で起こす（<see cref="MockReceiptSystemControl.Arrange"/> の (a)〜(f)）。「1回目」は医療機関・患者番号・操作ごとに数える。</item>
 /// </list>
@@ -28,7 +29,9 @@ public sealed partial class MockReceiptSystem
         var memory = Medical(submission.Tenant);
         var fault = memory.FaultOf(number);
 
-        if ((submission.Drugs is null || submission.Drugs.Count == 0) && (submission.Diseases is null || submission.Diseases.Count == 0))
+        // 薬・病名・検査・栄養指導のどれもない送信だけを拒む（検査か栄養指導だけの中途データは受け付ける。組C の C18、#543 の 12.9）。
+        if ((submission.Drugs is null || submission.Drugs.Count == 0) && (submission.Diseases is null || submission.Diseases.Count == 0)
+            && (submission.Labs is null || submission.Labs.Count == 0) && (submission.Nutrition is null || submission.Nutrition.Count == 0))
         {
             return Task.FromResult<ReceiptMedicalDataOutcome>(new ReceiptMedicalDataOutcome.Rejected(Code("E02")));
         }
@@ -183,7 +186,7 @@ public sealed partial class MockReceiptSystem
                 _entries.Add(new ReceivedMedicalData(
                     submission.EncounterValue, submission.SubmissionId, submission.AttemptNumber, submission.Patient, submission.ServiceDate, submission.Department,
                     submission.Physician, submission.Visit, [.. submission.Drugs ?? []], [.. submission.Diseases ?? []], reference, DateTimeOffset.UtcNow)
-                { FromZero = true });
+                { FromZero = true, Labs = [.. submission.Labs ?? []], Nutrition = [.. submission.Nutrition ?? []] });
                 return reference;
             }
         }
@@ -309,6 +312,12 @@ public sealed record ReceivedMedicalData(
     ReceiptPhysicianCode Physician, ExternalVisitRef? Visit, IReadOnlyList<MedicalDataDrugItem> Drugs, IReadOnlyList<MedicalDataDiseaseItem> Diseases,
     ExternalMedicalDataRef Reference, DateTimeOffset RegisteredAt)
 {
+    /// <summary>送った検査の明細（送った型のまま。組C の C15 を検査に広げた。#543 の 12.9）。手で置いたものは空。</summary>
+    public IReadOnlyList<MedicalDataLabItem> Labs { get; init; } = [];
+
+    /// <summary>送った栄養指導の明細（実施の事実だけ。算定の項目・記録の中身はない。12.9）。手で置いたものは空。</summary>
+    public IReadOnlyList<MedicalDataNutritionItem> Nutrition { get; init; } = [];
+
     /// <summary>削除済み（DeleteMedicalDataAsync の後）。</summary>
     public bool Deleted { get; init; }
 

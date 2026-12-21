@@ -180,6 +180,8 @@ Records は Orders を参照できない（依存の向き `Reception ← Record
 | `IFhirInterchangeRecordReads`（FHIR の往復変換） | 返さない（照会を種類で絞る。知らない種類で例外にしない） |
 | 記録の作成の `open-draft-exists`（同じ職員・同じ受付・同じ種類） | 今のまま（種類が違えば医師の下書きと別） |
 | 確定の `clinical-at-outside-service-date` | 当てる（指導の日時は受付の診療日の中） |
+| `INutritionRecordFacts.ListForBillingAsync`（会計連携の送る栄養指導の明細と下書きの数。#543、`billing-medical-data.md` 12.5） | `nutrition_guidance` だけを読む（医師の記録・追記は拾わない。HZ-519。試験 LN-04 で、同じ受付の医師の確定した SOAP が明細・下見に混ざらないことを確かめる） |
+| `INutritionRecordFacts.GetEncounterFactsManyAsync`（会計連携の印の今の版の集まり・取消した記録。#543、12.7） | `nutrition_guidance` だけを読む（医師の記録の確定・訂正・取消で栄養指導の部分の印を出さない） |
 
 ### 4.4 持たないもの（[R-SaMD] F-30、REQ-306 の5、CASE-01-S4）
 

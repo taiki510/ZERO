@@ -116,6 +116,20 @@ internal static class TenantExportTableCatalog
         ["reception.encounter_insurance_selection_member"] = Same("reception.encounter_insurance_selection_member"),
         ["reception.encounter_eligibility_check"] = Same("reception.encounter_eligibility_check"),
         ["reception.setting_change"] = Same("reception.setting_change"), // 受付の設定（状態の表示名）の変更の記録（#545。形の版21）
+        // 問診（#546、questionnaire-intake.md 11節。形の版24）。今の変更の番号は変更の最大の番号から作り直す。画像のバイト列は1枚1ファイル（目録の files に1枚ごとの行）
+        ["reception.questionnaire_item"] = Same("reception.questionnaire_item"),
+        ["reception.questionnaire_item_change"] = Same("reception.questionnaire_item_change"),
+        ["reception.questionnaire"] = Same("reception.questionnaire"),
+        ["reception.questionnaire_change"] = Same("reception.questionnaire_change"),
+        ["reception.questionnaire_state"] = Rebuilt,
+        ["reception.questionnaire_link"] = Same("reception.questionnaire_link"),
+        ["reception.questionnaire_unlink"] = Same("reception.questionnaire_unlink"),
+        ["reception.questionnaire_entry_version"] = Same("reception.questionnaire_entry_version"),
+        ["reception.questionnaire_answer"] = Same("reception.questionnaire_answer"),
+        ["reception.questionnaire_image"] = Same("reception.questionnaire_image"),
+        ["reception.questionnaire_image_content"] = Same("reception.questionnaire_image_content"),
+        ["reception.questionnaire_image_removal"] = Same("reception.questionnaire_image_removal"),
+        ["reception.questionnaire_confirmation"] = Same("reception.questionnaire_confirmation"),
 
         ["records.__ef_migrations_history"] = NotTenantData(Migrations),
         ["records.clinical_record"] = Same("records.clinical_record"),
@@ -212,6 +226,8 @@ internal static class TenantExportTableCatalog
         ["billing_link.submission_drug_item"] = Same("billing_link.submission_drug_item"),
         ["billing_link.submission_drug_item_timing"] = Same("billing_link.submission_drug_item_timing"),
         ["billing_link.submission_disease_item"] = Same("billing_link.submission_disease_item"),
+        ["billing_link.submission_lab_item"] = Same("billing_link.submission_lab_item"), // #543（形の版25）
+        ["billing_link.submission_nutrition_item"] = Same("billing_link.submission_nutrition_item"), // #543（形の版25）
         ["billing_link.visit_link"] = Same("billing_link.visit_link"),
         ["billing_link.awaiting_billing_mark"] = Same("billing_link.awaiting_billing_mark"),
         ["billing_link.manual_resolution"] = Same("billing_link.manual_resolution"),
@@ -245,5 +261,14 @@ internal static class TenantExportTableCatalog
     };
 
     /// <summary>表に対応しない項目の種類（書き出しにあってよいもの）。マスタの版の参照（15.2）。</summary>
-    internal static readonly IReadOnlySet<string> ItemTypesWithoutTable = new HashSet<string>(StringComparer.Ordinal) { "orders.master_reference" };
+    /// <summary>
+    /// 1件1ファイルのバイト列の項目の種類と、その親の行の項目の種類（#546、questionnaire-intake.md 11節）。目録の files にバイト列の1件ごとの行を持つので、
+    /// 親の行が0件の書き出しには行がない（<see cref="TenantExportTableCoverageTests"/> が親の件数で見分ける）。
+    /// </summary>
+    internal static readonly IReadOnlyDictionary<string, string> BlobItemTypes = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["reception.questionnaire_image_content"] = "reception.questionnaire_image",
+    };
+
+    internal static readonly IReadOnlySet<string> ItemTypesWithoutTable =new HashSet<string>(StringComparer.Ordinal) { "orders.master_reference" };
 }

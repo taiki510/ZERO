@@ -3,7 +3,7 @@
 // #87：帯2に識別情報5つ（UI-3-1）と、同一人物の疑いの印（REQ-209 の2。相手の氏名は出さない）を出す。
 //
 // 形：src/shell/PatientBanner.tsx の named export `PatientBanner`。領域は role="region"、アクセシブル名は「開いている患者」。
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { PatientId } from '../patients/patientId'
 import { PatientBanner } from './PatientBanner'
@@ -60,5 +60,25 @@ describe('PatientBanner の同一人物の疑い（#87、REQ-209 の2）', () =>
     const region = screen.getByRole('region', { name: '開いている患者' })
     expect(region.textContent).toContain('新しい患者を登録しています（まだ登録されていません）')
     expect(region.textContent).not.toContain('試験 太郎')
+  })
+})
+
+describe('PatientBanner の識別の段の組（#966 の画面の設計 2.2）', () => {
+  it('#966 2.2：識別の5項目は、項目名と値が1つの組の箱に入り（折り返しは組の切れ目でだけ起きる）、並びの順は 患者ID・カナ・氏名・生年月日・性別 のまま', () => {
+    render(<PatientBanner patient={patient} />)
+
+    const region = screen.getByRole('region', { name: '開いている患者' })
+    const terms = within(region).getAllByRole('term')
+    expect(terms.map((t) => t.textContent)).toEqual(['患者ID', 'カナ', '氏名', '生年月日', '性別'])
+    const values = ['0012340', 'シケン タロウ', '試験 太郎', '1980/01/01（満46歳）', '男']
+    terms.forEach((term, i) => {
+      const pair = term.parentElement!
+      expect(pair.tagName, `${term.textContent} の組が dl の直下の div でない`).toBe('DIV')
+      expect(pair.parentElement!.tagName).toBe('DL')
+      expect([...pair.children].map((c) => [c.tagName, c.textContent])).toEqual([
+        ['DT', term.textContent],
+        ['DD', values[i]],
+      ])
+    })
   })
 })

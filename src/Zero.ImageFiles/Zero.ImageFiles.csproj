@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    問診の画像（JPEG・PNG）を確かめる部品（docs/specs/questionnaire-intake.md 3.3・4.2、ADR-0054 の決定3）。
+    入力はバイト列、出力は確かめて付帯の情報を落とした画像か拒否の理由だけ。DB・ネットワーク・ファイルシステム・時計・外の依存部品を使わない。
+    復号も展開もしない（区画・チャンクの構造だけを辿る）。ZERO のどのプロジェクトも、外の依存部品も参照しない（構造の試験 QI-14 が確かめる）。
+    アセンブリの属性は版のほかは作らない（Zero.LabResultFiles と同じ。組み上がったアセンブリの型の参照を許す一覧の中に収めるため）。
+  -->
+  <PropertyGroup>
+    <RootNamespace>Zero.ImageFiles</RootNamespace>
+    <GenerateAssemblyCompanyAttribute>false</GenerateAssemblyCompanyAttribute>
+    <GenerateAssemblyConfigurationAttribute>false</GenerateAssemblyConfigurationAttribute>
+    <GenerateAssemblyFileVersionAttribute>false</GenerateAssemblyFileVersionAttribute>
+    <GenerateAssemblyInformationalVersionAttribute>false</GenerateAssemblyInformationalVersionAttribute>
+    <GenerateAssemblyProductAttribute>false</GenerateAssemblyProductAttribute>
+    <GenerateAssemblyTitleAttribute>false</GenerateAssemblyTitleAttribute>
+    <GenerateTargetFrameworkAttribute>false</GenerateTargetFrameworkAttribute>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>

@@ -18,9 +18,10 @@
     </PackageReference>
   </ItemGroup>
 
-  <!-- 依存の向き（docs/specs/visit-flow.md 4.1節、ADR-0023）：Reception → Kernel, Audit, Access, Patients。 -->
+  <!-- 依存の向き（docs/specs/visit-flow.md 4.1節、ADR-0023）：Reception → Kernel, Audit, Access, Patients, ImageFiles（#546。問診の画像の確かめ、ADR-0054）。 -->
   <ItemGroup>
     <ProjectReference Include="..\..\Zero.Kernel\Zero.Kernel.csproj" />
+    <ProjectReference Include="..\..\Zero.ImageFiles\Zero.ImageFiles.csproj" />
     <ProjectReference Include="..\Zero.Modules.Audit\Zero.Modules.Audit.csproj" />
     <ProjectReference Include="..\Zero.Modules.Access\Zero.Modules.Access.csproj" />
     <ProjectReference Include="..\Zero.Modules.Patients\Zero.Modules.Patients.csproj" />

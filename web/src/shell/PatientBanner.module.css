@@ -1,6 +1,9 @@
 /*
- * 帯2（開いている患者。REQ-204、UI-3-1〜3-9）。docs/specs/experience-design.md 3.1（高さ 72px、印の行は1行）、visual-design.md 5.7。
- * 患者を開いていないときも同じ高さで出す（UI-3-3）。帯1と合わせた高さは 1366×768 で4分の1以下（UI-2-7）。
+ * 帯2（開いている患者。REQ-204、UI-3-1〜3-9）。docs/specs/experience-design.md 3.1（印の行は1行）、visual-design.md 5.7。
+ * 高さは最小 --layout-band2-height で、上限を決めず内容（識別の段・印の行・切り替えの知らせ）に合わせて伸びる（#966 の画面の設計 2.1）。
+ * 固定の height・max-height・overflow の切り取りを置かない：置くと中身が帯の箱からあふれて左の列と本体を覆うか、識別の手がかりが切れる。
+ * 識別の値に省略記号を付けない・字を小さくしない（UI-3-1、HZ-001）。左の列と本体は、器（Workspace.module.css の .frame）の auto の行で帯の下から始まる。
+ * 患者を開いていないときも同じ高さで出す（UI-3-3）。帯1と合わせた高さは画面の高さの4分の1以下（UI-2-7。#966 の通し試験が最も高くなる患者で測る）。
  */
 .banner {
   display: flex;
@@ -27,7 +30,8 @@
   line-height: var(--zero-line-height-dense);
 }
 
-/* 1段目：識別情報（項目名は sub の text-muted、値は本文、氏名は大きく太字、患者IDは mono の太字） */
+/* 1段目：識別情報（項目名は sub の text-muted、値は本文、氏名は大きく太字、患者IDは mono の太字）。
+   段が足りないときは、項目名と値の組（.pair）の切れ目でだけ折り返す（#966 の画面の設計 2.2）。 */
 .fields {
   display: flex;
   flex-wrap: wrap;
@@ -37,16 +41,29 @@
   line-height: var(--zero-line-height-dense);
 }
 
+/* 項目名と値の組。組の中では折り返さない（flex の既定の nowrap）。値が1段の幅より長いときだけ、組が段の幅まで縮み、値の中で折り返す（省略しない）。 */
+.pair {
+  display: flex;
+  align-items: baseline;
+  gap: 0 var(--zero-space-2);
+  min-width: 0;
+  max-width: 100%;
+}
+
 .fields dt {
+  flex: none;
   color: var(--zero-color-text-muted);
   font-size: var(--zero-font-size-sub);
   font-weight: var(--zero-font-weight-regular);
+  white-space: nowrap;
 }
 
 .fields dd {
+  min-width: 0;
   margin: 0 var(--zero-space-3) 0 0;
   font-family: var(--zero-font-sans);
   font-size: var(--zero-font-size-body);
+  overflow-wrap: anywhere;
 }
 
 .fields dd.number {

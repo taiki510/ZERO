@@ -127,6 +127,8 @@ public static class OrdersModule
         // 受付の指示の状態の口は1つだけ登録できるので、処方の印（#540、prescriptions.md 15.4）と「本日の検査あり」（6.6節）をまとめて返す。
         services.AddScoped<IEncounterOrderStateSource, OrderStatesOfEncounter>();
         services.AddScoped<IPatientTimelineSource, LabOrderTimelineSource>();
+        // 会計連携が読む当日の検査・前の受付の検査・記録のない栄養指導の依頼の数（#543、billing-medical-data.md 12.5）。
+        services.AddScoped<IEncounterLabOrdersForBilling, LabOrdersForBilling>();
         // 検査結果の取り込みと照合（#533、docs/specs/lab-results-import.md）。
         services.AddScoped<LabResultStore>();
         services.AddScoped<IPatientTimelineSource, LabReportTimelineSource>(); // 検査結果（#534、lab-results-review.md 6.8）
@@ -182,7 +184,12 @@ public static class OrdersModule
     internal const string DevelopmentDiseaseMasterResource = "Zero.Modules.Orders.Masters.zero-fictional-disease-master-2026.12.1.json";
 
     /// <summary>架空の検査マスタのファイル（lab-orders-and-nutrition-requests.md 5.2節。kind = 'lab'）。</summary>
-    internal const string DevelopmentLabMasterResource = "Zero.Modules.Orders.Masters.zero-fictional-lab-master-2026.12.1.json";
+    /// <remarks>
+    /// 2026.12.2（請求用コードを持つ版。billing-medical-data.md 12.4、#543）を種まきで読み込んで今の版にする。
+    /// 2026.12.1（請求用コードなし）を今の版にしたままだと、開発のアプリで出した当日の検査の指示がすべて請求用コードのない版を指し、
+    /// その受付の中途データが 409 lab-claim-code-missing で止まる（PR #939 のコードレビュー M1）。2026.12.1 は目録（OrderMasterCatalog）に残る。
+    /// </remarks>
+    internal const string DevelopmentLabMasterResource = "Zero.Modules.Orders.Masters.zero-fictional-lab-master-2026.12.2.json";
 
     /// <summary>
     /// 開発用の架空のマスタを、所有者の接続で医療機関に読み込み、今の版にする（開発の種まき。ReceptionModule.SeedDevelopmentDepartmentsAsync と同じ形）。
@@ -488,11 +495,18 @@ public static class OrdersModule
                 throw new InvalidOperationException("検査のマスタの符号が ZL と4桁の数字ではありません。");
             }
 
+            // 請求用コード（9桁。billing-medical-data.md 12.4、#543）。ない版（2026.12.1）は NULL。書式は値の型で確かめる（DB の CHECK も拒む）。
+            var claimText = (string?)item["claimCode"];
+            if (claimText is not null && !LabTestClaimCode.TryParse(claimText, out _))
+            {
+                throw new InvalidOperationException("検査のマスタの請求用コードが9桁の数字ではありません。");
+            }
+
             await exec("""
-                INSERT INTO orders.lab_test (tenant_id, release_id, release_kind, code, name, name_kana, specimen, available)
-                VALUES (@t, @r, 'lab', @c, @n, @k, @sp, @av)
+                INSERT INTO orders.lab_test (tenant_id, release_id, release_kind, code, name, name_kana, specimen, available, claim_code)
+                VALUES (@t, @r, 'lab', @c, @n, @k, @sp, @av, @claim)
                 """, [("t", tenant.Value), ("r", releaseId), ("c", code.Value), ("n", (string)item["name"]!), ("k", (string)item["nameKana"]!),
-                ("sp", (string)item["specimen"]!), ("av", (bool)item["available"]!)]);
+                ("sp", (string)item["specimen"]!), ("av", (bool)item["available"]!), ("claim", claimText)]);
         }
     }
 

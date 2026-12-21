@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Zero.Kernel.Identifiers;
 using Zero.Modules.Orders;
 using Zero.Modules.Reception;
+using Zero.Modules.Records;
 
 namespace Zero.Modules.BillingLink;
 
@@ -99,15 +100,83 @@ public sealed record MedicalDataDiseaseItem(
     }
 }
 
+/// <summary>検査の外注・院内（billing_link.submission_lab_item.destination。指示の確定版の値。ZERO は点数を変えない。12.4）。</summary>
+public enum LabDestination
+{
+    Outside,
+    Inside,
+}
+
+/// <summary>検査の外注・院内の DB の値。</summary>
+internal static class LabDestinationCodes
+{
+    public static string Of(LabDestination destination) => destination switch
+    {
+        LabDestination.Outside => "outside",
+        LabDestination.Inside => "inside",
+        _ => throw new InvalidOperationException("知らない外注・院内の値です。"),
+    };
+
+    public static bool TryParse(string? code, out LabDestination destination)
+    {
+        destination = code switch
+        {
+            "outside" => LabDestination.Outside,
+            "inside" => LabDestination.Inside,
+            _ => (LabDestination)(-1),
+        };
+        return Enum.IsDefined(destination);
+    }
+}
+
+/// <summary>
+/// 中途データの検査の1行（#543。billing-medical-data.md 12.4 の <c>submission_lab_item</c>）。当日の指示の確定版の1行の写しで、請求用コードは行が指す版の値。
+/// 点数・判断料・採血料を足さない（算定はレセコン。12.9）。指示・版の ID は台帳での照合と印のために持ち、部品は相手の項目に入れない（12.9 のセキュリティの R1）。
+/// 検査の名前・コードはログに出さない（<see cref="ToString"/> は番号だけ。12.11）。
+/// </summary>
+/// <param name="ItemNo">送信の中の検査の通し番号（1から。指示の確定の順・行番号の順）。</param>
+/// <param name="OrderItemNo">指示の版の中の行番号。</param>
+public sealed record MedicalDataLabItem(
+    int ItemNo, LabOrderId LabOrderId, LabOrderVersionId LabOrderVersionId, int OrderItemNo, LabTestCode LabTestCode, string TestName,
+    LabTestClaimCode LabTestClaimCode, LabDestination Destination)
+{
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("ItemNo = ").Append(ItemNo); // 検査の名前・コードはログに出さない（12.11）
+        return true;
+    }
+}
+
+/// <summary>
+/// 中途データの栄養指導の1件（#543。billing-medical-data.md 12.4 の <c>submission_nutrition_item</c>）。確定して取消していない記録の今の版の、実施の事実だけ
+/// （指導の日時・時間・形・依頼の有無・記録と版・書き手）。記録の中身（4欄）と算定の項目を持たない（ADR-0058 の決定3）。部品は算定の項目を選ばず、
+/// 表せなければ拒む（12.9）。記録・版・依頼・書き手の ID は台帳での照合と印のために持ち、部品は相手の項目に入れない。<see cref="ToString"/> は番号だけ。
+/// </summary>
+/// <param name="ItemNo">送信の中の栄養指導の通し番号（1から。指導の日時の順）。</param>
+/// <param name="GuidedAt">指導の日時（版の clinical_at の写し）。</param>
+/// <param name="Request">依頼（null は依頼なし）。</param>
+/// <param name="RecordedBy">記録の書き手（確定した管理栄養士）。</param>
+public sealed record MedicalDataNutritionItem(
+    int ItemNo, RecordId RecordId, RecordVersionId RecordVersionId, int VersionNumber, DateTimeOffset GuidedAt, int GuidanceMinutes, GuidanceForm Form,
+    NutritionRequestRef? Request, StaffId RecordedBy)
+{
+    private bool PrintMembers(StringBuilder builder)
+    {
+        builder.Append("ItemNo = ").Append(ItemNo); // 時間・形・記録の ID はログに出さない（12.11）
+        return true;
+    }
+}
+
 /// <summary>
 /// レセコンへの中途データの送信（billing-medical-data.md 5節）。値はすべて送信の行と明細の行から作る（送り直しでも同じ値）。
-/// 1つの受付の中途データ（処方と病名）は1つの値にまとめる（3節の1：別々に送ると ORCA のエラー80 になる）。
+/// 1つの受付の中途データ（処方・病名・検査・栄養指導。検査・栄養指導は #543、12.9）は1つの値にまとめる（3節の1：別々に送ると ORCA のエラー80 になる）。
 /// <paramref name="Visit"/> は結び付けたレセコンの受付。<see cref="ToString"/> は送信のIDと試行の番号だけを出す。
 /// </summary>
 public sealed record ReceiptMedicalDataSubmission(
     TenantId Tenant, BillingSubmissionId SubmissionId, int AttemptNumber, EncounterId Encounter,
     ExternalPatientNumber Patient, DateOnly ServiceDate, ReceiptDepartmentCode Department,
-    ReceiptPhysicianCode Physician, ExternalVisitRef Visit, IReadOnlyList<MedicalDataDrugItem> Drugs, IReadOnlyList<MedicalDataDiseaseItem> Diseases)
+    ReceiptPhysicianCode Physician, ExternalVisitRef Visit, IReadOnlyList<MedicalDataDrugItem> Drugs, IReadOnlyList<MedicalDataDiseaseItem> Diseases,
+    IReadOnlyList<MedicalDataLabItem> Labs, IReadOnlyList<MedicalDataNutritionItem> Nutrition)
 {
     /// <summary>ZERO の受付IDの中身（模擬の相手が Reception の型を参照せずに記録するため）。</summary>
     public Guid EncounterValue => Encounter.Value;

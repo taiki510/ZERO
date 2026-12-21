@@ -502,7 +502,7 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 | 診察を始める | Reception（7.1） | `accepted`・`pre_examined` → `in_examination` | 変えずに成功（同じ応答） | 409 `encounter-cancelled` |
 | 医師の記録を確定 | Records → `RecordFinalizedAsync` | `accepted`・`pre_examined`・`in_examination` → `examination_finished` | 変えずに成功（2件目の記録、会計待ちの後の確定。M3 の印は 10.6） | 確定させない（409）。ただし取消は記録があると行えないので、通常は起きない |
 | 送信の操作 | BillingLink → `BillingSubmittedAsync` | `examination_finished` → `awaiting_billing` | 変えずに成功（送り直し・照会） | 409 `encounter-cancelled` |
-| 受付を取り消す | Reception（7.1） | `accepted`・`pre_examined`・`in_examination` → `cancelled`（記録・予診がないときだけ。409 の本文 `remainingRecordKinds`） | `examination_finished` 以降は 409 `encounter-has-records`（記録があるため） | 変えずに成功（同じ理由・同じ職員の二度押し）か 409 |
+| 受付を取り消す | Reception（7.1） | `accepted`・`pre_examined`・`in_examination` → `cancelled`（記録・予診・生きている問診がないときだけ。409 の本文 `remainingRecordKinds`。問診は `questionnaire`（#546、`questionnaire-intake.md` 6.8）） | `examination_finished` 以降は 409 `encounter-has-records`（記録があるため） | 変えずに成功（同じ理由・同じ職員の二度押し）か 409 |
 
 状態は後ろへは戻らない（手での戻しは M3、理由つき。10.1。#545 で `docs/specs/reception-list-remaining.md` 4節・ADR-0055 に決めた：`cause = 'manual_revert'` で、予診済み・診察中・診察終了から一つ前の段へだけ戻す）。 「会計済みにする」（`awaiting_billing`・`examination_finished` → `settled`）の行は `billing-link-m3.md` 14.3（#542）。
 
