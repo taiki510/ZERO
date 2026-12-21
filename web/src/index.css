@@ -976,7 +976,7 @@ fieldset.form-row > legend.label {
 }
 .care-patient-header-label {
   margin: 0;
-  font-size: 0.85rem;
+  font-size: var(--zero-font-size-sub);
 }
 .care-patient-fields,
 .care-patient-marks {

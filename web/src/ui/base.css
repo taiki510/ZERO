@@ -1,0 +1,13 @@
+/* 要素の既定の大きさを、見た目の値に置き換える（#776。UI-8-1・VD-3-2）。
+ * ブラウザの既定では h5 が 13.28px、h6 が 10.72px、small が 13.33px になり、14px の下限を割る。
+ * 部品・画面ごとのクラスの決まりはこの決まりより強いので、大きさを変えたいときはクラスで決める。
+ * cssValues.test.ts が、この決まりが h4・h5・h6・small の大きさを見た目の値で持つことを確かめる。 */
+h4 {
+  font-size: var(--zero-font-size-heading-3);
+}
+
+h5,
+h6,
+small {
+  font-size: var(--zero-font-size-sub);
+}
