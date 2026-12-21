@@ -15,8 +15,8 @@
 | [0007](0007-clinical-support-layer-and-samd-boundary.md) | 診療支援層の二段の接続と、医療機器に当たりうる機能の分離 | 採用 | Notion 04・06・09 |
 | [0008](0008-ai-agent-development-organization.md) | AIエージェントの組織による開発と決裁権限 | 採用 | 2026-12-01 オーナー決定 |
 | [0009](0009-development-environment-and-ci.md) | 開発環境と自動検査の基本構成 | 採用 | M0で決定 |
-| [0010](0010-windows-linux-vm-host.md) | 開発とCIの実行基盤を、Windows端末上のLinux仮想マシンに置く | 採用（PMの起動の仕方は ADR-0011 で、PM と担当の置き場所は ADR-0049 で置き換え。旧クラウド方式の ADR-0046 は停止） | 2026-12-01 オーナー決定（ADR-0008 の実行場所を置き換え） |
-| [0011](0011-continuous-pm-with-usage-guard.md) | PMの定例サイクルを、使用量を見張りながら続けて回す | 採用 | 2026-12-01 オーナー指示（ADR-0010 の1日3回の起動を置き換え）。PM の周の起こし方・置き場所は ADR-0049 で置き換え（旧クラウド方式の ADR-0046 は停止） |
+| [0010](0010-windows-linux-vm-host.md) | 開発とCIの実行基盤を、Windows端末上のLinux仮想マシンに置く | 採用（PMの起動の仕方は ADR-0011 で、PM と担当のうち Claude Code を動かす場所は ADR-0049 で置き換え。旧クラウド方式の ADR-0046 は停止） | 2026-12-01 オーナー決定（ADR-0008 の実行場所を置き換え） |
+| [0011](0011-continuous-pm-with-usage-guard.md) | PMの定例サイクルを、使用量を見張りながら続けて回す | 採用 | 2026-12-01 オーナー指示（ADR-0010 の1日3回の起動を置き換え）。PM の周の起こし方は ADR-0011 のとおり（作業 VM の `zero-pm-loop`）。Claude Code の実行先と、実行先ごとの使用量の選び方は ADR-0049 で足した（旧クラウド方式の ADR-0046 は停止） |
 | [0012](0012-audit-transaction-and-hash-chain.md) | 監査ログと業務の書き込みのトランザクション、閲覧の記録の扱い、ハッシュ値の連鎖の共通方式 | 提案 | #80（T-03）、#56（OQ-01）の仮の方針 A |
 | [0013](0013-database-roles.md) | DBの利用者を、テーブルの所有者（スキーマ移行用）とアプリの実行用に分ける | 採用 | M2 で決定（#79） |
 | [0014](0014-tenant-settings-store.md) | 医療機関ごとの設定は、定義を持つモジュールと値を預かる設定モジュールに分ける | 提案 | #81（設計メモ `docs/specs/tenant-settings.md`） |
