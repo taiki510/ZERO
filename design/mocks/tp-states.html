@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：記録のテンプレート：状態ごとの表示（#547）</title>
+<link rel="stylesheet" href="tp.css">
+</head>
+<body>
+<!--
+  docs/specs/record-templates.md 14.7 の見本。窓の中身のうち、状態で変わる所だけを並べる（見出し・患者の枠・入れる先は tp-fill.html と同じ）。
+  値・氏名・テンプレートの文はすべて架空。
+-->
+<div class="catalog">
+<section><h2>A 読み込めなかった（一覧）</h2><div class="dialog" role="group"><div class="notice error"><b>エラー</b><span>テンプレートの一覧を読み込めませんでした。記録の入力は残っています。　<button>一覧を読み直す</button></span></div><div class="acts"><button>やめる</button><span class="spacer"></span></div></div></section>
+<section><h2>B 使えるテンプレートがない</h2><div class="dialog" role="group"><p>使えるテンプレートはありません。自分のテンプレートは、左の列の［記録のテンプレート］で作れます。</p><div class="acts"><button>やめる</button><span class="spacer"></span></div></div></section>
+<section><h2>C 数値の誤り</h2><div class="dialog" role="group"><div class="tp-item"><label class="tp-legend" for="e1">歩数</label><div class="tp-opts field-error"><input id="e1" type="text" class="tp-num is-error" value="６０００"> 歩/日</div><span class="field-hint">半角の数字（整数）</span><br><span class="field-msg-error">歩数は半角の数字で入れてください（例：12）。</span></div><div class="acts"><button>やめる</button><span class="spacer"></span><button class="primary">記録に入れる</button></div></div></section>
+<section><h2>D まだ何も答えていない</h2><div class="dialog" role="group"><p class="cannot">入れられない理由：答えた項目がありません。</p><div class="acts"><button>やめる</button><span class="spacer"></span><button class="primary" disabled>記録に入れる</button></div></div></section>
+<section><h2>E 欄の上限を超える</h2><div class="dialog" role="group"><div class="notice error"><b>エラー</b><span>記録に入れませんでした。S が 20,000文字を超えます（いま入れると 20,014文字）。答えは残っています。答えを減らすか、［やめる］を押して（答えは消えます）S の文を短くしてください。</span></div><div class="acts"><button>やめる</button><span class="spacer"></span><button class="primary">記録に入れる</button></div></div></section>
+<section><h2>F 答えたまま［やめる］・Esc・［別のテンプレートを選ぶ］</h2><div class="dialog" role="group"><div class="notice caution"><b>注意</b><span>答えた内容があります。記録には入っていません。捨てて閉じますか</span></div><div class="acts"><button class="is-focus">答えに戻る</button><span class="spacer"></span><button>答えを捨てて閉じる</button></div></div></section>
+<section><h2>G 窓を開いている間に、記録が書けなくなった</h2><div class="dialog" role="group"><p class="cannot">入れられない理由：この記録は、いまこの画面から書けません。［やめる］を押して、記録の面の知らせを見てください。</p><div class="acts"><button>やめる</button><span class="spacer"></span><button class="primary" disabled>記録に入れる</button></div></div></section>
+</div>
+</body>
+</html>
