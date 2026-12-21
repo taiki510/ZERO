@@ -1382,3 +1382,502 @@ test('#666 PR #779 画面の必須3・3.3・HZ-113：左の列の受付の見出
   await expect(nav(page).getByText(`本日 ${time} の受付`, { exact: true })).toBeVisible()
   await expect(nav(page).getByRole('button', { name: '診察' })).toBeVisible()
 })
+
+// ───────────────────────── #966：帯2が3段になる患者でも、帯が左の列と本体を覆わない（通し点検 #957 の A-2） ─────────────────────────
+//
+// #966（リスクA。患者を見分ける帯の置き方・高さの決め方を変える）の受入テスト。
+// 【実装前の受入テスト】テスト担当が実装より先に、実装者とは独立に書いた（docs/process/workflow.md の「リスクAの実装前の確かめ」）。
+// 根拠：#966 の受入条件と【画面の設計】のコメント（2.1・2.2・2.3・4節・6節の確かめの表）、docs/specs/experience-design.md 3.1・7節 V-01、
+//       docs/specs/ui-guidelines.md の UI-2-1・UI-2-7・UI-3-1・UI-3-3・UI-3-6。
+// 確かめる患者（6節の「確かめる状態」）：氏名 全角14字・カナ 全角22字（どちらも姓と名の間の空白を除いて数える）、性別 男、
+//   同じ読みの患者あり、薬のアレルギーあり、同一人物の疑い 3人（帯2には2人と「ほか 1 人」）。値はすべて架空。
+// 帯2の下端と比べる相手は、領域でなく項目ごとの boundingBox()（6節。toBeInViewport() で代えない。PR #779・#872 の教訓）：
+//   左の列の「業務」の組の見出しと最初の項目、本体の見出しの行（X は診察の見出しの行、C は基本情報の見出し）、SOAP の最初の欄（S）。
+//   重なりの向きによらず見つけるため、項目の上の端に実際に描かれているもの（document.elementFromPoint）がその項目か、も確かめる。
+// 【まだ確かめていないこと】3段のときの読みやすさ（組の切れ目、氏名が目立つか）と、切り替えの直後に押す位置が動いて困らないかは、
+//   画面の確認で見る（6節の最後の行。数で決められない）。窓を開いたときに窓が帯2の下に出ることは、この節では確かめない（4節。今の器のまま）。
+
+/** 氏名 全角14字（空白を除く）。帯2の氏名は大きく太い字なので、1段目を最も押し出す。 */
+const longPatientName = '試験　長谷川原太郎左衛門之助輔'
+/** カナの後ろの14字。「カクウ」3字と毎回ちがう5字と合わせて、全角22字（空白を除く）。 */
+const longKanaTail = 'ナガイナマエノタロウザエモン'
+
+function longKana(): string {
+  let given = ''
+  for (let i = 0; i < 5; i++) given += letters[Math.floor(Math.random() * letters.length)]
+  return `カクウ　${given}${longKanaTail}`
+}
+
+/** 空白を除いた字の数。 */
+function charsWithoutSpaces(text: string): number {
+  return [...text.replace(/[\s　]/g, '')].length
+}
+
+type Registered = { patientId: string; number: string }
+type LongVisit = Visit & { birthDate: string; linkedNumbers: string[] }
+
+/** 準備（API。医事職員で）：架空の患者を登録する。同じ読みの候補が出たら、別人として登録する。 */
+async function registerPatient(page: Page, name: string, kana: string, birthDate: string, sex: 'male' | 'female'): Promise<Registered> {
+  const body = { requestId: crypto.randomUUID(), name, nameKana: kana, birthDate, sex, postalCode: null, address: null, phone: null }
+  const first = await api(page, 'POST', '/api/patients', body)
+  let patient = first.json
+  if (first.status === 409) {
+    const candidates = ((first.json.candidates ?? []) as { patientId: string }[]).map((c) => c.patientId)
+    patient = await apiOk(page, 'POST', '/api/patients', { ...body, requestId: crypto.randomUUID(), duplicateDecision: { kind: 'register_as_distinct', candidatePatientIds: candidates } })
+  } else {
+    expect(first.status, 'POST /api/patients').toBeLessThan(400)
+  }
+  return { patientId: String(patient.patientId), number: String(patient.patientNumber).padStart(7, '0') }
+}
+
+/**
+ * 準備（API。医事職員で）：帯2が最も高くなる患者（6節の「確かめる状態」）と、担当医 dev-doctor の受付を作る。
+ * 同じ読みの患者を1人、同一人物の疑いの相手を3人つくる（受付を作った後に印を付ける。印のある患者の受付は確かめの印が要るため）。
+ * 薬のアレルギーは医師でないと入れられないので、呼ぶ側が医師で入れる（recordDrugAllergy）。
+ */
+async function prepareLongVisit(page: Page): Promise<LongVisit> {
+  const kana = longKana()
+  const birthDate = '1958-03-14'
+  expect(charsWithoutSpaces(longPatientName), '試験の氏名が14字でない').toBe(14)
+  expect(charsWithoutSpaces(kana), '試験のカナが22字でない').toBe(22)
+  const options = (await apiOk(page, 'GET', '/api/reception/options')) as { departments: { id: string; name: string }[]; physicians: { staffId: string; displayName: string }[] }
+  const patient = await registerPatient(page, longPatientName, kana, birthDate, 'male')
+  const physician = options.physicians.find((p) => p.displayName === '架空 医師')
+  expect(physician, '担当医 dev-doctor が受付の選択肢にない').toBeDefined()
+  const encounter = await apiOk(page, 'POST', '/api/encounters', {
+    requestId: crypto.randomUUID(),
+    patientId: patient.patientId,
+    departmentId: options.departments.find((d) => d.name === '内科')!.id,
+    attendingPhysician: physician!.staffId,
+    visitKind: 'first',
+    identityLinkAcknowledged: false,
+  })
+  // 同じ読みの患者（生年月日だけ違う）
+  await registerPatient(page, longPatientName, kana, '1958-03-15', 'male')
+  // 同一人物の疑い 3人（帯2には2人と「ほか 1 人」）
+  const linkedNumbers: string[] = []
+  for (const [i, name] of ['試験　一郎', '試験　二郎', '試験　三郎'].entries()) {
+    const other = await registerPatient(page, name, uniqueKana(), `1960-01-0${i + 1}`, 'male')
+    await apiOk(page, 'POST', `/api/patients/${patient.patientId}/identity-links`, { otherPatientId: other.patientId, reason: '架空の理由：同じ保険証の番号で別の番号に受付がある' })
+    linkedNumbers.push(other.number)
+  }
+  return { kana, name: longPatientName, number: patient.number, patientId: patient.patientId, encounterId: String(encounter.encounterId), birthDate, linkedNumbers }
+}
+
+type Box = { x: number; y: number; width: number; height: number }
+
+async function boxOf(locator: Locator, what: string): Promise<Box> {
+  await expect(locator, `${what}が見えない`).toBeVisible()
+  const box = await locator.boundingBox()
+  expect(box, `${what}の位置が取れない`).not.toBeNull()
+  return box!
+}
+
+/**
+ * 要素の上の端の近く（上から2px）か中ほどに実際に描かれているものが、その要素の中のものか。違えば、何が上に描かれているかの文を返す。
+ * 帯が本体の上に重なる（帯が上）ときも、本体が帯の上に重なる（帯の項目が隠れる）ときも見つける。
+ */
+async function drawnOnTop(locator: Locator, where: 'top' | 'center'): Promise<string | null> {
+  return locator.evaluate((el, at) => {
+    const r = el.getBoundingClientRect()
+    const x = r.left + Math.min(r.width / 2, 40)
+    const y = at === 'top' ? r.top + 2 : r.top + r.height / 2
+    const hit = document.elementFromPoint(x, y)
+    if (hit === null) return `(${x.toFixed(0)}, ${y.toFixed(0)}) に何も描かれていない（画面の外）`
+    if (el === hit || el.contains(hit)) return null
+    const owner = hit.closest('[aria-label], header, nav, main')
+    const name = owner === null ? '' : `（${owner.getAttribute('aria-label') ?? owner.tagName.toLowerCase()} の中）`
+    return `(${x.toFixed(0)}, ${y.toFixed(0)}) に ${hit.tagName.toLowerCase()}${name} が描かれている`
+  }, where)
+}
+
+/**
+ * 6節の1行目と UI-2-7：帯2の下端が、渡した項目（左の列・本体の項目）それぞれの上端より上にあり、項目の上の端に帯が描かれていない。
+ * 帯1＋帯2の高さが画面の高さの4分の1以下。測った値を返す（PR本文と試験の記録に残す）。
+ */
+async function expectBandsClearOf(page: Page, when: string, targetsToMeasure: [string, Locator][] | Promise<[string, Locator][]>): Promise<{ band2Height: number; bandsHeight: number }> {
+  const targets = await targetsToMeasure
+  const viewport = page.viewportSize()!
+  const banner = await boxOf(band1(page), `${when}：帯1・帯2（banner）`)
+  const b2 = await boxOf(band2(page), `${when}：帯2`)
+  const bottom = b2.y + b2.height
+  for (const [what, locator] of targets) {
+    const box = await boxOf(locator, `${when}：${what}`)
+    expect(box.y, `${when}：帯2の下端（${bottom.toFixed(1)}px）が、${what}の上端（${box.y.toFixed(1)}px）より下にある（帯が覆う）`).toBeGreaterThanOrEqual(bottom - 0.5)
+    expect(await drawnOnTop(locator, 'top'), `${when}：${what}の上の端に、別のものが描かれている`).toBeNull()
+  }
+  const bandsHeight = bottom - banner.y
+  expect(bandsHeight, `${when}：帯1＋帯2の高さ ${bandsHeight.toFixed(1)}px が、画面の高さ ${viewport.height}px の4分の1を超える（UI-2-7）`).toBeLessThanOrEqual(viewport.height / 4)
+  return { band2Height: b2.height, bandsHeight }
+}
+
+/**
+ * 6節の2行目：帯2の識別の5項目（患者ID・カナ・氏名・生年月日と年齢の文・性別）と印の行が、すべて帯2の領域の中にあり、どれも省略・切り取りされない。
+ * 項目名と値の組が別の段に分かれない（項目名の中ほどの高さが、値の上端と下端の間にある。2.2）。値は開いた患者の値で探す（氏名・カナは完全一致）。
+ */
+async function expectIdentityInsideBand2(page: Page, visit: LongVisit, when: string): Promise<void> {
+  const b = band2(page)
+  const b2 = await boxOf(b, `${when}：帯2`)
+  const top = b2.y - 0.5
+  const bottom = b2.y + b2.height + 0.5
+  const width = page.viewportSize()!.width
+  const inside = async (what: string, locator: Locator): Promise<Box> => {
+    const box = await boxOf(locator, `${when}：帯2の${what}`)
+    expect(
+      box.y >= top && box.y + box.height <= bottom,
+      `${when}：帯2の${what}（${box.y.toFixed(1)}〜${(box.y + box.height).toFixed(1)}px）が帯2の領域（${top.toFixed(1)}〜${bottom.toFixed(1)}px）の外にある`,
+    ).toBe(true)
+    expect(box.x + box.width, `${when}：帯2の${what}が画面の右の外にはみ出る`).toBeLessThanOrEqual(width + 0.5)
+    expect(await drawnOnTop(locator, 'center'), `${when}：帯2の${what}の上に、別のものが描かれている`).toBeNull()
+    return box
+  }
+  const pairs: [string, Locator, Locator][] = [
+    ['患者ID', b.getByText('患者ID', { exact: true }), b.getByText(visit.number, { exact: true })],
+    ['カナ', b.getByText('カナ', { exact: true }), b.getByText(visit.kana, { exact: true })],
+    ['氏名', b.getByText('氏名', { exact: true }), b.getByText(visit.name, { exact: true })],
+    ['生年月日', b.getByText('生年月日', { exact: true }), b.getByText(new RegExp(`^${visit.birthDate.replaceAll('-', '/')}（満\\d+歳）$`))],
+    ['性別', b.getByText('性別', { exact: true }), b.getByText('男', { exact: true })],
+  ]
+  for (const [what, label, value] of pairs) {
+    const l = await inside(`${what}の項目名`, label)
+    const v = await inside(`${what}の値`, value)
+    const middle = l.y + l.height / 2
+    expect(
+      middle >= v.y && middle <= v.y + v.height,
+      `${when}：帯2の「${what}」の項目名と値が別の段に分かれている（項目名の中ほど ${middle.toFixed(1)}px、値 ${v.y.toFixed(1)}〜${(v.y + v.height).toFixed(1)}px）`,
+    ).toBe(true)
+    const cut = await value.evaluate((el) => {
+      const s = getComputedStyle(el)
+      if (s.textOverflow === 'ellipsis') return '省略記号の形（text-overflow: ellipsis）になっている'
+      if (s.webkitLineClamp !== '' && s.webkitLineClamp !== 'none') return `行数で切り取る形（line-clamp: ${s.webkitLineClamp}）になっている`
+      if (el.scrollWidth > el.clientWidth + 1) return `横が切れている（中身 ${el.scrollWidth}px、見える幅 ${el.clientWidth}px）`
+      if (el.scrollHeight > el.clientHeight + 1) return `縦が切れている（中身 ${el.scrollHeight}px、見える高さ ${el.clientHeight}px）`
+      return null
+    })
+    expect(cut, `${when}：帯2の「${what}」の値が省略・切り取りされている`).toBeNull()
+  }
+  // 印の行：同じ読み、アレルギー、同一人物の疑い 2人と「ほか 1 人」
+  await expect(b.getByText(/^同一人物の疑い：/), `${when}：帯2の同一人物の疑いの印が2つでない`).toHaveCount(2)
+  await inside('同じ読みの印', b.getByText('同じ読みの患者あり', { exact: true }))
+  await inside('アレルギーの印', b.getByText(/^アレルギー[：:]/).first())
+  await inside('同一人物の疑いの印（1人目）', b.getByText(/^同一人物の疑い：/).nth(0))
+  await inside('同一人物の疑いの印（2人目）', b.getByText(/^同一人物の疑い：/).nth(1))
+  await inside('「ほか 1 人」', b.getByRole('button', { name: 'ほか 1 人' }))
+}
+
+/** 診察画面の見出しの行（「診察 対象：患者ID …」の見出しを含む行）。 */
+const examHeadRow = (page: Page, number: string) => page.locator('header').filter({ has: examHeading(page, number) })
+/**
+ * 左の列の項目（領域でなく項目ごと。6節）：列の上端、「業務」の組の見出しと最初の項目。
+ * 列は自分の中でスクロールし、開いた画面の項目（［診察］［基本情報］）が見えるように送られる（1366×660 の医師では「業務」の組が上へ送られる。
+ * Workspace の、列の今の項目を見える範囲に入れる処理）。列の中のスクロールで隠れた項目を「帯が覆った」と読まないよう、列のスクロールが
+ * 止まるのを待ってから、送られていなければ「業務」の見出しと最初の項目を、送られていれば列の中で一番上に見えている項目を比べる。
+ * 列の上端（列の箱の y）は、どちらでも比べる（列の項目は列の箱の中で切り取られるので、列の箱が帯の下から始まれば、帯は列のどの項目も覆わない）。
+ */
+async function navTargets(page: Page): Promise<[string, Locator][]> {
+  const list = nav(page)
+  let last = -1
+  await expect
+    .poll(
+      async () => {
+        const now = await list.evaluate((el) => el.scrollTop)
+        const settled = now === last
+        last = now
+        return settled
+      },
+      { message: '左の列のスクロールが止まらない', intervals: [300], timeout: 10000 },
+    )
+    .toBe(true)
+  const targets: [string, Locator][] = [['左の列（行き先の列）の箱', list]]
+  if (last === 0) {
+    targets.push(['左の列の「業務」の見出し', list.getByRole('heading', { name: '業務', exact: true })], ['左の列の最初の項目', list.getByRole('button').first()])
+  } else {
+    const index = await list.evaluate((el) => {
+      const top = el.getBoundingClientRect().top
+      return [...el.querySelectorAll('button')].findIndex((b) => b.getBoundingClientRect().top >= top - 0.5)
+    })
+    expect(index, '左の列に見えている項目がない').toBeGreaterThanOrEqual(0)
+    targets.push([`左の列の一番上に見えている項目（列は ${last}px 送られている）`, list.getByRole('button').nth(index)])
+  }
+  return targets
+}
+
+async function examTargets(page: Page, number: string, withSoap = true): Promise<[string, Locator][]> {
+  return [
+    ...(await navTargets(page)),
+    ['診察の見出しの行', examHeadRow(page, number)],
+    ...(withSoap ? ([['SOAP の最初の欄（S）', recordPane(page).getByLabel(soapLabels[0])]] as [string, Locator][]) : []),
+  ]
+}
+
+function note(text: string): void {
+  test.info().annotations.push({ type: '#966 実測', description: text })
+}
+
+for (const size of [sizes.small, sizes.standard, sizes.wide]) {
+  test(`#966 受入条件1・2・3・V-01（帯2が最も高くなる患者：氏名14字・カナ22字・男・同じ読み・アレルギー・同一人物の疑い3人）・UI-2-7：${size.width}×${size.height} の診察画面（［診察を始める］の後）と基本情報で、帯2の下端が左の列（列の箱と、一番上に見えている項目。列が送られていなければ「業務」の見出しと最初の項目）・見出しの行・S の欄より上にあり、識別の5項目と印の行が帯2の中に組ごと省略されずに出て、区画をスクロールしても帯は動かずページはスクロールしない`, async ({ page }) => {
+    test.setTimeout(240000)
+    await page.setViewportSize(size)
+    await page.goto('/')
+    await loginByScreen(page, 'dev-clerk')
+    const visit = await prepareLongVisit(page)
+    await logout(page)
+
+    await loginByScreen(page, 'dev-doctor')
+    await recordDrugAllergy(page, visit.patientId, '架空薬Ｘ（帯2の試験）')
+    // 参照の面をスクロールできるだけの予診を入れておく（6節の3行目「本体の区画を最後までスクロールした後」）
+    await recordPreinterview(page, visit, Array.from({ length: 40 }, (_, i) => `試験の聞き取り ${i + 1} 行目`).join('\n'))
+    await openExam(page, visit)
+    await startExamination(page)
+    // X：［診察を始める］の後
+    await expectPageDoesNotScroll(page)
+    const x = await expectBandsClearOf(page, 'X：診察を始めた直後', examTargets(page, visit.number))
+    await expectIdentityInsideBand2(page, visit, 'X：診察を始めた直後')
+    note(`${size.width}×${size.height} X：帯2 ${x.band2Height.toFixed(1)}px、帯1＋帯2 ${x.bandsHeight.toFixed(1)}px（上限 ${(size.height / 4).toFixed(1)}px）`)
+
+    // 区画（参照の面・記録の面）を最後までスクロールしても、帯1・帯2は動かず、ページはスクロールしない（V-01・UI-2-1）
+    const bandBefore = await boxOf(band2(page), '帯2')
+    await recordPane(page).getByLabel(soapLabels[0]).fill(Array.from({ length: 60 }, (_, i) => `試験の訴え ${i + 1}`).join('\n'))
+    for (const pane of [refPane(page), recordPane(page)]) {
+      const box = await boxOf(pane, '区画')
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+      await page.mouse.wheel(0, 5000)
+    }
+    await page.waitForTimeout(300)
+    await expectPageDoesNotScroll(page)
+    const bandAfter = await boxOf(band2(page), '帯2')
+    expect(Math.abs(bandAfter.y - bandBefore.y), '区画をスクロールすると帯2が動いた').toBeLessThanOrEqual(1)
+    await expectBandsClearOf(page, 'X：区画を最後までスクロールした後', examTargets(page, visit.number, false))
+    await expectIdentityInsideBand2(page, visit, 'X：区画を最後までスクロールした後')
+
+    // C：同じ患者の基本情報
+    await nav(page).getByRole('button', { name: '基本情報' }).click()
+    const basicHeading = page.getByRole('heading', { level: 1, name: /^基本情報：/ })
+    await expect(basicHeading).toContainText(visit.number)
+    await expectPageDoesNotScroll(page)
+    const c = await expectBandsClearOf(page, 'C：基本情報', [...(await navTargets(page)), ['基本情報の見出し', basicHeading]])
+    await expectIdentityInsideBand2(page, visit, 'C：基本情報')
+    note(`${size.width}×${size.height} C：帯2 ${c.band2Height.toFixed(1)}px、帯1＋帯2 ${c.bandsHeight.toFixed(1)}px`)
+  })
+}
+
+test('#966 受入条件1・V-01（帯2が最も高くなる患者）：診察画面を開いた後に画面の大きさを 1920×1080 → 1366×660 → 1366×768 と変えても、そのたびに帯2の下端が左の列（列の箱と、一番上に見えている項目。列が送られていなければ「業務」の見出しと最初の項目）・見出しの行・S の欄より上にあり、識別の5項目と印の行が帯2の中にある（撮影集 disease-cancel の 03 は開いた後に大きさを変えて撮った）', async ({ page }) => {
+  test.setTimeout(240000)
+  await page.setViewportSize(sizes.wide)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareLongVisit(page)
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  await recordDrugAllergy(page, visit.patientId, '架空薬Ｘ（帯2の試験）')
+  await openExam(page, visit)
+  await startExamination(page)
+  for (const size of [sizes.wide, sizes.small, sizes.standard]) {
+    await page.setViewportSize(size)
+    await page.waitForTimeout(300)
+    const when = `開いた後に ${size.width}×${size.height} にした`
+    await expectPageDoesNotScroll(page)
+    const m = await expectBandsClearOf(page, when, examTargets(page, visit.number))
+    await expectIdentityInsideBand2(page, visit, when)
+    note(`${when}：帯2 ${m.band2Height.toFixed(1)}px、帯1＋帯2 ${m.bandsHeight.toFixed(1)}px`)
+  }
+})
+
+test('#966 受入条件1・4・UI-3-3・UI-3-6（6節の5行目）：1366×768 で帯2が最も高くなる患者を開く・普通の患者と切り替えると、読み込み中・知らせが出ている間・知らせが消えた後のどれでも帯が左の列と見出しの行を覆わず、字の大きさは普通の患者と同じ。読み込み中の帯2は開いていないときと同じ高さで、普通の患者へ戻すと帯2は前に開いたときの高さに戻り、前の患者の値は帯2に残らない', async ({ page }) => {
+  test.setTimeout(240000)
+  await page.setViewportSize(sizes.standard)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const plain = await prepareVisit(page, '試験 春子', '1966-06-01')
+  const visit = await prepareLongVisit(page)
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  await recordDrugAllergy(page, visit.patientId, '架空薬Ｘ（帯2の試験）')
+  const noticeLine = band2(page).getByRole('status')
+  const fontSizes = async (name: string, kana: string) => ({
+    name: await band2(page).getByText(name, { exact: true }).evaluate((el) => getComputedStyle(el).fontSize),
+    kana: await band2(page).getByText(kana, { exact: true }).evaluate((el) => getComputedStyle(el).fontSize),
+  })
+
+  // 患者を開いていないときの帯2の高さを測っておく（読み込み中の高さの基準。UI-3-3）。
+  // 普通の患者：知らせが消えた後の高さを測っておき、戻したときに同じ高さに戻るかの基準にする。
+  // （4節は「開いていない・読み込み中・普通の患者は 72px（今のまま）」と書くが、今の main ではどれも 78px（1366×768、テスト担当が測った）。
+  //   高さの数そのものは 6節で撮影の見比べと画面の確認に回されているので、ここでは数を決めず、変わらないこと・戻ることだけを確かめる）
+  const emptyHeight = (await boxOf(band2(page), '開いていないときの帯2')).height
+
+  // 1) 患者を開いていない状態から、帯2が最も高くなる患者を開く。患者の読みを止めている間（読み込み中）は、帯2は開いていないときと同じ高さで、
+  //    列と本体を覆わない（途中で止まった場合。UI-3-3）。帯2の「読み込んでいます」は開いている患者がないときに出る（患者を開いた後の切り替えでは、
+  //    読み終わるまで帯2は前の患者のまま。HZ-007 の試験の範囲）ので、開いていない状態から開く
+  let release: () => void = () => undefined
+  const held = new Promise<void>((r) => (release = r))
+  const holdDetail = async (route: Route) => {
+    await held
+    await route.continue().catch(() => undefined)
+  }
+  const isDetail = (url: URL) => url.pathname === `/api/patients/${visit.patientId}`
+  await page.route(isDetail, holdDetail)
+  await nav(page).getByRole('button', { name: '受付一覧' }).click()
+  const row = page.getByRole('row').filter({ hasText: visit.number })
+  await expect(row).toHaveCount(1)
+  await row.click()
+  await row.press('Enter')
+  await expect(band2(page).getByText('患者を読み込んでいます…')).toBeVisible()
+  const loadingHeight = (await boxOf(band2(page), '読み込み中の帯2')).height
+  expect(Math.abs(loadingHeight - emptyHeight), `読み込み中の帯2の高さ ${loadingHeight.toFixed(1)}px が、開いていないとき（${emptyHeight.toFixed(1)}px）と違う（UI-3-3・4節）`).toBeLessThanOrEqual(1)
+  await expectBandsClearOf(page, '読み込み中', navTargets(page))
+  release()
+  await page.unroute(isDetail, holdDetail)
+
+  await expect(examHeading(page, visit.number)).toBeVisible()
+  await expect(noticeLine).toContainText(/患者を切り替えました/)
+  await expectBandsClearOf(page, '開いた直後（知らせが出ている間）', examTargets(page, visit.number, false))
+  await expectIdentityInsideBand2(page, visit, '開いた直後（知らせが出ている間）')
+  await expect(noticeLine).toHaveText('', { timeout: 15000 })
+  const settled = await expectBandsClearOf(page, '知らせが消えた後', examTargets(page, visit.number, false))
+  await expectIdentityInsideBand2(page, visit, '知らせが消えた後')
+
+  // 2) 普通の患者へ切り替える：長い患者の値は残らず、列と本体を覆わない。知らせが消えた後の高さを基準にとる
+  await openExam(page, plain)
+  await expect(band2(page).getByText(plain.number, { exact: true })).toBeVisible()
+  await expect(band2(page).getByText(visit.name, { exact: true })).toHaveCount(0)
+  await expect(band2(page).getByText(visit.kana, { exact: true })).toHaveCount(0)
+  await expect(band2(page).getByText('ほか 1 人')).toHaveCount(0)
+  await expectBandsClearOf(page, '普通の患者へ切り替えた直後', examTargets(page, plain.number, false))
+  await expect(noticeLine).toHaveText('', { timeout: 15000 })
+  const plainHeight = (await boxOf(band2(page), '普通の患者の帯2')).height
+  await expectBandsClearOf(page, '普通の患者', examTargets(page, plain.number, false))
+  const plainFonts = await fontSizes(plain.name, plain.kana)
+
+  // 3) 普通の患者から帯2が最も高くなる患者へ切り替えた直後（知らせが出ている間。6節の5行目・UI-3-6）
+  await openExam(page, visit)
+  await expect(noticeLine).toContainText(/患者を切り替えました/)
+  const during = await expectBandsClearOf(page, '切り替えの直後（知らせが出ている間）', examTargets(page, visit.number, false))
+  await expectIdentityInsideBand2(page, visit, '切り替えの直後（知らせが出ている間）')
+  await expect(noticeLine, '測っている間に知らせが消えた（知らせが出ている間を確かめられていない）').toContainText(/患者を切り替えました/)
+  // 識別の手がかりを減らさない：氏名・カナの字を小さくしない（2.1。受入条件2）
+  expect(await fontSizes(visit.name, visit.kana), '帯2が最も高くなる患者で、氏名・カナの字が普通の患者より小さい').toEqual(plainFonts)
+  note(
+    `1366×768 開いていない ${emptyHeight.toFixed(1)}px・読み込み中 ${loadingHeight.toFixed(1)}px・普通の患者 ${plainHeight.toFixed(1)}px・` +
+      `長い患者（知らせあり）${during.band2Height.toFixed(1)}px・長い患者（知らせなし）${settled.band2Height.toFixed(1)}px（帯2の高さ）`,
+  )
+
+  // 4) 普通の患者へ戻す：帯2は前に開いたときの高さに戻り（伸びた高さが残らない）、列と本体を覆わない
+  await openExam(page, plain)
+  await expect(band2(page).getByText(visit.name, { exact: true })).toHaveCount(0)
+  await expect(noticeLine).toHaveText('', { timeout: 15000 })
+  const backHeight = (await boxOf(band2(page), '戻した普通の患者の帯2')).height
+  expect(Math.abs(backHeight - plainHeight), `普通の患者へ戻した後の帯2の高さ ${backHeight.toFixed(1)}px が、前に開いたとき（${plainHeight.toFixed(1)}px）に戻らない（伸びた高さが残る）`).toBeLessThanOrEqual(1)
+  await expectBandsClearOf(page, '普通の患者へ戻して知らせが消えた後', examTargets(page, plain.number, false))
+})
+
+// ───────────────────────── #966（実装者が足した）：識別の段が2段に折り返す患者で、項目名と値の組が分かれない ─────────────────────────
+//
+// 上の受入テストの患者（氏名14字・カナ22字）は、1366 の幅で識別の段（1段目）が1段に収まる（テスト担当が今の main で確かめた）。
+// 点検が見た「性別の「男」だけが次の段へ折り返す」形（撮影集 disease-cancel の 03。DC-V1 の患者：氏名15字・カナ25字、半角の空白）は、
+// 識別の段そのものが折り返すときにしか起きないので、2.2（折り返しは項目名と値の組の切れ目でだけ）を確かめる患者として足す。
+// 加えて、臨床安全の実装前の確かめの推奨（1）：帯2の描き方（組ごとの箱）を変えたので、普通の患者 → 長い患者の向きの切り替えでも、
+// 前の患者の値が帯2に残らないことを確かめる（受入テストの試験Cは、長い患者 → 普通の患者の向きを確かめる）。
+
+/** DC-V1（disease-cancel.e2e.ts）と同じ形の氏名（空白を除いて15字）。 */
+const wrappingPatientName = '試験 長い名前の太郎左衛門之助輔'
+const wrappingKanaTail = 'ナガイナマエノタロウザエモンノスケ'
+
+/** 準備（API。医事職員で）：識別の段が折り返す患者と受付。印（同じ読み・同一人物の疑い 3人）は prepareLongVisit と同じに付ける。 */
+async function prepareWrappingVisit(page: Page): Promise<LongVisit> {
+  const kana = `${uniqueKana()}${wrappingKanaTail}`
+  const birthDate = '1975-05-12'
+  expect(charsWithoutSpaces(wrappingPatientName), '試験の氏名が15字でない').toBe(15)
+  expect(charsWithoutSpaces(kana), '試験のカナが25字でない').toBe(25)
+  const options = (await apiOk(page, 'GET', '/api/reception/options')) as { departments: { id: string; name: string }[]; physicians: { staffId: string; displayName: string }[] }
+  const patient = await registerPatient(page, wrappingPatientName, kana, birthDate, 'male')
+  const physician = options.physicians.find((p) => p.displayName === '架空 医師')
+  expect(physician, '担当医 dev-doctor が受付の選択肢にない').toBeDefined()
+  const encounter = await apiOk(page, 'POST', '/api/encounters', {
+    requestId: crypto.randomUUID(),
+    patientId: patient.patientId,
+    departmentId: options.departments.find((d) => d.name === '内科')!.id,
+    attendingPhysician: physician!.staffId,
+    visitKind: 'first',
+    identityLinkAcknowledged: false,
+  })
+  // 同じ読みの患者（生年月日だけ違う）
+  await registerPatient(page, wrappingPatientName, kana, '1975-05-13', 'male')
+  // 同一人物の疑い 3人（帯2には2人と「ほか 1 人」）
+  const linkedNumbers: string[] = []
+  for (const [i, name] of ['試験　四郎', '試験　五郎', '試験　六郎'].entries()) {
+    const other = await registerPatient(page, name, uniqueKana(), `1961-01-0${i + 1}`, 'male')
+    await apiOk(page, 'POST', `/api/patients/${patient.patientId}/identity-links`, { otherPatientId: other.patientId, reason: '架空の理由：同じ保険証の番号で別の番号に受付がある' })
+    linkedNumbers.push(other.number)
+  }
+  return { kana, name: wrappingPatientName, number: patient.number, patientId: patient.patientId, encounterId: String(encounter.encounterId), birthDate, linkedNumbers }
+}
+
+/**
+ * 帯2の識別の段が何段に並んでいるか。項目名と値（dt・dd）を上から並べ、前の段の下端より下から始まるものを次の段に数える
+ * （氏名の値は字が大きく、同じ段でも上端がずれるので、上端の種類では数えない。値だけが次の段へ折り返した形も段に数える）。
+ */
+async function identityRows(page: Page): Promise<number> {
+  return band2(page)
+    .locator('dl')
+    .evaluate((dl) => {
+      const boxes = [...dl.querySelectorAll('dt, dd')].map((el) => el.getBoundingClientRect()).sort((a, b) => a.top - b.top)
+      let rows = 0
+      let bottom = -Infinity
+      for (const r of boxes) {
+        if (r.top >= bottom - 1) {
+          rows += 1
+          bottom = r.bottom
+        } else {
+          bottom = Math.max(bottom, r.bottom)
+        }
+      }
+      return rows
+    })
+}
+
+test('#966 2.2・受入条件2・V-01（実装者が足した。識別の段が2段に折り返す患者：氏名15字・カナ25字・男・同じ読み・アレルギー・同一人物の疑い3人。撮影集 disease-cancel の 03 の形）：普通の患者から切り替えると、1366×768 で識別の段が2段になっても項目名と値の組が別の段に分かれず、5項目と印の行が帯2の中に省略されずに出て、帯2の下端が左の列（列の箱と、一番上に見えている項目）と見出しの行より上にある。診察を始めた後の 1366×660・1920×1080 でも S の欄まで同じ。切り替えの直後も後も、前の患者の値は帯2に残らない', async ({ page }) => {
+  test.setTimeout(240000)
+  await page.setViewportSize(sizes.standard)
+  await page.goto('/')
+  await loginByScreen(page, 'dev-clerk')
+  const plain = await prepareVisit(page, '試験 夏子', '1970-07-07')
+  const visit = await prepareWrappingVisit(page)
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  await recordDrugAllergy(page, visit.patientId, '架空薬Ｙ（帯2の折り返しの試験）')
+  const noticeLine = band2(page).getByRole('status')
+  await openExam(page, plain)
+  await expect(noticeLine).toHaveText('', { timeout: 15000 })
+
+  // 普通の患者 → 折り返す患者（臨床安全の推奨（1）の向き）
+  await openExam(page, visit)
+  const plainGone = async (when: string) => {
+    for (const [what, value] of [['氏名', plain.name], ['カナ', plain.kana], ['患者ID', plain.number]] as const) {
+      await expect(band2(page).getByText(value, { exact: true }), `${when}：帯2に前の患者の${what}が残っている`).toHaveCount(0)
+    }
+  }
+  await expect(noticeLine).toContainText(/患者を切り替えました/)
+  await plainGone('切り替えの直後（知らせが出ている間）')
+  expect(await identityRows(page), '1366×768 で識別の段が折り返していない（2.2 を確かめる条件が作れていない）').toBeGreaterThanOrEqual(2)
+  await expectBandsClearOf(page, '1366×768 切り替えの直後（知らせが出ている間）', examTargets(page, visit.number, false))
+  await expectIdentityInsideBand2(page, visit, '1366×768 切り替えの直後（知らせが出ている間）')
+  await expect(noticeLine).toHaveText('', { timeout: 15000 })
+  await plainGone('知らせが消えた後')
+  const standard = await expectBandsClearOf(page, '1366×768 知らせが消えた後', examTargets(page, visit.number, false))
+  await expectIdentityInsideBand2(page, visit, '1366×768 知らせが消えた後')
+  note(`1366×768 識別の段 ${await identityRows(page)}段：帯2 ${standard.band2Height.toFixed(1)}px、帯1＋帯2 ${standard.bandsHeight.toFixed(1)}px`)
+
+  await startExamination(page)
+  for (const size of [sizes.small, sizes.wide]) {
+    await page.setViewportSize(size)
+    await page.waitForTimeout(300)
+    const when = `${size.width}×${size.height}（診察を始めた後）`
+    await expectPageDoesNotScroll(page)
+    const m = await expectBandsClearOf(page, when, examTargets(page, visit.number))
+    await expectIdentityInsideBand2(page, visit, when)
+    note(`${when} 識別の段 ${await identityRows(page)}段：帯2 ${m.band2Height.toFixed(1)}px、帯1＋帯2 ${m.bandsHeight.toFixed(1)}px`)
+  }
+})
