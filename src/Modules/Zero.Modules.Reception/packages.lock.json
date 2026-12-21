@@ -211,6 +211,9 @@
           "System.Composition.Runtime": "9.0.0"
         }
       },
+      "zero.imagefiles": {
+        "type": "Project"
+      },
       "zero.kernel": {
         "type": "Project",
         "dependencies": {

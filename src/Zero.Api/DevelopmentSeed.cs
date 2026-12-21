@@ -141,13 +141,15 @@ internal static class DevelopmentSeed
             ? adminId
             : throw new InvalidOperationException("開発の管理者の職員が見つかりません。");
         var facilityProfileAdded = await AccessModule.SeedDevelopmentFacilityProfileAsync(owner, tenant, adminStaff, cancellationToken);
+        // 検査結果への対応の種類（lab-result-followups.md 5.1、#536）：同じ符号がなければ架空の3つを入れる。
+        var followUpKindsAdded = await Zero.Modules.Orders.OrdersModule.SeedDevelopmentFollowUpKindsAsync(owner, tenant, adminStaff, cancellationToken);
 
         // 患者：生成器（Zero.SyntheticData）が、患者の登録の公開の口（IPatientRegistrar）経由で入れる（#91。synthetic-patients.md 5.3節）。
         // 同じ種からは同じ識別子になるので、2回目以降は既存の患者が返り、増えない。
         var generator = await EnsureGeneratorAsync(owner, tenant, cancellationToken);
         var patients = await SyntheticData.SyntheticPatients.RunAsync(appConnection, tenant, generator.User, generator.Staff, PatientSeed, PatientCount, cancellationToken);
 
-        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0 && !facilityProfileAdded && patients.Registered == 0 && patients.BackgroundWritten == 0)
+        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0 && followUpKindsAdded == 0 && !facilityProfileAdded && patients.Registered == 0 && patients.BackgroundWritten == 0)
         {
             await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");
             return 0;

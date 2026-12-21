@@ -15,8 +15,15 @@ namespace Zero.Kernel.Portability;
 /// 知らない項目として拒む。
 /// </summary>
 public sealed record PortableItemType(
-    string Name, string Path, IReadOnlyList<string> Fields, int SinceFormatVersion = 1, IReadOnlyDictionary<string, int>? FieldsSinceFormatVersion = null)
+    string Name, string Path, IReadOnlyList<string> Fields, int SinceFormatVersion = 1, IReadOnlyDictionary<string, int>? FieldsSinceFormatVersion = null, bool Blob = false)
 {
+    /// <summary>
+    /// バイト列の項目の種類（<see cref="Blob"/> が真）。<see cref="Path"/> はフォルダ（末尾の / まで）で、1件1ファイルを「フォルダ＋名前（小文字の UUID）」に置く。
+    /// 目録の files には1件ごとに1行（count はバイト数）を書く。0件なら目録に行がない（#546、docs/specs/questionnaire-intake.md 11節、tenant-export.md 24節）。
+    /// </summary>
+    public static PortableItemType BlobFolder(string name, string folder, int sinceFormatVersion) =>
+        new(name, folder.EndsWith('/') ? folder : throw new ArgumentException("フォルダは / で終えてください。", nameof(folder)), [], sinceFormatVersion, Blob: true);
+
     /// <summary>その形の版の書き出しの行にある項目。</summary>
     public IReadOnlyList<string> FieldsIn(int formatVersion) =>
         FieldsSinceFormatVersion is null ? Fields : Fields.Where(f => !FieldsSinceFormatVersion.TryGetValue(f, out var since) || since <= formatVersion).ToList();
@@ -72,15 +79,29 @@ public interface IPortableWriter
     /// </summary>
     Task WriteAsync(PortableItemType itemType, DbDataReader rows, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// バイト列の項目の種類（<see cref="PortableItemType.Blob"/>）に1件を書く。名前は ID（小文字の UUID の文字）だけ。中身は流して書き、全部を記憶に読まない。
+    /// </summary>
+    Task WriteBlobAsync(PortableItemType itemType, Guid id, Stream content, CancellationToken cancellationToken);
+
     /// <summary>目録に、部分ごとの情報を足す（例：監査の記録庫の末尾。5.2節の auditArchive）。</summary>
     void SetManifestEntry(string name, JsonNode value);
 }
+
+/// <summary>目録にあるバイト列の1件（<see cref="PortableItemType.Blob"/>）。</summary>
+public sealed record PortableBlob(string ItemType, string Path, Guid Id, long Size, string Sha256);
 
 /// <summary>取り込みの読み手。ファイルの行は、目録の確かめと項目の名前の確かめ（5.4節）を通ったもの。</summary>
 public interface IPortableReader
 {
     /// <summary>その項目の種類の行（ファイルの順）。</summary>
     IReadOnlyList<PortableRow> Rows(PortableItemType itemType);
+
+    /// <summary>バイト列の項目の種類の、目録にある件（ID・バイト数・SHA-256）。目録の確かめ（ファイルの有無）を通ったもの。</summary>
+    IReadOnlyList<PortableBlob> Blobs(PortableItemType itemType);
+
+    /// <summary>1件のバイト列を読み、目録のバイト数・SHA-256 と照らす（違えば file.hash_mismatch）。</summary>
+    Task<byte[]> ReadBlobAsync(PortableBlob blob, CancellationToken cancellationToken);
 
     /// <summary>目録の項目（例：auditArchive）。なければ null。</summary>
     JsonNode? ManifestEntry(string name);

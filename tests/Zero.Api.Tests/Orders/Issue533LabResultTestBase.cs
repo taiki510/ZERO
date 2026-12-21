@@ -38,10 +38,13 @@ public abstract class Issue533LabResultTestBase : Issue532LabTestBase
     protected async Task<string> TodayAsync() =>
         (string)(await ScalarAdminAsync("SELECT (now() AT TIME ZONE 'Asia/Tokyo')::date::text"))!;
 
-    /// <summary>P1・P1' の2人（Person(1)・Person(2)。同じカナ）、それぞれの受付と確定した指示、検査会社 LABX を用意する。</summary>
-    protected async Task<LrCtx> LrSetupAsync()
+    /// <summary>
+    /// P1・P1' の2人（Person(1)・Person(2)。同じカナ）、それぞれの受付と確定した指示、検査会社 LABX を用意する。
+    /// 医療機関コードは一意（ix_tenant_code）なので、同じ試験で2つ目の医療機関を作るときは別のコードを渡す（#536 の LF-13）。
+    /// </summary>
+    protected async Task<LrCtx> LrSetupAsync(string tenantCode = "kakuu-01", string tenantName = "架空第一クリニック")
     {
-        var s = await SetUpReceptionAsync();
+        var s = await SetUpReceptionAsync(tenantCode, tenantName);
         var m = await SeedLabMasterAsync(s.Tenant);
         var p1 = await RegisterOkAsync(s.Clerk, Person(1));
         var p2 = await RegisterOkAsync(s.Clerk, Person(2));

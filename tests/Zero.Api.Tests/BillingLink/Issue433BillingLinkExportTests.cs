@@ -62,7 +62,7 @@ public sealed class Issue433BillingLinkExportTests : Issue543Base, IAsyncLifetim
     /// </summary>
     /// <param name="settle">Accepted の受付を会計済みにする（形の版8の表。#542）。版7より前の形に直す試験は false（会計済みの遷移は版7にない）。</param>
     /// <param name="labNutrition">
-    /// Accepted の受付に当日の検査の指示と、依頼を受けた栄養指導の記録を置き、送った中途データに検査・栄養指導の明細と「直した」の写しを持たせる（形の版24の表と列。#543）。
+    /// Accepted の受付に当日の検査の指示と、依頼を受けた栄養指導の記録を置き、送った中途データに検査・栄養指導の明細と「直した」の写しを持たせる（形の版25の表と列。#543）。
     /// 古い版に直す試験は false（版を下げる補助は栄養指導の記録のない場面に使う。<see cref="Issue345FormatVersionTests.MakeVersion21"/>）。
     /// </param>
     private async Task<Ledger> SeedLedgerAsync(string code = "kakuu-01", string name = "架空第一クリニック", int people = 0, string finalOwner = ReceiptSystemOwner, bool settle = true,

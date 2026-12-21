@@ -231,8 +231,9 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
 | `previous_change_number` | `integer` | `FOREIGN KEY (tenant_id, questionnaire_id, previous_change_number) REFERENCES questionnaire_change (tenant_id, questionnaire_id, change_number)`。`CHECK ((change_number = 1 AND previous_change_number IS NULL) OR (change_number > 1 AND previous_change_number IS NOT NULL AND previous_change_number = change_number - 1))`（番号の飛びと枝分かれを DB で拒む） |
 | `kind` | `text` | 非NULL、`CHECK (kind IN ('linked','unlinked','entry_saved','image_attached','image_removed'))`、`CHECK (change_number <> 1 OR kind = 'linked')`（最初の変更は結び付け） |
 | `changed_by` | `uuid` | 非NULL |
-| `changed_at` | `timestamptz` | 非NULL、`now()` |
+| `changed_at` | `timestamptz` | 非NULL。アプリが、受付の行と問診の状態の行をロックした**後**の `clock_timestamp()` を入れる（`now()`＝トランザクションを始めた時刻ではない。16節の12 の (a)。実装の PR #933 で決めた） |
 
+- `changed_at` を、ロックの後の時刻にする理由：診察の開始・記録の確定（受付の状態の遷移）も受付の行をロックしてから書くので、ロックを取った後の時刻は、先にコミットした遷移の `changed_at` より必ず後になる。`now()` だと、ロックを待つ前に始まった問診の書き込みの時刻が、待つ間にコミットした遷移より前になり、診察の後の変更が `none` と判定される（危ない側の誤り。5.7 の「診察との前後」。lessons の #926 と同じ形）。
 - `UNIQUE (tenant_id, questionnaire_id, change_number, kind)`：変更の中身の行（結び付け・取消・入力の版・画像・取り除き）が、自分の種類の変更の番号だけを指すための参照先。中身の行は `change_kind` の列を種類の定数の CHECK で固定し、`(tenant_id, questionnaire_id, change_number, change_kind)` の外部キーでこの行を指す。1つの変更の番号を2つの中身の行が指さないことは、中身の表ごとの `UNIQUE (tenant_id, questionnaire_id, change_number)` と、種類が1つに決まることで守る。
 
 `reception.questionnaire_state`（1問診1行）：`tenant_id`・`questionnaire_id`（主キー、`FOREIGN KEY → questionnaire`）、`last_change_number`（`FOREIGN KEY (tenant_id, questionnaire_id, last_change_number) → questionnaire_change`）。所有者のトリガーで、`last_change_number` を `OLD + 1` にする UPDATE だけを許す。書き込みの手順はこの行を `FOR UPDATE` でロックする（`questionnaire` の表は INSERT だけなので、ロックの対象はこの行）。今の変更の番号はこの行で決まる。
@@ -277,9 +278,10 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
 | --- | --- | --- |
 | `id` | `uuid` | 主キー |
 | `tenant_id`・`questionnaire_id` | `uuid` | 非NULL |
-| `version_number`・`previous_version_number` | `integer` | 予診メモ 5.3 の版と同じ CHECK と外部キー（ただし確かめの前の直しには理由を求めない。確かめた後の直しの理由の列は実装の PR で足す。6.4・16節の9の1） |
+| `version_number`・`previous_version_number` | `integer` | 予診メモ 5.3 の版と同じ CHECK と外部キー（ただし確かめの前の直しには理由を求めない。6.4・16節の9の1） |
 | `change_number`・`change_kind` | | `change_kind = 'entry_saved'`、変更の行への外部キー |
 | `free_text` | `text` | NULL か 1〜4000文字（改行は可、ほかの制御文字なし） |
+| `correction_reason` | `text` | NULL か 1〜200文字（改行・制御文字なし）。直した理由。**今の結び付けに確かめの行がある問診への入力では必須**（なければ 400 `correction-reason-required`）。「確かめがあるときは非NULL」は表をまたぐので CHECK で書けず、アプリが受付と問診の状態の行をロックした下で確かめる（6.4 の5）。確かめの前の直しでも、送られれば残す（任意）。実装の PR #933 で足した（16節の9の1） |
 | `entered_by` | `uuid` | 非NULL |
 | `entered_at` | `timestamptz` | 非NULL、`now()` |
 | `request_id` | `uuid` | 非NULL、`UNIQUE (tenant_id, entered_by, request_id)` |
@@ -378,7 +380,7 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
 | 中身を返さない画像 | 取り除きの行の `reason_kind = 'wrong_patient'` の画像（今の結び付けがどの患者でも、結び付け直した後でも） |
 | 移す先を待つ画像（7.6） | `wrong_patient` で取り除き、その画像を `transferred_from_image_id` に持つ画像の行がないもの |
 | 未入力の標準の項目 | `allergies`・`current_medications`・`chief_complaint`・`onset` のうち、今の入力の版に、その標準の種類の項目への答えの行がないもの（入力の版がなければ4つとも）。医療機関に有効な項目がない種類も含める |
-| 診察との前後 | 今の結び付けの受付の状態の遷移の表 `encounter_status_change`（`visit-flow.md` 5節。同じ Reception の表）で、最初に `to_status = 'in_examination'` になった行と、最初に `to_status = 'examination_finished'` になった行（記録の確定。診察を始めずに確定した受付では開始の行がない）の `changed_at` を読み、今の結び付けの後の変更（`linked`・`entry_saved`・`image_attached`・`image_removed`）のうち最後の `changed_at` と比べる。終了の後なら `after-examination-finished`、開始の後なら `after-examination-started`、ほかは `none` |
+| 診察との前後 | 今の結び付けの受付の状態の遷移の表 `encounter_status_change`（`visit-flow.md` 5節。同じ Reception の表）で、最初に `to_status = 'in_examination'` になった行と、最初に `to_status = 'examination_finished'` になった行（記録の確定。診察を始めずに確定した受付では開始の行がない）の `changed_at` を読み、今の結び付けの後の変更（`linked`・`entry_saved`・`image_attached`・`image_removed`）のうち最後の `changed_at` と比べる。終了の後なら `after-examination-finished`、開始の後なら `after-examination-started`、ほかは `none`。問診の変更の `changed_at` は、受付の行をロックした後の `clock_timestamp()`（5.2）なので、同じ受付の遷移より先にコミットした遷移は必ずその前になる（同時に書いても「診察の後」を `none` と誤らない。逆の順の誤り（診察の前の変更を「後」と出す）は安全な側。16節の12） |
 | 確かめの状態 | 今の結び付けの確かめのうち、`confirmed_through_change_number` が最大の行（**今の確かめ**。同じ番号の行が2つ以上あれば `confirmed_at` が最後の行、同じ時刻なら `id` の大きい行。PR #904 で足した）。それが `questionnaire_state.last_change_number` と同じなら `confirmed`、小さければ `changed-after-confirmation`、行がなければ `unconfirmed` |
 | 前の確かめ | 今の結び付けの確かめのうち、`confirmed_through_change_number` が今の確かめの番号**より小さい**ものの最大の行（同じ番号の行は前の確かめにしない。同じ番号を後から別の職員が確かめても、比べる範囲が空にならないため）。なければ「前の確かめなし」 |
 | 確かめた時点の入力の版（`confirmedEntryVersionNumber`） | 今の確かめの `confirmed_through_change_number` 以下の `entry_saved` の変更を指す入力の版のうち、最大の `version_number`（結び付け直しで入力は引き継がれる（6.7）ので、前の結び付けの間の版も含める。「今の入力」と同じ数え方を、確かめた番号で切ったもの）。なければ null（画像だけを確かめた） |
@@ -436,7 +438,8 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
 2. 冪等キー（版の `request_id`）：同じ職員・同じ `requestId` の版があり、同じ問診・同じ中身（自由記述と答えの組）なら 200、違えば 409 `request-id-reused`。
 3. `expectedChangeNumber` の食い違いは 409 `questionnaire-changed`。取消の受付は 409 `encounter-cancelled`。
 4. 入力の確かめ：答えの項目が医療機関の項目で `active`（今の版にある項目は `active = false` の後も持ち越せる。予診メモ 6.3 の4と同じ）、同じ項目が2回ない、答えの形が項目の形と合う（`text` の項目に `presence` → 400 `questionnaire-answer-invalid`）、長さ・制御文字。自由記述も答えもなければ 400 `questionnaire-entry-empty`。
-5. 変更（`entry_saved`）・版 `version_number + 1`（初めてなら1）・答えを足し、状態を進める。前の版は書き換えない。確かめの前の直しには理由を求めない（書き写しの途中の直しで、確かめの状態が「確かめた後に変わった」になることで足りる）。確かめた後の直しに理由を求めることは、実装の PR で足す（16節の9の1）。書いた職員に限らない（患者の申告の書き写しで、医事職員が写し、看護師が直すのが普通の流れ）。
+5. 直した理由：**今の結び付けに確かめの行がある問診への入力は、直した理由（`correctionReason`。1〜200文字、空白だけでない、改行・制御文字なし）を求め、なければ 400 `correction-reason-required`（何も書かない）**。受付と問診の状態の行をロックした下で、今の結び付けの確かめの行を数えて決める（確かめと入力が同時に来ても、確かめの後の入力が理由なしで通らない）。確かめの前の直しには理由を求めない（書き写しの途中の直しで、確かめの状態が「確かめた後に変わった」になることで足りる。送られれば残す）。結び付け直した後は、今の結び付けに確かめがないので求めない（確かめは引き継がれない。6.7）。理由の書式の誤りも同じ 400。確かめた内容を直したのが書き写しの誤りか、患者の申告の取り下げかを記録に残すため（PR #933 の臨床安全 M1。16節の9の1）。冪等キーの照らし（2）は理由も中身に含める。
+6. 変更（`entry_saved`）・版 `version_number + 1`（初めてなら1）・答え・理由を足し、状態を進める。前の版は書き換えない。書いた職員に限らない（患者の申告の書き写しで、医事職員が写し、看護師が直すのが普通の流れ）。
 6. Patients の口は呼ばない（REQ-102 の5）。監査 `questionnaire.entry_saved`（対象は版）。201 `{versionNumber, changeNumber}`。
 
 ### 6.5 確かめ `POST /api/questionnaires/{questionnaireId}/confirmations`
@@ -447,7 +450,7 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
 
 ### 6.6 画像の取り除き `POST /api/questionnaires/{questionnaireId}/images/{imageId}/removal`
 
-ロック・照合・冪等キー・`expectedChangeNumber` は入力と同じ。画像がこの問診のものでなければ 404。既に取り除いてあれば、同じ職員・同じ `requestId` なら 200、ほかは 409 `questionnaire-image-removed`。理由の種類（`reasonKind`）がない・知らない値、「その他」で文が空・空白だけ、文が 200 文字を超える・制御文字を含む、`wrong_patient` で `disposition` がない、ほかの種類で `disposition` があれば 400 `removal-reason-required`。変更（`image_removed`）・取り除きの行を足し、状態を進める。監査 `questionnaire.image_removed`。取消の受付でも取り除ける（別の患者の書類を残さないため）。
+ロック・照合・冪等キー・`expectedChangeNumber` は入力と同じ。画像がこの問診のものでなければ 404。既に取り除いてあれば、同じ職員・同じ `requestId` で、取り除きの行の `reason_kind`・`reason`・`disposition` と `change_number` が本文の `reasonKind`・`reason`・`disposition` と `expectedChangeNumber + 1` と全部同じなら 200 `{changeNumber: 取り除きの番号}`（何も足さない）、1つでも違えば 409 `request-id-reused`（何も書かない。6.7 の3 の取消の送り直しと同じ形）。ほかの職員・`requestId` なら 409 `questionnaire-image-removed`。理由の種類を選び直した送り直し（「読めない」で送った後に「別の患者のもの」に変えた、など）を 200 にすると、職員は選び直した理由で取り除けたと受け取るが DB には前の理由が残り、`wrong_patient` の画像が前の患者の照合で配信され続ける（PR #933 の臨床安全 M2。13節の行）。理由の種類（`reasonKind`）がない・知らない値、「その他」で文が空・空白だけ、文が 200 文字を超える・制御文字を含む、`wrong_patient` で `disposition` がない、ほかの種類で `disposition` があれば 400 `removal-reason-required`。変更（`image_removed`）・取り除きの行を足し、状態を進める。監査 `questionnaire.image_removed`。取消の受付でも取り除ける（別の患者の書類を残さないため）。
 
 - 「別の患者のもの」（`wrong_patient`）で取り除いた画像は、この時点から、この問診の側（7.3 の配信・履歴）で中身を返さず、取り除いた職員・日時・理由の種類・文だけを出す（6.9）。問診がこの後に取り消され、別の受付に結び付け直されても同じ。
 - 画像はそのまま 7.6 の「移す先を待つ画像」の一覧に出る（`disposition = 'set_aside'` は既定の表示から外れる）。正しい患者の受付の問診へは 6.10 で移す。紙を返した・捨てた・元のファイルを端末に残していなくても、DB の中身から移せる。
@@ -488,7 +491,7 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
 - 画像の配信（7.3）は、照合の後、`unreadable`・`duplicate`・`other` で取り除いた画像も返す（履歴で見るため）。**`wrong_patient` で取り除いた画像は返さず 409 `questionnaire-image-misfiled`（中身なし）**。その画像を持つ問診が今どの受付に結び付いていても同じ。照合の拒否と同じく何も書かず、閲覧の記録も残さない（中身を返していないため）。
 - 履歴の読み（7.2）は、今の結び付けの問診の、すべての変更（入力の各版、画像と取り除き・理由。種類は 5.7 の「表示用の変更の種類」）と、確かめの一覧（変更と別の並び。変更の番号を持たない）と、前の結び付け（番号・結び付けた日時と職員・取り消した日時と職員・理由・同じ患者だったか）を返す。前の結び付けの患者・受付の識別子は返さない（別の患者の受付にあったことは分かるが、誰かは出さない）。
 - 履歴の画像の取り除きは、理由の種類・文・職員・日時を返す。`wrong_patient` の取り除きは「移した」かどうか（`transferred`）も返すが、移した先の問診・受付・患者は返さない。移した画像（6.10）の履歴は「別の問診から移した画像」とだけ示し、元の問診・受付・患者を返さない（どちらの患者の側にも相手の患者を出さない）。
-- 閲覧の記録は、受付ごとの記録の読みと同じ扱い（`patient.viewed` の形）。受付ごとの読み・履歴の読み・患者ごとの問診の一覧（`GET /patients/{patientId}/questionnaires`。どの受付に問診があり、確かめがどうなっているかを返す患者ごとの読み）のどれも、患者IDつきで残す（対象の種類は 8節の表）。画像の配信は1枚ごとに `questionnaire.image_viewed`（患者ID・画像）を残す。
+- 閲覧の記録は、受付ごとの記録の読みと同じ扱い。受付ごとの読み・自動の読み直し・履歴の読み・患者ごとの問診の一覧（`GET /patients/{patientId}/questionnaires`。どの受付に問診があり、確かめがどうなっているかを返す患者ごとの読み）・画像の配信（7.3）は、照合の後、患者の情報を読む前に、**共通の確かめ `IPatientAccessAudit.OpenAsync(患者, 受付が今日か, accessReason, 対象)` を通す**（閲覧の記録を自分で積まない。`visit-flow.md` 7節の受付ごとの記録の読みと同じ）。「受付が今日か」は、受付ごとの読み・自動の読み直し・履歴・画像の配信では今の結び付けの受付が今日（DB の時刻の Asia/Tokyo の日付）で取消でないか、患者ごとの一覧ではその患者に今日の取消でない受付があるか（`IPatientVisitInfo` と同じ決め方）。今日なら `patient.viewed`、今日でなければ `patient.viewed_without_appointment`（理由つき）で残る。医療機関が「受付のない患者は理由なしでは開けない」にしているときに理由がなければ 403 `access-reason-required`（患者の情報を返さず、拒否を記録する）、理由の符号が誤りなら 400（REQ-702 の1〜3）。理由はクエリの `accessReason` で送る。対象の種類は 8節の表。画像の配信は、これに加えて1枚ごとに `questionnaire.image_viewed`（患者ID・画像）を残す（どの画像を読んだかを辿るため。1回の配信で閲覧の記録が2行になる）。PR #933 のセキュリティ M1 で決めた（最初の版は `patient.viewed` を自分で積み、理由の設定と受付のない閲覧の記録が効かなかった）。
 - 開いたままの画面の読み直し（HZ-408 の型）：受付ごとの読みは、ADR-0032 の決定4の契機（開いたとき、面の切り替え、自分の書き込みの応答の後、見えている間の60秒ごと、タブが見えるようになったとき）で読み直す。自動の読み直しは、同じ応答を返す別の口（7.2 の `…/questionnaire/refresh`）にし、ADR-0032 の決定5の印（`openToken`。人の口の応答に添える。中身は医療機関・セッション・職員・患者・受付・口の種類 `questionnaire`・発行の時刻で、Data Protection の目的の文字列は `Zero.Reception.QuestionnaireOpenToken.v1`。`patient-background.md` 7.1節と同じ形で、印は Reception の中に持ち、Patients の印を使わない）を求める。印がない・合わないときは 403 `refresh-not-opened` で、閲覧として残さず拒否を記録する。読み直しの口はセッションの無操作の時刻を進めず、応答に `openToken` を入れない。口と印はこの設計で決め、どの面で60秒ごとの読み直しを使うかは画面の節で決める（医師の診察画面と、予診の面で問診を出すならその面は、置く前提。診察中に医事職員が足した問診を、医師が開き直さずに見るため。`diseases.md` が周期の読み直しを置かなかったのと違い、問診は医師が自分で書き込まないので「自分の書き込みの後」の契機が来ない）。履歴の読み（7.2）には自動の読み直しの口を置かず、人の操作（画面を開く、［問診の履歴を開く］、［問診票を見る］、［読み直す］、確認済みにする窓を開く、409 の後の読み直し）でだけ読む。60秒ごとに読み直す面が要る「確認済みの時点の値」と「同じ職員」の印は、受付ごとの読みの `confirmation` に入れる（7.2 の `confirmedStandardAnswers`・`confirmedEntryEnteredBy`・`confirmedByAlsoChanged`。PR #904 のコードのレビュー M2。ADR-0032 の決定4：自動の読み直しで無操作の時刻を進めない・人の閲覧を積まない）。
 
 ### 6.10 別の患者のものとして取り除いた画像を、正しい受付の問診へ移す `POST /api/questionnaires/{questionnaireId}/image-transfers`
@@ -527,11 +530,11 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
 | 口 | 権限 | 本文・応答 |
 | --- | --- | --- |
 | `POST /encounters/{encounterId}/questionnaires` | `questionnaire.import` | `{requestId, patientId}` → 201 `{questionnaireId, changeNumber}`（6.2） |
-| `GET /encounters/{encounterId}/questionnaire?patientId=` | `questionnaire.import.view` | 先頭に `patientId`・`encounterId`。`questionnaire`：null か `{questionnaireId, provenance: "patient-reported", changeNumber, linkNumber, linkedAt, linkedBy, entry: {versionNumber, enteredAt, enteredBy, freeText, answers: [{itemId, itemName, itemKind, standardKind, presence, text}]} or null, images: [{imageId, kind, mediaType, byteSize, width, height, orientation, attachedAt, attachedBy, transferredFromAnotherQuestionnaire}], removedImageCount, misfiledImageCount, unansweredStandardKinds: ["allergies"|"current_medications"|"chief_complaint"|"onset"], changeTiming: "none"|"after-examination-started"|"after-examination-finished", lastChangedAt, lastChangeKind, confirmation: {state: "unconfirmed"|"confirmed"|"changed-after-confirmation", confirmedAt, confirmedBy, confirmedProfession, confirmedThroughChangeNumber, confirmedEntryVersionNumber, confirmedEntryEnteredBy, confirmedByAlsoChanged, confirmedStandardAnswers: [{standardKind: "allergies"|"current_medications", answered, presence, text}]}}`。確かめの項目は、どれも 5.7 の「今の確かめ」の行から決め、`unconfirmed` のときは `state` のほかは null。`confirmedEntryVersionNumber`：5.7 の「確かめた時点の入力の版」。なければ null。`confirmedEntryEnteredBy`：その版の `entered_by`（`{staffId, displayName}`）。版がなければ null。`confirmedByAlsoChanged`：5.7 の「確かめた範囲の変更」のうち、DB の `kind` が `entry_saved`、`image_removed`、または `image_attached` でその変更の番号の画像の行に `transferred_from_image_id` があるもの（移した画像）の `changed_by` に、今の確かめの `confirmed_by` があれば true、なければ false（ファイルから添付しただけの `image_attached`・`linked` は数えない）。`confirmedStandardAnswers`：確かめた時点の入力の版の、`allergies`・`current_medications` の答え。いつも2つ（この順）。その版にその標準の種類の答えの行がない、か、版がないときは `answered: false`・`presence`・`text` は null（「未入力」。「なし」と読ませない。HZ-401）。60秒ごとに読み直す面（17.8 の X、17.9 の処方）が、確かめた時点の値を履歴なしに出すため（6.9。PR #904 のコードのレビュー M2）。`lastChangeKind` は 5.7 の「表示用の変更の種類」（`linked`・`entry_saved`・`image_attached`・`image_transferred`・`image_removed`）。この段落の項目は 17.14 で足した（PR #904）。`linkedBy`・`enteredBy`・`attachedBy`・`confirmedBy` は `{staffId, displayName}`。17.14）。`unlinkedFromThisEncounter`：`[{questionnaireId, unlinkedAt, unlinkedBy, reason}]`（中身なし）。`openToken`（6.9。人の口だけ）。`misfiledImageCount` は `wrong_patient` で取り除いた画像の数（中身は出さない） |
-| `GET /encounters/{encounterId}/questionnaire/refresh?patientId=` | `questionnaire.import.view` | 自動の読み直し（6.9）。見出しに `openToken` を求める。応答は上と同じで `openToken` は null。閲覧の記録は `questionnaire_refresh` の対象の種類で人の閲覧と見分ける（監査の検索では人の閲覧と同じに数える。ADR-0032 の決定5） |
-| `GET /patients/{patientId}/questionnaires` | `questionnaire.import.view` | その患者に今結び付いている問診の一覧（受付の ID・診療日・確かめの状態・画像の枚数・入力の有無）。過去の受付の問診を探すため。照合は、パスの患者で絞るだけ（ほかの患者の行が出ないことを QI-03 で確かめる） |
-| `GET /questionnaires/{questionnaireId}/history?patientId=&encounterId=` | `questionnaire.import.view` | 6.9 の履歴。人の口だけ（自動の読み直しの口は置かない。6.9）。`changes`：変更ごとに `changeNumber`・`kind`・`at`・`by`（`{staffId, displayName}`）。`kind` は表示用の種類で、5.7 の「表示用の変更の種類」で DB の種類から導く（`linked`・`unlinked`・`entry_saved`・`image_removed` は DB のまま、`image_attached` は移した画像なら `image_transferred`、ほかは `image_attached`。DB の CHECK に種類は足さない）。`confirmations`：確かめごとに `confirmedThroughChangeNumber`・`confirmedAt`・`confirmedBy`（`{staffId, displayName}`）・`confirmedProfession`（変更の番号を持たないので `changes` に混ぜない。同じ番号の変更の行と2つ並ばない）。入力の版は、答えの全体（`itemId`・`itemName`・`standardKind`・`presence`・`text`）・`freeText`・その版の `unansweredStandardKinds`（サーバーが決める。画面は答えの行がないことから推し量らない）・直した理由（実装の PR で足す `correction_reason`。16節の9の1）を返す。17.6・17.14 で足した |
-| `POST /questionnaires/{questionnaireId}/entries` | `questionnaire.import` | `{requestId, patientId, encounterId, expectedChangeNumber, freeText?, answers: [{itemId, presence?, text?}]}` → 201 `{versionNumber, changeNumber}` |
+| `GET /encounters/{encounterId}/questionnaire?patientId=&accessReason=` | `questionnaire.import.view` | 照合の後、`OpenAsync` を通す（6.9。理由が要るのにないときは 403 `access-reason-required`、符号の誤りは 400。この表の読みの口はどれも同じ）。先頭に `patientId`・`encounterId`。`questionnaire`：null か `{questionnaireId, provenance: "patient-reported", changeNumber, linkNumber, linkedAt, linkedBy, entry: {versionNumber, enteredAt, enteredBy, freeText, answers: [{itemId, itemName, itemKind, standardKind, presence, text}]} or null, images: [{imageId, kind, mediaType, byteSize, width, height, orientation, attachedAt, attachedBy, transferredFromAnotherQuestionnaire}], removedImageCount, misfiledImageCount, unansweredStandardKinds: ["allergies"|"current_medications"|"chief_complaint"|"onset"], changeTiming: "none"|"after-examination-started"|"after-examination-finished", lastChangedAt, lastChangeKind, confirmation: {state: "unconfirmed"|"confirmed"|"changed-after-confirmation", confirmedAt, confirmedBy, confirmedProfession, confirmedThroughChangeNumber, confirmedEntryVersionNumber, confirmedEntryEnteredBy, confirmedByAlsoChanged, confirmedStandardAnswers: [{standardKind: "allergies"|"current_medications", answered, presence, text}]}}`。確かめの項目は、どれも 5.7 の「今の確かめ」の行から決め、`unconfirmed` のときは `state` のほかは null。`confirmedEntryVersionNumber`：5.7 の「確かめた時点の入力の版」。なければ null。`confirmedEntryEnteredBy`：その版の `entered_by`（`{staffId, displayName}`）。版がなければ null。`confirmedByAlsoChanged`：5.7 の「確かめた範囲の変更」のうち、DB の `kind` が `entry_saved`、`image_removed`、または `image_attached` でその変更の番号の画像の行に `transferred_from_image_id` があるもの（移した画像）の `changed_by` に、今の確かめの `confirmed_by` があれば true、なければ false（ファイルから添付しただけの `image_attached`・`linked` は数えない）。`confirmedStandardAnswers`：確かめた時点の入力の版の、`allergies`・`current_medications` の答え。いつも2つ（この順）。その版にその標準の種類の答えの行がない、か、版がないときは `answered: false`・`presence`・`text` は null（「未入力」。「なし」と読ませない。HZ-401）。60秒ごとに読み直す面（17.8 の X、17.9 の処方）が、確かめた時点の値を履歴なしに出すため（6.9。PR #904 のコードのレビュー M2）。`lastChangeKind` は 5.7 の「表示用の変更の種類」（`linked`・`entry_saved`・`image_attached`・`image_transferred`・`image_removed`）。この段落の項目は 17.14 で足した（PR #904）。`linkedBy`・`enteredBy`・`attachedBy`・`confirmedBy` は `{staffId, displayName}`。17.14）。`unlinkedFromThisEncounter`：`[{questionnaireId, unlinkedAt, unlinkedBy, reason}]`（中身なし）。`openToken`（6.9。人の口だけ）。`misfiledImageCount` は `wrong_patient` で取り除いた画像の数（中身は出さない） |
+| `GET /encounters/{encounterId}/questionnaire/refresh?patientId=&accessReason=` | `questionnaire.import.view` | 自動の読み直し（6.9）。見出しに `openToken` を求める。応答は上と同じで `openToken` は null。閲覧の記録は `questionnaire_refresh` の対象の種類で人の閲覧と見分ける（監査の検索では人の閲覧と同じに数える。ADR-0032 の決定5） |
+| `GET /patients/{patientId}/questionnaires?accessReason=` | `questionnaire.import.view` | その患者に今結び付いている問診の一覧（受付の ID・診療日・確かめの状態・画像の枚数・入力の有無）。過去の受付の問診を探すため。照合は、パスの患者で絞るだけ（ほかの患者の行が出ないことを QI-03 で確かめる）。`OpenAsync` の「受付が今日か」は、その患者に今日の取消でない受付があるか（6.9） |
+| `GET /questionnaires/{questionnaireId}/history?patientId=&encounterId=&accessReason=` | `questionnaire.import.view` | 6.9 の履歴。人の口だけ（自動の読み直しの口は置かない。6.9）。`changes`：変更ごとに `changeNumber`・`kind`・`at`・`by`（`{staffId, displayName}`）。`kind` は表示用の種類で、5.7 の「表示用の変更の種類」で DB の種類から導く（`linked`・`unlinked`・`entry_saved`・`image_removed` は DB のまま、`image_attached` は移した画像なら `image_transferred`、ほかは `image_attached`。DB の CHECK に種類は足さない）。`confirmations`：確かめごとに `confirmedThroughChangeNumber`・`confirmedAt`・`confirmedBy`（`{staffId, displayName}`）・`confirmedProfession`（変更の番号を持たないので `changes` に混ぜない。同じ番号の変更の行と2つ並ばない）。入力の版は、答えの全体（`itemId`・`itemName`・`standardKind`・`presence`・`text`）・`freeText`・その版の `unansweredStandardKinds`（サーバーが決める。画面は答えの行がないことから推し量らない）・直した理由（`correctionReason`。5.4 の `correction_reason`。なければ null。16節の9の1）を返す。17.6・17.14 で足した |
+| `POST /questionnaires/{questionnaireId}/entries` | `questionnaire.import` | `{requestId, patientId, encounterId, expectedChangeNumber, freeText?, answers: [{itemId, presence?, text?}], correctionReason?}` → 201 `{versionNumber, changeNumber}`。今の結び付けに確かめがあれば `correctionReason` が要る（なければ 400 `correction-reason-required`。6.4 の5） |
 | `POST /questionnaires/{questionnaireId}/confirmations` | `questionnaire.import` | `{requestId, patientId, encounterId, expectedChangeNumber}` → 201 |
 | `POST /questionnaires/{questionnaireId}/images/{imageId}/removal` | `questionnaire.import` | `{requestId, patientId, encounterId, expectedChangeNumber, reasonKind, reason?, disposition?}` → 201 `{changeNumber}`（6.6） |
 | `POST /questionnaires/{questionnaireId}/image-transfers` | `questionnaire.import` | パスは移す先の問診。`{requestId, patientId, encounterId, expectedChangeNumber, sourceImageId}` → 201 `{imageId, changeNumber, width, height, mediaType}`（6.10） |
@@ -545,7 +548,7 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
 | 口 | 権限 | 中身 |
 | --- | --- | --- |
 | `POST /questionnaires/{questionnaireId}/images?patientId=&encounterId=&expectedChangeNumber=&kind=&requestId=` | `questionnaire.import` | 本文はファイルのバイト列（3.3）。201 `{imageId, changeNumber, width, height, mediaType}`。413・415・422 は 6.3 |
-| `GET /questionnaires/{questionnaireId}/images/{imageId}/content?patientId=&encounterId=` | `questionnaire.import.view` | 保存したバイト列。照合（6.1）の後、画像を `(tenant_id, questionnaire_id, image_id)` の組で引き、パスの問診の画像でなければ、存在しない ID と同じ本文の 404（バイト列を返さず、閲覧の記録を残さない。6.9）。`wrong_patient` で取り除いた画像は 409 `questionnaire-image-misfiled`（中身なし。6.9） |
+| `GET /questionnaires/{questionnaireId}/images/{imageId}/content?patientId=&encounterId=&accessReason=` | `questionnaire.import.view` | 保存したバイト列。照合（6.1）の後、画像を `(tenant_id, questionnaire_id, image_id)` の組で引き、パスの問診の画像でなければ、存在しない ID と同じ本文の 404（バイト列を返さず、閲覧の記録を残さない。6.9）。`wrong_patient` で取り除いた画像は 409 `questionnaire-image-misfiled`（中身なし。6.9）。どちらでもなければ、バイト列を返す前に `OpenAsync`（今の結び付けの受付が今日か）を通し、`questionnaire.image_viewed` も残す（6.9） |
 
 配信の見出し（どれも固定。試験 QI-15 で確かめる）：
 
@@ -609,6 +612,8 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
 | 既存の `patient.viewed` | 受付の患者 | 受付・問診 | 7.2 の受付ごとの読み |
 | 既存の `patient.viewed` の対象の種類 `questionnaire_history` | 今の結び付けの患者 | 問診 | 7.2 の履歴の読み |
 | 既存の `patient.viewed` の対象の種類 `questionnaire_list` | パスの患者 | 患者 | 7.2 の患者ごとの問診の一覧（`GET /patients/{patientId}/questionnaires`。応答が空でも残す。どの受付に問診があるかを読んだことになるため） |
+| 既存の `patient.viewed` の対象の種類 `questionnaire_image` | 今の結び付けの患者 | 画像 | 7.3 の画像の配信（`questionnaire.image_viewed` と別に、`OpenAsync` が積む） |
+| 既存の `patient.viewed_without_appointment`（成功・拒否） | 上の5行と同じ | 上の5行と同じ | 上の `patient.viewed` の5行の読みのうち、受付が今日でないもの（患者ごとの一覧は、患者に今日の受付がないもの）。理由を選ばせる設定で理由がなければ拒否（403 `access-reason-required`）。どれも `IPatientAccessAudit.OpenAsync` が積む（6.9。REQ-702 の2・3） |
 | 照合・権限の拒否（既存の拒否の記録の形） | 本文の患者 | 問診か受付 | 6.1・7.4 |
 
 - ログに患者の情報・入力・理由・画像のバイト列・元のファイルの名前を出さない（`ReceptionLog` の形のまま、識別子と符号だけ）。画像の大きさ・画素の数はログに出してよい。
@@ -632,7 +637,9 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
 | 画素が多すぎる | 422 `questionnaire-image-dimensions-too-large`。何も書かない |
 | 構造は正しいが画素が壊れている | 受け入れる（3.3。復号しない）。添付の直後の表示で職員が気づいて取り除く |
 | 画像が10枚ある問診にもう1枚 | 409 `questionnaire-image-limit` |
-| 二度押し・結果が分からない送り直し | 同じ `requestId` で 200（同じ画像・版・確かめ・取消）。中身が違えば 409 `request-id-reused`。同じ `requestId` を別の問診に送れば 409 |
+| 二度押し・結果が分からない送り直し | 同じ `requestId` で 200（同じ画像・版・確かめ・取り除き・取消）。中身が違えば 409 `request-id-reused`（取り除きは理由の種類・文・扱い・番号を比べる。6.6）。同じ `requestId` を別の問診に送れば 409 |
+| 確認済みの問診を、直した理由なしに直そうとした | 400 `correction-reason-required`。何も書かない（6.4 の5） |
+| 受付のない（今日でない受付の）患者の問診を、理由を選ばせる設定で理由なしに読む | 403 `access-reason-required`。中身・画像を返さず、`patient.viewed_without_appointment` の拒否を記録する（6.9） |
 | 結び付けの取消を、結果が分からないまま同じ `requestId` で送り直した（1回目は通っていて、今の結び付けがない） | 200 `{changeNumber}`（1回目の取消の番号。何も足さない）。冪等キーを照合より先に確かめるため（6.7 の3）。その間に別の受付へ結び付け直してあっても、前の結び付けの `patientId`・`encounterId` のままの送り直しは同じ 200 で、今の結び付けも中身も返さない。理由・`disposition`・受付・患者・`expectedChangeNumber` のどれかが1回目と違えば 409 `request-id-reused` |
 | 取消の後に、取消でない操作（添付・入力・確かめ・取り除き・画像の移し）を、結果が分からないまま同じ `requestId` で送り直した | 409 `questionnaire-unlinked`（これらの行は患者を持たず、照合を冪等キーより先にするため。6.7 の最後）。1回目が通っていれば、その結果は結び付け直した先の受付で読める。画面は読み直す |
 | 画像の中身の口（7.3・7.5）のパスの問診に、別の問診・別の患者の画像の ID を入れた | 存在しない ID と同じ本文の 404。バイト列を返さず、閲覧の記録を残さない（6.9） |
@@ -671,12 +678,13 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
 | ファイルの大きさが 1〜5 MiB で、行の `byteSize`・`sha256` と同じ | `reception.questionnaire_image_mismatch` |
 | ファイルに `Zero.ImageFiles` を当てて拒否にならず、出力が入力と同じ（落とす区画がない）で、形式・幅・高さ・向きが行と同じ | `reception.questionnaire_image_not_sanitized` |
 | 変更の番号が問診ごとに1から飛びなく続き、中身の行の種類と合う（DB の外部キーも拒む） | `reception.questionnaire_change_chain_broken` |
-| 結び付けの患者が受付の患者と同じ（同じスキーマの外部キーが拒む） | `reference.patient_mismatch`（既存） |
+| 結び付けの患者が受付の患者と同じ。アプリが、何かを書く前に書き出しの受付の行と照らして拒む（同じスキーマの複合の外部キーも拒むが、それに任せない。`tenant-export.md` 20節の「取り違えの経路は DB が守るものでもアプリで先に確かめて規則の符号を出す」。PR #933 のコードレビュー M1）。結び付けの受付が書き出しにない | `reference.patient_mismatch`（既存）・`reference.missing` |
+| 取消・確かめの `linkId` が同じ問診の結び付けを指し、その `encounterId`・`patientId` が指す結び付けと同じ | `reference.missing`・`reference.patient_mismatch` |
 | 1つの受付に生きている問診が2つない。取り消した受付に生きている問診がない | `reception.questionnaire_duplicate_live`・`reception.questionnaire_on_cancelled_encounter` |
 | 書いた職員（`createdBy`・`changedBy`・`linkedBy`・`unlinkedBy`・`enteredBy`・`attachedBy`・`removedBy`・`confirmedBy`）が実在し、その時点で `questionnaire.import` を持ち、`confirmedProfession` が時点の職種から 5.6 の規則で決まる値と同じ | 既存の職員の実在の符号、`role.not_held_at_time`、`reception.questionnaire_profession_mismatch` |
-| 確かめが取り消した結び付けを指していない・結び付けより前の番号を指していない | `reception.questionnaire_confirmation_invalid` |
+| 確かめが取り消した結び付けを指していない・結び付けより前の番号を指していない・問診の最後の変更の番号を超えない | `reception.questionnaire_confirmation_invalid` |
 | 取り除きの `reasonKind`・`reason`・`disposition` の組が 5.5 の CHECK に合う。移した画像（`transferredFromImageId` あり）は、`wrong_patient` で取り除いた画像を指し、`sha256`・`originalSha256`・形式・画素・向き・バイト列が元の画像と同じで、1枚の元の画像から移した画像が1つまで（DB の外部キー・部分の一意の索引も拒む） | `reception.questionnaire_image_transfer_invalid` |
-| 答えの文字・自由記述、取消の理由（`questionnaire_unlink.reason`）、取り除きの理由（`questionnaire_image_removal.reason`）、項目の名前（`questionnaire_item.name`・答えの `itemName`）の長さと制御文字（API の境界と同じ検査。DB の CHECK が長さしか見ない列も、取り込みで同じ確かめを当てる） | 既存の書式の符号 |
+| 答えの文字・自由記述、直した理由（`questionnaire_entry_version.correction_reason`）、取消の理由（`questionnaire_unlink.reason`）、取り除きの理由（`questionnaire_image_removal.reason`）、項目の名前（`questionnaire_item.name`・答えの `itemName`）の長さと制御文字（API の境界と同じ検査。DB の CHECK が長さしか見ない列も、取り込みで同じ確かめを当てる） | 既存の書式の符号 |
 
 - 標準の形（NFR-037）：FHIR の QuestionnaireResponse（入力）と DocumentReference（画像）への変換は、後続のチケット（`fhir-interchange.md` に足す）。今は医療機関の書き出しの独自の形だけ。
 
@@ -732,7 +740,7 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
 
 番号は **HZ-601〜699 の新しい領域「問診の取り込みと患者の申告」** の、HZ-601 から振る（PR #904 で決め直した）。最初の版は「HZ-501〜599 の次の空き」としていたが、`hazards.md` の領域の表は HZ-501〜599 を「検査の指示・栄養指導の依頼・検査結果の取り込みと照合」に割り当てていて（HZ-501〜507・510〜514・520〜524 を使用）、`hazards.md` の「書き方」は百の位を1つの領域に割り当てる。問診は受付（HZ-101〜199）とも検査とも違う領域で、HZ-1xx は同時に進むチケット（#545 の HZ-157〜166、会計連携の HZ-129・130）が番号を取り合っている。2026-12-17 の時点で HZ-601〜699 は `docs/` のどこにも使われていない（`git grep "HZ-6[0-9][0-9]"` が何も返さない）ので、ここを問診に割り当てる。ほかの設計メモが「HZ-5xx に足す」と書いているのは、M3 の危険事象を仮にまとめた呼び名で、問診はそれに従わない。
 
-`hazards.md` への書き方の案（実装の PR で `analyst` が書く。この PR では `hazards.md` を直さない）：
+`hazards.md` への書き方の案（実装の PR で書く。この案のとおり、実装の PR #933 で HZ-601〜619 を下の表の上から振り、レビューで見つかった危険事象を HZ-620〜624 として足した。臨床安全の必須 M3）：
 
 - 領域の表に行を足す：「| HZ-601〜699 | 問診の取り込みと患者の申告（問診票の画像の添付、書き写し、確かめ、結び付けの取消・結び付け直し、別の患者の画像を移す、申告の表示） | REQ-102、REQ-204 の4、REQ-205（申告と台帳の分け）、NFR-036 の4、`questionnaire-intake.md`（#546）、ADR-0054 |」
 - 節「## 問診の取り込みと患者の申告（HZ-601〜699）」を、HZ-501〜599 の節の後に置き、下の表の行を上から HZ-601・602…と振る。
@@ -800,7 +808,7 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
 7. 問診を受付の時系列（REQ-302）に出すかは、時系列に触る次のチケットで決める。
 8. `wrong_patient` の画像を `awaiting_transfer` から後で `set_aside` にする操作（一覧が溜まったときの片付け）は、今は作らない。架空の流れで一覧が溜まって困るなら、追記だけの行を足す形で足す（取り除きの行は書き換えない）。時期：困ったと分かった時点のチケット。
 9. 実装・画面の PR で決めること（臨床安全のレビューの推奨。時期つき）：
-   1. 【実装の PR】確かめた後の入力の直しに理由を求める（推奨1）。確かめの行がある問診（今の結び付けに確かめがある）への入力では、理由（1〜200文字）を求め、入力の版に NULL を許す `correction_reason` の列で持つ（`CHECK` は「確かめがあるときは非NULL」を表をまたいで書けないので、アプリが受付のロックの下で確かめ、QI に「確かめの後の入力で理由なしは 400」を足す）。列は後から足せるので、実装の PR で足し、6.4 の5・5.4・7.2 を同じ PR で直す。
+   1. 【実装の PR】確かめた後の入力の直しに理由を求める（推奨1）。確かめの行がある問診（今の結び付けに確かめがある）への入力では、理由（1〜200文字）を求め、入力の版に NULL を許す `correction_reason` の列で持つ（`CHECK` は「確かめがあるときは非NULL」を表をまたいで書けないので、アプリが受付のロックの下で確かめ、QI に「確かめの後の入力で理由なしは 400」を足す）。列は後から足せるので、実装の PR で足し、6.4 の5・5.4・7.2 を同じ PR で直す。→ 実装の PR #933 で決めた：今の結び付けに確かめの行があれば理由を必須にし、なければ 400 `correction-reason-required`（何も書かない）。結び付け直した後は確かめがないので求めない。確かめの前でも送られれば残す。5.4・6.4 の5・7.2 を直した。試験は QI-08（`QI08_a_correction_reason_is_required_only_while_the_current_link_has_a_confirmation_and_not_after_relinking` と、確かめの後の直しの試験の理由なしの 400）・QI-21（確かめの後の入力は理由なしで 400 を確かめてから理由つきで送る）。最初の実装は受入テストと食い違うので任意にしていたが、臨床安全のレビュー M1 で必須にし、受入テスト（QI-08・QI-12・QI-21・QI-29・QI-19 の場面）を理由つきに直した。
    2. 【画面の節】確かめた後に変わった内容の見せ方（推奨2）。`changed-after-confirmation` のとき、確かめた時点の入力の版と今の版の差（とくに `allergies`・`current_medications` が「あり」から「なし」・未入力に変わった、画像を取り除いた・移した）を、確かめ直す職員と医師が見られるようにする。今の読み（7.2）は確かめた時点の入力の版の番号を返さないので、画面の節で差を出すと決めたら、`confirmation` に `confirmedEntryVersionNumber` を足す（確かめの `confirmed_through_change_number` 以下の最大の `entry_saved` の版から照会で決まり、表は変えない）か、履歴の口で読む。どちらにするかを画面の節で決め、API の表を同じ PR で直す（lessons の「後ろの節で API の項目を足すときは正本の節も直す」）。→ 17.6 と 17.14 で決めた（両方使う。7.2 の表を同じ PR で直した）。
    3. 【画面の節】書き写した職員と確かめた職員が同じときの見せ方（推奨3）。応答に入力の版の `enteredBy` と確かめの `confirmedBy` があるので、医師の面で「書き写した職員が確かめた」ことを見分けられるようにするかを画面の節で決める。同じ職員の確かめを拒むことはしない（REQ-102 の4は職員と日時を残すことを求め、小さな医療機関では1人で両方を行う）。→ 17.6 で決めた（止めずに「書き写しと同じ職員」の印で見せる。確認済みのあとの変更をした職員との比べも足した）。
    4. 【画面の節】処方を入れる面から申告が見えるか（推奨4。HZ-401 の「問診を読まずに処方すると見落とす」）。申告「アレルギー：あり」を、処方の面・帯2の近くで、記録と言葉で分けて**表示するだけ**にするか（判定の印は作らない。10節の範囲で医療機器プログラムの見通しは非該当側のまま）を画面の節で決め、HZ-401 に結び付ける。処方の面から読むなら、処方の面が開いている患者・受付の 7.2 の口を、開いている患者の切り替えの共通の仕組みで呼ぶ（Orders から Reception の表を読まない）。→ 17.9 で決めた（台帳の文と別の形で表示するだけ。「なし」は出さない）。
@@ -808,7 +816,7 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
    6. 【画面の節】QI-23・QI-24・QI-25 と 13節の、画面で確かめる部分（「未入力」と出す、診察の後の変更を示す、移す先・結び付け直す先の帯と画像の並び）の画面の試験を 12.1 に足す。→ V-QI-02（未入力）・V-QI-04（診察の後の変更）・V-QI-08（移す先・結び付け直す先）で決めた（13節の該当の行に結び付けた）。
 10. 記録を確定した後（診察終了の後）に問診が変わったことを、医師が画面を閉じた後に知らせる仕組み（受付一覧・医師の一覧の印、未読の印など）は今は作らない。画面の節で、受付一覧に `changeTiming` を出すかを決め、出すなら一覧の口に項目を足す（API の項目の追加で、表は変えない）。時期：画面の節。→ 17.8 と 17.16 で決めた（未読の印は作らない。受付一覧に問診の状態・`changeTiming` は出さず、一覧の口に項目を足さない。17.16 の後続の提案 (a)）。
 11. 【画面の節】画像の表示の方式と CSP（PR #900 のセキュリティのレビュー R2）：`fetch` で取った画像を `blob:` の URL で出すなら、全体の CSP に `img-src 'self' blob:` を足す（`data:` は許さない）などのセキュリティの見出しの変更が要る（14節）。画面の節で方式を決め、見出しの変更を明記してセキュリティのレビューにかける。→ 17.10 と 17.14 の4で決めた（`blob:` で出し、`img-src 'self' blob:` を足す）。
-12. 【実装の PR。移行を書く前に決める】`changeTiming` の比べ方（PR #900 のコードのレビュー R1）：`questionnaire_change.changed_at` と `encounter_status_change.changed_at` がどちらもトランザクションを始めた時刻（`now()`）だと、問診の書き込みが先に始まり、受付のロックを待つ間に診察の開始・記録の確定が先にコミットしたとき、診察の後の変更が `none` と判定される（印が出ない、危ない側の誤り。60秒ごとの読み直しで中身は出る）。案は2つ：(a) 問診の変更の行に、受付のロックを取った後の `clock_timestamp()` を持つ（ロックを取った後の時刻は、先にコミットした遷移の時刻より必ず後になる。逆の順では、診察の前の変更が「診察の後」と出うるが、安全な側の誤り）。(b) ロックを取った後に読んだ受付の遷移の順番（遷移の行の番号か状態）を変更の行に写し、時刻でなく順番で比べる。設計担当の勧めは (a)（列を足さず、比べ方が 5.7 のまま）。どちらにするかと、QI-24 に「同時に書いたとき」の試験を足せるかを、受入テストの担当と実装の PR で決め、5.2・5.7 を同じ PR で直す。
+12. 【実装の PR。移行を書く前に決める】`changeTiming` の比べ方（PR #900 のコードのレビュー R1）：`questionnaire_change.changed_at` と `encounter_status_change.changed_at` がどちらもトランザクションを始めた時刻（`now()`）だと、問診の書き込みが先に始まり、受付のロックを待つ間に診察の開始・記録の確定が先にコミットしたとき、診察の後の変更が `none` と判定される（印が出ない、危ない側の誤り。60秒ごとの読み直しで中身は出る）。案は2つ：(a) 問診の変更の行に、受付のロックを取った後の `clock_timestamp()` を持つ（ロックを取った後の時刻は、先にコミットした遷移の時刻より必ず後になる。逆の順では、診察の前の変更が「診察の後」と出うるが、安全な側の誤り）。(b) ロックを取った後に読んだ受付の遷移の順番（遷移の行の番号か状態）を変更の行に写し、時刻でなく順番で比べる。設計担当の勧めは (a)（列を足さず、比べ方が 5.7 のまま）。どちらにするかと、QI-24 に「同時に書いたとき」の試験を足せるかを、受入テストの担当と実装の PR で決め、5.2・5.7 を同じ PR で直す。→ 実装の PR #933 で (a) を選んだ（`questionnaire_change.changed_at` に、受付と問診の状態の行をロックした後の `clock_timestamp()` を入れる。5.2・5.7 を直した）。**同時に書いたときの試験は、このPRでは置いていない**（`clock_timestamp()` を `now()` に戻しても落ちる試験がない）。置くなら、管理用の接続で受付の行をロックした間に入力を送り（`pg_stat_activity` で待ちを確かめる）、診察の開始の遷移を入れてコミットした後に `changeTiming` が `after-examination-started` になることを確かめる形（PR #933 のコードレビュー R5）。関連する次の変更（同じチケットの画面の PR で、60秒ごとの読み直しを使い始める前）で足す。それまでの残る危険は `hazards.md` の HZ-611 の「まだ確かめていないこと」に書いた。
 13. 【本番前】結び付いていない問診（7.5）・移す先を待つ画像（7.6）の閲覧の記録は患者IDを持たないので、「患者 X の情報を誰が見たか」の監査の検索に出ない（PR #900 のセキュリティのレビュー R8）。7.5 は取消の行から元の患者を辿れるが、7.6 の画像は、取り除きの行から元の問診・結び付けを辿る形でしか誰のものかが分からない（移した後は移す先の患者）。監査の検索で取消の行・取り除きの行から辿る扱いを、本番の監査の運用を決めるときに決める。`before-production` の Issue にする（PM）。残る危険として 13節にも書いた。
 
 ## 17. 画面（`ux-designer`。#546 の画面の設計。実装は #539・#545 の後）
@@ -878,7 +886,7 @@ Patients・Records は変えない。Reception は Patients の書き込みの�
 - 面の先頭の1文：「書き写した申告です。アレルギー・服薬の記録は変わりません。紙に書かれていない項目は、選ばずに未入力のままにします。」（置く理由：REQ-102 の5の分離と、紙が空欄のときの扱いは、画面の形から分からない。UW-5-1。80字を少し超えるので実装で縮めてよい）。「申告」と「記録」を言葉で分ける。「記録と違う」の印は付けない（10節）。
 - 未入力かどうかは、読みの応答の `unansweredStandardKinds` で決める。画面が答えの一覧から推し量らない（14節。QI-23）。医療機関に標準の項目がない種類も、読み・窓・医師の面で「未入力」と出す。
 - 保存：［書き写しを保存する］（操作の帯の左。主な操作）。入力欄で Enter を押すと働く（UI-7-5）が、日本語の変換の確定の Enter では働かず（UI-7-8）、複数行の欄では改行する。保存する前の入力は「保存していない入力があります。」と操作の帯に出し続ける（UI-4-7）。完了の知らせは次の操作まで残す。
-- 確認済みの問診を直すときは、直す理由の欄が現れ（必須、200字まで）、空のあいだ［書き写しを保存する］は押せず、理由を欄の近くに文字で出す（UI-5-7。`qi-states.html` の6）。実装の PR で `correction_reason` を足す（16節の9の1）まで、欄は出さない（理由を送れないため）。
+- 確認済みの問診を直すときは、直す理由の欄が現れ（必須、200字まで）、空のあいだ［書き写しを保存する］は押せず、理由を欄の近くに文字で出す（UI-5-7。`qi-states.html` の6）。`correction_reason` は実装の PR #933 で足し、確認済みの問診への理由なしの入力は 400 `correction-reason-required` になる（16節の9の1・6.4 の5）ので、画面はこの欄を作る。
 - 保存していない書き写しがあるあいだは、［確認済みにする］を押せなくする（保存した内容と画面の内容が違うまま確かめると、確かめていない内容を確かめた記録になる）。理由は操作の帯に「書き写しを保存すると押せます。」と出す。
 - 保存していない入力は、ロック・セッションの失効で画面を作り直すと失われる（問診の書き写しは、サーバーに下書きを持たない。予診と同じ。`preinterview.md` 3.5）。UI-6-3 の例外として扱う（17.16 の未決 Q3）。
 
@@ -1033,7 +1041,7 @@ QI-20 は「医事職員が P4 の受付に問診票と結果票の画像を添�
 2. 履歴（7.2）の応答に、`changes`（変更ごとの `changeNumber`・表示用の `kind`・`at`・`by`）、`confirmations`（確かめごとの `confirmedThroughChangeNumber`・`confirmedAt`・`confirmedBy`・`confirmedProfession`。変更の番号を持たないので変更と別の並び）、入力の版の答えの全体・`freeText`・その版の `unansweredStandardKinds` を足す（確かめた時点と今を並べるため。「未入力」を画面が推し量らない。HZ-401）。表示用の `kind` の `image_transferred` は DB の種類でなく、サーバーが導く（5.7）。履歴は人の操作でだけ読む（6.9）。
 3. 職員の項目（`linkedBy`・`enteredBy`・`attachedBy`・`confirmedBy`・`confirmedEntryEnteredBy`、履歴の `by`・`confirmations` の `confirmedBy`）は `{staffId, displayName}`。画面が比べるのは `staffId` の一致だけ（17.6）。
 4. 画像を `fetch` → `Blob` → `blob:` の URL で `<img>` に出す（17.10）ので、全体の CSP に `img-src 'self' blob:` を足す（`data:` は許さない。14節）。セキュリティのレビューにかける（16節の11）。
-5. 確認済みの問診を直すときの理由（`correction_reason`。16節の9の1）は実装の PR。画面の理由の欄は、それが入ってから出す（17.5）。
+5. 確認済みの問診を直すときの理由（`correction_reason`。16節の9の1）は実装の PR #933 で足し、今の結び付けに確かめがある問診への理由なしの入力は 400 `correction-reason-required` にした（6.4 の5）。画面は理由の欄を作る（17.5）。
 6. 一覧の口（受付一覧の応答）に問診の状態は足さない（17.16 の未決）。
 7. 試験の行：上の1〜3の項目のサーバー側の受入テストは 12.1 の QI-29（受入テストの PR #902 へ申し送る。PR #904 のコードのレビュー M3）。
 

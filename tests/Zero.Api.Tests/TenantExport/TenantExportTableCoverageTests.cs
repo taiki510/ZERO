@@ -92,7 +92,13 @@ public sealed class TenantExportTableCoverageTests : TenantExportTestBase
         // (2) 書き出すと振り分けた表の項目の種類が、目録の files にある。目録の files の項目の種類は、どれも一覧が受け持つ
         var written = manifest["files"]!.AsArray().Select(f => (string)f!["itemType"]!).ToHashSet(StringComparer.Ordinal);
         var claimed = Tables.Values.Where(d => d.Kind == Kind.Exported).Select(d => d.Detail).ToHashSet(StringComparer.Ordinal);
-        var notWritten = Tables.Where(e => e.Value.Kind == Kind.Exported && !written.Contains(e.Value.Detail)).Select(e => $"{e.Key}（{e.Value.Detail}）").ToList();
+        // 1件1ファイルのバイト列の種類（#546 の画像）は、目録の files に1件ごとの行を持つので、親の行が0件の書き出しには行がない。
+        // 親の行が1件以上あるときだけ、files にあることを求める（親の行があるのにバイト列の行がなければ、ここで落ちる）。
+        var parentCount = manifest["files"]!.AsArray().ToDictionary(f => (string)f!["itemType"]!, f => (long)f!["count"]!, StringComparer.Ordinal);
+        bool BlobWithoutParentRows(string itemType) =>
+            BlobItemTypes.TryGetValue(itemType, out var parent) && parentCount.TryGetValue(parent, out var count) && count == 0;
+        var notWritten = Tables.Where(e => e.Value.Kind == Kind.Exported && !written.Contains(e.Value.Detail) && !BlobWithoutParentRows(e.Value.Detail))
+            .Select(e => $"{e.Key}（{e.Value.Detail}）").ToList();
         Assert.True(notWritten.Count == 0, $"「書き出す」と振り分けた表が、書き出しの目録の files にない：{string.Join("、", notWritten)}");
         var unclaimed = written.Where(t => !claimed.Contains(t) && !ItemTypesWithoutTable.Contains(t)).Order(StringComparer.Ordinal).ToList();
         Assert.True(unclaimed.Count == 0, $"書き出しの目録の files にあるのに、一覧のどの表も受け持たない項目の種類：{string.Join("、", unclaimed)}");

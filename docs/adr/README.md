@@ -15,8 +15,8 @@
 | [0007](0007-clinical-support-layer-and-samd-boundary.md) | 診療支援層の二段の接続と、医療機器に当たりうる機能の分離 | 採用 | Notion 04・06・09 |
 | [0008](0008-ai-agent-development-organization.md) | AIエージェントの組織による開発と決裁権限 | 採用 | 2026-12-01 オーナー決定 |
 | [0009](0009-development-environment-and-ci.md) | 開発環境と自動検査の基本構成 | 採用 | M0で決定 |
-| [0010](0010-windows-linux-vm-host.md) | 開発とCIの実行基盤を、Windows端末上のLinux仮想マシンに置く | 採用（PMの起動の仕方は ADR-0011 で、PM と担当の置き場所はクラウドで動かしている間は ADR-0046 で置き換え） | 2026-12-01 オーナー決定（ADR-0008 の実行場所を置き換え） |
-| [0011](0011-continuous-pm-with-usage-guard.md) | PMの定例サイクルを、使用量を見張りながら続けて回す | 採用 | 2026-12-01 オーナー指示（ADR-0010 の1日3回の起動を置き換え）。PM の周の起こし方は、クラウドで動かしている間は ADR-0046 で置き換え |
+| [0010](0010-windows-linux-vm-host.md) | 開発とCIの実行基盤を、Windows端末上のLinux仮想マシンに置く | 採用（PMの起動の仕方は ADR-0011 で、PM と担当のうち Claude Code を動かす場所は ADR-0049 で置き換え。旧クラウド方式の ADR-0046 は停止） | 2026-12-01 オーナー決定（ADR-0008 の実行場所を置き換え） |
+| [0011](0011-continuous-pm-with-usage-guard.md) | PMの定例サイクルを、使用量を見張りながら続けて回す | 採用 | 2026-12-01 オーナー指示（ADR-0010 の1日3回の起動を置き換え）。PM の周の起こし方は ADR-0011 のとおり（作業 VM の `zero-pm-loop`）。Claude Code の実行先と、実行先ごとの使用量の選び方は ADR-0049 で足した（旧クラウド方式の ADR-0046 は停止） |
 | [0012](0012-audit-transaction-and-hash-chain.md) | 監査ログと業務の書き込みのトランザクション、閲覧の記録の扱い、ハッシュ値の連鎖の共通方式 | 提案 | #80（T-03）、#56（OQ-01）の仮の方針 A |
 | [0013](0013-database-roles.md) | DBの利用者を、テーブルの所有者（スキーマ移行用）とアプリの実行用に分ける | 採用 | M2 で決定（#79） |
 | [0014](0014-tenant-settings-store.md) | 医療機関ごとの設定は、定義を持つモジュールと値を預かる設定モジュールに分ける | 提案 | #81（設計メモ `docs/specs/tenant-settings.md`） |
@@ -51,10 +51,10 @@
 | [0043](0043-preinterview-placement-units-and-pre-examined-state.md) | 予診を Records に置き、測定の項目は単位と桁を変えない行で持ち、範囲の外の確かめを測定値の行に残し、受付の状態「予診済み」を足す | 提案 | #531（設計メモ `docs/specs/preinterview.md`） |
 | [0044](0044-care-support-data-as-tenant-export-section.md) | 診療支援層の保存先を、医療機関の書き出しの部分の1つとして書き出す | 提案 | #560（設計メモ `docs/specs/tenant-export.md` 17節） |
 | [0045](0045-lab-results-in-orders-and-untrusted-file-reading.md) | 検査結果を Orders に置き、外から来る結果のファイルは依存のない部品で全部を読んでから1つのトランザクションで入れる。今の形式は別のプロセスに隔離せず、隔離する時点の条件を決める | 提案 | #533（設計メモ `docs/specs/lab-results-import.md`） |
-| [0046](0046-cloud-pm-with-vm-waker-and-duty-rotation.md) | クラウドセッションを仮想マシンの起こし役と当番の記録で運転する | 旧方式・停止 | #674・#687・#689・#691 |
+| [0046](0046-cloud-pm-with-vm-waker-and-duty-rotation.md) | クラウドセッションを仮想マシンの起こし役と当番の記録で運転する | 旧方式・停止（ローカル移行は ADR-0049） | #674・#687・#689・#691 |
 | [0047](0047-ui-design-first-rules-and-periodic-walkthrough.md) | 画面は、画面の設計を先に決め、決まりに照らして確かめ、定期の通し点検で見直す | 採用 | 2026-12-12 オーナー判断（#659 の計画の採用）。#663。ADR-0026 の決定3の画面の部分を置き換え、ADR-0019 の画面設計担当の範囲を広げる |
 | [0048](0048-disease-cancellation.md) | 病名の取消を追記だけの表に持ち、医師なら誰でも、取消の受付を除くどの受付からも取消せる。送った病名がすべて取消された受付も中途データを削除して閉じられる。看護師・管理栄養士は別の操作と別の口で今の病名だけを読む | 提案 | #470（設計メモ `docs/specs/diseases.md` 15節。ADR-0041 の決定3を病名に広げる） |
-| [0049](0049-local-claude-runtime-and-workspace.md) | ローカルの Claude Code の実行環境を、作業・CI の VM から分ける | 移行準備中 | 2026-12-15 オーナー判断 |
+| [0049](0049-local-claude-runtime-and-workspace.md) | ローカルの Claude Code の実行環境を、作業・CI の VM から分ける | 採用（移行済み） | 2026-12-15 オーナー判断 |
 | [0050](0050-lab-result-review-and-corrections.md) | 検査結果の確認は、結び付けを指す確認の行と、医師が見た値の版を指す項目の行で持つ。検査会社の訂正は値の版として受け、報告の識別が変わる訂正は拒んで報告に印を付ける。確認は医師なら誰でもでき、確認する医師によらない全部の未確認の一覧を置く | 提案 | #534（設計メモ `docs/specs/lab-results-review.md`。ADR-0045 の決定3・4を形にする） |
 | [0051](0051-next-visit-guide-placement-and-unbooked-rule.md) | 次回の目安を Orders に下書きなしの追記だけの版で置き、「目安はあるが予約がない」を患者ごとの最新の目安と予約の日で判定する。一覧は Orders が Reception の読みで組み、目安から予約を取るときは結び付けを保存せずに照らす | 提案 | #539（設計メモ `docs/specs/next-visit-guide.md`） |
 | [0052](0052-record-quotations-as-rows-with-source-and-snapshot.md) | O欄への引用は、文に写さず、記録の下書き・版に「引用の行」（出所の参照とサーバーが作る値の写し）として持つ。保存で新しい引用、確定ですべての引用を、記録の患者の今の値かで照らし、引用の後の訂正・取消は読むときの状態で示す | 提案 | #535（設計メモ `docs/specs/record-quotations.md`） |

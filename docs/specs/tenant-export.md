@@ -334,6 +334,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 
 - `format` と `formatVersion` で形を決める。`producer` は記録のためで、取り込みの可否の判断には使わない（判断は `formatVersion` だけ）。
 - `files` の `sha256` は、ファイルのバイト列の SHA-256。取り込みは、書き込む前に全ファイルの件数とハッシュ値を確かめる。これは運ぶ途中の壊れを見つけるためで、改ざんを防ぐ署名ではない（12節の4）。
+- バイト列の項目の種類（版24から。#546 の問診票の画像 `reception.questionnaire_image_content`。24節）は、1件1ファイルで、`files` に1件ごとに1行を置く。`path` は `<フォルダ>/<ID>`（ID は小文字の GUID）、`count` はバイト数、`sha256` はそのファイルの SHA-256。NDJSON の種類と違い、0件ならファイルも行もない。取り込みは、目録にないファイル・目録の行にないファイル・同じ ID の2行を拒み、読むときに大きさと SHA-256 をもう一度確かめる（`file.hash_mismatch`）。
 - `tenant` は1つだけ。2つ以上の医療機関を書く場所がない。
 
 ### 5.3 項目の種類
@@ -400,7 +401,8 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版21（#545。実装の時点の main の版20（#910 の医療機関の届け出た情報の版）の次。設計メモでは版19としていたが、#539 が版19、#910 が版20を先に使った）：受付の遷移（`reception/encounter_status_change.ndjson`）に手での戻しの二重送信の鍵 `requestId`（`manual_revert` の行だけ。ほかは null）を足し、受付の設定の変更の記録の項目の種類 `reception.setting_change`（`reception/setting_change.ndjson`）を足した。読める版は `[1, …, 21]`。版20以下の書き出しには設定のファイルがなく0件として読み、遷移の行は `requestId` なしで読む。版20以下を名乗りながら設定のファイルや `requestId` を持つ書き出しは、知らない項目の種類・項目として拒む。取り込みは手での戻しの行を業務の道と同じに確かめ（理由・`requestId`・職員ごとの重なり・戻した日・戻せる組・戻す先・時点の権限）、`examination_finished` からの戻しは BillingLink の取り込みが会計連携の行との前後を確かめる（`billing_link.revert_blocked_by_billing`）。中身は `reception-list-remaining.md` 10節。
 - 版22（#538。はじめ main の版20の次の版21で作ったが、#545 が先に版21を使ったので、その次）：栄養指導の記録（`records/clinical_record.ndjson` の `nutritionRequestId`・`nutritionRequestedBy`、`records/record_draft.ndjson`・`records/record_version.ndjson` の `guidanceMinutes`・`guidanceForm`、`records/nutrition_record_read.ndjson`・`records/nutrition_record_void_ack.ndjson`・`orders/nutrition_request_cancellation_ack.ndjson`）を足した。読める版は `[1, …, 22]`。版21以下の書き出しには栄養指導の記録がなく、知らせは出さない。版21以下を名乗りながらこれらのファイル・項目を持つ書き出しは、知らない項目の種類・項目として拒む。中身と取り込みの確かめは 23節。
 - 版23（#911。`prescription-slips.md` 13節）：処方の行（`orders/prescription_line.ndjson`）に投与総量の `totalAmount`（量と同じ小数点以下4桁の10進の文字列）・`totalUnit`・`totalUnitDecimals` を足した（投与総量のない行は3つとも null）。読める版は `[1, …, 23]`。版22以下の書き出しは投与総量なしとして取り込む（その時代の注射の確定版も、投与総量のない古い処方としてそのまま入る。確定版の `complete` の照合は、投与総量だけが欠けて揃わない中身に限って緩める）。版22以下を名乗りながらこれらの項目を持つ書き出しは、知らない項目として拒む。取り込みは API と同じ確かめをかける：数と単位は揃っているか、すべてないか（`orders.line_total_incomplete`）、単位は行の版のその薬の投与総量の単位で桁もマスタのとおり（`orders.line_total_unit_not_allowed`）、値は桁に収まる正の数（`orders.line_total_decimals`）。マスタの表 `orders.drug_total_unit` は書き出さず、取り込み先でマスタの目録から読み込む。
-- 版24（#543。はじめ版23で作ったが、#911 が先に版23を使ったので、その次）：会計連携の送った検査・栄養指導の明細（`billing_link/submission_lab_item.ndjson`・`submission_nutrition_item.ndjson`）、送信の `labItemCount`・`nutritionItemCount`、「直した」の記録の `labOrderVersions`・`nutritionRecordVersions`。読める版は `[1, …, 24]`。版23以下の書き出しは、明細を0件、件数・写しを NULL として読む。版23以下を名乗りながらこれらを持つ書き出しは拒む。中身と取り込みの確かめは 24節。
+- 版24（#546。実装の時点の main の版23（#911）の次。はじめ版22で作ったが、#538 が版22、#911 が版23を先に使ったので、その次）：問診の11の項目の種類（`reception/questionnaire*.ndjson`）と、問診票の画像のバイト列の種類 `reception.questionnaire_image_content`（`reception/questionnaire_image_content/<画像ID>`。1枚1ファイル。5.2 のバイト列の行）を足した。読める版は `[1, …, 24]`。版23以下の書き出しには問診のファイルがなく0件として読む。版23以下を名乗りながら問診のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 24節。
+- 版25（#543。はじめ版23で作ったが、#911 が版23、#546 が版24を先に使ったので、その次）：会計連携の送った検査・栄養指導の明細（`billing_link/submission_lab_item.ndjson`・`submission_nutrition_item.ndjson`）、送信の `labItemCount`・`nutritionItemCount`、「直した」の記録の `labOrderVersions`・`nutritionRecordVersions`。読める版は `[1, …, 25]`。版24以下の書き出しは、明細を0件、件数・写しを NULL として読む。版24以下を名乗りながらこれらを持つ書き出しは拒む。中身と取り込みの確かめは 25節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -728,8 +730,8 @@ Orders を範囲に足したら（#447）、取り込み先でも送った版が
 | `billing_link.submission_attempt`・`billing_link.submission_attempt_result` | 書き出す | 試行と結果。結果のない試行も書き出す（14.2 の3） |
 | `billing_link.submission_drug_item`・`billing_link.submission_drug_item_timing` | 書き出す | 送った中途データの明細の写し |
 | `billing_link.submission_disease_item` | 書き出す（形の版6。#467） | 送った中途データの病名の明細の写し（BL-4b） |
-| `billing_link.submission_lab_item` | 書き出す（形の版24。#543） | 送った中途データの当日の検査の明細の写し（`billing-medical-data.md` 12.4） |
-| `billing_link.submission_nutrition_item` | 書き出す（形の版24。#543） | 送った中途データの栄養指導の明細の写し（実施の事実だけ。12.4） |
+| `billing_link.submission_lab_item` | 書き出す（形の版25。#543） | 送った中途データの当日の検査の明細の写し（`billing-medical-data.md` 12.4） |
+| `billing_link.submission_nutrition_item` | 書き出す（形の版25。#543） | 送った中途データの栄養指導の明細の写し（実施の事実だけ。12.4） |
 | `billing_link.visit_link` | 書き出す | 受付の結び付け |
 | `billing_link.awaiting_billing_mark` | 書き出す | 「会計待ち」の印の試み（`receipt_system`） |
 | `billing_link.manual_resolution` | 書き出す。`seq` は取り込み先で振り直す | `seq` は DB 全体で1つの連番（`GENERATED BY DEFAULT AS IDENTITY`）。`access.staff_role_change.id` と同じ理由（3.1節、#384）で、書き出しの値は並びの順を決めるのにだけ使い、その順に入れて取り込み先の連番で振り直す（行を指す参照は `id` だけで、`seq` を指す表はない）。範囲（1〜2^53−1）と重なりは同じく確かめる（`value.out_of_range`・`value.duplicate`） |
@@ -2159,10 +2161,54 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 **古い版**：版21以下の書き出しには栄養指導の記録がない（種類がなかった）ので、知らせは出さない。版21以下を名乗りながら新しいファイルを持つ書き出しは、知らない項目の種類として拒む（20.6 と同じ）。
 
 **試験**：往復の目録と項目（`TenantExportRoundTripTests`）、表の振り分け（`TenantExportTableCoverageTests`）。往復と、細工した書き出しを拒む試験（`nutrition-records.md` 11.1 の NG-14）は `Issue538NutritionRecordExportTests`（テスト担当が書いた。依頼の受付の診療日の規則 `orders.nutrition_record_before_request` の細工はまだない）。記録の作成と受け付けが同時に送られても、作った記録がこの規則に反しないことは `Issue538NutritionReviewFixTests`。
+## 24. 問診を範囲に足す（#546。`questionnaire-intake.md` 11節）
 
-## 24. 会計連携の送った検査・栄養指導の明細を範囲に足す（#543。`billing-medical-data.md` 12.10）
+問診の取り込みと確認（M3-17）の Reception の13表のうち、`questionnaire_state` を除く12表を範囲に入れた。`questionnaire_state`（今の変更の番号）は書き出さず、取り込み先で問診ごとの変更の最大の番号から作り直す（`appointment_state` と同じ）。
 
-形の版24（はじめ版23で作ったが、#911 が先に版23を使ったので、その次）。範囲に足したもの：`billing_link/submission_lab_item.ndjson`・`billing_link/submission_nutrition_item.ndjson`（項目は表の列の lowerCamelCase）、`billing_link/submission.ndjson` の `labItemCount`・`nutritionItemCount`、`billing_link/manual_resolution.ndjson` の `labOrderVersions`・`nutritionRecordVersions`。#543 より前に送った中途データの行は、件数を NULL のまま書き出し、NULL のまま取り込む（件数の必須は NOT VALID の CHECK に入れないので、`billing_link.legacy_submission_present` に当たらない）。
+**項目の種類**（形の版24。項目の名前は列の名前の lowerCamelCase。`tenant_id` は書かない。ハッシュ値は小文字の16進）：
+
+| 項目の種類 | ファイル | 項目 |
+| --- | --- | --- |
+| `reception.questionnaire_item` | `reception/questionnaire_item.ndjson` | `id`・`code`・`kind`・`standardKind`・`name`・`displayOrder`・`active`・`revision` |
+| `reception.questionnaire_item_change` | `reception/questionnaire_item_change.ndjson` | `id`・`itemId`・`kind`・`name`・`displayOrder`・`active`・`revision`・`changedBy`・`changedAt` |
+| `reception.questionnaire` | `reception/questionnaire.ndjson` | `id`・`createdBy`・`createdAt`・`createRequestId` |
+| `reception.questionnaire_change` | `reception/questionnaire_change.ndjson` | `questionnaireId`・`changeNumber`・`previousChangeNumber`・`kind`・`changedBy`・`changedAt` |
+| `reception.questionnaire_link` | `reception/questionnaire_link.ndjson` | `id`・`questionnaireId`・`linkNumber`・`changeNumber`・`encounterId`・`patientId`・`linkedBy`・`linkedAt`・`requestId` |
+| `reception.questionnaire_unlink` | `reception/questionnaire_unlink.ndjson` | `id`・`linkId`・`questionnaireId`・`encounterId`・`patientId`・`changeNumber`・`reason`・`disposition`・`unlinkedBy`・`unlinkedAt`・`requestId` |
+| `reception.questionnaire_entry_version` | `reception/questionnaire_entry_version.ndjson` | `id`・`questionnaireId`・`versionNumber`・`previousVersionNumber`・`changeNumber`・`freeText`・`correctionReason`・`enteredBy`・`enteredAt`・`requestId` |
+| `reception.questionnaire_answer` | `reception/questionnaire_answer.ndjson` | `id`・`entryVersionId`・`itemId`・`itemKind`・`itemName`・`presence`・`text` |
+| `reception.questionnaire_image` | `reception/questionnaire_image.ndjson` | `id`・`questionnaireId`・`changeNumber`・`kind`・`mediaType`・`byteSize`・`width`・`height`・`orientation`・`sha256`・`originalSha256`・`transferredFromImageId`・`transferredFromReason`・`attachedBy`・`attachedAt`・`requestId` |
+| `reception.questionnaire_image_removal` | `reception/questionnaire_image_removal.ndjson` | `id`・`imageId`・`questionnaireId`・`imageSha256`・`changeNumber`・`reasonKind`・`reason`・`disposition`・`removedBy`・`removedAt`・`requestId` |
+| `reception.questionnaire_confirmation` | `reception/questionnaire_confirmation.ndjson` | `id`・`questionnaireId`・`linkId`・`encounterId`・`patientId`・`confirmedThroughChangeNumber`・`confirmedProfession`・`confirmedBy`・`confirmedAt`・`requestId` |
+| `reception.questionnaire_image_content`（バイト列。5.2） | `reception/questionnaire_image_content/<画像ID>` | 画像のバイト列そのもの（位置情報などを落とした後のもの）。目録に1枚ごとに大きさと SHA-256。書き出しは1枚ずつ流す |
+
+`correctionReason`（入力を直した理由。今の結び付けに確かめがある問診への入力では API が必須にする。確かめの前は任意）は、実装の PR で `questionnaire_entry_version` に足した列（`questionnaire-intake.md` 5.4・6.4 の5・16節の9の1）。取り込みでは書式（`value.invalid`）だけを確かめ、「確かめの後の版に理由がある」ことは確かめない（表をまたぐ API の規則。取り違え・記録の改ざんの経路でなく、理由が欠けた版を足す書き出しは、版の作成者・時刻とともにそのまま入る）。
+
+**取り込みで確かめること**（`questionnaire-intake.md` 11節の表のとおり。どれかに反したら全体を取り消す。拒む理由には、ファイル・行の番号・項目・規則の符号だけを出し、値は出さない）：
+
+| 確かめること | 規則の符号 |
+| --- | --- |
+| 項目の名前・答えの文字・自由記述・直した理由・取消の理由・取り除きの理由の長さと制御文字（API の境界と同じ検査） | `value.invalid` |
+| 変更の番号が問診ごとに1から飛びなく続き、中身の行（結び付け・取消・入力の版・画像・取り除き）がちょうど1つずつ、種類が合う | `reception.questionnaire_change_chain_broken` |
+| 結び付けの受付が書き出しの中にあり、**結び付けの患者が受付の患者と同じ**（HZ-601・HZ-619 の取り違えの経路。DB の複合の外部キー `fk_questionnaire_link_encounter` でも止まるが、20節の決まりのとおり、何かを書く前に行の番号つきの規則の符号で拒む。最初の実装は外部キーに任せ、この行を置いていなかった。PR #933 のコードレビュー M1） | `reference.missing`・`reference.patient_mismatch` |
+| 取消・確かめの `linkId` が同じ問診の結び付けを指し、`encounterId`・`patientId` が指す結び付けと同じ（DB の複合の外部キーでも止まる） | `reference.missing`・`reference.patient_mismatch` |
+| 確かめが、取り消していない結び付けの後の番号を指し、問診の最後の変更の番号以下（問診の変更の範囲の中）にある | `reception.questionnaire_confirmation_invalid` |
+| 画像の行ごとにファイルがあり、大きさが1〜5 MiB、行の `byteSize`・`sha256` と同じ。行のないファイルがない | `reception.questionnaire_image_mismatch` |
+| ファイルに `Zero.ImageFiles` を当てて拒否にならず、出力が入力と同じで、形式・幅・高さ・向きが行と同じ | `reception.questionnaire_image_not_sanitized` |
+| 移した画像が `wrong_patient` で取り除いた画像を指し、ハッシュ値・形式・画素・向き・バイト列が元と同じ | `reception.questionnaire_image_transfer_invalid` |
+| 書いた職員が書き出しの中にいて、その時点で `questionnaire.import` を持つ（項目の変更は `settings.update`） | `reference.missing`・`role.not_held_at_time` |
+| `confirmedProfession` が確かめた時点の職種から決まる値（看護師 → 医事職員 → 医師の順） | `reception.questionnaire_profession_mismatch` |
+| 入れた後、1つの受付に生きている問診が2つない。取り消した受付に生きている問診がない | `reception.questionnaire_duplicate_live`・`reception.questionnaire_on_cancelled_encounter` |
+
+入れる順：項目 → 項目の変更 → 問診 → 変更の番号 → 作り直す今の番号 → 問診ごとに変更の番号の順で中身の行（移した画像は元の画像の取り除きの後、確かめはその結び付けの取消の前）。DB のトリガー（結び付けの番号の続き方・取消の順・確かめの範囲）・外部キー・一意も取り込みで働く。
+
+**古い版**：版23以下の書き出しには問診のファイルがなく、0件として読む。版23以下を名乗りながら問診のファイルを持つ書き出しは、知らない項目の種類として拒む。
+
+**試験**：受入テストの QI-19（テスト担当。細工ごとに拒んだ規則の符号を照らす。結び付けの患者を同じ医療機関の別の患者に書き換えた q-c は `reference.patient_mismatch` だけを期待し、アプリの確かめを外すと外部キーの拒否になって落ちる。PR #933）と、実装者の往復の試験 `Issue546QuestionnaireExportImplementationTests`（画像・確かめ・直した理由・取り除きと移し・結び付けの取消を往復させ、12表の行と画像のバイト列が同じ。画像のファイルを1バイト変えると丸ごと拒む）。目録の振り分けは `TenantExportTableCoverageTests`（バイト列の種類は、親の画像の行が0件のときだけファイルがなくてよい）、形の版は `Issue345FormatVersionTests`（`MakeVersion23`）。
+
+## 25. 会計連携の送った検査・栄養指導の明細を範囲に足す（#543。`billing-medical-data.md` 12.10）
+
+形の版25（はじめ版23で作ったが、#911 が版23、#546 が版24を先に使ったので、その次）。範囲に足したもの：`billing_link/submission_lab_item.ndjson`・`billing_link/submission_nutrition_item.ndjson`（項目は表の列の lowerCamelCase）、`billing_link/submission.ndjson` の `labItemCount`・`nutritionItemCount`、`billing_link/manual_resolution.ndjson` の `labOrderVersions`・`nutritionRecordVersions`。#543 より前に送った中途データの行は、件数を NULL のまま書き出し、NULL のまま取り込む（件数の必須は NOT VALID の CHECK に入れないので、`billing_link.legacy_submission_present` に当たらない）。
 
 取り込みで確かめること（規則の符号。確かめるのは BillingLink で、指示の版は Orders の口 `IPortableLabOrderCheck`、記録の版は Records の口 `IPortableRecordVersionCheck` で、いまの医療機関の中だけを引く）：
 
@@ -2178,6 +2224,6 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 取り込みに時刻の前後の規則は足さない（送信の時刻と指示・記録の確定の時刻を比べない）。
 
-**古い版**：版23以下の書き出しには明細のファイルも件数・写しの項目もなく、明細を0件、件数・写しを NULL（#543 より前の行）として読む。版23以下を名乗りながら新しいファイル・項目を持つ書き出しは拒む。
+**古い版**：版24以下の書き出しには明細のファイルも件数・写しの項目もなく、明細を0件、件数・写しを NULL（#543 より前の行）として読む。版24以下を名乗りながら新しいファイル・項目を持つ書き出しは拒む。
 
-**試験**：往復と細工の18通り（`Issue543ExportTests`。テスト担当が書いた）、往復の目録と項目（`BillingLinkExportCatalog`）、版を下げる補助 `Issue345FormatVersionTests.MakeVersion22`。会計連携の全部の表に行がある場面での往復（`Issue433BillingLinkExportTests` の往復の試験。場面の受理した受付に当日の検査の指示と栄養指導の記録を置き、2つの明細と「直した」の写しの行を持たせる。版を下げる試験の場面には置かない）。
+**試験**：往復と細工の18通り（`Issue543ExportTests`。テスト担当が書いた）、往復の目録と項目（`BillingLinkExportCatalog`）、版を下げる補助 `Issue345FormatVersionTests.MakeVersion24`。会計連携の全部の表に行がある場面での往復（`Issue433BillingLinkExportTests` の往復の試験。場面の受理した受付に当日の検査の指示と栄養指導の記録を置き、2つの明細と「直した」の写しの行を持たせる。版を下げる試験の場面には置かない）。

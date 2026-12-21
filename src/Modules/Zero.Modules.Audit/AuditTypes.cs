@@ -161,6 +161,29 @@ public sealed partial class AuditAction
     /// <summary>測定の項目の作成・変更（対象は records.measurement_item_change の行。患者IDなし）。</summary>
     public static readonly AuditAction MeasurementItemChanged = Define("measurement_item.changed", ChainKind.Audit);
 
+    // 問診の取り込みと確認（#546、docs/specs/questionnaire-intake.md 8節）。入力・理由・画像の中身・拒否の符号は入れない（REQ-704 の2）。
+    public static readonly AuditAction QuestionnaireCreated = Define("questionnaire.created", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction QuestionnaireImageAttached = Define("questionnaire.image_attached", ChainKind.Audit, requiresPatient: true);
+
+    /// <summary>画像の受け取りの拒否（形式・大きさ・構造）。この時点では問診の実在も医療機関も確かめていないので、患者IDを入れない。対象はパスの問診。</summary>
+    public static readonly AuditAction QuestionnaireImageRejected = Define("questionnaire.image_rejected", ChainKind.Audit);
+    public static readonly AuditAction QuestionnaireEntrySaved = Define("questionnaire.entry_saved", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction QuestionnaireConfirmed = Define("questionnaire.confirmed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction QuestionnaireImageRemoved = Define("questionnaire.image_removed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction QuestionnaireUnlinked = Define("questionnaire.unlinked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction QuestionnaireLinked = Define("questionnaire.linked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction QuestionnaireImageViewed = Define("questionnaire.image_viewed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction QuestionnaireImageTransferred = Define("questionnaire.image_transferred", ChainKind.Audit, requiresPatient: true);
+
+    /// <summary>結び付いていない問診（持ち主のない申告）を読んだ。患者IDなし、対象は問診。</summary>
+    public static readonly AuditAction QuestionnaireUnlinkedViewed = Define("questionnaire.unlinked_viewed", ChainKind.Audit);
+
+    /// <summary>別の患者のものとして取り除いた画像（移す先を待つ画像）を読んだ。患者IDなし、対象は画像。</summary>
+    public static readonly AuditAction QuestionnaireMisfiledImageViewed = Define("questionnaire.misfiled_image_viewed", ChainKind.Audit);
+
+    /// <summary>問診の項目の作成・変更（対象は reception.questionnaire_item_change の行。患者IDなし）。</summary>
+    public static readonly AuditAction QuestionnaireItemChanged = Define("questionnaire_item.changed", ChainKind.Audit);
+
     // 処方の下書き・確定・破棄（#421、docs/specs/prescriptions.md 8節）。患者IDは処方の行の値から取る。薬の名前・量・補足は入れない。
     public static readonly AuditAction PrescriptionDraftCreated = Define("prescription.draft_created", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction PrescriptionDraftSaved = Define("prescription.draft_saved", ChainKind.Audit, requiresPatient: true);
@@ -221,6 +244,19 @@ public sealed partial class AuditAction
     public static readonly AuditAction LabReviewsPendingViewed = Define("lab_reviews.pending_viewed", ChainKind.Audit);
     public static readonly AuditAction LabResultSourceCreated = Define("lab_result_source.created", ChainKind.Audit);
     public static readonly AuditAction LabResultSourceUpdated = Define("lab_result_source.updated", ChainKind.Audit);
+    // 検査結果への対応（#536、docs/specs/lab-result-followups.md 8節）。対象は指示。メモ・記録のメモ・理由・方法・結果の文字は入れない（5節の追記だけの表に残る）。
+    // 一覧の読みは複数の患者を出すので患者を持たない。種類の登録・変更は患者を持たない。
+    public static readonly AuditAction LabFollowUpInstructed = Define("lab_followup.instructed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpCompleted = Define("lab_followup.completed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpActionRecorded = Define("lab_followup.action_recorded", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpActionRetracted = Define("lab_followup.action_retracted", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpWithdrawn = Define("lab_followup.withdrawn", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpCorrectionAcked = Define("lab_followup.correction_acked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpBlockedCorrectionAcked = Define("lab_followup.blocked_correction_acked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpUnlinkAcked = Define("lab_followup.unlink_acked", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction LabFollowUpsViewed = Define("lab_followups.viewed", ChainKind.Audit);
+    public static readonly AuditAction LabFollowUpKindCreated = Define("lab_followup_kind.created", ChainKind.Audit);
+    public static readonly AuditAction LabFollowUpKindUpdated = Define("lab_followup_kind.updated", ChainKind.Audit);
 
     // 病名の確定（#466、docs/specs/diseases.md 8節）。患者IDは病名の行・受付の値から取る。病名・修飾語・日付・訂正の理由は入れない。
     public static readonly AuditAction DiseaseAdded = Define("disease.added", ChainKind.Audit, requiresPatient: true);
@@ -518,6 +554,12 @@ public sealed class AuditTargetType
     /// <summary>検査会社（orders.lab_result_source の行。#533）。</summary>
     public static readonly AuditTargetType LabResultSource = new("lab_result_source");
 
+    /// <summary>検査結果への対応の指示（orders.lab_followup の行。#536）。</summary>
+    public static readonly AuditTargetType LabFollowUp = new("lab_followup");
+
+    /// <summary>検査結果への対応の種類（orders.lab_followup_kind の行。#536）。</summary>
+    public static readonly AuditTargetType LabFollowUpKind = new("lab_followup_kind");
+
     /// <summary>病名（orders.disease の行。#466）。</summary>
     public static readonly AuditTargetType Disease = new("disease");
 
@@ -583,6 +625,21 @@ public sealed class AuditTargetType
 
     /// <summary>Orders の設定の変更の記録（orders.setting_change の行。#534、docs/specs/lab-results-review.md 5.6。#539 の次回の目安の設定も同じ）。</summary>
     public static readonly AuditTargetType OrdersSettingChange = new("orders_setting_change");
+
+    // 問診の取り込みと確認（#546、docs/specs/questionnaire-intake.md 8節）。
+    public static readonly AuditTargetType Questionnaire = new("questionnaire");
+    public static readonly AuditTargetType QuestionnaireImage = new("questionnaire_image");
+    public static readonly AuditTargetType QuestionnaireEntryVersion = new("questionnaire_entry_version");
+    public static readonly AuditTargetType QuestionnaireConfirmation = new("questionnaire_confirmation");
+    public static readonly AuditTargetType QuestionnaireImageRemoval = new("questionnaire_image_removal");
+    public static readonly AuditTargetType QuestionnaireLink = new("questionnaire_link");
+    public static readonly AuditTargetType QuestionnaireUnlink = new("questionnaire_unlink");
+    public static readonly AuditTargetType QuestionnaireItemChange = new("questionnaire_item_change");
+
+    /// <summary>閲覧（patient.viewed）の対象の種類：問診の自動の読み直し・履歴・患者ごとの一覧（8節の表）。</summary>
+    public static readonly AuditTargetType QuestionnaireRefresh = new("questionnaire_refresh");
+    public static readonly AuditTargetType QuestionnaireHistory = new("questionnaire_history");
+    public static readonly AuditTargetType QuestionnaireList = new("questionnaire_list");
 
     private AuditTargetType(string code) => Code = code;
 

@@ -1,0 +1,104 @@
+/* LF2 結果への対応の詳細（docs/specs/lab-result-followups.md 13.4）。2列：左は知らせ・指示・値・記録、右は記録する・対応済みにする。 */
+.screen {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-3);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-3);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-2);
+}
+
+.columns {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: var(--zero-space-4);
+  align-items: start;
+}
+
+.column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-3);
+  min-width: 0;
+}
+
+/* 右の列は、左が長くなっても見える位置に留める（13.4） */
+.side {
+  position: sticky;
+  top: 0;
+}
+
+.notices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  margin: 0;
+}
+
+.facts dt {
+  color: var(--zero-color-text-muted);
+}
+
+.facts dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2);
+}
+
+.reasons {
+  margin: 0;
+  padding-left: var(--zero-space-4);
+  color: var(--zero-color-text);
+}
+
+.changed {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 誤記の印の付いた行（打ち消し線は使わない。印の理由を文字で並べる。visual-design.md の取消と同じ考え） */
+.retracted {
+  color: var(--zero-color-text-muted);
+}
+
+/* 確かめの窓の中の知らせ（13.8 の最後の項目・13.9）。操作の列のすぐ上に置く */
+.dialogProblem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+}
+
+.records {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+}
