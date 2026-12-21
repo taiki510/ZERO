@@ -202,3 +202,78 @@ export function reddishTokens(css: string): string[] {
   }
   return names
 }
+
+// ---- 14px 未満の文字を止める検査（#776。UI-8-1・VD-3-2）----
+
+/** 文字の大きさの下限（px。visual-design.md 3.2節の sub）。 */
+export const minFontSizePx = 14
+
+/** ブラウザが 14px を割る大きさにする言葉（small、smaller、x-small など）。 */
+const smallKeywords = new Set(['xx-small', 'x-small', 'small', 'smaller'])
+
+/** 長さ1つが 14px 未満か。px と rem（1rem = 16px）は大きさで、em と % は親の 16px を基準にして比べる。 */
+function lengthBelowMin(n: number, unit: string): boolean {
+  if (unit === 'px') return n < minFontSizePx
+  if (unit === 'rem' || unit === 'em') return n * 16 < minFontSizePx
+  return n * 0.16 < minFontSizePx
+}
+
+/**
+ * 14px 未満になる文字の大きさを返す（font-size と、font の一まとめの書き方）。
+ * var(--…) の参照は、その名前の値を tokenFontSizeViolations が見る。代わりの値（var(--a, 12px) の 12px）はここで調べる。
+ * index.css など、直接の値の検査から外れているファイルにも当てる。
+ */
+export function findSmallFontSizes(css: string): CssViolation[] {
+  const text = css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, ' '))
+  const violations: CssViolation[] = []
+  const decl = /(^|[;{}\s])(font-size|font)\s*:\s*([^;{}]+)/gi
+  for (let m = decl.exec(text); m !== null; m = decl.exec(text)) {
+    const property = (m[2] ?? '').toLowerCase()
+    const raw = (m[3] ?? '').trim()
+    const line = text.slice(0, m.index + (m[1] ?? '').length).split('\n').length
+    let bad: string | null = null
+    for (const token of stripVars(raw).split(/[\s(),*/+]+/)) {
+      const length = /^(\d*\.?\d+)(px|rem|em|%)$/i.exec(token)
+      if (length !== null) {
+        if (lengthBelowMin(Number(length[1]), (length[2] ?? '').toLowerCase())) bad = token
+        // font の一まとめでは、最初の長さが大きさ（その後の / の長さは行の高さ）。
+        if (property === 'font') break
+        continue
+      }
+      if (property === 'font-size' && smallKeywords.has(token.toLowerCase())) bad = token
+    }
+    if (bad !== null) {
+      violations.push({ line, property, value: raw, reason: `文字の大きさが ${minFontSizePx}px 未満になります（${bad}）。var(--zero-font-size-sub) 以上の名前を使ってください` })
+    }
+  }
+  return violations
+}
+
+/** 見た目の値のファイルの --zero-font-size-* のうち、14px 未満のもの（と、px で書かれていないもの）。 */
+export function tokenFontSizeViolations(tokensCss: string): string[] {
+  const found: string[] = []
+  const decl = /(--zero-font-size-[a-z0-9-]+)\s*:\s*([^;]+);/g
+  for (let m = decl.exec(tokensCss); m !== null; m = decl.exec(tokensCss)) {
+    const px = /^(\d*\.?\d+)px$/.exec((m[2] ?? '').trim())
+    if (px === null || Number(px[1]) < minFontSizePx) found.push(`${m[1]}: ${(m[2] ?? '').trim()}`)
+  }
+  return found
+}
+
+/** 大きさの決まりを持たなければ、ブラウザの既定の大きさ（h5 13.28px、h6 10.72px、small 13.33px）で出る要素。 */
+export const browserSizedElements = ['h4', 'h5', 'h6', 'small'] as const
+
+/**
+ * 全体の決まり（ui/base.css）が、browserSizedElements のそれぞれに、見た目の値の名前の大きさを決めているか。
+ * 決めていない要素の名前を返す。クラスで大きさを決める箇所は、クラスの決まりが要素の決まりより強いので、これで足りる。
+ * 要素だけの選び方（h5）に限る。.x h5 のような絞った選び方は、ほかの h5 を守らない。
+ */
+export function elementsWithoutSize(baseCss: string): string[] {
+  const text = baseCss.replace(/\/\*[\s\S]*?\*\//g, '')
+  const sized = new Set<string>()
+  for (const m of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    if (!/(^|[;\s])font-size\s*:\s*var\(\s*--zero-font-size-[a-z0-9-]+\s*\)\s*(;|$)/.test(m[2] ?? '')) continue
+    for (const selector of (m[1] ?? '').split(',')) sized.add(selector.trim().toLowerCase())
+  }
+  return browserSizedElements.filter((e) => !sized.has(e))
+}

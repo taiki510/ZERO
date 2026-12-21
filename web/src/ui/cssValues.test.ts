@@ -4,7 +4,7 @@
 // CSS は、試験の中では ?raw の import でも中身が空になる（vitest は CSS を空のモジュールにする）。そのため node:fs で読む。
 // web の tsconfig.app.json は node: の型を持たないので、名前を変数にして読み込む（型は下の Fs だけを使う）。
 import { describe, expect, it } from 'vitest'
-import { findCssValueViolations, reddishTokens } from './cssValues'
+import { elementsWithoutSize, findCssValueViolations, findSmallFontSizes, reddishTokens, tokenFontSizeViolations } from './cssValues'
 
 type Fs = {
   readFileSync: (path: string, encoding: 'utf8') => string
@@ -117,6 +117,72 @@ describe('#664 見た目の値を直接書いた CSS を止める（VD-7-1）', 
       [4, 'padding'],
       [6, 'margin'],
     ])
+  })
+})
+
+describe('#776 14px 未満の文字を止める（UI-8-1・VD-3-2）', () => {
+  it('UI-8-1：web/src の CSS（見た目の値のファイルと index.css を含む）に、14px 未満の font-size がない', () => {
+    const found = Object.entries(sheets).flatMap(([path, css]) => findSmallFontSizes(css).map((v) => `${path}:${v.line} ${v.property}: ${v.value}`))
+    expect(found).toEqual([])
+  })
+
+  it('VD-3-2：見た目の値のファイルの --zero-font-size-* が、すべて 14px 以上', () => {
+    expect(tokenFontSizeViolations(tokens)).toEqual([])
+    expect(Object.keys(sheets)).toContain('/src/ui/base.css')
+  })
+
+  it('UI-8-1：h4〜h6 と small は、全体の決まり（ui/base.css）で見た目の値の大きさを持ち、ブラウザの既定の大きさで出ない', () => {
+    expect(elementsWithoutSize(sheets['/src/ui/base.css'] ?? '')).toEqual([])
+  })
+
+  it('UI-8-1：main.tsx が ui/base.css を読む', () => {
+    expect(read('main.tsx')).toMatch(/import '\.\/ui\/base\.css'/)
+  })
+
+  it.each([
+    ['px', '.a { font-size: 13px; }'],
+    ['13.99px', '.a { font-size: 13.99px; }'],
+    ['rem（0.85rem は 13.6px）', '.a { font-size: 0.85rem; }'],
+    ['em', '.a { font-size: 0.8em; }'],
+    ['%', '.a { font-size: 80%; }'],
+    ['言葉 small', '.a { font-size: small; }'],
+    ['言葉 smaller', '.a { font-size: smaller; }'],
+    ['var の代わりの値', '.a { font-size: var(--zero-font-size-sub, 12px); }'],
+    ['!important つき', '.a { font-size: 0.5rem !important; }'],
+    ['font の一まとめ', '.a { font: 700 12px/1.5 sans-serif; }'],
+    ['入れ子の中', '.a { &:hover { font-size: 10px; } }'],
+  ])('UI-8-1：止める（%s）', (_name, css) => {
+    expect(findSmallFontSizes(css)).not.toEqual([])
+  })
+
+  it.each([
+    ['14px', '.a { font-size: 14px; }'],
+    ['0.875rem', '.a { font-size: 0.875rem; }'],
+    ['1.25em', '.a { font-size: 1.25em; }'],
+    ['見た目の値の名前', '.a { font-size: var(--zero-font-size-sub); }'],
+    ['calc と名前', '.a { width: calc(var(--zero-font-size-sub) * 22.5); }'],
+    ['font の一まとめ（行の高さ 0.5 倍の書き方は大きさでない）', '.a { font: 700 14px/0.9rem sans-serif; }'],
+    ['font-weight など別の性質', '.a { font-weight: 700; font-family: sans-serif; }'],
+    ['注釈の中', '/* font-size: 10px; */ .a { color: var(--zero-color-text); }'],
+  ])('UI-8-1：通す（%s）', (_name, css) => {
+    expect(findSmallFontSizes(css)).toEqual([])
+  })
+
+  it('違反の行の番号を出す', () => {
+    expect(findSmallFontSizes('.a {\n  color: var(--zero-color-text);\n  font-size: 12px;\n}').map((v) => v.line)).toEqual([3])
+  })
+
+  it('見た目の値のファイルに 14px 未満の大きさがあれば止める', () => {
+    expect(tokenFontSizeViolations(':root { --zero-font-size-sub: 13px; --zero-font-size-body: 16px; }')).toEqual(['--zero-font-size-sub: 13px'])
+    expect(tokenFontSizeViolations(':root { --zero-font-size-sub: 0.8rem; }')).toEqual(['--zero-font-size-sub: 0.8rem'])
+  })
+
+  it('全体の決まりが要素の大きさを決めていなければ、その要素の名前を返す（h4〜h6・small）', () => {
+    expect(elementsWithoutSize('')).toEqual(['h4', 'h5', 'h6', 'small'])
+    expect(elementsWithoutSize('h4 { font-size: var(--zero-font-size-heading-3); } h5, h6 { font-size: var(--zero-font-size-sub); }')).toEqual(['small'])
+    expect(elementsWithoutSize('h4, h5, h6, small { font-size: 13px; }')).toEqual(['h4', 'h5', 'h6', 'small'])
+    expect(elementsWithoutSize('.a h5 { font-size: var(--zero-font-size-sub); }')).toContain('h5')
+    expect(elementsWithoutSize('h4, h5, h6, small { margin: 0; font-size: var(--zero-font-size-sub); }')).toEqual([])
   })
 })
 
