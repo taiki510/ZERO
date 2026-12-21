@@ -98,6 +98,21 @@ internal static class DatabasePrivilegeManifest
         // 受付の設定（状態の表示名）の変更の記録（#545、reception-list-remaining.md 6.3）。billing_link.setting_change と同じ「確定版」。
         // 性格の正本は関門のファイル DatabasePrivilegeRules.cs で、その行は基盤担当が同じブランチで足す
         ["reception.setting_change"] = new(["SELECT", "INSERT"], [Finalized]),
+        // 問診の取り込みと確認（#546、questionnaire-intake.md 5.0）。項目の一覧と今の変更の番号は UPDATE まで（「その他」。書き換えさせない列はトリガーが拒む）。
+        // ほかは追記だけで「確定版・保存期間あり」。DELETE はどの表にも与えない。性格の正本は関門のファイル DatabasePrivilegeRules.cs で、その行は基盤担当が同じブランチで足す。
+        ["reception.questionnaire_item"] = new("SELECT", "INSERT", "UPDATE"),
+        ["reception.questionnaire_item_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["reception.questionnaire"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["reception.questionnaire_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["reception.questionnaire_state"] = new("SELECT", "INSERT", "UPDATE"),
+        ["reception.questionnaire_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["reception.questionnaire_unlink"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["reception.questionnaire_entry_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["reception.questionnaire_answer"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["reception.questionnaire_image"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["reception.questionnaire_image_content"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["reception.questionnaire_image_removal"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["reception.questionnaire_confirmation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #245（docs/specs/visit-flow.md 5.2節、ADR-0024）。記録と確定した版は追記だけ（SELECT・INSERT。確定した版を書き換え・削除させない。REQ-320 の3）。
         // 下書きは UPDATE まで（保存のたびに書き換える）。DELETE はどの表にも与えない（下書きの破棄は M3）。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["records.__ef_migrations_history"] = new(),

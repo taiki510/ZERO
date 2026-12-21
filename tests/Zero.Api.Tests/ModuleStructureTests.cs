@@ -22,7 +22,9 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         ["Zero.Modules.Access"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy"],
         ["Zero.Modules.Patients"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Access"],
         // #244（docs/specs/visit-flow.md 4.1節、ADR-0023）。Tenancy は設計メモの表で許されているが、今は使わない。
-        ["Zero.Modules.Reception"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients"],
+        // #546（questionnaire-intake.md 3.3節、ADR-0054）。Reception は問診の画像を確かめる部品（Zero.ImageFiles）を使う。部品は何も参照しない（QI-14）。
+        ["Zero.Modules.Reception"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.ImageFiles"],
+        ["Zero.ImageFiles"] = [],
         // #245（visit-flow.md 4.1節）。Records は Reception の公開の口（受付のロックと遷移）を使う。
         ["Zero.Modules.Records"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception"],
         // #246（visit-flow.md 4.1節）。BillingLink は Records の公開の口（確定した記録の事実）と Reception の公開の口（受付のロックと遷移）を使う。

@@ -277,6 +277,9 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
             // 患者の、栄養指導の記録を結び付けられる依頼（#538、nutrition-records.md 7.6）。Orders のモジュールが足す。先頭に patientId を置き、閲覧の記録（OpenAsync）を通す。
             // 試験は Orders/Issue538NutritionRecordAcceptanceTests.cs（NG5_HZ010_linkable_…）と TenantIsolation/NutritionRecordCases.cs。
             "GET api/patients/{}/nutrition-requests/linkable",
+            // 患者ごとの問診の一覧（#546、questionnaire-intake.md）。Reception のモジュールが足す。閲覧の記録（patient.viewed）を残す。
+            // 試験は Reception/Issue546QuestionnaireImageTests.cs（QI-18）・Issue546QuestionnaireStateTests.cs（QI-16・QI-17）。
+            "GET api/patients/{}/questionnaires",
         ];
 
         var actual = Services.GetServices<EndpointDataSource>()

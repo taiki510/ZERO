@@ -2,6 +2,7 @@
   <Folder Name="/src/">
     <Project Path="src/Zero.Api/Zero.Api.csproj" />
     <Project Path="src/Zero.Contracts.FhirRead/Zero.Contracts.FhirRead.csproj" />
+    <Project Path="src/Zero.ImageFiles/Zero.ImageFiles.csproj" />
     <Project Path="src/Zero.Kernel/Zero.Kernel.csproj" />
     <Project Path="src/Zero.LabResultFiles/Zero.LabResultFiles.csproj" />
     <Project Path="src/Zero.ReceiptSystem.Mock/Zero.ReceiptSystem.Mock.csproj" />
