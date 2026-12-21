@@ -189,7 +189,7 @@ ADR を書かない理由：モジュールの境界（Reception に置く）は
 | `EncounterEligibilitySummary` | 列挙（`None`・`Verified`・`NotVerified`・`Incomplete`。6.3節） |
 | `InsuranceSelectionPosition` | 0〜4 の値の型（構築子で範囲を確かめる） |
 
-#530 の実装（PR #657）では、`EncounterInsuranceSelectionId`・`EncounterEligibilityCheckId`・`InsuranceSelectionPosition` を作らず、モジュールの中で `Guid`・`int` のまま使った（外に出る型はない）。作るのは #668 で行う。
+#530 の実装（PR #657）では、`EncounterInsuranceSelectionId`・`EncounterEligibilityCheckId`・`InsuranceSelectionPosition` を作らず、モジュールの中で `Guid`・`int` のまま使った（外に出る型はない）。#668 で3つの型を作り、選択の中身の件と版の ID は Patients の `InsuranceId`・`InsuranceVersionId` にした。資格確認の行の `insurance_id`（NULL 可）と、まとめの規則の入力は `Guid` のままにしている。
 
 ## 6. 手順
 
