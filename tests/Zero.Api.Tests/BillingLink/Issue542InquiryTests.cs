@@ -342,7 +342,7 @@ public sealed class Issue542InquiryTests : Issue542Base
     {
         var s = await SetUpReceptionAsync();
         var c = await CaseAsync(s, 1);
-        ReceiptSide(s.Tenant.Id, c.Number, c.Today, c.Kana, c.Birth, time: new TimeOnly(15, 0, 0)); // レセコンの受付画面で別に受け付けた
+        ReceiptSide(s.Tenant.Id, c.Number, c.Today, c.Kana, c.Birth, time: await TimeFarFromNowAsync()); // レセコンの受付画面で別に受け付けた（ZERO の側の受付時刻と必ず違う時刻。#683）
         await SettledAtReceiptAsync(c, billed: 7777);
 
         var settlement = await InquireOkAsync542(s.Clerk, c.EncounterId, c.PatientId);
