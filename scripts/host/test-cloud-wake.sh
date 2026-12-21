@@ -334,6 +334,8 @@ printf '211\t%s\ttaiki510\t60\t-\n' "$(iso "$(date +%s)")" >"$HOME/gh-comments.t
 run
 [[ "$(fired_n)" == "$n0" && "$(cat "$tmp/out")" == *"PM の周が動いています"* ]] \
   && pass "フラグが「動いている」の間は、出来事があっても、見回りの時間を過ぎていても起こさない" || fail "動いている間（$(( $(fired_n) - n0 ))：$(cat "$tmp/out")）"
+[[ "$(cat "$tmp/out")" != *"No such file"* && "$(cat "$tmp/out")" != *"pending"* ]] \
+  && pass "ためた理由のファイルがないときに理由をためても、エラーを出さない（#708）" || fail "pending がないときのエラー（$(cat "$tmp/out")）"
 [[ "$(cat "$w/pending" 2>/dev/null)" == *"#60 のコメント（taiki510）"* ]] && pass "動いている間の出来事はためておく" || fail "動いている間の出来事（$(cat "$w/pending" 2>/dev/null)）"
 commit_origin docs/status/duty.md "$(printf -- '- 当番：m1\n- 交代の順：m1 m2 m3\n- 上限の待ち：\n- 前の交代：x\n')"
 run
