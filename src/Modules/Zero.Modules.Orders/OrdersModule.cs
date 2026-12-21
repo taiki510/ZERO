@@ -167,7 +167,12 @@ public static class OrdersModule
     internal const string DevelopmentDiseaseMasterResource = "Zero.Modules.Orders.Masters.zero-fictional-disease-master-2026.12.1.json";
 
     /// <summary>架空の検査マスタのファイル（lab-orders-and-nutrition-requests.md 5.2節。kind = 'lab'）。</summary>
-    internal const string DevelopmentLabMasterResource = "Zero.Modules.Orders.Masters.zero-fictional-lab-master-2026.12.1.json";
+    /// <remarks>
+    /// 2026.12.2（請求用コードを持つ版。billing-medical-data.md 12.4、#543）を種まきで読み込んで今の版にする。
+    /// 2026.12.1（請求用コードなし）を今の版にしたままだと、開発のアプリで出した当日の検査の指示がすべて請求用コードのない版を指し、
+    /// その受付の中途データが 409 lab-claim-code-missing で止まる（PR #939 のコードレビュー M1）。2026.12.1 は目録（OrderMasterCatalog）に残る。
+    /// </remarks>
+    internal const string DevelopmentLabMasterResource = "Zero.Modules.Orders.Masters.zero-fictional-lab-master-2026.12.2.json";
 
     /// <summary>
     /// 開発用の架空のマスタを、所有者の接続で医療機関に読み込み、今の版にする（開発の種まき。ReceptionModule.SeedDevelopmentDepartmentsAsync と同じ形）。

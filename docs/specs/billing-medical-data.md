@@ -673,7 +673,7 @@ public sealed record ReceiptMedicalDataSubmission(
 
 | 項目 | 置き場 |
 | --- | --- |
-| `orders.lab_test.claim_code` の移行と、架空の検査マスタの新しい版 `zero-fictional-lab-master-2026.12.2.json`（目録 `OrderMasterCatalog` に足す） | Orders |
+| `orders.lab_test.claim_code` の移行と、架空の検査マスタの新しい版 `zero-fictional-lab-master-2026.12.2.json`（目録 `OrderMasterCatalog` に足す）。開発の種まき（`OrdersModule.DevelopmentLabMasterResource`）は 2026.12.2 を今の版にする（2026.12.1 のままだと、開発のアプリで出した当日の検査の指示がすべて請求用コードのない行を指し、12.13.2 の通しが 409 `lab-claim-code-missing` で止まる。PR #939 のコードレビュー M1） | Orders |
 | `IEncounterLabOrdersForBilling`（`ListAsync`・`GetFactsManyAsync`） | Orders |
 | `INutritionRecordFacts` の `ListForBillingAsync`・`GetEncounterFactsManyAsync` | Records |
 | `submission` の2列と2列をそろえる CHECK、`ck_submission_medical_data_items` の作り直し（NOT VALID の CHECK には足さない。12.4）、`submission_lab_item`・`submission_nutrition_item`、`manual_resolution` の2列 | BillingLink の移行 |
