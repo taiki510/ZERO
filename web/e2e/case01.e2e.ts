@@ -47,7 +47,7 @@ async function readEligibilityCheck(page: Page, encounterId: string): Promise<El
 const tokyoTime = (iso: string): string => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso))
 const tokyoDate = (iso: string): string => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso))
 
-type Prepared ={ patientId: string; number: string }
+type Prepared = { patientId: string; number: string }
 type Appointment = { appointmentId: string; startTime: string; lastSequence: number }
 type Fixed = { p1: Prepared; p1x: Prepared; p1Visit: Appointment; p1Nutrition: Appointment; p1xVisit: Appointment }
 
