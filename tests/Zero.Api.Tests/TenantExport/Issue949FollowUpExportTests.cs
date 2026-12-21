@@ -18,7 +18,13 @@ public sealed class Issue949FollowUpExportTests : Issue949FollowUpExportTestBase
     private const string GuardSqlState = "ZR007"; // 指示・記録・取り下げ・確かめのトリガー（lab-result-followups.md 5節）
     private const string AppendOnlySqlState = "ZR005"; // 追記だけの表の書き換え・削除・TRUNCATE（#533 の関数を使う）
 
-    /// <summary>1日（同じ患者・同じ種類の指示の数など）の中で、開いている（生きている完了も取り下げも取消もない）指示の数。</summary>
+    /// <summary>指示の根拠（結び付け・報告・確認）を指す項目。</summary>
+    private static readonly string[] BasisFields = ["linkId", "reportId", "reviewId"];
+
+    /// <summary>指示 F1 に子の行があるファイル（細工 f1 で患者をそろえて変える）。</summary>
+    private static readonly string[] ChildFilesOfF1 = [ActionFile, CorrectionAckFile, BlockedAckFile];
+
+    /// <summary>同じ種類の指示のうち、開いている（生きている完了も取り下げも取消もない）指示の数。</summary>
     private const string OpenCount = """
         SELECT count(*) FROM orders.lab_followup x WHERE x.tenant_id = @t AND x.kind_id = @k
           AND NOT EXISTS (SELECT 1 FROM orders.lab_followup_withdrawal w WHERE w.tenant_id = x.tenant_id AND w.followup_id = x.id)
@@ -273,7 +279,7 @@ public sealed class Issue949FollowUpExportTests : Issue949FollowUpExportTestBase
             // 指示（F）
             new("f1 指示と子の行の患者をそろえて別の患者にした（結び付けの患者と違う）", PatientMismatch, f =>
             {
-                foreach (var child in new[] { ActionFile, CorrectionAckFile, BlockedAckFile }) Edit(f, child, Of(x.F1), r => r["patientId"] = p2);
+                foreach (var child in ChildFilesOfF1) Edit(f, child, Of(x.F1), r => r["patientId"] = p2);
                 return ([FollowUpFile], Edit(f, FollowUpFile, Id(x.F1), r => r["patientId"] = p2), "patientId");
             }),
             new("f2 指示を別の患者の結び付け・報告・確認に付け替えた", PatientMismatch, f =>
@@ -281,7 +287,7 @@ public sealed class Issue949FollowUpExportTests : Issue949FollowUpExportTestBase
                 var other = One(f, FollowUpFile, Id(x.G2));
                 return ([FollowUpFile], Edit(f, FollowUpFile, Id(x.F2), r =>
                 {
-                    foreach (var name in new[] { "linkId", "reportId", "reviewId" }) r[name] = (string)other[name]!;
+                    foreach (var name in BasisFields) r[name] = (string)other[name]!;
                 }), "patientId|linkId");
             }),
             Tampered("f3 指示の報告が結び付けの報告と違う", LinkMismatch, FollowUpFile, Id(x.F3), r => r["reportId"] = x.RE, "reportId"),
@@ -557,7 +563,7 @@ public sealed class Issue949FollowUpExportTests : Issue949FollowUpExportTestBase
     public async Task FollowUps_RoundTrip_AnyOperationOrderAcceptedByTheApiIsImportedWithTheSamePatientsAndStates(int seed)
     {
         var random = new Random(seed);
-        var trail = new StringBuilder(CultureInfo.InvariantCulture, $"種 {seed}：");
+        var trail = new StringBuilder().Append(CultureInfo.InvariantCulture, $"種 {seed}：");
         var g = await SeedGroundAsync();
         var db = Root.Database;
         (string Accession, string Owner, string Order)[] files = [("A-1", g.P1, g.OrderA), ("E-5", g.P2, g.OrderB)];
@@ -579,7 +585,7 @@ public sealed class Issue949FollowUpExportTests : Issue949FollowUpExportTestBase
             trail.Append(label).Append(response.IsSuccessStatusCode ? "、" : "×、");
         }
 
-        for (var step = 0; step < 45; step++)
+        for (var step = 0; step < 90; step++)
         {
             var i = random.Next(reports.Count);
             var live = await LiveLinkAsync(reports[i]);

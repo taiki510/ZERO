@@ -473,16 +473,16 @@ public abstract class Issue949FollowUpExportTestBase : TenantExportTestBase
         DateTime.ParseExact((string)timestamp!, Ts, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal).Add(by).ToString(Ts, CultureInfo.InvariantCulture);
 
     /// <summary>細工の1件：名前、期待する規則の符号（「|」のどれか）、細工。細工は、報告されるファイルの候補・行の番号（決めないなら null。LX2）・項目（「|」のどれか。決めないなら null）を返す。</summary>
-    protected sealed record Case(string Name, string Rules, Func<string, (string[] Files, int? Line, string? Fields)> Tamper);
+    protected sealed record TamperCase(string Name, string Rules, Func<string, (string[] Files, int? Line, string? Fields)> Tamper);
 
-    protected static Case Tampered(string name, string rules, string file, Func<JsonObject, bool> when, Action<JsonObject> edit, string fields) =>
+    protected static TamperCase Tampered(string name, string rules, string file, Func<JsonObject, bool> when, Action<JsonObject> edit, string fields) =>
         new(name, rules, f => ([file], Edit(f, file, when, edit), fields));
 
     /// <summary>
     /// 細工した書き出しを1件ずつ新しい空の取り込み先に取り込み、目当ての規則で、ファイル・行・項目つきで拒まれ、何も書かれず、出力に値が出ないことを照らす。
     /// 場面づくりを細工の数だけ繰り返さないよう、1つの試験でまとめて照らし、外れた細工を全部挙げて落とす。
     /// </summary>
-    protected async Task AssertEachTamperIsRefusedAsync(Fx x, IEnumerable<Case> cases, Func<TargetSite, Task>? prepare = null, IEnumerable<string>? foreignIds = null)
+    protected async Task AssertEachTamperIsRefusedAsync(Fx x, IEnumerable<TamperCase> cases, Func<TargetSite, Task>? prepare = null, IEnumerable<string>? foreignIds = null)
     {
         var folder = await ExportOkAsync(x.G.S.Tenant);
         foreach (var file in FollowUpTables.Select(FileOf))
