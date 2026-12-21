@@ -63,15 +63,24 @@ type Props<T> = {
   focusRequest?: { key: string; n: number } | null
   /** focusRequest を当て終えた（行にフォーカスを移した、またはその行が表になかった）。 */
   onFocusRequestHandled?: () => void
+  /** stickyEnd の列を留めているかが変わった（描き始めにも知らせる）。留めないとき、画面は「状態の列は右にあります」などを出せる（#965）。 */
+  onStickyEndChange?: (pinned: boolean) => void
 }
 
 /** 表。見出しの行は上に留める。表は面（Panel）の上に置く（2.7節）。 */
-export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, selectedKey, isVoided, onSelect, onOpen, captionHidden, onRowFocus, focusRequest, onFocusRequestHandled }: Props<T>) {
+export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, selectedKey, isVoided, onSelect, onOpen, captionHidden, onRowFocus, focusRequest, onFocusRequestHandled, onStickyEndChange }: Props<T>) {
   const refs = useRef<(HTMLTableRowElement | null)[]>([])
   const tableRef = useRef<HTMLTableElement>(null)
   const lefts = useStickyLefts(tableRef, columns, rows)
   const hasStickyEnd = columns.some((c) => c.stickyEnd === true)
   const endPinned = useStickyEndPinned(tableRef, hasStickyEnd, rows, columns)
+  const stickyChangeRef = useRef(onStickyEndChange)
+  useLayoutEffect(() => {
+    stickyChangeRef.current = onStickyEndChange
+  })
+  useLayoutEffect(() => {
+    if (hasStickyEnd) stickyChangeRef.current?.(endPinned)
+  }, [hasStickyEnd, endPinned])
   const interactive = onSelect !== undefined || onOpen !== undefined
   const move = (index: number) => {
     const to = Math.max(0, Math.min(rows.length - 1, index))
@@ -323,5 +332,23 @@ function stickyEndFits(table: HTMLTableElement | null): boolean {
   // 表が区画の中身のどこから始まるか（今の横の送りによらない）
   const areaLeft = area.getBoundingClientRect().left + area.clientLeft
   const tableStart = table.getBoundingClientRect().left - areaLeft + area.scrollLeft
-  return tableStart + keepRight + endWidth <= area.clientWidth
+  // 縦のスクロールバーがまだ出ていなければ、あとで出ても（行が高くなるなど）覆わないよう、1本ぶんを見込む（#965）
+  return tableStart + keepRight + endWidth <= area.clientWidth - scrollbarReserve(area)
+}
+
+let probedScrollbarWidth: number | null = null
+
+/** 縦のスクロールバーが今出ていれば 0（clientWidth が除いている）。出ていなければ、1本ぶんの幅。 */
+function scrollbarReserve(area: HTMLElement): number {
+  const borders = area.offsetWidth - area.clientWidth
+  const shown = area.scrollHeight > area.clientHeight && getComputedStyle(area).overflowY !== 'hidden'
+  if (shown || borders < 0) return 0
+  if (probedScrollbarWidth === null) {
+    const probe = document.createElement('div')
+    probe.style.cssText = 'position:absolute;visibility:hidden;width:50px;height:50px;overflow:scroll'
+    document.body.appendChild(probe)
+    probedScrollbarWidth = probe.offsetWidth - probe.clientWidth
+    probe.remove()
+  }
+  return probedScrollbarWidth
 }
