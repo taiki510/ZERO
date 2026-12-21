@@ -43,6 +43,20 @@
   white-space: nowrap;
 }
 
+/* 状態の列が留まっていないときの補足（注意の知らせにしない。淡い文字） */
+.pinNote {
+  color: var(--zero-color-text-muted);
+}
+
+/* カナの列：省略せず全角12字で折り返す（#965）。取り違え防止の手がかりなので字は落とさない */
+.kana {
+  display: block;
+  /* 表が狭められても1字ずつに折り返さない（max-content を幅にして、12字の上限までは縮めない） */
+  width: max-content;
+  max-width: calc(var(--zero-font-size-body) * 12);
+  overflow-wrap: anywhere;
+}
+
 .asOf {
   color: var(--zero-color-text-muted);
   white-space: nowrap;

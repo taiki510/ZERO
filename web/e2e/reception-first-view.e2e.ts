@@ -224,11 +224,14 @@ async function seenInArea(l: Locator, area: Area): Promise<{ inside: boolean; on
       range.selectNodeContents(el)
       const r = range.getBoundingClientRect()
       const inside = r.width > 0 && r.x >= a.left - 1 && r.right <= a.right + 1 && r.y >= a.top - 1 && r.bottom <= a.bottom + 1
-      const y = r.y + r.height / 2
-      const onTop = [r.x + 1, r.x + r.width / 2, r.right - 1].every((x) => {
-        const hit = document.elementFromPoint(x, y)
-        return hit !== null && el.contains(hit)
-      })
+      // 折り返して2行以上になった文字（カナ。#965）は、行ごとの矩形で点を指す
+      const lines = Array.from(range.getClientRects()).filter((q) => q.width > 0 && q.height > 0)
+      const onTop = (lines.length > 0 ? lines : [r]).every((q) =>
+        [q.x + 1, q.x + q.width / 2, q.right - 1].every((x) => {
+          const hit = document.elementFromPoint(x, q.y + q.height / 2)
+          return hit !== null && el.contains(hit)
+        }),
+      )
       return { inside, onTop, x: Math.round(r.x - a.left), right: Math.round(r.right - a.left) }
     },
     area,
@@ -392,5 +395,72 @@ for (const c of [
     // 右の端まで送った位置：左に留めた列（患者ID・氏名・カナ）は見えたまま（状態の列を留めていれば、その印もすべて見える）
     await scrollAcross(page, 'end')
     await expectRowsSeen(page, `${c.note}（${positionNames.end}）`, { birth: false, status: pinned })
+  })
+}
+
+// #965（通し点検 #957 の A-1。体験の設計 V-05 の P-1〜P-3）：カナ22字の患者がいる日に、状態の列を留めたとき、
+// 同じ行の患者ID・氏名・カナ・生年月日（年齢）・性別のますのどれとも重ならない。カナは省略せずに折り返す。
+// 留まっていない幅では、見出しの行に「状態の列は右にあります（横に送ると見えます）」が出る。
+function longKanaDay(): Json[] {
+  const rows = longNameDay()
+  Object.assign(rows[9] as Json, { name: '架空山　太郎', nameKana: 'カクウヤマ　タロウノスケカズヒコ' })
+  Object.assign(rows[8] as Json, { name: '架空川原　美知恵莉子', nameKana: 'カクウガワ　ミチエリコノスケサブロウ', hasSameKana: true, hasActiveIdentityLink: true })
+  return rows
+}
+
+for (const c of [
+  { width: 1366, height: 768, scrollbar: false },
+  { width: 1366, height: 768, scrollbar: true },
+  { width: 1366, height: 660, scrollbar: false },
+  { width: 1920, height: 1080, scrollbar: false },
+] as const) {
+  test(`#965 V-05 P-1・P-2：カナ22字・氏名10字・同じ読みの印と同一人物の疑いの印のある日（${c.width}×${c.height}${c.scrollbar ? '、スクロールバー 17px' : ''}）に、状態の列を留めたとき、全行の患者ID・氏名・カナ・生年月日（年齢）・性別のますが状態のますと重ならず、カナは省略されない`, async ({ page }) => {
+    await page.setViewportSize({ width: c.width, height: c.height })
+    const items = longKanaDay()
+    await serveList(page, items)
+    await openReception(page)
+    if (c.scrollbar) await takeScrollbarSpace(page)
+    const pinned = await statusPinned(page)
+    expect(pinned, `${c.width}×${c.height}：状態の列が留まらない（形：${await statusFit(page)}）`).toBe(true)
+    const names = ['患者ID', '氏名', 'カナ', '生年月日（年齢）', '性別'] as const
+    const idx: Record<string, number> = {}
+    for (const n of names) idx[n] = await columnIndex(page, n)
+    const status = await columnIndex(page, '状態')
+    const count = await bodyRows(page).count()
+    expect(count).toBe(items.length)
+    for (let i = 0; i < count; i++) {
+      const r = bodyRows(page).nth(i)
+      const statusBox = await r.locator('td').nth(status).boundingBox()
+      expect(statusBox, `行 ${i + 1} の状態のますがない`).not.toBeNull()
+      for (const n of names) {
+        const box = await r.locator('td').nth(idx[n] as number).boundingBox()
+        expect(box, `行 ${i + 1} の「${n}」のますがない`).not.toBeNull()
+        expect((box?.x ?? 0) + (box?.width ?? 0), `行 ${i + 1} の「${n}」のますの右端が状態のますに重なる`).toBeLessThanOrEqual((statusBox?.x ?? 0) + 0.5)
+      }
+      // P-2：カナの全字が読め（省略記号・字落ちなし）、ますの中に収まる
+      const kana = r.locator('td').nth(idx['カナ'] as number)
+      await expect(kana).toHaveText(String((items[i] as Json).nameKana))
+      const fits = await kana.evaluate((td) => {
+        const span = td.firstElementChild as HTMLElement
+        return span.scrollWidth <= span.clientWidth + 1 && getComputedStyle(span).textOverflow !== 'ellipsis'
+      })
+      expect(fits, `行 ${i + 1} のカナが切れている`).toBe(true)
+    }
+  })
+}
+
+// P-3：状態の列が留まっていない幅（1093×614）では見出しの行に文が出る。留まる幅（1366×768）では出ない。
+for (const c of [
+  { width: 1366, height: 768, shown: false },
+  { width: 1093, height: 614, shown: true },
+] as const) {
+  test(`#965 V-05 P-3：カナ22字の日（${c.width}×${c.height}）に、見出しの行の「状態の列は右にあります（横に送ると見えます）」が${c.shown ? '出る（状態の列を留めていない）' : '出ない（状態の列を留めている）'}`, async ({ page }) => {
+    await page.setViewportSize({ width: c.width, height: c.height })
+    await serveList(page, longKanaDay())
+    await openReception(page)
+    expect(await statusPinned(page)).toBe(!c.shown)
+    const note = page.getByText('状態の列は右にあります（横に送ると見えます）')
+    if (c.shown) await expect(note).toBeVisible()
+    else await expect(note).toHaveCount(0)
   })
 }

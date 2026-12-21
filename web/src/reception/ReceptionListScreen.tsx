@@ -231,6 +231,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
   const [revertLeft, setRevertLeft] = useState<string | null>(null)
   /** 自動の読み直しが続けて失敗した（14.5）。 */
   const [stalled, setStalled] = useState(false)
+  /** 状態の列を右の端に留めているか（留まっていなければ、見出しの行で右にあることを知らせる。#965）。 */
+  const [statusPinned, setStatusPinned] = useState(true)
   /**
    * 一覧の応答の順（13節・14.5。HZ-165）：人の口の読みと自動の読み直しに、頼んだ順の番号を振る。後に頼んだ応答を当てた後は、先に頼んだ応答を捨てる。
    */
@@ -483,9 +485,10 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
         </>
       ),
     },
-    { key: 'kana', header: 'カナ', noWrap: true, sticky: true, keepClear: true, cell: (row) => row.nameKana },
+    // カナは省略せず、全角12字で折り返す（長いカナの日にも状態の列と両方が区画に入るように。#965。取り違え防止の手がかりなので字は落とさない）
+    { key: 'kana', header: 'カナ', sticky: true, keepClear: true, cell: (row) => <span className={styles.kana}>{row.nameKana}</span> },
     { key: 'birth', header: '生年月日（年齢）', noWrap: true, keepClear: true, cell: (row) => formatBirth(row.birthDate, row.age) },
-    { key: 'sex', header: '性別', noWrap: true, cell: (row) => sexLabels[row.sex] },
+    { key: 'sex', header: '性別', noWrap: true, keepClear: true, cell: (row) => sexLabels[row.sex] },
     { key: 'department', header: '診療科', noWrap: true, cell: (row) => row.department.name },
     { key: 'physician', header: '担当医', noWrap: true, cell: (row) => physicianName(row) },
     { key: 'visit', header: '来院', noWrap: true, cell: (row) => visitKindLabels[row.visitKind] },
@@ -583,6 +586,11 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
               一覧を読み直す
             </Button>
             {list !== null && <span className={styles.headItem}>状態の列の注意：{allItems.filter(hasStatusCaution).length}件</span>}
+            {list !== null && items.length > 0 && !statusPinned && (
+              <span className={[styles.headItem, styles.pinNote].join(' ')} data-testid="status-column-note">
+                状態の列は右にあります（横に送ると見えます）
+              </span>
+            )}
             <span className={styles.spacer} />
             {canOpen && <Button onClick={onSearch}>受付を作る（患者を探す）</Button>}
           </div>
@@ -705,6 +713,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
               caption="本日の受付（受付時刻の早い順）。↑↓ で行を選び、Enter で開きます"
               captionHidden
               columns={columns}
+              onStickyEndChange={setStatusPinned}
               rows={items}
               rowKey={(row) => row.encounterId}
               rowLabel={(row) => `${formatTime(row.acceptedAt)} 受付  ${rowIdentity(row)}  ${row.department.name}  ${labels[row.status]}`}
