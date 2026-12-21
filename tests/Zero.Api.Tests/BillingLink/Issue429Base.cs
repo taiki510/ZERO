@@ -101,6 +101,19 @@ public abstract class Issue429Base : BillingLinkTestBase
             var other => throw new Xunit.Sdk.XunitException($"DB の今日が読めない：{other}"),
         };
 
+    /// <summary>
+    /// DB の今の時刻（東京）の12時間後の時刻。ZERO の側の受付は流した時刻でレセコンに送られるので、
+    /// レセコンの側に別の受付を作るとき、同じ鍵・同じ受付時刻（二重登録）にならないよう、流す時刻から必ず離れた値にする（#683）。
+    /// </summary>
+    protected async Task<TimeOnly> TimeFarFromNowAsync() =>
+        await ScalarAdminAsync("SELECT date_trunc('minute', (now() AT TIME ZONE 'Asia/Tokyo') + interval '12 hours')::time") switch
+        {
+            TimeOnly t => t,
+            TimeSpan span => TimeOnly.FromTimeSpan(span),
+            DateTime dt => TimeOnly.FromDateTime(dt),
+            var other => throw new Xunit.Sdk.XunitException($"DB の時刻が読めない：{other}"),
+        };
+
     protected static string D(DateOnly date) => date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
 
     // ---------- 持ち主の設定（4.3） ----------
