@@ -13,8 +13,8 @@ namespace Zero.Modules.Orders;
 // 一覧の患者を見分ける組は確認メモ 7.3 と同じ（患者 ID をまとめて引き、患者 ID を鍵に行の中でだけ組む。欠けたら応答全体を失敗。HZ-010）。
 internal static partial class LabResultsEndpoints
 {
-    private static Dictionary<string, object?>? EventJson(LabFollowUpEvent? e, Func<Guid, object> names, string atName, string byName, string reasonName) =>
-        e is null ? null : new Dictionary<string, object?>(StringComparer.Ordinal) { [atName] = e.At, [byName] = names(e.By), [reasonName] = e.Reason };
+    private static Dictionary<string, object?>? EventJson(LabFollowUpEvent? e, StaffAt names, string atName, string byName, string reasonName) =>
+        e is null ? null : new Dictionary<string, object?>(StringComparer.Ordinal) { [atName] = e.At, [byName] = names(e.By, e.At), [reasonName] = e.Reason };
 
     private static object? CorrectionMarkJson(LabFollowUpCorrection? c) =>
         c is null ? null : new { correctionId = c.CorrectionId, importedAt = c.ImportedAt, changedItemNames = c.ChangedItemNames };
@@ -32,7 +32,7 @@ internal static partial class LabResultsEndpoints
     /// 指示の中身（7.1）。結び付けが取り消された指示では、訂正の印・取り込めていない訂正の印・報告の確認の状態を null にする（6.6 の3・6.9）。
     /// 結果の値・値の ID は持たない（詳細の値の並べは <see cref="FollowUpDetailAsync"/> が足す）。
     /// </summary>
-    private static Dictionary<string, object?> FollowUpJson(LabFollowUpFacts f, Func<Guid, object> names)
+    private static Dictionary<string, object?> FollowUpJson(LabFollowUpFacts f, StaffAt names)
     {
         var state = LabFollowUpState.Of(f);
         var last = LabFollowUpState.LiveAttempts(f).FirstOrDefault();
@@ -50,17 +50,17 @@ internal static partial class LabResultsEndpoints
             ["handling"] = f.Kind.Handling,
             ["assigneeRole"] = f.Kind.AssigneeRole,
             ["memo"] = f.Memo,
-            ["instructedBy"] = names(f.InstructedBy),
+            ["instructedBy"] = names(f.InstructedBy, f.InstructedAt),
             ["instructedAt"] = f.InstructedAt,
             ["collectedOn"] = Iso(f.CollectedOn),
             ["sourceName"] = f.SourceName,
             ["itemNames"] = f.ItemNames,
             ["state"] = state,
             ["attemptCount"] = LabFollowUpState.LiveAttempts(f).Count,
-            ["lastAttempt"] = last is null ? null : new { occurredAt = last.OccurredAt, method = last.Method, result = last.Result, recordedBy = names(last.RecordedBy) },
+            ["lastAttempt"] = last is null ? null : new { occurredAt = last.OccurredAt, method = last.Method, result = last.Result, recordedBy = names(last.RecordedBy, last.RecordedAt) },
             ["completion"] = completion is null
                 ? null
-                : new { occurredAt = completion.OccurredAt, method = completion.Method, encounterId = completion.EncounterId, recordedBy = names(completion.RecordedBy) },
+                : new { occurredAt = completion.OccurredAt, method = completion.Method, encounterId = completion.EncounterId, recordedBy = names(completion.RecordedBy, completion.RecordedAt) },
             ["withdrawal"] = EventJson(f.Withdrawal, names, "withdrawnAt", "withdrawnBy", "reason"),
             ["linkUnlinked"] = EventJson(f.Unlinked, names, "unlinkedAt", "unlinkedBy", "reason"),
             ["correctionMark"] = CorrectionMarkJson(LabFollowUpState.CorrectionMark(f)),
@@ -80,12 +80,28 @@ internal static partial class LabResultsEndpoints
         row["toldMethod"] = latest?.Method;
     }
 
-    private static IEnumerable<Guid> StaffOf(IEnumerable<LabFollowUpFacts> facts) =>
-        facts.SelectMany(f => new[] { f.InstructedBy }.Concat(f.Actions.Select(a => a.RecordedBy))
-            .Concat(new[] { f.Withdrawal?.By, f.Unlinked?.By, f.UnlinkAck?.By }.OfType<Guid>()));
+    private static IEnumerable<(Guid Staff, DateTimeOffset At)> StaffOf(IEnumerable<LabFollowUpFacts> facts) =>
+        facts.SelectMany(f => new[] { (f.InstructedBy, f.InstructedAt) }.Concat(f.Actions.Select(a => (a.RecordedBy, a.RecordedAt)))
+            .Concat(new[] { f.Withdrawal, f.Unlinked, f.UnlinkAck }.OfType<LabFollowUpEvent>().Select(e => (e.By, e.At))));
+
+    /// <summary>その日時にその操作をした職員の参照（氏名と、その時点の職種）。</summary>
+    private delegate object StaffAt(Guid staff, DateTimeOffset at);
+
+    /// <summary>
+    /// 対応の読みの職員の参照（7.1。#950）：氏名に、指示・記録・取消などをした時点の職種（roles）を添える。職種を変えた後に今の職種を出すと、
+    /// 「誰が連絡したか」を読み違える。いまの医療機関の職員でなければ氏名は null、職種は空。
+    /// </summary>
+    private static async Task<StaffAt> FollowUpStaffAsync(IStaffDirectory staff, IEnumerable<(Guid Staff, DateTimeOffset At)> uses, CancellationToken ct)
+    {
+        var distinct = uses.Distinct().ToList();
+        var names = await staff.GetDisplayNamesAsync(distinct.Select(u => u.Staff).Distinct().Select(StaffId.From).ToList(), ct);
+        var rolesAt = await staff.GetRolesAtAsync(distinct.Select(u => (StaffId.From(u.Staff), u.At)).ToList(), ct);
+        var roles = distinct.Zip(rolesAt).ToDictionary(x => x.First, x => x.Second);
+        return (id, at) => new { staffId = id, displayName = names.TryGetValue(StaffId.From(id), out var name) ? name : null, roles = roles[(id, at)] };
+    }
 
     /// <summary>対応の記録の全件（誤記の印の付いた行は、印の理由・職員・日時と after_unlink つき）。誤記の印の行そのものは、打ち消した行の中に並べる。</summary>
-    private static List<object> ActionsJson(LabFollowUpFacts f, Func<Guid, object> names, IEnumerable<LabFollowUpActionRow>? only = null)
+    private static List<object> ActionsJson(LabFollowUpFacts f, StaffAt names, IEnumerable<LabFollowUpActionRow>? only = null)
     {
         var retractions = f.Actions.Where(a => a.EntryKind == "retraction" && a.RetractsActionId is not null).ToDictionary(a => a.RetractsActionId!.Value);
         return (only ?? f.Actions.Where(a => a.EntryKind != "retraction")).Select(a =>
@@ -100,9 +116,9 @@ internal static partial class LabResultsEndpoints
                 result = a.Result,
                 encounterId = a.EncounterId,
                 note = a.Note,
-                recordedBy = names(a.RecordedBy),
+                recordedBy = names(a.RecordedBy, a.RecordedAt),
                 recordedAt = a.RecordedAt,
-                retraction = x is null ? null : new { note = x.Note, recordedBy = names(x.RecordedBy), recordedAt = x.RecordedAt, afterUnlink = x.AfterUnlink },
+                retraction = x is null ? null : new { note = x.Note, recordedBy = names(x.RecordedBy, x.RecordedAt), recordedAt = x.RecordedAt, afterUnlink = x.AfterUnlink },
             };
         }).ToList();
     }
@@ -140,7 +156,7 @@ internal static partial class LabResultsEndpoints
         }
 
         var facts = await store.FollowUpFactsAsync(null, patient.Value, null, ct);
-        var names = await StaffRefsAsync(staffDirectory, StaffOf(facts), ct);
+        var names = await FollowUpStaffAsync(staffDirectory, StaffOf(facts), ct);
         await unitOfWork.CommitAsync(ct);
         var open = facts.Where(f => LabFollowUpState.IsOpen(LabFollowUpState.Of(f))).ToList();
         return Results.Ok(new
@@ -164,7 +180,7 @@ internal static partial class LabResultsEndpoints
     private static async Task<ILookup<Guid, object>> FollowUpSummariesOfPatientAsync(LabResultStore store, IStaffDirectory staffDirectory, Guid patient, CancellationToken ct)
     {
         var facts = (await store.FollowUpFactsAsync(null, patient, null, ct)).Where(f => f.Unlinked is null).ToList();
-        var names = await StaffRefsAsync(staffDirectory, facts.Select(f => f.InstructedBy), ct);
+        var names = await FollowUpStaffAsync(staffDirectory, facts.Select(f => (f.InstructedBy, f.InstructedAt)), ct);
         return facts.ToLookup(f => f.LinkId, f =>
         {
             var row = new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -174,7 +190,7 @@ internal static partial class LabResultsEndpoints
                 ["name"] = f.Kind.Name,
                 ["handling"] = f.Kind.Handling,
                 ["memo"] = f.Memo,
-                ["instructedBy"] = names(f.InstructedBy),
+                ["instructedBy"] = names(f.InstructedBy, f.InstructedAt),
                 ["instructedAt"] = f.InstructedAt,
                 ["state"] = LabFollowUpState.Of(f),
                 ["attemptCount"] = LabFollowUpState.LiveAttempts(f).Count,
@@ -213,7 +229,7 @@ internal static partial class LabResultsEndpoints
         // 訂正の印の確かめ（6.6 の4）が送る resultIds の出どころ：報告の今の値の ID の全部（値は含めない）。値の並べ（pairs）は変わった項目だけなので、
         // 画面がそこから ID を作ると、一部の項目だけが訂正された報告で必ず 409 になる（PR #940 のコード M1・臨床安全 S1）。値の並べを返す職員にだけ返す。
         List<Guid> currentResultIds = pairs.Count == 0 ? [] : await store.CurrentResultIdsAsync(f.ReportId, ct);
-        var names = await StaffRefsAsync(staffDirectory, StaffOf([f]), ct);
+        var names = await FollowUpStaffAsync(staffDirectory, StaffOf([f]), ct);
         await unitOfWork.CommitAsync(ct);
 
         var body = FollowUpJson(f, names);
@@ -243,30 +259,6 @@ internal static partial class LabResultsEndpoints
         return row;
     }
 
-    private sealed record FollowUpLists(List<LabFollowUpFacts> Items, List<LabFollowUpFacts> Notices);
-
-    private static bool InScope(LabFollowUpFacts f, string scope, IReadOnlySet<string> roles, Guid me) => scope switch
-    {
-        "role" => roles.Contains(f.Kind.AssigneeRole),
-        "instructed" => f.InstructedBy == me,
-        _ => true,
-    };
-
-    private static FollowUpLists SelectFollowUps(IEnumerable<LabFollowUpFacts> all, string scope, string include, IReadOnlySet<string> roles, Guid me)
-    {
-        var inScope = all.Where(f => InScope(f, scope, roles, me)).ToList();
-        var items = inScope.Where(f =>
-        {
-            var state = LabFollowUpState.Of(f);
-            return include == "closed"
-                ? state is LabFollowUpState.Completed or LabFollowUpState.Withdrawn || (state == LabFollowUpState.Stopped && f.UnlinkAck is not null)
-                : LabFollowUpState.IsOpen(state) || (state != LabFollowUpState.Withdrawn && LabFollowUpState.NeedsAttention(f));
-        })
-            .OrderByDescending(f => include != "closed" && LabFollowUpState.NeedsAttention(f)).ThenBy(f => f.InstructedAt).ThenBy(f => f.Id).ToList();
-        var notices = inScope.Where(LabFollowUpState.NeedsUnlinkNotice).OrderBy(f => f.Unlinked!.At).ThenBy(f => f.Id).ToList();
-        return new FollowUpLists(items, notices);
-    }
-
     private static async Task<IResult> FollowUpListAsync(
         string? scope, string? include, int? limit, LabResultStore store, IPatientDirectory patients, IStaffDirectory staffDirectory, IUnitOfWork unitOfWork,
         IAuditRecorder recorder, CancellationToken ct)
@@ -282,16 +274,17 @@ internal static partial class LabResultsEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["scope"] = ["一覧の指定が正しくありません"] });
         }
 
-        var lists = SelectFollowUps(await store.FollowUpFactsAsync(null, null, null, ct), scope, include, roles, me.Value);
-        var page = lists.Items.Take(limit ?? 200).ToList();
-        var notices = include == "open" ? lists.Notices : [];
+        // 出す行と件数は SQL の側で決め、出す行の中身だけを読む（PR #940 のコード R2・R3）。取消の知らせは、開いているものの一覧にだけ付け、limit で切らない。
+        var selected = await store.FollowUpPageAsync(scope, include == "open", limit ?? 200, roles, ct);
+        var page = await store.FollowUpFactsAsync(selected.Ids, ct);
+        var notices = include == "open" ? await store.FollowUpFactsAsync(await store.FollowUpUnlinkNoticeIdsAsync(scope, roles, ct), ct) : [];
         var banners = await patients.GetBannersAsync(page.Select(f => f.PatientId).Concat(notices.Select(n => n.PatientId)).Distinct().Select(PatientId.From).ToList(), ct);
-        var names = await StaffRefsAsync(staffDirectory, StaffOf(page.Concat(notices)), ct);
+        var names = await FollowUpStaffAsync(staffDirectory, StaffOf(page.Concat(notices)), ct);
         var body = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            ["totalCount"] = lists.Items.Count,
-            ["correctionMarkCount"] = lists.Items.Count(f => LabFollowUpState.CorrectionMark(f) is not null),
-            ["blockedCorrectionCount"] = lists.Items.Count(f => LabFollowUpState.BlockedMark(f) is { Acknowledged: false }),
+            ["totalCount"] = selected.Total,
+            ["correctionMarkCount"] = selected.CorrectionMarks,
+            ["blockedCorrectionCount"] = selected.BlockedCorrections,
             ["unlinkNoticeCount"] = notices.Count,
             // 一覧の行の name・nameKana などは患者を見分ける組（受付一覧と同じ名前。HZ-010）。種類の名前は kindName にする（組を最後に重ねて、名前の重なりで患者の名前を消さない）
             ["items"] = page.Select(f => With(ListRow(FollowUpJson(f, names)), IdentitySet(banners, f.PatientId))).ToList(),
@@ -305,13 +298,13 @@ internal static partial class LabResultsEndpoints
                 ["code"] = f.Kind.Code,
                 ["kindName"] = f.Kind.Name,
                 ["assigneeRole"] = f.Kind.AssigneeRole,
-                ["instructedBy"] = names(f.InstructedBy),
+                ["instructedBy"] = names(f.InstructedBy, f.InstructedAt),
                 ["instructedAt"] = f.InstructedAt,
                 ["state"] = LabFollowUpState.Of(f),
                 ["contactedPatient"] = LabFollowUpState.ContactedPatient(f),
                 ["recordsAtUnlink"] = ActionsJson(f, names, LabFollowUpState.RecordsAtUnlink(f)),
                 ["unlinkedAt"] = f.Unlinked!.At,
-                ["unlinkedBy"] = names(f.Unlinked.By),
+                ["unlinkedBy"] = names(f.Unlinked.By, f.Unlinked.At),
                 ["unlinkReason"] = f.Unlinked.Reason,
             }, IdentitySet(banners, f.PatientId))).ToList(),
         };
@@ -331,17 +324,16 @@ internal static partial class LabResultsEndpoints
     {
         var me = store.CurrentStaff;
         var roles = await MyRolesAsync(staffDirectory, me, ct);
-        var all = await store.FollowUpFactsAsync(null, null, null, ct);
+        var counts = await store.FollowUpCountsAsync(roles, ct);
         await unitOfWork.CommitAsync(ct);
-        var role = SelectFollowUps(all, "role", "open", roles, me.Value);
         return Results.Ok(new
         {
-            role = role.Items.Count,
-            instructed = roles.Contains("physician") ? SelectFollowUps(all, "instructed", "open", roles, me.Value).Items.Count : 0,
-            all = SelectFollowUps(all, "all", "open", roles, me.Value).Items.Count,
-            correctionMarks = role.Items.Count(f => LabFollowUpState.CorrectionMark(f) is not null),
-            blockedCorrections = role.Items.Count(f => LabFollowUpState.BlockedMark(f) is { Acknowledged: false }),
-            unlinkNotices = role.Notices.Count,
+            role = counts.Role,
+            instructed = roles.Contains("physician") ? counts.Instructed : 0,
+            all = counts.All,
+            correctionMarks = counts.CorrectionMarks,
+            blockedCorrections = counts.BlockedCorrections,
+            unlinkNotices = counts.UnlinkNotices,
         });
     }
 }

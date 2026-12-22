@@ -30,10 +30,8 @@ import {
 } from '../ui'
 import { ackBlocked, ackCorrection, ackUnlink, getFollowUpDetail, recordAttempt, recordCompletion, recordRetraction, type FollowUpAction, type FollowUpDetail } from './api'
 import styles from './LabFollowUpDetail.module.css'
-import { followUpStateText } from './state'
+import { followUpStateKind, followUpStateText, METHOD_TEXT, RESULT_TEXT } from './state'
 
-const RESULT_TEXT: Record<string, string> = { reached: 'つながった', not_reached: 'つながらなかった', message_left: '留守電に残した', wrong_number: '番号が違った', other: 'その他' }
-const METHOD_TEXT: Record<string, string> = { phone: '電話', letter: '手紙', in_person: '来院時に直接', other: 'その他', explained_at_visit: '受診時に説明' }
 const REVIEW_TEXT: Record<string, string> = { reviewed: '確認済み', pending: '未確認', 'pending-corrected': '未確認（訂正あり）' }
 
 type Load = { kind: 'loading' } | { kind: 'failed'; forbidden: boolean } | { kind: 'ok'; detail: FollowUpDetail }
@@ -352,7 +350,7 @@ export function LabFollowUpDetail({
           結果への対応　対象：患者ID {formatPatientNumber(patient.patientNumber)}　{patient.name}
         </h2>
         <span>{f.name}</span>
-        <StateLabel kind={f.state === 'completed' ? 'confirmed' : f.state === 'withdrawn' || f.state === 'stopped_by_unlink' ? 'voided' : 'plain'}>{followUpStateText(f.state, f.linkUnlinked !== null)}</StateLabel>
+        <StateLabel kind={followUpStateKind(f.state)}>{followUpStateText(f.state, f.linkUnlinked !== null)}</StateLabel>
       </div>
       {message && <Notice kind={message.kind}>{message.text}</Notice>}
       <div className={styles.columns}>
