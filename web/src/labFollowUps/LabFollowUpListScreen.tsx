@@ -527,20 +527,23 @@ function NoticeItem({ notice, onOpen, onAck }: { notice: FollowUpNotice; onOpen?
     <div className={notice.contactedPatient ? styles.suspect : undefined}>
       <Notice kind="warning">
         <div className={styles.noticeBody}>
-          <strong>
-            {notice.contactedPatient ? 'この患者に、別の患者の結果を伝えた可能性があります。訂正の連絡が要るかを判断してください。' : '結び付けの取消により、対応を中止しました。'}
-          </strong>
+          {/* 操作は右上（見本 lf-notices.html）。取消の理由や記録が長くても、画面の外に出ない */}
           <div>
-            前の患者：
-            <WhoLine who={notice} />
+            <strong>
+              {notice.contactedPatient ? 'この患者に、別の患者の結果を伝えた可能性があります。訂正の連絡が要るかを判断してください。' : '結び付けの取消により、対応を中止しました。'}
+            </strong>
+            <div>
+              前の患者：
+              <WhoLine who={notice} />
+            </div>
           </div>
-          <UnlinkFacts notice={notice} />
           <div className={styles.acts}>
             {onOpen !== undefined && <Button onClick={onOpen}>患者を開く</Button>}
             <Button data-ack="" onClick={onAck}>
               確かめたと記録する
             </Button>
           </div>
+          <UnlinkFacts notice={notice} />
         </div>
       </Notice>
     </div>
