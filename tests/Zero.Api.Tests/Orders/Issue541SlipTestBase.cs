@@ -35,6 +35,9 @@ public abstract class Issue541SlipTestBase : Issue911TotalQuantityTestBase
     protected const string AttentionPath = Slips + "/attention";
     protected const string AccessReason = "result_followup"; // S6
 
+    /// <summary>処方箋の印刷を許す職種の設定（staff.prescription_print_roles）に渡す値。</summary>
+    protected static readonly string[] NurseOnly = ["nurse"];
+
     protected const string FacilityName = "架空内科クリニック";
     protected const string FacilityAddress = "架空県架空市架空町1-1";
     protected const string CorrectionReason = "架空の理由：量の入力の誤り";
@@ -380,6 +383,13 @@ public abstract class Issue541SlipTestBase : Issue911TotalQuantityTestBase
         await CountAsync("SELECT count(*) FROM orders.prescription_slip_settlement WHERE tenant_id = @t", ("t", tenant.Id)),
         await CountAsync("SELECT count(*) FROM orders.prescription_slip_waiver WHERE tenant_id = @t", ("t", tenant.Id)),
     ];
+
+    /// <summary>発行・交付・始末・出さないの記録の行の数を、4つとも確かめる。</summary>
+    protected async Task AssertSlipRowsAsync(TestTenant tenant, long issued, long handedOver, long settled, long waived)
+    {
+        long[] expected = [issued, handedOver, settled, waived];
+        Assert.Equal(expected, await SlipRowsAsync(tenant));
+    }
 
     protected Task<long> SlipsOfPatientAsync(string patientId) =>
         CountAsync("SELECT count(*) FROM orders.prescription_slip WHERE patient_id = @p", ("p", Guid.Parse(patientId)));

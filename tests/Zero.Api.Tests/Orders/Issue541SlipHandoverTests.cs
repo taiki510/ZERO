@@ -100,7 +100,7 @@ public sealed class Issue541SlipHandoverTests : Issue541SlipTestBase
         Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Conflict], handovers.Select(x => x.StatusCode).Order());
         var settlements = await Task.WhenAll(SettleAsync(w.Clerk, slip.Id, r.At, "retrieved"), SettleAsync(w.Physician, slip.Id, r.At));
         Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Conflict], settlements.Select(x => x.StatusCode).Order());
-        Assert.Equal([1L, 1L, 1L, 0L], await SlipRowsAsync(w.Tenant));
+        await AssertSlipRowsAsync(w.Tenant, 1, 1, 1, 0);
     }
 
     // ======================= PS-21・PS-22 =======================
@@ -143,7 +143,7 @@ public sealed class Issue541SlipHandoverTests : Issue541SlipTestBase
         }
 
         await AssertRefusedAsync(w, () => HandOverAsync(w.Clerk, otherSlip.Id, r.At), "prescription-context-mismatch"); // P1 の画面で P1' の紙を渡す
-        Assert.Equal([2L, 0L, 0L, 0L], await SlipRowsAsync(w.Tenant));
+        await AssertSlipRowsAsync(w.Tenant, 2, 0, 0, 0);
     }
 
     // ======================= PS-30・PS-31 =======================
@@ -273,7 +273,7 @@ public sealed class Issue541SlipHandoverTests : Issue541SlipTestBase
         body["outcome"] = "retrieved";
         body["note"] = new string('あ', 201);
         Assert.Equal(HttpStatusCode.BadRequest, (await w.Clerk.PostAsync($"{Slips}/{slip.Id}/settlement", body)).StatusCode);
-        Assert.Equal([1L, 0L, 0L, 0L], await SlipRowsAsync(w.Tenant));
+        await AssertSlipRowsAsync(w.Tenant, 1, 0, 0, 0);
     }
 
     // ======================= PS-34・PS-35 =======================

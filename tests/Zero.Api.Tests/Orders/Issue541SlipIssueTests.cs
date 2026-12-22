@@ -429,7 +429,7 @@ public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
         Assert.Equal(rows, await SlipRowsAsync(w.Tenant));
         Assert.Equal(mismatches, await MismatchDenialsAsync(w.Tenant));
 
-        Assert.Equal(HttpStatusCode.OK, (await PutSettingAsync(w.Admin, "staff.prescription_print_roles", new[] { "nurse" })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await PutSettingAsync(w.Admin, "staff.prescription_print_roles", NurseOnly)).StatusCode);
         await IssueOkAsync(w, r, "lost", by: nurse);
         await SlipsOfOkAsync(nurse, at.E);
         Assert.Equal(HttpStatusCode.Forbidden, (await IssueAsync(dietitian, r, "lost")).StatusCode); // 栄養士は設定でも広がらない

@@ -82,7 +82,7 @@ public sealed class Issue541SlipWaiverTests : Issue541SlipTestBase
         var (_, v2, _) = await PendingAsync(w, at);
         var nurse = await LoginAsync(w.Tenant, "test-user-21", "架空 看護一", Role.Nurse);
         var dietitian = await LoginAsync(w.Tenant, "test-user-31", "架空 栄養一", Role.Dietitian);
-        Assert.Equal(HttpStatusCode.OK, (await PutSettingAsync(w.Admin, "staff.prescription_print_roles", new[] { "nurse" })).StatusCode); // 印刷を許しても、この記録は許されない
+        Assert.Equal(HttpStatusCode.OK, (await PutSettingAsync(w.Admin, "staff.prescription_print_roles", NurseOnly)).StatusCode); // 印刷を許しても、この記録は許されない
         var rows = await SlipRowsAsync(w.Tenant);
         var mismatches = await MismatchDenialsAsync(w.Tenant);
         foreach (var browser in new[] { w.Clerk, nurse, dietitian })
@@ -215,7 +215,7 @@ public sealed class Issue541SlipWaiverTests : Issue541SlipTestBase
         await OkAsync(await WaiveAsync(w.Physician, v2, "pharmacy_inquiry", Note), HttpStatusCode.OK);
         Assert.Equal((false, false), await FlagsAsync(w, v2));
         Assert.Null(await AttentionOfAsync(w, v2.Rx));
-        Assert.Equal([1L, 1L, 1L, 1L], await SlipRowsAsync(w.Tenant)); // 紙を刷らせずに知らせが消える
+        await AssertSlipRowsAsync(w.Tenant, 1, 1, 1, 1); // 紙を刷らせずに知らせが消える
 
         var refused = await AssertRefusedAsync(w, () => IssueAsync(w.Clerk, v2, "correction"), "slip-waived");
         Assert.Contains("pharmacy_inquiry", TextsOf(refused));

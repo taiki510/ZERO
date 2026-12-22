@@ -213,7 +213,7 @@ public sealed class Issue541SlipDatabaseTests : Issue541SlipTestBase
         var other = await VisitAsync(w, 2);
         var handover = await RowAsync("prescription_slip_handover", "slip_id", handed.Id);
         var settlement = await RowAsync("prescription_slip_settlement", "slip_id", settled.Id);
-        (string, object?)[] On(Slip slip, params (string, object?)[] changes) => [("slip_id", slip.Id), ("request_id", Guid.NewGuid().ToString()), .. changes];
+        static (string, object?)[] On(Slip slip, params (string, object?)[] changes) => [("slip_id", slip.Id), ("request_id", Guid.NewGuid().ToString()), .. changes];
 
         Assert.Null(await InsertAsync(w, "prescription_slip_handover", handover, On(fresh))); // 対照
         var refused = await InsertAsync(w, "prescription_slip_handover", handover, On(settled));
@@ -244,7 +244,7 @@ public sealed class Issue541SlipDatabaseTests : Issue541SlipTestBase
         var f = await FixtureAsync();
         await OkAsync(await WaiveAsync(f.W.Physician, f.V2, "other", "架空の補足"), System.Net.HttpStatusCode.OK);
         var row = await RowAsync("prescription_slip_waiver", "version_id", f.V2.V);
-        (string, object?)[] On(RxOf r, int version, params (string, object?)[] changes) =>
+        static (string, object?)[] On(RxOf r, int version, params (string, object?)[] changes) =>
             [("version_id", r.V), ("version_number", version), ("prescription_id", r.Rx), ("patient_id", r.At.P), ("request_id", Guid.NewGuid().ToString()), .. changes];
 
         Assert.Null(await InsertAsync(f.W, "prescription_slip_waiver", row, On(f.V1, 1))); // 対照（今の版かは DB で守らない。5.8）
