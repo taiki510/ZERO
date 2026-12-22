@@ -17,7 +17,7 @@ namespace Zero.Api.Tests.Orders;
 /// I4 出さないの記録は、直前に刷り待ちだった今の確定版にだけ付く。
 /// I5 今日の受付一覧の2つの印と、日をまたぐ一覧（8.3）の件が、処方ごとの印と一致する。
 /// I6 相手の患者・受付を名指しした操作は 409 で、どの行も増えない。自分の操作で相手の患者の行が増えない。
-/// 院内へ訂正した処方は 8.1 に出ない（8.1「院内の処方は返さない」）ので、I3 は 8.3 の印だけで見る。
+/// 院内へ訂正した処方・取消した処方も、発行があれば 8.1 に出る（古い紙の始末を記録するため）。発行が1つもない院内・取消の処方は 8.1 に出ない。
 /// 落ちたら、種と操作の列を出す（氏名などの値は出さない）。
 /// </summary>
 [Trait("Status", "Pending")]
@@ -65,9 +65,9 @@ public sealed class Issue541SlipOrderIndependenceTests : Issue541SlipTestBase
     [Trait("Hazard", "HZ-560")]
     [Trait("Hazard", "HZ-561")]
     [Trait("Hazard", "HZ-562")]
-    [InlineData(541)]
-    [InlineData(5412)]
-    [InlineData(54123)]
+    [InlineData(1245)]
+    [InlineData(2727)]
+    [InlineData(2907)]
     public async Task PS40_in_any_order_slips_point_to_the_current_version_states_and_marks_follow_the_rules_and_patients_never_cross(int seed)
     {
         var w = await WorldAsync();
@@ -75,12 +75,18 @@ public sealed class Issue541SlipOrderIndependenceTests : Issue541SlipTestBase
         var held = new List<Held>();
         for (var k = 0; k < 2; k++) held.Add(new Held(await FinalizedAsync(w, visits[k]), k));
 
+        // 刷った後に院内へ訂正した処方を、始めから1つ入れておく（どの種でも、この形の I3・I5 と始末が流れの中に入る）
+        var printed = await FinalizedAsync(w, visits[0]);
+        await IssueOkAsync(w, printed);
+        held.Add(new Held((await CorrectAsync(w, printed, "inside")).Next, 0));
+        await CheckAsync(w, held, visits);
+
         var random = new Random(seed);
         var log = new StringBuilder().AppendLine(CultureInfo.InvariantCulture, $"種 {seed}");
         var done = new Dictionary<Op, int>();
         try
         {
-            for (var step = 0; step < 70; step++)
+            for (var step = 0; step < 120; step++)
             {
                 var op = (Op)random.Next(Enum.GetValues<Op>().Length);
                 if (op == Op.NextDay)
@@ -112,9 +118,10 @@ public sealed class Issue541SlipOrderIndependenceTests : Issue541SlipTestBase
                 await CheckAsync(w, held, visits);
             }
 
-            // 空振りでないこと：主な操作が、どの種でも1回は流れている
+            // 空振りでないこと：主な操作が、どの種でも1回は流れている（種は、発行・交付・始末・出さないの記録・訂正・取消・日またぎが受け付けられるものを、操作の列だけの模型で選んだ）
             foreach (var op in new[] { Op.StartCorrection, Op.CrossIssue }) Assert.True(done.GetValueOrDefault(op) > 0, $"{op} が一度も流れていない（種を替える）");
-            Assert.True((await SlipRowsAsync(w.Tenant))[0] > 1, "発行がほとんど作られていない（種を替える）");
+            var made = await SlipRowsAsync(w.Tenant);
+            Assert.True(made[0] > 2 && made.All(n => n > 0), $"発行・交付・始末・出さないの記録のどれかがほとんど作られていない（{string.Join(",", made)}。種を替える）");
         }
         catch (Exception e) when (e is not OperationCanceledException)
         {
@@ -282,7 +289,12 @@ public sealed class Issue541SlipOrderIndependenceTests : Issue541SlipTestBase
             foreach (var h in encounter)
             {
                 var s = states[h.R.Rx];
-                if (!s.Outside || (s.Cancelled && s.Slips.Count == 0)) continue;
+                if (s.Slips.Count == 0 && (!s.Outside || s.Cancelled))
+                {
+                    Assert.DoesNotContain(h.R.Rx, list["prescriptions"]!.AsArray().Select(x => (string)x!["prescriptionId"]!));
+                    continue;
+                }
+
                 var entry = RxEntry(list, h.R.Rx);
                 Assert.Equal((s.VersionId, s.SettlementRequired, s.NewVersionPending),
                     ((string)entry["versionId"]!, entry["settlementRequired"]!.GetValue<bool>(), entry["newVersionPending"]!.GetValue<bool>()));

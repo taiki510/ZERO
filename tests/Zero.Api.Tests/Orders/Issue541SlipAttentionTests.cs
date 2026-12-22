@@ -28,6 +28,7 @@ public sealed class Issue541SlipAttentionTests : Issue541SlipTestBase
     [Trait("Hazard", "HZ-560")]
     [InlineData("correct")]
     [InlineData("cancel")]
+    [InlineData("inside")]
     public async Task PS33_a_prescription_of_yesterday_changed_today_appears_until_the_old_slip_is_settled_and_the_new_version_is_printed(string operation)
     {
         var w = await WorldAsync();
@@ -39,7 +40,7 @@ public sealed class Issue541SlipAttentionTests : Issue541SlipTestBase
         Assert.Null(await AttentionOfAsync(w, r.Rx)); // 訂正の前は出ない
 
         var v2 = r;
-        if (operation == "cancel") await CancelRxAsync(w, r); else (v2, _) = await CorrectAsync(w, r);
+        if (operation == "cancel") await CancelRxAsync(w, r); else (v2, _) = await CorrectAsync(w, r, operation == "inside" ? "inside" : "outside");
         Assert.Null(RowOf(await ListAsync(w.Clerk), at.E)); // 今日の受付一覧には、その受付の行が出ない
 
         var response = await w.Clerk.GetAsync(AttentionPath);
@@ -47,7 +48,7 @@ public sealed class Issue541SlipAttentionTests : Issue541SlipTestBase
         var item = (await AttentionOfAsync(w, r.Rx))!;
         Assert.Equal((r.Rx, at.P, at.E), ((string)item["prescriptionId"]!, (string)item["patientId"]!, (string)item["encounterId"]!));
         Assert.True(item["settlementRequired"]!.GetValue<bool>());
-        Assert.Equal(operation == "correct", item["newVersionPending"]!.GetValue<bool>()); // 取消では刷り待ちにならない
+        Assert.Equal(operation == "correct", item["newVersionPending"]!.GetValue<bool>()); // 取消・院内への訂正では刷り待ちにならない
         var yesterday = (await TodayAsync()).AddDays(-1).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
         Assert.Contains(yesterday, TextsOf(item)); // 受付の診療日
         var paper = item["slips"]!.AsArray().Single()!;
@@ -59,7 +60,7 @@ public sealed class Issue541SlipAttentionTests : Issue541SlipTestBase
         // 一覧から受付の処方箋の一覧（8.1）を開き、古い紙の始末を記録する
         Assert.Equal("outdated", (string)SlipEntry(await RxEntryAsync(w, r), slip.Id)["status"]!);
         await OkAsync(await SettleAsync(w.Clerk, slip.Id, at, "pharmacy_notified"), HttpStatusCode.OK);
-        if (operation == "cancel")
+        if (operation != "correct")
         {
             Assert.Null(await AttentionOfAsync(w, r.Rx));
             return;

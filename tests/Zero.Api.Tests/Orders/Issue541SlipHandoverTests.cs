@@ -238,6 +238,47 @@ public sealed class Issue541SlipHandoverTests : Issue541SlipTestBase
         AssertLogsDoNotContain("架空の補足");
     }
 
+    [Theory]
+    [Trait("Req", "REQ-511-4")]
+    [Trait("Req", "REQ-405-2")]
+    [Trait("Req", "REQ-405-4")]
+    [Trait("Hazard", "HZ-561")]
+    [InlineData(true, "pharmacy_notified")]
+    [InlineData(false, "retrieved")]
+    public async Task PS30_PS31_after_a_correction_to_inside_dispensing_the_old_slip_is_listed_and_settling_it_clears_the_marks(bool handedOver, string outcome)
+    {
+        // 8.1：発行のある処方は、院内へ訂正した後も返す。返さないと、知らせが出ているのに始末を記録する紙が画面に出ない（二重の調剤につながる）
+        var (w, r, slip) = await PrintedAsync();
+        var neverPrinted = await FinalizedAsync(w, r.At); // 一度も刷らずに院内へ訂正した処方。8.1 に出ない
+        await CorrectAsync(w, neverPrinted, "inside");
+        if (handedOver) await OkAsync(await HandOverAsync(w.Clerk, slip.Id, r.At), HttpStatusCode.OK);
+
+        var (inside, response) = await CorrectAsync(w, r, "inside");
+        Assert.True(response["printedSlipAffected"]!.GetValue<bool>());
+        Assert.Equal((true, true), await ListMarksAsync(w, r.At.E));
+        var item = (await AttentionOfAsync(w, r.Rx))!;
+        Assert.Equal((slip.Id, handedOver ? "recorded" : "not-recorded"),
+            ((string)item["slips"]!.AsArray().Single()!["slipId"]!, (string)item["slips"]![0]!["handover"]!));
+
+        var list = await SlipsOfOkAsync(w.Clerk, (string)item["encounterId"]!); // 一覧（8.3）の件から、その受付の 8.1 を開く
+        Assert.Equal([r.Rx], list["prescriptions"]!.AsArray().Select(x => (string)x!["prescriptionId"]!));
+        var entry = RxEntry(list, r.Rx);
+        Assert.Equal((inside.V, 2, Current), ((string)entry["versionId"]!, (int)entry["versionNumber"]!, (string)entry["state"]!));
+        Assert.Equal((true, false), (entry["settlementRequired"]!.GetValue<bool>(), entry["newVersionPending"]!.GetValue<bool>()));
+        Assert.Equal((false, "not-printed"), (entry["printable"]!.GetValue<bool>(), (string)entry["slipStatus"]!));
+        Assert.Contains("not-outside-dispensing", BlockersOf(entry).Select(b => b.Code));
+        Assert.Contains("架空 医師一", TextsOf(entry["outdatedBy"]));
+        var paper = SlipEntry(entry, slip.Id);
+        Assert.Equal((Outdated, handedOver), ((string)paper["status"]!, paper["handover"] is not null));
+        await AssertRefusedAsync(w, () => IssueAsync(w.Clerk, inside, "correction"), "not-outside-dispensing", denied: false);
+
+        await OkAsync(await SettleAsync(w.Clerk, (string)paper["slipId"]!, r.At, outcome), HttpStatusCode.OK);
+        Assert.Null(await AttentionOfAsync(w, r.Rx));
+        Assert.Equal((false, false), await ListMarksAsync(w, r.At.E));
+        Assert.Equal((false, false), await FlagsAsync(w, r)); // 始末の後も 8.1 に残り、始末の記録を読める
+        Assert.Equal(Settled, await StatusOfSlipAsync(w, r, slip.Id));
+    }
+
     [Fact]
     [Trait("Req", "REQ-511-4")]
     [Trait("Hazard", "HZ-561")]
@@ -380,7 +421,7 @@ public sealed class Issue541SlipHandoverTests : Issue541SlipTestBase
         var list = await OkAsync(response, HttpStatusCode.OK);
         Assert.Equal((at.E, at.P), ((string)list["encounterId"]!, (string)list["patientId"]!));
         var ids = list["prescriptions"]!.AsArray().Select(x => (string)x!["prescriptionId"]!).ToList();
-        Assert.Equal([outside.Rx], ids); // 院内・下書き・発行のない取消・別の患者の処方は出ない
+        Assert.Equal([outside.Rx], ids); // 発行のない院内・下書き・発行のない取消・別の患者の処方は出ない
         Assert.DoesNotContain(new[] { inside.Rx, draft, cancelledUnprinted.Rx, other.Rx }, ids.Contains);
         Assert.Equal(("no-insurance", "ok"), (InsuranceState(list), (string)list["facilityProfile"]!));
 

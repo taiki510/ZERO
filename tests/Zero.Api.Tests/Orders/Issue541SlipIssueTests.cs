@@ -539,7 +539,7 @@ public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
     [Trait("Req", "REQ-511-3")]
     public async Task When_the_audit_cannot_be_written_no_slip_handover_settlement_or_waiver_remains()
     {
-        // 途中で止まる：監査の連鎖の錠が取れない間は、発行の行だけ・交付の行だけが残らない（1つの作業の単位。7節の冒頭）
+        // 途中で止まる：監査の連鎖の錠が取れない間は、発行・交付・始末・出さないの記録の行だけが残らない（1つの作業の単位。7節の冒頭）
         var w = await WorldAsync();
         var at = await VisitAsync(w);
         var issued = await IssueOkAsync(w, await FinalizedAsync(w, at));
@@ -547,14 +547,23 @@ public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
         await IssueOkAsync(w, corrected);
         (corrected, _) = await CorrectAsync(w, corrected);
         var fresh = await FinalizedAsync(w, await VisitAsync(w, 3));
+        var old = await FinalizedAsync(w, await VisitAsync(w, 4)); // 取消で古くなった紙。始末だけが残ると、薬局に連絡しないまま知らせが消える
+        var oldSlip = await IssueOkAsync(w, old);
+        await CancelRxAsync(w, old);
         var rows = await SlipRowsAsync(w.Tenant);
         await using (await HoldAuditLockAsync(w.Tenant))
         {
-            var responses = await Task.WhenAll(IssueAsync(w.Clerk, fresh), HandOverAsync(w.Clerk, issued.Id, at), WaiveAsync(w.Physician, corrected));
+            var responses = await Task.WhenAll(IssueAsync(w.Clerk, fresh), HandOverAsync(w.Clerk, issued.Id, at), WaiveAsync(w.Physician, corrected),
+                SettleAsync(w.Clerk, oldSlip.Id, old.At));
             Assert.All(responses, x => Assert.Equal(HttpStatusCode.ServiceUnavailable, x.StatusCode));
         }
 
         Assert.Equal(rows, await SlipRowsAsync(w.Tenant));
+        Assert.Equal((true, true), await ListMarksAsync(w, old.At.E)); // 失敗した始末では、知らせが消えない
+        Assert.Equal(0, await AuditTargetAsync(w.Tenant, "prescription.slip_settled", "prescription_slip", oldSlip.Id, old.At.P));
+
         await IssueOkAsync(w, fresh); // 錠が外れれば刷れる
+        await OkAsync(await SettleAsync(w.Clerk, oldSlip.Id, old.At), HttpStatusCode.OK); // 始末も記録できる
+        Assert.Equal((false, false), await ListMarksAsync(w, old.At.E));
     }
 }
