@@ -52,8 +52,8 @@ describe('formatCounts が K の ID と目標を場面と並べて出す（#857�
     expect(k01).toContain('| 5 |')
     expect(lines.find((l) => l.startsWith('| 2 その他 '))).toContain('―')
   })
-  it('場面の id と K の対応は 1→K-01、4→K-02、7→K-06、9→K-08', () => {
-    const ids = ['1 受付', '4 経過を見る', '7 確かめて確定する', '9 会計連携に送る', '9の後 会計'].map((s) => targetForScene(s)?.id ?? null)
-    expect(ids).toEqual(['K-01', 'K-02', 'K-06', 'K-08', null])
+  it('場面の id と K の対応は 1→K-01、3→K-07、4→K-02、7→K-06、9→K-08', () => {
+    const ids = ['1 受付', '3 予診を記録する', '4 経過を見る', '7 確かめて確定する', '9 会計連携に送る', '9の後 会計'].map((s) => targetForScene(s)?.id ?? null)
+    expect(ids).toEqual(['K-01', 'K-07', 'K-02', 'K-06', 'K-08', null])
   })
 })
