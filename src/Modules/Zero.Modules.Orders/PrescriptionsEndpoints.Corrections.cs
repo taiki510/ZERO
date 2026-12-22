@@ -272,7 +272,7 @@ internal static partial class PrescriptionsEndpoints
                 return Conflict("prescription-already-cancelled", "この処方は既に取消されています");
             }
 
-            var again = await CancelledBodyAsync(store, rx, done, locked.Status, ct);
+            var again = await CancelledBodyAsync(store, rx, done, locked.Status, done.CancelledAt, ct);
             await unitOfWork.RollbackAsync(ct);
             return Results.Ok(again);
         }
@@ -327,7 +327,7 @@ internal static partial class PrescriptionsEndpoints
         await store.InsertCancellationAsync(rx, latest, cause, reason!, requestId, ct);
         recorder.Record(new AuditEvent(AuditAction.PrescriptionCancelled, AuditOutcome.Succeeded) { Patient = PatientId.From(rx.PatientId), Target = RxTarget(rx.Id) });
         var row = await store.CancellationAsync(rx.Id, ct) ?? throw new InvalidOperationException("足した取消の行が見えません。");
-        var result = await CancelledBodyAsync(store, rx, row, locked.Status, ct);
+        var result = await CancelledBodyAsync(store, rx, row, locked.Status, null, ct);
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(result);
     }
@@ -335,13 +335,13 @@ internal static partial class PrescriptionsEndpoints
     /// <summary>
     /// 取消の応答。encounterPrescriptionsAllCancelled は、この受付に生きている処方がなくなったか（画面が「受付の取消を医事職員に頼む」か「正しい患者の処方を出す」かを示す）。
     /// </summary>
-    private static async Task<object> CancelledBodyAsync(PrescriptionStore store, PrescriptionRow rx, CancellationRow row, EncounterStatus status, CancellationToken ct) => new
+    private static async Task<object> CancelledBodyAsync(PrescriptionStore store, PrescriptionRow rx, CancellationRow row, EncounterStatus status, DateTimeOffset? doneAt, CancellationToken ct) => new
     {
         prescriptionId = rx.Id,
         cancelledAt = row.CancelledAt,
         encounterStatus = EncounterStatusCode(status),
         encounterPrescriptionsAllCancelled = !await store.HasAnyRecordAsync(EncounterId.From(rx.EncounterId), ct),
-        printedSlipAffected = (await store.Slips.ReissueRequiredAsync([rx.Id], ct)).Contains(rx.Id),
+        printedSlipAffected = await store.Slips.AffectedAsync(rx.Id, row.CancelledVersionNumber, doneAt, ct),
     };
 
     // ---- 版の一覧（15.7。古い版を開く） ----

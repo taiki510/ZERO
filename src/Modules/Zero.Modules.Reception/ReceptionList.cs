@@ -104,6 +104,7 @@ internal sealed class ReceptionListBuilder(
                     && orders.TryGetValue(r.e.Id, out var os) && os.AllCancelled,
                 prescriptionCorrectionInProgress = orders.TryGetValue(r.e.Id, out var oc) && oc.HasOpenCorrectionDraft,
                 prescriptionSlipReissueRequired = orders.TryGetValue(r.e.Id, out var op) && op.SlipReissueRequired,
+                prescriptionSlipSettlementRequired = orders.TryGetValue(r.e.Id, out var osl) && osl.SlipSettlementRequired, // #541、prescription-slips.md 4.3
 
                 // 受付の資格確認のまとめと、保険が選ばれているか（#530、reception-insurance.md 6.3・6.4節）。
                 eligibility = EligibilityCodes.Summary(insurance[r.e.Id].Summary),

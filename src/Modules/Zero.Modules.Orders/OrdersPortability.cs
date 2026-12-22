@@ -80,6 +80,27 @@ public static class OrdersPortability
     /// </summary>
     public const string LabFollowUpNotInExportRule = "orders.lab_followup_not_in_export";
 
+    /// <summary>
+    /// 処方箋の発行・交付・始末・出さないの記録（orders/prescription_slip*.ndjson）を足した形の版（prescription-slips.md 13節、tenant-export.md 27節。#541）。
+    /// 古い版は発行0件として読む（発行はこの版と同時に作ったので、古い版の医療機関に発行はない）。
+    /// </summary>
+    public const int PrescriptionSlipSinceFormatVersion = 27;
+
+    /// <summary>発行・交付・始末の患者か、発行の版・医師が、処方の版と違う、の規則の符号（prescription-slips.md 13節）。</summary>
+    public const string SlipMismatchRule = "orders.slip_mismatch";
+
+    /// <summary>写しの要約値が、写しの文字列から作り直した値と違う、の規則の符号（13節）。</summary>
+    public const string SlipContentDigestMismatchRule = "orders.slip_content_digest_mismatch";
+
+    /// <summary>写しの形・型・長さ・ページの数か、文字（制御文字・書式の文字）が決まりに合わない、の規則の符号（13節）。</summary>
+    public const string SlipContentInvalidRule = "orders.slip_content_invalid";
+
+    /// <summary>写しの中の項目（発行の番号・交付年月日・患者番号など）が発行の行と違う、の規則の符号（13節）。</summary>
+    public const string SlipContentMismatchRule = "orders.slip_content_mismatch";
+
+    /// <summary>出さないの記録の患者・版が処方の版と違うか、書いた職員が医師でない、の規則の符号（13節）。</summary>
+    public const string SlipWaiverMismatchRule = "orders.slip_waiver_mismatch";
+
     /// <summary>目安の患者・診療日が、目安の受付の患者・診療日と違う、の規則の符号（next-visit-guide.md 5.5・5.3 の1）。</summary>
     public const string NextVisitGuideEncounterMismatchRule = "orders.next_visit_guide_encounter_mismatch";
 
@@ -205,6 +226,7 @@ internal sealed class PortablePrescriptionCheck(IUnitOfWork unitOfWork, ITenantC
 /// </summary>
 internal sealed partial class OrdersPortableSection(
     IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck, IPortableEncounterCheck encounterCheck,
+    IPortableFacilityProfileCheck facilityCheck,
     Zero.Modules.Records.IPortableNutritionRecordLinks nutritionRecordLinks, Zero.Modules.Records.IPortableRecordQuotationCheck recordQuotations)
     : ITenantPortableSection
 {
@@ -273,6 +295,7 @@ internal sealed partial class OrdersPortableSection(
         LabRejection, LabCorrection, LabReview, LabReviewItem, LabUnlinkAck, LabRejectionReport, LabBlockedAck, SettingChange, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
         NextVisitGuide, NextVisitGuideVersion, NutritionCancellationAck,
         FollowUpKind, FollowUp, FollowUpAction, FollowUpWithdrawal, FollowUpCorrectionAck, FollowUpUnlinkAck, FollowUpBlockedAck,
+        Slip, SlipHandover, SlipSettlement, SlipWaiver,
     ];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
@@ -329,6 +352,7 @@ internal sealed partial class OrdersPortableSection(
         await ExportSettingsAsync(writer, cancellationToken);
         await ExportNutritionAsync(writer, cancellationToken);
         await ExportNextVisitGuidesAsync(writer, cancellationToken);
+        await ExportSlipsAsync(writer, cancellationToken);
     }
 
     // ---- 何かを書く前の確かめ：マスタの参照（15.5 の (M)） ----
@@ -1057,6 +1081,7 @@ internal sealed partial class OrdersPortableSection(
         await ImportSettingsAsync(reader, cancellationToken);
         await ImportNutritionAsync(reader, cancellationToken);
         await ImportNextVisitGuidesAsync(reader, cancellationToken);
+        await ImportSlipsAsync(reader, prescriptions, versions, cancellationToken);
     }
 
     /// <summary>

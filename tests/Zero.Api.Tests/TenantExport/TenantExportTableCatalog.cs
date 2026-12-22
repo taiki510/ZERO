@@ -141,7 +141,7 @@ internal static class TenantExportTableCatalog
         ["records.preinterview_version"] = Same("records.preinterview_version"),
         ["records.preinterview_measurement"] = Same("records.preinterview_measurement"),
         ["records.preinterview_voiding"] = Same("records.preinterview_voiding"),
-        ["records.record_draft_quotation"] = Same("records.record_draft_quotation"), // #535（tenant-export.md 27節）
+        ["records.record_draft_quotation"] = Same("records.record_draft_quotation"), // #535（tenant-export.md 28節）
         ["records.record_version_quotation"] = Same("records.record_version_quotation"),
 
         ["orders.__ef_migrations_history"] = NotTenantData(Migrations),
@@ -211,6 +211,11 @@ internal static class TenantExportTableCatalog
         // orders.setting・orders.setting_change は #534 の行（上）のとおり書き出す。
         ["orders.next_visit_guide"] = Same("orders.next_visit_guide"),
         ["orders.next_visit_guide_version"] = Same("orders.next_visit_guide_version"),
+        // 処方箋の発行・交付・始末・出さないの記録（#541、prescription-slips.md 13節。tenant-export.md 27節、形の版27）
+        ["orders.prescription_slip"] = Same("orders.prescription_slip"),
+        ["orders.prescription_slip_handover"] = Same("orders.prescription_slip_handover"),
+        ["orders.prescription_slip_settlement"] = Same("orders.prescription_slip_settlement"),
+        ["orders.prescription_slip_waiver"] = Same("orders.prescription_slip_waiver"),
 
         ["billing_link.__ef_migrations_history"] = NotTenantData(Migrations),
         ["billing_link.patient_link"] = Same("billing_link.patient_link"),

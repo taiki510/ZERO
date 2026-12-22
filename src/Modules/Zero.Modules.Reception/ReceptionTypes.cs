@@ -158,7 +158,9 @@ public sealed record NextVisitGuideSummary(NextVisitGuideId GuideId, int Version
 /// <param name="HasLivePrescription">生きている処方（確定も破棄もしていない版1の下書きがある、または確定した版があり取消していない処方）があるか。</param>
 /// <param name="HasCancelledPrescription">取消した処方があるか。</param>
 /// <param name="HasOpenCorrectionDraft">確定も破棄もしていない処方の訂正の下書き（版2以降）があるか。</param>
-/// <param name="SlipReissueRequired">印刷した処方箋の版が今の確定版でなくなった処方があるか（15.9。印刷を足す M3-12 までは常に偽）。</param>
+/// <param name="SlipReissueRequired">
+/// 処方箋について対応が要るか（古い版の紙の始末が要る処方か、訂正の後の版の紙をまだ刷っていない処方がある。prescription-slips.md 4.3、#541）。
+/// </param>
 /// <param name="LabDueCount">この受付に当たる検査の指示の数（「本日の検査あり」。REQ-410 の5、3.2節）。</param>
 /// <param name="NextVisitGuide">今の版が「記録」の次回の目安の要約（#539、next-visit-guide.md 4.3・6.5）。メモの中身は持たない。なければ null。</param>
 /// <param name="NextVisitLabCount">この受付で確定して取消していない、「次回の受診時」の検査の指示の数（「次回の検査あり」。REQ-512 の3）。</param>
@@ -166,6 +168,12 @@ public sealed record EncounterOrderState(
     bool HasLivePrescription, bool HasCancelledPrescription, bool HasOpenCorrectionDraft, bool SlipReissueRequired, int LabDueCount,
     NextVisitGuideSummary? NextVisitGuide = null, int NextVisitLabCount = 0)
 {
+    /// <summary>
+    /// 古い版の処方箋の紙の始末（回収か薬局への連絡の記録）が要る処方があるか（prescription-slips.md 4.3、#541）。交付の記録の有無によらない。
+    /// 真なら <see cref="SlipReissueRequired"/> も真。
+    /// </summary>
+    public bool SlipSettlementRequired { get; init; }
+
     /// <summary>処方も検査の指示もない受付の状態（結果に含まれない受付を呼ぶ側がこう読む）。</summary>
     public static readonly EncounterOrderState None = new(false, false, false, false, 0);
 

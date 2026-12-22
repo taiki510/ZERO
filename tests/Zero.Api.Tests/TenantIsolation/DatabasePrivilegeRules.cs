@@ -186,6 +186,10 @@ internal static class DatabasePrivilegeRules
             // 次回の目安（#539、docs/specs/next-visit-guide.md 5節、ADR-0051）。目安と目安の版は追記だけ（検査の指示・栄養指導の依頼と同じ）。
             ["orders.next_visit_guide"] = ["finalized", "retention"],
             ["orders.next_visit_guide_version"] = ["finalized", "retention"],
+            ["orders.prescription_slip"] = ["finalized", "retention"],
+            ["orders.prescription_slip_handover"] = ["finalized", "retention"],
+            ["orders.prescription_slip_settlement"] = ["finalized", "retention"],
+            ["orders.prescription_slip_waiver"] = ["finalized", "retention"],
 
             // 会計連携の台帳と患者の対応（#246、docs/specs/visit-flow.md 5.3節）。追記だけ（REQ-501 の4）。いまの対応は M3 で付け替える（UPDATE を足す）が消させない。
             ["billing_link.patient_link"] = ["finalized", "retention"],

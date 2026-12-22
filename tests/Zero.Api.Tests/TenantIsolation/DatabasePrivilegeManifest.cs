@@ -221,6 +221,11 @@ internal static class DatabasePrivilegeManifest
         // #539（docs/specs/next-visit-guide.md 5節）。目安と目安の版は追記だけ。設定の表は #534 の行（上）を共有する。性格の正本は DatabasePrivilegeRules で、ここはその写し。
         ["orders.next_visit_guide"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["orders.next_visit_guide_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // 処方箋の発行・交付・始末・出さないの記録（#541、prescription-slips.md 5.1）
+        ["orders.prescription_slip"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.prescription_slip_handover"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.prescription_slip_settlement"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["orders.prescription_slip_waiver"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #246（docs/specs/visit-flow.md 5.3節、billing-link.md 5.3節）。会計連携の台帳と患者の対応は5つとも追記だけ（SELECT・INSERT。REQ-501 の4）。
         // いまの対応（patient_link_current）の付け替えは M3 で UPDATE を足す。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["billing_link.__ef_migrations_history"] = new(),

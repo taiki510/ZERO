@@ -334,7 +334,7 @@ public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reaso
 | 書き直しの元（`rewrite_of_record_id`・`rewrite_of_patient_id`） | 書き出さない（別の患者の記録を指すため。3.5） |
 | 下書き（`record_draft`）と下書きの破棄（`record_draft_discard`） | 書き出さない（確定した記録でない） |
 | 下書きの引用（`record_draft_quotation`。#535） | 書き出さない（確定した記録でない） |
-| 確定した版の引用（`record_version_quotation` の全部の列。#535） | 書き出さない（引用の行としては出さず、読み直しでも戻らない。独自の公開形式の全量書き出しが受け持つ。`tenant-export.md` の版27）。項目の名前・値・単位・測った日時（分まで）か採取日・記録した職員の ID は、O の文の後に文で写して出す（5.3）。取消した記録は O の文ごと出さない |
+| 確定した版の引用（`record_version_quotation` の全部の列。#535） | 書き出さない（引用の行としては出さず、読み直しでも戻らない。独自の公開形式の全量書き出しが受け持つ。`tenant-export.md` の版28）。項目の名前・値・単位・測った日時（分まで）か採取日・記録した職員の ID は、O の文の後に文で写して出す（5.3）。取消した記録は O の文ごと出さない |
 | 追記（記録の種類 `physician_addendum` と、その版・取消。追記の元を指す列 `addendum_of_record_id`・`addendum_of_version_id`・`addendum_of_version_number`。#548） | この設計の範囲外（書き出さない。`IFhirInterchangeRecordReads` は種類 `physician_soap` の記録だけを読む）。DocumentReference の `relatesTo`（`code = appends`）で元を指す形は、往復変換のチケットで決める（`record-addenda.md` 12節の3）。独自の公開形式の全量書き出しには入る（`tenant-export.md` の版14） |
 | 予診（`preinterview`・`preinterview_version`・`preinterview_measurement`・`preinterview_voiding`）と測定の項目の台帳（`measurement_item`・`measurement_item_change`） | この設計の範囲外（書き出さない。独自の公開形式の全量書き出しに入れるのは `preinterview.md` 14節。#531 の最初の PR の時点では未実装）。JP Core のバイタルサインの Observation への変換は別のチケット（11節、`preinterview.md` 14節。#531 の実装の PR で T-C2 の一覧に足した） |
 

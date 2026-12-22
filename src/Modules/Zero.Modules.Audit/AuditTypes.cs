@@ -198,6 +198,14 @@ public sealed partial class AuditAction
     public static readonly AuditAction PrescriptionCorrectionStarted = Define("prescription.correction_started", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction PrescriptionCancelled = Define("prescription.cancelled", ChainKind.Audit, requiresPatient: true);
 
+    // 処方箋の交付・始末・出さないの記録と、日をまたぐ一覧（#541、docs/specs/prescription-slips.md 9.2）。発行は prescription.printed（上）。対象は発行（出さないの記録は処方の版）。
+    // 患者IDは処方の行の値から取る。薬名・量・保険の番号・再発行の理由・補足は入れない。版の ID・第N回・区分は対象の行から辿れる。
+    // 一覧の読みは医療機関全体の複数の患者を出すので患者を持たない（lab_reviews.pending_viewed と同じ）。
+    public static readonly AuditAction PrescriptionSlipHandedOver = Define("prescription.slip_handed_over", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PrescriptionSlipSettled = Define("prescription.slip_settled", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PrescriptionSlipWaived = Define("prescription.slip_waived", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction PrescriptionSlipAttentionViewed = Define("prescription.slip_attention_viewed", ChainKind.Audit);
+
     // 検査の指示（#532、docs/specs/lab-orders-and-nutrition-requests.md 8節）。患者IDは指示の行の値から取る。検査の名前・取消の理由は入れない。
     public static readonly AuditAction LabOrderDraftCreated = Define("lab_order.draft_created", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction LabOrderDraftSaved = Define("lab_order.draft_saved", ChainKind.Audit, requiresPatient: true);
@@ -515,6 +523,9 @@ public sealed class AuditTargetType
 
     /// <summary>処方の確定した版（orders.prescription_version の行。#421）。</summary>
     public static readonly AuditTargetType PrescriptionVersion = new("prescription_version");
+
+    /// <summary>処方箋の発行（orders.prescription_slip の行。#541、docs/specs/prescription-slips.md 9.2）。</summary>
+    public static readonly AuditTargetType PrescriptionSlip = new("prescription_slip");
 
     /// <summary>検査の指示（orders.lab_order の行。#532）。</summary>
     public static readonly AuditTargetType LabOrder = new("lab_order");
