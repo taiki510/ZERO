@@ -162,6 +162,10 @@
   white-space: nowrap;
 }
 
+.pair .when {
+  white-space: nowrap;
+}
+
 .pair .memo {
   overflow-wrap: anywhere;
 }

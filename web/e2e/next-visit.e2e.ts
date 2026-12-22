@@ -228,7 +228,7 @@ test('CASE-01 の場面6・11・REQ-512・REQ-513・K-09：医師が目安を保
   expect(booking.duplicateInZero).toEqual([])
 })
 
-test('14.9・HZ-553：見出しの行が折れ、前の目安（2行）もある 1366×660 の診察画面で、決め方を選ぶと、決め方・数・メモ・［目安を保存する］が、面の区画を手で送らずに一緒に見える。決め方を選ぶ前は、前の目安とその効き方の文が見える', async ({ page }) => {
+test('14.9・HZ-553：見出しの行が折れ、前の目安（2行）もある 1366×660 の診察画面で、決め方を選ぶと、決め方・数・メモ・［目安を保存する］が、面の区画を手で送らずに一緒に見える。決め方を選ぶ前は、前の目安とその効き方の文が、保存した後は、知らせと目安・次の予約の2行が見える', async ({ page }) => {
   await startSameDay(page, 120_000)
   await page.setViewportSize({ width: 1366, height: 660 })
   await loginByScreen(page, 'dev-clerk')
@@ -260,6 +260,15 @@ test('14.9・HZ-553：見出しの行が折れ、前の目安（2行）もある
     ['保存', pane.getByRole('button', { name: '目安を保存する' })],
   ] as const) {
     await expect(part, `${what}が面の区画の中に全部見えない`).toBeInViewport({ ratio: 0.99 })
+  }
+  // 保存した後は、知らせと、目安・次の予約の2行が一緒に見える（14.2。予約とのずれに気づけるように並べて見せる）
+  await pane.getByRole('button', { name: '目安を保存する' }).click()
+  for (const [what, part] of [
+    ['保存の知らせ', pane.getByText(/次回の目安を保存しました（\d\d:\d\d）。/)],
+    ['次回の目安の行', pane.getByRole('row', { name: /^次回の目安/ })],
+    ['次の予約の行', pane.getByRole('row', { name: /^次の予約/ })],
+  ] as const) {
+    await expect(part, `保存の後、${what}が面の区画の中に全部見えない`).toBeInViewport({ ratio: 0.99 })
   }
 })
 

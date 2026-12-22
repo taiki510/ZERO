@@ -82,6 +82,7 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
   const headingRef = useRef<HTMLHeadingElement>(null)
   const firstRadioRef = useRef<HTMLInputElement>(null)
   const formRef = useRef<HTMLDivElement>(null)
+  const pairRef = useRef<HTMLTableElement>(null)
   /** 押したボタンが消える操作の後のフォーカスの行き先（UI-7-6）。求めは当てたら空に戻す。 */
   const focusTo = useRef<'heading' | 'form' | null>(null)
   const [focusRequest, setFocusRequest] = useState(0)
@@ -100,6 +101,10 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
   useEffect(() => {
     if (form.basis !== null) formRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [form.basis])
+  // 保存した後は、知らせと一緒に、目安と次の予約の表を区画の中に出す（予約とのずれに気づけるように並べて見せる。14.2）
+  useEffect(() => {
+    if (message?.kind === 'done') pairRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [message])
 
   const cancelled = encounterStatus === 'cancelled'
   const dirty: GuideDirty = phase.kind === 'unknown' ? 'unknown' : !sameForm(form, base) ? 'input' : false
@@ -408,11 +413,11 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
         {withdrawn && !showForm && !cancelled && <p className={styles.line}>{withdrawnText(prior, baseDate)}</p>}
 
         {saved !== null && !showForm && (
-          <table className={styles.pair}>
+          <table ref={pairRef} className={styles.pair}>
             <tbody>
               <tr>
                 <th scope="row">次回の目安</th>
-                <td>{guideText(saved)}</td>
+                <td className={styles.when}>{guideText(saved)}</td>
                 <td className={styles.memo}>{saved.memo === null ? 'メモなし' : `メモ：${saved.memo}`}</td>
               </tr>
               <tr>
