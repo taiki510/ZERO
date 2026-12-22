@@ -20,7 +20,7 @@ namespace Zero.Modules.Orders;
 /// <summary>
 /// 指示のモジュール（docs/specs/prescriptions.md、ADR-0036）。処方の下書き・中身・確定した版、写す、破棄と、医薬品・用法のマスタの版、量の型と変換の規則を持つ。
 /// 医師が確定する病名（docs/specs/diseases.md 3.1節、#466）も持つ。病名の表は処方の表を参照しない（参照するのはマスタの表だけ）。
-/// 後に検査・処置の指示（REQ-410〜414）を同じ形で足す。訂正・取消（REQ-405、#540。15節）も持つ。処方箋（REQ-511）は後のチケット。
+/// 後に検査・処置の指示（REQ-410〜414）を同じ形で足す。訂正・取消（REQ-405、#540。15節）と、処方箋の発行・交付・始末（REQ-511、docs/specs/prescription-slips.md、#541）も持つ。
 /// </summary>
 public static class OrdersModule
 {
@@ -47,6 +47,9 @@ public static class OrdersModule
     /// トリガーが出す SQLSTATE（lab-result-followups.md 5節。#536）。
     /// </summary>
     public const string LabFollowUpGuardSqlState = "ZR007";
+
+    /// <summary>始末した処方箋への交付の記録を拒むトリガーが出す SQLSTATE（prescription-slips.md 5.6。#541）。</summary>
+    public const string SlipGuardSqlState = "ZR008";
 
     /// <summary>
     /// 報告ごとの勧告ロックの鍵の前置き（lab-results-import.md 6.3。hashtextextended に渡す文字列の頭）。アプリ（LabResultStore.LockReportAsync）と
@@ -99,6 +102,8 @@ public static class OrdersModule
         "orders.next_visit_guide", "orders.next_visit_guide_version", // 次回の目安（#539、next-visit-guide.md 5.1節）
         "orders.lab_followup", "orders.lab_followup_action", "orders.lab_followup_withdrawal", "orders.lab_followup_correction_ack",
         "orders.lab_followup_unlink_ack", "orders.lab_followup_blocked_ack", // 検査結果への対応（#536、lab-result-followups.md 5節）
+        "orders.prescription_slip", "orders.prescription_slip_handover", "orders.prescription_slip_settlement",
+        "orders.prescription_slip_waiver", // 処方箋の発行・交付・始末・出さないの記録（#541、prescription-slips.md 5.1）
         "orders.setting_change", // Orders の設定の変更の記録（#534 の移行が作る。#539 の設定も使う。care.setting_change と同じ形）
     ];
 
@@ -109,7 +114,10 @@ public static class OrdersModule
             npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", Schema),
             options => options.UseSnakeCaseNamingConvention());
         services.AddScoped<PrescriptionStore>();
-        services.AddScoped<IPrescriptionSlipState, NoPrintedPrescriptionSlips>(); // 処方箋の印刷の後の知らせ（15.9。M3-12 で判定を足す）
+        services.AddScoped<IPrescriptionSlipState, PrescriptionSlipState>(); // 処方箋の印刷の後の知らせ（prescriptions.md 15.9、prescription-slips.md 4.3。#541）
+        services.AddScoped<PrescriptionSlipStore>();
+        services.AddScoped<PrescriptionSlipReader>();
+        services.AddScoped<SlipDeps>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<PrescriptionStore>());
         // 記録の確定の口は1つだけ登録できるので、処方と検査の指示の下書きをまとめて返す（lab-orders-and-nutrition-requests.md 4.2節）。
         services.AddScoped<IEncounterOpenOrderDrafts, OrderDraftsOfEncounter>();

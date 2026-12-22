@@ -153,16 +153,20 @@ export function SettlementPanel({ encounter, patient, linked, onEncounterChanged
   }, [load, linked, encounter.status])
 
   // 操作の後（UI-7-6）：押したボタンは読み直しの間に押せなくなるか消えるので、読み直しの後に「次にすること」へ置く（なければ節の見出し）。
+  // 頼みは実際に置くときに使い切る。置く前に次の読み直しが始まったら残し、読み直しが終わってから置く（#1012）。
   useEffect(() => {
     if (focusRequest === focusHandled.current) return
     if (loading || inquiring || confirm !== null) return
-    focusHandled.current = focusRequest
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
       if (!alive.current) return
       const action = actionRef.current
-      if (action !== null && !action.disabled) action.focus()
+      // ボタンが押せないのは読み直し・照会・確かめの間だけ（この効果がもう一度動く）。
+      if (action !== null && action.disabled) return
+      focusHandled.current = focusRequest
+      if (action !== null) action.focus()
       else headingRef.current?.focus()
     }, 0)
+    return () => window.clearTimeout(timer)
   }, [focusRequest, loading, inquiring, confirm])
 
   const confirmPhase = confirm?.phase ?? null

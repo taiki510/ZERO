@@ -70,7 +70,7 @@ public sealed class TestDatabase : IAsyncDisposable
 
     private TestDatabase(bool fromMigratedTemplate) => _fromMigratedTemplate = fromMigratedTemplate;
 
-    /// <summary>移行を当て終えたひな形の複製を作る（#357）。起動時の移行は、当て済みなので何もしない。</summary>
+    /// <summary>移行を当て終えたひな形の複製を作る（#357）。移行は当て済みなので、起動時に当て直さなくてよい。</summary>
     public static TestDatabase FromMigratedTemplate() => new(fromMigratedTemplate: true);
 
     /// <summary>管理用（DBの所有者。スーパーユーザー）の接続文字列。</summary>

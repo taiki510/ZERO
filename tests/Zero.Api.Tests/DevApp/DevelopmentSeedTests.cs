@@ -36,7 +36,7 @@ public sealed partial class DevelopmentSeedTests : AuthTestBase
     [Trait("Req", "#164-AC1")]
     public async Task Issue164_AC1_seed_adds_a_fictional_clinic_and_one_user_per_role_who_can_log_in()
     {
-        _ = NewBrowser(); // 起動して移行を当てる
+        _ = NewBrowser(); // アプリを起動する（移行は当て済み）
 
         Assert.Equal(0, await RunSeedAsync(TestHostEnvironment.Testing));
 

@@ -255,7 +255,7 @@ public sealed class AuthorizationImplementationTests : AuthzTestBase
     [Trait("Req", "REQ-701-3")]
     public async Task REQ701_3_the_application_role_cannot_delete_records_and_cannot_rewrite_the_append_only_ones(string table)
     {
-        _ = NewBrowser(); // 起動して移行を当てる
+        _ = NewBrowser(); // アプリを起動する（移行は当て済み）
         await using var connection = await new TenantIsolation.IsolationDb(Root).OpenAppAsync();
         var appendOnly = table is "staff_role_change" or "authorization_denial" or "permission_setting_change";
         foreach (var privilege in appendOnly ? new[] { "UPDATE", "DELETE", "TRUNCATE" } : ["DELETE", "TRUNCATE"])

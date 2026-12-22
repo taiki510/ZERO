@@ -46,7 +46,7 @@ public sealed class AuditStorageTests : AuditTestBase
     [InlineData("audit.chain_checkpoint")]
     public async Task Nfr017_1_Only_insert_and_select_are_granted_on_audit_tables_to_the_app_roles_and_public(string table)
     {
-        await CreateTenantAsync("kakuu-01", "架空第一クリニック"); // アプリを起動して移行を当てる
+        await CreateTenantAsync("kakuu-01", "架空第一クリニック"); // アプリを起動する（移行は当て済み）
         var schema = table.Split('.')[0];
         var name = table.Split('.')[1];
 

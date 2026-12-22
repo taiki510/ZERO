@@ -22,7 +22,7 @@ public sealed class InitialAdminTests : AuthTestBase
     [Trait("Req", "NFR-060-1")]
     public async Task NFR060_1_a_fresh_installation_ships_no_user_at_all()
     {
-        _ = NewBrowser(); // 起動して移行を当てる
+        _ = NewBrowser(); // アプリを起動する（移行は当て済み）
 
         Assert.Equal(0, await CountUsersAsync());
     }
