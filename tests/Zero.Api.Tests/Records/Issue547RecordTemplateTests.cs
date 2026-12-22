@@ -13,6 +13,7 @@ public sealed class Issue547RecordTemplateTests : RecordsTestBase
 {
     private const string Own = "/api/record-templates";
     private const string Admin = "/api/admin/record-templates";
+    private static readonly string[] NurseOnlyRole = ["nurse"];
 
     private sealed record World(Setup S, Browser Physician, Browser Physician2, Browser Nurse, Browser Dietitian, Browser Clerk, Browser AdminUser);
 
@@ -137,7 +138,7 @@ public sealed class Issue547RecordTemplateTests : RecordsTestBase
         var id = await CreateTemplateOkAsync(former, Own, Body("元の医師の型"));
 
         using var changed = await w.AdminUser.SendAsync(
-            HttpMethod.Put, $"/api/admin/staff/{formerStaff.StaffId}/roles", new { roles = new[] { "nurse" }, reason = "架空の理由：職種の変更" });
+            HttpMethod.Put, $"/api/admin/staff/{formerStaff.StaffId}/roles", new { roles = NurseOnlyRole, reason = "架空の理由：職種の変更" });
         Assert.True(changed.IsSuccessStatusCode, $"職種の変更が {(int)changed.StatusCode}");
 
         Assert.Equal(HttpStatusCode.Forbidden, (await former.GetAsync($"{Own}/{id}")).StatusCode);
