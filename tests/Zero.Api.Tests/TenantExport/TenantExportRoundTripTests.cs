@@ -323,7 +323,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         foreach (var (table, _, file, _) in InScope.Where(t => t.Table is not "patients.patient_number_counter"))
         {
             var key = table is "records.record_draft" or "records.record_voiding" or "records.record_draft_discard" ? "record_id" : table is "patients.identity_link_removal" ? "link_id" : table is "patients.registration_dismissed_candidate" ? "patient_id"
-                : table is "orders.prescription_line" or "orders.prescription_line_timing_dose" or "orders.disease_content_modifier" ? "content_id" : table is "orders.prescription_draft" or "orders.prescription_cancellation" ? "prescription_id" : table is "orders.disease_cancellation" ? "disease_id" : "id"; // 処方・病名の id の列のない表（#447・#554・#540・#470）
+                : table is "orders.prescription_line" or "orders.prescription_line_timing_dose" or "orders.disease_content_modifier" ? "content_id" : table is "orders.prescription_draft" or "orders.prescription_cancellation" ? "prescription_id" : table is "orders.disease_cancellation" ? "disease_id" : table is "records.record_template_item" or "records.record_template_choice" ? "template_id" : "id"; // 処方・病名・ひな形の id の列のない表（#447・#554・#540・#470・#547）
             if (table is "reception.encounter_state" or "reception.patient_day" or "reception.appointment_state") continue;
             var otherKeys = await TextsAsync(Root.Database, $"SELECT {key}::text FROM {table} WHERE tenant_id = @t", ("t", other.Id));
             var (uuids, serials) = (otherKeys.Where(k => Guid.TryParse(k, out _)).ToList(), otherKeys.Where(k => !Guid.TryParse(k, out _)).ToList());
