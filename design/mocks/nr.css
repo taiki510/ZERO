@@ -5,7 +5,7 @@
  */
 @import url("visual/components.css");
 
-/* ---------- X.指示「依頼」の面（14.3）。1366 は3つの欄を横に、1920 は縦に並べる ---------- */
+/* ---------- X.指示「依頼」の面（14.6）。1366 は3つの欄を横に、1920 は縦に並べる ---------- */
 .nr-pane { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(max-content, 1fr) auto; gap: var(--zero-space-1); }
 .nr-pane.content { padding-top: var(--zero-space-1); padding-bottom: var(--zero-space-1); }
 .nr-head { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
@@ -30,7 +30,7 @@
 .nr-text dd { margin: 0; white-space: pre-wrap; max-width: 60em; }
 .nr-none { color: var(--zero-color-text-muted); }
 
-/* ---------- 管理栄養士の一覧（14.4） ---------- */
+/* ---------- 管理栄養士の一覧（14.3） ---------- */
 .nr-seg { display: inline-flex; border: var(--zero-border-width) solid var(--zero-color-border-control); border-radius: var(--zero-radius-control); overflow: hidden; }
 .nr-seg button { border: 0; border-radius: 0; }
 .nr-seg button + button { border-left: var(--zero-border-width) solid var(--zero-color-border-control); }
@@ -54,7 +54,7 @@ table.nr-list tr.nr-group td { background: var(--zero-color-header-bg); font-wei
 .nr-meta { display: flex; gap: var(--zero-space-1) var(--zero-space-5); flex-wrap: wrap; margin: 0; }
 .nr-meta .k { color: var(--zero-color-text-muted); font-size: var(--zero-font-size-sub); margin-right: var(--zero-space-1); }
 
-/* ---------- 窓の中の理由の欄（14.3 の取消） ---------- */
+/* ---------- 窓の中の理由の欄（14.6 の取消） ---------- */
 .dialog fieldset.nr-choices { border: 0; padding: 0; margin: 0 0 var(--zero-space-2); display: grid; gap: var(--zero-space-1); }
 .dialog fieldset.nr-choices legend { font-weight: var(--zero-font-weight-bold); }
 .dialog fieldset.nr-choices label { font-weight: var(--zero-font-weight-regular); }
