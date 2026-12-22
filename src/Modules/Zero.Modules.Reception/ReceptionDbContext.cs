@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
+using Zero.Modules.Patients;
 
 namespace Zero.Modules.Reception;
 
@@ -63,6 +64,11 @@ internal sealed class ReceptionDbContext : TenantScopedDbContext
         configurationBuilder.Properties<DepartmentId>().HaveConversion<GuidIdentifierValueConverter<DepartmentId>>();
         configurationBuilder.Properties<AppointmentId>().HaveConversion<GuidIdentifierValueConverter<AppointmentId>>();
         configurationBuilder.Properties<UserId>().HaveConversion<GuidIdentifierValueConverter<UserId>>();
+        configurationBuilder.Properties<EncounterInsuranceSelectionId>().HaveConversion<GuidIdentifierValueConverter<EncounterInsuranceSelectionId>>();
+        configurationBuilder.Properties<EncounterEligibilityCheckId>().HaveConversion<GuidIdentifierValueConverter<EncounterEligibilityCheckId>>();
+        configurationBuilder.Properties<InsuranceId>().HaveConversion<GuidIdentifierValueConverter<InsuranceId>>();
+        configurationBuilder.Properties<InsuranceVersionId>().HaveConversion<GuidIdentifierValueConverter<InsuranceVersionId>>();
+        configurationBuilder.Properties<InsuranceSelectionPosition>().HaveConversion<InsuranceSelectionPositionConverter>();
     }
 
     protected override void BuildModel(ModelBuilder modelBuilder)
@@ -538,7 +544,7 @@ internal sealed class AppointmentStateRow : ITenantScoped
 /// <summary>受付の保険の選択（1回の選択で1行、追記だけ。reception-insurance.md 5.1節）。今の選択は受付ごとに番号の最も大きい行。</summary>
 internal sealed class InsuranceSelectionRow : ITenantScoped
 {
-    public Guid Id { get; set; }
+    public EncounterInsuranceSelectionId Id { get; set; }
 
     public TenantId TenantId { get; private set; }
 
@@ -562,23 +568,23 @@ internal sealed class InsuranceSelectionMemberRow : ITenantScoped
 {
     public TenantId TenantId { get; private set; }
 
-    public Guid SelectionId { get; set; }
+    public EncounterInsuranceSelectionId SelectionId { get; set; }
 
     public PatientId PatientId { get; set; }
 
-    public short Position { get; set; }
+    public required InsuranceSelectionPosition Position { get; set; }
 
     public required string Kind { get; set; }
 
-    public Guid InsuranceId { get; set; }
+    public required InsuranceId InsuranceId { get; set; }
 
-    public Guid InsuranceVersionId { get; set; }
+    public required InsuranceVersionId InsuranceVersionId { get; set; }
 }
 
 /// <summary>受付の資格確認（追記だけ。5.3節）。</summary>
 internal sealed class EligibilityCheckRow : ITenantScoped
 {
-    public Guid Id { get; set; }
+    public EncounterEligibilityCheckId Id { get; set; }
 
     public TenantId TenantId { get; private set; }
 

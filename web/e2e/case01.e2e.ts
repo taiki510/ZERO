@@ -1,6 +1,6 @@
-// 代表症例 CASE-01（糖尿病の再診）を、今の版で通せる場面（1・4・5・7・9）だけ画面に当てて数える（#272。T-02 で予約からの受付と医師Bを足した。#396）。
+// 代表症例 CASE-01（糖尿病の再診）を、今の版で通せる場面（1・2・4・5・7・9）だけ画面に当てて数える（#272。T-02 で予約からの受付と医師Bを足した。#396。場面2の資格確認は #667）。
 // 症例：docs/requirements/representative-cases.md の CASE-01。数え方と、数えた結果の置き場：docs/requirements/case-comparison.md。
-// 合否で判断するもの（R1、R5 の前半・R9 の前半・S1 の書き込む向き。症例の3節の3）と、R12（場面9の後に会計済みまで。#542）は expect で確かめる。操作の回数などの数字は合否にせず、最後に表として出す。
+// 合否で判断するもの（R1、R2、R5 の前半・R9 の前半・S1 の書き込む向き。症例の3節の3）と、R12（場面9の後に会計済みまで。#542）は expect で確かめる。操作の回数などの数字は合否にせず、最後に表として出す。
 // R13（操作の記録）・S2（職種の範囲）と、S1 の医師Aと医師Bを分けた判定は、流した後に DB で確かめる（case-comparison.md の4.3）。
 // 医師A＝dev-doctor、医師B＝dev-doctor-b（開発用の初期データの2人目の医師。#396）。操作の記録で職員を分けるため、どちらも利用者IDを固定してログインする。
 //
@@ -29,6 +29,23 @@ async function logout(page: Page): Promise<void> {
   await page.getByRole('banner').getByRole('button', { name: 'ログアウト' }).click()
   await expect(page.getByRole('form', { name: 'ログイン' })).toBeVisible()
 }
+
+type EligibilityCheck = { checkId: string; checkedAt: string; checkedBy: { displayName: string } | null; outcome: string; method: string | null }
+
+/** 受付1件の資格確認の記録（1件だけであることも確かめる）。 */
+async function readEligibilityCheck(page: Page, encounterId: string): Promise<EligibilityCheck> {
+  const r = await api(page, 'GET', `/api/encounters/${encounterId}`)
+  expect(r.status).toBe(200)
+  const checks = r.json.eligibilityChecks as EligibilityCheck[]
+  expect(checks).toHaveLength(1)
+  expect(checks[0]).toMatchObject({ outcome: 'verified', method: 'online_qualification', checkedBy: { displayName: '架空 事務' } })
+  expect(Number.isNaN(Date.parse(checks[0].checkedAt)), '照会した日時がない').toBe(false)
+  return checks[0]
+}
+
+/** 画面の表し方（HH:MM と YYYY/MM/DD。医療機関の地域の時刻）。 */
+const tokyoTime = (iso: string): string => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso))
+const tokyoDate = (iso: string): string => new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(iso))
 
 type Prepared = { patientId: string; number: string }
 type Appointment = { appointmentId: string; startTime: string; lastSequence: number }
@@ -62,6 +79,22 @@ async function prepare(page: Page): Promise<Fixed> {
   const p1x = await register('架空 晴子', '1955-02-20')
   const link = await api(page, 'POST', `/api/patients/${p1.patientId}/receipt-system-link`, { externalPatientNumber: 'ZQC01P1', confirmedPatientNumber: p1.number })
   expect(link.status).toBe(201)
+  // P1 の主保険（場面2で選んで資格を確かめる）。番号は架空（insurance.md 8.4節の作り方）。
+  const insurance = await api(page, 'POST', `/api/patients/${p1.patientId}/insurances`, {
+    patientId: p1.patientId,
+    requestId: crypto.randomUUID(),
+    kind: 'medical',
+    insurerNumber: '06000003',
+    insuredSymbol: 'カクウ１',
+    insuredNumber: '1234',
+    insuredBranch: '00',
+    insuredRelationship: 'insured',
+    payerNumber: null,
+    recipientNumber: null,
+    validFrom: '2026-04-01',
+    validTo: null,
+  })
+  expect(insurance.status, JSON.stringify(insurance.json)).toBe(201)
 
   const options = await api(page, 'GET', '/api/reception/options')
   expect(options.status).toBe(200)
@@ -135,7 +168,7 @@ async function openOtherTerminal(browser: Browser, p1x: Prepared): Promise<{ pag
   return { page, close: () => context.close() }
 }
 
-test('CASE-01（場面1・4・5・7・9 と9の後）：取り違えず、予約からの受付、記録の確定、会計連携の受理、会計の結果と会計済みまで完結する（R1、R5・R9 の前半、R12、S1 の書き込む向き）。操作の数を出す', async ({ page, browser }) => {
+test('CASE-01（場面1・2・4・5・7・9 と9の後）：取り違えず、予約からの受付、資格確認、記録の確定、会計連携の受理、会計の結果と会計済みまで完結する（R1、R2、R5・R9 の前半、R12、S1 の書き込む向き）。操作の数を出す', async ({ page, browser }) => {
   // 流している途中で日付をまたぐと、予約の日と受付の日がずれ、23:40 より後は本日の予約を置けない。
   // 23:38 から後に流し始めたときは、ログインの前に日付が変わるまで待ち（最長22分30秒。CI の e2e ジョブの持ち時間30分に収まる数え方は caseClock.ts の LAST_START_SECONDS）、持ち時間をその分延ばす。
   // サーバーの今の時刻は、ログインの要らない応答の Date の見出しで読む（待つ間にログインの期限が切れないよう、ログインの前に待つ）。
@@ -191,6 +224,42 @@ test('CASE-01（場面1・4・5・7・9 と9の後）：取り違えず、予約
   // 二重入力（ZERO の外の元）：症例では予約の種類「再診」から引き継ぐ来院の種類を、受付で選んだ（ZERO の予約は来院の種類を持たない。appointments.md 13.6）。
   // 生年月日は本人の確かめ（来院した方に言ってもらう値と照らす。HZ-205）で、写す入力ではないので二重入力に数えない。
   meter.note({ outside: ['来院の種類'] })
+
+  // ---- 場面2：医事職員A。受付一覧の「保険と資格確認」から保険を選び、資格確認の結果を記録する（CASE-01-R2。#667） ----
+  await meter.scene('2 資格確認', '医事職員A')
+  await meter.click(nav.getByRole('button', { name: '受付一覧' }))
+  const receptionRow = page.getByRole('row').filter({ hasText: p1.number })
+  await meter.ready(receptionRow)
+  await expect(receptionRow).toContainText('資格確認：未記録')
+  await meter.click(receptionRow)
+  await meter.click(page.getByRole('button', { name: '保険と資格確認' }))
+  const insuranceDialog = page.getByRole('dialog', { name: '保険と資格確認' })
+  const medicalChoice = insuranceDialog.getByRole('group', { name: '主保険（1つまで）' }).getByRole('radio', { name: /06000003/ })
+  await meter.ready(medicalChoice)
+  // 開いた窓が P1 のもの（同じ読みの P1' と取り違えない。UI-3-7）。
+  await expect(insuranceDialog).toContainText(`患者ID ${p1.number}`)
+  await expect(insuranceDialog).toContainText('架空 春子')
+  await expect(insuranceDialog).not.toContainText(p1x.number)
+  await meter.click(medicalChoice)
+  await meter.click(insuranceDialog.getByRole('button', { name: 'この保険で受け付ける' }))
+  await meter.ready(insuranceDialog.getByText('保険を選びました。'))
+  await meter.click(insuranceDialog.getByRole('radio', { name: '確認できた' }))
+  await meter.click(insuranceDialog.getByRole('radio', { name: '電子資格確認' }))
+  await meter.click(insuranceDialog.getByRole('group', { name: 'どの保険について' }).getByRole('radio', { name: /06000003/ }))
+  const checked = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/api/encounters/${p1Encounter}/eligibility-checks`)
+  await meter.click(insuranceDialog.getByRole('button', { name: '資格確認を記録する' }))
+  expect((await checked).status()).toBe(201)
+  await meter.ready(insuranceDialog.getByText('資格確認を記録しました。'))
+  // R2：受付の資格確認の記録に、照会した職員と日時が残る。日時は、受付の診療日（窓の上）と記録の行の時刻で画面に出る。
+  const p1Check = await readEligibilityCheck(page, p1Encounter)
+  const records = insuranceDialog.getByRole('region', { name: '資格確認の記録' }).getByRole('listitem')
+  await expect(records).toHaveCount(1)
+  await expect(records).toContainText(`${tokyoTime(p1Check.checkedAt)}　確認できた　電子資格確認`)
+  await expect(records).toContainText('06000003')
+  await expect(records).toContainText('架空 事務')
+  await expect(insuranceDialog).toContainText(`診療日 ${tokyoDate(p1Check.checkedAt)}`)
+  await meter.click(insuranceDialog.getByRole('button', { name: '閉じる' }))
+  await meter.ready(receptionRow.getByText('資格確認：確認済み'))
   await logout(page)
 
   // 医師Bの端末で P1' の画面を開いておく（準備。数えない）。場面7の確定まで開いたままにする。
@@ -315,6 +384,8 @@ test('CASE-01（場面1・4・5・7・9 と9の後）：取り違えず、予約
   // R12：P1 の受付は「会計済み」まで進んだ。会計の結果は、照会で見つけた伝票（会計確定済み）と、会計済みにした職員を持つ。
   const p1EncounterState = await api(page, 'GET', `/api/encounters/${p1Encounter}`)
   expect(p1EncounterState.json.status).toBe('settled')
+  // R2：会計済みまで進んだ後も、P1 の受付に場面2の資格確認（職員・日時）が同じ1件のまま残っている。
+  expect(await readEligibilityCheck(page, p1Encounter)).toEqual(p1Check)
   const p1Settlement = await api(page, 'GET', `/api/encounters/${p1Encounter}/settlement`)
   expect(p1Settlement.status).toBe(200)
   expect(p1Settlement.json.settlement).toMatchObject({ state: 'found', confirmation: { mode: 'manual', confirmedBy: { displayName: '架空 事務' } } })
@@ -348,7 +419,7 @@ test('CASE-01（場面1・4・5・7・9 と9の後）：取り違えず、予約
 
   // ---- 数（合否にしない） ----
   console.log(`CASE-01 の試し：P1=${p1.patientId} P1'=${p1x.patientId} P1の受付=${p1Encounter}`)
-  const countsTable = formatCounts('CASE-01（T-02）', counts)
+  const countsTable = formatCounts('CASE-01（T-02 の手順に場面2を足したもの）', counts)
   console.log(countsTable)
   // 通し点検で読めるように、試験の報告（CI の成果物）にも付ける。K の目標は合否にしない（体験の設計 6節。#857）。
   await test.info().attach('case01-counts.md', { body: countsTable, contentType: 'text/markdown' })
