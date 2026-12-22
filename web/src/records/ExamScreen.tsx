@@ -1627,13 +1627,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                 {/* 「診察終了」から戻した「診察中」の受付では、訂正の確定でも「診察終了」に進む（設計 4.2 の注。PR #924 の M2） */}
                 {encounter.status === 'in_examination' ? `受付の状態は「${statusLabels.examination_finished}」になります。` : '受付の状態は変わりません。'}
               </p>
-              <p className="soap-text">訂正の理由：{confirm.reason}</p>
             </>
           ) : (
             <p>確定すると、この内容は書き換えられません（直すときは訂正として新しい版になります）。受付の状態は「診察終了」になります。</p>
-          )}
-          {confirm.rewriteOf !== null && (
-            <p>書き直し：取消した記録（{confirm.rewriteOf.voidedAt === null ? '―' : formatDateTime(confirm.rewriteOf.voidedAt)} 取消）から写した文章です。</p>
           )}
           {canPrescribe && rxSummary !== null && (
             <p>
@@ -1661,7 +1657,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             ) : (
               <p>{guideSummary.band}</p>
             ))}
-          <div className="confirm-content">
+          {/* 中身の区画だけがスクロールする（V-07）。Tab で入れて、キーボードだけで最後まで読める（UI-7-1） */}
+          <div className="confirm-content" role="region" tabIndex={0} aria-label="確定する記録の内容">
+            {/* 理由（500文字まで）と書き直しの行は、区画の外に置くと低い画面でボタンが窓の外に出る */}
+            {confirm.versionNumber > 1 && <p className="soap-text">訂正の理由：{confirm.reason}</p>}
+            {confirm.rewriteOf !== null && (
+              <p>書き直し：取消した記録（{confirm.rewriteOf.voidedAt === null ? '―' : formatDateTime(confirm.rewriteOf.voidedAt)} 取消）から写した文章です。</p>
+            )}
             {soapFields.map((f) => (
               <div key={f}>
                 <h4>{soapLabels[f]}</h4>

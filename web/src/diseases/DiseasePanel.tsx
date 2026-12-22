@@ -1806,7 +1806,7 @@ function ConfirmDialog({
       </p>
       <p>{encounterLine}</p>
       <p>確定すると書き換えられません。直すときは訂正（理由が要る）になります。この受付の会計連携で送られます。</p>
-      <div className="confirm-content">
+      <div className="confirm-content" role="region" tabIndex={0} aria-label="確定する病名の内容">
         <table className="compare-table">
           <thead>
             <tr>

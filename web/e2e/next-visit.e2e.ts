@@ -4,7 +4,7 @@
 //   - 予約を取り消した患者が「次回の目安・予約なし」の一覧に戻り、一覧から取り直すと消える（同じ読みの2人で、もう1人は残る。HZ-010・HZ-551・HZ-554）
 //   - もとの受付の患者が違う予約は、サーバーが断り、何も作られない（HZ-550）
 //   - 目安の面の保存までが、1366×660 で面の区画をスクロールせずに見える（14.9）。保存できなかった知らせも、次に押すボタンと一緒に見える（HZ-580）
-//   - 次回の目安の行を足した記録の確定の窓で、［やめる］［確定する］が見える（V-07）
+//   - 次回の目安の行を足した記録の確定・訂正の確定の窓で、開いた直後から結果が分からないときまで、対象の患者と操作のボタンが見える（V-07）
 // 予約はすべて先の日に置く（case01.e2e.ts は本日の予約が0件であることを前提にする）。架空の患者だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e next-visit
 import type { Locator, Page } from '@playwright/test'
@@ -348,49 +348,123 @@ for (const height of [768, 660]) {
   })
 }
 
-test('V-07：4欄に長い下書きがあり、次回の目安の行もある記録の確定の窓で、1366×768 でも 1366×660 でも、対象の患者・次回の目安の行・［やめる］［確定する］が見え、中身の区画だけがスクロールする', async ({ page }) => {
-  await startSameDay(page, 120_000)
-  await loginByScreen(page, 'dev-clerk')
-  const visit = await prepareVisit(page, '架空 長子', '1955-05-15', uniqueKana())
-  await logout(page)
-  await loginByScreen(page, 'dev-doctor')
-  await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/start-examination`, { patientId: visit.patientId })
-  await nav(page).getByRole('button', { name: '受付一覧' }).click()
-  await rowOf(page, visit).click()
-  await rowOf(page, visit).press('Enter')
-  const long = Array.from({ length: 30 }, (_, i) => `試験の文 ${i + 1}`).join('\n')
-  for (const label of ['S（患者の訴え）', 'O（診察・検査で分かったこと）', 'A（評価）', 'P（計画）']) await page.getByLabel(label).fill(long)
-  await page.getByRole('tab', { name: '次回の目安（未記録）' }).click()
-  const pane = guidePane(page)
-  await pane.getByRole('radio', { name: '何週間後' }).click()
-  await pane.getByLabel('週の数*').fill('4')
-  for (const state of ['入力中', '保存済み'] as const) {
-    if (state === '保存済み') {
-      await pane.getByRole('button', { name: '目安を保存する' }).click()
-      await expect(pane.getByText(/次回の目安を保存しました/)).toBeVisible()
-    }
-    await page.getByRole('contentinfo').or(page.locator('footer')).getByRole('button', { name: '内容を確かめて確定する' }).first().click()
-    const dialog = page.getByRole('dialog', { name: '記録を確定する' })
-    await expect(dialog).toBeVisible()
+/**
+ * 確定の窓（V-07）を、確定の途中まで進めながら 768 と 660 の高さで見る：開いた直後 → 中身をキーボードで最後まで送った後 →「確定しています…」の間 → 結果が分からないとき。
+ * 確定の要求はサーバーに届けずに止め、応答が届かない形にする。どの時点でも、対象の患者・渡した行・2つのボタンが全部見え、窓の全体はスクロールしない。
+ */
+async function checkFinalizeWindow(page: Page, dialog: Locator, v: Visit, birth: string, action: string, rows: readonly (readonly [string, Locator])[], shot: string): Promise<void> {
+  let release: () => void = () => undefined
+  const held = new Promise<void>((r) => (release = r))
+  await page.route('**/api/records/*/finalize', async (route) => {
+    await held
+    await route.abort('connectionreset')
+  })
+  const content = dialog.getByRole('region', { name: '確定する記録の内容' })
+  // 患者の行（1つの段落）。氏名の空白は、サーバーが全角にそろえる
+  const patient = dialog.getByText(new RegExp(`患者ID ${v.number}\\s+${v.name.replace(' ', '\\s')}（.*）${birth}（満\\d+歳）`))
+  const pinned = async (when: string, button: string, more: readonly (readonly [string, Locator])[] = []) => {
     for (const height of [768, 660]) {
       await page.setViewportSize({ width: 1366, height })
-      await expectSeen(page, `1366×${height}、目安が${state}の確定の窓で`, [
-        ['対象の患者', dialog.getByText(visit.name)],
-        ['次回の目安の行', dialog.getByText(state === '入力中' ? /次回の目安を入力していますが、保存していません。/ : /^次回の目安：保存済み（4週後/)],
+      const size = await content.evaluate((d) => ({ inner: d.scrollHeight, seen: d.clientHeight }))
+      const over = await dialog.evaluate((d) => d.scrollHeight - d.clientHeight)
+      console.log(`計測 V-07 1366×${height} ${shot} ${when}：中身の区画の見える高さ ${size.seen}px（中身 ${size.inner}px）、窓のはみ出し ${over}px`)
+      await expectSeen(page, `1366×${height}、${when}`, [
+        ['対象の患者（患者ID・氏名・生年月日と年齢）', patient],
+        ...rows,
+        ...more,
         ['［やめる］', dialog.getByRole('button', { name: 'やめる' })],
-        ['［確定する］', dialog.getByRole('button', { name: '確定する' })],
+        [`［${button}］`, dialog.getByRole('button', { name: button, exact: true })],
       ])
-      expect(await dialog.evaluate((d) => d.scrollHeight - d.clientHeight), '窓の全体がスクロールする').toBeLessThanOrEqual(1)
-      const body = await dialog.locator('.confirm-content').evaluate((d) => ({ inner: d.scrollHeight, seen: d.clientHeight }))
-      console.log(`計測 V-07 1366×${height}（目安が${state}）：中身の区画の見える高さ ${body.seen}px（中身 ${body.inner}px）`)
-      expect(body.inner, '中身の区画がスクロールしない').toBeGreaterThan(body.seen)
+      expect(over, `1366×${height}、${when}、窓の全体がスクロールする`).toBeLessThanOrEqual(1)
+      expect(size.inner, '中身の区画がスクロールしない').toBeGreaterThan(size.seen)
     }
-    await snap(page, state === '入力中' ? 'finalize-editing' : 'finalize-saved')
-    await page.setViewportSize({ width: 1366, height: 768 })
-    await dialog.getByRole('button', { name: 'やめる' }).click()
-    await expect(dialog).toHaveCount(0)
   }
-})
+  await expect(dialog).toBeVisible()
+  await pinned('開いた直後', action)
+  await snap(page, shot)
+
+  // UI-7-1：中身の区画には Tab で入れ、キーボードだけで最後まで読める。次の Tab で操作に進む
+  await page.keyboard.press('Tab')
+  await expect(content).toBeFocused()
+  await page.keyboard.press('End')
+  await expect.poll(() => content.evaluate((d) => d.scrollHeight - d.clientHeight - d.scrollTop), { message: '中身の最後までキーボードで送れない' }).toBeLessThanOrEqual(1)
+  await pinned('中身を最後まで送った後', action)
+  await page.keyboard.press('Tab')
+  await expect(dialog.getByRole('button', { name: 'やめる' })).toBeFocused()
+
+  await dialog.getByRole('button', { name: action, exact: true }).click()
+  await expect(dialog.getByRole('button', { name: action, exact: true })).toBeDisabled()
+  await pinned('「確定しています…」の間', action, [['「確定しています…」', dialog.getByText('確定しています…')]])
+  release()
+  const unknown = dialog.getByText(/確定できたかどうか確かめられませんでした。/)
+  await expect(unknown).toBeVisible()
+  await pinned('結果が分からないとき', '確定されたか確かめる', [['知らせ', unknown]])
+  await snap(page, `${shot}-unknown`)
+}
+
+/** 4欄に長い文を入れる。 */
+async function fillLongSoap(page: Page): Promise<void> {
+  const long = Array.from({ length: 30 }, (_, i) => `試験の文 ${i + 1}`).join('\n')
+  for (const label of ['S（患者の訴え）', 'O（診察・検査で分かったこと）', 'A（評価）', 'P（計画）']) await page.getByLabel(label).fill(long)
+}
+
+for (const state of ['未記録', '入力中', '保存済み'] as const) {
+  test(`V-07・UI-7-1：4欄に長い下書きがあり、次回の目安が${state}の記録の確定の窓で、1366×768 でも 1366×660 でも、開いた直後・中身をキーボードで最後まで送った後・確定中・結果が分からないときに、対象の患者（患者ID・氏名・生年月日と年齢）・次回の目安の行・［やめる］と実行のボタン（結果が分からないときは知らせと［確定されたか確かめる］）が見え、中身の区画だけがスクロールする`, async ({ page }) => {
+    await startSameDay(page, 120_000)
+    await loginByScreen(page, 'dev-clerk')
+    const visit = await prepareVisit(page, '架空 長子', '1955-05-15', uniqueKana())
+    await logout(page)
+    await loginByScreen(page, 'dev-doctor')
+    await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/start-examination`, { patientId: visit.patientId })
+    await nav(page).getByRole('button', { name: '受付一覧' }).click()
+    await rowOf(page, visit).click()
+    await rowOf(page, visit).press('Enter')
+    await fillLongSoap(page)
+    if (state !== '未記録') {
+      await page.getByRole('tab', { name: '次回の目安（未記録）' }).click()
+      const pane = guidePane(page)
+      await pane.getByRole('radio', { name: '何週間後' }).click()
+      await pane.getByLabel('週の数*').fill('4')
+      if (state === '保存済み') {
+        await pane.getByRole('button', { name: '目安を保存する' }).click()
+        await expect(pane.getByText(/次回の目安を保存しました/)).toBeVisible()
+      }
+    }
+    await page.getByRole('button', { name: '内容を確かめて確定する' }).click()
+    const dialog = page.getByRole('dialog', { name: '記録を確定する' })
+    const guide = { 未記録: /^次回の目安：未記録/, 入力中: /次回の目安を入力していますが、保存していません。/, 保存済み: /^次回の目安：保存済み（4週後/ }[state]
+    await checkFinalizeWindow(page, dialog, visit, '1955/05/15', '確定する', [['次回の目安の行', dialog.getByText(guide)]], { 未記録: 'finalize-none', 入力中: 'finalize-editing', 保存済み: 'finalize-saved' }[state])
+  })
+}
+
+// 長い氏名・カナでは、窓の患者の行が2行に折れる（窓がさらに長くなる）
+for (const [what, reason, name, kana] of [
+  ['1行', '架空の理由：数値の誤記を直した', '架空 直子', ''],
+  ['上限の500文字で、患者の行が2行に折れる長い氏名', '架空の理由。'.repeat(83) + '以上', '架空 アレクサンドラマリアイザベラフェルナンデス', 'アレクサンドラマリアイザベラフェルナンデス'],
+] as const) {
+  test(`V-07・UI-7-1：4欄に長い下書きがあり、訂正の理由が${what}で、次回の目安が入力中の訂正の確定の窓でも、1366×768 と 1366×660 で、同じ4つの時点に、対象の患者・次回の目安の行・［やめる］と実行のボタン（結果が分からないときは知らせと［確定されたか確かめる］）が見える。訂正の理由は中身の区画の先頭で全文を読める`, async ({ page }) => {
+    await startSameDay(page, 120_000)
+    await loginByScreen(page, 'dev-clerk')
+    const visit = await prepareVisit(page, name, '1954-04-14', `${uniqueKana()}${kana}`)
+    await logout(page)
+    await loginByScreen(page, 'dev-doctor')
+    await finishExamination(page, visit)
+    await nav(page).getByRole('button', { name: '受付一覧' }).click()
+    await rowOf(page, visit).click()
+    await rowOf(page, visit).press('Enter')
+    await page.getByRole('button', { name: '訂正する', exact: true }).click()
+    await page.getByLabel(/^訂正の理由/).fill(reason)
+    await fillLongSoap(page)
+    await page.getByRole('tab', { name: '次回の目安（未記録）' }).click()
+    const pane = guidePane(page)
+    await pane.getByRole('radio', { name: '何週間後' }).click()
+    await pane.getByLabel('週の数*').fill('4')
+    await page.getByRole('button', { name: '内容を確かめて訂正を確定する' }).click()
+    const dialog = page.getByRole('dialog', { name: '訂正を確定する' })
+    await expect(dialog.getByRole('region', { name: '確定する記録の内容' }).getByText(`訂正の理由：${reason}`)).toBeVisible()
+    await checkFinalizeWindow(page, dialog, visit, '1954/04/14', '訂正を確定する', [['次回の目安の行', dialog.getByText(/次回の目安を入力していますが、保存していません。/)]], what === '1行' ? 'correction-short' : 'correction-long')
+  })
+}
 
 test('REQ-605 の5・HZ-010・HZ-551・HZ-554：予約を取り消すと、その患者が「次回の目安・予約なし」の一覧に「予約を取り消した」で載り、一覧から取り直すと消える。同じ読みの別の患者は「予約を取らなかった」のまま残る', async ({ page }) => {
   await startSameDay(page, 240_000)

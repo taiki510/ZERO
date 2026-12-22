@@ -1339,7 +1339,7 @@ function ConfirmDialog({
       </p>
       <p>{encounterLine}</p>
       <p>確定すると、この指示は書き換えられません（訂正はまだ使えません。誤りは取消して新しく出します）。受付の状態は変わりません。</p>
-      <div className="confirm-content">
+      <div className="confirm-content" role="region" tabIndex={0} aria-label="確定する検査の指示の内容">
         <dl className="lab-confirm">
           <dt>検査の日</dt>
           <dd>
