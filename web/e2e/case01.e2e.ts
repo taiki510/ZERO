@@ -609,7 +609,7 @@ test('CASE-01 の場面3で範囲の外の値を入れたとき（PI-04・HZ-132
     expect(await readPreinterviews(page, encounterId, patientId)).toHaveLength(0)
     expect((await api(page, 'GET', `/api/encounters/${encounterId}`)).json.status).toBe('accepted')
 
-    // 2. 値を変えると、前の値についての答えと［値を確かめたので保存する］が消える。変えた値も範囲の外なら、改めて 422 で確かめを求める。
+    // 2. 値を変えると、項目ごとの答えと［値を確かめたので保存する］が消える（上の知らせは次に送るまで残る）。変えた値も範囲の外なら、改めて 422 で確かめを求める。
     await form.getByLabel('脈拍').fill('28')
     await expect(confirm).toHaveCount(0)
     await expect(form).not.toContainText('の外です')
