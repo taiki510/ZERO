@@ -50,7 +50,11 @@
 # 割り当て範囲（既定で約30個）を使い切り、誰も up できなくなる。次の環境を「使われていない」として消す。
 #   - 対象は、プロジェクト名が zero-wt-… で、コンテナの作業フォルダがこのリポジトリの本体（<本体>/deploy）か、その作業コピー
 #     （<本体>/.claude/worktrees/ の下）のものだけ。共有の開発用DB（zero）、自分の環境、ほかのリポジトリ（CIの作業場など）の環境、
-#     コンテナがなく持ち主の分からない環境には触れない。
+#     持ち主の分からない環境には触れない。
+#   - コンテナのない環境（ネットワークやボリュームだけが残ったもの。#1030）は、作業フォルダのラベルがないので、プロジェクト名から
+#     持ち主を確かめる。名前の末尾は作業コピーの絶対パスのハッシュなので、このリポジトリの作業コピーのパス（git の一覧と、担当の
+#     記録の ID から組み立てたもの）から作った名前と全体が一致したものだけを、その作業コピーの環境とみなす。
+#     最後に使った時刻が分からないので、消すのは下の (1) と (2) のときだけで、(3) では消さない。
 #   - 消すのは、(1) 作業コピーのフォルダがもう無い、(2) 作業コピーが scripts/agents.sh の担当のもの（w-<ID>）で、その担当が
 #     終わっている（終わりの記録 exit がある）、(3) 最後の動き（コンテナの作成・起動、ネットワーク・ボリュームの作成）から
 #     ZERO_DEV_APP_STALE_HOURS 時間（既定6）を過ぎた、のどれか。担当は時間の上限（ZERO_AGENT_TIMEOUT、既定4時間）で必ず止まり、
@@ -76,7 +80,11 @@ die() { printf 'dev-app: %s\n' "$*" >&2; exit 1; }
 
 # 終わるときに消す一時ファイル・フォルダ（EXIT の後始末を1か所にまとめる。trap を別々に置くと後のものが前のものを消すため）
 cleanup_paths=()
-cleanup() { if [[ ${#cleanup_paths[@]} -gt 0 ]]; then rm -rf -- "${cleanup_paths[@]}"; fi; }
+own_networks_cleanup=0 # 1 なら、終わるときに自分の環境のネットワークも片付ける（remove_idle_browser_network。#1030）
+cleanup() {
+  if [[ ${#cleanup_paths[@]} -gt 0 ]]; then rm -rf -- "${cleanup_paths[@]}"; fi
+  if [[ "$own_networks_cleanup" == 1 ]]; then remove_idle_browser_network; fi
+}
 trap cleanup EXIT
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
@@ -196,6 +204,33 @@ agent_finished_for() { # $1 = 作業コピー。それか、それを含む w-<I
   return 1
 }
 
+# コンテナのない環境の持ち主の作業コピーを、プロジェクト名から確かめて出す（#1030）。分からなければ 1
+containerless_worktree() { # $1 = プロジェクト名、$2 = 本体の場所
+  local p="$1" repo="$2" wt listed d id hash agents="$HOME/.local/state/zero/agents"
+  local -a candidates=()
+  # (1) git が知っている作業コピー（フォルダが消えても、git が記録を片付けるまでは載っている）
+  listed="$(git -C "$root" worktree list --porcelain 2>/dev/null)" || listed=""
+  while IFS= read -r wt; do
+    [[ "$wt" != "worktree "* ]] || candidates+=("${wt#worktree }")
+  done <<<"$listed"
+  # (2) 担当の作業コピー（w-<ID>）。片付いた後は git の一覧にないので、名前の中の時刻が同じ担当の記録の ID からパスを組み立てる
+  if [[ "$p" =~ ^zero-wt-w-([0-9]{8})t([0-9]{6})z- ]]; then
+    for d in "$agents/${BASH_REMATCH[1]}T${BASH_REMATCH[2]}Z-"*/; do
+      [[ -d "$d" ]] || continue
+      id="$(basename "$d")"
+      [[ ! "$id" =~ $AGENT_ID_RE ]] || candidates+=("$repo/.claude/worktrees/w-$id")
+    done
+  fi
+  for wt in "${candidates[@]}"; do
+    # 作業コピーは多いので、先にハッシュだけを比べ、合ったものだけ名前の全体を比べる
+    hash="$(printf '%s' "$wt" | sha256sum)"
+    [[ "${p: -8}" == "${hash:0:8}" && "$(project_name "$wt")" == "$p" ]] || continue
+    printf '%s\n' "$wt"
+    return 0
+  done
+  return 1
+}
+
 # 判定：1行目に keep か remove、2行目に理由
 prune_decide() { # $1 = プロジェクト名、$2 = 本体の場所
   local p="$1" repo="$2" ids nets vols line created started wd="" wds last=0 counted=0 t hours now wt out
@@ -203,11 +238,15 @@ prune_decide() { # $1 = プロジェクト名、$2 = 本体の場所
   if [[ ! "$p" =~ ^zero-wt-[a-z0-9-]+-[0-9a-f]{8}$ || "$p" == "zero" ]]; then printf 'keep\n作業コピーの環境の名前ではない\n'; return; fi
   if [[ "$p" == "$project" ]]; then printf 'keep\n自分の環境\n'; return; fi
   ids="$(docker ps -aq --filter "label=$PROJECT_LABEL=$p")" || { printf 'keep\nコンテナを読めない\n'; return; }
-  if [[ -z "$ids" ]]; then printf 'keep\nコンテナがなく持ち主が分からない（必要なら docker compose -p %s down --volumes --rmi local）\n' "$p"; return; fi
-  # shellcheck disable=SC2086 # ID の並び（空白区切り）
-  wds="$(docker inspect --format "{{index .Config.Labels \"$WORKDIR_LABEL\"}}" $ids | sort -u)" || { printf 'keep\nコンテナを読めない\n'; return; }
-  [[ "$(printf '%s\n' "$wds" | grep -c .)" == "1" ]] || { printf 'keep\nコンテナの作業フォルダが1つに決まらない\n'; return; }
-  wd="$wds"
+  if [[ -z "$ids" ]]; then
+    wt="$(containerless_worktree "$p" "$repo")" || { printf 'keep\nコンテナがなく持ち主が分からない（必要なら docker compose -p %s down --volumes --rmi local）\n' "$p"; return; }
+    wd="$wt/deploy"
+  else
+    # shellcheck disable=SC2086 # ID の並び（空白区切り）
+    wds="$(docker inspect --format "{{index .Config.Labels \"$WORKDIR_LABEL\"}}" $ids | sort -u)" || { printf 'keep\nコンテナを読めない\n'; return; }
+    [[ "$(printf '%s\n' "$wds" | grep -c .)" == "1" ]] || { printf 'keep\nコンテナの作業フォルダが1つに決まらない\n'; return; }
+    wd="$wds"
+  fi
   case "$wd" in
     "$repo/deploy") wt="$repo" ;;
     "$repo/.claude/worktrees/"*/deploy) wt="${wd%/deploy}" ;;
@@ -216,6 +255,7 @@ prune_decide() { # $1 = プロジェクト名、$2 = 本体の場所
   [[ "$wt" != *"/../"* && "$wt" != *"/./"* && "$wt" != */.. && "$wt" != */. ]] || { printf 'keep\n作業フォルダの形が想定外（%s）\n' "$wd"; return; }
   if [[ ! -d "$wt" ]]; then printf 'remove\n作業コピーがもう無い（%s）\n' "$wt"; return; fi
   if agent_finished_for "$wt"; then printf 'remove\n作業コピーの担当が終わっている（%s）\n' "$wt"; return; fi
+  if [[ -z "$ids" ]]; then printf 'keep\nコンテナはないが、使っている担当がいるかもしれない（%s）\n' "$wt"; return; fi
   # 時刻は、inspect の出力をいったん変数に取ってから数える（プロセス置換では失敗が伝わらず、何も返らないと「古い」と判定してしまう）。
   # inspect が失敗したとき（判定の途中で持ち主が up し直してIDが変わった、デーモンの一時的な失敗など）は、一部の出力があっても残す。
   # shellcheck disable=SC2086 # ID の並び（空白区切り）
@@ -491,6 +531,18 @@ browser_run() { # $1 = 撮影の置き場、残り = run に渡す引数（-v �
     "$@"
 }
 
+remove_idle_browser_network() { # アプリなしでブラウザだけを動かした後の片付け（#1030）
+  # compose run --rm はコンテナだけを消し、作ったネットワーク（browser-only）は残す。アプリを起動しない ui-book と
+  # album --mocks-only では destroy を動かす機会もなく、作業コピーごとに1つずつ溜まる。自分の環境にコンテナが1つもないときだけ消す
+  # （起動中・stop 中のアプリがあれば触れない）。消せなくても結果は変えない（後で prune が拾う）。
+  local ids
+  ids="$(docker ps -aq --filter "label=$PROJECT_LABEL=$project" 2>/dev/null)" || return 0
+  [[ -z "$ids" ]] || return 0
+  ids="$(docker network ls -q --filter "label=$PROJECT_LABEL=$project" --filter "label=com.docker.compose.network=browser-only" 2>/dev/null)" || return 0
+  # shellcheck disable=SC2086 # ID の並び（空白区切り）
+  if [[ -n "$ids" ]]; then docker network rm $ids >/dev/null 2>&1 || true; fi
+}
+
 input_file() { # 渡されたファイル（手順・本文）を確かめて、実体の絶対パスを出す：input_file <何のファイルか> <パス>
   # 担当のプロファイルは作業フォルダの外を読むことを権限の層で断っている（docs/process/claude-runtime.md）。このスクリプトが
   # 引数のパスを読んでアプリやブラウザに渡すと、その確かめを通らずに外のファイルの中身が出ていくので、作業コピーの中に限る（#799）。
@@ -607,6 +659,7 @@ cmd_album() {
   if [[ "${1:-}" == "--mocks-only" ]]; then mocks_only=1; shift; fi
   check_playwright_version
   (( mocks_only )) || app_url >/dev/null || die "起動していません（scripts/dev-app.sh up）。見本だけなら album --mocks-only"
+  (( ! mocks_only )) || own_networks_cleanup=1
   local out commit mocks_rc=0 flows_rc=0
   out="$(screens_dir)"
   mkdir -p "$out/mocks" "$out/flows"
@@ -644,6 +697,7 @@ cmd_ui_book() {
   site="$out/ui-book-site"
   printf 'dev-app: 部品の見本帳をビルドします（置き場：%s）\n' "$out"
   (cd "$root/web" && node e2e/album/buildUiBook.ts "$site") || die "部品の見本帳をビルドできませんでした"
+  own_networks_cleanup=1
   browser_run "$out" -v "$site:/site:ro" browser node /web/e2e/album/uiBookShots.ts /site /out
   printf 'dev-app: 部品の見本帳の撮影：%s（Read で開いて見る）\n' "$out"
 }

@@ -605,6 +605,32 @@ printf 'worktree=%s\n' "$wts/w-20261204T000000Z-qa-1" >"$agents/20261204T000000Z
 printf 'worktree=%s\n' "$wts/w-20261204T000001Z-qa-2" >"$agents/20261204T000001Z-qa-2/meta"
 printf 'worktree=%s\n' "/elsewhere/w-20261204T000002Z-qa-3" >"$agents/20261204T000002Z-qa-3/meta"; echo 0 >"$agents/20261204T000002Z-qa-3/exit"
 self="$("$repo/scripts/dev-app.sh" name)"
+# コンテナのない環境（#1030）。名前は作業コピーのパスから dev-app.sh と同じ決め方で作る（ここでは別に書いて、決め方の食い違いも見つける）
+env_name() { # $1 = 作業コピーのパス
+  local base
+  base="$(basename "$1" | tr '[:upper:]' '[:lower:]' | sed -e 's/[^a-z0-9]/-/g' | cut -c1-30)"
+  printf 'zero-wt-%s-%s\n' "${base%-}" "$(printf '%s' "$1" | sha256sum | cut -c1-8)"
+}
+check "コンテナのない環境の試験に使う名前の決め方が dev-app.sh と同じ" '[[ "$(env_name "$repo")" == "$self" ]]'
+# 担当の記録だけがある（作業コピーは片付き済み。名前が30文字で切れる長い役割）
+gone_id="20261205T000000Z-clinical-safety-reviewer-1030"
+mkdir -p "$agents/$gone_id"; printf 'worktree=%s\n' "$wts/w-$gone_id" >"$agents/$gone_id/meta"; echo 0 >"$agents/$gone_id/exit"
+no_gone="$(env_name "$wts/w-$gone_id")"
+# 作業コピーが残っている：担当が終わった・その中の作業コピー・動いている担当・担当のものでない。git の一覧に載せる
+git -C "$repo" -c user.name=t -c user.email=t@example.invalid commit -q --allow-empty -m init
+done_id="20261205T000001Z-ux-designer-2"; run_id="20261205T000002Z-ux-designer-3"
+for d in "w-$done_id" "w-$done_id/.claude/worktrees/agent-n" "w-$run_id" plain pruned; do git -C "$repo" worktree add -q --detach "$wts/$d"; done
+mkdir -p "$agents/$done_id" "$agents/$run_id"
+printf 'worktree=%s\n' "$wts/w-$done_id" >"$agents/$done_id/meta"; echo 0 >"$agents/$done_id/exit"
+printf 'worktree=%s\n' "$wts/w-$run_id" >"$agents/$run_id/meta"
+no_done="$(env_name "$wts/w-$done_id")"; no_nested="$(env_name "$wts/w-$done_id/.claude/worktrees/agent-n")"
+no_running="$(env_name "$wts/w-$run_id")"; no_plain="$(env_name "$wts/plain")"
+# フォルダは消えたが git の一覧には残っている
+rm -rf "$wts/pruned"; no_pruned="$(env_name "$wts/pruned")"
+# 残すもの：別のリポジトリの同じ名前の作業コピー、名前の前半だけ同じ（ハッシュが違う）、記録も作業コピーもない担当
+no_other="$(env_name "$work/other/.claude/worktrees/w-$gone_id")"
+no_fakehash="${no_done%-*}-0123abcd"
+no_norecord="$(env_name "$wts/w-20261205T000009Z-qa-9")"
 h=3600 never="0001-01-01T00:00:00Z"
 write_fixture() {
   cat >"$work/fix" <<EOF
@@ -631,6 +657,16 @@ c|zero-wt-dotdot-0000000c|c0c|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$wts/../../../
 c|zero-wt-mixed-0000000d|c0d|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$wts/old/deploy
 c|zero-wt-mixed-0000000d|c0d2|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$work/zz-other/deploy
 v|zero-wt-volonly-0000000e|v0e|$(rfc $((9 * h)))
+n|$no_gone|n21|$(ago 60)
+v|$no_gone|v21|$(rfc 60)
+n|$no_done|n22|$(ago 60)
+n|$no_nested|n23|$(ago 60)
+n|$no_pruned|n24|$(ago 60)
+n|$no_running|n25|$(ago $((9 * h)))
+n|$no_plain|n26|$(ago $((9 * h)))
+n|$no_other|n27|$(ago $((9 * h)))
+n|$no_fakehash|n28|$(ago $((9 * h)))
+n|$no_norecord|n29|$(ago $((9 * h)))
 c|$self|cself|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$repo/deploy
 c|zero-wt-main-0000000f|c0f|$(rfc $((9 * h)))|$(rfc $((9 * h)))|$repo/deploy
 c|zero|cz|$(rfc $((99 * h)))|$(rfc $((99 * h)))|$repo/deploy
@@ -652,7 +688,9 @@ run_prune() { # 引数は dev-app.sh に渡す
   FAKE_FAIL_INSPECT="${FAKE_FAIL_INSPECT-c11b n12 v13}" PATH="$work/bin2:$work/bin:$PATH" HOME="$work/home" FAKE_LOG="$work/log" FAKE_FIX="$work/fix" "$repo/scripts/dev-app.sh" "$@" >"$work/out" 2>&1
 }
 removed_projects() { sed -n 's/^RM [a-z] //p' "$work/log.rm" | sort -u | tr '\n' ' '; }
-expected="zero-wt-done-00000004 zero-wt-gone-00000003 zero-wt-main-0000000f zero-wt-nested-00000005 zero-wt-old-00000002 "
+sorted_names() { printf '%s\n' "$@" | sort -u | tr '\n' ' '; }
+containerless=("$no_gone" "$no_done" "$no_nested" "$no_pruned")
+expected="$(sorted_names zero-wt-done-00000004 zero-wt-gone-00000003 zero-wt-main-0000000f zero-wt-nested-00000005 zero-wt-old-00000002 "${containerless[@]}")"
 
 write_fixture
 run_prune prune --dry-run
@@ -674,6 +712,10 @@ check "prune：時刻を読む inspect が失敗した環境は消さない（�
 check "prune：時刻を1つも数えられない（inspect が何も返さない）環境は消さない" '! grep -q "notime-00000014" "$work/log.rm"'
 check "prune：作業フォルダが /.. で終わる環境は消さない" '! grep -q "dotend-00000015" "$work/log.rm"'
 check "prune：コンテナがなく持ち主の分からない環境は消さない" '! grep -q "volonly-0000000e" "$work/log.rm"'
+check "prune：コンテナのない環境は、作業コピーが片付いた担当のものなら、ネットワークもボリュームも消す（#1030）" 'grep -qx "RM n $no_gone" "$work/log.rm" && grep -qx "RM v $no_gone" "$work/log.rm"'
+check "prune：コンテナのない環境は、担当が終わった作業コピー（中の作業コピーも）・フォルダが消えて git の一覧に残るもののも消す（#1030）" 'grep -qx "RM n $no_done" "$work/log.rm" && grep -qx "RM n $no_nested" "$work/log.rm" && grep -qx "RM n $no_pruned" "$work/log.rm"'
+check "prune：コンテナのない環境は、動いている担当・担当のものでない作業コピーのものなら、古くても消さない（#1030）" '! grep -qE " ($no_running|$no_plain)$" "$work/log.rm"'
+check "prune：コンテナのない環境は、別のリポジトリ・ハッシュの違う名前・記録のない担当のものなら消さない（#1030）" '! grep -qE " ($no_other|$no_fakehash|$no_norecord)$" "$work/log.rm"'
 check "prune：自分の環境・共有の開発用DB（zero）・名前の形が違うものは消さない" '! grep -qE " ($self|zero|zero-wt-Bad-00000010)$" "$work/log.rm"'
 check "prune：コンテナ・ネットワーク・ボリューム・イメージをそろって消す" 'grep -qx "RM c zero-wt-old-00000002" "$work/log.rm" && grep -qx "RM n zero-wt-old-00000002" "$work/log.rm" && grep -qx "RM v zero-wt-old-00000002" "$work/log.rm" && grep -qx "RM i zero-wt-old-00000002" "$work/log.rm" && ! grep -q "zero-wt-old-00000002" "$work/fix"'
 check "prune：compose のファイルを読まない（ほかの作業コピーの compose を動かさない）" '! grep -q "^compose" "$work/log"'
@@ -682,7 +724,7 @@ check "prune：2回目は何も消さない" '[[ ! -s "$work/log.rm" ]]'
 
 write_fixture
 ZERO_DEV_APP_STALE_HOURS=10 run_prune prune
-check "prune：時間を延ばすと、その時間を過ぎていないものは消さない" '[[ "$(removed_projects)" == "zero-wt-done-00000004 zero-wt-gone-00000003 zero-wt-nested-00000005 " ]]'
+check "prune：時間を延ばすと、その時間を過ぎていないものは消さない" '[[ "$(removed_projects)" == "$(sorted_names zero-wt-done-00000004 zero-wt-gone-00000003 zero-wt-nested-00000005 "${containerless[@]}")" ]]'
 write_fixture
 check "prune：時間の指定が整数でなければ止まる" '! ZERO_DEV_APP_STALE_HOURS=0 run_prune prune && ! ZERO_DEV_APP_STALE_HOURS="1;x" run_prune prune && [[ ! -s "$work/log.rm" ]]'
 check "prune：知らない引数では止まる" '! run_prune prune --force && [[ ! -s "$work/log.rm" ]]'
@@ -702,6 +744,25 @@ check "up：起動の前に古い環境を片付ける" '[[ "$(removed_projects)
 write_fixture
 ZERO_DEV_APP_NO_PRUNE=1 run_prune up || true
 check "up：ZERO_DEV_APP_NO_PRUNE=1 なら片付けない" '[[ ! -s "$work/log.rm" ]] && ! grep -q "^ps" "$work/log"'
+
+echo "== アプリなしでブラウザを動かした後のネットワーク（ui-book・album --mocks-only、#1030） =="
+# 見本帳のビルド（node）は偽物にする。compose run は偽の docker が成功で返す
+printf '#!/usr/bin/env bash\nexit 0\n' >"$work/bin2/node"; chmod +x "$work/bin2/node"
+mkdir -p "$repo/design/mocks"
+self_net="n|$self|nself|$(ago 60)"
+for c in "ui-book" "album --mocks-only"; do
+  printf '%s\n' "$self_net" "n|$no_running|n25|$(ago 60)" >"$work/fix"
+  # shellcheck disable=SC2086 # 引数を語に分けて渡す
+  ZERO_SCREENS_ROOT="$work/screens" run_prune $c && st=0 || st=$?
+  check "$c：コンテナがなければ、終わりに自分のネットワークだけを消す" '[[ $st -eq 0 && "$(cat "$work/log.rm")" == "RM n $self" ]] && grep -q "^compose.*browser" "$work/log"'
+  printf '%s\n' "$self_net" "c|$self|cself|$(rfc 60)|$(rfc 60)|$repo/deploy" >"$work/fix"
+  # shellcheck disable=SC2086
+  ZERO_SCREENS_ROOT="$work/screens" run_prune $c && st=0 || st=$?
+  check "$c：自分のコンテナ（起動中・停止中のアプリ）があれば、ネットワークを消さない" '[[ $st -eq 0 && ! -s "$work/log.rm" ]] && grep -q "^compose.*browser" "$work/log"'
+done
+printf '%s\n' "$self_net" >"$work/fix"
+ZERO_SCREENS_ROOT="$work/screens" FAKE_FAIL_RM="nself" run_prune ui-book && st=0 || st=$?
+check "ui-book：ネットワークを消せなくても、撮影の結果（終了コード）は変えない" '[[ $st -eq 0 ]] && grep -q "^network.*rm" "$work/log"'
 
 echo "== 本物の docker compose で読んだ構成 =="
 command -v docker >/dev/null 2>&1 || { ng "docker がありません"; printf '\n結果：通過 %d、失敗 %d\n' "$pass" "$fail"; exit 1; }
