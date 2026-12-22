@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-22 PM の周 00:23 UTC 頃（担当5人を続けさせ、#994・#995 の CI 待ち。#959 に日報を書いた）
+最終更新：2026-12-22 PM の周 00:32 UTC 頃（担当5人を続けさせた。#949 の受入テストは PR #997。#994・#995 の CI 待ち）
 
 ## 今の段階
 
@@ -19,7 +19,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 - #668（段3）：developer-668 が `refactor/668-reception-insurance-ids` にプッシュ済み。PR 待ち → `code-reviewer`。
 - #667（段3）：PR #995（CI 実行中。developer-667 は終わりの検査中）→ CI が通ったら `code-reviewer`。
 - #539（段3・リスクA・画面）：developer-539 が `feat/539-next-visit-screens` の続き（V-02 の通し試験の失敗の直しから）。PR 待ち → 3者のレビュー・`qa`・`ux-designer`。
-- #949（段3・リスクA）：`qa` が受入テスト（`test/949-followup-export`）の続き → 実装前の確かめ（`security-reviewer`）。
+- #949（段3・リスクA）：受入テストの PR #997（`qa` が試験の残りを確認中）→ 終われば実装前の確かめ（臨床に関わるので `clinical-safety-reviewer`。設計メモの直しが要る点2件が PR 本文にある）。
 - #547（段3・リスクB）：画面の設計 PR #994 は臨床安全が承認。CI が通ったら取り込み（推奨 R7「確定できた時点で［入れる前に戻す］を消す」は画面の実装で直すと申し送る）。サーバー（16節の A）の実装は開発担当の枠が空きしだい（`security-reviewer` も見る。#994 の取り込み後は B の画面も。`Candidates` の共通部品の口を含む）。管理者の画面は #992、予診・栄養指導の呼び出しは #993。
 - #541（段3・リスクA）：`qa` が受入テスト（`test/541-prescription-slips`）→ 実装前の確かめ（臨床に関わるので `clinical-safety-reviewer`）。画面の分は #996。
 - #531：残りは通し試験の場面3（PI-14）。同じファイルを触る #667 の取り込み後に起動する。
