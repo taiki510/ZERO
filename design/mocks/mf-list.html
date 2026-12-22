@@ -49,10 +49,11 @@
             <span></span><span>検査の結果なし：検査の日から14日以上たっても、指示に結び付いた結果がない</span>
           </section>
           <div class="mf-line">
-            <span class="mf-limit">ここに出ない患者・指示にも、漏れがあることがあります（説明 10件）</span><a class="link" href="#limits">説明を見る</a>
-            <span class="spacer"></span>
+            <span><span class="mf-limit">ここに出ない漏れもあります</span>（台帳にない患者、院内の検査、次の受診がまだない指示、一部だけ届いた結果など）</span> <a class="link" href="#limits">説明を見る（10件）</a>
+          </div>
+          <div class="mf-line">
             <span>台帳の要確認 1件 <span class="mark">確かめが要ります</span> <a class="link" href="#check">見る</a></span>
-            <span>閉じた後も当たり続けている 2件 <span class="mark">確かめが要ります</span> <a class="link" href="#still">見る</a></span>
+            <span>閉じた後も条件に当たり続けている患者 2件 <span class="mark">確かめが要ります</span> <a class="link" href="#still">見る</a></span>
           </div>
           <div class="mf-line">
             <span class="seg" role="group" aria-label="絞り込み"><button aria-pressed="false">担当なし・担当が無効（5件）</button><button aria-pressed="false">自分の作業（1件）</button><button aria-pressed="true">すべて（6件）</button><button aria-pressed="false">閉じた作業</button></span>
@@ -62,31 +63,31 @@
             <thead><tr><th class="c-patient">患者</th><th class="c-reason">種類と拾った理由</th><th>最終受診日</th><th>最後の予定</th><th class="c-who">担当</th><th class="c-contact">連絡</th><th class="c-mark">抽出の後の印</th></tr></thead>
             <tbody>
               <tr class="selected" aria-selected="true">
-                <td><span class="name">架空 夏男</span><span class="line2">カクウ ナツオ　<span class="nw">1970/05/08（満56歳）</span>　男性　<span class="nw">患者ID <span class="mono">0000215</span></span></span><span class="line2">ほかに開いている作業：<b>検査の結果なし</b>（担当なし）</span></td>
+                <td><span class="name">架空 夏男</span><span class="line2">カクウ ナツオ　<span class="nw">1970/05/08（満56歳）</span>　<span class="nw">男性</span>　<span class="nw">患者ID <span class="mono">0000215</span></span></span><span class="line2">ほかに開いている作業：<b>検査の結果なし</b>（担当なし）</span></td>
                 <td><span class="kind">受診中断</span><span class="line2">最後の受診（2026/11/06）から42日（42日以上の条件）</span></td>
-                <td class="nw">2026/11/06</td><td><span class="nw">2026/12/04（金）</span> 来院せず</td><td>架空 美咲</td><td>1回・最後：つながらない</td><td></td>
+                <td class="nw">2026/11/06</td><td><span class="nw">2026/12/04（金）</span> <span class="nw">来院せず</span></td><td>架空 美咲</td><td>1回・最後：つながらない</td><td></td>
               </tr>
               <tr>
-                <td><span class="name">架空 夏男</span><span class="line2">カクウ ナツオ　<span class="nw">1970/05/08（満56歳）</span>　男性　<span class="nw">患者ID <span class="mono">0000215</span></span></span><span class="line2">ほかに開いている作業：<b>受診中断</b>（担当：架空 美咲）</span></td>
+                <td><span class="name">架空 夏男</span><span class="line2">カクウ ナツオ　<span class="nw">1970/05/08（満56歳）</span>　<span class="nw">男性</span>　<span class="nw">患者ID <span class="mono">0000215</span></span></span><span class="line2">ほかに開いている作業：<b>受診中断</b>（担当：架空 美咲）</span></td>
                 <td><span class="kind">検査の結果なし</span><span class="line2">検査の日（2026/12/04）から14日たって、結び付いた結果がない（14日以上の条件）</span></td>
-                <td class="nw">2026/11/06</td><td><span class="nw">2026/12/04（金）</span> 来院せず</td><td>担当なし</td><td>なし</td><td>この作業の理由にない、結果のない指示がほかに1件ある</td>
+                <td class="nw">2026/11/06</td><td><span class="nw">2026/12/04（金）</span> <span class="nw">来院せず</span></td><td>担当なし</td><td>なし</td><td>この作業の理由にない、結果のない指示がほかに1件ある</td>
               </tr>
               <tr>
-                <td><span class="name">架空 冬美</span><span class="line2">カクウ フユミ　<span class="nw">1982/01/21（満44歳）</span>　女性　<span class="nw">患者ID <span class="mono">0000187</span></span></span></td>
+                <td><span class="name">架空 冬美</span><span class="line2">カクウ フユミ　<span class="nw">1982/01/21（満44歳）</span>　<span class="nw">女性</span>　<span class="nw">患者ID <span class="mono">0000187</span></span></span></td>
                 <td><span class="kind">検査の結果なし</span><span class="line2">検査の日（2026/12/01）から17日たって、結び付いた結果がない（14日以上の条件）</span></td>
-                <td class="nw">2026/12/08</td><td><span class="nw">2027/01/05（火）</span> 予約済み</td><td>担当なし</td><td>なし</td>
-                <td><span class="stack"><span class="mark caution">結果のない指示が残っている</span><span>この作業の指示は、すべて結果が結び付いたか取り消された。この作業の理由にない、結果のない指示がほかに1件ある</span></span></td>
+                <td class="nw">2026/12/08</td><td><span class="nw">2027/01/05（火）</span> <span class="nw">予約済み</span></td><td>担当なし</td><td>なし</td>
+                <td><span class="stack"><span class="mark caution">結果のない指示が残っている</span><span>この作業の指示は、すべて結果が結び付いたか取り消された。確かめて閉じてください。この作業の理由にない、結果のない指示がほかに1件ある</span></span></td>
               </tr>
               <tr>
-                <td><span class="name">架空 春子</span><span class="line2">カクウ ハルコ　<span class="nw">1958/03/14（満68歳）</span>　女性　<span class="nw">患者ID <span class="mono">0000101</span></span></span></td>
+                <td><span class="name">架空 春子</span><span class="line2">カクウ ハルコ　<span class="nw">1958/03/14（満68歳）</span>　<span class="nw">女性</span>　<span class="nw">患者ID <span class="mono">0000101</span></span></span></td>
                 <td><span class="kind">検査の結果なし</span><span class="line2">検査の日（2026/12/03）から15日たって、結び付いた結果がない（14日以上の条件）</span></td>
-                <td class="nw">2026/12/03</td><td><span class="nw">2027/01/14（木）</span> 予約済み</td><td>担当なし</td><td>なし</td>
+                <td class="nw">2026/12/03</td><td><span class="nw">2027/01/14（木）</span> <span class="nw">予約済み</span></td><td>担当なし</td><td>なし</td>
                 <td>この作業の指示は、すべて結果が結び付いたか取り消された。確かめて閉じてください</td>
               </tr>
               <tr>
-                <td><span class="name">架空 龍太郎左衛門</span><span class="line2">カクウ リュウタロウザエモン　<span class="nw">1949/11/30（満77歳）</span>　男性　<span class="nw">患者ID <span class="mono">0000312</span></span></span></td>
+                <td><span class="name">架空 龍太郎左衛門</span><span class="line2">カクウ リュウタロウザエモン　<span class="nw">1949/11/30（満77歳）</span>　<span class="nw">男性</span>　<span class="nw">患者ID <span class="mono">0000312</span></span></span></td>
                 <td><span class="kind">検査の結果なし</span><span class="line2">検査の日（2026/12/04）から14日たって、結び付いた結果がない（14日以上の条件）</span></td>
-                <td class="nw">2026/11/13</td><td><span class="nw">2027/01/08（金）</span> 予約済み</td><td>担当なし</td><td>なし</td>
+                <td class="nw">2026/11/13</td><td><span class="nw">2027/01/08（金）</span> <span class="nw">予約済み</span></td><td>担当なし</td><td>なし</td>
                 <td><span class="stack"><span class="mark caution">結果のない指示が残っている</span><span>この作業の指示は条件に当たらなくなったが、結果のないものがある（受診の取り消しか、日数の設定の変更）</span></span></td>
               </tr>
               <tr>

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：台帳の登録を終える：開いた作業を種類ごとに全部出す（#562）</title>
+<link rel="stylesheet" href="mf.css">
+</head>
+<body>
+<!--
+  docs/specs/missed-lab-follow-up.md の見本。設計メモ 12.7 の K8（台帳の登録を終える）。開いた作業を種類ごとに全部出す。
+  後ろの画面は省いた。値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop" role="presentation">
+  <div class="dialog mf-dialog" role="dialog" aria-modal="true" aria-labelledby="d4">
+    <h2 id="d4">台帳の登録を終える</h2>
+    <div class="notice caution"><b>注意</b><span>氏名を出せない患者です。本体か連携元で患者IDを確かめてから終えてください。</span></div>
+    <dl class="mf-facts"><dt>患者ID</dt><dd><b class="mono">0000404</b></dd><dt>連携元での状態</dt><dd>連携元で患者が見つからない（2026/12/21 の抽出から）</dd><dt>登録の開始</dt><dd>2026/06/01 10:20</dd><dt>主担当</dt><dd>架空 美咲</dd><dt>開いた作業</dt><dd><b>受診中断・検査の結果なし（2件）</b><br>登録を終えても、作業は開いたままです。それぞれ閉じるか取り消してください。</dd></dl>
+    <fieldset class="mf-choices"><legend>終える理由（既定はありません）</legend>
+      <label><input type="radio" name="r4">他院へ移った</label><label><input type="radio" name="r4">死亡</label><label><input type="radio" name="r4">その他（メモ必須）</label></fieldset>
+    <label for="n4">メモ</label><textarea id="n4" class="full" rows="2"></textarea>
+    <p class="cannot">終えられない理由：終える理由を選んでください。</p>
+    <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy" disabled>登録を終える</button></div>
+  </div>
+</div>
+</body>
+</html>

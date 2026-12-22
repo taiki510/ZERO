@@ -2,36 +2,16 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>見本：検査の結果がない指示の作業の、職種と状態ごとの表示（#562）</title>
+<title>見本：検査の結果がない指示の作業の、検査を読めないとき・読まないときと、結果の列の言葉（#562）</title>
 <link rel="stylesheet" href="mf.css">
 <style>body { overflow: auto; }</style>
 </head>
 <body>
 <!--
-  docs/specs/missed-lab-follow-up.md 12.4・12.5 の、職種と状態ごとの違いだけを並べた見本（実際は画面 K2 の中に1つずつ出る）。値・氏名はすべて架空。
+  docs/specs/missed-lab-follow-up.md 12.4・12.5 の、状態ごとの違いだけを並べた見本（実際は画面 K2 の中に1つずつ出る）。値・氏名はすべて架空。
 -->
 <div class="demo-page">
-  <div><p class="demo-label">1　医事職員：検査結果と指示の中身を開けないので、確かめてもらう相手を書く</p>
-    <section class="mf-card before"><h2>患者に連絡する前に確かめること</h2>
-      <p>検査が済んでいて、結果が指示に結び付いていないだけのことがあります。</p>
-      <div class="mf-check">
-        <b>1　照合できなかった結果</b><span>この患者の結果が「照合できなかった結果」の一覧に残っていないか、氏名・生年月日で探してください。</span><button>照合できなかった結果を開く</button>
-        <b>2　指示を選ばずに結び付けた結果</b><span><span class="mark caution">1件あります</span> この患者に結び付いているが、指示に結び付いていない結果です。連絡の前に、医師か看護師に確かめてもらってください。</span><span></span>
-        <b>3　指示の中身</b><span>検査の名前はこの画面に出ません。連絡の前に、医師か看護師に指示の中身を確かめてもらってください。作業ごと任せるときは［担当を決める］を使います。</span><span></span>
-      </div>
-    </section></div>
-
-  <div><p class="demo-label">2　管理栄養士：照合の一覧を開けない。指示に結び付いていない結果は0件</p>
-    <section class="mf-card before"><h2>患者に連絡する前に確かめること</h2>
-      <p>検査が済んでいて、結果が指示に結び付いていないだけのことがあります。</p>
-      <div class="mf-check">
-        <b>1　照合できなかった結果</b><span>「照合できなかった結果」の一覧に、この患者の結果が残っていないか、医師・看護師・医事職員に確かめてもらってください。</span><span></span>
-        <b>2　指示を選ばずに結び付けた結果</b><span>この患者には見つかっていません。1の結果は、この数に入っていません。</span><span></span>
-        <b>3　指示の中身</b><span>検査の名前はこの画面に出ません。連絡の前に、医師か看護師に指示の中身を確かめてもらってください。作業ごと任せるときは［担当を決める］を使います。</span><span></span>
-      </div>
-    </section></div>
-
-  <div><p class="demo-label">3　条件を使わない設定に戻した後に残った作業：検査を読まない。印は、いつの抽出のものかを出す</p>
+  <div><p class="demo-label">1　条件を使わない設定に戻した後に残った作業：検査を読まない。印は、いつの抽出のものかを出す</p>
     <section class="mf-card"><h2>拾った理由と抽出の後の印</h2>
       <ul><li>検査の日（2026/12/01）から14日たって、結び付いた結果がない（14日以上の条件）</li></ul>
       <p>印（2026/12/18 の抽出）：この作業の指示は、すべて結果が結び付いたか取り消された</p>
@@ -40,12 +20,16 @@
     <section class="mf-card" style="margin-top: var(--zero-space-2)"><h2>検査の指示</h2>
       <p>分かりません（「検査の結果なし」の条件を使っていないため、指示と結果を読んでいません）。いまの状態は、本体の患者の画面で確かめてください。</p></section></div>
 
-  <div><p class="demo-label">4　検査だけ読めなかった（連携元の失敗）</p>
+  <div><p class="demo-label">2　検査だけ読めなかった（連携元の失敗）</p>
     <section class="mf-card"><h2>検査の指示</h2>
       <div class="notice error" role="alert"><b>エラー</b><span>検査の指示と結果を読み込めませんでした（指示がないのではありません）。時間をおいて［読み直す］を押してください。</span></div>
       <div class="mf-line"><button>読み直す</button></div></section></div>
 
-  <div><p class="demo-label">5　結果の列の4つの言葉。「確かめられない」だけを注意の形にし、「結び付いた結果がない」と見分ける</p>
+  <div><p class="demo-label">3　連携元で使われていない記録・死亡の患者：氏名は出るが、検査は読まない</p>
+    <section class="mf-card"><h2>検査の指示</h2>
+      <p>分かりません（連携元で使われていない記録のため、指示と結果を読んでいません）。</p></section></div>
+
+  <div><p class="demo-label">4　結果の列の4つの言葉。「確かめられない」だけを注意の形にし、「結び付いた結果がない」と見分ける</p>
     <section class="mf-card"><h2>検査の指示（この画面を開いたときの内容）</h2>
       <table class="rows">
         <thead><tr><th>指示の日</th><th>検査の日</th><th class="num">検査の日から</th><th>結果</th><th>採取日</th></tr></thead>

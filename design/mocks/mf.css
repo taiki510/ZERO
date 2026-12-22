@@ -54,6 +54,8 @@ table.rows tr.group .sub { font-weight: var(--zero-font-weight-regular); }
 .mf-facts dd { margin: 0; }
 
 /* ---------- 窓 ---------- */
+/* 窓の中の、途中で折らない文（生年月日と年齢） */
+.mf-dialog .nw { white-space: nowrap; }
 .mf-choices { border: 0; margin: 0; padding: 0; display: grid; gap: var(--zero-space-half); }
 .mf-choices legend { font-weight: var(--zero-font-weight-bold); padding: 0; margin-bottom: var(--zero-space-1); }
 .mf-choices label { font-weight: var(--zero-font-weight-regular); display: flex; gap: var(--zero-space-2); align-items: baseline; }
