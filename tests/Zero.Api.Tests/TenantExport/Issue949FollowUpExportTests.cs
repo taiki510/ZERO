@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 実装より先に qa が書いた。場面・推測した点（LX1〜LX3）は <see cref="Issue949FollowUpExportTestBase"/>。
 /// </summary>
 [Trait("Issue", "949")]
-[Trait("Status", "Pending")]
 public sealed class Issue949FollowUpExportTests : Issue949FollowUpExportTestBase
 {
     private const string GuardSqlState = "ZR007"; // 指示・記録・取り下げ・確かめのトリガー（lab-result-followups.md 5節）

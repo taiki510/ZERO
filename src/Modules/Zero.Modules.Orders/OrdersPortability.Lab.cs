@@ -314,6 +314,14 @@ internal sealed partial class OrdersPortableSection
             return;
         }
 
+        // 版16〜25の書き出しには、検査結果への対応（指示・連絡の記録）がない（0件として読む）。開いた指示が誰の一覧からも消えるので、いつも知らせる
+        // （lab-result-followups.md 12節、HZ-574。元に対応があったかは古い目録から分からない）。
+        var withFollowUps = FormatVersionOf(reader) >= FollowUpSince;
+        if (!withFollowUps)
+        {
+            _notices.Add(new PortableNotice(FollowUp.Name, null, OrdersPortability.LabFollowUpNotInExportRule));
+        }
+
         // ---- 行を型に読む（形の誤り、(V) 値の形、ファイルの中の参照。確かめる順の (V)） ----
         var sets = new Dictionary<Guid, LbSetIn>();
         foreach (var row in reader.Rows(LabSet))
@@ -1045,7 +1053,10 @@ internal sealed partial class OrdersPortableSection
             blockedAcks.Add(ack);
         }
 
-        if (sets.Count == 0 && orderList.Count == 0 && sources.Count == 0 && rejections.Count == 0)
+        // 検査結果への対応の7表（lab-result-followups.md 12節。OrdersPortability.FollowUps.cs）。
+        var followUps = ReadFollowUps(reader, links, unlinks, reviews, corrections, rejections, rejectionReports);
+
+        if (sets.Count == 0 && orderList.Count == 0 && sources.Count == 0 && rejections.Count == 0 && followUps.Kinds.Count == 0)
         {
             return;
         }
@@ -1133,9 +1144,14 @@ internal sealed partial class OrdersPortableSection
             Staff(review.Row, "reviewedBy", review.ReviewedBy, review.ReviewedAt, Operation.LabResultConfirm);
         }
 
+        // 取消の知らせの既読の職員（5.5）は、その結び付けで確認したか、対応の指示を出した職員（対応メモ 6.7 が相手を広げた）。
+        // 版25以下には指示の行がなく、指示を出しただけの医師かどうかを照らせないので、確認した職員でなければ、口の操作（lab_result.confirm）を持つ職員だったことを確かめる。
+        bool ReviewedOrInstructed(LbUnlinkAckIn ack) =>
+            reviews.Values.Any(r => r.Link == ack.Link && r.ReviewedBy == ack.Staff) || followUps.FollowUps.Any(f => f.Link.Id == ack.Link && f.InstructedBy == ack.Staff);
+
         foreach (var ack in unlinkAcks)
         {
-            Staff(ack.Row, "staffId", ack.Staff, ack.AckedAt, null);
+            Staff(ack.Row, "staffId", ack.Staff, ack.AckedAt, withFollowUps || ReviewedOrInstructed(ack) ? null : Operation.LabResultConfirm);
         }
 
         foreach (var ack in blockedAcks)
@@ -1628,8 +1644,8 @@ internal sealed partial class OrdersPortableSection
             }
         }
 
-        // 取消の知らせの既読の職員は、その結び付けで確認した職員（5.5）。
-        foreach (var ack in unlinkAcks.Where(a => !reviews.Values.Any(r => r.Link == a.Link && r.ReviewedBy == a.Staff)))
+        // 取消の知らせの既読の職員は、その結び付けで確認したか、対応の指示を出した職員（5.5、対応メモ 6.7。版25以下は上の時点の職種だけを照らす）。
+        foreach (var ack in unlinkAcks.Where(a => withFollowUps && !ReviewedOrInstructed(a)))
         {
             throw ack.Row.Violation("staffId", AckNotReviewerRule);
         }
@@ -1640,8 +1656,12 @@ internal sealed partial class OrdersPortableSection
             throw ack.Row.Violation("staffId", AckNotReviewerRule);
         }
 
+        // ---- 検査結果への対応（受付・職員・状態の構造。lab-result-followups.md 12節） ----
+        await CheckFollowUpsAsync(followUps, linkList, unlinks, imports, cancellationToken);
+
         // ---- 入れる（20.2 の入れる順） ----
-        // 1. セット → セットの項目。
+        // 1. 対応の種類。セット → セットの項目。
+        await InsertFollowUpKindsAsync(followUps, cancellationToken);
         foreach (var set in sets.Values)
         {
             await Exec("""
@@ -1710,7 +1730,7 @@ internal sealed partial class OrdersPortableSection
             }
         }
 
-        // 3. 検査会社 → 取り込み → 報告 → 値 → 報告ごとに「結び付け n → その取消 → 結び付け n+1」→ 拒んだ取り込み。
+        // 3. 検査会社 → 取り込み → 報告 → 値 → 報告ごとに拒んだ取り込みと拒んだ訂正の報告 → 「結び付け n → 確認 → 対応 → 取消 → 結び付け n+1」。
         foreach (var source in sources.Values)
         {
             await Exec("""
@@ -1766,6 +1786,27 @@ internal sealed partial class OrdersPortableSection
                 ("correction", result.Correction), ("itemNo", result.ItemNo));
         }
 
+        // 拒んだ取り込みと拒んだ訂正の報告は、結び付けより前に入れる（対応の「取り込めていない訂正の確かめ」が指し、その行は結び付けの取消の前にしか入らない）。
+        foreach (var rejection in rejections)
+        {
+            var row = rejection.Row;
+            await Exec("""
+                INSERT INTO orders.lab_result_import_rejection (tenant_id, id, code, line_no, field_name, accession_no, file_size, file_sha256, rejected_by, rejected_at)
+                VALUES (@tenant, @id, @code, @line, @field, @accession, @size, @sha, @by, @at)
+                """, cancellationToken, ("id", rejection.Id), ("code", row.Text("code")), ("line", row.IsNull("lineNo") ? null : row.Number32("lineNo")),
+                ("field", row.NullableText("fieldName")), ("accession", row.NullableText("accessionNo")), ("size", row.IsNull("fileSize") ? null : row.Number32("fileSize")),
+                ("sha", row.IsNull("fileSha256") ? null : row.Hex("fileSha256")), ("by", rejection.RejectedBy.Value), ("at", rejection.RejectedAt));
+        }
+
+        // 拒んだ訂正の報告（拒否の行・報告の後）。
+        foreach (var report in rejectionReports)
+        {
+            await Exec("""
+                INSERT INTO orders.lab_result_import_rejection_report (tenant_id, rejection_id, report_id, reason, content_sha256)
+                VALUES (@tenant, @rejection, @report, @reason, @sha)
+                """, cancellationToken, ("rejection", report.Rejection), ("report", report.Report), ("reason", report.Reason), ("sha", report.ContentSha256));
+        }
+
         foreach (var link in linkList.OrderBy(l => l.Report).ThenBy(l => l.LinkNo))
         {
             await Exec("""
@@ -1791,6 +1832,8 @@ internal sealed partial class OrdersPortableSection
                 }
             }
 
+            // 対応も結び付けの取消より前に入れる（取り消した結び付けへの指示・記録・確かめをトリガーが拒む）。取消の後の誤記の印と取消の確かめだけは取消の後。
+            await InsertFollowUpsBeforeUnlinkAsync(link, followUps, cancellationToken);
             if (unlinks.TryGetValue(link.Id, out var unlink))
             {
                 await Exec("""
@@ -1798,6 +1841,7 @@ internal sealed partial class OrdersPortableSection
                     VALUES (@tenant, @link, @report, @patient, @reason, @by, @at, @request)
                     """, cancellationToken, ("link", link.Id), ("report", unlink.Report), ("patient", unlink.Patient.Value), ("reason", unlink.Reason),
                     ("by", unlink.UnlinkedBy.Value), ("at", unlink.UnlinkedAt), ("request", unlink.RequestId));
+                await InsertFollowUpsAfterUnlinkAsync(link, followUps, cancellationToken);
                 foreach (var ack in unlinkAcks.Where(a => a.Link == link.Id))
                 {
                     await Exec("""
@@ -1809,26 +1853,7 @@ internal sealed partial class OrdersPortableSection
             }
         }
 
-        foreach (var rejection in rejections)
-        {
-            var row = rejection.Row;
-            await Exec("""
-                INSERT INTO orders.lab_result_import_rejection (tenant_id, id, code, line_no, field_name, accession_no, file_size, file_sha256, rejected_by, rejected_at)
-                VALUES (@tenant, @id, @code, @line, @field, @accession, @size, @sha, @by, @at)
-                """, cancellationToken, ("id", rejection.Id), ("code", row.Text("code")), ("line", row.IsNull("lineNo") ? null : row.Number32("lineNo")),
-                ("field", row.NullableText("fieldName")), ("accession", row.NullableText("accessionNo")), ("size", row.IsNull("fileSize") ? null : row.Number32("fileSize")),
-                ("sha", row.IsNull("fileSha256") ? null : row.Hex("fileSha256")), ("by", rejection.RejectedBy.Value), ("at", rejection.RejectedAt));
-        }
-
-        // 拒んだ訂正の報告 → その既読（拒否の行・報告・結び付けの後）。
-        foreach (var report in rejectionReports)
-        {
-            await Exec("""
-                INSERT INTO orders.lab_result_import_rejection_report (tenant_id, rejection_id, report_id, reason, content_sha256)
-                VALUES (@tenant, @rejection, @report, @reason, @sha)
-                """, cancellationToken, ("rejection", report.Rejection), ("report", report.Report), ("reason", report.Reason), ("sha", report.ContentSha256));
-        }
-
+        // 取り込めていない訂正の既読（拒んだ訂正の報告・結び付けの後）。
         foreach (var ack in blockedAcks)
         {
             await Exec("""

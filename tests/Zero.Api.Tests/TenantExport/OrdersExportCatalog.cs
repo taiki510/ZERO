@@ -115,6 +115,18 @@ internal static class OrdersExportCatalog
         ["orders/lab_result_unlink_ack.ndjson"] = ["linkId", "staffId", "patientId", "ackedAt", "requestId"],
         ["orders/lab_result_import_rejection_report.ndjson"] = ["rejectionId", "reportId", "reason", "contentSha256"],
         ["orders/lab_result_blocked_correction_ack.ndjson"] = ["rejectionId", "reportId", "staffId", "linkId", "patientId", "ackedAt", "requestId"],
+        // 検査結果への対応の7つの項目の種類（#949、版26。lab-result-followups.md 12節、tenant-export.md 26節）。項目の名前は列の名前の lowerCamelCase
+        ["orders/lab_followup_kind.ndjson"] = ["id", "code", "name", "handling", "assigneeRole", "active", "displayOrder", "updatedAt", "updatedBy"],
+        ["orders/lab_followup.ndjson"] = ["id", "reportId", "linkId", "patientId", "reviewId", "kindId", "memo", "instructedBy", "instructedAt", "requestId"],
+        ["orders/lab_followup_action.ndjson"] =
+        [
+            "id", "followupId", "patientId", "entryKind", "occurredAt", "method", "result", "encounterId", "note", "retractsActionId", "afterUnlink", "recordedBy",
+            "recordedAt", "requestId",
+        ],
+        ["orders/lab_followup_withdrawal.ndjson"] = ["followupId", "patientId", "reason", "withdrawnBy", "withdrawnAt", "requestId"],
+        ["orders/lab_followup_correction_ack.ndjson"] = ["followupId", "correctionId", "reportId", "patientId", "ackedBy", "ackedAt", "requestId"],
+        ["orders/lab_followup_unlink_ack.ndjson"] = ["followupId", "linkId", "patientId", "note", "ackedBy", "ackedAt", "requestId"],
+        ["orders/lab_followup_blocked_ack.ndjson"] = ["followupId", "rejectionId", "reportId", "patientId", "ackedBy", "ackedAt", "requestId"],
         // Orders の設定の変更の記録（#534、版18。lab-results-review.md 5.6・12節。care.setting_change と同じ形。orders.setting は作り直す）
         ["orders/setting_change.ndjson"] = ["id", "key", "revision", "oldValue", "value", "reason", "changedAt", "changedBy"],
         // 栄養指導の依頼の5つの項目の種類（#733、tenant-export.md 20.11。#537 の表を検査と同じ版で入れた）。項目の名前は列の名前の lowerCamelCase
@@ -182,6 +194,13 @@ internal static class OrdersExportCatalog
         ["orders/lab_result_unlink_ack.ndjson"] = ["linkId", "staffId"],
         ["orders/lab_result_import_rejection_report.ndjson"] = ["rejectionId", "reportId"],
         ["orders/lab_result_blocked_correction_ack.ndjson"] = ["rejectionId", "reportId", "staffId"],
+        ["orders/lab_followup_kind.ndjson"] = ["id"], // #949（版26）
+        ["orders/lab_followup.ndjson"] = ["id"],
+        ["orders/lab_followup_action.ndjson"] = ["id"],
+        ["orders/lab_followup_withdrawal.ndjson"] = ["followupId"],
+        ["orders/lab_followup_correction_ack.ndjson"] = ["followupId", "correctionId"],
+        ["orders/lab_followup_unlink_ack.ndjson"] = ["followupId"],
+        ["orders/lab_followup_blocked_ack.ndjson"] = ["followupId", "rejectionId"],
         ["orders/setting_change.ndjson"] = ["key", "revision"],
         ["orders/nutrition_request.ndjson"] = ["id"], // #733（20.11）
         ["orders/nutrition_request_draft.ndjson"] = ["nutritionRequestId", "versionNumber"],
