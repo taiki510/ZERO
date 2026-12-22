@@ -8,8 +8,8 @@
 <body>
 <!--
   docs/specs/prescription-slips.md 17.2 の「院内へ訂正した処方」の見本（#996）。D0 = 2026/12/17 10:20、医事職員（架空 事務子）。
-  場面：09:50 に第1回（第1版、院外）を刷り、09:52 に渡したと記録した。10:05 に医師が院内処方に訂正した（第2版）。
-  左の面：見出しは（院内）。刷れない理由は1行だけ。知らせは古い紙の始末だけ（刷り待ちは出ない）。
+  場面：09:50 に第1回（第1版、院外）を刷り、09:52 に渡したと記録した。患者が紛失し、10:00 に第2回を再発行した（交付の記録なし）。10:05 に医師が院内処方に訂正した（第2版）。
+  左の面：見出しは（院内）。刷れない理由は1行だけ。知らせは古い紙の始末だけで、紙を1枚ずつ並べる（刷り待ちは出ない）。
   右の面：印刷の前の見本を出さない。操作の帯：刷るボタンを出さない。値・氏名はすべて架空。
 -->
 <div class="app">
@@ -36,6 +36,7 @@
         <h2>開いている患者：架空 春子（0000101）</h2>
         <ul>
           <li><a href="#">患者の基本情報</a></li>
+          <li><a href="#">この患者の処方箋</a></li>
           <li><a href="#">本日 09:55 の受付</a>
             <ul class="indent">
               <li><a href="#">会計連携</a></li>
@@ -61,9 +62,15 @@
             <div class="content">
               <div class="rx-head"><h2>処方 第2版（院内）</h2><span class="sub">確定 10:05 架空 一郎（第1版を訂正）</span></div>
               <div><b>刷れない理由</b><ul class="blockers"><li>院内処方に訂正されています。処方箋は刷れません。</li></ul></div>
-              <div class="notice caution"><b>注意</b> 処方が第2版（院内）に訂正され、第1回の紙は古い版の紙になりました。院内で薬を渡すので、この紙が薬局で使われると薬が二重に渡ります。患者が持ち帰りました（交付 09:52 架空 事務子）。薬局に連絡し、［始末を記録する］で記録してください。</div>
-              <h3 class="group">発行した紙（1枚）</h3>
+              <div class="notice caution"><b>注意</b> <div>処方が第2版（院内）に訂正され、次の紙は古い版の紙になりました。院内で薬を渡すので、この紙が薬局で使われると薬が二重に渡ります。1枚ずつ［始末を記録する］で記録してください。
+                <ul class="blockers"><li>第2回（発行の番号 <span class="mono">6B12F0D4-2</span>）：交付の記録がありません。紙が手元になければ薬局に連絡してください。</li><li>第1回（発行の番号 <span class="mono">3F9A21C0-1</span>）：患者が持ち帰りました（交付 09:52 架空 事務子）。薬局に連絡してください。</li></ul>
+              </div></div>
+              <h3 class="group">発行した紙（2枚）</h3>
               <div class="slips">
+                <div class="slip-row outdated">
+                  <div class="l1"><b>第2回</b><span>再発行（患者が紛失した）</span><span>版1</span><span>発行 12/17 10:00 架空 事務子</span><span>発行の番号 <span class="mono">6B12F0D4-2</span></span></div>
+                  <div class="l2"><span>状態：<span class="slip-state">古い版の紙（始末が要る）</span></span><span>交付：記録がありません</span><span>始末：―</span><span class="spacer"></span><button class="primary">始末を記録する</button><button>控えを見る</button></div>
+                </div>
                 <div class="slip-row outdated">
                   <div class="l1"><b>第1回</b><span>版1</span><span>発行 12/17 09:50 架空 事務子</span><span>発行の番号 <span class="mono">3F9A21C0-1</span></span></div>
                   <div class="l2"><span>状態：<span class="slip-state">古い版の紙（始末が要る）</span></span><span>交付：記録あり 09:52 架空 事務子</span><span>始末：―</span><span class="spacer"></span><button class="primary">始末を記録する</button><button>控えを見る</button></div>
