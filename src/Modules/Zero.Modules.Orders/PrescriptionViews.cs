@@ -187,7 +187,7 @@ internal sealed class MasterIndex
             : TotalCauses.MasterUpdateRequired;
     }
 
-    /// <summary>投与総量のない理由の細目の文（確定の 400 の行ごとに返す。画面はこの文をそのまま出す。3.4 の R9）。</summary>
+    /// <summary>投与総量のない理由の細目の文（確定の 400 の行ごとに返す。画面は細目の符号から自分の文を出す。prescriptions.md 7.2、3.4 の R9）。</summary>
     public static string TotalMissingMessage(string cause) => cause switch
     {
         TotalCauses.NotEntered => "投与総量（製剤量）を入れてください。",

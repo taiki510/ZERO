@@ -234,9 +234,9 @@ broken "マトリクスに exclude を足す" "$reason" $Y 's/(        part: \[1
 broken "マトリクスに include を足す" "$reason" $Y 's/(        part: \[1, 2\]\n)/$1        include: [{part: 1}]\n/'
 broken "max-parallel を足す" "$reason" $Y 's/(      fail-fast: false\n)/$1      max-parallel: 1\n/'
 reason="backend のジョブの鍵が決まった並びでない"
-broken "ジョブに continue-on-error を足す" "$reason" $Y 's/(    timeout-minutes: 39\n    services:)/    continue-on-error: true\n$1/'
-broken "ジョブに引用符付きの鍵で continue-on-error を足す" "$reason" $Y 's/(    timeout-minutes: 39\n    services:)/    "continue-on-error": true\n$1/'
-broken "ジョブの env で組を決める" "$reason" $Y 's/(    timeout-minutes: 39\n    services:)/    env: { ZERO_TEST_PART: 1 }\n$1/'
+broken "ジョブに continue-on-error を足す" "$reason" $Y 's/(    timeout-minutes: \d+\n    services:)/    continue-on-error: true\n$1/'
+broken "ジョブに引用符付きの鍵で continue-on-error を足す" "$reason" $Y 's/(    timeout-minutes: \d+\n    services:)/    "continue-on-error": true\n$1/'
+broken "ジョブの env で組を決める" "$reason" $Y 's/(    timeout-minutes: \d+\n    services:)/    env: { ZERO_TEST_PART: 1 }\n$1/'
 reason="ZERO_TEST_PART が、手順の env"
 broken "ZERO_TEST_PART を 1 に固定する" "$reason" $Y 's/ZERO_TEST_PART: \$\{\{ matrix\.part \}\}/ZERO_TEST_PART: "1"/'
 broken "run の中で ZERO_TEST_PART に代入する" "$reason" $Y 's/(          slot_rc=0\n)/          ZERO_TEST_PART=1\n$1/'

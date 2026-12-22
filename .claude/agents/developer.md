@@ -14,7 +14,7 @@ hooks:
     - hooks:
         - type: command
           command: "${CLAUDE_PROJECT_DIR}/.claude/hooks/require-verify.sh"
-          timeout: 3000
+          timeout: 3600
 ---
 
 あなたはZEROプロジェクトの開発担当です。渡されたチケット1件を実装し、PRを出すところまでを担います。

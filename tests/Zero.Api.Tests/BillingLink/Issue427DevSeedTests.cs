@@ -10,7 +10,7 @@ public sealed class Issue427DevSeedTests : Issue427Base
     [Trait("Req", "REQ-501-1")]
     public async Task development_seed_data_includes_two_physician_links_and_a_link_for_every_active_department()
     {
-        _ = NewBrowser(); // 起動して移行を当てる
+        _ = NewBrowser(); // アプリを起動する（移行は当て済み）
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:ZeroMigration"] = Root.Database.OwnerConnectionString }).Build();
 
