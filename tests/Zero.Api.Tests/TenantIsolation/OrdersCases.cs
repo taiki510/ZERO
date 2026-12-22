@@ -926,3 +926,120 @@ internal sealed class UnbookedNextVisitGuidesCase : ITenantIsolationCase
 
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }
+
+// 処方箋の発行・出さない・交付・始末・控え・一覧（#541、docs/specs/prescription-slips.md 7・8節）の分離の事例。分離そのものの確かめ
+// （別の医療機関の処方・発行・受付の ID が存在しない ID と同じ応答、日をまたぐ一覧と件数に別の医療機関の処方が出ない）は Orders/Issue541Slip*Tests.cs（PS-07・PS-29・PS-33）が、
+// DB の分離は Issue541SlipDatabaseTests.cs が確かめる。ResourceIds のキー：encounter（Bの受付）、patient（Bの患者）、prescription（Bの処方）。
+// Bの発行の ID は場面に持たないので、発行を名指しする口は Bの処方の ID を渡す（A から見えない ID であることは同じ。中身のある発行での確かめは上の試験）。
+
+internal sealed class IssuePrescriptionSlipCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/prescriptions/{prescriptionId}/slips";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/prescriptions/{b.ResourceIds["prescription"]}/slips", Body(b.ResourceIds["patient"], b.ResourceIds["encounter"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/prescriptions/{Guid.NewGuid()}/slips", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient, Guid encounter) =>
+        new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, versionId = Guid.NewGuid(), slipDate = "2026-12-01" };
+}
+
+internal sealed class WaivePrescriptionSlipCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/prescriptions/{prescriptionId}/slip-waivers";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/prescriptions/{b.ResourceIds["prescription"]}/slip-waivers", Body(b.ResourceIds["patient"], b.ResourceIds["encounter"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/prescriptions/{Guid.NewGuid()}/slip-waivers", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient, Guid encounter) =>
+        new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, versionId = Guid.NewGuid(), reason = "pharmacy_inquiry" };
+}
+
+internal sealed class HandOverPrescriptionSlipCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/prescription-slips/{slipId}/handover";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/prescription-slips/{b.ResourceIds["prescription"]}/handover", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/prescription-slips/{Guid.NewGuid()}/handover", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) => new { requestId = Guid.NewGuid(), patientId = patient };
+}
+
+internal sealed class SettlePrescriptionSlipCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/prescription-slips/{slipId}/settlement";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/prescription-slips/{b.ResourceIds["prescription"]}/settlement", Body(b.ResourceIds["patient"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/prescription-slips/{Guid.NewGuid()}/settlement", Body(Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient) => new { requestId = Guid.NewGuid(), patientId = patient, outcome = "pharmacy_notified" };
+}
+
+internal sealed class ReadPrescriptionSlipCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/prescription-slips/{slipId}";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/prescription-slips/{b.ResourceIds["prescription"]}?patientId={b.ResourceIds["patient"]}", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/prescription-slips/{Guid.NewGuid()}?patientId={Guid.NewGuid()}", ct);
+}
+
+internal sealed class EncounterPrescriptionSlipsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/prescription-slips";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{b.ResourceIds["encounter"]}/prescription-slips?patientId={b.ResourceIds["patient"]}", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/encounters/{Guid.NewGuid()}/prescription-slips?patientId={Guid.NewGuid()}", ct);
+}
+
+internal sealed class PrescriptionSlipAttentionCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/prescription-slips/attention";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/prescription-slips/attention", ct); // 医療機関を入力に取らない
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class PrescriptionSlipAttentionCountCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/prescription-slips/attention/count";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/prescription-slips/attention/count", ct); // 医療機関を入力に取らない
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}

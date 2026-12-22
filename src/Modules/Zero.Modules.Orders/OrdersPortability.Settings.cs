@@ -121,7 +121,7 @@ internal sealed partial class OrdersPortableSection
         }
     }
 
-    /// <summary>キーごとの定義で値を確かめる（目立たせる日数は 1〜90、次回の目安の「過ぎた」の日数は 1〜365。<see cref="OrdersSettingKeys.TryParse"/>）。</summary>
+    /// <summary>キーごとの定義で値を確かめる（目立たせる日数は 1〜90、次回の目安の「過ぎた」の日数は 1〜365、処方箋の医師の氏名の刷り方は seal・signature。<see cref="OrdersSettingKeys.TryParse"/>）。</summary>
     private static bool SettingValueReadable(string key, string? stored)
     {
         if (stored is null)
