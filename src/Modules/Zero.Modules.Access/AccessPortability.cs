@@ -81,6 +81,12 @@ public interface IPortableStaffCheck
     /// いまの医療機関に職員のいない利用者は結果に含めない。
     /// </summary>
     Task<IReadOnlyDictionary<UserId, StaffId>> StaffOfUsersAsync(IReadOnlyCollection<UserId> users, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 職員のその時点の職種の名前（physician・nurse・dietitian・clerk・admin。<see cref="IStaffDirectory"/> の一覧と同じ名前）を、同じ順で返す。いまの医療機関にいない職員は空。
+    /// 操作の権限だけで決まらない決まり（検査結果への対応の「担当の職種か医師だけが確かめられる」。lab-result-followups.md 6.6・6.6a・6.7）を照らすため（#949）。
+    /// </summary>
+    Task<IReadOnlyList<IReadOnlySet<string>>> RolesAtAsync(IReadOnlyList<(StaffId Staff, DateTimeOffset At)> uses, CancellationToken cancellationToken);
 }
 
 /// <summary>取り込みの各部分が使う、職員の確かめの補助。</summary>
@@ -189,6 +195,14 @@ internal sealed class PortableStaffCheck(IUnitOfWork unitOfWork) : IPortableStaf
         }
 
         return result;
+    }
+
+    public async Task<IReadOnlyList<IReadOnlySet<string>>> RolesAtAsync(IReadOnlyList<(StaffId Staff, DateTimeOffset At)> uses, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(uses);
+        var timeline = await LoadAsync(unitOfWork, cancellationToken);
+        return uses.Select(IReadOnlySet<string> (u) =>
+            (timeline.RolesAt(u.Staff, u.At.UtcDateTime) ?? new HashSet<StaffRole>()).Select(StaffRoles.Name).ToHashSet(StringComparer.Ordinal)).ToList();
     }
 
     /// <summary>いまの医療機関の職員と職種の変更の履歴を読む（行単位のセキュリティの内側。別の医療機関の職員は見えない）。</summary>

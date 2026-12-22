@@ -15,7 +15,7 @@ namespace Zero.Api.Tests.TenantExport;
 /// 推測した点（実装で食い違えば、試験か設計メモのどちらかを直す）：
 /// <list type="bullet">
 /// <item>Y1 ファイルは orders/prescription_slip.ndjson・prescription_slip_handover.ndjson・prescription_slip_settlement.ndjson・prescription_slip_waiver.ndjson、項目名は列名のキャメルケース。</item>
-/// <item>Y2 形の版：この試験を書いた時点の main の版は25（#543）。処方箋を入れた版は 25 + 1。先にほかの PR が版を上げたら、実装の PR でこの定数を合わせる。</item>
+/// <item>Y2 形の版：処方箋を入れる前の main の版は26（#949。この試験を書いた時点では25（#543）だったが、先に #949 が版26を使ったので、実装の PR で合わせた）。処方箋を入れた版は 26 + 1。</item>
 /// <item>Y3 規則の符号は 13節の5つ（orders.slip_mismatch・orders.slip_content_digest_mismatch・orders.slip_content_invalid・orders.slip_content_mismatch・orders.slip_waiver_mismatch）。
 ///    13節が符号を決めていない拒否（発行の鎖・区分・理由の文字・刷った職員の権限・医療機関の情報の版）は、拒まれることと、どのファイルかが出ることだけを見る。</item>
 /// <item>Y4 写しの文字の長さの上限の値は 6.8 に項目ごとの一覧がないので、どの項目の上限も明らかに超える長さ（5000字）で確かめる。</item>
@@ -25,8 +25,8 @@ namespace Zero.Api.Tests.TenantExport;
 [Trait("Issue", "541")]
 public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
 {
-    /// <summary>この試験を書いた時点の main の書き出しの形の版（Y2）。</summary>
-    private const int PreviousFormatVersion = 25;
+    /// <summary>処方箋を入れる前の main の書き出しの形の版（Y2）。</summary>
+    private const int PreviousFormatVersion = 26;
 
     private const string SlipFile = "orders/prescription_slip.ndjson";
     private const string HandoverFile = "orders/prescription_slip_handover.ndjson";
@@ -134,8 +134,8 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
         }
     }
 
-    /// <summary>今の書き出しを、処方箋の表がない版25の形に直す。</summary>
-    private static void MakeVersion25(string folder)
+    /// <summary>今の書き出しを、処方箋の表がない版26の形に直す。</summary>
+    private static void MakeVersion26(string folder)
     {
         foreach (var file in SlipFiles) File.Delete(Path.Combine(folder, file));
         RewriteManifest(folder, m =>
@@ -153,7 +153,7 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
     {
         var x = await SeedAsync();
         var folder = Clone(await ExportOkAsync(x.S.Tenant));
-        MakeVersion25(folder);
+        MakeVersion26(folder);
         var target = await NewTargetAsync();
         await ImportOkAsync(target, folder);
         Assert.Empty(await SlipRowsAsync(target.Database, x.S.Tenant.Id));

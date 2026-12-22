@@ -1278,4 +1278,4 @@ PS の操作の帯の［内容を確かめて印刷する］で開く。処方�
 8. **`waiverAcknowledged`** は、本文の真偽だけを見る。職員が医師に確かめたことは、サーバーでは確かめられない（画面で確かめさせる。#996）。出さないの記録がないときに真を送っても、何も変わらない。
 9. **保険の状態 `patient-mismatch`**（8.1 の `insurance`）：選んだ版が受付の患者のものでないとき。`blockers` の `insurance-patient-mismatch` と組になる。
 10. **`IPrescriptionSlipState`**（4.2）は2つの読みを持つ：`ReadAsync`（処方ごとの `PrescriptionSlipFlags`）と `AffectedAsync`（その訂正・取消で新しく古くなった紙があるか。応答の `printedSlipAffected`。4.3）。
-11. **交付のトリガー**（5.6）の SQLSTATE は `ZR008`、書き出しの形の版は26（`tenant-export.md` 26節）。
+11. **交付のトリガー**（5.6）の SQLSTATE は `ZR008`、書き出しの形の版は27（`tenant-export.md` 27節。はじめ版26で作ったが、#949 が先に版26を使ったので、その次）。

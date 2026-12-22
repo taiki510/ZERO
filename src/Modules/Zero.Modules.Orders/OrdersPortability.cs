@@ -69,10 +69,22 @@ public static class OrdersPortability
     public const int TotalQuantitySinceFormatVersion = 23;
 
     /// <summary>
-    /// 処方箋の発行・交付・始末・出さないの記録（orders/prescription_slip*.ndjson）を足した形の版（prescription-slips.md 13節、tenant-export.md 26節。#541）。
+    /// 検査結果への対応の7つの項目の種類（種類・指示・記録・取り下げ・3つの確かめ）を足した形の版（lab-result-followups.md 12節、tenant-export.md 26節。#949）。
+    /// 実装の時点の main の版25（#543）の次。古い版は7つを0件として読み、欠けることを知らせる（<see cref="LabFollowUpNotInExportRule"/>）。
+    /// </summary>
+    public const int LabFollowUpSinceFormatVersion = 26;
+
+    /// <summary>
+    /// 形の版16〜25の書き出しには検査結果への対応がない、の知らせの符号（lab-result-followups.md 12節、HZ-574）。元に対応があったかは古い目録から分からないので、
+    /// いつも出す（件数なし）。版15以下は、検査の知らせ <see cref="LabNotInExportRule"/> がこれを含む。
+    /// </summary>
+    public const string LabFollowUpNotInExportRule = "orders.lab_followup_not_in_export";
+
+    /// <summary>
+    /// 処方箋の発行・交付・始末・出さないの記録（orders/prescription_slip*.ndjson）を足した形の版（prescription-slips.md 13節、tenant-export.md 27節。#541）。
     /// 古い版は発行0件として読む（発行はこの版と同時に作ったので、古い版の医療機関に発行はない）。
     /// </summary>
-    public const int PrescriptionSlipSinceFormatVersion = 26;
+    public const int PrescriptionSlipSinceFormatVersion = 27;
 
     /// <summary>発行・交付・始末の患者か、発行の版・医師が、処方の版と違う、の規則の符号（prescription-slips.md 13節）。</summary>
     public const string SlipMismatchRule = "orders.slip_mismatch";
@@ -281,7 +293,9 @@ internal sealed partial class OrdersPortableSection(
         DiseaseCancellationItem,
         LabSet, LabSetItem, LabOrder, LabContent, LabItem, LabDraft, LabVersion, LabCancellation, LabSource, LabImport, LabReport, LabResult, LabLink, LabUnlink,
         LabRejection, LabCorrection, LabReview, LabReviewItem, LabUnlinkAck, LabRejectionReport, LabBlockedAck, SettingChange, NutritionRequest, NutritionDraft, NutritionVersion, NutritionCancellation, NutritionAcceptance,
-        NextVisitGuide, NextVisitGuideVersion, NutritionCancellationAck, Slip, SlipHandover, SlipSettlement, SlipWaiver,
+        NextVisitGuide, NextVisitGuideVersion, NutritionCancellationAck,
+        FollowUpKind, FollowUp, FollowUpAction, FollowUpWithdrawal, FollowUpCorrectionAck, FollowUpUnlinkAck, FollowUpBlockedAck,
+        Slip, SlipHandover, SlipSettlement, SlipWaiver,
     ];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
@@ -334,6 +348,7 @@ internal sealed partial class OrdersPortableSection(
             """, cancellationToken);
         await ExportDiseasesAsync(writer, cancellationToken);
         await ExportLabAsync(writer, cancellationToken);
+        await ExportFollowUpsAsync(writer, cancellationToken);
         await ExportSettingsAsync(writer, cancellationToken);
         await ExportNutritionAsync(writer, cancellationToken);
         await ExportNextVisitGuidesAsync(writer, cancellationToken);
