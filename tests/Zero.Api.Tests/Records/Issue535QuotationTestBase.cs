@@ -142,7 +142,7 @@ public abstract class Issue535QuotationTestBase : Issue534LabReviewTestBase
         {
             ["itemId"] = q.Items.TryGetValue(v.Kind, out var id) ? id : v.Kind,
             ["unit"] = UnitOf.TryGetValue(v.Kind, out var unit) ? unit : "mg/dL",
-            ["value"] = v.Value,
+            ["value"] = decimal.Parse(v.Value, CultureInfo.InvariantCulture),
             ["confirmOutOfRange"] = false,
         }).ToArray()),
     };

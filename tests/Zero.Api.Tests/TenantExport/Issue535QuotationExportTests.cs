@@ -71,7 +71,7 @@ public sealed class Issue535QuotationExportTests : Records.Issue535QuotationTest
     {
         var folder = await ExportOkAsync(q);
         var target = await NewTargetAsync();
-        var (exit, output) = await ImportAsync(target, folder);
+        var (exit, output) = await TenantExportTestBase.ImportAsync(target, folder);
         Assert.True(exit == 0, $"正しい書き出しが取り込めない：{output}");
         foreach (var table in new[] { DraftTable, VersionTable })
             Assert.Equal(await QuoteRowsAsync(Root.Database, table, q.Tenant), await QuoteRowsAsync(target.Database, table, q.Tenant));
@@ -82,7 +82,7 @@ public sealed class Issue535QuotationExportTests : Records.Issue535QuotationTest
     private async Task AssertRefusedAsync(QCtx q, string folder, string[] rules, params string[] secrets)
     {
         var target = await NewTargetAsync();
-        var (exit, output) = await ImportAsync(target, folder);
+        var (exit, output) = await TenantExportTestBase.ImportAsync(target, folder);
         Assert.True(exit != 0, "細工した書き出しが入った");
         Assert.True(rules.Any(rule => output.Contains($"規則 {rule} ", StringComparison.Ordinal)), $"{string.Join("・", rules)} のどれでもない理由で拒んだ：{output}");
         foreach (var secret in secrets) Assert.DoesNotContain(secret, output, StringComparison.OrdinalIgnoreCase);
@@ -333,7 +333,7 @@ public sealed class Issue535QuotationExportTests : Records.Issue535QuotationTest
 
         RewriteManifest(folder, m => m["formatVersion"] = version - 1);
         var refusing = await NewTargetAsync();
-        var (refusedExit, _) = await ImportAsync(refusing, folder);
+        var (refusedExit, _) = await TenantExportTestBase.ImportAsync(refusing, folder);
         Assert.NotEqual(0, refusedExit);
         Assert.Equal("0", (await TextsAsync(refusing.Database, "SELECT count(*) FROM records.clinical_record WHERE tenant_id = @t", ("t", x.Q.Tenant))).Single());
 
@@ -344,7 +344,7 @@ public sealed class Issue535QuotationExportTests : Records.Issue535QuotationTest
             foreach (var entry in files.Where(f => (string?)f!["path"] is DraftFile or VersionFile).ToList()) files.Remove(entry);
         });
         var target = await NewTargetAsync();
-        var (exit, output) = await ImportAsync(target, folder);
+        var (exit, output) = await TenantExportTestBase.ImportAsync(target, folder);
         Assert.True(exit == 0, output);
         foreach (var table in new[] { DraftTable, VersionTable }) Assert.Empty(await QuoteRowsAsync(target.Database, table, x.Q.Tenant));
         Assert.NotEqual("0", (await TextsAsync(target.Database, "SELECT count(*) FROM records.record_version WHERE tenant_id = @t", ("t", x.Q.Tenant))).Single());

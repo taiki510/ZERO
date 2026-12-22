@@ -104,7 +104,7 @@ public sealed class Issue535QuotationDatabaseTests : Issue535QuotationTestBase
         return copy;
     }
 
-    private static JsonNode S(string value) => JsonValue.Create(value);
+    private static JsonValue S(string value) => JsonValue.Create(value);
 
     // ---------- 場面 ----------
 

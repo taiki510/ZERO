@@ -95,7 +95,7 @@ async function preBody(nurse: Page, visit: Visit, measuredAt: string, values: Va
     measurements: Object.entries(values).map(([kind, value]) => {
       const item = items.find((i) => i.standardKind === kind)
       expect(item, `標準の測定の項目 ${kind} がない`).toBeDefined()
-      return { itemId: item!.itemId, unit: item!.unit, value, confirmOutOfRange: false }
+      return { itemId: item!.itemId, unit: item!.unit, value: Number(value), confirmOutOfRange: false }
     }),
   }
 }

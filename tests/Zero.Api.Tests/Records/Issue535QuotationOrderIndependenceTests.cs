@@ -25,7 +25,7 @@ public sealed class Issue535QuotationOrderIndependenceTests : Issue535QuotationT
         RecordPre, CorrectPre, VoidPre, ImportLab, CorrectLab, Unlink, Quote, QuoteAll, RemoveQuotes, QuoteOther, QuoteStale, Finalize, StartCorrection,
     }
 
-    private sealed class Lab(string accession, string report)
+    private sealed class LabReport(string accession, string report)
     {
         public string Accession { get; } = accession;
         public string Report { get; } = report;
@@ -42,7 +42,7 @@ public sealed class Issue535QuotationOrderIndependenceTests : Issue535QuotationT
         public string Encounter { get; } = encounter;
         public List<Pre> Pres { get; } = [];
         public List<Src> Stale { get; } = [];
-        public List<Lab> Labs { get; } = [];
+        public List<LabReport> Labs { get; } = [];
         public Draft? Draft { get; set; }
         public List<Src> Quoted { get; set; } = [];
         public string? Version { get; set; }
@@ -147,7 +147,7 @@ public sealed class Issue535QuotationOrderIndependenceTests : Issue535QuotationT
             case Op.ImportLab:
                 {
                     var accession = $"R-{target.Number}-{step}";
-                    target.Labs.Add(new Lab(accession, await LabAsync(q, accession, target.Number, $"7.{random.Next(10)}0")));
+                    target.Labs.Add(new LabReport(accession, await LabAsync(q, accession, target.Number, $"7.{random.Next(10)}0")));
                     return "";
                 }
             case Op.CorrectLab when target.Labs.Any(l => l.Linked):
