@@ -30,7 +30,8 @@ cat >"$T/bin/gh" <<'GH'
 #!/usr/bin/env bash
 [[ "$1" == api ]] || exit 9
 case "$2" in
-  repos/o/r/actions/workflows/ci.yml/runs*) cat "$F/green.json" ;;
+  # 条件（main の、通った実行だけ）を付けずに尋ねたら答えない
+  repos/o/r/actions/workflows/ci.yml/runs*) [[ "$2" == *branch=main* && "$2" == *status=success* ]] || exit 9; cat "$F/green.json" ;;
   repos/o/r/actions/artifacts\?name=ci-key-*) k="${2#*name=ci-key-}"; cat "$F/art-${k%%&*}.json" 2>/dev/null || { [[ ! -e "$F/art-broken" ]] && echo '{"artifacts":[]}'; } ;;
   repos/o/r/actions/runs/*/jobs*) i="${2#repos/o/r/actions/runs/}"; cat "$F/jobs-${i%%/*}.json" ;;
   repos/o/r/actions/runs/*) cat "$F/run-${2##*/}.json" ;;
@@ -44,7 +45,7 @@ green() { printf '{"workflow_runs":[{"event":"pull_request","head_sha":"%040d"},
 pr_run() {
   local id="$1" k="$2" c="$3" n s jobs=""; shift 3
   printf '{"artifacts":[{"workflow_run":{"id":%s,"repository_id":1,"head_repository_id":%s}}]}' "$id" "${HEAD_REPO:-1}" >"$F/art-$k.json"
-  printf '{"event":"%s","conclusion":"%s","path":".github/workflows/ci.yml"}' "${EVENT:-pull_request}" "$c" >"$F/run-$id.json"
+  printf '{"event":"%s","conclusion":"%s","path":".github/workflows/%s"}' "${EVENT:-pull_request}" "$c" "${WORKFLOW:-ci.yml}" >"$F/run-$id.json"
   for n in "バックエンド（ビルド・テスト 1/2）" "バックエンド（ビルド・テスト 2/2）" "画面（lint）" "画面の通し試験（ブラウザ）" "運用のスクリプト（偽の claude）" "コンテナ（ビルド）"; do
     s=success; [[ " $* " != *" ${n%%（*} "* ]] || s=skipped
     jobs+="${jobs:+,}{\"name\":\"$n\",\"conclusion\":\"$s\"}"
@@ -79,6 +80,10 @@ EVENT=push pr_run 11 "$(key)" success
 want "PRのCIでない実行の印は、使わない" "backend e2e container_job"
 HEAD_REPO=2 pr_run 11 "$(key)" success
 want "別のリポジトリ（フォーク）からのPRの印は、使わない" "backend e2e container_job"
+WORKFLOW=other.yml pr_run 11 "$(key)" success
+want "CIでないワークフローの実行の印は、使わない" "backend e2e container_job"
+pr_run 11 "$(key)" success; echo '{"jobs":[]}' >"$F/jobs-11.json"
+want "PRのCIにそのジョブが1つもなければ、流す" "backend e2e container_job"
 pr_run 11 "$(key)" success; rm "$F/jobs-11.json"
 want "PRのCIのジョブを読めなければ、流す" "backend e2e container_job"
 pr_run 11 "$(key)" success; sed -i.bak 's|\(2/2）","conclusion":"\)success|\1failure|' "$F/jobs-11.json"
@@ -123,7 +128,8 @@ done
 # shellcheck disable=SC2016
 for line in '          name: ci-key-${{ steps.key.outputs.key }}' '          key="$(scripts/ci-main-jobs.sh key)"' \
   '            scripts/ci-main-jobs.sh select "$EVENT" >"$RUNNER_TEMP/ci-select.txt" 2>"$RUNNER_TEMP/ci-select.log"' \
-  '    - cron: "23 19 * * *"' "    if: \${{ github.event_name != 'schedule' }}"; do
+  '    - cron: "23 19 * * *"' "    if: \${{ github.event_name != 'schedule' }}" \
+  "    if: \${{ !cancelled() && needs.changes.outputs.backend != 'false' }}"; do
   if grep -qxF -- "$line" "$Y"; then ok "ci.yml にある：${line#"${line%%[! ]*}"}"; else ng "ci.yml にない：$line"; fi
 done
 

@@ -22,6 +22,7 @@ case "$*" in
   "pr list"*) cat "$ZT_F/prs.json" ;;
   "issue list"*owner-decision*) cat "$ZT_F/decisions.json" ;;
   "issue list"*) cat "$ZT_F/issues.json" ;;
+  "run list"*"--workflow ci.yml --event schedule"*) cat "$ZT_F/daily.json" ;;
   "run list"*) cat "$ZT_F/runs.json" ;;
   *) exit 1 ;;
 esac
@@ -71,6 +72,9 @@ issue() { jq -n --argjson n "$1" '{number: $n, title: "I\($n)", milestone: null,
 echo '[{"number":14,"comments":[{"author":{"login":"taiki510"},"createdAt":"2026-12-15T00:00:00Z"}]}]' >"$T/f/decisions.json"
 echo '[{"workflowName":"CI","status":"completed","conclusion":"cancelled","headSha":"aaaaaaaaaa","createdAt":"2026-12-15T02:00:00Z","databaseId":2},
   {"workflowName":"CI","status":"completed","conclusion":"failure","headSha":"bbbbbbbbbb","createdAt":"2026-12-15T01:00:00Z","databaseId":1}]' >"$T/f/runs.json"
+echo '[{"status":"in_progress","conclusion":"","headSha":"eeeeeeeeee","createdAt":"2026-12-15T02:00:00Z","databaseId":4},
+  {"status":"completed","conclusion":"failure","headSha":"dddddddddd","createdAt":"2026-12-14T19:23:00Z","databaseId":3},
+  {"status":"completed","conclusion":"success","headSha":"cccccccccc","createdAt":"2026-12-13T19:23:00Z","databaseId":2}]' >"$T/f/daily.json"
 
 pass=0; failn=0
 check() {
@@ -84,6 +88,8 @@ check "全部読めれば終了コード0" '[[ $RC == 0 ]] && ! grep -q "読め�
 check "読んでいない担当の最終報告だけを出し、長ければ切って全文の読み方を添える" \
   'grep -q "報告 20261215T000000Z-developer-91" "$T/out" && ! grep -q "報告 .*qa-92" "$T/out" && grep -q "agents.sh show 20261215T000000Z-developer-91）" "$T/out"'
 check "main のCIは、取り消された実行を除いた最新を出す" 'grep -q "^CI：failure（bbbbbbb" "$T/out"'
+check "毎日の全件が落ちていれば、後のプッシュのCIと別の行に出す（動いている途中の回でなく、終わった最新の回。#1031）" \
+  'grep -q "^毎日の全件：failure（ddddddd" "$T/out"'
 check "取り消された後に動き直して通った検査を、落ちたと数えない" 'block 1 | grep -q "CI：通った"'
 check "レビュー結果は役割ごとの最後のもの" 'block 1 | grep -q "レビュー：コード=承認"'
 check "落ちたCI・結果待ちのCIを見分ける" 'block 2 | grep -q "落ちている（CI=FAILURE、実行 77）" && block 3 | grep -q "結果待ち"'
@@ -94,7 +100,7 @@ check "判断待ちに最後の書き込みの人と時刻を添える" 'grep "^
 
 touch "$T/f/gh-fail"; status
 check "GitHub を読めなければ「なし」とせず、読めなかったと書いて終了コード1" \
-  '[[ $RC == 1 ]] && [[ $(grep -c "読めませんでした" "$T/out") == 4 ]] && grep -q "判定：続行" "$T/out"'
+  '[[ $RC == 1 ]] && [[ $(grep -c "読めませんでした" "$T/out") == 5 ]] && grep -q "判定：続行" "$T/out"'
 
 echo "通過 ${pass}、失敗 ${failn}"
 (( failn == 0 ))

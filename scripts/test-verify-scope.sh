@@ -88,7 +88,7 @@ git init -q -b main "$R"; g add -A; g commit -m base; g update-ref refs/remotes/
 # run <ブランチ> <変えるファイル（,区切り。空なら変えない）> [引数]：verify.sh を流し、呼ばれたものを log に残す
 run() {
   g checkout -q -f main; g clean -fdq; g checkout -q -B "$1"
-  local f; for f in ${2//,/ }; do echo y >>"$R/$f"; done
+  local f; for f in ${2//,/ }; do mkdir -p "$(dirname "$R/$f")"; echo y >>"$R/$f"; done
   : >"$T/log"; rc=0
   (cd "$R" && env -u ZERO_TEST_DB -u ZERO_HEAVY_WAIT_UNTIL PATH="$T/bin:$PATH" scripts/verify.sh ${3:-}) >"$T/out" 2>&1 || rc=$?
 }
@@ -102,6 +102,8 @@ run feat/1-x "$M.Orders/A.cs"
 check "モジュールの変更：ビルドと、直下＋そのモジュールの試験だけを流し、画面とスクリプトの試験は流さない" \
   'has "dotnet build --no-restore -c Release" && has "$T_ALL --filter-namespace Zero.Api.Tests Zero.Api.Tests.Orders Zero.Api.Tests.Orders.*" && ! has "$OPS" && ! grep -q "^npm" "$T/log"'
 check "全件を流していないことを、終わりの文で伝える" 'grep -q "全件は、PRのCIが流す" "$T/out" && ! grep -q "verify: すべて通過" "$T/out"'
+run feat/1-x "$M.Orders/A.cs,tests/Zero.Api.Tests/Reception/New.cs"
+check "git にまだ足していない新しい試験のファイルも、変更に数える" 'grep -q "Zero.Api.Tests.Reception " "$T/log" && grep -q "Zero.Api.Tests.Orders " "$T/log"'
 run feat/1-x web/a.ts
 check "画面だけの変更：画面の検査だけを流し、dotnet も DB も動かさない" 'has "npm run check" && ! grep -qE "^(dotnet|docker)" "$T/log" && ! has "$OPS"'
 run infra/1-x scripts/pm-loop.sh

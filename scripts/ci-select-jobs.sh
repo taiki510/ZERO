@@ -114,7 +114,7 @@ jobs_of() {
 # 試験と文書の種類（受入テストのブランチで、これだけなら実装がないと落ちるジョブを外す）
 test_or_doc() { case "$1" in test-backend|test-web|doc|doc-read-by-tests) return 0 ;; *) return 1 ;; esac; }
 
-[[ "$event" == pull_request ]] || run_all "イベントが pull_request でない（$event。main へのプッシュでは今までどおりすべて流す）"
+[[ "$event" == pull_request ]] || run_all "イベントが pull_request でない（$event。main へのプッシュで流すものは scripts/ci-main-jobs.sh が決める）"
 
 if [[ "$mode" == --git ]]; then
   [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]] || run_all "PRの先端のハッシュを読めない（$head_sha）"
