@@ -1,6 +1,70 @@
+using System.Text.Json.Serialization;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
+using Zero.Kernel.Identifiers;
 using Zero.Modules.Patients;
 
 namespace Zero.Modules.Reception;
+
+/// <summary>受付の保険の選択の ID（reception.encounter_insurance_selection の行。reception-insurance.md 5.4節）。空の GUID は拒む。</summary>
+[JsonConverter(typeof(GuidIdentifierJsonConverter<EncounterInsuranceSelectionId>))]
+internal readonly record struct EncounterInsuranceSelectionId : IGuidIdentifier<EncounterInsuranceSelectionId>
+{
+    public EncounterInsuranceSelectionId(Guid value) => Value = GuidIdentifier.RequireNotEmpty(value, nameof(EncounterInsuranceSelectionId));
+
+    public Guid Value { get; }
+
+    public static EncounterInsuranceSelectionId From(Guid value) => new(value);
+
+    public override string ToString() => Value.ToString();
+}
+
+/// <summary>受付の資格確認の ID（reception.encounter_eligibility_check の行。5.4節）。空の GUID は拒む。</summary>
+[JsonConverter(typeof(GuidIdentifierJsonConverter<EncounterEligibilityCheckId>))]
+internal readonly record struct EncounterEligibilityCheckId : IGuidIdentifier<EncounterEligibilityCheckId>
+{
+    public EncounterEligibilityCheckId(Guid value) => Value = GuidIdentifier.RequireNotEmpty(value, nameof(EncounterEligibilityCheckId));
+
+    public Guid Value { get; }
+
+    public static EncounterEligibilityCheckId From(Guid value) => new(value);
+
+    public override string ToString() => Value.ToString();
+}
+
+/// <summary>受付の保険の選択の中の位置（0 が主保険、1〜4 が公費。5.2・5.4節）。default は 0（主保険の位置）。</summary>
+internal readonly record struct InsuranceSelectionPosition : IComparable<InsuranceSelectionPosition>
+{
+    public const int MaxPublicExpenses = 4;
+
+    public InsuranceSelectionPosition(int value)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(value);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(value, MaxPublicExpenses);
+        Value = value;
+    }
+
+    public static InsuranceSelectionPosition Medical => new(0);
+
+    public int Value { get; }
+
+    /// <summary>公費の位置（<paramref name="number"/> は1始まりの順番）。</summary>
+    public static InsuranceSelectionPosition PublicExpense(int number)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(number, 1);
+        return new(number);
+    }
+
+    public int CompareTo(InsuranceSelectionPosition other) => Value.CompareTo(other.Value);
+}
+
+/// <summary>位置の型と DB の smallint の変換。読み込みでも範囲を確かめる。</summary>
+internal sealed class InsuranceSelectionPositionConverter : ValueConverter<InsuranceSelectionPosition, short>
+{
+    public InsuranceSelectionPositionConverter()
+        : base(position => (short)position.Value, value => new InsuranceSelectionPosition(value))
+    {
+    }
+}
 
 /// <summary>受付の資格確認の結果（docs/specs/reception-insurance.md 5.3・5.4節）。</summary>
 internal enum EligibilityOutcome

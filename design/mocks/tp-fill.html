@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：記録のテンプレート：答える・文を見る・入れる（#547）</title>
+<link rel="stylesheet" href="tp.css">
+</head>
+<body>
+<!--
+  docs/specs/record-templates.md 14.4 の見本。左で答え、右に「記録に入る文」がいつも見える（約束4）。
+  選択肢は選ばれていない、数値は空、決まった文は「この文を入れる」が外れた状態で始まる（約束3・14.4 の決まった文の扱い）。
+  場面：喫煙・歩数・足の傷だけを答え、口渇と P の決まった文は答えていない。
+  値・氏名・テンプレートの文はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:05 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">未確認の結果（3件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+        <li><a href="#">記録のテンプレート</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#">基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a></li>
+          <li class="indent"><a href="#">予診</a></li>
+          <li class="indent"><a href="#" aria-current="page">診察</a></li>
+          <li class="indent"><a href="#">会計連携</a></li>
+          <li><a href="#">過去の記録</a></li>
+          <li><a href="#">検査結果（未確認 1）</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>診察　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span>本日 09:55 受付　糖尿病内科　担当 架空 一郎　再診</span>
+        <span>受付の状態 <span class="state plain">診察中</span></span>
+        <span class="spacer"></span>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="exam-grid">
+          <section class="pane" aria-label="参照">
+            <div class="tabs" role="tablist" aria-label="参照の面">
+              <button role="tab" aria-selected="true">本日と前回</button>
+              <button role="tab">前回まで</button>
+              <button role="tab">検査結果（未確認 1）</button>
+              <button role="tab">病名・既往歴</button>
+              <button role="tab">栄養指導</button>
+            </div>
+            <div class="content">
+              <h3 class="group">本日（12/12）</h3>
+                            <h2>予診　本日 10:03　<span class="state">記録済み</span>　<span class="sub">記録：架空 看子 看護師</span></h2>
+              <div class="kv q">
+                <span>血圧</span><span class="num">138/82 mmHg</span><span class="done">引用済み</span>
+                <span>脈拍</span><span class="num">72 回/分</span><span class="done">引用済み</span>
+                <span>体重</span><span class="num">58.4 kg</span><span class="done">引用済み</span>
+              </div>
+              <p class="sub">聞き取り：低血糖の症状はなし。食事は間食が増えた。</p>
+              <h3 class="group">前回から（本日でない）</h3>
+                            <details class="prev-pi">
+                <summary>予診　前回（11/14 10:01 測定）<span class="sub">　記録：架空 看子　4項目</span></summary>
+              </details>
+              <hr class="soft">
+              <h2>検査結果　前回（採取 11/14、届いた日 11/16）<span class="state unconfirmed">未確認</span></h2>
+              <div class="kv">
+                <span>HbA1c</span><span class="num">7.4 %</span><button>結果を開く</button>
+              </div>
+              <p class="sub">これまで：7.6 %（10/17）、7.5 %（09/19）</p>
+              <hr class="soft">
+              <h2>処方　前回（11/14）　<span class="state">確定</span></h2>
+              <p>架空血糖降下薬X 1回1錠 1日2回 朝夕食後 28日分<br>架空降圧薬Y 1回1錠 1日1回 朝食後 28日分</p>
+              <p><button>前回の処方を写す</button></p>
+              <hr class="soft">
+              <h2>記録　前回（11/14）　<span class="state">確定</span> <span class="state">訂正あり（第2版）</span> <button class="quiet">古い版を見る</button></h2>
+              <p class="sub">P：次回 HbA1c。次回 栄養指導。4週後。</p>
+            </div>
+          </section>
+
+          <div class="write">
+          <section class="soap" aria-label="記録（SOAP）">
+            <div class="soap-head">
+              <span class="state draft">下書き</span>
+              <span>診療の日時 2026/12/12 09:55 <button>直す</button></span>
+              <span class="tp-headacts"><button class="quiet">テンプレート</button></span>
+            </div>
+            <div class="soap-fields">
+              <div class="field"><label>S（患者の訴え）</label><div class="box">低血糖の症状なし。間食が増えた（夕方）。</div></div>
+                            <div class="field"><label>O（診察・検査で分かったこと）<span class="qcount">引用 4件</span></label>
+                <div class="box o-box">
+                  <div class="o-text">足背動脈 触知良好。下腿浮腫なし。</div>
+                  <div class="quotes" role="group" aria-label="O欄に引用した値（4件）">
+                    <div class="qhead"><b>引用した値</b></div>
+                    <ol>
+                      <li class="qrow"><span class="qv"><span class="n">血圧</span> <span class="num">138/82</span> mmHg</span><span class="acts"><button>外す</button></span><span class="src"><span class="qtag">この受付の予診</span> 10:03 測定　記録 架空 看子</span></li>
+                      <li class="qrow"><span class="qv"><span class="n">脈拍</span> <span class="num">72</span> 回/分</span><span class="acts"><button>外す</button></span><span class="src"><span class="qtag">この受付の予診</span> 10:03 測定　記録 架空 看子</span></li>
+                      <li class="qrow"><span class="qv"><span class="n">HbA1c（NGSP）</span> <span class="num">7.4</span> %</span><span class="acts"><button>外す</button></span><span class="src"><span class="qtag other">検査結果 採取 2026/11/14</span> 架空検査センター</span></li>
+                      <li class="qrow"><span class="qv"><span class="n">体重</span> <span class="num">58.4</span> kg</span><span class="acts"><button>外す</button></span><span class="src"><span class="qtag">この受付の予診</span> 10:03 測定　記録 架空 看子</span></li>
+                    </ol>
+                  </div>
+                </div>
+              </div>
+              <div class="field"><label>A（評価）</label><div class="box"></div></div>
+              <div class="field"><label>P（計画）</label><div class="box"></div></div>
+            </div>
+          </section>
+
+          <section class="pane" aria-label="今回の指示">
+            <div class="tabs" role="tablist" aria-label="指示の面">
+              <button role="tab" aria-selected="true">処方（下書き 0）</button>
+              <button role="tab">検査の指示（0）</button>
+              <button role="tab">病名</button>
+            </div>
+            <div class="content">
+              <div class="allergy-line">アレルギー：あり　薬：架空抗菌薬K（発疹）</div>
+              <p class="sub">処方はまだありません。</p>
+              <p><button>薬を足す</button> <button>前回の処方を写す</button></p>
+            </div>
+          </section>
+          </div>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <button class="primary">下書きを保存する</button>
+        <span>保存しました（10:12）</span>
+        <span class="sub">今回確定するもの：記録（下書き）</span>
+        <span class="spacer"></span>
+        <button class="heavy">内容を確かめて確定する</button>
+      </div>
+    </main>
+  </div>
+</div>
+<div class="dialog-backdrop">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="tp-h">
+    <h2 id="tp-h">テンプレートを記録に入れる</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <span class="mono">0000101</span>　1958/03/14（満68歳）　女</div>
+    <div class="ctx">入れる先：本日 09:55 受付（糖尿病内科）の記録　<span class="state draft">下書き</span></div>
+    <div class="tp-line"><span>テンプレート：<b>定期受診（架空）</b></span><span class="tp-scope">自分</span><span class="spacer"></span><button class="quiet">別のテンプレートを選ぶ</button></div>
+    <div class="tp-fill">
+      <div class="tp-answers" role="group" aria-label="答える（答えた項目だけが記録に入ります）">
+        <h3>S（患者の訴え）</h3>
+          <fieldset class="tp-item"><legend>口渇</legend><div class="tp-opts"><label><input type="radio" name="k">なし</label><label><input type="radio" name="k">あり</label></div></fieldset>
+          <fieldset class="tp-item"><legend>喫煙<button class="quiet">答えを消す</button></legend><div class="tp-opts"><label><input type="radio" name="t" checked>なし</label><label><input type="radio" name="t">あり</label><label><input type="radio" name="t">やめた</label></div></fieldset>
+          <div class="tp-item"><label class="tp-legend" for="tp-steps">歩数</label><div class="tp-opts"><input id="tp-steps" type="text" class="tp-num is-focus" value="6000"> 歩/日</div><span class="field-hint">半角の数字（整数）</span></div>
+        <h3>O（診察・検査で分かったこと）</h3>
+          <fieldset class="tp-item"><legend>足の傷<button class="quiet">答えを消す</button></legend><div class="tp-opts"><label><input type="radio" name="f" checked>なし</label><label><input type="radio" name="f">あり</label></div></fieldset>
+        <h3>P（計画）</h3>
+          <div class="tp-item"><label class="tp-check"><input type="checkbox"> この文を入れる</label><div class="tp-body">食事の記録を続けることを確認した。
+次回、記録を一緒に見る。</div></div>
+      </div>
+      <div class="tp-preview" role="region" aria-label="記録に入る文" tabindex="0">
+        <h3>記録に入る文</h3>
+        <h4>S の今の文の後ろ</h4>
+        <p class="tp-out">喫煙：なし
+歩数：6000 歩/日</p>
+        <h4>O の今の文の後ろ</h4>
+        <p class="tp-out">足の傷：なし</p>
+        <div class="tp-none"><b>入らない項目（2件）</b>
+          <ul><li>S：口渇</li><li>P：文「食事の記録を続ける…」</li></ul></div>
+      </div>
+    </div>
+    <div class="acts"><button>やめる</button><span class="spacer"></span><button class="primary">記録に入れる</button></div>
+  </div>
+</div>
+</body>
+</html>

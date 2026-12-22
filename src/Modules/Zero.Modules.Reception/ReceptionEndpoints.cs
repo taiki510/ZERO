@@ -530,20 +530,20 @@ internal static class ReceptionEndpoints
         object? selection = null;
         if (current is not null)
         {
-            var versionIds = current.Members.Select(m => InsuranceVersionId.From(m.InsuranceVersionId)).ToList();
+            var versionIds = current.Members.Select(m => m.InsuranceVersionId).ToList();
             var verified = await insurances.CheckVersionsAsync(summary.PatientId, versionIds, ct);
             var members = new List<object>();
             foreach (var m in current.Members)
             {
-                var versionId = InsuranceVersionId.From(m.InsuranceVersionId);
+                var versionId = m.InsuranceVersionId;
                 var version = await insurances.GetVersionAsync(summary.PatientId, versionId, ct);
                 var check = verified.TryGetValue(versionId, out var v) ? v : null;
                 members.Add(new
                 {
-                    position = (int)m.Position,
+                    position = m.Position.Value,
                     kind = m.Kind,
-                    insuranceId = m.InsuranceId,
-                    insuranceVersionId = m.InsuranceVersionId,
+                    insuranceId = m.InsuranceId.Value,
+                    insuranceVersionId = m.InsuranceVersionId.Value,
                     validity = version is null ? null : EligibilityCodes.Validity(InsuranceValidity.On(version.ValidityPeriod, summary.ServiceDate)),
                     isCurrentVersion = check?.IsCurrent ?? false,
                     insuranceRetracted = check?.InsuranceRetracted ?? false,
@@ -553,7 +553,7 @@ internal static class ReceptionEndpoints
             selection = new
             {
                 encounterId = summary.EncounterId.Value,
-                selectionId = current.Selection.Id,
+                selectionId = current.Selection.Id.Value,
                 sequence = current.Selection.Sequence,
                 selectedAt = current.Selection.SelectedAt,
                 selectedBy = names(current.Selection.SelectedBy),
@@ -564,7 +564,7 @@ internal static class ReceptionEndpoints
 
         var rows = checks.Select(c => new
         {
-            checkId = c.Id,
+            checkId = c.Id.Value,
             sequence = c.Sequence,
             outcome = c.Outcome,
             method = c.Method,

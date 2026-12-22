@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Carry a Claude invocation or shell command over a dedicated SSH connection."""
 
+import fcntl
 import json
 import os
 from pathlib import Path
+import random
 import re
 import signal
 import stat
@@ -11,6 +13,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
 import time
 
@@ -19,6 +22,8 @@ MAX_INPUT = 64 * 1024 * 1024
 MAX_HEADER = 256 * 1024
 INPUT_CHUNK = 64 * 1024
 MAX_SECONDS = 12 * 60 * 60
+# No new attempt starts after this, so the shortest hook timeout (10 s) still covers the last one.
+RETRY_SECONDS = 4
 ALIAS = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 MODEL = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]{0,95}(?:\[1m\])?")
 BUDGET = re.compile(r"[0-9]+(?:\.[0-9]+)?")
@@ -157,6 +162,33 @@ def receive_input(stream, child_input, disconnected):
         disconnected.set()
 
 
+def unread_bytes(pipe):
+    return struct.unpack("i", fcntl.ioctl(pipe, termios.FIONREAD, bytes(4)))[0]
+
+
+def connect(command, header):
+    """Run ssh once. Return its exit status and whether the request was left untouched.
+
+    ssh reads its input only after the session opens, and the receiver runs nothing before it
+    has the whole header. An untouched request therefore never ran and is safe to send again;
+    in any doubtful case it counts as touched. The caller's stdin is not read until then.
+    """
+    size = len(header) + 4
+    with subprocess.Popen(command, stdin=subprocess.PIPE) as connection:
+        ssh_input = connection.stdin.fileno()
+        try:
+            write_frame(ssh_input, header)
+        except BrokenPipeError:
+            pass
+        while connection.poll() is None and unread_bytes(ssh_input) == size:
+            time.sleep(0.01)
+        untouched = unread_bytes(ssh_input) == size
+        if not untouched:
+            threading.Thread(target=send_input, args=(os.dup(ssh_input),), daemon=True).start()
+        # Keep the original write descriptor open after sending the empty frame.
+        return connection.wait(), untouched
+
+
 def forward(host, ssh_config, request, names):
     if not ALIAS.fullmatch(host):
         raise ValueError("invalid SSH alias")
@@ -165,21 +197,22 @@ def forward(host, ssh_config, request, names):
     header = json.dumps(request).encode()
     if len(header) >= MAX_HEADER:
         raise ValueError("request too large")
-    with subprocess.Popen(
-        ["ssh", "-T", "-F", str(ssh_config), "-o", "BatchMode=yes",
-         "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes",
-         "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=10",
-         "-o", "ServerAliveCountMax=2", host],
-        stdin=subprocess.PIPE,
-    ) as connection:
-        ssh_input = connection.stdin.fileno()
-        try:
-            write_frame(ssh_input, header)
-            threading.Thread(target=send_input, args=(os.dup(ssh_input),), daemon=True).start()
-        except BrokenPipeError:
-            pass
-        # Keep the original write descriptor open after sending the empty frame.
-        return connection.wait()
+    command = ["ssh", "-T", "-F", str(ssh_config), "-o", "BatchMode=yes",
+               "-o", "StrictHostKeyChecking=yes", "-o", "ClearAllForwardings=yes",
+               "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=10",
+               "-o", "ServerAliveCountMax=2", host]
+    deadline = time.monotonic() + RETRY_SECONDS
+    pause = 0.4
+    while True:
+        status, untouched = connect(command, header)
+        # sshd refuses connections at random while too many are authenticating (MaxStartups).
+        wait = random.uniform(pause / 2, pause)
+        if status != 255 or not untouched or time.monotonic() + wait > deadline:
+            return status
+        print("Claude transport: SSH failed before the command was sent; retrying.",
+              file=sys.stderr, flush=True)
+        time.sleep(wait)
+        pause *= 2
 
 
 def bounded_seconds(value):
