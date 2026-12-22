@@ -248,8 +248,8 @@ function rowWith(text: string): HTMLElement {
   return hit[0]!
 }
 
-/** その患者IDの知らせ1件の囲み（G2）。 */
-function noticeOf(who: Who): HTMLElement {
+/** その患者IDの知らせ1件の囲み（G2）。同じ患者に知らせが2件あるときは、その知らせだけにある文字（取消の理由など）を text に渡す。 */
+function noticeOf(who: Who, text = ''): HTMLElement {
   const hit = within(noticeList())
     .getAllByRole('button', { name: '確かめたと記録する' })
     .map((b) => {
@@ -257,11 +257,11 @@ function noticeOf(who: Who): HTMLElement {
       while (n !== null && !/患者ID/.test(n.textContent)) n = n.parentElement
       return n
     })
-    .filter((n): n is HTMLElement => n !== null && n.textContent.includes(numberOf(who)))
-  expect(hit, `患者ID ${numberOf(who)} の知らせ`).toHaveLength(1)
+    .filter((n): n is HTMLElement => n !== null && n.textContent.includes(numberOf(who)) && n.textContent.includes(text))
+  expect(hit, `患者ID ${numberOf(who)} の知らせ${text}`).toHaveLength(1)
   return hit[0]!
 }
-const ackButtonOf = (who: Who) => within(noticeOf(who)).getByRole('button', { name: '確かめたと記録する' })
+const ackButtonOf = (who: Who, text = '') => within(noticeOf(who, text)).getByRole('button', { name: '確かめたと記録する' })
 const ackDialogName = '結び付けの取消の知らせを確かめたと記録する'
 
 /** 左の列の「対応待ち」から LF1 を開く。 */
@@ -278,8 +278,8 @@ async function openNotices(session: Session) {
   await screen.findByRole('heading', { name: '対応待ち', level: 1 })
 }
 
-async function openAckDialog(who: Who) {
-  const opener = ackButtonOf(who)
+async function openAckDialog(who: Who, text = '') {
+  const opener = ackButtonOf(who, text)
   opener.focus()
   fireEvent.click(opener)
   const dialog = await screen.findByRole('dialog', { name: ackDialogName })
@@ -927,6 +927,69 @@ describe('REQ-602-5・HZ-572 取消の知らせの確かめの窓（13.8。lf-di
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
     expect(noticeOf(p1b)).toBeTruthy()
     expect(document.activeElement).not.toBe(document.body)
+  })
+
+  it.each([
+    ['やめた', 'cancel'],
+    ['記録した', 'record'],
+    ['通信が切れて送れず、やめた', 'lost'],
+  ] as const)('HZ-570・HZ-572 P1′ の窓にメモを入れて%s後に P3 の窓を開くと、メモは空で、P3 の患者・指示に note は null、別の requestId で送る（前の患者のメモを持ち越さない）', async (_name, how) => {
+    const memo = '訂正の連絡が要る。医師に伝えた'
+    const world: World = { items: [], notices: [contacted(p1b, 'f-9'), contacted(p3, 'f-8')] }
+    if (how === 'lost') {
+      world.ack = (id) => {
+        if (id === 'f-9') throw new TypeError('network')
+        world.notices = world.notices.filter((n) => n.followUpId !== id)
+        return json({ followUpId: id }, 201)
+      }
+    }
+    const calls = serve(world)
+    await openNotices(nurse)
+    await screen.findByRole('region', { name: '知らせ（2件）' })
+    const { dialog: first } = await openAckDialog(p1b)
+    fireEvent.change(within(first).getByRole('textbox', { name: /メモ/ }), { target: { value: memo } })
+    if (how !== 'cancel') fireEvent.click(within(first).getByRole('button', { name: '記録する' }))
+    if (how === 'lost') expect(await within(first).findByRole('alert')).toBeTruthy()
+    if (how !== 'record') fireEvent.click(within(first).getByRole('button', { name: 'やめる' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await screen.findByRole('region', { name: how === 'record' ? '知らせ（1件）' : '知らせ（2件）' })
+    const before = posts(calls)
+    expect(before.map((c) => [c.path, c.body?.patientId, c.body?.note])).toEqual(how === 'cancel' ? [] : [['/api/lab-followups/f-9/unlink-acks', 'p-2', memo]])
+
+    const { dialog } = await openAckDialog(p3)
+    expect(dialog.textContent).toContain(numberOf(p3))
+    expect(dialog.textContent).not.toContain(numberOf(p1b))
+    expect((within(dialog).getByRole('textbox', { name: /メモ/ }) as HTMLTextAreaElement).value).toBe('')
+    fireEvent.click(within(dialog).getByRole('button', { name: '記録する' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const after = posts(calls).slice(before.length)
+    expect(after).toHaveLength(1)
+    expect(after[0]!.path).toBe('/api/lab-followups/f-8/unlink-acks')
+    expect(after[0]!.body).toEqual({ requestId: expect.any(String), patientId: 'p-3', note: null })
+    expect(before.map((c) => c.body?.requestId)).not.toContain(after[0]!.body?.requestId)
+  })
+
+  // 患者は同じなので、指示を取り違えてもサーバーの患者の照合（409）では止まらない。患者で1件に決める作りはサーバーの並びしだいで当たるので、両方の並びで見る
+  it.each(['伝えていた方が先', '中止になった方が先'])('HZ-572 同じ患者に「伝えていた」と「中止になった」の2件があるとき（サーバーの並びは%s）、「中止になった」方の窓と送り先はその指示で、「伝えていた」知らせは残る', async (order) => {
+    const told = contacted(p1b, 'f-told')
+    const stopped = notice(p1b, 'f-stop', { kindName: '受診の案内', itemNames: '脂質・LDL-C', collectedOn: '2026-12-03', instructedBy: { staffId: 'd-2', displayName: '架空 二郎' }, unlinkReason: '受付番号の写し誤り' })
+    const calls = serve({ items: [], notices: order === '伝えていた方が先' ? [told, stopped] : [stopped, told] })
+    await openNotices(nurse)
+    await screen.findByRole('region', { name: '知らせ（2件）' })
+    const { dialog } = await openAckDialog(p1b, '受付番号の写し誤り')
+    for (const text of [numberOf(p1b), '受診の案内', '架空 二郎', '受付番号の写し誤り']) expect(dialog.textContent).toContain(text)
+    // 「伝えていた」方の対応・指示した医師・取消の理由・伝えた記録の日時
+    for (const text of ['電話で連絡', '架空 一郎', '別の患者の検体だった', '12/09 14:30']) expect(dialog.textContent).not.toContain(text)
+    fireEvent.click(within(dialog).getByRole('button', { name: '記録する' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(posts(calls)).toHaveLength(1)
+    expect(posts(calls)[0]!.path).toBe('/api/lab-followups/f-stop/unlink-acks')
+    expect(posts(calls)[0]!.body?.patientId).toBe('p-2')
+    const rest = await screen.findByRole('region', { name: '知らせ（1件）' })
+    expect(within(rest).getAllByRole('heading').map((h) => h.textContent)).toEqual(['患者に伝えていた（1件）'])
+    const left = noticeOf(p1b).textContent
+    for (const text of ['伝えた可能性があります', '電話で連絡', '別の患者の検体だった', '12/09 14:30']) expect(left).toContain(text)
+    expect(left).not.toContain('受付番号の写し誤り')
   })
 })
 
