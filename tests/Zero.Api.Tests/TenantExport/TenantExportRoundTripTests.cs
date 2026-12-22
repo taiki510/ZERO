@@ -110,6 +110,9 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         ],
         ["records/preinterview_measurement.ndjson"] = ["id", "versionId", "patientId", "itemId", "unit", "decimalPlaces", "value", "rangeLow", "rangeHigh", "outOfRangeConfirmed"],
         ["records/preinterview_voiding.ndjson"] = ["id", "preinterviewId", "patientId", "encounterId", "reason", "voidedAt", "voidedBy", "requestId"],
+        // #535（record-quotations.md 9.1、tenant-export.md 26節。形の版26）：O欄への引用
+        ["records/record_draft_quotation.ndjson"] = ["recordId", "versionNumber", "attemptNumber", "addedRevision", "removedRevision", "id", "patientId", "section", "position", "sourceKind", "sourceId", "preinterviewVersionId", "labReportId", "labLinkId", "labResultVersion", "itemName", "valueText", "unit", "measuredAt", "collectedOn", "recordedBy", "quotedAt", "quotedBy"],
+        ["records/record_version_quotation.ndjson"] = ["versionId", "recordId", "id", "patientId", "section", "position", "sourceKind", "sourceId", "preinterviewVersionId", "labReportId", "labLinkId", "labResultVersion", "itemName", "valueText", "unit", "measuredAt", "collectedOn", "recordedBy", "quotedAt", "quotedBy"],
         ["audit/audit_entry.ndjson"] = ["chainKind", "chainSeq", "entryId", "occurredAt", "actorKind", "actorUserId", "action", "outcome", "patientId", "targetType", "targetId", "purpose", "accessReason", "clientAddress", "correlationId", "formatVersion", "prevHash", "entryHash"],
         ["audit/chain_checkpoint.ndjson"] = ["chainKind", "chainSeq", "entryHash", "createdAt", "formatVersion"],
     });

@@ -15,7 +15,6 @@ namespace Zero.Api.Tests.Records;
 /// 候補の患者は記録の行の患者で、クエリの患者ではない。今の値だけを出す。危険事象：HZ-133・HZ-528（別の患者の値を見て引用する）、HZ-006。
 /// </summary>
 [Trait("Issue", "535")]
-[Trait("Status", "Pending")]
 public sealed class Issue535QuotationCandidateTests : Issue535QuotationTestBase
 {
     // ---------- QT-01：今の値だけ ----------
@@ -311,7 +310,6 @@ public sealed class Issue535QuotationCandidateTests : Issue535QuotationTestBase
 /// 出所の種類の読みの操作がない医師（QT-16・QT-10。7節・7.1・7.2）。今の権限の表では医師は両方の操作を持つので、職員の操作の口を差し替えて起こす（T6）。
 /// </summary>
 [Trait("Issue", "535")]
-[Trait("Status", "Pending")]
 public sealed class Issue535QuotationKindPermissionTests : Issue535QuotationTestBase
 {
     private readonly OperationSwitch _switch = new();

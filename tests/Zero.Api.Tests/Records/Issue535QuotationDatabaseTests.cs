@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Records;
 /// 危険事象：HZ-103（確定した記録の書き換え）・HZ-133・HZ-528（別の患者の値）。
 /// </summary>
 [Trait("Issue", "535")]
-[Trait("Status", "Pending")]
 public sealed class Issue535QuotationDatabaseTests : Issue535QuotationTestBase
 {
     private const string ForeignKey = "23503";

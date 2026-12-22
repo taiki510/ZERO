@@ -117,6 +117,26 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         });
     }
 
+    /// <summary>版26で足したO欄への引用のファイル（#535、record-quotations.md 9.1）。</summary>
+    internal static readonly string[] QuotationFiles = ["records/record_draft_quotation.ndjson", "records/record_version_quotation.ndjson"];
+
+    /// <summary>
+    /// 今の書き出しを、版25の形（O欄への引用の2つのファイルと目録の行がない。#535 より前）に直す。古い版を名乗りながら新しいファイルを持つ書き出しは拒まれるので、
+    /// 除いてから版を下げる（引用のある場面では、引用なしとして読まれる。#535 の PR で足した）。
+    /// </summary>
+    internal static void MakeVersion25(string folder)
+    {
+        foreach (var path in QuotationFiles)
+            File.Delete(Path.Combine(folder, path));
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 25;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => QuotationFiles.Contains((string?)f!["path"])).ToList())
+                files.Remove(entry);
+        });
+    }
+
     /// <summary>版25で足した会計連携の送った検査・栄養指導の明細のファイル（#543、billing-medical-data.md 12.10。はじめ版23で作ったが、#911 が版23、#546 が版24を先に使ったので、その次）。</summary>
     internal static readonly string[] LabNutritionItemFiles =
     [
@@ -126,10 +146,11 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     /// <summary>
     /// 今の書き出しを、版24の形（会計連携の検査・栄養指導の明細の2つのファイルと目録の行、送信の件数の2列、「直した」の写しの2列がない。#543 より前）に直す。
     /// 古い版を名乗りながら新しいファイル・項目を持つ書き出しは拒まれるので、除いてから版を下げる（検査・栄養指導を送っていない場面に使う。#543 の PR で足した。
-    /// はじめ版23に下げる形で作ったが、#546 が版24を先に使ったので版24に下げる形にした）。
+    /// はじめ版23に下げる形で作ったが、#546 が版24を先に使ったので版24に下げる形にした）。版26の分（#535）は先に <see cref="MakeVersion25"/> で戻す（#535 の PR で足した）。
     /// </summary>
     internal static void MakeVersion24(string folder)
     {
+        MakeVersion25(folder);
         foreach (var path in LabNutritionItemFiles)
             File.Delete(Path.Combine(folder, path));
         foreach (var (file, fields) in new[]

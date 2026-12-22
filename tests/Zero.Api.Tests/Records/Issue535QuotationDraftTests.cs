@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Records;
 /// 危険事象：HZ-133（予診の取り違え）・HZ-528（検査結果の取り違え）・HZ-529（値の文字が変わる）。
 /// </summary>
 [Trait("Issue", "535")]
-[Trait("Status", "Pending")]
 public sealed class Issue535QuotationDraftTests : Issue535QuotationTestBase
 {
     // ---------- QT-02：足す・外す ----------

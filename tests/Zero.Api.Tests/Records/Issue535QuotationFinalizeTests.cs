@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Records;
 /// 危険事象：HZ-103（確定した記録の書き換え）・HZ-108（取消した記録の書き直し）・HZ-133・HZ-528。
 /// </summary>
 [Trait("Issue", "535")]
-[Trait("Status", "Pending")]
 public sealed class Issue535QuotationFinalizeTests : Issue535QuotationTestBase
 {
     /// <summary>体重と脈拍の予診、HbA1c の報告、それらを引用した P1 の下書き。</summary>

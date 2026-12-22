@@ -18,7 +18,6 @@ namespace Zero.Api.Tests.TenantExport;
 ///    まだ誰も知らず API では作れないので、同じ形になる行（引用の時刻が新しい版の記録の時刻より前）を、訂正の時刻をずらして作る。
 /// </summary>
 [Trait("Issue", "535")]
-[Trait("Status", "Pending")]
 public sealed class Issue535QuotationExportTests : Records.Issue535QuotationTestBase, IAsyncLifetime
 {
     private const string DraftFile = "records/record_draft_quotation.ndjson";
