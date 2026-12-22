@@ -206,7 +206,7 @@ internal static partial class PrescriptionsEndpoints
             return await RollbackAsync(d, Conflict("encounter-cancelled", "取り消された受付です"), ct);
         }
 
-        // 3. 送り直し。同じ処方・版・再発行の区分と理由で、その紙が今も有効（current）なら同じ紙を返す。古い紙を送り直しで刷らせない。
+        // 3. 送り直し。同じ処方・版・再発行の区分と理由で、その紙が今も有効（current）で、訂正中でもなければ、同じ紙を返す。古い紙・医師が直している紙を送り直しで刷らせない。
         await d.Store.LockPrescriptionAdvisoryAsync(rx.Id, ct);
         if (await d.Slips.SlipByRequestAsync(d.Store.CurrentStaff.Value, requestId, ct) is { } done)
         {
@@ -219,6 +219,19 @@ internal static partial class PrescriptionsEndpoints
             if (status != SlipStatus.Current)
             {
                 return await SlipNotCurrentAsync(d, AuditAction.PrescriptionPrinted, rx, done.Id, status);
+            }
+
+            // SlipStatus は訂正の下書きを見ない。発行の応答が届かず送り直すまでの間に、医師が訂正を始めていることがある（3.8。HZ-560・HZ-141）。
+            if ((await d.Store.CorrectionsInProgressAsync([rx.Id], ct)).TryGetValue(rx.Id, out var correcting))
+            {
+                return await DenyAsync(d, AuditAction.PrescriptionPrinted, rx, SlipTarget(done.Id), "correction-in-progress",
+                    "処方箋の発行は記録されていますが、医師がこの処方を訂正しています。訂正が終わるまで処方箋は刷れません", new()
+                    {
+                        ["author"] = correcting.Author,
+                        ["issueNumber"] = done.IssueNumber,
+                        ["issuedAt"] = done.IssuedAt,
+                        ["issuedBy"] = done.IssuedBy,
+                    });
             }
 
             return await IssuedAsync(d, rx, done, accessReason, StatusCodes.Status200OK, ct);

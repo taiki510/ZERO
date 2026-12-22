@@ -377,6 +377,40 @@ public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
         await AssertNothingIssuedAsync(w, () => IssueAsync(w.Clerk, r, requestId: requestId), "slip-not-current");
     }
 
+    /// <summary>
+    /// 発行の応答が届かないまま送り直す間に医師が訂正を始めると、送り直しでも写しを返さない（3.8・7.1 の手順3。PR #1015 の臨床安全の S1・動作確認の M1）。
+    /// 第1回の発行と、再発行（区分つき）の送り直しの両方で見る。409 には、発行は済んでいると分かるよう、発行の番号・日時・職員が付く。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-511-4")]
+    [Trait("Hazard", "HZ-560")]
+    [Trait("Hazard", "HZ-141")]
+    public async Task PS08_PS04_resending_while_a_correction_is_open_returns_no_document_and_the_same_slip_comes_back_after_it_is_discarded()
+    {
+        var w = await WorldAsync();
+        var at = await VisitAsync(w);
+        var r = await FinalizedAsync(w, at);
+        foreach (var (cause, number) in new[] { ((string?)null, 1), ("damaged", 2) })
+        {
+            var requestId = Guid.NewGuid();
+            var issued = await IssueOkAsync(w, r, cause, requestId: requestId);
+            Assert.Equal(number, issued.IssueNumber);
+
+            var correcting = await StartCorrectingAsync(w, r);
+            await AssertNothingIssuedAsync(w, () => IssueAsync(w.Clerk, r, cause, requestId: requestId), "correction-in-progress");
+            var refused = await ProblemAsync(await IssueAsync(w.Clerk, r, cause, requestId: requestId), HttpStatusCode.Conflict, "correction-in-progress");
+            Assert.Equal(number, (int?)refused["issueNumber"]);
+            Assert.NotNull((string?)refused["issuedAt"]);
+            Assert.NotNull((string?)refused["issuedBy"]);
+            Assert.NotNull((string?)refused["author"]);
+
+            await DiscardCorrectingAsync(w, r, correcting);
+            var again = await OkAsync(await IssueAsync(w.Clerk, r, cause, requestId: requestId), HttpStatusCode.OK);
+            Assert.True(JsonNode.DeepEquals(issued.Body, again), "訂正を破棄した後の送り直しの応答が、最初の応答と違う");
+            Assert.Equal(number, (await SlipRowsAsync(w.Tenant))[0]);
+        }
+    }
+
     [Fact]
     [Trait("Req", "REQ-511-3")]
     [Trait("Hazard", "HZ-565")]
