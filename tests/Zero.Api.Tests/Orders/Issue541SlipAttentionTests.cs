@@ -151,7 +151,7 @@ public sealed class Issue541SlipAttentionTests : Issue541SlipTestBase
         await AttentionAsync(w.Clerk);
         Assert.Equal(viewed, await CountAuditAsync(w.Tenant, "patient.viewed", null)); // 患者ごとの閲覧の記録は積まない（8.3）
         Assert.Equal(denials, await DenialsAsync(w.Tenant));
-        Assert.Equal(1, await CountAuditAsync(w.Tenant, "prescription.slip_attention_viewed", null, "success"));
+        Assert.Equal(1, await CountAuditAsync(w.Tenant, "prescription.slip_attention_viewed", null, "succeeded"));
         Assert.Equal(0, await CountAuditAsync(w.Tenant, "prescription.slip_attention_viewed", r.At.P)); // 患者の ID を持たない
     }
 

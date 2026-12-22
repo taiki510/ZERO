@@ -12,10 +12,24 @@ namespace Zero.Api.Tests.Orders;
 /// </summary>
 public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
 {
+    /// <summary>
+    /// 医療機関を用意し、別の患者の処方箋を1枚刷っておく。1枚も刷っていない医療機関では、印刷の監査を0件どうしで比べることになり、
+    /// 監査の値の書き誤りがあっても通ってしまうため（<see cref="AssertNothingIssuedAsync"/> は1件以上を求める）。
+    /// </summary>
+    private async Task<World> WorldWithAPrintedSlipAsync()
+    {
+        var w = await WorldAsync();
+        await IssueOkAsync(w, await FinalizedAsync(w, await VisitAsync(w, 3)));
+        return w;
+    }
+
+    /// <summary>409 で、発行の行も印刷の監査も増えず、拒否の記録が残ることを確かめる。印刷の監査は、発行の行と同じ数（1件以上）あることも見る。</summary>
     private async Task AssertNothingIssuedAsync(World w, Func<Task<HttpResponseMessage>> send, string code, bool denied = true)
     {
         var rows = await SlipRowsAsync(w.Tenant);
-        var printed = await CountAuditAsync(w.Tenant, "prescription.printed", null, "success");
+        var printed = await CountAuditAsync(w.Tenant, "prescription.printed", null, "succeeded");
+        Assert.True(printed >= 1, "印刷の監査が1件もないので、増えていないことを確かめられない");
+        Assert.Equal(rows[0], printed); // 発行の行1つに、印刷の監査が1件
         var denials = await DenialsAsync(w.Tenant);
         var response = await send();
         var text = await response.Content.ReadAsStringAsync(Ct);
@@ -23,7 +37,7 @@ public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
         Assert.DoesNotContain("document", text, StringComparison.Ordinal); // 409 は写しを返さない
         Assert.DoesNotContain(DrugAName, text, StringComparison.Ordinal);
         Assert.Equal(rows, await SlipRowsAsync(w.Tenant));
-        Assert.Equal(printed, await CountAuditAsync(w.Tenant, "prescription.printed", null, "success"));
+        Assert.Equal(printed, await CountAuditAsync(w.Tenant, "prescription.printed", null, "succeeded"));
         if (denied) Assert.True(await DenialsAsync(w.Tenant) > denials, $"{code} の拒否の記録が残っていない（9.2）");
     }
 
@@ -144,7 +158,7 @@ public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
     [Trait("Hazard", "HZ-560")]
     public async Task PS02_a_draft_only_a_cancelled_and_an_inside_prescription_are_not_printed()
     {
-        var w = await WorldAsync();
+        var w = await WorldWithAPrintedSlipAsync();
         var at = await VisitAsync(w);
 
         // 下書きだけ（確定版がない）：versionId に下書きの処方の ID も、別の知らない ID も入れて試す
@@ -166,7 +180,7 @@ public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
     [Trait("Hazard", "HZ-560")]
     public async Task PS03_PS05_a_version_replaced_by_a_correction_is_not_printed_and_the_corrected_version_is()
     {
-        var w = await WorldAsync();
+        var w = await WorldWithAPrintedSlipAsync();
         var at = await VisitAsync(w);
         var v1 = await FinalizedAsync(w, at);
         var (v2, _) = await CorrectAsync(w, v1);
@@ -200,7 +214,7 @@ public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
     [Trait("Hazard", "HZ-141")]
     public async Task PS04_a_prescription_with_an_open_correction_is_not_printed_until_it_is_discarded_or_finalized()
     {
-        var w = await WorldAsync();
+        var w = await WorldWithAPrintedSlipAsync();
         var at = await VisitAsync(w);
         var r = await FinalizedAsync(w, at);
 
@@ -219,7 +233,7 @@ public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
     [Trait("Req", "REQ-511-1")]
     public async Task PS02_a_prescription_whose_reception_was_cancelled_is_not_printed()
     {
-        var w = await WorldAsync();
+        var w = await WorldWithAPrintedSlipAsync();
         var at = await VisitAsync(w);
         var r = await FinalizedAsync(w, at);
         // 確定した処方のある受付は取り消しの口で止まりうるので、管理用の接続で受付の状態だけを取消にする（7.1 の手順2 の守りだけを見る）
@@ -234,7 +248,7 @@ public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
     [Trait("Hazard", "HZ-562")]
     public async Task PS06_another_patient_with_the_same_kana_or_another_encounter_in_the_body_is_refused_with_a_denial_and_nothing_is_written()
     {
-        var w = await WorldAsync();
+        var w = await WorldWithAPrintedSlipAsync();
         var at1 = await VisitAsync(w, 1);
         var at2 = await VisitAsync(w, 2); // P1'：同じ読み
         var r1 = await FinalizedAsync(w, at1);
@@ -524,9 +538,10 @@ public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
         await ProblemAsync(await IssueAsync(w.Clerk, r), HttpStatusCode.Forbidden, "access-reason-required");
         await ProblemAsync(await SlipsOfAsync(w.Clerk, at.E), HttpStatusCode.Forbidden, "access-reason-required");
         Assert.Equal(rows, await SlipRowsAsync(w.Tenant)); // 発行の行だけが残らない（9.2）
-        Assert.Equal(0, await CountAuditAsync(w.Tenant, "prescription.printed", null, "success"));
+        Assert.Equal(0, await CountAuditAsync(w.Tenant, "prescription.printed", null, "succeeded"));
 
         var issued = await OkAsync(await IssueAsync(w.Clerk, r.Rx, IssueBody(r, accessReason: AccessReason)), HttpStatusCode.Created);
+        Assert.Equal(1, await CountAuditAsync(w.Tenant, "prescription.printed", null, "succeeded")); // 理由つきで刷れば1件になる（上の0件が、数え方の誤りでないこと）
         await SlipsOfOkAsync(w.Clerk, at.E, AccessReason);
         var slip = (string)issued["slipId"]!;
         await ProblemAsync(await w.Clerk.GetAsync($"{Slips}/{slip}"), HttpStatusCode.Forbidden, "access-reason-required");
