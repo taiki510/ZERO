@@ -129,7 +129,6 @@
 /* まとまりの見出しの行：列の見出しと同じ淡い地・太字・上に 2px の濃い線（色だけで分けない） */
 .table .group td {
   border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
-  background: var(--zero-color-header-bg);
-  color: var(--zero-color-header-text);
+  background: var(--zero-color-surface-muted);
   font-weight: var(--zero-font-weight-bold);
 }
