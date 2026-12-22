@@ -177,6 +177,7 @@
 }
 
 .headCount {
+  font-size: var(--zero-font-size-sub);
   display: inline-flex;
   flex-wrap: wrap;
   gap: var(--zero-space-half) var(--zero-space-2);
