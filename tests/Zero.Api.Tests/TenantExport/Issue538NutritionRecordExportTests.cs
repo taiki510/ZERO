@@ -304,7 +304,7 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
         // (2) 目録：形の版22（はじめ版21で書いたが、#545 が先に版21を使ったので合わせた）の後、#911（処方の行の投与総量）が版23に、#546（問診）が版24に、#543（会計連携の検査・栄養指導の明細）が版25に上げた（#911・#546・#543 の PR で合わせた）。
         // 新しい3つのファイルが項目の種類つきで files にあり、行の数が元と同じ。記録の新しい項目がファイルにある
         var manifest = ManifestOf(folder);
-        Assert.Equal(25, (int?)manifest["formatVersion"]);
+        Assert.Equal(26, (int?)manifest["formatVersion"]); // #541 で版26（処方箋の発行・交付・始末・出さないの記録）
         var listed = manifest["files"]!.AsArray().ToDictionary(f => (string)f!["path"]!, f => (string?)f!["itemType"]);
         foreach (var (file, itemType) in NewFiles)
         {

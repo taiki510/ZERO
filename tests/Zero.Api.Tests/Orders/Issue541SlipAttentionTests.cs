@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Orders;
 /// セキュリティの P1（一覧の単位の記録を1件残すか）：8.3 の申し送りは「決める」と書き、17.9 は「8.3 の読みは人の口（閲覧の記録を積む）」「（自動の口の印を付けると）一覧の単位の記録も積まなくなる」と、
 /// 残す前提で書いている。ほかの日をまたぐ一覧（lab_reviews.pending_viewed）とも同じなので、残す形で書いた（操作の名前は設計メモの例の prescription.slip_attention_viewed）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue541SlipAttentionTests : Issue541SlipTestBase
 {
     /// <summary>件のどの文字の値にも、薬名・量・用法が含まれない（8.3）。</summary>

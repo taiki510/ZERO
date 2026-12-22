@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Orders;
 /// <summary>
 /// 処方箋の発行（印刷）の受入試験（#541、リスクA。prescription-slips.md 7.0・7.1・9節、12.1 の PS-01〜PS-09・PS-39）。実装より先に qa が書いた。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
 {
     private async Task AssertNothingIssuedAsync(World w, Func<Task<HttpResponseMessage>> send, string code, bool denied = true)

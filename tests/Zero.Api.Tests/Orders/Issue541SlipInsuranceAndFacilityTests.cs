@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.Orders;
 /// PS-27・PS-29 のうち医療機関の情報の API・DB・公開の読み・行単位のセキュリティは #910 の試験（Issue910FacilityProfile*）が確かめている。ここでは発行に関わる残りだけを見る。
 /// 409 insurance-patient-mismatch（3.9。受付の患者と違う患者の保険の版が選ばれている）は、Reception の DB の外部キーで普通は起きないので、管理用の接続で作って確かめる。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue541SlipInsuranceAndFacilityTests : Issue541SlipTestBase
 {
     private const string SignatureSetting = "orders.prescription_slip.signature_mode";

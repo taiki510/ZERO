@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Orders;
 /// 訂正の後の版の紙を出さない記録と、新しい版の刷り待ちの受入試験（#541、リスクA。prescription-slips.md 3.13・4.3・7.7、12.1 の PS-37・PS-46）。実装より先に qa が書いた。
 /// DB の側（PS-46 の DB）は <c>Issue541SlipDatabaseTests</c>。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue541SlipWaiverTests : Issue541SlipTestBase
 {
     private const string Note = "架空の補足：薬局と電話で確認";

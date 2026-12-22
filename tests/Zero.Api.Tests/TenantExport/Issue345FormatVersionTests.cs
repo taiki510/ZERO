@@ -124,12 +124,36 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     ];
 
     /// <summary>
+    /// 今の書き出し（版26）を、処方箋の発行の表がない版25の形に直す：#541 の4つのファイルと目録の行を除き、版を下げる
+    /// （古い版を名乗りながら新しいファイルを持つ書き出しは拒まれるので、除いてから版を下げる。#541 の PR で足した）。
+    /// </summary>
+    internal static void MakeVersion25(string folder)
+    {
+        foreach (var path in PrescriptionSlipFiles)
+            File.Delete(Path.Combine(folder, path));
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 25;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(e => PrescriptionSlipFiles.Contains((string?)e!["path"])).ToList())
+                files.Remove(entry);
+        });
+    }
+
+    /// <summary>処方箋の発行・交付・始末・出さないの記録のファイル（#541。形の版26）。</summary>
+    internal static readonly string[] PrescriptionSlipFiles =
+    [
+        "orders/prescription_slip.ndjson", "orders/prescription_slip_handover.ndjson", "orders/prescription_slip_settlement.ndjson", "orders/prescription_slip_waiver.ndjson",
+    ];
+
+    /// <summary>
     /// 今の書き出しを、版24の形（会計連携の検査・栄養指導の明細の2つのファイルと目録の行、送信の件数の2列、「直した」の写しの2列がない。#543 より前）に直す。
     /// 古い版を名乗りながら新しいファイル・項目を持つ書き出しは拒まれるので、除いてから版を下げる（検査・栄養指導を送っていない場面に使う。#543 の PR で足した。
     /// はじめ版23に下げる形で作ったが、#546 が版24を先に使ったので版24に下げる形にした）。
     /// </summary>
     internal static void MakeVersion24(string folder)
     {
+        MakeVersion25(folder); // 処方箋の表（版26）を先に戻す（#541 の PR で合わせた）
         foreach (var path in LabNutritionItemFiles)
             File.Delete(Path.Combine(folder, path));
         foreach (var (file, fields) in new[]
@@ -706,7 +730,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(25, (int?)ManifestOf(folder)["formatVersion"]); // #543（会計連携の検査・栄養指導の明細）で版25、#546（問診）で版24、#911（処方の行の投与総量）で版23、#538（栄養指導の記録）で版22、#545（手での戻しと受付の設定）で版21、#910（医療機関の届け出た情報）で版20、#539（次回の目安）で版19、#534（検査結果の訂正・確認）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
+        Assert.Equal(26, (int?)ManifestOf(folder)["formatVersion"]); // #541 で版26（処方箋の発行・交付・始末・出さないの記録）、#543（会計連携の検査・栄養指導の明細）で版25、#546（問診）で版24、#911（処方の行の投与総量）で版23、#538（栄養指導の記録）で版22、#545（手での戻しと受付の設定）で版21、#910（医療機関の届け出た情報）で版20、#539（次回の目安）で版19、#534（検査結果の訂正・確認）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();

@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Orders;
 /// 確かめていない項目（PS-47）：桁の上限の値に【原薬量】を付けた分量は、今の量の桁（整数部8桁）では1段（15字）を超えないので、分量の折り返しは
 /// 「時点ごとに異なる」と、名前の長い投与総量の単位で確かめる。紙の上のはみ出しは PS-44（#996）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed partial class Issue541SlipContentTests : Issue541SlipTestBase
 {
     [GeneratedRegex("[０-９]|分[0-9]|×|[0-9],[0-9]")]

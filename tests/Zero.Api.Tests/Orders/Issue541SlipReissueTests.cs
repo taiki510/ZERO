@@ -6,7 +6,6 @@ namespace Zero.Api.Tests.Orders;
 /// 再発行と訂正の後の発行の受入試験（#541、リスクA。prescription-slips.md 3.6・3.7・6.6・7.1 の手順6・7、12.1 の PS-10・PS-11・PS-13・PS-14）。実装より先に qa が書いた。
 /// DB の側（PS-12・PS-14 の DB）は <c>Issue541SlipDatabaseTests</c>。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue541SlipReissueTests : Issue541SlipTestBase
 {
     private async Task AssertRefusedAsync(World w, RxOf r, HttpStatusCode status, string code, string? cause, string? reason = null)

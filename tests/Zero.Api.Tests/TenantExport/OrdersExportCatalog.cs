@@ -143,6 +143,18 @@ internal static class OrdersExportCatalog
             "id", "guideId", "patientId", "baseDate", "versionNumber", "previousVersionNumber", "previousKind", "kind", "basis", "intervalCount", "targetDate", "memo",
             "removalCause", "removalReason", "requestId", "recordedAt", "recordedBy",
         ],
+        // 処方箋の発行・交付・始末・出さないの記録（#541、prescription-slips.md 13節。形の版26）。項目の名前は列の名前の lowerCamelCase
+        ["orders/prescription_slip.ndjson"] =
+        [
+            "id", "prescriptionId", "patientId", "versionId", "versionNumber", "prescriber", "issueNumber", "prevIssueNumber", "prevVersionNumber", "prevSlipDate",
+            "reissueCause", "reissueReason", "slipDate", "formEdition", "signatureMode", "patientDemographicsVersion", "facilityProfileVersionId",
+            "insuranceSelectionSequence", "mainInsuranceVersionId", "publicExpense1VersionId", "publicExpense2VersionId", "pageCount", "content", "contentSchema",
+            "contentSha256", "issuedAt", "issuedBy", "issueRequestId",
+        ],
+        ["orders/prescription_slip_handover.ndjson"] = ["slipId", "patientId", "handedAt", "handedBy", "requestId"],
+        ["orders/prescription_slip_settlement.ndjson"] = ["slipId", "patientId", "outcome", "note", "settledAt", "settledBy", "requestId"],
+        ["orders/prescription_slip_waiver.ndjson"] =
+            ["versionId", "prescriptionId", "patientId", "versionNumber", "reason", "note", "recordedAt", "recordedBy", "requestId"],
     };
 
     /// <summary>15.4 の項目の種類ごとの並べ方。</summary>
@@ -191,6 +203,10 @@ internal static class OrdersExportCatalog
         ["orders/nutrition_request_cancellation_ack.ndjson"] = ["nutritionRequestId"], // #538
         ["orders/next_visit_guide.ndjson"] = ["id"], // #539（next-visit-guide.md 5.5）
         ["orders/next_visit_guide_version.ndjson"] = ["guideId", "versionNumber"],
+        ["orders/prescription_slip.ndjson"] = ["prescriptionId", "issueNumber"], // #541（prescription-slips.md 13節）
+        ["orders/prescription_slip_handover.ndjson"] = ["slipId"],
+        ["orders/prescription_slip_settlement.ndjson"] = ["slipId"],
+        ["orders/prescription_slip_waiver.ndjson"] = ["versionId"],
     };
 
     /// <summary>

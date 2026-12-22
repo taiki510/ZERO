@@ -20,7 +20,6 @@ namespace Zero.Api.Tests.Orders;
 /// 院内へ訂正した処方・取消した処方も、発行があれば 8.1 に出る（古い紙の始末を記録するため）。発行が1つもない院内・取消の処方は 8.1 に出ない。
 /// 落ちたら、種と操作の列を出す（氏名などの値は出さない）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue541SlipOrderIndependenceTests : Issue541SlipTestBase
 {
     private enum Op

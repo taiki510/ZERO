@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Orders;
 /// （別の理由で拒まれているのを見分けるため）。SQLSTATE：CHECK 23514、外部キー 23503、一意・主キー 23505、権限と行単位のセキュリティ 42501。始末した紙の交付を拒むトリガーの符号は設計メモにない
 /// （「Orders の次の空き」）ので、CHECK・外部キー・一意・権限のどれでもない拒否であることを照らす。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue541SlipDatabaseTests : Issue541SlipTestBase
 {
     private const string Check = "23514";

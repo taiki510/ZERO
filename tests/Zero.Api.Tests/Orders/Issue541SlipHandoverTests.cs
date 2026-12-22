@@ -7,7 +7,6 @@ namespace Zero.Api.Tests.Orders;
 /// 交付・始末の記録、紙の状態、受付一覧の知らせの受入試験（#541、リスクA。prescription-slips.md 4.3・7.3・7.4・7.5・8.1、12.1 の PS-20〜PS-22・PS-30・PS-31・PS-34〜PS-36）。
 /// 実装より先に qa が書いた。DB の側（PS-32）は <c>Issue541SlipDatabaseTests</c>、日をまたぐ一覧（PS-33）と出さないの記録（PS-37・PS-46）は <c>Issue541SlipAttentionTests</c>・<c>Issue541SlipWaiverTests</c>。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue541SlipHandoverTests : Issue541SlipTestBase
 {
     private const string Settled = "settled";

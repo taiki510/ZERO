@@ -23,7 +23,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 架空のデータだけを使う。
 /// </summary>
 [Trait("Issue", "541")]
-[Trait("Status", "Pending")]
 public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
 {
     /// <summary>この試験を書いた時点の main の書き出しの形の版（Y2）。</summary>
