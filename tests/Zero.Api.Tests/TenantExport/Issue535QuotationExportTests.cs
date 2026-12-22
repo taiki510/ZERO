@@ -249,6 +249,39 @@ public sealed class Issue535QuotationExportTests : Records.Issue535QuotationTest
             ourWeight.Id, x.TheirWeight.Id, x.TheirHba1c.Id, ourLink, x.Q.P1, x.Q.P2, "87.3", "78.3", "8.30", "架空の測定", "00000000-0000-4000-8000-000000000535", "架空　太郎");
     }
 
+    /// <summary>
+    /// (QL2) の「結び付けの患者」の照らしだけを確かめる。qx-c は結び付けの報告も違うので、患者の照らしを外しても報告の照らしで拒まれる。
+    /// ここでは同じ報告を P1' から P1 へ結び付け直し、P1 の引用の結び付けだけを、取り消した P1' の結び付けに替える（報告は同じで、患者だけが違う）。
+    /// </summary>
+    [Fact]
+    [Trait("Hazard", "HZ-315")]
+    [Trait("Hazard", "HZ-528")]
+    public async Task QT13_HZ315_a_quote_pointing_to_the_cancelled_link_of_the_same_report_to_another_patient_is_refused()
+    {
+        var q = await QSetupAsync();
+        var report = await LabAsync(q, "Q-1", person: 2, hba1c: "8.30");
+        var theirLink = (await LiveLinkIdAsync(report)).ToString();
+        await UnlinkOkAsync(q, report, q.P2);
+        AssertSuccess(await LinkNoOrderAsync(q.C, report, q.P1, expectedLinkNo: 2, reason: "結び付けのやり直し（試験の理由）"));
+        var ourLink = (await LiveLinkIdAsync(report)).ToString();
+        await QuoteAsync(q.Doctor, await NewDraftAsync(q.Doctor, q.P1, q.E1), await LabValueAsync(report));
+        var (_, folder) = await RoundTripAsync(q); // 細工の前は取り込める
+
+        // 2つの結び付けは同じ報告のもので、患者だけが違う（場面の作り方の誤りを先に落とす）
+        var links = RowsOf(folder, "orders/lab_result_link.ndjson").ToDictionary(r => (string)r["id"]!, r => ((string)r["reportId"]!, (string)r["patientId"]!));
+        Assert.Equal((report, q.P2), links[theirLink]);
+        Assert.Equal((report, q.P1), links[ourLink]);
+        Rewrite(folder, DraftFile, rows =>
+        {
+            var row = Assert.Single(rows);
+            Assert.Equal((ourLink, q.P1), ((string)row["labLinkId"]!, (string)row["patientId"]!));
+            row["labLinkId"] = theirLink;
+            return rows;
+        });
+
+        await AssertRefusedAsync(q, folder, ["orders.quotation_link_mismatch"], theirLink, ourLink, report, q.P1, q.P2, "8.30", "架空　太郎");
+    }
+
     [Theory]
     [Trait("Hazard", "HZ-308")]
     [Trait("Hazard", "HZ-103")]

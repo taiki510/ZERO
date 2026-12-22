@@ -8,7 +8,7 @@
 //   14.7：見出しの2つの札（出所が変わった・出所を確かめられない）の数え方と、今の値がないとき。
 //   14.2・14.7：前の受付の予診・検査結果の札の日付と、検査結果の取消の囲み、確定した記録・版の中身・過去の記録の行の印（読みの応答の引用を差し替えて画面だけを見る。
 //     サーバーが状態を正しく返すことは tests/Zero.Api.Tests/Records/Issue535* の QT-07・QT-08 が受け持つ）。
-// ここで確かめないこと：検査結果の候補から引用する操作（開発用の起動で検査結果を届ける準備が要る。CASE-01 の場面5。実装の PR で qa が書く）、候補の上限の外の文言。
+// ここで確かめないこと：検査結果の候補から引用する操作（web/e2e/case01.e2e.ts の場面5で確かめる）、候補の上限の外の文言。
 // 架空の患者だけを使う（同じ読みのカナを2人に付け、毎回ちがう値にする）。画面の大きさは 1366×768。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e record-quotations（CI は ci.yml の e2e）。
 //
@@ -170,6 +170,11 @@ const quotedRow = (page: Page, text: string | RegExp): Locator =>
 
 async function openExam(page: Page, visit: Visit): Promise<void> {
   await nav(page).getByRole('button', { name: '受付一覧' }).click()
+  await openFromList(page, visit)
+}
+
+/** 受付一覧が出ている所から、その受付の診察画面を開く。 */
+async function openFromList(page: Page, visit: Visit): Promise<void> {
   const row = page.getByRole('row').filter({ hasText: visit.number })
   await expect(row).toHaveCount(1)
   await row.click()
@@ -428,9 +433,10 @@ test("#535 QT-14・QS-5・HZ-006（通信の失敗だけ）：送れずに「保
   await quoteButton(page, '体重').click()
   await expect(page.getByText(/保存していない引用/).first()).toBeVisible()
 
-  // 切り替えの確かめで、入力（引用）を捨てて移る
-  await openExam(page, p1dash)
+  // 切り替えの確かめ（診察画面を離れる［受付一覧］を押した時点で出る）で、入力（引用）を捨てて移ってから、P1' を開く
+  await nav(page).getByRole('button', { name: '受付一覧' }).click()
   await page.getByRole('button', { name: '入力を捨てて移る' }).click()
+  await openFromList(page, p1dash)
   await expectExamOf(page, p1dash)
   await page.unroute('**/api/records/*/draft')
   const sent: { url: string; body: string }[] = []

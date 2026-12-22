@@ -28,10 +28,11 @@ export const K_TARGETS: readonly KTarget[] = [
   { id: 'K-15', operations: 1, screenChanges: 1 },
 ]
 
-/** case01.e2e.ts の場面（id の頭の番号）と K の対応。対応する K がない場面は載せない。 */
+/** case01.e2e.ts の場面（id の最初の空白までの名前。「5の引用 …」なら「5の引用」）と K の対応。対応する K がない場面は載せない。 */
 const SCENE_TO_K: Readonly<Record<string, { k: string; note?: string }>> = {
   '1': { k: 'K-01' },
   '4': { k: 'K-02', note: '場面は患者を探す手順を含むため、目標より多くなる' },
+  '5の引用': { k: 'K-04' },
   '7': { k: 'K-06', note: '今は記録だけの確定（処方・指示は含まない）' },
   '9': { k: 'K-08' },
 }
@@ -40,8 +41,7 @@ export type SceneTarget = KTarget & { readonly sceneNote?: string }
 
 /** 場面の id（「1 受付」など）に対応する K と目標。なければ null。 */
 export function targetForScene(sceneId: string): SceneTarget | null {
-  const m = /^(\d+)(?:\s|$)/.exec(sceneId)
-  const hit = m === null ? undefined : SCENE_TO_K[m[1]]
+  const hit = SCENE_TO_K[sceneId.split(' ')[0]]
   if (hit === undefined) return null
   const t = K_TARGETS.find((k) => k.id === hit.k)
   return t === undefined ? null : { ...t, sceneNote: hit.note }
