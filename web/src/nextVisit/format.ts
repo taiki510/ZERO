@@ -129,6 +129,22 @@ export function withdrawnText(prior: PriorGuide, baseDate: string): string {
   return head
 }
 
+// ---- 先に変わっていた（409 next-visit-guide-changed。14.2） ----
+
+/** 誰が先に変えたか。自分が別のタブなどで先に変えたときは「ほかの職員」と出さない（UI-6-7）。 */
+export function changedWho({ guide, recordedByMe }: EncounterGuide): string {
+  return guide !== null && recordedByMe ? `この目安は、あなたが先に変えています（${formatTime(guide.recordedAt)}）。` : 'ほかの職員がこの目安を変えました。'
+}
+
+/** 誰が先に変えたかと、今の目安。メモは中身を出さず、あることだけを出す（置き換えると今の版から消えるため）。 */
+export function changedText(data: EncounterGuide): string {
+  const { guide, recordedByMe } = data
+  if (guide === null) return `${changedWho(data)}今の目安：なし。`
+  const now = guide.kind === 'set' ? guideText(guide) : 'なし（取り除かれています）'
+  const notes = [recordedByMe ? '' : `${formatTime(guide.recordedAt)} ${staffName(guide.recordedBy)}`, guide.kind === 'set' && guide.memo !== null ? 'メモあり' : ''].filter((t) => t !== '')
+  return `${changedWho(data)}今の目安：${now}${notes.length === 0 ? '' : `（${notes.join('、')}）`}。`
+}
+
 // ---- 状態（タブの名前・確定の帯。14.2・14.3） ----
 
 /** 面の状態を、タブの名前と確定の帯に出す文にしたもの。 */
@@ -137,9 +153,14 @@ export type GuidePaneSummary = { readonly tab: string; readonly band: string; re
 export const loadingSummary: GuidePaneSummary = { tab: '', band: '次回の目安：読み込んでいます…', editing: false }
 export const failedSummary: GuidePaneSummary = { tab: '（読み込めませんでした）', band: '次回の目安：読み込めません', editing: false }
 
-export function paneSummary(data: EncounterGuide, editing: boolean): GuidePaneSummary {
+export function paneSummary(data: EncounterGuide, editing: boolean, cancelled: boolean): GuidePaneSummary {
   if (editing) return { tab: '（入力中）', band: '次回の目安：入力中（保存していない）', editing: true }
   const { guide, priorGuide: prior, baseDate } = data
+  // 取り消した受付の目安は判定に使わず、「出さない」も前の目安を打ち消さない（6.7 の1。面の文と同じ向きにする）
+  if (cancelled && (guide?.kind === 'set' || guide?.removalCause === 'withdrawn')) {
+    const state = guide.kind === 'set' ? '保存済み' : '出さない'
+    return { tab: `（${state}）`, band: `次回の目安：${state}（受付を取り消したため、判定に使いません）`, editing: false }
+  }
   if (guide?.kind === 'set') {
     const interval = intervalText(guide)
     return { tab: '（保存済み）', band: `次回の目安：保存済み（${interval === '' ? '' : `${interval} `}${formatDate(guide.targetDate)}）`, editing: false }

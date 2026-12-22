@@ -169,7 +169,8 @@
 .marks {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--zero-space-1);
+  /* 段の間は刻みの半分（印が2段の行ばかりの日に、1366×768 で8行、1366×660 で6行を見せる。V-05） */
+  gap: var(--zero-space-half) var(--zero-space-1);
   width: calc(var(--zero-font-size-sub) * 22.5);
 }
 
@@ -314,17 +315,29 @@
 }
 
 /*
- * 高さの低い画面（1366×660 など）：帯に次回の目安の行（.bandNext。#539）を足した分を、見出しの行と帯の余白を刻みの半分にして一覧へ戻す
- * （診察の後の行がすべて2段になる日にも、一覧の行を6行見せる。V-05）。
+ * 高さの低い画面（1366×768・1366×660）：帯に次回の目安の行（.bandNext。#539）を足した分を、見出しの行・絞り込みの行・帯の余白を刻みの半分に
+ * して一覧へ戻す。診察の後の行がすべて、次回の目安・本日の検査あり・資格確認の印で2段になる日（糖尿病の外来のふつうの日）にも、
+ * 1366×768 で8行、1366×660 で6行見せるため（V-05。PR #999 の画面の確認の必須 M4）。
  */
-@media (max-height: 700px) {
+@media (max-height: 800px) {
   .head {
     gap: var(--zero-space-half);
+    padding-block: var(--zero-space-half);
+  }
+
+  .filters {
     padding-block: var(--zero-space-half);
   }
 
   .band {
     gap: var(--zero-space-half);
     padding-block: var(--zero-space-half);
+  }
+}
+
+/* 1366×660 では、さらに絞り込みの欄を小さい操作の高さ（28px。状態のボタンと同じ）にする */
+@media (max-height: 700px) {
+  .select {
+    min-height: var(--zero-control-height-small);
   }
 }

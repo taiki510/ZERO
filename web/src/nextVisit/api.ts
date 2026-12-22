@@ -115,6 +115,8 @@ export type EncounterGuide = {
   readonly baseDate: string
   /** 今の版（まだ記録したことがなければ null）。 */
   readonly guide: GuideVersion | null
+  /** 今の版を記録したのが、読んだ本人か（表示名の比べで決めない。同姓同名があるため）。 */
+  readonly recordedByMe: boolean
   readonly nextVisitLabCount: number
   readonly priorGuide: PriorGuide
   /** この受付より後の受診で決まった目安があるときの、その受診の日。 */
@@ -128,6 +130,7 @@ export function fetchGuide(encounterId: string, patientId: PatientId): Promise<A
       encounterId: str(r.encounterId, '受付ID'),
       baseDate: str(r.baseDate, '診療日'),
       guide: r.guide === null ? null : version(r.guide),
+      recordedByMe: r.guideRecordedByMe === true,
       nextVisitLabCount: int(r.nextVisitLabCount, '次回の検査の数'),
       priorGuide: priorGuide(r.priorGuide),
       laterGuideBaseDate: strOrNull(r.laterGuideBaseDate, '後の受診の日'),

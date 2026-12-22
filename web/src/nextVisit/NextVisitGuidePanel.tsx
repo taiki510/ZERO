@@ -4,7 +4,7 @@
 // 目安の既定・候補を出さない（決め方も初めは選ばない。4.4、ADR-0007）。下書きを持たないので、保存していない入力は残らない（3.2）。
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { UnauthorizedError } from '../auth/session'
-import { ForbiddenError, staffName, type PatientDetail } from '../patients/api'
+import { ForbiddenError, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { fetchEncounter, type EncounterStatus } from '../reception/api'
 import { formatServiceDate } from '../reception/format'
@@ -13,6 +13,8 @@ import { fetchGuide, putGuide, removeGuide, type EncounterGuide, type NextAppoin
 import {
   basisLabels,
   basisOrder,
+  changedText,
+  changedWho,
   emptyForm,
   failedSummary,
   formOf,
@@ -83,10 +85,16 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
   const firstRadioRef = useRef<HTMLInputElement>(null)
   const formRef = useRef<HTMLDivElement>(null)
   const pairRef = useRef<HTMLTableElement>(null)
-  /** 押したボタンが消える操作の後のフォーカスの行き先（UI-7-6）。求めは当てたら空に戻す。 */
-  const focusTo = useRef<'heading' | 'form' | null>(null)
+  const alertRef = useRef<HTMLDivElement>(null)
+  const actionsRef = useRef<HTMLDivElement>(null)
+  const saveRowRef = useRef<HTMLDivElement>(null)
+  /**
+   * 押したボタンが消える・押せなくなる操作の後のフォーカスの行き先（UI-7-6）。求めは当てたら空に戻す。
+   * alert：失敗の知らせ。invalid：最初の誤りの欄（UI-6-5）。どちらも、入力の欄があれば、知らせから保存のボタンまでを面の区画の中に出す。
+   */
+  const focusTo = useRef<'heading' | 'form' | 'alert' | 'invalid' | null>(null)
   const [focusRequest, setFocusRequest] = useState(0)
-  const moveFocus = (to: 'heading' | 'form') => {
+  const moveFocus = (to: 'heading' | 'form' | 'alert' | 'invalid') => {
     focusTo.current = to
     setFocusRequest((n) => n + 1)
   }
@@ -95,22 +103,35 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
     focusTo.current = null
     if (to === 'heading') headingRef.current?.focus()
     if (to === 'form') firstRadioRef.current?.focus()
+    if (to === 'alert') {
+      alertRef.current?.focus({ preventScroll: true })
+      alertRef.current?.scrollIntoView?.({ block: 'nearest' })
+    }
+    if (to === 'invalid') (formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]') ?? firstRadioRef.current)?.focus()
+    // 最後に保存のボタンの行を出す（知らせ・誤りの欄はその上に続けて見える）
+    if (to === 'alert' || to === 'invalid') saveRowRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [focusRequest])
 
   // 決め方を選んだら、数・メモ・保存までの欄を面の区画の中に出す（高さの低い画面で、保存のボタンが区画の下に隠れたままにしない。14.9）
   useEffect(() => {
     if (form.basis !== null) formRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [form.basis])
-  // 保存した後は、知らせと一緒に、目安と次の予約の表を区画の中に出す（予約とのずれに気づけるように並べて見せる。14.2）
+  // 保存した後は、知らせと一緒に、目安と次の予約の表を区画の中に出す（予約とのずれに気づけるように並べて見せる。14.2）。
+  // 取り除いた後は表がないので、効き方の文と［目安を記録する］を出す
   useEffect(() => {
-    if (message?.kind === 'done') pairRef.current?.scrollIntoView?.({ block: 'nearest' })
+    if (message?.kind === 'done') (pairRef.current ?? actionsRef.current)?.scrollIntoView?.({ block: 'nearest' })
   }, [message])
 
   const cancelled = encounterStatus === 'cancelled'
   const dirty: GuideDirty = phase.kind === 'unknown' ? 'unknown' : !sameForm(form, base) ? 'input' : false
+  // 欄を開いているだけ（値を変えていない）のときも、読み直しを当てない。今の版の番号だけが新しくなると、開いたときの値での保存が
+  // 6.2 の5 の照らしを通り、ほかの医師の変更を知らせずに置き換える（PR #999 の必須。HZ-580）。古い番号のまま送れば 409 で知らせる。
+  const busy = open || dirty !== false || phase.kind !== 'idle' || removing !== null
   const busyRef = useRef(false)
+  /** 欄や窓を開いていて当てなかった読み直しがある。閉じたら読み直す。 */
+  const rereadLater = useRef(false)
   useLayoutEffect(() => {
-    busyRef.current = dirty !== false || phase.kind !== 'idle' || removing !== null
+    busyRef.current = busy
   })
 
   const passToShell = useCallback(
@@ -129,26 +150,33 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
   )
 
   /**
-   * 目安を読む。force でない読み直し（面に戻ったとき）の応答は、その間に入力や送信が始まっていたら捨てる：
-   * 今の版の番号だけが新しくなると、ほかの医師の変更を知らせずに置き換えてしまう（6.2 の5）。
+   * 目安を読み、当てた値を返す。force でない読み直しの応答は、その間に欄や窓を開いた・送信が始まったら捨て、閉じた後に読み直す（busy の注）。
+   * force は、最初の読み・［読み直す］と、変わったことを知らせるための読み直し（409 の後）だけに使う。
    */
   const load = useCallback(
-    async (force: boolean): Promise<void> => {
+    async (force: boolean): Promise<EncounterGuide | null> => {
       const mine = ++readRound.current
-      const current = () => alive.current && mine === readRound.current && (force || !busyRef.current)
+      const usable = () => {
+        if (!alive.current || mine !== readRound.current) return false
+        if (force || !busyRef.current) return true
+        rereadLater.current = true
+        return false
+      }
       try {
         const result = await fetchGuide(encounterId, patient.patientId)
-        if (!current()) return
+        if (!usable()) return null
         if (!result.ok || result.value.encounterId !== encounterId) {
           setFailed(true)
-          return
+          return null
         }
         setData(result.value)
         setFailed(false)
+        return result.value
       } catch (e) {
-        if (!current()) return
+        if (!usable()) return null
         passToShell(e)
         setFailed(true)
+        return null
       }
     },
     [encounterId, patient.patientId, passToShell],
@@ -180,12 +208,22 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
       void load(true)
       return
     }
-    if (busyRef.current) return
+    if (busyRef.current) {
+      rereadLater.current = true
+      return
+    }
     void load(false)
     void loadAppointment()
   }, [load, loadAppointment, reloadToken])
+  // 欄や窓を閉じたら、開いているあいだに当てなかった読み直しをする（古い目安を見せたままにしない）
+  useEffect(() => {
+    if (busy || !rereadLater.current) return
+    rereadLater.current = false
+    void load(false)
+    void loadAppointment()
+  }, [busy, load, loadAppointment])
 
-  const summary = failed ? failedSummary : data === null ? loadingSummary : paneSummary(data, dirty !== false)
+  const summary = failed ? failedSummary : data === null ? loadingSummary : paneSummary(data, dirty !== false, cancelled)
   const { tab, band, editing } = summary
   useEffect(() => {
     onSummary({ tab, band, editing })
@@ -207,17 +245,31 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
     setConflict(false)
   }
 
-  /** 書き込みが通った後：入力を閉じ、今の版を当てる。送り直しで古い版が返ったときのために、読み直しもする。 */
+  /**
+   * 書き込みが通った後：入力を閉じ、今の版を当てる。書き込みの前に頼んだ読み直しが後から届いても、古い値に戻さない（回を進める）。
+   * 送り直しで古い版が返ったとき（その後に変えられている）は、欄や窓が閉じた後に読み直す。
+   */
   const applyWritten = (written: Written) => {
+    readRound.current += 1
+    rereadLater.current = !written.isCurrent
     closeForm()
     setPhase(idle)
-    setData((prev) => (prev === null ? prev : { ...prev, guide: written.version }))
-    if (!written.isCurrent) void load(true)
+    setData((prev) => (prev === null ? prev : { ...prev, guide: written.version, recordedByMe: true }))
   }
 
   const send = async (body: RecordGuideBody) => {
+    const fail = (text: string) => {
+      setMessage({ kind: 'error', text })
+      moveFocus('alert')
+    }
+    // 応答が届かない・読めない：保存できたかどうか分からない。同じ requestId で確かめる
+    const unknown = () => {
+      setPhase({ kind: 'unknown', body })
+      moveFocus('alert')
+    }
     setPhase({ kind: 'sending' })
     setMessage(null)
+    setConflict(false)
     try {
       const result = await putGuide(encounterId, body)
       if (!alive.current) return
@@ -230,44 +282,51 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
       }
       const p = result.problem
       if (p.status >= 500) {
-        setPhase({ kind: 'unknown', body })
+        unknown()
+        return
+      }
+      if (p.type === 'next-visit-guide-changed') {
+        // 今の目安を読み終えてから知らせる（知らせに古い目安を出さない）。読み終えるまで次の保存を送らせない
+        await load(true)
+        if (!alive.current) return
+        setPhase(idle)
+        setConflict(true)
+        moveFocus('alert')
         return
       }
       setPhase(idle)
-      if (p.type === 'next-visit-guide-changed') {
-        setConflict(true)
-        await load(true)
-        return
-      }
       if (p.type === 'next-visit-guide-context-mismatch') {
         setMismatch(true)
-        setMessage({ kind: 'error', text: '開いている患者と受付の患者が違うため、保存していません。患者を開き直してください。' })
+        fail('開いている患者と受付の患者が違うため、保存していません。患者を開き直してください。')
         return
       }
       if (p.type === 'encounter-cancelled') {
-        setMessage({ kind: 'error', text: 'この受付は取り消されています。目安は保存していません。' })
+        fail('この受付は取り消されています。目安は保存していません。')
         return
       }
       if (p.type === 'next-visit-guide-not-after-visit') {
         setErrors({ value: `受付の日（${formatDate(data?.baseDate ?? '')}）より後の日にしてください` })
+        moveFocus('invalid')
         return
       }
       if (p.type === 'next-visit-guide-invalid') {
         const value = p.errors.targetDate ?? p.errors.intervalCount
         setErrors({ basis: p.errors.basis, value, memo: p.errors.memo })
-        if (p.errors.basis !== undefined || value !== undefined || p.errors.memo !== undefined) return
+        if (p.errors.basis !== undefined || value !== undefined || p.errors.memo !== undefined) {
+          moveFocus('invalid')
+          return
+        }
       }
-      setMessage({ kind: 'error', text: '保存していません。画面を開き直して、もう一度入れてください。' })
+      fail('保存していません。画面を開き直して、もう一度入れてください。')
     } catch (e) {
       if (!alive.current) return
       const text = passToShell(e)
       if (text === null) {
-        // 応答が届かない・読めない：保存できたかどうか分からない。同じ requestId で確かめる
-        setPhase({ kind: 'unknown', body })
+        unknown()
         return
       }
       setPhase(idle)
-      if (text !== '') setMessage({ kind: 'error', text })
+      if (text !== '') fail(text)
     }
   }
 
@@ -276,6 +335,7 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
     const read = readForm(form, data.baseDate)
     if (!read.ok) {
       setErrors(read.errors)
+      moveFocus('invalid')
       return
     }
     setErrors({})
@@ -323,18 +383,19 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
         return
       }
       if (p.type === 'next-visit-guide-changed' || p.type === 'next-visit-guide-not-set') {
-        // 窓に出した目安は古い。窓を閉じ、読み直した今の目安を見てから選び直させる
+        // 窓に出した目安は古い。今の目安を読み直してから窓を閉じ、見てから選び直させる
+        const now = await load(true)
+        if (!alive.current) return
         setRemoving(null)
-        setMessage({ kind: 'error', text: '取り除いていません。ほかの職員がこの目安を変えました。今の目安を確かめてください。' })
-        moveFocus('heading')
-        await load(true)
+        setMessage({ kind: 'error', text: `取り除いていません。${now === null ? 'この目安は先に変えられています。' : changedWho(now)}今の目安を確かめてください。` })
+        moveFocus('alert')
         return
       }
       if (p.type === 'next-visit-guide-context-mismatch') {
         setRemoving(null)
         setMismatch(true)
         setMessage({ kind: 'error', text: '開いている患者と受付の患者が違うため、取り除いていません。患者を開き直してください。' })
-        moveFocus('heading')
+        moveFocus('alert')
         return
       }
       back(p.type === 'encounter-cancelled' ? 'この受付は取り消されています。取り除いていません。' : (p.errors.reason ?? '取り除いていません。画面を開き直して、もう一度試してください。'))
@@ -386,6 +447,20 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
   const locked = phase.kind !== 'idle' || mismatch
   const read = readForm(form, baseDate)
   const effect = saved === null && !withdrawn ? priorEffectText(prior, baseDate, dirty !== false ? 'editing' : 'unrecorded') : dirty !== false ? priorEffectText(prior, baseDate, 'editing') : null
+  // 失敗の知らせ：押したボタンと一緒に見えるように、欄があるときは欄の枠の先頭に置く（UI-6-2・UI-7-6。14.2）
+  const alert =
+    phase.kind === 'unknown' ? (
+      <Notice kind="warning">保存できたかどうか確かめられませんでした。［保存されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には保存されません）。</Notice>
+    ) : conflict ? (
+      <Notice kind="error">保存できませんでした。{changedText(data)}入れた値は残してあります。置き換えるときは、もう一度［目安を保存する］を押してください。</Notice>
+    ) : message?.kind === 'error' ? (
+      <Notice kind="error">{message.text}</Notice>
+    ) : null
+  const alertBox = alert !== null && (
+    <div ref={alertRef} tabIndex={-1} className={styles.alert}>
+      {alert}
+    </div>
+  )
   const stateLabel = dirty !== false ? '入力中（保存していない）' : saved !== null ? '保存済み' : withdrawn ? '出さない' : '未記録'
 
   return (
@@ -404,12 +479,8 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
             {effect !== null && <p className={`${styles.line} ${styles.note}`}>{effect}</p>}
           </div>
         )}
-        {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
-        {conflict && (
-          <Notice kind="error">
-            保存できませんでした。ほかの職員がこの目安を変えました。今の目安：{guide === null ? 'なし' : `${saved !== null ? guideText(saved) : 'なし（取り除かれています）'}（${formatTime(guide.recordedAt)} ${staffName(guide.recordedBy)}）`}。入れた値は残してあります。置き換えるときは、もう一度［目安を保存する］を押してください。
-          </Notice>
-        )}
+        {message?.kind === 'done' && <Notice kind="done">{message.text}</Notice>}
+        {!showForm && alertBox}
         {withdrawn && !showForm && !cancelled && <p className={styles.line}>{withdrawnText(prior, baseDate)}</p>}
 
         {saved !== null && !showForm && (
@@ -429,7 +500,8 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
         )}
 
         {showForm && (
-          <div ref={formRef} className={dirty !== false ? `${styles.form} ${styles.editing}` : styles.form}>
+          <div ref={formRef} className={[styles.form, dirty !== false ? styles.editing : '', alert !== null ? styles.withAlert : ''].filter((c) => c !== '').join(' ')}>
+            {alertBox}
             <div className={styles.fields}>
               <fieldset className={styles.basis} disabled={locked}>
                 <legend>決め方*</legend>
@@ -472,7 +544,7 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
               )}
             </div>
             {/* メモの欄と保存を1行に並べる（14.9。1366×660 でも、決め方・数・メモ・保存が面の中に一緒に見える） */}
-            <div className={styles.fields}>
+            <div ref={saveRowRef} className={styles.fields}>
               <div className={styles.memoField}>
                 <TextField label="メモ" hint={`${memoMaxLength}文字まで`} maxLength={memoMaxLength} autoComplete="off" value={form.memo} error={errors.memo} disabled={locked} onChange={(e) => change({ memo: e.target.value })} onKeyDown={onEnter} />
               </div>
@@ -497,11 +569,10 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
                 </Button>
               )}
             </div>
-            {phase.kind === 'unknown' && <Notice kind="warning">保存できたかどうか確かめられませんでした。［保存されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には保存されません）。</Notice>}
           </div>
         )}
 
-        <div className={styles.actions}>
+        <div ref={actionsRef} className={styles.actions}>
           {!cancelled && saved !== null && !showForm && (
             <>
               <Button
@@ -551,8 +622,8 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
             baseDate={baseDate}
             onChange={(patch) => setRemoving((r) => (r === null ? r : { ...r, ...patch, error: null }))}
             onCancel={() => {
-              // 結果が分からないまま閉じたら、今の目安を読み直して見せる
-              if (removing.phase === 'unknown') void load(true)
+              // 結果が分からないまま閉じたら、今の目安を読み直して見せる（窓が閉じた後に読む。その間に欄を開いたら当てない）
+              if (removing.phase === 'unknown') rereadLater.current = true
               setRemoving(null)
             }}
             onSend={() => {

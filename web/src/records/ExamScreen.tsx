@@ -1613,7 +1613,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       </footer>
 
       {confirm !== null && (
-        <Dialog title={confirm.versionNumber > 1 ? '訂正を確定する' : '記録を確定する'} onCancel={confirm.phase === 'sending' ? undefined : () => setConfirm(null)}>
+        <Dialog title={confirm.versionNumber > 1 ? '訂正を確定する' : '記録を確定する'} onCancel={confirm.phase === 'sending' ? undefined : () => setConfirm(null)} fit>
           <p>
             患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
           </p>

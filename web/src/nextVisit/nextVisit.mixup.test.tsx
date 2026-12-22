@@ -4,7 +4,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
-import { acceptedAt, clerk, doctor, encounterDetail, encounterRow, fakeApi, guideRead, haruko, haruko2, json, physician, prior, removedVersion, serviceDate, setVersion, type Call } from './testkit'
+import { acceptedAt, clerk, doctor, encounterDetail, encounterRow, fakeApi, guideRead, haruko, haruko2, json, otherDoctor, physician, prior, removedVersion, serviceDate, setVersion, type Call } from './testkit'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 30000 })
@@ -332,5 +332,117 @@ describe('HZ-550 目安から予約を作る段：遅れて届いた応答・受
     } catch (e) {
       throw new Error(`種 ${seed}、操作の列：${steps.join(' → ')}`, { cause: e })
     }
+  })
+})
+
+/** 版の番号を照らす偽のサーバー（6.2 の5）。ほかの医師の変更は other で起こす。 */
+function versioned(first: Record<string, unknown>) {
+  let current = first
+  const calls = server({
+    guide: (id) => json(guideRead(id, { guide: current })),
+    write: (call) => {
+      const now = current.versionNumber as number
+      if (call.body!.expectedVersionNumber !== now) return json({ type: 'urn:zero:problem:next-visit-guide-changed', title: 'x', status: 409, currentVersionNumber: now }, 409)
+      current = setVersion({ versionNumber: now + 1, intervalCount: call.body!.intervalCount, memo: call.body!.memo ?? null })
+      return json({ guideId: 'g-1', currentVersionNumber: now + 1, version: current, changed: true })
+    },
+  })
+  return { calls, current: () => current, other: () => (current = setVersion({ versionNumber: (current.versionNumber as number) + 1, intervalCount: 1, targetDate: '2026-12-19', memo: '架空 三郎のメモ', recordedBy: otherDoctor })) }
+}
+
+describe('HZ-580 ほかの医師の変更を、知らせずに置き換えない（14.2 の「同時に別の医師が変えた」）', () => {
+  it.each([
+    ['目安を変える', setVersion()],
+    ['目安を記録する', removedVersion('withdrawn')],
+  ])('［%s］で欄を開き、値を変えずにタブを移っている間に別の医師が変えたら、保存は置き換えずに変わったことを知らせる', async (button, first) => {
+    const s = versioned(first)
+    start(physician)
+    await openGuide('e-1')
+    fireEvent.click(await within(pane()).findByRole('button', { name: button }))
+    fireEvent.click(screen.getByRole('tab', { name: /^処方/ }))
+    s.other()
+    fireEvent.click(await guideTab())
+    await settle()
+    fireEvent.click(within(pane()).getByRole('radio', { name: '何週間後' }))
+    fireEvent.change(within(pane()).getByLabelText('週の数*'), { target: { value: '4' } })
+    fireEvent.change(within(pane()).getByLabelText('メモ'), { target: { value: '一郎のメモ' } })
+    fireEvent.click(within(pane()).getByRole('button', { name: '目安を保存する' }))
+    await settle()
+    expect(s.current()).toMatchObject({ intervalCount: 1, memo: '架空 三郎のメモ' })
+    await waitFor(() => expect(pane().textContent).toContain('ほかの職員がこの目安を変えました。今の目安：1週後 → 2026/12/19（土）'))
+  })
+
+  it('保存の前に頼んだ読み直しが、保存の後に届いても、保存した目安を古い値に戻さない（面・帯）', async () => {
+    const slow = later()
+    let reads = 0
+    server({
+      guide: (id) => (++reads === 2 ? slow.promise : json(guideRead(id, { guide: setVersion() }))),
+      write: () => json({ guideId: 'g-1', currentVersionNumber: 2, version: setVersion({ versionNumber: 2, intervalCount: 8, targetDate: '2027-02-06' }), changed: true }),
+    })
+    start(physician)
+    await openGuide('e-1')
+    if (reads < 2) {
+      fireEvent.click(screen.getByRole('tab', { name: /^処方/ }))
+      fireEvent.click(await guideTab())
+    }
+    fireEvent.click(await within(pane()).findByRole('button', { name: '目安を変える' }))
+    fireEvent.change(within(pane()).getByLabelText('週の数*'), { target: { value: '8' } })
+    fireEvent.click(within(pane()).getByRole('button', { name: '目安を保存する' }))
+    await within(pane()).findByText(/次回の目安を保存しました/)
+    await slow.release(json(guideRead('e-1', { guide: setVersion() })))
+    await settle()
+    expect(pane().textContent).toContain('8週後 → 2027/02/06（土）')
+    expect(footer().textContent).toContain('次回の目安：保存済み（8週後 2027/02/06）')
+  })
+
+  // ここから下は、開発担当が PR #999 の指摘の直しで足した
+  it('欄を開いているあいだに当てなかった読み直しは、［入力をやめる］で閉じた後に行い、別の医師の目安を面と帯に出す', async () => {
+    const s = versioned(setVersion())
+    start(physician)
+    await openGuide('e-1')
+    fireEvent.click(await within(pane()).findByRole('button', { name: '目安を変える' }))
+    fireEvent.click(screen.getByRole('tab', { name: /^処方/ }))
+    s.other()
+    fireEvent.click(await guideTab())
+    await settle()
+    // 開いているあいだは、欄も帯も開いたときの目安のまま（番号だけが新しくならない）
+    expect(footer().textContent).toContain('次回の目安：保存済み（4週後 2027/01/09）')
+    fireEvent.click(within(pane()).getByRole('button', { name: '入力をやめる' }))
+    await within(pane()).findByText('1週後 → 2026/12/19（土）')
+    expect(footer().textContent).toContain('次回の目安：保存済み（1週後 2026/12/19）')
+  })
+
+  it('確かめ直しで自分の古い版が返り、読み直しが届く前に［目安を変える］を押して保存しても、別の医師の新しい版を置き換えない', async () => {
+    const slow = later()
+    let writes = 0
+    let reads = 0
+    const calls = server({
+      guide: (id) => {
+        reads += 1
+        if (writes === 0) return json(guideRead(id))
+        return writes === 2 ? slow.promise : json(guideRead(id, { guide: setVersion({ versionNumber: 3, intervalCount: 1, targetDate: '2026-12-19', recordedBy: otherDoctor }) }))
+      },
+      write: () => {
+        writes += 1
+        if (writes === 1) throw new TypeError('network')
+        if (writes === 2) return json({ guideId: 'g-1', currentVersionNumber: 3, version: setVersion(), changed: false })
+        return json({ type: 'urn:zero:problem:next-visit-guide-changed', title: 'x', status: 409, currentVersionNumber: 3 }, 409)
+      },
+    })
+    start(physician)
+    await openGuide('e-1')
+    fireEvent.click(await within(pane()).findByRole('radio', { name: '何週間後' }))
+    fireEvent.change(within(pane()).getByLabelText('週の数*'), { target: { value: '4' } })
+    fireEvent.click(within(pane()).getByRole('button', { name: '目安を保存する' }))
+    const before = reads
+    fireEvent.click(await within(pane()).findByRole('button', { name: '保存されたか確かめる' }))
+    fireEvent.click(await within(pane()).findByRole('button', { name: '目安を変える' }))
+    await waitFor(() => expect(reads).toBeGreaterThan(before))
+    fireEvent.change(within(pane()).getByLabelText('週の数*'), { target: { value: '6' } })
+    await slow.release(json(guideRead('e-1', { guide: setVersion({ versionNumber: 3, intervalCount: 1, targetDate: '2026-12-19', recordedBy: otherDoctor }) })))
+    await settle()
+    fireEvent.click(within(pane()).getByRole('button', { name: '目安を保存する' }))
+    await waitFor(() => expect(pane().textContent).toContain('ほかの職員がこの目安を変えました。今の目安：1週後 → 2026/12/19（土）'))
+    expect(calls.filter((c) => c.method === 'PUT').at(-1)!.body).toMatchObject({ expectedVersionNumber: 1, intervalCount: 6 })
   })
 })

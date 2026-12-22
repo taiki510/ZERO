@@ -3,10 +3,11 @@
 //   - 医師が目安を保存 → 医事職員が受付一覧から、目安の日を入れ直さずに予約を取る（場面6・11、K-09 の手数）
 //   - 予約を取り消した患者が「次回の目安・予約なし」の一覧に戻り、一覧から取り直すと消える（同じ読みの2人で、もう1人は残る。HZ-010・HZ-551・HZ-554）
 //   - もとの受付の患者が違う予約は、サーバーが断り、何も作られない（HZ-550）
-//   - 目安の面の保存までが、1366×660 で面の区画をスクロールせずに見える（14.9）
+//   - 目安の面の保存までが、1366×660 で面の区画をスクロールせずに見える（14.9）。保存できなかった知らせも、次に押すボタンと一緒に見える（HZ-580）
+//   - 次回の目安の行を足した記録の確定の窓で、［やめる］［確定する］が見える（V-07）
 // 予約はすべて先の日に置く（case01.e2e.ts は本日の予約が0件であることを前提にする）。架空の患者だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e next-visit
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { snap } from './support/album.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
@@ -269,6 +270,125 @@ test('14.9・HZ-553：見出しの行が折れ、前の目安（2行）もある
     ['次の予約の行', pane.getByRole('row', { name: /^次の予約/ })],
   ] as const) {
     await expect(part, `保存の後、${what}が面の区画の中に全部見えない`).toBeInViewport({ ratio: 0.99 })
+  }
+})
+
+/** 要素の全体が、見えている区画（面のスクロールの区画を含む）の中にあり、フォーカスが body に落ちていない。 */
+async function expectSeen(page: Page, when: string, parts: readonly (readonly [string, Locator])[]): Promise<void> {
+  for (const [what, part] of parts) await expect(part, `${when}、${what}が全部見えない`).toBeInViewport({ ratio: 0.99 })
+  expect(await page.evaluate(() => document.activeElement === null || document.activeElement === document.body), `${when}、フォーカスが body に落ちている`).toBe(false)
+}
+
+for (const height of [768, 660]) {
+  test(`UI-6-2・UI-7-6・HZ-580：1366×${height} で、目安の保存の結果が分からないとき・ほかの職員が先に変えていたとき・値が範囲の外のときに、知らせの全体と次に押すボタンが、面の区画を手で送らずに一緒に見え、フォーカスが失われない。取り除いた後は、効き方の文と［目安を記録する］が見える`, async ({ page }) => {
+    await startSameDay(page, 150_000)
+    await page.setViewportSize({ width: 1366, height })
+    await loginByScreen(page, 'dev-clerk')
+    const visit = await prepareVisit(page, '架空 失子', '1956-06-06', uniqueKana())
+    await logout(page)
+    await loginByScreen(page, 'dev-doctor')
+    await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/start-examination`, { patientId: visit.patientId })
+    // 前の目安がある日（2行。前の日の受付は API で作れない）。先に変えた職員は、いちばん長くなる別の職員・メモありの形にする
+    let other = true
+    await page.route('**/next-visit-guide?*', async (route) => {
+      const response = await route.fetch()
+      const body = (await response.json()) as Json
+      const baseDate = daysLater(String(body.baseDate), -28)
+      const doctorB = { staffId: crypto.randomUUID(), displayName: '架空 医師B' }
+      const priorGuide = { kind: 'set', encounterId: crypto.randomUUID(), baseDate, acceptedAt: `${baseDate}T00:10:00Z`, departmentName: '糖尿病内科', recordedBy: doctorB, basis: 'weeks', intervalCount: 5, targetDate: daysLater(baseDate, 35), hasMemo: false }
+      const guide = body.guide as Json | null
+      await route.fulfill({ response, json: { ...body, priorGuide, ...(guide !== null && other ? { guide: { ...guide, recordedBy: doctorB }, guideRecordedByMe: false } : {}) } })
+    })
+    await nav(page).getByRole('button', { name: '受付一覧' }).click()
+    await rowOf(page, visit).click()
+    await rowOf(page, visit).press('Enter')
+    await page.getByRole('tab', { name: '次回の目安（未記録）' }).click()
+    const pane = guidePane(page)
+    const save = pane.getByRole('button', { name: '目安を保存する' })
+
+    // 値が範囲の外：最初の誤りの欄に移り、誤りの文と保存のボタンが見える（UI-6-5）
+    await pane.getByRole('radio', { name: '何週間後' }).click()
+    await pane.getByLabel('週の数*').fill('105')
+    await save.click()
+    await expect(pane.getByLabel('週の数*')).toBeFocused()
+    await expectSeen(page, '範囲の外の値で保存した後', [['誤りの文', pane.getByText('1〜104 の数字を入れてください')], ['数', pane.getByLabel('週の数*')], ['保存', save]])
+
+    // 応答が届かない：保存できたかどうか分からない
+    await pane.getByLabel('週の数*').fill('8')
+    await page.route('**/next-visit-guide', (route) => route.abort())
+    await save.click()
+    const unknown = pane.getByRole('status').filter({ hasText: '保存できたかどうか確かめられませんでした。' })
+    await expectSeen(page, '結果が分からないとき', [['知らせ', unknown], ['［保存されたか確かめる］', pane.getByRole('button', { name: '保存されたか確かめる' })]])
+    await snap(page, `guide-unknown-${height}`)
+
+    // 確かめ直す前に先に記録されていた：409
+    await page.unroute('**/next-visit-guide')
+    await apiOk(page, 'PUT', `/api/encounters/${visit.encounterId}/next-visit-guide`, { requestId: crypto.randomUUID(), patientId: visit.patientId, expectedVersionNumber: null, basis: 'weeks', intervalCount: 12, memo: '先のメモ' })
+    await pane.getByRole('button', { name: '保存されたか確かめる' }).click()
+    const changed = pane.getByRole('alert')
+    await expect(changed).toContainText(/ほかの職員がこの目安を変えました。今の目安：12週後 → .*（\d\d:\d\d 架空 医師B、メモあり）。/)
+    await expectSeen(page, '先に変わっていたとき', [['知らせ', changed], ['決め方', pane.getByRole('radio', { name: '何週間後' })], ['数', pane.getByLabel('週の数*')], ['保存', save]])
+    await expect(pane.getByLabel('週の数*')).toHaveValue('8')
+    await snap(page, `guide-changed-${height}`)
+
+    // 同じ利用者が先に変えたとき（別のタブなど）は、本物のサーバーの答えのまま「あなた」と出す
+    other = false
+    await apiOk(page, 'PUT', `/api/encounters/${visit.encounterId}/next-visit-guide`, { requestId: crypto.randomUUID(), patientId: visit.patientId, expectedVersionNumber: 1, basis: 'weeks', intervalCount: 10 })
+    await save.click()
+    await expect(changed).toContainText(/この目安は、あなたが先に変えています（\d\d:\d\d）。今の目安：10週後/)
+    await save.click()
+    await expect(pane.getByText(/次回の目安を保存しました（\d\d:\d\d）。/)).toBeVisible()
+
+    // 「出さない」にした後
+    await pane.getByRole('button', { name: '目安を取り除く' }).click()
+    const dialog = page.getByRole('dialog', { name: '次回の目安を取り除く' })
+    await dialog.getByRole('radio', { name: 'この受診では次回の目安を出さない' }).check()
+    await dialog.getByRole('button', { name: '次回の目安を出さない' }).click()
+    await expectSeen(page, '「出さない」にした後', [['効き方の文', pane.getByText(/^この受診では次回の目安を出さないことにしました。/)], ['［目安を記録する］', pane.getByRole('button', { name: '目安を記録する' })]])
+  })
+}
+
+test('V-07：4欄に長い下書きがあり、次回の目安の行もある記録の確定の窓で、1366×768 でも 1366×660 でも、対象の患者・次回の目安の行・［やめる］［確定する］が見え、中身の区画だけがスクロールする', async ({ page }) => {
+  await startSameDay(page, 120_000)
+  await loginByScreen(page, 'dev-clerk')
+  const visit = await prepareVisit(page, '架空 長子', '1955-05-15', uniqueKana())
+  await logout(page)
+  await loginByScreen(page, 'dev-doctor')
+  await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/start-examination`, { patientId: visit.patientId })
+  await nav(page).getByRole('button', { name: '受付一覧' }).click()
+  await rowOf(page, visit).click()
+  await rowOf(page, visit).press('Enter')
+  const long = Array.from({ length: 30 }, (_, i) => `試験の文 ${i + 1}`).join('\n')
+  for (const label of ['S（患者の訴え）', 'O（診察・検査で分かったこと）', 'A（評価）', 'P（計画）']) await page.getByLabel(label).fill(long)
+  await page.getByRole('tab', { name: '次回の目安（未記録）' }).click()
+  const pane = guidePane(page)
+  await pane.getByRole('radio', { name: '何週間後' }).click()
+  await pane.getByLabel('週の数*').fill('4')
+  for (const state of ['入力中', '保存済み'] as const) {
+    if (state === '保存済み') {
+      await pane.getByRole('button', { name: '目安を保存する' }).click()
+      await expect(pane.getByText(/次回の目安を保存しました/)).toBeVisible()
+    }
+    await page.getByRole('contentinfo').or(page.locator('footer')).getByRole('button', { name: '内容を確かめて確定する' }).first().click()
+    const dialog = page.getByRole('dialog', { name: '記録を確定する' })
+    await expect(dialog).toBeVisible()
+    for (const height of [768, 660]) {
+      await page.setViewportSize({ width: 1366, height })
+      await expectSeen(page, `1366×${height}、目安が${state}の確定の窓で`, [
+        ['対象の患者', dialog.getByText(visit.name)],
+        ['次回の目安の行', dialog.getByText(state === '入力中' ? /次回の目安を入力していますが、保存していません。/ : /^次回の目安：保存済み（4週後/)],
+        ['［やめる］', dialog.getByRole('button', { name: 'やめる' })],
+        ['［確定する］', dialog.getByRole('button', { name: '確定する' })],
+      ])
+      expect(await dialog.evaluate((d) => d.scrollHeight - d.clientHeight), '窓の全体がスクロールする').toBeLessThanOrEqual(1)
+      const body = await dialog.locator('.confirm-content').evaluate((d) => ({ inner: d.scrollHeight, seen: d.clientHeight }))
+      console.log(`計測 V-07 1366×${height}（目安が${state}）：中身の区画の見える高さ ${body.seen}px（中身 ${body.inner}px）`)
+      expect(body.inner, '中身の区画がスクロールしない').toBeGreaterThan(body.seen)
+    }
+    await snap(page, state === '入力中' ? 'finalize-editing' : 'finalize-saved')
+    await page.setViewportSize({ width: 1366, height: 768 })
+    await dialog.getByRole('button', { name: 'やめる' }).click()
+    await expect(dialog).toHaveCount(0)
   }
 })
 

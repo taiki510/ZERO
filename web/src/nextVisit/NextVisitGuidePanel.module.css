@@ -47,6 +47,13 @@
   border-radius: var(--zero-radius-control);
 }
 
+/* 失敗の知らせ（フォーカスを移す先）。欄の枠の先頭に置き、［目安を保存する］［保存されたか確かめる］と一緒に面の区画に収める（14.2） */
+.alert > div {
+  margin: 0;
+  padding-block: var(--zero-space-half);
+  line-height: var(--zero-line-height-dense);
+}
+
 /* 入力中で保存していない：破線の枠と淡い背景（ui-guidelines.md 4節の下書きと同じ形） */
 .editing {
   border: var(--zero-border-width) dashed var(--zero-color-border-strong);
@@ -168,6 +175,27 @@
 
 .pair .memo {
   overflow-wrap: anywhere;
+}
+
+/*
+ * 高さの低い画面（1366×660）では、面の区画の見える高さが約118px しかない。いちばん長い知らせ（先に変わっていたとき。3行）と、
+ * 決め方・数の行、メモと保存の行を一緒に見せるため、知らせが出ているあいだだけ、知らせの文字を14px、欄とボタンの高さを28px にする。
+ */
+@media (max-height: 700px) {
+  .withAlert {
+    gap: 0;
+  }
+
+  .withAlert > .alert > div {
+    padding-block: 0;
+    font-size: var(--zero-font-size-sub);
+  }
+
+  .withAlert .fields button,
+  .withAlert .fields input:not([type='radio']) {
+    min-height: var(--zero-control-height-small);
+    padding-block: 0;
+  }
 }
 
 /* ---------- 取り除きの窓 ---------- */

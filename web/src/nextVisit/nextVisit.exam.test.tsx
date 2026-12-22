@@ -2,7 +2,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Workspace } from '../shell/Workspace'
-import { acceptedAt, encounterDetail, encounterRow, fakeApi, guideRead, haruko, haruko2, json, nutrition, otherDoctor, physician, prior, problem, removedVersion, serviceDate, setVersion, type Call } from './testkit'
+import { acceptedAt, doctor, encounterDetail, encounterRow, fakeApi, guideRead, haruko, haruko2, json, nutrition, otherDoctor, physician, prior, problem, removedVersion, serviceDate, setVersion, type Call } from './testkit'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
@@ -132,6 +132,8 @@ describe('REQ-512 次回の目安の面（14.2）', () => {
     enterWeeks('105')
     fireEvent.click(saveButton())
     expect(within(pane()).getByText('1〜104 の数字を入れてください')).toBeTruthy()
+    // 最初の誤りの欄にフォーカスを移す（UI-6-5）
+    expect(document.activeElement).toBe(within(pane()).getByLabelText('週の数*'))
     fireEvent.click(within(pane()).getByRole('radio', { name: '何か月後' }))
     const months = within(pane()).getByLabelText('月の数*') as HTMLInputElement
     expect(months.value).toBe('')
@@ -166,12 +168,76 @@ describe('REQ-512 次回の目安の面（14.2）', () => {
     await waitFor(() => expect(alert.textContent).toContain('今の目安：6週後 → 2027/01/23（土）（10:22 架空 三郎）'))
     // 入れた値は残る。いったん別の決め方の欄に変わっていない
     expect((await within(pane()).findByLabelText('週の数*') as HTMLInputElement).value).toBe('4')
+    // フォーカスは body に落とさず、知らせに移す（UI-7-6）
+    await waitFor(() => expect(document.activeElement).toBe(alert.parentElement))
     fireEvent.click(saveButton())
     await within(pane()).findByText(/次回の目安を保存しました/)
     const sent = writes(calls)
     expect(sent.map((c) => c.body!.expectedVersionNumber)).toEqual([null, 3])
     expect(sent[0]!.body!.requestId).not.toBe(sent[1]!.body!.requestId)
   })
+
+  it.each([
+    ['ほかの職員', otherDoctor, false, 'ほかの職員がこの目安を変えました。今の目安：6週後 → 2027/01/23（土）（10:22 架空 三郎、メモあり）。'],
+    // 表示名が同じ別の職員を「あなた」と出さない
+    ['同じ表示名の別の職員', { staffId: 'd-9', displayName: physician.displayName }, false, 'ほかの職員がこの目安を変えました。今の目安：6週後 → 2027/01/23（土）（10:22 架空 一郎、メモあり）。'],
+    ['自分（別のタブなど）', doctor, true, 'この目安は、あなたが先に変えています（10:22）。今の目安：6週後 → 2027/01/23（土）（メモあり）。'],
+  ])('先に変えたのが%sのとき、保存・取り除きの知らせがそれを言い分け、メモは中身でなくあることだけを出す（UI-6-7）', async (_who, recordedBy, mine, text) => {
+    let current: unknown = setVersion()
+    let guideRecordedByMe = true
+    server({
+      guide: (id) => guideRead(id, { guide: current, guideRecordedByMe }),
+      write: () => {
+        current = setVersion({ versionNumber: 3, intervalCount: 6, targetDate: '2027-01-23', memo: '先のメモ', recordedBy, recordedAt: '2026-12-12T01:22:00Z' })
+        guideRecordedByMe = mine
+        return problem(409, 'next-visit-guide-changed', { currentVersionNumber: 3 })
+      },
+    })
+    await start()
+    fireEvent.click(await within(pane()).findByRole('button', { name: '目安を変える' }))
+    enterWeeks('4')
+    fireEvent.click(saveButton())
+    const alert = await within(pane()).findByRole('alert')
+    expect(alert.textContent).toContain(`保存できませんでした。${text}入れた値は残してあります。`)
+    expect(alert.textContent).not.toContain('先のメモ')
+    // 取り除きの窓でも同じに言い分け、フォーカスを知らせに移す
+    fireEvent.click(within(pane()).getByRole('button', { name: '入力をやめる' }))
+    fireEvent.click(within(pane()).getByRole('button', { name: '目安を取り除く' }))
+    const dialog = await screen.findByRole('dialog', { name: '次回の目安を取り除く' })
+    fireEvent.click(within(dialog).getByRole('radio', { name: /取り違え/ }))
+    fireEvent.click(within(dialog).getByRole('button', { name: '取り違えとして取り除く' }))
+    const removal = await within(pane()).findByRole('alert')
+    expect(removal.textContent).toContain(`取り除いていません。${mine ? 'この目安は、あなたが先に変えています（10:22）。' : 'ほかの職員がこの目安を変えました。'}今の目安を確かめてください。`)
+    await waitFor(() => expect(document.activeElement).toBe(removal.parentElement))
+  })
+
+  it('409 の後、今の目安を読み終えるまで、古い目安を知らせに出さず、次の保存も送らせない', async () => {
+    let release: ((r: Response) => void) | null = null
+    let changed = false
+    const calls = fakeSlowRead(() => (changed ? new Promise<Response>((resolve) => (release = resolve)) : json(guideRead('e-1', { guide: setVersion() }))), () => {
+      changed = true
+      return problem(409, 'next-visit-guide-changed', { currentVersionNumber: 3 })
+    })
+    await start()
+    fireEvent.click(await within(pane()).findByRole('button', { name: '目安を変える' }))
+    enterWeeks('6')
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(release).not.toBeNull())
+    expect(within(pane()).queryByRole('alert')).toBeNull()
+    expect(within(pane()).getByRole('button', { name: '保存しています…' }).matches(':disabled')).toBe(true)
+    await act(async () => release!(json(guideRead('e-1', { guide: setVersion({ versionNumber: 3, intervalCount: 2, targetDate: '2026-12-26', recordedBy: otherDoctor }) }))))
+    expect((await within(pane()).findByRole('alert')).textContent).toContain('今の目安：2週後 → 2026/12/26（土）')
+    expect(writes(calls)).toHaveLength(1)
+  })
+
+  function fakeSlowRead(read: () => Response | Promise<Response>, write: () => Response) {
+    const calls = server({ write })
+    const inner = globalThis.fetch
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) =>
+      (init?.method ?? 'GET') === 'GET' && String(input).includes('/e-1/next-visit-guide') ? Promise.resolve(read()) : inner(input, init),
+    )
+    return calls
+  }
 
   it('409 next-visit-guide-context-mismatch：保存していないことを出し、入力と保存を止める（HZ-549）', async () => {
     server({ write: () => problem(409, 'next-visit-guide-context-mismatch') })
@@ -198,7 +264,9 @@ describe('REQ-512 次回の目安の面（14.2）', () => {
     await screen.findByRole('tab', { name: '次回の目安（未記録）' })
     enterWeeks('4')
     fireEvent.click(saveButton())
-    fireEvent.click(await within(pane()).findByRole('button', { name: '保存されたか確かめる' }))
+    const notice = await within(pane()).findByText(/保存できたかどうか確かめられませんでした。/)
+    await waitFor(() => expect(document.activeElement?.contains(notice) && document.activeElement !== document.body).toBe(true))
+    fireEvent.click(within(pane()).getByRole('button', { name: '保存されたか確かめる' }))
     await within(pane()).findByText(/次回の目安を保存しました/)
     const sent = writes(calls)
     expect(sent).toHaveLength(2)
@@ -228,6 +296,14 @@ describe('REQ-512 次回の目安の面（14.2）', () => {
     expect(await within(pane()).findByText('この受付は取り消したため、この目安は「次回の目安・予約なし」の一覧の判定に使いません。')).toBeTruthy()
     expect(within(pane()).queryByRole('button')).toBeNull()
     expect(within(pane()).queryAllByRole('radio')).toHaveLength(0)
+  })
+
+  it('取り消した受付に「出さない」が残っていても、帯は前の目安が効かないと出さない（6.7 の1。面と同じ向き）', async () => {
+    server({ detail: { status: 'cancelled' }, guide: (id) => guideRead(id, { guide: removedVersion('withdrawn'), priorGuide: prior }) })
+    await start()
+    const text = await screen.findByText(/^次回の目安：出さない（/)
+    expect(text.closest('footer')).not.toBeNull()
+    expect(text.textContent).toBe('次回の目安：出さない（受付を取り消したため、判定に使いません）')
   })
 })
 
