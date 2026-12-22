@@ -65,6 +65,7 @@
 | [0057](0057-lab-result-followups-on-reviews-with-derived-state.md) | 検査結果への対応の指示は、結び付けと根拠の確認を指す追記だけの行で持ち、状態は列に持たず事実の行から決める。完了は明示の記録で誤記の印で戻せ、訂正の印と取消の知らせは確かめの行で閉じる。対応の種類は医療機関の表に持つ | 提案 | #536（設計メモ `docs/specs/lab-result-followups.md`。ADR-0050 の決定3の取消の知らせの相手を広げる） |
 | [0058](0058-billing-lab-and-nutrition-send-triggers.md) | 会計連携の中途データに、検査は「当日」の確定した指示だけを、栄養指導は確定した記録（実施の事実）だけを入れる。栄養指導の算定の項目は ZERO で選ばない | 提案 | #543（設計メモ `docs/specs/billing-medical-data.md` 12節） |
 | [0059](0059-record-templates-expand-to-text.md) | 記録のひな形は、答えを文にして下書きに入れ、記録には値の列もひな形への参照も持たない。ひな形は Records に医療機関のものと職員本人のものを行で持つ | 採用 | #547（設計メモ `docs/specs/record-templates.md`） |
+| [0060](0060-lab-order-facts-for-care-support.md) | 診療支援層に渡す検査の情報を、指示の日付・状態と結果の有無に限り（値と名前は出さない）、検査漏れを別の種類の作業にして指示ごとに片付きを決める | 提案 | #562（設計メモ `docs/specs/missed-lab-follow-up.md`） |
 
 ## 書き方
 
