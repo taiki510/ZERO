@@ -145,8 +145,11 @@ run_part "$src" 1 -- FAKE_LIST="all:shape"
 check "表示名の行の形が変わって読めなければ、流さずに落ちる" '[[ $rc == 1 ]] && not_run && grep -q "を読めない（読めた行 0、件数の行 12）" "$R/summary"'
 
 # 4. 流した結果
-run_part "$src" 2 -- FAKE_DROP=1
-check "流れた件数が一覧より少なければ、失敗（終了コード9）で返す" '[[ $rc == 9 ]] && grep -q "組2：失敗（dotnet の終了コード 9）" "$R/summary"'
+# 1件だけ減らす。どちらの組でも、最小の件数に一覧の件数より小さい値を渡していれば通ってしまい、ここで気づく
+for p in 1 2; do
+  run_part "$src" "$p" -- FAKE_DROP=1
+  check "組${p}で流れた件数が一覧より1件でも少なければ、失敗（終了コード9）で返す" '[[ $rc == 9 ]] && grep -q "組${p}：失敗（dotnet の終了コード 9）" "$R/summary"'
+done
 run_part "$src" 1 -- FAKE_RUN_RC=2
 check "試験が落ちたら、dotnet の終了コードのまま失敗で返し、理由の行も出す" \
   '[[ $rc == 2 ]] && grep -q "落ちた試験の理由" "$R/out" && grep -q "組1：失敗（dotnet の終了コード 2）" "$R/summary"'
