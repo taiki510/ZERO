@@ -155,6 +155,8 @@ describe('REQ-513 次回の目安から予約を作る（14.5。HZ-550）', () =
     expect(await screen.findByRole('row', { name: /^次回の目安（\d\d:\d\d 時点） 4週後 → 2027\/01\/09（土） 12\/12 09:55 の受付$/ })).toBeTruthy()
     expect(screen.getByRole('row', { name: 'この予約 2027/01/09（土）10:00 診察' })).toBeTruthy()
     // 予約した後に画面を離れて戻っても、目安からの段を開き直さない（二重に予約させない）
+    // 段が閉じて「保存していない入力はない」が枠に届くまで待つ（届く前に移ると、離れる前の確かめの窓が出る。lessons.md の #657・#715 と同じ形）
+    await act(async () => undefined)
     fireEvent.click(within(nav()).getByRole('button', { name: '受付一覧' }))
     await screen.findByRole('row', { name: /架空 春子/ })
     fireEvent.click(within(nav()).getByRole('button', { name: '基本情報' }))
