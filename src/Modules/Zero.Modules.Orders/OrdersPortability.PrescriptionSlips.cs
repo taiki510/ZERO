@@ -342,6 +342,7 @@ internal sealed partial class OrdersPortableSection
         var id = row.Uuid("id");
         var date = row.Date("slipDate");
         var signature = row.Text("signatureMode");
+        // 第1回なのに再発行の区分がある写し（またはその逆）は、番号か区分のどちらかが行と食い違うのでここで拒む（行の番号と区分の組は上と DB の CHECK が確かめる）。
         if (document.IssueNumber != number || document.SlipDate != PrescriptionSlipComposer.IsoDate(date) || document.FormEdition != row.Text("formEdition")
             || document.SlipLabel != PrescriptionSlipComposer.LabelOf(id, number) || document.Prescriber.SignatureMode != signature
             || document.Reissue?.Cause != row.NullableText("reissueCause"))
@@ -478,7 +479,6 @@ internal static class SlipDocumentRules
         d.Schema == PrescriptionSlipComposer.Schema
         && d.FormEdition == PrescriptionSlipComposer.FormEdition
         && d.IssueNumber is >= 1 and <= MaxIssueNumber
-        && (d.Reissue is null) == (d.IssueNumber == 1)
         && (d.Reissue is null || (d.Reissue.Cause is { } cause && ReissueCauses.All.Contains(cause, StringComparer.Ordinal)))
         && DateOnly.TryParseExact(d.SlipDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _)
         && d.Patient.Sex is "male" or "female" or "other" or "unknown"

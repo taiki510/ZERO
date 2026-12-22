@@ -427,7 +427,7 @@ abstract record LineDose
 1. 処方の行を読む（見えなければ 404）。6.1 の照合。
 2. `LockAsync(受付)`。取消なら 409 `encounter-cancelled`。
 3. 同じ `requestId` の版があれば、同じ処方で `finalized_from_revision` が `expectedRevision` と同じならその版を 200 で返す。違えば 409 `request-id-reused`。
-4. 下書きを `FOR UPDATE` で読む。作成者でなければ 403 `not-draft-author`。破棄済みは 409 `draft-discarded`、確定済みは 409 `draft-already-finalized`、`revision` が違えば 409 `draft-revision-conflict`。中身が `complete` でなければ 400 `prescription-incomplete`（揃っていない行の番号）。
+4. 下書きを `FOR UPDATE` で読む。作成者でなければ 403 `not-draft-author`。破棄済みは 409 `draft-discarded`、確定済みは 409 `draft-already-finalized`、`revision` が違えば 409 `draft-revision-conflict`。中身が `complete` でなければ 400 `prescription-incomplete`（揃っていない行の番号と、行ごとの `lineProblems`。7.2）。保存のときの `complete` だけに頼らず、今読んだ行に同じ判定（`MasterIndex.IsComplete`）を当て直し、投与総量の要る行（注射・外用）に投与総量がなければ同じ 400 で止める（#911 より前に保存した下書きと、投与総量だけが欠ける中身を受ける取り込みで、`complete = true` のまま残りうるため。#911）。
 5. 各行の薬・単位・用法を今の版（`master_current`）で確かめる。行の版が今の版でない、薬・用法が今の版にない、`available = false` のどれかなら 409 `master-entry-unavailable`（行の番号と理由 `drug-unavailable`・`usage-unavailable`・`release-outdated`）。REQ-403 の3。
 6. 補足の量（4.5）：当たった行が `acknowledgedNoteLines` にすべて入っていなければ 409 `note-quantity-unacknowledged`。
 7. 患者の基本情報の版の番号を読む。
@@ -514,7 +514,7 @@ visit-flow.md 6.2 の手順4（下書きの確かめ）の後、手順5の前に
 - `substance` は本文で受け、選んだ単位のマスタの `substance` と違えば 400 `dose-basis-mismatch`（画面の取り違えを黙って直さない）。
 - 400 の本文：`errors` に `lineNo`・`field`（`dose.amount`・`doses[1].amount`・`duration.value` など）・`code`（4.4 の理由の符号、`unit-not-allowed`、`timing-not-in-usage` など）・`allowedDecimals`（桁のとき）。
 - 投与総量（#911。注射・外用の行）：行に `"total": { "amount": "3", "unit": "kit" }`（量と同じく文字列。単位はその薬の投与総量の単位だけ。6.7）。`field` は `total`・`total.amount`・`total.unit`。
-- 確定の 400 `prescription-incomplete`（揃っていない行がある）の本文：`lines`（揃っていない行の番号）と `lineProblems`（行ごとに `lineNo`・`reasons`（`incomplete`・`total-quantity-missing`）・`totalQuantityCause`（投与総量がないときだけ。`not-entered`＝医師が入れていない、`reselect-current-drug`＝古い版の薬なので今の版の薬を選び直す、`master-update-required`＝今の版の同じ薬にも投与総量の単位がなく、マスタの更新が要る）・`message`（その行の文。画面はそのまま出せる））。`master-update-required` の行があれば、`title` も「マスタの更新が要ります」と言う（`prescription-slips.md` 3.4 の R9）。
+- 確定の 400 `prescription-incomplete`（揃っていない行がある）の本文：`lines`（揃っていない行の番号）と `lineProblems`（行ごとに `lineNo`・`reasons`（`incomplete`・`total-quantity-missing`）・`totalQuantityCause`（投与総量がないときだけ。`not-entered`＝医師が入れていない、`reselect-current-drug`＝古い版の薬なので今の版の薬を選び直す、`master-update-required`＝今の版の同じ薬にも投与総量の単位がなく、マスタの更新が要る）・`message`（その行の文）。画面は `totalQuantityCause` の符号から自分の文（`web/src/prescriptions/format.ts` の `totalMissingText`。「一覧の薬」など画面の言い方）を出し、`message` は画面以外の呼び手のための控えとする。2つの文は言い方が違うが、言う中身（何が足りず、誰が何をするか）は同じに保つ（#911 のコードの R2））。`master-update-required` の行があれば、`title` も「マスタの更新が要ります」と言う（`prescription-slips.md` 3.4 の R9）。
 
 ### 7.3 受付の処方の一覧
 
@@ -670,7 +670,7 @@ API（受入条件ごと）：
 ## 13. 未決事項
 
 1. 病名（REQ-401）のモジュール：Orders に入れるか、別にするか。病名は指示ではなく患者の問題の一覧なので、病名のチケットの設計で決める。病名のマスタは、3.2 の版の表の `kind` に `disease` を足せば同じ形で持てる。→ #466 で Orders に置き、マスタも同じ版の表に足した（`docs/specs/diseases.md`）。
-2. 全量（外用の g、注射の本数）と、処方箋・会計連携に要る調剤の量：REQ-511・BL-4 の設計で、行に「全量」の項目（量の型の `DosePer` に `Total` を足すか、別の列か）を決める。BL-4 では全量を送らない（`billing-medical-data.md` 4.4・11節の3）。REQ-511 のチケットで決める。今の架空のマスタは、内服の錠・カプセルと、インスリン製剤の単位（日数で出す）に限る。→ #541 で決めた（`docs/specs/prescription-slips.md` 3.4・5.2・5.3、ADR-0056 の決定3：投与総量を別の型 `TotalQuantity` と行の別の列で医師が入れ、単位はマスタの `orders.drug_total_unit` だけ。この節の 5.3・6.4・6.7・7.2・7.3 は実装の PR で直す）。
+2. 全量（外用の g、注射の本数）と、処方箋・会計連携に要る調剤の量：REQ-511・BL-4 の設計で、行に「全量」の項目（量の型の `DosePer` に `Total` を足すか、別の列か）を決める。BL-4 では全量を送らない（`billing-medical-data.md` 4.4・11節の3）。REQ-511 のチケットで決める。今の架空のマスタは、内服の錠・カプセルと、インスリン製剤の単位（日数で出す）に限る。→ #541 で決めた（`docs/specs/prescription-slips.md` 3.4・5.2・5.3、ADR-0056 の決定3：投与総量を別の型 `TotalQuantity` と行の別の列で医師が入れ、単位はマスタの `orders.drug_total_unit` だけ。この節の 5.3・6.3・6.4・6.7・7.2・7.3 は #911・#541 の実装の PR で直した）。残り：会計連携に投与総量を送るか（`prescription-slips.md` 15節の9）、内服用滴剤（同8）。
 3. 他の医師の処方の下書きが残って記録が確定できないとき：作成者でない医師に破棄を許すか（理由つき）。まず作成者だけで作り、架空の流れで困るかを見る。
 4. 照合の部品の切り出し：検査の指示（REQ-410）を足すときに改めて見る（3.4）。
 5. 本物のマスタの件数（数万件）での、医療機関ごとの持ち方の重さ（3.2 の B への見直し）：M4 の前、OQ-09 の入手の後。
@@ -686,7 +686,7 @@ API（受入条件ごと）：
 12. `prescription_draft` の `finalized_version_id`・`discarded_at`・`discarded_by` を、NULL から値へ一度だけ入れられるトリガーにする（記録の `record_draft.finalized_version_id` の既存の問題と一緒に）：P-2。→ #540 で 15.5 のトリガーに入れた。
 13. 変換の先の単位がその薬の `drug_unit` にないときの扱い（`NotConvertible` の `no-target-unit` にするか、含量の単位の桁を `drug` に持つか）：P-1 の `DoseRules` の単体試験で。
 14. 散剤で両方の基準を同じ単位（`g`）で書く薬を足すときの `drug_unit` の主キー（単位の符号を分けるか、主キーに基準を入れるか）：13節の2と一緒に、散剤をマスタに足すとき。
-15. 読みの権限（`order.confirm.view` が医師だけ）を、看護師・医事職員が処方を見る場面に合わせて見直す：P-5・REQ-511。→ #541 で決めた（`prescription-slips.md` 8.1、ADR-0056 の決定6）：`order.confirm.view` は変えず、処方箋の印刷を許された職員に、受付の処方箋の一覧で今の確定版と取消した版の印字の行だけを見せる。
+15. 読みの権限（`order.confirm.view` が医師だけ）を、看護師・医事職員が処方を見る場面に合わせて見直す：P-5・REQ-511。→ #541 で決めた（`prescription-slips.md` 8.1、ADR-0056 の決定6）：`order.confirm.view` は変えず、処方箋の印刷を許された職員に、受付の処方箋の一覧で今の確定版と取消した版の印字の行だけを見せる。印刷・交付・始末は `prescription.print`（医師・医事職員。看護師は設定 `staff.prescription_print_roles` で足す）、読みは `prescription.print.view` で、#541 で実装した。
 16. `ModuleStructureTests.AllowedReferences` に、依存の向きどおりに `Zero.Modules.Orders` の行を足し、`BillingLink`・`Zero.Api` の許可に `Orders` を足す（関門を広げる変更ではない）：P-1・P-4。
 17. `acknowledged_note_lines` の要素の範囲（1〜50）の CHECK：見送ってよい（行の番号の取り違えは 409 の照合で先に止まる）。
 
@@ -815,7 +815,7 @@ API（受入条件ごと）：
 | `IEncounterPrescriptionContents` | Orders | Orders | 取消を除く（同上） | ― |
 | `IEncounterOpenOrderDrafts` | Records | Orders | 確定も破棄もしていない下書きを、版1も訂正（版2以降）も今までどおりすべて返し、行に `IsCorrection`（版2以降なら真）を足す。**呼ぶ側で絞る**：Records の記録の確定は `IsCorrection = false` の行が1件でもあれば 409（今の `open-prescription-drafts`。15.3 の3）。BillingLink の中途データの送信は今までどおり全件を数え、`IsCorrection = true` の行があれば 409 `open-prescription-correction`、ほかの行があれば今の 409 `open-order-drafts`（15.8 の0）。口を2つに分けない（同じ受付の同じ下書きを、2つの照会で数え違えないため） | 起動を止める（今のまま） |
 | `IEncounterRecordPresence` | Reception | Orders | 「生きている処方」＝確定も破棄もしていない版1の下書きがある、または確定した版があり取消していない処方。破棄だけの処方・取消した処方は数えない（13節の10 をここで閉じる。record-corrections.md 10節の3 の勧めのとおり） | 起動を止める（今のまま） |
-| `IEncounterOrderStateSource`（新） | Reception | Orders | 受付の集まりについて `EncounterOrderState(HasLivePrescription, HasCancelledPrescription, HasOpenCorrectionDraft, SlipReissueRequired)` を返す。処方のない受付は結果に含めなくてよい | 起動を止める（印が出ないまま、受付の取消・送信の 409 の理由が分からなくなるため。`IEncounterRecordStateSource` と同じ） |
+| `IEncounterOrderStateSource`（新） | Reception | Orders | 受付の集まりについて `EncounterOrderState(HasLivePrescription, HasCancelledPrescription, HasOpenCorrectionDraft, SlipReissueRequired, SlipSettlementRequired)` を返す（`SlipSettlementRequired` は #541 で足した。始末の記録のない古い紙があるときだけ真）。処方のない受付は結果に含めなくてよい | 起動を止める（印が出ないまま、受付の取消・送信の 409 の理由が分からなくなるため。`IEncounterRecordStateSource` と同じ） |
 | `IPatientTimelineSource` | Records | Orders | 要求の `IncludeVoided` が真のときだけ取消した処方を返し、行に `cancellation` を付ける（15.7） | 今のまま |
 
 ### 15.5 データモデル
@@ -914,7 +914,7 @@ API（受入条件ごと）：
   - 手順4：版2以降で、理由が空・空白だけ（全角の空白を含む。DB の CHECK と同じ除き方）・500文字超なら 400 `correction-reason-required`・`correction-reason-too-long`。
   - 手順5（マスタの今の版）・手順6（補足の量の確認）は訂正でもそのまま当てる（訂正の版も、今のマスタで医師が確かめた中身にする）。
   - 手順8：版の行の `supersedes_*`・`correction_reason` に下書きの値を写す。受付の状態は変えない。
-  - 応答に `printedSlipAffected`（15.9。M3-12 までは常に `false`）を足す。
+  - 応答に `printedSlipAffected`（15.9。その操作で古くなった紙があるときだけ真。`prescription-slips.md` 4.3、#541）を足す。
 - 同時の訂正：生きている下書きは処方ごとに1つ（15.5 の索引）なので、2つ目のタブ・2人目の作成は 15.6.1 の手順6 で 409、すり抜けても索引の違反（409 `open-draft-exists` に直す）。同じ下書きを2つのタブで確定すると、後の方は `revision` か `draft-already-finalized` で 409。
 
 #### 15.6.3 取消（REQ-405 の1）
@@ -968,7 +968,7 @@ API（受入条件ごと）：
 
 時系列（7.4 の後半、`IPatientTimelineSource`）：Records の `PatientTimelineQuery` に `IncludeVoided`（既定 `false`。記録の `includeVoided` と同じ値を渡す）を足す。`false` では取消した処方を返さない。`true` では、取消した処方を、取消した版で返し、行に `cancellation`（`cancelledAt`・`cause`・`reason`）を付ける。訂正済みは今のまま「今の確定版（`versionNumber ≥ 2`）」で出す（#448 の決め方のまま）。前回の処方として出す今の確定版にも `correctionInProgress` を付ける（写す元の候補と同じ理由）。
 
-受付一覧（Reception。変更）：行に `prescriptionsAllCancelled`（`HasCancelledPrescription && !HasLivePrescription`、状態が `examination_finished`・`awaiting_billing`）、`prescriptionCorrectionInProgress`（`HasOpenCorrectionDraft`）、`prescriptionSlipReissueRequired`（`SlipReissueRequired`）を足す。`IEncounterOrderStateSource` は受付の集まりをまとめて読む（受付ごとに呼ばない）。文言・見た目は画面の節。
+受付一覧（Reception。変更）：行に `prescriptionsAllCancelled`（`HasCancelledPrescription && !HasLivePrescription`、状態が `examination_finished`・`awaiting_billing`）、`prescriptionCorrectionInProgress`（`HasOpenCorrectionDraft`）、`prescriptionSlipReissueRequired`（`SlipReissueRequired`）、`prescriptionSlipSettlementRequired`（`SlipSettlementRequired`。#541）を足す。`IEncounterOrderStateSource` は受付の集まりをまとめて読む（受付ごとに呼ばない）。文言・見た目は画面の節。
 
 ### 15.8 会計連携（BillingLink の変更。REQ-405 の3、REQ-505、#488）
 
@@ -991,7 +991,7 @@ API（受入条件ごと）：
 
 1. このチケットで置くもの：`IEncounterOrderStateSource` の `SlipReissueRequired`、受付一覧の `prescriptionSlipReissueRequired`、訂正の確定・取消の応答の `printedSlipAffected`。印刷の表がまだないので、値は常に偽。口がつながっていること（受付一覧まで値が届くこと）を、Orders の中の判定を試験用に真にして確かめる（M3-12 が判定の中身だけを足せばよい形にする）。
 2. M3-12 が決めること：印刷の記録（印刷した版・日時・職員）を Orders に持ち、`SlipReissueRequired` を「印刷した版が今の確定版でなくなった（訂正・取消）処方があり、再発行か回収の記録がない」で決める。院外処方で交付の記録がある（患者が持ち帰った）ときは、同じ知らせに「薬局への連絡が要る」を含める（REQ-405 の4。連絡はソフトの外）。古い版を印刷できないこと（M3-12 の受入条件）は、印刷の対象を `CurrentFinalizedVersions` に限ることで守る。訂正の下書きがある処方を刷るときは、受付の処方の一覧と同じ `correctionInProgress` で訂正中であることを示す（置き去りの訂正の下書きのまま、誤りと分かった元の版の処方箋を黙って渡さないため。15.13）。示すだけにするか刷るのを止めるかは M3-12 で決め、M3-12 の受入条件に入れる。
-   - → #541 で決めた（`prescription-slips.md` 3.6・3.8・4.3・8.3、ADR-0056 の決定2）：訂正中の処方は刷るのを止め、刷っておいた紙の交付の記録も止める（409 `correction-in-progress`）。始末の知らせ（`SlipSettlementRequired`）は「印刷した版が今の確定版でなくなった発行に**始末の記録（回収・薬局に連絡）**がない」で決め、交付の記録の有無によらない（再発行を刷っただけでは消えない。上の「再発行か回収の記録」を置き換える）。`SlipReissueRequired` は、始末の知らせか「訂正の後の版をまだ刷っていない」のどちらかで立つ。前の日の受付の処方の訂正・取消でも見えるよう、受付の日をまたぐ一覧を置く。
+   - → #541 で決めた（`prescription-slips.md` 3.6・3.8・4.3・8.3、ADR-0056 の決定2）：訂正中の処方は刷るのを止め、刷っておいた紙の交付の記録も止める（409 `correction-in-progress`）。始末の知らせ（`SlipSettlementRequired`）は「印刷した版が今の確定版でなくなった発行に**始末の記録（回収・薬局に連絡）**がない」で決め、交付の記録の有無によらない（再発行を刷っただけでは消えない。上の「再発行か回収の記録」を置き換える）。`SlipReissueRequired` は、始末の知らせか「訂正の後の版をまだ刷っていない」のどちらかで立つ。前の日の受付の処方の訂正・取消でも見えるよう、受付の日をまたぐ一覧を置く。#541 で実装した：Orders の中の口は `IPrescriptionSlipState`（処方ごとの2つの真偽と、操作で古くなった紙があるか）で、1 の試験用の判定もこの口を差し替える。
 
 ### 15.10 書き出し・取り込み（#447 の範囲。tenant-export.md 15節に足す）
 

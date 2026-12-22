@@ -36,7 +36,7 @@
 | HZ-201〜299 | 予約と患者集団の継続管理（予約の状態、台帳の登録、受診中断の抽出、担当の割当・引継ぎ・閉じ方） | REQ-101、REQ-801〜811（`care.md`。#555 で #273 の設計と実装から書き起こした） |
 | HZ-301〜399 | 書き出し・取り込み（医療機関単位の書き出し、空の DB への取り込み、復元・引っ越し） | REQ-703・NFR-015、NFR-016・NFR-017、`docs/specs/tenant-export.md`（#274）、ADR-0028 |
 | HZ-401〜499 | 患者の安全情報（アレルギー・既往歴・他院の処方薬の記録と表示） | REQ-205・206、REQ-204 の5、REQ-402 の8（M3）、REQ-701 |
-| HZ-501〜599 | 検査の指示・栄養指導の依頼・検査結果の取り込みと照合（指示の照合、「次回の受診時」の印、記録の確定との関係、セット、結果の患者への結び付け、結果の表示と医師の確認） | REQ-410、REQ-412、REQ-601、REQ-602、REQ-603、REQ-604、`lab-orders-and-nutrition-requests.md`（#532・#537）、`lab-results-import.md`（#533）、`lab-results-review.md`（#534）、ADR-0042、ADR-0045 |
+| HZ-501〜599 | 検査の指示・栄養指導の依頼・検査結果の取り込みと照合（指示の照合、「次回の受診時」の印、記録の確定との関係、セット、結果の患者への結び付け、結果の表示と医師の確認）。処方箋の印刷と交付（REQ-511、`prescription-slips.md`、ADR-0056） | REQ-410、REQ-412、REQ-601、REQ-602、REQ-603、REQ-604、`lab-orders-and-nutrition-requests.md`（#532・#537）、`lab-results-import.md`（#533）、`lab-results-review.md`（#534）、ADR-0042、ADR-0045 |
 | HZ-601〜699 | 問診の取り込みと患者の申告（問診票の画像の添付、書き写し、確かめ、結び付けの取消・結び付け直し、別の患者の画像を移す、申告の表示） | REQ-102、REQ-204 の4、REQ-205（申告と台帳の分け）、NFR-036 の4、`questionnaire-intake.md`（#546）、ADR-0054 |
 
 M3 で足す見込みの領域（処方・検査の指示・検査結果の取り込み。記録・受付の流れは M2.5 で HZ-101〜 として足した。たとえば「記録や処方を別の患者の画面で入れる」「検査結果が別の患者に結び付く」「確定した記録が上書きされる」）は、その設計メモを書くときに行を足す。
@@ -151,6 +151,23 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 問診出入 | `tests/Zero.Api.Tests/TenantExport/Issue546QuestionnaireExportTests.cs`（書き出しと取り込み。QI-19） |
 | 問診出入実装 | `tests/Zero.Api.Tests/TenantExport/Issue546QuestionnaireExportImplementationTests.cs`（実装の PR で足した書き出しの試験） |
 | 分離（問診） | `tests/Zero.Api.Tests/TenantIsolation/QuestionnaireCases.cs`（問診の口ごとの医療機関の分離。QI-17） |
+| 処方箋発行 | `tests/Zero.Api.Tests/Orders/Issue541SlipIssueTests.cs`（刷れる版・患者の照合・送り直し・権限・監査。#541） |
+| 処方箋中身 | `tests/Zero.Api.Tests/Orders/Issue541SlipContentTests.cs`（紙の写しの中身・ページ割り・収まらない行） |
+| 処方箋保険 | `tests/Zero.Api.Tests/Orders/Issue541SlipInsuranceAndFacilityTests.cs`（保険の選択・医療機関の情報・署名の設定） |
+| 処方箋再発行 | `tests/Zero.Api.Tests/Orders/Issue541SlipReissueTests.cs`（区分・交付年月日・使用期間） |
+| 処方箋交付 | `tests/Zero.Api.Tests/Orders/Issue541SlipHandoverTests.cs`（交付・始末・受付一覧の印・控え） |
+| 処方箋一覧 | `tests/Zero.Api.Tests/Orders/Issue541SlipAttentionTests.cs`（日をまたぐ「始末の要る処方箋」の一覧） |
+| 処方箋出さない | `tests/Zero.Api.Tests/Orders/Issue541SlipWaiverTests.cs`（医師の「出さない」の記録） |
+| 処方箋DB | `tests/Zero.Api.Tests/Orders/Issue541SlipDatabaseTests.cs`（鎖・外部キー・CHECK・トリガー・権限・行単位のセキュリティ） |
+| 処方箋順番 | `tests/Zero.Api.Tests/Orders/Issue541SlipOrderIndependenceTests.cs`（操作の順番を乱数（種を固定）で入れ替える。PS-40） |
+| 投与総量受入 | `tests/Zero.Api.Tests/Orders/Issue911TotalQuantityAcceptanceTests.cs`（#911） |
+| 投与総量の理由 | `tests/Zero.Api.Tests/Orders/Issue911TotalQuantityCauseTests.cs`（#911） |
+| 投与総量DB | `tests/Zero.Api.Tests/Orders/Issue911TotalQuantityDatabaseTests.cs`（#911） |
+| 投与総量マスタ | `tests/Zero.Api.Tests/Orders/Issue911TotalUnitMasterTests.cs`（#911） |
+| 投与総量の順番 | `tests/Zero.Api.Tests/Orders/Issue911TotalQuantityOrderIndependenceTests.cs`（#911） |
+| 処方箋出入 | `tests/Zero.Api.Tests/TenantExport/Issue541PrescriptionSlipExportTests.cs`（書き出しと取り込み。PS-45） |
+| 投与総量書き出し | `tests/Zero.Api.Tests/TenantExport/Issue911TotalQuantityExportTests.cs`（#911） |
+| 医療機関情報頼みID | `tests/Zero.Api.Tests/Access/Issue910FacilityProfileRequestIdTests.cs`（#910） |
 
 ## 出典
 
@@ -335,7 +352,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 確かめている試験：`tests/Zero.Api.Tests/Patients/Insurance/Issue90InsuranceTests.cs` の `Issue90_HZ013_別の患者の本文で保険を記録すると409で何も書かない`（記録・直す・取り消す・確かめの4つの口で 409・行数が変わらない・拒否の監査が1件ずつ）、`Issue90_HZ013_別の患者の件や版をパスの患者で指すと404でどちらの患者の版も増えない`、`Issue90_公開の読みの口は患者と組で引き別の患者の件や版は無いと返す`、`Issue90_REQ207_5_DBの制約が種類に合わない列や前の版とのつながりの誤りや作成の版への確かめ終わりを拒む`（件と違う患者・種類の版を外部キーで拒む）。
 - 対策（画面。#90、`insurance.md` 13.6節）：節I（保険・資格確認）の書き込みのパスと本文の患者は、画面Cを開いた回の値だけから取り、件・版の ID は押した行が持つ値から取る。入力の段とダイアログの見出しに対象の患者の氏名と患者IDを出す。読み・書き込みの応答は、頼んだ回が今の回と同じときだけ当て、読みの応答の患者が違えば捨てる。409 `patient-mismatch` では入力を読むだけで残し、患者を推し量って送り直す操作を置かない。保存していない入力があるまま別の患者を開くときは知らせ、切り替えたら入力を捨てる。
 - 確かめている試験（画面。#90）：`web/e2e/insurance-mixups.e2e.ts` の `HZ-013（13.6 の1）：2つのタブで古いタブから記録・資格確認・直す・取り消すを送ると表示中の患者にだけ入り別の患者の保険は変わらない`、`HZ-013（13.6 の2）：本文の患者をずらして実際のサーバーに送ると409の文が出て入力が読むだけで残りどちらの患者にも書かれない`（どちらも実際のサーバーに送る通し試験）。画面の試験 `web/src/shell/Workspace.issue90.test.tsx` の `Issue90_HZ013_2つのタブで古いタブから書くと表示中の患者にだけ入り別の患者は変わらない`・`Issue90_HZ013_本文の患者がずれると409の文が出て入力が読むだけで残る（画面の側。偽のサーバーに本文を書き換えて送る）`・`Issue90_HZ007_前の患者の保険の読みが別の患者を開いた後に届いても節Iに出さない`・`Issue90_HZ006_読みの応答の患者が要求の患者と違えば捨てて「保険を読み込めませんでした」にする`・`Issue90_UI38_入力の段に入力があるまま別の患者を開こうとしたら知らせ切り替えたら入力を捨てて新しい患者に引き継がない`、`web/src/shell/Workspace.issue90.impl.test.tsx` の `Issue90_HZ013_件がその患者のものでない404では「対象の保険が見つかりませんでした」と出して読み直し入力を残す`・`Issue90_REQ208_5_HZ014_HZ013_画面Gに別の患者の保険の行が混ざっても行の患者を開きその患者の節Iのその版の行にフォーカスし別の患者の保険を読まない`。
-- まだ確かめていないこと：受付で別の患者の保険を選ぶ危険は HZ-143（M3-01、#530）。
+- まだ確かめていないこと：受付で別の患者の保険を選ぶ危険は HZ-143（M3-01、#530）。別の患者の保険で処方箋が出る危険は HZ-564（#541）。
 
 ### HZ-014 保険を直した・取り消したのに、レセコンの保険を直し忘れる
 
@@ -347,6 +364,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 確かめている試験（画面。#90）：`web/src/shell/Workspace.issue90.test.tsx` の `Issue90_REQ208_5_HZ014_` で始まる6件（1版1行・知らせの数、その版の versionId で送り行と知らせが消える、確かめ待ちの版が2つある件で前の版から記録すると後の版の行が残る、画面Gの描き分け、画面Gの行から開いてその版の行にフォーカス）、`web/src/shell/Workspace.issue90.impl.test.tsx` の `Issue90_REQ208_5_HZ014_K-I4は今の版でない版の確かめでは今の版がどれかを添え書きする`・`Issue90_REQ208_5_HZ014_画面GはinsuranceKindがあれば保険（主保険）・保険（公費）と出しなければ保険とだけ出す`。
 - 対策（#611、`insurance.md` 9節）：レセコンの組合せ番号と、そのとき見ていた保険の件・版の組を会計連携に対応づけて持つ。対応の表は変えず、読むときに今の版と比べ、組の中の件が直された・取り消されたら対応を `stale` とし、会計連携の確かめ待ちの一覧（`GET /api/billing/insurance-link-reviews`）に `link-stale` で出す。レセコンの患者番号の対応がある患者の有効な件で、どの対応にも入っていないものは `not-linked` で出す（新しい保険のレセコンへの入れ忘れ）。職員が今の版で対応づけ直すと消える。書くときは件・版がその患者の今の版で取り消されていないこと、位置と種類が合うことを確かめ、本文の患者とパスの患者が違えば 409 で何も書かない。一覧は患者ID・件のID・理由だけを返す。
 - 確かめている試験（#611）：`Issue611_HZ014_correcting_a_linked_insurance_marks_the_link_stale_and_lists_it_as_awaiting_confirmation`・`Issue611_HZ014_retracting_a_linked_insurance_marks_the_link_stale_and_lists_it`・`Issue611_HZ014_linking_again_with_the_current_versions_clears_the_awaiting_confirmation`・`Issue611_HZ014_an_active_insurance_in_no_combination_is_listed_as_not_linked_but_a_retracted_one_is_not`・`Issue611_HZ014_a_correction_racing_with_the_link_never_leaves_a_current_mark_on_an_old_version`・`Issue611_HZ014_in_any_order_of_recording_linking_correcting_and_retracting_the_review_list_matches_what_the_receipt_side_would_miss`（種を固定した乱数の順番）・`Issue611_HZ014_a_version_that_is_no_longer_current_a_retracted_insurance_or_a_wrong_kind_for_the_position_is_refused_and_nothing_is_written`。
+- 処方箋の側（#541）：直した・取り消した保険のまま処方箋が出る危険は HZ-564 で扱う。
 - まだ確かめていないこと：来院の送信に組合せ番号を載せ、古い対応・対応のない保険では送らないこと（REQ-501 の5。`billing-link-m3.md` 11節の2。送信に組合せ番号を載せるチケットで）。レセコンから組合せの一覧を受け取って照らすこと（`matched`。M4）。保険と対応の表は #612 で書き出し・取り込みの範囲に入った（`tenant-export.md` 19節。取り込みで欠ける・別の患者に結び付く危険は HZ-314）。
 
 ## 受付・診療録・会計連携の流れ（HZ-101〜199）
@@ -552,6 +570,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   投与総量（#911）：投与総量受入 `PS43_*`（単位でない単位・桁を超える値・片方だけ・内服への投与総量が 400、写す・訂正で写す、review の total）・`PS16_*`（注射・外用の行に投与総量がない処方は確定が 400。古い版を指す行も止まり、訂正で今の版の薬を選び直すと確定できる）・`PS16_R9_*`／投与総量の理由 `PS16_R9_cause_codes_and_the_message_say_master_update_required_only_when_the_master_lacks_the_units`／確定での当て直し `Issue911FinalizeRecheckTests.PS16_a_draft_saved_complete_before_911_whose_current_insulin_line_has_no_total_is_400_on_finalize_and_no_version_is_made`（中身が `complete = true` のまま今の版の注射の行に投与総量がない下書き。#911 の移行の前に保存した下書きと、投与総量だけが欠ける中身を受ける書き出しの取り込みで入りうる。確定は保存のときの `complete` だけでなく今読んだ行に `MasterIndex.IsComplete` を当て直して 400、版は増えない。`not-entered` と `master-update-required` の両方。PR #945 のコード M2・臨床安全 M1）／投与総量DB `PS43_db_*`・`PS41_*`／投与総量マスタ `PS38_*`・`PS41_*`／投与総量の順番 `ORDER_finalized_injection_and_external_lines_always_have_a_total_of_their_drugs_unit_finalized_versions_never_change_and_patients_never_cross`（不変条件 I1〜I6、種は試験の本文）／投与総量書き出し `PS43_export_*`／画面 `prescriptions.total.test.tsx`（投与総量の欄、確定前の確認の列「3キット（製剤量）」・「―」、理由の文）。
 - まだ確かめていないこと：
   - 製剤量への換算（成分量 ÷ 含量）は、製剤の単位の数が整数になるときだけ出す（300mg ÷ 250mg は「変換できない」）。半錠の換算を出すかは臨床安全のレビューで見る。
+  - 投与総量のないまま確定した版（#911 より前に確定した注射・外用の処方。中身を後から変えないので残る）は、そのままでは処方箋を刷れない（409 `slip-not-printable` の `total-quantity-missing`。HZ-563、#541）。医師が訂正で投与総量を入れると刷れる。会計連携・過去の記録では、投与総量がないまま読まれる。
   - 投与総量が1日量×日数に対して足りない・多すぎることは、ソフトは計算も比べもしない（`prescription-slips.md` 3.4 の案 B を採らない）。守りは医師の確定前の確認だけ（残りの危険）。
   - 内服用滴剤（記載要領では投与総量）は、今の投与経路（`oral`）では内服と見分けられず、投与総量を求めない（`prescription-slips.md` 15節の8）。
   - 投与総量は会計連携（レセコン）に送らない（`billing-medical-data.md` 4.4。`prescription-slips.md` 15節の9）。
@@ -572,7 +591,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：同じ出典・版のマスタを中身を変えて読み込み直す、または版の行を書き換える。確定した処方の単位の表示名・用法の名前・含量が、確定の後に別の値で読まれる。写した行の薬が販売中止になっているのに、そのまま確定する。
 - 害：確定した処方と処方箋・会計連携の内容が食い違う。使えない薬が処方される。
 - 対策：`prescriptions.md` 3.2節。読み込んだ版の行（`master_release`・`drug`・`drug_unit`・`usage`）は、所有者を含むどの役割からも UPDATE・DELETE・TRUNCATE できない（トリガー、SQLSTATE `ZR002`）。同じ出典・版で中身の要約値が違うファイルは読み込まない。処方の行は版の行を外部キーで指し、行ごとに出典と版が分かる（REQ-402 の9）。写した行の薬・用法が今の版で使えなければ印を付け、確定を 409 `master-entry-unavailable` で止める（REQ-403 の3）。
-- 確かめている試験：処方DB `REQ402_9_even_the_owner_cannot_update_or_delete_a_loaded_master_release_row_ZR002`・`REQ402_9_switching_the_current_master_release_is_allowed_for_the_owner`／処方量 `REQ402_9_each_line_shows_the_master_source_and_version_of_its_drug_and_usage`・`REQ402_9_a_save_naming_a_master_release_that_is_no_longer_current_is_409_master_release_changed`／処方照合 `REQ403_3_a_copied_line_whose_drug_became_unavailable_is_marked_and_cannot_be_finalized_until_the_physician_reselects_it`・`REQ403_3_a_copied_line_from_an_old_master_release_is_marked_release_outdated_when_the_entry_changed_and_blocks_finalize`。
+- 確かめている試験：処方DB `REQ402_9_even_the_owner_cannot_update_or_delete_a_loaded_master_release_row_ZR002`・`REQ402_9_switching_the_current_master_release_is_allowed_for_the_owner`／処方量 `REQ402_9_each_line_shows_the_master_source_and_version_of_its_drug_and_usage`・`REQ402_9_a_save_naming_a_master_release_that_is_no_longer_current_is_409_master_release_changed`／処方照合 `REQ403_3_a_copied_line_whose_drug_became_unavailable_is_marked_and_cannot_be_finalized_until_the_physician_reselects_it`・`REQ403_3_a_copied_line_from_an_old_master_release_is_marked_release_outdated_when_the_entry_changed_and_blocks_finalize`。投与総量の単位（#911）：投与総量マスタ `PS41_*`（読み込んだ行の書き換えの拒否・分離・前の版の読み直し）／投与総量受入 `PS43_copying_after_the_master_changed_moves_a_line_to_the_current_release_only_when_its_total_unit_set_is_the_same`（単位の組が同じときだけ今の版に移す）。
 - まだ確かめていないこと：
   - 同じ出典・版で中身を変えたファイルの読み込みを止めることの自動の試験はない（読み込みの口は開発の種まきだけ。本物のマスタの読み込みのコマンド（OQ-09）のチケットで試験を置く）。
   - 医療機関の削除・保存期間の後の削除でマスタの行を消す流れ（`prescriptions.md` 13節の6）。
@@ -787,8 +806,10 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：誤った量の薬が会計に載り、患者に渡る。
 - 対策（#540）：訂正の下書きがある受付の中途データの送信は 409 `open-prescription-correction`（書き手を返す）で止まる（`prescriptions.md` 15.8 の0）。書き手には受付・日をまたいで閉じていない訂正の下書きを返す（`GET /api/prescriptions/open-corrections`）。写す元の候補と受付一覧に `correctionInProgress` の印を出す。
 - 確かめている試験（#540）：会計連携 `B5_an_open_correction_draft_stops_sending_medical_data_409_open_prescription_correction_and_nothing_is_written`・`B6_an_open_correction_draft_blocks_the_automatic_send_on_finalize_with_open_prescription_correction_and_nothing_is_sent`／訂正受入 `C12_*`・`C13_*`／受付の印 `HZ141_HZ108_correction_in_progress_and_all_cancelled_marks_appear_only_on_the_row_of_the_corrected_or_cancelled_encounter`（「処方の訂正中」が訂正中の P1' の行にだけ出て、破棄で消える）・`REQ405_2_when_the_slip_state_says_reissue_required_the_list_row_and_the_correction_and_cancel_responses_carry_it_only_for_that_prescription`（処方箋の判定を試験用に真にすると、受付一覧の `prescriptionSlipReissueRequired` と訂正の確定・取消の応答の `printedSlipAffected` が、その処方にだけ真になる。M3-12 の印刷の判定がこの口につながる）／過去の記録の画面「HZ-141：訂正の下書きがある処方には「訂正中」の印が出る」
-- まだ確かめていないこと：写すことと印刷は止めないので、印の見落としで写される・刷られることはありうる。印刷は M3-12。
-- 書き手の医師が不在のとき（臨床安全レビューの推奨A。#567）：訂正の下書きの確定も破棄も書き手しかできないので、その受付の中途データの送信は書き手が戻るまで止まり、医事職員が頼んでも閉じない。会計が遅れる。代わりに破棄する道は作っていない（HZ-124 と同じ残り）。
+- 対策（処方箋。#541、`prescription-slips.md` 3.8・7.3 の5）：訂正の下書きがある処方は、処方箋の発行も交付の記録も 409 `correction-in-progress` で止める。始末の記録は止めない（渡した後の薬局への連絡を遅らせないため）。
+- 確かめている試験（処方箋。#541）：処方箋発行 `PS04_a_prescription_with_an_open_correction_is_not_printed_until_it_is_discarded_or_finalized`／処方箋交付 `PS34_a_slip_cannot_be_handed_over_while_the_prescription_is_being_corrected`・`PS34_after_the_correction_is_finalized_the_slip_is_outdated_and_only_a_settlement_can_be_recorded`
+- まだ確かめていないこと：写すことは止めないので、印の見落としで写されることはありうる。
+- 書き手の医師が不在のとき（臨床安全レビューの推奨A。#567）：訂正の下書きの確定も破棄も書き手しかできないので、その受付の中途データの送信と、その処方の処方箋の印刷・交付の記録（#541）は書き手が戻るまで止まり、医事職員が頼んでも閉じない。会計が遅れ、患者に処方箋を渡せない。代わりに破棄する道は作っていない（HZ-124 と同じ残り）。
 
 ### HZ-142 誤って取消した処方を戻せず、「診察終了」の受付では出し直せない（M3-11）
 
@@ -820,7 +841,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：古い番号・取り消した保険で請求、処方箋が出る。
 - 対策（設計。#530）：受付1件の応答に各版の `isCurrentVersion`・`insuranceRetracted` を返し、画面が出す。組合せ番号を送るチケットと処方箋（M3-12）で、使う前に今の版か・取り消されていないか・選択があるかを確かめ、黙って古い番号を使わない（`reception-insurance.md` 10節）。HZ-014 の確かめ待ちとあわせる。
 - 確かめている試験（#530）：`Issue530_保険を直すと受付の選択が古い版と分かり取り消すと取り消しと分かる`、`Issue530_確かめの途中で件が取り消されたら409_insurance_retractedで受付の行もPatientsの行も監査も残らない`（確かめの途中の取り消し。PR #657 の臨床安全レビューの推奨3で HZ-144 から移した）。画面（仮）：`web/src/reception/InsuranceDialog.test.tsx` の `HZ-145：取り消された公費と古い版の公費は選ぶ欄に入れず…`・`HZ-145：直された公費の今の版を選び直すと…`・`HZ-145：409（取り消された保険が含まれる）の後に読み直しても…`（取り消された・直された公費を外して選び直せ、409 を繰り返さない。PR #657 の必須）、`M2・HZ-145：今の選択は選んだときの版の番号で出し…`（直された件は選んだ版と今の版の番号を並べ、取り消された件も種類と番号を出す。職員が見ていない内容を選んだことにしない。PR #657 の画面の確認の必須 M2）、`M2：同じ保険者番号の主保険2件は…`（同じ保険者番号の別の保険を記号・番号・期間で見分けられる）。
-- まだ確かめていないこと：仮の画面はある（受付一覧の「保険と資格確認」）。画面設計担当の確認（13節）はまだ。送る・印刷する側の確かめは、組合せ番号を送るチケットと M3-12 の設計・実装。
+- まだ確かめていないこと：仮の画面はある（受付一覧の「保険と資格確認」）。画面設計担当の確認（13節）はまだ。印刷する側は、保険を選んでいない・古い版・取り消した・別の患者の保険なら処方箋を刷らない（HZ-564。#541）。送る側の確かめは、組合せ番号を送るチケット。
 - まだ確かめていないこと（#882、PR #879 の臨床安全レビューの必須1）：保険の画面（#90）の K-I3（保険の取消）に、「本日の受付があります。この保険を受付で選んでいるときは、取り消した後に受付の［保険と資格確認］で選び直してください」の添え書き（`insurance.md` 13.8）が**まだない**。
   - 理由：画面Cは、この患者の本日の受付を読んでいない。サーバーには、今日の受付の一覧（`GET /api/encounters`）があり、受付ごとに患者（`patientId`）・受付の時刻・保険を選んだかどうか（`insuranceSelected`）を返すが、全患者の分で、患者で絞って読む口はなく、画面Cでは使っていない。どの保険を選んだかは受付ごとの読み（`/encounters/{id}`）でしか読めない。ただし 13.8 の添え書きは、選んだ保険を読まずに受付があれば一律に出す形なので、要るのは「この患者の本日の受付の有無と時刻」だけである。画面Cの受付の段も、本日の受付があることを受け付けようとしたときの 409 で初めて知る。今の一覧を使うか、患者で絞った読みを足すか（その日の全患者の受付を画面Cに読み込まない、という必要最小限の点を含む）は、続きのチケットの設計で architect が決める（PR #883 の臨床安全レビューの推奨1）。
   - 害と今の守り：添え書きがないと、職員は取り消した後に受付の選び直しへ誘われない。今の守りは、受付の対話を開けば取り消された件が「取消」と分かり、選び直せること（`Issue530_*`、画面（仮）の試験）と、送る・印刷する側で使う前に確かめる予定（上の対策）。取り消した保険のまま請求・処方箋が出る害を防ぐのは後者で、添え書きは気づきを早める補助。
@@ -2022,18 +2043,68 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 
 ### 処方箋に刷る医療機関の届け出た情報（#910。M3-12a）
 
-材料は `prescription-slips.md` の 11節の HZ-566 の案。処方箋の印刷の HZ-560〜565 は、発行を作る M3-12c の実装の PR で足す（番号は 11節の案のまま。HZ-560〜565 を空けておく）。
-
-HZ-563（処方箋の量の書き方の欠け）の処方の側は #911（M3-12b）で入れた：投与総量が要るかを薬の投与経路で決め（行の版によらない）、注射・外用の行に投与総量がない処方は確定で止める。マスタの新しい版の読み込みで、注射・外用の単位の抜けを拒む（`master-total-units-missing`）。試験は HZ-114 の「投与総量（#911）」の行と、投与総量マスタ `PS38_*`。M3-12c で HZ-563 を足すときに、この段落を写して、印刷の側（409 `slip-not-printable` の `total-quantity-missing`）の対策と試験を足す。
+材料は `prescription-slips.md` の 11節の HZ-566 の案。発行そのものの危険（HZ-560〜565）は、次の「処方箋の印刷と交付」にある。
 
 ### HZ-566 医療機関の情報が空・誤って刷られる、別の医療機関の情報が刷られる
 
 - 起こりうること：処方箋の「保険医療機関の所在地及び名称」「電話番号」「都道府県番号」「医療機関コード」が、記録されていないまま・形の誤った値のまま刷られる。別の医療機関の情報が読み出されて刷られる。
 - 害：薬局が医療機関を取り違える・問い合わせ先が分からない。請求の医療機関コードが合わない。
-- 対策：届け出た情報は Access の版の表（`access.facility_profile_version`）に追記だけで持ち、書けるのは `settings.update` を持つ管理者だけ（3.10・8.2）。値の形は型（`PrefectureCode`・`MedicalInstitutionCode`）と API の境界と DB の CHECK の両方で拒む（5.7。名称・所在地の制御文字も DB で拒む）。期待の版の食い違い・頼みの ID の使い回しは 409 で何も書かない。医療機関の分離は Access の文脈の照会の共通フィルタと行単位のセキュリティの二重（5.7）。情報がなければ印刷を止め、刷った版の ID を発行に残すのは M3-12c（3.10）。
-- 確かめている試験：医療機関情報 `PS27_without_a_version_the_read_is_404_and_the_admin_records_version_1_then_2_and_reads_the_latest`・`PS27_malformed_values_unknown_fields_and_missing_fields_are_400_and_nothing_is_written`／医療機関情報DB `PS27_the_database_refuses_malformed_prefecture_institution_code_phone_name_and_address_from_the_app_connection`／医療機関情報分離 `PS29_each_tenants_api_read_shows_only_its_own_current_version`・`PS29_each_tenants_directory_get_current_returns_only_its_own_current_version`・`PS29_get_version_with_another_tenants_version_id_returns_null_and_with_its_own_returns_that_version`・`PS29_a_tenant_without_a_version_reads_404_and_null_while_another_tenant_has_one`・`PS29_row_security_alone_hides_the_other_tenants_rows_from_the_app_role_and_refuses_writing_them`／医療機関情報出入 `PS27_export_a_value_the_api_would_refuse_is_refused_on_import_too`
+- 対策：届け出た情報は Access の版の表（`access.facility_profile_version`）に追記だけで持ち、書けるのは `settings.update` を持つ管理者だけ（3.10・8.2）。値の形は型（`PrefectureCode`・`MedicalInstitutionCode`）と API の境界と DB の CHECK の両方で拒む（5.7。名称・所在地の制御文字も DB で拒む）。期待の版の食い違い・頼みの ID の使い回しは 409 で何も書かない。医療機関の分離は Access の文脈の照会の共通フィルタと行単位のセキュリティの二重（5.7）。情報がなければ処方箋の発行を 409 `slip-not-printable`（理由 `facility-profile-missing`）で止め、刷った版の ID を発行に残す（3.10。#541）。
+- 確かめている試験：医療機関情報 `PS27_without_a_version_the_read_is_404_and_the_admin_records_version_1_then_2_and_reads_the_latest`・`PS27_malformed_values_unknown_fields_and_missing_fields_are_400_and_nothing_is_written`・`PS27_only_the_admin_can_read_or_record_and_a_refused_request_writes_nothing`・`PS27_an_expected_version_that_is_not_the_current_one_is_409_without_the_stored_values_and_writes_nothing`・`PS27_resending_the_same_request_id_returns_the_same_version_and_changing_its_content_is_409_request_id_reused`／医療機関情報頼みID `PS27_another_admin_of_the_same_tenant_reusing_a_request_id_is_409_request_id_reused_and_writes_nothing`・`PS29_another_tenants_admin_reusing_this_tenants_request_id_records_its_own_version_1`／医療機関情報DB `PS27_the_database_refuses_malformed_prefecture_institution_code_phone_name_and_address_from_the_app_connection`・`PS27_the_app_connection_cannot_update_delete_or_truncate_a_recorded_version`・`PS27_the_database_keeps_the_version_chain_consecutive_and_unique_per_tenant`／医療機関情報分離 `PS29_each_tenants_api_read_shows_only_its_own_current_version`・`PS29_each_tenants_directory_get_current_returns_only_its_own_current_version`・`PS29_get_version_with_another_tenants_version_id_returns_null_and_with_its_own_returns_that_version`・`PS29_a_tenant_without_a_version_reads_404_and_null_while_another_tenant_has_one`・`PS29_row_security_alone_hides_the_other_tenants_rows_from_the_app_role_and_refuses_writing_them`・`PS29_another_tenants_admin_cannot_add_a_version_to_this_tenant_and_its_own_record_starts_at_version_1`／医療機関情報出入 `PS27_export_a_value_the_api_would_refuse_is_refused_on_import_too`／処方箋保険（#541）`PS27_a_tenant_without_its_facility_profile_cannot_print_until_an_administrator_records_it`・`PS29_each_tenant_prints_only_its_own_facility_and_never_borrows_the_other_tenants`
 - 確かめている試験（順番）：医療機関情報順 `PS29_in_any_order_each_tenant_reads_only_its_own_latest_version_and_recorded_versions_never_change`（種 910・91001・20261217）
-- まだ確かめていないこと：PS-27 の「医療機関の情報がない医療機関では刷れない」（409 `facility-profile-missing`）と、PS-29 の「A の処方の発行の写しの `facility` に B の値が出ない」「B に版がなく A にだけあるとき、B の職員の発行は `facility-profile-missing` で止まる」は、発行の機能（M3-12c）の受入テストで確かめる（このチケットには発行がない）。医療機関コードの検証番号の規則は、出典で確かめられるまで当てていない（5.7）。届け出た値そのものの正しさ（地方厚生局への届け出と合っているか）はソフトでは確かめられない（管理者が記録する）。
+- まだ確かめていないこと：医療機関コードの検証番号の規則は、出典で確かめられるまで当てていない（5.7）。届け出た値そのものの正しさ（地方厚生局への届け出と合っているか）はソフトでは確かめられない（管理者が記録する）。
+
+### 処方箋の印刷と交付（#541。M3-12c）
+
+材料は `prescription-slips.md` の 11節の表。ここにあるのは API・DB・書き出しの側で、画面（印刷の確かめの窓、印刷用のページ、始末の窓）は #996 で作る。画面で守る部分（PS-42・PS-44・PS-48）は、どの行でも「まだ確かめていないこと」に置いた。
+
+### HZ-560 古い版・取消した処方・訂正中の処方の処方箋を刷る・渡す、印刷の後の訂正・取消が医事職員に届かない
+
+- 起こりうること：訂正の前の版・取消した処方・訂正中の処方の処方箋を刷る、古い紙を渡す。印刷の後の訂正・取消（とくに受付の日と違う日の訂正）に医事職員が気づかず、古い紙について薬局に連絡しない。
+- 害：患者が誤った量・取りやめた薬で調剤を受ける。
+- 対策（`prescription-slips.md` 3.8・4.3・7.1・7.3・8.3）：発行は、処方の勧告ロックの下で今の確定版かを確かめる（409 `version-not-latest`・`prescription-cancelled` など）。訂正中は発行も交付の記録も止める（HZ-141）。交付の記録は今の紙（`current`）だけ。印刷の後に訂正・取消すると、受付一覧の印と、受付の日をまたぐ一覧（`GET /api/prescription-slips/attention`）に、始末を記録するまで出し続ける。交付の記録があるかどうかは問わない。
+- 確かめている試験：処方箋発行 `PS02_a_draft_only_a_cancelled_and_an_inside_prescription_are_not_printed`・`PS02_a_prescription_whose_reception_was_cancelled_is_not_printed`・`PS03_PS05_a_version_replaced_by_a_correction_is_not_printed_and_the_corrected_version_is`・`PS05_the_old_version_id_of_a_cancelled_prescription_is_not_printed_even_after_it_was_printed_once`・`PS04_a_prescription_with_an_open_correction_is_not_printed_until_it_is_discarded_or_finalized`／処方箋交付 `PS21_a_replaced_an_outdated_a_cancelled_and_a_settled_slip_cannot_be_handed_over_and_the_state_is_told`・`PS30_correcting_or_cancelling_a_printed_prescription_marks_only_its_encounter_whether_or_not_the_handover_was_recorded`・`PS30_PS31_after_a_correction_to_inside_dispensing_the_old_slip_is_listed_and_settling_it_clears_the_marks`・`PS31_settling_the_old_slip_clears_the_mark_even_without_a_recorded_handover_and_printing_the_new_version_alone_does_not`・`PS34_a_slip_cannot_be_handed_over_while_the_prescription_is_being_corrected`・`PS34_after_the_correction_is_finalized_the_slip_is_outdated_and_only_a_settlement_can_be_recorded`／処方箋一覧 `PS33_a_prescription_of_yesterday_changed_today_appears_until_the_old_slip_is_settled_and_the_new_version_is_printed`・`R8_two_patients_with_the_same_name_are_told_apart_by_number_and_birth_date_on_their_own_items`／処方箋順番 `PS40_in_any_order_slips_point_to_the_current_version_states_and_marks_follow_the_rules_and_patients_never_cross`
+- まだ確かめていないこと：受付一覧の印と一覧を職員が画面で見つけられること（#996）。すでに渡した紙を薬局が使うことは、ソフトでは止められない（連絡を促すだけ）。
+
+### HZ-561 再発行・訂正後の発行で紙が2枚出回り、二重に調剤される。新しい版が刷られず患者が処方箋なしで帰る
+
+- 起こりうること：元の紙と新しい紙が同時に出回る。再発行で使用期間が延びる。訂正の後の版を刷り忘れる。疑義照会で薬局が変えた量で調剤を済ませた後に、知らせを消すためだけに要らない処方箋を刷る。刷らない件の知らせが積もり、本当に始末の要る件が埋もれる。
+- 害：二重の調剤・過量。または薬が渡らない。
+- 対策（3.6・3.7・3.13・4.3・5.4・7.7）：発行は処方ごとの番号の鎖で、2枚目からは区分が要る（紙に「再発行」と前の紙の番号を刷る）。同じ版の再発行は交付年月日を変えられない（DB の CHECK）。古い版の紙は、同じ版の再発行で置き換わっていた紙も含めて、始末を1枚ずつ記録するまで知らせる。訂正の後の版を刷っていないことも知らせる（`newVersionPending`）。新しい紙が要らないときは、医師だけが版ごとに理由つきで「出さない」を記録でき、その版を刷ろうとすると 409 `slip-waived` で確かめを求める。
+- 確かめている試験：処方箋再発行 `PS10_a_reissue_of_the_same_version_carries_the_mark_the_remark_and_the_first_slip_date`・`PS10_PS14_the_cause_is_required_correction_is_refused_for_the_same_version_and_other_needs_a_reason`・`PS11_the_first_slip_of_a_corrected_version_must_be_a_correction_reissue_dated_today`・`PS13_a_reissue_tells_when_the_use_period_has_elapsed_from_the_fifth_day`／処方箋DB `PS12_db_the_app_connection_can_only_continue_the_chain_of_slips_with_the_right_cause_version_and_date`・`PS12_db_a_slip_cannot_go_back_to_an_older_version`・`PS14_db_reasons_forms_insurance_positions_and_the_stored_text_keep_their_shape`・`PS32_db_a_settled_slip_cannot_be_handed_over_and_handover_and_settlement_name_the_patient_of_the_slip`・`PS46_db_a_waiver_points_to_a_version_of_its_own_prescription_and_patient_once`／処方箋交付 `PS31_settling_the_old_slip_clears_the_mark_even_without_a_recorded_handover_and_printing_the_new_version_alone_does_not`・`PS35_every_slip_of_the_old_version_including_the_replaced_one_must_be_settled_after_a_correction`／処方箋出さない `PS37_the_pending_new_version_stays_after_settling_the_old_slip_until_the_new_version_is_printed`・`PS37_a_correction_to_inside_dispensing_and_a_cancellation_do_not_leave_a_pending_print`・`PS37_after_a_pharmacy_inquiry_the_next_day_the_waiver_clears_the_pending_print_and_printing_it_needs_an_acknowledgement`・`PS37_the_waiver_belongs_to_one_version_and_a_further_correction_is_pending_again`・`PS46_the_physician_records_once_that_the_corrected_version_is_not_issued_and_resending_is_200`・`PS46_only_a_physician_can_record_it_and_a_wrong_patient_in_a_refused_request_is_not_counted_as_a_mix_up`・`PS46_it_cannot_be_recorded_where_no_new_slip_is_pending`
+- まだ確かめていないこと：始末の窓が今の紙・置き換わった紙・古い版の紙を文字で分けること（PS-48。#996）。残り：同じ版の紙が2枚出回ることは止められない（紙の「再発行」と番号で薬局が気づく形。3.6）。交付・始末・「出さない」は誤って記録しても取り消せない（15節の13）。誤った「出さない」は、刷れば直る。
+
+### HZ-562 別の患者・別の受付の処方箋を刷る・渡す
+
+- 起こりうること：2つのタブ、窓口で続けて刷る、遅れて届いた発行の応答で前の患者の紙を刷る。取り込んだ書き出しで、発行の行と写しの患者が食い違う。
+- 害：別人の薬を受け取る。患者の情報が別人に渡る。
+- 対策（5.4〜5.6・7.0・13節）：発行・交付・始末・「出さない」の本文の患者・受付を処方と照らし、違えば 409 で何も書かず拒否の記録を残す。発行から患者への複合の外部キー。写しのどのページにも患者の氏名・生年月日・患者番号と発行の番号がある。別の医療機関の処方・発行は 404。取り込みは、写しの要約値・形・行との一致を確かめて拒む。
+- 確かめている試験：処方箋発行 `PS06_another_patient_with_the_same_kana_or_another_encounter_in_the_body_is_refused_with_a_denial_and_nothing_is_written`・`PS07_staff_of_another_tenant_get_404_for_printing_reading_handover_settlement_and_waiver_and_nothing_is_written`・`PS08_the_same_request_id_with_another_prescription_version_cause_or_reason_is_refused`・`PS08_two_simultaneous_sends_of_the_same_request_id_make_one_slip_and_both_name_it`／処方箋交付 `PS22_handover_and_settlement_with_another_patient_or_encounter_in_the_body_are_refused_with_a_denial`／処方箋一覧 `PS33_prescriptions_of_another_tenant_do_not_appear`・`R8_two_patients_with_the_same_name_are_told_apart_by_number_and_birth_date_on_their_own_items`／処方箋DB `PS12_db_a_slip_points_to_a_finalized_version_of_its_own_prescription_patient_and_physician`・`PS32_db_a_settled_slip_cannot_be_handed_over_and_handover_and_settlement_name_the_patient_of_the_slip`・`The_four_tables_are_isolated_per_tenant_with_forced_row_security`／処方箋順番 `PS40_in_any_order_slips_point_to_the_current_version_states_and_marks_follow_the_rules_and_patients_never_cross`／処方箋出入 `PS45_a_document_that_disagrees_with_its_row_is_refused_even_with_a_recomputed_digest`・`PS45_rows_the_api_would_not_have_written_are_refused_on_import`
+- まだ確かめていないこと：遅れて届いた発行の応答で前の患者の紙を刷らないこと（PS-42。CASE-01 の場面10）は、印刷用の要素を作る #996 の通し試験で確かめる。
+
+### HZ-563 処方箋の量の書き方が欠ける・誤って読まれる
+
+- 起こりうること：注射・外用の投与総量、屯服の1回量が欠ける。成分量を製剤量と、1日量を1回量と読む。古い版のマスタを指す注射の行が内服の書き方で刷られる。長い行が枠からはみ出して切れる。
+- 害：薬局が量を取り違える（数倍の過量・過少）、交付する本数を決められない。
+- 対策（3.4・6節・7.1 の5）：分量の欄の名前（分量・1回量・投与総量）と基準を1か所（`PrescriptionSlipComposer`）で組み、画面は写しを並べるだけにする。投与総量が要るかは薬の投与経路で決める（行の版によらない）。書き方の決まりに合わない・枠に収まらない処方は、行ごとの理由を付けて 409 `slip-not-printable` で止める。紙に刷れない文字（制御文字・書式の文字）が補足などにあるときも止める（`text-not-printable`）。処方の側の守り（注射・外用で投与総量がなければ確定できない、マスタの単位の抜けを拒む）は #911（HZ-114）。
+- 確かめている試験：処方箋中身 `PS15_PS18_each_kind_of_line_is_written_with_its_quantity_label_basis_and_directions_as_in_the_design_examples`・`PS15_per_timing_doses_that_are_all_equal_still_print_the_daily_amount`・`PS16_an_injection_line_without_a_total_quantity_is_not_printed_whichever_master_release_it_points_to_and_prints_after_a_correction`・`PS16_an_external_line_without_a_total_quantity_is_not_printed`・`PS17_a_daily_dose_that_does_not_divide_into_one_dose_is_not_printed`・`PS17_an_as_needed_line_with_a_daily_dose_or_a_number_of_days_is_not_printed`・`PS19_a_prescription_beyond_one_page_is_split_between_lines_and_every_page_says_its_number_of_the_total`・`PS47_the_width_of_a_drug_name_counts_the_line_number_and_half_and_full_width_characters_at_the_row_boundary`・`PS47_a_line_of_exactly_the_limit_prints_even_when_sent_to_the_second_page_and_one_row_more_is_refused`・`PS47_a_line_that_fits_only_the_first_page_is_refused_wherever_it_stands`・`PS47_a_quantity_text_longer_than_its_column_is_counted_in_rows`・`PS47_a_frame_too_long_for_one_ordinary_line_is_refused_for_the_whole_prescription`／投与総量マスタ `PS38_*`
+- まだ確かめていないこと：実際の紙・PDF で文字が枠に収まること（PS-44。#996）。残り：紙に収めるために医師が補足（留意事項）を削る訂正をすると、補足の情報が薬局に届かなくなる（ソフトは削り方を示さない）。
+
+### HZ-564 取り消した・古い版・選んでいない・別の患者の保険で処方箋が出る
+
+- 起こりうること：受付で保険を選んだ後に直された・取り消された保険、別の患者の保険、選んでいないままで刷る。公費だけの組を主保険と取り違える（HZ-013・014・143・145 の続き）。
+- 害：薬局での請求の誤り・返戻。別人の保険番号が紙に出る。
+- 対策（3.9・5.4）：受付で「保険なし」を含む選択をしていなければ刷らない。選んだ版が今の版でない・取り消されている・別の患者のものなら止める。紙に収まらない3つ目の公費も止める。使った版を、主保険・公費1・公費2の列に分けて発行に残す。期間外は止めずに応答で知らせる。
+- 確かめている試験：処方箋保険 `PS23_without_an_insurance_selection_nothing_is_printed_and_choosing_no_insurance_prints_an_empty_insurance`・`PS23_PS25_a_main_only_a_public_only_and_a_combined_selection_are_kept_apart_in_the_document_and_in_the_row`・`PS24_a_corrected_insurance_must_be_selected_again_and_the_document_then_carries_the_new_number`・`PS24_a_retracted_insurance_is_not_printed_until_another_choice_is_made`・`PS25_three_public_expenses_are_not_printed`・`PS26_an_insurance_out_of_its_period_on_the_slip_date_is_printed_and_the_response_tells_it`・`An_insurance_version_of_another_patient_is_refused_with_a_denial_only_when_printing`
+- まだ確かめていないこと：刷った後に保険が直されたことは、控え・受付の一覧の応答が示すだけで、始末の知らせにはしない（3.9）。画面での見せ方は #996。
+
+### HZ-565 印刷の記録と紙の実態が違う
+
+- 起こりうること：取りやめた印刷が「印刷済み」に見える。紙詰まりの刷り直しが「再発行」になる。開いたままのページや保存した PDF から刷り直しても記録に残らない。後から写しの中身が変わる。
+- 害：どの紙が出回っているか分からない。何を渡したかを後から示せない。
+- 対策（3.1・5.4・7.1・7.5・9節）：発行の記録は「紙の中身を出した」ことを表し、紙に刷った番号と照らす。写しは刷った文字列そのものを要約値つきで残し、書き換えられない（権限は SELECT・INSERT だけ）。同じ頼みの送り直しは同じ発行を返して行を増やさない。応答は `no-store`。控えは刷れない（`printable: false`）。
+- 確かめている試験：処方箋発行 `PS01_a_clerk_prints_a_finalized_outside_prescription_and_the_issue_row_keeps_staff_time_version_and_the_digest_of_the_stored_text`・`PS01_printing_leaves_one_print_audit_on_the_slip_and_a_view_audit_and_no_drug_name_reaches_the_audit_or_the_log`・`PS08_resending_the_same_request_returns_the_same_slip_and_writes_one_row`・`PS08_resending_after_the_slip_stopped_being_current_does_not_return_the_document`・`PS08_two_simultaneous_prints_with_different_request_ids_make_one_slip`・`When_the_audit_cannot_be_written_no_slip_handover_settlement_or_waiver_remains`／処方箋交付 `The_copy_shows_the_stored_document_is_not_printable_not_cached_and_leaves_a_view_audit`／処方箋DB `The_app_role_can_only_append_to_the_four_tables_and_cannot_rewrite_or_delete_their_rows`／処方箋出入 `PS45_slips_handovers_settlements_and_waivers_round_trip_and_the_stored_text_and_its_digest_do_not_change`・`PS45_a_stored_text_that_does_not_match_its_digest_is_refused`
+- まだ確かめていないこと：印刷用の要素を刷る間だけ置くこと（PS-44。#996）。残り：保存した PDF・画面の写しからの刷り直しは記録に残らない。
 
 ### 検査結果への対応の指示と記録（#536。M3-07）
 

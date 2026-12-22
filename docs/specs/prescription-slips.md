@@ -566,8 +566,8 @@ DB の制約では「要る」を守れない（別の表の値で決まる）�
 3. 同じ職員の同じ `requestId` の発行があれば：同じ処方・同じ `versionId`・同じ `reissue`（区分と理由。どちらもないことを含む）で、その発行の状態（4.3）が今も `current` なら、200 で同じ発行（写しを含む）を返す（結果の分からない送信の送り直し。新しい行は作らない。手順10の閲覧の記録も積む）。状態が `current` でなければ（送り直すまでの間に訂正・取消・始末・再発行があった）409 `slip-not-current` で写しを返さない（古い版の紙を送り直しで刷らせない）。処方・`versionId`・`reissue` のどれかが違えば 409 `request-id-reused`（中身を比べて違えば 409。`lessons.md` の冪等キーの決まり。コードレビューの R2）。冪等キーの確かめは、手順4の今の版の確かめより先に行う（送り直しを `version-not-latest` と取り違えない）。
 4. 処方の勧告ロックを取る。取消した処方なら 409 `prescription-cancelled`。`versionId` が今の確定版（`CurrentFinalizedVersions`）でなければ 409 `version-not-latest`。訂正の下書きがあれば 409 `correction-in-progress`（3.8）。院内処方（`dispensing = inside`）なら 409 `not-outside-dispensing`。今の確定版に出さないの記録（5.8）があり、その版の発行がまだなく、本文の `waiverAcknowledged` が真でなければ 409 `slip-waived`（理由の区分・記録した医師の ID・時刻だけ。補足は返さない）。画面は「医師がこの処方の処方箋を出さないと記録しています（理由）。刷る前に医師に確かめてください」を示し、確かめた後に `waiverAcknowledged: true` で送り直させる（要らない有効な処方箋を黙って刷らない。3.13）。`waiverAcknowledged` は手順3の送り直しの比べに入れない（確かめの印で、発行の中身ではない）。
 5. 印刷できるかを判定する（8.1 の `blockers` と同じ関数）。1つでもあれば 409 `slip-not-printable`（`blockers`：符号と行の番号。中身は返さない）：
-   - 行ごと：`total-quantity-missing`（3.4）、`once-not-convertible`・`as-needed-requires-once`・`as-needed-requires-times`（6.2・3.5）、`line-too-long-for-slip`（6.7。1行で1枚の処方の欄に入らない行。行の番号つき）
-   - 処方ごと：`slip-frame-too-long`（6.7。医療機関の所在地・患者の氏名・備考が長く、処方の欄の容量が足りない）、`facility-profile-missing`（3.10）、`insurance-not-selected`・`insurance-selection-stale`・`insurance-patient-mismatch`・`insurance-too-many-public-expenses`（3.9）
+   - 行ごと：`total-quantity-missing`（3.4）、`once-not-convertible`・`as-needed-requires-once`・`as-needed-requires-times`（6.2・3.5）、`line-too-long-for-slip`（6.7。1行で1枚の処方の欄に入らない行。行の番号つき）、`text-not-printable`（紙に刷れない文字。18節の5）
+   - 処方ごと：`slip-frame-too-long`（6.7。医療機関の所在地・患者の氏名・備考が長く、処方の欄の容量が足りない）、`too-many-pages-for-slip`（20枚を超える。18節の5）、`facility-profile-missing`（3.10）、`insurance-not-selected`・`insurance-selection-stale`・`insurance-patient-mismatch`・`insurance-too-many-public-expenses`（3.9）
    - `insurance-patient-mismatch` で止めたときだけ、取り違えの未遂として拒否の記録を残す（3.9。この手順は書き込みの要求なので記録する。8.1 の読みでは記録しない）。
 6. 前の発行を読む（その処方の最後の `issue_number`）：
    - 前の発行がなく `reissue` がある → 400 `reissue-not-allowed`。
@@ -576,7 +576,7 @@ DB の制約では「要る」を守れない（別の表の値で決まる）�
 7. 交付年月日を決める（3.7）。同じ版の再発行で、交付年月日から4日を過ぎていれば `usePeriodElapsed` を真にする。
 8. 印字の中身を作る（6節）。患者の基本情報の今の版、医療機関の情報の今の版、受付の保険の選択と版の中身、医師の表示名、設定の `signature_mode` を読む。写しを1つの直列化の関数で文字列にし、その UTF-8 のバイト列から要約値を作る（3.3）。
 9. 発行の行を足す（`issue_number` は最後 + 1。前の発行の列を写す）。一意の違反（同時の発行）は 409 `slip-already-issued` に直す。
-10. `IPatientAccessAudit.OpenAsync`（応答が患者の識別情報と処方の中身を返すため）。監査 `prescription.printed`（対象は発行。補足に版の ID と第N回）。
+10. `IPatientAccessAudit.OpenAsync`（応答が患者の識別情報と処方の中身を返すため）。監査 `prescription.printed`（対象は発行。版の ID と第N回は発行の行から辿る）。
 
 応答 201：先頭に `prescriptionId`・`patientId`・`encounterId`（処方の行から決めた値。7.5・8.1 と同じ形）、`slipId`、`issueNumber`、`slipDate`、`usePeriodElapsed`、`insuranceOutOfPeriod`、`document`（6.8 の写し）。ヘッダー `Cache-Control: no-store`。
 
@@ -672,6 +672,7 @@ DB の制約では「要る」を守れない（別の表の値で決まる）�
 | `POST /api/prescription-slips/{slipId}/settlement` | `prescription.print` | `requestId`、`patientId`、`encounterId`、`outcome`、`note` | 200：`slipId`、`settledAt`、`currentSlipSettled` |
 | `GET /api/prescription-slips/{slipId}` | `prescription.print.view` | ― | 7.5。`no-store` |
 | `GET /api/prescription-slips/attention` | `prescription.print.view` | ― | 8.3。`no-store` |
+| `GET /api/prescription-slips/attention/count` | `prescription.print.view` | ― | 8.3。件数だけ。無操作の時刻を進めない |
 | `POST /api/prescriptions/{prescriptionId}/slip-waivers` | `order.confirm`（医師） | 7.7 | 200（7.7） |
 | `GET /api/facility-profile` | `settings.read` | ― | 今の版（なければ 404） |
 | `POST /api/facility-profile/versions` | `settings.update` | `requestId`、`expectedVersion`（初回は 0）、`name`、`address`、`phone`、`prefectureCode`、`institutionCode` | 201。`expectedVersion` が違えば 409 `facility-profile-version-conflict`。同じ職員の同じ `requestId` で中身が同じなら 200 で同じ版、違えば 409 `request-id-reused` |
@@ -684,12 +685,13 @@ DB の制約では「要る」を守れない（別の表の値で決まる）�
 
 `GET /api/prescription-slips/attention`（権限 `prescription.print.view`）。受付の日によらず、医療機関全体で、4.3 の `SettlementRequired` か `NewVersionPending` が真の処方を返す（`prescriptions.md` の `open-corrections` と同じく、受付・日をまたぐ一覧）。
 
-件ごとに：`prescriptionId`、`patientId`、患者の表示名（受付一覧と同じ項目。Patients の公開の口で読む）、`encounterId`、受付の診療日、`settlementRequired`、`newVersionPending`、始末の要る紙ごとの `slipId`・`slipLabel`・`issueNumber`・`issuedAt`・`handover`（`recorded`・`not-recorded`）、処方が古くなった時刻（訂正の確定・取消の時刻）。並びは古くなった時刻の古い順。
+件ごとに：`prescriptionId`、`patientId`、患者の表示名（受付一覧と同じ項目。Patients の公開の口で読む）、`encounterId`、受付の診療日、`settlementRequired`、`newVersionPending`、始末の要る紙ごとの `slipId`・`slipLabel`・`issueNumber`・`issuedAt`・`handover`（`recorded`・`not-recorded`）、処方が古くなった時刻 `outdatedAt`（訂正の確定・取消の時刻）。応答は `{ "items": [...] }`。並びは古くなった時刻の古い順。
 
 - 処方の中身（薬名・量）と写しは返さない。患者ごとの `OpenAsync` は呼ばない（中身を開くのは 8.1 の受付の処方箋の一覧で、そこで呼ぶ。`open-corrections` と同じ扱い）。患者の識別の欄（表示名）を返すので、実装の PR で `patients.md` 5節の「OpenAsync なしで識別情報を返してよい口」の表に行を足す（`lessons.md`。PR #835 の前例）。
 - 件数の上限は置かない（始末すれば消える一覧で、たまり続けることを見せるのが目的）。並び替え・絞り込みは作らない。
 - 受付一覧の画面は、この一覧の件数を見出しに出し、件を開くと 8.1 の受付の処方箋の一覧（前の日の受付でも開ける）に移る（17節の問い6）。
-- 一覧の読みなので患者ごとの閲覧の記録は積まない。拒否の記録も残さない。
+- 一覧の読みなので患者ごとの閲覧の記録は積まない。拒否の記録も残さない。一覧の単位の記録 `prescription.slip_attention_viewed`（患者 ID なし）を1件残す（18節の3）。
+- 件数だけの口 `GET /api/prescription-slips/attention/count`（`{ "count": n }`。同じ権限）を別に置く。受付一覧の見出しが定期に読むので、無操作の時刻を進めず、患者の情報を返さず、監査も積まない（18節の3）。
 - 医師が出さないと記録した版（7.7）の処方は、`NewVersionPending` が偽になるので、古い版の紙の始末が済んでいればこの一覧から消える（3.13）。件ごとに、`newVersionPending` が真の件は「医師に、刷るか出さないかを確かめる」ことが分かるように示す（17節の問い6）。
 - 次の変更への申し送り（M3-12c の受入テストと実装の PR の受入条件に入れる）：
   - 臨床安全の R8：件の患者の表示名に患者番号と生年月日が入ることを受入テストで確かめる。同姓同名の P1・P1' の件を並べ、識別の欄で見分けられることを PS-33 か PS-40 に足す（前の日の受付を開く入口で、今日の受付一覧のような同じ日の文脈がないため）。
@@ -715,11 +717,12 @@ DB の制約では「要る」を守れない（別の表の値で決まる）�
 
 | 符号 | 患者ID | 対象 | いつ |
 | --- | --- | --- | --- |
-| `prescription.printed`（既にある） | 必須 | `prescription_slip` | 7.1（補足に版の ID・第N回・区分） |
+| `prescription.printed`（既にある） | 必須 | `prescription_slip` | 7.1（版の ID・第N回・区分は対象の行から辿る。監査の行に補足の欄はない。18節の1） |
 | `prescription.slip_handed_over`（新） | 必須 | `prescription_slip` | 7.3 |
-| `prescription.slip_settled`（新） | 必須 | `prescription_slip` | 7.4（補足に `outcome`。`note` は入れない） |
-| `prescription.slip_waived`（新） | 必須 | `prescription_version`（既にある対象の種類） | 7.7（補足に `reason`。`note` は入れない） |
-| `facility.profile_recorded`（新） | ― | `facility_profile_version` | 8.2（Access が書く。補足に版の番号。名称・所在地などの値は入れない） |
+| `prescription.slip_settled`（新） | 必須 | `prescription_slip` | 7.4（`outcome` は対象の行から辿る。`note` は入れない） |
+| `prescription.slip_waived`（新） | 必須 | `prescription_version`（既にある対象の種類） | 7.7（`reason` は対象の版の「出さない」の記録から辿る。`note` は入れない） |
+| `facility.profile_recorded`（新） | ― | `facility_profile_version` | 8.2（Access が書く。版の番号は対象の行から辿る。名称・所在地などの値は入れない） |
+| `prescription.slip_attention_viewed`（新） | ― | なし | 8.3（一覧を読むたびに1件。件数の口では残さない。18節の3） |
 | `patient.viewed` など | 必須 | `patient` | 7.1・7.5・8.1（`OpenAsync`） |
 
 - 患者の識別情報か処方の中身を返す応答（lessons の「ついでに今の状態を返す」応答も数える）：発行の 201 と送り直しの 200（7.1 の手順3）、控え（7.5）、受付の処方箋の一覧（8.1）。どれも `OpenAsync` を呼ぶ。409・交付・始末・出さないの記録（7.7）の 200 は識別情報も中身も返さない（発行の番号・職員・時刻・符号だけ）。日をまたぐ一覧（8.3）は患者の表示名だけを返し、中身を返さないので `OpenAsync` を呼ばない（`patients.md` 5節の表に行を足す）。
@@ -1258,3 +1261,21 @@ PS の操作の帯の［内容を確かめて印刷する］で開く。処方�
 - 推奨で残したもの（M3-12d の受入条件に足す。セキュリティの R1・R2）：（R1）`#slip-print` の中身を捨てる場面に、`afterprint` に加えて自動ロック・ログアウト・開いている患者の切り替えを入れる（患者の氏名・保険の番号が印刷用の要素に残らない）。（R2）R1 の見出しの「処方箋の対応：N件」は、`prescription.print.view` を持つ職員だけに出す（持たない職員には見出しの行ごと出さない）。
 - 推奨で残したもの（M3-12c の受入条件に足す。コードのレビュー）：6.7 の `slip-frame-too-long` の条件を式で書く。「続きの印・以下余白の段を引いた後の容量（`SlipRowsPerPage − 2 − 超過`）が、ふつうの行1つ（2段）を割る」で、17.7 の「2段＋2段」の書き方とそろえる。
 - 推奨で残したもの（M3-12c・M3-12d の受入条件にする）：`usePeriodElapsed` を発行の前に 8.1 で返して窓で示す（臨床安全の R2・設計の R4）、窓を開いた後に保険の選択が変わったことをサーバーが気づく形（臨床安全の R3）、503 の後の確かめを待つ間は再発行の理由の欄を変えられないようにする（同 R4）、17.1 の入口3を常に出す（設計の R2）、400 `reissue-cause-mismatch` と 7.7 の 409 の文・`requestId` の作り直しの規則（設計の R3）。
+
+## 18. 実装で決めたこと（#541。M3-12c）
+
+受入テストの PR #1001 が「決まっていない・食い違う」と挙げた点と、実装で足した細部。
+
+1. **監査の「補足」**：監査の行には補足の欄がない（`audit-integrity-chain.md` 12.2）。版の ID・第N回・区分・始末の結果・出さない理由は、対象の行から辿る（9.2 を直した。#910 のコードの R2・臨床安全の R3）。
+2. **409 の項目名**：`version-not-latest` は `latestVersionNumber` だけ、`slip-not-current` は紙の状態 `slipStatus`（4.3 の符号）、`slip-waived` は `reason`・`recordedAt`・`recordedBy`、`slip-not-printable` は `blockers`（配列。1件は `code` と `lineNo`。処方ごとの理由は `lineNo` が null）。どれも写し・薬名・補足を含まない。
+3. **日をまたぐ一覧（8.3）**：応答は `items`、古くなった時刻は `outdatedAt`。一覧の単位の記録 `prescription.slip_attention_viewed` を残す（医療機関全体の患者が出るので、`open-corrections` の「残さない」理由が当たらない。セキュリティの P1）。件数だけの口 `attention/count` を分けた：見出しの件数のために一覧を定期に読むと、そのたびに閲覧の記録が積もり、無操作のロックもかからなくなるため。
+4. **`outdatedBy`（8.1）**：`at`・`by`（`staffId`・`displayName`）・`kind`（`correction`・`cancellation`）。取消した処方は取消、そうでなければ、始末の済んでいない最も古い紙を古くした訂正の確定を返す。
+5. **止める理由を2つ足した**（7.1 の5）：
+   - `too-many-pages-for-slip`：長い行が多く、20枚（DB の `page_count` の上限）を超える処方。止めないと DB の CHECK に当たって 500 になる。
+   - `text-not-printable`：補足・薬名・氏名などに、制御文字・書式の文字（文字の向きを変えるものを含む）がある処方。処方の保存は補足で NUL しか拒まないので入りうる。刷ると、紙の見え方が画面と違い、書き出しの取り込み（13節）も拒む写しになる。補足の改行・タブだけは、全角の空白1つに直して刷る。
+6. **写しの長さの上限**（13節の「長さ」）：番号・符号の短い欄は100字、氏名・薬名・所在地・補足は200字、分量・用法及び用量は1000字、備考は3件まで・1件64字、全体は 256 KiB。発行の前の確かめと取り込みが同じ関数を使う。
+7. **`remarks`** は、今は空の配列（備考に刷るのは再発行の文だけで、それは `reissue` に入る）。
+8. **`waiverAcknowledged`** は、本文の真偽だけを見る。職員が医師に確かめたことは、サーバーでは確かめられない（画面で確かめさせる。#996）。出さないの記録がないときに真を送っても、何も変わらない。
+9. **保険の状態 `patient-mismatch`**（8.1 の `insurance`）：選んだ版が受付の患者のものでないとき。`blockers` の `insurance-patient-mismatch` と組になる。
+10. **`IPrescriptionSlipState`**（4.2）は2つの読みを持つ：`ReadAsync`（処方ごとの `PrescriptionSlipFlags`）と `AffectedAsync`（その訂正・取消で新しく古くなった紙があるか。応答の `printedSlipAffected`。4.3）。
+11. **交付のトリガー**（5.6）の SQLSTATE は `ZR008`、書き出しの形の版は26（`tenant-export.md` 26節）。
