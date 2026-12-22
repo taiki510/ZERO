@@ -610,7 +610,7 @@ public sealed record ReceiptMedicalDataSubmission(
 
 | 場面 | 扱い |
 | --- | --- |
-| 当日の検査の行が古い版（請求用コードなし）を指す | 409 `lab-claim-code-missing`（当たった行をすべて返す）。何も書かない。案内は、医事職員がレセコンで入れる道を先に示す。医師が指示を取消して新しく出し直すのは、検体を外注へ出す前だけ（出した後に取消すと、検査会社が古い指示の ID で返す結果が取消した指示に結び付かず、手で結び付けるまで宙に浮く。`lab-results-import.md` 5.4。画面の文言は画面設計担当） |
+| 当日の検査の行が古い版（請求用コードなし）を指す | 409 `lab-claim-code-missing`（当たった行をすべて返す）。何も書かない。案内は、医事職員がこの受付の中途データをすべてレセコンで入れる道だけにする（ほかの止まる理由が片付いてから。`billing-link-m3-ui.md` 14.4）。**医師に指示の取消と出し直しを頼む案内はしない**：「診察終了」以後の受付には検査の指示を作れず（409 `encounter-examination-finished`）、来院を送った受付は「診察中」に戻せない（409 `revert-blocked-by-billing`）ので、取消だけができて出し直せず、検査の抜けた中途データが送れるようになる（HZ-168・HZ-171。PR #1020 の臨床安全 S1）。検体を外注へ出した後の取消は、検査会社が古い指示の ID で返す結果が結び付かず、宙に浮く害もある（`lab-results-import.md` 5.4） |
 | 栄養指導の記録を書いている途中（下書き・訂正の下書き） | 409 `open-nutrition-record-drafts`（件数と書き手）。管理栄養士が確定か破棄をしてから送る |
 | 書き手の管理栄養士が不在で、下書きが残る | 送れない（処方の訂正の下書きと同じ。HZ-531 の型）。12.17 の3 |
 | 当たる受付で「次回の受診時」の検査を採った | 送らない。下見に `labsNotSent` で示し、医事職員がレセコンで入れる（ADR-0058 の決定1） |
@@ -691,6 +691,8 @@ public sealed record ReceiptMedicalDataSubmission(
 | 画面（12.16） | `billing-link-m3-ui.md`（ux-designer） |
 
 ### 12.16 画面
+
+（#543 で書いた：`billing-link-m3-ui.md` 14節。API に足すことの頼みは同 14.10。）
 
 画面設計担当（`ux-designer`）が `billing-link-m3-ui.md` に節を足す：下見の検査・栄養指導の並べ方、「送らない検査（前の受付の指示）」と「記録がまだない栄養指導の依頼」の示し方（送信を止めない知らせとして）、`open-nutrition-record-drafts`・`lab-claim-code-missing` の 409 の示し方、印の部分 `lab_orders`・`nutrition` の文言、`partialRegistered` の `drugs` の文言（12.9）。約束に当たる点：下見の応答の `patientId`・`encounterId` を開いている受付と照らす（#224 の共通の仕組み。6.1 のまま）。栄養指導の記録の中身を医事職員の画面に出さない。
 

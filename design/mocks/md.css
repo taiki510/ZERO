@@ -1,0 +1,28 @@
+/*
+ * 会計連携（画面B）の中途データの下見と送信（#543、docs/specs/billing-link-m3-ui.md 14節）の見本で足す見た目。
+ * 値は visual/tokens.css の変数から読む（visual/components.css が読み込む）。色や大きさの直接の値は書かない。外部から何も読み込まない。
+ */
+@import url("visual/components.css");
+
+.md-page { padding: var(--zero-space-2) var(--zero-space-4); display: grid; gap: var(--zero-space-2); align-content: start; }
+.md-line { display: flex; gap: var(--zero-space-3); align-items: baseline; flex-wrap: wrap; }
+.md-line h2 { margin: 0; font-size: var(--zero-font-size-heading-3); }
+.md-card { display: grid; gap: var(--zero-space-2); }
+.md-card > h2 { margin: 0; }
+.md-ops { display: flex; gap: var(--zero-space-3); align-items: center; flex-wrap: wrap; }
+.md-ops .spacer { flex: 1; }
+.md-notice ul { margin: var(--zero-space-1) 0 0; padding-left: var(--zero-space-5); display: grid; gap: var(--zero-space-1); }
+.md-notice p { margin: 0; }
+
+/* 送る内容：4つの組（処方・病名・検査・栄養指導）を1つの表に縦に並べる。組の見出しの行に件数 */
+table.md-items { border-collapse: collapse; width: 100%; }
+table.md-items th, table.md-items td { text-align: left; vertical-align: top; padding: var(--zero-table-cell-padding-y) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); line-height: var(--zero-line-height-dense); overflow-wrap: anywhere; }
+table.md-items th.group { width: 8em; background: var(--zero-color-surface-muted); font-weight: var(--zero-font-weight-bold); white-space: nowrap; }
+table.md-items th.group small { display: block; font-size: var(--zero-font-size-sub); font-weight: var(--zero-font-weight-regular); }
+table.md-items tbody { border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong); }
+table.md-items .name { font-weight: var(--zero-font-weight-bold); }
+
+/* ZERO から送らない検査：送る内容の表の外に、別の枠で置く（送る行と読ませない） */
+.md-not-sent { border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: var(--zero-space-2) var(--zero-space-3); display: grid; gap: var(--zero-space-1); }
+.md-not-sent h3 { margin: 0; font-size: var(--zero-font-size-heading-3); }
+.md-not-sent p { margin: 0; }

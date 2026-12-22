@@ -128,9 +128,12 @@ done
 # shellcheck disable=SC2016
 for line in '          name: ci-key-${{ steps.key.outputs.key }}' '          key="$(scripts/ci-main-jobs.sh key)"' \
   '            scripts/ci-main-jobs.sh select "$EVENT" >"$RUNNER_TEMP/ci-select.txt" 2>"$RUNNER_TEMP/ci-select.log"' \
-  '    - cron: "23 19 * * *"' "    if: \${{ github.event_name != 'schedule' }}" \
-  "    if: \${{ !cancelled() && needs.changes.outputs.backend != 'false' }}"; do
+  '    - cron: "23 19 * * *"' "    if: \${{ github.event_name != 'schedule' }}"; do
   if grep -qxF -- "$line" "$Y"; then ok "ci.yml にある：${line#"${line%%[! ]*}"}"; else ng "ci.yml にない：$line"; fi
+done
+# 毎日の全件では changes が飛ばされるので、!cancelled() がないジョブは一緒に飛ばされる
+for j in $ALL; do
+  if grep -qF "\${{ !cancelled() && needs.changes.outputs.$j != 'false'" "$Y"; then ok "毎日の全件で $j のジョブが飛ばされない条件がある"; else ng "ci.yml の $j のジョブの条件に !cancelled() がない"; fi
 done
 
 echo

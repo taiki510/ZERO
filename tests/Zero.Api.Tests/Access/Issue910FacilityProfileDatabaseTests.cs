@@ -134,7 +134,7 @@ public sealed class Issue910FacilityProfileDatabaseTests : Issue910FacilityProfi
     [Trait("Req", "NFR-015-2")]
     public async Task PS27_zero_app_has_only_select_and_insert_on_the_table_including_column_and_inherited_privileges()
     {
-        await WorldAsync(); // 起動して移行を当てる
+        await WorldAsync(); // アプリを起動する（移行は当て済み）
         await using var owner = await new IsolationDb(Root).OpenOwnerAsync();
         foreach (var role in new[] { "zero_app", "zero_app_login" })
         {
