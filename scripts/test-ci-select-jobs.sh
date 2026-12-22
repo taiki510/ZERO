@@ -75,6 +75,10 @@ want "web/e2e/ の下でもインストーラの形なら、試験のファイ�
   "backend frontend e2e container_job" false "$(files test/1-x web/e2e/x.dmg)"
 want "バックエンドの試験が呼ぶスクリプト（scripts/fetch-fhir-packages.sh）：バックエンドと運用のスクリプトを流す" \
   "backend ops" false "$(files infra/1-x scripts/fetch-fhir-packages.sh)"
+want "バックエンドの試験を2つの組に分けて流すスクリプト（scripts/ci-backend-tests.sh。#947）：バックエンドと運用のスクリプト（つなぎ目の試験）を流す" \
+  "backend ops" false "$(files infra/1-x scripts/ci-backend-tests.sh)"
+want "そのつなぎ目の試験だけ（scripts/test-ci-backend-tests.sh）：運用のスクリプトだけを流す" \
+  "ops" false "$(files infra/1-x scripts/test-ci-backend-tests.sh)"
 want "ビルドの設定（Directory.Packages.props・global.json・Zero.slnx・.editorconfig）：バックエンド・通し試験・コンテナを流す" \
   "backend e2e container_job" false "$(files deps/1-x Directory.Packages.props,global.json,Zero.slnx,.editorconfig)"
 want "配布の定義（deploy/）：画面以外のすべてを流す" \

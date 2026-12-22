@@ -72,10 +72,19 @@ jobs:
           { echo '### 流すジョブ（scripts/ci-select-jobs.sh。理由はこの手順の記録）'; echo '```'; cat "$RUNNER_TEMP/ci-select.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
 
   backend:
-    name: バックエンド（ビルド・テスト）
+    # 試験を2つの組に分け、別々のランナーで並べて流す（#947。設計と比べた案は docs/specs/ci-backend-test-split.md）。
+    # 分け方と、全件が流れることの確かめは scripts/ci-backend-tests.sh。組の番号がそこまで届くこと（この欄の形、「テスト」の手順の
+    # 形）は scripts/test-ci-backend-tests.sh が確かめるので、書き方を変えるときは合わせて直す。
+    # ジョブの ID は変えない：後ろのジョブが見る needs.backend.result は2つの組をまとめた結果で、どちらかが落ちれば success にならない
+    name: バックエンド（ビルド・テスト ${{ matrix.part }}/2）
     needs: [changes]
     # !cancelled()：changes が飛ばされた（main へのプッシュ）・落ちたときも、この条件で決める（ないと一緒に飛ばされる）
     if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
+    strategy:
+      # 片方が落ちても、もう片方は最後まで流す（落ちた試験の全体を見せ、時間切れの取り消しと紛れさせない）
+      fail-fast: false
+      matrix:
+        part: [1, 2]
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
     # 上限は止まった試験を打ち切るためのもので、検査の中身ではない。20分から35分にした（#603）。
     # 試験の段の所要時間は、同じ仮想マシン（16コア）で同時に動くCIと担当の試験の負荷でほぼ倍まで変わる
@@ -83,8 +92,9 @@ jobs:
     # 負荷が高いと通る run も20分の手前まで来ており、PR の run が上限で取り消され、再実行でさらに負荷が増えていた。
     # 試験が速くなっても、上限は負荷の高いときの成功の最長（約20分）の1.5倍以上を保つ。
     # 35分から39分にした（#946）。同じ仮想マシンで CI と担当の verify が重なり、33分かかる run や35分を超えて取り消される run が続いた。
-    # 39分は scripts/test-heavy-slot.sh の連動（枠の予約 2400 秒 > 上限の秒数）を満たす最大の値。一時の手当てで、根本は負荷の重なり
-    # （試験を2つのジョブに分ける案は別チケットで設計する）。時間切れで取り消されたときは、最後の手順がジョブの要約に書く。
+    # 39分は scripts/test-heavy-slot.sh の連動（枠の予約 2400 秒 > 上限の秒数）を満たす最大の値。根本は負荷の重なりで、試験を2つの組に
+    # 分けた（#947）。上限は、分けた後の時間を測ってから決め直す（設計の 3.7。それまでは39分のまま）。
+    # 時間切れで取り消されたときは、最後の手順がジョブの要約に書く。
     timeout-minutes: 39
     services:
       postgres:
@@ -151,23 +161,32 @@ jobs:
         run: dotnet build --no-restore -c Release
       # 同じ仮想マシンで同時に流す CI のバックエンドの試験を2本までにする（#812。scripts/heavy-slot.sh の枠。ランナー3台は
       # 同じ利用者で動くので、その利用者のホームの枠を分け合う。担当の手元の枠とは別で、担当の verify は CI を待たせない）。
-      # 枠は負荷を下げるためのもので、検査ではない：待ちの上限（8分）に達したとき、枠を取れないときも、警告を出して試験を流す
-      # （試験を飛ばすことはない）。待ちはジョブの上限（39分）に含まれる。上限を延ばすときは scripts/test-heavy-slot.sh の連動を見る
+      # 1つの実行が2つの組で枠を2つ使うので、2つの実行が重なるだけで3本目が待つ。枠なしで3本目を流すとメモリが足りる根拠がない
+      # ため、待ちの上限（20分）に達したとき・枠を取れないときは、試験を流さずに失敗で終わる（#947。設計の 3.6）。
+      # 流さないまま通ることはない。待ちはジョブの上限（39分）に含まれる。上限を延ばすときは scripts/test-heavy-slot.sh の連動を見る
       - name: テスト
         env:
           ZERO_TEST_DB: Host=localhost;Port=${{ job.services.postgres.ports['5432'] }};Username=zero;Password=zero_ci
           ZERO_HEAVY_SLOTS: "2"
-          ZERO_HEAVY_WAIT_MAX: "480"
+          ZERO_HEAVY_WAIT_MAX: "1200"
           ZERO_HEAVY_POLL: "10"
+          ZERO_TEST_PART: ${{ matrix.part }}
         run: |
           export ZERO_HEAVY_SLOT_DIR="$HOME/.local/state/zero/ci-backend-slots"
           . scripts/heavy-slot.sh
           slot_rc=0
-          heavy_slot_acquire "CI のバックエンドの試験（run ${GITHUB_RUN_ID}）" || slot_rc=$?
+          slot_start=$SECONDS
+          heavy_slot_acquire "CI のバックエンドの試験（組${ZERO_TEST_PART}。run ${GITHUB_RUN_ID}）" || slot_rc=$?
           if (( slot_rc != 0 )); then
-            echo "::warning::CI の試験の枠を取れなかったため（終了コード ${slot_rc}）、枠なしで試験を流します（#812）"
+            slot_msg="枠を取れず（終了コード ${slot_rc}）、試験を流していない（組${ZERO_TEST_PART}）。理由はこの手順の記録"
+            if (( slot_rc == heavy_slot_wait_exhausted )); then
+              slot_msg="枠が空かず、試験を流していない（組${ZERO_TEST_PART}、待った $(( (SECONDS - slot_start) / 60 )) 分）。失敗したジョブだけを流し直す"
+            fi
+            echo "::error::${slot_msg}（#947）"
+            echo "### ${slot_msg}（#947）" >>"$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
-          dotnet test --no-build -c Release 9>&-
+          scripts/ci-backend-tests.sh "$ZERO_TEST_PART" 9>&-
       # 取り消されたとき、上限に近い経過時間なら時間切れと要約に書く（#946。検査ではなく見分けのための記録。
       # 別の取り消し（新しいプッシュによる concurrency の取り消しなど）は経過時間が短いので書かない）。
       # この手順に別の上限は付けない（試験の手順を今より早く打ち切らないため）。
@@ -183,7 +202,7 @@ jobs:
           [[ "$ZERO_JOB_TIMEOUT_MINUTES" =~ ^[0-9]+$ ]] || exit 0
           elapsed=$(( $(date +%s) - start ))
           if (( elapsed >= (ZERO_JOB_TIMEOUT_MINUTES - 2) * 60 )); then
-            echo "### バックエンドのジョブが上限（${ZERO_JOB_TIMEOUT_MINUTES}分）で打ち切られた可能性が高い（経過 $(( elapsed / 60 )) 分。#946）" >>"$GITHUB_STEP_SUMMARY"
+            echo "### バックエンドのジョブ（組${{ matrix.part }}）が上限（${ZERO_JOB_TIMEOUT_MINUTES}分）で打ち切られた可能性が高い（経過 $(( elapsed / 60 )) 分。#946）" >>"$GITHUB_STEP_SUMMARY"
           fi
 
   frontend:
@@ -302,6 +321,8 @@ jobs:
         run: scripts/cloud/test-gh-rest.sh
       - name: 重い試験の同時実行の上限の試験（scripts/heavy-slot.sh。使い捨ての枠の置き場で、待つ・待ちの上限・止められた担当の枠が外れることを確かめる。#638）
         run: scripts/test-heavy-slot.sh
+      - name: バックエンドの試験を2つの組に分けて流すスクリプトの試験（scripts/ci-backend-tests.sh。偽の dotnet で、全件が流れることと、マトリクスの番号から絞り込みまでのつなぎ目を確かめる。#947）
+        run: scripts/test-ci-backend-tests.sh
       - name: 作業 VM の残りものの片付けの試験（scripts/host/cleanup-leftovers.sh。偽の docker で、既定では消さないこと・動いているものに触れないことを確かめる。#812）
         run: scripts/host/test-cleanup-leftovers.sh
       - name: 関門の変更検知の試験（scripts/gate-guard.sh。使い捨てのリポジトリで検知する・しないを確かめる）
