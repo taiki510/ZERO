@@ -5,7 +5,7 @@ using Zero.Modules.Access;
 namespace Zero.Modules.Records;
 
 /// <summary>
-/// 記録のひな形の書き出し・取り込み（#547、record-templates.md 9節、tenant-export.md 26節）。取り込みの中身の確かめは API の入口と同じ
+/// 記録のひな形の書き出し・取り込み（#547、record-templates.md 9節、tenant-export.md 27節）。取り込みの中身の確かめは API の入口と同じ
 /// <see cref="RecordTemplateContent"/> を使う。ひな形の数の上限と、作成と変更の時刻の前後は拒む条件にしない（正しい書き出しを拒むと復元が止まる）。
 /// </summary>
 internal sealed partial class RecordsPortableSection

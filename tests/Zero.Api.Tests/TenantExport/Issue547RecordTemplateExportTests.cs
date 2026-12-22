@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace Zero.Api.Tests.TenantExport;
 
-/// <summary>記録のひな形の書き出し・取り込み（#547、docs/specs/record-templates.md 9節・15節の RT-13、tenant-export.md 26節）。</summary>
+/// <summary>記録のひな形の書き出し・取り込み（#547、docs/specs/record-templates.md 9節・15節の RT-13、tenant-export.md 27節）。</summary>
 public sealed class Issue547RecordTemplateExportTests : TenantExportTestBase
 {
     private const string TemplateFile = "records/record_template.ndjson";
@@ -164,7 +164,7 @@ public sealed class Issue547RecordTemplateExportTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = Clone(await ExportOkAsync(s.Tenant));
-        RewriteManifest(folder, m => m["formatVersion"] = 25);
+        RewriteManifest(folder, m => m["formatVersion"] = 26);
         var target = await NewTargetAsync();
 
         var (exit, _) = await ImportAsync(target, folder);
