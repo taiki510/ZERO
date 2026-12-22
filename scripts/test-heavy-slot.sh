@@ -213,33 +213,55 @@ for a in "" "run" "run 説明" "run 説明 --" "run 説明 true" "go 説明 -- t
 done
 check "run の引数の誤り（説明・-- ・コマンドがない、知らない動作）は終了コード2" '[[ $bad == 0 ]]'
 
-# 10. CI のバックエンドのテストの手順（#812）：同じ仮想マシンの CI の試験を2本までにする枠。枠は負荷を下げるためのもので、
-#     取れなくても試験は必ず流す。ci.yml から手順の run をそのまま取り出し、偽の dotnet で動かして確かめる
+# 10. CI のバックエンドのテストの手順（#812・#947）：同じ仮想マシンの CI の試験を2本までにする枠。枠を取れなければ、枠なしで流さず、
+#     試験を流さずに失敗で返す（流さないまま通らない）。ci.yml から手順の run をそのまま取り出し、偽の dotnet で動かして確かめる。
+#     組の番号から絞り込みまでのつなぎ目と、スクリプトの一覧の確かめは scripts/test-ci-backend-tests.sh が見る
 CI="$src/.github/workflows/ci.yml"
 ci_step="$(awk '/^  backend:/{b=1} b && /^      - name: テスト$/{s=1; next} s && /^      - /{exit} s && /^  [a-z]/{exit} s' "$CI")"
 ci_run="$(awk '/^        run: \|$/{r=1; next} r && /^          /{sub(/^          /, ""); print; next} r{exit}' <<<"$ci_step")"
-check "CI のテストの手順は、枠を2つ（ZERO_HEAVY_SLOTS）・待ちの上限を決め、Release の全件を流す" \
-  'grep -qx "          ZERO_HEAVY_SLOTS: \"2\"" <<<"$ci_step" && grep -qE "^          ZERO_HEAVY_WAIT_MAX: \"[0-9]+\"$" <<<"$ci_step" && grep -qx "dotnet test --no-build -c Release 9>&-" <<<"$ci_run"'
+check "CI のテストの手順は、枠を2つ（ZERO_HEAVY_SLOTS）・待ちの上限を20分に決め、組ごとに流すスクリプトを、枠の記述子を渡さずに呼ぶ" \
+  'grep -qx "          ZERO_HEAVY_SLOTS: \"2\"" <<<"$ci_step" && grep -qx "          ZERO_HEAVY_WAIT_MAX: \"1200\"" <<<"$ci_step" && grep -qxF "scripts/ci-backend-tests.sh \"\$ZERO_TEST_PART\" 9>&-" <<<"$ci_run"'
 mkdir -p "$T/cibin" "$T/cihome"
-printf '#!/usr/bin/env bash\necho "dotnet $*" >>"%s/ci-dotnet.log"\n' "$T" >"$T/cibin/dotnet"; chmod +x "$T/cibin/dotnet"
-ci_try() { # ci_try <待ちの上限>：ci.yml の手順を、偽の dotnet と使い捨てのホームで動かす（枠の置き場はホームの下）
-  rm -f "$T/ci-dotnet.log"
-  (cd "$src" && env -u ZERO_HEAVY_SLOT_DIR HOME="$T/cihome" PATH="$T/cibin:$PATH" GITHUB_RUN_ID=1 \
-    ZERO_HEAVY_SLOTS=2 ZERO_HEAVY_WAIT_MAX="$1" ZERO_HEAVY_POLL=1 timeout 60 bash -e -c "$ci_run") >"$T/ci.out" 2>&1
+# 偽の dotnet：一覧は組1・組2に1件ずつ（全件は2件）。流すときは FAKE_RC の終了コードで終わる
+cat >"$T/cibin/dotnet" <<FAKE
+#!/usr/bin/env bash
+echo "dotnet \$*" >>"$T/ci-dotnet.log"
+[[ -e /proc/\$\$/fd/9 ]] && echo "記述子9が渡っている" >>"$T/ci-dotnet.log"
+case "\$*" in *--list-tests*) ;; *) exit "\${FAKE_RC:-0}" ;; esac
+case "\$*" in
+  *--filter-not-namespace*) printf '  B\nDiscovered 1 tests.\n' ;;
+  *--filter-namespace*) printf '  A\nDiscovered 1 tests.\n' ;;
+  *) printf '  A\n  B\nDiscovered 2 tests.\n' ;;
+esac
+FAKE
+chmod +x "$T/cibin/dotnet"
+ci_try() { # ci_try <待ちの上限> <組> [ホーム]：ci.yml の手順を、偽の dotnet と使い捨てのホームで動かす（枠の置き場はホームの下）
+  rm -f "$T/ci-dotnet.log" "$T/ci-summary"
+  (cd "$src" && env -u ZERO_HEAVY_SLOT_DIR HOME="${3:-$T/cihome}" PATH="$T/cibin:$PATH" GITHUB_RUN_ID=1 GITHUB_STEP_SUMMARY="$T/ci-summary" \
+    ZERO_HEAVY_SLOTS=2 ZERO_HEAVY_WAIT_MAX="$1" ZERO_HEAVY_POLL=1 ZERO_TEST_PART="$2" timeout 60 bash -e -c "$ci_run") >"$T/ci.out" 2>&1
 }
-ci_try 0; r=$?
-check "CI の手順は、空いていれば枠を取って試験を流す（枠の置き場は担当と別の ci-backend-slots）" \
-  '[[ $r == 0 ]] && grep -qx "dotnet test --no-build -c Release" "$T/ci-dotnet.log" && grep -q "枠 1/2 を取りました" "$T/ci.out" && [[ -e "$T/cihome/.local/state/zero/ci-backend-slots/slot-1" ]]'
+ran_part() { grep -v -- "--list-tests" "$T/ci-dotnet.log" 2>/dev/null; }
+for p in 1 2; do
+  flag=--filter-namespace; [[ $p == 1 ]] || flag=--filter-not-namespace
+  ci_try 0 $p; r=$?
+  check "CI の手順は、空いていれば枠を取って組${p}の試験を流す（枠の置き場は担当と別の ci-backend-slots）" \
+    '[[ $r == 0 && "$(ran_part)" == "dotnet test --no-build -c Release $flag "*" --minimum-expected-tests 1" ]] && grep -q "枠 1/2 を取りました（CI のバックエンドの試験（組${p}。" "$T/ci.out" && [[ -e "$T/cihome/.local/state/zero/ci-backend-slots/slot-1" ]]'
+  FAKE_RC=3 ci_try 0 $p; r=$?
+  check "（対照）CI の手順は、組${p}の試験の失敗をそのまま失敗で返す" '[[ $r == 3 && -n "$(ran_part)" ]]'
+done
 hold ci1 ZERO_HEAVY_SLOTS=2 ZERO_HEAVY_SLOT_DIR="$T/cihome/.local/state/zero/ci-backend-slots"
 hold ci2 ZERO_HEAVY_SLOTS=2 ZERO_HEAVY_SLOT_DIR="$T/cihome/.local/state/zero/ci-backend-slots"
 wait_for "$T/ci1.got" && wait_for "$T/ci2.got"
-ci_try 1; r=$?
-check "CI の手順は、2本が試験を流している間は待ち、待ちの上限を過ぎても試験を飛ばさずに流す（警告を出す）" \
-  '[[ $r == 0 ]] && grep -q "空くまで待ちます" "$T/ci.out" && grep -q "::warning::" "$T/ci.out" && grep -qx "dotnet test --no-build -c Release" "$T/ci-dotnet.log"'
+for p in 1 2; do
+  ci_try 1 $p; r=$?
+  check "CI の手順は、2本が試験を流している間は待ち、待ちの上限を過ぎたら、dotnet を一度も呼ばずに失敗で返し、理由を要約に書く（組${p}）" \
+    '[[ $r == 1 && ! -e "$T/ci-dotnet.log" ]] && grep -q "空くまで待ちます" "$T/ci.out" && grep -q "::error::枠が空かず" "$T/ci.out" && grep -q "^### 枠が空かず、試験を流していない（組${p}、待った 0 分）。失敗したジョブだけを流し直す" "$T/ci-summary"'
+done
 touch "$T/ci1.release" "$T/ci2.release"; wait
-printf '#!/usr/bin/env bash\nexit 3\n' >"$T/cibin/dotnet"
-ci_try 0; r=$?
-check "（対照）CI の手順は、試験の失敗をそのまま失敗で返す" '[[ $r == 3 ]]'
+: >"$T/nothome"
+ci_try 0 1 "$T/nothome"; r=$?
+check "CI の手順は、枠のファイルを作れないときも、dotnet を一度も呼ばずに失敗で返し、理由を要約に書く" \
+  '[[ $r == 1 && ! -e "$T/ci-dotnet.log" ]] && grep -q "^### 枠を取れず（終了コード 1）、試験を流していない（組1）" "$T/ci-summary"'
 check "CI のバックエンドの DB は、データを tmpfs に置き、名前のないボリュームを残さない" \
   'awk "/^  backend:/{b=1} b && /^    steps:/{exit} b" "$CI" | grep -qE "^          --tmpfs /var/lib/postgresql/data(:|$)"'
 
