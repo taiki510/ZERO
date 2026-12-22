@@ -1,6 +1,6 @@
 ## 運転設定
 
-- 運転：稼働中
+- 運転：停止
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
