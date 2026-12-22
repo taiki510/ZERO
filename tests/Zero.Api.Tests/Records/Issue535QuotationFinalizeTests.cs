@@ -126,6 +126,54 @@ public sealed class Issue535QuotationFinalizeTests : Issue535QuotationTestBase
         Assert.Equal(["superseded", "withdrawn"], json["items"]!.AsArray().Select(i => (string)i!["state"]!).Order(StringComparer.Ordinal));
     }
 
+    /// <summary>
+    /// 照らせなかった引用は確定しない（3.3 の保証 (iii)、6.3 の1。画面は unknown で確定を止めず、サーバーの照らしに任せる。14.6）。
+    /// 応答の符号と画面の文は設計メモにないので、成功でないこと・何も書かれないこと・拒否の記録（取り違えの未遂。8節）が増えないことだけを照らす。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-303-4")]
+    [Trait("Hazard", "HZ-528")]
+    public async Task QT07_HZ528_when_the_lab_side_cannot_be_read_a_draft_with_a_lab_quote_is_not_finalized_and_nothing_is_written_until_it_can_be_read_again()
+    {
+        var x = await QuotedDraftAsync();
+        await ExecAdminAsync("REVOKE SELECT ON orders.lab_result FROM zero_app"); // QT-08 と同じ、本物の読みの失敗
+
+        await UnchangedAsync(x.Q, x.Draft, 0, async () => await RefusedAsync(await FinalizeRawAsync(x.Q, x.Draft)));
+
+        await ExecAdminAsync("GRANT SELECT ON orders.lab_result TO zero_app");
+        var version = await FinalizeOkAsync(x.Q.Doctor, x.Draft); // 止めたのは読めなかったためで、下書きは壊れていない
+        Assert.Equal(Sorted(x.Weight, x.Hba1c), await VersionSourcesAsync(version));
+    }
+
+    /// <summary>保存で足す引用も同じ（6.2 の3）。同じ本文の4欄も書かれない（6.2 の最後）。</summary>
+    [Fact]
+    [Trait("Req", "REQ-303-4")]
+    [Trait("Hazard", "HZ-528")]
+    public async Task QT06_HZ528_when_the_lab_side_cannot_be_read_a_lab_quote_is_not_added_and_nothing_is_written_until_it_can_be_read_again()
+    {
+        var q = await QSetupAsync();
+        var weight = await MeasuredAsync(await PreinterviewAsync(q, q.P1, q.E1, (Weight, "58.4")), Weight);
+        var hba1c = await LabValueAsync(await LabAsync(q, "Q-1"));
+        var (draft, _) = await QuoteAsync(q.Doctor, await NewDraftAsync(q.Doctor, q.P1, q.E1), weight);
+        await ExecAdminAsync("REVOKE SELECT ON orders.lab_result FROM zero_app");
+
+        await UnchangedAsync(q, draft, 0, async () =>
+            await RefusedAsync(await SaveAsync(q.Doctor, draft.RecordId, await QuoteBodyAsync(draft, [weight, hba1c], o: "書き換えた所見"))));
+
+        await ExecAdminAsync("GRANT SELECT ON orders.lab_result TO zero_app");
+        await QuoteAsync(q.Doctor, draft, weight, hba1c);
+        Assert.Equal(Sorted(weight, hba1c), await LiveDraftSourcesAsync(draft.RecordId));
+    }
+
+    private static async Task<HttpStatusCode> RefusedAsync(HttpResponseMessage response)
+    {
+        using (response)
+        {
+            Assert.False(response.IsSuccessStatusCode, $"照らせなかった引用が通った（{(int)response.StatusCode}）：{await response.Content.ReadAsStringAsync(Ct)}");
+            return response.StatusCode;
+        }
+    }
+
     [Fact]
     [Trait("Req", "REQ-303-4")]
     public async Task QT07_a_record_without_quotes_is_finalized_as_before()

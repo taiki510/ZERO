@@ -6,10 +6,11 @@
 //   14.5：P1' の値の ID を名指しした保存（古い画面のまね）は断られ、4欄の入力は残り、どちらの記録にも引用が増えない。
 //   14.6：確かめの窓を開いた後に予診が訂正されると確定が止まり、［今の値で引用し直す］の後で確定できる。
 //   14.7：見出しの2つの札（出所が変わった・出所を確かめられない）の数え方と、今の値がないとき。
-// ここで確かめないこと：検査結果の側の画面（開発用の起動で検査結果を届ける準備が要る。サーバーの約束は tests/Zero.Api.Tests/Records/Issue535* が受け持つ）、
-//   引用の保存の応答が切り替えの後に届く場合、候補の上限の外の文言。画面の試験（vitest）か CASE-01 の場面5で確かめる（PR の本文）。
+//   14.2・14.7：前の受付の予診・検査結果の札の日付と、検査結果の取消の囲み、確定した記録・版の中身・過去の記録の行の印（読みの応答の引用を差し替えて画面だけを見る。
+//     サーバーが状態を正しく返すことは tests/Zero.Api.Tests/Records/Issue535* の QT-07・QT-08 が受け持つ）。
+// ここで確かめないこと：検査結果の候補から引用する操作（開発用の起動で検査結果を届ける準備が要る。CASE-01 の場面5。実装の PR で qa が書く）、候補の上限の外の文言。
 // 架空の患者だけを使う（同じ読みのカナを2人に付け、毎回ちがう値にする）。画面の大きさは 1366×768。
-// 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e --grep QT-14（CI は ci.yml の e2e）。
+// 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e record-quotations（CI は ci.yml の e2e）。
 //
 // 設計メモが名前（role と accessible name）を決めていない所は、下の「画面の部品」の1か所にまとめた。実装の名前に合わせるのはここだけにする。
 import type { Browser, Locator, Page } from '@playwright/test'
@@ -119,7 +120,7 @@ async function correctPre(nurse: Page, visit: Visit, pre: Pre, values: Values): 
 
 /** その受付の予診の今の版の測定値の ID（標準の種類 → ID）。 */
 async function measurementIds(page: Page, visit: Visit): Promise<Record<string, string>> {
-  const list = (await apiOk(page, 'GET', `/api/encounters/${visit.encounterId}/preinterviews`)) as unknown as PreList
+  const list = (await apiOk(page, 'GET', `/api/encounters/${visit.encounterId}/preinterviews?patientId=${visit.patientId}`)) as unknown as PreList
   return Object.fromEntries(list.preinterviews.flatMap((p) => p.measurements.map((m) => [m.standardKind ?? m.measurementId, m.measurementId])))
 }
 
@@ -163,9 +164,9 @@ const anyQuoteButton = (page: Page): Locator => page.getByRole('button', { name:
 
 /** O の欄の枠（文の入力と「引用した値」の並びの両方を含む、いちばん内側の要素）。 */
 const quotedBox = (page: Page): Locator => page.locator('*').filter({ has: objective(page) }).filter({ hasText: '引用した値' }).last()
-/** O の欄の中の、引用の1行（値の文字と［外す］を含む、いちばん内側の要素）。 */
+/** O の欄の中の、引用の1行（値の文字・［外す］・出所の札を含む、いちばん内側の要素。値と札は別の段なので（14.2）、札も条件に入れて行の全体を取る）。 */
 const quotedRow = (page: Page, text: string | RegExp): Locator =>
-  quotedBox(page).locator('*').filter({ hasText: text }).filter({ has: page.getByRole('button', { name: /外す/ }) }).last()
+  quotedBox(page).locator('*').filter({ hasText: text }).filter({ hasText: /受付の予診|検査結果\s*採取/ }).filter({ has: page.getByRole('button', { name: /外す/ }) }).last()
 
 async function openExam(page: Page, visit: Visit): Promise<void> {
   await nav(page).getByRole('button', { name: '受付一覧' }).click()
@@ -179,15 +180,32 @@ async function expectExamOf(page: Page, visit: Visit): Promise<void> {
   await expect(page.getByRole('heading', { name: new RegExp(`診察\\s対象：患者ID ${visit.number}`) })).toBeVisible()
 }
 
+const subjective = (page: Page) => page.getByRole('textbox', { name: /^S（患者の訴え）/ })
+/** openAndStart が S に書く文（患者ごとに違う）。 */
+const openingText = (visit: Visit): string => `架空の訴え（${visit.number}）`
+
+/**
+ * 診察を始め、S に1行書いて下書きを保存する。引用の候補は記録の ID が決まってから読む（14.3）が、今の画面は最初の保存まで記録を作らない（visit-flow.md 14.6）ため。
+ * 何も書かないうちに引用できるかは設計メモにないので、ここでは確かめない（PR の本文「設計で決めること」）。
+ */
 async function openAndStart(page: Page, visit: Visit): Promise<void> {
   await openExam(page, visit)
   await expectExamOf(page, visit)
   await page.getByRole('button', { name: '診察を始める' }).first().click()
   await expect(page.getByText('診察中', { exact: true }).first()).toBeVisible()
+  await subjective(page).fill(openingText(visit))
+  await saveByButton(page)
+}
+
+/** ［下書きを保存する］を押し、保存できるまで待つ。 */
+async function saveByButton(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '下書きを保存する' }).click()
+  await expect(page.getByText(/^保存しました（/).first()).toBeVisible()
 }
 
 /** ［O欄に引用］を押し、「引用済み」に変わるまで待つ。 */
 async function quote(page: Page, item: string): Promise<void> {
+  await expect(quoteButton(page, item)).toBeVisible() // ないときに、押す待ちで試験の持ち時間を使い切らない
   await quoteButton(page, item).click()
   await expect(refRow(page, item).getByRole('button', { name: /引用済み/ })).toBeDisabled()
 }
@@ -342,6 +360,7 @@ test("#535 QT-14・QU-3・HZ-006：P1' の値の ID を名指しした引用の�
   await objective(page).fill(soap.O)
   await page.getByRole('textbox', { name: /^A（評価）/ }).fill(soap.A)
   await page.getByRole('textbox', { name: /^P（計画）/ }).fill(soap.P)
+  await expect(quoteButton(page, '体重')).toBeVisible()
   await quoteButton(page, '体重').click()
 
   await expect(page.getByText(/引用できませんでした：開いている患者の値ではありません/).first()).toBeVisible()
@@ -487,4 +506,289 @@ test('#535 QT-14・QU-5（下書きの O の欄と見出しだけ。版・過去
   const dialog = page.getByRole('dialog', { name: '記録を確定する' })
   await expect(dialog).toContainText(/出所が変わった引用が\s*1件あります/)
   await expect(dialog.getByRole('button', { name: '確定する', exact: true })).toBeDisabled()
+})
+
+test("#535 QT-14・QS-2・HZ-006（引用の保存の応答が遅れる場合）：P1 の引用の保存の応答が、患者を切り替えた後に届いても、P1' の O の欄に P1 の引用と知らせが出ず、P1' の保存に P1 の出所が入らない", async ({ page }) => {
+  test.setTimeout(240000)
+  const { p1, p1dash, ids1, ids2 } = await prepareScene(page, 1978)
+  await openAndStart(page, p1)
+  await expect(quoteButton(page, '体重')).toBeVisible()
+
+  let release = (): void => undefined
+  const held = new Promise<void>((resolve) => { release = resolve })
+  let late = (): void => undefined
+  const lateArrived = new Promise<void>((resolve) => { late = resolve })
+  const answered: number[] = []
+  await page.route('**/api/records/*/draft', async (route) => {
+    const request = route.request()
+    if (request.method() !== 'PUT' || !(request.postData() ?? '').includes(ids1.body_weight)) return route.fallback()
+    const response = await route.fetch() // サーバーには届いて書かれ、応答だけが遅れる
+    answered.push(response.status())
+    await held
+    await route.fulfill({ response }).catch(() => undefined) // 画面が要求を取りやめていたら、届けられない（それでもよい）
+    late()
+  })
+  await quoteButton(page, '体重').click()
+  await expect.poll(() => answered).toEqual([200])
+
+  // 応答を止めたまま患者を切り替える。画面が保存の応答を待ってから離れる作り（今の下書きの保存と同じ）なら、ここで応答を届ける（その場合も、後の照らしは同じ）。
+  await nav(page).getByRole('button', { name: '受付一覧' }).click()
+  const target = page.getByRole('row').filter({ hasText: p1dash.number })
+  const leave = page.getByRole('button', { name: '入力を捨てて移る' })
+  await target.or(leave).first().waitFor({ timeout: 10000 }).catch(() => undefined)
+  if (await leave.isVisible()) {
+    await leave.click()
+    await expect(target).toBeVisible()
+  }
+  const leftFirst = await target.isVisible()
+  test.info().annotations.push({ type: 'QS-2', description: leftFirst ? '患者を切り替えた後に、前の患者の引用の保存の応答を届けた' : '画面が保存の応答を待ってから離れた' })
+  if (!leftFirst) release()
+  await expect(target).toBeVisible()
+
+  const sent: string[] = []
+  page.on('request', (r) => { if (r.method() === 'PUT' && /\/api\/records\/[^/]+\/draft$/.test(r.url())) sent.push(r.postData() ?? '') })
+  await openAndStart(page, p1dash)
+  await expect(quoteButton(page, '体重')).toBeVisible()
+  release()
+  await lateArrived
+  await page.waitForTimeout(500) // 届いた応答を画面が処理する間（出ないことを見るので、待つ相手がない）
+
+  const nothingOfP1 = async (): Promise<void> => {
+    await expectExamOf(page, p1dash)
+    await expect(page.getByText(/O欄に引用しました|引用しています|保存していない引用|引用できませんでした/)).toHaveCount(0)
+    await expect(page.getByText('引用した値')).toHaveCount(0) // P1' はまだ何も引用していない
+    await expect(page.locator('body')).not.toContainText('64.2')
+    await expect(quoteButton(page, '体重')).toBeEnabled() // 「引用済み」に変わらない
+    await expect(subjective(page)).toHaveValue(openingText(p1dash))
+  }
+  await nothingOfP1()
+
+  // P1' の保存が、P1 の応答の revision や引用を持ち込まずに通る
+  await objective(page).fill('切り替えた後の架空の所見')
+  await saveByButton(page)
+  await expect.poll(async () => (await recordsOf(page, p1dash)).myDrafts[0]?.objective).toBe('切り替えた後の架空の所見')
+  await nothingOfP1()
+  expect(await draftSources(page, p1dash)).toEqual([])
+
+  await quote(page, '体重')
+  await expect(quotedRow(page, /体重\s*58\.7\s*kg/)).toBeVisible()
+  expect(await draftSources(page, p1dash)).toEqual([ids2.body_weight])
+  expect(sent.length).toBeGreaterThan(0)
+  for (const body of sent) for (const id of [p1.patientId, ...Object.values(ids1)]) expect(body).not.toContain(id)
+  const own = (await recordsOf(page, p1)).myDrafts // P1 の下書きには、送ったとおり P1 の引用が残る
+  expect(own.map((d) => [d.subjective, d.objective, d.quotations.map((q) => q.sourceId)])).toEqual([[openingText(p1), '', [ids1.body_weight]]])
+})
+
+// ---------- 読みの応答の引用を差し替えて、画面の文字だけを見る（7.3 の形。値・日付は架空） ----------
+
+const past = '2026-11-14'
+
+/** 検査結果の引用（採取 2026-11-14）。 */
+const labQuote = (over: Json = {}): Json => ({
+  quotationId: crypto.randomUUID(), section: 'objective', position: 1, sourceKind: 'lab_result', sourceId: crypto.randomUUID(), itemName: 'HbA1c（NGSP）', value: '7.40', unit: '%',
+  measuredAt: null, collectedOn: past, recordedBy: null, sourceName: '架空検査センター', reportId: crypto.randomUUID(), linkNo: 1, preinterviewId: null, preinterviewVersionId: null,
+  standardKind: null, sameEncounter: null, quotedAt: new Date().toISOString(), sourceState: 'current', blockedCorrection: false, currentSourceId: null, ...over,
+})
+
+/** 予診の引用（この受付で、今測った体重）。 */
+const preQuote = (over: Json = {}): Json => ({
+  quotationId: crypto.randomUUID(), section: 'objective', position: 1, sourceKind: 'preinterview_measurement', sourceId: crypto.randomUUID(), itemName: '体重', value: '64.2', unit: 'kg',
+  measuredAt: new Date().toISOString(), collectedOn: null, recordedBy: { staffId: crypto.randomUUID(), displayName: '架空 看護師' }, sourceName: null, reportId: null, linkNo: null,
+  preinterviewId: crypto.randomUUID(), preinterviewVersionId: crypto.randomUUID(), standardKind: 'body_weight', sameEncounter: true, quotedAt: new Date().toISOString(),
+  sourceState: 'current', blockedCorrection: false, currentSourceId: null, ...over,
+})
+
+const inOrder = (quotes: Json[]): Json[] => quotes.map((q, i) => ({ ...q, position: i + 1 }))
+
+/** GET の応答の JSON を書き換えて画面に返す（ほかの要求はそのまま）。 */
+async function rewriteGet(page: Page, url: RegExp, change: (json: Json) => void): Promise<void> {
+  await page.route(url, async (route) => {
+    if (route.request().method() !== 'GET') return route.fallback()
+    const response = await route.fetch()
+    const json = (await response.json()) as Json
+    change(json)
+    await route.fulfill({ response, json })
+  })
+}
+
+const withdrawnLab = 'この患者の結果として取り消された検査結果です'
+const maybeOther = '別の患者の結果だった可能性があります'
+
+/** 並びの文字の順：前の行の値 → 取消の囲み → その検査結果の値（囲みは値の前に置く。14.7）。 */
+async function expectBoxBeforeTheLabValue(place: Locator, before: string): Promise<void> {
+  const text = await place.innerText()
+  const at = [before, withdrawnLab, '7.40'].map((t) => text.indexOf(t))
+  expect(at.every((i) => i >= 0), `並びに要る文字がない（位置 ${at.join('・')}）`).toBe(true)
+  expect(at, '囲みが検査結果の値の前にない').toEqual([...at].sort((a, b) => a - b))
+}
+
+test('#535 14.2（下書きの O の欄と確定の窓。前の受付の予診・検査結果・同じ日の先の受付）：本日の受付でない値は、札に日付が入り、日付のない「この受付の予診」と出ない', async ({ page }) => {
+  test.setTimeout(240000)
+  const { p1 } = await prepareScene(page, 1979)
+  await openAndStart(page, p1)
+  let quotes: Json[] = []
+  await rewriteGet(page, new RegExp(`/api/encounters/${p1.encounterId}/records(\\?|$)`), (json) => { for (const d of json.myDrafts as Json[]) d.quotations = quotes })
+  const show = async (next: Json[]): Promise<void> => {
+    quotes = inOrder(next)
+    await openExam(page, p1)
+    await expectExamOf(page, p1)
+    await expect(quotedRow(page, /体重\s*64\.2\s*kg/)).toBeVisible()
+  }
+
+  await show([preQuote({ sameEncounter: false, measuredAt: `${past}T10:01:00+09:00` }), labQuote()])
+  const lab = quotedRow(page, /HbA1c（NGSP）\s*7\.40\s*%/)
+  await expect(quotedRow(page, /体重\s*64\.2\s*kg/)).toContainText(/前の受付の予診\s*2026\/11\/14/)
+  await expect(lab).toContainText(/検査結果\s*採取\s*2026\/11\/14/)
+  await expect(lab).toContainText('架空検査センター')
+  await expect(quotedBox(page)).not.toContainText('この受付の予診')
+  await expect(quotedBox(page)).not.toContainText(/本日|前回/) // 後日に読むと、読む日からの言葉になる（14.2）
+  await page.getByRole('button', { name: '内容を確かめて確定する' }).first().click()
+  const dialog = page.getByRole('dialog', { name: '記録を確定する' })
+  await expect(dialog).toContainText(/前の受付の予診\s*2026\/11\/14/)
+  await expect(dialog).toContainText(/検査結果\s*採取\s*2026\/11\/14/)
+  await expect(dialog).not.toContainText('この受付の予診')
+  await dialog.getByRole('button', { name: 'やめる' }).click()
+
+  // 同じ日の先の受付の値も、日が同じというだけで「この受付」にしない（見分けは sameEncounter）
+  const now = new Date()
+  const today = new Intl.DateTimeFormat('ja-JP', { timeZone: 'Asia/Tokyo', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+  await show([preQuote({ sameEncounter: false, measuredAt: now.toISOString() })])
+  await expect(quotedRow(page, /体重\s*64\.2\s*kg/)).toContainText(new RegExp(`前の受付の予診\\s*${today}`))
+  await expect(quotedBox(page)).not.toContainText('この受付の予診')
+
+  // 比べる相手：この受付の値だけが「この受付の予診」
+  await show([preQuote()])
+  await expect(quotedRow(page, /体重\s*64\.2\s*kg/)).toContainText('この受付の予診')
+  await expect(quotedBox(page)).not.toContainText('前の受付の予診')
+})
+
+test('#535 QU-5・HZ-528（下書きの O の欄。検査結果の取消）：結び付けを取り消した検査結果は、値の前の囲みで「この患者の結果として取り消された」「別の患者の結果だった可能性」と出て、予診の取消と違う言葉になる', async ({ page }) => {
+  test.setTimeout(240000)
+  const { p1 } = await prepareScene(page, 1980)
+  await openAndStart(page, p1)
+  let quotes: Json[] = []
+  await rewriteGet(page, new RegExp(`/api/encounters/${p1.encounterId}/records(\\?|$)`), (json) => { for (const d of json.myDrafts as Json[]) d.quotations = quotes })
+  const show = async (next: Json[]): Promise<void> => {
+    quotes = inOrder(next)
+    await openExam(page, p1)
+    await expectExamOf(page, p1)
+    await expect(quotedRow(page, /体重\s*64\.2\s*kg/)).toBeVisible()
+  }
+
+  await show([preQuote(), labQuote({ sourceState: 'withdrawn' })])
+  const box = quotedBox(page)
+  await expect(box).toContainText(withdrawnLab)
+  await expect(box).toContainText(maybeOther)
+  await expect(box).toContainText('この引用を外してください')
+  await expectBoxBeforeTheLabValue(box, '64.2')
+  await expect(box).not.toContainText(/引用の後に(予診|検査結果)が/) // 訂正・予診の取消の札と同じ言葉にしない
+  await expect(box.getByRole('button', { name: /今の値で引用し直す/ })).toHaveCount(0)
+  await expect(page.getByText(/出所が変わった\s*\d+件/).first()).toHaveText(/出所が変わった\s*1件/)
+
+  // 予診の取消には、別の患者の疑いの囲みを出さない
+  await show([preQuote({ sourceState: 'withdrawn' }), labQuote()])
+  await expect(quotedRow(page, /体重\s*64\.2\s*kg/)).toContainText('引用の後に予診が取消された')
+  await expect(box).not.toContainText(withdrawnLab)
+  await expect(box).not.toContainText(maybeOther)
+})
+
+test('#535 QU-5・HZ-528（確定した記録・版の中身・過去の記録の行。前回までの面と確定の窓は含まない）：確定した後の出所の訂正・取消・確かめられないが、読む場所ごとに文字で出る', async ({ page }) => {
+  test.setTimeout(300000)
+  const { p1 } = await prepareScene(page, 1981)
+  await openAndStart(page, p1)
+
+  // 準備（API）：確定し、訂正を1回確定する（古い版の中身も見るため）
+  type DraftRow = RecordRow & { revision: number; clinicalAt: string }
+  const context = { patientId: p1.patientId, encounterId: p1.encounterId }
+  const draft = (await recordsOf(page, p1)).myDrafts[0] as DraftRow
+  const recordId = draft.recordId
+  const v1 = await apiOk(page, 'POST', `/api/records/${recordId}/finalize`, { requestId: crypto.randomUUID(), ...context, expectedRevision: draft.revision })
+  const correction = await apiOk(page, 'POST', `/api/records/${recordId}/corrections`, { requestId: crypto.randomUUID(), ...context, baseVersionId: v1.versionId })
+  const saved = await apiOk(page, 'PUT', `/api/records/${recordId}/draft`, {
+    ...context, expectedRevision: correction.revision, clinicalAt: draft.clinicalAt, subjective: '訂正した架空の訴え', objective: '', assessment: '', plan: '', correctionReason: '架空の理由：書き直した',
+  })
+  await apiOk(page, 'POST', `/api/records/${recordId}/finalize`, { requestId: crypto.randomUUID(), ...context, expectedRevision: saved.revision })
+
+  let quotes: Json[] = []
+  let changed = false
+  await rewriteGet(page, new RegExp(`/api/encounters/${p1.encounterId}/records(\\?|$)`), (json) => { for (const v of json.finalizedVersions as Json[]) v.quotations = quotes })
+  await rewriteGet(page, new RegExp(`/api/records/${recordId}/versions(\\?|$)`), (json) => { for (const v of json.versions as Json[]) v.quotations = quotes })
+  await rewriteGet(page, new RegExp(`/api/records/${recordId}/versions/[^/?]+(\\?|$)`), (json) => { json.quotations = quotes })
+  await rewriteGet(page, /\/api\/record-history\//, (json) => {
+    for (const r of json.records as Json[]) Object.assign(r, { quotationCount: quotes.length, quotationSourceChanged: changed })
+  })
+
+  const card = page.locator('article.finalized-record').filter({ hasText: '記録1' })
+  const historyRow = page.getByRole('list', { name: /診療の日時の新しい順/ }).locator(`article[data-record-id="${recordId}"]`)
+  /** 「古い版を見る」から第1版の中身を開く。 */
+  const openFirstVersion = async (place: Locator): Promise<Locator> => {
+    await place.getByRole('button', { name: '古い版を見る' }).click()
+    await place.getByRole('row').filter({ has: page.getByRole('cell', { name: '第1版', exact: true }) }).getByRole('button', { name: 'この版を開く' }).click()
+    const content = place.locator('.version-content')
+    await expect(content).toContainText(openingText(p1))
+    return content
+  }
+  /** 3つの場所（確定した記録・そこから開いた第1版・過去の記録から開いた第1版）で引用を照らし、過去の記録の行も照らす。 */
+  const everywhere = async (check: (place: Locator, name: string) => Promise<void>, checkRow: (row: Locator) => Promise<void>): Promise<void> => {
+    await openExam(page, p1)
+    await expectExamOf(page, p1)
+    await expect(card).toContainText('訂正した架空の訴え')
+    await check(card, 'この受付の確定した記録')
+    await check(await openFirstVersion(card), '診察画面から開いた第1版')
+    await nav(page).getByRole('button', { name: /過去の記録/ }).click()
+    await expect(historyRow).toContainText('訂正した架空の訴え')
+    await checkRow(historyRow)
+    await check(await openFirstVersion(historyRow), '過去の記録から開いた第1版')
+  }
+
+  const kinds = (states: [string, string, string, string, string]): Json[] => inOrder([
+    preQuote({ itemName: '脈拍', value: '72', unit: '/min', standardKind: 'pulse_rate', sourceState: states[0] }),
+    labQuote({ sourceState: states[1] }),
+    labQuote({ itemName: 'LDLコレステロール', value: '112', unit: 'mg/dL', sourceState: states[2], currentSourceId: states[2] === 'superseded' ? crypto.randomUUID() : null }),
+    preQuote({ sourceState: states[3], currentSourceId: states[3] === 'superseded' ? crypto.randomUUID() : null }),
+    labQuote({ itemName: '空腹時血糖', value: '131', unit: 'mg/dL', sourceState: states[4] }),
+  ])
+  const marks = /出所が変わった|出所を確かめられない|出所の状態を確かめられませんでした|引用の後に|取り消された検査結果|出所の確かめが要る/
+
+  // 変わる前：引用は出て、印はどこにもない
+  quotes = kinds(['current', 'current', 'current', 'current', 'current'])
+  await everywhere(
+    async (place, name) => {
+      await expect(place, name).toContainText(/引用した値\s*5件/)
+      await expect(place, name).toContainText(/HbA1c（NGSP）\s*7\.40\s*%/)
+      await expect(place, name).not.toContainText(marks)
+    },
+    async (row) => {
+      await expect(row).toContainText(/引用\s*5件/)
+      await expect(row).not.toContainText(marks)
+    },
+  )
+
+  // 変わった後：写しの値はそのままで、状態が文字で付く
+  quotes = kinds(['withdrawn', 'withdrawn', 'superseded', 'superseded', 'unknown'])
+  changed = true
+  await everywhere(
+    async (place, name) => {
+      await expect(place, name).toContainText(withdrawnLab)
+      await expect(place, name).toContainText(maybeOther)
+      await expect(place, name).toContainText('記録を直すときは訂正してください')
+      await expectBoxBeforeTheLabValue(place, '脈拍')
+      await expect(place, name).toContainText('引用の後に予診が取消された')
+      await expect(place, name).toContainText('引用の後に検査結果が訂正された')
+      await expect(place, name).toContainText('引用の後に予診が訂正された')
+      await expect(place, name).toContainText('出所の状態を確かめられませんでした')
+      await expect(place, name).toContainText(/出所が変わった\s*4件/)
+      await expect(place, name).toContainText(/出所を確かめられない\s*1件/)
+      await expect(place, name).toContainText(/検査結果\s*採取\s*2026\/11\/14/)
+      await expect(place, name).toContainText(/この記録の受付の予診\s*\d{4}\/\d{2}\/\d{2}/)
+      await expect(place, name).not.toContainText('この受付の予診')
+      await expect(place.getByRole('button', { name: /外す|引用し直す/ }), name).toHaveCount(0)
+    },
+    async (row) => {
+      await expect(row).toContainText(/引用\s*5件/)
+      await expect(row).toContainText('出所の確かめが要る引用あり')
+      await expect(row).not.toContainText('出所が変わった') // 確かめられないだけのものも含む真偽なので、言い切らない（14.7）
+      await expect(row).not.toContainText('7.40') // 行には値を出さない
+    },
+  )
 })
