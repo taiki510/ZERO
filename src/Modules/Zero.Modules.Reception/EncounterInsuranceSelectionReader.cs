@@ -27,7 +27,7 @@ internal sealed class EncounterInsuranceSelectionReader(ReceptionDbContext db, I
         var selections = await EncounterInsuranceReads.CurrentSelectionsAsync(db, [encounter], cancellationToken);
         return selections.TryGetValue(encounter, out var current)
             ? new EncounterInsuranceSelectionSnapshot(current.Selection.Sequence, current.Members
-                .Select(m => new EncounterSelectedInsurance(m.Position, EligibilityCodes.ParseKind(m.Kind), InsuranceId.From(m.InsuranceId), InsuranceVersionId.From(m.InsuranceVersionId)))
+                .Select(m => new EncounterSelectedInsurance(m.Position.Value, EligibilityCodes.ParseKind(m.Kind), m.InsuranceId, m.InsuranceVersionId))
                 .ToList())
             : null;
     }
