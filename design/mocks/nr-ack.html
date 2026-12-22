@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：取消を確かめたと記録する窓（#752）</title>
+<link rel="stylesheet" href="nr.css">
+</head>
+<body>
+<!--
+  14.5 の見本。場面：別の管理栄養士が引き受けた後に取り消された依頼を開き、確かめたと記録するところ。
+  値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 栄子　職種：管理栄養士</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:26 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">栄養指導の一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#">基本情報</a></li>
+          <li><a href="#" aria-current=page>栄養指導の依頼</a></li>
+          <li><a href="#">過去の記録</a></li>
+          <li><a href="#">検査結果</a></li>
+          <li><a href="#">結果への対応</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>栄養指導の依頼　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span class="sub">10:26 時点の内容</span>
+        <button>読み直す</button>
+        <span class="spacer"></span>
+        <button>栄養指導の一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="nr-detail">
+          <div class="notice caution" role="status"><b>注意</b><span>この依頼は取り消されています。この依頼の内容で指導しないでください。</span></div>
+          <section class="nr-card voided" aria-label="依頼">
+            <h2>依頼 <span class="state voided">取消</span><span class="mark caution">取消（確かめ待ち）</span></h2>
+            <p class="nr-meta"><span><span class="k">依頼した医師</span>架空 一郎</span><span><span class="k">確定</span><span class="mono">2026/12/10 10:40</span></span><span><span class="k">引き受けた管理栄養士</span>架空 栄一 <span class="mono">2026/12/10 11:05</span></span></p>
+            <p class="nr-meta"><span><span class="k">取消</span>架空 一郎 <span class="mono">2026/12/11 16:20</span></span><span><span class="k">区分</span>取り違え（別の患者・別の受付に確定した）</span></p>
+            <p><button class="quiet">取り消された内容を見る</button></p>
+          </section>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <span class="spacer"></span>
+        <button class="heavy">取消を確かめたと記録する</button>
+      </div>
+    </main>
+  </div>
+  <div class="dialog-backdrop">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="t">
+      <h2 id="t" tabindex="-1">取消を確かめたと記録する</h2>
+      <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女</div>
+      <div class="ctx">依頼：架空 一郎 <span class="mono">2026/12/10 10:40</span>　引き受け：架空 栄一 <span class="mono">2026/12/10 11:05</span></div>
+      <p>この依頼の取消を確かめたと記録します。記録すると、明日から管理栄養士の一覧に出なくなります。元に戻せません。</p>
+      <div class="dialog-body">
+        <p>取消：架空 一郎 <span class="mono">2026/12/11 16:20</span>　区分：取り違え（別の患者・別の受付に確定した）</p>
+        <div class="notice caution"><b>注意</b><span>この依頼を引き受けたのは、別の職員（架空 栄一）です。その職員の一覧からも出なくなります。取消をその職員に伝えてから記録してください。</span></div>
+      </div>
+      <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy">確かめたと記録する</button></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
