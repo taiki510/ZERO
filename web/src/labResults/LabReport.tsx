@@ -9,6 +9,8 @@ import { formatBirth, sexLabels } from '../patients/format'
 import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDate, formatDateOf, formatDateTime, Notice, PatientNumber, StateLabel } from '../ui'
 import { postReview, type LabReportDetail, type LabValue, type ReviewState } from './api'
 import { alreadyReviewedText, blockedReasonText, correctionText, linkChangedText, referenceText, reviewHistoryLine } from './labText'
+import { QuoteButton } from '../records/QuoteButton'
+import quoteStyles from '../records/quotations.module.css'
 import styles from './labResults.module.css'
 
 const urgentFlags = new Set(['P', 'HH', 'LL'])
@@ -115,6 +117,8 @@ type Props = {
   /** これまでの値（LX だけ。同じ系列の前の値を2つまで）と、単位の違う系列の単位。 */
   previous?: (v: LabValue) => { values: readonly PreviousValue[]; otherUnits: readonly string[] }
   notice?: ReportNotice | null
+  /** 項目の行に［O欄に引用］を出すか（診察画面の参照の面だけ。record-quotations.md 14.3）。 */
+  quotable?: boolean
 }
 
 function PreviousLine({ values, otherUnits }: { values: readonly PreviousValue[]; otherUnits: readonly string[] }) {
@@ -148,7 +152,7 @@ function PreviousLine({ values, otherUnits }: { values: readonly PreviousValue[]
 }
 
 /** 開いた報告（13.4）。見出しは区画の上に留める。 */
-export function ReportView({ detail, when, canConfirm, onConfirm, previous, notice }: Props) {
+export function ReportView({ detail, when, canConfirm, onConfirm, previous, notice, quotable = false }: Props) {
   const link = linkLine(detail)
   const reviewed = reviewedLine(detail)
   const noticeShown = notice == null ? null : notice.kind === 'already' ? { kind: 'warning' as const, text: alreadyReviewedText(detail) } : notice
@@ -195,6 +199,11 @@ export function ReportView({ detail, when, canConfirm, onConfirm, previous, noti
                 {correctionText(v) !== null && <StateLabel kind="corrected">{correctionText(v) ?? ''}</StateLabel>}
               </span>
               {prev !== undefined && <PreviousLine values={prev.values} otherUnits={prev.otherUnits} />}
+              {quotable && (
+                <span className={quoteStyles.labRow}>
+                  <QuoteButton sourceIds={[v.resultId]} collectedOn={detail.collectedOn} />
+                </span>
+              )}
             </li>
           )
         })}

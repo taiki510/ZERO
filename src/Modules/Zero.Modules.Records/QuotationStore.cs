@@ -293,8 +293,14 @@ internal sealed class QuotationView(
     private (int Count, bool SourceChanged) Summary(IEnumerable<QuotationRow> rows)
     {
         var list = rows.ToList();
-        return (list.Count, list.Any(q => StateOf(q).State != QuotationCodes.Current));
+        // 件数は画面の並びの行の数にそろえる：同じ予診の版の血圧の上と下は、1行・1件（14.2）。片方だけ状態が違うときは2行・2件。
+        var pairs = list.Where(q => StandardKindOf(q) == MeasurementCodes.Code(StandardMeasurementKind.DiastolicBloodPressure))
+            .Count(low => list.Any(high => StandardKindOf(high) == MeasurementCodes.Code(StandardMeasurementKind.SystolicBloodPressure)
+                && high.PreinterviewVersionId == low.PreinterviewVersionId && StateOf(high).State == StateOf(low).State));
+        return (list.Count - pairs, list.Any(q => StateOf(q).State != QuotationCodes.Current));
     }
+
+    private string? StandardKindOf(QuotationRow row) => StateOf(row).Measurement?.StandardKind;
 
     /// <summary>出所の状態。確定した後に「その患者の値でない」と読めたら（DB の守りがあるので起きないはず）、今の値と言わず unknown にする。</summary>
     private QuotationSourceState StateOf(QuotationRow row) =>
@@ -321,6 +327,7 @@ internal sealed class QuotationView(
             linkNo = q.LabLinkId is { } link && state.LinkNumbers is { } numbers && numbers.TryGetValue(link, out var no) ? no : (int?)null,
             preinterviewId = state.Measurement?.PreinterviewId.Value,
             preinterviewVersionId = q.PreinterviewVersionId?.Value,
+            preinterviewEncounterId = state.Measurement?.EncounterId.Value, // ［元の記録を開く］で予診の版の履歴を読むのに要る受付（14.7）
             standardKind = state.Measurement?.StandardKind,
             sameEncounter = state.Measurement is { } m ? m.EncounterId == encounter : (bool?)null,
             quotedAt = q.QuotedAt,

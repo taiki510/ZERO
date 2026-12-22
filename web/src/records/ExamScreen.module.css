@@ -286,6 +286,7 @@
 
   .soap {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: repeat(4, minmax(0, 1fr));
+    /* O の欄に、引用の並びの分の高さを足す（record-quotations.md 14.2） */
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1.8fr) minmax(0, 1fr) minmax(0, 1fr);
   }
 }

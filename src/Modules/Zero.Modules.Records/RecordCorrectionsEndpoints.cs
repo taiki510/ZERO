@@ -653,6 +653,10 @@ internal static partial class RecordsEndpoints
             .GroupBy(of => of!.Value)
             .ToDictionary(g => g.Key, g => g.Count());
 
+        // 写す元の版に引用があったか（書き直しは引用も写さないことを段W1 で知らせる。record-quotations.md 6.4・14.2）。値・件数・出所は返さない。
+        var sourceVersions = items.Select(i => i.Version.Id).ToList();
+        var quoted = (await store.Db.VersionQuotations.AsNoTracking().Where(q => sourceVersions.Contains(q.VersionId)).Select(q => q.VersionId).Distinct().ToListAsync(ct)).ToHashSet();
+
         var banners = await patients.GetBannersAsync(items.Select(i => i.Record.PatientId).Distinct().ToList(), ct);
         if (items.Count == 0)
         {
@@ -689,6 +693,7 @@ internal static partial class RecordsEndpoints
                     voidedAt = i.Voiding.VoidedAt,
                     reason = i.Voiding.Reason,
                     voidedAddendumCount = voidedAddenda.TryGetValue(i.Record.Id, out var n) ? n : 0,
+                    hasQuotations = quoted.Contains(i.Version.Id),
                 };
             }).ToList(),
         };

@@ -17,7 +17,8 @@ import { formatServiceDate } from '../reception/format'
 import { SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
 import { AddendaSection } from './AddendaParts'
 import { liveAddendaBadge } from './addendumFormat'
-import { PreinterviewView } from './PreinterviewPanel'
+import { PreinterviewView } from './PreinterviewView'
+import quoteStyles from './quotations.module.css'
 import {
   fetchRecordHistory,
   noHistoryFilter,
@@ -295,6 +296,7 @@ function HistoryList({
                   canWriteAddendum={canWriteAddendum}
                   onChanged={onChanged}
                   onDirtyChange={dirtyOf(e.row.recordId)}
+                  onOpenLabReport={onOpenLabReport}
                 />
               </li>
             ),
@@ -320,6 +322,7 @@ function HistoryItem({
   canWriteAddendum,
   onChanged,
   onDirtyChange,
+  onOpenLabReport,
 }: {
   row: HistoryRow
   patient: PatientDetail
@@ -328,6 +331,7 @@ function HistoryItem({
   canWriteAddendum: boolean
   onChanged: () => void
   onDirtyChange: (dirty: boolean) => void
+  onOpenLabReport?: (reportId: string) => void
 }) {
   const draft = row.status === 'draft'
   const [versionsOpen, setVersionsOpen] = useState(false)
@@ -349,12 +353,18 @@ function HistoryItem({
         {row.finalizedBy !== null && row.finalizedAt !== null && <>　確定：{staffName(row.finalizedBy)} {formatDateTime(row.finalizedAt)}</>}
       </p>
       {row.voiding !== null ? <VoidedContent voiding={row.voiding} soap={row} /> : <SoapView soap={row} />}
-      {!draft && (row.versionNumber >= 2 || row.voiding !== null) && (
+      {/* 引用は件数だけ（値は版の中身で見る）。確かめられないだけのものも含むので「変わった」と言い切らない（record-quotations.md 14.7） */}
+      {row.quotationCount > 0 && (
+        <p>
+          引用 {row.quotationCount}件{row.quotationSourceChanged && <span className={quoteStyles.mark}>出所の確かめが要る引用あり</span>}
+        </p>
+      )}
+      {!draft && (row.versionNumber >= 2 || row.voiding !== null || row.quotationCount > 0) && (
         <button type="button" aria-expanded={versionsOpen} onClick={() => setVersionsOpen((o) => !o)}>
-          古い版を見る
+          {row.versionNumber >= 2 || row.voiding !== null ? '古い版を見る' : '引用した値を見る'}
         </button>
       )}
-      {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} />}
+      {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} place="other" onOpenLabReport={onOpenLabReport} />}
       {!draft && row.versionId !== null && row.encounterId !== null && (
         <AddendaSection
           original={{ recordId: row.recordId, versionId: row.versionId, versionNumber: row.versionNumber, voided: row.voiding !== null, label: `診療の日時 ${formatDateTime(row.clinicalAt)} の記録` }}

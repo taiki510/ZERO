@@ -98,7 +98,7 @@ public sealed class Issue910FacilityProfileExportTests : TenantExportTestBase
         var (target, folder) = await RoundTripAsync(sc.Tenant);
 
         Assert.Equal(before, await ProfileRowsAsync(target.Database, sc.Tenant.Id));
-        Assert.Equal(PreviousFormatVersion + 6, (int?)ManifestOf(folder)["formatVersion"]); // 医療機関の情報で版20、その後 #545（手での戻しと受付の設定）が版21に、#538（栄養指導の記録）が版22に、#911（処方の行の投与総量）が版23に、#546（問診）が版24に、#543（会計連携の検査・栄養指導の明細）が版25に上げた（#545・#538・#911・#546・#543 の PR で合わせた）
+        Assert.Equal(PreviousFormatVersion + 7, (int?)ManifestOf(folder)["formatVersion"]); // 医療機関の情報で版20、その後 #545（手での戻しと受付の設定）が版21に、#538（栄養指導の記録）が版22に、#911（処方の行の投与総量）が版23に、#546（問診）が版24に、#543（会計連携の検査・栄養指導の明細）が版25に、#535（記録の引用）が版26に上げた（#545・#538・#911・#546・#543・#535 の PR で合わせた）
         Assert.Equal(2, RowsOf(folder, ProfileFile).Count);
         Assert.Contains(ManifestOf(folder)["files"]!.AsArray(), f => (string?)f!["path"] == ProfileFile && (string?)f["itemType"] == ProfileTable);
     }

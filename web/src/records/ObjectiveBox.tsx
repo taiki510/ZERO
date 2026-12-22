@@ -1,0 +1,108 @@
+// O の欄（#535。docs/specs/record-quotations.md 14.2）：1つの枠の中に、医師の文の入力と「引用した値」の並びを縦に置き、枠だけをスクロールする。
+// 入力は内容に合わせて高さを伸ばす（入力の中ではスクロールしない）。引用がないときの見た目は、他の3欄と同じ。
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react'
+import { fieldMaxLength, soapLabels } from './api'
+import styles from './quotations.module.css'
+
+/** 入力の高さを文に合わせる。カーソルの行が枠の外なら、枠をその行まで送る。 */
+function fit(box: HTMLElement, text: HTMLTextAreaElement) {
+  const top = box.scrollTop
+  const measure = (el: HTMLTextAreaElement): number => {
+    el.style.flex = 'none'
+    el.style.height = '0'
+    const height = el.scrollHeight
+    el.style.flex = ''
+    return height
+  }
+  const caret = text.selectionEnd
+  let caretBottom: number | null = null
+  if (document.activeElement === text && caret < text.value.length) {
+    // 文の途中の行の位置は、そこまでの文だけを入れた写しの高さで測る。
+    const copy = text.cloneNode() as HTMLTextAreaElement
+    copy.removeAttribute('id')
+    copy.setAttribute('aria-hidden', 'true')
+    copy.value = text.value.slice(0, caret)
+    box.append(copy)
+    caretBottom = measure(copy)
+    copy.remove()
+  }
+  const height = measure(text)
+  text.style.height = `${height}px`
+  box.scrollTop = top
+  if (document.activeElement !== text) return
+  const bottom = text.offsetTop + (caretBottom ?? height)
+  if (bottom > box.scrollTop + box.clientHeight) box.scrollTop = bottom - box.clientHeight
+}
+
+export function ObjectiveBox({
+  value,
+  readOnly,
+  onChange,
+  onBlur,
+  changed,
+  head,
+  quotes,
+  quoteCount,
+  boxRef,
+}: {
+  value: string
+  readOnly: boolean
+  onChange: (value: string) => void
+  onBlur: () => void
+  changed: boolean
+  /** 欄の見出しの横（引用の件数と状態の札。枠をスクロールしても見える）。 */
+  head: ReactNode
+  quotes: ReactNode
+  /** 並びの行の数（増えたら、足した行が見えるところまで枠を送る）。 */
+  quoteCount: number
+  boxRef: RefObject<HTMLDivElement | null>
+}) {
+  const textRef = useRef<HTMLTextAreaElement>(null)
+  useLayoutEffect(() => {
+    if (boxRef.current !== null && textRef.current !== null) fit(boxRef.current, textRef.current)
+  }, [value, boxRef])
+  useEffect(() => {
+    const box = boxRef.current
+    if (box === null || typeof ResizeObserver === 'undefined') return
+    let width = box.clientWidth
+    const observer = new ResizeObserver(() => {
+      if (box.clientWidth === width || textRef.current === null) return
+      width = box.clientWidth
+      fit(box, textRef.current)
+    })
+    observer.observe(box)
+    return () => observer.disconnect()
+  }, [boxRef])
+  const before = useRef(quoteCount)
+  useLayoutEffect(() => {
+    if (quoteCount > before.current && boxRef.current !== null) boxRef.current.scrollTop = boxRef.current.scrollHeight
+    before.current = quoteCount
+  }, [quoteCount, boxRef])
+  const left = fieldMaxLength - value.length
+  return (
+    <div className="soap-box">
+      <div>
+        <label htmlFor="soap-objective">
+          {soapLabels.objective}
+          {changed && '（変更あり）'}
+        </label>
+        {head}
+      </div>
+      <div className={styles.objectiveBox} ref={boxRef}>
+        <textarea
+          id="soap-objective"
+          ref={textRef}
+          className={styles.objectiveText}
+          value={value}
+          readOnly={readOnly}
+          maxLength={fieldMaxLength}
+          rows={2}
+          onChange={(e) => onChange(e.target.value)}
+          onBlur={onBlur}
+        />
+        {quotes}
+      </div>
+      {left < fieldMaxLength * 0.1 && <p className="field-hint">あと {left} 文字</p>}
+    </div>
+  )
+}
