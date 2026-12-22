@@ -111,7 +111,8 @@ kill "$sentinel" 2>/dev/null || true
 wait "$tail_pid" || true
 sentinel=""
 
-# 最後のまとめ（Test run summary）の数。読めなくても件数は上の --minimum-expected-tests が守るので、落とさずに警告する
+# 最後のまとめ（Test run summary）の数。total は飛ばした分を含む（--minimum-expected-tests も飛ばした分を数えるので、飛ばしただけでは落ちない）。
+# 読めなくても件数は上の --minimum-expected-tests が守るので、落とさずに警告する
 plain "$work/run.out" | sed -n '/^Test run summary:/,$p' >"$work/summary"
 number_of() { sed -nE "s/^ +$1: ([0-9]+)\$/\\1/p" "$work/summary" | tail -n1; }
 total="$(number_of total)"
@@ -127,10 +128,10 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {
     echo "### バックエンドの試験 組${part}：${result}"
     echo
-    echo "| 全件 | 組1 | 組2 | この組で流れた件数 | 飛ばした件数 |"
+    echo "| 全件 | 組1 | 組2 | この組で流れた件数（飛ばした分を含む） | うち飛ばした件数 |"
     echo "| --- | --- | --- | --- | --- |"
     echo "| $all_count | $part1_count | $part2_count | ${total:-読めない} | ${skipped:-読めない} |"
   } >>"$GITHUB_STEP_SUMMARY"
 fi
-echo "組${part}：${result}。流れた件数 ${total:-読めない}（一覧 ${expected}）、飛ばした件数 ${skipped:-読めない}"
+echo "組${part}：${result}。流れた件数 ${total:-読めない}（飛ばした分を含む。一覧 ${expected}）、うち飛ばした件数 ${skipped:-読めない}"
 exit "$run_rc"

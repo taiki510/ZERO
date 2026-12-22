@@ -68,7 +68,8 @@ if [[ "$list" == yes ]]; then
   if [[ "${FAKE_LIST_RC:-}" == "$which:"* ]]; then echo "一覧を取れない"; exit "${FAKE_LIST_RC#*:}"; fi
   shape=""; [[ "${FAKE_LIST:-}" == "$which:"* ]] && shape="${FAKE_LIST#*:}"
   [[ "$shape" == empty ]] && picked=()
-  echo "Discovering tests from /x/Zero.Api.Tests.dll (net10.0|x64)"
+  # 本物（.NET SDK 10.0.405・xunit.v3 4.0.4）の出力と同じ形
+  printf 'Discovering tests from /x/Zero.Api.Tests.dll (net10.0|x64)\n\nDiscovered %d tests in assembly - /x/Zero.Api.Tests.dll (net10.0|x64)\n' "${#picked[@]}"
   for p in "${picked[@]}"; do
     if [[ "$shape" == shape ]]; then echo "* $p"; else echo "  $p"; fi
   done
