@@ -68,11 +68,6 @@ if [[ "$verify_backend" == some ]]; then
   for ns in $(scope_of namespaces); do verify_filter+=("Zero.Api.Tests.$ns" "Zero.Api.Tests.$ns.*"); done
 fi
 
-if [[ "$(scope_of ops)" != false ]]; then
-  step "コンテナイメージの固定（ワークフローと compose.yaml の一致。検査そのものの試験も含む）"
-  scripts/test-check-image-pins.sh
-fi
-
 heavy_start=$SECONDS
 heavy_backend=0
 if [[ "$verify_backend" != none ]]; then
@@ -115,60 +110,13 @@ if [[ "$verify_backend" != none ]]; then
   heavy_backend=$((SECONDS - heavy_start))
 fi
 
-if [[ "$verify_backend" != none || "$(scope_of ops)" != false ]]; then
-  step "CIで流すジョブと、手元で流す検査の選び方の試験（種類ごとの例、使い捨てのリポジトリの試しの取り込み、試験が読むファイルとの突き合わせ）"
+if [[ "$(scope_of ops)" != false ]]; then
+  step "運用のスクリプトとフックの試験（一覧は scripts/ops-tests.sh。時間のかかるものはCIだけで流す）"
+  scripts/ops-tests.sh --local
+elif [[ "$verify_backend" != none ]]; then
+  step "CIで流すジョブと、手元で流す検査の選び方の試験（試験が読むファイルとの突き合わせ、モジュールの表の漏れ）"
   scripts/test-ci-select-jobs.sh
   scripts/test-verify-scope.sh
-fi
-
-if [[ "$(scope_of ops)" != false ]]; then
-  step "重い試験の同時実行の上限の試験（使い捨ての枠の置き場で、待つ・待ちの上限・止められた担当の枠が外れる）"
-  scripts/test-heavy-slot.sh
-
-  step "CIのバックエンドの試験を2つの組に分けて流すスクリプトの試験（偽の dotnet で、全件が流れることと ci.yml のつなぎ目。#947）"
-  scripts/test-ci-backend-tests.sh
-
-  step "作業 VM の残りものの片付けの試験（偽の docker で、既定では消さないこと・触れてはいけないものを候補にしないこと。#812）"
-  scripts/host/test-cleanup-leftovers.sh
-
-  step "関門の変更検知の試験"
-  scripts/test-gate-guard.sh
-
-  step "撮影集を置き場に置く手順の試験（使い捨ての送り先。#665）"
-  scripts/test-album-publish.sh
-
-  step "クラウドの PM の周と担当のフックの試験（持ち時間・使用量の知らせと止め、Agent ツールの止め）"
-  scripts/cloud/test-cloud-hooks.sh
-
-  step "クラウドのセッションで verify を環境の理由で落とさない仕組みの試験（印を渡す先、FHIR パッケージの取得の終了コード。#747）"
-  scripts/cloud/test-cloud-verify.sh
-
-  step "PM の周の使用量の数え方の試験（架空のセッションの記録。#746）"
-  scripts/cloud/test-session-usage.sh
-
-  step "クラウドのセッションの作業コピーを最新の origin の main にそろえる試験（使い捨ての origin と浅い作業コピー。#791）"
-  scripts/cloud/test-sync-main.sh
-
-  step "作業コピーごとのアプリの起動の試験（偽の docker と、重ね合わせた compose の構成）"
-  scripts/test-dev-app.sh
-
-  step "チケットごとの総量の記録の試験（偽の gh と偽の担当の記録）"
-  scripts/test-ticket-metrics.sh
-
-  step "PMの周の初めの状況確認の試験（偽の gh と偽の担当）"
-  scripts/test-pm-status.sh
-
-  step "クラウドのセッションで使う gh の代わりの試験（偽の gh api）"
-  scripts/cloud/test-gh-rest.sh
-
-  step "取り込み前の検査とフックの試験"
-  .claude/hooks/test-guard-pm-actions.sh
-
-  step "トークンを外へ送らせない設定とフックの試験"
-  .claude/hooks/test-guard-credentials.sh
-
-  step "役割ごとの関門のフックの試験（Agent ツールで動かした担当を含む）"
-  .claude/hooks/test-agent-role.sh
 fi
 
 if [[ "$(scope_of frontend)" != false ]]; then
