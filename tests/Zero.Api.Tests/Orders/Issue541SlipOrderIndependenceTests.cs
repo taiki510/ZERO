@@ -17,6 +17,7 @@ namespace Zero.Api.Tests.Orders;
 /// I4 出さないの記録は、直前に刷り待ちだった今の確定版にだけ付く。
 /// I5 今日の受付一覧の2つの印と、日をまたぐ一覧（8.3）の件が、処方ごとの印と一致する。
 /// I6 相手の患者・受付を名指しした操作は 409 で、どの行も増えない。自分の操作で相手の患者の行が増えない。
+/// I7 発行の送り直し（同じ requestId）が 200 で写しを返すのは、その紙が current で、処方に訂正の下書きがないときだけ。current でなければ 409 slip-not-current、current でも訂正中なら 409 correction-in-progress で、写しは返らず行も増えない。
 /// 院内へ訂正した処方・取消した処方も、発行があれば 8.1 に出る（古い紙の始末を記録するため）。発行が1つもない院内・取消の処方は 8.1 に出ない。
 /// 落ちたら、種と操作の列を出す（氏名などの値は出さない）。
 /// </summary>
@@ -28,6 +29,9 @@ public sealed class Issue541SlipOrderIndependenceTests : Issue541SlipTestBase
         StartCorrection, FinishCorrection, FinishCorrection2, DiscardCorrection, Cancel, NewPrescription,
         CrossIssue, CrossHandOver, CrossSettle, CrossWaive, NextDay,
     }
+
+    /// <summary>今の紙を訂正中に送り直して止まった回数（空振りでないことの確かめ。試験ごとに新しいインスタンスなので0から始まる）。</summary>
+    private int resentWhileCorrecting;
 
     private static readonly string[] SameVersionCauses = ["print_failed", "damaged", "lost"];
 
@@ -119,6 +123,8 @@ public sealed class Issue541SlipOrderIndependenceTests : Issue541SlipTestBase
 
             // 空振りでないこと：主な操作が、どの種でも1回は流れている（種は、発行・交付・始末・出さないの記録・訂正・取消・日またぎが受け付けられるものを、操作の列だけの模型で選んだ）
             foreach (var op in new[] { Op.StartCorrection, Op.CrossIssue }) Assert.True(done.GetValueOrDefault(op) > 0, $"{op} が一度も流れていない（種を替える）");
+            // 訂正中の送り直し（I7）は、種 1245 の列に入る。ほかの種の列には入らない（破棄の後の送り直しは PS08_PS04_… が見る）
+            if (seed == 1245) Assert.True(resentWhileCorrecting > 0, "訂正中の送り直しが一度も流れていない（種を替える）");
             var made = await SlipRowsAsync(w.Tenant);
             Assert.True(made[0] > 2 && made.All(n => n > 0), $"発行・交付・始末・出さないの記録のどれかがほとんど作られていない（{string.Join(",", made)}。種を替える）");
         }
@@ -193,7 +199,20 @@ public sealed class Issue541SlipOrderIndependenceTests : Issue541SlipTestBase
                 if (h.LastIssue is not { } last) return null;
                 var response = await IssueAsync(w.Clerk, last.R, last.Cause, null, last.RequestId, true);
                 var current = before.Slips.Single(s => s.Id == last.SlipId) is { } row && before.StatusOf(row) == "current";
-                if (!current) return await RefusedAsync(response);
+                // I7：今の紙でも、訂正の下書きがある間は写しを返さない（3.8・7.1 の手順3）。止めた理由と、写しが本文にないことまで見る
+                if (!current || before.Correcting)
+                {
+                    var refused = await ProblemAsync(response, HttpStatusCode.Conflict, current ? "correction-in-progress" : "slip-not-current");
+                    Assert.Null(refused["document"]);
+                    if (current)
+                    {
+                        Assert.Equal(before.Slips.Single(s => s.Id == last.SlipId).Issue, (int?)refused["issueNumber"]); // 発行は済んでいると分かる
+                        resentWhileCorrecting++;
+                    }
+
+                    return await RefusedAsync(response);
+                }
+
                 Assert.Equal(last.SlipId, (string)(await OkAsync(response, HttpStatusCode.OK))["slipId"]!);
                 Assert.Equal(rows, await SlipRowsAsync(w.Tenant));
                 return response.StatusCode;
