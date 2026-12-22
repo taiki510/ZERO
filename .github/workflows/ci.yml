@@ -287,7 +287,7 @@ jobs:
   ops-scripts:
     name: 運用のスクリプト（偽の claude で連続運転を試す・イメージの固定）
     needs: [changes]
-    if: false # 測るための一時の変更（#947）。取り込まない
+    if: ${{ !cancelled() && needs.changes.outputs.ops != 'false' }}
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
     # 試験が増えて10分を超え、main でも打ち切られるようになったため20分にした（#297。2026-12-05 時点で約10分）
     timeout-minutes: 20
