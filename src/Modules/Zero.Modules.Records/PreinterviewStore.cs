@@ -96,8 +96,48 @@ internal sealed class PreinterviewStore(RecordsDbContext db, IUnitOfWork unitOfW
         var measurements = await MeasurementsAsync(current.Select(v => v.Id).ToList(), ct);
         return [.. current.SelectMany(v => measurements[v.Id].Select(m => new QuotableMeasurement(
             m.Row.Id, v.Id, v.PreinterviewId, v.PatientId, m.Item.Name, MeasurementCodes.ParseUnit(m.Row.Unit),
-            MeasurementValue.Format(m.Row.Value, m.Row.DecimalPlaces), v.MeasuredAt, v.RecordedBy)))
+            MeasurementValue.Format(m.Row.Value, m.Row.DecimalPlaces), v.MeasuredAt, v.RecordedBy, v.EncounterId, v.VersionNumber, m.Item.StandardKind,
+            m.Item.DisplayOrder)))
             .OrderBy(q => q.MeasuredAt).ThenBy(q => q.MeasurementId)];
+    }
+
+    /// <summary>
+    /// 引用した測定値の、その患者の値としての今の状態（record-quotations.md 4.1・6.5。<see cref="ListQuotableAsync"/> と同じ「今の値」の条件）。
+    /// その患者の測定値でない ID（見つからない・別の患者・別の医療機関）は結果に含めない。
+    /// </summary>
+    public async Task<IReadOnlyDictionary<Guid, QuotedMeasurementState>> GetMeasurementStatesAsync(PatientId patient, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        await unitOfWork.BeginAsync(ct);
+        var wanted = ids.Distinct().ToList();
+        var rows = await (from m in db.PreinterviewMeasurements.AsNoTracking()
+                          join v in db.PreinterviewVersions.AsNoTracking() on m.VersionId equals v.Id
+                          join i in db.MeasurementItems.AsNoTracking() on m.ItemId equals i.Id
+                          where wanted.Contains(m.Id) && m.PatientId == patient && v.PatientId == patient
+                          select new { m, v, i }).ToListAsync(ct);
+        var preinterviews = rows.Select(r => r.v.PreinterviewId).Distinct().ToList();
+        var voided = (await db.PreinterviewVoidings.AsNoTracking().Where(x => preinterviews.Contains(x.PreinterviewId)).Select(x => x.PreinterviewId).ToListAsync(ct))
+            .ToHashSet();
+        var latest = (await db.PreinterviewVersions.AsNoTracking().Where(v => preinterviews.Contains(v.PreinterviewId))
+                .Select(v => new { v.PreinterviewId, v.Id, v.VersionNumber }).ToListAsync(ct))
+            .GroupBy(v => v.PreinterviewId).ToDictionary(g => g.Key, g => g.MaxBy(v => v.VersionNumber)!.Id);
+        var latestIds = latest.Values.ToList();
+        var currentByItem = (await db.PreinterviewMeasurements.AsNoTracking().Where(m => latestIds.Contains(m.VersionId))
+                .Select(m => new { m.VersionId, m.ItemId, m.Id }).ToListAsync(ct))
+            .ToDictionary(m => (m.VersionId, m.ItemId), m => m.Id);
+        return rows.ToDictionary(r => r.m.Id, r =>
+        {
+            var measurement = new QuotableMeasurement(r.m.Id, r.v.Id, r.v.PreinterviewId, r.v.PatientId, r.i.Name, MeasurementCodes.ParseUnit(r.m.Unit),
+                MeasurementValue.Format(r.m.Value, r.m.DecimalPlaces), r.v.MeasuredAt, r.v.RecordedBy, r.v.EncounterId, r.v.VersionNumber, r.i.StandardKind, r.i.DisplayOrder);
+            if (voided.Contains(r.v.PreinterviewId))
+            {
+                return new QuotedMeasurementState(QuotationCodes.Withdrawn, null, measurement);
+            }
+
+            var current = latest[r.v.PreinterviewId];
+            return current == r.v.Id
+                ? new QuotedMeasurementState(QuotationCodes.Current, null, measurement)
+                : new QuotedMeasurementState(QuotationCodes.Superseded, currentByItem.TryGetValue((current, r.m.ItemId), out var id) ? id : null, measurement);
+        });
     }
 }
 
@@ -112,4 +152,7 @@ internal enum PreinterviewReadScope
 /// <summary>引用の候補の測定値1つ（6.9。#535 への約束）。値は項目の桁にそろえた文字。</summary>
 internal sealed record QuotableMeasurement(
     Guid MeasurementId, PreinterviewVersionId VersionId, PreinterviewId PreinterviewId, PatientId PatientId, string ItemName, MeasurementUnit Unit, string Value,
-    DateTimeOffset MeasuredAt, StaffId RecordedBy);
+    DateTimeOffset MeasuredAt, StaffId RecordedBy, EncounterId EncounterId, int VersionNumber, string? StandardKind, int DisplayOrder);
+
+/// <summary>引用した測定値の今の状態（current・superseded・withdrawn）と、同じ項目の今の測定値の ID（訂正で置き換わったときだけ）。</summary>
+internal sealed record QuotedMeasurementState(string State, Guid? CurrentMeasurementId, QuotableMeasurement Measurement);

@@ -39,6 +39,7 @@ internal static partial class RecordsEndpoints
         MapAddenda(api);
         MapPreinterviews(api);
         MapNutrition(api);
+        MapQuotations(api);
     }
 
     /// <summary>
@@ -372,12 +373,13 @@ internal static partial class RecordsEndpoints
     // ---- 下書きの保存（6.3） ----
 
     private static Task<IResult> SaveAsync(
-        RecordId recordId, JsonElement body, RecordStore store, IEncounterDirectory encounters, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
-        SaveCoreAsync(RecordApi.Physician, recordId, body, store, encounters, unitOfWork, recorder, ct);
+        RecordId recordId, JsonElement body, RecordStore store, QuotationStore quotations, IEncounterDirectory encounters, IStaffDirectory staffDirectory,
+        IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
+        SaveCoreAsync(RecordApi.Physician, recordId, body, store, quotations, encounters, staffDirectory, unitOfWork, recorder, ct);
 
     private static async Task<IResult> SaveCoreAsync(
-        RecordApi api, RecordId recordId, JsonElement body, RecordStore store, IEncounterDirectory encounters, IUnitOfWork unitOfWork, IAuditRecorder recorder,
-        CancellationToken ct)
+        RecordApi api, RecordId recordId, JsonElement body, RecordStore store, QuotationStore quotations, IEncounterDirectory encounters, IStaffDirectory staffDirectory,
+        IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
     {
         // 受付のロックは取らない（受付の状態を変えないため）。下書きの行のロックで同じ下書きへの保存・確定を1件ずつにする。
         var now = await store.NowAsync(ct);
@@ -393,7 +395,7 @@ internal static partial class RecordsEndpoints
         var isNutrition = api == RecordApi.Nutrition;
         string[] keys = isNutrition
             ? ["patientId", "encounterId", "expectedRevision", "subjective", "objective", "assessment", "plan", "clinicalAt", "correctionReason", "guidanceMinutes", "guidanceForm"]
-            : ["patientId", "encounterId", "expectedRevision", "subjective", "objective", "assessment", "plan", "clinicalAt", "correctionReason"];
+            : ["patientId", "encounterId", "expectedRevision", "subjective", "objective", "assessment", "plan", "clinicalAt", "correctionReason", "quotations"];
         var input = RequestBody.Read(body, keys);
         var patient = ReadPatientId(input);
         var encounter = ReadEncounterId(input);
@@ -404,6 +406,7 @@ internal static partial class RecordsEndpoints
         var plan = ReadField(input, "plan");
         var (minutes, minutesOutOfRange) = isNutrition ? ReadGuidanceMinutes(input) : (null, false);
         var form = isNutrition ? ReadGuidanceForm(input) : null;
+        var wantedQuotations = isNutrition ? null : ReadQuotations(input); // なければ引用を変えない（record-quotations.md 6.2）
 
         // 追記の診療の日時は作成の時刻のまま（保存で変えさせない。record-addenda.md 3.5・6.2）。送られたら 400。
         var isAddendum = record.RecordType == RecordCodes.PhysicianAddendum;
@@ -428,8 +431,20 @@ internal static partial class RecordsEndpoints
             return Problem(StatusCodes.Status400BadRequest, "addendum-clinical-at-fixed", "追記の日時は書き始めた時刻のまま変えられません");
         }
 
+        if (wantedQuotations is not null && CheckQuotationList(wantedQuotations) is { } listProblem)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return listProblem;
+        }
+
         if (record.PatientId != patient.Value || record.EncounterId != encounter.Value)
         {
+            if (wantedQuotations is not null)
+            {
+                // 引用を含む保存の食い違いは、引用の向きの取り違えの未遂に当たる（record-quotations.md 6.0）。
+                return await DenyQuotationAsync(recorder, record, ContextMismatch());
+            }
+
             await unitOfWork.RollbackAsync(ct);
             return ContextMismatch();
         }
@@ -470,6 +485,19 @@ internal static partial class RecordsEndpoints
             });
         }
 
+        // 引用の確かめは4欄を書く前に行い、拒んだら4欄も書かない（record-quotations.md 6.2）。
+        QuotationChange? quotationChange = null;
+        if (wantedQuotations is not null)
+        {
+            var (refusal, change) = await CheckQuotationsAsync(record, draft, wantedQuotations, quotations, store.CurrentStaff, unitOfWork, recorder, ct);
+            if (refusal is not null)
+            {
+                return refusal;
+            }
+
+            quotationChange = change;
+        }
+
         // 診療の日時の日付が受付の診療日と違っても、保存は受け付けて印を返す（止めるのは確定だけ。6.3節）。受付の行は変わらないのでロックは要らない。
         // 追記は受付の診療日と照らさない（別の日に書く。record-addenda.md 3.5）ので、印は立てない。
         var summary = await encounters.GetAsync(encounter.Value, ct) ?? throw new InvalidOperationException("記録の受付が見えません。");
@@ -477,25 +505,45 @@ internal static partial class RecordsEndpoints
         var outside = !isAddendum && RecordStore.ServiceDateOf(at) != summary.ServiceDate;
         await store.SaveDraftAsync(
             draft, new DraftContent(subjective, objective, assessment, plan, at, draft.VersionNumber > 1 ? correctionReason : null, minutes, form), ct);
+        if (quotationChange is { IsEmpty: false })
+        {
+            await quotations.ApplyAsync(record, draft, quotationChange, draft.Revision + 1, now, store.CurrentStaff, ct);
+        }
+
         recorder.Record(new AuditEvent(AuditAction.RecordDraftSaved, AuditOutcome.Succeeded)
         {
             Patient = record.PatientId,
             Target = new AuditTarget(AuditTargetType.ClinicalRecord, AuditTargetId.From(record.Id.Value)),
         });
+        if (isNutrition)
+        {
+            await unitOfWork.CommitAsync(ct);
+            return Results.Ok(new { revision = draft.Revision + 1, lastDraftedAt = now, clinicalAtOutsideServiceDate = outside });
+        }
+
+        // 今の引用の一覧（7.3 の形）を添える（引用を送らなかった保存でも、引用の状態を画面が新しくできる）。
+        var view = await quotations.ViewAsync(record.PatientId, [], [draft], ct);
+        var names = await StaffRefsAsync(staffDirectory, view.Staff, ct);
         await unitOfWork.CommitAsync(ct);
-        return Results.Ok(new { revision = draft.Revision + 1, lastDraftedAt = now, clinicalAtOutsideServiceDate = outside });
+        return Results.Ok(new
+        {
+            revision = draft.Revision + 1,
+            lastDraftedAt = now,
+            clinicalAtOutsideServiceDate = outside,
+            quotations = view.OfDraft(draft, record.EncounterId, names),
+        });
     }
 
     // ---- 確定（6.2） ----
 
     private static async Task<IResult> FinalizeAsync(
-        RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IEncounterDirectory encounters, IPatientDirectory patients,
-        IEncounterOpenOrderDrafts orderDrafts, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
-        await FinalizeCoreAsync(RecordApi.Physician, recordId, body, store, progress, encounters, patients, orderDrafts, unitOfWork, recorder, retried: false, ct);
+        RecordId recordId, JsonElement body, RecordStore store, QuotationStore quotations, IEncounterProgress progress, IEncounterDirectory encounters,
+        IPatientDirectory patients, IEncounterOpenOrderDrafts orderDrafts, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
+        await FinalizeCoreAsync(RecordApi.Physician, recordId, body, store, quotations, progress, encounters, patients, orderDrafts, unitOfWork, recorder, retried: false, ct);
 
     private static async Task<IResult> FinalizeCoreAsync(
-        RecordApi api, RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IEncounterDirectory encounters, IPatientDirectory patients,
-        IEncounterOpenOrderDrafts orderDrafts, IUnitOfWork unitOfWork, IAuditRecorder recorder, bool retried, CancellationToken ct)
+        RecordApi api, RecordId recordId, JsonElement body, RecordStore store, QuotationStore quotations, IEncounterProgress progress, IEncounterDirectory encounters,
+        IPatientDirectory patients, IEncounterOpenOrderDrafts orderDrafts, IUnitOfWork unitOfWork, IAuditRecorder recorder, bool retried, CancellationToken ct)
     {
         // 1. 記録を読む（見えなければ 404。種類が API の種類と違っても 404）。本文の患者・受付と照らす。
         var now = await store.NowAsync(ct);
@@ -658,6 +706,13 @@ internal static partial class RecordsEndpoints
             return Problem(StatusCodes.Status400BadRequest, "clinical-at-outside-service-date", "診療の日時が受付の日と違うため、確定できません");
         }
 
+        // 4の4. 下書きの引用を、出所の今の値と照らし直す（引用した後に訂正・取消された値、別の患者の値を確定させない。record-quotations.md 6.3）。
+        var liveQuotations = isNutrition ? [] : await quotations.LiveOfDraftAsync(draft, ct);
+        if (await RecheckQuotationsAsync(record, liveQuotations, quotations, unitOfWork, recorder, ct) is { } quotationRefusal)
+        {
+            return quotationRefusal;
+        }
+
         // 5. 確定時点の患者の基本情報の版（ADR-0022）。
         var demographicsVersion = await patients.GetCurrentDemographicsVersionAsync(record.PatientId, ct)
             ?? throw new InvalidOperationException("記録の患者の基本情報が見えません。");
@@ -687,16 +742,18 @@ internal static partial class RecordsEndpoints
             FinalizedFromRevision = draft.Revision,
             FinalizeRequestId = requestId,
         };
-        store.Db.Versions.Add(version);
         try
         {
+            // 引用は版の行より先に書く（版の行ができた後は、DB が引用を足させない。record-quotations.md 5.1）。
+            await quotations.WriteVersionAsync(liveQuotations, version.Id, ct);
+            store.Db.Versions.Add(version);
             await store.Db.SaveChangesAsync(ct);
         }
         catch (DbUpdateException ex) when (IsUniqueViolation(ex) && !retried)
         {
             // ロックの下で起きないはずの一意の違反（実装の誤り）。500 にせず、やり直して同じ鍵の結果を読み直す（6.0節）。
             await unitOfWork.RollbackAsync(ct);
-            return await FinalizeCoreAsync(api, recordId, body, store, progress, encounters, patients, orderDrafts, unitOfWork, recorder, retried: true, ct);
+            return await FinalizeCoreAsync(api, recordId, body, store, quotations, progress, encounters, patients, orderDrafts, unitOfWork, recorder, retried: true, ct);
         }
 
         await store.MarkFinalizedAsync(draft, version.Id, ct);
@@ -739,7 +796,7 @@ internal static partial class RecordsEndpoints
     // ---- 受付の記録の一覧と中身（7.2） ----
 
     private static async Task<IResult> ListAsync(
-        EncounterId encounterId, string? accessReason, RecordStore store, IEncounterDirectory encounters, IStaffDirectory staffDirectory,
+        EncounterId encounterId, string? accessReason, RecordStore store, QuotationStore quotations, IEncounterDirectory encounters, IStaffDirectory staffDirectory,
         IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         var now = await store.NowAsync(ct);
@@ -773,8 +830,11 @@ internal static partial class RecordsEndpoints
         var voidings = await store.Db.Voidings.AsNoTracking().Where(x => ids.Contains(x.RecordId)).ToListAsync(ct);
         var rewriteSources = records.Where(r => r.RewriteOfRecordId is not null).Select(r => r.RewriteOfRecordId!.Value).ToList();
         var sourceVoidings = await store.Db.Voidings.AsNoTracking().Where(x => rewriteSources.Contains(x.RecordId)).ToListAsync(ct);
+        // 引用と、出所の今の状態（自分の下書きと、各記録の最新の確定した版。record-quotations.md 6.5）。他人の下書きの引用は読まない。
+        var latestVersions = versions.GroupBy(v => v.RecordId).Select(g => g.MaxBy(v => v.VersionNumber)!.Id).ToList();
+        var quoted = await quotations.ViewAsync(summary.PatientId, latestVersions, drafts.Where(d => d.Author == staff).ToList(), ct);
         var names = await StaffRefsAsync(staffDirectory, records.Select(r => r.Author).Concat(drafts.Select(d => d.Author))
-            .Concat(versions.SelectMany(v => new[] { v.Author, v.FinalizedBy })).Concat(voidings.Select(x => x.VoidedBy)), ct);
+            .Concat(versions.SelectMany(v => new[] { v.Author, v.FinalizedBy })).Concat(voidings.Select(x => x.VoidedBy)).Concat(quoted.Staff), ct);
 
         // 写した元は記録の ID と、その取消の時刻だけ（写した元の患者・理由・中身は返さない。record-corrections.md 7.2）。
         object? RewriteOf(ClinicalRecordRow r) => r.RewriteOfRecordId is { } src
@@ -810,9 +870,11 @@ internal static partial class RecordsEndpoints
                     objective = v.Objective,
                     assessment = v.Assessment,
                     plan = v.Plan,
+                    quotations = quoted.OfVersion(v.Id, record.EncounterId, names),
                     voiding = VoidingJson(voidings.SingleOrDefault(x => x.RecordId == record.Id), names),
                     rewriteOf = RewriteOf(record),
-                    addenda = FinalizedAddendaOf(record.Id, addenda, versions, voidings, names, staff, includeVoided: true).Rows,
+                    addenda = FinalizedAddendaOf(record.Id, addenda, versions, voidings, names, staff, includeVoided: true,
+                        (row, a, latest) => row["quotations"] = quoted.OfVersion(latest.Id, a.EncounterId, names)).Rows,
                 });
             }
 
@@ -833,6 +895,7 @@ internal static partial class RecordsEndpoints
                         objective = d.Objective,
                         assessment = d.Assessment,
                         plan = d.Plan,
+                        quotations = quoted.OfDraft(d, record.EncounterId, names),
                         baseVersionId = d.BaseVersionId?.Value,
                         correctionReason = d.CorrectionReason,
                         rewriteOf = RewriteOf(record),

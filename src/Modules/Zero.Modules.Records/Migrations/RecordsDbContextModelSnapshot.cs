@@ -407,6 +407,9 @@ namespace Zero.Modules.Records.Migrations
                     b.HasKey("Id")
                         .HasName("pk_preinterview_measurement");
 
+                    b.HasAlternateKey("TenantId", "Id", "VersionId", "PatientId")
+                        .HasName("uq_preinterview_measurement_version_patient");
+
                     b.HasIndex("TenantId", "VersionId", "ItemId")
                         .IsUnique()
                         .HasDatabaseName("ix_preinterview_measurement_tenant_id_version_id_item_id");
@@ -648,6 +651,147 @@ namespace Zero.Modules.Records.Migrations
                     b.ToTable("record_draft_discard", "records");
                 });
 
+            modelBuilder.Entity("Zero.Modules.Records.RecordDraftQuotationRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("AddedRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("added_revision");
+
+                    b.Property<short>("AttemptNumber")
+                        .HasColumnType("smallint")
+                        .HasColumnName("attempt_number");
+
+                    b.Property<DateOnly?>("CollectedOn")
+                        .HasColumnType("date")
+                        .HasColumnName("collected_on");
+
+                    b.Property<string>("ItemName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("item_name");
+
+                    b.Property<Guid?>("LabLinkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("lab_link_id");
+
+                    b.Property<Guid?>("LabReportId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("lab_report_id");
+
+                    b.Property<int?>("LabResultVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("lab_result_version");
+
+                    b.Property<DateTimeOffset?>("MeasuredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("measured_at");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<short>("Position")
+                        .HasColumnType("smallint")
+                        .HasColumnName("position");
+
+                    b.Property<Guid?>("PreinterviewVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("preinterview_version_id");
+
+                    b.Property<DateTimeOffset>("QuotedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("quoted_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("QuotedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("quoted_by");
+
+                    b.Property<Guid>("RecordId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("record_id");
+
+                    b.Property<Guid?>("RecordedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recorded_by");
+
+                    b.Property<int?>("RemovedRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("removed_revision");
+
+                    b.Property<string>("Section")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("section");
+
+                    b.Property<Guid>("SourceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_id");
+
+                    b.Property<string>("SourceKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("source_kind");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("unit");
+
+                    b.Property<string>("ValueText")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("value_text");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("integer")
+                        .HasColumnName("version_number");
+
+                    b.HasKey("TenantId", "Id")
+                        .HasName("pk_record_draft_quotation");
+
+                    b.HasIndex("TenantId", "RecordId", "VersionNumber", "AttemptNumber", "Position")
+                        .IsUnique()
+                        .HasDatabaseName("uq_record_draft_quotation_position");
+
+                    b.HasIndex("TenantId", "RecordId", "VersionNumber", "AttemptNumber", "SourceKind", "SourceId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_record_draft_quotation_live_source")
+                        .HasFilter("removed_revision IS NULL");
+
+                    b.ToTable("record_draft_quotation", "records", t =>
+                        {
+                            t.HasCheckConstraint("ck_record_draft_quotation_added_revision", "added_revision >= 1");
+
+                            t.HasCheckConstraint("ck_record_draft_quotation_item_name", "char_length(item_name) BETWEEN 1 AND CASE WHEN source_kind = 'preinterview_measurement' THEN 40 ELSE 60 END AND item_name !~ '[[:cntrl:]]'");
+
+                            t.HasCheckConstraint("ck_record_draft_quotation_lab_result_version", "lab_result_version IS NULL OR lab_result_version >= 1");
+
+                            t.HasCheckConstraint("ck_record_draft_quotation_position", "position BETWEEN 1 AND 100");
+
+                            t.HasCheckConstraint("ck_record_draft_quotation_removed_revision", "removed_revision IS NULL OR removed_revision > added_revision");
+
+                            t.HasCheckConstraint("ck_record_draft_quotation_section", "section = 'objective'");
+
+                            t.HasCheckConstraint("ck_record_draft_quotation_source", "(source_kind = 'preinterview_measurement' AND preinterview_version_id IS NOT NULL AND measured_at IS NOT NULL AND recorded_by IS NOT NULL AND lab_report_id IS NULL AND lab_link_id IS NULL AND lab_result_version IS NULL AND collected_on IS NULL) OR (source_kind = 'lab_result' AND lab_report_id IS NOT NULL AND lab_link_id IS NOT NULL AND lab_result_version IS NOT NULL AND collected_on IS NOT NULL AND preinterview_version_id IS NULL AND measured_at IS NULL AND recorded_by IS NULL)");
+
+                            t.HasCheckConstraint("ck_record_draft_quotation_source_kind", "source_kind IN ('preinterview_measurement', 'lab_result')");
+
+                            t.HasCheckConstraint("ck_record_draft_quotation_unit", "char_length(unit) <= 20 AND unit !~ '[[:cntrl:]]'");
+
+                            t.HasCheckConstraint("ck_record_draft_quotation_value_text", "char_length(value_text) BETWEEN 1 AND 200 AND value_text !~ '[[:cntrl:]]'");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.Records.RecordDraftRow", b =>
                 {
                     b.Property<Guid>("TenantId")
@@ -758,6 +902,133 @@ namespace Zero.Modules.Records.Migrations
                             t.HasCheckConstraint("ck_record_draft_revision", "revision >= 1");
 
                             t.HasCheckConstraint("ck_record_draft_version_number", "version_number >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.RecordVersionQuotationRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateOnly?>("CollectedOn")
+                        .HasColumnType("date")
+                        .HasColumnName("collected_on");
+
+                    b.Property<string>("ItemName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("item_name");
+
+                    b.Property<Guid?>("LabLinkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("lab_link_id");
+
+                    b.Property<Guid?>("LabReportId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("lab_report_id");
+
+                    b.Property<int?>("LabResultVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("lab_result_version");
+
+                    b.Property<DateTimeOffset?>("MeasuredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("measured_at");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<short>("Position")
+                        .HasColumnType("smallint")
+                        .HasColumnName("position");
+
+                    b.Property<Guid?>("PreinterviewVersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("preinterview_version_id");
+
+                    b.Property<DateTimeOffset>("QuotedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("quoted_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("QuotedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("quoted_by");
+
+                    b.Property<Guid>("RecordId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("record_id");
+
+                    b.Property<Guid?>("RecordedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("recorded_by");
+
+                    b.Property<string>("Section")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("section");
+
+                    b.Property<Guid>("SourceId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("source_id");
+
+                    b.Property<string>("SourceKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("source_kind");
+
+                    b.Property<string>("Unit")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("unit");
+
+                    b.Property<string>("ValueText")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("value_text");
+
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("version_id");
+
+                    b.HasKey("TenantId", "Id")
+                        .HasName("pk_record_version_quotation");
+
+                    b.HasIndex("TenantId", "RecordId")
+                        .HasDatabaseName("ix_record_version_quotation_tenant_id_record_id");
+
+                    b.HasIndex("TenantId", "VersionId", "Position")
+                        .IsUnique()
+                        .HasDatabaseName("uq_record_version_quotation_position");
+
+                    b.HasIndex("TenantId", "VersionId", "SourceKind", "SourceId")
+                        .IsUnique()
+                        .HasDatabaseName("uq_record_version_quotation_source");
+
+                    b.ToTable("record_version_quotation", "records", t =>
+                        {
+                            t.HasCheckConstraint("ck_record_version_quotation_item_name", "char_length(item_name) BETWEEN 1 AND CASE WHEN source_kind = 'preinterview_measurement' THEN 40 ELSE 60 END AND item_name !~ '[[:cntrl:]]'");
+
+                            t.HasCheckConstraint("ck_record_version_quotation_lab_result_version", "lab_result_version IS NULL OR lab_result_version >= 1");
+
+                            t.HasCheckConstraint("ck_record_version_quotation_position", "position BETWEEN 1 AND 100");
+
+                            t.HasCheckConstraint("ck_record_version_quotation_section", "section = 'objective'");
+
+                            t.HasCheckConstraint("ck_record_version_quotation_source", "(source_kind = 'preinterview_measurement' AND preinterview_version_id IS NOT NULL AND measured_at IS NOT NULL AND recorded_by IS NOT NULL AND lab_report_id IS NULL AND lab_link_id IS NULL AND lab_result_version IS NULL AND collected_on IS NULL) OR (source_kind = 'lab_result' AND lab_report_id IS NOT NULL AND lab_link_id IS NOT NULL AND lab_result_version IS NOT NULL AND collected_on IS NOT NULL AND preinterview_version_id IS NULL AND measured_at IS NULL AND recorded_by IS NULL)");
+
+                            t.HasCheckConstraint("ck_record_version_quotation_source_kind", "source_kind IN ('preinterview_measurement', 'lab_result')");
+
+                            t.HasCheckConstraint("ck_record_version_quotation_unit", "char_length(unit) <= 20 AND unit !~ '[[:cntrl:]]'");
+
+                            t.HasCheckConstraint("ck_record_version_quotation_value_text", "char_length(value_text) BETWEEN 1 AND 200 AND value_text !~ '[[:cntrl:]]'");
                         });
                 });
 

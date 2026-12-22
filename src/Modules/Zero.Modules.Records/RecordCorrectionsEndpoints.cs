@@ -131,12 +131,13 @@ internal static partial class RecordsEndpoints
     // ---- 訂正の下書きを作る（6.1） ----
 
     private static Task<IResult> StartCorrectionAsync(
-        RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
-        StartCorrectionCoreAsync(RecordApi.Physician, recordId, body, store, progress, unitOfWork, recorder, ct);
+        RecordId recordId, JsonElement body, RecordStore store, QuotationStore quotations, IEncounterProgress progress, IUnitOfWork unitOfWork,
+        IAuditRecorder recorder, CancellationToken ct) =>
+        StartCorrectionCoreAsync(RecordApi.Physician, recordId, body, store, quotations, progress, unitOfWork, recorder, ct);
 
     private static async Task<IResult> StartCorrectionCoreAsync(
-        RecordApi api, RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IUnitOfWork unitOfWork, IAuditRecorder recorder,
-        CancellationToken ct)
+        RecordApi api, RecordId recordId, JsonElement body, RecordStore store, QuotationStore quotations, IEncounterProgress progress, IUnitOfWork unitOfWork,
+        IAuditRecorder recorder, CancellationToken ct)
     {
         // 1. 記録を読む（見えなければ 404。種類が API の種類と違っても 404）。本文の患者・受付と照らす（6.0）。
         var now = await store.NowAsync(ct);
@@ -246,6 +247,8 @@ internal static partial class RecordsEndpoints
             LastDraftedAt = now,
         });
         await store.Db.SaveChangesAsync(ct);
+        // 元の版の引用を、同じ出所・写しのまま持ち越す（今の値かは確定のときに照らし直す。record-quotations.md 6.4）。
+        await quotations.CopyToCorrectionAsync(latest.Id, versionNumber, attempt, ct);
 
         // 9. 監査。受付の状態は変えない。
         recorder.Record(new AuditEvent(AuditAction.RecordCorrectionStarted, AuditOutcome.Succeeded)
@@ -701,17 +704,17 @@ internal static partial class RecordsEndpoints
         : "superseded";
 
     private static async Task<IResult> VersionsAsync(
-        RecordId recordId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, IPatientVisitInfo visit, IStaffDirectory staffDirectory,
+        RecordId recordId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, QuotationStore quotations, IPatientVisitInfo visit, IStaffDirectory staffDirectory,
         IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct) =>
-        await VersionsCoreAsync(recordId, null, accessReason, store, nutrition, visit, staffDirectory, access, unitOfWork, ct);
+        await VersionsCoreAsync(recordId, null, accessReason, store, nutrition, quotations, visit, staffDirectory, access, unitOfWork, ct);
 
     private static async Task<IResult> VersionAsync(
-        RecordId recordId, RecordVersionId versionId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, IPatientVisitInfo visit,
+        RecordId recordId, RecordVersionId versionId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, QuotationStore quotations, IPatientVisitInfo visit,
         IStaffDirectory staffDirectory, IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct) =>
-        await VersionsCoreAsync(recordId, versionId, accessReason, store, nutrition, visit, staffDirectory, access, unitOfWork, ct);
+        await VersionsCoreAsync(recordId, versionId, accessReason, store, nutrition, quotations, visit, staffDirectory, access, unitOfWork, ct);
 
     private static async Task<IResult> VersionsCoreAsync(
-        RecordId recordId, RecordVersionId? versionId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, IPatientVisitInfo visit,
+        RecordId recordId, RecordVersionId? versionId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, QuotationStore quotations, IPatientVisitInfo visit,
         IStaffDirectory staffDirectory, IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         await unitOfWork.BeginAsync(ct);
@@ -763,9 +766,11 @@ internal static partial class RecordsEndpoints
             .Select(x => (x.Addendum, Latest: x.Versions.MaxBy(v => v.VersionNumber)!))
             .ToList();
 
+        // 版ごとの引用（その版の写しのまま）と、出所の今の状態（record-quotations.md 6.5）。
+        var quoted = await quotations.ViewAsync(record.PatientId, one is null ? versions.Select(v => v.Id).ToList() : [one.Id], [], ct);
         var names = await StaffRefsAsync(staffDirectory,
             versions.SelectMany(v => new[] { v.Author, v.FinalizedBy }).Append(record.Author).Concat(voiding is null ? [] : [voiding.VoidedBy])
-                .Concat(addendumRows.Select(x => x.Latest.Author)).Concat(record.NutritionRequestedBy is { } by ? [by] : []), ct);
+                .Concat(addendumRows.Select(x => x.Latest.Author)).Concat(record.NutritionRequestedBy is { } by ? [by] : []).Concat(quoted.Staff), ct);
         object? addendumOf = record.AddendumOfRecordId is { } of ? new { recordId = of.Value, versionNumber = record.AddendumOfVersionNumber } : null;
         var addendaJson = addendumRows.Select(x => new
         {
@@ -788,6 +793,7 @@ internal static partial class RecordsEndpoints
             finalizedBy = names(v.FinalizedBy),
             correctionReason = v.CorrectionReason,
             clinicalAt = v.ClinicalAt,
+            quotations = quoted.OfVersion(v.Id, record.EncounterId, names),
         };
 
         object result;
@@ -830,6 +836,7 @@ internal static partial class RecordsEndpoints
                 objective = one.Objective,
                 assessment = one.Assessment,
                 plan = one.Plan,
+                quotations = quoted.OfVersion(one.Id, record.EncounterId, names),
                 addendumOf,
             };
         }

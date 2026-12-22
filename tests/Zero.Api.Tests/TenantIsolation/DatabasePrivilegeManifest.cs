@@ -126,6 +126,10 @@ internal static class DatabasePrivilegeManifest
         // 栄養指導の記録の既読と取消の確かめ（#538、docs/specs/nutrition-records.md 5.1・5.4）。追記だけ。
         ["records.nutrition_record_read"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["records.nutrition_record_void_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // O欄への引用（#535、docs/specs/record-quotations.md 5節、ADR-0052）。下書きの引用は UPDATE まで（変えられるのは外した印だけ。トリガーが拒む）、
+        // 確定した版の引用は追記だけ。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
+        ["records.record_draft_quotation"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
+        ["records.record_version_quotation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #531（docs/specs/preinterview.md 5.1節、ADR-0043）。予診の4つの表は追記だけ（SELECT・INSERT）。測定の項目は UPDATE まで（名前・範囲・順・有効）、
         // 項目の変更の履歴は追記だけ。DELETE はどの表にも与えない。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["records.measurement_item"] = new(["SELECT", "INSERT", "UPDATE"]),

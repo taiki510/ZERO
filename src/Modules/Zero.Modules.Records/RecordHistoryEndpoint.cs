@@ -46,7 +46,7 @@ internal static partial class RecordsEndpoints
 
     private static async Task<IResult> HistoryAsync(
         PatientId patientId, string? accessReason, string? profession, string? recordType, string? from, string? to, string? includeVoided,
-        RecordStore store, IPatientDirectory patients, IPatientVisitInfo visit, IStaffDirectory staffDirectory, IPatientAccessAudit access,
+        RecordStore store, QuotationStore quotations, IPatientDirectory patients, IPatientVisitInfo visit, IStaffDirectory staffDirectory, IPatientAccessAudit access,
         IUnitOfWork unitOfWork, [FromServices] IEnumerable<IPatientTimelineSource> sources, CancellationToken ct)
     {
         var now = await store.NowAsync(ct);
@@ -147,6 +147,10 @@ internal static partial class RecordsEndpoints
                 .Concat(voidings.Select(x => x.VoidedBy)).Concat(records.Where(r => r.NutritionRequestedBy is not null).Select(r => r.NutritionRequestedBy!.Value)),
             ct);
 
+        // 引用は件数と、今の値と確かめられないものがあるかだけ（値は返さない。record-quotations.md 6.5）。自分の下書きと、各記録の最新の確定した版。
+        var quoted = await quotations.ViewAsync(
+            patientId, versions.GroupBy(v => v.RecordId).Select(g => g.MaxBy(v => v.VersionNumber)!.Id).ToList(), drafts.Where(d => d.Author == staff).ToList(), ct);
+
         var fromAt = fromDate is { } a ? RecordStore.StartOfServiceDate(a) : (DateTimeOffset?)null;
         var beforeAt = toDate is { } b ? RecordStore.StartOfServiceDate(b.AddDays(1)) : (DateTimeOffset?)null;
         bool InPeriod(DateTimeOffset at) => (fromAt is null || at >= fromAt) && (beforeAt is null || at < beforeAt);
@@ -158,7 +162,12 @@ internal static partial class RecordsEndpoints
         // 他の職員の追記の下書きは otherDrafts に元の記録の ID を添えて出す（中身・時刻を返さない）。
         (List<object> Rows, int VoidedCount) AddendaOf(ClinicalRecordRow original)
         {
-            var (finalizedRows, voidedCount) = FinalizedAddendaOf(original.Id, addenda, versions, voidings, names, staff, withVoided);
+            var (finalizedRows, voidedCount) = FinalizedAddendaOf(original.Id, addenda, versions, voidings, names, staff, withVoided, (row, _, latest) =>
+            {
+                var (count, changed) = quoted.SummaryOfVersion(latest.Id);
+                row["quotationCount"] = count;
+                row["quotationSourceChanged"] = changed;
+            });
             foreach (var addendum in addenda.Where(a => a.AddendumOfRecordId == original.Id).OrderBy(a => a.CreatedAt).ThenBy(a => a.Id.Value))
             {
                 foreach (var d in drafts.Where(d => d.RecordId == addendum.Id && d.Author == staff))
@@ -181,6 +190,8 @@ internal static partial class RecordsEndpoints
                         objective = d.Objective,
                         assessment = d.Assessment,
                         plan = d.Plan,
+                        quotationCount = quoted.SummaryOfDraft(d).Count,
+                        quotationSourceChanged = quoted.SummaryOfDraft(d).SourceChanged,
                         correctionReason = d.CorrectionReason,
                         voiding = (object?)null,
                     });
@@ -248,6 +259,8 @@ internal static partial class RecordsEndpoints
                     objective = v.Objective,
                     assessment = v.Assessment,
                     plan = v.Plan,
+                    quotationCount = quoted.SummaryOfVersion(v.Id).Count,
+                    quotationSourceChanged = quoted.SummaryOfVersion(v.Id).SourceChanged,
                     voiding = voiding is null ? null : new { voidedBy = names(voiding.VoidedBy), voidedAt = voiding.VoidedAt, reason = voiding.Reason },
                     rewriteOf,
                     addenda = addendaRows,
@@ -282,6 +295,8 @@ internal static partial class RecordsEndpoints
                         objective = d.Objective,
                         assessment = d.Assessment,
                         plan = d.Plan,
+                        quotationCount = quoted.SummaryOfDraft(d).Count,
+                        quotationSourceChanged = quoted.SummaryOfDraft(d).SourceChanged,
                         voiding = (object?)null,
                         rewriteOf,
                         addenda = new List<object>(),

@@ -37,12 +37,20 @@ public static class RecordsModule
         "records.preinterview", "records.preinterview_version", "records.preinterview_measurement", "records.preinterview_voiding", "records.measurement_item_change",
         // 栄養指導の記録の既読と取消の確かめ（#538、nutrition-records.md 5.1・5.4）
         "records.nutrition_record_read", "records.nutrition_record_void_ack",
+        // 確定した版の引用（#535、record-quotations.md 5.1）
+        "records.record_version_quotation",
     ];
 
     /// <summary>
     /// 所有者のトリガー（取消・版・下書き・書き直しの守り。docs/specs/record-corrections.md 5.4）が出す SQLSTATE。
     /// </summary>
     public const string CorrectionGuardSqlState = "ZR002";
+
+    /// <summary>
+    /// 確定した版の引用の封（既にある版に引用を足す・確定した版の引用を書き換える・消す）を拒む所有者のトリガーが出す SQLSTATE
+    /// （docs/specs/record-quotations.md 5.1。処方の中身の封と同じ意味なので同じ符号）。
+    /// </summary>
+    public const string QuotationSealedSqlState = "ZR003";
 
     /// <summary>記録ごとの勧告ロックの鍵の種（hashtextextended の第2引数。移行のトリガーと同じ値。record-corrections.md 5.4）。</summary>
     internal const long RecordLockSeed = 422;
@@ -62,6 +70,9 @@ public static class RecordsModule
         services.AddScoped<PreinterviewStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<PreinterviewStore>());
         services.AddScoped<IPatientTimelineSource, PreinterviewTimelineSource>();
+
+        // O欄への引用（#535、docs/specs/record-quotations.md）。検査結果の側はオーダーが IQuotableLabValues を実装する。
+        services.AddScoped<QuotationStore>();
 
         // 栄養指導の記録（#538、docs/specs/nutrition-records.md 4.2）。依頼の側（オーダー）が読む口。
         services.AddScoped<NutritionRecordStore>();
@@ -88,6 +99,12 @@ public static class RecordsModule
         if (!services.IsService(typeof(INutritionRequestLinks)))
         {
             throw new InvalidOperationException($"記録のモジュールが頼る {nameof(INutritionRequestLinks)} の実装が登録されていません（nutrition-records.md 4.2節）。");
+        }
+
+        // 検査結果の引用の照らしに要る（record-quotations.md 4.2）。なければ候補が黙って空になるので止める。
+        if (!services.IsService(typeof(IQuotableLabValues)))
+        {
+            throw new InvalidOperationException($"記録のモジュールが頼る {nameof(IQuotableLabValues)} の実装が登録されていません（record-quotations.md 4.2節）。");
         }
     }
 
