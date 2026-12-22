@@ -202,6 +202,50 @@ class TransportTest(unittest.TestCase):
                     sender.stdin.close()
                     sender.kill()
 
+    def flaky_ssh(self, failures, before_exit=""):
+        """Put an ssh in front of the working one that fails the first connections."""
+        attempts = self.root / "attempts"
+        (self.root / "ssh").rename(self.root / "ssh-ok")
+        openssh = self.root / "ssh"
+        openssh.write_text(
+            f'#!/bin/bash\necho x >>"{attempts}"\n'
+            f'if (( $(wc -l <"{attempts}") <= {failures} )); then\n'
+            f'  {before_exit}\n  echo "Connection closed by 192.0.2.1 port 22" >&2\n  exit 255\nfi\n'
+            f'exec "{self.root / "ssh-ok"}" "$@"\n')
+        openssh.chmod(0o700)
+        return lambda: len(attempts.read_text().splitlines())
+
+    def test_refused_connection_is_retried_and_the_command_runs_once_with_its_stdin(self):
+        attempts = self.flaky_ssh(1)
+        out = self.run_transport("shell", "echo ran >>runs; cat; exit 2", data=b"hook input")
+        self.assertEqual((out.returncode, out.stdout), (2, b"hook input"), out.stderr)
+        self.assertEqual(attempts(), 2)
+        self.assertEqual((self.work / "runs").read_text(), "ran\n")
+        self.assertEqual(out.stderr.count(b"retrying"), 1)
+
+    def test_connection_that_keeps_failing_still_fails(self):
+        attempts = self.flaky_ssh(1000)
+        out = self.run_transport("shell", "echo ran >>runs", data=b"hook input")
+        self.assertEqual((out.returncode, out.stdout), (255, b""))
+        self.assertGreater(attempts(), 1)
+        self.assertFalse((self.work / "runs").exists())
+
+    def test_request_that_may_have_been_delivered_is_not_retried(self):
+        # One byte is enough: the sender cannot tell how far the request went.
+        attempts = self.flaky_ssh(1000, before_exit="head -c 1 >/dev/null")
+        self.assertEqual(self.run_transport("shell", "echo ran >>runs").returncode, 255)
+        self.assertEqual(attempts(), 1)
+
+    def test_command_exiting_255_runs_once(self):
+        attempts = self.flaky_ssh(0)
+        self.assertEqual(self.run_transport("shell", "echo ran >>runs; exit 255").returncode, 255)
+        self.assertEqual(attempts(), 1)
+        self.assertEqual((self.work / "runs").read_text(), "ran\n")
+
+    def test_request_larger_than_the_pipe_is_delivered(self):
+        out = self.run_transport("shell", f"cat; : {'x' * 100_000}", data=b"y")
+        self.assertEqual((out.returncode, out.stdout), (0, b"y"), out.stderr)
+
     def test_launch_rejects_new_settings_sources(self):
         out = self.run_transport("launch", "runtime", "5s", "-p", "hello", "--settings", "{}")
         self.assertEqual(out.returncode, 125)
