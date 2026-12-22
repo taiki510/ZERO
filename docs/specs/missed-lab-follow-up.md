@@ -236,7 +236,7 @@
 4. 閉じ方が `appointment_booked` なら、その予約が今も生きていて（取り消し・来院せず・誤登録でなく、読めた予定の中にある）、今日が予約の日＋設定の日数より前。過ぎても結果がなければ拾い直す。
 5. `care.extraction.repick_after_close_days` を使っているなら、閉じてからその日数がたっていない。
 
-**同じ登録に絞る理由**：台帳を終えて登録し直した患者は、管理を始め直した患者である。前の登録で「他院へ移った」などで閉じた指示を片付いたままにすると、戻ってきた患者の漏れが拾われない。登録をまたいで「閉じた後も」の列が前の登録の作業を指すと、取り込みの規則（6.1）に反し、その医療機関の書き出し全体を戻せなくなる。片付きの判定・「閉じた後も」の列・取り込みの規則の3つを同じ「同じ登録の作業」にそろえる。受診中断の側の同じ食い違いは #1019 で直す。
+**同じ登録に絞る理由**：台帳を終えて登録し直した患者は、管理を始め直した患者である。前の登録で「他院へ移った」などで閉じた指示を片付いたままにすると、戻ってきた患者の漏れが拾われない。登録をまたいで「閉じた後も」の列が前の登録の作業を指すと、取り込みの規則（6.1）に反し、その医療機関の書き出し全体を戻せなくなる。片付きの判定・「閉じた後も」の列・取り込みの規則の3つを同じ「同じ登録の作業」にそろえる。受診中断の側の同じ食い違いは #1019 で直した（care-followup.md 6.4）。
 
 - 代わりに受け入れること：登録し直した患者では、前の登録で対応済みにした指示も、条件に当たるなら一度は拾い直される。登録し直した後に残っていた前の登録の開いた作業を閉じたときも同じ。漏らすより、もう一度見るほうに倒す。
 - 「閉じた後も」の列（`still_matching_closed_lab_task_id`）に入れるのは、当たる指示を片付けている作業のうち、閉じた日時が最も新しいもの（同じなら ID の大きいもの）。
@@ -280,7 +280,7 @@ C3 を使わない設定に戻した・設定が読めないときは、残っ�
 | `care.task` | `kind` の CHECK に `missed_lab_follow_up`。`outcome` の CHECK に `lab_resolved`。CHECK `ck_task_outcome_kind`：`(outcome IS DISTINCT FROM 'lab_resolved' OR kind = 'missed_lab_follow_up') AND (outcome IS DISTINCT FROM 'visit_confirmed' OR kind = 'missed_visit_follow_up')`。`fact_fingerprint` を NULL 可にし、CHECK `(kind = 'missed_visit_follow_up') = (fact_fingerprint IS NOT NULL) AND (fact_fingerprint IS NULL OR char_length(fact_fingerprint) BETWEEN 1 AND 400)`。`lab_uncovered_count`（integer、NOT NULL、既定0）と `lab_reasons_resolved`（boolean、NOT NULL、既定 false）を足し、CHECK `ck_task_lab_state`：`lab_uncovered_count >= 0 AND (kind = 'missed_lab_follow_up' OR (lab_uncovered_count = 0 AND NOT lab_reasons_resolved)) AND (NOT lab_reasons_resolved OR last_match_state IS NOT DISTINCT FROM 'no_longer_matching') AND (outcome IS DISTINCT FROM 'lab_resolved' OR lab_reasons_resolved)`。一意 `(tenant_id, enrollment_id, id)`（下の外部キーの先） |
 | `care.task_trigger` | `condition_kind` に `lab_order_without_result`、`reference_basis` に `lab_order`。CHECK に `(condition_kind = 'lab_order_without_result') = (reference_basis = 'lab_order')` を足す（今の C1 の組は残す）。参照の必須の一覧に `lab_order` を足す。部分一意 `(tenant_id, task_id, reference_ref) WHERE reference_basis = 'lab_order'` |
 | `care.extraction_run` | `lab_overdue_days`（NULL 可、1〜180）、`lab_created_count`・`lab_already_open_count`・`lab_suppressed_count`・`lab_not_matching_count`（NOT NULL、既定0、0以上）。CHECK：`lab_overdue_days` が NULL なら4つとも0。`source_failed` なら4つとも0 |
-| `care.enrollment` | `still_matching_closed_lab_task_id`（NULL 可）。外部キーは `(tenant_id, id, still_matching_closed_lab_task_id)` → `care.task (tenant_id, enrollment_id, id)`、`DEFERRABLE INITIALLY DEFERRED`。**同じ登録の作業しか指せない**ことを DB でも守る（今の `still_matching_closed_task_id` の外部キーは作業の ID だけなので、別の登録の作業を指しても通る。#1019） |
+| `care.enrollment` | `still_matching_closed_lab_task_id`（NULL 可）。外部キーは `(tenant_id, id, still_matching_closed_lab_task_id)` → `care.task (tenant_id, enrollment_id, id)`、`DEFERRABLE INITIALLY DEFERRED`。**同じ登録の作業しか指せない**ことを DB でも守る（受診中断の列も #1019 で同じ形にした。一意も #1019 の移行で足してあるので、この設計の移行では足さない） |
 
 - 理由の行は、指示の参照・基準の日・条件の値・経過日数だけを持つ。検査の名前も、どの受診が基準かも保存しない。作った後は書き換えない（今の権限とトリガーのまま）。
 - `care.task` に足す2つの列は、開いている間だけ抽出が書き換える。閉じた行は今の `task_guard` が書き換えを拒むので、`lab_resolved` で閉じた行には、確かめた印がそのまま残る。版（`version`）は上げない（`last_match_state` と同じ）。
@@ -439,7 +439,7 @@ LM-2 と LM-7 を日を進める1本の通し試験にもする。結果を H7 �
 6. 外の FHIR サーバーを連携元にするとき、`ServiceRequest` や `occurrence` の検索を持たない相手では C3 を使えないと分かる形にする（CapabilityStatement を読む）。日付のない指示を「次回の受診時」と読む決まり（2.5）は、外の電子カルテでは確かめていない。当日の指示を日付なしで出す相手では、次の受診まで拾われない。
 7. M5-07（#561「次回の目安」）も、条件・種類の一覧、`extraction_run` の列、`limitations`、`IClinicalSource`、書き出しの形の版を触る。同時に進めず、後のほうが前の形に足す。5.4 の「使っていない種類に触らない」は M5-07 にも要る。
 8. 集計（REQ-811、M5-04）：作った・閉じた作業を種類ごとに分ける。
-9. 受診中断の「閉じた後も」が登録をまたぐ問題（#1019）：5.3 と同じく「同じ登録の作業」に絞る。先に #1019 が入れば、この設計の移行はその形に足す。
+9. 受診中断の「閉じた後も」が登録をまたぐ問題は #1019 で直した。この設計の移行は、その形（一意と外部キー）に足す。
 
 ## 12. 画面と操作の流れ
 

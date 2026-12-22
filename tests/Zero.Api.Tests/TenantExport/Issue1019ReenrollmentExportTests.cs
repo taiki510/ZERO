@@ -173,7 +173,6 @@ public sealed class Issue1019ReenrollmentExportTests : TenantExportTestBase
     // ======================= AC1・AC2 指摘の操作 =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#1019-2")]
     [Trait("Hazard", "HZ-313")]
     public async Task AC1_AC2_export_can_be_imported_after_the_task_was_closed_the_enrollment_ended_and_the_patient_was_enrolled_again()
@@ -192,7 +191,6 @@ public sealed class Issue1019ReenrollmentExportTests : TenantExportTestBase
 
     /// <summary>登録し直した患者は、前の登録で対応済みにしていて事実の指紋が同じでも、一度は拾い直す（戻ってきた患者を漏らさない。missed-lab-follow-up.md 5.3 と同じ決め方）。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#1019-2")]
     [Trait("Hazard", "HZ-203")]
     public async Task AC2_HZ203_reenrolled_patient_gets_a_task_of_the_new_enrollment_and_is_not_suppressed_by_the_task_of_the_previous_enrollment()
@@ -222,7 +220,6 @@ public sealed class Issue1019ReenrollmentExportTests : TenantExportTestBase
 
     /// <summary>登録し直した後の自分の作業を閉じたら、今までどおり抑えて「閉じた後も」に出す（登録で絞っても S27 の欄が消えない）。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#1019-2")]
     [Trait("Hazard", "HZ-203")]
     public async Task AC2_HZ203_closing_the_task_of_the_new_enrollment_suppresses_it_and_points_to_its_own_task_and_the_export_can_be_imported()
@@ -247,7 +244,6 @@ public sealed class Issue1019ReenrollmentExportTests : TenantExportTestBase
 
     /// <summary>もう1つの道：前の登録の作業を開いたまま登録し直し、その後で閉じる（missed-lab-follow-up.md 5.3 の「登録し直した後に残っていた前の登録の開いた作業を閉じたときも同じ」）。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#1019-2")]
     [Trait("Hazard", "HZ-203")]
     [Trait("Hazard", "HZ-313")]
@@ -306,7 +302,6 @@ public sealed class Issue1019ReenrollmentExportTests : TenantExportTestBase
     [Theory]
     [InlineData("active")]
     [InlineData("ended")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#1019-3")]
     [Trait("Hazard", "HZ-203")]
     [Trait("Hazard", "HZ-313")]
@@ -451,7 +446,6 @@ public sealed class Issue1019ReenrollmentExportTests : TenantExportTestBase
     [Theory]
     [InlineData("previous-enrollment")]
     [InlineData("another-patient")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#1019-4")]
     [Trait("Hazard", "HZ-313")]
     public async Task AC4_database_refuses_a_still_matching_reference_to_a_task_of_another_enrollment(string kind)
@@ -484,7 +478,6 @@ public sealed class Issue1019ReenrollmentExportTests : TenantExportTestBase
     [InlineData(1019_001)]
     [InlineData(1019_002)]
     [InlineData(1019_003)]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#1019-2")]
     [Trait("Hazard", "HZ-203")]
     [Trait("Hazard", "HZ-313")]

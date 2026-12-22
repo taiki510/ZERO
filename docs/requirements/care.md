@@ -118,8 +118,9 @@ REQ-701 の表に、継続管理の行として足す（`PermissionTable` の `c
   3. 対応済みで閉じた作業の後は、予定・受診の事実が作業を作ったときと変わっていれば（新しい予約・予約の状態の変化・新しい受診）、新しい作業を作る。
   4. 事実が変わっていなければ、設定の「拾い直しの日数」がたつまで新しい作業を作らず、一覧の「閉じた後も条件に当たり続けている患者」の欄に出す。黙って落とさない。拾い直しの日数の既定は「使わない」（拾い直さず、欄に出し続ける）。
   5. 閉じた後に、その作業の連絡の試みに誤記の印が付いたら、事実が変わっていなくても次の抽出で新しい作業を作る（閉じた判断が誤った連絡に基づいていたかもしれないため）。
+  6. 台帳を終えて登録し直した患者では、前の登録で閉じた作業を抑えに使わず、条件に当たれば一度は新しい作業を作る（戻ってきた患者を漏らさないため。#1019）。
 - 値の例（医師の確認前）：拾い直しの日数 30日。【推測】：つながらないまま閉じた患者に、ひと月おいてもう一度連絡を試みる区切り。
-- 作ってあるもの：1〜5（#273）。試験：`HZ203_db_allows_only_one_open_task_per_patient_and_kind`・`HZ203_db_allows_a_new_open_task_after_the_previous_one_is_cancelled`（`CareDatabaseTests`）、`HZ203_cancelled_task_does_not_block_a_new_task_for_the_same_patient`・`HZ203_S27_done_task_with_same_facts_is_not_repicked_but_shown_as_still_matching_after_close`・`HZ203_S27_done_task_with_same_facts_is_repicked_after_the_configured_days`・`HZ203_retraction_after_close_makes_the_done_task_repickable_without_waiting`・`AC_CASE02_v4_patient_who_missed_the_booked_appointment_gets_a_new_task_when_the_fact_changed`（`CareThroughTimeTests`）。
+- 作ってあるもの：1〜5（#273）。試験：`HZ203_db_allows_only_one_open_task_per_patient_and_kind`・`HZ203_db_allows_a_new_open_task_after_the_previous_one_is_cancelled`（`CareDatabaseTests`）、`HZ203_cancelled_task_does_not_block_a_new_task_for_the_same_patient`・`HZ203_S27_done_task_with_same_facts_is_not_repicked_but_shown_as_still_matching_after_close`・`HZ203_S27_done_task_with_same_facts_is_repicked_after_the_configured_days`・`HZ203_retraction_after_close_makes_the_done_task_repickable_without_waiting`・`AC_CASE02_v4_patient_who_missed_the_booked_appointment_gets_a_new_task_when_the_fact_changed`（`CareThroughTimeTests`）。6（#1019）。試験：`Issue1019ReenrollmentExportTests` の `AC2_HZ203_…` の2つ。
 - 根拠：E2 の S26・S27（HZ-203）、設計メモ 3.5・6.4。拾い直しの日数の値は【推測】。
 - リスク目安：A（漏れ。HZ-203・HZ-217）
 
