@@ -101,7 +101,7 @@ ADR-0002 のとおり、各モジュールは `Add<名前>Module`、`Map<名前>
 - 認証：Cookie 認証と ASP.NET Core Identity の組み立て（ADR-0005）。ログインは「医療機関コード・利用者ID・パスワード」と二要素の2段（`docs/specs/tenant-isolation.md` 3.3節）。
 - `ICurrentUser`（Kernel）の実装：認証の情報（Cookie）から利用者IDと職員IDを読み、DI に登録する。
 - 操作の一覧 `Operation`（REQ-701 の表の行）と、エンドポイントに操作の権限を求める拡張メソッド（例：`.RequireOperation(Operation.PatientRegister)`）。M3 以降のモジュールは、この一覧に行を足す（#85 の受入条件）。
-- `IStaffDirectory`：職員の表示名・職種を返す（記録の作成者の表示などに使う）。
+- `IStaffDirectory`：職員の表示名・職種を返す（記録の作成者の表示などに使う）。記録した時点の職種は `GetRolesAtAsync`（表示だけに使う。#950）。
 - 利用者を作るのは、職員を登録する Access の中の処理だけ（NFR-007 の1）。
 
 ### Audit
