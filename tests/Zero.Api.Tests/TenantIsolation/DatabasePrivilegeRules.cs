@@ -98,6 +98,9 @@ internal static class DatabasePrivilegeRules
             // 起動時の確かめの一覧 RecordsModule.AppendOnlyTables と同じ。
             ["records.record_voiding"] = ["finalized", "retention"],
             ["records.record_draft_discard"] = ["finalized", "retention"],
+            // O欄への引用（#535、record-quotations.md 5節）。下書きの引用は、外した印を付けるために UPDATE があるので "finalized" にしない（record_draft と同じ）。
+            ["records.record_draft_quotation"] = ["retention"],
+            ["records.record_version_quotation"] = ["finalized", "retention"],
 
             // 予診（#531、docs/specs/preinterview.md 5.1節、ADR-0043）。予診・版・測定値・取消は追記だけ（訂正は新しい版、取消は追記の行。REQ-106、REQ-320 の3）。
             // 測定の項目の変更の履歴も追記だけ。設計メモ 5.1 は「監査ログ」とするが、性格 "audit" は監査モジュールの表（AuditModule.AppendOnlyTables）に限るので、
