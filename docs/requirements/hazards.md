@@ -1071,7 +1071,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：処方・病名・栄養指導を含む中途データ全体が送れず、医事職員がレセコンへ全部を手で入れることになる（入れ漏れ・入れ誤り）。409 の文が「検査」だけを言うので、医事職員が検査だけをレセコンに入れ、残りは送れたと思うと、処方・栄養指導の会計が抜ける（PR #939 の動作確認の推奨 R2）。
 - 対策：409 `lab-claim-code-missing` で、当たった行をすべて返して何も書かない。別の版の値で請求用コードを補わない（12.4。HZ-116 と同じ考え）。開発の種まきは、請求用コードを持つ 2026.12.2 を今の版にする（PR #939。新しい指示は 2026.12.2 を指す）。
 - 確かめている試験：`LN03_same_day_rows_pointing_to_a_version_without_claim_codes_are_409_lab_claim_code_missing_listing_every_hit_row_and_nothing_is_written_or_sent`・`LN03_a_dose_not_convertible_prescription_and_a_lab_without_claim_code_return_the_prescription_409_first_and_nothing_is_written`・`The_seed_makes_lab_master_2026_12_2_current_and_every_current_lab_test_has_a_claim_code`（DevApp）
-- まだ確かめていないこと：409 のとき「この受付の中途データは送っていない」ことと取れる道（レセコンで全部入れる／医師に当日の指示の取消を頼む）の見せ方は画面 12.16 で決める。本物のマスタの読み込み（M4 の前、OQ-09）で、古い版を指す指示が残る移行の手順は決めていない。
+- まだ確かめていないこと：409 のとき「この受付の中途データは送っていない」ことと取れる道（レセコンで全部入れる）の見せ方は `billing-link-m3-ui.md` 14.4 で決めた（画面はまだ作っていない）。医師に当日の指示の取消と出し直しを頼む道は案内しない（「診察終了」以後は出し直せず、検査が抜けたまま送れるようになる。PR #1020 の臨床安全 S1）。本物のマスタの読み込み（M4 の前、OQ-09）で、古い版を指す指示が残る移行の手順は決めていない。
 
 ## 予約と患者集団の継続管理（HZ-201〜299）
 
