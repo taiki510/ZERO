@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：継続管理の対応候補に検査の結果なしを足した一覧（#562）</title>
+<link rel="stylesheet" href="mf.css">
+</head>
+<body>
+<!--
+  docs/specs/missed-lab-follow-up.md 12.3 の画面 K1（継続管理の対応候補）の見本。
+  場面：2026/12/22（火）17:10、看護師が終業前に左の列から開いた直後。条件は「最終受診からの期間 42日」「検査の結果なし 14日」（架空の値）。
+  1・2行目は同じ患者の2種類の作業。3行目は「当たらなくなった」が、理由にない指示が残る行。4行目は済んだ行。5行目は結果がないまま条件から外れた行。6行目は連携元で読めない行。
+  並びは拾った日の古い順だけ。色・並びで緊急度を表さない。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 美咲　職種：看護師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">対応待ち（5件）</a></li>
+        <li><a href="#" aria-current="page">継続管理（対応候補）</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>継続管理 対応候補</h1>
+        <span class="spacer"></span>
+        <span>最後の抽出：<span class="mono">2026/12/22 17:10</span>（今日）</span>
+        <button>抽出し直す</button>
+      </div>
+      <div class="screen-body">
+        <div class="mf-body">
+          <section aria-label="抽出の条件" class="mf-cond">
+            <b>抽出の条件</b><span>予定の超過：使っていない</span>
+            <span></span><span>最終受診からの期間：最後の受診から42日以上たち、先の予定がない（400日以内に受診がなければ、すぐに拾う）</span>
+            <span></span><span>検査の結果なし：検査の日から14日以上たっても、指示に結び付いた結果がない</span>
+          </section>
+          <div class="mf-line">
+            <span class="mf-limit">ここに出ない患者・指示にも、漏れがあることがあります（説明 10件）</span><a class="link" href="#limits">説明を見る</a>
+            <span class="spacer"></span>
+            <span>台帳の要確認 1件 <span class="mark">確かめが要ります</span> <a class="link" href="#check">見る</a></span>
+            <span>閉じた後も当たり続けている 2件 <span class="mark">確かめが要ります</span> <a class="link" href="#still">見る</a></span>
+          </div>
+          <div class="mf-line">
+            <span class="seg" role="group" aria-label="絞り込み"><button aria-pressed="false">担当なし・担当が無効（5件）</button><button aria-pressed="false">自分の作業（1件）</button><button aria-pressed="true">すべて（6件）</button><button aria-pressed="false">閉じた作業</button></span>
+            <span><label for="kind">種類</label> <select id="kind"><option>すべて</option><option>受診中断</option><option>検査の結果なし</option></select></span>
+          </div>
+          <table class="list mf" aria-label="開いている作業（絞り込み：すべて、種類：すべて）">
+            <thead><tr><th class="c-patient">患者</th><th class="c-reason">種類と拾った理由</th><th>最終受診日</th><th>最後の予定</th><th class="c-who">担当</th><th class="c-contact">連絡</th><th class="c-mark">抽出の後の印</th></tr></thead>
+            <tbody>
+              <tr class="selected" aria-selected="true">
+                <td><span class="name">架空 夏男</span><span class="line2">カクウ ナツオ　<span class="nw">1970/05/08（満56歳）</span>　男性　<span class="nw">患者ID <span class="mono">0000215</span></span></span><span class="line2">ほかに開いている作業：<b>検査の結果なし</b>（担当なし）</span></td>
+                <td><span class="kind">受診中断</span><span class="line2">最後の受診（2026/11/06）から42日（42日以上の条件）</span></td>
+                <td class="nw">2026/11/06</td><td><span class="nw">2026/12/04（金）</span> 来院せず</td><td>架空 美咲</td><td>1回・最後：つながらない</td><td></td>
+              </tr>
+              <tr>
+                <td><span class="name">架空 夏男</span><span class="line2">カクウ ナツオ　<span class="nw">1970/05/08（満56歳）</span>　男性　<span class="nw">患者ID <span class="mono">0000215</span></span></span><span class="line2">ほかに開いている作業：<b>受診中断</b>（担当：架空 美咲）</span></td>
+                <td><span class="kind">検査の結果なし</span><span class="line2">検査の日（2026/12/04）から14日たって、結び付いた結果がない（14日以上の条件）</span></td>
+                <td class="nw">2026/11/06</td><td><span class="nw">2026/12/04（金）</span> 来院せず</td><td>担当なし</td><td>なし</td><td>この作業の理由にない、結果のない指示がほかに1件ある</td>
+              </tr>
+              <tr>
+                <td><span class="name">架空 冬美</span><span class="line2">カクウ フユミ　<span class="nw">1982/01/21（満44歳）</span>　女性　<span class="nw">患者ID <span class="mono">0000187</span></span></span></td>
+                <td><span class="kind">検査の結果なし</span><span class="line2">検査の日（2026/12/01）から17日たって、結び付いた結果がない（14日以上の条件）</span></td>
+                <td class="nw">2026/12/08</td><td><span class="nw">2027/01/05（火）</span> 予約済み</td><td>担当なし</td><td>なし</td>
+                <td><span class="stack"><span class="mark caution">結果のない指示が残っている</span><span>この作業の指示は、すべて結果が結び付いたか取り消された。この作業の理由にない、結果のない指示がほかに1件ある</span></span></td>
+              </tr>
+              <tr>
+                <td><span class="name">架空 春子</span><span class="line2">カクウ ハルコ　<span class="nw">1958/03/14（満68歳）</span>　女性　<span class="nw">患者ID <span class="mono">0000101</span></span></span></td>
+                <td><span class="kind">検査の結果なし</span><span class="line2">検査の日（2026/12/03）から15日たって、結び付いた結果がない（14日以上の条件）</span></td>
+                <td class="nw">2026/12/03</td><td><span class="nw">2027/01/14（木）</span> 予約済み</td><td>担当なし</td><td>なし</td>
+                <td>この作業の指示は、すべて結果が結び付いたか取り消された。確かめて閉じてください</td>
+              </tr>
+              <tr>
+                <td><span class="name">架空 龍太郎左衛門</span><span class="line2">カクウ リュウタロウザエモン　<span class="nw">1949/11/30（満77歳）</span>　男性　<span class="nw">患者ID <span class="mono">0000312</span></span></span></td>
+                <td><span class="kind">検査の結果なし</span><span class="line2">検査の日（2026/12/04）から14日たって、結び付いた結果がない（14日以上の条件）</span></td>
+                <td class="nw">2026/11/13</td><td><span class="nw">2027/01/08（金）</span> 予約済み</td><td>担当なし</td><td>なし</td>
+                <td><span class="stack"><span class="mark caution">結果のない指示が残っている</span><span>この作業の指示は条件に当たらなくなったが、結果のないものがある（受診の取り消しか、日数の設定の変更）</span></span></td>
+              </tr>
+              <tr>
+                <td>連携元で患者を読めない（氏名を出せません）<span class="line2">患者ID <span class="mono">0000404</span></span></td>
+                <td><span class="kind">検査の結果なし</span><span class="line2">検査の日（2026/12/02）から16日たって、結び付いた結果がない（14日以上の条件）</span></td>
+                <td>分かりません（連携元を読めません）</td><td>分かりません（連携元を読めません）</td><td>担当なし</td><td>なし</td>
+                <td>連携元で患者を読めない。最後に確かめたときは、この作業の理由にない、結果のない指示がほかに1件あった</td>
+              </tr>
+            </tbody>
+          </table>
+
+          <section id="limits" class="mf-other"><h2>拾えない患者・指示と、「結果なし」の読み方（いつも出しています）</h2>
+            <ul class="mf-limits">
+              <li>診療科で絞っていないので、予定の日の後に別の用件で受診した患者は拾えない</li>
+              <li>診療科で絞っていないので、別の用件・別の診療科の先の予約がある患者は拾えない</li>
+              <li>台帳に登録していない患者の検査の指示は拾わない</li>
+              <li>院内で行う検査の指示は拾わない（結果を記録する道がないため）</li>
+              <li>「次回の受診時」の検査の指示は、次の受診があるまで拾わない。指示から次の受診まで386日より長くあくと、一度も拾わない</li>
+              <li>指示した検査の一部の結果だけが届いていても「結果あり」とする。残りの検査の漏れは拾えない</li>
+              <li>患者や指示に結び付いていない結果は「結果なし」と数える。検査が済んでいて、結果が「照合できなかった結果」の一覧に残っていることがある</li>
+              <li>検査の日（「次回の受診時」の指示は、確定した日）から400日を過ぎた指示は拾わない</li>
+              <li>指示の日や予定の日より前に採った検体の結果でも、指示に結び付いていれば「結果あり」とする</li>
+              <li>連携元（本体）には死亡の記録がないため、亡くなった患者も台帳を終えるまで拾われる。亡くなったと分かったら台帳を終えてください</li>
+            </ul>
+          </section>
+          <section id="check" class="mf-other"><h2>台帳の要確認（1件）</h2>
+            <p>連携元での状態が「読める」以外になった、台帳の登録です。氏名は出せません（連携元で読めないため）。</p>
+            <ul><li>患者ID <span class="mono">0000404</span>　<b>連携元で患者が見つからない</b>　2026/12/21 の抽出から　主担当：架空 美咲<br>開いた作業（2件）：<button class="quiet">受診中断の作業を開く</button> <button class="quiet">検査の結果なしの作業を開く</button>　<button class="quiet">登録を終える</button></li></ul>
+          </section>
+          <section id="still" class="mf-other"><h2>閉じた後も条件に当たり続けている患者（2件）</h2>
+            <ul>
+              <li><span class="kind">検査の結果なし</span> 架空 秋人　カクウ アキト　1975/09/09（満51歳）　患者ID <span class="mono">0000330</span>　対応済み（その他）　閉じた日 2026/12/15 16:40<br>対応済みにした指示に、まだ結び付いた結果がない <button class="quiet">閉じた作業を開く</button></li>
+              <li><span class="kind">受診中断</span> 架空 秋人　カクウ アキト　1975/09/09（満51歳）　患者ID <span class="mono">0000330</span>　対応済み（連絡がつかない）　閉じた日 2026/12/10 11:05<br>閉じた後も条件に当たっている <button class="quiet">閉じた作業を開く</button></li>
+            </ul>
+          </section>
+        </div>
+      </div>
+      <div></div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

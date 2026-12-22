@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：検査の結果がない指示の作業の詳細（#562）</title>
+<link rel="stylesheet" href="mf.css">
+</head>
+<body>
+<!--
+  docs/specs/missed-lab-follow-up.md 12.4 の画面 K2（作業の詳細、種類は検査の結果なし）の見本。
+  場面：2026/12/22（火）17:12、看護師が一覧（mf-list.html）の2行目を開いた直後。
+  最も難しい状態：同じ患者に受診中断の作業がある。指示に結び付いていない結果が1件ある。表に、理由の指示・理由の外の指示・前に対応済みにした指示が並ぶ。
+  検査の名前と値はどこにも出さない。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 美咲　職種：看護師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">対応待ち（5件）</a></li>
+        <li><a href="#" aria-current="page">継続管理（対応候補）</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div></div>
+      <div class="screen-body">
+        <div class="mf-body">
+          <section class="mf-patient" aria-label="この作業の患者">
+            <div class="ids"><span class="sub">この作業の患者</span><span>患者ID <b class="mono">0000215</b></span><span class="name">架空 夏男</span><span>カクウ ナツオ</span><span>1970/05/08（満56歳）</span><span>男性</span></div>
+            <div class="marks"><span><b>ほかに開いている作業：受診中断</b>（担当：架空 美咲）</span><button class="quiet">受診中断の作業を開く</button><span class="sub">連携元：本体</span><button class="quiet">本体で患者を開く</button></div>
+          </section>
+          <div class="mf-line"><h1 style="margin: 0; font-size: var(--zero-font-size-heading-1)">検査の結果がない指示の対応　状態：開いている（担当：担当なし）</h1><span class="spacer"></span><button>一覧に戻る</button></div>
+          <div class="mf-line"><button class="primary">自分に割り当てる</button><button>担当を決める</button><button>連絡を記録する</button><span class="spacer"></span><button class="heavy">作業を閉じる</button><button>作業を取り消す</button></div>
+
+          <section class="mf-card before" aria-labelledby="b"><h2 id="b">患者に連絡する前に確かめること</h2>
+            <p>検査が済んでいて、結果が指示に結び付いていないだけのことがあります。</p>
+            <div class="mf-check" role="list">
+              <b>1　照合できなかった結果</b><span>この患者の結果が「照合できなかった結果」の一覧に残っていないか、氏名・生年月日で探してください。</span><button>照合できなかった結果を開く</button>
+              <b>2　指示を選ばずに結び付けた結果</b><span><span class="mark caution">1件あります</span> この患者に結び付いているが、指示に結び付いていない結果です。本体の［検査結果］で確かめてください。</span><button>本体で患者を開く</button>
+              <b>3　指示の中身</b><span>検査の名前と、この患者への指示で合っているかを、本体の［過去の記録］で確かめてください。</span><span></span>
+            </div>
+          </section>
+
+          <section class="mf-card" aria-labelledby="s1"><h2 id="s1">拾った理由と抽出の後の印</h2>
+            <ul><li>検査の日（2026/12/04）から14日たって、結び付いた結果がない（14日以上の条件）</li></ul>
+            <p>印（2026/12/22 の抽出）：この作業の理由にない、結果のない指示がほかに1件ある</p>
+          </section>
+
+          <section class="mf-card" aria-labelledby="s2"><h2 id="s2">検査の指示（この画面を開いたときの内容）</h2>
+            <table class="rows">
+              <thead><tr><th>指示の日</th><th>検査の日</th><th class="num">検査の日から</th><th>結果</th><th>採取日</th></tr></thead>
+              <tbody>
+                <tr class="group"><th colspan="5">この作業の理由の指示（1件）</th></tr>
+                <tr><td class="mono">2026/11/06</td><td><span class="mono">2026/12/04</span></td><td class="num">18日</td><td><span class="state plain">結び付いた結果がない</span></td><td>―</td></tr>
+                <tr class="group"><th colspan="5">ほかの、結果のない指示（1件）　<span class="sub">この作業の理由には入っていません。作業を閉じると、次の抽出で新しい作業になります。</span></th></tr>
+                <tr><td class="mono">2026/11/06</td><td><span class="mono">2026/12/07</span></td><td class="num">15日</td><td><span class="state plain">結び付いた結果がない</span></td><td>―</td></tr>
+                <tr class="group"><th colspan="5">前の作業で対応済みにした指示（1件）　<span class="sub">新しく当たった指示ではありません。</span></th></tr>
+                <tr><td class="mono">2026/09/25</td><td><span class="mono">2026/10/23</span>（次回の受診時）</td><td class="num">60日</td><td><span class="state plain">結び付いた結果がない</span></td><td>―</td></tr>
+              </tbody>
+            </table>
+          </section>
+
+          <section class="mf-card" aria-labelledby="s3"><h2 id="s3">連絡先と予定の経過</h2>
+            <dl class="mf-facts"><dt>電話番号</dt><dd>電話番号は本体の患者の画面で確かめてください</dd><dt>最終受診日</dt><dd>2026/11/06</dd><dt>主担当（台帳）</dt><dd>架空 美咲</dd></dl>
+          </section>
+          <section class="mf-card" aria-labelledby="s4"><h2 id="s4">連絡の記録（新しい順）</h2><p>この作業の連絡の記録はまだありません。「受診中断」の作業の連絡は、その作業に記録されています。</p></section>
+        </div>
+      </div>
+      <div></div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
