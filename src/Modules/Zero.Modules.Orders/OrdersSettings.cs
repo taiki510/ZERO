@@ -36,6 +36,8 @@ internal enum OrdersSettingState
 /// 検査の値を閾値・目標値と比べる設定は作らない（CASE-01-S3。LV-3）。</item>
 /// <item><see cref="OverdueAfterDays"/>：「目安はあるが予約がない」の一覧で、目安の日から何日以上過ぎた行に「過ぎた」の印を付けるか
 /// （docs/specs/next-visit-guide.md 3.6・4.1。#539）。区分 ClinicalRule、JSON の整数 1〜365、既定は値なし（使わない）。設定の画面に出す例は V-03 の14日【推測】。</item>
+/// <item><see cref="SignatureMode"/>：処方箋の医師の氏名の刷り方（docs/specs/prescription-slips.md 3.11。#541）。区分 Operation、JSON の文字列 <c>seal</c>（押印の枠）・
+/// <c>signature</c>（氏名を刷らず、手書きの署名の空き）。既定は <c>seal</c> で、保存値が読めないときも <c>seal</c>。</item>
 /// </list>
 /// </summary>
 internal static class OrdersSettingKeys
@@ -52,19 +54,60 @@ internal static class OrdersSettingKeys
 
     public const int OverdueMax = 365;
 
-    public static bool IsKnown(string key) =>
-        string.Equals(key, HighlightAfterDays, StringComparison.Ordinal) || string.Equals(key, OverdueAfterDays, StringComparison.Ordinal);
+    public const string SignatureMode = "orders.prescription_slip.signature_mode";
 
-    /// <summary>キーごとに値を確かめる（書き出しの取り込みでも使う）。読めなければ false と、利用者に見せる説明（値の中身は入れない）。</summary>
-    public static bool TryParse(string key, JsonElement value, out int days, out string? error)
+    public static bool IsKnown(string key) => key is HighlightAfterDays or OverdueAfterDays or SignatureMode;
+
+    /// <summary>
+    /// キーごとに値を確かめる（書き出しの取り込みでも使う）。読めれば、保存する JSON の文字列（<paramref name="stored"/>）。
+    /// 読めなければ false と、利用者に見せる説明（値の中身は入れない）。
+    /// </summary>
+    public static bool TryParse(string key, JsonElement value, out string stored, out string? error)
     {
-        if (string.Equals(key, OverdueAfterDays, StringComparison.Ordinal))
+        if (key == SignatureMode)
         {
-            error = TryParseDays(value, out days) ? null : $"{OverdueMin}〜{OverdueMax} の整数（日）を指定してください。";
+            stored = TryParseSignatureMode(value, out var mode) ? JsonSerializer.Serialize(mode) : string.Empty;
+            error = stored.Length > 0 ? null : "seal（押印の枠）か signature（署名の空き）を指定してください。";
             return error is null;
         }
 
-        return TryParseHighlightAfterDays(value, out days, out error);
+        int days;
+        if (key == OverdueAfterDays)
+        {
+            error = TryParseDays(value, out days) ? null : $"{OverdueMin}〜{OverdueMax} の整数（日）を指定してください。";
+        }
+        else if (TryParseHighlightAfterDays(value, out days, out error))
+        {
+            error = null;
+        }
+
+        stored = error is null ? JsonSerializer.Serialize(days) : string.Empty;
+        return error is null;
+    }
+
+    private static bool TryParseSignatureMode(JsonElement value, out string mode)
+    {
+        mode = value.ValueKind == JsonValueKind.String && value.GetString() is { } text && SignatureModes.All.Contains(text, StringComparer.Ordinal) ? text : SignatureModes.Seal;
+        return value.ValueKind == JsonValueKind.String && value.GetString() == mode;
+    }
+
+    /// <summary>処方箋の医師の氏名の刷り方。値がなければ既定の seal、読めなければ seal で、出どころは FailSafe。</summary>
+    public static (string Mode, OrdersSettingSource Source) ReadSignatureMode(string? stored)
+    {
+        if (stored is null)
+        {
+            return (SignatureModes.Seal, OrdersSettingSource.Default);
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(stored);
+            return TryParseSignatureMode(document.RootElement, out var mode) ? (mode, OrdersSettingSource.Stored) : (SignatureModes.Seal, OrdersSettingSource.FailSafe);
+        }
+        catch (JsonException)
+        {
+            return (SignatureModes.Seal, OrdersSettingSource.FailSafe);
+        }
     }
 
     /// <summary>目立たせる日数の値を読む。読めなければ false と、利用者に見せる説明（値の中身は入れない）。</summary>
@@ -162,14 +205,21 @@ internal sealed class OrdersSettingStore(PrescriptionStore db, IUnitOfWork unitO
         }
     }
 
+    /// <summary>処方箋の医師の氏名の刷り方（prescription-slips.md 3.11）。</summary>
+    public async Task<string> ReadSignatureModeAsync(CancellationToken ct) => OrdersSettingKeys.ReadSignatureMode((await RowAsync(OrdersSettingKeys.SignatureMode, ct))?.Value).Mode;
+
     public async Task<IReadOnlyList<TenantSettingListItem>> ListAsync(CancellationToken cancellationToken)
     {
         var row = await RowAsync(OrdersSettingKeys.HighlightAfterDays, cancellationToken);
         var (days, source) = OrdersSettingKeys.ReadHighlightAfterDays(row?.Value);
+        var signatureRow = await RowAsync(OrdersSettingKeys.SignatureMode, cancellationToken);
+        var (mode, modeSource) = OrdersSettingKeys.ReadSignatureMode(signatureRow?.Value);
         return
         [
             new TenantSettingListItem(OrdersSettingKeys.HighlightAfterDays, "clinicalRule", "integer", OrdersSettingKeys.HighlightMin, OrdersSettingKeys.HighlightMax, "day",
                 null, days is { } d ? JsonSerializer.SerializeToElement(d) : null, OrdersSettingKeys.SourceName(source), row?.Revision ?? 0),
+            new TenantSettingListItem(OrdersSettingKeys.SignatureMode, "operation", "enum", null, null, null, JsonSerializer.SerializeToElement(SignatureModes.Seal),
+                JsonSerializer.SerializeToElement(mode), OrdersSettingKeys.SourceName(modeSource), signatureRow?.Revision ?? 0),
         ];
     }
 
@@ -184,12 +234,12 @@ internal sealed class OrdersSettingStore(PrescriptionStore db, IUnitOfWork unitO
         string? stored = null;
         if (request.Value is { } value)
         {
-            if (!OrdersSettingKeys.TryParse(request.Key, value, out var days, out var error))
+            if (!OrdersSettingKeys.TryParse(request.Key, value, out var normalized, out var error))
             {
                 return new TenantSettingWriteResult.Invalid(error!);
             }
 
-            stored = JsonSerializer.Serialize(days);
+            stored = normalized;
         }
 
         var reason = request.Reason.Trim();
