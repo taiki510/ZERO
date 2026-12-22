@@ -14,13 +14,13 @@
   <div class="dialog mf-dialog" role="dialog" aria-modal="true" aria-labelledby="d1">
     <h2 id="d1">作業を閉じる（閉じた作業は開き直せません）</h2>
     <div class="who">作業の患者：<span class="name">架空 夏男</span>（カクウ ナツオ）　患者ID <b class="mono">0000215</b>　<span class="nw">1970/05/08（満56歳）</span>　男性</div>
-    <p class="ctx"><span class="kind">検査の結果なし</span>　この作業の指示：検査の日 2026/12/04（結び付いた結果がない）<br>この作業の理由にない、結果のない指示がほかに1件あります。閉じると、次の抽出で新しい作業になります。<br>「受診中断」の作業（担当：架空 美咲）は、開いたままです。</p>
+    <p class="ctx"><span class="kind">検査の結果なし</span>　この作業の指示：検査の日 2026/12/04（結び付いた結果がない）<br>この作業の理由にない、結果のない指示がほかに1件あります。<br>「受診中断」の作業（担当：架空 美咲）は、開いたままです。</p>
     <div class="dialog-body"><div class="stack">
       <fieldset class="mf-choices"><legend>閉じ方（既定はありません）</legend>
         <label class="off"><input type="radio" name="o1" disabled>結果を確かめた（指示の取消を含む）</label>
         <span class="why">選べません：まだ結果のない指示があります。結果を結び付けた直後なら、一覧の［抽出し直す］の後に選べます。</span>
         <label><input type="radio" name="o1" checked>予約あり</label>
-        <span class="why"><label><input type="radio" name="a1" checked>2026/12/25（金）10:00 予約済み</label>この予約の日から設定の日数がたっても結果がなければ、もう一度拾います。</span>
+        <span class="why"><label><input type="radio" name="a1" checked>2026/12/25（金）10:00 予約済み</label></span>
         <label><input type="radio" name="o1">他院へ移った</label>
         <label><input type="radio" name="o1">本人が受診を望まない（メモ必須）</label>
         <label class="off"><input type="radio" name="o1" disabled>連絡がつかない</label>
@@ -30,6 +30,7 @@
       <label for="n1">メモ</label><textarea id="n1" class="full" rows="2"></textarea>
     </div></div>
     <p>閉じる内容：<b>対応済み（予約あり：2026/12/25（金）10:00）</b></p>
+    <p role="status">閉じた後：この作業の指示は、予約の日から設定の日数がたっても結果がなければ、もう一度拾います。この作業の理由にない1件は、次の抽出で新しい作業になります。</p>
     <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy">作業を閉じる</button></div>
   </div>
 </div>

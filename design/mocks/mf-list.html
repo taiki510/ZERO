@@ -9,7 +9,7 @@
 <!--
   docs/specs/missed-lab-follow-up.md 12.3 の画面 K1（継続管理の対応候補）の見本。
   場面：2026/12/22（火）17:10、看護師が終業前に左の列から開いた直後。条件は「最終受診からの期間 42日」「検査の結果なし 14日」（架空の値）。
-  1・2行目は同じ患者の2種類の作業。3行目は「当たらなくなった」が、理由にない指示が残る行。4行目は済んだ行。5行目は結果がないまま条件から外れた行。6行目は連携元で読めない行。
+  1・2行目は同じ患者の2種類の作業。3行目は「当たらなくなった」が、理由にない指示が残る行。4行目は済んだ行。5行目は結果がないまま条件から外れた行。6・7行目は連携元で読めない同じ患者の2種類の作業。
   並びは拾った日の古い順だけ。色・並びで緊急度を表さない。値・氏名はすべて架空。
 -->
 <div class="app">
@@ -49,14 +49,14 @@
             <span></span><span>検査の結果なし：検査の日から14日以上たっても、指示に結び付いた結果がない</span>
           </section>
           <div class="mf-line">
-            <span><span class="mf-limit">ここに出ない漏れもあります</span>（台帳にない患者、院内の検査、次の受診がまだない指示、一部だけ届いた結果など）</span> <a class="link" href="#limits">説明を見る（10件）</a>
+            <span><span class="mf-limit">ここに出ない漏れもあります</span>（別の用件の受診や予約がある患者、次の受診がまだない検査の指示、一部だけ届いた結果など）</span> <a class="link" href="#limits">説明を見る（10件）</a>
           </div>
           <div class="mf-line">
             <span>台帳の要確認 1件 <span class="mark">確かめが要ります</span> <a class="link" href="#check">見る</a></span>
             <span>閉じた後も条件に当たり続けている患者 2件 <span class="mark">確かめが要ります</span> <a class="link" href="#still">見る</a></span>
           </div>
           <div class="mf-line">
-            <span class="seg" role="group" aria-label="絞り込み"><button aria-pressed="false">担当なし・担当が無効（5件）</button><button aria-pressed="false">自分の作業（1件）</button><button aria-pressed="true">すべて（6件）</button><button aria-pressed="false">閉じた作業</button></span>
+            <span class="seg" role="group" aria-label="絞り込み"><button aria-pressed="false">担当なし・担当が無効（6件）</button><button aria-pressed="false">自分の作業（1件）</button><button aria-pressed="true">すべて（7件）</button><button aria-pressed="false">閉じた作業</button></span>
             <span><label for="kind">種類</label> <select id="kind"><option>すべて</option><option>受診中断</option><option>検査の結果なし</option></select></span>
           </div>
           <table class="list mf" aria-label="開いている作業（絞り込み：すべて、種類：すべて）">
@@ -91,10 +91,16 @@
                 <td><span class="stack"><span class="mark caution">結果のない指示が残っている</span><span>この作業の指示は条件に当たらなくなったが、結果のないものがある（受診の取り消しか、日数の設定の変更）</span></span></td>
               </tr>
               <tr>
-                <td>連携元で患者を読めない（氏名を出せません）<span class="line2">患者ID <span class="mono">0000404</span></span></td>
+                <td>連携元で患者を読めない（氏名を出せません）<span class="line2">患者ID <span class="mono">0000404</span></span><span class="line2">ほかに開いている作業：<b>受診中断</b>（担当なし）</span></td>
                 <td><span class="kind">検査の結果なし</span><span class="line2">検査の日（2026/12/02）から16日たって、結び付いた結果がない（14日以上の条件）</span></td>
                 <td>分かりません（連携元を読めません）</td><td>分かりません（連携元を読めません）</td><td>担当なし</td><td>なし</td>
                 <td>連携元で患者を読めない。最後に確かめたときは、この作業の理由にない、結果のない指示がほかに1件あった</td>
+              </tr>
+              <tr>
+                <td>連携元で患者を読めない（氏名を出せません）<span class="line2">患者ID <span class="mono">0000404</span></span><span class="line2">ほかに開いている作業：<b>検査の結果なし</b>（担当なし）</span></td>
+                <td><span class="kind">受診中断</span><span class="line2">最後の受診（2026/11/07）から42日（42日以上の条件）</span></td>
+                <td>分かりません（連携元を読めません）</td><td>分かりません（連携元を読めません）</td><td>担当なし</td><td>なし</td>
+                <td>連携元で患者を読めない</td>
               </tr>
             </tbody>
           </table>
