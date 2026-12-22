@@ -21,7 +21,7 @@
 | 大きさ | 止めた状態で約204GB（ほぼ仮想ディスクと、スナップショットのメモリの写し） |
 | 割り当て | 16コア・メモリ40GB・ディスク200GB。移す先のPCが小さければ、`.vmx` の `numvcpus`・`memsize` を下げる（host-setup.md の手順3） |
 | スナップショット | `before-runner-registration`（2026-12-01、ランナー登録前）。乗っ取りを疑うときに戻す先 |
-| 中の主なもの | 利用者 `zero`：リポジトリ `~/ZERO`、監視役の作業コピー `~/ZERO-audit`、設定 `~/.config/zero/`（Claude のトークン `claude.env`、上限や通知先 `pm.env`）、記録 `~/.local/state/zero/`。利用者 `ghrunner`：CIのランナー3台（`zero-vm-1`〜`3`） |
+| 中の主なもの | 利用者 `zero`：リポジトリ `~/ZERO`、監視役の作業コピー `~/ZERO-audit`、設定 `~/.config/zero/`（Claude のトークン `claude.env`、上限や通知先 `pm.env`）、記録 `~/.local/state/zero/`。利用者 `ghrunner`：CIのランナー3台（`zero-vm-v2-1`〜`3`） |
 
 移し方：
 

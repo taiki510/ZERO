@@ -48,10 +48,10 @@ docker compose -f deploy/compose.yaml --profile app up -d --build --wait   # 初
 
 コンテナを使わずに `dotnet run` で動かしている場合は、`down -v` の後に、上の「動かし方」の手順（DBの起動、`--bootstrap-db`）からやり直します。同じボリュームを、手元で動かすテストの接続先（`ZERO_TEST_DB` を付けないときの `scripts/verify.sh`）とエージェントの作業でも使っています。ほかの作業が使っている間に消さないでください。
 
-CIと同じ検査を手元で通す場合：
+CIと同じ検査を手元で通す場合（`--all` を付けないと、変更に関係する検査だけを流します）：
 
 ```bash
-scripts/verify.sh
+scripts/verify.sh --all
 ```
 
 ## 構成

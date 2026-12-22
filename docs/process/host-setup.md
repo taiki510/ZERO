@@ -326,7 +326,7 @@ jq がないと、次のようになる（2026-12-03、仮想マシンで jq を
 
 ### Mac のとき
 
-Mac は、オーナー起点の変更（オーナーの指示をチケットにして PM に渡す、復旧など）に使う端末で、自律開発には使わない（2026-12-03 オーナー判断。#232）。自律開発の PM と担当はクラウドで、CI のランナーと監視役は Windows 端末の仮想マシンで動く（#686）。
+Mac は、オーナー起点の変更（オーナーの指示をチケットにして PM に渡す、復旧など）に使う端末で、自律開発には使わない（2026-12-03 オーナー判断。#232）。自律開発の PM と担当は専用の実行 VM で、CI のランナーと監視役は作業 VM で動く（ADR-0049）。
 
 1. jq を Homebrew で入れる：`brew install jq`。入れた後に Claude Code を開き直し、Claude Code の中の Bash で `jq --version` が版を返すことを確かめる。jq がないときの振る舞いは、上の表と同じ（`guard-credentials.sh` と `guard-webfetch.sh` は止め、`guard-pm-actions.sh` は確かめずに通す）
 2. Mac の標準の bash は 3.2（`/bin/bash`。macOS は新しい bash を入れない）。フックは `#!/usr/bin/env bash` で、PATH の先頭の bash で動く。次のフックは bash 3.2 でも動くように書き、CI で bash 3.2 のコンテナで試している（`.claude/hooks/test-old-bash.sh`。#232）：`guard-pm-actions.sh`・`guard-credentials.sh`・`guard-webfetch.sh`・`guard-pm-agent.sh`・`agent-role.sh`・`agent-inbox.sh`（後ろの3つは担当・PMの周でないセッションでは何もしない）
