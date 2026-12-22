@@ -331,7 +331,7 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     {
         // (5) pg_policies で、DELETE だけに効く RESTRICTIVE のポリシーが zero_app にあり、医療機関の分離の許可（PERMISSIVE）はそのまま1つであること。
         // (1) 30日は interval '30 days' でなく '720 hours'（夏時間でアプリの FamiliarFor とずれない）。式の中の日数の書き方を読む。
-        await CreateTenantAsync("kakuu-01", "架空第一クリニック"); // 起動して移行を当てる
+        await CreateTenantAsync("kakuu-01", "架空第一クリニック"); // アプリを起動する（移行は当て済み）
         await using var connection = await OpenAdminAsync();
         var policies = new List<(string Name, string Permissive, string[] Roles, string Cmd, string Qual)>();
         await using (var command = new NpgsqlCommand(
@@ -377,7 +377,7 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
     public async Task Issue188_2_privileges_on_the_two_tables_are_exactly_select_insert_update_delete_and_select_insert_for_the_app_roles()
     {
         // 実装の PR が DatabasePrivilegeManifest に足す値を、DB の実際の権限で先に固定する。
-        await CreateTenantAsync("kakuu-01", "架空第一クリニック"); // 起動して移行を当てる
+        await CreateTenantAsync("kakuu-01", "架空第一クリニック"); // アプリを起動する（移行は当て済み）
         await using var connection = await OpenAdminAsync();
         foreach (var role in new[] { "zero_app", "zero_app_login" })
         {

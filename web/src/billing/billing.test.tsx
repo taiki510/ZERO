@@ -813,6 +813,46 @@ describe('画面B の「4. 会計の結果」（REQ-510、REQ-502 の3、billing
     expect(within(region).queryByRole('button', { name: '会計済みにする…' })).toBeNull()
   })
 
+  // #1012：会計の結果が先に返り、受付の読み直しで状態が変わると会計の結果をもう一度読む。2回目の読み直しが
+  // フォーカスを置くタイマー（0ms）より先でも後でも、ボタンに置く。順序を固定するため、0ms のタイマーを 300ms に延ばす。
+  it.each([
+    ['受付の読み直しが、フォーカスを置くタイマーより先', 100],
+    ['受付の読み直しが、フォーカスを置くタイマーより後', 600],
+  ])('UI-7-6：会計済みにした後、「次にすること」のボタンにフォーカスを置く（%s）', async (_name, encounterDelay) => {
+    fakeServer({ state: acceptedState, encounterStatus: 'awaiting_billing', settlement: found([invoice('INV001', 3210, 3210, 0)]) })
+    const base = globalThis.fetch
+    const realSetTimeout = window.setTimeout.bind(window)
+    const wait = (ms: number) => new Promise((resolve) => realSetTimeout(resolve, ms))
+    let settled = false
+    let reads = 0
+    let answered = 0
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const res = await base(input, init)
+      if (url.endsWith('/settlement-confirmations')) settled = true
+      else if (settled && url === '/api/encounters/e-2') {
+        await wait(encounterDelay)
+        return json({ ...((await res.json()) as object), status: 'settled' })
+      } else if (settled && url === '/api/encounters/e-2/settlement') {
+        await wait(reads++ === 0 ? 50 : 700)
+        answered++
+        return json({ settlement: found([invoice('INV001', 3210, 3210, 0)], { allowedActions: ['inquire'], confirmation: { confirmedAt: inquiredAt, confirmedBy: clerkStaff, mode: 'manual' } }) })
+      }
+      return res
+    })
+    await openBillingOf(/架空　次郎/)
+    fireEvent.click(await within(settlementRegion()).findByRole('button', { name: '会計済みにする…' }))
+    const spy = vi.spyOn(window, 'setTimeout').mockImplementation(((fn: () => void, ms?: number) => realSetTimeout(fn, ms === 0 ? 300 : ms)) as typeof window.setTimeout)
+    try {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '会計済みにする' }))
+      // 2回の読み直しがどちらも返ってから確かめる（途中の、一度置いたフォーカスを合格にしない）。
+      await waitFor(() => expect(answered).toBe(2), { timeout: 3000 })
+      await waitFor(() => expect(document.activeElement).toBe(within(settlementRegion()).getByRole('button', { name: '会計の結果を照会する' })), { timeout: 2000 })
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
   it('REQ-502-3：受付一覧の会計連携の列は、最新の照会が伝票を見つけたら「会計確定済み」を足し、受理の文字を消さない', () => {
     const view = parseBillingView({ ...acceptedState, settlement: { state: 'found', inquiredAt } })
     expect(billingCell({ status: 'awaiting_billing', billing: view })).toEqual({ text: '受理／会計確定済み', attention: false })

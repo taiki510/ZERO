@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：中途データを送る窓（#543）</title>
+<link rel="stylesheet" href="md.css">
+</head>
+<body>
+<!--
+  docs/specs/billing-link-m3-ui.md 14.5 の見本。V-07 の形：患者・受付・操作の列は留め、内容の区画だけがスクロールする。
+  開いたときのフォーカスは見出し。Enter 1回で送らない。
+  長い内容（処方8行・病名6件・検査12件・栄養指導1件）と、送らない検査・記録のない依頼の両方がある形。値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="mc-title">
+    <h2 id="mc-title" tabindex="-1">中途データを送る</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+    <p class="ctx">対象の受付：2026/12/17 09:55 受付（本日）　糖尿病内科　担当 架空 一郎　会計待ち<br>レセコンの患者番号：<span class="mono">RS0001</span>　レセコンの受付：<span class="mono">20261217-00001</span></p>
+    <div class="dialog-body stack" tabindex="0" aria-label="送る内容">
+      <p>次の内容を、まとめて1回でレセコンへ送ります。処方 8行・病名 6件・検査 12件・栄養指導 1件。</p>
+      <div class="notice info"><b>お知らせ</b><span>栄養指導の依頼が1件あり、記録がまだ確定していません。今日の指導なら、記録の確定を待ってから送ってください。別の日の指導なら、このまま送れます。</span></div>
+      <div class="md-not-sent"><h3>ZERO から送らない検査（前の受付の指示）</h3><p>この受付で採った検査だけ、レセコンで入れてください。採ったかどうかは、看護師に確かめてください。</p><p>2026/11/19 の指示（架空 一郎）：<b>架空HbA1c、架空血糖、架空クレアチニン</b></p></div>
+      <table class="md-items">
+        <tbody>
+          <tr><th class="group" rowspan="8" scope="rowgroup">処方<small>8行</small></th><td><span class="name">架空インスリン注 300単位キット</span></td><td>1回 朝6単位・昼4単位・夕8単位　1日3回　28日分</td></tr>
+          <tr><td><span class="name">架空メトホル錠 250mg</span></td><td>1日 2錠　1日2回　28日分</td></tr>
+          <tr><td><span class="name">架空グリプ錠 50mg</span></td><td>1日 1錠　1日1回　28日分</td></tr>
+          <tr><td><span class="name">架空スタチ錠 5mg</span></td><td>1日 1錠　1日1回　28日分</td></tr>
+          <tr><td><span class="name">架空サルタ錠 20mg</span></td><td>1日 1錠　1日1回　28日分</td></tr>
+          <tr><td><span class="name">架空ジピン錠 5mg</span></td><td>1日 1錠　1日1回　28日分</td></tr>
+          <tr><td><span class="name">架空フロジン錠 10mg</span></td><td>1日 1錠　1日1回　28日分</td></tr>
+          <tr><td><span class="name">架空アセト錠 200mg</span></td><td>1回 2錠　頓用 10回分</td></tr>
+        </tbody>
+        <tbody>
+          <tr><th class="group" rowspan="6" scope="rowgroup">病名<small>6件</small></th><td><span class="name">架空性2型糖尿病</span></td><td><span class="mark">主病</span>　開始 2024/04/11</td></tr>
+          <tr><td><span class="name">架空性高血圧症</span></td><td>開始 2024/04/11</td></tr>
+          <tr><td><span class="name">架空性脂質異常症</span></td><td><span class="mark">疑い</span>　開始 2026/12/17</td></tr>
+          <tr><td><span class="name">架空性腎症</span></td><td>開始 2025/06/02</td></tr>
+          <tr><td><span class="name">架空性神経障害</span></td><td>開始 2025/06/02</td></tr>
+          <tr><td><span class="name">架空性感冒</span></td><td>開始 2026/12/01　転帰 治ゆ 2026/12/17</td></tr>
+        </tbody>
+        <tbody>
+          <tr><th class="group" rowspan="2" scope="rowgroup">検査（当日）<small>12件</small></th><td><span class="name">架空HbA1c</span></td><td>院内</td></tr>
+          <tr><td><span class="name">架空尿中アルブミン</span></td><td>外注（以下、見本では10件を略す。画面では略さない）</td></tr>
+        </tbody>
+        <tbody>
+          <tr><th class="group" scope="rowgroup">栄養指導<small>1件</small></th><td><span class="name">2026/12/17 10:35　30分　個別</span></td><td>依頼あり　記録した職員 架空 栄子<br><span class="sub">行った事実だけを送ります。算定の項目は、レセコンで選んでください。</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="acts">
+      <button>やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy">中途データを送る</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

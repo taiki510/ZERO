@@ -30,7 +30,7 @@ public sealed class Issue543DevelopmentSeedLabMasterTests : AuthTestBase
     [Trait("Req", "CASE-01-R9")]
     public async Task The_seed_makes_lab_master_2026_12_2_current_and_every_current_lab_test_has_a_claim_code()
     {
-        _ = NewBrowser(); // 起動して移行を当てる
+        _ = NewBrowser(); // アプリを起動する（移行は当て済み）
 
         Assert.Equal(0, await RunSeedAsync());
 

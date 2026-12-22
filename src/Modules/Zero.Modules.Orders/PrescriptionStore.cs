@@ -95,22 +95,6 @@ internal sealed record CancellationRow(Guid PrescriptionId, Guid PatientId, Guid
 /// <summary>書き手の、確定も破棄もしていない訂正の下書き（open-corrections の1件。中身は持たない。15.7）。</summary>
 internal sealed record OpenCorrectionRow(Guid PrescriptionId, Guid PatientId, Guid EncounterId, int VersionNumber, int AttemptNumber, DateTimeOffset CreatedAt);
 
-/// <summary>
-/// 処方箋の印刷の後の知らせの判定（prescriptions.md 15.9）。印刷した版が今の確定版でなくなった処方（再発行・回収の記録がないもの）を返す。
-/// 印刷の表は M3-12 で足すので、今の実装（<see cref="NoPrintedPrescriptionSlips"/>）は常に空を返す。M3-12 は判定の中身だけを足せばよい。
-/// </summary>
-internal interface IPrescriptionSlipState
-{
-    Task<IReadOnlySet<Guid>> ReissueRequiredAsync(IReadOnlyCollection<Guid> prescriptions, CancellationToken cancellationToken);
-}
-
-/// <summary>印刷の表がまだない間の判定（常に「再発行の要る処方はない」）。</summary>
-internal sealed class NoPrintedPrescriptionSlips : IPrescriptionSlipState
-{
-    public Task<IReadOnlySet<Guid>> ReissueRequiredAsync(IReadOnlyCollection<Guid> prescriptions, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlySet<Guid>>(new HashSet<Guid>());
-}
-
 /// <summary>今の版（種類ごと）。どちらかがなければマスタが読み込まれていない。</summary>
 internal sealed record CurrentReleases(ReleaseRow? Drug, ReleaseRow? Usage);
 
@@ -408,6 +392,11 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
         (await QueryAsync($"SELECT {VersionColumns} FROM orders.prescription_version v WHERE v.prescription_id = @p ORDER BY v.version_number DESC LIMIT 1", MapVersion, ct,
             ("p", prescription))).SingleOrDefault();
 
+    /// <summary>処方ごとの最新の確定版（取消を問わない。確定した版のない処方は含めない）。</summary>
+    public Task<List<VersionRow>> LatestVersionsOfPrescriptionsAsync(IReadOnlyCollection<Guid> prescriptions, CancellationToken ct) =>
+        QueryAsync($"SELECT DISTINCT ON (v.prescription_id) {VersionColumns} FROM orders.prescription_version v WHERE v.prescription_id = ANY(@p) ORDER BY v.prescription_id, v.version_number DESC",
+            MapVersion, ct, ("p", prescriptions.Distinct().ToArray()));
+
     /// <summary>取消した処方の、取消した版（受付の一覧の cancelled・時系列の includeVoided。15.7）。</summary>
     public Task<List<VersionRow>> CancelledVersionsOfPrescriptionsAsync(IReadOnlyCollection<Guid> prescriptions, CancellationToken ct) =>
         QueryAsync($"""
@@ -667,10 +656,11 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
             FROM orders.prescription p WHERE p.encounter_id = ANY(@e)
             """, r => (Encounter: r.GetGuid(0), Rx: r.GetGuid(1), Live: r.GetBoolean(2), Cancelled: r.GetBoolean(3), Correcting: r.GetBoolean(4)), cancellationToken,
             ("e", encounters.Distinct().Select(e => e.Value).ToArray()));
-        var reissue = rows.Count == 0 ? new HashSet<Guid>() : await slips.ReissueRequiredAsync(rows.Select(r => r.Rx).ToList(), cancellationToken);
+        var slipFlags = await slips.ReadAsync(rows.Select(r => r.Rx).ToList(), cancellationToken);
         return rows.GroupBy(r => r.Encounter).ToDictionary(
             g => EncounterId.From(g.Key),
-            g => new PrescriptionMarks(g.Any(r => r.Live), g.Any(r => r.Cancelled), g.Any(r => r.Correcting), g.Any(r => reissue.Contains(r.Rx))));
+            g => new PrescriptionMarks(g.Any(r => r.Live), g.Any(r => r.Cancelled), g.Any(r => r.Correcting), g.Any(r => slipFlags.TryGetValue(r.Rx, out var f) && f.Any),
+                g.Any(r => slipFlags.TryGetValue(r.Rx, out var f) && f.SettlementRequired)));
     }
 
     /// <summary>

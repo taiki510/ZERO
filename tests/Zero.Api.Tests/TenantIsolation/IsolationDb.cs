@@ -6,7 +6,7 @@ namespace Zero.Api.Tests.TenantIsolation;
 
 /// <summary>
 /// 医療機関ごとの分離の試験（#82、docs/specs/tenant-isolation.md 7節）の共通部分。
-/// アプリを起動して移行を当てた使い捨てのDBに、役割ごと（実行用・所有者）の接続を開く。
+/// 移行を当て終えた使い捨てのDBに、役割ごと（実行用・所有者）の接続を開く。
 /// 役割と開発用パスワードは ADR-0013、docs/specs/db-roles.md 6.1節のとおり（#79 が入った後で動く）。
 /// 架空の医療機関だけを使う。
 /// </summary>
@@ -32,7 +32,7 @@ internal sealed class IsolationDb(ZeroApiFactory factory)
     /// </summary>
     public NpgsqlDataSource CreateAppDataSource(int maxPoolSize)
     {
-        using var client = factory.CreateClient(); // アプリを起動して移行を当てる
+        using var client = factory.CreateClient(); // アプリを起動する（移行は当て済み）
         var baseString = factory.Services.GetRequiredService<IConfiguration>()["ConnectionStrings:Zero"]!;
         var builder = new NpgsqlConnectionStringBuilder(baseString) { Username = AppLogin, Password = AppPassword, MaxPoolSize = maxPoolSize };
         return new NpgsqlDataSourceBuilder(builder.ConnectionString).Build();
@@ -40,7 +40,7 @@ internal sealed class IsolationDb(ZeroApiFactory factory)
 
     private async Task<NpgsqlConnection> OpenAsync(string user, string password)
     {
-        using var client = factory.CreateClient(); // アプリを起動して移行を当てる
+        using var client = factory.CreateClient(); // アプリを起動する（移行は当て済み）
         var baseString = factory.Services.GetRequiredService<IConfiguration>()["ConnectionStrings:Zero"]!;
         var builder = new NpgsqlConnectionStringBuilder(baseString) { Username = user, Password = password };
         var connection = new NpgsqlConnection(builder.ConnectionString);
