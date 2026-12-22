@@ -31,6 +31,7 @@ export const K_TARGETS: readonly KTarget[] = [
 /** case01.e2e.ts の場面（id の最初の空白までの名前。「5の引用 …」なら「5の引用」）と K の対応。対応する K がない場面は載せない。 */
 const SCENE_TO_K: Readonly<Record<string, { k: string; note?: string }>> = {
   '1': { k: 'K-01' },
+  '3': { k: 'K-07', note: '目標の 3 に欄の間の移動（Tab。＋3）は入っていない。場面は欄へ移る操作も数えるため、目標より多くなる' },
   '4': { k: 'K-02', note: '場面は患者を探す手順を含むため、目標より多くなる' },
   '5の引用': { k: 'K-04' },
   '7': { k: 'K-06', note: '今は記録だけの確定（処方・指示は含まない）' },

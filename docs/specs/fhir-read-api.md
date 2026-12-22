@@ -497,6 +497,7 @@ Appointment（受入条件4）：
 | 同一人物の疑いの印を `Patient.link`（`seealso`）で出すか | 二重登録の患者の受診が別の番号に付き、台帳の番号の側では「受診なし」になる（多めに拾う側の誤り）。M5 の要求で、診療支援層に見せるかと一緒に |
 | 製品の正規URL（`ZeroFhirCanonical.Base` の値）、患者番号の system（JP Core の OID の形） | `fhir-interchange.md` 11節（正規URLの値は #77 の後、OID の形は保険医療機関コードを持つとき） |
 | Practitioner、JP Core のサーバーの宣言のほかのリソース | #307・M6 で使う部品ができたとき |
+| 検査の指示と結果の有無（`ServiceRequest`・`DiagnosticReport` の検索） | #562（M5-08）。→ `missed-lab-follow-up.md` 4節・ADR-0060 で決めた。`zero-care-support` の範囲に `system/ServiceRequest.s`・`system/DiagnosticReport.s` を足す。検査の値・名前は出さない。5.1・7.2・8.1 の表は実装の PR で揃える |
 
 ## 14. 申し送り
 
@@ -544,3 +545,4 @@ Appointment（受入条件4）：
 - 2026-12-08：v0.3。#410 のセキュリティの必須1（30a7ccd 対象）を受け、構造の試験が名前の決まりの外の部品（`Zero.Api`・`Zero.ReceiptSystem.Mock`・今後の AI の部品）を調べない穴を塞いだ。調べる部品を名前で絞らず、口の型を参照する部品の集合が許した3つとちょうど一致することを確かめる形にし、`Zero.Api` の例外を外した（4.1・T-S1）。変異の確かめを、名前の決まりの外の部品と `Zero.Api` に参照を足して落ちることにした。`Zero.ReceiptSystem.Mock` と `Zero.Api` の行を許す参照の一覧に足すことを順1の受入条件にした（15節）。反射で口を使う道が残ることを既知の限界として書いた（4.1、ADR-0033）。
 - 2026-12-08：v0.4（#308 の実装。developer）。実装で決めた細部を16節に書いた。
 - 2026-12-08：13節の「抽出の読みをまとめる」の行を、#417 の設計メモ `fhir-read-batch.md` と ADR-0034 を指すようにした。
+- 2026-12-22：13節に、検査の指示と結果の有無の読み（#562）の行を足した。
