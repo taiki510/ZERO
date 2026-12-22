@@ -90,7 +90,9 @@ jobs:
         with:
           name: screen-album
           path: ${{ steps.album.outputs.dir }}
-          retention-days: 7
+          # publish に渡すだけなので短くする。最新の撮影集はブランチ screen-album に残る。1回で約80MBあり、
+          # 7日分を残すと、オーナーのアカウントの保存容量の無料枠を使い切る（2026-12-22 に39件で約2.2GB）
+          retention-days: 1
           if-no-files-found: error
       - name: 撮れなかったものがあれば、このジョブを失敗にする（撮れたところまでは置き場に置く）
         if: ${{ steps.album.outputs.rc != '0' }}
