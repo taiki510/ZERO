@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：記録のテンプレート：自分のテンプレートの管理（#547）</title>
+<link rel="stylesheet" href="tp.css">
+</head>
+<body>
+<!--
+  docs/specs/record-templates.md 14.6 の見本。左の行き先の列「業務」の組の［記録のテンプレート］。患者に結び付かない画面。
+  案内の3行は、作る画面にいつも出す（約束7）。項目の種類は足すときに決まり、後から変えない。
+  場面：診療の後に、医師Aが自分のテンプレートを直している。
+  値・氏名・テンプレートの文はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span>患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">未確認の結果（3件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+        <li><a href="#" aria-current="page">記録のテンプレート</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>記録のテンプレート</h1>
+        <span class="sub">自分のテンプレート（ほかの職員には見えません）</span>
+        <span class="spacer"></span>
+        <button>新しいテンプレートを作る</button>
+      </div>
+      <div class="screen-body">
+        <div class="tp-manage">
+          <section class="pane" aria-label="自分のテンプレートの一覧">
+            <div class="pane-title">自分のテンプレート　3件</div>
+            <div class="content">
+              <table class="list">
+                <thead><tr><th>名前</th><th>状態</th></tr></thead>
+                <tbody>
+                  <tr class="selected" aria-selected="true"><td><span class="sel">選択中</span> 定期受診（架空）</td><td>使う</td></tr>
+                  <tr><td>検査の説明（架空）</td><td>使う</td></tr>
+                  <tr><td>以前の定期受診（架空）</td><td><span class="state plain">使わない</span></td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section class="pane" aria-label="テンプレートを直す">
+            <div class="pane-title">定期受診（架空）を直す　<span class="sub">使う場所：医師の記録（SOAP）</span></div>
+            <div class="content">
+              <div class="notice caution"><b>注意</b><ul class="tp-guide">
+                <li>患者の氏名・患者ID や、実際の記録の文を書かないでください。ほかの患者の記録に入ります。</li>
+                <li>診て・聞いて決まること（「足の傷なし」など）は、決まった文でなく、選択肢の項目にしてください。</li>
+                <li>予診の測定値と検査の値は、診察画面の［O欄に引用］で入れてください。</li></ul></div>
+              <div class="tp-meta">
+                <div><label for="n">名前</label><input id="n" type="text" size="26" value="定期受診（架空）"><br><span class="field-hint">50文字まで</span></div>
+                <div><label for="o">並び順</label><input id="o" type="text" class="tp-num" value="10"><br><span class="field-hint">小さい数が上</span></div>
+                <label class="tp-check"><input type="checkbox" checked> 診察画面で使う</label>
+              </div>
+              <h2>項目（5件）</h2>
+              <div class="tp-row" role="group" aria-label="項目 1"><span class="num">1</span><div><div class="tp-kind">選択肢（1つ選ぶ）</div><label>入れる欄</label><select><option selected>S（患者の訴え）</option><option>O（診察・検査）</option><option>A（評価）</option><option>P（計画）</option></select></div>
+                <div class="tp-fields"><div><label>見出し</label><input type="text" size="12" value="口渇"></div><div><label>選択肢（1行に1つ）</label><textarea rows="2">なし
+あり</textarea></div></div>
+                <div class="tp-ops"><button class="quiet" disabled>上へ</button><button class="quiet">下へ</button><button class="quiet">項目を外す</button></div></div>
+              <div class="tp-row" role="group" aria-label="項目 2"><span class="num">2</span><div><div class="tp-kind">選択肢（1つ選ぶ）</div><label>入れる欄</label><select><option selected>S（患者の訴え）</option><option>O（診察・検査）</option><option>A（評価）</option><option>P（計画）</option></select></div>
+                <div class="tp-fields"><div><label>見出し</label><input type="text" size="12" value="喫煙"></div><div><label>選択肢（1行に1つ）</label><textarea rows="3">なし
+あり
+やめた</textarea></div></div>
+                <div class="tp-ops"><button class="quiet">上へ</button><button class="quiet">下へ</button><button class="quiet">項目を外す</button></div></div>
+              <div class="tp-row" role="group" aria-label="項目 3"><span class="num">3</span><div><div class="tp-kind">数値</div><label>入れる欄</label><select><option selected>S（患者の訴え）</option><option>O（診察・検査）</option><option>A（評価）</option><option>P（計画）</option></select></div>
+                <div class="tp-fields"><div><label>見出し</label><input type="text" size="12" value="歩数"></div><div><label>単位</label><select><option>歩/日</option></select></div><div><label>小数</label><select><option>整数</option></select></div></div>
+                <div class="tp-ops"><button class="quiet">上へ</button><button class="quiet">下へ</button><button class="quiet">項目を外す</button></div></div>
+              <div class="tp-row" role="group" aria-label="項目 4"><span class="num">4</span><div><div class="tp-kind">選択肢（1つ選ぶ）</div><label>入れる欄</label><select><option>S（患者の訴え）</option><option selected>O（診察・検査）</option><option>A（評価）</option><option>P（計画）</option></select></div>
+                <div class="tp-fields"><div><label>見出し</label><input type="text" size="12" value="足の傷"></div><div><label>選択肢（1行に1つ）</label><textarea rows="2">なし
+あり</textarea></div></div>
+                <div class="tp-ops"><button class="quiet">上へ</button><button class="quiet">下へ</button><button class="quiet">項目を外す</button></div></div>
+              <div class="tp-row" role="group" aria-label="項目 5"><span class="num">5</span><div><div class="tp-kind">決まった文</div><label>入れる欄</label><select><option>S（患者の訴え）</option><option>O（診察・検査）</option><option>A（評価）</option><option selected>P（計画）</option></select></div>
+                <div class="tp-fields"><div class="tp-wide"><label>文</label><textarea rows="2">食事の記録を続けることを確認した。
+次回、記録を一緒に見る。</textarea></div></div>
+                <div class="tp-ops"><button class="quiet">上へ</button><button class="quiet">下へ</button><button class="quiet">項目を外す</button></div></div>
+              <div class="tp-add"><button>選択肢の項目を足す</button><button>数値の項目を足す</button><button>決まった文を足す</button></div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <button class="primary">テンプレートを保存する</button>
+        <span>保存していない変更があります</span>
+        <span class="spacer"></span>
+        <span class="sub">保存しても、これまでの記録は変わりません。</span>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

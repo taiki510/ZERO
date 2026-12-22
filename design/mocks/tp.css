@@ -1,0 +1,73 @@
+/*
+ * 記録のテンプレート（#547、docs/specs/record-templates.md 14節）の見本で足す見た目。
+ * 値はすべて visual/tokens.css の変数から読む（quote.css → lab.css → visual/components.css が読み込む）。色や文字の大きさの直接の値を書かない。
+ * 外部から何も読み込まない。クラス名は tp- で始める（ほかの見本・部品の名前と重ねない）。
+ */
+@import url("quote.css");
+
+/* ---------- 入れた直後の記録の面（14.5） ---------- */
+/* 足した行数は欄の見出しの行に文字で出す（欄の枠の高さを変えない。V-02） */
+.field label .tp-added { font-size: var(--zero-font-size-sub); margin-left: var(--zero-space-2); white-space: nowrap; }
+/* 欄の幅は見出しの長さで変えない（S と O の幅がそろったまま） */
+.soap-fields { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (min-width: 1600px) { .soap-fields { grid-template-columns: minmax(0, 1fr); } }
+/* 引用の件数（quote.css の .qcount）と並ぶとき、間を1刻み詰める */
+.field label .qcount + .tp-added { margin-left: var(--zero-space-1); }
+/* 見出しの行は折り返さない（折り返すと欄が1行分縮む。V-02）。件数は補足の大きさ（14px）にする */
+.soap .field label { white-space: nowrap; overflow: hidden; }
+.field label .qcount { font-size: var(--zero-font-size-sub); }
+/* 記録の面の見出しの右の2つのボタンは1組で動く（入りきらない幅では組ごと次の行へ。VD-5-8） */
+.tp-headacts { display: inline-flex; gap: var(--zero-space-2); margin-left: auto; }
+
+/* ---------- 窓（14.3・14.4） ---------- */
+.tp-line { display: flex; gap: var(--zero-space-1) var(--zero-space-3); align-items: center; flex-wrap: wrap; }
+.tp-line .spacer { flex: 1; }
+/* 区分の札：医療機関のものか自分のものか（文字で。約束8） */
+.tp-scope { display: inline-block; border: var(--zero-border-width) solid var(--zero-color-border-control); border-radius: var(--zero-radius-control); padding: 0 var(--zero-space-1); font-size: var(--zero-font-size-sub); font-weight: var(--zero-font-weight-regular); background: var(--zero-color-surface); white-space: nowrap; }
+
+/* 選ぶ：共通部品の候補の一覧（visual-design.md 5.10）の形 */
+.tp-pick { display: grid; gap: var(--zero-space-1); }
+.tp-pick input { width: 100%; }
+.tp-pick ul { list-style: none; margin: var(--zero-space-1) 0 0; padding: 0; border: var(--zero-border-width) solid var(--zero-color-border-control); border-radius: var(--zero-radius-control); }
+.tp-pick li { display: grid; grid-template-columns: 6em minmax(0, 1fr); gap: var(--zero-space-2); align-items: center; padding: var(--zero-space-1) var(--zero-space-3); border-bottom: var(--zero-border-width) solid var(--zero-color-border); border-left: var(--zero-indicator-width) solid transparent; }
+.tp-pick li:last-child { border-bottom: 0; }
+.tp-pick li[aria-selected="true"] { border-left-color: var(--zero-color-accent); background: var(--zero-color-accent-subtle); font-weight: var(--zero-font-weight-bold); }
+
+/* 答える｜記録に入る文：左右に分け、それぞれがスクロールする。右はいつも見える（約束4） */
+.dialog > .tp-fill { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--zero-space-3); }
+.tp-answers, .tp-preview { min-height: 0; overflow: auto; border: var(--zero-border-width) solid var(--zero-color-border); border-radius: var(--zero-radius-control); }
+.tp-answers h3, .tp-preview h3 { margin: 0; padding: var(--zero-space-half) var(--zero-space-2); font-size: var(--zero-font-size-heading-3); background: var(--zero-color-surface-muted); border-bottom: var(--zero-border-width) solid var(--zero-color-border); }
+.tp-item { border: 0; border-bottom: var(--zero-border-width) solid var(--zero-color-border); margin: 0; padding: var(--zero-space-1) var(--zero-space-2) var(--zero-space-2); min-width: 0; }
+.tp-item legend, .tp-item .tp-legend { display: block; float: left; width: 100%; padding: 0; font-weight: var(--zero-font-weight-bold); }
+.tp-item .tp-legend button, .tp-item legend button { float: right; }
+.tp-opts { clear: both; display: flex; flex-wrap: wrap; gap: 0 var(--zero-space-4); align-items: center; }
+.tp-opts label, .tp-check { display: inline-flex; gap: var(--zero-space-1); align-items: center; min-height: var(--zero-control-height-small); font-weight: var(--zero-font-weight-regular); }
+.tp-check { align-items: flex-start; }
+.tp-check input { margin-top: var(--zero-space-1); }
+.tp-body { white-space: pre-wrap; border-left: var(--zero-indicator-width) solid var(--zero-color-border); padding-left: var(--zero-space-2); }
+.tp-num { width: 7em; font-family: var(--zero-font-mono); text-align: right; }
+
+.tp-preview { background: var(--zero-color-draft-subtle); }
+.tp-preview h4 { margin: 0; padding: var(--zero-space-1) var(--zero-space-2) 0; font-size: var(--zero-font-size-sub); }
+.tp-preview .tp-out { margin: 0; padding: 0 var(--zero-space-2) var(--zero-space-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.tp-preview .tp-none { background: var(--zero-color-surface); border-top: var(--zero-border-width) solid var(--zero-color-border-strong); padding: var(--zero-space-1) var(--zero-space-2); }
+.tp-preview .tp-none ul { margin: 0; padding-left: var(--zero-space-4); }
+
+/* ---------- 自分のテンプレートの管理（14.6） ---------- */
+.tp-manage { height: 100%; display: grid; grid-template-columns: 320px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); gap: var(--zero-panel-gap); padding: var(--zero-panel-gap); }
+.tp-manage .pane > .content { padding: var(--zero-space-2) var(--zero-space-3); }
+.tp-manage table.list td { white-space: normal; }
+.tp-manage table.list tr.selected td { font-weight: var(--zero-font-weight-bold); }
+.tp-guide { margin: 0; padding-left: var(--zero-space-4); }
+.tp-meta { display: flex; flex-wrap: wrap; gap: var(--zero-space-2) var(--zero-space-5); align-items: flex-end; margin: var(--zero-space-2) 0; }
+.tp-meta label, .tp-row label { display: block; }
+.tp-row { display: grid; grid-template-columns: 2em 11em minmax(0, 1fr) max-content; gap: var(--zero-space-2) var(--zero-space-3); align-items: start; border: var(--zero-border-width) solid var(--zero-color-border-control); border-radius: var(--zero-radius-control); padding: var(--zero-space-2); margin-bottom: var(--zero-space-2); }
+.tp-row .tp-fields { display: flex; flex-wrap: wrap; gap: var(--zero-space-2) var(--zero-space-3); align-items: flex-start; }
+.tp-row .tp-ops { display: flex; gap: var(--zero-space-1); }
+.tp-row .tp-kind { font-weight: var(--zero-font-weight-bold); margin-bottom: var(--zero-space-1); }
+.tp-row textarea { width: 12em; }
+.tp-row .tp-wide, .tp-row .tp-wide textarea { width: 100%; }
+.tp-add { display: flex; gap: var(--zero-space-2); flex-wrap: wrap; }
+
+/* ---------- 状態の見本の並べ方（tp-states.html だけ） ---------- */
+.catalog .dialog { width: auto; max-height: none; box-shadow: none; }

@@ -21,7 +21,6 @@ namespace Zero.Modules.Reception;
 /// </summary>
 internal static class EncounterInsuranceEndpoints
 {
-    private const int MaxPublicExpenses = 4;
     private static readonly TimeSpan DenialRecordTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
 
@@ -152,12 +151,12 @@ internal static class EncounterInsuranceEndpoints
         var input = RequestBody.Read(body, "patientId", "requestId", "expectedSelectionId", "medical", "publicExpenses");
         var patient = ReadPatientId(input);
         var requestId = ReadRequestId(input);
-        Guid? expected = null;
+        EncounterInsuranceSelectionId? expected = null;
         if (input.Has("expectedSelectionId"))
         {
             if (Guid.TryParse(input.String("expectedSelectionId", "今の選択の指定が正しくありません"), out var e) && e != Guid.Empty)
             {
-                expected = e;
+                expected = EncounterInsuranceSelectionId.From(e);
             }
             else
             {
@@ -181,9 +180,9 @@ internal static class EncounterInsuranceEndpoints
         var publics = new List<InsuranceVersionId>();
         if (input.Element("publicExpenses") is { } list)
         {
-            if (list.ValueKind != JsonValueKind.Array || list.GetArrayLength() > MaxPublicExpenses)
+            if (list.ValueKind != JsonValueKind.Array || list.GetArrayLength() > InsuranceSelectionPosition.MaxPublicExpenses)
             {
-                input.Errors["publicExpenses"] = [$"公費は{MaxPublicExpenses}つまで選べます"];
+                input.Errors["publicExpenses"] = [$"公費は{InsuranceSelectionPosition.MaxPublicExpenses}つまで選べます"];
             }
             else
             {
@@ -267,7 +266,7 @@ internal static class EncounterInsuranceEndpoints
         // 10. 選択の行と中身の行を足す。
         var selection = new InsuranceSelectionRow
         {
-            Id = Guid.NewGuid(),
+            Id = EncounterInsuranceSelectionId.From(Guid.NewGuid()),
             EncounterId = rows.Encounter.Id,
             PatientId = rows.Encounter.PatientId,
             Sequence = (current?.Sequence ?? 0) + 1,
@@ -282,14 +281,14 @@ internal static class EncounterInsuranceEndpoints
             PatientId = rows.Encounter.PatientId,
             Position = m.Position,
             Kind = EligibilityCodes.Kind(m.Kind),
-            InsuranceId = m.Insurance.Value,
-            InsuranceVersionId = m.Version.Value,
+            InsuranceId = m.Insurance,
+            InsuranceVersionId = m.Version,
         }).ToList();
         d.Db.InsuranceSelectionMembers.AddRange(members);
         d.Recorder.Record(new AuditEvent(AuditAction.ReceptionInsuranceSelected, AuditOutcome.Succeeded)
         {
             Patient = rows.Encounter.PatientId,
-            Target = new AuditTarget(AuditTargetType.EncounterInsuranceSelection, AuditTargetId.From(selection.Id)),
+            Target = new AuditTarget(AuditTargetType.EncounterInsuranceSelection, AuditTargetId.From(selection.Id.Value)),
         });
         try
         {
@@ -307,17 +306,17 @@ internal static class EncounterInsuranceEndpoints
         return Results.Json(response, statusCode: StatusCodes.Status201Created);
     }
 
-    private static IEnumerable<(short Position, InsuranceKind Kind, InsuranceId Insurance, InsuranceVersionId Version)> Members(
+    private static IEnumerable<(InsuranceSelectionPosition Position, InsuranceKind Kind, InsuranceId Insurance, InsuranceVersionId Version)> Members(
         InsuranceVersionId? medical, List<InsuranceVersionId> publics, IReadOnlyDictionary<InsuranceVersionId, InsuranceVersionCheck> checks)
     {
         if (medical is { } m)
         {
-            yield return (0, InsuranceKind.Medical, checks[m].InsuranceId, m);
+            yield return (InsuranceSelectionPosition.Medical, InsuranceKind.Medical, checks[m].InsuranceId, m);
         }
 
         for (var i = 0; i < publics.Count; i++)
         {
-            yield return ((short)(i + 1), InsuranceKind.PublicExpense, checks[publics[i]].InsuranceId, publics[i]);
+            yield return (InsuranceSelectionPosition.PublicExpense(i + 1), InsuranceKind.PublicExpense, checks[publics[i]].InsuranceId, publics[i]);
         }
     }
 
@@ -334,10 +333,10 @@ internal static class EncounterInsuranceEndpoints
         }
 
         var members = await d.Db.InsuranceSelectionMembers.AsNoTracking().Where(m => m.SelectionId == existing.Id).OrderBy(m => m.Position).ToListAsync(ct);
-        var asked = (medical is { } m ? new[] { (Position: (short)0, Version: m.Value) } : [])
-            .Concat(publics.Select((p, i) => (Position: (short)(i + 1), Version: p.Value))).ToList();
+        var asked = (medical is { } m ? new[] { (InsuranceSelectionPosition.Medical, Version: m) } : [])
+            .Concat(publics.Select((p, i) => (InsuranceSelectionPosition.PublicExpense(i + 1), Version: p))).ToList();
         var same = existing.EncounterId == encounter.Id && existing.SelectedBy == d.Store.CurrentStaff
-            && members.Select(x => (x.Position, Version: x.InsuranceVersionId)).SequenceEqual(asked);
+            && members.Select(x => (x.Position, x.InsuranceVersionId)).SequenceEqual(asked);
         if (!same)
         {
             return await RollbackAsync(d, RequestIdReused(), ct);
@@ -355,14 +354,14 @@ internal static class EncounterInsuranceEndpoints
         var items = new List<object>();
         foreach (var m in members.OrderBy(x => x.Position))
         {
-            var version = await d.Insurances.GetVersionAsync(encounter.PatientId, InsuranceVersionId.From(m.InsuranceVersionId), ct)
+            var version = await d.Insurances.GetVersionAsync(encounter.PatientId, m.InsuranceVersionId, ct)
                 ?? throw new InvalidOperationException("選択の版が受付の患者の版として読めません。");
             items.Add(new
             {
-                position = (int)m.Position,
+                position = m.Position.Value,
                 kind = m.Kind,
-                insuranceId = m.InsuranceId,
-                insuranceVersionId = m.InsuranceVersionId,
+                insuranceId = m.InsuranceId.Value,
+                insuranceVersionId = m.InsuranceVersionId.Value,
                 validity = EligibilityCodes.Validity(InsuranceValidity.On(version.ValidityPeriod, encounter.ServiceDate)),
             });
         }
@@ -371,7 +370,7 @@ internal static class EncounterInsuranceEndpoints
         return new
         {
             encounterId = encounter.Id.Value,
-            selectionId = selection.Id,
+            selectionId = selection.Id.Value,
             sequence = selection.Sequence,
             selectedAt = selection.SelectedAt,
             selectedBy = new { staffId = selection.SelectedBy.Value, displayName = names.TryGetValue(selection.SelectedBy, out var n) ? n : null },
@@ -506,13 +505,13 @@ internal static class EncounterInsuranceEndpoints
         }
 
         // 7. 確認できて、職員が insurance.record も持つときだけ、Patients の確かめの記録を同じトランザクションで足す（3.5節）。
-        var checkId = Guid.NewGuid();
+        var checkId = EncounterEligibilityCheckId.From(Guid.NewGuid());
         Guid? patientVerification = null;
         if (outcome == EligibilityOutcome.Verified
             && await d.Staff.CanStaffPerformAsync(d.Store.CurrentStaff, Operation.InsuranceRecord, ct))
         {
             var result = await d.Verifications.RecordAsync(
-                rows.Encounter.PatientId, insurance!.Value, TodayInTokyo(d.Clock), EligibilityCodes.Methods[method!], checkId, ct);
+                rows.Encounter.PatientId, insurance!.Value, TodayInTokyo(d.Clock), EligibilityCodes.Methods[method!], checkId.Value, ct);
             switch (result.Outcome)
             {
                 case InsuranceVerificationOutcome.Recorded or InsuranceVerificationOutcome.AlreadyRecorded when result.VerificationId is { } id:
@@ -548,7 +547,7 @@ internal static class EncounterInsuranceEndpoints
         d.Recorder.Record(new AuditEvent(AuditAction.ReceptionEligibilityChecked, AuditOutcome.Succeeded)
         {
             Patient = rows.Encounter.PatientId,
-            Target = new AuditTarget(AuditTargetType.EncounterEligibilityCheck, AuditTargetId.From(row.Id)),
+            Target = new AuditTarget(AuditTargetType.EncounterEligibilityCheck, AuditTargetId.From(row.Id.Value)),
         });
         try
         {
@@ -602,7 +601,7 @@ internal static class EncounterInsuranceEndpoints
         return new
         {
             encounterId = encounter.Id.Value,
-            checkId = row.Id,
+            checkId = row.Id.Value,
             sequence = row.Sequence,
             outcome = row.Outcome,
             method = row.Method,
@@ -650,7 +649,7 @@ internal static class EncounterInsuranceReads
     public static EncounterEligibilitySummary Decide(IEnumerable<EligibilityCheckRow> checks, CurrentSelection? selection) =>
         EligibilitySummaryRule.Decide(
             checks.Select(c => new EligibilityFact(c.Sequence, EligibilityCodes.ParseOutcome(c.Outcome), c.InsuranceId, EligibilityCodes.ParseKind(c.TargetKind))).ToList(),
-            selection?.Members.Select(m => m.InsuranceId).ToList());
+            selection?.Members.Select(m => m.InsuranceId.Value).ToList());
 
     /// <summary>受付ごとのまとめと、今の選択に中身があるか（受付一覧）。</summary>
     public static async Task<IReadOnlyDictionary<EncounterId, (EncounterEligibilitySummary Summary, bool InsuranceSelected)>> SummariesAsync(
