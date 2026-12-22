@@ -397,6 +397,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - まだ確かめていないこと：2つのタブから同じ下書きを同時に確定する通し（API の `REQ320_5_finalize_with_different_request_ids_at_the_same_time_makes_one_version_and_the_other_is_409` が確かめている）。
 - 対策（#422、同時の訂正。REQ-321 の6・REQ-326）：1つの版に生きている下書きは1つ（試みの番号を主キーに入れ、次の試みは前の試みの破棄の行を外部キーで指す）。訂正の作成・取消・破棄は `requestId` か本文で指した版・試みで送り直しを同じ結果にする（`record-corrections.md` 6.1・6.3・6.5）。
 - 確かめている試験（#422）：訂正受入 `HZ104_REQ321_6_two_corrections_started_at_the_same_time_make_one_draft_and_the_other_is_409`・`HZ104_REQ321_6_finalizing_the_same_correction_from_two_tabs_makes_one_version_and_nothing_is_overwritten`・`HZ104_REQ321_1_sending_the_same_correction_request_twice_returns_the_same_draft_and_a_reused_request_id_is_409`／取消受入 `HZ104_REQ323_1_voids_sent_at_the_same_time_make_one_voiding`・`HZ104_resending_the_discard_of_attempt_1_after_attempt_2_was_started_returns_200_and_does_not_discard_attempt_2`／訂正DB `HZ104_REQ326_a_second_attempt_cannot_be_inserted_while_the_previous_attempt_is_not_discarded`
+- 対策（#547、ひな形の［入れる前に戻す］。`record-templates.md` 14.5）：確定の応答だけが届かないと、画面の文だけを戻して、サーバーに確定した所見を消したと思い込みうる。［入れる前に戻す］も［テンプレート］と同じ条件（`readOnly`）で押せない形にし、確定の結果が分からない間・衝突を解いている間は4欄を変えない。まだ確かめていないこと：画面のチケットで作り、足す（TV-4）。
 
 ### HZ-105 記録のある受付が取り消され、記録が受付から浮く
 
@@ -1058,7 +1059,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 起こりうること：実際の記録の文を貼ってひな形を作る。
 - 害：別の患者の情報が記録に混ざる。医療機関のひな形では、ほかの職員にも見える。
 - 対策：記録からひな形を作る口がない。作る画面に注意を出す（画面のチケット）。書き換えれば表から消える。監査とログに名前・中身を出さない。他の職員のひな形は見えない。
-- 確かめている試験：`RT02_own_templates_of_others_are_404_even_for_a_caller_without_the_target_operation`・`RT14_audit_has_the_id_but_neither_name_nor_content`。
+- 確かめている試験：`RT02_own_templates_of_others_are_404_even_for_a_caller_without_the_target_operation`・`RT14_audit_has_the_id_and_neither_audit_nor_log_has_name_or_content`。
 - まだ確かめていないこと：画面の注意。文の中の氏名は見つけられない。
 
 ### HZ-174 ソフトがひな形の中身を作る・判定する（#547）
@@ -1068,6 +1069,30 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 対策：列と API の項目がない。知らない項目は 400。ソフト付属のひな形はない（開発用の種の架空のひな形は、開発用の環境だけ）。
 - 確かめている試験：`RT10_tables_have_no_target_range_formula_or_default_columns_and_unknown_fields_are_400`。
 - まだ確かめていないこと：画面が候補や判定を足さないこと（画面のチケット）。
+
+### HZ-175 ひな形への答えが、別の患者の記録に入る（#547）
+
+- 起こりうること：ひな形に答えている間に患者を切り替え、前の患者の答えを入れる。同じ受付で下書きが別のものに替わる。
+- 害：別の患者の所見・聞き取りが診療録に残る。
+- 対策（`record-templates.md` 14.7・14.8）：切り替えで答えを捨てる。入れる先は始めたときの下書きだけ。遅れて届いた応答は「開いた回」で捨てる。下書きが替わったら入れられない形にする。窓に対象の患者と入れる先を出す。どれも画面で作る（画面のチケット）。
+- 確かめている試験：まだない。
+- まだ確かめていないこと：画面のチケットで足す（RT-11、TV-1、TV-5）。サーバーはひな形の答えを受け取る口を持たず、記録の保存の口の照合は変えていない。
+
+### HZ-176 ひな形の呼び出しで、書きかけの文・引用が消える（#547）
+
+- 起こりうること：呼び出しが書きかけの SOAP を置き換える。［入れる前に戻す］が、入れた後に書き足した文や、足した引用まで消す。
+- 害：医師が書いた内容が失われ、気づかないまま確定する。
+- 対策（`record-templates.md` 14.5）：後ろに足すだけ。上限を超えたら全部入れない。［入れる前に戻す］は4欄の文が次に変わったら消し、引用の行には触れない。どれも画面で作る（画面のチケット）。
+- 確かめている試験：まだない。
+- まだ確かめていないこと：画面のチケットで足す（RT-08、TV-4）。
+
+### HZ-177 予診・検査の値を、ひな形の数値に手で写して誤る（#547）
+
+- 起こりうること：体重や HbA1c をひな形の数値の項目で打つ。
+- 害：写し誤りが記録に残る。出所が残らず、元の値の訂正も届かない。
+- 対策（`record-templates.md` 5.4）：値は引用で入れる（#535）。単位は項目に決まっていて、閉じた一覧から選ぶ（API と DB で拒む）。作る画面で案内する（画面のチケット）。
+- 確かめている試験：`RT04_invalid_contents_are_400_and_nothing_is_saved`（`unit`）・`RT04_database_rejects_wrong_kind_columns_and_ignores_no_null`・`RT04_every_unit_of_the_closed_list_can_be_saved`。
+- まだ確かめていないこと：画面の案内。単位の一覧に `kg`・`mm[Hg]` があるので、打つことは止めない（家で測った値を聞き取る場面があるため）。
 
 ## 予約と患者集団の継続管理（HZ-201〜299）
 

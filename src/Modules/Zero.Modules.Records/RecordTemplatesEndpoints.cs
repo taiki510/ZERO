@@ -119,7 +119,8 @@ internal static partial class RecordsEndpoints
         RecordTemplateId templateId, RecordTemplateStore store, IUnitOfWork unitOfWork, IAuditRecorder recorder, IAuthorizationDenialLog denials,
         CancellationToken ct)
     {
-        await unitOfWork.BeginAsync(ct);
+        // 3つの表を1つのスナップショットで読む（同時の置き換えの前後が混ざらないように）。
+        await unitOfWork.BeginReadOnlySnapshotAsync(ct);
         var template = await store.FindVisibleAsync(templateId, ct);
         if (template is null)
         {
@@ -148,7 +149,7 @@ internal static partial class RecordsEndpoints
 
     private static async Task<IResult> GetAdminTemplateAsync(RecordTemplateId templateId, RecordTemplateStore store, IUnitOfWork unitOfWork, CancellationToken ct)
     {
-        await unitOfWork.BeginAsync(ct);
+        await unitOfWork.BeginReadOnlySnapshotAsync(ct);
         var template = await store.OwnedBy(null).AsNoTracking().SingleOrDefaultAsync(t => t.Id == templateId, ct);
         if (template is null)
         {

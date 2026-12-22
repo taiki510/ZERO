@@ -24,7 +24,7 @@ public readonly record struct RecordTemplateId : IGuidIdentifier<RecordTemplateI
 }
 
 /// <summary>
-/// 記録のひな形の符号（使う場所・欄・項目の種類・選び方・単位の閉じた一覧。record-templates.md 3.3・3.5・4.2）。DB の CHECK も同じ定数から作る。
+/// 記録のひな形の符号（使う場所・欄・項目の種類・選び方・単位の閉じた一覧。record-templates.md 3.3・3.5・4.2）。DB の CHECK は移行に手で書いてあるので、値を足すときは移行も足す。
 /// 単位は測定の単位（<see cref="MeasurementUnit"/>）と別の一覧にする（予診の測定の項目で「歩/日」を選べないように）。薬の量の単位は入れない。
 /// </summary>
 internal static class TemplateCodes
@@ -42,8 +42,6 @@ internal static class TemplateCodes
     public static readonly IReadOnlyList<string> Targets = [PhysicianSoap, NutritionGuidance, PreinterviewInterview];
 
     private static readonly IReadOnlyList<string> SoapSections = ["subjective", "objective", "assessment", "plan"];
-
-    public static readonly IReadOnlyList<string> Kinds = [TextKind, ChoiceKind, NumberKind];
 
     public static readonly IReadOnlyList<string> Selections = ["single", "multiple"];
 
@@ -65,8 +63,6 @@ internal static class TemplateCodes
         PreinterviewInterview => Operation.PreinterviewRecord,
         _ => throw new ArgumentOutOfRangeException(nameof(target)),
     };
-
-    public static string SqlList(IReadOnlyList<string> values) => string.Join(",", values.Select(v => "'" + v + "'"));
 }
 
 /// <summary>ひな形の項目1つ（番号は一覧の順の1からの連番。選択肢も同じ）。</summary>

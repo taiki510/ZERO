@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Npgsql;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
+using Zero.Api.Tests.TenantIsolation;
 
 namespace Zero.Api.Tests.Records;
 
@@ -110,6 +111,61 @@ public sealed class Issue547RecordTemplateTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "REQ-304")]
+    public async Task RT05_reading_by_id_requires_the_operation_of_the_place_and_the_denial_is_recorded()
+    {
+        var w = await WorldAsync();
+        var soap = await CreateTemplateOkAsync(w.AdminUser, Admin, Body("共通の医師の型"));
+        var nutrition = await CreateTemplateOkAsync(w.AdminUser, Admin, Body("共通の栄養の型", "nutrition_guidance"));
+
+        foreach (var (browser, id) in new[] { (w.Nurse, soap), (w.Dietitian, soap), (w.Physician, nutrition) })
+        {
+            var denials = await CountAdminAsync("SELECT count(*) FROM access.authorization_denial");
+            var response = await browser.GetAsync($"{Own}/{id}");
+
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+            Assert.DoesNotContain("共通の", await response.Content.ReadAsStringAsync(Ct));
+            Assert.Equal(denials + 1, await CountAdminAsync("SELECT count(*) FROM access.authorization_denial"));
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-304")]
+    public async Task RT05_own_template_is_not_read_or_replaced_after_the_role_of_the_place_is_removed()
+    {
+        var w = await WorldAsync();
+        var (former, formerStaff) = await LoginStaffAsync(w.S.Tenant, "test-user-71", "架空 元医師", Role.Physician);
+        var id = await CreateTemplateOkAsync(former, Own, Body("元の医師の型"));
+
+        using var changed = await w.AdminUser.SendAsync(
+            HttpMethod.Put, $"/api/admin/staff/{formerStaff.StaffId}/roles", new { roles = new[] { "nurse" }, reason = "架空の理由：職種の変更" });
+        Assert.True(changed.IsSuccessStatusCode, $"職種の変更が {(int)changed.StatusCode}");
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await former.GetAsync($"{Own}/{id}")).StatusCode);
+        var denials = await CountAdminAsync("SELECT count(*) FROM access.authorization_denial");
+        Assert.Equal(HttpStatusCode.Forbidden, (await PutAsync(former, $"{Own}/{id}", Replace("職種を外した後", 1))).StatusCode);
+        Assert.Equal(denials + 1, await CountAdminAsync("SELECT count(*) FROM access.authorization_denial"));
+        Assert.Equal(1, await CountAdminAsync("SELECT count(*) FROM records.record_template WHERE name = '元の医師の型' AND revision = 1"));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-304")]
+    public async Task RT04_every_unit_of_the_closed_list_can_be_saved()
+    {
+        var w = await WorldAsync();
+        string[] units =
+        [
+            "mm[Hg]", "/min", "Cel", "cm", "kg", "%", "mg/dL",
+            "/d", "{steps}/d", "min/d", "h/d", "{cigarettes}/d", "/wk", "d/wk", "a", "kcal/d", "g/d",
+        ];
+
+        var id = await CreateTemplateOkAsync(w.Physician, Own, Body("単位の型", items: units.Select(u => Number(unit: u)).ToArray()));
+
+        var read = (await JsonOf(await w.Physician.GetAsync($"{Own}/{id}")))!["items"]!.AsArray();
+        Assert.Equal(units, read.Select(i => (string)i!["unit"]!));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-304")]
     public async Task RT01_admin_and_physician_templates_of_all_three_kinds_are_read_back_as_written()
     {
         var w = await WorldAsync();
@@ -139,6 +195,14 @@ public sealed class Issue547RecordTemplateTests : RecordsTestBase
 
         Assert.Equal(HttpStatusCode.Conflict, other.StatusCode);
         Assert.Equal("urn:zero:problem:request-id-reused", await ProblemTypeAsync(other));
+
+        // 同じ requestId で使う場所だけが違うのも 409。
+        var (dual, _) = await LoginStaffAsync(w.S.Tenant, "test-user-62", "架空 兼任二", Role.Physician, Role.Dietitian);
+        var targetRequest = Guid.NewGuid();
+        await CreateTemplateOkAsync(dual, Own, Body("場所の型", requestId: targetRequest));
+        var otherTarget = await dual.PostAsync(Own, Body("場所の型", "nutrition_guidance", requestId: targetRequest));
+        Assert.Equal(HttpStatusCode.Conflict, otherTarget.StatusCode);
+        Assert.Equal("urn:zero:problem:request-id-reused", await ProblemTypeAsync(otherTarget));
 
         var body = Body("同時の型", requestId: Guid.NewGuid());
         var responses = await Task.WhenAll(
@@ -216,10 +280,7 @@ public sealed class Issue547RecordTemplateTests : RecordsTestBase
         foreach (var other in new[] { w.Physician2, w.Nurse, w.Dietitian })
         {
             // 403 でなく 404（403 だと「あること」が分かる）。存在しない ID と同じ本文。
-            var get = await other.GetAsync($"{Own}/{mine}");
-            Assert.Equal(HttpStatusCode.NotFound, get.StatusCode);
-            var put = await PutAsync(other, $"{Own}/{mine}", Replace("奪う", 1));
-            Assert.Equal(HttpStatusCode.NotFound, put.StatusCode);
+            await AssertSameAsNonexistentAsync(other, Own, mine);
         }
 
         Assert.DoesNotContain("私の型", await NamesAsync(w.Physician2, "target=physician_soap"));
@@ -254,13 +315,20 @@ public sealed class Issue547RecordTemplateTests : RecordsTestBase
         }
     }
 
+    /// <summary>読みと置き換えの両方で、そのひな形への応答が、どこにもない ID への応答と追跡IDを除いて同じ。</summary>
     private static async Task AssertSameAsNonexistentAsync(Browser browser, string url, string id)
     {
-        var missing = await browser.GetAsync($"{url}/{Guid.NewGuid()}");
-        var theirs = await browser.GetAsync($"{url}/{id}");
+        var nowhere = Guid.NewGuid();
+        await AssertSameNotFoundAsync(await browser.GetAsync($"{url}/{nowhere}"), await browser.GetAsync($"{url}/{id}"));
+        await AssertSameNotFoundAsync(
+            await PutAsync(browser, $"{url}/{nowhere}", Replace("越境", 1)), await PutAsync(browser, $"{url}/{id}", Replace("越境", 1)));
+    }
+
+    private static async Task AssertSameNotFoundAsync(HttpResponseMessage missing, HttpResponseMessage theirs)
+    {
         Assert.Equal((HttpStatusCode.NotFound, HttpStatusCode.NotFound), (missing.StatusCode, theirs.StatusCode));
-        Assert.DoesNotContain("よその", await theirs.Content.ReadAsStringAsync(Ct));
-        Assert.Equal(HttpStatusCode.NotFound, (await PutAsync(browser, $"{url}/{id}", Replace("越境", 1))).StatusCode);
+        var (expected, actual) = (await missing.Content.ReadAsStringAsync(Ct), await theirs.Content.ReadAsStringAsync(Ct));
+        Assert.True(ApiIsolationAssertions.BodiesEqualIgnoringTraceId(expected, actual), $"存在しない ID と本文が違う：{actual}");
     }
 
     [Theory]
@@ -359,12 +427,18 @@ public sealed class Issue547RecordTemplateTests : RecordsTestBase
         Assert.Equal(PostgresErrorCodes.CheckViolation, await TryAsync(Item("'plan'", "'number'", "NULL", "'見出し'", "NULL", "'kg'", "NULL")));
         Assert.Equal(PostgresErrorCodes.CheckViolation, await TryAsync(Item("'interview'", "'text'", "'本文'", "NULL", "NULL", "NULL", "NULL")));
         Assert.Equal(PostgresErrorCodes.CheckViolation, await TryAsync(Item("'plan'", "'number'", "NULL", "'見出し'", "NULL", "'架空'", "0")));
-        // 文の項目に選択肢は作れない（選択の項目の行の種類に外部キーを張る）。
-        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, await TryAsync(
-            "INSERT INTO records.record_template_choice (tenant_id, template_id, item_no, choice_no, kind, label) VALUES (@t, @i, 2, 1, 'choice', '架空')"));
-        // 持ち主が作成者でない行は作れない。
-        Assert.Equal(PostgresErrorCodes.CheckViolation, await TryAsync(
-            "UPDATE records.record_template SET updated_by = gen_random_uuid() WHERE tenant_id = @t AND id = @i"));
+        // 文の項目に選択肢は作れない（選択の項目の行の種類に外部キーを張る）。対照は選択の項目への追加。
+        static string ChoiceRow(string template) =>
+            $"INSERT INTO records.record_template_choice (tenant_id, template_id, item_no, choice_no, kind, label) VALUES (@t, {template}, 1, 3, 'choice', '架空')";
+        var textOnly = Guid.Parse(await CreateTemplateOkAsync(w.Physician, Own, Body("文だけの型")));
+        Assert.Null(await TryAsync(ChoiceRow("@i")));
+        Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, await TryAsync(ChoiceRow($"'{textOnly}'")));
+        // 職員のひな形で、作成者・最後の変更者が持ち主でない行は作れない。
+        foreach (var column in new[] { "created_by", "updated_by" })
+        {
+            Assert.Equal(PostgresErrorCodes.CheckViolation, await TryAsync(
+                $"UPDATE records.record_template SET {column} = gen_random_uuid() WHERE tenant_id = @t AND id = @i"));
+        }
     }
 
     [Fact]
@@ -479,12 +553,18 @@ public sealed class Issue547RecordTemplateTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "REQ-304")]
-    public async Task RT14_audit_has_the_id_but_neither_name_nor_content()
+    public async Task RT14_audit_has_the_id_and_neither_audit_nor_log_has_name_or_content()
     {
         var w = await WorldAsync();
         var id = await CreateTemplateOkAsync(w.Physician, Own, Body("監査に出ない名前", items: Text("監査に出ない本文")));
         Assert.Equal(HttpStatusCode.OK, (await PutAsync(w.Physician, $"{Own}/{id}", Replace("監査に出ない改名", 1, items: Text("監査に出ない置き換え")))).StatusCode);
+        // 断られる要求（名前の重なり・古い版・誤った中身）の値もログに出さない。
+        Assert.Equal(HttpStatusCode.Conflict, (await w.Physician.PostAsync(Own, Body("監査に出ない改名"))).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, (await PutAsync(w.Physician, $"{Own}/{id}", Replace("監査に出ない古い版", 1))).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await w.Physician.PostAsync(Own, Body("監査に出ない誤り", items: Text("監査に出ない\u0007本文")))).StatusCode);
 
+        Assert.NotEmpty(Logs.Lines);
+        Assert.DoesNotContain(Logs.Lines, line => line.Contains("監査に出ない", StringComparison.Ordinal));
         Assert.Equal(2, await CountAdminAsync(
             "SELECT count(*) FROM audit.audit_entry WHERE action IN ('record_template.created', 'record_template.updated') AND target_id = @i", ("i", Guid.Parse(id))));
         Assert.Equal(0, await CountAdminAsync(
