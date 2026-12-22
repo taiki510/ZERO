@@ -63,6 +63,7 @@ public static class ReceptionModule
         services.AddScoped<IAppointmentSchedule>(sp => sp.GetRequiredService<EncounterStore>()); // 管理栄養士の一覧（#537、lab-orders-and-nutrition-requests.md 4.2節）
         // 受付一覧の残り（#545、docs/specs/reception-list-remaining.md）：一覧の組み立て（一覧と読み直しの口が共有）と、状態の表示名の設定。
         services.AddScoped<ReceptionListBuilder>();
+        services.AddScoped<IEncounterInsuranceSelectionReader, EncounterInsuranceSelectionReader>(); // 処方箋に刷る保険（#541、prescription-slips.md 4.2）
         services.AddScoped<ReceptionSettingStore>();
         services.AddScoped<Zero.Kernel.Settings.ITenantSettingWriter>(sp => sp.GetRequiredService<ReceptionSettingStore>());
         services.AddScoped<Zero.Kernel.Settings.ITenantSettingListing>(sp => sp.GetRequiredService<ReceptionSettingStore>());

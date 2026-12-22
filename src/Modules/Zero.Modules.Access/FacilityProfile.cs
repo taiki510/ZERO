@@ -106,7 +106,7 @@ public sealed record FacilityProfile(
 
 /// <summary>
 /// 医療機関の届け出た情報の公開の読み（docs/specs/prescription-slips.md 4.2、#910）。医療機関は <c>ITenantContext</c> から決まり、
-/// 別の医療機関の版は照会の共通フィルタと行単位のセキュリティで見えない。呼ぶ側が作業の単位（<c>IUnitOfWork</c>）を始めてから呼ぶ。
+/// 別の医療機関の版は照会の共通フィルタと行単位のセキュリティで見えない。作業の単位（<c>IUnitOfWork</c>）は中で始める（始まっていれば何もしない。#910 のコードの R1）。
 /// 読みは処方箋の発行と管理者の画面だけ（どちらもログインの後。3.10）。
 /// </summary>
 public interface IFacilityProfileDirectory
@@ -278,11 +278,18 @@ internal sealed class FacilityProfileVersionRecord : ITenantScoped
 }
 
 /// <summary><see cref="IFacilityProfileDirectory"/> の実装。照会の共通フィルタ（AccessDbContext）と行単位のセキュリティの二重で医療機関を分ける。</summary>
-internal sealed class FacilityProfileDirectory(AccessDbContext db) : IFacilityProfileDirectory
+internal sealed class FacilityProfileDirectory(AccessDbContext db, IUnitOfWork unitOfWork) : IFacilityProfileDirectory
 {
-    public async Task<FacilityProfile?> GetCurrentAsync(CancellationToken cancellationToken) =>
-        (await db.FacilityProfileVersions.AsNoTracking().OrderByDescending(v => v.Version).FirstOrDefaultAsync(cancellationToken))?.ToProfile();
+    public async Task<FacilityProfile?> GetCurrentAsync(CancellationToken cancellationToken)
+    {
+        // 始めずに読むと、行単位のセキュリティがすべての行を隠し、版があっても「ない」になる（#910 のコードの R1）。
+        await unitOfWork.BeginAsync(cancellationToken);
+        return (await db.FacilityProfileVersions.AsNoTracking().OrderByDescending(v => v.Version).FirstOrDefaultAsync(cancellationToken))?.ToProfile();
+    }
 
-    public async Task<FacilityProfile?> GetVersionAsync(FacilityProfileVersionId id, CancellationToken cancellationToken) =>
-        (await db.FacilityProfileVersions.AsNoTracking().SingleOrDefaultAsync(v => v.Id == id.Value, cancellationToken))?.ToProfile();
+    public async Task<FacilityProfile?> GetVersionAsync(FacilityProfileVersionId id, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        return (await db.FacilityProfileVersions.AsNoTracking().SingleOrDefaultAsync(v => v.Id == id.Value, cancellationToken))?.ToProfile();
+    }
 }

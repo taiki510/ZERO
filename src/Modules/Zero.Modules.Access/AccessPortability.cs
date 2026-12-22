@@ -16,7 +16,35 @@ public static class AccessPortability
     {
         services.AddScoped<ITenantPortableSection, AccessPortableSection>();
         services.AddScoped<IPortableStaffCheck, PortableStaffCheck>();
+        services.AddScoped<IPortableFacilityProfileCheck, PortableFacilityProfileCheck>();
         return services;
+    }
+}
+
+/// <summary>
+/// 取り込みの中で、他のモジュールの行が指す医療機関の情報の版を確かめる公開の口（docs/specs/prescription-slips.md 13節、ADR-0016、#541）。Access の取り込みの後に呼ぶ。
+/// </summary>
+public interface IPortableFacilityProfileCheck
+{
+    /// <summary>いまの医療機関にない版（行単位のセキュリティにより、別の医療機関の版も「ない」）。</summary>
+    Task<IReadOnlySet<FacilityProfileVersionId>> FindMissingAsync(IReadOnlyCollection<FacilityProfileVersionId> versions, CancellationToken cancellationToken);
+}
+
+internal sealed class PortableFacilityProfileCheck(IUnitOfWork unitOfWork, ITenantContext tenantContext) : IPortableFacilityProfileCheck
+{
+    public async Task<IReadOnlySet<FacilityProfileVersionId>> FindMissingAsync(IReadOnlyCollection<FacilityProfileVersionId> versions, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(versions);
+        var missing = versions.ToHashSet();
+        await using var command = PortableSql.Command(unitOfWork, tenantContext, "SELECT id FROM access.facility_profile_version WHERE tenant_id = @tenant AND id = ANY (@ids)");
+        command.Parameters.AddWithValue("ids", versions.Select(v => v.Value).Distinct().ToArray());
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        while (await reader.ReadAsync(cancellationToken))
+        {
+            missing.Remove(FacilityProfileVersionId.From(reader.GetGuid(0)));
+        }
+
+        return missing;
     }
 }
 
