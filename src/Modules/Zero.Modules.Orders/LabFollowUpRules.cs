@@ -45,7 +45,7 @@ internal static partial class LabFollowUpRules
     public static bool IsOnVisitDay(DateTimeOffset occurredAt, DateOnly serviceDate) =>
         DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(occurredAt, Tokyo).DateTime) == serviceDate;
 
-    /// <summary>連絡・対応の日時が、指示の1日前より前（5.3。記録の口が 400 occurred-before-instruction で拒む）。</summary>
+    /// <summary>連絡・対応の日時が、指示の1日前より前（5.3。記録の口だけが 400 occurred-before-instruction で拒む。取り込みでは確かめない）。</summary>
     public static bool IsBeforeInstruction(DateTimeOffset occurredAt, DateTimeOffset instructedAt) => occurredAt < instructedAt.AddDays(-1);
 
     /// <summary>取消の知らせ・取り込めていない訂正を確かめてよい職種か（担当の職種か医師。6.6a の5・6.7）。</summary>

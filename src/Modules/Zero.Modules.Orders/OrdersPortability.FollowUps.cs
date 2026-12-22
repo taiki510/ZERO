@@ -388,12 +388,6 @@ internal sealed partial class OrdersPortableSection
                 throw row.Violation(field, rule);
             }
 
-            // 1行の中の2つの時刻（同じトランザクションで決まる）だけを比べる。別々のトランザクションの記録の時刻どうしは比べない。
-            if (action.OccurredAt > action.RecordedAt)
-            {
-                throw row.Violation("occurredAt", TimeOutOfOrderRule);
-            }
-
             if (!actions.TryAdd(action.Id, action))
             {
                 throw row.Violation("id", "value.duplicate");
@@ -536,16 +530,16 @@ internal sealed partial class OrdersPortableSection
         {
             var occurredAt = new DateTimeOffset(action.OccurredAt!.Value, TimeSpan.Zero);
 
+            // 同じ行の中の比べ（DB の CHECK と同じ）。指示の時刻とは比べない（5.4：口の下限は、取り込みの確かめにしない）。
+            if (action.OccurredAt > action.RecordedAt)
+            {
+                throw action.Row.Violation("occurredAt", TimeOutOfOrderRule);
+            }
+
             // 説明した日は受付の診療日（口が必ず守る。取り消した受付かどうかは見ない：説明を記録した後の受付の取消は、正しい操作でも起きる）。
             if (action.ExplainedAtVisit && !LabFollowUpRules.IsOnVisitDay(occurredAt, encounters[action.Encounter!.Value].ServiceDate))
             {
                 throw action.Row.Violation("occurredAt", FollowUpNotOnVisitDayRule);
-            }
-
-            // 日時は指示の1日前まで（口は、記録済みの指示の時刻と職員の入れた日時を同じ式で比べているので、正しい書き出しは反しない）。
-            if (LabFollowUpRules.IsBeforeInstruction(occurredAt, new DateTimeOffset(action.FollowUp.InstructedAt, TimeSpan.Zero)))
-            {
-                throw action.Row.Violation("occurredAt", TimeOutOfOrderRule);
             }
         }
 

@@ -151,7 +151,6 @@ public sealed class Issue949FollowUpExportImplementationTests : Issue949FollowUp
         await AssertEachTamperIsRefusedAsync(x,
         [
             Tampered("d1 受診時に説明の日時が、受付の診療日の前の日", NotOnVisitDay, ActionFile, Id(x.C3), r => r["occurredAt"] = Shift(r["occurredAt"], TimeSpan.FromDays(-1)), "occurredAt"),
-            Tampered("d2 連絡の日時が、指示の1日前より前", "orders.time_out_of_order", ActionFile, Id(x.A1), r => r["occurredAt"] = Shift(r["occurredAt"], TimeSpan.FromDays(-3)), "occurredAt"),
             // 値も操作の権限も持つが、担当の職種でも医師でもない職員（管理栄養士）・担当が看護師の種類の医事職員
             Tampered("p1 管理栄養士が訂正を確かめた", Role_, CorrectionAckFile, Of(x.F1), r => r["ackedBy"] = dietitian, "ackedBy"),
             Tampered("p2 担当が看護師の種類の、取消の知らせを医事職員が確かめた", Role_, UnlinkAckFile, Of(x.G1), r => r["ackedBy"] = clerk, "ackedBy"),
