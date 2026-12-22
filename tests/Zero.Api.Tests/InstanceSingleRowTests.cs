@@ -17,7 +17,7 @@ public sealed class InstanceSingleRowTests(ZeroApiFactory factory) : IClassFixtu
     [Trait("Req", "ISSUE-13-AC1")]
     public async Task Inserting_a_second_instance_row_is_rejected_by_the_database()
     {
-        using var client = factory.CreateClient(); // アプリを起動して移行を当てる
+        using var client = factory.CreateClient(); // アプリを起動する（移行は当て済み）
 
         var ex = await Assert.ThrowsAsync<PostgresException>(() => ExecuteAsync("INSERT INTO platform.instance DEFAULT VALUES"));
 

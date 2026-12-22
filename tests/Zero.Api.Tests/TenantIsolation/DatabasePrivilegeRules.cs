@@ -350,7 +350,7 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     [Trait("Req", "NFR-017-1")]
     public async Task NFR017_1_audit_tables_have_no_update_including_column_level_and_no_delete_on_the_migrated_database()
     {
-        using var client = factory.CreateClient(); // 起動時の移行を当てる
+        using var client = factory.CreateClient(); // アプリを起動する（移行は当て済み）
         await using var admin = new NpgsqlConnection(factory.Database.AdminConnectionString);
         await admin.OpenAsync(Ct);
 

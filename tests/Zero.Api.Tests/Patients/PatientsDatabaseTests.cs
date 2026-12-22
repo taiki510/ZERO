@@ -18,7 +18,7 @@ public sealed class PatientsDatabaseTests(ZeroApiFactory factory) : IClassFixtur
 
     private async Task<NpgsqlConnection> AdminAsync()
     {
-        using var client = factory.CreateClient(); // 起動時の移行を当てる
+        using var client = factory.CreateClient(); // アプリを起動する（移行は当て済み）
         var connection = new NpgsqlConnection(factory.Database.AdminConnectionString);
         await connection.OpenAsync(Ct);
         return connection;

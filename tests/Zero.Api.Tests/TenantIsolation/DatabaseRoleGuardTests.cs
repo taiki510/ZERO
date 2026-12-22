@@ -19,7 +19,7 @@ public sealed class DatabaseRoleGuardTests(ZeroApiFactory factory) : IClassFixtu
     [Trait("Req", "NFR-015-2")]
     public async Task NFR015_2_startup_accepts_the_app_login_and_refuses_the_owner_and_the_superuser()
     {
-        using var client = factory.CreateClient(); // アプリを起動して移行を当てる（ここで実行用の利用者の確かめも通っている）
+        using var client = factory.CreateClient(); // アプリを起動する（移行は当て済み）（ここで実行用の利用者の確かめも通っている）
 
         await DatabaseRoleGuard.EnsureSafeAsync(factory.Database.ConnectionString, Ct);
 

@@ -63,7 +63,7 @@ public sealed class Issue89BackgroundImplementationTests : BackgroundTestBase
     [InlineData("TRUNCATE patients.background_section_event")]
     public async Task REQ205_4_the_app_role_cannot_update_or_delete_background_rows(string sql)
     {
-        await SetUpStaffAsync(); // 起動時の移行を当てる
+        await SetUpStaffAsync(); // アプリを起動する（移行は当て済み）
         await using var admin = await AdminAsync();
         await using var tx = await admin.BeginTransactionAsync(Ct);
         await using (var role = new NpgsqlCommand("SET LOCAL ROLE zero_app", admin, tx))

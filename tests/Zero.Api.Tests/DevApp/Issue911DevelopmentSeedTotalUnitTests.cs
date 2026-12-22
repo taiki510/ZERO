@@ -34,7 +34,7 @@ public sealed class Issue911DevelopmentSeedTotalUnitTests : AuthTestBase
     [Trait("Hazard", "HZ-563")]
     public async Task R9_the_seed_loads_2026_12_4_as_the_current_drug_and_usage_release_so_the_fictional_insulins_have_kits()
     {
-        _ = NewBrowser(); // 起動して移行を当てる
+        _ = NewBrowser(); // アプリを起動する（移行は当て済み）
 
         Assert.Equal(0, await RunSeedAsync());
 
