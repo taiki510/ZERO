@@ -330,11 +330,12 @@ public sealed class PortableFolderReader : IPortableReader
     /// 25：会計連携の送った検査・栄養指導の明細（billing_link/submission_lab_item.ndjson・submission_nutrition_item.ndjson）と、送信の labItemCount・
     /// nutritionItemCount、「直した」の記録の labOrderVersions・nutritionRecordVersions を足した（#543、billing-medical-data.md 12.10、tenant-export.md 25節。
     /// はじめ版23で作ったが、#911 が版23、#546 が版24を先に使ったので、その次）。
+    /// 26：記録のひな形の3つの表（records/record_template*.ndjson）を足した（#547、record-templates.md 9節、tenant-export.md 26節）。
     /// </summary>
-    public const int CurrentVersion = 25;
+    public const int CurrentVersion = 26;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);

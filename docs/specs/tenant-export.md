@@ -403,6 +403,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版23（#911。`prescription-slips.md` 13節）：処方の行（`orders/prescription_line.ndjson`）に投与総量の `totalAmount`（量と同じ小数点以下4桁の10進の文字列）・`totalUnit`・`totalUnitDecimals` を足した（投与総量のない行は3つとも null）。読める版は `[1, …, 23]`。版22以下の書き出しは投与総量なしとして取り込む（その時代の注射の確定版も、投与総量のない古い処方としてそのまま入る。確定版の `complete` の照合は、投与総量だけが欠けて揃わない中身に限って緩める）。版22以下を名乗りながらこれらの項目を持つ書き出しは、知らない項目として拒む。取り込みは API と同じ確かめをかける：数と単位は揃っているか、すべてないか（`orders.line_total_incomplete`）、単位は行の版のその薬の投与総量の単位で桁もマスタのとおり（`orders.line_total_unit_not_allowed`）、値は桁に収まる正の数（`orders.line_total_decimals`）。マスタの表 `orders.drug_total_unit` は書き出さず、取り込み先でマスタの目録から読み込む。
 - 版24（#546。実装の時点の main の版23（#911）の次。はじめ版22で作ったが、#538 が版22、#911 が版23を先に使ったので、その次）：問診の11の項目の種類（`reception/questionnaire*.ndjson`）と、問診票の画像のバイト列の種類 `reception.questionnaire_image_content`（`reception/questionnaire_image_content/<画像ID>`。1枚1ファイル。5.2 のバイト列の行）を足した。読める版は `[1, …, 24]`。版23以下の書き出しには問診のファイルがなく0件として読む。版23以下を名乗りながら問診のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 24節。
 - 版25（#543。はじめ版23で作ったが、#911 が版23、#546 が版24を先に使ったので、その次）：会計連携の送った検査・栄養指導の明細（`billing_link/submission_lab_item.ndjson`・`submission_nutrition_item.ndjson`）、送信の `labItemCount`・`nutritionItemCount`、「直した」の記録の `labOrderVersions`・`nutritionRecordVersions`。読める版は `[1, …, 25]`。版24以下の書き出しは、明細を0件、件数・写しを NULL として読む。版24以下を名乗りながらこれらを持つ書き出しは拒む。中身と取り込みの確かめは 25節。
+- 版26（#547）：記録のひな形の3つの項目の種類（`records/record_template.ndjson`・`record_template_item.ndjson`・`record_template_choice.ndjson`）を足した。読める版は `[1, …, 26]`。版25以下の書き出しにはひな形がなく0件として読む。版25以下を名乗りながらこれらのファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 26節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -2227,3 +2228,26 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 **古い版**：版24以下の書き出しには明細のファイルも件数・写しの項目もなく、明細を0件、件数・写しを NULL（#543 より前の行）として読む。版24以下を名乗りながら新しいファイル・項目を持つ書き出しは拒む。
 
 **試験**：往復と細工の18通り（`Issue543ExportTests`。テスト担当が書いた）、往復の目録と項目（`BillingLinkExportCatalog`）、版を下げる補助 `Issue345FormatVersionTests.MakeVersion24`。会計連携の全部の表に行がある場面での往復（`Issue433BillingLinkExportTests` の往復の試験。場面の受理した受付に当日の検査の指示と栄養指導の記録を置き、2つの明細と「直した」の写しの行を持たせる。版を下げる試験の場面には置かない）。
+
+## 26. 記録のひな形を範囲に足す（#547。`record-templates.md` 9節）
+
+形の版26。患者の情報を持たない医療機関の設定（自分のひな形を含む）で、Records の3表を全列書き出す（項目の名前は列の lowerCamelCase）。
+
+| ファイル | 項目 |
+| --- | --- |
+| `records/record_template.ndjson` | `id`, `ownerStaffId`, `target`, `name`, `displayOrder`, `active`, `revision`, `createdAt`, `createdBy`, `updatedAt`, `updatedBy`, `createRequestId` |
+| `records/record_template_item.ndjson` | `templateId`, `itemNo`, `target`, `section`, `kind`, `body`, `label`, `selection`, `unit`, `decimalPlaces` |
+| `records/record_template_choice.ndjson` | `templateId`, `itemNo`, `choiceNo`, `kind`, `label` |
+
+**取り込みの確かめ**（どれか1つでも外れれば全体を拒む）：
+
+| 確かめること | 拒むコード |
+| --- | --- |
+| 形（名前・中身・項目の数・番号の連続・種類と列の組。作成の API と同じ関数） | `records.template_invalid` |
+| 持ち主のあるひな形は、作成者と最後の変更者が持ち主 | `records.template_invalid` |
+| ひな形の ID・使っている名前（持ち主と使う場所ごと）・`createRequestId`・項目の番号・選択肢の番号の重なり | `value.duplicate`（行の番号つき） |
+| 項目の行が指すひな形、選択肢の行が指す項目、作成者・変更者の職員 | `reference.missing` |
+| 作成者と変更者がその時点でひな形を作れる職種（医療機関のひな形は `settings.update`） | `role.not_held_at_time` |
+
+ひな形の数の上限（医療機関200・職員ごと100）は作成の口だけで確かめ、取り込みでは拒まない（上限を超えたまま書き出した正しいデータを戻せるように）。時刻の前後の規則は足さない。
+

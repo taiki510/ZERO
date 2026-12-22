@@ -145,6 +145,9 @@ internal static class TenantExportTableCatalog
         ["records.preinterview_version"] = Same("records.preinterview_version"),
         ["records.preinterview_measurement"] = Same("records.preinterview_measurement"),
         ["records.preinterview_voiding"] = Same("records.preinterview_voiding"),
+        ["records.record_template"] = Same("records.record_template"), // #547（record-templates.md 9節）
+        ["records.record_template_item"] = Same("records.record_template_item"),
+        ["records.record_template_choice"] = Same("records.record_template_choice"),
 
         ["orders.__ef_migrations_history"] = NotTenantData(Migrations),
         ["orders.master_release"] = NotExported("order_masters"), // 版の参照（orders.master_reference）だけを書く（15.2）

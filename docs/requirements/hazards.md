@@ -1045,6 +1045,30 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験：`LN03_same_day_rows_pointing_to_a_version_without_claim_codes_are_409_lab_claim_code_missing_listing_every_hit_row_and_nothing_is_written_or_sent`・`LN03_a_dose_not_convertible_prescription_and_a_lab_without_claim_code_return_the_prescription_409_first_and_nothing_is_written`・`The_seed_makes_lab_master_2026_12_2_current_and_every_current_lab_test_has_a_claim_code`（DevApp）
 - まだ確かめていないこと：409 のとき「この受付の中途データは送っていない」ことと取れる道（レセコンで全部入れる／医師に当日の指示の取消を頼む）の見せ方は画面 12.16 で決める。本物のマスタの読み込み（M4 の前、OQ-09）で、古い版を指す指示が残る移行の手順は決めていない。
 
+### HZ-172 今日診ていない所見・聞いていない答えが、ひな形から記録に残る（#547）
+
+- 起こりうること：「胸部：ラ音なし」のような決まった文を、診ずに入れて確定する。
+- 害：診察していない所見が診療録に残り、後の診療の判断を誤らせる。
+- 対策（`record-templates.md` 5.4・6.1・14.4）：ひな形に既定の答えを持つ列がない（サーバー）。画面は何も選ばれていない状態で始め、決まった文も1つずつ選んだものだけを入れる（画面のチケット）。
+- 確かめている試験：`RT10_tables_have_no_target_range_formula_or_default_columns_and_unknown_fields_are_400`（列の一覧に既定の列がない）。
+- まだ確かめていないこと：画面の振る舞い（RT-08・RT-09、TV-2）は画面のチケットで足す。決まった文の中身が所見かどうかはソフトには分からず、医師が診ずに選ぶことは止められない。1つの決まった文に複数の所見を書くと、1つの選択で全部入る。
+
+### HZ-173 ひな形に患者の情報が入り、別の患者の記録に出る（#547）
+
+- 起こりうること：実際の記録の文を貼ってひな形を作る。
+- 害：別の患者の情報が記録に混ざる。医療機関のひな形では、ほかの職員にも見える。
+- 対策：記録からひな形を作る口がない。作る画面に注意を出す（画面のチケット）。書き換えれば表から消える。監査とログに名前・中身を出さない。他の職員のひな形は見えない。
+- 確かめている試験：`RT02_own_templates_of_others_are_404_even_for_a_caller_without_the_target_operation`・`RT14_audit_has_the_id_but_neither_name_nor_content`。
+- まだ確かめていないこと：画面の注意。文の中の氏名は見つけられない。
+
+### HZ-174 ソフトがひな形の中身を作る・判定する（#547）
+
+- 起こりうること：目標値との比べ、計算値、勧めが足される。
+- 害：医師が決めていない内容・判定が記録に入る（[R-SaMD] F-30 の該当側）。
+- 対策：列と API の項目がない。知らない項目は 400。ソフト付属のひな形はない（開発用の種の架空のひな形は、開発用の環境だけ）。
+- 確かめている試験：`RT10_tables_have_no_target_range_formula_or_default_columns_and_unknown_fields_are_400`。
+- まだ確かめていないこと：画面が候補や判定を足さないこと（画面のチケット）。
+
 ## 予約と患者集団の継続管理（HZ-201〜299）
 
 実験 E2（`docs/research/e2-population-management-fhir.md` 2.4〜2.6節・5節の6。PR #255 の臨床安全のレビューの推奨1）で見つかった、受診中断の抽出から患者が漏れる危険。#271 で足したときは予約（#306）も継続管理（#273）も作っておらず、試験はなかった。その後に作った対策と試験は行ごとに書き入れた。継続管理の要求は `care.md`（REQ-801〜811。#555）にある。HZ-212〜218 は、#273 の申し送り（Issue #273 のコメントの (a)〜(f)、`docs/specs/care-followup.md` 11.1）から #555 で足した。HZ-219 は PR #565 の臨床安全レビューの推奨1から足した。HZ-220〜222 は #556（画面）の PM の推奨から足した。
@@ -1693,7 +1717,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：医師が決めていない目標・方針で栄養指導が行われる（[R-SaMD] F-30 の該当側に入る）。
 - 対策：中身は医師の入れた3つの自由記述だけ（4.4節、REQ-412 の4）。作成した直後の下書きは3つとも空。知らない項目（目標値など）・欠けた欄は 400 で、補わない。サーバーは長さ（1000文字）と制御文字（改行・CR・タブだけ通す）を確かめて保存するだけで、版には下書きの文字をそのまま写す。目的のない依頼は確定させない（アプリの 400 `nutrition-request-incomplete` と DB の CHECK）。
 - 確かめている試験：依頼受入 `NR2_NR5_physician_writes_purpose_guidance_and_cautions_and_finalizes_and_the_software_fills_nothing_in`・`NR2_text_is_validated_at_the_boundary_length_control_characters_unknown_fields_and_nothing_is_added_by_the_server`／依頼DB `NR1_a_version_with_a_blank_purpose_is_refused_and_a_filled_one_is_accepted`
-- まだ確かめていないこと：画面が候補を出さないこと（画面のチケット #752。設計メモ 14節）。テンプレート（M3-18）を依頼に使うかは、そのチケットで F-30 に照らして決める。
+- まだ確かめていないこと：画面が候補を出さないこと（画面のチケット #752。設計メモ 14節）。記録のひな形（M3-18、#547）の使える場所は医師の SOAP・栄養指導の記録・予診の聞き取りの3つで、依頼には使わない（`record-templates.md` 3.5）。
 
 ### HZ-514 管理栄養士の一覧から、今日の受付のない患者の依頼の中身を、理由なしに・閲覧の記録なしに読む
 
@@ -1756,7 +1780,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：管理栄養士が決めていない内容が確定する（[R-SaMD] F-30 の該当側）。
 - 対策：作成した下書きは4欄が空、時間・形は NULL（4.4）。確定は時間・形が欠ければ 400 `nutrition-record-incomplete`。
 - 確かめている試験：栄養記録 `NG11_S4_a_new_draft_is_empty_with_no_minutes_or_form_and_nothing_of_the_request_is_copied_into_it`・`NG11_unknown_fields_out_of_range_minutes_unknown_forms_and_a_finalize_without_minutes_or_form_are_refused`
-- まだ確かめていないこと：テンプレート（M3-18）は別に決める。
+- まだ確かめていないこと：記録のひな形（M3-18、#547）は、本人が選んで入れた文だけが入る形にした（`record-templates.md` 3.5、HZ-172・HZ-174）。栄養指導の記録の画面がまだないので、呼び出しの画面の確かめはない。
 
 ### HZ-531 書き手の管理栄養士が不在で、依頼を取消せない・別の患者に書いた栄養指導の記録を取消せない
 

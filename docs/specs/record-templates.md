@@ -163,7 +163,7 @@ A を選んだ。`clinical-record.md` の「外れていたら困る前提」2�
 - 職員のひな形は本人しか書けない：`CHECK (owner_staff_id IS NULL OR (owner_staff_id = created_by AND owner_staff_id = updated_by))`。`created_by`・`updated_by` は非NULL なので、NULL で素通りしない。
 - `UNIQUE (tenant_id, id, target)`（項目の外部キーの参照先）。
 - 名前の重なり：部分の一意の索引を2つ。`(tenant_id, target, name) WHERE active AND owner_staff_id IS NULL`、`(tenant_id, owner_staff_id, target, name) WHERE active AND owner_staff_id IS NOT NULL`。
-- `target`・`owner_staff_id` は作った後に変えない（API が受けない。7.3）。
+- `target`・`owner_staff_id` は作った後に変えない（API が受けない。7.4）。
 
 ### 5.3 `records.record_template_item`・`records.record_template_choice`
 
@@ -269,7 +269,7 @@ CHECK (
 
 | API | 中身 |
 | --- | --- |
-| `GET /api/record-templates?target=&includeInactive=` | 医療機関のひな形と自分のひな形。各行：`templateId`・`scope`（`tenant`・`own`）・`name`・`displayOrder`・`active`・`revision`。順は `own` → `tenant`、その中で `displayOrder`・`name`。`includeInactive` は自分のものだけに効く。`target` は必須（なければ 400） |
+| `GET /api/record-templates?target=&includeInactive=` | 医療機関のひな形と自分のひな形。各行：`templateId`・`scope`（`tenant`・`own`）・`target`・`name`・`displayOrder`・`active`・`revision`。順は `own` → `tenant`、その中で `displayOrder`・`name`。`includeInactive` は自分のものだけに効く。`target` は必須（なければ 400） |
 | `GET /api/record-templates/{templateId}` | 上の行と `target`・`items[]`（`section`・`kind`・`body`・`label`・`selection`・`choices[]`・`unit`・`decimalPlaces`）。医療機関のひな形は有効なものだけ |
 | `POST /api/record-templates` | 自分のひな形を作る。`{requestId, target, name, displayOrder, active, items[]}` |
 | `PUT /api/record-templates/{templateId}` | 自分のひな形を置き換える。`{name, displayOrder, active, items[], expectedRevision}` |
@@ -288,9 +288,9 @@ CHECK (
 
 作成：
 
-1. 本文を検証する（400。知らない項目も 400。誤りの文に入力の中身を写さない）。
+1. 職員の口では、`target` が分かった時点でその `target` の操作を確かめる（なければ 403 と拒否の記録。ほかの検証より先）。本文を検証する（400。知らない項目も 400。誤りの文に入力の中身を写さない）。
 2. 同じ職員の同じ `requestId` があれば、持ち主・`target`・中身を比べる。`revision` が1で全部同じなら 200 で同じ ID を返す。違うか、既に置き換えられていれば 409 `request-id-reused`（画面は一覧を読み直す）。
-3. 使っている同じ名前があれば 409 `record-template-name-in-use`。
+3. 使っている同じ名前があれば 409 `record-template-name-in-use`。数の上限（5.3）に達していれば 409 `record-template-limit-reached`。
 4. 書いて、監査を積み、コミットする（201）。
 5. 同時に届いて一意の制約に当たったら、取り消して変更の追跡も捨て（`ChangeTracker.Clear()`）、2から1回だけやり直す。
 
@@ -300,7 +300,7 @@ CHECK (
 2. 本文を検証する。`target`・`scope` が送られたら 400 `record-template-immutable-field`。
 3. `expectedRevision` が違えば 409 `record-template-revision-conflict`（中身は返さない。画面は入力を残して読み直しを促す）。結果の分からない送り直しもここに当たる。読み直せば、自分の変更が入っているかが見える。
 4. 使っている同じ名前があれば 409。
-5. 項目を入れ替え、`revision` を1つ進め、監査を積み、コミットする。
+5. 項目を入れ替え、`revision` を1つ進め、監査を積み、コミットする。同時の改名が名前の一意の索引に当たったら、取り消して 409 `record-template-name-in-use`。
 
 削除の口は作らない。使わないひな形は `active = false` にする。
 
@@ -367,7 +367,7 @@ FHIR への変換はしない。
 | 医療機関の分離 | 使うだけ（今の行単位のセキュリティと共通のフィルタに表を足す） |
 | 認可 | 操作も `PermissionTable` も変えない。「職員のひな形は本人だけ」は新しい条件だが、患者の情報でも記録でもない本人の書きかけの部品についてのもので、破れても患者・記録の扱いは変わらない |
 
-データ移行の仕組み（書き出し）は、今の枠組みに項目の種類を足すだけで、枠組みは変えない。
+データ移行の仕組み（書き出し）は、今の枠組みに項目の種類を足すだけで、枠組みは変えない。監査も、今の仕組みに作成・置き換えの種類を2つ足すだけで、仕組みは変えない（8節）。
 
 **A に上げる条件**（実装・画面の設計で1つでも当たったら、止めて PM に知らせる）：
 
@@ -644,13 +644,13 @@ G・H は、選ぶ段（14.3）でも同じ理由を操作の列の上に出し�
 | RT-04 | 数値の項目に単位・桁がない、文の項目に単位がある、一覧にない単位、記録に `interview`・予診に `subjective`、を DB が拒む（列を1つずつ NULL にした行を含む）。他人が作者・変更者の職員のひな形を DB が拒む | DB |
 | RT-05 | 操作の表：職種 × `target` × 口。看護師は `physician_soap` が 403、管理栄養士は `preinterview_interview` が 403、医師は `nutrition_guidance` が 403、医事職員は全部 403、管理者は職員の口が 403。拒否の記録が残る | API |
 | RT-06 | 同じ `requestId` の送り直しは 200 で1件。中身・`target`・口（管理者と職員）が違えば 409。同時に2つ送っても1件 | API |
-| RT-07 | 古い `expectedRevision` は 409 で中身が変わらない。同時の置き換えは片方だけ通る。名前の重なりは 409。`target` の変更は 400。Cc・Cf・改行つきの名前は 400 | API |
+| RT-07 | 古い `expectedRevision` は 409 で中身が変わらない。同時の置き換えは片方だけ通る。名前の重なりは 409（同時の改名も片方が 409 `record-template-name-in-use`）。`target` の変更は 400。Cc・Cf・改行つきの名前は 400 | API |
 | RT-08 | 文にする関数：3つの種類、複数選択の順、答えなしと選んでいない決まった文は行がない、`7.0` が `7.0` のまま、今の文の後ろに足す、空の欄、改行で終わる欄、上限ちょうど・1文字超え（どの欄も変わらない） | 画面 |
 | RT-09 | 呼び出しただけでは、確定の口も保存の口の新しい項目も呼ばれない。入れた後に送る `PUT /draft` の本文が、手で打ったときと同じ項目だけで、4欄の文が期待どおり | 画面 |
 | RT-10 | 3つの表の列の一覧が 5節と同じ（目標・範囲・式・既定の列がない）。API は知らない項目を 400 にする | DB・API |
 | RT-11 | 答えている間に患者を切り替えると答えが消え、切り替えた先の下書きに入らない。遅れて届いた中身の応答で開かない | 画面 |
 | RT-12 | ひな形で書いて確定した記録が、ひな形を置き換えた後・外した後も同じ | API |
-| RT-13 | 書き出し → 取り込み → 書き出しで同じ。9節の細工（いない職員、権限のない作成者、選択肢1つ、番号の抜け、Cf の入った名前）を拒む。古い版は0件で読む | 書き出し |
+| RT-13 | 書き出し → 取り込み → 書き出しで同じ。9節の細工（いない職員、権限のない作成者、選択肢1つ、番号の抜け、Cf の入った名前、持ち主だけ・最後の変更者だけを別の職員にしたもの、名前の重なり（`value.duplicate` を行の番号つきで）など）を拒む。上限（100件）を超える101件も往復する。古い版は0件で読む | 書き出し |
 | RT-14 | 監査に作成・変更が残り、監査・ログに名前・中身が出ない | API |
 
 画面の見え方と操作の確かめ（TV-1〜8）は 14.12。
