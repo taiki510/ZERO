@@ -4,6 +4,30 @@
 <meta charset="utf-8">
 <title>見本：診察画面の器（#661）・見た目の決まりを当てた版（#662）</title>
 <link rel="stylesheet" href="components.css">
+<style>
+/* O の欄の「引用した値」（#535）。quote.css から、この見本で使う行だけを写した */
+.box.o-box { display: flex; flex-direction: column; padding: 0; }
+.box.o-box .o-text { flex: 1 0 auto; min-height: calc(2 * var(--zero-line-height-body) * 1em); padding: var(--zero-space-1) var(--zero-space-2); white-space: pre-wrap; }
+.field label .qcount { font-weight: var(--zero-font-weight-regular); margin-left: var(--zero-space-2); }
+.quotes { flex: none; border-top: var(--zero-border-width) solid var(--zero-color-border-strong); background: var(--zero-color-surface-muted); font-size: var(--zero-font-size-sub); line-height: var(--zero-line-height-dense); white-space: normal; }
+.quotes .qhead { display: flex; gap: var(--zero-space-2); align-items: baseline; padding: var(--zero-space-half) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); }
+.quotes .qhead b { white-space: nowrap; }
+.quotes .qhead .spacer { flex: 1; }
+.quotes ol { list-style: none; margin: 0; padding: 0; }
+.qrow { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 0 var(--zero-space-2); align-items: baseline; padding: var(--zero-space-half) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); }
+.qrow:last-child { border-bottom: 0; }
+.qrow .qv { white-space: nowrap; }
+.qrow .qv .n { font-weight: var(--zero-font-weight-bold); }
+.qrow .qv .num { font-family: var(--zero-font-mono); font-variant-numeric: tabular-nums; }
+.qrow .src { grid-column: 1 / -1; color: var(--zero-color-text-muted); min-width: 0; }
+.qrow .acts { display: flex; gap: var(--zero-space-1); border-top: 0; padding-top: 0; }
+.qrow .acts button { min-height: var(--zero-control-height-small); font-size: var(--zero-font-size-sub); padding-top: 0; padding-bottom: 0; }
+.qrow .flags { grid-column: 1 / -1; display: flex; gap: var(--zero-space-2); flex-wrap: wrap; align-items: baseline; margin-top: var(--zero-space-half); }
+.qtag { display: inline-block; border: var(--zero-border-width) solid var(--zero-color-border-control); border-radius: var(--zero-radius-control); padding: 0 var(--zero-space-1); background: var(--zero-color-surface); white-space: nowrap; }
+.qtag.other { border-width: var(--zero-border-width-strong); border-color: var(--zero-color-border-strong); font-weight: var(--zero-font-weight-bold); }
+.qrow.sending { border: var(--zero-border-width) dashed var(--zero-color-border-strong); background: var(--zero-color-surface); }
+.qrow.stopped { box-shadow: inset var(--zero-indicator-width) 0 0 var(--zero-color-caution-border); background: var(--zero-color-caution-subtle); }
+</style>
 </head>
 <body>
 <!--
@@ -124,9 +148,10 @@
             </div>
             <div class="soap-fields">
               <div class="field"><label>S（患者の訴え）</label><div class="box is-focus">低血糖の症状なし。間食が増えた（夕方）。</div></div>
-              <div class="field"><label>O（診察・検査で分かったこと）</label><div class="box"><span class="quote">血圧 138/82 mmHg（本日 予診）</span>
-<span class="quote">体重 58.4 kg（本日 予診）</span>
-</div></div>
+              <div class="field"><label>O（診察・検査で分かったこと）<span class="qcount">引用 2件</span></label><div class="box o-box"><div class="o-text"></div><div class="quotes" role="group" aria-label="O欄に引用した値（2件）"><div class="qhead"><b>引用した値</b></div><ol>
+<li class="qrow"><span class="qv"><span class="n">血圧</span> <span class="num">138/82</span> mmHg</span><span class="acts"><button>外す</button></span><span class="src"><span class="qtag">この受付の予診</span> 10:03 測定　記録 架空 看子</span></li>
+<li class="qrow"><span class="qv"><span class="n">体重</span> <span class="num">58.4</span> kg</span><span class="acts"><button>外す</button></span><span class="src"><span class="qtag">この受付の予診</span> 10:03 測定　記録 架空 看子</span></li>
+</ol></div></div></div>
               <div class="field"><label>A（評価）</label><div class="box"></div></div>
               <div class="field"><label>P（計画）</label><div class="box"></div></div>
             </div>

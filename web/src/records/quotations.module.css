@@ -168,11 +168,18 @@
   overflow: hidden;
 }
 
+/* 欄の見出しと件数・状態の札は1行に並べ、入りきらない札だけを折り返す（1366 の幅で、枠の見える高さを保つ） */
+.objectiveHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--zero-space-2);
+}
+
 .headCount {
   display: inline-flex;
   flex-wrap: wrap;
   gap: var(--zero-space-half) var(--zero-space-2);
-  margin-left: var(--zero-space-2);
   line-height: var(--zero-line-height-dense);
 }
 

@@ -243,6 +243,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `records.clinical_record` | 書き出す | |
 | `records.record_draft` | 書き出す | 確定した後の下書きの行も書き出す（`finalized_version_id` で確定した版を指す） |
 | `records.record_version` | 書き出す | |
+| `records.record_draft_quotation`・`records.record_version_quotation` | 書き出す（形の版26。#535） | O欄への引用（外した引用も）。26節 |
 | `audit.audit_entry`、`audit.chain_checkpoint` | 書き出す（記録庫） | `audit.audit_entry`・`audit.chain_checkpoint`。取り込み先の表には入れない（4.1節） |
 | `patients.background_entry`、`patients.allergy_entry_version`、`patients.medical_history_entry_version`、`patients.outside_medication_entry_version`、`patients.background_section_event` | v1 の範囲外 | アレルギー・既往歴・他院の処方薬の件・版・区分の台帳（#89、`docs/specs/patient-background.md` 4節）。M2 の区切りで範囲に足す（9節） |
 | `patients.insurance`、`patients.insurance_version`、`patients.insurance_verification`、`patients.insurance_review_acknowledgement` | 書き出す（形の版13。#612） | 保険の記録（#90、`docs/specs/insurance.md` 4節・8節）。全部の列を書き出す。今の版は作り直さない（版の表だけが正本で、今の版は照会で決まる）。項目の種類と取り込みの確かめは 19節。#90 の最初の PR では範囲の外（`excluded` の `patient_insurance`）に置き、#612 で範囲に足した |
@@ -290,6 +291,8 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
   records/clinical_record.ndjson
   records/record_draft.ndjson
   records/record_version.ndjson
+  records/record_draft_quotation.ndjson
+  records/record_version_quotation.ndjson
   audit/audit_entry.ndjson
   audit/chain_checkpoint.ndjson
 ```
@@ -403,6 +406,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版23（#911。`prescription-slips.md` 13節）：処方の行（`orders/prescription_line.ndjson`）に投与総量の `totalAmount`（量と同じ小数点以下4桁の10進の文字列）・`totalUnit`・`totalUnitDecimals` を足した（投与総量のない行は3つとも null）。読める版は `[1, …, 23]`。版22以下の書き出しは投与総量なしとして取り込む（その時代の注射の確定版も、投与総量のない古い処方としてそのまま入る。確定版の `complete` の照合は、投与総量だけが欠けて揃わない中身に限って緩める）。版22以下を名乗りながらこれらの項目を持つ書き出しは、知らない項目として拒む。取り込みは API と同じ確かめをかける：数と単位は揃っているか、すべてないか（`orders.line_total_incomplete`）、単位は行の版のその薬の投与総量の単位で桁もマスタのとおり（`orders.line_total_unit_not_allowed`）、値は桁に収まる正の数（`orders.line_total_decimals`）。マスタの表 `orders.drug_total_unit` は書き出さず、取り込み先でマスタの目録から読み込む。
 - 版24（#546。実装の時点の main の版23（#911）の次。はじめ版22で作ったが、#538 が版22、#911 が版23を先に使ったので、その次）：問診の11の項目の種類（`reception/questionnaire*.ndjson`）と、問診票の画像のバイト列の種類 `reception.questionnaire_image_content`（`reception/questionnaire_image_content/<画像ID>`。1枚1ファイル。5.2 のバイト列の行）を足した。読める版は `[1, …, 24]`。版23以下の書き出しには問診のファイルがなく0件として読む。版23以下を名乗りながら問診のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 24節。
 - 版25（#543。はじめ版23で作ったが、#911 が版23、#546 が版24を先に使ったので、その次）：会計連携の送った検査・栄養指導の明細（`billing_link/submission_lab_item.ndjson`・`submission_nutrition_item.ndjson`）、送信の `labItemCount`・`nutritionItemCount`、「直した」の記録の `labOrderVersions`・`nutritionRecordVersions`。読める版は `[1, …, 25]`。版24以下の書き出しは、明細を0件、件数・写しを NULL として読む。版24以下を名乗りながらこれらを持つ書き出しは拒む。中身と取り込みの確かめは 25節。
+- 版26（#535。実装の時点の main の版25（#543）の次）：O欄への引用の2つの項目の種類（`records/record_draft_quotation.ndjson`・`record_version_quotation.ndjson`）を足した。読める版は `[1, …, 26]`。版25以下の書き出しには引用のファイルがなく、0件として読む（引用はこの版と同時に作ったので、知らせは出さない）。版25以下を名乗りながら引用のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 26節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -2227,3 +2231,28 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 **古い版**：版24以下の書き出しには明細のファイルも件数・写しの項目もなく、明細を0件、件数・写しを NULL（#543 より前の行）として読む。版24以下を名乗りながら新しいファイル・項目を持つ書き出しは拒む。
 
 **試験**：往復と細工の18通り（`Issue543ExportTests`。テスト担当が書いた）、往復の目録と項目（`BillingLinkExportCatalog`）、版を下げる補助 `Issue345FormatVersionTests.MakeVersion24`。会計連携の全部の表に行がある場面での往復（`Issue433BillingLinkExportTests` の往復の試験。場面の受理した受付に当日の検査の指示と栄養指導の記録を置き、2つの明細と「直した」の写しの行を持たせる。版を下げる試験の場面には置かない）。
+
+## 26. O欄への引用を範囲に足す（#535。`record-quotations.md` 9節）
+
+形の版26。範囲に足したもの：`records/record_draft_quotation.ndjson`（並べ方 `recordId`・`versionNumber`・`attemptNumber`・`position`）、`records/record_version_quotation.ndjson`（並べ方 `versionId`・`position`）。どちらも表の全部の列を書き、ID を保つ。外した引用（`removedRevision` がある行）・破棄した試みの引用も書き出す。
+
+取り込みの順：下書き（確定の印なし）→ 下書きの引用 → 破棄 → 版の引用 → 版 → 下書きの確定の印。確定・破棄した下書きに引用を足せない守りと、既にある版に引用を足せない守り（`record-quotations.md` 5.1 のトリガー）を外さずに、正しい書き出しを入れるため。
+
+取り込みで確かめること（1つでも反すれば、何も書かずに全体を拒む）：
+
+| 番号 | 確かめること | 確かめるモジュール | 規則の符号 |
+| --- | --- | --- | --- |
+| Q1 | 引用の患者が記録の患者 | Records | `reference.patient_mismatch` |
+| Q2 | 予診の引用の測定値・版が実在し、測定値の患者が引用の患者 | Records | `reference.missing`・`reference.patient_mismatch` |
+| Q3 | 予診の引用の写し（値・単位・測った日時・記録した職員・項目がこれまでに持った名前のどれか）が出所と同じ | Records | `records.quotation_snapshot_mismatch` |
+| Q4 | 引用した職員が下書きの書き手、足した・外した `revision` が下書きの範囲の中 | Records | `records.quotation_quoted_by_not_author`・`records.quotation_revision_out_of_range` |
+| Q5 | 版の引用の組が、その版を確定した下書きの外していない引用の組と同じ | Records | `records.quotation_version_mismatch` |
+| Q6 | 外していない引用が下書きの試みごとに100件以下で、同じ出所が2回ない | Records | `records.quotation_too_many`・`value.duplicate` |
+| Q7 | 書き直しの記録の引用の出所が、写す元の記録の引用の出所と重ならない | Records | `records.quotation_copied_by_rewrite` |
+| QL1 | 検査結果の引用の値の行が実在し、報告と版の番号が合う | Orders | `reference.missing`・`orders.quotation_source_mismatch` |
+| QL2 | 結び付けが実在し（取り消した結び付けでもよい）、報告が同じで、患者が引用の患者 | Orders | `orders.quotation_link_mismatch` |
+| QL4 | 検査結果の引用の写し（項目の名前・値・単位・採取日）が出所と同じ | Orders | `orders.quotation_snapshot_mismatch` |
+
+- Orders は Records の表を読まず、公開の口 `IPortableRecordQuotationCheck.GetLabQuotationsAsync()` で取り込んだ引用の検査結果の側を受け取る。Orders の拒否には行の番号を出さない（口が行の番号を渡さないため）。
+- 「引用の時刻にその値が今の値だったか」は確かめない。別々のトランザクションの `now()` の前後は、正しく作られた書き出しでも逆になる（`record-quotations.md` 9.3）。その代わり、出所を同じ患者の古い版の値に付け替えて写しもそろえた細工は入る。読むときの状態が「訂正されました」になる。
+- 確かめている試験：`tests/Zero.Api.Tests/TenantExport/Issue535*` の `QT13_*`。

@@ -233,6 +233,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
   - 画面の側の患者ID・版の行のID・印のIDが素の `string` で、引数の取り違えを型で止められない（#224 の推奨5、#88 の受入条件。サーバーが 404 で止める）。
   - 問診（#546）：遅れて届いた問診・画像・書き込みの応答を捨てること（`questionnaire-intake.md` 7.3・17.10、V-QI-05）は、画面の PR で作る。関わる危険事象：HZ-601（PR #933 はバックエンドだけ）。
   - 患者に結び付く画面の中にも対象の患者の氏名とIDを出す（UI-3-7）：処方の面（#421）では、同じタブで P1 の処方の面（下書き・写す元の候補・アレルギー「あり」）から P1' に切り替えて、P1' の画面に P1 の処方・候補・アレルギーが出ないことを、通し（処方）「HZ-006・HZ-007・UI-3-7：同じタブで P1 の処方の面…」で確かめた。写す元の候補の見出しに開いている患者を書くことは、処方画面 `PU4_写す元の候補の見出しに開いている患者を書き…` で確かめた。記録の画面での同じ確かめはまだない。
+- O欄への引用（#535、`record-quotations.md` 6.0〜6.2・14.4）：引用の向きの取り違え（別の患者の予診・検査結果の値を、開いている患者の記録に引用する）は HZ-172 に書く。画面は、候補の応答の患者を開いている患者と照らし、患者を切り替えた後に届いた候補・保存の応答を捨て、「保存していない引用」を切り替えた先へ送らない。確かめている試験：`tests/Zero.Api.Tests/Records/Issue535*` の QT-03・QT-04、通し `web/e2e/record-quotations.e2e.ts` の「QS-1・QS-3・HZ-006」「QS-2・QS-5・HZ-006」「QU-3・HZ-006」「QS-2・HZ-006（引用の保存の応答が遅れる場合）」、画面 `web/src/records/quotationsExam.test.tsx` の「QS-1：候補の応答の患者が開いている患者と違えば…」「QS-2：画面が消えた後（患者の切り替えの後）に届いた断りでは、送り直さない」。
 
 ### HZ-007 遅れて届いた応答で、開いている患者が知らせなしに別の患者に入れ替わる
 
@@ -386,6 +387,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - まだ確かめていないこと：DB の所有者・管理者による変更の検出は要約値（REQ-320 の4、T-25）で、M2.5 では作らない。書き出し・取り込み（#274）の経路で確定した記録が書き換わる危険は HZ-304 に書いた。
 - 対策（#422、訂正・取消。`docs/specs/record-corrections.md` 5・6節、ADR-0037）：訂正は新しい版の行で、古い版は書き換えない（REQ-321 の1・2）。版は一つ前の版だけを置き換えられる（版の番号まで含めた複合の外部キー）。訂正の理由は空・空白だけ（全角の空白を含む）では確定できない（アプリ 400 `correction-reason-required` と DB の CHECK。今までの CHECK が全角の空白を通していたのも直した）。取消は追記だけの表 `records.record_voiding` で、版の中身を変えない。取消の後に版・下書きを足すこと、最新でない版の取消、訂正の途中の取消、破棄・確定した下書きの書き換え、確定した下書きの破棄は、所有者のトリガー（SQLSTATE `ZR002`、記録ごとの勧告ロック）が拒む。下書き・版・取消の書き手は記録の書き手に複合の外部キーで縛る。
 - 確かめている試験（#422）：訂正受入 `HZ103_REQ321_1_2_4_a_correction_makes_version_2_the_old_version_row_is_unchanged_and_who_when_why_are_kept`・`HZ103_REQ321_3_a_correction_with_an_empty_or_blank_reason_is_400_and_no_version_is_added`・`HZ103_REQ321_5_another_physician_cannot_start_a_correction_and_nothing_is_written_but_the_denial`・`HZ103_REQ326_a_correction_based_on_a_version_that_is_no_longer_latest_is_409_version_not_latest`／訂正DB `HZ103_REQ321_3_a_correction_version_with_a_blank_or_too_long_reason_is_refused_by_the_check`・`HZ103_REQ321_2_a_version_can_supersede_only_the_previous_version_of_the_same_record`・`HZ103_HZ108_after_a_voiding_no_version_or_draft_can_be_added_to_the_record`・`HZ103_HZ105_a_discarded_draft_cannot_be_updated_a_finalized_draft_cannot_be_rewritten_or_discarded`・`HZ103_concurrent_voiding_then_version_insert_the_version_waits_and_is_refused`・`HZ103_REQ320_3_the_new_tables_allow_only_select_and_insert_to_the_app_and_have_forced_row_security`／順番 `HZ101_HZ103_HZ105_HZ108_invariants_hold_for_a_random_order_of_corrections_voids_discards_and_rewrites`（種 422・4220・42200）／書き出し `HZ103_an_export_with_a_version_added_after_the_voiding_is_refused_by_the_trigger`
+- 版の引用（#535、`record-quotations.md` 5.1）：確定した版の引用の行は、所有者でも書き換え・削除・TRUNCATE できず、既にある版に後から引用を足せない（トリガー `record_version_quotation_append_only`・`record_version_quotation_seal`）。確定・破棄した下書きの引用も足せず、外せない（`record_draft_quotation_guard`。9.1 の (a) を選んだので、取り込みのためにこの守りを外していない）。確かめている試験：`tests/Zero.Api.Tests/Records/Issue535*` の `QT05_HZ103_*`（6本）、`QT08_QT16_HZ103_a_finalized_quote_keeps_its_copy_and_every_reading_shows_the_state_of_the_source`、順番の試験 `QT15_HZ103_HZ133_HZ528_the_quotes_stay_with_their_patient_and_finalized_quotes_never_change_in_any_order`。
 
 ### HZ-104 二度押しや結果の分からない確定で、版が2つできる・違う内容が確定する
 
@@ -472,6 +474,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
   - 受付の後に、別の患者だったと分かったときの付け替えの手順はない（受付を取り消して作り直すだけ）。
   - 書き出し・取り込み（#274）の経路で受付・記録が別の患者に結び付く危険は HZ-301 に書いた。
   - 別の患者に書いた記録に追記が付いているとき（#548）は、追記の書き手が先に追記を取消（下書きなら破棄）してからでないと、元の記録を取消せない（HZ-150。追記API `HZ108_an_original_with_a_live_addendum_cannot_be_voided_until_the_addendum_is_voided_or_discarded`）。追記の書き手が不在だと取消が止まる。
+- 書き直しと引用（#535）：取消した記録を正しい患者へ書き直すとき、4欄の文だけを写し、引用は写さない（HZ-174）。
 
 ### HZ-109 受付の状態を誤って進め・取り消し、待っている患者が見落とされる
 
@@ -721,7 +724,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 害：取り消した値で判断する。
 - 対策：`preinterview.md` 6.8・6.9。読みは今の版だけ、取消した予診は `includeVoided` のときだけ。引用の読み（`ListQuotableAsync`）は取り消していない予診の今の版だけ。
 - 確かめている試験：`PI09_only_author_corrects_with_reason_new_version_keeps_old_and_void_rules`・`PI13_timeline_shows_preinterview_with_profession_author_values_and_hides_voided_by_default`、引用の読みは `HZ133_quotable_measurements_are_only_current_versions_of_live_preinterviews_of_that_patient`（訂正で置き換えた版・取消した予診・別の患者の値が出ないことを値まで見る）。
-- まだ確かめていないこと：予診を引用して確定した医師の記録が、その後の訂正・取消で古い値のまま残る（M3-06、#535 に申し送り）。訂正・取消の画面はまだない（API だけ）。
+- まだ確かめていないこと：予診を引用した医師の記録（#535、`record-quotations.md`）は、確定の前に訂正・取消されれば確定が 409 で止まり（6.3、`QT07_*`）、確定の後なら記録を読むすべての場所に印が出る（6.5、`QT08_*`）。引用した書き手に、確定の後の訂正・取消を**知らせる仕組みはない**（同15節の1。本番前の後続チケット。HZ-176）。訂正・取消の画面はまだない（API だけ）。
 
 ### HZ-134 受付の状態に「予診済み」を足して、状態で分ける処理が漏れる
 
@@ -1044,6 +1047,56 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 対策：409 `lab-claim-code-missing` で、当たった行をすべて返して何も書かない。別の版の値で請求用コードを補わない（12.4。HZ-116 と同じ考え）。開発の種まきは、請求用コードを持つ 2026.12.2 を今の版にする（PR #939。新しい指示は 2026.12.2 を指す）。
 - 確かめている試験：`LN03_same_day_rows_pointing_to_a_version_without_claim_codes_are_409_lab_claim_code_missing_listing_every_hit_row_and_nothing_is_written_or_sent`・`LN03_a_dose_not_convertible_prescription_and_a_lab_without_claim_code_return_the_prescription_409_first_and_nothing_is_written`・`The_seed_makes_lab_master_2026_12_2_current_and_every_current_lab_test_has_a_claim_code`（DevApp）
 - まだ確かめていないこと：409 のとき「この受付の中途データは送っていない」ことと取れる道（レセコンで全部入れる／医師に当日の指示の取消を頼む）の見せ方は画面 12.16 で決める。本物のマスタの読み込み（M4 の前、OQ-09）で、古い版を指す指示が残る移行の手順は決めていない。
+### HZ-172 別の患者の予診の値・検査結果を O欄に引用する（#535）
+
+- 起こりうること：同じ読みの患者 P1 と P1' を続けて（または2つのタブで）開いた医師が、P1 の記録に P1' の血圧や HbA1c を引用する。候補に別の患者の値が混ざる、患者を切り替えた後に前の患者の候補・保存の応答が届く、古い画面や細工した要求が別の患者の値の ID を送る、のどれでも起きうる。
+- 害：別の人の値を根拠に診断・処方する。確定した記録と、後の紹介状・療養計画書にも誤った値が残る。
+- 対策（`record-quotations.md` 5.1・6.0〜6.3・14.4）：候補は要求の患者でなく**記録の行の患者**で引く。保存と確定の両方で、出所が記録の患者の値かをサーバーが照らし、違えば 409 で何も書かず、拒否の記録 `record.quotation_denied` を残す。予診の引用は、引用の患者・記録の患者・測定値の患者が同じことを DB の複合の外部キーが守る。画面は 14.4 の QS-1〜QS-5。
+- 確かめている試験：`tests/Zero.Api.Tests/Records/Issue535*` の `QT03_*`・`QT04_*`・`QT05_HZ133_*`・`QT15_*`、通し `web/e2e/record-quotations.e2e.ts`（HZ-006 の行）。
+- まだ確かめていないこと：検査結果の引用には DB の外部キーがない（Orders の別のスキーマ）。アプリの照らしを通らない書き込みは DB では止まらず、読むときの状態（`unknown`）と取り込みの確かめ（QL1・QL2）で見えるだけである。
+
+### HZ-173 引用した値の文字が書き換えられ、出所の印が別の値を裏付ける（#535）
+
+- 起こりうること：引用した値が文の一部だと、医師が数字を打ち直しても「予診 看護師A」の印が残る。または、画面や細工した要求が、出所と違う値を送る。
+- 害：元の記録と違う値が、確かめた値として読まれ、根拠にされる。
+- 対策（`record-quotations.md` 3.1・5.1・6.2）：値は文に写さず、引用の行（出所の参照と写し）として持つ。写しはサーバーが出所から作り、値を含む要求は 400。画面の引用の行は入力欄でなく、外す・引用し直すだけができる。DB は外した印のほかの書き換えを拒む。
+- 確かめている試験：`QT02_a_value_or_any_other_unknown_field_sent_by_the_client_is_a_400_and_nothing_is_written`、`QT02_HZ529_*`、`QT05_HZ103_only_removed_revision_can_be_set_once_and_nothing_else_even_by_the_owner`、通し「QT-14（K-04 の流れ…）」（O欄の文が変わらない）。
+- まだ確かめていないこと：医師が、引用の横の文に違う値を手で書くことは止めない（文は自由な記述）。
+
+### HZ-174 取消した記録の書き直しで、別の患者の引用が運ばれる（#535）
+
+- 起こりうること：P1' の受付に誤って書いた P1 の診察の記録を取消し、P1 へ書き直す。写す元の引用は P1' の予診・検査結果の値なので、4欄と一緒に写すと P1 の記録に P1' の値が入る。
+- 害：HZ-172 と同じ。取り違えを直す操作の中で新しい取り違えが起き、気づきにくい。
+- 対策：書き直しは4欄の文だけを写し、引用を写さない（`record-quotations.md` 6.4）。書き直しの前に「引用は写しません」と画面に出す。取り込みでも、写す元と同じ出所を持つ書き直しの記録を拒む（9.2 の (Q7)）。
+- 確かめている試験：`QT09_HZ108_CASE01_S1_rewriting_the_voided_record_of_P2_for_P1_copies_the_four_fields_but_none_of_P2s_quotes`、`QT13_HZ108_qx_g_quotes_of_the_voided_record_copied_into_the_rewritten_record_are_refused`。
+- まだ確かめていないこと：写した文の中に医師が手で書いた P1' の値が残ることは、機械では見つからない（書き直しの確かめで医師が読む。既存の HZ-108 と同じ）。
+
+### HZ-175 前の受付の予診・前に採った検査結果の引用を、本日の所見として読む・書く（#535）
+
+- 起こりうること：前回の血圧や1か月前の HbA1c を引用した記録を、後日ほかの医師が「この日の値」と読む。開いている受付が違う画面で「この受付の予診」という札を見て、今日の値と読む。
+- 害：古い値で治療を変える・変えない。
+- 対策（`record-quotations.md` 7.3・14.2）：本日の受付でない値は、太い枠の札の中に日付を入れる（「前の受付の予診 2026/11/14」「検査結果 採取 2026/11/14」）。日付のない「この受付の予診」は、引用した受付の下書きと確定の窓だけに出す。「本日」「前回」を引用の行に使わない。
+- 確かめている試験：通し「14.2（下書きの O の欄と確定の窓…）」、画面「日付のない「この受付の予診」は下書きと確定の窓だけ…」、API の `QT01_REQ303_4_a_candidate_carries_the_source_the_value_as_recorded_and_whether_it_is_from_this_encounter_and_already_quoted`。
+- まだ確かめていないこと：札の日付を実際の医師が見落とさないかは確かめられない（研究開発の段階）。
+
+### HZ-176 確定の後に出所が訂正・取消され、記録に古い値が残ったまま気づかれない（#535）
+
+- 起こりうること：引用して確定した後で、看護師が予診を訂正する、検査会社の訂正が入る、検査結果の結び付けが取り違えとして取り消される。確定した記録は書き換えないので、引用は古い値・別の患者の値のまま残る。
+- 害：後の診療が、誤りと分かっている値を根拠にする。
+- 対策（`record-quotations.md` 6.3・6.5・14.7）：下書きなら確定が止まる。確定した後は、記録を読むすべての場所（下書き・確定した記録・版・前回まで・過去の記録）に、訂正・取消・結び付けの取消を別の言葉の印で出す。状態を確かめられないときは「確かめられません」と出し、今の値と読ませない。
+- 確かめている試験：`QT07_*`・`QT08_*`、通し「QU-4」「QU-5」「QU-5・HZ-528」。
+- まだ確かめていないこと：
+  - **引用した書き手への知らせはない**（15節の1。実在の患者に使う前には要る。本番前の後続チケット）。記録を開かない限り気づけない。
+  - 確定の照らしからコミットまでの間に訂正が入ると、古い値のまま確定しうる（ロックを取らない。3.3）。その場合も、読むときの印はすぐに出る。
+  - 追記の引用の状態は、サーバーは返すが、画面にまだ出していない（追記への引用の操作も画面にない。14.13 の2）。
+
+### HZ-177 FHIR に変換した記録で、取り消された値の引用が状態なしに外へ渡る（#535）
+
+- 起こりうること：FHIR の版の変換（`fhir-interchange.md` 5.3）は、引用を O の文の後の1行の文で出し、出所の今の状態を出さない。結び付けを取り消した（別の患者のものと分かった）検査結果の引用も、印なしで渡る。
+- 害：受け手が、取り消された値・別の患者の値をその患者の値として読む（HZ-311 の型）。
+- 対策：今は、FHIR の書き出しは往復の確かめの範囲で、実在の受け手に渡る経路がない（`record-quotations.md` 15節の6）。
+- 確かめている試験：なし（対策を作っていない）。
+- まだ確かめていないこと：**本番前に**、状態を添えるか、取り消された引用をどう扱うかを決める（同17節の9）。
 
 ## 予約と患者集団の継続管理（HZ-201〜299）
 
@@ -1413,6 +1466,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
   - （検査）セット・検査会社の名前と、指示の取消・結び付け・その取消の理由は、API と同じく制御文字だけを拒み、向きを変える文字（Cf）は拒まない（取り込みを入口より厳しくしない。API の側で拒むかは #753）。
   - （栄養指導の依頼）依頼と子の行・受付をそろえて、同じ患者の取り消していない別の受付に付け替えた細工は、今のどの規則も通る（処方の受付の付け替えと同じ。守れるのは署名）。受け付けと取消の時刻の前後は確かめない（どちらも受付の行のロックで並ぶが、記録の時刻はトランザクションの開始の時刻で、正しい操作でも前後が逆に記録されうる）。
   - 会計連携の明細が、同じ患者の別の受付の処方の版を指す細工、`lineNo` はそのままで `drugCode` だけ変えた細工は、`billing_link.drug_item_prescription_mismatch` で拒む実装だが、受付だけ・薬のコードだけを変えた細工の試験はまだない（今の (o11) は患者と受付が両方変わる。#447 の臨床安全のレビューの推奨1。qa が実装の PR で足す）。
+- 記録への引用（#535）の取り込みは HZ-315。
 
 ### HZ-309 取り込み先のマスタの中身が元と違い、または確定した処方の値を書き換えたまま入り、確定した処方の読み方が変わる
 
@@ -1497,6 +1551,15 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
   - 件・版・確かめの患者をそろって同じ医療機関の別の実在する患者に書き換えた細工は、参照の組が正しいので取り込みでは見つからない（HZ-301 と同じ署名の限界。`tenant-export.md` 12節の4）。
   - 確かめ・対応づけの時点で件が取り消されていなかったこと、組の中身の版が対応づけた時点の今の版だったことは確かめない（記録した日時の前後で決まり、DB の時計の精度に頼るため。`tenant-export.md` 19.3）。古くなった対応は読むときに `stale` になる。
   - 版12以下の書き出しからの取り込みでは保険が欠けたままで、知らせを見て保険を記録し直すのは運用の手順（M4 の手順書）に頼る。
+### HZ-315 取り込みで、引用が別の患者の値・細工した写しに結び付く。または、正しい書き出しが時刻の照らしで拒まれる（#535）
+
+- 起こりうること：
+  - 書き出しの不具合や細工で、引用の行が別の患者の測定値・検査結果を指す、写しの値が出所と違う、確定した版の引用が下書きと違う、書き直しの記録に写す元の引用が入る。
+  - 逆に、引用と予診の訂正・検査結果の取り込みが重なって作られた**正しい**書き出しを、取り込みが「引用の時刻に今の値でなかった」と判断して拒み、その医療機関の復元・引っ越しができない。
+- 害：前者は HZ-172・HZ-173 と同じ。後者は、復元の手段がなくなり、診療録そのものを失う。
+- 対策（`record-quotations.md` 9.2・9.3、`tenant-export.md` 26節）：引用の患者・出所・写し・版の組・書き直しを取り込みで照らし、1つでも反すれば何も書かずに全体を拒む。別々のトランザクションの `now()` どうしの前後は、拒否の条件にしない。
+- 確かめている試験：`tests/Zero.Api.Tests/TenantExport/Issue535*` の `QT13_HZ308_a_tampered_draft_quote_is_refused_by_its_rule_and_nothing_is_written`、`QT13_HZ103_version_quotes_that_differ_from_the_finalized_draft_are_refused`、`QT13_HZ108_qx_g_*`、`QT13_overlap_*`（4本）、`QT13_HZ308_HZ529_*`。
+- まだ確かめていないこと：引用の出所を、**同じ患者の**古い版の値に変えて写しもそろえた細工は入る（`QT13_the_guarantee_stops_there_*`。読むときに「訂正されました」の印が出る）。
 
 ## 患者の安全情報：アレルギー・既往・他院の処方薬（HZ-401〜499）
 
@@ -1853,7 +1916,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験：結果結付 `LR8_unlinking_returns_the_report_to_the_unmatched_list_and_the_order_to_Ordered_and_relinking_to_another_patient_gets_a_new_link_number_…`／結果実装 `LR10_a_next_visit_order_is_counted_on_the_next_visit_before_its_result_and_not_after_and_comes_back_when_the_link_is_undone`
 - 確かめている試験（確認。#534、PR #874）：一覧受入 `LV9_unlinking_a_reviewed_report_removes_it_from_the_previous_patient_and_notifies_each_reviewer_until_acked_and_others_cannot_ack`・`LV9_relinking_to_another_patient_starts_unreviewed_for_the_new_reviewer_and_the_previous_review_does_not_count`／確認受入 `LV8_reviewing_after_an_unlink_is_409_not_linked_and_with_the_old_link_no_after_relinking_is_409_link_conflict_and_nothing_is_written`／確認DB `LV8_db_rejects_a_review_whose_patient_or_report_differs_from_its_link_and_an_item_that_points_at_another_reports_value`・`LV8_db_rejects_a_review_on_an_unlinked_link_and_the_app_cannot_update_or_delete_reviews_items_or_acks`／確認順番 `LV16_reviewed_means_every_current_value_was_seen_on_the_live_link_and_unlinked_reports_never_show_in_any_order`／確認追加 `LV16_every_review_row_has_an_item_count_equal_to_its_item_rows_after_reviews_corrections_and_re_reviews`／表示訂正 `LV13_the_record_history_lists_live_linked_reports_for_physician_nurse_and_dietitian_but_not_for_the_clerk_and_never_unlinked_ones`／日数設定 `LV9_reading_the_pending_list_with_an_unlink_notice_adds_exactly_one_patient_viewed_for_the_previous_patient`。画面：結果画面「確認の間に結び付けが別の患者に移ったら、断られた知らせを報告の外に出し、報告を外して「もうこの患者の結果ではありません」を足す（13.5）」「取消だけ（409 lab-report-not-linked）で表の報告が残らないときも同じ知らせを出す」（PR #874 の臨床安全の必須 M3）。わざと壊す確かめ（PR #874 の本文）：確認の状態の照会で生きている結び付けの条件を外すと `LV9_relinking_…` が落ちた。確認の項目の複合の外部キーを外す変異は流していない（移行の書き換えになるため。`LV8_db_rejects_…` が外部キーの違反を直接照らす）。
 - まだ確かめていないこと：
-  - 記録への引用（M3-06）はまだない。引用した記録の書き手に知らせるかは、そのチケットで確かめる。
+  - 記録への引用（M3-06、#535）：引用した検査結果の結び付けが取り消されると、下書きの確定は 409 で止まり、確定した記録を読むすべての場所に「この患者の結果として取り消された（別の患者の結果だった可能性がある）」と、予診の取消と違う言葉の囲みが出る（`record-quotations.md` 6.3・6.5・14.7。`QT07_*`・`QT08_*`・`QT15_*`、通し「QU-5・HZ-528」の2本）。引用した記録の**書き手への知らせはまだない**（同15節の1。本番前の後続チケット。HZ-176）。検査結果の引用の DB の外部キーはなく（別のスキーマ）、アプリの照らしと取り込みの確かめだけで守る。
   - 取消の知らせを画面で既読にする操作（13.7 の［確かめたと記録する］と確かめの窓）は PR #916 で作った。確かめている試験は HZ-546。
   - 取り消した前の患者を、今の患者の LX・LR を開くたびに 7.2 が開く（PR #874 の臨床安全の推奨 R6）。管理栄養士（取り込みの閲覧 `lab_result.import.view` を持たない職員）の読みは、PR #916 で 7.2 の結び付けを生きている結び付けだけに絞り、前の患者の ID・取消の理由・その結び付けでの確認を返さず、前の患者の閲覧の記録も残さないようにした（PR #874 のセキュリティの推奨 R5）。確かめている試験：`tests/Zero.Api.Tests/Orders/Issue534ItemOrderTests.cs` の `R5_a_reader_without_import_view_sees_only_the_live_link_and_not_the_previous_patient_of_an_unlinked_one`（P1 で確認して取り消し、P2 に結び付け直した報告を管理栄養士が読むと、生の本文に P1 の ID と取消の理由がなく、結び付けは P2 の1件だけ、P1 の閲覧の記録が増えず P2 はちょうど1件増える。看護師・医師は今までどおり結び付けの1・2の両方を読む）。照合を受け持つ医師・看護師の読みでは、今も前の患者の閲覧の記録がこの職員の名で残る。開く理由を求める設定では、LR は患者を開いたときに選んだ理由を 7.1・7.2 に付ける（PR #916 のコードレビューの必須 M1）が、7.2 はその理由を前の患者の閲覧の記録にも使う。LX（今日の受付の診察画面から開く）は理由を付けないので、前の患者に今日の受付がないと、7.2 が前の患者の閲覧で 403 になり、今の患者の報告を読めない・確認できないことがある（PR #874 の推奨 R6 のまま）。直す時期は関連する次の変更（architect に確かめる）。管理栄養士の 7.2 には、報告の `subject`（ファイルに書かれた氏名・患者番号など）が今も返る（PR #916 のコードレビューの推奨 R2。返さないか、返す理由を設計 7節に書くかを関連する次の変更で決める）。
   - 取消の知らせ（6.7）は、確認した医師と、その結び付けに対応を指示した医師に出る（#536、`lab-result-followups.md` 6.7）。対応の指示があった結果は、担当の職種（看護師・医事職員など）の対応の一覧の `unlinkNotices` にも、確かめるまで出る（`contactedPatient` が真なら目立たせる）。確かめている試験：`LF7_*`（API）。担当の職種の一覧の画面（LF1）は #950 で作る（HZ-574）。対応の指示を介さずに、取り消す前の患者の結果を読んで説明・指導した看護師・管理栄養士には、今も何も届かない（PR #916 の臨床安全のレビューの「既存の問題」。記録への引用 M3-06・栄養指導の記録で、引用・説明した人への知らせを決めるときに扱う）。
@@ -1871,6 +1934,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
   - 画面で表と確かめの窓に `7.40` がそのまま出ることを名指しで確かめる試験はない（画面の試験の架空の応答は `7.40` を使い、LS-3 の試験は窓に `7.40` が並ぶことを見ている）。グラフ（`<0.5` に点を出さない）は作っていない（#534 の残り）。
   - LX の「これまで」と LR の列の「単位が違う系列あり（…）」の添え書き（13.3。PR #874 の臨床安全の推奨 R3）は画面に作ったが、画面の試験はない。単位の違う値は並べないので読み違えは起きないが、添え書きが消えると別の単位の経過に気づけない。
   - 検査会社をまたいで前の値を並べる危険は HZ-548。
+- O欄への引用（#535）：引用の写しは、届いた値・単位の文字のまま（`7.40` を `7.4` にしない）サーバーが作り、画面も変えずに出す。確かめている試験：`QT02_HZ529_the_copy_is_made_by_the_server_from_the_source_and_kept_with_who_when_and_where`、`QT13_HZ308_HZ529_quotes_removed_quotes_correction_versions_and_a_rewritten_record_round_trip_unchanged`、画面「検査結果の値と単位は届いた文字のまま、予診の単位は表示名で出す…」。
 
 ### 検査結果の表示と医師の確認（#534）
 

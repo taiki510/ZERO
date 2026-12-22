@@ -1651,7 +1651,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                     changed: baseVersion !== undefined && baseVersion[field] !== form[field],
                   }
                   return field === 'objective' ? (
-                    <ObjectiveBox key={field} {...common} head={quoteHead} quotes={quoteRows} quoteCount={quoteGroups.length + pending.adds.length} boxRef={objectiveBoxRef} />
+                    <ObjectiveBox key={field} {...common} head={quoteHead} quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.length} boxRef={objectiveBoxRef} />
                   ) : (
                     <SoapBox key={field} field={field} {...common} inputRef={i === 0 ? firstFieldRef : undefined} />
                   )

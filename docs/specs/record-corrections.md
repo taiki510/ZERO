@@ -319,6 +319,8 @@ A で「確定と破棄の両方はない」「取消の後に版・下書きが
 
 ### 6.4 書き直し（REQ-323 の4）
 
+O欄の引用（#535）の扱いは `record-quotations.md` 6.4 に従う：訂正の下書きは元の版の引用を新しい ID で写し、確定のときに照らし直す。書き直しは4欄の文だけを写し、**引用を写さない**（写す元は別の患者の値のため）。`GET /api/records/rewrite-sources` の行に `hasQuotations`（引用があるかの真偽）を足し、画面が写す前に知らせる。破棄した下書きの引用は行として残り、取消した記録の版の引用も残る。
+
 今の `POST /api/encounters/{encounterId}/records` に、任意の `rewriteOfRecordId` を足す。
 
 1. `LockAsync(パスの受付)`、受付の患者と本文の `patientId` を照らす（409 `record-context-mismatch`）。

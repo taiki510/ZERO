@@ -287,6 +287,7 @@ public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reaso
 | 確定者 | `authenticator`＝`Practitioner/{FinalizedBy}` | 標準に近い |
 | 確定日時 | `date` | **ZERO の約束**（R4 の `date` は「参照が作られた日時」。版ごとの参照は確定で作られるので、この意味で使う）。同じ値を Provenance の `recorded` にも出す |
 | S・O・A・P | `content` を4つ、この順に。`attachment.title`＝`S`・`O`・`A`・`P`、`contentType`＝`text/plain;charset=UTF-8`（**この値だけ**）、`data`＝UTF-8 の本文。空の欄は `data` を付けない | **ZERO の約束**（欄を title で見分ける） |
+| O欄に引用した値（#535。`record-quotations.md` 6.5） | O の `data` の、医師の文の後に1件1行の文で足す（例「引用：血圧（上） 138 mm[Hg]（測定 2026-12-16 10:03、記録 Practitioner/<職員の ID>）」）。職員の名前・検査会社の名前は入れない。引用のない版は今のまま | **ZERO の約束**。文で出すので、引用の行としては戻らない（全量書き出しが受け持つ）。出所の今の状態（訂正・取消）は出さない（本番前に決める。HZ-177）。Observation への参照は、予診・検査結果の Observation への変換を作るチケットで足す |
 
 版ごとの Provenance（`id` は下の決め方、`target`＝`DocumentReference/{RecordId}/_history/{版}`、`recorded`＝確定日時、`agent`＝確定者、`activity`＝版1は `CREATE`・版2以降は `UPDATE`、`reason[0].text`＝訂正の理由）。取消した記録には、取消の Provenance を1件足す（`id` は下の決め方、`target`＝取消した版、`recorded`＝取消の日時、`agent`＝取消した職員、`activity`＝v3-DataOperation の `NULLIFY`（実装の検証で、製品の検証器が誤り0件・警告0件で通すことを確かめた。T-P4）、`reason[0].text`＝取消の理由）。
 

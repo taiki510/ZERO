@@ -42,7 +42,8 @@ export function ObjectiveBox({
   changed,
   head,
   quotes,
-  quoteCount,
+  savedCount,
+  pendingCount,
   boxRef,
 }: {
   value: string
@@ -53,8 +54,9 @@ export function ObjectiveBox({
   /** 欄の見出しの横（引用の件数と状態の札。枠をスクロールしても見える）。 */
   head: ReactNode
   quotes: ReactNode
-  /** 並びの行の数（増えたら、足した行が見えるところまで枠を送る）。 */
-  quoteCount: number
+  /** 並びの、保存した行の数と保存を待つ行の数（どちらかが増えたら、足した行が見えるところまで枠を送る。保存した行は、待つ行より高い）。 */
+  savedCount: number
+  pendingCount: number
   boxRef: RefObject<HTMLDivElement | null>
 }) {
   const textRef = useRef<HTMLTextAreaElement>(null)
@@ -73,15 +75,16 @@ export function ObjectiveBox({
     observer.observe(box)
     return () => observer.disconnect()
   }, [boxRef])
-  const before = useRef(quoteCount)
+  const before = useRef({ savedCount, pendingCount })
   useLayoutEffect(() => {
-    if (quoteCount > before.current && boxRef.current !== null) boxRef.current.scrollTop = boxRef.current.scrollHeight
-    before.current = quoteCount
-  }, [quoteCount, boxRef])
+    const grew = savedCount > before.current.savedCount || pendingCount > before.current.pendingCount
+    if (grew && boxRef.current !== null) boxRef.current.scrollTop = boxRef.current.scrollHeight
+    before.current = { savedCount, pendingCount }
+  }, [savedCount, pendingCount, boxRef])
   const left = fieldMaxLength - value.length
   return (
     <div className="soap-box">
-      <div>
+      <div className={styles.objectiveHead}>
         <label htmlFor="soap-objective">
           {soapLabels.objective}
           {changed && '（変更あり）'}
