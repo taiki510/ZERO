@@ -39,6 +39,7 @@ internal static partial class PrescriptionsEndpoints
         api.MapPost("/prescriptions/{prescriptionId}/cancel", CancelAsync).RequireOperation(Operation.OrderConfirm);
         api.MapGet("/prescriptions/{prescriptionId}/versions", VersionListAsync).RequireOperation(Operation.OrderConfirmView);
         api.MapGet("/prescriptions/open-corrections", OpenCorrectionsAsync).RequireOperation(Operation.OrderConfirmView);
+        MapSlips(api); // 処方箋の発行・交付・始末と一覧（#541、prescription-slips.md 7・8節）
     }
 
     // ---- 共通 ----
@@ -575,7 +576,7 @@ internal static partial class PrescriptionsEndpoints
                 return Conflict("request-id-reused", "この要求は既に別の内容で受け付けています");
             }
 
-            var affected = done.VersionNumber > 1 && (await store.Slips.ReissueRequiredAsync([rx.Id], ct)).Contains(rx.Id);
+            var affected = done.VersionNumber > 1 && await store.Slips.AffectedAsync(rx.Id, done.VersionNumber - 1, done.FinalizedAt, ct);
             await unitOfWork.RollbackAsync(ct);
             return Results.Ok(FinalizedBody(rx, done, locked.Status, affected));
         }
@@ -713,12 +714,12 @@ internal static partial class PrescriptionsEndpoints
             Target = new AuditTarget(AuditTargetType.PrescriptionVersion, AuditTargetId.From(version.Id)),
         });
         var after = await encounters.GetAsync(encounter.Value, ct) ?? throw new InvalidOperationException("処方の受付が見えません。");
-        var slipAffected = draft.IsCorrection && (await store.Slips.ReissueRequiredAsync([rx.Id], ct)).Contains(rx.Id);
+        var slipAffected = draft.IsCorrection && await store.Slips.AffectedAsync(rx.Id, draft.VersionNumber - 1, null, ct);
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(FinalizedBody(rx, saved, after.Status, slipAffected));
     }
 
-    /// <summary>確定の応答。printedSlipAffected は、訂正の確定で印刷した処方箋が古くなったか（15.9。M3-12 までは常に偽）。</summary>
+    /// <summary>確定の応答。printedSlipAffected は、この訂正の確定で古くなった処方箋の紙があるか（15.9、prescription-slips.md 4.3）。</summary>
     private static object FinalizedBody(PrescriptionRow rx, VersionRow version, EncounterStatus status, bool printedSlipAffected) => new
     {
         prescriptionId = rx.Id,

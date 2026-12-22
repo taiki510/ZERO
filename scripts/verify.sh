@@ -62,6 +62,7 @@ step "バックエンド: 復元（ロックファイル固定・脆弱性検査
 dotnet restore --locked-mode
 step "重い試験の枠を取る（バックエンドのビルドと試験。同時に流す数の上限）"
 heavy_slot_acquire "バックエンドのビルドと試験"
+heavy_start=$SECONDS
 step "バックエンド: ビルド（警告はエラー）"
 # 出力はファイルに受けてから表示する（パイプにすると、dotnet が裏に残す MSBuild のノードが出力の口を持ったままで、終わりを待ち続けうる）
 build_log="$(mktemp)"
@@ -87,6 +88,8 @@ else
   with_remote_flag dotnet test --no-build -c Release 9>&-
 fi
 heavy_slot_release
+echo "verify: 枠を取ってから返すまで $((SECONDS - heavy_start)) 秒（バックエンドのビルドと試験）"
+heavy_backend=$((SECONDS - heavy_start))
 
 step "重い試験の同時実行の上限の試験（使い捨ての枠の置き場で、待つ・待ちの上限・止められた担当の枠が外れる）"
 scripts/test-heavy-slot.sh
@@ -160,4 +163,11 @@ if [[ "${1:-}" == "--full" ]]; then
 fi
 
 verify_record_pass "$verify_root" "$verify_start_state"
+# 手元の実測（#947）：担当の終わりのフックの見込み（require-verify.sh の heavy_reserve）を決め直す根拠。フックは通った
+# ときの出力を捨てるので、ファイルにも残す。書けなくても verify の結果は変えない
+heavy_total=$((SECONDS - heavy_start))
+echo "verify: 枠を取ってから verify の終わりまで ${heavy_total} 秒"
+{ mkdir -p "$HOME/.local/state/zero" && printf '%s backend=%s total=%s full=%s acceptance=%s\n' "$(date -u +%FT%TZ)" \
+  "$heavy_backend" "$heavy_total" "$([[ "${1:-}" == --full ]] && echo yes || echo no)" "$verify_acceptance" \
+  >>"$HOME/.local/state/zero/verify-durations.log"; } 2>/dev/null || true
 printf '\nverify: すべて通過\n'

@@ -144,7 +144,7 @@ public sealed class Issue910FacilityProfileIsolationTests : Issue910FacilityProf
     [Trait("Req", "NFR-015-3")]
     public async Task PS29_the_isolation_catalog_finds_the_table_with_a_non_null_tenant_id_and_exactly_the_tenant_policy()
     {
-        await WorldAsync(); // 起動して移行を当てる
+        await WorldAsync(); // アプリを起動する（移行は当て済み）
         await using var owner = await new IsolationDb(Root).OpenOwnerAsync();
 
         // 目録の照会（TenantCatalogTests の ModuleTables と同じ条件）にこの表が載る。医療機関で分けない表の一覧（ExemptTables）には入れない

@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 
 namespace Zero.Api.Tests.TenantExport;
 
-/// <summary>記録のひな形の書き出し・取り込み（#547、docs/specs/record-templates.md 9節・15節の RT-13、tenant-export.md 27節）。</summary>
+/// <summary>記録のひな形の書き出し・取り込み（#547、docs/specs/record-templates.md 9節・15節の RT-13、tenant-export.md 28節）。</summary>
 public sealed class Issue547RecordTemplateExportTests : TenantExportTestBase
 {
     private const string TemplateFile = "records/record_template.ndjson";
@@ -160,11 +160,25 @@ public sealed class Issue547RecordTemplateExportTests : TenantExportTestBase
 
     [Fact]
     [Trait("Req", "REQ-304")]
+    public async Task RT13_a_version_27_export_is_imported_as_having_no_templates()
+    {
+        var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
+        var folder = Clone(await ExportOkAsync(s.Tenant));
+        Issue345FormatVersionTests.MakeVersion27(folder);
+        var target = await NewTargetAsync();
+
+        await ImportOkAsync(target, folder);
+
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM records.record_template WHERE tenant_id = @t", ("t", s.Tenant.Id)));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-304")]
     public async Task RT13_an_older_version_that_still_has_template_files_is_refused()
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = Clone(await ExportOkAsync(s.Tenant));
-        RewriteManifest(folder, m => m["formatVersion"] = 26);
+        RewriteManifest(folder, m => m["formatVersion"] = 27);
         var target = await NewTargetAsync();
 
         var (exit, _) = await ImportAsync(target, folder);

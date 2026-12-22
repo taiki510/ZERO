@@ -41,6 +41,23 @@ public readonly record struct PrescriptionVersionId : IGuidIdentifier<Prescripti
     public override string ToString() => Value.ToString();
 }
 
+/// <summary>処方箋の発行の ID（orders.prescription_slip の行。docs/specs/prescription-slips.md 5.4）。空の GUID は拒む。</summary>
+[JsonConverter(typeof(GuidIdentifierJsonConverter<PrescriptionSlipId>))]
+public readonly record struct PrescriptionSlipId : IGuidIdentifier<PrescriptionSlipId>
+{
+    public PrescriptionSlipId(Guid value) => Value = GuidIdentifier.RequireNotEmpty(value, nameof(PrescriptionSlipId));
+
+    public Guid Value { get; }
+
+    public static PrescriptionSlipId From(Guid value) => new(value);
+
+    public static PrescriptionSlipId New() => new(Guid.NewGuid());
+
+    public static bool TryParse(string? text, out PrescriptionSlipId result) => GuidIdentifier.TryParse(text, out result);
+
+    public override string ToString() => Value.ToString();
+}
+
 /// <summary>医薬品・用法のマスタの版のID（orders.master_release の行。prescriptions.md 3.2節）。</summary>
 [JsonConverter(typeof(GuidIdentifierJsonConverter<MasterReleaseId>))]
 public readonly record struct MasterReleaseId : IGuidIdentifier<MasterReleaseId>

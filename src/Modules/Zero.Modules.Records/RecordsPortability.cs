@@ -26,9 +26,9 @@ public static class RecordsPortability
     public const int NutritionSinceFormatVersion = 22;
 
     /// <summary>
-    /// 記録のひな形の3つの表を足した形の版（#547、record-templates.md 9節、tenant-export.md 27節）。古い版の医療機関にひな形はないので、知らせは出さない。
+    /// 記録のひな形の3つの表を足した形の版（#547、record-templates.md 9節、tenant-export.md 28節）。古い版の医療機関にひな形はないので、知らせは出さない。
     /// </summary>
-    public const int RecordTemplateSinceFormatVersion = 27;
+    public const int RecordTemplateSinceFormatVersion = 28;
 
     /// <summary>診療録の部分を登録する。AddZeroKernel と、Access・Patients・Reception の書き出し・取り込みの登録の後に呼ぶ。</summary>
     public static IServiceCollection AddRecordsPortability(this IServiceCollection services)
