@@ -110,7 +110,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         ],
         ["records/preinterview_measurement.ndjson"] = ["id", "versionId", "patientId", "itemId", "unit", "decimalPlaces", "value", "rangeLow", "rangeHigh", "outOfRangeConfirmed"],
         ["records/preinterview_voiding.ndjson"] = ["id", "preinterviewId", "patientId", "encounterId", "reason", "voidedAt", "voidedBy", "requestId"],
-        // #535（record-quotations.md 9.1、tenant-export.md 26節。形の版26）：O欄への引用
+        // #535（record-quotations.md 9.1、tenant-export.md 27節。形の版27）：O欄への引用
         ["records/record_draft_quotation.ndjson"] = ["recordId", "versionNumber", "attemptNumber", "addedRevision", "removedRevision", "id", "patientId", "section", "position", "sourceKind", "sourceId", "preinterviewVersionId", "labReportId", "labLinkId", "labResultVersion", "itemName", "valueText", "unit", "measuredAt", "collectedOn", "recordedBy", "quotedAt", "quotedBy"],
         ["records/record_version_quotation.ndjson"] = ["versionId", "recordId", "id", "patientId", "section", "position", "sourceKind", "sourceId", "preinterviewVersionId", "labReportId", "labLinkId", "labResultVersion", "itemName", "valueText", "unit", "measuredAt", "collectedOn", "recordedBy", "quotedAt", "quotedBy"],
         ["audit/audit_entry.ndjson"] = ["chainKind", "chainSeq", "entryId", "occurredAt", "actorKind", "actorUserId", "action", "outcome", "patientId", "targetType", "targetId", "purpose", "accessReason", "clientAddress", "correlationId", "formatVersion", "prevHash", "entryHash"],
@@ -166,7 +166,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         var manifest = ManifestOf(folder);
         Assert.Equal("zero.tenant-export", (string?)manifest["format"]);
-        Assert.Equal(26, (int?)manifest["formatVersion"]); // #535（O欄への引用）で版26。#543 の会計連携の検査・栄養指導の明細で版25。#546 の問診で版24。#911 の処方の行の投与総量で版23。#538 の栄養指導の記録で版22。#545 の手での戻しと受付の設定で版21。#910 の医療機関の届け出た情報で版20。#539 の次回の目安で版19。#534 の検査結果の訂正・確認で版18。#470 の病名の取消で版17。#733 の検査で版16。#548 の追記で版15。#530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
+        Assert.Equal(27, (int?)manifest["formatVersion"]); // #535 のO欄への引用で版27。#949 の検査結果への対応で版26。#543 の会計連携の検査・栄養指導の明細で版25。#546 の問診で版24。#911 の処方の行の投与総量で版23。#538 の栄養指導の記録で版22。#545 の手での戻しと受付の設定で版21。#910 の医療機関の届け出た情報で版20。#539 の次回の目安で版19。#534 の検査結果の訂正・確認で版18。#470 の病名の取消で版17。#733 の検査で版16。#548 の追記で版15。#530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
         Assert.True(Guid.TryParse((string?)manifest["exportId"], out _));
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$", (string?)manifest["createdAt"] ?? "");
         Assert.Equal(s.Tenant.Id.ToString(), (string?)manifest["tenant"]!["id"]);

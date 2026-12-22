@@ -81,6 +81,24 @@ PM と担当が毎回読む文書は、実行 VM の `claude-transport.py` が�
 - 節の見出しの名前を変えるときは、表の見出しも同じPRで変える（後ろの「（…）」の注記は照らさないので、日付や出どころは変えてよい）。表にある見出しが文書にないと、その役割には何も渡らず、担当が自分で読む（動きはするが、費用が戻る）。食い違いは `scripts/host/test-claude-transport.py` が見つける。文書だけのPRではこの試験は流れず、取り込んだ後の main のCIで落ちるので、見出しを変えるときは手元で流す。
 - 表を変えたら、実行 VM の `claude-transport.py` を管理者が入れ直す。担当の定義を変えたときは、プロファイルも入れ直す。
 
+## SSH の接続が断られるとき（#990）
+
+担当の Bash とフックは、1つごとに新しい SSH 接続で作業 VM に戻る。Bash 1回で、直前のフック4本が同時に接続する。sshd は、認証が終わっていない接続が既定で10を超え始めると、新しい接続を確率で断る（`MaxStartups` の既定値 `10:30:100`）。担当が数人いて Bash を並べて打つと届き、`Connection closed by … port 22` と出る。フックは「止める」側に倒れ、コマンドは動かない。
+
+- 中継プログラムは、要求を ssh が1バイトも読まずに失敗したときだけ、間を空けて打ち直す（初めの接続から約4秒まで）。受け側は要求を読み終えるまで何も動かさないので、同じコマンドが2回動くことはない。打ち直しても通らなければ、今までどおり失敗で終え、フックはコマンドを止める。途中まで渡った可能性があるときは打ち直さない。
+- 打ち直すと、標準エラーに `SSH failed before the command was sent; retrying.` と出る。その後の出力が普通なら、コマンドは1回だけ動いている。
+- 上限は作業 VM の sshd で上げる。管理者が次を行う（既存の接続は切れない）。
+
+  ```bash
+  printf 'MaxStartups 60:30:200\n' | sudo tee /etc/ssh/sshd_config.d/10-zero-startups.conf
+  sudo sshd -t
+  sudo systemctl reload ssh
+  sudo sshd -T | grep -i maxstartups
+  ```
+
+- 断られた記録は、作業 VM で `journalctl -u ssh --since today --grep MaxStartups` を実行すると読める。
+- `claude-transport.py` を変えたら、管理者が各実行 VM の `/usr/local/libexec/zero/` に入れ直す。取り込んだだけでは効かない。
+
 ## 担当の Bash で止まる形（#799）
 
 プロファイルは `blockReadsOutsideWorkingDirectories` と `blockWritesOutsideWorkingDirectories` を有効にする（`install-claude-profile.sh`）。読み取りの範囲は、Bash のコマンドの字面から読む先を確かめる。確かめられない形は「人に尋ねる」になり、PM・担当は `--permission-prompts none` で動くので、尋ねずに断られる（承認する人はいない）。2026-12-15 に担当の実行環境で確かめた、止まる形と代わりの形：

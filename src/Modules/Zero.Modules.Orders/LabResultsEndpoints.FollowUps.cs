@@ -19,9 +19,6 @@ namespace Zero.Modules.Orders;
 // 値から種類を決めない・勧めない（REQ-605 の1・6）。値の並べは record.history.read を持つ職員にだけ返す（6.6 の8）。
 internal static partial class LabResultsEndpoints
 {
-    private static readonly string[] FollowUpMethods = ["phone", "letter", "in_person", "explained_at_visit", "other"];
-    private static readonly string[] FollowUpResults = ["reached", "not_reached", "message_left", "wrong_number", "other"];
-    private static readonly string[] AssigneeRoles = ["nurse", "clerk", "physician"];
 
     private static void MapFollowUps(IEndpointRouteBuilder api)
     {
@@ -47,8 +44,6 @@ internal static partial class LabResultsEndpoints
 
     private static IResult RequestIdReused() => Conflict("request-id-reused", "この要求は既に別の内容で受け付けています");
 
-    private static readonly TimeZoneInfo Tokyo = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
-
     /// <summary>
     /// 受診時に説明の完了の日時（occurred_at）を、受付の診療日と照らす（設計メモ 14.2 の臨床安全 R2。6.2 の7・6.4 の3）。
     /// 今より後は 400 occurred-in-future（DB の CHECK に当てて 500 にしない）。日本の日付が受付の診療日と違えば 400 occurred-not-on-visit-day
@@ -61,9 +56,9 @@ internal static partial class LabResultsEndpoints
             return BadRequest("occurred-in-future", "日時が今より後になっています");
         }
 
-        return DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(occurredAt, Tokyo).DateTime) != serviceDate
-            ? BadRequest("occurred-not-on-visit-day", "説明した日時が、この受付の診療日ではありません")
-            : null;
+        return LabFollowUpRules.IsOnVisitDay(occurredAt, serviceDate)
+            ? null
+            : BadRequest("occurred-not-on-visit-day", "説明した日時が、この受付の診療日ではありません");
     }
 
     /// <summary>開いていない指示への書き込みの 409（6.3 の4。状態で符号を分ける）。</summary>
@@ -80,7 +75,7 @@ internal static partial class LabResultsEndpoints
         ?? new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>担当の職種か医師か（6.6a の5・6.7）。</summary>
-    private static bool IsAssigneeOrPhysician(IReadOnlySet<string> roles, LabFollowUpFacts f) => roles.Contains("physician") || roles.Contains(f.Kind.AssigneeRole);
+    private static bool IsAssigneeOrPhysician(IReadOnlySet<string> roles, LabFollowUpFacts f) => LabFollowUpRules.IsAssigneeOrPhysician(roles, f.Kind.AssigneeRole);
 
     /// <summary>拒否（403）を、開いていたトランザクションを取り消した後の新しいトランザクションで、拒否の記録と監査（denied）に残す（8節）。</summary>
     private static async Task<IResult> FollowUpForbiddenAsync(IUnitOfWork unitOfWork, IAuthorizationDenialLog denials, IAuditRecorder recorder, AuditAction action,
@@ -112,7 +107,7 @@ internal static partial class LabResultsEndpoints
             return null;
         }
 
-        if (!LabTextRules.IsValidReasonText(text) || LabTextRules.IsBlankReason(text) || LabTextRules.HasInvisibleOrBidi(text))
+        if (!LabFollowUpRules.IsValidText(text))
         {
             input.Errors[name] = [message];
             return null;
@@ -207,7 +202,7 @@ internal static partial class LabResultsEndpoints
     {
         const string message = "種類の名前を30文字以内で入れてください";
         var name = input.String("name", message);
-        if (name is null || name.Trim().Length == 0 || name.Length > 30 || name.Any(char.IsControl) || LabTextRules.HasInvisibleOrBidi(name))
+        if (name is null || !LabFollowUpRules.IsValidKindName(name))
         {
             input.Errors["name"] = [message];
             return null;
@@ -232,7 +227,7 @@ internal static partial class LabResultsEndpoints
         var input = RequestBody.Read(body, "requestId", "code", "name", "handling", "assigneeRole", "active", "displayOrder");
         _ = input.String("requestId", "要求の識別子が正しくありません");
         var code = input.String("code", "種類の符号は英小文字で始まる英小文字・数字・下線の2〜32文字です");
-        if (code is null || !System.Text.RegularExpressions.Regex.IsMatch(code, "^[a-z][a-z0-9_]{1,31}\\z", System.Text.RegularExpressions.RegexOptions.CultureInvariant))
+        if (code is null || !LabFollowUpRules.IsValidKindCode(code))
         {
             input.Errors["code"] = ["種類の符号は英小文字で始まる英小文字・数字・下線の2〜32文字です"];
         }
@@ -245,7 +240,7 @@ internal static partial class LabResultsEndpoints
         }
 
         var role = input.String("assigneeRole", "担当の職種の指定が正しくありません");
-        if (role is null || !AssigneeRoles.Contains(role) || (handling == "explain_at_visit" && role != "physician"))
+        if (role is null || !LabFollowUpRules.IsValidAssigneeRole(role, handling))
         {
             input.Errors["assigneeRole"] = ["担当の職種の指定が正しくありません（受診時に説明は医師の担当）"];
         }
@@ -562,15 +557,15 @@ internal static partial class LabResultsEndpoints
         switch (entryKind)
         {
             case "attempt":
-                if (occurredAt is null || method is null || !FollowUpMethods.Contains(method) || method == "explained_at_visit" || result is null
-                    || !FollowUpResults.Contains(result) || encounterId is not null || retracts is not null || ((method == "other" || result == "other") && note is null))
+                if (occurredAt is null || method is null || !LabFollowUpRules.Methods.Contains(method) || method == "explained_at_visit" || result is null
+                    || !LabFollowUpRules.Results.Contains(result) || encounterId is not null || retracts is not null || ((method == "other" || result == "other") && note is null))
                 {
                     input.Errors["entryKind"] = ["連絡の試みには、日時・方法・結果が要ります（その他はメモも）"];
                 }
 
                 break;
             case "completion":
-                if (occurredAt is null || method is null || !FollowUpMethods.Contains(method) || result is not null || retracts is not null
+                if (occurredAt is null || method is null || !LabFollowUpRules.Methods.Contains(method) || result is not null || retracts is not null
                     || (method == "explained_at_visit") != (encounterId is not null) || (method == "other" && note is null))
                 {
                     input.Errors["entryKind"] = ["対応済みには、日時・方法が要ります（受診時に説明は受付、その他はメモも）"];
@@ -730,7 +725,7 @@ internal static partial class LabResultsEndpoints
             return new(null, BadRequest("occurred-in-future", "日時が今より後になっています"));
         }
 
-        if (occurredAt < f.InstructedAt.AddDays(-1))
+        if (LabFollowUpRules.IsBeforeInstruction(occurredAt, f.InstructedAt))
         {
             return new(null, BadRequest("occurred-before-instruction", "日時が指示より前になっています"));
         }
@@ -868,8 +863,7 @@ internal static partial class LabResultsEndpoints
         }
 
         var roles = await MyRolesAsync(staffDirectory, me, ct);
-        var assignee = roles.Contains("physician") || (roles.Contains("nurse") && f.Kind.AssigneeRole is "nurse" or "clerk");
-        if (!assignee)
+        if (!LabFollowUpRules.MayAckCorrection(roles, f.Kind.AssigneeRole))
         {
             return await FollowUpForbiddenAsync(unitOfWork, denials, recorder, AuditAction.LabFollowUpCorrectionAcked, f, "not-assignee",
                 "この対応の担当の職種か医師だけが記録できます");

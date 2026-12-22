@@ -26,10 +26,10 @@ public static class RecordsPortability
     public const int NutritionSinceFormatVersion = 22;
 
     /// <summary>
-    /// O欄への引用の2表（records/record_draft_quotation.ndjson・records/record_version_quotation.ndjson）を足した形の版（#535、record-quotations.md 9.1。版25は #543）。
+    /// O欄への引用の2表（records/record_draft_quotation.ndjson・records/record_version_quotation.ndjson）を足した形の版（#535、record-quotations.md 9.1。版26は #949）。
     /// 古い版には引用がなかったので、0件として読み、知らせは要らない。
     /// </summary>
-    public const int QuotationSinceFormatVersion = 26;
+    public const int QuotationSinceFormatVersion = 27;
 
     /// <summary>診療録の部分を登録する。AddZeroKernel と、Access・Patients・Reception の書き出し・取り込みの登録の後に呼ぶ。</summary>
     public static IServiceCollection AddRecordsPortability(this IServiceCollection services)

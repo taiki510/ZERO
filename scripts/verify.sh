@@ -91,6 +91,9 @@ heavy_slot_release
 step "重い試験の同時実行の上限の試験（使い捨ての枠の置き場で、待つ・待ちの上限・止められた担当の枠が外れる）"
 scripts/test-heavy-slot.sh
 
+step "CIのバックエンドの試験を2つの組に分けて流すスクリプトの試験（偽の dotnet で、全件が流れることと ci.yml のつなぎ目。#947）"
+scripts/test-ci-backend-tests.sh
+
 step "作業 VM の残りものの片付けの試験（偽の docker で、既定では消さないこと・触れてはいけないものを候補にしないこと。#812）"
 scripts/host/test-cleanup-leftovers.sh
 

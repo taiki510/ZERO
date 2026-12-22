@@ -53,7 +53,7 @@ internal sealed class PortableRecordQuotationCheck(IUnitOfWork unitOfWork, ITena
 }
 
 /// <summary>
-/// O欄への引用の書き出し・取り込み（docs/specs/record-quotations.md 9節、tenant-export.md 26節、#535）。2つの表の全部の列を書き、書き出したまま入れる。
+/// O欄への引用の書き出し・取り込み（docs/specs/record-quotations.md 9節、tenant-export.md 27節、#535）。2つの表の全部の列を書き、書き出したまま入れる。
 /// 取り込みでは、通常の書き込みがアプリで決めること（患者・写しは出所から作る、引用した職員は書き手、確定した版の引用は確定した下書きの引用と同じ）を確かめ、
 /// 反したら何も書かずに拒む。別々のトランザクションの時刻（now()）どうしの前後は、拒む条件にしない（9.3）。
 /// </summary>
