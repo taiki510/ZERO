@@ -5,9 +5,10 @@ using Microsoft.Extensions.Hosting;
 namespace Zero.Api.Tests;
 
 /// <summary>
-/// 使い捨てのDBにつないだ状態でアプリ全体を起動する。アプリは実行用の利用者（zero_app_login）で動き、
-/// 起動時の移行は所有者（zero_owner）で動く（docs/specs/db-roles.md 6.1節）。
-/// DBは移行を当て終えたひな形の複製なので、起動時の移行は当て済みを確かめるだけで終わる（#357。<see cref="TestDatabase.FromMigratedTemplate"/>）。
+/// 使い捨てのDBにつないだ状態でアプリ全体を起動する。アプリは実行用の利用者（zero_app_login）で動く（docs/specs/db-roles.md 6.1節）。
+/// DBは移行を当て終えたひな形の複製なので（#357。<see cref="TestDatabase.FromMigratedTemplate"/>）、起動時の移行は動かさない。
+/// 当て済みを確かめるだけでも1件あたり1〜2秒かかり、試験の準備のなかでいちばん長かった（#1031）。
+/// 起動時の移行は <see cref="StartupMigrationTests"/> と、空のDBから起動する試験（Acceptance/StartupGuardHarness.cs など）が確かめる。
 /// </summary>
 public sealed class ZeroApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
@@ -53,7 +54,7 @@ public sealed class ZeroApiFactory : WebApplicationFactory<Program>, IAsyncLifet
         builder.UseEnvironment("Testing");
         builder.UseSetting("ConnectionStrings:Zero", _database.ConnectionString);
         builder.UseSetting("ConnectionStrings:ZeroMigration", _database.OwnerConnectionString);
-        builder.UseSetting("Database:MigrateOnStartup", "true");
+        builder.UseSetting("Database:MigrateOnStartup", "false");
         // ログインの接続元の記録の片付け（#188）を背後で動かさない。試験の止まった時計と DB の now() が食い違うため（#188 のコメントの推奨3）。
         // 片付けを確かめる試験は、片付けの口を直接呼ぶ。
         builder.UseSetting("Zero:LoginSourceCleanup:Enabled", "false");

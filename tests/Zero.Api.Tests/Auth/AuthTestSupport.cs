@@ -271,7 +271,7 @@ public abstract class AuthTestBase : IAsyncLifetime
     /// <summary>架空の医療機関を作る（運用者のコマンド。実在する）。</summary>
     protected async Task<TestTenant> CreateTenantAsync(string code, string name)
     {
-        using var warmUp = _app.CreateClient(); // 起動して移行を当てる
+        using var warmUp = _app.CreateClient(); // アプリを起動する（移行は当て済み）
         var id = await TenancyModule.CreateTenantAsync(_root.Database.OwnerConnectionString, TenantCode.Parse(code), name, Ct);
         return new TestTenant(id.Value, code, name);
     }

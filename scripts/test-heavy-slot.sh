@@ -149,8 +149,17 @@ sst_to="$(jq -r '.hooks.SubagentStop[].hooks[] | select(.command | test("agent-r
 def_to="$(for f in developer qa; do awk '/require-verify.sh"/{getline; print $2}' "$src/.claude/agents/$f.md"; done | sort -u | tr '\n' ' ')"
 check "フックの上限（require-verify.sh の hook_timeout）が、settings.json の Stop・SubagentStop と developer.md・qa.md の timeout と一致する" \
   '[[ -n "$ht" && "$st_to" == "$ht" && "$sst_to" == "$ht" && "$def_to" == "$ht " ]]'
-check "枠を取った後の見込み（heavy_reserve）が、CIのバックエンドのジョブの上限より長く、待ちに使える時間が残る" \
-  '[[ -n "$hr" && -n "$ci_backend" ]] && (( hr > ci_backend * 60 && ht - hr - 60 > 0 ))'
+# 手元の verify は全件を流し、CI は2つの組に分けて流すので、見込み（heavy_reserve）は CI の上限でなく手元の時間に合わせる
+# （#947 の段2）。手元の実測がたまるまでは CI の測った値で代える：ビルドと全件の試験 2536秒（90＋1210＋1236）と軽い手順 300秒
+heavy_max=2536
+light_allowance=300
+check "枠を取った後の見込み（heavy_reserve）が、重い区間の最長と軽い手順の和以上で、枠の待ちに540秒以上残る" \
+  '[[ -n "$hr" ]] && (( hr >= heavy_max + light_allowance && ht - hr - 60 >= 540 ))'
+# CI の上限は「準備2分＋枠の待ちの上限＋試験の段の最長の1.5倍」以上（設計の 3.7）。待ちの上限だけを延ばすと落ちる
+ci_test_max=1236
+ci_wait_max="$(sed -nE 's/^ +ZERO_HEAVY_WAIT_MAX: "([0-9]+)"$/\1/p' "$src/.github/workflows/ci.yml")"
+check "CI のバックエンドのジョブの上限が、準備＋枠の待ちの上限＋試験の段の最長の1.5倍以上" \
+  '[[ -n "$ci_backend" && "$ci_wait_max" =~ ^[0-9]+$ ]] && (( ci_backend * 60 >= 120 + ci_wait_max + ci_test_max * 3 / 2 ))'
 # 時間切れの記録の手順（#946）が使う上限の値が、ジョブの timeout-minutes と一致する（推奨 R1：別々に直し忘れない）
 ci_summary_to="$(grep -E '^ +ZERO_JOB_TIMEOUT_MINUTES: *' "$src/.github/workflows/ci.yml" | sed -E 's/^ +ZERO_JOB_TIMEOUT_MINUTES: *//' | sort -u | tr '\n' ' ')"
 check "ci.yml の時間切れの記録の上限（ZERO_JOB_TIMEOUT_MINUTES）が、バックエンドのジョブの timeout-minutes と一致する" \
