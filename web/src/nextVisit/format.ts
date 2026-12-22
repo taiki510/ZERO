@@ -158,10 +158,10 @@ export function paneSummary(data: EncounterGuide, editing: boolean): GuidePaneSu
 
 // ---- 受付一覧（R1）の行と帯（14.4） ----
 
-/** 受付の行の印の文。目安の日と予約の日を並べ、「予約あり」だけにしない。 */
+/** 受付の行の印の文。目安の日と予約の日を並べ、「予約あり」だけにしない。「予約」と日の間は折り返さない空白（狭い列で2行になっても離れない）。 */
 export function guideMark(guide: GuideSummary | null, appointment: NextAppointment | null | undefined, serviceDate: string): { text: string; caution: boolean } {
   if (guide === null) return { text: '次回の目安：未記録', caution: false }
   const head = `次回の目安：${shortDay(guide.targetDate, serviceDate)}`
   if (appointment === undefined) return { text: head, caution: false }
-  return appointment === null ? { text: `${head}・予約なし`, caution: true } : { text: `${head}・予約 ${shortDay(appointment.serviceDate, serviceDate)}`, caution: false }
+  return appointment === null ? { text: `${head}・予約なし`, caution: true } : { text: `${head}・予約\u00a0${shortDay(appointment.serviceDate, serviceDate)}`, caution: false }
 }

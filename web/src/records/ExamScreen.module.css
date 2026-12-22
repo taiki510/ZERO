@@ -220,20 +220,32 @@
 }
 
 /*
- * 確定の帯：本体の下に留める。左の組に保存、伸びる空き（24px 以上。VD-4-2）を挟んで右の組に確定（UI-2-6、visual-design.md 6節の入力の型）。
- * 帯は2段に折らない。確定できない理由の文（処方・検査の下書きがある、など）は、2つの組の間の列で折り返す。
- * 帯の高さは、ボタンの高さと理由の文の2行の高い方に決めておき、理由の文が出ても消えても帯の高さ・確定のボタンの位置が変わらない
- * （P-11。理由の文で帯が高くなると、記録の面が縮んで SOAP の欄が V-02 の行数を割る。PR #779 の画面の必須2）。
+ * 確定の帯：本体の下に留める。上の段にボタン、下の段に文だけを置く。
+ * 上の段：左の組に保存、伸びる空き（24px 以上。VD-4-2）を挟んで右の組に確定（UI-2-6、visual-design.md 6節の入力の型）。ボタンはどの状態でもこの1段。
+ * 下の段：左に次回の目安の今の状態（next-visit-guide.md 14.3）、右（確定のボタンの下）に確定できない理由の文。1366 の幅で、いちばん長い
+ * 目安の文と理由の文が1行に並ぶ。
+ * 帯の高さは、ボタンの高さと注意の印（枠つきの1行）の高さで決めておき、文が出ても消えても帯の高さ・確定のボタンの位置を変えない
+ * （P-11。PR #779 の画面の必須2）。1366×660 で帯が 54px を超えると、記録の面が縮んで SOAP の欄が V-02 の3行を割る（#539 で実測）ので、
+ * 上下の余白は詰める。
  */
 .bar {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  grid-template-rows: minmax(max(var(--zero-control-height), calc(2 * var(--zero-line-height-dense) * var(--zero-font-size-sub))), auto);
+  grid-template-rows:
+    minmax(var(--zero-control-height-small), auto)
+    minmax(calc(var(--zero-line-height-dense) * var(--zero-font-size-sub) + 2 * var(--zero-border-width-strong)), auto);
   align-items: center;
-  column-gap: var(--zero-space-5);
-  padding: var(--zero-space-1) var(--zero-space-4);
+  padding: 0 var(--zero-space-4);
   border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
   background: var(--zero-color-surface);
+}
+
+.barActions,
+.barTexts {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--zero-space-5);
+  min-width: 0;
 }
 
 .barSave,
@@ -243,43 +255,31 @@
   gap: var(--zero-space-1) var(--zero-space-3);
 }
 
+.barFinalize {
+  margin-inline-start: auto;
+}
+
 /* 保存の状態の文は1行に保つ（文の長さで保存のボタンの位置を変えない） */
 .barSave :global(.save-state) {
   white-space: nowrap;
 }
 
-.barReasons {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  min-width: 0;
-  text-align: start;
-}
-
-.barReasons :global(.field-hint) {
-  margin: 0;
-  font-size: var(--zero-font-size-sub);
-  line-height: var(--zero-line-height-dense);
-}
-
-.barFinalize {
-  grid-column: 3;
-  justify-content: flex-end;
-}
-
-/*
- * 次回の目安の状態（next-visit-guide.md 14.3）：帯の2行目。いちばん長い文でも帯の他の列を狭めないよう、列にまたがる1行にする。
- * 高さは注意の印（枠つき）の高さに決めておき、文が変わっても帯の高さと確定のボタンの位置を変えない（P-11）。
- */
-.barGuide {
-  grid-column: 1 / -1;
+.barTexts {
   grid-row: 2;
-  min-height: calc(var(--zero-line-height-dense) * var(--zero-font-size-sub) + 2 * var(--zero-border-width-strong));
-  overflow: hidden;
   font-size: var(--zero-font-size-sub);
   line-height: var(--zero-line-height-dense);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+/* 入力の欄がない（確定した記録だけの受付・読み込み中）ときは、ボタンの段がないので、文を帯の高さの中央に置く */
+.barTexts:first-child {
+  grid-row: 1 / -1;
+}
+
+.barTexts :global(.field-hint) {
+  margin: 0;
+  margin-inline-start: auto;
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
 }
 
 /* 控えめの操作（帯の中の［取消した記録を写して書き直す］。visual-design.md 5.1節の控えめと同じ形：薄い枠、14px、高さ 28px） */
@@ -295,6 +295,12 @@
     grid-template-columns: minmax(0, 30%) minmax(0, 1fr) minmax(0, 32%);
   }
 
+  /* 高さに余りがあるので、帯の上下の余白を取る */
+  .bar {
+    padding-block: var(--zero-space-1);
+    row-gap: var(--zero-space-1);
+  }
+
   .write {
     display: contents;
   }
@@ -302,5 +308,19 @@
   .soap {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/*
+ * 高さの低い画面（1366×660。P-13）：指示の面のタブが2段に折れても、次回の目安の決め方・数・メモ・保存が面の中に一緒に見えるように、
+ * タブの高さと面の上下の余白を詰める（next-visit-guide.md 14.9）。
+ */
+@media (max-height: 700px) {
+  .pane :global([role='tab']) {
+    min-height: var(--zero-control-height-small);
+  }
+
+  .pane :global([role='tabpanel']) {
+    padding-block: var(--zero-space-1);
   }
 }

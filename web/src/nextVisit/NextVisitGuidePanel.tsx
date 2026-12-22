@@ -81,6 +81,7 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
   const appointmentRound = useRef(0)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const firstRadioRef = useRef<HTMLInputElement>(null)
+  const formRef = useRef<HTMLDivElement>(null)
   /** 押したボタンが消える操作の後のフォーカスの行き先（UI-7-6）。求めは当てたら空に戻す。 */
   const focusTo = useRef<'heading' | 'form' | null>(null)
   const [focusRequest, setFocusRequest] = useState(0)
@@ -94,6 +95,11 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
     if (to === 'heading') headingRef.current?.focus()
     if (to === 'form') firstRadioRef.current?.focus()
   }, [focusRequest])
+
+  // 決め方を選んだら、数・メモ・保存までの欄を面の区画の中に出す（高さの低い画面で、保存のボタンが区画の下に隠れたままにしない。14.9）
+  useEffect(() => {
+    if (form.basis !== null) formRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [form.basis])
 
   const cancelled = encounterStatus === 'cancelled'
   const dirty: GuideDirty = phase.kind === 'unknown' ? 'unknown' : !sameForm(form, base) ? 'input' : false
@@ -383,6 +389,7 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
         <div className={styles.head}>
           {heading}
           <StateLabel kind={dirty !== false ? 'draft' : 'plain'}>{stateLabel}</StateLabel>
+          <span className={styles.note}>次回の検査あり：{data.nextVisitLabCount === 0 ? 'なし' : `${data.nextVisitLabCount}件`}</span>
           {data.laterGuideBaseDate !== null && <span className={styles.note}>この受付より後の受診（{formatDate(data.laterGuideBaseDate).slice(5)}）の目安で、予約の有無を見ています。</span>}
         </div>
         {cancelled && <p className={styles.line}>この受付は取り消したため、この目安は「次回の目安・予約なし」の一覧の判定に使いません。</p>}
@@ -417,33 +424,34 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
         )}
 
         {showForm && (
-          <div className={dirty !== false ? `${styles.form} ${styles.editing}` : styles.form}>
-            <fieldset className={styles.basis} disabled={locked}>
-              <legend>決め方*</legend>
-              {basisOrder.map((b, i) => (
-                <label key={b} className={styles.choice}>
-                  {/* 決め方を変えたら、前の決め方の欄の値は捨てる（隠れた値を送らない） */}
-                  <input ref={i === 0 ? firstRadioRef : undefined} type="radio" name={radioName} checked={form.basis === b} onChange={() => change({ basis: b, date: '', count: '' })} /> {basisLabels[b]}
-                </label>
-              ))}
-              {errors.basis !== undefined && (
-                <span className={styles.error} role="alert">
-                  {errors.basis}
-                </span>
-              )}
-            </fieldset>
+          <div ref={formRef} className={dirty !== false ? `${styles.form} ${styles.editing}` : styles.form}>
             <div className={styles.fields}>
+              <fieldset className={styles.basis} disabled={locked}>
+                <legend>決め方*</legend>
+                {basisOrder.map((b, i) => (
+                  <label key={b} className={styles.choice}>
+                    {/* 決め方を変えたら、前の決め方の欄の値は捨てる（隠れた値を送らない） */}
+                    <input ref={i === 0 ? firstRadioRef : undefined} type="radio" name={radioName} checked={form.basis === b} onChange={() => change({ basis: b, date: '', count: '' })} /> {basisLabels[b]}
+                  </label>
+                ))}
+                {errors.basis !== undefined && (
+                  <span className={styles.error} role="alert">
+                    {errors.basis}
+                  </span>
+                )}
+              </fieldset>
               {form.basis === 'date' && (
-                <TextField label="目安の日*" hint="8桁の数字か YYYY/MM/DD" numeric size={12} autoComplete="off" value={form.date} error={errors.value} disabled={locked} onChange={(e) => change({ date: e.target.value })} onKeyDown={onEnter} />
+                <TextField label="目安の日*" labelHidden hint="8桁の数字か YYYY/MM/DD" numeric size={12} autoComplete="off" value={form.date} error={errors.value} disabled={locked} onChange={(e) => change({ date: e.target.value })} onKeyDown={onEnter} />
               )}
               {(form.basis === 'weeks' || form.basis === 'months') && (
                 <TextField
                   label={form.basis === 'weeks' ? '週の数*' : '月の数*'}
+                  labelHidden
                   unit={form.basis === 'weeks' ? '週後' : 'か月後'}
                   hint={`1〜${maxCount[form.basis]}`}
                   numeric
                   inputMode="numeric"
-                  size={4}
+                  size={3}
                   autoComplete="off"
                   value={form.count}
                   error={errors.value}
@@ -457,26 +465,38 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
                   {read.ok ? `→ ${formatServiceDate(read.input.targetDate)}` : ''}
                 </span>
               )}
+            </div>
+            {/* メモの欄と保存を1行に並べる（14.9。1366×660 でも、決め方・数・メモ・保存が面の中に一緒に見える） */}
+            <div className={styles.fields}>
               <div className={styles.memoField}>
                 <TextField label="メモ" hint={`${memoMaxLength}文字まで`} maxLength={memoMaxLength} autoComplete="off" value={form.memo} error={errors.memo} disabled={locked} onChange={(e) => change({ memo: e.target.value })} onKeyDown={onEnter} />
               </div>
+              {(open || dirty === 'input') && phase.kind === 'idle' && (
+                <Button
+                  onClick={() => {
+                    closeForm()
+                    setMessage(null)
+                    moveFocus('heading')
+                  }}
+                >
+                  入力をやめる
+                </Button>
+              )}
+              {phase.kind === 'unknown' ? (
+                <Button variant="primary" onClick={() => void send(phase.body)}>
+                  保存されたか確かめる
+                </Button>
+              ) : (
+                <Button variant="primary" busy={phase.kind === 'sending'} busyText="保存しています…" disabled={mismatch} onClick={save}>
+                  目安を保存する
+                </Button>
+              )}
             </div>
             {phase.kind === 'unknown' && <Notice kind="warning">保存できたかどうか確かめられませんでした。［保存されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には保存されません）。</Notice>}
           </div>
         )}
 
         <div className={styles.actions}>
-          {showForm && (open || dirty === 'input') && phase.kind === 'idle' && (
-            <Button
-              onClick={() => {
-                closeForm()
-                setMessage(null)
-                moveFocus('heading')
-              }}
-            >
-              入力をやめる
-            </Button>
-          )}
           {!cancelled && saved !== null && !showForm && (
             <>
               <Button
@@ -514,18 +534,6 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
               目安を記録する
             </Button>
           )}
-          <span className={styles.note}>次回の検査あり：{data.nextVisitLabCount === 0 ? 'なし' : `${data.nextVisitLabCount}件`}</span>
-          <span className={styles.spacer} />
-          {showForm &&
-            (phase.kind === 'unknown' ? (
-              <Button variant="primary" onClick={() => void send(phase.body)}>
-                保存されたか確かめる
-              </Button>
-            ) : (
-              <Button variant="primary" busy={phase.kind === 'sending'} busyText="保存しています…" disabled={mismatch} onClick={save}>
-                目安を保存する
-              </Button>
-            ))}
         </div>
 
         {removing !== null && saved !== null && (

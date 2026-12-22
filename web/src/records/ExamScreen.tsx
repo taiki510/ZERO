@@ -1032,7 +1032,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             )}
           </div>
         </div>
-        <div className={styles.bar}>{canPrescribe && <div className={styles.barGuide}>{guideLoading.band}</div>}</div>
+        <div className={styles.bar}>
+          <div className={styles.barTexts}>{canPrescribe && <span>{guideLoading.band}</span>}</div>
+        </div>
       </section>
     )
   }
@@ -1562,12 +1564,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       </div>
 
       {/*
-        確定の帯（X.確定の帯）：左の組に保存の操作、伸びる空きを挟んで右の組に確定の操作（UI-2-6、visual-design.md 6節の入力の型）。
-        確定できない理由は、どの組み合わせでも1つの文だけを出し、2つの組の間で2行までに折り返す（帯を2段に折らず、帯の高さを変えない）。確定のボタンは状態によらず右端に留める（P-11。PR #779 の画面の必須2）。
+        確定の帯（X.確定の帯）：上の段は、左の組に保存の操作、伸びる空きを挟んで右の組に確定の操作（UI-2-6、visual-design.md 6節の入力の型）。
+        下の段は文だけ：左に次回の目安の今の状態（next-visit-guide.md 14.3。下書きを持たないので件数に数えない）、右に確定できない理由
+        （どの組み合わせでも1つの文だけ）。文が出ても消えても帯の高さを変えず、確定のボタンは状態によらず右端に留める（P-11。PR #779 の画面の必須2）。
       */}
       <footer className={styles.bar}>
         {showEditor && (
-          <>
+          <div className={styles.barActions}>
             <div className={styles.barSave}>
               <button type="button" disabled={readOnly || !dirty} onClick={() => void saveNow()}>
                 下書きを保存する
@@ -1585,9 +1588,6 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                 </button>
               )}
             </div>
-            <div className={styles.barReasons}>
-              {finalizeBlockedReason !== null && started && block === null && <span className="field-hint">{finalizeBlockedReason}</span>}
-            </div>
             <div className={styles.barFinalize}>
               {labDrafts > 0 && started && block === null && (
                 <button
@@ -1604,10 +1604,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                 {isCorrection ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'}
               </button>
             </div>
-          </>
+          </div>
         )}
-        {/* 次回の目安の今の状態（next-visit-guide.md 14.3）。下書きを持たないので件数に数えず、帯の2行目にいつも出す（出ても消えても帯の高さを変えない） */}
-        {canPrescribe && <div className={styles.barGuide}>{guideSummary.editing ? <Mark kind="caution">{guideSummary.band}</Mark> : guideSummary.band}</div>}
+        <div className={styles.barTexts}>
+          {canPrescribe && (guideSummary.editing ? <Mark kind="caution">{guideSummary.band}</Mark> : <span>{guideSummary.band}</span>)}
+          {showEditor && finalizeBlockedReason !== null && started && block === null && <span className="field-hint">{finalizeBlockedReason}</span>}
+        </div>
       </footer>
 
       {confirm !== null && (

@@ -282,7 +282,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 対策：REQ-203 の3。一覧の行は、患者ごとの今の版から組み立てる（`patients.md` 4.8節）。
 - 確かめている試験：API組 `REQ203_1_every_surface_shows_each_patients_own_number_and_identity_in_all_four_fields`・`REQ202_1_duplicate_candidate_rows_carry_each_candidates_own_number_and_identity`／受付API `REQ105_1_every_list_row_carries_its_own_patients_current_identity_even_for_look_alike_patients_and_after_a_correction`・`REQ105_1_list_rows_show_same_kana_and_mark_flags_and_the_current_version_values_after_a_correction`（受付一覧の行。#244）
 - 管理栄養士の一覧（#537、`tests/Zero.Api.Tests/Orders/Issue537NutritionWorklistAcceptanceTests.cs`）：`NR3_HZ010_every_request_and_appointment_row_carries_its_own_patients_number_name_and_age_on_the_asked_date_even_after_a_correction`（4項目がすべて違う2人で、片方の氏名・生年月日を訂正して版をずらした後に、依頼の行と予約の行のそれぞれの患者番号・氏名・年齢（`?date=` の日の時点）が、その行の患者IDの患者の今の版のもの）。画面の行は #752 で確かめる。
-- 次回の目安と次の予約（#539。HZ-551）：「目安はあるが予約がない」の一覧 `tests/Zero.Api.Tests/Orders/Issue539UnbookedListAcceptanceTests.cs` の `NV18_HZ010_every_list_row_carries_its_own_patients_identity_category_cancellation_target_date_and_encounter_even_after_a_correction`（同じ読みの2人を含む3人で、受付を作る順と目安の日の順を食い違わせ、1人の氏名・カナ・生年月日を訂正した後に、各行の識別情報・区分・最後に取り消した予約・目安の日・行の受付が、その行の患者IDの患者のもの）、受付一覧の次の予約 `tests/Zero.Api.Tests/Orders/Issue539NextVisitReceptionAcceptanceTests.cs` の `NV19_HZ010_each_encounter_row_shows_the_next_appointment_of_its_own_patient_and_the_same_reading_neighbour_without_one_shows_null`（同じ読みの2人と4項目がすべて違う1人で、受付を作る順と予約を作る順を逆にし、受付一覧の行ごとの `nextAppointment` がその受付の患者の予約で、予約のない同じ読みの隣の行と受付の読みは `null`）。画面の行は #539 の画面（`next-visit-guide.md` 14節）で確かめる。
+- 次回の目安と次の予約（#539。HZ-551）：「目安はあるが予約がない」の一覧 `tests/Zero.Api.Tests/Orders/Issue539UnbookedListAcceptanceTests.cs` の `NV18_HZ010_every_list_row_carries_its_own_patients_identity_category_cancellation_target_date_and_encounter_even_after_a_correction`（同じ読みの2人を含む3人で、受付を作る順と目安の日の順を食い違わせ、1人の氏名・カナ・生年月日を訂正した後に、各行の識別情報・区分・最後に取り消した予約・目安の日・行の受付が、その行の患者IDの患者のもの）、受付一覧の次の予約 `tests/Zero.Api.Tests/Orders/Issue539NextVisitReceptionAcceptanceTests.cs` の `NV19_HZ010_each_encounter_row_shows_the_next_appointment_of_its_own_patient_and_the_same_reading_neighbour_without_one_shows_null`（同じ読みの2人と4項目がすべて違う1人で、受付を作る順と予約を作る順を逆にし、受付一覧の行ごとの `nextAppointment` がその受付の患者の予約で、予約のない同じ読みの隣の行と受付の読みは `null`）。画面の側（#539 の画面の PR）：受付一覧の行と帯は、その行の応答の項目だけから出す（`web/src/nextVisit/nextVisit.booking.test.tsx` の「診察の後の行だけに、目安の日と予約の日を並べて出し…」・「選んだ行の帯に、状態によらず…」）。「次回の目安・予約なし」の一覧は、同じ読みの2人のうち押した行の患者と受付を予約に送る（同「「次回の目安・予約なし」の一覧から：…」、通し `web/e2e/next-visit.e2e.ts` の「REQ-605 の5・HZ-010・HZ-551・HZ-554：…」）。
 - 検査結果の未確認の一覧と知らせ（#534、`lab-results-review.md` 6.6・7.3 の「患者を見分ける組」。PR #874）：一覧の行・取消の知らせ・取り込めていない訂正の知らせは、行の患者 ID の患者の今の版から組み、患者の表示が欠けた不整合では応答全体を失敗にする。確かめている試験：`tests/Zero.Api.Tests/Orders/Issue534PendingListAcceptanceTests.cs` の `LV22_each_pending_row_and_notice_carries_the_identity_set_of_its_own_patient_P1_and_P1prime_with_same_kana_and_different_birth_dates`・`LV22_each_blocked_correction_notice_carries_the_identity_set_of_its_own_live_link_patient_P1_and_P1prime_never_swapped`・`LV19_the_detail_patient_id_is_the_current_live_link_patient_and_null_after_unlinking`、`Issue534MissingBannerTests.cs` の `LV22_when_a_row_patients_banner_is_missing_the_whole_pending_list_fails_and_no_row_is_shown_without_its_identity`。画面の側（LS-7。PR #916）：LP の行・選んだ行の帯・知らせ・取消の確かめの窓は、7.3 の行の中の組だけから出し、組み替えない。確かめている試験：`web/src/labResults/labPending.test.tsx` の「LS-7・HZ-010：同じ読みの P1・P1′ の行に、それぞれの行の中の生年月日・同じ読みの印を出し、選んだ行の帯と［結果を開く］はその行の患者と報告」（同じ読みで生年月日の違う2人の行に、それぞれ自分の生年月日だけが出て、両方の行に「同じ読みの患者あり」が出る。P1′ の行を選ぶと帯に P1′ の患者ID と生年月日が出て、［結果を開く］・Enter が行の患者 ID と報告 ID を渡す）・「知らせがあれば、どの範囲でも一覧の上に件数の1行を出し…」（取消の知らせに前の患者の患者ID・生年月日が知らせの中の組のまま出る）・「必須2：…」（取消の確かめの窓に前の患者の患者ID が出る）。窓の氏名・生年月日を項目ごとに確かめる試験はない。選んだ行の帯には同じ読みの印を出していない（PR #916 の画面の確認の推奨 R3。関連する次の変更で）。
 - 栄養指導の記録の未読の一覧と、結び付けられる依頼（#538、`nutrition-records.md` 6.7・7.6）：未読の行の患者は、その行の記録の患者（`records.clinical_record.patient_id`）の今の版から引く（依頼の受付からは引かない）。結び付けられる依頼は患者の条件を SQL に入れる。確かめている試験：`tests/Zero.Api.Tests/Orders/Issue538NutritionReadMarksTests.cs` の `NG8_HZ010_every_unread_row_carries_the_number_name_birth_date_and_sex_of_its_own_records_patient_after_a_correction`、`Issue538NutritionRecordAcceptanceTests.cs` の `NG5_HZ010_linkable_requests_of_P1_return_only_P1s_accepted_uncancelled_requests_and_nothing_of_P1prime`。
 - 過去の記録の一覧（#424、`tests/Zero.Api.Tests/Records/Issue424RecordHistoryTests.cs`）：`REQ302_1_history_of_each_patient_has_only_that_patients_records_…`（同じ読みの別の患者 P1・P1' で、応答の各行が要求した患者の記録だけ）。
@@ -1953,7 +1953,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 
 ### 次回の目安と次の予約（#539）
 
-材料は `next-visit-guide.md` の 15節の4。番号は、先に取り込まれた #534（PR #874）の HZ-540〜548 と重ならないよう HZ-549 から振った（PR #887 の main の取り込みで、はじめに振った HZ-540〜545 を付け直した）。画面（14節）はまだないので、画面の試験はどれも「まだ確かめていないこと」。
+材料は `next-visit-guide.md` の 15節の4。番号は、先に取り込まれた #534（PR #874）の HZ-540〜548 と重ならないよう HZ-549 から振った（PR #887 の main の取り込みで、はじめに振った HZ-540〜545 を付け直した）。画面（14節）は #539 の画面の PR で足した。画面の試験の略称は、面＝`web/src/nextVisit/nextVisit.exam.test.tsx`、予約＝`web/src/nextVisit/nextVisit.booking.test.tsx`、通し＝`web/e2e/next-visit.e2e.ts`。
 
 ### HZ-549 別の患者の画面で目安を入れる・取り除く・読む
 
@@ -1961,7 +1961,8 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：別の患者が一覧に載る・載らず、本来の患者の取り漏れが見えない。
 - 対策：記録・取り除き・読みは本文・問い合わせの `patientId` を受付の患者と照らし、違えば 409 で何も書かず、拒否を残す（設計メモ 6.1）。気づいた後は `mixup` で取り除き、前の受付の目安に戻る（6.7 の1）。取り違えの受付を取り消したときは、その受付の `withdrawn` も効かなくなる（NV-22。#866）。
 - 確かめている試験：目安API `NV4_patient_check_recording_removing_or_reading_with_another_patients_id_is_409_context_mismatch_writes_nothing_and_leaves_a_denial`／目安一覧 `NV10_the_latest_guide_decides_withdrawn_stops_listing_mixup_falls_back_and_walk_in_visits_do_not_hide_the_patient`／目安前 `NV22_HZ202_a_withdrawn_or_mixup_guide_on_a_cancelled_encounter_stops_deciding_and_the_previous_guide_lists_the_patient_again`
-- まだ確かめていないこと：画面ごと別の患者を開いて入れる誤りは API では止まらない（14節の開いている患者の切り替えの仕組みと画面の試験で防ぐ。画面は未作成）。受付を取り消さない取り違えで `withdrawn` を選び誤ると前の目安に戻らない（残る危険。14節で理由の種類を既定なしで選ばせる）。
+- 確かめている試験（画面）：面の「HZ-549 目安の面は、開いている患者・受付にだけ結び付く」の2件（入力中に別の患者へ移ると確かめが出て入力が残らない、送っていた保存の応答が移った後の患者の面・帯に出ない）・「409 next-visit-guide-context-mismatch：…」・「理由の種類に既定がなく、選ぶまで実行できない。…」・「取り違えで取り除くと「未記録」に戻り、…」・「取り消した受付では、…」。
+- まだ確かめていないこと：医師が初めから別の患者を開き、その患者の画面と気づかずに入れる誤りは、API でも画面でも止まらない（面の見出しの受付と、帯の患者の表示で気づくことに頼る）。受付を取り消さない取り違えで `withdrawn` を選び誤ると前の目安に戻らない（残る危険。画面は理由の種類を既定なしで選ばせ、効き方を前の目安の日付つきで出す）。
 
 ### HZ-550 目安から別の患者で予約を取る
 
@@ -1969,7 +1970,8 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：目安の患者は予約がないまま残り、別の患者に要らない予約ができる。
 - 対策：予約の作成に `sourceEncounterId` を受け、受付の患者と予約の患者が違えば 409 `appointment-source-patient-mismatch` で何も作らず拒否を残す。同じ `requestId` の送り直しでも照らし直す。取り消した受付は 409、受付の日以前の予約は 422（設計メモ 6.6。HZ-204 の型）。
 - 確かめている試験：目安受付 `NV13_HZ204_booking_another_patient_from_a_guides_encounter_is_409_source_patient_mismatch_creates_nothing_and_leaves_a_denial`・`NV13_a_resend_with_the_same_requestId_is_checked_again_so_a_mismatched_source_is_409_not_200`・`NV13_a_cancelled_source_is_409_a_date_not_after_the_visit_is_422_and_an_unknown_or_other_clinics_encounter_is_the_same_404`
-- まだ確かめていないこと：画面から `sourceEncounterId` を必ず付けて送ること（画面は未作成）。
+- 確かめている試験（画面）：予約の「受付一覧から：…押した行の受付 ID を必ず送る。…」・「「次回の目安・予約なし」の一覧から：…」・「409 appointment-source-patient-mismatch：…」・「未記録・読めないときは…どれでも受付 ID は送る」、通しの「HZ-550：…」（途中で受付 ID を別の患者のものに書き換えると、サーバーが断ってどちらの患者にも予約ができず、画面は入力と送信を止める）。
+- まだ確かめていないこと：なし。
 
 ### HZ-551 一覧の行・受付一覧の次の予約が、別の患者の事実と組み合わさる
 
@@ -1978,6 +1980,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 対策：3つの読みの結果を患者ID・受付ID を鍵にして組み合わせる（設計メモ 6.5・6.8。HZ-010 に結び付ける）。重ねて読む受付の集まりは、渡した受付の部分集合でなければ例外で止める。
 - 確かめている試験：目安一覧 `NV18_HZ010_every_list_row_carries_its_own_patients_identity_category_cancellation_target_date_and_encounter_even_after_a_correction`／目安受付 `NV19_HZ010_each_encounter_row_shows_the_next_appointment_of_its_own_patient_and_the_same_reading_neighbour_without_one_shows_null`／目安前 `NV21_HZ010_prior_and_later_guides_come_only_from_the_encounters_own_patient_not_from_other_patients_or_another_clinic`・`NV22_f_in_one_list_call_X_with_a_live_withdrawn_stays_unlisted_and_Y_with_a_cancelled_withdrawn_is_listed_regardless_of_others_cancellations`
 - 確かめている試験（順番）：目安順 `ORDER_patient_check_guides_and_bookings_never_cross_patients_or_clinics_and_versions_are_append_only_in_any_order`（種 887・8871・88711、各40手。毎手、一覧の行の受付がその行の患者の受付であることも見る）
+- 確かめている試験（画面）：予約の「診察の後の行だけに、…」・「選んだ行の帯に、…」・「条件・設定の日数・人数を一覧の上に出し、…区分と取り消した予約を行の患者のものとして出す」、通しの「REQ-605 の5・HZ-010・HZ-551・HZ-554：…」（同じ読みの2人のうち、取り消した患者の行だけが「予約を取り消した」になる）。氏名・カナの長い患者がいる日に、受付一覧の状態の列の目安の印が右の端で切れないこと：`web/e2e/reception-first-view.e2e.ts` の「…診察の後の行に次回の目安の印があり、氏名・カナの長い患者もいる日（#539）に、…」（1366×768・1366×660・1920×1080）。
 - まだ確かめていないこと：受付一覧の `nextAppointment` は、順番を入れ替える試験では見ていない（NV-19 の決まった場面だけ）。
 
 ### HZ-552 予約を取り消して取り直していない、または別の用件の予約・受診で、定期の受診の取り漏れが一覧から消える
@@ -1986,7 +1989,8 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：予定した受診の取り漏れが一覧に載らず、受診が途切れる（HZ-202・HZ-216 の型）。
 - 対策：数えるのは基準の日より後の予約済み・来院せずの予約だけ。取り消しは `cancelled` の区分で載せ、取り直すと消える。予約のない受診は判定に使わず、目安の後の受診の日を一覧に出す（設計メモ 3.3・6.7 の2）。
 - 確かめている試験：目安一覧 `NV7_HZ202_a_patient_who_cancelled_and_did_not_rebook_is_listed_as_cancelled_with_the_last_cancellation_and_disappears_after_rebooking`・`NV8_REQ512_4_noshow_and_an_appointment_restored_by_encounter_cancellation_count_as_booked_but_a_visited_appointment_does_not`・`NV9_HZ216_same_day_appointments_do_not_count_a_preexisting_later_booking_counts_until_visited_and_any_kind_counts`
-- まだ確かめていないこと：別の種類の予約（診察でない予約）が予約済みのあいだは載らない（15節の2。残る危険）。目安の後の予約に来なかっただけの患者は本体のどこにも出ない（REQ-512 の4 の決定どおり。HZ-201）。
+- 確かめている試験（取り消した受付・画面）：目安前 `NV22_HZ202_a_withdrawn_or_mixup_guide_on_a_cancelled_encounter_stops_deciding_and_the_previous_guide_lists_the_patient_again`（取り消した受付の「出さない」が効き続けない）／通しの「REQ-605 の5・HZ-010・HZ-551・HZ-554：…」（予約を取り消すと一覧に「予約を取り消した」で載り、取り直すと消える）／面の「入力中→保存：…」（保存の後に目安と次の予約の日・種類を並べる）。
+- まだ確かめていないこと：別の種類の予約（診察でない予約）が予約済みのあいだは載らない（15節の2。残る危険。受付一覧の行には予約の種類を出さず、選んだ行の帯と予約を作る段に出す）。目安の後の予約に来なかっただけの患者は本体のどこにも出ない（REQ-512 の4 の決定どおり。HZ-201）。
 
 ### HZ-553 別の日・別の用件の受診で目安を保存する・出さないにして、前の目安が一覧の元でなくなる
 
@@ -1994,7 +1998,8 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：前の日の糖尿病内科の目安の取り漏れが一覧から消える。
 - 対策：同じ日は「記録」を `withdrawn` より先に選ぶ（6.7 の1）。目安の読みに `priorGuide`・`laterGuideBaseDate` を返し、画面で打ち消される前の目安の日を見せる（7.1・14.2・14.3）。
 - 確かめている試験：目安一覧 `NV10_on_the_same_day_a_set_guide_beats_withdrawn_even_if_withdrawn_was_recorded_later_two_sets_pick_the_earlier_target_and_all_withdrawn_is_not_listed`／目安前 `NV20_prior_guide_is_chosen_like_the_list_mixup_skips_withdrawn_stops_same_day_set_wins_two_sets_take_the_earlier_and_its_own_guide_is_never_used`・`NV20_later_guide_base_date_is_the_newest_later_day_with_a_set_or_withdrawn_guide_ignoring_mixup_and_the_same_day`
-- まだ確かめていないこと：画面の帯・面の文（画面は未作成）。別の日の受付で別の医師が `withdrawn` にすると前の目安に戻らない（残る危険。ADR-0051 の見直す条件）。
+- 確かめている試験（画面）：面の「未記録：決め方に既定がなく、タブ・見出し・帯に「未記録」と前の目安を出す…」・「理由の種類に既定がなく、…種類ごとに効き方を前の目安の日付つきで出し、…」・「前の目安が同じ日の別の受付の「記録」なら、…」・「入力中のまま確定の窓を開くと、…」。
+- まだ確かめていないこと：別の日の受付で別の医師が `withdrawn` にすると前の目安に戻らない（残る危険。ADR-0051 の見直す条件）。医師が「出さない」にした受付は、受付一覧の行・帯と予約を作る段では「次回の目安：未記録」と出て、入れ忘れと見分けられない（残る危険。`next-visit-guide.md` 14.4。医事職員は医師の指示で予約を取るかを決める。本番前に、受付の要約に取り除きの種類を足すかを決めて記録する）。
 
 ### HZ-554 設定が読めない・ないときに、過ぎた患者が一覧から消える
 
@@ -2002,7 +2007,8 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：一覧が出ない、または過ぎた患者が隠れる。
 - 対策：一覧は設定によらず全員を返し、設定は「過ぎた」の印だけに使う。読めない設定は `settingState = unreadable` で知らせ、印を付けない（設計メモ 3.6）。
 - 確かめている試験：目安一覧 `NV11_REQ605_5_without_the_setting_nobody_is_overdue_and_with_14_days_the_boundary_is_14_true_13_false_and_overdue_rows_come_first`・`NV11_an_unreadable_setting_still_returns_the_rows_with_setting_state_unreadable_and_no_overdue_mark`
-- まだ確かめていないこと：画面での「設定が読めない」の出し方（画面は未作成）。
+- 確かめている試験（画面）：予約の「条件・設定の日数・人数を一覧の上に出し、…」（設定ありで日数・人数とまとまりを出す）・「設定が %s：…」（なし・読めないを別の文で出し、どちらでも全員を出す）・「画面が知らない条件の符号は、…」・「空・失敗・権限なしを別の文で出す。…」。設定の書き出し・取り込みの境目（365 を通し 366 を拒む）：`tests/Zero.Api.Tests/TenantExport/Issue534OrdersSettingExportTests.cs` の `Setting_Import_AcceptsTheUpperLimitOfEachDefinitionAndRejectsOneAboveIt`。
+- まだ確かめていないこと：設定がある日数で「過ぎた」患者が出る形を、実際のアプリの通し試験では見ていない（画面の試験の作った応答だけ）。
 
 ### HZ-555 LP・知らせで選んだ報告が、開く前にその患者のものでなくなり、LR が知らせなしに同じ患者の別の報告を開く
 
@@ -2401,3 +2407,4 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-21：#965（受付一覧の状態の列が生年月日を覆う不具合。PR #972）で、HZ-010 に、性別を覆わない列にしたこと、カナを12字で折り返すこと、見込みの試験、測り直した留めない幅（境は未測定）と留めないときの文を書き、前の幅の値（約1020px・約1100px）を外した。HZ-146・HZ-501 に新しい通し試験（P-1〜P-3）と、まだ確かめていない幅（1366 より狭い・110% 以上、Windows の実物のスクロールバー）を書き添えた（コードレビュー M2）。
 - 2026-12-20：#546（M3-17 問診の取り込みと確かめ）の実装の PR #933 の臨床安全の必須 M3 で、領域 HZ-601〜699「問診の取り込みと患者の申告」を足した。`questionnaire-intake.md` 13節の表から HZ-601〜619 を、レビューで見つかった危険事象から HZ-620（取り除きの理由を変えた送り直し。臨床安全 M2）・HZ-621（過去の受付の問診を開く理由なしに読む。セキュリティ M1）・HZ-622（確認済みの問診を理由なしに直す。臨床安全 M1）・HZ-623（読みの時点のずれ。臨床安全 R1）・HZ-624（同じ種類の答えが2つ。臨床安全 R2）を足した。「確かめている試験」は試験の `Assert` が確かめた範囲で書き、画面の側（V-QI・QI-20・遅れて届いた応答）がまだないことを節の冒頭に書いた。HZ-006・HZ-007・HZ-401・HZ-408 に、問診の行への結び付けを書き足した。略号に、問診照合・問診画像・問診状態・問診確かめ・問診確かめ実装・問診DB・問診順番・問診理由・問診部品・問診出入・問診出入実装・分離（問診）を足した。
 - 2026-12-21：#543（M3-14 検査と栄養指導を中途データに入れる）の実装の PR #939 の臨床安全の必須 S1 で、`billing-medical-data.md` 12.14 の書き足しを入れた。HZ-519 に会計連携の2つの読み（`ListForBillingAsync`・`GetEncounterFactsManyAsync`）を種類で分ける場所として足し、HZ-111 に件数の非NULL を DB で縛らず書く口の型と LN-09 で守ること（#543 のコメントの R1・R2）を足した。新しい危険事象の案 (a)〜(e) を HZ-167〜171 として足した（番号は main と開いている PR の使っていない HZ-167 から振った。書き手は analyst でなく開発担当）。同じ PR の必須 S2 で、12.13.1 の「壊して確かめる」(1)〜(5) を当てた結果（壊した箇所と落ちた試験）を HZ-106・HZ-111・HZ-167・HZ-169 と HZ-519 に書いた。
+- 2026-12-22：#539 の画面の PR で、HZ-010・HZ-549〜554 の「画面は未作成」を外し、画面の試験と通し試験を結び付けた。HZ-552 に取り消した受付の目安の試験（NV-22）を結び、HZ-553 に「出さない」にした受付が受付一覧で「未記録」と出ることを書き添えた。

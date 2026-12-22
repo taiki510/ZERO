@@ -27,10 +27,11 @@
   align-items: baseline;
   gap: 0 var(--zero-space-4);
   margin-bottom: var(--zero-space-1);
-  padding: var(--zero-space-1) var(--zero-space-2);
+  padding: var(--zero-space-half) var(--zero-space-2);
   border: var(--zero-border-width) solid var(--zero-color-border);
   border-radius: var(--zero-radius-control);
   background: var(--zero-color-surface-muted);
+  font-size: var(--zero-font-size-sub);
   line-height: var(--zero-line-height-dense);
 }
 
@@ -40,8 +41,8 @@
 
 .form {
   display: grid;
-  gap: var(--zero-space-1);
-  padding: var(--zero-space-1) var(--zero-space-2);
+  gap: var(--zero-space-half);
+  padding: var(--zero-space-half) var(--zero-space-2);
   border: var(--zero-border-width) solid var(--zero-color-border);
   border-radius: var(--zero-radius-control);
 }
@@ -56,7 +57,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--zero-space-1) var(--zero-space-3);
+  gap: var(--zero-space-half) var(--zero-space-2);
   margin: 0;
   padding: 0;
   border: 0;
@@ -83,28 +84,44 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
-/* 数・目安の日・メモを1行に並べる（1366×660 で、保存のボタンまでを面の中に収める。14.9） */
+/*
+ * 1行目に決め方・数・目安の日、2行目にメモと保存を並べる（14.9。1366×660 で、保存のボタンまでを面の区画の中に収める）。
+ * そのため、この面の欄だけ、条件（「1〜104」「500文字まで」）を欄の下でなく右に置く。
+ */
 .fields {
   display: flex;
   flex-wrap: wrap;
-  align-items: flex-start;
-  gap: var(--zero-space-1) var(--zero-space-3);
+  align-items: center;
+  gap: var(--zero-space-half) var(--zero-space-2);
+}
+
+.fields > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--zero-space-2);
 }
 
 .target {
-  min-width: 9em;
-  padding-top: calc(var(--zero-font-size-body) * var(--zero-line-height-dense) + var(--zero-space-2));
   font-weight: var(--zero-font-weight-bold);
   white-space: nowrap;
 }
 
-.memoField {
+.fields > .memoField {
   flex: 1 1 14em;
   min-width: 0;
 }
 
 .memoField > div {
-  justify-items: stretch;
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--zero-space-2);
+}
+
+.memoField > div > span:has(input) {
+  flex: 1 1 8em;
 }
 
 .memoField input {
@@ -120,8 +137,9 @@
   margin-top: var(--zero-space-1);
 }
 
-.spacer {
-  flex: 1;
+/* 入力の欄を開いているときは、操作は欄の2行目にあるので、空の行を残さない */
+.actions:empty {
+  display: none;
 }
 
 /* 保存した目安と次の予約を並べる小さな表 */

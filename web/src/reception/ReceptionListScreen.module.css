@@ -195,6 +195,15 @@
 }
 
 /*
+ * 狭める形では、次回の目安の印（「次回の目安：01/09・予約 12/26」。next-visit-guide.md 14.4）が 15字分に入らない。
+ * 右の端で切れると予約の有無と日付が読めないので、この形のときだけ、印の中を「：」「・」の後で折り返す（日付の途中では折り返さない）。
+ */
+.list table[data-sticky-end-fit='compact'] .marks > [data-mark] {
+  white-space: normal;
+  word-break: keep-all;
+}
+
+/*
  * 会計連携の列：この列だけ文で折り返してよい。ただし一覧は横にはみ出して細い列が押し縮められるので、文字10個分の幅は取る
  * （「送れない（確定した記録がない）」を2行までに収め、3段の行を作らない。V-05 の行の数）。
  */
@@ -302,4 +311,20 @@
 .asOfStalled {
   color: var(--zero-color-caution);
   font-weight: var(--zero-font-weight-bold);
+}
+
+/*
+ * 高さの低い画面（1366×660 など）：帯に次回の目安の行（.bandNext。#539）を足した分を、見出しの行と帯の余白を刻みの半分にして一覧へ戻す
+ * （診察の後の行がすべて2段になる日にも、一覧の行を6行見せる。V-05）。
+ */
+@media (max-height: 700px) {
+  .head {
+    gap: var(--zero-space-half);
+    padding-block: var(--zero-space-half);
+  }
+
+  .band {
+    gap: var(--zero-space-half);
+    padding-block: var(--zero-space-half);
+  }
 }
