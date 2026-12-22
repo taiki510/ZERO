@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：会計連携（画面B）の中途データ：送れないとき（#543）</title>
+<link rel="stylesheet" href="md.css">
+</head>
+<body>
+<!--
+  docs/specs/billing-link-m3-ui.md 14.4 の見本。
+  場面：請求用コードのない検査が2件（lab-claim-code-missing）と、確定していない栄養指導の記録が1件（open-nutrition-record-drafts）が同時にある。
+  先に「1つも送っていない」と、どの部分が送られていないかを書く（PR #939 の動作確認 R2、HZ-171）。
+  値・氏名・薬・検査はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="k">患者ID</span><span class="pid mono">0000101</span><span class="name">架空 春子</span><span>カクウ ハルコ</span><span>1958/03/14（満68歳）</span><span>女</span></div>
+    <div class="marks"><span class="mark">同じ読みの患者あり</span><span class="mark allergy">アレルギー：あり（薬）</span></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul><li><a href="#">受付一覧</a></li><li><a href="#">予約一覧</a></li><li><a href="#">患者を探す（F2）</a></li></ul>
+      <div class="patient-group">
+        <h2>開いている患者：架空 春子（0000101）</h2>
+        <ul><li><a href="#">患者の基本情報</a></li><li><a href="#">本日 09:55 の受付</a></li></ul>
+        <ul class="indent"><li><a href="#" aria-current="page">会計連携</a></li></ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>会計連携</h1>
+        <span><b>架空 春子</b>（患者ID <span class="mono">0000101</span>）</span>
+        <span>2026/12/17 09:55 受付（本日）　糖尿病内科　担当 架空 一郎</span>
+        <span class="state plain">会計待ち</span>
+        <span class="spacer"></span>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="md-page">
+          <div class="md-line"><h2>1. レセコンの患者番号</h2><span class="mono">RS0001</span><span class="sub">（未確認）対応づけ：架空 事務子 2026/11/19 09:40</span></div>
+          <div class="md-line"><h2>2. 来院</h2><span class="state confirmed">受理</span></div>
+          <section class="card md-card">
+            <div class="md-line"><h2>3. 中途データ</h2><span class="state plain">未送信</span><span class="mark caution">送れない理由 2件</span></div>
+            <div class="notice caution md-notice" role="status"><b>注意</b><div>
+              <p><b>この受付の中途データは、1つも送っていません（処方・病名・検査・栄養指導のどれも）。</b></p>
+              <ul>
+                <li>確定していない栄養指導の記録が1件あります（書いている職員：架空 栄子）。管理栄養士に、確定か破棄を頼んでください。</li>
+                <li>請求用コードのない検査が2件あります（架空血糖、架空クレアチニン）。このままでは、ほかの処方・病名・栄養指導も ZERO から送れません。栄養指導の記録が確定か破棄されたら、レセコンにこの受付の中途データがまだないことを確かめて、下の内容を<b>すべて</b>レセコンで入れてください。検体を検査会社に出す前なら、医師に検査の指示の取消と出し直しを頼み、ZERO から送ることもできます。</li>
+              </ul>
+            </div></div>
+            <div class="md-ops">
+              <button disabled>中途データを確かめて送る</button>
+              <span class="sub">上の理由が片付くと送れます。</span>
+              <span class="spacer"></span>
+              <span class="sub">11:15 時点の内容</span><button>状態を読み直す</button>
+            </div>
+            <h3 style="margin:0">この受付の内容（送っていません）</h3>
+            <table class="md-items">
+              <tbody>
+                <tr><th class="group" rowspan="2" scope="rowgroup">処方<small>2行</small></th><td><span class="name">架空インスリン注 300単位キット</span></td><td>1回 朝6単位・昼4単位・夕8単位　1日3回　28日分</td></tr>
+                <tr><td><span class="name">架空メトホル錠 250mg</span></td><td>1日 2錠　1日2回　28日分</td></tr>
+              </tbody>
+              <tbody>
+                <tr><th class="group" rowspan="1" scope="rowgroup">病名<small>1件</small></th><td><span class="name">架空性2型糖尿病</span></td><td><span class="mark">主病</span>　開始 2024/04/11</td></tr>
+              </tbody>
+              <tbody>
+                <tr><th class="group" rowspan="3" scope="rowgroup">検査（当日）<small>3件</small></th><td><span class="name">架空HbA1c</span></td><td>院内</td></tr>
+                <tr><td><span class="name">架空血糖</span></td><td><span class="mark caution">請求用コードなし</span></td></tr>
+                <tr><td><span class="name">架空クレアチニン</span></td><td><span class="mark caution">請求用コードなし</span></td></tr>
+              </tbody>
+              <tbody>
+                <tr><th class="group" scope="rowgroup">栄養指導<small>0件</small></th><td colspan="2"><span class="mark caution">確定していない記録 1件</span></td></tr>
+              </tbody>
+            </table>
+          </section>
+          <div class="md-line"><h2>4. 来院の送信の記録</h2><span class="sub">（今の表のまま）</span></div>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

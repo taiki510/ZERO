@@ -692,6 +692,8 @@ public sealed record ReceiptMedicalDataSubmission(
 
 ### 12.16 画面
 
+（#543 で書いた：`billing-link-m3-ui.md` 14節。API に足すことの頼みは同 14.10。）
+
 画面設計担当（`ux-designer`）が `billing-link-m3-ui.md` に節を足す：下見の検査・栄養指導の並べ方、「送らない検査（前の受付の指示）」と「記録がまだない栄養指導の依頼」の示し方（送信を止めない知らせとして）、`open-nutrition-record-drafts`・`lab-claim-code-missing` の 409 の示し方、印の部分 `lab_orders`・`nutrition` の文言、`partialRegistered` の `drugs` の文言（12.9）。約束に当たる点：下見の応答の `patientId`・`encounterId` を開いている受付と照らす（#224 の共通の仕組み。6.1 のまま）。栄養指導の記録の中身を医事職員の画面に出さない。
 
 ### 12.17 未決事項
