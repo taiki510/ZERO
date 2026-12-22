@@ -555,11 +555,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   /** 今の入力を下書きとして保存し、保存できた下書きを返す（保存するものがなければ今の下書き）。保存できなければ null。重ならないよう1件ずつ送る。 */
   const saveDraftNow = useCallback(async (): Promise<Draft | null> => {
     while (saving.current !== null) await saving.current
+    let attempted: PendingQuotes = noPending
     const run = (async (): Promise<Draft | null> => {
       const d = draftRef.current
       if (d === null || blockRef.current !== null) return null
       if (pendingRef.current.adds.some((a) => a.state === 'unsent')) changePending((now) => ({ ...now, adds: now.adds.map((a) => ({ ...a, state: 'sending' })) }))
       const quotes = pendingRef.current
+      attempted = quotes
       const content = formRef.current
       const reason = reasonRef.current
       const clinicalAt = clinicalAtToSend()
@@ -670,7 +672,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     try {
       const done = await run
       // 保存できなかった：足す引用は「保存していない引用」として残し、次の保存で送る。外す操作は行に戻す（［外す］をもう一度押せる）。
-      if (done === null && hasPending(pendingRef.current)) changePending((now) => ({ adds: now.adds.map((a) => ({ ...a, state: 'unsent' })), removes: [] }))
+      // 待っている間に押された分（この回で送っていないもの）は、次の保存が送るので触らない。
+      if (done === null && hasPending(attempted))
+        changePending((now) => ({
+          adds: now.adds.map((a) => (attempted.adds.includes(a) ? { ...a, state: 'unsent' } : a)),
+          removes: now.removes.filter((id) => !attempted.removes.includes(id)),
+        }))
       return done
     } finally {
       if (saving.current === run) saving.current = null
