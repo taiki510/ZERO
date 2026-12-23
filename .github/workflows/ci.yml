@@ -4,7 +4,7 @@
 # main へのプッシュでは、PRのCIで同じ中身を確かめたジョブと、最後に通った main から関係する変更のないジョブを飛ばす（#1031。規則は
 # scripts/ci-main-jobs.sh）。毎日1回、すべてのジョブを流す。迷ったとき（判定できない、changes が落ちた）は流す側に倒すため、
 # 各ジョブの条件は「changes が false と答えたときだけ飛ばす」（!= 'false'）の形にする。
-# 実行先はリポジトリ変数 CI_RUNS_ON で切り替える（例：["self-hosted","linux","x64","zero"]）。未設定なら GitHub のホストランナー（ADR-0010）。
+# 実行先は GitHub のホストランナー（ジョブごとに新しい仮想マシン）に固定する。公開リポジトリなので、自前のランナーでは動かさない（ADR-0061）。
 # 外部アクションはコミットのハッシュで、コンテナはダイジェストで固定する。更新は Dependabot の PR で行う。
 name: CI
 
@@ -46,7 +46,7 @@ jobs:
     permissions:
       contents: read
       actions: read # main の実行が、PRのCIの結果と印を読む
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       backend: ${{ steps.select.outputs.backend }}
@@ -121,7 +121,7 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2]
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     # 上限は止まった試験を打ち切るためのもので、検査の中身ではない（経緯は #603・#946）。
     # 53分は「準備2分＋枠の待ちの上限20分＋試験の段の最長20.6分×1.5」の切り上げ（#947 の段2。設計の 3.7。20.6分は
     # 分けた版の負荷の重なった実行の測った値で、1.5倍は #603 の決め方）。待ちの上限（下の ZERO_HEAVY_WAIT_MAX）や試験の段の
@@ -243,7 +243,7 @@ jobs:
     name: 画面（lint・型検査・テスト・ビルド）
     needs: [changes]
     if: ${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
       run:
@@ -273,7 +273,7 @@ jobs:
   # ブラウザは外への出口のないネットワークにだけつながり、開けるのはこのジョブで起動したアプリだけ。sudo は使わない。
   e2e:
     name: 画面の通し試験（ブラウザ）
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # バックエンドと画面が通ってから流す（今までどおり）。変更に関係がなく飛ばしたもの（skipped）は、通ったものと同じに扱う。
     # 落ちた・取り消されたものがあれば流さない
@@ -322,7 +322,7 @@ jobs:
     name: 運用のスクリプト（偽の claude で連続運転を試す・イメージの固定）
     needs: [changes]
     if: ${{ !cancelled() && needs.changes.outputs.ops != 'false' }}
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     # 試験が増えて10分を超え、main でも打ち切られるようになったため20分にした（#297。2026-12-05 時点で約10分）。
     # 負荷の高いときに成功が約19分（2026-12-22 の 18分58秒）まで来たので30分にした（#947 の段2。最長の1.5倍。#603 の決め方）
     timeout-minutes: 30
@@ -342,7 +342,7 @@ jobs:
 
   container:
     name: コンテナ（ビルド・部品表）
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     # 条件の考え方は e2e と同じ
     needs: [changes, backend, frontend]
