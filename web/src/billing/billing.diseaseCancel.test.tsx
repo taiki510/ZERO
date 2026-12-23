@@ -88,6 +88,22 @@ const stateOf = (md: ReturnType<typeof medicalData>) => ({
   changedAfterSubmission: md.cancelledDiseaseCount !== null && md.cancelledDiseaseCount > 0 ? { parts: ['diseases'], lastChangedAt: '2026-12-18T05:34:00Z' } : null,
 })
 
+/** 中途データの下見（billing-medical-data.md 6.1。節3 の表と、削除・送る窓が使う）。送れる形で、病名が1件だけある。 */
+const preview = (over: Record<string, unknown> = {}) => ({
+  patientId: 'p-1',
+  encounterId: 'e-1',
+  externalPatientNumber: '12345',
+  contentsVersion: 'cv-1',
+  drugs: [],
+  diseases: [{ versionId: 'dv-1', name: '架空病名', coded: true, modifiers: [], changeKind: 'registration', primary: true, suspected: false, startedOn: '2026-12-01', outcome: 'none', outcomeOn: null }],
+  labs: [],
+  nutrition: [],
+  labsNotSent: [],
+  nutritionRequestsAwaitingRecord: 0,
+  blockers: [],
+  ...over,
+})
+
 function fakeServer(encounterStatus: 'awaiting_billing' | 'settled', md: ReturnType<typeof medicalData>) {
   const state = stateOf(md)
   const row = {
@@ -119,6 +135,7 @@ function fakeServer(encounterStatus: 'awaiting_billing' | 'settled', md: ReturnT
       if (url === '/api/encounters/e-1')
         return json({ encounterId: 'e-1', patientId: 'p-1', serviceDate: '2026-12-18', acceptedAt, department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'first', status: encounterStatus })
       if (url === '/api/encounters/e-1/billing-submissions' && method === 'GET') return json({ state, attempts: [visitState.lastAttempt], medicalData: md })
+      if (url === '/api/encounters/e-1/medical-data-preview') return json(preview())
       if (url === '/api/encounters/e-1/settlement') return json({ settlement: { state: 'none', inquiryId: null, inquiredAt: null, inquiredBy: null, cause: null, candidateCount: null, invoices: [], confirmation: null, allowedActions: ['inquire'] } })
       if (url === '/api/patients/p-1/receipt-system-link') return json({ externalPatientNumber: '12345', linkedAt: '2026-12-01T00:00:00Z', linkedBy: clerkStaff, verification: 'not_verified' })
       if (/^\/api\/patients\/p-1(\?.*)?$/.test(url) && method === 'GET') return json(detail)
@@ -140,15 +157,16 @@ async function openBilling() {
   fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
   fireEvent.click(await screen.findByRole('row', { name: /架空\s太郎/ }))
   fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '会計連携を開く' }))
-  return screen.findByRole('region', { name: /2\. 会計連携の状態/ })
+  // 中途データの文と操作は、節3「中途データ」にまとまった（billing-link-m3-ui.md 14.2。#543）
+  return screen.findByRole('region', { name: /^3\. 中途データ/ })
 }
 
 const norm = (el: Element | null) => (el?.textContent ?? '').replace(/\s+/g, ' ')
 
 const awaitingText =
-  '送った後に、病名が取消されました。送る内容の下見の病名（今 ZERO から送る病名。取消した病名は入りません）と、レセコンの病名を比べて、レセコンを ZERO の内容に直してください。'
+  '送った後に、病名が取消されました。下の表の病名（今の ZERO の病名。取消した病名は入りません）と、レセコンの病名を比べて、レセコンを ZERO の内容に直してください。'
 const settledText =
-  '会計済みの受付です。送った後に、病名が取消されました。送る内容の下見の病名（今 ZERO から送る病名。取消した病名は入りません）と、レセコンの病名を比べて、レセコンで直してください。請求の済んだ月の訂正・返戻の扱いは、ZERO の外で行います。'
+  '会計済みの受付です。送った後に、病名が取消されました。下の表の病名（今の ZERO の病名。取消した病名は入りません）と、レセコンの病名を比べて、レセコンで直してください。請求の済んだ月の訂正・返戻の扱いは、ZERO の外で行います。'
 
 afterEach(() => {
   cleanup()
@@ -160,6 +178,9 @@ describe('REQ-406 の15・DC-V8：会計連携の画面B の、送った後に�
     fakeServer('awaiting_billing', medicalData(2))
     const state = await openBilling()
     await waitFor(() => expect(norm(state)).toContain(awaitingText))
+    // 「下の表」と名指しした表が、同じ節にある
+    expect(norm(await within(state).findByRole('table'))).toContain('架空病名')
+    // 取消した病名の数は出さない（表の件数・時刻の数字は別）
     const t = norm(state)
     expect(t).not.toMatch(/2件|２件|2つ|病名が2/)
     expect(t).not.toMatch(/削除すると[^。]*病名[^。]*(消え|残)/)
@@ -178,12 +199,13 @@ describe('REQ-406 の15・DC-V8：会計連携の画面B の、送った後に�
   })
 
   it('DC-V8_会計済み：注意の文を会計済みの文に替え（ZERO の外で行う請求の済んだ月の扱いを書く）、数を出さない', async () => {
-    fakeServer('settled', medicalData(1))
+    // 表に出る今の病名の件数（1件）と重ならない数で確かめる
+    fakeServer('settled', medicalData(3))
     const state = await openBilling()
     await waitFor(() => expect(norm(state)).toContain(settledText))
     const t = norm(state)
     expect(t).not.toContain('レセコンを ZERO の内容に直してください')
-    expect(t).not.toMatch(/1件|１件/)
+    expect(t).not.toMatch(/3件|３件|3つ|病名が3/)
   })
 
   it('DC-V8_会計済み（BL-5 の操作が画面B にある前提）：操作の並びは［レセコンで直した］が主で、［中途データを削除する］は別の組にあり、すぐ左に「すすめません」の文を置く', async () => {

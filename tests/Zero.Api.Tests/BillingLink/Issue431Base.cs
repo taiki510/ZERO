@@ -363,12 +363,13 @@ public abstract class Issue431Base : Issue430Base
         DeleteMdAsync(r.S.Clerk, submissionId, r.PatientId, r.EncounterId, key);
 
     /// <summary>新しい世代の送り直し（今の送信の口に replacesSubmissionId を足す。12.4）。</summary>
-    protected static Task<HttpResponseMessage> ReplaceMdAsync(Browser browser, string encounterId, string patientId, string replaces, Guid? key = null) =>
-        browser.PostAsync(MdPath(encounterId), new JsonObject
+    protected static async Task<HttpResponseMessage> ReplaceMdAsync(Browser browser, string encounterId, string patientId, string replaces, Guid? key = null) =>
+        await browser.PostAsync(MdPath(encounterId), new JsonObject
         {
             ["patientId"] = patientId,
             ["idempotencyKey"] = (key ?? Guid.NewGuid()).ToString(),
             ["replacesSubmissionId"] = replaces,
+            ["expectedContentsVersion"] = await CurrentContentsVersionAsync(browser, encounterId), // 新しい世代でも必須（#543。14.5）
         });
 
     protected static Task<HttpResponseMessage> ReplaceMdAsync(Ready431 r, string replaces, Guid? key = null) =>

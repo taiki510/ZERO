@@ -631,7 +631,7 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   await meter.click(billingRow)
   await meter.key('Enter')
   await meter.ready(page.getByRole('heading', { name: new RegExp(`会計連携\\s対象：患者ID ${p1.number}`) }))
-  const state = page.getByRole('region', { name: /2\. 会計連携の状態/ })
+  const state = page.getByRole('region', { name: /2\. 来院/ })
   await meter.click(state.getByRole('button', { name: '送信の内容を確かめる…' }))
   const sendDialog = page.getByRole('dialog', { name: '会計連携に送信する' })
   await meter.ready(sendDialog)
@@ -644,7 +644,7 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   // 模擬の相手は、開発の環境では照会のときに会計の済んでいない受付の会計を架空の金額（請求 1,230 円・入金 1,230 円・未収 0 円）で確定させる
   // （レセコンで会計を確定した場面を模す。試験用の HTTP の口は作らない。billing-link-m3.md 14.7）。P1 の識別情報は開発の環境の模擬の患者の台帳にある。
   await meter.scene('9の後 会計の結果を照会し、会計済みにする', '医事職員A')
-  const settlement = page.getByRole('region', { name: '4. 会計の結果' })
+  const settlement = page.getByRole('region', { name: '5. 会計の結果' })
   await meter.click(settlement.getByRole('button', { name: '会計の結果を照会する' }))
   const invoices = settlement.getByRole('table')
   await meter.ready(invoices)
@@ -664,7 +664,7 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   // UI-7-6：会計済みにした後（受付の読み直しで状態が変わり、会計の結果をもう一度読み直した後も）、フォーカスは［会計の結果を照会する］
   // （なければ節の見出し）にあり、body に落ちない。キーボードで操作する職員が、どこにいるかを見失わない。
   const inquireAgain = settlement.getByRole('button', { name: '会計の結果を照会する' })
-  const afterSettle = (await inquireAgain.count()) > 0 ? inquireAgain : settlement.getByRole('heading', { name: '4. 会計の結果' })
+  const afterSettle = (await inquireAgain.count()) > 0 ? inquireAgain : settlement.getByRole('heading', { name: '5. 会計の結果' })
   await expect(afterSettle).toBeFocused()
   if ((await inquireAgain.count()) > 0) await expect(inquireAgain).toBeEnabled()
   await expect(afterSettle).toBeFocused()
