@@ -17,7 +17,6 @@ namespace Zero.Api.Tests.Orders;
 /// 落ちたら種と操作の列を出す（氏名・値は出さない）。
 /// </summary>
 [Trait("Issue", "1092")]
-[Trait("Status", "Pending")]
 public sealed class Issue1092OrderIndependenceTests : Issue1092LabReadsTestBase
 {
     private enum Op

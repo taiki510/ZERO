@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Orders;
 /// 設計は docs/specs/lab-results-import.md 13.13・13.8・13.9・7.4・7.7。推測した名前は <see cref="Issue1092LabReadsTestBase"/> の W2・W3・W5。
 /// </summary>
 [Trait("Issue", "1092")]
-[Trait("Status", "Pending")]
 public sealed class Issue1092ReportDetailAcceptanceTests : Issue1092LabReadsTestBase
 {
     // ---------- A2 ----------

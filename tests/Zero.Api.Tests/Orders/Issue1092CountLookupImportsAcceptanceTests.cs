@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Orders;
 /// 設計は docs/specs/lab-results-import.md 13.13・13.3〜13.5・5.5・7.1〜7.3。推測した名前は <see cref="Issue1092LabReadsTestBase"/> の W1・W6〜W8。
 /// </summary>
 [Trait("Issue", "1092")]
-[Trait("Status", "Pending")]
 public sealed class Issue1092CountLookupImportsAcceptanceTests : Issue1092LabReadsTestBase
 {
     /// <summary>受付番号の口が返してはならない、患者・結果の側の情報の項目。</summary>

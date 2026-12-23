@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Orders;
 /// <c>lab_report.unlinked_viewed</c> が残る（13.12 の LI-V15 の (a)〜(e)）。実装前の受入テスト。設計は docs/specs/lab-results-import.md 13.13 の A4・7.7・8節。
 /// </summary>
 [Trait("Issue", "1092")]
-[Trait("Status", "Pending")]
 public sealed class Issue1092UnlinkedViewAuditAcceptanceTests : Issue1092LabReadsTestBase
 {
     private const string Reason = "result_followup";
