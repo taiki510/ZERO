@@ -137,8 +137,9 @@ export function MedicalDataTable({ preview, caption }: { preview: MedicalDataPre
 }
 
 /** ZERO から送らない検査（前の受付で出て、この受付に当たる指示。14.3）。表に混ぜると送る行と読むので、別の枠で置く。注意の形にしない（採っていない検査まで入れさせない。HZ-167）。
- * hold は、同じ画面が「レセコンに入れないで」と言っているとき。枠だけが「入れてください」と促すと、別の患者の会計に入る（HZ-106）か、確定前の分が漏れる（HZ-168・HZ-170）。 */
-export function LabsNotSent({ preview, hold = false }: { preview: MedicalDataPreview; hold?: boolean }) {
+ * hold は、同じ画面が「レセコンに入れないで」と言っているときと、送信・削除の結果が分からない間。枠だけが「入れてください」と促すと、別の患者の会計に入る（HZ-106）か、
+ * 確定前の分が漏れる（HZ-168・HZ-170）か、手で入れた分を照会が ZERO の送信と読む（HZ-107）。渡し忘れると入れさせる側に倒れるので、省けない形にする。 */
+export function LabsNotSent({ preview, hold }: { preview: MedicalDataPreview; hold: boolean }) {
   if (preview.labsNotSent.length === 0) return null
   return (
     <div className={styles.notSent} role="group" aria-label="ZERO から送らない検査">

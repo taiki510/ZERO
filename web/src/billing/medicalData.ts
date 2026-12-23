@@ -222,6 +222,14 @@ export function mayBeAtReceipt(md: MedicalDataView): boolean {
   return md.status !== 'not_submitted' && md.status !== 'rejected'
 }
 
+/**
+ * 送信・削除の結果がまだ分からない状態か（送信中・不明、削除の送信中・不明。状態を読めないときも）。この間は、ZERO から送らない検査もレセコンに手で入れさせない
+ * （届いていない送信の後に手で入れると、照会がそれを ZERO の送信と読み、処方・病名が漏れたまま「受理」になりうる。14.3。HZ-107・HZ-171）。
+ */
+export function resultPending(md: MedicalDataView | null): boolean {
+  return md === null || md.status === 'sending' || md.status === 'unknown' || md.deletion === 'deleting' || md.deletion === 'unknown'
+}
+
 // ---- 止まる理由（14.4） ----
 
 /** 止：レセコンにも入れない。待：片付くのを待つ。手：レセコンで手で入れるしかない。空：送るものがない。 */

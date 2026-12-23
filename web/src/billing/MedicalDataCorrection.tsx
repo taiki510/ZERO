@@ -46,6 +46,8 @@ type Props = {
   onForbidden: () => void
   /** 操作の後に、画面B の状態を読み直す。 */
   onReload: () => void
+  /** 削除を送っている間・結果が分からない間（窓を閉じた後も）は真（呼ぶ側の「送らない検査」の枠の文を合わせる。billing-link-m3-ui.md 14.3）。 */
+  onDeletionPending: (pending: boolean) => void
 }
 
 /** 削除できる中途データの状態（billing-link-m3.md 12.4。受理・警告つき受理・一部だけ登録）。 */
@@ -140,6 +142,7 @@ export function MedicalDataCorrection({
   onUnauthorized,
   onForbidden,
   onReload,
+  onDeletionPending,
 }: Props) {
   const [pending, setPending] = useState<Pending | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -163,6 +166,9 @@ export function MedicalDataCorrection({
     focusTarget.current = id
     setFocusTick((n) => n + 1)
   }
+  // ［レセコンで直した］は、もう手で直した後の記録なので数えない
+  const deletionPending = pending !== null && pending.phase !== 'confirm' && pending.op !== 'fixed'
+  useEffect(() => onDeletionPending(deletionPending), [deletionPending, onDeletionPending])
   if (md === null) return null
 
   const settled = encounter.status === 'settled'

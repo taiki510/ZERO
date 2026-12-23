@@ -411,6 +411,140 @@ describe('14.2・14.3：「レセコンに入れないで」と、入れる・�
     expect(norm(document.body)).not.toMatch(/会計を進めて|レセコンで入れてください/)
   })
 
+  // ---- 送信・削除の結果が分からない間（14.3・14.6。手で入れた検査を、後の照会が ZERO の送信と読む。HZ-107・HZ-171） ----
+
+  const ENTER = 'この受付で採った検査だけ、レセコンで入れてください。採ったかどうかは、看護師に確かめてください。'
+  const box = (el: HTMLElement) => norm(within(el).getByRole('group', { name: 'ZERO から送らない検査' }))
+  const sent = { status: 'accepted', submissionId: 's-md-1' }
+
+  it.each([
+    ['送信が不明', { status: 'unknown', submissionId: 's-md-1' }, '照会で確かめるまで、レセコンで中途データを手で入れない'],
+    ['送信中', { status: 'sending', submissionId: 's-md-1' }, '送信中'],
+    ['削除が不明', { ...sent, deletion: 'unknown' }, '照会で確かめるまで、レセコンで中途データを手で直さないでください。'],
+    ['削除を送信中', { ...sent, deletion: 'deleting' }, '削除を送っています。'],
+  ])('HZ-107・HZ-171_中途データの%sの間は、送らない検査の枠も入れないよう書く', async (_name, md, text) => {
+    scene({ md, labsNotSent: notSent })
+    const section = await open()
+    await within(section).findByRole('table')
+    expect(norm(section)).toContain(text)
+    expect(box(section)).toContain(HOLD)
+    expect(box(section)).toContain('架空HbA1c前回')
+    expect(norm(document.body)).not.toContain('レセコンで入れてください')
+  })
+
+  it.each([
+    ['未送信', {}],
+    ['受理', sent],
+    ['一部だけ登録', { ...sent, status: 'partial', partialRegistered: ['drugs'] }],
+    ['拒否', { ...sent, status: 'rejected' }],
+    ['相違', { ...sent, status: 'conflict' }],
+    ['削除済み', { ...sent, deletion: 'deleted', resendRequired: true }],
+    ['削除できず残っている', { ...sent, deletion: 'still_present' }],
+    ['削除の拒否', { ...sent, deletion: 'rejected' }],
+  ])('結果が分かっている%sでは、採った検査を入れる案内のままにする（いつも「入れないで」にして検査を漏らさせない。HZ-168）', async (_name, md) => {
+    scene({ md, labsNotSent: notSent })
+    const section = await open()
+    await within(section).findByRole('table')
+    expect(box(section)).toContain(ENTER)
+  })
+
+  it('HZ-107・HZ-171_送っている間と、送れたか分からない間は、窓の中の枠も、窓を閉じた後の節の枠も、確かめ直しの間も入れないよう書く。受理と分かったら入れる案内に戻す', async () => {
+    const waits: ((r: Response) => void)[] = []
+    const s = scene({ labsNotSent: notSent, mdAfter: { ...sent, awaitingBillingMark: 'marked' } })
+    const base = globalThis.fetch
+    // 送信の応答を、試験が返すまで止める。台帳は、確かめ直しが済むまで送る前のまま（届いたかを台帳からも言えない場面）
+    let settledAt = false
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      const r = await base(input, init)
+      if (init?.method === 'POST') return new Promise<Response>((resolve) => waits.push(resolve))
+      if (!settledAt && String(input) === '/api/encounters/e-1/billing-submissions') {
+        const b = (await r.json()) as { medicalData: Record<string, unknown> }
+        return json({ ...b, medicalData: { ...b.medicalData, status: 'not_submitted', submissionId: null } })
+      }
+      return r
+    })
+    const section = await open()
+    fireEvent.click(await ready(SEND))
+    const dialog = await screen.findByRole('dialog')
+    expect(box(dialog)).toContain(ENTER)
+    fireEvent.click(within(dialog).getByRole('button', { name: '中途データを送る' }))
+    await waitFor(() => expect(waits).toHaveLength(1))
+    await waitFor(() => expect(box(dialog)).toContain(HOLD))
+    waits[0](problem(503, 'attempt-result-not-recorded'))
+    // 窓の中：結果が分からない間と、確かめ直しを送っている間
+    await waitFor(() => expect(norm(dialog)).toContain('送れたかどうか確かめられませんでした。'))
+    expect(box(dialog)).toContain(HOLD)
+    fireEvent.click(within(dialog).getByRole('button', { name: '送られたか確かめる' }))
+    await waitFor(() => expect(waits).toHaveLength(2))
+    expect(box(dialog)).toContain(HOLD)
+    waits[1](problem(503, 'attempt-result-not-recorded'))
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: 'やめる' })).toHaveProperty('disabled', false))
+    // 窓を閉じた後：節の枠・見出し・表の題のどれも、送っていないと読ませない
+    fireEvent.click(within(dialog).getByRole('button', { name: 'やめる' }))
+    const retry = await within(section).findByRole('button', { name: '送られたか確かめる' })
+    const closed = () => {
+      expect(box(section)).toContain(HOLD)
+      expect(within(section).getByText('送れたか確かめていません')).toBeTruthy()
+      expect(norm(section)).not.toMatch(/未送信|送っていません|送る内容|レセコンで入れてください/)
+    }
+    closed()
+    // 台帳を読み直しても送る前のままなら、まだ分からない
+    fireEvent.click(within(section).getByRole('button', { name: '状態を読み直す' }))
+    await waitFor(() => expect(within(section).getByRole('button', { name: '状態を読み直す' }).getAttribute('aria-disabled')).toBeNull())
+    closed()
+    fireEvent.click(retry.isConnected ? retry : within(section).getByRole('button', { name: '送られたか確かめる' }))
+    await waitFor(() => expect(waits).toHaveLength(3))
+    closed()
+    settledAt = true
+    waits[2](json({ status: 'accepted' }))
+    await waitFor(() => expect(within(section).getByText('受理')).toBeTruthy())
+    await waitFor(() => expect(box(section)).toContain(ENTER))
+    expect(s.sent).toHaveLength(3)
+  })
+
+  it('HZ-107_送れたか分からないまま窓を閉じて読み直したら手で入れるしかない理由ができていても、理由だけを出し、「1つも送っていません」もすべてを入れる案内も出さない', async () => {
+    const blockers: unknown[] = []
+    scene({ labsNotSent: notSent, blockers, replies: [() => 'network'] })
+    const section = await open()
+    fireEvent.click(await ready(SEND))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '中途データを送る' }))
+    await waitFor(() => expect(norm(document.activeElement)).toContain('送れたかどうか確かめられませんでした。'))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'やめる' }))
+    blockers.push(LAB_CODE_MISSING)
+    fireEvent.click(await within(section).findByRole('button', { name: '状態を読み直す' }))
+    await waitFor(() => expect(norm(section)).toContain('請求用コードのない検査が1件あります（架空血糖）。'))
+    expect(box(section)).toContain(HOLD)
+    expect(norm(section)).not.toMatch(/送っていません|レセコンで入れてください|未送信/)
+    expect(within(section).getByRole('button', { name: '送られたか確かめる' })).toBeTruthy()
+  })
+
+  it('HZ-107_確かめ直しが断られた後、状態の読み直しが終わるまでは、枠も入れないよう書く', async () => {
+    let release: () => void = () => undefined
+    const holdLedger = new Promise<void>((r) => (release = r))
+    scene({ labsNotSent: notSent, replies: [() => 'network', () => problem(403, 'forbidden')], mdAfter: sent, holdLedger })
+    const section = await open()
+    fireEvent.click(await ready(SEND))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '中途データを送る' }))
+    await waitFor(() => expect(norm(document.activeElement)).toContain('送れたかどうか確かめられませんでした。'))
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '送られたか確かめる' }))
+    await waitFor(() => expect(within(section).getByText('状態を読み直しています…')).toBeTruthy())
+    expect(box(section)).toContain(HOLD)
+    release()
+    await waitFor(() => expect(within(section).getByText('受理')).toBeTruthy())
+    await waitFor(() => expect(box(section)).toContain(ENTER))
+  })
+
+  it('HZ-107_削除の応答が届かず、削除できたか分からない間も、枠に入れないよう書く', async () => {
+    scene({ md: sent, visit: { changedAfterSubmission: { parts: ['lab_orders'], lastChangedAt: '2026-12-18T02:00:00Z' } }, labsNotSent: notSent, replies: [() => 'network'] })
+    const section = await open()
+    const del = await ready('中途データを削除する')
+    expect(box(section)).toContain(ENTER)
+    fireEvent.click(del)
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '中途データを削除する' }))
+    await waitFor(() => expect(norm(section)).toContain('削除できたかどうか確かめられませんでした。'))
+    await waitFor(() => expect(box(section)).toContain(HOLD))
+  })
+
   it.each([
     ['警告つき受理', { status: 'accepted_with_warning', warningCode: 'K2' }, 'レセコンで受付の内容を確かめてください'],
     ['受理', {}, 'レセコンが受け付けました（レセコンの受付：V-0001）。'],

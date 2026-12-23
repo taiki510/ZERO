@@ -34,7 +34,7 @@ import {
 import { fetchMedicalDataPreview, inquireMedicalData, resendSameMedicalData, submitMedicalData, type Ledger } from './api'
 import { LabsNotSent, MedicalDataTable, RequestsNotice } from './MedicalDataContents'
 import { MedicalDataCorrection } from './MedicalDataCorrection'
-import { mayBeAtReceipt, requestsText, sendTurnOf, stopOf, visitMissing, type MedicalDataPreview, type SendTurn } from './medicalData'
+import { mayBeAtReceipt, requestsText, resultPending, sendTurnOf, stopOf, visitMissing, type MedicalDataPreview, type SendTurn } from './medicalData'
 import styles from './MedicalData.module.css'
 
 type Props = {
@@ -75,6 +75,8 @@ type SendWindow = {
   readonly submissionId: string | null
   readonly preview: MedicalDataPreview
   readonly phase: 'confirm' | 'sending' | 'unknown'
+  /** 一度送って、結果が分からないままか（確かめ直しを送っている間も真）。 */
+  readonly unsure: boolean
   readonly open: boolean
 }
 
@@ -225,6 +227,8 @@ export function MedicalDataSection(props: Props) {
   /** 結果が分からない送信の確かめ直しが断られた後か（読み直しが終わるまで、状態の文字を出さない）。 */
   const [rechecked, setRechecked] = useState(false)
   const [inquiring, setInquiring] = useState(false)
+  /** 削除を送っている間・結果が分からない間か（MedicalDataCorrection が知らせる）。 */
+  const [deletionPending, setDeletionPending] = useState(false)
   /** 送り直しが「内容が変わった」で止まった送信（次の窓は、これを置き換える新しい世代で送る）。 */
   const [renewFor, setRenewFor] = useState<string | null>(null)
   const alive = useRef(true)
@@ -356,7 +360,7 @@ export function MedicalDataSection(props: Props) {
     setOpening(false)
     if (next === null) return
     if (next.kind === 'ok' && next.preview.blockers.length === 0) {
-      setWin({ op, key: crypto.randomUUID(), submissionId: md.submissionId, preview: next.preview, phase: 'confirm', open: true })
+      setWin({ op, key: crypto.randomUUID(), submissionId: md.submissionId, preview: next.preview, phase: 'confirm', unsure: false, open: true })
       return
     }
     focusOn(next.kind === 'ok' ? 'stop' : 'message')
@@ -388,7 +392,7 @@ export function MedicalDataSection(props: Props) {
     setMessage(null)
     setWin({ ...w, phase: 'sending' })
     const unknown = () => {
-      setWin({ ...w, phase: 'unknown' })
+      setWin({ ...w, phase: 'unknown', unsure: true })
       focusOn(w.open ? 'unknown' : 'retry')
     }
     let r: ApiResult<MedicalDataView>
@@ -487,14 +491,18 @@ export function MedicalDataSection(props: Props) {
   // ---- 描く ----
 
   // 確かめ直しの後の読み直しが終わるまで、古い状態（「未送信」など）を出さない。「読み直した状態で確かめて」の横にあると、手で入れてよいと読まれる（14.5。HZ-107）
-  const state = rechecked && busy ? { text: '状態を読み直しています…', attention: false } : stateOf(md, visitStop)
+  const rereading = rechecked && busy
+  /** 送った結果が分からず、読んだ台帳も送る前のまま。送っていないとも届いたとも書かない（14.5）。 */
+  const unsure = win !== null && win.unsure && turn !== null
+  const state = rereading ? { text: '状態を読み直しています…', attention: false } : unsure ? { text: '送れたか確かめていません', attention: true } : stateOf(md, visitStop)
   const changed = ledger.state.changedAfterSubmission ?? null
   const preview = view.kind === 'ok' ? view.preview : null
   const missing = preview !== null && visitMissing(preview)
   const conflict = md?.status === 'conflict' && md.deletion === null
   const stop =
     preview !== null && !missing && turn !== null && visitStop === null && preview.blockers.length > 0
-      ? stopOf(preview.blockers, { turn, conflict, settled, requests: preview.nutritionRequestsAwaitingRecord })
+      ? // 結果が分からない間は、相違と同じに「1つも送っていません」もレセコンで入れる案内も出さない（理由は出す。HZ-107）
+        stopOf(preview.blockers, { turn, conflict: conflict || unsure, settled, requests: preview.nutritionRequestsAwaitingRecord })
       : null
   const day = formatDate(encounter.serviceDate)
   const today = encounter.serviceDate === clinicToday()
@@ -504,14 +512,16 @@ export function MedicalDataSection(props: Props) {
   /** 結果が分からない送信がある間は、確かめ直しだけにする。 */
   const unsettledSend = win !== null && !win.open
   const lastResult = md === null ? null : lastResultText(md)
+  /** 送っている間・送信や削除の結果が分からない間は、送らない検査も手で入れさせない（節の枠と窓の中の枠の両方。14.3。HZ-107）。 */
+  const pendingResult = resultPending(md) || (win !== null && win.phase !== 'confirm') || deletionPending || rereading
 
-  const requestsForm = turn === null || visitStop !== null ? 'sent' : stop === null ? 'sendable' : stop.enterAll ? 'enter-all' : 'blocked'
+  const requestsForm = turn === null || visitStop !== null ? 'sent' : stop === null ? (unsure ? 'blocked' : 'sendable') : stop.enterAll ? 'enter-all' : 'blocked'
   const requests =
     preview === null || (requestsForm === 'sent' && (md === null || !mayBeAtReceipt(md))) ? null : requestsText(preview.nutritionRequestsAwaitingRecord, requestsForm)
   const contentsTitle =
-    turn !== null && stop === null && visitStop === null
+    turn !== null && stop === null && visitStop === null && !unsure
       ? '送る内容'
-      : md !== null && !mayBeAtReceipt(md)
+      : md !== null && !mayBeAtReceipt(md) && !unsure
         ? 'この受付の内容（送っていません）'
         : '今の ZERO の内容（送った時の内容とは違うことがあります）'
 
@@ -546,7 +556,7 @@ export function MedicalDataSection(props: Props) {
       {inquireTarget.label}
     </Button>
   )
-  const beside = stop !== null && operate && (
+  const beside = stop !== null && operate && !unsettledSend && (
     <span id={`${uid}-beside`} className={styles.sub}>
       {stop.beside}
     </span>
@@ -656,6 +666,7 @@ export function MedicalDataSection(props: Props) {
           onUnauthorized={onUnauthorized}
           onForbidden={onForbidden}
           onReload={onReload}
+          onDeletionPending={setDeletionPending}
         />
         {!cancelled && (
           <div className={styles.ops}>
@@ -682,7 +693,7 @@ export function MedicalDataSection(props: Props) {
         {preview !== null && !missing && (
           <>
             <RequestsNotice text={requests} />
-            <LabsNotSent preview={preview} hold={stop?.hold === true || visitStop !== null} />
+            <LabsNotSent preview={preview} hold={stop?.hold === true || visitStop !== null || pendingResult} />
             <h4 className={styles.contentsTitle}>{contentsTitle}</h4>
             <MedicalDataTable preview={preview} caption={contentsTitle} />
           </>
@@ -706,7 +717,7 @@ export function MedicalDataSection(props: Props) {
                   {`次の内容を、まとめて1回でレセコンへ送ります。処方 ${win.preview.drugs.length}行・病名 ${win.preview.diseases.length}件・検査 ${win.preview.labs.length}件・栄養指導 ${win.preview.nutrition.length}件。`}
                 </p>
                 <RequestsNotice text={requestsText(win.preview.nutritionRequestsAwaitingRecord, 'sendable')} />
-                <LabsNotSent preview={win.preview} />
+                <LabsNotSent preview={win.preview} hold={pendingResult} />
                 <MedicalDataTable preview={win.preview} caption="送る内容" />
               </div>
             </DialogBody>
