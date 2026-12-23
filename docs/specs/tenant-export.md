@@ -407,6 +407,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版25（#543。はじめ版23で作ったが、#911 が版23、#546 が版24を先に使ったので、その次）：会計連携の送った検査・栄養指導の明細（`billing_link/submission_lab_item.ndjson`・`submission_nutrition_item.ndjson`）、送信の `labItemCount`・`nutritionItemCount`、「直した」の記録の `labOrderVersions`・`nutritionRecordVersions`。読める版は `[1, …, 25]`。版24以下の書き出しは、明細を0件、件数・写しを NULL として読む。版24以下を名乗りながらこれらを持つ書き出しは拒む。中身と取り込みの確かめは 25節。
 - 版26（#949。実装の時点の main の版25（#543）の次）：検査結果への対応の7つの項目の種類（`orders/lab_followup_kind.ndjson`・`lab_followup.ndjson`・`lab_followup_action.ndjson`・`lab_followup_withdrawal.ndjson`・`lab_followup_correction_ack.ndjson`・`lab_followup_unlink_ack.ndjson`・`lab_followup_blocked_ack.ndjson`）を足した。読める版は `[1, …, 26]`。版25以下の書き出しには対応のファイルがなく、0件として読む。版16〜25では、知らせ `orders.lab_followup_not_in_export` をいつも出す。版25以下を名乗りながら対応のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 26節。
 - 版27（#541。はじめ版26で作ったが、#949 が先に版26を使ったので、その次。`prescription-slips.md` 13節）：処方箋の発行・交付・始末・「出さない」の記録の4つの項目の種類（`orders/prescription_slip.ndjson`・`prescription_slip_handover.ndjson`・`prescription_slip_settlement.ndjson`・`prescription_slip_waiver.ndjson`）を足した。読める版は `[1, …, 27]`。版26以下の書き出しには処方箋のファイルがなく、0件として読む（発行はこの版と同時に作ったので、知らせは出さない）。版26以下を名乗りながらこれらを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 27節。
+- 版28（#547。はじめ版26で作ったが、#949 が版26、#541 が版27を先に使ったので、その次）：記録のひな形の3つの項目の種類（`records/record_template.ndjson`・`record_template_item.ndjson`・`record_template_choice.ndjson`）を足した。読める版は `[1, …, 28]`。版27以下の書き出しにはひな形がなく0件として読む。版27以下を名乗りながらこれらのファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 28節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -1508,7 +1509,7 @@ a を採り、b の手順（数人の作業の詳細を元の画面と比べる�
 | `care.task` | `enrollmentId` が書き出しの中の登録で、作業の (`patientKeySystem`, `patientKeyValue`) がその登録の鍵と同じ | `care.task_patient_key_mismatch`（`patientKeyValue`）。登録がなければ `reference.missing` | 複合の外部キー `(tenant_id, enrollment_id, patient_key_system, patient_key_value)` |
 | `care.task_trigger`・`care.task_assignment`・`care.contact_attempt` | `taskId` が書き出しの中の作業 | `reference.missing` | 外部キー `(tenant_id, task_id)` |
 | `care.contact_attempt` の `retraction` | `enteredInErrorOf` が**同じ作業の** `attempt` の行 | 別の作業の行・ない行は `reference.missing`、印の行なら `care.retraction_of_retraction` | 複合の外部キー `(tenant_id, task_id, entered_in_error_of)` と、INSERT のトリガー（ZC006） |
-| `care.enrollment` の `stillMatchingClosedTaskId` | 書き出しの中の、**この登録の**閉じた作業（`enrollmentId` が同じで、`status` が `done`） | `care.still_matching_task_mismatch` | なし（外部キーは `(tenant_id, task_id)` だけ。通常の書き込みは抽出が同じ登録の作業から決める）。**アプリだけの守り** |
+| `care.enrollment` の `stillMatchingClosedTaskId` | 書き出しの中の、**この登録の**閉じた作業（`enrollmentId` が同じで、`status` が `done`） | `care.still_matching_task_mismatch` | 複合の外部キー `(tenant_id, id, still_matching_closed_task_id)` → `care.task (tenant_id, enrollment_id, id)`（#1019。別の登録・別の患者・別の医療機関の作業を指せない）。`status` が `done` であることは**アプリだけの守り**（取り消した作業を指しても DB は通す）。通常の書き込みは、抽出が同じ登録の対応済みの作業から決める（17.12） |
 | `care.enrollment` | 同じ (`patientKeySystem`, `patientKeyValue`, `program`) の `active` の登録は1つ | `value.duplicate` | 部分一意 |
 | `care.task` | 同じ (鍵, `kind`) の `open` の作業は1つ | `value.duplicate` | 部分一意 |
 | `care.enrollment`・`care.task`・`care.source_patient_lookup` の鍵 | 鍵の形（system の長さ、value の文字の決まり）。今の型 `SourcePatientKey` に読む | `value.invalid` | 長さ・形の CHECK |
@@ -1605,7 +1606,7 @@ a を採り、b の手順（数人の作業の詳細を元の画面と比べる�
    - (c1) 作業の `patientKeyValue` を、同じ医療機関の別の登録の患者の鍵にした（登録はそのまま）→ `care.task_patient_key_mismatch`
    - (c2) 誤記の印の `taskId` を別の患者の作業にした（`enteredInErrorOf` は元の作業の試みのまま）→ `reference.missing`
    - (c3) 誤記の印の `enteredInErrorOf` を印の行にした → `care.retraction_of_retraction`
-   - (c4) 登録の `stillMatchingClosedTaskId` を、別の患者の登録の閉じた作業にした → `care.still_matching_task_mismatch`（DB に2つ目の守りがない）
+   - (c4) 登録の `stillMatchingClosedTaskId` を、別の患者の登録の閉じた作業にした → `care.still_matching_task_mismatch`（#1019 から、DB の複合の外部キーが2つ目の守り）
    - (c5) 閉じた作業に、`recordedAt` が `closedAt` より後の `attempt` を足した → `care.attempt_after_close`
    - (c6) 閉じた作業に、`changedAt` が `closedAt` より後の引継ぎを足した → `care.assignment_after_close`
    - (c7) 作業の `assigneeStaffId` を、最後の割当の `toStaffId` と違う職員にした。引継ぎの `fromStaffId` を前の担当と違う職員にした → `care.assignment_history_inconsistent`
@@ -1632,7 +1633,7 @@ a を採り、b の手順（数人の作業の詳細を元の画面と比べる�
 - 13.2節の手順に継続管理の場面を足す：開発用の DB で、連携元を種類 `zero` にし、CASE-02 の場面（台帳の登録、抽出、割当、連絡、引継ぎ、閉じる）を画面で通してから書き出し、空の DB に取り込み、同じ構成を置いて、対応候補の一覧・作業の詳細が元と同じ患者・同じ連絡の経過に見えることを画面で確かめる。構成を置かずに取り込んだときの出力の知らせも見る。
 - 書き出した `care/*.ndjson` を目で開き、連携元の患者の氏名・電話番号がないことと、設定の行（`care.setting`）のファイルがないこと（作り直すため）を見る。
 - 壊して確かめる（PR 本文に壊した箇所と落ちた試験を書く）：
-  - `stillMatchingClosedTaskId` の確かめを外す → (c4) が通ってしまい落ちる（DB に2つ目の守りがない）。
+  - `stillMatchingClosedTaskId` の確かめを外す → (c4) が DB の複合の外部キーで止まり続けるが、符号の照らしで落ちる（#1019 より前は DB に2つ目の守りがなく、通ってしまっていた）。
   - 閉じた後の追記の確かめを外す → (c5) が通ってしまい落ちる（17.7 の入れ方でトリガーが効かないことの確かめ）。
   - 職員の確かめを行単位のセキュリティの外で引く → (c8) が通ってしまい落ちる。
   - 作業の鍵と登録の鍵の照らしを外す → (c1) が DB の複合の外部キーで止まり続けるが、符号の照らしと「出力に DB の例外が出ない」で落ちる（2つ目の守りが効いていることも見る）。
@@ -1656,6 +1657,20 @@ a を採り、b の手順（数人の作業の詳細を元の画面と比べる�
   - 今のアプリの書き出しを #556 より前のアプリで読む：新しい2つの値の行があると、前のアプリの DB の CHECK `ck_task_outcome` で取り込み全体が取り消される（黙って捨てない。5.4 の「足すだけの変更も上げる」の目的は、古い取り込みが新しいものを黙って捨てないこと）。前のアプリでは規則の符号でなく DB の例外で止まるが、5.4 は古い版を新しいアプリで読むことを約束していて、新しいアプリの書き出しを古いアプリで読むことは約束していない。
   - 版を上げると、版11・12を名乗る書き出しで新しい値を拒む確かめが要るが、通常の書き込みで作れない値なので守るものがない。
 - 試験：`Issue556LegacyOtherWithoutNoteTests`（前の版の移行の状態にメモのない「その他」の行を入れて移行が通る、メモのない「その他」の行を含む書き出しを取り込めて行がそのまま、メモのない `declined` の書き出しを `care.close_note_required` で拒む）。
+
+### 17.12 台帳を登録し直した患者がいる書き出し（#1019）
+
+抽出は「最後の閉じた作業」を患者の鍵だけで選んでいた。台帳を終えて登録し直した患者では、新しい登録の `stillMatchingClosedTaskId` が前の登録の作業を指し、17.5 の (P) の規則 `care.still_matching_task_mismatch` で書き出し全体が拒まれた。通常の操作だけで起きる。
+
+- **直し方**：抽出の側を、規則と同じ「この登録の作業」にそろえた（`care-followup.md` 6.4 の「登録し直した患者」）。DB の外部キーでも守る（`care-followup.md` 5.2）。**取り込みの規則は緩めない**。緩めると、別の患者の作業を指す細工との見分けが鍵の一致だけになり、「閉じた後も」の意味（この登録で対応済みにした）も失われる。
+- **直す前の版で作られた DB**：移行 `StillMatchingTaskOfSameEnrollment`（`--migrate`）が、別の登録の作業を指す `still_matching_closed_task_id` だけを NULL にする。終えた登録の行も直す（終えた登録は次の抽出で直らず、書き換えはトリガー `enrollment_guard` が拒むので、移行のトランザクションの中でだけトリガーを止めて戻す）。消えるのは抽出が計算した印だけで、職員の記録ではない。作業・登録のほかの列・版の番号は変えない。登録が有効なら、次の抽出で新しい作業ができる。それまでの間、その患者は「閉じた後も」の欄に出ない（抽出は一覧を開くときに動く）。移行の後に作った書き出しは戻せる。外部キーの追加は、既にある行も照らすように、行単位のセキュリティの FORCE を外している間に行う（かかったままだと、所有者にも行が見えず、違反した行を残したまま追加が通る）。直し残しがあれば移行全体が止まる。
+- **直す前の版で作り終えた書き出しのファイル**のうち、この形の行を含むものは、**戻せないまま残す**。理由：
+  - 取り込みで黙って NULL に直すと、規則が守っている細工・不具合（別の患者の作業を指す）も同じ道で通りうる。前の登録を指す行だけを通すには、規則に「同じ鍵の別の登録なら直して入れる」という例外が要り、書き出しと取り込みの行が同じという約束（7.1）も崩れる。
+  - 元の DB が残っていれば、版を上げて書き出し直せば戻せる。本番のデータはまだなく、守るべき古いファイルがない。
+  - 拒むときは何も書かず、ファイル・行・規則の符号が出る。黙って欠けたまま入ることはない。
+  - 代わりに受け入れること：元の DB を失い、この形の古いファイルだけが残った場合は戻せない。本番の運用を始めるときは、この版より後に作った書き出しだけを控えとして数える。
+- 形の版は上げない（項目・列・書き方を変えていない）。
+- 試験：`Issue1019ReenrollmentExportTests`。
 
 ## 18. 予診と測定の項目を範囲に足す（#531。`preinterview.md` 14節）
 
@@ -2310,3 +2325,25 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 訂正された版・取消した処方の発行、古い紙が残ったままの処方は、正しい行なので拒まない。時刻の前後は比べない（別々のトランザクションの `now()` は逆順になりうる）。写しの氏名・保険の番号が今の値と違うことも拒まない（刷った時点の値）。
 
 **試験**：`Issue541PrescriptionSlipExportTests`（PS-45。往復、版26の書き出し、細工）。目録の振り分けは `TenantExportTableCoverageTests`、版を下げる補助は `Issue345FormatVersionTests.MakeVersion26`。
+
+## 28. 記録のひな形を範囲に足す（#547。`record-templates.md` 9節）
+
+形の版28。患者の情報を持たない医療機関の設定（自分のひな形を含む）で、Records の3表を全列書き出す（項目の名前は列の lowerCamelCase）。
+
+| ファイル | 項目 |
+| --- | --- |
+| `records/record_template.ndjson` | `id`, `ownerStaffId`, `target`, `name`, `displayOrder`, `active`, `revision`, `createdAt`, `createdBy`, `updatedAt`, `updatedBy`, `createRequestId` |
+| `records/record_template_item.ndjson` | `templateId`, `itemNo`, `target`, `section`, `kind`, `body`, `label`, `selection`, `unit`, `decimalPlaces` |
+| `records/record_template_choice.ndjson` | `templateId`, `itemNo`, `choiceNo`, `kind`, `label` |
+
+**取り込みの確かめ**（どれか1つでも外れれば全体を拒む）：
+
+| 確かめること | 拒むコード |
+| --- | --- |
+| 形（名前・中身・項目の数・番号の連続・種類と列の組。作成の API と同じ関数） | `records.template_invalid` |
+| 持ち主のあるひな形は、作成者と最後の変更者が持ち主 | `records.template_invalid` |
+| ひな形の ID・使っている名前（持ち主と使う場所ごと）・`createRequestId`・項目の番号・選択肢の番号の重なり | `value.duplicate`（行の番号つき） |
+| 項目の行が指すひな形、選択肢の行が指す項目、作成者・変更者の職員 | `reference.missing` |
+| 作成者と変更者がその時点でひな形を作れる職種（医療機関のひな形は `settings.update`） | `role.not_held_at_time` |
+
+ひな形の数の上限（医療機関200・職員ごと100）は作成の口だけで確かめ、取り込みでは拒まない（上限を超えたまま書き出した正しいデータを戻せるように）。時刻の前後の規則は足さない。

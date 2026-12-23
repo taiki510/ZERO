@@ -229,6 +229,10 @@ public sealed partial class AuditAction
     // 医療機関の届け出た情報の版の記録（#910、docs/specs/prescription-slips.md 9.2）。患者を持たない。対象は版の行。名称・所在地・電話などの値は入れない。
     public static readonly AuditAction FacilityProfileRecorded = Define("facility.profile_recorded", ChainKind.Audit);
 
+    // 記録のひな形（#547、docs/specs/record-templates.md 8節）。患者を持たない。対象はひな形。名前・中身は入れない（REQ-704 の2）。
+    public static readonly AuditAction RecordTemplateCreated = Define("record_template.created", ChainKind.Audit);
+    public static readonly AuditAction RecordTemplateUpdated = Define("record_template.updated", ChainKind.Audit);
+
     // 検査のセット（#532、8節）。患者を持たない。対象はセット（名前・項目はセットの行にある）。
     public static readonly AuditAction LabSetCreated = Define("lab_set.created", ChainKind.Audit);
     public static readonly AuditAction LabSetUpdated = Define("lab_set.updated", ChainKind.Audit);
@@ -549,6 +553,9 @@ public sealed class AuditTargetType
 
     /// <summary>検査のセット（orders.lab_set の行。#532）。</summary>
     public static readonly AuditTargetType LabSet = new("lab_set");
+
+    /// <summary>記録のひな形（records.record_template の行。#547）。</summary>
+    public static readonly AuditTargetType RecordTemplate = new("record_template");
 
     /// <summary>検査結果の取り込み（orders.lab_result_import の行。#533）。</summary>
     public static readonly AuditTargetType LabResultImport = new("lab_result_import");
