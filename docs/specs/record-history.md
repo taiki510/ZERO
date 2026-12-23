@@ -13,6 +13,7 @@
 
 - 先頭に `patientId`。`records`（診療の日時の新しい順、同じ時刻は記録IDの順）、`truncated`（200件を超えたとき）、`otherDrafts`。
 - 行（`records`）：`patientId`、`recordId`、`versionId`（下書きは null）、`versionNumber`、`encounterId`、`recordType`（`physician_soap`）、`profession`（`physician`）、`status`（`finalized`／`draft`）、`author`、`clinicalAt`、`finalizedAt`、`finalizedBy`、`subjective`・`objective`・`assessment`・`plan`。行が患者ID・記録ID・版IDを持つのは、後で作る「写す・引用する」操作が、開いている患者の記録だけを候補にし、別の患者の記録の ID をサーバーが拒む（REQ-403 の4）ための手がかり。この一覧からの写す・引用する操作はこのチケットでは作らない。
+- 引用（#535。`record-quotations.md` 6.5）：行に `quotationCount`（今の版の、外していない引用の件数。同じ予診の版の血圧の上と下は1件）と `quotationSourceChanged`（引用の出所に、今の値でない・確かめられないものがあれば true）を足す。引用の値は返さない（行から版の中身へ移って見る）。
 - 自分の下書きは `status = draft` の行として中身つきで出す。他の職員の下書きは `otherDrafts`（`patientId`・`recordId`・`encounterId`・種類・職種・書き手）だけで、中身・時刻を返さない（REQ-302 の4、M2.5 の `otherDrafts` と同じ）。時刻がないので期間では絞らず、職種・種類では絞る。
 - 追記（#548。`record-addenda.md` 7.3）：追記を独立の行として返さない（`recordType=physician_addendum` の絞り込みは 400）。医師の SOAP の行に `addenda`（確定した追記。`includeVoided=false` では取消した追記を入れず、件数を `voidedAddendumCount` に出す。今の職員の追記の下書きは `status = draft` で中身つき）を付ける。他の職員の追記の下書きは `otherDrafts` に `addendumOfRecordId` を足して出す（中身・時刻なし）。期間・職種の絞り込みは元の行に当てる。下書きの行の `addenda` は空、`voidedAddendumCount` は 0。
 - 職種は書いた職員の職種で、記録の種類から決まる（医師の SOAP＝医師。医師の記録は医師だけが書ける。REQ-701）。看護記録・栄養指導の記録を作るときに `RecordKinds` に行を足す。

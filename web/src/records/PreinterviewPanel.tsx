@@ -3,7 +3,6 @@
 // 決まり（15節の「必ず入れること」）：単位は欄の横に文字で出して選ばせない／範囲の外は「入力の確かめ」で「異常」「高値」と書かず、保存した後に印を付けない／
 // 測った日時と記録した日時を見分けられるように出す／管理栄養士には身長・体重だけを出し「ない」と読ませない。
 import { useEffect, useRef, useState } from 'react'
-import { staffName } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import type { PatientId } from '../patients/patientId'
 import { formatDateTime, fromClinicInputValue, Notice, toClinicInputValue } from '../ui'
@@ -11,7 +10,6 @@ import { useStatusLabels } from '../reception/statusLabelsContext'
 import {
   fetchMeasurementItems,
   fetchPreinterviews,
-  measurementText,
   measurementInputs,
   outOfRangeItems,
   recordPreinterview,
@@ -20,38 +18,7 @@ import {
   type OutOfRangeAnswer,
   type PreinterviewRow,
 } from './preinterview'
-
-const professionText = { physician: '医師', nurse: '看護師', dietitian: '管理栄養士' } as const
-
-/** 予診1件の表示（受付ごとの面と時系列で共通）。比較の印・計算値を付けない（REQ-106 の6・7）。 */
-export function PreinterviewView({ row, heading }: { row: PreinterviewRow; heading: string }) {
-  return (
-    <article className={row.voiding !== null ? 'finalized-record voided' : 'finalized-record'} data-preinterview-id={row.preinterviewId} data-version-id={row.versionId}>
-      <h3>
-        {heading}
-        {row.versionNumber >= 2 && <span className="history-status">　訂正あり（第{row.versionNumber}版）</span>}
-        {row.voiding !== null && (
-          <span className="history-status">
-            　取消（{staffName(row.voiding.voidedBy)} {formatDateTime(row.voiding.voidedAt)}
-            {row.voiding.reason !== null && `　理由：${row.voiding.reason}`}）
-          </span>
-        )}
-      </h3>
-      <p>
-        測った日時 {formatDateTime(row.measuredAt)}　記録した日時 {formatDateTime(row.recordedAt)}　記録した職員：{staffName(row.recordedBy)}（{professionText[row.profession]}）
-      </p>
-      {row.measurements.length > 0 && (
-        <ul className="preinterview-measurements">
-          {row.measurements.map((m) => (
-            <li key={m.measurementId}>{measurementText(m)}</li>
-          ))}
-        </ul>
-      )}
-      {row.interview !== null && <p className="preinterview-interview">聞き取り：{row.interview}</p>}
-      {row.withheld && <p className="field-hint">この予診の一部（身長・体重のほか）は、あなたの職種では出ません。</p>}
-    </article>
-  )
-}
+import { PreinterviewView } from './PreinterviewView'
 
 type Props = {
   readonly encounterId: string
@@ -59,6 +26,10 @@ type Props = {
   readonly accessReason: string | null
   /** 入力の欄を出すか（看護師の予診の画面。診察画面では読むだけ）。 */
   readonly canRecord: boolean
+  /** 値の行に［O欄に引用］を出すか（診察画面の参照の面だけ。#535）。 */
+  readonly quotable?: boolean
+  /** 変わるたびに読み直す（引用が断られた後など）。 */
+  readonly reloadToken?: number
   /** 記録した後（受付の状態が変わったことを呼ぶ側に知らせる）。 */
   readonly onRecorded?: () => void
 }
@@ -71,7 +42,7 @@ function localNow(): string {
 }
 
 /** 受付の予診の面。 */
-export function PreinterviewPanel({ encounterId, patientId, accessReason, canRecord, onRecorded }: Props) {
+export function PreinterviewPanel({ encounterId, patientId, accessReason, canRecord, quotable = false, reloadToken = 0, onRecorded }: Props) {
   const statusLabels = useStatusLabels()
   const failure = useFailureText()
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' })
@@ -105,7 +76,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
     return () => {
       live = false
     }
-  }, [encounterId, patientId, accessReason, failure, round])
+  }, [encounterId, patientId, accessReason, failure, round, reloadToken])
 
   useEffect(() => {
     if (!canRecord) return
@@ -193,7 +164,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
           <ol className="history-list" aria-label="この受付の予診（測った日時の順）">
             {loaded.rows.map((row) => (
               <li key={row.versionId}>
-                <PreinterviewView row={row} heading={`予診（測った日時 ${formatDateTime(row.measuredAt)}）`} />
+                <PreinterviewView row={row} heading={`予診（測った日時 ${formatDateTime(row.measuredAt)}）`} quotable={quotable} />
               </li>
             ))}
           </ol>

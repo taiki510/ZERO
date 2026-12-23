@@ -28,7 +28,7 @@ public sealed class Issue562LabFollowUpExportTests : TenantExportTestBase
     private const string TaskFile = "care/task.ndjson";
     private const string TriggerFile = "care/task_trigger.ndjson";
     private const string RunFile = "care/extraction_run.ndjson";
-    private const int PreviousFormatVersion = 28;
+    private const int PreviousFormatVersion = 29; // 実装の PR で合わせた：#535（O欄への引用）が先に取り込まれて main は版29になった
     private static readonly string[] CareTables = ["enrollment", "task", "task_trigger", "extraction_run", "contact_attempt", "task_assignment"];
     private static readonly string[] AddedToRun = ["labOverdueDays", "labCreatedCount", "labAlreadyOpenCount", "labSuppressedCount", "labNotMatchingCount"];
     private static readonly string[] AddedToTask = ["labUncoveredCount", "labReasonsResolved"];

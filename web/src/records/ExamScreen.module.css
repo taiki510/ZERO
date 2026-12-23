@@ -191,13 +191,14 @@
  */
 .recordPane > .soap {
   flex: 1 0 0;
-  min-height: max(var(--layout-soap-min-height), calc(100% - var(--layout-record-head-height)));
+  min-height: max(calc(var(--layout-soap-min-height) + var(--quote-head-extra)), calc(100% - var(--layout-record-head-height)));
 }
 
 .soap {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  /* S・O の段は、O の見出しが引用の状態の札で折れて増えた高さだけ高くする（その分は記録の面が指示の面から取る。A・P の段は変えない。V-02） */
+  grid-template-rows: calc((100% - var(--zero-space-1) + var(--quote-head-extra)) / 2) minmax(0, 1fr);
   gap: var(--zero-space-1) var(--zero-space-3);
 }
 
@@ -307,7 +308,8 @@
 
   .soap {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: repeat(4, minmax(0, 1fr));
+    /* O の欄に、引用の並びの分の高さを足す（record-quotations.md 14.2） */
+    grid-template-rows: minmax(0, 1fr) minmax(0, 1.8fr) minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 

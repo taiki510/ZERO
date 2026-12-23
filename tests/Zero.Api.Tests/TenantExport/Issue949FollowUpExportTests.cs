@@ -535,14 +535,22 @@ public sealed class Issue949FollowUpExportTests : Issue949FollowUpExportTestBase
         foreach (var table in FollowUpTables) expected[table] = [];
         AssertSnapshotsEqual(expected, await FollowUpSnapshotAsync(target.Database, x.G.Tenant), "版25の取り込みの後");
 
-        // (ii) 版25を名乗りながら7つのファイルを持つ書き出し：何も書かずに拒む
+        // (ii) 版25を名乗りながら7つのファイルを持つ書き出し：何も書かずに拒む。
+        // 版26より後に足されたファイル（#535 の引用など）は先に除く。残すと、そちらが理由でも拒まれ、対応のファイルが拒まれることを確かめたことにならない。
+        // (i) で取り込めた書き出しとの違いが7つのファイルだけであることを照らしてから、知らない項目の種類として拒まれることを見る。
         var lying = Clone(folder);
+        Issue345FormatVersionTests.MakeVersion26(lying);
         RewriteManifest(lying, m => m["formatVersion"] = PreviousFormatVersion);
+        Assert.Equal(FollowUpTables.Select(FileOf).Order(StringComparer.Ordinal), ListedFiles(lying).Except(ListedFiles(old), StringComparer.Ordinal).Order(StringComparer.Ordinal));
+        Assert.Empty(ListedFiles(old).Except(ListedFiles(lying), StringComparer.Ordinal));
         var refused = await NewTargetAsync();
         var (refusedExit, refusedOutput) = await ImportAsync(refused, lying);
         Assert.True(refusedExit != 0, "版25を名乗って対応のファイルを持つ書き出しが取り込まれた");
+        Assert.Contains("規則 manifest.unknown_item_type ", refusedOutput, StringComparison.Ordinal);
         Assert.Equal(0, await CountAsync(refused.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t", ("t", x.G.Tenant)));
         foreach (var id in x.Ids) Assert.DoesNotContain(id, refusedOutput, StringComparison.OrdinalIgnoreCase);
+
+        static string[] ListedFiles(string export) => ManifestOf(export)["files"]!.AsArray().Select(f => (string)f!["path"]!).ToArray();
     }
 
     // ======================= 6. 乱数で操作の順番を入れ替えても成り立つ（design-and-verification.md 3.5） =======================

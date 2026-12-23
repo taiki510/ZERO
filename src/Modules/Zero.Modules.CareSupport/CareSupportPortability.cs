@@ -66,7 +66,7 @@ internal sealed class CareSupportPortableSection(
     internal const int SinceVersion = 11;
 
     /// <summary>検査漏れの列を足した形の版（missed-lab-follow-up.md 6.1）。前の版は、使っていない・0件・印なしとして読む。</summary>
-    internal const int LabSinceVersion = 29;
+    internal const int LabSinceVersion = 30;
 
     public const string NotInExportRule = "care.not_in_export";
     public const string SourceNotConfiguredRule = "care.source_not_configured";
@@ -537,10 +537,10 @@ internal sealed class CareImportPlan
         }
     }
 
-    /// <summary>検査漏れの件数の項目。版28以下の書き出しにはなく、0として読む。</summary>
+    /// <summary>検査漏れの件数の項目。版29以下の書き出しにはなく、0として読む。</summary>
     internal static int LabCount(PortableRow row, string field) => row.IsNull(field) ? 0 : row.Number32(field);
 
-    /// <summary>「理由の指示はすべて済んだ」の印。版28以下の書き出しにはなく、なしとして読む。</summary>
+    /// <summary>「理由の指示はすべて済んだ」の印。版29以下の書き出しにはなく、なしとして読む。</summary>
     internal static bool LabReasonsResolved(PortableRow row) => !row.IsNull("labReasonsResolved") && row.Bool("labReasonsResolved");
 
     private void ReadLookups(IPortableReader reader)

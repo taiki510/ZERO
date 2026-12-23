@@ -120,7 +120,7 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
 
         var (target, folder) = await RoundTripAsync(x.S.Tenant);
         Assert.Equal(before, await SlipRowsAsync(target.Database, x.S.Tenant.Id));
-        Assert.Equal(PreviousFormatVersion + 3, (int?)ManifestOf(folder)["formatVersion"]); // #547 で版28（記録のひな形）、#562 で版29（検査漏れの列）
+        Assert.Equal(PreviousFormatVersion + 4, (int?)ManifestOf(folder)["formatVersion"]); // 処方箋で版27、その後 #547（記録のひな形）が版28に、#535（O欄への引用）が版29に、#562（検査漏れの列）が版30に上げた（#547・#535・#562 の PR で合わせた）
 
         var contents = await TextsAsync(target.Database, "SELECT content_sha256 || '|' || content FROM orders.prescription_slip WHERE tenant_id = @t ORDER BY issue_number", ("t", x.S.Tenant.Id));
         Assert.Equal(2, contents.Count);
@@ -137,7 +137,7 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
     /// <summary>今の書き出しを、処方箋の表がない版26の形に直す。</summary>
     private static void MakeVersion26(string folder)
     {
-        Issue345FormatVersionTests.MakeVersion27(folder); // 版28で足した記録のひな形（#547）を先に除く
+        Issue345FormatVersionTests.MakeVersion27(folder); // 版28で足した記録のひな形（#547）と、版29で足したO欄への引用（#535）を先に除く
         foreach (var file in SlipFiles) File.Delete(Path.Combine(folder, file));
         RewriteManifest(folder, m =>
         {
@@ -168,7 +168,7 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
     {
         var x = await SeedAsync();
         var folder = Clone(await ExportOkAsync(x.S.Tenant));
-        Issue345FormatVersionTests.MakeVersion27(folder); // 拒む理由が処方箋のファイルだけになるようにする（#547）
+        Issue345FormatVersionTests.MakeVersion27(folder); // 拒む理由が処方箋のファイルだけになるようにする（#547・#535）
         RewriteManifest(folder, m => m["formatVersion"] = PreviousFormatVersion);
         await AssertRefusedAsync(x, folder, "古い版を名乗る", null);
     }

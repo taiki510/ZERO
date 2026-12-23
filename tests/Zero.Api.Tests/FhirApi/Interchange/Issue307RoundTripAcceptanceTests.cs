@@ -282,6 +282,23 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
         // 下書き（確定した記録でない）
         ["records.record_draft.*"] = "書き出さない",
         ["records.record_draft_discard.*"] = "書き出さない",
+        ["records.record_draft_quotation.*"] = "書き出さない",
+        // 確定した版の引用（#535。fhir-interchange.md 5.3・5.4、record-quotations.md 6.5）：引用の行としては書き出さない（全量書き出しが受け持つ）。
+        // 値と出所の写しは O の文の後に1件1行の文で出るが、読み直しで列の値には戻らない。列を足したら分け方を決めるよう、表ごとでなく列ごとに書く
+        ["records.record_version_quotation.id"] = "書き出さない", ["records.record_version_quotation.tenant_id"] = "書き出さない",
+        ["records.record_version_quotation.version_id"] = "書き出さない", ["records.record_version_quotation.record_id"] = "書き出さない",
+        ["records.record_version_quotation.patient_id"] = "書き出さない", ["records.record_version_quotation.section"] = "書き出さない",
+        ["records.record_version_quotation.position"] = "書き出さない（O の文の中の並びの順にだけ使う）",
+        ["records.record_version_quotation.source_kind"] = "書き出さない", ["records.record_version_quotation.source_id"] = "書き出さない",
+        ["records.record_version_quotation.preinterview_version_id"] = "書き出さない", ["records.record_version_quotation.lab_report_id"] = "書き出さない",
+        ["records.record_version_quotation.lab_link_id"] = "書き出さない", ["records.record_version_quotation.lab_result_version"] = "書き出さない",
+        ["records.record_version_quotation.item_name"] = "書き出さない（O の文に写して出す）",
+        ["records.record_version_quotation.value_text"] = "書き出さない（O の文に写して出す）",
+        ["records.record_version_quotation.unit"] = "書き出さない（O の文に写して出す）",
+        ["records.record_version_quotation.measured_at"] = "書き出さない（O の文に分までを写して出す）",
+        ["records.record_version_quotation.collected_on"] = "書き出さない（O の文に写して出す）",
+        ["records.record_version_quotation.recorded_by"] = "書き出さない（O の文に職員の ID で写して出す）",
+        ["records.record_version_quotation.quoted_at"] = "書き出さない", ["records.record_version_quotation.quoted_by"] = "書き出さない",
         // 予診（測定値・聞き取り）と測定の項目の台帳（この設計の範囲外。11節。#531）
         ["records.measurement_item.*"] = "書き出さない（範囲外）",
         ["records.measurement_item_change.*"] = "書き出さない（範囲外）",
