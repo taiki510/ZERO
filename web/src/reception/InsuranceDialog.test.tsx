@@ -348,12 +348,56 @@ describe('M3：何も選ばずに「保険を選びました」と出さない�
     expect(screen.getByText(/今の選択を外すときは［保険の選択を外す］を押してください/)).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: '保険の選択を外す' }))
-    await screen.findByText('保険の選択を外しました。')
+    await screen.findByText('保険の選択を外しました。この受付は「保険なし」になります。')
     expect(screen.queryByText('保険を選びました。')).toBeNull()
     expect(posts).toHaveLength(1)
     expect(posts[0].body.medical).toBeNull()
     expect(posts[0].body.publicExpenses).toEqual([])
     expect(posts[0].body.expectedSelectionId).toBe('sel-1')
+  })
+})
+
+// #996 の実装前の受入テスト（prescription-slips.md 17.6「「保険なし」を選べるようにする」。臨床安全の R8）。画面がまだないので落ちる。
+describe('#996：「まだ選んでいない」と「保険なし」を見分け、保険なしで受け付けられる（17.6）', () => {
+  const NOT_YET = '保険はまだ選ばれていません。'
+  const NONE = '保険なし（この受付では保険を使いません）'
+  const current = () => screen.getByRole('region', { name: '今の選択' })
+
+  it('#996：一度も選んでいない受付は「まだ選ばれていません」で、［保険なしで受け付ける］は空の組を1回だけ送り、読み直した後は「保険なし」と出る', async () => {
+    const options: { encounter?: unknown } = { encounter: freshEncounter }
+    const posts = fakeServer([() => json({ selectionId: 'sel-2', eligibility: 'none', members: [] }, 201)], options)
+    render(<InsuranceDialog row={row} onClose={() => undefined} />)
+    await screen.findByText(NOT_YET)
+    expect(screen.queryByText(NONE)).toBeNull()
+
+    options.encounter = { ...encounter, insuranceSelection: { selectionId: 'sel-2', eligibility: 'none', members: [] } }
+    const button = within(current()).getByRole('button', { name: '保険なしで受け付ける' })
+    fireEvent.click(button)
+    fireEvent.click(button)
+    await screen.findByText(NONE)
+    expect(screen.queryByText(NOT_YET)).toBeNull()
+    expect(posts).toHaveLength(1)
+    expect(posts[0].url).toBe('/api/encounters/e-1/insurance-selections')
+    expect(posts[0].body).toMatchObject({ patientId: 'p-1', medical: null, publicExpenses: [], expectedSelectionId: null })
+  })
+
+  it('#996：空の組を選んだ受付は「保険なし」と出し、未選択と見分ける', async () => {
+    fakeServer([], { encounter: { ...encounter, insuranceSelection: { selectionId: 'sel-2', eligibility: 'none', members: [] } } })
+    render(<InsuranceDialog row={row} onClose={() => undefined} />)
+    await screen.findByText(NONE)
+    expect(screen.queryByText(NOT_YET)).toBeNull()
+  })
+
+  it('#996：主保険を選んでいる間は［保険なしで受け付ける］を押せず、何も送らない', async () => {
+    const posts = fakeServer([], { encounter: freshEncounter })
+    render(<InsuranceDialog row={row} onClose={() => undefined} />)
+    const button = () => within(current()).getByRole('button', { name: '保険なしで受け付ける' }) as HTMLButtonElement
+    await screen.findByText(NOT_YET)
+    expect(button().disabled).toBe(false)
+    fireEvent.click(within(screen.getByRole('region', { name: '保険を選ぶ' })).getByRole('radio', { name: /保険者番号 06139998/ }))
+    expect(button().disabled).toBe(true)
+    fireEvent.click(button())
+    expect(posts).toHaveLength(0)
   })
 })
 
@@ -469,7 +513,7 @@ describe('M6：操作の結果の知らせを、押したボタンのすぐ下�
     fakeServer([() => json({ selectionId: 'sel-2', eligibility: 'none', members: [] }, 201)])
     render(<InsuranceDialog row={row} onClose={() => undefined} />)
     fireEvent.click(await screen.findByRole('button', { name: '保険の選択を外す' }))
-    const done = (await screen.findByText('保険の選択を外しました。')).closest('[role="status"]') as HTMLElement
+    const done = (await screen.findByText('保険の選択を外しました。この受付は「保険なし」になります。')).closest('[role="status"]') as HTMLElement
     expect(screen.getByRole('region', { name: '今の選択' }).contains(done)).toBe(true)
     expect(screen.getByRole('region', { name: '保険を選ぶ' }).contains(done)).toBe(false)
   })

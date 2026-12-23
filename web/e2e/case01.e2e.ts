@@ -79,6 +79,29 @@ async function expectP1Preinterview(article: Locator, row: Preinterview): Promis
   await expect(article).toContainText('記録した職員：架空 看護師（看護師）')
 }
 
+/** 準備（数えない。医師で）：受付に、開発用の架空のマスタの錠の薬1行・28日分の院外の処方を作って確定する。 */
+async function finalizeOutsidePrescription(page: Page, patientId: string, encounterId: string): Promise<void> {
+  const ok = async (method: string, path: string, body?: unknown) => {
+    const r = await api(page, method, path, body)
+    expect(r.status, `${method} ${path} ${JSON.stringify(r.json)}`).toBeLessThan(400)
+    return r.json
+  }
+  const drug = ((await ok('GET', '/api/order-masters/drugs?q=ZX&limit=50')).items as { code: string; releaseId: string; units: { code: string }[] }[]).find((d) => d.units.some((u) => u.code === 'tablet'))
+  const usage = ((await ok('GET', '/api/order-masters/usages')).items as { code: string; releaseId: string; timesPerDay: number | null; durationKind: string }[]).find((u) => u.durationKind === 'days' && u.timesPerDay === 3)
+  if (drug === undefined || usage === undefined) throw new Error('架空のマスタに、錠の薬か1日3回の用法がない')
+  const created = await ok('POST', `/api/encounters/${encounterId}/prescriptions`, { requestId: crypto.randomUUID(), patientId })
+  const path = `/api/prescriptions/${String(created.prescriptionId)}`
+  const saved = await ok('PUT', `${path}/draft`, {
+    patientId, encounterId, expectedRevision: created.revision, dispensing: 'outside',
+    lines: [{
+      lineNo: 1, drugReleaseId: drug.releaseId, drugCode: drug.code,
+      dose: { mode: 'uniform', amount: '1', unit: 'tablet', per: 'once', substance: 'product' },
+      usageReleaseId: usage.releaseId, usageCode: usage.code, duration: { kind: 'days', value: '28' }, note: '',
+    }],
+  })
+  await ok('POST', `${path}/finalize`, { requestId: crypto.randomUUID(), patientId, encounterId, expectedRevision: saved.revision, acknowledgedNoteLines: [] })
+}
+
 type Prepared = { patientId: string; number: string }
 type Appointment = { appointmentId: string; startTime: string; lastSequence: number }
 type Fixed = { p1: Prepared; p1x: Prepared; p1Visit: Appointment; p1Nutrition: Appointment; p1xVisit: Appointment }
@@ -225,7 +248,7 @@ async function expectNoP1PreinterviewOnP1x(page: Page, p1x: Prepared): Promise<v
   await expect(page.getByRole('heading', { name: new RegExp(`患者ID ${p1x.number}`) }).first()).toBeVisible()
 }
 
-test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約からの受付、資格確認、予診、記録の確定、会計連携の受理、会計の結果と会計済みまで完結する（R1、R2、R3（PI-14）、R5・R9 の前半、R12、S1 の書き込む向き）。操作の数を出す', async ({ page, browser }) => {
+test('CASE-01（場面1〜5・7・9 と9の後・10）：取り違えず、予約からの受付、資格確認、予診、記録の確定、会計連携の受理、会計の結果と会計済み、処方箋の印刷と交付まで完結する（R1、R2、R3（PI-14）、R5・R9 の前半、R12、S1 の書き込む向き）。操作の数を出す', async ({ page, browser }) => {
   // 流している途中で日付をまたぐと、予約の日と受付の日がずれ、23:40 より後は本日の予約を置けない。
   // 23:38 から後に流し始めたときは、ログインの前に日付が変わるまで待ち（最長22分30秒。CI の e2e ジョブの持ち時間に収まる数え方は caseClock.ts の LAST_START_SECONDS）、持ち時間をその分延ばす。
   // サーバーの今の時刻は、ログインの要らない応答の Date の見出しで読む（待つ間にログインの期限が切れないよう、ログインの前に待つ）。
@@ -434,6 +457,8 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   const p1Records = await api(page, 'GET', `/api/encounters/${p1Encounter}/records`)
   expect(p1Records.status).toBe(200)
   expect(p1Records.json.finalizedVersions as unknown[]).toHaveLength(1)
+  // 場面10の準備（数えない。場面6の処方は、画面の操作としてはまだ数えていない）：P1 の院外の処方を医師Aが API で確定する。
+  await finalizeOutsidePrescription(page, p1.patientId, p1Encounter)
   // 固定する条件：医師Bの端末は、場面7の確定まで P1' を開いたまま（別の患者の画面が開いていても、医師Aの操作は P1 にだけ結び付く。S1）。
   await expect(otherTerminal.page.getByRole('banner')).toContainText(p1x.number)
   await expect(otherTerminal.page.getByRole('heading', { name: new RegExp(`患者ID ${p1x.number}`) }).first()).toBeVisible()
@@ -492,6 +517,42 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   if ((await inquireAgain.count()) > 0) await expect(inquireAgain).toBeEnabled()
   await expect(afterSettle).toBeFocused()
   expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false)
+
+  // ---- 場面10：医事職員A。処方箋を刷って渡し、交付を記録する（#996 の実装前の受入テスト。REQ-511、prescription-slips.md 12.2・17.14 の K-10） ----
+  // K-10 の始まりは「受付一覧を開いた状態」なので、受付一覧へ移る操作は場面の外で行う。印刷の画面の［印刷］は、ブラウザの外の操作なので数えない。
+  await nav.getByRole('button', { name: '受付一覧' }).click()
+  const slipRow = page.getByRole('row').filter({ hasText: p1.number })
+  await expect(slipRow).toHaveCount(1)
+  await page.evaluate(() => {
+    window.print = () => {
+      document.documentElement.dataset.printed = document.querySelector('#slip-print')?.textContent ?? ''
+    }
+  })
+  await meter.scene('10 処方箋を刷って渡す', '医事職員A')
+  await meter.click(slipRow)
+  await meter.click(page.getByRole('region', { name: '選んだ行の操作' }).getByRole('button', { name: '処方箋を印刷する' }))
+  await meter.ready(page.getByRole('button', { name: '内容を確かめて印刷する' }))
+  await meter.click(page.getByRole('button', { name: '内容を確かめて印刷する' }))
+  const printDialog = page.getByRole('dialog', { name: '処方箋を印刷する' })
+  await meter.ready(printDialog.getByRole('button', { name: '印刷する' }))
+  await expect(printDialog).toContainText(p1.number)
+  await expect(printDialog).toContainText('架空 春子')
+  await expect(printDialog).not.toContainText(p1x.number)
+  await expect(printDialog.getByRole('button', { name: '印刷する' })).toBeEnabled()
+  await meter.click(printDialog.getByRole('button', { name: '印刷する' }))
+  await expect(page.locator('html')).toHaveAttribute('data-printed', /架空 春子/)
+  expect(await page.locator('html').getAttribute('data-printed')).not.toContain('架空 晴子')
+  await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
+  const printedDialog = page.getByRole('dialog', { name: '処方箋を印刷しました' })
+  await meter.ready(printedDialog)
+  await meter.click(printedDialog.getByRole('button', { name: '渡したと記録する' }))
+  await meter.ready(page.getByText(/交付：\s*記録あり/).first())
+  // REQ-511：P1 の処方箋は1枚だけで、今の紙として渡した記録がある。
+  const p1Slips = await api(page, 'GET', `/api/encounters/${p1Encounter}/prescription-slips`)
+  expect(p1Slips.status).toBe(200)
+  const p1Papers = (p1Slips.json.prescriptions as { slips: { issueNumber: number; status: string; handover: { handedBy: { displayName: string } } | null }[] }[]).flatMap((x) => x.slips)
+  expect(p1Papers).toHaveLength(1)
+  expect(p1Papers[0]).toMatchObject({ issueNumber: 1, status: 'current', handover: { handedBy: { displayName: '架空 事務' } } })
   const counts = await meter.finish()
 
   // ---- 合否（R・S） ----
