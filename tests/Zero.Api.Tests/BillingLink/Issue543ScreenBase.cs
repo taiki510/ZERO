@@ -91,6 +91,30 @@ public abstract class Issue543ScreenBase : Issue543Base
         Assert.True(discarded.StatusCode == HttpStatusCode.OK, $"処方の訂正の破棄が {(int)discarded.StatusCode}: {await discarded.Content.ReadAsStringAsync(Ct)}");
     }
 
+    /// <summary>
+    /// 医師が処方1件（1行）を <paramref name="line"/> に訂正して確定し、新しい確定版を返す（処方の ID と行の数は変わらず、版と中身だけが変わる）。
+    /// 本文は Issue540BillingTests の CorrectRxAsync と同じ。
+    /// </summary>
+    protected static async Task<Rx430> CorrectRxAsync(Ready543 r, Rx430 rx, JsonObject line)
+    {
+        var draft = await StartRxCorrectionAsync(r, rx);
+        var saved = await r.S.Physician.SendAsync(HttpMethod.Put, $"/api/prescriptions/{rx.PrescriptionId}/draft", new JsonObject
+        {
+            ["patientId"] = r.PatientId, ["encounterId"] = r.EncounterId, ["expectedRevision"] = draft.Revision, ["dispensing"] = "outside",
+            ["correctionReason"] = "架空の理由：量の誤り", ["lines"] = new JsonArray(line),
+        });
+        Assert.True(saved.StatusCode == HttpStatusCode.OK, $"処方の訂正の保存が {(int)saved.StatusCode}: {await saved.Content.ReadAsStringAsync(Ct)}");
+        var finalized = await r.S.Physician.PostAsync($"/api/prescriptions/{rx.PrescriptionId}/finalize", new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = r.PatientId, ["encounterId"] = r.EncounterId,
+            ["expectedRevision"] = (int)(await JsonOf(saved))!["revision"]!, ["acknowledgedNoteLines"] = new JsonArray(),
+        });
+        Assert.True(finalized.StatusCode == HttpStatusCode.OK, $"処方の訂正の確定が {(int)finalized.StatusCode}: {await finalized.Content.ReadAsStringAsync(Ct)}");
+        var corrected = new Rx430(rx.PrescriptionId, (string)(await JsonOf(finalized))!["versionId"]!);
+        Assert.NotEqual(rx.VersionId, corrected.VersionId);
+        return corrected;
+    }
+
     // ---------- 病名（diseases.md 6.2・15.5。Issue467Base と同じ本文。マスタを使わない未コード化の病名） ----------
 
     protected const string DiseaseName543 = "架空の未コード化病名甲";

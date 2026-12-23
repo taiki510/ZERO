@@ -16,6 +16,8 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
 {
     private static readonly string[] ProblemKeys = ["type", "title", "status", "traceId"];
 
+    private const string RxCorrection = "処方の訂正の確定（量だけの変更）";
+
     private sealed record Full(Ready543 R, Ng543 Ng, Disease543 Disease);
 
     /// <summary>処方2件・病名1件・当日の検査の指示2件・確定した栄養指導の記録1件の受付（来院は受理済み。中途データは未送信）。</summary>
@@ -40,6 +42,9 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
             case "処方の取消":
                 await CancelRxAsync(r, r.R.Prescriptions[0]);
                 rx.RemoveAt(0);
+                break;
+            case RxCorrection: // 処方の ID も行の数も同じで、版と量だけが変わる（HZ-111。印の材料が処方の ID だけだと、ここで落ちる）
+                rx[0] = (await CorrectRxAsync(r, r.R.Prescriptions[0], Line(r.R.M, 1, DrugA, Uniform("3")))).VersionId; // OnceLine の1回量 1.5錠を3錠に
                 break;
             case "病名の取消": // 設計担当の答えの試験1は「病名の追加」だが、送れる受付（記録の確定の後）には病名を付けられない（409 encounter-examination-finished）ので、確定の後に起きうる変更（取消）で確かめる
                 await CancelDiseaseAsync(r, disease);
@@ -68,6 +73,7 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
     [Trait("Req", "REQ-505-2")]
     [Trait("Hazard", "HZ-111")]
     [InlineData("処方の取消")]
+    [InlineData(RxCorrection)]
     [InlineData("病名の取消")]
     [InlineData("当日の検査の取消")]
     [InlineData("栄養指導の記録の訂正の確定")]
@@ -93,6 +99,15 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
         Assert.Equal("accepted", Status(state));
         Assert.Equal(expected, await SentVersionsAsync(SubmissionIdOf(state)));
         Assert.Single(ReceivedRaw(r.S.Tenant.Id));
+        if (change == RxCorrection)
+        {
+            // 訂正した処方の1行は、新しい版と訂正した後の量（1回3錠・1日3回＝1日量 9錠）で送られ、訂正の前の量（4.5錠）は残らない。行の数は変わらない
+            var rows = await DrugItemRowsAsync(r.EncounterId);
+            Assert.Equal(2, rows.Count);
+            var corrected = Assert.Single(rows, x => x.PrescriptionId == Guid.Parse(r.R.Prescriptions[0].PrescriptionId));
+            Assert.Equal(9m, corrected.Amount);
+            Assert.NotEqual(Guid.Parse(r.R.Prescriptions[0].VersionId), corrected.VersionId);
+        }
 
         // 印の値はログに出さない
         foreach (var line in Logs.Lines)

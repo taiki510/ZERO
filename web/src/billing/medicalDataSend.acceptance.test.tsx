@@ -210,6 +210,8 @@ type Options = {
   replies?: (() => Reply)[]
   /** 送信の後に読む中途データの状態。 */
   mdAfter?: Md
+  /** 患者ごとに違う中途データの状態（md・mdAfter より優先する）。 */
+  mdOf?: (p: Patient) => Md
   /** 開く理由を求める医療機関（今日の受付のない患者）。 */
   reasonRequired?: boolean
 }
@@ -220,7 +222,7 @@ function scene(opts: Options = {}) {
   const previews: string[] = []
   const reads = new Map<string, number>()
   const state = visitState(opts.changedParts ?? null)
-  const md = () => medicalData(sent.length > 0 && opts.mdAfter !== undefined ? opts.mdAfter : (opts.md ?? {}))
+  const md = (p: Patient) => medicalData(opts.mdOf !== undefined ? opts.mdOf(p) : sent.length > 0 && opts.mdAfter !== undefined ? opts.mdAfter : (opts.md ?? {}))
   const status = opts.encounterStatus ?? 'awaiting_billing'
   const rowOf = (p: Patient) => ({
     encounterId: p.encounterId,
@@ -238,7 +240,7 @@ function scene(opts: Options = {}) {
     department: { id: 'dep-1', code: '01', name: '内科' },
     attendingPhysician: doctor,
     visitKind: 'first',
-    billing: { ...state, medicalData: md() },
+    billing: { ...state, medicalData: md(p) },
   })
   const patients = [taro, jiro]
   vi.stubGlobal(
@@ -276,7 +278,7 @@ function scene(opts: Options = {}) {
             attempts: [state.lastAttempt],
             mode: 'submission',
             visitLink: { externalVisitRef: 'V-0001', owner: 'zero', linkedAt: '2026-12-18T01:51:00Z', linkedBy: clerkStaff },
-            medicalData: md(),
+            medicalData: md(p),
           })
         if (path === `/api/encounters/${p.encounterId}/settlement`)
           return json({ settlement: { state: 'none', inquiryId: null, inquiredAt: null, inquiredBy: null, cause: null, candidateCount: null, invoices: [], confirmation: null, allowedActions: ['inquire'] } })
@@ -612,6 +614,70 @@ describe('MD-V6：開いている患者・受付と違う下見を出さない�
     await waitFor(() => expect(s.sent).toHaveLength(1))
     expect(s.sent[0].url).toBe('/api/encounters/e-2/medical-data-submissions')
     expect(s.sent[0].body).toMatchObject({ patientId: 'p-2', expectedContentsVersion: versionOf(2) })
+  })
+
+  // 14.5 の「患者の照らし」：遅れて届いた送信の応答も、頼んだときの「開いた回」と違えば捨てる。照会は窓を出さないので、待つ間に患者を切り替えられる。
+  // 前の患者の「受理」が今の患者の画面に出ると、今の患者の分も送れたと読み、送り漏れる。
+  const ownDrug = (n: number, p: Patient) => json(previewOf(p, n, { drugs: [drug(p === taro ? '太郎の架空薬' : '次郎の架空薬')] }))
+
+  /** 太郎の応答を待つ間に次郎を開き、次郎の画面が落ち着いてから太郎の応答を届ける。次郎の画面の文字・フォーカス・窓が何も変わらず、次郎の送信がそのまま使えることを確かめる。 */
+  async function lateReplyLeavesJiroAlone(s: { sent: Sent[] }, deliver: () => void) {
+    await openFrom(/架空\s次郎/)
+    await waitText('次郎の架空薬')
+    await waitFor(() => expect(enabled(SEND)).toHaveLength(1))
+    await settleEffects()
+    expect(screen.queryByRole('dialog')).toBeNull() // 太郎の送る窓を、次郎の画面に残さない
+    const before = norm(document.body)
+    const focused = document.activeElement
+    expect(before).toContain('未送信')
+    expect(before).not.toContain('太郎の架空薬')
+
+    await act(async () => deliver())
+    await settleEffects()
+    expect(norm(document.body)).toBe(before) // 太郎の結果の知らせも、状態の変化も出ない
+    expect(document.activeElement).toBe(focused)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(s.sent).toHaveLength(1) // 遅れた応答をきっかけに、何も送らない
+
+    const d = await openSend(SEND, '中途データを送る', '次郎の架空薬')
+    expect(norm(d)).toContain('架空 次郎')
+    fireEvent.click(within(d).getByRole('button', { name: '中途データを送る' }))
+    await waitFor(() => expect(s.sent).toHaveLength(2))
+    expect(s.sent[1].url).toBe('/api/encounters/e-2/medical-data-submissions')
+    expect(s.sent[1].body.patientId).toBe('p-2')
+    expect(s.sent[1].body.idempotencyKey).not.toBe(s.sent[0].body.idempotencyKey)
+  }
+
+  it('MD-V6_患者を切り替えた後に前の患者の照会の応答（受理）が届いても、今の患者の画面に知らせも状態も出さず、今の患者の送信はそのまま使える', async () => {
+    let late: (r: Response) => void = () => undefined
+    const s = scene({
+      mdOf: (p) => (p === taro ? { status: 'unknown' } : {}),
+      preview: ownDrug,
+      replies: [() => new Promise<Response>((r) => (late = r)), () => json(medicalData({ status: 'accepted' }))],
+    })
+    await openBilling()
+    await press('中途データを照会する')
+    await waitFor(() => expect(s.sent).toHaveLength(1))
+    expect(s.sent[0].url).toBe('/api/billing-submissions/s-md-1/inquiries')
+    await lateReplyLeavesJiroAlone(s, () => late(json(medicalData({ status: 'accepted' }))))
+  })
+
+  it.each([
+    ['受理', () => json(medicalData({ status: 'accepted' }))],
+    ['409 contents-changed', () => problem(409, 'contents-changed')],
+    ['結果が分からない 503', () => problem(503, 'attempt-result-not-recorded')],
+  ])('MD-V6_患者を切り替えた後に前の患者の送信の応答（%s）が届いても、今の患者の画面に知らせも窓も状態も出さず、今の患者の送信はそのまま使える', async (_name, reply) => {
+    let late: (r: Response) => void = () => undefined
+    const s = scene({
+      mdOf: () => ({}),
+      preview: ownDrug,
+      replies: [() => new Promise<Response>((r) => (late = r)), () => json(medicalData({ status: 'accepted' }))],
+    })
+    await openBilling()
+    fireEvent.click(within(await openSend(SEND, '中途データを送る', '太郎の架空薬')).getByRole('button', { name: '中途データを送る' }))
+    await waitFor(() => expect(s.sent).toHaveLength(1))
+    expect(s.sent[0].url).toBe('/api/encounters/e-1/medical-data-submissions')
+    await lateReplyLeavesJiroAlone(s, () => late(reply()))
   })
 })
 
