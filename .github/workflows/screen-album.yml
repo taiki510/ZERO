@@ -9,7 +9,7 @@
 # 書き込みの権限（contents: write）は publish のジョブだけが持ち、そのジョブはアプリも画面の依存部品も動かさない。
 # アプリと通し試験を動かす build は読み取りだけで、撮影集を成果物として publish に渡す。publish は scripts/album-publish.sh で
 # 撮影集の形（ページと PNG）に合うことを確かめてから、screen-album だけに送る（ブランチの名前は決め打ち）。
-# 外部アクションはコミットのハッシュで固定する（ci.yml と同じ版）。実行先はリポジトリ変数 CI_RUNS_ON（ADR-0010）。
+# 外部アクションはコミットのハッシュで固定する（ci.yml と同じ版）。実行先は GitHub のホストランナーに固定する（ADR-0061）。
 name: Screen album
 
 on:
@@ -38,7 +38,7 @@ concurrency:
 jobs:
   build:
     name: 撮影集を作る（見本と通し試験の流れ）
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     # 通し試験（ci.yml の e2e は30分）に、2つの大きさの撮影の分を足す
     timeout-minutes: 45
     permissions:
@@ -108,7 +108,7 @@ jobs:
     needs: [build]
     # build が途中で失敗しても、撮れたところまでの撮影集があれば置く。main から動かしたときだけ置く
     if: ${{ !cancelled() && needs.build.outputs.ready == 'true' && github.ref == 'refs/heads/main' }}
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       # screen-album に送るためだけに使う（scripts/album-publish.sh。送り先のブランチの名前は決め打ち）

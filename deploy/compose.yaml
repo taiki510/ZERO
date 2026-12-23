@@ -39,7 +39,7 @@ services:
   # 3つとも同じ Dockerfile からビルドする。イメージを共有するために `image:` で名前を付けると、
   # scripts/check-image-pins.sh がダイジェストのない参照として落とすので、それぞれに build を書く
   # （2つ目以降はビルドのキャッシュで済む）。YAML のアンカーやマージキーは、その検査が読まないので使わない。
-  # 分ける前（#82 より前）に作ったボリュームでは移行が止まる。作り直しの手順は README.md の「動かし方」。
+  # 分ける前（#82 より前）に作ったボリュームでは移行が止まる。`docker compose -f deploy/compose.yaml down -v` でボリュームを消し、起動し直す。
 
   # 初期化：DBの利用者（zero_owner・zero_app・zero_app_login）と、このDBの権限をそろえて終わる。何度動かしても同じ結果。
   app-bootstrap:
