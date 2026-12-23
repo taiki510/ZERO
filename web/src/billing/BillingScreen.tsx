@@ -587,7 +587,7 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
       {header}
       {!canOperate && <p className="field-hint">この画面は見るだけです。対応づけ・送信・照会・送り直し・会計の結果の照会・会計済みは医事職員が行います。</p>}
 
-      <section aria-labelledby="billing-link-title" className="billing-part">
+      <section aria-labelledby="billing-link-title" className={styles.part}>
         <h3 id="billing-link-title">1. レセコンの患者番号</h3>
         {link === null ? (
           canOperate && encounter.status !== 'cancelled' ? (
@@ -643,14 +643,14 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
         {linkMessage !== null && <Notice kind={linkMessage.kind}>{linkMessage.text}</Notice>}
       </section>
 
-      <section aria-labelledby="billing-state-title" className="billing-part">
+      <section aria-labelledby="billing-state-title" className={styles.part}>
         <h3 id="billing-state-title">
           2. 来院：<span className={statusText.attention ? 'billing-attention billing-state-label' : 'billing-state-label'}>{statusText.text}</span>
           {visitStop !== null && <span className="billing-state-label">{visitStop === 'cancelled' ? '（レセコンの受付は取消済み）' : '（レセコンの受付の取消の結果待ち）'}</span>}
         </h3>
         {/* 結果の分からない送信・送り直しがあるときは、操作は［…確かめる］だけなので、状態の文（「送り直せます」など）を出さず下の注意の文だけにする。 */}
         {guide.text !== null && pending === null && (
-          <p id="billing-guide" className={guide.attention ? 'billing-attention billing-guide' : 'billing-guide'}>
+          <p id="billing-guide" className={guide.attention ? 'billing-attention billing-guide' : undefined}>
             {guide.text}
           </p>
         )}

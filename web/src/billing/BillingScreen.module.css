@@ -6,3 +6,21 @@
   gap: var(--zero-space-2);
   margin: var(--zero-space-1) 0;
 }
+
+.header h2 {
+  margin: 0;
+}
+
+/* 「1. レセコンの患者番号」「2. 来院」：見出しと文を1行に並べ、入りきらなければ折り返す（見本 md-ready.html の md-line）。
+   下の「3. 中途データ」の送る操作・依頼の知らせ・送らない検査を、開いた直後に見せるため（billing-link-m3-ui.md 14.12 の MD-V1）。 */
+.part {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  align-items: baseline;
+  margin-top: var(--zero-space-2);
+}
+
+.part > * {
+  margin: 0;
+}

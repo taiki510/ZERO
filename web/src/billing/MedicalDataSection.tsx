@@ -528,7 +528,7 @@ export function MedicalDataSection(props: Props) {
   )
 
   return (
-    <section aria-labelledby={ids.title} className={`billing-part ${styles.section}`}>
+    <section aria-labelledby={ids.title} className={styles.section}>
       <ZeroLook>
         <div className={styles.head}>
           <h3 id={ids.title} tabIndex={-1}>

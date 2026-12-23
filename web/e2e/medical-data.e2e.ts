@@ -112,7 +112,8 @@ test('MD-V7・MD-V12・K-16・HZ-111・HZ-171：来院の受理の後に中途�
   await page.goto('/')
   const v = await prepareAcceptedVisit(page, '試験 太郎', uniqueKana(), ['架空の送る病名', '架空の取消す病名'])
 
-  await page.getByRole('navigation', { name: '業務の行き先' }).getByRole('button', { name: '受付一覧' }).click()
+  // 来院の送信は API で行ったので、一覧を読み直してから見る
+  await page.reload()
   await expect(listRow(page, v)).toContainText('受理／中途データ：未送信')
   await openBilling(page, v)
   await expect(page.getByRole('heading', { name: /^2\. 来院：受理/ })).toBeVisible()
