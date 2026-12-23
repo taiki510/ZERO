@@ -436,10 +436,26 @@ public sealed class Issue470DiseaseCancelBillingTests : Issue467Base
         await Task.WhenAny(sending, Task.Delay(3000, Ct));
         await tx.RollbackAsync(Ct); // 止めていた取消を進める
         await cancelling;
-        var state = await StateAsync(await sending, HttpStatusCode.OK);
+        var state = await StateAsync(await SeenAgainAsync(r, await sending), HttpStatusCode.OK);
         Assert.True(Status(state) is "accepted" or "accepted_with_warning", $"中途データの送信が受理にならない：{state.ToJsonString()}");
 
         await AssertNoUnmarkedCancelledVersionAsync(r, SubmissionIdOf(state), v, "取消を止めている間に送った");
+    }
+
+    /// <summary>
+    /// 下見を読んだ後に取消が確定した送信は 409 contents-changed で止まる（#543。見た内容と違うものを送らない。billing-medical-data.md 6.1a）。
+    /// そのときは、中途データの送信が1つも書かれていないことを確かめ、医事職員と同じく見直して（下見を読み直して）送る。ほかの応答はそのまま返す。
+    /// </summary>
+    private async Task<HttpResponseMessage> SeenAgainAsync(Ready467 r, HttpResponseMessage response)
+    {
+        if (response.StatusCode != HttpStatusCode.Conflict)
+        {
+            return response;
+        }
+
+        Assert.Contains("urn:zero:problem:contents-changed", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+        Assert.Equal(0L, await AdminCountAsync("SELECT count(*) FROM billing_link.submission WHERE encounter_id = @e AND kind = 'medical_data'", ("e", Guid.Parse(r.EncounterId))));
+        return await SendMdAsync(r.R);
     }
 
     [Theory]
@@ -477,7 +493,7 @@ public sealed class Issue470DiseaseCancelBillingTests : Issue467Base
             }
 
             await Task.WhenAll(cancelling, sending);
-            var state = await StateAsync(await sending, HttpStatusCode.OK);
+            var state = await StateAsync(await SeenAgainAsync(r, await sending), HttpStatusCode.OK);
             Assert.True(Status(state) is "accepted" or "accepted_with_warning", $"{label}：中途データの送信が受理にならない：{state.ToJsonString()}");
             await AssertNoUnmarkedCancelledVersionAsync(r, SubmissionIdOf(state), v, label);
         }

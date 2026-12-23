@@ -587,7 +587,7 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 - 削除の送信の行：消す中途データの行を指す `target_submission_id`。`FOREIGN KEY (tenant_id, target_submission_id, encounter_id, target_kind, generation) REFERENCES billing_link.submission (tenant_id, id, encounter_id, kind, generation)`（参照先に同じ列の `UNIQUE` を足す）。外部キーは既定の MATCH SIMPLE で、列の1つでも NULL なら何も確かめないので、外部キーに入る列はどれも削除の行で NULL にならないよう縛る：`tenant_id`・`encounter_id`・`generation` は今のまま NOT NULL、`target_submission_id`・`target_kind` は `CHECK ((kind = 'medical_data_deletion' AND target_submission_id IS NOT NULL AND target_kind IS NOT DISTINCT FROM 'medical_data') OR (kind <> 'medical_data_deletion' AND target_submission_id IS NULL AND target_kind IS NULL))`（`kind` は NOT NULL なので、どちらの項も NULL にならない。lessons の「DBの CHECK は OR の片方の項が NULL になると素通りする」）。`previous_generation_id` の外部キー（下）も同じで、`generation` が 2 以上の行では `CHECK ((generation = 1) = (previous_generation_id IS NULL))` が非NULL を強いる。受付・患者・鍵の列は消す中途データの行と同じ値を写す（外部キーの `encounter_id` で受付を縛る。鍵の列は `visit_link_id` の外部キーで BL-4 メモ 4.1 と同じく縛る）。明細の表は持たない。
 - 1つの中途データの `generation` に削除の送信は1つ：今の `UNIQUE (tenant_id, encounter_id, kind, generation)` で守られる（試し直しは試行で増やす）。
 
-**送り直し（新しい世代）**：今の送信の口 `POST /api/encounters/{encounterId}/medical-data-submissions` の本文に `replacesSubmissionId`（NULL 可）を足す。
+**送り直し（新しい世代）**：今の送信の口 `POST /api/encounters/{encounterId}/medical-data-submissions` の本文に `replacesSubmissionId`（NULL 可）を足す。新しい世代でも、窓で見た内容の印 `expectedContentsVersion` が必須（違えば 409 `contents-changed`。`billing-medical-data.md` 6.1a。#543）。
 
 - `replacesSubmissionId` があれば、トランザクション1の手順2（BL-4 メモ 6.1）を次に置き換える：指した送信がその受付の中途データの最大の `generation` n でなければ 409 `not-latest-generation`。次のどちらかのときだけ `generation` n+1 を作る。(a) n の削除が `deleted`。(b) n の状態が `rejected` 系・`not_delivered`・`not_found`・`conflict`（レセコンに ZERO の中身がない）で、n の写し（記録の数・処方と病名の集まり）と今の値を 12.3 の3 と同じく比べて、n の後に中身が変わっている。どちらでもなければ 409 `replace-not-allowed`（`accepted` 系・`partial` で削除していない、`unknown`、削除が `deleted` でない）。
 - 新しい世代は、手順3〜10 をそのまま通る（処方を読み直し、明細を新しく作る。`record_change_count` も読み直す）。送る前の確かめ（手順7a）は、相手の中途データのうち、**削除済みでない** ZERO の中途データの送信の結果に載ったものだけを除く。削除済みの世代の識別子が相手の一覧に残っていれば数えて 409 `receipt-medical-data-exists`（削除を受理と読んだのに相手に残っている形で、二重に送らない）。照会（BL-4 メモ 6.4 の手順2）も同じく、削除済みの世代の識別子を除かない。
@@ -595,7 +595,7 @@ ADR は書かない。印を持たずに読むたびに決めること（ADR-002
 - 鍵ごとの一意の索引（`ux_submission_medical_data_key`、`generation = 1`）は変えない（同じ受付の2つ目の世代は同じ鍵で当たらないように `generation = 1` に絞ってある。別の受付は手順7 が `generation` 1 の行で止める）。
 - `replacesSubmissionId` がなく、すでに中途データの送信があれば今のまま（手順2）。
 
-**同じ世代の送り直し（BL-4 メモ 6.2）に足す確かめ**：送り直しは明細をそのまま送るので、トランザクション1の受付のロックの後に 12.3 の比べを行い、送信の後に中身が変わっていれば 409 `source-changed-since-submission`（何も書かない。画面は新しい世代の送り直しへ案内する）。変わった中身の古い明細を送らないため（HZ-111）。照会は止めない（相手にあるかを確かめるだけで、中身を送らない）。
+**同じ世代の送り直し（BL-4 メモ 6.2）に足す確かめ**：送り直しは明細をそのまま送るので、トランザクション1の受付のロックの後に 12.3 の比べを行い、送信の後に中身が変わっていれば 409 `source-changed-since-submission`（何も書かない。画面は新しい世代の送り直しへ案内する）。変わった中身の古い明細を送らないため（HZ-111）。照会は止めない（相手にあるかを確かめるだけで、中身を送らない）。続けて、最初の送信と同じ止まる理由（訂正の下書き、患者番号の対応の変更など）も確かめる（`billing-medical-data.md` 6.2。#1039）。
 
 **状態**：中途データの状態（BL-4 メモ 6.3）は最大の `generation` の中途データの送信で決め、その世代に削除の送信があれば削除の状態を重ねて返す（`medicalData.deletion`：`deleting`・`deleted`・`rejected`・`unknown`・`still_present`・`not_delivered` 系）。「一部だけ登録」（`partial`）からの道は、削除 → 新しい世代（BL-4 メモ 6.3 の最後の項をこれで満たす）。
 

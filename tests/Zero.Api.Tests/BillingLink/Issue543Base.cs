@@ -414,10 +414,11 @@ public abstract class Issue543Base : Issue434Base
     /// 検査の指示・依頼は「診察終了」の後には作れない（指示メモ 6.2 の3）ので、記録の確定の前に作る。
     /// <paramref name="patient"/> を渡すと、その患者で受付を作る（同じ患者の2つ目の受付は同じ日の理由をつける）。
     /// <paramref name="finalizeRecord"/> が false なら、医師の記録を書かない（栄養指導だけの受付。LN-14）。
+    /// <paramref name="beforeRecordFinalized"/> は、記録の確定の直前に呼ぶ（引数は準備・患者の ID・受付の ID）。病名のように、記録の確定の後には付けられないものを足すため。
     /// </summary>
     protected async Task<Ready543> Ready543Async(string owner = ZeroOwner, Func<Masters, JsonObject[][]>? prescriptions = null, LabSpec[]? labs = null,
         bool request = false, Setup? setup = null, int person = 1, Person429? patient = null, string? number = null, bool link = true, bool finalizeRecord = true,
-        string? sameDayReason = null, bool acceptRequest = true)
+        string? sameDayReason = null, bool acceptRequest = true, Func<Setup, string, string, Task>? beforeRecordFinalized = null)
     {
         var s = setup ?? await SetUpReceptionAsync();
         if (!_drugMasters.TryGetValue(s.Tenant.Id, out var m)) _drugMasters[s.Tenant.Id] = m = await SeedMastersAsync(s.Tenant);
@@ -462,6 +463,7 @@ public abstract class Issue543Base : Issue434Base
         string? requestId = null, requestVersionId = null;
         if (request) (requestId, requestVersionId) = await AcceptedRequestAsync(s, e, patient.PatientId, acceptRequest);
 
+        if (beforeRecordFinalized is not null) await beforeRecordFinalized(s, patient.PatientId, e);
         var versionId = "";
         if (finalizeRecord)
         {
