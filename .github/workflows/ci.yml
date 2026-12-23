@@ -108,24 +108,22 @@ jobs:
           overwrite: true
 
   backend:
-    # 試験を2つの組に分け、別々のランナーで並べて流す（#947。設計と比べた案は docs/specs/ci-backend-test-split.md）。
+    # 試験を4つの組に分け、別々のランナーで並べて流す（#947・#1054。設計と比べた案は docs/specs/ci-backend-test-split.md）。
     # 分け方と、全件が流れることの確かめは scripts/ci-backend-tests.sh。組の番号がそこまで届くこと（この欄の形、「テスト」の手順の
-    # 形）は scripts/test-ci-backend-tests.sh が確かめるので、書き方を変えるときは合わせて直す。
-    # ジョブの ID は変えない：後ろのジョブが見る needs.backend.result は2つの組をまとめた結果で、どちらかが落ちれば success にならない
-    name: バックエンド（ビルド・テスト ${{ matrix.part }}/2）
+    # 形、マトリクスとスクリプトの組の数が同じこと）は scripts/test-ci-backend-tests.sh が確かめるので、書き方を変えるときは合わせて直す。
+    # ジョブの ID は変えない：後ろのジョブが見る needs.backend.result はすべての組をまとめた結果で、どれかが落ちれば success にならない
+    name: バックエンド（ビルド・テスト ${{ matrix.part }}/4）
     needs: [changes]
     # !cancelled()：changes が飛ばされた（毎日の全件）・落ちたときも、この条件で決める（ないと一緒に飛ばされる）
     if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
     strategy:
-      # 片方が落ちても、もう片方は最後まで流す（落ちた試験の全体を見せ、時間切れの取り消しと紛れさせない）
+      # 1つの組が落ちても、ほかの組は最後まで流す（落ちた試験の全体を見せ、時間切れの取り消しと紛れさせない）
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3, 4]
     runs-on: ubuntu-24.04
     # 上限は止まった試験を打ち切るためのもので、検査の中身ではない（経緯は #603・#946）。
-    # 53分は「準備2分＋枠の待ちの上限20分＋試験の段の最長20.6分×1.5」の切り上げ（#947 の段2。設計の 3.7。20.6分は
-    # 分けた版の負荷の重なった実行の測った値で、1.5倍は #603 の決め方）。待ちの上限（下の ZERO_HEAVY_WAIT_MAX）や試験の段の
-    # 最長が延びたら、ここも見直す（scripts/test-heavy-slot.sh が式を確かめる）。
+    # @TIMEOUT@
     # 時間切れで取り消されたときは、最後の手順がジョブの要約に書く。
     timeout-minutes: 53
     services:
@@ -201,35 +199,12 @@ jobs:
         with:
           path: ~/.cache/zero-fhir/packages
           key: fhir-packages-${{ hashFiles('scripts/fetch-fhir-packages.sh') }}
-      # ホストランナーではジョブごとに別の仮想マシンなので、枠はすぐ取れる（ADR-0061）。以下はセルフホストのときの経緯。
-      # 同じ仮想マシンで同時に流す CI のバックエンドの試験を2本までにする（#812。scripts/heavy-slot.sh の枠。ランナー3台は
-      # 同じ利用者で動くので、その利用者のホームの枠を分け合う。担当の手元の枠とは別で、担当の verify は CI を待たせない）。
-      # 1つの実行が2つの組で枠を2つ使うので、2つの実行が重なるだけで3本目が待つ。枠なしで3本目を流すとメモリが足りる根拠がない
-      # ため、待ちの上限（20分）に達したとき・枠を取れないときは、試験を流さずに失敗で終わる（#947。設計の 3.6）。
-      # 流さないまま通ることはない。待ちはジョブの上限（53分）に含まれる。待ちや上限を変えるときは scripts/test-heavy-slot.sh の連動を見る
+      # ジョブごとに別の仮想マシンで動くので、同時に流す数の枠（scripts/heavy-slot.sh）は通さない（#1054 で外した。ADR-0061）
       - name: テスト
         env:
           ZERO_TEST_DB: Host=localhost;Port=${{ job.services.postgres.ports['5432'] }};Username=zero;Password=zero_ci
-          ZERO_HEAVY_SLOTS: "2"
-          ZERO_HEAVY_WAIT_MAX: "1200"
-          ZERO_HEAVY_POLL: "10"
           ZERO_TEST_PART: ${{ matrix.part }}
-        run: |
-          export ZERO_HEAVY_SLOT_DIR="$HOME/.local/state/zero/ci-backend-slots"
-          . scripts/heavy-slot.sh
-          slot_rc=0
-          slot_start=$SECONDS
-          heavy_slot_acquire "CI のバックエンドの試験（組${ZERO_TEST_PART}。run ${GITHUB_RUN_ID}）" || slot_rc=$?
-          if (( slot_rc != 0 )); then
-            slot_msg="枠を取れず（終了コード ${slot_rc}）、試験を流していない（組${ZERO_TEST_PART}）。理由はこの手順の記録"
-            if (( slot_rc == heavy_slot_wait_exhausted )); then
-              slot_msg="枠が空かず、試験を流していない（組${ZERO_TEST_PART}、待った $(( (SECONDS - slot_start) / 60 )) 分）。失敗したジョブだけを流し直す"
-            fi
-            echo "::error::${slot_msg}（#947）"
-            echo "### ${slot_msg}（#947）" >>"$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          scripts/ci-backend-tests.sh "$ZERO_TEST_PART" 9>&-
+        run: scripts/ci-backend-tests.sh "$ZERO_TEST_PART"
       # 取り消されたとき、上限に近い経過時間なら時間切れと要約に書く（#946。検査ではなく見分けのための記録。
       # 別の取り消し（新しいプッシュによる concurrency の取り消しなど）は経過時間が短いので書かない）。
       # この手順に別の上限は付けない（試験の手順を今より早く打ち切らないため）。

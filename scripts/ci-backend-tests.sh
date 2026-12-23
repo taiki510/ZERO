@@ -1,39 +1,53 @@
 #!/usr/bin/env bash
-# CI のバックエンドの試験を2つの組に分け、指定した組だけを流す（#947。設計は docs/specs/ci-backend-test-split.md）。
-# ci.yml の backend のジョブ（マトリクス part: [1, 2]）の「テスト」の手順が、組の番号を渡して呼ぶ。手元の verify.sh は使わない（流す試験を変更から選ぶ。#1031）。
-# 使い方：scripts/ci-backend-tests.sh <1|2>（先に dotnet build -c Release を済ませておく。テスト用DBは ZERO_TEST_DB）
+# CI のバックエンドの試験を4つの組に分け、指定した組だけを流す（#947・#1054。設計は docs/specs/ci-backend-test-split.md）。
+# ci.yml の backend のジョブ（マトリクス part: [1, 2, 3, 4]）の「テスト」の手順が、組の番号を渡して呼ぶ。手元の verify.sh は使わない（流す試験を変更から選ぶ。#1031）。
+# 使い方：scripts/ci-backend-tests.sh <組の番号>（先に dotnet build -c Release を済ませておく。テスト用DBは ZERO_TEST_DB）
 #
-# 分け方：組1は下の一覧の名前空間、組2はその否定（残りの全部）。組2は一覧を持たないので、新しい名前空間も、一覧の打ち間違いも、
-# 組2で流れるだけで抜けない。組の時間の差が2割を超えて続いたら、名前空間を1つ移す（設計の 3.8）。
+# 分け方：最後の組のほかは下の一覧（part_namespaces）の名前空間、最後の組はその全部の否定（残りの全部）。最後の組は一覧を持たないので、
+# 新しい名前空間も、一覧の打ち間違いも、最後の組で流れるだけで抜けない。組の時間の偏りが続いたら、名前空間を移す（設計の 3.8）。
+# 組の数を変えるときは、一覧の行を足す・減らし、ci.yml のマトリクスとジョブの名前を合わせる（scripts/test-ci-backend-tests.sh が合っているかを見る）。
 #
-# 試験を流す前に、全件・組1・組2の一覧を取り、組1と組2を合わせたものが全件と1行も違わないことを確かめる（同じ名前の重複も数える）。
+# 試験を流す前に、全件と、すべての組の一覧を取り、組を合わせたものが全件と1行も違わないことを確かめる（同じ名前の重複も数える）。
 # 一覧を取れない・読めない・空・足りない・重なるときは、試験を流さずに失敗で返す。流れた件数が一覧より少なければ、
 # --minimum-expected-tests により失敗（終了コード9）になる。試験の失敗は dotnet の終了コードのまま返す。
-# ここで分からないのは「2つのジョブが別々の組を流したか」で、scripts/test-ci-backend-tests.sh が ci.yml からここまでのつなぎ目を確かめる。
+# ここで分からないのは「ジョブがそれぞれ別の組を流したか」で、scripts/test-ci-backend-tests.sh が ci.yml からここまでのつなぎ目を確かめる。
 # 終了コード：0（通過）、2（使い方の誤り）、1（一覧の確かめで失敗）、ほかは dotnet test の終了コード
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# 組1の名前空間（Zero.Api.Tests. の下）。下の名前空間も含める。ここだけに書く
-part1_namespaces=(Orders BillingLink Reception Records)
+# 組ごとの名前空間（Zero.Api.Tests. の下。1行が1つの組で、上から組1・組2…）。下の名前空間も含める。ここだけに書く
+part_namespaces=(
+  "BillingLink Records"
+  "Orders CareSupport"
+  "Reception Patients"
+)
+parts=$(( ${#part_namespaces[@]} + 1 ))  # 最後の組は、上の一覧の否定
 
 part="${1:-}"
-if (( $# != 1 )) || ! [[ "$part" =~ ^[12]$ ]]; then
-  echo "使い方: $0 <組の番号（1 か 2）>（今は「$*」）" >&2
+if (( $# != 1 )) || ! [[ "$part" =~ ^[1-9]$ ]] || (( part > parts )); then
+  echo "使い方: $0 <組の番号（1〜${parts}）>（今は「$*」）" >&2
   exit 2
 fi
 
 # まとめの行を読むため、dotnet の文を英語にそろえる（端末の言語で文が変わる）
 export DOTNET_CLI_UI_LANGUAGE=en
 
-names=()
-for ns in "${part1_namespaces[@]}"; do
-  # --filter-namespace は下の名前空間を含まないので、.* も書く
-  names+=("Zero.Api.Tests.$ns" "Zero.Api.Tests.$ns.*")
-done
-# 一覧を取るときと流すときで、同じ変数を使う
-part1_filter=(--filter-namespace "${names[@]}")
-part2_filter=(--filter-not-namespace "${names[@]}")
+# set_filter <組>：その組の絞り込みを filter に入れる。一覧を取るときと流すときで、同じものを使う
+set_filter() {
+  local ns names=() list=()
+  if (( $1 < parts )); then
+    list=("${part_namespaces[$1 - 1]}"); filter=(--filter-namespace)
+  else
+    list=("${part_namespaces[@]}"); filter=(--filter-not-namespace)
+  fi
+  # 1行を空白で名前に分ける
+  # shellcheck disable=SC2048
+  for ns in ${list[*]}; do
+    # --filter-namespace は下の名前空間を含まないので、.* も書く
+    names+=("Zero.Api.Tests.$ns" "Zero.Api.Tests.$ns.*")
+  done
+  filter+=("${names[@]}")
+}
 
 work="$(mktemp -d)"
 sentinel=""
@@ -74,28 +88,31 @@ list_tests() {
   (( count > 0 )) || fail "試験の一覧（$name）が空"
 }
 
-echo "== 試験の一覧の突き合わせ（全件と、組1＋組2） =="
+echo "== 試験の一覧の突き合わせ（全件と、組1〜組${parts}の合計） =="
 list_tests all
-list_tests part1 "${part1_filter[@]}"
-list_tests part2 "${part2_filter[@]}"
-LC_ALL=C sort "$work/part1.names" "$work/part2.names" >"$work/both.names"
+part_files=()
+counts=()
+for ((p = 1; p <= parts; p++)); do
+  set_filter "$p"
+  list_tests "part$p" "${filter[@]}"
+  part_files+=("$work/part$p.names")
+  counts+=("$(wc -l <"$work/part$p.names")")
+done
+LC_ALL=C sort "${part_files[@]}" >"$work/joined.names"
 all_count="$(wc -l <"$work/all.names")"
-part1_count="$(wc -l <"$work/part1.names")"
-part2_count="$(wc -l <"$work/part2.names")"
-echo "全件 $all_count、組1 $part1_count、組2 $part2_count"
-if ! cmp -s "$work/all.names" "$work/both.names"; then
-  LC_ALL=C comm -23 "$work/all.names" "$work/both.names" >"$work/missing"
-  LC_ALL=C comm -13 "$work/all.names" "$work/both.names" >"$work/extra"
-  echo "どちらの組でも流れない試験（先頭20件）："; head -n 20 "$work/missing"
-  echo "両方の組に入る試験・全件にない試験（先頭20件）："; head -n 20 "$work/extra"
-  fail "組1と組2を合わせたものが全件と違う（足りない $(wc -l <"$work/missing") 件、余分 $(wc -l <"$work/extra") 件）"
+breakdown=""
+for ((p = 1; p <= parts; p++)); do breakdown+="、組$p ${counts[p - 1]}"; done
+echo "全件 ${all_count}${breakdown}"
+if ! cmp -s "$work/all.names" "$work/joined.names"; then
+  LC_ALL=C comm -23 "$work/all.names" "$work/joined.names" >"$work/missing"
+  LC_ALL=C comm -13 "$work/all.names" "$work/joined.names" >"$work/extra"
+  echo "どの組でも流れない試験（先頭20件）："; head -n 20 "$work/missing"
+  echo "2つ以上の組に入る試験・全件にない試験（先頭20件）："; head -n 20 "$work/extra"
+  fail "すべての組を合わせたものが全件と違う（足りない $(wc -l <"$work/missing") 件、余分 $(wc -l <"$work/extra") 件）"
 fi
 
-if [[ "$part" == 1 ]]; then
-  filter=("${part1_filter[@]}"); expected=$part1_count
-else
-  filter=("${part2_filter[@]}"); expected=$part2_count
-fi
+set_filter "$part"
+expected=${counts[part - 1]}
 
 echo "== 組${part} の試験を流す（${expected}件） =="
 # 流れた件数を読むために出力をファイルにも残す。パイプ（tee）にしないのは、dotnet が裏に残すプロセスが口を持ち続けると
@@ -128,9 +145,9 @@ if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
   {
     echo "### バックエンドの試験 組${part}：${result}"
     echo
-    echo "| 全件 | 組1 | 組2 | この組で流れた件数（飛ばした分を含む） | うち飛ばした件数 |"
-    echo "| --- | --- | --- | --- | --- |"
-    echo "| $all_count | $part1_count | $part2_count | ${total:-読めない} | ${skipped:-読めない} |"
+    echo "| この組の一覧の件数 | 流れた件数（飛ばした分を含む） | うち飛ばした件数 | 組の内訳 |"
+    echo "| --- | --- | --- | --- |"
+    echo "| $expected | ${total:-読めない} | ${skipped:-読めない} | 全件 ${all_count}${breakdown} |"
   } >>"$GITHUB_STEP_SUMMARY"
 fi
 echo "組${part}：${result}。流れた件数 ${total:-読めない}（飛ばした分を含む。一覧 ${expected}）、うち飛ばした件数 ${skipped:-読めない}"
