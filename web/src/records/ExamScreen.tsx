@@ -10,12 +10,14 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, Notice, PatientNumber, Tabs, toClinicInputValue, type TabItem } from '../ui'
+import { Button, Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, Mark, Notice, PatientNumber, Tabs, toClinicInputValue, type TabItem } from '../ui'
 import styles from './ExamScreen.module.css'
 import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../diseases/DiseasePanel'
 import { PrescriptionPanel, type PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
 import { LabOrderPanel, type LabSummary } from '../labOrders/LabOrderPanel'
 import { timingLabels as labTimingLabels } from '../labOrders/format'
+import { NextVisitGuidePanel, type GuideDirty } from '../nextVisit/NextVisitGuidePanel'
+import { loadingSummary as guideLoading, type GuidePaneSummary } from '../nextVisit/format'
 import { LabResultsExam } from '../labResults/LabResultsExam'
 import { fetchEncounter, isBeforeExamination, type EncounterDetail } from '../reception/api'
 import { PreinterviewPanel } from './PreinterviewPanel'
@@ -153,14 +155,15 @@ function sameSoap(a: Soap, b: Soap): boolean {
 /**
  * 画面を離れる前の保存の結果。true：保存できた（保存するものがない）。false：記録・処方の下書きを保存できなかった。
  * disease-input：病名の入れかけがある（下書きがないので保存できない）。disease-unknown：病名を確定できたかどうか分かっていない（diseases-ui.md 7.1）。
+ * guide-input・guide-unknown：次回の目安の、保存していない入力・保存できたかどうか分かっていないもの（目安は下書きを持たない。next-visit-guide.md 3.2・14.8）。
  */
 /** 離れる前の保存の結果。'addendum-input'：追記の下書きに保存していない入力がある（追記の下書きは自動では保存しない。#548 の画面の確認の必須3）。 */
-export type ExamFlushResult = boolean | 'disease-input' | 'disease-unknown' | 'addendum-input'
+export type ExamFlushResult = boolean | 'disease-input' | 'disease-unknown' | 'addendum-input' | 'guide-input' | 'guide-unknown'
 
 /** 指示の面のタブ（5.2 の X.指示）。#666 で［記録］のタブをなくし、記録の面（SOAP）を常に出す。 */
-type OrderTab = 'prescription' | 'lab' | 'disease'
-const orderTabs: readonly OrderTab[] = ['prescription', 'lab', 'disease']
-const orderTabNames: Record<OrderTab, string> = { prescription: '処方', lab: '検査', disease: '病名' }
+type OrderTab = 'prescription' | 'lab' | 'disease' | 'guide'
+const orderTabs: readonly OrderTab[] = ['prescription', 'lab', 'disease', 'guide']
+const orderTabNames: Record<OrderTab, string> = { prescription: '処方', lab: '検査', disease: '病名', guide: '次回の目安' }
 /** 参照の面のタブ（5.2 の X.参照）。 */
 type RefTab = 'today' | 'past' | 'lab' | 'background'
 
@@ -263,6 +266,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const [rxDirty, setRxDirty] = useState(false)
   const [dxSummary, setDxSummary] = useState<DiseaseSummary>(null)
   const [dxDirty, setDxDirty] = useState<DiseaseDirty>(false)
+  /** 次回の目安の面の状態（タブの名前・確定の帯・確かめの窓に出す。next-visit-guide.md 14.2・14.3）と、保存していない入力。 */
+  const [guideSummary, setGuideSummary] = useState<GuidePaneSummary>(guideLoading)
+  const [guideDirty, setGuideDirty] = useState<GuideDirty>(false)
+  const guideDirtyRef = useRef<GuideDirty>(false)
+  const [guideReload, setGuideReload] = useState(0)
   // 追記の下書きの書きかけ（元の記録ごと。#548）。画面を離れる前の確かめに足す。
   const [addendaDirty, setAddendaDirty] = useState<ReadonlySet<string>>(new Set())
   const addendaDirtyOf = useCallback(
@@ -305,6 +313,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     if (next === 'lab' && tab !== 'lab') setLabReload((n) => n + 1)
     // 病名の面に戻ったときにも一覧を読み直す（diseases-ui.md 14.7 の「受付の中で画面を切り替えたとき」。REQ-407 の8、HZ-155。#941）
     if (next === 'disease' && tab !== 'disease') setDxReload((n) => n + 1)
+    if (next === 'guide' && tab !== 'guide') setGuideReload((n) => n + 1)
     setTab(next)
   }
   const registerRxFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
@@ -420,8 +429,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   useEffect(() => {
     addendaDirtyRef.current = addendaDirty
     dxDirtyRef.current = dxDirty
-    onDirtyChange(dirty || rxDirty || labDirty || dxDirty !== false || addendaDirty.size > 0)
-  }, [dirty, rxDirty, labDirty, dxDirty, addendaDirty, onDirtyChange])
+    guideDirtyRef.current = guideDirty
+    onDirtyChange(dirty || rxDirty || labDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0)
+  }, [dirty, rxDirty, labDirty, dxDirty, guideDirty, addendaDirty, onDirtyChange])
 
   /** 失敗の応答を受ける（保存・作成で共通）。 */
   const onProblem = useCallback(
@@ -563,7 +573,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     const lab = labFlush.current === null ? true : await labFlush.current()
     if (!record || !rx || !lab) return false
     const dx = dxDirtyRef.current
-    return dx === 'unknown' ? 'disease-unknown' : dx === 'input' ? 'disease-input' : addendaDirtyRef.current.size > 0 ? 'addendum-input' : true
+    const guide = guideDirtyRef.current
+    if (dx === 'unknown') return 'disease-unknown'
+    if (guide === 'unknown') return 'guide-unknown'
+    if (dx === 'input') return 'disease-input'
+    if (guide === 'input') return 'guide-input'
+    return addendaDirtyRef.current.size > 0 ? 'addendum-input' : true
   }, [saveNow])
 
   useEffect(() => {
@@ -983,7 +998,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const ordersPane = (items: TabItem[] | null) => (
     <section aria-label="今回の指示" className={styles.pane}>
       {items === null ? (
-        <p className={styles.paneNote}>処方・検査の指示・病名は、この職種では表示しません。</p>
+        <p className={styles.paneNote}>処方・検査の指示・病名・次回の目安は、この職種では表示しません。</p>
       ) : (
         <Tabs label="指示の面" tabs={items} selectedId={tab} onSelect={(id) => selectTab(id as OrderTab)} keepMounted idBase="exam" fill />
       )}
@@ -1017,7 +1032,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             )}
           </div>
         </div>
-        <div className={styles.bar} />
+        <div className={styles.bar}>
+          <div className={styles.barTexts}>{canPrescribe && <span>{guideLoading.band}</span>}</div>
+        </div>
       </section>
     )
   }
@@ -1039,7 +1056,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   /** ［状態を戻す］が押せる形で出ているか（処方・検査の面の案内の出し分け。PR #924 の臨床安全の S1） */
   const revertable = revertOption !== null && revertOption.blockedBy === null
   /** 保存していない入力（戻した後は画面を開き直すので、入力があるうちは戻させない）。 */
-  const anyDirty = dirty || rxDirty || labDirty || dxDirty !== false || addendaDirty.size > 0
+  const anyDirty = dirty || rxDirty || labDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0
   /**
    * ［状態を戻す］を押したとき（14.8）。戻した後は画面を開き直す（入力の欄を空にして読み直す）ので、保存していない入力があれば、
    * 画面を離れるときと同じ保存（記録・処方・検査の下書き）をしてから窓を開く。保存できない入力（入れかけの病名・追記、保存の失敗）が
@@ -1066,6 +1083,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       const notReverted = '状態を戻していません。'
       if (saved === 'disease-unknown') setMessage(`病名を確定できたかどうか分かっていません。${notReverted}先に病名のタブで［確定されたか確かめる］を押してください。`)
       else if (saved === 'disease-input') setMessage(`入れかけの病名があります（病名は確定するまで保存されません）。${notReverted}病名を確定するか入力を消してから、もう一度［状態を戻す］を押してください。`)
+      else if (saved === 'guide-unknown') setMessage(`次回の目安を保存できたかどうか分かっていません。${notReverted}先に次回の目安のタブで［保存されたか確かめる］を押してください。`)
+      else if (saved === 'guide-input') setMessage(`次回の目安に、保存していない入力があります（目安は自動では保存されません）。${notReverted}目安を保存するか［入力をやめる］を押してから、もう一度［状態を戻す］を押してください。`)
       else if (saved === 'addendum-input') setMessage(`追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。${notReverted}追記を保存するか入力を消してから、もう一度［状態を戻す］を押してください。`)
       // 保存の失敗は、記録の面・処方の面・検査の面がそれぞれ理由を出している。記録の面に理由がまだなければ、戻していないことを出す
       else setMessage((prev) => prev ?? `保存できなかった入力があるため、${notReverted}保存してから、もう一度［状態を戻す］を押してください。`)
@@ -1253,6 +1272,24 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               onSummary={setDxSummary}
               onDirtyChange={setDxDirty}
               reloadToken={dxReload}
+            />
+          ),
+        },
+        {
+          id: 'guide',
+          label: `次回の目安${guideSummary.tab}`,
+          panel: (
+            <NextVisitGuidePanel
+              key={`${patient.patientId}:${encounterId}`}
+              encounterId={encounterId}
+              patient={patient}
+              encounterStatus={encounter.status}
+              acceptedAt={encounter.acceptedAt}
+              encounterLine={encounterLine}
+              nextAppointment={encounter.nextAppointment}
+              onSummary={setGuideSummary}
+              onDirtyChange={setGuideDirty}
+              reloadToken={guideReload}
             />
           ),
         },
@@ -1527,12 +1564,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       </div>
 
       {/*
-        確定の帯（X.確定の帯）：左の組に保存の操作、伸びる空きを挟んで右の組に確定の操作（UI-2-6、visual-design.md 6節の入力の型）。
-        確定できない理由は、どの組み合わせでも1つの文だけを出し、2つの組の間で2行までに折り返す（帯を2段に折らず、帯の高さを変えない）。確定のボタンは状態によらず右端に留める（P-11。PR #779 の画面の必須2）。
+        確定の帯（X.確定の帯）：上の段は、左の組に保存の操作、伸びる空きを挟んで右の組に確定の操作（UI-2-6、visual-design.md 6節の入力の型）。
+        下の段は文だけ：左に次回の目安の今の状態（next-visit-guide.md 14.3。下書きを持たないので件数に数えない）、右に確定できない理由
+        （どの組み合わせでも1つの文だけ）。文が出ても消えても帯の高さを変えず、確定のボタンは状態によらず右端に留める（P-11。PR #779 の画面の必須2）。
       */}
       <footer className={styles.bar}>
         {showEditor && (
-          <>
+          <div className={styles.barActions}>
             <div className={styles.barSave}>
               <button type="button" disabled={readOnly || !dirty} onClick={() => void saveNow()}>
                 下書きを保存する
@@ -1550,9 +1588,6 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                 </button>
               )}
             </div>
-            <div className={styles.barReasons}>
-              {finalizeBlockedReason !== null && started && block === null && <span className="field-hint">{finalizeBlockedReason}</span>}
-            </div>
             <div className={styles.barFinalize}>
               {labDrafts > 0 && started && block === null && (
                 <button
@@ -1569,12 +1604,16 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                 {isCorrection ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'}
               </button>
             </div>
-          </>
+          </div>
         )}
+        <div className={styles.barTexts}>
+          {canPrescribe && (guideSummary.editing ? <Mark kind="caution">{guideSummary.band}</Mark> : <span>{guideSummary.band}</span>)}
+          {showEditor && finalizeBlockedReason !== null && started && block === null && <span className="field-hint">{finalizeBlockedReason}</span>}
+        </div>
       </footer>
 
       {confirm !== null && (
-        <Dialog title={confirm.versionNumber > 1 ? '訂正を確定する' : '記録を確定する'} onCancel={confirm.phase === 'sending' ? undefined : () => setConfirm(null)}>
+        <Dialog title={confirm.versionNumber > 1 ? '訂正を確定する' : '記録を確定する'} onCancel={confirm.phase === 'sending' ? undefined : () => setConfirm(null)} fit>
           <p>
             患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}（{patient.nameKana}）{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
           </p>
@@ -1588,13 +1627,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                 {/* 「診察終了」から戻した「診察中」の受付では、訂正の確定でも「診察終了」に進む（設計 4.2 の注。PR #924 の M2） */}
                 {encounter.status === 'in_examination' ? `受付の状態は「${statusLabels.examination_finished}」になります。` : '受付の状態は変わりません。'}
               </p>
-              <p className="soap-text">訂正の理由：{confirm.reason}</p>
             </>
           ) : (
             <p>確定すると、この内容は書き換えられません（直すときは訂正として新しい版になります）。受付の状態は「診察終了」になります。</p>
-          )}
-          {confirm.rewriteOf !== null && (
-            <p>書き直し：取消した記録（{confirm.rewriteOf.voidedAt === null ? '―' : formatDateTime(confirm.rewriteOf.voidedAt)} 取消）から写した文章です。</p>
           )}
           {canPrescribe && rxSummary !== null && (
             <p>
@@ -1615,7 +1650,20 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               。記録を確定すると、この受付に検査の指示を足せなくなります。
             </p>
           )}
-          <div className="confirm-content">
+          {/* 次回の目安は確定の対象でない（窓の［確定する］は目安を送らない。14.3）。入力中でも確定は止めない */}
+          {canPrescribe &&
+            (guideSummary.editing ? (
+              <Notice kind="warning">次回の目安を入力していますが、保存していません。確定しても目安は残りません。</Notice>
+            ) : (
+              <p>{guideSummary.band}</p>
+            ))}
+          {/* 中身の区画だけがスクロールする（V-07）。Tab で入れて、キーボードだけで最後まで読める（UI-7-1） */}
+          <div className="confirm-content" role="region" tabIndex={0} aria-label="確定する記録の内容">
+            {/* 理由（500文字まで）と書き直しの行は、区画の外に置くと低い画面でボタンが窓の外に出る */}
+            {confirm.versionNumber > 1 && <p className="soap-text">訂正の理由：{confirm.reason}</p>}
+            {confirm.rewriteOf !== null && (
+              <p>書き直し：取消した記録（{confirm.rewriteOf.voidedAt === null ? '―' : formatDateTime(confirm.rewriteOf.voidedAt)} 取消）から写した文章です。</p>
+            )}
             {soapFields.map((f) => (
               <div key={f}>
                 <h4>{soapLabels[f]}</h4>

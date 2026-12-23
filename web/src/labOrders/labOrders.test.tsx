@@ -330,6 +330,7 @@ describe('確定（5節。LU-5、REQ-410 の3）', () => {
     expect(dialog.textContent).toContain('この患者の次の受診日（2026/12/04 より後の最初の受付）に「本日の検査あり」と出ます')
     expect(dialog.textContent).toContain('血液：HbA1c（ZL0001）、空腹時血糖（ZL0002）')
     expect(dialog.textContent).toContain('一覧：ZERO架空マスタ 検査 2026.12.1')
+    expect(within(dialog).getByRole('region', { name: '確定する検査の指示の内容' }).tabIndex).toBe(0) // UI-7-1：スクロールする中身に Tab で入れる
     fireEvent.keyDown(document.activeElement ?? dialog, { key: 'Enter' })
     fireEvent.keyDown(document.activeElement ?? dialog, { key: 'Enter' })
     await wait(50)

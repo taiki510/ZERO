@@ -10,6 +10,8 @@ import { formatBirth, formatDate, formatPatientNumber, sexLabels } from '../pati
 import { Notice, PatientNumber } from '../ui'
 import { fetchOptions, type ReceptionOptions } from '../reception/api'
 import { formatServiceDate } from '../reception/format'
+import { GuideAndBooked, GuideSourceFrame } from '../nextVisit/GuideSourceParts'
+import { setGuideOf, useGuideSource, type GuideSource } from '../nextVisit/useGuideSource'
 import { createAppointment, type AppointmentKind, type AppointmentRow, type CreateAppointmentBody } from './api'
 import { CancelAppointmentDialog, NoShowDialog, RevertNoShowDialog, type DialogTarget } from './AppointmentDialogs'
 import { APPOINTMENT_PERM } from './permissions'
@@ -29,7 +31,13 @@ type SectionProps = {
   onSearch: () => void
   /** 予約を作る段に、職員が入れた入力があるか（UI-3-8・13.2。画面Cが別の患者を開く前の知らせに使う）。 */
   onCreateDirtyChange: (dirty: boolean) => void
+  /** 受付一覧・「次回の目安・予約なし」の一覧の［次の予約を取る］で開いた回の、もとの受付（next-visit-guide.md 14.5）。段を開いた状態で出す。 */
+  guideSource?: GuideSource | null
+  /** 目安から開いた段を閉じた（やめた・予約した）。枠が、もとの受付を忘れる。 */
+  onGuideSourceClosed?: () => void
 }
+
+type Created = { text: string; patient: IdentityRow; mismatch: boolean; booked: { serviceDate: string; startTime: string; kind: AppointmentKind } }
 
 type Action = 'accept' | 'noshow' | 'revert' | 'cancel'
 
@@ -61,13 +69,19 @@ function actionsOf(row: AppointmentRow, today: string, canAccept: boolean): { le
   }
 }
 
-export function PatientAppointmentsSection({ detail, state, reload, onAccept, onSearch, onCreateDirtyChange }: SectionProps) {
+export function PatientAppointmentsSection({ detail, state, reload, onAccept, onSearch, onCreateDirtyChange, guideSource = null, onGuideSourceClosed }: SectionProps) {
   const canManageAll = useHasPermission(APPOINTMENT_PERM.manage)
   const canManageNutrition = useHasPermission(APPOINTMENT_PERM.nutritionManage)
   const canWrite = canManageAll || canManageNutrition
   const canAccept = canManageAll
-  const [creating, setCreating] = useState(false)
-  const [created, setCreated] = useState<{ text: string; patient: IdentityRow; mismatch: boolean } | null>(null)
+  /** もとの受付は、開いている患者のものだけを使い、段を閉じるまで変えない（別の患者の受付なら使わない。サーバーも 409 で止める。HZ-550）。 */
+  const [source, setSource] = useState(guideSource !== null && guideSource.patientId === detail.patientId && canManageAll ? guideSource : null)
+  const closeSource = () => {
+    setSource(null)
+    if (source !== null) onGuideSourceClosed?.()
+  }
+  const [creating, setCreating] = useState(source !== null)
+  const [created, setCreated] = useState<(Created & { source: GuideSource | null }) | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [dialog, setDialog] = useState<{ kind: 'noshow' | 'cancel' | 'revert'; target: DialogTarget } | null>(null)
   const [done, setDone] = useState<string | null>(null)
@@ -158,6 +172,7 @@ export function PatientAppointmentsSection({ detail, state, reload, onAccept, on
                 {sexLabels[created.patient.sex]}
                 {rowMarks(created.patient) !== '―' && `　［${rowMarks(created.patient)}］`}
               </span>
+              {created.source !== null && <GuideAndBooked source={created.source} booked={created.booked} />}
             </Notice>
           )}
         </div>
@@ -180,12 +195,17 @@ export function PatientAppointmentsSection({ detail, state, reload, onAccept, on
         <CreateAppointmentPanel
           detail={detail}
           today={today}
-          onCancel={() => setCreating(false)}
+          source={source}
+          onCancel={() => {
+            setCreating(false)
+            closeSource()
+          }}
           onSearch={onSearch}
           onDirtyChange={onCreateDirtyChange}
           onCreated={(c) => {
             setCreating(false)
-            setCreated(c)
+            setCreated({ ...c, source })
+            closeSource()
             reload()
           }}
         />
@@ -238,7 +258,9 @@ type CreateProps = {
   today: string | null
   onCancel: () => void
   onSearch: () => void
-  onCreated: (created: { text: string; patient: IdentityRow; mismatch: boolean }) => void
+  onCreated: (created: Created) => void
+  /** 次回の目安から開いたときの、もとの受付（なければ null）。 */
+  source: GuideSource | null
   onDirtyChange: (dirty: boolean) => void
 }
 
@@ -249,7 +271,7 @@ const MEMO_MAX = 500
 const kinds: readonly AppointmentKind[] = ['consultation', 'test_only', 'nutrition_guidance']
 
 /** 画面AP3：予約を作る（13.5。確かめの重さは「軽い」で、ダイアログを出さない）。 */
-function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, onDirtyChange }: CreateProps) {
+function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, onDirtyChange, source }: CreateProps) {
   const nutritionOnly = !useHasPermission(APPOINTMENT_PERM.manage)
   const [options, setOptions] = useState<ReceptionOptions | null>(null)
   const [optionsError, setOptionsError] = useState<string | null>(null)
@@ -275,13 +297,21 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
   const durationRef = useRef<HTMLInputElement>(null)
   const deptRef = useRef<HTMLInputElement>(null)
   const kindRef = useRef<HTMLInputElement>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
   const failureText = useFailureText()
+  const reads = useGuideSource(source)
+  const guide = setGuideOf(reads.guide)
+  const sourceEncounter = reads.encounter.kind === 'ok' ? reads.encounter.value : null
+  /** もとの受付から初めに入れた診療科・担当医（職員が入れた値ではないので、保存していない入力に数えない。14.5）。 */
+  const [prefilled, setPrefilled] = useState<{ departmentId: string; physician: string } | null>(null)
+  /** もとの受付の患者が予約の患者と違うと断られた。入力も送信も止める（14.5。HZ-550）。 */
+  const [sourceMismatch, setSourceMismatch] = useState(false)
 
   const links = detail.identityLinks.filter((l) => l.otherPatient !== null)
   const needsBirth = detail.hasSameKana || links.length > 0
   const birthOk = !needsBirth || checkBirth(heard, detail.birthDate) === 'match'
   const needsAck = links.length > 0
-  const locked = phase !== 'input'
+  const locked = phase !== 'input' || sourceMismatch
   const parsedDate = parseDateInput(date)
 
   // 職員が入れた欄だけを「保存していない入力」に数える（受付の段と同じ考え。UI-3-8・13.2）。
@@ -291,8 +321,8 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
     date !== '' ||
     start !== '' ||
     duration !== '' ||
-    departmentId !== '' ||
-    physician !== '' ||
+    departmentId !== (prefilled?.departmentId ?? '') ||
+    physician !== (prefilled?.physician ?? '') ||
     (kind !== '' && !nutritionOnly) ||
     memo !== '' ||
     acknowledged ||
@@ -324,6 +354,24 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
     ;(needsBirth ? heardRef.current : dateRef.current)?.focus()
   }, [needsBirth])
 
+  // もとの受付の診療科・担当医を、まだ何も選んでいないときに1回だけ入れる（選べる値にあるものだけ。種類・日・開始・長さは入れない。14.5）。
+  if (options !== null && sourceEncounter !== null && prefilled === null) {
+    const next = {
+      departmentId: departmentId === '' && options.departments.some((d) => d.id === sourceEncounter.department.id) ? sourceEncounter.department.id : '',
+      physician: physician === '' && options.physicians.some((s) => s.staffId === sourceEncounter.attendingPhysician.staffId) ? sourceEncounter.attendingPhysician.staffId : '',
+    }
+    setPrefilled(next)
+    if (next.departmentId !== '') setDepartmentId(next.departmentId)
+    if (next.physician !== '') setPhysician(next.physician)
+  }
+  // 目安から開いたときは、画面を開いた直後のフォーカス（画面の見出し）から、選択肢が出たところで段の最初の欄へ移し、段の見出しから見せる。
+  const ready = source !== null && options !== null
+  useEffect(() => {
+    if (!ready) return
+    ;(needsBirth ? heardRef.current : dateRef.current)?.focus({ preventScroll: true })
+    titleRef.current?.scrollIntoView?.({ block: 'start' })
+  }, [ready, needsBirth])
+
   const empty = options !== null && options.departments.length === 0
 
   // 409 で［予約する］が［それでも予約する］に入れ替わると、フォーカスが失われる。知らせに移して、読んでから選べるようにする（UI-7-6 の考え）。
@@ -346,6 +394,7 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
           text: `予約しました：${formatServiceDate(body.serviceDate)} ${end}　${department}${ph}　${kindLabels[body.kind]}`,
           patient: c.patient,
           mismatch: c.patient.patientId !== detail.patientId,
+          booked: { serviceDate: body.serviceDate, startTime: body.startTime, kind: body.kind },
         })
         return
       }
@@ -368,6 +417,16 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
       } else if (p.status === 409 && p.type === 'identity-link-acknowledgement-required') {
         setAcknowledged(false)
         setFormError('同一人物の疑いの印がある患者です。この患者で予約するかを選んでください。')
+      } else if (p.type === 'appointment-source-patient-mismatch') {
+        setSourceMismatch(true)
+        setFormError('予約していません。次回の目安の受付の患者と、予約の患者が違います。受付一覧から選び直してください。')
+      } else if (p.type === 'source-encounter-not-found' || p.type === 'source-encounter-cancelled') {
+        setFormError('予約していません。次回の目安の受付が見つからないか、取り消されています。受付一覧を読み直してください。')
+        requestId.current = crypto.randomUUID()
+      } else if (p.type === 'appointment-not-after-source-encounter') {
+        setErrors({ serviceDate: `目安の受付の日${sourceEncounter === null ? '' : `（${formatDate(sourceEncounter.serviceDate)}）`}より後の日にしてください` })
+        requestId.current = crypto.randomUUID()
+        window.setTimeout(() => dateRef.current?.focus(), 0)
       } else if (p.status === 422 && p.type === 'appointment-in-past') {
         setErrors({ serviceDate: '今日より前の日には予約できません（今日で、時刻が過ぎているときも同じです）' })
         requestId.current = crypto.randomUUID()
@@ -402,7 +461,7 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
   }
 
   const submit = (sameDayAcknowledged: boolean) => {
-    if (phase !== 'input' || options === null || empty) return
+    if (locked || options === null || empty) return
     if (!birthOk) return heardRef.current?.focus()
     const missing: Partial<Record<Field, string>> = {}
     const time = parseTimeInput(start)
@@ -437,6 +496,7 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
       memo: memo.trim() === '' ? null : memo.trim(),
       sameDayAcknowledged,
       identityLinkAcknowledged: needsAck && acknowledged,
+      ...(source === null ? {} : { sourceEncounterId: source.encounterId }),
     })
   }
 
@@ -452,9 +512,10 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
 
   return (
     <section aria-labelledby="create-appointment-title" className="panel panel-attention" onKeyDown={locked ? undefined : onEnter}>
-      <h3 id="create-appointment-title">
+      <h3 id="create-appointment-title" ref={titleRef}>
         予約を作る　対象：患者ID <PatientNumber value={detail.patientNumber} />　{detail.name}（{detail.nameKana}）{formatBirth(detail.birthDate, detail.age)}　{sexLabels[detail.sex]}
       </h3>
+      {source !== null && <GuideSourceFrame source={source} reads={reads} />}
       {needsBirth && (
         <BirthCheck
           label="聞いた生年月日"
@@ -492,6 +553,24 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
             </label>
             <input id="appt-date" ref={dateRef} value={date} disabled={locked} inputMode="numeric" onChange={(e) => setDate(e.target.value)} />
             {parsedDate !== null && <span className="field-hint">→ {formatServiceDate(parsedDate)}</span>}
+            {/* 目安の日は候補として出すだけで、初めから入れない（14.5）。過ぎた日は予約できないので、候補に出さない */}
+            {guide !== null && today !== null && guide.targetDate >= today && (
+              <>
+                <button
+                  type="button"
+                  disabled={locked}
+                  onClick={() => {
+                    setDate(formatDate(guide.targetDate))
+                    setErrors((prev) => ({ ...prev, serviceDate: undefined }))
+                    startRef.current?.focus()
+                  }}
+                >
+                  {formatServiceDate(guide.targetDate)}を入れる
+                </button>
+                <span className="field-hint">次回の目安の日</span>
+              </>
+            )}
+            {guide !== null && today !== null && guide.targetDate < today && <span className="field-hint">次回の目安の日（{formatServiceDate(guide.targetDate)}）は過ぎています</span>}
             {err('serviceDate')}
           </div>
           <div className="form-row">
@@ -531,6 +610,7 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
                 </option>
               ))}
             </select>
+            {prefilled !== null && (prefilled.departmentId !== '' || prefilled.physician !== '') && <span className="field-hint">診療科と担当医は、もとの受付から</span>}
           </div>
           <fieldset className="plain form-row">
             <legend className="label">種類*</legend>
@@ -572,11 +652,11 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
                 予約されたか確かめる
               </button>
             ) : sameDay !== null ? (
-              <button type="button" className="primary" disabled={phase === 'sending' || !birthOk} onClick={() => submit(true)}>
+              <button type="button" className="primary" disabled={locked || !birthOk} onClick={() => submit(true)}>
                 それでも予約する
               </button>
             ) : (
-              <button type="button" className="primary" disabled={phase === 'sending' || empty || !birthOk} onClick={() => submit(false)}>
+              <button type="button" className="primary" disabled={locked || empty || !birthOk} onClick={() => submit(false)}>
                 {phase === 'sending' ? '予約しています…' : '予約する'}
               </button>
             )}
