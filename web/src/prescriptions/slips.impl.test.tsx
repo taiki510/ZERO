@@ -3,6 +3,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
+import { PatientSlipsScreen } from './SlipLists'
+import { SlipPaper } from './SlipPaper'
 import { SlipsScreen } from './SlipsScreen'
 
 const doctor = { staffId: 'd-1', displayName: '試験 一郎' }
@@ -199,6 +201,33 @@ describe('REQ-511 #996 交付・始末・出さないの記録が断られたと
     const shown = await screen.findByText(`記録していません。${text}`)
     expect(screen.queryByRole('dialog')).toBeNull()
     await waitFor(() => expect(document.activeElement?.contains(shown)).toBe(true))
+  })
+})
+
+describe('REQ-511 #996 紙と一覧に出す値', () => {
+  it.each([
+    ['recorded', '記録あり'],
+    ['not-recorded', '記録がありません'],
+  ])('この患者の処方箋：サーバーの符号 %s を「%s」と出す（8.4）', async (handover, text) => {
+    const lastSlip = { issueNumber: 1, slipLabel: '3F9A21C0-1', issuedAt: '2026-12-15T01:20:00Z', slipDate: '2026-12-15', status: 'current', handover }
+    const prescriptions = [{ prescriptionId: 'rx-1', versionNumber: 1, state: 'current', dispensing: 'outside', slipCount: 1, lastSlip, settlementRequired: false, newVersionPending: false }]
+    const encounters = [{ encounterId: 'e-1', serviceDate: '2026-12-15', acceptedAt: '2026-12-15T00:02:00Z', departmentName: '内科', attendingPhysician: doctor, prescriptions }]
+    vi.stubGlobal('fetch', vi.fn(async () => json({ patientId: 'p-1', encounters, truncated: false })))
+    render(<PatientSlipsScreen patient={patient} accessReason={null} today="2026-12-15" onOpen={() => undefined} />)
+    expect((await screen.findAllByText(text)).length).toBeGreaterThan(0)
+    expect(document.body.textContent).not.toContain('不明')
+  })
+
+  it('紙の患者番号は、サーバーの写し（桁をそろえない番号）を、ほかの画面と同じ7桁で並べる（17.7、HZ-562）', () => {
+    const content = { ...preview, patient: { ...preview.patient, patientNumber: '397' } } as unknown as Parameters<typeof SlipPaper>[0]['content']
+    const { container } = render(<SlipPaper content={content} slipLabel="3F9A21C0-1" />)
+    expect(container.textContent).toContain('患者番号 0000397')
+  })
+
+  it('受付の時刻と診療科の間を詰めない', async () => {
+    show()
+    await screen.findByRole('button', { name: '内容を確かめて印刷する' })
+    expect(document.body.textContent).toContain('受付　内科　担当 試験 一郎')
   })
 })
 

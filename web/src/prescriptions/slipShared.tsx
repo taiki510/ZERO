@@ -28,7 +28,8 @@ export function VisitText({ visit }: { visit: SlipVisit }) {
   return (
     <span>
       {isToday ? '本日' : <strong>{dateWithWeekday(visit.serviceDate)}</strong>} {detail !== null && `${formatTime(detail.acceptedAt)} `}受付
-      {!isToday && <strong>（本日の受付ではありません）</strong>}　
+      {!isToday && <strong>（本日の受付ではありません）</strong>}
+      {'　'}
       {detail === null ? '受付の時刻・診療科・担当医を読み込めませんでした。' : `${detail.department.name}　担当 ${detail.attendingPhysician.displayName ?? '不明な職員'}`}
     </span>
   )

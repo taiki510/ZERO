@@ -139,6 +139,7 @@ export function FacilityProfileScreen({ canUpdate }: { canUpdate: boolean }) {
                     label={f.label}
                     hint={f.hint}
                     numeric={f.numeric}
+                    size={f.numeric ? undefined : 56}
                     value={values[f.key]}
                     readOnly={!canUpdate}
                     disabled={saving}

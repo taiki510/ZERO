@@ -533,7 +533,7 @@ function IssueContent({
               </label>
             ))}
             {cause === 'other' && (
-              <TextField label="理由（200文字まで）" hint={NOTE_HINT} value={reason} readOnly={locked} onChange={(e) => onReason(e.target.value)} />
+              <TextField label="理由（200文字まで）" hint={NOTE_HINT} size={60} value={reason} readOnly={locked} onChange={(e) => onReason(e.target.value)} />
             )}
           </fieldset>
           {cannotCause !== null && <p className={styles.cannot}>{cannotCause}</p>}

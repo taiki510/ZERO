@@ -16,7 +16,7 @@ export type OpenSlips = { readonly encounterId: string; readonly prescriptionId:
 
 const DENIED = 'この画面を使う権限がありません。必要なら管理者に頼んでください。'
 
-const handoverText = (handover: string) => (handover === 'recorded' ? '記録あり' : handover === 'none' ? '記録がありません' : `不明（${handover}）`)
+const handoverText = (handover: string) => (handover === 'recorded' ? '記録あり' : handover === 'not-recorded' ? '記録がありません' : `不明（${handover}）`)
 
 function Tasks({ row }: { row: { settlementRequired: boolean; newVersionPending: boolean } }) {
   if (!row.settlementRequired && !row.newVersionPending) return <>―</>

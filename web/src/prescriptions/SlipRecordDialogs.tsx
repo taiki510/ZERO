@@ -198,7 +198,7 @@ export function SettleDialog({ patient, visit, encounterId, rx, slip, myName, lo
         <strong>
           第{slip.issueNumber}回　版{slip.versionNumber}
         </strong>
-        　発行 {shortDateTime(slip.issuedAt)} {slip.issuedBy.displayName ?? '不明な職員'}　発行の番号 <span className={styles.mono}>{slip.slipLabel}</span>
+        {'　'}発行 {shortDateTime(slip.issuedAt)} {slip.issuedBy.displayName ?? '不明な職員'}　発行の番号 <span className={styles.mono}>{slip.slipLabel}</span>
       </SlipContext>
       <RecordNotices phase={phase} error={error} />
       <DialogBody label="始末の内容">
@@ -214,7 +214,7 @@ export function SettleDialog({ patient, visit, encounterId, rx, slip, myName, lo
               </label>
             ))}
           </fieldset>
-          <TextField label="補足（任意。200文字まで）" hint={`例：架空薬局に電話 10:40。${NOTE_HINT}`} value={note} readOnly={locked} onChange={(e) => setNote(e.target.value)} />
+          <TextField label="補足（任意。200文字まで）" hint={`例：架空薬局に電話 10:40。${NOTE_HINT}`} size={60} value={note} readOnly={locked} onChange={(e) => setNote(e.target.value)} />
           <p>この紙の始末を記録します。記録した後は直せません。</p>
         </div>
       </DialogBody>
@@ -327,7 +327,7 @@ export function WaiverDialog({ patient, visit, encounterId, rx, myName, load, on
               </label>
             ))}
           </fieldset>
-          <TextField label={`補足（${reason === 'other' ? '「その他」のときは必ず入れる' : '任意'}。200文字まで）`} hint={NOTE_HINT} value={note} readOnly={locked} onChange={(e) => setNote(e.target.value)} />
+          <TextField label={`補足（${reason === 'other' ? '「その他」のときは必ず入れる' : '任意'}。200文字まで）`} hint={NOTE_HINT} size={60} value={note} readOnly={locked} onChange={(e) => setNote(e.target.value)} />
           <p>
             第{rx.versionNumber}版の処方箋を出さないと記録します。記録は取り消せません。後で紙が要るときは印刷できます。
             {old.length > 0 && `古い版の紙（${old.map((s) => `第${s.issueNumber}回`).join('・')}）の始末は、この記録では済みません。`}

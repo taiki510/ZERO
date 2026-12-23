@@ -1,6 +1,7 @@
 // 処方箋の印字の型（様式第二号を A5 縦に。docs/specs/prescription-slips.md 17.7。見本 design/mocks/ps-slip.html）。
-// 紙に刷る中身・印刷の前の見本・控えを、同じ部品で描く。値はサーバーが作った文字（preview・document）のまま出し、書き換え・省略・計算をしない。
-import { sexLabels } from '../patients/format'
+// 紙に刷る中身・印刷の前の見本・控えを、同じ部品で描く。値はサーバーが作った文字（preview・document）のまま出し、書き換え・省略・計算をしない
+// （患者番号だけは、ほかの画面と同じ7桁の形で並べる。写しの値は変えない）。
+import { formatPatientNumber, sexLabels } from '../patients/format'
 import type { SlipContent, SlipPageContent } from './slipsApi'
 import { relationshipText } from './slipText'
 import styles from './SlipPaper.module.css'
@@ -168,7 +169,7 @@ function Sheet({ content, page, slipLabel }: { content: SlipContent; page: SlipP
       </table>
       <div className={styles.margin}>
         <span>
-          患者番号 <span className={styles.mono}>{patient.patientNumber}</span>
+          患者番号 <span className={styles.mono}>{formatPatientNumber(patient.patientNumber)}</span>
         </span>
         <span>{slipLabel === null ? '発行の番号（発行のときに決まる）' : <>発行の番号 <span className={styles.mono}>{slipLabel}</span></>}</span>
         <span className={styles.spacer} />

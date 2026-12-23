@@ -32,10 +32,6 @@
   gap: var(--zero-space-3);
 }
 
-.field input {
-  width: 100%;
-}
-
 .changed {
   display: grid;
   justify-items: start;

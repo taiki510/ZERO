@@ -71,18 +71,18 @@ public sealed class Issue996SlipDigestUnitTests
     }
 
     [Theory]
-    [InlineData(2, "1", 1)]
-    [InlineData(10, "9", 1)]
-    [InlineData(100, "99", 1)]
-    public void PS10_the_reissue_remark_names_the_same_prescription_and_the_previous_label_and_fits_two_rows(int issueNumber, string previous, int excess)
+    [InlineData(2, "1")]
+    [InlineData(10, "9")]
+    [InlineData(100, "99")]
+    public void PS10_the_reissue_remark_names_the_same_prescription_and_the_previous_label_and_fits_two_rows(int issueNumber, string previous)
     {
         var label = $"3F9A21C0-{previous}";
         var draft = Draft(Day, issueNumber, new SlipReissueInput(null, false, label));
         var remark = Assert.IsType<SlipReissueText>(draft.Reissue).Remark;
         Assert.Equal($"再発行（第{issueNumber}回）。同じ処方の、この紙より前に発行した処方箋（第{previous}回まで。直前の発行の番号 {label}）は使用しないでください。", remark);
-        // 備考の欄は1段に全角32字。どの回でも64字に収まり、処方の欄から引くのは1段だけ（17.7）
-        Assert.InRange(PrescriptionSlipComposer.HalfWidths(remark), 65, PrescriptionSlipComposer.SlipRemarksCharsPerRow * 4);
-        Assert.Equal(excess, PrescriptionSlipComposer.ExcessRows("架空　太郎", draft.Facility, remark, []));
+        // どの回でも備考の基準の2段に収まり、処方の欄の段を減らさない（6.7・17.7）
+        Assert.InRange(PrescriptionSlipComposer.HalfWidths(remark), 1, PrescriptionSlipComposer.SlipRemarksCharsPerRow * 4);
+        Assert.Equal(0, PrescriptionSlipComposer.ExcessRows("架空　太郎", draft.Facility, remark, []));
         Assert.DoesNotContain("2026", remark, StringComparison.Ordinal);
     }
 }
