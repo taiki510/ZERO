@@ -16,6 +16,8 @@ type FrameProps = {
    * 受付の状態の名前の設定の「新しい名前」の列など。reception-list-remaining.md 14.9）。
    */
   labelHidden?: boolean
+  /** 欄を、置いた場所の幅いっぱいにする（長い文を書く欄）。ないときは、欄は中身の幅。 */
+  fill?: boolean
 }
 
 function useFrame({ hint, error }: FrameProps) {
@@ -28,7 +30,7 @@ function useFrame({ hint, error }: FrameProps) {
 
 function Frame({ frame, props, children }: { frame: ReturnType<typeof useFrame>; props: FrameProps; children: ReactNode }) {
   return (
-    <div className={[styles.field, frame.invalid ? styles.invalid : ''].filter(Boolean).join(' ')}>
+    <div className={[styles.field, frame.invalid ? styles.invalid : '', props.fill === true ? styles.fill : ''].filter(Boolean).join(' ')}>
       <label htmlFor={frame.id} className={props.labelHidden === true ? 'visually-hidden' : styles.label}>
         {props.label}
       </label>
@@ -78,8 +80,8 @@ export function TextField({ label, hint, error, unit, labelHidden, numeric = fal
 type TextAreaProps = FrameProps & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'id' | 'aria-invalid' | 'aria-describedby'>
 
 /** 複数行の入力欄。 */
-export function TextArea({ label, hint, error, unit, labelHidden, className, ...rest }: TextAreaProps) {
-  const props = { label, hint, error, unit, labelHidden }
+export function TextArea({ label, hint, error, unit, labelHidden, fill, className, ...rest }: TextAreaProps) {
+  const props = { label, hint, error, unit, labelHidden, fill }
   const frame = useFrame(props)
   return (
     <Frame frame={frame} props={props}>

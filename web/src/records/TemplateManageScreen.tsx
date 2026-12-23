@@ -1,7 +1,7 @@
 // 画面 TP「記録のテンプレート」（#547。docs/specs/record-templates.md 14.6・14.7節。見本 design/mocks/tp-manage.html）。
 // 医師が自分のテンプレート（医師の記録 SOAP 用）を作る・直す。患者に結び付かない画面で、患者の情報は読まない・持たない。
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。他の職員のテンプレートは、サーバーが返さない。
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState, type Ref } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
@@ -25,6 +25,9 @@ type SaveState =
   /** 別の画面が先に保存した。server は読んで見比べた後だけ入る。 */
   | { kind: 'conflict'; server: TemplateDetail | null }
 
+/** save：［テンプレートを保存する］。view：［保存されている内容を見る］。server：読んだ内容の見出し。name：名前の欄。 */
+type FocusTarget = 'save' | 'view' | 'server' | 'name'
+
 /** 移る先（保存していない入力の確かめの文に使う）。 */
 type Target = { kind: 'new' } | { kind: 'row'; row: TemplateSummary }
 
@@ -41,6 +44,11 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
   const [save, setSave] = useState<SaveState>({ kind: 'idle' })
   const [errors, setErrors] = useState<FormErrors>(noErrors)
   const [ask, setAsk] = useState<Target | null>(null)
+  /** 操作の結果が出た後のフォーカスの行き先（押したボタンが押せなくなる・消えるため。UI-7-6）。 */
+  const [focusTo, setFocusTo] = useState<{ readonly to: FocusTarget } | null>(null)
+  const saveRef = useRef<HTMLButtonElement>(null)
+  const viewRef = useRef<HTMLButtonElement>(null)
+  const serverRef = useRef<HTMLHeadingElement>(null)
   const stayRef = useRef<HTMLButtonElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
   const screenRef = useRef<HTMLElement>(null)
@@ -51,6 +59,22 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
   const dirty = editing !== null && detail.kind === 'ok' && signature(form) !== base
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
   useEffect(() => () => onDirtyChange(false), [onDirtyChange])
+
+  useEffect(() => {
+    if (focusTo === null) return
+    if (focusTo.to === 'server') {
+      // 読んだ内容は入力の一番下に出るので、見出しまで送ってから移る（押して何も変わらないように見せない）。
+      serverRef.current?.scrollIntoView?.({ block: 'start' })
+      serverRef.current?.focus({ preventScroll: true })
+    } else if (focusTo.to === 'name') {
+      nameRef.current?.focus()
+    } else {
+      // 送っている間にほかの操作へ移っていたら、動かさない。
+      const active = document.activeElement
+      const lost = active === null || active === document.body || active === saveRef.current || (active as HTMLButtonElement).disabled === true
+      if (lost) (focusTo.to === 'view' ? viewRef : saveRef).current?.focus()
+    }
+  }, [focusTo])
 
   const handle = useCallback(
     (error: unknown) => {
@@ -202,17 +226,19 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
           setRevision(r.value.revision)
         }
         setSave({ kind: 'saved', at: new Date().toISOString() })
+        setFocusTo({ to: 'save' })
         return
       }
       switch (r.problem.type) {
         case 'record-template-revision-conflict':
           setSave({ kind: 'conflict', server: null })
-          break
+          setFocusTo({ to: 'view' })
+          return
         case 'record-template-name-in-use':
           setErrors({ byKey: {}, name: '同じ名前のテンプレートがあります。別の名前を入れてください。' })
           setSave({ kind: 'idle' })
-          window.setTimeout(() => nameRef.current?.focus(), 0)
-          break
+          setFocusTo({ to: 'name' })
+          return
         case 'request-id-reused':
           await loadList()
           setSave({ kind: 'warning', message: 'このテンプレートは先に保存されています。一覧から開いて確かめてください。' })
@@ -228,6 +254,7 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
             setSave({ kind: 'error', message: '保存できませんでした。入力は残っています。時間をおいてもう一度試してください。' })
           }
       }
+      setFocusTo({ to: 'save' })
     } catch (error) {
       handle(error)
       if (mine !== seq.current) return
@@ -240,6 +267,7 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
               ? 'この操作の権限がありません。必要なら管理者に頼んでください。'
               : '保存できたかどうか確かめられませんでした。入力は残っています。',
       })
+      setFocusTo({ to: 'save' })
     }
   }
 
@@ -251,8 +279,13 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
       return null
     })
     if (mine !== seq.current) return
-    if (r !== null && r.ok) setSave({ kind: 'conflict', server: r.value })
-    else setSave({ kind: 'error', message: '保存されている内容を読み込めませんでした。入力は残っています。' })
+    if (r !== null && r.ok) {
+      setSave({ kind: 'conflict', server: r.value })
+      setFocusTo({ to: 'server' })
+    } else {
+      setSave({ kind: 'error', message: '保存されている内容を読み込めませんでした。入力は残っています。' })
+      setFocusTo({ to: 'save' })
+    }
   }
   const adoptServer = (server: TemplateDetail) => {
     const next = formOf(server)
@@ -261,6 +294,7 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
     setRevision(server.revision)
     setErrors(noErrors)
     setSave({ kind: 'idle' })
+    setFocusTo({ to: 'name' })
   }
 
   const rows = list.kind === 'ok' ? list.value : []
@@ -340,7 +374,7 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
                 {guide}
                 <fieldset className={styles.fields} disabled={sending}>
                   <div className={styles.meta}>
-                    <TextField ref={nameRef} label="名前" hint="50文字まで" value={form.name} error={errors.name} onChange={(e) => change((f) => ({ ...f, name: e.target.value }))} />
+                    <TextField ref={nameRef} label="名前" hint="50文字まで" size={26} value={form.name} error={errors.name} onChange={(e) => change((f) => ({ ...f, name: e.target.value }))} />
                     <TextField label="並び順" hint="小さい数が上" numeric inputMode="numeric" value={form.order} error={errors.order} onChange={(e) => change((f) => ({ ...f, order: e.target.value }))} />
                     <label className={styles.check}>
                       <input type="checkbox" checked={form.active} onChange={(e) => change((f) => ({ ...f, active: e.target.checked }))} />
@@ -396,7 +430,7 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
                         )}
                         {item.kind === 'text' && (
                           <div className={styles.wide}>
-                            <TextArea label="文" rows={3} hint="記録に入れるときは、文ごとに選びます。" value={item.body} error={errors.byKey[item.key]} onChange={(e) => changeItem(item.key, { body: e.target.value })} />
+                            <TextArea label="文" fill rows={3} hint="記録に入れるときは、文ごとに選びます。" value={item.body} error={errors.byKey[item.key]} onChange={(e) => changeItem(item.key, { body: e.target.value })} />
                           </div>
                         )}
                       </div>
@@ -426,7 +460,7 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
                     </Button>
                   </div>
                 </fieldset>
-                {save.kind === 'conflict' && save.server !== null && <ServerView server={save.server} />}
+                {save.kind === 'conflict' && save.server !== null && <ServerView server={save.server} headingRef={serverRef} />}
               </>
             )}
           </section>
@@ -438,9 +472,11 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
             <Notice kind="warning">
               このテンプレートは、別の画面で先に保存されています。入力は残っています。
               <span className={styles.conflictActions}>
-                {save.server === null ? (
-                  <Button onClick={() => void readServer()}>保存されている内容を見る</Button>
-                ) : (
+                {/* ［見る］は読んだ後も同じ場所に残す。続けて2回押しても、入力を捨てる操作・上書きする操作に当たらないようにするため。 */}
+                <Button ref={viewRef} onClick={() => (save.server === null ? void readServer() : setFocusTo({ to: 'server' }))}>
+                  保存されている内容を見る
+                </Button>
+                {save.server !== null && (
                   <>
                     <Button onClick={() => adoptServer(save.server as TemplateDetail)}>保存されている内容で直し始める</Button>
                     <Button onClick={() => void submit(save.server?.revision)}>この入力で保存する</Button>
@@ -450,7 +486,7 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
             </Notice>
           )}
           <div className={styles.barRow}>
-            <Button variant="primary" busy={sending} busyText="保存しています…" disabled={!showForm || save.kind === 'conflict'} onClick={() => void submit()}>
+            <Button ref={saveRef} variant="primary" busy={sending} busyText="保存しています…" disabled={!showForm || save.kind === 'conflict'} onClick={() => void submit()}>
               テンプレートを保存する
             </Button>
             <span role="status">{save.kind === 'saved' && !dirty ? `保存しました（${formatTime(save.at)}）` : dirty ? '保存していない変更があります' : ''}</span>
@@ -487,10 +523,12 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
 }
 
 /** 保存されている内容（読むだけ）。入力と見比べるために下に並べる。 */
-function ServerView({ server }: { server: TemplateDetail }) {
+function ServerView({ server, headingRef }: { server: TemplateDetail; headingRef: Ref<HTMLHeadingElement> }) {
   return (
     <section className={styles.server} aria-label="保存されている内容">
-      <h3 className={styles.itemsTitle}>保存されている内容</h3>
+      <h3 className={styles.itemsTitle} ref={headingRef} tabIndex={-1}>
+        保存されている内容
+      </h3>
       <p>
         名前：{server.name}　並び順：{server.displayOrder}　{server.active ? '使う' : '使わない'}
       </p>

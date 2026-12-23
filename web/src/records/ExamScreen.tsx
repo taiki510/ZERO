@@ -1842,12 +1842,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                     <ObjectiveBox
                       key={field}
                       {...common}
-                      head={
-                        <>
-                          {quoteHead}
-                          {addedMark(field)}
-                        </>
-                      }
+                      head={quoteHead}
+                      mark={addedMark(field)}
 quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.length} boxRef={objectiveBoxRef} onHeadExtra={setQuoteHeadExtra} />
                   ) : (
                     <SoapBox key={field} field={field} {...common} mark={addedMark(field)} inputRef={i === 0 ? firstFieldRef : undefined} />

@@ -114,6 +114,40 @@ describe('REQ-304・#547：自分のテンプレートの管理', () => {
     expect(name().value).toBe('直した型（架空）')
   })
 
+  it('UI-7-6：保存できた・通信の失敗・衝突・直し始めるの後、フォーカスは body でなく次の操作にある', async () => {
+    serve({ put: [() => reply({ templateId: 't-1', revision: 2 }), () => problem(409, 'record-template-revision-conflict'), () => problem(409, 'record-template-revision-conflict')] })
+    await open()
+    fireEvent.change(name(), { target: { value: '直した型（架空）' } })
+    fireEvent.click(saveButton())
+    await screen.findByText(/^保存しました（/)
+    await waitFor(() => expect(document.activeElement).toBe(saveButton()))
+
+    fireEvent.change(name(), { target: { value: '直した型2（架空）' } })
+    fireEvent.click(saveButton())
+    const view = await screen.findByRole('button', { name: '保存されている内容を見る' })
+    await waitFor(() => expect(document.activeElement).toBe(view))
+
+    fireEvent.click(view)
+    const heading = await screen.findByRole('heading', { name: '保存されている内容' })
+    await waitFor(() => expect(document.activeElement).toBe(heading))
+    // ［見る］は同じ要素のまま残る。続けて押しても、入力は変わらない。
+    expect(screen.getByRole('button', { name: '保存されている内容を見る' })).toBe(view)
+    fireEvent.click(view)
+    expect(name().value).toBe('直した型2（架空）')
+
+    fireEvent.click(screen.getByRole('button', { name: '保存されている内容で直し始める' }))
+    await waitFor(() => expect(document.activeElement).toBe(name()))
+  })
+
+  it('UI-7-6：通信に失敗した後、フォーカスは［テンプレートを保存する］にある', async () => {
+    serve({ put: [() => { throw new TypeError('network') }] })
+    await open()
+    fireEvent.change(name(), { target: { value: '直した型（架空）' } })
+    fireEvent.click(saveButton())
+    await screen.findByText(/保存できたかどうか確かめられませんでした。/)
+    await waitFor(() => expect(document.activeElement).toBe(saveButton()))
+  })
+
   it('保存していない入力があるまま別の行を選ぶと確かめる', async () => {
     serve()
     await open()

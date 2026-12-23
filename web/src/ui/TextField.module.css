@@ -36,6 +36,16 @@
   outline-offset: var(--zero-focus-offset);
 }
 
+/* 幅いっぱいの欄（長い文を書く欄） */
+.fill {
+  justify-items: stretch;
+  width: 100%;
+}
+
+.fill .control {
+  display: flex;
+}
+
 /* 読むだけ・押せない：淡い地と区切りの線の枠 */
 .input:read-only:not(select),
 .input:disabled {
