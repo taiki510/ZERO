@@ -470,7 +470,7 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
             lock (_gate)
             {
                 KeepVisitTimesDifferent(number, date, department, visitTime);
-                if (knownRef is not null&& _entries.FirstOrDefault(e => e.Alive && e.Reference.Value == knownRef) is { } byRef)
+                if (knownRef is not null && _entries.FirstOrDefault(e => e.Alive && e.Reference.Value == knownRef) is { } byRef)
                 {
                     if (byRef.OnKey(number, date, department))
                     {
