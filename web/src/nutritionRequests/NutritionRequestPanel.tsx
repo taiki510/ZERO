@@ -5,7 +5,7 @@
 // - 一覧の応答は、先頭の encounterId・patientId を開いた受付・患者と照らしてから使う（ほかの受付で出した依頼の行も。LU-3）。
 // - 取消には、行の値（依頼を出した受付の encounterId と versionId）を送る（HZ-533）。
 // - 照合の 409（nutrition-request-context-mismatch）を受けたら、入力を残して読むだけにし、自動の保存も止める（LU-4）。
-import { useCallback, useContext, useEffect, useId, useRef, useState, type RefObject } from 'react'
+import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
@@ -150,6 +150,7 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
   const toldSeq = useRef(0)
   const noticesRef = useRef<HTMLDivElement>(null)
   const actsRef = useRef<HTMLDivElement>(null)
+  const fieldsRef = useRef<HTMLDivElement>(null)
 
   const patientId = patient.patientId
 
@@ -701,7 +702,28 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
   const locked = !started || stop !== null || editor.block !== null || holding
   const long = tooLong(editor.text)
   const purposeMissing = !hasVisibleText(editor.text.purpose)
-  const written = editor.id !== null || fieldOrder.some((f) => editor.text[f] !== '')
+  // 面が低いあいだ（戻した受付の知らせで縮んだときなど。14.6）は、操作の行を下に留めない。目的の欄の2行と操作の行が一緒に入らない高さで留めると、
+  // どこまで送っても書いている文が見えない（V-26 の (d)(e)）
+  const showsEditor = data !== null && (started || leftover)
+  const [lowPane, setLowPane] = useState(false)
+  useLayoutEffect(() => {
+    const acts = actsRef.current
+    const field = fieldsRef.current?.querySelector('textarea') ?? null
+    const area = acts?.closest('[role="tabpanel"]') ?? null
+    if (!showsEditor || acts === null || field === null || area === null || typeof ResizeObserver === 'undefined') return
+    const measure = () => {
+      const s = getComputedStyle(field)
+      // 欄は縦に広げられるので、欄の今の高さでなく2行分の高さで決める
+      const twoLines = 2 * parseFloat(s.lineHeight) + parseFloat(s.paddingTop) + parseFloat(s.paddingBottom) + parseFloat(s.borderTopWidth) + parseFloat(s.borderBottomWidth)
+      setLowPane(area.clientHeight < acts.offsetHeight + twoLines)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(area)
+    observer.observe(acts)
+    return () => observer.disconnect()
+  }, [showsEditor])
+  const written = editor.id !== null ||fieldOrder.some((f) => editor.text[f] !== '')
   const saveText =
     editor.save.kind === 'saving'
       ? '保存しています…'
@@ -788,7 +810,7 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
               <>
                 {started && moreDrafts > 0 && <Notice kind="info">この受付には、あなたの依頼の下書きがほかに {moreDrafts}件あります。今の下書きを確定か破棄すると、次の下書きを出します。</Notice>}
                 <div className={styles.draft}>
-                  <div className={styles.fields}>
+                  <div ref={fieldsRef} className={styles.fields}>
                     {fieldOrder.map((f) => {
                       const n = lengthOf(editor.text[f])
                       return (
@@ -813,7 +835,7 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
                     })}
                   </div>
                 </div>
-                <div ref={actsRef} className={`${styles.acts} ${purposeMissing || long ? '' : styles.actsStuck}`}>
+                <div ref={actsRef} className={`${styles.acts} ${purposeMissing || long || lowPane ? '' : styles.actsStuck}`}>
                   {written && (
                     <span className={styles.badge}>
                       <StateLabel kind="draft" />

@@ -87,6 +87,39 @@ async function expectTwoLines(purpose: Locator, at: string): Promise<void> {
   })
   expect(seen, `${at}目的の欄の2行`).toEqual({ inside: true, top: true, second: true })
 }
+/** 記録を確定して「診察終了」にした受付を、「診察中」に戻す。診察画面では、戻した受付の知らせの分だけ指示の面が低くなる。 */
+async function finishAndRevert(doctor: Page, v: Visit): Promise<void> {
+  const own = { patientId: v.patientId, encounterId: v.encounterId }
+  const base = `/api/encounters/${v.encounterId}`
+  const detail = await apiOk(doctor, 'GET', base)
+  const record = await apiOk(doctor, 'POST', `${base}/records`, { requestId: crypto.randomUUID(), patientId: v.patientId, recordType: 'physician_soap' })
+  const saved = await apiOk(doctor, 'PUT', `/api/records/${String(record.recordId)}/draft`, { ...own, expectedRevision: record.revision, clinicalAt: detail.acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '架空の計画' })
+  await apiOk(doctor, 'POST', `/api/records/${String(record.recordId)}/finalize`, { requestId: crypto.randomUUID(), ...own, expectedRevision: saved.revision })
+  const finished = await apiOk(doctor, 'GET', base)
+  await apiOk(doctor, 'POST', `${base}/status-reverts`, { requestId: crypto.randomUUID(), patientId: v.patientId, fromStatus: 'examination_finished', toStatus: 'in_examination', expectedSequence: finished.statusSequence, reason: '架空の理由' })
+}
+/** 目的の欄の1行目・2行目のそれぞれについて、行の全部が何にも覆われずに見える、面の送り方があること（V-26 の (d)(e)）。面の送りは元に戻す。 */
+async function expectTwoLinesByScroll(purpose: Locator, at: string): Promise<void> {
+  const seen = await purpose.evaluate((el) => {
+    const area = el.closest('[role="tabpanel"]')!
+    const kept = area.scrollTop
+    const s = getComputedStyle(el)
+    const line = parseFloat(s.lineHeight)
+    const found = [false, false]
+    for (let top = 0; top <= area.scrollHeight - area.clientHeight; top++) {
+      area.scrollTop = top
+      const r = el.getBoundingClientRect()
+      const first = r.top + parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop)
+      for (const i of [0, 1]) {
+        const from = first + i * line
+        found[i] ||= [from + 1, from + line / 2, from + line - 1].every((y) => document.elementFromPoint(r.left + 10, y) === el)
+      }
+    }
+    area.scrollTop = kept
+    return found
+  })
+  expect(seen, `${at}面を送ったときの目的の欄の1行目・2行目`).toEqual([true, true])
+}
 /** 文の最初から最後までが画面の中にあり、何にも覆われていないこと。 */
 async function expectReadable(root: Locator, words: string, at: string): Promise<void> {
   const seen = await root.evaluate((el, target) => {
@@ -125,6 +158,33 @@ for (const size of sizes) {
     await expect(pane.getByText(/^保存しました（\d\d:\d\d）$/)).toBeVisible({ timeout: 15_000 })
     await expectTwoLines(purpose, `${at}保存された後の`)
     for (const name of ['下書きを保存する', '下書きを破棄する', '内容を確かめて確定する']) await expect(pane.getByRole('button', { name }), `${at}［${name}］`).toBeInViewport({ ratio: 0.99 })
+    await doctor.close()
+  })
+
+  test(`V-26（「診察終了」から戻した受付）${at}空の欄・書いている途中・保存された後のどれでも、面を送れば目的の欄の2行が読め、操作の3つのボタンにも届く`, async ({ browser, page }) => {
+    await sameDay(page, 120_000)
+    const clerk = await staffPage(browser, 'dev-clerk')
+    const doctor = await staffPage(browser, 'dev-doctor')
+    const visit = await prepareVisit(clerk.page, doctor.page, '架空 春子', kanaOf(6))
+    await clerk.close()
+    await finishAndRevert(doctor.page, visit)
+    await doctor.page.setViewportSize(size)
+    const pane = await openRequests(doctor.page, visit)
+    // 確かめる状態（知らせで指示の面が低くなっている）になっていること
+    await expect(doctor.page.getByText(/この受付は「診察終了」から戻されています/)).toBeVisible()
+    const purpose = pane.getByLabel(/依頼の目的/)
+    await expect(purpose).toBeVisible()
+    await expectTwoLinesByScroll(purpose, `${at}空の`)
+    await purpose.pressSequentially('架空の目的の1行目\n架空の目的の2行目')
+    await expect(pane.getByRole('button', { name: '内容を確かめて確定する' })).toBeEnabled()
+    await expectTwoLinesByScroll(purpose, `${at}書いている途中の`)
+    await expect(pane.getByText(/^保存しました（\d\d:\d\d）$/)).toBeVisible({ timeout: 15_000 })
+    await expectTwoLinesByScroll(purpose, `${at}保存された後の`)
+    for (const name of ['下書きを保存する', '下書きを破棄する', '内容を確かめて確定する']) {
+      const button = pane.getByRole('button', { name })
+      await button.scrollIntoViewIfNeeded()
+      await expect(button, `${at}［${name}］`).toBeInViewport({ ratio: 0.8 })
+    }
     await doctor.close()
   })
 
