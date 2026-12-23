@@ -18,7 +18,7 @@ ci|scripts/host/test-pm-loop.sh|連続運転（pm-loop.sh・pm-cycle.sh・usage-
 ci|scripts/host/test-agents.sh|別のプロセスの担当（scripts/agents.sh と関わるフック。ADR-0025）
 both|.claude/hooks/test-guard-pm-actions.sh|取り込み前の検査とフック（偽の gh で）
 both|scripts/test-check-image-pins.sh|コンテナイメージの固定（検査そのものの試験と、ワークフローと compose.yaml の一致）
-both|scripts/test-ci-backend-tests.sh|バックエンドの試験を2つの組に分けるスクリプトと ci.yml のつなぎ目（#947）
+both|scripts/test-ci-backend-tests.sh|バックエンドの試験を組に分けるスクリプトと ci.yml のつなぎ目（#947・#1054）
 ci|scripts/host/test-cloud-wake.sh|仮想マシンの起こし役（#691）
 both|scripts/test-heavy-slot.sh|重い試験の同時実行の上限（使い捨ての枠の置き場で。#638）
 both|scripts/test-dev-app.sh|作業コピーごとのアプリの起動（偽の docker と、重ね合わせた compose の構成）

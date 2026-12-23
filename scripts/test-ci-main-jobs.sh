@@ -46,7 +46,7 @@ pr_run() {
   local id="$1" k="$2" c="$3" n s jobs=""; shift 3
   printf '{"artifacts":[{"workflow_run":{"id":%s,"repository_id":1,"head_repository_id":%s}}]}' "$id" "${HEAD_REPO:-1}" >"$F/art-$k.json"
   printf '{"event":"%s","conclusion":"%s","path":".github/workflows/%s"}' "${EVENT:-pull_request}" "$c" "${WORKFLOW:-ci.yml}" >"$F/run-$id.json"
-  for n in "バックエンド（ビルド・テスト 1/2）" "バックエンド（ビルド・テスト 2/2）" "画面（lint）" "画面の通し試験（ブラウザ）" "運用のスクリプト（偽の claude）" "コンテナ（ビルド）"; do
+  for n in "バックエンド（ビルド・テスト 1/5）" "バックエンド（ビルド・テスト 2/5）" "バックエンド（ビルド・テスト 3/5）" "バックエンド（ビルド・テスト 4/5）" "バックエンド（ビルド・テスト 5/5）" "画面（lint）" "画面の通し試験（ブラウザ）" "運用のスクリプト（偽の claude）" "コンテナ（ビルド）"; do
     s=success; [[ " $* " != *" ${n%%（*} "* ]] || s=skipped
     jobs+="${jobs:+,}{\"name\":\"$n\",\"conclusion\":\"$s\"}"
   done
@@ -86,8 +86,8 @@ pr_run 11 "$(key)" success; echo '{"jobs":[]}' >"$F/jobs-11.json"
 want "PRのCIにそのジョブが1つもなければ、流す" "backend e2e container_job"
 pr_run 11 "$(key)" success; rm "$F/jobs-11.json"
 want "PRのCIのジョブを読めなければ、流す" "backend e2e container_job"
-pr_run 11 "$(key)" success; sed -i.bak 's|\(2/2）","conclusion":"\)success|\1failure|' "$F/jobs-11.json"
-want "バックエンドの2つの組の片方でも通っていなければ、バックエンドを流す" "backend"
+pr_run 11 "$(key)" success; sed -i.bak 's|\(3/5）","conclusion":"\)success|\1failure|' "$F/jobs-11.json"
+want "バックエンドの5つの組の1つでも通っていなければ、バックエンドを流す" "backend"
 
 echo "== 最後に通った main からの差"
 reset; put web/src/a.ts
