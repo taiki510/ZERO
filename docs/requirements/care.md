@@ -118,10 +118,13 @@ REQ-701 の表に、継続管理の行として足す（`PermissionTable` の `c
   3. 対応済みで閉じた作業の後は、予定・受診の事実が作業を作ったときと変わっていれば（新しい予約・予約の状態の変化・新しい受診）、新しい作業を作る。
   4. 事実が変わっていなければ、設定の「拾い直しの日数」がたつまで新しい作業を作らず、一覧の「閉じた後も条件に当たり続けている患者」の欄に出す。黙って落とさない。拾い直しの日数の既定は「使わない」（拾い直さず、欄に出し続ける）。
   5. 閉じた後に、その作業の連絡の試みに誤記の印が付いたら、事実が変わっていなくても次の抽出で新しい作業を作る（閉じた判断が誤った連絡に基づいていたかもしれないため）。
-  6. 台帳を終えて登録し直した患者では、前の登録で閉じた作業を抑えに使わず、条件に当たれば一度は新しい作業を作る（戻ってきた患者を漏らさないため。#1019）。
+  6. 台帳を終えて登録し直した患者では、2〜5 の「閉じた作業」に、いまの登録の作業だけを数える（#1019）。
+     - 前の登録で対応済みにしていて事実が変わっていなくても、条件に当たれば一度は新しい作業を作る。前の登録の閉じた作業を「閉じた後も条件に当たり続けている患者」の欄に出さない。
+     - いまの登録の作業を閉じた後は、3〜5 のとおりにする。
+     - 前の登録の開いた作業が残っている間は、1 のとおり新しい作業を作らず、それを閉じた後の抽出で作る。
 - 値の例（医師の確認前）：拾い直しの日数 30日。【推測】：つながらないまま閉じた患者に、ひと月おいてもう一度連絡を試みる区切り。
-- 作ってあるもの：1〜5（#273）。試験：`HZ203_db_allows_only_one_open_task_per_patient_and_kind`・`HZ203_db_allows_a_new_open_task_after_the_previous_one_is_cancelled`（`CareDatabaseTests`）、`HZ203_cancelled_task_does_not_block_a_new_task_for_the_same_patient`・`HZ203_S27_done_task_with_same_facts_is_not_repicked_but_shown_as_still_matching_after_close`・`HZ203_S27_done_task_with_same_facts_is_repicked_after_the_configured_days`・`HZ203_retraction_after_close_makes_the_done_task_repickable_without_waiting`・`AC_CASE02_v4_patient_who_missed_the_booked_appointment_gets_a_new_task_when_the_fact_changed`（`CareThroughTimeTests`）。6（#1019）。試験：`Issue1019ReenrollmentExportTests` の `AC2_HZ203_…` の2つ。
-- 根拠：E2 の S26・S27（HZ-203）、設計メモ 3.5・6.4。拾い直しの日数の値は【推測】。
+- 作ってあるもの：1〜5（#273）。試験：`HZ203_db_allows_only_one_open_task_per_patient_and_kind`・`HZ203_db_allows_a_new_open_task_after_the_previous_one_is_cancelled`（`CareDatabaseTests`）、`HZ203_cancelled_task_does_not_block_a_new_task_for_the_same_patient`・`HZ203_S27_done_task_with_same_facts_is_not_repicked_but_shown_as_still_matching_after_close`・`HZ203_S27_done_task_with_same_facts_is_repicked_after_the_configured_days`・`HZ203_retraction_after_close_makes_the_done_task_repickable_without_waiting`・`AC_CASE02_v4_patient_who_missed_the_booked_appointment_gets_a_new_task_when_the_fact_changed`（`CareThroughTimeTests`）。6（#1019）。試験（`Issue1019ReenrollmentExportTests`）：`AC2_HZ203_reenrolled_patient_gets_a_task_of_the_new_enrollment_and_is_not_suppressed_by_the_task_of_the_previous_enrollment`・`AC2_HZ203_closing_the_task_of_the_new_enrollment_suppresses_it_and_points_to_its_own_task_and_the_export_can_be_imported`・`AC2_export_can_be_imported_when_the_open_task_of_the_previous_enrollment_is_closed_after_the_patient_was_enrolled_again`・`AC2_any_order_of_enroll_end_extract_close_and_cancel_keeps_references_in_the_same_enrollment_and_the_export_importable`。
+- 根拠：E2 の S26・S27（HZ-203）、設計メモ 3.5・6.4。拾い直しの日数の値は【推測】。6 は【推測】。妥当と考える理由：登録し直すのは管理を始め直すことで、前の登録で「他院へ移った」などで閉じた判断を引き継ぐと、戻ってきた患者を漏らす。代わりに、前の登録で対応したばかりの患者をもう一度拾うことがあるが、職員が見て閉じれば済み、漏らすより害が小さい。検査漏れ（REQ-812）も同じ決め方。
 - リスク目安：A（漏れ。HZ-203・HZ-217）
 
 ### REQ-805 対応候補の一覧と詳細
