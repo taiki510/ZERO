@@ -283,7 +283,9 @@ jobs:
   e2e:
     name: 画面の通し試験（ブラウザ）
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # 日本時間 23:38 以後に始まった CASE-01 は、日付が変わるまで最長22分30秒待つ（web/e2e/support/caseClock.ts）。待たないときのジョブ全体
+    # （2026-12-22 の実測で最長14分16秒）と足して36分46秒なので、45分にした（#1002）。足りることは caseClock.test.ts がこの値を読んで確かめる
+    timeout-minutes: 45
     # バックエンドと画面が通ってから流す（今までどおり）。変更に関係がなく飛ばしたもの（skipped）は、通ったものと同じに扱う。
     # 落ちた・取り消されたものがあれば流さない
     needs: [changes, backend, frontend]
