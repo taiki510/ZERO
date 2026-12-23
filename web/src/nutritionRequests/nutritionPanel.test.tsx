@@ -142,6 +142,19 @@ describe('REQ-412-2・HZ-516・HZ-534 取消（14.6。設計メモのレビュ�
     }
   })
 
+  it('UI-6-9・UI-7-6 面を下に送ったまま取消しても、知らせの先頭（引き受けた人の行）が見えるように面を先頭に戻し、フォーカスは知らせにある', async () => {
+    serve([() => json(list({ finalized: [row({ acceptance })] })), () => json(list({ cancelled: [cancelledRow({ acceptance })] }))], (op) => (op === 'cancel' ? json({ nutritionRequestId: 'A', cancelledAt: '2026-12-12T01:41:00Z' }) : undefined))
+    const view = await open()
+    const area = view.container
+    area.setAttribute('role', 'tabpanel') // 診察画面では、面はタブの中身の区画（送られる区画）の中にある
+    area.scrollTop = 240
+    await toCancelDialog(/取り違え/)
+    await waitFor(() => expect(text()).toContain('取消したことを、直接伝えてください。'))
+    await waitFor(() => expect(area.scrollTop).toBe(0))
+    expect(document.activeElement).not.toBe(document.body)
+    expect(document.activeElement?.textContent).toContain('架空 栄子（管理栄養士）が引き受けています')
+  })
+
   it('ほかの受付の依頼の取消の結果が分からず、組から消えていたら、取消されたと言い切らず、引き受けた人に確かめるよう出す', async () => {
     const earlier = row({ acceptance, encounterId: 'e-old', serviceDate: '2026-11-14' })
     serve([() => json(list({ earlierOpen: [earlier] })), () => json(list())], (op) => (op === 'cancel' ? fail500() : undefined))

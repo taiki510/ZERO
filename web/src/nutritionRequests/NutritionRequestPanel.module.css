@@ -68,6 +68,12 @@
   background: var(--zero-color-surface);
 }
 
+/* 保存の状態は残りの幅を取り、確定のボタンを右の端に寄せる */
+.saveState {
+  flex: 1 1 calc(8 * var(--zero-font-size-body));
+  min-width: 0;
+}
+
 .head {
   display: flex;
   flex-wrap: wrap;
@@ -164,5 +170,24 @@
 @media (min-width: 1600px) {
   .fields {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/*
+ * 高さの低い画面（1366×660。P-13）：目的の欄の先頭2行と操作の3つのボタンが一緒に見えるように（V-26）、操作の行を1段に収め、書きかけの枠の余白を詰める。
+ * 「下書き」の札はここでは出さない（同じことを、タブの「下書き 1」・破線の枠・保存の状態が示している）。
+ */
+@media (max-height: 700px) {
+  .draft {
+    padding-block: 0;
+  }
+
+  .acts {
+    bottom: calc(-1 * var(--zero-space-1));
+    padding-block: 0;
+  }
+
+  .badge {
+    display: none;
   }
 }

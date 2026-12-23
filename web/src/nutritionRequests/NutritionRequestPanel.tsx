@@ -141,9 +141,13 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
     }
   }, [])
 
-  // 押したボタンは結果で消えることがある。フォーカスを知らせに移す（UI-7-6）
+  // 押したボタンは結果で消えることがある。フォーカスを知らせに移す（UI-7-6）。
+  // 知らせは面より高くなりうる。ブラウザに送らせると中ほどで止まり、引き受けた人の行が切れるので、知らせのある面の先頭まで戻す（UI-6-9）。
   useEffect(() => {
-    if (focusN > 0) noticesRef.current?.focus()
+    if (focusN === 0) return
+    noticesRef.current?.focus({ preventScroll: true })
+    const area = noticesRef.current?.closest('[role="tabpanel"]')
+    if (area) area.scrollTop = 0
   }, [focusN])
 
   const tell = useCallback((kind: NoticeKind, lines: readonly string[], stays = false): number => {
@@ -766,8 +770,12 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
                   </div>
                 </div>
                 <div className={styles.acts}>
-                  {written && <StateLabel kind="draft" />}
-                  <span role="status" className={styles.sub}>
+                  {written && (
+                    <span className={styles.badge}>
+                      <StateLabel kind="draft" />
+                    </span>
+                  )}
+                  <span role="status" className={`${styles.sub} ${styles.saveState}`}>
                     {saveText}
                   </span>
                   <Button disabled={locked || !dirty || editor.save.kind === 'saving'} onClick={() => void save()}>
@@ -786,7 +794,6 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
                       保存されている内容に切り替える
                     </Button>
                   )}
-                  <span className={styles.spacer} />
                   <Button
                     variant="heavy"
                     disabled={locked || purposeMissing || long}
