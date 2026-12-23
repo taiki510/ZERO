@@ -1,0 +1,66 @@
+/*
+ * 栄養指導の依頼と管理栄養士の一覧（#752、docs/specs/lab-orders-and-nutrition-requests.md 14節）の見本で足す見た目。
+ * 値はすべて visual/tokens.css の変数から読む（visual/components.css が読み込む）。色や文字の大きさの直接の値を書かない。
+ * 外部から何も読み込まない。クラス名は nr- で始め、部品の CSS の名前と重ねない。
+ */
+@import url("visual/components.css");
+
+/* ---------- X.指示「依頼」の面（14.6）。1366 は3つの欄を横に、1920 は縦に並べる ---------- */
+.nr-pane { display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(max-content, 1fr) auto; gap: var(--zero-space-1); }
+.nr-pane.content { padding-top: var(--zero-space-1); padding-bottom: var(--zero-space-1); }
+.nr-head { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+.nr-head h2 { margin: 0; }
+.nr-head .spacer, .nr-acts .spacer { flex: 1; }
+.nr-draft { border: var(--zero-border-width) dashed var(--zero-color-border-strong); background: var(--zero-color-draft-subtle); border-radius: var(--zero-radius-control); padding: var(--zero-space-1) var(--zero-space-2); min-height: 0; }
+.nr-fields { height: 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--zero-space-2); min-height: 0; }
+/* 低い画面（1366×660）でも各欄2行を保ち、足りない分は面の中でスクロールする。操作の行は面の下に留める */
+.nr-fields .box { min-height: calc(2 * var(--zero-space-5) + var(--zero-space-4)); }
+.nr-pane > .nr-acts { position: sticky; bottom: calc(-1 * var(--zero-space-1)); background: var(--zero-color-surface); }
+.nr-acts { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+.nr-acts .why { font-size: var(--zero-font-size-sub); }
+@media (min-width: 1600px) {
+  .nr-pane { align-content: start; grid-template-rows: auto auto; }
+  .nr-fields { height: auto; grid-template-columns: 1fr; }
+  .nr-fields .box { min-height: calc(5 * var(--zero-space-5)); }
+}
+
+/* ---------- 依頼の3つの欄を読む形（確かめの窓・詳細・確定した依頼のカード） ---------- */
+.nr-text { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--zero-space-2) var(--zero-space-4); margin: 0; }
+.nr-text dt { font-weight: var(--zero-font-weight-bold); }
+.nr-text dd { margin: 0; white-space: pre-wrap; max-width: 60em; }
+.nr-none { color: var(--zero-color-text-muted); }
+
+/* ---------- 管理栄養士の一覧（14.3） ---------- */
+.nr-seg { display: inline-flex; border: var(--zero-border-width) solid var(--zero-color-border-control); border-radius: var(--zero-radius-control); overflow: hidden; }
+.nr-seg button { border: 0; border-radius: 0; }
+.nr-seg button + button { border-left: var(--zero-border-width) solid var(--zero-color-border-control); }
+.nr-seg button[aria-pressed="true"] { background: var(--zero-color-accent-subtle); font-weight: var(--zero-font-weight-bold); box-shadow: inset 0 calc(-1 * var(--zero-border-width-strong)) 0 var(--zero-color-accent); }
+table.nr-list { table-layout: fixed; }
+table.nr-list td { white-space: normal; }
+table.nr-list td.nw { white-space: nowrap; }
+table.nr-list .row2 { display: block; font-size: var(--zero-font-size-sub); }
+table.nr-list tr.nr-group td { background: var(--zero-color-header-bg); font-weight: var(--zero-font-weight-bold); border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong); }
+/* 依頼の内容：3つの欄を1行ずつ。長い文は「…」で切り、全体は依頼を開いて読む */
+.nr-lines { display: grid; gap: 0; font-size: var(--zero-font-size-sub); }
+.nr-lines > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nr-lines b { font-weight: var(--zero-font-weight-bold); }
+.nr-lines > span.nr-withheld { white-space: normal; }
+
+/* ---------- 依頼の詳細（14.5） ---------- */
+.nr-detail { padding: var(--zero-space-3) var(--zero-space-4); display: grid; gap: var(--zero-space-3); align-content: start; max-width: 1100px; }
+.nr-card { background: var(--zero-color-surface); border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-panel); padding: var(--zero-space-3) var(--zero-space-4); display: grid; gap: var(--zero-space-3); }
+.nr-card h2 { margin: 0; font-size: var(--zero-font-size-heading-2); display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+.nr-card.voided { background: var(--zero-color-voided-subtle); }
+.nr-meta { display: flex; gap: var(--zero-space-1) var(--zero-space-5); flex-wrap: wrap; margin: 0; }
+.nr-meta .k { color: var(--zero-color-text-muted); font-size: var(--zero-font-size-sub); margin-right: var(--zero-space-1); }
+
+/* ---------- 窓の中の理由の欄（14.6 の取消） ---------- */
+.dialog fieldset.nr-choices { border: 0; padding: 0; margin: 0 0 var(--zero-space-2); display: grid; gap: var(--zero-space-1); }
+.dialog fieldset.nr-choices legend { font-weight: var(--zero-font-weight-bold); }
+.dialog fieldset.nr-choices label { font-weight: var(--zero-font-weight-regular); }
+.dialog .nr-reason { width: 100%; }
+
+/* ---------- 見本の台紙（nr-states.html で状態を並べるためだけ。画面の器ではない） ---------- */
+.nr-sheet { padding: var(--zero-space-4); display: grid; gap: var(--zero-space-4); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.nr-sheet > section > h1 { font-size: var(--zero-font-size-heading-3); margin: 0 0 var(--zero-space-1); }
+.nr-sheet > section { display: grid; gap: var(--zero-space-2); }
