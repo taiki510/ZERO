@@ -51,6 +51,8 @@ import styles from './Workspace.module.css'
 import { CareListScreen, type OpenTaskRequest } from '../care/CareListScreen'
 import { newCareListCache } from '../care/listCache'
 import { CareTaskScreen } from '../care/CareTaskScreen'
+import { UnbookedListScreen } from '../nextVisit/UnbookedListScreen'
+import type { GuideSource } from '../nextVisit/useGuideSource'
 import { LabPendingScreen, type LabPendingScope, type OpenLabReport } from '../labResults/LabPendingScreen'
 import { LabResultsScreen } from '../labResults/LabResultsScreen'
 import { LabFollowUpListScreen, type LabFollowUpScope, type OpenLabFollowUp } from '../labFollowUps/LabFollowUpListScreen'
@@ -99,6 +101,7 @@ type View =
   | 'labResults'
   | 'labFollowUps'
   | 'labFollowUpList'
+  | 'unbooked'
 
 /** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
 type LeaveAction = 'move' | 'logout'
@@ -252,6 +255,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    * 画面Cにはこの回だけに渡す（別の患者・別の回を開いたら当たらない。13.2）。
    */
   const [acceptFrom, setAcceptFrom] = useState<{ token: number; row: AppointmentRow; today: string } | null>(null)
+  /**
+   * ［次の予約を取る］（受付一覧・「次回の目安・予約なし」の一覧）で開いた回の、もとの受付（next-visit-guide.md 14.5）。
+   * acceptFrom と同じく、開いた回の印が合う画面Cにだけ渡す。段を閉じたら消す（画面Cに戻っても、段を開き直さない）。
+   */
+  const [bookFrom, setBookFrom] = useState<{ token: number; source: GuideSource } | null>(null)
   /** レセコンの受付の持ち主の設定（行き先の列に画面L1 を出すか。表示の補助。billing-link-m3-ui.md 10節の6）。 */
   const [receiptOwner, setReceiptOwner] = useState<ReceiptVisitOwner | null>(null)
   /** 画面L1 を開くときの日付と選ぶ行（画面L2 から戻ったとき）。n は開き直しの印。 */
@@ -410,7 +418,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     async (
       patientId: PatientId,
       identity: string,
-      after?: { notices?: readonly ReactNode[]; compare?: boolean; acceptFrom?: { row: AppointmentRow; today: string }; encounterId?: string },
+      after?: { notices?: readonly ReactNode[]; compare?: boolean; acceptFrom?: { row: AppointmentRow; today: string }; bookFrom?: GuideSource; encounterId?: string },
     ): Promise<boolean> => {
       const mine = ++generation.current
       pendingOpen.current = mine
@@ -460,6 +468,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         setCompare(after?.compare ?? false)
         // 結び付ける予約は、開いた患者が予約の患者と同じときだけ渡す（違えば渡さない。サーバーも 409 で止める）。
         setAcceptFrom(after?.acceptFrom !== undefined && after.acceptFrom.row.patientId === result.detail.patientId ? { token, ...after.acceptFrom } : null)
+        // 次回の目安のもとの受付も、開いた患者のものだけを渡す（違えば渡さない。サーバーも 409 で止める。HZ-550）。
+        setBookFrom(after?.bookFrom !== undefined && after.bookFrom.patientId === result.detail.patientId ? { token, source: after.bookFrom } : null)
         setPatientDirty(false)
         discardInsuranceInput()
         setView('patient')
@@ -591,6 +601,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 ? `病名を確定できたかどうか分かっていません。${leave}、確かめるための［確定されたか確かめる］も消えます。先に病名のタブで［確定されたか確かめる］を押してください。`
                 : saved === 'disease-input'
                   ? `入れかけの病名があります（病名は確定するまで保存されません）。${leave}、入れた内容は失われます。`
+                  : saved === 'guide-unknown'
+                    ? `次回の目安を保存できたかどうか分かっていません。${leave}、確かめるための［保存されたか確かめる］も消えます。先に次回の目安のタブで［保存されたか確かめる］を押してください。`
+                  : saved === 'guide-input'
+                    ? `次回の目安に、保存していない入力があります（目安は自動では保存されません）。${leave}、入れた内容は失われます。`
                   : saved === 'addendum-input'
                     ? `追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。${leave}、入れた内容は失われます。`
                     : `診察の記録の入力を、下書きとして保存できませんでした。${leave}、保存していない入力は失われます。`,
@@ -901,6 +915,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     guard(() => void openPatient(row.patientId, identityText(row), { acceptFrom: { row, today } }), row.name !== null ? `${row.name}さん` : identityText(row))
   }
 
+  /** ［次の予約を取る］（next-visit-guide.md 14.5）：患者を開く口をそのまま通し、開いた回の画面Cで、行の受付の目安から予約を作る段を開く。 */
+  const openBookNext = (row: IdentityRow & { readonly encounterId: string }) => {
+    const source: GuideSource = { encounterId: row.encounterId, patientId: row.patientId, patientNumber: row.patientNumber, name: row.name }
+    guard(() => void openPatient(row.patientId, identityText(row), { bookFrom: source }), `${row.name}さん`)
+  }
+
   /** ［受付一覧で見る］：受付一覧を開き、その受付の行を選ぶ。 */
   const showEncounter = (encounterId: string | null) => {
     guard(() => {
@@ -1176,6 +1196,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {navItem('reception', '受付一覧', PERM.reception)}
                 {receiptOwner === 'receipt_system' && navItem('receiptVisits', 'レセコンの受付', PERM.receiptVisits)}
                 {navItem('appointments', '予約一覧', can(PERM.appointments) ? PERM.appointments : PERM.nutritionAppointments)}
+                {navItem('unbooked', '次回の目安・予約なし', PERM.appointments)}
                 {navItem('search', '患者を探す（F2）', PERM.read)}
                 {navItem('register', '新しい患者を登録する', PERM.register)}
                 {/* 未確認の結果（LP。13.7）：医師にだけ。その下に字下げして「全部の未確認」と「知らせ」。各項目は LP をその範囲で開く */}
@@ -1273,7 +1294,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main className={view === 'exam' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' ? styles.mainWork : styles.main}>
+          <main className={view === 'exam' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
@@ -1287,10 +1308,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   onOpenExam={openExam}
                   onOpenPreinterview={openPreinterview}
                   onOpenBilling={openBilling}
+                  onBookNext={openBookNext}
                 />
               ) : (
                 denied
               ))}
+            {view === 'unbooked' &&
+              (can(PERM.appointments) ? <UnbookedListScreen onOpenPatient={openRow} onBookNext={openBookNext} /> : denied)}
             {view === 'receiptVisits' &&
               (can(PERM.receiptVisits) ? (
                 <ReceiptVisitsScreen
@@ -1405,6 +1429,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               <PatientScreen
                 key={`${opened.ref.patientId}:${opened.token}`}
                 acceptFrom={acceptFrom !== null && acceptFrom.token === opened.token ? { row: acceptFrom.row, today: acceptFrom.today } : null}
+                guideSource={bookFrom !== null && bookFrom.token === opened.token ? bookFrom.source : null}
+                onGuideSourceClosed={() => setBookFrom(null)}
                 onShowEncounter={showEncounter}
                 onSearch={() => go('search')}
                 onOpenHistory={can(PERM.history) ? () => go('history') : undefined}
