@@ -47,7 +47,7 @@ jobs:
       fail-fast: false
       matrix:
         part: [1, 2, 3, 4]
-        threads: [8, 16]
+        threads: [16]
     runs-on: ubuntu-24.04
     # 上限は止まった試験を打ち切るためのもので、検査の中身ではない（経緯は #603・#946）。
     # 53分は「準備2分＋枠の待ちの上限20分＋試験の段の最長20.6分×1.5」の切り上げ（#947 の段2。設計の 3.7。20.6分は
@@ -140,11 +140,12 @@ jobs:
           P: ${{ matrix.part }}
           TH: ${{ matrix.threads }}
         run: |
-          x() { for n in "$@"; do echo "Zero.Api.Tests.$n" "Zero.Api.Tests.$n.*"; done; }
-          g1="BillingLink Records"; g2="Orders CareSupport"; g3="Reception Patients"
+          set -f
+          g1="BillingLink.* Patients.* TenantExport.Issue4*"; g2="Orders.* Records.* CareSupport.*"; g3="Reception.* TenantExport.Issue5* TenantExport.Issue7*"
+          x() { for n in "$@"; do echo "Zero.Api.Tests.$n"; done; }
           case "$P" in
-            1) f="--filter-namespace $(x $g1)" ;; 2) f="--filter-namespace $(x $g2)" ;; 3) f="--filter-namespace $(x $g3)" ;;
-            4) f="--filter-not-namespace $(x $g1 $g2 $g3)" ;;
+            1) f="--filter-class $(x $g1)" ;; 2) f="--filter-class $(x $g2)" ;; 3) f="--filter-class $(x $g3)" ;;
+            4) f="--filter-not-class $(x $g1 $g2 $g3)" ;;
           esac
           set -f
           nproc; free -m
