@@ -90,6 +90,11 @@ async function open(onDirtyChange: (dirty: boolean) => void = () => undefined) {
 }
 const quote = async (item: RegExp) => fireEvent.click(await screen.findByRole('button', { name: item }))
 const sources = (body: Json) => (body.quotations as Source[] | undefined)?.map((s) => s.sourceId)
+/** 描き直しと読み直しが終わっても、フォーカスが body に落ちていない（UI-7-6）。 */
+const notOnBody = async () => {
+  await act(async () => {})
+  expect(document.activeElement).not.toBe(document.body)
+}
 const rows = () => within(screen.getByRole('group', { name: 'O欄に引用した値' })).getAllByRole('listitem')
 
 afterEach(() => {
@@ -192,7 +197,7 @@ describe('QU-3・HZ-006：引用の保存が断られても、4欄と［外す�
     for (const [refusal, text] of [
       [() => problem(403, 'forbidden'), /予診の値を引用する権限がありません）。ほかの入力は保存しました/],
       [() => problem(400, 'quotation-too-many'), /引用できませんでした（引用の一覧が正しくありません）。ほかの入力は保存しました/],
-      [() => problem(503, 'quotation-source-unreadable'), /今の値かを確かめられませんでした）。ほかの入力は保存しました/],
+      [() => problem(503, 'quotation-source-unreadable'), /体重 64\.2 kg（検査結果を読めませんでした）。ほかの入力は保存しました/],
       [() => problem(409, 'quotation-source-not-of-patient', { positions: [1] }), /引用できませんでした：開いている患者の値ではありません。ほかの入力は保存しました/],
     ] as const) {
       const { saves } = serve({ saves: [refusal] })
@@ -203,6 +208,30 @@ describe('QU-3・HZ-006：引用の保存が断られても、4欄と［外す�
       expect('quotations' in saves[1]).toBe(false)
       view.unmount()
     }
+  })
+
+  it('UI-7-6：引用が断られ、参照の面を読み直して押したボタンが消えても、フォーカスは body でなく知らせにある。ほかの欄に入力しているときは動かさない', async () => {
+    const server: Server = { saves: [notCurrent(1)] }
+    serve(server)
+    const view = await open()
+    const button = await screen.findByRole('button', { name: /^O欄に引用　体重/ })
+    server.candidates = ['m-high', 'm-low', 'm-pulse'].map((id) => measurement(id)) // 読み直すと、断られた値は候補から消えている
+    button.focus()
+    fireEvent.click(button)
+    const notice = await screen.findByText(/引用できませんでした：体重/)
+    await waitFor(() => expect(screen.queryByRole('button', { name: /^O欄に引用　体重/ })).toBeNull())
+    await notOnBody()
+    expect(document.activeElement?.contains(notice)).toBe(true)
+    view.unmount()
+
+    serve({ saves: [notCurrent(1)] })
+    await open()
+    await quote(/^O欄に引用　体重/)
+    const text = screen.getByRole('textbox', { name: /^A/ })
+    text.focus()
+    await screen.findByText(/引用できませんでした：体重/)
+    await notOnBody()
+    expect(document.activeElement).toBe(text)
   })
 
   it('QS-2：画面が消えた後（患者の切り替えの後）に届いた断りでは、送り直さない', async () => {
@@ -250,11 +279,41 @@ describe('QU-4・HZ-308：確定の窓と、出所が変わった引用', () => 
     expect(within(dialog).getByText('引用の後に予診が訂正された')).toBeTruthy()
     expect((within(dialog).getByRole('button', { name: '確定する' }) as HTMLButtonElement).disabled).toBe(true)
     fireEvent.click(within(dialog).getByRole('button', { name: 'やめる' }))
-    await waitFor(() => expect(rows()[0].contains(document.activeElement)).toBe(true))
+    // 止まった理由を直す操作が先に並び、フォーカスはそこに入る。［元の記録を開く］は出さない（14.6・14.9。PR #1016 の画面の M3）
+    await waitFor(() => expect(document.activeElement?.textContent).toBe('今の値で引用し直す'))
+    expect(within(rows()[0]).getAllByRole('button').map((b) => b.textContent)).toEqual(['今の値で引用し直す', '外す'])
     expect(rows()[0].textContent).toContain('今の値：63.8 kg（第2版）')
-    fireEvent.click(await screen.findByRole('button', { name: /^今の値で引用し直す/ }))
-    expect(await screen.findByText('引用し直しました（10:12）：体重 63.8 kg。O欄の文に前の値を書いていないか確かめてください。')).toBeTruthy()
+    fireEvent.click(document.activeElement!)
+    const done = await screen.findByText('引用し直しました（10:12）：体重 63.8 kg。O欄の文に前の値を書いていないか確かめてください。')
     expect(saves.map(sources)).toEqual([['m-weight-2']])
+    await notOnBody()
+    expect(document.activeElement?.contains(done)).toBe(true) // 当たった行がなくなったので、完了の知らせへ（UI-7-6）
+  })
+
+  it('UI-7-6：引用し直した後のフォーカスは、body でなく、次の当たった行の［今の値で引用し直す］（なければ［外す］）へ移る', async () => {
+    const pulse = quotation('m-pulse', { sourceState: 'superseded', currentSourceId: 'm-high', position: 2 })
+    for (const [next, label] of [
+      [pulse, /^今の値で引用し直す　脈拍/],
+      [{ ...pulse, currentSourceId: null }, /^外す　脈拍/],
+    ] as const) {
+      serve({ quotations: [superseded, next], candidates: [...candidates, measurement('m-high')] })
+      const view = await open()
+      const button = await screen.findByRole('button', { name: /^今の値で引用し直す　体重/ })
+      button.focus()
+      fireEvent.click(button)
+      await screen.findByText(/^引用し直しました（10:12）/)
+      await notOnBody()
+      expect(document.activeElement?.getAttribute('aria-label')).toMatch(label)
+      view.unmount()
+    }
+  })
+
+  it('14.6・14.7：［元の記録を開く］は、出所を確かめられない行・取り込めていない訂正がある行だけに出す。予診の取消の行は［外す］だけ', async () => {
+    serve({ quotations: [quotation('m-weight', { sourceState: 'withdrawn' }), quotation('m-pulse', { sourceState: 'unknown', position: 2 })] })
+    await open()
+    const buttons = (i: number) => within(rows()[i]).getAllByRole('button').map((b) => b.textContent)
+    expect(buttons(0)).toEqual(['外す'])
+    expect(buttons(1)).toEqual(['元の記録を開く', '外す'])
   })
 
   it('503（検査結果を読めない）は「確定できたか分からない」にせず、もう一度確定できる', async () => {

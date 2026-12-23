@@ -4,7 +4,7 @@
 // 下書きはサーバーに保存し、画面の状態に頼らない（REQ-303 の2・5）。入力が止まって3秒・欄を離れたとき・画面を離れるときに保存する。
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
 // 配置は器（docs/specs/experience-design.md 5.2。#666）：見出しの行 ／ 参照｜記録｜指示 の面 ／ 確定の帯。面の中身の並びは段2で整える。
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type RefObject, type ReactNode } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
@@ -211,20 +211,23 @@ type RefTab = 'today' | 'past' | 'lab' | 'background'
 
 /**
  * 見出しの行が折れて増えた高さを、右の列（記録の面｜指示の面）の行の割り当てに足す（PR #924 の M3）。
- * 折れていないとき・3列（1600px 以上。.write が display: contents）のとき・測れないときは null（CSS の割り当てのまま）。
+ * quoteExtra は、O の欄の見出しが引用の状態の札で折れて増えた高さ。同じ分だけ記録の面を高くし、O の枠の行数（V-02）を保つ（PR #1016 の M2。
+ * 段の割り当ては .soap の --quote-head-extra）。どちらも折れていないとき・3列（1600px 以上。.write が display: contents）のとき・測れないときは
+ * null（CSS の割り当てのまま）。
  * 割り当ての比は CSS（.write の 1.1 : 1、知らせ A があるときの 4.2 : 1）と同じにする。
  */
-function compensatedWriteRows(head: HTMLElement, write: HTMLElement, withNotice: boolean): string | null {
+function compensatedWriteRows(head: HTMLElement, write: HTMLElement, withNotice: boolean, quoteExtra: number): string | null {
   const headStyle = getComputedStyle(head)
   const tallest = Math.max(0, ...Array.from(head.children).map((el) => (el as HTMLElement).offsetHeight))
-  const extra = head.clientHeight - parseFloat(headStyle.paddingTop || '0') - parseFloat(headStyle.paddingBottom || '0') - tallest
-  if (!(extra > 1)) return null
+  const folded = head.clientHeight - parseFloat(headStyle.paddingTop || '0') - parseFloat(headStyle.paddingBottom || '0') - tallest
+  const extra = folded > 1 ? folded : 0
+  if (extra === 0 && quoteExtra === 0) return null
   const writeStyle = getComputedStyle(write)
   if (writeStyle.display === 'contents') return null
   const gap = parseFloat(writeStyle.rowGap || '0') || 0
   const height = write.clientHeight - gap
   const share = withNotice ? 4.2 / 5.2 : 1.1 / 2.1
-  const record = (height + extra) * share
+  const record = (height + extra) * share + quoteExtra
   const order = height - record
   if (!(height > 0) || !(order > 0)) return null
   return `minmax(0, ${record.toFixed(1)}fr) minmax(0, ${order.toFixed(1)}fr)`
@@ -385,6 +388,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   /** 引用の知らせ（断られた・引用し直した）。次に引用を足す・外すまで残す。 */
   const [quoteNotice, setQuoteNotice] = useState<{ kind: 'done' | 'warning' | 'error'; text: string } | null>(null)
   const quoteNoticeRef = useRef<HTMLDivElement>(null)
+  /** 引用の操作の結果で、押したボタンが消える（作り直される）ときのフォーカスの行き先の求め（14.5・14.6、UI-7-6）。1つの結果に1回だけ当てる。 */
+  const [quoteFocus, setQuoteFocus] = useState<{ readonly after: 'refused' | 'requoted' } | null>(null)
+  const refPaneRef = useRef<HTMLElement>(null)
+  /** O の欄の見出しが、状態の札で折れて増えた高さ（指示の面から取る。V-02）。 */
+  const [quoteHeadExtra, setQuoteHeadExtra] = useState(0)
   /** 読み上げに届ける完了の文（見た目は並びに足した行と「引用済み」で分かる）。 */
   const [quoteStatus, setQuoteStatus] = useState('')
   const [quoteReload, setQuoteReload] = useState(0)
@@ -401,6 +409,30 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   useEffect(() => {
     if (quoteNoticeText !== null) quoteNoticeRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [quoteNoticeText])
+  /** 出所が変わった最初の行の、直す操作（［今の値で引用し直す］、なければ［外す］）へ移す。当たった行がなければ false。 */
+  const focusStoppedRow = useCallback((): boolean => {
+    const row = objectiveBoxRef.current?.querySelector<HTMLElement>('li[data-source-state="superseded"], li[data-source-state="withdrawn"]')
+    const button = row?.querySelector<HTMLElement>('button[data-requote]') ?? row?.querySelector<HTMLElement>('button[data-remove]')
+    if (row === undefined || row === null || button === undefined || button === null) return false
+    row.scrollIntoView?.({ block: 'nearest' })
+    button.focus()
+    return true
+  }, [])
+  useLayoutEffect(() => {
+    if (quoteFocus === null) return
+    const now = document.activeElement
+    const lost = now === null || now === document.body
+    if (quoteFocus.after === 'requoted') {
+      if (lost && !focusStoppedRow()) quoteNoticeRef.current?.focus()
+      return
+    }
+    // 断られた後は参照の面と引用の行を読み直し、押したボタンが作り直される。消える前に知らせへ移す。ほかの欄に入力しているときは動かさない。
+    const rebuilt =
+      now instanceof HTMLButtonElement &&
+      now.closest('dialog, [role="dialog"]') === null &&
+      (objectiveBoxRef.current?.contains(now) === true || (refPaneRef.current?.contains(now) === true && now.closest('[role="tabpanel"]') !== null))
+    if (lost || rebuilt) quoteNoticeRef.current?.focus()
+  }, [quoteFocus, focusStoppedRow])
   const stopNoticeRef = useRef<HTMLDivElement>(null)
   const stopText = confirm?.stop?.text ?? null
   useEffect(() => {
@@ -642,6 +674,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         }
         if (refused.length > 0) {
           setQuoteNotice(refusedText(refused, result.ok ? formatTime(result.value.lastDraftedAt) : null))
+          setQuoteFocus({ after: 'refused' })
           setQuoteReload((n) => n + 1)
         }
         if (!result.ok) {
@@ -663,8 +696,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         const quoted = adds.filter((a) => a.replaces.length === 0)
         changePending((now) => ({ adds: now.adds.filter((a) => !adds.includes(a)), removes: now.removes.filter((id) => !quotes.removes.includes(id)) }))
         if (quoted.length > 0) setQuoteStatus(`O欄に引用しました：${quoted.map((a) => valueText(a.values)).join('、')}`)
-        if (requoted.length > 0 && refused.length === 0)
+        if (requoted.length > 0 && refused.length === 0) {
+          setQuoteFocus({ after: 'requoted' })
           setQuoteNotice({ kind: 'done', text: `引用し直しました（${formatTime(result.value.lastDraftedAt)}）：${requoted.map((a) => valueText(a.values)).join('、')}。O欄の文に前の値を書いていないか確かめてください。` })
+        }
         draftRef.current = next // 続けて確定の確かめを開くときに、描き直しを待たずに使う
         setDraft(next)
         if (clinicalRef.current !== null && fromClinicInputValue(clinicalRef.current) === clinicalAt) setClinicalInput(null)
@@ -762,12 +797,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     const stopped = confirm !== null && countStates(groupQuotations(confirm.quotations)).changed > 0
     setConfirm(null)
     // 出所が変わって確定できなかったときは、当たった行の操作へ移す（14.6）。窓がフォーカスを元に戻した後に動かす。
-    if (stopped)
-      window.setTimeout(() => {
-        const row = objectiveBoxRef.current?.querySelector<HTMLElement>('li[data-source-state="superseded"], li[data-source-state="withdrawn"]')
-        row?.scrollIntoView?.({ block: 'nearest' })
-        row?.querySelector<HTMLElement>('button')?.focus()
-      }, 0)
+    if (stopped) window.setTimeout(focusStoppedRow, 0)
   }
 
   const doStart = async () => {
@@ -1119,14 +1149,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     const write = writeRef.current
     if (!layoutReady || head === null || write === null || typeof ResizeObserver === 'undefined') return
     const measure = () => {
-      write.style.gridTemplateRows = compensatedWriteRows(head, write, noticeInColumn) ?? ''
+      write.style.gridTemplateRows = compensatedWriteRows(head, write, noticeInColumn, quoteHeadExtra) ?? ''
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(head)
     observer.observe(write)
     return () => observer.disconnect()
-  }, [layoutReady, noticeInColumn])
+  }, [layoutReady, noticeInColumn, quoteHeadExtra])
 
   // ---- 器（experience-design.md 5.2）：見出しの行 ／ 参照｜記録｜指示 の面 ／ 確定の帯。ページはスクロールさせず、面ごとにスクロールする ----
   const title = (
@@ -1176,7 +1206,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     { id: 'background', label: '病名・既往歴', panel: loaded?.background ?? loadingNote },
   ]
   const refPane = (items: TabItem[]) => (
-    <section aria-label="参照" className={styles.pane}>
+    <section ref={refPaneRef} aria-label="参照" className={styles.pane}>
       <Tabs
         label="参照の面"
         tabs={items}
@@ -1429,10 +1459,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const openSourceOf = (q: Quotation) => <OpenSource quotation={q} patient={patient} accessReason={accessReason} onOpenLabReport={onOpenLabReport} />
   const quoteHead =
     quoteGroups.length === 0 ? null : (
-      <span className={quoteStyles.headCount}>
+      <>
         <span>引用 {quoteGroups.length}件</span>
         <StateCounts groups={quoteGroups} />
-      </span>
+      </>
     )
   const quoteRows =
     quoteGroups.length + pending.adds.length === 0 ? null : (
@@ -1670,7 +1700,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                 </div>
               )}
               {quoteNotice !== null && (
-                <div ref={quoteNoticeRef} className={quoteStyles.noticeSlot}>
+                <div ref={quoteNoticeRef} tabIndex={-1} className={quoteStyles.noticeSlot}>
                   <Notice kind={quoteNotice.kind}>{quoteNotice.text}</Notice>
                 </div>
               )}
@@ -1678,7 +1708,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                 {quoteStatus}
               </p>
               <QuoteContext value={quoting}>
-              <div className={[styles.soap, draft.recordId === null && allBlank(form) ? '' : 'soap-draft'].filter(Boolean).join(' ')}>
+              <div
+                className={[styles.soap, draft.recordId === null && allBlank(form) ? '' : 'soap-draft'].filter(Boolean).join(' ')}
+                style={{ '--quote-head-extra': `${quoteHeadExtra}px` } as CSSProperties}
+              >
                 {soapFields.map((field, i) => {
                   const common = {
                     value: form[field],
@@ -1688,7 +1721,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                     changed: baseVersion !== undefined && baseVersion[field] !== form[field],
                   }
                   return field === 'objective' ? (
-                    <ObjectiveBox key={field} {...common} head={quoteHead} quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.length} boxRef={objectiveBoxRef} />
+                    <ObjectiveBox key={field} {...common} head={quoteHead} quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.length} boxRef={objectiveBoxRef} onHeadExtra={setQuoteHeadExtra} />
                   ) : (
                     <SoapBox key={field} field={field} {...common} inputRef={i === 0 ? firstFieldRef : undefined} />
                   )

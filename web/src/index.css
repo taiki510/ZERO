@@ -372,7 +372,8 @@ fieldset.form-row > legend.label {
 }
 
 /* 下書きの間は破線の枠・黄系の淡い背景（ui-guidelines 4節、UI-4-1・4-2）。 */
-.soap-draft .soap-box textarea {
+.soap-draft .soap-box textarea,
+.soap-draft .soap-box .soap-frame {
   border: 2px dashed #8a6d00;
   background: #fffbe6;
 }

@@ -2368,7 +2368,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | Q4 | 引用した職員が下書きの書き手、足した・外した `revision` が下書きの範囲の中 | Records | `records.quotation_quoted_by_not_author`・`records.quotation_revision_out_of_range` |
 | Q5 | 版の引用の組が、その版を確定した下書きの外していない引用の組と同じ | Records | `records.quotation_version_mismatch` |
 | Q6 | 外していない引用が下書きの試みごとに100件以下で、同じ出所が2回ない | Records | `records.quotation_too_many`・`value.duplicate` |
-| Q7 | 書き直しの記録の引用の出所が、写す元の記録の引用の出所と重ならない | Records | `records.quotation_copied_by_rewrite` |
+| Q7 | 書き直しの記録の引用が、写す元の記録の引用と重ならない（予診は出所、検査結果は出所と結び付けの両方が同じものを拒む。報告を別の患者へ結び付け直しても値の ID は変わらないので、値の ID だけが同じ正しい引用は通す） | Records | `records.quotation_copied_by_rewrite` |
 | QL1 | 検査結果の引用の値の行が実在し、報告と版の番号が合う | Orders | `reference.missing`・`orders.quotation_source_mismatch` |
 | QL2 | 結び付けが実在し（取り消した結び付けでもよい）、報告が同じで、患者が引用の患者 | Orders | `orders.quotation_link_mismatch` |
 | QL4 | 検査結果の引用の写し（項目の名前・値・単位・採取日）が出所と同じ | Orders | `orders.quotation_snapshot_mismatch` |

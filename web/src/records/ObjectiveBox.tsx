@@ -45,6 +45,7 @@ export function ObjectiveBox({
   savedCount,
   pendingCount,
   boxRef,
+  onHeadExtra,
 }: {
   value: string
   readOnly: boolean
@@ -58,8 +59,27 @@ export function ObjectiveBox({
   savedCount: number
   pendingCount: number
   boxRef: RefObject<HTMLDivElement | null>
+  /** 見出しが折れて増えた高さ（px。折れていなければ 0）。枠の行数（V-02）を減らさないよう、画面の側がこの分を指示の面から取る。 */
+  onHeadExtra: (px: number) => void
 }) {
   const textRef = useRef<HTMLTextAreaElement>(null)
+  const headRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const el = headRef.current
+    const label = el?.querySelector('label')
+    if (el === null || label === null || label === undefined || typeof ResizeObserver === 'undefined') return
+    const measure = () => {
+      const extra = el.offsetHeight - parseFloat(getComputedStyle(label).lineHeight)
+      onHeadExtra(extra > 1 ? extra : 0)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => {
+      observer.disconnect()
+      onHeadExtra(0)
+    }
+  }, [onHeadExtra])
   useLayoutEffect(() => {
     if (boxRef.current !== null && textRef.current !== null) fit(boxRef.current, textRef.current)
   }, [value, boxRef])
@@ -84,14 +104,15 @@ export function ObjectiveBox({
   const left = fieldMaxLength - value.length
   return (
     <div className="soap-box">
-      <div className={styles.objectiveHead}>
+      <div className={styles.objectiveHead} ref={headRef}>
         <label htmlFor="soap-objective">
           {soapLabels.objective}
           {changed && '（変更あり）'}
         </label>
         {head}
       </div>
-      <div className={styles.objectiveBox} ref={boxRef}>
+      {/* soap-frame：下書きの破線の枠を、他の3欄の入力と同じ決まり（index.css の .soap-draft）で付ける（UI-4-2） */}
+      <div className={`${styles.objectiveBox} soap-frame`} ref={boxRef}>
         <textarea
           id="soap-objective"
           ref={textRef}

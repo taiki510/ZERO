@@ -342,6 +342,46 @@ public sealed class Issue535QuotationExportTests : Records.Issue535QuotationTest
         await AssertRefusedAsync(x.Q, folder, ["records.quotation_copied_by_rewrite"], x.TheirHba1c.Id, "8.30", x.Q.P2);
     }
 
+    /// <summary>
+    /// 取り違えを正しく直した医療機関の書き出しが取り込める（PR #1016 のレビューの必須。実装者が足した）。検査結果の値の ID は、報告を別の患者へ結び付け直しても変わらないので、
+    /// 書き直しの記録が、写す元と同じ値を（自分の患者の結び付けで）正しく引用しうる。P1 の検査を P1' に結び付けて引用・確定 → 結び付けを直す → 記録を取消して P1 へ書き直す → 引用する。
+    /// 同じ場面で、引用の結び付けまで写す元のもの（P1' の取り消した結び付け）にした細工は拒む。
+    /// </summary>
+    [Fact]
+    [Trait("Hazard", "HZ-315")]
+    [Trait("Hazard", "HZ-108")]
+    public async Task QT13_HZ315_a_rewritten_record_quoting_the_same_result_after_the_report_was_relinked_to_its_own_patient_round_trips()
+    {
+        var q = await QSetupAsync();
+        var report = await LabAsync(q, "Q-1", person: 2);
+        var hba1c = await LabValueAsync(report);
+        var theirLink = (await LiveLinkIdAsync(report)).ToString();
+        var (wrong, _) = await QuoteAsync(q.Doctor, await NewDraftAsync(q.Doctor, q.P2, q.E2), hba1c);
+        var wrongVersion = await FinalizeOkAsync(q.Doctor, wrong);
+        await UnlinkOkAsync(q, report, q.P2);
+        AssertSuccess(await LinkNoOrderAsync(q.C, report, q.P1, expectedLinkNo: 2, reason: "結び付けのやり直し（試験の理由）"));
+        await VoidRecordAsync(q.Doctor, wrong, wrongVersion);
+        var (right, _) = await QuoteAsync(q.Doctor, await RewriteAsync(q.Doctor, q.P1, q.E1, wrong.RecordId), hba1c);
+
+        await RoundTripAsync(q); // 確定の前（下書きの引用だけ）でも入る
+        await FinalizeOkAsync(q.Doctor, right);
+        var (_, folder) = await RoundTripAsync(q);
+
+        // 2つの記録の引用は同じ値を指し、結び付けだけが違う（場面の作り方の誤りを見つける）
+        var rows = RowsOf(folder, DraftFile).ToDictionary(r => (string)r["recordId"]!);
+        Assert.Equal([hba1c.Id, hba1c.Id], new[] { wrong.RecordId, right.RecordId }.Select(r => (string)rows[r]["sourceId"]!));
+        Assert.Equal(theirLink, (string)rows[wrong.RecordId]["labLinkId"]!);
+        var ourLink = (string)rows[right.RecordId]["labLinkId"]!;
+        Assert.NotEqual(theirLink, ourLink);
+
+        Rewrite(folder, DraftFile, all =>
+        {
+            all.Single(r => (string?)r["recordId"] == right.RecordId)["labLinkId"] = theirLink;
+            return all;
+        });
+        await AssertRefusedAsync(q, folder, ["records.quotation_copied_by_rewrite"], hba1c.Id, theirLink, ourLink, q.P1, q.P2, "7.40", "架空　太郎");
+    }
+
     [Fact]
     public async Task QT13_the_guarantee_stops_there_a_quote_moved_to_an_older_value_of_the_same_patient_comes_in_and_is_marked_superseded_when_read()
     {

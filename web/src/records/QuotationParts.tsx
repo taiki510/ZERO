@@ -296,7 +296,10 @@ export function PreviousPreinterview({ serviceDate }: { serviceDate: string }) {
   )
 }
 
-/** 下書きの引用の行の操作（［今の値で引用し直す］［外す］）。 */
+/**
+ * 下書きの引用の行の操作（14.6・14.7）。1行目に、止まった理由を直す操作（［今の値で引用し直す］［外す］の順。Tab の順も同じ。14.9）だけを置く。
+ * ［元の記録を開く］は、開いて確かめるための印（出所を確かめられない・取り込めていない訂正あり）の行だけに出す。
+ */
 export function DraftQuotationItem({
   group,
   readOnly,
@@ -333,13 +336,19 @@ export function DraftQuotationItem({
     else now = '今の値を確かめられませんでした'
   }
   const text = valueText(group)
+  const source = q.sourceState === 'unknown' || q.blockedCorrection ? openSource : null
   return (
     <QuotationItem
       group={group}
       place="draft"
       actions={
         <>
-          {q.sourceState !== 'current' || q.blockedCorrection ? openSource : null}
+          {complete && superseded && !readOnly && (
+            <Button data-requote="" aria-label={`今の値で引用し直す　${text}`} onClick={() => onRequote(group, found)}>
+              今の値で引用し直す
+            </Button>
+          )}
+          {!superseded && source}
           {!readOnly && (
             <Button data-remove="" aria-label={`外す　${text}`} aria-disabled={busy || undefined} onClick={busy ? undefined : () => onRemove(group)}>
               {busy ? '外しています…' : '外す'}
@@ -351,11 +360,7 @@ export function DraftQuotationItem({
         now === null ? undefined : (
           <>
             <span>{now}</span>
-            {complete && !readOnly && (
-              <Button aria-label={`今の値で引用し直す　${text}`} onClick={() => onRequote(group, found)}>
-                今の値で引用し直す
-              </Button>
-            )}
+            {source}
           </>
         )
       }

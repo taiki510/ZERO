@@ -176,11 +176,12 @@ internal sealed partial class RecordsPortableSection
             }
         }
 
-        // (Q7) 書き直しの記録は別の患者の記録から書き直したものなので、写す元と同じ出所を引用していれば細工。
-        var sourcesByRecord = ofDraft.SelectMany(g => g).ToLookup(row => row.Id<RecordId>("recordId"), SourceOf);
+        // (Q7) 書き直しの記録は別の患者の記録から書き直したものなので、写す元の引用をそのまま持っていれば細工。検査結果の値の ID は、報告の結び付けを別の患者へ
+        // 直しても変わらない（正しい患者の記録が、写す元と同じ値を正しく引用しうる）ので、結び付けまで同じときだけ拒む。別の患者の結び付けは Orders の (QL2) が拒む。
+        var copiesByRecord = ofDraft.SelectMany(g => g).ToLookup(row => row.Id<RecordId>("recordId"), SourceAndLinkOf);
         foreach (var row in ofDraft.SelectMany(g => g))
         {
-            if (records[row.Id<RecordId>("recordId")].NullableId<RecordId>("rewriteOfRecordId") is { } original && sourcesByRecord[original].Contains(SourceOf(row)))
+            if (records[row.Id<RecordId>("recordId")].NullableId<RecordId>("rewriteOfRecordId") is { } original && copiesByRecord[original].Contains(SourceAndLinkOf(row)))
             {
                 throw row.Violation("sourceId", "records.quotation_copied_by_rewrite");
             }
@@ -221,6 +222,9 @@ internal sealed partial class RecordsPortableSection
     }
 
     private static QuotationSource SourceOf(PortableRow row) => new(row.Text("sourceKind"), row.Uuid("sourceId"));
+
+    /// <summary>出所と、検査結果ならその値を引用したときの結び付け（予診は NULL）。</summary>
+    private static (QuotationSource Source, Guid? Link) SourceAndLinkOf(PortableRow row) => (SourceOf(row), row.NullableUuid("labLinkId"));
 
     /// <summary>引用の写しの全部の列を1つの文字に並べる（比べるためだけに使う。画面・ログ・例外に出さない）。改行を含む値は CHECK が拒むので、区切りと重ならない。</summary>
     private static string CopyOf(PortableRow row) => string.Join('\n', new[]

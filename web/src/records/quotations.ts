@@ -291,7 +291,9 @@ export function refusedText(refused: readonly RefusedQuote[], savedAt: string | 
       ? refusedReason(r.values[0].sourceKind, r.why.state)
       : r.why.kind === 'forbidden'
         ? `${r.values[0].sourceKind === 'lab_result' ? '検査結果' : '予診の値'}を引用する権限がありません`
-        : '今の値かを確かめられませんでした'
+        : r.why.kind === 'other' && r.why.type === 'quotation-source-unreadable'
+          ? '検査結果を読めませんでした'
+          : '今の値かを確かめられませんでした'
   const what = refused.map((r) => `${valueText(r.values)}（${reason(r)}）`).join('、')
   const next = refused.some((r) => r.why.kind === 'not-current')
     ? '参照の面を読み直したので、今の値を引用してください。'
