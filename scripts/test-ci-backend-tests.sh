@@ -42,6 +42,10 @@ for d in "$src"/tests/Zero.Api.Tests/*/; do
   case "$d" in bin | obj) continue ;; esac
   printf 'Zero.Api.Tests.%s.Z\tZero.Api.Tests.%s.Z.フォルダごとの1件\n' "$d" "$d" >>"$T/catalog-all"
 done
+# TenantExport は、クラスの名前（チケットの番号）で組に分けるので、番号の頭ごとに1件を足す
+for d in 1 2 3 4 5 6 7 8 9; do
+  printf 'Zero.Api.Tests.TenantExport.Issue%s00X\tZero.Api.Tests.TenantExport.Issue%s00X.番号の頭ごとの1件\n' "$d" "$d" >>"$T/catalog-all"
+done
 LC_ALL=C sort <(cut -f2 "$T/catalog-all") >"$T/catalog-all.sorted"
 
 # 1〜4の確かめで動かすスクリプトの写し。組の一覧だけを決まったものに替える（本物の一覧で名前空間を移しても、件数の期待値が変わらないように）。
@@ -258,16 +262,16 @@ broken() {
 Y=.github/workflows/ci.yml
 S=scripts/ci-backend-tests.sh
 reason="マトリクスが決まった形"
-broken "マトリクスから途中の組を消す" "$reason" $Y 's/part: \[1, 2, 3, 4\]/part: [1, 3, 4]/'
-broken "マトリクスに同じ組を2回書く" "$reason" $Y 's/part: \[1, 2, 3, 4\]/part: [1, 2, 2, 4]/'
-broken "マトリクスに exclude を足す" "$reason" $Y 's/(        part: \[1, 2, 3, 4\]\n)/$1        exclude: [{part: 2}]\n/'
-broken "マトリクスに include を足す" "$reason" $Y 's/(        part: \[1, 2, 3, 4\]\n)/$1        include: [{part: 1}]\n/'
+broken "マトリクスから途中の組を消す" "$reason" $Y 's/part: \[1, 2, 3, 4, 5\]/part: [1, 3, 4, 5]/'
+broken "マトリクスに同じ組を2回書く" "$reason" $Y 's/part: \[1, 2, 3, 4, 5\]/part: [1, 2, 2, 4, 5]/'
+broken "マトリクスに exclude を足す" "$reason" $Y 's/(        part: \[1, 2, 3, 4, 5\]\n)/$1        exclude: [{part: 2}]\n/'
+broken "マトリクスに include を足す" "$reason" $Y 's/(        part: \[1, 2, 3, 4, 5\]\n)/$1        include: [{part: 1}]\n/'
 broken "max-parallel を足す" "$reason" $Y 's/(      fail-fast: false\n)/$1      max-parallel: 1\n/'
 reason="全件が1回ずつにならない"
-broken "マトリクスから最後の組を消す（名前も合わせる）" "$reason" $Y 's/part: \[1, 2, 3, 4\]/part: [1, 2, 3]/; s|matrix.part \}\}/4）|matrix.part }}/3）|'
-broken "スクリプトの組だけを1つ減らす（2つの組が1つにまとまる）" "組4の手順が通らない（終了コード 2）" $S 's/"\n  "/ /'
-broken "マトリクスに組を足して、スクリプトに足さない" "組5の手順が通らない（終了コード 2）" $Y 's/part: \[1, 2, 3, 4\]/part: [1, 2, 3, 4, 5]/'
-broken "ジョブの名前の組の数を変えない" "ジョブの名前の組の数が、マトリクスと違う" $Y 's|matrix.part \}\}/4）|matrix.part }}/2）|'
+broken "マトリクスから最後の組を消す（名前も合わせる）" "$reason" $Y 's/part: \[1, 2, 3, 4, 5\]/part: [1, 2, 3, 4]/; s|matrix.part \}\}/5）|matrix.part }}/4）|'
+broken "スクリプトの組だけを1つ減らす（2つの組が1つにまとまる）" "組5の手順が通らない（終了コード 2）" $S 's/"\n  "/ /'
+broken "マトリクスに組を足して、スクリプトに足さない" "組6の手順が通らない（終了コード 2）" $Y 's/part: \[1, 2, 3, 4, 5\]/part: [1, 2, 3, 4, 5, 6]/'
+broken "ジョブの名前の組の数を変えない" "ジョブの名前の組の数が、マトリクスと違う" $Y 's|matrix.part \}\}/5）|matrix.part }}/4）|'
 reason="backend のジョブの鍵が決まった並びでない"
 broken "ジョブに continue-on-error を足す" "$reason" $Y 's/(    timeout-minutes: \d+\n    services:)/    continue-on-error: true\n$1/'
 broken "ジョブに引用符付きの鍵で continue-on-error を足す" "$reason" $Y 's/(    timeout-minutes: \d+\n    services:)/    "continue-on-error": true\n$1/'
@@ -285,7 +289,7 @@ broken "スクリプトに固定の番号を渡す" "$reason" $Y 's/(ci-backend-
 broken "スクリプトの失敗を握りつぶす（|| true）" "$reason" $Y 's/(tests\.sh "\$ZERO_TEST_PART")\n/$1 || true\n/'
 broken "スクリプトの失敗を、次の行に続けて握りつぶす" "$reason" $Y 's/(tests\.sh "\$ZERO_TEST_PART")\n/$1\n          || true\n/'
 broken "スクリプトが試験の失敗を握りつぶす" "組1の試験が落ちても、手順が失敗で返らない" $S 's/exit "\$run_rc"/exit 0/'
-reason="組4の実行が --filter-not-class で1回だけ呼ばれていない"
+reason="組5の実行が --filter-not-class で1回だけ呼ばれていない"
 broken "スクリプトが、いつも組1の絞り込みで流す" "$reason" $S 's/set_filter "\$part"/set_filter 1/'
 reason="組2の実行の絞り込みが、一覧を取ったときと違う"
 broken "流す側だけ、絞り込みを1つ足す" "$reason" $S 's/"\$\{filter\[@\]\}" --max/"\${filter[@]}" Zero.Api.Tests.Nothing --max/'
