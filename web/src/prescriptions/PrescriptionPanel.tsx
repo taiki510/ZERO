@@ -1010,6 +1010,7 @@ function LineEditor({
                 totalRequired: d.totalRequired,
                 totalUnits: d.totalUnits,
                 totalAmount: '',
+                totalNote: undefined,
                 totalUnit: d.totalUnits[0]?.code ?? '',
               }))
             }

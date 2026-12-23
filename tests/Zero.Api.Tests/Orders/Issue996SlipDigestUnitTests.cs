@@ -82,7 +82,7 @@ public sealed class Issue996SlipDigestUnitTests
         Assert.Equal($"再発行（第{issueNumber}回）。同じ処方の、この紙より前に発行した処方箋（第{previous}回まで。直前の発行の番号 {label}）は使用しないでください。", remark);
         // どの回でも備考の基準の2段に収まり、処方の欄の段を減らさない（6.7・17.7）
         Assert.InRange(PrescriptionSlipComposer.HalfWidths(remark), 1, PrescriptionSlipComposer.SlipRemarksCharsPerRow * 4);
-        Assert.Equal(0, PrescriptionSlipComposer.ExcessRows("架空　太郎", draft.Facility, remark, []));
+        Assert.Equal(0, PrescriptionSlipComposer.ExcessRows(draft.Patient, draft.Insurance, draft.Facility, draft.Prescriber, remark, []));
         Assert.DoesNotContain("2026", remark, StringComparison.Ordinal);
     }
 }

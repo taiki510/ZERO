@@ -468,6 +468,7 @@ T4（#664）は、下の名前をそのまま CSS の変数（`:root` の custom
 | `--slip-font-name` | `12pt` | `12pt` | `12pt` |
 | `--slip-font-reissue` | `14pt` | `14pt` | `14pt` |
 | `--slip-row` | `4.5mm` | `4.5mm` | `4.5mm` |
+| `--slip-row-label` | `3mm` | `3mm` | `3mm` |
 | `--slip-line-height-tight` | `1.2` | `1.2` | `1.2` |
 | `--slip-title-spacing` | `0.5em` | `0.5em` | `0.5em` |
 | `--slip-pad` | `6mm` | `6mm` | `6mm` |

@@ -312,6 +312,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     examFlush.current = flush
   }, [])
   const [reasonPrompt, setReasonPrompt] = useState<{ identity: string; choose: (r: AccessReason) => void; cancel: () => void } | null>(null)
+  /** 処方箋の読みで、今出している開く理由の窓の答え（askSlipReason）。 */
+  const slipReasonAsk = useRef<{ token: number; answer: Promise<AccessReason | null> } | null>(null)
   const [leavePrompt, setLeavePrompt] = useState<{ message: string; proceed: () => void; action: LeaveAction } | null>(null)
   const stayRef = useRef<HTMLButtonElement>(null)
   /** ログアウトの要求を送っている間（二度押しで二重に送らない。UI-5-6）。ref で同じ描画の中の二度目の押下も止める。 */
@@ -968,11 +970,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const askSlipReason = (): Promise<AccessReason | null> => {
     if (opened === null) return Promise.resolve(null)
     const { token, detail } = opened
+    // 2つの読み（紙の一覧と控えなど）が同時に理由を求めても窓は1つ。どちらも同じ答えで進む（先に待っていた方が終わらなくなるのを防ぐ）
+    if (slipReasonAsk.current?.token === token) return slipReasonAsk.current.answer
     const identity = `患者ID ${formatPatientNumber(detail.patientNumber)}  ${detail.name}  ${detail.nameKana}  ${formatBirth(detail.birthDate, detail.age)}`
-    return new Promise((resolve) =>
+    const answer = new Promise<AccessReason | null>((resolve) =>
       setReasonPrompt({
         identity,
         choose: (reason) => {
+          slipReasonAsk.current = null
           setReasonPrompt(null)
           if (openedToken.current !== token) {
             resolve(null)
@@ -982,11 +987,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           resolve(reason)
         },
         cancel: () => {
+          slipReasonAsk.current = null
           setReasonPrompt(null)
           resolve(null)
         },
       }),
     )
+    slipReasonAsk.current = { token, answer }
+    return answer
   }
 
   /** 発行の応答が、PS を離れた後に届いた。紙の中身は出さず、紙の一覧で確かめてもらう（17.3 の2。HZ-006・007）。 */
@@ -1482,6 +1490,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   key={`${opened.ref.patientId}:${opened.token}`}
                   patient={opened.detail}
                   accessReason={opened.ref.accessReason as AccessReason | null}
+                  askReason={askSlipReason}
                   today={todayIso()}
                   onOpen={(target: OpenSlips) => openSlipsHere({ encounterId: target.encounterId, prescriptionId: target.prescriptionId }, 'patientSlips')}
                 />

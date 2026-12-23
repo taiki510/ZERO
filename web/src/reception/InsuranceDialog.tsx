@@ -9,7 +9,7 @@
 //   上端に出すと押した位置から見えず、記録できなかったのに閉じてしまう（UI-6-2・6-9、UI-4-7。#657 の画面の確認の必須 M6）。
 // 許可の判断はサーバーが行う（ADR-0005）。
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { NetworkError } from '../patients/api'
+import { ForbiddenError, NetworkError, type AccessReason } from '../patients/api'
 import { rowMarks, useFailureText } from '../patients/env'
 import { formatBirth, formatDate, sexLabels } from '../patients/format'
 import { Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
@@ -41,7 +41,9 @@ type Props = {
   /** 前の日の受付なら、その診療日（処方箋の画面から開いたとき。prescription-slips.md 17.6）。今日の受付なら null。 */
   pastServiceDate?: string | null
   /** 患者を開いたときの理由（候補の保険の読みに付ける）。受付一覧から開くときは要らない（今日の受付がある）。 */
-  accessReason?: string | null
+  accessReason?: AccessReason | null
+  /** 開く理由を選ばせる窓（処方箋の画面から開いたとき。枠が持つ）。開いた後に今日の受付が取消された・日付が変わったときの 403 で使う（17.6・17.13）。 */
+  askReason?: () => Promise<AccessReason | null>
   /** 閉じる。changed は、選択か資格確認を書いた（一覧を読み直す）。 */
   onClose: (changed: boolean) => void
 }
@@ -107,7 +109,7 @@ function startingChoice(
   return { medical, publics, dropped: members.length - (medical === null ? 0 : 1) - publics.length }
 }
 
-export function InsuranceDialog({ row, pastServiceDate = null, accessReason = null, onClose }: Props) {
+export function InsuranceDialog({ row, pastServiceDate = null, accessReason = null, askReason, onClose }: Props) {
   const failureText = useFailureText()
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -130,6 +132,13 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
   const [loadCount, setLoadCount] = useState(0)
   const load = useCallback(() => setLoadCount((n) => n + 1), [])
 
+  /** 候補の保険の読みに付ける理由。選び直したら、続く読み直しにも使う（二度聞かない）。 */
+  const reasonRef = useRef(accessReason)
+  const askRef = useRef(askReason)
+  useEffect(() => {
+    askRef.current = askReason
+  })
+
   useEffect(() => {
     let live = true
     const read = async (): Promise<{ loaded: Loaded } | { error: string }> => {
@@ -138,7 +147,17 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
       // 受付の患者が一覧の行の患者と違う応答は使わない（HZ-006・007）。
       if (e.value.patientId !== row.patientId) return { error: '一覧の内容が古くなっています。一覧を読み直してください。' }
       if (e.value.checks === null) return { loaded: { encounter: e.value, candidates: [], list: emptyList } }
-      const c = await fetchCandidates(e.value.patientId, accessReason)
+      const candidatesOf = (reason: AccessReason | null) => fetchCandidates(e.value.patientId, reason)
+      let c: Awaited<ReturnType<typeof candidatesOf>>
+      try {
+        c = await candidatesOf(reasonRef.current)
+      } catch (error) {
+        if (!(error instanceof ForbiddenError && error.reasonRequired) || askRef.current === undefined || !live) throw error
+        const chosen = await askRef.current()
+        if (chosen === null) return { error: 'この患者を開く理由を選んでいないため、保険を出していません。［読み直す］を押すと、理由を選べます。' }
+        reasonRef.current = chosen
+        c = await candidatesOf(chosen)
+      }
       if (!c.ok) return { error: '患者の保険を読めませんでした。' }
       if (c.value.patientId !== e.value.patientId) return { error: '一覧の内容が古くなっています。一覧を読み直してください。' }
       return { loaded: { encounter: e.value, candidates: c.value.insurances, list: c.value } }
@@ -166,7 +185,7 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
     return () => {
       live = false
     }
-  }, [row.encounterId, row.patientId, accessReason, failureText, loadCount])
+  }, [row.encounterId, row.patientId, failureText, loadCount])
 
   const kindText = (k: InsuranceKind) => (k === 'medical' ? '主保険' : '公費')
 

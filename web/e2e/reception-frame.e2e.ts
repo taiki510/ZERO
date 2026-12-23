@@ -99,6 +99,29 @@ function guideLabDay(): Json[] {
   return rows
 }
 
+/**
+ * 診察の後の10行のすべてに、処方箋の印（古い紙の始末が要る・刷り待ちを交互に）と資格確認：確認済みの印がある日（印は2段。#996。PR #1082 の臨床安全 R4）。
+ * 次回の目安・本日の検査ありも重なって3段になる日は、下限の対象にしない（guideLabDay と同じ決め方）。
+ */
+function slipDay(): Json[] {
+  const rows = busyDay()
+  rows.slice(0, 10).forEach((r, i) =>
+    Object.assign(r, {
+      status: 'examination_finished', billing: notSubmitted, recordsAllVoided: false, labDueCount: 0, nextVisitLabCount: 0, nextAppointment: null, eligibility: 'verified', insuranceSelected: true,
+      prescriptionSlipSettlementRequired: i % 2 === 0, prescriptionSlipReissueRequired: true,
+    }),
+  )
+  return rows
+}
+
+/** 見出しの「処方箋の対応：N件」の件数（17.9）。ready が終わるまで答えない（件数が届く前の見え方を確かめるとき）。 */
+async function serveSlipCount(page: Page, count: number, ready: Promise<void> = Promise.resolve()): Promise<void> {
+  await page.route('**/api/prescription-slips/attention/count', async (route: Route) => {
+    await ready
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ count }) })
+  })
+}
+
 async function serveList(page: Page, items: Json[]): Promise<void> {
   await page.route('**/api/encounters', async (route: Route) => {
     if (route.request().method() !== 'GET') return route.fallback()
@@ -173,11 +196,16 @@ for (const size of [
   { width: 1366, height: 660, rows: 6, day: 'すべての行に2段目の印があり、診察の後の行に次回の目安の印もある日（#539。3段になる行はない）', items: guideDay },
   { width: 1366, height: 768, rows: 8, day: '診察の後の10行に、次回の目安・本日の検査あり・資格確認：確認済みの印が重なる日（#539。3段になる行はない）', items: guideLabDay },
   { width: 1366, height: 660, rows: 6, day: '診察の後の10行に、次回の目安・本日の検査あり・資格確認：確認済みの印が重なる日（#539。3段になる行はない）', items: guideLabDay },
+  { width: 1366, height: 768, rows: 8, day: '診察の後の10行に、処方箋の印と資格確認：確認済みの印がある日（#996。3段になる行はない）', items: slipDay },
+  { width: 1366, height: 660, rows: 6, day: '診察の後の10行に、処方箋の印と資格確認：確認済みの印がある日（#996。3段になる行はない）', items: slipDay },
 ]) {
   test(`#819・V-05：${size.width}×${size.height} で、${size.day}に、一覧の行が${size.rows}行以上、見出しの行・列の見出し・選んだ行の帯と一緒にスクロールせずに見える`, async ({ page }) => {
     await page.setViewportSize({ width: size.width, height: size.height })
     await serveList(page, size.items())
+    await serveSlipCount(page, 2)
     await openReception(page)
+    // 見出しの「処方箋の対応」の件数が届いた後の配置で測る（届く前だけを測ると、届いて見出しが伸びる作りを見落とす。#996）
+    await expect(page.getByRole('main').getByRole('button', { name: '処方箋の対応：2件（前の日を含む）' })).toBeVisible()
     await expectPageDoesNotScroll(page)
 
     const viewport = { x: 0, y: 0, width: size.width, height: size.height }
@@ -203,6 +231,25 @@ for (const size of [
     expect(fully, `${size.width}×${size.height} で見えている一覧の行の数`).toBeGreaterThanOrEqual(size.rows)
   })
 }
+
+test('#996・V-05：1366×660 で、見出しの「処方箋の対応」の件数が届く前と後で、一覧の区画の上端と高さ・［受付を作る］の位置が動かない（行を押そうとした所に別の行が来ない）', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 660 })
+  await serveList(page, busyDay())
+  let release: () => void = () => undefined
+  await serveSlipCount(page, 128, new Promise<void>((resolve) => (release = resolve)))
+  await openReception(page)
+  const main = page.getByRole('main')
+  await expect(main.getByRole('button', { name: '処方箋の対応：読み込んでいます…' })).toBeVisible()
+  const place = async () => {
+    const area = await listViewport(page)
+    const create = await boxOf(main.getByRole('button', { name: '受付を作る（患者を探す）' }))
+    return { top: area.y, height: area.height, createX: create.x, createY: create.y }
+  }
+  const before = await place()
+  release()
+  await expect(main.getByRole('button', { name: '処方箋の対応：128件（前の日を含む）' })).toBeVisible()
+  expect(await place()).toEqual(before)
+})
 
 for (const size of [
   { width: 1366, height: 768 },

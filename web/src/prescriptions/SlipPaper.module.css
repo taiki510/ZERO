@@ -1,6 +1,8 @@
 /*
  * 処方箋の印字の型（A5 縦。docs/specs/prescription-slips.md 17.7。見本 design/mocks/ps-slip.html・ps.css の .sheet）。
- * 画面でも紙でも mm で描き、縮めない。紙の文字・線・余白の値は tokens.css の --slip-…（画面の値ではない。UI-8-1 は当てない）。
+ * 画面でも紙でも mm で描き、縮めない。高さが伸び縮みするのは処方の欄（.area）だけで、ほかの部分は決めた高さから縮まない。
+ * 値で伸びる段は、サーバーが処方の欄の段から引く（PrescriptionSlipComposer.ExcessRows）。高さを変えたら、通し試験の PS-44 で測り直す。
+ * 紙の文字・線・余白の値は tokens.css の --slip-…（画面の値ではない。UI-8-1 は当てない）。
  */
 .sheet {
   display: flex;
@@ -17,6 +19,13 @@
   font-family: var(--zero-font-sans);
   font-size: var(--slip-font);
   line-height: var(--slip-row);
+}
+
+/* 題の行：左に「再発行（第N回）」、中央に「処方箋」。初回も同じ高さ */
+.titleRow {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
 }
 
 .reissue {
@@ -41,6 +50,7 @@
 }
 
 .sheet table {
+  flex: none;
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
@@ -61,6 +71,7 @@
 
 .sheet th {
   font-size: var(--slip-font-label);
+  line-height: var(--slip-row-label);
   font-weight: var(--zero-font-weight-regular);
 }
 
@@ -86,38 +97,63 @@
 
 .sheet td.tiny {
   font-size: var(--slip-font-label);
+  line-height: var(--slip-row-label);
 }
 
 .sheet td.h5 {
   height: 5mm;
 }
 
+.sheet td.h9 {
+  height: 9mm;
+}
+
+/* いつも2段分を取る欄（値が1段でも、空でも同じ。2段を超えた分はサーバーが数える） */
+.sheet td.h2rows {
+  box-sizing: content-box;
+  height: calc(2 * var(--slip-row));
+}
+
 .patientName {
+  display: block;
   font-size: var(--slip-font-name);
   font-weight: var(--zero-font-weight-bold);
+  line-height: var(--slip-row);
 }
 
 /* 署名のとき（氏名を刷らない）も、押印の枠と同じ高さの空きを残す */
 .sheet td.prescriber {
+  box-sizing: content-box;
   height: 10mm;
+}
+
+/* 長い氏名は押印の枠の左で折り返す（枠の下に回り込ませない） */
+.prescriberRow {
+  display: flex;
+  gap: var(--slip-cell-x);
+}
+
+.prescriberName {
+  flex: 1;
+  min-width: 0;
 }
 
 .seal {
-  display: inline-block;
+  box-sizing: border-box;
+  flex: none;
   width: 10mm;
   height: 10mm;
-  margin-left: var(--slip-cell-x);
   border: var(--slip-line) solid var(--zero-color-text);
   text-align: center;
-  vertical-align: middle;
 }
 
+/* 処方の欄：残りの高さをすべて使う。入る段は、サーバーが数えて割っている */
 .area {
   display: flex;
-  flex: none;
+  flex: 1 1 0;
   flex-direction: column;
   box-sizing: border-box;
-  height: 80mm;
+  min-height: 0;
   overflow: hidden;
   border: var(--slip-line-strong) solid var(--zero-color-text);
   padding: 0 var(--slip-cell-x);
@@ -127,6 +163,7 @@
 .flagsEnd {
   flex: none;
   font-size: var(--slip-font-label);
+  line-height: var(--slip-row-label);
 }
 
 .flags {
@@ -192,9 +229,10 @@
 
 .margin {
   display: flex;
+  flex: none;
   gap: var(--slip-gap-margin);
-  margin-top: auto;
   font-size: var(--slip-font-label);
+  line-height: var(--slip-row-label);
 }
 
 .spacer {

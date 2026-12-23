@@ -213,7 +213,7 @@ describe('REQ-511 #996 紙と一覧に出す値', () => {
     const prescriptions = [{ prescriptionId: 'rx-1', versionNumber: 1, state: 'current', dispensing: 'outside', slipCount: 1, lastSlip, settlementRequired: false, newVersionPending: false }]
     const encounters = [{ encounterId: 'e-1', serviceDate: '2026-12-15', acceptedAt: '2026-12-15T00:02:00Z', departmentName: '内科', attendingPhysician: doctor, prescriptions }]
     vi.stubGlobal('fetch', vi.fn(async () => json({ patientId: 'p-1', encounters, truncated: false })))
-    render(<PatientSlipsScreen patient={patient} accessReason={null} today="2026-12-15" onOpen={() => undefined} />)
+    render(<PatientSlipsScreen patient={patient} accessReason={null} askReason={() => Promise.resolve(null)} today="2026-12-15" onOpen={() => undefined} />)
     expect((await screen.findAllByText(text)).length).toBeGreaterThan(0)
     expect(document.body.textContent).not.toContain('不明')
   })
@@ -248,5 +248,83 @@ describe('REQ-511 #996 HZ-007：画面を離れた後に届いた発行の応答
     await waitFor(() => expect(late).toHaveBeenCalledWith(expected))
     expect(document.getElementById('slip-print')?.textContent).toBe('')
     expect(window.print).not.toHaveBeenCalled()
+  })
+})
+
+describe('REQ-511 #996 17.6・17.13：開いた後に今日の受付が取消された・日付が変わった（403 access-reason-required。HZ-561）', () => {
+  const lastSlip = { issueNumber: 1, slipLabel: '3F9A21C0-1', issuedAt: '2026-12-15T01:20:00Z', slipDate: '2026-12-15', status: 'current', handover: 'recorded' }
+  const encounters = [
+    {
+      encounterId: 'e-1', serviceDate: '2026-12-15', acceptedAt: '2026-12-15T00:02:00Z', departmentName: '内科', attendingPhysician: doctor,
+      prescriptions: [{ prescriptionId: 'rx-1', versionNumber: 1, state: 'current', dispensing: 'outside', slipCount: 1, lastSlip, settlementRequired: false, newVersionPending: false }],
+    },
+  ]
+  /** 理由を付けない読みを 403 で断る API。呼ばれた URL を返す。 */
+  function reasonServer() {
+    const urls: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = new URL(String(input), 'http://localhost')
+        urls.push(url.pathname + url.search)
+        return url.searchParams.has('accessReason') ? json({ patientId: 'p-1', encounters, truncated: false }) : problem(403, 'access-reason-required')
+      }),
+    )
+    return urls
+  }
+
+  it('この患者の処方箋：理由の窓を出し、選んだ理由で1回だけ読み直して行を出す。枠が理由を持ち替えても、もう一度は読まない', async () => {
+    const urls = reasonServer()
+    const ask = vi.fn(() => Promise.resolve('result_followup' as const))
+    const screenOf = (accessReason: 'result_followup' | null) => <PatientSlipsScreen patient={patient} accessReason={accessReason} askReason={ask} today="2026-12-16" onOpen={() => undefined} />
+    const { rerender } = render(screenOf(null))
+    expect((await screen.findAllByText(/3F9A21C0-1/)).length).toBeGreaterThan(0)
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).not.toContain('この画面を使う権限がありません')
+    rerender(screenOf('result_followup'))
+    await act(async () => undefined)
+    expect(urls).toEqual(['/api/patients/p-1/prescription-slips', '/api/patients/p-1/prescription-slips?accessReason=result_followup'])
+    // 続く読み直しも、選んだ理由のまま（二度聞かない）
+    fireEvent.click(screen.getByRole('button', { name: '読み直す' }))
+    await waitFor(() => expect(urls).toHaveLength(3))
+    expect(urls[2]).toContain('accessReason=result_followup')
+    expect(ask).toHaveBeenCalledTimes(1)
+  })
+
+  it('この患者の処方箋：理由を選ばずに閉じたら、行を出さず、権限がないとは言わず、［読み直す］でもう一度選べる', async () => {
+    reasonServer()
+    const ask = vi.fn(() => Promise.resolve(null))
+    render(<PatientSlipsScreen patient={patient} accessReason={null} askReason={ask} today="2026-12-16" onOpen={() => undefined} />)
+    expect(await screen.findByText('この患者を開く理由を選んでいないため、処方箋を出していません。［読み直す］を押すと、理由を選べます。')).toBeTruthy()
+    expect(document.body.textContent).not.toContain('3F9A21C0-1')
+    expect(document.body.textContent).not.toContain('権限がありません')
+    fireEvent.click(screen.getByRole('button', { name: '読み直す' }))
+    await waitFor(() => expect(ask).toHaveBeenCalledTimes(2))
+  })
+})
+
+describe('REQ-511 #996 紙を渡してよいかの知らせを落とさない', () => {
+  it('HZ-560：交付が訂正中で断られ、読み直しにも失敗して紙の行が消えても、「渡さずに医師に確かめて」を出してフォーカスを移す', async () => {
+    let sent = false
+    show({
+      slips: () => (sent ? new Response('', { status: 500 }) : json(body([rx({ slipStatus: 'printed', slips: [slip()] })]))),
+      post: () => {
+        sent = true
+        return problem(409, 'correction-in-progress', { author: 'd-2' })
+      },
+    })
+    fireEvent.click(await screen.findByRole('button', { name: '渡したと記録する' }))
+    const text = await screen.findByText(/記録していません。.*処方を訂正中です。この紙を渡さずに医師に確かめてください。/)
+    expect(screen.queryByRole('button', { name: '渡したと記録する' })).toBeNull()
+    await waitFor(() => expect(document.activeElement?.contains(text)).toBe(true))
+  })
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ])('HZ-564：刷った後に紙の保険が直された印が %s なら、見比べるよう知らせる文は %d 件', async (insuranceChangedSincePrint, count) => {
+    show({ slips: () => json(body([rx({ slipStatus: 'printed', slips: [slip({ insuranceChangedSincePrint })] })])) })
+    await screen.findByRole('button', { name: '渡したと記録する' })
+    expect(screen.queryAllByText('第1回の紙を刷った後に、紙の保険が直されたか取り消されています。紙の保険を、今の保険と見比べてください。')).toHaveLength(count)
   })
 })

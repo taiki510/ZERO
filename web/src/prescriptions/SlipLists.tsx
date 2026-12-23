@@ -8,7 +8,7 @@ import { ForbiddenError, type AccessReason, type ApiResult, type PatientDetail, 
 import { PatientsEnvContext } from '../patients/env'
 import { Button, formatDate, formatDateTime, formatPatientNumber, formatTime, Mark, Notice, PatientNumber, Table, ZeroLook, type Column } from '../ui'
 import { getAttention, getPatientSlips, type AttentionRow, type PatientSlipRow } from './slipsApi'
-import { useAlive } from './slipFlow'
+import { ReasonDeclinedError, useAlive, useWithReason } from './slipFlow'
 import { dateWithWeekday, prescriptionTarget, shortDateTime, slipStatusText } from './slipText'
 import styles from './Slips.module.css'
 
@@ -30,18 +30,21 @@ function Tasks({ row }: { row: { settlementRequired: boolean; newVersionPending:
 const tasksText = (row: { settlementRequired: boolean; newVersionPending: boolean }) =>
   [...(row.settlementRequired ? ['古い紙の始末'] : []), ...(row.newVersionPending ? ['刷り待ち（医師に確かめる）'] : [])].join('、') || '対応なし'
 
+/** reason は、開く理由を選ばずに閉じた（この患者の処方箋だけ）。 */
+type ListFailure = 'failed' | 'denied' | 'reason'
+
 /** 読む・読み直す。後から頼んだ読みだけを当て、読めなければ前の行を残さない（患者の行を古いまま出さない）。 */
 function useList<T>(read: () => Promise<ApiResult<T> | 'mismatch'>) {
   const env = useContext(PatientsEnvContext)
   const [data, setData] = useState<{ value: T; at: Date } | null>(null)
   const [busy, setBusy] = useState(true)
-  const [failure, setFailure] = useState<'failed' | 'denied' | null>(null)
+  const [failure, setFailure] = useState<ListFailure | null>(null)
   const generation = useRef(0)
   const alive = useAlive()
   const load = useCallback(async () => {
     const mine = ++generation.current
     const current = () => alive.current && mine === generation.current
-    const fail = (why: 'failed' | 'denied') => {
+    const fail = (why: ListFailure) => {
       setData(null)
       setFailure(why)
       setBusy(false)
@@ -56,6 +59,7 @@ function useList<T>(read: () => Promise<ApiResult<T> | 'mismatch'>) {
       setBusy(false)
     } catch (e) {
       if (!current()) return
+      if (e instanceof ReasonDeclinedError) return fail('reason')
       if (e instanceof UnauthorizedError) env.onUnauthorized()
       if (e instanceof ForbiddenError) env.onForbidden()
       fail(e instanceof ForbiddenError ? 'denied' : 'failed')
@@ -89,7 +93,7 @@ type FrameProps<T> = {
   rowLabel: (row: T) => string
   at: Date | null
   busy: boolean
-  failure: 'failed' | 'denied' | null
+  failure: ListFailure | null
   onReread: () => void
   onOpen: (row: T) => void
   /** 帯に出す、選んだ行の識別。 */
@@ -120,7 +124,11 @@ function ListFrame<T>(p: FrameProps<T>) {
         </div>
         {p.failure !== null && (
           <div className={styles.listNotice}>
-            <Notice kind="error">{p.failure === 'denied' ? DENIED : p.failedText}</Notice>
+            {p.failure === 'reason' ? (
+              <Notice kind="warning">この患者を開く理由を選んでいないため、処方箋を出していません。［{p.rereadLabel}］を押すと、理由を選べます。</Notice>
+            ) : (
+              <Notice kind="error">{p.failure === 'denied' ? DENIED : p.failedText}</Notice>
+            )}
           </div>
         )}
         <div className={styles.list}>
@@ -246,13 +254,28 @@ const rxText = (r: PatientSlipRow) => prescriptionTarget(r).replace(/^処方 /, 
 const lastSlipText = (r: PatientSlipRow) =>
   r.lastSlip === null ? 'まだ発行していません' : `第${r.lastSlip.issueNumber}回　発行 ${shortDateTime(r.lastSlip.issuedAt)}　${r.lastSlip.slipLabel}`
 
-export function PatientSlipsScreen({ patient, accessReason, today, onOpen }: { patient: PatientDetail; accessReason: AccessReason | null; today: string; onOpen: (target: OpenSlips) => void }) {
+export function PatientSlipsScreen({
+  patient,
+  accessReason,
+  askReason,
+  today,
+  onOpen,
+}: {
+  patient: PatientDetail
+  accessReason: AccessReason | null
+  /** 開く理由を選ばせる窓（枠が持つ）。開いた後に今日の受付が取消された・日付が変わったとき（17.6・17.13）。 */
+  askReason: () => Promise<AccessReason | null>
+  today: string
+  onOpen: (target: OpenSlips) => void
+}) {
   const { patientId } = patient
+  const alive = useAlive()
+  const { withReason } = useWithReason(accessReason, askReason, alive)
   const read = useCallback(async () => {
-    const r = await getPatientSlips(patientId, accessReason)
+    const r = await withReason((reason) => getPatientSlips(patientId, reason))
     // 開いている患者のものでない応答は出さない（HZ-006）
     return r.ok && r.value.patientId !== patientId ? ('mismatch' as const) : r
-  }, [patientId, accessReason])
+  }, [patientId, withReason])
   const { data, busy, failure, load } = useList(read)
   const acceptedText = (r: PatientSlipRow) => `${dateWithWeekday(r.serviceDate)} ${formatTime(r.acceptedAt)}`
   const columns: Column<PatientSlipRow>[] = [

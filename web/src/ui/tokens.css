@@ -102,6 +102,7 @@
   --slip-font-name: 12pt;
   --slip-font-reissue: 14pt;
   --slip-row: 4.5mm;
+  --slip-row-label: 3mm;
   --slip-line-height-tight: 1.2;
   --slip-title-spacing: 0.5em;
   --slip-pad: 6mm;

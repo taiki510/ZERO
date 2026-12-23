@@ -11,7 +11,7 @@ import { fetchEncounter, type EncounterDetail } from '../reception/api'
 import { InsuranceDialog } from '../reception/InsuranceDialog'
 import { Button, formatTime, Mark, Notice, Panel, PatientNumber, StateLabel, ZeroLook } from '../ui'
 import { getEncounterSlips, getSlipCopy, recordHandover, type EncounterSlips, type IssuedSlip, type SlipDocument, type SlipPrescription } from './slipsApi'
-import { CONTEXT_MISMATCH, DENIED, ReasonDeclinedError, useAlive, type SlipMessage, type SlipVisit, type WithReason } from './slipFlow'
+import { CONTEXT_MISMATCH, DENIED, ReasonDeclinedError, useAlive, useWithReason, type SlipMessage, type SlipVisit } from './slipFlow'
 import { VisitText } from './slipShared'
 import { SlipIssueDialog } from './SlipIssueDialog'
 import { SettleDialog, WaiverDialog } from './SlipRecordDialogs'
@@ -106,29 +106,7 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
   const generation = useRef(0)
   const copyRound = useRef(0)
 
-  const reasonRef = useRef(accessReason)
-  useEffect(() => {
-    reasonRef.current = accessReason
-  }, [accessReason])
-  const askRef = useRef(askReason)
-  useEffect(() => {
-    askRef.current = askReason
-  })
-
-  const withReason: WithReason = useCallback(
-    async (call) => {
-      try {
-        return await call(reasonRef.current)
-      } catch (e) {
-        if (!(e instanceof ForbiddenError && e.reasonRequired) || !alive.current) throw e
-        const chosen = await askRef.current()
-        if (chosen === null || !alive.current) throw new ReasonDeclinedError()
-        reasonRef.current = chosen
-        return call(chosen)
-      }
-    },
-    [alive],
-  )
+  const { withReason, reasonRef } = useWithReason(accessReason, askReason, alive)
 
   /** 8.1（と、まだ読んでいなければ受付1件）を読む。画面に当てた値を返す。読めなければ中身を消して失敗を出し、null を返す。 */
   const load = useCallback(async (): Promise<EncounterSlips | null> => {
@@ -249,10 +227,13 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
     setRowMessage(null)
     const requestId = handoverRequests.current.get(slipId) ?? crypto.randomUUID()
     handoverRequests.current.set(slipId, requestId)
+    let listed = true
     const settle = (next: SlipMessage): 'close' => {
       handoverRequests.current.delete(slipId)
-      focusRow.current = slipId
-      setRowMessage({ ...next, slipId })
+      if (listed) {
+        focusRow.current = slipId
+        setRowMessage({ ...next, slipId })
+      } else say(next)
       return 'close'
     }
     try {
@@ -261,6 +242,8 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
       if (!r.ok && r.problem.status >= 500) throw new Error('結果が分からない')
       const next = await load()
       if (!alive.current) return 'close'
+      // 読み直しに失敗すると紙の行が消える。「渡さずに」などの文が消えないよう、左の面の先頭に出す
+      listed = next !== null
       onChanged()
       if (r.ok) return settle({ kind: 'done', text: '渡したと記録しました。' })
       const { type, body } = r.problem
@@ -498,6 +481,7 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
           row={{ ...patient, hasActiveIdentityLink: patient.identityLinks.length > 0, encounterId, acceptedAt: visit.detail?.acceptedAt ?? null, department: visit.detail?.department ?? null }}
           pastServiceDate={visit.isToday ? null : visit.serviceDate}
           accessReason={window_.reason}
+          askReason={askReason}
           onClose={closeInsurance}
         />
       )}

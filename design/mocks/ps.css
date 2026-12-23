@@ -1,7 +1,7 @@
 /*
  * 処方箋の印刷と交付（#541、docs/specs/prescription-slips.md 17節）の見本で足す見た目。
  * 画面の値は visual/tokens.css の変数から読む（visual/components.css が読み込む）。
- * 紙（A5）の値は画面の決まりの外（17.7）なので、ここで --slip- の名前を1か所で決めて読む。
+ * 紙（A5）の値は画面の決まりの外（17.7）なので、ここで --slip- の名前を1か所で決めて読む。高さの配分は 17.7 の表のとおり（#996 で直した）。
  * 外部から何も読み込まない。
  */
 @import url("visual/components.css");
@@ -9,7 +9,7 @@
 :root {
   --slip-w: 148mm; --slip-h: 210mm; --slip-pad: 6mm;
   --slip-font: 9pt; --slip-font-label: 7pt; --slip-font-name: 12pt; --slip-font-reissue: 14pt;
-  --slip-row: 4.5mm; --slip-rx-h: 80mm; --slip-line: 0.2mm; --slip-line-strong: 0.4mm; --slip-seal: 10mm;
+  --slip-row: 4.5mm; --slip-row-label: 3mm; --slip-line: 0.2mm; --slip-line-strong: 0.4mm; --slip-seal: 10mm;
 }
 
 /* ---------- 画面 PS（作業の型。17.2）：左右の面を 1:1 ---------- */
@@ -42,6 +42,9 @@
 /* 操作の帯（下に留める）：対象の文・主な操作・右へ離した医師の操作 */
 .screen-foot .target { font-weight: var(--zero-font-weight-bold); }
 
+/* 受付一覧の見出しの段の分かれ目（rl.css と同じ） */
+.screen-head .br { flex-basis: 100%; height: 0; }
+
 /* 確かめの窓の中身の表（行ごとの印字） */
 .dialog table.rx { border-collapse: collapse; width: 100%; }
 .dialog table.rx th, .dialog table.rx td { text-align: left; vertical-align: top; padding: var(--zero-space-1) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); }
@@ -54,20 +57,29 @@
 
 /* ---------- 紙（A5 縦。17.7）。画面では縮めずに mm で描く ---------- */
 .sheet { width: var(--slip-w); height: var(--slip-h); box-sizing: border-box; padding: var(--slip-pad); background: var(--zero-color-surface); color: var(--zero-color-text); font-size: var(--slip-font); line-height: var(--slip-row); display: flex; flex-direction: column; gap: 1mm; border: var(--slip-line) solid var(--zero-color-border-strong); overflow: hidden; }
+/* 題の行：左に「再発行（第N回）」、中央に「処方箋」。初回も同じ高さ */
+.sheet .title-row { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+.sheet .title-row .title { grid-column: 2; }
+.sheet .title-row .reissue { grid-column: 1; }
 .sheet .reissue { font-size: var(--slip-font-reissue); font-weight: var(--zero-font-weight-bold); line-height: 1.2; }
 .sheet .title { text-align: center; font-size: var(--slip-font-name); font-weight: var(--zero-font-weight-bold); letter-spacing: 0.5em; line-height: 1.2; }
 .sheet .title small { display: block; font-size: var(--slip-font-label); letter-spacing: 0; font-weight: var(--zero-font-weight-regular); }
-.sheet table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+.sheet table { flex: none; border-collapse: collapse; width: 100%; table-layout: fixed; }
 .sheet td, .sheet th { border: var(--slip-line) solid var(--zero-color-text); padding: 0.4mm 1mm; vertical-align: top; overflow-wrap: anywhere; }
-.sheet th { font-size: var(--slip-font-label); font-weight: var(--zero-font-weight-regular); text-align: left; }
+.sheet th { font-size: var(--slip-font-label); font-weight: var(--zero-font-weight-regular); line-height: var(--slip-row-label); text-align: left; }
 .sheet .mono { font-family: var(--zero-font-mono); }
 .sheet col.c9 { width: 9mm; } .sheet col.c12 { width: 12mm; } .sheet col.c22 { width: 22mm; } .sheet col.c26 { width: 26mm; }
-.sheet td.tiny { font-size: var(--slip-font-label); } .sheet td.h5 { height: 5mm; }
-.sheet .pname { font-size: var(--slip-font-name); font-weight: var(--zero-font-weight-bold); }
-.sheet .seal { display: inline-block; width: var(--slip-seal); height: var(--slip-seal); border: var(--slip-line) solid var(--zero-color-text); text-align: center; line-height: var(--slip-seal); vertical-align: middle; margin-left: 2mm; }
-.sheet .rx-area { height: var(--slip-rx-h); border: var(--slip-line-strong) solid var(--zero-color-text); padding: 0.5mm 1mm; display: flex; flex-direction: column; overflow: hidden; }
-.sheet .rx-area .flags { font-size: var(--slip-font-label); border-bottom: var(--slip-line) solid var(--zero-color-text); }
-.sheet .rx-line { border-bottom: var(--slip-line) solid var(--zero-color-border-strong); }
+.sheet td.tiny { font-size: var(--slip-font-label); line-height: var(--slip-row-label); } .sheet td.h5 { height: 5mm; } .sheet td.h9 { height: 9mm; }
+/* いつも2段分を取る欄（値が1段でも空でも同じ。超えた分は処方の欄の段から引く） */
+.sheet td.h2rows { box-sizing: content-box; height: calc(2 * var(--slip-row)); }
+.sheet .pname { display: block; line-height: var(--slip-row); font-size: var(--slip-font-name); font-weight: var(--zero-font-weight-bold); }
+.sheet .prescriber { display: flex; gap: 1mm; min-height: var(--slip-seal); } .sheet .prescriber > span:first-child { flex: 1; min-width: 0; }
+.sheet .seal { box-sizing: border-box; flex: none; width: var(--slip-seal); height: var(--slip-seal); border: var(--slip-line) solid var(--zero-color-text); text-align: center; }
+/* 処方の欄：残りの高さをすべて使う（伸び縮みするのはここだけ） */
+.sheet .rx-area { flex: 1 1 0; min-height: 0; box-sizing: border-box; border: var(--slip-line-strong) solid var(--zero-color-text); padding: 0 1mm; display: flex; flex-direction: column; overflow: hidden; }
+.sheet .rx-area .flags { flex: none; font-size: var(--slip-font-label); line-height: var(--slip-row-label); border-bottom: var(--slip-line) solid var(--zero-color-text); }
+.sheet .rx-area .flags:last-child { border-bottom: 0; }
+.sheet .rx-line { flex: none; border-bottom: var(--slip-line) solid var(--zero-color-border-strong); }
 .sheet .rx-line .r1 { display: grid; grid-template-columns: 82mm 1fr; }
 .sheet .rx-line .qty { text-align: right; }
 .sheet .rx-line .r1, .sheet .rx-line .r2, .sheet .rx-line .r3 { overflow-wrap: anywhere; }
@@ -76,7 +88,7 @@
 .sheet .rx-blank svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .sheet .rx-blank svg line { stroke: var(--zero-color-text); stroke-width: 0.3; }
 .sheet .rx-blank span { position: relative; background: var(--zero-color-surface); padding: 0 1mm; }
-.sheet .margin { display: flex; gap: 4mm; font-size: var(--slip-font-label); margin-top: auto; }
+.sheet .margin { display: flex; flex: none; gap: 4mm; font-size: var(--slip-font-label); line-height: var(--slip-row-label); }
 .sheet .margin .spacer { flex: 1; }
 .sheets { display: flex; gap: var(--zero-space-5); flex-wrap: wrap; padding: var(--zero-space-4); align-items: flex-start; }
 .sheets figure { margin: 0; display: grid; gap: var(--zero-space-2); }

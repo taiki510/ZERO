@@ -401,6 +401,44 @@ describe('#996：「まだ選んでいない」と「保険なし」を見分け
   })
 })
 
+describe('#996：処方箋の画面から開いた窓で、開いた後に今日の受付が取消された・日付が変わった（17.6・17.13。HZ-561）', () => {
+  /** 理由を付けない候補の読みを 403 で断る API。候補の読みの URL を返す。 */
+  function reasonServer() {
+    const reads: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL) => {
+        const url = String(input)
+        if (url === '/api/encounters/e-1') return json(freshEncounter)
+        reads.push(url)
+        return url.includes('accessReason=result_followup') ? json(candidates) : json({ type: 'urn:zero:problem:access-reason-required', title: 'x', status: 403 }, 403)
+      }),
+    )
+    return reads
+  }
+
+  it('#996：理由の窓を出し、選んだ理由で候補の保険を読み直す。権限がないとは言わない', async () => {
+    const reads = reasonServer()
+    const ask = vi.fn(() => Promise.resolve('result_followup' as const))
+    render(<InsuranceDialog row={row} pastServiceDate="2026-12-04" accessReason={null} askReason={ask} onClose={() => undefined} />)
+    expect(await screen.findByRole('button', { name: 'この保険で受け付ける' })).toBeTruthy()
+    expect(ask).toHaveBeenCalledTimes(1)
+    expect(reads).toEqual(['/api/patients/p-1/insurances?include=history', '/api/patients/p-1/insurances?include=history&accessReason=result_followup'])
+    expect(document.body.textContent).not.toContain('権限がありません')
+  })
+
+  it('#996：理由を選ばずに閉じたら保険を出さず、［読み直す］でもう一度選べる', async () => {
+    reasonServer()
+    const ask = vi.fn<() => Promise<'result_followup' | null>>().mockResolvedValueOnce(null).mockResolvedValue('result_followup')
+    render(<InsuranceDialog row={row} pastServiceDate="2026-12-04" accessReason={null} askReason={ask} onClose={() => undefined} />)
+    await screen.findByText(/^この患者を開く理由を選んでいないため、保険を出していません。/)
+    expect(screen.queryByRole('button', { name: 'この保険で受け付ける' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '読み直す' }))
+    expect(await screen.findByRole('button', { name: 'この保険で受け付ける' })).toBeTruthy()
+    expect(ask).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('M4：通信の失敗・サーバーの障害の知らせを文にし、送り直しで二重にしない（UI-6-2）', () => {
   it('M4：資格確認の送信が通信の失敗になると、何ができなかったかと次にすることを書き、入力を残し、送り直しは同じ requestId', async () => {
     const posts = fakeServer([networkDown, checkOk], { encounter: freshEncounter })

@@ -614,12 +614,6 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                 </span>
               </>
             )}
-            {/* 処方箋の対応（17.9）：前の日の受付の分も数えるので、今日の一覧の行の数とは合わない。0件でも出す */}
-            {slips !== null && slips.count !== null && (
-              <Button variant="quiet" onClick={slips.onOpenAttention}>
-                {slips.count === 'error' ? '処方箋の対応：（件数を読み込めません）' : `処方箋の対応：${slips.count}件（前の日を含む）`}
-              </Button>
-            )}
           </div>
           <div className={styles.headLine}>
             <span role="status" className={[styles.asOf, stalled && !busy ? styles.asOfStalled : ''].filter(Boolean).join(' ')}>
@@ -647,6 +641,13 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
               <span className={[styles.headItem, styles.pinNote].join(' ')} data-testid="status-column-note">
                 状態の列は右にあります（横に送ると見えます）
               </span>
+            )}
+            {/* 処方箋の対応（prescription-slips.md 17.9）：前の日の受付の分も数えるので、今日の一覧の行の数とは合わない。0件でも出す。
+                件数が届く前から同じ所に出し、届いたときに見出しの高さと一覧の行の位置を動かさない（V-05。PR #1082） */}
+            {slips !== null && (
+              <Button variant="quiet" onClick={slips.onOpenAttention}>
+                {slips.count === null ? '処方箋の対応：読み込んでいます…' : slips.count === 'error' ? '処方箋の対応：（件数を読み込めません）' : `処方箋の対応：${slips.count}件（前の日を含む）`}
+              </Button>
             )}
             <span className={styles.spacer} />
             {canOpen && <Button onClick={onSearch}>受付を作る（患者を探す）</Button>}

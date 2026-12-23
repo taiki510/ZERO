@@ -28,10 +28,13 @@ function Sheet({ content, page, slipLabel }: { content: SlipContent; page: SlipP
   const remarks = [...(reissue !== null ? [reissue.remark] : []), ...content.remarks]
   return (
     <div className={styles.sheet} data-slip-sheet>
-      {reissue !== null && <div className={styles.reissue}>{reissue.headline}</div>}
-      <div className={styles.title}>
-        処方箋
-        <span className={styles.titleNote}>（この処方箋は、どの保険薬局でも有効です。）</span>
+      {/* 「再発行（第N回）」は題の行の左に置く。初回も再発行も題の行の高さが同じになり、処方の欄の段の数え方に入れなくてよい（17.7） */}
+      <div className={styles.titleRow}>
+        <div className={styles.reissue}>{reissue?.headline}</div>
+        <div className={styles.title}>
+          処方箋
+          <span className={styles.titleNote}>（この処方箋は、どの保険薬局でも有効です。）</span>
+        </div>
       </div>
       <table>
         <colgroup>
@@ -49,7 +52,7 @@ function Sheet({ content, page, slipLabel }: { content: SlipContent; page: SlipP
           </tr>
           <tr>
             <th scope="row">公費負担医療の受給者番号</th>
-            <td className={styles.mono}>{first?.recipientNumber}</td>
+            <td className={`${styles.mono} ${styles.h2rows}`}>{first?.recipientNumber}</td>
             <th scope="row">被保険者証・被保険者手帳の記号・番号</th>
             <td className={styles.mono}>{main !== null && `${[main.symbol, main.number].filter((v) => v !== null).join('・')}${main.branch !== null ? `（枝番）${main.branch}` : ''}`}</td>
           </tr>
@@ -71,12 +74,12 @@ function Sheet({ content, page, slipLabel }: { content: SlipContent; page: SlipP
               <span className={styles.patientName}>{patient.name}</span>
             </td>
             <th scope="row">保険医療機関の所在地及び名称</th>
-            <td>
+            <td className={styles.h2rows}>
               {facility.address}　{facility.name}
             </td>
           </tr>
           <tr>
-            <td>
+            <td className={styles.h2rows}>
               {patient.birthDateText}（{patient.ageText}）　{sexText(patient.sex)}
             </td>
             <th scope="row">電話番号</th>
@@ -86,8 +89,10 @@ function Sheet({ content, page, slipLabel }: { content: SlipContent; page: SlipP
             <td>区分：{relationshipText(patient.relationship)}</td>
             <th scope="row">保険医氏名</th>
             <td className={styles.prescriber}>
-              {prescriber.name}
-              {prescriber.signatureMode === 'seal' && <span className={styles.seal}>印</span>}
+              <div className={styles.prescriberRow}>
+                <span className={styles.prescriberName}>{prescriber.name}</span>
+                {prescriber.signatureMode === 'seal' && <span className={styles.seal}>印</span>}
+              </div>
             </td>
           </tr>
           <tr>
@@ -107,11 +112,11 @@ function Sheet({ content, page, slipLabel }: { content: SlipContent; page: SlipP
           </tr>
         </tbody>
       </table>
-      <div className={styles.area}>
+      <div className={styles.area} data-slip-area>
         <div className={styles.flags}>変更不可（医療上必要）・患者希望　　処方</div>
-        {page.pageNumber > 1 && <div className={styles.continued}>（前の紙からの続き）</div>}
+        {page.pageNumber > 1 && <div className={styles.continued} data-slip-part="前の紙からの続き">（前の紙からの続き）</div>}
         {page.lines.map((l) => (
-          <div key={l.lineNo} className={styles.line}>
+          <div key={l.lineNo} className={styles.line} data-slip-part={`処方の行${l.lineNo}`}>
             <div className={styles.row1}>
               <span>
                 {l.lineNo}) {l.drugName}
@@ -125,16 +130,16 @@ function Sheet({ content, page, slipLabel }: { content: SlipContent; page: SlipP
           </div>
         ))}
         {last ? (
-          <div className={styles.blank}>
+          <div className={styles.blank} data-slip-part="以下余白">
             <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
               <line x1="0" y1="100" x2="100" y2="0" />
             </svg>
             <span>以下余白</span>
           </div>
         ) : (
-          <div className={styles.next}>（次の紙に続く）</div>
+          <div className={styles.next} data-slip-part="次の紙に続く">（次の紙に続く）</div>
         )}
-        <div className={styles.flagsEnd}>リフィル可（　）回</div>
+        <div className={styles.flagsEnd} data-slip-part="リフィル可">リフィル可（　）回</div>
       </div>
       <table>
         <colgroup>
@@ -144,7 +149,7 @@ function Sheet({ content, page, slipLabel }: { content: SlipContent; page: SlipP
         <tbody>
           <tr>
             <th scope="row">備考</th>
-            <td>
+            <td className={styles.h2rows} data-slip-part="備考">
               {remarks.map((r, i) => (
                 <div key={i}>{r}</div>
               ))}
@@ -156,11 +161,11 @@ function Sheet({ content, page, slipLabel }: { content: SlipContent; page: SlipP
           </tr>
           <tr>
             <th scope="row">調剤済年月日</th>
-            <td className={styles.tiny}>保険薬局の所在地及び名称・保険薬剤師氏名</td>
+            <td className={`${styles.tiny} ${styles.h9}`} data-slip-part="調剤済年月日">保険薬局の所在地及び名称・保険薬剤師氏名</td>
           </tr>
           <tr>
             <th scope="row">第2公費</th>
-            <td>
+            <td data-slip-part="第2公費">
               公費負担者番号（{second === undefined ? '　' : <span className={styles.mono}>{second.payerNumber}</span>}）　受給者番号（
               {second === undefined ? '　' : <span className={styles.mono}>{second.recipientNumber}</span>}）
             </td>
@@ -168,12 +173,12 @@ function Sheet({ content, page, slipLabel }: { content: SlipContent; page: SlipP
         </tbody>
       </table>
       <div className={styles.margin}>
-        <span>
+        <span data-slip-part="患者番号">
           患者番号 <span className={styles.mono}>{formatPatientNumber(patient.patientNumber)}</span>
         </span>
-        <span>{slipLabel === null ? '発行の番号（発行のときに決まる）' : <>発行の番号 <span className={styles.mono}>{slipLabel}</span></>}</span>
+        <span data-slip-part="発行の番号">{slipLabel === null ? '発行の番号（発行のときに決まる）' : <>発行の番号 <span className={styles.mono}>{slipLabel}</span></>}</span>
         <span className={styles.spacer} />
-        <span>
+        <span data-slip-part="枚数">
           {page.pageCount}枚中{page.pageNumber}枚目
         </span>
       </div>

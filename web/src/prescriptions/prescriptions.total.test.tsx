@@ -301,6 +301,18 @@ describe('#996 PS-V14 投与総量が、薬の選び直しと全角の数字で�
     expect(screen.queryByText(/全角の数字を半角に直しました/)).toBeNull()
   })
 
+  it('PS-V14：半角に直した知らせが出たまま別の薬を選び直したら、前の薬の数の知らせを残さない', async () => {
+    open(() => saved('3'))
+    await pickDrug(/架空インスリン注U/)
+    await screen.findByRole('textbox', { name: '投与総量（製剤量）' })
+    fireEvent.change(field(), { target: { value: '３' } })
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
+    await screen.findByText('全角の数字を半角に直しました（３ → 3）')
+    await pickDrug(/架空インスリン注V/)
+    await waitFor(() => expect(field().value).toBe(''))
+    expect(screen.queryByText(/全角の数字を半角に直しました/)).toBeNull()
+  })
+
   it('PS-V14：保存の応答が届くまでに欄を書き換えたら、直した値を入れない', async () => {
     let answer: (r: Response) => void = () => undefined
     const calls = open(() => new Promise<Response>((resolve) => (answer = resolve)))

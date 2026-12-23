@@ -133,6 +133,11 @@ internal static class PrescriptionSlipComposer
     public const int SlipFacilityCharsPerRow = 15;
     public const int SlipPatientNameCharsPerRow = 10;
     public const int SlipRemarksCharsPerRow = 32;
+    public const int SlipNumberCharsPerRow = 10;
+    public const int SlipBirthCharsPerRow = 15;
+    public const int SlipPhoneCharsPerRow = 10;
+    public const int SlipPrescriberCharsPerRow = 11;
+    public const int SlipSecondPublicCharsPerRow = 32;
 
     /// <summary>1つの発行のページの数の上限（DB の page_count の CHECK と同じ）。</summary>
     public const int MaxPages = 20;
@@ -234,13 +239,12 @@ internal static class PrescriptionSlipComposer
                     : string.Create(CultureInfo.InvariantCulture,
                         $"再発行（第{input.IssueNumber}回）。同じ処方の、この紙より前に発行した処方箋（第{input.IssueNumber - 1}回まで。直前の発行の番号 {r.PreviousLabel}）は使用しないでください。"))
             : null;
-        var excess = ExcessRows(input.Patient.Name, input.Facility, reissue?.Remark, input.Remarks);
+        var patient = new SlipPatientText(input.Patient.PatientNumber, input.Patient.Name, BirthDateText(input.Patient.BirthDate),
+            string.Create(CultureInfo.InvariantCulture, $"満{AgeOn(input.Patient.BirthDate, input.SlipDate)}歳"), input.Patient.Sex, input.Patient.Relationship);
+        var excess = ExcessRows(patient, input.Insurance, input.Facility, input.Prescriber, reissue?.Remark, input.Remarks);
         var pages = Paginate(lines, excess, blockers);
         return new SlipDraft(
-            reissue, IsoDate(input.SlipDate), JapaneseDate(input.SlipDate),
-            new SlipPatientText(input.Patient.PatientNumber, input.Patient.Name, BirthDateText(input.Patient.BirthDate),
-                string.Create(CultureInfo.InvariantCulture, $"満{AgeOn(input.Patient.BirthDate, input.SlipDate)}歳"), input.Patient.Sex, input.Patient.Relationship),
-            input.Insurance, input.Facility, input.Prescriber, pages, input.Remarks, blockers);
+            reissue, IsoDate(input.SlipDate), JapaneseDate(input.SlipDate), patient, input.Insurance, input.Facility, input.Prescriber, pages, input.Remarks, blockers);
     }
 
     private static IEnumerable<string?> FrameTexts(SlipInput i) =>
@@ -366,13 +370,37 @@ internal static class PrescriptionSlipComposer
             + (line.NoteText is null ? 0 : Rows(HalfWidths(line.NoteText) + 10, SlipTextCharsPerRow)); // 10 は「留意事項：」の分
     }
 
-    /// <summary>欄の可変の値（医療機関・氏名・備考）が基準の段を超えた分。氏名は 12pt なので全角を 4/3 と数える。</summary>
-    internal static int ExcessRows(string patientName, SlipFacilityText? facility, string? reissueRemark, IReadOnlyList<string> remarks)
+    /// <summary>
+    /// 上の欄・下の欄の可変の値が、紙で取ってある段（基準）を超えた分（6.7）。紙の同じ行に並ぶ欄は、高い方だけが行を伸ばすので大きい方を数える
+    /// （所在地と氏名だけは足す。安全側）。「再発行」の見出しは題の行の中に置くので数えない（17.7）。
+    /// </summary>
+    internal static int ExcessRows(
+        SlipPatientText patient, SlipInsuranceText? insurance, SlipFacilityText? facility, SlipPrescriberText prescriber, string? reissueRemark, IReadOnlyList<string> remarks)
     {
-        var facilityRows = facility is null ? 0 : Rows(HalfWidths(facility.Address) + HalfWidths(facility.Name), SlipFacilityCharsPerRow);
-        var nameRows = ((HalfWidths(patientName) * 2) + (SlipPatientNameCharsPerRow * 3) - 1) / (SlipPatientNameCharsPerRow * 3); // 半角1つ分は 2/3 字
+        // 氏名は 12pt なので全角を 4/3 と数える（半角1つ分は 2/3 字）
+        var name = Math.Max(0, (((HalfWidths(patient.Name) * 2) + (SlipPatientNameCharsPerRow * 3) - 1) / (SlipPatientNameCharsPerRow * 3)) - 1);
+        // 所在地と名称の間の空白1字は数えない（受入テスト PS47 の境目）。ちょうどの長さで紙が1段多くなる分は、紙の余りで受ける（17.7。PS-44 の最も長い場面）
+        var facilityCell = facility is null ? 0 : Over(HalfWidths(facility.Address) + HalfWidths(facility.Name), SlipFacilityCharsPerRow, 2);
         var remarkRows = (reissueRemark is null ? 0 : Rows(HalfWidths(reissueRemark), SlipRemarksCharsPerRow)) + remarks.Sum(r => Rows(HalfWidths(r), SlipRemarksCharsPerRow));
-        return Math.Max(0, facilityRows - 2) + Math.Max(0, nameRows - 1) + Math.Max(0, remarkRows - 2);
+
+        var main = insurance?.Main;
+        var first = insurance?.PublicExpenses.ElementAtOrDefault(0);
+        var second = insurance?.PublicExpenses.ElementAtOrDefault(1);
+        var payers = Math.Max(Over(Width(first?.PayerNumber), SlipNumberCharsPerRow, 1), Over(Width(main?.InsurerNumber), SlipNumberCharsPerRow, 1));
+        // 記号・番号の間の「・」（全角1字）と「（枝番）」（全角4字）
+        var member = Width(main?.Symbol) + Width(main?.Number) + 2 + (main?.Branch is { } branch ? Width(branch) + 8 : 0);
+        var members = Math.Max(Over(Width(first?.RecipientNumber), SlipNumberCharsPerRow, 2), Over(member, SlipNumberCharsPerRow, 2));
+        // 年齢の括弧と男女の前の空白（全角3字）と、男女の文字（全角5字まで見込む。「その他」「不明」を含む）
+        var birth = Over(HalfWidths(patient.BirthDateText) + HalfWidths(patient.AgeText) + 16, SlipBirthCharsPerRow, 2);
+        var birthRow = Math.Max(birth, Over(Width(facility?.Phone), SlipPhoneCharsPerRow, 2));
+        var doctor = Over(Width(prescriber.Name), SlipPrescriberCharsPerRow, 2);
+        // 「公費負担者番号（…）　受給者番号（…）」の、値のほかの字は全角17字
+        var secondPublic = second is null ? 0 : Over(Width(second.PayerNumber) + Width(second.RecipientNumber) + 34, SlipSecondPublicCharsPerRow, 1);
+
+        return facilityCell + name + Math.Max(0, remarkRows - 2) + payers + members + birthRow + doctor + secondPublic;
+
+        static int Width(string? text) => text is null ? 0 : HalfWidths(text);
+        static int Over(int halfWidths, int charsPerRow, int baseRows) => Math.Max(0, Rows(halfWidths, charsPerRow) - baseRows);
     }
 
     /// <summary>行を順に詰める（1つの行をページの間で割らない）。入らない行・欄は止める理由にする（切れた紙を刷らない）。</summary>
