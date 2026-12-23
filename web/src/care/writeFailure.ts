@@ -2,6 +2,7 @@
 // patient-mismatch では入力を捨て、書式・ダイアログを閉じる（読み直した患者へ同じ入力を送れないようにする。REQ-204 の3、HZ-006）。
 import type { Problem } from '../patients/api'
 import type { CarePatient } from './api'
+import { LAB_KIND } from './labFollowUp'
 import { tokyoDateTime } from './text'
 
 export type FailureHandling = {
@@ -28,9 +29,9 @@ function lastChangeText(body: Record<string, unknown>): string {
 }
 
 /**
- * 応答の失敗を、表示と入力の扱いに直す。button は押し直すボタンの名前（「記録する」など）、patient は送ったときに描いていた患者。
+ * 応答の失敗を、表示と入力の扱いに直す。button は押し直すボタンの名前（「記録する」など）、patient は送ったときに描いていた患者、kind は作業の種類。
  */
-export function describeFailure(problem: Problem, button: string, patient: CarePatient): FailureHandling {
+export function describeFailure(problem: Problem, button: string, patient: CarePatient, kind: string): FailureHandling {
   const title = typeof problem.body.title === 'string' ? problem.body.title : '不明'
   const who = patient.readable && patient.name !== null ? `${patient.name}・患者ID ${patient.patientKey.value}` : `患者ID ${patient.patientKey.value}`
   switch (problem.type) {
@@ -64,7 +65,10 @@ export function describeFailure(problem: Problem, button: string, patient: CareP
         kind: 'warning',
         reload: true,
         clearOutcome: true,
-        message: 'この閉じ方は、いまの作業の状態では選べません（条件に当たらなくなった印がない／連絡の記録がない）。読み直しました。',
+        message:
+          kind === LAB_KIND
+            ? 'この閉じ方は、いまの作業の状態では選べません（まだ結果のない指示がある、条件をいまは使っていない、連絡の記録がない、のどれか）。作業は閉じていません。読み直しました。'
+            : 'この閉じ方は、いまの作業の状態では選べません（条件に当たらなくなった印がない／連絡の記録がない）。読み直しました。',
       }
     case 'enrollment-version-conflict':
       return {

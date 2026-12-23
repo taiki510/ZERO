@@ -53,7 +53,7 @@ const p3 = patientView('P-0003', '架空　夏雄', 'カクウ　ナツオ')
 
 function row(id: string, patient: Record<string, unknown>, over: Record<string, unknown> = {}) {
   return {
-    taskId: id, version: 3, kind: 'resume_visit', status: 'open', patient,
+    taskId: id, version: 3, kind: 'missed_visit_follow_up', status: 'open', patient,
     triggers: [{ text: '最後の受診（2026/10/29）から42日（42日以上の条件）' }],
     lastVisitDate: '2026-10-29', lastAppointment: null, assignee: null, contactCount: 0, lastContactResult: null,
     matchState: null, matchStateText: null, createdAt: '2026-12-10T00:00:00Z', ...over,
@@ -242,7 +242,7 @@ describe('K1：対応候補の一覧（12.4。REQ-803 の8・REQ-805、HZ-202）
   })
 
   it('REQ-802-4：台帳の要確認の行は氏名を出さず、台帳を終えられるのは care.enrollment.manage を持つ職員だけ（持たない職員には文で出す）', async () => {
-    const toCheck = [{ enrollmentId: 'en-9', version: 2, patientKey: { system: 's', value: 'P-0009' }, state: 'deceased', stateText: '連携元で死亡', sinceDate: '2026-12-09', primaryStaff: staffA, openTaskId: null }]
+    const toCheck = [{ enrollmentId: 'en-9', version: 2, patientKey: { system: 's', value: 'P-0009' }, state: 'deceased', stateText: '連携元で死亡', sinceDate: '2026-12-09', primaryStaff: staffA, openTasks: [] }]
     fakeServer({ toCheck, conditions: { ...conditions, enrollmentsToCheckCount: 1 } })
     renderWorkspace()
     await openList()
@@ -261,7 +261,7 @@ describe('K1：対応候補の一覧（12.4。REQ-803 の8・REQ-805、HZ-202）
   })
 
   it('K8：台帳の登録を終える。氏名がない注意の文、理由は既定なし、「その他」はメモ必須。送ると /enrollments/{id}/end に患者の鍵・版・理由を送る', async () => {
-    const toCheck = [{ enrollmentId: 'en-9', version: 2, patientKey: { system: 's', value: 'P-0009' }, state: 'deceased', stateText: '連携元で死亡', sinceDate: '2026-12-09', primaryStaff: staffA, openTaskId: null }]
+    const toCheck = [{ enrollmentId: 'en-9', version: 2, patientKey: { system: 's', value: 'P-0009' }, state: 'deceased', stateText: '連携元で死亡', sinceDate: '2026-12-09', primaryStaff: staffA, openTasks: [] }]
     const calls = fakeServer({ toCheck })
     renderWorkspace()
     await openList()

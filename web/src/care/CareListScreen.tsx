@@ -6,7 +6,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState }
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { Dialog, Notice } from '../ui'
+import { Button, Dialog, Mark, Notice, SelectField } from '../ui'
 import {
   endEnrollment,
   fetchConditions,
@@ -20,7 +20,10 @@ import {
   type TaskList,
   type TaskRow,
 } from './api'
+import { kindLabel, LAB_KIND, labConditionOff, limitationLine, ownerText, resultsRemain, VISIT_KIND } from './labFollowUp'
 import type { CareListCache } from './listCache'
+import styles from './MissedLab.module.css'
+import { TaskKind } from './parts'
 import {
   appointmentStatusLabel,
   birthText,
@@ -40,7 +43,7 @@ import {
 } from './text'
 
 /** K2 を開くときに渡すもの。sameKana は一覧の中で判定した「同じ読みの患者」（null は判定していない）。 */
-export type OpenTaskRequest = { taskId: string; expectedKey: PatientKey | null; sameKana: boolean | null; name: string | null }
+export type OpenTaskRequest = { taskId: string; kind: string | null; expectedKey: PatientKey | null; sameKana: boolean | null; name: string | null; /** 同じ患者のもう一方の作業へ替えたか（K2 から。替わったことを知らせる）。 */ switched?: boolean }
 
 type Props = {
   /** 前に読んだ内容（mode が list のときだけ使う）。 */
@@ -74,11 +77,14 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
   const [loaded, setLoaded] = useState<Loaded>(back && cache.list !== null ? { kind: 'ok', list: cache.list } : { kind: 'loading' })
   const [refreshing, setRefreshing] = useState(back)
   const [filter, setFilter] = useState<ListFilter>(mode === 'list' ? cache.filter : 'all')
+  /** 作業の種類の絞り込み。読んだ一覧を画面の中で絞る（読み直すと「同じ読みの患者がいます」の判定から、もう一方の種類の行が抜ける。12.3、HZ-001）。 */
+  const [kind, setKind] = useState(mode === 'list' ? cache.kind : 'all')
   const [closedFrom, setClosedFrom] = useState(() => cache.closedFrom ?? closedFromDefault())
   const [selected, setSelected] = useState<string | null>(focusTaskId)
   const [ending, setEnding] = useState<CheckRow | null>(null)
   const [notice, setNotice] = useState<{ kind: 'done' | 'error' | 'warning'; text: string } | null>(null)
   const readSeq = useRef(0)
+  const limitsHeading = useRef<HTMLHeadingElement>(null)
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>())
   const focusedOnce = useRef(false)
 
@@ -90,7 +96,7 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
     [env],
   )
 
-  /** 条件と一覧を読む（抽出はしない）。最後に頼んだ読みだけを当てる。 */
+  const kindNow = useRef(kind)
   /**
    * 条件と一覧を読む（抽出はしない）。前に描いた一覧を消すのは呼ぶ側（12.4 の状態の表。前の行に操作できないように）。
    * ［一覧に戻る］の読み直しだけは、同じ絞り込みの前の一覧を出したまま読む（行から開く作業は、K2 でサーバーから読み直して患者を照らす）。
@@ -113,10 +119,17 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
         if (l.status === 'rejected') fail(l.reason)
         setLoaded({ kind: 'failed' })
       }
-      onCache({ filter: nextFilter, closedFrom: from, conditions: readConditions, list: readList })
+      onCache({ filter: nextFilter, kind: kindNow.current, closedFrom: from, conditions: readConditions, list: readList })
     },
     [fail, onCache],
   )
+
+  const chooseKind = (next: string) => {
+    setKind(next)
+    kindNow.current = next
+    const known = loaded.kind === 'ok' ? loaded.list : null
+    onCache({ filter, kind: next, closedFrom, conditions: conditions === 'failed' ? null : conditions, list: known })
+  }
 
   /** 抽出する（結果の知らせだけを決める）。抽出中の表示にするのは呼ぶ側（最初の描画は抽出中の状態で始まる）。 */
   const extractStep = useCallback(
@@ -187,11 +200,11 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
   }
 
   const open = (row: TaskRow) =>
-    onOpenTask({ taskId: row.taskId, expectedKey: row.patient.patientKey, sameKana: filter === 'closed' ? null : sameKana(row.patient), name: row.patient.name })
+    onOpenTask({ taskId: row.taskId, kind: row.kind, expectedKey: row.patient.patientKey, sameKana: filter === 'closed' ? null : sameKana(row.patient), name: row.patient.name })
 
   const status =
     extraction.kind === 'running'
-      ? '抽出しています…（台帳の患者の予定と受診を連携元から読んでいます）'
+      ? '抽出しています…（台帳の患者の記録を連携元から読んでいます）'
       : loaded.kind === 'loading'
         ? '一覧を読み込んでいます…'
         : refreshing
@@ -200,7 +213,9 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
   const condList = conditions !== null && conditions !== 'failed' ? conditions : null
   const noneInUse = condList !== null && condList.conditions.length > 0 && condList.conditions.every((c) => !c.inUse)
   const failsafe = condList !== null && condList.conditions.some((c) => c.source === 'failsafe' && !c.inUse)
-  const rows = list?.items ?? []
+  const rows = (list?.items ?? []).filter((r) => kind === 'all' || r.kind === kind)
+  const labOff = labConditionOff(condList)
+  const kindSuffix = kind === 'all' ? '' : `、種類：${kindLabel(kind)}`
   const toCheck = list?.toCheck ?? []
   const still = list?.stillMatching ?? []
   const moveFocus = (index: number) => {
@@ -242,12 +257,12 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                 )
               })}
             </ul>
-            <h3>拾えない患者（いつも出す）</h3>
-            <ul className="care-limitations">
-              {condList.limitations.map((l, i) => (
-                <li key={i}>{l}</li>
-              ))}
-            </ul>
+            <p className={styles.line}>
+              <span>{limitationLine(condList)}</span>{' '}
+              <button type="button" className="link-button" onClick={() => limitsHeading.current?.focus()}>
+                説明を見る（{condList.limitations.length}件）
+              </button>
+            </p>
             {!condList.sourceConfigured && <Notice kind="warning">連携元が設定されていないため、抽出できません。管理者に連携元の設定を頼んでください。</Notice>}
           </>
         )}
@@ -275,6 +290,18 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
             {list?.counts != null && <span className="care-filter-count">{f === 'all' ? list.counts.all : f === 'mine' ? list.counts.mine : list.counts.unassigned}件</span>}
           </span>
         ))}
+        <span className={styles.kindFilter}>
+          <span aria-hidden="true">種類</span>
+          <SelectField label="種類" labelHidden value={kind} onChange={(e) => chooseKind(e.target.value)}>
+            <option value="all">すべて</option>
+            {[VISIT_KIND, LAB_KIND].map((k) => (
+              <option key={k} value={k}>
+                {kindLabel(k)}
+              </option>
+            ))}
+          </SelectField>
+          {kind !== 'all' && filter !== 'closed' && <span className={styles.sub}>件数は、すべての種類の数です</span>}
+        </span>
         <span className="spacer" />
         <span className="care-filter">
           <button type="button" aria-pressed={filter === 'closed'} onClick={() => choose('closed')}>
@@ -306,19 +333,19 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
             {failsafe ? '設定が読めないため、何も拾っていません。設定を確かめてください。' : '抽出の条件が設定されていないので、何も拾っていません。条件は医療機関の設定で決めます。'}
           </Notice>
         ) : (
-          <p>開いている作業はありません（絞り込み：{filterNames[filter]}）。</p>
+          <p>開いている作業はありません（絞り込み：{filterNames[filter]}{kindSuffix}）。</p>
         ))}
-      {list !== null && filter === 'closed' && rows.length === 0 && <p>閉じた作業はありません（{slashDate(closedFrom)} から）。</p>}
+      {list !== null && filter === 'closed' && rows.length === 0 && <p>閉じた作業はありません（{slashDate(closedFrom)} から{kindSuffix}）。</p>}
       {list !== null && rows.length > 0 && (
         <div className="table-scroll">
           <table className="care-table">
             <caption className="visually-hidden">
-              {filter === 'closed' ? '閉じた作業' : `開いている作業（絞り込み：${filterNames[filter]}）`}。↑↓で行を移り、Enter で作業を開きます
+              {filter === 'closed' ? '閉じた作業' : `開いている作業（絞り込み：${filterNames[filter]}${kindSuffix}）`}。↑↓で行を移り、Enter で作業を開きます
             </caption>
             <thead>
               <tr>
                 <th scope="col">患者</th>
-                <th scope="col">拾った理由</th>
+                <th scope="col">種類と拾った理由</th>
                 <th scope="col">最終受診日</th>
                 <th scope="col">最後の予定</th>
                 <th scope="col">担当</th>
@@ -355,8 +382,19 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                 >
                   <td className="care-col-patient">
                     <PatientCell patient={row.patient} sameKana={filter !== 'closed' && sameKana(row.patient)} onOpen={() => open(row)} />
+                    {row.otherOpenTasks.length > 0 && (
+                      <div>
+                        ほかに開いている作業：
+                        {row.otherOpenTasks.map((t) => (
+                          <span key={t.taskId}>
+                            <strong>{kindLabel(t.kind)}</strong>（{ownerText(t)}）
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </td>
                   <td className="care-col-reason">
+                    <TaskKind kind={row.kind} />
                     {row.triggers.map((t, i) => (
                       <div key={i}>
                         <BreakBeforeParen text={t} />
@@ -392,13 +430,36 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                       ? row.status === 'cancelled'
                         ? `取消（${row.closedAt === null ? '' : slashDate(tokyoParts(row.closedAt)?.date ?? row.closedAt)}）`
                         : `対応済み（${outcomeLabel(row.outcome)}）`
-                      : row.matchStateText !== null && <BreakBeforeParen text={row.matchStateText} />}
+                      : (row.matchStateText !== null || resultsRemain(row)) && (
+                          <div className={styles.marks}>
+                            {resultsRemain(row) && <Mark kind="caution">結果のない指示が残っている</Mark>}
+                            {row.matchStateText !== null && (
+                              <div>
+                                {row.kind === LAB_KIND && labOff && row.matchStateAsOf !== null && `${slashDate(row.matchStateAsOf)} の抽出：`}
+                                <BreakBeforeParen text={row.matchStateText} />
+                              </div>
+                            )}
+                          </div>
+                        )}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
+      )}
+
+      {condList !== null && (
+        <section aria-labelledby="care-limits-title" className="care-other">
+          <h2 id="care-limits-title" ref={limitsHeading} tabIndex={-1}>
+            拾えない患者・指示と、「結果なし」の読み方（いつも出しています）
+          </h2>
+          <ul className={styles.limits}>
+            {condList.limitations.map((l, i) => (
+              <li key={i}>{l}</li>
+            ))}
+          </ul>
+        </section>
       )}
 
       {list !== null && (
@@ -421,12 +482,12 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                     {'　'}
                     {c.sinceDate === null ? 'いつからかは分かりません' : `${slashDate(c.sinceDate)} の抽出から`}
                     {'　'}主担当：{c.primaryStaff === null ? 'なし' : staffText(c.primaryStaff)}
-                    {'　'}開いた作業：{c.openTaskId === null ? 'なし' : 'あり'}{' '}
-                    {c.openTaskId !== null && (
-                      <button type="button" onClick={() => onOpenTask({ taskId: c.openTaskId as string, expectedKey: c.patientKey, sameKana: null, name: null })}>
-                        作業を開く
-                      </button>
-                    )}
+                    {'　'}開いた作業{c.openTasks.length === 0 ? '：なし' : `（${c.openTasks.length}件）：`}{' '}
+                    {c.openTasks.map((t) => (
+                      <Button key={t.taskId} onClick={() => onOpenTask({ taskId: t.taskId, kind: t.kind, expectedKey: c.patientKey, sameKana: null, name: null })}>
+                        {`${kindLabel(t.kind)}の作業を開く`}
+                      </Button>
+                    ))}{' '}
                     {canManageEnrollment && (
                       <button type="button" onClick={() => setEnding(c)}>
                         登録を終える
@@ -444,7 +505,8 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
             ) : (
               <ul className="care-other-rows">
                 {still.map((s) => (
-                  <li key={s.enrollmentId}>
+                  <li key={`${s.enrollmentId}:${s.kind}`}>
+                    <TaskKind kind={s.kind} />{' '}
                     {s.patient !== null && s.patient.readable ? (
                       <span>
                         {s.patient.name}　{s.patient.kana}　{birthText(s.patient)}　患者ID <span className="patient-number">{patientIdText(s.patientKey)}</span>
@@ -459,7 +521,7 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                     {s.closedAt !== null && `　閉じた日 ${tokyoDateTime(s.closedAt)}`}
                     {'　'}
                     {s.text}{' '}
-                    <button type="button" onClick={() => onOpenTask({ taskId: s.closedTaskId, expectedKey: s.patientKey, sameKana: null, name: s.patient?.name ?? null })}>
+                    <button type="button" onClick={() => onOpenTask({ taskId: s.closedTaskId, kind: s.kind, expectedKey: s.patientKey, sameKana: null, name: s.patient?.name ?? null })}>
                       閉じた作業を開く
                     </button>
                   </li>
@@ -630,8 +692,10 @@ function EndEnrollmentDialog({
         <dt>主担当</dt>
         <dd>{row.primaryStaff === null ? 'なし' : staffText(row.primaryStaff)}</dd>
         <dt>開いた作業</dt>
-        <dd>{row.openTaskId === null ? 'なし' : 'あり'}</dd>
+        <dd>{row.openTasks.length === 0 ? 'なし' : `${row.openTasks.map((t) => kindLabel(t.kind)).join('・')}（${row.openTasks.length}件）`}</dd>
       </dl>
+      {row.openTasks.length > 0 && <p>登録を終えても、作業は開いたままです。それぞれ閉じるか取り消してください。</p>}
+      <p>登録を終えると、この患者の受診の途切れも、結果のない検査の指示も拾いません。</p>
       <fieldset>
         <legend>終える理由（既定はありません）</legend>
         {endReasons.map((r, i) => (

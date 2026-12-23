@@ -1,0 +1,148 @@
+/* 検査漏れの作業の画面で足す見た目（docs/specs/missed-lab-follow-up.md 12節）。値は web/src/ui/tokens.css の変数だけを使う。 */
+
+/* 作業の種類：どの種類も同じ枠と太字。種類の違いは文字で出し、色を変えない（12.2、F-25・F-31） */
+.kind {
+  display: inline-block;
+  padding: 0 var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-bold);
+  white-space: nowrap;
+}
+
+/* K1：表の上の1行と、種類の選ぶ欄 */
+.line {
+  margin: var(--zero-space-1) 0;
+  line-height: var(--zero-line-height-dense);
+}
+
+.kindFilter {
+  display: inline-flex;
+  gap: var(--zero-space-2);
+  align-items: center;
+}
+
+.sub {
+  font-size: var(--zero-font-size-sub);
+}
+
+.marks {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-half);
+  align-items: flex-start;
+}
+
+.limits {
+  columns: 2;
+  column-gap: var(--zero-space-6);
+  font-size: var(--zero-font-size-sub);
+}
+
+.limits li {
+  break-inside: avoid;
+}
+
+/* K2：連絡の前に確かめること。いつも出すので注意の色にせず、2px の枠でほかの節より先に目に入れる（12.4） */
+.before {
+  padding: var(--zero-space-1) var(--zero-space-3);
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.before h2,
+.before p {
+  margin: 0;
+}
+
+.checks {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content;
+  gap: var(--zero-space-half) var(--zero-space-3);
+  align-items: center;
+  margin: var(--zero-space-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.checks li {
+  display: contents;
+}
+
+.orders {
+  border-collapse: collapse;
+}
+
+.orders th,
+.orders td {
+  padding: var(--zero-space-1) var(--zero-space-3);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+}
+
+.orders .group {
+  background: var(--zero-color-surface-muted);
+}
+
+.orders .number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.groupNote {
+  margin-left: var(--zero-space-3);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+/* 窓（K6・K7）。患者・種類・閉じた後の文・操作の列は、中身がスクロールしても見えたままにする */
+.context {
+  line-height: var(--zero-line-height-dense);
+}
+
+.facts {
+  margin: 0;
+  line-height: var(--zero-line-height-dense);
+}
+
+.facts p,
+.after p {
+  margin: 0;
+}
+
+.after {
+  line-height: var(--zero-line-height-dense);
+}
+
+.choices {
+  display: grid;
+  gap: var(--zero-space-half);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choices legend {
+  padding: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.choice {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: baseline;
+}
+
+.why {
+  display: block;
+  margin-left: var(--zero-space-5);
+  font-size: var(--zero-font-size-sub);
+}
+
+.nested {
+  margin-left: var(--zero-space-5);
+}
