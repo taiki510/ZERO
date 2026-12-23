@@ -129,6 +129,8 @@ type World = {
   encounter: Json
   /** 先に見る差し替え。undefined ならふつうに答える。 */
   on?: (method: string, path: string, body: Json) => Response | undefined | Promise<Response | undefined>
+  /** 真なら、サーバーは書いて（記録は残って）、応答だけが失われる。 */
+  lose?: (method: string, path: string) => boolean
 }
 const world = (over: Partial<World> = {}): World => ({ reports: [], followUps: [], kinds: [...allKinds], notices: [], encounter: {}, ...over })
 
@@ -292,7 +294,8 @@ function serve(w: World): Call[] {
       const method = init?.method ?? 'GET'
       const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Json) : null
       calls.push({ method, url, path, body })
-      return (await w.on?.(method, path, body ?? {})) ?? route(method, path, body ?? {}, new URLSearchParams(q))
+      const answer = (await w.on?.(method, path, body ?? {})) ?? route(method, path, body ?? {}, new URLSearchParams(q))
+      return w.lose?.(method, path) === true ? networkDown() : answer
     }),
   )
   return calls
@@ -384,16 +387,37 @@ const kindBox = (root: HTMLElement) => within(root).getByRole('combobox', { name
 const memoBox = (root: HTMLElement) => within(root).getByRole('textbox', { name: /メモ/ }) as HTMLTextAreaElement
 const dateBoxes = (root: HTMLElement) => [...root.querySelectorAll<HTMLInputElement>('input[type="date"], input[type="time"], input[type="datetime-local"]')]
 
+/** その採取日の報告を開く（もう開いていればそのまま）。 */
+async function openReport(collectedOn: string) {
+  await settle()
+  if (screen.queryByRole('article', { name: `検査結果 採取 ${slash(collectedOn)}` }) === null) fireEvent.click((await screen.findAllByRole('button', { name: new RegExp(slash(collectedOn)) }))[0]!)
+  return article(collectedOn)
+}
+/** 確認済みの報告の［対応を指示する］の窓を開く（後から指示する。種類が読めるまで待つ）。 */
+async function openLater(collectedOn = '2026-12-15') {
+  fireEvent.click(await within(await article(collectedOn)).findByRole('button', { name: '対応を指示する' }))
+  const dialog = await screen.findByRole('dialog')
+  await waitFor(() => expect(kindBox(dialog).options.length).toBeGreaterThan(1))
+  return dialog
+}
+/** 指示の段を持つ窓（続きの段・後から指示する窓）を、送らずに閉じる。 */
+async function leaveInstruct() {
+  fireEvent.click(button(dialogNow(), /^(対応を指示せずに閉じる|やめる)$/))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+}
+
 /** ［確認済みにする］を押し、確認が済んだ続きの段まで進む。 */
 async function confirmToNext(collectedOn = '2026-12-15') {
   fireEvent.click(button(await article(collectedOn), '確認済みにする'))
   const first = await screen.findByRole('dialog')
   fireEvent.click(button(first, '確認済みにする'))
+  await screen.findByRole('dialog', { name: '検査結果を確認済みにしました' })
+  await settle() // 種類の一覧を、続きの段になってから読む作りでも、読み終えてから操作する
   return screen.findByRole('dialog', { name: '検査結果を確認済みにしました' })
 }
 /** ［受診時に説明したと記録する］の窓を X から開く。 */
-async function openExplain() {
-  const opener = await within(await article()).findByRole('button', { name: '受診時に説明したと記録する' })
+async function openExplain(collectedOn?: string) {
+  const opener = await within(await article(collectedOn)).findByRole('button', { name: '受診時に説明したと記録する' })
   opener.focus()
   fireEvent.click(opener)
   return screen.findByRole('dialog', { name: '受診時に説明したと記録する' })
@@ -827,6 +851,198 @@ describe('REQ-605・HZ-575・HZ-570 確認の窓の続き（13.7 の1・2。lf-c
   })
 })
 
+describe('HZ-575・HZ-577 指示がサーバーに残ったのに応答が失われ、そのまま窓を閉じた（PR #1080 の実装前の確かめの1）', () => {
+  const noInstruction = /対応：\s*対応の指示なし/
+  /** 画面の文字（タブの名前を除く。件数の「（件数を読み込めません）」を、対応の欄の知らせと数えないため）。 */
+  const shownText = () => {
+    const copy = document.body.cloneNode(true) as HTMLElement
+    copy.querySelectorAll('[role="tab"]').forEach((el) => el.remove())
+    return flat(copy)
+  }
+  type Way = 'next' | 'explained' | 'later'
+  /** 指示を送り、サーバーには残るが応答は失われる。そのまま窓を閉じる。 */
+  const loseAndLeave = async (open: (who: Who) => Promise<void>, way: Way, failsAfter: (path: string) => boolean = () => false) => {
+    const net = { lost: false, down: false }
+    const w = world({ reports: [report('r-1', p1, way === 'later' ? {} : { state: 'pending' })] })
+    w.lose = (m, path) => {
+      if (m !== 'POST' || !path.endsWith('/follow-ups') || net.lost) return false
+      net.lost = net.down = true
+      return true
+    }
+    w.on = (m, path) => (net.down && m === 'GET' && failsAfter(path) ? networkDown() : undefined)
+    const calls = serve(w)
+    show(physician)
+    await open(p1)
+    const dialog = way === 'later' ? await openLater() : await confirmToNext()
+    fireEvent.change(kindBox(dialog), { target: { value: way === 'explained' ? 'k-explain' : 'k-phone' } })
+    if (way === 'explained') fireEvent.click(within(dialog).getByRole('checkbox', { name: /この受付/ }))
+    fireEvent.click(button(dialog, way === 'explained' ? '説明したと記録する' : '指示する'))
+    await within(dialogNow()).findByRole('alert')
+    expect(w.followUps, '準備：サーバーには指示が残っている').toHaveLength(1)
+    await leaveInstruct()
+    return { calls, net, w }
+  }
+
+  it.each([
+    ['X：続きの段で電話で連絡', openX, 'next', /電話で連絡.{0,12}対応待ち/],
+    ['LR：続きの段で電話で連絡', openLr, 'next', /電話で連絡.{0,12}対応待ち/],
+    ['X：続きの段で受診時に説明・いま説明した', openX, 'explained', /受診時に説明.{0,12}対応済み/],
+    ['X：後から［対応を指示する］', openX, 'later', /電話で連絡.{0,12}対応待ち/],
+    ['LR：後から［対応を指示する］', openLr, 'later', /電話で連絡.{0,12}対応待ち/],
+  ] as const)('%s：閉じると、残った指示の種類と状態が報告の対応の欄に出て、「対応の指示なし」と出さない', async (_name, open, way, expected) => {
+    const { calls, w } = await loseAndLeave(open, way)
+    const shown = await reportShows(expected)
+    await settle()
+    expect(flat(shown)).not.toMatch(noInstruction)
+    expect(shownText()).not.toMatch(noInstruction)
+    // 閉じる操作は、指示を送り直さない
+    expect(posts(calls, '/follow-ups')).toHaveLength(1)
+    expect(w.followUps).toHaveLength(1)
+    await notOnBody('結果が分からないまま閉じた後')
+  })
+
+  const allReads = (path: string) => /^\/api\/(patients\/p-1\/lab-|lab-reports\/)/.test(path)
+  const followUpReads = (path: string) => path === '/api/patients/p-1/lab-followups'
+  it.each([
+    ['X：続きの段。検査結果と指示の読みがどちらも失敗', openX, 'next', allReads],
+    ['LR：続きの段。検査結果と指示の読みがどちらも失敗', openLr, 'next', allReads],
+    ['X：続きの段。指示の並びの読みだけが失敗', openX, 'next', followUpReads],
+    ['X：いま説明した。検査結果と指示の読みがどちらも失敗', openX, 'explained', allReads],
+    ['X：後から［対応を指示する］。検査結果と指示の読みがどちらも失敗', openX, 'later', allReads],
+  ] as const)('%s：閉じた後の読み直しも失敗したら、「対応の指示なし」と言い切らず、読めていないことを出す。読めるようになって開き直すと、残った指示が出る', async (_name, open, way, fails) => {
+    const { net } = await loseAndLeave(open, way, fails)
+    const expected = way === 'explained' ? /受診時に説明.{0,12}対応済み/ : /電話で連絡.{0,12}対応待ち/
+    // 読めないと伝える（13.9 の「読み込めない」。空と見分ける）。別の読みから正しい指示を出せるなら、それでもよい
+    await waitFor(() => expect(expected.test(shownText()) || /読み込め(ません|ていません|なかった)|確かめられません|分かりません/.test(shownText()), '読めていないことも、残った指示も出ていない').toBe(true))
+    await settle(200)
+    expect(shownText()).not.toMatch(noInstruction)
+    net.down = false
+    await open(p1)
+    expect(flat(await reportShows(expected))).not.toMatch(noInstruction)
+  })
+})
+
+describe('HZ-570 窓の入力を、別の報告・別の指示・別の患者に持ち越さない（PR #1080 の実装前の確かめの2）', () => {
+  const dayA = '2026-12-15'
+  const dayB = '2026-11-10'
+  const leftover = '報告Aの相談。架空のメモ'
+
+  it.each([
+    ['X：Aの続きの段 → 同じ患者のBの［対応を指示する］', openX, 'next', 'later', p1],
+    ['LR：Aの続きの段 → 同じ患者のBの［対応を指示する］', openLr, 'next', 'later', p1],
+    ['X：Aの［対応を指示する］ → 同じ患者のBの［対応を指示する］', openX, 'later', 'later', p1],
+    ['X：Aの続きの段 → 同じ患者のBの続きの段', openX, 'next', 'next', p1],
+    ['X：Aの［対応を指示する］ → 同じ読みの別の患者のBの［対応を指示する］', openX, 'later', 'later', p2],
+    ['X：Aの続きの段 → 同じ読みの別の患者のBの続きの段', openX, 'next', 'next', p2],
+  ] as const)('%s：Aで種類とメモを入れて送らずに閉じると、Bの窓は「選んでください」とメモなしで始まり、送る本文にAのメモが入らない', async (_name, open, first, second, whoB) => {
+    const stateOf = (step: 'next' | 'later') => (step === 'next' ? 'pending' : 'reviewed')
+    const w = world({ reports: [report('r-1', p1, { collectedOn: dayA, state: stateOf(first) }), report('r-2', whoB, { collectedOn: dayB, state: stateOf(second) })] })
+    const calls = serve(w)
+    show(physician)
+    const openWindow = async (step: 'next' | 'later', day: string) => {
+      await openReport(day)
+      return step === 'next' ? confirmToNext(day) : openLater(day)
+    }
+    await open(p1)
+    const a = await openWindow(first, dayA)
+    fireEvent.change(kindBox(a), { target: { value: 'k-phone' } })
+    fireEvent.change(memoBox(a), { target: { value: leftover } })
+    await leaveInstruct()
+    expect(posts(calls, '/follow-ups')).toEqual([])
+
+    if (whoB !== p1) await open(whoB)
+    const b = await openWindow(second, dayB)
+    expect(flat(b)).toContain(whoB.patientNumber)
+    expect(kindBox(b).selectedOptions[0]!.text).toBe('選んでください')
+    expect(button(b, '指示する').disabled).toBe(true)
+    expect(memoBox(b).value).toBe('')
+    fireEvent.change(kindBox(b), { target: { value: 'k-guide' } })
+    expect(memoBox(b).value, '種類を選んだ後').toBe('')
+    fireEvent.click(button(b, '指示する'))
+    await waitFor(() => expect(posts(calls, '/follow-ups')).toHaveLength(1))
+    const sent = posts(calls, '/follow-ups')[0]!
+    expect(sent.path).toBe('/api/lab-reports/r-2/follow-ups')
+    expect(sent.body).toMatchObject({ patientId: whoB.patientId, reviewId: 'rv-r-2-1', resultIds: ['res-r-2-a', 'res-r-2-f'], kindId: 'k-guide', memo: null, completeAtVisit: false })
+    expect(JSON.stringify(sent.body)).not.toContain(leftover)
+  })
+
+  it('X：Aの続きの段で「いま説明した」を入れて送らずに閉じると、Bの続きの段で「受診時に説明」を選んでもチェックは入っていない（Bを説明済みとして送らない）', async () => {
+    const calls = serve(world({ reports: [report('r-1', p1, { collectedOn: dayA, state: 'pending' }), report('r-2', p1, { collectedOn: dayB, state: 'pending' })] }))
+    show(physician)
+    await openX(p1)
+    await openReport(dayA)
+    const a = await confirmToNext(dayA)
+    fireEvent.change(kindBox(a), { target: { value: 'k-explain' } })
+    fireEvent.click(within(a).getByRole('checkbox', { name: /この受付/ }))
+    await leaveInstruct()
+    await openReport(dayB)
+    const b = await confirmToNext(dayB)
+    expect(kindBox(b).selectedOptions[0]!.text).toBe('選んでください')
+    fireEvent.change(kindBox(b), { target: { value: 'k-explain' } })
+    expect((within(b).getByRole('checkbox', { name: /この受付/ }) as HTMLInputElement).checked).toBe(false)
+    fireEvent.click(button(b, '指示する'))
+    await waitFor(() => expect(posts(calls, '/follow-ups')).toHaveLength(1))
+    expect(posts(calls, '/follow-ups')[0]!.path).toBe('/api/lab-reports/r-2/follow-ups')
+    expect(posts(calls, '/follow-ups')[0]!.body).toMatchObject({ patientId: 'p-1', kindId: 'k-explain', completeAtVisit: false })
+  })
+
+  it.each([
+    ['同じ患者の別の報告の指示', p1],
+    ['同じ読みの別の患者の指示', p2],
+  ])('受診時に説明したと記録する窓：メモを入れて［やめる］で閉じると、%s の窓のメモは空で、送る本文に前のメモが入らない', async (_name, whoB) => {
+    const calls = serve(
+      world({ reports: [report('r-1', p1, { collectedOn: dayA }), report('r-2', whoB, { collectedOn: dayB })], followUps: [followUp('f-1', p1, 'r-1', explainKind), followUp('f-2', whoB, 'r-2', explainKind)] }),
+    )
+    show(physician)
+    await openX(p1)
+    await openReport(dayA)
+    const a = await openExplain(dayA)
+    fireEvent.change(memoBox(a), { target: { value: leftover } })
+    fireEvent.click(button(a, 'やめる'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    if (whoB !== p1) await openX(whoB)
+    await openReport(dayB)
+    const b = await openExplain(dayB)
+    expect(flat(b)).toContain('f-2 のメモ')
+    expect(memoBox(b).value).toBe('')
+    fireEvent.click(button(b, '説明したと記録する'))
+    await waitFor(() => expect(posts(calls)).toHaveLength(1))
+    expect(posts(calls)[0]!.path).toBe('/api/lab-followups/f-2/actions')
+    expect(posts(calls)[0]!.body).toMatchObject({ patientId: whoB.patientId, encounterId: encounterOf(whoB) })
+    expect(JSON.stringify(posts(calls)[0]!.body)).not.toContain(leftover)
+  })
+
+  it.each([
+    ['同じ患者の別の指示', p1],
+    ['同じ読みの別の患者の指示', p2],
+  ])('指示を取り下げる窓：理由を入れて［やめる］で閉じると、%s の窓の理由は空で［取り下げる］を押せず、送る理由は入れ直したもの', async (_name, whoB) => {
+    const calls = serve(world({ reports: [report('r-1', p1), report('r-2', p2)], followUps: [followUp('f-1', p1, 'r-1'), followUp('f-2', whoB, whoB === p1 ? 'r-1' : 'r-2', guideKind)] }))
+    show(physician)
+    const a = await openWithdraw('f-1')
+    fireEvent.change(reasonBox(a), { target: { value: leftover } })
+    fireEvent.click(button(a, 'やめる'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    if (whoB === p1) {
+      fireEvent.click(button(lf2(), /^受診の案内/)) // LF2 の中で、もう1つの指示を選ぶ
+      await within(lf2()).findByText(/f-2 のメモ/)
+      fireEvent.click(button(lf2(), '指示を取り下げる'))
+    } else {
+      await openWithdraw('f-2')
+    }
+    const b = await screen.findByRole('dialog', { name: '指示を取り下げる' })
+    expect(flat(b)).toContain('f-2 のメモ')
+    expect(reasonBox(b).value).toBe('')
+    expect(button(b, '取り下げる').disabled).toBe(true)
+    fireEvent.change(reasonBox(b), { target: { value: '案内は不要になった' } })
+    fireEvent.click(button(b, '取り下げる'))
+    await waitFor(() => expect(posts(calls)).toHaveLength(1))
+    expect(posts(calls)[0]!.path).toBe('/api/lab-followups/f-2/withdrawal')
+    expect(posts(calls)[0]!.body).toMatchObject({ patientId: whoB.patientId, reason: '案内は不要になった' })
+  })
+})
+
 describe('REQ-604・HZ-573 訂正の後に確認し直す窓の「この報告への対応」（13.7 の3。lf-reconfirm.html）', () => {
   const told = { toldPatient: true, toldAt: '2026-12-16T02:20:00+00:00', toldMethod: 'phone' }
   const corrected = () =>
@@ -871,6 +1087,29 @@ describe('REQ-604・HZ-573 訂正の後に確認し直す窓の「この報告�
     await waitFor(() => expect(posts(calls, '/withdrawal')).toHaveLength(1))
     expect(posts(calls)[0]!.path).toBe('/api/lab-followups/f-2/withdrawal')
     expect(posts(calls)[0]!.body).toMatchObject({ patientId: 'p-1', reason: '訂正で不要になった' })
+  })
+
+  it('HZ-570 ［取り下げる］の理由を入れてやめると、別の行の［取り下げる］の理由は空で、送る理由は入れ直したもの（PR #1080 の実装前の確かめの2）', async () => {
+    const calls = serve(corrected())
+    const { rowOf } = await openReconfirm()
+    const reasonNow = () => screen.findByRole('textbox', { name: /取り下げる理由/ })
+    const around = (box: HTMLElement) => box.closest<HTMLElement>('[role="dialog"]')!
+    fireEvent.click(button(rowOf('f-2'), '取り下げる'))
+    const a = await reasonNow()
+    fireEvent.change(a, { target: { value: 'f-2 のための架空の理由' } })
+    fireEvent.click(button(around(a), 'やめる'))
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: /取り下げる理由/ })).toBeNull())
+    // やめた後に確認し直す窓へ戻るか、窓ごと閉じるかは決まっていない。閉じていれば開き直す
+    if (screen.queryByRole('dialog') === null) fireEvent.click(button(await article(), '確認済みにする'))
+    const row = (await screen.findByText(/f-3 のメモ/, { selector: '[role="dialog"] *' })).closest('tr')!
+    fireEvent.click(button(row, '取り下げる'))
+    const b = await reasonNow()
+    expect((b as HTMLTextAreaElement).value).toBe('')
+    fireEvent.change(b, { target: { value: '別の理由' } })
+    fireEvent.click(button(around(b), '取り下げる'))
+    await waitFor(() => expect(posts(calls, '/withdrawal')).toHaveLength(1))
+    expect(posts(calls)[0]!.path).toBe('/api/lab-followups/f-3/withdrawal')
+    expect(posts(calls)[0]!.body).toMatchObject({ patientId: 'p-1', reason: '別の理由' })
   })
 
   it('初めて確認する窓（指示がない）には「この報告への対応」の表を出さない', async () => {
@@ -1347,7 +1586,7 @@ describe('HZ-570・HZ-571 操作の順番を入れ替えても成り立つ（des
     }
   }
 
-  it.each([1026, 10261, 10262])('種 %i：同じ読みの P1・P2 を開き替えながら、確認して指示する・指示せずに閉じる・後から指示する・説明したと記録する・取り下げるを混ぜても、送る患者・受付・報告・指示は、いつも開いている患者のもの', async (seed) => {
+  it.each([1026, 10261, 10262])('種 %i：同じ読みの P1・P2 を開き替えながら、確認して指示する・指示せずに閉じる・後から指示する・説明したと記録する・取り下げるを混ぜても、送る患者・受付・報告・指示・メモ・理由は、いつも開いている患者とその回のもの。窓に前の回の入力は残らない', async (seed) => {
     const next = random(seed)
     const w = world()
     const add = (who: Who, i: number) => {
@@ -1369,14 +1608,19 @@ describe('HZ-570・HZ-571 操作の順番を入れ替えても成り立つ（des
         await openX(who)
         const dialog = await confirmToNext(opened.collectedOn)
         expect(flat(dialog)).toContain(who.patientNumber)
+        // 前の回（別の報告・別の患者）の入力が残っていない
+        expect([kindBox(dialog).selectedOptions[0]!.text, memoBox(dialog).value]).toEqual(['選んでください', ''])
+        const memo = `${i}回目のメモ`
         const instruct = async (root: HTMLElement, kindId: string) => {
           await waitFor(() => expect(kindBox(root).options.length).toBe(4))
           fireEvent.change(kindBox(root), { target: { value: kindId } })
+          fireEvent.change(memoBox(root), { target: { value: memo } })
           if (op === 3) fireEvent.click(within(root).getByRole('checkbox', { name: /この受付/ }))
           fireEvent.click(button(root, op === 3 ? '説明したと記録する' : '指示する'))
           await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
         }
         if (op === 1) {
+          fireEvent.change(memoBox(dialog), { target: { value: `${i}回目に捨てた書きかけ` } })
           fireEvent.click(button(dialog, '対応を指示せずに閉じる'))
           await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
           await waitFor(async () => expect(flat(await article(opened.collectedOn))).toMatch(/対応の指示なし/))
@@ -1386,19 +1630,26 @@ describe('HZ-570・HZ-571 操作の順番を入れ替えても成り立つ（des
           await instruct(dialog, op === 0 ? 'k-phone' : 'k-explain')
         }
         const made = w.followUps.at(-1)!
+        expect(posts(calls, '/follow-ups').at(-1)!.body?.memo).toBe(memo)
         if (op === 2) {
           const explain = await waitFor(async () => button(await article(opened.collectedOn), '受診時に説明したと記録する'))
           fireEvent.click(explain)
-          fireEvent.click(button(await screen.findByRole('dialog'), '説明したと記録する'))
+          const window = await screen.findByRole('dialog')
+          expect(memoBox(window).value).toBe('')
+          fireEvent.change(memoBox(window), { target: { value: `${i}回目の説明` } })
+          fireEvent.click(button(window, '説明したと記録する'))
           await waitFor(() => expect(made.state).toBe('completed'))
+          expect(posts(calls, '/actions').at(-1)!.body?.note).toBe(`${i}回目の説明`)
         }
         if (op === 0) {
           made.memo = `${made.followUpId} のメモ`
           const withdraw = await openWithdraw(made.followUpId)
           expect(flat(withdraw)).toContain(who.patientNumber)
-          fireEvent.change(reasonBox(withdraw), { target: { value: '架空の理由' } })
+          expect(reasonBox(withdraw).value).toBe('')
+          fireEvent.change(reasonBox(withdraw), { target: { value: `${i}回目の理由` } })
           fireEvent.click(button(withdraw, '取り下げる'))
           await waitFor(() => expect(made.state).toBe('withdrawn'))
+          expect(posts(calls, '/withdrawal').at(-1)!.body?.reason).toBe(`${i}回目の理由`)
         }
         await settle()
         expect(flat(banner())).toContain(who.patientNumber)
