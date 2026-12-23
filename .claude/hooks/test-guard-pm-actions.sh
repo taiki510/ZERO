@@ -733,6 +733,10 @@ BODY="Refs #9" view "tests/A.cs" "" "$(rv "$AFTER" コード 承認)"
 WANT="Refs #9 のIssueのラベルを読めません" expect 3 "Refs #N のIssueのラベルを読めなければ「確かめられない」" check
 rm -f "$F/issue.fail"
 echo "risk:C" >"$F/issue-labels.txt"
+CROSS=true ISSUE=9 view "src/A.cs" ""
+WANT="コード のレビュー結果がない" expect 1 "ADR-0061：別のリポジトリからのPRでは、閉じるIssueの risk:C で区分を緩めない" check
+ISSUE=9 view "src/A.cs" ""
+expect 0 "同じリポジトリのPRでは、閉じるIssueの risk:C を今までどおり区分に使う" check
 BODY="Refs #9" view "src/A.cs" ""
 WANT="コード のレビュー結果がない" expect 1 "Refs #N のIssueのリスクCは当てない（Refs で区分を緩められない）" check
 echo "gate-change-approved" >"$F/issue-labels.txt"

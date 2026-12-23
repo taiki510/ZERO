@@ -55,12 +55,13 @@ pr() {
   jq -n --argjson n "$1" --argjson d "$2" --argjson c "$3" --arg b "$4" '{number: $n, title: "PR\($n)", headRefName: "b\($n)",
     author: {login: "x"}, isDraft: $d, mergeable: "MERGEABLE", labels: [], statusCheckRollup: $c,
     comments: (if $b == "" then [] else ($b | split("|") | to_entries
-      | map({author: {login: "r"}, createdAt: "2026-12-1\(.key)T00:00:00Z", body: .value})) end)}'
+      | map({author: {login: "r"}, createdAt: "2026-12-1\(.key)T00:00:00Z",
+          authorAssociation: (if (.value | startswith("外の人：")) then "NONE" else "COLLABORATOR" end), body: (.value | ltrimstr("外の人："))})) end)}'
 }
 run() { printf '{"__typename":"CheckRun","name":"CI","startedAt":"%s","status":"%s","conclusion":"%s","detailsUrl":"https://x/actions/runs/77/job/1"}' "$1" "$2" "$3"; }
 {
   pr 1 false "[$(run 2026-12-15T01:00:00Z COMPLETED CANCELLED),$(run 2026-12-15T02:00:00Z COMPLETED SUCCESS)]" \
-    "【レビュー結果】コード：要修正|## 【レビュー結果】コード：承認"
+    "【レビュー結果】コード：要修正|## 【レビュー結果】コード：承認|外の人：【レビュー結果】コード：要修正"
   pr 2 false "[$(run 2026-12-15T01:00:00Z COMPLETED FAILURE)]" ""
   pr 3 false "[$(run 2026-12-15T01:00:00Z IN_PROGRESS '')]" ""
   pr 4 true "[$(run 2026-12-15T01:00:00Z COMPLETED SUCCESS)]" ""
@@ -91,7 +92,7 @@ check "main のCIは、取り消された実行を除いた最新を出す" 'gre
 check "毎日の全件が落ちていれば、後のプッシュのCIと別の行に出す（動いている途中の回でなく、終わった最新の回。#1031）" \
   'grep -q "^毎日の全件：failure（ddddddd" "$T/out"'
 check "取り消された後に動き直して通った検査を、落ちたと数えない" 'block 1 | grep -q "CI：通った"'
-check "レビュー結果は役割ごとの最後のもの" 'block 1 | grep -q "レビュー：コード=承認"'
+check "レビュー結果は、共同作業者が書いた、役割ごとの最後のもの（外の人のものは数えない。ADR-0061）" 'block 1 | grep -q "レビュー：コード=承認"'
 check "落ちたCI・結果待ちのCIを見分ける" 'block 2 | grep -q "落ちている（CI=FAILURE、実行 77）" && block 3 | grep -q "結果待ち"'
 check "取り込みの検査は、CIが通り、下書きでなく、要修正のないPRだけにかける" '[[ "$(sort -u "$T/f/ready.log")" == 1 ]]'
 check "Issueは最初に当てはまった種類に1回だけ出し、改善候補は件数だけ" \

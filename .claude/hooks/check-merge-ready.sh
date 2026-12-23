@@ -111,6 +111,8 @@ pr_labels="$(jq -r '.labels[].name' <<<"$info")"
 labels="$pr_labels"
 for issue in $(jq -r '.closingIssuesReferences[]?.number' <<<"$info"); do
   il="$(tmo gh issue view "$issue" --json labels --jq '.labels[].name' 2>/dev/null)" || cannot "Issue #$issue のラベルを読めません"
+  # 別のリポジトリからのPRでは、閉じるIssueの risk:C を数えない（外の人が Closes #N と書くだけで区分を緩められないように。ADR-0061）
+  jq -e '.isCrossRepository == false' >/dev/null 2>&1 <<<"$info" || il="$(grep -vxF risk:C <<<"$il" || true)"
   labels+=$'\n'"$il"
 done
 # 設計メモ・実装前の受入テストのPRは、実装のチケットを閉じないよう「Refs #N」で参照する（#170）。閉じるIssueに
