@@ -97,7 +97,7 @@ async function serveCare(page: Page, server: Server): Promise<void> {
     if (path.endsWith('/staff-candidates')) return reply(route, { items: [] })
     if (path.endsWith('/close') && server.close !== undefined) return reply(route, server.close.body, server.close.status)
     if (path.endsWith('/tasks')) {
-      const toCheck = { enrollmentId: 'en-9', version: 1, patientKey: key('0056299'), state: 'not_found', stateText: '連携元に患者がいない', sinceDate: null, startedAt: null, primaryStaff: null, openTasks: [] }
+      const toCheck = { enrollmentId: 'en-9', version: 1, patientKey: key('0056299'), state: 'not_found', stateText: '連携元で患者が見つからない', sinceDate: '2026-12-21', startedAt: '2026-06-01T00:00:00Z', primaryStaff: null, openTasks: [] }
       return reply(route, {
         items, counts: { all: items.length, unassigned: 2, mine: 0 }, stillMatchingAfterClose: [], enrollmentsToCheck: [toCheck],
         lastRun: { runAt: '2026-12-22T09:12:00+09:00' }, ranToday: true,

@@ -550,13 +550,16 @@ public sealed class Issue562ZeroSourceTests : Issue562ZeroTestBase
     public async Task LM4_marked_test_names_codes_values_units_laboratory_accession_and_physician_never_appear_in_the_searches_care_responses_logs_or_care_tables()
     {
         // 緊急の印・検体は、目印の文字を入れられる欄がない（決まった値の列）ので、LM-4 の(1) の要素の一覧で確かめる。
+        // 台帳に登録した職員の ID は care の表に残るのが正しい（care-followup.md 5.2 の started_by）。指示した医師が検査の側から流れ込まないことを見分けるため、
+        // 登録・設定・抽出・閲覧は、指示した医師とは別の職員が行う。職員の候補（GET /staff-candidates）は職員の一覧そのものなので、ここでは見ない。
         AdvanceClockPastNow(14);
         var c = await LrSetupAsync();
         await MarkMastersAsync(c);
         var (order, _) = await FinalizedLabAsync(c.S, c.M, c.P1, c.E1, "same_day");
         await ImportOkAsync(c.S.Clerk, File([R("ACC-MEJIRUSHI", c.O1, c.N1, c.Today, itemName: "メジルシ結果名", value: "97.53", unit: "mejirushi/L")]));
         var (admin, _) = await StaffOfAsync(c.S.Tenant, Role.Admin, 91);
-        await EnrollAsync(c.S.Physician, c.N1, 1);
+        var (nurse, nurseStaff) = await StaffOfAsync(c.S.Tenant, Role.Nurse, 92);
+        await EnrollAsync(nurse, c.N1, 1);
         await SetDaysAsync(admin, "care.extraction.lab_overdue_days", 14);
         var logsBefore = Logs.Lines.Count;
 
@@ -567,23 +570,42 @@ public sealed class Issue562ZeroSourceTests : Issue562ZeroTestBase
             ("指示の検索", (await OrdersAsync(c.S.Clerk, c.P1)).Json),
             ("報告の検索", (await ReportsAsync(c.S.Clerk, c.P1)).Json),
         };
-        foreach (var path in new[] { "/conditions", "/tasks?state=open", $"/tasks/{task}", "/enrollments" })
+        foreach (var path in new[] { "/conditions", "/tasks?state=open", "/tasks?state=closed", $"/tasks/{task}", $"/tasks/{task}/fhir", "/extraction-runs/latest" })
         {
             var response = await c.S.Clerk.GetAsync(Care + path);
             Assert.True(response.StatusCode == HttpStatusCode.OK, $"{path} が {(int)response.StatusCode}");
             bodies.Add((path, await response.Content.ReadAsStringAsync(Ct)));
         }
 
+        // 台帳の読みは、患者の鍵を URL に出さない検索の口だけ（care-followup.md 8.1）
+        var search = await c.S.Clerk.PostAsync($"{Care}/enrollments/search", new JsonObject { ["patientKey"] = CareKey(c.N1) });
+        Assert.True(search.StatusCode == HttpStatusCode.OK, $"台帳の検索が {(int)search.StatusCode}");
+        var ledger = await search.Content.ReadAsStringAsync(Ct);
+        Assert.Contains("diabetes", ledger, StringComparison.Ordinal); // 対照：台帳の行が返っている
+        bodies.Add(("台帳の検索", ledger));
+
         var extraction = await ExtractAsync(c);
+        Assert.True(extraction.StatusCode == HttpStatusCode.OK, $"抽出が {(int)extraction.StatusCode}");
         bodies.Add(("抽出の応答", await extraction.Content.ReadAsStringAsync(Ct)));
         foreach (var table in await CareTablesAsync()) bodies.Add(($"care.{table}", await ValueColumnsTextAsync($"care.{table}", "true")));
         bodies.Add(("ログ", string.Join('\n', Logs.Lines.Skip(logsBefore))));
 
         Assert.Contains(order, bodies[0].Text, StringComparison.Ordinal); // 対照：目印の付いた指示そのものは返っている
-        string[] marks = ["メジルシ", "ACC-MEJIRUSHI", "mejirushi", "97.53", Hba1c, Fpg, c.S.PhysicianStaff.StaffId.ToString()];
+        var physician = c.S.PhysicianStaff.StaffId.ToString();
+        string[] marks = ["メジルシ", "ACC-MEJIRUSHI", "mejirushi", "97.53", Hba1c, Fpg, physician, c.S.PhysicianStaff.User.DisplayName];
         foreach (var (where, text) in bodies)
             foreach (var mark in marks)
                 Assert.False(text.Contains(mark, StringComparison.OrdinalIgnoreCase), $"{where} に、検査の中身か人の目印 {mark} が出ている");
+
+        // 職員の ID は uuid の列に入り、上の ValueColumnsTextAsync は uuid の列を外す（#726）。医師の ID は、行の全部の列で見る。
+        Assert.Equal(physician, (string?)await ScalarAdminAsync("SELECT finalized_by::text FROM orders.lab_order_version WHERE lab_order_id = @o", ("o", Guid.Parse(order)))); // 対照：指示した医師
+        var rows = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var table in await CareTablesAsync())
+            rows[table] = (string)(await ScalarAdminAsync($"SELECT coalesce(string_agg(to_jsonb(x)::text, ' '), '') FROM care.{table} x"))!;
+        Assert.Contains(nurseStaff.StaffId.ToString(), rows["enrollment"], StringComparison.Ordinal); // 対照：uuid の列の職員の ID が見えている
+        Assert.Contains(order, rows["task_trigger"], StringComparison.Ordinal); // 対照：指示の参照は入っている
+        foreach (var (table, text) in rows)
+            Assert.False(text.Contains(physician, StringComparison.OrdinalIgnoreCase), $"care.{table} に、指示した医師の職員 ID が入っている");
     }
 
     /// <summary>マスタの検査の名前と検査会社の名前を目印にする。目印が本当に入ったことも確かめる。</summary>
