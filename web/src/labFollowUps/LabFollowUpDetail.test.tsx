@@ -275,3 +275,74 @@ describe('誤記の印を付ける（PR #940 の臨床安全 S2。HZ-571。6.5�
     expect(screen.queryByRole('button', { name: '誤記の印を付ける' })).toBeNull()
   })
 })
+
+describe('UI-7-6・FS-7 操作の後のフォーカス（PR #1090 の画面 U2）：押したボタンが残っていればそこへ戻し、ページの外（body）に落とさない', () => {
+  const blocked = { rejectionId: 'x-1', reason: 'identity-changed', identitySuspect: true, acknowledged: false, latestRejectedAt: '2026-12-17T00:12:00Z', count: 1 }
+  /** 送信の答えを順に返す。'cut' は通信が切れた。 */
+  const show = async (body: FollowUp, answers: (Response | 'cut')[]) => {
+    const calls = serve((url, method) => {
+      if (method === 'GET' && isDetail(url)) return json(body)
+      const next = answers.shift()
+      if (next === 'cut') throw new TypeError('network')
+      return next
+    })
+    render(<LabFollowUpDetail patient={p1} session={nurse} followUpId="f-1" onBackToList={() => undefined} />)
+    await screen.findByRole('button', { name: '対応待ちの一覧に戻る' })
+    return calls
+  }
+  // jsdom は押せなくなったボタンにフォーカスを残すので、本物のブラウザと同じ「外れた後」（body）から始める（fireEvent.click はフォーカスを移さない）
+  const pressAttempt = () => {
+    expect(document.activeElement).toBe(document.body)
+    fireEvent.change(screen.getByLabelText('結果'), { target: { value: 'not_reached' } })
+    fireEvent.click(screen.getByRole('button', { name: '連絡の試みを記録する' }))
+  }
+
+  it('連絡の試み：通信が切れたら［連絡の試みを記録する］に戻る。送り直して記録できた後も同じ', async () => {
+    const calls = await show(followUp(), ['cut', json({ actionId: 'a-1', followUpId: 'f-1', state: 'unreached', attemptCount: 1 }, 201)])
+    pressAttempt()
+    expect(await screen.findByText(/記録できたか分かりません/)).toBeTruthy()
+    const button = screen.getByRole('button', { name: '連絡の試みを記録する' })
+    await waitFor(() => expect(document.activeElement).toBe(button))
+    button.blur()
+    fireEvent.click(button)
+    expect(await screen.findByText(/^記録しました/)).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(button))
+    expect(calls.filter((c) => c.method === 'POST').map((c) => c.body?.requestId)).toHaveLength(2)
+  })
+
+  it('連絡の試み：今より後の日時で断られたら（400）、［連絡の試みを記録する］に戻る', async () => {
+    await show(followUp(), [json({ type: 'urn:zero:problem:occurred-in-future', status: 400 }, 400)])
+    pressAttempt()
+    expect(await screen.findByText(/今より後になっています/)).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '連絡の試みを記録する' })))
+  })
+
+  it('取り込めていない訂正の［見たと記録する］：通信が切れたらそのボタンに戻る', async () => {
+    await show(followUp({ blockedCorrection: blocked }), ['cut'])
+    fireEvent.click(screen.getByRole('button', { name: '見たと記録する' }))
+    expect(await screen.findByText(/記録できたか分かりません/)).toBeTruthy()
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '見たと記録する' })))
+  })
+
+  it('先に閉じられて断られ（409）、書式ごとボタンが消えたら、［対応待ちの一覧に戻る］へ移る', async () => {
+    const body = followUp()
+    await show(body, [json({ type: 'urn:zero:problem:lab-followup-withdrawn', status: 409 }, 409)])
+    body.state = 'withdrawn'
+    pressAttempt()
+    await waitFor(() => expect(screen.queryByRole('button', { name: '連絡の試みを記録する' })).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '対応待ちの一覧に戻る' })))
+  })
+
+  it('誤記の印を付けて、押した［誤記の印を付ける］が消えたら、［対応待ちの一覧に戻る］へ移る', async () => {
+    const attempt = { actionId: 'a-1', entryKind: 'attempt', occurredAt: '2026-12-17T01:00:00Z', method: 'phone', result: 'not_reached', recordedBy: null, recordedAt: '2026-12-17T01:01:00Z' }
+    const body = followUp({ actions: [attempt] })
+    await show(body, [json({ actionId: 'a-2', followUpId: 'f-1', state: 'pending', attemptCount: 0 }, 201)])
+    fireEvent.click(screen.getByRole('button', { name: '誤記の印を付ける' }))
+    const dialog = await screen.findByRole('dialog')
+    fireEvent.change(within(dialog).getByLabelText(/誤記の理由/), { target: { value: '架空の理由' } })
+    body.actions = [{ ...attempt, retraction: { note: '架空の理由', recordedBy: null, recordedAt: '2026-12-17T01:10:00Z' } }]
+    fireEvent.click(within(dialog).getByRole('button', { name: '誤記の印を付ける' }))
+    await waitFor(() => expect(screen.queryByRole('button', { name: '誤記の印を付ける' })).toBeNull())
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '対応待ちの一覧に戻る' })))
+  })
+})

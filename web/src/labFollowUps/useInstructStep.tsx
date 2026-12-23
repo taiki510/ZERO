@@ -84,7 +84,9 @@ export function useInstructStep({ patient, detail, reviewId, visit, active, leav
       memo: memo.trim() === '' ? null : memo,
       encounterId: completes ? now.encounterId : (visitOf(visit, patient.patientId)?.encounterId ?? null),
       completeAtVisit: completes,
-      occurredAt: completes ? new Date().toISOString() : null,
+      // 「いま説明した」の日時はサーバーの時刻に任せる（6.2 の本文：null なら DB の now()）。端末の時刻を送ると、時計が少し進んだ端末で「今より後」と
+      // 断られ、この段に日時の欄がないので直せない（PR #1090 のコード M1）
+      occurredAt: null,
     })
     if (r === null) return
     if (r.kind === 'ok') {

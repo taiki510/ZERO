@@ -53,6 +53,9 @@ function stillApplies(d: DialogKind, x: FollowUpDetail): boolean {
   }
 }
 
+/** 操作の後のフォーカスの行き先。要素は、押したボタン。 */
+type FocusTo = 'back' | 'keep' | HTMLElement
+
 type Message = { kind: 'done' | 'error' | 'warning'; text: string; /** 連絡の試みの結果は、書式の近くに出す（13.8）。 */ near?: 'form' }
 
 type Props = {
@@ -93,22 +96,29 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
   }
 
   /**
-   * 操作の後のフォーカス（13.8 の「窓の後のフォーカス」）。back は、いつも［対応待ちの一覧に戻る］へ。keep は、押したボタンが消えてフォーカスが
-   * ページの外に落ちたときだけ移す。求めは、画面を描き直した後に一度だけ当てる。
+   * 操作の後のフォーカス（13.8 の「窓の後のフォーカス」）。back は、いつも［対応待ちの一覧に戻る］へ。ほかは、フォーカスがページの外に落ちたときだけ移す：
+   * 押したボタン（要素で渡す）が残っていればそこへ戻し（送信中に押せなくなって外れた分。続けて Enter で送り直せる）、消えていれば（keep も）
+   * ［対応待ちの一覧に戻る］へ。求めは、画面を描き直した後に一度だけ当てる。
    */
   const backRef = useRef<HTMLButtonElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const wantsBack = useRef(false)
+  const pressedRef = useRef<HTMLElement | null>(null)
   const [focusAsk, setFocusAsk] = useState(0)
-  const askFocus = (to: 'back' | 'keep') => {
+  const askFocus = (to: FocusTo) => {
     if (to === 'back') wantsBack.current = true
+    pressedRef.current = to instanceof HTMLElement ? to : null
     setFocusAsk((n) => n + 1)
   }
   useEffect(() => {
     if (focusAsk === 0) return
     const lost = document.activeElement === null || document.activeElement === document.body
-    if (wantsBack.current || lost) (backRef.current ?? titleRef.current)?.focus()
+    const pressed = pressedRef.current
+    const stays = pressed !== null && pressed.isConnected && !(pressed as HTMLButtonElement).disabled
+    if (!wantsBack.current && lost && stays) pressed.focus()
+    else if (wantsBack.current || lost) (backRef.current ?? titleRef.current)?.focus()
     wantsBack.current = false
+    pressedRef.current = null
   }, [focusAsk])
 
   /** 詳細を読む。応答の患者・指示が開いているものと違えば null（FS-1）。後から頼んだ読みがあれば、前の応答は捨てる（FS-2）。 */
@@ -146,14 +156,14 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
   }, [read])
 
   /** 記録した後：知らせを出し、読み直す。読み直せなければ、画面の内容が古いことを言う（記録したことは変わらない）。 */
-  const recorded = async (m: Message, focus: 'back' | 'keep') => {
+  const recorded = async (m: Message, focus: FocusTo) => {
     setDialog(null)
     setMessage(m)
     askFocus(focus)
     onChanged?.()
     const fresh = await refresh()
     if (fresh === null) setMessage({ ...m, kind: 'warning', text: `${m.text}最新の内容は読み込めていません。［読み直す］を押してください。` })
-    askFocus('keep')
+    askFocus(focus === 'back' ? 'keep' : focus)
   }
 
   /** 記録できたか分からないまま閉じた：読み直した内容で確かめさせる。 */
@@ -223,30 +233,35 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
   const canRetract = (a: FollowUpAction) => canRespond && a.retraction === null && (a.method !== 'explained_at_visit' || canConfirm)
 
   /** 内容が変わって断られた（窓なしの操作）：読み直して、知らせを画面に出す。 */
-  const refusedOnPage = async (r: { type: string; status: number }, near?: 'form') => {
+  const refusedOnPage = async (r: { type: string; status: number }, pressed: HTMLElement | null, near?: 'form') => {
     if (r.status !== 409 || !isStale(r.type)) {
       setMessage({ kind: 'error', text: refusalText(r.type, r.status), near })
+      askFocus(pressed ?? 'keep')
       return
     }
     const fresh = await refresh()
     onChanged?.()
     setMessage({ kind: 'warning', text: staleText(r.type, r.status, fresh), near })
-    askFocus('keep')
+    askFocus(pressed ?? 'keep')
   }
 
-  const attemptDone = (r: SendResult<null>) => {
-    if (r.kind === 'ok') void recorded({ kind: 'done', text: `記録しました（${now()}）。`, near: 'form' }, 'keep')
-    else if (r.kind === 'unknown') setMessage({ kind: 'error', text: unknownText('連絡の試みを記録する'), near: 'form' })
-    else void refusedOnPage(r, 'form')
+  const attemptDone = (r: SendResult<null>, pressed: HTMLElement | null) => {
+    if (r.kind === 'ok') void recorded({ kind: 'done', text: `記録しました（${now()}）。`, near: 'form' }, pressed ?? 'keep')
+    else if (r.kind === 'unknown') {
+      setMessage({ kind: 'error', text: unknownText('連絡の試みを記録する'), near: 'form' })
+      askFocus(pressed ?? 'keep')
+    } else void refusedOnPage(r, pressed, 'form')
   }
 
-  const ackBlockedNow = async (rejectionId: string) => {
+  const ackBlockedNow = async (rejectionId: string, pressed: HTMLElement) => {
     setMessage(null)
     const r = await blockedSender.send(rejectionId)
     if (r === null) return
-    if (r.kind === 'ok') await recorded({ kind: 'done', text: `見たと記録しました（${now()}）。` }, 'keep')
-    else if (r.kind === 'unknown') setMessage({ kind: 'error', text: unknownText('見たと記録する') })
-    else await refusedOnPage(r)
+    if (r.kind === 'ok') await recorded({ kind: 'done', text: `見たと記録しました（${now()}）。` }, pressed)
+    else if (r.kind === 'unknown') {
+      setMessage({ kind: 'error', text: unknownText('見たと記録する') })
+      askFocus(pressed)
+    } else await refusedOnPage(r, pressed)
   }
 
   const withdrawn = (o: WithdrawOutcome) => {
@@ -305,7 +320,7 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
   // 取り込めていない訂正を見たと記録する操作：その知らせの中に置く（13.6 の3）。記録しても「見たと記録済み」が残るので、窓は出さない
   const ackBlockedButton = !unlinked && canRespond && blocked !== null && !blocked.acknowledged && blocked.rejectionId !== null && (
     <div>
-      <Button busy={blockedSender.busy} busyText="記録しています…" onClick={() => void ackBlockedNow(blocked.rejectionId!)}>
+      <Button busy={blockedSender.busy} busyText="記録しています…" onClick={(e) => void ackBlockedNow(blocked.rejectionId!, e.currentTarget)}>
         見たと記録する
       </Button>
     </div>

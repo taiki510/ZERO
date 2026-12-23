@@ -15,7 +15,7 @@ import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDate, formatDateOf, formatDateTime, formatTime, Notice, PatientNumber, StateLabel, Table, ZeroLook } from '../ui'
 import { postReview, type LabReportDetail, type LabValue, type ReviewState } from './api'
-import { alreadyReviewedText, blockedReasonText, correctionText, linkChangedText, referenceText, reviewHistoryLine } from './labText'
+import { alreadyReviewedText, blockedReasonText, correctionText, followUpsAboveText, linkChangedText, referenceText, reviewHistoryLine } from './labText'
 import { QuoteButton } from '../records/QuoteButton'
 import quoteStyles from '../records/quotations.module.css'
 import styles from './labResults.module.css'
@@ -185,11 +185,12 @@ export function ReportView({ detail, when, canConfirm, onConfirm, previous, noti
           届いた日 {formatDate(detail.reportedOn)}　{detail.sourceName}　<span className={styles.nowrap}>受付番号 {detail.accessionNo}</span>
         </span>
         {reviewed !== null && <span className={styles.muted}>{reviewed}</span>}
-        {/* 知らせは対応の欄の前：メモの長い指示があっても、操作の結果が下に隠れないように（UI-6-9） */}
+        {/* 操作の結果の知らせは、対応の欄や値が長くても隠れないよう、留める見出しの中に置く（UI-6-9） */}
         {noticeShown !== null && <Notice kind={noticeShown.kind}>{noticeShown.text}</Notice>}
-        {followUp !== undefined && detail.reviewState === 'reviewed' && <FollowUpLines {...followUp} />}
       </header>
       <BlockedBox detail={detail} />
+      {/* 対応の欄は留める見出しに入れない：メモは500字まで入り、留めると値と取り込めていない訂正の囲みを覆って読めなくなる（PR #1090 の臨床安全 S1・画面 U3） */}
+      {followUp !== undefined && detail.reviewState === 'reviewed' && <FollowUpLines {...followUp} />}
       {link !== null && <p className={styles.muted}>{link}</p>}
       <ul className={styles.items}>
         {detail.items.map((v) => {
@@ -307,8 +308,8 @@ function ReportFollowUps({ items, marks, onWithdraw }: { items: readonly FollowU
 
 /** 確認の続きに要るもの（結果への対応を使える医師だけ）。 */
 export type ConfirmFollowUp = {
-  /** この報告の、今までの指示（訂正の後に確認し直す窓に出す）。 */
-  readonly items: readonly FollowUpSummary[]
+  /** この報告の、今までの指示（訂正の後に確認し直す窓に出す）。null は読めていない。 */
+  readonly items: readonly FollowUpSummary[] | null
   /** 診察画面の受付（検査結果の画面から開いたときは null）。 */
   readonly visit: ExamVisit | null
   /** 確認した医師（自分）の氏名。 */
@@ -443,6 +444,7 @@ export function ConfirmDialog({
       />
     )
   const next = reviewed !== null && followUp !== undefined
+  const aboveText = followUp === undefined ? null : followUpsAboveText(followUp.items)
   const cancel = () => onCancel(marks.size > 0)
   return (
     <ZeroLook>
@@ -464,6 +466,11 @@ export function ConfirmDialog({
                 指示した検査：{detail.orderedTests.length > 0 ? detail.orderedTests.join('、') : 'なし（指示のない結果）'}　届いた項目：{detail.items.length}項目（下の表）
               </p>
               {detail.blockedCorrections.length > 0 && <BlockedBox detail={detail} />}
+              {aboveText !== null && (
+                <p>
+                  <strong>{aboveText}</strong>
+                </p>
+              )}
             </>
           )}
         </DialogContext>
@@ -507,7 +514,7 @@ export function ConfirmDialog({
                 ))}
               </tbody>
             </table>
-            {followUp !== undefined && followUp.items.length > 0 && (
+            {followUp !== undefined && followUp.items !== null && followUp.items.length > 0 && (
               <ReportFollowUps
                 items={followUp.items}
                 marks={marks}

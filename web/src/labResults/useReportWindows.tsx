@@ -28,7 +28,7 @@ export type FollowUpUse = {
 }
 
 type Window = { readonly n: number; readonly patientId: string; readonly detail: LabReportDetail } & (
-  | { readonly kind: 'confirm'; readonly items: readonly FollowUpSummary[] }
+  | { readonly kind: 'confirm'; readonly items: readonly FollowUpSummary[] | null }
   | { readonly kind: 'instruct' }
   | { readonly kind: 'explain'; readonly followUp: FollowUpSummary }
 )
@@ -77,6 +77,20 @@ export function useReportWindows({ patient, accessReason, table, detail, openRep
   useLayoutEffect(() => {
     shownPatient.current = patient.patientId
   }, [patient.patientId])
+  // 待つ間にこの画面が外れたら、続き（ほかの画面を開くなど）をしない。外れた後は shownPatient が前の患者のまま残り、それだけでは止まらない
+  // （PR #1090 のセキュリティ R1。後から開いた患者の画面の書きかけが、確かめなしに消える）
+  const alive = useRef(true)
+  // 応答を待った後に指示を開くときは、押した時点でなく、いまの開き方（書きかけの確かめを含む）を使う
+  const latestOpen = useRef(followUps?.onOpen)
+  useLayoutEffect(() => {
+    latestOpen.current = followUps?.onOpen
+  })
+  useLayoutEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
 
   // 患者が変わったら、知らせ・窓を閉じる（前の患者の知らせ・入力を残さない）。
   const [shownFor, setShownFor] = useState(patient.patientId)
@@ -94,7 +108,13 @@ export function useReportWindows({ patient, accessReason, table, detail, openRep
     if (!wantFocus.current || win !== null || table.kind === 'loading' || detail.kind === 'loading') return
     wantFocus.current = false
     if (document.activeElement !== null && document.activeElement !== document.body) return
-    ;(linesRef.current ?? rereadRef.current)?.focus()
+    // 対応の欄はメモが長いと区画より高くなる。欄の全体でなく最初の行だけを、見える位置に送る（留めた見出しと、その中の知らせの下に出る）
+    const lines = linesRef.current
+    if (lines === null) rereadRef.current?.focus()
+    else {
+      lines.focus({ preventScroll: true })
+      lines.firstElementChild?.scrollIntoView?.({ block: 'nearest' })
+    }
   })
 
   const clearNotices = () => {
@@ -109,7 +129,7 @@ export function useReportWindows({ patient, accessReason, table, detail, openRep
     setWin(null)
     clearNotices()
     const outcome = await reload(reportId)
-    if (shownPatient.current !== requestedFor) return false // 待つ間に患者が変わった（前の患者の知らせを出さない）
+    if (!alive.current || shownPatient.current !== requestedFor) return false // 待つ間に画面が外れた・患者が変わった（前の患者の知らせを出さない）
     if (shown === null) return true
     const gone = outcome === 'gone' ? notThisPatientText : ''
     if (!list && outcome === 'kept') {
@@ -143,9 +163,9 @@ export function useReportWindows({ patient, accessReason, table, detail, openRep
       if (!(await closeAndReload(reportId, reviewedAt === null ? null : { kind: 'done', text: doneText(reviewedAt) }))) return
       const requestedFor = patient.patientId
       const r = await getPatientFollowUps(requestedFor, accessReason).catch(() => null)
-      if (shownPatient.current !== requestedFor || r === null || !r.ok || r.value.patientId !== requestedFor) return
+      if (!alive.current || shownPatient.current !== requestedFor || r === null || !r.ok || r.value.patientId !== requestedFor) return
       const found = r.value.items.find((f) => f.reportId === reportId && f.code === o.code && !f.linkUnlinked && (f.state === 'pending' || f.state === 'unreached'))
-      if (found !== undefined) followUps?.onOpen?.(found.followUpId)
+      if (found !== undefined) latestOpen.current?.(found.followUpId)
       return
     }
     if (o.unknown) await closeAndReload(reportId, { kind: 'warning', text: unknownInstruct }, true)
@@ -162,7 +182,7 @@ export function useReportWindows({ patient, accessReason, table, detail, openRep
 
   const shown = detail.kind === 'ok' ? detail.detail : null
   const items = table.kind === 'ok' ? (table.table.reports.find((r) => r.reportId === openReportId)?.followUps ?? null) : null
-  const open = (w: { kind: 'confirm'; items: readonly FollowUpSummary[] } | { kind: 'instruct' } | { kind: 'explain'; followUp: FollowUpSummary }) => {
+  const open = (w: { kind: 'confirm'; items: readonly FollowUpSummary[] | null } | { kind: 'instruct' } | { kind: 'explain'; followUp: FollowUpSummary }) => {
     if (shown === null) return
     clearNotices()
     setWin({ ...w, n: ++count.current, patientId: patient.patientId, detail: shown })
@@ -202,5 +222,5 @@ export function useReportWindows({ patient, accessReason, table, detail, openRep
       <ExplainDialog key={w.n} patient={patient} followUp={w.followUp} collectedOn={w.detail.collectedOn} visit={here} onClose={(o) => void explainDone(w.detail.reportId, o)} />
     ) : null
 
-  return { notice, listNotice, clearNotices, readOnly, openConfirm: () => open({ kind: 'confirm', items: items ?? [] }), followUp, rereadRef, windows }
+  return { notice, listNotice, clearNotices, readOnly, openConfirm: () => open({ kind: 'confirm', items }), followUp, rereadRef, windows }
 }

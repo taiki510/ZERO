@@ -3,6 +3,9 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
+import type { LabReportDetail } from '../labResults/api'
+import { ConfirmDialog, ReportView } from '../labResults/LabReport'
+import { followUpsAboveText } from '../labResults/labText'
 import { Dialog } from '../ui'
 import type { FollowUpSummary } from './api'
 import { FollowUpLines } from './FollowUpLines'
@@ -96,6 +99,54 @@ describe('HZ-575・V-12 報告の対応の欄', () => {
     render(<FollowUpLines items={[f]} explainHere onExplain={() => undefined} />)
     const button = screen.getByRole('button', { name: '受診時に説明したと記録する' })
     expect(button.compareDocumentPosition(screen.getByText(/長いメモ/)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+})
+
+/** 架空の報告（1項目。取り込めていない訂正あり）。 */
+const reportOf = (reviewState: LabReportDetail['reviewState']): LabReportDetail => ({
+  patientId: 'p-1',
+  reportId: 'r-1',
+  accessionNo: 'K-1',
+  collectedOn: '2026-12-14',
+  reportedOn: '2026-12-15',
+  sourceId: 'src-1',
+  sourceName: '架空検査センター',
+  reviewState,
+  corrected: false,
+  blockedCorrections: [{ rejectionId: 'x-1', rejectedAt: '2026-12-16T01:00:00Z', reason: 'identity-changed' }],
+  orderedTests: ['HbA1c'],
+  items: [{ resultId: 'res-1', versionNumber: 1, itemCode: 'HBA1C', itemName: 'HbA1c', valueText: '7.40', valueNumeric: 7.4, unit: '%', referenceLow: '4.6', referenceHigh: '6.2', referenceText: null, referenceComparison: 'above', labFlag: 'H', correctionState: 'none' }],
+  liveLink: { linkNo: 1, method: 'auto', differingFields: [], reason: null, linkedBy: null, linkedAt: null, reviewer: null, reviews: [] },
+}) as unknown as LabReportDetail
+
+describe('HZ-573・HZ-579 報告の対応の欄の置き場（PR #1090 の臨床安全 S1・画面 U3）', () => {
+  it('対応の欄は、上に留まる見出しに入れず、取り込めていない訂正の囲みの後・値の前に置く（長いメモが値と囲みを覆わない）', () => {
+    const f = { ...target, handling: 'contact', linkUnlinked: false, memo: '長いメモ' } as unknown as FollowUpSummary
+    render(<ReportView detail={reportOf('reviewed')} canConfirm onConfirm={() => undefined} followUp={{ items: [f], explainHere: true, onInstruct: () => undefined }} notice={{ kind: 'done', text: '指示しました（10:11）。' }} />)
+    const memo = screen.getByText(/長いメモ/)
+    expect(memo.closest('header')).toBeNull()
+    expect(memo.compareDocumentPosition(screen.getByText(/訂正が届きましたが、取り込めていません/)) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    expect(memo.compareDocumentPosition(screen.getByText('HbA1c')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    // 操作の結果の知らせは、留める見出しの中に残す（UI-6-9）
+    expect(screen.getByText('指示しました（10:11）。').closest('header')).not.toBeNull()
+  })
+})
+
+describe('HZ-573 確認し直す窓の、隠れない1行（PR #1090 の画面 U1・コード R4）', () => {
+  const told = (toldPatient: boolean | null) => ({ ...target, toldPatient }) as unknown as FollowUpSummary
+  it('件数と、患者に伝えた件数・伝えたか読み込めない件数を書く。対応がなければ出さず、読めていなければ読めていないと書く', () => {
+    expect(followUpsAboveText([told(true), told(false)])).toBe('この報告への対応：2件（患者に伝えた 1件）。値の表の下にあります。')
+    expect(followUpsAboveText([told(null), told(false)])).toBe('この報告への対応：2件（患者に伝えた 0件、伝えたか読み込めない 1件）。値の表の下にあります。')
+    expect(followUpsAboveText([])).toBeNull()
+    expect(followUpsAboveText(null)).toMatch(/この報告への対応を読み込めていません。/)
+  })
+
+  it.each([
+    ['対応がある', [told(true)], /この報告への対応：1件（患者に伝えた 1件）/],
+    ['指示を読めていない', null, /この報告への対応を読み込めていません/],
+  ])('%s とき、その1行は、窓の中でスクロールする内容の区画の外にある', (_name, items, text) => {
+    render(<ConfirmDialog patient={patient} detail={reportOf('pending-corrected')} followUp={{ items, visit: null, staffName: '架空 一郎', onFinish: () => undefined }} onCancel={() => undefined} onDone={() => undefined} />)
+    expect(screen.getByRole('region', { name: '確認する値' }).contains(screen.getByText(text))).toBe(false)
   })
 })
 

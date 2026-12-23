@@ -25,7 +25,8 @@ export function AttemptForm({
   initial: AttemptDraft | null
   /** 書きかけが変わった（null は、記録し終えた・何も入れていない）。 */
   onDraft: (d: AttemptDraft | null) => void
-  onResult: (r: SendResult<null>) => void
+  /** 記録の結果。pressed は押したボタン（送信中に押せなくなって外れたフォーカスを戻す先。UI-7-6）。 */
+  onResult: (r: SendResult<null>, pressed: HTMLElement | null) => void
   /** 記録の結果の知らせ（書式の近くに残る形で出す。UI-4-7）。 */
   notice: ReactNode
 }) {
@@ -33,6 +34,7 @@ export function AttemptForm({
   const [opened, setOpened] = useState(nowInput)
   const [error, setError] = useState<string | null>(null)
   const latest = useRef(draft)
+  const buttonRef = useRef<HTMLButtonElement>(null)
   const change = (part: Partial<AttemptDraft>) => {
     latest.current = { ...latest.current, ...part }
     setDraft(latest.current)
@@ -71,7 +73,7 @@ export function AttemptForm({
       change(emptyDraft)
       if (alive.current) setOpened(nowInput())
     }
-    if (alive.current) onResult(r)
+    if (alive.current) onResult(r, buttonRef.current)
   }
 
   return (
@@ -105,7 +107,7 @@ export function AttemptForm({
         )}
         {notice}
         <div>
-          <Button onClick={() => void submit()} busy={busy} busyText="記録しています…">
+          <Button ref={buttonRef} onClick={() => void submit()} busy={busy} busyText="記録しています…">
             連絡の試みを記録する
           </Button>
         </div>
