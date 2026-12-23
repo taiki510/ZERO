@@ -304,10 +304,12 @@ check "足りないとき、試験を流さない" 'not_run'
 
 # 一覧の打ち間違いは、その名前空間が最後の組に移るだけで、全件が流れる（壊れない）
 copy
-perl -0pi -e 's/\bOrders\b(?=[^\n]*"\n)/Ordrs/' "$T/copy/$S"
+perl -0pi -e 's/"Reception\.\*/"Recepton.*/' "$T/copy/$S"
 wiring="$(check_wiring "$T/copy")"
 check "一覧の名前を1つ打ち間違えても、最後の組に移るだけで全件が流れる" '! cmp -s "$src/$S" "$T/copy/$S" && [[ -z "$wiring" ]]'
 [[ -z "$wiring" ]] || sed 's/^/       /' <<<"$wiring"
+# 打ち間違いで組が空になるとき（名前が1つだけの組）は、抜けるのでなく、試験を流さずに落ちる
+broken "名前が1つだけの組で打ち間違える" "が空（組1。試験は流していない" $S 's/"Orders\.\*"/"Ordrs.*"/'
 # 新しい名前空間の試験は、一覧に書かなくても流れる
 printf 'Zero.Api.Tests.Atarashii.N\tZero.Api.Tests.Atarashii.N.書き忘れ\n' >>"$T/catalog-all"
 LC_ALL=C sort <(cut -f2 "$T/catalog-all") >"$T/catalog-all.sorted"
