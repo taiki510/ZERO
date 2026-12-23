@@ -372,7 +372,7 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
                 });
                 return ([Attempt], null);
             }
-            case "c4": // 登録の stillMatchingClosedTaskId を、別の患者の登録の閉じた作業にした（DB に2つ目の守りがない）
+            case "c4": // 登録の stillMatchingClosedTaskId を、別の患者の登録の閉じた作業にした（DB の外部キーも拒む。#1019）
             {
                 var line = LineOf(f, Enroll, G(x.EnrollP1));
                 Rewrite(f, Enroll, rows => { rows.Single(r => (string?)r["id"] == G(x.EnrollP1))["stillMatchingClosedTaskId"] = G(x.TaskDoneP2); return rows; });

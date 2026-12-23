@@ -152,7 +152,7 @@ public abstract record SourcePatientHistory(SourcePatientHandle Patient)
 
 ### 5.3 束に入れてよい entry
 
-`fhir-read-api.md` 5.1 の表のうち、`Patient?identifier=`、`Patient/<id>`、`Appointment?patient=`、`Encounter?patient=` の4つ。種類の混ざった束を許す（予定と受診を同じ束にする）。`metadata` は束に入れない（entry は 400）。entry の引数の決まり（知らない引数は 400、`patient` は1つ、件数の上限 500 など）は1件の読みとまったく同じ。
+`fhir-read-api.md` 5.1 の表のうち、`Patient?identifier=`、`Patient/<id>`、`Appointment?patient=`、`Encounter?patient=` の4つ（#562 で `ServiceRequest?patient=&category=`・`DiagnosticReport?patient=&category=` を足して6つ。`missed-lab-follow-up.md` 4.2）。種類の混ざった束を許す（予定と受診を同じ束にする）。`metadata` は束に入れない（entry は 400）。entry の引数の決まり（知らない引数は 400、`patient` は1つ、件数の上限 500 など）は1件の読みとまったく同じ。
 
 ### 5.4 束の大きさの上限と、束全体の失敗
 
@@ -188,6 +188,7 @@ public abstract record SourcePatientHistory(SourcePatientHandle Patient)
 | `Patient/<id>` | `GetIdentitiesAsync` | 患者IDごと。ない・別の医療機関は 404（記録しない） |
 | `Appointment?patient=` | `ExistingAsync` で患者のいる・いないを決め、いる患者を `ListForPatientsAsync`（`limitPerPatient = 501`） | 患者IDごと。いない患者は 0件（記録しない）。501件目がある患者の entry は 422（監査 `failed`） |
 | `Encounter?patient=` | 同上 | 同上 |
+| `ServiceRequest?patient=`・`DiagnosticReport?patient=`（#562） | 同上（`IStandardApiLabReads`）。指示は `authored`・`occurrence` のどちらの期間かでも分けて読む | 同上 |
 
 - `date` の範囲が entry ごとに違うときは、**範囲（`from`・`to` の組）ごとに分けて読む**。同じ範囲の entry の患者だけを集めて `ListForPatientsAsync(患者の集合, from, to, 501)` を1回ずつ呼び、その結果をその範囲の entry にだけ使う。最も広い範囲でまとめて読んで entry ごとに絞る形は**採らない**：患者ごとに 501 件で切った広い範囲の読みからは、狭い範囲の中の件数が分からず、狭い範囲の行が黙って欠ける（古い順に 501 件で切ると新しい側の行が落ちる）か、狭い範囲では 500 件以下なのに 422 になる（同値の約束が破れる）。`date` の範囲が同じ entry の中で `status` だけが違うときは、同じ読みの結果を entry ごとに使い、上限の判定の後に `status` で絞る（`fhir-read-api.md` 16節のまま。上限の判定は `status` で絞る前の件数で行う1件の読みと同じ）。診療支援層の束は全員が同じ `date=ge<基準日−400日>` なので、ふつうは種類ごとに1回で済む。範囲の数だけ問い合わせが増えるが、束の entry は 200 個までなので、最悪でも 200 回で1件の読みより多くはならない。
 - 同じ患者の entry が束の中に2つあっても、それぞれに応答と監査を作る（同値の約束）。
@@ -223,6 +224,7 @@ public abstract record SourcePatientHistory(SourcePatientHandle Patient)
 
 - `FindPatientsAsync`：鍵の system が構成と違うものは束に入れずに `KeySystemMismatch`。残りを **100人ずつ**（`MaxPatientsPerBatch`）の束にして `Patient?identifier=` を並べる。
 - `ReadHistoriesAsync`：100人ずつの束にし、1人につき `Appointment?patient=` と `Encounter?patient=` の2つの entry を並べる（束あたり最大 200）。
+- `ReadLabHistoriesAsync`（#562）：100人ずつの束を2段に分ける。先に指示を1人2件（`authored`・`occurrence`）、後に結果を、生きている指示のある患者だけ1人1件（`missed-lab-follow-up.md` 4.4）。検査漏れの条件を使っていないときは呼ばない。
 - 束は順に1つずつ呼ぶ（並行にしない。3.1 の B と同じ理由）。
 - 応答を `keys`・`patients` の並びに戻すとき（system の合わない鍵を抜いた位置と、100人ずつの束の境目を数え直す）、戻した直後に、各結果の `Key`・`Patient` が、その位置の要求の鍵・handle と一致することを確かめる（8.4）。
 

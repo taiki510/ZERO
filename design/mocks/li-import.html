@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：検査結果の取り込み（取り込んだ後）（#713）</title>
+<link rel="stylesheet" href="li.css">
+</head>
+<body>
+<!--
+  docs/specs/lab-results-import.md 13節の画面 LI1。医事職員、2026/12/22 15:20。ファイルを取り込み、2件が照合できなかったところ。
+  フォーカスは結果の見出し。照合できなかった件数と、一覧に残っている全部の件数（緊急の印の件数）を分けて出す。
+  値・氏名・医療機関・検査会社はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 花子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#" aria-current="page">検査結果の取り込み</a></li>
+        <li class="indent"><a href="#">照合できなかった結果（4件。緊急の印 1件）</a></li>
+        <li><a href="#">対応待ち（2件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>検査結果の取り込み</h1><span class="spacer"></span></div>
+      <div class="screen-body">
+        <div class="li-stack">
+          <section class="li-card" aria-label="ファイルを取り込む">
+            <div class="li-line"><label>検査会社から届いたファイル</label><button>ファイルを選ぶ</button><span>選んだファイル：なし</span><button disabled>取り込む</button></div>
+            <span class="field-hint">1 MiB までのファイルを1つ選びます。1行でも誤りがあれば、ファイルの全部を取り込みません。</span>
+          </section>
+          <section class="li-card" aria-label="取り込みの結果">
+            <h2 class="is-focus" tabindex="-1">取り込みの結果</h2>
+            <div class="notice success" role="status"><b>完了</b><span>取り込みました（15:20）。架空検査センター　zlr-20261222-01.csv　報告 12件：自動で結び付いた 8件、照合できなかった 2件、訂正 1件、取り込み済み 1件</span></div>
+            <div class="notice caution"><b>注意</b><div class="li-body"><span><b>照合できなかった結果が 2件あります。</b>どの患者にも結び付いていないので、医師には届いていません。</span><span>一覧には、前からのものと合わせて 4件あります（うち検査会社の緊急の印あり 1件）。</span></div><button class="primary">照合できなかった結果を開く</button></div>
+          </section>
+          <section class="li-card" aria-label="これまでの取り込み">
+            <h2>これまでの取り込み<span class="sub">件数は、取り込んだときの数です</span></h2>
+            <table class="rows">
+              <thead><tr><th>日時</th><th>職員</th><th>結果</th><th>検査会社・ファイル</th><th class="num">報告</th><th class="num">自動で結び付いた</th><th class="num">照合できなかった</th><th class="num">訂正</th><th class="num">取り込み済み</th></tr></thead>
+              <tbody>
+                <tr><td class="mono">12/22 15:20</td><td>架空 花子</td><td>取り込んだ</td><td>架空検査センター<br><span class="sub">zlr-20261222-01.csv</span></td><td class="num">12件</td><td class="num">8件</td><td class="num">2件</td><td class="num">1件</td><td class="num">1件</td></tr>
+                <tr><td class="mono">12/22 09:12</td><td>架空 美咲</td><td>取り込めなかった</td><td colspan="6">受付番号 <span class="mono">K-20261205-0007</span> の訂正で、患者・検体の情報（生年月日）が前の報告と違う</td></tr>
+                <tr><td class="mono">12/21 16:40</td><td>架空 花子</td><td>取り込んだ</td><td>架空検査センター<br><span class="sub">zlr-20261221-02.csv</span></td><td class="num">18件</td><td class="num">17件</td><td class="num">1件</td><td class="num">0件</td><td class="num">0件</td></tr>
+                <tr><td class="mono">12/21 09:05</td><td>架空 花子</td><td>取り込んだ</td><td>架空検査センター<br><span class="sub">zlr-20261221-01.csv</span></td><td class="num">9件</td><td class="num">8件</td><td class="num">0件</td><td class="num">1件</td><td class="num">0件</td></tr>
+              </tbody>
+            </table>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

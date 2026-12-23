@@ -1,7 +1,7 @@
 // 継続管理の画面（#556）の、実装のPRで足した試験。受入テスト（care.test.tsx）の実装前の確かめ（PR #606、臨床安全）で
 // 「実装のPRで見る」とされた点を確かめる：
 //  - UI-3-8 の知らせで［この画面に残る］を選ぶと、本体の患者と入力が残り K2 に入らない。行の click と Enter を続けても知らせは1つ。
-//  - K2 を表の行以外から開く道（台帳の要確認の［作業を開く］、閉じた後も当たり続けている患者の［閉じた作業を開く］）では、
+//  - K2 を表の行以外から開く道（台帳の要確認の［受診中断の作業を開く］、閉じた後も当たり続けている患者の［閉じた作業を開く］）では、
 //    同じ読みの患者の確かめをしていないことを書き、「同じ読みの患者がいます」も「いない」と読める表示も出さない（HZ-001、UI-6-10）。
 //  - ［自分に割り当てる］の本文の expectedVersion は K2 に描いている応答の版（HZ-006）。
 //  - 遅れた応答（HZ-007）：A の最初の読みが、一覧に戻って B を開いた後に届いても、次に開く作業の「患者が替わりました」の知らせを狂わせない。
@@ -44,7 +44,7 @@ const byTask: Record<string, ReturnType<typeof patientView>> = { 't-2': p2, 't-3
 
 function row(id: string, patient: Record<string, unknown>) {
   return {
-    taskId: id, version: 3, kind: 'resume_visit', status: 'open', patient,
+    taskId: id, version: 3, kind: 'missed_visit_follow_up', status: 'open', patient,
     triggers: [{ text: '最後の受診（2026/10/29）から42日（42日以上の条件）' }],
     lastVisitDate: '2026-10-29', lastAppointment: null, assignee: null, contactCount: 0, lastContactResult: null,
     matchState: null, matchStateText: null, createdAt: '2026-12-10T00:00:00Z',
@@ -59,7 +59,7 @@ function detail(id: string, patient: Record<string, unknown>) {
 
 const conditions = {
   sourceKind: 'fixture',
-  conditions: [{ key: 'since_last_visit', text: '最終受診からの期間：最後の受診から42日以上たち、先の予定がない（使っている）', inUse: true, source: 'stored' }],
+  conditions: [{ kind: 'since_last_visit', text: '最終受診からの期間：最後の受診から42日以上たち、先の予定がない（使っている）', inUse: true, source: 'stored' }],
   limitations: [],
   enrollmentsToCheckCount: 1,
 }
@@ -78,8 +78,8 @@ function fakeServer(over: { detail?: (id: string) => Response | Promise<Response
   // 同じ読みの2人（P-0002・P-0003）が表にいる。台帳の要確認には P-0003 の開いた作業、閉じた後も当たり続けている患者には P-0002 の閉じた作業がある。
   const list = {
     items: [row('t-2', p2), row('t-3', p3), row('t-4', p4)],
-    enrollmentsToCheck: [{ enrollmentId: 'en-3', version: 2, patientKey: p3.patientKey, state: 'deceased', stateText: '連携元で死亡', sinceDate: '2026-12-09', primaryStaff: staffA, openTaskId: 't-3' }],
-    stillMatchingAfterClose: [{ enrollmentId: 'en-2', patientKey: p2.patientKey, patient: p2, closedTaskId: 't-2', closedStatus: 'done', closedOutcome: 'other', closedAt: '2026-12-01T00:00:00Z', text: '最後の受診から42日以上' }],
+    enrollmentsToCheck: [{ enrollmentId: 'en-3', version: 2, patientKey: p3.patientKey, state: 'deceased', stateText: '連携元で死亡', sinceDate: '2026-12-09', primaryStaff: staffA, openTasks: [{ taskId: 't-3', kind: 'missed_visit_follow_up' }] }],
+    stillMatchingAfterClose: [{ enrollmentId: 'en-2', patientKey: p2.patientKey, patient: p2, kind: 'missed_visit_follow_up', closedTaskId: 't-2', closedStatus: 'done', closedOutcome: 'other', closedAt: '2026-12-01T00:00:00Z', text: '最後の受診から42日以上' }],
     lastRun: { runAt: '2026-12-10T09:12:00+09:00' },
     ranToday: true,
   }
@@ -176,11 +176,11 @@ describe('12.2・UI-3-8：本体の患者に保存していない入力がある
 })
 
 describe('HZ-001・UI-6-10：表の行以外から開いた K2 では、同じ読みの確かめをしていないことを書く', () => {
-  it('台帳の要確認の［作業を開く］で開いた K2（同じ読みの P-0003）：「この開き方ではしていません」を出し、「同じ読みの患者がいます」も「いない」と読める文も出さない', async () => {
+  it('台帳の要確認の［受診中断の作業を開く］で開いた K2（同じ読みの P-0003）：「この開き方ではしていません」を出し、「同じ読みの患者がいます」も「いない」と読める文も出さない', async () => {
     fakeServer()
     renderWorkspace()
     await openList()
-    fireEvent.click(screen.getByRole('button', { name: '作業を開く' }))
+    fireEvent.click(screen.getByRole('button', { name: '受診中断の作業を開く' }))
     const header = await screen.findByRole('region', { name: 'この作業の患者' })
     expect(within(header).getByText(/架空\s夏雄/)).toBeTruthy()
     expect(within(header).getByText('同じ読みの患者の確かめ：この開き方ではしていません')).toBeTruthy()

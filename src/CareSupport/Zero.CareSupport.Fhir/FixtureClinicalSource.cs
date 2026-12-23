@@ -3,6 +3,7 @@ using System.Text.Json;
 using Hl7.Fhir.Model;
 using Hl7.Fhir.Serialization;
 using Zero.CareSupport.Core;
+using Zero.Kernel.Fhir;
 
 namespace Zero.CareSupport.Fhir;
 
@@ -27,7 +28,7 @@ public sealed class FixtureClinicalSourceStore
 public sealed class FixtureClinicalSource : IClinicalSource
 {
     /// <summary>受け付けるリソースの種類（4.2節の口が読むものだけ）。</summary>
-    public static readonly IReadOnlySet<string> AcceptedTypes = new HashSet<string>(StringComparer.Ordinal) { "Patient", "Appointment", "Encounter" };
+    public static readonly IReadOnlySet<string> AcceptedTypes = new HashSet<string>(StringComparer.Ordinal) { "Patient", "Appointment", "Encounter", "ServiceRequest", "DiagnosticReport" };
 
     private static readonly JsonSerializerOptions StrictFhir = new JsonSerializerOptions().ForFhir(ModelInfo.ModelInspector);
 
@@ -58,7 +59,7 @@ public sealed class FixtureClinicalSource : IClinicalSource
         var resources = bundle?.Entry.Select(e => e.Resource).ToList() ?? [];
         if (resources.Count == 0 || resources.Any(r => r is null || !AcceptedTypes.Contains(r.TypeName) || string.IsNullOrEmpty(r.Id)))
         {
-            error = "Patient・Appointment・Encounter（論理IDつき）だけを1件以上入れてください。";
+            error = "Patient・Appointment・Encounter・ServiceRequest・DiagnosticReport（論理IDつき）だけを1件以上入れてください。";
             return false;
         }
 
@@ -189,6 +190,69 @@ public sealed class FixtureClinicalSource : IClinicalSource
         }
 
         return results;
+    }
+
+    /// <summary>
+    /// 検査の指示と結果の有無の読み（docs/specs/missed-lab-follow-up.md 4.4）。本体の口と同じ2段：全員の指示（1人2件）を先に、生きている指示のある患者だけの報告（1人1件）を後に読む。
+    /// 種類（category）と期間の絞り込みを手元でまねる。読めない状態の数え方も、本体への読みの要求1つを1回と数える。
+    /// </summary>
+    public System.Threading.Tasks.Task<IReadOnlyList<SourceLabHistory>> ReadLabHistoriesAsync(
+        IReadOnlyList<SourcePatientHandle> patients, DateOnly since, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(patients);
+        var orders = new LabOrderSet?[patients.Count];
+        for (var i = 0; i < patients.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var read = ReadLab<ServiceRequest>(patients[i], r => (r.Subject, r.Category), 2);
+            try
+            {
+                orders[i] = LabOrderSet.Merge(read, since);
+            }
+            catch (ClinicalSourceRecordMalformedException)
+            {
+                orders[i] = null;
+            }
+        }
+
+        var results = new List<SourceLabHistory>(patients.Count);
+        for (var i = 0; i < patients.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (orders[i] is not { } own)
+            {
+                results.Add(new SourceLabHistory.Malformed(patients[i]));
+                continue;
+            }
+
+            try
+            {
+                results.Add(own.With(patients[i], own.ReportsFrom is null ? null : ReadLab<DiagnosticReport>(patients[i], r => (r.Subject, r.Category), 1)));
+            }
+            catch (ClinicalSourceRecordMalformedException)
+            {
+                results.Add(new SourceLabHistory.Malformed(patients[i]));
+            }
+        }
+
+        return System.Threading.Tasks.Task.FromResult<IReadOnlyList<SourceLabHistory>>(results);
+    }
+
+    private List<T> ReadLab<T>(SourcePatientHandle patient, Func<T, (ResourceReference? Subject, List<CodeableConcept> Category)> of, int reads)
+        where T : Resource
+    {
+        var reference = "Patient/" + patient.SourceId;
+        lock (_lock)
+        {
+            for (var n = 0; n < reads; n++)
+            {
+                CountRead();
+            }
+
+            return _resources.Values.OfType<T>().Where(r => of(r) is var (subject, category)
+                && string.Equals(subject?.Reference, reference, StringComparison.Ordinal)
+                && category.Any(c => c.Coding.Any(x => x.System == ZeroFhirNamespaces.DiagnosticServiceSection && x.Code == ZeroFhirNamespaces.LaboratoryCategoryCode))).ToList();
+        }
     }
 
     /// <summary>口の呼び出しを1回数える。読めない状態なら失敗にする（呼び出しの数に入れない）。_lock の中で呼ぶ。</summary>

@@ -6,9 +6,12 @@ import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } 
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type ApiResult } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { Notice } from '../ui'
+import { Button, Notice } from '../ui'
 import { assignTask, fetchStaffCandidates, fetchTask, recordContact, type CarePatient, type ContactEntry, type PatientKey, type StaffCandidate, type TaskDetail } from './api'
 import { AssignDialog, CancelDialog, CloseDialog, RetractDialog } from './CareTaskDialogs'
+import type { OpenTaskRequest } from './CareListScreen'
+import { kindLabel, LAB_KIND, ownerText, taskHeading } from './labFollowUp'
+import { BeforeContact, LabOrders, LabMark } from './LabSections'
 import {
   appointmentStatusLabel,
   appointmentWhen,
@@ -31,6 +34,16 @@ import { describeFailure, networkFailure, type FailureHandling } from './writeFa
 
 type Props = {
   taskId: string
+  /** 作業の種類（開く前から分かっているとき。読み込み中の見出しに使う）。 */
+  kind: string | null
+  /** 同じ患者のもう一方の作業から替えて開いたか（12.4）。 */
+  switched: boolean
+  /** 対応済みにした後の拾い直しの日数を使っているか。 */
+  repickAfterClose: boolean
+  /** 本体の［検査結果］を開ける職種か・検査の指示の中身を見られる職種か（連絡する前に確かめることの文。12.4）。 */
+  canReadLabResults: boolean
+  canReadLabOrders: boolean
+  onOpenTask: (request: OpenTaskRequest) => void
   /** 一覧の行の患者の鍵（一覧から開いたとき）。応答の患者がこれと違えば中身を出さない（12.5 の4）。 */
   expectedKey: PatientKey | null
   /** 一覧の中で判定した「同じ読みの患者」。null は判定していない（K1 を通らずに開いた）。 */
@@ -82,11 +95,13 @@ function attemptedAtOf(form: ContactForm): string | null {
   return Number.isNaN(new Date(iso).getTime()) ? null : iso
 }
 
-export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sourceKind, canHandle, canManageEnrollment, onBack, onOpenInMain, onPatientShown }: Props) {
+export function CareTaskScreen({ taskId, kind, switched, repickAfterClose, canReadLabResults, canReadLabOrders, onOpenTask, expectedKey, sameKana, previousKey, sourceKind, canHandle, canManageEnrollment, onBack, onOpenInMain, onPatientShown }: Props) {
   const env = useContext(PatientsEnvContext)
   const [view, setView] = useState<View>({ kind: 'loading' })
   const [notice, setNotice] = useState<{ kind: 'done' | 'error' | 'warning'; text: string } | null>(null)
   const [changed, setChanged] = useState<string | null>(null)
+  /** 同じ患者のもう一方の作業に替わった知らせ（患者は同じなので、患者の枠は太くしない。12.4）。 */
+  const [replaced, setReplaced] = useState<string | null>(null)
   const [contact, setContact] = useState<ContactForm | null>(null)
   const [contactSending, setContactSending] = useState(false)
   const [contactFieldError, setContactFieldError] = useState<string | null>(null)
@@ -184,6 +199,7 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
       if (!announced.current) {
         // 作業の患者が替わったときの知らせ（UI-3-6）。見出しの枠を短い間だけ太くする。
         announced.current = true
+        if (switched) setReplaced(`${kindLabel(d.kind)}の作業に替わりました`)
         onPatientShown(d.patient.patientKey)
         if (previousKey !== null && !sameKey(previousKey, d.patient.patientKey)) {
           const p = d.patient
@@ -191,8 +207,13 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
         }
       }
     },
-    [taskId, handleThrown, previousKey, onPatientShown],
+    [taskId, handleThrown, previousKey, onPatientShown, switched],
   )
+
+  // もう一方の作業へ替えたら、押したボタンは消えるので、画面の見出しにフォーカスを置く（UI-7-6）。
+  useEffect(() => {
+    if (switched) heading.current?.focus()
+  }, [switched])
 
   const firstLoad = useRef(true)
   useEffect(() => {
@@ -217,7 +238,7 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
 
   /** 書き込みを送り、結果を扱う。成功なら null、失敗なら扱い（呼ぶ側が入力の扱いを決める）。 */
   const send = useCallback(
-    async (request: () => Promise<ApiResult<null>>, button: string, patient: CarePatient, success: string): Promise<FailureHandling | null> => {
+    async (request: () => Promise<ApiResult<null>>, button: string, patient: CarePatient, success: string, taskKind: string): Promise<FailureHandling | null> => {
       let failure: FailureHandling
       try {
         const r = await request()
@@ -226,7 +247,7 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
           void load(false)
           return null
         }
-        failure = describeFailure(r.problem, button, patient)
+        failure = describeFailure(r.problem, button, patient, taskKind)
       } catch (e) {
         if (handleThrown(e)) return { action: 'keep', kind: 'error', reload: false, message: '' }
         failure = networkFailure(button)
@@ -276,6 +297,7 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
         '記録する',
         drawn,
         `連絡を記録しました（${summary}）`,
+        detail.kind,
       )
       if (failure === null) {
         setContact(null)
@@ -308,6 +330,10 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
   }
 
   const title = detail === null ? '' : statusTitle(detail)
+  const lab = detail !== null && detail.kind === LAB_KIND
+  const openOther = (to: { taskId: string; kind: string }) => {
+    if (patient !== null) onOpenTask({ taskId: to.taskId, kind: to.kind, expectedKey: patient.patientKey, sameKana, name: patient.name, switched: true })
+  }
   const operations = detail !== null && canHandle && view.kind === 'ok'
 
   return (
@@ -317,12 +343,17 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
           {changed}
         </p>
       )}
-      {view.kind === 'ok' && patient !== null && (
-        <PatientHeader patient={patient} sameKana={sameKana} sourceKind={sourceKind} flash={changed !== null} onOpenInMain={onOpenInMain} top={stickTop} />
+      {replaced !== null && (
+        <p role="status" className="care-changed">
+          {replaced}
+        </p>
+      )}
+      {view.kind === 'ok' && patient !== null && detail !== null && (
+        <PatientHeader detail={detail} contactOpen={contact !== null && operations && isOpen} onOpenOther={openOther} patient={patient} sameKana={sameKana} sourceKind={sourceKind} flash={changed !== null} onOpenInMain={onOpenInMain} top={stickTop} />
       )}
       <div className="care-task-head">
         <h1 ref={heading} tabIndex={-1}>
-          受診中断の対応{detail !== null && `　状態：${title}`}
+          {taskHeading(detail?.kind ?? kind)}{detail !== null && `　状態：${title}`}
         </h1>
         <button type="button" onClick={onBack}>
           一覧に戻る
@@ -368,6 +399,16 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
             </div>
           )}
 
+          {lab && isOpen && (
+            <BeforeContact
+              detail={detail}
+              sourceKind={sourceKind}
+              canReadLabResults={canReadLabResults}
+              canReadLabOrders={canReadLabOrders}
+              onOpenInMain={onOpenInMain}
+            />
+          )}
+
           <section aria-labelledby="care-s1" className="care-section">
             <h2 id="care-s1">拾った理由と抽出の後の印</h2>
             <ul>
@@ -375,8 +416,10 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
                 <li key={i}>{t}</li>
               ))}
             </ul>
-            {detail.matchStateText !== null && <p className="tag">{detail.matchStateText}</p>}
+            {lab ? <LabMark detail={detail} /> : detail.matchStateText !== null && <p className="tag">{detail.matchStateText}</p>}
           </section>
+
+          {lab && <LabOrders detail={detail} sourceKind={sourceKind} onReload={() => void load(false)} />}
 
           <section aria-labelledby="care-s2" className="care-section">
             <h2 id="care-s2">連絡先と予定の経過</h2>
@@ -433,6 +476,9 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
 
           <section aria-labelledby="care-s3" className="care-section">
             <h2 id="care-s3">連絡の記録（新しい順）</h2>
+            {detail.otherOpenTasks.map((t) => (
+              <p key={t.taskId}>「{kindLabel(t.kind)}」の作業の連絡は、その作業に記録されています。</p>
+            ))}
             {contact !== null && operations && isOpen && (
               <fieldset className="care-contact-form">
                 <legend>
@@ -578,6 +624,7 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
             <CloseDialog
               detail={detail}
               canManageEnrollment={canManageEnrollment}
+              repickAfterClose={repickAfterClose}
               send={send}
               onReload={() => void load(false)}
               onCancel={() => setDialog(null)}
@@ -604,7 +651,7 @@ export function CareTaskScreen({ taskId, expectedKey, sameKana, previousKey, sou
   )
 }
 
-export type Send = (request: () => Promise<ApiResult<null>>, button: string, patient: CarePatient, success: string) => Promise<FailureHandling | null>
+export type Send = (request: () => Promise<ApiResult<null>>, button: string, patient: CarePatient, success: string, taskKind: string) => Promise<FailureHandling | null>
 
 /** ［自分に割り当てる］（軽い操作。確かめを出さず、結果を K2 に残す。12.5）。自分の職員IDは担当の候補の isCurrentUser から取る（セッションに職員IDがないため）。 */
 function AssignSelfButton({ detail, send, setNotice }: { detail: TaskDetail; send: Send; setNotice: (n: { kind: 'done' | 'error' | 'warning'; text: string } | null) => void }) {
@@ -635,6 +682,7 @@ function AssignSelfButton({ detail, send, setNotice }: { detail: TaskDetail; sen
         '自分に割り当てる',
         detail.patient,
         '自分に割り当てました。',
+        detail.kind,
       )
       if (failure !== null && failure.message !== '') setNotice({ kind: failure.kind, text: failure.message })
     } finally {
@@ -662,6 +710,9 @@ function statusTitle(d: TaskDetail): string {
 
 /** 「この作業の患者」の見出し（帯2と同じ項目・同じ順。上に留める。UI-3-1・12.5）。 */
 function PatientHeader({
+  detail,
+  contactOpen,
+  onOpenOther,
   patient,
   sameKana,
   sourceKind,
@@ -669,6 +720,10 @@ function PatientHeader({
   onOpenInMain,
   top,
 }: {
+  detail: TaskDetail
+  /** 連絡の記録を書いている間は、もう一方の作業を開けない（入力を失わないように。12.4）。 */
+  contactOpen: boolean
+  onOpenOther: (to: { taskId: string; kind: string }) => void
   top: number
   patient: CarePatient
   sameKana: boolean | null
@@ -709,6 +764,20 @@ function PatientHeader({
         </div>
       )}
       <div className="care-patient-marks">
+        {detail.otherOpenTasks.map((t) => (
+          <span key={t.taskId}>
+            <span>
+              ほかに開いている作業：{kindLabel(t.kind)}（{ownerText(t)}）
+            </span>{' '}
+            <Button
+              disabled={contactOpen}
+              disabledReason="連絡の記録を書いています。記録するか、やめてから開いてください"
+              onClick={() => onOpenOther(t)}
+            >
+              {`${kindLabel(t.kind)}の作業を開く`}
+            </Button>
+          </span>
+        ))}
         {sameKana === true && <span className="tag">同じ読みの患者がいます</span>}
         {sameKana === null && <span>同じ読みの患者の確かめ：この開き方ではしていません</span>}
         <span>連携元：{sourceName}</span>

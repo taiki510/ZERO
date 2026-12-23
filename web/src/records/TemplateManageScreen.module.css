@@ -169,9 +169,10 @@
   gap: var(--zero-space-1) var(--zero-space-4);
 }
 
+/* いつも知らせの文の次の行に左から並べる。読んだ後にボタンが増えても、先頭の［見る］が動かないようにする（UI-6-7）。 */
 .conflictActions {
-  display: inline-flex;
+  display: flex;
   flex-wrap: wrap;
   gap: var(--zero-space-2);
-  margin-inline-start: var(--zero-space-2);
+  margin-block-start: var(--zero-space-1);
 }

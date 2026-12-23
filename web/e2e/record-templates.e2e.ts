@@ -377,10 +377,20 @@ test('#547：別の画面で先に保存されていたとき、内容を見る�
   await page.keyboard.press('Enter')
   const view = page.getByRole('button', { name: '保存されている内容を見る' })
   await expect(view).toBeFocused()
-  await view.dblclick()
+  // 同じ点を2回押す。読んだ後にボタンが増えても［見る］は動かず、2回目が別の操作に当たらない。中央では見つからないので左寄りを押す。
+  await page.setViewportSize({ width: 1366, height: 768 })
+  const before = (await view.boundingBox())!
+  const point = { x: before.x + before.width * 0.2, y: before.y + before.height / 2 }
+  await page.mouse.click(point.x, point.y)
   const heading = page.getByRole('heading', { name: '保存されている内容' })
+  await expect(heading).toBeFocused()
+  await expect(page.getByRole('button', { name: 'この入力で保存する' })).toBeVisible()
+  const after = (await view.boundingBox())!
+  expect({ x: after.x, y: after.y }).toEqual({ x: before.x, y: before.y })
+  await page.mouse.click(point.x, point.y)
   await expect(heading).toBeInViewport({ ratio: 1 })
   await expect(heading).toBeFocused()
+  await expect(page.getByText(/^保存しました（/)).toBeHidden()
   await expect(text).toHaveValue('この画面で書いた文（架空）')
   await snap(page, 'template-conflict-server')
   await page.getByRole('button', { name: 'この入力で保存する' }).click()

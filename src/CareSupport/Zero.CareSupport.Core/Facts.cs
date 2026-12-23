@@ -74,18 +74,28 @@ public sealed record AppointmentFact(SourceRef Ref, string SourceId, Appointment
 /// <param name="StartDate">開始の日（日本時間）。</param>
 /// <param name="Start">開始の日時。</param>
 /// <param name="AppointmentSourceIds">この受診が果たした予定の論理ID（Encounter.appointment の参照）。</param>
-public sealed record EncounterFact(SourceRef Ref, EncounterState State, string? VisitClass, DateOnly StartDate, DateTimeOffset Start, IReadOnlyList<string> AppointmentSourceIds);
+public sealed record EncounterFact(SourceRef Ref, EncounterState State, string? VisitClass, DateOnly StartDate, DateTimeOffset Start, IReadOnlyList<string> AppointmentSourceIds)
+{
+    /// <summary>連携元の論理ID（検査の指示を出した受診の参照と照らすため。missed-lab-follow-up.md 2.2）。</summary>
+    public string? SourceId { get; init; }
+}
 
 /// <summary>
 /// 抽出の設定（そのときの有効な値。7.1節）。null は「使わない」。日数の値そのものは医学的な判断を含むので、ここでは決めない。
 /// </summary>
 public sealed record ExtractionSettings(int? OverdueDays, int? SinceLastVisitDays, int? EarlyWindowDays, int? RepickAfterCloseDays, IReadOnlySet<string> VisitClasses)
 {
-    /// <summary>条件が2つとも使われていないか（6.1 の1。連携元を読まない）。</summary>
-    public bool NoConditionInUse => OverdueDays is null && SinceLastVisitDays is null;
+    /// <summary>検査の日から結果がないまま何日たったら拾うか（C3。missed-lab-follow-up.md 5.1）。null は「使わない」。</summary>
+    public int? LabOverdueDays { get; init; }
+
+    /// <summary>受診中断の条件（C1・C2）のどちらかを使っているか。使っていなければ、受診中断の作業の印・件数・「閉じた後も」に触らない（missed-lab-follow-up.md 5.4）。</summary>
+    public bool VisitConditionInUse => OverdueDays is not null || SinceLastVisitDays is not null;
+
+    /// <summary>条件が1つも使われていないか（6.1 の1。連携元を読まない）。</summary>
+    public bool NoConditionInUse => !VisitConditionInUse && LabOverdueDays is null;
 }
 
-/// <summary>同じ患者・同じ種類の一番新しい閉じた作業（6.4節）。</summary>
+/// <summary>同じ台帳の登録・同じ種類の一番新しい閉じた作業（6.4節。登録をまたいで選ばない。#1019）。</summary>
 /// <param name="Status">閉じた状態（Done か Cancelled）。</param>
 /// <param name="ClosedOn">閉じた日（日本時間）。</param>
 /// <param name="CreatedFingerprint">作ったときの事実の指紋。</param>

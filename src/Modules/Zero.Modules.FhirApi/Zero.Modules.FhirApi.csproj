@@ -13,6 +13,7 @@
     依存の向き（4.1節）：FhirApi → Kernel, Audit, Access, Patients, Reception（公開の読みの口だけ）, Contracts.FhirRead。
     #307（docs/specs/fhir-interchange.md 4.1節、ADR-0040）で、往復変換（名前空間 Interchange）のために Records（往復変換の読みの口だけ）と、
     運用者の手順（export-fhir）が医療機関コードを引くための Tenancy を足した。
+    #562（docs/specs/missed-lab-follow-up.md 4節、ADR-0060）で、検査の指示と結果の有無のために Orders（IStandardApiLabReads だけ）を足した。
     Hl7.Fhir.R4 は診療支援層と同じ 6.9.0（既にある。ADR-0001）。FHIR R4 の型で組み立て、JSON にする。
   -->
   <ItemGroup>
@@ -27,6 +28,7 @@
     <ProjectReference Include="..\Zero.Modules.Patients\Zero.Modules.Patients.csproj" />
     <ProjectReference Include="..\Zero.Modules.Reception\Zero.Modules.Reception.csproj" />
     <ProjectReference Include="..\Zero.Modules.Records\Zero.Modules.Records.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Orders\Zero.Modules.Orders.csproj" />
     <ProjectReference Include="..\Zero.Modules.Tenancy\Zero.Modules.Tenancy.csproj" />
   </ItemGroup>
 

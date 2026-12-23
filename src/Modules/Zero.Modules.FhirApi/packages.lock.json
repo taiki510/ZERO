@@ -72,6 +72,9 @@
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )"
         }
       },
+      "zero.labresultfiles": {
+        "type": "Project"
+      },
       "zero.modules.access": {
         "type": "Project",
         "dependencies": {
@@ -90,6 +93,21 @@
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
           "Zero.Kernel": "[1.0.0, )"
+        }
+      },
+      "zero.modules.orders": {
+        "type": "Project",
+        "dependencies": {
+          "EFCore.NamingConventions": "[10.0.1, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "Zero.Kernel": "[1.0.0, )",
+          "Zero.LabResultFiles": "[1.0.0, )",
+          "Zero.Modules.Access": "[1.0.0, )",
+          "Zero.Modules.Audit": "[1.0.0, )",
+          "Zero.Modules.Patients": "[1.0.0, )",
+          "Zero.Modules.Reception": "[1.0.0, )",
+          "Zero.Modules.Records": "[1.0.0, )"
         }
       },
       "zero.modules.patients": {
