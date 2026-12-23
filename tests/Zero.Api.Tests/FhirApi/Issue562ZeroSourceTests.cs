@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.FhirApi;
 /// 設計メモ docs/specs/missed-lab-follow-up.md 4.4・5・7.2・10.1。規則の細かい境目は架空の連携元の試験（CareSupport/Issue562*.cs）が確かめる。
 /// </summary>
 [Trait("Issue", "562")]
-[Trait("Status", "Pending")]
 public sealed class Issue562ZeroSourceTests : Issue562ZeroTestBase
 {
     private static JsonArray? EntriesOf(JsonNode entry) => entry["resource"]?["entry"] as JsonArray;

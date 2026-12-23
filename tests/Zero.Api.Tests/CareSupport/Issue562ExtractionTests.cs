@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 1つの試験に、日付だけが違う患者を並べ、拾う・拾わないを1回の抽出で比べる（境目の片側だけが通る形にしない）。
 /// </summary>
 [Trait("Issue", "562")]
-[Trait("Status", "Pending")]
 public sealed class Issue562ExtractionTests : Issue562Base
 {
     // ======================= LM-1 境目 =======================

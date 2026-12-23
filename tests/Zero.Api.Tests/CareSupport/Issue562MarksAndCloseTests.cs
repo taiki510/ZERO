@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 「閉じた後」の画面の文が実際と合うこと（設計メモ 12.11 の API の試験）。実装前の受入テスト。土台と推測は <see cref="Issue562Base"/>。
 /// </summary>
 [Trait("Issue", "562")]
-[Trait("Status", "Pending")]
 public sealed class Issue562MarksAndCloseTests : Issue562Base
 {
     // ======================= LM-9 印 =======================

@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// API で作った正しい行を写し、1つの列だけを変えて入れる。写しただけの行は入ること（対照）を先に確かめるので、別の理由で拒まれて通ることがない。
 /// </summary>
 [Trait("Issue", "562")]
-[Trait("Status", "Pending")]
 public sealed class Issue562DatabaseTests : Issue562Base
 {
     private const string Check = "23514";

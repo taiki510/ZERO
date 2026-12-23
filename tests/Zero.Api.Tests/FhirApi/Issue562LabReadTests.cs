@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.FhirApi;
 /// 設計メモ docs/specs/missed-lab-follow-up.md 4.1〜4.3・10.1、ADR-0060。土台と推測は <see cref="Issue562ZeroTestBase"/>。
 /// </summary>
 [Trait("Issue", "562")]
-[Trait("Status", "Pending")]
 public sealed class Issue562LabReadTests : Issue562ZeroTestBase
 {
     private const string OrdersSearched = "fhir.service_requests_searched";

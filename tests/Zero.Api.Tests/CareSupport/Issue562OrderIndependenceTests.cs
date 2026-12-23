@@ -16,7 +16,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 失敗の文には、種と操作の列（操作の種類と患者の番号）だけを出す。
 /// </summary>
 [Trait("Issue", "562")]
-[Trait("Status", "Pending")]
 public sealed class Issue562OrderIndependenceTests : Issue562Base
 {
     private const int Threshold = 14;

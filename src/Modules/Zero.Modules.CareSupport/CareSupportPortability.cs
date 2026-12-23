@@ -65,6 +65,9 @@ internal sealed class CareSupportPortableSection(
     /// <summary>care を足した形の版（5.4節）。</summary>
     internal const int SinceVersion = 11;
 
+    /// <summary>検査漏れの列を足した形の版（missed-lab-follow-up.md 6.1）。前の版は、使っていない・0件・印なしとして読む。</summary>
+    internal const int LabSinceVersion = 29;
+
     public const string NotInExportRule = "care.not_in_export";
     public const string SourceNotConfiguredRule = "care.source_not_configured";
     public const string KeySystemDiffersRule = "care.key_system_differs";
@@ -77,19 +80,27 @@ internal sealed class CareSupportPortableSection(
     [
         "id", "runAt", "asOfDate", "runBy", "overdueDays", "sinceLastVisitDays", "earlyWindowDays", "repickAfterCloseDays", "failsafeSettingKeys", "visitClasses",
         "outcome", "enrolledCount", "createdCount", "alreadyOpenCount", "suppressedCount", "unreadableCount", "outOfScopeCount", "notMatchingCount",
-    ], SinceVersion);
+        "labOverdueDays", "labCreatedCount", "labAlreadyOpenCount", "labSuppressedCount", "labNotMatchingCount",
+    ], SinceVersion, new Dictionary<string, int>(StringComparer.Ordinal)
+    {
+        ["labOverdueDays"] = LabSinceVersion,
+        ["labCreatedCount"] = LabSinceVersion,
+        ["labAlreadyOpenCount"] = LabSinceVersion,
+        ["labSuppressedCount"] = LabSinceVersion,
+        ["labNotMatchingCount"] = LabSinceVersion,
+    });
 
     internal static readonly PortableItemType Enrollment = new("care.enrollment", "care/enrollment.ndjson",
     [
         "id", "patientKeySystem", "patientKeyValue", "program", "status", "primaryStaffId", "startedAt", "startedBy", "endedAt", "endedBy", "endReason", "endNote",
-        "lastRunId", "lastSourceState", "sourceStateSinceRunId", "stillMatchingClosedTaskId", "identityBirthDate", "version",
-    ], SinceVersion);
+        "lastRunId", "lastSourceState", "sourceStateSinceRunId", "stillMatchingClosedTaskId", "identityBirthDate", "version", "stillMatchingClosedLabTaskId",
+    ], SinceVersion, new Dictionary<string, int>(StringComparer.Ordinal) { ["stillMatchingClosedLabTaskId"] = LabSinceVersion });
 
     internal static readonly PortableItemType Task = new("care.task", "care/task.ndjson",
     [
         "id", "kind", "enrollmentId", "patientKeySystem", "patientKeyValue", "status", "assigneeStaffId", "createdAt", "createdByRunId", "factFingerprint", "outcome",
-        "outcomeAppointmentRef", "cancelReason", "closedAt", "closedBy", "closeNote", "lastRunId", "lastMatchState", "version",
-    ], SinceVersion);
+        "outcomeAppointmentRef", "cancelReason", "closedAt", "closedBy", "closeNote", "lastRunId", "lastMatchState", "version", "labUncoveredCount", "labReasonsResolved",
+    ], SinceVersion, new Dictionary<string, int>(StringComparer.Ordinal) { ["labUncoveredCount"] = LabSinceVersion, ["labReasonsResolved"] = LabSinceVersion });
 
     internal static readonly PortableItemType TaskTrigger = new("care.task_trigger", "care/task_trigger.ndjson",
         ["taskId", "seq", "conditionKind", "referenceBasis", "referenceRef", "referenceDate", "thresholdDays", "elapsedDays", "asOfDate"], SinceVersion);
@@ -123,17 +134,18 @@ internal sealed class CareSupportPortableSection(
             """, cancellationToken);
         await Write(writer, ExtractionRun, """
             SELECT id, run_at, as_of_date, run_by, overdue_days, since_last_visit_days, early_window_days, repick_after_close_days, failsafe_setting_keys, visit_classes,
-                   outcome, enrolled_count, created_count, already_open_count, suppressed_count, unreadable_count, out_of_scope_count, not_matching_count
+                   outcome, enrolled_count, created_count, already_open_count, suppressed_count, unreadable_count, out_of_scope_count, not_matching_count,
+                   lab_overdue_days, lab_created_count, lab_already_open_count, lab_suppressed_count, lab_not_matching_count
             FROM care.extraction_run WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
         await Write(writer, Enrollment, """
             SELECT id, patient_key_system, patient_key_value, program, status, primary_staff_id, started_at, started_by, ended_at, ended_by, end_reason, end_note,
-                   last_run_id, last_source_state, source_state_since_run_id, still_matching_closed_task_id, identity_birth_date, version
+                   last_run_id, last_source_state, source_state_since_run_id, still_matching_closed_task_id, identity_birth_date, version, still_matching_closed_lab_task_id
             FROM care.enrollment WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
         await Write(writer, Task, """
             SELECT id, kind, enrollment_id, patient_key_system, patient_key_value, status, assignee_staff_id, created_at, created_by_run_id, fact_fingerprint, outcome,
-                   outcome_appointment_ref, cancel_reason, closed_at, closed_by, close_note, last_run_id, last_match_state, version
+                   outcome_appointment_ref, cancel_reason, closed_at, closed_by, close_note, last_run_id, last_match_state, version, lab_uncovered_count, lab_reasons_resolved
             FROM care.task WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
         await Write(writer, TaskTrigger, """
@@ -269,15 +281,19 @@ internal sealed class CareSupportPortableSection(
             await Exec("""
                 INSERT INTO care.extraction_run
                   (id, tenant_id, run_at, as_of_date, run_by, overdue_days, since_last_visit_days, early_window_days, repick_after_close_days, failsafe_setting_keys,
-                   visit_classes, outcome, enrolled_count, created_count, already_open_count, suppressed_count, unreadable_count, out_of_scope_count, not_matching_count)
+                   visit_classes, outcome, enrolled_count, created_count, already_open_count, suppressed_count, unreadable_count, out_of_scope_count, not_matching_count,
+                   lab_overdue_days, lab_created_count, lab_already_open_count, lab_suppressed_count, lab_not_matching_count)
                 VALUES (@id, @tenant, @at, @asOf, @by, @overdue, @since, @early, @repick, @failsafe, @classes, @outcome, @enrolled, @created, @alreadyOpen, @suppressed,
-                        @unreadable, @outOfScope, @notMatching)
+                        @unreadable, @outOfScope, @notMatching, @labDays, @labCreated, @labOpen, @labSuppressed, @labNotMatching)
                 """, cancellationToken, ("id", row.Uuid("id")), ("at", row.Timestamp("runAt")), ("asOf", row.Date("asOfDate")), ("by", row.Id<StaffId>("runBy").Value),
                 ("overdue", NullableNumber(row, "overdueDays")), ("since", NullableNumber(row, "sinceLastVisitDays")), ("early", NullableNumber(row, "earlyWindowDays")),
                 ("repick", NullableNumber(row, "repickAfterCloseDays")), ("failsafe", row.TextArray("failsafeSettingKeys")), ("classes", row.TextArray("visitClasses")),
                 ("outcome", row.Text("outcome")), ("enrolled", row.Number32("enrolledCount")), ("created", row.Number32("createdCount")),
                 ("alreadyOpen", row.Number32("alreadyOpenCount")), ("suppressed", row.Number32("suppressedCount")), ("unreadable", row.Number32("unreadableCount")),
-                ("outOfScope", row.Number32("outOfScopeCount")), ("notMatching", row.Number32("notMatchingCount")));
+                ("outOfScope", row.Number32("outOfScopeCount")), ("notMatching", row.Number32("notMatchingCount")),
+                ("labDays", NullableNumber(row, "labOverdueDays")), ("labCreated", CareImportPlan.LabCount(row, "labCreatedCount")),
+                ("labOpen", CareImportPlan.LabCount(row, "labAlreadyOpenCount")), ("labSuppressed", CareImportPlan.LabCount(row, "labSuppressedCount")),
+                ("labNotMatching", CareImportPlan.LabCount(row, "labNotMatchingCount")));
         }
 
         foreach (var row in plan.Lookups)
@@ -296,15 +312,16 @@ internal sealed class CareSupportPortableSection(
             await Exec("""
                 INSERT INTO care.enrollment
                   (id, tenant_id, patient_key_system, patient_key_value, program, status, primary_staff_id, started_at, started_by, ended_at, ended_by, end_reason, end_note,
-                   last_run_id, last_source_state, source_state_since_run_id, still_matching_closed_task_id, identity_birth_date, version)
+                   last_run_id, last_source_state, source_state_since_run_id, still_matching_closed_task_id, identity_birth_date, version, still_matching_closed_lab_task_id)
                 VALUES (@id, @tenant, @system, @value, @program, @status, @primary, @startedAt, @startedBy, @endedAt, @endedBy, @endReason, @endNote,
-                        @lastRun, @lastState, @since, @stillMatching, @birthDate, @version)
+                        @lastRun, @lastState, @since, @stillMatching, @birthDate, @version, @stillMatchingLab)
                 """, cancellationToken, ("id", e.Id), ("system", e.Key.System), ("value", e.Key.Value), ("program", row.Text("program")), ("status", row.Text("status")),
                 ("primary", row.NullableId<StaffId>("primaryStaffId")?.Value), ("startedAt", row.Timestamp("startedAt")), ("startedBy", row.Id<StaffId>("startedBy").Value),
                 ("endedAt", row.NullableTimestamp("endedAt")), ("endedBy", row.NullableId<StaffId>("endedBy")?.Value), ("endReason", row.NullableText("endReason")),
                 ("endNote", row.NullableText("endNote")), ("lastRun", row.NullableUuid("lastRunId")), ("lastState", row.NullableText("lastSourceState")),
                 ("since", row.NullableUuid("sourceStateSinceRunId")), ("stillMatching", row.NullableUuid("stillMatchingClosedTaskId")),
-                ("birthDate", row.IsNull("identityBirthDate") ? null : row.Date("identityBirthDate")), ("version", row.Number32("version")));
+                ("birthDate", row.IsNull("identityBirthDate") ? null : row.Date("identityBirthDate")), ("version", row.Number32("version")),
+                ("stillMatchingLab", row.NullableUuid("stillMatchingClosedLabTaskId")));
         }
 
         // 4. 閉じた作業を1件ずつ（開いたまま入れ、子の行を入れてから閉じる）。5. 開いた作業と子の行。
@@ -323,13 +340,14 @@ internal sealed class CareSupportPortableSection(
         await Exec("""
             INSERT INTO care.task
               (id, tenant_id, kind, enrollment_id, patient_key_system, patient_key_value, status, assignee_staff_id, created_at, created_by_run_id, fact_fingerprint,
-               outcome, outcome_appointment_ref, cancel_reason, closed_at, closed_by, close_note, last_run_id, last_match_state, version)
+               outcome, outcome_appointment_ref, cancel_reason, closed_at, closed_by, close_note, last_run_id, last_match_state, version,
+               lab_uncovered_count, lab_reasons_resolved)
             VALUES (@id, @tenant, @kind, @enrollment, @system, @value, 'open', @assignee, @createdAt, @createdBy, @fingerprint,
-                    NULL, NULL, NULL, NULL, NULL, NULL, @lastRun, @lastState, @version)
+                    NULL, NULL, NULL, NULL, NULL, NULL, @lastRun, @lastState, @version, @labUncovered, @labResolved)
             """, cancellationToken, ("id", t.Id), ("kind", row.Text("kind")), ("enrollment", t.EnrollmentId), ("system", t.Key.System), ("value", t.Key.Value),
             ("assignee", row.NullableId<StaffId>("assigneeStaffId")?.Value), ("createdAt", row.Timestamp("createdAt")), ("createdBy", row.Uuid("createdByRunId")),
-            ("fingerprint", row.Text("factFingerprint")), ("lastRun", row.NullableUuid("lastRunId")), ("lastState", row.NullableText("lastMatchState")),
-            ("version", row.Number32("version")));
+            ("fingerprint", row.NullableText("factFingerprint")), ("lastRun", row.NullableUuid("lastRunId")), ("lastState", row.NullableText("lastMatchState")),
+            ("version", row.Number32("version")), ("labUncovered", CareImportPlan.LabCount(row, "labUncoveredCount")), ("labResolved", CareImportPlan.LabReasonsResolved(row)));
 
         foreach (var trigger in t.Triggers)
         {
@@ -433,6 +451,9 @@ internal sealed class CareImportPlan
     private static readonly HashSet<string> TaskStatuses = new(StringComparer.Ordinal) { "open", "done", "cancelled" };
     private static readonly HashSet<string> EnrollmentStatuses = new(StringComparer.Ordinal) { "active", "ended" };
     private static readonly HashSet<string> AssignmentKinds = new(StringComparer.Ordinal) { "assign", "handoff", "auto" };
+    private static readonly string[] LabRunCounts = ["labCreatedCount", "labAlreadyOpenCount", "labSuppressedCount", "labNotMatchingCount"];
+    private static readonly string LabTask = CareCodes.Code(CareTaskKind.MissedLabFollowUp);
+    private static readonly string VisitTask = CareCodes.Code(CareTaskKind.MissedVisitFollowUp);
     private static readonly HashSet<string> EntryKinds = new(StringComparer.Ordinal) { "attempt", "retraction" };
 
     private CareImportPlan()
@@ -496,9 +517,31 @@ internal sealed class CareImportPlan
                 throw row.Violation("id", "value.duplicate");
             }
 
-            Code(row, "outcome", "completed", "source_failed");
+            var outcome = Code(row, "outcome", "completed", "source_failed");
+
+            // 検査漏れの日数と件数（ck_extraction_run_lab と同じ決まり。missed-lab-follow-up.md 6.1）。使っていない・読めなかった実行の件数は0。
+            int? days = row.IsNull("labOverdueDays") ? null : row.Number32("labOverdueDays");
+            if (days is < 1 or > LabRules.MaxDays)
+            {
+                throw row.Violation("labOverdueDays", "value.out_of_range");
+            }
+
+            foreach (var field in LabRunCounts)
+            {
+                var count = LabCount(row, field);
+                if (count < 0 || (count > 0 && (days is null || outcome != "completed")))
+                {
+                    throw row.Violation(field, "value.invalid");
+                }
+            }
         }
     }
+
+    /// <summary>検査漏れの件数の項目。版28以下の書き出しにはなく、0として読む。</summary>
+    internal static int LabCount(PortableRow row, string field) => row.IsNull(field) ? 0 : row.Number32(field);
+
+    /// <summary>「理由の指示はすべて済んだ」の印。版28以下の書き出しにはなく、なしとして読む。</summary>
+    internal static bool LabReasonsResolved(PortableRow row) => !row.IsNull("labReasonsResolved") && row.Bool("labReasonsResolved");
 
     private void ReadLookups(IPortableReader reader)
     {
@@ -574,6 +617,8 @@ internal sealed class CareImportPlan
                 throw row.Violation("closeNote", "care.close_note_required");
             }
 
+            CheckKind(row);
+
             var entry = new TaskEntry(row, id, enrollmentId, key, closedAt);
             if (!Tasks.TryAdd(id, entry))
             {
@@ -594,15 +639,51 @@ internal sealed class CareImportPlan
         }
     }
 
-    /// <summary>「閉じた後も条件に当たり続けている」の作業は、この登録の閉じた（対応済みの）作業。この登録のものであることは DB の外部キーが2つ目の守り（#1019）、対応済みであることはアプリだけの守り。</summary>
+    /// <summary>
+    /// 作業の種類と、指紋・閉じ方・検査漏れの印の組（DB の CHECK ck_task_fingerprint・ck_task_outcome_kind・ck_task_lab_state の前に、符号で止める。
+    /// missed-lab-follow-up.md 6.1）。
+    /// </summary>
+    private static void CheckKind(PortableRow row)
+    {
+        var lab = Code(row, "kind", VisitTask, LabTask) == LabTask;
+        if (lab != row.IsNull("factFingerprint"))
+        {
+            throw row.Violation("factFingerprint", "value.invalid");
+        }
+
+        var outcome = row.NullableText("outcome");
+        var resolved = LabReasonsResolved(row);
+        if (outcome == (lab ? CareCodes.Code(TaskOutcome.VisitConfirmed) : CareCodes.Code(TaskOutcome.LabResolved)))
+        {
+            throw row.Violation("outcome", "value.invalid");
+        }
+
+        var uncovered = LabCount(row, "labUncoveredCount");
+        if (uncovered < 0 || (!lab && uncovered != 0))
+        {
+            throw row.Violation("labUncoveredCount", "value.invalid");
+        }
+
+        // 印は、検査漏れの作業で、最後の抽出が「もう当たらない」としたときだけ付く。「結果を確かめた」で閉じた作業には必ずある（HZ-223）。
+        if ((resolved && (!lab || row.NullableText("lastMatchState") != CareCodes.Code(MatchState.NoLongerMatching)))
+            || (!resolved && outcome == CareCodes.Code(TaskOutcome.LabResolved)))
+        {
+            throw row.Violation("labReasonsResolved", "value.invalid");
+        }
+    }
+
+    /// <summary>「閉じた後も条件に当たり続けている」の作業は、この登録の閉じた（対応済みの）、その列の種類の作業。この登録のものであることは DB の外部キーが2つ目の守り（#1019）、対応済みであることはアプリだけの守り。</summary>
     private void CheckStillMatching()
     {
         foreach (var e in Enrollments.Values)
         {
-            if (e.Row.NullableUuid("stillMatchingClosedTaskId") is { } taskId
-                && (!Tasks.TryGetValue(taskId, out var task) || task.EnrollmentId != e.Id || task.Row.Text("status") != "done"))
+            foreach (var (field, kind) in new[] { ("stillMatchingClosedTaskId", VisitTask), ("stillMatchingClosedLabTaskId", LabTask) })
             {
-                throw e.Row.Violation("stillMatchingClosedTaskId", "care.still_matching_task_mismatch");
+                if (e.Row.NullableUuid(field) is { } taskId
+                    && (!Tasks.TryGetValue(taskId, out var task) || task.EnrollmentId != e.Id || task.Row.Text("status") != "done" || task.Row.Text("kind") != kind))
+                {
+                    throw e.Row.Violation(field, "care.still_matching_task_mismatch");
+                }
             }
         }
     }
@@ -617,6 +698,20 @@ internal sealed class CareImportPlan
             if (row.Date("asOfDate") != Runs[task.Row.Uuid("createdByRunId")].Date("asOfDate"))
             {
                 throw row.Violation("asOfDate", "care.trigger_mismatch");
+            }
+
+            // 検査漏れの作業の理由は検査漏れの条件だけ、受診中断の作業の理由は受診中断の条件だけ（基準との組は ck_task_trigger_lab_basis）。
+            var labTask = task.Row.Text("kind") == LabTask;
+            if ((row.Text("conditionKind") == CareCodes.Code(ConditionKind.LabOrderWithoutResult)) != labTask
+                || (row.Text("referenceBasis") == CareCodes.Code(ReferenceBasis.LabOrder)) != labTask)
+            {
+                throw row.Violation("conditionKind", "care.trigger_mismatch");
+            }
+
+            // 検査漏れの理由は、指示ごとに1行（ux_task_trigger_lab_order）。
+            if (labTask && task.Triggers.Exists(t => t.NullableText("referenceRef") == row.NullableText("referenceRef")))
+            {
+                throw row.Violation("referenceRef", "care.trigger_mismatch");
             }
 
             task.Triggers.Add(row);

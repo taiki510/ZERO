@@ -9,7 +9,7 @@ namespace Zero.Modules.CareSupport;
 /// <summary>
 /// 診療支援層の表（care スキーマ。docs/specs/care-followup.md 5節）。どの表も医療機関で分ける（行単位のセキュリティは移行の SQL で付ける）。
 /// 移行の SQL で足すもの（EF のモデルには出ない）：行単位のセキュリティ、権限、遅らせて照らす外部キー（care.extraction_run を指す4つと、
-/// 台帳から閉じた作業を指す1つ）、閉じた作業・終えた台帳の更新を拒むトリガー、連絡の試みの INSERT のトリガー。
+/// 台帳から閉じた作業を指す2つ。受診中断と検査漏れ）、閉じた作業・終えた台帳の更新を拒むトリガー、連絡の試みの INSERT のトリガー。
 /// 追記だけの表（extraction_run・task_trigger・task_assignment・contact_attempt・setting_change）には、zero_app に SELECT と INSERT だけを与える。
 /// 連携元の患者の氏名・カナ・生年月日・電話番号は保存しない（毎回連携元から読む。5.3節）。
 /// </summary>
@@ -102,12 +102,23 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_extraction_run_counts",
                     "enrolled_count >= 0 AND created_count >= 0 AND already_open_count >= 0 AND suppressed_count >= 0"
                     + " AND unreadable_count >= 0 AND out_of_scope_count >= 0 AND not_matching_count >= 0");
+
+                // 検査漏れ（C3。missed-lab-follow-up.md 6節）。使っていない・読めなかった実行に、検査漏れの件数を残さない。
+                t.HasCheckConstraint("ck_extraction_run_lab",
+                    $"(lab_overdue_days IS NULL OR lab_overdue_days BETWEEN 1 AND {LabRules.MaxDays})"
+                    + " AND lab_created_count >= 0 AND lab_already_open_count >= 0 AND lab_suppressed_count >= 0 AND lab_not_matching_count >= 0"
+                    + " AND ((lab_overdue_days IS NOT NULL AND outcome = 'completed')"
+                    + " OR (lab_created_count = 0 AND lab_already_open_count = 0 AND lab_suppressed_count = 0 AND lab_not_matching_count = 0))");
                 t.HasCheckConstraint("ck_extraction_run_failed_counts",
                     "outcome = 'completed' OR (created_count + already_open_count + suppressed_count + unreadable_count + out_of_scope_count + not_matching_count) = 0");
             });
             entity.HasKey(x => new { x.TenantId, x.Id });
             entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.FailsafeSettingKeys).HasDefaultValueSql("'{}'::text[]");
+            entity.Property(x => x.LabCreatedCount).HasDefaultValue(0);
+            entity.Property(x => x.LabAlreadyOpenCount).HasDefaultValue(0);
+            entity.Property(x => x.LabSuppressedCount).HasDefaultValue(0);
+            entity.Property(x => x.LabNotMatchingCount).HasDefaultValue(0);
             entity.HasIndex(x => new { x.TenantId, x.RunAt });
         });
 
@@ -135,11 +146,26 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_task_note_required", "close_note IS NOT NULL OR outcome IS DISTINCT FROM 'declined'");
                 t.HasCheckConstraint("ck_task_match_state", $"last_match_state IS NULL OR last_match_state IN ({CareCodes.SqlList<MatchState>()})");
                 t.HasCheckConstraint("ck_task_last_run", "(last_match_state IS NULL) = (last_run_id IS NULL)");
-                t.HasCheckConstraint("ck_task_fingerprint", "char_length(fact_fingerprint) BETWEEN 1 AND 400");
+
+                // 事実の指紋は受診中断だけが持つ（検査漏れの拾い直しは、理由の指示の参照で決める。missed-lab-follow-up.md 5.3）。
+                t.HasCheckConstraint("ck_task_fingerprint",
+                    "(kind = 'missed_visit_follow_up') = (fact_fingerprint IS NOT NULL) AND (fact_fingerprint IS NULL OR char_length(fact_fingerprint) BETWEEN 1 AND 400)");
+
+                // 種類の違う閉じ方を持たせない（5.5）。
+                t.HasCheckConstraint("ck_task_outcome_kind",
+                    "(outcome IS DISTINCT FROM 'lab_resolved' OR kind = 'missed_lab_follow_up') AND (outcome IS DISTINCT FROM 'visit_confirmed' OR kind = 'missed_visit_follow_up')");
+
+                // 検査漏れの印（5.2・5.4）。「結果を確かめた」で閉じられるのは、理由の指示がすべて済んだと抽出が確かめた印があるときだけ（HZ-223）。
+                t.HasCheckConstraint("ck_task_lab_state",
+                    "lab_uncovered_count >= 0 AND (kind = 'missed_lab_follow_up' OR (lab_uncovered_count = 0 AND NOT lab_reasons_resolved))"
+                    + " AND (NOT lab_reasons_resolved OR last_match_state IS NOT DISTINCT FROM 'no_longer_matching')"
+                    + " AND (outcome IS DISTINCT FROM 'lab_resolved' OR lab_reasons_resolved)");
                 t.HasCheckConstraint("ck_task_version", "version >= 1");
             });
             entity.HasKey(x => new { x.TenantId, x.Id });
             entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.LabUncoveredCount).HasDefaultValue(0);
+            entity.Property(x => x.LabReasonsResolved).HasDefaultValue(false);
             entity.HasIndex(x => new { x.TenantId, x.PatientKeySystem, x.PatientKeyValue, x.Kind })
                 .IsUnique().HasFilter("status = 'open'").HasDatabaseName("ux_task_open_per_patient_kind");
             entity.HasIndex(x => new { x.TenantId, x.Status, x.AssigneeStaffId });
@@ -161,13 +187,17 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_task_trigger_condition", $"condition_kind IN ({CareCodes.SqlList<ConditionKind>()})");
                 t.HasCheckConstraint("ck_task_trigger_basis", $"reference_basis IN ({CareCodes.SqlList<ReferenceBasis>()})");
                 t.HasCheckConstraint("ck_task_trigger_condition_basis", "(condition_kind = 'appointment_overdue') = (reference_basis = 'appointment')");
+                t.HasCheckConstraint("ck_task_trigger_lab_basis", "(condition_kind = 'lab_order_without_result') = (reference_basis = 'lab_order')");
                 t.HasCheckConstraint("ck_task_trigger_reference",
-                    "(reference_basis IN ('appointment','last_visit')) = (reference_ref IS NOT NULL)"
+                    "(reference_basis IN ('appointment','last_visit','lab_order')) = (reference_ref IS NOT NULL)"
                     + " AND (reference_ref IS NULL OR reference_ref ~ '^[0-9A-Za-z][0-9A-Za-z:._-]{0,127}$')");
                 t.HasCheckConstraint("ck_task_trigger_days", "threshold_days > 0 AND elapsed_days >= threshold_days");
                 t.HasCheckConstraint("ck_task_trigger_seq", "seq >= 1");
             });
             entity.HasKey(x => new { x.TenantId, x.TaskId, x.Seq });
+
+            // 検査漏れの理由は、指示ごとに1行（missed-lab-follow-up.md 6節）。
+            entity.HasIndex(x => new { x.TenantId, x.TaskId, x.ReferenceRef }).IsUnique().HasFilter("reference_basis = 'lab_order'").HasDatabaseName("ux_task_trigger_lab_order");
             entity.HasOne<TaskRow>().WithMany().HasForeignKey(x => new { x.TenantId, x.TaskId }).HasPrincipalKey(t => new { t.TenantId, t.Id }).OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -344,6 +374,12 @@ internal sealed class EnrollmentRow : ITenantScoped
     /// </summary>
     public Guid? StillMatchingClosedTaskId { get; set; }
 
+    /// <summary>
+    /// 検査漏れの「閉じた後も」の列（missed-lab-follow-up.md 5.3・6節）。当たる指示を片付けている作業のうち、閉じた日時が最も新しいもの。
+    /// 受診中断の列と同じく、この登録の作業しか指せないことを DB の外部キーが守る（移行 MissedLabFollowUp。EF のモデルには出ない）。
+    /// </summary>
+    public Guid? StillMatchingClosedLabTaskId { get; set; }
+
     public int Version { get; set; }
 }
 
@@ -387,6 +423,17 @@ internal sealed class ExtractionRunRow : ITenantScoped
     public int OutOfScopeCount { get; set; }
 
     public int NotMatchingCount { get; set; }
+
+    /// <summary>検査漏れの条件（C3）の日数。使っていない・設定が読めないなら null で、下の4つは0（missed-lab-follow-up.md 6節）。</summary>
+    public int? LabOverdueDays { get; set; }
+
+    public int LabCreatedCount { get; set; }
+
+    public int LabAlreadyOpenCount { get; set; }
+
+    public int LabSuppressedCount { get; set; }
+
+    public int LabNotMatchingCount { get; set; }
 }
 
 /// <summary>作業（5.2節の care.task）。閉じた作業は書き換えない（トリガー）。</summary>
@@ -412,7 +459,8 @@ internal sealed class TaskRow : ITenantScoped
 
     public Guid CreatedByRunId { get; set; }
 
-    public required string FactFingerprint { get; set; }
+    /// <summary>作ったときの事実の指紋（受診中断だけ。検査漏れは null）。</summary>
+    public string? FactFingerprint { get; set; }
 
     public string? Outcome { get; set; }
 
@@ -429,6 +477,12 @@ internal sealed class TaskRow : ITenantScoped
     public Guid? LastRunId { get; set; }
 
     public string? LastMatchState { get; set; }
+
+    /// <summary>この作業の理由にない、いま当たる指示の数（検査漏れだけ。最後に判定できた抽出のもの。missed-lab-follow-up.md 5.2・5.4）。</summary>
+    public int LabUncoveredCount { get; set; }
+
+    /// <summary>理由の指示がすべて読めて、どれも結果があるか終わっていると、最後の抽出が確かめたか（検査漏れだけ。5.4）。</summary>
+    public bool LabReasonsResolved { get; set; }
 
     public int Version { get; set; }
 }
