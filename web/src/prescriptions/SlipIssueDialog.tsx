@@ -419,6 +419,7 @@ export function SlipIssueDialog({ patient, visit, encounterId, initial, load, wi
             />
           </DialogBody>
         )}
+        {/* 送信中の文は、フォーカスを残すここだけに出す（17.3）。ボタンは名前を変えずに押せなくする（同じ文を2か所に出さない） */}
         {(phase.kind === 'sending' || phase.kind === 'unknown') && (
           <p ref={progressRef} tabIndex={-1} role="status">
             {phase.kind === 'sending' && '発行しています… '}閉じても、発行は進んでいることがあります。閉じた後は、処方箋の画面の紙の一覧で確かめてください。
@@ -438,7 +439,7 @@ export function SlipIssueDialog({ patient, visit, encounterId, initial, load, wi
                 印刷できるか確かめる
               </Button>
             ) : (
-              <Button variant="heavy" busy={phase.kind === 'sending' || phase.kind === 'printing'} busyText="発行しています…" disabled={phase.kind !== 'input' || cannotCause !== null || cannotDoctor !== null} onClick={submit}>
+              <Button variant="heavy" busy={phase.kind === 'sending' || phase.kind === 'printing'} disabled={phase.kind !== 'input' || cannotCause !== null || cannotDoctor !== null} onClick={submit}>
                 {form === 'reissue' ? '再発行する' : '印刷する'}
               </Button>
             )
