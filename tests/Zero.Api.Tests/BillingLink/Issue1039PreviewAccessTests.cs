@@ -50,7 +50,6 @@ public sealed class Issue1039PreviewAccessTests : Issue543ScreenBase
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1039")]
     [Trait("Req", "REQ-702-2")]
     [Trait("Req", "REQ-702-3")]
@@ -85,7 +84,6 @@ public sealed class Issue1039PreviewAccessTests : Issue543ScreenBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1039")]
     [Trait("Req", "REQ-702-1")]
     [Trait("Req", "REQ-702-3")]
@@ -103,7 +101,6 @@ public sealed class Issue1039PreviewAccessTests : Issue543ScreenBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1039")]
     [Trait("Req", "REQ-702-2")]
     public async Task E1_with_the_reason_setting_a_today_encounter_needs_no_reason_and_the_view_is_recorded()
@@ -118,7 +115,6 @@ public sealed class Issue1039PreviewAccessTests : Issue543ScreenBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1039")]
     [Trait("Req", "REQ-702-1")]
     public async Task E1_when_the_view_cannot_be_recorded_the_preview_returns_no_contents()

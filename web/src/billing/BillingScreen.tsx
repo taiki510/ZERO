@@ -11,11 +11,11 @@ import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDe
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, formatDate, sexLabels } from '../patients/format'
 import { Dialog, Notice, PatientNumber } from '../ui'
-import { fetchEncounter, type EncounterDetail } from '../reception/api'
-import { billingCell, formatTime, medicalDataText, visitKindLabels } from '../reception/format'
+import { fetchEncounter, receiptVisitStop, type EncounterDetail } from '../reception/api'
+import { formatTime, visitBillingCell, visitKindLabels } from '../reception/format'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { guideOf, outcomeLabel } from './format'
-import { MedicalDataCorrection } from './MedicalDataCorrection'
+import { MedicalDataSection } from './MedicalDataSection'
 import { SettlementPanel } from './SettlementPanel'
 import styles from './BillingScreen.module.css'
 import {
@@ -39,6 +39,8 @@ type Props = {
   encounterId: string
   /** 帯2で開いている患者（この画面の要求の patientId はこの患者）。 */
   patient: PatientDetail
+  /** 患者を開いたときに選んだ開く理由（なければ null）。中途データの下見の読みに付ける（#1039）。 */
+  accessReason: string | null
   onBack: () => void
   /** 同じ患者の別の受付の会計連携を開く（409 same-day-visit-already-submitted の［その受付の会計連携を開く］）。 */
   onOpenEncounter: (encounterId: string) => void
@@ -65,7 +67,7 @@ function newKey(): string {
   return crypto.randomUUID()
 }
 
-export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }: Props) {
+export function BillingScreen({ encounterId, patient, accessReason, onBack, onOpenEncounter }: Props) {
   const statusLabels = useStatusLabels()
   const env = useContext(PatientsEnvContext)
   const canOperate = useHasPermission(PERM.operate)
@@ -74,6 +76,10 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
   const [ledger, setLedger] = useState<Ledger | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  /** 台帳を読み終えた回数（中途データの下見を、台帳と一緒に読み直すため）。 */
+  const [readCount, setReadCount] = useState(0)
+  /** 来院の側に置く操作がなく、中途データの節へフォーカスを渡した回数（billing-link-m3-ui.md 14.11）。 */
+  const [sectionFocus, setSectionFocus] = useState(0)
   const [message, setMessage] = useState<Message | null>(null)
   const [sameDay, setSameDay] = useState<SameDay | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
@@ -145,6 +151,7 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
       setEncounter(e.value)
       setLink(l.value)
       setLedger(g.value)
+      setReadCount((n) => n + 1)
       setLoadError(null)
       // 送信の結果が分からないまま閉じていても、サーバーに送信があれば結果はサーバーの状態で分かる（同じ鍵で確かめ直す必要がない）。
       if (g.value.state.submissionId !== null) setPending((p) => (p?.op === 'send' ? null : p))
@@ -183,7 +190,11 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
     const action = actionRef.current
     if (canOperate && input !== null && !input.disabled) input.focus()
     else if (canOperate && action !== null && !action.disabled) action.focus()
-    else headingRef.current?.focus()
+    else {
+      // 来院の側に押せる操作がない：見出しに置き、中途データの節に渡す（下見を読み終えたら、主な操作か止まる理由へ移す）
+      headingRef.current?.focus()
+      setSectionFocus((n) => n + 1)
+    }
   }, [canOperate])
 
   // 開いたときのフォーカス（14.11節）：「次にすること」の最初の操作。無ければ見出し。
@@ -517,7 +528,8 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
   }
 
   const busy = loading || inquiring || confirm !== null || linkConfirm !== null
-  const statusText = billingCell({ status: encounter.status, billing: state })
+  const statusText = visitBillingCell({ status: encounter.status, billing: state })
+  const visitStop = receiptVisitStop(state)
   const sameDayText = (s: SameDay): ReactNode => (
     <>
       要対応：同じ日・同じ診療科の別の受付{s.acceptedAt !== null ? `（${formatTime(s.acceptedAt)} 受付）` : ''}
@@ -525,6 +537,9 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
     </>
   )
   const showSameDay = sameDay ?? (state.status === 'not_submitted' && state.sameDayVisitSubmittedElsewhere ? { encounterId: null, acceptedAt: null } : null)
+
+  /** 来院の側に今する操作がある（中途データの操作を主の形にしない。14.6）。 */
+  const visitActionable = canOperate && (pending !== null || ((guide.action === 'send' || guide.action === 'resend') && !guide.actionDisabled) || guide.action === 'inquire')
 
   let actionButton: ReactNode = null
   if (pending !== null) {
@@ -630,7 +645,8 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
 
       <section aria-labelledby="billing-state-title" className="billing-part">
         <h3 id="billing-state-title">
-          2. 会計連携の状態：<span className={statusText.attention ? 'billing-attention billing-state-label' : 'billing-state-label'}>{statusText.text}</span>
+          2. 来院：<span className={statusText.attention ? 'billing-attention billing-state-label' : 'billing-state-label'}>{statusText.text}</span>
+          {visitStop !== null && <span className="billing-state-label">{visitStop === 'cancelled' ? '（レセコンの受付は取消済み）' : '（レセコンの受付の取消の結果待ち）'}</span>}
         </h3>
         {/* 結果の分からない送信・送り直しがあるときは、操作は［…確かめる］だけなので、状態の文（「送り直せます」など）を出さず下の注意の文だけにする。 */}
         {guide.text !== null && pending === null && (
@@ -638,28 +654,6 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
             {guide.text}
           </p>
         )}
-        {/* 中途データの状態（billing-medical-data.md 6.3〜6.6）。不明の間は、レセコンで中途データを手で入れないよう示す（6.4。HZ-107）。 */}
-        {(() => {
-          const md = medicalDataText(ledger?.medicalData)
-          return md === null ? null : (
-            <p id="billing-medical-data" className={md.attention ? 'billing-attention billing-guide' : 'billing-guide'}>
-              中途データ（処方）：{md.text}
-            </p>
-          )
-        })()}
-        <MedicalDataCorrection
-          encounterId={encounterId}
-          patient={patient}
-          encounter={encounter}
-          md={ledger?.medicalData ?? null}
-          changedAfterSubmission={state.changedAfterSubmission ?? null}
-          externalVisitRef={ledger?.visitLink?.externalVisitRef ?? state.externalVisitRef}
-          canOperate={canOperate}
-          busy={busy}
-          onUnauthorized={env.onUnauthorized}
-          onForbidden={env.onForbidden}
-          onReload={reload}
-        />
         {showSameDay !== null && (
           <div className="billing-attention billing-guide">
             <p>{sameDayText(showSameDay)}</p>
@@ -682,8 +676,28 @@ export function BillingScreen({ encounterId, patient, onBack, onOpenEncounter }:
         <div className="form-actions">{actionButton}</div>
       </section>
 
+      {ledger !== null && (
+        <MedicalDataSection
+          // 別の患者・別の受付では作り直す（前の下見・鍵・窓を持ち越さない。HZ-106）
+          key={`${patient.patientId}:${encounterId}`}
+          encounterId={encounterId}
+          patient={patient}
+          encounter={encounter}
+          ledger={ledger}
+          accessReason={accessReason}
+          canOperate={canOperate}
+          busy={busy}
+          visitActionable={visitActionable}
+          reloadToken={readCount}
+          focusToken={sectionFocus}
+          onUnauthorized={env.onUnauthorized}
+          onForbidden={env.onForbidden}
+          onReload={reload}
+        />
+      )}
+
       <section aria-labelledby="billing-ledger-title" className="billing-part">
-        <h3 id="billing-ledger-title">3. 送信の記録</h3>
+        <h3 id="billing-ledger-title">4. 来院の送信の記録</h3>
         {ledger !== null && ledger.attempts.length === 0 ? (
           <p>まだ送信していません。</p>
         ) : (

@@ -67,7 +67,6 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
     // ======================= 1：見た後の変更で止まる =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "543")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Req", "REQ-505-2")]
@@ -115,7 +114,6 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "543")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
@@ -134,7 +132,6 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
     // ======================= 2：レセコンの一覧を読んでいる間の変更 =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "543")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
@@ -164,7 +161,6 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
     // ======================= 3：同じ鍵の確かめ直し =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "543")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-107")]
@@ -191,7 +187,6 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
     // ======================= 4：止まる理由が先 =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "543")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
@@ -218,7 +213,6 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
     // ======================= 5：印がない・形が違う・別の受付の印 =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "543")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
@@ -253,7 +247,6 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "543")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
@@ -278,7 +271,6 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "543")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
@@ -320,7 +312,6 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
     // ======================= 6：新しい世代 =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "543")]
     [Trait("Req", "REQ-505-2")]
     [Trait("Hazard", "HZ-111")]
@@ -348,7 +339,6 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
     // ======================= 7：送る内容でないものだけの変更 =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "543")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-111")]
@@ -375,7 +365,6 @@ public sealed class Issue543ContentsVersionTests : Issue543ScreenBase
     /// 落ちたら、種と操作の列（操作の種類と順番だけ）を失敗の文に出す。
     /// </summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "543")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Req", "REQ-505-2")]

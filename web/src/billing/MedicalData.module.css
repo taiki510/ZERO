@@ -1,0 +1,147 @@
+/* 画面B の「3. 中途データ」と送る窓（#543、billing-link-m3-ui.md 14節。見本 design/mocks/md.css）。 */
+.section {
+  display: grid;
+  gap: var(--zero-space-2);
+}
+
+.section > * {
+  margin: 0;
+}
+
+/* 見出しの行：節の名前、状態、「送った後に変わった」の印、送れない理由の数。 */
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  align-items: baseline;
+}
+
+.head h3 {
+  margin: 0;
+}
+
+.contentsTitle {
+  font-size: var(--zero-font-size-heading-3);
+}
+
+.sub {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 操作の行：左に主な操作、右に読んだ時刻と［状態を読み直す］。 */
+.ops {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2) var(--zero-space-3);
+  align-items: center;
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* 重い方の操作（相違の送り直しなど）を、照会から間を空けて置く（UI-2-6）。 */
+.gap {
+  margin-left: var(--zero-space-5);
+}
+
+/* 会計済みの受付のすすめない送信：区切り線の下に、文とともに置く（14.9。中途データの削除と同じ形）。 */
+.apart {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2) var(--zero-space-3);
+  align-items: center;
+  padding-top: var(--zero-space-2);
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.reasons {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin: var(--zero-space-1) 0;
+  padding-left: var(--zero-space-5);
+}
+
+.stop p {
+  margin: 0;
+}
+
+/* 知らせに移したフォーカスを見せる（UI-7-3）。 */
+.stop:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+/* 内容の表：4つの組を1つの表に縦に並べる。 */
+.items {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.items th,
+.items td {
+  padding: var(--zero-table-cell-padding-y) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  line-height: var(--zero-line-height-dense);
+  overflow-wrap: anywhere;
+  text-align: left;
+  vertical-align: top;
+}
+
+.items tbody {
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+}
+
+.items .group {
+  width: 8em;
+  background: var(--zero-color-surface-muted);
+  font-weight: var(--zero-font-weight-bold);
+  white-space: nowrap;
+}
+
+.groupCount {
+  display: block;
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.items .name {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.marks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  align-items: baseline;
+}
+
+/* ZERO から送らない検査：送る内容の表の外の別の枠（送る行と読ませない）。 */
+.notSent {
+  display: grid;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+}
+
+.notSent h4,
+.notSent p {
+  margin: 0;
+}
+
+.notSent h4 {
+  font-size: var(--zero-font-size-heading-3);
+}
+
+/* 窓の内容の区画：知らせ・枠・表の間を空ける。 */
+.stack {
+  display: grid;
+  gap: var(--zero-space-2);
+}
+
+.stack > p,
+.line {
+  margin: 0;
+}

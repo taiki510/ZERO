@@ -39,7 +39,6 @@ public sealed class Issue1039ResendBlockerTests : Issue543ScreenBase
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1039")]
     [Trait("Req", "REQ-405-3")]
     [Trait("Req", "REQ-501-1")]
@@ -69,7 +68,6 @@ public sealed class Issue1039ResendBlockerTests : Issue543ScreenBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1039")]
     [Trait("Req", "REQ-501-1")]
     [Trait("Hazard", "HZ-106")]
@@ -89,7 +87,6 @@ public sealed class Issue1039ResendBlockerTests : Issue543ScreenBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1039")]
     [Trait("Req", "REQ-405-3")]
     [Trait("Hazard", "HZ-111")]
@@ -117,7 +114,6 @@ public sealed class Issue1039ResendBlockerTests : Issue543ScreenBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1039")]
     [Trait("Req", "REQ-405-3")]
     [Trait("Req", "REQ-503-2")]
@@ -195,7 +191,6 @@ public sealed class Issue1039ResendBlockerTests : Issue543ScreenBase
     /// 送り直しがレセコンに届く ⇔ 下書きが1つもない。届かなかった送り直しは何も書かない。落ちたら、種と操作の列を失敗の文に出す。
     /// </summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1039")]
     [Trait("Req", "REQ-405-3")]
     [Trait("Hazard", "HZ-111")]

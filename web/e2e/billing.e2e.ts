@@ -86,7 +86,7 @@ test('REQ-501・REQ-502-1：医事職員が受付一覧から会計連携を開�
   await row.press('Enter')
   const number = String(patient.patientNumber).padStart(7, '0')
   await expect(page.getByRole('heading', { name: new RegExp(`会計連携\\s対象：患者ID ${number}`) })).toBeVisible()
-  const state = page.getByRole('region', { name: /2\. 会計連携の状態/ })
+  const state = page.getByRole('region', { name: /2\. 来院/ })
   await expect(state).toContainText('先にレセコンの患者番号を対応づけてください（上の1）')
   await expect(state.getByRole('button', { name: '送信の内容を確かめる…' })).toBeDisabled()
 
@@ -147,8 +147,9 @@ test('REQ-501・REQ-502-1：医事職員が受付一覧から会計連携を開�
   await expect(sendDialog).toBeVisible()
   await sendDialog.getByRole('button', { name: '送信されたか確かめる' }).click()
   await expect(state).toContainText(/レセコンが受け付けました（レセコンの受付：.+）。レセコンで会計を進めてください/)
-  // 受理には操作がないので、見出しにフォーカスを置く。送信の記録は1行だけ（同じ鍵で確かめたので二重にならない）。
-  await expect(page.getByRole('heading', { name: /会計連携\s対象/ })).toBeFocused()
+  // 受理の後は来院に操作がないので、中途データの節へ移る。この受付には送る処方・病名・検査・栄養指導がないので、その知らせに置く（billing-link-m3-ui.md 14.11。body に落とさない）。
+  await expect(page.getByRole('region', { name: /^3\. 中途データ/ }).locator(':focus')).toContainText('送る処方・病名・検査・栄養指導がありません。')
+  // 送信の記録は1行だけ（同じ鍵で確かめたので二重にならない）。
   await expect(page.getByRole('table', { name: /送信と照会の記録/ }).getByRole('row')).toHaveCount(2)
   await expect(page.getByRole('table', { name: /送信と照会の記録/ }).getByRole('row').nth(1)).toContainText('受理')
 

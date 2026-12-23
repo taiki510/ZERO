@@ -86,12 +86,28 @@ function visitState(changed: boolean) {
   }
 }
 
+/** 中途データの下見（billing-medical-data.md 6.1。節3 の表と、削除・送る窓が使う）。送れる形で、病名が1件だけある。 */
+const preview = (over: Record<string, unknown> = {}) => ({
+  patientId: 'p-1',
+  encounterId: 'e-1',
+  externalPatientNumber: '12345',
+  contentsVersion: 'cv-1',
+  drugs: [],
+  diseases: [{ versionId: 'dv-1', name: '架空病名', coded: true, modifiers: [], changeKind: 'registration', primary: true, suspected: false, startedOn: '2026-12-01', outcome: 'none', outcomeOn: null }],
+  labs: [],
+  nutrition: [],
+  labsNotSent: [],
+  nutritionRequestsAwaitingRecord: 0,
+  blockers: [],
+  ...over,
+})
+
 type Sent = { url: string; body: Record<string, unknown> }
 
 /** POST の応答を、送られた順に返す（足りなければ最後のものを繰り返す）。'network' は通信の失敗。 */
 type Reply = Response | 'network'
 
-function scene(opts: { encounterStatus?: 'awaiting_billing' | 'settled'; md?: Md; changed?: boolean; replies?: (() => Reply)[] }) {
+function scene(opts: { encounterStatus?: 'awaiting_billing' | 'settled'; md?: Md; changed?: boolean; blockers?: unknown[] | 'unreadable'; replies?: (() => Reply)[] }) {
   const sent: Sent[] = []
   let ledgerReads = 0
   const replies = opts.replies ?? [() => json({})]
@@ -139,7 +155,14 @@ function scene(opts: { encounterStatus?: 'awaiting_billing' | 'settled'; md?: Md
           attempts: [state.lastAttempt],
           visitLink: { externalVisitRef: 'V-0001', owner: 'zero', linkedAt: '2026-12-18T01:51:00Z', linkedBy: clerkStaff },
           medicalData: md,
+          // 削除の送信があれば、台帳にその送信が載る（billing-link-m3.md 14節の10）
+          medicalDataDeletion: md.deletion === null ? null : { submissionId: 's-del-1', targetSubmissionId: 's-md-2', status: md.deletion, needsInquiry: md.deletion === 'unknown', lastAttempt: null },
         })
+      }
+      if (url === '/api/encounters/e-1/medical-data-preview') {
+        if (opts.blockers === 'unreadable') throw new TypeError('Failed to fetch')
+        const blockers = opts.blockers ?? []
+        return json(preview({ blockers, contentsVersion: blockers.length === 0 ? 'cv-1' : null }))
       }
       if (url === '/api/encounters/e-1/settlement') return json({ settlement: { state: 'none', inquiryId: null, inquiredAt: null, inquiredBy: null, cause: null, candidateCount: null, invoices: [], confirmation: null, allowedActions: ['inquire'] } })
       if (url === '/api/patients/p-1/receipt-system-link') return json({ externalPatientNumber: '12345', linkedAt: '2026-12-01T00:00:00Z', linkedBy: clerkStaff, verification: 'not_verified' })
@@ -163,11 +186,19 @@ async function openBilling() {
   fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
   fireEvent.click(await screen.findByRole('row', { name: /架空\s太郎/ }))
   fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '会計連携を開く' }))
-  return screen.findByRole('region', { name: /2\. 会計連携の状態/ })
+  return screen.findByRole('region', { name: /^3\. 中途データ/ })
 }
 
 const norm = (el: Element | null) => (el?.textContent ?? '').replace(/\s+/g, ' ')
 const dialog = () => screen.findByRole('dialog')
+/** 下見を読み終えて押せるようになってから押す（送る操作は、内容を見る前に押せない）。 */
+const ready = async (name: string) => {
+  await waitFor(() => expect(screen.getByRole('button', { name })).toHaveProperty('disabled', false))
+  return screen.getByRole('button', { name })
+}
+const pressReady = async (name: string) => {
+  fireEvent.click(await ready(name))
+}
 const notBody = () => expect(document.activeElement).not.toBe(document.body)
 
 beforeEach(() => {
@@ -186,7 +217,7 @@ describe('BL-5・14.16：画面B の中途データの直しの、確かめの�
   it('14.16_12.12_削除の窓に、患者の枠・対象の受付（前の日の診療日・時刻・診療科・担当医・状態。「本日」なし）・レセコンの受付を出し、本文は画面B の受付・患者と今の中途データの送信', async () => {
     const s = scene({})
     await openBilling()
-    fireEvent.click(await screen.findByRole('button', { name: '中途データを削除する' }))
+    fireEvent.click(await ready('中途データを削除する'))
     const d = await dialog()
     const t = norm(d)
     expect(t).toContain('対象の患者：')
@@ -212,14 +243,14 @@ describe('BL-5・14.16：画面B の中途データの直しの、確かめの�
     vi.setSystemTime(new Date('2026-12-18T05:55:00Z'))
     scene({})
     await openBilling()
-    fireEvent.click(await screen.findByRole('button', { name: '中途データを削除する' }))
+    fireEvent.click(await ready('中途データを削除する'))
     expect(norm(await dialog())).toContain('対象の受付：2026/12/18 09:31 受付（本日） 内科')
   })
 
   it('14.16_［レセコンで直した］の窓にも対象の受付を出し、本文は kind=fixed_at_receipt・今の中途データの送信・画面B の患者。記録の後は完了の知らせにフォーカス（body でない）', async () => {
     const s = scene({})
     await openBilling()
-    fireEvent.click(await screen.findByRole('button', { name: 'レセコンで直した' }))
+    fireEvent.click(await ready('レセコンで直した'))
     const d = await dialog()
     expect(norm(d)).toContain('対象の受付：2026/12/18 09:31 受付 内科')
     fireEvent.click(within(d).getByRole('button', { name: 'レセコンで直したと記録する' }))
@@ -230,24 +261,25 @@ describe('BL-5・14.16：画面B の中途データの直しの、確かめの�
     await waitFor(() => expect(document.activeElement).toBe(done))
   })
 
-  it('14.16_削除済み・送り直しが要るときだけ［新しい内容で送り直す］を出し、本文は replacesSubmissionId（今の中途データの送信）・画面B の患者。窓に対象の受付', async () => {
+  it('14.16_削除済み・送り直しが要るときだけ［新しい内容で送り直す］を出し、本文は replacesSubmissionId（今の中途データの送信）・画面B の患者・窓に出した内容の印。窓に対象の受付と送る内容', async () => {
     const s = scene({ md: { deletion: 'deleted', resendRequired: true } })
     await openBilling()
     expect(screen.queryByRole('button', { name: '中途データを削除する' })).toBeNull()
-    fireEvent.click(await screen.findByRole('button', { name: '新しい内容で送り直す' }))
+    await pressReady('新しい内容で送り直す')
     const d = await dialog()
     expect(norm(d)).toContain('対象の受付：2026/12/18 09:31 受付 内科')
+    expect(norm(d)).toContain('架空病名')
     fireEvent.click(within(d).getByRole('button', { name: '新しい内容で送り直す' }))
     await waitFor(() => expect(s.sent).toHaveLength(1))
     expect(s.sent[0].url).toBe('/api/encounters/e-1/medical-data-submissions')
-    expect(s.sent[0].body).toMatchObject({ patientId: 'p-1', replacesSubmissionId: 's-md-2' })
+    expect(s.sent[0].body).toMatchObject({ patientId: 'p-1', replacesSubmissionId: 's-md-2', expectedContentsVersion: 'cv-1' })
     expect(typeof s.sent[0].body.idempotencyKey).toBe('string')
   })
 
   it('14.16_会計済みの受付の削除の窓に、すすめない文を出す', async () => {
     scene({ encounterStatus: 'settled' })
     await openBilling()
-    fireEvent.click(await screen.findByRole('button', { name: '中途データを削除する' }))
+    fireEvent.click(await ready('中途データを削除する'))
     const t = norm(await dialog())
     expect(t).toContain('会計済みの受付です。中途データの削除・送り直しをすすめません（締めた会計と食い違うことがあります）。')
     expect(t).toContain('会計済み')
@@ -256,24 +288,66 @@ describe('BL-5・14.16：画面B の中途データの直しの、確かめの�
   it('14.16_HZ-107_中途データが不明（unknown）の間は、印があっても削除・レセコンで直した・送り直しを出さない', async () => {
     scene({ md: { status: 'unknown' } })
     const state = await openBilling()
-    await within(state).findByText(/中途データ/)
+    await within(state).findByRole('table')
     expect(screen.queryByRole('button', { name: '中途データを削除する' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'レセコンで直した' })).toBeNull()
     expect(screen.queryByRole('button', { name: '新しい内容で送り直す' })).toBeNull()
   })
 
-  it('14.16_削除がレセコンに拒まれた（rejected）ときは［レセコンで直した］だけを出す', async () => {
-    scene({ md: { deletion: 'rejected' } })
+  it('14.16_14.6_削除がレセコンに拒まれた（rejected）ときは［レセコンで直した］と［削除を送り直す］を出し、削除し直しの本文は削除の送信を指す', async () => {
+    const s = scene({ md: { deletion: 'rejected' } })
     await openBilling()
-    expect(await screen.findByRole('button', { name: 'レセコンで直した' })).toBeTruthy()
+    expect(await ready('レセコンで直した')).toBeTruthy()
     expect(screen.queryByRole('button', { name: '中途データを削除する' })).toBeNull()
     expect(screen.queryByRole('button', { name: '新しい内容で送り直す' })).toBeNull()
+    // 重い方は、主の操作と間を空けて置く（UI-2-6）
+    expect(screen.getByRole('button', { name: '削除を送り直す' }).parentElement).not.toBe(screen.getByRole('button', { name: 'レセコンで直した' }).parentElement)
+    await pressReady('削除を送り直す')
+    const d = await dialog()
+    expect(norm(d)).toContain('対象の受付：2026/12/18 09:31 受付 内科')
+    fireEvent.click(within(d).getByRole('button', { name: '中途データの削除を送り直す' }))
+    await waitFor(() => expect(s.sent).toHaveLength(1))
+    expect(s.sent[0].url).toBe('/api/billing-submissions/s-del-1/resends')
+    expect(s.sent[0].body).toMatchObject({ patientId: 'p-1', encounterId: 'e-1' })
+    const done = await screen.findByText(/中途データの削除を送り直しました（\d\d:\d\d）。/)
+    await waitFor(() => expect(document.activeElement).toBe(done))
+  })
+
+  it.each([
+    ['auth_failure', '管理者に知らせてください。'],
+    ['other_terminal_in_use', '閉じてもらってから、削除を送り直してください。'],
+    ['still_present', 'レセコンに中途データが残っています。'],
+  ])('14.6_削除の状態 %s は黙らず、要対応の文と［削除を送り直す］を出す', async (deletion, text) => {
+    scene({ md: { deletion } })
+    const state = await openBilling()
+    expect(norm(state)).toContain('要対応：')
+    expect(norm(state)).toContain(text)
+    expect(await screen.findByRole('button', { name: '削除を送り直す' })).toBeTruthy()
+  })
+
+  it('14.8_HZ-106_削除の窓は、患者番号の対応が変わった受付では、別の患者の会計に入っているおそれと、管理者に知らせることを書く。削除は止めない', async () => {
+    scene({ blockers: [{ code: 'patient-link-changed', lines: null }] })
+    const state = await openBilling()
+    await within(state).findByRole('table')
+    await pressReady('中途データを削除する')
+    const d = await dialog()
+    expect(norm(d)).toContain('今は、削除の後に送り直せません（結び付けの後に、レセコンの患者番号の対応が変わりました）。')
+    expect(norm(d)).toContain('この中途データは、別の患者の会計に入っているおそれがあります。管理者に知らせてください。')
+    expect(within(d).getByRole('button', { name: '中途データを削除する' })).toHaveProperty('disabled', false)
+  })
+
+  it('14.8_下見を読めていなければ、削除の後に送り直せるか分からないことを窓に書く（黙って削除させない）', async () => {
+    scene({ blockers: 'unreadable' })
+    await openBilling()
+    await screen.findByText(/中途データの内容を読めませんでした/)
+    await pressReady('中途データを削除する')
+    expect(norm(await dialog())).toContain('中途データの内容を読めていないため、削除の後に送り直せるかどうか分かりません。')
   })
 
   it('14.16_送った後に変わった印がなく、一部だけ登録でもなければ、削除・レセコンで直したを出さない（印は来院の状態の側で読む）', async () => {
     scene({ changed: false, md: { cancelledDiseaseCount: 0 } })
     const state = await openBilling()
-    await within(state).findByText(/中途データ/)
+    await within(state).findByRole('table')
     expect(screen.queryByRole('button', { name: '中途データを削除する' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'レセコンで直した' })).toBeNull()
   })
@@ -283,7 +357,7 @@ describe('BL-5・14.16：結果が分からないとき・二重に送らない�
   it('14.16_削除が 503 なら窓を閉じ、［削除されたか確かめる］にフォーカス。通信の失敗の後も、確かめ直しは同じ idempotencyKey・同じ本文で送り、結果が分かるまでほかの操作を出さない', async () => {
     const s = scene({ replies: [() => problem(503, 'commit-outcome-unknown'), () => 'network', () => json({})] })
     await openBilling()
-    fireEvent.click(await screen.findByRole('button', { name: '中途データを削除する' }))
+    fireEvent.click(await ready('中途データを削除する'))
     fireEvent.click(within(await dialog()).getByRole('button', { name: '中途データを削除する' }))
     const retry = await screen.findByRole('button', { name: '削除されたか確かめる' })
     await waitFor(() => expect(document.activeElement).toBe(retry))
@@ -304,23 +378,28 @@ describe('BL-5・14.16：結果が分からないとき・二重に送らない�
     expect(screen.queryByRole('button', { name: '削除されたか確かめる' })).toBeNull()
   })
 
-  it('14.16_送り直しが通信の失敗なら、［送り直されたか確かめる］は同じ idempotencyKey・同じ replacesSubmissionId で送る', async () => {
-    const s = scene({ md: { deletion: 'deleted', resendRequired: true }, replies: [() => 'network', () => json({})] })
+  it('14.16_送り直しが通信の失敗なら、［送られたか確かめる］は同じ idempotencyKey・同じ replacesSubmissionId・同じ内容の印で送る。窓を閉じても、新しい鍵の操作を出さない', async () => {
+    const s = scene({ md: { deletion: 'deleted', resendRequired: true }, replies: [() => 'network', () => json(medicalData({ status: 'accepted' }))] })
     await openBilling()
-    fireEvent.click(await screen.findByRole('button', { name: '新しい内容で送り直す' }))
+    await pressReady('新しい内容で送り直す')
     fireEvent.click(within(await dialog()).getByRole('button', { name: '新しい内容で送り直す' }))
-    const retry = await screen.findByRole('button', { name: '送り直されたか確かめる' })
+    await within(await dialog()).findByRole('button', { name: '送られたか確かめる' })
+    fireEvent.click(within(await dialog()).getByRole('button', { name: 'やめる' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const retry = await screen.findByRole('button', { name: '送られたか確かめる' })
     await waitFor(() => expect(document.activeElement).toBe(retry))
+    expect(screen.queryByRole('button', { name: '新しい内容で送り直す' })).toBeNull()
     fireEvent.click(retry)
     await waitFor(() => expect(s.sent).toHaveLength(2))
     expect(s.sent[1]).toEqual(s.sent[0])
-    await screen.findByText(/新しい内容で中途データを送り直しました/)
+    const done = await screen.findByText(/中途データを送りました（\d\d:\d\d）。/)
+    await waitFor(() => expect(document.activeElement).toBe(done))
   })
 
   it('14.16_UI-7-6_窓を［やめる］で閉じるとフォーカスは開いた操作に戻り、何も送らない。窓を開き直すと新しい idempotencyKey、完了の後の別の操作も新しい鍵', async () => {
     const s = scene({ replies: [() => json({}), () => json({})] })
     await openBilling()
-    const del = await screen.findByRole('button', { name: '中途データを削除する' })
+    const del = await ready('中途データを削除する')
     fireEvent.click(del)
     fireEvent.click(within(await dialog()).getByRole('button', { name: 'やめる' }))
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
@@ -348,9 +427,9 @@ describe('BL-5・14.16：結果が分からないとき・二重に送らない�
     const s = scene({ replies: [() => problem(409, 'no-prescriptions-to-resend'), () => json({})] })
     await openBilling()
     const reads = s.ledgerReads()
-    fireEvent.click(await screen.findByRole('button', { name: '中途データを削除する' }))
+    fireEvent.click(await ready('中途データを削除する'))
     fireEvent.click(within(await dialog()).getByRole('button', { name: '中途データを削除する' }))
-    const err = await screen.findByText(/ZERO から送り直せる処方・病名がありません。削除していません/)
+    const err = await screen.findByText(/ZERO から送り直せる処方・病名・検査・栄養指導がありません。削除していません/)
     await waitFor(() => expect(document.activeElement).toBe(err))
     expect(norm(err)).toContain('［レセコンで直した］を押してください')
     await waitFor(() => expect(s.ledgerReads()).toBeGreaterThan(reads))
@@ -364,7 +443,7 @@ describe('BL-5・14.16：結果が分からないとき・二重に送らない�
   it('14.16_409 receipt-medical-data-exists は「もう一度」でなく、レセコンを確かめるよう書く', async () => {
     scene({ md: { deletion: 'deleted', resendRequired: true }, replies: [() => problem(409, 'receipt-medical-data-exists')] })
     await openBilling()
-    fireEvent.click(await screen.findByRole('button', { name: '新しい内容で送り直す' }))
+    await pressReady('新しい内容で送り直す')
     fireEvent.click(within(await dialog()).getByRole('button', { name: '新しい内容で送り直す' }))
     const err = await screen.findByText(/削除したはずの中途データが残っています。送り直していません。/)
     await waitFor(() => expect(document.activeElement).toBe(err))
@@ -386,7 +465,7 @@ describe('BL-5・14.16：結果が分からないとき・二重に送らない�
       }),
     )
     await openBilling()
-    fireEvent.click(await screen.findByRole('button', { name: '中途データを削除する' }))
+    fireEvent.click(await ready('中途データを削除する'))
     const d = await dialog()
     const go = within(d).getByRole('button', { name: '中途データを削除する' })
     fireEvent.click(go)

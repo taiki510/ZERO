@@ -36,10 +36,11 @@ describe('中途データと警告つき受理（REQ-502 の2・4）', () => {
     expect(cell.attention).toBe(true)
   })
 
-  it('REQ-503-7: 一部だけ登録は成功の文字にせず、送り直さないよう示す', () => {
+  it('REQ-503-7: 一部だけ登録は成功の文字にせず、レセコンに入った部分と入っていない部分を示す（送り直しの操作は出さない。画面B の試験）', () => {
     const cell = billingCell(row({ ...base, medicalData: md('partial', { partialRegistered: ['drugs'] }) }))
     expect(cell.text).toContain('一部だけ登録')
-    expect(cell.text).toContain('送り直さず')
+    // drugs は薬・検査・栄養指導の部分（「薬だけ」と書くと、入っている検査をもう一度入れて二重になる。billing-link-m3-ui.md 14.6）
+    expect(cell.text).toContain('薬・検査・栄養指導だけ入り、病名が入っていない')
     expect(cell.attention).toBe(true)
   })
 
@@ -49,8 +50,10 @@ describe('中途データと警告つき受理（REQ-502 の2・4）', () => {
     expect(cell.attention).toBe(true)
   })
 
-  it('中途データの送信がなければ、列の文字は来院の送信のまま', () => {
-    expect(billingCell(row({ ...base, medicalData: md('not_submitted') })).text).toBe('受理')
+  it('HZ-171: 来院が受理でも中途データが未送信なら、列に「中途データ：未送信」を足す（「受理」だけで済んだと読ませない。billing-link-m3-ui.md 14.7）。要対応にはしない', () => {
+    const cell = billingCell(row({ ...base, medicalData: md('not_submitted') }))
+    expect(cell.text).toBe('受理／中途データ：未送信')
+    expect(cell.attention).toBe(false)
   })
 
   it('HZ-107: 照会で見つからなかった中途データ（未送信・前回は届かなかった）は、来院の送信と同じ文字で要対応にする', () => {

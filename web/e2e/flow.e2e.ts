@@ -155,7 +155,7 @@ async function openBillingAndLink(page: Page, kana: string, number: string, exte
 }
 
 async function send(page: Page, external: string, shoot: Shoot = noShots): Promise<void> {
-  const state = page.getByRole('region', { name: /2\. 会計連携の状態/ })
+  const state = page.getByRole('region', { name: /2\. 来院/ })
   await state.getByRole('button', { name: '送信の内容を確かめる…' }).click()
   const dialog = page.getByRole('dialog', { name: '会計連携に送信する' })
   await expect(dialog).toContainText(`送る内容：レセコンの患者番号 ${external}（未確認）`)
@@ -191,7 +191,7 @@ test('M2.5 一本の流れ：患者を探して選び→受付→診察→SOAP�
   const mismatched = await api(page, 'POST', `/api/encounters/${encounterId}/billing-submissions`, { idempotencyKey: crypto.randomUUID(), patientId: other.patientId })
   expect(mismatched.status).toBe(409)
   await send(page, external, shoot)
-  const state = page.getByRole('region', { name: /2\. 会計連携の状態/ })
+  const state = page.getByRole('region', { name: /2\. 来院/ })
   await expect(state).toContainText(/レセコンが受け付けました（レセコンの受付：.+）。レセコンで会計を進めてください/)
   const ledger = page.getByRole('table', { name: /送信と照会の記録/ }).getByRole('row')
   await expect(ledger).toHaveCount(2)
@@ -221,7 +221,7 @@ test('REQ-503：相手が「不明」を返す流れ：送信が不明→照会�
   await loginByScreen(page, 'dev-clerk')
   const external = '99007'
   await openBillingAndLink(page, kana, number, external)
-  const state = page.getByRole('region', { name: /2\. 会計連携の状態/ })
+  const state = page.getByRole('region', { name: /2\. 来院/ })
   const ledger = page.getByRole('table', { name: /送信と照会の記録/ }).getByRole('row')
 
   // 送信：届いたかどうか分からない。送り直しは出ず、照会だけが出る（二重登録の防止）。

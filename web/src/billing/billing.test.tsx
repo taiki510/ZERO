@@ -201,10 +201,10 @@ async function openBillingOf(name: RegExp, session: Session = clerk) {
   fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
   fireEvent.click(await screen.findByRole('row', { name }))
   fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '会計連携を開く' }))
-  await screen.findByRole('region', { name: /2\. 会計連携の状態/ })
+  await screen.findByRole('region', { name: /2\. 来院/ })
 }
 
-const stateRegion = () => screen.getByRole('region', { name: /2\. 会計連携の状態/ })
+const stateRegion = () => screen.getByRole('region', { name: /2\. 来院/ })
 
 afterEach(() => {
   cleanup()
@@ -347,8 +347,8 @@ describe('画面B：会計連携（REQ-501〜503、visit-flow.md 14.8節）', ()
     const medicalData = { status: 'not_submitted', previousAttemptNotDelivered: true, needsInquiry: false, warningCode: null, partialRegistered: [], awaitingBillingMark: 'not_tried' }
     fakeServer({ state: acceptedState, medicalData })
     await openBillingOf(/架空　次郎/)
-    const line = within(stateRegion()).getByText('中途データ（処方）：要対応：未送信（前回は届かなかった）')
-    expect(line.className).toContain('billing-attention')
+    const line = within(screen.getByRole('region', { name: /^3\. 中途データ/ })).getByText('要対応：未送信（前回は届かなかった）')
+    expect(line.className).toContain('caution') // 注意の印（共通部品の Mark。白黒でも見分けられる形）
     cleanup()
     fakeServer({ state: acceptedState, medicalData })
     render(<Workspace session={clerk} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
@@ -434,7 +434,7 @@ describe('画面B：会計連携（REQ-501〜503、visit-flow.md 14.8節）', ()
     fireEvent.click(await screen.findByRole('row', { name: /架空　次郎/ }))
     fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '会計連携を開く' }))
     await screen.findByText('会計連携の状態を読み込めませんでした。通信を確かめて、もう一度試してください。')
-    expect(screen.queryByRole('region', { name: /2\. 会計連携の状態/ })).toBeNull()
+    expect(screen.queryByRole('region', { name: /2\. 来院/ })).toBeNull()
   })
 })
 
@@ -537,7 +537,7 @@ describe('画面R1：受付一覧から会計連携を開く（visit-flow.md 14.
     fireEvent.keyDown(row, { key: 'Enter' })
     await screen.findByRole('heading', { name: /会計連携　対象：患者ID 0001234　架空　太郎/ })
     // 見出しは開いた直後に出るが、台帳の読み込みはその後の effect で始まる。読み込みが終わって状態の欄が出るまで待ってから、どの受付を読んだかを確かめる（ほかの試験の openBillingOf と同じ待ち方）。
-    await screen.findByRole('region', { name: /2\. 会計連携の状態/ })
+    await screen.findByRole('region', { name: /2\. 来院/ })
     expect(calls.some((c) => c.url === '/api/encounters/e-1/billing-submissions')).toBe(true)
     expect(calls.some((c) => c.url === '/api/encounters/e-2/billing-submissions')).toBe(false)
   })
@@ -654,7 +654,7 @@ const invoice = (n: string, billed: number | null, paid: number | null, unpaid: 
   unpaid: unpaid === null ? { obtained: false, yen: null } : { obtained: true, yen: unpaid },
 })
 
-const settlementRegion = () => screen.getByRole('region', { name: '4. 会計の結果' })
+const settlementRegion = () => screen.getByRole('region', { name: '5. 会計の結果' })
 
 describe('画面B の「4. 会計の結果」（REQ-510、REQ-502 の3、billing-link-m3.md 14.9）', () => {
   it('REQ-510-1・2：伝票番号・請求額・入金額・未収と照会日時・照会した職員を出し、2伝票は2行のまま合計を出さない', async () => {
