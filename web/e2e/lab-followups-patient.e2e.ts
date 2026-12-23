@@ -105,7 +105,8 @@ async function prepareVisit(page: Page, who: Reviewer, kana: string, birthDate: 
   const patientId = String(patient.patientId)
   await apiOk(page, 'POST', '/api/encounters', { requestId: crypto.randomUUID(), patientId, departmentId: who.departmentId, attendingPhysician: who.staffId, visitKind: 'first', identityLinkAcknowledged: false })
   const read = await apiOk(page, 'GET', `/api/patients/${patientId}`)
-  return { patientId, number: String(patient.patientNumber).padStart(7, '0'), versionId: String((read.demographicsVersion as Json).versionId), name: longName, kana, birthDate, phone }
+  // 画面で探す電話番号は、保存の形（区切りを除いた数字。docs/specs/patients.md の入力の決まり）。登録には区切りつきのまま送る
+  return { patientId, number: String(patient.patientNumber).padStart(7, '0'), versionId: String((read.demographicsVersion as Json).versionId), name: longName, kana, birthDate, phone: phone.replaceAll('-', '') }
 }
 
 async function importAndLink(page: Page, source: string, no: number, p: Person, reviewer: Reviewer, collectedOn: string): Promise<Lab> {
