@@ -127,11 +127,11 @@ for want in \
   'dotnet build --no-restore -c Release >"$build_log" 2>&1 9>&- || build_rc=$?' \
   'dotnet build-server shutdown 9>&- || true' \
   'dotnet build --no-restore -c Release -maxcpucount:2 9>&-' \
-  'with_remote_flag dotnet test --no-build -c Release --filter-not-trait "Status=Pending" 9>&-' \
-  'with_remote_flag dotnet test --no-build -c Release 9>&-'; do
+  'with_remote_flag dotnet test --no-build -c Release "${verify_filter[@]}" --filter-not-trait "Status=Pending" 9>&-' \
+  'with_remote_flag dotnet test --no-build -c Release "${verify_filter[@]}" 9>&-'; do
   [[ "$(grep -cxF -- "$want" <<<"$vlines")" == 1 ]] || allowed_ok=false
 done
-check "verify.sh は、バックエンドのビルド・試験を流す（ビルド・MSB4166 の流し直し・受入ブランチの絞り込み・Release の全件。許す5行の完全一致で、dotnet の行はそれだけ）" \
+check "verify.sh は、バックエンドのビルド・試験を流す（ビルド・MSB4166 の流し直し・受入ブランチの絞り込み・Release の試験。選んだ試験だけを流すことは scripts/test-verify-scope.sh が確かめる。許す5行の完全一致で、dotnet の行はそれだけ）" \
   '[[ "$allowed_ok" == true && "$(grep -E "^(with_remote_flag )?dotnet " <<<"$vlines" | grep -vcxF "dotnet restore --locked-mode")" == 5 ]]'
 # コマンドの部分（||・;・| の前）が 9>&- で終わること。行のどこかにあればよい、にはしない
 # （枠を取る前の dotnet restore は対象外。dotnet の行が増えれば、上の件数の検査が落ちる）

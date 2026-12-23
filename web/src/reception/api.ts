@@ -2,6 +2,7 @@
 // 応答は使う項目だけを確かめて型にする。形が違えば UnexpectedResponseError にし、推測で補わない。
 // 書き込みの本文には、いつも操作の対象の患者 patientId を入れる（サーバーが受付の患者と照らす。REQ-301 の1）。
 import { UnexpectedResponseError } from '../auth/session'
+import { parseNextVisitSummary, type NextVisitSummary } from '../nextVisit/api'
 import { call, type ApiResult, type IdentityRow, type StaffRef } from '../patients/api'
 import { isSex } from '../patients/format'
 import { parsePatientId, type PatientId } from '../patients/patientId'
@@ -226,7 +227,7 @@ function staffRef(value: unknown): StaffRef {
 }
 
 /** 受付一覧の1行（visit-flow.md 7.1節）。識別情報は、サーバーが患者ごとの今の版から組み立てたもの。 */
-export type EncounterRow = IdentityRow & {
+export type EncounterRow = IdentityRow & NextVisitSummary & {
   readonly encounterId: string
   readonly status: EncounterStatus
   readonly acceptedAt: string
@@ -345,13 +346,14 @@ export function parseEncounterRow(value: unknown): EncounterRow {
     revert: revertOption(r.revert),
     lastManualRevert: manualRevertMark(r.lastManualRevert),
     manualRevertCount: count(r.manualRevertCount),
+    ...parseNextVisitSummary(r),
   }
 }
 
 export type ReceptionOptions = { readonly departments: readonly Department[]; readonly physicians: readonly StaffRef[] }
 
 /** 1件の受付（visit-flow.md 7.1節）。患者の識別情報は持たない。 */
-export type EncounterDetail = {
+export type EncounterDetail = NextVisitSummary & {
   readonly encounterId: string
   readonly patientId: PatientId
   /** 診療日（YYYY-MM-DD。Asia/Tokyo）。 */
@@ -539,6 +541,7 @@ export function fetchEncounter(encounterId: string): Promise<ApiResult<Encounter
       manualRevertCount: count(r.manualRevertCount),
       everExaminationFinished: r.everExaminationFinished === true,
       openWork: openWorkItems(r.openWork),
+      ...parseNextVisitSummary(r),
     }
   })
 }

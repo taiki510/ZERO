@@ -65,6 +65,40 @@ function busyDay(): Json[] {
   return rows
 }
 
+/**
+ * busyDay の診察の後の行に、次回の目安の印（#539。next-visit-guide.md 14.4）を足した日：予約なし（注意の形）・予約あり・未記録。
+ * いちばん印の多い行（要対応・本日の検査あり）の代わりに、目安と資格確認・保険だけの行を置く。目安の印は1行の幅を取るので、
+ * それらと重なる行は3段以上になりうる（3段になる日は行の数の下限の対象にしない。本日の検査ありだけが重なる2段の日は guideLabDay）。
+ */
+function guideDay(): Json[] {
+  const guide = (targetDate: string): Json => ({ guideId: 'g819', versionNumber: 1, basis: 'weeks', intervalCount: 4, targetDate, hasMemo: true })
+  const near = new Date(Date.now() + 28 * 86_400_000).toISOString().slice(0, 10)
+  const appointment: Json = { appointmentId: 'a819', serviceDate: near, startTime: '10:00', kind: 'consultation', status: 'booked' }
+  const rows = busyDay()
+  Object.assign(rows[3] as Json, { recordsAllVoided: false, labDueCount: 0, nextVisitGuide: guide(near), nextVisitLabCount: 0, nextAppointment: null })
+  Object.assign(rows[4] as Json, { nextVisitGuide: guide(near), nextVisitLabCount: 0, nextAppointment: appointment })
+  Object.assign(rows[5] as Json, { labDueCount: 0, nextVisitGuide: guide(near), nextVisitLabCount: 0, nextAppointment: appointment })
+  Object.assign(rows[6] as Json, { nextVisitGuide: null, nextVisitLabCount: 0, nextAppointment: null })
+  return rows
+}
+
+/**
+ * 診察の後の10行のすべてに、次回の目安（予約なし）・本日の検査あり・資格確認：確認済みの印が重なる日（印は2段）。糖尿病の外来では受診のたびに
+ * 検査があるのはふつうなので、行の数の下限を求める（PR #999 の画面の確認の M4）。
+ * さらに「次回の検査あり」「要対応」「保険：未選択」などが重なって3段になる日は、下限の対象にしない（同じ確認の答え）。
+ */
+function guideLabDay(): Json[] {
+  const near = new Date(Date.now() + 28 * 86_400_000).toISOString().slice(0, 10)
+  const rows = busyDay()
+  for (const r of rows.slice(0, 10)) {
+    Object.assign(r, {
+      status: 'examination_finished', billing: notSubmitted, recordsAllVoided: false, labDueCount: 1, nextVisitLabCount: 0, nextAppointment: null, eligibility: 'verified', insuranceSelected: true,
+      nextVisitGuide: { guideId: 'g819', versionNumber: 1, basis: 'weeks', intervalCount: 4, targetDate: near, hasMemo: true },
+    })
+  }
+  return rows
+}
+
 async function serveList(page: Page, items: Json[]): Promise<void> {
   await page.route('**/api/encounters', async (route: Route) => {
     if (route.request().method() !== 'GET') return route.fallback()
@@ -133,12 +167,16 @@ async function textLines(l: Locator): Promise<number> {
 }
 
 for (const size of [
-  { width: 1366, height: 768, rows: 8 },
-  { width: 1366, height: 660, rows: 6 },
+  { width: 1366, height: 768, rows: 8, day: 'すべての行に2段目の印がある日', items: busyDay },
+  { width: 1366, height: 660, rows: 6, day: 'すべての行に2段目の印がある日', items: busyDay },
+  { width: 1366, height: 768, rows: 8, day: 'すべての行に2段目の印があり、診察の後の行に次回の目安の印もある日（#539。3段になる行はない）', items: guideDay },
+  { width: 1366, height: 660, rows: 6, day: 'すべての行に2段目の印があり、診察の後の行に次回の目安の印もある日（#539。3段になる行はない）', items: guideDay },
+  { width: 1366, height: 768, rows: 8, day: '診察の後の10行に、次回の目安・本日の検査あり・資格確認：確認済みの印が重なる日（#539。3段になる行はない）', items: guideLabDay },
+  { width: 1366, height: 660, rows: 6, day: '診察の後の10行に、次回の目安・本日の検査あり・資格確認：確認済みの印が重なる日（#539。3段になる行はない）', items: guideLabDay },
 ]) {
-  test(`#819・V-05：${size.width}×${size.height} で、すべての行に2段目の印がある日に、一覧の行が${size.rows}行以上、見出しの行・列の見出し・選んだ行の帯と一緒にスクロールせずに見える`, async ({ page }) => {
+  test(`#819・V-05：${size.width}×${size.height} で、${size.day}に、一覧の行が${size.rows}行以上、見出しの行・列の見出し・選んだ行の帯と一緒にスクロールせずに見える`, async ({ page }) => {
     await page.setViewportSize({ width: size.width, height: size.height })
-    await serveList(page, busyDay())
+    await serveList(page, size.items())
     await openReception(page)
     await expectPageDoesNotScroll(page)
 
@@ -161,6 +199,7 @@ for (const size of [
     const boxes = await bodyRows(page).evaluateAll((trs) => trs.map((tr) => tr.getBoundingClientRect()).map((r) => ({ y: r.y, height: r.height })))
     const fully = boxes.filter((b) => b.y >= visibleTop - 1 && b.y + b.height <= Math.min(area.y + area.height, bandBox.y) + 1).length
     test.info().annotations.push({ type: 'V-05', description: `${size.width}×${size.height}：見えている行 ${fully}行（行の高さ ${boxes.map((b) => Math.round(b.height)).join('・')}px）` })
+    console.log(`計測 V-05 ${size.width}×${size.height}（${size.day}）：${fully}行。区画の見える高さ ${Math.round(Math.min(area.y + area.height, bandBox.y) - visibleTop)}px、帯 ${Math.round(bandBox.height)}px、行の高さ ${boxes.map((b) => Math.round(b.height)).join('・')}px`)
     expect(fully, `${size.width}×${size.height} で見えている一覧の行の数`).toBeGreaterThanOrEqual(size.rows)
   })
 }

@@ -67,6 +67,9 @@ public static class RecordsModule
         services.AddScoped<NutritionRecordStore>();
         services.AddScoped<INutritionRecordFacts>(sp => sp.GetRequiredService<NutritionRecordStore>());
 
+        // 記録のひな形（#547、docs/specs/record-templates.md）。
+        services.AddScoped<RecordTemplateStore>();
+
         // 受付に残る記録・予診の種類と件数（#545、reception-list-remaining.md 4.4・5.2。表示のための口）。
         services.AddScoped<IEncounterOpenWork, RecordOpenWork>();
         return services;
@@ -102,7 +105,16 @@ public static class RecordsModule
     /// 開発用の架空の医療機関に、7つの標準の測定の項目を範囲なしで入れる（足りない種類だけ。preinterview.md 5.2、#531）。所有者の接続で動く。
     /// 本物の医療機関では管理者が POST /api/admin/measurement-items/standard で入れる。
     /// </summary>
-    internal static async Task<int> SeedDevelopmentMeasurementItemsAsync(string ownerConnectionString, TenantId tenant, CancellationToken cancellationToken = default)
+    internal static Task<int> SeedDevelopmentMeasurementItemsAsync(string ownerConnectionString, TenantId tenant, CancellationToken cancellationToken = default) =>
+        SeedAsync(ownerConnectionString, tenant, async db => (await RecordsEndpoints.AddStandardItemsAsync(db, cancellationToken)).Count, cancellationToken);
+
+    /// <summary>開発用の架空の医療機関に、架空の記録のひな形を足りないものだけ入れる（record-templates.md 16節の A、#547）。所有者の接続で動く。</summary>
+    internal static Task<int> SeedDevelopmentRecordTemplatesAsync(
+        string ownerConnectionString, TenantId tenant, StaffId admin, CancellationToken cancellationToken = default) =>
+        SeedAsync(ownerConnectionString, tenant, db => RecordTemplateDevelopmentSeed.AddAsync(db, admin, cancellationToken), cancellationToken);
+
+    private static async Task<int> SeedAsync(
+        string ownerConnectionString, TenantId tenant, Func<RecordsDbContext, Task<int>> add, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
         var configuration = new ConfigurationBuilder()
@@ -119,9 +131,9 @@ public static class RecordsModule
         await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
         var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         await unitOfWork.BeginAsync(cancellationToken);
-        var added = await RecordsEndpoints.AddStandardItemsAsync(scope.ServiceProvider.GetRequiredService<RecordsDbContext>(), cancellationToken);
+        var added = await add(scope.ServiceProvider.GetRequiredService<RecordsDbContext>());
         await unitOfWork.CommitAsync(cancellationToken);
-        return added.Count;
+        return added;
     }
 
     /// <summary>このモジュールのDBスキーマを最新にする。移行用の接続（zero_owner）で動く。受付のスキーマの後に呼ぶ。</summary>

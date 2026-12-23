@@ -565,7 +565,7 @@ describe('#819 選んだ行の帯のボタン（5.3「既定のものだけ形�
   const cases: { who: string; s: Session; order: string[] }[] = [
     { who: '医師', s: session(['physician'], doctorPerms), order: ['診察画面を開く', '会計連携を開く', '患者を開く'] },
     { who: '看護師', s: session(['nurse'], nursePerms), order: ['予診を開く', '会計連携を開く', '患者を開く'] },
-    { who: '医事職員', s: session(['clerk'], clerkPerms), order: ['会計連携を開く', '患者を開く', '保険と資格確認', '受付を取り消す'] },
+    { who: '医事職員', s: session(['clerk'], clerkPerms), order: ['会計連携を開く', '患者を開く', '保険と資格確認', '次の予約を取る', '受付を取り消す'] },
   ]
   for (const c of cases) {
     it(`#819 画面の設計⑤（${c.who}）：ボタンの並びは固定の順で、先頭（Enter の既定の操作）だけが主な操作の形。主な操作の形は画面に1つ`, async () => {

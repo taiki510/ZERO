@@ -25,6 +25,11 @@ public static class RecordsPortability
     /// </summary>
     public const int NutritionSinceFormatVersion = 22;
 
+    /// <summary>
+    /// 記録のひな形の3つの表を足した形の版（#547、record-templates.md 9節、tenant-export.md 28節）。古い版の医療機関にひな形はないので、知らせは出さない。
+    /// </summary>
+    public const int RecordTemplateSinceFormatVersion = 28;
+
     /// <summary>診療録の部分を登録する。AddZeroKernel と、Access・Patients・Reception の書き出し・取り込みの登録の後に呼ぶ。</summary>
     public static IServiceCollection AddRecordsPortability(this IServiceCollection services)
     {
@@ -91,7 +96,7 @@ internal sealed partial class RecordsPortableSection(
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
         [
             Record, Draft, Version, Voiding, Discard, MeasurementItem, MeasurementItemChange, Preinterview, PreinterviewVersion, PreinterviewMeasurement, PreinterviewVoiding,
-            NutritionRead, NutritionVoidAck,
+            NutritionRead, NutritionVoidAck, Template, TemplateItem, TemplateChoice,
         ];
 
     public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
@@ -122,6 +127,7 @@ internal sealed partial class RecordsPortableSection(
             """, cancellationToken);
         await ExportPreinterviewsAsync(writer, cancellationToken);
         await ExportNutritionAsync(writer, cancellationToken);
+        await ExportRecordTemplatesAsync(writer, cancellationToken);
     }
 
     /// <summary>
@@ -506,6 +512,9 @@ internal sealed partial class RecordsPortableSection(
 
         // 予診と測定の項目（#531、preinterview.md 14節）
         await ImportPreinterviewsAsync(reader, cancellationToken);
+
+        // 記録のひな形（#547、record-templates.md 9節）。記録はひな形を指さないので順は問わない。
+        await ImportRecordTemplatesAsync(reader, cancellationToken);
     }
 
     private static int? NullableNumber(PortableRow row, string field) => row.IsNull(field) ? null : row.Number32(field);

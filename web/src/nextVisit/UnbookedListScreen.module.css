@@ -1,0 +1,148 @@
+/* 「次回の目安があり、予約がない患者」の一覧（NV1。docs/specs/next-visit-guide.md 14.6）。器は一覧の型（受付一覧・未確認の結果の一覧と同じ形）。 */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+.head {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.asOf {
+  color: var(--zero-color-text-muted);
+  white-space: nowrap;
+}
+
+/* 一覧の条件：いつも一覧の上に出す（REQ-605 の5） */
+.condition {
+  flex: none;
+  display: grid;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.condition p {
+  margin: 0;
+}
+
+.condition ul {
+  margin: 0;
+  padding-left: var(--zero-space-4);
+}
+
+.condition li,
+.condition summary {
+  font-size: var(--zero-font-size-sub);
+}
+
+.condition summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.condition summary:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.notices {
+  flex: none;
+  padding: var(--zero-space-2) var(--zero-space-4) 0;
+}
+
+.list {
+  --zero-table-cell-padding-y: var(--zero-space-half);
+  --zero-table-cell-padding-x: var(--zero-space-1);
+  flex: 1 1 auto;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--zero-color-surface);
+}
+
+.message {
+  margin: 0;
+  padding: var(--zero-space-3) var(--zero-space-4);
+  color: var(--zero-color-text-muted);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-half);
+}
+
+.sub {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* カナの列：受付一覧と同じく、省略せず全角12字で折り返す（#965） */
+.kana {
+  display: block;
+  width: max-content;
+  max-width: calc(var(--zero-font-size-body) * 12);
+  overflow-wrap: anywhere;
+}
+
+.band {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+
+.bandIdentity {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.bandNext {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--zero-space-4);
+  margin: 0;
+  min-height: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense));
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.bandActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  min-height: var(--zero-control-height);
+}
