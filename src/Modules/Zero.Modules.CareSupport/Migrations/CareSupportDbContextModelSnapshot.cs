@@ -18,7 +18,7 @@ namespace Zero.Modules.CareSupport.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("care")
-                .HasAnnotation("ProductVersion", "10.0.15")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
@@ -615,6 +615,9 @@ namespace Zero.Modules.CareSupport.Migrations
 
                     b.HasKey("TenantId", "Id")
                         .HasName("pk_task");
+
+                    b.HasAlternateKey("TenantId", "EnrollmentId", "Id")
+                        .HasName("ak_task_tenant_id_enrollment_id_id");
 
                     b.HasIndex("TenantId", "Status", "AssigneeStaffId")
                         .HasDatabaseName("ix_task_tenant_id_status_assignee_staff_id");

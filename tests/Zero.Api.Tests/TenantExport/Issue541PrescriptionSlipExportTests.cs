@@ -120,7 +120,7 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
 
         var (target, folder) = await RoundTripAsync(x.S.Tenant);
         Assert.Equal(before, await SlipRowsAsync(target.Database, x.S.Tenant.Id));
-        Assert.Equal(PreviousFormatVersion + 1, (int?)ManifestOf(folder)["formatVersion"]);
+        Assert.Equal(PreviousFormatVersion + 2, (int?)ManifestOf(folder)["formatVersion"]);
 
         var contents = await TextsAsync(target.Database, "SELECT content_sha256 || '|' || content FROM orders.prescription_slip WHERE tenant_id = @t ORDER BY issue_number", ("t", x.S.Tenant.Id));
         Assert.Equal(2, contents.Count);
@@ -137,6 +137,7 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
     /// <summary>今の書き出しを、処方箋の表がない版26の形に直す。</summary>
     private static void MakeVersion26(string folder)
     {
+        Issue345FormatVersionTests.MakeVersion27(folder); // 版28で足した記録のひな形（#547）を先に除く
         foreach (var file in SlipFiles) File.Delete(Path.Combine(folder, file));
         RewriteManifest(folder, m =>
         {
@@ -167,6 +168,7 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
     {
         var x = await SeedAsync();
         var folder = Clone(await ExportOkAsync(x.S.Tenant));
+        Issue345FormatVersionTests.MakeVersion27(folder); // 拒む理由が処方箋のファイルだけになるようにする（#547）
         RewriteManifest(folder, m => m["formatVersion"] = PreviousFormatVersion);
         await AssertRefusedAsync(x, folder, "古い版を名乗る", null);
     }
