@@ -257,9 +257,9 @@ public sealed class Issue534LabReviewExportTests : TenantExportTestBase
             Assert.True(rows.SequenceEqual(imported[table]), $"表 {table} の行が元と違う（元 {rows.Count} 行、取り込み先 {imported[table].Count} 行）");
 
         // 6つのファイルがあり、目録の files に項目の種類つきで載る。形の版は18で足し、今の書き出しは #539（次回の目安）が上げた版19、#910（医療機関の届け出た情報）が上げた版20、
-        // #545（手での戻しと受付の設定）が上げた版21の後、#538（栄養指導の記録）が上げた版22、#911（処方の行の投与総量）が上げた版23、#546（問診）が上げた版24の後、#543（会計連携の検査・栄養指導の明細）が上げた版25（#539・#910・#545・#538・#911・#546・#543 の PR で合わせた）
+        // #545（手での戻しと受付の設定）が上げた版21の後、#538（栄養指導の記録）が上げた版22、#911（処方の行の投与総量）が上げた版23、#546（問診）が上げた版24の後、#543（会計連携の検査・栄養指導の明細）が上げた版25、#949（検査結果への対応）が上げた版26の後、#541（処方箋の発行）が上げた版27の後、#547（記録のひな形）が上げた版28（#539・#910・#545・#538・#911・#546・#543・#949・#547 の PR で合わせた）
         var manifest = ManifestOf(folder);
-        Assert.Equal(27, (int)manifest["formatVersion"]!); // #949 で版26（検査結果への対応）、#541 で版27（処方箋の発行・交付・始末・出さないの記録）
+        Assert.Equal(28, (int)manifest["formatVersion"]!); // #949 で版26（検査結果への対応）、#541 で版27（処方箋の発行・交付・始末・出さないの記録）、#547 で版28（記録のひな形）
         var listed = manifest["files"]!.AsArray().ToDictionary(f => (string)f!["path"]!, f => (string?)f!["itemType"]);
         foreach (var table in NewTables)
         {

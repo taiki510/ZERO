@@ -761,6 +761,177 @@ namespace Zero.Modules.Records.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.Records.RecordTemplateChoiceRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("TemplateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("template_id");
+
+                    b.Property<short>("ItemNo")
+                        .HasColumnType("smallint")
+                        .HasColumnName("item_no");
+
+                    b.Property<short>("ChoiceNo")
+                        .HasColumnType("smallint")
+                        .HasColumnName("choice_no");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("label");
+
+                    b.HasKey("TenantId", "TemplateId", "ItemNo", "ChoiceNo")
+                        .HasName("pk_record_template_choice");
+
+                    b.HasIndex("TenantId", "TemplateId", "ItemNo", "Kind")
+                        .HasDatabaseName("ix_record_template_choice_tenant_id_template_id_item_no_kind");
+
+                    b.HasIndex("TenantId", "TemplateId", "ItemNo", "Label")
+                        .IsUnique()
+                        .HasDatabaseName("ix_record_template_choice_tenant_id_template_id_item_no_label");
+
+                    b.ToTable("record_template_choice", "records");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.RecordTemplateItemRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("TemplateId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("template_id");
+
+                    b.Property<short>("ItemNo")
+                        .HasColumnType("smallint")
+                        .HasColumnName("item_no");
+
+                    b.Property<string>("Body")
+                        .HasColumnType("text")
+                        .HasColumnName("body");
+
+                    b.Property<short?>("DecimalPlaces")
+                        .HasColumnType("smallint")
+                        .HasColumnName("decimal_places");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Label")
+                        .HasColumnType("text")
+                        .HasColumnName("label");
+
+                    b.Property<string>("Section")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("section");
+
+                    b.Property<string>("Selection")
+                        .HasColumnType("text")
+                        .HasColumnName("selection");
+
+                    b.Property<string>("Target")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("target");
+
+                    b.Property<string>("Unit")
+                        .HasColumnType("text")
+                        .HasColumnName("unit");
+
+                    b.HasKey("TenantId", "TemplateId", "ItemNo")
+                        .HasName("pk_record_template_item");
+
+                    b.HasAlternateKey("TenantId", "TemplateId", "ItemNo", "Kind")
+                        .HasName("ak_record_template_item_tenant_id_template_id_item_no_kind");
+
+                    b.HasIndex("TenantId", "TemplateId", "Target")
+                        .HasDatabaseName("ix_record_template_item_tenant_id_template_id_target");
+
+                    b.ToTable("record_template_item", "records");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.RecordTemplateRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("Active")
+                        .HasColumnType("boolean")
+                        .HasColumnName("active");
+
+                    b.Property<Guid>("CreateRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("create_request_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<Guid>("CreatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("created_by");
+
+                    b.Property<short>("DisplayOrder")
+                        .HasColumnType("smallint")
+                        .HasColumnName("display_order");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<Guid?>("OwnerStaffId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("owner_staff_id");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<string>("Target")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("target");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<Guid>("UpdatedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("updated_by");
+
+                    b.HasKey("TenantId", "Id")
+                        .HasName("pk_record_template");
+
+                    b.HasAlternateKey("TenantId", "Id", "Target")
+                        .HasName("ak_record_template_tenant_id_id_target");
+
+                    b.HasIndex("TenantId", "CreatedBy", "CreateRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_record_template_tenant_id_created_by_create_request_id");
+
+                    b.ToTable("record_template", "records");
+                });
+
             modelBuilder.Entity("Zero.Modules.Records.RecordVersionRow", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1020,6 +1191,28 @@ namespace Zero.Modules.Records.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_record_draft_clinical_record_tenant_id_record_id_patient_id");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.RecordTemplateChoiceRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Records.RecordTemplateItemRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "TemplateId", "ItemNo", "Kind")
+                        .HasPrincipalKey("TenantId", "TemplateId", "ItemNo", "Kind")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fk_record_template_choice_record_template_item_tenant_id_templ");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.RecordTemplateItemRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Records.RecordTemplateRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "TemplateId", "Target")
+                        .HasPrincipalKey("TenantId", "Id", "Target")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fk_record_template_item_record_template_tenant_id_template_id_");
                 });
 
             modelBuilder.Entity("Zero.Modules.Records.RecordVersionRow", b =>

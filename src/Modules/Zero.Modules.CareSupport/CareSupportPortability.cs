@@ -594,7 +594,7 @@ internal sealed class CareImportPlan
         }
     }
 
-    /// <summary>「閉じた後も条件に当たり続けている」の作業は、この登録の閉じた（対応済みの）作業（DB に2つ目の守りがない。アプリだけの守り）。</summary>
+    /// <summary>「閉じた後も条件に当たり続けている」の作業は、この登録の閉じた（対応済みの）作業。この登録のものであることは DB の外部キーが2つ目の守り（#1019）、対応済みであることはアプリだけの守り。</summary>
     private void CheckStillMatching()
     {
         foreach (var e in Enrollments.Values)

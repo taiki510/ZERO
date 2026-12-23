@@ -33,7 +33,7 @@ RUN --mount=type=secret,id=zero_build_ca,required=false \
 RUN dotnet publish src/Zero.Api/Zero.Api.csproj -c Release -o /app --no-restore
 COPY --from=web /src/web/dist /app/wwwroot
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble@sha256:70aed2775011f119f2f2cca25a498b252db7bd67e6a683fd2b76ac729c21e784 AS dotnet-runtime
+FROM mcr.microsoft.com/dotnet/aspnet:10.0-noble@sha256:48d998547a4ababd526e52f9d11420393ca8671648025978813ec7f46feae8b4 AS dotnet-runtime
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 RUN apt-get update \

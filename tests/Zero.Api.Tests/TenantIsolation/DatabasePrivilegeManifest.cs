@@ -134,6 +134,10 @@ internal static class DatabasePrivilegeManifest
         ["records.preinterview_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["records.preinterview_measurement"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["records.preinterview_voiding"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #547（docs/specs/record-templates.md 5節）。ひな形は記録でないので置き換えられる：台帳は UPDATE まで、項目と選択肢は丸ごと置き換えるので DELETE まで。
+        ["records.record_template"] = new(["SELECT", "INSERT", "UPDATE"]),
+        ["records.record_template_item"] = new(["SELECT", "INSERT", "DELETE"]),
+        ["records.record_template_choice"] = new(["SELECT", "INSERT", "DELETE"]),
         // #421（docs/specs/prescriptions.md 5.1節、ADR-0036）。マスタは SELECT だけ（読み込みは所有者の接続。版の行は所有者も書き換えられない）。
         // 処方・中身・行・時点ごとの量・確定した版は追記だけ（SELECT・INSERT。確定した処方を書き換え・削除させない。REQ-404 の2）。下書きは UPDATE まで（DELETE は与えない）。
         // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
