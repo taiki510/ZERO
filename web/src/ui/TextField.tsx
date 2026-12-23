@@ -26,13 +26,13 @@ function useFrame({ hint, error }: FrameProps) {
   return { id, hintId, errorId, describedBy, invalid: errorId !== undefined }
 }
 
-function Frame({ frame, props, children }: { frame: ReturnType<typeof useFrame>; props: FrameProps; children: ReactNode }) {
+function Frame({ frame, props, wide = false, children }: { frame: ReturnType<typeof useFrame>; props: FrameProps; /** 欄を枠の幅いっぱいに広げる（複数行の欄）。 */ wide?: boolean; children: ReactNode }) {
   return (
     <div className={[styles.field, frame.invalid ? styles.invalid : ''].filter(Boolean).join(' ')}>
       <label htmlFor={frame.id} className={props.labelHidden === true ? 'visually-hidden' : styles.label}>
         {props.label}
       </label>
-      <span className={styles.control}>
+      <span className={wide ? `${styles.control} ${styles.wide}` : styles.control}>
         {children}
         {props.unit !== undefined && <span className={styles.unit}>{props.unit}</span>}
       </span>
@@ -80,7 +80,7 @@ export function TextArea({ label, hint, error, unit, labelHidden, className, ...
   const props = { label, hint, error, unit, labelHidden }
   const frame = useFrame(props)
   return (
-    <Frame frame={frame} props={props}>
+    <Frame frame={frame} props={props} wide>
       <textarea {...rest} id={frame.id} aria-invalid={frame.invalid || undefined} aria-describedby={frame.describedBy} className={[styles.input, styles.textarea, className].filter(Boolean).join(' ')} />
     </Frame>
   )

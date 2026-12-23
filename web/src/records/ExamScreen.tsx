@@ -18,7 +18,9 @@ import { LabOrderPanel, type LabSummary } from '../labOrders/LabOrderPanel'
 import { timingLabels as labTimingLabels } from '../labOrders/format'
 import { NextVisitGuidePanel, type GuideDirty } from '../nextVisit/NextVisitGuidePanel'
 import { loadingSummary as guideLoading, type GuidePaneSummary } from '../nextVisit/format'
+import type { ExamVisit } from '../labFollowUps/visit'
 import { LabResultsExam } from '../labResults/LabResultsExam'
+import type { FollowUpUse } from '../labResults/useReportWindows'
 import { fetchEncounter, isBeforeExamination, type EncounterDetail } from '../reception/api'
 import { PreinterviewPanel } from './PreinterviewPanel'
 import { allergyMarkClass, type AllergyLook } from '../patients/background/allergyMark'
@@ -101,7 +103,7 @@ type Props = {
   /** 節K2（既往歴・他院の処方薬。docs/specs/patient-background.md 13.5節）。参照の面の［病名・既往歴］のタブに置く（#666。experience-design.md 5.2）。 */
   background?: ReactNode
   /** 参照の面の［検査結果］のタブ（LX。lab-results-review.md 13.3）を出すか（7.1 を読む権限 record.history.read.view）と、［確認済みにする］を出すか（lab_result.confirm。医師だけ）。表示の補助で、許可はサーバー。 */
-  labResults?: { canConfirm: boolean; /** タブの件数を読み直した（左の列の未確認の結果の件数も読み直す。13.5 の「確認の後」）。 */ onPendingChanged?: () => void }
+  labResults?: { canConfirm: boolean; /** 結果への対応（報告の「対応」の欄・確認の続き・受診時に説明の件数。lab-result-followups.md 13.7）を使う職種に渡す。 */ followUps?: FollowUpUse; /** タブの件数を読み直した（左の列の未確認の結果の件数も読み直す。13.5 の「確認の後」）。 */ onPendingChanged?: () => void }
   /** 処方の面（docs/specs/prescriptions-ui.md 2.1節）を出すか（処方を読む権限 order.confirm.view。医師だけ）。表示の補助で、許可はサーバー。 */
   canPrescribe?: boolean
   /** 帯2と同じアレルギーの文（処方の確定の確かめに出す。prescriptions-ui.md 5節）。 */
@@ -299,6 +301,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   /** ［検査結果］のタブを開いた回数（開くたびに開く報告を選び直す。lab-results-review.md 13.3）と、タブの名前の未確認の件数（7.1 の pendingCount）。 */
   const [labOpenCount, setLabOpenCount] = useState(0)
   const [labPending, setLabPending] = useState<number | null | undefined>(undefined)
+  /** タブの名前に出す、開いている「受診時に説明」の件数（lab-result-followups.md 13.7 の5）。null は読めなかった。 */
+  const [labExplain, setLabExplain] = useState<number | null | undefined>(undefined)
   // タブの件数が変わったら（確認済みにした後など）、左の列の未確認の結果の件数も読み直す（13.5 の「確認の後」）。呼び先は描くたびに変わりうるので ref から呼ぶ。
   const labPendingChanged = useRef(labResults?.onPendingChanged)
   useEffect(() => {
@@ -1187,7 +1191,29 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const loadingNote = <p className={styles.paneNote}>読み込んでいます…</p>
   // 参照の面のタブ（5.2 の参照の面）。既定は「本日と前回」で、開くたびにこのタブで始める（決まりの5。この画面は患者・受付を開くたびに作り直す）。
   // ［検査結果］のタブ（LX。lab-results-review.md 13.3）。件数をタブの名前に出すため、タブを開く前から 7.1 を読む（keepMounted）。
-  const labLabel = labPending === null ? '検査結果（件数を読み込めません）' : labPending !== undefined && labPending > 0 ? `検査結果（未確認 ${labPending}）` : '検査結果'
+  // 受診時に説明する結果があるときは、未確認が0件でもその数と並べて出す（どの面を開いていても見える。lab-result-followups.md 13.7 の5）
+  const labLabel =
+    labPending === null
+      ? '検査結果（件数を読み込めません）'
+      : labExplain === null
+        ? `検査結果（${labPending !== undefined && labPending > 0 ? `未確認 ${labPending}・` : ''}受診時に説明の件数を読み込めません）`
+        : labExplain !== undefined && labExplain > 0 && labPending !== undefined
+          ? `検査結果（未確認 ${labPending}・受診時に説明 ${labExplain}）`
+          : labPending !== undefined && labPending > 0
+            ? `検査結果（未確認 ${labPending}）`
+            : '検査結果'
+  // 受診時に説明の記録に使う受付（この画面で開いている受付。lab-result-followups.md 6.4）
+  const labVisit: ExamVisit | null =
+    encounter === null
+      ? null
+      : {
+          encounterId: encounter.encounterId,
+          patientId: encounter.patientId,
+          serviceDate: encounter.serviceDate,
+          acceptedAt: encounter.acceptedAt,
+          departmentName: encounter.department.name,
+          status: encounter.status,
+        }
   // 受付を読み込む間は LX を作らない（読み込み後の面で作り直すと 7.1 を二度読むため）。
   const labTab = (loaded: boolean): TabItem[] =>
     labResults === undefined
@@ -1196,7 +1222,19 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           {
             id: 'lab',
             label: labLabel,
-            panel: loaded ? <LabResultsExam patient={patient} canConfirm={labResults.canConfirm} openCount={labOpenCount} reloadToken={quoteReload} onPendingCount={setLabPending} /> : loadingNote,
+            panel: loaded ? (
+              <LabResultsExam
+                patient={patient}
+                canConfirm={labResults.canConfirm}
+                accessReason={accessReason}
+                followUps={labResults.followUps}
+                visit={labVisit}
+                openCount={labOpenCount}
+                reloadToken={quoteReload}
+                onPendingCount={setLabPending}
+                onExplainCount={setLabExplain}
+              />
+            ) : loadingNote,
           },
         ]
   const refTabItems = (loaded: { today: ReactNode; past: ReactNode; background: ReactNode } | null): TabItem[] => [

@@ -25,6 +25,15 @@
   font-size: var(--zero-font-size-sub);
 }
 
+/* 受診時に説明する結果の件数の行（lab-result-followups.md 13.7 の5） */
+.explain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  margin: 0;
+}
+
 /* 受付番号のような識別の値を、行の途中で折り返して2行に割らない（どの報告かを読み違えないため） */
 .nowrap {
   white-space: nowrap;

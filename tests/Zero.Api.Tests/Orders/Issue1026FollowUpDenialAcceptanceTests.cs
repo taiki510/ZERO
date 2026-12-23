@@ -13,7 +13,6 @@ public sealed class Issue1026FollowUpDenialAcceptanceTests : Issue536LabFollowUp
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701-5")]
     [Trait("Hazard", "HZ-571")]
     public async Task A_nurses_or_clerks_explained_at_visit_completion_is_403_writes_no_record_and_leaves_one_denial_and_one_denied_audit_row(bool clerk)
@@ -35,7 +34,6 @@ public sealed class Issue1026FollowUpDenialAcceptanceTests : Issue536LabFollowUp
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-701-5")]
     [Trait("Hazard", "HZ-571")]
     public async Task A_nurses_retraction_of_an_explained_at_visit_completion_is_403_keeps_it_completed_and_leaves_one_denial_and_one_denied_audit_row()

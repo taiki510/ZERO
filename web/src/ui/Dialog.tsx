@@ -12,13 +12,18 @@ type DialogProps = {
   initialFocus?: RefObject<HTMLElement | null>
   /** 最初のフォーカスを見出しに置く（中身を読ませてから操作させる重い確かめ。initialFocus より後に見る）。 */
   focusTitle?: boolean
+  /**
+   * 開いたまま見出しが変わったら（同じ窓が次の段に変わる）、フォーカスを見出しに移す（押したボタンは次の段で消える。UI-7-6。
+   * docs/specs/lab-result-followups.md 13.7 の2）。
+   */
+  focusTitleOnChange?: boolean
   /** 中身の枠（.confirm-content）を縮めて、見出しから操作のボタンまでを1画面に収める（本文が長ければ枠の中だけスクロール）。 */
   fit?: boolean
   children: ReactNode
 }
 
 /** 重なる画面（UI-7-6）：Esc で閉じ、開いている間フォーカスを外に出さず、閉じたら開く前の場所に戻す。 */
-export function Dialog({ title, onCancel, initialFocus, focusTitle, fit, children }: DialogProps) {
+export function Dialog({ title, onCancel, initialFocus, focusTitle, focusTitleOnChange = false, fit, children }: DialogProps) {
   const zero = useZeroLook()
   const id = useId()
   const ref = useRef<HTMLDivElement>(null)
@@ -34,6 +39,12 @@ export function Dialog({ title, onCancel, initialFocus, focusTitle, fit, childre
     if (target === titleRef.current || target === ref.current) ref.current?.scrollTo?.({ top: 0 })
     return () => before?.focus()
   }, [])
+  const shownTitle = useRef(title)
+  useEffect(() => {
+    if (shownTitle.current === title) return
+    shownTitle.current = title
+    if (focusTitleOnChange) titleRef.current?.focus()
+  }, [title, focusTitleOnChange])
   // 開いている間、中のフォーカスが失われたら（押したボタンが押せなくなった・消えた。ブラウザは body に落とす）ダイアログに戻す。
   // 戻さないと、Tab が後ろの画面へ移り、Esc もダイアログに届かない（UI-7-6）。描画のたびに確かめ、遅れて落ちる分は focusout で拾う。
   useEffect(() => {
@@ -88,7 +99,7 @@ export function Dialog({ title, onCancel, initialFocus, focusTitle, fit, childre
           }
         }}
       >
-        <h2 id={id} ref={titleRef} tabIndex={focusTitle === true ? -1 : undefined} className={zero ? styles.title : undefined}>
+        <h2 id={id} ref={titleRef} tabIndex={focusTitle === true || focusTitleOnChange ? -1 : undefined} className={zero ? styles.title : undefined}>
           {title}
         </h2>
         {children}
