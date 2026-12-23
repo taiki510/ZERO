@@ -1,4 +1,5 @@
 using System.Net;
+using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
 
 namespace Zero.Api.Tests.Orders;
