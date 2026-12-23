@@ -401,9 +401,9 @@ public sealed class Issue535QuotationExportTests : Records.Issue535QuotationTest
     {
         var x = await SeedAsync();
         var folder = await ExportOkAsync(x.Q);
-        var version = (int)ManifestOf(folder)["formatVersion"]!;
+        const int beforeQuotations = 28; // 引用は版29で足した。#562（検査漏れの列）が版30に上げたので、「今の1つ前」でなく、引用の前の版に固定した（#562 の PR で合わせた）
 
-        RewriteManifest(folder, m => m["formatVersion"] = version - 1);
+        RewriteManifest(folder, m => m["formatVersion"] = beforeQuotations);
         var refusing = await NewTargetAsync();
         var (refusedExit, _) = await TenantExportTestBase.ImportAsync(refusing, folder);
         Assert.NotEqual(0, refusedExit);

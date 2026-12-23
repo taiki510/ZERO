@@ -412,6 +412,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版27（#541。はじめ版26で作ったが、#949 が先に版26を使ったので、その次。`prescription-slips.md` 13節）：処方箋の発行・交付・始末・「出さない」の記録の4つの項目の種類（`orders/prescription_slip.ndjson`・`prescription_slip_handover.ndjson`・`prescription_slip_settlement.ndjson`・`prescription_slip_waiver.ndjson`）を足した。読める版は `[1, …, 27]`。版26以下の書き出しには処方箋のファイルがなく、0件として読む（発行はこの版と同時に作ったので、知らせは出さない）。版26以下を名乗りながらこれらを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 27節。
 - 版28（#547。はじめ版26で作ったが、#949 が版26、#541 が版27を先に使ったので、その次）：記録のひな形の3つの項目の種類（`records/record_template.ndjson`・`record_template_item.ndjson`・`record_template_choice.ndjson`）を足した。読める版は `[1, …, 28]`。版27以下の書き出しにはひな形がなく0件として読む。版27以下を名乗りながらこれらのファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 28節。
 - 版29（#535。はじめ版26で作ったが、#949 が版26、#541 が版27、#547 が版28を先に使ったので、その次）：O欄への引用の2つの項目の種類（`records/record_draft_quotation.ndjson`・`record_version_quotation.ndjson`）を足した。読める版は `[1, …, 29]`。版28以下の書き出しには引用のファイルがなく、0件として読む（引用はこの版と同時に作ったので、知らせは出さない）。版28以下を名乗りながら引用のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 29節。
+- 版30（#562。はじめ版29で作ったが、#535 が版29を先に使ったので、その次）：検査漏れの抽出の列を足した。`care/task.ndjson` の `labReasonsResolved`・`labUncoveredCount`、`care/enrollment.ndjson` の `stillMatchingClosedLabTaskId`、`care/extraction_run.ndjson` の `labOverdueDays`・`labCreatedCount`・`labAlreadyOpenCount`・`labSuppressedCount`・`labNotMatchingCount`。作業の種類・条件・基準・閉じ方に検査漏れの符号が加わり、検査漏れの作業の `factFingerprint` は null。読める版は `[1, …, 30]`。版29以下は、条件を使っていない・0件・印なしとして読む。版29以下を名乗りながらこれらの項目を持つ書き出しは、知らない項目として拒む。取り込みの確かめは 17.13。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -1675,6 +1676,22 @@ a を採り、b の手順（数人の作業の詳細を元の画面と比べる�
   - 代わりに受け入れること：元の DB を失い、この形の古いファイルだけが残った場合は戻せない。本番の運用を始めるときは、この版より後に作った書き出しだけを控えとして数える。
 - 形の版は上げない（項目・列・書き方を変えていない）。
 - 試験：`Issue1019ReenrollmentExportTests`。
+
+### 17.13 検査漏れの作業（#562。`missed-lab-follow-up.md` 6.1）
+
+項目の種類は増やさず、`care` の3表に列を足した（版30）。17.5 の確かめに、次を足す。どれも書き出し全体を拒み、何も入らない。
+
+| 拒むもの | 規則の符号 |
+| --- | --- |
+| 作業の種類と、指紋の有無・閉じ方・理由の外の数・「理由の指示が済んだ」印の組が合わない（受診中断なのに `lab_resolved`、済んだ印のない `lab_resolved` など） | `value.invalid` |
+| 作業の種類と、拾った理由の条件・基準の組が合わない。同じ作業に同じ指示の理由が2行ある | `care.trigger_mismatch` |
+| `stillMatchingClosedLabTaskId` が、同じ登録の対応済みの検査漏れの作業でない（別の登録・別の患者・別の医療機関・受診中断の作業）。`stillMatchingClosedTaskId` が検査漏れの作業を指す | `care.still_matching_task_mismatch` |
+| 抽出の実行の日数が 1〜180 でない | `value.out_of_range` |
+| 条件を使っていない実行・失敗した実行に、検査漏れの件数がある | `value.invalid` |
+
+指示の参照（`referenceRef`）は連携元の中の番号で、書き出しにその指示があるかは照らさない（受診の参照と同じ。連携元が外の電子カルテのときは、書き出しの中にない）。時刻の前後は規則にしない。
+
+試験：`Issue562LabFollowUpExportTests`、目録の振り分けは `TenantExportTableCoverageTests`、形の版は `Issue345FormatVersionTests` などの版の数の試験。
 
 ## 18. 予診と測定の項目を範囲に足す（#531。`preinterview.md` 14節）
 

@@ -19,6 +19,9 @@ public static class CareSupportCodeSystems
     /// <summary>受診中断の追跡のコード。</summary>
     public const string MissedVisitFollowUpCode = "missed-visit-follow-up";
 
+    /// <summary>検査の結果がない指示の追跡のコード（docs/specs/missed-lab-follow-up.md 7.3）。</summary>
+    public const string MissedLabFollowUpCode = "missed-lab-follow-up";
+
     /// <summary>
     /// 作業の識別子の名前空間（値は作業の uuid）。<c>/sid/</c> にそろえるのは、値が変わり読みの口の利用者に影響するので、
     /// 正規URLを決め直すとき（#77 の後）に一緒に行う（fhir-interchange.md 4.2 の表）。
@@ -31,6 +34,7 @@ public static class CareSupportCodeSystems
     public static Coding ToCoding(CareTaskKind kind) => kind switch
     {
         CareTaskKind.MissedVisitFollowUp => new Coding(TaskKindSystem, MissedVisitFollowUpCode),
+        CareTaskKind.MissedLabFollowUp => new Coding(TaskKindSystem, MissedLabFollowUpCode),
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
@@ -38,13 +42,22 @@ public static class CareSupportCodeSystems
     public static bool TryParseTaskKind(string? system, string? code, out CareTaskKind kind)
     {
         kind = default;
-        if (string.Equals(system, TaskKindSystem, StringComparison.Ordinal) && string.Equals(code, MissedVisitFollowUpCode, StringComparison.Ordinal))
+        if (!string.Equals(system, TaskKindSystem, StringComparison.Ordinal))
         {
-            kind = CareTaskKind.MissedVisitFollowUp;
-            return true;
+            return false;
         }
 
-        return false;
+        switch (code)
+        {
+            case MissedVisitFollowUpCode:
+                kind = CareTaskKind.MissedVisitFollowUp;
+                return true;
+            case MissedLabFollowUpCode:
+                kind = CareTaskKind.MissedLabFollowUp;
+                return true;
+            default:
+                return false;
+        }
     }
 
     /// <summary>

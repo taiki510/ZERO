@@ -47,13 +47,13 @@ public sealed class Issue308StructureAcceptanceTests
         var byName = AllProductAssemblies().ToDictionary(a => a.GetName().Name!, StringComparer.Ordinal);
 
         Assert.Empty(ZeroReferencesOf(byName[Contracts]));
-        // #307：往復変換が Records の公開の読みの口を使う（fhir-interchange.md 4.1。ModuleStructureTests と同じ）
-        string[] fhirApiAllowed = ["Zero.Contracts.FhirRead", "Zero.Kernel", "Zero.Modules.Access", "Zero.Modules.Audit", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records", "Zero.Modules.Tenancy"];
+        // #307：往復変換が Records の公開の読みの口を使う（fhir-interchange.md 4.1。ModuleStructureTests と同じ）。#562：検査の指示・結果の有無を Orders の読みの口で読む（missed-lab-follow-up.md 4節）
+        string[] fhirApiAllowed = ["Zero.Contracts.FhirRead", "Zero.Kernel", "Zero.Modules.Access", "Zero.Modules.Audit", "Zero.Modules.Orders", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records", "Zero.Modules.Tenancy"];
         Assert.Empty(ZeroReferencesOf(byName["Zero.Modules.FhirApi"]).Except(fhirApiAllowed, StringComparer.Ordinal));
         string[] careFhirAllowed = ["Zero.CareSupport.Core", "Zero.Contracts.FhirRead", "Zero.Kernel"];
         Assert.Empty(ZeroReferencesOf(byName["Zero.CareSupport.Fhir"]).Except(careFhirAllowed, StringComparer.Ordinal));
         // 診療支援層の宿主は FhirApi・Patients・Reception（と本体の診療のモジュール）を参照しない（ADR-0027）
-        foreach (var forbidden in new[] { "Zero.Modules.FhirApi", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records", "Zero.Modules.BillingLink" })
+        foreach (var forbidden in new[] { "Zero.Modules.FhirApi", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records", "Zero.Modules.Orders", "Zero.Modules.BillingLink" })
         {
             Assert.DoesNotContain(forbidden, ZeroReferencesOf(byName["Zero.Modules.CareSupport"]));
             Assert.DoesNotContain(forbidden, ZeroReferencesOf(byName["Zero.CareSupport.Fhir"]));

@@ -15,6 +15,20 @@ public static class ZeroFhirNamespaces
     /// <summary>Encounter.identifier.system（受付ID）。</summary>
     public const string Encounter = ZeroFhirCanonical.SidBase + "encounter";
 
+    /// <summary>ServiceRequest.identifier.system（検査の指示のID。docs/specs/missed-lab-follow-up.md 4.2）。</summary>
+    public const string LabOrder = ZeroFhirCanonical.SidBase + "lab-order";
+
+    /// <summary>DiagnosticReport.identifier.system（検査結果の報告のID。同 4.2）。</summary>
+    public const string LabReport = ZeroFhirCanonical.SidBase + "lab-report";
+
+    /// <summary>
+    /// ServiceRequest・DiagnosticReport の category の符号の体系（HL7 v2 の検査部門の表。本体の名前空間ではない）。符号は <see cref="LaboratoryCategoryCode"/> だけを使う（同 4.2）。
+    /// </summary>
+    public const string DiagnosticServiceSection = "http://terminology.hl7.org/CodeSystem/v2-0074";
+
+    /// <summary>検査（Laboratory）の符号。</summary>
+    public const string LaboratoryCategoryCode = "LAB";
+
     /// <summary>Appointment.appointmentType の符号の体系（予約の種類）。</summary>
     public const string AppointmentKind = ZeroFhirCanonical.CodeSystemBase + "appointment-kind";
 

@@ -28,6 +28,7 @@ const appointmentStatusLabels: Readonly<Record<string, string>> = {
 export const outcomeLabels: Readonly<Record<string, string>> = {
   appointment_booked: '予約あり',
   visit_confirmed: '受診を確かめた',
+  lab_resolved: '結果を確かめた（指示の取消を含む）',
   transferred: '他院へ移った',
   declined: '本人が受診を望まない',
   unreachable: '連絡がつかない',
