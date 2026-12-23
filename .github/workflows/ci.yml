@@ -125,7 +125,7 @@ jobs:
     # 上限は止まった試験を打ち切るためのもので、検査の中身ではない（経緯は #603・#946）。
     # @TIMEOUT@
     # 時間切れで取り消されたときは、最後の手順がジョブの要約に書く。
-    timeout-minutes: 53
+    timeout-minutes: 25
     services:
       postgres:
         image: postgres:17-trixie@sha256:97fb53376be3e4fb1a8a61421daa69dcc3bf2fa39bda3259f5245f9a455af1a9
@@ -213,7 +213,7 @@ jobs:
         if: ${{ cancelled() }}
         shell: bash
         env:
-          ZERO_JOB_TIMEOUT_MINUTES: 53
+          ZERO_JOB_TIMEOUT_MINUTES: 25
         run: |
           start="${ZERO_JOB_START_EPOCH:-}"
           [[ "$start" =~ ^[0-9]+$ ]] || exit 0

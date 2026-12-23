@@ -19,20 +19,20 @@ check() {
   if eval "$2"; then echo "ok   - $1"; else echo "FAIL - $1"; fails=$((fails + 1)); fi
 }
 
-# 偽の試験の一覧（名前空間<TAB>表示名）。下の名前空間、似た名前（OrdersExtra）、名前空間なし（直下）、同じ表示名の重複、空白を含む名前を入れる
+# 偽の試験の一覧（クラスの名前<TAB>表示名）。下の名前空間、似た名前（OrdersExtra）、名前空間なし（直下）、同じ表示名の重複、空白を含む名前を入れる
 cat >"$T/catalog" <<'EOF'
-Zero.Api.Tests.Orders	Zero.Api.Tests.Orders.A.注文を登録する
-Zero.Api.Tests.Orders	Zero.Api.Tests.Orders.A.注文を直す(value: "a b")
-Zero.Api.Tests.Orders.Labs	Zero.Api.Tests.Orders.Labs.B.検査
-Zero.Api.Tests.BillingLink	Zero.Api.Tests.BillingLink.C.長い引数(x: "同じ"···)
-Zero.Api.Tests.BillingLink	Zero.Api.Tests.BillingLink.C.長い引数(x: "同じ"···)
-Zero.Api.Tests.Reception	Zero.Api.Tests.Reception.D.受付
-Zero.Api.Tests.Records	Zero.Api.Tests.Records.E.記録
-Zero.Api.Tests.OrdersExtra	Zero.Api.Tests.OrdersExtra.F.似た名前
-Zero.Api.Tests.Patients	Zero.Api.Tests.Patients.G.患者
-Zero.Api.Tests.Patients	Zero.Api.Tests.Patients.G.患者
-Zero.Api.Tests.Auth	Zero.Api.Tests.Auth.H.ログイン
-Zero.Api.Tests	Zero.Api.Tests.I.直下
+Zero.Api.Tests.Orders.A	Zero.Api.Tests.Orders.A.注文を登録する
+Zero.Api.Tests.Orders.A	Zero.Api.Tests.Orders.A.注文を直す(value: "a b")
+Zero.Api.Tests.Orders.Labs.B	Zero.Api.Tests.Orders.Labs.B.検査
+Zero.Api.Tests.BillingLink.C	Zero.Api.Tests.BillingLink.C.長い引数(x: "同じ"···)
+Zero.Api.Tests.BillingLink.C	Zero.Api.Tests.BillingLink.C.長い引数(x: "同じ"···)
+Zero.Api.Tests.Reception.D	Zero.Api.Tests.Reception.D.受付
+Zero.Api.Tests.Records.E	Zero.Api.Tests.Records.E.記録
+Zero.Api.Tests.OrdersExtra.F	Zero.Api.Tests.OrdersExtra.F.似た名前
+Zero.Api.Tests.Patients.G	Zero.Api.Tests.Patients.G.患者
+Zero.Api.Tests.Patients.G	Zero.Api.Tests.Patients.G.患者
+Zero.Api.Tests.Auth.H	Zero.Api.Tests.Auth.H.ログイン
+Zero.Api.Tests.I	Zero.Api.Tests.I.直下
 EOF
 # つなぎ目の確かめ（5）で使う一覧：上に、試験のフォルダ（＝名前空間）ごとに1件を足したもの。本物の組の一覧をどう入れ替えても、
 # どの組にも試験があり、どのフォルダの試験もどれか1つの組で流れることを確かめられる
@@ -40,7 +40,7 @@ cp "$T/catalog" "$T/catalog-all"
 for d in "$src"/tests/Zero.Api.Tests/*/; do
   d="$(basename "$d")"
   case "$d" in bin | obj) continue ;; esac
-  printf 'Zero.Api.Tests.%s\tZero.Api.Tests.%s.Z.フォルダごとの1件\n' "$d" "$d" >>"$T/catalog-all"
+  printf 'Zero.Api.Tests.%s.Z\tZero.Api.Tests.%s.Z.フォルダごとの1件\n' "$d" "$d" >>"$T/catalog-all"
 done
 LC_ALL=C sort <(cut -f2 "$T/catalog-all") >"$T/catalog-all.sorted"
 
@@ -48,9 +48,9 @@ LC_ALL=C sort <(cut -f2 "$T/catalog-all") >"$T/catalog-all.sorted"
 # 件数は、全件 12、組1 4（Orders 2・Orders.Labs 1・Reception 1）、組2 2、組3 1、組4 5
 fixed="$T/fixed"
 mkdir -p "$fixed/scripts"
-perl -0pe 's/part_namespaces=\(\n.*?\n\)/part_namespaces=("Orders Reception" "BillingLink" "Records")/s' "$src/scripts/ci-backend-tests.sh" >"$fixed/scripts/ci-backend-tests.sh"
+perl -0pe 's/part_classes=\(\n.*?\n\)/part_classes=("Orders.* Reception.*" "BillingLink.*" "Reco*")/s' "$src/scripts/ci-backend-tests.sh" >"$fixed/scripts/ci-backend-tests.sh"
 chmod +x "$fixed/scripts/ci-backend-tests.sh"
-grep -qxF 'part_namespaces=("Orders Reception" "BillingLink" "Records")' "$fixed/scripts/ci-backend-tests.sh" || { echo "FAIL - 組の一覧を替えた写しを作れない"; exit 1; }
+grep -qxF 'part_classes=("Orders.* Reception.*" "BillingLink.*" "Reco*")' "$fixed/scripts/ci-backend-tests.sh" || { echo "FAIL - 組の一覧を替えた写しを作れない"; exit 1; }
 
 # 偽の dotnet。1回の呼び出しごとに、引数をタブでつないだ1行を calls に、流した試験の表示名を ran に書く。
 #   一覧の番号（1〜4）は、all の後に絞り込み付きで一覧を取った順番
@@ -64,8 +64,8 @@ list=no; sel=all; which=all; mode=""; min=0; names=()
 while (( $# )); do
   case "$1" in
     --list-tests) list=yes; mode="" ;;
-    --filter-namespace) sel=in; mode=in ;;
-    --filter-not-namespace) sel=out; mode=out ;;
+    --filter-class) sel=in; mode=in ;;
+    --filter-not-class) sel=out; mode=out ;;
     --minimum-expected-tests) min="$2"; shift; mode="" ;;
     -*) mode="" ;;
     *) [[ -z "$mode" ]] || names+=("$1") ;;
@@ -74,10 +74,10 @@ while (( $# )); do
 done
 [[ "$sel" == all ]] || which="$(grep -- "--list-tests" "$FAKE_DIR/calls" | grep -c -- "--filter-")"
 picked=()
-while IFS=$'\t' read -r ns name; do
+while IFS=$'\t' read -r class name; do
   hit=no
   for n in "${names[@]}"; do
-    if [[ "$n" == *'.*' ]]; then [[ "$ns" == "${n%'*'}"* ]] && hit=yes; else [[ "$ns" == "$n" ]] && hit=yes; fi
+    if [[ "$n" == *'*' ]]; then [[ "$class" == "${n%'*'}"* ]] && hit=yes; else [[ "$class" == "$n" ]] && hit=yes; fi
   done
   case "$sel" in all) hit=yes ;; out) [[ "$hit" == yes ]] && hit=no || hit=yes ;; esac
   [[ "$hit" == yes ]] && picked+=("$name")
@@ -214,9 +214,9 @@ check_wiring() {
     run_step "$root" "$run" "$p"
     (( rc == 0 )) || echo "組${p}の手順が通らない（終了コード ${rc}）：$(grep -m1 '::error::' "$R/out")"
     cat "$R/ran" >>"$T/ran-all"
-    flag=--filter-namespace; (( p < n )) || flag=--filter-not-namespace
+    flag=--filter-class; (( p < n )) || flag=--filter-not-class
     # 流す呼び出し（--list-tests のないもの）はちょうど1つ。その組の一覧を取ったとき（絞り込み付きの p 番目）と、絞り込みの引数が同じ
-    lines="$(grep -v -- '--list-tests' "$R/calls" | sed -E 's/\t--minimum-expected-tests\t[0-9]+$//')"
+    lines="$(grep -v -- '--list-tests' "$R/calls" | sed -E 's/\t--max-threads\t[0-9]+\t--minimum-expected-tests\t[0-9]+$//')"
     [[ "$lines" == $'test\t--no-build\t-c\tRelease\t'"$flag"$'\t'* && "$(wc -l <<<"$lines")" == 1 ]] || echo "組${p}の実行が $flag で1回だけ呼ばれていない"
     [[ "$(sed -E 's/^(test\t--no-build\t-c\tRelease)/\1\t--list-tests/' <<<"$lines")" == "$(grep -- '--list-tests' "$R/calls" | grep -- '--filter-' | sed -n "${p}p")" ]] \
       || echo "組${p}の実行の絞り込みが、一覧を取ったときと違う"
@@ -285,17 +285,17 @@ broken "スクリプトに固定の番号を渡す" "$reason" $Y 's/(ci-backend-
 broken "スクリプトの失敗を握りつぶす（|| true）" "$reason" $Y 's/(tests\.sh "\$ZERO_TEST_PART")\n/$1 || true\n/'
 broken "スクリプトの失敗を、次の行に続けて握りつぶす" "$reason" $Y 's/(tests\.sh "\$ZERO_TEST_PART")\n/$1\n          || true\n/'
 broken "スクリプトが試験の失敗を握りつぶす" "組1の試験が落ちても、手順が失敗で返らない" $S 's/exit "\$run_rc"/exit 0/'
-reason="組4の実行が --filter-not-namespace で1回だけ呼ばれていない"
+reason="組4の実行が --filter-not-class で1回だけ呼ばれていない"
 broken "スクリプトが、いつも組1の絞り込みで流す" "$reason" $S 's/set_filter "\$part"/set_filter 1/'
 reason="組2の実行の絞り込みが、一覧を取ったときと違う"
-broken "流す側だけ、絞り込みを1つ足す" "$reason" $S 's/"\$\{filter\[@\]\}" --minimum/"\${filter[@]}" Zero.Api.Tests.Nothing --minimum/'
+broken "流す側だけ、絞り込みを1つ足す" "$reason" $S 's/"\$\{filter\[@\]\}" --max/"\${filter[@]}" Zero.Api.Tests.Nothing --max/'
 broken "組2と組3で同じ絞り込みを流す" "$reason" $S 's/set_filter "\$part"/set_filter \$(( part == 2 ? 3 : part ))/'
 reason="すべての組を合わせたものが全件と違う（足りない 0 件、余分"
-broken "同じ名前空間を2つの組に書く（重なり）" "$reason" $S 's/(part_namespaces=\(\n  "[^ "]+)([^"]*"\n  ")/$1$2Auth /; s/(part_namespaces=\(\n  ")/$1Auth /'
+broken "同じ名前空間を2つの組に書く（重なり）" "$reason" $S 's/(part_classes=\(\n  "[^"]*)("\n  ")/$1 Auth.*$2Auth.* /'
 check "重なりのとき、試験を流さない" 'not_run'
-broken "否定の側だけ一覧を1行減らす（重なり）" "$reason" $S 's/list=\("\$\{part_namespaces\[@\]\}"\)/list=("\${part_namespaces[@]:1}")/'
+broken "否定の側だけ一覧を1行減らす（重なり）" "$reason" $S 's/names <<<"\$\{part_classes\[\*\]\}"/names <<<"\${part_classes[*]:1}"/'
 reason="すべての組を合わせたものが全件と違う（足りない"
-broken "否定の側だけ一覧を1つ増やす（足りない）" "$reason" $S 's/list=\("\$\{part_namespaces\[@\]\}"\)/list=("\${part_namespaces[@]}" Auth)/'
+broken "否定の側だけ一覧を1つ増やす（足りない）" "$reason" $S 's/names <<<"\$\{part_classes\[\*\]\}"/names <<<"\${part_classes[*]} Auth.*"/'
 check "足りないとき、試験を流さない" 'not_run'
 
 # 一覧の打ち間違いは、その名前空間が最後の組に移るだけで、全件が流れる（壊れない）
@@ -305,7 +305,7 @@ wiring="$(check_wiring "$T/copy")"
 check "一覧の名前を1つ打ち間違えても、最後の組に移るだけで全件が流れる" '! cmp -s "$src/$S" "$T/copy/$S" && [[ -z "$wiring" ]]'
 [[ -z "$wiring" ]] || sed 's/^/       /' <<<"$wiring"
 # 新しい名前空間の試験は、一覧に書かなくても流れる
-printf 'Zero.Api.Tests.Atarashii\tZero.Api.Tests.Atarashii.N.書き忘れ\n' >>"$T/catalog-all"
+printf 'Zero.Api.Tests.Atarashii.N\tZero.Api.Tests.Atarashii.N.書き忘れ\n' >>"$T/catalog-all"
 LC_ALL=C sort <(cut -f2 "$T/catalog-all") >"$T/catalog-all.sorted"
 wiring="$(check_wiring "$src")"
 check "一覧に書いていない新しい名前空間の試験も、どれか1つの組で流れる" '[[ -z "$wiring" ]] && grep -q "Atarashii" "$T/ran-all"'
