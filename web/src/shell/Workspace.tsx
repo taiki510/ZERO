@@ -55,7 +55,9 @@ import { UnbookedListScreen } from '../nextVisit/UnbookedListScreen'
 import type { GuideSource } from '../nextVisit/useGuideSource'
 import { LabPendingScreen, type LabPendingScope, type OpenLabReport } from '../labResults/LabPendingScreen'
 import { LabResultsScreen } from '../labResults/LabResultsScreen'
+import { LabFollowUpListScreen, type LabFollowUpScope, type OpenLabFollowUp } from '../labFollowUps/LabFollowUpListScreen'
 import { LabFollowUpsScreen } from '../labFollowUps/LabFollowUpsScreen'
+import { getFollowUpCount, type FollowUpCount } from '../labFollowUps/listApi'
 import { getPendingCount, type PendingCount } from '../labResults/pendingApi'
 import { fetchConditions, type PatientKey } from '../care/api'
 
@@ -98,6 +100,7 @@ type View =
   | 'labPending'
   | 'labResults'
   | 'labFollowUps'
+  | 'labFollowUpList'
   | 'unbooked'
 
 /** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
@@ -212,6 +215,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    * reportId が null なら、LR が採取日のいちばん新しい報告を開く。n は開き直しの印。
    */
   const [labResultsOpen, setLabResultsOpen] = useState<{ patientId: PatientId; reportId: string | null; n: number } | null>(null)
+  /** 左の列の対応待ちと知らせの件数（lab-result-followups.md 7.3a・13.2）。'error' は読めなかった。 */
+  const [followUpCount, setFollowUpCount] = useState<FollowUpCount | 'error' | null>(null)
+  /** 対応待ちの一覧（LF1）を開く範囲。n は開き直しの印（左の列から開くたびに読み直す）。範囲は画面の中で変えたときも持つ（左の列の今の項目に使う）。 */
+  const [followUpList, setFollowUpList] = useState<{ scope: LabFollowUpScope; n: number }>({ scope: 'role', n: 0 })
+  /** 対応待ちの一覧から開いた指示。token は患者を開いた回の印で、別の回（別の患者・開き直し）には当てない（HZ-570）。 */
+  const [followUpOpen, setFollowUpOpen] = useState<{ token: number; followUpId: string; n: number } | null>(null)
   const [searchFocus, setSearchFocus] = useState(0)
   const [patientDirty, setPatientDirty] = useState(false)
   /** 節I（保険・資格確認）のダイアログ（取り消すの理由）に、保存していない入力があるか（insurance.md 13.6節。UI-3-8）。 */
@@ -545,6 +554,33 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     loadLabCount()
   }, [view, loadLabCount])
 
+  /** 対応待ちの一覧と左の列の項目を出す職種（13.2：看護師・医事職員・医師）。管理栄養士は読む権限を持つが担当にならないので、職種でも絞る（許可の判断はサーバー）。 */
+  const showsFollowUpList = can(PERM.labFollowUps) && session.roles.some((r) => r === 'nurse' || r === 'clerk' || r === 'physician')
+  /** 左の列の対応待ちの件数（7.3a）。読めないときは「（件数を読み込めません）」（UI-6-10）。後から頼んだ読みだけを当てる。 */
+  const followUpCountRound = useRef(0)
+  const loadFollowUpCount = useCallback(() => {
+    if (!showsFollowUpList) return
+    const mine = ++followUpCountRound.current
+    const settle = (next: FollowUpCount | 'error') => {
+      if (mine === followUpCountRound.current) setFollowUpCount(next)
+    }
+    getFollowUpCount()
+      .then((r) => settle(r.ok ? r.value : 'error'))
+      .catch((e: unknown) => {
+        if (e instanceof UnauthorizedError) onUnauthorized()
+        else settle('error')
+      })
+  }, [showsFollowUpList, onUnauthorized])
+
+  useEffect(() => {
+    loadFollowUpCount()
+  }, [view, loadFollowUpCount])
+  /** 一覧（LF1）が読んだ件数を、左の列にもそのまま当てる（範囲の件数と食い違わせない）。その前に頼んだ左の列の読みは捨てる。 */
+  const applyFollowUpCount = useCallback((next: FollowUpCount | 'error') => {
+    followUpCountRound.current++
+    setFollowUpCount(next)
+  }, [])
+
   /**
    * 画面を離れる前の確かめ（4.2・4.4節、UI-3-8）。確かめが要らなければすぐ進む。
    * target：別の患者を開こうとしているときの、開く患者の呼び方（「○○さん」）。知らせに閉じる患者と開く患者の両方を書く（UI-3-8）。
@@ -785,6 +821,35 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       'move',
       true,
     )
+  }
+
+  /** 左の列から対応待ちの一覧（LF1）をその範囲で開く（lab-result-followups.md 13.2）。 */
+  const openFollowUpList = (scope: LabFollowUpScope) => {
+    guard(
+      () => {
+        setOpenError(null)
+        setFollowUpList((cur) => ({ scope, n: cur.n + 1 }))
+        setView('labFollowUpList')
+      },
+      undefined,
+      'move',
+      true,
+    )
+  }
+
+  /**
+   * 対応待ちの一覧（LF1）の行・知らせから、患者を開いてその指示の詳細（LF2）を出す（13.2・13.3 の6・8）：患者を開く口をそのまま通し、
+   * 開けたら、選んだ指示の ID を開いた回の印と一緒に渡す（別の患者・別の回に当てない。HZ-006・HZ-570）。
+   */
+  const openFollowUp = (target: OpenLabFollowUp) => {
+    guard(() => {
+      void openPatient(target.patientId, target.identity).then((ok) => {
+        if (!ok) return
+        const token = openedToken.current
+        setFollowUpOpen((cur) => ({ token, followUpId: target.followUpId, n: (cur?.n ?? 0) + 1 }))
+        setView('labFollowUps')
+      })
+    }, `${target.name}さん`)
   }
 
   /** 受付一覧の行から予診の画面を開く（#531）：患者を開く口をそのまま通し、開けたらその受付の予診の面にする。 */
@@ -1042,7 +1107,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     const item = current.getBoundingClientRect()
     if (item.top < area.top) navEl.scrollTop -= area.top - item.top
     else if (item.bottom > area.bottom) navEl.scrollTop += Math.min(item.bottom - area.bottom, item.top - area.top)
-  }, [view, labPending.scope, opened?.token, labCount, reviewCount, examHere, preinterviewHere, billingHere, encounterHeading])
+  }, [view, labPending.scope, followUpList.scope, opened?.token, labCount, followUpCount, reviewCount, examHere, preinterviewHere, billingHere, encounterHeading])
 
   const denied = <Notice kind="error">この画面を使う権限がありません。必要なら管理者に頼んでください。</Notice>
   const bannerPatient =
@@ -1161,6 +1226,21 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     )}
                   </li>
                 )}
+                {/* 対応待ち（LF1。lab-result-followups.md 13.2）：看護師・医事職員・医師。その下に字下げして取消の「知らせ」 */}
+                {showsFollowUpList && (
+                  <li>
+                    <button type="button" className={styles.navItem} aria-current={view === 'labFollowUpList' && followUpList.scope !== 'notices' ? 'page' : undefined} onClick={() => openFollowUpList('role')}>
+                      {followUpCount === 'error' ? '対応待ち（件数を読み込めません）' : `対応待ち${followUpCount === null ? '' : `（${followUpCount.role}件）`}`}
+                    </button>
+                    <ul className={`${styles.list} ${styles.indent}`}>
+                      <li>
+                        <button type="button" className={styles.navItem} aria-current={view === 'labFollowUpList' && followUpList.scope === 'notices' ? 'page' : undefined} onClick={() => openFollowUpList('notices')}>
+                          {followUpCount === 'error' ? '知らせ（件数を読み込めません）' : `知らせ${followUpCount === null ? '' : `（${followUpCount.unlinkNotices}件）`}`}
+                        </button>
+                      </li>
+                    </ul>
+                  </li>
+                )}
                 {navItem(
                   'reviews',
                   `訂正の確かめ待ち${reviewCount === null ? '' : reviewCount === 'error' ? '（件数を読み込めません）' : `（${reviewCount}件）`}`,
@@ -1219,7 +1299,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main className={view === 'exam' || view === 'reception' || view === 'labPending' || view === 'unbooked' ? styles.mainWork : styles.main}>
+          <main className={view === 'exam' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
@@ -1542,10 +1622,30 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               ) : (
                 denied
               ))}
+            {view === 'labFollowUpList' &&
+              (showsFollowUpList ? (
+                <LabFollowUpListScreen
+                  key={followUpList.n}
+                  roles={session.roles}
+                  initialScope={followUpList.scope}
+                  onScopeChange={(scope) => setFollowUpList((cur) => ({ ...cur, scope }))}
+                  onOpen={openFollowUp}
+                  onCounts={applyFollowUpCount}
+                />
+              ) : (
+                denied
+              ))}
             {view === 'labFollowUps' &&
               opened !== null &&
               (can(PERM.labFollowUps) ? (
-                <LabFollowUpsScreen key={`${opened.ref.patientId}:${opened.token}`} patient={opened.detail} session={session} accessReason={opened.ref.accessReason} />
+                <LabFollowUpsScreen
+                  key={`${opened.ref.patientId}:${opened.token}:${followUpOpen !== null && followUpOpen.token === opened.token ? followUpOpen.n : 0}`}
+                  patient={opened.detail}
+                  session={session}
+                  accessReason={opened.ref.accessReason}
+                  initialFollowUpId={followUpOpen !== null && followUpOpen.token === opened.token ? followUpOpen.followUpId : null}
+                  onRecorded={loadFollowUpCount}
+                />
               ) : (
                 denied
               ))}

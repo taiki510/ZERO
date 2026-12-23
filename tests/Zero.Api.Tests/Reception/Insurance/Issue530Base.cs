@@ -233,5 +233,8 @@ public abstract class Issue530Base : ReceptionTestBase
 
         public Task<IReadOnlyDictionary<StaffId, bool>> GetStaffOperationStatesAsync(IReadOnlyCollection<StaffId> staff, Operation operation, CancellationToken cancellationToken) =>
             inner.GetStaffOperationStatesAsync(staff, operation, cancellationToken);
+
+        public Task<IReadOnlyList<IReadOnlyList<string>>> GetRolesAtAsync(IReadOnlyList<(StaffId Staff, DateTimeOffset At)> uses, CancellationToken cancellationToken) =>
+            inner.GetRolesAtAsync(uses, cancellationToken);
     }
 }

@@ -31,6 +31,12 @@ internal sealed record LabFollowUpFacts(
     public IReadOnlyList<LabFollowUpActionRow> Actions { get; init; } = [];
 }
 
+/// <summary>一覧に出す指示の ID と、件数の上限で切る前の件数（7.3）。</summary>
+internal sealed record LabFollowUpPage(IReadOnlyList<Guid> Ids, int Total, int CorrectionMarks, int BlockedCorrections);
+
+/// <summary>件数（7.3a）。</summary>
+internal sealed record LabFollowUpCounts(int Role, int Instructed, int All, int CorrectionMarks, int BlockedCorrections, int UnlinkNotices);
+
 /// <summary>根拠の確認の値（指示のとき）と今の値の並べの1行（7.1。値を読める職員にだけ返す）。</summary>
 internal sealed record LabFollowUpValuePair(string ItemCode, string ItemName, Guid? BeforeResultId, string? BeforeValue, Guid AfterResultId, string AfterValue, string Unit,
     string ReferenceText, string LabFlag);
@@ -172,34 +178,16 @@ internal sealed partial class LabResultStore
     // ---- 指示の事実（6.1・6.6・6.6a・6.7） ----
 
     /// <summary>
-    /// 指示の事実の照会。f は orders.lab_followup、l はその結び付け、r は報告。結び付けが取り消されていれば（u が NULL でない）、確認の状態・訂正・拒否を読まない。
-    /// 訂正の材料は、その報告の「値を変えた最新の訂正」（revision_no が最大のもの）と、根拠の確認（f.review_id）の項目にない今の値の項目の名前（6.6 の1）。
-    /// 拒否は確認メモ 6.10 の1 の当てはまる子の行（LabResultStore.BlockedOfReport と同じ条件）に、identity-changed の有無と、この指示の確かめの行（同じ中身を含む）の有無を足す。
+    /// 訂正の印（6.6 の1。cm）と取り込めていない訂正の印（6.6a の1。bc）を求める横の照会。f は指示、r は報告、u は結び付けの取消（取り消した結び付けでは読まない）。
+    /// 指示の事実（<see cref="FactsSql"/>）と、一覧・件数の絞り込み（<see cref="FollowUpFlags"/>）が同じものを使う。
     /// </summary>
-    private static readonly string FactsSql = $"""
-        SELECT f.id, f.report_id, f.link_id, l.link_no, f.patient_id, f.review_id, {KindColumns}, f.memo, f.instructed_by, f.instructed_at, f.request_id,
-            r.collected_on, s.name,
-            coalesce((SELECT string_agg(cur.item_name, '・' ORDER BY cur.item_no) FROM {CurrentValuesOfReport} cur), ''),
-            u.unlinked_at, u.unlinked_by, u.reason,
-            w.withdrawn_at, w.withdrawn_by, w.reason,
-            CASE WHEN u.link_id IS NULL THEN {ReviewStateOfLink} END,
-            cm.id, cm.imported_at, cm.names,
-            EXISTS (SELECT 1 FROM orders.lab_followup_correction_ack a WHERE a.tenant_id = f.tenant_id AND a.followup_id = f.id AND a.correction_id = cm.id),
-            bc.at, bc.n, bc.reason, bc.rejection_id, bc.suspect, bc.acked,
-            ua.acked_at, ua.acked_by, ua.note
-        FROM orders.lab_followup f
-        JOIN orders.lab_followup_kind k ON k.tenant_id = f.tenant_id AND k.id = f.kind_id
-        JOIN orders.lab_result_link l ON l.tenant_id = f.tenant_id AND l.id = f.link_id
-        JOIN orders.lab_report r ON r.tenant_id = f.tenant_id AND r.id = f.report_id
-        JOIN orders.lab_result_source s ON s.tenant_id = r.tenant_id AND s.id = r.source_id
-        LEFT JOIN orders.lab_result_unlink u ON u.tenant_id = l.tenant_id AND u.link_id = l.id
-        LEFT JOIN orders.lab_followup_withdrawal w ON w.tenant_id = f.tenant_id AND w.followup_id = f.id
-        LEFT JOIN orders.lab_followup_unlink_ack ua ON ua.tenant_id = f.tenant_id AND ua.followup_id = f.id
+    private const string MarksOfFollowUp = $"""
         LEFT JOIN LATERAL (
             SELECT c.id, ci.imported_at,
                 ARRAY(SELECT cur.item_name FROM {CurrentValuesOfReport} cur
                       WHERE NOT EXISTS (SELECT 1 FROM orders.lab_result_review_item i WHERE i.tenant_id = f.tenant_id AND i.review_id = f.review_id AND i.result_id = cur.id)
-                      ORDER BY cur.item_no) AS names
+                      ORDER BY cur.item_no) AS names,
+                EXISTS (SELECT 1 FROM orders.lab_followup_correction_ack a WHERE a.tenant_id = f.tenant_id AND a.followup_id = f.id AND a.correction_id = c.id) AS acked
             FROM orders.lab_report_correction c JOIN orders.lab_result_import ci ON ci.tenant_id = c.tenant_id AND ci.id = c.import_id
             WHERE c.tenant_id = f.tenant_id AND c.report_id = f.report_id AND c.changed_item_count + c.added_item_count > 0
             ORDER BY c.revision_no DESC LIMIT 1) cm ON u.link_id IS NULL
@@ -218,7 +206,35 @@ internal sealed partial class LabResultStore
               AND NOT EXISTS (SELECT 1 FROM orders.lab_report_correction c WHERE c.tenant_id = b.tenant_id AND c.report_id = b.report_id AND c.content_sha256 = b.content_sha256)
               AND NOT EXISTS (SELECT 1 FROM orders.lab_report_correction c JOIN orders.lab_result_import ci ON ci.tenant_id = c.tenant_id AND ci.id = c.import_id
                               WHERE c.tenant_id = b.tenant_id AND c.report_id = b.report_id AND ci.imported_at > j.rejected_at)) bc ON u.link_id IS NULL
+        """;
+
+    /// <summary>
+    /// 指示の事実の照会。f は orders.lab_followup、l はその結び付け、r は報告。結び付けが取り消されていれば（u が NULL でない）、確認の状態・訂正・拒否を読まない。
+    /// 訂正の材料は、その報告の「値を変えた最新の訂正」（revision_no が最大のもの）と、根拠の確認（f.review_id）の項目にない今の値の項目の名前（6.6 の1）。
+    /// 拒否は確認メモ 6.10 の1 の当てはまる子の行（LabResultStore.BlockedOfReport と同じ条件）に、identity-changed の有無と、この指示の確かめの行（同じ中身を含む）の有無を足す。
+    /// </summary>
+    private static readonly string FactsSql = $"""
+        SELECT f.id, f.report_id, f.link_id, l.link_no, f.patient_id, f.review_id, {KindColumns}, f.memo, f.instructed_by, f.instructed_at, f.request_id,
+            r.collected_on, s.name,
+            coalesce((SELECT string_agg(cur.item_name, '・' ORDER BY cur.item_no) FROM {CurrentValuesOfReport} cur), ''),
+            u.unlinked_at, u.unlinked_by, u.reason,
+            w.withdrawn_at, w.withdrawn_by, w.reason,
+            CASE WHEN u.link_id IS NULL THEN {ReviewStateOfLink} END,
+            cm.id, cm.imported_at, cm.names,
+            cm.acked,
+            bc.at, bc.n, bc.reason, bc.rejection_id, bc.suspect, bc.acked,
+            ua.acked_at, ua.acked_by, ua.note
+        FROM orders.lab_followup f
+        JOIN orders.lab_followup_kind k ON k.tenant_id = f.tenant_id AND k.id = f.kind_id
+        JOIN orders.lab_result_link l ON l.tenant_id = f.tenant_id AND l.id = f.link_id
+        JOIN orders.lab_report r ON r.tenant_id = f.tenant_id AND r.id = f.report_id
+        JOIN orders.lab_result_source s ON s.tenant_id = r.tenant_id AND s.id = r.source_id
+        LEFT JOIN orders.lab_result_unlink u ON u.tenant_id = l.tenant_id AND u.link_id = l.id
+        LEFT JOIN orders.lab_followup_withdrawal w ON w.tenant_id = f.tenant_id AND w.followup_id = f.id
+        LEFT JOIN orders.lab_followup_unlink_ack ua ON ua.tenant_id = f.tenant_id AND ua.followup_id = f.id
+        {MarksOfFollowUp}
         WHERE (@f::uuid IS NULL OR f.id = @f::uuid) AND (@p::uuid IS NULL OR f.patient_id = @p::uuid) AND (@rep::uuid IS NULL OR f.report_id = @rep::uuid)
+          AND (@ids::uuid[] IS NULL OR f.id = ANY(@ids::uuid[]))
         ORDER BY f.instructed_at, f.id
         """;
 
@@ -233,9 +249,24 @@ internal sealed partial class LabResultStore
             Event(r, 37));
 
     /// <summary>指示の事実と記録の全件。<paramref name="followUp"/>・<paramref name="patient"/>・<paramref name="report"/> で絞る（どれも null なら医療機関のすべて）。</summary>
-    public async Task<List<LabFollowUpFacts>> FollowUpFactsAsync(Guid? followUp, Guid? patient, Guid? report, CancellationToken ct)
+    public Task<List<LabFollowUpFacts>> FollowUpFactsAsync(Guid? followUp, Guid? patient, Guid? report, CancellationToken ct) =>
+        ReadFactsAsync(followUp, patient, report, null, ct);
+
+    /// <summary>指示の事実と記録の全件を、渡した ID の順で返す（一覧。医療機関のすべてを読まない）。</summary>
+    public async Task<List<LabFollowUpFacts>> FollowUpFactsAsync(IReadOnlyList<Guid> ids, CancellationToken ct)
     {
-        var facts = await Db.QueryAsync(FactsSql, MapFacts, ct, ("f", followUp), ("p", patient), ("rep", report));
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        var facts = (await ReadFactsAsync(null, null, null, ids.Distinct().ToArray(), ct)).ToDictionary(f => f.Id);
+        return ids.Select(id => facts[id]).ToList();
+    }
+
+    private async Task<List<LabFollowUpFacts>> ReadFactsAsync(Guid? followUp, Guid? patient, Guid? report, Guid[]? ids, CancellationToken ct)
+    {
+        var facts = await Db.QueryAsync(FactsSql, MapFacts, ct, ("f", followUp), ("p", patient), ("rep", report), ("ids", ids));
         if (facts.Count == 0)
         {
             return facts;
@@ -251,6 +282,79 @@ internal sealed partial class LabResultStore
     }
 
     public async Task<LabFollowUpFacts?> FollowUpAsync(Guid followUp, CancellationToken ct) => (await FollowUpFactsAsync(followUp, null, null, ct)).SingleOrDefault();
+
+    // ---- 一覧と件数の絞り込み（6.8・7.3・7.3a、#950） ----
+
+    /// <summary>
+    /// 一覧と件数を絞るための、指示ごとの真偽の照会（c）。医療機関のすべての指示の中身をアプリに運ばずに、出す行と件数だけを決める（PR #940 のコード R2・R3）。
+    /// 真偽の意味は <see cref="LabFollowUpState"/> と同じ：completed は打ち消されていない完了（LiveCompletion）、contacted は取消の時点の連絡の事実（ContactedPatient）、
+    /// marked・blocked は確かめを待つ印（CorrectionMark、BlockedMark の Acknowledged = false）。どちらかを変えたら、もう一方も変える
+    /// （Issue950FollowUpListTests と Issue950FollowUpListSqlTests が、一覧・件数と指示ごとの状態の一致を確かめる）。
+    /// <paramref name="withMarks"/> が偽なら印を求めない（取消の知らせは結び付けが取り消された指示だけで、印が付かない）。
+    /// </summary>
+    private static string FollowUpFlags(bool withMarks) => $"""
+        WITH c AS (
+            SELECT f.id, f.instructed_at, f.instructed_by, k.assignee_role, u.unlinked_at,
+                u.link_id IS NOT NULL AS unlinked, w.followup_id IS NOT NULL AS withdrawn, ua.followup_id IS NOT NULL AS unlink_acked,
+                EXISTS (SELECT 1 FROM orders.lab_followup_action a WHERE a.tenant_id = f.tenant_id AND a.followup_id = f.id AND a.entry_kind = 'completion'
+                          AND NOT EXISTS (SELECT 1 FROM orders.lab_followup_action x WHERE x.tenant_id = a.tenant_id AND x.followup_id = a.followup_id
+                                            AND x.entry_kind = 'retraction' AND x.retracts_action_id = a.id)) AS completed,
+                u.link_id IS NOT NULL AND EXISTS (SELECT 1 FROM orders.lab_followup_action a WHERE a.tenant_id = f.tenant_id AND a.followup_id = f.id
+                          AND (a.entry_kind = 'completion' OR (a.entry_kind = 'attempt' AND a.result = 'reached'))
+                          AND NOT EXISTS (SELECT 1 FROM orders.lab_followup_action x WHERE x.tenant_id = a.tenant_id AND x.followup_id = a.followup_id
+                                            AND x.entry_kind = 'retraction' AND x.retracts_action_id = a.id AND x.after_unlink = false)) AS contacted,
+                {(withMarks ? "cm.id IS NOT NULL AND cardinality(cm.names) > 0 AND NOT cm.acked" : "false")} AS marked,
+                {(withMarks ? "bc.at IS NOT NULL AND NOT bc.acked" : "false")} AS blocked
+            FROM orders.lab_followup f
+            JOIN orders.lab_followup_kind k ON k.tenant_id = f.tenant_id AND k.id = f.kind_id
+            JOIN orders.lab_result_link l ON l.tenant_id = f.tenant_id AND l.id = f.link_id
+            JOIN orders.lab_report r ON r.tenant_id = f.tenant_id AND r.id = f.report_id
+            LEFT JOIN orders.lab_result_unlink u ON u.tenant_id = l.tenant_id AND u.link_id = l.id
+            LEFT JOIN orders.lab_followup_withdrawal w ON w.tenant_id = f.tenant_id AND w.followup_id = f.id
+            LEFT JOIN orders.lab_followup_unlink_ack ua ON ua.tenant_id = f.tenant_id AND ua.followup_id = f.id
+            {(withMarks ? MarksOfFollowUp : "")}
+            WHERE @scope = 'all' OR (@scope = 'role' AND k.assignee_role = ANY(@roles)) OR (@scope = 'instructed' AND f.instructed_by = @me))
+        """;
+
+    /// <summary>「開いているもの」（6.8）：開いた指示と、確かめを待つ印のある、取り下げていない指示。</summary>
+    private const string OpenItem = "((NOT c.completed AND NOT c.withdrawn AND NOT c.unlinked) OR ((c.completed OR NOT c.withdrawn) AND (c.marked OR c.blocked)))";
+
+    /// <summary>「閉じたもの」（6.8）：完了・取り下げ・確かめ済みの中止。</summary>
+    private const string ClosedItem = "(c.completed OR c.withdrawn OR (c.unlinked AND c.unlink_acked))";
+
+    /// <summary>取消の知らせ（6.7。<see cref="LabFollowUpState.NeedsUnlinkNotice"/>）。</summary>
+    private const string UnlinkNoticeItem = "(c.unlinked AND NOT c.unlink_acked AND ((NOT c.completed AND NOT c.withdrawn) OR c.contacted))";
+
+    /// <summary>一覧（7.3）に出す指示の ID（並びのとおり。<paramref name="limit"/> 件まで）と、切る前の件数。並びは、開いているものでは印のあるものが先、その中で指示の古い順。</summary>
+    public async Task<LabFollowUpPage> FollowUpPageAsync(string scope, bool open, int limit, IReadOnlySet<string> roles, CancellationToken ct)
+    {
+        var rows = await Db.QueryAsync($"""
+            {FollowUpFlags(withMarks: true)}
+            SELECT c.id, count(*) OVER ()::int, (count(*) FILTER (WHERE c.marked) OVER ())::int, (count(*) FILTER (WHERE c.blocked) OVER ())::int
+            FROM c WHERE {(open ? OpenItem : ClosedItem)}
+            ORDER BY {(open ? "(c.marked OR c.blocked) DESC, " : "")}c.instructed_at, c.id LIMIT @limit
+            """, r => (Id: r.GetGuid(0), Total: r.GetInt32(1), Marked: r.GetInt32(2), Blocked: r.GetInt32(3)), ct,
+            ("scope", scope), ("roles", roles.ToArray()), ("me", CurrentStaff.Value), ("limit", limit));
+        return rows.Count == 0 ? new LabFollowUpPage([], 0, 0, 0) : new LabFollowUpPage(rows.Select(r => r.Id).ToList(), rows[0].Total, rows[0].Marked, rows[0].Blocked);
+    }
+
+    /// <summary>取消の知らせ（6.7）の指示の ID。取消の古い順。件数で切らない（黙って落とすと、伝えた患者への訂正の連絡の判断が抜ける。HZ-572）。</summary>
+    public Task<List<Guid>> FollowUpUnlinkNoticeIdsAsync(string scope, IReadOnlySet<string> roles, CancellationToken ct) =>
+        Db.QueryAsync($"""
+            {FollowUpFlags(withMarks: false)}
+            SELECT c.id FROM c WHERE {UnlinkNoticeItem} ORDER BY c.unlinked_at, c.id
+            """, r => r.GetGuid(0), ct, ("scope", scope), ("roles", roles.ToArray()), ("me", CurrentStaff.Value));
+
+    /// <summary>件数（7.3a）。担当の職種・自分が指示した・全体の「開いているもの」と、担当の職種の範囲の印・取消の知らせ。</summary>
+    public async Task<LabFollowUpCounts> FollowUpCountsAsync(IReadOnlySet<string> roles, CancellationToken ct) =>
+        (await Db.QueryAsync($"""
+            {FollowUpFlags(withMarks: true)}
+            SELECT (count(*) FILTER (WHERE c.mine AND c.open))::int, (count(*) FILTER (WHERE c.instructed_by = @me AND c.open))::int, (count(*) FILTER (WHERE c.open))::int,
+                (count(*) FILTER (WHERE c.mine AND c.open AND c.marked))::int, (count(*) FILTER (WHERE c.mine AND c.open AND c.blocked))::int,
+                (count(*) FILTER (WHERE c.mine AND c.notice))::int
+            FROM (SELECT c.*, c.assignee_role = ANY(@roles) AS mine, {OpenItem} AS open, {UnlinkNoticeItem} AS notice FROM c) c
+            """, r => new LabFollowUpCounts(r.GetInt32(0), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4), r.GetInt32(5)), ct,
+            ("scope", "all"), ("roles", roles.ToArray()), ("me", CurrentStaff.Value))).Single();
 
     private static LabFollowUpActionRow MapAction(DbDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetString(3), Opt<DateTimeOffset>(r, 4), Text(r, 5), Text(r, 6), Opt<Guid>(r, 7), Text(r, 8), Opt<Guid>(r, 9),
