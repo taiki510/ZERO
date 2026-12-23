@@ -713,7 +713,11 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
 
                 items.Add(new FinalizedPrescriptionLineForBilling(
                     line.LineNo, drugCode, line.DrugName, claims.GetValueOrDefault((line.DrugReleaseId, line.DrugCode)), drug.Route, dose, drug.Strength, productUnit,
-                    drug.Units.ToDictionary(u => u.UnitCode, u => (int)u.Decimals, StringComparer.Ordinal), usageCode, usage.TimesPerDay, line.DurationKind, durationValue));
+                    drug.Units.ToDictionary(u => u.UnitCode, u => (int)u.Decimals, StringComparer.Ordinal), usageCode, usage.TimesPerDay, line.DurationKind, durationValue)
+                {
+                    UnitLabels = drug.Units.ToDictionary(u => u.UnitCode, u => u.Label, StringComparer.Ordinal),
+                    UsageName = usage.Name,
+                });
             }
 
             result.Add(new FinalizedPrescriptionForBilling(

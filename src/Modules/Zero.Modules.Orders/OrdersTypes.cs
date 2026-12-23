@@ -203,7 +203,14 @@ public sealed record FinalizedPrescriptionForBilling(
 /// <param name="DurationKind">日数の種類（days・times）。</param>
 public sealed record FinalizedPrescriptionLineForBilling(
     int LineNo, DrugCode Drug, string DrugName, string? ClaimCode, string Route, LineDose Dose, DrugStrength? Strength, DoseUnitCode ProductUnit,
-    IReadOnlyDictionary<string, int> UnitDecimals, UsageCode Usage, int? TimesPerDay, string DurationKind, int DurationValue);
+    IReadOnlyDictionary<string, int> UnitDecimals, UsageCode Usage, int? TimesPerDay, string DurationKind, int DurationValue)
+{
+    /// <summary>行の薬の単位ごとの表示名（単位の符号 → 名前。行が指すマスタの版の値）。下見で職員に見せるためだけに使い、送る値には使わない（符号は画面に出さない。#543）。</summary>
+    public IReadOnlyDictionary<string, string> UnitLabels { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>用法の名前（行が指すマスタの版の値）。下見で職員に見せるためだけに使う。</summary>
+    public string? UsageName { get; init; }
+}
 
 /// <summary>受付の今の確定版の処方の中身を読む公開の口（BillingLink の中途データの送信が使う。billing-medical-data.md 4.5）。作業の単位のトランザクションの中で呼ぶ。</summary>
 public interface IEncounterPrescriptionContents

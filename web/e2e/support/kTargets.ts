@@ -19,6 +19,7 @@ export const K_TARGETS: readonly KTarget[] = [
   { id: 'K-06', operations: 2, screenChanges: 0 },
   { id: 'K-07', operations: 3, screenChanges: 1 },
   { id: 'K-08', operations: 4, screenChanges: 1 },
+  { id: 'K-16', operations: 2, screenChanges: 0 },
   { id: 'K-10', operations: 6, screenChanges: 1 },
   { id: 'K-11', operations: 5, screenChanges: 1 },
   { id: 'K-12', operations: 2, screenChanges: 0 },
