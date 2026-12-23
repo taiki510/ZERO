@@ -103,6 +103,9 @@ public sealed class LoginVerificationGate : IDisposable
     /// <summary>枠を取る。取れなかったときは <see cref="RateLimitLease.IsAcquired"/> が false。取れた枠は必ず破棄して返す。</summary>
     public ValueTask<RateLimitLease> AcquireAsync(CancellationToken cancellationToken) => _limiter.AcquireAsync(1, cancellationToken);
 
+    /// <summary>枠の今の空きと、これまでに渡した数。試験が、枠が返った時点を時間の見込みによらず知るためのもの（#714）。</summary>
+    internal RateLimiterStatistics Statistics() => _limiter.GetStatistics()!;
+
     public void Dispose() => _limiter.Dispose();
 }
 
