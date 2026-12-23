@@ -2,6 +2,7 @@
 // 実装より先に、実装者とは別に qa が書いた（実装前の受入テスト）。架空の患者だけを使う。
 // 推測した点（合わせ込みは下の補助の関数だけで済むようにした）：
 // S5 面は region「今回の指示」の中の見えている tabpanel。S6 依頼の箱は、［取消にする］か「取消できるのは」の文と目的を含むいちばん小さい囲みで探す。
+// S8 照合の 409 の文は、検査の指示の面の LU-4 と同じ文（「保存していません」の所は「確定」「取消」でもよい）。S9 取消の 500 も、応答なしと同じく「結果が分からない」として扱う（サーバーで終わっていないと言い切れないため）。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
@@ -48,6 +49,7 @@ type Server = {
   nr?: Record<string, State>
   list?: (id: string, nth: number, body: Json) => Response | Promise<Response> | undefined
   write?: (op: string, call: Call) => Response | Promise<Response> | undefined
+  create?: (encounterId: string, call: Call) => Response | Promise<Response> | undefined
   rx?: number
   lab?: number
   recordFinalize?: () => Response
@@ -59,6 +61,8 @@ function server(s: Server = {}): Call[] {
   let lists = 0
   let made = 0
   const answer = async (call: Call): Promise<Response | undefined> => {
+    // 依頼のIDに日本語を使うので、画面が encodeURIComponent を通しても通さなくても同じに扱う
+    call.url = decodeURIComponent(call.url)
     const { url, method, body } = call
     if (url === '/api/encounters' && method === 'GET') return json({ serviceDate, serverNow: '2026-12-12T01:20:00Z', items: [encounterRow('e-1', haruko), encounterRow('e-2', haruko2)] })
     const w = /^\/api\/nutrition-requests\/([^/]+)\/(draft|finalize|discard|cancel)$/.exec(url)
@@ -113,6 +117,8 @@ function server(s: Server = {}): Call[] {
         return json(guideRead(id))
       case '/nutrition-requests': {
         if (method === 'POST') {
+          const early = await s.create?.(id, call)
+          if (early !== undefined) return early
           const d = draftRow(`new-${++made}`, { purpose: body!.purpose ?? '', requestedGuidance: body!.requestedGuidance ?? '', cautions: body!.cautions ?? '' })
           of(id).myDrafts.push(d)
           return json({ nutritionRequestId: d.nutritionRequestId, revision: 1, lastDraftedAt: d.lastDraftedAt }, 201)
@@ -141,6 +147,17 @@ const footer = () => recordFinalize().closest('footer')!
 const listReads = (calls: Call[]) => calls.filter((c) => c.method === 'GET' && /\/nutrition-requests$/.test(c.url))
 const writes = (calls: Call[], op: string) => calls.filter((c) => c.method !== 'GET' && c.url.endsWith(`/${op}`) && c.url.includes('nutrition-requests'))
 const type = (el: HTMLElement, value: string) => fireEvent.change(el, { target: { value } })
+/** 依頼への書き込み（作成を含む全部）。 */
+const allWrites = (calls: Call[]) => calls.filter((c) => c.method !== 'GET' && c.url.includes('nutrition-requests'))
+const failed500 = () => json({ status: 500 }, 500)
+const saveButton = () => within(pane()).queryByRole<HTMLButtonElement>('button', { name: '下書きを保存する' })
+/** 受付一覧へ移る（窓が開いていても枠の側から押す）。書き込みの応答を待つ作りなら、まだ診察画面のまま（false）。 */
+const inExam = () => screen.queryByRole('heading', { name: /診察　対象：患者ID/, hidden: true }) !== null
+async function leave(): Promise<boolean> {
+  fireEvent.click(screen.getByRole('button', { name: '受付一覧', hidden: true }))
+  await settle()
+  return !inExam()
+}
 const settle = (ms = 30) =>
   act(async () => {
     await new Promise((r) => setTimeout(r, ms))
@@ -385,6 +402,163 @@ describe('REQ-412-3・HZ-007・HZ-010 V-31 別の患者の依頼を出さず、�
     expect(document.body.textContent).not.toContain('甲')
     expect(document.body.textContent).not.toContain('直接伝えてください')
   })
+
+  it.each([
+    ['作成', '成功'],
+    ['作成', '失敗'],
+    ['保存', '成功'],
+    ['保存', '失敗'],
+  ])('HZ-007・HZ-510 P1 の欄に書き、下書きの%sの応答（%s）が届く前に P1′ へ移っても、P1′ の欄・件数・保存の状態に P1 のものが出ず、続けて P1′ に書くと P1′ の下書きになる', async (op, result) => {
+    const slow = deferred()
+    const nr = { 'e-1': state({ myDrafts: op === '保存' ? [draftRow('甲')] : [] }), 'e-2': state({ finalized: [finalized('乙')] }) }
+    let held: Call | null = null
+    // 1回目だけ止める。失敗の場合は、その後の送り直しも失敗にする
+    const hold = (call: Call) => {
+      if (held !== null) return result === '失敗' ? failed500() : undefined
+      held = call
+      return slow.promise
+    }
+    const calls = server({
+      nr,
+      create: (id, call) => (op === '作成' && id === 'e-1' ? hold(call) : undefined),
+      write: (o, call) => (op === '保存' && o === 'draft' && call.url.includes('/甲/') ? hold(call) : undefined),
+    })
+    const release = () => {
+      if (result === '失敗') return slow.resolve(failed500())
+      const { purpose: p = '', requestedGuidance: g = '', cautions: c = '' } = held!.body!
+      const lastDraftedAt = '2026-12-12T01:20:30Z'
+      const revision = op === '作成' ? 1 : 2
+      nr['e-1'].myDrafts = [draftRow('甲', { purpose: p, requestedGuidance: g, cautions: c, revision, lastDraftedAt })]
+      return slow.resolve(json({ nutritionRequestId: '甲', revision, lastDraftedAt, complete: true }, op === '作成' ? 201 : 200))
+    }
+    await start()
+    type(purpose(), '甲の目的')
+    type(guidance(), '甲の指導')
+    type(cautions(), '甲の注意')
+    fireEvent.click(saveButton()!)
+    await waitFor(() => expect(held).not.toBeNull())
+    type(purpose(), '甲の目的の続き') // 応答を待つ間の書きかけ
+
+    const early = await leave()
+    if (!early) {
+      // 移る前に保存を待つ作り：応答が届いてから移る。保存できなければ、確かめの窓で入力を捨てて移る
+      await release()
+      await waitFor(() => {
+        const discard = screen.queryByRole('button', { name: '入力を捨てて移る' })
+        if (discard !== null) fireEvent.click(discard)
+        expect(inExam()).toBe(false)
+      })
+    }
+    await openPane(/架空 晴子/)
+    await waitFor(() => expect(pane().textContent).toContain('乙の目的'))
+    const expectClean = () => {
+      expect([purpose().value, guidance().value, cautions().value]).toEqual(['', '', ''])
+      expect(tab().textContent).toBe('依頼（下書き 0・確定 1）')
+      expect(pane().textContent).not.toMatch(/保存しました|保存しています|保存できません|保存されていません/)
+      expect(document.body.textContent).not.toContain('甲')
+    }
+    expectClean()
+    if (early) {
+      const before = { html: orders().innerHTML, footer: footer().textContent, focus: document.activeElement }
+      await release()
+      expectClean()
+      expect(orders().innerHTML).toBe(before.html)
+      expect(footer().textContent).toBe(before.footer)
+      expect(document.activeElement).toBe(before.focus)
+    }
+
+    const mark = calls.length
+    type(purpose(), '丙の目的')
+    fireEvent.click(saveButton()!)
+    await waitFor(() => expect(nr['e-2'].myDrafts.map((d) => d.purpose)).toEqual(['丙の目的']))
+    expect(nr['e-2'].myDrafts[0]).toMatchObject({ requestedGuidance: '', cautions: '' })
+    expect(JSON.stringify(nr['e-1'])).not.toContain('丙')
+    for (const c of allWrites(calls.slice(mark))) {
+      expect(c.body).toMatchObject({ patientId: 'p-2' })
+      expect(c.url.startsWith('/api/encounters/') ? c.url : c.body!.encounterId).toBe(c.url.startsWith('/api/encounters/') ? '/api/encounters/e-2/nutrition-requests' : 'e-2')
+      expect(c.url + JSON.stringify(c.body)).not.toContain('甲')
+    }
+  })
+
+  it.each(['成功', '失敗'])('HZ-007・HZ-510 P1 の確定の応答（%s）が、P1′ を開いた後に届いても、P1′ の面・帯・知らせ・フォーカスが変わらない', async (result) => {
+    const slow = deferred()
+    const nr = { 'e-1': state({ myDrafts: [draftRow('甲', { purpose: '甲の目的' })] }), 'e-2': state({ finalized: [finalized('乙')] }) }
+    const calls = server({ nr, write: (op) => (op === 'finalize' ? slow.promise : undefined) })
+    await start()
+    await waitFor(() => expect(finalizeButton().disabled).toBe(false))
+    fireEvent.click(finalizeButton())
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '栄養指導の依頼を確定する' })).getByRole('button', { name: '確定する' }))
+    await waitFor(() => expect(writes(calls, 'finalize')).toHaveLength(1))
+    if (!(await leave())) return // 移れない作りなら、応答が別の患者に当たる道はない（V-31(d) と同じ）
+    await openPane(/架空 晴子/)
+    await waitFor(() => expect(pane().textContent).toContain('乙の目的'))
+    const before = { html: orders().innerHTML, footer: footer().textContent, focus: document.activeElement }
+    if (result === '成功') nr['e-1'] = state({ finalized: [finalized('甲')] })
+    await slow.resolve(result === '成功' ? json({ nutritionRequestId: '甲', versionId: 'v-甲', versionNumber: 1, finalizedAt: '2026-12-12T01:21:00Z' }) : failed500())
+    expect(orders().innerHTML).toBe(before.html)
+    expect(footer().textContent).toBe(before.footer)
+    expect(document.activeElement).toBe(before.focus)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(document.body.textContent).not.toContain('甲')
+    expect(document.body.textContent).not.toMatch(/確定しました|確定できません|確かめられませんでした/)
+  })
+})
+
+describe('REQ-412-3・HZ-510 照合の 409（nutrition-request-context-mismatch）を受けたら止まる（14.6。LU-4 と同じ形）', () => {
+  const mismatch = () => problem(409, 'nutrition-request-context-mismatch')
+  /** 決めた文が出て、入力が残り、面は読むだけになり、時間を進めても書き込みが増えない。 */
+  async function expectStopped(calls: Call[], kept: string) {
+    await waitFor(() => expect(document.body.textContent).toMatch(/この画面は、開いている患者・受付と合いません。[^。]*していません。受付一覧から開き直してください/))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const before = allWrites(calls).length
+    expect(purpose().value).toBe(kept)
+    for (const f of [purpose(), guidance(), cautions()]) expect(f.matches(':disabled') || f.readOnly).toBe(true)
+    expect(saveButton()?.matches(':disabled') ?? true).toBe(true)
+    expect(within(pane()).queryByRole('button', { name: '内容を確かめて確定する' })?.matches(':disabled') ?? true).toBe(true)
+    await settle(3500) // 自動の保存は最後の入力から3秒
+    expect(allWrites(calls)).toHaveLength(before)
+    expect(purpose().value).toBe(kept)
+  }
+
+  it.each(['作成', '保存'])('下書きの%sで 409：保存したと出さず、文を出し、入力を残して、自動の保存も止める', async (op) => {
+    const calls = server({
+      nr: { 'e-1': state({ myDrafts: op === '保存' ? [draftRow('D')] : [] }) },
+      create: () => (op === '作成' ? mismatch() : undefined),
+      write: (o) => (op === '保存' && o === 'draft' ? mismatch() : undefined),
+    })
+    await start()
+    type(purpose(), '架空の目的')
+    fireEvent.click(saveButton()!)
+    await expectStopped(calls, '架空の目的')
+    expect(allWrites(calls)).toHaveLength(1)
+    expect(pane().textContent).not.toContain('保存しました')
+  })
+
+  it('確定で 409：確定したと出さず、文を出し、入力を残して、自動の保存も止める', async () => {
+    const calls = server({ nr: { 'e-1': state({ myDrafts: [draftRow('D')] }) }, write: (op) => (op === 'finalize' ? mismatch() : undefined) })
+    await start()
+    type(purpose(), '架空の目的')
+    await waitFor(() => expect(finalizeButton().disabled).toBe(false))
+    fireEvent.click(finalizeButton())
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '栄養指導の依頼を確定する' })).getByRole('button', { name: '確定する' }))
+    await expectStopped(calls, '架空の目的')
+    expect(writes(calls, 'finalize')).toHaveLength(1)
+    expect(document.body.textContent).not.toContain('確定しました')
+    expect(pane().textContent).not.toContain('引き受け待ち')
+  })
+
+  it('取消で 409：取消したと出さず、文を出し、書きかけの欄の入力を残して、自動の保存も止める', async () => {
+    const calls = server({ nr: { 'e-1': state({ finalized: [finalized('甲')], myDrafts: [draftRow('D')] }) }, write: (op) => (op === 'cancel' ? mismatch() : undefined) })
+    await start()
+    type(purpose(), '架空の書きかけ')
+    const d = await cancelBy('甲', /取り違え/)
+    fireEvent.click(within(d).getByRole('button', { name: '取消にする' }))
+    await expectStopped(calls, '架空の書きかけ')
+    expect(writes(calls, 'cancel')).toHaveLength(1)
+    expect(document.body.textContent).not.toMatch(/取消しました|取消にしました/)
+    expect(pane().textContent).toContain('甲の目的')
+    expect(pane().textContent).toContain('引き受け待ち')
+  })
 })
 
 describe('REQ-412-2・HZ-516・HZ-534 取消（14.6）', () => {
@@ -459,6 +633,48 @@ describe('REQ-412-2・HZ-516・HZ-534 取消（14.6）', () => {
     fireEvent.click(within(d).getByRole('button', { name: '取消にする' }))
     await waitFor(() => expect(document.body.textContent).toContain('栄養指導の記録があるため、取消できません'))
     expect(document.body.textContent).not.toMatch(/取消しました|取消にしました/)
+  })
+
+  it.each([
+    ['通信が切れた', '取消されていなかった', false],
+    ['通信が切れた', 'サーバーでは取消が終わっていた', true],
+    ['500', '取消されていなかった', false],
+    ['500', 'サーバーでは取消が終わっていた', true],
+  ])('取消が途中で止まった（%s。%s）：取消したと出さず、確かめられなかったことを出し、［読み直す］で今の状態が分かる', async (how, _n, done) => {
+    const st = state({ finalized: [finalized('A', { acceptance })] })
+    server({
+      nr: { 'e-1': st },
+      write: (op) => {
+        if (op !== 'cancel') return undefined
+        if (done) {
+          st.cancelled = st.finalized.map((r) => ({ ...r, cause: 'other', reason: '架空の理由', cancelledBy: doctor, cancelledAt: '2026-12-12T01:41:00Z' }))
+          st.finalized = []
+        }
+        return how === '500' ? failed500() : Promise.reject(new TypeError('network'))
+      },
+    })
+    await start()
+    const d = await cancelBy('A', /その他/)
+    fireEvent.click(within(d).getByRole('button', { name: '取消にする' }))
+    await waitFor(() => expect(document.body.textContent).toMatch(/確かめられませんでした/))
+    expect(document.body.textContent).not.toMatch(/取消しました|取消にしました/)
+    // 窓が開いたままの作り（［取消されたか確かめる］と［やめる］）なら、閉じてから読み直す
+    const still = screen.queryByRole('dialog')
+    if (still !== null) fireEvent.click(within(still).getByRole('button', { name: 'やめる' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.body.textContent).not.toMatch(/取消しました|取消にしました/)
+    fireEvent.click(within(pane()).getByRole('button', { name: '読み直す' }))
+    await waitFor(() => expect(tab().textContent).toBe(`依頼（下書き 0・確定 ${done ? 0 : 1}）`))
+    await settle()
+    if (done) {
+      expect(cancelOf('A')).toBeNull()
+      expect(pane().textContent).not.toContain('引き受け済み')
+      expect(pane().textContent).toContain('取消')
+    } else {
+      expect(cancelOf('A')!.disabled).toBe(false)
+      expect(pane().textContent).toContain('引き受け済み（記録なし）')
+      expect(document.body.textContent).not.toMatch(/取消しました|取消にしました/)
+    }
   })
 })
 
