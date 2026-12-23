@@ -30,6 +30,9 @@ internal sealed class RecordStore(RecordsDbContext db, IUnitOfWork unitOfWork, I
         return new DateTimeOffset(local, Tokyo.GetUtcOffset(local));
     }
 
+    /// <summary>日本の時刻にする（引用の文の測った日時。record-quotations.md 6.5）。</summary>
+    public static DateTimeOffset InJapan(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, Tokyo);
+
     /// <summary>DB の今の時刻（トランザクションの開始の時刻）。</summary>
     public async Task<DateTimeOffset> NowAsync(CancellationToken ct)
     {

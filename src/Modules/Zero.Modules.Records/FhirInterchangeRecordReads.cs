@@ -98,6 +98,9 @@ internal sealed class FhirInterchangeRecordReads(RecordsDbContext db, ITenantCon
             .GroupBy(v => v.RecordId).ToDictionary(g => g.Key, g => g.OrderBy(v => v.VersionNumber).ToList());
         var voidings = await db.Voidings.AsNoTracking().Where(v => ids.Contains(v.RecordId)).ToDictionaryAsync(v => v.RecordId, ct);
 
+        var quotations = (await db.VersionQuotations.AsNoTracking().Where(q => q.PatientId == patient && ids.Contains(q.RecordId)).OrderBy(q => q.Position).ToListAsync(ct))
+            .ToLookup(q => q.VersionId);
+
         var result = new List<RecordInterchangeSnapshot>(records.Count);
         foreach (var r in records)
         {
@@ -132,11 +135,21 @@ internal sealed class FhirInterchangeRecordReads(RecordsDbContext db, ITenantCon
                 r.Author,
                 r.CreatedAt,
                 rows.Select(x => new RecordVersionSnapshot(
-                    x.VersionNumber, x.CorrectionReason, x.Subjective, x.Objective, x.Assessment, x.Plan,
+                    x.VersionNumber, x.CorrectionReason, x.Subjective, ObjectiveWithQuotations(x, quotations[x.Id]), x.Assessment, x.Plan,
                     x.ClinicalAt, x.FinalizedAt, x.FinalizedBy, x.PatientDemographicsVersion)).ToList(),
                 voiding));
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// O の文の後に、版の引用を1件1行の文で足す（record-quotations.md 6.5）。出所が今も変わっていないかは書かない（版の中身だけを出す）。職員は、ほかの項目と同じく
+    /// Practitioner の参照で書く（往復変換は職員の氏名を持たない）。検査会社の名前は Orders が持つので書かず、採取日で示す。
+    /// </summary>
+    private static string ObjectiveWithQuotations(RecordVersionRow version, IEnumerable<RecordVersionQuotationRow> quotations)
+    {
+        var lines = quotations.Select(q => QuotationText.Format(q, staff => "Practitioner/" + staff.Value.ToString("D"), _ => null));
+        return string.Join('\n', version.Objective.Length == 0 ? lines : lines.Prepend(version.Objective));
     }
 }

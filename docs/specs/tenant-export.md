@@ -243,6 +243,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `records.clinical_record` | 書き出す | |
 | `records.record_draft` | 書き出す | 確定した後の下書きの行も書き出す（`finalized_version_id` で確定した版を指す） |
 | `records.record_version` | 書き出す | |
+| `records.record_draft_quotation`・`records.record_version_quotation` | 書き出す（形の版29。#535） | O欄への引用（外した引用も）。29節 |
 | `audit.audit_entry`、`audit.chain_checkpoint` | 書き出す（記録庫） | `audit.audit_entry`・`audit.chain_checkpoint`。取り込み先の表には入れない（4.1節） |
 | `patients.background_entry`、`patients.allergy_entry_version`、`patients.medical_history_entry_version`、`patients.outside_medication_entry_version`、`patients.background_section_event` | v1 の範囲外 | アレルギー・既往歴・他院の処方薬の件・版・区分の台帳（#89、`docs/specs/patient-background.md` 4節）。M2 の区切りで範囲に足す（9節） |
 | `patients.insurance`、`patients.insurance_version`、`patients.insurance_verification`、`patients.insurance_review_acknowledgement` | 書き出す（形の版13。#612） | 保険の記録（#90、`docs/specs/insurance.md` 4節・8節）。全部の列を書き出す。今の版は作り直さない（版の表だけが正本で、今の版は照会で決まる）。項目の種類と取り込みの確かめは 19節。#90 の最初の PR では範囲の外（`excluded` の `patient_insurance`）に置き、#612 で範囲に足した |
@@ -292,6 +293,8 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
   records/clinical_record.ndjson
   records/record_draft.ndjson
   records/record_version.ndjson
+  records/record_draft_quotation.ndjson
+  records/record_version_quotation.ndjson
   audit/audit_entry.ndjson
   audit/chain_checkpoint.ndjson
 ```
@@ -408,6 +411,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版26（#949。実装の時点の main の版25（#543）の次）：検査結果への対応の7つの項目の種類（`orders/lab_followup_kind.ndjson`・`lab_followup.ndjson`・`lab_followup_action.ndjson`・`lab_followup_withdrawal.ndjson`・`lab_followup_correction_ack.ndjson`・`lab_followup_unlink_ack.ndjson`・`lab_followup_blocked_ack.ndjson`）を足した。読める版は `[1, …, 26]`。版25以下の書き出しには対応のファイルがなく、0件として読む。版16〜25では、知らせ `orders.lab_followup_not_in_export` をいつも出す。版25以下を名乗りながら対応のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 26節。
 - 版27（#541。はじめ版26で作ったが、#949 が先に版26を使ったので、その次。`prescription-slips.md` 13節）：処方箋の発行・交付・始末・「出さない」の記録の4つの項目の種類（`orders/prescription_slip.ndjson`・`prescription_slip_handover.ndjson`・`prescription_slip_settlement.ndjson`・`prescription_slip_waiver.ndjson`）を足した。読める版は `[1, …, 27]`。版26以下の書き出しには処方箋のファイルがなく、0件として読む（発行はこの版と同時に作ったので、知らせは出さない）。版26以下を名乗りながらこれらを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 27節。
 - 版28（#547。はじめ版26で作ったが、#949 が版26、#541 が版27を先に使ったので、その次）：記録のひな形の3つの項目の種類（`records/record_template.ndjson`・`record_template_item.ndjson`・`record_template_choice.ndjson`）を足した。読める版は `[1, …, 28]`。版27以下の書き出しにはひな形がなく0件として読む。版27以下を名乗りながらこれらのファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 28節。
+- 版29（#535。はじめ版26で作ったが、#949 が版26、#541 が版27、#547 が版28を先に使ったので、その次）：O欄への引用の2つの項目の種類（`records/record_draft_quotation.ndjson`・`record_version_quotation.ndjson`）を足した。読める版は `[1, …, 29]`。版28以下の書き出しには引用のファイルがなく、0件として読む（引用はこの版と同時に作ったので、知らせは出さない）。版28以下を名乗りながら引用のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 29節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -2347,3 +2351,28 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | 作成者と変更者がその時点でひな形を作れる職種（医療機関のひな形は `settings.update`） | `role.not_held_at_time` |
 
 ひな形の数の上限（医療機関200・職員ごと100）は作成の口だけで確かめ、取り込みでは拒まない（上限を超えたまま書き出した正しいデータを戻せるように）。時刻の前後の規則は足さない。
+
+## 29. O欄への引用を範囲に足す（#535。`record-quotations.md` 9節）
+
+形の版29。範囲に足したもの：`records/record_draft_quotation.ndjson`（並べ方 `recordId`・`versionNumber`・`attemptNumber`・`position`）、`records/record_version_quotation.ndjson`（並べ方 `versionId`・`position`）。どちらも表の全部の列を書き、ID を保つ。外した引用（`removedRevision` がある行）・破棄した試みの引用も書き出す。
+
+取り込みの順：下書き（確定の印なし）→ 下書きの引用 → 破棄 → 版の引用 → 版 → 下書きの確定の印。確定・破棄した下書きに引用を足せない守りと、既にある版に引用を足せない守り（`record-quotations.md` 5.1 のトリガー）を外さずに、正しい書き出しを入れるため。
+
+取り込みで確かめること（1つでも反すれば、何も書かずに全体を拒む）：
+
+| 番号 | 確かめること | 確かめるモジュール | 規則の符号 |
+| --- | --- | --- | --- |
+| Q1 | 引用の患者が記録の患者 | Records | `reference.patient_mismatch` |
+| Q2 | 予診の引用の測定値・版が実在し、測定値の患者が引用の患者 | Records | `reference.missing`・`reference.patient_mismatch` |
+| Q3 | 予診の引用の写し（値・単位・測った日時・記録した職員・項目がこれまでに持った名前のどれか）が出所と同じ | Records | `records.quotation_snapshot_mismatch` |
+| Q4 | 引用した職員が下書きの書き手、足した・外した `revision` が下書きの範囲の中 | Records | `records.quotation_quoted_by_not_author`・`records.quotation_revision_out_of_range` |
+| Q5 | 版の引用の組が、その版を確定した下書きの外していない引用の組と同じ | Records | `records.quotation_version_mismatch` |
+| Q6 | 外していない引用が下書きの試みごとに100件以下で、同じ出所が2回ない | Records | `records.quotation_too_many`・`value.duplicate` |
+| Q7 | 書き直しの記録の引用が、写す元の記録の引用と重ならない（予診は出所、検査結果は出所と結び付けの両方が同じものを拒む。報告を別の患者へ結び付け直しても値の ID は変わらないので、値の ID だけが同じ正しい引用は通す） | Records | `records.quotation_copied_by_rewrite` |
+| QL1 | 検査結果の引用の値の行が実在し、報告と版の番号が合う | Orders | `reference.missing`・`orders.quotation_source_mismatch` |
+| QL2 | 結び付けが実在し（取り消した結び付けでもよい）、報告が同じで、患者が引用の患者 | Orders | `orders.quotation_link_mismatch` |
+| QL4 | 検査結果の引用の写し（項目の名前・値・単位・採取日）が出所と同じ | Orders | `orders.quotation_snapshot_mismatch` |
+
+- Orders は Records の表を読まず、公開の口 `IPortableRecordQuotationCheck.GetLabQuotationsAsync()` で取り込んだ引用の検査結果の側を受け取る。Orders の拒否には行の番号を出さない（口が行の番号を渡さないため）。
+- 「引用の時刻にその値が今の値だったか」は確かめない。別々のトランザクションの `now()` の前後は、正しく作られた書き出しでも逆になる（`record-quotations.md` 9.3）。その代わり、出所を同じ患者の古い版の値に付け替えて写しもそろえた細工は入る。読むときの状態が「訂正されました」になる。
+- 確かめている試験：`tests/Zero.Api.Tests/TenantExport/Issue535*` の `QT13_*`。

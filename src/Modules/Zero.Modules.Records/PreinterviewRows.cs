@@ -85,6 +85,7 @@ internal sealed partial class RecordsDbContext
             entity.Property(x => x.Value).HasPrecision(8, 2);
             entity.Property(x => x.RangeLow).HasPrecision(8, 2);
             entity.Property(x => x.RangeHigh).HasPrecision(8, 2);
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id, x.VersionId, x.PatientId }).HasName("uq_preinterview_measurement_version_patient"); // 引用の行の複合の外部キーの参照先（record-quotations.md 5.1）
             entity.HasIndex(x => new { x.TenantId, x.VersionId, x.ItemId }).IsUnique();
             entity.HasOne<PreinterviewVersionRow>().WithMany()
                 .HasForeignKey(x => new { x.TenantId, x.VersionId, x.PatientId })
