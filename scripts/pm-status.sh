@@ -65,13 +65,13 @@ jq -er 'if type != "array" then error("x") else . end
 
 section "開いているPR"
 # CI は、同じ名前の検査のうち最後に始まったものだけを数える（取り消されて動き直した古い実行を失敗に数えない）
-# レビュー結果は、役割ごとの最後のもの（取り込みの可否は check-merge-ready.sh が決める）
+# レビュー結果は、リポジトリの持ち主と共同作業者が書いたもの（ADR-0061）のうち、役割ごとの最後のもの（取り込みの可否は check-merge-ready.sh が決める）
 jq -e 'if type != "array" then error("x") else . end | map({
     number, title, branch: .headRefName, author: .author.login, isDraft, mergeable, labels: [.labels[].name],
     checks: ([.statusCheckRollup[]? | {name: (.name // .context), at: (.startedAt // ""), run: ((.detailsUrl // "") | (capture("/runs/(?<id>[0-9]+)") | "、実行 " + .id) // ""),
         s: (if .__typename == "StatusContext" then .state elif .status != "COMPLETED" then "PENDING" else .conclusion end)}]
       | group_by(.name) | map(max_by(.at))),
-    reviews: ([.comments[]? | .createdAt as $at | .body | split("\n")[]
+    reviews: ([.comments[]? | select(.authorAssociation == "OWNER" or .authorAssociation == "COLLABORATOR") | .createdAt as $at | .body | split("\n")[]
         | capture("^[#\\s]*【レビュー結果】\\s*(?<role>[^：:]+)[：:]\\s*(?<v>承認|要修正)") | . + {at: $at}]
       | group_by(.role) | map(max_by(.at) | "\(.role)=\(.v)")),
     last: ([.comments[]?] | last | if . == null then null else "\(.author.login) \(.createdAt)" end)
