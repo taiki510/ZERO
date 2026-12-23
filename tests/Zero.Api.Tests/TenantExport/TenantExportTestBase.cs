@@ -351,6 +351,10 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         // #422（record-corrections.md 13節）：取消と下書きの破棄の表も書き出す。ファイル名は他の表と同じ形（推測）
         ("records.record_voiding", "records.record_voiding", "records/record_voiding.ndjson", []),
         ("records.record_draft_discard", "records.record_draft_discard", "records/record_draft_discard.ndjson", []),
+        // #547（record-templates.md 9節）：記録のひな形の3つの表。全列を書き出す
+        ("records.record_template", "records.record_template", "records/record_template.ndjson", []),
+        ("records.record_template_item", "records.record_template_item", "records/record_template_item.ndjson", []),
+        ("records.record_template_choice", "records.record_template_choice", "records/record_template_choice.ndjson", []),
         // #447（tenant-export.md 15.4）：処方の6つの表。書き出さない列は OrdersExportCatalog に1つだけ置く
         .. OrdersExportCatalog.Tables,
     ];
@@ -538,8 +542,28 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         // 保険の細かな場面（公費・取り消し・組合せ番号の対応）は Issue612InsuranceExportTests が足す。番号はそこと重ならない架空の値（都道府県の桁が 00）
         await SeedBaseInsuranceAsync(clerk, p3.Id);
 
+        // 記録のひな形（#547）：医療機関のもの（文・選択・数値の項目）と医師のもの。3つの表すべてに行を置く
+        await SeedRecordTemplatesAsync(admin1, setup.Physician, marker);
+
         return new Scenario(setup, tenant, marker, slot, admin1, admin2, admin1Staff, admin2Staff,
             [p1.Id, p2.Id, p3.Id, p4.Id], [eFinished1, eBilling, eFinished3, eAccepted, eCancelled, eExam], [r1, r2, r3, r4, r5], appointmentIds);
+    }
+
+    private static async Task SeedRecordTemplatesAsync(Browser admin, Browser physician, string marker)
+    {
+        static JsonObject Body(string name, JsonArray items) => new()
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["target"] = "physician_soap", ["name"] = name, ["displayOrder"] = 1, ["active"] = true, ["items"] = items,
+        };
+
+        using var shared = await admin.PostAsync("/api/admin/record-templates", Body($"共通の型（架空）{marker}", new JsonArray(
+            new JsonObject { ["section"] = "subjective", ["kind"] = "text", ["body"] = $"定型の文（架空）{marker}\n2行目" },
+            new JsonObject { ["section"] = "subjective", ["kind"] = "choice", ["label"] = "喫煙（架空）", ["selection"] = "single", ["choices"] = new JsonArray("吸わない", "吸う") },
+            new JsonObject { ["section"] = "objective", ["kind"] = "number", ["label"] = "歩数（架空）", ["unit"] = "{steps}/d", ["decimalPlaces"] = 0 })));
+        Assert.Equal(HttpStatusCode.Created, shared.StatusCode);
+        using var own = await physician.PostAsync("/api/record-templates", Body("私の型（架空）", new JsonArray(
+            new JsonObject { ["section"] = "plan", ["kind"] = "text", ["body"] = "次回の予定（架空）" })));
+        Assert.Equal(HttpStatusCode.Created, own.StatusCode);
     }
 
     /// <summary>場面の保険（#612）：主保険を記録して直し、直した版を確かめ終え、確かめを1件記録する。</summary>

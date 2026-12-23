@@ -289,6 +289,10 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
         ["records.preinterview_version.*"] = "書き出さない（範囲外）",
         ["records.preinterview_measurement.*"] = "書き出さない（範囲外）",
         ["records.preinterview_voiding.*"] = "書き出さない（範囲外）",
+        // 記録のひな形（患者の記録でない設定。#547）
+        ["records.record_template.*"] = "書き出さない（範囲外）",
+        ["records.record_template_item.*"] = "書き出さない（範囲外）",
+        ["records.record_template_choice.*"] = "書き出さない（範囲外）",
     };
 
     [Fact]

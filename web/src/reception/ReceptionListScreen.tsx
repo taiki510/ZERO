@@ -7,12 +7,13 @@
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useHasPermission } from '../auth/permissions'
+import { guideMark, guideText, nextAppointmentText } from '../nextVisit/format'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError } from '../patients/api'
 import { RowIdentityMarks } from '../patients/RowIdentityMarks'
 import { PatientsEnvContext, useFailureText } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
-import { Button, Dialog, Mark, Notice, PatientNumber, StateLabel, Table, ZeroLook, type Column, type MarkKind } from '../ui'
+import { Button, Dialog, formatDateOf, Mark, Notice, PatientNumber, StateLabel, Table, ZeroLook, type Column, type MarkKind } from '../ui'
 import { cancelEncounter, fetchEncounters, refreshEncounters, type EncounterList, type EncounterRow, type EncounterStatus, type StatusLabels } from './api'
 import { InsuranceDialog } from './InsuranceDialog'
 import { RevertDialog } from './RevertDialog'
@@ -56,6 +57,8 @@ type Props = {
   onOpenBilling: (row: EncounterRow) => void
   /** ［予診を開く］（看護師。#531）：行の患者を開いてから、その受付の予診の面を開く。 */
   onOpenPreinterview?: (row: EncounterRow) => void
+  /** ［次の予約を取る］（next-visit-guide.md 14.4）：行の患者を開いてから、この受付の目安から予約を作る段を開く。 */
+  onBookNext?: (row: EncounterRow) => void
   /** 開いたときに選ぶ受付（予約一覧の［受付一覧で見る］。appointments.md 13.4）。 */
   initialSelect?: string | null
 }
@@ -104,8 +107,17 @@ function statusMarks(row: EncounterRow): ReactNode[] {
     )
   } else if (row.manualRevertCount >= 1) {
     marks.push(
-      <Mark key="reverted" kind={revertCautionStatuses.includes(row.status) ? 'caution' : 'neutral'}>
+      <Mark key="reverted" kind={afterExaminationStatuses.includes(row.status) ? 'caution' : 'neutral'}>
         状態を戻したことあり
+      </Mark>,
+    )
+  }
+  // 次回の目安と次の予約（next-visit-guide.md 14.4）：診察の後の行だけ。予約がなければ注意の形（会計の前に予約を取るきっかけ）
+  const guide = guideMarkOf(row)
+  if (guide !== null) {
+    marks.push(
+      <Mark key="next-guide" kind={guide.caution ? 'caution' : 'muted'}>
+        {guide.text}
       </Mark>,
     )
   }
@@ -114,6 +126,13 @@ function statusMarks(row: EncounterRow): ReactNode[] {
     marks.push(
       <Mark key="lab" kind="neutral">
         本日の検査あり
+      </Mark>,
+    )
+  }
+  if (guide !== null && (row.nextVisitLabCount ?? 0) > 0) {
+    marks.push(
+      <Mark key="next-lab" kind="neutral">
+        次回の検査あり
       </Mark>,
     )
   }
@@ -144,19 +163,26 @@ function statusMarks(row: EncounterRow): ReactNode[] {
   return marks
 }
 
+/** 行に次回の目安の印を出すなら、その文（14.4）。診察の後の行だけで、応答に項目がなければ「未記録」と読まずに出さない（UI-6-10）。 */
+function guideMarkOf(row: EncounterRow): { text: string; caution: boolean } | null {
+  if (row.nextVisitGuide === undefined || !afterExaminationStatuses.includes(row.status)) return null
+  return guideMark(row.nextVisitGuide, row.nextAppointment, formatDateOf(row.acceptedAt).replaceAll('/', '-'))
+}
+
 /**
  * 状態の列に注意の形の印がある受付か（14.5 の「状態の列の注意：N件」。PR #872 の申し送り1、HZ-146）。statusMarks の注意の形と同じ条件：
- * 要対応：記録はすべて取消（状態によらない）、資格確認：確認できなかった、状態を戻したことあり（注意の形のとき）。
+ * 要対応：記録はすべて取消（状態によらない）、資格確認：確認できなかった、状態を戻したことあり（注意の形のとき）、次回の目安があり予約がない（#539）。
  */
 function hasStatusCaution(row: EncounterRow): boolean {
   if (row.recordsAllVoided) return true
   if (row.status === 'cancelled') return false
   if (row.eligibility !== null && eligibilityMarkKinds[row.eligibility] === 'caution') return true
-  return row.lastManualRevert === null && row.manualRevertCount >= 1 && revertCautionStatuses.includes(row.status)
+  if (guideMarkOf(row)?.caution === true) return true
+  return row.lastManualRevert === null && row.manualRevertCount >= 1 && afterExaminationStatuses.includes(row.status)
 }
 
-/** 戻したことのある受付の印を注意の形にする状態（会計連携に送る・送った後。14.4）。 */
-const revertCautionStatuses: readonly EncounterStatus[] = ['examination_finished', 'awaiting_billing', 'settled']
+/** 診察の後の状態（会計連携に送る・送った後）。戻したことのある受付の印を注意の形にし（14.4）、次回の目安の印を出す（next-visit-guide.md 14.4）。 */
+const afterExaminationStatuses: readonly EncounterStatus[] = ['examination_finished', 'awaiting_billing', 'settled']
 
 /** 状態の絞り込み（14.3）。［予診待ち］［診察待ち］は状態の組の名前で、設定で変わらない。［診察終了］［会計待ち］は状態の名前（設定の名前）を使う。 */
 type StatusFilter = 'all' | 'preinterview_wait' | 'exam_wait' | 'examination_finished' | 'awaiting_billing'
@@ -201,7 +227,7 @@ function focusUntouchedSince(atOpen: Element | null): boolean {
 /** 帯の操作のボタン。並びは職種によらず固定（5.3、P-11）。見えるものの先頭が、その職種の Enter の既定の操作になる。 */
 type BandAction = { label: string; run: () => void; isDefault: boolean }
 
-export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpenBilling, onOpenPreinterview, initialSelect = null }: Props) {
+export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpenBilling, onOpenPreinterview, onBookNext, initialSelect = null }: Props) {
   const canManage = useHasPermission(PERM.manage)
   const canExam = useHasPermission(PERM.exam)
   const canBilling = useHasPermission(PERM.billing)
@@ -436,7 +462,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     else onOpenPatient(row)
   }
 
-  /** 選んだ行の帯のボタン（取消の行には出さない）。並びは固定：診察画面 → 予診 → 会計連携 → 患者 → 保険と資格確認。先頭が defaultAction と同じ操作になる。 */
+  /** 選んだ行の帯のボタン（取消の行には出さない）。並びは固定：診察画面 → 予診 → 会計連携 → 患者 → 保険と資格確認 → 次の予約。先頭が defaultAction と同じ操作になる。 */
   const bandActions = (row: EncounterRow): BandAction[] => {
     if (row.status === 'cancelled') return []
     const opens: { label: string; run: () => void; show: boolean }[] = [
@@ -447,6 +473,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     ]
     const shown = opens.filter((a) => a.show).map((a, i) => ({ label: a.label, run: a.run, isDefault: i === 0 }))
     if (canManage) shown.push({ label: '保険と資格確認', run: () => setInsuranceTarget(row), isDefault: false })
+    if (canManage && canOpen && onBookNext !== undefined) shown.push({ label: '次の予約を取る', run: () => onBookNext(row), isDefault: false })
     return shown
   }
 
@@ -743,6 +770,18 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                   選んだ行：患者ID <PatientNumber value={selected.patientNumber} />
                   {/* 性別も帯の識別の文に入れる（14.4・14.6 の見本。状態の列が右の端に留まって性別の列が覆われても帯で読める。PR #924 の M6・Q4） */}
                   {`　${selected.name}（${selected.nameKana}）　${formatBirth(selected.birthDate, selected.age)}　${sexLabels[selected.sex]}　${formatTime(selected.acceptedAt)} 受付　${selected.department.name}`}
+                </>
+              )}
+            </p>
+            {/* 帯の2行目（next-visit-guide.md 14.4）：行の状態によらず、目安・次回の検査・次の予約を長い言葉で並べる。選んでいないときも高さを取る（P-11） */}
+            <p className={styles.bandNext}>
+              {selected !== null && selected.status !== 'cancelled' && (
+                <>
+                  {selected.nextVisitGuide !== undefined && (
+                    <span>次回の目安：{selected.nextVisitGuide === null ? '未記録' : `${guideText(selected.nextVisitGuide)}　メモ${selected.nextVisitGuide.hasMemo ? 'あり' : 'なし'}`}</span>
+                  )}
+                  {selected.nextVisitLabCount !== undefined && <span>次回の検査あり：{selected.nextVisitLabCount === 0 ? 'なし' : `${selected.nextVisitLabCount}件`}</span>}
+                  {selected.nextAppointment !== undefined && <span>次の予約：{selected.nextAppointment === null ? 'なし' : nextAppointmentText(selected.nextAppointment)}</span>}
                 </>
               )}
             </p>

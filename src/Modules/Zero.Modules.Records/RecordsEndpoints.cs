@@ -39,6 +39,7 @@ internal static partial class RecordsEndpoints
         MapAddenda(api);
         MapPreinterviews(api);
         MapNutrition(api);
+        MapRecordTemplates(api);
     }
 
     /// <summary>
