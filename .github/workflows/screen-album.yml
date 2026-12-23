@@ -39,7 +39,8 @@ jobs:
   build:
     name: 撮影集を作る（見本と通し試験の流れ）
     runs-on: ubuntu-24.04
-    # 通し試験（ci.yml の e2e は30分）に、2つの大きさの撮影の分を足す
+    # 通し試験を流しながら2つの大きさで撮る。全体の実測は最長15分6秒（2026-12-23）で、CASE-01 が日付をまたぐのを待つ最長22分30秒を
+    # 足しても37分36秒（#1002。数え方は web/e2e/support/caseClock.ts、確かめは caseClock.test.ts）
     timeout-minutes: 45
     permissions:
       contents: read

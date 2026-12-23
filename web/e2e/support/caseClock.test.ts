@@ -1,4 +1,8 @@
+// @vitest-environment node
 // CASE-01 の時刻の扱い（caseClock.ts）を、時刻を差し替えて確かめる（#396）。日付をまたぐ時間帯に流しても、止まらず、予約の日と受付の日がずれないこと。
+import { readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { appointmentTimes, waitBeforeDayChange } from './caseClock.ts'
 
@@ -6,6 +10,20 @@ import { appointmentTimes, waitBeforeDayChange } from './caseClock.ts'
 const dateFormat = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Tokyo' })
 const dateOf = (d: Date): string => dateFormat.format(d)
 const tokyo = (date: string, time: string): Date => new Date(`${date}T${time}+09:00`)
+
+const workflows = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '.github', 'workflows')
+/** ワークフローのジョブ1つの持ち時間（timeout-minutes）をミリ秒で。1つに決まらなければ止める。 */
+const jobTimeoutMs = (file: string, job: string): number => {
+  const jobs = readFileSync(join(workflows, file), 'utf8').split(/^(?= {2}[a-z][a-z0-9_-]*:\s*$)/m).filter((j) => j.startsWith(`  ${job}:`))
+  expect(jobs, `${file} のジョブ ${job}`).toHaveLength(1)
+  const values = [...(jobs[0] as string).matchAll(/^ {4}timeout-minutes: (\d+)\s*$/gm)].map((m) => Number(m[1]))
+  expect(values, `${file} の ${job} の timeout-minutes`).toHaveLength(1)
+  return (values[0] as number) * 60_000
+}
+/** CASE-01 を流すジョブの、待たないときの全体の実測の最長（ci.yml は 2026-12-22 の run 50980282282、screen-album.yml は 2026-12-23 の run 51279668948）。 */
+const WITHOUT_WAIT_MS = { e2e: (14 * 60 + 16) * 1000, album: (15 * 60 + 6) * 1000 }
+/** 実測の揺れと、通し試験が増える分の余裕。 */
+const MARGIN_MS = 5 * 60_000
 
 describe('Issue396 CASE-01 の時刻：日付をまたぐ時間帯でも止まらない', () => {
   it('23:38 より前は待たずに流し始める', () => {
@@ -31,13 +49,14 @@ describe('Issue396 CASE-01 の時刻：日付をまたぐ時間帯でも止ま�
     }
   })
 
-  it('待ちの最長は、CI の e2e ジョブの持ち時間30分から待たないときのジョブ全体（約2分30秒）と余裕を引いた中に収まる', () => {
+  it('Issue1002 待ちの最長に、待たないときのジョブ全体の実測と余裕5分を足しても、CASE-01 を流すジョブ（ci.yml の e2e、screen-album.yml の build）の持ち時間に収まる', () => {
     let longest = 0
     for (let s = 0; s < 24 * 3600; s += 1) {
       longest = Math.max(longest, waitBeforeDayChange(new Date(tokyo('2026-12-07', '00:00:00').getTime() + s * 1000)))
     }
     expect(longest).toBe((22 * 60 + 30) * 1000)
-    expect(longest + 150_000).toBeLessThanOrEqual(25 * 60 * 1000)
+    expect(longest + WITHOUT_WAIT_MS.e2e + MARGIN_MS).toBeLessThanOrEqual(jobTimeoutMs('ci.yml', 'e2e'))
+    expect(longest + WITHOUT_WAIT_MS.album + MARGIN_MS).toBeLessThanOrEqual(jobTimeoutMs('screen-album.yml', 'build'))
   })
 
   it('待つ処理を通さずに 23:40 より後で呼んだときは、黙って日付をまたがず止める', () => {

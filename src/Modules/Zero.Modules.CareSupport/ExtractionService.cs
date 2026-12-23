@@ -287,17 +287,20 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
         var openTasks = (await db.Tasks.AsNoTracking().Where(t => t.Status == open && t.Kind == Kind)
             .Select(t => new OpenTask(t.Id, t.PatientKeySystem, t.PatientKeyValue)).ToListAsync(ct))
             .ToDictionary(t => (t.System, t.Value));
+
+        // 最後の閉じた作業は、同じ台帳の登録のものだけを見る（6.4節の「登録し直した患者」。#1019）。患者の鍵だけで選ぶと、登録し直した患者が前の登録の閉じた作業で
+        // 抑えられ、「閉じた後も」の列が前の登録の作業を指して、取り込みの規則 care.still_matching_task_mismatch と DB の外部キーに反する。
         var closed = (await db.Database.SqlQuery<ClosedTaskQueryRow>($"""
-            SELECT DISTINCT ON (t.patient_key_system, t.patient_key_value)
-                   t.id AS id, t.patient_key_system AS system, t.patient_key_value AS value, t.status AS status, t.closed_at AS closed_at,
+            SELECT DISTINCT ON (t.enrollment_id)
+                   t.id AS id, t.enrollment_id AS enrollment_id, t.status AS status, t.closed_at AS closed_at,
                    t.fact_fingerprint AS fingerprint,
                    EXISTS (SELECT 1 FROM care.contact_attempt c
                            WHERE c.tenant_id = t.tenant_id AND c.task_id = t.id AND c.entry_kind = 'retraction' AND c.recorded_at > t.closed_at) AS retracted
             FROM care.task t
             WHERE t.tenant_id = {tenant} AND t.kind = {Kind} AND t.status <> 'open'
-            ORDER BY t.patient_key_system, t.patient_key_value, t.closed_at DESC, t.id DESC
+            ORDER BY t.enrollment_id, t.closed_at DESC, t.id DESC
             """).ToListAsync(ct))
-            .ToDictionary(c => (c.System, c.Value));
+            .ToDictionary(c => c.EnrollmentId);
         var staffStates = await staffDirectory.GetStaffOperationStatesAsync(
             readings.Select(r => r.Enrollment.PrimaryStaff).OfType<StaffId>().Distinct().ToList(), Operation.CareTaskHandle, ct);
 
@@ -310,9 +313,9 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
                 continue; // 読みの間に登録が終わった
             }
 
-            var keyTuple = (enrollment.Key.System, enrollment.Key.Value);
-            openTasks.TryGetValue(keyTuple, out var openTask);
-            closed.TryGetValue(keyTuple, out var lastClosed);
+            // 開いた作業は患者ごとに1つ（前の登録のものが残っていれば、それも「開いている」。部分一意と同じ数え方）。閉じた作業は登録ごと。
+            openTasks.TryGetValue((enrollment.Key.System, enrollment.Key.Value), out var openTask);
+            closed.TryGetValue(enrollment.Id, out var lastClosed);
             Guid? stillMatching = null;
             MatchState? openState;
             if (reading.Facts is null)
@@ -438,9 +441,7 @@ internal sealed class ClosedTaskQueryRow
 {
     public Guid Id { get; set; }
 
-    public string System { get; set; } = "";
-
-    public string Value { get; set; } = "";
+    public Guid EnrollmentId { get; set; }
 
     public string Status { get; set; } = "";
 

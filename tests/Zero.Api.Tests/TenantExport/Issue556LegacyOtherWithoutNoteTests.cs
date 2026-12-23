@@ -123,7 +123,7 @@ public sealed class Issue556LegacyOtherWithoutNoteTests : TenantExportTestBase
     {
         var (s, rows) = await SeedLegacyAsync();
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(27, (int?)ManifestOf(folder)["formatVersion"]); // #541 で版27（処方箋の発行・交付・始末・出さないの記録）、#949 で版26（検査結果への対応）、#543 で版25（会計連携の検査・栄養指導の明細）、#546 で版24（問診）、#911 で版23（処方の行の投与総量）、#538 で版22（栄養指導の記録）、#545 で版21（手での戻しと受付の設定）、#910 で版20（医療機関の届け出た情報）、#539 で版19（次回の目安）、#534 で版18（検査結果の訂正・確認）、#470 で版17（病名の取消）、#733 で版16（検査）、#548 で版15（記録の追記）、#530 で版14（受付の保険の選択と資格確認）。#612（保険）で版13に上がった（#540 で版12）。この試験の PR（#556）は版を上げない（tenant-export.md 17.11）
+        Assert.Equal(28, (int?)ManifestOf(folder)["formatVersion"]); // #547 で版28（記録のひな形）、#541 で版27（処方箋の発行・交付・始末・出さないの記録）、#949 で版26（検査結果への対応）、#543 で版25（会計連携の検査・栄養指導の明細）、#546 で版24（問診）、#911 で版23（処方の行の投与総量）、#538 で版22（栄養指導の記録）、#545 で版21（手での戻しと受付の設定）、#910 で版20（医療機関の届け出た情報）、#539 で版19（次回の目安）、#534 で版18（検査結果の訂正・確認）、#470 で版17（病名の取消）、#733 で版16（検査）、#548 で版15（記録の追記）、#530 で版14（受付の保険の選択と資格確認）。#612（保険）で版13に上がった（#540 で版12）。この試験の PR（#556）は版を上げない（tenant-export.md 17.11）
         Assert.Contains(RowsOf(folder, TaskFile), r => (string?)r["id"] == G(rows.TaskOther) && (string?)r["outcome"] == "other" && r["closeNote"] is null);
         var target = await NewTargetAsync();
 

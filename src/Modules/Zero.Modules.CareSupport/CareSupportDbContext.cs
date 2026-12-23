@@ -144,6 +144,9 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
                 .IsUnique().HasFilter("status = 'open'").HasDatabaseName("ux_task_open_per_patient_kind");
             entity.HasIndex(x => new { x.TenantId, x.Status, x.AssigneeStaffId });
 
+            // 台帳の「閉じた後も」の列が、同じ登録の作業だけを指すための一意（外部キー fk_enrollment_still_matching_closed_task の先。遅らせて照らすので移行に SQL で書く。#1019）。
+            entity.HasAlternateKey(x => new { x.TenantId, x.EnrollmentId, x.Id });
+
             // 作業の患者の鍵は、台帳の登録の鍵と同じ（DB が守る。HZ-001）。
             entity.HasOne<EnrollmentRow>().WithMany()
                 .HasForeignKey(x => new { x.TenantId, x.EnrollmentId, x.PatientKeySystem, x.PatientKeyValue })
@@ -336,7 +339,8 @@ internal sealed class EnrollmentRow : ITenantScoped
 
     /// <summary>
     /// 最後の抽出で「閉じた後も条件に当たり続けている」と判定したときの、その閉じた作業（6.4節）。それ以外は NULL。
-    /// 設計メモ 5.2節にない列：閉じた作業の行は書き換えないので、どの患者が当たり続けているかを一覧の別の欄に出すために台帳の側に持つ。
+    /// 閉じた作業の行は書き換えないので、どの患者が当たり続けているかを一覧の別の欄に出すために台帳の側に持つ（5.2節）。
+    /// この登録の作業しか指せないことを DB の外部キーが守る（移行 StillMatchingTaskOfSameEnrollment。EF のモデルには出ない。#1019）。対応済みであることはアプリだけが守る。
     /// </summary>
     public Guid? StillMatchingClosedTaskId { get; set; }
 
