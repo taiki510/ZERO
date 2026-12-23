@@ -4,6 +4,7 @@ using System.Text.RegularExpressions;
 using Zero.Contracts.FhirRead;
 using Zero.Kernel.Fhir;
 using Zero.Kernel.Identifiers;
+using Zero.Modules.Orders;
 using Zero.Modules.Patients;
 
 namespace Zero.Modules.FhirApi;
@@ -16,6 +17,12 @@ internal enum FhirQueryKind
     PatientRead,
     AppointmentSearch,
     EncounterSearch,
+
+    /// <summary>検査の指示（docs/specs/missed-lab-follow-up.md 4.2節）。</summary>
+    ServiceRequestSearch,
+
+    /// <summary>検査結果の報告の有無（同）。</summary>
+    DiagnosticReportSearch,
 }
 
 /// <summary>
@@ -36,6 +43,9 @@ internal sealed record FhirQuery(FhirQueryKind Kind, string ResourceType, FhirIn
     public DateOnly? From { get; init; }
 
     public DateOnly? To { get; init; }
+
+    /// <summary>検査の指示の期間を、確定した日（authored）と検査の日（occurrence）のどちらで絞るか。</summary>
+    public StandardLabOrderPeriod OrderPeriod { get; init; }
 
     public IReadOnlySet<string>? Statuses { get; init; }
 }
@@ -59,7 +69,7 @@ internal static partial class FhirQueryParser
         "planned", "arrived", "triaged", "in-progress", "onleave", "finished", "cancelled", "entered-in-error", "unknown",
     };
 
-    private static readonly HashSet<string> Supported = new HashSet<string>(StringComparer.Ordinal) { "Patient", "Appointment", "Encounter" };
+    private static readonly HashSet<string> Supported = new HashSet<string>(StringComparer.Ordinal) { "Patient", "Appointment", "Encounter", "ServiceRequest", "DiagnosticReport" };
 
     public static FhirRouting Route(FhirReadRequest request)
     {
@@ -100,6 +110,8 @@ internal static partial class FhirQueryParser
         {
             "Patient" => ParsePatientSearch(request.Parameters),
             "Appointment" => ParsePatientScopedSearch(FhirQueryKind.AppointmentSearch, type, request.Parameters, AppointmentStatuses),
+            "ServiceRequest" => ParseLabSearch(FhirQueryKind.ServiceRequestSearch, type, request.Parameters, "authored", "occurrence"),
+            "DiagnosticReport" => ParseLabSearch(FhirQueryKind.DiagnosticReportSearch, type, request.Parameters, "date"),
             _ => ParsePatientScopedSearch(FhirQueryKind.EncounterSearch, type, request.Parameters, EncounterStatuses),
         }, null, null, null);
     }
@@ -152,21 +164,8 @@ internal static partial class FhirQueryParser
             {
                 case "patient":
                     patientCount++;
-                    var alternatives = SplitUnescaped(value, ',');
-                    var raw = alternatives is { Count: 1 } ? Unescape(alternatives[0]) : null;
-                    if (raw is not null && raw.StartsWith("Patient/", StringComparison.Ordinal))
-                    {
-                        raw = raw["Patient/".Length..];
-                    }
-
-                    if (raw is not null && TryParseUuid(raw, out var id))
-                    {
-                        patient = id;
-                    }
-                    else
-                    {
-                        error ??= "patient は患者の ID（Patient/<id> か <id>）を1つだけ指定してください。";
-                    }
+                    patient = ParsePatientReference(value) ?? patient;
+                    error ??= patient is null ? PatientReferenceError : null;
 
                     break;
                 case "date":
@@ -193,36 +192,9 @@ internal static partial class FhirQueryParser
             return query with { Error = error };
         }
 
-        if (dates.Count > 2)
+        if (ParseDateRange(dates, "date", out var from, out var to) is { } dateError)
         {
-            return query with { Error = "date は2つまでです。" };
-        }
-
-        DateOnly? from = null;
-        DateOnly? to = null;
-        foreach (var date in dates)
-        {
-            var match = DatePattern().Match(date);
-            if (!match.Success || !DateOnly.TryParseExact(match.Groups["d"].Value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
-            {
-                return query with { Error = "date は ge・gt・le・lt と日付（YYYY-MM-DD。日本時間の日付）で指定してください。" };
-            }
-
-            // gt の最後の日・lt の最初の日は、翌日・前日が表せない（例外を口の外へ出さず 400 にする）。
-            var prefix = match.Groups["p"].Value;
-            if ((prefix == "gt" && day == DateOnly.MaxValue) || (prefix == "lt" && day == DateOnly.MinValue))
-            {
-                return query with { Error = "date の範囲が日付の表せる範囲を超えます。" };
-            }
-
-            // 日付だけの値は日本時間の日付として解釈する（6.6節）。予約・受付の診療日は日本時間の日付なので、そのまま比べる。
-            switch (prefix)
-            {
-                case "ge": from = Max(from, day); break;
-                case "gt": from = Max(from, day.AddDays(1)); break;
-                case "le": to = Min(to, day); break;
-                default: to = Min(to, day.AddDays(-1)); break;
-            }
+            return query with { Error = dateError };
         }
 
         HashSet<string>? statuses = null;
@@ -251,6 +223,115 @@ internal static partial class FhirQueryParser
         }
 
         return query with { From = from, To = to, Statuses = statuses };
+    }
+
+    /// <summary>
+    /// 検査の指示・報告の検索（docs/specs/missed-lab-follow-up.md 4.2節）。<c>patient</c> と <c>category</c>（検査〈LAB〉だけ）をちょうど1つずつ、
+    /// 日付の引数は <paramref name="dateNames"/> のどれか1種類を0〜2個。category を必須にするのは、後でほかの種類（栄養指導の依頼など）を足したときに検査の読みへ混ざらないため。
+    /// </summary>
+    private static FhirQuery ParseLabSearch(FhirQueryKind kind, string type, IReadOnlyList<KeyValuePair<string, string>> parameters, params string[] dateNames)
+    {
+        var query = new FhirQuery(kind, type, FhirInteraction.Search);
+        var patients = parameters.Where(p => string.Equals(p.Key, "patient", StringComparison.Ordinal)).Select(p => p.Value).ToList();
+        if (patients.Count != 1)
+        {
+            return query with { Error = "patient をちょうど1つ指定してください。" };
+        }
+
+        if (ParsePatientReference(patients[0]) is not { } patient)
+        {
+            return query with { Error = PatientReferenceError };
+        }
+
+        query = query with { Patient = patient };
+        if (parameters.Any(p => p.Key is not ("patient" or "category") && !dateNames.Contains(p.Key, StringComparer.Ordinal)))
+        {
+            return query with { Error = "知らない検索の引数があります。" };
+        }
+
+        var categories = parameters.Where(p => string.Equals(p.Key, "category", StringComparison.Ordinal)).Select(p => p.Value).ToList();
+        if (categories.Count != 1 || !IsLaboratoryCategory(categories[0]))
+        {
+            return query with { Error = "category は検査（v2-0074 の LAB）をちょうど1つ、<system>|<符号> の形で指定してください。" };
+        }
+
+        var used = dateNames.Where(n => parameters.Any(p => string.Equals(p.Key, n, StringComparison.Ordinal))).ToList();
+        if (used.Count > 1)
+        {
+            return query with { Error = string.Join("と", dateNames) + "は、どちらか一方だけ指定してください。" };
+        }
+
+        var dateName = used.Count == 1 ? used[0] : dateNames[0];
+        var dates = parameters.Where(p => string.Equals(p.Key, dateName, StringComparison.Ordinal)).Select(p => p.Value).ToList();
+        if (ParseDateRange(dates, dateName, out var from, out var to) is { } dateError)
+        {
+            return query with { Error = dateError };
+        }
+
+        var period = dateName == "occurrence" ? StandardLabOrderPeriod.Occurrence : StandardLabOrderPeriod.Finalized;
+        return query with { From = from, To = to, OrderPeriod = period };
+    }
+
+    private static bool IsLaboratoryCategory(string value)
+    {
+        var alternatives = SplitUnescaped(value, ',');
+        var parts = alternatives is { Count: 1 } ? SplitUnescaped(alternatives[0], '|') : null;
+        return parts is { Count: 2 }
+            && string.Equals(Unescape(parts[0]), ZeroFhirNamespaces.DiagnosticServiceSection, StringComparison.Ordinal)
+            && string.Equals(Unescape(parts[1]), ZeroFhirNamespaces.LaboratoryCategoryCode, StringComparison.Ordinal);
+    }
+
+    private const string PatientReferenceError = "patient は患者の ID（Patient/<id> か <id>）を1つだけ指定してください。";
+
+    /// <summary>検索の patient の値（Patient/&lt;id&gt; か &lt;id&gt; を1つ）。形が正しくなければ null。</summary>
+    private static PatientId? ParsePatientReference(string value)
+    {
+        var alternatives = SplitUnescaped(value, ',');
+        var raw = alternatives is { Count: 1 } ? Unescape(alternatives[0]) : null;
+        if (raw is not null && raw.StartsWith("Patient/", StringComparison.Ordinal))
+        {
+            raw = raw["Patient/".Length..];
+        }
+
+        return raw is not null && TryParseUuid(raw, out var id) ? id : null;
+    }
+
+    /// <summary>日付の引数（ge・gt・le・lt と日付。0〜2個）を範囲にする。誤りなら文を返す（入力の値は入れない）。</summary>
+    private static string? ParseDateRange(List<string> dates, string name, out DateOnly? from, out DateOnly? to)
+    {
+        from = null;
+        to = null;
+        if (dates.Count > 2)
+        {
+            return $"{name} は2つまでです。";
+        }
+
+        foreach (var date in dates)
+        {
+            var match = DatePattern().Match(date);
+            if (!match.Success || !DateOnly.TryParseExact(match.Groups["d"].Value, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day))
+            {
+                return $"{name} は ge・gt・le・lt と日付（YYYY-MM-DD。日本時間の日付）で指定してください。";
+            }
+
+            // gt の最後の日・lt の最初の日は、翌日・前日が表せない（例外を口の外へ出さず 400 にする）。
+            var prefix = match.Groups["p"].Value;
+            if ((prefix == "gt" && day == DateOnly.MaxValue) || (prefix == "lt" && day == DateOnly.MinValue))
+            {
+                return $"{name} の範囲が日付の表せる範囲を超えます。";
+            }
+
+            // 日付だけの値は日本時間の日付として解釈する（6.6節）。予約・受付の診療日は日本時間の日付なので、そのまま比べる。
+            switch (prefix)
+            {
+                case "ge": from = Max(from, day); break;
+                case "gt": from = Max(from, day.AddDays(1)); break;
+                case "le": to = Min(to, day); break;
+                default: to = Min(to, day.AddDays(-1)); break;
+            }
+        }
+
+        return null;
     }
 
     private static DateOnly Max(DateOnly? a, DateOnly b) => a is { } x && x > b ? x : b;

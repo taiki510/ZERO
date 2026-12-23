@@ -184,6 +184,10 @@ namespace Zero.Modules.CareSupport.Migrations
                         .HasColumnType("text")
                         .HasColumnName("status");
 
+                    b.Property<Guid?>("StillMatchingClosedLabTaskId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("still_matching_closed_lab_task_id");
+
                     b.Property<Guid?>("StillMatchingClosedTaskId")
                         .HasColumnType("uuid")
                         .HasColumnName("still_matching_closed_task_id");
@@ -264,6 +268,34 @@ namespace Zero.Modules.CareSupport.Migrations
                         .HasColumnName("failsafe_setting_keys")
                         .HasDefaultValueSql("'{}'::text[]");
 
+                    b.Property<int>("LabAlreadyOpenCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("lab_already_open_count");
+
+                    b.Property<int>("LabCreatedCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("lab_created_count");
+
+                    b.Property<int>("LabNotMatchingCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("lab_not_matching_count");
+
+                    b.Property<int?>("LabOverdueDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("lab_overdue_days");
+
+                    b.Property<int>("LabSuppressedCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("lab_suppressed_count");
+
                     b.Property<int>("NotMatchingCount")
                         .HasColumnType("integer")
                         .HasColumnName("not_matching_count");
@@ -323,6 +355,8 @@ namespace Zero.Modules.CareSupport.Migrations
                             t.HasCheckConstraint("ck_extraction_run_days", "(overdue_days IS NULL OR overdue_days BETWEEN 1 AND 365) AND (since_last_visit_days IS NULL OR since_last_visit_days BETWEEN 1 AND 365) AND (early_window_days IS NULL OR early_window_days BETWEEN 1 AND 30) AND (repick_after_close_days IS NULL OR repick_after_close_days BETWEEN 1 AND 365)");
 
                             t.HasCheckConstraint("ck_extraction_run_failed_counts", "outcome = 'completed' OR (created_count + already_open_count + suppressed_count + unreadable_count + out_of_scope_count + not_matching_count) = 0");
+
+                            t.HasCheckConstraint("ck_extraction_run_lab", "(lab_overdue_days IS NULL OR lab_overdue_days BETWEEN 1 AND 180) AND lab_created_count >= 0 AND lab_already_open_count >= 0 AND lab_suppressed_count >= 0 AND lab_not_matching_count >= 0 AND ((lab_overdue_days IS NOT NULL AND outcome = 'completed') OR (lab_created_count = 0 AND lab_already_open_count = 0 AND lab_suppressed_count = 0 AND lab_not_matching_count = 0))");
 
                             t.HasCheckConstraint("ck_extraction_run_outcome", "outcome IN ('completed','source_failed')");
                         });
@@ -569,7 +603,6 @@ namespace Zero.Modules.CareSupport.Migrations
                         .HasColumnName("enrollment_id");
 
                     b.Property<string>("FactFingerprint")
-                        .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("fact_fingerprint");
 
@@ -577,6 +610,18 @@ namespace Zero.Modules.CareSupport.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("kind");
+
+                    b.Property<bool>("LabReasonsResolved")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("lab_reasons_resolved");
+
+                    b.Property<int>("LabUncoveredCount")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("lab_uncovered_count");
 
                     b.Property<string>("LastMatchState")
                         .HasColumnType("text")
@@ -638,9 +683,11 @@ namespace Zero.Modules.CareSupport.Migrations
 
                             t.HasCheckConstraint("ck_task_closed_columns", "(status = 'open' AND closed_at IS NULL AND closed_by IS NULL AND close_note IS NULL) OR (status <> 'open' AND closed_at IS NOT NULL AND closed_by IS NOT NULL)");
 
-                            t.HasCheckConstraint("ck_task_fingerprint", "char_length(fact_fingerprint) BETWEEN 1 AND 400");
+                            t.HasCheckConstraint("ck_task_fingerprint", "(kind = 'missed_visit_follow_up') = (fact_fingerprint IS NOT NULL) AND (fact_fingerprint IS NULL OR char_length(fact_fingerprint) BETWEEN 1 AND 400)");
 
-                            t.HasCheckConstraint("ck_task_kind", "kind IN ('missed_visit_follow_up')");
+                            t.HasCheckConstraint("ck_task_kind", "kind IN ('missed_visit_follow_up','missed_lab_follow_up')");
+
+                            t.HasCheckConstraint("ck_task_lab_state", "lab_uncovered_count >= 0 AND (kind = 'missed_lab_follow_up' OR (lab_uncovered_count = 0 AND NOT lab_reasons_resolved)) AND (NOT lab_reasons_resolved OR last_match_state IS NOT DISTINCT FROM 'no_longer_matching') AND (outcome IS DISTINCT FROM 'lab_resolved' OR lab_reasons_resolved)");
 
                             t.HasCheckConstraint("ck_task_last_run", "(last_match_state IS NULL) = (last_run_id IS NULL)");
 
@@ -648,9 +695,11 @@ namespace Zero.Modules.CareSupport.Migrations
 
                             t.HasCheckConstraint("ck_task_note_required", "close_note IS NOT NULL OR outcome IS DISTINCT FROM 'declined'");
 
-                            t.HasCheckConstraint("ck_task_outcome", "((status = 'done') = (outcome IS NOT NULL)) AND (outcome IS NULL OR outcome IN ('appointment_booked','transferred','unreachable','other','visit_confirmed','declined'))");
+                            t.HasCheckConstraint("ck_task_outcome", "((status = 'done') = (outcome IS NOT NULL)) AND (outcome IS NULL OR outcome IN ('appointment_booked','transferred','unreachable','other','visit_confirmed','declined','lab_resolved'))");
 
                             t.HasCheckConstraint("ck_task_outcome_appointment", "(outcome IS NOT DISTINCT FROM 'appointment_booked') = (outcome_appointment_ref IS NOT NULL) AND (outcome_appointment_ref IS NULL OR outcome_appointment_ref ~ '^[0-9A-Za-z][0-9A-Za-z:._-]{0,127}$')");
+
+                            t.HasCheckConstraint("ck_task_outcome_kind", "(outcome IS DISTINCT FROM 'lab_resolved' OR kind = 'missed_lab_follow_up') AND (outcome IS DISTINCT FROM 'visit_confirmed' OR kind = 'missed_visit_follow_up')");
 
                             t.HasCheckConstraint("ck_task_patient_key", "char_length(patient_key_system) BETWEEN 1 AND 200 AND patient_key_value ~ '^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$'");
 
@@ -707,17 +756,24 @@ namespace Zero.Modules.CareSupport.Migrations
                     b.HasKey("TenantId", "TaskId", "Seq")
                         .HasName("pk_task_trigger");
 
+                    b.HasIndex("TenantId", "TaskId", "ReferenceRef")
+                        .IsUnique()
+                        .HasDatabaseName("ux_task_trigger_lab_order")
+                        .HasFilter("reference_basis = 'lab_order'");
+
                     b.ToTable("task_trigger", "care", t =>
                         {
-                            t.HasCheckConstraint("ck_task_trigger_basis", "reference_basis IN ('appointment','last_visit','no_visit_in_lookback')");
+                            t.HasCheckConstraint("ck_task_trigger_basis", "reference_basis IN ('appointment','last_visit','no_visit_in_lookback','lab_order')");
 
-                            t.HasCheckConstraint("ck_task_trigger_condition", "condition_kind IN ('appointment_overdue','since_last_visit')");
+                            t.HasCheckConstraint("ck_task_trigger_condition", "condition_kind IN ('appointment_overdue','since_last_visit','lab_order_without_result')");
 
                             t.HasCheckConstraint("ck_task_trigger_condition_basis", "(condition_kind = 'appointment_overdue') = (reference_basis = 'appointment')");
 
                             t.HasCheckConstraint("ck_task_trigger_days", "threshold_days > 0 AND elapsed_days >= threshold_days");
 
-                            t.HasCheckConstraint("ck_task_trigger_reference", "(reference_basis IN ('appointment','last_visit')) = (reference_ref IS NOT NULL) AND (reference_ref IS NULL OR reference_ref ~ '^[0-9A-Za-z][0-9A-Za-z:._-]{0,127}$')");
+                            t.HasCheckConstraint("ck_task_trigger_lab_basis", "(condition_kind = 'lab_order_without_result') = (reference_basis = 'lab_order')");
+
+                            t.HasCheckConstraint("ck_task_trigger_reference", "(reference_basis IN ('appointment','last_visit','lab_order')) = (reference_ref IS NOT NULL) AND (reference_ref IS NULL OR reference_ref ~ '^[0-9A-Za-z][0-9A-Za-z:._-]{0,127}$')");
 
                             t.HasCheckConstraint("ck_task_trigger_seq", "seq >= 1");
                         });

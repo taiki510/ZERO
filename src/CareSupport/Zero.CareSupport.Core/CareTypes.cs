@@ -82,10 +82,14 @@ public readonly partial record struct SourceRef
     private static partial Regex Pattern();
 }
 
-/// <summary>作業の種類（5.1節）。#273 では受診中断の追跡だけ。</summary>
+/// <summary>作業の種類（5.1節）。</summary>
 public enum CareTaskKind
 {
+    /// <summary>受診中断の追跡（#273）。</summary>
     MissedVisitFollowUp,
+
+    /// <summary>検査の結果がない指示の追跡（docs/specs/missed-lab-follow-up.md。#562）。</summary>
+    MissedLabFollowUp,
 }
 
 /// <summary>作業の状態（5.1節）。閉じた作業（Done・Cancelled）は開いた状態に戻さない。</summary>
@@ -109,6 +113,9 @@ public enum TaskOutcome
 
     /// <summary>本人が受診を望まない（メモ必須。12.11 の7）。</summary>
     Declined,
+
+    /// <summary>結果を確かめた・指示が取り消された（検査漏れの作業で、理由の指示がすべて済んだと抽出が確かめたときだけ。missed-lab-follow-up.md 5.5）。</summary>
+    LabResolved,
 }
 
 /// <summary>取消の理由（5.2節）。</summary>
@@ -119,7 +126,7 @@ public enum TaskCancelReason
     Other,
 }
 
-/// <summary>抽出の条件（6.3節）。どちらも事務的な条件（F-23）。</summary>
+/// <summary>抽出の条件（6.3節、missed-lab-follow-up.md 5.1）。どれも事務的な条件（F-23）。</summary>
 public enum ConditionKind
 {
     /// <summary>C1 予定の超過。</summary>
@@ -127,6 +134,9 @@ public enum ConditionKind
 
     /// <summary>C2 最終受診からの期間。</summary>
     SinceLastVisit,
+
+    /// <summary>C3 検査の結果なし（指示と結果の有無・日付だけ。検査の名前・値は使わない。ADR-0060）。</summary>
+    LabOrderWithoutResult,
 }
 
 /// <summary>拾った理由の基準（5.2節の care.task_trigger.reference_basis）。</summary>
@@ -140,6 +150,9 @@ public enum ReferenceBasis
 
     /// <summary>C2 で、遡る期間の中に数える受診がない。</summary>
     NoVisitInLookback,
+
+    /// <summary>C3 の検査の指示。日付は基準の日（検査の日、または次に受診した日）。</summary>
+    LabOrder,
 }
 
 /// <summary>管理の種類（5.1節）。#273 では糖尿病だけ。</summary>
@@ -229,17 +242,25 @@ public static class CareCodes
 {
     private static readonly Dictionary<Type, (Enum Value, string Code)[]> Tables = new()
     {
-        [typeof(CareTaskKind)] = [(CareTaskKind.MissedVisitFollowUp, "missed_visit_follow_up")],
+        [typeof(CareTaskKind)] = [(CareTaskKind.MissedVisitFollowUp, "missed_visit_follow_up"), (CareTaskKind.MissedLabFollowUp, "missed_lab_follow_up")],
         [typeof(CareTaskStatus)] = [(CareTaskStatus.Open, "open"), (CareTaskStatus.Done, "done"), (CareTaskStatus.Cancelled, "cancelled")],
         [typeof(TaskOutcome)] =
         [
             (TaskOutcome.AppointmentBooked, "appointment_booked"), (TaskOutcome.Transferred, "transferred"),
             (TaskOutcome.Unreachable, "unreachable"), (TaskOutcome.Other, "other"),
-            (TaskOutcome.VisitConfirmed, "visit_confirmed"), (TaskOutcome.Declined, "declined"),
+            (TaskOutcome.VisitConfirmed, "visit_confirmed"), (TaskOutcome.Declined, "declined"), (TaskOutcome.LabResolved, "lab_resolved"),
         ],
         [typeof(TaskCancelReason)] = [(TaskCancelReason.CreatedInError, "created_in_error"), (TaskCancelReason.Duplicate, "duplicate"), (TaskCancelReason.Other, "other")],
-        [typeof(ConditionKind)] = [(ConditionKind.AppointmentOverdue, "appointment_overdue"), (ConditionKind.SinceLastVisit, "since_last_visit")],
-        [typeof(ReferenceBasis)] = [(ReferenceBasis.Appointment, "appointment"), (ReferenceBasis.LastVisit, "last_visit"), (ReferenceBasis.NoVisitInLookback, "no_visit_in_lookback")],
+        [typeof(ConditionKind)] = 
+        [
+            (ConditionKind.AppointmentOverdue, "appointment_overdue"), (ConditionKind.SinceLastVisit, "since_last_visit"),
+            (ConditionKind.LabOrderWithoutResult, "lab_order_without_result"),
+        ],
+        [typeof(ReferenceBasis)] = 
+        [
+            (ReferenceBasis.Appointment, "appointment"), (ReferenceBasis.LastVisit, "last_visit"), (ReferenceBasis.NoVisitInLookback, "no_visit_in_lookback"),
+            (ReferenceBasis.LabOrder, "lab_order"),
+        ],
         [typeof(CareProgram)] = [(CareProgram.Diabetes, "diabetes")],
         [typeof(EnrollmentStatus)] = [(EnrollmentStatus.Active, "active"), (EnrollmentStatus.Ended, "ended")],
         [typeof(EnrollmentEndReason)] = [(EnrollmentEndReason.Transferred, "transferred"), (EnrollmentEndReason.Deceased, "deceased"), (EnrollmentEndReason.Other, "other")],

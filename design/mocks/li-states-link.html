@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：結び付けと取消の状態（#713）</title>
+<link rel="stylesheet" href="li.css">
+</head>
+<body>
+<!--
+  13節の「状態ごとの表示」の文を、種類ごとに並べたもの。実際の画面では、それぞれ1つずつ、押したボタンの近くに出る。
+  値・氏名・医療機関・検査会社はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 花子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">検査結果の取り込み</a></li>
+        <li class="indent"><a href="#" aria-current="page">照合できなかった結果（4件。緊急の印 1件）</a></li>
+        <li><a href="#">対応待ち（2件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>結び付け・取消の状態ごとの表示（見本）</h1></div>
+      <div class="screen-body"><div class="li-states">
+      <section class="li-card"><h2>窓 LC1：結果が分からない</h2>
+        <div class="notice error"><b>エラー</b><div class="li-body"><span>結び付けられたか、確かめられませんでした。もう一度［結び付ける］を押してください。同じ操作として送るので、二重には記録されません。</span></div></div>
+      </section>
+      <section class="li-card"><h2>LM2：分からないまま閉じた後、まだ結び付いていない</h2>
+        <div class="notice caution"><b>注意</b><div class="li-body"><span>15:24 の時点では、どの患者にも結び付いていません。<b>送った操作が、後から記録されることがあります。</b>患者を間違えて送ったときは、少し待ってから読み直して確かめてください。</span><span class="li-line"><button>今の状態を読み直す</button></span></div></div>
+      </section>
+      <section class="li-card"><h2>LM2：分からないまま閉じた後、別の患者に結び付いていた</h2>
+        <div class="notice caution"><b>注意</b><div class="li-body"><span><b>選んだ患者（患者ID 0000101　架空 春子）ではありません。</b>この結果は、<b>患者ID 0000102　架空 春子</b>（1961/07/02）に結び付いています。架空 美咲が 15:24 に結び付けました。確認する医師：架空 一郎</span><span class="li-line"><button>今の状態を読み直す</button><button>報告を開く</button><button>一覧に戻る</button></span></div></div>
+      </section>
+      <section class="li-card"><h2>窓 LC2：結果が分からない（理由は変えられない）</h2>
+        <div class="notice error"><b>エラー</b><div class="li-body"><span>取り消せたか、確かめられませんでした。もう一度［結び付けを取り消す］を押してください。同じ操作として送るので、二重には記録されません。理由を直すときは、［やめる］で閉じて、今の状態を確かめてからやり直してください。</span></div></div>
+        <div class="li-f"><label for="sr">理由（必須。500字まで）</label><textarea id="sr" rows="2" readonly>検査会社に電話で確かめた。別の人の検体とのこと。</textarea></div>
+      </section>
+      <section class="li-card"><h2>LM3：分からないまま閉じた後、まだ取り消されていない</h2>
+        <div class="notice caution"><b>注意</b><div class="li-body"><span>15:31 の時点では、まだ <b>患者ID 0000187　架空 冬美</b>（1982/01/21）に結び付いています。送った取消が、後から記録されることがあります。</span><span class="li-line"><button>今の状態を読み直す</button></span></div></div>
+      </section>
+      <section class="li-card"><h2>LM3：結び付いていない（取り消した後を含む。医事職員）</h2>
+        <p>届いた項目：カリウム、クレアチニン</p>
+        <p class="sub">値は、この職種の画面には出ません。どの患者にも結び付いていないので、医師の［検査結果］にも出ていません。</p>
+        <div class="notice caution"><b>注意</b><div class="li-body"><span><b>この結果は、どの患者にも結び付いていません。</b>医師の［検査結果］には出ていません。</span><span class="li-line"><button class="primary">患者を選んで結び付ける</button></span></div></div>
+      </section>
+      <section class="li-card"><h2>LM2：患者IDがファイルにない</h2>
+        <p>患者ID　（書かれていない）／ 0000187　<span class="li-same">比べていない（ファイルに書かれていない）</span></p>
+      </section>
+      <section class="li-card"><h2>LM2：別の職員が先に結び付けた</h2>
+        <div class="notice caution"><b>注意</b><div class="li-body"><span>この結果は、架空 美咲が先に結び付けています（15:24。患者ID 0000102　架空 春子）。いまの操作では記録していません。</span><span class="li-line"><button>一覧に戻る</button><button>報告を開く</button></span></div></div>
+      </section>
+      <section class="li-card"><h2>LM2：患者の情報が変わった</h2>
+        <div class="notice caution"><b>注意</b><div class="li-body"><span>比べている間に、選んだ患者の基本情報が変わりました。結び付けていません。新しい情報を並べ直したので、もう一度比べてください。</span></div></div>
+      </section>
+      </div></div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
