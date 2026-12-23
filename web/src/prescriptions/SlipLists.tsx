@@ -108,11 +108,30 @@ function ListFrame<T>(p: FrameProps<T>) {
   const [chosen, setChosen] = useState<string | null>(null)
   const rows = p.rows ?? []
   const selected = rows.find((r) => p.rowKey(r) === chosen) ?? (p.selectFirst === true && chosen === null ? (rows.at(0) ?? null) : null)
+
+  // 開いたとき、押したボタンが前の画面と一緒に消えていれば見出しに置く（UI-7-6。17.14）。左の列から開いたときは、押した項目が残るので動かさない。
+  // 先頭の行を選んでおく一覧では、行が届いたら選んである行へ移す。待つ間に職員がほかへ移っていれば動かさない。
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const awaitingRow = useRef(false)
+  useEffect(() => {
+    if (document.activeElement !== null && document.activeElement !== document.body) return
+    titleRef.current?.focus()
+    awaitingRow.current = true
+  }, [])
+  const loaded = p.rows !== null
+  const { selectFirst } = p
+  useEffect(() => {
+    if (!loaded || !awaitingRow.current) return
+    awaitingRow.current = false
+    // 表の中で Tab の止まる行＝選んである行。行がなければ見出しのまま
+    if (selectFirst === true && document.activeElement === titleRef.current) listRef.current?.querySelector<HTMLElement>('tbody tr[tabindex="0"]')?.focus()
+  }, [loaded, selectFirst])
   return (
     <section aria-labelledby={p.titleId} className={styles.screen}>
       <ZeroLook>
         <div className={styles.head}>
-          <h1 id={p.titleId} className={styles.title}>
+          <h1 id={p.titleId} ref={titleRef} tabIndex={-1} className={styles.title}>
             {p.title}
           </h1>
           {p.who}
@@ -131,7 +150,7 @@ function ListFrame<T>(p: FrameProps<T>) {
             )}
           </div>
         )}
-        <div className={styles.list}>
+        <div ref={listRef} className={styles.list}>
           {p.rows === null && p.busy && (
             <p role="status" className={styles.listMessage}>
               {p.loadingText}

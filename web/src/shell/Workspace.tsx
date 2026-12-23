@@ -1245,6 +1245,17 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     else if (item.bottom > area.bottom) navEl.scrollTop += Math.min(item.bottom - area.bottom, item.top - area.top)
   }, [view, labPending.scope, followUpList.scope, opened?.token, labCount, followUpCount, reviewCount, slipCount, examHere, preinterviewHere, billingHere, slipsHere, encounterHeading])
 
+  /** ［この知らせを閉じる］：押したボタンは知らせと一緒に消えるので、今出ている画面の見出しに移す（UI-7-6）。どの画面でも出る知らせなので、見出しは本体から探す。 */
+  const mainRef = useRef<HTMLElement>(null)
+  const closeSlipLate = () => {
+    const target = mainRef.current?.querySelector<HTMLElement>('h1, h2') ?? mainRef.current
+    if (target != null) {
+      if (!target.hasAttribute('tabindex')) target.tabIndex = -1
+      target.focus()
+    }
+    setSlipLate(null)
+  }
+
   const denied = <Notice kind="error">この画面を使う権限がありません。必要なら管理者に頼んでください。</Notice>
   const bannerPatient =
     opened === null
@@ -1461,12 +1472,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main className={view === 'exam' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'slips' || view === 'slipAttention' || view === 'patientSlips' ? styles.mainWork : styles.main}>
+          <main ref={mainRef} className={view === 'exam' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'slips' || view === 'slipAttention' || view === 'patientSlips' ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
               <Notice kind="warning">
-                {slipLate} <Button onClick={() => setSlipLate(null)}>この知らせを閉じる</Button>
+                {slipLate} <Button onClick={closeSlipLate}>この知らせを閉じる</Button>
               </Notice>
             )}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}

@@ -7,7 +7,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
+import { Button, Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
 import { formatTime } from '../reception/format'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { finishedNotRevertableText } from '../reception/revertText'
@@ -823,9 +823,7 @@ function FinalizedCard({ index, rx, onOpenSlips }: { index: number; rx: Finalize
       {/* 確定した院外処方から、この受付の処方箋の画面を開く（医師が刷る医療機関。prescription-slips.md 17.1 の2） */}
       {onOpenSlips !== undefined && rx.dispensing === 'outside' && (
         <p className="form-actions">
-          <button type="button" onClick={onOpenSlips}>
-            処方箋を印刷する
-          </button>
+          <Button onClick={onOpenSlips}>処方箋を印刷する</Button>
         </p>
       )}
     </article>

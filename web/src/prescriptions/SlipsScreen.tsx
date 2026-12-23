@@ -299,6 +299,11 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
     copyRound.current++
     setCopy(null)
   }
+  /** ［印刷の前の見本に戻る］・［控えを閉じる］：押したボタンは控えと一緒に消えるので、消える前にその紙の［控えを見る］に移す（UI-7-6。17.14）。 */
+  const leaveCopy = (slipId: string) => {
+    rowsRef.current?.querySelector<HTMLElement>(`[data-slip-id="${CSS.escape(slipId)}"] [data-open-copy]`)?.focus()
+    closeCopy()
+  }
   const select = (prescriptionId: string) => {
     closeCopy()
     setSelectedId(prescriptionId)
@@ -387,7 +392,7 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
             </Panel>
           </div>
           <div className={styles.pane}>
-            {shownCopy !== null ? <CopyPane copy={shownCopy} onClose={closeCopy} noPreview={selected !== null && nothingToPrint(selected)} /> : <PreviewPane rx={selected} />}
+            {shownCopy !== null ? <CopyPane copy={shownCopy} onClose={() => leaveCopy(shownCopy.slip.slipId)} noPreview={selected !== null && nothingToPrint(selected)} /> : <PreviewPane rx={selected} />}
           </div>
         </div>
         {selected !== null && (
@@ -697,7 +702,7 @@ function SlipRow({
             始末を記録する
           </Button>
         )}
-        <Button variant="quiet" onClick={onCopy}>
+        <Button variant="quiet" data-open-copy="" onClick={onCopy}>
           控えを見る
         </Button>
       </div>
