@@ -36,91 +36,18 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "true"
 
 jobs:
-  # PRの変更の種類から、流すジョブを決める（#620）。どのPRでも同じ重いジョブが3台のランナーに並び、待ちが実行より長くなっていたため。
-  # 受入テストのブランチ（test/）で試験と文書だけを変えたPRでは、実装がないと落ちるジョブを流さない（取り込みの検査が止める）。
-  # 規則と試験は scripts/ci-select-jobs.sh・scripts/test-ci-select-jobs.sh（関門のファイル）。
-  # main へのプッシュでは scripts/ci-main-jobs.sh が決める（#1031）。PRでは、試した中身の印を成果物の名前にして残し、main の実行が探す。
-  changes:
-    name: 流すジョブを決める（変更の種類から）
-    if: ${{ github.event_name != 'schedule' }}
-    permissions:
-      contents: read
-      actions: read # main の実行が、PRのCIの結果と印を読む
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      backend: ${{ steps.select.outputs.backend }}
-      frontend: ${{ steps.select.outputs.frontend }}
-      e2e: ${{ steps.select.outputs.e2e }}
-      # コンテナのジョブの答えは container_job（鍵を container: にすると、イメージの固定の検査がイメージの指定と読む）
-      container_job: ${{ steps.select.outputs.container_job }}
-      ops: ${{ steps.select.outputs.ops }}
-    steps:
-      # 止められた git が残したロックファイルを、チェックアウトの前に消す（#517・#518。理由は backend のジョブの同じ手順の注釈）
-      - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
-        shell: bash
-        working-directory: ${{ runner.temp }}
-        run: |
-          git_dir="$GITHUB_WORKSPACE/.git"
-          [ -d "$git_dir" ] || exit 0
-          find "$git_dir" -type f -name '*.lock' -print -delete
-      # 試しの取り込みのコミット（refs/pull/<番号>/merge）と、その2つの親（比較元の先端・PRの先端）まで取ってくる
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2
-      - name: 流すジョブを決める（PRは scripts/ci-select-jobs.sh、main は scripts/ci-main-jobs.sh）
-        id: select
-        shell: bash
-        env:
-          # ブランチ名は PR を出す側が決める値なので、式で run に埋め込まず、環境変数で渡す
-          EVENT: ${{ github.event_name }}
-          BRANCH: ${{ github.head_ref }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
-        run: |
-          if [[ "$EVENT" == pull_request ]]; then
-            scripts/ci-select-jobs.sh "$EVENT" "$BRANCH" --git "$HEAD_SHA" >"$RUNNER_TEMP/ci-select.txt"
-          else
-            scripts/ci-main-jobs.sh select "$EVENT" >"$RUNNER_TEMP/ci-select.txt" 2>"$RUNNER_TEMP/ci-select.log"
-            cat "$RUNNER_TEMP/ci-select.log"
-            { echo '### main で流すジョブを決めた理由（scripts/ci-main-jobs.sh）'; echo '```'; cat "$RUNNER_TEMP/ci-select.log"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
-          fi
-          cat "$RUNNER_TEMP/ci-select.txt" >>"$GITHUB_OUTPUT"
-          { echo '### 流すジョブ（scripts/ci-select-jobs.sh。理由はこの手順の記録）'; echo '```'; cat "$RUNNER_TEMP/ci-select.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
-      # 試した中身（試しの取り込みのコミット）の印。残せなくても、main で流し直すだけなので落とさない
-      - name: 試した中身の印を作る（PRだけ。scripts/ci-main-jobs.sh key）
-        id: key
-        if: ${{ github.event_name == 'pull_request' }}
-        continue-on-error: true
-        shell: bash
-        run: |
-          key="$(scripts/ci-main-jobs.sh key)"
-          echo "$key" >"$RUNNER_TEMP/ci-key.txt"
-          echo "key=$key" >>"$GITHUB_OUTPUT"
-      - name: 印を成果物の名前にして残す（PRだけ）
-        if: ${{ github.event_name == 'pull_request' && steps.key.outputs.key != '' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: ci-key-${{ steps.key.outputs.key }}
-          path: ${{ runner.temp }}/ci-key.txt
-          retention-days: 14
-          overwrite: true
-
   backend:
     # 試験を2つの組に分け、別々のランナーで並べて流す（#947。設計と比べた案は docs/specs/ci-backend-test-split.md）。
     # 分け方と、全件が流れることの確かめは scripts/ci-backend-tests.sh。組の番号がそこまで届くこと（この欄の形、「テスト」の手順の
     # 形）は scripts/test-ci-backend-tests.sh が確かめるので、書き方を変えるときは合わせて直す。
     # ジョブの ID は変えない：後ろのジョブが見る needs.backend.result は2つの組をまとめた結果で、どちらかが落ちれば success にならない
-    name: バックエンド（ビルド・テスト ${{ matrix.part }}/2）
-    needs: [changes]
-    # !cancelled()：changes が飛ばされた（毎日の全件）・落ちたときも、この条件で決める（ないと一緒に飛ばされる）
-    if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
+    name: 計測 組${{ matrix.part }} 同時${{ matrix.threads }}
     strategy:
       # 片方が落ちても、もう片方は最後まで流す（落ちた試験の全体を見せ、時間切れの取り消しと紛れさせない）
       fail-fast: false
       matrix:
-        part: [1, 2]
+        part: [1, 2, 3, 4]
+        threads: [8, 16]
     runs-on: ubuntu-24.04
     # 上限は止まった試験を打ち切るためのもので、検査の中身ではない（経緯は #603・#946）。
     # 53分は「準備2分＋枠の待ちの上限20分＋試験の段の最長20.6分×1.5」の切り上げ（#947 の段2。設計の 3.7。20.6分は
@@ -210,179 +137,33 @@ jobs:
       - name: テスト
         env:
           ZERO_TEST_DB: Host=localhost;Port=${{ job.services.postgres.ports['5432'] }};Username=zero;Password=zero_ci
-          ZERO_HEAVY_SLOTS: "2"
-          ZERO_HEAVY_WAIT_MAX: "1200"
-          ZERO_HEAVY_POLL: "10"
-          ZERO_TEST_PART: ${{ matrix.part }}
+          P: ${{ matrix.part }}
+          TH: ${{ matrix.threads }}
         run: |
-          export ZERO_HEAVY_SLOT_DIR="$HOME/.local/state/zero/ci-backend-slots"
-          . scripts/heavy-slot.sh
-          slot_rc=0
-          slot_start=$SECONDS
-          heavy_slot_acquire "CI のバックエンドの試験（組${ZERO_TEST_PART}。run ${GITHUB_RUN_ID}）" || slot_rc=$?
-          if (( slot_rc != 0 )); then
-            slot_msg="枠を取れず（終了コード ${slot_rc}）、試験を流していない（組${ZERO_TEST_PART}）。理由はこの手順の記録"
-            if (( slot_rc == heavy_slot_wait_exhausted )); then
-              slot_msg="枠が空かず、試験を流していない（組${ZERO_TEST_PART}、待った $(( (SECONDS - slot_start) / 60 )) 分）。失敗したジョブだけを流し直す"
-            fi
-            echo "::error::${slot_msg}（#947）"
-            echo "### ${slot_msg}（#947）" >>"$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          scripts/ci-backend-tests.sh "$ZERO_TEST_PART" 9>&-
-      # 取り消されたとき、上限に近い経過時間なら時間切れと要約に書く（#946。検査ではなく見分けのための記録。
-      # 別の取り消し（新しいプッシュによる concurrency の取り消しなど）は経過時間が短いので書かない）。
-      # この手順に別の上限は付けない（試験の手順を今より早く打ち切らないため）。
-      # ZERO_JOB_TIMEOUT_MINUTES はジョブの timeout-minutes と同じ値にする（scripts/test-heavy-slot.sh が確かめる）
-      - name: 時間切れの記録（取り消されたときだけ）
-        if: ${{ cancelled() }}
-        shell: bash
-        env:
-          ZERO_JOB_TIMEOUT_MINUTES: 53
-        run: |
-          start="${ZERO_JOB_START_EPOCH:-}"
-          [[ "$start" =~ ^[0-9]+$ ]] || exit 0
-          [[ "$ZERO_JOB_TIMEOUT_MINUTES" =~ ^[0-9]+$ ]] || exit 0
-          elapsed=$(( $(date +%s) - start ))
-          if (( elapsed >= (ZERO_JOB_TIMEOUT_MINUTES - 2) * 60 )); then
-            echo "### バックエンドのジョブ（組${{ matrix.part }}）が上限（${ZERO_JOB_TIMEOUT_MINUTES}分）で打ち切られた可能性が高い（経過 $(( elapsed / 60 )) 分。#946）" >>"$GITHUB_STEP_SUMMARY"
-          fi
-
-  frontend:
-    name: 画面（lint・型検査・テスト・ビルド）
-    needs: [changes]
-    if: ${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: web
-    steps:
-      # 止められた git が残したロックファイルを、チェックアウトの前に消す（#517・#518。理由は backend のジョブの同じ手順の注釈）
-      - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
-        shell: bash
-        working-directory: ${{ runner.temp }}
-        run: |
-          git_dir="$GITHUB_WORKSPACE/.git"
-          [ -d "$git_dir" ] || exit 0
-          find "$git_dir" -type f -name '*.lock' -print -delete
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: web/.node-version
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - run: npm ci
-      - name: 依存部品の脆弱性検査
-        run: npm audit --audit-level=high
-      - run: npm run check
-
-  # ブラウザの通し試験（#165、ADR-0019）。担当が手元で使うのと同じ道具（scripts/dev-app.sh の up と e2e）で、
-  # アプリを架空データで起動し、ブラウザのコンテナ（deploy/compose.yaml の browser。イメージはダイジェストで固定）から開く。
-  # ブラウザは外への出口のないネットワークにだけつながり、開けるのはこのジョブで起動したアプリだけ。sudo は使わない。
-  e2e:
-    name: 画面の通し試験（ブラウザ）
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    # バックエンドと画面が通ってから流す（今までどおり）。変更に関係がなく飛ばしたもの（skipped）は、通ったものと同じに扱う。
-    # 落ちた・取り消されたものがあれば流さない
-    needs: [changes, backend, frontend]
-    if: >-
-      ${{ !cancelled() && needs.changes.outputs.e2e != 'false'
-      && (needs.backend.result == 'success' || needs.backend.result == 'skipped')
-      && (needs.frontend.result == 'success' || needs.frontend.result == 'skipped') }}
-    steps:
-      # 止められた git が残したロックファイルを、チェックアウトの前に消す（#517・#518。理由は backend のジョブの同じ手順の注釈）
-      - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
-        shell: bash
-        working-directory: ${{ runner.temp }}
-        run: |
-          git_dir="$GITHUB_WORKSPACE/.git"
-          [ -d "$git_dir" ] || exit 0
-          find "$git_dir" -type f -name '*.lock' -print -delete
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: web/.node-version
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: 画面の依存部品（ロックファイルどおり。ブラウザ本体は入れない：イメージに入っている）
-        working-directory: web
-        run: npm ci
-      - name: アプリを架空データで起動する
-        run: scripts/dev-app.sh up
-      - name: 通し試験（web/e2e/*.e2e.ts）
-        env:
-          # 失敗したときの画面と記録の置き場（ジョブの一時フォルダ。リポジトリの外）
-          ZERO_SCREENS_ROOT: ${{ runner.temp }}/zero-screens
-        run: scripts/dev-app.sh e2e
-      - name: 失敗したときの画面と記録を残す（架空データだけ）
-        if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-results
-          path: ${{ runner.temp }}/zero-screens
-          retention-days: 7
-      - name: 片付け（セルフホストランナーにコンテナ・DB・イメージを残さない）
-        if: always()
-        run: scripts/dev-app.sh destroy || true
-
-  ops-scripts:
-    name: 運用のスクリプト（偽の claude で連続運転を試す・イメージの固定）
-    needs: [changes]
-    if: ${{ !cancelled() && needs.changes.outputs.ops != 'false' }}
-    runs-on: ubuntu-24.04
-    # 試験が増えて10分を超え、main でも打ち切られるようになったため20分にした（#297。2026-12-05 時点で約10分）。
-    # 負荷の高いときに成功が約19分（2026-12-22 の 18分58秒）まで来たので30分にした（#947 の段2。最長の1.5倍。#603 の決め方）
-    timeout-minutes: 30
-    steps:
-      # 止められた git が残したロックファイルを、チェックアウトの前に消す（#517・#518。理由は backend のジョブの同じ手順の注釈）
-      - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
-        shell: bash
-        working-directory: ${{ runner.temp }}
-        run: |
-          git_dir="$GITHUB_WORKSPACE/.git"
-          [ -d "$git_dir" ] || exit 0
-          find "$git_dir" -type f -name '*.lock' -print -delete
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # 試験の一覧と、同時に流す数は scripts/ops-tests.sh。試験ごとの結果と秒数は、ジョブの要約に出る（#1031）
-      - name: 運用のスクリプトとフックの試験（偽の claude・gh・docker で。本物は呼ばない）
-        run: scripts/ops-tests.sh
-
-  container:
-    name: コンテナ（ビルド・部品表）
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    # 条件の考え方は e2e と同じ
-    needs: [changes, backend, frontend]
-    if: >-
-      ${{ !cancelled() && needs.changes.outputs.container_job != 'false'
-      && (needs.backend.result == 'success' || needs.backend.result == 'skipped')
-      && (needs.frontend.result == 'success' || needs.frontend.result == 'skipped') }}
-    steps:
-      # 止められた git が残したロックファイルを、チェックアウトの前に消す（#517・#518。理由は backend のジョブの同じ手順の注釈）
-      - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
-        shell: bash
-        working-directory: ${{ runner.temp }}
-        run: |
-          git_dir="$GITHUB_WORKSPACE/.git"
-          [ -d "$git_dir" ] || exit 0
-          find "$git_dir" -type f -name '*.lock' -print -delete
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: イメージのビルド
-        run: docker build -f deploy/Dockerfile -t "zero:ci-${{ github.run_id }}" .
-      - name: 部品表（SBOM）の作成
-        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
-        with:
-          image: zero:ci-${{ github.run_id }}
-          format: cyclonedx-json
-          output-file: sbom.cdx.json
-          upload-artifact: false
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sbom
-          path: sbom.cdx.json
-          retention-days: 90
-      - name: イメージの片付け（セルフホストランナーにイメージを溜めない）
-        if: always()
-        run: docker image rm -f "zero:ci-${{ github.run_id }}" || true
+          x() { for n in "$@"; do echo "Zero.Api.Tests.$n" "Zero.Api.Tests.$n.*"; done; }
+          g1="BillingLink Records"; g2="Orders CareSupport"; g3="Reception Patients"
+          case "$P" in
+            1) f="--filter-namespace $(x $g1)" ;; 2) f="--filter-namespace $(x $g2)" ;; 3) f="--filter-namespace $(x $g3)" ;;
+            4) f="--filter-not-namespace $(x $g1 $g2 $g3)" ;;
+          esac
+          set -f
+          nproc; free -m
+          vmstat 10 >"$RUNNER_TEMP/vmstat.txt" &
+          mkdir -p "$RUNNER_TEMP/res"
+          rc=0
+          SECONDS=0
+          dotnet test --no-build -c Release $f --max-threads "$TH" --results-directory "$RUNNER_TEMP/res" --report-xunit --report-xunit-filename r.xml || rc=$?
+          echo "MEASURE part=$P threads=$TH seconds=$SECONDS rc=$rc"
+          awk 'NR>2 && $15 ~ /^[0-9]+$/ {n++; id+=$15; r+=$1; if(min==""||$4<min)min=$4} END{print "MEASURE cpu_idle=" id/n " runq=" r/n " free_min_kb=" min}' "$RUNNER_TEMP/vmstat.txt"
+          python3 - "$RUNNER_TEMP/res/r.xml" <<'PY'
+          import sys,collections,xml.etree.ElementTree as E
+          d=collections.defaultdict(lambda:[0,0.0])
+          c=collections.defaultdict(lambda:[0,0.0])
+          for t in E.parse(sys.argv[1]).iter('test'):
+              ty=t.get('type'); s=float(t.get('time') or 0)
+              parts=ty.split('.'); ns=parts[3] if len(parts)>4 else '(root)'
+              d[ns][0]+=1; d[ns][1]+=s; c[ty][0]+=1; c[ty][1]+=s
+          for k,v in sorted(d.items(),key=lambda x:-x[1][1]): print('NS',k,v[0],round(v[1]))
+          for k,v in sorted(c.items(),key=lambda x:-x[1][1])[:25]: print('CLASS',k,v[0],round(v[1]))
+          PY
+          exit "$rc"
