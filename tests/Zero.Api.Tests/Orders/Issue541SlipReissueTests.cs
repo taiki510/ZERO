@@ -15,13 +15,12 @@ public sealed class Issue541SlipReissueTests : Issue541SlipTestBase
         Assert.Equal(rows, await SlipRowsAsync(w.Tenant));
     }
 
-    private static string JapaneseDate(string iso)
-    {
-        var d = DateOnly.ParseExact(iso, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
-        return $"令和{d.Year - 2018}年{d.Month}月{d.Day}日";
-    }
+    /// <summary>同じ版の再発行の備考（6.6。#996 で、日付をやめて直前の発行の番号で指す文に変えた）。</summary>
+    private static string SameVersionRemark(int issueNumber, Slip previous) =>
+        $"再発行（第{issueNumber}回）。同じ処方の、この紙より前に発行した処方箋（第{issueNumber - 1}回まで。直前の発行の番号 {previous.Id[..8].ToUpperInvariant()}-{issueNumber - 1}）は使用しないでください。";
 
     [Theory]
+    [Trait("Status", "Pending")] // #996 の実装の PR で外す（備考の文が新しくなる。6.6）
     [Trait("Req", "REQ-511-3")]
     [Trait("Hazard", "HZ-561")]
     [InlineData("print_failed", null)]
@@ -46,13 +45,15 @@ public sealed class Issue541SlipReissueTests : Issue541SlipTestBase
                 (await SlipColumnAsync(second.Id, "reissue_cause"))!, await SlipColumnAsync(second.Id, "reissue_reason")));
 
         var reissue = second.Document["reissue"]!;
-        Assert.Equal((cause, "再発行（第2回）", $"再発行。{JapaneseDate(firstDate)}に発行した処方箋は使用しないでください。"),
+        Assert.Equal((cause, "再発行（第2回）", SameVersionRemark(2, first)),
             ((string)reissue["cause"]!, (string)reissue["headline"]!, (string)reissue["remark"]!));
         Assert.Equal($"{second.Id[..8].ToUpperInvariant()}-2", (string)second.Document["slipLabel"]!);
         if (reason is not null) Assert.DoesNotContain(reason, TextsOf(second.Document)); // 再発行の理由は紙に刷らない（6.8 に項目がない）
 
         var third = await IssueOkAsync(w, r, "damaged");
-        Assert.Equal("再発行（第3回）", (string)third.Document["reissue"]!["headline"]!);
+        Assert.Equal(("再発行（第3回）", SameVersionRemark(3, second)), ((string)third.Document["reissue"]!["headline"]!, (string)third.Document["reissue"]!["remark"]!)); // 第1回でなく第2回の番号
+        foreach (var remark in new[] { (string)reissue["remark"]!, (string)third.Document["reissue"]!["remark"]! })
+            Assert.DoesNotContain("令和", remark, StringComparison.Ordinal); // 日付で指さない（新しい紙自身の交付年月日と同じになるため）
         Assert.Equal(firstDate, (string)third.Body["slipDate"]!);
     }
 
@@ -78,6 +79,7 @@ public sealed class Issue541SlipReissueTests : Issue541SlipTestBase
     }
 
     [Fact]
+    [Trait("Status", "Pending")] // #996 の実装の PR で外す（備考の文が新しくなる。6.6）
     [Trait("Req", "REQ-511-3")]
     [Trait("Req", "REQ-511-4")]
     [Trait("Hazard", "HZ-561")]
@@ -98,14 +100,14 @@ public sealed class Issue541SlipReissueTests : Issue541SlipTestBase
         Assert.Equal(2, corrected.IssueNumber);
         Assert.Equal(today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), (string)corrected.Body["slipDate"]!);
         Assert.False(corrected.Body["usePeriodElapsed"]!.GetValue<bool>());
-        Assert.Equal(("再発行（第2回）", "処方の訂正による再発行。先に発行した処方箋は使用しないでください。"),
+        Assert.Equal(("再発行（第2回）", "処方の訂正による再発行。同じ処方の、先に発行した処方箋は使用しないでください。"),
             ((string)corrected.Document["reissue"]!["headline"]!, (string)corrected.Document["reissue"]!["remark"]!));
 
         // 訂正の後の版の2枚目は、訂正の後の版の交付年月日のまま。区分 correction はもう使えない
         await AssertRefusedAsync(w, v2, HttpStatusCode.BadRequest, "reissue-cause-mismatch", "correction");
         var again = await IssueOkAsync(w, v2, "lost");
         Assert.Equal((string)corrected.Body["slipDate"]!, (string)again.Body["slipDate"]!);
-        Assert.Equal($"再発行。{JapaneseDate((string)corrected.Body["slipDate"]!)}に発行した処方箋は使用しないでください。", (string)again.Document["reissue"]!["remark"]!);
+        Assert.Equal(SameVersionRemark(3, corrected), (string)again.Document["reissue"]!["remark"]!);
     }
 
     [Theory]
