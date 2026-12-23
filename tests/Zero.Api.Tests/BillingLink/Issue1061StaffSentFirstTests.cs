@@ -17,14 +17,43 @@ namespace Zero.Api.Tests.BillingLink;
 /// (2) 職員が中途データまで送り終えていれば、送り漏れではない。仕事は設計メモ 12.1 の BL8-09・8.3 の3 の a のとおり <c>superseded</c> で終わる。
 /// </para>
 /// </summary>
-public abstract class Issue1061Base : Issue434Base
+public abstract class Issue1061Base : Issue542Base
 {
     /// <summary>背景の処理がまだこの受付を見つけていないこと（仕事がなく、automaticSend も出ていない）。この試験が作る順番の前提。</summary>
-    protected async Task AssertNotDetectedYetAsync(Setup s, Ready431 r)
+    protected async Task AssertNotDetectedYetAsync(Setup s, Ready431 r, string status = "awaiting_billing")
     {
         Assert.Null(await JobAsync(r.EncounterId));
         Assert.Null(await AutoSendAsync(s.Clerk, r.EncounterId));
-        Assert.Equal("awaiting_billing", await EncounterStatusAsync(r.EncounterId));
+        Assert.Equal(status, await EncounterStatusAsync(r.EncounterId));
+    }
+
+    /// <summary>
+    /// 最初の一回りの前に、職員が来院（持ち主が receipt_system なら結び付け）を済ませ、レセコンで会計し、ZERO で「会計済み」にし終える。中途データは送っていない。
+    /// receipt_system では「会計待ち」を通らず、「診察終了」から直接「会計済み」になる（#542 の AC2）。持ち主の設定は呼び出し側が先に変えておく。
+    /// </summary>
+    protected async Task<Ready431> SettledBeforeTheFirstRoundAsync(Setup s, int person, string owner = ZeroOwner)
+    {
+        Ready431 r;
+        if (owner == ReceiptSystemOwner)
+        {
+            r = await FinalizedAsync(s, person);
+            await LinkLaterAsync(r, person);
+            Assert.Equal("examination_finished", await EncounterStatusAsync(r.EncounterId));
+        }
+        else
+        {
+            r = await StaffSentVisitFirstAsync(s, person);
+        }
+
+        var body = Distinct(person);
+        var c = new Case542(r, person, (string)body["nameKana"]!,
+            DateOnly.ParseExact((string)body["birthDate"]!, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture));
+        if (owner == ZeroOwner) RegisterPatientAtReceipt(s.Tenant.Id, c.Number, c.Kana, c.Birth); // ZERO の来院の送信は識別情報を送らないので、相手の患者の台帳に置く（#542 の準備と同じ）
+        await SettledAtReceiptAsync(c);
+        await SettleOkAsync(c);
+        await AssertNotDetectedYetAsync(s, r, "settled");
+        Assert.Equal(0, await SubmissionCountAsync(r.EncounterId, "medical_data"));
+        return r;
     }
 
     /// <summary>確定した受付の来院を、最初の一回りの前に職員が送り終える（受理）。</summary>
@@ -156,6 +185,48 @@ public sealed class Issue1061StaffSentFirstTests : Issue1061Base
         Assert.Equal("superseded", StateName(await AutoSendAsync(s.Clerk, r.EncounterId)));
         await AssertStatusAsync(await SendMdAsync(s.Clerk, r.EncounterId, r.PatientId), HttpStatusCode.Conflict, "already-submitted");
         Assert.Equal(1, await SubmissionCountAsync(r.EncounterId, "medical_data"));
+    }
+
+    // ======================= 見つける前に「会計済み」まで進んだ受付 =======================
+
+    [Theory]
+    [Trait("Status", "Pending")]
+    [Trait("Req", "REQ-501-2")]
+    [Trait("Hazard", "HZ-107")]
+    [InlineData(ZeroOwner)]
+    [InlineData(ReceiptSystemOwner)]
+    public async Task BL8_09_when_the_encounter_was_settled_before_the_job_was_made_the_medical_data_is_sent_once_or_shown_as_not_sent_and_the_encounter_stays_settled(string owner)
+    {
+        var s = await SetUpReceptionAsync();
+        if (owner == ReceiptSystemOwner) await SetOwnerAsync(s, ReceiptSystemOwner);
+        await UseOnFinalizeAsync(s);
+        var live = Md().LiveCount(s.Tenant.Id);
+        var r = await SettledBeforeTheFirstRoundAsync(s, 1, owner);
+        var visits = owner == ZeroOwner ? 1 : 0; // receipt_system の来院はレセコンの側で作るので、ZERO からは送らない
+
+        await RoundsAsync(s, 4);
+
+        var sent = await AssertNotSilentlyMissingAsync(s, r, "（会計済み）");
+        Assert.Equal(sent ? 1 : 0, CallsOf("SubmitMedicalDataAsync"));
+        Assert.Equal(visits, await SubmissionCountAsync(r.EncounterId, "visit_registration"));
+        Assert.Equal(visits, CallsOf("SubmitVisitAsync"));
+        await AssertStillSettledOnceAsync(s, r);
+
+        // 後から職員が手で送っても、中途データは1つ。受付は会計済みのまま
+        await AssertStaffCannotMakeASecondMedicalDataAsync(s, r, sent);
+        Assert.Equal(1, CallsOf("SubmitMedicalDataAsync"));
+        Assert.Equal(live + 1, Md().LiveCount(s.Tenant.Id));
+        Assert.Equal(visits, CallsOf("SubmitVisitAsync"));
+        await AssertStillSettledOnceAsync(s, r);
+    }
+
+    /// <summary>受付は「会計済み」のまま、会計済みの記録・使った伝票・「会計済み」への変化は1つずつ。</summary>
+    private async Task AssertStillSettledOnceAsync(Setup s, Ready431 r)
+    {
+        await AssertSettledAsync(r.EncounterId);
+        Assert.Equal((1L, 1L), (await ConfirmationsAsync(s.Tenant), await ConfirmedInvoicesAsync(s.Tenant)));
+        Assert.Single(await RowsAdminAsync(
+            "SELECT cause FROM reception.encounter_status_change WHERE encounter_id = @e AND to_status = 'settled'", ("e", Guid.Parse(r.EncounterId))));
     }
 
     // ======================= 途中・失敗 =======================
