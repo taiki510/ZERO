@@ -192,6 +192,8 @@ export type CreateAppointmentBody = {
   readonly memo: string | null
   readonly sameDayAcknowledged: boolean
   readonly identityLinkAcknowledged: boolean
+  /** 次回の目安から作るときの、もとの受付（next-visit-guide.md 6.6）。サーバーが予約の患者と受付の患者を照らす。目安からでなければ送らない。 */
+  readonly sourceEncounterId?: string
 }
 
 export type WriteResult = { readonly appointmentId: string; readonly status: AppointmentStatus; readonly lastSequence: number }

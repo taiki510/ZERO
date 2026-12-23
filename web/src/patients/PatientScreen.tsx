@@ -24,6 +24,7 @@ import { Dialog, Notice, PatientNumber } from '../ui'
 import { AcceptPanel } from '../reception/AcceptPanel'
 import { useHasPermission } from '../auth/permissions'
 import { fetchPatientAppointments, type AppointmentRow } from '../appointments/api'
+import type { GuideSource } from '../nextVisit/useGuideSource'
 import { PatientAppointmentsSection, type PatientAppointmentsState } from '../appointments/PatientAppointments'
 
 export type CompareRequest = {
@@ -48,6 +49,9 @@ type Props = {
    * この患者を開いた回だけに渡す（枠が開いた回の印で当て、別の患者・別の回には渡さない）。
    */
   acceptFrom?: { row: AppointmentRow; today: string } | null
+  /** ［次の予約を取る］で開いた回の、もとの受付（next-visit-guide.md 14.5）。予約の節で、予約を作る段を開いた状態にする。 */
+  guideSource?: GuideSource | null
+  onGuideSourceClosed?: () => void
   /** ［受付一覧で見る］（受付一覧を開き、その受付を選ぶ）。 */
   onShowEncounter?: (encounterId: string | null) => void
   /** ［患者を探し直す］（F2 と同じ）。 */
@@ -84,7 +88,7 @@ function fieldValue(d: Demographics, field: string): string {
 const PERM_APPOINTMENT_VIEW = 'appointment.manage.view'
 const PERM_APPOINTMENT_NUTRITION_VIEW = 'appointment.manage.nutrition.view'
 
-export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, onShowEncounter, onSearch, onOpenHistory, background, insurance, insuranceNotice }: Props) {
+export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, guideSource = null, onGuideSourceClosed, onShowEncounter, onSearch, onOpenHistory, background, insurance, insuranceNotice }: Props) {
   const canViewAll = useHasPermission(PERM_APPOINTMENT_VIEW)
   const canViewNutrition = useHasPermission(PERM_APPOINTMENT_NUTRITION_VIEW)
   const canViewAppointments = canViewAll || canViewNutrition
@@ -324,6 +328,8 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
           reload={() => setAppointmentsRequest((n) => n + 1)}
           onSearch={() => onSearch?.()}
           onCreateDirtyChange={setCreateAppointmentDirty}
+          guideSource={guideSource}
+          onGuideSourceClosed={onGuideSourceClosed}
           onAccept={(row) => {
             if (appointments.kind !== 'ok') return
             setAccepted(null)

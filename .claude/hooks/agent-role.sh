@@ -3,7 +3,7 @@
 #   pre            PreToolUse（Edit・Write・NotebookEdit）：関門のファイルを変えられない（guard-gate-files.sh）
 #   stop           Stop：scripts/verify.sh が通らないと終われない（require-verify.sh）。ただし、PMが区切りを
 #                  頼んだ担当（scripts/agents.sh wrapup。担当の記録に wrapup がある）は引き止めない（#319。猶予の中で
-#                  終われなくなるため。区切った担当は verify を通していないことを最終報告に書き、PRのCIが同じ検査をする）
+#                  終われなくなるため。区切った担当は verify を通していないことを最終報告に書き、PRのCIが全件の検査をする）
 #   subagent-stop  SubagentStop：stop と同じ。Agent ツールで動かした担当（サブエージェント）が終わるとき
 # 役割は、次のどちらかが developer・qa ならかける。どちらでもなければ何もしない（PM、オーナーの端末の主のセッション、
 # ほかの役割）。片方を優先しないのは、サブエージェントが親の環境変数を受け継ぐため（仮想マシンの dev-lead が

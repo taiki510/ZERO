@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：作業を閉じる：確かめられない指示がある。「予約あり」を選んだところ（#562）</title>
+<link rel="stylesheet" href="mf.css">
+</head>
+<body>
+<!--
+  docs/specs/missed-lab-follow-up.md の見本。設計メモ 12.6 の K6（作業を閉じる）。確かめられない指示、まだ受診がない指示、ほかの結果のない指示が混じる作業で、「予約あり」を選んだところ。「閉じた後」の文が、見本の中で最も長い場面。
+  後ろの画面は省いた。値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop" role="presentation">
+  <div class="dialog mf-dialog" role="dialog" aria-modal="true" aria-labelledby="d1">
+    <h2 id="d1">作業を閉じる（閉じた作業は開き直せません）</h2>
+    <div class="who">作業の患者：<span class="name">架空 夏男</span>（カクウ ナツオ）　患者ID <b class="mono">0000215</b>　<span class="nw">1970/05/08（満56歳）</span>　男性</div>
+    <p class="ctx"><span class="kind">検査の結果なし</span>　この作業の指示：検査の日 2025/10/02（確かめられない）、まだ受診がない（次回の受診時。結び付いた結果がない）、2026/12/04（結び付いた結果がない）<br>この作業の理由にない、結果のない指示がほかに1件あります。<br>「受診中断」の作業（担当：架空 美咲）は、開いたままです。</p>
+    <div class="dialog-body"><div class="stack">
+      <fieldset class="mf-choices"><legend>閉じ方（既定はありません）</legend>
+        <label class="off"><input type="radio" name="o1" disabled>結果を確かめた（指示の取消を含む）</label>
+        <span class="why">選べません：確かめられない指示があります。結果を本体で確かめたなら、「その他」とメモで閉じてください。</span>
+        <label><input type="radio" name="o1" checked>予約あり</label>
+        <span class="why"><label><input type="radio" name="a1" checked>2026/12/25（金）10:00 予約済み</label></span>
+        <label><input type="radio" name="o1">他院へ移った</label>
+        <label><input type="radio" name="o1">本人が受診を望まない（メモ必須）</label>
+        <label class="off"><input type="radio" name="o1" disabled>連絡がつかない</label>
+        <span class="why">選べません：連絡の記録がありません。</span>
+        <label><input type="radio" name="o1">その他（メモ必須）</label>
+      </fieldset>
+      <label for="n1">メモ</label><textarea id="n1" class="full" rows="2"></textarea>
+    </div></div>
+    <p>閉じる内容：<b>対応済み（予約あり：2026/12/25（金）10:00）</b></p>
+    <div class="notice caution" role="status"><b>注意</b><span>閉じた後：確かめられない指示1件は、この後は拾いません。「閉じた後も条件に当たり続けている患者」にも出ません。結果を本体で確かめてください。まだ受診がない指示（次回の受診時）1件は、次の受診があるまで拾いません。この作業のほかの指示は、予約の日から設定の日数がたっても結果がなければ、もう一度拾います（400日を過ぎた指示は拾いません）。この作業の理由にない1件は、次の抽出でも条件に当たれば、新しい作業になります。</span></div>
+    <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy">作業を閉じる</button></div>
+  </div>
+</div>
+</body>
+</html>

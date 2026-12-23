@@ -39,7 +39,9 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
-.primary:hover:not(:disabled) {
+/* 触れても強調の色の地のまま（白い文字が読めるように。UI-8-2、#1007）。上の「触れたとき」と詳細度を同じにして後に書き、
+   押せない形（aria-disabled を含む）は上書きしない */
+.primary:hover:not(:disabled):not([aria-disabled='true']) {
   background: var(--zero-color-accent);
 }
 
