@@ -128,7 +128,9 @@ async function expectOnTop(item: Locator, what: string): Promise<void> {
   expect(onTop, `${what}が覆われていない`).toBe(true)
 }
 async function openList(page: Page): Promise<void> {
-  await nav(page).getByRole('button', { name: /^栄養指導の一覧/ }).click()
+  const place = nav(page).getByRole('button', { name: /^栄養指導の一覧/ })
+  await expect(place).toBeVisible()
+  await place.click()
   await expect(page.getByRole('heading', { name: /^栄養指導の一覧/, level: 1 })).toBeVisible()
   await expect(page.getByText(/時点の内容/)).toBeVisible()
 }
@@ -136,8 +138,10 @@ async function openExam(page: Page, v: Visit): Promise<void> {
   await nav(page).getByRole('button', { name: '受付一覧' }).click()
   await rowOf(page, v).click()
   await rowOf(page, v).press('Enter')
-  await expect(page.getByRole('heading', { name: new RegExp(`診察　対象：患者ID ${v.number}`) })).toBeVisible()
-  await orders(page).getByRole('tab', { name: /^依頼（/ }).click()
+  await expect(page.getByRole('heading', { name: new RegExp(`診察\\s+対象：患者ID ${v.number}`) })).toBeVisible()
+  const requestTab = orders(page).getByRole('tab', { name: /^依頼（/ })
+  await expect(requestTab).toBeVisible()
+  await requestTab.click()
 }
 
 test('V-23・REQ-412-1・2・3・HZ-010：医師が診察画面で依頼を出し、管理栄養士が一覧から引き受け、医師が［読み直す］と、引き受けた人と日時が3つの画面に出る。同じ読みの別の患者の依頼は引き受け待ちのまま', async ({ browser, page }) => {
