@@ -55,17 +55,23 @@
   resize: vertical;
 }
 
-/* 操作の行：欄や一覧が長くても、面の区画の下に留める（14.6） */
+/*
+ * 操作の行。確定に進める中身なら、欄や一覧が長くても面の区画の下に留める（14.6）。
+ * 目的が空・文字数の超過のあいだは留めない（理由の文で2段になり、これから書く・直す欄を覆うため。V-26）。
+ */
 .acts {
-  position: sticky;
-  bottom: calc(-1 * var(--zero-space-2));
-  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--zero-space-1) var(--zero-space-2);
   padding-block: var(--zero-space-half);
   background: var(--zero-color-surface);
+}
+
+.actsStuck {
+  position: sticky;
+  bottom: calc(-1 * var(--zero-space-2));
+  z-index: 1;
 }
 
 /* 保存の状態は残りの幅を取り、確定のボタンを右の端に寄せる */
@@ -182,9 +188,14 @@
     padding-block: 0;
   }
 
+  /* 保存の状態は「保存しました（06:03）」まで1行に入る幅を残す（折れると行が高くなり、目的の欄の2行目を覆う） */
   .acts {
-    bottom: calc(-1 * var(--zero-space-1));
+    column-gap: var(--zero-space-1);
     padding-block: 0;
+  }
+
+  .actsStuck {
+    bottom: calc(-1 * var(--zero-space-1));
   }
 
   .badge {

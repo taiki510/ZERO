@@ -4,7 +4,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { doctor, fakeApi, haruko, json, problem, type Call } from '../nextVisit/testkit'
 import type { PatientDetail } from '../patients/api'
-import { NutritionRequestPanel, type NutritionSummary } from './NutritionRequestPanel'
+import { NutritionRequestPanel, type NutritionSummary, type NutritionUnsaved } from './NutritionRequestPanel'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
@@ -43,26 +43,31 @@ function serve(lists: (() => Response | Promise<Response>)[], write: (op: string
   })
 }
 const summaries: NutritionSummary[] = []
+const unsaved: NutritionUnsaved[] = []
 let flush: (() => Promise<boolean>) | null = null
-async function open(over: Partial<Parameters<typeof NutritionRequestPanel>[0]> = {}) {
+type PanelProps = Partial<Parameters<typeof NutritionRequestPanel>[0]>
+const panel = (over: PanelProps) => (
+  <NutritionRequestPanel
+    encounterId="e-1"
+    patient={haruko as unknown as PatientDetail}
+    encounterStatus="in_examination"
+    encounterLine="本日 09:55 受付"
+    accessReason={null}
+    onSummary={(s) => summaries.push(s)}
+    onDirtyChange={() => undefined}
+    onUnsavedChange={(u) => unsaved.push(u)}
+    registerFlush={(f) => {
+      flush = f
+    }}
+    reloadToken={0}
+    revertable={false}
+    {...over}
+  />
+)
+async function open(over: PanelProps = {}) {
   summaries.length = 0
-  const view = render(
-    <NutritionRequestPanel
-      encounterId="e-1"
-      patient={haruko as unknown as PatientDetail}
-      encounterStatus="in_examination"
-      encounterLine="本日 09:55 受付"
-      accessReason={null}
-      onSummary={(s) => summaries.push(s)}
-      onDirtyChange={() => undefined}
-      registerFlush={(f) => {
-        flush = f
-      }}
-      reloadToken={0}
-      revertable={false}
-      {...over}
-    />,
-  )
+  unsaved.length = 0
+  const view = render(panel(over))
   await screen.findByRole('button', { name: '読み直す' })
   return view
 }
@@ -173,7 +178,8 @@ describe('REQ-412-2・HZ-516・HZ-534 取消（14.6。設計メモのレビュ�
     await open()
     const d = await toCancelDialog(/その他/)
     expect(d.textContent).not.toContain('直接伝えてください')
-    await waitFor(() => expect(text()).toContain('依頼を取消しました（10:41）'))
+    await waitFor(() => expect(text()).toContain('依頼を取消しました（10:41）。'))
+    await waitFor(() => expect(text()).toContain('依頼を取消しました（10:41）。架空 栄子に、直接伝えてください。')) // 1行目に、することを先に書く（14.6）
     await waitFor(() => expect(text()).toContain('この依頼は、架空 栄子（管理栄養士）が引き受けています（10:32）'))
   })
 
@@ -223,7 +229,7 @@ describe('REQ-412-1・HZ-510 下書きの保存・破棄（14.6。LU-4 と同じ
       if (call.method === 'GET' && call.url.endsWith('/nutrition-requests')) return json(call.url.includes('/e-1/') ? list({ myDrafts: [draft()] }) : list({ encounterId: 'e-2', myDrafts: [draft({ nutritionRequestId: 'E', purpose: '乙の目的' })] }))
       return call.url.endsWith('/discard') ? slow.promise : undefined
     })
-    const props = { patient: haruko as unknown as PatientDetail, encounterStatus: 'in_examination' as const, encounterLine: '', accessReason: null, onSummary: () => undefined, onDirtyChange: () => undefined, registerFlush: () => undefined, reloadToken: 0, revertable: false }
+    const props = { patient: haruko as unknown as PatientDetail, encounterStatus: 'in_examination' as const, encounterLine: '', accessReason: null, onSummary: () => undefined, onDirtyChange: () => undefined, onUnsavedChange: () => undefined, registerFlush: () => undefined, reloadToken: 0, revertable: false }
     const view = render(<NutritionRequestPanel key="1" encounterId="e-1" {...props} />)
     await waitFor(() => expect(purpose().value).toBe('下書きの目的'))
     fireEvent.click(button('下書きを破棄する'))
@@ -281,6 +287,92 @@ describe('REQ-412-1・HZ-510 下書きの保存・破棄（14.6。LU-4 と同じ
     expect(writes(calls)).toEqual([])
     expect(text()).toContain('保存していません（1000文字を超えた欄があります）')
     expect(purpose().value).toHaveLength(1001)
+  })
+})
+
+describe('UI-4-7・UI-6-2 保存の失敗と回復（14.6）', () => {
+  const created = () => json({ nutritionRequestId: 'N', revision: 1, lastDraftedAt: '2026-12-12T01:20:00Z' }, 201)
+  const savedAs = (call: Call) => json({ nutritionRequestId: 'N', revision: Number(call.body!.expectedRevision) + 1, lastDraftedAt: '2026-12-12T01:20:30Z', complete: true })
+  /** 1回目の保存だけが失敗する。 */
+  const failOnce = () => {
+    let failed = false
+    return (op: string, call: Call) => {
+      if (op === 'nutrition-requests') return created()
+      if (op === 'discard') return json({ nutritionRequestId: 'N' })
+      if (failed) return savedAs(call)
+      failed = true
+      return fail500()
+    }
+  }
+
+  it.each(['自動の保存', '［下書きを保存する］'])('保存に失敗した後、%sで保存できたら、「保存できませんでした」を消す', async (how) => {
+    serve([() => json(list())], failOnce())
+    await open()
+    fireEvent.change(purpose(), { target: { value: '架空の目的' } })
+    fireEvent.click(button('下書きを保存する'))
+    await waitFor(() => expect(text()).toContain('保存できませんでした。入力は残っています。'))
+    vi.useFakeTimers()
+    fireEvent.change(purpose(), { target: { value: '架空の目的の続き' } })
+    if (how === '自動の保存') await act(() => vi.advanceTimersByTimeAsync(3500))
+    else {
+      fireEvent.click(button('下書きを保存する'))
+      await act(() => vi.advanceTimersByTimeAsync(10))
+    }
+    expect(text()).toContain('保存しました（10:20）')
+    expect(text()).not.toContain('保存できませんでした')
+  })
+
+  it('保存に失敗した下書きを破棄したら、失敗の文を残さない', async () => {
+    serve([() => json(list())], failOnce())
+    await open()
+    fireEvent.change(purpose(), { target: { value: '架空の目的' } })
+    fireEvent.click(button('下書きを保存する'))
+    await waitFor(() => expect(text()).toContain('保存できませんでした'))
+    fireEvent.click(button('下書きを破棄する'))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '破棄する' }))
+    await waitFor(() => expect(text()).toContain('依頼の下書きを破棄しました。'))
+    expect(text()).not.toContain('保存できませんでした')
+  })
+
+  it('保存できても、ほかの操作の失敗（取消できなかった理由）は消さない', async () => {
+    serve([() => json(list({ finalized: [row()], myDrafts: [draft()] }))], (op, call) => (op === 'cancel' ? problem(409, 'not-order-author') : op === 'draft' ? savedAs(call) : undefined))
+    await open()
+    await toCancelDialog(/その他/)
+    await waitFor(() => expect(text()).toContain('取消していません。取消できるのは依頼した医師だけです。'))
+    fireEvent.change(purpose(), { target: { value: '直した目的' } })
+    fireEvent.click(button('下書きを保存する'))
+    await waitFor(() => expect(text()).toContain('保存しました（10:20）'))
+    expect(text()).toContain('取消していません。取消できるのは依頼した医師だけです。')
+  })
+
+  it('欄を離れたら、3秒を待たずに保存する（検査の指示の面と同じ）', async () => {
+    const calls = serve([() => json(list())], (op, call) => (op === 'nutrition-requests' ? created() : savedAs(call)))
+    await open()
+    fireEvent.change(purpose(), { target: { value: '架空の目的' } })
+    expect(unsaved.at(-1)).toBe('input')
+    fireEvent.blur(purpose())
+    await waitFor(() => expect(writes(calls).map((c) => c.method)).toEqual(['POST', 'PUT']))
+    await waitFor(() => expect(unsaved.at(-1)).toBe('none'))
+    expect(summaries.at(-1)).toEqual({ kind: 'ok', drafts: 1, finalized: 0 })
+  })
+
+  it('HZ-511 書いているあいだに別の画面で記録が確定された：入力を読めるまま残し、破棄すると画面を離れる前の保存が通る（行き止まりにしない）', async () => {
+    const calls = serve([() => json(list())], (op) => (op === 'nutrition-requests' ? problem(409, 'encounter-examination-finished') : undefined))
+    const view = await open()
+    fireEvent.change(purpose(), { target: { value: '架空の目的' } })
+    fireEvent.click(button('下書きを保存する'))
+    await waitFor(() => expect(text()).toContain('入力は残っていますが、保存していません。'))
+    view.rerender(panel({ encounterStatus: 'examination_finished' }))
+    await waitFor(() => expect(text()).toContain('保存できていない依頼の入力が残っています。'))
+    expect(purpose().value).toBe('架空の目的')
+    expect(purpose().readOnly).toBe(true)
+    expect(screen.queryByRole('button', { name: '内容を確かめて確定する' })).toBeNull()
+    const before = writes(calls).length
+    fireEvent.click(button('下書きを破棄する'))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '破棄する' }))
+    await waitFor(() => expect(screen.queryByLabelText(/依頼の目的/)).toBeNull())
+    expect(await flush!()).toBe(true)
+    expect(writes(calls)).toHaveLength(before)
   })
 })
 

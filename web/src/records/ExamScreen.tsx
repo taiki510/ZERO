@@ -15,7 +15,7 @@ import styles from './ExamScreen.module.css'
 import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../diseases/DiseasePanel'
 import { PrescriptionPanel, type PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
 import { LabOrderPanel, type LabSummary } from '../labOrders/LabOrderPanel'
-import { NutritionRequestPanel, type NutritionSummary } from '../nutritionRequests/NutritionRequestPanel'
+import { NutritionRequestPanel, type NutritionSummary, type NutritionUnsaved } from '../nutritionRequests/NutritionRequestPanel'
 import { timingLabels as labTimingLabels } from '../labOrders/format'
 import { NextVisitGuidePanel, type GuideDirty } from '../nextVisit/NextVisitGuidePanel'
 import { loadingSummary as guideLoading, type GuidePaneSummary } from '../nextVisit/format'
@@ -357,6 +357,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const canRequestNutrition = useHasPermission('order.nutrition_request.confirm.view') && canPrescribe
   const [nrSummary, setNrSummary] = useState<NutritionSummary>({ kind: 'loading' })
   const [nrDirty, setNrDirty] = useState(false)
+  /** 下書きの件数に出ない、保存できていない依頼の入力（14.6。HZ-511）。あるあいだは記録を確定させない。 */
+  const [nrUnsaved, setNrUnsaved] = useState<NutritionUnsaved>('none')
+  const nrHeld: NutritionUnsaved = canRequestNutrition ? nrUnsaved : 'none'
   const nrFlush = useRef<(() => Promise<boolean>) | null>(null)
   const [nrReload, setNrReload] = useState(0)
   const registerNrFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
@@ -390,7 +393,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const draftRef = useRef(draft)
   const clinicalRef = useRef(clinicalInput)
   const blockRef = useRef(block)
+  /** 依頼の面に、確定か破棄を待つものがあるか（記録の保存を待つあいだに書き始めた依頼も拾う）。 */
+  const nrOpenRef = useRef(false)
   useLayoutEffect(() => {
+    nrOpenRef.current = nrHeld !== 'none' || (canRequestNutrition && nrSummary.kind === 'ok' && nrSummary.drafts > 0)
     formRef.current = form
     reasonRef.current = reasonInput
     draftRef.current = draft
@@ -867,6 +873,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     // 保存していない変更があれば先に保存し、保存できた内容（その revision）で確かめさせる（NFR-022 の1、UI-5-2）。
     const d = await saveDraftNow()
     if (d === null || d.recordId === null) return
+    // 保存を待つあいだに依頼を書き始めた：窓を開かない（止まる理由は確定の帯に出ている。HZ-511）
+    if (nrOpenRef.current) return
     setConfirm({
       recordId: d.recordId,
       revision: d.revision,
@@ -1336,7 +1344,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       else if (saved === 'guide-input') setMessage(`次回の目安に、保存していない入力があります（目安は自動では保存されません）。${notReverted}目安を保存するか［入力をやめる］を押してから、もう一度［状態を戻す］を押してください。`)
       else if (saved === 'addendum-input') setMessage(`追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。${notReverted}追記を保存するか入力を消してから、もう一度［状態を戻す］を押してください。`)
       // 保存の失敗は、記録の面・処方の面・検査の面がそれぞれ理由を出している。記録の面に理由がまだなければ、戻していないことを出す
-      else setMessage((prev) => prev ?? `保存できなかった入力があるため、${notReverted}保存してから、もう一度［状態を戻す］を押してください。`)
+      else setMessage((prev) => prev ?? `保存できなかった入力があるため、${notReverted}保存するか破棄してから、もう一度［状態を戻す］を押してください。`)
     } finally {
       setRevertSaving(false)
     }
@@ -1351,8 +1359,19 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   // 種類が3つになっても 1366 の幅で2行に収める。lab-orders-and-nutrition-requests.md 14.6）。0件の種類は書かない。誰の下書きかは面に任せる。
   // 面を開くボタンは1つにし、最初に下書きのある面を開く。
   const draftTabs = ([['prescription', rxDrafts], ['lab', labDrafts], ['nutrition', nrDrafts]] as const).filter(([, n]) => n > 0)
-  const firstDraftTab = draftTabs[0]?.[0]
-  const draftsReason = draftTabs.length === 0 ? null : `先に、${draftTabs.map(([t, n]) => `${orderTabNames[t]} ${n}`).join('・')} の下書きを確定か破棄してください`
+  // 依頼は、最初の保存が終わるまでサーバーに下書きがなく、件数にもサーバーの 409 にも出ない。保存できていない入力そのものを理由にする（HZ-511）。
+  const firstDraftTab = nrHeld === 'stopped' ? 'nutrition' : (draftTabs[0]?.[0] ?? (nrHeld === 'input' ? 'nutrition' : undefined))
+  const draftCounts = draftTabs.map(([t, n]) => `${orderTabNames[t]} ${n}`).join('・')
+  const draftsReason =
+    nrHeld === 'stopped'
+      ? '依頼の面が止まっているため、確定できません。受付一覧から開き直してください'
+      : nrHeld === 'input'
+        ? draftTabs.length === 0
+          ? '先に、依頼の保存していない入力を保存か破棄してください'
+          : `先に、${draftCounts} の下書きと、依頼の保存していない入力を確定か破棄してください`
+        : draftTabs.length === 0
+          ? null
+          : `先に、${draftCounts} の下書きを確定か破棄してください`
   const isCorrection = draft.versionNumber > 1
   const baseVersion = isCorrection ? records.finalizedVersions.find((v) => v.recordId === draft.recordId) : undefined
   // 確定の帯に出す理由は、どの組み合わせでも1つの文だけにする（帯の2行の高さに収める）。
@@ -1572,7 +1591,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           ? [
               {
                 id: 'nutrition',
-                label: `依頼${nrSummary.kind === 'loading' ? '' : nrSummary.kind === 'failed' ? '（読めません）' : `（下書き ${nrSummary.drafts}・確定 ${nrSummary.finalized}）`}`,
+                label: `依頼${nrHeld === 'stopped' ? '（止まっています）' : nrHeld === 'input' ? '（保存していない入力あり）' : nrSummary.kind === 'loading' ? '' : nrSummary.kind === 'failed' ? '（読めません）' : `（下書き ${nrSummary.drafts}・確定 ${nrSummary.finalized}）`}`,
                 panel: (
                   <NutritionRequestPanel
                     key={`${patient.patientId}:${encounterId}`}
@@ -1583,6 +1602,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                     accessReason={accessReason}
                     onSummary={setNrSummary}
                     onDirtyChange={setNrDirty}
+                    onUnsavedChange={setNrUnsaved}
                     registerFlush={registerNrFlush}
                     reloadToken={nrReload}
                     revertable={revertable}
@@ -1991,7 +2011,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           )}
           {canRequestNutrition && (
             <p>
-              この受付の栄養指導の依頼：{nrSummary.kind !== 'ok' ? '確かめられませんでした' : nrSummary.finalized === 0 ? 'なし' : `確定 ${nrSummary.finalized} 件`}。記録を確定すると、この受付に依頼を足せなくなります。
+              この受付の栄養指導の依頼：{nrSummary.kind !== 'ok' || nrHeld !== 'none' ? '確かめられませんでした' : nrSummary.finalized === 0 ? 'なし' : `確定 ${nrSummary.finalized} 件`}。記録を確定すると、この受付に依頼を足せなくなります。
             </p>
           )}
           {/* 次回の目安は確定の対象でない（窓の［確定する］は目安を送らない。14.3）。入力中でも確定は止めない */}

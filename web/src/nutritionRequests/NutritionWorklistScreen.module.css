@@ -156,14 +156,13 @@
   white-space: normal;
 }
 
-/* 選んだ行の帯：本体の下に留める。上に 2px の濃い線（ほかの一覧と同じ） */
+/* 選んだ行の帯：本体の下に留める。上に 2px の濃い線。ボタンは患者の行の下の左の端に固定する（氏名の長さで動かさない。ほかの一覧と同じ） */
 .band {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--zero-space-1) var(--zero-space-4);
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-1);
   padding: var(--zero-space-1) var(--zero-space-4);
   border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
   background: var(--zero-color-surface);
