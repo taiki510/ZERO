@@ -1,0 +1,63 @@
+/*
+ * 処方の訂正・取消（U-4。#1071、docs/specs/prescriptions-ui.md 14節）の見本で足す見た目。
+ * 値は visual/tokens.css の変数から読む（visual/components.css が読み込む）。色や大きさの直接の値は書かない。
+ * 外部から何も読み込まない。
+ */
+@import url("visual/components.css");
+
+/* ---------- 処方のカード（14.3） ---------- */
+.rxc { border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: var(--zero-space-1) var(--zero-space-2); margin-bottom: var(--zero-space-2); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--zero-space-1); }
+.rxc .l1 { display: flex; gap: var(--zero-space-2); align-items: baseline; flex-wrap: wrap; }
+.rxc .l1 h3 { margin: 0; }
+.rxc ol { margin: 0; padding-left: var(--zero-space-5); line-height: var(--zero-line-height-dense); }
+.rxc .ops { display: flex; flex-wrap: wrap; gap: var(--zero-space-2); align-items: center; }
+/* 取消の入口は、よく使う操作から間を空けて右の端に置く（UI-2-6） */
+.rxc .ops .cancel { margin-left: auto; }
+.rxc button { min-height: var(--zero-control-height-small); font-size: var(--zero-font-size-sub); }
+/* 訂正の下書き：下書きと同じ形（破線と淡い地。UI 4節） */
+.rxc.draft { border: var(--zero-border-width-strong) dashed var(--zero-color-border-strong); background: var(--zero-color-draft-subtle); }
+.rxc.draft .reason { display: flex; gap: var(--zero-space-2); align-items: center; }
+.rxc.draft .reason label { white-space: nowrap; }
+.rxc.draft .reason .box { flex: 1; min-width: 0; }
+/* 元の版との違いは、行のすぐ下に続けて出す（列を足すと面の幅からはみ出す） */
+.rxc.draft tr.diff td { font-size: var(--zero-font-size-sub); padding-top: 0; }
+.rxc.draft table.rows th { position: static; }
+.rxc.draft table.rows .box { display: inline-block; min-height: var(--zero-control-height-small); padding: 0 var(--zero-space-2); }
+/* 取消した処方・訂正済みの版：灰系の地。打ち消し線は使わない（UI 4節） */
+.rxc.voided { background: var(--zero-color-voided-subtle); }
+.notices { display: grid; gap: var(--zero-space-1); margin-bottom: var(--zero-space-2); }
+.notices .notice { padding: var(--zero-space-1) var(--zero-space-2); line-height: var(--zero-line-height-dense); }
+.notices .notice button { min-height: var(--zero-control-height-small); font-size: var(--zero-font-size-sub); }
+
+/* 診察終了以後で記録の下書きがないとき、1600px 未満では指示の面を広くする（14.3。記録は読むだけなので V-02 の対象でない） */
+@media (max-width: 1599px) {
+  .write.finished { grid-template-rows: minmax(0, 1fr) minmax(0, 1.7fr); }
+}
+.done-soap { border-style: solid; border-width: var(--zero-border-width); background: var(--zero-color-surface); }
+.done-soap .content { overflow: auto; min-height: 0; }
+
+/* ---------- 確かめの窓（14.5・14.6） ---------- */
+.dialog { gap: var(--zero-space-2); padding: var(--zero-space-3) var(--zero-space-4); width: min(920px, 92vw); }
+.dialog .dialog-body { display: grid; gap: var(--zero-space-2); align-content: start; }
+.dialog table.rx { border-collapse: collapse; width: 100%; }
+.dialog table.rx th, .dialog table.rx td { text-align: left; vertical-align: top; padding: var(--zero-space-1) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); line-height: var(--zero-line-height-dense); }
+.dialog table.rx th { color: var(--zero-color-text-muted); font-size: var(--zero-font-size-sub); font-weight: var(--zero-font-weight-regular); }
+.dialog table.rx td.new { font-weight: var(--zero-font-weight-bold); }
+.dialog .sec-title { font-weight: var(--zero-font-weight-bold); }
+.dialog .radios { display: flex; gap: var(--zero-space-4); align-items: center; flex-wrap: wrap; }
+.dialog .radios label, .dialog .ack label { display: flex; gap: var(--zero-space-1); align-items: center; font-weight: var(--zero-font-weight-regular); }
+.dialog .reason-field { display: grid; gap: var(--zero-space-1); }
+.dialog .reason-field .box { min-height: calc(var(--zero-control-height) * 1.4); }
+.dialog .notice { padding: var(--zero-space-1) var(--zero-space-2); }
+.dialog .acts { padding-top: var(--zero-space-2); }
+
+/* ---------- 場面を並べる見本（pc-states.html） ---------- */
+.states { padding: var(--zero-space-4); display: grid; gap: var(--zero-space-4); grid-template-columns: 1fr 1fr; align-items: start; }
+.states section { background: var(--zero-color-surface); border: var(--zero-border-width) solid var(--zero-color-border); border-radius: var(--zero-radius-panel); padding: var(--zero-space-3); }
+.states h2 { font-size: var(--zero-font-size-heading-3); margin: 0 0 var(--zero-space-2); }
+
+/* 受付一覧の状態の列（rl.css と同じ形） */
+table.list td .st { display: flex; align-items: flex-start; gap: var(--zero-space-3); }
+table.list td .st .marks { display: flex; flex-wrap: wrap; gap: var(--zero-space-1); width: calc(var(--zero-font-size-sub) * 22.5); }
+table.list td .st .mark { padding: 0 var(--zero-space-1); }
+.mark.muted { border-color: transparent; color: var(--zero-color-text-muted); }

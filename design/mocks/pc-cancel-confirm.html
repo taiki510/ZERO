@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：処方を取消にする確かめの窓（取り違え・診察終了）（#1071）</title>
+<link rel="stylesheet" href="pc.css">
+</head>
+<body>
+<!--
+  docs/specs/prescriptions-ui.md 14.6 の見本。pc-exam.html の処方1で［取消にする］を押し、区分・理由・確かめのチェックを入れた状態。
+  今日の「診察終了」で会計連携が始まっておらず、状態を戻せる場面。開いたときのフォーカスは見出しで、Enter 1回では取消にならない（UI-5-4）。
+  値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="t">
+    <h2 id="t" tabindex="-1">処方を取消にする</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+    <p class="ctx">操作している受付：2026/12/23 09:55 受付（本日）　糖尿病内科　担当 架空 一郎　診察終了</p>
+    <p><b>次の処方を取消にします。取消にした処方は元に戻せません。</b></p>
+    <div class="dialog-body">
+      <div class="sec-title">院外処方　第1版（確定：架空 一郎 2026/12/23 10:31）</div>
+      <table class="rx">
+        <thead><tr><th>行</th><th>薬</th><th>量（入れた量）</th><th>用法</th><th>日数</th></tr></thead>
+        <tbody><tr><td>1</td><td>架空血糖降下薬X錠 250</td><td>1回量 1錠（製剤量）</td><td>1日2回 朝夕食後</td><td>28日分</td></tr><tr><td>2</td><td>架空降圧薬Y錠 5</td><td>1回量 1錠（製剤量）</td><td>1日1回 朝食後</td><td>28日分</td></tr></tbody>
+      </table>
+      <div class="notice caution"><b>注意</b><span>この受付は「診察終了」なので、このままでは処方を出し直せません。出し直すときは、受付一覧で［状態を戻す］で「診察中」に戻してから書きます（会計連携の送信が始まると戻せません）。</span></div>
+      <div class="radios" role="radiogroup" aria-labelledby="k"><span class="sec-title" id="k">区分</span>
+        <label><input type="radio" name="c" checked> 取り違え（別の患者・別の受付に確定した）</label>
+        <label><input type="radio" name="c"> その他</label></div>
+      <div class="notice caution"><b>注意</b><span>正しい患者の処方は、まだ出ていません。取消の後に、正しい患者の受付を開いて、新しく処方を書いてください。</span></div>
+      <div class="reason-field"><label for="r">理由（1〜500文字。空白だけは入れられません）</label><div class="box" id="r">同じ読みの別の患者（患者ID 0000102）の処方を確定した。</div></div>
+      <div class="ack"><label><input type="checkbox" checked> この受付では、このままでは処方を出し直せないことを確かめた</label></div>
+    </div>
+    
+    <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy">取消にする</button></div>
+  </div>
+</div>
+</body>
+</html>

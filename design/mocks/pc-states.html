@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：処方の訂正・取消の状態ごとの表示（#1071）</title>
+<link rel="stylesheet" href="pc.css">
+</head>
+<body>
+<!--
+  docs/specs/prescriptions-ui.md 14.8・14.10〜14.13 の見本。1枠が1つの場面。
+  値・氏名はすべて架空。
+-->
+<div class="states">
+  <section><h2>版の一覧（［古い版を見る］。取消した処方）</h2>
+    <article class="rxc voided"><div class="l1"><h3>院外処方の版</h3><span class="state voided">取消（架空 一郎 2026/12/23 11:02）</span><button>閉じる</button></div>
+      <div>第2版（取消のときの版。確定：架空 一郎 12/23 10:36）　訂正の理由：投与総量を 1本 から 2本 に直した。　<button aria-expanded="false">中身を開く</button></div>
+      <div>第1版 <span class="state voided">訂正済み（第2版に置き換え）</span>　確定：架空 一郎 12/23 10:31　<button aria-expanded="true">中身を閉じる</button></div>
+      <div class="notice"><b>お知らせ</b><span>第1版（古い版）の中身です。今の処方ではありません。</span></div>
+      <ol><li>架空外用薬Z軟膏 0.1%　投与総量 1本（製剤量）　1日2回 塗布</li></ol></article></section>
+  <section><h2>書き手でない医師が開いたとき</h2>
+    <article class="rxc"><div class="l1"><h3>処方1　院外処方</h3><span class="state confirmed">確定（第1版。確定：架空 二郎 2026/12/23 10:31）</span></div><ol><li>架空血糖降下薬X錠 250　1回量 1錠（製剤量）　1日2回 朝夕食後　28日分</li></ol>
+      <div class="ops"><button>処方箋を印刷する</button><span class="sub">訂正・取消は、確定した医師（架空 二郎）だけができます。</span></div></article></section>
+  <section><h2>別の医師が訂正しているとき</h2>
+    <article class="rxc"><div class="l1"><h3>処方1　院外処方</h3><span class="state confirmed">確定（第1版。確定：架空 二郎 2026/12/23 10:31）</span><span class="mark caution">訂正中</span></div><ol><li>架空血糖降下薬X錠 250　1回量 1錠（製剤量）　1日2回 朝夕食後　28日分</li></ol>
+      <div class="sub">架空 二郎 医師が第2版を書いています。上は訂正する前の内容です。</div></article></section>
+  <section><h2>前回の処方・写す元の候補の「訂正中」</h2>
+    <p><b>処方　前回（11/25）</b>　<span class="state confirmed">確定</span>　<span class="mark caution">訂正中</span> 訂正する前の内容です</p><p>架空血糖降下薬X錠 250　1回量 1錠（製剤量）　1日2回 朝夕食後　28日分</p><p><button>前回の処方を写す</button></p></section>
+  <section><h2>別の画面で訂正されていた（409。取消の窓の中）</h2>
+    <div class="notice error" role="alert"><b>エラー</b><span>取消にしていません。この処方は、別の画面で訂正されて第2版になっています。上の内容を第2版に替えました。確かめてから、もう一度［取消にする］を押してください。</span></div></section>
+  <section><h2>開いている患者・受付と合わない（409）</h2>
+    <div class="notice error" role="alert"><b>エラー</b><span>この画面は、開いている患者・受付と合いません。取消にしていません。受付一覧から開き直してください。</span></div></section>
+  <section><h2>結果が分からないまま窓を閉じた後</h2>
+    <div class="notice caution"><b>注意</b><span>処方（架空血糖降下薬X錠 250）を取消にできたかどうか、まだ確かめていません。 <button>取消にできたか確かめる</button></span></div></section>
+  <section><h2>記録・病名を取消した後に処方が残っている</h2>
+    <div class="notice caution"><b>注意</b><span>この受付に、確定した処方が 1件残っています。別の患者のものなら、処方も取消にしてください。 <button>処方の面を開く</button></span></div></section>
+  <section><h2>訂正の後（院内へ直した。印刷した紙がある）</h2>
+    <div class="notice success"><b>完了</b><span>処方（架空血糖降下薬X錠 250 ほか1剤）の訂正を確定しました（10:46）。第1版は［古い版を見る］で読めます。</span></div>
+    <div class="notice caution"><b>注意</b><span>この処方の処方箋（第1回）は古い版の紙になりました。院内処方になったので、新しい処方箋は刷りません。患者がすでに薬局で薬を受け取っていると、院内の薬と二重に渡ります。院内の薬を渡す前に、薬局で受け取っていないかを確かめ、古い紙の始末を医事職員に頼んでください。 <button>処方箋の画面を開く</button></span></div></section>
+  <section><h2>一覧の空・失敗（処方の訂正の下書き）</h2>
+    <p>確定も破棄もしていない処方の訂正はありません。</p>
+    <div class="notice error"><b>エラー</b><span>処方の訂正の下書きを読み込めませんでした。［一覧を読み直す］を押してください（下書きがないという意味ではありません）。</span></div></section>
+</div>
+</body>
+</html>

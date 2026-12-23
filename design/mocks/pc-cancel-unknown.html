@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：処方の取消の結果が分からないときの窓（8行・長い氏名）（#1071）</title>
+<link rel="stylesheet" href="pc.css">
+</head>
+<body>
+<!--
+  docs/specs/prescriptions-ui.md 14.6・14.10 の見本。窓が最も長くなる場面（処方8行・氏名とカナが長い・同じ読みの印・会計待ち・結果が分からない）。
+  患者・受付・知らせ・ボタンは留め、内容の区画だけがスクロールする（V-18）。入力は変えられず、同じ要求で確かめ直す。
+  値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="t">
+    <h2 id="t" tabindex="-1">処方を取消にする</h2>
+    <div class="who">対象の患者：<span class="name">架空長氏名 春之進左衛門次郎</span>（カクウナガシメイ ハルノシンザエモンジロウ）　患者ID <b class="mono">0000199</b>　1958/03/14（満68歳）　男　<span class="mark">同じ読みの患者あり</span></div>
+    <p class="ctx">操作している受付：2026/12/23 09:20 受付（本日）　糖尿病内科　担当 架空 一郎　会計待ち</p>
+    <p><b>次の処方を取消にします。取消にした処方は元に戻せません。</b></p>
+    <div class="dialog-body">
+      <div class="sec-title">院外処方　第1版（確定：架空 一郎 2026/12/23 09:48）</div>
+      <table class="rx">
+        <thead><tr><th>行</th><th>薬</th><th>量（入れた量）</th><th>用法</th><th>日数</th></tr></thead>
+        <tbody><tr><td>1</td><td>架空血糖降下薬X錠 250</td><td>1回量 1錠（製剤量）</td><td>1日2回 朝夕食後</td><td>28日分</td></tr><tr><td>2</td><td>架空降圧薬Y錠 5</td><td>1回量 1錠（製剤量）</td><td>1日1回 朝食後</td><td>28日分</td></tr><tr><td>3</td><td>架空脂質低下薬W錠 10</td><td>1日量 10mg（成分量）</td><td>1日1回 夕食後</td><td>28日分</td></tr><tr><td>4</td><td>架空インスリンV注</td><td>朝 6単位・昼 4単位・夕 8単位（製剤量）<br><span class="sub">投与総量 3キット（製剤量）</span></td><td>1日3回 毎食直前</td><td>28日分</td></tr><tr><td>5</td><td>架空胃薬U錠 100</td><td>1回量 1錠（製剤量）</td><td>1日3回 毎食後</td><td>28日分</td></tr><tr><td>6</td><td>架空整腸薬T散</td><td>1回量 0.5g（製剤量）</td><td>1日3回 毎食後</td><td>14日分</td></tr><tr><td>7</td><td>架空便秘薬S錠 12</td><td>1回量 2錠（製剤量）</td><td>1日1回 就寝前</td><td>28日分</td></tr><tr><td>8</td><td>架空外用薬Z軟膏 0.1%</td><td>投与総量 2本（製剤量）</td><td>1日2回 塗布</td><td>―</td></tr></tbody>
+      </table>
+      <div class="notice caution"><b>注意</b><span>この受付は「会計待ち」なので、この受付では処方を出し直せません。出し直すときは、新しい受付が要ります。</span></div>
+      <div class="radios" role="radiogroup" aria-labelledby="k"><span class="sec-title" id="k">区分</span>
+        <label><input type="radio" name="c" checked> 取り違え（別の患者・別の受付に確定した）</label>
+        <label><input type="radio" name="c"> その他</label></div>
+      <div class="notice caution"><b>注意</b><span>正しい患者の処方は、まだ出ていません。取消の後に、正しい患者の受付を開いて、新しく処方を書いてください。</span></div>
+      <div class="reason-field"><label for="r">理由（1〜500文字。空白だけは入れられません）</label><div class="box" id="r">同じ読みの別の患者（患者ID 0000198）の処方を確定した。</div></div>
+      <div class="ack"><label><input type="checkbox" checked disabled> この受付では処方を出し直せないことを確かめた</label></div>
+    </div>
+    <div class="notice caution" role="alert"><b>注意</b><span>取消にできたかどうか確かめられませんでした。［取消にできたか確かめる］を押してください（同じ取消を確かめるので、二重にはなりません）。</span></div>
+    <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy">取消にできたか確かめる</button></div>
+  </div>
+</div>
+</body>
+</html>
