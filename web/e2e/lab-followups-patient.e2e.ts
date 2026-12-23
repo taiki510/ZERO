@@ -186,6 +186,26 @@ async function openExam(page: Page, p: Person): Promise<void> {
   await expect(page.getByRole('heading', { name: new RegExp(`診察\\s*対象：患者ID ${p.number}`) })).toBeVisible()
 }
 
+/**
+ * 診察画面の［検査結果］のタブを開き、開いたときの読み直しが終わるまで待つ。
+ * タブを押すと、先に読んであった内容が一瞬出てから「検査結果を読み込んでいます…」に替わり、読み終わるとまた出る。押してすぐ位置を測ると、
+ * 消えた瞬間に当たって落ちる（PR #1090 の動作確認 M2）。読み直しは表 → 報告の順なので、押した後の表の読みに続く報告の読みの応答を待つ。
+ */
+async function openLabTab(page: Page, p: Person): Promise<void> {
+  // 診察画面を開いたときの読みが終わると、タブの名前に件数が出る（この後の表の読みは、押したことによる読み直しだけ）
+  await expect(labTab(page)).toHaveText(/未確認 \d+/)
+  let reread = false
+  const asked = page.waitForRequest((r) => {
+    const path = new URL(r.url()).pathname
+    if (path === `/api/patients/${p.patientId}/lab-results`) reread = true
+    return reread && r.method() === 'GET' && /^\/api\/lab-reports\/[^/]+$/.test(path)
+  })
+  await labTab(page).click()
+  const response = await (await asked).response()
+  expect(response?.status(), '読み直した報告の応答').toBe(200)
+  await expect(page.getByRole('article', { name: /^検査結果 採取/ })).toBeVisible()
+}
+
 /** 窓の患者の識別（氏名・患者ID・生年月日・年齢）と、実行のボタン・閉じるボタンが、項目ごとに全部見える（V-13）。 */
 async function expectDialogWhole(d: Locator, p: Person, when: string, action: string, cancel: string): Promise<void> {
   await expectWhole(d.getByText(p.name).last(), `${when}：窓の氏名`)
@@ -336,7 +356,7 @@ test('V-12・V-13（受診時に説明したと記録する窓・確認の続き
       return Math.max(...rects.map((r) => r.top)) - Math.min(...rects.map((r) => r.top)) < Math.min(...rects.map((r) => r.height))
     })
     expect(lines, `${at}：見出しが2行に折れた`).toBe(true)
-    await labTab(page).click()
+    await openLabTab(page, p1)
     await expectWhole(page.getByText(/受診時に説明する結果：\s*1件/).last(), `${at} 件数の行`)
     const explain = page.getByRole('article', { name: /^検査結果 採取/ }).getByRole('button', { name: '受診時に説明したと記録する' })
     await expectWhole(explain, `${at} ［受診時に説明したと記録する］`)
@@ -360,8 +380,8 @@ test('V-12・V-13（受診時に説明したと記録する窓・確認の続き
     // V-13：確認の続きの段（P2 の未確認の報告を1つずつ使う）
     const lab = labs2[1 - i]! // 開くのは未確認のうち古い順（13.3 の決め方）
     await openExam(page, p2)
-    await labTab(page).click()
-    const report = page.getByRole('article', { name: `検査結果 採取 ${slash(lab.collectedOn)}` })
+    await openLabTab(page, p2)
+    const report= page.getByRole('article', { name: `検査結果 採取 ${slash(lab.collectedOn)}` })
     await report.getByRole('button', { name: '確認済みにする' }).click()
     await page.getByRole('dialog').getByRole('button', { name: '確認済みにする', exact: true }).click()
     const next = page.getByRole('dialog', { name: '検査結果を確認済みにしました' })
@@ -393,8 +413,8 @@ test('K-12・K-13・HZ-570・HZ-571・HZ-575・FS-7（指示・説明・対応�
 
   await openExam(page, p1)
   await expect(labTab(page)).toHaveText(/未確認 1・受診時に説明 1/)
-  await labTab(page).click()
-  const fresh = page.getByRole('article', { name: `検査結果 採取 ${slash(labs1[0]!.collectedOn)}` })
+  await openLabTab(page, p1)
+  const fresh= page.getByRole('article', { name: `検査結果 採取 ${slash(labs1[0]!.collectedOn)}` })
   await fresh.getByRole('button', { name: '確認済みにする' }).click()
   const first = page.getByRole('dialog')
   await expect(first).toContainText(p1.number)

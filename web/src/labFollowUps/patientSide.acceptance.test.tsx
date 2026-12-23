@@ -258,7 +258,8 @@ function serve(w: World): Call[] {
         })
       return write(body, () => {
         const kind = w.kinds.find((k) => k.kindId === body.kindId)!
-        const completion = body.completeAtVisit === true ? { occurredAt: body.occurredAt, method: 'explained_at_visit', encounterId: body.encounterId } : null
+        // 日時が null なら、本物と同じくサーバーの時刻で残す（設計メモ 6.2）
+        const completion = body.completeAtVisit === true ? { occurredAt: body.occurredAt ?? now,method: 'explained_at_visit', encounterId: body.encounterId } : null
         const f = followUp(`f-new${++seq}`, r.who, r.reportId, kind, { memo: body.memo ?? null, instructedAt: now, completion, state: completion === null ? 'pending' : 'completed' })
         w.followUps.push(f)
         return { followUpId: f.followUpId, patientId: f.patientId, state: f.state, instructedBy: 'd-1', instructedAt: now, completion }
@@ -761,7 +762,9 @@ describe('REQ-605・HZ-575・HZ-570 確認の窓の続き（13.7 の1・2。lf-c
     await waitFor(() => expect(posts(calls, '/follow-ups')).toHaveLength(1))
     const body = posts(calls, '/follow-ups')[0]!.body!
     expect(body).toMatchObject({ patientId: 'p-1', reviewId: 'rv-r-1-1', kindId: 'k-explain', completeAtVisit: true, encounterId: 'e-1' })
-    expect(new Date(String(body.occurredAt)).toISOString()).toBe('2026-12-18T01:10:00.000Z')
+    // 「いま」の日時は端末の時刻を送らず、項目を null で送ってサーバーの時刻で残す（設計メモ 6.2）。端末の時計が進んでいると「今より後」と断られ、
+    // この段には日時の欄がなく直せないため（PR #1090 のコード M1）。省略（undefined）や空の文字でなく、null そのものを確かめる
+    expect(body).toHaveProperty('occurredAt', null)
     expect(posts(calls, '/actions')).toEqual([])
     await waitFor(async () => expect(flat(await article())).toMatch(/受診時に説明.{0,12}対応済み/))
   })
