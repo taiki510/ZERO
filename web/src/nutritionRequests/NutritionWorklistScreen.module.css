@@ -1,0 +1,179 @@
+/*
+ * 栄養指導の一覧（NW1。lab-orders-and-nutrition-requests.md 14.3）。器は一覧の型（対応待ちの一覧 LabFollowUpListScreen.module.css と同じ形）。
+ * 本体の高さいっぱいに置き（Workspace の mainWork）、④の表の区画だけがスクロールする。
+ */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+.head,
+.filters {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.muted {
+  color: var(--zero-color-text-muted);
+}
+
+.second {
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 絞り込み：続いたボタンの組。選んでいるものは淡い強調の地・太字・下の太い線（色だけにしない） */
+.seg {
+  display: inline-flex;
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  overflow: hidden;
+}
+
+.seg button {
+  min-height: var(--zero-control-height-small);
+  padding: 0 var(--zero-space-2);
+  border: 0;
+  border-radius: 0;
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-sub);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.seg button + button {
+  border-left: var(--zero-border-width) solid var(--zero-color-border-control);
+}
+
+.seg button[aria-pressed='true'] {
+  background: var(--zero-color-accent-subtle);
+  font-weight: var(--zero-font-weight-bold);
+  box-shadow: inset 0 calc(-1 * var(--zero-border-width-strong)) 0 var(--zero-color-accent);
+}
+
+.seg button:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+.notices {
+  flex: none;
+  padding: 0 var(--zero-space-4);
+}
+
+.list {
+  --zero-table-cell-padding-y: var(--zero-space-half);
+  --zero-table-cell-padding-x: var(--zero-space-1);
+  flex: 1 1 auto;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--zero-color-surface);
+}
+
+.message {
+  margin: 0;
+  padding: var(--zero-space-3) var(--zero-space-4);
+  color: var(--zero-color-text-muted);
+}
+
+/* ますの中の段（氏名の下にカナと印、札の下に引き受けた人など） */
+.stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-half);
+}
+
+/*
+ * 列の幅。1366 の幅で依頼の状態まで横に送らずに見えなければならない（V-18）。折り返す列に下限だけを決め、残りを依頼の内容に渡す。
+ * 下限は、その列のいちばん長い決まった言葉が入る字数。
+ */
+.name {
+  max-width: calc(var(--zero-font-size-sub) * 14);
+}
+
+.encounter {
+  display: block;
+  min-width: calc(var(--zero-font-size-sub) * 7);
+}
+
+.state {
+  min-width: calc(var(--zero-font-size-sub) * 13);
+}
+
+.requestedBy {
+  min-width: calc(var(--zero-font-size-sub) * 6);
+}
+
+/* 依頼の内容：3つの欄を1行ずつ。長い文は「…」で切り、全体は依頼を開いて読む。幅は残り全部（表の幅の計算に文の長さを入れない） */
+.content {
+  position: relative;
+  width: 100%;
+  min-width: calc(var(--zero-font-size-sub) * 16);
+  font-size: var(--zero-font-size-sub);
+}
+
+.lines {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.lines > span {
+  display: block;
+  width: 0;
+  min-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 内容の代わりに出す決まった文（中身を除いた・取消した）は、切らずに折り返す */
+.whole {
+  white-space: normal;
+}
+
+/* 選んだ行の帯：本体の下に留める。上に 2px の濃い線（ほかの一覧と同じ） */
+.band {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+
+.bandIdentity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--zero-space-3);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}

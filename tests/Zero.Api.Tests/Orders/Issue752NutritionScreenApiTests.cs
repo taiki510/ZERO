@@ -49,7 +49,6 @@ public sealed class Issue752NutritionScreenApiTests : Issue538NutritionRecordTes
     // ---------- NR-9：ほかの受付で出した、記録がまだの依頼（7.5 の earlierOpen。HZ-533・HZ-010） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [Trait("Hazard", "HZ-533")]
     [Trait("Hazard", "HZ-010")]
@@ -127,7 +126,6 @@ public sealed class Issue752NutritionScreenApiTests : Issue538NutritionRecordTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [Trait("Hazard", "HZ-533")]
     public async Task NR9_a_request_of_another_encounter_can_be_cancelled_with_the_rows_encounter_and_version_and_a_409_does_not_return_the_list()
@@ -152,7 +150,6 @@ public sealed class Issue752NutritionScreenApiTests : Issue538NutritionRecordTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [Trait("Hazard", "HZ-533")]
     public async Task NR9_fifty_rows_are_counted_after_dropping_requests_with_a_finalized_record_and_the_cut_is_reported()
@@ -180,7 +177,6 @@ public sealed class Issue752NutritionScreenApiTests : Issue538NutritionRecordTes
     /// 1手ごとに、どの受付から読んでも earlierOpen が「その患者の、ほかの受付の、取消も記録の確定もない依頼」と確定の新しい順に一致し、行の受付・版が依頼のものであることを見る。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [Trait("Hazard", "HZ-010")]
     [Trait("Hazard", "HZ-533")]
@@ -277,7 +273,6 @@ public sealed class Issue752NutritionScreenApiTests : Issue538NutritionRecordTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Req", "REQ-302")]
     [Trait("Hazard", "HZ-535")]
@@ -328,7 +323,6 @@ public sealed class Issue752NutritionScreenApiTests : Issue538NutritionRecordTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Hazard", "HZ-535")]
     [Trait("Hazard", "HZ-516")]
@@ -367,7 +361,6 @@ public sealed class Issue752NutritionScreenApiTests : Issue538NutritionRecordTes
     // ---------- NR-11：取消を確かめた人（7.6。HZ-516） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Hazard", "HZ-516")]
     public async Task NR11_acknowledging_a_cancellation_that_a_colleague_already_acknowledged_returns_the_colleague_and_the_colleagues_time()
@@ -392,7 +385,6 @@ public sealed class Issue752NutritionScreenApiTests : Issue538NutritionRecordTes
     // ---------- NR-12：見える文字のない目的・理由（6.7。入口の側） ----------
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-1")]
     [InlineData("\u00A0")]
     [InlineData("\u200B")]
@@ -423,7 +415,6 @@ public sealed class Issue752NutritionScreenApiTests : Issue538NutritionRecordTes
     // ---------- NR-13：一覧の行の見分けの項目・年齢・時点（7.6・14.10 の1〜3。HZ-001・HZ-010） ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-107-1")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Hazard", "HZ-001")]
@@ -482,7 +473,6 @@ public sealed class Issue752NutritionScreenApiTests : Issue538NutritionRecordTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-107-1")]
     [Trait("Hazard", "HZ-001")]
     public async Task NR13_a_patient_born_on_february_29_turns_a_year_older_on_march_1_of_a_common_year_on_both_kinds_of_rows()
@@ -505,7 +495,6 @@ public sealed class Issue752NutritionScreenApiTests : Issue538NutritionRecordTes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-412-2")]
     [Trait("Hazard", "HZ-516")]
     public async Task NR13_the_worklist_and_the_opened_request_carry_the_time_of_this_read()
@@ -526,7 +515,6 @@ public sealed class Issue752NutritionScreenApiTests : Issue538NutritionRecordTes
     // ---------- 14.13 の申し送り：拒否の記録の対象、NG-9 の (e) と取消した後の (b)、未読の一覧のカナ ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-027")]
     [Trait("Hazard", "HZ-008")]
     public async Task Handover_a_refused_record_creation_for_another_patient_is_audited_against_the_encounter_not_a_record()

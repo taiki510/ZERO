@@ -1239,7 +1239,7 @@ for (const size of [sizes.small, sizes.standard]) {
     await openExam(page, visit)
     await startExamination(page)
     // 確定できない理由の文が出ている（処方の下書きがある）状態で数える
-    await expect(page.locator('footer').getByText(/処方の下書きが 1 件あります/)).toBeVisible()
+    await expect(page.locator('footer').getByText('先に、処方 1 の下書きを確定か破棄してください', { exact: true })).toBeVisible()
     await expectPageDoesNotScroll(page)
     await expectSoapFieldsVisible(page, size, '処方の下書きがあり、診察を始めた直後')
     const atStart = await confirmBarShape(page)
@@ -1326,9 +1326,10 @@ for (const size of [sizes.small, sizes.standard]) {
     await prepareLabDraft(page, visit)
     await openExam(page, visit)
     await startExamination(page)
-    const reason = page.locator('footer').getByText('先に、処方 1 件・検査 2 件の下書きを確定か破棄してください', { exact: true })
+    const reason = page.locator('footer').getByText('先に、処方 1・検査 2 の下書きを確定か破棄してください', { exact: true })
     await expect(reason).toBeVisible()
-    await expect(page.locator('footer').getByRole('button', { name: '検査の面を開く' })).toBeVisible()
+    // 面を開くボタンは1つだけで、最初に下書きのある面（処方）を開く（lab-orders-and-nutrition-requests.md 14.6。#752）
+    await expect(page.locator('footer').getByRole('button', { name: /の面を開く$/ })).toHaveText(['処方の面を開く'])
     await expectPageDoesNotScroll(page)
     const linesAtStart = await expectSoapFieldsVisible(page, size, '処方と検査の下書きがあり、診察を始めた直後')
     const atStart = await confirmBarShape(page)
@@ -1361,7 +1362,7 @@ for (const size of [sizes.small, sizes.standard]) {
       await apiOk(page, 'POST', `/api/prescriptions/${d.prescriptionId}/discard`, { patientId: visit.patientId, encounterId: visit.encounterId, expectedRevision: d.revision, versionNumber: 1, attemptNumber: 1 })
     }
     await openExam(page, visit)
-    await expect(page.locator('footer').getByText('先に、検査の指示の下書き 2 件を確定か破棄してください', { exact: true })).toBeVisible()
+    await expect(page.locator('footer').getByText('先に、検査 2 の下書きを確定か破棄してください', { exact: true })).toBeVisible()
     await expect(page.locator('footer').getByRole('button', { name: '下書きを破棄する' })).toBeVisible()
     await expectPageDoesNotScroll(page)
     const linesLabOnly = await expectSoapFieldsVisible(page, size, '検査の下書きだけがあり、S を保存した後')

@@ -224,6 +224,9 @@ public sealed partial class AuditAction
     /// <summary>受け付けた後に取消した依頼の取消を、管理栄養士が確かめた（#538、nutrition-records.md 6.8）。患者は依頼の患者、対象は依頼。</summary>
     public static readonly AuditAction NutritionRequestCancellationAcknowledged = Define("nutrition_request.cancellation_acknowledged", ChainKind.Audit, requiresPatient: true);
 
+    /// <summary>管理栄養士の一覧を読んだ（#960。患者IDなし。一覧の単位の記録で、reception.appointment_list_viewed と同じ形）。患者ごとの patient.viewed は別に残る。</summary>
+    public static readonly AuditAction NutritionRequestWorklistViewed = Define("nutrition_request.worklist_viewed", ChainKind.Audit);
+
     // 次回の目安（#539、docs/specs/next-visit-guide.md 8.2節）。患者IDは目安の行（受付から写した値）から取る。メモ・取り除きの理由は入れない。
     public static readonly AuditAction NextVisitGuideRecorded = Define("next_visit_guide.recorded", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction NextVisitGuideRemoved = Define("next_visit_guide.removed", ChainKind.Audit, requiresPatient: true);
