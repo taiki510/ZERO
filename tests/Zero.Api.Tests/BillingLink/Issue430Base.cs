@@ -231,8 +231,30 @@ public abstract class Issue430Base : Issue429Base
 
     protected static string MdPath(string encounterId) => $"{Enc}/{encounterId}/medical-data-submissions";
 
-    protected static Task<HttpResponseMessage> SendMdAsync(Browser browser, string encounterId, string patientId, Guid? key = null) =>
-        browser.PostAsync(MdPath(encounterId), new JsonObject { ["patientId"] = patientId, ["idempotencyKey"] = (key ?? Guid.NewGuid()).ToString() });
+    /// <summary>
+    /// 見た内容の印（<c>expectedContentsVersion</c>。#543、billing-link-m3-ui.md 14.10 の1）の、形だけ正しい値（SHA-256 の Base64url、43文字）。どの内容とも合わない。
+    /// 印の形で 400 にならず、確かめたい理由（400・401・403・409）で断られるようにするために使う。
+    /// </summary>
+    protected const string ShapeOnlyContentsVersion = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    /// <summary>
+    /// 送る直前に下見を読み、その印（<c>contentsVersion</c>）を返す（職員の送信では必須。#543）。下見が読めない（401・403・404 など）・印が <c>null</c>（止まる理由がある）・
+    /// 印がない（#543 の実装の前）なら <see cref="ShapeOnlyContentsVersion"/> を返す。「見た後に変わった」ことを確かめる試験は、この補助を使わず印を自分で渡す（Issue543ContentsVersionTests）。
+    /// </summary>
+    protected static async Task<string> CurrentContentsVersionAsync(Browser browser, string encounterId)
+    {
+        var preview = await PreviewAsync(browser, encounterId);
+        if (preview.StatusCode != HttpStatusCode.OK) return ShapeOnlyContentsVersion;
+        return (string?)(await JsonOf(preview))?["contentsVersion"] ?? ShapeOnlyContentsVersion;
+    }
+
+    protected static async Task<HttpResponseMessage> SendMdAsync(Browser browser, string encounterId, string patientId, Guid? key = null) =>
+        await browser.PostAsync(MdPath(encounterId), new JsonObject
+        {
+            ["patientId"] = patientId,
+            ["idempotencyKey"] = (key ?? Guid.NewGuid()).ToString(),
+            ["expectedContentsVersion"] = await CurrentContentsVersionAsync(browser, encounterId),
+        });
 
     protected static Task<HttpResponseMessage> SendMdAsync(Ready r, Guid? key = null) => SendMdAsync(r.S.Clerk, r.EncounterId, r.PatientId, key);
 

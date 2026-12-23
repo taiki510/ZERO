@@ -1577,6 +1577,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   key={`${billing.encounterId}:${opened.token}`}
                   encounterId={billing.encounterId}
                   patient={opened.detail}
+                  accessReason={opened.ref.accessReason}
                   onBack={() => go('reception')}
                   onOpenEncounter={(encounterId) => {
                     // 会計連携の中で別の受付に移ったら、前の受付の診察・予診の画面を「この受付」に残さない
