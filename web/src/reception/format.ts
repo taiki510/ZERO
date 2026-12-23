@@ -62,7 +62,7 @@ const rejectionLabels: Record<NonNullable<BillingView['rejectionCategory']>, str
 export function billingCell(row: Pick<EncounterRow, 'status' | 'billing'> & { readonly recordsAllVoided?: boolean }): { text: string; attention: boolean } {
   if (row.status === 'cancelled') return { text: '―', attention: false }
   const visit = visitBillingCell(row)
-  const medical = medicalDataText(row.billing.medicalData) ?? (medicalDataNotSent(row) ? { text: '未送信', attention: false } : null)
+  const medical = medicalDataText(row.billing.medicalData, receiptVisitStop(row.billing)) ?? (medicalDataNotSent(row) ? { text: '未送信', attention: false } : null)
   const sent = medical === null ? visit : { text: `${visit.text}／中途データ：${medical.text}`, attention: visit.attention || medical.attention }
   // 「送った後に変わった」（billing-link-m3-ui.md 14.7）。部分の名前は選んだ行の帯で出す。
   const cell = hasChanged(row) ? { text: `${sent.text}／送った後に変わった`, attention: true } : sent
@@ -85,6 +85,14 @@ function medicalDataNotSent(row: Pick<EncounterRow, 'status' | 'billing'>): bool
   if (row.status === 'cancelled' || isBeforeExaminationFinished(row.status) || receiptVisitStop(b) !== null) return false
   if (b.medicalData?.status !== 'not_submitted') return false
   return b.mode === 'receipt_visit_link' ? b.linked : b.status === 'accepted' || b.status === 'accepted_with_warning'
+}
+
+/**
+ * 中途データを削除したまま、新しい内容で送り直していない行か（billing-link-m3-ui.md 14.7。HZ-171・HZ-168）。レセコンに中身が1つもないので、要対応に数え、「中途データ：未送信」の絞り込みにも当てる。
+ * 送り直すものがない（resendRequired が false）・レセコンの受付を取り消した（送り直せない）受付は当たらない。
+ */
+function awaitsResend(md: MedicalDataView | null | undefined, visitStop: ReturnType<typeof receiptVisitStop>): boolean {
+  return md?.deletion === 'deleted' && md.resendRequired !== false && visitStop === null
 }
 
 /** 「送った後に変わった」の部分の名前（billing-link-m3-ui.md 14.7。並びはこの順）。 */
@@ -113,10 +121,38 @@ function partialText(registered: readonly string[]): string {
 }
 
 /**
- * 中途データの状態の文字（billing-medical-data.md 6.3〜6.6）。送信がなければ（前回が届かなかった未送信を除き）null（列に足さない）。
+ * 削除を送った後の、削除の状態の文字（billing-link-m3-ui.md 14.6）。レセコンに中身が残っている・残っているかもしれない間なので、送信の状態の文字の後ろに足す。
+ * rejected は「レセコンで直した」を記録した後も残る値なので、それだけでは要対応にしない（直すまでは「送った後に変わった」の印・「一部だけ登録」が要対応にする）。
+ */
+const deletionTexts: Record<string, { readonly text: string; readonly attention: boolean }> = {
+  deleting: { text: '削除を送信中', attention: false },
+  rejected: { text: 'レセコンが削除を受け付けなかった', attention: false },
+  unknown: { text: '要対応：削除の結果が不明（照会が要る）', attention: true },
+  still_present: { text: '要対応：削除できず、レセコンに残っている', attention: true },
+  not_delivered: { text: '要対応：削除が届かなかった', attention: true },
+  auth_failure: { text: '要対応：削除を送れなかった（認証の失敗）', attention: true },
+  other_terminal_in_use: { text: '要対応：削除を送れなかった（他端末使用中）', attention: true },
+}
+const deletionText = (deletion: string) => deletionTexts[deletion] ?? { text: `要対応：削除の状態を読めない（${deletion}）`, attention: true }
+
+/**
+ * 中途データの状態の文字。削除を送っていれば、送信の状態（「受理」など）だけを出さない（送った中身がレセコンにないのに済んだと読まれる。HZ-171・HZ-168）。
+ * visitStop は、レセコンの受付の取消（receiptVisitStop）。取り消した受付には送り直せないので、「送り直していない」と促さない。
+ */
+export function medicalDataText(md: MedicalDataView | null | undefined, visitStop: ReturnType<typeof receiptVisitStop> = null): { text: string; attention: boolean } | null {
+  const deletion = md?.deletion ?? null
+  if (deletion === 'deleted') return awaitsResend(md, visitStop) ? { text: '要対応：削除済み（送り直していない）', attention: true } : { text: '削除済み', attention: false }
+  const sent = sentText(md)
+  if (deletion === null || sent === null) return sent
+  const d = deletionText(deletion)
+  return { text: `${sent.text}・${d.text}`, attention: sent.attention || d.attention }
+}
+
+/**
+ * 中途データの送信の状態の文字（billing-medical-data.md 6.3〜6.6）。送信がなければ（前回が届かなかった未送信を除き）null（列に足さない）。
  * 「不明」の間は、レセコンで中途データを手で入れないよう示す（6.4 の残る見落とし。手入力を ZERO の受理と読みうるため。HZ-107）。
  */
-export function medicalDataText(md: MedicalDataView | null | undefined): { text: string; attention: boolean } | null {
+function sentText(md: MedicalDataView | null | undefined): { text: string; attention: boolean } | null {
   if (md === null || md === undefined) return null
   switch (md.status) {
     case 'not_submitted':
@@ -217,22 +253,26 @@ export function matchesBillingFilter(row: Pick<EncounterRow, 'status' | 'billing
   if (filter === 'all') return true
   if (filter === 'attention') return billingCell(row).attention
   if (filter === 'changed') return hasChanged(row)
-  if (filter === 'medical_data_not_sent') return medicalDataNotSent(row)
+  if (filter === 'medical_data_not_sent') return medicalDataNotSent(row) || (row.status !== 'cancelled' && awaitsResend(row.billing.medicalData, receiptVisitStop(row.billing)))
   // 来院の送信か中途データの送信のどちらかの状態が当たる受付を出す（billing-medical-data.md 6.3。REQ-502 の4）。
   const md = row.status === 'cancelled' ? null : row.billing.medicalData
   if (md !== null && md !== undefined && (filter === 'rejected' || filter === 'unknown' || filter === 'conflict' || filter === 'accepted_with_warning' || filter === 'partial')) {
-    if (md.status === filter) return true
+    // 削除済みの行は、送信の状態の文字（「一部だけ登録」など）を列に出さないので当てない
+    if (md.status === filter && md.deletion !== 'deleted') return true
+    if (filter === 'unknown' && md.deletion === 'unknown') return true
   }
   if (filter === 'accepted_with_warning' || filter === 'partial') return row.status !== 'cancelled' && row.billing.status === filter
   return billingFilterKey(row) === filter
 }
 
-/** 要対応の行を、見出しの内訳のどれに数えるか（1つの行は1つだけ）。来院の状態、中途データの状態、「送った後に変わった」の順に見る。 */
+/** 要対応の行を、見出しの内訳のどれに数えるか（1つの行は1つだけ）。来院の状態、中途データの状態（削除の後を含む）、「送った後に変わった」の順に見る。 */
 function attentionKey(row: Pick<EncounterRow, 'status' | 'billing'>): string | null {
   const visit = billingFilterKey(row)
   if (visit !== null) return visit
-  const md = row.billing.medicalData?.status
-  if (md === 'rejected' || md === 'unknown' || md === 'conflict') return md
+  const md = row.billing.medicalData ?? null
+  if (awaitsResend(md, receiptVisitStop(row.billing))) return 'resend'
+  if (md !== null && md.deletion !== null && md.deletion !== 'deleted' && deletionText(md.deletion).attention) return md.deletion === 'unknown' ? 'unknown' : 'deletion'
+  if (md?.status === 'rejected' || md?.status === 'unknown' || md?.status === 'conflict') return md.status
   if (!hasChanged(row)) return null
   // 印がなくても要対応の行（警告つき受理・前回届かなかった など）は、今までの数え方のままにする
   const without = { ...row, billing: { ...row.billing, changedAfterSubmission: null } }
@@ -246,6 +286,8 @@ export function attentionSummary(rows: readonly Pick<EncounterRow, 'status' | 'b
   let conflict = 0
   let unlinked = 0
   let changed = 0
+  let resend = 0
+  let deletion = 0
   let notDelivered = 0
   for (const row of rows) {
     if (!billingCell(row).attention) continue
@@ -265,11 +307,17 @@ export function attentionSummary(rows: readonly Pick<EncounterRow, 'status' | 'b
       case 'changed':
         changed++
         break
+      case 'resend':
+        resend++
+        break
+      case 'deletion':
+        deletion++
+        break
       default:
         notDelivered++
     }
   }
-  const total = rejected + unknown + conflict + unlinked + changed + notDelivered
+  const total = rejected + unknown + conflict + unlinked + changed + resend + deletion + notDelivered
   const parts = [
     rejected > 0 ? `拒否 ${rejected}` : null,
     unknown > 0 ? `不明 ${unknown}` : null,
@@ -277,6 +325,8 @@ export function attentionSummary(rows: readonly Pick<EncounterRow, 'status' | 'b
     unlinked > 0 ? `未結び付け ${unlinked}` : null,
     notDelivered > 0 ? `前回届かなかった ${notDelivered}` : null,
     changed > 0 ? `送った後に変わった ${changed}` : null,
+    resend > 0 ? `削除の後に送り直していない ${resend}` : null,
+    deletion > 0 ? `削除できていない ${deletion}` : null,
   ].filter((p) => p !== null)
   return parts.length === 0 ? `会計連携の要対応：${total}件` : `会計連携の要対応：${total}件（${parts.join('・')}）`
 }

@@ -301,6 +301,8 @@ export type Stop = {
   readonly beside: string
   /** すべてをレセコンで入れる案内を出しているか（依頼の知らせの文を合わせる）。 */
   readonly enterAll: boolean
+  /** 終わりの文が「レセコンに入れないで」か（「ZERO から送らない検査」の枠の文を合わせる。14.3）。 */
+  readonly hold: boolean
   /** 送るものがないだけ（漏れではないので、お知らせの形にする）。 */
   readonly onlyEmpty: boolean
 }
@@ -324,11 +326,14 @@ export function stopOf(blockers: readonly Blocker[], o: { turn: SendTurn; confli
 
   let ending: Ending | null = null
   let enterAll = false
+  let hold = false
   if (kinds.has('stop')) {
+    hold = true
     ending = { lead: '', strong: 'レセコンにも入れないで、管理者に知らせてください。', rest: '患者番号が、別の患者のものになっているおそれがあります。' }
   } else if (o.conflict || kinds.has('empty') || !kinds.has('manual')) {
     ending = null // 相違ではレセコンに中途データがあるので、レセコンで入れる案内を出さない（MD-V15）
   } else if (kinds.has('wait')) {
+    hold = true
     ending = { lead: '', strong: 'まだレセコンに入れないでください。', rest: 'ほかの理由が片付いてから［状態を読み直す］を押すと、レセコンで入れる案内が出ます。' }
   } else {
     enterAll = true
@@ -356,7 +361,7 @@ export function stopOf(blockers: readonly Blocker[], o: { turn: SendTurn; confli
   else if (kinds.has('stop') || kinds.has('manual')) beside = 'ZERO からは送れません（上の理由）。'
   else if (onlyEmpty) beside = '送るものがありません（上の理由）。'
 
-  return { lead, reasons: sorted.map((b) => reasonText(b, onlyDose)), ending, beside, enterAll, onlyEmpty }
+  return { lead, reasons: sorted.map((b) => reasonText(b, onlyDose)), ending, beside, enterAll, hold, onlyEmpty }
 }
 
 /** 来院が受理も結び付けもされていない（下見の中身が空で返る。表も0件も出さない。14.2）。 */

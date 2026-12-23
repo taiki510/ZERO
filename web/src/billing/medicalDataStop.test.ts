@@ -22,6 +22,12 @@ describe('14.4：止まる理由の終わりの文（HZ-106・HZ-107・HZ-168・
     expect(endingText([LAB])).toBe('レセコンに、この受付の分がまだ入っていないことを確かめてから、下の表「この受付の内容」をすべて、レセコンで入れてください。')
   })
 
+  it('14.3_「送らない検査」の枠に入れないよう書くのは、終わりの文が「入れないで」のときだけ', () => {
+    expect(stop([b('patient-link-changed')]).hold).toBe(true)
+    expect(stop([LAB, b('open-order-drafts')]).hold).toBe(true)
+    for (const blockers of [[LAB], [b('open-order-drafts')], [b('medical-data-empty')]]) expect(stop(blockers).hold).toBe(false)
+  })
+
   it('14.4_量に直せない処方と請求用コードのない検査が両方あれば、処方の訂正だけで送れるとは書かない', () => {
     const s = stop([DOSE, LAB])
     expect(s.reasons.join('')).not.toContain('訂正の確定の後に送れます')

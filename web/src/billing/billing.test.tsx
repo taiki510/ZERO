@@ -274,7 +274,7 @@ describe('画面B：会計連携（REQ-501〜503、visit-flow.md 14.8節）', ()
     expect(dialog.textContent).toContain('担当医 架空 一郎／来院の種類 初診／確定した記録：あり')
     expect(document.activeElement).toBe(dialog)
     fireEvent.click(within(dialog).getByRole('button', { name: '送信する' }))
-    await screen.findByText('レセコンが受け付けました（レセコンの受付：V-0001）。レセコンで会計を進めてください')
+    await screen.findByText('レセコンが受け付けました（レセコンの受付：V-0001）。')
     expect(screen.queryByRole('dialog')).toBeNull()
     const post = calls.find((c) => c.method === 'POST' && c.url === '/api/encounters/e-2/billing-submissions')!
     expect(post.body?.patientId).toBe('p-2')
@@ -556,7 +556,7 @@ describe('14.8節の表：状態ごとの文と操作を一つに決める（gui
   const cases: [string, BillingState, string, string | null][] = [
     ['未送信（送れる）', notSubmitted, '', 'send'],
     ['送信中', { ...notSubmitted, status: 'sending', submissionId: 's-1', lastAttempt: attempt(1, 'send', null) }, '送信しています（10:50 に開始）。少し待ってから［状態を読み直す］を押してください', 'reload'],
-    ['受理', acceptedState, 'レセコンが受け付けました（レセコンの受付：V-0001）。レセコンで会計を進めてください', null],
+    ['受理', acceptedState, 'レセコンが受け付けました（レセコンの受付：V-0001）。', null],
     ['不明', unknownState, '要対応：届いたかどうか分かりません（時間切れなど）。二重に登録しないよう、送り直す前に［照会する］を押してください', 'inquire'],
     [
       '不明（照会でも分からない）',

@@ -192,7 +192,7 @@ test('M2.5 一本の流れ：患者を探して選び→受付→診察→SOAP�
   expect(mismatched.status).toBe(409)
   await send(page, external, shoot)
   const state = page.getByRole('region', { name: /2\. 来院/ })
-  await expect(state).toContainText(/レセコンが受け付けました（レセコンの受付：.+）。レセコンで会計を進めてください/)
+  await expect(state).toContainText(/レセコンが受け付けました（レセコンの受付：.+）。/)
   const ledger = page.getByRole('table', { name: /送信と照会の記録/ }).getByRole('row')
   await expect(ledger).toHaveCount(2)
   await expect(ledger.nth(1)).toContainText('受理')

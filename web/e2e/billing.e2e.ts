@@ -146,7 +146,7 @@ test('REQ-501・REQ-502-1：医事職員が受付一覧から会計連携を開�
   await page.keyboard.press('Enter')
   await expect(sendDialog).toBeVisible()
   await sendDialog.getByRole('button', { name: '送信されたか確かめる' }).click()
-  await expect(state).toContainText(/レセコンが受け付けました（レセコンの受付：.+）。レセコンで会計を進めてください/)
+  await expect(state).toContainText(/レセコンが受け付けました（レセコンの受付：.+）。/)
   // 受理の後は来院に操作がないので、中途データの節へ移る。この受付には送る処方・病名・検査・栄養指導がないので、その知らせに置く（billing-link-m3-ui.md 14.11。body に落とさない）。
   await expect(page.getByRole('region', { name: /^3\. 中途データ/ }).locator(':focus')).toContainText('送る処方・病名・検査・栄養指導がありません。')
   // 送信の記録は1行だけ（同じ鍵で確かめたので二重にならない）。

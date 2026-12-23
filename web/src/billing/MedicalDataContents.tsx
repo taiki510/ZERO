@@ -136,13 +136,17 @@ export function MedicalDataTable({ preview, caption }: { preview: MedicalDataPre
   )
 }
 
-/** ZERO から送らない検査（前の受付で出て、この受付に当たる指示。14.3）。表に混ぜると送る行と読むので、別の枠で置く。注意の形にしない（採っていない検査まで入れさせない。HZ-167）。 */
-export function LabsNotSent({ preview }: { preview: MedicalDataPreview }) {
+/** ZERO から送らない検査（前の受付で出て、この受付に当たる指示。14.3）。表に混ぜると送る行と読むので、別の枠で置く。注意の形にしない（採っていない検査まで入れさせない。HZ-167）。
+ * hold は、同じ画面が「レセコンに入れないで」と言っているとき。枠だけが「入れてください」と促すと、別の患者の会計に入る（HZ-106）か、確定前の分が漏れる（HZ-168・HZ-170）。 */
+export function LabsNotSent({ preview, hold = false }: { preview: MedicalDataPreview; hold?: boolean }) {
   if (preview.labsNotSent.length === 0) return null
   return (
     <div className={styles.notSent} role="group" aria-label="ZERO から送らない検査">
       <h4>ZERO から送らない検査（前の受付の指示）</h4>
-      <p>この受付で採った検査だけ、レセコンで入れてください。採ったかどうかは、看護師に確かめてください。</p>
+      <p>
+        {hold ? 'この受付で採った検査も、まだレセコンに入れないでください。' : 'この受付で採った検査だけ、レセコンで入れてください。'}
+        採ったかどうかは、看護師に確かめてください。
+      </p>
       {preview.labsNotSent.map((o) => (
         <p key={o.key}>
           {`${formatDate(o.orderedOn)} の指示（${o.orderedByName ?? '名前を読めません'}）：`}

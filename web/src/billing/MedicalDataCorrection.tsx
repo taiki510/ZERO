@@ -166,7 +166,8 @@ export function MedicalDataCorrection({
   if (md === null) return null
 
   const settled = encounter.status === 'settled'
-  const cancelledDiseases = md.cancelledDiseaseCount !== null && md.cancelledDiseaseCount > 0
+  // 削除した後は、比べて直す相手がレセコンにない。削除の途中・不明の間は「手で直さないで」と食い違う（14.8）
+  const cancelledDiseases = md.cancelledDiseaseCount !== null && md.cancelledDiseaseCount > 0 && md.deletion !== 'deleted' && md.deletion !== 'deleting' && md.deletion !== 'unknown'
   const { canDelete, canFix, canRedelete } = availableOps(md, changedAfterSubmission !== null, deletionSubmissionId)
   const ops = canOperate && encounter.status !== 'cancelled'
   const day = formatDateOf(`${encounter.serviceDate}T00:00:00+09:00`)

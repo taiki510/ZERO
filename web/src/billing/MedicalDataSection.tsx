@@ -152,6 +152,38 @@ function conflictMessage(op: SendOp, type: string): Message {
   }
 }
 
+/**
+ * 結果が分からない送信を確かめ直して、断られたときの文（14.5）。最初の送信は届いたかもしれないので、「1つも送っていません」「送っていません」と書かない
+ * （信じてレセコンに手で入れると二重になる。HZ-107）。届いたかは、読み直した台帳の状態が答える。
+ */
+function recheckMessage(status: number, type: string): Message {
+  const tail = '最初の送信がレセコンに届いたかは、読み直した中途データの状態で確かめてください。「受理」「送信中」「不明」なら、レセコンに手で入れないでください（二重になります）。'
+  const reason = (): string => {
+    if (status === 403) return 'この操作の権限がないため、送られたかどうかを確かめられませんでした。必要なら管理者に頼んでください。'
+    if (status !== 409) return '送られたかどうかを確かめられませんでした。'
+    if (stopCodes.has(type)) return '送れない理由ができたため、もう一度は送りませんでした。'
+    switch (type) {
+      case 'contents-changed':
+      case 'source-changed-since-submission':
+        return 'ZERO の内容が変わったため、もう一度は送りませんでした。'
+      case 'receipt-medical-data-exists':
+        return 'レセコンに、この患者・この日・この診療科の中途データが既にあるため、もう一度は送りませんでした（最初の送信で入ったものかもしれません）。レセコンで中身を確かめてください。'
+      case 'visit-link-missing':
+      case 'visit-link-changed':
+      case 'receipt-visit-cancelled':
+      case 'visit-cancellation-unsettled':
+        return 'レセコンの受付の状態が変わったため、もう一度は送りませんでした。来院の状態も確かめてください。'
+      case 'encounter-cancelled':
+        return 'この受付は取り消されているため、もう一度は送りませんでした。'
+      case 'record-context-mismatch':
+        return 'この画面は、開いている患者・受付と合わないため、もう一度は送りませんでした。受付一覧から開き直してください。'
+      default:
+        return '確かめ直しは受け付けられませんでした。'
+    }
+  }
+  return { kind: 'warning', text: `${reason()}${tail}` }
+}
+
 const outcomeWords: Record<string, string> = {
   accepted: '受理',
   accepted_with_warning: '警告つき受理',
@@ -173,9 +205,9 @@ function lastResultText(md: MedicalDataView): string | null {
 }
 
 /** 状態の文字（14.6）。中途データの送信がまだなければ「未送信」。 */
-function stateOf(md: MedicalDataView | null): { text: string; attention: boolean } {
+function stateOf(md: MedicalDataView | null, visitStop: ReturnType<typeof receiptVisitStop>): { text: string; attention: boolean } {
   if (md === null) return { text: '状態を読めません', attention: true }
-  return medicalDataText(md) ?? { text: '未送信', attention: false }
+  return medicalDataText(md, visitStop) ?? { text: '未送信', attention: false }
 }
 
 export function MedicalDataSection(props: Props) {
@@ -190,6 +222,8 @@ export function MedicalDataSection(props: Props) {
   const [opening, setOpening] = useState(false)
   const [win, setWin] = useState<SendWindow | null>(null)
   const [message, setMessage] = useState<Message | null>(null)
+  /** 結果が分からない送信の確かめ直しが断られた後か（読み直しが終わるまで、状態の文字を出さない）。 */
+  const [rechecked, setRechecked] = useState(false)
   const [inquiring, setInquiring] = useState(false)
   /** 送り直しが「内容が変わった」で止まった送信（次の窓は、これを置き換える新しい世代で送る）。 */
   const [renewFor, setRenewFor] = useState<string | null>(null)
@@ -284,6 +318,7 @@ export function MedicalDataSection(props: Props) {
       const next = await read()
       if (next === null) return
       setReadToken(reloadToken)
+      setRechecked(false)
       const fallback = afterRead.current
       afterRead.current = null
       if (fallback === null) return
@@ -347,6 +382,9 @@ export function MedicalDataSection(props: Props) {
   const send = async (w: SendWindow) => {
     if (working.current) return
     working.current = true
+    /** 結果が分からない送信の確かめ直しか（失敗しても、最初の送信が届いたかもしれない）。 */
+    const recheck = w.phase === 'unknown'
+    setRechecked(recheck)
     setMessage(null)
     setWin({ ...w, phase: 'sending' })
     const unknown = () => {
@@ -364,7 +402,7 @@ export function MedicalDataSection(props: Props) {
         onUnauthorized()
       } else if (error instanceof ForbiddenError) {
         onForbidden()
-        settle({ kind: 'error', text: 'この操作の権限がありません。1つも送っていません。必要なら管理者に頼んでください。' })
+        settle(recheck ? recheckMessage(403, '') : { kind: 'error', text: 'この操作の権限がありません。1つも送っていません。必要なら管理者に頼んでください。' })
       } else unknown() // 応答が届かない・形が読めない：結果が分からない（同じ鍵・同じ本文で確かめ直す）
       return
     }
@@ -380,7 +418,8 @@ export function MedicalDataSection(props: Props) {
       return
     }
     const p = r.problem
-    if (p.status === 503 && p.type === 'receipt-medical-data-list-unavailable') {
+    // 確かめ直しでは、レセコンの一覧を読めなくても最初の送信が届いたかは分からないまま（下の 5xx と同じに、同じ鍵の確かめ直しを残す）
+    if (!recheck && p.status === 503 && p.type === 'receipt-medical-data-list-unavailable') {
       settle({ kind: 'error', text: 'レセコンの中途データを読めなかったため、1つも送っていません。レセコンが動いているか確かめて、もう一度送ってください。' })
       return
     }
@@ -388,12 +427,16 @@ export function MedicalDataSection(props: Props) {
       unknown()
       return
     }
+    if (p.status === 409 && p.type === 'source-changed-since-submission') setRenewFor(w.submissionId)
+    if (recheck) {
+      settle(recheckMessage(p.status, p.type))
+      return
+    }
     if (p.status === 409 && stopCodes.has(p.type)) {
       afterRead.current = { kind: 'error', text: notSentText }
       settle(null)
       return
     }
-    if (p.status === 409 && p.type === 'source-changed-since-submission') setRenewFor(w.submissionId)
     settle(p.status === 409 ? conflictMessage(w.op, p.type) : { kind: 'error', text: notSentText })
   }
 
@@ -443,7 +486,8 @@ export function MedicalDataSection(props: Props) {
 
   // ---- 描く ----
 
-  const state = stateOf(md)
+  // 確かめ直しの後の読み直しが終わるまで、古い状態（「未送信」など）を出さない。「読み直した状態で確かめて」の横にあると、手で入れてよいと読まれる（14.5。HZ-107）
+  const state = rechecked && busy ? { text: '状態を読み直しています…', attention: false } : stateOf(md, visitStop)
   const changed = ledger.state.changedAfterSubmission ?? null
   const preview = view.kind === 'ok' ? view.preview : null
   const missing = preview !== null && visitMissing(preview)
@@ -638,7 +682,7 @@ export function MedicalDataSection(props: Props) {
         {preview !== null && !missing && (
           <>
             <RequestsNotice text={requests} />
-            <LabsNotSent preview={preview} />
+            <LabsNotSent preview={preview} hold={stop?.hold === true || visitStop !== null} />
             <h4 className={styles.contentsTitle}>{contentsTitle}</h4>
             <MedicalDataTable preview={preview} caption={contentsTitle} />
           </>

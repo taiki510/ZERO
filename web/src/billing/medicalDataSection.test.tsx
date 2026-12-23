@@ -40,7 +40,12 @@ type Scene = {
   visit?: Record<string, unknown>
   /** 中途データの状態に重ねる値。 */
   md?: Record<string, unknown>
+  /** 1回でも送った後に読む中途データの状態（md に重ねる）。 */
+  mdAfter?: Record<string, unknown>
+  /** 2回目に送った後の台帳の読み直しを、これが解けるまで返さない。 */
+  holdLedger?: Promise<void>
   blockers?: unknown[]
+  labsNotSent?: unknown[]
   replies?: (() => Response | 'network')[]
   permissions?: string[]
 }
@@ -67,7 +72,7 @@ function scene(o: Scene = {}) {
     visitCancellation: null,
     ...o.visit,
   }
-  const md = {
+  const mdBefore = {
     status: 'not_submitted',
     previousAttemptNotDelivered: false,
     needsInquiry: false,
@@ -82,6 +87,7 @@ function scene(o: Scene = {}) {
     serverNow,
     ...o.md,
   }
+  const mdNow = () => (sent.length > 0 && o.mdAfter !== undefined ? { ...mdBefore, ...o.mdAfter } : mdBefore)
   const status = o.encounterStatus ?? 'awaiting_billing'
   const department = { id: 'dep-1', code: '01', name: '内科' }
   const blockers = o.blockers ?? []
@@ -89,6 +95,7 @@ function scene(o: Scene = {}) {
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      const md = mdNow()
       if ((init?.method ?? 'GET') === 'POST') {
         sent.push({ url, body: JSON.parse(String(init?.body ?? '{}')) as Record<string, unknown> })
         const replies = o.replies ?? [() => json({ ...md, status: 'accepted' })]
@@ -104,7 +111,8 @@ function scene(o: Scene = {}) {
         return json({ serviceDate: '2026-12-18', serverNow, items: [row] })
       }
       if (url === '/api/encounters/e-1') return json({ encounterId: 'e-1', patientId: 'p-1', serviceDate: '2026-12-18', acceptedAt, department, attendingPhysician: doctor, visitKind: 'first', status })
-      if (url === '/api/encounters/e-1/billing-submissions')
+      if (url === '/api/encounters/e-1/billing-submissions') {
+        if (o.holdLedger !== undefined && sent.length > 1) await o.holdLedger
         return json({
           state,
           attempts: state.submissionId === null ? [] : [attempt],
@@ -113,6 +121,7 @@ function scene(o: Scene = {}) {
           medicalData: md,
           medicalDataDeletion: md.deletion === null ? null : { submissionId: 's-del-1', status: md.deletion },
         })
+      }
       if (url.startsWith('/api/encounters/e-1/medical-data-preview')) {
         previews++
         return json({
@@ -124,7 +133,7 @@ function scene(o: Scene = {}) {
           diseases: [],
           labs: [{ versionId: 'lv-1', testName: '架空HbA1c', destination: 'outside' }],
           nutrition: [],
-          labsNotSent: [],
+          labsNotSent: o.labsNotSent ?? [],
           nutritionRequestsAwaitingRecord: 0,
           blockers,
         })
@@ -306,5 +315,152 @@ describe('照会と、送る窓の失敗（HZ-107）', () => {
     fireEvent.click(await ready(SEND))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '中途データを送る' }))
     await waitFor(() => expect(norm(document.activeElement)).toContain('中途データを送れませんでした（1つも送っていません）。'))
+  })
+})
+
+describe('14.5：結果が分からない送信の確かめ直しが断られたとき（HZ-107。最初の送信は届いたかもしれない）', () => {
+  const TAIL = '最初の送信がレセコンに届いたかは、読み直した中途データの状態で確かめてください。「受理」「送信中」「不明」なら、レセコンに手で入れないでください（二重になります）。'
+  const accepted = { status: 'accepted', submissionId: 's-md-1', awaitingBillingMark: 'marked' }
+  /** 送って、応答が届かない形にする。 */
+  const sendLost = async () => {
+    fireEvent.click(await ready(SEND))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '中途データを送る' }))
+    await waitFor(() => expect(norm(document.activeElement)).toContain('送れたかどうか確かめられませんでした。'))
+  }
+
+  it.each([
+    ['403', 403, 'forbidden', 'この操作の権限がないため、送られたかどうかを確かめられませんでした。必要なら管理者に頼んでください。'],
+    ['404', 404, 'not-found', '送られたかどうかを確かめられませんでした。'],
+    ['400', 400, 'validation', '送られたかどうかを確かめられませんでした。'],
+    ['409 contents-changed', 409, 'contents-changed', 'ZERO の内容が変わったため、もう一度は送りませんでした。'],
+    ['409 止まる理由', 409, 'lab-claim-code-missing', '送れない理由ができたため、もう一度は送りませんでした。'],
+    ['409 receipt-medical-data-exists', 409, 'receipt-medical-data-exists', '（最初の送信で入ったものかもしれません）'],
+    ['409 visit-link-changed', 409, 'visit-link-changed', 'レセコンの受付の状態が変わったため、もう一度は送りませんでした。'],
+    ['409 already-submitted', 409, 'already-submitted', '確かめ直しは受け付けられませんでした。'],
+    ['409 知らない種類', 409, 'something-new', '確かめ直しは受け付けられませんでした。'],
+  ])('14.5_HZ-107_確かめ直しが %s：受理されているのに「送っていません」と書かず、読み直した状態を見るよう書いて、手で入れさせない', async (_name, status, type, text) => {
+    const s = scene({ replies: [() => 'network', () => problem(status, type)], mdAfter: accepted })
+    const section = await open()
+    await sendLost()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '送られたか確かめる' }))
+    await waitFor(() => expect(norm(document.activeElement)).toContain(text))
+    expect(norm(document.activeElement)).toContain(TAIL)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    await waitFor(() => expect(within(section).getByText('受理')).toBeTruthy())
+    // 「1つも送っていません」「ここからは送っていません」「何も送っていません」「ZERO から送ったものではありません」のどれも出さない
+    expect(norm(document.body)).not.toMatch(/送っていません|送ったものではありません/)
+    expect(s.sent).toHaveLength(2)
+    expect(s.sent[1]).toEqual(s.sent[0])
+  })
+
+  it('14.5_HZ-107_確かめ直しが断られた後、状態の読み直しが終わるまで、古い「未送信」を出さない', async () => {
+    let release: () => void = () => undefined
+    const holdLedger = new Promise<void>((r) => (release = r))
+    scene({ replies: [() => 'network', () => problem(403, 'forbidden')], mdAfter: accepted, holdLedger })
+    const section = await open()
+    await sendLost()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '送られたか確かめる' }))
+    await waitFor(() => expect(norm(document.activeElement)).toContain(TAIL))
+    expect(within(section).getByText('状態を読み直しています…')).toBeTruthy()
+    expect(within(section).queryByText('未送信')).toBeNull()
+    release()
+    await waitFor(() => expect(within(section).getByText('受理')).toBeTruthy())
+    expect(within(section).queryByText('状態を読み直しています…')).toBeNull()
+  })
+
+  it('14.5_HZ-107_窓を閉じた後の［送られたか確かめる］が 403 でも、同じ文にする', async () => {
+    scene({ replies: [() => 'network', () => problem(403, 'forbidden')], mdAfter: accepted })
+    const section = await open()
+    await sendLost()
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'やめる' }))
+    fireEvent.click(await within(section).findByRole('button', { name: '送られたか確かめる' }))
+    await waitFor(() => expect(norm(document.activeElement)).toContain(TAIL))
+    expect(norm(document.body)).not.toContain('送っていません')
+  })
+
+  it('14.5_HZ-107_確かめ直しでレセコンの一覧を読めなければ（503）、分からないままにして、同じ鍵の確かめ直しを残す', async () => {
+    const s = scene({ replies: [() => 'network', () => problem(503, 'receipt-medical-data-list-unavailable'), () => json({ status: 'accepted' })], mdAfter: accepted })
+    await open()
+    await sendLost()
+    for (const n of [2, 3]) {
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '送られたか確かめる' }))
+      await waitFor(() => expect(s.sent).toHaveLength(n))
+      expect(s.sent[n - 1]).toEqual(s.sent[0])
+      expect(norm(document.body)).not.toContain('送っていません')
+      if (n === 2) await waitFor(() => expect(within(screen.getByRole('dialog')).getByRole('button', { name: '送られたか確かめる' })).toHaveProperty('disabled', false))
+    }
+    await waitFor(() => expect(norm(document.activeElement)).toContain('レセコンが受理しました。'))
+  })
+})
+
+describe('14.2・14.3：「レセコンに入れないで」と、入れる・会計を進める案内を同じ画面に並べない（HZ-106・HZ-168・HZ-170）', () => {
+  const notSent = [{ orderedOn: '2026-11-19', orderedByName: '架空 一郎', testNames: ['架空HbA1c前回'] }]
+  const HOLD = 'この受付で採った検査も、まだレセコンに入れないでください。採ったかどうかは、看護師に確かめてください。'
+
+  it.each([
+    ['患者番号の対応が変わった（HZ-106）', { blockers: [{ code: 'patient-link-changed', lines: null }] }, 'レセコンにも入れないで、管理者に知らせてください。'],
+    ['手で入れるしかない理由と、書きかけの栄養指導（HZ-168・HZ-170）', { blockers: [LAB_CODE_MISSING, { code: 'open-nutrition-record-drafts', lines: { count: 1, authors: [{ staffId: 'n-1', displayName: '架空 栄子' }] } }] }, 'まだレセコンに入れないでください。'],
+    ['レセコンの受付の取消の結果待ち', { visit: { visitCancellation: 'unknown' } }, 'レセコンにも手で入れないでください。'],
+  ])('%s', async (_name, o, text) => {
+    scene({ ...o, labsNotSent: notSent })
+    const section = await open()
+    await within(section).findByRole('table')
+    expect(norm(section)).toContain(text)
+    expect(norm(section)).toContain(HOLD)
+    expect(norm(section)).toContain('架空HbA1c前回')
+    expect(norm(document.body)).not.toMatch(/会計を進めて|レセコンで入れてください/)
+  })
+
+  it.each([
+    ['警告つき受理', { status: 'accepted_with_warning', warningCode: 'K2' }, 'レセコンで受付の内容を確かめてください'],
+    ['受理', {}, 'レセコンが受け付けました（レセコンの受付：V-0001）。'],
+  ])('来院が%sで中途データが未送信なら、来院の節で会計を進めるよう促さない（HZ-171）', async (_name, visit, text) => {
+    scene({ visit })
+    await open()
+    await ready(SEND)
+    expect(norm(document.body)).toContain(text)
+    expect(norm(document.body)).not.toContain('会計を進めて')
+  })
+})
+
+describe('14.6・14.8：中途データを削除した後の状態（HZ-171・HZ-168）', () => {
+  const sentMd = { status: 'accepted', submissionId: 's-md-1', awaitingBillingMark: 'marked', cancelledDiseaseCount: 1 }
+  const mark = (section: HTMLElement) => norm(within(section).getByRole('heading', { name: /^3\. 中途データ/ }).parentElement)
+
+  it.each([
+    ['止まる理由なし', []],
+    ['止まる理由あり', [LAB_CODE_MISSING]],
+  ])('削除して送り直していなければ、見出しを「受理」のままにせず、病名を比べて直す注意も出さない（%s）', async (_name, blockers) => {
+    scene({ md: { ...sentMd, deletion: 'deleted', resendRequired: true }, blockers })
+    const section = await open()
+    await within(section).findByRole('table')
+    expect(mark(section)).toContain('要対応：削除済み（送り直していない）')
+    expect(mark(section)).not.toContain('受理')
+    expect(norm(section)).not.toContain('病名が取消されました')
+    expect(within(section).getByRole('button', { name: '新しい内容で送り直す' })).toHaveProperty('disabled', blockers.length > 0)
+  })
+
+  it('送り直すものがなければ「削除済み」だけにし、要対応にしない', async () => {
+    scene({ md: { ...sentMd, deletion: 'deleted', resendRequired: false }, blockers: [{ code: 'medical-data-empty', lines: null }] })
+    const section = await open()
+    await within(section).findByRole('table')
+    expect(mark(section)).toContain('削除済み')
+    expect(mark(section)).not.toMatch(/要対応|受理/)
+    expect(norm(section)).toContain('送り直すものはありません')
+    expect(norm(section)).not.toContain('病名が取消されました')
+  })
+
+  it.each([
+    ['still_present', '受理・要対応：削除できず、レセコンに残っている', true],
+    ['rejected', '受理・レセコンが削除を受け付けなかった', true],
+    // 「手で直さないで」と「比べて直して」を並べない（HZ-107）
+    ['unknown', '受理・要対応：削除の結果が不明（照会が要る）', false],
+    ['deleting', '受理・削除を送信中', false],
+  ])('削除の状態 %s を見出しに出す。病名を比べて直す注意は、レセコンに中身が残っていると分かるときだけ出す', async (deletion, text, notice) => {
+    scene({ md: { ...sentMd, deletion } })
+    const section = await open()
+    await within(section).findByRole('table')
+    expect(mark(section)).toContain(text)
+    expect(norm(section).includes('病名が取消されました')).toBe(notice)
   })
 })

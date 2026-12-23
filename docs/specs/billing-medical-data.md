@@ -318,6 +318,7 @@ BL-4 では、ORCA の部品のうち、応答の `Api_Result` を部品の結�
 
 - `BillingLinkStatus`（Reception）に `AcceptedWithWarning`・`Partial` を足し、`BillingLinkStatusView` に `WarningCode`・`PartialRegistered` を足す。来院の送信にも `accepted_with_warning` が出る（6.5）。
 - 受付一覧・画面B の口は、来院の送信の状態に加えて、中途データの状態を別の項目（`medicalData`。送信がなければ `not_submitted`）で返す。2つを1つにまとめない（どちらの送信が残っているかが見えなくなるため）。REQ-502 の4 の絞り込み（`拒否`・`不明`・`警告つき受理`・`一部だけ登録`・`相違`）は、どちらかの状態が当たる受付を出す。文言と並べ方は画面設計担当（`billing-link-m3-ui.md` に節を足す）。
+- 受付一覧・画面B の `medicalData` は、削除の状態（`deletion`）と、削除が `deleted` のときだけ値を持つ `resendRequired`（送り直すものがあるか）も返す（#543。`BillingLinkStatusView.ResendRequired`）。一覧にないと、削除して送り直していない受付と、送り直すもののない受付を見分けられず、送り忘れが「受理」に隠れる（HZ-171）。判定は `EncounterLedger.NothingToResend` の1か所で、一覧と画面B の値は同じになる。一覧で読むのは、削除が `deleted` の受付だけ。職員に見せる情報は増えない（真偽だけ）。
 - 「一部だけ登録」は、相手に一部が残っているので送り直さない（送り直すとエラー80 で止まり、残りが見えない）。M3 では、レセコンで残りを入れるよう示す。BL-5 で、削除（`DeleteMedicalDataAsync`）してから送り直す流れを足す。
 
 ### 6.4 エラー80 と照会（REQ-503 の4）

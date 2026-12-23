@@ -427,6 +427,7 @@ internal static class ReceptionEndpoints
         partialRegistered = view.PartialRegistered,
         awaitingBillingMark = view.AwaitingBillingMark,
         deletion = view.Deletion,
+        resendRequired = view.ResendRequired,
         automaticResend = AutomaticResendJson(view.AutomaticResend),
         automaticSend = AutomaticSendJson(view.AutomaticSend),
     };
