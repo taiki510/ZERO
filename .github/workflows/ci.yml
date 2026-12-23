@@ -193,6 +193,14 @@ jobs:
         run: dotnet restore --locked-mode
       - name: ビルド（警告はエラー）
         run: dotnet build --no-restore -c Release
+      # 製品の検証の試験が使う FHIR パッケージ（約22MB）を、実行をまたいで使い回す（ADR-0061）。ホストランナーは毎回新しい仮想マシンなので、
+      # ないと実行のたびに提供元へ取りに行き、提供元が止まる・ファイルを差し替えると、関係のないPRのCIまで落ちる。
+      # 使うたびに scripts/fetch-fhir-packages.sh が SHA-256 を照合し、合わなければ取り直すので、保存したものをそのまま信じるわけではない。
+      - name: FHIR パッケージの保存と再利用
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/zero-fhir/packages
+          key: fhir-packages-${{ hashFiles('scripts/fetch-fhir-packages.sh') }}
       # ホストランナーではジョブごとに別の仮想マシンなので、枠はすぐ取れる（ADR-0061）。以下はセルフホストのときの経緯。
       # 同じ仮想マシンで同時に流す CI のバックエンドの試験を2本までにする（#812。scripts/heavy-slot.sh の枠。ランナー3台は
       # 同じ利用者で動くので、その利用者のホームの枠を分け合う。担当の手元の枠とは別で、担当の verify は CI を待たせない）。

@@ -90,9 +90,11 @@ Docker Engine、GitHub CLI（新しい版）、.NET 10 SDK、Node.js 26、Claude
 
 #### FHIR パッケージ（製品の検証の試験。#307）
 
-製品の検証の試験（`tests/Zero.Api.Tests/FhirApi/Interchange/`）は、FHIR 本体・JP Core・JP の用語集のパッケージ（tgz、合わせて約22MB）を、リポジトリの外（環境変数 `ZERO_FHIR_PACKAGES`、既定 `~/.cache/zero-fhir/packages`）に置いて読む。試験の部品が初回に `scripts/fetch-fhir-packages.sh` を呼び、`packages.fhir.org`・`jpfhir.jp` から取得して SHA-256 を照合する（取得済みで合えば外に出ない）。担当（利用者 zero）とランナー（利用者 ghrunner）は、それぞれのホームフォルダに取得する。何もしなくてよい（2026-12-10 にこの仮想マシンから両方に届くことを確かめた）。
+製品の検証の試験（`tests/Zero.Api.Tests/FhirApi/Interchange/`）は、FHIR 本体・JP Core・JP の用語集のパッケージ（tgz、合わせて約22MB）を、リポジトリの外（環境変数 `ZERO_FHIR_PACKAGES`、既定 `~/.cache/zero-fhir/packages`）に置いて読む。試験の部品が初回に `scripts/fetch-fhir-packages.sh` を呼び、`packages.fhir.org`・`jpfhir.jp` から取得して SHA-256 を照合する（取得済みで合えば外に出ない）。担当（利用者 zero）は、ホームフォルダに取得する。何もしなくてよい（2026-12-10 にこの仮想マシンから両方に届くことを確かめた）。CI（GitHub のホストランナー）は、取得したものを Actions のキャッシュに保存して使い回す（`ci.yml` の「FHIR パッケージの保存と再利用」）。
 
-仮想マシンから外へ出られなくなったときは、外へ出られる所で `scripts/fetch-fhir-packages.sh` を実行し、できた3つの tgz を、利用者ごとの置き場所（`~zero/.cache/zero-fhir/packages`・`~ghrunner/.cache/zero-fhir/packages`）に写す。取得できない・SHA-256 が合わないと、検証の試験は飛ばさずに失敗する（`docs/specs/fhir-interchange.md` 7.1。クラウドのセッションだけの例外は、下の「クラウドの環境（ZERO env）」）。
+SHA-256 が合わないときは、提供元が同じ版番号のままファイルを作り直したことがある（JP Core と用語集。2026-12-19〜20）。値を書き換える前に、版番号・日付・中身の種類を確かめ、検証の試験が通ることを見る。
+
+仮想マシンから外へ出られなくなったときは、外へ出られる所で `scripts/fetch-fhir-packages.sh` を実行し、できた3つの tgz を、置き場所（`~zero/.cache/zero-fhir/packages`）に写す。取得できない・SHA-256 が合わないと、検証の試験は飛ばさずに失敗する（`docs/specs/fhir-interchange.md` 7.1。クラウドのセッションだけの例外は、下の「クラウドの環境（ZERO env）」）。
 
 ### 8. Claude Code にログインする
 
