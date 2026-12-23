@@ -83,21 +83,20 @@ public sealed class Issue1039PreviewAccessTests : Issue543ScreenBase
             """, ("t", r.S.Tenant.Id), ("a", ViewedWithout), ("r", Reason), ("p", Guid.Parse(r.PatientId))));
     }
 
-    [Fact]
+    [Theory]
     [Trait("Issue", "1039")]
     [Trait("Req", "REQ-702-1")]
     [Trait("Req", "REQ-702-3")]
-    public async Task E1_with_the_default_setting_a_past_encounter_is_viewed_without_appointment_and_a_today_encounter_is_patient_viewed()
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task E1_with_the_default_setting_a_past_encounter_is_viewed_without_appointment_and_a_today_encounter_is_patient_viewed(bool past)
     {
-        foreach (var past in new[] { true, false })
-        {
-            var r = await SceneAsync(past);
-            var start = await CountsAsync(r);
+        var r = await SceneAsync(past);
+        var start = await CountsAsync(r);
 
-            await PreviewOkAsync(r.S.Clerk, r.EncounterId);
+        await PreviewOkAsync(r.S.Clerk, r.EncounterId);
 
-            Assert.Equal(past ? (start.Today, start.Without + 1, start.Denied) : (start.Today + 1, start.Without, start.Denied), await CountsAsync(r));
-        }
+        Assert.Equal(past ? (start.Today, start.Without + 1, start.Denied) : (start.Today + 1, start.Without, start.Denied), await CountsAsync(r));
     }
 
     [Fact]
