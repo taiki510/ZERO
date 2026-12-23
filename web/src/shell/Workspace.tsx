@@ -575,6 +575,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   useEffect(() => {
     loadFollowUpCount()
   }, [view, loadFollowUpCount])
+  /** 一覧（LF1）が読んだ件数を、左の列にもそのまま当てる（範囲の件数と食い違わせない）。その前に頼んだ左の列の読みは捨てる。 */
+  const applyFollowUpCount = useCallback((next: FollowUpCount | 'error') => {
+    followUpCountRound.current++
+    setFollowUpCount(next)
+  }, [])
 
   /**
    * 画面を離れる前の確かめ（4.2・4.4節、UI-3-8）。確かめが要らなければすぐ進む。
@@ -1625,7 +1630,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   initialScope={followUpList.scope}
                   onScopeChange={(scope) => setFollowUpList((cur) => ({ ...cur, scope }))}
                   onOpen={openFollowUp}
-                  onChanged={loadFollowUpCount}
+                  onCounts={applyFollowUpCount}
                 />
               ) : (
                 denied

@@ -30,7 +30,7 @@ import {
   ZeroLook,
   type Column,
 } from '../ui'
-import { ackUnlink } from './api'
+import { ackUnlink, type UnlinkAckedBy } from './api'
 import { getFollowUpCount, getFollowUpList, type FollowUpCount, type FollowUpList, type FollowUpNotice, type FollowUpQuery, type FollowUpRow, type FollowUpStaff, type NoticeRecord } from './listApi'
 import styles from './LabFollowUpListScreen.module.css'
 import { followUpStateKind, followUpStateText, METHOD_TEXT, RESULT_TEXT, toldText } from './state'
@@ -47,8 +47,8 @@ type Props = {
   onScopeChange: (scope: LabFollowUpScope) => void
   /** 行・知らせから、患者を開いてその指示の詳細を出す。 */
   onOpen: (target: OpenLabFollowUp) => void
-  /** 一覧を読み直した・知らせを記録した（左の列の件数を読み直す）。 */
-  onChanged: () => void
+  /** 一覧と一緒に読んだ件数（読めなければ 'error'）。左の列にも同じ数を出し、範囲の件数と食い違わせない。 */
+  onCounts: (counts: FollowUpCount | 'error') => void
 }
 
 /** どの読みの答えか。範囲を変えた後に、前の範囲の行を出さない。知らせは開いているものの一覧に付いてくる。 */
@@ -69,6 +69,16 @@ function staffText(s: FollowUpStaff | null): string {
   return s !== null && s.roles.length > 0 ? `${name}（${rolesText(s.roles)}）` : name
 }
 
+/** 知らせの文に出す患者。 */
+const whoText = (who: IdentityRow) => `${who.name}（患者ID ${formatPatientNumber(who.patientNumber)}）`
+
+/** 先に記録があったとき（200）の言い方。自分のときに「別の職員」と書かない（13.9）。 */
+const alreadyText: Record<Exclude<UnlinkAckedBy, 'this-request'>, string> = {
+  'other-staff': 'この知らせは、先に別の職員が確かめたと記録していました',
+  'self-earlier': 'この知らせは、あなたが先に確かめたと記録しています',
+  unknown: 'この知らせは、確かめたと記録されています',
+}
+
 /** 患者の組の1行（患者ID・氏名（カナ）・生年月日（満年齢）・性別と、取り違えの印）。 */
 function WhoLine({ who }: { who: IdentityRow }) {
   return (
@@ -81,17 +91,16 @@ function WhoLine({ who }: { who: IdentityRow }) {
   )
 }
 
-/** 確かめの印（13.5 の下の表）。当てはまるものすべて。帯には先に取り違えの疑い、なければ先頭の1つを出す。 */
+/** 確かめの印（13.5 の下の表）。当てはまるものすべてを、取り違えの疑いから順に（13.6 の優先の順）。帯には先頭の1つを出す。 */
 function checksOf(row: FollowUpRow): string[] {
   const blocked = row.blockedCorrection
   return [
+    ...(blocked?.identitySuspect === true ? ['検体の取り違えの疑い'] : []),
     ...(blocked !== null ? [`取り込めていない訂正あり${blocked.acknowledged ? '（見たと記録済み）' : ''}`] : []),
-    ...(blocked?.identitySuspect === true ? [suspectText] : []),
     ...(row.corrected ? ['結果が訂正された'] : []),
     ...(row.awaitsReview ? ['医師が訂正後の値をまだ確認していません'] : []),
   ]
 }
-const suspectText = '検体の取り違えの疑い'
 
 /** 状態の2段目（13.5 の表）。 */
 function stateDetail(row: FollowUpRow): string | null {
@@ -189,11 +198,12 @@ const columns: Column<FollowUpRow>[] = [
   },
 ]
 
-export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOpen, onChanged }: Props) {
+export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOpen, onCounts }: Props) {
   const env = useContext(PatientsEnvContext)
   const [scope, setScope] = useState<LabFollowUpScope>(initialScope)
   const [data, setData] = useState<Loaded | null>(null)
-  const [counts, setCounts] = useState<FollowUpCount | null>(null)
+  /** 7.3a の件数。null はまだ読んでいない、'error' は読めなかった（0件と見分ける。UI-6-10）。 */
+  const [counts, setCounts] = useState<FollowUpCount | 'error' | null>(null)
   const [busy, setBusy] = useState(true)
   const [failure, setFailure] = useState<'failed' | 'denied' | null>(null)
   const [selectedId, setSelectedId] = useState<string | null>(null)
@@ -211,18 +221,21 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
   const listRef = useRef<HTMLDivElement>(null)
   /**
    * 窓を閉じた後のフォーカス（13.8・UI-7-6）。記録した知らせは［確かめたと記録する］ごと消えるので、フォーカスがページの外（body）に落ちる。
-   * 落ちていたら、記録した知らせの次（なければ最後）の知らせの同じ操作へ、知らせが残っていなければ見出しへ移す。求めは1回で空に戻す。
+   * 落ちていたら、その知らせの次（なければ最後）の知らせの同じ操作へ、知らせが残っていなければ見出しへ移す。
+   * 失敗の後に［やめる］で閉じたときは、閉じた時点では元のボタンがあり、その後の読み直しで消えることがある。求めは読み直しが終わるまで残す。
    */
   const refocusAt = useRef<number | null>(null)
   const [closed, setClosed] = useState(0)
   useEffect(() => {
     const at = refocusAt.current
     if (at === null || target !== null) return
-    refocusAt.current = null
+    if (!busy) refocusAt.current = null
     if (document.activeElement !== null && document.activeElement !== document.body) return
     const buttons = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('button[data-ack]') ?? [])
     ;(buttons[Math.min(at, buttons.length - 1)] ?? headingRef.current)?.focus()
-  }, [closed, target])
+  }, [closed, target, busy, data])
+  /** 記録できたか分からないまま窓を閉じた知らせ。読み直しで消えていたら、記録されていたことを伝える（黙って消さない）。 */
+  const unsure = useRef<FollowUpNotice | null>(null)
 
   /** 読む（範囲の切り替え・読み直し）。後から頼んだ読みだけを当てる（遅れて届いた前の範囲の行を出さない）。 */
   const load = useCallback(
@@ -231,19 +244,25 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
       const query = queryOf(next)
       setBusy(true)
       const countRead = getFollowUpCount().then(
-        (r) => (r.ok ? r.value : null),
-        () => null,
+        (r) => (r.ok ? r.value : 'error' as const),
+        () => 'error' as const,
       )
       try {
         const [result, count] = await Promise.all([getFollowUpList(query), countRead])
         if (mine !== generation.current) return
         setCounts(count)
+        onCounts(count)
         if (!result.ok) {
           setFailure('failed')
           return
         }
         setFailure(null)
         setData({ query, list: result.value, at: new Date() })
+        const left = unsure.current
+        unsure.current = null
+        if (left !== null && next === 'notices' && !result.value.notices.some((n) => n.followUpId === left.followUpId)) {
+          setMessage({ kind: 'warning', text: `この知らせは、確かめたと記録されています：${whoText(left)}。先に別の職員が記録していた場合は、今回のメモは残っていません。` })
+        }
         const selected = selectedRef.current
         if (next !== 'notices' && selected !== null && !result.value.items.some((r) => r.followUpId === selected)) {
           setSelectedId(null)
@@ -265,7 +284,7 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
         if (mine === generation.current) setBusy(false)
       }
     },
-    [env],
+    [env, onCounts],
   )
 
   useEffect(() => {
@@ -282,14 +301,13 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
     if (next === scope) return
     setMessage(null)
     setSelectedId(null)
+    refocusAt.current = null
+    unsure.current = null
     setScope(next)
     onScopeChange(next)
   }
 
-  const reread = () => {
-    void load(scope)
-    onChanged()
-  }
+  const reread = () => void load(scope)
 
   const loaded = data !== null && sameQuery(data.query, queryOf(scope)) ? data : null
   const list = loaded?.list ?? null
@@ -299,15 +317,17 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
   const told = list?.notices.filter((n) => n.contactedPatient) ?? []
   const stopped = list?.notices.filter((n) => !n.contactedPatient) ?? []
   const notices = [...told, ...stopped]
-  // 知らせの件数は 7.3a から（閉じたものの一覧には知らせが付かない）。読めなければ、開いているものの一覧の知らせから数える
-  const noticeCount = scope === 'closed' ? (counts?.unlinkNotices ?? 0) : (list?.notices.length ?? counts?.unlinkNotices ?? 0)
+  // 一覧の上の1行は、どの範囲でも 7.3a の unlinkNotices で出す（範囲の［知らせ（N件）］・開いた先と同じ数）。一覧の応答に付いてくる知らせでは数えない：
+  // 「自分が指示した」には自分が指示した知らせ（ほかの職種の担当を含む）が付き、「閉じたもの」には付かない（13.3 の3・HZ-572）
+  const noticeCount = counts === 'error' ? 'error' : (counts?.unlinkNotices ?? 0)
+  const showsNoticeLine = scope !== 'notices' && noticeCount !== 0 && failure !== 'denied'
 
   const roleName = rolesText(roles.filter((r) => r === 'physician' || r === 'nurse' || r === 'clerk'))
-  const countLabel = (n: number | undefined) => (n === undefined ? '' : `（${n}件）`)
+  const countLabel = (of: 'role' | 'instructed' | 'unlinkNotices') => (counts === null ? '' : counts === 'error' ? '（件数を読み込めません）' : `（${counts[of]}件）`)
   const scopes: { scope: LabFollowUpScope; label: string }[] = [
-    { scope: 'role', label: `${roleName}の対応待ち${countLabel(counts?.role)}` },
-    ...(roles.includes('physician') ? [{ scope: 'instructed' as const, label: `自分が指示した${countLabel(counts?.instructed)}` }] : []),
-    { scope: 'notices', label: `知らせ${countLabel(counts?.unlinkNotices)}` },
+    { scope: 'role', label: `${roleName}の対応待ち${countLabel('role')}` },
+    ...(roles.includes('physician') ? [{ scope: 'instructed' as const, label: `自分が指示した${countLabel('instructed')}` }] : []),
+    { scope: 'notices', label: `知らせ${countLabel('unlinkNotices')}` },
     { scope: 'closed', label: '閉じたもの' },
   ]
   const emptyText: Record<Exclude<LabFollowUpScope, 'notices'>, string> = {
@@ -328,23 +348,25 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
 
   const open = (r: FollowUpRow | FollowUpNotice) => onOpen({ patientId: r.patientId, identity: identityText(r), name: r.name, followUpId: r.followUpId })
 
-  const closeDialog = (changed: boolean) => {
+  /** changed：送ったので、一覧を読み直す。unknown：記録できたか分からないまま閉じた。 */
+  const closeDialog = (changed: boolean, unknown = false) => {
     if (target === null) return
+    unsure.current = unknown ? target.notice : null
     refocusAt.current = Math.max(0, notices.findIndex((n) => n.followUpId === target.notice.followUpId))
     setTarget(null)
     setClosed((n) => n + 1)
     if (changed) reread()
   }
 
-  const recorded = (notice: FollowUpNotice, already: boolean) => {
-    const who = `${notice.name}（患者ID ${formatPatientNumber(notice.patientNumber)}）`
+  const recorded = (notice: FollowUpNotice, by: UnlinkAckedBy) => {
     closeDialog(true)
     // 記録した知らせは、読み直しを待たずに外す（もう一度押させない）。残りは読み直しの答えで置き換わる
     setData((d) => (d === null ? d : { ...d, list: { ...d.list, notices: d.list.notices.filter((n) => n.followUpId !== notice.followUpId) } }))
+    const who = whoText(notice)
     setMessage(
-      already
-        ? { kind: 'warning', text: `この知らせは、先に別の職員が確かめたと記録していました：${who}。今回のメモは残っていません。` }
-        : { kind: 'done', text: `知らせを確かめたと記録しました：${who}（${formatTime(new Date())}）。` },
+      by === 'this-request'
+        ? { kind: 'done', text: `知らせを確かめたと記録しました：${who}（${formatTime(new Date())}）。` }
+        : { kind: 'warning', text: `${alreadyText[by]}：${who}。${by === 'unknown' ? '先に別の職員が記録していた場合は、' : ''}今回のメモは残っていません。` },
     )
   }
 
@@ -389,14 +411,18 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
           </span>
         </div>
         {/* ③ 知らせ。一覧と一緒にスクロールさせない */}
-        {(message !== null || failure !== null || (scope !== 'notices' && noticeCount > 0)) && (
+        {(message !== null || failure !== null || showsNoticeLine) && (
           <div className={styles.notices}>
             {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
             {failure !== null && <Notice kind="error">{failure === 'denied' ? deniedText : failedText}</Notice>}
-            {scope !== 'notices' && noticeCount > 0 && failure !== 'denied' && (
+            {showsNoticeLine && (
               <Notice kind="warning">
                 <span className={styles.noticeLine}>
-                  <span>確かめていない知らせが {noticeCount}件あります（結び付けの取消）。患者に別の人の結果を伝えた可能性があります。</span>
+                  <span>
+                    {noticeCount === 'error'
+                      ? '知らせの件数を読み込めませんでした。［知らせを開く］で確かめてください。'
+                      : `確かめていない知らせが ${noticeCount}件あります（結び付けの取消）。患者に別の人の結果を伝えた可能性があります。`}
+                  </span>
                   <Button
                     onClick={() => {
                       choose('notices')
@@ -470,7 +496,7 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
           </section>
         )}
         {target !== null && (
-          <UnlinkAckDialog key={`${target.notice.followUpId}:${target.n}`} notice={target.notice} onClose={closeDialog} onRecorded={(already) => recorded(target.notice, already)} />
+          <UnlinkAckDialog key={`${target.notice.followUpId}:${target.n}`} notice={target.notice} onClose={closeDialog} onRecorded={(by) => recorded(target.notice, by)} />
         )}
       </ZeroLook>
     </section>
@@ -478,8 +504,7 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
 }
 
 function bandCheck(row: FollowUpRow) {
-  const checks = checksOf(row)
-  const text = checks.includes(suspectText) ? suspectText : checks[0]
+  const text = checksOf(row)[0]
   return text === undefined ? null : <Mark kind="caution">{text}</Mark>
 }
 
@@ -556,7 +581,7 @@ type AckProblem = { text: string; unknown: boolean }
  * 取消の知らせを確かめたと記録する窓（13.8。重い操作。最初のフォーカスは［やめる］。見本 lf-dialogs.html の3）。
  * 開くたびに作り直す（呼ぶ側の key）。要求の ID はこの窓の間同じものを使い、送り直しで二重に記録しない。
  */
-function UnlinkAckDialog({ notice, onClose, onRecorded }: { notice: FollowUpNotice; onClose: (changed: boolean) => void; onRecorded: (already: boolean) => void }) {
+function UnlinkAckDialog({ notice, onClose, onRecorded }: { notice: FollowUpNotice; onClose: (changed: boolean, unknown: boolean) => void; onRecorded: (by: UnlinkAckedBy) => void }) {
   const env = useContext(PatientsEnvContext)
   const cancelRef: RefObject<HTMLButtonElement | null> = useRef(null)
   const [requestId] = useState(() => crypto.randomUUID())
@@ -568,14 +593,13 @@ function UnlinkAckDialog({ notice, onClose, onRecorded }: { notice: FollowUpNoti
   const send = async () => {
     if (inFlight.current) return
     inFlight.current = true
-    const resend = problem?.unknown === true
     setBusy(true)
     setProblem(null)
     try {
       const result = await ackUnlink(notice.followUpId, notice.patientId, requestId, note)
       if (result.ok) {
-        // 200 は、すでに記録されていた（新しく記録したら 201）。送り直しなら、前に送った自分の記録が届いていた
-        onRecorded(result.status === 200 && !resend)
+        // 201 は、いま記録した。200 は、すでに記録があった：前に送った自分の記録か、別の記録（今回のメモは残っていない）かは応答の ackedBy で分ける
+        onRecorded(result.status === 201 ? 'this-request' : result.value)
         return
       }
       setProblem({ text: ackProblemText(result.problem.type, result.problem.status), unknown: result.problem.status >= 500 })
@@ -598,9 +622,11 @@ function UnlinkAckDialog({ notice, onClose, onRecorded }: { notice: FollowUpNoti
     }
   }
 
+  const cancel = () => onClose(problem !== null, problem?.unknown === true)
+
   return (
     // 送信中は閉じない（記録したか分からなくなる。UI-5-6）。失敗の後に閉じたら、一覧を読み直して今の知らせを出す
-    <Dialog title="結び付けの取消の知らせを確かめたと記録する" onCancel={busy ? undefined : () => onClose(problem !== null)} initialFocus={cancelRef}>
+    <Dialog title="結び付けの取消の知らせを確かめたと記録する" onCancel={busy ? undefined : cancel} initialFocus={cancelRef}>
       <DialogPatient
         label="前の患者："
         name={notice.name}
@@ -618,7 +644,8 @@ function UnlinkAckDialog({ notice, onClose, onRecorded }: { notice: FollowUpNoti
             rows={2}
             maxLength={500}
             value={note}
-            readOnly={problem?.unknown === true}
+            // 送信中も変えられない：書き足した分は送られず、記録が済むと黙って消える
+            readOnly={busy || problem?.unknown === true}
             hint={problem?.unknown === true ? '同じ操作として送り直すため、メモは変えられません。' : undefined}
             onChange={(e) => setNote(e.target.value)}
           />
@@ -628,7 +655,7 @@ function UnlinkAckDialog({ notice, onClose, onRecorded }: { notice: FollowUpNoti
       {problem !== null && <Notice kind="error">{problem.text}</Notice>}
       <DialogActions
         cancel={
-          <Button ref={cancelRef} disabled={busy} onClick={() => onClose(problem !== null)}>
+          <Button ref={cancelRef} disabled={busy} onClick={cancel}>
             やめる
           </Button>
         }

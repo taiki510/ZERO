@@ -1,12 +1,14 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
 
 namespace Zero.Api.Tests.Orders;
 
 /// <summary>
 /// 一覧・件数を絞る SQL（LabResultStore.FollowUpFlags）と、指示ごとの状態を決める1か所（LabFollowUpState。患者ごとの読み 7.2 が使う）が、いつも同じ答えになること。
-/// 記録した職員の職種は、記録した時点のものを出すこと（docs/specs/lab-result-followups.md 7.1・6.8・7.3・7.3a。#950 の実装のPRで足した）。
+/// 記録した職員の職種は、記録した時点のものを出すこと。取消の知らせの確かめの送り直しで、残っている記録が誰のものかを返すこと
+/// （docs/specs/lab-result-followups.md 6.7・7.1・6.8・7.3・7.3a。#950 の実装のPRで足した）。
 /// </summary>
 public sealed class Issue950FollowUpListSqlTests : Issue536LabFollowUpTestBase
 {
@@ -55,6 +57,47 @@ public sealed class Issue950FollowUpListSqlTests : Issue536LabFollowUpTestBase
 
         var detail = await FollowUpDetailOkAsync(nurse, f.C.P1, open);
         Assert.Equal(NurseNames, RolesOf(Assert.Single(detail["actions"]!.AsArray())!["recordedBy"]));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-602-5")]
+    [Trait("Hazard", "HZ-572")]
+    public async Task Resending_an_unlink_ack_says_whose_record_remains_so_another_nurses_record_is_not_reported_as_mine()
+    {
+        var f = await LfSetupAsync();
+        var (nurseB, _) = await StaffOfAsync(f.S.Tenant, Role.Nurse, 50);
+        async Task<Guid> UnlinkedAsync(string accession)
+        {
+            var report = await ReviewedReportAsync(f, accession);
+            var id = await InstructOkAsync(f.DoctorA, report, f.C.P1, f.KindPhone);
+            await UnlinkLiveAsync(f, report, f.C.P1);
+            return id;
+        }
+
+        async Task AckAsync(Browser by, Guid id, Guid request, string note, HttpStatusCode status, string ackedBy)
+        {
+            var answer = await FollowUpUnlinkAckAsync(by, id, f.C.P1, note, request);
+            Assert.Equal(status, answer.StatusCode);
+            Assert.Equal(ackedBy, (string)JsonNode.Parse(await answer.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["ackedBy"]!);
+        }
+
+        async Task<long> NotesAsync(Guid id, string note) =>
+            await CountAsync("SELECT count(*) FROM orders.lab_followup_unlink_ack WHERE followup_id = @f AND note = @n", ("f", id), ("n", note));
+
+        // 自分の最初の送信が届いていた：送り直しは、この操作の記録と返す
+        var (reached, requestA) = (await UnlinkedAsync("F950A-1"), Guid.NewGuid());
+        await AckAsync(f.Nurse, reached, requestA, "看護師Aのメモ", HttpStatusCode.Created, "this-request");
+        await AckAsync(f.Nurse, reached, requestA, "看護師Aのメモ", HttpStatusCode.OK, "this-request");
+        // 同じ職員が別の窓から：自分の先の記録
+        await AckAsync(f.Nurse, reached, Guid.NewGuid(), "2つ目の窓のメモ", HttpStatusCode.OK, "self-earlier");
+        Assert.Equal(1, await NotesAsync(reached, "看護師Aのメモ"));
+
+        // 最初の送信が届かず、その間に別の看護師が記録した：送り直しは、別の職員の記録と返し、メモは別の看護師のものだけが残る
+        var lost = await UnlinkedAsync("F950A-2");
+        await AckAsync(nurseB, lost, Guid.NewGuid(), "看護師Bのメモ", HttpStatusCode.Created, "this-request");
+        await AckAsync(f.Nurse, lost, Guid.NewGuid(), "看護師Aのメモ", HttpStatusCode.OK, "other-staff");
+        Assert.Equal(1, await NotesAsync(lost, "看護師Bのメモ"));
+        Assert.Equal(0, await NotesAsync(lost, "看護師Aのメモ"));
     }
 
     [Fact]

@@ -213,8 +213,10 @@
   color: var(--zero-color-text-muted);
 }
 
+/* 字体を戻す：index.css の dd は等幅（患者ID・数値・日付のためのもの。VD-3-1）で、氏名や理由の文まで等幅になる */
 .facts dd {
   margin: 0;
+  font-family: var(--zero-font-sans);
 }
 
 .records {
