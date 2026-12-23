@@ -241,10 +241,12 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
       {notice !== null && <Notice kind={notice.kind}>{notice.text}</Notice>}
 
       <div className="care-conditions">
-        <h2>抽出の条件</h2>
         {conditions === 'failed' && <Notice kind="error">抽出の条件を読み込めませんでした。［抽出し直す］を押してください（条件がないのではありません）。</Notice>}
+        {condList === null && <h2>抽出の条件</h2>}
         {condList !== null && (
           <>
+            <div className={styles.conditions}>
+            <h2>抽出の条件</h2>
             <ul>
               {condList.conditions.map((c, i) => {
                 const text = c.name !== null && !c.text.startsWith(c.name) ? `${c.name}：${c.text}` : c.text
@@ -257,6 +259,7 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                 )
               })}
             </ul>
+            </div>
             <p className={styles.line}>
               <span>{limitationLine(condList)}</span>{' '}
               <button type="button" className="link-button" onClick={() => limitsHeading.current?.focus()}>
@@ -338,18 +341,18 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
       {list !== null && filter === 'closed' && rows.length === 0 && <p>閉じた作業はありません（{slashDate(closedFrom)} から{kindSuffix}）。</p>}
       {list !== null && rows.length > 0 && (
         <div className="table-scroll">
-          <table className="care-table">
+          <table className={`care-table ${styles.table}`}>
             <caption className="visually-hidden">
               {filter === 'closed' ? '閉じた作業' : `開いている作業（絞り込み：${filterNames[filter]}${kindSuffix}）`}。↑↓で行を移り、Enter で作業を開きます
             </caption>
             <thead>
               <tr>
-                <th scope="col">患者</th>
-                <th scope="col">種類と拾った理由</th>
-                <th scope="col">最終受診日</th>
-                <th scope="col">最後の予定</th>
-                <th scope="col">担当</th>
-                <th scope="col">連絡</th>
+                <th scope="col" className={styles.colPatient}>患者</th>
+                <th scope="col" className={styles.colReason}>種類と拾った理由</th>
+                <th scope="col" className={styles.colDate}>最終受診日</th>
+                <th scope="col" className={styles.colDate}>最後の予定</th>
+                <th scope="col" className={styles.colWho}>担当</th>
+                <th scope="col" className={styles.colContact}>連絡</th>
                 <th scope="col">{filter === 'closed' ? '閉じた内容' : '抽出の後の印'}</th>
               </tr>
             </thead>
@@ -383,7 +386,7 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                   <td className="care-col-patient">
                     <PatientCell patient={row.patient} sameKana={filter !== 'closed' && sameKana(row.patient)} onOpen={() => open(row)} />
                     {row.otherOpenTasks.length > 0 && (
-                      <div>
+                      <div className={styles.sub}>
                         ほかに開いている作業：
                         {row.otherOpenTasks.map((t) => (
                           <span key={t.taskId}>
@@ -396,7 +399,7 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                   <td className="care-col-reason">
                     <TaskKind kind={row.kind} />
                     {row.triggers.map((t, i) => (
-                      <div key={i}>
+                      <div key={i} className={styles.sub}>
                         <BreakBeforeParen text={t} />
                       </div>
                     ))}
@@ -423,8 +426,8 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                       </>
                     )}
                   </td>
-                  <td className="care-nowrap">{row.assignee === null ? '担当なし' : row.assignee.valid ? staffText(row.assignee) : `${staffText(row.assignee)}（無効：作業を扱えない職員）`}</td>
-                  <td className="care-nowrap">{row.contactCount === 0 ? 'なし' : `${row.contactCount}回・最後：${resultLabel(row.lastContactResult)}`}</td>
+                  <td>{row.assignee === null ? '担当なし' : row.assignee.valid ? staffText(row.assignee) : `${staffText(row.assignee)}（無効：作業を扱えない職員）`}</td>
+                  <td>{row.contactCount === 0 ? 'なし' : `${row.contactCount}回・最後：${resultLabel(row.lastContactResult)}`}</td>
                   <td className="care-col-mark">
                     {filter === 'closed'
                       ? row.status === 'cancelled'
@@ -434,7 +437,7 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                           <div className={styles.marks}>
                             {resultsRemain(row) && <Mark kind="caution">結果のない指示が残っている</Mark>}
                             {row.matchStateText !== null && (
-                              <div>
+                              <div className={styles.sub}>
                                 {row.kind === LAB_KIND && labOff && row.matchStateAsOf !== null && `${slashDate(row.matchStateAsOf)} の抽出：`}
                                 <BreakBeforeParen text={row.matchStateText} />
                               </div>
@@ -606,7 +609,7 @@ function PatientCell({ patient, sameKana, onOpen }: { patient: CarePatient; same
         </button>
         {state !== null && <strong className="tag care-attention">{state}</strong>}
       </div>
-      <div>
+      <div className={styles.sub}>
         <span className="care-nowrap">{patient.kana ?? 'カナなし'}</span>
         {'　'}
         <span className="care-nowrap">{birthText(patient)}</span>

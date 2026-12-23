@@ -12,6 +12,19 @@
   white-space: nowrap;
 }
 
+/* K1：条件。見出しを文の左に置き、表の行に高さを残す（見本 mf-list.html の .mf-cond。V-15） */
+.conditions {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0 var(--zero-space-3);
+  align-items: baseline;
+}
+
+div.conditions h2,
+div.conditions ul {
+  margin: 0;
+}
+
 /* K1：表の上の1行と、種類の選ぶ欄 */
 .line {
   margin: var(--zero-space-1) 0;
@@ -26,6 +39,41 @@
 
 .sub {
   font-size: var(--zero-font-size-sub);
+}
+
+/*
+ * K1 の表（V-15：1366×768 で3行以上、1366×660 で2行以上）。列の幅を先に決め、長い文は列の中で折り返す。
+ * 幅を中身に任せると、印の長い文の行があるときに表が右へはみ出し、注意の印が見えなくなる（見本 mf.css の割り当て）。
+ */
+.table {
+  table-layout: fixed;
+  width: 100%;
+  line-height: var(--zero-line-height-dense);
+}
+
+.table .colPatient {
+  width: 28%;
+}
+
+.table .colReason {
+  width: 19%;
+}
+
+.table .colDate {
+  width: 8.5%;
+}
+
+.table .colWho {
+  width: 7%;
+}
+
+.table .colContact {
+  width: 9%;
+}
+
+/* 印の文は長いので、括弧の中でも折り返す（折り返さないと右へはみ出して読めない） */
+.marks :global(.care-nowrap) {
+  white-space: normal;
 }
 
 .marks {
@@ -129,6 +177,11 @@
 .choices legend {
   padding: 0;
   font-weight: var(--zero-font-weight-bold);
+}
+
+.choices textarea {
+  box-sizing: border-box;
+  width: 100%;
 }
 
 .choice {

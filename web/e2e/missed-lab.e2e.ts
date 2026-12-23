@@ -23,7 +23,7 @@ const sizes = [
 
 const key = (value: string): Json => ({ system: 'https://example.invalid/sid', value })
 function patient(number: string, name: string, kana: string, over: Json = {}): Json {
-  return { patientKey: key(number), readable: true, unreadableReason: null, name, kana, birthDate: '1951-06-15', gender: 'female', sourceState: 'readable', ...over }
+  return { patientKey: key(number), readable: true, unreadableReason: null, name, kana, birthDate: '1951-06-15', age: 75, gender: 'female', sourceState: 'readable', ...over }
 }
 const longName = patient('0056201', '架空川原　美知恵莉', 'カクウガワ　ジュンイチロウエモ')
 const assignee: Json = { staffId: 'st-b', displayName: '架空 美咲', valid: true, isCurrentUser: false }
@@ -97,7 +97,7 @@ async function serveCare(page: Page, server: Server): Promise<void> {
     if (path.endsWith('/staff-candidates')) return reply(route, { items: [] })
     if (path.endsWith('/close') && server.close !== undefined) return reply(route, server.close.body, server.close.status)
     if (path.endsWith('/tasks')) {
-      const toCheck = { enrollmentId: 'en-9', version: 1, patient: { patientKey: key('0056299'), readable: false, unreadableReason: 'not-found', name: null }, reason: 'not-found', openTasks: [] }
+      const toCheck = { enrollmentId: 'en-9', version: 1, patientKey: key('0056299'), state: 'not_found', stateText: '連携元に患者がいない', sinceDate: null, startedAt: null, primaryStaff: null, openTasks: [] }
       return reply(route, {
         items, counts: { all: items.length, unassigned: 2, mine: 0 }, stillMatchingAfterClose: [], enrollmentsToCheck: [toCheck],
         lastRun: { runAt: '2026-12-22T09:12:00+09:00' }, ranToday: true,
