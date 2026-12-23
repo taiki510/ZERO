@@ -126,7 +126,8 @@ const problem = (status: number, type: string) => json({ type: `urn:zero:problem
  * reasonRequired：医療機関が開く理由を求める設定で、予約・受付のない患者を読む場合。患者の読み（3.x）・7.1・7.2 は、
  * accessReason がないと 403 access-reason-required を返す（サーバーの PatientAccessAudit と同じ）。
  */
-function fakeServer(opts: { countFails?: boolean; reasonRequired?: boolean } = {}) {
+/** wrongPatient：患者の基本情報の読みに、頼んだ患者でなく P1 の中身を返す（FS-1 の確かめ）。 */
+function fakeServer(opts: { countFails?: boolean; reasonRequired?: boolean; wrongPatient?: boolean } = {}) {
   const urls: string[] = []
   vi.stubGlobal(
     'fetch',
@@ -149,7 +150,7 @@ function fakeServer(opts: { countFails?: boolean; reasonRequired?: boolean } = {
       const rep = /^\/api\/lab-reports\/(r-(p-[12])[^/]*)$/.exec(url)
       if (rep) return json(reportDetail(patients[rep[2] as 'p-1' | 'p-2'], rep[1]!))
       const pat = /^\/api\/patients\/(p-[12])$/.exec(url)
-      if (pat && method === 'GET') return json(detail(patients[pat[1] as 'p-1' | 'p-2']))
+      if (pat && method === 'GET') return json(detail(opts.wrongPatient === true ? p1 : patients[pat[1] as 'p-1' | 'p-2']))
       return new Response('', { status: 404 })
     }),
   )
@@ -225,6 +226,18 @@ describe('REQ-604-1 左の列の未確認の結果と LP からの入口（13.7�
     // 理由なしの 7.1・7.2 は送っていない（送れば 403 で権限なしの扱いになる）
     expect(urls.some((u) => u === 'GET /api/patients/p-2/lab-results' || u === 'GET /api/lab-reports/r-p-2')).toBe(false)
     expect(screen.queryByText(/権限がありません/)).toBeNull()
+  })
+
+  it('HZ-570・FS-1（#1026）：患者の基本情報の応答が、頼んだ患者（P1′）でなく P1 のものなら、P1 を開いたことにせず、開けなかったと知らせる', async () => {
+    const urls = fakeServer({ wrongPatient: true })
+    show(physician)
+    fireEvent.click(await within(nav()).findByRole('button', { name: '未確認の結果（2件）' }))
+    fireEvent.click(await screen.findByRole('row', { name: /患者ID 0000102/ }))
+    fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '結果を開く' }))
+    expect(await screen.findByText(/患者の基本情報を正しく読み込めませんでした/)).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: /対象：患者ID/ })).toBeNull()
+    expect(within(nav()).queryByRole('button', { name: '検査結果' })).toBeNull()
+    expect(urls.some((u) => u.includes('/lab-results') || u.includes('/api/lab-reports/'))).toBe(false)
   })
 
   it('UI-6-10：件数を読めないときは「未確認の結果（件数を読み込めません）」', async () => {
