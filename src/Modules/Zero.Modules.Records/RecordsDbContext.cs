@@ -75,6 +75,9 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
         configurationBuilder.Properties<PreinterviewVersionId>().HaveConversion<GuidIdentifierValueConverter<PreinterviewVersionId>>();
         configurationBuilder.Properties<MeasurementItemId>().HaveConversion<GuidIdentifierValueConverter<MeasurementItemId>>();
         configurationBuilder.Properties<RecordTemplateId>().HaveConversion<GuidIdentifierValueConverter<RecordTemplateId>>();
+        configurationBuilder.Properties<QuotationId>().HaveConversion<GuidIdentifierValueConverter<QuotationId>>();
+        configurationBuilder.Properties<LabReportRef>().HaveConversion<GuidIdentifierValueConverter<LabReportRef>>();
+        configurationBuilder.Properties<LabResultLinkRef>().HaveConversion<GuidIdentifierValueConverter<LabResultLinkRef>>();
     }
 
     private static string FieldChecks(string column) => $"char_length({column}) <= {FieldMaxLength}";
@@ -220,6 +223,7 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
 
         BuildPreinterviewModel(modelBuilder);
         BuildRecordTemplateModel(modelBuilder);
+        BuildQuotationModel(modelBuilder);
     }
 
     /// <summary>指導の時間（分）の形式の検査（1〜600。指導の時間の目安ではない。nutrition-records.md 5.3）。</summary>

@@ -2,13 +2,14 @@
 // 画面X（ExamScreen）と画面H（HistoryScreen）が使う。要求の patientId・encounterId は呼ぶ側が開いた受付の値だけを渡す（RC-1）。
 // 版・試み・revision は、操作したカードの値をそのまま送る（RC-2）。読んだ応答の patientId が開いている患者と違えば出さない（RC-3）。
 // 出し分けは表示の補助で、許可はサーバーが決める（ADR-0005）。
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ForbiddenError, staffName, type AccessReason, type PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
 import { ReasonDialog } from '../patients/ReasonDialog'
 import { Dialog, Notice } from '../ui'
 import { formatDateTime } from './historyFormat'
+import { FinalizedQuotations } from './QuotationParts'
 import { revealBelowHeader } from './reveal'
 import { blankReason, reasonMaxLength, versionBand, versionStatusText, voidingBand } from './correctionFormat'
 import {
@@ -30,13 +31,15 @@ export function ReasonHint({ value }: { value: string }) {
   return left < reasonMaxLength * 0.1 ? <p className="field-hint">あと {left} 文字</p> : null
 }
 
-export function SoapView({ soap }: { soap: Soap }) {
+/** 4欄を読むだけで出す。quotations は O の文の後に並べる引用（record-quotations.md 14.2）。 */
+export function SoapView({ soap, quotations }: { soap: Soap; quotations?: ReactNode }) {
   return (
     <>
       {soapFields.map((f) => (
         <div key={f}>
           <h5>{soapLabels[f]}</h5>
           <p className="soap-text">{soap[f] === '' ? '（空）' : soap[f]}</p>
+          {f === 'objective' && quotations}
         </div>
       ))}
     </>
@@ -47,7 +50,7 @@ export function SoapView({ soap }: { soap: Soap }) {
  * 取消した記録の4欄（RC-5）。既定で畳み、［取消した内容を開く］で開く。開いた状態は覚えない（画面を開き直すと畳む）。
  * 開いた中身の上に帯を出し、背景を灰系にする（打ち消し線は使わない）。
  */
-export function VoidedContent({ voiding, soap }: { voiding: Voiding; soap: Soap }) {
+export function VoidedContent({ voiding, soap, quotations }: { voiding: Voiding; soap: Soap; quotations?: ReactNode }) {
   const [open, setOpen] = useState(false)
   return (
     <div className="voided-record">
@@ -57,7 +60,7 @@ export function VoidedContent({ voiding, soap }: { voiding: Voiding; soap: Soap 
       {open && (
         <div className="voided-content">
           <p className="voided-band">{voidingBand(voiding)}</p>
-          <SoapView soap={soap} />
+          <SoapView soap={soap} quotations={quotations} />
         </div>
       )}
     </div>
@@ -74,7 +77,22 @@ type VersionsState =
  * 段V1：版の一覧と、1つの版の中身（REQ-324 の1・2の前半。16.8）。開いた画面の accessReason をそのまま付ける。
  * それでも 403 access-reason-required なら、開く理由を選ばせて読み直す（16.10。PR #449 のレビューの申し送り）。
  */
-export function VersionsPanel({ recordId, patient, accessReason, onClose }: { recordId: string; patient: PatientDetail; accessReason: string | null; onClose: () => void }) {
+export function VersionsPanel({
+  recordId,
+  patient,
+  accessReason,
+  onClose,
+  place,
+  onOpenLabReport,
+}: {
+  recordId: string
+  patient: PatientDetail
+  accessReason: string | null
+  onClose: () => void
+  /** 引用の札の出し方（own：この受付の診察画面、other：過去の記録）。 */
+  place: 'own' | 'other'
+  onOpenLabReport?: (reportId: string) => void
+}) {
   const failure = useFailureText()
   const [reason, setReason] = useState<string | null>(accessReason)
   const [state, setState] = useState<VersionsState>({ kind: 'loading' })
@@ -190,7 +208,10 @@ export function VersionsPanel({ recordId, patient, accessReason, onClose }: { re
                 <>
                   <p className="version-band">{versionBand(opened.content, state.data.versions)}</p>
                   <p>診療の日時 {formatDateTime(opened.content.clinicalAt)}</p>
-                  <SoapView soap={opened.content} />
+                  <SoapView
+                    soap={opened.content}
+                    quotations={<FinalizedQuotations quotations={opened.content.quotations} place={place} patient={patient} accessReason={state.reason} onOpenLabReport={onOpenLabReport} />}
+                  />
                 </>
               )}
             </div>
@@ -346,6 +367,7 @@ export function RewritePanel({
                   この記録には取消した追記が{chosen.voidedAddendumCount}件ありました。追記は写されません。取消した追記の中身は、{chosen.patient.name} さんの過去の記録で［取消を表示］に印を付けて絞り込むと読めます。追記の内容が {patient.name} さんにも要るときは、書き直した記録を確定した後に、改めて追記してください。
                 </Notice>
               )}
+              {chosen.hasQuotations && <p>引用した値は写しません。正しい患者の参照の面から引用し直してください。</p>}
               <p>
                 この記録の文章を、患者ID {formatPatientNumber(patient.patientNumber)} {patient.name} さんの新しい下書きに写します。写した下書きは、確かめて確定するまで記録になりません。写したことは両方の患者の記録に残ります。
               </p>

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：受付一覧の「処方の訂正中」「処方はすべて取消」（#1071）</title>
+<link rel="stylesheet" href="pc.css">
+</head>
+<body>
+<!--
+  docs/specs/prescriptions-ui.md 14.11 の見本。2026/12/23 10:50、医事職員。
+  「処方の訂正中」は注意の形（会計連携が止まり、医師への声かけが要る）。「処方はすべて取消」は枠だけ（事実を示すだけで、この印だけでは動作は要らない）。
+  値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span>患者を開いていません</span></div><div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先"><h2>業務</h2><ul><li><a href="#" aria-current="page">受付一覧</a></li><li><a href="#">予約一覧</a></li><li><a href="#">患者を探す（F2）</a></li><li><a href="#">処方箋の対応待ち（1件）</a></li><li><a href="#">レセコンの受付</a></li></ul></nav>
+    <main>
+      <div class="screen-head"><h1>受付一覧</h1><span>2026/12/23（水）</span><span>受付 4件（うち取消 0件）</span><span>会計連携の要対応：0件</span><span>状態の列の注意：1件</span><span class="spacer"></span><span class="sub">10:50 時点の内容</span><button>一覧を読み直す</button></div>
+      <div class="screen-body"><div class="list-wrap"><table class="list">
+        <thead><tr><th>受付</th><th>待ち</th><th>患者ID</th><th>氏名</th><th>カナ</th><th>生年月日（年齢）</th><th>性別</th><th>担当医</th><th>状態</th><th>会計連携</th></tr></thead>
+        <tbody>
+<tr class="selected" aria-selected="true"><td>09:55<span class=row-mark><b>選択中</b></span></td><td>―</td><td class="mono">0000101</td><td>架空 春子<span class="row-mark">同じ読みの患者あり</span></td><td>カクウ ハルコ</td><td>1958/03/14（満68歳）</td><td>女</td><td>架空 一郎</td><td><span class="st"><span class="state plain">診察終了</span><span class="marks"><span class="mark caution">処方の訂正中</span><span class="mark muted">資格確認：確認済み</span></span></span></td><td>未送信</td></tr>
+<tr><td>10:05</td><td>―</td><td class="mono">0000102</td><td>架空 晴子<span class="row-mark">同じ読みの患者あり</span></td><td>カクウ ハルコ</td><td>1961/07/02（満65歳）</td><td>女</td><td>架空 一郎</td><td><span class="st"><span class="state plain">診察終了</span><span class="marks"><span class="mark muted">資格確認：確認済み</span></span></span></td><td>未送信</td></tr>
+<tr><td>10:10</td><td>―</td><td class="mono">0000262</td><td>架空 四郎</td><td>カクウ シロウ</td><td>1949/09/09（満77歳）</td><td>男</td><td>架空 一郎</td><td><span class="st"><span class="state plain">会計待ち</span><span class="marks"><span class="mark ">処方はすべて取消</span><span class="mark muted">資格確認：確認済み</span></span></span></td><td>受理<br><span class="mark caution">送った後に変わった</span></td></tr>
+<tr><td>10:34</td><td>―</td><td class="mono">0000277</td><td>架空 五月</td><td>カクウ サツキ</td><td>1983/05/05（満43歳）</td><td>女</td><td>架空 二郎</td><td><span class="st"><span class="state plain">診察終了</span><span class="marks"><span class="mark ">処方はすべて取消</span><span class="mark muted">資格確認：確認済み</span></span></span></td><td>未送信</td></tr>
+        </tbody></table></div></div>
+      <div class="selected-bar">
+        <div class="who">選んだ行：患者ID <b class="mono">0000101</b>　<b>架空 春子</b>（カクウ ハルコ）1958/03/14（満68歳）　女　09:55 受付　糖尿病内科</div>
+        <div>処方の訂正が確定していません。会計連携の送信と処方箋の印刷は止まっています。医師に、訂正の確定か破棄を頼んでください。</div>
+        <div class="acts"><button class="primary">会計連携を開く</button><button>患者を開く</button><button>保険と資格確認</button><button>処方箋を印刷する</button><button>次の予約を取る</button><span class="spacer"></span><button class="heavy" disabled>受付を取り消す</button></div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
