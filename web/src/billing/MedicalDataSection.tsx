@@ -247,7 +247,8 @@ export function MedicalDataSection(props: Props) {
     // 開いた直後に見出しへ置いたフォーカスだけを動かす（職員が動かした後のフォーカスを奪わない）
     const active = document.activeElement
     if (active !== null && active !== document.body && active.id !== 'billing-title') return
-    const main = document.getElementById(ids.main)
+    // 主な操作（data-main）。相違では重い方の［送り直す］でなく［照会する］、送った後に変わっていれば直しの操作（14.6・14.11）
+    const main = document.getElementById(ids.title)?.closest('section')?.querySelector('button[data-main]') ?? document.getElementById(ids.main)
     if (main instanceof HTMLButtonElement && !main.disabled) main.focus()
     else document.getElementById(ids.stop)?.focus()
   })
@@ -493,6 +494,7 @@ export function MedicalDataSection(props: Props) {
     <Button
       id={sendButton === false || conflict ? `${uid}-inquire` : undefined}
       variant={visitActionable ? 'normal' : 'primary'}
+      data-main=""
       disabled={busy || reading}
       aria-disabled={inquiring || undefined}
       onClick={() => void inquire(inquireTarget.id, inquireTarget.label)}

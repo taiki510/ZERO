@@ -186,6 +186,17 @@ describe('14.11：画面を開いたときのフォーカス（UI-7-6）', () =>
     await waitFor(() => expect(norm(document.activeElement)).toContain('この受付の中途データは、1つも送っていません'))
   })
 
+  it.each([
+    ['相違では、重い方の［中途データを確かめて送り直す］でなく', { status: 'conflict', submissionId: 's-md-1' }, null, '中途データを照会する'],
+    ['不明では', { status: 'unknown', submissionId: 's-md-1' }, null, '中途データを照会する'],
+    ['送った後に変わっていれば', { status: 'accepted', submissionId: 's-md-1', awaitingBillingMark: 'marked' }, { parts: ['lab_orders'], lastChangedAt: '2026-12-18T02:00:00Z' }, '中途データを削除する'],
+  ])('HZ-107_%s、主な操作の［照会］・直しの操作に置く', async (_name, md, changedAfterSubmission, name) => {
+    scene({ md, visit: { changedAfterSubmission } })
+    const section = await open()
+    await waitFor(() => expect(document.activeElement).toBe(within(section).getByRole('button', { name })))
+    expect(primaryIn(section)).toEqual([name])
+  })
+
   it('来院の送信が先に要るときは、来院の操作に置き、中途データの操作は出さない（主の形は1つ）', async () => {
     scene({ encounterStatus: 'examination_finished', visit: { status: 'not_submitted', linked: false, submissionId: null, lastAttempt: null, externalVisitRef: null }, blockers: [{ code: 'visit-link-missing', lines: null }] })
     const section = await open()

@@ -240,7 +240,7 @@ export function MedicalDataCorrection({
   const off = busy || pending !== null
   const fixButton = (primary: boolean) =>
     canFix && (
-      <Button id={ids.op('fixed')} variant={primary ? 'primary' : 'normal'} disabled={off} onClick={() => open('fixed')}>
+      <Button id={ids.op('fixed')} variant={primary ? 'primary' : 'normal'} data-main={primary ? '' : undefined} disabled={off} onClick={() => open('fixed')}>
         レセコンで直した
       </Button>
     )
@@ -251,7 +251,7 @@ export function MedicalDataCorrection({
   )
   const deleteButton = (primary: boolean) =>
     canDelete && (
-      <Button id={ids.op('delete')} variant={primary ? 'primary' : 'normal'} disabled={off} onClick={() => open('delete')}>
+      <Button id={ids.op('delete')} variant={primary ? 'primary' : 'normal'} data-main={primary ? '' : undefined} disabled={off} onClick={() => open('delete')}>
         中途データを削除する
       </Button>
     )
