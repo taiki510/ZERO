@@ -19,7 +19,7 @@ public sealed class DatabasePrivilegeTests(ZeroApiFactory factory) : IClassFixtu
     /// <summary>管理用の接続でカタログを読む（アプリを起動して移行を当ててから）。</summary>
     private async Task<NpgsqlConnection> OpenCatalogAsync()
     {
-        using var client = factory.CreateClient(); // 起動時の移行を当てる
+        using var client = factory.CreateClient(); // アプリを起動する（移行は当て済み）
         var connection = new NpgsqlConnection(factory.Database.AdminConnectionString);
         await connection.OpenAsync(Ct);
         return connection;

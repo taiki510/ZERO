@@ -503,7 +503,7 @@ internal sealed class LabOrderStore(PrescriptionStore db)
 }
 
 /// <summary>受付の処方の印（<see cref="PrescriptionStore.PrescriptionMarksAsync"/> の結果。prescriptions.md 15.4）。</summary>
-internal sealed record PrescriptionMarks(bool HasLivePrescription, bool HasCancelledPrescription, bool HasOpenCorrectionDraft, bool SlipReissueRequired);
+internal sealed record PrescriptionMarks(bool HasLivePrescription, bool HasCancelledPrescription, bool HasOpenCorrectionDraft, bool SlipReissueRequired, bool SlipSettlementRequired);
 
 /// <summary>
 /// 受付の指示の状態を、種類をまたいで返す（Reception の <see cref="IEncounterOrderStateSource"/>。登録は1つだけなので、処方の印（#540、prescriptions.md 15.4）と
@@ -523,11 +523,14 @@ internal sealed class OrderStatesOfEncounter(PrescriptionStore prescriptions, La
         var nextVisitLabs = await nextVisitGuides.NextVisitLabCountsAsync(ids, cancellationToken);
         return marks.Keys.Union(labDue.Keys).Union(guides.Keys).Union(nextVisitLabs.Keys).ToDictionary(e => e, e =>
         {
-            var m = marks.TryGetValue(e, out var x) ? x : new PrescriptionMarks(false, false, false, false);
+            var m = marks.TryGetValue(e, out var x) ? x : new PrescriptionMarks(false, false, false, false, false);
             return new EncounterOrderState(m.HasLivePrescription, m.HasCancelledPrescription, m.HasOpenCorrectionDraft, m.SlipReissueRequired,
                 labDue.TryGetValue(e, out var n) ? n : 0,
                 guides.TryGetValue(e, out var g) ? g : null,
-                nextVisitLabs.TryGetValue(e, out var l) ? l : 0);
+                nextVisitLabs.TryGetValue(e, out var l) ? l : 0)
+            {
+                SlipSettlementRequired = m.SlipSettlementRequired,
+            };
         });
     }
 }

@@ -22,14 +22,15 @@ parallel_window=5000000000
 # フックの時間の上限（秒）。.claude/settings.json の Stop（agent-role.sh stop）・SubagentStop（agent-role.sh subagent-stop）と、
 # .claude/agents/developer.md・qa.md の Stop の timeout と同じ値にする（scripts/test-heavy-slot.sh が確かめる）。打ち切られると、Claude Code は
 # 止めない誤りとして扱い、担当は verify を通さずに終われてしまうので、「待ち＋ビルド・試験 < この上限」になるようにする。
-hook_timeout=3000
-# 重い試験の枠（scripts/heavy-slot.sh。#638）を取ってから verify が終わるまでに見込む時間（秒）。CIのバックエンドのジョブの
-# 上限（35分。.github/workflows/ci.yml）に、そのあとの軽い手順（スクリプトの試験・画面の検査）の5分を足して決めた。
-# CIの上限は一時の手当てで39分にした（#946）が、この値は変えていない。軽い手順に残る余りは5分から1分に減り、
-# 手元の重い区間が CI の上限の近くまでかかる負荷では、フック（hook_timeout）が打ち切りうる（試験の分割の #947 で見直す）。
+hook_timeout=3600
+# 重い試験の枠（scripts/heavy-slot.sh。#638）を取ってから verify が終わるまでに見込む時間（秒）。手元の verify は、関係する
+# 試験を選べないとき（#1031）に全件を1つのプロセスで流すので、CI（2つの組に分けて流す。#947）の上限には連動させない。手元の実測はまだないので、
+# 当面は CI の測った値で代える：ビルド90秒＋2つの組の試験の段の最長の和 2446秒（20分10秒＋20分36秒）＋
+# 軽い手順（スクリプトの試験・画面の検査）300秒＝2836秒を、3000秒に切り上げた。verify.sh が実測を出力と
+# ~/.local/state/zero/verify-durations.log に残すので、たまったら置き換える。
 # 枠の待ちは「呼ばれてから hook_timeout − heavy_reserve − 60秒」までで打ち切る（ZERO_HEAVY_WAIT_UNTIL）。理由と根拠は
 # docs/process/gate-details.md の「手元の重い試験の同時実行の上限」
-heavy_reserve=2400
+heavy_reserve=3000
 
 input="$(cat)"
 # PMが区切りを頼んだ担当（scripts/agents.sh wrapup）は引き止めない（#319。agent-role.sh と同じ確かめ。役割の定義の

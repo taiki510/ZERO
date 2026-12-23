@@ -13,7 +13,7 @@ namespace Zero.Api.Tests.Orders;
 /// 受付一覧の処方の3つの印（prescriptionCorrectionInProgress・prescriptionsAllCancelled・prescriptionSlipReissueRequired）と、
 /// 処方箋を印刷した後の知らせの口（訂正の確定・取消の応答の printedSlipAffected）の試験（#540、受入条件の3。prescriptions.md 15.7・15.9・15.15）。
 /// 臨床安全レビューの M2 で足した（実装者が書いた）。同じ読みの2人の患者 P1・P1' の受付を並べ、印が対象の受付の行にだけ出て、別の受付の行に出ないことを見る（HZ-010 の形の取り違え）。
-/// 印刷の表は M3-12 で足すので、処方箋の判定（IPrescriptionSlipState）は試験用に「指定した処方は再発行が要る」と答えるものに差し替える。
+/// 印刷した処方箋そのものを使う確かめは #541 の試験（Issue541SlipHandoverTests など）にあるので、ここでは処方箋の判定（IPrescriptionSlipState）は試験用に「指定した処方は再発行が要る」と答えるものに差し替える。
 /// 危険事象：HZ-141（置き去りの訂正の下書き）、HZ-108（取り違えた受付の後始末）、REQ-405 の2・4（古い処方箋の回収）。
 /// </summary>
 public sealed class Issue540ReceptionMarksTests : Issue540Base
@@ -32,8 +32,13 @@ public sealed class Issue540ReceptionMarksTests : Issue540Base
     {
         public ConcurrentDictionary<Guid, bool> Reissue { get; } = new();
 
-        public Task<IReadOnlySet<Guid>> ReissueRequiredAsync(IReadOnlyCollection<Guid> prescriptions, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlySet<Guid>>(prescriptions.Where(Reissue.ContainsKey).ToHashSet());
+        // 口の形は #541 で変わった（prescription-slips.md 4.2。確かめる中身は同じ）
+        public Task<IReadOnlyDictionary<Guid, PrescriptionSlipFlags>> ReadAsync(IReadOnlyCollection<Guid> prescriptions, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyDictionary<Guid, PrescriptionSlipFlags>>(
+                prescriptions.Where(Reissue.ContainsKey).Distinct().ToDictionary(p => p, _ => new PrescriptionSlipFlags(true, false)));
+
+        public Task<bool> AffectedAsync(Guid prescription, int endedVersion, DateTimeOffset? endedAt, CancellationToken cancellationToken) =>
+            Task.FromResult(Reissue.ContainsKey(prescription));
     }
 
     private static async Task<(bool Correcting, bool AllCancelled, bool Reissue)> MarksAsync(Browser clerk, string encounterId)

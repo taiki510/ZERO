@@ -468,7 +468,7 @@ function AddendumDraftEditor({
             {isCorrection ? `（訂正・第${draft.versionNumber}版）` : ''}
           </p>
           {stale !== null && <Notice kind="warning">{stale}。今の版の中身を読み直してから確定してください。</Notice>}
-          <div className="confirm-content">
+          <div className="confirm-content" role="region" tabIndex={0} aria-label="確定する追記の内容">
             <AddendumSoap soap={form} />
           </div>
           <p>確定した追記は書き換わりません。元の記録の中身と確定日時は変わりません。{addendumBillingNote}</p>

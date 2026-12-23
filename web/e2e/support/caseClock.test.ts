@@ -20,8 +20,8 @@ const jobTimeoutMs = (file: string, job: string): number => {
   expect(values, `${file} の ${job} の timeout-minutes`).toHaveLength(1)
   return (values[0] as number) * 60_000
 }
-/** CASE-01 を流すジョブの、待たないときの全体の実測の最長（2026-12-22。ci.yml は run 50980282282、screen-album.yml は run 51033304296）。 */
-const WITHOUT_WAIT_MS = { e2e: (14 * 60 + 16) * 1000, album: (15 * 60 + 3) * 1000 }
+/** CASE-01 を流すジョブの、待たないときの全体の実測の最長（ci.yml は 2026-12-22 の run 50980282282、screen-album.yml は 2026-12-23 の run 51279668948）。 */
+const WITHOUT_WAIT_MS = { e2e: (14 * 60 + 16) * 1000, album: (15 * 60 + 6) * 1000 }
 /** 実測の揺れと、通し試験が増える分の余裕。 */
 const MARGIN_MS = 5 * 60_000
 

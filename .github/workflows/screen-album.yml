@@ -9,7 +9,7 @@
 # 書き込みの権限（contents: write）は publish のジョブだけが持ち、そのジョブはアプリも画面の依存部品も動かさない。
 # アプリと通し試験を動かす build は読み取りだけで、撮影集を成果物として publish に渡す。publish は scripts/album-publish.sh で
 # 撮影集の形（ページと PNG）に合うことを確かめてから、screen-album だけに送る（ブランチの名前は決め打ち）。
-# 外部アクションはコミットのハッシュで固定する（ci.yml と同じ版）。実行先はリポジトリ変数 CI_RUNS_ON（ADR-0010）。
+# 外部アクションはコミットのハッシュで固定する（ci.yml と同じ版）。実行先は GitHub のホストランナーに固定する（ADR-0061）。
 name: Screen album
 
 on:
@@ -38,9 +38,9 @@ concurrency:
 jobs:
   build:
     name: 撮影集を作る（見本と通し試験の流れ）
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
-    # 通し試験を流しながら2つの大きさで撮る。全体の実測は最長15分3秒（2026-12-22）で、CASE-01 が日付をまたぐのを待つ最長22分30秒を
-    # 足しても37分33秒（#1002。数え方は web/e2e/support/caseClock.ts、確かめは caseClock.test.ts）
+    runs-on: ubuntu-24.04
+    # 通し試験を流しながら2つの大きさで撮る。全体の実測は最長15分6秒（2026-12-23）で、CASE-01 が日付をまたぐのを待つ最長22分30秒を
+    # 足しても37分36秒（#1002。数え方は web/e2e/support/caseClock.ts、確かめは caseClock.test.ts）
     timeout-minutes: 45
     permissions:
       contents: read
@@ -91,7 +91,9 @@ jobs:
         with:
           name: screen-album
           path: ${{ steps.album.outputs.dir }}
-          retention-days: 7
+          # publish に渡すだけなので短くする。最新の撮影集はブランチ screen-album に残る。1回で約80MBあり、
+          # 7日分を残すと、オーナーのアカウントの保存容量の無料枠を使い切る（2026-12-22 に39件で約2.2GB）
+          retention-days: 1
           if-no-files-found: error
       - name: 撮れなかったものがあれば、このジョブを失敗にする（撮れたところまでは置き場に置く）
         if: ${{ steps.album.outputs.rc != '0' }}
@@ -107,7 +109,7 @@ jobs:
     needs: [build]
     # build が途中で失敗しても、撮れたところまでの撮影集があれば置く。main から動かしたときだけ置く
     if: ${{ !cancelled() && needs.build.outputs.ready == 'true' && github.ref == 'refs/heads/main' }}
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       # screen-album に送るためだけに使う（scripts/album-publish.sh。送り先のブランチの名前は決め打ち）

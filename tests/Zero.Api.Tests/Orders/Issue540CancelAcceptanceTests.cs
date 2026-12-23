@@ -25,7 +25,7 @@ public sealed class Issue540CancelAcceptanceTests : Issue540Base
         Assert.Equal(rx, (string)result["prescriptionId"]!);
         Assert.NotNull(result["cancelledAt"]);
         Assert.True((bool)result["encounterPrescriptionsAllCancelled"]!);
-        Assert.False((bool)result["printedSlipAffected"]!); // M3-12 までは常に偽
+        Assert.False((bool)result["printedSlipAffected"]!); // 処方箋を印刷していない処方なので偽（印刷した後の真は #541 の試験）
 
         Assert.Equal(before, await VersionFingerprintAsync(v1)); // 取消しても版の中身は残る
         var list = await ListRxOkAsync(s.Physician, e);
