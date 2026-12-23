@@ -20,7 +20,7 @@ cd "$(dirname "$0")/.."
 part_classes=(
   "BillingLink.* CareSupport.*"
   "Orders.* TenantExport.Issue4*"
-  "Reception.* TenantExport.Issue5*"
+  "Reception.* TenantExport.Issue5* TenantExport.Issue9*"
   "Patients.* Records.* TenantExport.Issue6* TenantExport.Issue7*"
 )
 # 同時に動かす試験の数。既定（tests/Zero.Api.Tests/TestParallelization.cs の16）は16コアの作業 VM で決めた値なので、4コアの
