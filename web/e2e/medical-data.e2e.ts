@@ -142,7 +142,6 @@ test('MD-V7・MD-V12・K-16・HZ-111・HZ-171：来院の受理の後に中途�
     versionId: cancelled.versionId,
     cause: 'other',
     reason: '架空の理由：二重に付けた',
-    earlierVersionsAcknowledged: false,
   })
   await doctor.close()
 
