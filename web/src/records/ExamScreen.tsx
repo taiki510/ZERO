@@ -104,6 +104,8 @@ type Props = {
   labResults?: { canConfirm: boolean; /** タブの件数を読み直した（左の列の未確認の結果の件数も読み直す。13.5 の「確認の後」）。 */ onPendingChanged?: () => void }
   /** 処方の面（docs/specs/prescriptions-ui.md 2.1節）を出すか（処方を読む権限 order.confirm.view。医師だけ）。表示の補助で、許可はサーバー。 */
   canPrescribe?: boolean
+  /** 確定した院外処方の［処方箋を印刷する］：この受付の処方箋の画面を開く（処方箋を見る権限があるときだけ渡す。prescription-slips.md 17.1 の2）。 */
+  onOpenSlips?: (prescriptionId: string) => void
   /** 帯2と同じアレルギーの文（処方の確定の確かめに出す。prescriptions-ui.md 5節）。 */
   allergyText?: string
   /** 帯2のアレルギーの印の状態（処方の面の先頭の文を、帯2と同じ形で出す。visual-design.md 5.4節、HZ-408）。 */
@@ -252,7 +254,7 @@ function revertedNoticeOf(encounter: EncounterDetail): string | null {
   return null
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips }: Props) {
   const statusLabels = useStatusLabels()
   const canExamWrite = useHasPermission('record.physician.write')
   const canManageReception = useHasPermission('appointment.manage')
@@ -1505,6 +1507,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                 onDirtyChange={setRxDirty}
                 registerFlush={registerRxFlush}
                 revertable={revertable}
+                onOpenSlips={onOpenSlips}
               />
             </>
           ),

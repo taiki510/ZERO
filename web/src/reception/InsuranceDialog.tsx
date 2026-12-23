@@ -12,7 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { NetworkError } from '../patients/api'
 import { rowMarks, useFailureText } from '../patients/env'
 import { formatBirth, formatDate, sexLabels } from '../patients/format'
-import { Dialog, Notice, PatientNumber } from '../ui'
+import { Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
 import type { EncounterRow } from './api'
 import { formatTime } from './format'
 import {
@@ -37,7 +37,11 @@ import {
 const MAX_PUBLIC = 4
 
 type Props = {
-  row: EncounterRow
+  row: Pick<EncounterRow, 'encounterId' | 'patientId' | 'patientNumber' | 'name' | 'nameKana' | 'birthDate' | 'age' | 'sex' | 'hasSameKana' | 'hasActiveIdentityLink' | 'acceptedAt' | 'department'>
+  /** 前の日の受付なら、その診療日（処方箋の画面から開いたとき。prescription-slips.md 17.6）。今日の受付なら null。 */
+  pastServiceDate?: string | null
+  /** 患者を開いたときの理由（候補の保険の読みに付ける）。受付一覧から開くときは要らない（今日の受付がある）。 */
+  accessReason?: string | null
   /** 閉じる。changed は、選択か資格確認を書いた（一覧を読み直す）。 */
   onClose: (changed: boolean) => void
 }
@@ -55,6 +59,7 @@ function validityNote(v: Validity | null): string {
 const unknownOutcomeTexts = {
   check: '資格確認を記録できたかどうか確かめられませんでした。入力は残っています。通信を確かめて、もう一度［資格確認を記録する］を押してください（同じ内容で送り直しても、二重にはなりません）。',
   select: '保険を選べたかどうか確かめられませんでした。選んだ内容は残っています。通信を確かめて、もう一度［この保険で受け付ける］を押してください（同じ内容で送り直しても、二重にはなりません）。',
+  none: '「保険なし」にできたかどうか確かめられませんでした。通信を確かめて、もう一度［保険なしで受け付ける］を押してください（送り直しても、二重にはなりません）。',
   clear: '保険の選択を外せたかどうか確かめられませんでした。通信を確かめて、もう一度［保険の選択を外す］を押してください（送り直しても、二重にはなりません）。',
 } as const
 
@@ -63,10 +68,11 @@ const unexpectedTexts = {
   check: '資格確認を記録できたかどうか確かめられませんでした。入力は残っています',
   select: '保険を選べたかどうか確かめられませんでした。選んだ内容は残っています',
   clear: '保険の選択を外せたかどうか確かめられませんでした',
+  none: '「保険なし」にできたかどうか確かめられませんでした',
 } as const
 
 /** 知らせを出す場所（押したボタン）。M6。 */
-type MessageAt = 'select' | 'clear' | 'check'
+type MessageAt = 'select' | 'clear' | 'none' | 'check'
 
 type Message = { readonly at: MessageAt; readonly kind: 'error' | 'warning' | 'done'; readonly text: string }
 
@@ -101,7 +107,7 @@ function startingChoice(
   return { medical, publics, dropped: members.length - (medical === null ? 0 : 1) - publics.length }
 }
 
-export function InsuranceDialog({ row, onClose }: Props) {
+export function InsuranceDialog({ row, pastServiceDate = null, accessReason = null, onClose }: Props) {
   const failureText = useFailureText()
   const [loaded, setLoaded] = useState<Loaded | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -132,7 +138,7 @@ export function InsuranceDialog({ row, onClose }: Props) {
       // 受付の患者が一覧の行の患者と違う応答は使わない（HZ-006・007）。
       if (e.value.patientId !== row.patientId) return { error: '一覧の内容が古くなっています。一覧を読み直してください。' }
       if (e.value.checks === null) return { loaded: { encounter: e.value, candidates: [], list: emptyList } }
-      const c = await fetchCandidates(e.value.patientId)
+      const c = await fetchCandidates(e.value.patientId, accessReason)
       if (!c.ok) return { error: '患者の保険を読めませんでした。' }
       if (c.value.patientId !== e.value.patientId) return { error: '一覧の内容が古くなっています。一覧を読み直してください。' }
       return { loaded: { encounter: e.value, candidates: c.value.insurances, list: c.value } }
@@ -160,7 +166,7 @@ export function InsuranceDialog({ row, onClose }: Props) {
     return () => {
       live = false
     }
-  }, [row.encounterId, row.patientId, failureText, loadCount])
+  }, [row.encounterId, row.patientId, accessReason, failureText, loadCount])
 
   const kindText = (k: InsuranceKind) => (k === 'medical' ? '主保険' : '公費')
 
@@ -185,8 +191,8 @@ export function InsuranceDialog({ row, onClose }: Props) {
   const nothingChosen = medical === null && publics.length === 0
   const hasSelection = loaded !== null && loaded.encounter.selection !== null && loaded.encounter.selection.members.length > 0
 
-  /** mode が clear のときは空の組を送り、今の選択を外す（設計 6.1節。誤って選んだ保険を外す）。 */
-  const submitSelection = async (mode: 'select' | 'clear') => {
+  /** mode が clear・none のときは空の組を送る：今の選択を外す（設計 6.1節）／まだ選んでいない受付を「保険なし」にする（prescription-slips.md 17.6）。 */
+  const submitSelection = async (mode: 'select' | 'clear' | 'none') => {
     if (loaded === null || busy) return
     if (mode === 'select' && nothingChosen) return
     setBusy(true)
@@ -196,14 +202,15 @@ export function InsuranceDialog({ row, onClose }: Props) {
         patientId: loaded.encounter.patientId,
         requestId: selectRequest,
         expectedSelectionId: loaded.encounter.selection?.selectionId ?? null,
-        medical: mode === 'clear' ? null : medical,
-        publicExpenses: mode === 'clear' ? [] : publics,
+        medical: mode !== 'select' ? null : medical,
+        publicExpenses: mode !== 'select' ? [] : publics,
       })
       if (r.ok) {
         setSelectRequest(crypto.randomUUID())
         setChanged(true)
         const outside = r.value.members.filter((m) => m.validity === 'expired' || m.validity === 'not_yet_valid').length
-        if (mode === 'clear') setMessage({ at: mode, kind: 'done', text: '保険の選択を外しました。' })
+        if (mode === 'clear') setMessage({ at: mode, kind: 'done', text: '保険の選択を外しました。この受付は「保険なし」になります。' })
+        else if (mode === 'none') setMessage({ at: mode, kind: 'done', text: '「保険なし」にしました。この受付では保険を使いません。' })
         else setMessage({ at: mode, kind: outside > 0 ? 'warning' : 'done', text: outside > 0 ? `保険を選びました。受付の診療日に期間外の保険が ${outside} 件あります。` : '保険を選びました。' })
         load()
         return
@@ -214,7 +221,7 @@ export function InsuranceDialog({ row, onClose }: Props) {
         return
       }
       setSelectRequest(crypto.randomUUID())
-      setMessage({ at: mode, kind: 'error', text: problemText(r.problem.type, r.problem.errors.publicExpenses ?? (mode === 'clear' ? '保険の選択を外せませんでした。内容を確かめてください。' : '選べませんでした。内容を確かめてください。')) })
+      setMessage({ at: mode, kind: 'error', text: problemText(r.problem.type, r.problem.errors.publicExpenses ?? (mode === 'clear' ? '保険の選択を外せませんでした。内容を確かめてください。' : mode === 'none' ? '「保険なし」にできませんでした。内容を確かめてください。' : '選べませんでした。内容を確かめてください。')) })
       if (r.problem.status === 409) load()
     } catch (error) {
       const text = failureText(error, unexpectedTexts[mode])
@@ -303,7 +310,14 @@ export function InsuranceDialog({ row, onClose }: Props) {
         {marks !== '―' && <>　{marks}</>}
       </p>
       <p>
-        本日 {formatTime(row.acceptedAt)} 受付　{row.department.name}
+        {pastServiceDate === null ? (
+          <>本日 {formatTime(row.acceptedAt)} 受付</>
+        ) : (
+          <>
+            <strong>{formatDate(pastServiceDate)}</strong> {formatTime(row.acceptedAt)} 受付（本日の受付ではありません）
+          </>
+        )}
+        　{row.department.name}
       </p>
       {loadError !== null && (
         <Notice kind="error">
@@ -324,8 +338,22 @@ export function InsuranceDialog({ row, onClose }: Props) {
             <div className="confirm-content" tabIndex={0} aria-label="保険の選択と資格確認">
               <section aria-label="今の選択">
                 <h3>この受付で使う保険（今の選択）</h3>
-                {loaded.encounter.selection === null || loaded.encounter.selection.members.length === 0 ? (
-                  <p>保険は選ばれていません。</p>
+                {loaded.encounter.selection === null ? (
+                  <>
+                    <p>保険はまだ選ばれていません。</p>
+                    <div className="form-actions">
+                      <button type="button" onClick={() => void submitSelection('none')} disabled={busy || !nothingChosen} aria-describedby={nothingChosen ? undefined : 'insurance-none-hint'}>
+                        保険なしで受け付ける
+                      </button>
+                      {!nothingChosen && (
+                        <span id="insurance-none-hint" className="field-hint">
+                          下で保険を選んでいる間は押せません。
+                        </span>
+                      )}
+                    </div>
+                  </>
+                ) : loaded.encounter.selection.members.length === 0 ? (
+                  <p>保険なし（この受付では保険を使いません）</p>
                 ) : (
                   <ul>
                     {loaded.encounter.selection.members.map((m) => {
@@ -353,6 +381,7 @@ export function InsuranceDialog({ row, onClose }: Props) {
                   </div>
                 )}
                 {noticeAt('clear')}
+                {noticeAt('none')}
               </section>
               <section aria-label="保険を選ぶ">
                 <h3>保険を選ぶ</h3>
@@ -405,6 +434,9 @@ export function InsuranceDialog({ row, onClose }: Props) {
                 </div>
                 {noticeAt('select')}
               </section>
+              {pastServiceDate !== null ? (
+                <p>資格確認は、受付の日だけここで記録できます。今日確かめた結果は、患者の保険の画面で記録してください。</p>
+              ) : (
               <section aria-label="資格確認を記録する">
                 <h3>資格確認を記録する</h3>
                 <fieldset>
@@ -477,12 +509,14 @@ export function InsuranceDialog({ row, onClose }: Props) {
                 </div>
                 {noticeAt('check')}
               </section>
+              )}
               {loaded.encounter.checks !== null && loaded.encounter.checks.length > 0 && (
                 <section aria-label="資格確認の記録">
                   <h3>この受付の資格確認の記録</h3>
                   <ul>
                     {loaded.encounter.checks.map((c) => (
                       <li key={c.checkId}>
+                        {pastServiceDate !== null && `${formatDateOf(c.checkedAt)} `}
                         {formatTime(c.checkedAt)}　{c.outcome === 'verified' ? '確認できた' : '確認できなかった'}　{c.method !== null ? methodLabels[c.method] : '方法なし'}
                         {'　'}
                         {c.insuranceId !== null ? labelOf(c.insuranceId, c.targetKind) : c.targetKind === 'medical' ? '記録のない主保険' : '記録のない公費'}　{c.checkedBy ?? '（名前のない職員）'}

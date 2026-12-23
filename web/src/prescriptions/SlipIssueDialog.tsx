@@ -11,20 +11,28 @@ import type { EncounterDetail } from '../reception/api'
 import { Button, Dialog, DialogActions, DialogBody, DialogCannot, formatTime, Notice, TextField } from '../ui'
 import { SlipPaper } from './SlipPaper'
 import { blockersIn, issueSlip, type EncounterSlips, type IssueBody, type Issued, type ReissueCause, type SlipContent, type SlipPrescription } from './slipsApi'
-import { CONTEXT_MISMATCH, DENIED, NOTE_HINT, ReasonDeclinedError, SlipContext, SlipPatient, slipPrintRoot, useAlive, type SlipMessage, type SlipsLoad, type WithReason } from './slipShared'
-import { blockerLines, correctingText, dateWithWeekday, doctorText, insuranceText, isInside, pagesText, prescriptionHeading, shortDateTime, staffNameIn, waiverReasonText } from './slipText'
+import { CONTEXT_MISMATCH, DENIED, NOTE_HINT, ReasonDeclinedError, slipPrintRoot, useAlive, type SlipMessage, type SlipsLoad, type WithReason } from './slipFlow'
+import { SlipContext, SlipPatient } from './slipShared'
+import {
+  blockerLines,
+  correctingText,
+  dateWithWeekday,
+  doctorText,
+  firstLateText,
+  insuranceText,
+  isInside,
+  OTHER_PATIENT_TEXT,
+  pagesText,
+  prescriptionHeading,
+  shortDateTime,
+  slipForm,
+  staffNameIn,
+  waiverReasonText,
+  type SlipForm,
+} from './slipText'
 import styles from './Slips.module.css'
 
-/** 窓の形（17.4 の表）。まだ発行していない／訂正の後の版の最初の紙／同じ版をもう一度。 */
-type Form = 'first' | 'correction' | 'reissue'
-
-export function slipForm(rx: SlipPrescription): Form {
-  const reissue = rx.preview?.reissue ?? null
-  if (reissue === null) return 'first'
-  return reissue.cause === 'correction' ? 'correction' : 'reissue'
-}
-
-const titles: Record<Form, string> = { first: '処方箋を印刷する', correction: '処方箋を印刷する（訂正の後の版）', reissue: '処方箋を再発行する' }
+const titles: Record<SlipForm, string> = { first: '処方箋を印刷する', correction: '処方箋を印刷する（訂正の後の版）', reissue: '処方箋を再発行する' }
 
 /** 窓の中身。刷れるもの（preview と previewDigest がある）だけを入れる。 */
 type Win = { readonly rx: SlipPrescription; readonly preview: SlipContent; readonly digest: string; readonly isToday: boolean; readonly serviceDate: string }
@@ -443,8 +451,6 @@ export function SlipIssueDialog({ patient, encounter, encounterId, initial, load
   )
 }
 
-export const OTHER_PATIENT_TEXT = '別の患者を開いたため、発行の結果を画面に出しませんでした。発行は記録されています。処方箋の画面を開き直して、紙の一覧を確かめてください。'
-
 /** 処方が一覧から消えている（発行が1枚もないまま院内へ訂正・取消された）。 */
 const GONE = 'この処方は、院内処方に訂正されたか、取消されました。何も発行していません。処方箋は刷れません。'
 
@@ -478,7 +484,7 @@ function IssueContent({
   cannotDoctor,
 }: {
   win: Win
-  form: Form
+  form: SlipForm
   cause: ReissueCause | null
   onCause: (cause: ReissueCause) => void
   reason: string
@@ -613,9 +619,4 @@ function IssueContent({
       <p>印刷の画面で、用紙「A5」、余白「なし」、倍率「100%」、「ヘッダーとフッター」を外す、になっているかを確かめてください。</p>
     </div>
   )
-}
-
-/** 前の日の受付の処方を、初めて刷るときの注意（17.3）。日付は 8.1 の値で、画面で計算しない。 */
-export function firstLateText(serviceDate: string, preview: SlipContent): string {
-  return `この処方は ${dateWithWeekday(serviceDate)}の受付のもので、処方箋をまだ一度も発行していません。今刷ると、交付年月日が今日（${preview.slipDateText}）の新しい処方箋になり、薬局でそのまま使えます。刷る前に医師に確かめてください。`
 }

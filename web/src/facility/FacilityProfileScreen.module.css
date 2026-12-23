@@ -1,0 +1,55 @@
+/* 医療機関の情報の設定（prescription-slips.md 17.10。見本 design/mocks/ps-facility.html）。 */
+.screen {
+  display: grid;
+  align-content: start;
+  gap: var(--zero-space-3);
+  max-width: 760px;
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+}
+
+.body {
+  display: grid;
+  gap: var(--zero-space-3);
+}
+
+.body > * {
+  margin: 0;
+}
+
+.sub {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 220px;
+  align-items: center;
+  gap: var(--zero-space-3);
+}
+
+.field input {
+  width: 100%;
+}
+
+.changed {
+  display: grid;
+  justify-items: start;
+  gap: var(--zero-space-half);
+  overflow-wrap: anywhere;
+}
+
+.fixed {
+  color: var(--zero-color-text);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-3);
+}

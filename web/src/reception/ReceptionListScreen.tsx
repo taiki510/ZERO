@@ -59,6 +59,11 @@ type Props = {
   onOpenPreinterview?: (row: EncounterRow) => void
   /** ［次の予約を取る］（next-visit-guide.md 14.4）：行の患者を開いてから、この受付の目安から予約を作る段を開く。 */
   onBookNext?: (row: EncounterRow) => void
+  /**
+   * 処方箋（prescription-slips.md 17.1・17.9）。見る権限のない職員では null で、口も呼ばず、件数もボタンも置き場ごと出さない。
+   * count は対応の件数（前の日を含む。'error' は読めなかった）、onReread は自動の読み直しのたびに件数だけを読み直す。
+   */
+  slips?: { readonly count: number | 'error' | null; readonly onReread: () => void; readonly onOpenAttention: () => void; readonly onOpen: (row: EncounterRow) => void } | null
   /** 開いたときに選ぶ受付（予約一覧の［受付一覧で見る］。appointments.md 13.4）。 */
   initialSelect?: string | null
 }
@@ -121,6 +126,15 @@ function statusMarks(row: EncounterRow): ReactNode[] {
       </Mark>,
     )
   }
+  // 処方箋の対応（prescription-slips.md 17.9）：両方なら、出回った紙の始末を先に出す
+  const slip = slipMarkOf(row)
+  if (slip !== null) {
+    marks.push(
+      <Mark key="slip" kind="caution">
+        {slip}
+      </Mark>,
+    )
+  }
   // 本日の検査あり（lab-orders-ui.md 8節）：数は出さない（指示の数で、項目の数ではないため）。数の読めない行（null）には出さない（見出しの文で知らせる）
   if (row.labDueCount !== null && row.labDueCount > 0) {
     marks.push(
@@ -163,6 +177,12 @@ function statusMarks(row: EncounterRow): ReactNode[] {
   return marks
 }
 
+/** 行の処方箋の印（17.9）。 */
+function slipMarkOf(row: EncounterRow): string | null {
+  if (row.prescriptionSlipSettlementRequired === true) return '処方箋：古い紙の始末が要る'
+  return row.prescriptionSlipReissueRequired === true ? '処方箋：刷り待ち' : null
+}
+
 /** 行に次回の目安の印を出すなら、その文（14.4）。診察の後の行だけで、応答に項目がなければ「未記録」と読まずに出さない（UI-6-10）。 */
 function guideMarkOf(row: EncounterRow): { text: string; caution: boolean } | null {
   if (row.nextVisitGuide === undefined || !afterExaminationStatuses.includes(row.status)) return null
@@ -171,13 +191,13 @@ function guideMarkOf(row: EncounterRow): { text: string; caution: boolean } | nu
 
 /**
  * 状態の列に注意の形の印がある受付か（14.5 の「状態の列の注意：N件」。PR #872 の申し送り1、HZ-146）。statusMarks の注意の形と同じ条件：
- * 要対応：記録はすべて取消（状態によらない）、資格確認：確認できなかった、状態を戻したことあり（注意の形のとき）、次回の目安があり予約がない（#539）。
+ * 要対応：記録はすべて取消（状態によらない）、資格確認：確認できなかった、状態を戻したことあり（注意の形のとき）、次回の目安があり予約がない（#539）、処方箋の対応（#996）。
  */
 function hasStatusCaution(row: EncounterRow): boolean {
   if (row.recordsAllVoided) return true
   if (row.status === 'cancelled') return false
   if (row.eligibility !== null && eligibilityMarkKinds[row.eligibility] === 'caution') return true
-  if (guideMarkOf(row)?.caution === true) return true
+  if (guideMarkOf(row)?.caution === true || slipMarkOf(row) !== null) return true
   return row.lastManualRevert === null && row.manualRevertCount >= 1 && afterExaminationStatuses.includes(row.status)
 }
 
@@ -227,7 +247,7 @@ function focusUntouchedSince(atOpen: Element | null): boolean {
 /** 帯の操作のボタン。並びは職種によらず固定（5.3、P-11）。見えるものの先頭が、その職種の Enter の既定の操作になる。 */
 type BandAction = { label: string; run: () => void; isDefault: boolean }
 
-export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpenBilling, onOpenPreinterview, onBookNext, initialSelect = null }: Props) {
+export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpenBilling, onOpenPreinterview, onBookNext, slips = null, initialSelect = null }: Props) {
   const canManage = useHasPermission(PERM.manage)
   const canExam = useHasPermission(PERM.exam)
   const canBilling = useHasPermission(PERM.billing)
@@ -369,6 +389,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
    */
   const failures = useRef(0)
   const waitingVisible = useRef(false)
+  const rereadSlips = slips?.onReread
   const runRefresh = useCallback(() => {
     const current = listRef.current
     if (current === null || current.listVersion === null) return
@@ -376,6 +397,8 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
       waitingVisible.current = true
       return
     }
+    // 処方箋の対応の件数も一緒に読み直す（前の日の受付の訂正では、今日の一覧の版が変わらない。17.9）
+    rereadSlips?.()
     const mine = ++issued.current
     refreshEncounters(current.serviceDate, current.listVersion)
       .then((r) => {
@@ -397,7 +420,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
         if (failures.current >= 2) setStalled(true)
       })
       .finally(() => setReadTick((t) => t + 1))
-  }, [env])
+  }, [env, rereadSlips])
 
   const hasList = list !== null
   useEffect(() => {
@@ -462,7 +485,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     else onOpenPatient(row)
   }
 
-  /** 選んだ行の帯のボタン（取消の行には出さない）。並びは固定：診察画面 → 予診 → 会計連携 → 患者 → 保険と資格確認 → 次の予約。先頭が defaultAction と同じ操作になる。 */
+  /** 選んだ行の帯のボタン（取消の行には出さない）。並びは固定：診察画面 → 予診 → 会計連携 → 患者 → 保険と資格確認 → 処方箋 → 次の予約。先頭が defaultAction と同じ操作になる。 */
   const bandActions = (row: EncounterRow): BandAction[] => {
     if (row.status === 'cancelled') return []
     const opens: { label: string; run: () => void; show: boolean }[] = [
@@ -473,6 +496,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     ]
     const shown = opens.filter((a) => a.show).map((a, i) => ({ label: a.label, run: a.run, isDefault: i === 0 }))
     if (canManage) shown.push({ label: '保険と資格確認', run: () => setInsuranceTarget(row), isDefault: false })
+    if (slips !== null && canOpen) shown.push({ label: '処方箋を印刷する', run: () => slips.onOpen(row), isDefault: false })
     if (canManage && canOpen && onBookNext !== undefined) shown.push({ label: '次の予約を取る', run: () => onBookNext(row), isDefault: false })
     return shown
   }
@@ -589,6 +613,12 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                   本日の検査あり：{labDueUnknown ? '確かめられませんでした' : `${labDue}件`}
                 </span>
               </>
+            )}
+            {/* 処方箋の対応（17.9）：前の日の受付の分も数えるので、今日の一覧の行の数とは合わない。0件でも出す */}
+            {slips !== null && slips.count !== null && (
+              <Button variant="quiet" onClick={slips.onOpenAttention}>
+                {slips.count === 'error' ? '処方箋の対応：（件数を読み込めません）' : `処方箋の対応：${slips.count}件（前の日を含む）`}
+              </Button>
             )}
           </div>
           <div className={styles.headLine}>

@@ -6,21 +6,24 @@ import type { EncounterSlips, IssuedSlip, SlipBlocker, SlipContent, SlipPrescrip
 /** 月日と時刻（紙の一覧。年は省く）。 */
 export const shortDateTime = (at: string): string => formatDateTime(at).slice(5)
 
-const has = (p: SlipPrescription, code: string) => p.blockers.some((b) => b.code === code)
+/** 院外・院内・取消を決める値。8.1（刷れない理由を持つ）と 8.4（院内か院外かを持つ）の両方の行で使う。 */
+type Kind = { readonly state: string; readonly blockers?: readonly SlipBlocker[]; readonly dispensing?: string }
 
-export const isCancelled = (p: SlipPrescription): boolean => p.state === 'cancelled' || has(p, 'prescription-cancelled')
+const has = (p: Kind, code: string) => p.blockers?.some((b) => b.code === code) === true
+
+export const isCancelled = (p: Kind): boolean => p.state === 'cancelled' || has(p, 'prescription-cancelled')
 
 /** 院内へ訂正されている（8.1 が院内の処方を返すのは、発行した後に訂正したときだけ）。 */
-export const isInside = (p: SlipPrescription): boolean => !isCancelled(p) && has(p, 'not-outside-dispensing')
+export const isInside = (p: Kind): boolean => !isCancelled(p) && (has(p, 'not-outside-dispensing') || p.dispensing === 'inside')
 
 /** 院内・取消：刷るものがなく、見本も操作も出さない（17.2）。 */
-export const nothingToPrint = (p: SlipPrescription): boolean => isCancelled(p) || isInside(p)
+export const nothingToPrint = (p: Kind): boolean => isCancelled(p) || isInside(p)
 
 /** 処方のまとまりの見出し。取消は括弧を付けない（院外と読ませない）。 */
-export const prescriptionHeading = (p: SlipPrescription): string => `処方 第${p.versionNumber}版${isCancelled(p) ? '' : isInside(p) ? '（院内）' : '（院外）'}`
+export const prescriptionHeading = (p: Kind & Pick<SlipPrescription, 'versionNumber'>): string => `処方 第${p.versionNumber}版${isCancelled(p) ? '' : isInside(p) ? '（院内）' : '（院外）'}`
 
 /** 操作の帯の対象。 */
-export const prescriptionTarget = (p: SlipPrescription): string => (isCancelled(p) ? `処方 第${p.versionNumber}版（取消）` : prescriptionHeading(p))
+export const prescriptionTarget = (p: Kind & Pick<SlipPrescription, 'versionNumber'>): string => (isCancelled(p) ? `処方 第${p.versionNumber}版（取消）` : prescriptionHeading(p))
 
 /** 紙の状態の言葉（17.5 の表）。知らない値は隠さずに出す。 */
 export function slipStatusText(status: string, settlementOutcome: string | null): string {
@@ -202,4 +205,21 @@ export const pagesText = (c: SlipContent): string => (c.pages.length === 1 ? 'A5
 export function dateWithWeekday(date: string): string {
   const day = new Date(`${date}T00:00:00Z`).getUTCDay()
   return Number.isNaN(day) ? formatDate(date) : `${formatDate(date)}（${'日月火水木金土'[day]}）`
+}
+
+/** 窓の形（17.4 の表）。まだ発行していない／訂正の後の版の最初の紙／同じ版をもう一度。 */
+export type SlipForm = 'first' | 'correction' | 'reissue'
+
+export function slipForm(rx: SlipPrescription): SlipForm {
+  const reissue = rx.preview?.reissue ?? null
+  if (reissue === null) return 'first'
+  return reissue.cause === 'correction' ? 'correction' : 'reissue'
+}
+
+/** 発行の応答が、別の患者を開いた後に届いた（17.3 の2）。 */
+export const OTHER_PATIENT_TEXT = '別の患者を開いたため、発行の結果を画面に出しませんでした。発行は記録されています。処方箋の画面を開き直して、紙の一覧を確かめてください。'
+
+/** 前の日の受付の処方を、初めて刷るときの注意（17.3）。日付は 8.1 の値で、画面で計算しない。 */
+export function firstLateText(serviceDate: string, preview: SlipContent): string {
+  return `この処方は ${dateWithWeekday(serviceDate)}の受付のもので、処方箋をまだ一度も発行していません。今刷ると、交付年月日が今日（${preview.slipDateText}）の新しい処方箋になり、薬局でそのまま使えます。刷る前に医師に確かめてください。`
 }
