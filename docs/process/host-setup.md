@@ -92,7 +92,7 @@ Docker Engine、GitHub CLI（新しい版）、.NET 10 SDK、Node.js 26、Claude
 
 製品の検証の試験（`tests/Zero.Api.Tests/FhirApi/Interchange/`）は、FHIR 本体・JP Core・JP の用語集のパッケージ（tgz、合わせて約22MB）を、リポジトリの外（環境変数 `ZERO_FHIR_PACKAGES`、既定 `~/.cache/zero-fhir/packages`）に置いて読む。試験の部品が初回に `scripts/fetch-fhir-packages.sh` を呼び、`packages.fhir.org`・`jpfhir.jp` から取得して SHA-256 を照合する（取得済みで合えば外に出ない）。担当（利用者 zero）は、ホームフォルダに取得する。何もしなくてよい（2026-12-10 にこの仮想マシンから両方に届くことを確かめた）。CI（GitHub のホストランナー）は、取得したものを Actions のキャッシュに保存して使い回す（`ci.yml` の「FHIR パッケージの保存と再利用」）。
 
-SHA-256 が合わないときは、提供元が同じ版番号のままファイルを作り直したことがある（JP Core と用語集。2026-12-19〜20）。値を書き換える前に、版番号・日付・中身の種類を確かめ、検証の試験が通ることを見る。
+SHA-256 が合わないときは、提供元が同じ版番号のままファイルを作り直したことがある（JP Core と用語集。2026-12-19〜20）。値を書き換える前に、別の公開元（JP Core は GitHub の `jami-fhir-jp-wg/jp-core-v1x` のリリース）か手元の前の写しと中身を比べ、検証の試験が通ることを見る。取り直すとき、合わなかった前の写しは同じフォルダに `.old` を付けて残る。
 
 仮想マシンから外へ出られなくなったときは、外へ出られる所で `scripts/fetch-fhir-packages.sh` を実行し、できた3つの tgz を、置き場所（`~zero/.cache/zero-fhir/packages`）に写す。取得できない・SHA-256 が合わないと、検証の試験は飛ばさずに失敗する（`docs/specs/fhir-interchange.md` 7.1。クラウドのセッションだけの例外は、下の「クラウドの環境（ZERO env）」）。
 
@@ -132,9 +132,9 @@ cd ~/ZERO && scripts/verify.sh --full
 
 ### 10. スナップショットを取る
 
-VMware Workstation Pro で、仮想マシンのスナップショットを取る（名前は「ランナー登録前」など）。乗っ取りを疑うときや、壊れたときに、ここへ戻す（下の「作り直し方」）。
+VMware Workstation Pro で、仮想マシンのスナップショットを取る（名前は「準備完了」など。2026-12-01 に取った今のものは `before-runner-registration`）。乗っ取りを疑うときや、壊れたときに、ここへ戻す（下の「作り直し方」）。
 
-スナップショットは、外から来るコード（CIのジョブ）を動かす前のこの時点で取る。ランナーを登録した後に取ると、悪意あるコードが動いた後の状態を保存してしまうおそれがあり、戻したときにランナーの登録の記録が残って `setup-runner.sh` が何もしなくなる。
+スナップショットは、PMと担当を動かす前のこの時点で取る。動かした後に取ると、乗っ取られていた場合に、その状態を保存してしまうおそれがある。
 
 ### 11. ランナーの登録（行わない）
 
@@ -317,7 +317,7 @@ jq がないと、次のようになる（2026-12-03、仮想マシンで jq を
 
 ### Mac のとき
 
-Mac は、オーナー起点の変更（オーナーの指示をチケットにして PM に渡す、復旧など）に使う端末で、自律開発には使わない（2026-12-03 オーナー判断。#232）。自律開発の PM と担当は専用の実行 VM で、CI のランナーと監視役は作業 VM で動く（ADR-0049）。
+Mac は、オーナー起点の変更（オーナーの指示をチケットにして PM に渡す、復旧など）に使う端末で、自律開発には使わない（2026-12-03 オーナー判断。#232）。自律開発の PM と担当は専用の実行 VM で、監視役は作業 VM で、CI は GitHub のホストランナーで動く（ADR-0049、ADR-0061）。
 
 1. jq を Homebrew で入れる：`brew install jq`。入れた後に Claude Code を開き直し、Claude Code の中の Bash で `jq --version` が版を返すことを確かめる。jq がないときの振る舞いは、上の表と同じ（`guard-credentials.sh` と `guard-webfetch.sh` は止め、`guard-pm-actions.sh` は確かめずに通す）
 2. Mac の標準の bash は 3.2（`/bin/bash`。macOS は新しい bash を入れない）。フックは `#!/usr/bin/env bash` で、PATH の先頭の bash で動く。次のフックは bash 3.2 でも動くように書き、CI で bash 3.2 のコンテナで試している（`.claude/hooks/test-old-bash.sh`。#232）：`guard-pm-actions.sh`・`guard-credentials.sh`・`guard-webfetch.sh`・`guard-pm-agent.sh`・`agent-role.sh`・`agent-inbox.sh`（後ろの3つは担当・PMの周でないセッションでは何もしない）
@@ -395,7 +395,7 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 
 クラウドで当番を務めるメンバーがそろったら、次の順に切り替える（2026-12-12。#686）。仮想マシンの PM とクラウドの PM を同時に動かさない（PM が2つ重なり、同じチケットに担当を2人起こしうる）。
 
-1. オーナーが仮想マシンで、PM の連続運転を止める：`sudo systemctl disable --now zero-pm-loop.service`（動いている周と担当も止まる。状態は GitHub とリポジトリにあるので、クラウドの PM が続きから拾う）。CI のランナーと監視役（crontab の `audit-cycle.sh`）は止めない。
+1. オーナーが仮想マシンで、PM の連続運転を止める：`sudo systemctl disable --now zero-pm-loop.service`（動いている周と担当も止まる。状態は GitHub とリポジトリにあるので、クラウドの PM が続きから拾う）。監視役（crontab の `audit-cycle.sh`）は止めない。
    - 通知と PM の止まりの監視を受け持つ起こし役を設定する。独立監視役は、監視用 SSH 設定に登録した起こし役の心拍を確認する。
    - クラウドで運転している間は、`zero-pm-loop.service` を停止したままにする。起こし役の停止が記録されたら、該当する専用 VM の `zero-cloud-wake.service` を確かめる。
 2. メンバーの Claude のアカウントで ZERO env を使えるようにする（上の「クラウドの環境（ZERO env）」）
@@ -408,10 +408,6 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 ### メンバー専用の起こし役
 
 旧クラウド方式へ戻す場合は、まず作業 VM の PM と担当を止めてから、定期実行と起こし役を登録する。起こし役ごとの設定とホスト鍵は管理者が VM 内に置く。接続に WARP を必須にする場合は、対応する VM で WARP の出口と遮断を確認する。登録の順序はクラウドの手順書の「PM の周の定期実行の作り方」と [ADR-0046](../adr/0046-cloud-pm-with-vm-waker-and-duty-rotation.md) を参照する。
-
-### CI VM の容量
-
-現在の構成は16 vCPU・32 GiBを基準にする。4台目を試す場合は、GitHub の管理者が発行した一時登録トークンで v2 の `scripts/host/setup-runner.sh 4` を実行する。先の3台は既存登録を使う。比較の目安はCIジョブの待ちの90パーセンタイル、バックエンド試験の時間、メモリ圧迫、失敗率。重いジョブの実行時間が延びる場合は4台目を停止し、軽いジョブのみを割り当てる方法を検討する。
 
 ## 止め方・戻し方
 
@@ -427,7 +423,7 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 1. `docs/status/STATUS.md` の運転設定を「停止」にし、仮想マシンの電源を切る
 2. `taiki510-agent` でログインし直したブラウザで、エージェント用のトークンを削除する（Settings → Developer settings → Personal access tokens → Tokens (classic)。`gh auth login` をブラウザで済ませていた場合は、Settings → Applications → Authorized OAuth Apps の GitHub CLI を取り消す）。Claude のトークンも無効にする（`claude setup-token` で作ったトークンを無効にする方法は【要確認】。新しいトークンを作るだけでは、古いものが有効なまま残るおそれがある）
 3. `taiki510` でログインし直したブラウザで、`taiki510/ZERO` の Settings → Actions → Runners を開き、登録済みのランナーが1台もないことを確かめる（ランナーの管理は `taiki510-agent` にはできない）
-4. Windows の端末の VMware Workstation Pro の画面で、仮想マシンを手順10のスナップショット（ランナー登録前）に戻す
+4. Windows の端末の VMware Workstation Pro の画面で、仮想マシンを手順10のスナップショットに戻す
 5. PM をクラウドで動かしているときは、各メンバーに、PM の周の定期実行の API の起動用トークンを作り直してもらう（claude.ai の定期実行の画面。作り直せたか確かめられないときは、その定期実行を止めてもらう）。仮想マシンの起こし役の設定（`~/.config/zero/cloud-routines`）にあったトークンは、仮想マシンで動いたコード（docker グループで root と同じことができる）から読めたものとして扱う。新しいトークンは、仮想マシンを戻した後に置く
 6. 手順5の2（`taiki510-agent` で新しいトークンを作る。共同作業者の招待はやり直さなくてよい）、手順6の `gh auth login --with-token` での再ログインと、`gh api user --jq .login` が `taiki510-agent` を返すことの確かめ、手順8（Claude のトークン）、手順13（PMの連続運転。クラウドで動かしているときは、代わりに下の「メンバー専用の起こし役」の入れ方で起こし役を入れ直し、5で作り直したトークンを置く）をやり直す
 
