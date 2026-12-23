@@ -10,6 +10,7 @@ import type { PatientDetail } from '../patients/api'
 import { Button, formatDate, formatTime, Notice } from '../ui'
 import type { LabReportSummary, LabValue } from './api'
 import { ConfirmDialog, notThisPatientText, ReportMarks, ReportView, ReviewStateLabel, type ConfirmOutcome, type PreviousValue, type ReportNotice } from './LabReport'
+import { CandidatesNotice } from '../records/QuotationParts'
 import { chooseForExam, doneText } from './labText'
 import { useLabResults } from './useLabResults'
 import styles from './labResults.module.css'
@@ -24,6 +25,8 @@ type Props = {
   canConfirm: boolean
   /** タブを開いた回数。変わるたびに読み直し、開く報告を 13.3 の決め方で選び直す（前に開いていた報告を引き継がない）。 */
   openCount?: number
+  /** 変わるたびに、開いている報告のまま読み直す（引用が断られた後など。#535）。 */
+  reloadToken?: number
   /** タブの名前に出す未確認の件数（7.1 の pendingCount。読めなければ null）。 */
   onPendingCount?: (count: number | null) => void
 }
@@ -37,7 +40,7 @@ function keepRowVisible(list: HTMLElement | null, row: HTMLElement | null) {
   else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight
 }
 
-export function LabResultsExam({ patient, canConfirm, openCount, onPendingCount }: Props) {
+export function LabResultsExam({ patient, canConfirm, openCount, reloadToken = 0, onPendingCount }: Props) {
   const { table, detail, openReportId, openReport, reload } = useLabResults(patient.patientId, undefined, chooseForExam)
   const [confirming, setConfirming] = useState(false)
   /** 開いた報告の見出しに出す知らせ（確認の後・訂正が届いた 409・先に確認済み）。 */
@@ -62,6 +65,15 @@ export function LabResultsExam({ patient, canConfirm, openCount, onPendingCount 
       await reload(null)
     })()
   }, [openCount, reload])
+
+  const handledReload = useRef(reloadToken)
+  useEffect(() => {
+    if (reloadToken === handledReload.current) return
+    handledReload.current = reloadToken
+    void (async () => {
+      await reload(openReportId)
+    })()
+  }, [reloadToken, reload, openReportId])
 
   useEffect(() => {
     if (onPendingCount === undefined) return
@@ -178,6 +190,7 @@ export function LabResultsExam({ patient, canConfirm, openCount, onPendingCount 
         </Button>
       </div>
       {listNotice !== null && <Notice kind={listNotice.kind}>{listNotice.text}</Notice>}
+      <CandidatesNotice kind="lab" />
       {blocked.length > 0 && (
         <p className={styles.caution}>
           取り込めていない訂正あり {blocked.length}件（
@@ -250,6 +263,7 @@ export function LabResultsExam({ patient, canConfirm, openCount, onPendingCount 
           onConfirm={() => setConfirming(true)}
           previous={previous}
           notice={notice}
+          quotable
         />
       )}
       {confirming && detail.kind === 'ok' && (

@@ -43,7 +43,7 @@ internal static partial class LabResultsEndpoints
     private static object? BlockedJson(LabBlockedMark? mark) =>
         mark is null ? null : new { latestRejectedAt = mark.LatestAt, reason = mark.LatestReason, count = mark.Count };
 
-    private static string CorrectionStateOf(short version, bool fromCorrection) =>
+    internal static string CorrectionStateOf(short version, bool fromCorrection) =>
         version > 1 ? "corrected" : fromCorrection ? "added-by-correction" : "none";
 
     private static int DaysSince(DateOnly today, DateTimeOffset since) => today.DayNumber - DateOnly.FromDateTime(since.ToOffset(Japan).DateTime).DayNumber;

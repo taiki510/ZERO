@@ -381,17 +381,19 @@ internal static partial class RecordsEndpoints
     // ---- 保存・確定・訂正・取消・破棄（6.2〜6.4。医師の記録と同じ手順を種類 Nutrition で） ----
 
     private static Task<IResult> NutritionSaveAsync(
-        RecordId recordId, JsonElement body, RecordStore store, IEncounterDirectory encounters, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
-        SaveCoreAsync(RecordApi.Nutrition, recordId, body, store, encounters, unitOfWork, recorder, ct);
+        RecordId recordId, JsonElement body, RecordStore store, QuotationStore quotations, IEncounterDirectory encounters, IStaffDirectory staffDirectory,
+        IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
+        SaveCoreAsync(RecordApi.Nutrition, recordId, body, store, quotations, encounters, staffDirectory, unitOfWork, recorder, ct);
 
     private static Task<IResult> NutritionFinalizeAsync(
-        RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IEncounterDirectory encounters, IPatientDirectory patients,
-        IEncounterOpenOrderDrafts orderDrafts, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
-        FinalizeCoreAsync(RecordApi.Nutrition, recordId, body, store, progress, encounters, patients, orderDrafts, unitOfWork, recorder, retried: false, ct);
+        RecordId recordId, JsonElement body, RecordStore store, QuotationStore quotations, IEncounterProgress progress, IEncounterDirectory encounters,
+        IPatientDirectory patients, IEncounterOpenOrderDrafts orderDrafts, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
+        FinalizeCoreAsync(RecordApi.Nutrition, recordId, body, store, quotations, progress, encounters, patients, orderDrafts, unitOfWork, recorder, retried: false, ct);
 
     private static Task<IResult> NutritionStartCorrectionAsync(
-        RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct) =>
-        StartCorrectionCoreAsync(RecordApi.Nutrition, recordId, body, store, progress, unitOfWork, recorder, ct);
+        RecordId recordId, JsonElement body, RecordStore store, QuotationStore quotations, IEncounterProgress progress, IUnitOfWork unitOfWork,
+        IAuditRecorder recorder, CancellationToken ct) =>
+        StartCorrectionCoreAsync(RecordApi.Nutrition, recordId, body, store, quotations, progress, unitOfWork, recorder, ct);
 
     private static Task<IResult> NutritionVoidAsync(
         RecordId recordId, JsonElement body, RecordStore store, IEncounterProgress progress, IEncounterDirectory encounters, IStaffDirectory staffDirectory,

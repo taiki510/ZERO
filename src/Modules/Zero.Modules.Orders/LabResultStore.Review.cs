@@ -34,6 +34,9 @@ internal sealed record PatientLabValue(
     string SourceCode, string SourceName, string ItemCode, string ItemName, string ValueKind, string ValueText, decimal? ValueNumeric, string Unit, decimal? ReferenceLow,
     decimal? ReferenceHigh, string ReferenceText, string LabFlag, string AccessionNo, short ItemNo);
 
+/// <summary>引用した値の報告・項目と、その患者への結び付け（取り消したものを含む。番号の順）。record-quotations.md 4.2。</summary>
+internal sealed record QuotedResultRow(Guid ResultId, Guid ReportId, string ItemCode, string SourceName, Guid[] LinkIds, short[] LinkNumbers, bool Blocked);
+
 /// <summary>確認の行（5.4）と、その確認の項目の値の ID。</summary>
 internal sealed record LabReviewRow(Guid Id, Guid LinkId, Guid PatientId, Guid ReportId, Guid ReviewedBy, DateTimeOffset ReviewedAt, IReadOnlyList<Guid> ResultIds);
 
@@ -236,6 +239,23 @@ internal sealed partial class LabResultStore
             r.GetFieldValue<DateOnly>(7), r.GetGuid(8), r.GetString(9), r.GetString(10), r.GetString(11), r.GetString(12), r.GetString(13), r.GetString(14),
             Opt<decimal>(r, 15), r.GetString(16), Opt<decimal>(r, 17), Opt<decimal>(r, 18), r.GetString(19), r.GetString(20), r.GetString(21), r.GetInt16(22)), ct,
             ("p", patient), ("from", from), ("before", before));
+
+    /// <summary>
+    /// 引用した値のうち、その患者に結び付いている・結び付いていたことのある報告の値（record-quotations.md 4.2）。結び付いたことのない値・見つからない ID は返さない。
+    /// 今の値かは決めない（<see cref="CurrentPatientLabValuesAsync"/> だけが決める）。
+    /// </summary>
+    public Task<List<QuotedResultRow>> QuotedResultsAsync(Guid patient, Guid[] results, CancellationToken ct) =>
+        Db.QueryAsync($"""
+            SELECT x.id, x.report_id, x.item_code, s.name, links.ids, links.numbers, bc.n > 0
+            FROM orders.lab_result x
+            JOIN orders.lab_report r ON r.tenant_id = x.tenant_id AND r.id = x.report_id
+            JOIN orders.lab_result_source s ON s.tenant_id = r.tenant_id AND s.id = r.source_id
+            CROSS JOIN LATERAL (SELECT array_agg(l.id ORDER BY l.link_no) AS ids, array_agg(l.link_no ORDER BY l.link_no) AS numbers
+                                FROM orders.lab_result_link l WHERE l.tenant_id = r.tenant_id AND l.report_id = r.id AND l.patient_id = @p) links
+            CROSS JOIN LATERAL {BlockedOfReport()} bc
+            WHERE x.id = ANY(@ids) AND links.ids IS NOT NULL
+            """, r => new QuotedResultRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetFieldValue<Guid[]>(4), r.GetFieldValue<short[]>(5), r.GetBoolean(6)),
+            ct, ("p", patient), ("ids", results));
 
     // ---- 確認（5.4・6.5） ----
 

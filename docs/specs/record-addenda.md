@@ -170,6 +170,8 @@ RC メモ 5.4 と同じく、関数は `records` スキーマに所有者が置�
 
 ### 6.1 追記の下書きを作る（REQ-322 の1）
 
+O欄の引用（#535。`record-quotations.md` 6.4）：追記は引用なしで始まり、元の記録の引用を写さない。追記の下書きにも、元の記録の患者の値だけを引用できる（API だけ。画面からの操作と表示はまだない）。
+
 `POST /api/records/{recordId}/addenda`（`recordId` は元の記録。本文：`requestId`、`patientId`、`encounterId`、`baseVersionId`（画面で見ている元の最新の版））
 
 1. 元の記録を読む（見えなければ 404。別の医療機関の記録は存在しないのと同じ）。6.0 の照合。

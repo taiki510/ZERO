@@ -178,6 +178,7 @@ public sealed class Issue547RecordTemplateExportTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = Clone(await ExportOkAsync(s.Tenant));
+        Issue345FormatVersionTests.MakeVersion28(folder); // 版29で足したO欄への引用（#535）を先に除き、拒む理由がひな形のファイルだけになるようにする
         RewriteManifest(folder, m => m["formatVersion"] = 27);
         var target = await NewTargetAsync();
 
