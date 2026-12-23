@@ -51,10 +51,6 @@
   overflow-wrap: anywhere;
 }
 
-.spacer {
-  flex: 1;
-}
-
 .muted {
   color: var(--zero-color-text-muted);
 }

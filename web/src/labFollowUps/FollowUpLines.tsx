@@ -46,17 +46,15 @@ export function FollowUpLines({ items, explainHere, onInstruct, onExplain, ref }
           <b>対応：</b>
           <span>{f.name}</span>
           <StateLabel kind={followUpStateKind(f.state)}>{followUpStateText(f.state, f.linkUnlinked)}</StateLabel>
+          {/* メモは500字まで入る。長いメモがボタンを画面の外へ押し出さないよう、ボタンはメモの前に置く（V-12） */}
+          {onExplain !== undefined && explainHere && isOpen(f) && f.handling === 'explain_at_visit' && (
+            <Button variant="heavy" onClick={() => onExplain(f)}>
+              受診時に説明したと記録する
+            </Button>
+          )}
           <span className={styles.muted}>
             指示 {f.instructedBy?.displayName ?? '不明な職員'} {formatDateTime(f.instructedAt).slice(5)}　メモ：{f.memo ?? '（メモなし）'}
           </span>
-          {onExplain !== undefined && explainHere && isOpen(f) && f.handling === 'explain_at_visit' && (
-            <>
-              <span className={styles.spacer} />
-              <Button variant="heavy" onClick={() => onExplain(f)}>
-                受診時に説明したと記録する
-              </Button>
-            </>
-          )}
         </p>
       ))}
       {items.length > shownMax && <p className={styles.line}>ほか {items.length - shownMax}件</p>}

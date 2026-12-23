@@ -302,6 +302,15 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
   // 連絡の試みの知らせは、書式がある間は書式の近くに、書式が消えたら（先に閉じられたなど）上に出す
   const nearForm = message?.near === 'form' && open && canRespond
 
+  // 取り込めていない訂正を見たと記録する操作：その知らせの中に置く（13.6 の3）。記録しても「見たと記録済み」が残るので、窓は出さない
+  const ackBlockedButton = !unlinked && canRespond && blocked !== null && !blocked.acknowledged && blocked.rejectionId !== null && (
+    <div>
+      <Button busy={blockedSender.busy} busyText="記録しています…" onClick={() => void ackBlockedNow(blocked.rejectionId!)}>
+        見たと記録する
+      </Button>
+    </div>
+  )
+
   return (
     <ZeroLook>
       <section className={styles.screen}>
@@ -340,7 +349,7 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
               )}
               {blocked?.identitySuspect === true && (
                 <div className={styles.strong}>
-                  <Notice kind="warning">検体の取り違えの疑いがあります。この結果を伝えないでください。医師に確かめてください。{closedText !== null && !open && closedText}</Notice>
+                  <Notice kind="warning">検体の取り違えの疑いがあります。この結果を伝えないでください。医師に確かめてください。{closedText !== null && !open && closedText}{blocked.acknowledged && '（見たと記録済み）'}{ackBlockedButton}</Notice>
                 </div>
               )}
               {blocked !== null && !blocked.identitySuspect && (
@@ -349,6 +358,7 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
                   {f.correctionValuesWithheld ? '医師のメモのほかに、値を伝えないでください。' : '表の値は訂正の前の値です。'}
                   {closedText !== null && !open && closedText}
                   {blocked.acknowledged && '（見たと記録済み）'}
+                  {ackBlockedButton}
                 </Notice>
               )}
               {f.correctionMark !== null && (
@@ -359,10 +369,15 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
                     ? '訂正後の値は、医事職員の画面には出ません。看護師か医師に、訂正後の値を見たと記録するよう頼んでください。'
                     : '訂正の前の値を伝えていないか確かめてください。'}
                   {closedText !== null && !open && closedText}
+                  {canRespond && !f.correctionValuesWithheld && !unlinked && (
+                    <div>
+                      <Button onClick={(e) => openDialog({ kind: 'correction' }, e.currentTarget)}>訂正後の値を見たと記録する</Button>
+                    </div>
+                  )}
                 </Notice>
               )}
-            {f.correctionMark && f.correctionValuesWithheld && <p>医師が指示を取り下げて、指示し直すこともあります。</p>}
-            {reviewPending && <Notice kind="warning">医師が訂正後の値をまだ確認していません。確認し直すまで、対応済みにできません。連絡の試みは記録できます。</Notice>}
+              {f.correctionMark && f.correctionValuesWithheld && <p>医師が指示を取り下げて、指示し直すこともあります。</p>}
+              {reviewPending && <Notice kind="warning">医師が訂正後の値をまだ確認していません。確認し直すまで、対応済みにできません。連絡の試みは記録できます。</Notice>}
             </div>
             <Panel title="指示">
               <dl className={styles.facts}>
@@ -432,7 +447,6 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
                   <Button variant="heavy" disabled={reasons.length > 0} onClick={(e) => openDialog({ kind: 'complete' }, e.currentTarget)}>
                     対応済みにする
                   </Button>
-                  {f.correctionMark !== null && !f.correctionValuesWithheld && <Button onClick={(e) => openDialog({ kind: 'correction' }, e.currentTarget)}>訂正後の値を見たと記録する</Button>}
                 </div>
                 {reasons.length > 0 && (
                   <ul className={styles.reasons}>
@@ -441,18 +455,6 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
                     ))}
                   </ul>
                 )}
-              </Panel>
-            )}
-            {!unlinked && canRespond && ((f.correctionMark !== null && !f.correctionValuesWithheld && !open) || (blocked !== null && !blocked.acknowledged && blocked.rejectionId !== null)) && (
-              <Panel title="確かめ">
-                <div className={styles.row}>
-                  {!open && f.correctionMark !== null && !f.correctionValuesWithheld && <Button onClick={(e) => openDialog({ kind: 'correction' }, e.currentTarget)}>訂正後の値を見たと記録する</Button>}
-                  {blocked !== null && !blocked.acknowledged && blocked.rejectionId !== null && (
-                    <Button busy={blockedSender.busy} busyText="記録しています…" onClick={() => void ackBlockedNow(blocked.rejectionId!)}>
-                      見たと記録する
-                    </Button>
-                  )}
-                </div>
               </Panel>
             )}
             {unlinked && canRespond && f.unlinkAcked === null && (

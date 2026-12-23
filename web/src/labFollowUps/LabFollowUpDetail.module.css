@@ -29,7 +29,8 @@
 
 .columns {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  /* 左右を同じ幅に：右が狭いと、押せない理由が3つとも2行に折れ、1366×660 で下に隠れる（V-11） */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--zero-space-4);
   align-items: start;
 }
@@ -64,8 +65,10 @@
   color: var(--zero-color-text-muted);
 }
 
+/* 字体を戻す：index.css の dd は等幅で、氏名やメモの文まで等幅になる（一覧の LabFollowUpListScreen.module.css と同じ） */
 .facts dd {
   margin: 0;
+  font-family: var(--zero-font-sans);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

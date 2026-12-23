@@ -185,8 +185,9 @@ export function ReportView({ detail, when, canConfirm, onConfirm, previous, noti
           届いた日 {formatDate(detail.reportedOn)}　{detail.sourceName}　<span className={styles.nowrap}>受付番号 {detail.accessionNo}</span>
         </span>
         {reviewed !== null && <span className={styles.muted}>{reviewed}</span>}
-        {followUp !== undefined && detail.reviewState === 'reviewed' && <FollowUpLines {...followUp} />}
+        {/* 知らせは対応の欄の前：メモの長い指示があっても、操作の結果が下に隠れないように（UI-6-9） */}
         {noticeShown !== null && <Notice kind={noticeShown.kind}>{noticeShown.text}</Notice>}
+        {followUp !== undefined && detail.reviewState === 'reviewed' && <FollowUpLines {...followUp} />}
       </header>
       <BlockedBox detail={detail} />
       {link !== null && <p className={styles.muted}>{link}</p>}
