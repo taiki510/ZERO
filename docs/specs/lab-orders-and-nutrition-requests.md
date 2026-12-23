@@ -298,7 +298,7 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 
 検査の指示（6.2〜6.4）と同じ手順で（作成の冪等キーは 6.2 の2、確定は処方メモ 6.3 の3、取消は 6.4 の1〜8。取消の冪等キーは、取消の行の依頼（`nutrition_request_id`）・患者・取消した版を、今回の依頼・本文の `patientId`・`expectedVersionId` と比べ、違えば 409 `request-id-reused`。何も書かない）、権限は `order.nutrition_request.confirm`、監査は `nutrition_request.*`。保存は文字の列を書き換え `revision` を1つ増やす（中身の表はない）。確定は下書きの文字を版に写す（`purpose` が空なら 400 `nutrition-request-incomplete`）。文字は境界で検証する（長さ、制御文字は改行・タブを除き拒む）。
 
-**「空」の判定（#752 で足す）**：確定の `purpose`、取消の `reason`、下書きの保存の応答の `complete` は、見える文字が1つもない文字列（Unicode の空白・制御文字・書式文字だけ。ノーブレークスペース、ゼロ幅の空白など）を空とみなす。確定は 400 `nutrition-request-incomplete`、取消は今と同じ `errors.reason` の 400 で返す（新しい型を作らない）。**この厳しい判定は、この入口だけに当てる。**取り込み（`OrdersPortability.Nutrition.cs`）は今の判定（DB の CHECK と同じ。半角と全角の空白・タブ・改行だけを空とみなす）のままにし、別の関数に分ける。今までに確定できていた版・取消の理由（ノーブレークスペースだけの目的など）が1件でもある医療機関で、書き出しの取り込みが `value.invalid` で止まり、復元できなくなるのを避けるため。DB の CHECK も変えない。
+**「空」の判定（#752）**：確定の `purpose`、取消の `reason`、下書きの保存の応答の `complete` は、見える文字が1つもない文字列（Unicode の空白・制御文字・書式文字だけ。ノーブレークスペース、ゼロ幅の空白など）を空とみなす。確定は 400 `nutrition-request-incomplete`、取消は今と同じ `errors.reason` の 400 で返す（新しい型を作らない）。**この厳しい判定は、この入口だけに当てる。**取り込み（`OrdersPortability.Nutrition.cs`）は今の判定（DB の CHECK と同じ。半角と全角の空白・タブ・改行だけを空とみなす）のままにし、別の関数に分ける。今までに確定できていた版・取消の理由（ノーブレークスペースだけの目的など）が1件でもある医療機関で、書き出しの取り込みが `value.invalid` で止まり、復元できなくなるのを避けるため。DB の CHECK も変えない。
 
 ### 6.8 管理栄養士の一覧
 
@@ -314,7 +314,7 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
    - 中身を除いた行（今日の受付がない患者）には閲覧の記録を積まない。中身を返さない一覧の読みとして、`prescriptions.md` の `open-corrections`（患者の表示名を返し、中身を返さないので `OpenAsync` を呼ばない）と同じ扱いにする。中身を開くのは 7.6 の読みで、そこで `OpenAsync`（今日の受付の有無・理由）が効く。
    - 理由：REQ-702 の2（受付のない患者を開く理由を選ばせるかは医療機関が設定する）と、`prescriptions.md`（閲覧の監査を省く例外を作らない）・`fhir-read-api.md`（理由なしに読める道を作らない）の決めを崩さないため。一覧全体で理由を求める形（受付のない患者が1人いれば一覧が「理由が要る」で止まる）にすると、理由を選ばせる設定の医療機関で受け箱が日常的に止まり、REQ-412 の2（依頼が見える）を損なう。中身を除いた行でも「依頼がある」ことは見えるので、REQ-412 の2 は満たす。REQ-107 の2の「依頼の内容が一覧に出る」は、今日の受付がある患者に限る（多くの依頼は今日の診察で出て、その日のうちに栄養指導をするので、その場面では中身が一覧に出る【推測】）。前の日の依頼・予約だけで今日はまだ受付のない患者は、7.6 で開く（理由の設定がある医療機関では理由を選ぶ）。
    - 予約だけの行（依頼のない患者）は、氏名・年齢・予約の時刻と受付の状態だけで、予約一覧（`appointments.md`）と同じ扱いにする（閲覧の記録は積まない）。
-   - （#956 で足した）この口は `patients.md` 5節の「`OpenAsync` を呼ばずに識別情報を返してよい口」の表に載る。患者ごとの記録は上のとおりで、加えて、一覧を読んだことを患者IDを持たない一覧の単位の記録で1件残す（予約一覧の `reception.appointment_list_viewed` と同じ形）。実装は #960（9節の監査の表もそこで足す）。
+   - （#956 で足した）この口は `patients.md` 5節の「`OpenAsync` を呼ばずに識別情報を返してよい口」の表に載る。患者ごとの記録は上のとおりで、加えて、一覧を読んだことを患者IDを持たない一覧の単位の記録で1件残す（`nutrition_request.worklist_viewed`。予約一覧の `reception.appointment_list_viewed` と同じ形。空の一覧でも残し、記録できなければ一覧を返さない。8節の表。#960 の分を #752 で実装した）。
    - 依頼を開く（7.6 の `GET /api/nutrition-requests/{id}?accessReason=`）ときは、ほかの記録の読みと同じく `IPatientAccessAudit.OpenAsync`（今日の受付の有無は `IPatientVisitInfo.HasVisitTodayAsync`、対象は依頼）。理由を選ばせる設定で今日の受付がなく理由がなければ 403 `urn:zero:problem:access-reason-required`（`patients.md` 5.4節と同じ）。
 
 ### 6.9 依頼の受け付け
@@ -367,7 +367,7 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 
 ### 7.5 栄養指導の依頼（医師）
 
-`POST /api/encounters/{encounterId}/nutrition-requests`、`PUT /api/nutrition-requests/{id}/draft`（`purpose`・`requestedGuidance`・`cautions`）、`POST …/finalize`・`…/discard`・`…/cancel`：検査の指示と同じ本文の形。`GET /api/encounters/{encounterId}/nutrition-requests`（`order.nutrition_request.confirm.view`）：`finalized`（受け付けの有無・受け付けた職員・日時を含む。`records` は `nutrition-records.md` 7.5）、`cancelled`、`myDrafts`、`otherDrafts`、`earlierOpen`・`earlierOpenTruncated`（#752 で足す）。
+`POST /api/encounters/{encounterId}/nutrition-requests`、`PUT /api/nutrition-requests/{id}/draft`（`purpose`・`requestedGuidance`・`cautions`）、`POST …/finalize`・`…/discard`・`…/cancel`：検査の指示と同じ本文の形。`GET /api/encounters/{encounterId}/nutrition-requests`（`order.nutrition_request.confirm.view`）：`finalized`（受け付けの有無・受け付けた職員・日時を含む。`records` は `nutrition-records.md` 7.5）、`cancelled`、`myDrafts`、`otherDrafts`、`earlierOpen`・`earlierOpenTruncated`、`serverNow`（この読みの DB の時刻。医師の面の時点の表示に使う。#752）。
 
 `earlierOpen`（#752。この患者の、ほかの受付で出した、記録がまだの依頼。前の受付で出した誤った依頼を取消すために要る。14.6）：
 
@@ -379,10 +379,10 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 ### 7.6 管理栄養士の一覧と依頼を開く
 
 - `GET /api/nutrition-worklist?date=`：`date`、`appointments`（`appointmentId`・`patient`・`startsAt`・`appointmentStatus`・`encounter`）、`requests`（`nutritionRequestId`・`versionId`・`patient`・`requestedBy`（`staffId`・`displayName`）・`finalizedAt`・`contentWithheld`（真偽）・`purpose`・`requestedGuidance`・`cautions`（`contentWithheld` が真なら3つとも `null`。6.8 の6）・`acceptance`（`acceptedBy`・`acceptedAt` か `null`）・`cancelled`（真偽）・`encounter`）。`patient` は `patientId`・`patientNumber`・`name`・`age`。`encounter` はその日の受付（`encounterId`・`status`）か `null`。`record` と `cancellationAcknowledgement` は `nutrition-records.md` 6.8。
-  - #752 で足す項目：予約と依頼の行の `patient` に `nameKana`・`birthDate`（`yyyy-MM-dd`）・`sex`・`hasSameKana`・`hasActiveIdentityLink`（名前と値はほかの一覧（`NextVisitGuidesEndpoints.cs`）と同じ。元は `PatientBanner`）、依頼の行に `cancellation`（`cancelledAt`・`cancelledBy`（`staffId`・`displayName`）・`cause`（`mixup`・`other`）。取消していなければ `null`）、応答の先頭に `serverNow`（この読みの DB の時刻。端末の時計を使わずに時点を出すため）。取消の理由（`reason`）は返さない（別の患者のことが書かれうる。14.5）。`cancelled` はそのまま残す。
-- `GET /api/nutrition-requests/{nutritionRequestId}?accessReason=`（`record.nutrition.write.view`）：理由の設定の医療機関で今日の受付がなく理由がなければ 403 `access-reason-required`（6.8 の6）。決まりにない `accessReason` の値は、理由が要る場面（設定があり、今日の受付がない）では理由がないのと同じ 403 `access-reason-required`、理由が要らない場面では不正な入力として 400（#752 で明記。画面は決まった選択肢だけを送る）。先頭に `patientId`・`encounterId`。今の確定版の中身・依頼した医師・受け付け・取消。画面は、開いている患者の切り替えの共通の仕組み（#224）を通して開き、応答の `patientId` を開いている患者と照らす（M3-08 の受入条件）。#752 で `serverNow` と `cancellation`（一覧と同じ形。理由は返さない）を足す。
+  - #752 で足した項目：予約と依頼の行の `patient` に `nameKana`・`birthDate`（`yyyy-MM-dd`）・`sex`・`hasSameKana`・`hasActiveIdentityLink`（名前と値はほかの一覧（`NextVisitGuidesEndpoints.cs`）と同じ。元は `PatientBanner`）、依頼の行に `cancellation`（`cancelledAt`・`cancelledBy`（`staffId`・`displayName`）・`cause`（`mixup`・`other`）。取消していなければ `null`）、応答の先頭に `serverNow`（この読みの DB の時刻。端末の時計を使わずに時点を出すため）。取消の理由（`reason`）は返さない（別の患者のことが書かれうる。14.5）。`cancelled` はそのまま残す。取消した依頼の行は、今日の受付があっても `purpose`・`requestedGuidance`・`cautions` を `null` にする（一覧から中身だけを読んで指導しないため。14.3。中身は依頼を開いて畳みを開くと読める）。閲覧の記録（6.8 の6）は、取消した依頼の患者の分も今までどおり残す。
+- `GET /api/nutrition-requests/{nutritionRequestId}?accessReason=`（`record.nutrition.write.view`）：理由の設定の医療機関で今日の受付がなく理由がなければ 403 `access-reason-required`（6.8 の6）。決まりにない `accessReason` の値は、理由が要る場面（設定があり、今日の受付がない）では理由がないのと同じ 403 `access-reason-required`、理由が要らない場面では不正な入力として 400（#752 で明記。画面は決まった選択肢だけを送る）。先頭に `patientId`・`encounterId`。今の確定版の中身・依頼した医師・受け付け・取消。画面は、開いている患者の切り替えの共通の仕組み（#224）を通して開き、応答の `patientId` を開いている患者と照らす（M3-08 の受入条件）。`serverNow` と `cancellation`（一覧と同じ形。理由は返さない）も返す（#752）。
 - `POST /api/nutrition-requests/{nutritionRequestId}/accept`：6.9。
-- `POST /api/nutrition-requests/{nutritionRequestId}/cancellation-acknowledgements`：`nutrition-records.md` 6.8。#752 で応答の 200 に `ackedBy`（`staffId`・`displayName`）を足す（別の職員が先に確かめていても 200 なので、確かめた人を画面が決めつけないため）。
+- `POST /api/nutrition-requests/{nutritionRequestId}/cancellation-acknowledgements`：`nutrition-records.md` 6.8。応答の 200 に `ackedBy`（`staffId`・`displayName`）を含む（#752。別の職員が先に確かめていても 200 なので、確かめた人を画面が決めつけないため）。
 
 ### 7.7 患者の時系列の依頼の行（#752。`IPatientTimelineSource`、項目の種類 `nutrition-request`）
 
@@ -397,6 +397,7 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 | `lab_order.draft_created`・`draft_saved`・`finalized`・`draft_discarded`・`cancelled` | 指示・版 | 6.2〜6.4 |
 | `lab_set.created`・`lab_set.updated` | セット | 7.1（患者IDなし） |
 | `nutrition_request.draft_created`・`draft_saved`・`finalized`・`draft_discarded`・`cancelled`・`accepted` | 依頼・版 | 6.7・6.9 |
+| `nutrition_request.worklist_viewed`（#752・#960） | 患者IDなし（一覧の単位） | 7.6 の一覧を読むたびに1件。空の一覧でも残す。403・400 では残さない |
 | 既存の `patient.viewed`（今日の受付のない患者は `patient.viewed_without_appointment`） | 患者 | 7.3〜7.6 の読み（`OpenAsync` を通す）。管理栄養士の一覧（7.6）は、中身を入れた行の患者（今日の受付がある患者）ごとに1件 `patient.viewed`、対象 `nutrition_worklist`。中身を除いた行には積まない（6.8 の6） |
 
 - 検査の名前・依頼の文字は監査ログとアプリのログに出さない（ID から辿れる）。照合の 409 は拒否の記録に残す。
@@ -598,7 +599,7 @@ API：
 
 - 一定の時間ごとの自動の読み直しは置かない。この口は読むたびに患者ごとの閲覧の記録を残し、無操作の時刻も進めるので、離席中も自動ロックが働かなくなる（NFR-012）。代わりに時点を出す。
 - 無操作の時刻を進めない別の口（患者の情報を返さず、件数だけを返す）で「一覧が変わりました」と知らせる案は、今回は採らない。新しい口と監査の扱いを決める必要があり、今は時点の表示と上の読み直しで補えると考えるため【推測：一覧と患者の画面を行き来する間に読み直しが起きる】。作るときは `/nutrition-worklist` に無操作の時刻を進めない印を付けず、別の口にする（ADR-0032 の決定4）。
-- 残る危険：タブを見える状態で開いたまま席に戻ると、その間に出た依頼・取消が一覧に出ない。本日の受付がある患者の行は目的・注意点まで一覧で読めるので、NQ1 を開かずに、取消された依頼の中身で指導を始めうる（14.14）。引き受けと記録の結び付けは、取消した依頼ではサーバーが止める。
+- 残る危険：タブを見える状態で開いたまま席に戻ると、その間に出た依頼・取消が一覧に出ない。本日の受付がある患者の行は目的・注意点まで一覧で読めるので、NQ1 を開かずに、取消された依頼の中身で指導を始めうる（14.14）。引き受けと記録の結び付けは、取消した依頼ではサーバーが止める。#752 の実装で、取消した依頼の行の中身は一覧の応答から除いた（7.6）ので、読み直した後の一覧では、取消した依頼の中身は読めない。
 
 **日付**：切り替えを置かず、常に今日で読む（`date` を送らない）。別の日の予約は予約一覧で見る。依頼は日を限らず出る。
 
@@ -690,6 +691,16 @@ API：
 - `ExamScreen.tsx` の `open-order-drafts` の文は今「検査の指示を…」と固定で、依頼の下書きが原因のとき誤った案内になる。文の種類は、409 の本文の `kinds`（`prescription`・`lab_order`・`nutrition_request`。`open-prescription-drafts` にも入っている）で決める。面の読み直しは、件数と下書きの行を出すために使う。`kinds` に知らない値があれば「ほかの指示の下書き」と書く。
 - ほかの医師の下書きで止まるときは、処方・検査と同じ形で、誰の下書きかを出す。
 
+#### 実装で決めたこと（医師の面。#752）
+
+設計で決めていなかった細部を、次のとおり仮に決めて作った。後から直せる。
+
+- 確定・取消・破棄の 5xx と通信の失敗は「結果が分からない」として扱う（書き込みが終わっている場合があるため）。窓の［もう一度送る］は同じ `requestId` で送る。窓を閉じたら面を読み直し、終わっていたと分かればそのことを知らせる。ほかの受付で出した依頼が組から消えていたときは、取消されたのか記録が付いたのかを医師の一覧では見分けられないので、取消されたと言い切らない。
+- 窓を開いている間に引き受けられていた依頼を取消したときは、取消の後の読み直しで分かった引き受けた人へ伝える文を足す。この受付の依頼だけで分かる（ほかの受付の依頼は、取消すと組から消える）。
+- 空白だけの入力では下書きを作らない（下書きがあると記録を確定できないため）。自動の保存は最後の入力から3秒で1回。自動の保存の失敗ではフォーカスを動かさない。
+- 自分の下書きが2件以上あるときは1件ずつ出し、件数を知らせる。
+- 自分が書いた依頼かは、応答の `authoredByMe` で決める。引き受けた直後の NQ1 の表示は、読み直しが届くまで、今の職員の名前と応答の日時を当てる。
+
 ### 14.7 依頼の状態の札
 
 `ui-guidelines.md` 4節に足した表のとおり。一覧・NQ1・医師の面で同じ言葉と形を使い、赤系は使わない。
@@ -722,7 +733,7 @@ API：
 
 ### 14.9 手数
 
-体験の設計6節の K の表と `web/e2e/support/kTargets.ts` は一致を試験で守っているので、ここでは案だけを書き、実装のPRで両方に同時に足す（番号はそのとき空いているもの。K-16 は `record-templates.md` 14節が使う予定なので、今は K-17 から）。
+体験の設計6節の K の表と `web/e2e/support/kTargets.ts` は一致を試験で守っているので、ここには目標だけを書き、#752 で K-17（引き受ける）・K-18（依頼を出す）として両方に足した（K の表の「／」の後ろは画面の移り変わりの数なので、K-17 は一覧から依頼の画面への1回を数えて 3 ／ 1 とした）。
 
 | 場面 | 始まり | 終わり | 目標（クリック／打鍵の区切り） |
 | --- | --- | --- | --- |
@@ -745,7 +756,7 @@ API：
 
 ### 14.11 実装の後に何を見て確かめるか
 
-番号は仮（V-15〜17 は検査の結果がない指示の画面の設計（#562、PR #1025）が使うので V-18 から）。実装のPRで `experience-design.md` 7節に足す。大きさは、書いていなければ 1366×660 と 1366×768。「長い患者」は、氏名・カナが長く、「同じ読みの患者あり」「同一人物の疑い」が両方付く架空の患者。
+V-15〜17 は検査の結果がない指示の画面の設計（#562、PR #1025）が使うので V-18 から。見え方に当たる5つ（V-18・22・26〜28）は `experience-design.md` 7節に NR-V18 のように「NR-」を付けて足した（同じ節の V-18 は処方の取消の窓が先に使っているため。#752）。大きさは、書いていなければ 1366×660 と 1366×768。「長い患者」は、氏名・カナが長く、「同じ読みの患者あり」「同一人物の疑い」が両方付く架空の患者。
 
 | 番号 | 主張 | 確かめる状態 | 確かめ方・担当 |
 | --- | --- | --- | --- |
@@ -797,7 +808,7 @@ API：
 
 ### 14.14 危険事象（`hazards.md` に書いた番号）
 
-正本は `docs/requirements/hazards.md`（PR #1044 で書いた）。ここには要点だけを残す。V-・NR- はまだない試験で、#752 の実装のPRで名前の付いた試験に置き換える。
+正本は `docs/requirements/hazards.md`（PR #1044 で書いた）。ここには要点だけを残す。V- は `experience-design.md` 7節、NR-9〜13 は `Issue752NutritionScreenApiTests.cs` にある。
 
 | 番号 | 起こりうること | 害 | 対策 | 残る危険 |
 | --- | --- | --- | --- | --- |
@@ -813,14 +824,14 @@ API：
 | HZ-535 | 管理栄養士に取消の理由が見える | 取り違えた相手の患者のことが、関わりのない画面に出る | どの読みでも理由を返さない（7.6・7.7）、理由の欄の添え書き（14.6）、NR-10 | 医師の一覧（7.5）には出る |
 | HZ-536 | 中身を除いた行（`contentWithheld`）を「記載なし」と読む | 医師の注意点を見ずに指導する | 除いた行の文と「記載なし」を分ける（14.3）、V-19・V-20 | 「…」の先を開かずに、一覧で読めた分だけで指導する |
 
-危険事象の対策のうち、14.11・11.1 に割り当てた試験がないもの（#752 の実装のPRで試験を足す）：
+危険事象の対策のうち、14.11・11.1 に割り当てた試験がなかったもの（#752 で試験を足した）：
 
-- 取消の窓と取消の後の知らせに、引き受けた管理栄養士へ直接伝える文が出る（14.6。HZ-516）
-- 出し直しの文が「取り違え」のときだけ、窓と取消の後の知らせの両方に出る（14.6。HZ-534）
-- 依頼の欄が開いた直後は空で、候補・例文・写しが出ない（14.6。HZ-513）
-- 同じ回の中で、書き込みを送る前に頼んだ読みの応答を使わない（14.4 の5。HZ-007）
-- 409 `open-order-drafts` の `kinds` で文を分ける（14.6。HZ-511）
-- 一覧を読めないときに0件と出さない（14.8。HZ-512）
+- 取消の窓と取消の後の知らせに、引き受けた管理栄養士へ直接伝える文が出る（14.6。HZ-516） → `nutritionPanel.acceptance.test.tsx`・`nutritionPanel.test.tsx` の「取消（14.6…）」の組
+- 出し直しの文が「取り違え」のときだけ、窓と取消の後の知らせの両方に出る（14.6。HZ-534） → 同じ組
+- 依頼の欄が開いた直後は空で、候補・例文・写しが出ない（14.6。HZ-513） → `nutritionPanel.acceptance.test.tsx`「HZ-513 欄は空で始まり…」
+- 同じ回の中で、書き込みを送る前に頼んだ読みの応答を使わない（14.4 の5。HZ-007） → `nutritionDetail.acceptance.test.tsx`「14.4 の5：引き受けを送る前に頼んだ読みの応答が…」、`nutritionPanel.test.tsx`「HZ-007 取消を送る前に頼んだ読みの応答が…」
+- 409 `open-order-drafts` の `kinds` で文を分ける（14.6。HZ-511） → `nutritionPanel.acceptance.test.tsx`「REQ-412-2・HZ-511・HZ-512 記録の確定との関係と、読めないとき」の組
+- 一覧を読めないときに0件と出さない（14.8。HZ-512） → `nutritionList.acceptance.test.tsx`「REQ-412-2・HZ-512・UI-6-10 空・読めない・読み直しの失敗」の組、医師の面は `nutritionPanel.acceptance.test.tsx`「依頼の一覧を読めないときは…」
 
 ## 15. 未決事項
 

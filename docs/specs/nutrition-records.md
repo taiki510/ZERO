@@ -378,7 +378,7 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 - 行に `record`（`state`：`none`・`drafting`・`finalized`、`finalizedCount`、`lastFinalizedAt`）、`cancellationAcknowledgement`（`ackedBy`・`ackedAt` か null）を足す。記録の中身は返さない。
 - 中身を出すかと閲覧の記録は依頼メモ 6.8 の6 のまま（今日の受付で決める）。
 
-取消の確かめ：`POST /api/nutrition-requests/{nutritionRequestId}/cancellation-acknowledgements`（本文：`requestId`、`patientId`。`record.nutrition.write`）。依頼を読み（404）、本文の `patientId` と照らし（409 `nutrition-request-context-mismatch`）、冪等キー（同じ職員・同じ `requestId` の行の依頼・患者が同じなら 200、違えば 409 `request-id-reused`）、受け付けていない・取消していなければ 409 `nutrition-request-not-cancelled-after-acceptance`、既にあれば 200（前の結果）、なければ行を足す。200 の本文は `nutritionRequestId`・`ackedAt`と、#752 で足す `ackedBy`（`staffId`・`displayName`。実際に確かめた職員。別の管理栄養士が先に確かめていれば、その職員。どの 200 の道でも返す）。監査 `nutrition_request.cancellation_acknowledged`。ロックは取らない（取消・受け付けの行は追記だけで戻らないので、確かめた後に条件が崩れない）。
+取消の確かめ：`POST /api/nutrition-requests/{nutritionRequestId}/cancellation-acknowledgements`（本文：`requestId`、`patientId`。`record.nutrition.write`）。依頼を読み（404）、本文の `patientId` と照らし（409 `nutrition-request-context-mismatch`）、冪等キー（同じ職員・同じ `requestId` の行の依頼・患者が同じなら 200、違えば 409 `request-id-reused`）、受け付けていない・取消していなければ 409 `nutrition-request-not-cancelled-after-acceptance`、既にあれば 200（前の結果）、なければ行を足す。200 の本文は `nutritionRequestId`・`ackedAt`と `ackedBy`（#752 で足した。`staffId`・`displayName`。実際に確かめた職員。別の管理栄養士が先に確かめていれば、その職員。どの 200 の道でも返す）。監査 `nutrition_request.cancellation_acknowledged`。ロックは取らない（取消・受け付けの行は追記だけで戻らないので、確かめた後に条件が崩れない）。
 
 ## 7. API
 
@@ -416,7 +416,7 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 
 ### 7.5 医師の依頼の一覧（Orders。依頼メモ 7.5 の変更）
 
-`GET /api/encounters/{encounterId}/nutrition-requests` の `finalized` の各行に `records` を足す：`openDraftCount`（記録中の下書きの数）、`finalized`（`recordId`・`versionNumber`・`author`・`finalizedAt`・`clinicalAt`・`readStateForViewer`）。`INutritionRecordFacts.GetByRequestsAsync(…, viewer: 今の職員)` を1回呼ぶ。中身（4欄）は返さない（読むのは 7.4）。`cancelled` の行には記録がない（3.4）。#752 で足す `earlierOpen`（ほかの受付で出した、記録がまだの依頼）の行にも、同じ形の `records` を入れる（依頼メモ 7.5）。
+`GET /api/encounters/{encounterId}/nutrition-requests` の `finalized` の各行に `records` を足す：`openDraftCount`（記録中の下書きの数）、`finalized`（`recordId`・`versionNumber`・`author`・`finalizedAt`・`clinicalAt`・`readStateForViewer`）。`INutritionRecordFacts.GetByRequestsAsync(…, viewer: 今の職員)` を1回呼ぶ。中身（4欄）は返さない（読むのは 7.4）。`cancelled` の行には記録がない（3.4）。#752 で足した `earlierOpen`（ほかの受付で出した、記録がまだの依頼）の行にも、同じ形の `records` を入れる（依頼メモ 7.5）。
 
 ### 7.6 管理栄養士の読み（Orders）
 
