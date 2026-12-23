@@ -50,6 +50,13 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
     /// <summary>読んだ栄養指導の記録の取消の知らせの確かめ（#538、nutrition-records.md 5.4）。</summary>
     public DbSet<NutritionRecordVoidAckRow> NutritionVoidAcks => Set<NutritionRecordVoidAckRow>();
 
+    /// <summary>記録のひな形（#547、record-templates.md 5.2・5.3。ADR-0059）。記録の表はひな形を指さない。</summary>
+    public DbSet<RecordTemplateRow> Templates => Set<RecordTemplateRow>();
+
+    public DbSet<RecordTemplateItemRow> TemplateItems => Set<RecordTemplateItemRow>();
+
+    public DbSet<RecordTemplateChoiceRow> TemplateChoices => Set<RecordTemplateChoiceRow>();
+
     internal static void Configure(DbContextOptionsBuilder options, string connectionString) =>
         options
             .UseNpgsql(connectionString, npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", RecordsModule.Schema))
@@ -67,6 +74,7 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
         configurationBuilder.Properties<PreinterviewId>().HaveConversion<GuidIdentifierValueConverter<PreinterviewId>>();
         configurationBuilder.Properties<PreinterviewVersionId>().HaveConversion<GuidIdentifierValueConverter<PreinterviewVersionId>>();
         configurationBuilder.Properties<MeasurementItemId>().HaveConversion<GuidIdentifierValueConverter<MeasurementItemId>>();
+        configurationBuilder.Properties<RecordTemplateId>().HaveConversion<GuidIdentifierValueConverter<RecordTemplateId>>();
         configurationBuilder.Properties<QuotationId>().HaveConversion<GuidIdentifierValueConverter<QuotationId>>();
         configurationBuilder.Properties<LabReportRef>().HaveConversion<GuidIdentifierValueConverter<LabReportRef>>();
         configurationBuilder.Properties<LabResultLinkRef>().HaveConversion<GuidIdentifierValueConverter<LabResultLinkRef>>();
@@ -214,6 +222,7 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
         });
 
         BuildPreinterviewModel(modelBuilder);
+        BuildRecordTemplateModel(modelBuilder);
         BuildQuotationModel(modelBuilder);
     }
 

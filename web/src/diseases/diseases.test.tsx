@@ -181,6 +181,7 @@ describe('受入条件1：マスタから病名を選び、修飾語・開始日
     const d = dialog()
     expect(within(d).getByText(/架空\s太郎（カクウ\sタロウ）/)).toBeTruthy()
     expect(within(d).getByText(/本日 09:02 受付/)).toBeTruthy()
+    expect(within(d).getByRole('region', { name: '確定する病名の内容' }).tabIndex).toBe(0) // UI-7-1：スクロールする中身に Tab で入れる
     expect(within(d).getByText('急性2型糖尿病術後')).toBeTruthy()
     // 偽の値も省かない（6節）
     expect(within(d).getByRole('row', { name: /疑い あり/ })).toBeTruthy()

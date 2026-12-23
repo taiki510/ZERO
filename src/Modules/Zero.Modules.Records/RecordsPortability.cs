@@ -26,10 +26,15 @@ public static class RecordsPortability
     public const int NutritionSinceFormatVersion = 22;
 
     /// <summary>
-    /// O欄への引用の2表（records/record_draft_quotation.ndjson・records/record_version_quotation.ndjson）を足した形の版（#535、record-quotations.md 9.1。版26は #949、版27は #541）。
+    /// 記録のひな形の3つの表を足した形の版（#547、record-templates.md 9節、tenant-export.md 28節）。古い版の医療機関にひな形はないので、知らせは出さない。
+    /// </summary>
+    public const int RecordTemplateSinceFormatVersion = 28;
+
+    /// <summary>
+    /// O欄への引用の2表（records/record_draft_quotation.ndjson・records/record_version_quotation.ndjson）を足した形の版（#535、record-quotations.md 9.1。版26は #949、版27は #541、版28は #547）。
     /// 古い版には引用がなかったので、0件として読み、知らせは要らない。
     /// </summary>
-    public const int QuotationSinceFormatVersion = 28;
+    public const int QuotationSinceFormatVersion = 29;
 
     /// <summary>診療録の部分を登録する。AddZeroKernel と、Access・Patients・Reception の書き出し・取り込みの登録の後に呼ぶ。</summary>
     public static IServiceCollection AddRecordsPortability(this IServiceCollection services)
@@ -98,7 +103,7 @@ internal sealed partial class RecordsPortableSection(
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
         [
             Record, Draft, Version, Voiding, Discard, MeasurementItem, MeasurementItemChange, Preinterview, PreinterviewVersion, PreinterviewMeasurement, PreinterviewVoiding,
-            NutritionRead, NutritionVoidAck, DraftQuotation, VersionQuotation,
+            NutritionRead, NutritionVoidAck, Template, TemplateItem, TemplateChoice, DraftQuotation, VersionQuotation,
         ];
 
     public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
@@ -129,6 +134,7 @@ internal sealed partial class RecordsPortableSection(
             """, cancellationToken);
         await ExportPreinterviewsAsync(writer, cancellationToken);
         await ExportNutritionAsync(writer, cancellationToken);
+        await ExportRecordTemplatesAsync(writer, cancellationToken);
         await ExportQuotationsAsync(writer, cancellationToken);
     }
 
@@ -544,6 +550,8 @@ internal sealed partial class RecordsPortableSection(
             throw orphan.Row.Violation("attemptNumber", "reference.missing");
         }
 
+        // 記録のひな形（#547、record-templates.md 9節）。記録はひな形を指さないので順は問わない。
+        await ImportRecordTemplatesAsync(reader, cancellationToken);
     }
 
     private static int? NullableNumber(PortableRow row, string field) => row.IsNull(field) ? null : row.Number32(field);

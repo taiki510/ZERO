@@ -5,7 +5,8 @@
 #
 # 決め方
 #   - 変わったファイルごとに種類を決め、種類ごとに流すジョブを足し合わせる（下の kind_of と jobs_of）。
-#   - 迷ったら流す側に倒す。pull_request 以外（main へのプッシュなど）、差分を取れない・空、どの種類にも当てはまらない
+#   - main へのプッシュでは、scripts/ci-main-jobs.sh（#1031）が、最後に通った main からの差をこの規則に当てる。
+#   - 迷ったら流す側に倒す。pull_request 以外のイベント、差分を取れない・空、どの種類にも当てはまらない
 #     ファイルがあるときは、すべて流す。
 #   - 受入テストのブランチ（test/ で始まる）で、変わったファイルが試験と文書だけのときは、実装がないと落ちるジョブ
 #     （バックエンド・画面・通し試験・コンテナ）を外し、acceptance=true を出す。実装のファイル（src/ など）を含めば、
@@ -113,7 +114,7 @@ jobs_of() {
 # 試験と文書の種類（受入テストのブランチで、これだけなら実装がないと落ちるジョブを外す）
 test_or_doc() { case "$1" in test-backend|test-web|doc|doc-read-by-tests) return 0 ;; *) return 1 ;; esac; }
 
-[[ "$event" == pull_request ]] || run_all "イベントが pull_request でない（$event。main へのプッシュでは今までどおりすべて流す）"
+[[ "$event" == pull_request ]] || run_all "イベントが pull_request でない（$event。main へのプッシュで流すものは scripts/ci-main-jobs.sh が決める）"
 
 if [[ "$mode" == --git ]]; then
   [[ "$head_sha" =~ ^[0-9a-f]{40}$ ]] || run_all "PRの先端のハッシュを読めない（$head_sha）"

@@ -28,7 +28,7 @@ export const K_TARGETS: readonly KTarget[] = [
   { id: 'K-15', operations: 1, screenChanges: 1 },
 ]
 
-/** case01.e2e.ts の場面（id の最初の空白までの名前。「5の引用 …」なら「5の引用」）と K の対応。対応する K がない場面は載せない。 */
+/** case01.e2e.ts・next-visit.e2e.ts の場面（id の最初の空白までの名前。「5の引用 …」なら「5の引用」）と K の対応。対応する K がない場面は載せない。 */
 const SCENE_TO_K: Readonly<Record<string, { k: string; note?: string }>> = {
   '1': { k: 'K-01' },
   '3': { k: 'K-07', note: '目標の 3 に欄の間の移動（Tab。＋3）は入っていない。場面は欄へ移る操作も数えるため、目標より多くなる' },
@@ -36,6 +36,7 @@ const SCENE_TO_K: Readonly<Record<string, { k: string; note?: string }>> = {
   '5の引用': { k: 'K-04' },
   '7': { k: 'K-06', note: '今は記録だけの確定（処方・指示は含まない）' },
   '9': { k: 'K-08' },
+  '11': { k: 'K-09', note: '開始から長さの欄へ移る Tab を含む（目標は開始・長さの入力を数えない）' },
 }
 
 export type SceneTarget = KTarget & { readonly sceneNote?: string }

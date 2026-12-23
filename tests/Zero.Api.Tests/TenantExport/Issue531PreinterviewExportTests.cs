@@ -182,7 +182,7 @@ public sealed class Issue531PreinterviewExportTests : TenantExportTestBase
         var (target, folder) = await RoundTripAsync(sc.Tenant);
 
         AssertSnapshotsEqual(before, await PreinterviewSnapshotAsync(target.Database, sc.Tenant.Id), "予診の往復：");
-        Assert.Equal(28, (int?)ManifestOf(folder)["formatVersion"]); // #535 で版28（O欄への引用）、#541 で版27（処方箋の発行・交付・始末・出さないの記録）、#949 で版26（検査結果への対応）、#543 で版25（会計連携の検査・栄養指導の明細）、#546 で版24（問診）、#911 で版23（処方の行の投与総量）、#538 で版22（栄養指導の記録）、#545 で版21（手での戻しと受付の設定）、#910 で版20（医療機関の届け出た情報）、#539 で版19（次回の目安）、#534 で版18（検査結果の訂正・確認）、#470 で版17（病名の取消）、#733 で版16（検査）、#548 で版15（記録の追記）、#530 で版14（受付の保険の選択と資格確認）。#560 で版11（継続管理）、#540 で版12（処方の取消）、#612 で版13（保険）に上げた
+        Assert.Equal(29, (int?)ManifestOf(folder)["formatVersion"]); // #535 で版29（O欄への引用）、#547 で版28（記録のひな形）、#541 で版27（処方箋の発行・交付・始末・出さないの記録）、#949 で版26（検査結果への対応）、#543 で版25（会計連携の検査・栄養指導の明細）、#546 で版24（問診）、#911 で版23（処方の行の投与総量）、#538 で版22（栄養指導の記録）、#545 で版21（手での戻しと受付の設定）、#910 で版20（医療機関の届け出た情報）、#539 で版19（次回の目安）、#534 で版18（検査結果の訂正・確認）、#470 で版17（病名の取消）、#733 で版16（検査）、#548 で版15（記録の追記）、#530 で版14（受付の保険の選択と資格確認）。#560 で版11（継続管理）、#540 で版12（処方の取消）、#612 で版13（保険）に上げた
         // 値は numeric(8,2) の文字列（小数点以下2桁）で書き、丸めない
         Assert.Contains(RowsOf(folder, MeasurementFile), r => (string?)r["value"] == "58.40" && (string?)r["unit"] == "kg");
         Assert.Contains(RowsOf(folder, MeasurementFile), r => (string?)r["value"] == "43.00" && (string?)r["rangeHigh"] == "42.00" && (bool?)r["outOfRangeConfirmed"] == true);

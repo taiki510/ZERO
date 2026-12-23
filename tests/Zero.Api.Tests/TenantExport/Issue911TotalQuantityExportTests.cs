@@ -106,7 +106,7 @@ public sealed class Issue911TotalQuantityExportTests : TenantExportTestBase
         var (target, folder) = await RoundTripAsync(x.S.Tenant);
 
         Assert.Equal(before, await TotalsAsync(target.Database, x.S.Tenant.Id));
-        Assert.Equal(PreviousFormatVersion + 6, (int?)ManifestOf(folder)["formatVersion"]); // 投与総量は版23で足し、#546（問診）が版24に、#543（会計連携の検査・栄養指導の明細）が版25に、#949（検査結果への対応）が版26に、#541（処方箋の発行・交付・始末）が版27に、#535（記録の引用）が版28に上げた（#546・#543・#949・#541・#535 の PR で合わせた）
+        Assert.Equal(PreviousFormatVersion + 7, (int?)ManifestOf(folder)["formatVersion"]); // 投与総量は版23で足し、#546（問診）が版24に、#543（会計連携の検査・栄養指導の明細）が版25に、#949（検査結果への対応）が版26に、#541（処方箋の発行・交付・始末）が版27に、#547（記録のひな形）が版28に、#535（O欄への引用）が版29に上げた（#546・#543・#949・#541・#547・#535 の PR で合わせた）
         var rows = RowsOf(folder, LineFile);
         var insulin = Assert.Single(rows, IsInsulinWithTotal);
         Assert.Equal("3.0000", Text(insulin["totalAmount"])); // 量と同じく小数点以下4桁の10進の文字列（X1）

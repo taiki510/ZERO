@@ -141,7 +141,10 @@ internal static class TenantExportTableCatalog
         ["records.preinterview_version"] = Same("records.preinterview_version"),
         ["records.preinterview_measurement"] = Same("records.preinterview_measurement"),
         ["records.preinterview_voiding"] = Same("records.preinterview_voiding"),
-        ["records.record_draft_quotation"] = Same("records.record_draft_quotation"), // #535（tenant-export.md 28節）
+        ["records.record_template"] = Same("records.record_template"), // #547（record-templates.md 9節）
+        ["records.record_template_item"] = Same("records.record_template_item"),
+        ["records.record_template_choice"] = Same("records.record_template_choice"),
+        ["records.record_draft_quotation"] = Same("records.record_draft_quotation"), // #535（tenant-export.md 29節）
         ["records.record_version_quotation"] = Same("records.record_version_quotation"),
 
         ["orders.__ef_migrations_history"] = NotTenantData(Migrations),

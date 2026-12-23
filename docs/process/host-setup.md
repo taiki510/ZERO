@@ -1,13 +1,13 @@
 # Windows 端末（Linux 仮想マシン）の準備
 
-GitHub Actions のセルフホストランナー、自律開発の作業環境、監視役を Windows 上の Linux VM に用意する。Claude Code の専用実行環境は [ローカル Claude Code の実行環境](claude-runtime.md) の手順に従う。
+自律開発の作業環境と監視役を Windows 上の Linux VM に用意する。CI は GitHub のホストランナーで動くので、この VM では動かさない（ADR-0061）。Claude Code の専用実行環境は [ローカル Claude Code の実行環境](claude-runtime.md) の手順に従う。
 
 ## 出来上がる構成
 
 ```
 Windows 11 Home 端末
  └ VMware Workstation Pro
-     ├ 作業 VM  ：CI ランナー、Docker、PM の連続運転、担当の管理と独立監視役
+     ├ 作業 VM  ：Docker、PM の連続運転、担当の管理と独立監視役
      └ 実行 VM  ：ローカル Claude Code、環境ごとの認証と通信経路
 ```
 
@@ -27,7 +27,7 @@ Ubuntu の公式サイト（ubuntu.com の Download → Ubuntu Server）から�
 
 VMware Workstation Pro で新しい仮想マシンを作り、手順2の ISO から起動する。
 
-- 現在の CI 用 VM は16 vCPU（プロセッサ数1・コア数16）、32 GiB RAM、200 GBのディスクを使用する。VM 上で PM と担当も動かしていた時期は40 GiBを割り当てていた。移行時の割り当ては [ローカル Claude Code の実行環境](claude-runtime.md) を参照する。
+- 現在の作業 VM は16 vCPU（プロセッサ数1・コア数16）、32 GiB RAM、200 GBのディスクを使用する。VM 上で PM と担当も動かしていた時期は40 GiBを割り当てていた。移行時の割り当ては [ローカル Claude Code の実行環境](claude-runtime.md) を参照する。
 - ネットワーク：NAT
 - 作った後の設定（仮想マシンの設定 → オプション）：共有フォルダを使わない。ゲストの分離で、ドラッグ＆ドロップとコピー＆ペーストを切る
 - 仮想マシンの `.vmx` ファイルに `rtc.diffFromUTC = "0"` の1行を足す（仮想マシンを止めてから）。VMware は既定で日本時間を仮想マシンの時計に渡すが、Ubuntu はそれを世界標準時として読むため、起動直後の時刻が9時間進む。そのままだと、記録の時刻がずれ、使用量の上限で区切ったときに枠のリセットまで待つ時間の計算もずれる
@@ -90,9 +90,11 @@ Docker Engine、GitHub CLI（新しい版）、.NET 10 SDK、Node.js 26、Claude
 
 #### FHIR パッケージ（製品の検証の試験。#307）
 
-製品の検証の試験（`tests/Zero.Api.Tests/FhirApi/Interchange/`）は、FHIR 本体・JP Core・JP の用語集のパッケージ（tgz、合わせて約22MB）を、リポジトリの外（環境変数 `ZERO_FHIR_PACKAGES`、既定 `~/.cache/zero-fhir/packages`）に置いて読む。試験の部品が初回に `scripts/fetch-fhir-packages.sh` を呼び、`packages.fhir.org`・`jpfhir.jp` から取得して SHA-256 を照合する（取得済みで合えば外に出ない）。担当（利用者 zero）とランナー（利用者 ghrunner）は、それぞれのホームフォルダに取得する。何もしなくてよい（2026-12-10 にこの仮想マシンから両方に届くことを確かめた）。
+製品の検証の試験（`tests/Zero.Api.Tests/FhirApi/Interchange/`）は、FHIR 本体・JP Core・JP の用語集のパッケージ（tgz、合わせて約22MB）を、リポジトリの外（環境変数 `ZERO_FHIR_PACKAGES`、既定 `~/.cache/zero-fhir/packages`）に置いて読む。試験の部品が初回に `scripts/fetch-fhir-packages.sh` を呼び、`packages.fhir.org`・`jpfhir.jp` から取得して SHA-256 を照合する（取得済みで合えば外に出ない）。担当（利用者 zero）は、ホームフォルダに取得する。何もしなくてよい（2026-12-10 にこの仮想マシンから両方に届くことを確かめた）。CI（GitHub のホストランナー）は、取得したものを Actions のキャッシュに保存して使い回す（`ci.yml` の「FHIR パッケージの保存と再利用」）。
 
-仮想マシンから外へ出られなくなったときは、外へ出られる所で `scripts/fetch-fhir-packages.sh` を実行し、できた3つの tgz を、利用者ごとの置き場所（`~zero/.cache/zero-fhir/packages`・`~ghrunner/.cache/zero-fhir/packages`）に写す。取得できない・SHA-256 が合わないと、検証の試験は飛ばさずに失敗する（`docs/specs/fhir-interchange.md` 7.1。クラウドのセッションだけの例外は、下の「クラウドの環境（ZERO env）」）。
+SHA-256 が合わないときは、提供元が同じ版番号のままファイルを作り直したことがある（JP Core と用語集。2026-12-19〜20）。値を書き換える前に、別の公開元（JP Core は GitHub の `jami-fhir-jp-wg/jp-core-v1x` のリリース）か手元の前の写しと中身を比べ、検証の試験が通ることを見る。取り直すとき、合わなかった前の写しは同じフォルダに `.old` を付けて残る。
+
+仮想マシンから外へ出られなくなったときは、外へ出られる所で `scripts/fetch-fhir-packages.sh` を実行し、できた3つの tgz を、置き場所（`~zero/.cache/zero-fhir/packages`）に写す。取得できない・SHA-256 が合わないと、検証の試験は飛ばさずに失敗する（`docs/specs/fhir-interchange.md` 7.1。クラウドのセッションだけの例外は、下の「クラウドの環境（ZERO env）」）。
 
 ### 8. Claude Code にログインする
 
@@ -130,28 +132,19 @@ cd ~/ZERO && scripts/verify.sh --full
 
 ### 10. スナップショットを取る
 
-VMware Workstation Pro で、仮想マシンのスナップショットを取る（名前は「ランナー登録前」など）。乗っ取りを疑うときや、壊れたときに、ここへ戻す（下の「作り直し方」）。
+VMware Workstation Pro で、仮想マシンのスナップショットを取る（名前は「準備完了」など。2026-12-01 に取った今のものは `before-runner-registration`）。乗っ取りを疑うときや、壊れたときに、ここへ戻す（下の「作り直し方」）。
 
-スナップショットは、外から来るコード（CIのジョブ）を動かす前のこの時点で取る。ランナーを登録した後に取ると、悪意あるコードが動いた後の状態を保存してしまうおそれがあり、戻したときにランナーの登録の記録が残って `setup-runner.sh` が何もしなくなる。
+スナップショットは、PMと担当を動かす前のこの時点で取る。動かした後に取ると、乗っ取られていた場合に、その状態を保存してしまうおそれがある。
 
-### 11. ランナーを登録する
+### 11. ランナーの登録（行わない）
 
-オーナーが `taiki510` でログインしたブラウザで、GitHub のリポジトリの Settings → Actions → Runners → New self-hosted runner を開き（ランナーの管理は `taiki510-agent` にはできず、Claude Code にも頼まない）、Linux・x64 を選ぶ。Configure の欄に出る `./config.sh --url ... --token XXXX` の `XXXX`（登録用トークン。1時間だけ有効）を控えておき、次を実行して、聞かれたら貼り付ける。
+CI は GitHub のホストランナーで動く。公開リポジトリなので、セルフホストランナーは登録しない（外部からのPRのコードがこの仮想マシンで動きうるため。ADR-0061）。`scripts/host/setup-runner.sh` は使わない。
 
-```bash
-~/ZERO/scripts/host/setup-runner.sh 3
-```
+### 12. オーナーのアカウントでの操作
 
-Settings → Actions → Runners で、3台が Idle（待機中）になっていれば成功。
+リポジトリの設定・変数の変更は、オーナーが自分で、オーナーのアカウント（`taiki510`）で GitHub の画面から行う。Claude Code（オーナーの端末のセッションを含む）には頼まない。端末のセッションも `taiki510-agent` で書き込む決まりで、`taiki510` で操作させると、その操作がオーナーの判断と見分けられなくなるため（`docs/process/workflow.md` の「オーナーの端末のセッション」。#353）。
 
-### 12. CIの実行先をこの仮想マシンに切り替える
-
-オーナーが自分で、オーナーのアカウント（`taiki510`）でリポジトリ変数 `CI_RUNS_ON` を作る。仮想マシンでは行わない（仮想マシンにはオーナーのログインを置かず、エージェントの `taiki510-agent` にはリポジトリ変数を変える権限がない。手順5）。Claude Code（オーナーの端末のセッションを含む）には頼まない。端末のセッションも `taiki510-agent` で書き込む決まりで、`taiki510` で操作させると、その操作がオーナーの判断と見分けられなくなるため（`docs/process/workflow.md` の「オーナーの端末のセッション」。#353）。
-
-- GitHub の画面で行う場合（基本）：オーナーの端末のブラウザで、右上のアイコンで `taiki510` でログインしていることを確かめてから、`taiki510/ZERO` の Settings → Secrets and variables → Actions → Variables → New repository variable を開く。名前は `CI_RUNS_ON`、値は `["self-hosted","linux","x64","zero"]`
-- 自分でコマンドを打つ場合（控え）：オーナーの端末のターミナル（Claude Code の中ではなく、オーナーが自分で開いた Git Bash などの bash）で、次の「オーナーが `taiki510` でコマンドを打つときの切り替えと戻し方」に沿って、`gh variable set CI_RUNS_ON --repo taiki510/ZERO --body '["self-hosted","linux","x64","zero"]'` を打つ。PowerShell では値の中の `"` が落ちることがあるので、bash で打つか、画面で行う
-
-オーナーが `taiki510` でコマンドを打つときの切り替えと戻し方（手順12、下の「CIを GitHub のホストランナーに戻す」、保守サイクルのランナーの確かめで共通）：
+オーナーが `taiki510` でコマンドを打つときの切り替えと戻し方：
 
 `gh` の使うアカウントは、シェルごとではなく OS の利用者ごとに1つ記録される（Windows では `%APPDATA%\GitHub CLI\hosts.yml`）。オーナーが自分で開いたシェルで `taiki510` に切り替えると、元に戻すまで、同じ端末で動く Claude Code の `gh` の書き込みも `taiki510` のものになり、オーナーの判断と見分けがつかなくなる（`docs/process/workflow.md` の「オーナーの端末のセッション」。#353）。そこで、打ち終えたら必ず戻す。
 
@@ -160,8 +153,6 @@ Settings → Actions → Runners で、3台が Idle（待機中）になって�
 3. コマンドを打つ
 4. 打ち終えたら、`gh auth switch --user taiki510-agent` で戻す（端末に `taiki510-agent` のログインがなければ、`gh auth logout --user taiki510` で `taiki510` のログインを消す）
 5. `gh api user --jq .login` が `taiki510-agent` を返す（または、`taiki510` が返らず未ログインになる）ことを確かめてから、ターミナルを閉じる
-
-次にPRが出たとき、GitHub の Actions の画面でランナーの名前（`<仮想マシン名>-1` など）が出れば、切り替わっている。
 
 ### 13. PMの連続運転を登録する
 
@@ -326,7 +317,7 @@ jq がないと、次のようになる（2026-12-03、仮想マシンで jq を
 
 ### Mac のとき
 
-Mac は、オーナー起点の変更（オーナーの指示をチケットにして PM に渡す、復旧など）に使う端末で、自律開発には使わない（2026-12-03 オーナー判断。#232）。自律開発の PM と担当はクラウドで、CI のランナーと監視役は Windows 端末の仮想マシンで動く（#686）。
+Mac は、オーナー起点の変更（オーナーの指示をチケットにして PM に渡す、復旧など）に使う端末で、自律開発には使わない（2026-12-03 オーナー判断。#232）。自律開発の PM と担当は専用の実行 VM で、監視役は作業 VM で、CI は GitHub のホストランナーで動く（ADR-0049、ADR-0061）。
 
 1. jq を Homebrew で入れる：`brew install jq`。入れた後に Claude Code を開き直し、Claude Code の中の Bash で `jq --version` が版を返すことを確かめる。jq がないときの振る舞いは、上の表と同じ（`guard-credentials.sh` と `guard-webfetch.sh` は止め、`guard-pm-actions.sh` は確かめずに通す）
 2. Mac の標準の bash は 3.2（`/bin/bash`。macOS は新しい bash を入れない）。フックは `#!/usr/bin/env bash` で、PATH の先頭の bash で動く。次のフックは bash 3.2 でも動くように書き、CI で bash 3.2 のコンテナで試している（`.claude/hooks/test-old-bash.sh`。#232）：`guard-pm-actions.sh`・`guard-credentials.sh`・`guard-webfetch.sh`・`guard-pm-agent.sh`・`agent-role.sh`・`agent-inbox.sh`（後ろの3つは担当・PMの周でないセッションでは何もしない）
@@ -404,7 +395,7 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 
 クラウドで当番を務めるメンバーがそろったら、次の順に切り替える（2026-12-12。#686）。仮想マシンの PM とクラウドの PM を同時に動かさない（PM が2つ重なり、同じチケットに担当を2人起こしうる）。
 
-1. オーナーが仮想マシンで、PM の連続運転を止める：`sudo systemctl disable --now zero-pm-loop.service`（動いている周と担当も止まる。状態は GitHub とリポジトリにあるので、クラウドの PM が続きから拾う）。CI のランナーと監視役（crontab の `audit-cycle.sh`）は止めない。
+1. オーナーが仮想マシンで、PM の連続運転を止める：`sudo systemctl disable --now zero-pm-loop.service`（動いている周と担当も止まる。状態は GitHub とリポジトリにあるので、クラウドの PM が続きから拾う）。監視役（crontab の `audit-cycle.sh`）は止めない。
    - 通知と PM の止まりの監視を受け持つ起こし役を設定する。独立監視役は、監視用 SSH 設定に登録した起こし役の心拍を確認する。
    - クラウドで運転している間は、`zero-pm-loop.service` を停止したままにする。起こし役の停止が記録されたら、該当する専用 VM の `zero-cloud-wake.service` を確かめる。
 2. メンバーの Claude のアカウントで ZERO env を使えるようにする（上の「クラウドの環境（ZERO env）」）
@@ -418,32 +409,28 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 
 旧クラウド方式へ戻す場合は、まず作業 VM の PM と担当を止めてから、定期実行と起こし役を登録する。起こし役ごとの設定とホスト鍵は管理者が VM 内に置く。接続に WARP を必須にする場合は、対応する VM で WARP の出口と遮断を確認する。登録の順序はクラウドの手順書の「PM の周の定期実行の作り方」と [ADR-0046](../adr/0046-cloud-pm-with-vm-waker-and-duty-rotation.md) を参照する。
 
-### CI VM の容量
-
-現在の構成は16 vCPU・32 GiBを基準にする。4台目を試す場合は、GitHub の管理者が発行した一時登録トークンで v2 の `scripts/host/setup-runner.sh 4` を実行する。先の3台は既存登録を使う。比較の目安はCIジョブの待ちの90パーセンタイル、バックエンド試験の時間、メモリ圧迫、失敗率。重いジョブの実行時間が延びる場合は4台目を停止し、軽いジョブのみを割り当てる方法を検討する。
-
 ## 止め方・戻し方
 
 - 監視役を止める：`crontab -e` で `audit-cycle.sh` の行を消す。監視役の緊急停止（`audit-stop` の Issue）でPMが止まっているときは、その Issue を閉じれば15分以内に再開する
 
 - PMを止める（クラウドの PM の周も同じ）：`docs/status/STATUS.md` の運転設定を「停止」にする。クラウドでは、次の周が担当に区切りを送り、PM は何もせずに終える（`.claude/skills/pm-cycle/cloud.md` の「止まっているとき」）。以下は仮想マシンで動かしているとき。動いているサイクルが終わった後は、Claude を起動せずに待つ（「稼働中」に戻せば、15分以内に再開する）。PMが起動した担当（`scripts/agents.sh`。ADR-0025）には、次の周の初めに連続運転が「区切って終える」を送る（猶予10分。過ぎても動いていれば止まる。#320）。監視役の緊急停止でも同じく区切りを送り、3分の猶予の後に止める。すぐ止めるときは `sudo systemctl stop zero-pm-loop.service`（動いているサイクルと担当も途中で止まる。状態はGitHubとリポジトリにあるので、次に起動したときに続きから拾える）。仮想マシンを起動し直しても動かないようにするときは `sudo systemctl disable --now zero-pm-loop.service`
 - 担当を1人だけ区切らせる・止める：`~/ZERO/scripts/agents.sh list` で ID を確かめ、まず `ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh wrapup <ID> [猶予]`（担当が書きかけをコミットしてプッシュし、最終報告を書いて終える。猶予は既定10分で、過ぎても動いていれば自動で止まる。#319）。すぐ止めるときは `~/ZERO/scripts/agents.sh stop <ID>`（書きかけのまま切れる）。動いている担当に一言伝えるだけなら `ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh tell <ID> <<'EOF'`（連絡を標準入力から渡す。担当が次に道具を使うときに届く）。担当の記録（指示、最終報告、エラー出力、連絡と受け取った時刻（`messages.log`・`delivered/`））は `~/.local/state/zero/agents/<ID>/` にある。人が手で担当を起動するときは、`ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh start <役割> <番号> <<'EOF'` のように印を付け、指示を標準入力から渡す
-- CIを GitHub のホストランナーに戻す（仮想マシンが使えないとき）：オーナーが自分で、オーナーのアカウント（`taiki510`）でリポジトリ変数 `CI_RUNS_ON` を消す。GitHub の画面なら、`taiki510` でログインしたブラウザで `taiki510/ZERO` の Settings → Secrets and variables → Actions → Variables を開き、`CI_RUNS_ON` を削除する。コマンドなら（控え）、オーナーが自分で開いたターミナル（Claude Code の中ではない）で、手順12の「オーナーが `taiki510` でコマンドを打つときの切り替えと戻し方」に沿って `gh variable delete CI_RUNS_ON --repo taiki510/ZERO` を打ち、打ち終えたら `taiki510-agent` に戻して確かめる。エージェントのトークン（`taiki510-agent`）には権限がなく、Claude Code（オーナーの端末のセッションを含む）には頼まない（手順12と同じ理由）。ホストランナーは無料枠（月2,000分）を消費する
 
 ## 作り直し方（乗っ取りを疑うとき）
 
-ランナーは使い回されるので、悪意あるコードが一度でも動くと、以後のCIの結果を偽られうる（ADR-0010）。疑わしいときは、オーナーが次を行う。どれも Claude Code（オーナーの端末のセッションを含む）には頼まない。乗っ取りを疑う場面では、仮想マシンの担当が書いた Issue や PR の内容も信用できないため、なおさら端末のセッションにオーナーの権限で操作させない（#353）。
+仮想マシンでは担当の手元の試験で依存部品のコードが動くので、悪意あるコードが動くと、エージェント用のトークンを読まれうる。疑わしいときは、オーナーが次を行う。どれも Claude Code（オーナーの端末のセッションを含む）には頼まない。乗っ取りを疑う場面では、仮想マシンの担当が書いた Issue や PR の内容も信用できないため、なおさら端末のセッションにオーナーの権限で操作させない（#353）。
 
-1. オーナーが `taiki510` で、リポジトリ変数 `CI_RUNS_ON` を消して、CIをホストランナーに戻す（やり方は上の「CIを GitHub のホストランナーに戻す」。ブラウザの画面で行うのが基本。コマンドで行ったときは、打ち終えたら `taiki510-agent` に戻して確かめる）
+1. `docs/status/STATUS.md` の運転設定を「停止」にし、仮想マシンの電源を切る
 2. `taiki510-agent` でログインし直したブラウザで、エージェント用のトークンを削除する（Settings → Developer settings → Personal access tokens → Tokens (classic)。`gh auth login` をブラウザで済ませていた場合は、Settings → Applications → Authorized OAuth Apps の GitHub CLI を取り消す）。Claude のトークンも無効にする（`claude setup-token` で作ったトークンを無効にする方法は【要確認】。新しいトークンを作るだけでは、古いものが有効なまま残るおそれがある）
-3. `taiki510` でログインし直したブラウザで、`taiki510/ZERO` の Settings → Actions → Runners を開き、登録済みのランナーをすべて削除する（ランナーの管理は `taiki510-agent` にはできない）
-4. Windows の端末の VMware Workstation Pro の画面で、仮想マシンを手順10のスナップショット（ランナー登録前）に戻す
-5. PM をクラウドで動かしているときは、各メンバーに、PM の周の定期実行の API の起動用トークンを作り直してもらう（claude.ai の定期実行の画面。作り直せたか確かめられないときは、その定期実行を止めてもらう）。仮想マシンの起こし役の設定（`~/.config/zero/cloud-routines`）にあったトークンは、CI のジョブ（docker グループで root と同じことができる）から読めたものとして扱う。新しいトークンは、仮想マシンを戻した後に置く
-6. 手順5の2（`taiki510-agent` で新しいトークンを作る。共同作業者の招待はやり直さなくてよい）、手順6の `gh auth login --with-token` での再ログインと、`gh api user --jq .login` が `taiki510-agent` を返すことの確かめ、手順8（Claude のトークン）、手順11（ランナー。登録用トークンは `taiki510` でログインしたブラウザの画面で取る）、手順12（CIの切り替え。`taiki510` でログインしたブラウザの画面か、オーナーが自分で打つコマンドで行う。コマンドのときは、打ち終えたら `taiki510-agent` に戻して確かめる）、手順13（PMの連続運転。クラウドで動かしているときは、代わりに下の「メンバー専用の起こし役」の入れ方で起こし役を入れ直し、5で作り直したトークンを置く）をやり直す
+3. `taiki510` でログインし直したブラウザで、`taiki510/ZERO` の Settings → Actions → Runners を開き、登録済みのランナーが1台もないことを確かめる（ランナーの管理は `taiki510-agent` にはできない）
+4. Windows の端末の VMware Workstation Pro の画面で、仮想マシンを手順10のスナップショットに戻す
+5. PM をクラウドで動かしているときは、各メンバーに、PM の周の定期実行の API の起動用トークンを作り直してもらう（claude.ai の定期実行の画面。作り直せたか確かめられないときは、その定期実行を止めてもらう）。仮想マシンの起こし役の設定（`~/.config/zero/cloud-routines`）にあったトークンは、仮想マシンで動いたコード（docker グループで root と同じことができる）から読めたものとして扱う。新しいトークンは、仮想マシンを戻した後に置く
+6. 手順5の2（`taiki510-agent` で新しいトークンを作る。共同作業者の招待はやり直さなくてよい）、手順6の `gh auth login --with-token` での再ログインと、`gh api user --jq .login` が `taiki510-agent` を返すことの確かめ、手順8（Claude のトークン）、手順13（PMの連続運転。クラウドで動かしているときは、代わりに下の「メンバー専用の起こし役」の入れ方で起こし役を入れ直し、5で作り直したトークンを置く）をやり直す
 
 ## 保守サイクルで確かめること
 
-- ランナーが Online か（`gh api repos/taiki510/ZERO/actions/runners --jq '.runners[] | "\(.name) \(.status)"'`）。ランナーの一覧は管理の権限が要り、エージェントのトークン（`taiki510-agent`）では見られない（手順5）ので、オーナーが `taiki510` でログインしたブラウザで `taiki510/ZERO` の Settings → Actions → Runners を開いて確かめる（オーナーが自分で打つ上のコマンドでもよい。そのときは手順12の「オーナーが `taiki510` でコマンドを打つときの切り替えと戻し方」に沿い、打ち終えたら `taiki510-agent` に戻して確かめる。Claude Code には頼まない）
+- CIが GitHub のホストランナーで動いているか（`gh api repos/taiki510/ZERO/actions/runs/<番号>/jobs --jq '.jobs[].runner_name'` の名前が `GitHub Actions` で始まる）。セルフホストランナーが登録されていないことは、オーナーが `taiki510` でログインしたブラウザで `taiki510/ZERO` の Settings → Actions → Runners を開いて確かめる
+- 外部からの書き込みの制限（Settings → Moderation options → Interaction limits）の期限。最長6か月で切れるので、切れる前にオーナーが延長する（今の期限は2027-06-23。ADR-0061）
 - PMの連続運転の記録（`journalctl -u zero-pm-loop.service --since today`）。「使用量を測れなかった」が続いていたら、Claude Code の更新で使用量の行の形が変わった可能性がある（ADR-0011）。「作業コピーが main 以外のブランチにあるか、変更か手元のコミットが残っている」が続いていたら、手順13の終わりのとおり直す。止まった状態が4時間続けば `【連続運転】` の判断待ちの Issue が立つが、`gh` のログインが切れているとそれも届かないので、ここでも確かめる。「書きかけを退避し」が頻繁に出ていたら、PMのサイクルが途中で切れていないか（時間の上限など）を見る
 - 担当（ADR-0025）の様子（`~/ZERO/scripts/agents.sh list --all`）。「中断」「時間切れ」「失敗」が続いていないか。Claude Code の更新で `--agent` の扱いが変わると、担当が起動直後に失敗する（`scripts/agents.sh show <ID>` のエラー出力で確かめる）。`.claude/worktrees/` に、動いていない担当の作業コピーが溜まっていないか
 - 監視役の記録（`tail -n 50 ~/.local/state/zero/audit.log`）。毎日「監視が終わりました」が出ているか

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：検査の結果がない指示の作業の、検査を読めないとき・読まないときと、結果の列の言葉（#562）</title>
+<link rel="stylesheet" href="mf.css">
+<style>body { overflow: auto; }</style>
+</head>
+<body>
+<!--
+  docs/specs/missed-lab-follow-up.md 12.4・12.5 の、状態ごとの違いだけを並べた見本（実際は画面 K2 の中に1つずつ出る）。値・氏名はすべて架空。
+-->
+<div class="demo-page">
+  <div><p class="demo-label">1　条件を使わない設定に戻した後に残った作業：検査を読まない。印は、いつの抽出のものかを出す</p>
+    <section class="mf-card"><h2>拾った理由と抽出の後の印</h2>
+      <ul><li>検査の日（2026/12/01）から14日たって、結び付いた結果がない（14日以上の条件）</li></ul>
+      <p>印（2026/12/18 の抽出）：この作業の指示は、すべて結果が結び付いたか取り消された</p>
+      <div class="notice caution" role="status"><b>注意</b><span>「検査の結果なし」の条件は、いまは使っていません。上の印は 2026/12/18 の抽出のもので、その後の変化は入っていません。</span></div>
+    </section>
+    <section class="mf-card" style="margin-top: var(--zero-space-2)"><h2>検査の指示</h2>
+      <p>分かりません（「検査の結果なし」の条件を使っていないため、指示と結果を読んでいません）。いまの状態は、本体の患者の画面で確かめてください。</p></section></div>
+
+  <div><p class="demo-label">2　検査だけ読めなかった（連携元の失敗）</p>
+    <section class="mf-card"><h2>検査の指示</h2>
+      <div class="notice error" role="alert"><b>エラー</b><span>検査の指示と結果を読み込めませんでした（指示がないのではありません）。時間をおいて［読み直す］を押してください。</span></div>
+      <div class="mf-line"><button>読み直す</button></div></section></div>
+
+  <div><p class="demo-label">3　連携元で使われていない記録・死亡の患者：氏名は出るが、検査は読まない</p>
+    <section class="mf-card"><h2>検査の指示</h2>
+      <p>分かりません（連携元で使われていない記録のため、指示と結果を読んでいません）。</p></section></div>
+
+  <div><p class="demo-label">4　結果の列の4つの言葉。「確かめられない」だけを注意の形にし、「結び付いた結果がない」と見分ける</p>
+    <section class="mf-card"><h2>検査の指示（この画面を開いたときの内容）</h2>
+      <table class="rows">
+        <thead><tr><th>指示の日</th><th>検査の日</th><th class="num">検査の日から</th><th>結果</th><th>採取日</th></tr></thead>
+        <tbody>
+          <tr class="group"><th colspan="5">この作業の理由の指示（4件）</th></tr>
+          <tr><td class="mono">2026/11/06</td><td><span class="mono">2026/12/04</span></td><td class="num">18日</td><td><span class="state plain">結び付いた結果がない</span></td><td>―</td></tr>
+          <tr><td class="mono">2026/11/06</td><td><span class="mono">2026/12/01</span>（次回の受診時）</td><td class="num">21日</td><td><span class="state confirmed">結果あり</span></td><td class="mono">2026/12/01</td></tr>
+          <tr><td class="mono">2026/11/02</td><td><span class="mono">2026/11/30</span></td><td class="num">22日</td><td><span class="state voided">指示は終わっている（取消など）</span></td><td>―</td></tr>
+          <tr><td>分かりません</td><td><span class="mono">2026/11/25</span>（拾ったとき）</td><td class="num">―</td><td><span class="mark caution">確かめられない（指示を読めない）</span></td><td>分かりません</td></tr>
+        </tbody>
+      </table>
+      <p class="sub">「結果あり」は、結果が1つでも結び付いていることです。指示した検査の全部とは限りません。</p>
+      <p class="sub">確かめられない指示の結果は、本体の患者の画面で確かめてください。</p>
+    </section></div>
+</div>
+</body>
+</html>
