@@ -97,7 +97,8 @@ function parseContent(value: unknown): SlipContent {
   // 保険なしで受け付けた受付（自費）では、サーバーは insurance に null を返す（6.8）。保険の欄が空の紙になる
   const insurance = d.insurance === null ? { main: null, publicExpenses: [] } : rec(d.insurance)
   const main = insurance.main === null || insurance.main === undefined ? null : rec(insurance.main)
-  const facility = rec(d.facility)
+  // 医療機関の情報が未登録の間は、刷れない理由と一緒に facility が null の見本が返る（6.8・8.1）。欄を空にして見せる
+  const facility = d.facility === null ? { name: '', address: '', phone: null, prefectureCode: '', scoreTableCode: '', institutionCode: '' } : rec(d.facility)
   const prescriber = rec(d.prescriber)
   const reissue = d.reissue === null || d.reissue === undefined ? null : rec(d.reissue)
   return {
@@ -155,6 +156,7 @@ function parseContent(value: unknown): SlipContent {
 
 function parseDocument(value: unknown): SlipDocument {
   const d = rec(value)
+  rec(d.facility) // 発行した紙の写しには必ずある。ない写しは、欄の抜けた紙として出さずに失敗にする
   return { ...parseContent(d), slipLabel: str(d.slipLabel, '発行の番号'), issueNumber: int(d.issueNumber, '発行の回') }
 }
 

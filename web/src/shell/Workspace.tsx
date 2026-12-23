@@ -33,7 +33,6 @@ import { fetchEncounter, type EncounterRow } from '../reception/api'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
 import { StatusLabelSettingsScreen } from '../reception/StatusLabelSettingsScreen'
 import { FacilityProfileScreen } from '../facility/FacilityProfileScreen'
-import { OTHER_PATIENT_TEXT } from '../prescriptions/slipText'
 import { PatientSlipsScreen, SlipAttentionScreen, type OpenAttention, type OpenSlips } from '../prescriptions/SlipLists'
 import { getAttentionCount } from '../prescriptions/slipsApi'
 import { SlipsScreen } from '../prescriptions/SlipsScreen'
@@ -995,9 +994,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     const left = openedToken.current !== token ? '別の患者を開いたため' : '処方箋の画面を離れたため'
     setSlipLate(
       result === 'issued'
-        ? openedToken.current !== token
-          ? OTHER_PATIENT_TEXT
-          : `${left}、発行の結果を画面に出しませんでした。発行は記録されています。処方箋の画面を開き直して、紙の一覧を確かめてください。`
+        ? `${left}、発行の結果を画面に出しませんでした。発行は記録されています。処方箋の画面を開き直して、紙の一覧を確かめてください。`
         : `${left}、処方箋を発行できたかどうか確かめられませんでした。処方箋の画面を開き直して、紙の一覧を確かめてください。`,
     )
   }

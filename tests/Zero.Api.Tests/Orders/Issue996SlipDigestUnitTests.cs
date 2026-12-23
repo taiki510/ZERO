@@ -56,7 +56,7 @@ public sealed class Issue996SlipDigestUnitTests
     [Fact]
     public void PS50_the_reissue_cause_is_chosen_in_the_window_and_does_not_change_the_digest()
     {
-        SlipDraft Of(string? cause) => Draft(Day, 2, new SlipReissueInput(cause, false, "3F9A21C0-1"));
+        static SlipDraft Of(string? cause) => Draft(Day, 2, new SlipReissueInput(cause, false, "3F9A21C0-1"));
         Assert.Equal(Of(null).Digest(Day, false), Of("lost").Digest(Day, false));
     }
 

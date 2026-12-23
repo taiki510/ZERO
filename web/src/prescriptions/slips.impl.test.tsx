@@ -99,6 +99,13 @@ describe('REQ-511 #996 PS を開いたとき（17.14・17.18）', () => {
     expect(document.body.textContent).toContain('架空甲薬錠')
   })
 
+  it('医療機関の情報が未登録（サーバーの見本の facility は null）でも、処方の中身と刷れない理由を出す', async () => {
+    show({ slips: () => json(body([rx({ printable: false, previewDigest: null, preview: { ...preview, facility: null }, blockers: [{ code: 'facility-profile-missing', lineNo: null }] })], { facilityProfile: 'missing' })) })
+    expect(await screen.findByText(/医療機関の情報（名称・所在地・医療機関コードなど）が登録されていません。/)).toBeTruthy()
+    expect(document.body.textContent).toContain('架空甲薬錠')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '内容を確かめて印刷する' }).disabled).toBe(true)
+  })
+
   it('別の患者の受付が返ってきたら、処方箋の中身も出さない（HZ-006）', async () => {
     show({ encounter: () => json({ encounterId: 'e-1', patientId: 'p-2', serviceDate: '2026-12-15', acceptedAt: '2026-12-15T00:02:00Z', department: { id: 'd', code: '01', name: '内科' }, attendingPhysician: other, visitKind: 'return', status: 'examination_finished', statusSequence: 4, revert: null, manualRevertCount: 0, everExaminationFinished: true, openWork: [], insuranceSelection: null, eligibilityChecks: [], eligibility: 'none' }) })
     expect(await screen.findByText(/処方箋の一覧を読み込めませんでした。/)).toBeTruthy()
