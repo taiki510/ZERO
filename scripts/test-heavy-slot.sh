@@ -157,7 +157,7 @@ check "枠を取った後の見込み（heavy_reserve）が、重い区間の最
   '[[ -n "$hr" ]] && (( hr >= heavy_max + light_allowance && ht - hr - 60 >= 540 ))'
 # CI の上限は「準備3分＋試験の段の最長の1.5倍」以上（設計の 3.7。1.5倍は #603）。最長は GitHub のホストランナーの成功の実行で測った値で、
 # 延びたら上限と合わせて直す
-ci_test_max=800
+ci_test_max=781
 check "CI のバックエンドのジョブの上限が、準備＋試験の段の最長の1.5倍以上" \
   '[[ -n "$ci_backend" ]] && (( ci_backend * 60 >= 180 + ci_test_max * 3 / 2 ))'
 # 時間切れの記録の手順（#946）が使う上限の値が、ジョブの timeout-minutes と一致する（推奨 R1：別々に直し忘れない）
