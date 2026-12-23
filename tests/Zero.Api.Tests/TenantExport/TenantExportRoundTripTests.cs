@@ -110,7 +110,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         ],
         ["records/preinterview_measurement.ndjson"] = ["id", "versionId", "patientId", "itemId", "unit", "decimalPlaces", "value", "rangeLow", "rangeHigh", "outOfRangeConfirmed"],
         ["records/preinterview_voiding.ndjson"] = ["id", "preinterviewId", "patientId", "encounterId", "reason", "voidedAt", "voidedBy", "requestId"],
-        // #547（record-templates.md 9節。形の版27）：記録のひな形
+        // #547（record-templates.md 9節。形の版28）：記録のひな形
         ["records/record_template.ndjson"] = ["id", "ownerStaffId", "target", "name", "displayOrder", "active", "revision", "createdAt", "createdBy", "updatedAt", "updatedBy", "createRequestId"],
         ["records/record_template_item.ndjson"] = ["templateId", "itemNo", "target", "section", "kind", "body", "label", "selection", "unit", "decimalPlaces"],
         ["records/record_template_choice.ndjson"] = ["templateId", "itemNo", "choiceNo", "kind", "label"],

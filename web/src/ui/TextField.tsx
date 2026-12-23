@@ -1,6 +1,6 @@
 // 入力欄（1行・複数行・選ぶ欄。visual-design.md 5.2節）。
 // ラベルは欄の上に太字。条件（単位・桁・例）は入れる前から欄の下に書く（UI-6-4）。誤りは 2px の枠と、欄のすぐ下の文で示す（VD-5-4）。
-import { useId, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
+import { useId, type InputHTMLAttributes, type ReactNode, type Ref, type SelectHTMLAttributes, type TextareaHTMLAttributes } from 'react'
 import styles from './TextField.module.css'
 
 type FrameProps = {
@@ -54,6 +54,8 @@ type TextFieldProps = FrameProps &
   Omit<InputHTMLAttributes<HTMLInputElement>, 'id' | 'aria-invalid' | 'aria-describedby'> & {
     /** 数値・ID の欄：等幅の字体と数字（UI-8-5）。 */
     numeric?: boolean
+    /** 欄の要素（作った直後や誤りのときにフォーカスを移すなど）。 */
+    ref?: Ref<HTMLInputElement>
   }
 
 /** 1行の入力欄。読むだけの欄（readOnly）は淡い地にし、書き換えられないことを hint に書く（5.2節）。 */

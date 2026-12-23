@@ -10,7 +10,9 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, Mark, Notice, PatientNumber, Tabs, toClinicInputValue, type TabItem } from '../ui'
+import { Button, Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, Mark, Notice, PatientNumber, StateLabel, Tabs, toClinicInputValue, type TabItem } from '../ui'
+import { TemplateDialog } from './TemplateDialog'
+import { sectionLetters } from './templateText'
 import styles from './ExamScreen.module.css'
 import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../diseases/DiseasePanel'
 import { PrescriptionPanel, type PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
@@ -286,6 +288,16 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const [startInfo, setStartInfo] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [finalizedNotice, setFinalizedNotice] = useState<string | null>(null)
+  // ---- テンプレート（#547。record-templates.md 14節）。答えは窓の中にだけ持ち、ここには持たない ----
+  /** 下書きが別のものに替わるたびに進める番号。窓を開いた回の番号と違えば、その窓からは入れない（14.8）。 */
+  const [draftRound, setDraftRound] = useState(0)
+  /** 確定できた後、読み直しが終わるまで（画面の下書きは確定済みのもの）。 */
+  const [draftStale, setDraftStale] = useState(false)
+  /** 開いている窓（開いた回の番号と、開いたときの入れる先の行）。 */
+  const [templateOpen, setTemplateOpen] = useState<{ round: number; destination: ReactNode } | null>(null)
+  /** ［入れる前に戻す］の控え。4欄の文が次に変わったら・下書きが替わったら・確定できたら捨てる（14.5）。 */
+  const [templateUndo, setTemplateUndo] = useState<{ before: Soap; lines: Partial<Record<SoapField, number>> } | null>(null)
+  const [templateStatus, setTemplateStatus] = useState('')
   /** 確定した記録がある受付で、［この受付に新しい記録を書く］を押したか（押すまで4欄を出さない。14.6節）。 */
   const [composingNew, setComposingNew] = useState(false)
   const createRequestId = useRef(newRequestId())
@@ -508,6 +520,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     changePending(() => noPending)
     setQuoteNotice(null)
     setQuoteStatus('')
+    setDraftRound((n) => n + 1)
+    setDraftStale(false)
+    setTemplateUndo(null)
+    setTemplateStatus('')
   }, [changePending])
 
   useEffect(() => {
@@ -553,6 +569,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         setBlock({ kind: 'not-author' })
         return
       }
+      // 下書きが別のものに替わると分かった時点で、開いているテンプレートの窓からは入れない（読み直しを待たない。14.8）。
+      if (problem.type === 'draft-discarded' || problem.type === 'record-voided' || problem.type === 'draft-already-finalized') setDraftRound((n) => n + 1)
       if (problem.type === 'draft-discarded') {
         setMessage('この下書きは破棄されています（別の画面で破棄した可能性があります）。')
         const r = await loadAll()
@@ -866,6 +884,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     try {
       const r = await finalizeRecord(c.recordId, { requestId: c.requestId, patientId: patient.patientId, encounterId, expectedRevision: c.revision })
       if (r.ok) {
+        // 確定の成功を受けた時点で［入れる前に戻す］の控えを捨てる（読み直しを待つ間に、確定した文と画面を食い違わせない。HZ-104）。
+        setTemplateUndo(null)
+        setDraftStale(true)
         setUnknownFinalize(null)
         setConfirm(null)
         setBlock(null)
@@ -1268,6 +1289,62 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const started = !isBeforeExamination(encounter.status) // 予診済みも「診察を始める前」（preinterview.md 6.6）
   const readOnly = !started || block !== null || confirm !== null || encounter.status === 'cancelled'
   const revertedNotice = revertedNoticeOf(encounter)
+  // テンプレートと［入れる前に戻す］が押せないのは、4欄が読むだけの間（確定の結果が分からない間・衝突を解いている間を含む）。
+  const templateOff = readOnly || draftStale
+  /** 足した文の最後の行が見えるまで各欄を送り、足した最初の欄の文の終わりにフォーカスを置く（14.5）。 */
+  const revealFields = (fields: readonly SoapField[]) => {
+    window.setTimeout(() => {
+      for (const field of [...fields].reverse()) {
+        const el = document.getElementById(`soap-${field}`) as HTMLTextAreaElement | null
+        if (el === null) continue
+        if (field === 'objective') {
+          const box = el.parentElement
+          if (box !== null) box.scrollTop = Math.max(0, el.offsetTop + el.offsetHeight - box.clientHeight)
+        } else el.scrollTop = el.scrollHeight
+        if (field === fields[0]) {
+          el.focus()
+          el.setSelectionRange(el.value.length, el.value.length)
+        }
+      }
+    }, 0)
+  }
+  const openTemplate = () => {
+    const destination = (
+      <>
+        <span>
+          入れる先：本日 {formatTime(encounter.acceptedAt)} 受付（{encounter.department.name}）の記録
+          {draft.versionNumber > 1 && `（訂正の下書き 第${draft.versionNumber}版）`}
+        </span>
+        <StateLabel kind="draft" />
+      </>
+    )
+    setTemplateOpen({ round: draftRound, destination })
+  }
+  const insertTemplate = (next: Soap, lines: Partial<Record<SoapField, number>>) => {
+    const round = templateOpen?.round
+    setTemplateOpen(null)
+    if (templateOff || round !== draftRound) return
+    const fields = soapFields.filter((f) => lines[f] !== undefined)
+    setTemplateUndo({ before: form, lines })
+    setForm(next)
+    setTemplateStatus(`テンプレートの文を ${fields.map((f) => sectionLetters[f]).join('・')} に足しました。まだ確定していません。`)
+    revealFields(fields)
+  }
+  /** 4欄の文だけを直前の文に戻す（引用の行には触れない）。 */
+  const undoTemplate = () => {
+    if (templateOff || templateUndo === null) return
+    const fields = soapFields.filter((f) => templateUndo.lines[f] !== undefined)
+    setForm(templateUndo.before)
+    setTemplateUndo(null)
+    setTemplateStatus('入れる前に戻しました。')
+    revealFields(fields)
+  }
+  /** 4欄の文が変わったら、［入れる前に戻す］と「＋N行」を消す（書き足した文まで戻さないため）。 */
+  const changeField = (field: SoapField, value: string) => {
+    setForm((f) => ({ ...f, [field]: value }))
+    setTemplateUndo(null)
+  }
+  const addedMark = (field: SoapField) => (templateUndo?.lines[field] === undefined ? null : <span className={styles.added}>＋{templateUndo.lines[field]}行</span>)
   /** 戻した受付の知らせを記録の面の上に置くか（「診察中」のとき。「受付済み」「予診済み」は［診察を始める］の上。14.8） */
   const columnNotice = revertedNotice !== null && encounter.status === 'in_examination'
   // ［状態を戻す］の出し分け（14.8。14.6 の表と同じ。表示の補助で、許可はサーバー）。開き直す口がないときは出さない
@@ -1410,6 +1487,22 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           : draft.recordId === null
             ? 'まだありません（書き始めると下書きを保存します）'
             : `下書き${draft.lastDraftedAt !== null ? `（最後に保存 ${formatTime(draft.lastDraftedAt)}）` : ''}`
+
+  // ［テンプレート］の2つのボタンがある見出しの行を1行に収めるため、入りきらない状態では括弧の補足を画面には出さない（V-02。
+  // record-templates.md 14.2）。読み上げの文は全文のまま。最後に保存した時刻は確定の帯にも出る。
+  const recordStateShort = !showEditor
+    ? null
+    : isCorrection
+      ? draft.lastDraftedAt !== null
+        ? `訂正の下書き（第${draft.versionNumber}版。元：第${draft.versionNumber - 1}版）`
+        : null
+      : draft.rewriteOf !== null && draft.versionNumber === 1
+        ? null
+        : draft.recordId === null
+          ? 'まだありません'
+          : templateUndo !== null && draft.lastDraftedAt !== null
+            ? '下書き'
+            : null
 
   const todayPanel = (
     <>
@@ -1615,7 +1708,16 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           {/* 記録の面（SOAP の4欄と、記録の状態・診療の日時）。医師がいちばん長くいる所（5.2 の優先順位の2） */}
           <section aria-label="記録（SOAP）" className={styles.recordPane}>
             <div className={styles.recordHead}>
-              <span role="status">記録：{recordStateText}</span>
+              <span role="status">
+                {recordStateShort === null ? (
+                  <>記録：{recordStateText}</>
+                ) : (
+                  <>
+                    <span aria-hidden="true" className={styles.stateShort} data-text={`記録：${recordStateShort}`} />
+                    <span className="visually-hidden">記録：{recordStateText}</span>
+                  </>
+                )}
+              </span>
               <span>
                 診療の日時：
                 {clinicalInput === null ? (
@@ -1632,7 +1734,22 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                   </label>
                 )}
               </span>
+              {showEditor && (
+                <span className={styles.headActs}>
+                  {templateUndo !== null && (
+                    <Button variant="quiet" disabled={templateOff} onClick={undoTemplate}>
+                      入れる前に戻す
+                    </Button>
+                  )}
+                  <Button variant="quiet" disabled={templateOff} onClick={openTemplate}>
+                    テンプレート
+                  </Button>
+                </span>
+              )}
             </div>
+            <p role="status" className="visually-hidden">
+              {templateStatus}
+            </p>
             {clinicalMessage !== null && <Notice kind="error">{clinicalMessage}</Notice>}
             {outsideDate && (
               <Notice kind="warning">
@@ -1681,6 +1798,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                 onUseMine={() => {
                   const server = block.server
                   setDraft(draftOf(server))
+                  setTemplateUndo(null)
                   setBlock(null)
                   setMessage(null)
                 }}
@@ -1716,14 +1834,23 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                   const common = {
                     value: form[field],
                     readOnly,
-                    onChange: (v: string) => setForm((f) => ({ ...f, [field]: v })),
+                    onChange: (v: string) => changeField(field, v),
                     onBlur: () => void saveNow(),
                     changed: baseVersion !== undefined && baseVersion[field] !== form[field],
                   }
                   return field === 'objective' ? (
-                    <ObjectiveBox key={field} {...common} head={quoteHead} quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.length} boxRef={objectiveBoxRef} onHeadExtra={setQuoteHeadExtra} />
+                    <ObjectiveBox
+                      key={field}
+                      {...common}
+                      head={
+                        <>
+                          {quoteHead}
+                          {addedMark(field)}
+                        </>
+                      }
+quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.length} boxRef={objectiveBoxRef} onHeadExtra={setQuoteHeadExtra} />
                   ) : (
-                    <SoapBox key={field} field={field} {...common} inputRef={i === 0 ? firstFieldRef : undefined} />
+                    <SoapBox key={field} field={field} {...common} mark={addedMark(field)} inputRef={i === 0 ? firstFieldRef : undefined} />
                   )
                 })}
               </div>
@@ -2005,6 +2132,17 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           </div>
         </Dialog>
       )}
+      {templateOpen !== null && (
+        <TemplateDialog
+          patient={patient}
+          destination={templateOpen.destination}
+          current={form}
+          readOnly={templateOff}
+          replaced={templateOpen.round !== draftRound}
+          onCancel={() => setTemplateOpen(null)}
+          onInsert={insertTemplate}
+        />
+      )}
       {voidTarget !== null && (
         <ReasonDialogFrame
           title="記録を取消にする"
@@ -2109,7 +2247,10 @@ function SoapBox({
   onChange,
   onBlur,
   changed = false,
+  mark = null,
 }: {
+  /** 欄の見出しの後ろの印（テンプレートで足した行数）。 */
+  mark?: ReactNode
   field: SoapField
   value: string
   readOnly: boolean
@@ -2126,6 +2267,7 @@ function SoapBox({
       <label htmlFor={id}>
         {soapLabels[field]}
         {changed && '（変更あり）'}
+        {mark}
       </label>
       <textarea id={id} ref={inputRef} value={value} readOnly={readOnly} maxLength={fieldMaxLength} rows={6} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} />
       {left < fieldMaxLength * 0.1 && <p className="field-hint">あと {left} 文字</p>}
