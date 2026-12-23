@@ -37,6 +37,13 @@ public interface IStaffDirectory
 
     /// <summary>職員ごとに、いまの医療機関の職員でその操作を持つか（一覧の「担当が無効」の印。まとめて引く。care-followup.md 6.8節）。</summary>
     Task<IReadOnlyDictionary<StaffId, bool>> GetStaffOperationStatesAsync(IReadOnlyCollection<StaffId> staff, Operation operation, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 職員のその時点の職種の名前（physician・nurse・dietitian・clerk・admin）を、同じ順で返す（docs/specs/lab-result-followups.md 7.1。#950 で足した）。
+    /// 記録に「誰が」を出すときに使う：職種を変えた後も、記録した時点の職種を出す（職種の変更の履歴から決める）。いまの医療機関にいない職員は空。
+    /// 表示のための読みで、認可の判断には使わない（認可は今の職種で確かめる）。
+    /// </summary>
+    Task<IReadOnlyList<IReadOnlyList<string>>> GetRolesAtAsync(IReadOnlyList<(StaffId Staff, DateTimeOffset At)> uses, CancellationToken cancellationToken);
 }
 
 /// <summary>職員IDと表示名。</summary>
@@ -111,6 +118,19 @@ internal sealed class StaffDirectory(AccessDbContext db, IUnitOfWork unitOfWork)
         }
 
         return result;
+    }
+
+    public async Task<IReadOnlyList<IReadOnlyList<string>>> GetRolesAtAsync(IReadOnlyList<(StaffId Staff, DateTimeOffset At)> uses, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(uses);
+        if (uses.Count == 0)
+        {
+            return [];
+        }
+
+        await unitOfWork.BeginAsync(cancellationToken);
+        var timeline = await PortableStaffCheck.LoadAsync(unitOfWork, cancellationToken);
+        return uses.Select(IReadOnlyList<string> (u) => (timeline.RolesAt(u.Staff, u.At.UtcDateTime) ?? new HashSet<StaffRole>()).Order().Select(StaffRoles.Name).ToList()).ToList();
     }
 
     /// <summary>職種と操作の表（REQ-701）で判断する。「△」の欄は、同じ作業の単位で医療機関の設定を読む。読めない値は広げない。</summary>
