@@ -94,7 +94,8 @@ export type SlipDocument = SlipContent & { readonly slipLabel: string; readonly 
 function parseContent(value: unknown): SlipContent {
   const d = rec(value)
   const patient = rec(d.patient)
-  const insurance = rec(d.insurance)
+  // 保険なしで受け付けた受付（自費）では、サーバーは insurance に null を返す（6.8）。保険の欄が空の紙になる
+  const insurance = d.insurance === null ? { main: null, publicExpenses: [] } : rec(d.insurance)
   const main = insurance.main === null || insurance.main === undefined ? null : rec(insurance.main)
   const facility = rec(d.facility)
   const prescriber = rec(d.prescriber)

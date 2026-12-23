@@ -1,6 +1,7 @@
 // 処方箋の画面（PS）・窓・一覧で共有する、知らせ・理由・「まだ出ているか」の決まり（docs/specs/prescription-slips.md 17節）。
 import { useEffect, useRef, type RefObject } from 'react'
 import type { AccessReason } from '../patients/api'
+import type { EncounterDetail } from '../reception/api'
 import type { NoticeKind } from '../ui'
 import type { EncounterSlips } from './slipsApi'
 
@@ -17,6 +18,12 @@ export class ReasonDeclinedError extends Error {
 
 /** 開く理由を付けて呼ぶ。403 access-reason-required なら理由を選ばせ、選んだ理由で呼び直す（17.13）。 */
 export type WithReason = <T>(call: (reason: AccessReason | null) => Promise<T>) => Promise<T>
+
+/**
+ * 対象の受付。診療日と今日かどうかは 8.1 の値だけを使い、端末の時計で決めない（17.18 の「受付の項目をどこから読むか」）。
+ * detail（時刻・診療科・担当医）は受付1件の口の値で、読めなければ null（刷る中身は 8.1 だけで決まるので、画面は止めない）。
+ */
+export type SlipVisit = { readonly detail: EncounterDetail | null; readonly serviceDate: string; readonly isToday: boolean }
 
 /** PS が読んだもの。窓は開いたときの受付を持ち回る（受付は変わらない）。 */
 export type SlipsLoad = () => Promise<EncounterSlips | null>

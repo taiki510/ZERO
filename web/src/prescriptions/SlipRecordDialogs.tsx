@@ -4,10 +4,9 @@ import { useContext, useEffect, useRef, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type ApiResult, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import type { EncounterDetail } from '../reception/api'
 import { Button, Dialog, DialogActions, DialogBody, DialogCannot, formatTime, Notice, TextField } from '../ui'
 import { recordSettlement, recordWaiver, type EncounterSlips, type IssuedSlip, type SettlementOutcome, type SlipPrescription, type WaiverReason } from './slipsApi'
-import { CONTEXT_MISMATCH, DENIED, NOTE_HINT, useAlive, type SlipMessage, type SlipsLoad } from './slipFlow'
+import { CONTEXT_MISMATCH, DENIED, NOTE_HINT, useAlive, type SlipMessage, type SlipsLoad, type SlipVisit } from './slipFlow'
 import { SlipContext, SlipPatient } from './slipShared'
 import { doctorText, handoverAdvice, isCancelled, isInside, prescriptionHeading, settlementText, shortDateTime, slipStatusText, staffNameIn } from './slipText'
 import styles from './Slips.module.css'
@@ -101,9 +100,8 @@ const refusedText = (type: string): string => {
 
 type Common = {
   patient: PatientDetail
-  encounter: EncounterDetail
+  visit: SlipVisit
   encounterId: string
-  isToday: boolean
   rx: SlipPrescription
   myName: string
   load: SlipsLoad
@@ -157,7 +155,7 @@ const outcomes: readonly { outcome: SettlementOutcome; label: string }[] = [
   { outcome: 'pharmacy_notified', label: '薬局に連絡した（紙が手元にない）' },
 ]
 
-export function SettleDialog({ patient, encounter, encounterId, isToday, rx, slip, myName, load, onClose }: Common & { slip: IssuedSlip }) {
+export function SettleDialog({ patient, visit, encounterId, rx, slip, myName, load, onClose }: Common & { slip: IssuedSlip }) {
   const { phase, error, alive, pending, send, refuse } = useRecord<{ settledAt: string; currentSlipSettled: boolean }>(() => void load())
   const [outcome, setOutcome] = useState<SettlementOutcome | null>(null)
   const [note, setNote] = useState('')
@@ -196,7 +194,7 @@ export function SettleDialog({ patient, encounter, encounterId, isToday, rx, sli
   return (
     <Dialog title={settleTitle(slip.status)} onCancel={() => onClose()} initialFocus={first}>
       <SlipPatient patient={patient} />
-      <SlipContext encounter={encounter} isToday={isToday}>
+      <SlipContext visit={visit}>
         <strong>
           第{slip.issueNumber}回　版{slip.versionNumber}
         </strong>
@@ -270,7 +268,7 @@ function waiverRefusedText(type: string, body: Record<string, unknown>, data: En
   }
 }
 
-export function WaiverDialog({ patient, encounter, encounterId, isToday, rx, myName, load, onClose }: Common) {
+export function WaiverDialog({ patient, visit, encounterId, rx, myName, load, onClose }: Common) {
   const { phase, error, alive, pending, send, refuse } = useRecord<{ recordedAt: string }>(() => void load())
   const [reason, setReason] = useState<WaiverReason | null>(null)
   const [note, setNote] = useState('')
@@ -309,7 +307,7 @@ export function WaiverDialog({ patient, encounter, encounterId, isToday, rx, myN
   return (
     <Dialog title="この版の処方箋を出さないと記録する" onCancel={() => onClose()} initialFocus={first}>
       <SlipPatient patient={patient} />
-      <SlipContext encounter={encounter} isToday={isToday}>
+      <SlipContext visit={visit}>
         {prescriptionHeading(rx)}
         {rx.finalized !== null && `　確定 ${shortDateTime(rx.finalized.finalizedAt)} ${rx.finalized.finalizedBy.displayName ?? '不明な職員'}`}
       </SlipContext>

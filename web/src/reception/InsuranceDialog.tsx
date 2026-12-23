@@ -37,7 +37,7 @@ import {
 const MAX_PUBLIC = 4
 
 type Props = {
-  row: Pick<EncounterRow, 'encounterId' | 'patientId' | 'patientNumber' | 'name' | 'nameKana' | 'birthDate' | 'age' | 'sex' | 'hasSameKana' | 'hasActiveIdentityLink' | 'acceptedAt' | 'department'>
+  row: Pick<EncounterRow, 'encounterId' | 'patientId' | 'patientNumber' | 'name' | 'nameKana' | 'birthDate' | 'age' | 'sex' | 'hasSameKana' | 'hasActiveIdentityLink'> & { readonly acceptedAt: string | null; readonly department: { readonly name: string } | null }
   /** 前の日の受付なら、その診療日（処方箋の画面から開いたとき。prescription-slips.md 17.6）。今日の受付なら null。 */
   pastServiceDate?: string | null
   /** 患者を開いたときの理由（候補の保険の読みに付ける）。受付一覧から開くときは要らない（今日の受付がある）。 */
@@ -311,13 +311,13 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
       </p>
       <p>
         {pastServiceDate === null ? (
-          <>本日 {formatTime(row.acceptedAt)} 受付</>
+          <>本日 {row.acceptedAt !== null && formatTime(row.acceptedAt)} 受付</>
         ) : (
           <>
-            <strong>{formatDate(pastServiceDate)}</strong> {formatTime(row.acceptedAt)} 受付（本日の受付ではありません）
+            <strong>{formatDate(pastServiceDate)}</strong> {row.acceptedAt !== null && formatTime(row.acceptedAt)} 受付（本日の受付ではありません）
           </>
         )}
-        　{row.department.name}
+        {row.department !== null && <>　{row.department.name}</>}
       </p>
       {loadError !== null && (
         <Notice kind="error">

@@ -7,11 +7,10 @@ import { createPortal } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type ApiResult, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import type { EncounterDetail } from '../reception/api'
 import { Button, Dialog, DialogActions, DialogBody, DialogCannot, formatTime, Notice, TextField } from '../ui'
 import { SlipPaper } from './SlipPaper'
 import { blockersIn, issueSlip, type EncounterSlips, type IssueBody, type Issued, type ReissueCause, type SlipContent, type SlipPrescription } from './slipsApi'
-import { CONTEXT_MISMATCH, DENIED, NOTE_HINT, ReasonDeclinedError, slipPrintRoot, useAlive, type SlipMessage, type SlipsLoad, type WithReason } from './slipFlow'
+import { CONTEXT_MISMATCH, DENIED, NOTE_HINT, ReasonDeclinedError, slipPrintRoot, useAlive, type SlipMessage, type SlipsLoad, type SlipVisit, type WithReason } from './slipFlow'
 import { SlipContext, SlipPatient } from './slipShared'
 import {
   blockerLines,
@@ -35,12 +34,12 @@ import styles from './Slips.module.css'
 const titles: Record<SlipForm, string> = { first: '処方箋を印刷する', correction: '処方箋を印刷する（訂正の後の版）', reissue: '処方箋を再発行する' }
 
 /** 窓の中身。刷れるもの（preview と previewDigest がある）だけを入れる。 */
-type Win = { readonly rx: SlipPrescription; readonly preview: SlipContent; readonly digest: string; readonly isToday: boolean; readonly serviceDate: string }
+type Win = { readonly rx: SlipPrescription; readonly preview: SlipContent; readonly digest: string; readonly serviceDate: string }
 
 function winOf(data: EncounterSlips, prescriptionId: string): Win | null {
   const rx = data.prescriptions.find((p) => p.prescriptionId === prescriptionId)
   if (rx === undefined || rx.preview === null || rx.previewDigest === null) return null
-  return { rx, preview: rx.preview, digest: rx.previewDigest, isToday: data.serviceDateIsToday, serviceDate: data.serviceDate }
+  return { rx, preview: rx.preview, digest: rx.previewDigest, serviceDate: data.serviceDate }
 }
 
 type Phase =
@@ -67,7 +66,7 @@ const REASON_MAX = 200
 
 type Props = {
   patient: PatientDetail
-  encounter: EncounterDetail
+  visit: SlipVisit
   encounterId: string
   /** 窓を開いたときに PS が出していた処方（読み直すまでの見出しにだけ使う）。 */
   initial: SlipPrescription
@@ -85,7 +84,7 @@ type Props = {
   onReissue: () => void
 }
 
-export function SlipIssueDialog({ patient, encounter, encounterId, initial, load, withReason, onClose, onLate, onIssued, onHandover, handover, onReissue }: Props) {
+export function SlipIssueDialog({ patient, visit, encounterId, initial, load, withReason, onClose, onLate, onIssued, onHandover, handover, onReissue }: Props) {
   const env = useContext(PatientsEnvContext)
   const alive = useAlive()
   const { prescriptionId } = initial
@@ -300,7 +299,7 @@ export function SlipIssueDialog({ patient, encounter, encounterId, initial, load
     return (
       <Dialog title="処方箋を印刷しました" onCancel={close}>
         <SlipPatient patient={patient} />
-        <SlipContext encounter={encounter} isToday={win?.isToday ?? true}>
+        <SlipContext visit={visit}>
           {win !== null && prescriptionHeading(win.rx)}
         </SlipContext>
         <DialogBody label="印刷の後に行うこと">
@@ -373,7 +372,7 @@ export function SlipIssueDialog({ patient, encounter, encounterId, initial, load
     <>
       <Dialog title={titles[form]} onCancel={close} focusTitle>
         <SlipPatient patient={patient} />
-        <SlipContext encounter={encounter} isToday={win?.isToday ?? true}>
+        <SlipContext visit={visit}>
           {win !== null && (
             <>
               {prescriptionHeading(win.rx)}

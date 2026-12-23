@@ -11,8 +11,8 @@ import { fetchEncounter, type EncounterDetail } from '../reception/api'
 import { InsuranceDialog } from '../reception/InsuranceDialog'
 import { Button, formatTime, Mark, Notice, Panel, PatientNumber, StateLabel, ZeroLook } from '../ui'
 import { getEncounterSlips, getSlipCopy, recordHandover, type EncounterSlips, type IssuedSlip, type SlipDocument, type SlipPrescription } from './slipsApi'
-import { CONTEXT_MISMATCH, DENIED, ReasonDeclinedError, useAlive, type SlipMessage, type WithReason } from './slipFlow'
-import { EncounterText } from './slipShared'
+import { CONTEXT_MISMATCH, DENIED, ReasonDeclinedError, useAlive, type SlipMessage, type SlipVisit, type WithReason } from './slipFlow'
+import { VisitText } from './slipShared'
 import { SlipIssueDialog } from './SlipIssueDialog'
 import { SettleDialog, WaiverDialog } from './SlipRecordDialogs'
 import { SlipPaper } from './SlipPaper'
@@ -65,6 +65,17 @@ type Props = {
   onChanged: () => void
 }
 
+/** 受付1件（時刻・診療科・担当医）。読めなくても PS は止めない（17.18）。ログアウトだけは枠に知らせる。 */
+async function readEncounter(encounterId: string): Promise<EncounterDetail | null> {
+  try {
+    const r = await fetchEncounter(encounterId)
+    return r.ok ? r.value : null
+  } catch (e) {
+    if (e instanceof UnauthorizedError) throw e
+    return null
+  }
+}
+
 type Loaded = { readonly slips: EncounterSlips; readonly at: Date }
 
 type Failure = 'failed' | 'denied' | 'reason'
@@ -82,7 +93,8 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
   const env = useContext(PatientsEnvContext)
   const alive = useAlive()
   const [data, setData] = useState<Loaded | null>(null)
-  const [encounter, setEncounter] = useState<EncounterDetail | null>(null)
+  /** 対象の受付。読み直しに失敗しても残す（開いている窓の対象が消えないように）。 */
+  const [visit, setVisit] = useState<SlipVisit | null>(null)
   const encounterRef = useRef<EncounterDetail | null>(null)
   const [busy, setBusy] = useState(true)
   const [failure, setFailure] = useState<Failure | null>(null)
@@ -132,16 +144,15 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
       return null
     }
     try {
-      const [slips, found] = await withReason((reason) => Promise.all([getEncounterSlips(encounterId, reason), encounterRef.current ?? fetchEncounter(encounterId)]))
+      const [slips, found] = await withReason((reason) => Promise.all([getEncounterSlips(encounterId, reason), encounterRef.current ?? readEncounter(encounterId)]))
       if (!alive.current) return null
       if (!slips.ok) return fail('failed')
-      const detail = 'ok' in found ? (found.ok ? found.value : null) : found
       // 開いている患者・受付のものでない応答は出さない（HZ-006）
-      if (detail === null || slips.value.patientId !== patient.patientId || slips.value.encounterId !== encounterId) return fail('failed')
-      if (detail.patientId !== patient.patientId || detail.encounterId !== encounterId) return fail('failed')
+      if (slips.value.patientId !== patient.patientId || slips.value.encounterId !== encounterId) return fail('failed')
+      if (found !== null && (found.patientId !== patient.patientId || found.encounterId !== encounterId)) return fail('failed')
       if (mine !== generation.current) return slips.value
-      encounterRef.current = detail
-      setEncounter(detail)
+      encounterRef.current = found
+      setVisit({ detail: found, serviceDate: slips.value.serviceDate, isToday: slips.value.serviceDateIsToday })
       setData({ slips: slips.value, at: new Date() })
       setSelectedId((cur) => {
         const list = slips.value.prescriptions
@@ -176,6 +187,18 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
     }
   }, [load])
 
+  // 開いたとき：操作の帯の印刷のボタンに、刷れなければ「刷れない理由」にフォーカスを置く（17.14）
+  const printRef = useRef<HTMLButtonElement>(null)
+  const blockersRef = useRef<HTMLDivElement>(null)
+  const placed = useRef(false)
+  const ready = data !== null
+  useEffect(() => {
+    if (!ready || placed.current) return
+    placed.current = true
+    if (printRef.current !== null && !printRef.current.disabled) printRef.current.focus()
+    else blockersRef.current?.focus()
+  }, [ready])
+
   // 知らせを出したら、知らせにフォーカスを移す（押したボタン・窓が消えても、body に落とさない。17.3・17.6）
   const messageRef = useRef<HTMLDivElement>(null)
   const messageN = message?.n ?? null
@@ -194,7 +217,6 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
     say(next)
   }
   // 印刷の窓を知らせなしで閉じたら、帯のボタンに戻す（窓が開く前のフォーカスが失われていたとき。UI-7-6）
-  const printRef = useRef<HTMLButtonElement>(null)
   const wasIssuing = useRef(false)
   const issuing = window_?.kind === 'issue'
   useEffect(() => {
@@ -300,7 +322,6 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
   }
 
   // ---- ［保険と資格確認］（17.6）。閉じたら読み直し、押したボタンが消えていたら「刷れない理由」に置く ----
-  const blockersRef = useRef<HTMLDivElement>(null)
   const closeInsurance = () => {
     setWindow(null)
     void load().then(() => {
@@ -313,7 +334,6 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
   const prescriptions = data?.slips.prescriptions ?? []
   const selectedIndex = prescriptions.findIndex((p) => p.prescriptionId === selectedId)
   const selected = selectedIndex < 0 ? null : prescriptions[selectedIndex]
-  const isToday = data?.slips.serviceDateIsToday ?? true
   const shownCopy = copy !== null && selected !== null && copy.prescriptionId === selected.prescriptionId ? copy : null
 
   return (
@@ -326,7 +346,7 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
           <span>
             <strong>{patient.name}</strong>（患者ID <PatientNumber value={patient.patientNumber} />）
           </span>
-          {encounter !== null && data !== null && <EncounterText encounter={encounter} isToday={isToday} />}
+          {visit !== null && data !== null && <VisitText visit={visit} />}
           <span className={styles.spacer} />
           <span role="status" className={styles.muted}>
             {busy ? '読み込んでいます…' : data === null ? '' : `${formatTime(data.at)} 時点の内容`}
@@ -372,7 +392,7 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
                         handing={handing}
                         rowMessage={rowMessage}
                         blockersRef={rx === selected ? blockersRef : null}
-                        onInsurance={canInsurance && encounter !== null ? () => open({ kind: 'insurance', reason: reasonRef.current }) : null}
+                        onInsurance={canInsurance ? () => open({ kind: 'insurance', reason: reasonRef.current }) : null}
                         onHandOver={(slip) => void handOver(slip.slipId)}
                         onSettle={(slip) => open({ kind: 'settle', rx, slip })}
                         onCopy={(slip) => void openCopy(rx, slip)}
@@ -417,11 +437,11 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
             )}
           </section>
         )}
-        {window_ !== null && encounter !== null && window_.kind === 'issue' && (
+        {window_ !== null && visit !== null && window_.kind === 'issue' && (
           <SlipIssueDialog
             key={window_.n}
             patient={patient}
-            encounter={encounter}
+            visit={visit}
             encounterId={encounterId}
             initial={window_.rx}
             load={load}
@@ -439,13 +459,12 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
             onReissue={() => open({ kind: 'issue', rx: selected ?? window_.rx })}
           />
         )}
-        {window_ !== null && encounter !== null && window_.kind === 'settle' && (
+        {window_ !== null && visit !== null && window_.kind === 'settle' && (
           <SettleDialog
             key={window_.n}
             patient={patient}
-            encounter={encounter}
+            visit={visit}
             encounterId={encounterId}
-            isToday={isToday}
             rx={window_.rx}
             slip={window_.slip}
             myName={myName}
@@ -456,13 +475,12 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
             }}
           />
         )}
-        {window_ !== null && encounter !== null && window_.kind === 'waive' && (
+        {window_ !== null && visit !== null && window_.kind === 'waive' && (
           <WaiverDialog
             key={window_.n}
             patient={patient}
-            encounter={encounter}
+            visit={visit}
             encounterId={encounterId}
-            isToday={isToday}
             rx={window_.rx}
             myName={myName}
             load={load}
@@ -474,11 +492,11 @@ export function SlipsScreen({ patient, encounterId, accessReason, initialPrescri
         )}
       </ZeroLook>
       {/* 受付一覧と同じ窓（見た目の載せ替えの前なので、見た目の決まりの形の外に置く） */}
-      {window_ !== null && encounter !== null && window_.kind === 'insurance' && (
+      {window_ !== null && visit !== null && window_.kind === 'insurance' && (
         <InsuranceDialog
           key={window_.n}
-          row={{ ...patient, hasActiveIdentityLink: patient.identityLinks.length > 0, encounterId, acceptedAt: encounter.acceptedAt, department: encounter.department }}
-          pastServiceDate={isToday ? null : (data?.slips.serviceDate ?? encounter.serviceDate)}
+          row={{ ...patient, hasActiveIdentityLink: patient.identityLinks.length > 0, encounterId, acceptedAt: visit.detail?.acceptedAt ?? null, department: visit.detail?.department ?? null }}
+          pastServiceDate={visit.isToday ? null : visit.serviceDate}
           accessReason={window_.reason}
           onClose={closeInsurance}
         />
