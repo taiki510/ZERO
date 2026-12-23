@@ -140,13 +140,13 @@ async function draftSources(page: Page, visit: Visit): Promise<string[]> {
   return drafts[0].quotations.map((q) => q.sourceId)
 }
 
-/** 別の利用者のブラウザ（別のセッション）。開ける先は、手元で起動したアプリだけに限る。 */
+/** 別の利用者のブラウザ（別のセッション）。予備の利用者（dev-nurse-02 など）には振り分けない（下の prepareScene の sameNurse と同じ人にするため）。開ける先は、手元で起動したアプリだけに限る。 */
 async function openAs(browser: Browser, user: 'dev-nurse'): Promise<Page> {
   const context = await browser.newContext({ baseURL: appUrl(), viewport: { width: 1366, height: 768 }, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' })
   await restrictToApp(context)
   const page = await context.newPage()
   await page.goto('/')
-  await loginByScreen(page, user)
+  await loginByScreen(page, user, { exact: true })
   return page
 }
 
@@ -217,15 +217,18 @@ async function quote(page: Page, item: string): Promise<void> {
 
 type Scene = { p1: Visit; p1dash: Visit; pre1: Pre; ids1: Record<string, string>; ids2: Record<string, string> }
 
-/** P1・P1'（同じ読み・違う生年月日）の受付と予診を作り、医師でログインして終える。値は2人で重ならない。看護師のセッションが要る試験は後で openAs する。 */
-async function prepareScene(page: Page, birthYear: number): Promise<Scene> {
+/** P1・P1'（同じ読み・違う生年月日）の受付と予診を作り、医師でログインして終える。値は2人で重ならない。看護師のセッションが要る試験は後で openAs する。
+ * 予診を訂正できるのは書いた本人だけ（ほかの看護師は 403 not-preinterview-author）。後で訂正する試験は sameNurse: true で、書く人を openAs と同じ利用者（dev-nurse）に固定する。
+ * ほかの試験は固定しない（同じ利用者の続けてのログインは、次の30秒の刻みを待つため）。
+ */
+async function prepareScene(page: Page, birthYear: number, options: { sameNurse?: boolean } = {}): Promise<Scene> {
   await page.goto('/')
   await loginByScreen(page, 'dev-clerk')
   const kana = uniqueKana()
   const p1 = await prepareVisit(page, kana, `${birthYear}-04-05`, '試験 引用')
   const p1dash = await prepareVisit(page, kana, `${birthYear}-04-06`, '試験 引用')
   await logout(page)
-  await loginByScreen(page, 'dev-nurse')
+  await loginByScreen(page, 'dev-nurse', { exact: options.sameNurse === true })
   const pre1 = await recordPre(page, p1, { systolic_bp: '138', diastolic_bp: '82', pulse_rate: '72', body_weight: '64.2' })
   await recordPre(page, p1dash, { systolic_bp: '117', diastolic_bp: '69', pulse_rate: '91', body_weight: '58.7' })
   await logout(page)
@@ -386,7 +389,7 @@ test("#535 QT-14・QU-3・HZ-006：P1' の値の ID を名指しした引用の�
 
 test('#535 QT-14・QU-4（予診の訂正だけ。検査結果の側は API の試験）：確かめの窓を開いた後に予診が訂正されると確定が止まる。［今の値で引用し直す］の後は、新しい値で確定できる', async ({ page, browser }) => {
   test.setTimeout(300000)
-  const { p1, pre1, ids1 } = await prepareScene(page, 1975)
+  const { p1, pre1, ids1 } = await prepareScene(page, 1975, { sameNurse: true })
   const nurse = await openAs(browser, 'dev-nurse')
   await openAndStart(page, p1)
   await objective(page).fill('架空の所見：前と同じ')
