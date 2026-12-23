@@ -262,16 +262,16 @@ broken() {
 Y=.github/workflows/ci.yml
 S=scripts/ci-backend-tests.sh
 reason="マトリクスが決まった形"
-broken "マトリクスから途中の組を消す" "$reason" $Y 's/part: \[1, 2, 3, 4, 5\]/part: [1, 3, 4, 5]/'
-broken "マトリクスに同じ組を2回書く" "$reason" $Y 's/part: \[1, 2, 3, 4, 5\]/part: [1, 2, 2, 4, 5]/'
-broken "マトリクスに exclude を足す" "$reason" $Y 's/(        part: \[1, 2, 3, 4, 5\]\n)/$1        exclude: [{part: 2}]\n/'
-broken "マトリクスに include を足す" "$reason" $Y 's/(        part: \[1, 2, 3, 4, 5\]\n)/$1        include: [{part: 1}]\n/'
+broken "マトリクスから途中の組を消す" "$reason" $Y 's/part: \[1, 2, 3, 4, 5, 6\]/part: [1, 3, 4, 5, 6]/'
+broken "マトリクスに同じ組を2回書く" "$reason" $Y 's/part: \[1, 2, 3, 4, 5, 6\]/part: [1, 2, 2, 4, 5, 6]/'
+broken "マトリクスに exclude を足す" "$reason" $Y 's/(        part: \[1, 2, 3, 4, 5, 6\]\n)/$1        exclude: [{part: 2}]\n/'
+broken "マトリクスに include を足す" "$reason" $Y 's/(        part: \[1, 2, 3, 4, 5, 6\]\n)/$1        include: [{part: 1}]\n/'
 broken "max-parallel を足す" "$reason" $Y 's/(      fail-fast: false\n)/$1      max-parallel: 1\n/'
 reason="全件が1回ずつにならない"
-broken "マトリクスから最後の組を消す（名前も合わせる）" "$reason" $Y 's/part: \[1, 2, 3, 4, 5\]/part: [1, 2, 3, 4]/; s|matrix.part \}\}/5）|matrix.part }}/4）|'
-broken "スクリプトの組だけを1つ減らす（2つの組が1つにまとまる）" "組5の手順が通らない（終了コード 2）" $S 's/"\n  "/ /'
-broken "マトリクスに組を足して、スクリプトに足さない" "組6の手順が通らない（終了コード 2）" $Y 's/part: \[1, 2, 3, 4, 5\]/part: [1, 2, 3, 4, 5, 6]/'
-broken "ジョブの名前の組の数を変えない" "ジョブの名前の組の数が、マトリクスと違う" $Y 's|matrix.part \}\}/5）|matrix.part }}/4）|'
+broken "マトリクスから最後の組を消す（名前も合わせる）" "$reason" $Y 's/part: \[1, 2, 3, 4, 5, 6\]/part: [1, 2, 3, 4, 5]/; s|matrix.part \}\}/6）|matrix.part }}/5）|'
+broken "スクリプトの組だけを1つ減らす（2つの組が1つにまとまる）" "組6の手順が通らない（終了コード 2）" $S 's/"\n  "/ /'
+broken "マトリクスに組を足して、スクリプトに足さない" "組7の手順が通らない（終了コード 2）" $Y 's/part: \[1, 2, 3, 4, 5, 6\]/part: [1, 2, 3, 4, 5, 6, 7]/'
+broken "ジョブの名前の組の数を変えない" "ジョブの名前の組の数が、マトリクスと違う" $Y 's|matrix.part \}\}/6）|matrix.part }}/5）|'
 reason="backend のジョブの鍵が決まった並びでない"
 broken "ジョブに continue-on-error を足す" "$reason" $Y 's/(    timeout-minutes: \d+\n    services:)/    continue-on-error: true\n$1/'
 broken "ジョブに引用符付きの鍵で continue-on-error を足す" "$reason" $Y 's/(    timeout-minutes: \d+\n    services:)/    "continue-on-error": true\n$1/'
@@ -289,25 +289,27 @@ broken "スクリプトに固定の番号を渡す" "$reason" $Y 's/(ci-backend-
 broken "スクリプトの失敗を握りつぶす（|| true）" "$reason" $Y 's/(tests\.sh "\$ZERO_TEST_PART")\n/$1 || true\n/'
 broken "スクリプトの失敗を、次の行に続けて握りつぶす" "$reason" $Y 's/(tests\.sh "\$ZERO_TEST_PART")\n/$1\n          || true\n/'
 broken "スクリプトが試験の失敗を握りつぶす" "組1の試験が落ちても、手順が失敗で返らない" $S 's/exit "\$run_rc"/exit 0/'
-reason="組5の実行が --filter-not-class で1回だけ呼ばれていない"
+reason="組6の実行が --filter-not-class で1回だけ呼ばれていない"
 broken "スクリプトが、いつも組1の絞り込みで流す" "$reason" $S 's/set_filter "\$part"/set_filter 1/'
 reason="組2の実行の絞り込みが、一覧を取ったときと違う"
 broken "流す側だけ、絞り込みを1つ足す" "$reason" $S 's/"\$\{filter\[@\]\}" --max/"\${filter[@]}" Zero.Api.Tests.Nothing --max/'
 broken "組2と組3で同じ絞り込みを流す" "$reason" $S 's/set_filter "\$part"/set_filter \$(( part == 2 ? 3 : part ))/'
 reason="すべての組を合わせたものが全件と違う（足りない 0 件、余分"
-broken "同じ名前空間を2つの組に書く（重なり）" "$reason" $S 's/(part_classes=\(\n  "[^"]*)("\n  ")/$1 Auth.*$2Auth.* /'
+broken "同じ名前空間を2つの組に書く（重なり）" "$reason" $S 's/(part_classes=\(\n  "[^"]*)("\n  ")/$1 Audit.*$2Audit.* /'
 check "重なりのとき、試験を流さない" 'not_run'
 broken "否定の側だけ一覧を1行減らす（重なり）" "$reason" $S 's/names <<<"\$\{part_classes\[\*\]\}"/names <<<"\${part_classes[*]:1}"/'
 reason="すべての組を合わせたものが全件と違う（足りない"
-broken "否定の側だけ一覧を1つ増やす（足りない）" "$reason" $S 's/names <<<"\$\{part_classes\[\*\]\}"/names <<<"\${part_classes[*]} Auth.*"/'
+broken "否定の側だけ一覧を1つ増やす（足りない）" "$reason" $S 's/names <<<"\$\{part_classes\[\*\]\}"/names <<<"\${part_classes[*]} Audit.*"/'
 check "足りないとき、試験を流さない" 'not_run'
 
 # 一覧の打ち間違いは、その名前空間が最後の組に移るだけで、全件が流れる（壊れない）
 copy
-perl -0pi -e 's/\bOrders\b(?=[^\n]*"\n)/Ordrs/' "$T/copy/$S"
+perl -0pi -e 's/"Reception\.\*/"Recepton.*/' "$T/copy/$S"
 wiring="$(check_wiring "$T/copy")"
 check "一覧の名前を1つ打ち間違えても、最後の組に移るだけで全件が流れる" '! cmp -s "$src/$S" "$T/copy/$S" && [[ -z "$wiring" ]]'
 [[ -z "$wiring" ]] || sed 's/^/       /' <<<"$wiring"
+# 打ち間違いで組が空になるとき（名前が1つだけの組）は、抜けるのでなく、試験を流さずに落ちる
+broken "名前が1つだけの組で打ち間違える" "が空（組1。試験は流していない" $S 's/"Orders\.\*"/"Ordrs.*"/'
 # 新しい名前空間の試験は、一覧に書かなくても流れる
 printf 'Zero.Api.Tests.Atarashii.N\tZero.Api.Tests.Atarashii.N.書き忘れ\n' >>"$T/catalog-all"
 LC_ALL=C sort <(cut -f2 "$T/catalog-all") >"$T/catalog-all.sorted"

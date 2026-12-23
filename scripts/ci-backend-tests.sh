@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-echo "確かめ用（取り込まない）：試験は流さず、組3だけ失敗で返す"; [[ "${1:-}" != 3 ]] || exit 2; exit 0
-# CI のバックエンドの試験を5つの組に分け、指定した組だけを流す（#947・#1054。設計は docs/specs/ci-backend-test-split.md）。
-# ci.yml の backend のジョブ（マトリクス part: [1, 2, 3, 4, 5]）の「テスト」の手順が、組の番号を渡して呼ぶ。手元の verify.sh は使わない（流す試験を変更から選ぶ。#1031）。
+# CI のバックエンドの試験を6つの組に分け、指定した組だけを流す（#947・#1054。設計は docs/specs/ci-backend-test-split.md）。
+# ci.yml の backend のジョブ（マトリクス part: [1, 2, 3, 4, 5, 6]）の「テスト」の手順が、組の番号を渡して呼ぶ。手元の verify.sh は使わない（流す試験を変更から選ぶ。#1031）。
 # 使い方：scripts/ci-backend-tests.sh <組の番号>（先に dotnet build -c Release を済ませておく。テスト用DBは ZERO_TEST_DB）
 #
 # 分け方：最後の組のほかは下の一覧（part_classes）に当たるクラス、最後の組はその全部の否定（残りの全部）。最後の組は一覧を持たないので、
-# 新しい名前空間も、一覧の打ち間違いも、最後の組で流れるだけで抜けない。組の時間の偏りが続いたら、一覧の中身を移す（設計の 3.8）。
+# 新しい名前空間も、一覧の打ち間違いも、最後の組で流れるだけで抜けない（打ち間違いで組が空になれば、流さずに失敗で返す）。組の時間の偏りが続いたら、一覧の中身を移す（設計の 3.8）。
 # 組の数を変えるときは、一覧の行を足す・減らし、ci.yml のマトリクスとジョブの名前を合わせる（scripts/test-ci-backend-tests.sh が合っているかを見る）。
 #
 # 試験を流す前に、全件と、すべての組の一覧を取り、組を合わせたものが全件と1行も違わないことを確かめる（同じ名前の重複も数える）。
@@ -19,10 +18,11 @@ cd "$(dirname "$0")/.."
 # 組ごとのクラスの名前の模様（Zero.Api.Tests. の下。1行が1つの組で、上から組1・組2…）。ここだけに書く。
 # 末尾の * は続く何にでも当たる：「Orders.*」は Orders の名前空間とその下の全部、「TenantExport.Issue5*」は TenantExport の Issue5 で始まるクラス
 part_classes=(
-  "BillingLink.* CareSupport.*"
-  "Orders.* TenantExport.Issue4*"
-  "Reception.* TenantExport.Issue5*"
-  "Patients.* Records.* TenantExport.Issue6* TenantExport.Issue7*"
+  "BillingLink.*"
+  "Orders.*"
+  "Reception.* TenantExport.Issue7*"
+  "Patients.* TenantExport.Issue5*"
+  "Records.* CareSupport.* Auth.* TenantExport.Issue4* TenantExport.Issue6* TenantExport.Issue9*"
 )
 # 同時に動かす試験の数。既定（tests/Zero.Api.Tests/TestParallelization.cs の16）は16コアの作業 VM で決めた値なので、4コアの
 # ホストランナーでは減らす（測った値は設計の 2節。#1054）
