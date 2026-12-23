@@ -132,7 +132,9 @@ async function openSlips(page: Page, visit: Visit): Promise<void> {
   const row = page.getByRole('row').filter({ hasText: visit.number })
   await expect(row).toHaveCount(1)
   await row.click()
-  await page.getByRole('region', { name: '選んだ行の操作' }).getByRole('button', { name: '処方箋を印刷する' }).click()
+  const open = page.getByRole('region', { name: '選んだ行の操作' }).getByRole('button', { name: '処方箋を印刷する' })
+  await expect(open).toBeVisible() // ないときに、試験の持ち時間いっぱいまで待たせない
+  await open.click()
   await expect(page.getByRole('heading', { name: '処方箋', exact: true })).toBeVisible()
   await expect(page.getByRole('banner')).toContainText(visit.number)
   await expect(page.getByText(/刷れない理由/).first()).toBeVisible()

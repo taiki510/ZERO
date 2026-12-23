@@ -444,6 +444,10 @@ test('CASE-01（場面1〜5・7・9 と9の後・10）：取り違えず、予�
   await meter.type(page.getByLabel('P（計画）'), '処方は継続。次回 採血。栄養指導を依頼。4週後に再診')
   // 下書きの保存は押さない。［内容を確かめて確定する］が、保存していない変更を先に保存してから確かめの窓を開く（ExamScreen の openConfirm）。
 
+  // 場面10の準備（数えない。場面6の処方は、画面の操作としてはまだ数えていない）：P1 の院外の処方を医師Aが API で確定する。
+  // 記録を確定した後の受付には処方を作れない（409 encounter-examination-finished）ので、場面7の前に行う。
+  await finalizeOutsidePrescription(page, p1.patientId, p1Encounter)
+
   await meter.scene('7 確かめて確定する', '医師A')
   await meter.click(page.getByRole('button', { name: '内容を確かめて確定する' }))
   const dialog = page.getByRole('dialog', { name: '記録を確定する' })
@@ -457,8 +461,6 @@ test('CASE-01（場面1〜5・7・9 と9の後・10）：取り違えず、予�
   const p1Records = await api(page, 'GET', `/api/encounters/${p1Encounter}/records`)
   expect(p1Records.status).toBe(200)
   expect(p1Records.json.finalizedVersions as unknown[]).toHaveLength(1)
-  // 場面10の準備（数えない。場面6の処方は、画面の操作としてはまだ数えていない）：P1 の院外の処方を医師Aが API で確定する。
-  await finalizeOutsidePrescription(page, p1.patientId, p1Encounter)
   // 固定する条件：医師Bの端末は、場面7の確定まで P1' を開いたまま（別の患者の画面が開いていても、医師Aの操作は P1 にだけ結び付く。S1）。
   await expect(otherTerminal.page.getByRole('banner')).toContainText(p1x.number)
   await expect(otherTerminal.page.getByRole('heading', { name: new RegExp(`患者ID ${p1x.number}`) }).first()).toBeVisible()
@@ -530,7 +532,9 @@ test('CASE-01（場面1〜5・7・9 と9の後・10）：取り違えず、予�
   })
   await meter.scene('10 処方箋を刷って渡す', '医事職員A')
   await meter.click(slipRow)
-  await meter.click(page.getByRole('region', { name: '選んだ行の操作' }).getByRole('button', { name: '処方箋を印刷する' }))
+  const openSlips = page.getByRole('region', { name: '選んだ行の操作' }).getByRole('button', { name: '処方箋を印刷する' })
+  await expect(openSlips).toBeVisible()
+  await meter.click(openSlips)
   await meter.ready(page.getByRole('button', { name: '内容を確かめて印刷する' }))
   await meter.click(page.getByRole('button', { name: '内容を確かめて印刷する' }))
   const printDialog = page.getByRole('dialog', { name: '処方箋を印刷する' })
