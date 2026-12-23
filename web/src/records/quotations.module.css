@@ -114,6 +114,13 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
+/* 下書きの O の枠の中では、囲みの上下の余白を取らず、1366×768 で囲みと値と［外す］が一緒に見えるようにする（14.7「値を読む前に読む」） */
+.objectiveBox .row .withdrawnLab {
+  padding-top: 0;
+  padding-bottom: 0;
+  margin-bottom: 0;
+}
+
 /* 検査結果の結び付けの取消：札でなく、値の前の囲み（HZ-528） */
 .withdrawnLab {
   grid-column: 1 / -1;
