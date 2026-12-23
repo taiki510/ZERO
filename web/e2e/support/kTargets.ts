@@ -27,8 +27,9 @@ export const K_TARGETS: readonly KTarget[] = [
   { id: 'K-09', operations: 5, screenChanges: 1 },
   { id: 'K-14', operations: 2, screenChanges: 1 },
   { id: 'K-15', operations: 1, screenChanges: 1 },
-  { id: 'K-17', operations: 3, screenChanges: 1 },
-  { id: 'K-18', operations: 4, screenChanges: 0 },
+  { id: 'K-17', operations: 3, screenChanges: 0 },
+  { id: 'K-18', operations: 3, screenChanges: 1 },
+  { id: 'K-19', operations: 4, screenChanges: 0 },
 ]
 
 /** case01.e2e.ts・next-visit.e2e.ts の場面（id の最初の空白までの名前。「5の引用 …」なら「5の引用」）と K の対応。対応する K がない場面は載せない。 */
