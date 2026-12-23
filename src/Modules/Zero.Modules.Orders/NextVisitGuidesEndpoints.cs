@@ -302,6 +302,9 @@ internal static class NextVisitGuidesEndpoints
             encounterId = encounterId.Value,
             baseDate = Iso(encounter.ServiceDate),
             guide = versions.Count == 0 ? null : VersionJson(versions[^1], names),
+
+            // 今の版を記録したのが読んだ本人か。画面が「ほかの職員が変えました」と「あなたが先に変えています」を分ける（14.2。UI-6-7）。
+            guideRecordedByMe = versions.Count > 0 && versions[^1].RecordedBy == store.CurrentStaff.Value,
             versions = versions.Select(v => VersionJson(v, names)).ToList(),
             nextVisitLabCount = labCounts.TryGetValue(encounterId, out var n) ? n : 0,
             priorGuide = priorJson,

@@ -1,6 +1,6 @@
 // 表（一覧の行。visual-design.md 5.5節・6節の一覧の型）。
 // キーボード：表全体に1回の Tab で入り、↑↓ で行を移り、Enter で開く（onOpen）・Space で選ぶ（onSelect）（UI-7-1。patients/ui.tsx の患者の行の表と同じ操作）。
-import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import styles from './Table.module.css'
 
 export type Column<T> = {
@@ -50,6 +50,11 @@ type Props<T> = {
   isVoided?: (row: T) => boolean
   onSelect?: (row: T) => void
   onOpen?: (row: T) => void
+  /**
+   * 行のまとまりの名前（「目安の日から14日以上過ぎた（2人）」など）。前の行と違う行の上に、まとまりの見出しの行を出す。
+   * 行の順は変えないので、同じまとまりの行を続けて渡すこと。見出しの行は選べず、↑↓ でも止まらない。
+   */
+  groupOf?: (row: T) => string
   /** 表の名前を画面に出さず、読み上げだけにする（画面の見出しの行に名前があり、見える見出しにすると一覧が1行減るとき）。 */
   captionHidden?: boolean
   /** 行にフォーカスが移った（↑↓・Tab・クリック）。行を選ぶ画面は、ここでも選ぶ（↑↓ で選んだ行が変わる）。 */
@@ -68,7 +73,7 @@ type Props<T> = {
 }
 
 /** 表。見出しの行は上に留める。表は面（Panel）の上に置く（2.7節）。 */
-export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, selectedKey, isVoided, onSelect, onOpen, captionHidden, onRowFocus, focusRequest, onFocusRequestHandled, onStickyEndChange }: Props<T>) {
+export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, selectedKey, isVoided, onSelect, onOpen, groupOf, captionHidden, onRowFocus, focusRequest, onFocusRequestHandled, onStickyEndChange }: Props<T>) {
   const refs = useRef<(HTMLTableRowElement | null)[]>([])
   const tableRef = useRef<HTMLTableElement>(null)
   const lefts = useStickyLefts(tableRef, columns, rows)
@@ -142,9 +147,17 @@ export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, 
           const key = rowKey(row)
           const selected = selectedKey !== undefined && selectedKey !== null && key === selectedKey
           const voided = isVoided?.(row) === true
+          const group = groupOf?.(row)
+          const previous = rows[index - 1]
+          const startsGroup = group !== undefined && (previous === undefined || groupOf?.(previous) !== group)
           return (
+            <Fragment key={key}>
+            {startsGroup && (
+              <tr className={styles.group} data-group>
+                <td colSpan={columns.length}>{group}</td>
+              </tr>
+            )}
             <tr
-              key={key}
               ref={(el) => {
                 refs.current[index] = el
               }}
@@ -197,6 +210,7 @@ export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, 
                 </td>
               ))}
             </tr>
+            </Fragment>
           )
         })}
       </tbody>

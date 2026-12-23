@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CI のバックエンドの試験を2つの組に分け、指定した組だけを流す（#947。設計は docs/specs/ci-backend-test-split.md）。
-# ci.yml の backend のジョブ（マトリクス part: [1, 2]）の「テスト」の手順が、組の番号を渡して呼ぶ。手元の verify.sh は使わない（全件を流す）。
+# ci.yml の backend のジョブ（マトリクス part: [1, 2]）の「テスト」の手順が、組の番号を渡して呼ぶ。手元の verify.sh は使わない（流す試験を変更から選ぶ。#1031）。
 # 使い方：scripts/ci-backend-tests.sh <1|2>（先に dotnet build -c Release を済ませておく。テスト用DBは ZERO_TEST_DB）
 #
 # 分け方：組1は下の一覧の名前空間、組2はその否定（残りの全部）。組2は一覧を持たないので、新しい名前空間も、一覧の打ち間違いも、
