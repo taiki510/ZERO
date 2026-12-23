@@ -139,6 +139,7 @@ public static class OrdersModule
         services.AddScoped<IEncounterLabOrdersForBilling, LabOrdersForBilling>();
         // 検査結果の取り込みと照合（#533、docs/specs/lab-results-import.md）。
         services.AddScoped<LabResultStore>();
+        services.AddScoped<IStandardApiLabReads, StandardApiLabReads>(); // 標準 API の検査の指示と結果の有無の読み（#562、missed-lab-follow-up.md 4.1。使うのは FhirApi だけ）
         services.AddScoped<IPatientTimelineSource, LabReportTimelineSource>(); // 検査結果（#534、lab-results-review.md 6.8）
         // Orders の設定（目立たせる日数。lab-results-review.md 5.6。次回の目安の「過ぎた」の日数。next-visit-guide.md 6.8 の4）。
         // Access の仮の置き場所 /api/settings が Kernel の口を通して使う。

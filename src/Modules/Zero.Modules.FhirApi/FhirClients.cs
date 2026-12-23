@@ -72,6 +72,11 @@ internal static class FhirClients
     /// <summary>同じプロセスの診療支援層。IFhirReadPort の DI の登録はこのクライアントに結び付く（4.2節）。</summary>
     public static readonly FhirClient ZeroCareSupport = new(
         FhirClientId.Parse("zero-care-support"),
-        new HashSet<FhirScope> { FhirScope.Parse("system/Patient.rs"), FhirScope.Parse("system/Appointment.rs"), FhirScope.Parse("system/Encounter.rs") },
+        new HashSet<FhirScope>
+        {
+            FhirScope.Parse("system/Patient.rs"), FhirScope.Parse("system/Appointment.rs"), FhirScope.Parse("system/Encounter.rs"),
+            // 検査の指示と結果の有無（#562、ADR-0060）。検索だけで、1件の読みは持たせない。検査以外の種類を足すときは、ここに読ませてよいかを設計で決め直す。
+            FhirScope.Parse("system/ServiceRequest.s"), FhirScope.Parse("system/DiagnosticReport.s"),
+        },
         new HashSet<Operation> { Operation.CareTaskRead, Operation.CareExtractionRun, Operation.CareTaskHandle, Operation.CareEnrollmentManage });
 }
