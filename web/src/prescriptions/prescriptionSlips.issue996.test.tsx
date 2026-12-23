@@ -7,8 +7,6 @@
 //   (b) 紙の一覧の1枚は1つの要素にまとまり、その中に発行の番号と［控えを見る］が1つある。
 //   (c) 印刷用の要素 #slip-print は index.html に置くか画面が作る。どちらでもよいよう、試験は同じ id の要素をすべて読む。
 //   (d) 受付に処方が2つあるとき、処方のまとまりは見出し（「処方 第2版（院外）」）を押すと選べる（17.2 は「選んだまとまり（選択中）」とだけ書く）。
-//   (e) 診察画面での処方の訂正・取消の操作（prescriptions-ui.md 10節の U-4）は、画面の設計も実装もまだない。17.5 の文を出すには要るので、
-//       U-4 にあるボタンの名前（［取消にする］）と、今ある確定の窓・病名の取消の窓の形に合わせた（correctTo・cancelPrescription に集めた）。
 // 架空の患者だけを使う。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -212,8 +210,6 @@ function encounterDetail(p: Patient, over: Json = {}): Json {
   }
 }
 
-const usage = { releaseId: 'u-1', source: 'ZERO架空マスタ', version: '2026.12.1', code: 'ZU0103', name: '1日3回 毎食後', timings: ['morning', 'noon', 'evening'], timesPerDay: 3, durationKind: 'days' }
-
 type Reply = () => Response | Promise<Response>
 type Call = { method: string; path: string; params: URLSearchParams; body: Json }
 
@@ -230,10 +226,6 @@ type Server = {
   patientSlips: Record<string, Reply>
   /** 7.5 の控え（slipId ごと。患者で分けたいときは試験が ID を変える）。 */
   copies: Record<string, Reply>
-  /** 診察画面の処方の一覧（受付IDごと。prescriptions.md 7.3・15.7）と、訂正の確定・取消の応答。 */
-  prescriptions: Record<string, Reply>
-  finalizes: Reply[]
-  cancels: Reply[]
   attention: Reply
   count: Reply
   rows: Json[]
@@ -253,9 +245,6 @@ function fakeServer(over: Partial<Server> = {}) {
     waivers: [],
     patientSlips: {},
     copies: {},
-    prescriptions: {},
-    finalizes: [],
-    cancels: [],
     attention: () => json({ items: [] }),
     count: () => json({ count: 0 }),
     rows: all.map((p) => encounterRow(p)),
@@ -294,11 +283,6 @@ function fakeServer(over: Partial<Server> = {}) {
 
       const copy = /^\/api\/prescription-slips\/([^/]+)$/.exec(path)
       if (copy && method === 'GET') return server.copies[copy[1]]?.() ?? new Response('', { status: 404 })
-      if (/^\/api\/prescriptions\/[^/]+\/finalize$/.test(path) && method === 'POST') return write(server.finalizes)
-      if (/^\/api\/prescriptions\/[^/]+\/cancel$/.test(path) && method === 'POST') return write(server.cancels)
-      const rxList = /^\/api\/encounters\/([^/]+)\/prescriptions$/.exec(path)
-      if (rxList && method === 'GET') return server.prescriptions[rxList[1]]?.() ?? new Response('', { status: 404 })
-      if (path === '/api/order-masters/usages') return json({ items: [usage] })
 
       const list = /^\/api\/encounters\/([^/]+)\/prescription-slips$/.exec(path)
       if (list) {
@@ -863,7 +847,8 @@ describe('REQ-511 #996 控えは、開いている患者の、選んだ紙のも
   })
 })
 
-describe('REQ-511 #996 印刷の後の訂正・取消を、医師と医事職員に知らせる（17.5「訂正の確定の直後」・17.9 の行の印。HZ-560・HZ-561）', () => {
+// 診察画面で訂正・取消の直後に出す文（17.5「訂正の確定の直後」。HZ-560・HZ-561）の6本は #1071 に移した（コミット aa8f0659 のこのファイルにある）。
+describe('REQ-511 #996 印刷の後の訂正・取消を、受付一覧の行の印で医師と医事職員に知らせる（17.9 の行の印だけ。17.5 の診察画面の文は #1071。HZ-561）', () => {
   const SETTLE = '処方箋：古い紙の始末が要る'
   const PENDING = '処方箋：刷り待ち'
 
@@ -893,119 +878,6 @@ describe('REQ-511 #996 印刷の後の訂正・取消を、医師と医事職員
     expectIn(status[0], shown)
     expectNotIn(rowOf(marked), hidden)
     expectNotIn(rowOf(unmarked), '処方箋：')
-  })
-
-  // ---- 診察画面（訂正・取消の操作は、ファイルの頭の (e)） ----
-
-  const examiner = session(['physician'], [...physician.permissions, 'record.physician.write', 'record.physician.write.view'])
-  const line = {
-    lineNo: 1, drugReleaseId: 'r-1', drugCode: 'ZX0001', drugName: taro.drug, drugSource: usage.source, drugVersion: usage.version,
-    dose: { mode: 'uniform', amount: '1', unit: 'tablet', per: 'once', substance: 'product' }, unitLabel: '錠',
-    usageReleaseId: usage.releaseId, usageCode: usage.code, usageName: usage.name, duration: { kind: 'days', value: '28' },
-    note: '', availability: 'ok', total: null, totalRequired: false, totalUnits: [],
-  }
-  const review = {
-    lineNo: 1,
-    once: { amount: '1', unitLabel: '錠', per: 'once', substance: 'product', entered: true },
-    daily: { amount: '3', unitLabel: '錠', per: 'daily', substance: 'product', entered: false },
-    ingredient: { notConvertible: 'no-strength' },
-    noteHasQuantity: false, blocking: [], total: null, totalRequired: false, totalQuantityCause: null,
-  }
-  const version = (n: number, dispensing: string, over: Json = {}): Json => ({
-    prescriptionId: prescriptionIdOf(taro), versionId: `v${n}-${taro.patientId}`, versionNumber: n, encounterId: encounterIdOf(taro),
-    correctionReason: n === 1 ? null : '架空の訂正の理由', correctionInProgress: null, author: doctor,
-    finalizedAt: n === 1 ? '2026-12-15T00:40:00Z' : '2026-12-15T01:05:00Z', finalizedBy: doctor,
-    copiedFrom: null, dispensing, lines: [line], acknowledgedNoteLines: [], ...over,
-  })
-  const prescriptionList = (over: Json) => () => json({ encounterId: encounterIdOf(taro), patientId: taro.patientId, finalized: [], cancelled: [], myDrafts: [], otherDrafts: [], ...over })
-
-  async function openExam() {
-    renderWorkspace(examiner)
-    await openReception()
-    fireEvent.click(screen.getAllByRole('row').filter((r) => r.textContent?.includes(num7(taro)))[0])
-    await waitFor(() => expect(band().textContent).toContain(num7(taro)))
-    fireEvent.click(buttonIn(band(), '診察画面を開く'))
-    await screen.findByRole('heading', { name: /診察/ })
-    return screen.findByRole('tabpanel', { name: /^処方/ })
-  }
-
-  /** 訂正の下書き（第2版。院外か院内）を開き、確定する。 */
-  async function correctTo(api: ReturnType<typeof fakeServer>, dispensing: 'outside' | 'inside', affected: boolean) {
-    const draft = {
-      prescriptionId: prescriptionIdOf(taro), versionNumber: 2, attemptNumber: 1, revision: 2, base: version(1, 'outside'), correctionReason: '架空の訂正の理由',
-      lastDraftedAt: '2026-12-15T01:04:00Z', copiedFrom: null, dispensing, complete: true, lines: [line], review: [review],
-    }
-    api.server.prescriptions[encounterIdOf(taro)] = prescriptionList({ finalized: [version(1, 'outside', { correctionInProgress: { author: doctor, versionNumber: 2 } })], myDrafts: [draft] })
-    api.server.finalizes.push(() => {
-      api.server.prescriptions[encounterIdOf(taro)] = prescriptionList({ finalized: [version(2, dispensing)] })
-      return json({ prescriptionId: prescriptionIdOf(taro), versionId: 'v2-p-1', versionNumber: 2, finalizedAt: '2026-12-15T01:05:00Z', encounterStatus: 'examination_finished', printedSlipAffected: affected })
-    })
-    const panel = await openExam()
-    fireEvent.click(await within(panel).findByRole('button', { name: /内容を確かめて.*確定する$/ }))
-    fireEvent.click(buttonIn(await screen.findByRole('dialog', { name: /処方/ }), /確定する$/))
-    await waitFor(() => expect(api.posts('/finalize')).toHaveLength(1))
-    expect(api.posts('/finalize')[0].path).toBe(`/api/prescriptions/${prescriptionIdOf(taro)}/finalize`)
-  }
-
-  /** 確定した処方（第1版）を取消にする。 */
-  async function cancelPrescription(api: ReturnType<typeof fakeServer>, affected: boolean) {
-    api.server.prescriptions[encounterIdOf(taro)] = prescriptionList({ finalized: [version(1, 'outside')] })
-    api.server.cancels.push(() => {
-      const cancellation = { cancelledVersionNumber: 1, cancelledAt: '2026-12-15T01:05:00Z', cancelledBy: doctor, cause: 'other', reason: '架空の取消の理由' }
-      api.server.prescriptions[encounterIdOf(taro)] = prescriptionList({
-        cancelled: [{ prescriptionId: prescriptionIdOf(taro), versionId: 'v1-p-1', lastVersionNumber: 1, finalizedAt: '2026-12-15T00:40:00Z', dispensing: 'outside', cancellation, lines: [line] }],
-      })
-      return json({ prescriptionId: prescriptionIdOf(taro), cancelledAt: '2026-12-15T01:05:00Z', encounterStatus: 'examination_finished', encounterPrescriptionsAllCancelled: true, printedSlipAffected: affected })
-    })
-    const panel = await openExam()
-    fireEvent.click(await within(panel).findByRole('button', { name: '取消にする' }))
-    const dialog = await screen.findByRole('dialog', { name: /処方.*取消/ })
-    fireEvent.click(within(dialog).getByRole('radio', { name: /その他/ }))
-    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: '架空の取消の理由' } })
-    fireEvent.click(buttonIn(dialog, '取消にする'))
-    await waitFor(() => expect(api.posts('/cancel')).toHaveLength(1))
-    expect(api.posts('/cancel')[0].body).toMatchObject({ patientId: taro.patientId, encounterId: encounterIdOf(taro), versionId: 'v1-p-1' })
-  }
-
-  // 「（第1回）」は、8.1 を読めるときだけ入る（17.5）。続く文は、版と操作で分ける
-  const OLD_PAPER = '古い版の紙になりました。'
-  const AFTER = {
-    outside: '新しい紙を刷るか出さないかを決めてください。',
-    inside: '院内処方になったので、新しい処方箋は刷りません。患者がすでに薬局で薬を受け取っていると、院内の薬と二重に渡ります。院内の薬を渡す前に、薬局で受け取っていないかを確かめ、古い紙の始末を医事職員に頼んでください。',
-    cancelled: '古い紙の始末を医事職員に頼んでください。',
-  }
-  const run = (api: ReturnType<typeof fakeServer>, kind: keyof typeof AFTER, affected: boolean) => (kind === 'cancelled' ? cancelPrescription(api, affected) : correctTo(api, kind, affected))
-
-  const kinds = [
-    ['院外のまま訂正を確定した', 'outside'],
-    ['院内へ訂正を確定した', 'inside'],
-    ['取消にした', 'cancelled'],
-  ] as const
-
-  it.each(kinds)('HZ-560・HZ-561：刷った後に%s直後（printedSlipAffected が真）、診察画面にその操作に合う文だけが出て、確かめの窓を重ねず、［処方箋の画面を開く］でその患者・受付の処方箋の画面が開く', async (_, kind) => {
-    const api = fakeServer()
-    await run(api, kind, true)
-    await waitFor(() => expect(screenText()).toMatch(new RegExp(`この処方の処方箋(（第[0-9]+回）)?は${OLD_PAPER}${AFTER[kind]}`)))
-    // できない操作を頼まない（17.5）：ほかの操作の文が混ざらない
-    if (kind !== 'outside') expect(screenText()).not.toContain(AFTER.outside)
-    if (kind !== 'inside') expect(screenText()).not.toContain('院内処方になったので')
-    expect(screen.queryByRole('dialog')).toBeNull()
-
-    fireEvent.click(screen.getByRole('button', { name: '処方箋の画面を開く' }))
-    await screen.findByRole('heading', { name: '処方箋' })
-    await waitFor(() => expectIn(leftPane(), '刷れない理由'))
-    expect(api.slipReads(taro)).toBeGreaterThan(0)
-    expect(api.slipReads(taro2)).toBe(0)
-  })
-
-  it.each(kinds)('HZ-560・HZ-561：%sが、古くなった紙がない（printedSlipAffected が偽）なら、紙の文も［処方箋の画面を開く］も出さない', async (_, kind) => {
-    const api = fakeServer()
-    await run(api, kind, false)
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-    await settle()
-    expect(screenText()).not.toContain(OLD_PAPER)
-    expect(screenText()).not.toContain('院内処方になったので')
-    expect(screen.queryByRole('button', { name: '処方箋の画面を開く' })).toBeNull()
   })
 })
 
