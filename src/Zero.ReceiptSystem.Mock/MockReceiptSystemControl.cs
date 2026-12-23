@@ -18,7 +18,10 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
     /// <summary>故障で置く受付の医師コード（ZERO の試験と開発の対応表が使わない値。「別の医師」を返すため）。</summary>
     private const string FaultPhysician = "Z9428";
 
-    /// <summary>故障で置く受付の受付時刻（診療の時間の前。「別の受付時刻」を返すため）。</summary>
+    /// <summary>
+    /// 故障で置く受付の受付時刻（診療の時間の前。「別の受付時刻」を返すため）。送信・照会の受付時刻がこの分のときは、模擬が1分ずらす
+    /// （<see cref="MockReceiptSystem.Entry.KeepsVisitTimeDifferent"/>。#1094）。
+    /// </summary>
     private static readonly TimeOnly FaultVisitTime = new(7, 7, 0);
 
     /// <summary>故障で置く受付の患者の識別情報（架空）。</summary>
@@ -85,7 +88,7 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
         {
             case MockReceiptFault.DifferentVisitAlreadyThere:
                 // 一覧の後・送信の前にできた受付を模す：最初の送信（16）までは一覧に出さない。照会はいつもこの受付（別の医師・受付時刻）を返す。
-                memory.Add(number, serviceDate, department, physician, FaultVisitTime, FaultIdentity, notCounted: false, hiddenFromList: true);
+                memory.Add(number, serviceDate, department, physician, FaultVisitTime, FaultIdentity, notCounted: false, hiddenFromList: true).KeepsVisitTimeDifferent = true;
                 break;
             case MockReceiptFault.FoundFactsMissing:
                 memory.MarkFactsMissing(number.Value); // この患者番号の受付は、照会・一覧で医師・受付時刻を返さない
@@ -93,14 +96,14 @@ public sealed class MockReceiptSystemControl(MockReceiptSystem mock)
             case MockReceiptFault.BilledVisitAlreadyThere:
             case MockReceiptFault.OtherInsuranceCombinationVisitAlreadyThere:
                 // ORCA の二重登録の確かめは会計前・同じ保険組合せの受付しか見ない（#275 の報告 2.4 の #4・d3）ので、送信は16 にせず受理する。
-                memory.Add(number, serviceDate, department, physician, FaultVisitTime, FaultIdentity, notCounted: true);
+                memory.Add(number, serviceDate, department, physician, FaultVisitTime, FaultIdentity, notCounted: true).KeepsVisitTimeDifferent = true;
                 break;
             case MockReceiptFault.PatientIdentityMissing:
-                memory.Add(number, serviceDate, department, physician, FaultVisitTime, identity: null, notCounted: false);
+                memory.Add(number, serviceDate, department, physician, FaultVisitTime, identity: null, notCounted: false).KeepsVisitTimeDifferent = true;
                 break;
             case MockReceiptFault.PatientKanaOutsideZeroRules:
                 // 半角カナをそのまま返す（部品の境目の検証は BL-3 で BillingLink に置く。billing-link-m3.md 5節）。
-                memory.Add(number, serviceDate, department, physician, FaultVisitTime, new ReceiptPatientIdentity(HalfWidthKana, new DateOnly(1960, 4, 1)), notCounted: false);
+                memory.Add(number, serviceDate, department, physician, FaultVisitTime, new ReceiptPatientIdentity(HalfWidthKana, new DateOnly(1960, 4, 1)), notCounted: false).KeepsVisitTimeDifferent = true;
                 break;
             default:
                 // 中途データ・来院の警告つき受理・「会計待ち」の印の故障（billing-medical-data.md 5.2 の (a)〜(f)）は、患者番号に故障の印を付けるだけ。

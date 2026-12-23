@@ -247,6 +247,87 @@ public sealed class Issue428MockFaultTests
         Assert.DoesNotContain(list.Items, i => i.Ref == existing.VisitRef);
     }
 
+    // ---------- #1094：故障で置く受付の受付時刻は、送信・照会がどの分でも違う ----------
+
+    private static IEnumerable<TimeOnly> EveryMinute() => Enumerable.Range(0, 24 * 60).Select(m => TimeOnly.MinValue.AddMinutes(m));
+
+    [Fact]
+    [Trait("Req", "REQ-503-5")]
+    [Trait("Hazard", "HZ-107")]
+    public async Task Issue1094_the_different_visit_has_another_visit_time_at_every_minute_of_the_day_whether_sent_first_or_not()
+    {
+        var (adapter, _, means, tenant) = NewMock();
+
+        foreach (var time in EveryMinute())
+        {
+            var sentNumber = means.Arrange(tenant, Issue428Fault.DifferentVisitAlreadyThere, Day, Internal);
+            var sent = await M3Port.SubmitAsync(adapter, Send(tenant, sentNumber, time: time), Ct);
+            var afterSend = await M3Port.FindAsync(adapter, Query(tenant, sentNumber, time: time), Ct);
+            var unsentNumber = means.Arrange(tenant, Issue428Fault.DifferentVisitAlreadyThere, Day, Internal);
+            var unsent = await M3Port.FindAsync(adapter, Query(tenant, unsentNumber, time: time), Ct);
+
+            Assert.Equal("16", sent.ErrorCode);
+            Assert.True(afterSend.IsFound && unsent.IsFound, $"{time:HH:mm}：{afterSend} / {unsent}");
+            Assert.NotEqual(time, afterSend.Facts!.VisitTime);
+            Assert.NotEqual(time, unsent.Facts!.VisitTime);
+        }
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-503-5")]
+    [Trait("Hazard", "HZ-107")]
+    [InlineData(Issue428Fault.BilledVisitAlreadyThere)]
+    [InlineData(Issue428Fault.OtherInsuranceCombinationVisitAlreadyThere)]
+    public async Task Issue1094_a_sent_visit_is_still_told_apart_from_the_billed_or_other_insurance_one_at_every_minute_of_the_day(Issue428Fault fault)
+    {
+        var (adapter, _, means, tenant) = NewMock();
+
+        foreach (var time in EveryMinute())
+        {
+            var number = means.Arrange(tenant, fault, Day, Internal);
+            var sent = await M3Port.SubmitAsync(adapter, Send(tenant, number, time: time), Ct);
+            var found = await M3Port.FindAsync(adapter, Query(tenant, number, time: time), Ct); // 鍵に2件：受付時刻で1件に絞る
+
+            Assert.True(sent.IsAccepted && found.IsFound, $"{time:HH:mm}：{sent} / {found}");
+            Assert.Equal(sent.VisitRef, found.VisitRef);
+        }
+    }
+
+    [Theory]
+    [Trait("Req", "REQ-503-5")]
+    [Trait("Hazard", "HZ-107")]
+    [InlineData(Issue428Fault.PatientIdentityMissing)]
+    [InlineData(Issue428Fault.PatientKanaOutsideZeroRules)]
+    public async Task Issue1094_a_receipt_side_visit_with_a_faulty_identity_has_another_visit_time_at_every_minute_of_the_day(Issue428Fault fault)
+    {
+        var (adapter, _, means, tenant) = NewMock();
+
+        foreach (var time in EveryMinute())
+        {
+            var number = means.Arrange(tenant, fault, Day, Internal);
+            var found = await M3Port.FindAsync(adapter, Query(tenant, number, time: time), Ct);
+
+            Assert.True(found.IsFound, $"{time:HH:mm}：{found}");
+            Assert.NotEqual(time, found.Facts!.VisitTime);
+        }
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-503-5")]
+    [Trait("Hazard", "HZ-107")]
+    public async Task Issue1094_after_the_receipt_side_is_fixed_to_the_time_the_fault_used_the_inquiry_returns_that_time()
+    {
+        var (adapter, _, means, tenant) = NewMock();
+        var faultTime = new TimeOnly(7, 7, 0); // 故障で置く受付の時刻。直した後は、この時刻もそのまま返す
+        var number = means.Arrange(tenant, Issue428Fault.DifferentVisitAlreadyThere, Day, Internal);
+        _ = await M3Port.SubmitAsync(adapter, Send(tenant, number, time: faultTime), Ct);
+
+        means.FixReceiptSide(tenant, number, Day, Internal, faultTime, Physician);
+        var found = await M3Port.FindAsync(adapter, Query(tenant, number, time: faultTime), Ct);
+
+        Assert.Equal(new FactsView(Physician, Internal, faultTime), found.Facts);
+    }
+
     // ---------- 受入条件3：Found の項目が欠ける（M3B-05）と、同じ鍵の2つの受付（M3B-06） ----------
 
     [Fact]
