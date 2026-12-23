@@ -1,7 +1,7 @@
 // 候補の一覧（入力つきの一覧。薬・病名・検査の候補。visual-design.md 5.2節の入力欄と 5.5節の行の形を当てる。#664）。
 // キーボード：↓↑ で候補を移り、Enter で選ぶ。日本語の変換を確定する Enter では選ばない（UI-7-8）。Esc で一覧を閉じる。
 // 候補がない・読み込み中・読み込めないを、それぞれ別の文で出す（UI-6-10）。
-import { useId, useState, type ReactNode } from 'react'
+import { useId, useState, type ReactNode, type Ref } from 'react'
 import styles from './Candidates.module.css'
 
 export type CandidatesStatus = 'idle' | 'loading' | 'failed' | 'ready'
@@ -23,9 +23,15 @@ type Props<T> = {
   emptyText: string
   loadingText: string
   failedText: string
+  /** 欄の要素（窓の最初のフォーカスを置くときなど）。 */
+  inputRef?: Ref<HTMLInputElement>
+  /** 一覧を閉じない：Esc を欄で受けず、外（窓）に渡す（窓の中の候補の一覧。#547）。 */
+  keepOpen?: boolean
+  /** 選べない（欄を押せなくし、候補を押しても選ばない）。 */
+  disabled?: boolean
 }
 
-export function Candidates<T>({ label, hint, value, onChange, status, items, itemKey, renderItem, onPick, emptyText, loadingText, failedText }: Props<T>) {
+export function Candidates<T>({ label, hint, value, onChange, status, items, itemKey, renderItem, onPick, emptyText, loadingText, failedText, inputRef, keepOpen = false, disabled = false }: Props<T>) {
   const id = useId()
   const listId = `${id}-list`
   const hintId = `${id}-hint`
@@ -42,7 +48,7 @@ export function Candidates<T>({ label, hint, value, onChange, status, items, ite
     setActive(0)
   }
   const open = status !== 'idle' && closedFor !== value
-  const choosable = open && status === 'ready' && items.length > 0
+  const choosable = !disabled && open && status === 'ready' && items.length > 0
   const current = choosable ? Math.min(active, items.length - 1) : -1
   const optionId = (i: number) => `${id}-opt-${i}`
   return (
@@ -52,6 +58,8 @@ export function Candidates<T>({ label, hint, value, onChange, status, items, ite
       </label>
       <input
         id={id}
+        ref={inputRef}
+        disabled={disabled}
         role="combobox"
         aria-expanded={open}
         aria-controls={listId}
@@ -65,7 +73,7 @@ export function Candidates<T>({ label, hint, value, onChange, status, items, ite
           onChange(e.target.value)
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' && open) {
+          if (e.key === 'Escape' && open && !keepOpen) {
             e.preventDefault()
             e.stopPropagation()
             setClosedFor(value)
@@ -105,7 +113,10 @@ export function Candidates<T>({ label, hint, value, onChange, status, items, ite
                 aria-selected={i === current}
                 className={styles.option}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => onPick(item)}
+                aria-disabled={disabled || undefined}
+                onClick={() => {
+                  if (!disabled) onPick(item)
+                }}
               >
                 {renderItem(item)}
               </li>
