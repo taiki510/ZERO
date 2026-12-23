@@ -8,7 +8,7 @@
 //   (c) 印刷用の要素 #slip-print は index.html に置くか画面が作る。どちらでもよいよう、試験は同じ id の要素をすべて読む。
 //   (d) 受付に処方が2つあるとき、処方のまとまりは見出し（「処方 第2版（院外）」）を押すと選べる（17.2 は「選んだまとまり（選択中）」とだけ書く）。
 //   (e) 診察画面での処方の訂正・取消の操作（prescriptions-ui.md 10節の U-4）は、画面の設計も実装もまだない。17.5 の文を出すには要るので、
-//       U-4 にあるボタンの名前（［取消にする］）と、今ある確定の窓・病名の取消の窓の形に合わせた（openMyCorrection・cancelPrescription に集めた）。
+//       U-4 にあるボタンの名前（［取消にする］）と、今ある確定の窓・病名の取消の窓の形に合わせた（correctTo・cancelPrescription に集めた）。
 // 架空の患者だけを使う。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
