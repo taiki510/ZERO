@@ -5,8 +5,8 @@ namespace Zero.Api.Tests.Orders;
 
 /// <summary>
 /// 管理栄養士の一覧の「同一人物の疑い」の印（hasActiveIdentityLink）が、開いた患者の今の結び付け（患者を開いた応答の identityLinks）と一致する（#752。14.10 の1、UI-3-10）。
-/// 受入テスト NR13_request_and_appointment_rows_carry_the_same_identity_as_the_opened_patient は、開いた患者の応答にない項目名（hasActiveIdentityLink）と比べているため、
-/// 実装によらず落ちる。受入テストは実装者が直さない決まりなので、同じ照らしを正しい項目名でここに置く。
+/// 受入テスト NR13_request_and_appointment_rows_carry_the_same_identity_as_the_opened_patient は、結び付けた後の一覧だけを照らす。
+/// ここでは、結び付ける前（印が0件）と後（結び付けた2人の依頼と予約の4行だけ）の両方を照らす。
 /// </summary>
 [Trait("Issue", "752")]
 public sealed class Issue752WorklistIdentityTests : Issue537NutritionTestBase

@@ -455,11 +455,15 @@ public sealed class Issue752NutritionScreenApiTests : Issue538NutritionRecordTes
         foreach (var (owner, patient, where) in rows)
         {
             var banner = await OpenAsync(s.Clerk, owner);
-            foreach (var field in new[] { "patientId", "patientNumber", "name", "nameKana", "birthDate", "sex", "age", "hasSameKana", "hasActiveIdentityLink" })
+            foreach (var field in new[] { "patientId", "patientNumber", "name", "nameKana", "birthDate", "sex", "age", "hasSameKana" })
             {
                 Assert.True(patient.AsObject().ContainsKey(field), $"{where}の行の patient に {field} がない");
                 Assert.True(banner[field]!.ToString() == patient[field]!.ToString(), $"{where}の行の {field} が、開いた患者の値と違う");
             }
+
+            // 開いた患者の応答は、有効な「同一人物の疑い」の印を真偽でなく並び（identityLinks）で返す（patients.md 5.4）
+            Assert.True(patient.AsObject().ContainsKey("hasActiveIdentityLink"), $"{where}の行の patient に hasActiveIdentityLink がない");
+            Assert.True(banner["identityLinks"]!.AsArray().Count > 0 == (bool)patient["hasActiveIdentityLink"]!, $"{where}の行の hasActiveIdentityLink が、開いた患者の印の有無と違う");
         }
 
         // 印が本当に付く人と付かない人がいる（全部 false で通る試験にしない）
