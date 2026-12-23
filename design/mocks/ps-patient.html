@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：この患者の処方箋（#996）前の日の受付を開く入口</title>
+<link rel="stylesheet" href="ps.css">
+<link rel="stylesheet" href="rl.css">
+</head>
+<body>
+<!--
+  docs/specs/prescription-slips.md 17.9a の見本。D0 = 2026/12/17（木）10:25、医事職員。
+  場面：前の日（12/16）に渡した処方箋をなくした患者が来た。今日の受付はない。患者を探して開き、左の列の「この患者の処方箋」を開いた。
+  先頭の行（12/16 の受付。今の紙）を選んでいる。Enter で、その受付の処方箋の画面を開いて再発行する。薬名は出さない（8.4）。
+  値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 事務子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="k">患者ID</span><span class="pid mono">0000101</span><span>カクウ ハルコ</span><span class="name">架空 春子</span><span>1958/03/14（満68歳）</span><span>女</span></div>
+    <div class="marks"><span class="mark">同じ読みの患者あり</span><span class="mark allergy">アレルギー：あり（薬）</span><span class="stamp sub">10:18 時点</span></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">処方箋の対応待ち（2件）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者：架空 春子（0000101）</h2>
+        <ul>
+          <li><a href="#">患者の基本情報</a></li>
+          <li><a href="#" aria-current="page">この患者の処方箋</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>この患者の処方箋</h1>
+        <span><b>架空 春子</b>（患者ID <span class="mono">0000101</span>）</span>
+        <span class="spacer"></span>
+        <span class="sub">10:25 時点の内容</span><button>読み直す</button>
+      </div>
+      <div class="screen-body">
+        <div class="list-wrap">
+        <table class="list">
+          <thead><tr><th>受付</th><th>診療科</th><th>担当医</th><th>処方</th><th>最後の紙</th><th>紙の状態</th><th>交付</th><th>対応</th></tr></thead>
+          <tbody>
+            <tr class="selected" aria-selected="true"><td>2026/12/16（水）10:12<span class="row-mark"><b>選択中</b></span></td><td>糖尿病内科</td><td>架空 一郎</td><td>第1版（院外）</td><td>第1回　発行 12/16 10:50<br><span class="mono">5C00E7A2-1</span></td><td>今の紙</td><td>記録あり</td><td>―</td></tr>
+            <tr><td>2026/11/18（水）09:40</td><td>糖尿病内科</td><td>架空 一郎</td><td>第2版（院内）</td><td>第1回　発行 11/18 10:20<br><span class="mono">91D3B06E-1</span></td><td><span class="mark caution">古い版の紙（始末が要る）</span></td><td>記録がありません</td><td><span class="mark caution">古い紙の始末</span></td></tr>
+            <tr><td>2026/10/21（水）10:05</td><td>糖尿病内科</td><td>架空 一郎</td><td>第1版（院外）</td><td>まだ発行していません</td><td>―</td><td>―</td><td>―</td></tr>
+          </tbody>
+        </table>
+        </div>
+      </div>
+      <div class="selected-bar">
+        <div class="who">選んだ行：<b>2026/12/16（水）10:12 受付</b>　糖尿病内科　担当 架空 一郎　処方 第1版（院外）</div>
+        <div class="acts"><button class="primary">処方箋の画面を開く</button></div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

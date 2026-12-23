@@ -982,7 +982,7 @@ internal static partial class LabResultsEndpoints
         if (await store.FollowUpUnlinkAckByRequestAsync(requestId, ct) is { } previous)
         {
             await unitOfWork.RollbackAsync(ct);
-            return previous.FollowUpId == f.Id && previous.PatientId == patient.Value ? Results.Ok(new { followUpId = f.Id }) : RequestIdReused();
+            return previous.FollowUpId == f.Id && previous.PatientId == patient.Value ? Results.Ok(new { followUpId = f.Id, ackedBy = "this-request" }) : RequestIdReused();
         }
 
         if (f.Unlinked is null)
@@ -1002,10 +1002,11 @@ internal static partial class LabResultsEndpoints
                 "この対応の担当の職種か医師だけが記録できます");
         }
 
-        if (f.UnlinkAck is not null)
+        if (f.UnlinkAck is { } earlier)
         {
+            // 送り直しの前に別の操作が記録していた：今回のメモは残っていない。画面が「自分の記録が届いていた」と取り違えないよう、誰の記録かを返す（HZ-572）
             await unitOfWork.RollbackAsync(ct);
-            return Results.Ok(new { followUpId = f.Id });
+            return Results.Ok(new { followUpId = f.Id, ackedBy = earlier.By == store.CurrentStaff.Value ? "self-earlier" : "other-staff" });
         }
 
         try
@@ -1020,6 +1021,6 @@ internal static partial class LabResultsEndpoints
 
         recorder.Record(new AuditEvent(AuditAction.LabFollowUpUnlinkAcked, AuditOutcome.Succeeded) { Patient = patient, Target = FollowUpTarget(f.Id) });
         await unitOfWork.CommitAsync(ct);
-        return Results.Json(new { followUpId = f.Id }, statusCode: StatusCodes.Status201Created);
+        return Results.Json(new { followUpId = f.Id, ackedBy = "this-request" }, statusCode: StatusCodes.Status201Created);
     }
 }

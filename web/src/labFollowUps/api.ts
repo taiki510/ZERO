@@ -202,5 +202,16 @@ export const ackCorrection = (followUpId: string, patientId: string, requestId: 
 export const ackBlocked = (followUpId: string, patientId: string, requestId: string, rejectionId: string): Promise<ApiResult<null>> =>
   call('POST', `/api/lab-followups/${enc(followUpId)}/blocked-correction-acks`, ignore, { requestId, patientId, rejectionId })
 
-export const ackUnlink = (followUpId: string, patientId: string, requestId: string, note: string): Promise<ApiResult<null>> =>
-  call('POST', `/api/lab-followups/${enc(followUpId)}/unlink-acks`, ignore, { requestId, patientId, note: note === '' ? null : note })
+/**
+ * 取消の知らせに残っている確かめの記録が、誰のものか（6.7 の ackedBy）。this-request：この操作（送り直しを含む）。self-earlier：自分が別の操作で先に。
+ * other-staff：別の職員が先に。応答になければ unknown（自分の記録とみなさない。メモが残っていないことがあるため）。
+ */
+export type UnlinkAckedBy = 'this-request' | 'self-earlier' | 'other-staff' | 'unknown'
+
+const parseAckedBy = (value: unknown): UnlinkAckedBy => {
+  const by = isRecord(value) ? value.ackedBy : undefined
+  return by === 'this-request' || by === 'self-earlier' || by === 'other-staff' ? by : 'unknown'
+}
+
+export const ackUnlink = (followUpId: string, patientId: string, requestId: string, note: string): Promise<ApiResult<UnlinkAckedBy>> =>
+  call('POST', `/api/lab-followups/${enc(followUpId)}/unlink-acks`, parseAckedBy, { requestId, patientId, note: note === '' ? null : note })
