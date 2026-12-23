@@ -24,6 +24,8 @@ timeout 60 gh issue list --state open --limit 500 --json number,title,labels,mil
 timeout 60 gh issue list --state open --label owner-decision --json number,comments >"$tmp/decisions.json" 2>/dev/null &
 timeout 60 gh run list --branch main --limit 40 --json workflowName,status,conclusion,headSha,createdAt,databaseId \
   >"$tmp/runs.json" 2>/dev/null &
+timeout 60 gh run list --branch main --workflow ci.yml --event schedule --limit 5 --json status,conclusion,headSha,createdAt,databaseId \
+  >"$tmp/daily.json" 2>/dev/null &
 timeout 100 scripts/usage-check.sh >"$tmp/usage" 2>&1 &
 wait
 
@@ -54,6 +56,12 @@ jq -er 'if type != "array" then error("x") else . end
   | map(select(.conclusion != "cancelled")) | if length == 0 then "実行なし" else group_by(.workflowName)[] | max_by(.createdAt)
     | "\(.workflowName)：\(if .status == "completed" then .conclusion else .status end)（\(.headSha[:7])、\(.createdAt)、実行 \(.databaseId)）" end' \
   "$tmp/runs.json" 2>/dev/null || unread "main のCI"
+# main へのプッシュのCIは関係のないジョブを省くので、毎日の全件が落ちていても success になる。別の行に出して隠れないようにする（#1031）
+jq -er 'if type != "array" then error("x") else . end
+  | map(select(.status == "completed")) | if length == 0 then "毎日の全件：終わった実行なし" else max_by(.createdAt)
+    | "毎日の全件：\(.conclusion)（\(.headSha[:7])、\(.createdAt)、実行 \(.databaseId)）"
+      + (if .conclusion == "success" then "" else "。後のプッシュのCIが通っていても、直っているとは限らない" end) end' \
+  "$tmp/daily.json" 2>/dev/null || unread "毎日の全件のCI"
 
 section "開いているPR"
 # CI は、同じ名前の検査のうち最後に始まったものだけを数える（取り消されて動き直した古い実行を失敗に数えない）

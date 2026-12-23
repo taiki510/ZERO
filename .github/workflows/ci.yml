@@ -1,7 +1,8 @@
 # 自動検査（関門）：ビルド・テスト・コンテナ。この定義を変更できるのは基盤担当だけで、変更には独立レビューと gate-change-approved ラベルが要る。
 # 文書だけの変更では動かない（秘密情報の検査は secrets.yml、関門の変更検知は gate-guard.yml で常に動く）。
 # PRでは、最初のジョブ（changes）が比較元との差分から流すジョブを決め、関係のないジョブを飛ばす（#620。規則は scripts/ci-select-jobs.sh）。
-# main へのプッシュでは changes を動かさず、すべてのジョブを流す。迷ったとき（判定できない、changes が落ちた）は流す側に倒すため、
+# main へのプッシュでは、PRのCIで同じ中身を確かめたジョブと、最後に通った main から関係する変更のないジョブを飛ばす（#1031。規則は
+# scripts/ci-main-jobs.sh）。毎日1回、すべてのジョブを流す。迷ったとき（判定できない、changes が落ちた）は流す側に倒すため、
 # 各ジョブの条件は「changes が false と答えたときだけ飛ばす」（!= 'false'）の形にする。
 # 実行先はリポジトリ変数 CI_RUNS_ON で切り替える（例：["self-hosted","linux","x64","zero"]）。未設定なら GitHub のホストランナー（ADR-0010）。
 # 外部アクションはコミットのハッシュで、コンテナはダイジェストで固定する。更新は Dependabot の PR で行う。
@@ -13,16 +14,21 @@ on:
   push:
     branches: [main]
     paths-ignore: ["docs/**", "**/*.md"]
+  # 飛ばしたジョブの補い：毎日 4:23（日本時間）に、main ですべてのジョブを流す（#1031）
+  schedule:
+    - cron: "23 19 * * *"
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # 取り消すのはPRの古い実行だけにする（#517・#518）。main へのプッシュは取り消さず、順に検査し切る。
+  # 毎日の全件は別のグループにする（main へのプッシュの待ちに置き換えられて流れない日が出ないように。#1031）
+  group: ci-${{ github.event_name == 'schedule' && 'daily' || github.ref }}
+  # 動いている実行を取り消すのは、PRの古い実行だけにする（#517・#518）。main では、動いている実行は最後まで流す。
   # PMは1周で main に2回続けてプッシュするので、取り消すと main の実行がほぼ毎周止められ、
   # 止められた git がセルフホストのランナーにロックファイルを残す原因になっていた。
-  # 待ちは同じグループで1件だけ（新しいものが古い待ちに置き換わる）なので、main の実行が積み上がることはない。
+  # 待ちは同じグループで1件だけで、main でも、待っている実行は新しいプッシュの実行に置き換わって取り消される（#521）。
+  # 取り消された分の変更は、次の実行が「最後に通った main からの差」に含めて確かめる（scripts/ci-main-jobs.sh）。
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -33,9 +39,13 @@ jobs:
   # PRの変更の種類から、流すジョブを決める（#620）。どのPRでも同じ重いジョブが3台のランナーに並び、待ちが実行より長くなっていたため。
   # 受入テストのブランチ（test/）で試験と文書だけを変えたPRでは、実装がないと落ちるジョブを流さない（取り込みの検査が止める）。
   # 規則と試験は scripts/ci-select-jobs.sh・scripts/test-ci-select-jobs.sh（関門のファイル）。
+  # main へのプッシュでは scripts/ci-main-jobs.sh が決める（#1031）。PRでは、試した中身の印を成果物の名前にして残し、main の実行が探す。
   changes:
     name: 流すジョブを決める（変更の種類から）
-    if: ${{ github.event_name == 'pull_request' }}
+    if: ${{ github.event_name != 'schedule' }}
+    permissions:
+      contents: read
+      actions: read # main の実行が、PRのCIの結果と印を読む
     runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
     timeout-minutes: 5
     outputs:
@@ -58,7 +68,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
-      - name: 比較元との差分から流すジョブを決める（scripts/ci-select-jobs.sh）
+      - name: 流すジョブを決める（PRは scripts/ci-select-jobs.sh、main は scripts/ci-main-jobs.sh）
         id: select
         shell: bash
         env:
@@ -66,10 +76,36 @@ jobs:
           EVENT: ${{ github.event_name }}
           BRANCH: ${{ github.head_ref }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          GH_TOKEN: ${{ github.event_name == 'push' && github.token || '' }}
         run: |
-          scripts/ci-select-jobs.sh "$EVENT" "$BRANCH" --git "$HEAD_SHA" >"$RUNNER_TEMP/ci-select.txt"
+          if [[ "$EVENT" == pull_request ]]; then
+            scripts/ci-select-jobs.sh "$EVENT" "$BRANCH" --git "$HEAD_SHA" >"$RUNNER_TEMP/ci-select.txt"
+          else
+            scripts/ci-main-jobs.sh select "$EVENT" >"$RUNNER_TEMP/ci-select.txt" 2>"$RUNNER_TEMP/ci-select.log"
+            cat "$RUNNER_TEMP/ci-select.log"
+            { echo '### main で流すジョブを決めた理由（scripts/ci-main-jobs.sh）'; echo '```'; cat "$RUNNER_TEMP/ci-select.log"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+          fi
           cat "$RUNNER_TEMP/ci-select.txt" >>"$GITHUB_OUTPUT"
           { echo '### 流すジョブ（scripts/ci-select-jobs.sh。理由はこの手順の記録）'; echo '```'; cat "$RUNNER_TEMP/ci-select.txt"; echo '```'; } >>"$GITHUB_STEP_SUMMARY"
+      # 試した中身（試しの取り込みのコミット）の印。残せなくても、main で流し直すだけなので落とさない
+      - name: 試した中身の印を作る（PRだけ。scripts/ci-main-jobs.sh key）
+        id: key
+        if: ${{ github.event_name == 'pull_request' }}
+        continue-on-error: true
+        shell: bash
+        run: |
+          key="$(scripts/ci-main-jobs.sh key)"
+          echo "$key" >"$RUNNER_TEMP/ci-key.txt"
+          echo "key=$key" >>"$GITHUB_OUTPUT"
+      - name: 印を成果物の名前にして残す（PRだけ）
+        if: ${{ github.event_name == 'pull_request' && steps.key.outputs.key != '' }}
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-key-${{ steps.key.outputs.key }}
+          path: ${{ runner.temp }}/ci-key.txt
+          retention-days: 14
+          overwrite: true
 
   backend:
     # 試験を2つの組に分け、別々のランナーで並べて流す（#947。設計と比べた案は docs/specs/ci-backend-test-split.md）。
@@ -78,7 +114,7 @@ jobs:
     # ジョブの ID は変えない：後ろのジョブが見る needs.backend.result は2つの組をまとめた結果で、どちらかが落ちれば success にならない
     name: バックエンド（ビルド・テスト ${{ matrix.part }}/2）
     needs: [changes]
-    # !cancelled()：changes が飛ばされた（main へのプッシュ）・落ちたときも、この条件で決める（ないと一緒に飛ばされる）
+    # !cancelled()：changes が飛ばされた（毎日の全件）・落ちたときも、この条件で決める（ないと一緒に飛ばされる）
     if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
     strategy:
       # 片方が落ちても、もう片方は最後まで流す（落ちた試験の全体を見せ、時間切れの取り消しと紛れさせない）
@@ -148,6 +184,8 @@ jobs:
       # tests/ だけを変えたPRでは運用のスクリプトのジョブが流れないので、ここでも流す（数秒）
       - name: 流すジョブの選び方の試験（試験が読むファイルとの突き合わせを含む。scripts/test-ci-select-jobs.sh）
         run: scripts/test-ci-select-jobs.sh
+      - name: 手元の検査で流すものの選び方の試験（モジュール・試験のフォルダを足したときの表の漏れ。scripts/test-verify-scope.sh。#1031）
+        run: scripts/test-verify-scope.sh
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
@@ -298,54 +336,9 @@ jobs:
           [ -d "$git_dir" ] || exit 0
           find "$git_dir" -type f -name '*.lock' -print -delete
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: イメージの固定（ワークフローのイメージが deploy/compose.yaml と同じ参照か。検査そのものの試験も含む）
-        run: scripts/test-check-image-pins.sh
-      - name: 連続運転の試験（scripts/pm-loop.sh・pm-cycle.sh・usage-check.sh。本物の claude は呼ばない）
-        run: scripts/host/test-pm-loop.sh
-      - name: 作業 VM と Claude Code 実行環境の SSH 通信の試験
-        run: python3 scripts/host/test-claude-transport.py
-      - name: 連続運転の止まりの知らせの試験（scripts/host/stall-watch.sh。偽の gh・curl と偽の担当で試す。#277）
-        run: scripts/host/test-stall-watch.sh
-      - name: 仮想マシンの起こし役の試験（scripts/host/cloud-wake.sh。偽の定期実行の API・gh と使い捨ての origin で、起こす・起こさないを確かめる。#691）
-        run: scripts/host/test-cloud-wake.sh
-      - name: 別のプロセスの担当の試験（scripts/agents.sh と関わるフック。本物の claude は呼ばない。ADR-0025）
-        run: scripts/host/test-agents.sh
-      - name: チケットごとの総量の記録の試験（scripts/ticket-metrics.sh。偽の gh と偽の担当の記録で数え方を確かめる。#276）
-        run: scripts/test-ticket-metrics.sh
-      - name: PMの周の初めの状況確認の試験（scripts/pm-status.sh。偽の gh と偽の担当で、まとめ方と読めないときの扱いを確かめる）
-        run: scripts/test-pm-status.sh
-      - name: クラウドのセッションで使う gh の代わりの試験（scripts/cloud/gh-path/gh。偽の gh api で、送る要求と出力を確かめる。#675）
-        run: scripts/cloud/test-gh-rest.sh
-      - name: 重い試験の同時実行の上限の試験（scripts/heavy-slot.sh。使い捨ての枠の置き場で、待つ・待ちの上限・止められた担当の枠が外れることを確かめる。#638）
-        run: scripts/test-heavy-slot.sh
-      - name: バックエンドの試験を2つの組に分けて流すスクリプトの試験（scripts/ci-backend-tests.sh。偽の dotnet で、全件が流れることと、マトリクスの番号から絞り込みまでのつなぎ目を確かめる。#947）
-        run: scripts/test-ci-backend-tests.sh
-      - name: 作業 VM の残りものの片付けの試験（scripts/host/cleanup-leftovers.sh。偽の docker で、既定では消さないこと・動いているものに触れないことを確かめる。#812）
-        run: scripts/host/test-cleanup-leftovers.sh
-      - name: 関門の変更検知の試験（scripts/gate-guard.sh。使い捨てのリポジトリで検知する・しないを確かめる）
-        run: scripts/test-gate-guard.sh
-      - name: 撮影集を置き場に置く手順の試験（scripts/album-publish.sh。使い捨ての送り先で、送るもの・止めるもの・main を変えないことを確かめる。#665）
-        run: scripts/test-album-publish.sh
-      - name: クラウドの PM の周と担当のフックの試験（.claude/hooks/cloud-agent-budget.sh・guard-pm-agent.sh、scripts/cloud/worker-start.sh。#677）
-        run: scripts/cloud/test-cloud-hooks.sh
-      - name: クラウドのセッションで verify を環境の理由で落とさない仕組みの試験（scripts/cloud/remote-flag.sh・fetch-fhir-packages.sh の終了コード。#747）
-        run: scripts/cloud/test-cloud-verify.sh
-      - name: PM の周の使用量の数え方の試験（scripts/cloud/session-usage.sh。架空のセッションの記録で、重ねて数えないこと・取れないときに止めないことを確かめる。#746）
-        run: scripts/cloud/test-session-usage.sh
-      - name: クラウドのセッションの作業コピーを最新の origin の main にそろえる試験（scripts/cloud/sync-main.sh。使い捨ての origin と浅い作業コピーで、そろうこと・書きかけがあれば止まることを確かめる。#791）
-        run: scripts/cloud/test-sync-main.sh
-      - name: 流すジョブの選び方の試験（scripts/ci-select-jobs.sh。種類ごとの例と、使い捨てのリポジトリの試しの取り込みで確かめる。#620）
-        run: scripts/test-ci-select-jobs.sh
-      - name: 作業コピーごとのアプリの起動の試験（scripts/dev-app.sh。偽の docker で共有のDBに向かないこと、compose の構成でポートの公開先を確かめる）
-        run: scripts/test-dev-app.sh
-      - name: 取り込み前の検査とフックの試験（.claude/hooks/check-merge-ready.sh・guard-pm-actions.sh。偽の gh で試す）
-        run: .claude/hooks/test-guard-pm-actions.sh
-      - name: トークンを外へ送らせない設定とフックの試験（.claude/settings.json・guard-credentials.sh・guard-webfetch.sh・load-env.sh）
-        run: .claude/hooks/test-guard-credentials.sh
-      - name: 役割ごとの関門のフックの試験（.claude/hooks/agent-role.sh。Agent ツールで動かした担当と、別のプロセスの担当。#676）
-        run: .claude/hooks/test-agent-role.sh
-      - name: フックを古い bash（macOS 標準の 3.2）で試す（.claude/hooks/test-old-bash.sh。deploy/compose.yaml の oldbash のイメージで。#232）
-        run: .claude/hooks/test-old-bash.sh
+      # 試験の一覧と、同時に流す数は scripts/ops-tests.sh。試験ごとの結果と秒数は、ジョブの要約に出る（#1031）
+      - name: 運用のスクリプトとフックの試験（偽の claude・gh・docker で。本物は呼ばない）
+        run: scripts/ops-tests.sh
 
   container:
     name: コンテナ（ビルド・部品表）

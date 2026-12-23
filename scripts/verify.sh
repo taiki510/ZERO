@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
-# 完了前の確認をまとめて行う。CIと同じ検査を手元で通す。開発担当は作業の終わりに必ずこれを通す。
-# 使い方: scripts/verify.sh [--full]
-#   --full  コンテナイメージのビルドと、ブラウザの通し試験（scripts/dev-app.sh up・e2e）も行う
+# 完了前の確認をまとめて行う。変更に関係する検査を手元で通す。開発担当は作業の終わりに必ずこれを通す。
+# 何を流すかは、main との差（未コミットを含む）から scripts/verify-scope.sh が選ぶ（#1031）。バックエンドの全件は、取り込みの前に
+# PRのCIが必ず流す。関係する試験を決められない変更と、main との差がないときは、手元でも全部を流す。
+# 使い方: scripts/verify.sh [--all | --full]
+#   --all   選ばずに、全部の検査を流す
+#   --full  --all に加えて、コンテナイメージのビルドと、ブラウザの通し試験（scripts/dev-app.sh up・e2e）も行う
 # テスト用DB: 環境変数 ZERO_TEST_DB があればそれを使い、なければ deploy/compose.yaml の開発用DBを起動して使う。
 # 重い区間（バックエンドのビルド・試験、--full のコンテナのビルドと通し試験）は、仮想マシンの中で同時に流す数に上限がある
 # （既定1。#812。ZERO_HEAVY_SLOTS で変えられる。上限に達していれば空くまで待つ。待ちの上限は ZERO_HEAVY_WAIT_MAX 秒、既定900。
@@ -39,114 +42,90 @@ verify_start_state="$(verify_worktree_state || true)"
 # 外すのは、バックエンドの Status=Pending の試験と、画面の試験（vitest）だけ。ビルド・lint・型検査・スクリプトの試験は流す
 verify_acceptance=false
 verify_branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
-if [[ "$verify_branch" == test/* ]]; then
-  verify_base="$(git merge-base origin/main HEAD 2>/dev/null || true)"
-  if [[ -n "$verify_base" ]]; then
-    verify_changed="$({ git -c core.quotePath=false diff --no-renames --name-only "$verify_base"; git ls-files --others --exclude-standard; } 2>/dev/null)"
-    if printf '%s\n' "$verify_changed" | scripts/ci-select-jobs.sh pull_request "$verify_branch" --files 2>/dev/null | grep -qx 'acceptance=true'; then
-      verify_acceptance=true
-      echo "verify: 実装前の受入テストのブランチ（$verify_branch）。Status=Pending のバックエンド試験と画面の試験（vitest）は流しません（#881）"
-    fi
+verify_base="$(git merge-base origin/main HEAD 2>/dev/null || true)"
+verify_changed=""
+if [[ -n "$verify_base" ]]; then
+  verify_changed="$({ git -c core.quotePath=false diff --no-renames --name-only "$verify_base"; git ls-files --others --exclude-standard; } 2>/dev/null)"
+fi
+if [[ "$verify_branch" == test/* && -n "$verify_changed" ]]; then
+  if printf '%s\n' "$verify_changed" | scripts/ci-select-jobs.sh pull_request "$verify_branch" --files 2>/dev/null | grep -qx 'acceptance=true'; then
+    verify_acceptance=true
+    echo "verify: 実装前の受入テストのブランチ（$verify_branch）。Status=Pending のバックエンド試験と画面の試験（vitest）は流しません（#881）"
   fi
 fi
 
-step "コンテナイメージの固定（ワークフローと compose.yaml の一致。検査そのものの試験も含む）"
-scripts/test-check-image-pins.sh
-
-if [[ -z "${ZERO_TEST_DB:-}" ]]; then
-  step "テスト用DBの起動"
-  docker compose -f deploy/compose.yaml up -d --wait db
+# 流す検査を選ぶ（#1031）。答えが読めなければ全部を流す（各段の条件は「流さないと答えたときだけ飛ばす」の形にする）
+verify_scope=""
+if [[ "${1:-}" != --all && "${1:-}" != --full ]]; then
+  verify_scope="$(printf '%s\n' "$verify_changed" | scripts/verify-scope.sh "${verify_branch:-detached}" || true)"
+fi
+scope_of() { sed -nE "s/^$1=(.*)\$/\1/p" <<<"$verify_scope"; }
+verify_backend="$(scope_of backend)"
+verify_filter=()
+if [[ "$verify_backend" == some ]]; then
+  # --filter-namespace は下の名前空間を含まないので、.* も書く。直下の名前空間（モジュールの構造の試験など）はいつも流す
+  verify_filter=(--filter-namespace Zero.Api.Tests)
+  for ns in $(scope_of namespaces); do verify_filter+=("Zero.Api.Tests.$ns" "Zero.Api.Tests.$ns.*"); done
 fi
 
-step "バックエンド: 復元（ロックファイル固定・脆弱性検査）"
-dotnet restore --locked-mode
-step "重い試験の枠を取る（バックエンドのビルドと試験。同時に流す数の上限）"
-heavy_slot_acquire "バックエンドのビルドと試験"
 heavy_start=$SECONDS
-step "バックエンド: ビルド（警告はエラー）"
-# 出力はファイルに受けてから表示する（パイプにすると、dotnet が裏に残す MSBuild のノードが出力の口を持ったままで、終わりを待ち続けうる）
-build_log="$(mktemp)"
-build_rc=0
-dotnet build --no-restore -c Release >"$build_log" 2>&1 9>&- || build_rc=$?
-cat "$build_log"
-# MSBuild の子プロセスが異常終了した（MSB4166。資源の不足とみられる。#881）ときだけ、ビルドサーバーを止め、並列度を下げて1回だけ流し直す。
-# コンパイルの誤り・警告（エラー扱い）では流し直さない。流し直しても落ちれば、そのまま失敗にする
-if (( build_rc != 0 )) && grep -q 'MSB4166' "$build_log"; then
-  echo "verify: MSBuild の子プロセスが異常終了しました（MSB4166）。ビルドサーバーを止め、並列度を2に下げて1回だけ流し直します。"
-  dotnet build-server shutdown 9>&- || true
-  dotnet build --no-restore -c Release -maxcpucount:2 9>&-
-elif (( build_rc != 0 )); then
+heavy_backend=0
+if [[ "$verify_backend" != none ]]; then
+  if [[ -z "${ZERO_TEST_DB:-}" ]]; then
+    step "テスト用DBの起動"
+    docker compose -f deploy/compose.yaml up -d --wait db
+  fi
+
+  step "バックエンド: 復元（ロックファイル固定・脆弱性検査）"
+  dotnet restore --locked-mode
+  step "重い試験の枠を取る（バックエンドのビルドと試験。同時に流す数の上限）"
+  heavy_slot_acquire "バックエンドのビルドと試験"
+  heavy_start=$SECONDS
+  step "バックエンド: ビルド（警告はエラー）"
+  # 出力はファイルに受けてから表示する（パイプにすると、dotnet が裏に残す MSBuild のノードが出力の口を持ったままで、終わりを待ち続けうる）
+  build_log="$(mktemp)"
+  build_rc=0
+  dotnet build --no-restore -c Release >"$build_log" 2>&1 9>&- || build_rc=$?
+  cat "$build_log"
+  # MSBuild の子プロセスが異常終了した（MSB4166。資源の不足とみられる。#881）ときだけ、ビルドサーバーを止め、並列度を下げて1回だけ流し直す。
+  # コンパイルの誤り・警告（エラー扱い）では流し直さない。流し直しても落ちれば、そのまま失敗にする
+  if (( build_rc != 0 )) && grep -q 'MSB4166' "$build_log"; then
+    echo "verify: MSBuild の子プロセスが異常終了しました（MSB4166）。ビルドサーバーを止め、並列度を2に下げて1回だけ流し直します。"
+    dotnet build-server shutdown 9>&- || true
+    dotnet build --no-restore -c Release -maxcpucount:2 9>&-
+  elif (( build_rc != 0 )); then
+    rm -f "$build_log"
+    exit "$build_rc"
+  fi
   rm -f "$build_log"
-  exit "$build_rc"
+  step "バックエンド: テスト"
+  if [[ "$verify_acceptance" == true ]]; then
+    # 実装前の受入テストのブランチ（#881）：実装がないと落ちる前提の試験（Status=Pending）だけを外す。ビルド・ほかの試験は流す
+    with_remote_flag dotnet test --no-build -c Release "${verify_filter[@]}" --filter-not-trait "Status=Pending" 9>&-
+  else
+    with_remote_flag dotnet test --no-build -c Release "${verify_filter[@]}" 9>&-
+  fi
+  heavy_slot_release
+  echo "verify: 枠を取ってから返すまで $((SECONDS - heavy_start)) 秒（バックエンドのビルドと試験）"
+  heavy_backend=$((SECONDS - heavy_start))
 fi
-rm -f "$build_log"
-step "バックエンド: テスト"
-if [[ "$verify_acceptance" == true ]]; then
-  # 実装前の受入テストのブランチ（#881）：実装がないと落ちる前提の試験（Status=Pending）だけを外す。ビルド・ほかの試験は流す
-  with_remote_flag dotnet test --no-build -c Release --filter-not-trait "Status=Pending" 9>&-
-else
-  with_remote_flag dotnet test --no-build -c Release 9>&-
+
+if [[ "$(scope_of ops)" != false ]]; then
+  step "運用のスクリプトとフックの試験（一覧は scripts/ops-tests.sh。時間のかかるものはCIだけで流す）"
+  scripts/ops-tests.sh --local
+elif [[ "$verify_backend" != none ]]; then
+  step "CIで流すジョブと、手元で流す検査の選び方の試験（試験が読むファイルとの突き合わせ、モジュールの表の漏れ）"
+  scripts/test-ci-select-jobs.sh
+  scripts/test-verify-scope.sh
 fi
-heavy_slot_release
-echo "verify: 枠を取ってから返すまで $((SECONDS - heavy_start)) 秒（バックエンドのビルドと試験）"
-heavy_backend=$((SECONDS - heavy_start))
 
-step "重い試験の同時実行の上限の試験（使い捨ての枠の置き場で、待つ・待ちの上限・止められた担当の枠が外れる）"
-scripts/test-heavy-slot.sh
-
-step "CIのバックエンドの試験を2つの組に分けて流すスクリプトの試験（偽の dotnet で、全件が流れることと ci.yml のつなぎ目。#947）"
-scripts/test-ci-backend-tests.sh
-
-step "作業 VM の残りものの片付けの試験（偽の docker で、既定では消さないこと・触れてはいけないものを候補にしないこと。#812）"
-scripts/host/test-cleanup-leftovers.sh
-
-step "関門の変更検知の試験"
-scripts/test-gate-guard.sh
-
-step "撮影集を置き場に置く手順の試験（使い捨ての送り先。#665）"
-scripts/test-album-publish.sh
-
-step "CIで流すジョブの選び方の試験（種類ごとの例と、使い捨てのリポジトリの試しの取り込み）"
-scripts/test-ci-select-jobs.sh
-
-step "クラウドの PM の周と担当のフックの試験（持ち時間・使用量の知らせと止め、Agent ツールの止め）"
-scripts/cloud/test-cloud-hooks.sh
-
-step "クラウドのセッションで verify を環境の理由で落とさない仕組みの試験（印を渡す先、FHIR パッケージの取得の終了コード。#747）"
-scripts/cloud/test-cloud-verify.sh
-
-step "PM の周の使用量の数え方の試験（架空のセッションの記録。#746）"
-scripts/cloud/test-session-usage.sh
-
-step "クラウドのセッションの作業コピーを最新の origin の main にそろえる試験（使い捨ての origin と浅い作業コピー。#791）"
-scripts/cloud/test-sync-main.sh
-
-step "作業コピーごとのアプリの起動の試験（偽の docker と、重ね合わせた compose の構成）"
-scripts/test-dev-app.sh
-
-step "チケットごとの総量の記録の試験（偽の gh と偽の担当の記録）"
-scripts/test-ticket-metrics.sh
-
-step "PMの周の初めの状況確認の試験（偽の gh と偽の担当）"
-scripts/test-pm-status.sh
-
-step "クラウドのセッションで使う gh の代わりの試験（偽の gh api）"
-scripts/cloud/test-gh-rest.sh
-
-step "取り込み前の検査とフックの試験"
-.claude/hooks/test-guard-pm-actions.sh
-
-step "トークンを外へ送らせない設定とフックの試験"
-.claude/hooks/test-guard-credentials.sh
-
-step "役割ごとの関門のフックの試験（Agent ツールで動かした担当を含む）"
-.claude/hooks/test-agent-role.sh
-
-step "画面: lint・型検査・テスト・ビルド"
-if [[ "$verify_acceptance" == true ]]; then
-  (cd web && npm ci --no-audit --no-fund && npm run lint && npm run typecheck && npm run build)
-else
-  (cd web && npm ci --no-audit --no-fund && npm run check)
+if [[ "$(scope_of frontend)" != false ]]; then
+  step "画面: lint・型検査・テスト・ビルド"
+  if [[ "$verify_acceptance" == true ]]; then
+    (cd web && npm ci --no-audit --no-fund && npm run lint && npm run typecheck && npm run build)
+  else
+    (cd web && npm ci --no-audit --no-fund && npm run check)
+  fi
 fi
 
 if [[ "${1:-}" == "--full" ]]; then
@@ -167,7 +146,11 @@ verify_record_pass "$verify_root" "$verify_start_state"
 # ときの出力を捨てるので、ファイルにも残す。書けなくても verify の結果は変えない
 heavy_total=$((SECONDS - heavy_start))
 echo "verify: 枠を取ってから verify の終わりまで ${heavy_total} 秒"
-{ mkdir -p "$HOME/.local/state/zero" && printf '%s backend=%s total=%s full=%s acceptance=%s\n' "$(date -u +%FT%TZ)" \
-  "$heavy_backend" "$heavy_total" "$([[ "${1:-}" == --full ]] && echo yes || echo no)" "$verify_acceptance" \
+{ mkdir -p "$HOME/.local/state/zero" && printf '%s backend=%s total=%s full=%s acceptance=%s scope=%s\n' "$(date -u +%FT%TZ)" \
+  "$heavy_backend" "$heavy_total" "$([[ "${1:-}" == --full ]] && echo yes || echo no)" "$verify_acceptance" "${verify_backend:-all}" \
   >>"$HOME/.local/state/zero/verify-durations.log"; } 2>/dev/null || true
-printf '\nverify: すべて通過\n'
+if [[ -z "$verify_scope" || "$verify_backend" == all ]]; then
+  printf '\nverify: すべて通過\n'
+else
+  printf '\nverify: 変更に関係する検査はすべて通過（バックエンドの全件は、PRのCIが流す）\n'
+fi

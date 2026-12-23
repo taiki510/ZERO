@@ -52,7 +52,7 @@
 
 ## よく使うコマンド
 
-- まとめて確認（CIと同じ検査）：`scripts/verify.sh`（コンテナも含めるなら `--full`）
+- まとめて確認（変更に関係する検査。全件はPRのCIが流す）：`scripts/verify.sh`（全部を流すなら `--all`、コンテナと通し試験も含めるなら `--full`）
 - 開発用DBの起動：`docker compose -f deploy/compose.yaml up -d --wait db`
 - バックエンド：`dotnet build` / `dotnet test`（テストはDBが要る。接続先は環境変数 `ZERO_TEST_DB`、未設定なら開発用DB）
 - 画面：`cd web && npm ci && npm run check`
