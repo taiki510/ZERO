@@ -44,6 +44,7 @@ async function logout(page: Page): Promise<void> {
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '業務の行き先' })
 
+/** name は保存されている形（語の間は全角の空白1つ。patients.md 4.3）で、紙の生の文字とそのまま照らせる。 */
 type Visit = { name: string; number: string; birthDate: string; patientId: string; encounterId: string }
 
 /** 準備（API。医事職員で）：架空の患者と、担当医 dev-doctor の受付を作り、「保険なし」を選ぶ（選んでいない受付の処方は刷れない。3.9）。 */
@@ -53,6 +54,9 @@ async function prepareVisit(page: Page, kana: string, birthDate: string, name: s
     requestId: crypto.randomUUID(), name, nameKana: kana, birthDate, sex: 'male', postalCode: null, address: null, phone: null,
     ...(distinctFrom.length === 0 ? {} : { duplicateDecision: { kind: 'register_as_distinct', candidatePatientIds: distinctFrom } }),
   })
+  // 登録に送った氏名の形のまま照らすと、紙に「現れない」の確かめが必ず通る空振りになるので、保存された形をサーバーから読む
+  const found = (await apiOk(page, 'POST', '/api/patients/search', { patientNumber: String(patient.patientNumber) })).results as { patientId: string; name: string }[]
+  expect(found.map((r) => [r.patientId, r.name])).toEqual([[patient.patientId, name.replace(' ', '　')]])
   const physician = options.physicians.find((p) => p.displayName === '架空 医師')
   const department = options.departments.find((d) => d.name === '内科')
   if (physician === undefined || department === undefined) throw new Error('受付の選択肢に、担当医 dev-doctor か内科がない')
@@ -62,7 +66,7 @@ async function prepareVisit(page: Page, kana: string, birthDate: string, name: s
   await apiOk(page, 'POST', `/api/encounters/${String(encounter.encounterId)}/insurance-selections`, {
     requestId: crypto.randomUUID(), patientId: patient.patientId, expectedSelectionId: null, medical: null, publicExpenses: [],
   })
-  return { name, number: String(patient.patientNumber).padStart(7, '0'), birthDate, patientId: String(patient.patientId), encounterId: String(encounter.encounterId) }
+  return { name: found[0].name, number: String(patient.patientNumber).padStart(7, '0'), birthDate, patientId: String(patient.patientId), encounterId: String(encounter.encounterId) }
 }
 
 /** 準備（API。医師で）：架空のマスタの錠の薬を count 行、1回 amount 錠・1日3回・28日分で入れる本文の行。 */

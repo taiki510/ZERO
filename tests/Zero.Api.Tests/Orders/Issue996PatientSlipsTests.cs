@@ -177,14 +177,17 @@ public sealed class Issue996PatientSlipsTests : Issue541SlipTestBase
         await FinalizedAsync(w, at);
         await AgeAsync(w.Tenant, 1);
         await EnableAccessReasonRequiredAsync(w.Tenant);
-        var viewed = await CountAuditAsync(w.Tenant, WithoutVisit, at.P);
+        var (viewed, denied) = (await CountAuditAsync(w.Tenant, WithoutVisit, at.P, "succeeded"), await CountAuditAsync(w.Tenant, WithoutVisit, at.P, "denied"));
+        var withVisit = await CountAuditAsync(w.Tenant, "patient.viewed", at.P);
         var refused = await PatientSlipsAsync(w.Clerk, at.P);
         Assert.DoesNotContain(at.E, await refused.Content.ReadAsStringAsync(Ct), StringComparison.OrdinalIgnoreCase);
         await ProblemAsync(refused, HttpStatusCode.Forbidden, "access-reason-required");
-        Assert.Equal(viewed, await CountAuditAsync(w.Tenant, WithoutVisit, at.P));
+        // 閲覧の記録は増えず、拒否が1件残る（audit-integrity-chain.md 12.4 の OpenAsync。9.2）
+        Assert.Equal((viewed, denied + 1), (await CountAuditAsync(w.Tenant, WithoutVisit, at.P, "succeeded"), await CountAuditAsync(w.Tenant, WithoutVisit, at.P, "denied")));
 
         await PatientSlipsOkAsync(w.Clerk, at.P, AccessReason);
-        Assert.Equal(viewed + 1, await CountAuditAsync(w.Tenant, WithoutVisit, at.P));
+        Assert.Equal((viewed + 1, denied + 1), (await CountAuditAsync(w.Tenant, WithoutVisit, at.P, "succeeded"), await CountAuditAsync(w.Tenant, WithoutVisit, at.P, "denied")));
+        Assert.Equal(withVisit, await CountAuditAsync(w.Tenant, "patient.viewed", at.P)); // 今日の受付があるときの閲覧としては残らない
     }
 
     /// <summary>

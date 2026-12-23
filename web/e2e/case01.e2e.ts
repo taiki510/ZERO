@@ -106,6 +106,10 @@ async function finalizeOutsidePrescription(page: Page, patientId: string, encoun
   await ok('POST', `${path}/finalize`, { requestId: crypto.randomUUID(), patientId, encounterId, expectedRevision: saved.revision, acknowledgedNoteLines: [] })
 }
 
+/** P1・P1' の氏名の、保存と表示・紙の形（語の間は全角の空白1つ。patients.md 4.3）。登録は半角の空白で送る。空白をそろえない照らし（紙の生の文字など）にはこちらを使う。 */
+const p1StoredName = '架空　春子'
+const p1xStoredName = '架空　晴子'
+
 type Prepared = { patientId: string; number: string; versionId: string }
 type Appointment = { appointmentId: string; startTime: string; lastSequence: number }
 type Fixed = { p1: Prepared; p1x: Prepared; p1Visit: Appointment; p1Nutrition: Appointment; p1xVisit: Appointment; today: string; doctorA: string; doctorB: string }
@@ -195,7 +199,11 @@ async function prepare(page: Page): Promise<Fixed> {
   for (const path of ['/api/appointments', '/api/encounters']) {
     expect((await api(page, 'GET', path)).status).toBe(200)
   }
-  expect((await api(page, 'POST', '/api/patients/search', { nameKanaPrefix: 'カクウ ハルコ' })).status).toBe(200)
+  const both = await api(page, 'POST', '/api/patients/search', { nameKanaPrefix: 'カクウ ハルコ' })
+  expect(both.status).toBe(200)
+  // 紙に「別の患者が現れない」を照らす氏名が、実際に保存されている形であること（違うと、場面10の照らしが必ず通る空振りになる）
+  const storedNames = new Map((both.json.results as { patientId: string; name: string }[]).map((r) => [r.patientId, r.name]))
+  expect([storedNames.get(p1.patientId), storedNames.get(p1x.patientId)]).toEqual([p1StoredName, p1xStoredName])
   return { p1, p1x, p1Visit, p1Nutrition, p1xVisit, today, doctorA: doctorA!.staffId, doctorB: doctorB!.staffId }
 }
 
@@ -717,12 +725,12 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   const printDialog = page.getByRole('dialog', { name: '処方箋を印刷する' })
   await meter.ready(printDialog.getByRole('button', { name: '印刷する' }))
   await expect(printDialog).toContainText(p1.number)
-  await expect(printDialog).toContainText('架空 春子')
+  await expect(printDialog).toContainText(p1StoredName)
   await expect(printDialog).not.toContainText(p1x.number)
   await expect(printDialog.getByRole('button', { name: '印刷する' })).toBeEnabled()
   await meter.click(printDialog.getByRole('button', { name: '印刷する' }))
-  await expect(page.locator('html')).toHaveAttribute('data-printed', /架空 春子/)
-  expect(await page.locator('html').getAttribute('data-printed')).not.toContain('架空 晴子')
+  await expect(page.locator('html')).toHaveAttribute('data-printed', new RegExp(p1StoredName))
+  expect(await page.locator('html').getAttribute('data-printed')).not.toContain(p1xStoredName)
   await page.evaluate(() => window.dispatchEvent(new Event('afterprint')))
   const printedDialog = page.getByRole('dialog', { name: '処方箋を印刷しました' })
   await meter.ready(printedDialog)
