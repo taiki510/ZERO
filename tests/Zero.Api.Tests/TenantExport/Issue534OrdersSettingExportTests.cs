@@ -113,4 +113,42 @@ public sealed class Issue534OrdersSettingExportTests : TenantExportTestBase
         foreach (var value in new[] { "seven", "架空の運用の試験", "target_hba1c" })
             Assert.True(!output.Contains(value, StringComparison.Ordinal), $"{tamper}：出力に値が出た：{value}");
     }
+
+    private const string OverdueKey = "orders.next_visit_guide.overdue_after_days";
+
+    /// <summary>
+    /// 値の範囲は設定ごとの定義で読む（#539 の申し送り）：目立たせる日数は 1〜90、過ぎた日数（次回の目安。next-visit-guide.md 4.1）は 1〜365。
+    /// 上限の1つ上は、値を出さずに拒み、行を残さない。片方の範囲をもう片方に当てると、どちらかの境目で落ちる。
+    /// </summary>
+    [Theory]
+    [InlineData(Key, 90, 91)]
+    [InlineData(OverdueKey, 365, 366)]
+    [Trait("Issue", "539")]
+    [Trait("Req", "REQ-604-5")]
+    [Trait("Req", "REQ-605-5")]
+    public async Task Setting_Import_AcceptsTheUpperLimitOfEachDefinitionAndRejectsOneAboveIt(string key, int max, int above)
+    {
+        var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
+        using (var saved = await s.Admin1.SendAsync(HttpMethod.Put, AuthzApi.Setting(key), new { value = max, useDefault = false, expectedRevision = 0, reason = "架空の運用の試験（上限）" }))
+            Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+
+        // 上限の値は取り込め、いまの値が元と同じになる
+        var (target, folder) = await RoundTripAsync(s.Tenant);
+        Assert.Equal(1, await CountAsync(target.Database, "SELECT count(*) FROM orders.setting WHERE tenant_id = @t AND key = @k AND value = to_jsonb(@v)", ("t", s.Tenant.Id), ("k", key), ("v", max)));
+
+        // 上限の1つ上は拒む
+        var tampered = Clone(folder);
+        Rewrite(tampered, ChangeFile, rows =>
+        {
+            Assert.Single(rows)["value"] = above.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return rows;
+        });
+        var rejecting = await NewTargetAsync();
+        var (exit, output) = await ImportAsync(rejecting, tampered);
+        Assert.True(exit != 0, $"{key}：{above} が拒まれなかった");
+        Assert.True(output.Contains("規則 orders.setting_invalid ", StringComparison.Ordinal), $"{key}：規則 orders.setting_invalid で拒まれなかった（出力：{output}）");
+        Assert.True(output.Contains($"{ChangeFile} の 1 行目", StringComparison.Ordinal) && output.Contains("項目 value ", StringComparison.Ordinal), $"{key}：行の番号と項目が出ない（出力：{output}）");
+        foreach (var table in SettingTables)
+            Assert.Equal(0, await CountAsync(rejecting.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", s.Tenant.Id)));
+    }
 }

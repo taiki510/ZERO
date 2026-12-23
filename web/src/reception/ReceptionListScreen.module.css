@@ -169,7 +169,8 @@
 .marks {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--zero-space-1);
+  /* 段の間は刻みの半分（印が2段の行ばかりの日に、1366×768 で8行、1366×660 で6行を見せる。V-05） */
+  gap: var(--zero-space-half) var(--zero-space-1);
   width: calc(var(--zero-font-size-sub) * 22.5);
 }
 
@@ -192,6 +193,15 @@
 
 .list table[data-sticky-end-fit='compact'] .markGroup {
   flex-wrap: wrap;
+}
+
+/*
+ * 狭める形では、次回の目安の印（「次回の目安：01/09・予約 12/26」。next-visit-guide.md 14.4）が 15字分に入らない。
+ * 右の端で切れると予約の有無と日付が読めないので、この形のときだけ、印の中を「：」「・」の後で折り返す（日付の途中では折り返さない）。
+ */
+.list table[data-sticky-end-fit='compact'] .marks > [data-mark] {
+  white-space: normal;
+  word-break: keep-all;
 }
 
 /*
@@ -224,6 +234,21 @@
   font-size: var(--zero-font-size-heading-2);
   font-weight: var(--zero-font-weight-bold);
   line-height: var(--zero-line-height-dense);
+}
+
+/* 帯の2行目：次回の目安・次回の検査・次の予約（next-visit-guide.md 14.4）。項目の間でだけ折り返し、選んでいないときも1行の高さを取る */
+.bandNext {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--zero-space-4);
+  margin: 0;
+  min-height: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense));
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.bandNext > span {
+  white-space: nowrap;
 }
 
 /* ボタンの並び。ボタンの文字は折り返さず、入らないときはボタン単位で次の行へ送る（VD-5-8）。選んでいないときも高さを取る */
@@ -287,4 +312,32 @@
 .asOfStalled {
   color: var(--zero-color-caution);
   font-weight: var(--zero-font-weight-bold);
+}
+
+/*
+ * 高さの低い画面（1366×768・1366×660）：帯に次回の目安の行（.bandNext。#539）を足した分を、見出しの行・絞り込みの行・帯の余白を刻みの半分に
+ * して一覧へ戻す。診察の後の行がすべて、次回の目安・本日の検査あり・資格確認の印で2段になる日（糖尿病の外来のふつうの日）にも、
+ * 1366×768 で8行、1366×660 で6行見せるため（V-05。PR #999 の画面の確認の必須 M4）。
+ */
+@media (max-height: 800px) {
+  .head {
+    gap: var(--zero-space-half);
+    padding-block: var(--zero-space-half);
+  }
+
+  .filters {
+    padding-block: var(--zero-space-half);
+  }
+
+  .band {
+    gap: var(--zero-space-half);
+    padding-block: var(--zero-space-half);
+  }
+}
+
+/* 1366×660 では、さらに絞り込みの欄を小さい操作の高さ（28px。状態のボタンと同じ）にする */
+@media (max-height: 700px) {
+  .select {
+    min-height: var(--zero-control-height-small);
+  }
 }

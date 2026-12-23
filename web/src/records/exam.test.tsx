@@ -301,6 +301,10 @@ describe('画面X2：確定の確かめ（REQ-320、NFR-022、visit-flow.md 14.7
     const dialog = await screen.findByRole('dialog', { name: '記録を確定する' })
     expect(within(dialog).getByText('確定する訴え')).toBeTruthy()
     expect(within(dialog).getAllByText('（空）').length).toBe(3)
+    // UI-7-1：スクロールする中身の区画に Tab で入れる（キーボードだけで最後まで読める。PR #999 の画面の確認）
+    const content = within(dialog).getByRole('region', { name: '確定する記録の内容' })
+    expect(content.tabIndex).toBe(0)
+    expect(content.contains(within(dialog).getByText('確定する訴え'))).toBe(true)
     expect(dialog.textContent).toContain('架空　太郎（カクウ　タロウ）') // 対象の患者（UI-5-1）。全角の空白をそのまま比べる
     expect(dialog.textContent).toContain('09:02 受付')
 

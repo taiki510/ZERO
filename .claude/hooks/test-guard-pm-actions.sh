@@ -87,11 +87,13 @@ rv() { printf '%s|## 【レビュー結果】%s：%s\n\n対象：%s\n' "$1" "$2"
 
 # view <ファイル（,区切り）> <PRのラベル（,区切り）> [時刻|本文 ...]
 # 環境変数 AUTHOR・ISSUE・COMMITS・CHANGED・HEADOID・OUT・CROSS・BODY・BRANCH で、作者・閉じるIssue・コミット・ファイル数・先端・出力先・
-# 別のリポジトリからのPRか（true）・PRの本文・ブランチ名（既定 feat/7-x）を変える
+# 別のリポジトリからのPRか（true）・PRの本文・ブランチ名（既定 feat/7-x）を変える。ASSOC は、コメントを書いた人とリポジトリの
+# 関係（既定 COLLABORATOR。「なし」なら項目ごと書かない）。REVIEW=true なら、コメントでなくPRのレビューとして書く
 view() {
   local files="$1" labels="$2"; shift 2
   local comments='[]' c
   for c in "$@"; do comments="$(jq -c --arg t "${c%%|*}" --arg b "${c#*|}" '. + [{createdAt: $t, body: $b}]' <<<"$comments")"; done
+  comments="$(jq -c --arg a "${ASSOC:-COLLABORATOR}" 'if $a == "なし" then . else map(. + {authorAssociation: $a}) end' <<<"$comments")"
   jq -n --arg f "$files" --arg l "$labels" --arg ct "$C0" --arg h0 "$H0" --argjson c "$comments" \
         --arg author "${AUTHOR:-taiki510}" --arg issue "${ISSUE:-}" '
     (env.COMMITS // "" | if . == "" then [{oid: $h0, committedDate: $ct}] else fromjson end) as $commits
@@ -103,7 +105,8 @@ view() {
     files: $files, changedFiles: (env.CHANGED // "" | if . == "" then ($files | length) else tonumber end),
     headRefOid: (env.HEADOID // "" | if . == "" then $commits[-1].oid else . end), commits: $commits,
     headRefName: (env.BRANCH // "feat/7-x"), isCrossRepository: ((env.CROSS // "") == "true"),
-    comments: $c, reviews: [], body: (env.BODY // ""),
+    comments: (if env.REVIEW == "true" then [] else $c end),
+    reviews: (if env.REVIEW == "true" then ($c | map(del(.createdAt) + {submittedAt: .createdAt})) else [] end), body: (env.BODY // ""),
     closingIssuesReferences: (if $issue == "" then [] else [{number: ($issue | tonumber)}] end)
   }' >"$F/${OUT:-view.json}"
 }
@@ -160,6 +163,20 @@ view "src/A.cs" "risk:B" "$AFTER|PMより：【レビュー結果】コード：
 WANT="コード のレビュー結果がない" expect 1 "行の途中の【レビュー結果】は承認に数えない" check
 view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)" "$LATER|前回の【レビュー結果】コード：要修正 への対応を確かめました"
 expect 0 "承認の後の、行の途中で触れた「要修正」は、承認を上書きしない" check
+# 公開リポジトリの外の人の書き込み（ADR-0061）
+for assoc in NONE CONTRIBUTOR FIRST_TIME_CONTRIBUTOR なし; do
+  ASSOC="$assoc" view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+  WANT="コード のレビュー結果がない" expect 1 "ADR-0061：共同作業者でない人の承認は数えない（関係：$assoc）" check
+done
+ASSOC=NONE REVIEW=true view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+WANT="コード のレビュー結果がない" expect 1 "ADR-0061：共同作業者でない人の、PRのレビューの形の承認も数えない" check
+ASSOC=OWNER view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+expect 0 "ADR-0061：持ち主の承認は数える" check
+REVIEW=true view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 承認)"
+expect 0 "ADR-0061：共同作業者の、PRのレビューの形の承認は数える" check
+view "src/A.cs" "risk:B" "$(rv "$AFTER" コード 要修正)" "$(rv "$LATER" コード 承認)"
+jq '.comments[1].authorAssociation = "NONE"' "$F/view.json" >"$F/view.tmp" && mv "$F/view.tmp" "$F/view.json"
+WANT="コード の最新のレビュー結果が「要修正」" expect 1 "ADR-0061：共同作業者の要修正は、外の人の後からの承認で消えない" check
 view "docs/research/x.md" "" "$(rv "$AFTER" PM 承認)"
 WANT="どの役割の承認もない" expect 1 "役割の名前が分からない承認（PMなど）は、文書のPRの承認に数えない" check
 view "docs/research/x.md" "" "$(rv "$AFTER" 設計 承認)" "$(rv "$LATER" PM 要修正)"
@@ -716,6 +733,10 @@ BODY="Refs #9" view "tests/A.cs" "" "$(rv "$AFTER" コード 承認)"
 WANT="Refs #9 のIssueのラベルを読めません" expect 3 "Refs #N のIssueのラベルを読めなければ「確かめられない」" check
 rm -f "$F/issue.fail"
 echo "risk:C" >"$F/issue-labels.txt"
+CROSS=true ISSUE=9 view "src/A.cs" ""
+WANT="コード のレビュー結果がない" expect 1 "ADR-0061：別のリポジトリからのPRでは、閉じるIssueの risk:C で区分を緩めない" check
+ISSUE=9 view "src/A.cs" ""
+expect 0 "同じリポジトリのPRでは、閉じるIssueの risk:C を今までどおり区分に使う" check
 BODY="Refs #9" view "src/A.cs" ""
 WANT="コード のレビュー結果がない" expect 1 "Refs #N のIssueのリスクCは当てない（Refs で区分を緩められない）" check
 echo "gate-change-approved" >"$F/issue-labels.txt"
