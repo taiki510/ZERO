@@ -33,7 +33,7 @@
 | --- | --- | --- |
 | HZ-001〜099 | 患者の識別（登録・検索・患者を開く・切り替え・基本情報の訂正・二重登録） | REQ-201〜204・208・209、REQ-205 の7、NFR-014、NFR-015、NFR-027 |
 | HZ-101〜199 | 受付・診療録・会計連携の流れ（受付の作成と取消、診察の記録の下書きと確定、受付の状態、レセコンへの送信） | REQ-103、REQ-105、REQ-301、REQ-303、REQ-320、REQ-501〜503・505、NFR-012 の3・4、NFR-027 の3・4 |
-| HZ-201〜299 | 予約と患者集団の継続管理（予約の状態、台帳の登録、受診中断の抽出、担当の割当・引継ぎ・閉じ方） | REQ-101、REQ-801〜811（`care.md`。#555 で #273 の設計と実装から書き起こした） |
+| HZ-201〜299 | 予約と患者集団の継続管理（予約の状態、台帳の登録、受診中断と検査漏れの抽出、担当の割当・引継ぎ・閉じ方） | REQ-101、REQ-801〜812（`care.md`。#555 で #273 の設計と実装から書き起こした。検査漏れは #562、`missed-lab-follow-up.md`） |
 | HZ-301〜399 | 書き出し・取り込み（医療機関単位の書き出し、空の DB への取り込み、復元・引っ越し） | REQ-703・NFR-015、NFR-016・NFR-017、`docs/specs/tenant-export.md`（#274）、ADR-0028 |
 | HZ-401〜499 | 患者の安全情報（アレルギー・既往歴・他院の処方薬の記録と表示） | REQ-205・206、REQ-204 の5、REQ-402 の8（M3）、REQ-701 |
 | HZ-501〜599 | 検査の指示・栄養指導の依頼・検査結果の取り込みと照合（指示の照合、「次回の受診時」の印、記録の確定との関係、セット、結果の患者への結び付け、結果の表示と医師の確認）。処方箋の印刷と交付（REQ-511、`prescription-slips.md`、ADR-0056） | REQ-410、REQ-412、REQ-601、REQ-602、REQ-603、REQ-604、`lab-orders-and-nutrition-requests.md`（#532・#537）、`lab-results-import.md`（#533）、`lab-results-review.md`（#534）、ADR-0042、ADR-0045 |
@@ -175,6 +175,20 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 処方箋出入 | `tests/Zero.Api.Tests/TenantExport/Issue541PrescriptionSlipExportTests.cs`（書き出しと取り込み。PS-45） |
 | 投与総量書き出し | `tests/Zero.Api.Tests/TenantExport/Issue911TotalQuantityExportTests.cs`（#911） |
 | 医療機関情報頼みID | `tests/Zero.Api.Tests/Access/Issue910FacilityProfileRequestIdTests.cs`（#910） |
+| 検査漏れ抽出 | `tests/Zero.Api.Tests/CareSupport/Issue562ExtractionTests.cs`（何を拾うか・受診中断と並ぶこと・拾い直し・使っていない種類・失敗。#562） |
+| 検査漏れ印 | `tests/Zero.Api.Tests/CareSupport/Issue562MarksAndCloseTests.cs`（作業の印・閉じ方・患者の照合・開示・閉じた後） |
+| 検査漏れ順番 | `tests/Zero.Api.Tests/CareSupport/Issue562OrderIndependenceTests.cs`（操作の順番を乱数（種を固定）で入れ替える） |
+| 検査漏れ片付き | `tests/Zero.Api.Tests/CareSupport/Issue562SettledByOrderTests.cs`（実装の試験） |
+| 検査漏れ閉じ方 | `tests/Zero.Api.Tests/CareSupport/Issue562CloseAfterEnrollmentEndedTests.cs`（登録が終わった作業の「結果を確かめた」、取り違えた指示の作業を閉じた後。実装の試験） |
+| 検査漏れ参照 | `tests/Zero.Api.Tests/CareSupport/Issue562ReportReferenceTests.cs`（検査の報告が指す指示の参照の形。実装の試験） |
+| 検査漏れDB | `tests/Zero.Api.Tests/CareSupport/Issue562DatabaseTests.cs`（`care` の表の制約と移行） |
+| 検査漏れ別登録 | `tests/Zero.Api.Tests/CareSupport/Issue562StillMatchingVisitTests.cs`（受診中断の「閉じた後も」の列の外部キー。実装の試験） |
+| 検査漏れ読み | `tests/Zero.Api.Tests/FhirApi/Issue562LabReadTests.cs`（本体の標準の読み `ServiceRequest`・`DiagnosticReport`） |
+| 検査漏れ本体 | `tests/Zero.Api.Tests/FhirApi/Issue562ZeroSourceTests.cs`（連携元を本体にした抽出と詳細） |
+| 検査漏れ出入 | `tests/Zero.Api.Tests/TenantExport/Issue562LabFollowUpExportTests.cs`（書き出しと取り込み） |
+| 検査漏れ画面 | `web/src/care/missedLab.test.tsx`（K1・K2・窓。実装の試験） |
+| 検査漏れ画面受入 | `web/src/care/missedLab.acceptance.test.tsx`（K1・K2・窓の受入テスト） |
+| 通し（検査漏れ） | `web/e2e/missed-lab.e2e.ts`（V-15〜V-17。本物のブラウザ。サーバーは偽の応答） |
 
 ## 出典
 
@@ -192,6 +206,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 対策：REQ-203 の3（どの行にも患者ID・氏名・カナ・生年月日（年齢）・性別）、REQ-204 の2・NFR-027 の5（同じ読みの印を文字で）、UI-3-10。患者IDで1件だけ出ても自動で開かず、行を見てから開く（`patients-ui.md` 4.1節）。
 - 確かめている試験：API受入 `REQ203_3_every_row_has_the_display_fields_and_results_are_capped_at_fifty_with_truncated_and_carry_no_address_or_phone`・`REQ204_2_search_marks_other_patients_with_the_same_kana_without_counting_itself`／画面「REQ-203-1・NFR-027-6：患者IDで1件だけ出ても自動では開かず…」／通し「REQ-203：患者IDで探すと自動では開かず、行の Enter で開く…」
 - 確かめている試験（処方箋。#541。HZ-562）：処方箋一覧 `R8_two_patients_with_the_same_name_are_told_apart_by_number_and_birth_date_on_their_own_items`／処方箋交付 `PS22_handover_and_settlement_with_another_patient_or_encounter_in_the_body_are_refused_with_a_denial`／処方箋保険 `An_insurance_version_of_another_patient_is_refused_with_a_denial_only_when_printing`／処方箋出さない `PS46_another_patient_an_old_version_and_an_open_correction_are_refused`
+- 確かめている試験（検査漏れの作業。#562）：検査漏れ印 `LM10_every_write_to_a_missed_lab_task_with_another_patients_key_is_rejected_with_patient_mismatch_and_writes_nothing`（割当・連絡・閉じる・取り消すの4つに別の患者の鍵を送ると 409 `patient-mismatch` で、何も書かれず、拒否が監査に残る）／検査漏れ画面受入「HZ-001・UI-3-10：同じ読みの患者の印は、種類で絞っても、もう一方の作業へ替えても消えない」
 - まだ確かめていないこと：
   - 同じ読みの判定は「読みの鍵」の完全一致だけで、小さい字・濁点の違い（ッ／ツ、ヴ／ブ）や聞き違いは印にならない（#222 の1。範囲は architect が決める）。
   - 白黒での見分け、実機の画面での読みやすさ（`patients-ui.md` 12節の画面の確認。`ux-designer` に回っている）。
@@ -1218,7 +1233,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 
 ## 予約と患者集団の継続管理（HZ-201〜299）
 
-実験 E2（`docs/research/e2-population-management-fhir.md` 2.4〜2.6節・5節の6。PR #255 の臨床安全のレビューの推奨1）で見つかった、受診中断の抽出から患者が漏れる危険。#271 で足したときは予約（#306）も継続管理（#273）も作っておらず、試験はなかった。その後に作った対策と試験は行ごとに書き入れた。継続管理の要求は `care.md`（REQ-801〜811。#555）にある。HZ-212〜218 は、#273 の申し送り（Issue #273 のコメントの (a)〜(f)、`docs/specs/care-followup.md` 11.1）から #555 で足した。HZ-219 は PR #565 の臨床安全レビューの推奨1から足した。HZ-220〜222 は #556（画面）の PM の推奨から足した。
+実験 E2（`docs/research/e2-population-management-fhir.md` 2.4〜2.6節・5節の6。PR #255 の臨床安全のレビューの推奨1）で見つかった、受診中断の抽出から患者が漏れる危険。#271 で足したときは予約（#306）も継続管理（#273）も作っておらず、試験はなかった。その後に作った対策と試験は行ごとに書き入れた。継続管理の要求は `care.md`（REQ-801〜811。#555）にある。HZ-212〜218 は、#273 の申し送り（Issue #273 のコメントの (a)〜(f)、`docs/specs/care-followup.md` 11.1）から #555 で足した。HZ-219 は PR #565 の臨床安全レビューの推奨1から足した。HZ-220〜222 は #556（画面）の PM の推奨から足した。HZ-223〜231 は検査漏れの抽出（#562）の設計メモ `missed-lab-follow-up.md` 9節から、実装の PR #1076 で足した。
 
 ### HZ-201 来院しなかった予約を「取り消し」と同じ状態にして、受診中断の抽出から漏れる
 
@@ -1236,10 +1251,11 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 
 - 起こりうること：架空の患者が予約を電話で取り消し、取り直さないまま、または診察の後に次の予約を立てないまま、受診が途切れる。抽出の条件が「予定日を過ぎて受診がない」だけだと、過ぎた予定がないので拾えない（E2 の S10・S25）。
 - 害：受診が途切れた患者に誰も連絡しない。
-- 対策：抽出の条件に「最終受診からの期間」（C2）を「予定の超過」（C1）と並べて置く（どちらも事務的な条件。値は設定で、既定は使わない。ADR-0014）。どの条件で抽出したかを利用者に見せる（F-23 の非該当側の条件）。使っていない条件と、設定が読めないため使っていない条件を、別の文でいつも見せる（REQ-803 の1・2・8、`care-followup.md` 6.3・7.1・8.1。#273）。本体の「次回の目安があり、予約がない患者」の一覧（#539、`next-visit-guide.md` 6.7）は、目安の後に予約を取り消して取り直していない患者を `cancelled` で、予約を取らなかった患者を `not_booked` で載せる（設定によらない。HZ-552）。書き出しの取り込みは、取り消した受付に今の版が「記録」の目安が残るファイルを全体で拒む（5.5。取り違えたままの目安が一覧の元にならない）。
+- 対策：抽出の条件に「最終受診からの期間」（C2）を「予定の超過」（C1）と並べて置く（どちらも事務的な条件。値は設定で、既定は使わない。ADR-0014）。どの条件で抽出したかを利用者に見せる（F-23 の非該当側の条件）。使っていない条件と、設定が読めないため使っていない条件を、別の文でいつも見せる（REQ-803 の1・2・8、`care-followup.md` 6.3・7.1・8.1。#273）。画面では、拾えない漏れの要点を表の上に1行で、説明の全文を表のすぐ下に畳まずに出す（`missed-lab-follow-up.md` 12.3。#562）。本体の「次回の目安があり、予約がない患者」の一覧（#539、`next-visit-guide.md` 6.7）は、目安の後に予約を取り消して取り直していない患者を `cancelled` で、予約を取らなかった患者を `not_booked` で載せる（設定によらない。HZ-552）。書き出しの取り込みは、取り消した受付に今の版が「記録」の目安が残るファイルを全体で拒む（5.5。取り違えたままの目安が一覧の元にならない）。
 - 確かめている試験（#273）：継続実装 `HZ202_E2_S10_S25_C1_alone_does_not_pick_cancelled_or_unbooked_but_C2_does_with_no_visit_in_lookback`、継続通し `HZ202_C2_off_does_not_pick_cancelled_and_not_rebooked_patient_and_limitation_is_shown`・`AC_range4_conditions_default_to_unused_and_nothing_is_picked_and_user_is_told`・`AC_range4_conditions_show_value_and_which_condition_picked_the_patient_CASE02_S4`・`AC_range4_unreadable_condition_setting_is_shown_as_unreadable_not_as_not_configured`・`AC_boundary_C2_is_picked_at_exactly_42_days_not_at_41_E2_S03_S04`
 - 確かめている試験（#539）：目安順 `ORDER_HZ202_the_unbooked_list_matches_the_6_7_rules_after_every_step_whatever_the_order_of_guides_removals_encounter_cancels_bookings_and_cancellations`（種 539・5391・53911、各36手。目安の記録・`mixup`・`withdrawn`・受付の取消・予約・予約の取り消し・来院せずを乱数で並べ、毎手の後に一覧の全行（載るか・区分・目安の日・基準の日・行の受付・最後に取り消した予約・`latestVisitAfterGuide`・件数）を、試験の中に 6.7 の文から書いた規則と比べる。`overdue` は見ない）／目安一覧 `NV7_HZ202_a_patient_who_cancelled_and_did_not_rebook_is_listed_as_cancelled_with_the_last_cancellation_and_disappears_after_rebooking`／目安前 `NV22_HZ202_a_withdrawn_or_mixup_guide_on_a_cancelled_encounter_stops_deciding_and_the_previous_guide_lists_the_patient_again`／目安出入 `NV17_a_file_where_a_cancelled_encounter_still_has_a_set_guide_is_refused_whole`・`NV17_a_guide_moved_to_another_patient_than_its_encounter_is_refused_whole`・`NV17_a_guide_whose_service_date_differs_from_its_encounter_is_refused_whole`（書き出しの取り込みの拒否。拒む理由を Orders の規則の符号 `orders.next_visit_guide_on_cancelled_encounter`・`orders.next_visit_guide_encounter_mismatch` で照らす。取り込みの3つの確かめを1つずつ外すと、それぞれ当たる試験が落ちることは開発担当の手元で見た。PR #887 の本文）
-- まだ確かめていないこと：C2 を使わない設定（既定）のままだと、この患者は拾えない（対策の限界。使っていないことは条件の表示と `limitations` に出す）。受診を診療科で絞るかは、#273 で「絞らない」と決め、条件の表示に出すことにした（試験は継続通し `HZ_range6_visit_after_the_appointment_for_another_reason_counts_as_a_visit_and_the_limitation_is_shown`）。その結果、予定日の後に別の用件で受診した患者・別の用件の先の予約がある患者が拾えない危険は HZ-216 に分けた。条件の表示を画面に出すこと（M5-02）。
+- 確かめている試験（画面の置き場所。#562）：検査漏れ画面「12.3 K1：拾えない漏れの1行と、説明の全文（HZ-202・HZ-216・HZ-227）」の「%s：受診中断と検査の両方の例が出る」（使っている条件の6通りの文）・「1つも使っていない・設定が読めない：例を並べず、何も拾っていないと書く」・「検査の条件を%s：説明の全文が表の下に畳まずに出て、［説明を見る（N件）］で見出しにフォーカスが移る」。全文は架空の説明の文で確かめていて、サーバーの受診中断の文が画面に出ることは通しで見ていない
+- まだ確かめていないこと：C2 を使わない設定（既定）のままだと、この患者は拾えない（対策の限界。使っていないことは条件の表示と `limitations` に出す）。受診を診療科で絞るかは、#273 で「絞らない」と決め、条件の表示に出すことにした（試験は継続通し `HZ_range6_visit_after_the_appointment_for_another_reason_counts_as_a_visit_and_the_limitation_is_shown`）。その結果、予定日の後に別の用件で受診した患者・別の用件の先の予約がある患者が拾えない危険は HZ-216 に分けた。表の上の1行と表の下の全文を、職員が読むか（試験では分からない）。
 
 ### HZ-203 取り消した作業がある予定に新しい作業が作られず、割当済みに見える
 
@@ -1250,7 +1266,9 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験（#273）：継続DB `HZ203_db_allows_only_one_open_task_per_patient_and_kind`・`HZ203_db_allows_a_new_open_task_after_the_previous_one_is_cancelled`、継続実装 `HZ203_S26_cancelled_task_does_not_suppress_a_new_task_even_with_the_same_facts`・`HZ203_S27_done_task_with_the_same_facts_is_suppressed_until_the_repick_days`、継続通し `HZ203_cancelled_task_does_not_block_a_new_task_for_the_same_patient`・`HZ203_S27_done_task_with_same_facts_is_not_repicked_but_shown_as_still_matching_after_close`・`HZ203_S27_done_task_with_same_facts_is_repicked_after_the_configured_days`・`HZ203_retraction_after_close_makes_the_done_task_repickable_without_waiting`・`AC_CASE02_v4_patient_who_missed_the_booked_appointment_gets_a_new_task_when_the_fact_changed`
 - 対策（登録し直した患者。#1019）：抑えと「閉じた後も」の欄に使う閉じた作業は、同じ台帳の登録のものだけにする。台帳を終えて登録し直した患者は、前の登録で対応済みにしていて事実の指紋が同じでも、条件に当たれば一度は拾い直す（REQ-804 の6、`care-followup.md` 6.4）。直す前は患者の鍵だけで選んでいたので、前の登録で「他院へ移った」などで閉じた判断が、戻ってきた患者を抑えていた。前の登録の開いた作業が残っている間は2つ目を作らず、それを閉じた後の抽出で作る。直す前のデータで前の登録の作業を指す印は、移行 `StillMatchingTaskOfSameEnrollment` が NULL にし、有効な登録は次の抽出で拾い直される（`tenant-export.md` 17.12）。
 - 確かめている試験（#1019、`tests/Zero.Api.Tests/TenantExport/Issue1019ReenrollmentExportTests.cs`）：登録し直した患者に新しい作業ができ、前の登録の閉じた作業が「閉じた後も」に出ない `AC2_HZ203_reenrolled_patient_gets_a_task_of_the_new_enrollment_and_is_not_suppressed_by_the_task_of_the_previous_enrollment`、新しい登録の作業を閉じた後は抑えて欄に出す `AC2_HZ203_closing_the_task_of_the_new_enrollment_suppresses_it_and_points_to_its_own_task_and_the_export_can_be_imported`、前の登録の開いた作業を後から閉じた場合 `AC2_export_can_be_imported_when_the_open_task_of_the_previous_enrollment_is_closed_after_the_patient_was_enrolled_again`、操作の順番を変えても、抽出の後に有効な登録の患者が「開いた作業」と「閉じた後も」のちょうど一方に出る `AC2_any_order_of_enroll_end_extract_close_and_cancel_keeps_references_in_the_same_enrollment_and_the_export_importable`（種3つ）、直す前のデータを移行して取り込んだ先の最初の抽出で拾い直す `AC3_data_left_by_the_version_before_the_fix_can_be_exported_and_imported_after_the_upgrade`（登録が有効な場合）
-- 残る危険（#1019）：前の登録で対応したばかりの患者を、登録し直した直後にもう一度拾い、同じ患者へ2度目の連絡が行くことがある（漏らすより、もう一度見るほうに倒した）。移行で印を NULL にした患者は、次の抽出までの間「閉じた後も」の欄に出ない（抽出は一覧を開くときに動く。この間の画面は確かめていない）。
+- 残る危険（#1019）：前の登録で対応したばかりの患者を、登録し直した直後にもう一度拾い、同じ患者へ2度目の連絡が行くことがある（漏らすより、もう一度見るほうに倒した）。移行で印を NULL にした患者は、次の抽出までの間「閉じた後も」の欄に出ない（抽出は一覧を開くときに動く。この間の画面は確かめていない）。前の登録の開いた作業を、登録し直した後に閉じた場合も、対応したその次の抽出で同じ患者をもう一度拾う（検査漏れの作業でも同じ）。拾い直した作業からは、前の登録で対応したことが分からない：連絡は0回と出て、前に閉じた作業があることを一覧も詳細も示さないので、経過を知らない職員がもう一度電話しうる。［閉じた作業］の一覧（既定は直近30日）を探せば前の記録は読める。取り消し・事実の変化で作り直した作業でも同じ（PR #1050 の臨床安全の推奨 R1・R2）。
+- 対策（検査漏れの作業。#562）：片付いたかを、作業でなく指示ごとに、患者のいま有効な登録の対応済みの作業で決める。取り消した作業、閉じた後の誤記の印、「結果を確かめた」で閉じた後の結び付けの取消、なくなった予約では、片付いたとしない（`missed-lab-follow-up.md` 5.3）。
+- 確かめている試験（#562）：検査漏れ抽出 `LM7_the_same_order_is_picked_again_when_the_close_no_longer_settles_it`（取消・誤記の印・結び付けの取消の3通り）・`LM7_an_order_closed_with_a_booking_is_picked_again_when_the_booking_is_lost_or_14_days_after_its_day_without_a_result`（予約の取り消し・来院せず・誤登録・予約の後も結果なしの4通り）／検査漏れ順番 `LM14_after_every_extraction_each_overdue_order_is_in_the_open_task_or_counted_outside_it_or_settled_in_the_current_enrollment`（種4つ）／検査漏れ出入 `LM13_import_refuses_a_tampered_missed_lab_row_as_a_whole_and_does_not_show_its_values`（前の登録・別の患者・開いた作業・種類の違う作業を指す「閉じた後も」を拒む）
 - まだ確かめていないこと：本体へ書き戻す場合（#308 の拡張）の判定。事実の指紋が予定の日時を含まないため、日時だけを変えた取り直しで拾い直さない場合は HZ-217 に分けた。「閉じた後も条件に当たり続けている患者」の欄を画面に出すこと（M5-02）。欄の患者には担当がいないので、欄の件数を一覧の上と集計に出して人の目に入るようにする（REQ-805 の4、REQ-811 の1。PR #565 の臨床安全レビュー推奨2）。これも M5-02・M5-04 で確かめる。
 
 ### HZ-204 予約の「来院」が、別の患者の受付に結び付く、または受付を取り消した後も残る
@@ -1408,8 +1426,9 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 
 - 起こりうること：糖尿病で通っていた架空の患者が、再診の予約日に来ず、2週間後に風邪で受診する（同じ診療所の別の用件）。抽出は受診を診療科・用件で絞らない（`care-followup.md` 6.2 の決定）ので、この受診を「受診あり」と数え、C1 にも C2 にも当たらない。別の診療科の先の予約（例：眼科の検査の予約）があるときも「先の予定あり」になる。
 - 害：糖尿病の継続受診が途切れていても、別の受診があるあいだ拾われない。風邪の受診で糖尿病の治療が話題にならなければ、誰も気づかない。
-- 対策：絞らないことと、その限界を、条件の表示（`limitations`）にいつも出す（REQ-803 の8）。絞り込みは、本体の診療科のマスタと #308 の `serviceType` の変換が決まった後に別のチケットで足す（`care-followup.md` 10節）。「次回の目安」による抽出（M5-07）は、目安が糖尿病の再診の予定として残るので、この漏れを一部拾える。
+- 対策：絞らないことと、その限界（`limitations`）を、いつも出す（REQ-803 の8）。画面では、表の上に要点の1行（使っている条件によって「別の用件の受診や予約がある患者」か「別の用件で受診した患者」を例に入れる）、全文は表のすぐ下に畳まずに出す（`missed-lab-follow-up.md` 12.3。#562）。絞り込みは、本体の診療科のマスタと #308 の `serviceType` の変換が決まった後に別のチケットで足す（`care-followup.md` 10節）。「次回の目安」による抽出（M5-07）は、目安が糖尿病の再診の予定として残るので、この漏れを一部拾える。
 - 確かめている試験（#273）：継続通し `HZ_range6_visit_after_the_appointment_for_another_reason_counts_as_a_visit_and_the_limitation_is_shown`（漏れることと、限界の文が出ることを確かめる。漏れを防ぐ試験ではない）
+- 確かめている試験（画面の置き場所。#562）：検査漏れ画面「12.3 K1：拾えない漏れの1行と、説明の全文（HZ-202・HZ-216・HZ-227）」（確かめた範囲は HZ-202 と同じ。検査の条件だけを使うときは、1行の例は「受診の途切れた患者」になり、別の用件の受診は例に出ない）
 - まだ確かめていないこと：漏れそのもの（対策の限界）。診療科での絞り込み。単科の診療所（一般内科・糖尿病内科）では、診療科で絞っても同じ科の別の用件の受診は区別できない。用件で区別するなら、予約の種類か「次回の目安」（M5-07）を使うことになる。
 
 ### HZ-217 同じ予定の記録の日時だけを変えて取り直し、また来なかったとき、新しい作業にならない
@@ -1440,17 +1459,19 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 
 - 起こりうること：看護師が、架空の患者Aの作業を「他院へ移った」で閉じるとき、「台帳の登録も終える」を選ぶ。実際には紹介状を書いただけで、Aは戻ってくる予定だった。または、K1 の「台帳の要確認」の氏名のない行（連携元で読めない患者）で、患者IDを読み違えて別の患者Bの登録を終える（K8）。
 - 害：台帳を終えた患者は、以後の抽出で拾われない（受診が途切れても誰も気づかない）。作業を閉じるだけなら「閉じた後も条件に当たり続けている患者」の欄に出るが、台帳を終えるとその欄にも出ない。
-- 対策：台帳を終えるのは `care.enrollment.manage` を持つ職員（医師・看護師）だけで、サーバーが確かめ、持たなければ 403 で作業も台帳も変えない（版の食い違いより先に返す。`care-followup.md` 8.5・12.11 の6）。閉じるダイアログでは「終える」「終えない」に既定を置かず、選ぶと閉じる内容の要約に台帳を終えることを書く（12.7 の K6）。台帳の版は K2 に描いた応答から送り、古ければ 409 で何も変えない。K8 は氏名を出せないので、患者ID・連携元での状態・その日・主担当・登録の開始日を出し、「本体か連携元で患者IDを確かめてから終えてください」と書く。理由は既定なし（12.7）。
+- 対策：台帳を終えるのは `care.enrollment.manage` を持つ職員（医師・看護師）だけで、サーバーが確かめ、持たなければ 403 で作業も台帳も変えない（版の食い違いより先に返す。`care-followup.md` 8.5・12.11 の6）。閉じるダイアログでは「終える」「終えない」に既定を置かず、選ぶと閉じる内容の要約に台帳を終えることを書く（12.7 の K6）。台帳の版は K2 に描いた応答から送り、古ければ 409 で何も変えない。K8 は氏名を出せないので、患者ID・連携元での状態・その日・主担当・登録の開始日を出し、「本体か連携元で患者IDを確かめてから終えてください」と書く。理由は既定なし（12.7）。検査漏れの作業を閉じる窓は、「終える」を選ぶと、結果のない指示が残っていても拾わず、「閉じた後も条件に当たり続けている患者」にも出ないことを書く。K8 は、残る作業の全部と、受診の途切れも結果のない検査の指示も拾わなくなることを書く（`missed-lab-follow-up.md` 12.6・12.7。#562）。誤って終えたときは、登録し直せば、前の登録で閉じた作業に抑えられずに、条件に当たる患者を拾う（#1019。HZ-203）。
 - 確かめている試験（#556）：継続画面API `END1_close_with_end_enrollment_closes_the_task_and_ends_the_enrollment_together_with_two_audit_records`・`END3_a_clerk_without_enrollment_manage_gets_403_before_any_conflict_and_nothing_or_audit_is_written`・`END4_a_stale_enrollment_version_is_409_and_neither_the_task_nor_the_enrollment_changes`・`ORDER_close_with_end_enrollment_in_any_order_never_leaves_only_one_of_task_and_enrollment_changed`、継続画面 `REQ-809-1・12.7：他院へ移った＋台帳も終える`・`REQ-809-1：care.enrollment.manage を持たない職員には、台帳を終える選択を出さず`・`K8：台帳の登録を終える`
-- まだ確かめていないこと：終えた台帳を元に戻す操作（登録し直すしかない。M5-03）。「他院へ移った」の判断そのものの誤り（画面では防げない）。
+- 確かめている試験（#562）：検査漏れ画面受入「拾う：選び直すたびに文が替わる（予約あり → 他院へ移った → 終える → 終えない → その他）。理由の外の指示が1件」（「終える」で拾わないと書き、拾うと読める文が消える）／検査漏れ画面「連携元で読めなくなった患者：要確認の欄と、登録を終える窓（K8）に、2つの作業が出る。拾わなくなることも書く」・「「他院へ移った」と「終える」を選ぶと、閉じる内容に、もう一方の作業が開いたままだと書く」／検査漏れ抽出 `LM7_a_patient_enrolled_again_is_picked_again_and_the_still_matching_mark_never_points_to_the_previous_enrollment`（終えている間は拾わず、登録し直すと拾う）
+- まだ確かめていないこと：終えた台帳を元に戻す操作（登録し直すしかない。M5-03）。受診中断の作業を閉じる窓には、終えると拾わなくなる文を足していない（足したのは検査漏れの作業の窓と K8）。「他院へ移った」の判断そのものの誤り（画面では防げない）。
 
 ### HZ-221 連携元を読めない患者・亡くなった患者が、「受診なし」「予定なし」の患者に見える
 
 - 起こりうること：連携元が止まっている、患者IDが連携元に見つからない、本人の照らしに合わない、などで患者の予定・受診を読めない。画面が、読めなかったことを「最終受診：なし」「予定なし」と出し、職員が「長く来ていない患者」として電話をかける（または、もう通っていないと判断して閉じる）。連携元で死亡の記録がある患者を、ふつうの未受診の患者として扱い、家族に受診を勧める電話をかける。
 - 害：読めない患者について誤った判断で作業を閉じる、または連絡する。亡くなった患者の家族に受診を促す連絡が行く。
-- 対策：API は読めなかったとき `readable=false` と、決まった値の `unreadableReason` を返す（`care-followup.md` 12.11 の8）。画面は値でなく `readable` で出し分け、最終受診・予定・電話番号を「分かりません（連携元を読めません）」と出して理由を文で添える。読めた患者の「受診なし」は「受診なし（400日以内）」と期間つきで出す。連携元での状態が「読める」以外（死亡・使われていない）の患者は、氏名と電話番号の隣に同じ状態の文を出す（12.5）。連携元に死亡の記録がない構成（本体）では、条件の限界の文に「亡くなった患者も台帳を終えるまで拾われる」と出す。
+- 対策：API は読めなかったとき `readable=false` と、決まった値の `unreadableReason` を返す（`care-followup.md` 12.11 の8）。画面は値でなく `readable` で出し分け、最終受診・予定・電話番号を「分かりません（連携元を読めません）」と出して理由を文で添える。読めた患者の「受診なし」は「受診なし（400日以内）」と期間つきで出す。連携元での状態が「読める」以外（死亡・使われていない）の患者は、氏名と電話番号の隣に同じ状態の文を出す（12.5）。連携元に死亡の記録がない構成（本体）では、条件の限界の文に「亡くなった患者も台帳を終えるまで拾われる」と出す（表の上は要点の1行だけで、この文は表のすぐ下の、畳まない全文に出る。`missed-lab-follow-up.md` 12.3。#562）。検査だけを読めないときも、「検査の指示はありません」「0件」とは書かず、読めないわけを出す（同 12.5）。
 - 確かめている試験（#556）：継続画面API `UNREADABLE1_when_the_source_is_down_detail_and_list_say_unreadable_with_a_reason_from_the_closed_set_and_never_look_like_no_visit`・`UNREADABLE2_every_unreadable_reason_the_api_returns_is_one_of_the_agreed_values`・`UNREADABLE3_a_deceased_patient_is_readable_and_carries_the_source_state_so_the_screen_can_show_it_next_to_the_name`、継続画面 `12.11-8：連携元を読めなかった行は`・`12.11-8：連携元を読めない作業では`・`12.5：連携元での状態が「読める」以外の患者は`・`12.7：連携元を読めないときの予約の候補は`
-- まだ確かめていないこと：本体が連携元のとき、亡くなったことが本体に記録されないため、死亡の印が出ない（HZ-213 と同じく、台帳を終える運用に頼る）。読めない状態が長く続くときの知らせ（HZ-209）。
+- 確かめている試験（#562）：検査漏れ画面「読めない理由 %s（患者 %o）：わけを書き、「指示はありません」と読ませない」（9通り）／検査漏れ印 `LM10_the_detail_does_not_show_orders_of_a_patient_who_cannot_be_read_even_after_the_enrollment_ended`（死亡・使われていない記録・本人の照らしに合わない・連携元を読めないとき、指示の一覧と件数を 0 でなく `null` で返す）
+- まだ確かめていないこと：亡くなった患者も拾われるという文は、表の上の1行の例に入らないので、下の全文を読まないと気づかない。本体が連携元のとき、亡くなったことが本体に記録されないため、死亡の印が出ない（HZ-213 と同じく、台帳を終える運用に頼る）。読めない状態が長く続くときの知らせ（HZ-209）。
 
 ### HZ-222 患者の食い違いで書き込みが拒まれた後、同じ入力を別の患者へ送り直す
 
@@ -1459,6 +1480,95 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 対策：409 `patient-mismatch` の後は、書式を閉じて入力を捨て、送り直す道を作らない（`care-followup.md` 12.8）。書き込みの `patientKey`・`expectedVersion` は、いま K2 に描いている応答から取り、一覧の行の値を使わない。応答の作業のIDと患者の鍵が頼んだものと違えば中身を出さない。読みの回の印で、古い読みの応答を描かない（HZ-006・HZ-007）。サーバーは患者の鍵を作業に照らして拒む（8.5）。
 - 確かめている試験（#556）：継続画面 `HZ-006：409 patient-mismatch の後は、書式を閉じて入力を捨て`・`HZ-006：書き込みの本文の patientKey と expectedVersion は`・`HZ-006：応答の作業の ID・患者の鍵が、頼んだものと違うときは`・`HZ-007：作業 A の読みを止めて作業 B を開き`
 - まだ確かめていないこと：本物のブラウザでの通しの試験（CASE-02 の e2e。開発用のアプリの構成では試験用の連携元を使えないため、#556 では作っていない）。
+
+### HZ-223 検査は済んでいるのに「結果なし」と拾われ、患者をもう一度呼ぶ・採る。または、結果がないのに「結果を確かめた」で閉じる
+
+- 起こりうること：
+  - 架空の患者Aは指示どおり採血していて、結果は届いているが、「照合できなかった結果」の一覧に残っている（または、患者だけに結び付いて指示に結び付いていない、検査会社からまだ届いていない）。抽出は「結果なし」と拾い、看護師が「検査に来てください」と電話する。一覧に残った結果が緊急の印のものでも気づかない（HZ-524）。
+  - 逆に、基準にした受診の取り消しや日数の設定の変更で条件から外れただけの作業を、結果が付いたと思って「結果を確かめた」で閉じる。
+- 害：要らない採血と来院。緊急の値の見落とし。逆の側では、結果のない指示が「済み」になる。
+- 対策：
+  - 「検査をしていない」と書かず、「結び付いた結果がない」とだけ書く。開いた作業の詳細に、「患者に連絡する前に確かめること」を件数によらずいつも出す（照合できなかった結果、指示を選ばずに結び付けた結果、指示の中身。`missed-lab-follow-up.md` 12.4）。患者だけに結び付いた報告の数 `resultsWithoutOrderCount` を出し、0件でも「まだ照合できていない結果は、この数に入りません」と添え、読んでいないときは「分かりません」とする。限界の文にも出す（7.1 の5）。
+  - 確定した日が400日より前の指示でも、その結果を読み落とさないよう、報告は患者ごとの最も早い確定日から読む（4.4）。
+  - どの指示の結果か読めない形の参照を持つ報告は、「指示のない結果」と数えず、その患者を「台帳の要確認」に出して拾わない（「実装で決めたこと」）。
+  - 「結果を確かめた」（`lab_resolved`）で閉じられるのは、理由の指示がすべて、結果が結び付いたか終わったと抽出が確かめたとき（`lab_reasons_resolved`）だけ。サーバーが 422、DB の CHECK も拒む（5.4・5.5）。台帳の登録が終わった作業も、サーバーが 422 にする。期間の外に出て確かめられない指示は「当たらなくなった」としない。
+- 確かめている試験（拾いすぎの側）：検査漏れ抽出 `LM1_only_active_orders_are_judged_and_only_reports_that_carry_a_result_count_as_a_result`／検査漏れ本体 `LM1_LM9_a_real_order_without_a_result_is_picked_up_after_14_days_and_the_marks_follow_linking_and_unlinking_of_the_result`・`LM1_a_real_order_finalized_450_days_ago_for_a_day_within_400_days_is_picked_up_without_a_result_and_not_with_a_result_collected_before_400_days`・`LM1_LM5_reports_are_read_from_each_patients_earliest_finalized_active_order_when_it_is_before_400_days`／検査漏れ参照 `A_report_whose_order_reference_cannot_be_read_is_malformed_and_never_counted_as_a_result_without_an_order`（12通りの形）・`A_patient_whose_report_points_to_an_order_in_an_unreadable_form_is_listed_for_checking_and_not_picked_as_having_no_result`／検査漏れ印 `LM9_reports_linked_to_the_patient_without_an_order_are_counted_separately_and_never_as_a_result_of_the_order`・`LM11_the_texts_of_a_missed_lab_task_never_use_the_words_of_a_missed_visit_and_the_stored_reason_does_not_change_with_the_setting`（作業の文に「検査をしていない」「検査を受けてください」「推奨」が出ない）／検査漏れ画面受入「HZ-223：患者に連絡する前に確かめること（12.4）」（3職種 × 件数 1・0・`null`）・「LM-4：検査の中身と、してはいけない言い方が画面に出ない」／検査漏れ画面「まとまり3つと、結果の言葉4つが別々に出る。確かめられない指示を「結び付いた結果がない」と出さず、日付は拾ったときのものと書く」／通し（検査漏れ）の V-16（看護師・医事職員で、確かめることの3項目が開いた直後に見える）
+- 確かめている試験（結果がないのに閉じる側）：検査漏れ印 `LM9_a_task_that_dropped_out_of_the_condition_without_a_result_cannot_be_closed_as_resolved_and_is_picked_again_after_cancelling`（受診の取り消し・日数の変更）・`LM9_one_order_with_a_result_and_one_that_dropped_out_without_a_result_is_not_resolved`・`LM9_a_reason_order_that_left_the_400_days_is_shown_as_unknown_and_never_as_no_longer_matching`／検査漏れDB `LM9_db_refuses_an_outcome_of_the_other_kind_an_unresolved_lab_resolved_and_lab_values_on_a_missed_visit_task`／検査漏れ画面受入「LM-9：「結果を確かめた」を選べない理由（12.6 の表。上から最初に当たるもの）」
+- まだ確かめていないこと：
+  - **主な対策がまだ働かない。** 照合できなかった結果の一覧の画面（#713）がないので、案内は「画面が、まだありません。…検査会社に問い合わせてください」と出るだけで、一覧に残った結果に気づく道が画面にない。画面の試験は、一覧へ案内する文と「まだありません」の文のどちらでも通る。この条件は、#713 ができるまで使い始めない。
+  - 日数を設定する画面がまだなく、「検査会社から結果が届くまでの日数より短くすると、結果待ちの指示を拾う」と知らせる場所がない（いまは API で設定する）。
+  - 案内を読まずに電話することは、画面では止められない。抽出の後に結び付けが取り消された作業は、サーバーは「結果を確かめた」で閉じるのを通す（画面が止める。通すのは登録が有効なときだけで、次の抽出で拾い直す）。
+
+### HZ-224 受診中断の開いた作業、前に閉じた作業、別の指示で開いた作業のせいで、検査漏れが拾われない・見えない
+
+- 起こりうること：架空の患者に、受診中断の作業が既に開いている、別の指示の作業を対応済みで閉じている、または先に当たった指示の作業が開いている。重複を防ぐ数え方が患者ごとだと、新しい検査漏れが「対応中」「対応済み」に埋もれる。先の指示に結果が付いて「当たらなくなった」と出た作業を後回しにすると、後から当たった指示の漏れが誰の目にも触れない。
+- 害：結果のない指示に誰も気づかない。
+- 対策：作業の種類を分け、開いた作業は患者・種類ごとに1つにする（`missed-lab-follow-up.md` 2.6）。片付いたかを、患者のいま有効な登録の対応済みの作業で、指示ごとに決める（5.3）。作業の理由の外で当たっている指示の数（`uncoveredOrderCount`）を、どの印の作業でも一覧と詳細に出す（5.2・12.3）。「閉じた後も」の列が別の登録の作業を指すことは、DB の外部キーも拒む。
+- 確かめている試験：検査漏れ抽出 `LM6_a_missed_lab_task_is_opened_next_to_a_missed_visit_task_and_closing_one_does_not_change_the_other`・`LM7_a_task_closed_as_done_suppresses_the_same_order_shows_it_as_still_matching_and_lets_another_order_through`・`LM7_a_patient_enrolled_again_is_picked_again_and_the_still_matching_mark_never_points_to_the_previous_enrollment`／検査漏れ印 `LM9_an_order_that_became_overdue_after_the_task_is_counted_and_shown_and_is_picked_after_the_task_is_closed`・`LM9_an_order_settled_in_the_previous_enrollment_is_counted_outside_the_task_that_stayed_open_after_enrolling_again`／検査漏れ順番 `LM14_after_every_extraction_each_overdue_order_is_in_the_open_task_or_counted_outside_it_or_settled_in_the_current_enrollment`（種4つ。抽出の直後に、当たる指示のどれもが、開いた作業の理由・理由の外の数・同じ登録の対応済みの作業のどれかにあることを、設計メモの文から数え直して比べる）／検査漏れ片付き `An_order_settled_by_an_earlier_closed_task_is_not_picked_again_after_a_later_task_for_another_order_is_closed`（逆の側。片付けた指示を拾い直さない）／検査漏れDB `LM7_db_refuses_a_still_matching_mark_that_points_to_a_task_of_another_enrollment`／検査漏れ画面「12.3 K1：抽出の後の印」（印と、理由の外の数の7通り）
+- まだ確かめていないこと：
+  - 対応済みで閉じた指示は、当たり続けていても新しい作業にならず、「閉じた後も」の欄に出るだけ（この欄の行には担当がいない。HZ-203）。
+  - 順番の試験の患者は2人（登録し直しの場面は1人）で、受診中断の条件は使っていない。両方の種類が混じる順番は、書き出しの試験（検査漏れ出入 `LM14_…`）で参照が崩れないことだけを見ている。
+
+### HZ-225 検査漏れだけを使う設定で抽出が動き、受診中断の作業に「当たらなくなった」と付いて閉じられる
+
+- 起こりうること：医療機関が受診中断の条件を「使わない」に戻し、検査の結果なしだけを使う。受診中断の判定が空の条件で動き、開いている受診中断の作業に「条件に当たらなくなった」の印が付く。看護師が「受診を確かめた」で閉じる。逆（受診中断だけを使う）では、検査漏れの作業に同じことが起きる。
+- 害：受診が途切れたままの患者・結果のない指示が「済み」になり、誰も連絡しない。
+- 対策：使っていない条件の種類の作業の印・「閉じた後も」の列・件数には触らない。台帳の登録が終わった患者の「管理対象から外れた」だけは、種類によらず付ける（`missed-lab-follow-up.md` 5.4）。
+- 確かめている試験：検査漏れ抽出 `LM8_an_extraction_that_uses_only_one_kind_leaves_the_tasks_and_still_matching_marks_of_the_other_kind_untouched`（両方の向き。作業の行の全部の列と「閉じた後も」の列が前のまま。検査漏れだけを使った後も、受診中断の作業を「受診を確かめた」で閉じられない）・`LM8_when_the_condition_is_turned_off_or_unreadable_the_remaining_task_says_so_and_cannot_be_closed_as_resolved`（検査の条件を使わない・設定が読めないとき、印の日付を出し、「結果を確かめた」を 422 にする）／検査漏れ画面「検査の条件をいま使っていないときだけ、検査の結果なしの行の印の前に抽出の日を付ける」・「検査の条件を使っていないときは、印がいつの抽出のものかと、その後の変化が入っていないことを書く」
+- まだ確かめていないこと：条件を使わなくなる前に「当たらなくなった」と付いた受診中断の作業は、その古い印のまま「受診を確かめた」で閉じられる（受診中断の側は、条件をいま使っているかを見ない。画面も、受診中断の行には抽出の日を付けない）。職員が古い印と気づく手がかりは、API の `matchStateAsOf` にしかない。また、医療機関の台帳に有効な登録が1つもなくなると、残った作業に「管理対象から外れた」の印が付かない（前からの動き。PR #1076 の本文）。
+
+### HZ-226 別の患者の指示・報告が混ざり、結果のない患者を「結果あり」とする
+
+- 起こりうること：連携元の応答の不具合で、架空の患者Aの読みに患者Bの指示・報告が入る。検査会社の報告が、別の患者の指示を指す。取り違えて結び付けた結果を、正しい患者へ結び付け直した後も、前の患者に「結果あり」が残る。患者番号が付け替わり、別の人の検査を読む。
+- 害：結果のないAが「結果あり」になって拾われない。詳細に別の患者の指示の日付が出る。
+- 対策：束の応答のどの指示・報告も、求めた患者のものかを照らし、違うもの・患者の参照がないものが1つでもあれば全体を読めない扱いにする（`fhir-read-batch.md` 8.2 の5）。報告の患者は、生きている結び付けの患者を正とする（`missed-lab-follow-up.md` 4.1・4.2）。死亡・使われていない記録・生年月日の照らしに合わない患者の検査は読まない（4.4）。
+- 確かめている試験：検査漏れ印 `LM10_a_report_of_another_patient_that_points_to_the_order_does_not_count_as_its_result`／検査漏れ本体 `LM10_opening_a_task_never_shows_an_order_or_result_when_the_read_contains_another_patients_order_or_report`・`LM10_an_order_or_report_of_another_patient_in_the_batch_fails_the_whole_extraction_and_changes_nothing`（どちらも、指示・報告 × 別の患者・参照なしの4通り）・`LM10_no_lab_read_is_sent_for_a_patient_who_is_deceased_inactive_or_whose_birth_date_differs`／検査漏れ読み `LM3_diagnostic_report_follows_the_live_link_when_it_is_cancelled_and_made_again_for_another_patient`
+- まだ確かめていないこと：本体で別の患者の指示に結び付けた誤りそのもの（HZ-520・HZ-521）は、この照らしでは見つからない。結び付けを直すまで、その指示は「結果あり」のまま拾われない。
+
+### HZ-227 拾えない指示を、一覧に出ないので漏れがないと思う
+
+- 起こりうること：次の指示は、結果がなくても一覧に出ない。台帳に登録していない患者の指示、院内で行う検査の指示、次の受診がまだない・次の受診まで長くあいた「次回の受診時」の指示、一部の結果だけが届いた指示（HZ-526）、検査の日（「次回の受診時」は確定した日）から400日を過ぎた指示、指示の日や予定の日より前に採った検体の結果が結び付いた指示（HZ-525）。看護師は一覧が空なのを見て、検査漏れはないと思う。
+- 害：一覧に出ない漏れに誰も気づかない。一覧があることが安心材料になる。
+- 対策：検査の条件を使っている間は、拾えないものを7つの文でいつも出す（`missed-lab-follow-up.md` 7.1）。画面では、要点の1行を表の上に、全文を表のすぐ下に畳まずに出す（12.3）。使っていないとき・設定が読めないときは、拾っていないことを別の文で出す。日付のある指示は、確定した日でなく検査の日から数え、1年後のような遠い日付でも拾う（5.1）。
+- 確かめている試験：検査漏れ印 `LM11_the_conditions_say_when_missed_labs_are_not_picked_and_list_every_kind_of_miss_that_cannot_be_picked`（7つの文。設定14日で386日・180日で220日と、日数が計算した値で出る）／検査漏れ抽出 `LM1_orders_with_a_date_are_picked_from_the_14th_day_and_only_while_the_test_day_is_within_400_days`・`LM1_an_order_finalized_401_days_ago_for_a_day_36_days_ago_is_picked_at_36_days_and_not_at_37_days`・`LM1_an_order_for_the_next_visit_is_counted_from_the_finalized_day_for_the_400_days_limit`・`LM2_an_order_for_the_next_visit_is_counted_from_the_first_counted_visit_after_the_ordering_visit`／検査漏れ画面「12.3 K1：拾えない漏れの1行と、説明の全文（HZ-202・HZ-216・HZ-227）」／通し（検査漏れ）の V-15（条件の3つと、例を並べた拾えない漏れの1行の全体が、1366×768・1366×660 で開いた直後に見える。［説明を見る］で説明の見出しと本文が見える。説明の全文は架空の文）
+- まだ確かめていないこと：漏れそのもの（対策の限界。文を出すだけで、拾えるようにはしない）。表の上の1行に出る例は一部だけで、台帳にいない患者・院内の検査は、下の全文を読まないと分からない。文が読まれるかは試験では分からない。
+
+### HZ-228 別の患者に取り違えて出した検査の指示を拾い、その患者を検査に呼ぶ
+
+- 起こりうること：医師が架空の患者Bの画面で、患者Aのつもりで検査の指示を確定した（HZ-503）。書き手の医師が不在で取り消せないまま日がたつ（HZ-506）。抽出はBの「結果なし」と拾い、職員がBに検査に来るよう電話する。
+- 害：Bに要らない採血。Aの検査が漏れていることには気づかない。
+- 対策：作業は「結び付いた結果がない」とだけ言い、検査を勧める文・優先度を出さない。連絡の前に、指示の中身がこの患者で合っているかを、医師・看護師は本体の［過去の記録］で確かめ、見られない職種（医事職員・管理栄養士）は医師か看護師に確かめてもらうよう案内する（`missed-lab-follow-up.md` 12.4 の項目3）。取り消せないときは「その他」とメモで閉じる（5.5）。
+- 確かめている試験：検査漏れ画面受入「HZ-223：患者に連絡する前に確かめること（12.4）」の項目3（3職種の文）・「LM-4：検査の中身と、してはいけない言い方が画面に出ない」／通し（検査漏れ）の V-16（項目3が開いた直後に見える。看護師・医事職員）／検査漏れ印 `LM11_the_texts_of_a_missed_lab_task_never_use_the_words_of_a_missed_visit_and_the_stored_reason_does_not_change_with_the_setting`／検査漏れ閉じ方 `A_task_for_an_order_given_to_the_wrong_patient_closed_as_other_with_a_note_is_not_picked_again`（「その他」とメモで閉じた当日・1日後・61日後の抽出で新しい作業にならず、「閉じた後も」に残り、メモも残る）
+- まだ確かめていないこと：取り違えた指示そのものを見つける仕組みはない。医事職員・管理栄養士の画面には検査の名前が出ず、確かめを頼まずに電話することは止められない。「その他」で閉じた後も、拾い直しの日数を使う設定では、その日数の後にもう一度拾う。
+
+### HZ-229 検査の読みの失敗・遅れで、受診中断の抽出も止まり、対応候補が更新されない
+
+- 起こりうること：検査の指示・結果の読みだけが失敗する・遅い・1人の指示が500件を超える。抽出は全部か無しかなので、受診中断の抽出も止まる（HZ-207・HZ-209 の新しい原因）。
+- 害：一覧が古いままで、受診の途切れた患者にも結果のない指示にも気づかない。続くと抜け道に流れる（HZ-209）。
+- 対策：失敗の実行を残し、「読めない」と出す。前の一覧と印は変えない。1人の記録の形の崩れは「台帳の要確認」に出し、ほかの患者は続ける。検査の条件を使わない設定なら、検査を1回も読まない（`missed-lab-follow-up.md` 5.4・8節）。時間を測る（10.3）。
+- 確かめている試験：検査漏れ抽出 `LM12_when_the_source_fails_at_any_point_of_the_reads_nothing_changes_for_either_kind_and_one_failed_run_is_kept`（読みの回数ごとに失敗させる）・`LM12_a_malformed_lab_record_of_one_patient_is_listed_for_checking_and_does_not_stop_the_other_patients`／検査漏れ本体 `LM12_when_only_one_of_the_lab_reads_fails_nothing_changes_including_missed_visit_tasks_and_one_failed_run_remains`（指示の2つの読みと報告の読みの3通り）・`LM12_opening_a_task_while_only_one_of_the_lab_reads_fails_says_source_unavailable_and_still_shows_the_patient`・`LM8_with_only_the_visit_condition_no_lab_read_is_sent_by_the_extraction_or_by_opening_a_task`・`LM8_after_the_lab_condition_is_turned_off_or_its_setting_becomes_unreadable_the_remaining_task_is_opened_without_reading_labs`
+- 確かめ方（試験でないもの）：台帳300人・1人5指示（架空）で、抽出は最も長い回で2.7秒（目安は10秒以内）。PR #1076 の「抽出の時間」に書いた。
+- まだ確かめていないこと：台帳が300人を超えるとき・機械が混んでいるときの、検査の読みを足した時間。作業が600件近く並ぶ一覧を開くと3.0秒かかった。1人の指示が500件を超えたとき、読みの口が 422 を返すことは確かめた（検査漏れ読み `LM3_LM5_500_orders_…`）が、そのとき抽出全体が止まることは #562 の試験では見ていない。失敗が何日続いたら誰に知らせるかは HZ-209 と同じく決めていない。
+
+### HZ-230 同じ患者に2種類の開いた作業があり、受診中断のつもりで検査の結果なしの作業を閉じる（またはその逆）
+
+- 起こりうること：架空の患者に「受診中断」と「検査の結果なし」の作業が両方開いている。看護師が受診を確かめて、検査の結果なしの作業のほうを閉じる。患者の鍵は同じなので、409 `patient-mismatch` では止まらない。もう一方の作業へ替えた直後に、前の作業の応答が遅れて届き、画面の中身が入れ替わる。
+- 害：結果のない指示（または受診の途切れ）が「対応済み」になり、誰も追わない。
+- 対策：種類を、一覧の行・詳細の見出し・閉じる窓・取り消す窓に、いつも文字で出す。もう一方の作業が開いたままであることを、行・詳細・窓に出す（`missed-lab-follow-up.md` 12.3・12.4・12.6）。種類と合わない閉じ方は 422 で、DB の CHECK も拒む（5.5・6節）。作業を替えた後に届いた前の作業の応答は捨てる（12.10）。「台帳の要確認」にも、開いた作業の全部を種類つきで出す（7.2）。
+- 確かめている試験：検査漏れ抽出 `LM6_a_missed_lab_task_is_opened_next_to_a_missed_visit_task_and_closing_one_does_not_change_the_other`・`LM6_when_a_patient_with_both_tasks_becomes_unreadable_the_list_still_works_and_shows_both_tasks_with_their_kinds`／検査漏れ印 `LM9_an_outcome_of_the_other_kind_is_rejected_with_422_and_changes_nothing`／検査漏れDB `LM9_db_refuses_an_outcome_of_the_other_kind_an_unresolved_lab_resolved_and_lab_values_on_a_missed_visit_task`／検査漏れ画面受入「HZ-230：どの作業か」（窓の種類ともう一方の作業、替えた後の送り先の ID、読み・閉じた後の読み直しの遅れて届いた応答）／検査漏れ画面「2種類の開いた作業を持つ患者：種類ともう一方の作業（担当）が、両方の行に出る」・「もう一方の作業へ替えると、替わったことを知らせ、フォーカスは画面の見出しに移る。連絡の記録を書いている間は替えられない」／通し（検査漏れ）の V-16・V-17（種類・もう一方の作業が、低い画面でも見える。もう一方の作業を見るのは V-16、窓の種類を見るのは V-17）
+- まだ確かめていないこと：**残る危険**：種類を読まずに「その他」などの、どちらの種類でも使える閉じ方で閉じることは止められない（メモは残る。結果のない指示は「閉じた後も」の欄に出るだけになる）。遅れて届いた応答は画面の試験だけで、本物のブラウザでは再現していない。
+
+### HZ-231 残りの指示は仕組みが拾い直すと読んで作業を閉じる・取り消すが、実際は拾われない
+
+- 起こりうること：架空の患者の作業に、結果のない指示が残っている。看護師が「残りは次の抽出で新しい作業になる」と読んで閉じる。ところが、台帳の登録が終わっている、検査の条件を使っていない、患者を読めない、指示の後の受診がまだない、指示が400日の外に出ている、のどれかで拾われない。
+- 害：結果のない指示が、作業にも「閉じた後も」の欄にも出ず、誰も気づかない。
+- 対策：「新しい作業になる」「もう一度拾う」と書くのは、拾う条件がそろっていると確かめられたときだけにする。そろわなければ、拾わないことと「閉じた後も」にも出ないことを書く（`missed-lab-follow-up.md` 12.6 の「閉じた後」の表）。確かめられない指示は、場合と閉じ方によらず「この後は拾いません」と先頭に書く。まだ受診がない「次回の受診時」の指示は、受診の後に本当に拾う閉じ方（まだ選んでいないとき・予約あり・取り消し）でだけ「次の受診があるまで拾いません」と書く。「予約あり」には、400日を過ぎると拾わないことを添える。誤記の印の窓（K5）も同じ分けにする。台帳の登録が終わった患者の開いた作業でも、詳細に理由の外の指示を出す（7.2）。登録が終わった作業の「結果を確かめた」は、画面だけでなくサーバーも 422 で止める（5.5）。
+- 確かめている試験（API。文が実際と合うこと）：検査漏れ印 `HZ231_after_closing_the_remaining_order_is_picked_only_while_the_patient_is_enrolled_and_the_condition_is_in_use`（閉じる4通りの後に抽出を動かす）・`HZ231_an_order_waiting_for_the_next_visit_is_picked_after_that_visit_only_when_the_task_was_closed_with_a_booking`（予約あり・その他の2通り）・`LM9_after_the_enrollment_ended_the_detail_of_the_open_task_still_shows_the_orders_of_the_task_and_the_orders_outside_it`／検査漏れ閉じ方 `A_task_whose_enrollment_ended_cannot_be_closed_as_resolved_even_while_the_mark_of_the_last_extraction_remains`・`An_enrollment_that_is_being_ended_while_the_task_is_closed_as_resolved_is_waited_for_and_the_close_is_rejected`（登録が終わった作業は「結果を確かめた」で閉じられない。登録を終える操作と重なったときも）
+- 確かめている試験（画面。文の全体で照らす）：検査漏れ画面受入「HZ-231：閉じる窓（K6）の「閉じた後」の文」・「HZ-231：取り消す窓（K7）の続く文」・「HZ-231：結果がないまま条件から外れた作業の知らせ（K6 の上）」・「HZ-231：誤記の印の窓（K5）」／検査漏れ画面「理由の外の指示の数（%s）：読めたときはいま読んだ数、読めないときは最後に確かめたときの数」／通し（検査漏れ）の V-17（文が最も長い場面でも、低い画面で全部が見え、閉じ方の並びが 96px 以上見える）
+- まだ確かめていないこと：
+  - **残る危険**：窓を開いた後に、別の職員が設定や台帳を変えた場合（文は開いたときの値のまま）。台帳の登録が終わったときの「結果を確かめた」はサーバーが止めるが、ほかの閉じ方では、「新しい作業になります」などの古い文のまま閉じられる。この場面の試験はない。
+  - 窓の文を読んでも、本体で結果を確かめないまま閉じること。
+  - 検査を読めないときは、確かめられない指示・まだ受診がない指示を見分けて書けない（どの指示も「拾いません」とだけ書くので、拾うとは読めない）。
 
 ---
 
@@ -1495,6 +1605,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験（#612、保険）：`Insurance_Import_RejectsReferencesToAnotherTenantsStaffOrInsuranceAndLeavesTheOtherTenantUntouched`（他の医療機関の職員・件を指す細工を拒み、取り込み先の別の医療機関が変わらない）、`Insurance_Export_OfOneTenantNeverContainsAnotherTenantsInsuranceAndImportsSideBySideStayApart`。組合せの中身の版は Patients の公開の口 `IPortableInsuranceCheck` で行単位のセキュリティの内側から読むので、別の医療機関の版は「ない」（`reference.missing`）。
 - 確かめている試験（#949、検査結果への対応）：`FollowUps_Export_ContainsNoRowOfAnotherTenantAndImportNeitherTouchesNorAcceptsIdsOfAnotherTenant`。
 - 確かめている試験（#752、見えない文字だけの目的・取消の理由）：`tests/Zero.Api.Tests/TenantExport/Issue752BlankPurposeRoundTripTests.cs` の `NR12_a_purpose_and_a_cancel_reason_finalized_before_the_stricter_check_survive_export_and_import_unchanged`（入口の判定を厳しくする前に確定した依頼があっても、書き出しの取り込みが拒まれず、元のまま戻る。混ざらないことではなく、戻せることの確かめ）。
+- 確かめている試験（継続管理の「閉じた後も」の印。#1019・#562）：`AC4_import_still_refuses_a_still_matching_reference_that_is_not_a_done_task_of_the_same_enrollment`（`Issue1019ReenrollmentExportTests.cs`。取り込み先に別の医療機関の作業を指す細工を拒む）／検査漏れ別登録 `Db_refuses_a_still_matching_missed_visit_mark_that_points_to_another_tenant_patient_or_enrollment`（受診中断の列）・検査漏れDB `LM7_db_refuses_a_still_matching_mark_that_points_to_a_task_of_another_enrollment`（検査漏れの列。どちらも、別の医療機関・別の患者・前の登録の作業を DB の外部キーが拒む）。
 - まだ確かめていないこと：
   - 共通フィルタと行単位のセキュリティを外した接続で読むと `Export_ContainsNoRowOfOtherTenant` が落ちることは、実装の PR で壊して確かめていない（書き出しの照会は各モジュールの SQL に `tenant_id = @tenant` を書き、実行用の利用者の行単位のセキュリティの下で読む。2つを同時に外す壊し方が、モジュールごとの SQL の書き換えになるため）。
   - v1 の範囲の外の表（会計連携の台帳、医療機関の設定、認証と認可の出来事の履歴）は、範囲に足すときに同じ確かめを足す（`tenant-export.md` 9節）。
@@ -1660,6 +1771,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：取り込み先で、職員が作業を開くと、別の患者の連絡の経過・引継ぎのメモが出る。「つながった・予約あり」で閉じた記録が別の患者のものになり、本来の患者の受診の途切れが見過ごされる（HZ-202 と同じ害）。対応済みの患者に2人目が電話する。連携元の構成が別の実体を指すときは、作業の詳細に連携元から読んだ別の人の氏名・電話番号が、元の患者の連絡の経過・引継ぎのメモと一緒に出て、別の人に受診の勧めの電話をし、元の患者の受診の途切れが見過ごされる。
 - 対策：`tenant-export.md` 17節。継続管理の保存先を本体と同じ書き出しの部分にし、同じ時点で読み、1つのトランザクションで入れる（ADR-0044）。作業の鍵と登録の鍵の照らし（アプリの `care.task_patient_key_mismatch` と DB の複合の外部キーの二重）、誤記の印が同じ作業の試みを指すこと（DB の複合の外部キー）、「閉じた後も」の印がこの登録の対応済みの作業を指すこと（アプリの `care.still_matching_task_mismatch`。別の登録・別の患者・別の医療機関の作業を指すことは DB の複合の外部キーも拒む。対応済みであることはアプリだけの守り。抽出も同じ登録の作業だけから印を付けるので、登録し直した患者がいても書き出しは拒まれない。#1019、17.12）、職員の実在と時点の職種（行単位のセキュリティの内側）、`care.assignment_history_inconsistent`・`care.attempt_after_close`・`care.assignment_after_close`（17.5）。台帳の鍵と本体の患者番号は同じ書き出しで運び、どちらも書き換えない。連携元で読めない鍵は最初の抽出で「台帳の要確認」に出る（HZ-213）。反したら取り込み全体を取り消す。連携元の構成が別の実体を指すことは取り込みでは確かめられないので、登録のときに確かめた生年月日を台帳に残し（`care.enrollment.identity_birth_date`）、連携元を読むたびに比べて、合わない登録を「台帳の要確認」（`identity_mismatch`）に出し、作業に氏名・電話番号を出さない（`tenant-export.md` 17.2 の (3)、care-followup.md 6.7。#587 で実装した。照らしの値は DB のトリガーが書き換えを拒み、照らしに合わない作業を「予約あり」で閉じることもサーバーが 409 `patient-identity-unconfirmed` で拒む）。取り込みの出力に、構成が同じ実体を指すことは確かめていない旨（`care.source_identity_not_verified`）を出す（17.6）。
 - 確かめている試験：取り込みの規則（#560、`tests/Zero.Api.Tests/TenantExport/Issue560CareExportTests.cs`）：同じ患者の鍵に結び付いたまま `Care_RoundTrip_EveryTaskContactAndAssignmentStaysWithTheSamePatientKey`（17.9 の3）、全部の列の往復 `Care_RoundTrip_RowsAreIdenticalAndReExportIsByteIdentical`（2）、細工を規則の符号で拒む `Care_Import_RejectsEachTamperForTheIntendedRule`（6。c1〜c12・c14〜c18 の21通り）、分離 `Care_Export_ContainsNoRowOfOtherTenantAndImportDoesNotTouchOtherTenants`（7）、乱数の列 `Care_RoundTrip_RandomOperationOrderNeverBindsATaskToAnotherPatientOrTenant`（8。種3つ）、構成がないときの知らせ `Care_Import_ReportsMissingSourceConfigurationAndIdentityNotVerifiedWithoutShowingKeys`（10）、連携元 `zero` で作業の詳細・一覧・台帳の検索の本文が元と同じ `Care_AfterImport_TaskDetailShowsTheSamePatientFromTheZeroSource`（4）、移した後の最初の抽出で閉じた作業を抑える分岐と閉じた後の誤記の印から拾い直す分岐を元の側で通ったことを先に確かめ、取り込み先でも同じになり対応済みの患者に作業を作らない `Care_AfterImport_FirstExtractionDoesNotRecreateClosedTasksWithUnchangedFacts`（5。HZ-203）。実装担当の足しの試験（`Issue560CareExportUseTests.cs`）：通常の API だけで作った履歴（同じ時刻の引継ぎの後に閉じる）が取り込めて同じに見える `Care_AfterImport_HistoryMadeThroughTheApiIsImportedAndLooksTheSame`（4の足し）、鍵の system が違うときの知らせと「台帳の要確認」 `Care_Import_ReportsKeySystemDifferencesAndTheFirstExtractionListsThemForReview`（10）、構成が別の実体を指すとき別の人の氏名・電話番号を出さない `Care_AfterImport_SourcePointingToAnotherEntityShowsNoOtherPersonAndListsForReview`（11）。閉じる・取り消すの日時が前の割当・連絡より後になる（取り込みの「閉じた後の追記」の確かめと合う）ことは `tests/Zero.Api.Tests/CareSupport/Issue560ClosedAtImplementationTests.cs`。本人の照らし（#587、`tests/Zero.Api.Tests/CareSupport/Issue587IdentityBirthDateAcceptanceTests.cs`）：`AC3_extraction_marks_identity_mismatch_creates_no_task_and_lists_for_review_without_other_persons_name`、`AC3_extraction_after_mismatch_keeps_open_task_open_and_marks_it_unreadable`、`AC4_task_detail_read_before_any_extraction_after_mismatch_returns_identity_mismatch_and_no_other_persons_data`、`AC4_task_list_row_after_mismatch_returns_identity_mismatch_and_no_other_persons_name_or_dates`、連携元の生年月日がない・一部しかないときの `AC4_source_patient_without_full_birth_date_is_not_readable_before_extraction_and_open_task_is_not_closed`・`AC3_source_patient_without_full_birth_date_creates_no_task_in_extraction`、`AC5_legacy_enrollment_without_identity_birth_date_is_identity_unconfirmed_even_for_the_same_person`、`AC8_identity_birth_date_never_appears_in_responses_logs_or_audit_when_it_differs_from_source`、`AC9_random_operation_order_never_shows_other_persons_data_or_creates_task_for_unconfirmed_identity`。予約ありで閉じるのを止めることと DB の書き換えの拒否は `Issue587IdentityBirthDateImplementationTests.cs`（`Close_with_appointment_is_rejected_…` の3つ、`Db_refuses_to_rewrite_identity_birth_date_including_backfilling_a_legacy_enrollment`）。登録し直した患者がいる書き出し（#1019、`tests/Zero.Api.Tests/TenantExport/Issue1019ReenrollmentExportTests.cs`）：通常の操作の後の書き出しを取り込める `AC1_AC2_export_can_be_imported_after_the_task_was_closed_the_enrollment_ended_and_the_patient_was_enrolled_again`・`AC2_export_can_be_imported_when_the_open_task_of_the_previous_enrollment_is_closed_after_the_patient_was_enrolled_again`・`AC2_any_order_of_enroll_end_extract_close_and_cancel_keeps_references_in_the_same_enrollment_and_the_export_importable`（種3つ）、直す前のデータも版を上げれば書き出して取り込める `AC3_data_left_by_the_version_before_the_fix_can_be_exported_and_imported_after_the_upgrade`（登録し直した登録が有効・終えた、の2通り）、別の患者・別の医療機関・前の登録・同じ登録の取り消した作業を指す細工を規則の符号で拒み、何も入れない `AC4_import_still_refuses_a_still_matching_reference_that_is_not_a_done_task_of_the_same_enrollment`（4通り）、アプリを通さない書き込みでも DB が別の登録の作業を拒む `AC4_database_refuses_a_still_matching_reference_to_a_task_of_another_enrollment`（前の登録・別の患者の2通り）。
+- 確かめている試験（検査漏れの作業。#562、形の版30）：検査漏れ出入 `LM13_open_closed_and_reenrolled_missed_lab_tasks_round_trip_with_every_column`（全部の列の往復）・`LM13_import_refuses_a_tampered_missed_lab_row_as_a_whole_and_does_not_show_its_values`（種類と合わない理由・閉じ方・印、「閉じた後も」の指し先の14通りを規則の符号で拒み、何も入れない）・`LM14_the_export_can_be_imported_after_any_order_of_operations`（種2つ）／検査漏れ別登録 `Db_refuses_a_still_matching_missed_visit_mark_that_points_to_another_tenant_patient_or_enrollment`
 - 残る危険（#1019）：直す前の版で作り終えた書き出しのファイルのうち、「閉じた後も」の印が前の登録の作業を指す行を含むものは、取り込みが拒み、戻せない。元の DB があれば、版を上げて書き出し直せる。元の DB を失うと戻せないので、本番ではこの版より後の書き出しだけを控えに数える（`tenant-export.md` 17.12）。
 - まだ確かめていないこと：
   - 連絡・割当・拾った理由の行の `taskId` を同じ医療機関の別の患者の作業に付け替えた細工、作業の `enrollmentId` と鍵をそろえて別の患者の登録に付け替えた細工、台帳の鍵を同じ医療機関の別の実在する患者番号に書き換えた細工は、今のどの規則も通る（照らす2つ目の値が書き出しの中にない）。守れるのは署名（`tenant-export.md` 12節の4。M4・本番前。HZ-301 と同じ）。
@@ -1792,9 +1904,10 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 
 - 起こりうること：D-28 に「次回の受診時」の指示を出した後、D-14 に風邪で受診すると、印は D-14 に出て、予定していた D0 の定期受診には出ない。D-14 で採血しなければ、D0 でも誰も気づかない。「日付」の指示の日に患者が来なければ、印はどこにも出ない。
 - 害：検査が行われないまま、気づかれない。
-- 対策：今の規則（3.2節の案 A）の振る舞いとして試験で固定し、規則を変えたときに気づけるようにする。印の中身に指示の日と指示した医師を出し（7.4節）、看護師・医師が別の用件の受診だと気づく手がかりを残す。
+- 対策：今の規則（3.2節の案 A）の振る舞いとして試験で固定し、規則を変えたときに気づけるようにする。印の中身に指示の日と指示した医師を出し（7.4節）、看護師・医師が別の用件の受診だと気づく手がかりを残す。台帳の患者で検査の結果なしの条件（日数の設定）を使っていれば、検査の日（間の受診の日、または指定した日。その日に受付がなくても）から設定の日数がたっても結果がない指示を、継続管理の作業として拾う（REQ-812、`missed-lab-follow-up.md` 2.2・5.1。#562）。
 - 確かめている試験：検査本日 `LO6_cancelling_the_next_visit_moves_the_mark_to_the_following_visit_and_cancelling_the_order_or_a_draft_gives_no_mark`（間の受診で D-14 に出て D0 に出ないこと）・`LO6_next_visit_order_marks_…`（指示の日と指示した医師が中身に出ること）
-- まだ確かめていないこと：残る危険。漏れを見つける仕組み（結果のない指示の抽出）はまだない。#562（M5-08）の設計で、後の受付へは持ち越さず、検査の日から設定の日数がたっても結果がない指示を継続管理の作業として拾うと決めた（`missed-lab-follow-up.md` 2.2）。作った後も、台帳にいない患者と、設定を使わない医療機関では残る。
+- 確かめている試験（後から拾う側。#562）：検査漏れ抽出 `LM2_an_order_for_the_next_visit_is_counted_from_the_first_counted_visit_after_the_ordering_visit`（間の別の用件の受診の日から数えて拾う）・`LM2_when_the_visit_used_as_the_basis_is_cancelled_the_basis_moves_to_the_following_visit`・`LM1_orders_with_a_date_are_picked_from_the_14th_day_and_only_while_the_test_day_is_within_400_days`（日付の指示の日に受付がなくても拾う）
+- まだ確かめていないこと：**残る危険**：台帳にいない患者と、設定を使わない医療機関（既定は使わない）では、間の受診・日付の日に受付がない漏れに気づく仕組みがまだない（`missed-lab-follow-up.md` 11節の2）。拾えるのは、設定の日数がたった後で、その日のうちには気づかない。拾えない指示の種類は HZ-227。後の受付へは印を持ち越さない（同 2.2）。
 
 ### HZ-503 別の患者・別の受付の画面で検査の指示を入れる・確定する・取り消す、または取消の送り直しで別の患者の指示を取り消したと思い込む
 
@@ -2754,3 +2867,4 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-23：#535 の実装の PR #1016 のコードの必須 M1・臨床安全の必須 S1・セキュリティの必須 S1（同じ問題）で、HZ-315 に「取り違えを正しく直した記録の書き出しが拒まれる」を起こりうることとして足し、対策・確かめている試験を直した（題も「時刻の照らし」から「取り込みの照らし」に広げた）。HZ-180 の対策の (Q7) の説明を、検査結果は結び付けまで同じものを拒む形に直した。HZ-315 の対策の `tenant-export.md` の節の番号を29に直した。
 - 2026-12-24：#752 の実装の PR で、HZ-008・302・512・517 に、#752 の API の試験の名前を足し、HZ-001・007・010・510〜514・516・533〜536 の「画面はまだない」「まだない試験」を、作った画面と試験の名前に置き換えた（略号は「栄養指導の依頼と管理栄養士の一覧の画面（#752）」の節）。HZ-511 の帯の高さ（V-28）は撮影の見比べ、HZ-514 の理由つきの読みは画面の側だけと、確かめた範囲を書いた。HZ-516 に、ほかの受付で出した依頼の取消と引き受けが行き違ったときの残る危険を足した。
 - 2026-12-24：PR #1089 のレビュー（臨床安全 S1・コード M1・画面 M1）で、HZ-511 に、下書きにもなっていない依頼の入力があるまま記録を確定する場面と、画面の対策・試験・残る危険を足した。HZ-516 に、取消の後の読み直しに失敗したときの残る危険を足した。
+- 2026-12-24：#562（M5-08 検査漏れの抽出）の実装の PR #1076 で、`missed-lab-follow-up.md` 9節の表から HZ-223〜231 を足した。「確かめている試験」は、試験の `Hazard` の印と1つずつ突き合わせ、`Assert`・`expect` が確かめた範囲で書いた。HZ-502 を、台帳の患者で設定を使うときは後から拾う、と書き直した。HZ-202・216・221 の限界の文の置き場を「表の上に要点の1行、全文は表のすぐ下に畳まずに」に直し、HZ-220 に閉じる窓と K8 の文を足した。PR #1050 の臨床安全の推奨 R1〜R3 で、HZ-203 に拾い直した作業から前の対応が見えない残る危険と、登録し直した後に前の作業を閉じた場合を、HZ-220 に登録し直しで拾えることを、HZ-302 に `AC4_import_still_refuses_…` を足した。HZ-001・203・302・313 に #562 の試験を結び付けた。略号に検査漏れの12個を足した。HZ-526 は変わらない（一部の結果で拾えないことは HZ-227 に書いた）。同じ PR のレビューの後に、HZ-223（どの指示の結果か読めない報告）・HZ-228（取り違えた指示の作業を閉じた後）・HZ-231（登録が終わった作業の「結果を確かめた」をサーバーも止める）に対策と試験を足し、HZ-227 の V-15 の範囲を直し、略号を2つ足した。`Issue562LedgerSearchLeakTests` に誤って付いていた HZ-202 の印は外した。

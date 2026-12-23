@@ -2,11 +2,29 @@
 // 共通：最初に作業の患者（氏名・カナ・生年月日と年齢・性別・患者ID）を出す（UI-5-1）。最初のフォーカスは選ぶ欄か理由の欄で、実行のボタンにしない（UI-5-4）。
 // Enter だけで実行しない（form を使わず、実行はボタンの押下だけ）。Esc で閉じて、開く前のボタンにフォーカスを戻す（UI-7-6。Dialog が行う）。
 // 送信中は押せなくし、二度押しで二重に送らない（UI-5-6）。送り直しは同じ clientRequestId（誤記の印）・同じ版（閉じる・取り消す）で行う。
-import { useRef, useState } from 'react'
+// K6・K7 は、検査の結果なしの作業を足したとき（#562）に、見た目の決まりの形（visual-design.md 5.9節）にした。中身だけがスクロールし、患者・種類・
+// 「閉じた後」・押せない理由・操作の列は見えたままにする（docs/specs/missed-lab-follow-up.md 12.6、V-17）。
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { roleLabel } from '../auth/roles'
-import { Dialog, Notice } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogPatient as PatientFrame, Notice, TextArea, ZeroLook } from '../ui'
 import { assignTask, cancelTask, closeTask, retractContact, type CareAppointment, type ContactEntry, type StaffCandidate, type TaskDetail } from './api'
 import type { Send } from './CareTaskScreen'
+import {
+  afterCancelText,
+  afterCloseText,
+  afterRetractText,
+  isDropped,
+  kindLabel,
+  LAB_KIND,
+  labResolvedBlocked,
+  ordersLine,
+  ownerText,
+  repicksAfterCancel,
+  uncoveredLine,
+} from './labFollowUp'
+import styles from './MissedLab.module.css'
+import { TaskKind } from './parts'
 import { appointmentStatusLabel, appointmentWhen, birthText, genderLabel, methodLabel, patientIdText, outcomeLabel, resultLabel, staffText, tokyoDateTime, tokyoParts } from './text'
 import type { FailureHandling } from './writeFailure'
 
@@ -134,6 +152,7 @@ export function AssignDialog({ detail, candidates, send, onCancel, onDone }: { d
               action,
               detail.patient,
               handoff ? `${chosen.displayName}さんに引き継ぎました。` : `${chosen.displayName}さんに割り当てました。`,
+              detail.kind,
             )
           }}
         >
@@ -169,7 +188,8 @@ export function RetractDialog({ detail, attempt, send, onCancel, onDone }: { det
           {staffText(attempt.recordedBy)} {tokyoDateTime(attempt.recordedAt)}
         </dd>
       </dl>
-      <p>印を付けた記録も消えずに残り、「誤記の印あり」と理由を添えて出ます。閉じた作業では、次の抽出で拾い直すきっかけになります。</p>
+      <p>印を付けた記録も消えずに残り、「誤記の印あり」と理由を添えて出ます。{detail.kind !== LAB_KIND && '閉じた作業では、次の抽出で拾い直すきっかけになります。'}</p>
+      {detail.kind === LAB_KIND && afterRetractText(detail) !== null && <p>{afterRetractText(detail)}</p>}
       <label className="field">
         誤記の理由（必須）
         <textarea ref={reasonRef} value={reason} onChange={(e) => setReason(e.target.value)} rows={2} maxLength={2000} />
@@ -192,6 +212,7 @@ export function RetractDialog({ detail, attempt, send, onCancel, onDone }: { det
               '誤記の印を付ける',
               detail.patient,
               '誤記の印を付けました。',
+              detail.kind,
             )
           }
         >
@@ -202,11 +223,87 @@ export function RetractDialog({ detail, attempt, send, onCancel, onDone }: { det
   )
 }
 
+// ---- K6・K7 の共通（missed-lab-follow-up.md 12.6） ----
+
+/** 閉じ方・理由の並びの見える高さの下限（3行ぶん）。下回るときは、種類のほかの行を中身の先頭に移す（12.6 の「窓が低いとき」）。 */
+const MIN_BODY = 96
+/** 移した行の間隔の見込み。大きめに取る（小さいと、移した後に戻す判定になりうる）。 */
+const ROW_GAP = 16
+
+/**
+ * K6・K7 の窓。作業の詳細はスクロールする区画の中にあるので、窓は区画の外（body の直下）に出す
+ * （留めた患者の枠やスクロールの切り取りの影響を受けずに、窓の全部が見えるように）。
+ */
+function Window({ children }: { children: ReactNode }) {
+  return createPortal(<ZeroLook>{children}</ZeroLook>, document.body)
+}
+
+/** 患者の枠（UI-5-1）と、その下の種類の行。読めない患者は、患者IDと読めないことだけを出す。 */
+function TaskIdentity({ detail, children }: { detail: TaskDetail; children?: ReactNode }) {
+  const p = detail.patient
+  const number = <span className="patient-number">{patientIdText(p.patientKey)}</span>
+  return (
+    <>
+      {p.readable ? (
+        <PatientFrame label="作業の患者" name={p.name ?? '氏名なし'} nameKana={p.kana ?? 'カナなし'} patientNumber={number} birth={birthText(p)} sex={genderLabel(p.gender)} />
+      ) : (
+        <p>
+          作業の患者：患者ID {number}（連携元から読めないため、氏名は出せません）
+        </p>
+      )}
+      <div className={styles.context}>
+        <TaskKind kind={detail.kind} />
+        {children}
+      </div>
+    </>
+  )
+}
+
+/** いまの事実の行：この作業の指示、理由の外の指示、開いたままのもう一方の作業。閉じた後にどうなるかはここに書かない（12.6）。 */
+function TaskFacts({ detail }: { detail: TaskDetail }) {
+  const uncovered = detail.kind === LAB_KIND ? uncoveredLine(detail) : null
+  return (
+    <div className={styles.facts}>
+      {detail.kind === LAB_KIND && <p>{ordersLine(detail)}</p>}
+      {uncovered !== null && <p>{uncovered}</p>}
+      {detail.otherOpenTasks.map((t) => (
+        <p key={t.taskId}>
+          「{kindLabel(t.kind)}」の作業（{ownerText(t)}）は、開いたままです。
+        </p>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * 中身の見える高さが足りないとき、いまの事実の行（K6 では「閉じる内容」も）を中身の中に移すかを決める。
+ * 移すと高さが戻るので、移した行（data-moved）の高さと間隔を引いて比べる（引かないと、移す・戻すを繰り返す）。
+ * 測れない環境（ResizeObserver がない）では移さない。
+ */
+function useCompact() {
+  const inner = useRef<HTMLDivElement>(null)
+  const [compact, setCompact] = useState(false)
+  useEffect(() => {
+    const body = inner.current?.parentElement
+    if (body == null || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => {
+      const moved = Array.from(body.querySelectorAll<HTMLElement>('[data-moved]')).reduce((sum, el) => sum + el.offsetHeight + ROW_GAP, 0)
+      setCompact((now) => (now ? body.clientHeight - moved : body.clientHeight) < MIN_BODY && body.scrollHeight > body.clientHeight)
+    })
+    observer.observe(body)
+    return () => observer.disconnect()
+  }, [])
+  return { inner, compact }
+}
+
 // ---- K6 ----
 
-const outcomes = ['appointment_booked', 'visit_confirmed', 'transferred', 'declined', 'unreachable', 'other'] as const
-type Outcome = (typeof outcomes)[number]
+type Outcome = 'lab_resolved' | 'appointment_booked' | 'visit_confirmed' | 'transferred' | 'declined' | 'unreachable' | 'other'
+/** 種類ごとの閉じ方。その種類で使えない閉じ方は出さない（5.5・12.6）。 */
+const visitOutcomes: readonly Outcome[] = ['appointment_booked', 'visit_confirmed', 'transferred', 'declined', 'unreachable', 'other']
+const labOutcomes: readonly Outcome[] = ['lab_resolved', 'appointment_booked', 'transferred', 'declined', 'unreachable', 'other']
 const outcomeChoiceLabels: Record<Outcome, string> = {
+  lab_resolved: '結果を確かめた（指示の取消を含む）',
   appointment_booked: '予約あり',
   visit_confirmed: '受診を確かめた',
   transferred: '他院へ移った',
@@ -221,9 +318,25 @@ function bookable(detail: TaskDetail): CareAppointment[] {
   return detail.appointments.filter((a) => (a.status === 'booked' || a.status === 'pending') && a.date >= today)
 }
 
+/** 選べない閉じ方と、その理由。 */
+function blockedOutcomes(detail: TaskDetail): Partial<Record<Outcome, string>> {
+  const noContact = detail.contacts.every((c) => c.retraction !== null)
+  if (detail.kind === LAB_KIND) {
+    const why = labResolvedBlocked(detail)
+    return { ...(why !== null ? { lab_resolved: why } : {}), ...(noContact ? { unreachable: '選べません：連絡の記録がありません。' } : {}) }
+  }
+  return {
+    ...(detail.matchState !== 'no_longer_matching'
+      ? { visit_confirmed: '条件に当たらなくなった印がないため選べません。受診を確かめたなら、次の抽出で印が付いてから閉じるか、その他とメモで閉じてください' }
+      : {}),
+    ...(noContact ? { unreachable: '連絡の記録がないため選べません' } : {}),
+  }
+}
+
 export function CloseDialog({
   detail,
   canManageEnrollment,
+  repickAfterClose,
   send,
   onReload,
   onCancel,
@@ -231,6 +344,8 @@ export function CloseDialog({
 }: {
   detail: TaskDetail
   canManageEnrollment: boolean
+  /** 対応済みにした後の拾い直しの日数を使っているか（読めていなければ偽。12.8 の3）。 */
+  repickAfterClose: boolean
   send: Send
   onReload: () => void
   onCancel: () => void
@@ -241,33 +356,51 @@ export function CloseDialog({
   const [endChoice, setEndChoice] = useState<'end' | 'keep' | null>(null)
   const [note, setNote] = useState('')
   const firstRef = useRef<HTMLInputElement>(null)
+  const noteBox = useRef<HTMLDivElement>(null)
+  const choices = useRef<HTMLFieldSetElement>(null)
+  const { inner, compact } = useCompact()
   const { sending, error, run } = useSubmit(send, onDone)
-  const live = detail.contacts.filter((c) => c.retraction === null).length
-  const disabledReason: Partial<Record<Outcome, string>> = {
-    ...(detail.matchState !== 'no_longer_matching'
-      ? { visit_confirmed: '条件に当たらなくなった印がないため選べません。受診を確かめたなら、次の抽出で印が付いてから閉じるか、その他とメモで閉じてください' }
-      : {}),
-    ...(live === 0 ? { unreachable: '連絡の記録がないため選べません' } : {}),
-  }
+  const outcomes = detail.kind === LAB_KIND ? labOutcomes : visitOutcomes
+  const disabledReason = blockedOutcomes(detail)
+  const first = outcomes.find((o) => disabledReason[o] === undefined)
   const candidates = bookable(detail)
   const chosenAppointment = candidates.find((a) => a.appointmentRef === appointment)
   const endEnrollment = outcome === 'transferred' && canManageEnrollment && endChoice === 'end' && detail.enrollment !== null
-  const noteMissing = (outcome === 'declined' || outcome === 'other') && note.trim() === ''
+  const noteRequired = outcome === 'declined' || outcome === 'other'
+  const noteMissing = noteRequired && note.trim() === ''
+  // 読み直しで選べなくなった閉じ方は、選んだままにしない（押せない理由を出す）。
+  const blocked = outcome !== null && disabledReason[outcome] !== undefined
   const missing =
     outcome === null
       ? '閉じ方を選んでください'
-      : outcome === 'appointment_booked' && chosenAppointment === undefined
-        ? '予約を選んでください'
-        : outcome === 'transferred' && canManageEnrollment && endChoice === null
-          ? '台帳の登録も終えるかを選んでください'
-          : noteMissing
-            ? 'この閉じ方はメモが要ります'
-            : null
+      : blocked
+        ? 'この閉じ方は、いまは選べません'
+        : outcome === 'appointment_booked' && chosenAppointment === undefined
+          ? '予約を選んでください'
+          : outcome === 'transferred' && canManageEnrollment && endChoice === null
+            ? '台帳の登録も終えるかを選んでください'
+            : noteMissing
+              ? 'この閉じ方はメモが要ります'
+              : null
   const ready = missing === null && !sending
+  const others = detail.otherOpenTasks.map((t) => `「${kindLabel(t.kind)}」`).join('')
   const summary =
     outcome === null
       ? '（閉じ方を選んでいません）'
-      : `対応済み（${outcomeLabel(outcome)}${outcome === 'appointment_booked' && chosenAppointment !== undefined ? `：${appointmentWhen(chosenAppointment)}` : ''}）${endEnrollment ? '・台帳の登録も終える' : ''}${note.trim() === '' ? '' : `・メモ「${note.trim().slice(0, 20)}${note.trim().length > 20 ? '…' : ''}」`}`
+      : `対応済み（${outcomeLabel(outcome)}${outcome === 'appointment_booked' && chosenAppointment !== undefined ? `：${appointmentWhen(chosenAppointment)}` : ''}）${endEnrollment ? `・台帳の登録も終える${others === '' ? '' : `（${others}の作業は開いたままです）`}` : ''}${note.trim() === '' ? '' : `・メモ「${note.trim().slice(0, 20)}${note.trim().length > 20 ? '…' : ''}」`}`
+  const after = detail.kind === LAB_KIND ? afterCloseText(detail, outcome, canManageEnrollment ? endChoice : 'keep', repickAfterClose) : null
+
+  // メモが必須の閉じ方を選んだら、メモの欄が見える位置まで中身を送る（フォーカスは選んだ閉じ方に残す。12.6）。
+  useEffect(() => {
+    if (noteRequired) {
+      noteBox.current?.scrollIntoView?.({ block: 'nearest' })
+      return
+    }
+    if (outcome === null || !compact) return
+    // 窓が低いときは、中身の先頭に移した行の分だけ送って閉じ方の並びを見せ、そのうえで選んだ閉じ方が外れていれば見える位置に戻す。
+    choices.current?.scrollIntoView?.({ block: 'start' })
+    choices.current?.querySelector('input[name="care-outcome"]:checked')?.scrollIntoView?.({ block: 'nearest' })
+  }, [noteRequired, outcome, compact, error])
 
   const submit = () => {
     if (!ready || outcome === null) return
@@ -285,6 +418,7 @@ export function CloseDialog({
       '作業を閉じる',
       detail.patient,
       `作業を閉じました：${summary}`,
+      detail.kind,
     ).then((failure) => {
       if (failure?.clearOutcome === true) setOutcome(null)
       if (failure?.reload === true) setAppointment(null)
@@ -292,96 +426,123 @@ export function CloseDialog({
   }
 
   return (
-    <Dialog title="作業を閉じる（閉じた作業は開き直せません）" onCancel={sending ? undefined : onCancel} initialFocus={firstRef}>
-      <DialogPatient detail={detail} />
-      <fieldset>
-        <legend>閉じ方（既定はありません）</legend>
-        {outcomes.map((o, i) => {
-          const reason = disabledReason[o]
-          return (
-            <div key={o} className="care-outcome">
-              <label className="choice">
-                <input
-                  ref={i === 0 ? firstRef : undefined}
-                  type="radio"
-                  name="care-outcome"
-                  checked={outcome === o}
-                  disabled={reason !== undefined}
-                  aria-describedby={reason !== undefined ? `care-outcome-why-${o}` : undefined}
-                  onChange={() => setOutcome(o)}
-                />
-                {outcomeChoiceLabels[o]}
-              </label>
-              {reason !== undefined && (
-                <span id={`care-outcome-why-${o}`} className="field-hint">
-                  {reason}
-                </span>
-              )}
-              {o === 'appointment_booked' && outcome === o && (
-                <div className="care-outcome-sub">
-                  {candidates.length > 0 ? (
-                    <fieldset>
-                      <legend>予約を選ぶ（今日以後の予約済み・仮の予約）</legend>
-                      {candidates.map((a) => (
-                        <label key={a.appointmentRef} className="choice">
-                          <input type="radio" name="care-appointment" checked={appointment === a.appointmentRef} onChange={() => setAppointment(a.appointmentRef)} />
-                          {appointmentWhen(a)} {appointmentStatusLabel(a.status)}
-                        </label>
-                      ))}
-                    </fieldset>
-                  ) : (
-                    <p>
-                      {detail.patient.readable
-                        ? 'この患者の今日以後の予約が連携元にありません。予約を取ってから、［予約を読み直す］を押してください。'
-                        : '連携元を読めないため、予約の候補を出せません。'}
-                    </p>
-                  )}
-                  <button type="button" onClick={onReload} disabled={sending}>
-                    予約を読み直す
-                  </button>
-                </div>
-              )}
-              {o === 'transferred' && outcome === o && (
-                <div className="care-outcome-sub">
-                  {canManageEnrollment ? (
-                    <fieldset>
-                      <legend>台帳の登録も終えますか（既定はありません。自動では終えません）</legend>
-                      <label className="choice">
-                        <input type="radio" name="care-end-enrollment" checked={endChoice === 'end'} onChange={() => setEndChoice('end')} />
-                        終える
-                      </label>
-                      <label className="choice">
-                        <input type="radio" name="care-end-enrollment" checked={endChoice === 'keep'} onChange={() => setEndChoice('keep')} />
-                        終えない
-                      </label>
-                    </fieldset>
-                  ) : (
-                    <p>台帳の登録を終えるのは医師・看護師です。終えるかは医師・看護師に頼んでください。</p>
-                  )}
-                </div>
-              )}
-            </div>
-          )
-        })}
-      </fieldset>
-      <label className="field">
-        メモ（「本人が受診を望まない」「その他」では入れてください）
-        <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={2000} />
-      </label>
-      <p className="care-close-summary">閉じる内容：{summary}</p>
-      {missing !== null && <p className="field-hint">{missing}。</p>}
-      {error !== null && <Notice kind={error.kind}>{error.message}</Notice>}
-      {sending && <p role="status">送っています…</p>}
-      <div className="dialog-actions">
-        <button type="button" onClick={onCancel} disabled={sending}>
-          やめる
-        </button>
-        <span className="spacer" />
-        <button type="button" className="danger" disabled={!ready} onClick={submit}>
-          作業を閉じる
-        </button>
-      </div>
-    </Dialog>
+    <Window>
+      <Dialog title="作業を閉じる（閉じた作業は開き直せません）" onCancel={sending ? undefined : onCancel} initialFocus={firstRef}>
+        <TaskIdentity detail={detail}>{!compact && <TaskFacts detail={detail} />}</TaskIdentity>
+        <DialogBody label="閉じ方とメモ">
+          <div ref={inner}>
+            {compact && (
+              <div data-moved="">
+                <TaskFacts detail={detail} />
+              </div>
+            )}
+            {detail.kind === LAB_KIND && isDropped(detail) && (
+              <Notice kind="warning">
+                この作業は、結果がないまま条件から外れました。片付けるときは、閉じずに［作業を取り消す］を使ってください。
+                {repicksAfterCancel(detail) && '取り消すと、また条件に当たったときに拾い直します。'}
+              </Notice>
+            )}
+            <fieldset ref={choices} className={styles.choices}>
+              <legend>閉じ方（既定はありません）</legend>
+              {outcomes.map((o) => {
+                const reason = disabledReason[o]
+                return (
+                  <div key={o}>
+                    <label className={styles.choice}>
+                      <input
+                        ref={o === first ? firstRef : undefined}
+                        type="radio"
+                        name="care-outcome"
+                        checked={outcome === o}
+                        disabled={reason !== undefined}
+                        aria-describedby={reason !== undefined ? `care-outcome-why-${o}` : undefined}
+                        onChange={() => setOutcome(o)}
+                      />
+                      {outcomeChoiceLabels[o]}
+                    </label>
+                    {reason !== undefined && (
+                      <span id={`care-outcome-why-${o}`} className={styles.why}>
+                        {reason}
+                      </span>
+                    )}
+                    {o === 'appointment_booked' && outcome === o && (
+                      <div className={styles.nested}>
+                        {candidates.length > 0 ? (
+                          <fieldset className={styles.choices}>
+                            <legend>予約を選ぶ（今日以後の予約済み・仮の予約）</legend>
+                            {candidates.map((a) => (
+                              <label key={a.appointmentRef} className={styles.choice}>
+                                <input type="radio" name="care-appointment" checked={appointment === a.appointmentRef} onChange={() => setAppointment(a.appointmentRef)} />
+                                {appointmentWhen(a)} {appointmentStatusLabel(a.status)}
+                              </label>
+                            ))}
+                          </fieldset>
+                        ) : (
+                          <p>
+                            {detail.patient.readable
+                              ? 'この患者の今日以後の予約が連携元にありません。予約を取ってから、［予約を読み直す］を押してください。'
+                              : '連携元を読めないため、予約の候補を出せません。'}
+                          </p>
+                        )}
+                        <Button onClick={onReload} disabled={sending}>
+                          予約を読み直す
+                        </Button>
+                      </div>
+                    )}
+                    {o === 'transferred' && outcome === o && (
+                      <div className={styles.nested}>
+                        {canManageEnrollment ? (
+                          <fieldset className={styles.choices}>
+                            <legend>台帳の登録も終えますか（既定はありません。自動では終えません）</legend>
+                            <label className={styles.choice}>
+                              <input type="radio" name="care-end-enrollment" checked={endChoice === 'end'} onChange={() => setEndChoice('end')} />
+                              終える
+                            </label>
+                            <label className={styles.choice}>
+                              <input type="radio" name="care-end-enrollment" checked={endChoice === 'keep'} onChange={() => setEndChoice('keep')} />
+                              終えない
+                            </label>
+                          </fieldset>
+                        ) : (
+                          <p>台帳の登録を終えるのは医師・看護師です。終えるかは医師・看護師に頼んでください。</p>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )
+              })}
+              <div ref={noteBox}>
+                <TextArea label="メモ（「本人が受診を望まない」「その他」では入れてください）" value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={2000} />
+              </div>
+            </fieldset>
+            {compact && <p data-moved="">閉じる内容：{summary}</p>}
+          </div>
+        </DialogBody>
+        {!compact && <p>閉じる内容：{summary}</p>}
+        {after !== null &&
+          (after.attention ? (
+            <Notice kind="warning">閉じた後：{after.text}</Notice>
+          ) : (
+            <p role="status" className={styles.after}>
+              閉じた後：{after.text}
+            </p>
+          ))}
+        {missing !== null && !sending && <DialogCannot>{missing}。</DialogCannot>}
+        {error !== null && <Notice kind={error.kind}>{error.message}</Notice>}
+        <DialogActions
+          cancel={
+            <Button onClick={onCancel} disabled={sending}>
+              やめる
+            </Button>
+          }
+          action={
+            <Button variant="heavy" disabled={!ready} busy={sending} busyText="送っています…" onClick={submit}>
+              作業を閉じる
+            </Button>
+          }
+        />
+      </Dialog>
+    </Window>
   )
 }
 
@@ -393,56 +554,94 @@ const cancelReasons = [
   { code: 'other', label: 'その他（メモ必須）' },
 ] as const
 
+/** 結果がないまま条件から外れた作業を取り消すときの、メモの文例（12.6）。 */
+const DROPPED_NOTE = '結果がないまま、抽出の条件から外れたため'
+
 export function CancelDialog({ detail, send, onCancel, onDone }: { detail: TaskDetail; send: Send; onCancel: () => void; onDone: Done }) {
   const [reason, setReason] = useState<string | null>(null)
   const [note, setNote] = useState('')
   const firstRef = useRef<HTMLInputElement>(null)
+  const noteBox = useRef<HTMLDivElement>(null)
+  const { inner, compact } = useCompact()
   const { sending, error, run } = useSubmit(send, onDone)
+  const lab = detail.kind === LAB_KIND
   const noteMissing = reason === 'other' && note.trim() === ''
-  const ready = reason !== null && !noteMissing && !sending
+  const missing = reason === null ? '理由を選んでください。' : noteMissing ? '理由が「その他」なので、メモを入れてください。' : null
+  const ready = missing === null && !sending
+  useEffect(() => {
+    if (reason === 'other') noteBox.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [reason, compact, error])
+
+  /** 文例をメモの末尾に足す。書いた文は消さず、二度押しても二度足さない。続けて書けるように、フォーカスをメモに移す。 */
+  const insertExample = () => {
+    setReason('other')
+    setNote((n) => (n.includes(DROPPED_NOTE) ? n : n.trim() === '' ? DROPPED_NOTE : `${n.trimEnd()}\n${DROPPED_NOTE}`))
+    noteBox.current?.querySelector('textarea')?.focus()
+  }
+
   return (
-    <Dialog title="作業を取り消す（取り消せません）" onCancel={sending ? undefined : onCancel} initialFocus={firstRef}>
-      <DialogPatient detail={detail} />
-      <Notice kind="warning">取り消しは『この患者に対応が要らない』という意味ではありません。次の抽出で条件に当たれば、新しい作業ができます。</Notice>
-      <fieldset>
-        <legend>取り消す理由（既定はありません）</legend>
-        {cancelReasons.map((r, i) => (
-          <label key={r.code} className="choice">
-            <input ref={i === 0 ? firstRef : undefined} type="radio" name="care-cancel-reason" checked={reason === r.code} onChange={() => setReason(r.code)} />
-            {r.label}
-          </label>
-        ))}
-      </fieldset>
-      <label className="field">
-        メモ（理由が「その他」のときは入れてください）
-        <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={2000} />
-      </label>
-      {reason === null && <p className="field-hint">理由を選んでください。</p>}
-      {noteMissing && <p className="field-error">理由が「その他」なので、メモを入れてください。</p>}
-      {error !== null && <Notice kind={error.kind}>{error.message}</Notice>}
-      {sending && <p role="status">送っています…</p>}
-      <div className="dialog-actions">
-        <button type="button" onClick={onCancel} disabled={sending}>
-          やめる
-        </button>
-        <span className="spacer" />
-        <button
-          type="button"
-          className="danger"
-          disabled={!ready}
-          onClick={() => {
-            if (reason === null) return
-            void run(
-              () => cancelTask(detail.taskId, { patientKey: detail.patient.patientKey, expectedVersion: detail.version, reason, ...(note.trim() === '' ? {} : { note: note.trim() }) }),
-              '作業を取り消す',
-              detail.patient,
-              '作業を取り消しました。',
-            )
-          }}
-        >
-          作業を取り消す
-        </button>
-      </div>
-    </Dialog>
+    <Window>
+      <Dialog title="作業を取り消す（取り消せません）" onCancel={sending ? undefined : onCancel} initialFocus={firstRef}>
+        <TaskIdentity detail={detail}>{!compact && <TaskFacts detail={detail} />}</TaskIdentity>
+        <Notice kind="warning">
+          取り消しは『この患者に対応が要らない』という意味ではありません。{lab ? afterCancelText(detail) : '次の抽出で条件に当たれば、新しい作業ができます。'}
+        </Notice>
+        <DialogBody label="取り消す理由とメモ">
+          <div ref={inner}>
+            {compact && (
+              <div data-moved="">
+                <TaskFacts detail={detail} />
+              </div>
+            )}
+            <fieldset className={styles.choices}>
+              <legend>取り消す理由（既定はありません）</legend>
+              {cancelReasons.map((r, i) => (
+                <label key={r.code} className={styles.choice}>
+                  <input ref={i === 0 ? firstRef : undefined} type="radio" name="care-cancel-reason" checked={reason === r.code} onChange={() => setReason(r.code)} />
+                  {r.label}
+                </label>
+              ))}
+              {lab && isDropped(detail) && (
+                <p className={styles.why}>
+                  結果がないまま条件から外れた作業は、「その他」を選びます。 <Button onClick={insertExample}>文例を入れる</Button>
+                </p>
+              )}
+              <div ref={noteBox}>
+                <TextArea label="メモ（理由が「その他」のときは入れてください）" value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={2000} />
+              </div>
+            </fieldset>
+          </div>
+        </DialogBody>
+        {missing !== null && !sending && <DialogCannot>{missing}</DialogCannot>}
+        {error !== null && <Notice kind={error.kind}>{error.message}</Notice>}
+        <DialogActions
+          cancel={
+            <Button onClick={onCancel} disabled={sending}>
+              やめる
+            </Button>
+          }
+          action={
+            <Button
+              variant="heavy"
+              disabled={!ready}
+              busy={sending}
+              busyText="送っています…"
+              onClick={() => {
+                if (reason === null) return
+                void run(
+                  () => cancelTask(detail.taskId, { patientKey: detail.patient.patientKey, expectedVersion: detail.version, reason, ...(note.trim() === '' ? {} : { note: note.trim() }) }),
+                  '作業を取り消す',
+                  detail.patient,
+                  '作業を取り消しました。',
+                  detail.kind,
+                )
+              }}
+            >
+              作業を取り消す
+            </Button>
+          }
+        />
+      </Dialog>
+    </Window>
   )
 }

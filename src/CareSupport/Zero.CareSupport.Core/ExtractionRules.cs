@@ -72,7 +72,7 @@ public static class ExtractionRules
     /// <param name="appointments">予定（遡る期間の分）。</param>
     /// <param name="encounters">受診（遡る期間の分）。</param>
     /// <param name="hasOpenTask">同じ患者・同じ種類の開いた作業があるか。</param>
-    /// <param name="lastClosed">同じ患者・同じ種類の一番新しい閉じた作業。</param>
+    /// <param name="lastClosed">同じ台帳の登録・同じ種類の一番新しい閉じた作業（登録し直した患者で、前の登録の作業を渡さない。#1019）。</param>
     public static PatientDecision Decide(
         DateOnly today, ExtractionSettings settings, PatientFacts patient, IReadOnlyList<AppointmentFact> appointments, IReadOnlyList<EncounterFact> encounters,
         bool hasOpenTask, ClosedTaskInfo? lastClosed)

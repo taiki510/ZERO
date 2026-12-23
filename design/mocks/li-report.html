@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：検査結果の報告（結び付けの履歴）（#713）</title>
+<link rel="stylesheet" href="li.css">
+</head>
+<body>
+<!--
+  画面 LM3。医事職員が、拒まれた取り込みの受付番号から開いたところ。結び付いている患者を ZERO の情報で出し、取り消しの入口を置く。
+  医事職員には検査の値を出さない（API も返さない。lab-result-followups.md 6.6 の8 と同じ線）。
+  値・氏名・医療機関・検査会社はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 花子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">検査結果の取り込み</a></li>
+        <li class="indent"><a href="#" aria-current="page">照合できなかった結果（4件。緊急の印 1件）</a></li>
+        <li><a href="#">対応待ち（2件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>検査結果の報告</h1><span>受付番号 <b class="mono">K-20261214-0031</b></span><span class="state confirmed">結び付いている</span><span class="mark blocked">取り込めていない訂正あり</span><span class="spacer"></span><button>一覧に戻る</button></div>
+      <div class="screen-body">
+        <div class="li-stack">
+            <div class="notice caution"><b>注意</b><span><b>患者・検体の情報が違う訂正が届いています。検体の取り違えの疑いがあります。</b>検査会社に確かめ、前の患者の結果でないと分かったら、結び付けを理由つきで取り消してください。取り消した報告を、別の患者に結び付け直さないでください。</span></div>
+        </div>
+        <div class="li-report-grid">
+          <section class="li-card" aria-label="ファイルに書かれたこと">
+            <h2>ファイルに書かれたこと</h2>
+            <dl class="kv2">
+              <dt>検査会社</dt><dd>架空検査センター</dd>
+              <dt>採取日・届いた日</dt><dd class="mono">2026/12/14・2026/12/15</dd>
+              <dt>氏名・カナ</dt><dd>架空 冬美（カクウ フユミ）</dd>
+              <dt>生年月日・性別</dt><dd><span class="mono">1982/01/21</span>　女</dd>
+              <dt>患者ID</dt><dd class="mono">0000187</dd>
+              <dt>指示の番号</dt><dd class="mono">b2d40e5c-91aa-4c1f-8a33-7e60f1c9d245</dd>
+            </dl>
+            <p>届いた項目：HbA1c、空腹時血糖、クレアチニン</p>
+            <p class="sub">値は、この職種の画面には出ません。医師・看護師・管理栄養士の［検査結果］に出ます。</p>
+          </section>
+          <section class="li-card" aria-label="結び付け">
+            <h2>いまの結び付け</h2>
+            <div class="li-patient"><b>架空 冬美</b>（カクウ フユミ）　患者ID <b class="mono">0000187</b>　<span class="mono">1982/01/21</span>（満44歳）　女</div>
+            <dl class="kv2">
+              <dt>結び付けた方法</dt><dd>自動（患者ID・生年月日・性別が一致）　<span class="mono">2026/12/15 09:20</span></dd>
+              <dt>検査の指示</dt><dd><span class="mono">2026/12/14</span>（架空 一郎）　HbA1c、空腹時血糖、クレアチニン</dd>
+              <dt>確認する医師</dt><dd>架空 一郎</dd>
+              <dt>医師の確認</dt><dd>確認済み：架空 一郎　<span class="mono">2026/12/15 12:40</span></dd>
+            </dl>
+            <div class="li-line"><button class="heavy">結び付けを取り消す</button></div>
+            <div class="li-link-box"><h2 class="li-patient">前の結び付け</h2><p>前の結び付けはありません。</p></div>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

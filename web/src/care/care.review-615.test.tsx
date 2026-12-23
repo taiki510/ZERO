@@ -23,7 +23,7 @@ function patientView(system: string, number: string, name: string) {
 
 function row(id: string, patient: Record<string, unknown>) {
   return {
-    taskId: id, version: 3, kind: 'resume_visit', status: 'open', patient,
+    taskId: id, version: 3, kind: 'missed_visit_follow_up', status: 'open', patient,
     triggers: [{ text: '最後の受診（2026/10/29）から42日（42日以上の条件）' }],
     lastVisitDate: '2026-10-29', lastAppointment: null, assignee: null, contactCount: 0, lastContactResult: null,
     matchState: 'no_longer_matching', matchStateText: '条件に当たらなくなった（先の予定か受診がある）。確かめて閉じてください', createdAt: '2026-12-10T00:00:00Z',
@@ -47,7 +47,7 @@ function fakeServer(options: { system?: string; candidates?: unknown[] } = {}) {
     const method = init?.method ?? 'GET'
     if (url === '/api/patients/correction-reviews/count') return json({ count: 0 })
     if (url === '/api/system/status') return json({ status: 'ok', instanceId: 'x', instanceCreatedAt: '2026-12-01T00:00:00Z', applicationVersion: '0' })
-    if (url === '/api/care/conditions') return json({ sourceKind: 'zero', conditions: [{ key: 'since_last_visit', text: '最終受診からの期間', inUse: true, source: 'stored' }], limitations: [], enrollmentsToCheckCount: 0 })
+    if (url === '/api/care/conditions') return json({ sourceKind: 'zero', conditions: [{ kind: 'since_last_visit', text: '最終受診からの期間', inUse: true, source: 'stored' }], limitations: [], enrollmentsToCheckCount: 0 })
     if (url === '/api/care/extraction-runs' && method === 'POST') return json({ runId: 'r-1', outcome: 'completed' })
     if (url === '/api/care/staff-candidates') return json({ items: options.candidates ?? [] })
     if (method === 'POST' && url === '/api/care/tasks/t-1/cancel') {
@@ -132,7 +132,7 @@ describe('PR #615 の画面の確認の必須', () => {
     const cells = within(screen.getByRole('row', { name: /架空　夏男/ })).getAllByRole('cell')
     expect(cells[1].classList.contains('care-col-reason')).toBe(true)
     expect(cells[1].classList.contains('care-nowrap')).toBe(false)
-    expect(cells[1].textContent).toBe('最後の受診（2026/10/29）から42日（42日以上の条件）')
+    expect(cells[1].textContent).toBe('受診中断最後の受診（2026/10/29）から42日（42日以上の条件）')
     const unbroken = Array.from(cells[1].querySelectorAll('.care-nowrap')).map((e) => e.textContent)
     expect(unbroken).toEqual(['（2026/10/29）', '（42日以上の条件）'])
     // 最後の予定がないときの「予定なし（400日以内）」も、括弧の前でだけ折れてよい

@@ -363,6 +363,8 @@ public sealed partial class AuditAction
     public static readonly AuditAction FhirPatientSearched = Define("fhir.patient_searched", ChainKind.Audit);
     public static readonly AuditAction FhirAppointmentsSearched = Define("fhir.appointments_searched", ChainKind.Audit);
     public static readonly AuditAction FhirEncountersSearched = Define("fhir.encounters_searched", ChainKind.Audit);
+    public static readonly AuditAction FhirServiceRequestsSearched = Define("fhir.service_requests_searched", ChainKind.Audit); // 検査の指示（#562、missed-lab-follow-up.md 4.3）
+    public static readonly AuditAction FhirDiagnosticReportsSearched = Define("fhir.diagnostic_reports_searched", ChainKind.Audit); // 検査結果の有無（同）
 
     // ---- 監査ログそのものの操作（NFR-017 の2・3。audit の連鎖） ----
     public static readonly AuditAction AuditViewed = Define("audit.viewed", ChainKind.Audit);
