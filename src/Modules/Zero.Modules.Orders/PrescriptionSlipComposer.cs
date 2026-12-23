@@ -71,8 +71,16 @@ internal sealed record SlipLineInput(
 /// <summary>患者の欄に要る値（基本情報の今の版）。</summary>
 internal sealed record SlipPatientInput(string PatientNumber, string Name, DateOnly BirthDate, string Sex, string? Relationship);
 
-/// <summary>再発行の種類（6.6）。PreviousSlipDate は同じ版の前の発行の交付年月日。</summary>
-internal sealed record SlipReissueInput(string? Cause, bool NewVersion, DateOnly PreviousSlipDate);
+/// <summary>再発行の種類（6.6）。PreviousLabel は直前の発行の番号（紙の欄外に刷った値）。</summary>
+internal sealed record SlipReissueInput(string? Cause, bool NewVersion, string PreviousLabel);
+
+/// <summary>窓に出す中身の全体（8.1 の preview）。写し（6.8）のうち、発行で決まる項目を除いたもの。</summary>
+internal sealed record SlipPreview(
+    SlipPatientText Patient, SlipInsuranceText? Insurance, SlipFacilityText? Facility, SlipPrescriberText Prescriber, string SlipDate, string SlipDateText,
+    IReadOnlyList<SlipPage> Pages, IReadOnlyList<string> Remarks, SlipReissueText? Reissue);
+
+/// <summary>要約値を作る値（8.1 の previewDigest）。見本の全体と、窓に出す2つの知らせ。</summary>
+internal sealed record SlipPreviewDigestInput(SlipPreview Preview, bool UsePeriodElapsed, bool InsuranceOutOfPeriod);
 
 /// <summary>1枚の処方箋の中身の材料。<see cref="Facility"/> が null なら刷れない（刷る前の見本は作れる範囲で作る）。</summary>
 internal sealed record SlipInput(
@@ -84,6 +92,18 @@ internal sealed record SlipDraft(
     SlipReissueText? Reissue, string SlipDate, string SlipDateText, SlipPatientText Patient, SlipInsuranceText? Insurance, SlipFacilityText? Facility,
     SlipPrescriberText Prescriber, IReadOnlyList<SlipPage> Pages, IReadOnlyList<string> Remarks, IReadOnlyList<SlipBlocker> Blockers)
 {
+    public SlipPreview Preview => new(Patient, Insurance, Facility, Prescriber, SlipDate, SlipDateText, Pages, Remarks, Reissue);
+
+    /// <summary>交付年月日。</summary>
+    public DateOnly SlipDay => DateOnly.ParseExact(SlipDate, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// 窓で見た中身と刷る中身が同じことを照らす要約値（7.1 の手順6・8.1、#996）。見本を返すときと発行のときに、同じこの関数で作る。
+    /// 再発行の区分は、見本ではまだ決まっていないので（17.4）除く。写しや監査には残さない。
+    /// </summary>
+    public string Digest(DateOnly today, bool insuranceOutOfPeriod) => SlipDocumentJson.Digest(SlipDocumentJson.Serialize(new SlipPreviewDigestInput(
+        Preview with { Reissue = Reissue is { } r ? r with { Cause = null } : null }, PrescriptionSlipComposer.UsePeriodElapsed(SlipDay, today), insuranceOutOfPeriod)));
+
     /// <summary>発行の写し。止める理由があるときは作れない（値の抜けた写しを残さない）。</summary>
     public SlipDocument ToDocument(Guid slipId, int issueNumber) => Blockers.Count == 0 && Facility is { } facility
         ? new SlipDocument(PrescriptionSlipComposer.Schema, PrescriptionSlipComposer.FormEdition, PrescriptionSlipComposer.LabelOf(slipId, issueNumber), issueNumber,
@@ -101,6 +121,9 @@ internal static class PrescriptionSlipComposer
 
     /// <summary>様式の版（5.4 の form_edition。様式が変わったら足す）。</summary>
     public const string FormEdition = "2026-06-01";
+
+    /// <summary>処方箋の使用期間（交付の日を含めて4日。法令の原則で、医療機関の設定にしない。3.7）。</summary>
+    private const int UsePeriodDays = 4;
 
     // 17.7：処方の欄の段の数と、1段に入る全角の字の数。
     public const int SlipRowsPerPage = 15;
@@ -161,6 +184,12 @@ internal static class PrescriptionSlipComposer
     public static int AgeOn(DateOnly birthDate, DateOnly date) =>
         date.Year - birthDate.Year - ((date.Month, date.Day).CompareTo((birthDate.Month, birthDate.Day)) < 0 ? 1 : 0);
 
+    /// <summary>使用期間の最後の日。</summary>
+    public static DateOnly UsePeriodLastDate(DateOnly slipDate) => slipDate.AddDays(UsePeriodDays - 1);
+
+    /// <summary><paramref name="on"/> の日に刷ると、使用期間を過ぎているか（3.7）。発行の前の知らせ（8.1）と発行の応答（7.1）が同じこの関数を使う。</summary>
+    public static bool UsePeriodElapsed(DateOnly slipDate, DateOnly on) => on > UsePeriodLastDate(slipDate);
+
     /// <summary>欄外の発行の番号（6.6。発行の ID の先頭8文字と第N回）。</summary>
     public static string LabelOf(Guid slipId, int issueNumber) =>
         string.Create(CultureInfo.InvariantCulture, $"{slipId.ToString("N")[..8].ToUpperInvariant()}-{issueNumber}");
@@ -199,7 +228,11 @@ internal static class PrescriptionSlipComposer
 
         var reissue = input.Reissue is { } r
             ? new SlipReissueText(r.Cause, string.Create(CultureInfo.InvariantCulture, $"再発行（第{input.IssueNumber}回）"),
-                r.NewVersion ? "処方の訂正による再発行。先に発行した処方箋は使用しないでください。" : $"再発行。{JapaneseDate(r.PreviousSlipDate)}に発行した処方箋は使用しないでください。")
+                // 日付で指すと、同じ版の再発行では新しい紙自身の交付年月日と同じになる。紙に刷ってある番号と「この紙より前」で指す（6.6）。
+                r.NewVersion
+                    ? "処方の訂正による再発行。同じ処方の、先に発行した処方箋は使用しないでください。"
+                    : string.Create(CultureInfo.InvariantCulture,
+                        $"再発行（第{input.IssueNumber}回）。同じ処方の、この紙より前に発行した処方箋（第{input.IssueNumber - 1}回まで。直前の発行の番号 {r.PreviousLabel}）は使用しないでください。"))
             : null;
         var excess = ExcessRows(input.Patient.Name, input.Facility, reissue?.Remark, input.Remarks);
         var pages = Paginate(lines, excess, blockers);
@@ -396,6 +429,8 @@ internal static class SlipDocumentJson
     };
 
     public static string Serialize(SlipDocument document) => JsonSerializer.Serialize(document, Options);
+
+    public static string Serialize(SlipPreviewDigestInput input) => JsonSerializer.Serialize(input, Options);
 
     /// <summary>写しを型に戻す。形が違えば <see cref="JsonException"/>。</summary>
     public static SlipDocument Deserialize(string content) =>

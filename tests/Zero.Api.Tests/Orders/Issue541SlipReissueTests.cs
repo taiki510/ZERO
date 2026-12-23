@@ -20,7 +20,6 @@ public sealed class Issue541SlipReissueTests : Issue541SlipTestBase
         $"再発行（第{issueNumber}回）。同じ処方の、この紙より前に発行した処方箋（第{issueNumber - 1}回まで。直前の発行の番号 {previous.Id[..8].ToUpperInvariant()}-{issueNumber - 1}）は使用しないでください。";
 
     [Theory]
-    [Trait("Status", "Pending")] // #996 の実装の PR で外す（備考の文が新しくなる。6.6）
     [Trait("Req", "REQ-511-3")]
     [Trait("Hazard", "HZ-561")]
     [InlineData("print_failed", null)]
@@ -79,7 +78,6 @@ public sealed class Issue541SlipReissueTests : Issue541SlipTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")] // #996 の実装の PR で外す（備考の文が新しくなる。6.6）
     [Trait("Req", "REQ-511-3")]
     [Trait("Req", "REQ-511-4")]
     [Trait("Hazard", "HZ-561")]

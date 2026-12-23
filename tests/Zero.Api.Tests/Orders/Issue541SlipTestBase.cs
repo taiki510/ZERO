@@ -209,7 +209,7 @@ public abstract class Issue541SlipTestBase : Issue911TotalQuantityTestBase
     /// 発行の本文に previewDigest（窓で見た中身の要約値。7.1。#996 で必須になる）を付けて送るか。#996 の API が入る前は、知らない項目として 400 になるので false。
     /// #996 の実装の PR で true にする（Pending を外すのと同じ扱い。試験の中身は変わらない）。true にし忘れると、発行する試験が全部 400 で落ちる。
     /// </summary>
-    protected static bool SendsPreviewDigest => false;
+    protected static bool SendsPreviewDigest => true;
 
     /// <summary>形は正しい（小文字の16進64字）が、どの見本の値でもない要約値。</summary>
     protected static readonly string UnknownDigest = new('0', 64);

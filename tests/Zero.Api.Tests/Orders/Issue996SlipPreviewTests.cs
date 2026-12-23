@@ -75,7 +75,6 @@ public sealed class Issue996SlipPreviewTests : Issue541SlipTestBase
     // ======================= PS-50：窓で見た中身と違えば止まる =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-1")]
     [Trait("Hazard", "HZ-564")]
     [InlineData("insurance")] // (a)
@@ -114,7 +113,6 @@ public sealed class Issue996SlipPreviewTests : Issue541SlipTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-1")]
     [Trait("Hazard", "HZ-564")]
     public async Task PS50_a_slip_date_that_moved_after_the_window_was_read_stops_the_reissue()
@@ -131,7 +129,6 @@ public sealed class Issue996SlipPreviewTests : Issue541SlipTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-1")]
     [Trait("Hazard", "HZ-564")]
     public async Task PS50_a_change_that_does_not_reach_the_paper_does_not_stop_the_print()
@@ -146,7 +143,6 @@ public sealed class Issue996SlipPreviewTests : Issue541SlipTestBase
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-1")]
     [InlineData("missing")]
     [InlineData("null")]
@@ -186,7 +182,6 @@ public sealed class Issue996SlipPreviewTests : Issue541SlipTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-1")]
     [Trait("Hazard", "HZ-562")]
     public async Task PS50_the_digest_of_the_other_patient_with_the_same_kana_or_of_the_other_prescription_does_not_print_this_one()
@@ -203,7 +198,6 @@ public sealed class Issue996SlipPreviewTests : Issue541SlipTestBase
 
     /// <summary>照らしは最後（7.1 の手順6）。ほかの止める理由があるときは、要約値が違っていても、その理由の符号が返る（画面が理由ごとの文を出せる）。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-4")]
     [Trait("Hazard", "HZ-560")]
     public async Task PS50_every_other_refusal_comes_before_the_comparison_and_the_digest_of_an_unprintable_prescription_is_null()
@@ -250,7 +244,6 @@ public sealed class Issue996SlipPreviewTests : Issue541SlipTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-801-1")]
     [Trait("Req", "REQ-511-3")]
     public async Task PS50_the_digest_reaches_neither_the_audit_nor_the_log()
@@ -273,7 +266,6 @@ public sealed class Issue996SlipPreviewTests : Issue541SlipTestBase
     // ======================= PS-08（送り直し）に足した分 =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-3")]
     [Trait("Hazard", "HZ-565")]
     public async Task PS08_resending_returns_the_same_document_even_when_the_name_the_insurance_or_the_digest_has_changed_since()
@@ -298,7 +290,6 @@ public sealed class Issue996SlipPreviewTests : Issue541SlipTestBase
     // ======================= PS-51：再発行どうしの競合 =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-3")]
     [Trait("Hazard", "HZ-561")]
     [Trait("Hazard", "HZ-565")]
@@ -333,7 +324,6 @@ public sealed class Issue996SlipPreviewTests : Issue541SlipTestBase
     // ======================= PS-52：前の日の受付の処方を初めて刷る =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-1")]
     [Trait("Hazard", "HZ-561")]
     public async Task PS52_only_a_never_printed_prescription_of_an_earlier_day_is_marked_and_it_can_still_be_printed()
@@ -375,7 +365,6 @@ public sealed class Issue996SlipPreviewTests : Issue541SlipTestBase
     // ======================= PS-13・PS-26 に足した分：発行の前に分かる =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-3")]
     [Trait("Hazard", "HZ-561")]
     [InlineData(3, false)] // 交付の日を含めて4日目
@@ -394,7 +383,6 @@ public sealed class Issue996SlipPreviewTests : Issue541SlipTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-2")]
     [Trait("Hazard", "HZ-564")]
     public async Task PS26_two_prescriptions_of_one_visit_tell_the_insurance_period_each_on_its_own_slip_date()
@@ -422,7 +410,6 @@ public sealed class Issue996SlipPreviewTests : Issue541SlipTestBase
     private enum Between { Nothing, Kana, Name, Facility, Insurance, OtherTerminalPrints, StartCorrection, DiscardCorrection, FinishCorrection, SettleCurrent, NextDay }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-1")]
     [Trait("Req", "REQ-511-3")]
     [Trait("Hazard", "HZ-561")]

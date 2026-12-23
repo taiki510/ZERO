@@ -1025,7 +1025,7 @@ internal sealed class EncounterPrescriptionSlipsCase : ITenantIsolationCase
 /// #996 の実装の PR で abstract を sealed に替える（Pending を外すのと同じ扱い）。替え忘れると、目録の試験が「分離の事例がないエンドポイント」で落ちる。
 /// 分離そのものの確かめは Orders/Issue996PatientSlipsTests.cs（PS-49）。
 /// </summary>
-internal abstract class PatientPrescriptionSlipsCase : ITenantIsolationCase
+internal sealed class PatientPrescriptionSlipsCase : ITenantIsolationCase
 {
     public string Method => "GET";
 

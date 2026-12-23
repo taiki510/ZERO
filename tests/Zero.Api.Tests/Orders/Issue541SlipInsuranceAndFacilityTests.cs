@@ -177,7 +177,6 @@ public sealed class Issue541SlipInsuranceAndFacilityTests : Issue541SlipTestBase
     // ======================= PS-26 =======================
 
     [Fact]
-    [Trait("Status", "Pending")] // #996 の実装の PR で外す（8.1 の値が処方ごとになる。3.9）
     [Trait("Req", "REQ-511-2")]
     [Trait("Hazard", "HZ-564")]
     public async Task PS26_an_insurance_out_of_its_period_on_the_slip_date_is_printed_and_the_response_tells_it()

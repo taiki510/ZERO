@@ -38,7 +38,6 @@ public sealed class Issue996PatientSlipsTests : Issue541SlipTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-3")]
     [Trait("Hazard", "HZ-561")]
     public async Task PS49_a_handed_over_slip_of_an_earlier_day_is_found_from_the_patient_and_reissued_from_its_visit()
@@ -78,7 +77,6 @@ public sealed class Issue996PatientSlipsTests : Issue541SlipTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-1")]
     [Trait("Req", "REQ-511-4")]
     [Trait("Hazard", "HZ-560")]
@@ -130,7 +128,6 @@ public sealed class Issue996PatientSlipsTests : Issue541SlipTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "NFR-027")]
     [Trait("Req", "REQ-701")]
     [Trait("Hazard", "HZ-562")]
@@ -171,7 +168,6 @@ public sealed class Issue996PatientSlipsTests : Issue541SlipTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-801-1")]
     [Trait("Req", "REQ-511-3")]
     public async Task PS49_without_a_visit_today_the_reason_is_required_when_the_setting_asks_for_it_and_one_view_is_recorded()
@@ -196,7 +192,6 @@ public sealed class Issue996PatientSlipsTests : Issue541SlipTestBase
     /// 今日の受付が取消されていれば、理由が要る。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-801-1")]
     [Trait("Req", "REQ-511-3")]
     [Trait("Hazard", "HZ-561")]
@@ -231,7 +226,6 @@ public sealed class Issue996PatientSlipsTests : Issue541SlipTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-511-1")]
     public async Task PS49_the_newest_50_visits_are_kept_whole_and_the_cut_is_told()
     {
