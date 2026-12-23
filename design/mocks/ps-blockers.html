@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：刷れない理由の出す順と、窓で見た中身が変わったときの知らせ（#996）</title>
+<link rel="stylesheet" href="ps.css">
+</head>
+<body>
+<!--
+  docs/specs/prescription-slips.md 17.6・17.3 の見本（PS の左の面だけを2つ並べた）。
+  左：氏名が長いとき。slip-frame-too-long を先に出し、行の理由は補助の1行にする（医師に頼む文を付けない）。
+  右：2つの端末で再発行の窓を開き、別の端末が先に第2回を発行した（409 slip-preview-changed）。窓を閉じ、左の面の先頭に知らせる。
+  値・氏名はすべて架空。
+-->
+<div class="ps-grid">
+  <section class="pane" aria-label="刷れない理由の出す順">
+    <div class="tabs"><span>刷れない理由の出す順</span></div>
+    <div class="content">
+      <div class="rx-head"><h2>処方 第1版（院外）</h2><span class="sub">確定 10:05 架空 一郎</span></div>
+      <div><b>刷れない理由</b>
+        <ul class="blockers">
+          <li>医療機関の所在地・患者の氏名・備考が長く、処方の欄に入る量が足りません。管理者に知らせてください。
+            <div class="sub">行1 も1枚に収まりませんが、上の理由を直すと収まることがあります。</div></li>
+          <li>この受付の保険が選ばれていません。［保険と資格確認］で選んでください（保険を使わないときは、同じ窓の［保険なしで受け付ける］を押します）。<div><button>保険と資格確認</button></div></li>
+        </ul>
+      </div>
+      <h3 class="group">発行した紙（0枚）</h3>
+      <p>まだ発行していません。</p>
+    </div>
+  </section>
+  <section class="pane" aria-label="窓で見た中身が変わった">
+    <div class="tabs"><span>窓で見た中身が変わった（別の端末が先に再発行）</span></div>
+    <div class="content">
+      <div class="notice caution" role="alert" tabindex="-1"><b>注意</b> 窓を開いた後に、この処方箋に刷る内容（患者の情報・保険・医療機関の情報・交付年月日・再発行の回など）が変わりました。何も発行していません。新しい内容を確かめてから印刷してください。第2回が 10:31 に発行されています（架空 事務子）。もう1枚要るかを確かめてください。</div>
+      <div class="rx-head"><h2>処方 第1版（院外）</h2><span class="sub">確定 10:05 架空 一郎</span></div>
+      <div><b>刷れない理由：なし</b></div>
+      <h3 class="group">発行した紙（2枚）</h3>
+      <div class="slips">
+        <div class="slip-row">
+          <div class="l1"><b>第2回</b><span>再発行（患者が紛失した）</span><span>版1</span><span>発行 12/17 10:31 架空 事務子</span><span>発行の番号 <span class="mono">6B12F0D4-2</span></span></div>
+          <div class="l2"><span>状態：<span class="slip-state">今の紙</span></span><span>交付：記録がありません</span><span>始末：―</span><span class="spacer"></span><button class="primary">渡したと記録する</button><button>始末を記録する</button><button>控えを見る</button></div>
+        </div>
+        <div class="slip-row replaced">
+          <div class="l1"><b>第1回</b><span>版1</span><span>発行 12/17 09:50 架空 事務子</span><span>発行の番号 <span class="mono">3F9A21C0-1</span></span></div>
+          <div class="l2"><span>状態：<span class="slip-state">再発行で置き換わった紙</span></span><span>交付：記録あり 09:52 架空 事務子</span><span>始末：―</span><span class="spacer"></span><button>始末を記録する</button><button>控えを見る</button></div>
+        </div>
+      </div>
+    </div>
+  </section>
+</div>
+</body>
+</html>

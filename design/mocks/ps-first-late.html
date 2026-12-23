@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：前の日の受付の処方を初めて刷る窓（#996）</title>
+<link rel="stylesheet" href="ps.css">
+</head>
+<body>
+<!--
+  docs/specs/prescription-slips.md 17.3 の見本（8.1 の firstSlipAfterServiceDate が真）。D0 = 2026/12/17（木）、医事職員。
+  場面：「この患者の処方箋」（ps-patient.html）の3行目、10/21 の受付の処方を開いた。一度も発行していないので「第1回」になり、交付年月日は今日になる。
+  注意とチェックは内容の先頭。チェックするまで［印刷する］を押せない。値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="fl-title">
+    <h2 id="fl-title" tabindex="-1">処方箋を印刷する</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女</div>
+    <p class="ctx"><b>2026/10/21（水）</b>10:05 受付（本日の受付ではありません）　糖尿病内科　担当 架空 一郎　処方 第1版（院外。確定 10/21 10:20 架空 一郎）</p>
+    <div class="dialog-body">
+      <div class="notice caution"><b>注意</b> この処方は 2026/10/21（水）の受付のもので、処方箋をまだ一度も発行していません。今刷ると、交付年月日が今日（令和8年12月17日）の新しい処方箋になり、薬局でそのまま使えます。刷る前に医師に確かめてください。</div>
+      <p><label><input type="checkbox"> 医師に確かめ、刷ることにした</label></p>
+      <p class="cannot">印刷できない理由：医師に確かめたことにチェックしていません</p>
+      <p>次の処方箋を発行して印刷します。発行は記録に残り、取り消せません。刷り直すと「再発行」になります。</p>
+      <table class="rx">
+        <thead><tr><th>行</th><th>薬名</th><th>分量</th><th>用法及び用量</th></tr></thead>
+        <tbody>
+          <tr><td class="num">1</td><td>架空メトホル錠 250mg</td><td>1日分量 750mg【原薬量】</td><td>1回250mg【原薬量】　1日3回 毎食後　28日分</td></tr>
+          <tr><td class="num">2</td><td>架空アムロ錠 5mg</td><td>1日分量 1錠（製剤量）</td><td>1回1錠（製剤量）　1日1回 朝食後　28日分</td></tr>
+        </tbody>
+      </table>
+      <dl class="kv2">
+        <dt>保険</dt><dd>主保険：保険者番号 <span class="mono">06139999</span>　記号・番号 架空12・3456（枝番）01　被保険者／公費：なし</dd>
+        <dt>医療機関</dt><dd>架空内科クリニック（医療機関コード <span class="mono">0000000</span>）</dd>
+        <dt>医師</dt><dd>架空 一郎（記名押印。紙に押印してください）</dd>
+        <dt>交付年月日</dt><dd>令和8年12月17日（本日）</dd>
+        <dt>紙</dt><dd>A5 で1枚</dd>
+      </dl>
+      <p class="field-hint">印刷の画面で、用紙「A5」、余白「なし」、倍率「100%」、「ヘッダーとフッター」を外す、になっているかを確かめてください。</p>
+    </div>
+    <div class="acts">
+      <button>やめる</button>
+      <span class="spacer"></span>
+      <button class="heavy" disabled>印刷する</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>
