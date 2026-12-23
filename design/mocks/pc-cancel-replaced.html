@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：取消の窓の中身が第2版に替わった直後（診察中）（#1071）</title>
+<link rel="stylesheet" href="pc.css">
+</head>
+<body>
+<!--
+  docs/specs/prescriptions-ui.md 14.10 の「中身が替わったとき」の見本。診察中の受付で［取消にする］を押したら 409 version-not-latest が返り、
+  第2版に替えた直後。内容の区画は先頭に戻り、フォーカスは中身の見出し。区分と理由は残る。第2版のチェックが空なので［取消にする］は押せない。
+  値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="t">
+    <h2 id="t" tabindex="-1">処方を取消にする</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+    <p class="ctx">操作している受付：2026/12/23 09:55 受付（本日）　糖尿病内科　担当 架空 一郎　診察中</p>
+    <p><b>次の処方を取消にします。取消にした処方は元に戻せません。</b></p>
+    <div class="dialog-body">
+      <div class="sec-title is-focus" tabindex="-1">院外処方　第2版（訂正あり。確定：架空 一郎 2026/12/23 10:36）。第1版も含めて取消になります。</div>
+      <table class="rx">
+        <thead><tr><th>行</th><th>薬</th><th>量（入れた量）</th><th>用法</th><th>日数</th></tr></thead>
+        <tbody><tr><td>1</td><td>架空血糖降下薬X錠 250</td><td>1回量 2錠（製剤量）</td><td>1日2回 朝夕食後</td><td>28日分</td></tr><tr><td>2</td><td>架空降圧薬Y錠 5</td><td>1回量 1錠（製剤量）</td><td>1日1回 朝食後</td><td>28日分</td></tr></tbody>
+      </table>
+      <div class="ack"><label><input type="checkbox"> 第2版の内容を確かめた（第1版から替わりました）</label></div>
+      <div class="notice"><b>お知らせ</b><span>出し直すときは、この受付で新しく処方を書きます。</span></div>
+      <div class="radios" role="radiogroup" aria-labelledby="k"><span class="sec-title" id="k">区分</span>
+        <label><input type="radio" name="c"> 取り違え（別の患者・別の受付に確定した）</label>
+        <label><input type="radio" name="c" checked> その他</label></div>
+      <div class="notice"><b>お知らせ</b><span>量・日数などを直すだけなら、取消でなく［やめる］から［訂正する］を使います。</span></div>
+      <div class="reason-field"><label for="r">理由（1〜500文字。空白だけは入れられません）</label><div class="box" id="r">患者の希望で処方をやめた。</div></div>
+    </div>
+    <div class="notice error" role="alert"><b>エラー</b><span>取消にしていません。この処方は、別の画面で訂正されて第2版になっています。上の内容を第2版に替えました。内容を確かめて、チェックを入れてから、もう一度［取消にする］を押してください。</span></div>
+    <div class="cannot">取消できない理由：第2版の内容を確かめたチェックが入っていません</div>
+    <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy" disabled>取消にする</button></div>
+  </div>
+</div>
+</body>
+</html>
