@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：発行は済んだが、医師が訂正中で刷れない窓（#996）</title>
+<link rel="stylesheet" href="ps.css">
+</head>
+<body>
+<!--
+  docs/specs/prescription-slips.md 17.6 の見本。発行の応答が届かず、［発行されたか確かめる］を押すまでの間に医師が訂正を始めた
+  （409 correction-in-progress、本文に issueNumber あり）。発行が済んでいることと、紙は刷れないことの両方を出す。［印刷する］は出さない。
+  値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="st1-title">
+    <h2 id="st1-title">処方箋を印刷する</h2>
+    <div class="who">対象の患者：<span class="name">架空 四郎</span>（カクウ シロウ）　患者ID <b class="mono">0000262</b>　1949/09/09（満77歳）　男</div>
+    <p class="ctx">本日 10:10 受付　糖尿病内科　担当 架空 一郎　処方 第1版（院外。確定 10:18 架空 一郎）</p>
+    <div class="notice caution" role="alert" tabindex="-1"><b>注意</b> 第1回の処方箋は発行済みです（12/17 10:21 架空 事務子）が、紙は刷れません。医師（架空 一郎）が処方を訂正中です。訂正を確定するか破棄するよう、医師に頼んでください。</div>
+    <div class="dialog-body">
+      <p>訂正が破棄されたら、［印刷できるか確かめる］で同じ紙を刷れます。窓を閉じた後に刷るときは、再発行（理由「紙が出なかった」）になります。</p>
+      <table class="rx">
+        <thead><tr><th>行</th><th>薬名</th><th>分量</th><th>用法及び用量</th></tr></thead>
+        <tbody>
+          <tr><td class="num">1</td><td>架空メトホル錠 250mg</td><td>1日分量 750mg【原薬量】</td><td>1回250mg【原薬量】　1日3回 毎食後　28日分</td></tr>
+          <tr><td class="num">2</td><td>架空アムロ錠 5mg</td><td>1日分量 1錠（製剤量）</td><td>1回1錠（製剤量）　1日1回 朝食後　28日分</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="acts">
+      <button>閉じる</button>
+      <span class="spacer"></span>
+      <button class="primary">印刷できるか確かめる</button>
+    </div>
+  </div>
+</div>
+</body>
+</html>

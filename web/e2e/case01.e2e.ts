@@ -301,7 +301,7 @@ async function expectNoP1PreinterviewOnP1x(page: Page, p1x: Prepared): Promise<v
 
 test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約からの受付、資格確認、予診、予診と検査結果の引用、記録の確定、会計連携の受理、会計の結果と会計済みまで完結する（R1、R2、R3（PI-14）、R5、R9 の前半、R12、S1 の書き込む向きと引用する向き。処方を写す向きは含まない）。操作の数を出す', async ({ page, browser }) => {
   // 流している途中で日付をまたぐと、予約の日と受付の日がずれ、23:40 より後は本日の予約を置けない。
-  // 23:38 から後に流し始めたときは、ログインの前に日付が変わるまで待ち（最長22分30秒。CI の e2e ジョブの持ち時間30分に収まる数え方は caseClock.ts の LAST_START_SECONDS）、持ち時間をその分延ばす。
+  // 23:38 から後に流し始めたときは、ログインの前に日付が変わるまで待ち（最長22分30秒。CI の e2e ジョブの持ち時間に収まる数え方は caseClock.ts の LAST_START_SECONDS）、持ち時間をその分延ばす。
   // サーバーの今の時刻は、ログインの要らない応答の Date の見出しで読む（待つ間にログインの期限が切れないよう、ログインの前に待つ）。
   const dateHeader = (await page.request.get('/')).headers()['date']
   expect(dateHeader, 'サーバーの応答に Date の見出しがない').toBeDefined()
