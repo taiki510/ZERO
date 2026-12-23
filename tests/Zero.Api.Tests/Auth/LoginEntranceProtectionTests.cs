@@ -569,7 +569,12 @@ public sealed class LoginVerificationGateTests : AuthTestBase
     [Trait("Issue", "147-AC3")]
     public async Task Issue146_1_the_verification_slot_is_not_held_while_waiting_for_the_minimum_response_time()
     {
-        // 枠1・待ち行列4。最低応答時間（2秒）の間も枠を持つなら、200ms おきの8件で待ち行列があふれて 429 になる。
+        // 枠1・待ち行列4。前の要求が照合の枠を返したのを見てから、次を送る。決まった間隔で送ると、混んだ CI で照合が
+        // その間隔より遅いときに、枠の持ち方が正しくても待ち行列があふれて 429 になる（#714）。
+        // 最低応答時間（2秒）の間も枠を持つなら、どの要求も、送ってから2秒がたつまで枠が返らない。
+        var gate = Services.GetRequiredService<LoginVerificationGate>();
+        Assert.Equal(1, gate.PermitLimit);
+        var minimum = Services.GetRequiredService<IOptions<LoginProtectionOptions>>().Value.MinimumResponse;
         var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
         var browsers = new List<Browser>();
         for (var i = 0; i < 8; i++)
@@ -580,14 +585,26 @@ public sealed class LoginVerificationGateTests : AuthTestBase
         }
 
         var sent = new List<Task<HttpResponseMessage>>();
+        var releasedAfter = new List<TimeSpan>(); // 送ってから、枠が返ったのを見るまで
         for (var i = 0; i < browsers.Count; i++)
         {
+            var watch = Stopwatch.StartNew();
             sent.Add(browsers[i].SendAsync(HttpMethod.Post, AuthApi.Login, Body(tenant.Code, i)));
-            await Task.Delay(200, Ct);
+            while (gate.Statistics() is var now && (now.TotalSuccessfulLeases != i + 1 || now.CurrentAvailablePermits != 1))
+            {
+                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(60), $"{i + 1}件目の照合の枠が返らない");
+                await Task.Delay(20, Ct);
+            }
+
+            releasedAfter.Add(watch.Elapsed);
         }
 
         var responses = await Task.WhenAll(sent);
         Assert.All(responses, r => Assert.Equal(HttpStatusCode.Unauthorized, r.StatusCode));
+        // 待ちの間も枠を持つ作りでは、枠が返るのは必ず最低応答時間の後になる（タイマーの刻みの分だけ手前で比べる）。
+        // 混んで照合が遅い要求があってもよいように、1件でも手前で返れば、待ちの前に返していると分かる。
+        var held = minimum - TimeSpan.FromMilliseconds(100);
+        Assert.True(releasedAfter.Any(t => t < held), $"照合の枠が返るまで（ms）：{string.Join(", ", releasedAfter.Select(t => (int)t.TotalMilliseconds))}");
         foreach (var response in responses) response.Dispose();
     }
 }
