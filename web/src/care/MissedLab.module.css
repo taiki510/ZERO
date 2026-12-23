@@ -71,6 +71,12 @@ div.conditions ul {
   width: 9%;
 }
 
+/* 予定の状態：途中で折らずに次の行へ送り、列より長い言葉（「誤って入れた予定」など）だけを列の中で折り返す */
+.whole {
+  display: inline-block;
+  max-width: 100%;
+}
+
 /* 印の文は長いので、括弧の中でも折り返す（折り返さないと右へはみ出して読めない） */
 .marks :global(.care-nowrap) {
   white-space: normal;

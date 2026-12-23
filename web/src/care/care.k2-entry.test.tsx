@@ -59,7 +59,7 @@ function detail(id: string, patient: Record<string, unknown>) {
 
 const conditions = {
   sourceKind: 'fixture',
-  conditions: [{ key: 'since_last_visit', text: '最終受診からの期間：最後の受診から42日以上たち、先の予定がない（使っている）', inUse: true, source: 'stored' }],
+  conditions: [{ kind: 'since_last_visit', text: '最終受診からの期間：最後の受診から42日以上たち、先の予定がない（使っている）', inUse: true, source: 'stored' }],
   limitations: [],
   enrollmentsToCheckCount: 1,
 }

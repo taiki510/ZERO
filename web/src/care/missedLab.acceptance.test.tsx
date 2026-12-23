@@ -85,9 +85,9 @@ function visitTask(over: Json = {}): Json {
 const conditions = {
   sourceKind: 'fixture', repickAfterCloseDays: null,
   conditions: [
-    { key: 'since_last_visit', text: '最終受診からの期間：最後の受診から14日以上たち、先の予定がない（使っている）', inUse: true, source: 'stored' },
-    { key: 'overdue', text: '予定の超過：使っていない', inUse: false, source: 'stored' },
-    { key: 'lab_order_without_result', text: '検査の結果なし：検査の日から14日以上たって、結び付いた結果がない（使っている）', inUse: true, source: 'stored' },
+    { kind: 'since_last_visit', text: '最終受診からの期間：最後の受診から14日以上たち、先の予定がない（使っている）', inUse: true, source: 'stored' },
+    { kind: 'appointment_overdue', text: '予定の超過：使っていない', inUse: false, source: 'stored' },
+    { kind: 'lab_order_without_result', text: '検査の結果なし：検査の日から14日以上たって、結び付いた結果がない（使っている）', inUse: true, source: 'stored' },
   ],
   limitations: ['次の受診がまだない検査の指示は拾えません'],
   enrollmentsToCheckCount: 0,

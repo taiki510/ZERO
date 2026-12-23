@@ -481,6 +481,15 @@ internal static class CareTaskEndpoints
                 return CareInput.Problem(StatusCodes.Status422UnprocessableEntity, "outcome-not-allowed",
                     "「結果を確かめた」は、「検査の結果なし」の条件を使っていて、作業の指示がすべて済んだと抽出で確かめたときだけ選べます");
             }
+
+            // 作業の台帳の登録が終わっていれば、印の後に結び付けが取り消されても拾い直されない（HZ-231）。確かめてから閉じるまでに終わらないよう、行をロックして読む
+            // （順は作業 → 台帳。「他院へ移った」と台帳を一緒に終えるときと同じ）。
+            await care.LockEnrollmentAsync(task.EnrollmentId, ct);
+            var enrollmentStatus = await care.Db.Enrollments.AsNoTracking().Where(e => e.Id == task.EnrollmentId).Select(e => e.Status).SingleAsync(ct);
+            if (enrollmentStatus != CareCodes.Code(EnrollmentStatus.Active))
+            {
+                return CareInput.Problem(StatusCodes.Status422UnprocessableEntity, "outcome-not-allowed", "「結果を確かめた」は、台帳の登録が有効なときだけ選べます");
+            }
         }
 
         if (outcome == TaskOutcome.VisitConfirmed && task.LastMatchState != CareCodes.Code(MatchState.NoLongerMatching))

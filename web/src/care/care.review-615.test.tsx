@@ -47,7 +47,7 @@ function fakeServer(options: { system?: string; candidates?: unknown[] } = {}) {
     const method = init?.method ?? 'GET'
     if (url === '/api/patients/correction-reviews/count') return json({ count: 0 })
     if (url === '/api/system/status') return json({ status: 'ok', instanceId: 'x', instanceCreatedAt: '2026-12-01T00:00:00Z', applicationVersion: '0' })
-    if (url === '/api/care/conditions') return json({ sourceKind: 'zero', conditions: [{ key: 'since_last_visit', text: '最終受診からの期間', inUse: true, source: 'stored' }], limitations: [], enrollmentsToCheckCount: 0 })
+    if (url === '/api/care/conditions') return json({ sourceKind: 'zero', conditions: [{ kind: 'since_last_visit', text: '最終受診からの期間', inUse: true, source: 'stored' }], limitations: [], enrollmentsToCheckCount: 0 })
     if (url === '/api/care/extraction-runs' && method === 'POST') return json({ runId: 'r-1', outcome: 'completed' })
     if (url === '/api/care/staff-candidates') return json({ items: options.candidates ?? [] })
     if (method === 'POST' && url === '/api/care/tasks/t-1/cancel') {

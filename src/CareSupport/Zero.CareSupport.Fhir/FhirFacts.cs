@@ -154,15 +154,29 @@ public static class FhirFacts
             Period { StartElement: { } start } => DayOf(start),
             _ => throw new ClinicalSourceRecordMalformedException("連携元の検査の報告に、採取した日がありません。"),
         };
-        if (report.BasedOn.Any(b => string.IsNullOrEmpty(b.Reference)))
+        var orders = report.BasedOn.Select(b => OrderIdOf(b.Reference)).OfType<string>().Select(refOfOrder).Distinct(StringComparer.Ordinal).ToList();
+        return orders.Count == 0 ? [new LabReportFact(null, collected)] : orders.Select(o => new LabReportFact(o, collected)).ToList();
+    }
+
+    /// <summary>
+    /// 報告の basedOn が指す指示の論理ID。指示でないもの（治療計画など。R4 の basedOn が指せるほかの種類）を指していれば null。
+    /// 読めるのは「種類/論理ID」の形だけ。ほかの形（空、https:// や urn:uuid: の絶対参照、版つき、知らない種類）は、どの指示の結果か分からないので、
+    /// その患者の記録の形の崩れとする。「指示なし」と読むと、結果のある指示を「結果なし」と拾う（HZ-223）。
+    /// </summary>
+    private static string? OrderIdOf(string? reference)
+    {
+        var parts = reference?.Split('/');
+        if (parts is not [var type, var id] || id.Length is 0 or > 64 || !id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '.'))
         {
-            // 指示を指しているのに、どの指示か分からない。「指示なし」と読むと、結果のある指示を結果なしと拾う。
             throw new ClinicalSourceRecordMalformedException("連携元の検査の報告が、どの指示の結果か読めません。");
         }
 
-        var orders = report.BasedOn.Select(b => b.Reference).OfType<string>().Where(r => r.StartsWith("ServiceRequest/", StringComparison.Ordinal))
-            .Select(r => refOfOrder(r["ServiceRequest/".Length..])).Distinct(StringComparer.Ordinal).ToList();
-        return orders.Count == 0 ? [new LabReportFact(null, collected)] : orders.Select(o => new LabReportFact(o, collected)).ToList();
+        return type switch
+        {
+            "ServiceRequest" => id,
+            "CarePlan" or "ImmunizationRecommendation" or "MedicationRequest" or "NutritionOrder" => null,
+            _ => throw new ClinicalSourceRecordMalformedException("連携元の検査の報告が、どの指示の結果か読めません。"),
+        };
     }
 
     /// <summary>FHIR の dateTime の、日本時間の日付。日まで書かれていない（年・年月だけの）値は読めない。</summary>

@@ -15,7 +15,6 @@ public sealed class Issue562LedgerSearchLeakTests : Issue562ZeroTestBase
 {
     [Fact]
     [Trait("Req", "LM-4")]
-    [Trait("Hazard", "HZ-202")]
     public async Task Lab_values_names_units_accessions_and_codes_never_appear_in_the_ledger_search_the_task_or_the_care_tables()
     {
         var o = await OverdueSetupAsync();

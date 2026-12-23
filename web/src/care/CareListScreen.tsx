@@ -202,6 +202,12 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
   const open = (row: TaskRow) =>
     onOpenTask({ taskId: row.taskId, kind: row.kind, expectedKey: row.patient.patientKey, sameKana: filter === 'closed' ? null : sameKana(row.patient), name: row.patient.name })
 
+  /** 説明の全文へ移る。見出しを区画の上の端に寄せる（フォーカスだけだと見出しが下の端に出て、本文が隠れたままになる。V-15）。 */
+  const showLimits = () => {
+    limitsHeading.current?.focus({ preventScroll: true })
+    limitsHeading.current?.scrollIntoView?.({ block: 'start' })
+  }
+
   const status =
     extraction.kind === 'running'
       ? '抽出しています…（台帳の患者の記録を連携元から読んでいます）'
@@ -262,7 +268,7 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
             </div>
             <p className={styles.line}>
               <span>{limitationLine(condList)}</span>{' '}
-              <button type="button" className="link-button" onClick={() => limitsHeading.current?.focus()}>
+              <button type="button" className="link-button" onClick={showLimits}>
                 説明を見る（{condList.limitations.length}件）
               </button>
             </p>
@@ -408,7 +414,7 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                     {!row.patient.readable ? (
                       UNKNOWN_SOURCE
                     ) : row.lastVisitDate === null ? (
-                      <BreakBeforeParen text="受診なし（400日以内）" />
+                      <NoneWithinLookback text="受診なし" />
                     ) : (
                       <span className="care-nowrap">{slashDate(row.lastVisitDate)}</span>
                     )}
@@ -417,11 +423,11 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
                     {!row.patient.readable ? (
                       UNKNOWN_SOURCE
                     ) : row.lastAppointment === null ? (
-                      <BreakBeforeParen text="予定なし（400日以内）" />
+                      <NoneWithinLookback text="予定なし" />
                     ) : (
                       <>
-                        <span className="care-nowrap">{dateWithWeekday(row.lastAppointment.date)}</span>{' '}
-                        <span className="care-nowrap">{appointmentStatusLabel(row.lastAppointment.status)}</span>
+                        <DateThenWeekday iso={row.lastAppointment.date} />{' '}
+                        <span className={styles.whole}>{appointmentStatusLabel(row.lastAppointment.status)}</span>
                         {row.lastAppointment.fulfilledWithoutVisit && <div>受診済みの予定だが、受診の記録がない</div>}
                       </>
                     )}
@@ -578,6 +584,28 @@ function BreakBeforeParen({ text }: { text: string }) {
             <span key={i}>{part}</span>
           ),
         )}
+    </>
+  )
+}
+
+/** 「2026/12/31（木）」。列の幅が足りないときは、日付と曜日の間でだけ折れる（折れないと、曜日が隣の「担当」に重なる。V-15）。 */
+function DateThenWeekday({ iso }: { iso: string }) {
+  const text = dateWithWeekday(iso)
+  const at = text.indexOf('（')
+  return (
+    <>
+      <span className="care-nowrap">{at < 0 ? text : text.slice(0, at)}</span>
+      {at >= 0 && <span className="care-nowrap">{text.slice(at)}</span>}
+    </>
+  )
+}
+
+/** 「受診なし（400日以内）」「予定なし（400日以内）」。括弧の中で折らずに列に収めるため、括弧書きは補足の大きさにする（V-15）。 */
+function NoneWithinLookback({ text }: { text: string }) {
+  return (
+    <>
+      {text}
+      <span className={`care-nowrap ${styles.sub}`}>（400日以内）</span>
     </>
   )
 }

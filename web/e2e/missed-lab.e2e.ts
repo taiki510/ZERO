@@ -59,21 +59,31 @@ function visitTask(over: Json = {}): Json {
   }
 }
 
-/** 氏名・カナの長い患者、2種類の作業を持つ患者、注意の印の行が、上の3行にある日（12.11 の V-15 の「確かめる状態」）。 */
+/** 一覧の「最後の予定」（項目は CareReadEndpoints.cs の lastAppointment）。 */
+const lastAppointment = (date: string, status: string): Json => ({ appointmentRef: `ap-${date}`, date, start: `${date}T10:00:00+09:00`, status, cancelReason: null, fulfilledWithoutVisit: false })
+const nurse: Json = { staffId: 'st-n', displayName: '架空 看護師', valid: true, isCurrentUser: false }
+
+/**
+ * 氏名・カナの長い患者、2種類の作業を持つ患者、注意の印の行が、上の3行にある日（12.11 の V-15 の「確かめる状態」）。
+ * 日付と曜日のある最後の予定と、隣の「担当」の文字（担当なし・氏名）も上の2行に、括弧書きの「予定なし（400日以内）」と氏名を3行目に置く（PR #1076 の画面の確認の M1）。
+ */
 function busyList(): Json[] {
   const dropped = labTask({
-    taskId: 't-3', patient: patient('0056202', '架空　次郎', 'カクウ　ジロウ'), otherOpenTasks: [], matchState: 'no_longer_matching',
+    taskId: 't-3', patient: patient('0056202', '架空　次郎', 'カクウ　ジロウ'), otherOpenTasks: [], assignee: nurse, matchState: 'no_longer_matching',
     matchStateText: 'この作業の指示は条件に当たらなくなったが、結果のないものがある（受診の取り消しか、日数の設定の変更）。この作業の理由にない、結果のない指示がほかに1件ある',
   })
   const rest = Array.from({ length: 6 }, (_, i) => visitTask({ taskId: `t-r${i}`, patient: patient(`005621${i}`, `試験　患者${i}`, `シケン　カンジャ${'アイウエオカ'[i]}`), otherOpenTasks: [] }))
-  return [labTask(), visitTask(), dropped, ...rest]
+  return [labTask({ lastAppointment: lastAppointment('2026-12-31', 'booked') }), visitTask({ lastAppointment: lastAppointment('2026-12-31', 'booked'), assignee: nurse }), dropped, ...rest]
 }
 
-const conditionTexts = [
-  '最終受診からの期間：最後の受診から14日以上たち、先の予定がない（使っている）',
-  '予定の超過：使っていない',
-  '検査の結果なし：検査の日から14日以上たって、結び付いた結果がない（使っている）',
+/** 抽出の条件。項目・符号・文は CareReadEndpoints.cs の写し（符号が違うと、画面は「拾えない漏れの1行」を例のない短い文にする）。 */
+const conditions: { kind: string; name: string; inUse: boolean; days: number | null; source: string; text: string }[] = [
+  { kind: 'appointment_overdue', name: '予定の超過', inUse: false, days: null, source: 'stored', text: '使っていない' },
+  { kind: 'since_last_visit', name: '最終受診からの期間', inUse: true, days: 14, source: 'stored', text: '最後の受診から14日以上たち、先の予定がない（400日以内に受診がなければ、すぐに拾う）' },
+  { kind: 'lab_order_without_result', name: '検査の結果なし', inUse: true, days: 14, source: 'stored', text: '検査の日から14日以上たっても、指示に結び付いた結果がない' },
 ]
+/** 上の2つの条件を使うときの、拾えない漏れの1行の全体（12.3 の表の1行目）。 */
+const limitationText = 'ここに出ない漏れもあります（別の用件の受診や予約がある患者、次の受診がまだない検査の指示、一部だけ届いた結果など）'
 
 type Server = { items?: Json[]; detail?: Json; repick?: number; close?: { status: number; body: Json } }
 
@@ -88,7 +98,7 @@ async function serveCare(page: Page, server: Server): Promise<void> {
     if (path.endsWith('/conditions')) {
       return reply(route, {
         sourceKind: 'zero', repickAfterCloseDays: server.repick ?? null,
-        conditions: ['since_last_visit', 'overdue', 'lab_order_without_result'].map((k, i) => ({ key: k, text: conditionTexts[i], inUse: i !== 1, source: 'stored' })),
+        conditions,
         limitations: Array.from({ length: 10 }, (_, i) => `拾えない漏れの説明の文${i + 1}：別の用件の受診や、次の受診がまだない検査の指示などは、この一覧に出ません`),
         enrollmentsToCheckCount: 2,
       })
@@ -179,8 +189,8 @@ for (const { size, rows } of [
     const table = await openList(page, 'dev-nurse', {})
     const filters = page.getByRole('group', { name: '絞り込み' })
     await expectSeen([
-      ...conditionTexts.map((text, i): [string, Locator] => [`条件${i + 1}`, page.getByText(text, { exact: true })]),
-      ['拾えない漏れの1行', page.getByText(/^ここに出ない漏れもあります/)],
+      ...conditions.map((c, i): [string, Locator] => [`条件${i + 1}`, page.getByText(`${c.name}：${c.text}`, { exact: true })]),
+      ['拾えない漏れの1行', page.getByText(limitationText, { exact: true })],
       ['台帳の要確認の件数', page.getByText(/^台帳の要確認\s*1件$/)],
       ['閉じた後もの件数', page.getByText(/^閉じた後も条件に当たり続けている患者\s*0件$/)],
       ['絞り込みの件数（すべて）', filters.getByText('9件', { exact: true })],
@@ -211,6 +221,67 @@ for (const { size, rows } of [
     await expect(body.nth(0)).toContainText('ほかに開いている作業：受診中断')
     await expect(body.nth(1)).toContainText('受診中断')
     await expect(body.nth(2)).toContainText('結果のない指示が残っている')
+    for (const [row, appointment, owner] of [
+      [0, '2026/12/31（木）', '担当なし'],
+      [1, '2026/12/31（木）', '架空 看護師'],
+      [2, '予定なし（400日以内）', '架空 看護師'],
+    ] as const) {
+      await expect(body.nth(row).getByRole('cell').nth(3)).toContainText(appointment)
+      await expect(body.nth(row).getByRole('cell').nth(4)).toHaveText(owner)
+    }
+    expect.soft(await cellsOverflowing(body), '列の外へはみ出した文字').toEqual([])
+  })
+}
+
+/** 文字が自分の列（ます）の右の端からはみ出しているます。はみ出すと、隣の列の文字に重なって読めない（PR #1076 の M1）。行の終わりに残る空白は見えないので測らない。 */
+async function cellsOverflowing(rows: Locator): Promise<string[]> {
+  return rows.evaluateAll((trs) =>
+    trs.flatMap((tr, i) =>
+      Array.from(tr.children).flatMap((td, column) => {
+        let right = 0
+        const texts = document.createTreeWalker(td, NodeFilter.SHOW_TEXT)
+        for (let node = texts.nextNode(); node !== null; node = texts.nextNode()) {
+          for (const word of (node.textContent ?? '').matchAll(/\S+/g)) {
+            const range = document.createRange()
+            range.setStart(node, word.index)
+            range.setEnd(node, word.index + word[0].length)
+            for (const r of range.getClientRects()) right = Math.max(right, r.right)
+          }
+        }
+        const over = right - td.getBoundingClientRect().right
+        return over > 0 ? [`${i + 1}行目の${column + 1}列目「${td.textContent}」が ${Math.round(over)}px`] : []
+      }),
+    ),
+  )
+}
+
+test('V-15：K1 の表で、日付と曜日のある最後の予定・担当・括弧書きの文字が、画面の幅 1366〜1920 のどれでも隣の列に重ならない（看護師）', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
+  const items = busyList()
+  // どの行も受診・予定がない（括弧書きの長い文が2つの列に出る）、来院せず・取り消しの予定、無効の担当も混ぜる
+  Object.assign(items[3] as Json, { lastVisitDate: null, lastAppointment: null, assignee: nurse })
+  Object.assign(items[4] as Json, { lastAppointment: lastAppointment('2026-11-30', 'noshow'), assignee: { ...nurse, valid: false } })
+  Object.assign(items[5] as Json, { lastAppointment: { ...lastAppointment('2026-11-30', 'fulfilled'), fulfilledWithoutVisit: true }, assignee: null })
+  Object.assign(items[6] as Json, { lastAppointment: lastAppointment('2026-11-30', 'entered-in-error'), assignee: nurse })
+  const table = await openList(page, 'dev-nurse', { items })
+  for (const width of [1366, 1440, 1536, 1600, 1680, 1920]) {
+    await page.setViewportSize({ width, height: 768 })
+    expect.soft(await cellsOverflowing(table.locator('tbody tr')), `幅 ${width}`).toEqual([])
+  }
+})
+
+for (const size of sizes) {
+  test(`V-15：K1 の［説明を見る］を押すと、${size.width}×${size.height} で、説明の見出しと最初の文の全部が見え、フォーカスは見出しに移る（看護師）`, async ({ page }) => {
+    await page.setViewportSize(size)
+    await openList(page, 'dev-nurse', {})
+    await page.getByRole('button', { name: /^説明を見る/ }).click()
+    const heading = page.getByRole('heading', { name: /^拾えない患者・指示と/ })
+    await expect(heading).toBeFocused()
+    await expectSeen([
+      ['説明の見出し', heading],
+      ['説明の1つ目', page.getByText(/^拾えない漏れの説明の文1：/)],
+      ['説明の最後', page.getByText(/^拾えない漏れの説明の文10：/)],
+    ])
   })
 }
 

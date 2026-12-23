@@ -70,8 +70,8 @@ function detail(id: string, patient: Record<string, unknown>, over: Record<strin
 const conditions = {
   sourceKind: 'fixture',
   conditions: [
-    { key: 'since_last_visit', text: '最終受診からの期間：最後の受診から42日以上たち、先の予定がない（使っている）', inUse: true, source: 'stored' },
-    { key: 'overdue', text: '予定の超過：使っていない', inUse: false, source: 'stored' },
+    { kind: 'since_last_visit', text: '最終受診からの期間：最後の受診から42日以上たち、先の予定がない（使っている）', inUse: true, source: 'stored' },
+    { kind: 'appointment_overdue', text: '予定の超過：使っていない', inUse: false, source: 'stored' },
   ],
   limitations: ['診療科で絞っていないので、他の診療科だけを受診している患者は拾えません'],
   enrollmentsToCheckCount: 0,
