@@ -383,5 +383,8 @@ public sealed class Issue535QuotationKindPermissionTests : Issue535QuotationTest
             var states = await inner.GetStaffOperationStatesAsync(staff, operation, cancellationToken);
             return operation == control.Denied ? states.ToDictionary(x => x.Key, _ => false) : states;
         }
+
+        public Task<IReadOnlyList<IReadOnlyList<string>>> GetRolesAtAsync(IReadOnlyList<(StaffId Staff, DateTimeOffset At)> uses, CancellationToken cancellationToken) =>
+            inner.GetRolesAtAsync(uses, cancellationToken);
     }
 }
