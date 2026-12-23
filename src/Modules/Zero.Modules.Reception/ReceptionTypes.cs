@@ -570,6 +570,12 @@ public sealed record BillingLinkStatusView
     public string? Deletion { get; private init; }
 
     /// <summary>
+    /// 中途データの状態でだけ：削除（<see cref="Deletion"/>）が deleted のとき、新しい内容で送り直すものがあるか（docs/specs/prescriptions.md 15.8 の4）。それ以外は null。
+    /// 受付一覧で「削除したまま送り直していない」受付を見つけるため、画面Bの口だけでなく一覧でも返す（billing-link-m3-ui.md 14.7。HZ-171）。
+    /// </summary>
+    public bool? ResendRequired { get; private init; }
+
+    /// <summary>
     /// 「他端末使用中」の自動の送り直しの状態（docs/specs/billing-automation.md 9節）。最後の試行が「他端末使用中」のときだけ値を持つ。
     /// 来院・中途データのそれぞれの層に置く（送信ごとに決まる）。
     /// </summary>
@@ -599,8 +605,8 @@ public sealed record BillingLinkStatusView
     /// <summary>レセコンの受付の取消の送信の状態を足した写し。</summary>
     public BillingLinkStatusView WithVisitCancellation(string? visitCancellation) => this with { VisitCancellation = visitCancellation };
 
-    /// <summary>削除の状態を足した写し。</summary>
-    public BillingLinkStatusView WithDeletion(string? deletion) => this with { Deletion = deletion };
+    /// <summary>削除の状態と、削除の後に送り直すものがあるかを足した写し。</summary>
+    public BillingLinkStatusView WithDeletion(string? deletion, bool? resendRequired) => this with { Deletion = deletion, ResendRequired = resendRequired };
 
     /// <summary>形と結び付けの有無を足した写し。</summary>
     public BillingLinkStatusView WithLink(BillingLinkMode mode, bool linked) => this with { Mode = mode, Linked = linked };

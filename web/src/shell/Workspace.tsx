@@ -304,6 +304,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [lastCareKey, setLastCareKey] = useState<PatientKey | null>(null)
   /** 連携元の種類（本体のときだけ［本体で患者を開く］を出す。12.11 の1）。 */
   const [careSourceKind, setCareSourceKind] = useState<string | null>(null)
+  /** 対応済みにした後の拾い直しの日数を使っているか（読めていなければ偽。missed-lab-follow-up.md 12.8 の3）。 */
+  const [careRepick, setCareRepick] = useState(false)
   /** 患者を探す画面に入れておく患者ID（K2 の［本体で患者を開く］。URL に載せず、画面の中の状態で渡す。12.2）。 */
   const [searchPrefill, setSearchPrefill] = useState<{ number: string; n: number } | null>(null)
   /** 診察画面の「離れる前の保存」（保存できた・保存するものがなければ true）。 */
@@ -1100,7 +1102,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     let live = true
     fetchConditions()
       .then((r) => {
-        if (live && r.ok) setCareSourceKind(r.value.sourceKind)
+        if (!live || !r.ok) return
+        setCareSourceKind(r.value.sourceKind)
+        setCareRepick(r.value.repickAfterCloseDays !== null)
       })
       .catch((e: unknown) => {
         if (e instanceof UnauthorizedError) onUnauthorized()
@@ -1607,6 +1611,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 <CareTaskScreen
                   key={careTask.n}
                   taskId={careTask.taskId}
+                  kind={careTask.kind}
+                  switched={careTask.switched === true}
+                  repickAfterClose={careRepick}
+                  canReadLabResults={can(PERM.history)}
+                  canReadLabOrders={can(PERM.specimenCollectView)}
+                  onOpenTask={openCareTask}
                   expectedKey={careTask.expectedKey}
                   sameKana={careTask.sameKana}
                   previousKey={lastCareKey}
@@ -1782,6 +1792,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   key={`${billing.encounterId}:${opened.token}`}
                   encounterId={billing.encounterId}
                   patient={opened.detail}
+                  accessReason={opened.ref.accessReason}
                   onBack={() => go('reception')}
                   onOpenEncounter={(encounterId) => {
                     // 会計連携の中で別の受付に移ったら、前の受付の診察・予診の画面を「この受付」に残さない

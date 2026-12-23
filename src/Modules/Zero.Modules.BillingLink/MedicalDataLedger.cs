@@ -19,7 +19,13 @@ internal sealed record MedicalSubmission(
 }
 
 /// <summary>送る明細の行（元の処方の版と行、院内・院外を添える）。</summary>
-internal sealed record MedicalDrugRow(MedicalDataDrugItem Item, PrescriptionId Prescription, PrescriptionVersionId Version, int LineNo, string Dispensing, IReadOnlyList<string> Conversions);
+internal sealed record MedicalDrugRow(MedicalDataDrugItem Item, PrescriptionId Prescription, PrescriptionVersionId Version, int LineNo, string Dispensing, IReadOnlyList<string> Conversions)
+{
+    /// <summary>送る量の単位の表示名と、用法の名前（下見に見せるためだけ。送る値・内容の印・台帳には入れない。#543）。</summary>
+    public string? UnitLabel { get; init; }
+
+    public string? UsageName { get; init; }
+}
 
 /// <summary>送る病名の行（元の病名と、その受付で確定した版を添える。BL-4b。billing-link-m3.md 12.3 の病名の写しに使う）。</summary>
 internal sealed record MedicalDiseaseRow(MedicalDataDiseaseItem Item, DiseaseId Disease, DiseaseVersionId Version);

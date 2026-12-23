@@ -1,4 +1,4 @@
-// 画面B の「4. 会計の結果」（docs/specs/billing-link-m3.md 14.4・14.6・14.9。M3-13、#542）。
+// 画面B の「5. 会計の結果」（docs/specs/billing-link-m3.md 14.4・14.6・14.9。M3-13、#542）。
 // 受付ごとに、レセコンへ照会した伝票番号・請求額・入金額・未収と、照会した日時・職員を出し、医事職員が受付を「会計済み」にする。
 // 守ること（14.9 の最後。画面の文言で変えない）：
 // - 金額は受け取った値をそのまま出し、足し合わせない（合計を出さない。ADR-0006、REQ-510 の2）。
@@ -451,7 +451,7 @@ export function SettlementPanel({ encounter, patient, linked, onEncounterChanged
   return (
     <section ref={sectionRef} aria-labelledby="settlement-title" className="billing-part">
       <h3 id="settlement-title" ref={headingRef} tabIndex={-1}>
-        4. 会計の結果
+        5. 会計の結果
       </h3>
       {body}
       {inquiring && <p role="status">照会しています…</p>}

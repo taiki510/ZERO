@@ -108,7 +108,7 @@ public static class BillingLinkModule
         api.MapPost("/billing-submissions/{submissionId}/resends", (BillingSubmissionId submissionId, JsonElement body, BillingOperations ops, MedicalDataOperations medical, CorrectionOperations corrections, CancellationToken ct) => ops.ResendAsync(submissionId, body, medical, corrections, ct))
             .RequireOperation(Operation.BillingOperate);
         // 中途データ（billing-medical-data.md 6.1・6.6。#430）。権限は来院の送信と同じ（新しい操作を足さない）。
-        api.MapPost("/encounters/{encounterId}/medical-data-submissions", (EncounterId encounterId, JsonElement body, MedicalDataOperations ops, CancellationToken ct) => ops.SubmitAsync(encounterId, body, ct))
+        api.MapPost("/encounters/{encounterId}/medical-data-submissions", (EncounterId encounterId, JsonElement body, MedicalDataOperations ops, CancellationToken ct) => ops.SubmitAsync(encounterId, body, MedicalDataSender.Staff, ct))
             .RequireOperation(Operation.BillingOperate);
         // 送った後の訂正（billing-link-m3.md 12.4〜12.6。#431）。レセコンの受付の取消の appointment.manage は、口の中で取消の権限の印として確かめる。
         api.MapPost("/billing-submissions/{submissionId}/deletions", (BillingSubmissionId submissionId, JsonElement body, CorrectionOperations ops, CancellationToken ct) => ops.DeleteAsync(submissionId, body, ct))
@@ -117,7 +117,7 @@ public static class BillingLinkModule
             .RequireOperation(Operation.BillingOperate);
         api.MapPost("/encounters/{encounterId}/receipt-visit-cancellations", (EncounterId encounterId, JsonElement body, CorrectionOperations ops, CancellationToken ct) => ops.CancelReceiptVisitAsync(encounterId, body, ct))
             .RequireOperation(Operation.BillingOperate);
-        api.MapGet("/encounters/{encounterId}/medical-data-preview", (EncounterId encounterId, MedicalDataOperations ops, CancellationToken ct) => ops.PreviewAsync(encounterId, ct))
+        api.MapGet("/encounters/{encounterId}/medical-data-preview", (EncounterId encounterId, string? accessReason, MedicalDataOperations ops, CancellationToken ct) => ops.PreviewAsync(encounterId, accessReason, ct))
             .RequireOperation(Operation.BillingOperateView);
         api.MapPost("/billing-submissions/{submissionId}/awaiting-billing-marks", (BillingSubmissionId submissionId, JsonElement body, MedicalDataOperations ops, CancellationToken ct) => ops.RetryMarkAsync(submissionId, body, ct))
             .RequireOperation(Operation.BillingOperate);

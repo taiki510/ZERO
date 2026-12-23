@@ -25,6 +25,7 @@ import {
   attentionSummary,
   billingCell,
   billingFilterLabels,
+  changedText,
   cancelHint,
   canCancelEncounter,
   formatServiceDate,
@@ -812,6 +813,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                     <span>次回の目安：{selected.nextVisitGuide === null ? '未記録' : `${guideText(selected.nextVisitGuide)}　メモ${selected.nextVisitGuide.hasMemo ? 'あり' : 'なし'}`}</span>
                   )}
                   {selected.nextVisitLabCount !== undefined && <span>次回の検査あり：{selected.nextVisitLabCount === 0 ? 'なし' : `${selected.nextVisitLabCount}件`}</span>}
+                  {(selected.billing.changedAfterSubmission ?? null) !== null && <span>{changedText(selected.billing.changedAfterSubmission!)}</span>}
                   {selected.nextAppointment !== undefined && <span>次の予約：{selected.nextAppointment === null ? 'なし' : nextAppointmentText(selected.nextAppointment)}</span>}
                 </>
               )}
