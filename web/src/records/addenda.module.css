@@ -1,0 +1,17 @@
+/* 追記の節の部品（#658。チケット #658 の画面の設計）。値は見た目の値（tokens.css）だけを使う。追記の囲みと下書きの形は index.css（#548）のまま。 */
+
+/* 知らせの中の［入力を捨てて読み直す］：文の次の行の右端（直前に押したボタンの場所に出さない） */
+.abandon {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--zero-space-2);
+}
+
+/* 引用の件数の行と印 */
+.quotationLine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-half) var(--zero-space-2);
+  align-items: baseline;
+  margin: var(--zero-space-1) 0;
+}

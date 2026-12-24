@@ -46,6 +46,7 @@ import {
   soapLabels,
   startCorrection,
   startExamination,
+  summaryOfQuotations,
   voidRecord,
   type EncounterRecords,
   type FinalizedVersion,
@@ -57,6 +58,8 @@ import {
 } from './api'
 import { ReasonDialogFrame, ReasonField, RewritePanel, SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
 import { AddendaSection } from './AddendaParts'
+import { useAddendaDirty } from './addendaDirty'
+import { examLeftHeads, type ExamLeft } from './leaveExam'
 import { liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
 import { blankReason } from './correctionFormat'
@@ -199,13 +202,8 @@ function sameSoap(a: Soap, b: Soap): boolean {
   return soapFields.every((f) => a[f] === b[f])
 }
 
-/**
- * 画面を離れる前の保存の結果。true：保存できた（保存するものがない）。false：記録・処方の下書きを保存できなかった。
- * disease-input：病名の入れかけがある（下書きがないので保存できない）。disease-unknown：病名を確定できたかどうか分かっていない（diseases-ui.md 7.1）。
- * guide-input・guide-unknown：次回の目安の、保存していない入力・保存できたかどうか分かっていないもの（目安は下書きを持たない。next-visit-guide.md 3.2・14.8）。
- */
-/** 離れる前の保存の結果。'addendum-input'：追記の下書きに保存していない入力がある（追記の下書きは自動では保存しない。#548 の画面の確認の必須3）。 */
-export type ExamFlushResult = boolean | 'disease-input' | 'disease-unknown' | 'addendum-input' | 'guide-input' | 'guide-unknown'
+/** 画面を離れる前の保存の結果：残っているものの並び（leaveExam.ts）。空なら、全部保存できた（保存するものがない）。 */
+export type ExamFlushResult = readonly ExamLeft[]
 
 /** 指示の面のタブ（5.2 の X.指示）。#666 で［記録］のタブをなくし、記録の面（SOAP）を常に出す。 */
 type OrderTab = 'prescription' | 'lab' | 'disease' | 'nutrition' | 'guide'
@@ -341,19 +339,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const [guideDirty, setGuideDirty] = useState<GuideDirty>(false)
   const guideDirtyRef = useRef<GuideDirty>(false)
   const [guideReload, setGuideReload] = useState(0)
-  // 追記の下書きの書きかけ（元の記録ごと。#548）。画面を離れる前の確かめに足す。
-  const [addendaDirty, setAddendaDirty] = useState<ReadonlySet<string>>(new Set())
-  const addendaDirtyOf = useCallback(
-    (recordId: string) => (d: boolean) =>
-      setAddendaDirty((prev) => {
-        if (prev.has(recordId) === d) return prev
-        const next = new Set(prev)
-        if (d) next.add(recordId)
-        else next.delete(recordId)
-        return next
-      }),
-    [],
-  )
+  // 追記の下書きの書きかけ（下書きごと。#548・#658）。画面を離れる前の確かめに足す。
+  const { keys: addendaDirty, current: addendaDirtyNow, report: reportAddendumDirty } = useAddendaDirty()
   // AD-5：有効な追記がある元の記録の［取消にする］を止めた知らせ。押した元の記録のカードの中に出し、そこへ画面を動かす（UI-6-2。#548 の画面の確認の必須1）。
   const [addendaBlock, setAddendaBlock] = useState<{ readonly recordId: string; readonly text: string } | null>(null)
   const addendaBlockRef = useRef<HTMLDivElement>(null)
@@ -363,7 +350,6 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     addendaBlockRef.current?.focus({ preventScroll: true })
   }, [addendaBlock])
   const dxDirtyRef = useRef<DiseaseDirty>(false)
-  const addendaDirtyRef = useRef<ReadonlySet<string>>(addendaDirty)
   const rxFlush = useRef<(() => Promise<boolean>) | null>(null)
   /** 検査の面（lab-orders-ui.md 2.1節）。処方と同じく隠すだけにし、見えていなくても保存を続ける。 */
   const [labSummary, setLabSummary] = useState<LabSummary>({ kind: 'loading' })
@@ -582,7 +568,6 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     draft !== null && (hasPending(pending) || !sameSoap(form, draft.saved) || (draft.versionNumber > 1 && reasonInput !== draft.savedReason) || (clinicalInput !== null && fromClinicInputValue(clinicalInput) !== null && clinicalInput !== toClinicInputValue(draft.clinicalAt)))
 
   useEffect(() => {
-    addendaDirtyRef.current = addendaDirty
     dxDirtyRef.current = dxDirty
     guideDirtyRef.current = guideDirty
     onDirtyChange(dirty || rxDirty || labDirty || nrDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0)
@@ -786,15 +771,19 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     const rx = rxFlush.current === null ? true : await rxFlush.current()
     const lab = labFlush.current === null ? true : await labFlush.current()
     const nr = nrFlush.current === null ? true : await nrFlush.current()
-    if (!record || !rx || !lab || !nr) return false
     const dx = dxDirtyRef.current
     const guide = guideDirtyRef.current
-    if (dx === 'unknown') return 'disease-unknown'
-    if (guide === 'unknown') return 'guide-unknown'
-    if (dx === 'input') return 'disease-input'
-    if (guide === 'input') return 'guide-input'
-    return addendaDirtyRef.current.size > 0 ? 'addendum-input' : true
-  }, [saveNow])
+    // 1つだけでなく全部を返す：知らせに書かれていない入力が、［入力を捨てて移る］で一緒に消えないようにする（PR #656 の臨床安全の推奨2。#658）。
+    // 結果が分からないものを先頭にする（先に確かめる操作の案内を読ませる）。
+    const left: ExamLeft[] = []
+    if (dx === 'unknown') left.push('disease-unknown')
+    if (guide === 'unknown') left.push('guide-unknown')
+    if (!record || !rx || !lab || !nr) left.push('unsaved')
+    if (dx === 'input') left.push('disease-input')
+    if (guide === 'input') left.push('guide-input')
+    if (addendaDirtyNow.current.size > 0) left.push('addendum-input')
+    return left
+  }, [saveNow, addendaDirtyNow])
 
   useEffect(() => {
     registerFlush(saveBoth)
@@ -1444,7 +1433,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     setRevertSaving(true)
     try {
       const saved = await saveBoth()
-      if (saved === true) {
+      if (saved.length === 0) {
         // 保存の間はボタンが押せない形になり、フォーカスが body に落ちている。窓は開いた時点のフォーカスを「閉じたら戻す先」として覚えるので、
         // 先に押せる形に戻してフォーカスを［状態を戻す］に置き直してから開く（UI-7-6。PR #924 の動作確認の Q3）
         flushSync(() => setRevertSaving(false))
@@ -1453,11 +1442,21 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         return
       }
       const notReverted = '状態を戻していません。'
-      if (saved === 'disease-unknown') setMessage(`病名を確定できたかどうか分かっていません。${notReverted}先に病名のタブで［確定されたか確かめる］を押してください。`)
-      else if (saved === 'disease-input') setMessage(`入れかけの病名があります（病名は確定するまで保存されません）。${notReverted}病名を確定するか入力を消してから、もう一度［状態を戻す］を押してください。`)
-      else if (saved === 'guide-unknown') setMessage(`次回の目安を保存できたかどうか分かっていません。${notReverted}先に次回の目安のタブで［保存されたか確かめる］を押してください。`)
-      else if (saved === 'guide-input') setMessage(`次回の目安に、保存していない入力があります（目安は自動では保存されません）。${notReverted}目安を保存するか［入力をやめる］を押してから、もう一度［状態を戻す］を押してください。`)
-      else if (saved === 'addendum-input') setMessage(`追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。${notReverted}追記を保存するか入力を消してから、もう一度［状態を戻す］を押してください。`)
+      const again = '、もう一度［状態を戻す］を押してください。'
+      const how: Record<Exclude<ExamLeft, 'unsaved'>, string> = {
+        'disease-unknown': '先に病名のタブで［確定されたか確かめる］を押してください。',
+        'guide-unknown': '先に次回の目安のタブで［保存されたか確かめる］を押してください。',
+        'disease-input': `病名を確定するか入力を消してから${again}`,
+        'guide-input': `目安を保存するか［入力をやめる］を押してから${again}`,
+        'addendum-input': `追記を保存するか入力を消してから${again}`,
+      }
+      const rest = saved.filter((x) => x !== 'unsaved')
+      if (rest.length === saved.length)
+        setMessage(
+          rest.length === 1
+            ? `${examLeftHeads[rest[0]]}${notReverted}${how[rest[0]]}`
+            : `${rest.map((x) => examLeftHeads[x]).join('')}${notReverted}${rest.filter((x) => x === 'disease-unknown' || x === 'guide-unknown').map((x) => how[x]).join('')}残っている入力を保存・確定するか消してから${again}`,
+        )
       // 保存の失敗は、記録の面・処方の面・検査の面がそれぞれ理由を出している。記録の面に理由がまだなければ、戻していないことを出す
       else setMessage((prev) => prev ?? `保存できなかった入力があるため、${notReverted}保存するか破棄してから、もう一度［状態を戻す］を押してください。`)
     } finally {
@@ -2051,14 +2050,17 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
                         patient={patient}
                         encounterId={encounterId}
                         addenda={v.addenda}
-                        myDrafts={records.myAddendumDrafts.filter((d) => d.addendumOf.recordId === v.recordId).map((d) => ({ ...d, addendumOfVersionNumber: d.addendumOf.versionNumber }))}
+                        myDrafts={records.myAddendumDrafts.filter((d) => d.addendumOf.recordId === v.recordId).map((d) => ({ ...d, ...summaryOfQuotations(d.quotations), addendumOfVersionNumber: d.addendumOf.versionNumber }))}
                         otherDraftAuthors={records.otherAddendumDrafts.filter((o) => o.addendumOfRecordId === v.recordId).map((o) => o.author)}
                         canWrite={block === null && encounter.status !== 'cancelled'}
-                        onChanged={async () => {
+                        place="own"
+                        accessReason={accessReason}
+                        onOpenLabReport={onOpenLabReport}
+                        onReread={async () => {
                           setAddendaBlock(null)
-                          await loadAll()
+                          return (await loadAll())?.myAddendumDrafts.map((d) => d.recordId) ?? null
                         }}
-                        onDirtyChange={addendaDirtyOf(v.recordId)}
+                        onDirtyChange={reportAddendumDirty}
                       />
                     </article>
                   )
