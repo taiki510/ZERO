@@ -1,0 +1,804 @@
+// 栄養指導（N。docs/specs/nutrition-records.md 15.2〜15.7。見本 design/mocks/ng-start.html・ng-resume.html・ng-draft.html・ng-record.html ほか）。
+// 管理栄養士が、開いている患者の受付に、栄養指導の記録を書き始める・書く・確定する・訂正する・取消す・破棄する。
+// - 「開いた回」：開くたびに、枠がこの部品を作り直す（key に患者と開いた番号）。部品が消えた後に届いた応答は捨てる（HZ-007）。
+// - 応答の patientId・encounterId を、開いている患者・頼んだ受付と照らし、違えば出さない。
+// - 入力の欄を持つ書きかけは、いつも1つ。別の書きかけ・訂正を開くのは、今の入力を保存できてから（HZ-110・HZ-532）。
+// - 送る患者・受付・記録は、画面に出している下書き・札のもの（ID は、読んだ応答のものをそのまま使う）。
+import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { UnauthorizedError } from '../auth/session'
+import { ForbiddenError, type PatientDetail, type Problem } from '../patients/api'
+import { PatientsEnvContext } from '../patients/env'
+import { isEncounterStatus } from '../reception/api'
+import { useStatusLabels } from '../reception/statusLabelsContext'
+import { Button, formatTime, Notice, PatientNumber, StateLabel, Tabs, ZeroLook, type NoticeKind } from '../ui'
+import { createRecord, fetchEncounterRecords, fetchLinkable, startCorrection, type EncounterRecords, type EncounterView, type FinalizedRecord, type Linkable, type MyDraft } from './api'
+import { cannotFinalize } from './draftEdit'
+import { DraftPane } from './DraftPane'
+import styles from './nutrition.module.css'
+import { RecordCards } from './RecordCards'
+import { RecordWindowDialog, type Outcome, type RecordWindow } from './RecordWindows'
+import { ReferencePane } from './ReferencePane'
+import { DraftRows, DraftsPane, StartPane } from './StartPane'
+import { afterRemovalText, deniedText, encounterText, isAfter, isToday, isUnclear, problemText, staffName } from './text'
+import { useDraftEditor } from './useDraftEditor'
+import { failureTextOf, readOnce, useRequestReads, type Failure } from './useReads'
+
+/** どこから来たか（15.2 の「開いたときに出す面」）。 */
+export type NutritionEntry =
+  | { readonly kind: 'nav' }
+  /** 依頼の画面（NQ1）で選んだ依頼。 */
+  | { readonly kind: 'request'; readonly nutritionRequestId: string }
+  /** 過去の記録（H）で選んだ自分の記録か下書き。 */
+  | { readonly kind: 'record'; readonly encounterId: string; readonly recordId: string; readonly draft: boolean }
+
+type Props = {
+  patient: PatientDetail
+  entry: NutritionEntry
+  accessReason: string | null
+  myName: string
+  onBack: () => void
+  onOpenLabResults: () => void
+  /** ［過去の栄養指導をすべて見る］。 */
+  onOpenHistory: () => void
+  /** 画面を離れる前の保存（枠が呼ぶ。残さず保存できたら true）と、保存していない入力があるか。 */
+  registerFlush: (flush: (() => Promise<boolean>) | null) => void
+  onDirtyChange: (dirty: boolean) => void
+}
+
+type View = { readonly kind: 'wait' } | { readonly kind: 'drafts' } | { readonly kind: 'start' } | { readonly kind: 'encounter'; readonly encounterId: string }
+type Message = { readonly kind: NoticeKind; readonly text: string; readonly open?: { readonly encounterId: string; readonly recordId: string } }
+
+const notSavedText = '今の書きかけを保存できていないため、開いていません。［書きかけ］のタブで直してください。'
+const conflictText = 'この下書きは、あなたが別の画面で先に保存しています。'
+
+export function NutritionRecordScreen({ patient, entry, accessReason, myName, onBack, onOpenLabResults, onOpenHistory, registerFlush, onDirtyChange }: Props) {
+  const env = useContext(PatientsEnvContext)
+  const statusLabels = useStatusLabels()
+  const patientId = patient.patientId
+  const [link, setLink] = useState<Linkable | null>(null)
+  const [linkFailure, setLinkFailure] = useState<Failure | null>(null)
+  const [records, setRecords] = useState<EncounterRecords | null>(null)
+  /** 読んでいる・読めなかった受付（受付の記録）。 */
+  const [recordsFailure, setRecordsFailure] = useState<{ readonly encounterId: string; readonly failure: Failure } | null>(null)
+  const [view, setView] = useState<View>({ kind: 'wait' })
+  const [tab, setTab] = useState<'draft' | 'done'>('draft')
+  /** 書きかけのタブで、並びを出しているか（この受付の書きかけが2件以上のとき）。 */
+  const [listing, setListing] = useState(false)
+  const [picked, setPicked] = useState<string | null>(null)
+  const [others, setOthers] = useState(false)
+  const [request, setRequest] = useState<string | null | undefined>(entry.kind === 'request' ? entry.nutritionRequestId : undefined)
+  /** 依頼の画面で選んで来た依頼（並びの注意に使う。［別の指導の記録を新しく書く］の後は使わない）。 */
+  const [message, setMessage] = useState<Message | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [win, setWin] = useState<RecordWindow | null>(null)
+  const [showsVoided, setShowsVoided] = useState(false)
+  const [focus, setFocus] = useState<{ readonly what: string; readonly n: number }>({ what: 'heading', n: 0 })
+  const editor = useDraftEditor(patientId, accessReason, win !== null)
+  const alive = useRef(true)
+  const linkRound = useRef(0)
+  const recordsRound = useRef(0)
+  const inFlight = useRef(false)
+  /** 作成・訂正の開始の requestId（同じ選びの送り直しには同じものを使い、2つ作らない）。 */
+  const createId = useRef<{ key: string; id: string; unclear: boolean } | null>(null)
+  const screenRef = useRef<HTMLElement>(null)
+  /** サーバーの時刻を読むまでの「本日」の基準。 */
+  const [openedAt] = useState(() => new Date().toISOString())
+
+  const editing = editor.editing
+  const encounterId = view.kind === 'encounter' ? view.encounterId : null
+  const shown = records !== null && records.encounterId === encounterId ? records : null
+  const now = shown?.serverNow ?? link?.serverNow ?? openedAt
+
+  const focusOn = useCallback((what: string) => setFocus((f) => ({ what, n: f.n + 1 })), [])
+  const say = useCallback(
+    (kind: NoticeKind, text: string, open?: Message['open']) => {
+      setMessage({ kind, text, open })
+      focusOn('message')
+    },
+    [focusOn],
+  )
+  // 操作の後のフォーカス（押したボタンは消える。UI-7-6）。印を付けた要素が出た描画で移す。
+  useEffect(() => {
+    const target = screenRef.current?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focus.what)}"]`) ?? screenRef.current?.querySelector<HTMLElement>('[data-focus="heading"]')
+    target?.focus()
+    if (focus.what.startsWith('card:')) target?.scrollIntoView?.({ block: 'start' })
+  }, [focus])
+
+  // ---- 読み ----
+
+  const loadLink = useCallback(async (): Promise<Linkable | null> => {
+    const mine = ++linkRound.current
+    const read = await readOnce(
+      env,
+      () => fetchLinkable(patientId, accessReason),
+      (v) => v.patientId === patientId,
+    )
+    if (!alive.current || mine !== linkRound.current) return null
+    if (read.kind === 'loading') return null
+    setLink(read.kind === 'ok' ? read.value : null)
+    setLinkFailure(read.kind === 'ok' ? null : read)
+    return read.kind === 'ok' ? read.value : null
+  }, [env, patientId, accessReason])
+
+  const loadRecords = useCallback(
+    async (id: string): Promise<EncounterRecords | null> => {
+      const mine = ++recordsRound.current
+      const read = await readOnce(
+        env,
+        () => fetchEncounterRecords(id, accessReason),
+        (v) => v.patientId === patientId && v.encounterId === id && v.encounter.encounterId === id,
+      )
+      if (!alive.current || mine !== recordsRound.current) return null
+      if (read.kind === 'loading') return null
+      setRecords(read.kind === 'ok' ? read.value : null)
+      setRecordsFailure(read.kind === 'ok' ? null : { encounterId: id, failure: read })
+      return read.kind === 'ok' ? read.value : null
+    },
+    [env, patientId, accessReason],
+  )
+
+  const onFailure = useCallback(
+    (e: unknown) => {
+      if (e instanceof UnauthorizedError) env.onUnauthorized()
+      if (e instanceof ForbiddenError) env.onForbidden()
+    },
+    [env],
+  )
+
+  // ---- 面を開く ----
+
+  const { open: openInEditor, save: saveDraftNow, peek } = editor
+  /** 書きかけを開く。別の書きかけの入力が残っていれば、先に保存する（できなければ開かない）。 */
+  const openDraft = useCallback(
+    async (inEncounter: string, recordId: string, known: EncounterRecords | null, focusTo: string): Promise<boolean> => {
+      const before = peek()
+      if (before !== null && before.recordId !== recordId && !(await saveDraftNow())) {
+        if (alive.current) say('warning', notSavedText)
+        return false
+      }
+      if (!alive.current) return false
+      setMessage(null)
+      setTab('draft')
+      setListing(false)
+      setView({ kind: 'encounter', encounterId: inEncounter })
+      // 同じ下書きを並びから開き直したときは、画面の入力をそのまま出す
+      if (before?.recordId === recordId) {
+        focusOn(focusTo)
+        return true
+      }
+      const r = known ?? (await loadRecords(inEncounter))
+      if (r === null || !alive.current) return false
+      const draft = r.myDrafts.find((d) => d.recordId === recordId)
+      if (draft === undefined) {
+        say('warning', 'この書きかけは、もう残っていません（別の画面で確定または破棄されています）。')
+        return false
+      }
+      openInEditor(draft, r.encounter)
+      focusOn(focusTo)
+      return true
+    },
+    [peek, saveDraftNow, loadRecords, openInEditor, say, focusOn],
+  )
+
+  const showStart = useCallback(
+    (keep: { encounterId: string; today: boolean } | null) => {
+      setView({ kind: 'start' })
+      setMessage(null)
+      if (keep !== null && !keep.today) {
+        setOthers(true)
+        setPicked(keep.encounterId)
+      }
+      focusOn('start')
+    },
+    [focusOn],
+  )
+
+  /** 開いたときに出す面を決める（15.2 の表。上から先に当たるもの）。 */
+  const decide = useCallback(
+    async (l: Linkable) => {
+      const drafts = l.myOpenDrafts
+      const today = l.encounters.filter((e) => isToday(e, l.serverNow) && e.status !== 'cancelled')
+      const ofRequest = entry.kind === 'request' ? drafts.filter((d) => d.nutritionRequest?.nutritionRequestId === entry.nutritionRequestId) : []
+      if (ofRequest.length === 1) return void (await openDraft(ofRequest[0].encounter.encounterId, ofRequest[0].recordId, null, 'heading'))
+      if (entry.kind === 'nav' && drafts.length === 1 && today.length === 1 && drafts[0].encounter.encounterId === today[0].encounterId) {
+        return void (await openDraft(today[0].encounterId, drafts[0].recordId, null, 'heading'))
+      }
+      if (drafts.length > 0) return setView({ kind: 'drafts' })
+      if (entry.kind === 'nav' && today.length === 1) {
+        const r = await loadRecords(today[0].encounterId)
+        if (!alive.current) return
+        if (r !== null && r.finalizedVersions.length > 0) {
+          setTab('done')
+          return setView({ kind: 'encounter', encounterId: today[0].encounterId })
+        }
+      }
+      setView({ kind: 'start' })
+    },
+    [entry, openDraft, loadRecords],
+  )
+
+  const begin = useCallback(async () => {
+    if (entry.kind === 'record') {
+      setView({ kind: 'encounter', encounterId: entry.encounterId })
+      const r = await loadRecords(entry.encounterId)
+      if (r === null || !alive.current) return
+      if (entry.draft) return void (await openDraft(entry.encounterId, entry.recordId, r, 'heading'))
+      setTab('done')
+      setShowsVoided(r.finalizedVersions.some((v) => v.recordId === entry.recordId && v.voiding !== null))
+      focusOn(`card:${entry.recordId}`)
+      return
+    }
+    const l = await loadLink()
+    if (l !== null && alive.current) await decide(l)
+  }, [entry, loadRecords, openDraft, loadLink, decide, focusOn])
+
+  useEffect(() => {
+    alive.current = true
+    const rounds = [linkRound, recordsRound]
+    void (async () => {
+      await begin()
+    })()
+    return () => {
+      alive.current = false
+      for (const r of rounds) r.current++
+    }
+  }, [begin])
+
+  // ---- 受付・依頼の選び ----
+
+  const all = (link?.encounters ?? []).filter((e) => e.status !== 'cancelled')
+  const today = all.filter((e) => isToday(e, now))
+  const elsewhere = all.filter((e) => !isToday(e, now))
+  const hasMyDraft = (id: string) => link?.myOpenDrafts.some((d) => d.encounter.encounterId === id) === true
+  const autoEncounter = !others && today.length === 1 && !hasMyDraft(today[0].encounterId) ? today[0] : null
+  const choices = others || today.length === 0 ? all : today
+  const chosenEncounter: EncounterView | null = autoEncounter ?? choices.find((e) => e.encounterId === picked && !hasMyDraft(e.encounterId)) ?? null
+  const startEncounterId = view.kind === 'start' ? (chosenEncounter?.encounterId ?? null) : null
+  const startRecords = records !== null && records.encounterId === startEncounterId ? records : null
+  const item = link?.items.find((i) => i.nutritionRequestId === request)
+  /** 選べる依頼だけを「選んだ」と数える（一覧から消えた・受付の後に出された依頼を、選んだままにしない）。 */
+  const chosenRequest = request === null ? null : item !== undefined && !isAfter(item, chosenEncounter) ? item.nutritionRequestId : undefined
+
+  // 受付が決まったら、その受付の記録を読む（既にある記録に気づかずに書き始めさせない）。
+  useEffect(() => {
+    if (startEncounterId === null) return
+    void (async () => {
+      await loadRecords(startEncounterId)
+    })()
+  }, [startEncounterId, loadRecords])
+
+  const cannotStart =
+    chosenEncounter === null
+      ? '受付を選んでください'
+      : chosenRequest === undefined
+        ? '依頼か「依頼なし」を選んでください'
+        : startRecords === null
+          ? recordsFailure?.encounterId === startEncounterId
+            ? '受付の記録を確かめられていないため、書き始められません'
+            : '受付の記録を確かめています'
+          : startRecords.myDrafts.length > 0
+            ? 'この受付には、あなたの書きかけがあります'
+            : null
+
+  /** 二重に送らない。 */
+  const once = async (work: () => Promise<void>) => {
+    if (inFlight.current) return
+    inFlight.current = true
+    setBusy(true)
+    try {
+      await work()
+    } finally {
+      inFlight.current = false
+      if (alive.current) setBusy(false)
+    }
+  }
+  const idFor = (key: string) => {
+    if (createId.current?.key !== key) createId.current = { key, id: crypto.randomUUID(), unclear: false }
+    return createId.current
+  }
+
+  const start = () =>
+    once(async () => {
+      if (chosenEncounter === null || chosenRequest === undefined) return
+      const target = chosenEncounter.encounterId
+      const id = idFor(`create:${target}:${chosenRequest ?? ''}`)
+      const unclearText = '書き始められたか確かめられませんでした。もう一度［栄養指導の記録を書き始める］を押してください。'
+      setMessage(null)
+      let problem: Problem | null = null
+      try {
+        const r = await createRecord(target, { requestId: id.id, patientId, nutritionRequestId: chosenRequest })
+        if (!alive.current) return
+        if (r.ok) {
+          createId.current = null
+          await openDraft(target, r.value.recordId, null, 'S')
+          if (chosenRequest !== null) void reads.reload(chosenRequest)
+          return
+        }
+        problem = r.problem
+      } catch (e) {
+        if (!alive.current) return
+        onFailure(e)
+        const denied = e instanceof ForbiddenError && !id.unclear
+        if (!denied) id.unclear = true
+        return say('error', denied ? deniedText : unclearText)
+      }
+      if (problem.type === 'open-draft-exists') {
+        const existing = typeof problem.body.recordId === 'string' ? problem.body.recordId : null
+        return say('warning', 'この受付には、あなたの書きかけの記録があります。新しい記録は作っていません。', existing === null ? undefined : { encounterId: target, recordId: existing })
+      }
+      const text = problemText(problem.type)
+      if (isUnclear(problem) || text === null) {
+        id.unclear = true
+        return say('error', unclearText)
+      }
+      if (problem.type === 'nutrition-request-cancelled') {
+        setRequest(undefined)
+        void loadLink()
+      }
+      say('error', text)
+    })
+
+  // ---- 開いている受付 ----
+
+  const encounter = shown?.encounter ?? (editing?.encounter.encounterId === encounterId ? editing.encounter : null)
+  const myDrafts = shown?.myDrafts ?? []
+  const done = shown?.finalizedVersions ?? []
+  const here = editing !== null && editing.encounter.encounterId === encounterId ? editing : null
+  const draftCount = Math.max(myDrafts.length, here === null ? 0 : 1)
+  const hasTabs = draftCount > 0 && done.length > 0
+  const side: 'draft' | 'done' = hasTabs ? tab : draftCount > 0 ? 'draft' : 'done'
+  const liveCount = done.filter((r) => r.voiding === null).length
+  const voidedCount = done.length - liveCount
+  const writable = encounter !== null && encounter.status !== 'cancelled'
+
+  const requestIds: readonly string[] | 'unpicked' =
+    view.kind === 'encounter'
+      ? side === 'draft' && here !== null
+        ? here.nutritionRequest === null
+          ? []
+          : [here.nutritionRequest.nutritionRequestId]
+        : [...new Set(done.filter((r) => r.voiding === null).flatMap((r) => (r.nutritionRequest === null ? [] : [r.nutritionRequest.nutritionRequestId])))]
+      : chosenRequest === undefined
+        ? 'unpicked'
+        : chosenRequest === null
+          ? []
+          : [chosenRequest]
+  const reads = useRequestReads(requestIds === 'unpicked' ? [] : requestIds, patientId, accessReason)
+
+  const selectTab = (id: string) => {
+    if (id === 'done') void saveDraftNow() // 画面を離れるときと同じ保存。保存できなくても、訂正・取消に着けるように切り替えは止めない（15.2）
+    setTab(id === 'done' ? 'done' : 'draft')
+  }
+
+  const manualSave = async () => {
+    setMessage(null)
+    if (await saveDraftNow()) return
+    const e = peek()
+    if (!alive.current || e === null) return
+    if (e.timeError !== null) focusOn('time')
+    else if (e.minutesError !== null) focusOn('minutes')
+  }
+
+  const askFinalize = () => {
+    const e = peek()
+    if (e === null || cannotFinalize(e) !== null) return
+    setMessage(null)
+    setWin({ kind: 'finalize', editing: e, current: e.versionNumber > 1 ? (done.find((r) => r.recordId === e.recordId) ?? null) : null })
+  }
+  const askDiscard = () =>
+    once(async () => {
+      await saveDraftNow() // 送っている途中の保存を終わらせ、版をそろえる。保存できなくても破棄は止めない
+      const e = peek()
+      if (!alive.current || e === null) return
+      setMessage(null)
+      setWin({ kind: 'discard', editing: e })
+    })
+
+  const correct = (r: FinalizedRecord) =>
+    once(async () => {
+      if (encounterId === null) return
+      if (peek() !== null && !(await saveDraftNow())) {
+        if (alive.current) say('warning', notSavedText)
+        return
+      }
+      if (!alive.current) return
+      setMessage(null)
+      const id = idFor(`correct:${r.recordId}:${r.versionId}`)
+      try {
+        const made = await startCorrection(r.recordId, { requestId: id.id, patientId, encounterId, baseVersionId: r.versionId })
+        if (!alive.current) return
+        if (made.ok) {
+          createId.current = null
+          await openDraft(encounterId, made.value.recordId, null, 'reason')
+          return
+        }
+        const p = made.problem
+        if (isUnclear(p)) say('error', '訂正を始められたか確かめられませんでした。もう一度［訂正する］を押してください。')
+        else if (p.type === 'open-draft-exists') say('warning', '訂正の下書きが既にあります。［書きかけの訂正を開く］を押してください。')
+        else if (p.type === 'version-not-latest') say('warning', 'この記録は、別の画面で訂正されています。今の版を読み込みました。内容を確かめてください。')
+        else if (p.type === 'record-voided') say('warning', 'この記録は、別の画面で取消されています。')
+        else say('error', problemText(p.type) ?? '訂正を始められませんでした。記録を読み直しました。今の状態を確かめてください。')
+        if (!isUnclear(p)) await loadRecords(encounterId)
+      } catch (e) {
+        if (!alive.current) return
+        onFailure(e)
+        say('error', e instanceof ForbiddenError ? deniedText : '訂正を始められたか確かめられませんでした。もう一度［訂正する］を押してください。')
+      }
+    })
+
+  // ---- 窓の結果 ----
+
+  /** 操作の対象が、終わった状態になっているか（読み直した記録で決める）。終わっていれば、その日時（分からなければ null のまま done）。 */
+  const stateOf = (w: RecordWindow, r: EncounterRecords): { readonly done: boolean; readonly at: string | null } => {
+    if (w.kind === 'void') {
+      const v = r.finalizedVersions.find((x) => x.recordId === w.record.recordId)?.voiding
+      return { done: v !== undefined && v !== null, at: v?.voidedAt ?? null }
+    }
+    if (w.kind === 'discard') return { done: !r.myDrafts.some((d) => d.recordId === w.editing.recordId && d.versionNumber === w.editing.versionNumber && d.attemptNumber === w.editing.attemptNumber), at: null }
+    const v = r.finalizedVersions.find((x) => x.recordId === w.editing.recordId)
+    return v !== undefined && v.versionNumber >= w.editing.versionNumber ? { done: true, at: v.finalizedAt } : { done: false, at: null }
+  }
+
+  const doneText = (w: RecordWindow, at: string | null): string => {
+    const time = at === null ? '' : `（${formatTime(at)}）`
+    if (w.kind === 'void') return `栄養指導の記録を取消にしました${time}。`
+    if (w.kind === 'discard') return w.editing.versionNumber > 1 ? `訂正をやめました${time}。今の記録は第${w.editing.versionNumber - 1}版のままです。` : `下書きを破棄しました${time}。`
+    const linked = w.editing.nutritionRequest !== null
+    if (w.editing.versionNumber > 1) return `訂正を確定しました${time}。${linked ? '依頼した医師の画面に、未読の記録として出ます。' : ''}`
+    return `栄養指導の記録を確定しました${time}。${linked ? '依頼した医師の画面に「未読」と出ます。' : ''}`
+  }
+
+  /** 終わった後の面を出す。r が null なら読み直せていない（状態は出さず、読み直しを頼む）。 */
+  const settle = async (w: RecordWindow, at: string | null, r: EncounterRecords | null) => {
+    if (w.kind !== 'void') editor.close()
+    setWin(null)
+    setListing(false)
+    setTab(w.kind === 'discard' && (r?.finalizedVersions.length ?? 0) === 0 ? 'draft' : 'done')
+    if (w.kind === 'void') setShowsVoided(true)
+    const link_ = w.kind === 'void' ? w.record.nutritionRequest : w.editing.nutritionRequest
+    let text = doneText(w, at)
+    say('info', text)
+    if (r !== null && r.finalizedVersions.length === 0 && r.myDrafts.length === 0) {
+      // 破棄して何も残らなければ、書き始める前に戻る（15.7 の「操作の後に出す面」）
+      setRequest(undefined)
+      setView({ kind: 'start' })
+      setOthers(!isToday(r.encounter, r.serverNow))
+      setPicked(r.encounterId)
+      await loadLink()
+    }
+    if (!alive.current) return
+    if (link_ === null) return
+    const detail = await reads.reload(link_.nutritionRequestId)
+    if (!alive.current) return
+    const removed = w.kind === 'void' || (w.kind === 'discard' && w.editing.versionNumber === 1)
+    if (removed && detail !== null) {
+      text += afterRemovalText(detail.records, (r?.myDrafts.length ?? 0) > 0)
+      setMessage((m) => (m === null ? m : { ...m, text }))
+    }
+  }
+
+  const onOutcome = async (w: RecordWindow, o: Outcome) => {
+    const at = encounterId
+    if (at === null) return
+    if (o.kind === 'done') {
+      const r = await loadRecords(at)
+      if (alive.current) await settle(w, o.at, r)
+      return
+    }
+    if (o.kind === 'denied') {
+      setWin(null)
+      return say('error', deniedText)
+    }
+    const type = o.problem.type
+    if (type === 'draft-revision-conflict' && w.kind !== 'void') {
+      setWin(null)
+      await editor.refresh()
+      if (alive.current) say('warning', conflictText)
+      return
+    }
+    const r = await loadRecords(at)
+    if (!alive.current) return
+    if (r !== null) {
+      const s = stateOf(w, r)
+      if (s.done) return settle(w, s.at, r)
+    }
+    setWin(null)
+    say(
+      'warning',
+      problemText(type) ??
+        (type === 'open-draft-exists'
+          ? '訂正の下書きが既にあります。取消にするには、先に訂正をやめてください。'
+          : type === 'version-not-latest'
+            ? 'この記録は、別の画面で訂正されています。今の版を読み込みました。内容を確かめてから、もう一度操作してください。'
+            : `${w.kind === 'finalize' ? 'この記録は、まだ下書きです。' : ''}操作が断られました。記録を読み直しました。今の状態を確かめてください。`),
+    )
+  }
+
+  /** 結果が分からない後：読み直した状態で決める。 */
+  const onCheck = async (w: RecordWindow, at: string | null): Promise<boolean> => {
+    if (encounterId === null) return false
+    const r = await loadRecords(encounterId)
+    if (!alive.current) return true
+    if (r === null) return false
+    const s = stateOf(w, r)
+    if (s.done) await settle(w, at ?? s.at, r)
+    else {
+      setWin(null)
+      say('warning', w.kind === 'void' ? 'この記録は、まだ取消になっていません。もう一度［取消にする］を押してください。' : 'この記録は、まだ下書きです。もう一度、帯のボタンから操作してください。')
+    }
+    return true
+  }
+
+  // ---- 枠への知らせ ----
+
+  useEffect(() => {
+    registerFlush(saveDraftNow)
+    return () => registerFlush(null)
+  }, [registerFlush, saveDraftNow])
+  const dirty = editor.dirty
+  useEffect(() => {
+    onDirtyChange(dirty)
+  }, [dirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange(false), [onDirtyChange])
+
+  // ---- 描画 ----
+
+  const headEncounter = view.kind === 'encounter' ? encounter : view.kind === 'start' ? chosenEncounter : null
+  const failure = view.kind === 'encounter' ? (shown === null && recordsFailure?.encounterId === encounterId ? recordsFailure.failure : null) : linkFailure
+  const startFailure = view.kind === 'start' && startRecords === null && recordsFailure?.encounterId === startEncounterId ? recordsFailure.failure : null
+
+  const rereadAll = async () => {
+    setMessage(null)
+    if (view.kind === 'encounter') await loadRecords(view.encounterId)
+    else {
+      const l = await loadLink()
+      if (l === null || !alive.current) return
+      if (view.kind === 'start') {
+        if (startEncounterId !== null) await loadRecords(startEncounterId)
+      } else await decide(l)
+    }
+  }
+
+  const draftPanel =
+    here !== null && !listing ? (
+      <DraftPane
+        editor={editor}
+        editing={here}
+        now={now}
+        onDrop={() => {
+          editor.close()
+          setListing(false)
+          void rereadAll()
+        }}
+      />
+    ) : (
+      <div className={styles.pad}>
+        <DraftRows rows={myDrafts} encounterOf={() => shown?.encounter ?? null} chosen={null} now={now} onOpen={(row) => void openDraft(encounterId ?? '', row.recordId, shown, 'S')} />
+      </div>
+    )
+  const donePanel = (
+    <RecordCards
+      patient={patient}
+      accessReason={accessReason}
+      records={done}
+      myDrafts={myDrafts}
+      myName={myName}
+      now={now}
+      writable={writable}
+      busy={busy}
+      showsVoided={showsVoided}
+      onCorrect={(r) => void correct(r)}
+      onVoid={(r) => {
+        setMessage(null)
+        setWin({ kind: 'void', record: r })
+      }}
+      onOpenCorrection={(r) => void openDraft(encounterId ?? '', r.recordId, shown, 'reason')}
+    />
+  )
+  const draftLabel = `書きかけ（${draftCount}件${dirty && side === 'done' ? '・保存していない入力あり' : ''}）`
+  const doneLabel = `確定した記録（${liveCount}件${voidedCount > 0 ? `・取消 ${voidedCount}件` : ''}）`
+  const windowRequest = win === null ? null : win.kind === 'void' ? win.record.nutritionRequest : win.editing.nutritionRequest
+  const reason = here === null ? null : cannotFinalize(here)
+
+  return (
+    <ZeroLook>
+      <section className={styles.screen} aria-labelledby="nutrition-record-title" ref={screenRef}>
+        <div className={styles.head}>
+          <h1 id="nutrition-record-title" tabIndex={-1} data-focus="heading" className={styles.title}>
+            栄養指導　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
+          </h1>
+          {headEncounter !== null && (
+            <>
+              <span>{encounterText(headEncounter, now)}</span>
+              <span>
+                受付の状態 <StateLabel kind="plain">{isEncounterStatus(headEncounter.status) ? statusLabels[headEncounter.status] : `不明な状態（${headEncounter.status}）`}</StateLabel>
+              </span>
+            </>
+          )}
+          <span className={styles.spacer} />
+          <Button onClick={onBack}>栄養指導の一覧に戻る</Button>
+        </div>
+        <div className={styles.grid}>
+          <ReferencePane patient={patient} accessReason={accessReason} requests={requestIds} reads={reads} encounter={headEncounter} onOpenLabResults={onOpenLabResults} onOpenHistory={onOpenHistory} />
+          <div className={styles.pane} role="region" aria-label="栄養指導の記録">
+            {message !== null && (
+              <div tabIndex={-1} data-focus="message">
+                <Notice kind={message.kind}>
+                  {message.text}
+                  {message.open !== undefined && (
+                    <>
+                      {' '}
+                      <Button onClick={() => void openDraft(message.open?.encounterId ?? '', message.open?.recordId ?? '', null, 'S')}>書きかけの記録を開く</Button>
+                    </>
+                  )}
+                </Notice>
+              </div>
+            )}
+            <div className={styles.paneBody}>
+              {failure !== null ? (
+                <div className={styles.pad}>
+                  <Notice kind="error">
+                    {failure.kind === 'wrong' || failure.kind === 'denied' || view.kind === 'encounter'
+                      ? failureTextOf(failure, '栄養指導の記録を読み込めませんでした')
+                      : '書きかけの記録があるか確かめられませんでした。'}{' '}
+                    {failure.kind !== 'wrong' && <Button onClick={() => void rereadAll()}>読み直す</Button>}
+                  </Notice>
+                </div>
+              ) : view.kind === 'wait' || (view.kind === 'encounter' && shown === null && here === null) || (view.kind !== 'encounter' && link === null) ? (
+                <p role="status">栄養指導の記録を読み込んでいます…</p>
+              ) : view.kind === 'drafts' && link !== null ? (
+                <DraftsPane
+                  link={link}
+                  chosen={entry.kind === 'request' && !link.myOpenDrafts.some((d) => d.nutritionRequest?.nutritionRequestId === entry.nutritionRequestId) ? (link.items.find((i) => i.nutritionRequestId === entry.nutritionRequestId) ?? null) : null}
+                  today={today}
+                  onOpen={(d) => void openDraft(d.encounter.encounterId, d.recordId, null, 'S')}
+                  onNew={() => showStart(null)}
+                />
+              ) : view.kind === 'start' && link !== null ? (
+                <div className={styles.pad}>
+                  {startFailure !== null && (
+                    <Notice kind="error">
+                      {failureTextOf(startFailure, '受付の記録を読み込めませんでした')}{' '}
+                      {startFailure.kind !== 'wrong' && startEncounterId !== null && <Button onClick={() => void loadRecords(startEncounterId)}>読み直す</Button>}
+                    </Notice>
+                  )}
+                  <StartPane
+                    link={link}
+                    autoEncounter={autoEncounter}
+                    choices={choices}
+                    picked={picked}
+                    onPick={setPicked}
+                    canShowOthers={!others && today.length > 0 && elsewhere.length > 0}
+                    onShowOthers={() => {
+                      setOthers(true)
+                      setPicked(null)
+                    }}
+                    request={chosenRequest === undefined ? undefined : request}
+                    onRequest={setRequest}
+                    encounter={chosenEncounter}
+                    summary={startRecords === null ? null : { finalizedCount: startRecords.finalizedVersions.filter((r) => r.voiding === null).length, otherAuthors: startRecords.otherDrafts.map((d) => staffName(d.author)) }}
+                    onOpenDraft={(e, r) => void openDraft(e, r, null, 'S')}
+                    onShowRecords={() => {
+                      if (startEncounterId === null) return
+                      setMessage(null)
+                      setTab('done')
+                      setView({ kind: 'encounter', encounterId: startEncounterId })
+                      focusOn('heading')
+                    }}
+                    onOpenWorklist={onBack}
+                  />
+                </div>
+              ) : hasTabs ? (
+                <>
+                  <Tabs
+                    label="栄養指導の記録"
+                    fill
+                    selectedId={side}
+                    onSelect={selectTab}
+                    tabs={[
+                      { id: 'draft', label: draftLabel, panel: draftPanel },
+                      { id: 'done', label: doneLabel, panel: donePanel },
+                    ]}
+                  />
+                </>
+              ) : side === 'draft' ? (
+                draftPanel
+              ) : (
+                donePanel
+              )}
+            </div>
+            {view.kind === 'encounter' && side === 'draft' && here !== null && !listing && myDrafts.length > 1 && (
+              <div className={styles.toList}>
+                <Button
+                  variant="quiet"
+                  onClick={() => {
+                    setMessage(null)
+                    setListing(true)
+                  }}
+                >
+                  書きかけの並びに戻る
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+        <div className={styles.foot}>
+          {view.kind === 'start' && failure === null && link !== null && link.encounters.length > 0 && (
+            <>
+              <span>{chosenRequest === null ? '依頼なし' : item !== undefined && chosenRequest !== undefined ? `依頼：${staffName(item.requestedBy)}　${item.purpose}` : ''}</span>
+              <span className={styles.spacer} />
+              {cannotStart !== null && <span>{cannotStart}</span>}
+              <Button variant="primary" busy={busy} disabled={cannotStart !== null} onClick={() => void start()}>
+                栄養指導の記録を書き始める
+              </Button>
+            </>
+          )}
+          {view.kind === 'start' && link !== null && link.encounters.length === 0 && <Button onClick={() => void rereadAll()}>読み直す</Button>}
+          {view.kind === 'encounter' && side === 'draft' && here !== null && !listing && writable && (
+            <>
+              <Button variant="primary" onClick={() => void manualSave()}>
+                下書きを保存する
+              </Button>
+              <span role="status" className={styles.sub}>
+                {here.saving ? '保存しています…' : dirty ? '保存していない入力があります' : here.savedHere ? `保存しました（${formatTime(here.lastDraftedAt)}）` : `最後に保存 ${formatTime(here.lastDraftedAt)}`}
+              </span>
+              <Button disabled={busy} onClick={() => void askDiscard()}>
+                {here.versionNumber > 1 ? '訂正をやめる（下書きを破棄）' : '下書きを破棄する'}
+              </Button>
+              <span className={styles.spacer} />
+              {reason !== null && <span>{reason}</span>}
+              <Button variant="heavy" disabled={reason !== null || here.saving} onClick={askFinalize}>
+                {here.versionNumber > 1 ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'}
+              </Button>
+            </>
+          )}
+          {view.kind === 'encounter' && side === 'done' && shown !== null && (
+            <>
+              {voidedCount > 0 && (
+                <>
+                  <span>取消 {voidedCount}件</span>
+                  <Button aria-expanded={showsVoided} onClick={() => setShowsVoided((v) => !v)}>
+                    {showsVoided ? '取消した記録を閉じる' : '取消した記録を見る'}
+                  </Button>
+                </>
+              )}
+              {shown.otherDrafts.length > 0 && <span>下書きあり（{shown.otherDrafts.map((d) => staffName(d.author)).join('、')}）</span>}
+              <Button onClick={() => void rereadAll()}>読み直す</Button>
+              <span className={styles.spacer} />
+              {writable &&
+                (draftCount > 0 ? (
+                  <span>新しい記録は、書きかけを確定するか破棄した後に書き始められます。</span>
+                ) : (
+                  <Button
+                    onClick={() => {
+                      setRequest(undefined)
+                      showStart({ encounterId: shown.encounterId, today: isToday(shown.encounter, shown.serverNow) })
+                      void loadLink()
+                    }}
+                  >
+                    別の栄養指導の記録を書く
+                  </Button>
+                ))}
+            </>
+          )}
+        </div>
+        {win !== null && encounter !== null && (
+          <RecordWindowDialog
+            key={`${win.kind}:${win.kind === 'void' ? win.record.versionId : `${win.editing.recordId}:${win.editing.revision}`}`}
+            window={win}
+            patient={patient}
+            encounter={encounter}
+            request={windowRequest === null ? null : reads.of(windowRequest.nutritionRequestId)}
+            now={now}
+            onCancel={() => setWin(null)}
+            onOutcome={(o) => void onOutcome(win, o)}
+            onCheck={(at) => onCheck(win, at)}
+            onFailure={onFailure}
+          />
+        )}
+      </section>
+    </ZeroLook>
+  )
+}
+
+export type { MyDraft }

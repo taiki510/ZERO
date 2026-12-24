@@ -1,0 +1,435 @@
+/* 栄養指導の記録の画面（N・NV・診察画面の参照のタブ。docs/specs/nutrition-records.md 15節。見本 design/mocks/ng.css）。 */
+/* 見出しの行・操作の帯は動かず、面ごとにスクロールする（15.2）。 */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--zero-color-bg);
+}
+
+.head,
+.foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.head {
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.foot {
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.sub {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* 左に参照の面、右に記録の面 */
+.grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  gap: var(--zero-panel-gap);
+  padding: var(--zero-panel-gap);
+  grid-template-columns: minmax(340px, 38%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+@media (min-width: 1600px) {
+  .grid {
+    grid-template-columns: minmax(380px, 34%) minmax(0, 1fr);
+  }
+}
+
+.ref {
+  min-height: 0;
+  overflow: auto;
+  padding: 0 var(--zero-space-3) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.ref > h2 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  margin: var(--zero-space-2) calc(-1 * var(--zero-space-3)) var(--zero-space-1);
+  padding: var(--zero-space-half) var(--zero-space-3);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface-muted);
+  font-size: var(--zero-font-size-heading-3);
+}
+
+.ref > h2:first-child {
+  margin-top: 0;
+  border-top: 0;
+}
+
+.ref p {
+  margin: var(--zero-space-1) 0;
+}
+
+/* 項目ごとに3回分。値のすぐ下に日付と印（値を読む場所に印を出す） */
+.values {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.values th,
+.values td {
+  padding: var(--zero-space-half) var(--zero-space-1);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  vertical-align: top;
+}
+
+.values th {
+  background: transparent;
+  text-align: left;
+}
+
+.values td {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.number {
+  font-family: var(--zero-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.row2 {
+  display: block;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.valueMark {
+  display: block;
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-bold);
+  white-space: normal;
+}
+
+/* 右の面 */
+.pane {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  min-width: 0;
+  min-height: 0;
+}
+
+.pane > .paneBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+.toList {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: var(--zero-z-screen-bar);
+}
+
+.pad {
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
+  display: grid;
+  gap: var(--zero-space-2);
+  align-content: start;
+}
+
+.card {
+  display: grid;
+  gap: var(--zero-space-2);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+}
+
+.card p,
+.card h2,
+.card h3 {
+  margin: 0;
+}
+
+.card h2 {
+  font-size: var(--zero-font-size-heading-3);
+}
+
+.voided {
+  background: var(--zero-color-voided-subtle);
+}
+
+.cardHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+}
+
+.cardHead h2,
+.cardHead h3 {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  font-size: var(--zero-font-size-body);
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+}
+
+.key {
+  margin-right: var(--zero-space-1);
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.soap {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin: 0;
+}
+
+.soap > div {
+  display: grid;
+  grid-template-columns: 1.5em minmax(0, 1fr);
+  gap: var(--zero-space-2);
+}
+
+.soap dt {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.soap dd {
+  margin: 0;
+  max-width: 60em;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.none {
+  color: var(--zero-color-text-muted);
+}
+
+/* 書き始める前：選ぶ行 */
+.picks {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.pick {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 0 var(--zero-space-2);
+  align-items: start;
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+}
+
+.on {
+  border: var(--zero-border-width-strong) solid var(--zero-color-accent);
+  background: var(--zero-color-accent-subtle);
+}
+
+.under {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  padding: var(--zero-space-1) var(--zero-space-4);
+}
+
+.rows {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rows > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--zero-space-3);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+}
+
+.caution {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 下書き */
+.write {
+  min-height: 0;
+  height: 100%;
+  overflow: auto;
+  display: grid;
+  grid-template-rows: auto auto auto minmax(260px, 1fr);
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-1) var(--zero-space-2) var(--zero-space-2);
+  border: var(--zero-border-width-strong) dashed var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-draft-subtle);
+}
+
+.writeHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+}
+
+.notices {
+  display: grid;
+  gap: var(--zero-space-1);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--zero-space-1) var(--zero-space-5);
+  padding: var(--zero-space-1) 0;
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.metaDate {
+  align-self: center;
+  font-family: var(--zero-font-mono);
+}
+
+.time {
+  width: 5.5em;
+}
+
+.minutes {
+  width: 4em;
+  text-align: right;
+}
+
+.reason {
+  width: min(100%, 40em);
+}
+
+.form {
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: var(--zero-space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.form legend {
+  float: left;
+  margin-right: var(--zero-space-3);
+  padding: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.fields {
+  min-height: 0;
+  display: grid;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+}
+
+/* 4欄は、置いた場所の高さいっぱいに広げる */
+.fields > * {
+  min-height: 0;
+  grid-template-rows: auto minmax(0, 1fr);
+  align-content: stretch;
+}
+
+.fields textarea {
+  height: 100%;
+  min-height: 4em;
+  resize: none;
+}
+
+/* 窓の中 */
+.when {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-1) var(--zero-space-5);
+  padding: var(--zero-space-1) var(--zero-space-3);
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+}
+
+.when b {
+  font-size: var(--zero-font-size-heading-2);
+}
+
+.diff {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.diff th,
+.diff td {
+  padding: var(--zero-space-1);
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+/* 未読の一覧 */
+.listBody {
+  flex: 1 1 auto;
+  height: auto;
+  padding: var(--zero-space-2) var(--zero-space-4);
+}

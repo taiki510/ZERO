@@ -28,6 +28,8 @@ export type DraftEditor = {
   /** 409 の後：今の内容（別の画面で保存したもの）に切り替える／自分の入力で上書きする。 */
   readonly takeLatest: () => void
   readonly keepMine: () => Promise<boolean>
+  /** 別の画面で先に保存・確定・破棄されていないかを読み直す（保存・確定が断られたとき）。 */
+  readonly refresh: () => Promise<void>
 }
 
 export function useDraftEditor(patientId: string, accessReason: string | null, paused: boolean): DraftEditor {
@@ -166,5 +168,9 @@ export function useDraftEditor(patientId: string, accessReason: string | null, p
     return save()
   }, [put, save])
 
-  return { editing, dirty: isDirty(editing), peek, open, close, change, save, takeLatest, keepMine }
+  const refresh = useCallback(async () => {
+    if (now.current !== null) await lookAgain(now.current, now.current.conflict?.at ?? null)
+  }, [lookAgain])
+
+  return { editing, dirty: isDirty(editing), peek, open, close, change, save, takeLatest, keepMine, refresh }
 }

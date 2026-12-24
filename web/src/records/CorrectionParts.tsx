@@ -7,6 +7,7 @@ import { ForbiddenError, staffName, type AccessReason, type PatientDetail } from
 import { useFailureText } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
 import { ReasonDialog } from '../patients/ReasonDialog'
+import { formText, minutesText, readStateText, requestText } from '../nutritionRecords/text'
 import { Button, Dialog, Notice } from '../ui'
 import { formatDateTime } from './historyFormat'
 import { FinalizedQuotations } from './QuotationParts'
@@ -102,6 +103,7 @@ export function VersionsPanel({
   const failure = useFailureText()
   const [reason, setReason] = useState<string | null>(accessReason)
   const [state, setState] = useState<VersionsState>({ kind: 'loading' })
+  const [now] = useState(() => new Date().toISOString())
   const [opened, setOpened] = useState<{ versionId: string; content: VersionContent | null; message: string | null } | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
 
@@ -176,6 +178,12 @@ export function VersionsPanel({
       {state.kind === 'ok' && (
         <>
           {state.data.voiding !== null && <p className="voided-band">{voidingBand(state.data.voiding)}</p>}
+          {state.data.nutrition !== null && (
+            <p>
+              依頼：{requestText(state.data.nutrition.request, now)}
+              {state.data.nutrition.readState !== null && `　${readStateText(state.data.nutrition.readState)}`}
+            </p>
+          )}
           <table className="versions-table">
             <thead>
               <tr>
@@ -213,7 +221,10 @@ export function VersionsPanel({
               {opened.content !== null && (
                 <>
                   <p className="version-band">{versionBand(opened.content, state.data.versions)}</p>
-                  <p>診療の日時 {formatDateTime(opened.content.clinicalAt)}</p>
+                  <p>
+                    診療の日時 {formatDateTime(opened.content.clinicalAt)}
+                    {opened.content.guidance !== null && `　時間 ${minutesText(opened.content.guidance.guidanceMinutes)}　${formText(opened.content.guidance.guidanceForm)}`}
+                  </p>
                   <SoapView
                     soap={opened.content}
                     quotations={<FinalizedQuotations quotations={opened.content.quotations} place={place} patient={patient} accessReason={state.reason} onOpenLabReport={onOpenLabReport} advice={quotationAdvice} />}

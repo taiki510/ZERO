@@ -9,7 +9,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDateTime, formatTime, Notice, PatientNumber, ZeroLook, type NoticeKind } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDate, formatDateTime, formatTime, Notice, PatientNumber, ZeroLook, type NoticeKind } from '../ui'
 import { acceptNutritionRequest, acknowledgeCancellation, fetchNutritionRequest, parseAcceptance, recordStateOf, type Acceptance, type NutritionRequestDetail } from './api'
 import styles from './NutritionRequestScreen.module.css'
 import { RequestStateMark, RequestTextList } from './RequestParts'
@@ -24,6 +24,8 @@ type Props = {
   myName: string
   /** ［栄養指導の一覧に戻る］。 */
   onBack: () => void
+  /** ［栄養指導の記録を書く］［書きかけの記録を開く］（この依頼を選んだ状態で画面 N を開く。nutrition-records.md 15.3）。 */
+  onOpenRecord: () => void
 }
 
 const wrongPatientText = 'この依頼は、開いている患者のものではないため表示していません。栄養指導の一覧に戻り、開き直してください。'
@@ -31,10 +33,13 @@ const wrongRequestText = '開いた依頼と違う依頼が届いたため、表
 const notFoundText = 'この依頼は見つかりませんでした。一覧を読み直してください。'
 const deniedText = 'この操作の権限がありません。必要なら管理者に頼んでください。'
 
+/** 引き受けた後、次のボタンを押せない形にしておく長さ。 */
+const afterAcceptMs = 600
+
 type Reading = 'loading' | 'ok' | 'failed'
 type Message = { kind: NoticeKind; text: string; n: number }
 
-export function NutritionRequestScreen({ patient, nutritionRequestId, accessReason, myName, onBack }: Props) {
+export function NutritionRequestScreen({ patient, nutritionRequestId, accessReason, myName, onBack, onOpenRecord }: Props) {
   const env = useContext(PatientsEnvContext)
   const [data, setData] = useState<NutritionRequestDetail | null>(null)
   const [reading, setReading] = useState<Reading>('loading')
@@ -46,6 +51,13 @@ export function NutritionRequestScreen({ patient, nutritionRequestId, accessReas
   const [unsure, setUnsure] = useState(false)
   const [showsVoided, setShowsVoided] = useState(false)
   const [asking, setAsking] = useState(false)
+  /** 引き受けた直後。同じ場所に出る［栄養指導の記録を書く］を、2回押しで押させない（15.3）。 */
+  const [justAccepted, setJustAccepted] = useState(false)
+  useEffect(() => {
+    if (!justAccepted) return
+    const timer = window.setTimeout(() => setJustAccepted(false), afterAcceptMs)
+    return () => window.clearTimeout(timer)
+  }, [justAccepted])
   /** 読みの通し番号。書き込みを送るとき・部品が消えるときも進め、前に頼んだ読みの応答を捨てる。 */
   const round = useRef(0)
   /** この開いた回が続いているか（部品が消えたら false。書き込みの応答を捨てる）。 */
@@ -163,6 +175,7 @@ export function NutritionRequestScreen({ patient, nutritionRequestId, accessReas
       if (r.ok) {
         const acceptance: Acceptance = { acceptedBy: { staffId: '', displayName: myName }, acceptedAt: r.value }
         setData((cur) => (cur === null ? cur : { ...cur, acceptance }))
+        setJustAccepted(true)
         say('done', `依頼を引き受けました（${formatTime(r.value)}）。`)
         return
       }
@@ -219,6 +232,10 @@ export function NutritionRequestScreen({ patient, nutritionRequestId, accessReas
   const whyNot = unsure ? '最新の状態を確かめるまで押せません。［読み直す］を押してください' : undefined
   const canAccept = data !== null && !data.cancelled && data.acceptance === null && state?.kind === 'waiting'
   const canAck = data !== null && state?.kind === 'awaitsAck'
+  // 引き受けた依頼だけに出す（取消した依頼・引き受けていない依頼には、押せない形でも出さない）
+  const canWrite = data !== null && !data.cancelled && data.acceptance !== null
+  const myDrafts = data?.records.myDrafts ?? []
+  const others = data?.records.otherDraftAuthors ?? []
 
   return (
     <section aria-labelledby="nutrition-request-title" className={styles.screen}>
@@ -309,10 +326,19 @@ export function NutritionRequestScreen({ patient, nutritionRequestId, accessReas
             </section>
           )}
         </div>
-        {(canAccept || canAck) && data !== null && (
+        {(canAccept || canAck || canWrite) && data !== null && (
           <div className={styles.foot}>
             {canAccept && <span className={styles.sub}>引き受けは取り消せません。引き受けた後も、記録するまで一覧に残ります。</span>}
+            {canWrite && myDrafts.length > 0 && <span>{myDrafts.map((d) => `${formatDate(d.serviceDate)} の受付`).join('、')}に、あなたの書きかけがあります。</span>}
+            {canWrite && myDrafts.length === 0 && others.length > 0 && (
+              <span>別の管理栄養士（{others.map(staffName).join('、')}）の書きかけがあります。二重に書かないよう、書いている職員に確かめてください。</span>
+            )}
             <span className={styles.spacer} />
+            {canWrite && (
+              <Button variant="primary" disabled={justAccepted || unsure || sending} disabledReason={justAccepted || sending ? undefined : whyNot} onClick={onOpenRecord}>
+                {myDrafts.length > 0 ? '書きかけの記録を開く' : '栄養指導の記録を書く'}
+              </Button>
+            )}
             {canAccept && (
               <Button variant="primary" busy={sending} busyText="引き受けています…" disabled={unsure} disabledReason={whyNot} onClick={() => accept(data)}>
                 依頼を引き受ける

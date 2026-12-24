@@ -2,7 +2,7 @@
 import type { Problem, StaffRef } from '../patients/api'
 import { formatServiceDate } from '../reception/format'
 import { formatDate, formatDateOf, formatDateTime, formatTime } from '../ui'
-import type { EncounterView, FinalizedRecord, LinkedRecords, RequestLink } from './api'
+import type { EncounterView, FinalizedRecord, LinkableItem, LinkedRecords, RequestLink } from './api'
 
 export const staffName = (s: StaffRef | null): string => s?.displayName ?? '不明な職員'
 
@@ -33,7 +33,7 @@ export function requestText(link: RequestLink | null, now: string): string {
   return `${staffName(link.requestedBy)}（${link.finalizedAt === null ? '確定の日時は不明' : `${dateTimeNear(link.finalizedAt, now)} 確定`}）`
 }
 
-/** 受付の行（「本日 09:55 受付　糖尿病内科　担当 架空 一郎」）。本日でなければ日付で書く（15.7）。 */
+/** 受付の行（「本日 09:55 受付・糖尿病内科・担当 架空 一郎」）。本日でなければ日付で書く（15.7）。 */
 export function encounterText(e: EncounterView, now: string): string {
   const day = formatDate(e.serviceDate) === formatDateOf(now) ? `本日 ${formatTime(e.acceptedAt)}` : `${formatServiceDate(e.serviceDate)} ${formatTime(e.acceptedAt)}`
   return `${day} 受付　${e.departmentName ?? '診療科は未記入'}　担当 ${e.attendingPhysician === null ? '未定' : staffName(e.attendingPhysician)}`
@@ -124,3 +124,6 @@ export function parseMinutes(text: string): number | 'empty' | null {
   const n = Number(t)
   return n >= 1 && n <= 600 ? n : null
 }
+
+/** 選んだ受付の診療日より後に出された依頼か（409 nutrition-request-after-guidance を先に知らせる）。 */
+export const isAfter = (item: LinkableItem, encounter: EncounterView | null): boolean => encounter !== null && item.serviceDate > encounter.serviceDate
