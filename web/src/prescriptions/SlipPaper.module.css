@@ -1,0 +1,240 @@
+/*
+ * 処方箋の印字の型（A5 縦。docs/specs/prescription-slips.md 17.7。見本 design/mocks/ps-slip.html・ps.css の .sheet）。
+ * 画面でも紙でも mm で描き、縮めない。高さが伸び縮みするのは処方の欄（.area）だけで、ほかの部分は決めた高さから縮まない。
+ * 値で伸びる段は、サーバーが処方の欄の段から引く（PrescriptionSlipComposer.ExcessRows）。高さを変えたら、通し試験の PS-44 で測り直す。
+ * 紙の文字・線・余白の値は tokens.css の --slip-…（画面の値ではない。UI-8-1 は当てない）。
+ */
+.sheet {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: var(--slip-gap);
+  box-sizing: border-box;
+  width: 148mm;
+  height: 210mm;
+  overflow: hidden;
+  padding: var(--slip-pad);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-family: var(--zero-font-sans);
+  font-size: var(--slip-font);
+  line-height: var(--slip-row);
+}
+
+/* 題の行：左に「再発行（第N回）」、中央に「処方箋」。初回も同じ高さ */
+.titleRow {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+}
+
+.reissue {
+  font-size: var(--slip-font-reissue);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--slip-line-height-tight);
+}
+
+.title {
+  font-size: var(--slip-font-name);
+  font-weight: var(--zero-font-weight-bold);
+  letter-spacing: var(--slip-title-spacing);
+  line-height: var(--slip-line-height-tight);
+  text-align: center;
+}
+
+.titleNote {
+  display: block;
+  font-size: var(--slip-font-label);
+  font-weight: var(--zero-font-weight-regular);
+  letter-spacing: 0;
+}
+
+.sheet table {
+  flex: none;
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.sheet td,
+.sheet th {
+  border: var(--slip-line) solid var(--zero-color-text);
+  padding: var(--slip-cell-y) var(--slip-cell-x);
+  background: transparent;
+  color: var(--zero-color-text);
+  font-size: var(--slip-font);
+  line-height: var(--slip-row);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.sheet th {
+  font-size: var(--slip-font-label);
+  line-height: var(--slip-row-label);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.sheet .mono {
+  font-family: var(--zero-font-mono);
+}
+
+.c9 {
+  width: 9mm;
+}
+
+.c12 {
+  width: 12mm;
+}
+
+.c22 {
+  width: 22mm;
+}
+
+.c26 {
+  width: 26mm;
+}
+
+.sheet td.tiny {
+  font-size: var(--slip-font-label);
+  line-height: var(--slip-row-label);
+}
+
+.sheet td.h5 {
+  height: 5mm;
+}
+
+.sheet td.h9 {
+  height: 9mm;
+}
+
+/* いつも2段分を取る欄（値が1段でも、空でも同じ。2段を超えた分はサーバーが数える） */
+.sheet td.h2rows {
+  box-sizing: content-box;
+  height: calc(2 * var(--slip-row));
+}
+
+.patientName {
+  display: block;
+  font-size: var(--slip-font-name);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--slip-row);
+}
+
+/* 署名のとき（氏名を刷らない）も、押印の枠と同じ高さの空きを残す */
+.sheet td.prescriber {
+  box-sizing: content-box;
+  height: 10mm;
+}
+
+/* 長い氏名は押印の枠の左で折り返す（枠の下に回り込ませない） */
+.prescriberRow {
+  display: flex;
+  gap: var(--slip-cell-x);
+}
+
+.prescriberName {
+  flex: 1;
+  min-width: 0;
+}
+
+.seal {
+  box-sizing: border-box;
+  flex: none;
+  width: 10mm;
+  height: 10mm;
+  border: var(--slip-line) solid var(--zero-color-text);
+  text-align: center;
+}
+
+/* 処方の欄：残りの高さをすべて使う。入る段は、サーバーが数えて割っている */
+.area {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  box-sizing: border-box;
+  min-height: 0;
+  overflow: hidden;
+  border: var(--slip-line-strong) solid var(--zero-color-text);
+  padding: 0 var(--slip-cell-x);
+}
+
+.flags,
+.flagsEnd {
+  flex: none;
+  font-size: var(--slip-font-label);
+  line-height: var(--slip-row-label);
+}
+
+.flags {
+  border-bottom: var(--slip-line) solid var(--zero-color-text);
+}
+
+.continued,
+.next {
+  flex: none;
+}
+
+.next {
+  margin-top: auto;
+  text-align: right;
+}
+
+.line {
+  flex: none;
+  border-bottom: var(--slip-line) solid var(--zero-color-border-strong);
+}
+
+.row1 {
+  display: grid;
+  grid-template-columns: 82mm minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.quantity {
+  text-align: right;
+}
+
+.rowRest {
+  padding-left: var(--slip-indent);
+  overflow-wrap: anywhere;
+}
+
+/* 最後の行の下：斜線と「以下余白」（後から書き足されない） */
+.blank {
+  position: relative;
+  flex: 1;
+  min-height: 4.5mm;
+  font-size: var(--slip-font-label);
+  text-align: right;
+}
+
+.blank svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.blank line {
+  stroke: var(--zero-color-text);
+  stroke-width: var(--slip-line-svg);
+}
+
+.blank span {
+  position: relative;
+  padding: 0 var(--slip-cell-x);
+  background: var(--zero-color-surface);
+}
+
+.margin {
+  display: flex;
+  flex: none;
+  gap: var(--slip-gap-margin);
+  font-size: var(--slip-font-label);
+  line-height: var(--slip-row-label);
+}
+
+.spacer {
+  flex: 1;
+}

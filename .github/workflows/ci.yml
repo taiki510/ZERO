@@ -258,9 +258,10 @@ jobs:
   e2e:
     name: 画面の通し試験（ブラウザ）
     runs-on: ubuntu-24.04
-    # 日本時間 23:38 以後に始まった CASE-01 は、日付が変わるまで最長22分30秒待つ（web/e2e/support/caseClock.ts）。待たないときのジョブ全体
-    # （2026-12-22 の実測で最長14分16秒）と足して36分46秒なので、45分にした（#1002）。足りることは caseClock.test.ts がこの値を読んで確かめる
-    timeout-minutes: 45
+    # 日本時間 23:38 以後に始まった CASE-01 は、日付が変わるまで最長22分30秒待つ（web/e2e/support/caseClock.ts）。待ちを除いた
+    # ジョブの時間は上限50分（最後の手順が毎回確かめる。2026-12-24 の実測の最長は32分19秒）で、足して72分30秒なので80分にした（#1135）。
+    # 足りることは caseClock.test.ts がこの値を読んで確かめる
+    timeout-minutes: 80
     # バックエンドと画面が通ってから流す（今までどおり）。変更に関係がなく飛ばしたもの（skipped）は、通ったものと同じに扱う。
     # 落ちた・取り消されたものがあれば流さない
     needs: [changes, backend, frontend]
@@ -269,6 +270,8 @@ jobs:
       && (needs.backend.result == 'success' || needs.backend.result == 'skipped')
       && (needs.frontend.result == 'success' || needs.frontend.result == 'skipped') }}
     steps:
+      - name: ジョブの始まりの時刻を記録する（通し試験の後の手順が、かかった時間を上限と比べる）
+        run: echo "ZERO_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       # 止められた git が残したロックファイルを、チェックアウトの前に消す（#517・#518。理由は backend のジョブの同じ手順の注釈）
       - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
         shell: bash
@@ -300,6 +303,9 @@ jobs:
           name: e2e-results
           path: ${{ runner.temp }}/zero-screens
           retention-days: 7
+      - name: かかった時間が上限の内か確かめる（超えると、日付の変わり目の待ちが入る実行が打ち切られる。#1135）
+        working-directory: web
+        run: node e2e/support/checkJobBudget.ts
       - name: 片付け（セルフホストランナーにコンテナ・DB・イメージを残さない）
         if: always()
         run: scripts/dev-app.sh destroy || true

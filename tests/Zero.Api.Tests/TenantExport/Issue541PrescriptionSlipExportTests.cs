@@ -69,10 +69,19 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
             return body;
         }
 
-        var first = (string)(await SendAsync(s.Setup.Clerk, $"/api/prescriptions/{rx}/slips", At(("versionId", v1))))["slipId"]!;
+        // 発行の本文には、窓で見た中身の要約値（previewDigest）が要るようになる（#996）。8.1 が値を返すときだけ付ける
+        async Task<JsonObject> IssueBodyAsync(params (string Key, JsonNode? Value)[] more)
+        {
+            var body = At(more);
+            var list = await JsonOf(await s.Setup.Clerk.GetAsync($"{Enc}/{encounter}/prescription-slips"));
+            if ((string?)list!["prescriptions"]!.AsArray().Single(x => (string?)x!["prescriptionId"] == rx)!["previewDigest"] is { } digest) body["previewDigest"] = digest;
+            return body;
+        }
+
+        var first = (string)(await SendAsync(s.Setup.Clerk, $"/api/prescriptions/{rx}/slips", await IssueBodyAsync(("versionId", v1))))["slipId"]!;
         await SendAsync(s.Setup.Clerk, $"/api/prescription-slips/{first}/handover", At());
         var second = (string)(await SendAsync(s.Setup.Clerk, $"/api/prescriptions/{rx}/slips",
-            At(("versionId", v1), ("reissue", new JsonObject { ["cause"] = "other", ["reason"] = "架空の理由：窓口で濡れた" }))))["slipId"]!;
+            await IssueBodyAsync(("versionId", v1), ("reissue", new JsonObject { ["cause"] = "other", ["reason"] = "架空の理由：窓口で濡れた" }))))["slipId"]!;
 
         var started = await SendAsync(s.Setup.Physician, $"/api/prescriptions/{rx}/corrections", At(("baseVersionId", v1)));
         var save = At(("expectedRevision", (int)started["revision"]!), ("dispensing", "outside"), ("correctionReason", "架空の理由：日数の誤り"),

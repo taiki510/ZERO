@@ -242,7 +242,7 @@ describe('画面X：有効な追記がある記録の取消（HZ-108、AD-5）',
     })
     await openExam()
     const card = screen.getByRole('heading', { name: /記録1/ }).closest('article')!
-    expect(card.textContent).toContain('他の医師（架空 二郎）が、この記録に追記を書いています（確定前）')
+    expect(card.textContent).toContain('他の医師（架空 二郎）が、この記録に追記を書いているか、訂正しています（確定前）')
     fireEvent.click(within(card).getByRole('button', { name: '取消にする' }))
     expect(await screen.findByText(/この記録には有効な追記が2件あります（架空 二郎の確定した追記、架空 二郎の追記の下書き）。/)).toBeTruthy()
     expect(screen.queryByRole('dialog', { name: '記録を取消にする' })).toBeNull()

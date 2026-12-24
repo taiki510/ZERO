@@ -463,6 +463,25 @@ T4（#664）は、下の名前をそのまま CSS の変数（`:root` の custom
 | `--zero-shadow-panel` | `none` | `0 1px 2px rgb(27 31 36 / 0.12)` | `none` |
 | `--zero-shadow-dialog` | `0 4px 16px rgb(0 0 0 / 0.25)` | `0 4px 16px rgb(27 31 36 / 0.25)` | `0 0 0 2px #111111` |
 | `--zero-color-backdrop` | `rgb(0 0 0 / 0.4)` | `rgb(0 0 0 / 0.4)` | `rgb(0 0 0 / 0.4)` |
+| `--slip-font` | `9pt` | `9pt` | `9pt` |
+| `--slip-font-label` | `7pt` | `7pt` | `7pt` |
+| `--slip-font-name` | `12pt` | `12pt` | `12pt` |
+| `--slip-font-reissue` | `14pt` | `14pt` | `14pt` |
+| `--slip-row` | `4.5mm` | `4.5mm` | `4.5mm` |
+| `--slip-row-label` | `3mm` | `3mm` | `3mm` |
+| `--slip-line-height-tight` | `1.2` | `1.2` | `1.2` |
+| `--slip-title-spacing` | `0.5em` | `0.5em` | `0.5em` |
+| `--slip-pad` | `6mm` | `6mm` | `6mm` |
+| `--slip-gap` | `1mm` | `1mm` | `1mm` |
+| `--slip-gap-margin` | `4mm` | `4mm` | `4mm` |
+| `--slip-cell-y` | `0.4mm` | `0.4mm` | `0.4mm` |
+| `--slip-cell-x` | `1mm` | `1mm` | `1mm` |
+| `--slip-indent` | `4mm` | `4mm` | `4mm` |
+| `--slip-line` | `0.2mm` | `0.2mm` | `0.2mm` |
+| `--slip-line-strong` | `0.4mm` | `0.4mm` | `0.4mm` |
+| `--slip-line-svg` | `0.3` | `0.3` | `0.3` |
+
+- `--slip-*` は処方箋の紙（A5）の寸法で、画面の値ではない（`prescription-slips.md` 17.7。画面の文字の下限 UI-8-1 は当てない）。印字の型（`web/src/prescriptions/SlipPaper.module.css`）だけが読む。#996
 
 ## 8. 見た目の方向性の案
 

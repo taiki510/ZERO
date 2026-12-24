@@ -375,7 +375,7 @@ export type SaveLine = {
 export type SaveResult = {
   readonly revision: number
   readonly lastDraftedAt: string
-  readonly normalized: readonly { readonly lineNo: number; readonly amount: string | null; readonly duration: string | null }[]
+  readonly normalized: readonly { readonly lineNo: number; readonly amount: string | null; readonly duration: string | null; readonly total: string | null }[]
   readonly review: readonly ReviewLine[]
   readonly availability: readonly { readonly lineNo: number; readonly availability: Availability | null }[]
 }
@@ -417,7 +417,7 @@ export const savePrescription = (
     return {
       revision: num(r.revision, '下書きの版'),
       lastDraftedAt: str(r.lastDraftedAt, '保存日時'),
-      normalized: list(r.normalized).map((n) => ({ lineNo: num(rec(n).lineNo, '行の番号'), amount: optStr(rec(n).amount), duration: optStr(rec(n).duration) })),
+      normalized: list(r.normalized).map((n) => ({ lineNo: num(rec(n).lineNo, '行の番号'), amount: optStr(rec(n).amount), duration: optStr(rec(n).duration), total: optStr(rec(n).total) })),
       review: parseReview(r.review),
       availability: list(r.availability).map((a) => ({ lineNo: num(rec(a).lineNo, '行の番号'), availability: availability(rec(a).availability) })),
     }

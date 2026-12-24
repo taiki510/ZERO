@@ -265,6 +265,9 @@ export type EncounterRow = IdentityRow & NextVisitSummary & {
   readonly billing: BillingView
   /** 記録がすべて取消された「診察終了」「会計待ち」の受付か（#422、record-corrections.md 7.5）。 */
   readonly recordsAllVoided: boolean
+  /** 処方箋の対応（docs/specs/prescription-slips.md 17.9）：古い紙の始末が要る・訂正の後の版が刷り待ち。応答に項目がなければ undefined（印を出さない）。 */
+  readonly prescriptionSlipSettlementRequired?: boolean
+  readonly prescriptionSlipReissueRequired?: boolean
   /** 予約から作った受付の予約（予約なしの受付は null。appointments.md 13.10）。 */
   readonly appointmentId: string | null
   /**
@@ -366,6 +369,8 @@ export function parseEncounterRow(value: unknown): EncounterRow {
     visitKind: visitKind(r.visitKind),
     billing: parseBillingView(r.billing),
     recordsAllVoided: r.recordsAllVoided === true,
+    ...(typeof r.prescriptionSlipSettlementRequired === 'boolean' ? { prescriptionSlipSettlementRequired: r.prescriptionSlipSettlementRequired } : {}),
+    ...(typeof r.prescriptionSlipReissueRequired === 'boolean' ? { prescriptionSlipReissueRequired: r.prescriptionSlipReissueRequired } : {}),
     appointmentId: typeof r.appointmentId === 'string' ? r.appointmentId : null,
     labDueCount: typeof r.labDueCount === 'number' && Number.isInteger(r.labDueCount) && r.labDueCount >= 0 ? r.labDueCount : null,
     eligibility: parseEligibility(r.eligibility),

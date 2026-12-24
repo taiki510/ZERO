@@ -17,7 +17,8 @@ namespace Zero.Modules.Orders;
 /// <summary>処方箋の口が使う部品（口ごとに長い引数の並びを書かないため）。</summary>
 internal sealed class SlipDeps(
     PrescriptionStore store, PrescriptionSlipStore slips, PrescriptionSlipReader reader, IEncounterProgress progress, IEncounterDirectory encounters,
-    IPatientDirectory patients, IStaffDirectory staff, IPatientAccessAudit access, IUnitOfWork unitOfWork, IAuditRecorder recorder, IAuthorizationDenialLog denials)
+    IPatientDirectory patients, IPatientVisitInfo visits, IStaffDirectory staff, IPatientAccessAudit access, IUnitOfWork unitOfWork, IAuditRecorder recorder,
+    IAuthorizationDenialLog denials)
 {
     public PrescriptionStore Store => store;
 
@@ -30,6 +31,8 @@ internal sealed class SlipDeps(
     public IEncounterDirectory Encounters => encounters;
 
     public IPatientDirectory Patients => patients;
+
+    public IPatientVisitInfo Visits => visits;
 
     public IStaffDirectory Staff => staff;
 
@@ -53,8 +56,8 @@ internal sealed class SlipDeps(
 /// </summary>
 internal static partial class PrescriptionsEndpoints
 {
-    /// <summary>処方箋の使用期間（交付の日を含めて4日。法令の原則で、医療機関の設定にしない。3.7）。</summary>
-    private const int SlipUsePeriodDays = 4;
+    /// <summary>患者の処方箋の一覧（8.4）で返す受付の数の上限。</summary>
+    private const int MaxPatientSlipEncounters = 50;
 
     private static void MapSlips(IEndpointRouteBuilder api)
     {
@@ -64,6 +67,7 @@ internal static partial class PrescriptionsEndpoints
         api.MapPost("/prescription-slips/{slipId}/settlement", SettleSlipAsync).RequireOperation(Operation.PrescriptionPrint);
         api.MapGet("/prescription-slips/{slipId}", ReadSlipAsync).RequireOperation(Operation.PrescriptionPrintView);
         api.MapGet("/encounters/{encounterId}/prescription-slips", ListSlipsAsync).RequireOperation(Operation.PrescriptionPrintView);
+        api.MapGet("/patients/{patientId}/prescription-slips", ListPatientSlipsAsync).RequireOperation(Operation.PrescriptionPrintView);
         // 始末・印刷の要る処方箋の一覧（8.3）。人が開く口なので無操作の時刻を進める。件数だけの口は画面が自動で読み直すためのもので、進めない（17.9）。
         api.MapGet("/prescription-slips/attention", SlipAttentionAsync).RequireOperation(Operation.PrescriptionPrintView);
         api.MapGet("/prescription-slips/attention/count", SlipAttentionCountAsync).RequireOperation(Operation.PrescriptionPrintView)
@@ -74,6 +78,13 @@ internal static partial class PrescriptionsEndpoints
 
     /// <summary>患者の情報を返す応答を、共用の端末のブラウザに残さない（7.1・7.5・8.1・8.3）。</summary>
     private static void NoStore(HttpContext http) => http.Response.Headers.CacheControl = "no-store";
+
+    /// <summary>
+    /// 閲覧の記録を積む。「今日の受付があるか」は、読む受付の日でなく患者で決める（9.2。#996）：今日の受付がある患者は、患者の画面が理由なしで開くので、
+    /// その患者の前の日の受付の処方箋だけが理由を求めて止まらないようにする。null なら続けてよい。
+    /// </summary>
+    private static async Task<IResult?> OpenSlipPatientAsync(SlipDeps d, PatientId patient, string? accessReason, CancellationToken ct) =>
+        await OpenPatientAsync(patient, await d.Visits.HasVisitTodayAsync(patient, ct), accessReason, d.Access, d.UnitOfWork, ct);
 
     private static AuditTarget SlipTarget(Guid id) => new(AuditTargetType.PrescriptionSlip, AuditTargetId.From(id));
 
@@ -91,6 +102,19 @@ internal static partial class PrescriptionsEndpoints
     }
 
     private static IResult RequestIdReused() => Conflict("request-id-reused", "同じ要求の識別子で、違う内容が送られました");
+
+    /// <summary>窓で見た中身の要約値（8.1 の previewDigest をそのまま。小文字の16進64字）。必須。</summary>
+    private static string ReadPreviewDigest(RequestBody input)
+    {
+        const string message = "見本の要約値の指定が正しくありません";
+        if (input.String("previewDigest", message) is { Length: 64 } digest && digest.All(c => c is (>= '0' and <= '9') or (>= 'a' and <= 'f')))
+        {
+            return digest;
+        }
+
+        input.Errors["previewDigest"] = [message];
+        return string.Empty;
+    }
 
     private static Guid ReadVersionId(RequestBody input)
     {
@@ -164,11 +188,12 @@ internal static partial class PrescriptionsEndpoints
             return await RollbackAsync(d, NotFoundResults.NotFound(), ct);
         }
 
-        var input = RequestBody.Read(body, "requestId", "patientId", "encounterId", "versionId", "reissue", "waiverAcknowledged", "accessReason");
+        var input = RequestBody.Read(body, "requestId", "patientId", "encounterId", "versionId", "previewDigest", "reissue", "waiverAcknowledged", "accessReason");
         var requestId = ReadRequestId(input);
         var patient = ReadPatientId(input);
         var encounter = ReadEncounterId(input);
         var versionId = ReadVersionId(input);
+        var previewDigest = ReadPreviewDigest(input);
         var acknowledged = input.Bool("waiverAcknowledged", "確かめの印の指定が正しくありません");
         var accessReason = input.String("accessReason", "開く理由の指定が正しくありません");
         string? cause = null;
@@ -292,11 +317,18 @@ internal static partial class PrescriptionsEndpoints
             return await RollbackAsync(d, Problem(StatusCodes.Status400BadRequest, "reissue-reason-required", "再発行の理由を入れてください"), ct);
         }
 
+        // 窓で見た中身と照らす。違えば刷らない（窓を開いた後の保険の選び直し・氏名の訂正・日付の変わり、別の端末の再発行。HZ-561・HZ-564）。
+        // ほかの理由を先に返すため最後に置き、比べたこの draft をそのまま写しにする。
+        if (draft.Digest(context.Today, context.Insurance.OutOfPeriodOn(draft.SlipDay)) != previewDigest)
+        {
+            return await DenyAsync(d, AuditAction.PrescriptionPrinted, rx, RxTarget(rx.Id), "slip-preview-changed", "確かめた後に、処方箋に刷る内容が変わりました。開き直してください");
+        }
+
         // 7〜9. 写しを1回だけ文字列にし、その文字列を入れる。要約値も同じ文字列から作る（3.3）。
         var slipId = PrescriptionSlipId.New();
         var issueNumber = (last?.IssueNumber ?? 0) + 1;
         var document = draft.ToDocument(slipId.Value, issueNumber);
-        var row = new NewSlip(slipId.Value, current, issueNumber, last, cause, reason, DateOnly.ParseExact(draft.SlipDate, "yyyy-MM-dd", CultureInfo.InvariantCulture),
+        var row = new NewSlip(slipId.Value, current, issueNumber, last, cause, reason, draft.SlipDay,
             context.SignatureMode, context.DemographicsVersion, context.Facility!.Id.Value, context.Insurance.Sequence, context.Insurance.Main, context.Insurance.PublicExpense1,
             context.Insurance.PublicExpense2, document.Pages.Count, SlipDocumentJson.Serialize(document), requestId);
         try
@@ -337,8 +369,7 @@ internal static partial class PrescriptionsEndpoints
     {
         var document = SlipDocumentJson.Deserialize(await d.Slips.ContentAsync(slip.Id, ct));
         var outOfPeriod = await d.Reader.OutOfPeriodAsync(slip, ct);
-        var summary = await d.Encounters.GetAsync(EncounterId.From(rx.EncounterId), ct) ?? throw new InvalidOperationException("処方の受付が見えません。");
-        if (await OpenPatientAsync(summary, accessReason, d.Store, d.Access, d.UnitOfWork, ct) is { } refused)
+        if (await OpenSlipPatientAsync(d, PatientId.From(rx.PatientId), accessReason, ct) is { } refused)
         {
             return await RollbackAsync(d, refused, ct);
         }
@@ -352,7 +383,7 @@ internal static partial class PrescriptionsEndpoints
             slipId = slip.Id,
             issueNumber = slip.IssueNumber,
             slipDate = PrescriptionSlipComposer.IsoDate(slip.SlipDate),
-            usePeriodElapsed = TokyoDate(slip.IssuedAt) > slip.SlipDate.AddDays(SlipUsePeriodDays - 1),
+            usePeriodElapsed = PrescriptionSlipComposer.UsePeriodElapsed(slip.SlipDate, TokyoDate(slip.IssuedAt)),
             insuranceOutOfPeriod = outOfPeriod,
             document,
         }, statusCode: status);
@@ -579,13 +610,12 @@ internal static partial class PrescriptionsEndpoints
         NoStore(http);
         var slip = await d.Slips.SlipAsync(slipId.Value, ct);
         var rx = slip is null ? null : await d.Store.PrescriptionAsync(slip.PrescriptionId, ct);
-        var summary = rx is null ? null : await d.Encounters.GetAsync(EncounterId.From(rx.EncounterId), ct);
-        if (slip is null || rx is null || summary is null)
+        if (slip is null || rx is null)
         {
             return await RollbackAsync(d, NotFoundResults.NotFound(), ct);
         }
 
-        if (await OpenPatientAsync(summary, accessReason, d.Store, d.Access, d.UnitOfWork, ct) is { } refused)
+        if (await OpenSlipPatientAsync(d, PatientId.From(rx.PatientId), accessReason, ct) is { } refused)
         {
             return refused;
         }
@@ -627,6 +657,30 @@ internal static partial class PrescriptionsEndpoints
 
     // ---- 受付の処方箋の一覧（8.1） ----
 
+    /// <summary>処方箋の画面に出す処方と、その材料（8.1 と 8.4 で同じ条件・同じ並び）。</summary>
+    private sealed record ShownSlips(
+        List<PrescriptionRow> Prescriptions, Dictionary<Guid, VersionRow> Latest, Dictionary<Guid, string> Dispensing, Dictionary<Guid, CancellationRow> Cancellations,
+        ILookup<Guid, SlipRow> Slips)
+    {
+        /// <summary>今の確定版（取消した処方は null）。</summary>
+        public Guid? CurrentVersion(Guid prescription) => Cancellations.ContainsKey(prescription) ? null : Latest[prescription].Id;
+    }
+
+    /// <summary>
+    /// 院外の処方と、発行が1つでもある処方（取消・刷った後の院内への訂正を含む。古い紙の始末を記録する入口をなくさない）。下書きだけの処方は出さない。
+    /// </summary>
+    private static async Task<ShownSlips> ShownAsync(SlipDeps d, List<PrescriptionRow> prescriptions, CancellationToken ct)
+    {
+        var ids = prescriptions.Select(p => p.Id).ToList();
+        var latest = (await d.Store.LatestVersionsOfPrescriptionsAsync(ids, ct)).ToDictionary(v => v.PrescriptionId);
+        var contents = (await d.Store.ContentsAsync(latest.Values.Select(v => v.ContentId).ToList(), ct)).ToDictionary(c => c.Id);
+        var dispensing = latest.Values.ToDictionary(v => v.PrescriptionId, v => contents[v.ContentId].Dispensing);
+        var cancellations = (await d.Store.CancellationsAsync(ids, ct)).ToDictionary(c => c.PrescriptionId);
+        var slips = (await d.Slips.OfPrescriptionsAsync(ids, ct)).ToLookup(s => s.PrescriptionId);
+        var shown = prescriptions.Where(p => latest.ContainsKey(p.Id) && (slips[p.Id].Any() || (dispensing[p.Id] == "outside" && !cancellations.ContainsKey(p.Id)))).ToList();
+        return new ShownSlips(shown, latest, dispensing, cancellations, slips);
+    }
+
     private static async Task<IResult> ListSlipsAsync(EncounterId encounterId, string? accessReason, HttpContext http, SlipDeps d, CancellationToken ct)
     {
         NoStore(http);
@@ -636,18 +690,15 @@ internal static partial class PrescriptionsEndpoints
             return await RollbackAsync(d, NotFoundResults.NotFound(), ct);
         }
 
-        if (await OpenPatientAsync(summary, accessReason, d.Store, d.Access, d.UnitOfWork, ct) is { } refused)
+        if (await OpenSlipPatientAsync(d, summary.PatientId, accessReason, ct) is { } refused)
         {
             return refused;
         }
 
-        var ids = (await d.Store.PrescriptionsOfEncounterAsync(encounterId.Value, ct)).Select(p => p.Id).ToList();
-        var latest = (await d.Store.LatestVersionsOfPrescriptionsAsync(ids, ct)).ToDictionary(v => v.PrescriptionId);
-        var contents = await d.Reader.ContentsAsync(latest.Values, ct);
-        var cancellations = (await d.Store.CancellationsAsync(ids, ct)).ToDictionary(c => c.PrescriptionId);
-        var slips = (await d.Slips.OfPrescriptionsAsync(ids, ct)).ToLookup(s => s.PrescriptionId);
-        // 院外の処方と、発行が1つでもある処方（取消・刷った後の院内への訂正を含む。古い紙の始末を記録する入口をなくさない）。下書きだけの処方は出さない。
-        var shown = ids.Where(id => latest.TryGetValue(id, out var v) && (slips[id].Any() || (contents[v.Id].Dispensing == "outside" && !cancellations.ContainsKey(id)))).ToList();
+        var found = await ShownAsync(d, await d.Store.PrescriptionsOfEncounterAsync(encounterId.Value, ct), ct);
+        var (latest, cancellations, slips) = (found.Latest, found.Cancellations, found.Slips);
+        var shown = found.Prescriptions.Select(p => p.Id).ToList();
+        var contents = await d.Reader.ContentsAsync(shown.Select(id => latest[id]).ToList(), ct);
 
         var context = await d.Reader.ContextAsync(summary.PatientId, encounterId, ct);
         var correcting = await d.Store.CorrectionsInProgressAsync(shown, ct);
@@ -667,7 +718,7 @@ internal static partial class PrescriptionsEndpoints
             var version = latest[id];
             var cancelled = cancellations.ContainsKey(id);
             var mine = slips[id].ToList();
-            Guid? currentVersion = cancelled ? null : version.Id;
+            var currentVersion = found.CurrentVersion(id);
             var draft = PrescriptionSlipReader.Draft(context, contents[version.Id], mine.Count == 0 ? null : mine[^1], null, NameOf(version.FinalizedBy));
             var blockers = new List<SlipBlocker>();
             if (cancelled)
@@ -687,6 +738,7 @@ internal static partial class PrescriptionsEndpoints
 
             blockers.AddRange(draft.Blockers);
             var flag = flags.TryGetValue(id, out var f) ? f : new PrescriptionSlipFlags(false, false);
+            var outOfPeriod = context.Insurance.OutOfPeriodOn(draft.SlipDay); // 今日でなく交付年月日で決める（3.9）
             return new
             {
                 prescriptionId = id,
@@ -697,18 +749,12 @@ internal static partial class PrescriptionsEndpoints
                 slipStatus = mine.Any(s => SlipStatus.Of(s, currentVersion, mine) == SlipStatus.Current) ? "printed" : "not-printed",
                 printable = blockers.Count == 0,
                 blockers = blockers.Select(BlockerJson).ToList(),
-                preview = new
-                {
-                    patient = draft.Patient,
-                    insurance = draft.Insurance,
-                    facility = draft.Facility,
-                    prescriber = draft.Prescriber,
-                    slipDate = draft.SlipDate,
-                    slipDateText = draft.SlipDateText,
-                    pages = draft.Pages,
-                    remarks = draft.Remarks,
-                    reissue = draft.Reissue,
-                },
+                preview = draft.Preview,
+                previewDigest = blockers.Count == 0 ? draft.Digest(context.Today, outOfPeriod) : null,
+                usePeriodElapsed = PrescriptionSlipComposer.UsePeriodElapsed(draft.SlipDay, context.Today),
+                usePeriodLastDate = PrescriptionSlipComposer.IsoDate(PrescriptionSlipComposer.UsePeriodLastDate(draft.SlipDay)),
+                firstSlipAfterServiceDate = mine.Count == 0 && summary.ServiceDate < context.Today,
+                insuranceOutOfPeriod = outOfPeriod,
                 finalized = new { finalizedAt = version.FinalizedAt, finalizedBy = Ref(version.FinalizedBy) },
                 outdatedBy = ended.TryGetValue(id, out var e) ? new { at = e.At, by = Ref(e.By), kind = e.Kind } : null,
                 slips = mine.Select(s => SlipJson(s, currentVersion, mine, changed, Ref)).ToList(),
@@ -723,10 +769,80 @@ internal static partial class PrescriptionsEndpoints
         {
             encounterId = encounterId.Value,
             patientId = summary.PatientId.Value,
-            insurance = new { state = context.Insurance.State, outOfPeriod = context.Insurance.OutOfPeriodOn(context.Today) },
+            serviceDate = PrescriptionSlipComposer.IsoDate(summary.ServiceDate),
+            serviceDateIsToday = summary.ServiceDate == context.Today,
+            insurance = new { state = context.Insurance.State },
             facilityProfile = context.Facility is null ? "missing" : "ok",
             prescriptions = items,
         });
+    }
+
+    // ---- 患者の処方箋の一覧（8.4） ----
+
+    /// <summary>
+    /// 患者の受付のうち、8.1 が処方を1つ以上返す受付（受付の時刻の新しい順。取消した受付も除かない）。前の日に渡した紙の再発行の入口（HZ-561）。
+    /// 薬名・量・写しは返さない（中身を見るのは 8.1）。患者1人の情報なので閲覧の記録を積む。
+    /// </summary>
+    private static async Task<IResult> ListPatientSlipsAsync(PatientId patientId, string? accessReason, HttpContext http, SlipDeps d, CancellationToken ct)
+    {
+        NoStore(http);
+        await d.UnitOfWork.BeginAsync(ct);
+        if (await d.Patients.GetCurrentDemographicsVersionAsync(patientId, ct) is null)
+        {
+            return await RollbackAsync(d, NotFoundResults.NotFound(), ct);
+        }
+
+        if (await OpenSlipPatientAsync(d, patientId, accessReason, ct) is { } refused)
+        {
+            return refused;
+        }
+
+        var found = await ShownAsync(d, await d.Store.PrescriptionsOfPatientAsync(patientId.Value, ct), ct);
+        var groups = new List<(EncounterSummary Encounter, List<PrescriptionRow> Prescriptions)>();
+        foreach (var group in found.Prescriptions.GroupBy(p => p.EncounterId))
+        {
+            groups.Add((await d.Encounters.GetAsync(EncounterId.From(group.Key), ct) ?? throw new InvalidOperationException("処方の受付が見えません。"), group.ToList()));
+        }
+
+        // 受付の時刻で並べてから、受付の数で切る（処方の数で先に切ると、並びと truncated がずれる）。
+        var kept = groups.OrderByDescending(g => g.Encounter.AcceptedAt).ThenByDescending(g => g.Encounter.EncounterId.Value).Take(MaxPatientSlipEncounters).ToList();
+        var flags = await d.Store.Slips.ReadAsync(kept.SelectMany(g => g.Prescriptions).Select(p => p.Id).ToList(), ct);
+        var physicians = await StaffRefsAsync(d.Staff, kept.Select(g => g.Encounter.AttendingPhysician.Value).Distinct(), ct);
+        var encounters = kept.Select(g => new
+        {
+            encounterId = g.Encounter.EncounterId.Value,
+            serviceDate = PrescriptionSlipComposer.IsoDate(g.Encounter.ServiceDate),
+            acceptedAt = g.Encounter.AcceptedAt,
+            departmentName = g.Encounter.DepartmentName,
+            attendingPhysician = physicians(g.Encounter.AttendingPhysician.Value),
+            prescriptions = g.Prescriptions.Select(p =>
+            {
+                var mine = found.Slips[p.Id].ToList();
+                var last = mine.Count == 0 ? null : mine[^1];
+                var flag = flags.TryGetValue(p.Id, out var f) ? f : new PrescriptionSlipFlags(false, false);
+                return new
+                {
+                    prescriptionId = p.Id,
+                    versionNumber = found.Latest[p.Id].VersionNumber,
+                    state = found.Cancellations.ContainsKey(p.Id) ? "cancelled" : "current",
+                    dispensing = found.Dispensing[p.Id],
+                    slipCount = mine.Count,
+                    lastSlip = last is null ? null : new
+                    {
+                        issueNumber = last.IssueNumber,
+                        slipLabel = PrescriptionSlipComposer.LabelOf(last.Id, last.IssueNumber),
+                        issuedAt = last.IssuedAt,
+                        slipDate = PrescriptionSlipComposer.IsoDate(last.SlipDate),
+                        status = SlipStatus.Of(last, found.CurrentVersion(p.Id), mine),
+                        handover = last.Handover is null ? "not-recorded" : "recorded",
+                    },
+                    settlementRequired = flag.SettlementRequired,
+                    newVersionPending = flag.NewVersionPending,
+                };
+            }).ToList(),
+        }).ToList();
+        await d.UnitOfWork.CommitAsync(ct); // 閲覧の記録を書いてから患者の情報を返す（ADR-0012）
+        return Results.Ok(new { patientId = patientId.Value, encounters, truncated = groups.Count > kept.Count });
     }
 
     /// <summary>紙を古くした操作（時刻・医師・種類）。</summary>

@@ -1,0 +1,308 @@
+/*
+ * 処方箋の画面（PS）と、その窓・一覧（docs/specs/prescription-slips.md 17節。見本 design/mocks/ps.css）。
+ * 器は作業の型：見出しの行 → 左右 1:1 の面（面ごとにスクロール）→ 操作の帯。一覧は一覧の型（LabFollowUpListScreen と同じ形）。
+ */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+.head {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.muted {
+  margin: 0;
+  color: var(--zero-color-text-muted);
+}
+
+.strong {
+  margin: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.mono {
+  font-family: var(--zero-font-mono);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.grid {
+  display: grid;
+  flex: 1 1 auto;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--zero-panel-gap);
+  min-height: 0;
+  padding: var(--zero-panel-gap);
+}
+
+.pane {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-3);
+}
+
+.stack > * {
+  margin: 0;
+}
+
+/* 処方のまとまり。2つあるときは、選んでいるものを太い枠と「選択中」の文字で示す（色だけにしない） */
+.block {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+}
+
+.block + .block {
+  padding-top: var(--zero-space-3);
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.selected {
+  padding-left: var(--zero-space-2);
+  border-left: var(--zero-indicator-width) solid var(--zero-color-accent);
+}
+
+.blockHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+.blockTitle {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.pick {
+  min-height: var(--zero-control-height);
+  padding: 0 var(--zero-control-padding-x);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+  cursor: pointer;
+}
+
+.pick[aria-pressed='true'] {
+  border-color: var(--zero-color-accent);
+  background: var(--zero-color-accent-subtle);
+}
+
+.pick:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.blockers {
+  margin: 0;
+  padding-left: var(--zero-space-5);
+}
+
+.slips {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.slip {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-control);
+}
+
+.slip:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+/* 紙の状態（17.5 の表）：文字が主で、地と枠は補助。赤にしない（UI-8-4） */
+.slipGray {
+  background: var(--zero-color-voided-subtle);
+}
+
+.slipOutdated {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+}
+
+.slipState {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.slipOutdated .slipState {
+  color: var(--zero-color-caution);
+}
+
+.slipLine,
+.slipActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+.slipLine + .slipLine {
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 印刷の前の見本（下書きと同じ淡い地と破線）と、控え（灰系の地と実線）。紙は縮めず、面の中でスクロールする */
+.preview {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-2);
+  width: max-content;
+  padding: var(--zero-space-3);
+  border: var(--zero-border-width-strong) dashed var(--zero-color-border-strong);
+  background: var(--zero-color-draft-subtle);
+}
+
+.copy {
+  border-style: solid;
+  background: var(--zero-color-voided-subtle);
+}
+
+/* 操作の帯：本体の下に留める */
+.band {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2) var(--zero-space-4);
+  padding: var(--zero-space-2) var(--zero-space-4);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+
+/* 窓の中 */
+.choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.choices legend {
+  margin-bottom: var(--zero-space-1);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: var(--zero-space-2);
+}
+
+.cannot {
+  margin: 0;
+  color: var(--zero-color-text);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.lines {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.lines th,
+.lines td {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.lines th {
+  color: var(--zero-color-text-muted);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--zero-space-half) var(--zero-space-3);
+  overflow-wrap: anywhere;
+}
+
+.facts dt {
+  color: var(--zero-color-text-muted);
+}
+
+/* 字体を戻す：index.css の dd は等幅で、氏名や所在地まで等幅になる */
+.facts dd {
+  margin: 0;
+  font-family: var(--zero-font-sans);
+}
+
+/* 一覧の型（処方箋の対応待ち・この患者の処方箋） */
+.list {
+  --zero-table-cell-padding-y: var(--zero-space-half);
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--zero-color-surface);
+}
+
+.listNotice {
+  flex: none;
+  padding: 0 var(--zero-space-4);
+}
+
+.listMessage {
+  margin: 0;
+  padding: var(--zero-space-3) var(--zero-space-4);
+  color: var(--zero-color-text-muted);
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-half);
+}

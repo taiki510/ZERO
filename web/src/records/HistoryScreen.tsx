@@ -5,10 +5,11 @@
 // 開いている患者の共通の読み（useBackgroundRead）は使わない：60秒ごとの自動の読み直しと refresh の口が前提で、ここで使うと
 // 読むたびに閲覧の記録（REQ-704）が増えるか、サーバーに新しい口が要る。読むだけで、記録を変えない。表示は記録の内容を変えず、目標値との比較・判断・推奨を足さない（REQ-302 の6）。
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { staffName, type PatientDetail, type StaffRef } from '../patients/api'
+import { UnauthorizedError } from '../auth/session'
+import { ForbiddenError, staffName, type PatientDetail, type StaffRef } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatPatientNumber } from '../patients/format'
-import { formatDate, Notice, StateLabel } from '../ui'
+import { Button, Dialog, formatDate, formatTime, Notice, StateLabel } from '../ui'
 import { ReportMarks, ReviewStateLabel } from '../labResults/LabReport'
 import { describeHistoryFilter, professionLabels, recordTypeLabels, formatDateTime } from './historyFormat'
 import { lineSummary } from '../prescriptions/format'
@@ -18,7 +19,10 @@ import { RequestTextList } from '../nutritionRequests/RequestParts'
 import { causeText } from '../nutritionRequests/text'
 import { SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
 import { AddendaSection } from './AddendaParts'
-import { liveAddendaBadge } from './addendumFormat'
+import { useAddendaDirty } from './addendaDirty'
+import type { Reread } from './AddendumDraftEditor'
+import { draftKey, liveAddendaBadge } from './addendumFormat'
+import styles from './addenda.module.css'
 import { PreinterviewView } from './PreinterviewView'
 import quoteStyles from './quotations.module.css'
 import {
@@ -50,41 +54,47 @@ type Props = {
   onOpenLabReport?: (reportId: string) => void
 }
 
-type Result = { kind: 'ok'; history: RecordHistory } | { kind: 'failed'; message: string }
-
 /**
- * 読んだ結果と、それを頼んだときの条件の印（for）と、読み直しの回を除いた条件の印（cond）。いまの条件の印と違う結果は「読み込み中」として扱い、出さない。
- * ただし、追記の操作の後の読み直し（患者・理由・絞り込みが同じで、回だけが違う）の間は、前の一覧を出したままにする。一覧を作り直すと、
- * 操作の結果の知らせ・書きかけの追記の下書き・画面の位置が消えるため（#548 の画面の確認の必須2・3）。
+ * 読めた一覧（shown が ok）か、一覧を出さずに出す文（refused）と、それを頼んだときの条件の印（cond）。いまの条件の印と違うものは「読み込み中」として扱い、出さない。
+ * 追記の操作の後の読み直し（条件が同じ）の間は、前の一覧を出したままにする。一覧を作り直すと、操作の結果の知らせ・書きかけの追記の下書き・
+ * 画面の位置が消えるため（#548 の画面の確認の必須2・3）。
+ * alert：前の一覧を残したときの、一覧の上の注意（#658）。failed：読み直しに失敗した。ended：書きかけのある下書きが、読み直した一覧にもうない。
  */
-type State = { for: string; cond: string; result: Result } | null
+type Alert = { readonly kind: 'failed' } | { readonly kind: 'ended'; readonly keys: readonly string[]; readonly labels: readonly string[] }
+type State = { readonly cond: string; readonly shown: { readonly kind: 'ok'; readonly history: RecordHistory; readonly at: number; readonly alert: Alert | null } | { readonly kind: 'refused'; readonly message: string } }
+
+/** 応答に、開いている患者と違う記録が混ざっているか（取り違えを防ぐ。HZ-006・007）。 */
+function hasOtherPatient(h: RecordHistory, patientId: string): boolean {
+  return h.patientId !== patientId || [h.records, h.prescriptions, h.labOrders, h.labReports, h.nutritionRequests, h.preinterviews, h.otherDrafts].some((rows) => rows.some((x) => x.patientId !== patientId))
+}
+
+/** 自分の追記の下書きと、その元の記録の名前。 */
+function myAddendumDrafts(h: RecordHistory): { readonly key: string; readonly recordId: string; readonly label: string }[] {
+  return h.records.flatMap((row) => row.addenda.filter((a) => a.status === 'draft').map((a) => ({ key: draftKey(a), recordId: a.recordId, label: originalLabel(row) })))
+}
+
+const originalLabel = (row: HistoryRow) => `診療の日時 ${formatDateTime(row.clinicalAt)} の記録`
+
+const sameFilter = (a: HistoryFilter, b: HistoryFilter) => JSON.stringify(a) === JSON.stringify(b)
 
 export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onOpenLabReport }: Props) {
   const failure = useFailureText()
   const [draftFilter, setDraftFilter] = useState<HistoryFilter>(noHistoryFilter)
   const [filter, setFilter] = useState<HistoryFilter>(noHistoryFilter)
-  const [state, setState] = useState<State>(null)
+  const [state, setState] = useState<State | null>(null)
   const [rangeError, setRangeError] = useState<string | null>(null)
-  const [reload, setReload] = useState(0)
-  const requestKey = JSON.stringify([patient.patientId, accessReason, filter, reload])
+  const [rereading, setRereading] = useState(false)
+  /** 書きかけの追記があるまま絞り込みを変えようとしているときの、次の条件（確かめの窓）。 */
+  const [filterPrompt, setFilterPrompt] = useState<{ readonly next: HistoryFilter; readonly clearing: boolean } | null>(null)
   const condKey = JSON.stringify([patient.patientId, accessReason, filter])
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const stayRef = useRef<HTMLButtonElement>(null)
 
-  // 追記の下書きの書きかけ（元の記録ごと）。画面X と同じく、Workspace の「保存していない入力」の確かめに届ける。
-  const [addendaDirty, setAddendaDirty] = useState<ReadonlySet<string>>(new Set())
-  const addendaDirtyOf = useCallback(
-    (recordId: string) => (d: boolean) =>
-      setAddendaDirty((prev) => {
-        if (prev.has(recordId) === d) return prev
-        const next = new Set(prev)
-        if (d) next.add(recordId)
-        else next.delete(recordId)
-        return next
-      }),
-    [],
-  )
+  // 追記の下書きの書きかけ（下書きごと）。画面X と同じく、Workspace の「保存していない入力」の確かめに届ける。
+  const { keys: dirtyKeys, current: dirtyNow, report: reportDirty } = useAddendaDirty()
   useEffect(() => {
-    onDirtyChange?.(addendaDirty.size > 0)
-  }, [addendaDirty, onDirtyChange])
+    onDirtyChange?.(dirtyKeys.size > 0)
+  }, [dirtyKeys, onDirtyChange])
   // 画面を閉じたら、書きかけはなくなる（下書きの部品の後始末は、閉じかけのこの画面の状態には届かないため、ここで知らせる）。
   const dirtyChange = useRef(onDirtyChange)
   useEffect(() => {
@@ -92,58 +102,124 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
   })
   useEffect(() => () => dirtyChange.current?.(false), [])
 
-  useEffect(() => {
-    // 絞り込みを変えた・やり直した・患者が変わったときは、この effect の後始末で live が false になり、前に頼んだ応答を捨てる。
-    let live = true
-    fetchRecordHistory(patient.patientId, accessReason, filter)
-      .then((r) => {
-        if (!live) return
-        if (!r.ok) {
-          setState({ for: requestKey, cond: condKey, result: { kind: 'failed', message: r.problem.status === 404 ? 'この患者の記録を開けませんでした。患者を探し直してください。' : '過去の記録を読み込めませんでした。時間をおいてもう一度試してください。' } })
-          return
-        }
-        // 開いている患者と違う記録が混ざっていたら、何も出さない（取り違えを防ぐ）。
-        const h = r.value
-        if (h.patientId !== patient.patientId || h.records.some((x) => x.patientId !== patient.patientId) || h.prescriptions.some((x) => x.patientId !== patient.patientId) || h.labOrders.some((x) => x.patientId !== patient.patientId) || h.labReports.some((x) => x.patientId !== patient.patientId) || h.nutritionRequests.some((x) => x.patientId !== patient.patientId) || h.preinterviews.some((x) => x.patientId !== patient.patientId) || h.otherDrafts.some((x) => x.patientId !== patient.patientId)) {
-          setState({ for: requestKey, cond: condKey, result: { kind: 'failed', message: '開いている患者と違う記録が返ったため、表示しません。患者を開き直してください。' } })
-          return
-        }
-        setState({ for: requestKey, cond: condKey, result: { kind: 'ok', history: h } })
-      })
-      .catch((error: unknown) => {
-        if (!live) return
-        setState({ for: requestKey, cond: condKey, result: { kind: 'failed', message: failure(error, '過去の記録を読み込めませんでした') } })
-      })
-    return () => {
-      live = false
+  /** 読みの回。患者・条件が変わった、または後の読み直しに追い越された応答は、回が違うので捨てる。 */
+  const round = useRef(0)
+  const newest = useRef<ReturnType<Reread> | null>(null)
+  const stateNow = useRef<State | null>(null)
+  /** 途中の読み直しの数（重なったら、全部が終わるまで「読み直しています」を出す）。 */
+  const rereads = useRef(0)
+
+  /**
+   * 今の条件で読む。前の一覧が同じ条件のものなら、読めたときだけ差し替える（失敗と、書きかけの下書きが終わっていたときは、前の一覧と入力を残して注意を出す）。
+   * 返すのは、差し替えた一覧にある自分の追記の下書きの recordId。差し替えなかったら null。追い越された読みは、後の読みの結果を返す（失敗と扱わない）。
+   */
+  const load = useCallback((): ReturnType<Reread> => {
+    const mine = ++round.current
+    const put = (shown: State['shown']) => {
+      stateNow.current = { cond: condKey, shown }
+      setState(stateNow.current)
     }
-  }, [patient.patientId, accessReason, filter, reload, failure, requestKey, condKey])
+    const run = (async () => {
+      let refused: string
+      let transient = false
+      try {
+        const r = await fetchRecordHistory(patient.patientId, accessReason, filter)
+        if (mine !== round.current) return newest.current
+        if (r.ok && !hasOtherPatient(r.value, patient.patientId)) {
+          const before = stateNow.current?.cond === condKey && stateNow.current.shown.kind === 'ok' ? stateNow.current.shown : null
+          const drafts = myAddendumDrafts(r.value)
+          const alive = new Set(drafts.map((d) => d.key))
+          // 書きかけのある下書きが、別の画面で確定・破棄されていた：黙って差し替えると入力が知らせなしに消えるので、前の一覧を残す（UI-6-3）。
+          const ended = before === null ? [] : myAddendumDrafts(before.history).filter((d) => dirtyNow.current.has(d.key) && !alive.has(d.key))
+          if (before !== null && ended.length > 0) {
+            put({ ...before, alert: { kind: 'ended', keys: ended.map((d) => d.key), labels: ended.map((d) => d.label) } })
+            return null
+          }
+          put({ kind: 'ok', history: r.value, at: Date.now(), alert: null })
+          return drafts.map((d) => d.recordId)
+        }
+        // 開いている患者と違う記録が混ざっていたら、書きかけがあっても何も出さない（取り違えの防止を先にする）。
+        if (r.ok) refused = '開いている患者と違う記録が返ったため、表示しません。患者を開き直してください。'
+        else if (r.problem.status === 404) refused = 'この患者の記録を開けませんでした。患者を探し直してください。'
+        else {
+          refused = '過去の記録を読み込めませんでした。時間をおいてもう一度試してください。'
+          transient = true
+        }
+      } catch (error) {
+        if (mine !== round.current) return newest.current
+        refused = failure(error, '過去の記録を読み込めませんでした')
+        transient = !(error instanceof UnauthorizedError || error instanceof ForbiddenError)
+      }
+      const before = stateNow.current
+      if (transient && before?.cond === condKey && before.shown.kind === 'ok') put({ ...before.shown, alert: { kind: 'failed' } })
+      else put({ kind: 'refused', message: refused })
+      return null
+    })()
+    newest.current = run
+    return run
+  }, [patient.patientId, accessReason, filter, failure, condKey, dirtyNow])
 
-  const fresh = state !== null && state.for === requestKey
-  const current = fresh ? state.result : state !== null && state.cond === condKey && state.result.kind === 'ok' ? state.result : null
-  const rereading = !fresh && current !== null
+  /** 絞り込みを変えた・患者が変わった・画面を閉じた：前に頼んだ応答を捨てる。 */
+  const dropReads = useCallback(() => {
+    round.current++
+    newest.current = null
+  }, [])
+  useEffect(() => {
+    void load()
+    return dropReads
+  }, [load, dropReads])
 
-  const apply = useCallback(() => {
+  const reread: Reread = useCallback(async () => {
+    rereads.current++
+    setRereading(true)
+    try {
+      return await load()
+    } finally {
+      if (--rereads.current === 0) setRereading(false)
+    }
+  }, [load])
+
+  /** 一覧の上のボタンからの読み直し。成功するとボタンが消えるので、フォーカスを見出しに移す（作った下書きの欄に移っていれば、そのまま）。 */
+  const rereadFromAlert = async (discard: readonly string[]) => {
+    for (const key of discard) reportDirty(key, false)
+    const done = await reread()
+    // 読み直せず一覧が残ったら、入力も残っているので、書きかけに戻す。
+    if (done === null && stateNow.current?.shown.kind === 'ok') for (const key of discard) reportDirty(key, true)
+    window.setTimeout(() => {
+      if (document.activeElement === null || document.activeElement === document.body) headingRef.current?.focus()
+    }, 0)
+  }
+
+  const current = state !== null && state.cond === condKey ? state.shown : null
+
+  const changeFilter = (next: HistoryFilter, clearing: boolean) => {
+    if (clearing) setDraftFilter(next)
+    setFilter(next)
+  }
+  /** 絞り込みを変える前の確かめ（UI-3-8）：一覧を作り直すと、保存していない追記の入力が消える。条件が同じなら作り直さない。 */
+  const askFilter = (next: HistoryFilter, clearing: boolean) => {
+    if (!sameFilter(next, filter) && dirtyNow.current.size > 0) {
+      setFilterPrompt({ next, clearing })
+      return
+    }
+    setRangeError(null)
+    if (clearing) setDraftFilter(next)
+    if (!sameFilter(next, filter)) setFilter(next)
+  }
+  const apply = () => {
     if (draftFilter.from !== '' && draftFilter.to !== '' && draftFilter.from > draftFilter.to) {
       setRangeError('期間の終わりは、始まりと同じかそれより後の日にしてください。')
       return
     }
-    setRangeError(null)
-    setFilter(draftFilter)
-  }, [draftFilter])
+    askFilter(draftFilter, false)
+  }
 
   const appliedText = describeHistoryFilter(filter)
-  const pending = JSON.stringify(draftFilter) !== JSON.stringify(filter)
-
-  const clear = () => {
-    setRangeError(null)
-    setDraftFilter(noHistoryFilter)
-    setFilter(noHistoryFilter)
-  }
+  const pending = !sameFilter(draftFilter, filter)
 
   return (
     <section aria-labelledby="history-screen-title">
-      <h1 id="history-screen-title" tabIndex={-1}>
+      <h1 id="history-screen-title" tabIndex={-1} ref={headingRef}>
         過去の記録：{patient.name}（患者ID {formatPatientNumber(patient.patientNumber)}）
       </h1>
       <form
@@ -191,7 +267,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
         <button type="submit" className="primary">
           絞り込む
         </button>
-        <button type="button" onClick={clear}>
+        <button type="button" onClick={() => askFilter(noHistoryFilter, true)}>
           絞り込みをやめる
         </button>
       </form>
@@ -206,17 +282,58 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
         </Notice>
       )}
       {current === null && <p role="status">過去の記録を読み込んでいます…</p>}
-      {rereading && <p role="status">過去の記録を読み直しています…</p>}
-      {current?.kind === 'failed' && current.message !== '' && (
+      {rereading && current !== null && <p role="status">過去の記録を読み直しています…</p>}
+      {current?.kind === 'refused' && current.message !== '' && (
         <>
           <Notice kind="error">{current.message}</Notice>
-          <button type="button" onClick={() => setReload((n) => n + 1)}>
+          <button type="button" onClick={() => void rereadFromAlert([])}>
             もう一度読み込む
           </button>
         </>
       )}
-      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onChanged={() => setReload((n) => n + 1)} dirtyOf={addendaDirtyOf} onOpenLabReport={onOpenLabReport} />}
+      {current?.kind === 'ok' && current.alert !== null && (
+        <HistoryAlert alert={current.alert} at={current.at} dirty={dirtyKeys.size > 0} busy={rereading} onReread={(discard) => void rereadFromAlert(discard)} />
+      )}
+      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onReread={reread} onDirtyChange={reportDirty} onOpenLabReport={onOpenLabReport} />}
+      {filterPrompt !== null && (
+        <Dialog title="絞り込みを変える前に確かめてください" onCancel={() => setFilterPrompt(null)} initialFocus={stayRef}>
+          <p>{patient.name}さんの追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。絞り込みを変えると、入れた内容は失われます。</p>
+          <div className="dialog-actions">
+            <Button variant="primary" ref={stayRef} onClick={() => setFilterPrompt(null)}>
+              この画面に残る
+            </Button>
+            <span className="spacer" />
+            <Button
+              variant="heavy"
+              onClick={() => {
+                setFilterPrompt(null)
+                setRangeError(null)
+                changeFilter(filterPrompt.next, filterPrompt.clearing)
+              }}
+            >
+              {filterPrompt.clearing ? '入力を捨てて絞り込みをやめる' : '入力を捨てて絞り込む'}
+            </Button>
+          </div>
+        </Dialog>
+      )}
     </section>
+  )
+}
+
+/** 前の一覧を残したことの注意（#658 の画面の設計の6節）。いつの一覧かと、書きかけがどうなっているかを出す。 */
+function HistoryAlert({ alert, at, dirty, busy, onReread }: { alert: Alert; at: number; dirty: boolean; busy: boolean; onReread: (discard: readonly string[]) => void }) {
+  const ended = alert.kind === 'ended'
+  return (
+    <Notice kind="warning">
+      {ended
+        ? `書きかけの追記の下書き（${alert.labels.join('、')}）が、別の画面で確定または破棄されています。この入力はもう保存できません。要る文を写してから、［入力を捨てて読み直す］を押してください。`
+        : `過去の記録を読み直せませんでした。下の一覧は ${formatTime(at)} 時点のものです。${dirty ? '書きかけの追記は残っています。' : ''}`}
+      <div className={styles.abandon}>
+        <Button disabled={busy} onClick={() => onReread(ended ? alert.keys : [])}>
+          {ended ? '入力を捨てて読み直す' : 'もう一度読み直す'}
+        </Button>
+      </div>
+    </Notice>
   )
 }
 
@@ -247,8 +364,8 @@ function HistoryList({
   patient,
   accessReason,
   canWriteAddendum,
-  onChanged,
-  dirtyOf,
+  onReread,
+  onDirtyChange,
   onOpenLabReport,
 }: {
   history: RecordHistory
@@ -256,8 +373,8 @@ function HistoryList({
   patient: PatientDetail
   accessReason: string | null
   canWriteAddendum: boolean
-  onChanged: () => void
-  dirtyOf: (recordId: string) => (dirty: boolean) => void
+  onReread: Reread
+  onDirtyChange: (key: string, dirty: boolean) => void
   onOpenLabReport?: (reportId: string) => void
 }) {
   const entries = mergeEntries(history)
@@ -303,8 +420,8 @@ function HistoryList({
                   accessReason={accessReason}
                   otherAddendumAuthors={history.otherDrafts.filter((d) => d.addendumOfRecordId === e.row.recordId).map((d) => d.author)}
                   canWriteAddendum={canWriteAddendum}
-                  onChanged={onChanged}
-                  onDirtyChange={dirtyOf(e.row.recordId)}
+                  onReread={onReread}
+                  onDirtyChange={onDirtyChange}
                   onOpenLabReport={onOpenLabReport}
                 />
               </li>
@@ -329,7 +446,7 @@ function HistoryItem({
   accessReason,
   otherAddendumAuthors,
   canWriteAddendum,
-  onChanged,
+  onReread,
   onDirtyChange,
   onOpenLabReport,
 }: {
@@ -338,8 +455,8 @@ function HistoryItem({
   accessReason: string | null
   otherAddendumAuthors: readonly StaffRef[]
   canWriteAddendum: boolean
-  onChanged: () => void
-  onDirtyChange: (dirty: boolean) => void
+  onReread: Reread
+  onDirtyChange: (key: string, dirty: boolean) => void
   onOpenLabReport?: (reportId: string) => void
 }) {
   const draft = row.status === 'draft'
@@ -376,7 +493,7 @@ function HistoryItem({
       {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} place="other" onOpenLabReport={onOpenLabReport} />}
       {!draft && row.versionId !== null && row.encounterId !== null && (
         <AddendaSection
-          original={{ recordId: row.recordId, versionId: row.versionId, versionNumber: row.versionNumber, voided: row.voiding !== null, label: `診療の日時 ${formatDateTime(row.clinicalAt)} の記録` }}
+          original={{ recordId: row.recordId, versionId: row.versionId, versionNumber: row.versionNumber, voided: row.voiding !== null, label: originalLabel(row) }}
           patient={patient}
           encounterId={row.encounterId}
           addenda={row.addenda}
@@ -384,7 +501,10 @@ function HistoryItem({
           otherDraftAuthors={otherAddendumAuthors}
           hiddenVoidedCount={row.voidedAddendumCount}
           canWrite={canWriteAddendum}
-          onChanged={onChanged}
+          place="other"
+          accessReason={accessReason}
+          onOpenLabReport={onOpenLabReport}
+          onReread={onReread}
           onDirtyChange={onDirtyChange}
         />
       )}

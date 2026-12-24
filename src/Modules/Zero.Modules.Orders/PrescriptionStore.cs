@@ -259,6 +259,10 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
     public Task<List<PrescriptionRow>> PrescriptionsOfEncounterAsync(Guid encounter, CancellationToken ct) =>
         QueryAsync($"SELECT {PrescriptionColumns} FROM orders.prescription WHERE encounter_id = @e ORDER BY created_at, id", MapPrescription, ct, ("e", encounter));
 
+    /// <summary>患者の処方のすべて（受付によらない。受付の中の並びは <see cref="PrescriptionsOfEncounterAsync"/> と同じ）。</summary>
+    public Task<List<PrescriptionRow>> PrescriptionsOfPatientAsync(Guid patient, CancellationToken ct) =>
+        QueryAsync($"SELECT {PrescriptionColumns} FROM orders.prescription WHERE patient_id = @p ORDER BY created_at, id", MapPrescription, ct, ("p", patient));
+
     private const string DraftColumns = """
         prescription_id, version_number, patient_id, author, content_id, revision, last_drafted_at, finalized_version_id, discarded_at,
         attempt_number, base_version_id, correction_reason, create_request_id, created_at
