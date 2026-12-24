@@ -133,7 +133,8 @@ const labRows = (table: LabTable, now: string): ValueRow[] =>
   table.series.slice(0, labItems).map((s) => ({
     key: s.key,
     name: s.unit === '' ? s.itemName : `${s.itemName}（${s.unit}）`,
-    source: s.sourceName,
+    // 検査会社の名前は、2社以上の値が並ぶときだけ行に出す（1社なら見分けに要らず、行が2段になって「前回の栄養指導」が隠れる。V-40）
+    source: new Set(table.series.map((x) => x.sourceName)).size > 1 ? s.sourceName : '',
     cells: [...s.points]
       .sort((a, b) => b.collectedOn.localeCompare(a.collectedOn))
       .slice(0, pointsShown)

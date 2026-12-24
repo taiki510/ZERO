@@ -78,7 +78,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--zero-space-2);
-  margin: var(--zero-space-2) calc(-1 * var(--zero-space-3)) var(--zero-space-1);
+  margin: var(--zero-space-1) calc(-1 * var(--zero-space-3)) var(--zero-space-half);
   padding: var(--zero-space-half) var(--zero-space-3);
   border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
   border-bottom: var(--zero-border-width) solid var(--zero-color-border);
@@ -106,7 +106,7 @@
 }
 
 .refText dd {
-  margin-bottom: var(--zero-space-1);
+  margin-bottom: 0;
 }
 
 /* 項目ごとに3回分。値の横に日付と印（値を読む場所に印を出す）。幅が足りなければ印は次の行へ。1行に収めないと「前回の栄養指導」が隠れる（V-40） */
