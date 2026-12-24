@@ -3,6 +3,7 @@
 // - 自動で選ばない：検索で1人だけでも、ファイルの指示の番号と同じ指示があっても、選ばれた状態にしない。確認する医師も既定を置かない。
 // - 患者を選ぶたびに「選んだ回」（pick）を新しくし、並べ（7.4）は、選んだ回・patientId・reportId の3つが今と同じときだけ使う。
 // - 選び直したら、前の患者の列・印・指示・医師・理由をすぐ消す（前の患者について書いた理由で、別の患者に結び付けない）。
+// - 並べを読み直して、別の報告の取消（sameSpecimenUnlinks）が前に出したものと違えば、書いてあった理由を消す（取消を知らずに書いた理由で結び付けない。6.2.1）。
 // - 違いの印はサーバーの値をそのまま出す。氏名は比べていないので「目で比べてください」。
 // - 窓に出したものだけを送る：窓を開いた時点の並べ・報告・指示・医師・理由を写し（snapshot）として渡し、後から届いた応答で差し替えない。
 // 枠は、報告を開くたびにこの画面を作り直す（key）。前の報告の中身・遅れた応答は残らない。
@@ -20,7 +21,7 @@ import styles from './labMatching.module.css'
 import type { LinkedNotice } from './LabUnmatchedScreen'
 import { compare, differingLabels, needsReason, unsubjected, type CompareRow } from './linkCompare'
 import { LinkDialog, type LinkOutcome, type LinkSnapshot } from './LinkDialog'
-import { AlreadyLinked, CurrentState, IdentityChanged, LinkedSentence, NoticeArea, PastUnlinked, UnlinkedBefore, type Target } from './parts'
+import { AlreadyLinked, CurrentState, IdentityChanged, LinkedSentence, NoticeArea, PastUnlinked, SameSpecimenUnlinked, UnlinkedBefore, type Target } from './parts'
 import { useAlive, useArrivalFocus, useReportReader, type FreshRead } from './reader'
 import { identityChanged, isBlank, reasonLimit, staffText } from './text'
 
@@ -42,11 +43,20 @@ type Choice = { readonly labOrderId: string } | 'none' | null
 type Message =
   /** 結び付いたかを、報告を読み直して確かめている間。 */
   | { readonly kind: 'checking' }
-  | { readonly kind: 'plain'; readonly level: 'warning' | 'error'; readonly text: string }
+  | { readonly kind: 'plain'; readonly level: 'warning' | 'error'; readonly lead?: string; readonly text: string }
   | { readonly kind: 'taken'; readonly link: ReportLink; readonly chosen: LinkPreview }
   | { readonly kind: 'current'; readonly lead: string | null; readonly target: Target; readonly read: FreshRead }
 
 type FieldErrors = { readonly reason?: string; readonly reviewer?: string; readonly order?: string }
+
+/** 書いた理由。cleared は、別の報告の取消が増えたために理由を消した訳を出しているか。 */
+type Reason = { readonly text: string; readonly cleared: boolean }
+const noReason: Reason = { text: '', cleared: false }
+
+/** 前に出した取消の並びと、読み直した並びが違うか（順は問わない）。 */
+function unlinksChanged(shown: ReadonlySet<string>, now: LinkPreview): boolean {
+  return shown.size !== now.sameSpecimenUnlinks.length || now.sameSpecimenUnlinks.some((u) => !shown.has(u.linkId))
+}
 
 const cannotOpenText = 'この患者か結果を開けません。一覧に戻ってください。'
 
@@ -59,7 +69,7 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
   const [preview, setPreview] = useState<Preview | null>(null)
   const [choice, setChoice] = useState<Choice>(null)
   const [reviewerId, setReviewerId] = useState('')
-  const [reason, setReason] = useState('')
+  const [reason, setReason] = useState<Reason>(noReason)
   // 画面の印では要らないのに、サーバーが理由を求めたとき（400 link-reason-required）。欄を出して書けるようにする。
   const [reasonDemanded, setReasonDemanded] = useState(false)
   const [errors, setErrors] = useState<FieldErrors>({})
@@ -69,6 +79,8 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
   const [dialog, setDialog] = useState<LinkSnapshot | null>(null)
   const [physicians, setPhysicians] = useState<readonly StaffRef[] | 'loading' | 'failed' | null>(null)
   const pick = useRef(0)
+  // 選んだ患者について、最後に画面に出せた別の報告の取消（読み直しに失敗しても捨てず、次に読めたときに比べる）。
+  const shownUnlinks = useRef<ReadonlySet<string> | null>(null)
   const messageRef = useRef<HTMLDivElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   useArrivalFocus(headingRef)
@@ -117,12 +129,13 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
   /** 患者を選ぶ前に戻す。前の患者についての選びと文字を、すべて消す（13.2 の3）。 */
   const clearPatient = () => {
     pick.current++
+    shownUnlinks.current = null
     setPatient(null)
     setPreview(null)
     setAskPreview(null)
     setChoice(null)
     setReviewerId('')
-    setReason('')
+    setReason(noReason)
     setReasonDemanded(false)
     setErrors({})
   }
@@ -144,7 +157,10 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
         setPreview({ kind: 'failed', text: '選んだ患者の情報を読み込めませんでした。' })
         return
       }
+      const shown = shownUnlinks.current
+      shownUnlinks.current = new Set(r.value.sameSpecimenUnlinks.map((u) => u.linkId))
       setPreview({ kind: 'ready', value: r.value })
+      if (shown !== null && unlinksChanged(shown, r.value)) setReason((x) => ({ text: '', cleared: x.cleared || !isBlank(x.text) }))
       // 読み直しで選んでいた指示がなくなっていたら、選びを外す。
       setChoice((c) => (c !== null && c !== 'none' && !r.value.orders.some((o) => o.labOrderId === c.labOrderId) ? null : c))
     } catch (e) {
@@ -209,7 +225,8 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
   // 前に取り消した患者なら、違いがなくても理由が要る（検体の取り違えでは、比べた欄に違いが出ない。13.6）。
   // 取消の履歴と、送る番号（expectedLinkNo）は同じ detail から作る。古い履歴のまま送れば、サーバーが番号の違いで止める（6.3 の3）。
   const relinking = ready !== null && detail !== null && unlinked(detail.links, ready.patientId).length > 0
-  const reasonNeeded = differs || relinking
+  // 別の報告で取り消した、同じ検体かもしれない結び付けがあるときも同じ（6.2.1。こちらはサーバーも理由を求める）。
+  const reasonNeeded = differs || relinking || (ready !== null && ready.sameSpecimenUnlinks.length > 0)
   // 押せない理由は1つずつ出す（13.6）。
   const blockedBy =
     message?.kind === 'checking'
@@ -222,11 +239,13 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
           ? '検査の指示を選ぶか、「指示を選ばずに結び付ける」を選んでください。'
           : choice === 'none' && reviewer === null
             ? '確認する医師を選んでください。'
-            : reasonNeeded && isBlank(reason)
+            : reasonNeeded && isBlank(reason.text)
               ? differs
                 ? '違いがあるので、理由を入れてください。'
-                : '前に取り消した患者なので、理由を入れてください。'
-              : reason.length > reasonLimit && reasonNeeded
+                : relinking
+                  ? '前に取り消した患者なので、理由を入れてください。'
+                  : '別の報告で結び付けが取り消された患者なので、理由を入れてください。'
+              : reason.text.length > reasonLimit && reasonNeeded
                 ? `理由は${reasonLimit}字までです。`
                 : null
 
@@ -234,12 +253,13 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
     if (detail === null || ready === null || blockedBy !== null) return
     setMessage(null)
     setErrors({})
+    setReason((r) => ({ text: r.text, cleared: false }))
     setDialog({
       detail,
       preview: ready,
       order,
       reviewer: order !== null ? order.author : reviewer,
-      reason: reasonNeeded ? reason : null,
+      reason: reasonNeeded ? reason.text : null,
       expectedLinkNo: Math.max(0, ...detail.links.map((l) => l.linkNo)) + 1,
     })
   }
@@ -301,6 +321,19 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
         setMessage({ kind: 'plain', level: 'warning', text: '比べている間に、選んだ患者の基本情報が変わりました。結び付けていません。新しい情報を並べ直したので、もう一度比べてください。' })
         if (patient !== null) await loadPreview(patient, previewReason.current)
         return
+      case 'unlinks-changed': {
+        // 先に理由を消してから読み直す：書いてあった理由は、取消を知らずに書いたもの。読み直しに失敗しても戻さない。
+        const written = !isBlank(reason.text)
+        setReason(noReason)
+        setMessage({
+          kind: 'plain',
+          level: 'warning',
+          lead: '結び付けていません。',
+          text: `比べている間に、同じ検体かもしれない別の報告で、この患者との結び付けが取り消されました。${written ? '書いてあった理由は消しました。' : ''}取消の理由を読み、結び付けるときは、理由を${written ? '書き直して' : '入れて'}ください。`,
+        })
+        if (patient !== null) await loadPreview(patient, previewReason.current)
+        return
+      }
       case 'order-not-current':
         setChoice(null)
         setMessage({ kind: 'plain', level: 'warning', text: '選んだ検査の指示が、取り消されたか訂正されました。結び付けていません。指示を選び直してください。' })
@@ -348,7 +381,12 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
           {message !== null && (
             <NoticeArea ref={messageRef}>
               {message.kind === 'checking' && <p role="status">今の状態を確かめています…</p>}
-              {message.kind === 'plain' && <Notice kind={message.level}>{message.text}</Notice>}
+              {message.kind === 'plain' && (
+                <Notice kind={message.level}>
+                  {message.lead !== undefined && <strong>{message.lead}</strong>}
+                  {message.text}
+                </Notice>
+              )}
               {message.kind === 'taken' && (
                 <Notice kind="warning">
                   <span className={styles.stack}>
@@ -420,6 +458,10 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
                 <Panel title="検査の指示を選ぶ" variant="card">
                   <div className={styles.gap}>
                     <UnlinkedBefore links={detail.links} patientId={ready.patientId} />
+                    <SameSpecimenUnlinked undone={ready.sameSpecimenUnlinks} />
+                    {reason.cleared && (
+                      <Notice kind="warning">並べ直す間に、別の報告の取消が増えたため、書いてあった理由は消しました。上の取消の理由を読み、結び付けるときは、理由を書き直してください。</Notice>
+                    )}
                     <span className={styles.sub}>
                       ファイルの指示の番号：{ready.fileOrderRef !== null ? <span className={`${styles.mono} ${styles.breakAll}`}>{ready.fileOrderRef}</span> : 'なし'}
                     </span>
@@ -445,10 +487,11 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
                           label={`${differs ? '違いがあっても結び付ける理由' : '結び付ける理由'}（必須。${reasonLimit}字まで）`}
                           fill
                           rows={2}
-                          value={reason}
+                          value={reason.text}
                           error={errors.reason ?? null}
                           onChange={(e) => {
-                            setReason(e.target.value)
+                            const text = e.target.value
+                            setReason((r) => ({ text, cleared: r.cleared }))
                             setErrors((x) => ({ order: x.order, reviewer: x.reviewer }))
                           }}
                         />

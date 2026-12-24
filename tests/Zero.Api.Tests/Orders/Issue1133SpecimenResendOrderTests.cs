@@ -49,7 +49,6 @@ public sealed class Issue1133SpecimenResendOrderTests : Issue1133SpecimenResendT
     /// 乱数の前に、どの結果（自動・previously-unlinked・409・400・知らせつきの 201）も必ず1回は起きる決まった並びを流す（空振りを防ぐ）。
     /// </summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-601-3")]
     [Trait("Req", "REQ-602-2")]
@@ -171,7 +170,6 @@ public sealed class Issue1133SpecimenResendOrderTests : Issue1133SpecimenResendT
     // ---------- LR-23 同時 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-601-3")]
     [Trait("Hazard", "HZ-528")]
@@ -202,7 +200,6 @@ public sealed class Issue1133SpecimenResendOrderTests : Issue1133SpecimenResendT
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Hazard", "HZ-528")]

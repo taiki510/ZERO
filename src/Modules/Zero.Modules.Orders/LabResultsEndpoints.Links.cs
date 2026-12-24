@@ -103,6 +103,25 @@ internal static partial class LabResultsEndpoints
 
     // ---- 並べ（7.4） ----
 
+    /// <summary>
+    /// 報告を患者に結び付けるときに知らせる、別の報告の取り消した結び付け（同じ検体と見なせるもの。取消の新しい順。6.2.1）。
+    /// 並べ（7.4）と、手の結び付けの照らし（6.3 の6）が同じものを読む。
+    /// </summary>
+    private static async Task<List<(PatientUndoneLinkRow Undone, LabResultMatching.SameSpecimenGrounds Same)>> SameSpecimenUnlinksAsync(
+        LabResultStore store, LabReportRow report, PatientId patient, CancellationToken ct)
+    {
+        var result = new List<(PatientUndoneLinkRow, LabResultMatching.SameSpecimenGrounds)>();
+        foreach (var undone in await store.UndoneLinksOfPatientsAsync([patient.Value], ct))
+        {
+            if (LabResultMatching.SameSpecimen(report.Id, patient.Value, report.OrderRefText, report.CollectedOn, undone.Link) is { } same)
+            {
+                result.Add((undone, same));
+            }
+        }
+
+        return result;
+    }
+
     private static async Task<IResult> PreviewAsync(
         Guid reportId, string? patientId, string? accessReason, HttpContext context, LabResultStore store, IPatientIdentityMatching patients, IPatientDirectory patientDirectory,
         IStaffDirectory staffDirectory, IPatientAccessAudit access, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
@@ -147,7 +166,9 @@ internal static partial class LabResultsEndpoints
             ?? throw new InvalidOperationException("並べる患者の表示が見つかりません。");
         var differences = LabResultMatching.Differences(report, identity, null);
         var orders = await store.LinkableOrdersAsync(patient.Value, ct);
-        var names = await StaffRefsAsync(staffDirectory, orders.Select(o => o.Author), ct);
+        var sameSpecimen = await SameSpecimenUnlinksAsync(store, report, patient, ct);
+        var names = await StaffRefsAsync(staffDirectory, orders.Select(o => o.Author).Concat(sameSpecimen.Select(s => s.Undone.UnlinkedBy)), ct);
+        var me = store.CurrentStaff.Value;
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(new
         {
@@ -192,6 +213,21 @@ internal static partial class LabResultsEndpoints
                     identityDiffers = withOrder.Any,
                 };
             }).ToList(),
+            // 同じ検体と見なせる、別の報告の取消（6.2.1）。その報告の氏名・値と、別の患者に結び付いているかは返さない。
+            sameSpecimenUnlinks = sameSpecimen.Select(s => new
+            {
+                linkId = s.Undone.Link.LinkId,
+                sourceName = s.Undone.SourceName,
+                accessionNo = s.Undone.AccessionNo,
+                collectedOn = Iso(s.Undone.Link.CollectedOn),
+                sameCollectedOn = s.Same.CollectedOn,
+                sameOrder = s.Same.Order,
+                unlinkedAt = s.Undone.UnlinkedAt,
+                unlinkedBy = names(s.Undone.UnlinkedBy),
+                byMe = s.Undone.UnlinkedBy == me,
+                reason = s.Undone.Reason,
+                nowLinkedToThisPatient = s.Undone.NowLinkedToThisPatient,
+            }).ToList(),
         });
     }
 
@@ -214,7 +250,8 @@ internal static partial class LabResultsEndpoints
             return NotFoundResults.NotFound();
         }
 
-        var input = RequestBody.Read(body, "requestId", "patientId", "expectedDemographicsVersionId", "labOrderId", "reviewerStaffId", "expectedLinkNo", "reason");
+        var input = RequestBody.Read(body, "requestId", "patientId", "expectedDemographicsVersionId", "labOrderId", "reviewerStaffId", "expectedLinkNo", "reason",
+            "sameSpecimenUnlinkIds");
         var requestId = ReadGuid(input, "requestId", "要求の識別子が正しくありません");
         var patientText = input.String("patientId", "患者の指定が正しくありません");
         if (!PatientId.TryParse(patientText, out var patient))
@@ -253,6 +290,8 @@ internal static partial class LabResultsEndpoints
             input.Errors["expectedLinkNo"] = ["結び付けの番号の指定が正しくありません"];
         }
 
+        // 画面が窓に出した、別の報告の取消（7.4 の sameSpecimenUnlinks の linkId）。省略・null は「何も出していない」。
+        var shownUnlinks = ReadGuidSet(input, "sameSpecimenUnlinkIds", "知らせた取消の指定が正しくありません");
         var reason = ReadReason(input, "理由を500文字以内で入れてください");
         if (input.ErrorResult() is { } invalid)
         {
@@ -361,7 +400,22 @@ internal static partial class LabResultsEndpoints
             reviewerStaff = chosenReviewer;
         }
 
-        // 6. 違いの判定（サーバーで決める。並べの印と同じ規則）。違えば理由が要る。
+        // 6. 知らせた取消の照らし（6.2.1）：同じ検体と見なせる別の報告の取消を、報告のロックの下で求め直し、画面が知らせたものと違えば、理由があっても止める
+        //    （書いてある理由は、取消を知らずに書いたもの）。中身・ID・件数は返さない。
+        var unlinksNow = (await SameSpecimenUnlinksAsync(store, report, patient, ct)).Select(s => s.Undone.Link.LinkId).ToHashSet();
+        if (!unlinksNow.SetEquals(shownUnlinks))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Conflict("same-specimen-unlinks-changed", "同じ検体かもしれない別の報告の取消が、並べたときと違います。並べ直してください");
+        }
+
+        if (unlinksNow.Count > 0 && reason is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return BadRequest("link-reason-required", "同じ検体かもしれない別の報告で、この患者との結び付けが取り消されています。確かめた理由を入れてください");
+        }
+
+        //    違いの判定（サーバーで決める。並べの印と同じ規則）。違えば理由が要る。
         var differences = LabResultMatching.Differences(report, identity, chosenOrder);
         if (differences.Any && reason is null)
         {

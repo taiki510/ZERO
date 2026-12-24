@@ -15,7 +15,6 @@ public sealed class Issue1133AutoMatchingAcceptanceTests : Issue1133SpecimenRese
     /// (c)・(h)・(i)・(j)・(k) は採取日が違うので指示の側だけで、(b)・(f) は指示が違う・ないので採取日の側だけで当たる。
     /// </summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-601-3")]
     [Trait("Hazard", "HZ-528")]
@@ -111,7 +110,6 @@ public sealed class Issue1133AutoMatchingAcceptanceTests : Issue1133SpecimenRese
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-601-3")]
     [Trait("Hazard", "HZ-528")]

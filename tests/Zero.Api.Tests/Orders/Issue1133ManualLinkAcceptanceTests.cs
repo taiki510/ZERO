@@ -18,7 +18,6 @@ public sealed class Issue1133ManualLinkAcceptanceTests : Issue1133SpecimenResend
         ["linkId", "sourceName", "accessionNo", "collectedOn", "sameCollectedOn", "sameOrder", "unlinkedAt", "unlinkedBy", "byMe", "reason", "nowLinkedToThisPatient"];
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Hazard", "HZ-528")]
@@ -66,7 +65,6 @@ public sealed class Issue1133ManualLinkAcceptanceTests : Issue1133SpecimenResend
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Hazard", "HZ-528")]
@@ -92,7 +90,6 @@ public sealed class Issue1133ManualLinkAcceptanceTests : Issue1133SpecimenResend
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Hazard", "HZ-528")]
@@ -114,7 +111,6 @@ public sealed class Issue1133ManualLinkAcceptanceTests : Issue1133SpecimenResend
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-602-4")]
     [Trait("Hazard", "HZ-528")]
@@ -144,7 +140,6 @@ public sealed class Issue1133ManualLinkAcceptanceTests : Issue1133SpecimenResend
 
     /// <summary>条件に当たらないもの：空・書式の誤りの識別子どうし、別の医療機関の取消、職員が選んだ指示（ファイルの文字だけで比べる）。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Req", "REQ-703")]
@@ -187,7 +182,6 @@ public sealed class Issue1133ManualLinkAcceptanceTests : Issue1133SpecimenResend
     private const string BirthReason = "架空：生年月日は検査会社の誤記";
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Hazard", "HZ-528")]
@@ -214,7 +208,6 @@ public sealed class Issue1133ManualLinkAcceptanceTests : Issue1133SpecimenResend
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Hazard", "HZ-528")]
@@ -233,7 +226,6 @@ public sealed class Issue1133ManualLinkAcceptanceTests : Issue1133SpecimenResend
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Req", "REQ-703")]
@@ -290,7 +282,6 @@ public sealed class Issue1133ManualLinkAcceptanceTests : Issue1133SpecimenResend
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Hazard", "HZ-528")]
@@ -307,7 +298,6 @@ public sealed class Issue1133ManualLinkAcceptanceTests : Issue1133SpecimenResend
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1133")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Hazard", "HZ-528")]

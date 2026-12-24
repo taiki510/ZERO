@@ -27,7 +27,6 @@ public sealed class Issue1133SpecimenResendExportTests : TenantExportTestBase
     ];
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Hazard", "HZ-528")]
     [Trait("Hazard", "HZ-308")]
     public async Task LR24_a_held_back_resend_one_linked_by_hand_with_a_reason_and_a_pair_whose_first_was_undone_later_all_survive_export_and_import()

@@ -103,6 +103,8 @@ const unmatchedReasons: Record<string, string> = {
   'order-cancelled': '検査の指示が取り消されている',
   'demographics-mismatch': '生年月日か性別が患者の情報と違う',
   'collected-before-order': '採取日が検査の指示の日より前',
+  // 採取日か指示が同じだけで、同じ検体とは決まっていないので言い切らない（6.2.1）。同じ報告を取り消した行（unlinked）と読み分ける。
+  'previously-unlinked': '前に結び付けを取り消した検体かもしれない',
 }
 
 export function unmatchedReasonText(row: Pick<UnmatchedRow, 'reason' | 'unlinkedAt'>): string {
