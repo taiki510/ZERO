@@ -256,6 +256,9 @@ function landingView(roles: readonly string[], can: (permission: string) => bool
   return 'home'
 }
 
+/** 画面 TP（記録のテンプレート）を出す権限：使う場所（医師の記録・予診の聞き取り・栄養指導の記録）のどれかを書けること。 */
+const templatePermissionOf = (permissions: readonly string[]): string => [PERM.recordWrite, PERM.preinterviewInterview].find((p) => permissions.includes(p)) ?? PERM.nutrition
+
 export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, onLock, onLogout }: Props) {
   const can = useCallback((p: string) => session.permissions.includes(p), [session.permissions])
   // 覚えていた患者を開き直すとき（ロックを解いた後など）は、今のまま基本情報（3.5 の例外）
@@ -1756,8 +1759,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {navItem('facilityProfile', '医療機関の情報の設定', PERM.settingsRead)}
                 {navItem('careSettings', '継続管理の設定', PERM.settingsRead)}
                 {navItem('labSources', '検査会社', PERM.settingsRead)}
-                {/* 自分のテンプレート（画面 TP。record-templates.md 14.6）：医師にだけ。「業務」の組の最後 */}
-                {navItem('recordTemplates', '記録のテンプレート', can(PERM.recordWrite) ? PERM.recordWrite : PERM.preinterviewInterview)}
+                {/* 自分のテンプレート（画面 TP。record-templates.md 14.6）：呼び出す画面のある職種（医師・看護師・管理栄養士）に。「業務」の組の最後 */}
+                {navItem('recordTemplates', '記録のテンプレート', templatePermissionOf(session.permissions))}
               </ul>
             </div>
             {/*
@@ -2376,9 +2379,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 denied
               ))}
             {view === 'recordTemplates' &&
-              (can(PERM.recordWrite) || can(PERM.preinterviewInterview) ? (
-                // 使う場所は職員の権限で決まる（医師は2つ、看護師は予診だけ。#993）。
-                <TemplateManageScreen physician={can(PERM.recordWrite)} preinterview={can(PERM.preinterviewInterview)} onDirtyChange={setTemplatesDirty} />
+              (can(templatePermissionOf(session.permissions)) ? (
+                // 使う場所は職員の権限で決まる（医師は2つ、看護師は予診だけ。#993。管理栄養士は栄養指導の記録だけ。#1126）。
+                <TemplateManageScreen physician={can(PERM.recordWrite)} preinterview={can(PERM.preinterviewInterview)} nutrition={can(PERM.nutrition)} onDirtyChange={setTemplatesDirty} />
               ) : (
                 denied
               ))}

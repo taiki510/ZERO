@@ -1,7 +1,8 @@
 // テンプレートの答えを文にする決まりと、下書きの欄の後ろに足す決まり（#547。docs/specs/record-templates.md 6.1〜6.3節）。
 // 画面の中の純粋な関数だけを置く。サーバーは文を作らない。答えのない項目に「なし」などを補わない。
-import { fieldMaxLength, soapFields, type Soap, type SoapField } from './api'
-import { templateUnitLabels, type TemplateItem, type TemplateSection } from './templateApi'
+import { fieldLabels as nutritionLabels } from '../nutritionRecords/draftEdit'
+import { fieldMaxLength, soapFields, soapLabels, type Soap, type SoapField } from './api'
+import { templateUnitLabels, type TemplateItem, type TemplateSection, type TemplateTarget } from './templateApi'
 
 /** 1つの項目への答え。choices は選んだ選択肢の番号（並びの順）、value は数値の欄に打った文字、include は決まった文を入れるか。 */
 export type Answer = { readonly choices: readonly number[]; readonly value: string; readonly include: boolean }
@@ -12,6 +13,9 @@ export const noAnswer: Answer = { choices: [], value: '', include: false }
 export type Answers = Readonly<Record<number, Answer>>
 
 export const sectionLetters: Record<SoapField, string> = { subjective: 'S', objective: 'O', assessment: 'A', plan: 'P' }
+
+/** 4欄の名前。栄養指導の記録は O の名前が違う（nutrition-records.md 15.5）。 */
+export const soapLabelsOf = (target: TemplateTarget | ''): Readonly<Record<SoapField, string>> => (target === 'nutrition_guidance' ? nutritionLabels : soapLabels)
 
 /** 数値の欄の誤りの文（なければ null。空は「答えていない」で誤りではない）。0以上、整数部6桁まで、小数は項目の桁まで。直さず、丸めない。 */
 export function numberError(item: TemplateItem, value: string): string | null {

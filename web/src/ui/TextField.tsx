@@ -28,11 +28,12 @@ function useFrame({ hint, error }: FrameProps) {
   return { id, hintId, errorId, describedBy, invalid: errorId !== undefined }
 }
 
-function Frame({ frame, props, wide = false, children }: { frame: ReturnType<typeof useFrame>; props: FrameProps; /** 欄を枠の幅いっぱいに広げる（複数行の欄）。 */ wide?: boolean; children: ReactNode }) {
+function Frame({ frame, props, wide = false, children }: { frame: ReturnType<typeof useFrame>; props: FrameProps & { labelNote?: string }; /** 欄を枠の幅いっぱいに広げる（複数行の欄）。 */ wide?: boolean; children: ReactNode }) {
   return (
     <div className={[styles.field, frame.invalid ? styles.invalid : '', props.fill === true ? styles.fill : ''].filter(Boolean).join(' ')}>
       <label htmlFor={frame.id} className={props.labelHidden === true ? 'visually-hidden' : styles.label}>
         {props.label}
+        {props.labelNote !== undefined && <span className={styles.note}>{props.labelNote}</span>}
       </label>
       <span className={wide ? `${styles.control} ${styles.wide}` : styles.control}>
         {children}
@@ -77,11 +78,14 @@ export function TextField({ label, hint, error, unit, labelHidden, numeric = fal
   )
 }
 
-type TextAreaProps = FrameProps & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'id' | 'aria-invalid' | 'aria-describedby'>
+type TextAreaProps = FrameProps & {
+  /** ラベルの後ろの補足（テンプレートで足した行数「＋1行」など）。 */
+  labelNote?: string
+} & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'id' | 'aria-invalid' | 'aria-describedby'>
 
 /** 複数行の入力欄。 */
-export function TextArea({ label, hint, error, unit, labelHidden, fill, className, ...rest }: TextAreaProps) {
-  const props = { label, hint, error, unit, labelHidden, fill }
+export function TextArea({ label, labelNote, hint, error, unit, labelHidden, fill, className, ...rest }: TextAreaProps) {
+  const props = { label, labelNote, hint, error, unit, labelHidden, fill }
   const frame = useFrame(props)
   return (
     <Frame frame={frame} props={props} wide>

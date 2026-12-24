@@ -4,12 +4,13 @@ import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult } from '../patients/api'
 
 export type TemplateScope = 'own' | 'tenant'
-/** 使う場所（この画面で扱うもの。栄養指導の記録は、画面ができてから。#1126）。 */
-export type TemplateTarget = 'physician_soap' | 'preinterview_interview'
+/** 使う場所。医師の記録・栄養指導の記録（#1126）・予診の聞き取り（#993）。 */
+export type TemplateTarget = 'physician_soap' | 'nutrition_guidance' | 'preinterview_interview'
 export type TemplateSection = 'subjective' | 'objective' | 'assessment' | 'plan' | 'interview'
 /** 使う場所ごとの、入れる欄。 */
 export const targetSections: Readonly<Record<TemplateTarget, readonly TemplateSection[]>> = {
   physician_soap: ['subjective', 'objective', 'assessment', 'plan'],
+  nutrition_guidance: ['subjective', 'objective', 'assessment', 'plan'],
   preinterview_interview: ['interview'],
 }
 export type TemplateKind = 'text' | 'choice' | 'number'

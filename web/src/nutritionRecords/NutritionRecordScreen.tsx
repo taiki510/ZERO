@@ -72,6 +72,8 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   const [busy, setBusy] = useState(false)
   const [win, setWin] = useState<RecordWindow | null>(null)
   const [showsVoided, setShowsVoided] = useState(false)
+  /** ［下書きを保存する］を押した回数（［入れる前に戻す］を消す合図。15.5）。 */
+  const [saves, setSaves] = useState(0)
   const [focus, setFocus] = useState<{ readonly what: string; readonly n: number }>({ what: 'heading', n: 0 })
   const editor = useDraftEditor(patientId, accessReason, win !== null)
   const alive = useRef(true)
@@ -378,6 +380,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
 
   const manualSave = async () => {
     setMessage(null)
+    setSaves((n) => n + 1)
     if (await saveDraftNow()) return
     const e = peek()
     if (!alive.current || e === null) return
@@ -568,9 +571,13 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   const draftPanel =
     here !== null && !listing ? (
       <DraftPane
+        key={`${here.recordId}:${here.versionNumber}:${here.attemptNumber}`}
         editor={editor}
         editing={here}
         now={now}
+        patient={patient}
+        paused={win !== null || busy || !writable}
+        saves={saves}
         onDrop={() => {
           editor.close()
           setListing(false)

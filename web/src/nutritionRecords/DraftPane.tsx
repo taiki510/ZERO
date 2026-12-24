@@ -1,43 +1,62 @@
 // 栄養指導の下書き・訂正の下書き（docs/specs/nutrition-records.md 15.5・15.7）。4欄・時間・形は空で始まり、依頼・前回・値を写す操作は置かない。
-import type { ReactNode } from 'react'
+import type { PatientDetail } from '../patients/api'
+import { fieldMaxLength } from '../records/api'
 import { Button, formatDate, formatTime, Notice, StateLabel, TextArea, TextField } from '../ui'
 import { fieldLabels, isStartTime, letters, type Editing } from './draftEdit'
 import styles from './nutrition.module.css'
 import { RecordFacts, SoapList } from './RecordParts'
 import { formLabels, parseTime, requestText } from './text'
+import { useDraftTemplate } from './useDraftTemplate'
 import type { DraftEditor } from './useDraftEditor'
 
 type Props = {
   editor: DraftEditor
   editing: Editing
   now: string
-  /** 見出しの行の右の操作（［テンプレート］など）。 */
-  actions?: ReactNode
+  patient: PatientDetail
+  /** 確かめの窓を開いている間・受付が取消のとき：テンプレートを入れない。 */
+  paused: boolean
+  /** ［下書きを保存する］を押した回数。変わったら［入れる前に戻す］を消す（15.5）。 */
+  saves: number
   /** もう保存できない下書きを捨てて読み直す。 */
   onDrop: () => void
 }
 
-export function DraftPane({ editor, editing: e, now, actions, onDrop }: Props) {
+/** 書きかけが替わったら作り直す（key に記録・版・回）。テンプレートの答えと［入れる前に戻す］を、別の書きかけに持ち越さない（HZ-175）。 */
+export function DraftPane({ editor, editing: e, now, patient, paused, saves, onDrop }: Props) {
   const correction = e.versionNumber > 1
   const locked = e.ended !== null
   const v = e.values
   const timeHint = e.outside && v.time.trim() === '' ? '指導した時刻を入れてください' : isStartTime(e, parseTime(v.time)) ? '書き始めた時刻が入っています' : undefined
+  const template = useDraftTemplate({ editor, editing: e, now, patient, off: paused || locked || e.conflict !== null, saves })
   return (
-    <div className={styles.write}>
+    <div className={styles.write} ref={template.rootRef}>
       <div className={styles.writeHead}>
         <StateLabel kind="draft">{correction ? `訂正の下書き（第${e.versionNumber}版。元：第${e.versionNumber - 1}版）` : '下書き'}</StateLabel>
         {correction ? <span>今の記録は第{e.versionNumber - 1}版のままです</span> : <span>{e.nutritionRequest === null ? '依頼なし' : `依頼：${requestText(e.nutritionRequest, now)}`}</span>}
         <span className={styles.spacer} />
-        {actions}
+        <span className={styles.templateActs}>
+          {template.canUndo && (
+            <Button variant="quiet" disabled={template.off} onClick={template.undo}>
+              入れる前に戻す
+            </Button>
+          )}
+          <Button variant="quiet" data-template="" disabled={template.off} onClick={template.open}>
+            テンプレート
+          </Button>
+        </span>
       </div>
       <div className={styles.notices}>
+        <p role="status" className="visually-hidden">
+          {template.status}
+        </p>
         {e.ended !== null && (
           <Notice kind="error">
             {e.ended} <Button onClick={onDrop}>入力を捨てて読み直す</Button>
           </Notice>
         )}
         {e.failure !== null && e.ended === null && <Notice kind="error">{e.failure}</Notice>}
-        {e.conflict !== null && <Conflict editor={editor} editing={e} now={now} />}
+        {e.conflict !== null && <Conflict editor={editor} editing={e} now={now} onSettle={template.clear} />}
         {correction && (
           <TextField
             label="訂正の理由（必須）"
@@ -65,15 +84,30 @@ export function DraftPane({ editor, editing: e, now, actions, onDrop }: Props) {
       </div>
       <div className={styles.fields}>
         {letters.map((k) => (
-          <TextArea key={k} label={fieldLabels[k]} value={v[k]} readOnly={locked} fill data-focus={k === 'subjective' ? 'S' : undefined} onChange={(x) => editor.change({ [k]: x.target.value })} />
+          <TextArea
+            key={k}
+            label={fieldLabels[k]}
+            labelNote={template.lines[k] === undefined ? undefined : `＋${template.lines[k]}行`}
+            value={v[k]}
+            readOnly={locked}
+            maxLength={fieldMaxLength}
+            fill
+            data-field={k}
+            data-focus={k === 'subjective' ? 'S' : undefined}
+            onChange={(x) => {
+              template.clear()
+              editor.change({ [k]: x.target.value })
+            }}
+          />
         ))}
       </div>
+      {template.dialog}
     </div>
   )
 }
 
 /** 別の画面で先に保存していた：今の内容と自分の入力の両方を読めるようにし、どちらにするかを選ばせる（黙って上書きしない）。 */
-function Conflict({ editor, editing: e, now }: { editor: DraftEditor; editing: Editing; now: string }) {
+function Conflict({ editor, editing: e, now, onSettle }: { editor: DraftEditor; editing: Editing; now: string; onSettle: () => void }) {
   const latest = e.conflict?.latest ?? null
   const at = e.conflict?.at ?? null
   return (
@@ -95,8 +129,20 @@ function Conflict({ editor, editing: e, now }: { editor: DraftEditor; editing: E
             <SoapList soap={latest} />
           </details>
           <div className={styles.line}>
-            <Button onClick={() => editor.takeLatest()}>この画面の入力を捨てて、先に保存した内容にする</Button>
-            <Button onClick={() => void editor.keepMine()}>この画面の入力で保存し直す</Button>
+            <Button
+              onClick={() => {
+                onSettle()
+                editor.takeLatest()
+              }}
+            >
+              この画面の入力を捨てて、先に保存した内容にする</Button>
+            <Button
+              onClick={() => {
+                onSettle()
+                void editor.keepMine()
+              }}
+            >
+              この画面の入力で保存し直す</Button>
           </div>
         </>
       )}

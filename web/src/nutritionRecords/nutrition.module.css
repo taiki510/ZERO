@@ -351,6 +351,13 @@
   gap: var(--zero-space-2);
 }
 
+/* ［入れる前に戻す］と［テンプレート］は1組で動かす。［入れる前に戻す］は左に出入りし、［テンプレート］の位置を変えない（15.2） */
+.templateActs {
+  display: flex;
+  flex: none;
+  gap: var(--zero-space-2);
+}
+
 .notices {
   display: grid;
   gap: var(--zero-space-1);
