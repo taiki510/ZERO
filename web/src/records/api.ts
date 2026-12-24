@@ -7,7 +7,7 @@ import type { PatientId } from '../patients/patientId'
 import { parseRxLine, type RxLine } from '../prescriptions/api'
 import { isEncounterStatus, type EncounterStatus } from '../reception/api'
 import { parsePreinterviewRow, type PreinterviewRow } from './preinterview'
-import { parseQuotations, type Quotation, type SourceRef } from './quotations'
+import { groupQuotations, parseQuotations, type Quotation, type SourceRef } from './quotations'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -103,6 +103,25 @@ export type AddendumEntry = Soap & {
   readonly addendumOfVersionNumber: number
   readonly clinicalAt: string
   readonly voiding: Voiding | null
+} & QuotationSummary
+
+/**
+ * 追記の引用（record-quotations.md 14.7）。受付ごとの一覧は中身（quotations）を、時系列は件数だけ（quotations は null）を返す。
+ * 件数は画面の並びの行の数（血圧の上と下は1件）。sourceChanged は「今の値と確かめられない引用があるか」で、「変わった」と言い切らない。
+ */
+export type QuotationSummary = { readonly quotations: readonly Quotation[] | null; readonly quotationCount: number; readonly quotationSourceChanged: boolean }
+
+export function summaryOfQuotations(quotations: readonly Quotation[]): QuotationSummary {
+  return { quotations, quotationCount: groupQuotations(quotations).length, quotationSourceChanged: quotations.some((q) => q.sourceState !== 'current') }
+}
+
+function quotationSummary(r: Record<string, unknown>): QuotationSummary {
+  if (r.quotations !== undefined && r.quotations !== null) return summaryOfQuotations(parseQuotations(r.quotations))
+  return {
+    quotations: null,
+    quotationCount: typeof r.quotationCount === 'number' ? num(r.quotationCount, '引用の件数') : 0,
+    quotationSourceChanged: r.quotationSourceChanged === true,
+  }
 }
 
 /** 自分の追記の下書き（受付ごとの一覧の myDrafts のうち addendumOf のあるもの）。 */
@@ -117,6 +136,7 @@ function addendumEntry(value: unknown): AddendumEntry {
   if (status !== 'finalized' && status !== 'draft') throw new UnexpectedResponseError('追記の状態の形が違います')
   return {
     ...soap(a),
+    ...quotationSummary(a),
     recordId: str(a.recordId, '追記の記録ID'),
     status,
     versionId: typeof a.versionId === 'string' ? a.versionId : null,
@@ -135,6 +155,11 @@ function addendumEntry(value: unknown): AddendumEntry {
 /** 追記の一覧（項目がなければ空。古いサーバーの応答で落とさないため）。 */
 function addenda(value: unknown): AddendumEntry[] {
   return value === undefined ? [] : list(value).map(addendumEntry)
+}
+
+/** 取消した追記の件数。項目がなければ0（追記のない古い応答）。項目があるのに数でなければ、0件と読まずに読みの失敗にする（取消した追記を見落とさない）。 */
+function voidedAddendumCount(value: unknown): number {
+  return value === undefined ? 0 : num(value, '取消した追記の件数')
 }
 
 export type FinalizedVersion = Soap & {
@@ -310,7 +335,7 @@ export function saveAddendumDraft(
 ): Promise<ApiResult<Saved>> {
   return call('PUT', `/api/records/${encodeURIComponent(recordId)}/draft`, (v) => {
     const r = rec(v)
-    return { quotations: null, revision: num(r.revision, '下書きの版'), lastDraftedAt: str(r.lastDraftedAt, '保存した時刻'), clinicalAtOutsideServiceDate: false }
+    return { quotations: r.quotations === undefined ? null : parseQuotations(r.quotations), revision: num(r.revision, '下書きの版'), lastDraftedAt: str(r.lastDraftedAt, '保存した時刻'), clinicalAtOutsideServiceDate: false }
   }, body)
 }
 
@@ -384,7 +409,7 @@ export function fetchRewriteSources(encounterId: string): Promise<ApiResult<Rewr
           clinicalAt: str(i.clinicalAt, '診療の日時'),
           voidedAt: str(i.voidedAt, '取消の日時'),
           reason: str(i.reason, '取消の理由'),
-          voidedAddendumCount: typeof i.voidedAddendumCount === 'number' ? num(i.voidedAddendumCount, '取消した追記の件数') : 0,
+          voidedAddendumCount: voidedAddendumCount(i.voidedAddendumCount),
           hasQuotations: i.hasQuotations === true,
         }
       }),
@@ -673,7 +698,7 @@ export type HistoryOtherDraft = {
   readonly recordId: string
   readonly encounterId: string | null
   readonly author: StaffRef
-  /** 追記の下書きなら元の記録の ID（元の行に「他の医師が追記を書いています」を出す）。 */
+  /** 追記の下書きなら元の記録の ID（元の行に「他の医師が追記を書いているか、訂正しています」を出す）。 */
   readonly addendumOfRecordId: string | null
 }
 
@@ -768,7 +793,7 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
               correctionReason: typeof x.correctionReason === 'string' ? x.correctionReason : null,
             }
           }),
-          voidedAddendumCount: typeof f.voidedAddendumCount === 'number' ? num(f.voidedAddendumCount, '取消した追記の件数') : 0,
+          voidedAddendumCount: voidedAddendumCount(f.voidedAddendumCount),
           quotationCount: typeof f.quotationCount === 'number' ? num(f.quotationCount, '引用の件数') : 0,
           quotationSourceChanged: f.quotationSourceChanged === true,
         }
