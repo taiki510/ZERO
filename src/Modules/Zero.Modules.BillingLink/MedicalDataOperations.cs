@@ -166,6 +166,14 @@ internal sealed class MedicalDataOperations(
             return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "idempotency-key-reused", "この要求は既に別の送信で使われています"), ct);
         }
 
+        // 2b. 会計済みの受付には、確定と同時の送信をしない（職員の知らないうちに、済んだ会計に明細を足さない。billing-automation.md 8.3。#1061、HZ-107）。
+        // 職員の送信は止めない。受付のロックの後に確かめるので、見つけた後・一覧を読む間に会計済みになった受付も止まる。
+        if (Actor.Kind == BillingActorKinds.AutoOnFinalize && locked.Status == EncounterStatus.Settled)
+        {
+            return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "encounter-settled",
+                "会計済みの受付なので、中途データを自動では送りません。会計を確かめてから、送信の画面から送ってください"), ct);
+        }
+
         // 3〜9. 結び付け・記録・処方・対応・同じ鍵の確かめと、送る明細（読みだけ。下見と同じ）。
         var plan = await PlanAsync(locked.PatientId, summary, encounterId, ct);
         if (plan.Problem is { } stop)

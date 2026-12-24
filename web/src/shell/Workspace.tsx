@@ -238,7 +238,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 対応待ちの一覧（LF1）を開く範囲。n は開き直しの印（左の列から開くたびに読み直す）。範囲は画面の中で変えたときも持つ（左の列の今の項目に使う）。 */
   const [followUpList, setFollowUpList] = useState<{ scope: LabFollowUpScope; n: number }>({ scope: 'role', n: 0 })
   /** 対応待ちの一覧から開いた指示。token は患者を開いた回の印で、別の回（別の患者・開き直し）には当てない（HZ-570）。 */
-  const [followUpOpen, setFollowUpOpen] = useState<{ token: number; followUpId: string; n: number } | null>(null)
+  const [followUpOpen, setFollowUpOpen] = useState<{ token: number; followUpId: string | null; n: number } | null>(null)
   /**
    * 栄養指導の一覧から開いた依頼（NQ1。14.4）。token は患者を開いた回の印で、別の回（別の患者・開き直し）には当てない。
    * n は依頼を開いた回：開くたびに画面を作り直し、前の依頼への応答を今の依頼に当てない（HZ-007・HZ-510）。
@@ -266,6 +266,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [examReopen, setExamReopen] = useState<{ n: number; at: string; notice: string }>({ n: 0, at: '', notice: '' })
   /** 過去の記録（画面H）の追記の下書きの書きかけ（#548）。 */
   const [historyDirty, setHistoryDirty] = useState(false)
+  /** 結果への対応（LF2）の連絡の試みの書きかけ（記録できたか分からない送信を含む。lab-result-followups.md 13.4 の4、UI-3-8）。 */
+  const [followUpDirty, setFollowUpDirty] = useState<'input' | 'unknown' | false>(false)
   /** 画面 TP（記録のテンプレート。#547）の保存していない入力。 */
   const [templatesDirty, setTemplatesDirty] = useState(false)
   /** 会計連携（画面B。visit-flow.md 14.8節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
@@ -408,6 +410,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     async (patientId: PatientId, reason: AccessReason | null): Promise<Load> => {
       try {
         const r = await getPatient(patientId, reason)
+        // 応答の患者が、頼んだ患者と違えば使わない（別の患者の氏名・電話番号を、開こうとした患者の指示と並べない。FS-1・HZ-570）
+        if (r.ok && r.value.patientId !== patientId) return { kind: 'failed', message: '患者の基本情報を正しく読み込めませんでした。患者を探し直してください。' }
         if (r.ok) return { kind: 'ok', detail: r.value }
         if (r.problem.status === 404) return { kind: 'failed', message: 'この患者を開けませんでした。患者を探し直してください。' }
         return { kind: 'failed', message: '患者の基本情報を読み込めませんでした。時間をおいてもう一度開いてください。' }
@@ -727,6 +731,22 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         return
       }
+      // 結果への対応（LF2）の連絡の試みの書きかけ（自動では保存しない。PR #1047 の臨床安全 E2）。
+      if (view === 'labFollowUps' && followUpDirty !== false && opened !== null) {
+        const leave = target === undefined ? (action === 'logout' ? 'ログアウトすると' : '離れると') : `${opened.detail.name}さんの画面を閉じて${target}を開くと`
+        setLeavePrompt({
+          action,
+          message:
+            followUpDirty === 'unknown'
+              ? `${opened.detail.name}さんの連絡の試みを記録できたか分かっていません。${leave}、同じ操作として送り直せなくなります。先に［連絡の試みを記録する］をもう一度押してください。`
+              : `${opened.detail.name}さんの連絡の試みに、記録していない入力があります。${leave}、入れた内容は失われます。`,
+          proceed: () => {
+            setFollowUpDirty(false)
+            proceed()
+          },
+        })
+        return
+      }
       // 画面 TP の自分のテンプレートの、保存していない入力（患者に結び付かない入力。#547、UI-3-8）。
       if (view === 'recordTemplates' && templatesDirty) {
         const where = target === undefined ? '別の画面' : target
@@ -766,7 +786,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       setCompare(false)
       proceed()
     },
-    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty, questionnaireDirty, templatesDirty],
+    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty, questionnaireDirty, followUpDirty, templatesDirty],
   )
 
   /**
@@ -925,6 +945,27 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       })
     }, `${target.name}さん`)
   }
+
+  /**
+   * 開いている患者の「結果への対応」（LF2）を開く（左の列・報告の「対応」から）。同じ患者なので患者は開き直さない。followUpId を省くと並びの先頭。
+   * 診察画面などの書きかけは、ほかの行き先と同じ確かめを通す。
+   */
+  const openOwnFollowUps = (followUpId: string | null) => {
+    if (opened === null || (view === 'labFollowUps' && followUpId === null)) return
+    const token = opened.token
+    guard(
+      () => {
+        setFollowUpOpen((cur) => ({ token, followUpId, n: (cur?.n ?? 0) + 1 }))
+        setView('labFollowUps')
+      },
+      undefined,
+      'move',
+      true,
+    )
+  }
+
+  /** 検査結果の画面・診察画面に渡す、結果への対応の使い方（読む権限があるときだけ。表示の補助で、許可はサーバー）。 */
+  const followUpUse = can(PERM.labFollowUps) ? { staffName: session.displayName, onOpen: (followUpId: string) => openOwnFollowUps(followUpId) } : undefined
 
   /**
    * 栄養指導の一覧の行から依頼を開く（14.4）：患者を開く口をそのまま通し（保存していない入力の確かめ・開く理由もそこで出る）、
@@ -1423,7 +1464,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   {/* 結果への対応（LF2。lab-result-followups.md 13.2）。開いた後に指示の並びと詳細を出す */}
                   {can(PERM.labFollowUps) && (
                     <li>
-                      <button type="button" className={styles.navItem} aria-current={view === 'labFollowUps' ? 'page' : undefined} onClick={() => go('labFollowUps')}>
+                      <button type="button" className={styles.navItem} aria-current={view === 'labFollowUps' ? 'page' : undefined} onClick={() => openOwnFollowUps(null)}>
                         結果への対応
                       </button>
                     </li>
@@ -1672,7 +1713,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 registerFlush={registerExamFlush}
                 canPrescribe={can(PERM.prescription)}
                 canReadPreinterview={can(PERM.preinterviewRead)}
-                labResults={can(PERM.history) ? { canConfirm: can(PERM.labConfirm), onPendingChanged: loadLabCount } : undefined}
+                labResults={can(PERM.history) ? { canConfirm: can(PERM.labConfirm), onPendingChanged: loadLabCount, followUps: followUpUse } : undefined}
                 allergyText={allergyLine(allergy.view)}
                 allergyLook={allergyLook(allergy.view)}
                 onRereadAllergy={() => rereadAllergy('R2')}
@@ -1810,6 +1851,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   // 開く報告は、その報告を開いた患者が開いている患者と同じときだけ渡す（別の患者の報告 ID を当てない。LS-4）
                   initialReportId={labResultsOpen !== null && labResultsOpen.patientId === opened.ref.patientId ? (labResultsOpen.reportId ?? undefined) : undefined}
                   onReviewed={loadLabCount}
+                  followUps={followUpUse}
                 />
               ) : (
                 denied
@@ -1837,6 +1879,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   accessReason={opened.ref.accessReason}
                   initialFollowUpId={followUpOpen !== null && followUpOpen.token === opened.token ? followUpOpen.followUpId : null}
                   onRecorded={loadFollowUpCount}
+                  onDirtyChange={setFollowUpDirty}
+                  onBackToList={showsFollowUpList ? () => openFollowUpList(followUpList.scope) : undefined}
+                  // 検査結果の画面を読める職種（医師・看護師）だけ。医事職員には出さない（13.4 の6）
+                  onOpenReport={can(PERM.history) ? (reportId) => openLabResults(reportId) : undefined}
                 />
               ) : (
                 denied

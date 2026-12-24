@@ -109,13 +109,12 @@
                     <span class="spacer"></span>
                   </div>
                   <div class="sub">届いた日 2026/11/16　架空検査センター　<span class="nowrap">受付番号 <span class="mono">K-20261114-0031</span></span></div>
-                  <!-- 対応の欄：報告の見出しの行の中に置く（項目を読む前に目に入る）。確認済みで指示がなければ「対応の指示なし」と［対応を指示する］ -->
-                  <div class="line1" aria-label="対応">
-                    <b>対応：</b><span>受診時に説明</span><span class="state plain">対応待ち</span>
-                    <span class="sub">指示 架空 一郎 12/16 15:05　メモ：数値の説明</span>
-                    <span class="spacer"></span>
-                    <button class="heavy">受診時に説明したと記録する</button>
-                  </div>
+                </div>
+                <!-- 対応の欄：見出しの後・値の前。上に留まる見出しには入れない（メモは500字まで入り、留めると値を覆う。PR #1090 の臨床安全 S1・画面 U3）。確認済みで指示がなければ「対応の指示なし」と［対応を指示する］ -->
+                <div aria-label="対応" style="display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; padding: var(--zero-space-2)">
+                  <b>対応：</b><span>受診時に説明</span><span class="state plain">対応待ち</span>
+                  <button class="heavy">受診時に説明したと記録する</button>
+                  <span class="sub">指示 架空 一郎 12/16 15:05　メモ：数値の説明</span>
                 </div>
                 <div class="report-body">
                   <div class="items">

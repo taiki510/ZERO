@@ -18,6 +18,12 @@
   align-items: center;
 }
 
+/* 複数行の欄は、置いた枠（書式・窓）の幅いっぱいに広げる（#1026。窓の中で短い欄のままにならない） */
+.wide {
+  display: flex;
+  width: 100%;
+}
+
 .input {
   box-sizing: border-box;
   min-height: var(--zero-control-height);
@@ -54,7 +60,8 @@
 }
 
 .textarea {
-  min-width: 100%;
+  width: 100%;
+  min-width: 0;
   line-height: var(--zero-line-height-body);
 }
 

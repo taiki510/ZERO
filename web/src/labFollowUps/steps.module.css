@@ -1,0 +1,69 @@
+/* 対応の指示・受診時に説明・取り下げの窓と、報告の「対応」の欄（docs/specs/lab-result-followups.md 13.7・13.8。見本 design/mocks/lf-exam.html・lf-confirm.html・lf-dialogs.html） */
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+}
+
+.stepTitle {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.text {
+  margin: 0;
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--zero-space-2);
+}
+
+/* 失敗の知らせ：文と、その場でできる操作を同じ段に。操作の列のすぐ上に置く（13.8 の最後の項目） */
+.problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-2);
+}
+
+/* 対応の欄：報告の見出しと取り込めていない訂正の囲みの後、値の前（項目を読む前に目に入る位置）。見出しと一緒には留めない */
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* フォーカスが移ったとき、上に留まる報告の見出しの下に隠れない位置まで送る（UI-7-3） */
+.lines > *,
+.lines button {
+  scroll-margin-top: calc(4 * var(--zero-control-height));
+}
+
+.lines:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-half) var(--zero-space-2);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.muted {
+  color: var(--zero-color-text-muted);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-half);
+}
