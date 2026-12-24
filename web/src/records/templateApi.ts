@@ -4,7 +4,14 @@ import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult } from '../patients/api'
 
 export type TemplateScope = 'own' | 'tenant'
-export type TemplateSection = 'subjective' | 'objective' | 'assessment' | 'plan'
+/** 使う場所（この画面で扱うもの。栄養指導の記録は、画面ができてから。#1126）。 */
+export type TemplateTarget = 'physician_soap' | 'preinterview_interview'
+export type TemplateSection = 'subjective' | 'objective' | 'assessment' | 'plan' | 'interview'
+/** 使う場所ごとの、入れる欄。 */
+export const targetSections: Readonly<Record<TemplateTarget, readonly TemplateSection[]>> = {
+  physician_soap: ['subjective', 'objective', 'assessment', 'plan'],
+  preinterview_interview: ['interview'],
+}
 export type TemplateKind = 'text' | 'choice' | 'number'
 
 /** 単位の符号と表示名（record-templates.md 4.2節。サーバーの TemplateCodes.Units と同じ順）。 */
@@ -105,7 +112,7 @@ function item(value: unknown): TemplateItem {
   // 知らない単位は、表示名を推測せずに読めないものとする。
   if (unit !== null && !(unit in templateUnitLabels)) throw new UnexpectedResponseError('単位の形が違います')
   return {
-    section: oneOf(r.section, ['subjective', 'objective', 'assessment', 'plan']),
+    section: oneOf<TemplateSection>(r.section, ['subjective', 'objective', 'assessment', 'plan', 'interview']),
     kind,
     body: kind === 'text' ? str(r.body) : null,
     label: kind === 'text' ? null : str(r.label),
@@ -122,10 +129,10 @@ function detail(value: unknown): TemplateDetail {
 
 const base = '/api/record-templates'
 
-/** 医師の記録（SOAP）のテンプレートの一覧。順は API が返した順（自分 → 医療機関、並び順・名前）のまま使う。 */
-export function fetchTemplates(includeInactive = false): Promise<ApiResult<readonly TemplateSummary[]>> {
+/** 使う場所のテンプレートの一覧。順は API が返した順（自分 → 医療機関、並び順・名前）のまま使う。 */
+export function fetchTemplates(target: TemplateTarget, includeInactive = false): Promise<ApiResult<readonly TemplateSummary[]>> {
   const query = includeInactive ? '&includeInactive=true' : ''
-  return call('GET', `${base}?target=physician_soap${query}`, (v) => list(rec(v).templates).map(summary))
+  return call('GET', `${base}?target=${target}${query}`, (v) => list(rec(v).templates).map(summary))
 }
 
 export function fetchTemplate(templateId: string): Promise<ApiResult<TemplateDetail>> {
@@ -147,8 +154,8 @@ const body = (content: TemplateContent) => ({
 
 const saved = (v: unknown) => ({ templateId: str(rec(v).templateId), revision: int(rec(v).revision) })
 
-export function createTemplate(requestId: string, content: TemplateContent): Promise<ApiResult<{ templateId: string; revision: number }>> {
-  return call('POST', base, saved, { requestId, target: 'physician_soap', ...body(content) })
+export function createTemplate(requestId: string, target: TemplateTarget, content: TemplateContent): Promise<ApiResult<{ templateId: string; revision: number }>> {
+  return call('POST', base, saved, { requestId, target, ...body(content) })
 }
 
 export function updateTemplate(templateId: string, expectedRevision: number, content: TemplateContent): Promise<ApiResult<{ templateId: string; revision: number }>> {

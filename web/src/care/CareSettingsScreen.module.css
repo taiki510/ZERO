@@ -1,0 +1,70 @@
+/* 継続管理の日数の設定（#1057）。見た目の値は変数だけを使う（visual-design.md）。 */
+.screen {
+  display: grid;
+  align-content: start;
+}
+
+.head {
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+.head h1 {
+  font-size: var(--zero-font-size-heading-1);
+  margin: 0;
+}
+
+.body {
+  display: grid;
+  gap: var(--zero-space-3);
+  padding: var(--zero-space-3) var(--zero-space-4);
+  max-width: calc(80 * var(--zero-space-4));
+}
+
+.lead {
+  margin: 0;
+}
+
+/* 2列。入りきらない幅では縦に積む */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(27 * var(--zero-space-4))), 1fr));
+  gap: var(--zero-space-3);
+  align-items: start;
+}
+
+.failed {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-1);
+}
+
+.card {
+  display: grid;
+  gap: var(--zero-space-2);
+}
+
+.current,
+.description {
+  margin: 0;
+}
+
+.choices {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choice {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: center;
+}
+
+.reasonText {
+  white-space: pre-wrap;
+}

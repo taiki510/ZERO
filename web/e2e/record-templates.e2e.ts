@@ -118,6 +118,8 @@ test('REQ-304・#547：自分のテンプレートを作り、診察で入れて
   // 画面で作る。
   await nav(page).getByRole('button', { name: '記録のテンプレート' }).click()
   await page.getByRole('button', { name: '新しいテンプレートを作る' }).click()
+  // 医師は使う場所が2つあるので、作るときに選ぶ（#993）。
+  await page.getByRole('combobox', { name: '使う場所' }).selectOption('physician_soap')
   await page.getByRole('textbox', { name: '名前' }).fill(name)
   const item = (n: number) => page.getByRole('group', { name: `項目 ${n}` })
   await page.getByRole('button', { name: '選択肢の項目を足す' }).click()
