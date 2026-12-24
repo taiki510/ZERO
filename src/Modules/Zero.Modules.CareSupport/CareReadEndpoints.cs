@@ -152,6 +152,9 @@ internal static class CareReadEndpoints
 
             // 連携元の種類（zero・fixture）。画面は、本体のときだけ［本体で患者を開く］を出す（12.11 の1）。
             sourceKind = source?.Configuration.Kind,
+
+            // 患者の鍵の system。画面は、開いている患者の番号と組にして送る（care-enrollment.md 6.3。画面に写しの定数を持たない）。
+            patientIdentifierSystem = source?.Configuration.PatientIdentifierSystem,
             conditions,
             earlyWindowDays = settings.EarlyWindowDays,
             repickAfterCloseDays = settings.RepickAfterCloseDays,
@@ -381,7 +384,8 @@ internal static class CareReadEndpoints
         assignee = task.AssigneeStaffId is { } a ? new { staffId = a.Value, displayName = names.GetValueOrDefault(a), valid = valid(a), isCurrentUser = a == me } : null,
     };
 
-    private static string SourceStateText(string state) => state switch
+    /// <summary>連携元での状態の文。台帳の要確認（K1）と、患者の基本情報の札（care-enrollment.md 11.3）で同じ文を使う。</summary>
+    internal static string SourceStateText(string state) => state switch
     {
         "not_found" => "連携元で患者が見つからない",
         "ambiguous" => "連携元で同じ番号の患者が複数いる",

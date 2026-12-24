@@ -8,6 +8,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Npgsql;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
+using Zero.Api.Tests.CareSupport;
 using Zero.Modules.CareSupport;
 
 namespace Zero.Api.Tests.TenantExport;
@@ -94,10 +95,7 @@ public sealed class Issue1019ReenrollmentExportTests : TenantExportTestBase
     }
 
     private static async Task<Guid> EnrollAsync(Clinic c, Patient p) =>
-        Guid.Parse((string)(await OkAsync(await c.Browser.PostAsync($"{Care}/enrollments", new JsonObject
-        {
-            ["patientKey"] = KeyOf(p), ["confirmedBirthDate"] = p.BirthDate, ["program"] = "diabetes", ["primaryStaffId"] = c.Staff.StaffId.ToString(),
-        }), HttpStatusCode.Created))["enrollmentId"]!);
+        await EnrollmentSteps.ConfirmAndEnrollAsync(c.Browser, KeyOf(p), c.Staff.StaffId);
 
     private async Task EndAsync(Clinic c, Patient p, Guid enrollment)
     {

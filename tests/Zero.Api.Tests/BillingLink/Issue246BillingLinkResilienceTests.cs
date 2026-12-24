@@ -394,7 +394,7 @@ public sealed class Issue246BillingLinkPartMisbehaviourTests : BillingLinkTestBa
     {
         "null" => FakeAdapterProxy.CompletedNull(method),
         "default-value" => CompletedDefault(method),
-        "throws-synchronously" => throw new InvalidOperationException("QA246SECRET 99006 患者番号を含む例外の文言（試験）"),
+        "throws-synchronously" => throw new InvalidOperationException("QA246SECRET ZQ9906W 患者番号を含む例外の文言（試験）"),
         "faulted-task" => FromException(method),
         _ => throw new InvalidOperationException(_mode),
     };
@@ -412,7 +412,7 @@ public sealed class Issue246BillingLinkPartMisbehaviourTests : BillingLinkTestBa
 
     private static object FromException(MethodInfo method) =>
         typeof(Task).GetMethod(nameof(Task.FromException), 1, [typeof(Exception)])!
-            .MakeGenericMethod(method.ReturnType.GetGenericArguments()[0]).Invoke(null, [new InvalidOperationException("QA246SECRET 99006 失敗した Task の例外（試験）")])!;
+            .MakeGenericMethod(method.ReturnType.GetGenericArguments()[0]).Invoke(null, [new InvalidOperationException("QA246SECRET ZQ9906W 失敗した Task の例外（試験）")])!;
 
     [Theory]
     [Trait("Req", "REQ-503-1")]
@@ -436,7 +436,8 @@ public sealed class Issue246BillingLinkPartMisbehaviourTests : BillingLinkTestBa
         Assert.Equal(cause, (string)state["lastAttempt"]!["unknownCause"]!);
         var ledger = await LedgerAsync(SubmissionIdOf(state));
         Assert.Equal(("send", "unknown", cause), (ledger[0].Mode, ledger[0].Outcome, ledger[0].Cause));
-        foreach (var secret in new[] { "QA246SECRET", "99006", "ZQ7731X", "患者番号を含む" })
+        // 目印は英字を混ぜる。数字だけだと、応答の時刻の小数部（00:48:32.499006 など）に一致して落ちる（#714）
+        foreach (var secret in new[] { "QA246SECRET", "ZQ9906W", "ZQ7731X", "患者番号を含む" })
         {
             Assert.DoesNotContain(secret, text, StringComparison.Ordinal);
             Assert.DoesNotContain(Logs.Lines, l => l.Contains(secret, StringComparison.Ordinal)); // 例外の型の名前だけを出す（9節）

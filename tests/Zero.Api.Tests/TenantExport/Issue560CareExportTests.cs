@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
+using Zero.Api.Tests.CareSupport;
 using static Zero.Api.Tests.TenantExport.CareExportCatalog;
 
 namespace Zero.Api.Tests.TenantExport;
@@ -158,6 +159,9 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
         add($"INSERT INTO care.setting_change (id, tenant_id, key, revision, old_value, value, reason, changed_by, changed_at) VALUES ('{G(Guid.NewGuid())}', '{G(t)}', '{K}', 1, NULL, '{{\"days\": 42}}', '最初の設定（架空）', '{G(userA)}', {at(1, 8)}), ('{G(Guid.NewGuid())}', '{G(t)}', '{K}', 2, '{{\"days\": 42}}', '{{\"days\": 56}}', '見直し（架空）', '{G(userA)}', {at(2, 8)});");
         add($"INSERT INTO care.setting (tenant_id, key, value, revision, updated_at, updated_by) VALUES ('{G(t)}', '{K}', '{{\"days\": 56}}', 2, {at(2, 8)}, '{G(userA)}');");
         add($"INSERT INTO care.source_patient_lookup (id, tenant_id, patient_key_system, patient_key_value, looked_up_by, looked_up_at, result) VALUES ('{G(Guid.NewGuid())}', '{G(t)}', {key(n1)}, '{G(staffA)}', {at(1, 8)}, 'readable'), ('{G(Guid.NewGuid())}', '{G(t)}', {key(n3)}, '{G(staffA)}', {at(4, 8)}, 'not_found');");
+
+        // 主担当の履歴（#557）：患者2の今の登録の、登録のときの行
+        add($"INSERT INTO care.enrollment_primary_staff_change (id, tenant_id, enrollment_id, enrollment_version, from_staff_id, to_staff_id, changed_at, changed_by) VALUES ('{G(Guid.NewGuid())}', '{G(t)}', '{G(e2)}', 1, NULL, '{G(staffB)}', {at(4)}, '{G(staffA)}');");
 
         await ExecAsync(Root.Database, sql.ToString());
         return new CareScenario(s, [.. numbers], runA, runB, runF, e1, e2o, e2, e3, t1, t2c, t2d, t2o, t3, a1, a1l, r1, a2, s1a, s1h1, s1h2, s2, staffA, staffB, staffC, userA);
@@ -686,10 +690,9 @@ public sealed class Issue560CareExportTests : TenantExportTestBase
         var p6 = await RegisterOkAsync(s.Setup.Clerk, people[1]);
         foreach (var (patient, body) in new[] { (p5, people[0]), (p6, people[1]) })
         {
-            using var enrolled = await admin.PostAsync("/api/care/enrollments", new JsonObject
-            {
-                ["patientKey"] = KeyOf(patient.Number), ["confirmedBirthDate"] = (string)body["birthDate"]!, ["program"] = "diabetes",
-            });
+            var lookup = await EnrollmentSteps.UsableLookupAsync(admin, KeyOf(patient.Number));
+            Assert.Equal((string)body["birthDate"]!, (string?)lookup["patient"]!["birthDate"]);
+            using var enrolled = await EnrollmentSteps.SendEnrollAsync(admin, EnrollmentSteps.BodyOf(lookup));
             await OkJsonAsync(enrolled, System.Net.HttpStatusCode.Created);
         }
 

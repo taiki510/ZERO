@@ -238,6 +238,9 @@ internal static class FhirConversion
         }).ToList(),
     };
 
+    /// <summary>件数だけの検索の応答（FHIR R4 の _summary=count。ADR-0062）。entry も link も出さない（link には検索の値が入るため）。</summary>
+    public static Bundle CountOnly(int total) => new() { Type = Bundle.BundleType.Searchset, Total = total };
+
     /// <summary>
     /// 読みの束の応答（FHIR R4 の batch-response。docs/specs/fhir-read-batch.md 5.1節）。entry の並びは要求の並びと同じ。
     /// 200 の entry は resource に、そうでない entry は response.outcome に OperationOutcome を入れる。
@@ -289,7 +292,7 @@ internal static class FhirConversion
     public static CapabilityStatement Capability() => new()
     {
         Status = PublicationStatus.Active,
-        Date = "2026-12-23",
+        Date = "2026-12-24",
         Kind = CapabilityStatementKind.Instance,
         FhirVersion = FHIRVersion.N4_0_1,
         Format = ["json"],
@@ -311,7 +314,7 @@ internal static class FhirConversion
                 Resource =
                 [
                     CapabilityResource("Patient", [CapabilityStatement.TypeRestfulInteraction.Read, CapabilityStatement.TypeRestfulInteraction.SearchType],
-                        ("identifier", SearchParamType.Token)),
+                        ("identifier", SearchParamType.Token), ("phonetic", SearchParamType.String), ("birthdate", SearchParamType.Date)),
                     CapabilityResource("Appointment", [CapabilityStatement.TypeRestfulInteraction.SearchType],
                         ("patient", SearchParamType.Reference), ("date", SearchParamType.Date), ("status", SearchParamType.Token)),
                     CapabilityResource("Encounter", [CapabilityStatement.TypeRestfulInteraction.SearchType],
@@ -325,12 +328,20 @@ internal static class FhirConversion
         ],
     };
 
+    private const string PatientCountDocumentation =
+        "件数だけの検索（_summary=count が必須。患者の一覧は返さない）。phonetic は読みの全体が空白を除いて同じ、birthdate は日付だけ。両方を渡すと両方に当たる数。identifier とは組み合わせられず、束の entry にもできない。";
+
     private static CapabilityStatement.ResourceComponent CapabilityResource(
         string type, CapabilityStatement.TypeRestfulInteraction[] interactions, params (string Name, SearchParamType Type)[] searchParams) => new()
     {
         TypeElement = new Code<ResourceType>(Enum.Parse<ResourceType>(type)),
         Interaction = interactions.Select(i => new CapabilityStatement.ResourceInteractionComponent { Code = i }).ToList(),
-        SearchParam = searchParams.Select(p => new CapabilityStatement.SearchParamComponent { Name = p.Name, Type = p.Type }).ToList(),
+        SearchParam = searchParams.Select(p => new CapabilityStatement.SearchParamComponent
+        {
+            Name = p.Name,
+            Type = p.Type,
+            Documentation = p.Name is "phonetic" or "birthdate" ? PatientCountDocumentation : null,
+        }).ToList(),
     };
 
     private static CodeableConcept Department(string code, string name) =>

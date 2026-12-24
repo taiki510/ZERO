@@ -28,6 +28,8 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
 
     public DbSet<EnrollmentRow> Enrollments => Set<EnrollmentRow>();
 
+    public DbSet<EnrollmentPrimaryStaffChangeRow> EnrollmentPrimaryStaffChanges => Set<EnrollmentPrimaryStaffChangeRow>();
+
     public DbSet<ExtractionRunRow> ExtractionRuns => Set<ExtractionRunRow>();
 
     public DbSet<TaskRow> Tasks => Set<TaskRow>();
@@ -89,6 +91,29 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
             entity.HasAlternateKey(x => new { x.TenantId, x.Id, x.PatientKeySystem, x.PatientKeyValue });
             entity.HasIndex(x => new { x.TenantId, x.PatientKeySystem, x.PatientKeyValue, x.Program })
                 .IsUnique().HasFilter("status = 'active'").HasDatabaseName("ux_enrollment_active_per_patient_program");
+
+            // 登録が指す確かめの行は、同じ患者・同じ職員のものだけ（docs/specs/care-enrollment.md 8.2）。1つの確かめから作れる登録は1つ。NULL はこの列を足す移行より前の登録だけ。
+            entity.HasOne<SourcePatientLookupRow>().WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.ConfirmedLookupId, x.PatientKeySystem, x.PatientKeyValue, x.StartedBy })
+                .HasPrincipalKey(l => new { l.TenantId, l.Id, l.PatientKeySystem, l.PatientKeyValue, l.LookedUpBy })
+                .HasConstraintName("fk_enrollment_confirmed_lookup").OnDelete(DeleteBehavior.NoAction);
+            entity.HasIndex(x => new { x.TenantId, x.ConfirmedLookupId }).IsUnique().HasDatabaseName("ux_enrollment_confirmed_lookup");
+        });
+
+        // 主担当の履歴（docs/specs/care-enrollment.md 8.3）。追記だけ（UPDATE・DELETE は権限とトリガー enrollment_primary_staff_change_guard が拒む。トリガーは EF のモデルに出ない）。
+        modelBuilder.Entity<EnrollmentPrimaryStaffChangeRow>(entity =>
+        {
+            entity.ToTable("enrollment_primary_staff_change", t =>
+            {
+                t.HasCheckConstraint("ck_enrollment_primary_staff_change_version", "enrollment_version >= 1");
+                t.HasCheckConstraint("ck_enrollment_primary_staff_change_first", "enrollment_version <> 1 OR from_staff_id IS NULL");
+                t.HasCheckConstraint("ck_enrollment_primary_staff_change_changed", "enrollment_version = 1 OR from_staff_id IS DISTINCT FROM to_staff_id");
+            });
+            entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.HasIndex(x => new { x.TenantId, x.EnrollmentId, x.EnrollmentVersion }).IsUnique().HasDatabaseName("ux_enrollment_primary_staff_change_version");
+            entity.HasOne<EnrollmentRow>().WithMany().HasForeignKey(x => new { x.TenantId, x.EnrollmentId }).HasPrincipalKey(e => new { e.TenantId, e.Id })
+                .HasConstraintName("fk_enrollment_primary_staff_change_enrollment").OnDelete(DeleteBehavior.NoAction);
         });
 
         modelBuilder.Entity<ExtractionRunRow>(entity =>
@@ -279,10 +304,20 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
             {
                 t.HasCheckConstraint("ck_source_patient_lookup_patient_key", PatientKeyCheck);
                 t.HasCheckConstraint("ck_source_patient_lookup_result", $"result IN ({SourcePatientLookupResults.SqlList})");
+
+                // 似た患者の数（care-enrollment.md 8.1）。NULL は「数えられなかった」。患者をちょうど1人読めたとき以外は数を持たない。
+                t.HasCheckConstraint("ck_source_patient_lookup_counts",
+                    "(same_kana_count IS NULL OR same_kana_count >= 0) AND (same_birth_date_count IS NULL OR same_birth_date_count >= 0)"
+                    + " AND (same_kana_and_birth_date_count IS NULL OR same_kana_and_birth_date_count >= 0)");
+                t.HasCheckConstraint("ck_source_patient_lookup_counts_readable",
+                    "result = 'readable' OR (same_kana_count IS NULL AND same_birth_date_count IS NULL AND same_kana_and_birth_date_count IS NULL)");
             });
             entity.HasKey(x => new { x.TenantId, x.Id });
             entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.LookedUpAt).HasDefaultValueSql("now()");
+
+            // 登録（enrollment.confirmed_lookup_id）が、同じ患者・同じ職員の確かめだけを指すための候補キー（care-enrollment.md 8.1・8.2）。
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id, x.PatientKeySystem, x.PatientKeyValue, x.LookedUpBy }).HasName("ak_source_patient_lookup_key_and_staff");
             entity.HasIndex(x => new { x.TenantId, x.PatientKeySystem, x.PatientKeyValue, x.LookedUpAt });
         });
     }
@@ -308,6 +343,13 @@ internal sealed class SourcePatientLookupRow : ITenantScoped
     public DateTimeOffset LookedUpAt { get; set; }
 
     public required string Result { get; set; }
+
+    /// <summary>同じ読みの、ほかの患者の数（本人を除く。care-enrollment.md 4・8.1節）。NULL は「数えられなかった」で、0（いない）と読まない。</summary>
+    public int? SameKanaCount { get; set; }
+
+    public int? SameBirthDateCount { get; set; }
+
+    public int? SameKanaAndBirthDateCount { get; set; }
 }
 
 /// <summary>確かめの結果の符号（9節。Core の SourceState の符号と、連携元が読めない・構成がない）。</summary>
@@ -380,7 +422,36 @@ internal sealed class EnrollmentRow : ITenantScoped
     /// </summary>
     public Guid? StillMatchingClosedLabTaskId { get; set; }
 
+    /// <summary>
+    /// どの確かめ（care.source_patient_lookup）から作った登録か（care-enrollment.md 8.2）。職員が何を見て確かめたかを後からたどり、送り直しを見分けるため。
+    /// 書き換えない（DB のトリガー enrollment_guard が守る）。NULL はこの列を足す移行より前の登録だけ。
+    /// </summary>
+    public Guid? ConfirmedLookupId { get; set; }
+
     public int Version { get; set; }
+}
+
+/// <summary>
+/// 台帳の登録の主担当の履歴（care.enrollment_primary_staff_change。care-enrollment.md 8.3、REQ-802 の6）。追記だけ。
+/// 登録で1行（版1。主担当なしでも1行）、変えるたびに1行。<see cref="EnrollmentVersion"/> は、その変更でできた登録の版。
+/// </summary>
+internal sealed class EnrollmentPrimaryStaffChangeRow : ITenantScoped
+{
+    public Guid Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public Guid EnrollmentId { get; set; }
+
+    public int EnrollmentVersion { get; set; }
+
+    public StaffId? FromStaffId { get; set; }
+
+    public StaffId? ToStaffId { get; set; }
+
+    public DateTimeOffset ChangedAt { get; set; }
+
+    public StaffId ChangedBy { get; set; }
 }
 
 /// <summary>抽出の実行（5.2節の care.extraction_run。追記だけ）。</summary>

@@ -45,8 +45,7 @@ internal static class CareTaskEndpoints
         if (!string.Equals(task.PatientKeySystem, key.Value.System, StringComparison.Ordinal) || !string.Equals(task.PatientKeyValue, key.Value.Value, StringComparison.Ordinal))
         {
             // 取り違えの防止（6.5節。CASE-02-S2、HZ-001）。拒んだことを監査に残す（本文に作業の実際の患者を入れない）。
-            await audit.RecordFailureAsync(
-                new AuditEvent(AuditAction.CarePatientMismatchRejected, AuditOutcome.Denied) { Target = new AuditTarget(AuditTargetType.CareTask, new AuditTargetId(task.Id)) }, ct);
+            await CareInput.RecordPatientMismatchAsync(audit, new AuditTarget(AuditTargetType.CareTask, new AuditTargetId(task.Id)));
             return (null, CareInput.PatientMismatch());
         }
 
