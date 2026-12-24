@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="ng.css">
 </head>
 <body>
-<!-- docs/specs/nutrition-records.md 15.12 の見本。画面の器ではなく、状態の台紙。値・氏名はすべて架空。 -->
+<!-- docs/specs/nutrition-records.md 15.11 の見本。画面の器ではなく、状態の台紙。値・氏名はすべて架空。 -->
 <div class="ng-sheet">
   <section>
     <h1>N：受付がない（書き始められない）</h1>
@@ -25,6 +25,17 @@
     <div class="notice caution"><b>注意</b><span>この患者には、まだ引き受けていない依頼が1件あります。その依頼の指導なら、先に依頼を引き受けてください。<br><button class="quiet">栄養指導の一覧を開く</button></span></div>
   </section>
   <section>
+    <h1>N：依頼の画面で選んだ依頼と、別の依頼の書きかけがある（自動で開かない）</h1>
+    <div class="notice caution"><b>注意</b><span>選んだ依頼（架空 二郎 11/14 11:02 確定）とは別の書きかけがあります。選んだ依頼の指導を、この書きかけに書かないでください。</span></div>
+    <article class="ng-card"><div class="ng-head"><b>2026/12/12（本日） 09:55 受付　糖尿病内科</b><span class="state draft">下書き</span><span class="spacer"></span><button>開く</button></div><p>別の依頼の書きかけ　依頼：架空 一郎（2026/12/12 10:21 確定）　<span class="sub">12/12 10:40 に書き始めた</span></p></article>
+    <p>本日 09:55 の受付では、この書きかけを確定するか破棄するまで、新しい記録を書き始められません。</p>
+    <p><button>別の指導の記録を新しく書く</button></p>
+  </section>
+  <section>
+    <h1>N：確定した記録の札。その記録の訂正の下書きがある</h1>
+    <article class="ng-card"><div class="ng-head"><span class="state confirmed">確定</span><span class="sub">架空 栄子 12/12 10:32</span><span class="spacer"></span><button class="quiet">版を見る</button><button class="quiet">書きかけの訂正を開く</button></div><p class="sub">取消にするには、先に訂正をやめてください。</p></article>
+  </section>
+  <section>
     <h1>N：保存できない</h1>
     <div class="notice error" role="alert"><b>エラー</b><span>保存できませんでした。入力は残っています。通信を確かめて、もう一度［下書きを保存する］を押してください。</span></div>
   </section>
@@ -38,7 +49,7 @@
   </section>
   <section>
     <h1>医師：書きかけ・確定した記録がある依頼を取消そうとしたとき（N には何も出ない）</h1>
-    <div class="notice error" role="alert"><b>エラー</b><span>取消していません。栄養指導の記録があるため、取消できません。書いた管理栄養士（架空 栄子）に直接伝えて、書きかけの破棄か、記録の取消をしてもらってください。その後で取消できます。</span></div>
+    <div class="notice error" role="alert"><b>エラー</b><span>取消していません。栄養指導の記録があるため、取消できません。指導が正しく行われているなら、依頼は取消さずに残してください。別の患者に出したなど、依頼が誤っていたときは、書いた管理栄養士（架空 栄子）に直接伝えて、書きかけの破棄か、記録の取消をしてもらってください。その後で取消できます。</span></div>
   </section>
   <section>
     <h1>N：取消した記録（中身は畳む）</h1>

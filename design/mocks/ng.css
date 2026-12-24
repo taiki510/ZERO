@@ -39,6 +39,13 @@
 .ng-fields { min-height: 0; display: grid; gap: var(--zero-space-1) var(--zero-space-3); grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
 .ng-fields .field label { line-height: var(--zero-line-height-dense); }
 
+/* 書き始めた時刻のままの知らせ：時刻の行の下に1行 */
+.ng-meta .ng-hint { flex-basis: 100%; }
+/* 書きかけと確定した記録の両方があるときのタブ（15.2）。中の面は、タブがないときと同じ形 */
+.ng-pane > .tabs { align-items: center; }
+.ng-pane > .tabs .spacer { flex: 1; }
+.ng-pane > .content { padding: var(--zero-space-1); display: grid; grid-template-rows: minmax(0, 1fr); }
+
 /* ---------- 確定した記録・書き始める前の札 ---------- */
 .ng-col { min-height: 0; overflow: auto; display: grid; gap: var(--zero-space-2); align-content: start; }
 .ng-card { background: var(--zero-color-surface); border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-panel); padding: var(--zero-space-2) var(--zero-space-3); display: grid; gap: var(--zero-space-2); }
