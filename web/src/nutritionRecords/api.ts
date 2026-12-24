@@ -375,6 +375,7 @@ export type UnreadRow = {
   readonly patient: IdentityRow
   readonly nutritionRequestId: string
   readonly state: string
+  readonly versionNumber: number
   readonly author: StaffRef
   readonly finalizedAt: string
   readonly clinicalAt: string
@@ -395,6 +396,7 @@ export const fetchUnread = (): Promise<ApiResult<{ readonly items: readonly Unre
           patient: parseIdentityRow(i.patient),
           nutritionRequestId: str(i.nutritionRequestId, '依頼ID'),
           state: str(i.state, '状態'),
+          versionNumber: num(i.versionNumber, '版の番号'),
           author: parseStaff(i.author),
           finalizedAt: str(i.finalizedAt, '確定の日時'),
           clinicalAt: str(i.clinicalAt, '指導を始めた時刻'),

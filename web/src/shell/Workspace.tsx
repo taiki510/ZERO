@@ -312,6 +312,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   }, [])
   /** 左の列の栄養指導の記録・未読の件数（件数だけの口。7.7 の A4）。'error' は読めなかった。 */
   const [nutritionUnread, setNutritionUnread] = useState<number | 'error' | null>(null)
+  /** 未読の一覧を開いた回。一覧を出したまま左の列の［栄養指導の記録・未読］をもう一度押したときも、読み直す。 */
+  const [nutritionUnreadVisit, setNutritionUnreadVisit] = useState(0)
   /** 過去の記録を、種類で絞って開く（［過去の栄養指導をすべて見る］）。左の列から開いたら絞らない。 */
   const [historyFilter, setHistoryFilter] = useState<{ filter: HistoryFilter; n: number }>({ filter: noHistoryFilter, n: 0 })
   const [searchFocus, setSearchFocus] = useState(0)
@@ -959,6 +961,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         if (next !== 'search') setSearchNotice(null)
         // 栄養指導の一覧に戻ったら、開いていた依頼の回を終える（14.4 の6）。
         if (next === 'nutritionList') setNutritionOpen(null)
+        if (next === 'nutritionUnread') setNutritionUnreadVisit((n) => n + 1)
         if (next === 'history') setHistoryFilter((h) => ({ filter: noHistoryFilter, n: h.n + 1 }))
         // 行き先の列から継続管理を開いたときは、抽出してから一覧を読む（12.4 の1）。
         if (next === 'care') setCareList((l) => ({ mode: 'extract', n: l.n + 1 }))
@@ -1919,7 +1922,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               ) : (
                 denied
               ))}
-            {view === 'nutritionUnread' && (showsNutritionUnread ? <NutritionUnreadScreen onOpen={openUnreadNutrition} onLoaded={loadNutritionUnread} /> : denied)}
+            {view === 'nutritionUnread' && (showsNutritionUnread ? <NutritionUnreadScreen key={nutritionUnreadVisit} onOpen={openUnreadNutrition} onLoaded={loadNutritionUnread} /> : denied)}
             {view === 'nutritionReading' &&
               opened !== null &&
               nutritionReadingHere !== null &&

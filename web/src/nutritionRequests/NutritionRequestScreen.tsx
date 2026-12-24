@@ -55,7 +55,11 @@ export function NutritionRequestScreen({ patient, nutritionRequestId, accessReas
   const [justAccepted, setJustAccepted] = useState(false)
   useEffect(() => {
     if (!justAccepted) return
-    const timer = window.setTimeout(() => setJustAccepted(false), afterAcceptMs)
+    const timer = window.setTimeout(() => {
+      setJustAccepted(false)
+      // 2回押しの2回目が押せないボタンに当たると、フォーカスが知らせから外れて body に落ちる。落ちたときだけ知らせへ戻す（UI-7-6）
+      if (document.activeElement === document.body) messageRef.current?.focus()
+    }, afterAcceptMs)
     return () => window.clearTimeout(timer)
   }, [justAccepted])
   /** 読みの通し番号。書き込みを送るとき・部品が消えるときも進め、前に頼んだ読みの応答を捨てる。 */
