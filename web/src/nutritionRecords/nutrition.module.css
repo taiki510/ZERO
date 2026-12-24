@@ -433,3 +433,24 @@
   height: auto;
   padding: var(--zero-space-2) var(--zero-space-4);
 }
+
+/* 診察画面の参照の面 */
+.refTab {
+  display: grid;
+  gap: var(--zero-space-2);
+}
+
+.refRows {
+  display: grid;
+  gap: var(--zero-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.refRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--zero-space-2);
+}

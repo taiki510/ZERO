@@ -17,6 +17,7 @@ import styles from './ExamScreen.module.css'
 import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../diseases/DiseasePanel'
 import { PrescriptionPanel, type PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
 import { LabOrderPanel, type LabSummary } from '../labOrders/LabOrderPanel'
+import { NutritionReferenceTab, type NutritionPick } from '../nutritionRecords/NutritionReferenceTab'
 import { NutritionRequestPanel, type NutritionSummary, type NutritionUnsaved } from '../nutritionRequests/NutritionRequestPanel'
 import { timingLabels as labTimingLabels } from '../labOrders/format'
 import { NextVisitGuidePanel, type GuideDirty } from '../nextVisit/NextVisitGuidePanel'
@@ -220,7 +221,7 @@ function openDraftsText(body: Readonly<Record<string, unknown>>): string {
   return `${names.map((n) => `${n}の下書き`).join('・')}があります。確定するか破棄してから、記録を確定してください。`
 }
 /** 参照の面のタブ（5.2 の X.参照）。 */
-type RefTab = 'today' | 'past' | 'lab' | 'background'
+type RefTab = 'today' | 'past' | 'lab' | 'nutrition' | 'background'
 
 /**
  * 見出しの行が折れて増えた高さを、右の列（記録の面｜指示の面）の行の割り当てに足す（PR #924 の M3）。
@@ -376,6 +377,16 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const registerLabFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
     labFlush.current = flush
   }, [])
+  /** 参照の「栄養指導」（nutrition-records.md 15.10）。依頼の札の［記録を読む］は、画面を移らずにこのタブで開く。 */
+  const canReadNutrition = useHasPermission('record.nutrition.write.view')
+  const [nutritionOpenCount, setNutritionOpenCount] = useState(0)
+  const [nutritionPick, setNutritionPick] = useState<NutritionPick | null>(null)
+  const [nutritionAttention, setNutritionAttention] = useState<number | null>(null)
+  const readNutrition = (recordId: string) => {
+    setNutritionPick((p) => ({ recordId, n: (p?.n ?? 0) + 1 }))
+    if (refTab !== 'nutrition') setNutritionOpenCount((n) => n + 1)
+    setRefTab('nutrition')
+  }
   /** タブを移る。処方のタブに移るときは帯2のアレルギーを読み直す（R2）。 */
   const selectTab = (next: OrderTab) => {
     if (next === 'prescription' && tab !== 'prescription') onRereadAllergy?.()
@@ -1284,6 +1295,29 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     { id: 'today', label: '本日と前回', panel: loaded?.today ?? loadingNote },
     { id: 'past', label: '前回まで', panel: loaded?.past ?? loadingNote },
     ...labTab(loaded !== null),
+    ...(canReadNutrition
+      ? [
+          {
+            id: 'nutrition',
+            label: nutritionAttention === null || nutritionAttention === 0 ? '栄養指導' : `栄養指導（未読 ${nutritionAttention}）`,
+            panel:
+              loaded === null ? (
+                loadingNote
+              ) : (
+                <NutritionReferenceTab
+                  patient={patient}
+                  accessReason={accessReason}
+                  serviceDate={encounter?.serviceDate ?? ''}
+                  active={refTab === 'nutrition'}
+                  openCount={nutritionOpenCount}
+                  pick={nutritionPick}
+                  onAttention={setNutritionAttention}
+                  onChanged={() => setNrReload((n) => n + 1)}
+                />
+              ),
+          },
+        ]
+      : []),
     { id: 'background', label: '病名・既往歴', panel: loaded?.background ?? loadingNote },
   ]
   const refPane = (items: TabItem[]) => (
@@ -1294,6 +1328,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         selectedId={refTab}
         onSelect={(id) => {
           if (id === 'lab' && refTab !== 'lab') setLabOpenCount((n) => n + 1)
+          if (id === 'nutrition' && refTab !== 'nutrition') setNutritionOpenCount((n) => n + 1)
           setRefTab(id as RefTab)
         }}
         keepMounted
@@ -1739,6 +1774,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                     registerFlush={registerNrFlush}
                     reloadToken={nrReload}
                     revertable={revertable}
+                    onReadRecord={canReadNutrition ? readNutrition : undefined}
                   />
                 ),
               },

@@ -5,6 +5,7 @@
 // 行ごとにボタンを並べず、選んだ行の患者を「選んだ行の操作の帯」に大きく出してから操作させる（隣の行を押す誤りを防ぐ。UI-2-6）。
 // 選んだ行は受付IDで持つ（行の位置で持たない。読み直しで並びが変わっても帯の患者は変わらない。5.3、HZ-010）。
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
+import { remainingRecordsText } from './remainingRecords'
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useHasPermission } from '../auth/permissions'
 import { guideMark, guideText, nextAppointmentText } from '../nextVisit/format'
@@ -974,10 +975,11 @@ function CancelDialog({ row, onClose, onDone }: CancelProps) {
       }
       const p = r.problem
       if (p.status === 409 && p.type === 'encounter-has-records') {
+        const remaining = remainingRecordsText(p.body.remainingRecordKinds)
         // 16.9：「下書きなら破棄」だけを示さない（記録をすべて取消した受付で残るのが確定した処方なら、医師に破棄する下書きはない）。
         const lead = row.recordsAllVoided ? 'この受付の医師の記録はすべて取消されていますが、処方が残っている可能性があります。' : ''
         setFinal({
-          text: `${lead}この受付には、記録か処方（確定したもの・下書き）が残っているため、取り消せません。記録をすべて取消しても、処方は取消されません。どれが残っているかを、診察した医師に確かめてもらってください（下書きなら、書いた医師が破棄すると取り消せます）。`,
+          text: remaining !== null ? `${lead}${remaining}` : `${lead}この受付には、記録か処方（確定したもの・下書き）が残っているため、取り消せません。記録をすべて取消しても、処方は取消されません。どれが残っているかを、診察した医師に確かめてもらってください（下書きなら、書いた医師が破棄すると取り消せます）。`,
           reloadList: true,
         })
       } else if (p.status === 409 && p.type === 'encounter-billing-submitted') {

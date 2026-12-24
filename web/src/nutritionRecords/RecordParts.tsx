@@ -52,8 +52,8 @@ export function RecordFacts({ record, request, now }: { record: { clinicalAt: st
 }
 
 /** 依頼した医師から見た状態の札（15.8）。未読・取消（未確かめ）は目に留まる形、読んだものは静かな形。 */
-export function ReadStateLabel({ state }: { state: string }) {
-  const text = readStateText(state)
+export function ReadStateLabel({ state, unreadText }: { state: string; unreadText?: string }) {
+  const text = state === 'unread' && unreadText !== undefined ? unreadText : readStateText(state)
   if (isUnread(state) || state === 'voided_unacknowledged') return <StateLabel kind="unconfirmed">{text}</StateLabel>
   if (state === 'voided') return <StateLabel kind="voided">{text}</StateLabel>
   if (state === 'read') return <StateLabel kind="acknowledged">{text}</StateLabel>

@@ -228,6 +228,8 @@ export type CancelledRequest = RequestText & {
   readonly reason: string
   readonly cancelledBy: StaffRef
   readonly cancelledAt: string
+  /** 結び付いていた記録のうち、確定した後に取消したもの（未確かめの知らせ。HZ-517）。 */
+  readonly voidedRecords: LinkedRecords['voided']
 }
 
 export type RequestDraft = RequestText & { readonly nutritionRequestId: string; readonly revision: number; readonly lastDraftedAt: string }
@@ -278,6 +280,7 @@ export function parseEncounterRequests(value: unknown): EncounterNutritionReques
         reason: str(c.reason, '取消の理由'),
         cancelledBy: parseStaff(c.cancelledBy),
         cancelledAt: str(c.cancelledAt, '取消の日時'),
+        voidedRecords: c.records === undefined || c.records === null ? [] : parseRecords(c.records).voided,
       }
     }),
     myDrafts: list(r.myDrafts).map((v) => {
