@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：栄養指導の記録の状態ごとの表示（#1126）</title>
+<link rel="stylesheet" href="ng.css">
+</head>
+<body>
+<!-- docs/specs/nutrition-records.md 15.11 の見本。画面の器ではなく、状態の台紙。値・氏名はすべて架空。 -->
+<div class="ng-sheet">
+  <section>
+    <h1>N：受付がない（書き始められない）</h1>
+    <div class="notice info"><b>お知らせ</b><span>この患者には、本日と14日前までの受付がないため、記録を書き始められません。受付をした後に［読み直す］を押してください。15日以上前の指導は、この方法では書けません（今日の受付に書くと、今日の指導として残ります）。</span></div>
+  </section>
+  <section>
+    <h1>N：受付が2つ以上（本日が2つ、または［別の日の受付を選ぶ］を押した後）</h1>
+    <fieldset class="ng-picks"><legend>どの受付の指導ですか</legend><label class="ng-pick"><input type="radio" name="e"><span><b>2026/12/12（本日） 09:55 受付　糖尿病内科</b><span class="row2">担当 架空 一郎　診察終了</span></span></label><label class="ng-pick"><input type="radio" name="e"><span><b>2026/12/12（本日） 14:10 受付　内科</b><span class="row2">担当 架空 二郎　受付済み</span></span></label></fieldset>
+  </section>
+  <section>
+    <h1>N：「依頼なし」を選び、結び付けられる依頼がある</h1>
+    <div class="notice caution"><b>注意</b><span>この患者には、引き受けた依頼が2件あります。その依頼の指導なら、依頼を選んでください。</span></div>
+  </section>
+  <section>
+    <h1>N：「依頼なし」を選び、引き受けていない依頼がある</h1>
+    <div class="notice caution"><b>注意</b><span>この患者には、まだ引き受けていない依頼が1件あります。その依頼の指導なら、先に依頼を引き受けてください。<br><button class="quiet">栄養指導の一覧を開く</button></span></div>
+  </section>
+  <section>
+    <h1>N：依頼の画面で選んだ依頼と、別の依頼の書きかけがある（自動で開かない）</h1>
+    <div class="notice caution"><b>注意</b><span>選んだ依頼（架空 二郎 11/14 11:02 確定）とは別の書きかけがあります。選んだ依頼の指導を、この書きかけに書かないでください。</span></div>
+    <article class="ng-card"><div class="ng-head"><b>2026/12/12（本日） 09:55 受付　糖尿病内科</b><span class="state draft">下書き</span><span class="spacer"></span><button>開く</button></div><p>別の依頼の書きかけ　依頼：架空 一郎（2026/12/12 10:21 確定）　<span class="sub">12/12 10:40 に書き始めた</span></p></article>
+    <p>本日 09:55 の受付では、この書きかけを確定するか破棄するまで、新しい記録を書き始められません。</p>
+    <p><button>別の指導の記録を新しく書く</button></p>
+  </section>
+  <section>
+    <h1>N：確定した記録の札。その記録の訂正の下書きがある</h1>
+    <article class="ng-card"><div class="ng-head"><span class="state confirmed">確定</span><span class="sub">架空 栄子 12/12 10:32</span><span class="spacer"></span><button class="quiet">版を見る</button><button class="quiet">書きかけの訂正を開く</button></div><p class="sub">取消にするには、先に訂正をやめてください。</p></article>
+  </section>
+  <section>
+    <h1>N：保存できない</h1>
+    <div class="notice error" role="alert"><b>エラー</b><span>保存できませんでした。入力は残っています。通信を確かめて、もう一度［下書きを保存する］を押してください。</span></div>
+  </section>
+  <section>
+    <h1>N：確定できたか分からない</h1>
+    <div class="notice caution" role="alert"><b>注意</b><span>確定できたか確かめられませんでした。［読み直す］を押して、「確定」になっているかを見てください。<br><button>読み直す</button></span></div>
+  </section>
+  <section>
+    <h1>N：書き始める前の画面を開いている間に、依頼が取消された</h1>
+    <div class="notice caution" role="alert"><b>注意</b><span>この依頼は取消されました。この依頼では書き始められません。</span></div>
+  </section>
+  <section>
+    <h1>医師：書きかけ・確定した記録がある依頼を取消そうとしたとき（N には何も出ない）</h1>
+    <div class="notice error" role="alert"><b>エラー</b><span>取消していません。栄養指導の記録があるため、取消できません。指導が正しく行われているなら、依頼は取消さずに残してください。別の患者に出したなど、依頼が誤っていたときは、書いた管理栄養士（架空 栄子）に直接伝えて、書きかけの破棄か、記録の取消をしてもらってください。その後で取消できます。</span></div>
+  </section>
+  <section>
+    <h1>N：取消した記録（中身は畳む）</h1>
+    <article class="ng-card voided"><div class="ng-head"><span class="state voided">取消</span><span class="sub">架空 栄子 12/12 11:40</span><span class="spacer"></span><button class="quiet">取消した内容を見る</button></div><p>取消の理由：別の患者に書いた。</p></article>
+  </section>
+  <section>
+    <h1>N・NQ1：この依頼に、別の管理栄養士の書きかけだけがある</h1>
+    <div class="notice caution"><b>注意</b><span>別の管理栄養士（架空 菜々）の書きかけがあります。二重に書かないよう、書いている職員に確かめてください。</span></div>
+  </section>
+  <section>
+    <h1>N：書きかけがあるか読めない（書き始めるボタンを出さない）</h1>
+    <div class="notice error" role="alert"><b>エラー</b><span>書きかけの記録があるか確かめられませんでした。<br><button>読み直す</button></span></div>
+  </section>
+  <section>
+    <h1>N：この受付に、別の管理栄養士の下書きがある</h1>
+    <p><span class="state draft">下書きあり（架空 菜々）</span> 中身は、確定するまで見られません。</p>
+  </section>
+  <section>
+    <h1>医師：未読が0件</h1>
+    <p>読んでいない栄養指導の記録はありません。</p>
+  </section>
+  <section>
+    <h1>医師：取消（未確かめ）を開いたとき</h1>
+    <article class="ng-card voided"><div class="ng-head"><span class="mark caution">取消（未確かめ）</span><span class="sub">架空 栄子 12/10 16:40</span></div><p>前に読んだ記録が取消されました。前に読んだ内容で判断していないか確かめてください。</p><p>取消の理由：別の患者に書いた。</p><p><button class="quiet">取消した内容を見る</button></p></article><div class="screen-foot"><span class="sub">対象：0000214　架空 晴子</span><span class="spacer"></span><button class="primary">取消を確かめたと記録する</button></div>
+  </section>
+  <section>
+    <h1>医師：読む間に訂正された</h1>
+    <div class="notice caution" role="alert"><b>注意</b><span>この記録は、読んでいる間に訂正されました。第2版を読み込みました。読んでから、もう一度［読んだ］を押してください。</span></div>
+  </section>
+  <section>
+    <h1>診察画面「依頼」の札（X.指示）</h1>
+    <article class="ng-card"><div class="ng-head"><span class="state confirmed">確定</span><span class="state plain">記録あり（1件）</span><span class="state unconfirmed">栄養指導の記録あり（未読）</span><span class="spacer"></span><button class="quiet">記録を読む</button></div><p>目的：間食の量と時間を見直したい。…</p></article>
+  </section>
+  <section>
+    <h1>診察画面「依頼」の札：読んだ記録が取消された（頼み A7 が要る）</h1>
+    <article class="ng-card"><div class="ng-head"><span class="state confirmed">確定</span><span class="state plain">引き受け済み（記録なし）</span><span class="mark caution">取消（未確かめ）</span><span class="spacer"></span><button class="quiet">記録を読む</button></div><p>目的：間食の量と時間を見直したい。…</p></article>
+  </section>
+  <section>
+    <h1>過去の記録（H）の行：依頼した医師</h1>
+    <article class="ng-card"><div class="ng-head"><b>診療の日時 2026/12/12 10:40　栄養指導の記録</b><span class="state confirmed">確定</span><span class="state unconfirmed">未読</span><span class="spacer"></span><button class="quiet">開いて読む</button></div><p>管理栄養士 架空 栄子　30分　個別　依頼：架空 一郎</p></article>
+  </section>
+  <section>
+    <h1>過去の記録（H）の行：依頼なし・自分の記録</h1>
+    <article class="ng-card"><div class="ng-head"><b>診療の日時 2026/12/10 15:00　栄養指導の記録</b><span class="state confirmed">確定</span><span class="spacer"></span><button class="quiet">版を見る</button><button class="quiet">栄養指導の画面で開く</button></div><p>管理栄養士 架空 栄子　20分　集団　依頼なし</p></article>
+  </section>
+  <section>
+    <h1>受付の取消が止まるとき（受付一覧）</h1>
+    <div class="notice error" role="alert"><b>エラー</b><span>この受付には、栄養指導の記録・処方が残っているため、取り消せません。栄養指導の記録は、書いた管理栄養士に頼んでください（確定した記録は取消、書きかけは破棄）。処方は、診察した医師に確かめてもらってください。</span></div>
+  </section>
+</div>
+</body>
+</html>
