@@ -127,6 +127,12 @@ public interface IEncounterDirectory
     /// （docs/specs/diseases.md 15.4・15.5.2、REQ-406 の19）。状態の集まりは、Orders の病名を付ける・変える操作が受ける状態と同じ（試験で照らす）。
     /// </summary>
     Task<IReadOnlyList<EncounterSummary>> ListAddableOfPatientAsync(PatientId patient, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 患者の、診療日が <paramref name="firstDate"/> から <paramref name="lastDate"/> まで（両端を含む）の受付（取消を除く）。診療日の新しい順、同じ日は受付時刻の新しい順。
+    /// 患者の条件は SQL に入れる（同じ読みの別の患者の受付を混ぜない。HZ-010）。栄養指導の記録を書く受付を選ぶために読む（docs/specs/nutrition-records.md 7.6・7.7、#1126）。
+    /// </summary>
+    Task<IReadOnlyList<EncounterSummary>> ListOfPatientAsync(PatientId patient, DateOnly firstDate, DateOnly lastDate, CancellationToken cancellationToken);
 }
 
 /// <summary>

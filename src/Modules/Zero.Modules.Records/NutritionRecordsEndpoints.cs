@@ -36,6 +36,9 @@ internal static partial class RecordsEndpoints
         api.MapPost("/nutrition-records/{recordId}/void", NutritionVoidAsync).RequireOperation(Operation.NutritionRecordWrite);
         api.MapPost("/nutrition-records/{recordId}/discard", NutritionDiscardAsync).RequireOperation(Operation.NutritionRecordWrite);
         api.MapGet("/nutrition-records/unread", NutritionUnreadAsync).RequireOperation(Operation.NutritionRecordWriteView);
+        // 左の列の件数。自動の読み直しから呼ぶので無操作の時刻を進めず、患者の情報を返さないので閲覧の記録も積まない（6.7、#1126 の A4）。
+        api.MapGet("/nutrition-records/unread/count", NutritionUnreadCountAsync).RequireOperation(Operation.NutritionRecordWriteView)
+            .WithMetadata(DoesNotExtendSessionMetadata.Instance);
         api.MapPost("/nutrition-records/{recordId}/reads", NutritionMarkReadAsync).RequireOperation(Operation.NutritionRecordWriteView);
         api.MapPost("/nutrition-records/{recordId}/void-acknowledgements", NutritionAckVoidAsync).RequireOperation(Operation.NutritionRecordWriteView);
     }
@@ -75,17 +78,40 @@ internal static partial class RecordsEndpoints
     }
 
     /// <summary>依頼の表示（依頼のない記録は null。画面は「依頼なし」と出す。7.2・7.4）。</summary>
-    private static JsonObject? NutritionRequestJson(ClinicalRecordRow record, Func<StaffId, object> names) =>
+    private static JsonObject? NutritionRequestJson(
+        ClinicalRecordRow record, IReadOnlyDictionary<NutritionRequestRef, DateTimeOffset> requestDates, Func<StaffId, object> names) =>
         record.NutritionRequestId is { } request && record.NutritionRequestedBy is { } by
             ? new JsonObject
             {
                 ["nutritionRequestId"] = request.Value,
                 ["requestedBy"] = JsonSerializer.SerializeToNode(names(by), NutritionJson),
+                // 依頼の確定の日時（同じ医師の依頼が2つある患者で見分ける）。引けなければ null にし、例外にしない（7.7）。
+                ["finalizedAt"] = requestDates.TryGetValue(request, out var at) ? JsonSerializer.SerializeToNode(at, NutritionJson) : null,
             }
             : null;
 
+    /// <summary>記録の結び付いた依頼の確定の日時を、応答の記録の分をまとめて1回で読む（7.7）。結び付いた記録がなければ読まない。</summary>
+    private static async Task<IReadOnlyDictionary<NutritionRequestRef, DateTimeOffset>> NutritionRequestDatesAsync(
+        INutritionRequestLinks links, IEnumerable<ClinicalRecordRow> records, CancellationToken ct)
+    {
+        var refs = records.Where(r => r.NutritionRequestId is not null).Select(r => r.NutritionRequestId!.Value).Distinct().ToList();
+        return refs.Count == 0 ? new Dictionary<NutritionRequestRef, DateTimeOffset>() : await links.GetFinalizedAtAsync(refs, ct);
+    }
+
+    /// <summary>時系列の栄養指導の行に、読んだ職員の読みの状態を足す（7.4、#1126 の A6）。ほかの種類の行には項目を足さない。</summary>
+    private static object WithNutritionReadState(object row, NutritionRecordReadState? state)
+    {
+        if (row is JsonObject json)
+        {
+            json["readStateForViewer"] = state is { } s ? NutritionRecordReadStateCodes.Of(s) : null;
+        }
+
+        return row;
+    }
+
     /// <summary>栄養指導の記録の行に、時間・形・依頼を足す（医師の記録の行は変えない。7.4）。</summary>
-    private static object WithNutritionFields(ClinicalRecordRow record, short? minutes, string? form, Func<StaffId, object> names, object row)
+    private static object WithNutritionFields(
+        ClinicalRecordRow record, short? minutes, string? form, IReadOnlyDictionary<NutritionRequestRef, DateTimeOffset> requestDates, Func<StaffId, object> names, object row)
     {
         if (record.RecordType != RecordCodes.NutritionGuidance)
         {
@@ -95,17 +121,17 @@ internal static partial class RecordsEndpoints
         var json = JsonSerializer.SerializeToNode(row, NutritionJson)!.AsObject();
         json["guidanceMinutes"] = minutes;
         json["guidanceForm"] = form;
-        json["nutritionRequest"] = NutritionRequestJson(record, names);
+        json["nutritionRequest"] = NutritionRequestJson(record, requestDates, names);
         return json;
     }
 
     /// <summary>版の一覧・中身の栄養指導の項目（7.4）。読んだ職員が依頼した医師なら readStateForViewer と、その職員が既読にした版の ID の一覧。</summary>
     private static async Task<JsonObject> NutritionVersionsExtrasAsync(
-        object result, ClinicalRecordRow record, RecordVersionRow? one, RecordStore store, NutritionRecordStore nutrition, Func<StaffId, object> names,
-        CancellationToken ct)
+        object result, ClinicalRecordRow record, RecordVersionRow? one, RecordStore store, NutritionRecordStore nutrition, INutritionRequestLinks links,
+        Func<StaffId, object> names, CancellationToken ct)
     {
         var json = JsonSerializer.SerializeToNode(result, NutritionJson)!.AsObject();
-        json["nutritionRequest"] = NutritionRequestJson(record, names);
+        json["nutritionRequest"] = NutritionRequestJson(record, await NutritionRequestDatesAsync(links, [record], ct), names);
         if (one is not null)
         {
             json["guidanceMinutes"] = one.GuidanceMinutes;
@@ -408,7 +434,7 @@ internal static partial class RecordsEndpoints
 
     private static async Task<IResult> NutritionListAsync(
         EncounterId encounterId, string? accessReason, RecordStore store, IEncounterDirectory encounters, IStaffDirectory staffDirectory,
-        IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
+        IPatientAccessAudit access, INutritionRequestLinks links, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         var now = await store.NowAsync(ct);
         var summary = await encounters.GetAsync(encounterId, ct);
@@ -439,7 +465,8 @@ internal static partial class RecordsEndpoints
         var voidings = await store.Db.Voidings.AsNoTracking().Where(x => ids.Contains(x.RecordId)).ToListAsync(ct);
         var names = await StaffRefsAsync(staffDirectory, records.Select(r => r.Author).Concat(drafts.Select(d => d.Author))
             .Concat(versions.SelectMany(v => new[] { v.Author, v.FinalizedBy })).Concat(voidings.Select(x => x.VoidedBy))
-            .Concat(records.Where(r => r.NutritionRequestedBy is not null).Select(r => r.NutritionRequestedBy!.Value)), ct);
+            .Concat(records.Where(r => r.NutritionRequestedBy is not null).Select(r => r.NutritionRequestedBy!.Value)).Append(summary.AttendingPhysician), ct);
+        var requestDates = await NutritionRequestDatesAsync(links, records, ct);
 
         var finalizedVersions = new List<object>();
         var myDrafts = new List<object>();
@@ -448,7 +475,7 @@ internal static partial class RecordsEndpoints
         {
             if (versions.Where(v => v.RecordId == record.Id).MaxBy(v => v.VersionNumber) is { } v)
             {
-                finalizedVersions.Add(WithNutritionFields(record, v.GuidanceMinutes, v.GuidanceForm, names, new
+                finalizedVersions.Add(WithNutritionFields(record, v.GuidanceMinutes, v.GuidanceForm, requestDates, names, new
                 {
                     recordId = record.Id.Value,
                     versionId = v.Id.Value,
@@ -470,7 +497,7 @@ internal static partial class RecordsEndpoints
             {
                 if (d.Author == staff)
                 {
-                    myDrafts.Add(WithNutritionFields(record, d.GuidanceMinutes, d.GuidanceForm, names, new
+                    myDrafts.Add(WithNutritionFields(record, d.GuidanceMinutes, d.GuidanceForm, requestDates, names, new
                     {
                         recordId = record.Id.Value,
                         versionNumber = d.VersionNumber,
@@ -479,6 +506,8 @@ internal static partial class RecordsEndpoints
                         author = names(d.Author),
                         clinicalAt = d.ClinicalAt,
                         clinicalAtOutsideServiceDate = RecordStore.ServiceDateOf(d.ClinicalAt) != summary.ServiceDate,
+                        // 版1を書き始めた日時（記録の作成の時刻）。訂正を書き始めた日時は DB にないので null（7.7）。
+                        draftStartedAt = d.VersionNumber == 1 ? record.CreatedAt : (DateTimeOffset?)null,
                         lastDraftedAt = d.LastDraftedAt,
                         subjective = d.Subjective,
                         objective = d.Objective,
@@ -501,6 +530,8 @@ internal static partial class RecordsEndpoints
         {
             encounterId = summary.EncounterId.Value,
             patientId = summary.PatientId.Value,
+            serverNow = now,
+            encounter = NutritionEncounterView.Of(summary, names(summary.AttendingPhysician)),
             finalizedVersions,
             myDrafts,
             otherDrafts,
@@ -521,7 +552,7 @@ internal static partial class RecordsEndpoints
         RecordStore store, NutritionRecordStore nutrition, IPatientDirectory patients, IStaffDirectory staffDirectory, IUnitOfWork unitOfWork, IAuditRecorder recorder,
         CancellationToken ct)
     {
-        await unitOfWork.BeginAsync(ct);
+        var today = RecordStore.ServiceDateOf(await store.NowAsync(ct));
         var staff = store.CurrentStaff;
         // 範囲は今の職員が依頼した医師である記録だけ（依頼した医師でない職員は空）。中身を返さないので閲覧の記録（OpenAsync）は呼ばない（6.7）。
         // 識別情報を返すので、一覧を読んだ記録（患者IDなし）を1件残す（patients.md 5節の表の行。記録をコミットできなければ一覧を返さない）。
@@ -554,7 +585,9 @@ internal static partial class RecordsEndpoints
                     name = banner.Name,
                     nameKana = banner.NameKana,
                     birthDate = banner.BirthDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                    age = PatientAge.On(banner.BirthDate, today),
                     sex = SexCodeOf(banner.Sex),
+                    hasSameKana = banner.HasSameKana,
                 },
                 nutritionRequestId = x.Record.NutritionRequestId?.Value,
                 state = NutritionRecordReadStateCodes.Of(states[x.Record.Id]),
@@ -571,6 +604,15 @@ internal static partial class RecordsEndpoints
         recorder.Record(new AuditEvent(AuditAction.RecordNutritionUnreadViewed, AuditOutcome.Succeeded));
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(new { items, truncated });
+    }
+
+    /// <summary>未読の件数だけ（6.7 の最後、#1126 の A4）。一覧と同じ集まりを数え、一覧の上限では切らない。依頼した医師でない職員は 0。</summary>
+    private static async Task<IResult> NutritionUnreadCountAsync(RecordStore store, NutritionRecordStore nutrition, IUnitOfWork unitOfWork, CancellationToken ct)
+    {
+        await unitOfWork.BeginAsync(ct);
+        var count = (await nutrition.UnreadForAsync(store.CurrentStaff, ct)).Count;
+        await unitOfWork.RollbackAsync(ct); // 何も書かない
+        return Results.Ok(new { count });
     }
 
     // ---- 既読と取消の確かめ（6.6） ----

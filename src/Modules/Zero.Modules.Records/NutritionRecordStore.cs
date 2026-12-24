@@ -10,8 +10,18 @@ namespace Zero.Modules.Records;
 /// （<see cref="ReadStatesAsync"/>）で決める。未読の一覧・依頼の読みの要約・版の読みが同じ照会を通る。公開の読み <see cref="INutritionRecordFacts"/> を実装する。
 /// どれも作業の単位のトランザクションの中で動く。中身（4欄）は返さない。
 /// </summary>
-internal sealed class NutritionRecordStore(RecordsDbContext db, IUnitOfWork unitOfWork, RecordStore records) : INutritionRecordFacts
+internal sealed class NutritionRecordStore(RecordsDbContext db, IUnitOfWork unitOfWork, RecordStore records) : INutritionRecordFacts, IEncounterRecordPresence
 {
+    /// <summary>受付の取消の 409 で残っている種類として示す符号（7.7 の A5、#1126。頼む相手が管理栄養士なので、医師の記録と分ける）。</summary>
+    public string RecordKind => "nutrition_record";
+
+    /// <summary>受付に生きている栄養指導の記録が1件でもあるか（受付の取消の確かめ。<see cref="RecordStore.HasAnyRecordAsync"/> と合わせて全部の種類を数える）。</summary>
+    public async Task<bool> HasAnyRecordAsync(EncounterId encounter, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        return await records.LiveRecords.AnyAsync(r => r.EncounterId == encounter && r.RecordType == RecordCodes.NutritionGuidance, cancellationToken);
+    }
+
     /// <summary>記録ごとの、依頼した医師の読みの状態を決めるための事実。</summary>
     private sealed record StateFacts(RecordId RecordId, StaffId RequestedBy, int LatestVersionNumber, bool Voided, IReadOnlySet<int> ReadVersionNumbers, bool Acknowledged);
 
@@ -90,9 +100,10 @@ internal sealed class NutritionRecordStore(RecordsDbContext db, IUnitOfWork unit
     // ---- 公開の読み（4.2） ----
 
     public async Task<IReadOnlyDictionary<NutritionRequestRef, NutritionRequestRecordSummary>> GetByRequestsAsync(
-        IReadOnlyCollection<NutritionRequestRef> requests, StaffId? viewer, CancellationToken cancellationToken)
+        IReadOnlyCollection<NutritionRequestRef> requests, NutritionSummaryViewer viewer, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(requests);
+        ArgumentNullException.ThrowIfNull(viewer);
         await unitOfWork.BeginAsync(cancellationToken);
         var ids = requests.Distinct().Select(r => (NutritionRequestRef?)r).ToList();
         var linked = await db.Records.AsNoTracking()
@@ -101,10 +112,11 @@ internal sealed class NutritionRecordStore(RecordsDbContext db, IUnitOfWork unit
         var recordIds = linked.Select(r => r.Id).ToList();
         var versions = await db.Versions.AsNoTracking().Where(v => recordIds.Contains(v.RecordId))
             .Select(v => new { v.RecordId, v.VersionNumber, v.FinalizedAt, v.ClinicalAt, v.Author }).ToListAsync(cancellationToken);
-        var voided = (await db.Voidings.AsNoTracking().Where(x => recordIds.Contains(x.RecordId)).Select(x => x.RecordId).ToListAsync(cancellationToken)).ToHashSet();
+        var voided = (await db.Voidings.AsNoTracking().Where(x => recordIds.Contains(x.RecordId)).Select(x => new { x.RecordId, x.VoidedAt }).ToListAsync(cancellationToken))
+            .ToDictionary(x => x.RecordId, x => x.VoidedAt);
         var liveDrafts = await records.LiveDrafts.Where(d => recordIds.Contains(d.RecordId))
-            .Select(d => new { d.RecordId, d.Author }).ToListAsync(cancellationToken);
-        var states = viewer is { } who
+            .Select(d => new { d.RecordId, d.Author, d.VersionNumber, d.LastDraftedAt }).ToListAsync(cancellationToken);
+        var states = viewer.ReadStatesOf is { } who
             ? await ReadStatesAsync(recordIds, who, cancellationToken)
             : new Dictionary<RecordId, NutritionRecordReadState>();
 
@@ -120,33 +132,75 @@ internal sealed class NutritionRecordStore(RecordsDbContext db, IUnitOfWork unit
 
             var finalized = new List<(NutritionRecordSummaryItem Item, DateTimeOffset FirstFinalizedAt)>();
             var live = new List<NutritionLiveRecord>();
+            var voidedItems = new List<NutritionVoidedRecordItem>();
+            var myDrafts = new List<(NutritionMyDraftItem Item, DateTimeOffset LastDraftedAt)>();
+            var otherAuthors = new HashSet<StaffId>();
             var openDrafts = 0;
             foreach (var r in mine)
             {
                 var vs = versions.Where(v => v.RecordId == r.Id).ToList();
                 var hasDraft = liveDrafts.Any(d => d.RecordId == r.Id);
-                openDrafts += liveDrafts.Count(d => d.RecordId == r.Id);
-                var isVoided = voided.Contains(r.Id);
+                foreach (var d in liveDrafts.Where(d => d.RecordId == r.Id))
+                {
+                    openDrafts++;
+                    if (viewer.DraftsOf == d.Author)
+                    {
+                        myDrafts.Add((new NutritionMyDraftItem(r.Id, r.EncounterId!.Value, d.VersionNumber), d.LastDraftedAt));
+                    }
+                    else
+                    {
+                        otherAuthors.Add(d.Author); // 書き手だけ。記録 ID・受付・時刻は渡さない（REQ-302 の4）
+                    }
+                }
+
+                // 依頼した医師本人のときだけ値を返す（ReadStatesAsync が今の職員で絞るのに加えて、ここでも照らす）。
+                NutritionRecordReadState? stateForViewer = viewer.ReadStatesOf is { } reader && r.NutritionRequestedBy == reader && states.TryGetValue(r.Id, out var s) ? s : null;
+                var isVoided = voided.TryGetValue(r.Id, out var voidedAt);
                 if (vs.Count > 0 && !isVoided)
                 {
                     var latest = vs.MaxBy(v => v.VersionNumber)!;
                     finalized.Add((new NutritionRecordSummaryItem(
-                        r.Id, latest.VersionNumber, latest.Author, latest.FinalizedAt, latest.ClinicalAt, false,
-                        r.NutritionRequestedBy == viewer && states.TryGetValue(r.Id, out var s) ? s : null), vs.Min(v => v.FinalizedAt)));
+                        r.Id, latest.VersionNumber, latest.Author, latest.FinalizedAt, latest.ClinicalAt, false, stateForViewer), vs.Min(v => v.FinalizedAt)));
                     live.Add(new NutritionLiveRecord(r.Id, r.Author, "finalized"));
+                }
+                else if (vs.Count > 0)
+                {
+                    var latest = vs.MaxBy(v => v.VersionNumber)!;
+                    voidedItems.Add(new NutritionVoidedRecordItem(r.Id, latest.VersionNumber, latest.Author, voidedAt, stateForViewer));
+                    if (hasDraft)
+                    {
+                        live.Add(new NutritionLiveRecord(r.Id, r.Author, "finalized")); // 取消の後に下書きは残らない（所有者のトリガー）。残っていれば今までどおり生きていると数える
+                    }
                 }
                 else if (hasDraft)
                 {
-                    live.Add(new NutritionLiveRecord(r.Id, r.Author, vs.Count > 0 ? "finalized" : "draft"));
+                    live.Add(new NutritionLiveRecord(r.Id, r.Author, "draft"));
                 }
             }
 
             result[request] = new NutritionRequestRecordSummary(
                 live.Count > 0, finalized.Count > 0, openDrafts,
-                finalized.OrderBy(f => f.FirstFinalizedAt).Select(f => f.Item).ToList(), live);
+                finalized.OrderBy(f => f.FirstFinalizedAt).Select(f => f.Item).ToList(), live,
+                voidedItems.OrderByDescending(v => v.VoidedAt).ThenBy(v => v.RecordId.Value).ToList(),
+                myDrafts.OrderBy(d => d.LastDraftedAt).ThenBy(d => d.Item.RecordId.Value).Select(d => d.Item).ToList(),
+                otherAuthors.OrderBy(a => a.Value).ToList());
         }
 
         return result;
+    }
+
+    public async Task<IReadOnlyList<NutritionOpenDraft>> ListOpenDraftsOfPatientAsync(PatientId patient, StaffId author, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        // 患者・書き手・種類の3つを SQL の条件に入れる（「依頼なし」の下書きは依頼から辿れず、患者から引くので混ざりやすい。HZ-010）。
+        var rows = await (from r in db.Records.AsNoTracking()
+                          join d in records.LiveDrafts on r.Id equals d.RecordId
+                          where r.PatientId == patient && d.Author == author && r.RecordType == RecordCodes.NutritionGuidance
+                          orderby d.LastDraftedAt, r.Id
+                          select new { r.Id, r.PatientId, r.EncounterId, d.VersionNumber, r.CreatedAt, d.LastDraftedAt, r.NutritionRequestId, r.NutritionRequestedBy })
+            .ToListAsync(cancellationToken);
+        return rows.Select(x => new NutritionOpenDraft(
+            x.Id, x.PatientId, x.EncounterId!.Value, x.VersionNumber, x.VersionNumber == 1 ? x.CreatedAt : null, x.LastDraftedAt, x.NutritionRequestId, x.NutritionRequestedBy)).ToList();
     }
 
     public async Task<EncounterNutritionRecordsForBilling> ListForBillingAsync(EncounterId encounter, CancellationToken cancellationToken)
