@@ -4,8 +4,8 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import type { Session } from '../auth/session'
-import * as kit from './testkit'
-import { birthOf, button, careReply, clerk, dietitian, field, isCount, isList, json, kept, linkHeading, main, nav, navText, numberOf, nurse, openCareTask, openList, p1, p1b, p3, press, problem, rowOf, rows, screenText, seen, serve, settle, show, squeeze, unlink, withCare, world, type World } from './testkit'
+import * as kit from './testkit.test'
+import { birthOf, button, careReply, clerk, dietitian, field, isCount, isList, json, kept, linkHeading, main, nav, navText, numberOf, nurse, openCareTask, openList, p1, p1b, p3, press, problem, rowOf, rows, screenText, seen, serve, settle, show, squeeze, unlink, withCare, world, type World } from './testkit.test'
 
 configure({ asyncUtilTimeout: 3000 })
 vi.setConfig({ testTimeout: 20000 })

@@ -4,12 +4,12 @@
 import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from '../App'
-import * as kit from './testkit'
+import * as kit from './testkit.test'
 import {
   birthField, birthOf, button, choose, chooseReviewer, clerk, compared, confirmButton, deferred, expectFocusKept, isDetail, isLink, isPreview, json, kanaField, link, linkDialog, linkHeading, linkReasonField, lost, main,
   navText, noDialog, noOrderRadio, numberField, numberOf, openLink, openList, order1, order2, orderP1, orderRadio, p1, p1b, p3, pick, press, pressLink, previewBody, problem, report, reviewerField, screenText, search,
   searchAndChoose, seen, serve, settle, show, squeeze, toLinkDialog, unlink, versionOf, world, writeReason, type Call, type Json, type Report, type Who, type World,
-} from './testkit'
+} from './testkit.test'
 
 configure({ asyncUtilTimeout: 3000 })
 vi.setConfig({ testTimeout: 20000 })

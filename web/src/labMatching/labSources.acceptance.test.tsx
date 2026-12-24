@@ -4,8 +4,8 @@
 import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { progressText } from '../labOrders/format'
-import * as kit from './testkit'
-import { admin, button, clerk, json, main, nav, navText, press, problem, rows, screenText, seen, settle, show, squeeze, world, type Call, type Json, type World } from './testkit'
+import * as kit from './testkit.test'
+import { admin, button, clerk, json, main, nav, navText, press, problem, rows, screenText, seen, settle, show, squeeze, world, type Call, type Json, type World } from './testkit.test'
 
 configure({ asyncUtilTimeout: 3000 })
 vi.setConfig({ testTimeout: 20000 })

@@ -2,11 +2,11 @@
 // 実装より先に、実装者とは別に qa が書いた（実装前の受入テスト）。架空のデータだけを使う。
 import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import * as kit from './testkit'
+import * as kit from './testkit.test'
 import {
   birthOf, button, clerk, deferred, detailBody, doctor, expectFocusKept, field, isDetail, isUnlink, json, link, linkHeading, lost, main, navText, noDialog, numberOf, nurse, openByAccession, openList, openReport, order1,
   order3, p1, p1b, p3, physician, press, problem, report, reportHeading, screenText, seen, settle, show, squeeze, toUnlinkDialog, unlink, unlinkDialog, unlinkReason, value, world, type Call, type Json, type Report, type World,
-} from './testkit'
+} from './testkit.test'
 
 configure({ asyncUtilTimeout: 3000 })
 vi.setConfig({ testTimeout: 20000 })

@@ -8,8 +8,9 @@
 // M3 比べた表は、見出しに「比べた結果」のある表。行の先頭のますが欄の名前。
 // M4 文は、要素の切れ目や空白によらず、画面の文字を空白を除いてつないだもので照らす。
 // M5 ファイルの欄は input[type=file]。
+// 名前：CI のジョブの選び方（scripts/ci-select-jobs.sh）が、web/src の *.test.* でないファイルを実装と数えるので、試験だけが使うこの部品も *.test.tsx にし、末尾に偽のサーバー自身の試験を置く。
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { expect, vi } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
 
@@ -525,3 +526,30 @@ export async function openCareTask() {
   fireEvent.keyDown(row!, { key: 'Enter' })
   await screen.findByRole('region', { name: 'この作業の患者' })
 }
+
+// ---------- 偽のサーバー自身の試験（このファイルを直接流すときだけ。ほかの試験が読み込んだときは足さない） ----------
+
+if (expect.getState().testPath?.endsWith('testkit.test.tsx') === true)
+  describe('試験の部品：偽のサーバーが、結び付けの決まり（7.5・7.6）のとおりに答える', () => {
+    it('同じ requestId の送り直しは二重に記録しない。中身が違えば 409。先に結び付いていれば 409。取り消すと未結び付けに戻る', async () => {
+      const w = world()
+      serve(w)
+      const post = async (path: string, body: Json) => {
+        const r = await fetch(path, { method: 'POST', body: JSON.stringify(body) })
+        return [r.status, ((await r.json()) as Json).type]
+      }
+      const body = { requestId: 'q-1', patientId: 'p-2', expectedDemographicsVersionId: 'ver-p-2-1', labOrderId: order1.labOrderId, reviewerStaffId: null, expectedLinkNo: 1, reason: '確かめた' }
+      const links = '/api/lab-reports/r-mixed/links'
+      expect(await post(links, { ...body, reason: null })).toEqual([400, 'urn:zero:problem:link-reason-required'])
+      expect((await post(links, body))[0]).toBe(201)
+      expect((await post(links, body))[0]).toBe(200)
+      expect(await post(links, { ...body, patientId: 'p-1' })).toEqual([409, 'urn:zero:problem:request-id-reused'])
+      expect(await post(links, { ...body, requestId: 'q-2', expectedLinkNo: 2 })).toEqual([409, 'urn:zero:problem:lab-report-already-linked'])
+      expect(w.reports.find((r) => r.reportId === 'r-mixed')!.links).toHaveLength(1)
+      expect(counts(w)).toEqual({ totalCount: 3, urgentCount: 1 })
+      expect(await post(`${links}/1/unlink`, { requestId: 'q-3', patientId: 'p-1', reason: 'x' })).toEqual([409, 'urn:zero:problem:lab-result-context-mismatch'])
+      expect((await post(`${links}/1/unlink`, { requestId: 'q-4', patientId: 'p-2', reason: 'x' }))[0]).toBe(200)
+      expect(counts(w)).toEqual({ totalCount: 4, urgentCount: 1 })
+      vi.unstubAllGlobals()
+    })
+  })
