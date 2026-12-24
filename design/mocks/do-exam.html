@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：診察画面の指示の面「文書」（#550）</title>
+<link rel="stylesheet" href="do.css">
+</head>
+<body>
+<!--
+  docs/specs/documents.md 20節の見本。20.3。CASE-01-v2 の場面4a・5a の入口（2026/12/17 10:12、医師）。
+  値・氏名はすべて架空。外部から何も読み込まない。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1"><span class="product">ZERO</span><span class="env">試作・架空データ専用</span><span>利用者：架空 一郎　職種：医師</span><span class="spacer"></span><button>ロック</button><button>ログアウト</button></header>
+  <section class="band2" role="region" aria-label="開いている患者"><div class="ids"><span><span class="k">患者ID</span><b class="mono pid">0000101</b></span><span><span class="k">カナ</span>カクウ ハルコ</span><span class="name">架空 春子</span><span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span><span><span class="k">性別</span>女</span></div>
+    <div class="marks"><span class="mark">同じ読みの患者あり</span><span class="mark allergy">アレルギー：あり（薬 1件）</span><span class="sub stamp">（10:05 時点）</span></div></section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先"><h2>業務</h2><ul><li><a href="#">受付一覧</a></li><li><a href="#">予約一覧</a></li><li><a href="#">患者を探す（F2）</a></li><li><a href="#">未確認の結果（4件）</a></li><li><a href="#">処方箋の対応待ち（1件）</a></li></ul><div class="patient-group"><h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2><ul><li><a href="#">基本情報</a></li><li><a href="#">本日 09:55 の受付</a></li><li class=indent><a href="#">予診</a></li><li class=indent><a href="#" aria-current=page>診察</a></li><li class=indent><a href="#">会計連携</a></li><li class=indent><a href="#">処方箋</a></li><li><a href="#">文書（下書き 1）</a></li><li><a href="#">この患者の処方箋</a></li><li><a href="#">過去の記録</a></li><li><a href="#">検査結果</a></li></ul></div></nav>
+    <main>
+      <div class="screen-head"><h1>診察　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1><span>本日 09:55 受付　糖尿病内科　担当 架空 一郎　再診</span><span>受付の状態 <span class="state plain">診察中</span></span><span class="spacer"></span><button>受付一覧に戻る</button></div>
+      <div class="screen-body"><div class="exam-grid">
+<section class="pane" aria-label="参照"><div class="tabs" role="tablist" aria-label="参照の面"><button role="tab" aria-selected="true">本日と前回</button><button role="tab">前回まで</button><button role="tab">検査結果（未確認 1）</button><button role="tab">病名・既往歴</button></div>
+<div class="content"><h3 class="group">本日（12/17）</h3><p>予診 本日 10:03　血圧 138/82 mmHg　脈拍 72 /分　体重 58.4 kg</p>
+<h3 class="group">前回から（本日でない）</h3><p>検査結果 前回（採取 11/20）確認済み　HbA1c 7.4 %</p><p>処方 前回（11/19）確定　架空血糖降下薬X ほか 1件　28日分</p>
+<p><b>療養計画書</b>　直前の交付 2026/08/27（3か月と20日前）</p>
+<p>記録 前回（11/19）確定　P：次回 HbA1c</p></div></section>
+<div class="write">
+<section class="soap" aria-label="記録（SOAP）"><div class="soap-head"><span class="state draft">下書き</span><span>保存しました（10:11）</span><span>診療の日時 2026/12/17 09:55 <button>直す</button></span></div>
+<div class="soap-fields"><div class="field"><label>S（患者の訴え）</label><div class="box">低血糖の症状なし。間食は減った。</div></div><div class="field"><label>O（診察・検査で分かったこと）</label><div class="box">血圧 138/82 mmHg（本日 予診）</div></div><div class="field"><label>A（評価）</label><div class="box">2型糖尿病。</div></div><div class="field"><label>P（計画）</label><div class="box">処方継続。療養計画を見直す。</div></div></div></section>
+<section class="pane" aria-label="今回の指示"><div class="tabs" role="tablist" aria-label="指示の面"><button role="tab">処方（下書き 0・確定 2）</button><button role="tab">検査（下書き 0・確定 1）</button><button role="tab">病名（継続 3）</button><button role="tab">依頼（下書き 0・確定 0）</button><button role="tab">次回の目安（保存済み）</button><button role="tab" aria-selected="true">文書（下書き 1）</button></div>
+<div class="content">
+<div class="do-strip"><button>療養計画書を作る</button><button>ほかの文書を作る</button><span>療養計画書の直前の交付 2026/08/27（3か月と20日前）</span></div>
+<div class="do-item"><div class="do-line"><span class="do-ttl">紹介状</span><span class="state draft">下書き</span><span class="sub">この受付　保存 10:08　架空 一郎</span><span class="spacer"></span><button class="quiet">続きを書く</button></div></div>
+</div></section>
+</div></div></div>
+      <div class="screen-foot"><button class="primary">下書きを保存する</button><span class="sub">今回確定するもの：記録（下書き）</span><span class="sub">文書：下書き 1（文書の画面で確定します）</span><span class="spacer"></span><button class="heavy">内容を確かめて確定する</button></div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

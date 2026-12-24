@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：文書の状態・止まる理由・窓（#550）</title>
+<link rel="stylesheet" href="do.css">
+</head>
+<body>
+<!--
+  docs/specs/documents.md 20節の見本。20.8〜20.10。並べて見るための台紙（画面の器ではない）。
+  値・氏名はすべて架空。外部から何も読み込まない。
+-->
+<div class="do-board"><section><h1>（1）出所が変わった印（医師）</h1><div class="do-warn "><b>出所が訂正された</b>　体重の予診が訂正されました。今の値：58.9 kg（本日 10:03 測定）。</div><div class="do-warn "><b>新しい版に変わった</b>　病名「2型糖尿病」が第2版になりました（訂正か、転帰などの変更）。</div><div class="do-warn "><b>出所が取消された</b>　血圧の予診が取消されました。</div><div class="do-warn do-strong"><b>別の患者の値だった</b>　HbA1c は別の患者の検査結果でした（結び付けが取り消されました）。</div><div class="do-warn "><b>確かめられない</b>　検査結果を読めませんでした。今の値とは限りません。</div><div class="do-warn "><b>取り込めていない訂正あり</b>　この検査結果に、検査会社の訂正が届いていますが、取り込めていません。</div><div class="do-warn "><b>写した元が訂正された</b>　2026/08/27 の療養計画書は第2版になりました。<span class="do-tag">確かめ済み（10:20 架空 一郎）</span></div><div class="do-warn "><b>写した元が取消された</b>　2026/08/27 の療養計画書は取消されました。別の患者の内容が含まれていないか、写した文を読み直してください。</div></section><section><h1>（2）渡せない文書を選んだとき（医事職員。中身は出さない）</h1><div class="notice caution"><b>注意</b><div><b>渡せない理由：差し込んだ値の元が変わりました。</b>医師（架空 一郎）に、訂正か取消を頼んでください。紙が手元にあれば、渡さないでください。</div></div><div class="notice caution"><b>注意</b><div><b>渡せない理由：医師が訂正中です。</b>訂正を確定するか破棄するよう、医師（架空 一郎）に頼んでください。紙が手元にあれば、渡さないでください。</div></div><div class="notice caution"><b>注意</b><div><b>渡せない理由：医師がまだ確かめていない知らせがあります。</b>［文書］の画面で確かめるよう、医師に頼んでください。紙が手元にあれば、渡さないでください。</div></div><div class="notice error"><b>エラー</b><div>差し込んだ値の元を読めませんでした。渡してよいか分からないので、印刷できません。少し待って［読み直す］を押してください。紙が手元にあれば、渡さないでください。</div></div></section><section><h1>（3）生年月日が直されていたとき（印刷も交付も通さない。ボタンは押せず、窓は開かない）</h1><p class="sub">医事職員・看護師</p><div class="notice caution"><b>注意</b><div><b>渡せない理由：確定した後に、患者の生年月日の登録が直されました。</b>紙の生年月日と年齢が今の登録と違います。医師（架空 一郎）に、訂正を頼んでください。紙が手元にあれば、渡さないでください。</div></div><p class="sub">医師（紙と今の登録を並べる）</p><div class="notice caution"><b>注意</b><div><b>渡せない理由：確定した後に、患者の生年月日の登録が直されました。</b>［訂正を始める］で版を作り直すと、今の生年月日と年齢になります。<table class="do-compare"><thead><tr><th></th><th>この紙（確定した時点）</th><th>今の登録</th></tr></thead><tbody><tr><th>氏名</th><td>架空 春子</td><td>架空 春子</td></tr><tr><th>生年月日</th><td class="do-diff">1985/03/14</td><td class="do-diff">1958/03/14</td></tr></tbody></table></div></div></section><section><h1>（4）刷った版と渡す版が違うとき</h1><div class="dialog" role="dialog" aria-modal="true" aria-label="療養計画書の交付を記録する">
+  <h2 tabindex="-1">療養計画書の交付を記録する</h2>
+  <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女</div>
+  <p class="ctx">療養計画書 第2版（確定 11:30 架空 一郎）</p>
+  <div class="dialog-body"><div class="notice caution"><b>注意</b><div>第2版はまだ刷っていません。最後に刷ったのは第1版です（11:21 架空 事務子）。手元の紙が第1版なら、渡さずに［内容を確かめて印刷する］で刷り直してください。<label class="do-check"><input type="checkbox"><span>手元の紙に「第2版」と刷られていることを確かめた</span></label></div></div><fieldset class="do-choices"><legend>渡し方</legend><label><input type="radio" name="m0"> 窓口で手渡し</label><label><input type="radio" name="m0"> 郵送</label><label><input type="radio" name="m0"> その他</label></fieldset></div>
+  <p class="cannot">記録できない理由：手元の紙の版を確かめていません。渡し方を選んでいません</p><div class="acts"><button>まだ渡さない（閉じる）</button><span class="spacer"></span><button class="heavy is-disabled" disabled>交付を記録する</button></div>
+</div></section><section><h1>（5）会計連携・処方箋の画面に出す1行（医事職員・看護師・医師）</h1><div class="notice caution"><b>注意</b><div><div class="do-strip"><span>この患者に、渡していない文書が2件あります（うち前の受付 1件）。書いている途中の文書が1件あります。</span><button>文書を開く</button></div></div></div><div class="do-strip"><span>渡す文書：ありません（11:20 時点）</span></div><div class="do-strip"><span>渡す文書：読み込めませんでした。ないとは限りません。</span><button>読み直す</button></div></section><section><h1>（6）写しを印刷する窓（医師だけ）</h1><div class="dialog" role="dialog" aria-modal="true" aria-label="療養計画書の写しを印刷する">
+  <h2 tabindex="-1">療養計画書の写しを印刷する</h2>
+  <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女</div>
+  <p class="ctx">2026/12/17（木）09:55 受付　療養計画書 第1版（最新の版）</p>
+  <div class="dialog-body"><p>「写し」と刷った紙を印刷します。患者に渡す文書としては使えません。印刷は目的と一緒に記録に残ります。</p><fieldset class="do-choices"><legend>目的</legend><label><input type="radio" name="p"> 開示の求め</label><label><input type="radio" name="p"> 紹介・情報提供</label><label><input type="radio" name="p"> その他</label></fieldset><div class="notice caution"><b>注意</b><div>確定した後に、次の欄の元が変わりました。紙の欄の下にも「※」で刷ります。<div class="do-warn do-strong"><b>別の患者の値だった</b>　HbA1c 7.4 %（採取 2026/11/20）<label class="do-check"><input type="checkbox"><span>別の患者の値が載ることを確かめ、写しが要ると判断した</span></label></div><div class="do-warn"><b>出所が訂正された</b>　体重 58.4 kg（2026/12/17 測定）</div></div></div></div>
+  <p class="cannot">印刷できない理由：目的を選んでいません。別の患者の値が載ることを確かめていません</p><div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy is-disabled" disabled>写しを印刷する</button></div>
+</div></section><section><h1>（7）交付の窓：印刷の後も氏名を確かめ直し、今日の受付が2つある</h1><div class="dialog" role="dialog" aria-modal="true" aria-label="療養計画書の交付を記録する">
+  <h2 tabindex="-1">療養計画書の交付を記録する</h2>
+  <div class="who">対象の患者：<span class="name">仮名 春子</span>（カメイ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女</div>
+  <p class="ctx">療養計画書 第1版（確定 10:20 架空 一郎）　文書の受付：本日 09:55 糖尿病内科</p>
+  <div class="dialog-body"><p><b>紙を渡す前に記録してください。</b>記録した後は直せません。</p><div class="notice caution"><b>注意</b><div>この紙の氏名は前のものです。確定した後に、患者の氏名が変わりました。<table class="do-compare"><thead><tr><th></th><th>この紙（確定した時点）</th><th>今の登録</th></tr></thead><tbody><tr><th>氏名</th><td class="do-diff">架空 春子</td><td class="do-diff">仮名 春子</td></tr><tr><th>生年月日</th><td>1958/03/14</td><td>1958/03/14</td></tr></tbody></table><label class="do-check"><input type="checkbox"><span>紙の氏名が前のものであることと、渡す相手がこの患者であることを確かめた</span></label></div></div><fieldset class="do-choices"><legend>渡す受付</legend><label><input type="radio" name="e7"> 本日 09:55 糖尿病内科</label><label><input type="radio" name="e7"> 本日 14:00 内科</label></fieldset><fieldset class="do-choices"><legend>渡し方</legend><label><input type="radio" name="m7"> 窓口で手渡し</label><label><input type="radio" name="m7"> 郵送</label><label><input type="radio" name="m7"> その他</label></fieldset></div>
+  <p class="cannot">記録できない理由：渡す相手を確かめたことにチェックしていません。渡す受付と渡し方を選んでいません</p><div class="acts"><button>まだ渡さない（閉じる）</button><span class="spacer"></span><button class="heavy is-disabled" disabled>交付を記録する</button></div>
+</div></section><section><h1>（8）訂正の版を確定する窓の先頭（医師。渡した版があるとき）</h1><div class="dialog" role="dialog" aria-modal="true" aria-label="療養計画書の訂正を確定する">
+  <h2 tabindex="-1">療養計画書の訂正を確定する</h2>
+  <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女</div>
+  <p class="ctx">2026/12/17（木）09:55 の受付（本日の受付ではありません）　療養計画書 第2版（元：第1版）</p>
+  <div class="dialog-body"><p>次の内容を確定します。確定した後は、訂正でだけ直せます。</p><p><b>訂正の理由</b>　HbA1c の結び付けの誤りのため、値を外した</p><div class="notice caution"><b>注意</b><div>第1版は 2026/12/17 に渡しています。渡した紙は戻りません。第2版は未交付になります。</div></div><p class="sub">（この下に、写したままの欄・日付なしの値と、内容の全体が続く）</p></div>
+  <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy">確定する</button></div>
+</div></section><section><h1>（9）応答の後の知らせ</h1><div class="notice caution"><b>注意</b><div>交付は記録されていますが、<b>紙を渡さないでください。</b>渡せない理由：差し込んだ値の元が変わりました。医師（架空 一郎）に、訂正か取消を頼んでください。</div></div><div class="notice caution"><b>注意</b><div>別の患者を開いたため、前の患者の文書の操作（交付の記録）の結果を画面に出しませんでした。前の患者の「文書」を開いて確かめてください。確かめるまで、紙を渡さないでください。</div></div><div class="notice caution"><b>注意</b><div>記録できたか分かりません。確かめるまで紙を渡さないでください。<div class="do-line"><button>記録されたか確かめる</button></div></div></div></section><section><h1>（10）今日の受付が2つある患者の一覧（14:00 の会計連携から開いた）</h1><h3 class="group">本日の受付</h3><p><b>本日 09:55　糖尿病内科</b></p><div class="do-item do-sel"><div class="do-line"><span class="do-ttl">療養計画書　第1版</span><span class="do-need">未交付</span><span class="do-tag">選択中</span></div><div class="do-origin">継続（2回目）　確定 10:20 架空 一郎</div></div><p><b>本日 14:00　内科</b>　この受付の文書はありません。</p></section></div>
+</body>
+</html>
