@@ -1,0 +1,24 @@
+/* 予診の「聞き取り」の欄（#993）。見出しの行を1行にし、右にテンプレートの操作を置く。幅はこの面のほかの欄（測った日時）と同じ。 */
+.interview {
+  display: flex;
+  flex-direction: column;
+  max-width: 32rem;
+  margin-bottom: var(--zero-space-2);
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: var(--zero-space-2);
+  white-space: nowrap;
+}
+
+.added {
+  font-size: var(--zero-font-size-sub);
+}
+
+.actions {
+  display: inline-flex;
+  gap: var(--zero-space-2);
+  margin-inline-start: auto;
+}
