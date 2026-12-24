@@ -143,7 +143,7 @@ Records は Orders を参照できない（依存の向き `Reception ← Record
 | --- | --- |
 | Records | 記録の表の列・CHECK・トリガー（5.2・5.3）、新しい2つの表（5.4）、栄養指導の記録の API（7.1〜7.3）、時系列・版の閲覧に栄養指導の項目（7.4）、口 `INutritionRequestLinks` の定義と起動時の確かめ、公開の読み `INutritionRecordFacts`（4.2）、種類で分ける既存の照会の確かめ（4.3）、書き出し・取り込み（10節） |
 | Orders | `INutritionRequestLinks` の実装、依頼の取消の手順（6.5）、管理栄養士の一覧の規則（6.8）、依頼の読みに記録の要約（7.5・7.6）、結び付けられる依頼の読み（7.6）、取消の確かめの表（5.5）と API、取り込みの確かめ（10節） |
-| Reception・BillingLink | 変えない（4.3） |
+| Reception・BillingLink | 変えない（4.3）。#1126 で、Reception の `IEncounterDirectory` に患者の期間の受付の読みを1つ足す（7.7） |
 | 画面 | 15節（ux-designer） |
 
 依存の向き（`Kernel ← … ← Reception ← Records ← Orders ← BillingLink`）は変えない。
@@ -153,8 +153,8 @@ Records は Orders を参照できない（依存の向き `Reception ← Record
 | 口・型 | 定める | 実装する | 中身 | 登録がないとき |
 | --- | --- | --- | --- | --- |
 | `NutritionRequestRef`（`readonly record struct`、`IGuidIdentifier`） | Records | ― | Records の側の依頼の識別子（ADR-0052 の「口の識別子は Records の側の専用の型」）。Orders は自分の `NutritionRequestId` と口の境界で相互に変える | ― |
-| `INutritionRequestLinks` | Records | Orders | `Task<NutritionRequestLinkInfo?> GetAsync(NutritionRequestRef, CancellationToken)`。`NutritionRequestLinkInfo(PatientId Patient, EncounterId Encounter, DateOnly ServiceDate, StaffId RequestedBy, bool HasCurrentVersion, bool Cancelled, bool Accepted)`。見えなければ null。中身（目的など）は返さない。作業の単位のトランザクションの中で呼ぶ（ロックは呼ぶ側が先に取る。6.1） | 起動を止める（なければ照合なしに結び付けてしまうため） |
-| `INutritionRecordFacts` | Records | Records | Orders（と後の BillingLink）が使う読み。`GetByRequestsAsync(IReadOnlyCollection<NutritionRequestRef>, StaffId? viewer, ct)` → 依頼ごとに `NutritionRequestRecordSummary(bool HasLiveRecord, bool HasLiveFinalizedRecord, int OpenDraftCount, IReadOnlyList<NutritionRecordSummaryItem> Finalized)`、`NutritionRecordSummaryItem(RecordId, int VersionNumber, StaffId Author, DateTimeOffset FinalizedAt, DateTimeOffset ClinicalAt, NutritionRecordReadState? ReadStateForViewer)`（`viewer` が依頼した医師のときだけ値。ほかは null）。`ListRequestsFinalizedOnAsync(DateOnly, ct)`（その日（Asia/Tokyo）に確定した生きている記録の依頼）。中身（4欄）は返さない | ― |
+| `INutritionRequestLinks` | Records | Orders | `Task<NutritionRequestLinkInfo?> GetAsync(NutritionRequestRef, CancellationToken)`。`NutritionRequestLinkInfo(PatientId Patient, EncounterId Encounter, DateOnly ServiceDate, StaffId RequestedBy, bool HasCurrentVersion, bool Cancelled, bool Accepted)`。見えなければ null。中身（目的など）は返さない。作業の単位のトランザクションの中で呼ぶ（ロックは呼ぶ側が先に取る。6.1）。#1126 で、表示のための読み `GetFinalizedAtAsync`（依頼の確定の日時。まとめて）を足す（7.7） | 起動を止める（なければ照合なしに結び付けてしまうため） |
+| `INutritionRecordFacts` | Records | Records | Orders（と後の BillingLink）が使う読み。`GetByRequestsAsync(IReadOnlyCollection<NutritionRequestRef>, StaffId? viewer, ct)` → 依頼ごとに `NutritionRequestRecordSummary(bool HasLiveRecord, bool HasLiveFinalizedRecord, int OpenDraftCount, IReadOnlyList<NutritionRecordSummaryItem> Finalized)`、`NutritionRecordSummaryItem(RecordId, int VersionNumber, StaffId Author, DateTimeOffset FinalizedAt, DateTimeOffset ClinicalAt, NutritionRecordReadState? ReadStateForViewer)`（`viewer` が依頼した医師のときだけ値。ほかは null）。`ListRequestsFinalizedOnAsync(DateOnly, ct)`（その日（Asia/Tokyo）に確定した生きている記録の依頼）。中身（4欄）は返さない。#1126 で `viewer` を2つの役に分け、要約に取消した記録と下書きの内訳を、口に患者ごとの自分の下書きの読みを足す（形は 7.7） | ― |
 | `NutritionRecordReadState` | Records | ― | 3.5 の5つの状態の列挙 | ― |
 
 - Orders の `NutritionRequestsEndpoints` などは `INutritionRecordFacts` を Records の公開の型として使う（依存の向きのとおり）。
@@ -168,7 +168,7 @@ Records は Orders を参照できない（依存の向き `Reception ← Record
 | --- | --- |
 | `IEncounterProgress.RecordFinalizedAsync`（VF メモ 6.2 の手順7） | 呼ばない（管理栄養士の確定で受付を「診察終了」に進めない） |
 | 記録の確定の `IEncounterOpenOrderDrafts`（処方・指示の下書きで止める） | 確かめない（医師の下書きで管理栄養士の確定を止めない） |
-| `IEncounterRecordPresence`（`LiveRecords`。受付の取消を止める） | 数える（種類で絞っていない今のまま。生きている栄養指導の記録のある受付は取り消せない） |
+| `IEncounterRecordPresence`（`LiveRecords`。受付の取消を止める） | 数える（生きている栄養指導の記録のある受付は取り消せない）。#1126 で、種類の符号を `nutrition_record` に分ける（A5、7.7。止める条件の全体は変えない） |
 | `IEncounterRecordFacts`（会計連携の確定した記録の件数・時刻・変化） | 数えない（`physician_soap` だけの今のまま。M3-14 で栄養指導の送信を決める。→ #543 で決めた：数えないまま、送信は `INutritionRecordFacts` の別の読みで行う。`billing-medical-data.md` 12.3 の8） |
 | `IEncounterRecordStateSource`（受付一覧の「記録はすべて取消」） | 数えない（今のまま） |
 | `GET /api/encounters/{id}/records`（医師の受付ごとの記録の一覧。医師だけ） | 出さない（医師の種類だけに絞る。今の照会が種類で絞っていなければ絞りを足す） |
@@ -357,10 +357,14 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 
 `GET /api/nutrition-records/unread`（入口 `record.nutrition.write.view`）：今の職員が `nutrition_requested_by` の記録のうち、状態が `unread`・`unread_corrected`・`voided_unacknowledged` のもの（上限100件、`truncated`）。依頼した医師でない職員（看護師・管理栄養士など）は空。
 
-- 行：`recordId`、`patient`（`patientId`・`patientNumber`・氏名・カナ・生年月日・性別。今の基本情報の版）、`nutritionRequestId`、`state`、`versionId`・`versionNumber`（今の確定版）、`author`（管理栄養士の `staffId`・表示名）、`finalizedAt`、`clinicalAt`、`guidanceMinutes`・`guidanceForm`、取消なら `voidedAt`。4欄・取消の理由は返さない。
+- 行：`recordId`、`patient`（`patientId`・`patientNumber`・氏名・カナ・生年月日・性別。今の基本情報の版。#1126 で `age`（今日（DB の時刻の Asia/Tokyo の日付）の時点。`PatientAge.On`）と `hasSameKana` を足す。どちらも同じ `GetBannersAsync` の値から作る）、`nutritionRequestId`、`state`、`versionId`・`versionNumber`（今の確定版）、`author`（管理栄養士の `staffId`・表示名）、`finalizedAt`、`clinicalAt`、`guidanceMinutes`・`guidanceForm`、取消なら `voidedAt`。4欄・取消の理由は返さない。
 - 中身を返さないので `OpenAsync` を呼ばない（処方メモの `open-corrections` と同じ扱い）。範囲は自分の依頼に結び付いた記録だけ。患者の識別の欄を返すので、`patients.md` 5節の「OpenAsync なしで識別情報を返してよい口」の表に行を足した（PR #926。`lessons.md`、PR #835 の前例）。
 - 監査：一覧を読んだ記録 `record.nutrition_unread_viewed` を1件残す（患者IDなし。ほかの日をまたぐ一覧 `lab_reviews.pending_viewed` などと同じ）。行ごとの患者は記録しない（残りの危険は `patients.md` 5節の表の行）。記録をコミットできなければ一覧を返さない。
 - 中身は版の読み（RC メモ 7.3 の `GET /api/records/{recordId}/versions/{versionId}`。`OpenAsync` を通す）で見る。
+- **件数だけの読み**（#1126 の A4。左の列の件数）：`GET /api/nutrition-records/unread/count`（入口は一覧と同じ `record.nutrition.write.view`）。200：`{ "count": 3 }` だけ。
+  - 数えるのは一覧と同じ集まり（`NutritionRecordStore.UnreadForAsync` を一覧と共に使う。条件を2か所に書かない）で、一覧の上限100件では切らない。依頼した医師でない職員は 0。
+  - 自動の読み直しから呼ぶ口なので `DoesNotExtendSessionMetadata` を付け、閲覧の監査を積まない（患者の情報を返さないため）。登録の手本は `GET /api/prescription-slips/attention/count`。`GET /api/lab-reviews/pending/count` は無操作の時刻を進めるので手本にしない（PR #1128 のセキュリティ R1）。
+  - `unread`（一覧）には `DoesNotExtendSessionMetadata` を付けない。人が開く口で、患者の識別を返し、`record.nutrition_unread_viewed` を積む（`lessons.md` の #913）。
 
 ### 6.8 管理栄養士の一覧の変更（Orders。依頼メモ 6.8 の2 を置き換える）
 
@@ -401,11 +405,14 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 
 `GET /api/encounters/{encounterId}/nutrition-records`：先頭に `encounterId`・`patientId`。RC メモ 7.2 と同じ3つの配列（`finalizedVersions`・`myDrafts`・`otherDrafts`）を栄養指導の種類だけで返す。`finalizedVersions` と `myDrafts` の行に `guidanceMinutes`・`guidanceForm`・`nutritionRequest`（`nutritionRequestId`・`requestedBy`（`staffId`・表示名）か null）を足す。取消した記録の4欄は画面が既定で畳む（RC メモ 7.2 の注と同じ）。患者の情報を返すので `OpenAsync` を呼ぶ（今日の受付の有無・理由。対象は受付の記録）。`myDrafts` は書き手が今の職員の下書きだけ（医師・看護師には空）。
 
+#1126 で足す項目（A1）：先頭に `encounter`（7.7 の形）と `serverNow`（この読みの DB の時刻）、`myDrafts` の行に `draftStartedAt`（7.7。訂正の下書きでは null）、`finalizedVersions`・`myDrafts` の `nutritionRequest` に `finalizedAt`（依頼の確定の日時）。`otherDrafts` は `recordId` と書き手だけのまま変えない（REQ-302 の4）。取消の受付でも `encounter` を返す（`status` が `cancelled`。画面は書く操作を出さない。15.7）。
+
 ### 7.3 未読と既読（入口 `record.nutrition.write.view`）
 
 | API | 内容 |
 | --- | --- |
 | `GET /api/nutrition-records/unread` | 6.7 |
+| `GET /api/nutrition-records/unread/count`（#1126） | 6.7 の最後。200：`count` だけ |
 | `POST /api/nutrition-records/{recordId}/reads` | 6.6。200：`recordId`、`versionId`、`readAt`、`state`（`read`） |
 | `POST /api/nutrition-records/{recordId}/void-acknowledgements` | 6.6。200：`recordId`、`ackedAt` |
 
@@ -413,17 +420,120 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 
 - 時系列（`record-history.md` 2節）：栄養指導の記録の行を、種類 `nutrition_guidance`・職種 `dietitian` で足す（`profession=dietitian`・`recordType=nutrition_guidance` で絞れる）。行に `guidanceMinutes`・`guidanceForm`・`nutritionRequest`（`nutritionRequestId`・`requestedBy` か null）を足す。取消は `includeVoided` のときだけ印つき、版2以降は「訂正あり（第N版）」（RC メモ 7.4 のまま）。
 - 版の一覧と中身（RC メモ 7.3）：栄養指導の記録でも同じ API で読み、記録の項目に `nutritionRequest`、版の中身に `guidanceMinutes`・`guidanceForm` を足す。読んだ職員が依頼した医師なら `readStateForViewer`（3.5 の状態）と、その職員が既読にした版の ID の一覧を足す（画面が「読んだ」を出すか決める）。
+- #1126 で足す項目（A6）：
+  - 時系列の栄養指導の行に `readStateForViewer`（版の一覧と同じ値）。読んだ職員が依頼した医師なら 3.5 の状態、違えば null。`status = "draft"` の行は null。取消した記録の行（`includeVoided` のときだけ出る）には `voided_unacknowledged`・`voided` が入る。行の記録をまとめて `ReadStatesAsync` を1回呼ぶ（行ごとに往復しない）。医師の SOAP の行には項目を足さない。
+  - 時系列の行・版の一覧・版の中身の `nutritionRequest` に `finalizedAt`。
 
 ### 7.5 医師の依頼の一覧（Orders。依頼メモ 7.5 の変更）
 
-`GET /api/encounters/{encounterId}/nutrition-requests` の `finalized` の各行に `records` を足す：`openDraftCount`（記録中の下書きの数）、`finalized`（`recordId`・`versionNumber`・`author`・`finalizedAt`・`clinicalAt`・`readStateForViewer`）。`INutritionRecordFacts.GetByRequestsAsync(…, viewer: 今の職員)` を1回呼ぶ。中身（4欄）は返さない（読むのは 7.4）。`cancelled` の行には記録がない（3.4）。#752 で足した `earlierOpen`（ほかの受付で出した、記録がまだの依頼）の行にも、同じ形の `records` を入れる（依頼メモ 7.5）。
+`GET /api/encounters/{encounterId}/nutrition-requests` の `finalized` の各行に `records` を足す：`openDraftCount`（記録中の下書きの数）、`finalized`（`recordId`・`versionNumber`・`author`・`finalizedAt`・`clinicalAt`・`readStateForViewer`）。`INutritionRecordFacts.GetByRequestsAsync(…, viewer: 今の職員)` を1回呼ぶ。中身（4欄）は返さない（読むのは 7.4）。`cancelled` の行には**生きている**記録がない（3.4。取消した記録は残りうる。下の A7）。#752 で足した `earlierOpen`（ほかの受付で出した、記録がまだの依頼）の行にも、同じ形の `records` を入れる（依頼メモ 7.5）。
+
+#1126 で足す項目：
+
+- A7：`records` に `voided`（確定した後に取消した記録。取消の新しい順）：`recordId`・`versionNumber`（取消したときの版）・`author`・`voidedAt`・`readStateForViewer`（`voided_unacknowledged`・`voided`。今の職員が依頼した医師でなければ null）。4欄・取消の理由・取消した人は返さない（15.9 で記録を開いて読む）。`finalized`・`openDraftCount` の意味は変えない（取消した記録は今のとおり `finalized` に入れない）。
+- A7：`cancelled`（取消した依頼）の行にも `records` を足す。生きている記録は 3.4 で残らないので、`finalized`・`myDrafts`・`otherDraftAuthors` は空、`openDraftCount` は 0 で、`voided` だけに値が入りうる。今のコードは今の確定版のある依頼（`current`）の分しか要約を読まないので、取消した依頼の ID も同じ1回の呼び出しに渡す。
+- A8：`records` に `myDrafts`・`otherDraftAuthors`（7.7 の形）。
+- 残る範囲：前の受付で出した依頼は、`earlierOpen` に出るもの（取消しておらず、確定した記録がない）だけが札になる。前の受付で出して取消した依頼と、ほかに確定した記録がある依頼の「取消（未確かめ）」は札に出ず、未読の一覧（6.7）と X.参照のタブ（A6）で気づく。
 
 ### 7.6 管理栄養士の読み（Orders）
 
 - `GET /api/nutrition-worklist?date=`：6.8。
-- `GET /api/nutrition-requests/{nutritionRequestId}`（依頼メモ 7.6）に `records`（7.5 と同じ形。`readStateForViewer` は null）と `cancellationAcknowledgement` を足す。取消した依頼は応答の `cancelled` が真で、画面は記録を書き始める入口を出さない（M3-09 の受入条件。15節）。
+- `GET /api/nutrition-requests/{nutritionRequestId}`（依頼メモ 7.6）に `records`（7.5 と同じ形。`readStateForViewer` は null。#1126 で `myDrafts`・`otherDraftAuthors` を足す（A8）。`voided` は返さない）と `cancellationAcknowledgement` を足す。取消した依頼は応答の `cancelled` が真で、画面は記録を書き始める入口を出さない（M3-09 の受入条件。15節）。
 - 新しい `GET /api/patients/{patientId}/nutrition-requests/linkable`（`record.nutrition.write`）：その患者の、結び付けられる依頼（今の確定版がある、取消していない、受け付けてある）を確定の新しい順に（上限50）。先頭に `patientId`。行：`nutritionRequestId`・`versionId`・`requestedBy`・`finalizedAt`・依頼の受付の診療日・`purpose`・`requestedGuidance`・`cautions`・`acceptance`・`records`（7.5 の形）。依頼の中身を返すので `OpenAsync` を呼ぶ（依頼メモ 6.8 の6 と同じ。理由の設定で今日の受付がなく理由がなければ 403 `access-reason-required`）。記録の作成の画面は、この一覧から依頼を選ぶか「依頼なし」を選ぶ（一覧の行から始めるときは、その依頼を選んだ状態で開く）。
+- #1126 で `linkable` の応答の先頭に足す項目（行の `records` には、上と同じく `myDrafts`・`otherDraftAuthors` を足す）。どれも同じ `OpenAsync`（閲覧の記録1件）の後に読み、拒んだときは件数も返さない。**患者の条件はどの照会でも SQL に入れる**（HZ-010）：
+
+  | 項目 | 頼み | 中身 |
+  | --- | --- | --- |
+  | `serverNow` | ― | この読みの DB の時刻。「今日」はこの時刻の Asia/Tokyo の日付 |
+  | `encounters` | A2 | この患者の、診療日が今日の14日前から今日まで（両端を含む）の、取消でない受付。7.7 の `encounter` の形。診療日の新しい順、同じ日は受付時刻の新しい順。上限なし（15日分の1人の受付） |
+  | `otherRequests.notAcceptedCount` | A3 | この患者の、確定した版があり、取消の行も受け付けの行もない依頼の数。医師の下書きだけの依頼は数えない |
+  | `otherRequests.cancelledCount` | A3 | この患者の取消した依頼のうち、次のどちらかに当たるものの数（両方に当たっても1）：受け付けの行があり取消の確かめの行がない（日付によらない。6.8 の (d) と同じ条件）／取消の日付（Asia/Tokyo）が今日の14日前以後 |
+  | `myOpenDrafts` | A8 | この患者の、今の職員が書き手の、確定も破棄もしていない栄養指導の下書きすべて（受付の日・依頼の有無・版によらない）。行：`recordId`・`encounter`（7.7 の形）・`versionNumber`・`draftStartedAt`・`lastDraftedAt`・`nutritionRequest`（`finalizedAt` つき。依頼なしは null）。`lastDraftedAt` の古い順（置き去りのものが先）。4欄は返さない |
+
+  - 14日は `encounters` と `cancelledCount` で同じ1つの定数にする。
+  - `myOpenDrafts` に上限を置かない。版1の下書きは受付ごとに1つ（6.1 の手順6）、訂正の下書きは記録ごとに1つで、1人の患者では少ない。切ると「書きかけがない」と読ませ、二重に書かせる（15.4 の0）。
+  - 受付の `encounter` は、14日より前の受付の下書きでも入る（`encounters` に載っているとは限らない）。
 - `POST /api/nutrition-requests/{nutritionRequestId}/cancellation-acknowledgements`：6.8。
+
+### 7.7 画面のために足す項目の形（#1126。15.13 の頼み A1〜A8 への答え）
+
+どの頼みも受ける。**DB の形・移行・書き出しは変えない**。操作の識別子・監査の種類も足さない。ADR-0053 の決定の範囲の中なので、ADR も足さない。今ある項目は変えずに足すだけにする。値が変わるのは A5 の符号だけで、今の画面はこの項目を読んでいない。
+
+| 頼み | 答え | 正本の節 |
+| --- | --- | --- |
+| A1 | 受ける。`createdAt` と `draftStartedAt` は1つにまとめ、`draftStartedAt`（版1だけ。訂正の下書きは null）にする（下） | 7.2 |
+| A2・A3 | 受ける。`linkable` の `encounters`・`otherRequests` | 7.6 |
+| A4 | 受ける。件数は別の口 | 6.7 |
+| A5 | 受ける。`nutrition_record`（下） | 4.3 |
+| A6 | 受ける | 7.4 |
+| A7 | 受ける。7.5 だけ（7.6 には足さない） | 7.5 |
+| A8 | 受ける。(a) `linkable` の `myOpenDrafts`、(b) `records` の `myDrafts`・`otherDraftAuthors`。読む職員は2つの役に分ける（下） | 7.5・7.6 |
+
+**何度も出る形**（どの応答でも同じ名前・同じ項目。ここにない項目を足さない）：
+
+- `encounter`：`encounterId`・`serviceDate`（`yyyy-MM-dd`）・`acceptedAt`・`departmentName`・`attendingPhysician`（`staffId`・`displayName`）・`status`（`EncounterStatusCodeNames.Of`）。どれも `EncounterSummary` から作る。来院の種類・予約・保険・会計連携の状態は入れない（管理栄養士は受付の一覧の権限を持たない。8節）。
+- `nutritionRequest`：`nutritionRequestId`・`requestedBy`・`finalizedAt`、依頼のない記録は null。`finalizedAt` は、取消の有無によらない依頼の最新の確定版の確定の日時（`linkable`・`GET /api/nutrition-requests/{id}` の `finalizedAt` と同じ値）。
+- `records.myDrafts`（A8）：今の職員が書き手の、その依頼の下書き（版1・訂正）。`recordId`・`encounterId`・`serviceDate`（その受付の診療日）・`versionNumber`。`lastDraftedAt` の古い順。
+- `records.otherDraftAuthors`（A8）：ほかの職員の下書きの書き手（`staffId`・`displayName`）。同じ人は1つにまとめ、`staffId` の順に並べる。件数・受付・日時・`recordId` は返さない（REQ-302 の4。並びも書いた順にしない）。
+- `openDraftCount` は今のまま、全員の下書きの数（訂正を含む）。
+
+**書き始めた日時と、最後に保存した日時**（臨床安全の R12）：訂正の下書きを書き始めた日時は DB にない。`record_draft.last_drafted_at` は保存のたびに変わり、監査の `record.correction_started` は状態の照会に使わない（3.5 の C）。
+
+| 案 | 採否 |
+| --- | --- |
+| A. 版1の下書きだけ `draftStartedAt` を返す（記録の `created_at`。版1の下書きは記録と同じトランザクションでできるので同じ時刻）。訂正の下書きでは null にし、画面は `lastDraftedAt` を「最後に保存した日時」と名前を付けて出す | 採る。画面に要るのは「置き去りのものに気づく」ことで、最後に触った日時で足りる。並びも `lastDraftedAt` の古い順にそろう |
+| B. `record_draft` に「作った日時」の列を足す | 採らない。前からある行は NULL のままになり、移行と書き出しの形の版上げも要る。表示の1項目に見合わない。訂正の経過を数える用が出たら足す |
+| C. 訂正の下書きにも `lastDraftedAt` の値を `draftStartedAt` として返す | 採らない。書き始めた日時と読まれ、古い訂正が新しく見える |
+| D. 訂正の下書きに、元の記録の `createdAt` を添えて返す | 採らない。訂正を書き始めた日時と読まれる |
+
+確定の窓の「書き始めた時刻のまま」（15.6）は版1だけの判定なので、`draftStartedAt` で足りる。`createdAt` は別に返さない。
+
+**公開の口の変更**：
+
+```csharp
+// Records。読む職員の2つの役。引数の順の取り違えを防ぐため、StaffId? を2つ並べず、名前で入れる型にする。
+public sealed record NutritionSummaryViewer
+{
+    public static readonly NutritionSummaryViewer None = new();
+    public StaffId? ReadStatesOf { get; init; } // 既読の状態を返す職員（依頼した医師のときだけ値が入る）
+    public StaffId? DraftsOf { get; init; }     // 自分の下書きを分ける職員。null なら、全員の下書きを OtherDraftAuthors の側に入れる
+}
+
+// INutritionRecordFacts
+Task<IReadOnlyDictionary<NutritionRequestRef, NutritionRequestRecordSummary>> GetByRequestsAsync(
+    IReadOnlyCollection<NutritionRequestRef> requests, NutritionSummaryViewer viewer, CancellationToken ct);
+//   NutritionRequestRecordSummary に足す：
+//     IReadOnlyList<NutritionVoidedRecordItem> Voided   (RecordId, int VersionNumber, StaffId Author, DateTimeOffset VoidedAt, NutritionRecordReadState? ReadStateForViewer)
+//     IReadOnlyList<NutritionMyDraftItem> MyDrafts      (RecordId, EncounterId, int VersionNumber)
+//     IReadOnlyList<StaffId> OtherDraftAuthors
+Task<IReadOnlyList<NutritionOpenDraft>> ListOpenDraftsOfPatientAsync(PatientId patient, StaffId author, CancellationToken ct);
+//   NutritionOpenDraft(RecordId, PatientId, EncounterId, int VersionNumber, DateTimeOffset? DraftStartedAt, DateTimeOffset LastDraftedAt,
+//                      NutritionRequestRef? Request, StaffId? RequestedBy)
+
+// INutritionRequestLinks（Records が定め、Orders が実装）。取消の有無によらない最新の確定版の確定の日時。見えない依頼は結果に入れない。
+Task<IReadOnlyDictionary<NutritionRequestRef, DateTimeOffset>> GetFinalizedAtAsync(IReadOnlyCollection<NutritionRequestRef> requests, CancellationToken ct);
+
+// Reception の IEncounterDirectory。取消を除く。両端を含む。診療日・受付時刻の新しい順。
+Task<IReadOnlyList<EncounterSummary>> ListOfPatientAsync(PatientId patient, DateOnly firstDate, DateOnly lastDate, CancellationToken ct);
+```
+
+| `GetByRequestsAsync` を呼ぶ所 | `ReadStatesOf` | `DraftsOf` |
+| --- | --- | --- |
+| 医師の依頼の一覧と `earlierOpen`（7.5） | 今の職員 | 今の職員 |
+| 依頼を開く・`linkable`（7.6） | 渡さない（`readStateForViewer` は null のまま） | 今の職員 |
+| 依頼の取消（6.5）、管理栄養士の一覧（6.8）、会計連携（`LabOrdersForBilling.cs`） | 渡さない | 渡さない |
+
+- `DraftsOf` が渡らないときに自分の下書きも書き手の名前だけの側へ倒すのは、渡し忘れても、同僚の下書きの `recordId`・受付が応答に出ない向きにするため（セキュリティ R3）。
+- `ListOpenDraftsOfPatientAsync` は、患者・書き手・種類（`nutrition_guidance`）の3つを SQL の条件に入れる。「依頼なし」の下書きは依頼から辿れず、患者から引く新しい読みになるので、混ざりやすい（セキュリティ R2）。Orders は、返った行の `PatientId` がパスの患者と違えば例外で止める（今の `linkable` の依頼の行と同じ守り）。
+- `GetFinalizedAtAsync` は表示のためだけに使う。日時が引けない依頼は `finalizedAt` を null にし、例外にしない（日時1つのために、患者の過去の記録の全体を読めなくしない）。記録の口（`RecordsEndpoints`）から、応答の記録の分をまとめて1回呼ぶ。`NutritionRecordStore` には注入しない（Orders の部品が Records の読みを使うので、部品の生成が循環しうる）。
+- 記録・受付の患者の情報を返す口は、どれも今の `OpenAsync` を通る口に足すだけで、監査を通らない読みは増えない。件数の口だけが新しい（6.7）。
+
+**A5 の分け方**：受付の取消を止める条件の全体は変えず、符号だけを分ける。
+
+- `RecordStore`（`clinical_record`）は「`nutrition_guidance` **でない**生きている記録」を数え、`NutritionRecordStore` が `IEncounterRecordPresence` をもう1つ実装して（`nutrition_record`）`nutrition_guidance` の生きている記録を数える。`clinical_record` を「`physician_soap` だけ」と書かない。追記や、後で足す種類がどちらにも数えられず、記録のある受付を取り消せてしまう。
+- `remainingRecordKinds` は、両方あれば両方が入る（符号の順）。レセコンの受付の取消から返る 409（`CorrectionOperations.cs`）には種類がないままで変えない（`preinterview.md` 6.7）。手での戻しの `openWork` も変えない（`reception-list-remaining.md` 4.4）。
+
+**X.参照のタブの件数**（PR #1128 のコードの再確認の R1）：患者ごとの件数だけの口は足さない。`GET /api/record-history/{patientId}?recordType=nutrition_guidance&includeVoided=true` の `readStateForViewer`（A6）で数えられ、［検査結果］のタブも中身の読みから件数を出している。タブを開く前に件数を出すには、診察画面を開いたときに1回読む（定期の自動の読み直しはしない。閲覧の記録が残る読みのため）。読む前・失敗したときの名前は、タブを作る実装の PR で画面の設計と合わせて決める。
 
 ## 8. 権限と監査
 
@@ -436,6 +546,8 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 | 結び付けられる依頼・取消の確かめ（7.6） | `record.nutrition.write` | × | × | ○ | × | × |
 
 - 新しい操作の識別子は足さない（3.3）。
+- #1126 の A1・A2・A8 で、管理栄養士は受付の一覧の権限（`appointment.manage.view`）なしに、**開いた患者の**受付（`linkable` は14日前から今日までと、自分の書きかけのある受付。7.2 はパスの受付）の日時・診療科・担当・状態を読めるようになる。返すのは 7.7 の `encounter` の項目に限り、来院の種類・来院の理由・予約・保険は足さない。どれも `OpenAsync` を通り、閲覧の記録が患者ごとに残る。A1 は医師・看護師も読むが、どちらも受付の一覧で同じ項目を読める。
+- 件数の口（6.7 の `unread/count`）は、入口は未読の一覧と同じで、患者の情報を返さないので監査を積まない。権限のない職種の 403 は、ほかの口と同じく拒否の記録に残る。
 - 監査（`AuditAction` に足すのは太字。すべて `audit` の連鎖。患者IDは書いた行・読んだ行の患者。中身・理由は入れない（REQ-704 の2））：
 
 | 符号 | 対象 | いつ |
@@ -518,8 +630,16 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 | NG-14 | 10節（書き出し） | 往復：栄養指導の記録（依頼あり・依頼なし・訂正・取消・破棄）、既読（版1・版2）、取消の確かめ、依頼の取消の確かめを含む共通の場面で、行の比較・目録の網羅・書き出し直しのバイト一致。取り込み先で未読の一覧・管理栄養士の一覧・依頼の一覧の本文が元と同じ。細工（10節の表の規則ごと）を何も書かずに拒む |
 | NG-15 | 主な防御の順番の試験（`design-and-verification.md` 3.5） | P1・P1'（同じ読み）に依頼を出し、操作（依頼の受け付け・取消、記録の作成（依頼あり・なし、相手の患者の依頼で）・保存・確定・訂正・取消・破棄、既読、取消の確かめ、相手の受付・記録の ID で送る）を `System.Random(538)` で並べた列を流し、毎回「記録の患者と結び付いた依頼の患者が同じ」「取消した依頼に生きた記録が結び付いていない」「確定した版の行が変わらない」「依頼した医師の状態が、今の版の既読の有無と取消の行から決まる値と同じ」を確かめる。落ちたら種と操作の列を出す |
 | NG-16 | 冪等キー（`lessons.md` の「規則だけ書いて試験の計画を忘れる」） | 作成：P1 の受付で `requestId = R` で作った後、同じ管理栄養士が P2 の受付・同じ受付の別の依頼に同じ R を送ると 409 `request-id-reused` で記録が増えない。同じ本文の送り直しは 200 で記録は1つ。既読・取消の確かめ・依頼の取消の確かめ：A に R で送った後、別の記録・別の依頼に同じ R で 409、同じ本文で 200 |
+| NG-17 | #1126 A1（7.2） | `encounter` の項目が 7.7 の6つだけ（生の本文のキーで照らす）で、値がパスの受付のもの（同じ患者の別の受付でない）。版1の下書きの `draftStartedAt` が記録の作成の時刻で、保存しても変わらない。訂正の下書きでは null で、`lastDraftedAt` だけが保存で進む。同じ医師の依頼が2つある患者で、記録ごとの `nutritionRequest.finalizedAt` が結び付いた依頼のもの。取消の受付で `status` が `cancelled`。管理栄養士で 200（受付の一覧の権限なし） |
+| NG-18 | #1126 A2・A3（7.6 の `linkable`） | `encounters`：今日・14日前の受付が入り、15日前・取消の受付が入らない。同じ日の2つの受付が両方、新しい順に出る。同じ読みの P1' の受付が応答のどこにもない（HZ-010）。`otherRequests`：引き受けていない依頼、18日前に取消して確かめていない依頼、確かめた後14日以内・15日より前の依頼、引き受ける前に取消した依頼（14日以内・より前）、医師の下書きだけの依頼、P1' の依頼を並べ、件数がそれぞれの条件どおり。中身・依頼の ID が出ない。理由が要る設定で理由がなければ 403 で、件数・受付も出ない |
+| NG-19 | #1126 A4（6.7） | 未読・訂正あり（未読）・取消（未確かめ）を1件ずつ持つ医師で `count` が 3、本文のキーが `count` だけ。101件で 101（一覧は100件と `truncated`）。依頼した医師でない医師・看護師・管理栄養士は 0、医事職員・管理者は 403。別の医療機関の記録を数えない（分離の目録に口を足す）。件数の口を繰り返し呼んでも、無操作の時刻が進まず、監査の行が増えない。同じ試験で `unread` を呼ぶと、無操作の時刻が進み、`record.nutrition_unread_viewed` が1件増える。一覧の行の `age`・`hasSameKana` が、その行の患者のもの（同じ読みの組と、読みの違う患者） |
+| NG-20 | #1126 A5（受付の取消の 409） | `remainingRecordKinds`：栄養指導の記録だけ（下書き・確定のそれぞれ）→ `[nutrition_record]`、医師の SOAP だけ → `[clinical_record]`、両方 → 両方。栄養指導の記録を取消・破棄した後は `nutrition_record` が消える。`RecordCodes` の種類の全部が、どちらか1つに数えられる（種類を足したときに、どちらにも数えられなければ落ちる） |
+| NG-21 | #1126 A6（7.4） | 時系列の栄養指導の行の `readStateForViewer` が、依頼した医師には5つの状態のとおり（`includeVoided` のときの取消を含む）、別の医師・看護師・管理栄養士と「依頼なし」の行では null。版の一覧の値と同じ。自分の下書きの行は null。医師の SOAP の行に項目が足されていない。時系列・版の一覧・版の中身の `nutritionRequest.finalizedAt` が結び付いた依頼のもの |
+| NG-22 | #1126 A7（7.5） | 医師が読んだ記録を取消すと、`finalized` は空のまま `voided` に出て `voided_unacknowledged`。確かめると `voided`。続けて依頼も取消すと、`cancelled` の行の `records.voided` に出る。読む前の取消は `voided`。ほかに確定した記録がある依頼では `finalized` と `voided` の両方に正しく分かれる。別の医師・看護師には `readStateForViewer` が null。4欄・取消の理由の文字が応答の生の本文にない。7.6 の `records` に `voided` がない |
+| NG-23 | #1126 A8 の (a)（`myOpenDrafts`） | 同じ管理栄養士の、P1 の下書き（別の受付の依頼あり・依頼なし・訂正・14日より前の受付）がすべて、`lastDraftedAt` の古い順に出る。確定・破棄した下書きは出ない。同じ職員が P1'（同じ読み）に持つ下書きと、同僚が P1 に持つ下書きが、応答の生の本文のどこにも `recordId`・受付で現れない |
+| NG-24 | #1126 A8 の (b)（`records` の下書き） | 1つの依頼に、管理栄養士A の下書き2つ（版1と、別の記録の訂正）と B の下書き2つ：A で読むと `myDrafts` が2行、`otherDraftAuthors` が B の1人、`openDraftCount` が 4。B の `recordId`・受付の ID が生の本文にない。医師・看護師で読むと（7.5・依頼を開く読み）`myDrafts` が空で、書き手が2人。依頼を開く読み・`linkable` の `readStateForViewer` は、依頼した医師が読んでも null のまま |
 
-わざと壊す確かめ（実装の PR の「確かめたこと」に書く）：6.1 の手順5の患者の照らしを外す（NG-5・NG-15 が落ちる）、依頼の取消の `nutrition-request-has-records` を外す（NG-7）、記録の作成で依頼の受付の行のロックを外す（NG-7 の同時の試験）、版のトリガーの種類の分岐を外す（NG-1）、既読の外部キーから `nutrition_requested_by` を外す（NG-1・NG-8）、確定で `RecordFinalizedAsync` を種類で分けずに呼ぶ（NG-12）、一覧の (b) を外す（NG-9）、状態の照会で版の番号の最大でなく既読の有無だけを見る（NG-8 の `unread_corrected`）、`linkable` の患者の絞りを外す（NG-5 の `linkable` の試験が落ちる）、未読の一覧で行の患者を記録の患者でなく依頼の受付の患者から引く（NG-8 の患者の識別の試験が落ちる）。
+わざと壊す確かめ（実装の PR の「確かめたこと」に書く）：6.1 の手順5の患者の照らしを外す（NG-5・NG-15 が落ちる）、依頼の取消の `nutrition-request-has-records` を外す（NG-7）、記録の作成で依頼の受付の行のロックを外す（NG-7 の同時の試験）、版のトリガーの種類の分岐を外す（NG-1）、既読の外部キーから `nutrition_requested_by` を外す（NG-1・NG-8）、確定で `RecordFinalizedAsync` を種類で分けずに呼ぶ（NG-12）、一覧の (b) を外す（NG-9）、状態の照会で版の番号の最大でなく既読の有無だけを見る（NG-8 の `unread_corrected`）、`linkable` の患者の絞りを外す（NG-5 の `linkable` の試験が落ちる）、未読の一覧で行の患者を記録の患者でなく依頼の受付の患者から引く（NG-8 の患者の識別の試験が落ちる）。#1126 の分：`ListOpenDraftsOfPatientAsync` から患者の条件・書き手の条件を1つずつ外す（NG-23）、`DraftsOf` を見ずに全員の下書きを `myDrafts` に入れる（NG-24）、`ListOfPatientAsync` の患者の条件を外す（NG-18）、`clinical_record` の数えを `physician_soap` だけにする（NG-20 の種類の照らし）、件数の口から `DoesNotExtendSessionMetadata` を外す（NG-19）。
 
 画面の試験は 15節で ux-designer が並べる。15節の「必ず入れること」の1〜9は画面の試験にする。
 
@@ -529,6 +649,7 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 - curl で、管理栄養士の医師の記録の API、別の患者の依頼での作成、取消した依頼での作成、依頼した医師でない医師の「読んだ」、記録のある依頼の取消を送り、応答と DB の行を見る。ログに記録の文字・依頼の文字が出ていないことを見る。
 - 空の DB と架空のデータの入った DB に移行を当て、既存の記録・下書き・版の行が変わらないこと（移行の前後で比べる）を見る。
 - 管理栄養士の一覧の応答の時間を、受け付けた依頼5000件（架空）で、6.8 の変更の前後で比べる。
+- #1126：未読の件数の口（自動で繰り返し呼ばれる）の応答の時間を、1人の医師の記録5000件（架空。ほとんどが既読）で測る。遅ければ、状態を決める前の候補を SQL で絞る（取消がなく今の版が既読の記録を除く）。状態の決め方は 5.4 の1つの照会のままにする。
 
 ## 12. 危険事象（`hazards.md` への書き入れの案）
 
@@ -575,6 +696,7 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 5. 栄養指導だけの受診（医師の診察がない受付）：受付は `accepted` のまま、会計連携の送信は `no-finalized-record` で止まる（医師の記録がないため）。REQ-107 の3（栄養指導中）と M3-14 で、受付の進め方と送信の条件を決める。CASE-01 は医師の診察と同じ受付なので、M3-09 の範囲では困らない。
 6. 指導の形の値（5.3）：R-06（栄養食事指導の算定要件の原文）の調査の結果で足す。
 7. 1つの依頼に結び付ける記録の数（3.2）：今は制限しない。架空の流れで、1回の依頼に1回の指導が普通と分かり、2つ目の結び付けが誤りの兆しになるなら、2つ目に確かめを置く。
+8. `linkable` の上限50件（7.6）：記録の済んだ依頼も数えて確定の新しい順に切るので、同じ患者の引き受けた依頼が50件を超えると、記録のない古い依頼が選べなくなる。今の規模（毎月でも4年分）では起きないと考え、変えない。本番の前に、記録のない依頼を先に並べるか、切れたことを返すかを決める。
 
 ## 15. 画面と操作の流れ
 
@@ -717,7 +839,7 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
    - 1つもなければ、何も出さずに1へ進む。
    - 書きかけが全部で1つで、それが今日のただ1つの受付のもので、**左の列から来たとき**だけ、その下書きを自動で開く（15.5）。H から来たときは、選んだ記録を開く（15.2）。
    - NQ1 で依頼を選んで来て、その依頼の書きかけでないものだけがあるときは、1つでも自動で開かず、並びを出す。並びの上の文を「選んだ依頼（架空 二郎 11/14 11:02 確定）とは別の書きかけがあります。選んだ依頼の指導を、この書きかけに書かないでください。」（注意の見た目）に替え、行に「別の依頼の書きかけ」か「依頼なしの書きかけ」を足す。［開く］を押したら、選んだ依頼は引き継がない（下書きの依頼は変えられない）。理由：自動で開くと、選んだ依頼の指導を別の依頼の記録に書いて確定し、選んだ依頼の医師には知らせが出ない（HZ-532。臨床安全の R9）。
-   - それ以外（ほかの受付にある、2つ以上ある）は、受付を自動で決めず、右の面に「この患者には、あなたの書きかけの記録があります。同じ指導の続きなら、書きかけを開いてください。」と並びを出す。行は、受付の日（曜日）・時刻・診療科、「下書き」か「訂正の下書き（第N版）」、「依頼：依頼した医師（確定の日時）」か「依頼なし」、書き始めた日時、［開く］。書き始めた日時の古い順（置き去りのものを先に）。訂正の下書きでは、記録でなく**その訂正**を書き始めた日時を出す（A8 の `draftStartedAt`）。
+   - それ以外（ほかの受付にある、2つ以上ある）は、受付を自動で決めず、右の面に「この患者には、あなたの書きかけの記録があります。同じ指導の続きなら、書きかけを開いてください。」と並びを出す。行は、受付の日（曜日）・時刻・診療科、「下書き」か「訂正の下書き（第N版）」、「依頼：依頼した医師（確定の日時）」か「依頼なし」、書き始めた日時、［開く］。並びは API のまま（最後に保存した日時の古い順。置き去りのものが先）。訂正の下書きでは、書き始めた日時の代わりに「最後に保存 12/11 09:35」と、**最後に保存した日時**と分かる名前を付けて出す（A8 の `lastDraftedAt`。訂正を書き始めた日時は DB になく、`draftStartedAt` は null で返る。7.7）。
    - 並びの下に［別の指導の記録を新しく書く］（普通のボタン）。押すと1へ進む（NQ1 で選んだ依頼は選んだまま）。止めない（1つの依頼で、日を分けて2回指導することがある）。書きかけのある受付では新しい記録を作れない（1）ので、今日の受付にあるときは「本日 09:55 の受付では、この書きかけを確定するか破棄するまで、新しい記録を書き始められません。」と並びの下に出す。
    - `linkable` を読めない間・読めなかったときは、「書きかけの記録があるか確かめられませんでした。［読み直す］」と出し、書き始めるボタンを出さない。
    - 理由：同じ指導を2つの受付に書いて確定すると、別の日の指導として残り、会計連携にもその日付で渡る。`open-draft-exists` は同じ受付しか見ない（6.1 の手順6）ので、サーバーでは止まらない。根拠の種類：一般の原則（やりかけの仕事は、新しい仕事を始める前に見せる）。
@@ -763,7 +885,7 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 2. 「次の内容を確定します。確定した後に直すときは、理由を書いて訂正します。」
 3. **指導を始めた時刻・時間・形**を太い枠で、内容の区画の**外**に出す（スクロールで隠れない）。時刻を直していなければ、同じ枠に「書き始めた時刻のままです。違うときは［やめる］で戻って直してください」（注意の見た目）。
    - 前書きの9の答え：**作成のときに選ばせず、確定の窓で見直させる**。作成のときに選ばせると、指導しながら書く場面（CASE-01 の場面8）で終わっていない指導の時刻を先に尋ねることになり、既定のまま進む癖がつく。直していないことを確定の直前に文字で出すほうが、まとめて書いた誤りに気づける。根拠の種類：一般の原則（誤りの知らせは、取り消せない操作の直前に、直す値の隣に出す）。
-   - 「直していない」の決め方：版1の下書きで、`clinicalAt` と作成の時刻（15.13 の頼み A1 の `createdAt`）が分まで同じ（直して同じ分に戻したときも出る。直した操作を覚えず、値だけで決める）。訂正の窓では出さない。
+   - 「直していない」の決め方：版1の下書きで、`clinicalAt` と作成の時刻（15.13 の頼み A1 の `draftStartedAt`）が分まで同じ（直して同じ分に戻したときも出る。直した操作を覚えず、値だけで決める）。訂正の窓では出さない。
 4. 内容の区画（ここだけスクロール）：依頼（依頼した医師・確定の日時・目的の全文）か「依頼なし」、S・O・A・P（空の欄は「記載なし」）。
 5. ［やめる］…［確定する］。
 
@@ -902,18 +1024,18 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 | X の依頼の札 | `GET /api/encounters/{id}/nutrition-requests` | `records.finalized[]` の `recordId`・`versionNumber`・`author`・`finalizedAt`・`readStateForViewer`（取消した記録は入らない）、**A7**（取消（未確かめ））、**A8**（取消できない理由の書き手） |
 | X.参照「栄養指導」のタブ | 並び：`GET /api/record-history/{patientId}?recordType=nutrition_guidance&includeVoided=true`。開いた1件：版の段の2つ | H と同じ項目、**A6**（並びの状態とタブの未読の数）。開いた1件の［読んだ］は版の読みの `readStateForViewer` で決める |
 
-**API への頼み**（今の応答にない項目。DB の形は変えない。実装の PR の前に architect の確かめが要る）：
+**API への頼み**（今の応答にない項目。DB の形は変えない）。architect が確かめ、すべて受けた（7.7）。**応答の形・条件の正本は 6.7・7.2・7.4〜7.7** で、この表は頼んだ理由を残す：
 
 | 番号 | 頼み | 要る理由・なければどうなるか |
 | --- | --- | --- |
-| A1 | 7.2 の応答に `encounter`（`serviceDate`・`acceptedAt`・`departmentName`・`attendingPhysician`・`status`）、`serverNow`、`myDrafts` の行に記録の `createdAt` と `draftStartedAt`（その下書きの版を書き始めた日時）、`finalizedVersions`・`myDrafts` の `nutritionRequest` に `finalizedAt`（依頼の確定の日時） | 管理栄養士は `GET /api/encounters/{id}` を読めない（`appointment.manage.view` がない）ので、見出しの行と確かめの窓（UI-5-1）に受付を出せない。`createdAt` は 15.6 の「書き始めた時刻のまま」の判定。依頼の `finalizedAt` がないと、同じ医師の依頼が2つある患者で、札の依頼を見分けられない（今は `nutritionRequestId` と `requestedBy` だけ） |
+| A1 | 7.2 の応答に `encounter`（`serviceDate`・`acceptedAt`・`departmentName`・`attendingPhysician`・`status`）、`serverNow`、`myDrafts` の行に `draftStartedAt`（版1の下書きを書き始めた日時＝記録の作成の時刻。訂正の下書きでは null）、`finalizedVersions`・`myDrafts` の `nutritionRequest` に `finalizedAt`（依頼の確定の日時） | 管理栄養士は `GET /api/encounters/{id}` を読めない（`appointment.manage.view` がない）ので、見出しの行と確かめの窓（UI-5-1）に受付を出せない。`draftStartedAt` は 15.6 の「書き始めた時刻のまま」の判定。依頼の `finalizedAt` がないと、同じ医師の依頼が2つある患者で、札の依頼を見分けられない（今は `nutritionRequestId` と `requestedBy` だけ） |
 | A2 | `linkable` の応答に `encounters`：この患者の、今日から14日前までの取消でない受付（`encounterId`・`serviceDate`・`acceptedAt`・`departmentName`・`attendingPhysician`・`status`。新しい順） | 記録を書く受付を管理栄養士の画面で決められない。NW1 の行の `encounter` は1つだけで、受付が2つある日に別の受付へ書く |
 | A3 | `linkable` の応答に `otherRequests`：引き受けていない依頼の件数と、取消した依頼の件数（引き受けた後に取消され、取消の確かめがないものは日付によらず、ほかは14日以内に取消したもの。中身は返さない） | 「依頼なし」を選んだときの知らせ（15.4）。12節の (b) の残り |
 | A4 | `unread` の行の患者に `age`・`hasSameKana`（NW1 の行と同じ項目）、件数だけの読み `GET /api/nutrition-records/unread/count`（手本は `GET /api/prescription-slips/attention/count`。`DoesNotExtendSessionMetadata` を付け、件数だけを返し、閲覧の監査を積まない。`unread` そのものには付けない。`GET /api/lab-reviews/pending/count` は無操作の時刻を進めるので手本にしない） | UI-3-2・3-10。左の列の件数を `unread` で数えると、自動の読み直しのたびに一覧を読んだ記録が残り、無操作のロックも延びる |
 | A5 | 受付の取消の 409 の `remainingRecordKinds` で、栄養指導の記録を `clinical_record` と分けて `nutrition_record` と返す | 今は `clinical_record` に含まれて見分けられない。今の画面は種類を読まず「診察した医師に」とだけ出すので、医事職員が医師に頼み、話が止まる |
 | A6 | 時系列の栄養指導の行に `readStateForViewer`（版の一覧と同じ値）、時系列と版の読みの `nutritionRequest` に `finalizedAt` | 15.10 の H の「未読」と、X.参照のタブの未読の数。なければ、開いた記録と、この受付の依頼の札でしか未読が分からず、前の受診の依頼の未読を診察中に見落とす。`finalizedAt` は N の「前回の栄養指導」、NV、X.参照のタブの「依頼：架空 一郎（12/12 10:21 確定）」に使う |
 | A7 | 7.5 の `records` に `voided`：確定した後に取消した記録の `recordId`・`versionNumber`・`author`・`voidedAt`・`readStateForViewer`（4欄・取消の理由は返さない）。`finalized` には今のとおり入れない。取消した依頼（`cancelled`）の行にも返す | `finalized` は取消した記録を除いて作るので、札が「引き受け済み（記録なし）」に戻るだけになり、読んだ記録が取消されたことに医師が診察中に気づけない（HZ-517）。`finalized` に混ぜると、「記録あり（N件）」や依頼の取消の可否が変わるので、分けて返す |
-| A8 | (a) 7.6 の `linkable` の応答の先頭に `myOpenDrafts`：この患者の、今の職員の確定していない栄養指導の下書きすべて（受付の日・依頼の有無・版によらない。上限で切るなら `truncated`）。行は `recordId`・`encounterId`・受付（A2 と同じ項目）・`versionNumber`・`draftStartedAt`（その下書きの版を書き始めた日時。訂正の下書きで、元の記録の `createdAt` を返さない）・`nutritionRequest`（`nutritionRequestId`・`requestedBy`・確定の日時。なければ null）。(b) 7.5・7.6 の `records` に `myDrafts`（`recordId`・`encounterId`・受付の診療日・`versionNumber`）と `otherDraftAuthors`（書き手だけ。受付・時刻・中身は返さない。REQ-302 の4）。今の 7.6 は職員を渡さずに読み（`viewer: null`）、`readStateForViewer` を null にする約束なので、既読の状態のための職員と、下書きを分けるための職員を**別の引数**にする。後の職員が渡らないときは `myDrafts` を空にし、自分の分も書き手の名前だけの側へ倒す | `openDraftCount` は件数だけで、別の管理栄養士の下書きと訂正の下書きも数える。自分の書きかけがどの受付にあるか分からず、同じ指導を別の受付に二重に書く。時系列の `status = "draft"` の行にも自分の下書きは出るが、200件で切れ、受付の日・時刻・診療科がないので使わない |
+| A8 | (a) 7.6 の `linkable` の応答の先頭に `myOpenDrafts`：この患者の、今の職員の確定していない栄養指導の下書きすべて（受付の日・依頼の有無・版によらない。上限なし）。行は `recordId`・`encounter`（A2 と同じ項目）・`versionNumber`・`draftStartedAt`（A1 と同じ。訂正の下書きでは null）・`lastDraftedAt`・`nutritionRequest`（`nutritionRequestId`・`requestedBy`・確定の日時。なければ null）。(b) 7.5・7.6 の `records` に `myDrafts`（`recordId`・`encounterId`・受付の診療日・`versionNumber`）と `otherDraftAuthors`（書き手だけ。受付・時刻・中身は返さない。REQ-302 の4）。今の 7.6 は職員を渡さずに読み（`viewer: null`）、`readStateForViewer` を null にする約束なので、既読の状態のための職員と、下書きを分けるための職員を**別の引数**にする。後の職員が渡らないときは `myDrafts` を空にし、自分の分も書き手の名前だけの側へ倒す | `openDraftCount` は件数だけで、別の管理栄養士の下書きと訂正の下書きも数える。自分の書きかけがどの受付にあるか分からず、同じ指導を別の受付に二重に書く。時系列の `status = "draft"` の行にも自分の下書きは出るが、200件で切れ、受付の日・時刻・診療科がないので使わない |
 
 **実装の最初に直すこと（前からある問題。動かしては確かめていない）**：`web/src/records/api.ts` の `historyRecordType` は `physician_soap` のほかの値で例外を投げる。サーバーの時系列は既に `nutrition_guidance` の行を返すので、栄養指導の記録が1件でもできると、その患者の過去の記録 H が**全部**読めなくなる見込み。N で記録を作れるようにする前か同じ PR で、種類・`omittedItemTypes`・絞り込み・`recordTypeLabels` に `nutrition_guidance` を足す。知らない種類の行は、全部を止めず「この画面では出せない記録が N件あります」と件数を出す形を勧める。
 
@@ -950,7 +1072,7 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 | NG-U19 | 自分の書きかけがある受付でも、書きかけを確定・破棄せずに、自分の確定した記録の訂正・取消まで進める。H から来たときは、書きかけでなく選んだ記録の札が開く。取消・訂正の後も、書きかけの中身が残る | 15.2 の「組み合わせごとの行き先」の行ごと。中心は、自分の下書き1つ＋自分の確定した記録1つ＋別の管理栄養士の確定した記録1つ。入口は左の列と H の両方。書きかけに保存していない入力がある・保存が 400／通信の失敗で通らないまま切り替えて取消す。訂正の下書きが先にある | 画面の試験（行ごと）と、通し試験1本（`qa`。左の列と H の両方から取消を最後まで送り、書きかけが API に残ることを見る）。1366×660 でタブ・札の状態・［訂正する］［取消にする］が見える |
 | NG-U20 | NQ1 で選んだ依頼と違う書きかけは、自動で開かない。注意の文と並びが出て、選んだ依頼は［別の指導の記録を新しく書く］の先で選ばれたまま。書きかけのある受付は選べない | 今日の受付が1つで、そこに別の依頼の書きかけ1つ／「依頼なし」の書きかけ1つ。ほかの日の受付があるとき・ないとき。左の列から来たとき（自動で開く） | 画面の試験（場面ごと） |
 | NG-U21 | N の値の表に「未確認」「訂正あり（第N版）」「取り込めていない訂正あり」が、その値のますに出る | 3つの印がそれぞれ別の値に付いた患者と、1つの値に2つ重なる患者。応答は API の実際の形から写す | 画面の試験（印ごと） |
-| NG-U22 | 頼み A1〜A8 の応答が、返してはいけないものを返さない | A8：管理栄養士2人の下書きで、同僚の `recordId`・受付・版が入らず、書き手だけ。医師・看護師には `myDrafts` が空。A8・A2：同じ職員が別の患者に持つ下書き、別の患者の受付が混ざらない（患者の条件は SQL。HZ-010）。A4：依頼した医師でない職員は 0、権限のない職種は 403、医療機関の分離の目録に入る。自動の読み直しだけでは無操作の時刻が進まず、監査の行も増えない。A6・A7：依頼した医師でない職員には `readStateForViewer` が null | サーバーの試験（`qa`。応答の生の本文で照らす） |
+| NG-U22 | 頼み A1〜A8 の応答が、返してはいけないものを返さない | A8：管理栄養士2人の下書きで、同僚の `recordId`・受付・版が入らず、書き手だけ。医師・看護師には `myDrafts` が空。A8・A2：同じ職員が別の患者に持つ下書き、別の患者の受付が混ざらない（患者の条件は SQL。HZ-010）。A4：依頼した医師でない職員は 0、権限のない職種は 403、医療機関の分離の目録に入る。自動の読み直しだけでは無操作の時刻が進まず、監査の行も増えない。A6・A7：依頼した医師でない職員には `readStateForViewer` が null | サーバーの試験（`qa`。応答の生の本文で照らす）。頼みごとの試験は 11.1 の NG-17〜24 |
 | （試験にしない） | 白黒で状態が見分けられる、文が決まりの型に沿う、値の並びが読みやすい | 見本と同じ場面、1920×1080 も | 画面の確認（`ux-designer`） |
 
 ### 15.15 決まりの文書に足したこと・危険事象の案・残ること
@@ -960,7 +1082,7 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
   - HZ-516・531 に書き足す残る危険：**書きかけがある間は、医師が依頼の取り違えに気づいても取消せず、管理栄養士の画面にも何も出ない**。直接伝えなければ、別の患者向けの目的・注意点のまま指導を続けて確定できる（サーバーは止めない）。対策は医師の画面の文（15.10）だけ。書き手が不在なら閉じない（HZ-531）。
   - HZ-517 の対策の「取消（未確かめ）は未読の一覧だけに出す」を、A7 を入れた実装の PR で、札・X.参照のタブにも出す、に直す。
   - HZ-532 に書き足す場面：依頼が2件ある患者で、一方の依頼を選んで来たのに、もう一方の依頼の書きかけを開いて書く。対策は 15.4 の0（自動で開かず、別の依頼の書きかけと出す）と NG-U20。残る危険：注意を読まずに［開く］を押す。
-- 実装の PR で、`patients.md` 5節の `unread` の行（年齢・同じ読みの印を足す。件数だけの口は患者の情報を返さず、記録しない）と、この文書の 7・8節（管理栄養士が、受付の一覧の権限なしに、開いた患者の14日分の受付を A1・A2 の項目に限って読める。来院の理由などは足さない）も直す。
+- `patients.md` 5節の `unread` の行と、この文書の 7・8節（管理栄養士が、受付の一覧の権限なしに、開いた患者の受付を A1・A2・A8 の項目に限って読める）は、API の形を決めた PR で直した。実装の PR は、応答がそこに書いた項目だけであることを照らす。
 
 | 案 | 危険 | 対策 | 残る危険 |
 | --- | --- | --- | --- |
