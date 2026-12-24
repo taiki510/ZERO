@@ -27,6 +27,10 @@
   line-height: var(--zero-line-height-body);
 }
 
+.wide {
+  width: min(960px, 94vw);
+}
+
 .dialog > * {
   flex: none;
   margin: 0;

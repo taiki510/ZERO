@@ -145,6 +145,18 @@
  * 処方の面の先頭のアレルギーの文（P-14。帯2と同じ文）。枠・色・太さは状態ごとに帯2の印と同じ形にする
  * （patients/background/AllergyMark.module.css。状態によらず赤い枠にしない。HZ-401・HZ-408、UI-8-4）。ここでは置き場だけ。
  */
+.allergyRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0 var(--zero-space-2);
+  margin-bottom: var(--zero-space-2);
+}
+
+.pane .allergyRow > * {
+  margin: 0;
+}
+
 .pane .allergyLine {
   width: fit-content;
   max-width: 100%;

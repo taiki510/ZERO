@@ -14,11 +14,13 @@ type DialogProps = {
   focusTitle?: boolean
   /** 中身の枠（.confirm-content）を縮めて、見出しから操作のボタンまでを1画面に収める（本文が長ければ枠の中だけスクロール）。 */
   fit?: boolean
+  /** 2つの面を並べて見比べる窓だけ、幅を 960px までにする（visual-design.md 5.9節の幅の例外。#546 の結び付ける窓・移す窓）。 */
+  wide?: boolean
   children: ReactNode
 }
 
 /** 重なる画面（UI-7-6）：Esc で閉じ、開いている間フォーカスを外に出さず、閉じたら開く前の場所に戻す。 */
-export function Dialog({ title, onCancel, initialFocus, focusTitle, fit, children }: DialogProps) {
+export function Dialog({ title, onCancel, initialFocus, focusTitle, fit, wide = false, children }: DialogProps) {
   const zero = useZeroLook()
   const id = useId()
   const ref = useRef<HTMLDivElement>(null)
@@ -59,7 +61,7 @@ export function Dialog({ title, onCancel, initialFocus, focusTitle, fit, childre
         aria-labelledby={id}
         tabIndex={-1}
         // 見た目の決まりの形では、いつも見出しから操作の列までを1画面に収め、DialogBody だけをスクロールさせる（5.9節）。
-        className={zero ? styles.dialog : fit === true ? 'dialog dialog-fit' : 'dialog'}
+        className={zero ? `${styles.dialog} ${wide ? styles.wide : ''}` : fit === true ? 'dialog dialog-fit' : 'dialog'}
         onBlur={() => {
           // 押せなくなったボタンからフォーカスが外れたとき（focusout の先がない）。外れた後の状態を見てから戻す。
           window.setTimeout(() => {

@@ -1,0 +1,603 @@
+/* 問診の取り込みと確認（questionnaire-intake.md 17節。見本は design/mocks/qi-*.html と qi.css）。 */
+
+/* ---- 画面Q：見出しの行・2面・操作の帯。間の2面だけがそれぞれスクロールする ---- */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+.head,
+.foot {
+  flex: none;
+  padding: var(--zero-space-1) var(--zero-space-4);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.foot {
+  display: grid;
+  gap: var(--zero-space-1);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+}
+
+.footText {
+  font-size: var(--zero-font-size-sub);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.focusable:focus {
+  outline: none;
+}
+
+.focusable:focus-visible {
+  outline: var(--zero-border-width-strong) solid var(--zero-color-accent);
+}
+
+/* 知らせが重なっても、2面の高さを奪いきらない */
+.top {
+  flex: none;
+  display: grid;
+  gap: var(--zero-space-1);
+  max-height: 40%;
+  overflow: auto;
+  padding: var(--zero-space-1) var(--zero-space-4);
+}
+
+.top:empty {
+  display: none;
+}
+
+.grid {
+  flex: 1 1 0;
+  min-height: 0;
+  display: grid;
+  gap: var(--zero-panel-gap);
+  padding: var(--zero-panel-gap);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+
+@media (min-width: 1600px) {
+  .grid {
+    grid-template-columns: minmax(0, 48fr) minmax(0, 52fr);
+  }
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+}
+
+.paneTitle {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  min-height: var(--zero-control-height);
+  padding: var(--zero-space-half) var(--zero-space-3);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border-strong);
+  background: var(--zero-color-header-bg);
+  color: var(--zero-color-header-text);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.paneTitle .note,
+.paneTitle .radios {
+  color: inherit;
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.paneTitle .radios {
+  min-height: 0;
+  gap: var(--zero-space-3);
+}
+
+.paneBody {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  align-content: start;
+  gap: var(--zero-space-2);
+  padding: var(--zero-space-2) var(--zero-space-3);
+}
+
+/* 画像の枠が、患者の帯と操作の残りの高さを使う（V-QI-01：1366×660 でも 160px を下回らない） */
+.imageBody {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-3);
+}
+
+.imageBody > * {
+  flex: none;
+}
+
+.imageBody > .viewerTall {
+  flex: 1 1 0;
+  height: auto;
+  min-height: 160px;
+}
+
+/* 見比べる患者の帯：画像のすぐ上。帯2と同じ読み */
+.strip {
+  display: grid;
+  grid-template-columns: max-content minmax(0, max-content) minmax(0, 1fr);
+  column-gap: var(--zero-space-3);
+  align-items: baseline;
+  padding: var(--zero-space-1) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface-muted);
+  line-height: var(--zero-line-height-dense);
+}
+
+.stripLead {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.stripName {
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.stripIds {
+  grid-column: 1 / -1;
+}
+
+.row,
+.fixes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-2);
+}
+
+.fixes {
+  padding-top: var(--zero-space-1);
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.stack {
+  display: grid;
+  align-content: start;
+  gap: var(--zero-space-2);
+  min-width: 0;
+}
+
+.stack p {
+  margin: 0;
+}
+
+/* ---- 画像を見るところ ---- */
+.viewerBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-2);
+}
+
+.picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1);
+}
+
+.picker .pick {
+  display: grid;
+  justify-items: start;
+  gap: 0;
+  min-height: 0;
+  padding: var(--zero-space-half) var(--zero-space-2);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+  text-align: left;
+}
+
+.picker .pick[aria-pressed='true'],
+.segment button[aria-pressed='true'] {
+  background: var(--zero-color-accent-subtle);
+  font-weight: var(--zero-font-weight-bold);
+  box-shadow: inset 0 calc(-1 * var(--zero-border-width-strong)) 0 var(--zero-color-accent);
+}
+
+.picker .pick[aria-pressed='true'] {
+  border-color: var(--zero-color-accent);
+}
+
+.pickMeta {
+  color: var(--zero-color-text-muted);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.pickUnseen {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.segment {
+  display: inline-flex;
+}
+
+.segment button {
+  min-height: var(--zero-control-height-small);
+  font-size: var(--zero-font-size-sub);
+}
+
+.viewer {
+  height: 220px;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--zero-space-1);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-neutral-200);
+}
+
+.viewerTall {
+  height: 300px;
+}
+
+.viewerNote {
+  margin: 0;
+  padding: var(--zero-space-2);
+}
+
+.fitWidth,
+.actual {
+  display: block;
+  margin: 0 auto;
+}
+
+.fitWidth {
+  width: 100%;
+  height: auto;
+}
+
+.actual {
+  max-width: none;
+}
+
+/* ---- 書き写し ---- */
+.note {
+  margin: 0;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.strong {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.field {
+  display: grid;
+  grid-template-columns: 9em minmax(0, 1fr);
+  gap: var(--zero-space-1) var(--zero-space-3);
+  align-items: start;
+  padding: var(--zero-space-1) 0;
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.fieldName {
+  padding-top: var(--zero-space-1);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.fieldControl {
+  display: grid;
+  gap: var(--zero-space-1);
+  min-width: 0;
+}
+
+.wideInput {
+  width: 100%;
+}
+
+.radios {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  min-height: var(--zero-control-height);
+}
+
+.radios label,
+.reasons label,
+.ack {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--zero-space-1);
+}
+
+.saved {
+  margin: 0;
+  padding-left: var(--zero-space-2);
+  border-left: var(--zero-indicator-width) solid var(--zero-color-caution-border);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 未入力：「なし」と読まれないよう、枠つきの言葉で出す。色は付けない */
+.unanswered {
+  display: inline-block;
+  padding: 0 var(--zero-space-2);
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.lines {
+  display: grid;
+  gap: var(--zero-space-half);
+  margin: 0;
+}
+
+.lineRow {
+  display: grid;
+  grid-template-columns: 9em minmax(0, 1fr);
+  gap: var(--zero-space-2);
+  align-items: baseline;
+}
+
+.lineRow dt {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.lineRow dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* ---- 確認の状態・変更 ---- */
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  margin: 0;
+  font-size: var(--zero-font-size-sub);
+}
+
+.timing {
+  margin: 0;
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-caution-subtle);
+  color: var(--zero-color-caution);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.changed {
+  display: grid;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-caution-subtle);
+}
+
+.changed p {
+  margin: 0;
+}
+
+.boxTitle,
+.subTitle {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  background: var(--zero-color-surface);
+}
+
+.table th,
+.table td {
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  line-height: var(--zero-line-height-dense);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.table thead th {
+  background: var(--zero-color-surface-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.table tbody th {
+  min-width: 6em;
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.list {
+  display: grid;
+  gap: var(--zero-space-half);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--zero-font-size-sub);
+}
+
+.card {
+  display: grid;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-control);
+}
+
+.history {
+  display: grid;
+  gap: var(--zero-space-2);
+}
+
+.version {
+  display: grid;
+  gap: var(--zero-space-1);
+  padding-top: var(--zero-space-1);
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.version p {
+  margin: 0;
+}
+
+/* ---- 診察画面 ---- */
+.summary {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin-bottom: var(--zero-space-2);
+}
+
+.summary p {
+  margin: 0;
+}
+
+.summaryTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-1) var(--zero-space-2);
+}
+
+.viewing {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--zero-space-3);
+  align-items: start;
+}
+
+/* 処方の面：台帳のアレルギーの文と同じ行の右に、枠1px・色なしで置く（17.9） */
+.declared {
+  flex: 1 1 18em;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--zero-space-2);
+  min-width: 0;
+  margin: 0;
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+  overflow-wrap: anywhere;
+}
+
+/* ---- 窓 ---- */
+.compare {
+  display: grid;
+  grid-template-columns: minmax(0, 15em) minmax(0, 1fr);
+  gap: var(--zero-space-3);
+  align-items: start;
+}
+
+.compare p {
+  margin: 0;
+}
+
+.pickList {
+  display: grid;
+  gap: var(--zero-space-1);
+}
+
+.option {
+  display: grid;
+  gap: 0;
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.option[aria-selected='true'] {
+  border-color: var(--zero-color-accent);
+  background: var(--zero-color-accent-subtle);
+  box-shadow: inset 0 0 0 var(--zero-border-width) var(--zero-color-accent);
+}
+
+.removal {
+  display: grid;
+  grid-template-columns: minmax(0, 12em) minmax(0, 1fr);
+  gap: var(--zero-space-3);
+  align-items: start;
+}
+
+.thumb {
+  display: grid;
+  place-items: center;
+  height: 150px;
+  overflow: hidden;
+  padding: var(--zero-space-1);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  background: var(--zero-neutral-200);
+}
+
+.thumb img {
+  max-width: 100%;
+  max-height: 140px;
+}
+
+.reasons {
+  display: grid;
+  justify-items: start;
+  gap: var(--zero-space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.reasons legend {
+  padding: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.result {
+  padding-left: var(--zero-space-2);
+  border-left: var(--zero-indicator-width) solid var(--zero-color-border-strong);
+  font-size: var(--zero-font-size-sub);
+}

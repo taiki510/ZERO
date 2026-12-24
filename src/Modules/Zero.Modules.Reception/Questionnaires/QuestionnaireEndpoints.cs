@@ -232,6 +232,7 @@ internal static class QuestionnaireEndpoints
                     ["removedBy"] = i.RemovedBy is { } r ? views.Staff(r) : null, ["changeNumber"] = i.RemovalChange,
                 };
                 json["transferred"] = i.TransferredOut;
+                json["changeNumber"] = i.ChangeNumber; // 確認済みのあとに加わった画像かを、時刻でなく変更の番号で決めるため（17.6）
                 return json;
             }).ToList(),
         });

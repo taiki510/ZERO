@@ -45,6 +45,8 @@ const PERM = {
   billing: 'billing.operate.view',
   /** 予診を記録する（看護師。#531。医師は診察画面で読む） */
   preinterview: 'preinterview.record',
+  /** 問診（画面Q）を開く（読む権限。questionnaire-intake.md 17.2）。 */
+  questionnaire: 'questionnaire.import.view',
 } as const
 
 type Props = {
@@ -58,6 +60,8 @@ type Props = {
   onOpenBilling: (row: EncounterRow) => void
   /** ［予診を開く］（看護師。#531）：行の患者を開いてから、その受付の予診の面を開く。 */
   onOpenPreinterview?: (row: EncounterRow) => void
+  /** 問診（画面Q）を開く。 */
+  onOpenQuestionnaire?: (row: EncounterRow) => void
   /** ［次の予約を取る］（next-visit-guide.md 14.4）：行の患者を開いてから、この受付の目安から予約を作る段を開く。 */
   onBookNext?: (row: EncounterRow) => void
   /** 開いたときに選ぶ受付（予約一覧の［受付一覧で見る］。appointments.md 13.4）。 */
@@ -228,10 +232,11 @@ function focusUntouchedSince(atOpen: Element | null): boolean {
 /** 帯の操作のボタン。並びは職種によらず固定（5.3、P-11）。見えるものの先頭が、その職種の Enter の既定の操作になる。 */
 type BandAction = { label: string; run: () => void; isDefault: boolean }
 
-export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpenBilling, onOpenPreinterview, onBookNext, initialSelect = null }: Props) {
+export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpenBilling, onOpenPreinterview, onOpenQuestionnaire, onBookNext, initialSelect = null }: Props) {
   const canManage = useHasPermission(PERM.manage)
   const canExam = useHasPermission(PERM.exam)
   const canBilling = useHasPermission(PERM.billing)
+  const canQuestionnaire = useHasPermission(PERM.questionnaire) && onOpenQuestionnaire !== undefined
   const canPreinterview = useHasPermission(PERM.preinterview) && onOpenPreinterview !== undefined
   const canOpen = useHasPermission(PERM.read)
   /** 状態の履歴を読める（7.3 の口の権限。表示の補助で、許可はサーバー）。 */
@@ -463,13 +468,14 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     else onOpenPatient(row)
   }
 
-  /** 選んだ行の帯のボタン（取消の行には出さない）。並びは固定：診察画面 → 予診 → 会計連携 → 患者 → 保険と資格確認 → 次の予約。先頭が defaultAction と同じ操作になる。 */
+  /** 選んだ行の帯のボタン（取消の行には出さない）。並びは固定：診察画面 → 予診 → 会計連携 → 問診 → 患者 → 保険と資格確認 → 次の予約。先頭が defaultAction と同じ操作になる。 */
   const bandActions = (row: EncounterRow): BandAction[] => {
     if (row.status === 'cancelled') return []
     const opens: { label: string; run: () => void; show: boolean }[] = [
       { label: '診察画面を開く', run: () => onOpenExam(row), show: canOpen && canExam },
       { label: '予診を開く', run: () => onOpenPreinterview?.(row), show: canOpen && canPreinterview },
       { label: '会計連携を開く', run: () => onOpenBilling(row), show: canOpen && canBilling },
+      { label: '問診を開く', run: () => onOpenQuestionnaire?.(row), show: canOpen && canQuestionnaire },
       { label: '患者を開く', run: () => onOpenPatient(row), show: canOpen },
     ]
     const shown = opens.filter((a) => a.show).map((a, i) => ({ label: a.label, run: a.run, isDefault: i === 0 }))

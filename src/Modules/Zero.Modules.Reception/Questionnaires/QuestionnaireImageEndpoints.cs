@@ -90,6 +90,12 @@ internal static class QuestionnaireImageEndpoints
         }
 
         var stored = image.SanitizedBytes;
+        if (stored.Length > MaxBytes)
+        {
+            // 作り直した JPEG は、受け取ったものより数バイト大きくなりうる（上限ちょうどの画像。PR #933 のセキュリティ R1）。DB の CHECK で止まる前に拒む
+            return await RejectAsync(d, questionnaireId, StatusCodes.Status413PayloadTooLarge, "questionnaire-image-too-large", "画像が大きすぎます（5 MB まで）");
+        }
+
         var sha = SHA256.HashData(stored);
         var originalSha = SHA256.HashData(original);
         var mediaType = image.Format == ImageFormat.Jpeg ? "image/jpeg" : "image/png";

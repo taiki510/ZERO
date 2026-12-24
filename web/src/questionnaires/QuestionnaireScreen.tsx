@@ -1,0 +1,836 @@
+// 画面Q：問診の取り込みと確認（questionnaire-intake.md 17節、#546 の【画面の設計】のコメント）。REQ-102・REQ-204。
+// 受付と開いた回（token）を key にして置く：患者・受付を切り替えると、読み・画像・書きかけ・送信中や結果の分からない操作を、丸ごと捨てる（HZ-006・HZ-007・HZ-113）。
+// 送信中に画面を離れたら、応答は使わず、続きの要求（作った問診への添付など）も送らない。どの書き込みも、この画面の患者と受付を名指しする。
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { staffName, type PatientDetail } from '../patients/api'
+import { PatientsEnvContext } from '../patients/env'
+import { formatBirth, sexLabels } from '../patients/format'
+import { fetchEncounter, type EncounterDetail } from '../reception/api'
+import { Button, Notice, PatientNumber, TextField, type NoticeKind } from '../ui'
+import { formatDateOf, formatDateTime, formatTime } from '../ui/format'
+import {
+  attachImage, confirmQuestionnaire, createQuestionnaire, imageUrl, linkQuestionnaire, readHistory, readItems, removeImage, saveEntry, standardOrder, transferImage, unlinkQuestionnaire,
+  type AnswerInput, type Answer, type History, type ImageKind, type Item, type Outcome, type Questionnaire, type QuestionnaireImage, type QuestionnaireRead, type RemovalReason, type Target,
+} from './api'
+import { ConfirmDialog, LinkDialog, RemoveDialog, TransferDialog, UnlinkDialog, type Operation } from './Dialogs'
+import { emptyValue, fieldError, isAnswered, type Field, type FieldValue, type HistoryView } from './fields'
+import { ImageViewer } from './ImageViewer'
+import {
+  ChangesBox, ConfirmationLabel, ConfirmerLine, EntryField, EntryRead, HistoryPanel, MissingField, StaleNotice, TimingMark, UnlinkedList,
+} from './Parts'
+import styles from './questionnaire.module.css'
+import { blockedText, cancelledText, closedUnknownText, failedText, freeTextName, imageKindText, lastChange, noPermission, operations, refusalText, standardNames, stateText, unanswered, unknownText, valueText } from './text'
+import { useQuestionnaireRead, type ReadView } from './useQuestionnaireRead'
+
+type Props = {
+  encounterId: string
+  /** 帯2で開いている患者（どの要求の patientId もこの患者）。 */
+  patient: PatientDetail
+  accessReason: string | null
+  /** 書き込めるか（questionnaire.import）。表示の補助で、許可はサーバー。 */
+  canWrite: boolean
+  /** 栄養指導の一覧から開いた（管理栄養士。受付の読みの権限がないので、受付の時刻・診療科を読まない。コメント 5）。 */
+  fromNutrition?: boolean
+  me: { readonly staffId?: string; readonly displayName: string }
+  onBack: () => void
+  onDirtyChange: (dirty: boolean) => void
+  /** 左の行き先の列に出す確認の状態（読めていなければ null）。 */
+  onStatus: (text: string | null) => void
+}
+
+type Message = { readonly area: 'top' | 'images' | 'foot'; readonly kind: NoticeKind; readonly text: string }
+type OpenDialog =
+  | { readonly kind: 'confirm'; readonly q: Questionnaire; readonly history: HistoryView; readonly notice: string | null }
+  // q は窓を開いたときの問診。窓を開いた後に届いた変更には当てない（サーバーが 409 で断る）
+  | { readonly kind: 'remove'; readonly q: Questionnaire; readonly image: QuestionnaireImage; readonly n: number; readonly last: boolean }
+  | { readonly kind: 'unlink'; readonly q: Questionnaire }
+  | { readonly kind: 'link'; readonly reload: number; readonly notice: string | null }
+  | { readonly kind: 'transfer'; readonly q: Questionnaire | null }
+
+/**
+ * 書きかけ。触った欄だけを持ち、触っていない欄はいつも base の内容を出す（別の職員の直しを、古い申告で黙って戻さない。コメント 3-B、HZ-625）。
+ * base は、欄と送る変更の番号のもと。書きかけがある間は［読み直す］か保存の 409 の後の読み直しでだけ進める。
+ */
+type Form = { readonly base: Questionnaire | null; readonly touched: Readonly<Record<string, FieldValue>>; /** 読み直しをまたいだ触った欄（違えば「今保存されている内容」を添える）。 */ readonly compare: readonly string[] }
+const cleanForm: Form = { base: null, touched: {}, compare: [] }
+const hasInput = (f: Form) => Object.keys(f.touched).length > 0
+const acceptedText = (e: EncounterDetail) => `${formatDateOf(e.acceptedAt) === formatDateOf(Date.now()) ? `本日 ${formatTime(e.acceptedAt)}` : formatDateTime(e.acceptedAt)} 受付　${e.department.name}`
+const newId = () => crypto.randomUUID()
+const now = () => formatTime(Date.now())
+const sameValue = (a: FieldValue, b: FieldValue) => a.presence === b.presence && a.text === b.text
+
+type Problem = Extract<Outcome<never>, { kind: 'problem' }>
+type OperationKey = keyof typeof operations
+const notDoneNow: Record<OperationKey, string> = {
+  attach: '画像は添付していません。', confirm: '確認済みにしていません。', unlink: '結び付けは取り消していません。', remove: '画像は取り除いていません。', link: '問診は結び付けていません。', transfer: '画像は移していません。', create: '問診は始めていません。',
+}
+
+const fieldsOf = (items: readonly Item[], q: Questionnaire | null): Field[] => {
+  const rank = (kind: string | null) => (kind === null ? standardOrder.length : (standardOrder as readonly string[]).indexOf(kind))
+  const known = [...items].sort((a, b) => rank(a.standardKind) - rank(b.standardKind) || a.displayOrder - b.displayOrder)
+  // 今の版に答えのある、いまは使わない項目も出す（出さずに保存すると、答えが黙って消える）
+  const carried = (q?.entry?.answers ?? []).filter((a) => !known.some((i) => i.itemId === a.itemId))
+  return [
+    ...known.map((i): Field => ({ key: i.itemId, name: i.name, kind: i.kind })),
+    ...carried.map((a): Field => ({ key: a.itemId, name: a.itemName, kind: a.itemKind })),
+    { key: 'free', name: freeTextName, kind: 'free' },
+  ]
+}
+const storedValue = (q: Questionnaire | null, key: string): FieldValue => {
+  if (key === 'free') return { presence: null, text: q?.entry?.freeText ?? '' }
+  const a: Answer | undefined = q?.entry?.answers.find((x) => x.itemId === key)
+  return a === undefined ? emptyValue : { presence: a.presence, text: a.text ?? '' }
+}
+
+export function QuestionnaireScreen({ encounterId, patient, accessReason, canWrite, fromNutrition = false, me, onBack, onDirtyChange, onStatus }: Props) {
+  const env = useContext(PatientsEnvContext)
+  const target: Target = { patientId: patient.patientId, encounterId, accessReason }
+  const [form, setForm] = useState<Form>(cleanForm)
+  const [arrival, setArrival] = useState<string | null>(null)
+  /** 書きかけの間に、この受付から取り消された（入力は残すが、保存できない。17.11）。 */
+  const [detached, setDetached] = useState<string | null>(null)
+  const [message, setMessage] = useState<Message | null>(null)
+  const [operation, setOperation] = useState<Operation | null>(null)
+  const [dialog, setDialog] = useState<OpenDialog | null>(null)
+  /** 書き込みは通ったが、読み直せていない。読み直すまで次の書き込みを止める。saved は、書き写しがもう保存されていること。 */
+  const [needsReread, setNeedsReread] = useState<null | 'other' | 'saved'>(null)
+  const [reason, setReason] = useState('')
+  const [kind, setKind] = useState<ImageKind>('questionnaire')
+  const [selected, setSelected] = useState<string | null>(null)
+  const [seen, setSeen] = useState<{ link: string; ids: ReadonlySet<string> }>({ link: '', ids: new Set() })
+  const [shownSrc, setShownSrc] = useState<string | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [history, setHistory] = useState<HistoryView>({ status: 'none' })
+  const [items, setItems] = useState<readonly Item[] | 'loading' | 'failed'>(canWrite ? 'loading' : [])
+  const [encounter, setEncounter] = useState<EncounterDetail | 'loading' | 'failed'>('loading')
+
+  const live = useRef(true)
+  /** 応答が届いたときに見る、今の状態。 */
+  const latest = useRef<{ form: Form; needsReread: typeof needsReread; detached: string | null; operation: Operation | null; q: Questionnaire | null; view: ReadView | null }>({ form, needsReread, detached, operation, q: null, view: null })
+  const busy = useRef(false)
+  const resend = useRef<(() => Promise<void>) | null>(null)
+  /** 自分の書き込みが返した変更の番号（ここまでの変更は「変わりました」と知らせない）。 */
+  const ownNumber = useRef(0)
+  const lastSave = useRef<{ content: string; requestId: string } | null>(null)
+  const historyFlight = useRef<{ key: string; promise: Promise<History | null> } | null>(null)
+  const fileRef = useRef<HTMLInputElement>(null)
+  const attachRef = useRef<HTMLButtonElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const formRef = useRef<HTMLDivElement>(null)
+  const messageRef = useRef<HTMLDivElement>(null)
+  const unknownRef = useRef<HTMLDivElement>(null)
+
+  // ---- 読んだ内容を当てる（番号・欄・画像の選びを、同じ更新で進める） ----
+  const unlinkedText = (next: QuestionnaireRead): string => {
+    const last = next.unlinked.at(-1)
+    return `この問診は、この受付から取り消されました${last === undefined ? '' : `（${staffName(last.unlinkedBy)}、${formatTime(last.unlinkedAt)}）`}。`
+  }
+  const detach = (next: QuestionnaireRead) => setDetached(`${unlinkedText(next)}入力は画面に残していますが、保存できません。［読み直す］を押すと、入力を捨てて今の状態を出します。`)
+  /** 人の口で読んだ内容を当てる。own は自分の書き込みの後（書き写しが変わっていなければ、番号だけを進める）。 */
+  const adopt = (next: QuestionnaireRead, own = false) => {
+    const f = latest.current.form
+    const q = next.questionnaire
+    const saved = latest.current.needsReread === 'saved'
+    setNeedsReread(null)
+    setOperation((o) => (o?.phase === 'closed' ? null : o))
+    if (saved || latest.current.detached !== null || !hasInput(f)) {
+      setForm(cleanForm)
+      setReason('')
+      setDetached(null)
+      setArrival(null)
+      return
+    }
+    if (q === null || q.questionnaireId !== f.base?.questionnaireId) {
+      detach(next)
+      setArrival(null)
+      return
+    }
+    if (own) {
+      if (q.entry?.versionNumber === f.base.entry?.versionNumber) setForm({ ...f, base: q })
+      return
+    }
+    setForm({ ...f, base: q, compare: Object.keys(f.touched) })
+    setArrival(null)
+  }
+  const reader = useQuestionnaireRead(target, (next, previous) => {
+    // 送信中に届いた読み直しは当てない（自分の書き込みの前後どちらの内容か分からない）
+    if (busy.current) return false
+    const [a, b] = [previous.questionnaire, next.questionnaire]
+    const same = a !== null && b !== null && a.questionnaireId === b.questionnaireId
+    if (same && b.changeNumber < a.changeNumber) return false
+    if ((a === null && b === null) || (same && a.changeNumber === b.changeNumber) || (b !== null && b.changeNumber <= ownNumber.current)) return true
+    const f = latest.current.form
+    if (hasInput(f) && detached === null) {
+      if (b === null || b.questionnaireId !== f.base?.questionnaireId) detach(next)
+      else setArrival(`問診が変わりました（${lastChange(b)}）。あなたの入力は残っています。［読み直す］を押して、最新の内容と見比べてください。`)
+    } else if (detached === null) setArrival(b === null ? `${unlinkedText(next)}最新の内容を表示しています。` : `問診が変わりました（${lastChange(b)}）。最新の内容を表示しています。`)
+    return true
+  })
+  const { view, reread, block } = reader
+  const data = view.data
+  const q = detached !== null ? null : (data?.questionnaire ?? null)
+  useLayoutEffect(() => {
+    latest.current = { form, needsReread, detached, operation, q, view }
+  })
+
+  useEffect(() => {
+    live.current = true
+    return () => {
+      live.current = false
+    }
+  }, [])
+
+  // ---- 患者の情報を含まない読み（項目）と、受付の行 ----
+  const loadItems = useCallback(async () => {
+    if (!canWrite) return
+    const r = await readItems()
+    if (!live.current) return
+    if (r.kind === 'unauthorized') env.onUnauthorized()
+    setItems(r.kind === 'ok' ? r.value : 'failed')
+  }, [canWrite, env])
+  useEffect(() => {
+    void loadItems()
+  }, [loadItems])
+  const patientId = patient.patientId
+  useEffect(() => {
+    if (fromNutrition) return
+    let mine = true
+    fetchEncounter(encounterId).then(
+      (r) => mine && setEncounter(r.ok && r.value.encounterId === encounterId && r.value.patientId === patientId ? r.value : 'failed'),
+      () => mine && setEncounter('failed'),
+    )
+    return () => {
+      mine = false
+    }
+  }, [encounterId, patientId, fromNutrition])
+
+  // ---- 履歴（人の操作のときだけ読む。6.9） ----
+  const loadHistory = useCallback(
+    (of: Questionnaire): Promise<History | null> => {
+      const key = `${of.questionnaireId}:${of.changeNumber}:${latest.current.view?.humanReads ?? 0}`
+      if (historyFlight.current?.key === key) return historyFlight.current.promise
+      setHistory({ status: 'loading' })
+      const promise = readHistory(of.questionnaireId, { patientId, encounterId, accessReason }).then((r) => {
+        if (!live.current || historyFlight.current?.key !== key) return null
+        if (r.kind === 'ok') {
+          setHistory({ status: 'ok', data: r.value })
+          return r.value
+        }
+        historyFlight.current = null
+        setHistory({ status: 'failed' })
+        if (r.kind === 'unauthorized') env.onUnauthorized()
+        if (r.kind === 'problem' && r.code === 'access-reason-required') block()
+        return null
+      })
+      historyFlight.current = { key, promise }
+      return promise
+    },
+    [accessReason, block, encounterId, env, patientId],
+  )
+  const { humanReads } = view
+  useEffect(() => {
+    const current = latest.current.q
+    if (humanReads > 0 && current !== null && (current.confirmation.state === 'changed-after-confirmation' || historyOpen)) void loadHistory(current)
+  }, [humanReads, historyOpen, loadHistory])
+
+  // ---- 書き写しの欄 ----
+  const fresh = !hasInput(form)
+  const formBase = fresh ? q : form.base
+  const fields = items === 'loading' || items === 'failed' ? [] : fieldsOf(items, formBase)
+  const valueOf = (key: string) => form.touched[key] ?? storedValue(formBase, key)
+  const savedAway = needsReread === 'saved'
+  const dirty = !savedAway && Object.entries(form.touched).some(([key, v]) => !sameValue(v, storedValue(form.base, key)))
+  const touch = (key: string, value: FieldValue) => {
+    setMessage((m) => (m?.area === 'foot' ? null : m))
+    setForm((f) => {
+      const base = hasInput(f) ? f.base : q
+      const touched = { ...f.touched }
+      // 元の内容に戻したら、触っていない扱いに戻す
+      if (sameValue(value, storedValue(base, key))) delete touched[key]
+      else touched[key] = value
+      return Object.keys(touched).length === 0 ? cleanForm : { ...f, base, touched }
+    })
+  }
+
+  const blocked = view.phase === 'blocked'
+  const reported = dirty && !blocked
+  const status = q === null || blocked ? null : stateText(q.confirmation).text
+  useEffect(() => onDirtyChange(reported), [onDirtyChange, reported])
+  useEffect(() => onStatus(status), [onStatus, status])
+  useEffect(
+    () => () => {
+      onDirtyChange(false)
+      onStatus(null)
+    },
+    [onDirtyChange, onStatus],
+  )
+
+  // ---- 書き込みの共通の道 ----
+  const run = async <T,>(name: OperationKey, send: () => Promise<Outcome<T>>, finish: (r: Extract<Outcome<T>, { kind: 'ok' }> | Problem, again: boolean) => Promise<void>, again = false): Promise<void> => {
+    // 1つずつ。結果が分からない操作が残っている間は、確かめ直し（again）だけを通す
+    if (busy.current || (!again && latest.current.operation !== null)) return
+    busy.current = true
+    setMessage(null)
+    setOperation({ name, phase: 'sending', again })
+    const result = await send()
+    if (!live.current) return
+    if (result.kind === 'offline') {
+      busy.current = false
+      resend.current = () => run(name, send, finish, true)
+      setOperation({ name, phase: 'unknown' })
+      return
+    }
+    if (result.kind === 'unauthorized') env.onUnauthorized()
+    else await finish(result, again)
+    if (!live.current) return
+    busy.current = false
+    resend.current = null
+    setOperation(null)
+  }
+  const check = () => void resend.current?.()
+  /** 結果が分からないまま窓を閉じる：読み直すまで、ほかの書き込みを止める。 */
+  const closeDialog = () => {
+    setDialog(null)
+    resend.current = null
+    setOperation((o) => (o === null ? null : { ...o, phase: 'closed' }))
+  }
+  const base = (questionnaireId: string, expectedChangeNumber: number, requestId: string) => ({ questionnaireId, body: { requestId, patientId, encounterId, expectedChangeNumber } })
+  /** 問診がなければ作ってから続ける。画面を離れていたら続きを送らない。送り直しは、同じ requestId で作るところから。 */
+  const onQuestionnaire = <T,>(current: Questionnaire | null, next: (questionnaireId: string, changeNumber: number) => Promise<Outcome<T>>): (() => Promise<Outcome<T>>) => {
+    if (current !== null) return () => next(current.questionnaireId, current.changeNumber)
+    const createId = newId()
+    return async () => {
+      const made = await createQuestionnaire(encounterId, { requestId: createId, patientId })
+      if (made.kind !== 'ok') return made
+      if (!live.current) return { kind: 'offline' }
+      ownNumber.current = Math.max(ownNumber.current, made.value.changeNumber)
+      return next(made.value.questionnaireId, made.value.changeNumber)
+    }
+  }
+  /** 書き込みが通った後：読み直してから、完了の知らせを出す。 */
+  const succeeded = async (changeNumber: number, done: Message, after?: () => void) => {
+    ownNumber.current = Math.max(ownNumber.current, changeNumber)
+    setDialog(null)
+    const next = await reread((d) => adopt(d, true))
+    if (!live.current) return
+    if (next === null) setNeedsReread('other')
+    after?.()
+    setMessage(done)
+  }
+  /** 誰が変えたか（履歴の最後の変更。読めなければ職員の名前を書かない）。 */
+  const whoChanged = async (current: Questionnaire): Promise<{ self: boolean; text: string }> => {
+    const by = (await loadHistory(current))?.changes.at(-1)?.by
+    return { self: by !== undefined && by.staffId === me.staffId, text: by === undefined ? '別の職員' : `別の職員（${staffName(by)}）` }
+  }
+  /** 断られた：完了と出さず、窓を閉じ、読み直して理由を書く。自動では送り直さない。 */
+  const refused = async (name: OperationKey, problem: Problem, again: boolean, area: Message['area']) => {
+    const say = (text: string) => live.current && setMessage({ area, kind: 'error', text })
+    if (problem.code === 'access-reason-required') return block()
+    setDialog(null)
+    if (problem.status === 403) {
+      env.onForbidden()
+      if (again) setNeedsReread('other')
+      return void say(again ? `${noPermission}前の操作ができたかは、［読み直す］で確かめてください。` : noPermission)
+    }
+    const next = await reread((d) => adopt(d))
+    if (!live.current) return
+    if (next === null) setNeedsReread('other')
+    const current = next?.questionnaire ?? null
+    if (problem.code === 'questionnaire-changed' && current !== null) {
+      if (again) return void say(`${operations[name].notDone}問診が変わっています（${lastChange(current)}）。最新の内容を見てから、もう一度操作してください。`)
+      const who = await whoChanged(current)
+      return void say(`${who.self ? 'この問診は、あなたが先に変更しています' : `${who.text}が先に変更しました`}（${lastChange(current)}）。${notDoneNow[name]}最新の内容に読み直しました。見てから、もう一度操作してください。`)
+    }
+    if (name !== 'link' && next !== null && current === null && (problem.code === 'questionnaire-unlinked' || problem.code === 'questionnaire-context-mismatch')) return void say(unlinkedText(next))
+    say(problem.code === 'questionnaire-context-mismatch' ? `患者と受付の組が合いません。${notDoneNow[name]}患者を開き直してから、もう一度操作してください。` : refusalText(problem.code, problem.status))
+  }
+
+  // ---- 画像の添付・問診を始める ----
+  const attach = (file: File) => {
+    const chosen = kind // ファイルを選び終えた時点の種類
+    const requestId = newId()
+    const send = onQuestionnaire(q, (id, n) => attachImage(id, { ...base(id, n, requestId).body, kind: chosen }, file))
+    void run('attach', send, async (r, again) => {
+      if (r.kind === 'problem') return refused('attach', r, again, 'images')
+      await succeeded(r.value.changeNumber, { area: 'images', kind: 'done', text: `画像を添付しました（${now()}）。画像の氏名・生年月日を、下の「見比べる患者」と見比べてください。` }, () => {
+        setKind('questionnaire')
+        setSelected(r.value.imageId)
+        setFocusField((n) => n + 1)
+      })
+    })
+  }
+  const start = () => {
+    const requestId = newId()
+    void run('create', () => createQuestionnaire(encounterId, { requestId, patientId }), async (r, again) => {
+      if (r.kind === 'problem') return refused('create', r, again, 'images')
+      await succeeded(r.value.changeNumber, { area: 'images', kind: 'done', text: `問診を始めました（${now()}）。紙を見て、右の欄に書き写してください。` }, () => setFocusField((n) => n + 1))
+    })
+  }
+
+  // ---- 書き写しの保存 ----
+  const cancelled = typeof encounter === 'object' && encounter.status === 'cancelled'
+  const locked = operation !== null || needsReread !== null || detached !== null
+  const needsReason = q !== null && q.confirmation.state !== 'unconfirmed'
+  const problems = fields.map((f) => fieldError(f, valueOf(f.key))).filter((e) => e !== null)
+  const filled = fields.some((f) => isAnswered(f, valueOf(f.key)))
+  const reasonError = reason.trim().length > 200 ? `200文字までにしてください（今 ${reason.trim().length}文字）。` : null
+  const saveBlocker = !dirty ? '' : problems.length > 0 ? '入力の誤りを直すと保存できます。' : !filled ? '1つ以上の項目を書き写すと保存できます。' : needsReason && reason.trim() === '' ? '直す理由を入れると保存できます。' : reasonError
+  const canSave = canWrite && !cancelled && !locked && dirty && saveBlocker === null && formBase !== null
+  const save = async () => {
+    if (!canSave || busy.current || formBase === null) return
+    const answers = fields.filter((f) => f.kind !== 'free' && isAnswered(f, valueOf(f.key))).map((f): AnswerInput => {
+      const v = valueOf(f.key)
+      return { itemId: f.key, ...(v.presence === null ? {} : { presence: v.presence }), ...(v.text.trim() === '' ? {} : { text: v.text.trim() }) }
+    })
+    const free = valueOf('free').text.trim()
+    const content = { patientId, encounterId, expectedChangeNumber: formBase.changeNumber, freeText: free === '' ? null : free, answers, ...(needsReason ? { correctionReason: reason.trim() } : {}) }
+    const text = JSON.stringify([formBase.questionnaireId, content])
+    // 同じ中身の送り直しは同じ requestId（二重に版を作らない）。中身を変えたら新しくする
+    if (lastSave.current?.content !== text) lastSave.current = { content: text, requestId: newId() }
+    busy.current = true
+    setMessage(null)
+    setOperation({ name: 'save', phase: 'sending' })
+    const result = await saveEntry(formBase.questionnaireId, { requestId: lastSave.current.requestId, ...content })
+    if (!live.current) return
+    await saved(result)
+    if (!live.current) return
+    busy.current = false
+    setOperation(null)
+  }
+  const saved = async (r: Outcome<{ changeNumber: number }>) => {
+    const say = (kindOf: NoticeKind, text: string) => live.current && setMessage({ area: 'foot', kind: kindOf, text })
+    if (r.kind === 'ok') {
+      lastSave.current = null
+      ownNumber.current = Math.max(ownNumber.current, r.value.changeNumber)
+      const next = await reread((d) => {
+        latest.current = { ...latest.current, needsReread: 'saved' }
+        adopt(d)
+      })
+      if (live.current && next === null) setNeedsReread('saved')
+      return say('done', `書き写しを保存しました（${now()}）。`)
+    }
+    if (r.kind === 'unauthorized') return env.onUnauthorized()
+    if (r.kind === 'offline') return say('error', '保存できませんでした。入力は残っています。通信を確かめて、もう一度［書き写しを保存する］を押してください。')
+    if (r.code === 'access-reason-required') return block()
+    if (r.status === 403) {
+      env.onForbidden()
+      return say('error', noPermission)
+    }
+    if (r.status === 400 && r.code !== 'correction-reason-required') return say('error', `保存できませんでした。入力は残っています。${refusalText(r.code, r.status)}`)
+    const next = await reread((d) => adopt(d))
+    if (!live.current) return
+    const current = next?.questionnaire ?? null
+    // 取り消された（取り消しの文は detached が出す）。読み直せなければ「古い表示」が出る
+    if (next !== null && current === null) return
+    if (r.code !== 'questionnaire-changed' || current === null) return say('error', `保存できませんでした。入力は残っています。${refusalText(r.code, r.status)}`)
+    const who = await whoChanged(current)
+    say(
+      'error',
+      who.self
+        ? `この問診は、あなたが先に保存しています（${formatTime(current.lastChangedAt)}）。内容を読み直しました。`
+        : `${who.text}が先に変更しました（${lastChange(current)}）。最新の内容に読み直しました。あなたの入力は残っています。最新の内容と見比べてから、もう一度［書き写しを保存する］を押してください。`,
+    )
+  }
+
+  // ---- 重い操作 ----
+  const openConfirm = async () => {
+    if (q === null || busy.current) return
+    setOperation({ name: 'confirm', phase: 'sending' })
+    busy.current = true
+    let current = q
+    let h = await loadHistory(current)
+    if (live.current && h !== null && h.changeNumber !== current.changeNumber) {
+      // 履歴のほうが新しい：読み直してから開く
+      const next = await reread((d) => adopt(d))
+      if (next?.questionnaire != null) {
+        current = next.questionnaire
+        h = await loadHistory(current)
+      }
+    }
+    if (!live.current) return
+    busy.current = false
+    setOperation(null)
+    if (latest.current.view?.phase !== 'ok') return
+    setMessage(null)
+    setDialog({ kind: 'confirm', q: current, history: h === null ? { status: 'failed' } : { status: 'ok', data: h }, notice: null })
+  }
+  const confirm = (of: Questionnaire) => {
+    const { questionnaireId, body } = base(of.questionnaireId, of.changeNumber, newId())
+    void run('confirm', () => confirmQuestionnaire(questionnaireId, body), async (r, again) => {
+      if (r.kind === 'ok') return succeeded(r.value.changeNumber, { area: 'foot', kind: 'done', text: `問診を確認済みにしました（${now()}）。` })
+      if (r.code !== 'questionnaire-changed') return refused('confirm', r, again, 'foot')
+      const next = await reread((d) => adopt(d))
+      const current = next?.questionnaire ?? null
+      if (!live.current) return
+      if (current === null) return refused('confirm', r, again, 'foot')
+      const h = await loadHistory(current)
+      if (!live.current) return
+      const added = current.images.map((i, n) => (of.images.some((x) => x.imageId === i.imageId) || seenIds.has(i.imageId) ? null : `${n + 1}枚目`)).filter((x) => x !== null)
+      setDialog({
+        kind: 'confirm', q: current, history: h === null ? { status: 'failed' } : { status: 'ok', data: h },
+        notice: `${
+          again
+            ? `${operations.confirm.notDone}問診が変わっています（${lastChange(current)}）。最新の内容を見てから、もう一度操作してください。`
+            : `問診が、あなたが画面を開いた後に変わりました（${lastChange(current)}）。内容を読み直しました。見直してから、もう一度［確認済みにする］を押してください。`
+        }${added.length === 0 ? '' : `新しい画像（${added.join('・')}）を、まだ見ていません。窓を閉じて画像の枠で見てから、もう一度確認済みにしてください。`}`,
+      })
+    })
+  }
+  const remove = (of: Questionnaire, imageId: string, value: { reasonKind: RemovalReason; reason?: string; disposition?: 'awaiting_transfer' | 'set_aside' }) => {
+    const { questionnaireId, body } = base(of.questionnaireId, of.changeNumber, newId())
+    void run('remove', () => removeImage(questionnaireId, imageId, { ...body, ...value }), async (r, again) => {
+      if (r.kind === 'problem') return refused('remove', r, again, 'images')
+      await succeeded(r.value.changeNumber, { area: 'images', kind: 'done', text: `画像を取り除きました（${now()}）。` })
+    })
+  }
+  const unlink = (of: Questionnaire, value: { reason: string; disposition: 'awaiting_relink' | 'set_aside' }) => {
+    const { questionnaireId, body } = base(of.questionnaireId, of.changeNumber, newId())
+    void run('unlink', () => unlinkQuestionnaire(questionnaireId, { ...body, ...value }), async (r, again) => {
+      if (r.kind === 'problem') return refused('unlink', r, again, 'images')
+      // 取り消した問診の書きかけは残さない（窓で知らせてある）
+      setForm(cleanForm)
+      setHistoryOpen(false)
+      await succeeded(r.value.changeNumber, { area: 'images', kind: 'done', text: `結び付けを取り消しました（${now()}）。` })
+    })
+  }
+  const link = (value: { questionnaireId: string; expectedChangeNumber: number }) => {
+    const requestId = newId()
+    void run('link', () => linkQuestionnaire(encounterId, { requestId, patientId, ...value }), async (r, again) => {
+      if (r.kind === 'ok')
+        return succeeded(r.value.changeNumber, { area: 'images', kind: 'done', text: `問診を結び付けました（${now()}）。確認は引き継がれていません。画像と書き写しを見比べて、確認済みにしてください。` })
+      if (r.code !== 'questionnaire-changed') return refused('link', r, again, 'images')
+      setDialog((d) => ({
+        kind: 'link', reload: (d?.kind === 'link' ? d.reload : 0) + 1,
+        notice: again
+          ? `${operations.link.notDone}選んだ問診が変わっています。最新の内容を見てから、もう一度操作してください。`
+          : '選んだ問診が、あなたが画面を開いた後に変わりました。内容を読み直しました。見直してから、もう一度［問診を結び付ける］を押してください。',
+      }))
+    })
+  }
+  const transfer = (of: Questionnaire | null, sourceImageId: string) => {
+    const requestId = newId()
+    const send = onQuestionnaire(of, (id, n) => transferImage(id, { ...base(id, n, requestId).body, sourceImageId }))
+    void run('transfer', send, async (r, again) => {
+      if (r.kind === 'problem') return refused('transfer', r, again, 'images')
+      await succeeded(r.value.changeNumber, { area: 'images', kind: 'done', text: `画像を移しました（${now()}）。画像の氏名・生年月日を、下の「見比べる患者」と見比べてください。` }, () => setSelected(r.value.imageId))
+    })
+  }
+
+  // ---- フォーカス（17.12） ----
+  const [focusField, setFocusField] = useState(0)
+  const ready = view.phase === 'ok' && items !== 'loading' && (fromNutrition || encounter !== 'loading')
+  const firstFocus = useRef(false)
+  const editable = canWrite && !cancelled
+  const focusFirst = useCallback(() => {
+    const current = latest.current.q
+    if (!editable) return headingRef.current?.focus()
+    if (current === null) return attachRef.current?.focus()
+    const first = standardOrder.find((k) => current.unansweredStandardKinds.includes(k))
+    const item = first === undefined || typeof items === 'string' ? undefined : items.find((i) => i.standardKind === first)
+    const field = item === undefined ? null : formRef.current?.querySelector<HTMLElement>(`[data-field="${CSS.escape(item.itemId)}"] input`)
+    ;(field ?? headingRef.current)?.focus()
+  }, [editable, items])
+  useEffect(() => {
+    if (!ready || firstFocus.current) return
+    firstFocus.current = true
+    // 読み終える前に職員が動かしたフォーカスは奪わない
+    if (document.activeElement === null || document.activeElement === document.body) focusFirst()
+  }, [ready, focusFirst])
+  useEffect(() => {
+    if (focusField > 0) focusFirst()
+  }, [focusField, focusFirst])
+  // 押したボタンが操作の結果で消えたら、知らせにフォーカスを移す（UI-7-6）
+  useEffect(() => {
+    if (message !== null && (document.activeElement === null || document.activeElement === document.body)) messageRef.current?.focus()
+  }, [message])
+  const unknownHere = operation?.phase === 'unknown' && (operation.name === 'attach' || operation.name === 'create') ? operation.name : null
+  useEffect(() => {
+    if (unknownHere !== null) unknownRef.current?.focus()
+  }, [unknownHere])
+
+  // ---- 表示 ----
+  const encounterLine =
+    typeof encounter !== 'object' ? (encounter === 'failed' ? '受付（時刻を読み込めませんでした）' : '') : acceptedText(encounter)
+  const receptionText = fromNutrition ? '本日の受付' : encounterLine
+  const linkKey = q === null ? '' : `${q.questionnaireId}:${q.linkNumber}`
+  const seenIds = seen.link === linkKey ? seen.ids : noneSeen
+  const markSeen = (imageId: string) => setSeen((s) => ({ link: linkKey, ids: new Set(s.link === linkKey ? s.ids : []).add(imageId) }))
+  const images = q?.images ?? []
+  const at = Math.max(0, images.findIndex((i) => i.imageId === selected))
+  const image = images[at]
+  const sending = operation?.phase === 'sending'
+  const noWrite = !editable || locked
+  const isEmpty = q !== null && q.entry === null && images.length === 0
+  const checkUnknown = unknownHere !== null || (operation?.phase === 'sending' && operation.again === true)
+
+  const head = (
+    <header className={styles.head}>
+      <h2 ref={headingRef} tabIndex={-1} className={styles.title}>
+        問診　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
+      </h2>
+      <span>{receptionText}</span>
+      {q !== null && !blocked && (
+        <span role="region" aria-label="確認の状態">
+          <ConfirmationLabel confirmation={q.confirmation} />
+        </span>
+      )}
+      <span className={styles.spacer} />
+      <Button onClick={onBack}>{fromNutrition ? '栄養指導の一覧に戻る' : '受付一覧に戻る'}</Button>
+    </header>
+  )
+  const rereadButton = (
+    <Button variant="quiet" disabled={sending} onClick={() => { setMessage(null); if (items === 'failed') { setItems('loading'); void loadItems() } void reread((d) => adopt(d)) }}>
+      読み直す
+    </Button>
+  )
+  const shell = (body: ReactNode, foot?: ReactNode) => (
+    <section aria-label="問診" className={styles.screen}>
+      {head}
+      {body}
+      {foot}
+    </section>
+  )
+  if (blocked) {
+    return shell(
+      <div className={styles.top}>
+        <Notice kind="error">{blockedText}{dirty && '保存していない入力は、保存されていません。'}</Notice>
+      </div>,
+    )
+  }
+  if (view.phase === 'loading' || view.phase === 'off') return shell(<p className={styles.top}>問診を読み込んでいます…</p>)
+  if (data === null) {
+    return shell(
+      <div className={styles.top}>
+        <Notice kind="error">{view.phase === 'forbidden' ? 'この画面を使う権限がありません。必要なら管理者に頼んでください。' : failedText}</Notice>
+        {rereadButton}
+      </div>,
+    )
+  }
+
+  const messageAt = (area: Message['area']) =>
+    message !== null && message.area === area && (
+      <div ref={messageRef} tabIndex={-1} className={styles.focusable}>
+        <Notice kind={message.kind}>{message.text}</Notice>
+      </div>
+    )
+  const closed = operation?.phase === 'closed' && operation.name !== 'save' ? operation.name : null
+  // 変更の表があるときは、表の注意（17.10）が知らせる
+  const arrivalHere = arrival !== null && !(fresh && q?.confirmation.state === 'changed-after-confirmation')
+  const top = (
+    <div className={styles.top}>
+      {view.staleAt !== null && <StaleNotice staleAt={view.staleAt} readAt={view.readAt} />}
+      {closed !== null && <Notice kind="error">{closedUnknownText(closed)}</Notice>}
+      {detached !== null && <Notice kind="error">{detached}</Notice>}
+      {arrivalHere && <Notice kind="warning">{arrival}</Notice>}
+      {cancelled && canWrite && <Notice kind="warning">{cancelledText}</Notice>}
+      {messageAt('top')}
+    </div>
+  )
+  const strip = (
+    <section aria-label="見比べる患者" className={styles.strip}>
+      <span className={styles.stripLead}>見比べる患者</span>
+      <span className={styles.stripName}>{patient.name}</span>
+      <span>{patient.nameKana}</span>
+      <span className={styles.stripIds}>
+        患者ID <PatientNumber value={patient.patientNumber} />　{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
+      </span>
+    </section>
+  )
+  const kinds = canWrite && detached === null && (
+    <div role="radiogroup" aria-label="添付する画像の種類" className={styles.radios}>
+      {(['questionnaire', 'brought_document'] as const).map((k) => (
+        <label key={k}>
+          <input type="radio" name="questionnaire-image-kind" checked={kind === k} disabled={noWrite} onChange={() => setKind(k)} />
+          {imageKindText[k]}
+        </label>
+      ))}
+    </div>
+  )
+  const attachButton = (label: string, primary: boolean) => (
+    <Button ref={attachRef} variant={primary ? 'primary' : 'normal'} disabled={noWrite} busy={sending && operation?.name === 'attach' && !checkUnknown} busyText="画像を添付しています…" onClick={() => fileRef.current?.click()}>
+      {label}
+    </Button>
+  )
+  const fileInput = editable && detached === null && (
+    <input
+      ref={fileRef} type="file" accept="image/jpeg,image/png" hidden disabled={noWrite}
+      onChange={(e) => {
+        const file = e.target.files?.[0]
+        e.target.value = '' // 同じファイルをもう一度選べるように
+        if (file !== undefined) attach(file)
+      }}
+    />
+  )
+  const imageNotices = (
+    <>
+      {messageAt('images')}
+      {checkUnknown && (operation?.name === 'attach' || operation?.name === 'create') && (
+        <div ref={unknownRef} tabIndex={-1} className={styles.focusable}>
+          <Notice kind="error">
+            {unknownText(operation.name)}
+            <Button busy={sending} busyText="確かめています…" onClick={check}>{operations[operation.name].check}</Button>
+          </Notice>
+        </div>
+      )}
+    </>
+  )
+  const openLink = <Button variant="quiet" disabled={noWrite} onClick={() => setDialog({ kind: 'link', reload: 0, notice: null })}>結び付けを待つ問診から選ぶ</Button>
+  const openTransfer = <Button variant="quiet" disabled={noWrite} onClick={() => setDialog({ kind: 'transfer', q })}>取り除いた画像から移す</Button>
+
+  const imagePane = (
+    <section aria-label="問診票の画像" className={styles.pane}>
+      <div className={styles.paneTitle}>
+        <span>画像（{images.length}枚）</span>
+        <span className={styles.spacer} />
+        {q !== null && kinds}
+        {q !== null && canWrite && attachButton('画像を添付する', false)}
+        {fileInput}
+      </div>
+      <div className={styles.imageBody}>
+        {imageNotices}
+        {strip}
+        {q !== null && images.length > 0 && (
+          <ImageViewer
+            images={images} urlOf={(id) => imageUrl(q.questionnaireId, id, target)} selected={image?.imageId ?? null} onSelect={setSelected} seen={canWrite ? seenIds : undefined} onSeen={markSeen} onReasonRequired={block} onShown={setShownSrc} tall
+          />
+        )}
+        {q !== null && images.length === 0 && <p>{isEmpty ? '問診票（中身なし）。画像も書き写しもありません。' : '画像はありません。'}</p>}
+        {q === null && detached === null && (
+          <div className={styles.stack}>
+            <p className={styles.strong}>{fromNutrition ? 'この受付に問診はありません。同じ日の別の受付の問診は、ここには出ません。' : 'この受付に問診はありません。'}</p>
+            {canWrite && (
+              <>
+                {kinds}
+                <div className={styles.row}>
+                  {attachButton(kind === 'questionnaire' ? '問診票の画像を添付する' : '持参の書類の画像を添付する', true)}
+                  <Button disabled={noWrite} busy={sending && operation?.name === 'create' && !checkUnknown} busyText="問診を始めています…" onClick={start}>書き写しだけで始める</Button>
+                </div>
+                <div className={styles.row}>
+                  {openLink}
+                  {openTransfer}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+        {(q === null || detached !== null) && <UnlinkedList unlinked={data.unlinked} />}
+        {q !== null && canWrite && (
+          <div className={styles.fixes}>
+            {image !== undefined && (
+              <>
+                <span className={styles.note}>別の患者の問診票なら：</span>
+                <Button variant="quiet" disabled={locked} onClick={() => setDialog({ kind: 'remove', q, image, n: at + 1, last: images.length === 1 })}>この画像を取り除く</Button>
+              </>
+            )}
+            <Button variant="heavy" disabled={locked} onClick={() => setDialog({ kind: 'unlink', q })}>結び付けを取り消す</Button>
+            <span className={styles.spacer} />
+            {openTransfer}
+          </div>
+        )}
+      </div>
+    </section>
+  )
+
+  const shownForm = q ?? (detached !== null ? form.base : null)
+  const missing = shownForm === null || typeof items === 'string' ? [] : standardOrder.filter((k) => shownForm.unansweredStandardKinds.includes(k) && !items.some((i) => i.standardKind === k))
+  const entryPane = (
+    <section aria-label="患者の申告（書き写し）" className={styles.pane}>
+      <div className={styles.paneTitle}>
+        <span>患者の申告（書き写し）</span>
+        <span className={styles.spacer} />
+        <span className={styles.note}>{view.readAt === null ? '' : `${formatTime(view.readAt)} 時点の内容`}</span>
+        {rereadButton}
+        {q !== null && <Button variant="quiet" aria-expanded={historyOpen} onClick={() => setHistoryOpen((o) => !o)}>{historyOpen ? '問診の履歴を閉じる' : '問診の履歴を開く'}</Button>}
+      </div>
+      <div ref={formRef} className={styles.paneBody}>
+        {q === null && detached === null && <p>{canWrite ? '書き写しの欄は、問診を始めると出ます。' : '書き写しはありません。'}</p>}
+        {q !== null && (
+          <>
+            <ConfirmerLine confirmation={q.confirmation} />
+            <TimingMark q={q} />
+            <ChangesBox q={q} history={history} />
+            {historyOpen && (
+              <section aria-label="問診の履歴" className={styles.card}>
+                <h3 className={styles.boxTitle}>問診の履歴</h3>
+                <HistoryPanel history={history} />
+              </section>
+            )}
+          </>
+        )}
+        {shownForm !== null && !canWrite && (
+          <>
+            <p className={styles.note}>患者の申告です。アレルギー・服薬の記録とは別のものです。</p>
+            <EntryRead q={shownForm} long />
+          </>
+        )}
+        {shownForm !== null && canWrite && (
+          <>
+            <p className={styles.note}>書き写した申告です。アレルギー・服薬の記録は変わりません。紙に書かれていない項目は、選ばずに未入力のままにします。</p>
+            {items === 'loading' && <p>問診の項目を読み込んでいます…</p>}
+            {items === 'failed' && (
+              <>
+                <Notice kind="error">問診の項目を読み込めませんでした。書き写しを直せません。［読み直す］を押してください。</Notice>
+                <EntryRead q={shownForm} />
+              </>
+            )}
+            {missing.map((k) => <MissingField key={k} name={standardNames[k]} />)}
+            {fields.map((f) => {
+              const v = valueOf(f.key)
+              const stored = storedValue(formBase, f.key)
+              const differs = form.compare.includes(f.key) && form.touched[f.key] !== undefined && !sameValue(v, stored)
+              return (
+                <EntryField
+                  key={f.key} field={f} value={v} disabled={!editable || (operation !== null && operation.phase === 'sending') || detached !== null || savedAway} onChange={(next) => touch(f.key, next)} onSave={() => void save()}
+                  saved={differs ? (isAnswered(f, stored) ? valueText(stored.presence, stored.text === '' ? null : stored.text) : unanswered) : null}
+                />
+              )
+            })}
+            {needsReason && editable && (
+              <TextField label="直す理由（確認済みの問診を直すとき必須。200字まで）" value={reason} disabled={locked} error={reasonError} className={styles.wideInput} onChange={(e) => setReason(e.target.value)} />
+            )}
+          </>
+        )}
+      </div>
+    </section>
+  )
+
+  const confirmBlocker = q === null ? null : dirty ? '書き写しを保存すると押せます。' : isEmpty ? '画像も書き写しもないので押せません。' : q.confirmation.state === 'confirmed' ? '今の内容は確認済みです。' : null
+  const foot = shownForm !== null && canWrite && (
+    <footer className={styles.foot}>
+      {messageAt('foot')}
+      <div className={styles.row}>
+        <Button variant="primary" disabled={!canSave} busy={sending && operation?.name === 'save'} busyText="保存しています…" onClick={() => void save()}>書き写しを保存する</Button>
+        <span className={styles.footText}>
+          {dirty ? <><b>保存していない入力があります。</b> {saveBlocker}</> : shownForm.entry === null ? '書き写しはまだありません。' : `書き写し：第${shownForm.entry.versionNumber}版　${staffName(shownForm.entry.enteredBy)} ${formatTime(shownForm.entry.enteredAt)}`}
+        </span>
+        <span className={styles.spacer} />
+        <span className={styles.footText}>{!cancelled && detached === null ? confirmBlocker : ''}</span>
+        <Button variant="heavy" disabled={noWrite || confirmBlocker !== null} onClick={() => void openConfirm()}>確認済みにする</Button>
+      </div>
+    </footer>
+  )
+
+  const common = { patient, operation, onCheck: check, onClose: operation === null ? () => setDialog(null) : closeDialog }
+  return (
+    <>
+      {shell(
+        <>
+          {top}
+          <div className={styles.grid}>
+            {imagePane}
+            {entryPane}
+          </div>
+        </>,
+        foot,
+      )}
+      {dialog?.kind === 'confirm' && <ConfirmDialog {...common} q={dialog.q} history={dialog.history} notice={dialog.notice} seen={seenIds} receptionText={receptionText} me={me} onConfirm={() => confirm(dialog.q)} />}
+      {dialog?.kind === 'remove' && (
+        <RemoveDialog {...common} image={dialog.image} n={dialog.n} src={image?.imageId === dialog.image.imageId ? shownSrc : null} last={dialog.last} onRemove={(v) => remove(dialog.q, dialog.image.imageId, v)} onUnlink={() => setDialog({ kind: 'unlink', q: dialog.q })} />
+      )}
+      {dialog?.kind === 'unlink' && <UnlinkDialog {...common} q={dialog.q} receptionText={receptionText} unsaved={dirty} onUnlink={(v) => unlink(dialog.q, v)} />}
+      {dialog?.kind === 'link' && <LinkDialog {...common} receptionText={receptionText} reload={dialog.reload} notice={dialog.notice} onLink={link} />}
+      {dialog?.kind === 'transfer' && <TransferDialog {...common} receptionText={receptionText} onTransfer={(id) => transfer(dialog.q, id)} />}
+    </>
+  )
+}
+const noneSeen: ReadonlySet<string> = new Set()
