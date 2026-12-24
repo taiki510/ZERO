@@ -243,6 +243,12 @@
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
 }
 
+/* 比べる表を留める。右の列（前の取消の理由・指示・結び付ける理由）が長くて送っても、違う欄を見ながら理由を書けるように */
+.compareColumns > :first-child {
+  position: sticky;
+  top: var(--zero-panel-gap);
+}
+
 /* 患者を探す間は、検索の結果（患者ID・氏名・生年月日・選ぶ操作）の側を広くする */
 .searchColumns {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);

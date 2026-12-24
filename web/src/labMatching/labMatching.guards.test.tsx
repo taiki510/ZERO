@@ -269,6 +269,50 @@ describe('REQ-602・HZ-521・HZ-528・LI-V16：前に取り消した患者を、
     await press('患者を選び直す', main())
     expect(squeeze(resultPanel().textContent)).toContain('理由その一')
   })
+
+  it('指示を選ばずに結び付けるときも理由が要る。違う欄もあるときは、欄の名前と押せない理由は違いの側の文にする', async () => {
+    const { w, r } = returned()
+    show(w)
+    await openLink(r)
+    await kit.searchAndChoose(p3)
+    await kit.pick(kit.noOrderRadio())
+    await kit.chooseReviewer(kit.doctor)
+    expect(relinkReason()).not.toBeNull()
+    await seen('前に取り消した患者なので、理由を入れてください。')
+    expect(kit.confirmButton().disabled).toBe(true)
+    await press('患者を選び直す', main())
+    await kit.searchAndChoose(p1) // 前に取り消していて、番号・カナなども違う患者
+    await waitFor(() => expect(squeeze(orderPanel().textContent)).toContain('理由その一'))
+    await kit.pick(kit.noOrderRadio())
+    await kit.chooseReviewer(kit.doctor)
+    expect(kit.linkReasonField()).not.toBeNull()
+    expect(relinkReason()).toBeNull()
+    await seen('違いがあるので、理由を入れてください。')
+  })
+
+  it('比べている間に別の職員が同じ患者に結び付けて取り消したら、理由なしの送信は番号の違いで止まり、読み直した後は理由が要る', async () => {
+    const w = world()
+    const r = w.reports.find((x) => x.reportId === 'r-clean')!
+    const { calls } = show(w)
+    await openLink(r)
+    await kit.searchAndChoose(p3)
+    await kit.pick(kit.orderRadio(kit.order3))
+    expect(kit.linkReasonField()).toBeNull()
+    await press('内容を確かめて結び付ける', main())
+    r.links = [kit.link(p3, { unlink: undone2 })]
+    await press('結び付ける', linkDialog())
+    await seen('この結果の結び付けが、先に変わりました。いまの操作では記録していません。もう一度比べてください。')
+    await waitFor(() => expect(squeeze(orderPanel().textContent)).toContain(squeeze(cancelled)))
+    expect(relinkReason()!.value).toBe('')
+    expect(kit.confirmButton().disabled).toBe(true)
+    await kit.writeReason('検査会社に確かめた')
+    await press('内容を確かめて結び付ける', main())
+    await press('結び付ける', linkDialog())
+    expect(calls.filter(isLink).map((c) => c.body)).toMatchObject([
+      { expectedLinkNo: 1, reason: null },
+      { expectedLinkNo: 2, reason: '検査会社に確かめた' },
+    ])
+  })
 })
 
 describe('REQ-602・HZ-521：結び付いている報告で、結び付ける画面を開く（13.15。PR #1119 のコード M1・画面 U1）', () => {

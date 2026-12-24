@@ -205,9 +205,11 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
   const ready = preview?.kind === 'ready' ? preview.value : null
   const order = ready !== null && choice !== null && choice !== 'none' ? (ready.orders.find((o) => o.labOrderId === choice.labOrderId) ?? null) : null
   const reviewer = choice === 'none' && Array.isArray(physicians) ? ((physicians as readonly StaffRef[]).find((p) => p.staffId === reviewerId) ?? null) : null
-  const reasonNeeded = ready !== null && (reasonDemanded || needsReason(ready, choice === 'none' ? 'none' : order))
-  // 前に取り消した患者なら、違いがなくても理由の欄を出す（書けば結び付けに残る。必須にはしていない。13.6）。
-  const reasonOffered = reasonNeeded || (ready !== null && detail !== null && unlinked(detail.links, ready.patientId).length > 0)
+  const differs = ready !== null && (reasonDemanded || needsReason(ready, choice === 'none' ? 'none' : order))
+  // 前に取り消した患者なら、違いがなくても理由が要る（検体の取り違えでは、比べた欄に違いが出ない。13.6）。
+  // 取消の履歴と、送る番号（expectedLinkNo）は同じ detail から作る。古い履歴のまま送れば、サーバーが番号の違いで止める（6.3 の3）。
+  const relinking = ready !== null && detail !== null && unlinked(detail.links, ready.patientId).length > 0
+  const reasonNeeded = differs || relinking
   // 押せない理由は1つずつ出す（13.6）。
   const blockedBy =
     message?.kind === 'checking'
@@ -221,8 +223,10 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
           : choice === 'none' && reviewer === null
             ? '確認する医師を選んでください。'
             : reasonNeeded && isBlank(reason)
-              ? '違いがあるので、理由を入れてください。'
-              : reason.length > reasonLimit && reasonOffered
+              ? differs
+                ? '違いがあるので、理由を入れてください。'
+                : '前に取り消した患者なので、理由を入れてください。'
+              : reason.length > reasonLimit && reasonNeeded
                 ? `理由は${reasonLimit}字までです。`
                 : null
 
@@ -235,7 +239,7 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
       preview: ready,
       order,
       reviewer: order !== null ? order.author : reviewer,
-      reason: reasonOffered && !isBlank(reason) ? reason : null,
+      reason: reasonNeeded ? reason : null,
       expectedLinkNo: Math.max(0, ...detail.links.map((l) => l.linkNo)) + 1,
     })
   }
@@ -435,10 +439,10 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
                         onRetry={() => void loadPhysicians()}
                       />
                     )}
-                    {choice !== null && reasonOffered && (
+                    {choice !== null && reasonNeeded && (
                       <>
                         <TextArea
-                          label={reasonNeeded ? `違いがあっても結び付ける理由（必須。${reasonLimit}字まで）` : `結び付ける理由（${reasonLimit}字まで）`}
+                          label={`${differs ? '違いがあっても結び付ける理由' : '結び付ける理由'}（必須。${reasonLimit}字まで）`}
                           fill
                           rows={2}
                           value={reason}

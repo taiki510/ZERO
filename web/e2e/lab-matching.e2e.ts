@@ -406,7 +406,7 @@ const preview: Json = {
   patientId: chosen.patientId, demographicsVersionId: 'v-713', reportId: 'r713-1', patient: chosen, subject, differences: { patientNumber: true, birthDate: true, sex: true, kana: true }, fileOrderRef: subject.orderRef, orderRefDiffersWithoutOrder: true,
   orders: Array.from({ length: 5 }, (_, i) => ({ labOrderId: `o713-${i}`, serviceDate: `2026-12-2${2 - (i % 3)}`, author: doctor, testNames: tests.slice(0, 6 + i).join('・'), matchesFileOrderRef: false, orderRefDiffers: true, collectedBeforeOrder: i % 3 === 0, identityDiffers: true })),
 }
-type Fake = { linked?: boolean; post?: (route: Route) => Promise<void> }
+type Fake = { linked?: boolean; links?: Json[]; post?: (route: Route) => Promise<void> }
 async function openFake(page: Page, size: { width: number; height: number }, user: DevUserId, fake: Fake = {}): Promise<void> {
   const reply = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   await page.route('**/api/lab-reports/**', async (route) => {
@@ -416,7 +416,7 @@ async function openFake(page: Page, size: { width: number; height: number }, use
     if (path.endsWith('/search')) return reply(route, { items: [{ reportId: 'r713-1', sourceName: '架空臨床検査センター 第二検査所', collectedOn: '2026-12-21', linked: true }] })
     if (path.endsWith('/link-preview')) return reply(route, preview)
     if (route.request().method() === 'POST' && fake.post !== undefined) return fake.post(route)
-    if (path.endsWith('/r713-1')) return reply(route, detail(fake.linked === true ? [link()] : []))
+    if (path.endsWith('/r713-1')) return reply(route, detail(fake.links ?? (fake.linked === true ? [link()] : [])))
     return route.fulfill({ status: 404, contentType: 'application/problem+json', body: '{}' })
   })
   await page.route('**/api/patients/search', (route) => reply(route, { results: [chosen], truncated: false }))
@@ -536,5 +536,31 @@ for (const size of sizes) {
     const unknown = d.getByText(/取り消せたか、確かめられませんでした/)
     await expect(unknown).toBeVisible()
     await expectSeen([...(await items()), ['分からないという知らせ', unknown]])
+  })
+}
+
+// ここから実装者が足した試験（PR #1119 の画面 U2・臨床安全 S1 の直し）
+for (const size of sizes) {
+  test(`HZ-521・HZ-528・LI-V16・LI-V3（V-36）：${size.width}×${size.height} で、前の取消の理由が500字あり、指示5件の下の理由の欄を書いているときも、比べた5行・違う欄の注意が見える。窓は患者・取消の知らせの1行目・2つのボタンが見える`, async ({ page }) => {
+    const unlink = { reason: '取'.repeat(500), unlinkedBy: clerkRef, unlinkedAt: '2026-12-22T06:30:00Z', byMe: false }
+    // 取り消した結び付けだけの報告（生きている結び付けはない）
+    await openFake(page, size, 'dev-clerk', { links: [link({ reason: null, reviews: [], unlink })] })
+    await compareAll(page)
+    const before = 'この患者との結び付けは、前に取り消されています。'
+    await expectSeen([['取消の知らせの1行目', main(page).getByText(before)]])
+    await main(page).getByRole('radio', { name: /2026\/12\/22 の指示/ }).last().check()
+    const reason = main(page).getByRole('textbox', { name: /結び付ける理由（必須。500字まで）/ })
+    await reason.fill('検査会社に電話で確かめた')
+    const table = main(page).getByRole('table').filter({ hasText: '比べた結果' })
+    await expectSeen([
+      ['理由の欄', reason],
+      ...['患者ID', '氏名', 'カナ', '生年月日', '性別'].map((x): [string, Locator] => [`比べた表の${x}`, table.getByRole('row').filter({ has: page.getByText(x, { exact: true }) })]),
+      ['違う欄の注意', main(page).getByText(/違う欄があります：/)],
+      ['［内容を確かめて結び付ける］', main(page).getByRole('button', { name: '内容を確かめて結び付ける' })],
+    ])
+    await main(page).getByRole('button', { name: '内容を確かめて結び付ける' }).click()
+    const d = linkDialog(page)
+    await expect(d).toBeVisible()
+    await expectSeen([...(await whoIn(d)), ['［結び付ける］', d.getByRole('button', { name: '結び付ける', exact: true })], ['取消の知らせの1行目', d.getByText(before)]])
   })
 }
