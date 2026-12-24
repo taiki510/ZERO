@@ -40,7 +40,8 @@ public sealed class Issue950FollowUpListSqlTests : Issue536LabFollowUpTestBase
         Assert.Equal(HttpStatusCode.OK, change.StatusCode);
         // 職種を変えると、その職員のセッションは終わる。同じ利用者でログインし直す（同じ30秒の間の確認コードは使い回せないので、次のコードで）
         var again = NewBrowser();
-        using var login = await again.LoginAsync(callerStaff.User, Clock.GetUtcNow().AddSeconds(31));
+        // ちょうど30秒後にする。31秒後だと、今が区切りの29秒目以降のとき2つ先のコードになり、受け付けの幅（前後1つ）から外れて401になる
+        using var login = await again.LoginAsync(callerStaff.User, Clock.GetUtcNow().AddSeconds(30));
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
         await RecordOkAsync(q => RetractAsync(again, unlinked, f.C.P1, wrong, requestId: q));
 

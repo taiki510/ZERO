@@ -542,6 +542,9 @@ test('#666 受入条件4・UI-2-1・UI-3-7：1366×768 で SOAP に長く書き�
   await recordPreinterview(page, visit, Array.from({ length: 40 }, (_, i) => `試験の聞き取り ${i + 1} 行目`).join('\n'))
   await openExam(page, visit)
   await startExamination(page)
+  // ［状態を戻す］は、始めた後の受付の読み直しが終わってから見出しの行に出て、行が少し高くなる（見出しが 2.5px 下がる）。
+  // ここで見るのはスクロールで動かないことなので、行が出そろってから測り始める
+  await expect(page.getByRole('button', { name: '状態を戻す' })).toBeVisible()
 
   const before = {
     band: (await band2(page).boundingBox())!,
