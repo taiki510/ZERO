@@ -137,7 +137,7 @@ export function LinkDialog({ snapshot: s, onDone, onLate }: { snapshot: LinkSnap
         marks={<RowIdentityMarks row={p} />}
       />
       <DialogContext>
-        <p>この患者の検査結果にします。確認する医師（{reviewer}）の「未確認の結果」に出ます。誤ったときは、理由を付けて取り消せます。</p>
+        <span>この患者の検査結果にします。確認する医師（{reviewer}）の「未確認の結果」に出ます。誤ったときは、理由を付けて取り消せます。</span>
       </DialogContext>
       <DialogBody label="結び付ける内容">
         <div className={styles.gap}>

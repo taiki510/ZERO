@@ -7,6 +7,7 @@
 // - 窓に出したものだけを送る：窓を開いた時点の並べ・報告・指示・医師・理由を写し（snapshot）として渡し、後から届いた応答で差し替えない。
 // 枠は、報告を開くたびにこの画面を作り直す（key）。前の報告の中身・遅れた応答は残らない。
 import { useCallback, useContext, useEffect, useRef, useState, type FormEvent, type Ref } from 'react'
+import { createPortal } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, searchPatients, type AccessReason, type IdentityRow, type SearchQuery, type StaffRef } from '../patients/api'
 import { identityText, PatientsEnvContext, useFailureText } from '../patients/env'
@@ -369,20 +370,22 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
             </NoticeArea>
           )}
           {detail !== null && (
-            <div className={styles.columns}>
+            <div className={`${styles.columns} ${styles.compareColumns}`}>
               <Panel
                 title="結果の側と選んだ患者を比べる"
                 variant="card"
                 actions={
                   patient !== null ? (
-                    <Button variant="quiet" onClick={rechoose}>
-                      患者を選び直す
-                    </Button>
+                    <>
+                      {ready !== null && <RowIdentityMarks row={ready.patient} />}
+                      <Button variant="quiet" onClick={rechoose}>
+                        患者を選び直す
+                      </Button>
+                    </>
                   ) : undefined
                 }
               >
                 <div className={styles.gap}>
-                  {ready !== null && (ready.patient.hasSameKana || ready.patient.hasActiveIdentityLink) && <RowIdentityMarks row={ready.patient} />}
                   <CompareTable ref={compareRef} detail={detail} preview={ready} />
                   {preview?.kind === 'loading' && <p role="status">選んだ患者の情報を読み込んでいます…</p>}
                   {preview?.kind === 'failed' && (
@@ -450,27 +453,34 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
         </div>
         {detail !== null && (
           <section aria-label="選んだ患者と操作" className={styles.band}>
-            <span>
+            <span className={styles.bandText}>
               {ready === null ? (
                 '患者を選んでいません。'
               ) : (
-                <>
+                <span>
                   選んだ患者：患者ID{' '}
                   <strong>
                     <PatientNumber value={ready.patient.patientNumber} />　{ready.patient.name}
                   </strong>
                   （{ready.patient.nameKana}）　{formatBirth(ready.patient.birthDate, ready.patient.age)}　{sexLabels[ready.patient.sex]}
-                </>
+                </span>
+              )}
+              {/* 押せない理由は1つずつ（13.6）。ボタンの隣に置くと帯が2段になり、低い画面で比べた表と注意が隠れるので、患者の下に出す */}
+              {blockedBy !== null && (
+                <span id="lab-link-blocked" className={styles.sub}>
+                  {blockedBy}
+                </span>
               )}
             </span>
             <span className={styles.bandActions}>
-              <Button variant="heavy" disabled={blockedBy !== null} disabledReason={blockedBy ?? undefined} onClick={openDialog}>
+              <Button variant="heavy" disabled={blockedBy !== null} aria-describedby={blockedBy !== null ? 'lab-link-blocked' : undefined} onClick={openDialog}>
                 内容を確かめて結び付ける
               </Button>
             </span>
           </section>
         )}
-        {dialog !== null && <LinkDialog snapshot={dialog} onLate={onChanged} onDone={(o) => void finish(dialog, o)} />}
+        {/* 窓は、本体の区画（中をスクロールさせる main）の外に置く。帯の上まで使うので、区画の端で切られない */}
+        {dialog !== null && createPortal(<LinkDialog snapshot={dialog} onLate={onChanged} onDone={(o) => void finish(dialog, o)} />, document.body)}
       </ZeroLook>
       {ask !== null && <ReasonDialog identity={`検査結果の報告${detail !== null ? `（受付番号 ${detail.accessionNo}）` : ''}に結び付いている・結び付いていた患者`} onChoose={ask.answer} onCancel={() => ask.answer(null)} />}
       {askPreview !== null && (
@@ -489,15 +499,10 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
 /** 報告の1行（どの報告を結び付けようとしているか）。 */
 function ReportLine({ detail }: { detail: ReportDetail }) {
   return (
-    <div className={styles.report}>
-      <span>{detail.sourceName}</span>
-      <span>
-        受付番号 <span className={`${styles.mono} ${styles.breakAll}`}>{detail.accessionNo}</span>
-      </span>
-      <span className={styles.nowrap}>採取 {formatDate(detail.collectedOn)}</span>
-      <span className={styles.nowrap}>届いた日 {formatDate(detail.reportedOn)}</span>
-      <span>届いた項目：{detail.itemNames.join('、')}</span>
-    </div>
+    <p className={styles.reportLine}>
+      {detail.sourceName}　受付番号 <span className={`${styles.mono} ${styles.breakAll}`}>{detail.accessionNo}</span>　採取 {formatDate(detail.collectedOn)}　届いた日 {formatDate(detail.reportedOn)}　届いた項目：
+      {detail.itemNames.join('、')}
+    </p>
   )
 }
 
@@ -507,7 +512,7 @@ function ReportLine({ detail }: { detail: ReportDetail }) {
  */
 function CompareTable({ detail, preview, ref }: { detail: ReportDetail; preview: LinkPreview | null; ref: Ref<HTMLTableElement> }) {
   return (
-    <table ref={ref} tabIndex={-1} className={styles.table} aria-label="結果の側と選んだ患者">
+    <table ref={ref} tabIndex={-1} className={`${styles.table} ${styles.compare}`} aria-label="結果の側と選んだ患者">
       <thead>
         <tr>
           <th scope="col">
@@ -550,7 +555,7 @@ function CompareMark({ mark }: { mark: CompareRow['mark'] }) {
     case 'not-written':
       return <span className={styles.sub}>比べていない（ファイルに書かれていない）</span>
     case 'by-eye':
-      return <span className={styles.sub}>目で比べてください</span>
+      return <span className={`${styles.sub} ${styles.nowrap}`}>目で比べてください</span>
   }
 }
 

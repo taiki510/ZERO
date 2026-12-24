@@ -97,7 +97,7 @@ export function UnlinkDialog({ snapshot, onDone, onLate }: { snapshot: UnlinkSna
     <Dialog title="結び付けを取り消す" onCancel={busy ? undefined : cancel} initialFocus={cancelRef}>
       <DialogPatient name={p.name} nameKana={p.nameKana} patientNumber={<PatientNumber value={p.patientNumber} />} birth={formatBirth(p.birthDate, p.age)} sex={sexLabels[p.sex]} />
       <DialogContext>
-        <p>この結果は、上の患者の検査結果から消え、「照合できなかった結果」に戻ります。この結び付けは元に戻せません。結び付け直すと、医師の確認は最初からになります。</p>
+        <span>この結果は、上の患者の検査結果から消え、「照合できなかった結果」に戻ります。この結び付けは元に戻せません。結び付け直すと、医師の確認は最初からになります。</span>
       </DialogContext>
       <DialogBody label="取り消す結び付け">
         <div className={styles.gap}>
@@ -126,11 +126,7 @@ export function UnlinkDialog({ snapshot, onDone, onLate }: { snapshot: UnlinkSna
           setReasonError(null)
         }}
       />
-      {reasonError !== null && (
-        <span role="alert" className="visually-hidden">
-          {reasonError}
-        </span>
-      )}
+      {reasonError !== null && <Notice kind="error">取り消していません。理由を直して、もう一度［結び付けを取り消す］を押してください。</Notice>}
       {state === 'unknown' && (
         <Notice kind="error">
           取り消せたか、確かめられませんでした。もう一度［結び付けを取り消す］を押してください。同じ操作として送るので、二重には記録されません。理由を直すときは、［やめる］で閉じて、今の状態を確かめてからやり直してください。

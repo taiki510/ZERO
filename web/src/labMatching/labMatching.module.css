@@ -12,13 +12,22 @@
 }
 
 .head,
-.filters,
-.report {
+.filters {
   flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 結び付けようとしている報告（どの検査のものか）。文として続けて流し、段を増やさない */
+.reportLine {
+  flex: none;
+  margin: 0;
   padding: var(--zero-space-1) var(--zero-space-4);
   border-bottom: var(--zero-border-width) solid var(--zero-color-border);
   background: var(--zero-color-surface);
@@ -114,7 +123,14 @@
   display: flex;
   flex-direction: column;
   gap: var(--zero-space-1);
-  padding: var(--zero-space-2) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+}
+
+/* 知らせの上下の余白は、置き場の間隔だけにする（低い画面で、比べた表・一覧の行を押し下げない） */
+.notices.notices > *,
+.gap.gap > * {
+  margin-top: 0;
+  margin-bottom: 0;
 }
 
 .notices:focus-visible,
@@ -184,6 +200,13 @@
   line-height: var(--zero-line-height-dense);
 }
 
+.bandText {
+  display: grid;
+  gap: var(--zero-space-half);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
 .bandActions {
   display: flex;
   flex-wrap: wrap;
@@ -213,6 +236,11 @@
   padding: var(--zero-panel-gap);
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: start;
+}
+
+/* 比べる表の側を広くする（患者の欄を折り返さず、違う欄の注意までを低い画面でも見せる） */
+.compareColumns {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
 }
 
 .gap {
@@ -279,6 +307,12 @@
 .table .num {
   text-align: right;
   white-space: nowrap;
+}
+
+.compare th,
+.compare td {
+  padding-top: var(--zero-space-half);
+  padding-bottom: var(--zero-space-half);
 }
 
 /* 違う欄：左の太い線・太字・「違う」の印（色だけにしない） */
@@ -374,11 +408,6 @@
   gap: var(--zero-space-half);
   padding-top: var(--zero-space-1);
   border-top: var(--zero-border-width) solid var(--zero-color-border);
-}
-
-/* 窓の中の段 */
-.dialogText p {
-  margin: 0 0 var(--zero-space-1);
 }
 
 /* 検査会社の登録の欄 */

@@ -4,6 +4,7 @@
 // - 値を出すかは、職種から推し量らず、応答の valuesWithheld で決める（api.ts の values が null）。
 // 枠は、報告を開くたびにこの画面を作り直す（key）。前の報告の中身・遅れた応答は残らない。
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ComparisonLabel } from '../labResults/LabReport'
 import { referenceText } from '../labResults/labText'
 import { formatBirth, sexLabels } from '../patients/format'
@@ -233,7 +234,7 @@ export function LabReportScreen({ reportId, canMatch, onBack, onLink, onOpenPati
             </div>
           )}
         </div>
-        {dialog !== null && <UnlinkDialog snapshot={dialog} onLate={onChanged} onDone={(o) => void finish(dialog, o)} />}
+        {dialog !== null && createPortal(<UnlinkDialog snapshot={dialog} onLate={onChanged} onDone={(o) => void finish(dialog, o)} />, document.body)}
       </ZeroLook>
       {ask !== null && <ReasonDialog identity="この報告に結び付いている・結び付いていた患者（名前は、理由を選んだ後に出ます）" onChoose={ask.answer} onCancel={() => ask.answer(null)} />}
     </section>
