@@ -242,7 +242,8 @@ public sealed class Issue1126NutritionDraftListsTests : Issue1126NutritionScreen
             touched.Add(r);
         }
 
-        for (var step = 0; step < 45; step++)
+        // この種では、全部の操作が1回は起きるのが58手目（最後に出そろうのは、確定 → 既読 → 取消の後にだけできる取消の確かめ）。その後にも操作が続く長さにする
+        for (var step = 0; step < 80; step++)
         {
             Written? Pick(Func<Written, bool> when)
             {

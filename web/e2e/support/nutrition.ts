@@ -327,7 +327,10 @@ export async function applyTemplate(page: Page, name: string): Promise<void> {
   await picker.fill(name)
   await expect(dialog.getByRole('option', { name: new RegExp(name.replace(/[（）]/g, '.')) })).toBeVisible()
   await picker.press('Enter')
-  for (const c of await dialog.getByRole('checkbox', { name: 'この文を入れる' }).all()) await c.check()
+  // 中身の応答が届いて、addTemplate の2つの文（S・P）の欄が出るまで待つ。all() は待たないので、待たずに数えると0件のまま進み、何も選ばずに［記録に入れる］を待つ
+  const lines = dialog.getByRole('checkbox', { name: 'この文を入れる' })
+  await expect(lines, 'テンプレートの文の欄').toHaveCount(2)
+  for (const c of await lines.all()) await c.check()
   await button(dialog, '記録に入れる').click()
   await expect(dialog).toHaveCount(0)
 }

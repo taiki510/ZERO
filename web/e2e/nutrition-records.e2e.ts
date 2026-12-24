@@ -387,8 +387,10 @@ test('NG-U14：栄養指導の記録・医師の記録・依頼が混ざった�
     const without = list.getByRole('listitem').filter({ hasText: '依頼のない指導の計画' })
     await expect(without, `${who}：依頼のない記録の行`).toHaveCount(1)
     await expect(without, `${who}：依頼のない記録`).toContainText('依頼なし')
-    // 医師の記録は、医師と看護師にだけ出る（管理栄養士には出ない。権限は変えない）
-    await expect(list.getByText('医師の記録の計画'), `${who}：医師の記録`).toHaveCount(who === '管理栄養士' ? 0 : 1)
+    // 確定した医師の記録は、3つの職種のどれでも読める（REQ-701 の表の「患者の過去の記録（時系列）を読む（REQ-302）」、設計メモ 8節）。書く・直す入口は、医師のほかには出ない
+    const physicians = list.getByRole('listitem').filter({ hasText: '医師の記録の計画' })
+    await expect(physicians, `${who}：医師の記録`).toHaveCount(1)
+    await expect(button(physicians, /訂正する|取消にする|追記|画面で開く/), `${who}：医師の記録に書く入口`).toHaveCount(who === '医師' ? 1 : 0)
     // 未読の印は、依頼した医師にだけ出る
     if (who === '医師') await expect(linked).toContainText('未読')
     else await expect(linked, `${who}：未読と出さない`).not.toContainText('未読')
@@ -461,7 +463,7 @@ test('NG-U19（同僚の記録は置かない）・HZ-519：書きかけがあ�
   }
   await button(card(d, '一つ目の計画'), '取消にする').click()
   await run(d, '取消にする', '架空の取消の理由')
-  await expect(main(d).getByRole('tab', { name: /^確定した記録（2件・取消 1件）/ })).toBeVisible()
+  await expect(main(d).getByRole('tab', { name: '確定した記録（1件・取消 1件）', exact: true })).toBeVisible() // 取消した記録は、件数に数えず「取消」に数える（15.2 の表）
   let now = await recordsOf(d, v.patientId, v.encounterId)
   expect(now.myDrafts.map((x) => [x.subjective, x.plan]), '書きかけの中身').toEqual([['続きの訴え', '書き足した計画']])
 

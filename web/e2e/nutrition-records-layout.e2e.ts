@@ -174,9 +174,9 @@ test('V-41：訂正の下書き（第3版・理由が空）で、見出しの行
   for (const x of [v, many]) await startExamination(doctor.page, x)
   const r = await acceptedRequest(doctor.page, d, v, sixty)
   await correctedRecord(d, v, await finalizedRecord(d, v, r.id, soap('初め')), soap('第二版'))
-  // 件数の多い受付：確定した記録12件（うち取消2件）と、訂正の書きかけ2件
+  // 件数の多い受付：確定した記録12件と、ほかに取消した記録2件、訂正の書きかけ2件（タブの件数は、取消を除いた数と取消の数を分けて書く。15.2 の表の「確定した記録（0件・取消 1件）」）
   const written: Written[] = []
-  for (let i = 0; i < 12; i++) written.push(await finalizedRecord(d, many, null, soap(`記録${i}`)))
+  for (let i = 0; i < 14; i++) written.push(await finalizedRecord(d, many, null, soap(`記録${i}`)))
   for (const w of written.slice(0, 2)) await voidRecord(d, many, w)
   for (const w of written.slice(2, 4)) await correctionDraft(d, many, w, soap('訂正'), '架空の理由')
   const template = await addTemplate(d)
@@ -477,6 +477,13 @@ test('V-44・V-45（「依頼のある未読」と前回の1件。看護師の�
       // SOAP の4欄の行数（V-02）が変わらない。受付済みでは、まだ書き始めていないので数えない
       if (state !== '受付済み') {
         const pane = m.getByRole('region', { name: '記録（SOAP）' })
+        if (state === '「診察終了」から戻した受付') {
+          // 確定した記録がある受付では、4欄の代わりに確定した記録が出る（前からの診察画面の形）。続けて書くときに出る4欄で数える
+          await expect(m.getByText(/この受付は「診察終了」から戻されています/), `${at}戻した受付の知らせ`).toBeVisible()
+          await expect(pane, `${at}前に確定した記録`).toContainText('医師の訴え')
+          await expect(pane.getByLabel('S（患者の訴え）')).toHaveCount(0)
+          await button(pane, 'この受付に新しい記録を書く').click()
+        }
         for (const name of ['S（患者の訴え）', 'O（診察・検査で分かったこと）', 'A（評価）', 'P（計画）']) {
           const lines = await visibleLines(pane.getByLabel(name))
           expect.soft(lines, `${at}SOAP の ${name} の行数`).toBeGreaterThanOrEqual(size.lines - 0.05)
