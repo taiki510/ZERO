@@ -229,6 +229,21 @@
   background: var(--zero-color-surface);
 }
 
+/* 帯の上：左に識別と次回の目安の2行、右に［状態を戻す］（出る行だけ。reception-list-remaining.md 14.6）。識別の文は残りの幅で折り返し、ボタンと重ねない */
+.bandTop {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--zero-space-5);
+}
+
+.bandTexts {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+}
+
 .bandIdentity {
   margin: 0;
   font-size: var(--zero-font-size-heading-2);
@@ -251,8 +266,18 @@
   white-space: nowrap;
 }
 
-/* ボタンの並び。ボタンの文字は折り返さず、入らないときはボタン単位で次の行へ送る（VD-5-8）。選んでいないときも高さを取る */
+/* ボタンの並び。左に開くボタン、右の端に［受付を取り消す］（間は刻み5以上。VD-4-2）。選んでいないときも高さを取る */
 .bandActions {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--zero-space-5);
+  min-height: var(--zero-control-height);
+}
+
+/* 開くボタン：文字は折り返さず、入らないときはボタン単位で次の行へ送る（VD-5-8） */
+.bandOpens {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -292,11 +317,6 @@
   line-height: var(--zero-line-height-dense);
 }
 
-/* ［状態を戻す］と［受付を取り消す］の間（刻み4。14.6） */
-.revertGap {
-  margin-right: var(--zero-space-2);
-}
-
 /* 状態の絞り込みのボタン（14.3）：押しているものは地と下線と太字で見分ける（色だけにしない） */
 .statusButtons {
   display: inline-flex;
@@ -332,6 +352,10 @@
   .band {
     gap: var(--zero-space-half);
     padding-block: var(--zero-space-half);
+  }
+
+  .bandTexts {
+    gap: var(--zero-space-half);
   }
 }
 

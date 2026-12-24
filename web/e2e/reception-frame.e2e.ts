@@ -99,6 +99,29 @@ function guideLabDay(): Json[] {
   return rows
 }
 
+/**
+ * 診察の後の10行のすべてに、処方箋の印（古い紙の始末が要る・刷り待ちを交互に）と資格確認：確認済みの印がある日（印は2段。#996。PR #1082 の臨床安全 R4）。
+ * 次回の目安・本日の検査ありも重なって3段になる日は、下限の対象にしない（guideLabDay と同じ決め方）。
+ */
+function slipDay(): Json[] {
+  const rows = busyDay()
+  rows.slice(0, 10).forEach((r, i) =>
+    Object.assign(r, {
+      status: 'examination_finished', billing: notSubmitted, recordsAllVoided: false, labDueCount: 0, nextVisitLabCount: 0, nextAppointment: null, eligibility: 'verified', insuranceSelected: true,
+      prescriptionSlipSettlementRequired: i % 2 === 0, prescriptionSlipReissueRequired: true,
+    }),
+  )
+  return rows
+}
+
+/** 見出しの「処方箋の対応：N件」の件数（17.9）。ready が終わるまで答えない（件数が届く前の見え方を確かめるとき）。 */
+async function serveSlipCount(page: Page, count: number, ready: Promise<void> = Promise.resolve()): Promise<void> {
+  await page.route('**/api/prescription-slips/attention/count', async (route: Route) => {
+    await ready
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ count }) })
+  })
+}
+
 async function serveList(page: Page, items: Json[]): Promise<void> {
   await page.route('**/api/encounters', async (route: Route) => {
     if (route.request().method() !== 'GET') return route.fallback()
@@ -173,11 +196,16 @@ for (const size of [
   { width: 1366, height: 660, rows: 6, day: 'すべての行に2段目の印があり、診察の後の行に次回の目安の印もある日（#539。3段になる行はない）', items: guideDay },
   { width: 1366, height: 768, rows: 8, day: '診察の後の10行に、次回の目安・本日の検査あり・資格確認：確認済みの印が重なる日（#539。3段になる行はない）', items: guideLabDay },
   { width: 1366, height: 660, rows: 6, day: '診察の後の10行に、次回の目安・本日の検査あり・資格確認：確認済みの印が重なる日（#539。3段になる行はない）', items: guideLabDay },
+  { width: 1366, height: 768, rows: 8, day: '診察の後の10行に、処方箋の印と資格確認：確認済みの印がある日（#996。3段になる行はない）', items: slipDay },
+  { width: 1366, height: 660, rows: 6, day: '診察の後の10行に、処方箋の印と資格確認：確認済みの印がある日（#996。3段になる行はない）', items: slipDay },
 ]) {
   test(`#819・V-05：${size.width}×${size.height} で、${size.day}に、一覧の行が${size.rows}行以上、見出しの行・列の見出し・選んだ行の帯と一緒にスクロールせずに見える`, async ({ page }) => {
     await page.setViewportSize({ width: size.width, height: size.height })
     await serveList(page, size.items())
+    await serveSlipCount(page, 2)
     await openReception(page)
+    // 見出しの「処方箋の対応」の件数が届いた後の配置で測る（届く前だけを測ると、届いて見出しが伸びる作りを見落とす。#996）
+    await expect(page.getByRole('main').getByRole('button', { name: '処方箋の対応：2件（前の日を含む）' })).toBeVisible()
     await expectPageDoesNotScroll(page)
 
     const viewport = { x: 0, y: 0, width: size.width, height: size.height }
@@ -203,6 +231,25 @@ for (const size of [
     expect(fully, `${size.width}×${size.height} で見えている一覧の行の数`).toBeGreaterThanOrEqual(size.rows)
   })
 }
+
+test('#996・V-05：1366×660 で、見出しの「処方箋の対応」の件数が届く前と後で、一覧の区画の上端と高さ・［受付を作る］の位置が動かない（行を押そうとした所に別の行が来ない）', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 660 })
+  await serveList(page, busyDay())
+  let release: () => void = () => undefined
+  await serveSlipCount(page, 128, new Promise<void>((resolve) => (release = resolve)))
+  await openReception(page)
+  const main = page.getByRole('main')
+  await expect(main.getByRole('button', { name: '処方箋の対応：読み込んでいます…' })).toBeVisible()
+  const place = async () => {
+    const area = await listViewport(page)
+    const create = await boxOf(main.getByRole('button', { name: '受付を作る（患者を探す）' }))
+    return { top: area.y, height: area.height, createX: create.x, createY: create.y }
+  }
+  const before = await place()
+  release()
+  await expect(main.getByRole('button', { name: '処方箋の対応：128件（前の日を含む）' })).toBeVisible()
+  expect(await place()).toEqual(before)
+})
 
 for (const size of [
   { width: 1366, height: 768 },
@@ -312,6 +359,86 @@ for (const size of [
       }
     }
   })
+}
+
+for (const size of [
+  { width: 1366, height: 768 },
+  { width: 1366, height: 660 },
+]) {
+  for (const user of ['dev-doctor', 'dev-clerk'] as const) {
+    test(`#996・PR #1082 の M3（VD-4-2・UI-2-6・P-11）：${size.width}×${size.height} の${user === 'dev-doctor' ? '医師' : '医事職員'}で、「受付済み」と「診察中」（［状態を戻す］が出る）の行を続けて選んでも、帯の高さと開くボタン・［受付を取り消す］の位置が変わらず、［受付を取り消す］は開くボタンと24px以上離れ、長い氏名でも識別の文と［状態を戻す］が重ならない`, async ({ page }) => {
+      await page.setViewportSize(size)
+      const near = new Date(Date.now() + 28 * 86_400_000).toISOString().slice(0, 10)
+      const after: Json = {
+        nextVisitGuide: { guideId: 'g996', versionNumber: 1, basis: 'weeks', intervalCount: 4, targetDate: near, hasMemo: true },
+        nextVisitLabCount: 3,
+        nextAppointment: { appointmentId: 'a996', serviceDate: near, startTime: '10:00', kind: 'consultation', status: 'booked' },
+      }
+      const inExam: Json = { status: 'in_examination', statusSequence: 2, manualRevertCount: 0, revert: { to: 'accepted', operation: 'appointment.manage', blockedBy: null }, ...after }
+      const rows = busyDay()
+      Object.assign(rows[0] as Json, { status: 'accepted', statusSequence: 1, revert: null })
+      Object.assign(rows[1] as Json, inExam)
+      // 氏名21字・カナ23字の患者（識別の文がいちばん長くなる行）
+      Object.assign(rows[2] as Json, inExam, { name: '試験の長い名字　長い名前の患者その三十番目', nameKana: 'シケンノナガイミョウジ　ナガイナマエノカンジャ', department: { id: 'dep-1', code: '01', name: '糖尿病内科' } })
+      await serveList(page, rows)
+      await openReception(page, user)
+
+      const revert = band(page).getByRole('button', { name: '状態を戻す' })
+      const openers = [user === 'dev-doctor' ? '診察画面を開く' : '会計連携を開く', '患者を開く', '保険と資格確認', '処方箋を印刷する', '次の予約を取る']
+      const measure = async (i: number) => {
+        await bodyRows(page).nth(i).click()
+        await expect(band(page)).toContainText(`患者ID 00${81901 + i}`)
+        const boxes = new Map<string, Box>()
+        for (const name of [...openers, '受付を取り消す']) boxes.set(name, await boxOf(band(page).getByRole('button', { name })))
+        return { band: await boxOf(band(page)), boxes }
+      }
+      /** ［受付を取り消す］と、同じ高さの範囲にある・上下に隣り合う開くボタンとの間（横と縦の空きの大きい方）。 */
+      const gaps = (boxes: Map<string, Box>) => {
+        const c = boxes.get('受付を取り消す') as Box
+        return openers.map((name) => {
+          const o = boxes.get(name) as Box
+          return { name, gap: Math.max(c.x - (o.x + o.width), o.x - (c.x + c.width), c.y - (o.y + o.height), o.y - (c.y + c.height)) }
+        })
+      }
+
+      const accepted = await measure(0)
+      await expect(revert).toHaveCount(0)
+      const examining = await measure(1)
+      await expect(revert).toBeVisible()
+      console.log(`計測 M3 ${size.width}×${size.height} ${user}：帯 ${accepted.band.height}px → ${examining.band.height}px、［受付を取り消す］ ${JSON.stringify(accepted.boxes.get('受付を取り消す'))} → ${JSON.stringify(examining.boxes.get('受付を取り消す'))}`)
+
+      // 1. 開くボタンと［受付を取り消す］の位置
+      for (const [name, before] of accepted.boxes) {
+        const now = examining.boxes.get(name) as Box
+        expect(Math.abs(now.x - before.x), `［${name}］の横の位置が動いた`).toBeLessThanOrEqual(1)
+        expect(Math.abs(now.y - before.y), `［${name}］の縦の位置が動いた`).toBeLessThanOrEqual(1)
+      }
+      // 2. 帯の高さ
+      expect(Math.abs(examining.band.height - accepted.band.height), '帯の高さが変わった').toBeLessThanOrEqual(1)
+      // 3. ［受付を取り消す］と開くボタンの間
+      for (const m of [accepted, examining]) for (const g of gaps(m.boxes)) expect(g.gap, `［受付を取り消す］と［${g.name}］の間`).toBeGreaterThanOrEqual(24)
+
+      // 4. 長い氏名：識別の文・次回の目安の行が［状態を戻す］と重ならず、識別の文は全部読める。下のボタンの位置も変わらない
+      const long = await measure(2)
+      await expect(revert).toBeVisible()
+      const revertBox = await boxOf(revert)
+      for (const text of [/選んだ行：患者ID/, /次回の目安：/, /次の予約：/]) {
+        const right = await band(page).getByText(text).first().evaluate((el) => {
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          return Math.max(...Array.from(range.getClientRects()).map((r) => r.right))
+        })
+        expect(right, `「${text.source}」の文が［状態を戻す］に掛かっている`).toBeLessThanOrEqual(revertBox.x)
+      }
+      await expect(band(page)).toContainText('試験の長い名字　長い名前の患者その三十番目（シケンノナガイミョウジ　ナガイナマエノカンジャ）')
+      for (const [name, before] of accepted.boxes) {
+        const now = long.boxes.get(name) as Box
+        expect(Math.abs(now.x - before.x) + Math.abs(now.y - before.y), `長い氏名の行で［${name}］の位置が動いた`).toBeLessThanOrEqual(1)
+      }
+      expect(long.band.y + long.band.height, '帯が画面の下にはみ出している').toBeLessThanOrEqual(size.height + 1)
+      console.log(`計測 M3 長い氏名 ${size.width}×${size.height} ${user}：帯 ${long.band.height}px`)
+    })
+  }
 }
 
 test('#819 PM の回答の2・UW-6-6・R1（HZ-010）：1366×768 で一覧が横にはみ出すなら一覧の区画の中だけが横にスクロールし、右端まで送っても患者ID・氏名（取り違えの印）・カナが見えたまま', async ({ page }) => {

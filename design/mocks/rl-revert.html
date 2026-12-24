@@ -70,11 +70,15 @@
         </div>
       </div>
       <div class="selected-bar">
-        <div class="who">選んだ行：患者ID <b class="mono">0000101</b>　<b>架空 春子</b>（カクウ ハルコ）1958/03/14（満68歳）　女　09:55 受付　糖尿病内科</div>
+        <!-- ［状態を戻す］は帯の右上。ボタンの並びに入れない（14.6。PR #1082 の M3） -->
+        <div class="top">
+          <div class="who">選んだ行：患者ID <b class="mono">0000101</b>　<b>架空 春子</b>（カクウ ハルコ）1958/03/14（満68歳）　女　09:55 受付　糖尿病内科</div>
+          <button>状態を戻す</button>
+        </div>
         <div class="acts">
           <button class="primary">診察画面を開く</button><button>患者を開く</button><button>保険と資格確認</button>
+          <button>処方箋を印刷する</button><button>次の予約を取る</button>
           <span class="spacer"></span>
-          <button>状態を戻す</button>
           <button class="heavy" disabled>受付を取り消す</button>
         </div>
         <div class="hint-line"><span class="spacer"></span><span class="why">記録があるため取り消せません</span></div>

@@ -169,7 +169,7 @@ internal sealed class PrescriptionSlipReader(
             : null;
         var draft = PrescriptionSlipComposer.Compose(new SlipInput(
             (last?.IssueNumber ?? 0) + 1, date,
-            last is null ? null : new SlipReissueInput(newVersion ? ReissueCauses.Correction : cause, newVersion, last.SlipDate),
+            last is null ? null : new SlipReissueInput(newVersion ? ReissueCauses.Correction : cause, newVersion, PrescriptionSlipComposer.LabelOf(last.Id, last.IssueNumber)),
             new SlipPatientInput(context.PatientNumber, context.Demographics.Name, context.Demographics.BirthDate, SexCode(context.Demographics.Sex), context.Insurance.Relationship),
             context.Insurance.Text, facility,
             new SlipPrescriberText(context.SignatureMode == SignatureModes.Signature ? null : prescriberName, context.SignatureMode),
