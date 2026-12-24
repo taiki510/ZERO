@@ -137,7 +137,20 @@ async function openLabTab(page: Page, p: Person): Promise<void> {
   await page.getByRole('row').filter({ hasText: p.number }).click()
   await rowBand(page).getByRole('button', { name: '診察画面を開く' }).click()
   await expect(page.getByRole('heading', { name: new RegExp(`診察\\s*対象：患者ID ${p.number}`) })).toBeVisible()
-  await page.getByRole('tab', { name: /^検査結果/ }).click()
+  // 押すと、先に読んであった内容が一瞬出てから読み直しに替わる。消えた瞬間に測って落ちないよう、押した後の表の読みに続く報告の読みの応答を待つ
+  // （受入テスト lab-followups-patient.e2e.ts の openLabTab と同じ。PR #1090 の動作確認 M2）
+  const tab = page.getByRole('tab', { name: /^検査結果/ })
+  await expect(tab).toHaveText(/未確認 \d+/)
+  let reread = false
+  const asked = page.waitForRequest((r) => {
+    const path = new URL(r.url()).pathname
+    if (path === `/api/patients/${p.patientId}/lab-results`) reread = true
+    return reread && r.method() === 'GET' && /^\/api\/lab-reports\/[^/]+$/.test(path)
+  })
+  await tab.click()
+  const response = await (await asked).response()
+  expect(response?.status(), '読み直した報告の応答').toBe(200)
+  await expect(page.getByRole('article', { name: /^検査結果 採取/ })).toBeVisible()
 }
 
 /**
