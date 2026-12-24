@@ -126,6 +126,46 @@ describe('#658 結果が分からない保存・破棄・作成（「できな�
     expect(card('a-9').textContent).toContain('電話の内容')
     await noticeWithFocus(record, 'への追記の下書きは、確定されたか破棄されています。')
   })
+
+  /** 追記 a-1 の取消を、how の答えで1回送るところまで。 */
+  const voidOnce = async (how: 'lost-after' | (() => Response)) => {
+    const { server } = await openHistory(world([addendum('a-1', { objective: '所見' })]))
+    await press(button(card('a-1'), 'この追記を取消にする'))
+    type(within(await dialog('追記を取消にする')).getByLabelText(/取消の理由/), '架空の理由')
+    server.intercept = (c) => (c.url.endsWith('/void') ? (typeof how === 'string' ? how : how()) : undefined)
+    await press(button(await dialog('追記を取消にする'), '取消にする'))
+    return server
+  }
+
+  it.each([['503', () => problem(503, 'commit-outcome-unknown')], ['符号のない 400', bare400]] as const)('追記の取消の結果が分からない（%s）：窓と理由を残し、［もう一度送って確かめる］で同じ requestId・同じ理由を送る', async (_, how) => {
+    const server = await voidOnce(how)
+    const d = await dialog('追記を取消にする')
+    expect(d.textContent).toContain('取消できたかどうか確かめられませんでした。')
+    server.intercept = null
+    await press(button(d, 'もう一度送って確かめる'))
+    const [first, second] = server.posts(/\/void$/)
+    expect(second.body).toEqual(first.body)
+    await noticeWithFocus(record, 'を取消しました。元の記録は変わりません。')
+  })
+
+  it.each([['404', () => json({}, 404)], ['403', () => problem(403, 'not-record-author')], ['符号のない 400', bare400]] as const)('追記の取消の送り直しが断られた（%s）：1回目が済んでいるかもしれないので「取消していません」と言い切らない', async (_, how) => {
+    const server = await voidOnce('lost-after')
+    server.intercept = (c) => (c.url.endsWith('/void') ? how() : undefined)
+    await press(button(await dialog('追記を取消にする'), 'もう一度送って確かめる'))
+    noDialog()
+    await noticeWithFocus(record, '追記を取消できたかどうか分かりません。')
+    expect(document.body.textContent).not.toContain('取消していません')
+    expect(document.body.textContent).not.toContain('取消できるのは')
+  })
+
+  it('追記の取消の結果が分からないまま［やめる］：一覧を読み直して実際の状態を出し、言い切らない', async () => {
+    const server = await voidOnce('lost-after')
+    server.intercept = null
+    await press(button(await dialog('追記を取消にする'), 'やめる'))
+    noDialog()
+    expect(finalizedCard('a-1')).toBeNull() // サーバーでは取消が済んでいた
+    await noticeWithFocus(record, '追記を取消できたかどうかは、取消の印を一覧で確かめてください。')
+  })
 })
 
 describe('#658 済んだのに、一覧を読み直せないとき（画面H）', () => {
