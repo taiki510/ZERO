@@ -1,0 +1,205 @@
+/* X.指示「依頼」の面（lab-orders-and-nutrition-requests.md 14.6。見本 design/mocks/nr-exam.html・nr.css の .nr-pane など）。 */
+.pane {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--zero-space-1);
+}
+
+.notices {
+  display: grid;
+  gap: var(--zero-space-1);
+}
+
+.notices:empty {
+  display: none;
+}
+
+.line {
+  margin: 0;
+}
+
+.sub {
+  font-size: var(--zero-font-size-sub);
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* 書きかけ：破線の枠と淡い地（ui-guidelines.md 4節の下書き）。1366 の幅は欄を横に3つ、1920 では縦に並べる */
+.draft {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width) dashed var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-draft-subtle);
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--zero-space-2);
+}
+
+.fields > div {
+  align-content: start;
+  justify-items: stretch;
+}
+
+.fields > div > span:has(textarea) {
+  display: grid;
+}
+
+/* 欄の文は切らず、欄の中で送る。横に3つ並べるので、縦にだけ広げられるようにする */
+.fields textarea {
+  width: 100%;
+  resize: vertical;
+}
+
+/*
+ * 操作の行。確定に進める中身なら、欄や一覧が長くても面の区画の下に留める（14.6）。
+ * 目的が空・文字数の超過のあいだは留めない（理由の文で2段になり、これから書く・直す欄を覆うため。V-26）。
+ * 面が低く、目的の欄の2行と操作の行が一緒に入らないあいだも留めない（戻した受付など。高さは画面の側で測る）。
+ */
+.acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  padding-block: var(--zero-space-half);
+  background: var(--zero-color-surface);
+}
+
+.actsStuck {
+  position: sticky;
+  bottom: calc(-1 * var(--zero-space-2));
+  z-index: 1;
+}
+
+/* 保存の状態は残りの幅を取り、確定のボタンを右の端に寄せる */
+.saveState {
+  flex: 1 1 calc(8 * var(--zero-font-size-body));
+  min-width: 0;
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-2);
+}
+
+.pane .title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+}
+
+.group {
+  display: grid;
+  gap: var(--zero-space-1);
+}
+
+.card {
+  display: grid;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+}
+
+.voided {
+  background: var(--zero-color-voided-subtle);
+}
+
+.pane .cardTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  margin: 0;
+  font-size: var(--zero-font-size-body);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-half) var(--zero-space-4);
+  margin: 0;
+}
+
+.key {
+  margin-right: var(--zero-space-1);
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.purpose {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---------- 窓の中 ---------- */
+.dialogStack {
+  display: grid;
+  gap: var(--zero-space-2);
+}
+
+.causes {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.causes legend {
+  padding: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.choice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--zero-space-1);
+  margin: 0;
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.reason > div {
+  justify-items: stretch;
+}
+
+.reason > div > span:has(textarea) {
+  display: grid;
+}
+
+@media (min-width: 1600px) {
+  .fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/*
+ * 高さの低い画面（1366×660。P-13）：目的の欄の先頭2行と操作の3つのボタンが一緒に見えるように（V-26）、操作の行を1段に収め、書きかけの枠の余白を詰める。
+ * 「下書き」の札はここでは出さない（同じことを、タブの「下書き 1」・破線の枠・保存の状態が示している）。
+ */
+@media (max-height: 700px) {
+  .draft {
+    padding-block: 0;
+  }
+
+  /* 保存の状態は「保存しました（06:03）」まで1行に入る幅を残す（折れると行が高くなり、目的の欄の2行目を覆う） */
+  .acts {
+    column-gap: var(--zero-space-1);
+    padding-block: 0;
+  }
+
+  .actsStuck {
+    bottom: calc(-1 * var(--zero-space-1));
+  }
+
+  .badge {
+    display: none;
+  }
+}

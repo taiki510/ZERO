@@ -196,6 +196,29 @@ internal sealed class NutritionRequestStore(PrescriptionStore db) : IEncounterRe
             LIMIT @limit
             """, MapVersion, ct, ("p", patient), ("limit", limit));
 
+    /// <summary>
+    /// 患者の、<paramref name="encounter"/> とは別の受付で出した依頼の今の確定版（取消していない）。確定の新しい順（7.5節の earlierOpen）。
+    /// 患者の条件は SQL に入れる（ほかの患者の依頼を読まない。HZ-010）。上限は付けない：記録の済んだ依頼を呼ぶ側が除いた後に数える。
+    /// </summary>
+    public Task<List<NutritionVersionRow>> CurrentVersionsOfPatientOutsideEncounterAsync(Guid patient, Guid encounter, CancellationToken ct) =>
+        db.QueryAsync($"""
+            SELECT {VersionColumns} FROM orders.nutrition_request_version v
+            JOIN orders.nutrition_request o ON o.tenant_id = v.tenant_id AND o.id = v.nutrition_request_id
+            WHERE v.patient_id = @p AND o.encounter_id <> @e AND {CurrentVersionCondition}
+            ORDER BY v.finalized_at DESC, v.id
+            """, MapVersion, ct, ("p", patient), ("e", encounter));
+
+    /// <summary>患者の時系列に出す依頼の確定した版（7.7節）。確定の新しい順に上限まで。取消した依頼は <paramref name="includeCancelled"/> のときだけ。</summary>
+    public Task<List<NutritionVersionRow>> VersionsOfPatientAsync(
+        Guid patient, DateTimeOffset? from, DateTimeOffset? before, int limit, bool includeCancelled, CancellationToken ct) =>
+        db.QueryAsync($"""
+            SELECT {VersionColumns} FROM orders.nutrition_request_version v
+            WHERE v.patient_id = @p AND {LatestVersionCondition}
+              AND (@inc OR NOT EXISTS (SELECT 1 FROM orders.nutrition_request_cancellation x WHERE x.tenant_id = v.tenant_id AND x.nutrition_request_id = v.nutrition_request_id))
+              AND (@from::timestamptz IS NULL OR v.finalized_at >= @from) AND (@before::timestamptz IS NULL OR v.finalized_at < @before)
+            ORDER BY v.finalized_at DESC, v.id LIMIT @limit
+            """, MapVersion, ct, ("p", patient), ("inc", includeCancelled), ("from", from?.UtcDateTime), ("before", before?.UtcDateTime), ("limit", limit));
+
     // ---- 取消の確かめ（nutrition-records.md 5.5） ----
 
     private const string CancellationAckColumns = "nutrition_request_id, patient_id, acked_by, acked_at, ack_request_id";

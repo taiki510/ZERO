@@ -223,7 +223,7 @@ internal static partial class RecordsEndpoints
         {
             await unitOfWork.RollbackAsync(ct);
             return await DenyNutritionAsync(recorder, AuditAction.RecordDraftCreated, locked.PatientId,
-                new AuditTarget(AuditTargetType.ClinicalRecord, AuditTargetId.From(encounterId.Value)), ContextMismatch());
+                new AuditTarget(AuditTargetType.Encounter, AuditTargetId.From(encounterId.Value)), ContextMismatch()); // 記録はまだないので、対象はパスの受付
         }
 
         // 4. 同じ職員の同じ requestId：受付・患者・種類・依頼がすべて同じなら1回目の記録を 200 で返す。違えば 409（前の記録・依頼を返さない）。
