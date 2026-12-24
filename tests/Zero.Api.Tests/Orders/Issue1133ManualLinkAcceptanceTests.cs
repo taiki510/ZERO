@@ -256,16 +256,19 @@ public sealed class Issue1133ManualLinkAcceptanceTests : Issue1133SpecimenResend
             Assert.Equal(HttpStatusCode.BadRequest, (await PostLinkAsync(x.S.Clerk, resent, body)).StatusCode);
         }
 
-        // 正しい並びを送っても、別の患者の指示を選べば、今までどおり照合の 409 と拒否の記録
+        Assert.Equal(before, await WrittenAsync(x)); // ここまでは、拒否の監査も増えていない
+
+        // 正しい並びを送っても、別の患者の指示を選べば、今までどおり照合の 409 と拒否の記録（結び付けの行と、結び付けた監査は増えず、拒んだ監査が1件増える）
         var denied = await DeniedCountAsync(x.S.Tenant);
         await AssertProblemAsync(await LinkSentAsync(x, resent, x.P1, BirthReason, [linkId], labOrderId: x.C.O2), HttpStatusCode.Conflict, "lab-result-context-mismatch");
         Assert.True(await DeniedCountAsync(x.S.Tenant) > denied, "拒否の記録がない");
-        Assert.Equal(before, await WrittenAsync(x));
+        var refused = (before.Rows, before.Audits, before.Denied + 1);
+        Assert.Equal(refused, await WrittenAsync(x));
 
         // 別の医療機関の職員には、この報告の並べも結び付けも見えない
         Assert.Equal(HttpStatusCode.NotFound, (await other.S.Clerk.GetAsync($"{Reports}/{resent}/link-preview?patientId={other.P1}")).StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, (await PostLinkAsync(other.S.Clerk, resent, await LinkBodyAsync(other, other.P1, BirthReason, [linkId]))).StatusCode);
-        Assert.Equal(before, await WrittenAsync(x));
+        Assert.Equal(refused, await WrittenAsync(x));
     }
 
     /// <summary>当たる取消のない報告は、項目を省いた今までの本文のまま通る（今も通る。実装の後も通ること）。</summary>

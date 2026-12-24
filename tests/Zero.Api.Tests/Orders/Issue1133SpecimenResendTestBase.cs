@@ -141,11 +141,19 @@ public abstract class Issue1133SpecimenResendTestBase : Issue533LabResultTestBas
 
     protected Task<long> LinkCountAsync(string reportId) => CountAsync("SELECT count(*) FROM orders.lab_result_link WHERE report_id = @r", ("r", Guid.Parse(reportId)));
 
-    /// <summary>何も書かれていないことを比べる数：結び付け・取消などの行と、結び付けた監査。</summary>
-    protected async Task<(Rows Rows, long Audits)> WrittenAsync(SrCtx x) => (await RowsAsync(x.S.Tenant), await AuditCountAsync(x.S.Tenant, "lab_report.linked"));
+    /// <summary>
+    /// 何も書かれていないことを比べる数：結び付け・取消などの行（Rows）、結び付けた監査（Audits。拒否を除く）、結び付けを拒んだ監査（Denied）。
+    /// 拒否の監査が増えてよいのは、照合の 409（lab-result-context-mismatch）だけ（設計メモ 6.3 の5・8節）。ほかの 409・400 では、どれも増えない。
+    /// </summary>
+    protected async Task<(Rows Rows, long Audits, long Denied)> WrittenAsync(SrCtx x)
+    {
+        var denied = await CountAsync("SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = 'lab_report.linked' AND outcome = 'denied'",
+            ("t", x.S.Tenant.Id));
+        return (await RowsAsync(x.S.Tenant), await AuditCountAsync(x.S.Tenant, "lab_report.linked") - denied, denied);
+    }
 
     /// <summary>409 same-specimen-unlinks-changed で、応答に取消の中身・受付番号・ID がなく、何も書かれていない。</summary>
-    protected async Task AssertUnlinksChangedAsync(SrCtx x, HttpResponseMessage response, (Rows, long) before, params string[] secrets)
+    protected async Task AssertUnlinksChangedAsync(SrCtx x, HttpResponseMessage response, (Rows, long, long) before, params string[] secrets)
     {
         await AssertProblemAsync(response, HttpStatusCode.Conflict, UnlinksChanged);
         var body = await response.Content.ReadAsStringAsync(Ct);
