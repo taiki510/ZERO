@@ -452,6 +452,26 @@ describe('REQ-405 #1071 窓を開いている間に別の画面で訂正され�
     expect(checks(d)).toHaveLength(2)
   })
 
+  it('PC-V10（もう一度同じ 409 の場合だけ）：替えた第2版を送ってまた version-not-latest なら、第3版に替えて空のチェックからやり直し、第3版の versionId で送るまで取消されない', async () => {
+    const { w, calls, release } = await replaced('in_examination')
+    release()
+    await waitFor(() => expect(versionBox().checked).toBe(false))
+    fireEvent.click(versionBox())
+    w.rxs[0].versions.push(ver('rx-p-1', 3, { lines: [line(1, 'ZX0001', drugX, '5')] }))
+    sendCancel(cancelDialog())
+    const third = () => within(cancelDialog()).getByRole<HTMLInputElement>('checkbox', { name: /第3版の内容を確かめた/ })
+    await waitFor(() => expect(third().checked).toBe(false))
+    expectIn(cancelDialog(), '5錠')
+    expect(disabled(buttonIn(cancelDialog(), '取消にする'))).toBe(true)
+    expect(w.rxs[0].cancellation).toBeNull()
+    fireEvent.click(third())
+    sendCancel(cancelDialog())
+    await seen('を取消にしました')
+    const sent = calls.filter(isCancel)
+    expect(sent.map((c) => c.body.versionId)).toEqual(['rx-p-1-v1', 'rx-p-1-v2', 'rx-p-1-v3'])
+    expect(new Set(sent.map((c) => c.body.requestId)).size).toBe(3)
+  })
+
   it.each(['処方の一覧', '受付1件'])('PC-V10 (5)：%sの読み直しに失敗したら窓を閉じ、要求を出さず、［読み直す］を頼む文を面の上に出す', async (which) => {
     const w = world()
     const calls = serve(w)
@@ -582,6 +602,20 @@ describe('REQ-405 #1071 取消の結果が分からない後の確かめ直し�
     await waitFor(noDialog)
     for (const t of [...SENTENCES_OF_NOT_DONE, '取消にしていません', 'を取消にしました']) expect(screenText()).not.toContain(t)
     sameTwice(calls)
+  })
+
+  it.each([[true], [false]])('PC-V11（確かめ直しの答え：401 だけ。ロックの画面の操作は含まない）：最初の取消が届いていた=%s：していないとも、したとも言い切らず、入り直して開いた一覧で取消かどうかが分かる', async (arrived) => {
+    const { w } = await unknown(world(), arrived)
+    w.hooks.push({ when: isCancel, reply: () => problem(401, 'unauthorized') })
+    again()
+    await waitFor(() => expect(w.hooks).toHaveLength(0))
+    await settle()
+    for (const t of [...SENTENCES_OF_NOT_DONE, '取消にしていません', 'を取消にしました']) expect(screenText()).not.toContain(t)
+    cleanup()
+    show()
+    await openRx()
+    if (arrived) expectIn(await card(), '取消（架空 一郎')
+    else expect(disabled(buttonIn(await card(), '取消にする'))).toBe(false)
   })
 
   it('分からないまま窓を閉じると、面の上に確かめる道が残り、その処方の操作は押せない。そこから同じ取消を確かめられる', async () => {
