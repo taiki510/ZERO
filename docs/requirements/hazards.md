@@ -496,7 +496,7 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - まだ確かめていないこと：2つのタブから同じ下書きを同時に確定する通し（API の `REQ320_5_finalize_with_different_request_ids_at_the_same_time_makes_one_version_and_the_other_is_409` が確かめている）。
 - 対策（#422、同時の訂正。REQ-321 の6・REQ-326）：1つの版に生きている下書きは1つ（試みの番号を主キーに入れ、次の試みは前の試みの破棄の行を外部キーで指す）。訂正の作成・取消・破棄は `requestId` か本文で指した版・試みで送り直しを同じ結果にする（`record-corrections.md` 6.1・6.3・6.5）。
 - 確かめている試験（#422）：訂正受入 `HZ104_REQ321_6_two_corrections_started_at_the_same_time_make_one_draft_and_the_other_is_409`・`HZ104_REQ321_6_finalizing_the_same_correction_from_two_tabs_makes_one_version_and_nothing_is_overwritten`・`HZ104_REQ321_1_sending_the_same_correction_request_twice_returns_the_same_draft_and_a_reused_request_id_is_409`／取消受入 `HZ104_REQ323_1_voids_sent_at_the_same_time_make_one_voiding`・`HZ104_resending_the_discard_of_attempt_1_after_attempt_2_was_started_returns_200_and_does_not_discard_attempt_2`／訂正DB `HZ104_REQ326_a_second_attempt_cannot_be_inserted_while_the_previous_attempt_is_not_discarded`
-- 対策（#547、ひな形の［入れる前に戻す］。`record-templates.md` 14.5）：確定の応答だけが届かないと、画面の文だけを戻して、サーバーに確定した所見を消したと思い込みうる。［入れる前に戻す］も［テンプレート］と同じ条件（`readOnly`）で押せない形にし、確定の結果が分からない間・衝突を解いている間は4欄を変えない。確定できた時点で控えを捨て、読み直しが終わるまで［テンプレート］も押せない。確かめている試験：診察画面 `web/src/records/templateExam.test.tsx`「TV-4(2)：確定の結果が分からない間は…（HZ-104）」「TV-4(3)：保存が衝突して…」「TV-4：確定できて、読み直しの応答が遅れている間は…（HZ-104）」（押せない条件を外すと3件とも落ちることを確かめた）。
+- 対策（#547、ひな形の［入れる前に戻す］。`record-templates.md` 14.5）：確定の応答だけが届かないと、画面の文だけを戻して、サーバーに確定した所見を消したと思い込みうる。［入れる前に戻す］も［テンプレート］と同じ条件（`readOnly`）で押せない形にし、確定の結果が分からない間・衝突を解いている間は4欄を変えない。確定できた時点で控えを捨て、読み直しが終わるまで［テンプレート］も押せない。栄養指導の下書き（#1126）では、結果が分からない間は確かめの窓が閉じず、保存の衝突・もう保存できない下書きの間は2つとも押せない（`web/src/nutritionRecords/nutritionTemplate.test.tsx`「保存が衝突している間は…」）。確かめている試験：診察画面 `web/src/records/templateExam.test.tsx`「TV-4(2)：確定の結果が分からない間は…（HZ-104）」「TV-4(3)：保存が衝突して…」「TV-4：確定できて、読み直しの応答が遅れている間は…（HZ-104）」（押せない条件を外すと3件とも落ちることを確かめた）。
 - 文書（#550。設計だけで、実装と試験はまだない）：対策（`documents.md` 5.3・6節の冒頭・6.5）：作成・確定・訂正の開始・取消・破棄・確かめ・印刷・交付は `requestId` で送り直しを同じ結果にし、保存・前回の写し・確定は `expectedRevision` を照らす。同時に始めた訂正は主キーで片方が落ちる。確かめる予定：DOC-13（同時の訂正）・DOC-23（二重送信、中身を変えた送り直し）。
 
 ### HZ-105 記録のある受付が取り消され、記録が受付から浮く
@@ -1216,7 +1216,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 起こりうること：「胸部：ラ音なし」のような決まった文を、診ずに入れて確定する。
 - 害：診察していない所見が診療録に残り、後の診療の判断を誤らせる。
 - 対策（`record-templates.md` 5.4・6.1・14.4）：ひな形に既定の答えを持つ列がない（サーバー）。画面は何も選ばれていない状態で始め、決まった文も1つずつ選んだものだけを入れる（#547）。
-- 確かめている試験：`RT10_tables_have_no_target_range_formula_or_default_columns_and_unknown_fields_are_400`（列の一覧に既定の列がない）／画面 `web/src/records/templateText.test.ts`「答えのない項目と、選んでいない決まった文は行ごと出さず、「なし」などを補わない」・`web/src/records/templateExam.test.tsx`「RT-09・TV-2：呼び出しただけでは何も送らず、何も答えなければ入れられない…」「TV-2：決まった文は、チェックを入れたものだけが入る」。予診の聞き取り（#993）：`web/src/records/preinterviewTemplate.test.tsx`「TV-9：呼び出しただけでは何も送らず…」。
+- 確かめている試験：`RT10_tables_have_no_target_range_formula_or_default_columns_and_unknown_fields_are_400`（列の一覧に既定の列がない）／画面 `web/src/records/templateText.test.ts`「答えのない項目と、選んでいない決まった文は行ごと出さず、「なし」などを補わない」・`web/src/records/templateExam.test.tsx`「RT-09・TV-2：呼び出しただけでは何も送らず、何も答えなければ入れられない…」「TV-2：決まった文は、チェックを入れたものだけが入る」。予診の聞き取り（#993）：`web/src/records/preinterviewTemplate.test.tsx`「TV-9：呼び出しただけでは何も送らず…」。栄養指導の記録（#1126）：`web/src/nutritionRecords/nutritionTemplate.test.tsx`「窓に、開いている患者・受付・栄養指導の欄の名前が出る。選ばなかった文は入らず…」。
 - まだ確かめていないこと：決まった文の中身が所見かどうかはソフトには分からず、医師が診ずに選ぶことは止められない。1つの決まった文に複数の所見を書くと、1つの選択で全部入る。
 
 ### HZ-173 ひな形に患者の情報が入り、別の患者の記録に出る（#547）
@@ -1241,7 +1241,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 起こりうること：ひな形に答えている間に患者を切り替え、前の患者の答えを入れる。同じ受付で下書きが別のものに替わる。
 - 害：別の患者の所見・聞き取りが診療録に残る。
 - 対策（`record-templates.md` 14.7・14.8）：切り替えで答えを捨てる。入れる先は始めたときの下書きだけ。遅れて届いた応答は「開いた回」で捨てる。下書きが替わったら入れられない形にする。窓に対象の患者と入れる先を出す（#547）。
-- 確かめている試験：画面 `web/src/records/templateExam.test.tsx`「TV-5(1)・RT-11：…次の患者の画面には窓も文も出ない」「TV-5(2)・RT-11：…（draft-already-finalized／draft-discarded／record-voided）…」／通し `web/e2e/record-templates.e2e.ts`「#547 の TV-1・TV-6：長い氏名と50項目でも、患者・入れる先・名前・ボタンが見える」。予診の聞き取り（#993）：`web/src/records/preinterviewTemplate.test.tsx`「TV-10：テンプレートの中身の応答が遅れている間に画面が替わると…」／通し `web/e2e/preinterview-templates.e2e.ts`「REQ-304・#993 の TV-9(3)・TV-13・TV-14…」。
+- 確かめている試験：画面 `web/src/records/templateExam.test.tsx`「TV-5(1)・RT-11：…次の患者の画面には窓も文も出ない」「TV-5(2)・RT-11：…（draft-already-finalized／draft-discarded／record-voided）…」／通し `web/e2e/record-templates.e2e.ts`「#547 の TV-1・TV-6：長い氏名と50項目でも、患者・入れる先・名前・ボタンが見える」。予診の聞き取り（#993）：`web/src/records/preinterviewTemplate.test.tsx`「TV-10：テンプレートの中身の応答が遅れている間に画面が替わると…」／通し `web/e2e/preinterview-templates.e2e.ts`「REQ-304・#993 の TV-9(3)・TV-13・TV-14…」。栄養指導の記録（#1126）：`web/src/nutritionRecords/nutritionTemplate.test.tsx`「TV-5(1) と同じ形：…」「窓を開いている間に、自動の保存で「別の画面で確定された」と分かったら…」「別の書きかけ（訂正の下書き）を開くと…」「HZ-175 確定の窓には…」。
 - まだ確かめていないこと：同じ受付で下書きが替わる場面の、本物のブラウザでの通し。サーバーはひな形の答えを受け取る口を持たず、記録の保存の口の照合は変えていない。
 
 ### HZ-176 ひな形の呼び出しで、書きかけの文・引用が消える（#547）
@@ -1249,7 +1249,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 起こりうること：呼び出しが書きかけの SOAP を置き換える。［入れる前に戻す］が、入れた後に書き足した文や、足した引用まで消す。
 - 害：医師が書いた内容が失われ、気づかないまま確定する。
 - 対策（`record-templates.md` 14.5）：後ろに足すだけ。上限を超えたら全部入れない。［入れる前に戻す］は4欄の文が次に変わったら消し、引用の行には触れない（#547）。確定できた時点で控えを捨てる。
-- 確かめている試験：画面 `web/src/records/templateText.test.ts`「今の文の後ろに足す…」「上限ちょうどは入り、1文字超えたらどの欄にも入れない」・`web/src/records/templateExam.test.tsx`「TV-4(1)：戻すと4欄が直前の文になり…」「TV-4：確定できて、読み直しの応答が遅れている間は、戻すが消え…」・`web/src/records/quotationsExam.test.tsx`「TV-4(4)：O に引用があり…引用の行は2つとも残る」。予診の聞き取り（#993）：`web/src/records/preinterviewTemplate.test.tsx`「TV-11：…」「TV-12：…」「TV-12(4)：…」、書きかけを離れるときの確かめは `web/src/shell/Workspace.issue993.test.tsx`「TV-15：…」。
+- 確かめている試験：画面 `web/src/records/templateText.test.ts`「今の文の後ろに足す…」「上限ちょうどは入り、1文字超えたらどの欄にも入れない」・`web/src/records/templateExam.test.tsx`「TV-4(1)：戻すと4欄が直前の文になり…」「TV-4：確定できて、読み直しの応答が遅れている間は、戻すが消え…」・`web/src/records/quotationsExam.test.tsx`「TV-4(4)：O に引用があり…引用の行は2つとも残る」。予診の聞き取り（#993）：`web/src/records/preinterviewTemplate.test.tsx`「TV-11：…」「TV-12：…」「TV-12(4)：…」、書きかけを離れるときの確かめは `web/src/shell/Workspace.issue993.test.tsx`「TV-15：…」。栄養指導の記録（#1126）：指導記録「NG-U4（…」・`web/src/nutritionRecords/nutritionTemplate.test.tsx`「［入れる前に戻す］で直前の文に戻り…」「［入れる前に戻す］は、欄を手で直す・…」「自動の保存では消えず…」。
 - まだ確かめていないこと：画面のロック・再読み込みで書きかけの予診が失われること（予診は自動では保存しない）。
 
 ### HZ-177 予診・検査の値を、ひな形の数値に手で写して誤る（#547）
@@ -1257,7 +1257,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 起こりうること：体重や HbA1c をひな形の数値の項目で打つ。
 - 害：写し誤りが記録に残る。出所が残らず、元の値の訂正も届かない。
 - 対策（`record-templates.md` 5.4）：値は引用で入れる（#535）。単位は項目に決まっていて、閉じた一覧から選ぶ（API と DB で拒む）。作る画面で案内する（#547）。
-- 確かめている試験：`RT04_invalid_contents_are_400_and_nothing_is_saved`（`unit`）・`RT04_database_rejects_wrong_kind_columns_and_ignores_no_null`・`RT04_every_unit_of_the_closed_list_can_be_saved`／画面 `web/src/records/templateManage.test.tsx`「自分のものだけを一覧に出し、案内の3行をいつも出す…」「医師：一覧に使う場所の列を出し…」（予診のテンプレートの案内。#993）。
+- 確かめている試験：`RT04_invalid_contents_are_400_and_nothing_is_saved`（`unit`）・`RT04_database_rejects_wrong_kind_columns_and_ignores_no_null`・`RT04_every_unit_of_the_closed_list_can_be_saved`／画面 `web/src/records/templateManage.test.tsx`「自分のものだけを一覧に出し、案内の3行をいつも出す…」「医師：一覧に使う場所の列を出し…」（予診のテンプレートの案内。#993）／`web/src/nutritionRecords/nutritionTemplate.test.tsx`「左の列の［記録のテンプレート］から開き…」（栄養指導のテンプレートの案内。#1126）。
 - まだ確かめていないこと：単位の一覧に `kg`・`mm[Hg]` があるので、打つことは止めない（家で測った値を聞き取る場面があるため）。
 
 ### HZ-178 別の患者の予診の値・検査結果を O欄に引用する（#535）
@@ -2261,7 +2261,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：管理栄養士が決めていない内容が確定する（[R-SaMD] F-30 の該当側）。
 - 対策：作成した下書きは4欄が空、時間・形は NULL（4.4）。確定は時間・形が欠ければ 400 `nutrition-record-incomplete`。
 - 確かめている試験：栄養記録 `NG11_S4_a_new_draft_is_empty_with_no_minutes_or_form_and_nothing_of_the_request_is_copied_into_it`・`NG11_unknown_fields_out_of_range_minutes_unknown_forms_and_a_finalize_without_minutes_or_form_are_refused`
-- まだ確かめていないこと：記録のひな形（M3-18、#547）は、本人が選んで入れた文だけが入る形にした（`record-templates.md` 3.5、HZ-172・HZ-174）。栄養指導の記録の画面（#1126）では、4欄・時間・形が空で始まり、依頼・前回・値を欄へ写す操作を置かない（指導記録「NG-U3・CASE-01-S4 …」・「NG-U3（「依頼なし」の下書きの分）…」）。テンプレートの呼び出しは、共通の部品（#993）を取り込んだ後に足す（まだない。試験 NG-U4）。
+- まだ確かめていないこと：記録のひな形（M3-18、#547）は、本人が選んで入れた文だけが入る形にした（`record-templates.md` 3.5、HZ-172・HZ-174）。栄養指導の記録の画面（#1126）では、4欄・時間・形が空で始まり、依頼・前回・値を欄へ写す操作を置かない（指導記録「NG-U3・CASE-01-S4 …」・「NG-U3（「依頼なし」の下書きの分）…」）。テンプレートの呼び出し（#1126）も、選んだ文だけが入り、時間・形には触れない（指導記録「NG-U4（S・P に文のあるテンプレート。…」・`web/src/nutritionRecords/nutritionTemplate.test.tsx`「窓に、開いている患者・受付・栄養指導の欄の名前が出る。選ばなかった文は入らず…」）。
 
 ### HZ-531 書き手の管理栄養士が不在で、依頼を取消せない・別の患者に書いた栄養指導の記録を取消せない
 
@@ -3400,4 +3400,4 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-24：#1057（継続管理の日数の設定の画面）の実装の PR で、HZ-223 に画面の対策と試験を足し、「日数を設定する画面がまだなく」を外して残る危険を書き直した。略号に継続管理設定画面・通し（継続管理設定）を足した（書き手は開発担当）。
 - 2026-12-24：#550（M3-20b 文書の作成と出力）の設計メモの PR #1151 で、`documents.md` 15節の候補を HZ-583〜600 として足し、HZ-001・006・007・008・103〜105・114・124・140・141・148・301〜304・519・528・540・563 に文書の分を書き足した（HZ-104・148 は 15節の一覧になく、書き足すときに加えた）。同じ PR で設計メモを v0.3 に直したのに合わせ、HZ-007・141・302・585・586・590・591・599 の対策と確かめる予定を直した（氏名の訂正の後の印刷・交付、DOC-11・20・27・36 など）。実装と試験はまだないので、試験は「確かめる予定」として受入テストの番号（DOC-xx）で書いた。領域の表の HZ-501〜599 を HZ-501〜600 に広げた。
 - 2026-12-24：#550 の画面の設計の PR #1157 で、`documents.md` v0.4 に合わせ、HZ-006・007・008・110・141・519・583・587〜593・596〜599 の対策と確かめる予定を直した（生年月日の変化は職員の確かめで通さない、件数を患者の単位で数える、遅れて届いた書き込みの応答を当てない、交付の窓でも氏名を確かめる など。画面の試験は DOC-V の番号で書いた）。渡し終えた文書で「対応が要る」に数えないもの（病名の更新・生年月日の変化）を、HZ-588・HZ-590 の残る危険に足した。
-- 2026-12-25：#1126（栄養指導の記録の画面）の実装の PR で、`nutrition-records.md` 15.15 の案 (i)〜(p) を HZ-701〜708 として足し、HZ-517 の対策（「取消（未確かめ）」を未読の一覧だけに出す）を札・参照のタブにも出すことに直し、HZ-518・530〜532 に画面の対策・試験・残る危険を足した。HZ-001・006・007・010・110・515・516・519・529 を確かめる画面の試験の名前は、HZ-701 の前の節にまとめた。各行への書き分けは analyst が合わせる。
+- 2026-12-25：#1126（栄養指導の記録の画面）の実装の PR で、`nutrition-records.md` 15.15 の案 (i)〜(p) を HZ-701〜708 として足し、HZ-517 の対策（「取消（未確かめ）」を未読の一覧だけに出す）を札・参照のタブにも出すことに直し、HZ-518・530〜532 に画面の対策・試験・残る危険を足した。HZ-001・006・007・010・110・515・516・519・529 を確かめる画面の試験の名前は、HZ-701 の前の節にまとめた。各行への書き分けは analyst が合わせる。テンプレートの呼び出し（HZ-104・172・175・176・177・530）に、栄養指導の下書きの対策と試験を足した。
