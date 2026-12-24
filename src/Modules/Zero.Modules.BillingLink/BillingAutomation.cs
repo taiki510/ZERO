@@ -81,6 +81,12 @@ internal static class BillingAutomation
     /// <summary>「他端末使用中」の結果をこれより前のものは自動で送り直さない（背景の処理が長く止まっていた後にまとめて送らない。7.1）。</summary>
     public static readonly TimeSpan BusyResultLifetime = TimeSpan.FromHours(24);
 
+    /// <summary>
+    /// 確定と同時の送信で、見つけていない受付を探す診療日の範囲（今日を含めて、この日数だけ前まで。8.1）。今日より前の受付は送らず、送られなかったことを残すだけ
+    /// （#1061）。背景の処理が止まっていた日と、診療日の後に確定した記録を拾うため、月ごとの請求のまとまりを覆う長さにする。
+    /// </summary>
+    public const int DetectionDaysBack = 31;
+
     /// <summary>24時間より前の「他端末使用中」の状態の符号（9節の stopped。待っているように見せない）。</summary>
     public const string BusyResultTooOldCode = "busy-result-too-old";
 
@@ -101,13 +107,6 @@ internal static class BillingAutomation
     {
         var local = TimeZoneInfo.ConvertTime(at, Tokyo);
         return (local.Hour * 60) + local.Minute;
-    }
-
-    /// <summary>東京のその日の0時（の時刻）。</summary>
-    public static DateTimeOffset TokyoMidnight(DateOnly date)
-    {
-        var local = date.ToDateTime(TimeOnly.MinValue);
-        return new DateTimeOffset(local, Tokyo.GetUtcOffset(local));
     }
 
     /// <summary>
