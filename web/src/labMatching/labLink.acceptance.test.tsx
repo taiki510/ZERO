@@ -804,7 +804,8 @@ describe('HZ-006・HZ-007・HZ-521：操作の順番を入れ替えても、窓�
     const steps: string[] = []
     const held: { call: Call; reply: () => Response; wait: ReturnType<typeof deferred> }[] = []
     const w = world()
-    const [X, Y] = [mixedOf(w), report('r-same', 'K-SAME-2', kit.fileOf(p1b))]
+    // 採取日を X と変える：同じだと、片方の取消がもう片方の「同じ検体かもしれない」取消（#1133）になり、知らせにもう片方の受付番号が正しく出る（その場面は sameSpecimen.acceptance.test.tsx）
+    const [X, Y] = [mixedOf(w), report('r-same', 'K-SAME-2', kit.fileOf(p1b), { collectedOn: '2026-12-22' })]
     w.reports.push(Y)
     let holding = true
     // 並べと報告の詳細は、3回に1回、後で返す（どれも今の患者・報告の応答のまま。古くなった後に届く）。送った後の読み直しは止めない。
