@@ -14,6 +14,8 @@ import { describeHistoryFilter, professionLabels, recordTypeLabels, formatDateTi
 import { lineSummary } from '../prescriptions/format'
 import { cancelCauseText, destinationLabels, groupBySpecimen, timingText } from '../labOrders/format'
 import { formatServiceDate } from '../reception/format'
+import { RequestTextList } from '../nutritionRequests/RequestParts'
+import { causeText } from '../nutritionRequests/text'
 import { SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
 import { AddendaSection } from './AddendaParts'
 import { liveAddendaBadge } from './addendumFormat'
@@ -28,6 +30,7 @@ import {
   type HistoryPreinterview,
   type HistoryLabOrder,
   type HistoryLabReport,
+  type HistoryNutritionRequest,
   type HistoryPrescription,
   type HistoryPrescriptionCancellation,
   type HistoryRow,
@@ -101,7 +104,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
         }
         // 開いている患者と違う記録が混ざっていたら、何も出さない（取り違えを防ぐ）。
         const h = r.value
-        if (h.patientId !== patient.patientId || h.records.some((x) => x.patientId !== patient.patientId) || h.prescriptions.some((x) => x.patientId !== patient.patientId) || h.labOrders.some((x) => x.patientId !== patient.patientId) || h.labReports.some((x) => x.patientId !== patient.patientId) || h.preinterviews.some((x) => x.patientId !== patient.patientId) || h.otherDrafts.some((x) => x.patientId !== patient.patientId)) {
+        if (h.patientId !== patient.patientId || h.records.some((x) => x.patientId !== patient.patientId) || h.prescriptions.some((x) => x.patientId !== patient.patientId) || h.labOrders.some((x) => x.patientId !== patient.patientId) || h.labReports.some((x) => x.patientId !== patient.patientId) || h.nutritionRequests.some((x) => x.patientId !== patient.patientId) || h.preinterviews.some((x) => x.patientId !== patient.patientId) || h.otherDrafts.some((x) => x.patientId !== patient.patientId)) {
           setState({ for: requestKey, cond: condKey, result: { kind: 'failed', message: '開いている患者と違う記録が返ったため、表示しません。患者を開き直してください。' } })
           return
         }
@@ -223,6 +226,7 @@ type Entry =
   | { readonly kind: 'preinterview'; readonly row: HistoryPreinterview }
   | { readonly kind: 'lab-order'; readonly row: HistoryLabOrder }
   | { readonly kind: 'lab-report'; readonly row: HistoryLabReport }
+  | { readonly kind: 'nutrition-request'; readonly row: HistoryNutritionRequest }
 
 /** 記録と処方を、診療の日時の新しい順に並べ合わせる（サーバーの並びと同じ。同じ時刻は、並べ合わせる前の順のまま）。 */
 function mergeEntries(history: RecordHistory): Entry[] {
@@ -232,6 +236,7 @@ function mergeEntries(history: RecordHistory): Entry[] {
     ...history.preinterviews.map((row): Entry => ({ kind: 'preinterview', row })),
     ...history.labOrders.map((row): Entry => ({ kind: 'lab-order', row })),
     ...history.labReports.map((row): Entry => ({ kind: 'lab-report', row })),
+    ...history.nutritionRequests.map((row): Entry => ({ kind: 'nutrition-request', row })),
   ]
   return all.sort((a, b) => Date.parse(b.row.clinicalAt) - Date.parse(a.row.clinicalAt))
 }
@@ -277,6 +282,10 @@ function HistoryList({
             ) : e.kind === 'lab-order' ? (
               <li key={`lab:${e.row.versionId}`}>
                 <LabOrderItem row={e.row} />
+              </li>
+            ) : e.kind === 'nutrition-request' ? (
+              <li key={`nr:${e.row.versionId}`}>
+                <NutritionRequestItem row={e.row} />
               </li>
             ) : e.kind === 'lab-report' ? (
               <li key={`labr:${e.row.reportId}`}>
@@ -468,6 +477,49 @@ function LabOrderContent({ row }: { row: HistoryLabOrder }) {
       </p>
       <p className="lab-items">{groupBySpecimen(row.items)}</p>
     </>
+  )
+}
+
+/**
+ * 確定した栄養指導の依頼（lab-orders-and-nutrition-requests.md 7.7・14.10 の5）。検査の指示の行にそろえる。閲覧の画面なので、引き受け・取消の操作を置かない。
+ * 取消した依頼は帯を出して中身を畳み、日時・医師・区分だけを出す（理由は出さない。管理栄養士も読むため。HZ-535）。
+ */
+function NutritionRequestItem({ row }: { row: HistoryNutritionRequest }) {
+  const cancelled = row.cancellation
+  const [open, setOpen] = useState(false)
+  return (
+    <article
+      className={cancelled !== null ? 'finalized-record voided' : 'finalized-record'}
+      data-nutrition-request-id={row.nutritionRequestId}
+      data-patient-id={row.patientId}
+      data-version-id={row.versionId}
+      data-status={row.status}
+    >
+      <h3>
+        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels['nutrition-request']}{'　'}
+        <span className="history-status">{cancelled === null ? `確定（${staffName(row.author)} ${formatDateTime(row.clinicalAt)}）` : '取消'}</span>
+      </h3>
+      {cancelled === null ? (
+        <RequestTextList text={row} />
+      ) : (
+        <div className="voided-record">
+          <p className="voided-band">
+            取消した依頼です。有効な依頼ではありません（取消：{staffName(cancelled.cancelledBy)} {formatDateTime(cancelled.cancelledAt)}　区分：{causeText(cancelled.cause)}）
+          </p>
+          <button type="button" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+            {open ? '取り消された内容を閉じる' : '取り消された内容を見る'}
+          </button>
+          {open && (
+            <div className="voided-content">
+              <p>
+                依頼した医師 {staffName(row.author)}　確定 {formatDateTime(row.clinicalAt)}
+              </p>
+              <RequestTextList text={row} />
+            </div>
+          )}
+        </div>
+      )}
+    </article>
   )
 }
 
