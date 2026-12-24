@@ -96,9 +96,10 @@
 /*
  * 面の中の見出しと段落の余白を詰める（見本 frame.css の .pane h2・h3 と同じ考え方）。1366×660 で、処方の面の先頭（アレルギーの文・
  * 最初の操作。V-03）と SOAP の4欄（V-02）を同時に収めるため。面の中身の並び・文言の載せ替えは段2。
- * 面の中から開いた窓（［問診票を見る］）の見出しは、窓の見出しの大きさのままにする（#546）。
+ * 面の中から開いた窓（［問診票を見る］）の見出しは、窓の見出しの大きさのままにする（#546）。:where() を外さない：外すと優先順位が
+ * 上がり、面が自分で決めた見出しの余白（NextVisitGuidePanel.module.css の .head .title）に勝って、1366 の幅で保存のボタンが面の外に出る（HZ-580）。
  */
-.pane :global(h2:not([role='dialog'] h2)),
+.pane :global(h2:not(:where([role='dialog'] h2))),
 .pane :global(h3),
 .recordPane :global(h3) {
   margin: var(--zero-space-2) 0 var(--zero-space-1);
@@ -161,7 +162,6 @@
 .pane .allergyLine {
   width: fit-content;
   max-width: 100%;
-  margin: 0 0 var(--zero-space-2);
 }
 
 /* 記録の面：先頭に記録の状態と診療の日時、その下に SOAP の4欄。4欄は面の残りの高さを分け合う。
