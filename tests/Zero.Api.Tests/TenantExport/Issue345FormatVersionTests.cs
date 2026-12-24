@@ -117,6 +117,21 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         });
     }
 
+    /// <summary>
+    /// 今の書き出しを、版32の形（documents/ の17のファイルと目録の行がない。#550 より前）に直す。文書のある場面では、文書なしとして読まれる（#550 の PR で足した。tenant-export.md 31節）。
+    /// </summary>
+    internal static void MakeVersion32(string folder)
+    {
+        Directory.Delete(Path.Combine(folder, "documents"), recursive: true);
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 32;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => ((string?)f!["path"])?.StartsWith("documents/", StringComparison.Ordinal) == true).ToList())
+                files.Remove(entry);
+        });
+    }
+
     /// <summary>版32で足した主担当の履歴のファイル（#557、care-enrollment.md 8.4）。</summary>
     internal const string PrimaryStaffChangeFile = "care/enrollment_primary_staff_change.ndjson";
 
@@ -126,6 +141,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     /// </summary>
     internal static void MakeVersion31(string folder)
     {
+        MakeVersion32(folder);
         File.Delete(Path.Combine(folder, PrimaryStaffChangeFile));
         foreach (var (file, fields) in new[]
                  {

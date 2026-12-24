@@ -237,6 +237,18 @@ ZERO が扱うデータの種類と、保存する場所、患者情報を含む
 | `prescription_slip_settlement` | 古い処方箋の始末（回収・薬局への連絡、補足。追記だけ。#541） | 診療 | 保存・追記 | 書き出す |
 | `prescription_slip_waiver` | 訂正の後の処方箋を出さないと医師が決めた記録（理由・補足。追記だけ。#541） | 診療 | 保存・追記 | 書き出す |
 
+### 3.8a Documents（`documents`）：療養計画書・紹介状と様式（#550）
+
+| 表 | 中身 | 患者情報 | 保存期間の扱い | 書き出し |
+| --- | --- | --- | --- | --- |
+| `template` | 様式の名前・使う/使わない・表示の順 | なし | 定めなし | 書き出す |
+| `template_version`、`template_field`、`template_choice`、`template_field_lab_item` | 様式の版と、欄・選択肢・受ける検査の項目（追記だけ） | なし | 定めなし・追記 | 書き出す |
+| `document` | 文書（患者・受付・種類・様式） | 診療 | 保存・追記 | 書き出す |
+| `document_draft`、`draft_field`、`draft_choice`、`draft_source` | 文書の下書きと、欄の文・値、選択、差し込んだ値・病名・処方の写し | 診療 | 保存 | 書き出す |
+| `document_version`、`version_field`、`version_choice`、`version_source` | 確定した版と、その中身（医師の氏名、要約値を含む） | 診療 | 保存・追記 | 書き出す |
+| `draft_discard`、`document_cancellation` | 下書きの破棄と文書の取消（理由） | 診療 | 保存・追記 | 書き出す |
+| `document_notice_ack` | 写した元の変化・取り込めていない訂正を医師が確かめた記録 | 診療 | 保存・追記 | 書き出す |
+
 ### 3.9 BillingLink（`billing_link`）：会計連携の台帳
 
 | 表 | 中身 | 患者情報 | 保存期間の扱い | 書き出し |

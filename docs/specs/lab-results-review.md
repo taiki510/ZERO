@@ -347,6 +347,8 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 - 既読の手順：権限 `lab_result.confirm`。取消の行がなければ 404。本文の `patientId` が取り消した結び付けの患者でなければ 409 `lab-result-context-mismatch`（拒否の記録）。自分がその結び付けで確認しておらず、その結び付けに対応の指示も出していなければ 403 `not-reviewer`（後半の条件は M3-07 で足す。`lab-result-followups.md` 6.7）。既に既読なら 200（同じ `requestId` なら同じ結果、別の `requestId` でも二重に書かない）。監査 `lab_report.unlink_notice_acked`。
 - 結び付け直した報告は、新しい結び付けの `reviewer_staff_id` の一覧に「未確認」で出る（REQ-602 の6）。前の結び付けで確認した医師の一覧には、新しい結び付けの確認の対象としては出ない（前の患者の側の確認を引き継がない）。
 
+知らせには、取り消した結び付けの値を差し込んだ文書の版（渡した古い版・取消した文書を含む）を `documentVersions[]` として添える（#550、`documents.md` 6.7）。口 `ILabResultDocumentUses` は Orders が定め、Documents が実装する。文書の中身は返さず、医師だけが読む一覧（確認待ちの `unlinkNotices[]`）に限り、管理栄養士・医事職員も読む対応の一覧には足さない。
+
 ### 6.8 過去の記録の時系列（REQ-302）
 
 - Orders が `IPatientTimelineSource` を実装する `LabReportTimelineSource` を足す。項目の種類 `lab-report`、職種 `physician`（検査の指示の続きとして読む。`LabOrderTimelineSource` と同じ）。
