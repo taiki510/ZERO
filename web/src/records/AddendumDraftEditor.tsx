@@ -387,28 +387,32 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
         </div>
       ))}
       {!showAll && (
-        <Button
-          onClick={() => {
-            focusAssessment.current = true
-            setShowAll(true)
-          }}
-        >
-          A（評価）・P（計画）の欄も開く
-        </Button>
+        <div className={styles.openRest}>
+          <Button
+            onClick={() => {
+              focusAssessment.current = true
+              setShowAll(true)
+            }}
+          >
+            A（評価）・P（計画）の欄も開く
+          </Button>
+        </div>
       )}
       {isCorrection && (
         <>
-          <ReasonField
-            id={`addendum-${draft.recordId}-reason`}
-            label="訂正の理由*"
-            value={reason}
-            inputRef={reasonRef}
-            readOnly={locked === 'ended'}
-            onChange={(v) => {
-              setReason(v)
-              setReasonMissing(false)
-            }}
-          />
+          <div className={styles.reason}>
+            <ReasonField
+              id={`addendum-${draft.recordId}-reason`}
+              label="訂正の理由*"
+              value={reason}
+              inputRef={reasonRef}
+              readOnly={locked === 'ended'}
+              onChange={(v) => {
+                setReason(v)
+                setReasonMissing(false)
+              }}
+            />
+          </div>
           {reasonMissing && <Notice kind="error">訂正の理由を入れてください</Notice>}
           <p className="field-hint">訂正を確定するには理由が要ります（何を、なぜ直したか）</p>
         </>
@@ -431,7 +435,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
       {phase.kind === 'saving' && <p role="status">保存しています…</p>}
       {rereading && <p role="status">一覧を読み直しています…</p>}
       {locked === null && (
-        <div className="form-actions">
+        <div className={`form-actions ${styles.actions}`}>
           <Button disabled={busy || !dirty} onClick={() => void save()}>
             下書きを保存する
           </Button>

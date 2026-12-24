@@ -15,3 +15,23 @@
   align-items: baseline;
   margin: var(--zero-space-1) 0;
 }
+
+/* 操作の行：診察の画面の記録の列は 1920 幅でも約560px しかなく、3つのボタンが1行に入らない。入らないときは折り返し、
+   取消・破棄（最後の要素）は折り返した行でも右端に離す（UI-2-6） */
+.actions {
+  flex-wrap: wrap;
+}
+
+.actions > :last-child {
+  margin-left: auto;
+}
+
+/* 畳んだ欄を開くボタンと、その下の訂正の理由を離す */
+.openRest {
+  margin-bottom: var(--zero-space-2);
+}
+
+/* 訂正の理由の欄の右端を、上の4欄にそろえる（共通の決まりは枠と余白を幅に含めない） */
+.reason textarea {
+  box-sizing: border-box;
+}

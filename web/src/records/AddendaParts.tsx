@@ -437,7 +437,7 @@ function AddendumCard({
         <AddendumSoap soap={a} quotations={quotations} />
         <QuotationCount addendum={a} />
         {(onCorrect !== undefined || onVoid !== undefined || hint !== null || button !== false) && (
-          <div className="form-actions">
+          <div className={`form-actions ${styles.actions}`}>
             {onCorrect !== undefined && (
               <Button disabled={starting} onClick={onCorrect}>
                 この追記を訂正する
