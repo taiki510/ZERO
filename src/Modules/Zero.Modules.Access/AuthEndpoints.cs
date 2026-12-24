@@ -142,6 +142,8 @@ internal static class AuthEndpoints
             {
                 userId = loginId,
                 displayName = user.FindFirstValue(SessionClaims.DisplayName),
+                // 画面が「あなたが入力しました」を、表示名でなく職員IDの一致で決めるため（questionnaire-intake.md 17.6、#546）。自分のIDだけを返す。
+                staffId = user.FindFirstValue(SessionClaims.Staff),
                 tenantCode,
                 // 帯1に出す職種の名前（UI-2-2、#185）。画面が権限の一覧から職種を推し量らないように、サーバーが職種そのものを返す。
                 // 並びは職種の定義の順（医師・看護師・管理栄養士・医事職員・管理者）。職種のない利用者は空。ロック中の応答には含めない。

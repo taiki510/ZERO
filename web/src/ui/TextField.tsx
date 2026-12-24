@@ -61,8 +61,8 @@ type TextFieldProps = FrameProps &
   }
 
 /** 1行の入力欄。読むだけの欄（readOnly）は淡い地にし、書き換えられないことを hint に書く（5.2節）。 */
-export function TextField({ label, hint, error, unit, labelHidden, numeric = false, className, ...rest }: TextFieldProps) {
-  const props = { label, hint, error, unit, labelHidden }
+export function TextField({ label, hint, error, unit, labelHidden, fill, numeric = false, className, ...rest }: TextFieldProps) {
+  const props = { label, hint, error, unit, labelHidden, fill }
   const frame = useFrame(props)
   return (
     <Frame frame={frame} props={props}>

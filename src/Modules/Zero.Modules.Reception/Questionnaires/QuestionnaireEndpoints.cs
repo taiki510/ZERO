@@ -36,8 +36,10 @@ internal static class QuestionnaireEndpoints
         api.MapGet("/patients/{patientId:guid}/questionnaires", PatientListAsync).RequireOperation(read);
 
         // 画像の受け取りは本文をそのまま読む（multipart・フォームを使わない。一時ファイルを作らない。3.3）。上限は 5 MiB（QuestionnaireImageEndpoints.MaxBytes）。
+        api.MapPost("/encounters/{encounterId}/questionnaires/images", QuestionnaireImageEndpoints.CreateWithImageAsync).RequireOperation(write)
+            .WithMetadata(new RequestSizeLimitAttribute(QuestionnaireImageEndpoints.MaxRequestBytes));
         api.MapPost("/questionnaires/{questionnaireId:guid}/images", QuestionnaireImageEndpoints.AttachAsync).RequireOperation(write)
-            .WithMetadata(new RequestSizeLimitAttribute(QuestionnaireImageEndpoints.MaxBytes));
+            .WithMetadata(new RequestSizeLimitAttribute(QuestionnaireImageEndpoints.MaxRequestBytes));
         api.MapGet("/questionnaires/{questionnaireId:guid}/images/{imageId:guid}/content", QuestionnaireImageEndpoints.ContentOfLinkedAsync).RequireOperation(read);
         api.MapPost("/questionnaires/{questionnaireId:guid}/images/{imageId:guid}/removal", QuestionnaireWriteEndpoints.RemoveAsync).RequireOperation(write);
         api.MapPost("/questionnaires/{questionnaireId:guid}/image-transfers", QuestionnaireWriteEndpoints.TransferAsync).RequireOperation(write);
@@ -184,6 +186,8 @@ internal static class QuestionnaireEndpoints
         var answers = await views.AnswersAsync(questionnaireId, ct);
         var images = await views.ImagesAsync(questionnaireId, ct);
         var confirmations = (await views.ConfirmationsAsync(questionnaireId, ct)).Where(c => c.LinkId == link.Id).ToList();
+        var changeNumber = changes.Count == 0 ? 0 : changes[^1].Number;
+        (changes, versions, images, confirmations) = QuestionnaireViews.AsOf(changeNumber, changes, versions, images, confirmations);
         var links = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT l.link_number, l.linked_at, l.linked_by, l.patient_id = @p, u.unlinked_at, u.unlinked_by, u.reason
             FROM reception.questionnaire_link l LEFT JOIN reception.questionnaire_unlink u ON u.tenant_id = l.tenant_id AND u.link_id = l.id
@@ -199,7 +203,7 @@ internal static class QuestionnaireEndpoints
         return Results.Json(new Dictionary<string, object?>
         {
             ["questionnaireId"] = questionnaireId,
-            ["changeNumber"] = changes.Count == 0 ? 0 : changes[^1].Number,
+            ["changeNumber"] = changeNumber,
             ["changes"] = changes.Select(c => new Dictionary<string, object?>
             {
                 ["changeNumber"] = c.Number, ["kind"] = QuestionnaireViews.DisplayKind(c), ["at"] = c.At, ["by"] = views.Staff(c.By),
@@ -232,6 +236,7 @@ internal static class QuestionnaireEndpoints
                     ["removedBy"] = i.RemovedBy is { } r ? views.Staff(r) : null, ["changeNumber"] = i.RemovalChange,
                 };
                 json["transferred"] = i.TransferredOut;
+                json["changeNumber"] = i.ChangeNumber; // 確認済みのあとに加わった画像かを、時刻でなく変更の番号で決めるため（17.6）
                 return json;
             }).ToList(),
         });
@@ -329,6 +334,12 @@ internal static class QuestionnaireEndpoints
             """), x => (Id: x.GetGuid(0), Kind: x.GetString(1), Media: x.GetString(2), W: x.GetInt32(3), H: x.GetInt32(4), At: x.GetFieldValue<DateTimeOffset>(5), By: x.GetGuid(6),
                 Reason: x.IsDBNull(7) ? null : x.GetString(7), Disposition: x.GetString(8)), ct, ("all", includeSetAside == true));
         await d.Views.LoadNamesAsync(rows.Select(r => r.By), ct);
+        // 一覧も、別の患者を名指ししうる取り除きの理由を読むことなので、7.5 の一覧と同じく、出した画像ごとに閲覧を残す（7.6。PR #933 のセキュリティ R2）
+        foreach (var r in rows)
+        {
+            d.Recorder.Record(new AuditEvent(AuditAction.QuestionnaireMisfiledImageViewed, AuditOutcome.Succeeded) { Target = Target(AuditTargetType.QuestionnaireImage, r.Id) });
+        }
+
         await d.Store.UnitOfWork.CommitAsync(ct);
         return Results.Json(new Dictionary<string, object?>
         {

@@ -121,35 +121,47 @@ internal static class QuestionnaireWriteEndpoints
 
         if (await d.Store.LiveLinkOnEncounterAsync(encounterId.Value, ct) is { } live)
         {
-            return await d.RefuseAsync(StatusCodes.Status409Conflict, "encounter-has-questionnaire", "この受付には問診があります", new() { ["questionnaireId"] = live.QuestionnaireId });
+            return await EncounterHasQuestionnaireAsync(d, live);
         }
 
-        var q = Guid.CreateVersion7();
+        Guid q;
         try
         {
-            await d.Store.ExecuteAsync(new NpgsqlCommand("INSERT INTO reception.questionnaire (id, tenant_id, created_by, create_request_id) VALUES (@q, @t, @by, @r)"), ct, ("q", q), ("by", me), ("r", requestId));
-            await d.Store.AddChangeAsync(q, 1, "linked", me, ct);
-            await d.Store.ExecuteAsync(new NpgsqlCommand("""
-                INSERT INTO reception.questionnaire_link (id, tenant_id, questionnaire_id, link_number, change_number, change_kind, encounter_id, patient_id, linked_by, request_id)
-                VALUES (@l, @t, @q, 1, 1, 'linked', @e, @p, @by, @r);
-                INSERT INTO reception.questionnaire_state (tenant_id, questionnaire_id, last_change_number) VALUES (@t, @q, 1);
-                """), ct, ("l", Guid.CreateVersion7()), ("q", q), ("e", encounterId.Value), ("p", patient), ("by", me), ("r", requestId));
+            q = await InsertQuestionnaireAsync(d, encounterId.Value, patient, requestId, ct);
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
         {
             return await d.RequestIdReusedAsync();
         }
 
-        d.Recorder.Record(new AuditEvent(AuditAction.QuestionnaireCreated, AuditOutcome.Succeeded)
-        {
-            Patient = PatientId.From(patient), Target = Target(AuditTargetType.Questionnaire, q),
-        });
         if (await CommitAsync(d, ct) is { } failed)
         {
             return failed;
         }
 
         return Results.Json(new Dictionary<string, object?> { ["questionnaireId"] = q, ["changeNumber"] = 1 }, statusCode: StatusCodes.Status201Created);
+    }
+
+    internal static Task<IResult> EncounterHasQuestionnaireAsync(QuestionnaireDeps d, LinkRow live) =>
+        d.RefuseAsync(StatusCodes.Status409Conflict, "encounter-has-questionnaire", "この受付には問診があります", new() { ["questionnaireId"] = live.QuestionnaireId });
+
+    /// <summary>問診・変更1・結び付け1・状態の行を足し、監査の記録を積む（6.2 の4。6.2a も使う）。呼ぶ側が、受付の行のロックと照合を済ませている。</summary>
+    internal static async Task<Guid> InsertQuestionnaireAsync(QuestionnaireDeps d, Guid encounter, Guid patient, Guid requestId, CancellationToken ct)
+    {
+        var me = d.Me;
+        var q = Guid.CreateVersion7();
+        await d.Store.ExecuteAsync(new NpgsqlCommand("INSERT INTO reception.questionnaire (id, tenant_id, created_by, create_request_id) VALUES (@q, @t, @by, @r)"), ct, ("q", q), ("by", me), ("r", requestId));
+        await d.Store.AddChangeAsync(q, 1, "linked", me, ct);
+        await d.Store.ExecuteAsync(new NpgsqlCommand("""
+            INSERT INTO reception.questionnaire_link (id, tenant_id, questionnaire_id, link_number, change_number, change_kind, encounter_id, patient_id, linked_by, request_id)
+            VALUES (@l, @t, @q, 1, 1, 'linked', @e, @p, @by, @r);
+            INSERT INTO reception.questionnaire_state (tenant_id, questionnaire_id, last_change_number) VALUES (@t, @q, 1);
+            """), ct, ("l", Guid.CreateVersion7()), ("q", q), ("e", encounter), ("p", patient), ("by", me), ("r", requestId));
+        d.Recorder.Record(new AuditEvent(AuditAction.QuestionnaireCreated, AuditOutcome.Succeeded)
+        {
+            Patient = PatientId.From(patient), Target = Target(AuditTargetType.Questionnaire, q),
+        });
+        return q;
     }
 
     // ---- 6.4 入力 ----
@@ -260,20 +272,24 @@ internal static class QuestionnaireWriteEndpoints
         }
 
         // 入力の確かめ（6.4 の4）：項目が有効（今の版にある項目は無効の後も持ち越せる）、同じ項目が2回ない、答えの形が項目の形と合う、長さ・制御文字
-        var items = await d.Store.RowsAsync(new NpgsqlCommand("SELECT id, kind, name, active FROM reception.questionnaire_item"), x => (Id: x.GetGuid(0), Kind: x.GetString(1), Name: x.GetString(2), Active: x.GetBoolean(3)), ct);
+        var items = await d.Store.RowsAsync(new NpgsqlCommand("SELECT id, kind, name, active, standard_kind FROM reception.questionnaire_item"),
+            x => (Id: x.GetGuid(0), Kind: x.GetString(1), Name: x.GetString(2), Active: x.GetBoolean(3), Standard: x.IsDBNull(4) ? null : x.GetString(4)), ct);
         var carried = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT a.item_id FROM reception.questionnaire_answer a JOIN reception.questionnaire_entry_version v ON v.tenant_id = a.tenant_id AND v.id = a.entry_version_id
             WHERE v.questionnaire_id = @q AND v.version_number = (SELECT max(version_number) FROM reception.questionnaire_entry_version WHERE questionnaire_id = @q)
             """), x => x.GetGuid(0), ct, ("q", questionnaireId));
         var byId = items.ToDictionary(i => i.Id);
         var seen = new HashSet<Guid>();
+        var seenStandard = new HashSet<string>(StringComparer.Ordinal);
         foreach (var a in answers)
         {
+            // 同じ標準の種類（使わなくしたアレルギーの項目と、新しいアレルギーの項目など）の答えも、1つの版に1つだけ（片方の「あり」が画面に出ないことを防ぐ。HZ-624）
             var ok = seen.Add(a.ItemId) && byId.TryGetValue(a.ItemId, out var item) && (item.Active || carried.Contains(a.ItemId))
+                && (item.Standard is null || seenStandard.Add(item.Standard))
                 && (item.Kind == "text"
                     ? a.Presence is null && a.Text is not null
                     : a.Presence is not null && Presences.Contains(a.Presence))
-                && (a.Text is null || (a.Text.Length is >= 1 and <= 1000 && !QuestionnaireBody.HasForbiddenControl(a.Text)));
+                && (a.Text is null || (a.Text.Length <= 1000 && a.Text.Trim().Length > 0 && !QuestionnaireBody.HasForbiddenControl(a.Text)));
             if (!ok)
             {
                 return await d.RefuseAsync(StatusCodes.Status400BadRequest, "questionnaire-answer-invalid", "答えの項目・形・長さが正しくありません");
@@ -551,7 +567,8 @@ internal static class QuestionnaireWriteEndpoints
 
         if (link.EncounterId != encounter || link.PatientId != patient)
         {
-            return await d.MismatchAsync(patient, target);
+            // 前にこの受付・患者から取り消され、今は別の受付に結び付いている問診は、ほかの口と同じく「取り消された問診」と答える（9節。PR #933 のコード R3）
+            return await d.Store.WasUnlinkedFromAsync(questionnaireId, encounter, patient, ct) ? await d.UnlinkedAsync(patient, target) : await d.MismatchAsync(patient, target);
         }
 
         if (locked.ChangeNumber != expected)
