@@ -163,6 +163,16 @@ test('REQ-304・#993 の TV-9(3)・TV-13・TV-14：予診で長い氏名と50項
   await expect(dialog).toBeHidden()
   await expect(interview).toHaveValue('架空の項目1：61.5 kg')
   expect(posts).toBe(0)
+
+  // 記録した後も、1項目1行のまま出る（innerText は画面の折り返しを反映するので、改行がつぶれると落ちる）。
+  const lines = '架空の項目1：61.5 kg\n架空の項目2：なし'
+  await interview.fill(lines)
+  await page.getByRole('button', { name: '予診を記録する' }).click()
+  const recorded = page.getByRole('list', { name: 'この受付の予診（測った日時の順）' }).getByText('架空の項目1：')
+  await expect(recorded).toBeVisible()
+  expect(await recorded.innerText()).toBe(lines)
+  await recorded.scrollIntoViewIfNeeded()
+  await snap(page, 'preinterview-template-recorded')
 })
 
 test('#993 の TV-17（TV-6）：医師の画面で使う場所の欄が増えても、1366×660 で案内と［テンプレートを保存する］が見える', async ({ page }) => {

@@ -40,7 +40,18 @@ const row = {
   billing: { status: 'not_submitted', previousAttemptNotDelivered: false, rejectionCategory: null, needsInquiry: false },
 }
 
-function fakeServer() {
+// 「同一人物の疑い」の相手。帯2のリンクから、予診の画面のまま別の患者を開ける。
+const jiro = { patientId: 'p-2', patientNumber: '12357', name: '架空　次郎', nameKana: 'カクウ　ジロウ', birthDate: '1975-05-05', sex: 'male' }
+const linkTo = (other: typeof jiro) => ({
+  linkId: 'l-1',
+  otherPatient: { ...other, age: 46, hasSameKana: false, hasActiveIdentityLink: true },
+  reason: '架空の理由',
+  createdAt: '2026-12-01T00:00:00Z',
+  createdBy: doctor,
+  removal: null,
+})
+
+function fakeServer(linked = false) {
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL) => {
@@ -51,7 +62,8 @@ function fakeServer() {
       if (url === '/api/encounters/e-1') return json({ encounterId: 'e-1', patientId: 'p-1', serviceDate: '2026-12-04', acceptedAt: row.acceptedAt, department: row.department, attendingPhysician: doctor, visitKind: 'return', status: 'accepted' })
       if (url.startsWith('/api/measurement-items')) return json({ items: [{ itemId: 'i-pulse', standardKind: 'pulse_rate', name: '脈拍', unit: '/min', decimalPlaces: 0, rangeLow: null, rangeHigh: null }] })
       if (url.startsWith('/api/encounters/e-1/preinterviews')) return json({ patientId: 'p-1', encounterId: 'e-1', preinterviews: [] })
-      if (/^\/api\/patients\/p-1(\?.*)?$/.test(url)) return json(detail)
+      if (/^\/api\/patients\/p-1(\?.*)?$/.test(url)) return json(linked ? { ...detail, hasActiveIdentityLink: true, identityLinks: [linkTo(jiro)] } : detail)
+      if (linked && /^\/api\/patients\/p-2(\?.*)?$/.test(url)) return json({ ...detail, ...jiro, demographicsVersion: { ...detail.demographicsVersion, versionId: 'v-p-2' } })
       return new Response('', { status: 404 })
     }),
   )
@@ -63,8 +75,8 @@ const nurse = sessionOf('nurse', [...base, 'preinterview.record'])
 
 const nav = () => screen.getByRole('navigation', { name: '業務の行き先' })
 
-async function openPreinterview(session: Session, onLogout = vi.fn(async () => undefined)) {
-  fakeServer()
+async function openPreinterview(session: Session, onLogout = vi.fn(async () => undefined), linked = false) {
+  fakeServer(linked)
   render(<Workspace session={session} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={onLogout} />)
   fireEvent.click(within(nav()).getByRole('button', { name: '受付一覧' }))
   fireEvent.click(await screen.findByRole('row', { name: /09:02/ }))
@@ -109,6 +121,25 @@ describe('REQ-304・#993：書きかけの予診を離れるとき', () => {
     // 離れた後は、書きかけは残っていない（次の移動で確かめは出ない）。
     fireEvent.click(within(nav()).getByRole('button', { name: '基本情報' }))
     expect(leaveDialog()).toBeNull()
+  })
+
+  it('TV-15：帯2から別の患者を開くと両方の氏名で確かめ、残ると入力が残り、捨てて移ると前の聞き取りは残らない', async () => {
+    await openPreinterview(nurse, undefined, true)
+    fireEvent.change(interview(), { target: { value: '聞いた内容（架空）' } })
+    const openOther = () => fireEvent.click(within(screen.getByRole('region', { name: '開いている患者' })).getByRole('button', { name: '患者ID 0012357' }))
+
+    openOther()
+    expect(
+      screen.getByText('架空 太郎さんの予診に、記録していない入力があります（予診は自動では保存されません）。架空 太郎さんの画面を閉じて架空 次郎さんを開くと、入れた内容は失われます。'),
+    ).toBeTruthy()
+    stay()
+    expect(interview().value).toBe('聞いた内容（架空）')
+
+    openOther()
+    fireEvent.click(screen.getByRole('button', { name: '入力を捨てて移る' }))
+    expect(await screen.findByRole('heading', { name: /基本情報：架空　次郎/ })).toBeTruthy()
+    expect(screen.queryByRole('textbox', { name: '聞き取り' })).toBeNull()
+    expect(screen.queryByDisplayValue('聞いた内容（架空）')).toBeNull()
   })
 
   it('TV-15：測定値だけでも出る。測った日時だけを変えても出ない', async () => {

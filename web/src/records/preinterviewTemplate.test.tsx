@@ -33,6 +33,7 @@ function serve(options: { detail?: () => Promise<Response>; post?: () => Promise
       calls.push(`${method} ${url}`)
       if (url.startsWith('/api/measurement-items')) return reply({ items: [measurementItem] })
       if (url === '/api/record-templates?target=preinterview_interview') return reply({ templates: [summary] })
+      if (url === '/api/record-templates?target=physician_soap') return reply({ templates: [{ ...summary, templateId: 't-9', target: 'physician_soap', name: '診察の型（架空）' }] })
       if (url === '/api/record-templates/t-1') return options.detail?.() ?? reply({ ...summary, items })
       if (method === 'POST') {
         posts.push(JSON.parse(String(init?.body)) as Json)
@@ -217,6 +218,16 @@ describe('REQ-304・#993：予診の聞き取りにテンプレートを入れ�
     fireEvent.click(screen.getByRole('button', { name: '予診を記録する' }))
     await screen.findByText(/^予診を記録しました。/)
     expect(onDirty).toHaveBeenLastCalledWith(false)
+  })
+
+  it('TV-17：予診の窓の候補は、予診の聞き取りのテンプレートだけ（診察の記録のものは出ない）', async () => {
+    serve()
+    await open()
+    fireEvent.click(templateButton())
+    const dialog = within(await screen.findByRole('dialog', { name: 'テンプレートを聞き取りに入れる' }))
+    await dialog.findByRole('option', { name: /予診の型（架空）/ })
+    expect(dialog.queryByRole('option', { name: /診察の型（架空）/ })).toBeNull()
+    expect(dialog.getAllByRole('option')).toHaveLength(1)
   })
 
   it('TV-16：呼び出せない職員（管理栄養士）の面には、［テンプレート］を出さない', async () => {
