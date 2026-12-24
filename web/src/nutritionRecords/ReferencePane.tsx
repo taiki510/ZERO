@@ -174,7 +174,9 @@ function Values({ patient, accessReason, onOpenLabResults }: { patient: PatientD
                       '―'
                     ) : (
                       <>
-                        <span className={styles.number}>{c.value}</span> <span className={styles.sub}>{c.day}</span>
+                        <span className={styles.valueDay}>
+                          <span className={styles.number}>{c.value}</span> <span className={styles.sub}>{c.day}</span>
+                        </span>
                         {c.marks.map((m) => (
                           <span key={m} className={styles.valueMark}>
                             {m}

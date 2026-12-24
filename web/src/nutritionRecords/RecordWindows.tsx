@@ -121,7 +121,7 @@ export function RecordWindowDialog({ window: w, patient, encounter, request, now
             fill
             readOnly={sending || phase === 'unclear'}
             value={reason}
-            hint={w.kind === 'void' ? '取り違えた相手の患者の氏名・患者IDを書かないでください（理由は、この患者の記録を読める職員に見えます）。' : undefined}
+            hint={w.kind === 'void' && phase === 'ask' ? '取り違えた相手の患者の氏名・患者IDを書かないでください（理由は、この患者の記録を読める職員に見えます）。' : undefined}
             onChange={(e) => setReason(e.target.value)}
           />
         )}

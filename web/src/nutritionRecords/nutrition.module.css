@@ -92,7 +92,7 @@
 }
 
 .ref p {
-  margin: var(--zero-space-1) 0;
+  margin: 0;
 }
 
 /* 依頼の3つの欄は、欄の名前に続けて書く。左の面は幅が狭く、名前を別の列にすると、値の表が 1366×660 で見えなくなる（V-40） */
@@ -109,7 +109,7 @@
   margin-bottom: var(--zero-space-1);
 }
 
-/* 項目ごとに3回分。値の横に日付、すぐ下に印（値を読む場所に印を出す） */
+/* 項目ごとに3回分。値の横に日付と印（値を読む場所に印を出す）。幅が足りなければ印は次の行へ。1行に収めないと「前回の栄養指導」が隠れる（V-40） */
 .values {
   width: 100%;
   border-collapse: collapse;
@@ -129,6 +129,9 @@
 
 .values td {
   text-align: right;
+}
+
+.valueDay {
   white-space: nowrap;
 }
 
@@ -145,7 +148,8 @@
 }
 
 .valueMark {
-  display: block;
+  display: inline-block;
+  margin-left: var(--zero-space-1);
   font-size: var(--zero-font-size-sub);
   font-weight: var(--zero-font-weight-bold);
   white-space: normal;

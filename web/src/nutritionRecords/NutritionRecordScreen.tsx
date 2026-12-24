@@ -595,7 +595,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
       onOpenCorrection={(r) => void openDraft(encounterId ?? '', r.recordId, shown, 'reason')}
     />
   )
-  const draftLabel = `書きかけ（${draftCount}件${dirty && side === 'done' ? '・保存していない入力あり' : ''}）`
+  const draftLabel = `書きかけ（${draftCount}件${dirty ? '・保存していない入力あり' : ''}）`
   const doneLabel = `確定した記録（${liveCount}件${voidedCount > 0 ? `・取消 ${voidedCount}件` : ''}）`
   const windowRequest = win === null ? null : win.kind === 'void' ? win.record.nutritionRequest : win.editing.nutritionRequest
   const reason = here === null ? null : cannotFinalize(here)
