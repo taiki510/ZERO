@@ -80,10 +80,64 @@ public sealed class Issue434ConcurrencyAndIsolationTests : Issue434Base
         {
             // 背景の処理が先：職員は背景の処理が書いた後の台帳を読む（試行2 は他端末使用中なので、職員の送り直しは試行3として通る）
             Assert.Equal("auto_terminal_busy_resend", attempts[1].Kind);
+            if (response.StatusCode == HttpStatusCode.Conflict)
+            {
+                // 職員が読んだのが、背景の処理が試行2 を足してから結果を書くまでの間だった（設計メモ 6.3 の表の「送信中なら 409」）。
+                // 送り直す前の確かめ（相手の一覧の読み）のあいだ受付のロックを放すので、ロックを待った順では決まらない（#714）。
+                // 断られた要求は何も書かず、相手にも届いていない。結果が書かれた後の送り直しは、下と同じく試行3として通る
+                await AssertStatusAsync(response, HttpStatusCode.Conflict, "submission-in-progress");
+                Assert.True(attempts.Count == 2, $"断られた職員の送り直しが試行を足した：{trace}");
+                Assert.Equal(received, Received(s.Tenant.Id));
+                response = await ResendAsync(s.Clerk, id, r.PatientId, r.EncounterId);
+                attempts = await AttemptsOfAsync(id);
+                trace = string.Join(",", attempts.Select(a => $"{a.Number}:{a.Kind}:{a.Outcome}"));
+            }
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             Assert.True(attempts.Count == 3 && attempts[2].Kind == "staff", $"順が読めない：{trace}");
+            Assert.Equal(received + 1, Received(s.Tenant.Id)); // 相手に届いたのは職員の試行3 の1回だけ
         }
 
         Unscript();
+    }
+
+    /// <summary>上の競合のうち、背景の処理の送り直しが相手の答えを待っている間に職員が送り直す順を、毎回同じに作る（設計メモ 6.3 の表。#714）。</summary>
+    [Fact]
+    [Trait("Req", "REQ-503-2")]
+    [Trait("Hazard", "HZ-107")]
+    public async Task BL8_03_a_staff_resend_while_the_automatic_resend_is_waiting_for_the_answer_gets_409_and_nothing_is_sent_twice()
+    {
+        var s = await SetUpReceptionAsync();
+        var (r, id) = await BusyVisitAsync(s, 1);
+        var due = await DueAsync(id);
+        var received = Received(s.Tenant.Id);
+        var calls = CallsOf("SubmitVisitAsync");
+        var held = Hold("SubmitVisitAsync");
+
+        var worker = RoundAsync(s, due);
+        try
+        {
+            await Task.WhenAny(held.Entered.Task, worker).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+            Assert.True(held.Entered.Task.IsCompleted, "背景の処理が部品を呼ぶ前に終わった");
+
+            await AssertStatusAsync(await ResendAsync(s.Clerk, id, r.PatientId, r.EncounterId), HttpStatusCode.Conflict, "submission-in-progress");
+
+            Assert.Equal(["staff", "auto_terminal_busy_resend"], (await AttemptsOfAsync(id)).Select(a => a.Kind));
+            Assert.Equal(calls + 1, CallsOf("SubmitVisitAsync"));
+        }
+        finally
+        {
+            held.Release();
+        }
+
+        await worker;
+
+        // 背景の処理の送り直しが受理されたので、その後の職員の送り直しも断られ、相手に届くのは1回だけ
+        await AssertStatusAsync(await ResendAsync(s.Clerk, id, r.PatientId, r.EncounterId), HttpStatusCode.Conflict, "already-accepted");
+        var attempts = await AttemptsOfAsync(id);
+        Assert.Equal([("staff", "other_terminal_in_use"), ("auto_terminal_busy_resend", "accepted")], attempts.Select(a => (a.Kind, a.Outcome)));
+        Assert.Equal(calls + 1, CallsOf("SubmitVisitAsync"));
+        Assert.Equal(received + 1, Received(s.Tenant.Id));
     }
 
     [Fact]

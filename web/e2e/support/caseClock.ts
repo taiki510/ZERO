@@ -24,11 +24,9 @@ const hhmm = (minutes: number): string => `${String(Math.floor(minutes / 60)).pa
  * - 日付をまたがない：23:38 前に流し始めれば、試験の持ち時間（5分）が尽きても 23:43 で、CI では約20秒で終わる。
  * - 待ちを抱える外側の持ち時間に収まる：待ちの最長は 23:38:00 から 00:00:30 までの22分30秒。
  *   試験ごとの持ち時間は test.setTimeout(5分＋待ち)＝最長27分30秒、Playwright 全体の持ち時間（globalTimeout）は設けていない。
- *   CI の e2e ジョブの持ち時間45分（.github/workflows/ci.yml）に対し、待たないときのジョブ全体は最長14分16秒（2026-12-22 に成功した6本で
- *   12分20秒〜14分16秒。最長は run 50980282282。GitHub のホストランナーに移した後（ADR-0061）の2本は10分58秒と11分58秒）なので、
- *   待ちの最長を足して36分46秒で、8分14秒の余裕がある（#1002）。
- *   通し試験が増えてジョブ全体が22分30秒に近づくと、また超える。ジョブ全体が延びたとき、この時刻を早めて待ちを延ばすときは、
- *   caseClock.test.ts の実測値（WITHOUT_WAIT_MS）を測り直して、持ち時間との差を数え直す。
+ *   CI の通し試験を流すジョブ（ci.yml の e2e、screen-album.yml の build）の持ち時間80分に対し、待たないときのジョブ全体の上限
+ *   （下の JOB_BUDGET_WITHOUT_WAIT_SECONDS＝50分）と待ちの最長を足して72分30秒で、7分30秒の余裕がある（#1135）。
+ *   この時刻を早めて待ちを延ばすときは、caseClock.test.ts が持ち時間との差を数え直す。
  */
 export const LAST_START_SECONDS = 23 * 3600 + 38 * 60
 /** 日付が変わってから流し始めるまでの余裕（サーバーと流す側の時計のずれを吸う）。 */
@@ -42,6 +40,27 @@ const AFTER_MIDNIGHT_SECONDS = 30
 export function waitBeforeDayChange(serverNow: Date): number {
   const now = secondsOfDay(serverNow)
   return now < LAST_START_SECONDS ? 0 : (24 * 3600 + AFTER_MIDNIGHT_SECONDS - now) * 1000
+}
+
+/**
+ * 通し試験を流すジョブの、待ちを除いた全体の上限（秒）。CI が毎回、実際にかかった時間と比べ、超えたら失敗にする（checkJobBudget.ts。#1135）。
+ * 持ち時間の根拠を「測った時点の値」で持つと、通し試験が増えても誰も気づけず、日付の変わり目の実行だけが打ち切られるため。
+ * 決めた時点の実測の最長は、e2e が32分19秒（2026-12-24、run 51586076652）、撮影集が33分29秒（同、run 51584018162）で、約1.5倍にした。
+ * 超えたら、通し試験を分けるか、持ち時間（timeout-minutes）とこの値を一緒に見直す（関係は caseClock.test.ts が確かめる）。
+ */
+export const JOB_BUDGET_WITHOUT_WAIT_SECONDS = 50 * 60
+
+/**
+ * start から end までの秒数のうち、日付の変わり目の待ちの時間帯（waitBeforeDayChange が0でない 23:38〜24:00）を除いた数。
+ * 実際には待たなかった実行でも除くので、その時間帯にかかった実行だけは少なめに数える（待ちを超過と取り違えないため）。
+ * ほかの時間帯の実行が上限を確かめる。
+ */
+export function secondsWithoutWait(start: Date, end: Date): number {
+  let count = 0
+  for (let ms = start.getTime(); ms < end.getTime(); ms += 1000) {
+    if (waitBeforeDayChange(new Date(ms)) === 0) count += 1
+  }
+  return count
 }
 
 /**

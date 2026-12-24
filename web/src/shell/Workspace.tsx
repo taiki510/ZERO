@@ -27,6 +27,7 @@ import { todayIso } from '../billing/receiptFormat'
 import { DiseaseReadStage } from '../diseases/DiseaseReadStage'
 import { LabDueStage } from '../labOrders/LabDueStage'
 import { ExamScreen, type ExamFlushResult } from '../records/ExamScreen'
+import { leaveExamLines } from '../records/leaveExam'
 import { PreinterviewPanel } from '../records/PreinterviewPanel'
 import { HistoryScreen } from '../records/HistoryScreen'
 import { TemplateManageScreen } from '../records/TemplateManageScreen'
@@ -379,7 +380,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [reasonPrompt, setReasonPrompt] = useState<{ identity: string; choose: (r: AccessReason) => void; cancel: () => void } | null>(null)
   /** 処方箋の読みで、今出している開く理由の窓の答え（askSlipReason）。 */
   const slipReasonAsk = useRef<{ token: number; answer: Promise<AccessReason | null> } | null>(null)
-  const [leavePrompt, setLeavePrompt] = useState<{ message: string; proceed: () => void; action: LeaveAction } | null>(null)
+  const [leavePrompt, setLeavePrompt] = useState<{ message: string | readonly string[]; proceed: () => void; action: LeaveAction } | null>(null)
   const stayRef = useRef<HTMLButtonElement>(null)
   /** ログアウトの要求を送っている間（二度押しで二重に送らない。UI-5-6）。ref で同じ描画の中の二度目の押下も止める。 */
   const [loggingOut, setLoggingOut] = useState(false)
@@ -734,8 +735,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       // 診察画面を離れるときは、知らせより先に下書きの保存を試みる（visit-flow.md 14.6節）。保存できなければ確かめる。
       if (view === 'exam' && examDirty && examFlush.current !== null) {
         const flush = examFlush.current
-        void flush().then((saved) => {
-          if (saved === true) {
+        void flush().then((left) => {
+          if (left.length === 0) {
             setExamDirty(false)
             proceed()
             return
@@ -743,18 +744,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           const leave = action === 'logout' ? 'ログアウトすると' : '離れると'
           setLeavePrompt({
             action,
-            message:
-              saved === 'disease-unknown'
-                ? `病名を確定できたかどうか分かっていません。${leave}、確かめるための［確定されたか確かめる］も消えます。先に病名のタブで［確定されたか確かめる］を押してください。`
-                : saved === 'disease-input'
-                  ? `入れかけの病名があります（病名は確定するまで保存されません）。${leave}、入れた内容は失われます。`
-                  : saved === 'guide-unknown'
-                    ? `次回の目安を保存できたかどうか分かっていません。${leave}、確かめるための［保存されたか確かめる］も消えます。先に次回の目安のタブで［保存されたか確かめる］を押してください。`
-                  : saved === 'guide-input'
-                    ? `次回の目安に、保存していない入力があります（目安は自動では保存されません）。${leave}、入れた内容は失われます。`
-                  : saved === 'addendum-input'
-                    ? `追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。${leave}、入れた内容は失われます。`
-                    : `診察の記録の入力を、下書きとして保存できませんでした。${leave}、保存していない入力は失われます。`,
+            message: leaveExamLines(left, leave),
             proceed: () => {
               setExamDirty(false)
               proceed()
@@ -2211,7 +2201,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         {reasonPrompt !== null && <ReasonDialog identity={reasonPrompt.identity} onChoose={reasonPrompt.choose} onCancel={reasonPrompt.cancel} />}
         {leavePrompt !== null && (
           <Dialog title={leavePrompt.action === 'logout' ? 'ログアウトする前に確かめてください' : '画面を移る前に確かめてください'} onCancel={() => setLeavePrompt(null)} initialFocus={stayRef}>
-            <p>{leavePrompt.message}</p>
+            {(typeof leavePrompt.message === 'string' ? [leavePrompt.message] : leavePrompt.message).map((line) => (
+              <p key={line}>{line}</p>
+            ))}
             <div className="dialog-actions">
               <button type="button" ref={stayRef} className="primary" onClick={() => setLeavePrompt(null)}>
                 この画面に残る

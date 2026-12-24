@@ -1,0 +1,37 @@
+// 診察画面を離れる前に、保存できずに残っているもの（#658。UI-3-8）と、その文。Workspace の離れる前の窓と、［状態を戻す］の知らせで使う。
+
+/**
+ * unsaved：記録・処方・検査・依頼の下書きを保存できなかった。
+ * disease-input：病名の入れかけがある（下書きがないので保存できない）。disease-unknown：病名を確定できたかどうか分かっていない（diseases-ui.md 7.1）。
+ * guide-input・guide-unknown：次回の目安の、保存していない入力・保存できたかどうか分かっていないもの（目安は下書きを持たない。next-visit-guide.md 3.2・14.8）。
+ * addendum-input：追記の下書きに保存していない入力がある（追記の下書きは自動では保存しない。#548 の画面の確認の必須3）。
+ */
+export type ExamLeft = 'unsaved' | 'disease-input' | 'disease-unknown' | 'addendum-input' | 'guide-input' | 'guide-unknown'
+
+export const examLeftHeads: Record<ExamLeft, string> = {
+  'disease-unknown': '病名を確定できたかどうか分かっていません。',
+  'guide-unknown': '次回の目安を保存できたかどうか分かっていません。',
+  unsaved: '診察の記録の入力を、下書きとして保存できませんでした。',
+  'disease-input': '入れかけの病名があります（病名は確定するまで保存されません）。',
+  'guide-input': '次回の目安に、保存していない入力があります（目安は自動では保存されません）。',
+  'addendum-input': '追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。',
+}
+
+/**
+ * 離れる前の窓の文。残っているものを1行ずつ全部並べ、「失われます」は最後に1回だけ書く。
+ * leave は「離れると」「ログアウトすると」。結果が分からないものは、先に確かめる操作の案内をその行に残す。
+ */
+export function leaveExamLines(left: readonly ExamLeft[], leave: string): readonly string[] {
+  const lines = left.map((x) =>
+    x === 'disease-unknown'
+      ? `${examLeftHeads[x]}${leave}、確かめるための［確定されたか確かめる］も消えます。先に病名のタブで［確定されたか確かめる］を押してください。`
+      : x === 'guide-unknown'
+        ? `${examLeftHeads[x]}${leave}、確かめるための［保存されたか確かめる］も消えます。先に次回の目安のタブで［保存されたか確かめる］を押してください。`
+        : examLeftHeads[x],
+  )
+  const inputs = left.filter((x) => x !== 'disease-unknown' && x !== 'guide-unknown')
+  if (inputs.length === 0) return lines
+  const lost = `${leave}、${inputs.every((x) => x === 'unsaved') ? '保存していない入力' : '入れた内容'}は失われます。`
+  // 1つだけなら、1つの文のまま出す。
+  return left.length === 1 ? [`${lines[0]}${lost}`] : [...lines, lost]
+}
