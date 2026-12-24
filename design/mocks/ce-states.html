@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：札「継続管理」の状態ごとの表示（#557）</title>
+<link rel="stylesheet" href="ce.css">
+</head>
+<body>
+<!--
+  docs/specs/care-enrollment.md 11節の見本。11.3 の表。 値・氏名はすべて架空。
+-->
+<div class="ce-demo">
+<div><p class="demo-label">読み込み中</p>
+          <section class="card" aria-labelledby="care-title">
+            <h2 id="care-title">継続管理</h2>
+            <p>継続管理の台帳を読み込んでいます…</p>
+          </section></div>
+<div><p class="demo-label">読めなかった（登録の操作は出さない）</p>
+          <section class="card" aria-labelledby="care-title">
+            <h2 id="care-title">継続管理</h2>
+            <div class="notice error" role="alert"><b>エラー</b><span>継続管理の台帳を読み込めませんでした。登録があるかどうかは分かりません。<button>読み直す</button></span></div>
+          </section></div>
+<div><p class="demo-label">登録なし・登録できない職種（管理栄養士・医事職員）</p>
+          <section class="card" aria-labelledby="care-title">
+            <h2 id="care-title">継続管理</h2>
+            <p>糖尿病の台帳：<span class="state plain">登録なし</span></p>
+            <p class="sub">台帳に登録するのは医師・看護師です。</p>
+          </section></div>
+<div><p class="demo-label">終えた登録だけがある</p>
+          <section class="card" aria-labelledby="care-title">
+            <h2 id="care-title">継続管理<span class="spacer"></span><button>確かめて台帳に登録する</button></h2>
+            <p class="ce-line">糖尿病の台帳：<span class="state plain">登録なし</span><span>今は継続管理の対象ではありません。</span></p>
+            <p><span class="state ended">終えた登録</span> 2026/06/01 〜 2026/11/20　理由：他院へ移った　架空 看子</p>
+          </section></div>
+<div><p class="demo-label">終えた登録だけがあり、その後に生年月日が違っている</p>
+          <section class="card" aria-labelledby="care-title">
+            <h2 id="care-title">継続管理<span class="spacer"></span><button>確かめて台帳に登録する</button></h2>
+            <p class="ce-line">糖尿病の台帳：<span class="state plain">登録なし</span><span>今は継続管理の対象ではありません。</span></p>
+            <div class="notice caution"><b>注意</b><span>終えた登録の生年月日（1958/03/04）は、今の生年月日と違います。生年月日の訂正のために終えたのなら、登録し直してください。</span></div>
+            <p><span class="state ended">終えた登録</span> 2026/06/01 〜 2026/12/24　理由：その他（生年月日の訂正のため）　架空 看子</p>
+          </section></div>
+<div><p class="demo-label">登録あり・登録のときの生年月日と違う</p>
+          <section class="card" aria-labelledby="care-title">
+            <h2 id="care-title">継続管理</h2>
+            <p class="ce-line">糖尿病の台帳：<span class="state">登録あり</span><span class="mark caution">台帳の要確認</span></p>
+            <div class="notice caution"><b>注意</b><span>登録のときに確かめた生年月日（1958/03/04）が、今の生年月日と違います。この間は、受診の途切れを拾いません。同じ患者なら、登録を終えてから登録し直してください。</span></div>
+            <dl class="mf-facts"><dt>登録</dt><dd>2026/06/01 10:20　架空 看子</dd><dt>主担当</dt><dd>決めていない</dd></dl>
+            <div class="ce-acts"><button>主担当を変える</button><span class="spacer"></span><button class="heavy">登録を終える</button></div>
+          </section></div>
+<div><p class="demo-label">登録あり・主担当が無効</p>
+          <section class="card" aria-labelledby="care-title">
+            <h2 id="care-title">継続管理</h2>
+            <p class="ce-line">糖尿病の台帳：<span class="state">登録あり</span></p>
+            <dl class="mf-facts"><dt>登録</dt><dd>2026/06/01 10:20　架空 一郎</dd><dt>主担当</dt><dd>架空 看子　<span class="mark">主担当が無効</span><br><span class="sub">この後の抽出でできる作業は、担当なしになります。</span></dd></dl>
+            <div class="ce-acts"><button>主担当を変える</button><span class="spacer"></span><button class="heavy">登録を終える</button></div>
+          </section></div>
+</div>
+</body>
+</html>
