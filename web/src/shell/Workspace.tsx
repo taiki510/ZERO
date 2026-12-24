@@ -34,6 +34,7 @@ import { fetchEncounter, type EncounterRow } from '../reception/api'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
 import { StatusLabelSettingsScreen } from '../reception/StatusLabelSettingsScreen'
 import { FacilityProfileScreen } from '../facility/FacilityProfileScreen'
+import { CareSettingsScreen } from '../care/CareSettingsScreen'
 import { PatientSlipsScreen, SlipAttentionScreen, type OpenAttention, type OpenSlips } from '../prescriptions/SlipLists'
 import { getAttentionCount } from '../prescriptions/slipsApi'
 import { SlipsScreen } from '../prescriptions/SlipsScreen'
@@ -120,6 +121,7 @@ type View =
   | 'slipAttention'
   | 'patientSlips'
   | 'facilityProfile'
+  | 'careSettings'
   | 'nutritionList'
   | 'nutritionRequest'
   | 'recordTemplates'
@@ -1613,6 +1615,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {navItem('billingSettings', '会計連携の設定', PERM.settingsRead)}
                 {navItem('statusLabelSettings', '受付の状態の名前の設定', PERM.settingsRead)}
                 {navItem('facilityProfile', '医療機関の情報の設定', PERM.settingsRead)}
+                {navItem('careSettings', '継続管理の設定', PERM.settingsRead)}
                 {navItem('labSources', '検査会社', PERM.settingsRead)}
                 {/* 自分のテンプレート（画面 TP。record-templates.md 14.6）：医師にだけ。「業務」の組の最後 */}
                 {navItem('recordTemplates', '記録のテンプレート', PERM.recordWrite)}
@@ -1809,6 +1812,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             {view === 'billingSettings' && (can(PERM.settingsRead) ? <BillingSettingsScreen canUpdate={can(PERM.settingsUpdate)} /> : denied)}
             {view === 'statusLabelSettings' && (can(PERM.settingsRead) ? <StatusLabelSettingsScreen canUpdate={can(PERM.settingsUpdate)} /> : denied)}
             {view === 'facilityProfile' && (can(PERM.settingsRead) ? <FacilityProfileScreen canUpdate={can(PERM.settingsUpdate)} /> : denied)}
+            {view === 'careSettings' && (can(PERM.settingsRead) ? <CareSettingsScreen canUpdate={can(PERM.settingsUpdate)} /> : denied)}
             {view === 'appointments' &&
               (can(PERM.appointments) || can(PERM.nutritionAppointments) ? (
                 <AppointmentListScreen
