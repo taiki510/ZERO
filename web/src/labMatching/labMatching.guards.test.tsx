@@ -150,6 +150,24 @@ describe('REQ-602・LI-V10：最初の1回で断られたとき（申し送り4�
   })
 })
 
+describe('REQ-602・LI-V10：理由を直した後の送り直し', () => {
+  it('取消が 400 で断られて理由を直したら、別の requestId で、直した理由を送る', async () => {
+    let n = 0
+    const x = report('r-x', 'K-X-0001', kit.fileOf(p3), { links: [kit.link(p3)] })
+    const { calls } = show(world({ reports: [x], on: (c) => (isUnlink(c) && ++n === 1 ? json({ title: 'x', status: 400, errors: { reason: ['理由を500文字以内で入れてください'] } }, 400) : undefined) }))
+    await openReport(x)
+    await toUnlinkDialog('前の理由')
+    await press('結び付けを取り消す', unlinkDialog())
+    await waitFor(() => expect(within(unlinkDialog()).getByRole('alert').textContent).toContain('理由'))
+    fireEvent.change(kit.unlinkReason(), { target: { value: '直した理由' } })
+    await press('結び付けを取り消す', unlinkDialog())
+    await waitFor(() => expect(unlinks(calls)).toHaveLength(2))
+    const [first, second] = unlinks(calls).map((c) => c.body as { requestId: string; reason: string })
+    expect(second!.reason).toBe('直した理由')
+    expect(second!.requestId).not.toBe(first!.requestId)
+  })
+})
+
 describe('REQ-602・HZ-010・HZ-521：患者を見分ける印（申し送り5）', () => {
   it('検索の結果の行と、選んだ後の表・窓に「同一人物の疑い」の印が出る', async () => {
     const w = world({ patients: [p1, { ...p1b, hasActiveIdentityLink: true }, p3] })
