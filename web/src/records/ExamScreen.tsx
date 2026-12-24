@@ -276,7 +276,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const declared = questionnaireReader.view.data?.questionnaire ?? null
   const declaredStatus = declared === null ? null : stateText(declared.confirmation).text
   const onQuestionnaireStatus = questionnaire?.onStatus
-  useEffect(() => {
+  useLayoutEffect(() => {
     onQuestionnaireStatus?.(declaredStatus)
     return () => onQuestionnaireStatus?.(null)
   }, [onQuestionnaireStatus, declaredStatus])

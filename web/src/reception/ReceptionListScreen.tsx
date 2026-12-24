@@ -468,9 +468,10 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     else onOpenPatient(row)
   }
 
-  /** 選んだ行の帯のボタン（取消の行には出さない）。並びは固定：診察画面 → 予診 → 会計連携 → 問診 → 患者 → 保険と資格確認 → 次の予約。先頭が defaultAction と同じ操作になる。 */
+  /** 選んだ行の帯のボタン（取消の行には［問診を開く］だけを出す）。並びは固定：診察画面 → 予診 → 会計連携 → 問診 → 患者 → 保険と資格確認 → 次の予約。先頭が defaultAction と同じ操作になる。 */
   const bandActions = (row: EncounterRow): BandAction[] => {
-    if (row.status === 'cancelled') return []
+    // 取り消した受付は、問診だけを開ける（別の患者の問診票が残っていたら、画像の取り除きと結び付けの取消ができる。questionnaire-intake.md 17.11）
+    if (row.status === 'cancelled') return canOpen && canQuestionnaire ? [{ label: '問診を開く', run: () => onOpenQuestionnaire?.(row), isDefault: false }] : []
     const opens: { label: string; run: () => void; show: boolean }[] = [
       { label: '診察画面を開く', run: () => onOpenExam(row), show: canOpen && canExam },
       { label: '予診を開く', run: () => onOpenPreinterview?.(row), show: canOpen && canPreinterview },
@@ -794,7 +795,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
               )}
             </p>
             <div className={styles.bandActions}>
-              {selected !== null && selected.status === 'cancelled' && <p className={styles.bandNote}>取り消した受付です。この行に操作はありません。</p>}
+              {selected !== null && selected.status === 'cancelled' && <p className={styles.bandNote}>{actions.length === 0 ? '取り消した受付です。この行に操作はありません。' : '取り消した受付です。問診だけを開けます。'}</p>}
               {actions.map((a) => (
                 <Button key={a.label} variant={a.isDefault ? 'primary' : 'normal'} disabled={busy} onClick={a.run}>
                   {a.label}

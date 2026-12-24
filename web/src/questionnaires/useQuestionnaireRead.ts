@@ -1,7 +1,7 @@
 // 受付ごとの問診の読みと、開いたままの画面の60秒ごとの読み直し（questionnaire-intake.md 6.9・17.10、ADR-0032 の決定4・5）。画面Q と診察画面で同じものを使う。
 // 人の口（閲覧の記録が残り、無操作の時刻を進める）は、開いたとき・［読み直す］・自分の書き込みの後にだけ呼ぶ。自動の読み直しは /refresh だけで、失敗しても人の口に切り替えない。
 // この hook は、受付と開いた回（token）を key にした部品の中で使う：患者を切り替えると部品ごと捨て、遅れて届いた応答は使わない（HZ-006・HZ-007）。
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react'
 import { PatientsEnvContext } from '../patients/env'
 import { readQuestionnaire, type QuestionnaireRead, type Target } from './api'
 
@@ -108,7 +108,8 @@ export function useQuestionnaireRead(target: Target | null, onAuto?: OnAuto): Qu
   )
 
   const enabled = target !== null
-  useEffect(() => {
+  // 画面を出すのと同じ確定の中で読み始める（読み込み中の表示を短くする）
+  useLayoutEffect(() => {
     live.current = true
     if (!enabled) return
     void read(false)

@@ -55,6 +55,7 @@ type Form = { readonly base: Questionnaire | null; readonly touched: Readonly<Re
 const cleanForm: Form = { base: null, touched: {}, compare: [] }
 const hasInput = (f: Form) => Object.keys(f.touched).length > 0
 const acceptedText = (e: EncounterDetail) => `${formatDateOf(e.acceptedAt) === formatDateOf(Date.now()) ? `本日 ${formatTime(e.acceptedAt)}` : formatDateTime(e.acceptedAt)} 受付　${e.department.name}`
+const loadingDelayMs = 150
 const newId = () => crypto.randomUUID()
 const now = () => formatTime(Date.now())
 const sameValue = (a: FieldValue, b: FieldValue) => a.presence === b.presence && a.text === b.text
@@ -180,6 +181,13 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     }
   }, [])
 
+  /** 最初の読みが長引いているか（読み込み中の表示を出すまでの間を過ぎた）。 */
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), loadingDelayMs)
+    return () => window.clearTimeout(timer)
+  }, [])
+
   // ---- 患者の情報を含まない読み（項目）と、受付の行 ----
   const loadItems = useCallback(async () => {
     if (!canWrite) return
@@ -255,9 +263,10 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const blocked = view.phase === 'blocked'
   const reported = dirty && !blocked
   const status = q === null || blocked ? null : stateText(q.confirmation).text
-  useEffect(() => onDirtyChange(reported), [onDirtyChange, reported])
-  useEffect(() => onStatus(status), [onStatus, status])
-  useEffect(
+  // 本体の表示と左の列・離れる前の確かめが食い違う間を作らないよう、描画と同じ確定の中で知らせる
+  useLayoutEffect(() => onDirtyChange(reported), [onDirtyChange, reported])
+  useLayoutEffect(() => onStatus(status), [onStatus, status])
+  useLayoutEffect(
     () => () => {
       onDirtyChange(false)
       onStatus(null)
@@ -563,11 +572,22 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const isEmpty = q !== null && q.entry === null && images.length === 0
   const checkUnknown = unknownHere !== null || (operation?.phase === 'sending' && operation.again === true)
 
+  // すぐに読めたときは、読み込み中の表示（見出し・「読み込んでいます…」）を一瞬だけ挟まない。対象の患者は、その間も同じ場所に文で出す
+  const reading = view.phase === 'loading' || view.phase === 'off'
+  const title = (
+    <>
+      問診　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
+    </>
+  )
   const head = (
     <header className={styles.head}>
-      <h2 ref={headingRef} tabIndex={-1} className={styles.title}>
-        問診　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
-      </h2>
+      {reading && !slow ? (
+        <p className={styles.title}>{title}</p>
+      ) : (
+        <h2 ref={headingRef} tabIndex={-1} className={styles.title}>
+          {title}
+        </h2>
+      )}
       <span>{receptionText}</span>
       {q !== null && !blocked && (
         <span role="region" aria-label="確認の状態">
@@ -597,12 +617,27 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
       </div>,
     )
   }
-  if (view.phase === 'loading' || view.phase === 'off') return shell(<p className={styles.top}>問診を読み込んでいます…</p>)
+  const strip = (
+    <section aria-label="見比べる患者" className={styles.strip}>
+      <span className={styles.stripLead}>見比べる患者</span>
+      <span className={styles.stripName}>{patient.name}</span>
+      <span>{patient.nameKana}</span>
+      <span className={styles.stripIds}>
+        患者ID <PatientNumber value={patient.patientNumber} />　{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
+      </span>
+    </section>
+  )
+  // 読み終える前・読めないときも、見比べる患者の帯は同じ場所に出す（対象の患者が分からない間を作らない）
   if (data === null) {
     return shell(
-      <div className={styles.top}>
-        <Notice kind="error">{view.phase === 'forbidden' ? 'この画面を使う権限がありません。必要なら管理者に頼んでください。' : failedText}</Notice>
-        {rereadButton}
+      <div className={styles.grid}>
+        <section aria-label="問診票の画像" className={styles.pane}>
+          <div className={styles.imageBody}>
+            {strip}
+            {reading ? slow && <p>問診を読み込んでいます…</p> : <Notice kind="error">{view.phase === 'forbidden' ? 'この画面を使う権限がありません。必要なら管理者に頼んでください。' : failedText}</Notice>}
+            {!reading && <div className={styles.row}>{rereadButton}</div>}
+          </div>
+        </section>
       </div>,
     )
   }
@@ -625,16 +660,6 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
       {cancelled && canWrite && <Notice kind="warning">{cancelledText}</Notice>}
       {messageAt('top')}
     </div>
-  )
-  const strip = (
-    <section aria-label="見比べる患者" className={styles.strip}>
-      <span className={styles.stripLead}>見比べる患者</span>
-      <span className={styles.stripName}>{patient.name}</span>
-      <span>{patient.nameKana}</span>
-      <span className={styles.stripIds}>
-        患者ID <PatientNumber value={patient.patientNumber} />　{formatBirth(patient.birthDate, patient.age)}　{sexLabels[patient.sex]}
-      </span>
-    </section>
   )
   const kinds = canWrite && detached === null && (
     <div role="radiogroup" aria-label="添付する画像の種類" className={styles.radios}>
