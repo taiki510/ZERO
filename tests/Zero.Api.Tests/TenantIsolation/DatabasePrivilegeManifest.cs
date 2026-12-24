@@ -232,6 +232,26 @@ internal static class DatabasePrivilegeManifest
         ["orders.prescription_slip_waiver"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #246（docs/specs/visit-flow.md 5.3節、billing-link.md 5.3節）。会計連携の台帳と患者の対応は5つとも追記だけ（SELECT・INSERT。REQ-501 の4）。
         // いまの対応（patient_link_current）の付け替えは M3 で UPDATE を足す。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
+        // #550（docs/specs/documents.md 5節）。確定した版・様式の版と、破棄・取消・確かめの記録は追記だけ。様式の今の値と書きかけだけ UPDATE（守る列と順はトリガーが止める）。
+        // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
+        ["documents.__ef_migrations_history"] = new(),
+        ["documents.template"] = new("SELECT", "INSERT", "UPDATE"),
+        ["documents.template_version"] = new(["SELECT", "INSERT"], [Finalized]),
+        ["documents.template_field"] = new(["SELECT", "INSERT"], [Finalized]),
+        ["documents.template_choice"] = new(["SELECT", "INSERT"], [Finalized]),
+        ["documents.template_field_lab_item"] = new(["SELECT", "INSERT"], [Finalized]),
+        ["documents.document"] = new(["SELECT", "INSERT"], [Retention]),
+        ["documents.document_draft"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
+        ["documents.draft_field"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
+        ["documents.draft_choice"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
+        ["documents.draft_source"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
+        ["documents.document_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["documents.version_field"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["documents.version_choice"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["documents.version_source"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["documents.draft_discard"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["documents.document_cancellation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["documents.document_notice_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["billing_link.__ef_migrations_history"] = new(),
         ["billing_link.patient_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["billing_link.patient_link_current"] = new(["SELECT", "INSERT"], [Retention]),
