@@ -35,3 +35,10 @@
 .reason textarea {
   box-sizing: border-box;
 }
+
+/* 保存の状態の行：文がないときも1行分の高さを残し、下の操作の行を動かさない */
+.saveStatus {
+  min-height: calc(var(--zero-line-height-body) * 1em);
+  margin: var(--zero-space-1) 0;
+  line-height: var(--zero-line-height-body);
+}

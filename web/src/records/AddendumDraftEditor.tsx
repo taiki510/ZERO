@@ -1,11 +1,11 @@
 // 追記の下書きのカードと、確定・破棄の窓（#548・#658。docs/specs/record-addenda.md 6・9節、チケット #658 の画面の設計 2・4・5節）。
 // 新しい追記（第1版）と、追記の訂正（第2版以降）で同じ部品を使う。要求の版・試み・revision は、このカードの下書きの値をそのまま送る（RC-2）。
 // 結果が分からないとき（応答がない・5xx・符号のない 400）は「できなかった」と言い切らず、確定は同じ requestId・同じ revision で送り直す。
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type PatientDetail, type Problem } from '../patients/api'
 import { useFailureText } from '../patients/env'
-import { Button, Dialog, Notice } from '../ui'
+import { Button, Dialog, formatTime, Notice } from '../ui'
 import styles from './addenda.module.css'
 import { AddendumSoap } from './AddendumContent'
 import { addendumBillingNote, cannotFinalizeQuotation, draftKey, outcomeUnknown, staleVersionNote } from './addendumFormat'
@@ -64,8 +64,13 @@ type Props = {
   focusOnMount: boolean
 }
 
+/** サーバーにある下書きの1つの版：revision と、その中身。確定の窓に出す内容と、確定で送る revision は、必ず同じ1つから取る（UI-5-2、NFR-022。AD-11）。 */
+type SavedDraft = { readonly revision: number; readonly form: Soap; readonly reason: string; readonly quotations: readonly Quotation[] | null }
+
 type Confirm = {
   readonly kind: 'confirm'
+  /** 確定する下書き（今の欄の値ではない）。 */
+  readonly content: SavedDraft
   readonly sending: boolean
   readonly requestId: string
   readonly quotations: readonly Quotation[]
@@ -73,10 +78,17 @@ type Confirm = {
   readonly mode: 'ready' | 'stopped' | 'unknown' | 'unsure'
   readonly text: string | null
 }
-type Phase = { readonly kind: 'idle' } | { readonly kind: 'saving' } | Confirm | { readonly kind: 'discard'; readonly sending: boolean; readonly error: string | null }
+/** saving の forConfirm：確定の窓を開く前の保存（待つ間、欄を書けなくする）。 */
+type Phase = { readonly kind: 'idle' } | { readonly kind: 'saving'; readonly forConfirm: boolean } | Confirm | { readonly kind: 'discard'; readonly sending: boolean; readonly error: string | null }
 
 /** カードの中の知らせ。locked：もう送れない入力。欄は写せる形で残し、［入力を捨てて読み直す］だけを出す。 */
 type CardMessage = { readonly text: string; readonly kind: 'error' | 'warning'; readonly locked: 'conflict' | 'ended' | null }
+
+/** フォーカスがどこにもないか（body に落ちた、または押せなくなったボタンに残っている）。職員が移した先からは奪わない。 */
+function focusLost(): boolean {
+  const active = document.activeElement
+  return active === null || active === document.body || (active instanceof HTMLButtonElement && active.disabled)
+}
 
 const unsureText = '確定できたかどうか分かりません。一覧を読み直して確かめてください。'
 const copyThenReread = 'この入力は、もう保存できません。要る文を写してから、［入力を捨てて読み直す］を押してください。'
@@ -94,6 +106,8 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
   const [message, setMessage] = useState<CardMessage | null>(null)
   const [reasonMissing, setReasonMissing] = useState(false)
   const [rereading, setRereading] = useState(false)
+  /** 最後に保存できた時刻（UI-4-7）。focus：［下書きを保存する］の保存（押したボタンが押せなくなるので、この知らせにフォーカスを移す）。 */
+  const [savedNote, setSavedNote] = useState<{ readonly at: string; readonly focus: boolean } | null>(null)
   // 追記の多くは S か O の1欄で足りるので、A・P は既定で畳む（中身があれば開く。訂正で空にした欄も開く。record-addenda.md 9節）。
   const [showAll, setShowAll] = useState(draft.assessment !== '' || draft.plan !== '' || (base !== null && (base.assessment !== '' || base.plan !== '')))
   const dirty = soapFields.some((f) => form[f] !== saved[f]) || (isCorrection && reason !== savedReason)
@@ -122,6 +136,17 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
   useEffect(() => {
     if (reasonMissing) reasonRef.current?.focus()
   }, [reasonMissing])
+  // 保存の間はボタンが押せず、フォーカスが body に落ちる（UI-7-6）。保存だけなら「保存しました」へ移す。保存の間に職員が欄へ移っていれば、そのまま。
+  const statusRef = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (savedNote?.focus === true && focusLost()) statusRef.current?.focus()
+  }, [savedNote])
+  // 確定の窓を開くなら、押したボタンに戻してから開く（窓は開いたときのフォーカスの場所を覚え、閉じたらそこへ戻す。窓の effect より先に走る layout effect で行う）。
+  const confirmRef = useRef<HTMLButtonElement>(null)
+  const confirming = phase.kind === 'confirm'
+  useLayoutEffect(() => {
+    if (confirming && focusLost()) confirmRef.current?.focus({ preventScroll: true })
+  }, [confirming])
 
   // 呼ぶ側の関数は描画ごとに変わりうるので、最新のものを ref に持ち、書きかけの有無が変わったときだけ知らせる（描画の繰り返しを起こさない）。
   const dirtyChange = useRef(onDirtyChange)
@@ -173,13 +198,15 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
   const mismatch = (done: string) => `この画面は、開いている患者・受付と合いません。${done}受付一覧から開き直してください。`
   const saveButton = '［下書きを保存する］'
 
-  const save = async (): Promise<{ readonly revision: number; readonly quotations: readonly Quotation[] | null } | null> => {
+  /** 下書きを保存し、保存できた版を返す。forConfirm なら、続けて窓を開くまで「保存しています…」のままにする（呼ぶ側が次の phase を決める）。 */
+  const save = async (forConfirm: boolean): Promise<SavedDraft | null> => {
     setMessage(null)
-    setPhase({ kind: 'saving' })
+    setSavedNote(null)
+    setPhase({ kind: 'saving', forConfirm })
     const sent = { form, reason }
     try {
       const r = await saveAddendumDraft(draft.recordId, { ...form, patientId: patient.patientId, encounterId, expectedRevision: revision, ...(isCorrection ? { correctionReason: reason } : {}) })
-      setPhase({ kind: 'idle' })
+      if (!r.ok || !forConfirm) setPhase({ kind: 'idle' })
       if (!r.ok) {
         if (outcomeUnknown(r.problem)) {
           saveUnknown.current = true
@@ -198,7 +225,8 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
       setRevision(r.value.revision)
       setSaved(sent.form)
       setSavedReason(sent.reason)
-      return { revision: r.value.revision, quotations: r.value.quotations }
+      setSavedNote({ at: r.value.lastDraftedAt, focus: !forConfirm })
+      return { revision: r.value.revision, ...sent, quotations: r.value.quotations }
     } catch (e) {
       setPhase({ kind: 'idle' })
       if (e instanceof UnauthorizedError || e instanceof ForbiddenError) fail(failure(e, '追記の下書きを保存できませんでした'))
@@ -213,9 +241,10 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
   const openConfirm = async () => {
     // 引用がある下書きは、変更がなくても保存し、その応答の値を窓に出す（画面H の一覧には値がない。確定する値の全部を見せる。UI-5-1）。
     const quoted = draft.quotationCount > 0
-    const done = dirty || quoted ? await save() : { revision, quotations: draft.quotations }
+    const done: SavedDraft | null = dirty || quoted ? await save(true) : { revision, form: saved, reason: savedReason, quotations: draft.quotations }
     if (done === null) return
     if (quoted && done.quotations === null) {
+      setPhase({ kind: 'idle' })
       fail('引用した値を読めなかったため、確定へ進めません。一覧を読み直してから、もう一度試してください。')
       return
     }
@@ -223,7 +252,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
     const stopped = quotations.some((q) => q.sourceState === 'superseded' || q.sourceState === 'withdrawn')
     if (finalizeRequest.current?.revision !== done.revision) finalizeRequest.current = { revision: done.revision, id: crypto.randomUUID() }
     setMessage(null)
-    setPhase({ kind: 'confirm', sending: false, requestId: finalizeRequest.current.id, quotations, mode: stopped ? 'stopped' : 'ready', text: stopped ? cannotFinalizeQuotation('changed', isCorrection) : null })
+    setPhase({ kind: 'confirm', content: done, sending: false, requestId: finalizeRequest.current.id, quotations, mode: stopped ? 'stopped' : 'ready', text: stopped ? cannotFinalizeQuotation('changed', isCorrection) : null })
   }
 
   const finalizeName = isCorrection ? '訂正を確定する' : '確定する'
@@ -236,7 +265,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
     setPhase({ ...c, sending: true })
     const unknownText = '確定できたかどうか確かめられませんでした。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には確定しません）。'
     try {
-      const r = await finalizeRecord(draft.recordId, { requestId: c.requestId, patientId: patient.patientId, encounterId, expectedRevision: revision })
+      const r = await finalizeRecord(draft.recordId, { requestId: c.requestId, patientId: patient.patientId, encounterId, expectedRevision: c.content.revision })
       if (r.ok) {
         close()
         onFinished(key, isCorrection ? `${label}への追記を訂正しました（第${r.value.versionNumber}版）。前の版は［この追記の古い版を見る］で読めます。` : `${label}への追記を確定しました。`)
@@ -348,7 +377,22 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
   const locked = message?.locked ?? null
   const busy = phase.kind === 'saving' || rereading
   const blankWhy = isCorrection && blankReason(reason)
-  const unchanged = base !== null && soapFields.every((f) => form[f] === base[f])
+  // 確定へ進む保存の間と、窓を開いている間は書けない：窓に出す内容（保存した版）に入らない書き足しを作らせない。
+  const readOnly = locked === 'ended' || confirming || (phase.kind === 'saving' && phase.forConfirm)
+  const status =
+    phase.kind === 'saving'
+      ? '保存しています…'
+      : rereading
+        ? '一覧を読み直しています…'
+        : locked !== null
+          ? ''
+          : dirty
+            ? message === null
+              ? '保存していない変更があります'
+              : ''
+            : savedNote !== null
+              ? `保存しました（${formatTime(savedNote.at)}）`
+              : ''
   const quotationText = `引用した値 ${draft.quotationCount}件（${isCorrection ? '前の版から引き継ぎます。' : ''}追記の画面では、引用を足す・外すことはできません）`
 
   return (
@@ -371,7 +415,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
             rows={4}
             value={form[f]}
             maxLength={fieldMaxLength}
-            readOnly={locked === 'ended'}
+            readOnly={readOnly}
             onChange={(e) => setForm({ ...form, [f]: e.target.value })}
           />
           {f === 'objective' &&
@@ -406,7 +450,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
               label="訂正の理由*"
               value={reason}
               inputRef={reasonRef}
-              readOnly={locked === 'ended'}
+              readOnly={readOnly}
               onChange={(v) => {
                 setReason(v)
                 setReasonMissing(false)
@@ -432,14 +476,16 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
           </Notice>
         )}
       </div>
-      {phase.kind === 'saving' && <p role="status">保存しています…</p>}
-      {rereading && <p role="status">一覧を読み直しています…</p>}
+      {/* 文がなくても行を残す：保存の前後で下のボタンの位置を動かさない（2回目の押しが別の操作に当たらない）。 */}
+      <p role="status" ref={statusRef} tabIndex={-1} className={styles.saveStatus}>
+        {status}
+      </p>
       {locked === null && (
         <div className={`form-actions ${styles.actions}`}>
-          <Button disabled={busy || !dirty} onClick={() => void save()}>
+          <Button disabled={busy || !dirty} onClick={() => void save(false)}>
             下書きを保存する
           </Button>
-          <Button disabled={busy || allBlank(form) || blankWhy} disabledReason={busy ? undefined : allBlank(form) ? 'どれかの欄を書くと確定へ進めます' : '訂正の理由が空のため、確定できません'} onClick={() => void openConfirm()}>
+          <Button ref={confirmRef} disabled={busy || allBlank(form) || blankWhy} disabledReason={busy ? undefined : allBlank(form) ? 'どれかの欄を書くと確定へ進めます' : '訂正の理由が空のため、確定できません'} onClick={() => void openConfirm()}>
             {isCorrection ? '内容を確かめて訂正を確定する' : '確定へ進む'}
           </Button>
           <span className="spacer" />
@@ -459,10 +505,8 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
           stale={stale}
           regionLabel={isCorrection ? '確定する訂正の内容' : '確定する追記の内容'}
           closing={isCorrection ? '元の記録の中身と確定日時、受付の状態は変わりません。' : '確定した追記は書き換わりません。元の記録の中身と確定日時は変わりません。'}
-          form={form}
           base={base}
-          reason={isCorrection ? reason : null}
-          unchanged={unchanged}
+          isCorrection={isCorrection}
           onCancel={() => (phase.mode === 'unknown' || phase.mode === 'unsure' ? void rereadAfterUnknown() : setPhase({ kind: 'idle' }))}
           onSend={() => void sendFinalize(phase)}
           onReread={() => void rereadAfterUnknown()}
@@ -502,10 +546,8 @@ function ConfirmDialog({
   stale,
   regionLabel,
   closing,
-  form,
   base,
-  reason,
-  unchanged,
+  isCorrection,
   onCancel,
   onSend,
   onReread,
@@ -518,23 +560,23 @@ function ConfirmDialog({
   stale: string | null
   regionLabel: string
   closing: string
-  form: Soap
   base: Soap | null
-  /** 訂正の理由（新しい追記は null）。 */
-  reason: string | null
-  unchanged: boolean
+  isCorrection: boolean
   onCancel: () => void
   onSend: () => void
   onReread: () => void
 }) {
   const { sending, mode, text, quotations } = confirm
+  // 出すのは保存した版だけ（今の欄の値を受け取らない。AD-11）。
+  const { form, reason } = confirm.content
+  const unchanged = base !== null && soapFields.every((f) => form[f] === base[f])
   return (
     <Dialog title={title} onCancel={sending ? undefined : onCancel} focusTitle fit>
       <PatientLine patient={patient} />
       <p>{target}</p>
       {stale !== null && <Notice kind="warning">{stale}。今の版の中身を読み直してから確定してください。</Notice>}
       <div className="confirm-content" role="region" tabIndex={0} aria-label={regionLabel}>
-        {reason !== null && <p className="soap-text">訂正の理由：{reason}</p>}
+        {isCorrection && <p className="soap-text">訂正の理由：{reason}</p>}
         {unchanged && <p>4欄は今の版と同じです</p>}
         <AddendumSoap soap={form} base={base ?? undefined} quotations={quotations.length === 0 ? null : <CarriedQuotations quotations={quotations} place="confirm" />} />
       </div>

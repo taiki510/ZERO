@@ -1,11 +1,12 @@
 // #658 の実装の試験：受入テスト（addendumCorrection・addendumUnsaved の acceptance）が触れていない場合分け。架空の患者だけを使う。
 // 結果が分からない保存・破棄・作成、済んだのに一覧を読み直せないとき、第1版の追記の引用の断り、離れる前の窓の文。
+// 保存を待つ間の入力と確定の窓の中身、保存できたことの表示、保存を挟む操作の後のフォーカス（PR #1129 のレビュー）。
 // 偽のサーバーと探し方は受入テストと同じ addendumTestkit.test.tsx。
-import { cleanup, configure, waitFor, within } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  addendum, bare400, button, correcting, dialog, draftCard, field, finalizedCard, json, labQuote, must, newDraft, noButton, noDialog, noticeWithFocus, openExam, openHistory, original, originalCard, press, problem, settle, type,
-  type Addendum, type World,
+  addendum, bare400, button, correcting, dialog, draftCard, field, finalizedCard, json, labQuote, must, newDraft, noButton, noDialog, noticeWithFocus, openExam, openHistory, original, originalCard, press, problem, reasonOf, settle, type,
+  type Addendum, type Server, type World,
 } from './addendumTestkit.test'
 import { leaveExamLines } from './leaveExam'
 
@@ -272,5 +273,151 @@ describe('#658 診察画面を離れる前の窓の文（残っているもの�
     expect(lines).toHaveLength(2)
     expect(lines.join('')).not.toContain('失われます')
     expect(lines[1]).toContain('先に次回の目安のタブで［保存されたか確かめる］を押してください。')
+  })
+})
+
+describe('#658 保存を待つ間の入力と確定（HZ-186。UI-5-1・UI-5-2・UI-4-7・UI-7-6）', () => {
+  /** 下書きの保存（PUT …/draft）の応答だけを止める。返した関数で放す。 */
+  const holdSave = (server: Server) => {
+    let release: () => void = () => undefined
+    const held = new Promise<void>((resolve) => (release = resolve))
+    server.intercept = async (c) => {
+      if (c.url.endsWith('/draft')) await held
+      return undefined
+    }
+    return async () => {
+      release()
+      await settle()
+    }
+  }
+  /** 本物のブラウザは、押せなくなったボタンからフォーカスを外す（body に落ちる）。jsdom は外さないので、同じ状態を作る。 */
+  const dropFocus = () => act(() => (document.activeElement as HTMLElement).blur())
+  const quote = labQuote('1', 'HbA1c', '7.2')
+  const quoted = (): Addendum => {
+    const a = addendum('a-1', { objective: '保存した所見' })
+    a.versions[0].quotations = [quote]
+    return correcting(a, { reason: '保存した理由' })
+  }
+  const toConfirm = '内容を確かめて訂正を確定する'
+  const cases: [string, () => Addendum, string, string, string, 'O' | 'S', string | null][] = [
+    ['訂正（変更あり）', () => correcting(addendum('a-1', { objective: '前の所見' }), { reason: '保存した理由' }), toConfirm, '追記の訂正を確定する', '訂正を確定する', 'O', '保存した所見'],
+    ['訂正（引用あり、変更なし）', quoted, toConfirm, '追記の訂正を確定する', '訂正を確定する', 'O', null],
+    ['新しい追記', () => newDraft('a-1', { subjective: '前の内容' }), '確定へ進む', '追記を確定する', '確定する', 'S', '保存した所見'],
+  ]
+
+  it.each(cases)('%s：待つ間は欄と理由を書けない。欄の値が変わっても、窓に出るのは保存した内容で、確定された版と同じ', async (_, make, open, title, go, f, text) => {
+    const { server } = await openHistory(world([make()]))
+    const isCorrection = open === toConfirm
+    if (text !== null) type(field('a-1', f), text)
+    const release = holdSave(server)
+    await press(button(draft('a-1'), open))
+    expect(draft('a-1').textContent).toContain('保存しています…')
+    noDialog()
+    const boxes = [...draft('a-1').querySelectorAll('textarea')]
+    expect(boxes.length).toBeGreaterThanOrEqual(isCorrection ? 3 : 2) // 訂正は理由の欄も
+    for (const box of boxes) expect(box.readOnly).toBe(true)
+    // fireEvent は readOnly でも値を変えるので、欄の値が変わってしまった場合の、窓の側の守りも試す
+    type(field('a-1', f), '待つ間に書き足した所見')
+    if (isCorrection) type(reasonOf('a-1'), '待つ間に書き足した理由')
+    await release()
+    const d = await dialog(title)
+    const shown = within(d).getByRole('region').textContent
+    expect(shown).toContain('保存した所見')
+    if (isCorrection) expect(shown).toContain('訂正の理由：保存した理由')
+    expect(d.textContent).not.toContain('待つ間に書き足した')
+    for (const box of draft('a-1').querySelectorAll('textarea')) expect(box.readOnly).toBe(true) // 窓を開いている間も
+    await press(button(d, go))
+    const v = must(must(server.find('a-1'), 'a-1').a.versions.at(-1), '確定した版')
+    expect(f === 'O' ? v.soap.objective : v.soap.subjective).toBe('保存した所見')
+    if (isCorrection) expect(v.reason).toBe('保存した理由')
+    expect(server.posts(/\/finalize$/).map((c) => c.body.expectedRevision)).toEqual([2]) // 保存で上がった revision
+  })
+
+  it.each(cases)('%s：保存を挟んで開いた窓を Esc で閉じると、押したボタンにフォーカスが戻り、続きを書いて確かめ直せる', async (_, make, open, title, _go, f, text) => {
+    const { server } = await openHistory(world([make()]))
+    if (text !== null) type(field('a-1', f), text)
+    const release = holdSave(server)
+    await press(button(draft('a-1'), open))
+    dropFocus()
+    expect(document.activeElement).toBe(document.body)
+    await release()
+    const d = await dialog(title)
+    expect(d.contains(document.activeElement)).toBe(true)
+    fireEvent.keyDown(document.activeElement as HTMLElement, { key: 'Escape' })
+    await settle()
+    noDialog()
+    expect(document.activeElement).toBe(button(draft('a-1'), open))
+    expect(field('a-1', f).readOnly).toBe(false)
+    type(field('a-1', f), '直し直した所見')
+    await press(button(draft('a-1'), open))
+    expect(within(await dialog(title)).getByRole('region').textContent).toContain('直し直した所見')
+  })
+
+  it.each([cases[0], cases[2]])('%s：［下書きを保存する］の後、「保存しました（時刻）」が残ってフォーカスが移り、書き始めると「保存していない変更があります」に替わる', async (_, make, _open, _title, _go, f) => {
+    const { server } = await openHistory(world([make()]))
+    expect(draft('a-1').textContent).not.toContain('保存しました')
+    type(field('a-1', f), '新しい内容')
+    expect(draft('a-1').textContent).toContain('保存していない変更があります')
+    const release = holdSave(server)
+    await press(button(draft('a-1'), '下書きを保存する'))
+    dropFocus()
+    await release()
+    expect(document.activeElement?.getAttribute('role')).toBe('status')
+    expect(document.activeElement?.textContent).toMatch(/^保存しました（\d\d:\d\d）$/)
+    type(field('a-1', f), '続き')
+    expect(draft('a-1').textContent).not.toContain('保存しました')
+    expect(draft('a-1').textContent).toContain('保存していない変更があります')
+  })
+
+  it('［下書きを保存する］の応答を待つ間に続きを書いた：書いている欄からフォーカスを奪わず、続きは残り、「保存しました」と出さない', async () => {
+    const { server, dirty } = await openHistory(world([newDraft('a-9', { subjective: '前の内容' })]))
+    type(field('a-9', 'S'), '保存する内容')
+    const release = holdSave(server)
+    await press(button(draft('a-9'), '下書きを保存する'))
+    act(() => field('a-9', 'S').focus())
+    expect(field('a-9', 'S').readOnly).toBe(false)
+    type(field('a-9', 'S'), '保存する内容と続き')
+    await release()
+    expect(document.activeElement).toBe(field('a-9', 'S'))
+    expect(field('a-9', 'S').value).toBe('保存する内容と続き')
+    expect(draft('a-9').textContent).not.toContain('保存しました')
+    expect(draft('a-9').textContent).toContain('保存していない変更があります')
+    expect(dirty.at(-1)).toBe(true)
+  })
+
+  it('次の保存に失敗したら、前の「保存しました」を残さない（UI-4-7）', async () => {
+    const { server } = await openHistory(world([newDraft('a-9', { subjective: '前の内容' })]))
+    type(field('a-9', 'S'), '1回目')
+    await press(button(draft('a-9'), '下書きを保存する'))
+    expect(draft('a-9').textContent).toContain('保存しました（')
+    type(field('a-9', 'S'), '2回目')
+    server.intercept = (c) => (c.url.endsWith('/draft') ? json({}, 500) : undefined)
+    await press(button(draft('a-9'), '下書きを保存する'))
+    await noticeWithFocus(() => draft('a-9'), '追記の下書きを保存できたかどうか確かめられませんでした。')
+    expect(draft('a-9').textContent).not.toContain('保存しました')
+    expect(draft('a-9').textContent).not.toContain('保存していない変更があります') // 分からないのに言い切らない
+  })
+
+  it('引用のある下書きで、変更のないまま確定へ進む保存に失敗したら、前の「保存しました」を残さない（UI-4-7）', async () => {
+    const { server } = await openHistory(world([quoted()]))
+    await press(button(draft('a-1'), toConfirm))
+    await press(button(await dialog('追記の訂正を確定する'), 'やめる'))
+    expect(draft('a-1').textContent).toContain('保存しました（')
+    server.intercept = (c) => (c.url.endsWith('/draft') ? json({}, 500) : undefined)
+    await press(button(draft('a-1'), toConfirm))
+    noDialog()
+    await noticeWithFocus(() => draft('a-1'), '追記の下書きを保存できたかどうか確かめられませんでした。')
+    expect(draft('a-1').textContent).not.toContain('保存しました')
+  })
+
+  it('確定へ進む保存に失敗したら、窓を開かず、欄を書ける形に戻す', async () => {
+    const { server } = await openHistory(world([newDraft('a-9', { subjective: '前の内容' })]))
+    type(field('a-9', 'S'), '新しい内容')
+    server.intercept = (c) => (c.url.endsWith('/draft') ? json({}, 500) : undefined)
+    await press(button(draft('a-9'), '確定へ進む'))
+    noDialog()
+    await noticeWithFocus(() => draft('a-9'), '追記の下書きを保存できたかどうか確かめられませんでした。')
+    expect(field('a-9', 'S').readOnly).toBe(false)
+    expect(field('a-9', 'S').value).toBe('新しい内容')
   })
 })
