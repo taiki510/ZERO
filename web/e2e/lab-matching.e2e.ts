@@ -405,6 +405,7 @@ const detail = (links: Json[]): Json => ({
 const preview: Json = {
   patientId: chosen.patientId, demographicsVersionId: 'v-713', reportId: 'r713-1', patient: chosen, subject, differences: { patientNumber: true, birthDate: true, sex: true, kana: true }, fileOrderRef: subject.orderRef, orderRefDiffersWithoutOrder: true,
   orders: Array.from({ length: 5 }, (_, i) => ({ labOrderId: `o713-${i}`, serviceDate: `2026-12-2${2 - (i % 3)}`, author: doctor, testNames: tests.slice(0, 6 + i).join('・'), matchesFileOrderRef: false, orderRefDiffers: true, collectedBeforeOrder: i % 3 === 0, identityDiffers: true })),
+  sameSpecimenUnlinks: [], // 別の報告で取り消した、同じ検体と見なせる結び付け（#1133）
 }
 type Fake = { linked?: boolean; links?: Json[]; /** 並べ（7.4）の応答に足す項目。 */ preview?: Json; post?: (route: Route) => Promise<void> }
 async function openFake(page: Page, size: { width: number; height: number }, user: DevUserId, fake: Fake = {}): Promise<void> {
