@@ -62,7 +62,7 @@ internal sealed class DocumentReader(
 
     // ---- 一覧（7.1 の表） ----
 
-    public async Task<object> ListBodyAsync(DocumentFacts f, PatientId patient, string? kind, DateOnly today, CancellationToken ct)
+    public async Task<object> ListBodyAsync(DocumentFacts f, PatientId patient, string? kind, DateOnly today, bool physician, CancellationToken ct)
     {
         var documents = f.All.Documents.Where(d => kind is null || d.Kind == kind).ToList();
         var visits = (await encounters.GetManyAsync(documents.Select(d => new EncounterId(d.EncounterId)).Distinct().ToList(), ct)).ToDictionary(e => e.EncounterId.Value);
@@ -71,15 +71,15 @@ internal sealed class DocumentReader(
         {
             patientId = patient.Value,
             todayEncounters = todays.Select(e => new { encounterId = e.EncounterId.Value, acceptedAt = e.AcceptedAt, departmentName = e.DepartmentName }),
-            documents = documents.Select(d => ListRow(f, d, visits[d.EncounterId], today)),
+            documents = documents.Select(d => ListRow(f, d, visits[d.EncounterId], today, physician)),
         };
     }
 
-    private Dictionary<string, object?> ListRow(DocumentFacts f, DocumentRow d, EncounterSummary visit, DateOnly today)
+    private Dictionary<string, object?> ListRow(DocumentFacts f, DocumentRow d, EncounterSummary visit, DateOnly today, bool physician)
     {
         var body = Head(f, d, visit, today);
         body["draft"] = f.All.LiveDraft(d.Id) is { } draft ? DraftSummary(f, draft) : null;
-        body["versions"] = f.All.Versions[d.Id].OrderByDescending(v => v.Number).Select(v => VersionSummary(f, v));
+        body["versions"] = VersionsBody(f, d.Id, physician);
         return body;
     }
 
@@ -179,11 +179,27 @@ internal sealed class DocumentReader(
             if (physician)
             {
                 body["correctionReason"] = v.CorrectionReason;
-                body["needsAttention"] = NeedsAttention(f, v);
+                AddMarks(f, v, body);
             }
 
             return body;
         }).ToList();
+
+    /// <summary>版ごとの、出所の状態と知らせ（医師だけ。値は入れない。6.7 の「数える単位は版」）。</summary>
+    private static void AddMarks(DocumentFacts f, VersionRow v, Dictionary<string, object?> body)
+    {
+        var template = f.All.TemplateOf(v);
+        body["needsAttention"] = NeedsAttention(f, v);
+        body["sources"] = f.All.VersionContents[v.Id].LiveSources.Select(s =>
+        {
+            var state = f.States[s.Copy.Ref];
+            return new { fieldKey = template.Field(s.FieldNo).Key, sourceId = s.Copy.Ref.Id, sourceState = ShownState(state), blockedCorrection = state.BlockedRejectionId is not null };
+        });
+        body["notices"] = DocumentState.Unacknowledged(f.All, v, f.States).Select(n => NoticeBody(f, template, n));
+    }
+
+    /// <summary>その患者の値でない（確定で止めているので、行の書き換えでしか起きない）ものは、確かめられないと出す。</summary>
+    private static string ShownState(SourceFacts state) => state.Code == SourceStateCodes.NotOfPatient ? SourceStateCodes.Unknown : state.Code;
 
     /// <summary>出所の変化か、確かめていない知らせがあるか（読めない出所があれば null）。</summary>
     private static bool? NeedsAttention(DocumentFacts f, VersionRow v)
@@ -289,7 +305,7 @@ internal sealed class DocumentReader(
     {
         var state = f.States[s.Copy.Ref];
         var body = CopyBody(f, s.Copy);
-        body["sourceState"] = state.Code == SourceStateCodes.NotOfPatient ? SourceStateCodes.Unknown : state.Code;
+        body["sourceState"] = ShownState(state);
         body["blockedCorrection"] = state.BlockedRejectionId is not null;
         body["unlinkedAt"] = state.LastUnlinkedAt;
         body["currentValue"] = state.Current is { } current ? CopyBody(f, current) : null;

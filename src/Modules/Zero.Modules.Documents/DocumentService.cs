@@ -623,6 +623,6 @@ internal sealed partial class DocumentService(
         }
 
         var facts = (await reader.LoadAsync(new PatientId(patientId), null, ct))!;
-        return await OkAsync(await reader.ListBodyAsync(facts, new PatientId(patientId), kind, Today, ct), ct);
+        return await OkAsync(await reader.ListBodyAsync(facts, new PatientId(patientId), kind, Today, await CanReadContentAsync(ct), ct), ct);
     }
 }

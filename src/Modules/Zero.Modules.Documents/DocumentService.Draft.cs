@@ -11,7 +11,7 @@ internal sealed partial class DocumentService
 {
     /// <summary>本文の欄1つ。</summary>
     private sealed record FieldInput(
-        TemplateField Field, string? Text, bool? Checked, List<string> Selected, string? Value, string? Value2, DateOnly? ValueDate, List<SourceRef> Sources);
+        TemplateField Field, string? Text, bool? Checked, List<string> Selected, string? Value, string? Value2, DateOnly? ValueDate, List<SourceRef> Sources, bool IsBlanked = false);
 
     public Task<IResult> SaveAsync(Guid id, JsonElement json, CancellationToken ct)
     {
@@ -53,6 +53,10 @@ internal sealed partial class DocumentService
             }
 
             var content = await store.DraftContentAsync(draft.Key, ct);
+
+            // 差し込みを変えずに値を送らない欄（同じ差し込みの送り直し）は、差し込みのままとする。空の文字は「値を消す」なので、差し込みを外させる（CheckValue）。
+            inputs = inputs.Select(i => FieldKinds.IsValue(i.Field.Kind) && i is { IsBlanked: false, Value: null, Value2: null, Sources: [var same] }
+                && content.SourcesOf(i.Field.No).SingleOrDefault() is { } kept && same == kept.Copy.Ref ? i with { Value = kept.Copy.Value, Value2 = kept.Copy.Value2 } : i).ToList();
             foreach (var i in inputs.Where(i => FieldKinds.IsValue(i.Field.Kind)))
             {
                 if (CheckValue(i, content.SourcesOf(i.Field.No).SingleOrDefault()) is { } wrong)
@@ -252,7 +256,8 @@ internal sealed partial class DocumentService
             }
 
             inputs.Add(new FieldInput(field, text, field.Kind == FieldKinds.UnderstoodCheck ? f.Bool("checked", wrong) : null, selected, EmptyToNull(f.String("value", wrong)),
-                EmptyToNull(f.String("value2", wrong)), f.OptionalDate("valueDate"), sources.OfType<SourceRef>().ToList()));
+                EmptyToNull(f.String("value2", wrong)), f.OptionalDate("valueDate"), sources.OfType<SourceRef>().ToList(),
+                FieldKinds.IsValue(field.Kind) && (f.String("value", wrong) == "" || f.String("value2", wrong) == "")));
             if (f.Errors.Count > 0)
             {
                 return ([], Problem(StatusCodes.Status400BadRequest, "field-invalid", f.Errors.Values.First()[0], ("fieldKey", field.Key), ("items", f.Errors.Keys)));
@@ -290,8 +295,8 @@ internal sealed partial class DocumentService
             }
 
             var template = all.TemplateOf(draft);
-            var targets = keys.Select(k => template.Fields.FirstOrDefault(f => f.Key == k)).ToList();
-            if (keys.Count == 0 || targets.Any(f => f is null || !FieldRoles.IsCopyable(f.Kind, f.Role)) || overwrite.Except(keys).Any())
+            var targets = keys.Select(k => (Key: k, Field: template.Fields.FirstOrDefault(f => f.Key == k))).ToList();
+            if (keys.Count == 0 || targets.Any(t => t.Field is { } f && !FieldRoles.IsCopyable(f.Kind, f.Role)) || overwrite.Except(keys).Any())
             {
                 return Invalid("fieldKeys", "写せる欄を指定してください");
             }
@@ -309,8 +314,8 @@ internal sealed partial class DocumentService
             var from = all.TemplateOf(source);
             var origin = all.VersionContents[sourceId];
             var content = await store.DraftContentAsync(draft.Key, ct);
-            var (fieldRows, choices, skipped) = (new List<FieldRow>(), new List<ChoiceRow>(), new List<string>());
-            foreach (var target in targets.OfType<TemplateField>())
+            var (fieldRows, choices, skipped) = (new List<FieldRow>(), new List<ChoiceRow>(), targets.Where(t => t.Field is null).Select(t => t.Key).ToList());
+            foreach (var target in targets.Select(t => t.Field).OfType<TemplateField>())
             {
                 var match = from.Fields.FirstOrDefault(f => f.Key == target.Key && f.Kind == target.Kind && FieldRoles.IsCopyable(f.Kind, f.Role));
                 var row = content.Field(target.No);
