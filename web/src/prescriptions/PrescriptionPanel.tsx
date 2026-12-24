@@ -630,6 +630,7 @@ export function PrescriptionPanel({
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
 
+  // f は後から（やり直しで2回以上）呼ばれることがある。中で e.target を読むと、欄が前の値に戻った後に読んで入力が消えるので、値は呼ぶ前に取り出す（#1071）
   const updateCard = useCallback((id: string, f: (c: Card) => Card) => {
     setCards((cs) => cs.map((c) => (c.prescriptionId === id ? f(c) : c)))
   }, [])
@@ -1794,7 +1795,7 @@ function DraftCard({
         処方{index}
         <label>
           <span className="visually-hidden">院外・院内</span>
-          <select value={card.dispensing} disabled={readOnly} onChange={(e) => onChange((c) => ({ ...c, dispensing: e.target.value }))}>
+          <select value={card.dispensing} disabled={readOnly} onChange={(e) => { const { value } = e.target; onChange((c) => ({ ...c, dispensing: value })) }}>
             <option value="outside">院外処方</option>
             <option value="inside">院内処方</option>
           </select>
@@ -1867,7 +1868,7 @@ function DraftCard({
             value={card.reason}
             error={card.reasonError}
             readOnly={readOnly}
-            onChange={(e) => onChange((c) => ({ ...c, reason: e.target.value, reasonError: null }))}
+            onChange={(e) => { const { value } = e.target; onChange((c) => ({ ...c, reason: value, reasonError: null })) }}
             onBlur={onSave}
           />
         </div>
@@ -2025,7 +2026,7 @@ function LineEditor({
                     size={6}
                     value={line.timed[t] ?? ''}
                     readOnly={readOnly}
-                    onChange={(e) => onChange((l) => ({ ...l, timed: { ...l.timed, [t]: e.target.value } }))}
+                    onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, timed: { ...l.timed, [t]: value } })) }}
                     onBlur={onBlur}
                   />
                 </label>
@@ -2035,15 +2036,15 @@ function LineEditor({
             <span>
               <label>
                 <span className="visually-hidden">量の基準</span>
-                <select aria-label="量の基準" value={line.per} disabled={readOnly} onChange={(e) => onChange((l) => ({ ...l, per: e.target.value === 'daily' ? 'daily' : 'once' }))}>
+                <select aria-label="量の基準" value={line.per} disabled={readOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, per: value === 'daily' ? 'daily' : 'once' })) }}>
                   <option value="once">1回量</option>
                   <option value="daily">1日量</option>
                 </select>
               </label>
-              <input aria-label="量" inputMode="decimal" size={8} value={line.amount} readOnly={readOnly} onChange={(e) => onChange((l) => ({ ...l, amount: e.target.value }))} onBlur={onBlur} />
+              <input aria-label="量" inputMode="decimal" size={8} value={line.amount} readOnly={readOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, amount: value })) }} onBlur={onBlur} />
             </span>
           )}
-          <select aria-label="単位" value={line.unit} disabled={readOnly || line.drug === null} onChange={(e) => onChange((l) => ({ ...l, unit: e.target.value }))}>
+          <select aria-label="単位" value={line.unit} disabled={readOnly || line.drug === null} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, unit: value })) }}>
             {(line.drug?.units ?? []).map((u) => (
               <option key={u.code} value={u.code}>
                 {u.label}（{substanceLabels[u.substance]}）
@@ -2052,7 +2053,7 @@ function LineEditor({
           </select>
           {unit !== undefined && unit.decimals >= 0 && <span className="field-hint">{unit.decimals === 0 ? '整数で' : `小数は${unit.decimals}桁まで`}</span>}
           <label>
-            <input type="checkbox" checked={line.timedMode} disabled={readOnly || line.drug === null} onChange={(e) => onChange((l) => ({ ...l, timedMode: e.target.checked }))} />
+            <input type="checkbox" checked={line.timedMode} disabled={readOnly || line.drug === null} onChange={(e) => { const { checked } = e.target; onChange((l) => ({ ...l, timedMode: checked })) }} />
             時点ごとに量を変える
           </label>
           {(line.totalRequired || line.totalAmount !== '') && (
@@ -2065,11 +2066,11 @@ function LineEditor({
                   size={6}
                   value={line.totalAmount}
                   readOnly={readOnly}
-                  onChange={(e) => onChange((l) => ({ ...l, totalAmount: e.target.value, totalNote: undefined }))}
+                  onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, totalAmount: value, totalNote: undefined })) }}
                   onBlur={onBlur}
                 />
               </label>
-              <select aria-label="投与総量の単位" value={line.totalUnit} disabled={readOnly || line.totalUnits.length === 0} onChange={(e) => onChange((l) => ({ ...l, totalUnit: e.target.value }))}>
+              <select aria-label="投与総量の単位" value={line.totalUnit} disabled={readOnly || line.totalUnits.length === 0} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, totalUnit: value })) }}>
                 {line.totalUnits.length === 0 && <option value="">（単位がありません）</option>}
                 {line.totalUnits.map((u) => (
                   <option key={u.code} value={u.code}>
@@ -2107,7 +2108,7 @@ function LineEditor({
           </select>
         </td>
         <td>
-          <input aria-label="日数" inputMode="numeric" size={4} value={line.days} readOnly={readOnly} onChange={(e) => onChange((l) => ({ ...l, days: e.target.value }))} onBlur={onBlur} />
+          <input aria-label="日数" inputMode="numeric" size={4} value={line.days} readOnly={readOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, days: value })) }} onBlur={onBlur} />
           {line.usage?.durationKind === 'times' ? '回分' : '日分'}
         </td>
       </tr>
@@ -2116,7 +2117,7 @@ function LineEditor({
         <td colSpan={4}>
           <label>
             補足
-            <input value={line.note} maxLength={200} readOnly={readOnly} onChange={(e) => onChange((l) => ({ ...l, note: e.target.value }))} onBlur={onBlur} />
+            <input value={line.note} maxLength={200} readOnly={readOnly} onChange={(e) => { const { value } = e.target; onChange((l) => ({ ...l, note: value })) }} onBlur={onBlur} />
           </label>
 
           {review === null

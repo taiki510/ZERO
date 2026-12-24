@@ -21,12 +21,6 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
-.lines {
-  margin: 0;
-  padding-left: var(--zero-space-5);
-  line-height: var(--zero-line-height-dense);
-}
-
 /* 理由の全文（書いたとおりの改行で出す） */
 .reasonText {
   margin: 0;

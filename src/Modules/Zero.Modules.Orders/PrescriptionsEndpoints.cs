@@ -128,7 +128,7 @@ internal static partial class PrescriptionsEndpoints
 
     /// <summary>本文が指した下書きを FOR UPDATE で読む。番号に合う下書きがなければ null（確定済み・破棄済みの下書きは返し、呼ぶ側がその理由で断る）。</summary>
     private static async Task<DraftRow?> LockNamedDraftAsync(PrescriptionStore store, Guid prescription, (int Version, int Attempt)? named, CancellationToken ct) =>
-        named is { } n
+        named is { Version: < 0 } n
             ? await store.LockDraftAsync(prescription, n.Version, n.Attempt, ct)
             : await store.LockLatestDraftAsync(prescription, ct) ?? throw new InvalidOperationException("処方に下書きがありません。");
 
