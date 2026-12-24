@@ -119,6 +119,8 @@ type Props = {
   notice?: ReportNotice | null
   /** 項目の行に［O欄に引用］を出すか（診察画面の参照の面だけ。record-quotations.md 14.3）。 */
   quotable?: boolean
+  /** ［結び付けを確かめる］（検査結果の画面 LR だけ。診察画面には置かない。lab-results-import.md 13.8）。 */
+  onCheckLink?: () => void
 }
 
 function PreviousLine({ values, otherUnits }: { values: readonly PreviousValue[]; otherUnits: readonly string[] }) {
@@ -152,9 +154,10 @@ function PreviousLine({ values, otherUnits }: { values: readonly PreviousValue[]
 }
 
 /** 開いた報告（13.4）。見出しは区画の上に留める。 */
-export function ReportView({ detail, when, canConfirm, onConfirm, previous, notice, quotable = false }: Props) {
+export function ReportView({ detail, when, canConfirm, onConfirm, previous, notice, quotable = false, onCheckLink }: Props) {
   const link = linkLine(detail)
   const reviewed = reviewedLine(detail)
+  const checkLink = onCheckLink !== undefined && detail.liveLink !== null ? <Button onClick={onCheckLink}>結び付けを確かめる</Button> : null
   const noticeShown = notice == null ? null : notice.kind === 'already' ? { kind: 'warning' as const, text: alreadyReviewedText(detail) } : notice
   return (
     <article className={styles.report} aria-label={`検査結果 採取 ${formatDate(detail.collectedOn)}`}>
@@ -179,7 +182,12 @@ export function ReportView({ detail, when, canConfirm, onConfirm, previous, noti
         {noticeShown !== null && <Notice kind={noticeShown.kind}>{noticeShown.text}</Notice>}
       </header>
       <BlockedBox detail={detail} />
-      {link !== null && <p className={styles.muted}>{link}</p>}
+      {link !== null && (
+        <p className={`${styles.muted} ${styles.linkLine}`}>
+          <span>{link}</span>
+          {checkLink}
+        </p>
+      )}
       <ul className={styles.items}>
         {detail.items.map((v) => {
           const prev = previous?.(v)
@@ -208,7 +216,12 @@ export function ReportView({ detail, when, canConfirm, onConfirm, previous, noti
           )
         })}
       </ul>
-      {link === null && detail.liveLink !== null && <p className={styles.muted}>結び付け：自動（患者ID・生年月日・性別が一致）</p>}
+      {link === null && detail.liveLink !== null && (
+        <p className={`${styles.muted} ${styles.linkLine}`}>
+          <span>結び付け：自動（患者ID・生年月日・性別が一致）</span>
+          {checkLink}
+        </p>
+      )}
       <p className={styles.muted}>
         指示した検査：{detail.orderedTests.length > 0 ? detail.orderedTests.join('、') : 'なし（指示のない結果）'}　届いた項目：{detail.items.length}項目
       </p>

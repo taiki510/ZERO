@@ -56,6 +56,8 @@ type Props = {
   onBack: () => void
   /** ［本体で患者を開く］：患者を探す画面を、患者IDを入れて検索した状態で開く（12.2）。 */
   onOpenInMain: ((patientNumber: string) => void) | null
+  /** ［照合できなかった結果を開く］：作業の患者（探す相手）を一覧に渡して開く。一覧を開けない職種は null。 */
+  onOpenUnmatched: ((patient: CarePatient) => void) | null
   /** 作業の患者を確かめた（見出しに出した）。 */
   onPatientShown: (key: PatientKey) => void
 }
@@ -95,7 +97,7 @@ function attemptedAtOf(form: ContactForm): string | null {
   return Number.isNaN(new Date(iso).getTime()) ? null : iso
 }
 
-export function CareTaskScreen({ taskId, kind, switched, repickAfterClose, canReadLabResults, canReadLabOrders, onOpenTask, expectedKey, sameKana, previousKey, sourceKind, canHandle, canManageEnrollment, onBack, onOpenInMain, onPatientShown }: Props) {
+export function CareTaskScreen({ taskId, kind, switched, repickAfterClose, canReadLabResults, canReadLabOrders, onOpenTask, expectedKey, sameKana, previousKey, sourceKind, canHandle, canManageEnrollment, onBack, onOpenInMain, onOpenUnmatched, onPatientShown }: Props) {
   const env = useContext(PatientsEnvContext)
   const [view, setView] = useState<View>({ kind: 'loading' })
   const [notice, setNotice] = useState<{ kind: 'done' | 'error' | 'warning'; text: string } | null>(null)
@@ -406,6 +408,7 @@ export function CareTaskScreen({ taskId, kind, switched, repickAfterClose, canRe
               canReadLabResults={canReadLabResults}
               canReadLabOrders={canReadLabOrders}
               onOpenInMain={onOpenInMain}
+              onOpenUnmatched={onOpenUnmatched !== null ? () => onOpenUnmatched(detail.patient) : null}
             />
           )}
 

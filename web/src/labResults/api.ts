@@ -77,7 +77,7 @@ export type LabValue = {
   readonly correctionState: string
 }
 
-function value(v: unknown, fallbackItem?: { itemCode: string; itemName: string }): LabValue {
+export function parseLabValue(v: unknown, fallbackItem?: { itemCode: string; itemName: string }): LabValue {
   const r = rec(v)
   return {
     resultId: str(r.resultId, '値の識別子'),
@@ -151,7 +151,7 @@ export function parseTable(v: unknown): LabTable {
       otherUnits: others,
       points: list(x.points).map((p) => {
         const pr = rec(p)
-        return { ...value(p, { itemCode, itemName }), unit: typeof pr.unit === 'string' ? pr.unit : unit, reportId: str(pr.reportId, '報告'), collectedOn: str(pr.collectedOn, '採取日'), blockedCorrection: blocked(pr.blockedCorrection) }
+        return { ...parseLabValue(p, { itemCode, itemName }), unit: typeof pr.unit === 'string' ? pr.unit : unit, reportId: str(pr.reportId, '報告'), collectedOn: str(pr.collectedOn, '採取日'), blockedCorrection: blocked(pr.blockedCorrection) }
       }),
     }
   })
@@ -260,7 +260,7 @@ export function parseDetail(v: unknown): LabReportDetail {
       return { rejectedAt: str(br.rejectedAt, '日時'), reason: str(br.reason, '理由') }
     }),
     orderedTests: (Array.isArray(r.orderedTests) ? r.orderedTests : []).filter((t): t is string => typeof t === 'string'),
-    items: list(r.items).map((i) => value(i)),
+    items: list(r.items).map((i) => parseLabValue(i)),
     liveLink: links.filter((l) => !l.unlinked).at(-1) ?? null,
     links,
   }
