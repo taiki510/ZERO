@@ -557,8 +557,9 @@ export function revertEncounterStatus(encounterId: string, body: RevertBody): Pr
   }, body)
 }
 
-export function fetchEncounter(encounterId: string): Promise<ApiResult<EncounterDetail>> {
-  return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}`, (v) => {
+/** accessReason は、患者を開いたときに選んだ理由（診察画面の読みがそろって付ける。prescriptions-ui.md 14.15）。なければ付けない。 */
+export function fetchEncounter(encounterId: string, accessReason: string | null = null): Promise<ApiResult<EncounterDetail>> {
+  return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}${accessReason === null ? '' : `?accessReason=${encodeURIComponent(accessReason)}`}`, (v) => {
     const r = rec(v)
     return {
       encounterId: str(r.encounterId, '受付ID'),

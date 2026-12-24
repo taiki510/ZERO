@@ -1,0 +1,90 @@
+/* 処方の確定・訂正の確定・取消の窓（docs/specs/prescriptions-ui.md 14.5・14.6。見本 design/mocks/pc-*.html）。見た目の値は変数だけを使う。 */
+.line {
+  margin: 0;
+}
+
+.strong {
+  margin: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+}
+
+/* 中身の見出し（版・院外／院内）。409 の後に替わった版のとき、ここにフォーカスを置く（14.10） */
+.contentTitle {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.lines {
+  margin: 0;
+  padding-left: var(--zero-space-5);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 理由の全文（書いたとおりの改行で出す） */
+.reasonText {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.table th,
+.table td {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  vertical-align: top;
+  line-height: var(--zero-line-height-dense);
+}
+
+.table th {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+/* 確定する内容の側の列 */
+.table td.next {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.sectionTitle {
+  margin: 0;
+  font-size: inherit;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.ack {
+  display: block;
+}
+
+.error {
+  margin: 0;
+  color: var(--zero-color-safety);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.content textarea {
+  width: 100%;
+  box-sizing: border-box;
+}

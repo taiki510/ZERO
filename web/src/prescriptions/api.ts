@@ -4,6 +4,7 @@
 // 量の計算（1日量・成分量）は画面でしない。サーバーの review（DoseRules の結果）をそのまま出す（prescriptions.md 4.4節）。
 import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult, type StaffRef } from '../patients/api'
+import { parsePatientId, type PatientId } from '../patients/patientId'
 import type { EncounterStatus } from '../reception/api'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -105,6 +106,23 @@ export type CopiedFrom = {
   readonly finalizedBy: StaffRef
   readonly dispensing: string
   readonly lines: readonly RxLine[] | null
+  /** 写した元の処方が、いま訂正中か（prescriptions-ui.md 14.12）。 */
+  readonly correctionInProgress: CorrectionInProgress | null
+}
+
+/** 閉じていない訂正の下書き（書き手と版の番号だけ。中身は書き手だけが見られる。prescriptions.md 15.7）。 */
+export type CorrectionInProgress = { readonly author: StaffRef; readonly versionNumber: number }
+
+/** 取消の区分（prescriptions.md 15.6.3）。 */
+export type CancelCause = 'mixup' | 'other'
+
+/** 取消の記録。区分は知らない値なら null（取り違えとも、その他とも決めつけない）。 */
+export type Cancellation = {
+  readonly cancelledVersionNumber: number
+  readonly cancelledAt: string
+  readonly cancelledBy: StaffRef
+  readonly cause: CancelCause | null
+  readonly reason: string
 }
 
 export type FinalizedRx = {
@@ -116,10 +134,39 @@ export type FinalizedRx = {
   readonly dispensing: string
   readonly copiedFrom: CopiedFrom | null
   readonly lines: readonly RxLine[]
+  /** 処方の書き手（訂正・取消できる職員）。応答にない古い形なら null。 */
+  readonly author: StaffRef | null
+  readonly correctionReason: string | null
+  readonly correctionInProgress: CorrectionInProgress | null
+}
+
+/** 取消した処方（取消のときの版の中身と、取消の記録。14.8）。 */
+export type CancelledRx = {
+  readonly prescriptionId: string
+  readonly versionId: string
+  readonly versionNumber: number
+  readonly dispensing: string
+  readonly lines: readonly RxLine[]
+  readonly cancellation: Cancellation
+}
+
+/** 訂正の下書きの元の版（違いと確定の窓の「元」に使う。14.4・14.5）。 */
+export type DraftBase = {
+  readonly versionId: string
+  readonly versionNumber: number
+  readonly finalizedAt: string
+  readonly finalizedBy: StaffRef
+  readonly dispensing: string
+  readonly lines: readonly RxLine[]
 }
 
 export type MyRxDraft = {
   readonly prescriptionId: string
+  /** 版と試みの番号（保存・確定・破棄で、見ている下書きを指す。PU-8）。版1は新しい処方の下書き、版2以上は訂正の下書き。 */
+  readonly versionNumber: number
+  readonly attemptNumber: number
+  readonly base: DraftBase | null
+  readonly correctionReason: string | null
   readonly revision: number
   readonly lastDraftedAt: string
   readonly dispensing: string
@@ -132,7 +179,10 @@ export type MyRxDraft = {
 export type EncounterPrescriptions = {
   readonly encounterId: string
   readonly patientId: string
+  /** 読んだ職員の ID（書き手かどうかを氏名で比べないため。14.3）。応答にない形なら null。 */
+  readonly viewerStaffId: string | null
   readonly finalized: readonly FinalizedRx[]
+  readonly cancelled: readonly CancelledRx[]
   readonly myDrafts: readonly MyRxDraft[]
   readonly otherDrafts: readonly { readonly prescriptionId: string; readonly author: StaffRef }[]
 }
@@ -240,6 +290,48 @@ export function parseReview(value: unknown): ReviewLine[] {
   })
 }
 
+function correctionInProgress(value: unknown): CorrectionInProgress | null {
+  if (value === null || value === undefined) return null
+  const r = rec(value)
+  return { author: staffRef(r.author), versionNumber: num(r.versionNumber, '版') }
+}
+
+function cancellationOf(value: unknown): Cancellation {
+  const r = rec(value)
+  return {
+    cancelledVersionNumber: num(r.cancelledVersionNumber, '取消した版'),
+    cancelledAt: str(r.cancelledAt, '取消の日時'),
+    cancelledBy: staffRef(r.cancelledBy),
+    cause: r.cause === 'mixup' || r.cause === 'other' ? r.cause : null,
+    reason: str(r.reason, '取消の理由'),
+  }
+}
+
+function cancelledRx(value: unknown): CancelledRx {
+  const r = rec(value)
+  return {
+    prescriptionId: str(r.prescriptionId, '処方ID'),
+    versionId: str(r.versionId, '版ID'),
+    versionNumber: num(r.lastVersionNumber, '版'),
+    dispensing: str(r.dispensing, '院外・院内'),
+    lines: list(r.lines).map(parseRxLine),
+    cancellation: cancellationOf(r.cancellation),
+  }
+}
+
+function draftBase(value: unknown): DraftBase | null {
+  if (value === null || value === undefined) return null
+  const r = rec(value)
+  return {
+    versionId: str(r.versionId, '元の版'),
+    versionNumber: num(r.versionNumber, '元の版'),
+    finalizedAt: str(r.finalizedAt, '確定日時'),
+    finalizedBy: staffRef(r.finalizedBy),
+    dispensing: str(r.dispensing, '院外・院内'),
+    lines: list(r.lines).map(parseRxLine),
+  }
+}
+
 function copiedFrom(value: unknown): CopiedFrom | null {
   if (value === null || value === undefined) return null
   const r = rec(value)
@@ -250,6 +342,7 @@ function copiedFrom(value: unknown): CopiedFrom | null {
     finalizedBy: staffRef(r.finalizedBy),
     dispensing: str(r.dispensing, '院外・院内'),
     lines: Array.isArray(r.lines) ? r.lines.map(parseRxLine) : null,
+    correctionInProgress: correctionInProgress(r.correctionInProgress),
   }
 }
 
@@ -264,6 +357,9 @@ function finalized(value: unknown): FinalizedRx {
     dispensing: str(r.dispensing, '院外・院内'),
     copiedFrom: copiedFrom(r.copiedFrom),
     lines: list(r.lines).map(parseRxLine),
+    author: r.author === null || r.author === undefined ? null : staffRef(r.author),
+    correctionReason: optStr(r.correctionReason),
+    correctionInProgress: correctionInProgress(r.correctionInProgress),
   }
 }
 
@@ -272,13 +368,18 @@ export function parseEncounterPrescriptions(value: unknown): EncounterPrescripti
   return {
     encounterId: str(r.encounterId, '受付ID'),
     patientId: str(r.patientId, '患者ID'),
+    viewerStaffId: optStr(r.viewerStaffId),
     finalized: list(r.finalized).map(finalized),
-    // 訂正の下書き（版2以降。#540）は、訂正の画面（prescriptions-ui.md の U-4）ができるまで、新しい処方の下書きの欄に出さない
-    // （理由なしの保存・版1としての破棄の対象にしない）。版の番号がない古い応答は版1として読む。
-    myDrafts: list(r.myDrafts).filter((v) => (rec(v).versionNumber ?? 1) === 1).map((v) => {
+    cancelled: r.cancelled === undefined || r.cancelled === null ? [] : list(r.cancelled).map(cancelledRx),
+    // 版・試みの番号がない古い形の応答は、版1・試み1として読む。
+    myDrafts: list(r.myDrafts).map((v) => {
       const d = rec(v)
       return {
         prescriptionId: str(d.prescriptionId, '処方ID'),
+        versionNumber: typeof d.versionNumber === 'number' ? num(d.versionNumber, '版') : 1,
+        attemptNumber: typeof d.attemptNumber === 'number' ? num(d.attemptNumber, '試み') : 1,
+        base: draftBase(d.base),
+        correctionReason: optStr(d.correctionReason),
         revision: num(d.revision, '下書きの版'),
         lastDraftedAt: str(d.lastDraftedAt, '保存日時'),
         dispensing: str(d.dispensing, '院外・院内'),
@@ -394,11 +495,75 @@ export function lineErrors(body: Record<string, unknown>): LineError[] {
 
 const enc = encodeURIComponent
 
-export const fetchPrescriptions = (encounterId: string): Promise<ApiResult<EncounterPrescriptions>> =>
-  call('GET', `/api/encounters/${enc(encounterId)}/prescriptions`, parseEncounterPrescriptions)
+/** 患者を開いたときに選んだ理由（なければ付けない。空の理由や決め打ちの理由を送らない。14.15）。 */
+const withReason = (url: string, accessReason: string | null | undefined): string => (accessReason === null || accessReason === undefined || accessReason === '' ? url : `${url}?accessReason=${enc(accessReason)}`)
 
-export const fetchSources = (encounterId: string): Promise<ApiResult<PrescriptionSources>> =>
-  call('GET', `/api/encounters/${enc(encounterId)}/prescription-sources`, parseSources)
+export const fetchPrescriptions = (encounterId: string, accessReason?: string | null): Promise<ApiResult<EncounterPrescriptions>> =>
+  call('GET', withReason(`/api/encounters/${enc(encounterId)}/prescriptions`, accessReason), parseEncounterPrescriptions)
+
+export const fetchSources = (encounterId: string, accessReason?: string | null): Promise<ApiResult<PrescriptionSources>> =>
+  call('GET', withReason(`/api/encounters/${enc(encounterId)}/prescription-sources`, accessReason), parseSources)
+
+/** 処方の版の1つ（14.8 の版の一覧）。 */
+export type RxVersion = DraftBase & { readonly correctionReason: string | null }
+export type RxVersions = { readonly prescriptionId: string; readonly patientId: string; readonly encounterId: string; readonly versions: readonly RxVersion[]; readonly cancellation: Cancellation | null }
+
+function parseVersions(value: unknown): RxVersions {
+  const r = rec(value)
+  return {
+    prescriptionId: str(r.prescriptionId, '処方ID'),
+    patientId: str(r.patientId, '患者ID'),
+    encounterId: str(r.encounterId, '受付ID'),
+    versions: list(r.versions).map((v) => {
+      const base = draftBase(v)
+      if (base === null) throw new UnexpectedResponseError('版の形が違います')
+      return { ...base, correctionReason: optStr(rec(v).correctionReason) }
+    }),
+    cancellation: r.cancellation === null || r.cancellation === undefined ? null : cancellationOf(r.cancellation),
+  }
+}
+
+export const fetchVersions = (prescriptionId: string, accessReason?: string | null): Promise<ApiResult<RxVersions>> =>
+  call('GET', withReason(`/api/prescriptions/${enc(prescriptionId)}/versions`, accessReason), parseVersions)
+
+/** 書き手（自分）の閉じていない訂正の下書きの1件（14.9。処方の中身は持たない）。 */
+export type OpenCorrection = {
+  readonly prescriptionId: string
+  readonly patientId: PatientId
+  readonly patientNumber: string
+  readonly name: string
+  readonly nameKana: string
+  readonly birthDate: string
+  readonly hasSameKana: boolean
+  readonly encounterId: string
+  readonly serviceDate: string
+  readonly versionNumber: number
+  readonly attemptNumber: number
+  readonly createdAt: string
+}
+
+export const fetchOpenCorrections = (): Promise<ApiResult<OpenCorrection[]>> =>
+  call('GET', '/api/prescriptions/open-corrections', (value) =>
+    list(rec(value).items).map((v) => {
+      const r = rec(v)
+      const patientId = parsePatientId(r.patientId)
+      if (patientId === null) throw new UnexpectedResponseError('患者IDの形が違います')
+      return {
+        prescriptionId: str(r.prescriptionId, '処方ID'),
+        patientId,
+        patientNumber: str(r.patientNumber, '患者番号'),
+        name: str(r.name, '氏名'),
+        nameKana: str(r.nameKana, '氏名カナ'),
+        birthDate: str(r.birthDate, '生年月日'),
+        hasSameKana: r.hasSameKana === true,
+        encounterId: str(r.encounterId, '受付ID'),
+        serviceDate: str(r.serviceDate, '診療日'),
+        versionNumber: num(r.versionNumber, '版'),
+        attemptNumber: num(r.attemptNumber, '試み'),
+        createdAt: str(r.createdAt, '書き始めた日時'),
+      }
+    }),
+  )
 
 export const searchDrugs = (q: string): Promise<ApiResult<Drug[]>> =>
   call('GET', `/api/order-masters/drugs?q=${enc(q)}&limit=20`, parseDrugs)
@@ -410,7 +575,8 @@ export const createPrescription = (encounterId: string, body: { requestId: strin
 
 export const savePrescription = (
   prescriptionId: string,
-  body: { patientId: string; encounterId: string; expectedRevision: number; dispensing: string; lines: SaveLine[] },
+  /** correctionReason は訂正の下書き（版2以上）だけに入れる。 */
+  body: { patientId: string; encounterId: string; versionNumber: number; attemptNumber: number; expectedRevision: number; dispensing: string; lines: SaveLine[]; correctionReason?: string },
 ): Promise<ApiResult<SaveResult>> =>
   call('PUT', `/api/prescriptions/${enc(prescriptionId)}/draft`, (v) => {
     const r = rec(v)
@@ -423,15 +589,40 @@ export const savePrescription = (
     }
   }, body)
 
-export const finalizePrescription = (
-  prescriptionId: string,
-  body: { requestId: string; patientId: string; encounterId: string; expectedRevision: number; acknowledgedNoteLines: number[] },
-) =>
+export type FinalizeBody = { requestId: string; patientId: string; encounterId: string; versionNumber: number; attemptNumber: number; expectedRevision: number; acknowledgedNoteLines: number[] }
+
+export const finalizePrescription = (prescriptionId: string, body: FinalizeBody) =>
   call('POST', `/api/prescriptions/${enc(prescriptionId)}/finalize`, (v) => {
     const r = rec(v)
-    return { versionId: str(r.versionId, '版ID'), finalizedAt: str(r.finalizedAt, '確定日時'), encounterStatus: str(r.encounterStatus, '受付の状態') as EncounterStatus }
+    return {
+      versionId: str(r.versionId, '版ID'),
+      finalizedAt: str(r.finalizedAt, '確定日時'),
+      encounterStatus: str(r.encounterStatus, '受付の状態') as EncounterStatus,
+      /** 前の版で刷った紙が古くなったか（prescription-slips.md 17.5）。 */
+      printedSlipAffected: r.printedSlipAffected === true,
+    }
   }, body)
 
-// 破棄する下書きは版・試みの番号で指す（prescriptions.md 15.6.4。#540）。この画面が扱うのは新しい処方の下書き（版1・試み1）だけ。
-export const discardPrescription = (prescriptionId: string, body: { patientId: string; encounterId: string; expectedRevision: number }) =>
-  call('POST', `/api/prescriptions/${enc(prescriptionId)}/discard`, () => null, { ...body, versionNumber: 1, attemptNumber: 1 })
+// 破棄する下書きは版・試みの番号で指す（prescriptions.md 15.6.4。#540）。
+export const discardPrescription = (prescriptionId: string, body: { patientId: string; encounterId: string; versionNumber: number; attemptNumber: number; expectedRevision: number }) =>
+  call('POST', `/api/prescriptions/${enc(prescriptionId)}/discard`, () => null, body)
+
+export type StartCorrectionBody = { requestId: string; patientId: string; encounterId: string; baseVersionId: string }
+
+/** 訂正を始める（prescriptions.md 15.6.1）。baseVersionId は、押したカードに出ている版（PU-8）。 */
+export const startRxCorrection = (prescriptionId: string, body: StartCorrectionBody) =>
+  call('POST', `/api/prescriptions/${enc(prescriptionId)}/corrections`, (v) => ({ prescriptionId: str(rec(v).prescriptionId, '処方ID'), versionNumber: num(rec(v).versionNumber, '版') }), body)
+
+export type CancelRxBody = { requestId: string; patientId: string; encounterId: string; versionId: string; cause: CancelCause; reason: string }
+
+/** 処方を取消にする（prescriptions.md 15.6.3）。versionId は、窓に出ている版（PU-8・PU-9）。 */
+export const cancelPrescription = (prescriptionId: string, body: CancelRxBody) =>
+  call('POST', `/api/prescriptions/${enc(prescriptionId)}/cancel`, (v) => {
+    const r = rec(v)
+    return {
+      cancelledAt: str(r.cancelledAt, '取消の日時'),
+      encounterStatus: str(r.encounterStatus, '受付の状態') as EncounterStatus,
+      encounterPrescriptionsAllCancelled: r.encounterPrescriptionsAllCancelled === true,
+      printedSlipAffected: r.printedSlipAffected === true,
+    }
+  }, body)
