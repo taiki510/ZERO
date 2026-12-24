@@ -755,17 +755,18 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
               <Button variant="primary" onClick={() => void manualSave()}>
                 下書きを保存する
               </Button>
-              <span role="status" className={styles.sub}>
+              <span role="status" className={`${styles.sub} ${styles.saveState}`}>
                 {here.saving ? '保存しています…' : dirty ? '保存していない入力があります' : here.savedHere ? `保存しました（${formatTime(here.lastDraftedAt)}）` : `最後に保存 ${formatTime(here.lastDraftedAt)}`}
               </span>
               <Button disabled={busy} onClick={() => void askDiscard()}>
                 {here.versionNumber > 1 ? '訂正をやめる（下書きを破棄）' : '下書きを破棄する'}
               </Button>
-              <span className={styles.spacer} />
-              {reason !== null && <span>{reason}</span>}
-              <Button variant="heavy" disabled={reason !== null || here.saving} onClick={askFinalize}>
-                {here.versionNumber > 1 ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'}
-              </Button>
+              <span className={styles.finalize}>
+                {reason !== null && <span className={styles.sub}>{reason}</span>}
+                <Button variant="heavy" disabled={reason !== null || here.saving} onClick={askFinalize}>
+                  {here.versionNumber > 1 ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'}
+                </Button>
+              </span>
             </>
           )}
           {view.kind === 'encounter' && side === 'done' && shown !== null && (

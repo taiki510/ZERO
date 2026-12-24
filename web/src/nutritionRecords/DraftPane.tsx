@@ -33,8 +33,7 @@ export function DraftPane({ editor, editing: e, now, patient, paused, saves, onD
     <div className={styles.write} ref={template.rootRef}>
       <div className={styles.writeHead}>
         <StateLabel kind="draft">{correction ? `訂正の下書き（第${e.versionNumber}版。元：第${e.versionNumber - 1}版）` : '下書き'}</StateLabel>
-        {correction ? <span>今の記録は第{e.versionNumber - 1}版のままです</span> : <span>{e.nutritionRequest === null ? '依頼なし' : `依頼：${requestText(e.nutritionRequest, now)}`}</span>}
-        <span className={styles.spacer} />
+        {correction ? <span className={`${styles.sub} ${styles.writeNote}`}>今の記録は第{e.versionNumber - 1}版のままです</span> : <span className={styles.writeNote}>{e.nutritionRequest === null ? '依頼なし' : `依頼：${requestText(e.nutritionRequest, now)}`}</span>}
         <span className={styles.templateActs}>
           {template.canUndo && (
             <Button variant="quiet" disabled={template.off} onClick={template.undo}>
