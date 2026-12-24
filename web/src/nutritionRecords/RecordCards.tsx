@@ -65,10 +65,10 @@ function LiveCard({ record: r, ...p }: Props & { record: FinalizedRecord }) {
         </Button>
         {p.writable && mine && !correcting && (
           <>
-            <Button disabled={p.busy} onClick={() => p.onCorrect(r)}>
+            <Button variant="quiet" disabled={p.busy} onClick={() => p.onCorrect(r)}>
               訂正する
             </Button>
-            <Button disabled={p.busy} onClick={() => p.onVoid(r)}>
+            <Button variant="quiet" disabled={p.busy} onClick={() => p.onVoid(r)}>
               取消にする
             </Button>
           </>

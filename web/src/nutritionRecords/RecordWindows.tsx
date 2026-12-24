@@ -10,8 +10,8 @@ import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient
 import { discardDraft, finalizeRecord, voidRecord, type EncounterView, type FinalizedRecord, type RequestLink } from './api'
 import { fieldLabels, isDirty, isStartTime, letterNames, letters, type Editing } from './draftEdit'
 import styles from './nutrition.module.css'
-import { RecordFacts, SoapList } from './RecordParts'
-import { encounterText, formText, isUnclear, minutesText, requestText } from './text'
+import { SoapList } from './RecordParts'
+import { encounterText, formText, isUnclear, minutesText, requestText, staffName } from './text'
 import type { Read } from './useReads'
 
 export type RecordWindow =
@@ -266,8 +266,10 @@ function VoidBody({ record: r, now }: { record: FinalizedRecord; now: string }) 
         {r.nutritionRequest !== null && '依頼した医師がこの記録を読んでいたときは、医師の画面に「取消」と出ます。'}
         別の患者に書いていたときは、取消の後、正しい患者を開いて新しく書いてください。
       </p>
+      <When at={r.clinicalAt} minutes={r.guidanceMinutes} form={r.guidanceForm} caution={false} />
       <DialogBody label="取消にする記録">
-        <RecordFacts record={r} request={r.nutritionRequest} now={now} />
+        <p>書いた人：{staffName(r.author)}</p>
+        <p>依頼：{requestText(r.nutritionRequest, now)}</p>
         <SoapList soap={r} />
       </DialogBody>
     </>
@@ -286,8 +288,9 @@ function DiscardBody({ editing: e, request, now }: { editing: Editing; request: 
         {returns && '依頼は「引き受け済み（記録なし）」に戻ります。'}
         {isDirty(e) && '保存していない入力も失われます。'}
       </p>
+      <When at={s.clinicalAt} minutes={s.guidanceMinutes} form={s.guidanceForm} caution={false} />
       <DialogBody label="破棄する下書き">
-        <RecordFacts record={s} request={e.nutritionRequest} now={now} />
+        <p>依頼：{requestText(e.nutritionRequest, now)}</p>
         <SoapList soap={s} />
       </DialogBody>
     </>

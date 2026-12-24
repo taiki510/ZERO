@@ -69,7 +69,7 @@ export function NutritionUnreadScreen({ onOpen, onLoaded }: Props) {
       key: 'author',
       header: '書いた管理栄養士',
       noWrap: true,
-      cell: (r) => <Two first={staffName(r.author)} second={r.voidedAt !== null ? `${formatDateTime(r.voidedAt)} 取消` : `${formatDateTime(r.finalizedAt)} 確定`} />,
+      cell: (r) => <Two first={staffName(r.author)} second={r.voidedAt !== null ? `${formatDateTime(r.voidedAt)} 取消` : `${formatDateTime(r.finalizedAt)} 確定${r.versionNumber >= 2 ? `（第${r.versionNumber}版）` : ''}`} />,
     },
   ]
 

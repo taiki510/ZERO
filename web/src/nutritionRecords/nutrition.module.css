@@ -207,17 +207,23 @@
   background: var(--zero-color-voided-subtle);
 }
 
+/* 札の行は1段にする（V-41）。長い氏名は、ボタンを次の段へ送らず、氏名の側で折り返す。 */
 .cardHead {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--zero-space-2);
+}
+
+.cardHead > button,
+.cardHead h2 > :first-child {
+  flex: none;
+  white-space: nowrap;
 }
 
 .cardHead h2,
 .cardHead h3 {
   display: flex;
-  flex-wrap: wrap;
+  min-width: 0;
   align-items: center;
   gap: var(--zero-space-2);
   font-size: var(--zero-font-size-body);
