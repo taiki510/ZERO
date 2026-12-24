@@ -150,7 +150,10 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   // ---- 面を開く ----
 
   const { open: openInEditor, save: saveDraftNow, peek } = editor
-  /** 書きかけを開く。別の書きかけの入力が残っていれば、先に保存する（できなければ開かない）。 */
+  /**
+   * 書きかけを開く。別の書きかけの入力が残っていれば、先に保存する（できなければ開かない）。
+   * known は、今読んだばかりの記録だけを渡す。画面に残っている記録（shown）は、その後の保存より古いことがあり、前の内容と古い版で開いてしまう。
+   */
   const openDraft = useCallback(
     async (inEncounter: string, recordId: string, known: EncounterRecords | null, focusTo: string): Promise<boolean> => {
       const before = peek()
@@ -586,7 +589,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
       />
     ) : (
       <div className={styles.pad}>
-        <DraftRows rows={myDrafts} encounterOf={() => shown?.encounter ?? null} chosen={null} now={now} onOpen={(row) => void openDraft(encounterId ?? '', row.recordId, shown, 'S')} />
+        <DraftRows rows={myDrafts} encounterOf={() => shown?.encounter ?? null} chosen={null} now={now} onOpen={(row) => void openDraft(encounterId ?? '', row.recordId, null, 'S')} />
       </div>
     )
   const donePanel = (
@@ -605,7 +608,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
         setMessage(null)
         setWin({ kind: 'void', record: r })
       }}
-      onOpenCorrection={(r) => void openDraft(encounterId ?? '', r.recordId, shown, 'reason')}
+      onOpenCorrection={(r) => void openDraft(encounterId ?? '', r.recordId, null, 'reason')}
     />
   )
   const draftLabel = `書きかけ（${draftCount}件${dirty ? '・保存していない入力あり' : ''}）`
