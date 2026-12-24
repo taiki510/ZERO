@@ -8,7 +8,7 @@
 import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  buttonIn, cancellation, cancelRx, card, correctionReasonBox, disabled, doctor2, draft, drugX, drugY, drugZ, expectIn, expectNotIn, focused, focusOn, hold, isCancel, isDiscard, isFinalize, isRxList, isSave, isSlips, isSources, isStart,
+  buttonIn, cancellation, cancelRx, card, correctionReasonBox, disabled, doctor2, draft, drugX, drugY, drugZ, expectIn, expectNotIn, focused, focusOn, hold, isCancel, isDiscard, isEncounter, isFinalize, isRxList, isSave, isSlips, isSources, isStart,
   isVersions, line, lost, noButton, noDialog, NOW, openCorrectionConfirm, openExam, openRx, p1, p1b, panel, problem, reason500, rx, rxTab, screenText, seen, sendCorrection, serve, settle, show, squeeze, startCorrection, textOf, ver, world,
   type Call, type Rx, type Status, type World,
 } from './correctionKit.test'
@@ -458,12 +458,25 @@ describe('REQ-405 #1071 カードの出し方と操作の条件（14.3）', () =
     serve(w)
     show()
     await openRx()
-    await within(await card()).findByRole('button', { name: '訂正する' }) // 取消の前は出る
-    w.visits[0].status = 'cancelled'
+    // 取消の前は、どちらも出る
+    await within(await card()).findByRole('button', { name: '訂正する' })
+    buttonIn(await card(), '取消にする')
     cleanup()
+    // 受付一覧の取消の行には［診察画面を開く］が出ない。取消の受付の診察画面が開くのは、一覧を読んだ後に別の端末で取り消されたとき。
+    // 一覧は「診察中」のまま、診察画面が受付を読む時点で取消になっている形にする
+    w.hooks.push({
+      when: isEncounter(p1),
+      reply: (go) => {
+        w.visits[0].status = 'cancelled'
+        return go()
+      },
+    })
     show()
     await openRx()
+    expect(w.hooks).toHaveLength(0)
+    await seen('この受付は取り消されています。受付一覧を読み直してください。')
     const c = await card()
+    expectIn(c, '確定（第1版。確定：架空 一郎')
     noButton(c, '訂正する')
     noButton(c, '取消にする')
   })
