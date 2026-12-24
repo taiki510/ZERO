@@ -83,10 +83,22 @@ describe('REQ-304・#992：行き先（TV-19）', () => {
   })
 })
 
+const createAndSave = (calls: Call[]) => async (value: string) => {
+  fireEvent.click(screen.getByRole('button', { name: '新しいテンプレートを作る' }))
+  expect(name().value).toBe('')
+  fireEvent.change(screen.getByRole('combobox', { name: '使う場所' }), { target: { value: 'physician_soap' } })
+  fireEvent.change(name(), { target: { value } })
+  fireEvent.click(screen.getByRole('button', { name: '決まった文を足す' }))
+  fireEvent.change(screen.getByRole('textbox', { name: '文' }), { target: { value: '架空の文' } })
+  fireEvent.click(screen.getByRole('button', { name: 'テンプレートを保存する' }))
+  await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.body.name === value)).toHaveLength(1))
+  await screen.findByText(/^保存しました（/)
+}
+
 describe('REQ-304・#992：兼務の職員が2つの画面を行き来する（TV-21）', () => {
   it('自分用の中身の応答が遅れている間に医療機関の画面へ移っても、混ざらず、作った本文は管理者の口へ送る', async () => {
     let finish: (r: Response) => void = () => undefined
-    serve({
+    const { calls } = serve({
       ownDetail: new Promise<Response>((resolve) => {
         finish = resolve
       }),
@@ -99,22 +111,14 @@ describe('REQ-304・#992：兼務の職員が2つの画面を行き来する（T
     await act(async () => finish(json({ ...row('own-1', 'own', '自分の型（架空）'), items })))
     expect(name().value).toBe('医療機関の型（架空）')
     expect(screen.queryByText('自分の型（架空）')).toBeNull()
+    await createAndSave(calls)('遅れの後に作る型（架空）')
+    expect(calls.filter((c) => c.method !== 'GET').map((c) => [c.method, c.url])).toEqual([['POST', '/api/admin/record-templates']])
   })
 
   it('自分用の入力を捨てて移ると、入力は持ち越さない。作って保存すると、それぞれの口に送る', async () => {
     const { calls } = serve()
     show(both)
-    const create = async (value: string) => {
-      fireEvent.click(screen.getByRole('button', { name: '新しいテンプレートを作る' }))
-      expect(name().value).toBe('')
-      fireEvent.change(screen.getByRole('combobox', { name: '使う場所' }), { target: { value: 'physician_soap' } })
-      fireEvent.change(name(), { target: { value } })
-      fireEvent.click(screen.getByRole('button', { name: '決まった文を足す' }))
-      fireEvent.change(screen.getByRole('textbox', { name: '文' }), { target: { value: '架空の文' } })
-      fireEvent.click(screen.getByRole('button', { name: 'テンプレートを保存する' }))
-      await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.body.name === value)).toHaveLength(1))
-      await screen.findByText(/^保存しました（/)
-    }
+    const create = createAndSave(calls)
     go('記録のテンプレート')
     await screen.findByRole('textbox', { name: '名前' })
     fireEvent.change(name(), { target: { value: '自分の直しかけ（架空）' } })
