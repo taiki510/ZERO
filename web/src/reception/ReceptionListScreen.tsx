@@ -790,75 +790,76 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
         {/* ⑤ 選んだ行の帯（下に留める）。初めの読み込みの間は出さない（前の内容がない） */}
         {list !== null && (
           <section aria-label="選んだ行の操作" className={styles.band}>
-            <p className={styles.bandIdentity}>
-              {selected === null ? (
-                selectionHidden ? (
-                  '選んだ受付は一覧にありません（絞り込みから外れました）。一覧の行を選んでください。'
-                ) : (
-                  '受付を選んでいません。一覧の行を選んでください。'
-                )
-              ) : (
-                <>
-                  選んだ行：患者ID <PatientNumber value={selected.patientNumber} />
-                  {/* 性別も帯の識別の文に入れる（14.4・14.6 の見本。状態の列が右の端に留まって性別の列が覆われても帯で読める。PR #924 の M6・Q4） */}
-                  {`　${selected.name}（${selected.nameKana}）　${formatBirth(selected.birthDate, selected.age)}　${sexLabels[selected.sex]}　${formatTime(selected.acceptedAt)} 受付　${selected.department.name}`}
-                </>
-              )}
-            </p>
-            {/* 帯の2行目（next-visit-guide.md 14.4）：行の状態によらず、目安・次回の検査・次の予約を長い言葉で並べる。選んでいないときも高さを取る（P-11） */}
-            <p className={styles.bandNext}>
-              {selected !== null && selected.status !== 'cancelled' && (
-                <>
-                  {selected.nextVisitGuide !== undefined && (
-                    <span>次回の目安：{selected.nextVisitGuide === null ? '未記録' : `${guideText(selected.nextVisitGuide)}　メモ${selected.nextVisitGuide.hasMemo ? 'あり' : 'なし'}`}</span>
+            <div className={styles.bandTop}>
+              <div className={styles.bandTexts}>
+                <p className={styles.bandIdentity}>
+                  {selected === null ? (
+                    selectionHidden ? (
+                      '選んだ受付は一覧にありません（絞り込みから外れました）。一覧の行を選んでください。'
+                    ) : (
+                      '受付を選んでいません。一覧の行を選んでください。'
+                    )
+                  ) : (
+                    <>
+                      選んだ行：患者ID <PatientNumber value={selected.patientNumber} />
+                      {/* 性別も帯の識別の文に入れる（14.4・14.6 の見本。状態の列が右の端に留まって性別の列が覆われても帯で読める。PR #924 の M6・Q4） */}
+                      {`　${selected.name}（${selected.nameKana}）　${formatBirth(selected.birthDate, selected.age)}　${sexLabels[selected.sex]}　${formatTime(selected.acceptedAt)} 受付　${selected.department.name}`}
+                    </>
                   )}
-                  {selected.nextVisitLabCount !== undefined && <span>次回の検査あり：{selected.nextVisitLabCount === 0 ? 'なし' : `${selected.nextVisitLabCount}件`}</span>}
-                  {(selected.billing.changedAfterSubmission ?? null) !== null && <span>{changedText(selected.billing.changedAfterSubmission!)}</span>}
-                  {selected.nextAppointment !== undefined && <span>次の予約：{selected.nextAppointment === null ? 'なし' : nextAppointmentText(selected.nextAppointment)}</span>}
-                </>
-              )}
-            </p>
-            <div className={styles.bandActions}>
-              {selected !== null && selected.status === 'cancelled' && <p className={styles.bandNote}>取り消した受付です。この行に操作はありません。</p>}
-              {actions.map((a) => (
-                <Button key={a.label} variant={a.isDefault ? 'primary' : 'normal'} disabled={busy} onClick={a.run}>
-                  {a.label}
+                </p>
+                {/* 帯の2行目（next-visit-guide.md 14.4）：行の状態によらず、目安・次回の検査・次の予約を長い言葉で並べる。選んでいないときも高さを取る（P-11） */}
+                <p className={styles.bandNext}>
+                  {selected !== null && selected.status !== 'cancelled' && (
+                    <>
+                      {selected.nextVisitGuide !== undefined && (
+                        <span>次回の目安：{selected.nextVisitGuide === null ? '未記録' : `${guideText(selected.nextVisitGuide)}　メモ${selected.nextVisitGuide.hasMemo ? 'あり' : 'なし'}`}</span>
+                      )}
+                      {selected.nextVisitLabCount !== undefined && <span>次回の検査あり：{selected.nextVisitLabCount === 0 ? 'なし' : `${selected.nextVisitLabCount}件`}</span>}
+                      {(selected.billing.changedAfterSubmission ?? null) !== null && <span>{changedText(selected.billing.changedAfterSubmission!)}</span>}
+                      {selected.nextAppointment !== undefined && <span>次の予約：{selected.nextAppointment === null ? 'なし' : nextAppointmentText(selected.nextAppointment)}</span>}
+                    </>
+                  )}
+                </p>
+              </div>
+              {/* ［状態を戻す］は帯の右上（14.6）。ボタンの並びに混ぜると、1366 の幅で並びが2段に折れ、［受付を取り消す］が開くボタンの場所に来る（PR #1082 の M3）。
+                  識別の文は残りの幅で折り返すので、長い氏名でもボタンと重ならない。窓を開くだけなので、ふつうの形 */}
+              {revertOption !== null && selected !== null && (
+                <Button
+                  disabled={busy || revertBlocked}
+                  onClick={() => {
+                    setDone(null)
+                    setRevertLeft(null)
+                    setNotRestored(false)
+                    setRevertTarget(selected)
+                  }}
+                >
+                  状態を戻す
                 </Button>
-              ))}
-              {selected !== null && selected.status !== 'cancelled' && (canManage || revertOption !== null) && (
-                <>
-                  <span className={styles.spacer} />
-                  {/* ［状態を戻す］は伸びる空きの右（出る・出ないで左の開くボタンが動かない）。窓を開くだけなので、ふつうの形（14.6） */}
-                  {revertOption !== null && (
-                    <span className={styles.revertGap}>
-                      <Button
-                        disabled={busy || revertBlocked}
-                        onClick={() => {
-                          setDone(null)
-                          setRevertLeft(null)
-                          setNotRestored(false)
-                          setRevertTarget(selected)
-                        }}
-                      >
-                        状態を戻す
-                      </Button>
-                    </span>
-                  )}
-                  {canManage && (
-                    <Button
-                      variant="heavy"
-                      disabled={busy || !canCancelEncounter(selected)}
-                      onClick={() => {
-                        setDone(null)
-                        setRevertLeft(null)
-                        setNotRestored(false)
-                        setCancelTarget(selected)
-                      }}
-                    >
-                      受付を取り消す
-                    </Button>
-                  )}
-                </>
+              )}
+            </div>
+            <div className={styles.bandActions}>
+              <div className={styles.bandOpens}>
+                {selected !== null && selected.status === 'cancelled' && <p className={styles.bandNote}>取り消した受付です。この行に操作はありません。</p>}
+                {actions.map((a) => (
+                  <Button key={a.label} variant={a.isDefault ? 'primary' : 'normal'} disabled={busy} onClick={a.run}>
+                    {a.label}
+                  </Button>
+                ))}
+              </div>
+              {/* 開くボタンが2段に折れても、［受付を取り消す］は右の端のまま（開くボタンの場所に来させない。VD-4-2・UI-2-6） */}
+              {selected !== null && selected.status !== 'cancelled' && canManage && (
+                <Button
+                  variant="heavy"
+                  disabled={busy || !canCancelEncounter(selected)}
+                  onClick={() => {
+                    setDone(null)
+                    setRevertLeft(null)
+                    setNotRestored(false)
+                    setCancelTarget(selected)
+                  }}
+                >
+                  受付を取り消す
+                </Button>
               )}
             </div>
             {/* 帯の下の行：左に戻した受付の長い言葉、右に取り消せない・戻せない理由（VD-5-8・VD-5-3）。理由のない行でもこの行の高さを取り、行を移っても帯の高さとボタンの位置を変えない */}
