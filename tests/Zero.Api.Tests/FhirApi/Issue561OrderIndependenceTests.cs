@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
 
@@ -78,6 +79,14 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
         public Subject Pick() => People[Random.Next(People.Count)];
     }
 
+    /// <summary>日を進めるたびに職員が入り直すので、ログインの回数の制限（実時間の1分ごと。この試験の対象でない）を設定の範囲の上まで緩める。</summary>
+    protected override void ConfigureHost(IWebHostBuilder builder)
+    {
+        base.ConfigureHost(builder);
+        builder.UseSetting("Zero:LoginProtection:PerSourcePermitLimit", "1000");
+        builder.UseSetting("Zero:LoginProtection:PerLoginIdPermitLimit", "1000");
+    }
+
     private DateOnly CareToday() => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo")).DateTime);
 
     private async Task<Browser> LoginAsync(TestStaff staff)
@@ -112,6 +121,8 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
         }
 
         await SetConditionAsync(r, 4, N);
+        await SetConditionAsync(r, 1, N);
+        await SetConditionAsync(r, 2, 42); // 最初の抽出で、全員が最後の受診（50日前）で拾われる
         return r;
     }
 
@@ -207,7 +218,7 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
         var s = r.C.S;
         var visits = p.Encounters.Where(e => !e.Cancelled).ToList();
         var encounter = visits[random.Next(visits.Count)];
-        switch (random.Next(22))
+        switch (random.Next(24))
         {
             case 0 or 1 or 2 or 3: // 記録・変更（目安の日は、過ぎた日にも先の日にもなる）
             {
@@ -249,7 +260,7 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
                 return $"後から記録した受診 {offset}";
             }
 
-            case 16:
+            case 16 or 22 or 23:
             {
                 var number = new[] { 1, 2, 4 }[random.Next(3)];
                 int?[] days = number == 2 ? [null, 20, 42] : [null, 7, N, 30];
@@ -424,18 +435,23 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
                 if (r.Random.Next(3) > 0) await ExtractAndCheckAsync(r);
             }
 
-            // 最後に、C4 を使い、予約をなくして、もう一度（列の偏りで空振りしないように）
+            // 最後に、C4 だけにして件数も一覧と比べる。患者1 は必ず目安を過ぎた形にする（列の偏りで空振りしないように）
+            foreach (var number in new[] { 1, 2 }) await SetConditionAsync(r, number, null);
             await SetConditionAsync(r, 4, N);
-            foreach (var p in r.People)
+            await AdvanceAsync(r, 1);
+            var first = r.People[0];
+            foreach (var b in first.Bookings.Where(b => b.Status == "booked").ToList())
             {
-                foreach (var b in p.Bookings.Where(b => b.Status == "booked").ToList())
-                {
-                    await CancelApptOkAsync(r.C.S, b.Id, p.Pat.Id);
-                    b.Status = "cancelled";
-                }
+                await CancelApptOkAsync(r.C.S, b.Id, first.Pat.Id);
+                b.Status = "cancelled";
             }
 
-            r.Log.AppendLine("最後：C4=14、予約をすべて取り消す");
+            await VisitNowAsync(r, first, 0);
+            var latest = first.Encounters[^1];
+            (latest.Target, latest.Guide) = (r.Today.AddDays(1), "set");
+            await SetDateGuideOkAsync(r.C.S.Physician, latest.Id, first.Pat.Id, latest.Target);
+            await AdvanceAsync(r, 1 + N);
+            r.Log.AppendLine("最後：C4=14 だけ。患者1 は予約なしで目安を過ぎた");
             await ExtractAndCheckAsync(r);
             Assert.True(r.Hits > 0 && r.Refused > 0, $"空振り：当たり {r.Hits}、閉じた後も {r.Suppressed}、422 {r.Refused}");
         }

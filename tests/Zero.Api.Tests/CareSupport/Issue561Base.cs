@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.AspNetCore.Hosting;
 using Zero.Api.Tests.Authorization;
 using Zero.Kernel.Fhir;
 
@@ -36,6 +37,14 @@ public abstract class Issue561Base : Issue562Base
     protected static readonly DateOnly Base = new(2026, 11, 3);
     protected static readonly DateOnly Target = new(2026, 12, 1);
     protected static readonly DateOnly PickDay = new(2026, 12, 16);
+
+    /// <summary>日を進めるたびに職員が入り直すので、ログインの回数の制限（実時間の1分ごと。この試験の対象でない）を設定の範囲の上まで緩める。</summary>
+    protected override void ConfigureHost(IWebHostBuilder builder)
+    {
+        base.ConfigureHost(builder);
+        builder.UseSetting("Zero:LoginProtection:PerSourcePermitLimit", "1000");
+        builder.UseSetting("Zero:LoginProtection:PerLoginIdPermitLimit", "1000");
+    }
 
     protected static DateOnly Dec(int day) => new(2026, 12, day);
 
