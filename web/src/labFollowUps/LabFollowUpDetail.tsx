@@ -91,6 +91,7 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
   /** 窓を開く。閉じたときに戻れるよう、開いたボタンにフォーカスを置いてから開く（押してもフォーカスが移らないブラウザがある。UI-7-6）。 */
   const openDialog = (d: DialogKind, from: HTMLElement) => {
     from.focus()
+    lastSent.current = null
     setMessage(null)
     setDialog({ d, n: ++dialogCount.current })
   }
@@ -99,7 +100,14 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
    * 操作の後のフォーカス（13.8 の「窓の後のフォーカス」）。back は、いつも［対応待ちの一覧に戻る］へ。ほかは、フォーカスがページの外に落ちたときだけ移す：
    * 押したボタン（要素で渡す）が残っていればそこへ戻し（送信中に押せなくなって外れた分。続けて Enter で送り直せる）、消えていれば（keep も）
    * ［対応待ちの一覧に戻る］へ。求めは、画面を描き直した後に一度だけ当てる。
+   *
+   * 記録の後の読み直しは、次に押したボタンの送信より遅れて終わることがある。前の操作の求めで前のボタンへ移すと、続けた Enter が別の操作になるので、
+   * 行き先はいつも、いちばん後に送った窓のない操作のボタン（lastSent）にする。それが送信中（押せない）なら何もしない：その結果が届いたときに当てる（PR #1090 の画面 U5）。
    */
+  const lastSent = useRef<HTMLElement | null>(null)
+  const markSent = (pressed: HTMLElement | null) => {
+    lastSent.current = pressed
+  }
   const backRef = useRef<HTMLButtonElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const wantsBack = useRef(false)
@@ -113,10 +121,12 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
   useEffect(() => {
     if (focusAsk === 0) return
     const lost = document.activeElement === null || document.activeElement === document.body
-    const pressed = pressedRef.current
-    const stays = pressed !== null && pressed.isConnected && !(pressed as HTMLButtonElement).disabled
-    if (!wantsBack.current && lost && stays) pressed.focus()
-    else if (wantsBack.current || lost) (backRef.current ?? titleRef.current)?.focus()
+    const pressed = lastSent.current ?? pressedRef.current
+    const stays = pressed !== null && pressed.isConnected
+    const sending = stays && (pressed as HTMLButtonElement).disabled
+    if (!wantsBack.current && lost && stays) {
+      if (!sending) pressed.focus()
+    } else if (wantsBack.current || lost) (backRef.current ?? titleRef.current)?.focus()
     wantsBack.current = false
     pressedRef.current = null
   }, [focusAsk])
@@ -254,6 +264,7 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
   }
 
   const ackBlockedNow = async (rejectionId: string, pressed: HTMLElement) => {
+    markSent(pressed)
     setMessage(null)
     const r = await blockedSender.send(rejectionId)
     if (r === null) return
@@ -454,7 +465,15 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
               電話番号：{patient.phone != null && patient.phone !== '' ? <b className={styles.phone}>{patient.phone}</b> : 'なし'}
             </p>
             {open && canRespond && (
-              <AttemptForm followUpId={f.followUpId} patientId={patient.patientId} initial={draft} onDraft={(d) => onDraft?.(d)} onResult={attemptDone} notice={nearForm ? topMessage() : null} />
+              <AttemptForm
+                followUpId={f.followUpId}
+                patientId={patient.patientId}
+                initial={draft}
+                onDraft={(d) => onDraft?.(d)}
+                onSend={markSent}
+                onResult={attemptDone}
+                notice={nearForm ? topMessage() : null}
+              />
             )}
             {open && canRespond && (
               <Panel title="伝え終えたとき">

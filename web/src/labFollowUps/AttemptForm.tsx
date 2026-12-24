@@ -17,6 +17,7 @@ export function AttemptForm({
   patientId,
   initial,
   onDraft,
+  onSend,
   onResult,
   notice,
 }: {
@@ -25,6 +26,8 @@ export function AttemptForm({
   initial: AttemptDraft | null
   /** 書きかけが変わった（null は、記録し終えた・何も入れていない）。 */
   onDraft: (d: AttemptDraft | null) => void
+  /** 送り始めた。pressed は押したボタン（前の操作の読み直しが遅れて終わっても、フォーカスの行き先をこのボタンにする）。 */
+  onSend: (pressed: HTMLElement | null) => void
   /** 記録の結果。pressed は押したボタン（送信中に押せなくなって外れたフォーカスを戻す先。UI-7-6）。 */
   onResult: (r: SendResult<null>, pressed: HTMLElement | null) => void
   /** 記録の結果の知らせ（書式の近くに残る形で出す。UI-4-7）。 */
@@ -67,6 +70,7 @@ export function AttemptForm({
       return
     }
     setError(null)
+    onSend(buttonRef.current)
     const r = await send({ occurredAt, method: draft.method, result: draft.result, note: draft.note })
     if (r === null) return
     if (r.kind === 'ok') {

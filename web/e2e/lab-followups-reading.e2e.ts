@@ -5,6 +5,7 @@
 //   コード M1・動作確認 M1：端末の時計がサーバーより進んでいても、「いま説明した」を記録できる。
 //   画面 U4・動作確認 M3：診察中の受付でも、［受診時に説明したと記録する］が見える（開いた直後、または［採取 …］を1回押した後）。
 //   画面 U2：連絡の試み・［見たと記録する］が失敗しても、フォーカスがページの外（body）に落ちず、続けて Enter で送り直せる。
+//   画面 U5：連絡の試みを記録した後の読み直しが、次に押した［見たと記録する］の送信中に終わっても、フォーカスが前のボタンへ移らない（順番は試験が決める）。
 // 患者・受付・報告・訂正・指示は、どれも API で作った実データ（応答は差し替えない）。架空の患者・架空の検査会社・架空の検査だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e lab-followups-reading
 import type { Locator, Page } from '@playwright/test'
@@ -289,7 +290,16 @@ test('HZ-573・HZ-579（PR #1090 の臨床安全 S1・画面 U1・U3・コード
   expect(Date.parse(saved[0]!.completion!.occurredAt), '説明した日時が、進んだ端末の時計になっている').toBeLessThanOrEqual(Date.now() + 5_000)
 })
 
-test('FS-7・UI-7-6（PR #1090 の画面 U2）：看護師・キーボード。連絡の試みと［見たと記録する］が通信で切れても、日時で断られても、フォーカスは押したボタンに残り、続けて Enter で送り直せる', async ({ page }) => {
+/** 試験が open を呼ぶまで、応答を止めておく。 */
+const gate = () => {
+  let open!: () => void
+  const opened = new Promise<void>((done) => {
+    open = done
+  })
+  return { opened, open }
+}
+
+test('FS-7・UI-7-6（PR #1090 の画面 U2・U5）：看護師・キーボード。連絡の試みと［見たと記録する］が通信で切れても、日時で断られても、前の記録の後の読み直しが［見たと記録する］の送信中に終わっても、フォーカスは押したボタンに残り、続けて Enter で送り直せる', async ({ page }) => {
   const { source, p, reviewer, kana } = await prepare(page)
   const day = dayBefore(1)
   const reportId = await importAndLink(page, source, `${source}-1`, kana, day, p, reviewer)
@@ -327,14 +337,31 @@ test('FS-7・UI-7-6（PR #1090 の画面 U2）：看護師・キーボード。�
   await expect(m.getByText(/記録できたか分かりません/)).toBeVisible()
   await expect(attempt).toBeFocused()
   await page.unroute(url)
+  // 記録の後の読み直しを止めておく（U5）
+  const detailUrl = new RegExp(`/api/patients/${p.patientId}/lab-followups/${id}(\\?.*)?$`)
+  const reread = gate()
+  await page.route(detailUrl, async (route) => {
+    await reread.opened
+    await route.continue()
+  })
   await page.keyboard.press('Enter')
   await expect(m.getByText(/^記録しました（\d\d:\d\d）。/)).toBeVisible()
   await expect(attempt).toBeFocused()
 
-  // 取り込めていない訂正の［見たと記録する］
+  // 取り込めていない訂正の［見たと記録する］：送信中に、前の記録の読み直しが終わる → その後に通信が切れる
   const seen = m.getByRole('button', { name: '見たと記録する', exact: true })
-  await cut()
+  const answer = gate()
+  await page.route(url, async (route) => {
+    await answer.opened
+    await route.abort('connectionreset')
+  })
   await seen.press('Enter')
+  await expect(m.getByRole('button', { name: '記録しています…' })).toBeDisabled()
+  await expect(m.getByText('対応の記録はありません。')).toBeVisible()
+  reread.open()
+  await expect(m.getByText('対応の記録はありません。')).toHaveCount(0)
+  await expect(attempt, '送信中に、前に押したボタンへフォーカスを移した').not.toBeFocused()
+  answer.open()
   await expect(m.getByText(/記録できたか分かりません/)).toBeVisible()
   await expect(seen).toBeFocused()
   await page.unroute(url)

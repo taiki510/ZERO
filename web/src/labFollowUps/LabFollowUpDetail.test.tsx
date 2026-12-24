@@ -324,6 +324,80 @@ describe('UI-7-6・FS-7 操作の後のフォーカス（PR #1090 の画面 U2�
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '見たと記録する' })))
   })
 
+  describe('記録の後の読み直しが、次に押した［見たと記録する］より遅れて終わる（PR #1090 の画面 U5）', () => {
+    const deferred = () => {
+      let resolve!: (r: Response) => void
+      let reject!: (e: Error) => void
+      const promise = new Promise<Response>((ok, ng) => {
+        resolve = ok
+        reject = ng
+      })
+      return { promise, resolve, reject }
+    }
+    /** 連絡の試みを記録し、その後の読み直しと、続けて押した［見たと記録する］の答えを止めたところまで進める。答えは試験が決めた順に届かせる。 */
+    const holdBoth = async () => {
+      const body = followUp({ blockedCorrection: blocked })
+      const reread = deferred()
+      const ack = deferred()
+      let reads = 0
+      vi.stubGlobal(
+        'fetch',
+        vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+          const url = String(input)
+          if ((init?.method ?? 'GET') === 'GET') return ++reads === 1 ? Promise.resolve(json(body)) : reread.promise
+          return url.endsWith('/actions') ? Promise.resolve(json({ actionId: 'a-1', followUpId: 'f-1', state: 'unreached', attemptCount: 1 }, 201)) : ack.promise
+        }),
+      )
+      render(<LabFollowUpDetail patient={p1} session={nurse} followUpId="f-1" onBackToList={() => undefined} />)
+      await screen.findByRole('button', { name: '対応待ちの一覧に戻る' })
+      pressAttempt()
+      const attempt = screen.getByRole('button', { name: /連絡の試みを記録する|記録しています/ })
+      expect(await screen.findByText(/^記録しました/)).toBeTruthy()
+      await waitFor(() => expect(document.activeElement).toBe(attempt))
+      const seen = screen.getByRole('button', { name: '見たと記録する' }) as HTMLButtonElement
+      fireEvent.click(seen)
+      await waitFor(() => expect(seen.disabled).toBe(true))
+      // 本物のブラウザでは、送信中に押せなくなった［見たと記録する］からフォーカスが外れる
+      attempt.blur()
+      expect(document.activeElement).toBe(document.body)
+      return {
+        seen,
+        rereadArrives: async (over: FollowUp = {}) => {
+          reread.resolve(json({ ...body, state: 'unreached', attemptCount: 1, ...over }))
+          await waitFor(() => expect(screen.queryByText('連絡がつかず残す')).toBeTruthy())
+          await settle()
+        },
+        ackCut: async () => {
+          ack.reject(new TypeError('network'))
+          expect(await screen.findByText(/記録できたか分かりません/)).toBeTruthy()
+        },
+      }
+    }
+
+    it('読み直し → 通信切れの順：読み直しは［連絡の試みを記録する］にフォーカスを移さず、通信切れの後は［見たと記録する］にある', async () => {
+      const { seen, rereadArrives, ackCut } = await holdBoth()
+      await rereadArrives()
+      expect(document.activeElement, '送信中に、前に押したボタンへフォーカスを移した').toBe(document.body)
+      await ackCut()
+      await waitFor(() => expect(document.activeElement).toBe(seen))
+    })
+
+    it('通信切れ → 読み直しの順：［見たと記録する］に置いたまま動かさない', async () => {
+      const { seen, rereadArrives, ackCut } = await holdBoth()
+      await ackCut()
+      await waitFor(() => expect(document.activeElement).toBe(seen))
+      await rereadArrives()
+      expect(document.activeElement).toBe(seen)
+    })
+
+    it('読み直しで［見たと記録する］が消えたら（別の職員が先に記録した）、ページの外に落とさず［対応待ちの一覧に戻る］へ移る', async () => {
+      const { rereadArrives } = await holdBoth()
+      await rereadArrives({ blockedCorrection: { ...blocked, acknowledged: true } })
+      expect(screen.queryByRole('button', { name: /見たと記録する|記録しています/ })).toBeNull()
+      await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '対応待ちの一覧に戻る' })))
+    })
+  })
+
   it('先に閉じられて断られ（409）、書式ごとボタンが消えたら、［対応待ちの一覧に戻る］へ移る', async () => {
     const body = followUp()
     await show(body, [json({ type: 'urn:zero:problem:lab-followup-withdrawn', status: 409 }, 409)])
