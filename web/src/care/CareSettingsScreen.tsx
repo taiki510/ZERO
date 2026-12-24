@@ -54,6 +54,7 @@ export function CareSettingsScreen({ canUpdate }: { canUpdate: boolean }) {
   const failureText = useFailureText()
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [readRequest, setReadRequest] = useState(0)
+  const titleRef = useRef<HTMLHeadingElement>(null)
 
   useEffect(() => {
     let live = true
@@ -73,7 +74,9 @@ export function CareSettingsScreen({ canUpdate }: { canUpdate: boolean }) {
   return (
     <section aria-labelledby="care-settings-title" className={styles.screen}>
       <div className={styles.head}>
-        <h1 id="care-settings-title">設定：継続管理</h1>
+        <h1 id="care-settings-title" ref={titleRef} tabIndex={-1}>
+          設定：継続管理
+        </h1>
       </div>
       <div className={styles.body}>
         {load.kind === 'loading' && <p role="status">継続管理の設定を読み込んでいます…</p>}
@@ -82,6 +85,8 @@ export function CareSettingsScreen({ canUpdate }: { canUpdate: boolean }) {
             <Notice kind="error">{LOAD_FAILED}</Notice>
             <Button
               onClick={() => {
+                // 押した［読み直す］は消えるので、画面の見出しへ（UI-7-6）。
+                titleRef.current?.focus()
                 setLoad({ kind: 'loading' })
                 setReadRequest((n) => n + 1)
               }}
@@ -135,6 +140,7 @@ function DayCard({ settingKey, initial, canUpdate }: { settingKey: CareDayKey; i
   /** このカードを読み直している間。版が替わる途中で、確かめの窓を開かせない。 */
   const [reading, setReading] = useState(false)
   const [focusRequest, setFocusRequest] = useState(0)
+  const [rereadDone, setRereadDone] = useState(0)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const cancelRef = useRef<HTMLButtonElement>(null)
 
@@ -142,6 +148,14 @@ function DayCard({ settingKey, initial, canUpdate }: { settingKey: CareDayKey; i
   useEffect(() => {
     if (focusRequest > 0) headingRef.current?.focus()
   }, [focusRequest])
+
+  // 読み直しは後から終わる。その間に別の欄や窓へ移った人のフォーカスは奪わない（UI-7-6）。
+  // 移すのは、押した［読み直す］が消えるなどして、フォーカスが失われているときだけ。
+  useEffect(() => {
+    if (rereadDone === 0) return
+    const lost = document.activeElement === null || document.activeElement === document.body
+    if (lost && document.querySelector('[role="dialog"]') === null) headingRef.current?.focus()
+  }, [rereadDone])
 
   const normalized = input.normalize('NFKC').trim()
   const parsed = /^[0-9]+$/.test(normalized) && Number(normalized) >= setting.min && Number(normalized) <= setting.max ? Number(normalized) : null
@@ -194,8 +208,7 @@ function DayCard({ settingKey, initial, canUpdate }: { settingKey: CareDayKey; i
       if (failureText(e, LOAD_FAILED) === '') return
     } finally {
       setReading(false)
-      // 押した［読み直す］は消えるので、見出しへ（UI-7-6）。
-      setFocusRequest((n) => n + 1)
+      setRereadDone((n) => n + 1)
     }
     setStale(why)
     setMessage({
@@ -213,6 +226,8 @@ function DayCard({ settingKey, initial, canUpdate }: { settingKey: CareDayKey; i
     setConfirming(false)
     if (unknown !== null) {
       setUnknown(null)
+      // 元のボタンは読み直しの間は押せないので、見出しへ（UI-7-6）。
+      setFocusRequest((n) => n + 1)
       void reread('unknown')
     }
   }
@@ -262,11 +277,20 @@ function DayCard({ settingKey, initial, canUpdate }: { settingKey: CareDayKey; i
             <Button onClick={() => void reread(stale)}>読み直す</Button>
           </div>
         )}
-        {setting.source === 'failSafe' && <Notice kind="warning">保存した日数を読めないため、いまは使っていません。日数を確かめて、保存し直してください。</Notice>}
-        <p className={styles.current}>
-          今の値：<strong>{valueText(setting)}</strong>
-          {setting.source !== 'failSafe' && `（${version}）`}
-        </p>
+        {!reading && stale === null && setting.source === 'failSafe' && <Notice kind="warning">保存した日数を読めないため、いまは使っていません。日数を確かめて、保存し直してください。</Notice>}
+        {/* 読み直している間と読めなかった後は、手元の古い値と版を「今の値」として出さない（409 の後は、違うと分かっている）。 */}
+        {reading ? (
+          <p role="status" className={styles.current}>
+            今の値を読み込んでいます…
+          </p>
+        ) : stale !== null ? (
+          <p className={styles.current}>今の値：読み込めていません</p>
+        ) : (
+          <p className={styles.current}>
+            今の値：<strong>{valueText(setting)}</strong>
+            {setting.source !== 'failSafe' && `（${version}）`}
+          </p>
+        )}
         {canUpdate && (
           <fieldset className={styles.choices} disabled={sending}>
             <legend className="visually-hidden">{text.title}を使うか</legend>

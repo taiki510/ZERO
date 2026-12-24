@@ -64,7 +64,7 @@ const reasonBox = (title: string) => card(title).getByLabelText(/変える理由
 const saveButton = (title: string) => card(title).getByRole('button', { name: '内容を確かめて保存する' }) as HTMLButtonElement
 const heading = (title: string) => screen.getByRole('heading', { name: title })
 
-function use(title: string, value: string, reason = '架空の医師が決めた日数') {
+function enterDays(title: string, value: string, reason = '架空の医師が決めた日数') {
   fireEvent.click(card(title).getByLabelText('使う'))
   fireEvent.change(days(title), { target: { value } })
   fireEvent.change(reasonBox(title), { target: { value: reason } })
@@ -109,7 +109,7 @@ describe('#1057 継続管理の日数の設定', () => {
   ])('%s：範囲の外と整数でない値は送らない。空も送らない', async (title, bad, error) => {
     const { puts } = server()
     await open()
-    use(title, '')
+    enterDays(title, '')
     expect(card(title).getByText('保存できない理由：日数を入れると保存できます')).toBeTruthy()
     for (const value of bad) {
       fireEvent.change(days(title), { target: { value } })
@@ -122,7 +122,7 @@ describe('#1057 継続管理の日数の設定', () => {
   it('確かめの窓は［やめる］にフォーカスを置き、今の値・新しい値・理由・効き方を出す。保存したら版を替え、理由を空にし、見出しへ移る', async () => {
     const { puts } = server()
     await open()
-    use(labTitle, '14')
+    enterDays(labTitle, '14')
     let dialog = await confirm(labTitle)
     await waitFor(() => expect(document.activeElement).toBe(within(dialog).getByRole('button', { name: 'やめる' })))
     expect(dialog.textContent).toContain('今の値：使わない → 新しい値：14日')
@@ -151,8 +151,8 @@ describe('#1057 継続管理の日数の設定', () => {
   it('409：置き換えず、入力と理由を残して今の値を読み直す。もう一方のカードの値・版・入力は替えない', async () => {
     const s = server()
     await open()
-    use(labTitle, '14')
-    use(repickTitle, '60', '架空の理由2')
+    enterDays(labTitle, '14')
+    enterDays(repickTitle, '60', '架空の理由2')
     s.rows[LAB] = { value: 21, source: 'stored', revision: 1 }
     s.rows[REPICK] = { value: 90, source: 'stored', revision: 5 }
     send(await confirm(labTitle))
@@ -173,16 +173,81 @@ describe('#1057 継続管理の日数の設定', () => {
     let fail = false
     const s = server({ get: () => (fail ? json({}, 500) : null), put: (_p, apply) => ((fail = true), apply()) })
     await open()
-    use(labTitle, '14')
+    enterDays(labTitle, '14')
     s.rows[LAB] = { value: 21, source: 'stored', revision: 1 }
     send(await confirm(labTitle))
     await card(labTitle).findByText('この設定は、先に変更されています。今の値を読み込めませんでした。入力は残っています。')
     expect(saveButton(labTitle).disabled).toBe(true)
+    // 古い値と版を「今の値」として出さない。
+    expect(card(labTitle).getByText(/今の値：/).textContent).toBe('今の値：読み込めていません')
     fail = false
     fireEvent.click(card(labTitle).getByRole('button', { name: '読み直す' }))
     await waitFor(() => expect(saveButton(labTitle).disabled).toBe(false))
     expect(card(labTitle).getByText(/今の値：/).textContent).toBe('今の値：21日（第1版）')
     expect(document.activeElement).toBe(heading(labTitle))
+  })
+
+  /** 409 の後の読み直しを、試験が release を呼ぶまで待たせる。 */
+  async function conflictWithSlowReread() {
+    let release: () => void = () => undefined
+    let hold = false
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    const s = server({
+      lab: { value: 14, source: 'stored', revision: 1 },
+      put: (_p, apply) => ((hold = true), apply()),
+    })
+    const plain = globalThis.fetch
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (hold && String(input) === '/api/settings') await gate
+      return plain(input, init)
+    })
+    await open()
+    s.rows[LAB] = { value: 21, source: 'stored', revision: 2 }
+    enterDays(labTitle, '30')
+    enterDays(repickTitle, '60', '架空の理由2')
+    send(await confirm(labTitle))
+    await card(labTitle).findByText('今の値を読み込んでいます…')
+    return async () => {
+      await act(async () => release())
+      await card(labTitle).findByText(/この設定は、先に変更されています/)
+    }
+  }
+
+  it('409 の後の読み直しの間は古い値を出さない。何も操作しなければ見出しにフォーカスがある', async () => {
+    const finish = await conflictWithSlowReread()
+    expect(card(labTitle).queryByText(/今の値：/)).toBeNull()
+    expect(document.activeElement).toBe(heading(labTitle))
+    await finish()
+    expect(card(labTitle).getByText(/今の値：/).textContent).toBe('今の値：21日（第2版）')
+    expect(document.activeElement).toBe(heading(labTitle))
+  })
+
+  it('読み直しの間にもう一方のカードの理由へ移ったら、読み直しが終わってもフォーカスを奪わない', async () => {
+    const finish = await conflictWithSlowReread()
+    reasonBox(repickTitle).focus()
+    await finish()
+    expect(document.activeElement).toBe(reasonBox(repickTitle))
+  })
+
+  it('読み直しの間にもう一方の確かめの窓を開いたら、読み直しが終わってもフォーカスは窓の中のまま', async () => {
+    const finish = await conflictWithSlowReread()
+    const dialog = await confirm(repickTitle)
+    const cancel = within(dialog).getByRole('button', { name: 'やめる' })
+    await waitFor(() => expect(document.activeElement).toBe(cancel))
+    await finish()
+    expect(document.activeElement).toBe(cancel)
+  })
+
+  it('最初の読み込みに失敗して［読み直す］で読めたら、フォーカスは画面の見出しにある', async () => {
+    let fail = true
+    server({ get: () => (fail ? json({}, 500) : null) })
+    render(<CareSettingsScreen canUpdate />)
+    const retry = await screen.findByRole('button', { name: '読み直す' })
+    retry.focus()
+    fail = false
+    fireEvent.click(retry)
+    await screen.findByRole('region', { name: labTitle })
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: '設定：継続管理' }))
   })
 
   it('応答がないときは窓を残して言い切らない。前の保存が届いていた送り直しの 409 は、ほかの管理者のせいと言い切らない', async () => {
@@ -196,7 +261,7 @@ describe('#1057 継続管理の日数の設定', () => {
       },
     })
     await open()
-    use(labTitle, '14')
+    enterDays(labTitle, '14')
     const dialog = await confirm(labTitle)
     send(dialog)
     await within(dialog).findByText('保存できたかどうか確かめられませんでした。入力は残っています。もう一度［保存する］を押してください。')
@@ -208,7 +273,7 @@ describe('#1057 継続管理の日数の設定', () => {
   it('結果が分からないまま［やめる］で閉じたら、今の値を読み直して知らせる', async () => {
     server({ put: (_p, apply) => (apply(), json({}, 500)) })
     await open()
-    use(labTitle, '14')
+    enterDays(labTitle, '14')
     const dialog = await confirm(labTitle)
     send(dialog)
     await within(dialog).findByText(/確かめられませんでした/)
@@ -220,7 +285,7 @@ describe('#1057 継続管理の日数の設定', () => {
   it('400：サーバーの形の説明は出さない', async () => {
     server({ put: () => json({ errors: { value: ['{ "days": 1〜180 } の形で指定してください。'] } }, 400) })
     await open()
-    use(labTitle, '14')
+    enterDays(labTitle, '14')
     send(await confirm(labTitle))
     await card(labTitle).findByText('保存できませんでした。日数と理由を確かめてください。')
     expect(document.body.textContent).not.toContain('の形で指定してください')
@@ -235,7 +300,7 @@ describe('#1057 継続管理の日数の設定', () => {
       </PatientsEnvContext.Provider>,
     )
     await screen.findByRole('region', { name: labTitle })
-    use(labTitle, '14')
+    enterDays(labTitle, '14')
     send(await confirm(labTitle))
     await card(labTitle).findByText('この操作の権限がありません。必要なら管理者に頼んでください。')
     expect(onForbidden).toHaveBeenCalled()
