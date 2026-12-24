@@ -387,6 +387,7 @@ function answer(w: World, c: Call): Response {
 
   // ここから下書き（保存・確定・破棄）。番号の照らし（E1）は、番号が送られたときに行う。符号は設計にないので仮に draft-revision-conflict を返す
   if (one[2] === 'finalize') {
+    if (v.status === 'cancelled') return problem(409, 'encounter-cancelled') // 確定は、要求の番号より先に受付の取消を見る（FinalizeCoreAsync）
     const done = r.versions.find((x) => x.requestId === body.requestId)
     if (done !== undefined) return json(finalizedReply(r, done, v))
   }
@@ -394,7 +395,7 @@ function answer(w: World, c: Call): Response {
   if (r.draft === null) return problem(409, 'draft-discarded')
   const d = r.draft
   if ((body.versionNumber !== undefined && body.versionNumber !== d.versionNumber) || (body.attemptNumber !== undefined && body.attemptNumber !== d.attemptNumber) || body.expectedRevision !== d.revision)
-    return problem(409, 'draft-revision-conflict')
+    return problem(409, 'draft-revision-conflict', { currentRevision: d.revision, lastDraftedAt: '2026-12-23T01:43:00Z' })
   if (one[2] === 'draft' && method === 'PUT') {
     const names = new Map([...r.versions.flatMap((x) => x.lines), ...d.lines].map((l) => [l.drugCode, l.drugName]))
     d.lines = (body.lines as Json[]).map((l, i) => line(i + 1, String(l.drugCode), names.get(String(l.drugCode)) ?? '架空の薬', '1', { ...l, dose: l.dose ?? null, duration: l.duration ?? null }))
