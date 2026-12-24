@@ -80,7 +80,7 @@ export function NutritionUnreadScreen({ onOpen, onLoaded }: Props) {
           <h1 id="nutrition-unread-title" ref={headingRef} tabIndex={-1} className={styles.title}>
             栄養指導の記録・未読
           </h1>
-          <span>{read.kind === 'ok' ? `取消（未確かめ） ${count('voided_unacknowledged')}件・訂正あり（未読） ${count('unread_corrected')}件・未読 ${count('unread')}件` : '件数 ―'}</span>
+          <span>{read.kind === 'ok' ? `未読 ${count('unread')}件・訂正あり（未読） ${count('unread_corrected')}件・取消（未確かめ） ${count('voided_unacknowledged')}件` : '件数 ―'}</span>
           <span role="status" className={styles.sub}>
             {read.kind === 'loading' ? '読み込んでいます…' : read.kind === 'ok' ? `${formatTime(read.at)} 時点の内容` : ''}
           </span>
@@ -100,7 +100,6 @@ export function NutritionUnreadScreen({ onOpen, onLoaded }: Props) {
               rowLabel={(r) => identityText(r.patient)}
               emptyText="読んでいない栄養指導の記録はありません。"
               selectedKey={selectedId}
-              isVoided={(r) => r.state === 'voided_unacknowledged'}
               onSelect={(r) => setSelectedId(r.recordId)}
               onOpen={open}
             />

@@ -1,7 +1,7 @@
 // 栄養指導の記録の、画面をまたいで同じ形にする部品（4欄、時刻・時間・形・書いた人・依頼の行、窓の時刻の枠）。
 import { hasVisibleText, notWritten } from '../nutritionRequests/text'
 import type { StaffRef } from '../patients/api'
-import { formatDateTime, StateLabel } from '../ui'
+import { formatDateTime, Mark, StateLabel } from '../ui'
 import type { Four, RequestLink } from './api'
 import { letterNames, letters } from './draftEdit'
 import styles from './nutrition.module.css'
@@ -51,10 +51,11 @@ export function RecordFacts({ record, request, now }: { record: { clinicalAt: st
   )
 }
 
-/** 依頼した医師から見た状態の札（15.8）。未読・取消（未確かめ）は目に留まる形、読んだものは静かな形。 */
+/** 依頼した医師から見た状態の札（15.8）。未読は目に留まる形、取消（未確かめ）は注意の形、読んだものは静かな形。 */
 export function ReadStateLabel({ state, unreadText }: { state: string; unreadText?: string }) {
   const text = state === 'unread' && unreadText !== undefined ? unreadText : readStateText(state)
-  if (isUnread(state) || state === 'voided_unacknowledged') return <StateLabel kind="unconfirmed">{text}</StateLabel>
+  if (state === 'voided_unacknowledged') return <Mark kind="caution">{text}</Mark>
+  if (isUnread(state)) return <StateLabel kind="unconfirmed">{text}</StateLabel>
   if (state === 'voided') return <StateLabel kind="voided">{text}</StateLabel>
   if (state === 'read') return <StateLabel kind="acknowledged">{text}</StateLabel>
   return <StateLabel kind="plain">{text}</StateLabel>
