@@ -405,7 +405,8 @@ public abstract partial class Issue609PatientBackgroundExportTestBase : TenantEx
 
     /// <summary>
     /// 細工を1つずつ、正しい書き出しの写しに当てて取り込む。どれも、決まった符号と行で拒まれ、どの表にも行が増えず、出力に値が出ない。
-    /// 拒まれた取り込みは何も書かないので取り込み先を使い回し、書かれてしまったら新しい取り込み先に替える。食い違いは全部を集めてから落とす。
+    /// 拒まれた取り込みは、無効の医療機関の1行だけを残す（tenant-export.md 6.2節の4）。残したままだと次の細工が中身を見る前に tenant.already_exists で止まるので、
+    /// ほかに行が残っていないことを確かめてからその1行を消し、取り込み先を使い回す。ほかの行が書かれてしまったら新しい取り込み先に替える。食い違いは全部を集めてから落とす。
     /// </summary>
     protected async Task AssertEachRefusedAsync(string folder, Guid tenant, IReadOnlyList<Tamper> tampers, TargetSite? into = null)
     {
@@ -433,7 +434,13 @@ public abstract partial class Issue609PatientBackgroundExportTestBase : TenantEx
             }
 
             if (original.Concat(SecretsOf(tampered)).Any(v => output.Contains(v, StringComparison.Ordinal))) failures.Add($"{tamper.Name}：出力に記録の値か ID が出た");
-            if (await FindRowLeftAsync(target.Database, tenant) is not { } left) continue;
+            if (await FindRowLeftAsync(target.Database, tenant) is not { } left)
+            {
+                // 台帳の1行だけを消す。tenancy.tenant を参照する外部キーはないので、ほかの表の行が連れて消えて見逃すことはない（残っていれば上で落ちる）
+                await ExecAsync(target.Database, "DELETE FROM tenancy.tenant WHERE id = @t AND status <> 'active'", ("t", tenant));
+                continue;
+            }
+
             if (exit != 0) failures.Add($"{tamper.Name}：拒んだのに {left} に行が残った");
             Assert.True(into is null, $"{tamper.Name}：別の医療機関のある取り込み先に行が入った（{left}）。{string.Join("／", failures)}");
             target = await NewTargetAsync();
