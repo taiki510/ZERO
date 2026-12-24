@@ -12,7 +12,6 @@ import type { PatientDetail } from '../patients/api'
 import { Button, formatDate, formatTime, Mark, Notice } from '../ui'
 import type { LabReportSummary, LabValue } from './api'
 import { ReportMarks, ReportView, ReviewStateLabel, type PreviousValue } from './LabReport'
-import { CandidatesNotice } from '../records/QuotationParts'
 import { chooseForExam } from './labText'
 import { useLabResults } from './useLabResults'
 import { useReportWindows, type FollowUpUse } from './useReportWindows'
@@ -88,7 +87,7 @@ export function LabResultsExam({ patient, canConfirm, accessReason = null, follo
     },
     [readExplain, reloadResults],
   )
-  const { notice, listNotice, clearNotices, readOnly, openConfirm, followUp, rereadRef, windows } = useReportWindows({ patient, accessReason, table, detail, openReportId, reload, canConfirm, followUps, visit })
+  const { notice, listNotice, clearNotices, readOnly, openConfirm, followUp, showFollowUps, rereadRef, windows } = useReportWindows({ patient, accessReason, table, detail, openReportId, reload, canConfirm, followUps, visit })
   const handledOpen = useRef(openCount)
   const listRef = useRef<HTMLUListElement>(null)
   const rowRefs = useRef(new Map<string, HTMLLIElement>())
@@ -204,7 +203,7 @@ export function LabResultsExam({ patient, canConfirm, accessReason = null, follo
   const today = todayIso()
   // 取り込めていない訂正の件数の行（13.3。期間によらず、報告の並びの上に注意の形で。採取日を3件まで）。
   const blocked = [...table.table.reports].filter((r) => r.blockedCorrection !== null).sort((a, b) => b.collectedOn.localeCompare(a.collectedOn))
-  // 受診時に説明する結果の行の採取日（13.7 の5）。押すと、その報告を開く。1つの報告に2件あっても、日付は1つ
+  // 受診時に説明する結果の行の採取日（13.7 の5）。押すと、その報告を開いて、対応の欄を見える位置へ送る。1つの報告に2件あっても、日付は1つ
   const explainReports = explain.kind === 'ok' ? reports.flatMap((r) => (explain.items.some((f) => f.reportId === r.reportId) ? [{ reportId: r.reportId, collectedOn: r.collectedOn }] : [])) : []
   const openSummary: LabReportSummary | undefined = reports.find((r) => r.reportId === openReportId)
   const pendingLeft = reports.some((r) => r.reviewState !== 'reviewed' && r.reportId !== openReportId)
@@ -240,7 +239,9 @@ export function LabResultsExam({ patient, canConfirm, accessReason = null, follo
               className={styles.colButton}
               onClick={() => {
                 clearNotices()
-                void openReport(f.reportId)
+                showFollowUps(f.reportId)
+                // もう開いている報告は読み直さず、対応の欄へ送るだけにする
+                if (f.reportId !== openReportId || detail.kind !== 'ok') void openReport(f.reportId)
               }}
             >
               採取 {formatDate(f.collectedOn).slice(5)}
@@ -249,7 +250,6 @@ export function LabResultsExam({ patient, canConfirm, accessReason = null, follo
         </p>
       )}
       {explain.kind === 'failed' && <p className={styles.caution}>受診時に説明する結果の件数を読み込めませんでした。［読み直す］を押してください。</p>}
-      <CandidatesNotice kind="lab" />
       {blocked.length > 0 && (
         <p className={styles.caution}>
           取り込めていない訂正あり {blocked.length}件（

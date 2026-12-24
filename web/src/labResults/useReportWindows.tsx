@@ -3,7 +3,7 @@
 // - 窓は、開いたときの報告の写しを持ち、開くたびに作り直す（前の報告・前の患者の入力を持ち越さない。HZ-570）。患者が変わったら閉じる。
 // - 窓を閉じたら読み直し、読み直した「対応」の欄にフォーカスを置く。欄が出せなければ［読み直す］に置く（UI-7-6・FS-7）。
 // - 記録できたか分からないまま閉じたときは、読み直した欄で確かめるよう伝える（黙って「対応の指示なし」に見せない。HZ-575）。
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { getPatientFollowUps, type FollowUpSummary } from '../labFollowUps/api'
 import { ExplainDialog, type ExplainOutcome } from '../labFollowUps/ExplainDialog'
 import type { FollowUpActions } from '../labFollowUps/FollowUpLines'
@@ -58,12 +58,23 @@ export type ReportWindows = {
   readonly readOnly: boolean
   readonly openConfirm: () => void
   readonly followUp: FollowUpActions | undefined
+  /** この報告が開いたら（もう開いていればすぐ）、対応の欄を見える位置に送ってフォーカスを移す（件数の行の［採取 …］）。 */
+  readonly showFollowUps: (reportId: string) => void
   readonly rereadRef: RefObject<HTMLButtonElement | null>
   readonly windows: ReactNode
 }
 
 const unknownInstruct = '対応の指示を記録できたか分かりません。「対応」の欄に指示が出ているかを確かめてください。'
 const unknownExplain = '説明したと記録できたか分かりません。「対応」の欄の状態を確かめてください。'
+
+/** 対応の欄はメモが長いと区画より高くなる。欄の全体でなく最初の行だけを、見える位置に送る。留めた見出しは、印・知らせ・折り返しで高さが変わるので、その場で測って、下に隠れない分を空ける。 */
+function showFirstLine(lines: HTMLElement) {
+  const first = lines.firstElementChild
+  if (!(first instanceof HTMLElement)) return
+  const head = lines.closest('article')?.querySelector('header')
+  if (head != null) first.style.scrollMarginTop = `calc(${head.offsetHeight}px + var(--zero-space-2))`
+  first.scrollIntoView?.({ block: 'nearest' })
+}
 
 export function useReportWindows({ patient, accessReason, table, detail, openReportId, reload, canConfirm, followUps, visit, onReviewed }: Args): ReportWindows {
   const [win, setWin] = useState<Window | null>(null)
@@ -108,13 +119,36 @@ export function useReportWindows({ patient, accessReason, table, detail, openRep
     if (!wantFocus.current || win !== null || table.kind === 'loading' || detail.kind === 'loading') return
     wantFocus.current = false
     if (document.activeElement !== null && document.activeElement !== document.body) return
-    // 対応の欄はメモが長いと区画より高くなる。欄の全体でなく最初の行だけを、見える位置に送る（留めた見出しと、その中の知らせの下に出る）
     const lines = linesRef.current
     if (lines === null) rereadRef.current?.focus()
     else {
       lines.focus({ preventScroll: true })
-      lines.firstElementChild?.scrollIntoView?.({ block: 'nearest' })
+      showFirstLine(lines)
     }
+  })
+
+  /** 件数の行の［採取 …］の求め。押した報告が開いてから、一度だけ当てる。別の報告に替わったら捨てる。 */
+  const wantLines = useRef<{ readonly reportId: string; readonly from: Element | null } | null>(null)
+  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  const showFollowUps = (reportId: string) => {
+    wantLines.current = { reportId, from: document.activeElement }
+    redraw() // 報告がもう開いていても、下の効果を動かす
+  }
+  useEffect(() => {
+    const want = wantLines.current
+    if (want === null) return
+    if (want.reportId !== openReportId) {
+      wantLines.current = null
+      return
+    }
+    if (table.kind === 'loading' || detail.kind === 'loading') return
+    wantLines.current = null
+    const lines = linesRef.current
+    if (lines === null) return
+    showFirstLine(lines)
+    // 読み込みの間に、書いている欄などへ移っていたら、フォーカスを奪わない
+    const now = document.activeElement
+    if (now === null || now === document.body || now === want.from) lines.focus({ preventScroll: true })
   })
 
   const clearNotices = () => {
@@ -222,5 +256,5 @@ export function useReportWindows({ patient, accessReason, table, detail, openRep
       <ExplainDialog key={w.n} patient={patient} followUp={w.followUp} collectedOn={w.detail.collectedOn} visit={here} onClose={(o) => void explainDone(w.detail.reportId, o)} />
     ) : null
 
-  return { notice, listNotice, clearNotices, readOnly, openConfirm: () => open({ kind: 'confirm', items }), followUp, rereadRef, windows }
+  return { notice, listNotice, clearNotices, readOnly, openConfirm: () => open({ kind: 'confirm', items }), followUp, showFollowUps, rereadRef, windows }
 }

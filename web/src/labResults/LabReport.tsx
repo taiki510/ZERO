@@ -16,6 +16,7 @@ import { formatBirth, sexLabels } from '../patients/format'
 import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDate, formatDateOf, formatDateTime, formatTime, Notice, PatientNumber, StateLabel, Table, ZeroLook } from '../ui'
 import { postReview, type LabReportDetail, type LabValue, type ReviewState } from './api'
 import { alreadyReviewedText, blockedReasonText, correctionText, followUpsAboveText, linkChangedText, referenceText, reviewHistoryLine } from './labText'
+import { CandidatesNotice } from '../records/QuotationParts'
 import { QuoteButton } from '../records/QuoteButton'
 import quoteStyles from '../records/quotations.module.css'
 import styles from './labResults.module.css'
@@ -192,6 +193,8 @@ export function ReportView({ detail, when, canConfirm, onConfirm, previous, noti
       {/* 対応の欄は留める見出しに入れない：メモは500字まで入り、留めると値と取り込めていない訂正の囲みを覆って読めなくなる（PR #1090 の臨床安全 S1・画面 U3） */}
       {followUp !== undefined && detail.reviewState === 'reviewed' && <FollowUpLines {...followUp} />}
       {link !== null && <p className={styles.muted}>{link}</p>}
+      {/* 引用の案内は、使う場所（値の並び）のすぐ前に置く。報告の並びの上に置くと、対応の欄のボタンを画面の外へ押し下げる（V-12。PR #1090 の画面 U4） */}
+      {quotable && <CandidatesNotice kind="lab" />}
       <ul className={styles.items}>
         {detail.items.map((v) => {
           const prev = previous?.(v)

@@ -3,6 +3,7 @@
 //   臨床安全 S1・画面 U3：対応の指示のメモが長くても、検査の値と取り込めていない訂正の囲みが、スクロールで全部読める。
 //   画面 U1：確認し直す窓を開いた直後に、「この報告への対応」があることと、患者に伝えた件数が見える。
 //   コード M1・動作確認 M1：端末の時計がサーバーより進んでいても、「いま説明した」を記録できる。
+//   画面 U4・動作確認 M3：診察中の受付でも、［受診時に説明したと記録する］が見える（開いた直後、または［採取 …］を1回押した後）。
 //   画面 U2：連絡の試み・［見たと記録する］が失敗しても、フォーカスがページの外（body）に落ちず、続けて Enter で送り直せる。
 // 患者・受付・報告・訂正・指示は、どれも API で作った実データ（応答は差し替えない）。架空の患者・架空の検査会社・架空の検査だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e lab-followups-reading
@@ -73,7 +74,7 @@ async function start(page: Page): Promise<void> {
 }
 
 /** 管理者と医事職員の準備：検査会社と、今日の受付のある患者1人。医事職員のログインのまま返す。 */
-async function prepare(page: Page): Promise<{ source: string; p: Person; reviewer: string; kana: string }> {
+async function prepare(page: Page, name = NAME, given = 'アキヒコ'): Promise<{ source: string; p: Person; reviewer: string; kana: string }> {
   await start(page)
   await loginByScreen(page, 'dev-admin')
   const source = `G${pick('ABCDEFGHJKLMNPQRSTUVWXYZ23456789', 6)}`
@@ -82,8 +83,8 @@ async function prepare(page: Page): Promise<{ source: string; p: Person; reviewe
   await loginByScreen(page, 'dev-clerk')
   const options = (await apiOk(page, 'GET', '/api/reception/options')) as { departments: { id: string; name: string }[]; physicians: { staffId: string; displayName: string }[] }
   const reviewer = options.physicians.find((x) => x.displayName === '架空 医師')!.staffId
-  const kana = `カクウ${pick('アイウエオカキクケコサシスセソタチツテト', 4)} アキヒコ`
-  const made = await apiOk(page, 'POST', '/api/patients', { requestId: crypto.randomUUID(), name: NAME, nameKana: kana, birthDate: BIRTH, sex: 'male', postalCode: null, address: null, phone: null })
+  const kana = `カクウ${pick('アイウエオカキクケコサシスセソタチツテト', 4)} ${given}`
+  const made = await apiOk(page, 'POST', '/api/patients', { requestId: crypto.randomUUID(), name, nameKana: kana, birthDate: BIRTH, sex: 'male', postalCode: null, address: null, phone: null })
   const patientId = String(made.patientId)
   await apiOk(page, 'POST', '/api/encounters', { requestId: crypto.randomUUID(), patientId, departmentId: options.departments.find((x) => x.name === '内科')!.id, attendingPhysician: reviewer, visitKind: 'first', identityLinkAcknowledged: false })
   const read = await apiOk(page, 'GET', `/api/patients/${patientId}`)
@@ -91,11 +92,11 @@ async function prepare(page: Page): Promise<{ source: string; p: Person; reviewe
 }
 
 /** 架空の検査会社のファイルを取り込む。同じ受付番号でもう一度送ると訂正になる（birthDate を変えると、患者の情報が違う訂正として拒まれる）。 */
-async function send(page: Page, source: string, accession: string, kana: string, collectedOn: string, over: { hba1c?: string; birthDate?: string } = {}): Promise<number> {
+async function send(page: Page, source: string, accession: string, kana: string, collectedOn: string, over: { hba1c?: string; birthDate?: string; name?: string } = {}): Promise<number> {
   const file = [
     `H,ZLR,1,${source},B-${crypto.randomUUID().slice(0, 8)},${collectedOn}T09:00:00+09:00`,
     ...ITEMS.map(([code, name, value, unit, low, high, flag]) =>
-      ['R', accession, '', '', NAME, kana, over.birthDate ?? BIRTH, 'M', collectedOn, collectedOn, code, name, 'N', code === 'HBA1C' ? (over.hba1c ?? value) : value, unit, low, high, '', flag].join(','),
+      ['R', accession, '', '', over.name ?? NAME, kana, over.birthDate ?? BIRTH, 'M', collectedOn, collectedOn, code, name, 'N', code === 'HBA1C' ? (over.hba1c ?? value) : value, unit, low, high, '', flag].join(','),
     ),
     `T,${ITEMS.length}`,
     '',
@@ -109,8 +110,8 @@ async function send(page: Page, source: string, accession: string, kana: string,
   return imported.status()
 }
 
-async function importAndLink(page: Page, source: string, accession: string, kana: string, collectedOn: string, p: Person, reviewer: string): Promise<string> {
-  expect(await send(page, source, accession, kana, collectedOn), '架空の検査結果の取り込み').toBeLessThan(400)
+async function importAndLink(page: Page, source: string, accession: string, kana: string, collectedOn: string, p: Person, reviewer: string, name = NAME): Promise<string> {
+  expect(await send(page, source, accession, kana, collectedOn, { name }), '架空の検査結果の取り込み').toBeLessThan(400)
   const items = (await apiOk(page, 'GET', '/api/lab-reports/unmatched?limit=500')).items as { reportId: string; accessionNo: string }[]
   const reportId = items.find((x) => x.accessionNo === accession)?.reportId
   expect(reportId, `取り込んだ報告 ${accession} が結び付け待ちにない`).toBeDefined()
@@ -331,4 +332,90 @@ test('FS-7・UI-7-6（PR #1090 の画面 U2）：看護師・キーボード。�
 
   const detail = await apiOk(page, 'GET', `/api/patients/${p.patientId}/lab-followups/${id}`)
   expect(detail.attemptCount, '連絡の試みは1件だけ残る').toBe(1)
+})
+
+// 診察中の受付（V-12。PR #1090 の画面 U4・動作確認 M3）。下書きを保存する前は引用の案内が出て、氏名が長いと見出しの行が2行になり、受付済みの受付より対応の欄が下がる。
+const consult = async (page: Page, p: Person) => {
+  await openLabTab(page, p)
+  await page.getByRole('button', { name: '診察を始める' }).first().click()
+  await expect(page.getByRole('button', { name: '状態を戻す' })).toBeVisible()
+}
+const explainLine = (page: Page) => page.getByText(/受診時に説明する結果：\s*1件/).last()
+const explainButton = (page: Page, day: string) => report(page, day).getByRole('button', { name: '受診時に説明したと記録する' })
+const writeDraft = async (page: Page) => {
+  await page.getByRole('textbox', { name: /^S（/ }).fill('架空の訴え')
+  await expect(page.locator('.save-state')).toContainText('保存しました', { timeout: 15_000 })
+}
+
+test('V-12・K-13（診察中・氏名が短い・緊急の印のある報告1件だけ）：医師・1366×768 と 1366×660・下書きなしと下書きあり。検査結果のタブを開いた直後に、件数の行と［受診時に説明したと記録する］の全体が見える', async ({ page }) => {
+  const { source, p, reviewer, kana } = await prepare(page)
+  const day = dayBefore(1)
+  const id = await importAndLink(page, source, `${source}-1`, kana, day, p, reviewer)
+  await logout(page)
+  await loginByScreen(page, 'dev-doctor')
+  await reviewAndInstruct(page, id, p, ['explain_at_visit'], memo51)
+  await consult(page, p)
+  for (const draft of ['下書きなし', '下書きあり']) {
+    if (draft === '下書きあり') await writeDraft(page)
+    else await expect(page.getByText(/［O欄に引用］は、記録を書き始めて下書きを保存すると使えます。/).filter({ visible: true }), '引用の案内が出ていない（最も押し下げる状態でない）').toHaveCount(1)
+    for (const size of SIZES) {
+      const at = `${size.width}×${size.height} 診察中・${draft}`
+      await page.setViewportSize(size)
+      await openLabTab(page, p)
+      await expect(report(page, day).getByRole('listitem')).toHaveCount(ITEMS.length)
+      await expectWhole(explainLine(page), `${at} 件数の行`)
+      await expectWhole(explainButton(page, day), `${at} ［受診時に説明したと記録する］`)
+      if (draft === '下書きなし' && size.height === 768) await snap(page, 'consult')
+    }
+  }
+})
+
+test('V-12・K-13（診察中・氏名が長い・報告5件（未確認4件）・メモ500字の指示3件・取り込めていない訂正の囲みだけ）：医師・1366×768 と 1366×660・下書きなしと下書きあり。件数の行が見え、［採取 …］を1回押すと、別の報告が開いていても、もう開いていて下へ送られていても、［受診時に説明したと記録する］の全体と、その種類・状態が見え、フォーカスが対応の欄に移る', async ({ page }) => {
+  const long = '架空小路 秋左衛門之介'
+  const { source, p, reviewer, kana } = await prepare(page, long, 'アキザエモンノスケ')
+  const days = [1, 8, 15, 22, 29].map(dayBefore)
+  const day = days[1]!
+  const ids: string[] = []
+  for (const [i, d] of days.entries()) ids.push(await importAndLink(page, source, `${source}-${i + 1}`, kana, d, p, reviewer, long))
+  await logout(page)
+  await loginByScreen(page, 'dev-doctor')
+  // メモ500字の指示が3件あり、「受診時に説明」が最後に出された（出された順では、ボタンが2件のメモの下になる）
+  await reviewAndInstruct(page, ids[1]!, p, ['phone', 'visit_guidance', 'explain_at_visit'], memo500)
+  await logout(page)
+  await loginByScreen(page, 'dev-clerk')
+  expect(await send(page, source, `${source}-2`, kana, day, { birthDate: '1959-05-22', name: long }), '患者の情報が違う訂正が拒まれていない').toBeGreaterThanOrEqual(400)
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor')
+  await consult(page, p)
+  for (const draft of ['下書きなし', '下書きあり']) {
+    if (draft === '下書きあり') await writeDraft(page)
+    for (const size of SIZES) {
+      const at = `${size.width}×${size.height} 診察中・${draft}`
+      await page.setViewportSize(size)
+      await openLabTab(page, p)
+      const go = page.getByRole('button', { name: `採取 ${slash(day).slice(5)}`, exact: true })
+      await expectWhole(explainLine(page), `${at} 件数の行`)
+      await expect(report(page, day), '指示のある報告が先に開いている（別の報告から開く確かめにならない）').toHaveCount(0)
+      const check = async (when: string) => {
+        await expect(report(page, day).locator(':focus')).toContainText('対応：')
+        await expectWhole(explainButton(page, day), `${at} ${when}［受診時に説明したと記録する］`)
+        await expectWhole(report(page, day).getByText('受診時に説明', { exact: true }), `${at} ${when}対応の種類`)
+        await expectWhole(report(page, day).getByText('対応待ち', { exact: true }).first(), `${at} ${when}対応の状態`)
+      }
+      await expect(page.getByRole('article', { name: /^検査結果 採取/ })).toHaveCount(1)
+      await go.click()
+      await check('別の報告から［採取 …］を押した後の')
+      if (draft === '下書きなし' && size.height === 768) await snap(page, 'consult-jump')
+      // 同じ報告を読み進めた後に、もう一度押す（前は、報告がもう開いていると何も動かなかった）
+      await report(page, day).getByRole('listitem').last().scrollIntoViewIfNeeded()
+      await go.click()
+      await check('もう開いている報告で［採取 …］を押した後の')
+      // 説明の窓は、そのまま次の Tab と Enter で開ける
+      await page.keyboard.press('Tab')
+      await expect(explainButton(page, day)).toBeFocused()
+      await page.keyboard.press('Enter')
+      await page.getByRole('dialog', { name: '受診時に説明したと記録する' }).getByRole('button', { name: 'やめる' }).click()
+    }
+  }
 })

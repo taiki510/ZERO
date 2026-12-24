@@ -31,8 +31,10 @@ export function FollowUpLines({ items, explainHere, onInstruct, onExplain, ref }
         </p>
       </div>
     )
-  // 開いている指示を先に（3件までに切っても、これから対応する指示が隠れないように）
-  const sorted = [...items].sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)))
+  const canExplain = (f: FollowUpSummary) => onExplain !== undefined && explainHere && isOpen(f) && f.handling === 'explain_at_visit'
+  // この場で説明を記録できる指示、開いている指示の順に先に（3件までに切っても、ほかの指示のメモが長くても、これから対応する指示とボタンが隠れないように。V-12）
+  const order = (f: FollowUpSummary) => (canExplain(f) ? 0 : isOpen(f) ? 1 : 2)
+  const sorted = [...items].sort((a, b) => order(a) - order(b))
   const needsVisit = onExplain !== undefined && !explainHere && items.some((f) => isOpen(f) && f.handling === 'explain_at_visit')
   return (
     <div ref={ref} tabIndex={-1} className={styles.lines}>
@@ -47,8 +49,8 @@ export function FollowUpLines({ items, explainHere, onInstruct, onExplain, ref }
           <span>{f.name}</span>
           <StateLabel kind={followUpStateKind(f.state)}>{followUpStateText(f.state, f.linkUnlinked)}</StateLabel>
           {/* メモは500字まで入る。長いメモがボタンを画面の外へ押し出さないよう、ボタンはメモの前に置く（V-12） */}
-          {onExplain !== undefined && explainHere && isOpen(f) && f.handling === 'explain_at_visit' && (
-            <Button variant="heavy" onClick={() => onExplain(f)}>
+          {canExplain(f) && (
+            <Button variant="heavy" onClick={() => onExplain?.(f)}>
               受診時に説明したと記録する
             </Button>
           )}

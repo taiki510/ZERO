@@ -6,6 +6,9 @@ import type { PatientDetail } from '../patients/api'
 import type { LabReportDetail } from '../labResults/api'
 import { ConfirmDialog, ReportView } from '../labResults/LabReport'
 import { followUpsAboveText } from '../labResults/labText'
+import type { DetailState, TableState } from '../labResults/useLabResults'
+import { useReportWindows } from '../labResults/useReportWindows'
+import { QuoteContext } from '../records/quotationContext'
 import { Dialog } from '../ui'
 import type { FollowUpSummary } from './api'
 import { FollowUpLines } from './FollowUpLines'
@@ -100,6 +103,18 @@ describe('HZ-575・V-12 報告の対応の欄', () => {
     const button = screen.getByRole('button', { name: '受診時に説明したと記録する' })
     expect(button.compareDocumentPosition(screen.getByText(/長いメモ/)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
+
+  it('この場で説明を記録できる「受診時に説明」は、先に出された指示が3件あっても先頭に置く（ボタンが「ほか N件」やほかのメモの下に隠れない）。記録できない場所では、開いている指示を先にするだけ', () => {
+    const of = (name: string, handling: string, state = 'pending') => ({ ...target, followUpId: name, name, handling, state, linkUnlinked: null }) as unknown as FollowUpSummary
+    const items = [of('済んだ連絡', 'contact', 'completed'), of('電話で連絡', 'contact'), of('受診の案内', 'contact'), of('受診時に説明', 'explain_at_visit')]
+    const names = () => screen.getAllByText(/^(済んだ連絡|電話で連絡|受診の案内|受診時に説明)$/).map((x) => x.textContent)
+    render(<FollowUpLines items={items} explainHere onExplain={() => undefined} />)
+    expect(names()).toEqual(['受診時に説明', '電話で連絡', '受診の案内'])
+    expect(screen.getByRole('button', { name: '受診時に説明したと記録する' })).toBeTruthy()
+    cleanup()
+    render(<FollowUpLines items={items} explainHere={false} onExplain={() => undefined} />)
+    expect(names()).toEqual(['電話で連絡', '受診の案内', '受診時に説明'])
+  })
 })
 
 /** 架空の報告（1項目。取り込めていない訂正あり）。 */
@@ -129,6 +144,89 @@ describe('HZ-573・HZ-579 報告の対応の欄の置き場（PR #1090 の臨床
     expect(memo.compareDocumentPosition(screen.getByText('HbA1c')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     // 操作の結果の知らせは、留める見出しの中に残す（UI-6-9）
     expect(screen.getByText('指示しました（10:11）。').closest('header')).not.toBeNull()
+  })
+})
+
+describe('V-12・UI-7-6 引用の案内の置き場と、［採取 …］から対応の欄への移り方（PR #1090 の画面 U4・動作確認 M3）', () => {
+  const f = { ...target, handling: 'explain_at_visit', linkUnlinked: null } as unknown as FollowUpSummary
+
+  it('引用の案内は、対応の欄の後・値の前に出す（［受診時に説明したと記録する］を押し下げない）', () => {
+    render(
+      <QuoteContext value={{ candidates: { kind: 'off' } } as never}>
+        <ReportView detail={reportOf('reviewed')} canConfirm onConfirm={() => undefined} followUp={{ items: [f], explainHere: true, onExplain: () => undefined }} quotable />
+      </QuoteContext>,
+    )
+    const hint = screen.getByText(/下書きを保存すると使えます/)
+    expect(hint.compareDocumentPosition(screen.getByRole('button', { name: '受診時に説明したと記録する' })) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
+    expect(hint.compareDocumentPosition(screen.getByText('HbA1c')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  const scrolled = vi.fn()
+  const table = { kind: 'ok', at: new Date(), table: { reports: ['r-1', 'r-2'].map((reportId) => ({ reportId, followUps: [f] })) } } as unknown as TableState
+  const ok: DetailState = { kind: 'ok', detail: reportOf('reviewed') }
+  function Jump({ detail, openReportId }: { detail: DetailState; openReportId: string }) {
+    const { followUp, showFollowUps } = useReportWindows({ patient, accessReason: null, table, detail, openReportId, reload: async () => 'kept', canConfirm: true, followUps: { staffName: '架空 一郎' }, visit: null })
+    return (
+      <>
+        <button onClick={() => showFollowUps('r-1')}>採取 12/14</button>
+        <textarea aria-label="S" />
+        {detail.kind === 'ok' && followUp !== undefined && <div data-testid="report"><FollowUpLines {...followUp} /></div>}
+      </>
+    )
+  }
+  const press = () => {
+    const go = screen.getByRole('button', { name: '採取 12/14' })
+    go.focus()
+    fireEvent.click(go)
+  }
+  const inLines = () => screen.getByTestId('report').contains(document.activeElement)
+  const start = (detail: DetailState, openReportId = 'r-1') => {
+    scrolled.mockClear()
+    Element.prototype.scrollIntoView = scrolled
+    return render(<Jump detail={detail} openReportId={openReportId} />)
+  }
+  afterEach(() => {
+    delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
+  })
+
+  it('報告がもう開いていても、押せば対応の欄へ送り、フォーカスを移す。もう一度押しても同じ', () => {
+    start(ok)
+    for (const times of [1, 2]) {
+      press()
+      expect(scrolled).toHaveBeenCalledTimes(times)
+      expect(inLines()).toBe(true)
+    }
+  })
+
+  it('別の報告から開くときは、読み終わってから1回だけ送る。その後の描き直しでは動かさない', () => {
+    const view = start({ kind: 'loading' })
+    press()
+    expect(scrolled).not.toHaveBeenCalled()
+    view.rerender(<Jump detail={ok} openReportId="r-1" />)
+    expect(scrolled).toHaveBeenCalledTimes(1)
+    expect(inLines()).toBe(true)
+    screen.getByLabelText('S').focus()
+    view.rerender(<Jump detail={{ ...ok }} openReportId="r-1" />)
+    expect(scrolled).toHaveBeenCalledTimes(1)
+    expect(document.activeElement).toBe(screen.getByLabelText('S'))
+  })
+
+  it('読み込みの間に記録の欄へ移っていたら、フォーカスを奪わない（打っている文字が欄に入らなくなるのを防ぐ）', () => {
+    const view = start({ kind: 'loading' })
+    press()
+    screen.getByLabelText('S').focus()
+    view.rerender(<Jump detail={ok} openReportId="r-1" />)
+    expect(document.activeElement).toBe(screen.getByLabelText('S'))
+  })
+
+  it('読み込みの間に別の報告を選んだら、前の求めを捨てる', () => {
+    const view = start({ kind: 'loading' })
+    press()
+    view.rerender(<Jump detail={{ kind: 'loading' }} openReportId="r-2" />)
+    view.rerender(<Jump detail={ok} openReportId="r-2" />)
+    view.rerender(<Jump detail={ok} openReportId="r-1" />)
+    expect(scrolled).not.toHaveBeenCalled()
+    expect(inLines()).toBe(false)
   })
 })
 
