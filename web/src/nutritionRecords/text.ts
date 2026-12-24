@@ -63,9 +63,12 @@ export const isUnread = (state: string | null): boolean => state === 'unread' ||
 /** 医師に知らせる状態（未読・訂正あり・取消の未確かめ。左の列とタブの件数）。 */
 export const needsAttention = (state: string | null): boolean => isUnread(state) || state === 'voided_unacknowledged'
 
+/** 自分が書いた記録か（［訂正する］［取消にする］を出すかの補助）。 */
+export const isMine = (r: FinalizedRecord, myName: string): boolean => r.authoredByMe ?? r.author.displayName === myName
+
 /** 受付の中の札の並び：自分の記録、別の管理栄養士の記録の順。それぞれ、指導を始めた時刻の新しい順（15.2）。 */
 export function sortCards(records: readonly FinalizedRecord[], myName: string): FinalizedRecord[] {
-  const mine = (r: FinalizedRecord) => (r.author.displayName === myName ? 0 : 1)
+  const mine = (r: FinalizedRecord) => (isMine(r, myName) ? 0 : 1)
   return [...records].sort((a, b) => mine(a) - mine(b) || new Date(b.clinicalAt).getTime() - new Date(a.clinicalAt).getTime())
 }
 

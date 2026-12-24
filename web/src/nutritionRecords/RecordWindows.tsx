@@ -1,11 +1,12 @@
 // 栄養指導の記録の確かめの窓：確定・訂正の確定・取消・破棄（docs/specs/nutrition-records.md 15.6・15.7・15.11）。
 // 結果が分からないときは「していない」と言い切らず、同じ要求（同じ本文・同じ requestId）で確かめ直し、記録を読み直した状態で決める。
 import { useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { ForbiddenError, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { formatBirth, sexLabels } from '../patients/format'
 import type { NutritionRequestDetail } from '../nutritionRequests/api'
 import { WrittenText } from '../nutritionRequests/RequestParts'
-import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDateTime, formatTime, Mark, Notice, PatientNumber, TextArea } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDateTime, formatTime, Mark, Notice, PatientNumber, TextArea, ZeroLook } from '../ui'
 import { discardDraft, finalizeRecord, voidRecord, type EncounterView, type FinalizedRecord, type RequestLink } from './api'
 import { fieldLabels, isDirty, isStartTime, letterNames, letters, type Editing } from './draftEdit'
 import styles from './nutrition.module.css'
@@ -46,6 +47,8 @@ const titleOf = (w: RecordWindow): string => {
   return w.editing.versionNumber > 1 ? '訂正をやめる（下書きを破棄）' : '栄養指導の下書きを破棄する'
 }
 const actionOf = (w: RecordWindow): string => (w.kind === 'void' ? '取消にする' : w.kind === 'discard' ? '破棄する' : w.editing.versionNumber > 1 ? '訂正を確定する' : '確定する')
+
+const busyOf = (w: RecordWindow): string => (w.kind === 'void' ? '取消にしています…' : w.kind === 'discard' ? '破棄しています…' : '確定しています…')
 
 export function RecordWindowDialog({ window: w, patient, encounter, request, now, onCancel, onOutcome, onCheck, onFailure }: Props) {
   const [reason, setReason] = useState('')
@@ -101,43 +104,47 @@ export function RecordWindowDialog({ window: w, patient, encounter, request, now
     setSending(false)
   }
 
-  return (
-    <Dialog title={titleOf(w)} onCancel={sending || phase === 'unclear' ? undefined : onCancel} focusTitle>
-      <DialogPatient name={patient.name} nameKana={patient.nameKana} patientNumber={<PatientNumber value={patient.patientNumber} />} birth={formatBirth(patient.birthDate, patient.age)} sex={sexLabels[patient.sex]} />
-      <DialogContext>{encounterText(encounter, now)}</DialogContext>
-      {w.kind === 'finalize' && <FinalizeBody window={w} request={request} now={now} />}
-      {w.kind === 'void' && <VoidBody record={w.record} now={now} />}
-      {w.kind === 'discard' && <DiscardBody editing={w.editing} request={request} now={now} />}
-      {needsReason && (
-        <TextArea
-          label={w.kind === 'void' ? '取消の理由（必須。500文字まで）' : '破棄の理由（必須。500文字まで）'}
-          rows={2}
-          maxLength={500}
-          fill
-          readOnly={sending || phase === 'unclear'}
-          value={reason}
-          hint={w.kind === 'void' ? '取り違えた相手の患者の氏名・患者IDを書かないでください（理由は、この患者の記録を読める職員に見えます）。' : undefined}
-          onChange={(e) => setReason(e.target.value)}
+  // 窓は画面の外（body）に置く：スクロールする面の中に置くと、その面で切れる（EnrollDialog と同じ）
+  return createPortal(
+    <ZeroLook>
+      <Dialog title={titleOf(w)} onCancel={sending || phase === 'unclear' ? undefined : onCancel} focusTitle>
+        <DialogPatient name={patient.name} nameKana={patient.nameKana} patientNumber={<PatientNumber value={patient.patientNumber} />} birth={formatBirth(patient.birthDate, patient.age)} sex={sexLabels[patient.sex]} />
+        <DialogContext>{encounterText(encounter, now)}</DialogContext>
+        {w.kind === 'finalize' && <FinalizeBody window={w} request={request} now={now} />}
+        {w.kind === 'void' && <VoidBody record={w.record} now={now} />}
+        {w.kind === 'discard' && <DiscardBody editing={w.editing} request={request} now={now} />}
+        {needsReason && (
+          <TextArea
+            label={w.kind === 'void' ? '取消の理由（必須。500文字まで）' : '破棄の理由（必須。500文字まで）'}
+            rows={2}
+            maxLength={500}
+            fill
+            readOnly={sending || phase === 'unclear'}
+            value={reason}
+            hint={w.kind === 'void' ? '取り違えた相手の患者の氏名・患者IDを書かないでください（理由は、この患者の記録を読める職員に見えます）。' : undefined}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        )}
+        {phase === 'unclear' && (
+          <Notice kind="warning">
+            {word.unclear}［{word.check}］を押して、{word.state}を確かめてください。{checkFailed && 'まだ確かめられません。通信を確かめて、もう一度押してください。'}
+          </Notice>
+        )}
+        <DialogActions
+          cancel={
+            <Button disabled={sending} onClick={phase === 'unclear' ? () => onCheckLater() : onCancel}>
+              やめる
+            </Button>
+          }
+          action={
+            <Button variant="heavy" busy={sending} busyText={phase === 'unclear' ? '確かめています…' : busyOf(w)} disabled={needsReason && reason.trim() === ''} onClick={() => void run()}>
+              {phase === 'unclear' ? word.check : actionOf(w)}
+            </Button>
+          }
         />
-      )}
-      {phase === 'unclear' && (
-        <Notice kind="warning">
-          {word.unclear}［{word.check}］を押して、{word.state}を確かめてください。{checkFailed && 'まだ確かめられません。通信を確かめて、もう一度押してください。'}
-        </Notice>
-      )}
-      <DialogActions
-        cancel={
-          <Button disabled={sending} onClick={phase === 'unclear' ? () => onCheckLater() : onCancel}>
-            {phase === 'unclear' ? '閉じて読み直す' : 'やめる'}
-          </Button>
-        }
-        action={
-          <Button variant="heavy" busy={sending} disabled={needsReason && reason.trim() === ''} onClick={() => void run()}>
-            {phase === 'unclear' ? word.check : actionOf(w)}
-          </Button>
-        }
-      />
-    </Dialog>
+      </Dialog>
+    </ZeroLook>,
+    document.body,
   )
 
   /** 送り直さずに閉じる：閉じた後も、結果が分からないままの記録に操作させないよう、読み直した状態を出す。 */

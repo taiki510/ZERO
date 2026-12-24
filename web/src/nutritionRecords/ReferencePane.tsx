@@ -82,7 +82,13 @@ function RequestSection({ id, reads }: { id: string; reads: RequestReads }) {
         </span>
       </h2>
       {/* 取消された依頼の中身は、ここでは出さない（中身で指導させない。HZ-516） */}
-      {d.cancelled ? <p>{voidedText}</p> : <RequestTextList text={d} />}
+      {d.cancelled ? (
+        <p>{voidedText}</p>
+      ) : (
+        <div className={styles.refText}>
+          <RequestTextList text={d} />
+        </div>
+      )}
     </>
   )
 }
@@ -160,8 +166,7 @@ function Values({ patient, accessReason, onOpenLabResults }: { patient: PatientD
             {rows.map((r) => (
               <tr key={r.key}>
                 <th scope="row">
-                  {r.name}
-                  <span className={styles.row2}>{r.source}</span>
+                  {r.name} <span className={styles.sub}>{r.source}</span>
                 </th>
                 {Array.from({ length: pointsShown }, (_, i) => r.cells[i]).map((c, i) => (
                   <td key={c?.key ?? `none-${i}`}>
@@ -169,8 +174,7 @@ function Values({ patient, accessReason, onOpenLabResults }: { patient: PatientD
                       '―'
                     ) : (
                       <>
-                        <span className={styles.number}>{c.value}</span>
-                        <span className={styles.row2}>{c.day}</span>
+                        <span className={styles.number}>{c.value}</span> <span className={styles.sub}>{c.day}</span>
                         {c.marks.map((m) => (
                           <span key={m} className={styles.valueMark}>
                             {m}

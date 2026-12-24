@@ -7,7 +7,7 @@ import { Button, formatDateTime, StateLabel } from '../ui'
 import type { FinalizedRecord, MyDraft } from './api'
 import styles from './nutrition.module.css'
 import { RecordFacts, SoapList } from './RecordParts'
-import { sortCards, staffName } from './text'
+import { isMine, sortCards, staffName } from './text'
 
 type Props = {
   patient: PatientDetail
@@ -47,13 +47,14 @@ export function RecordCards(p: Props) {
 
 function LiveCard({ record: r, ...p }: Props & { record: FinalizedRecord }) {
   const [versionsOpen, setVersionsOpen] = useState(false)
-  const mine = staffName(r.author) === p.myName
+  const mine = isMine(r, p.myName)
+  const state = r.versionNumber >= 2 ? `訂正あり（第${r.versionNumber}版）` : '確定'
   const correcting = p.myDrafts.some((d) => d.recordId === r.recordId)
   return (
-    <article className={styles.card} data-record-id={r.recordId}>
+    <article className={styles.card} aria-label={`栄養指導の記録　${state}　${staffName(r.author)}`} data-record-id={r.recordId}>
       <div className={styles.cardHead}>
         <h2 tabIndex={-1} data-focus={`card:${r.recordId}`}>
-          {r.versionNumber >= 2 ? <StateLabel kind="corrected">{`訂正あり（第${r.versionNumber}版）`}</StateLabel> : <StateLabel kind="confirmed" />}
+          {r.versionNumber >= 2 ? <StateLabel kind="corrected">{state}</StateLabel> : <StateLabel kind="confirmed" />}
           <span>
             {staffName(r.author)}　{formatDateTime(r.finalizedAt)} 確定
           </span>
@@ -92,7 +93,7 @@ function VoidedCard({ record: r, ...p }: Props & { record: FinalizedRecord }) {
   const v = r.voiding
   if (v === null) return null
   return (
-    <article className={`${styles.card} ${styles.voided}`} data-record-id={r.recordId}>
+    <article className={`${styles.card} ${styles.voided}`} aria-label={`栄養指導の記録　取消　${staffName(r.author)}`} data-record-id={r.recordId}>
       <div className={styles.cardHead}>
         <h2 tabIndex={-1} data-focus={`card:${r.recordId}`}>
           <StateLabel kind="voided" />

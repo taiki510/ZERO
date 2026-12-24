@@ -212,6 +212,8 @@ export type FinalizedRecord = NutritionContent & {
   readonly versionNumber: number
   readonly finalizedAt: string
   readonly author: StaffRef
+  /** 書き手が今の職員か。応答にない（古いサーバー）ときは null で、表示名で見分ける。許可は書き込みの口が決める。 */
+  readonly authoredByMe: boolean | null
   readonly voiding: NutritionVoiding | null
   readonly nutritionRequest: RequestLink | null
 }
@@ -255,6 +257,7 @@ export const fetchEncounterRecords = (encounterId: string, accessReason: string 
           versionNumber: num(f.versionNumber, '版の番号'),
           finalizedAt: str(f.finalizedAt, '確定の日時'),
           author: parseStaff(f.author),
+          authoredByMe: typeof f.authoredByMe === 'boolean' ? f.authoredByMe : null,
           voiding: parseVoiding(f.voiding),
           nutritionRequest: parseRequestLink(f.nutritionRequest),
         }

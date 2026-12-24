@@ -481,6 +481,8 @@ internal static partial class RecordsEndpoints
                     versionId = v.Id.Value,
                     versionNumber = v.VersionNumber,
                     author = names(v.Author),
+                    // 書き手が今の職員か（画面が［訂正する］［取消にする］を出すかの補助。表示名では同じ氏名の職員と見分けられない。許可は書き込みの口が決める）。
+                    authoredByMe = record.Author == staff,
                     finalizedAt = v.FinalizedAt,
                     finalizedBy = names(v.FinalizedBy),
                     clinicalAt = v.ClinicalAt,

@@ -40,7 +40,7 @@ export function ReaderCard({ reader, headingRef }: { reader: RecordReader; headi
   const content = shown?.read.kind === 'ok' ? shown.read.value : null
   const voiding = record.voiding
   return (
-    <article className={voiding === null ? styles.card : `${styles.card} ${styles.voided}`} data-record-id={record.recordId}>
+    <article className={voiding === null ? styles.card : `${styles.card} ${styles.voided}`} aria-label="栄養指導の記録" data-record-id={record.recordId}>
       <div className={styles.cardHead}>
         <h2 ref={headingRef} tabIndex={-1}>
           <RecordState record={record} readAt={reader.readAt} />
