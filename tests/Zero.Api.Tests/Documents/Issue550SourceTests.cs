@@ -472,40 +472,94 @@ public sealed class Issue550SourceTests : Issue550Base
         Assert.Contains("治癒", await SourceTextAsync(doc, ended), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// 処方の行の、量の名前・数字・単位・基準が組で文に出て、同じ処方の処方箋の行（量の名前・分量・用法）と同じ書き方であること。
+    /// 期待値は処方箋の規則（prescription-slips.md 6.1・6.2）の文字そのもので書き、実際の処方箋の刷る前の見本（8.1 の preview）とも照らす。
+    /// 量の名前と分量、用法の各部分の間の区切り（空白・「：」・改行）だけは問わない。基準の語は、設計メモ 4節の「処方箋と同じ1つの関数を通す」により、原薬量は「【原薬量】」。
+    /// 処方箋なら刷れない行（1回量が求まらない・投与総量がない）は、見本にないことと、文から落ちずに、医師が入れた量の数字と「計算できない」「記載なし」が出ることを確かめる。
+    /// </summary>
     [Theory]
     [Trait("Req", "REQ-330")]
     [Trait("Hazard", "HZ-598")]
     [Trait("Hazard", "HZ-563")]
-    [InlineData("1回量・製剤量", "1回分量|1回量", "錠")]
-    [InlineData("1日量・製剤量", "1日分量|1日量", "錠")]
-    [InlineData("1回量・成分量", "成分量", "mg")]
-    [InlineData("時点ごと", "朝|朝食後", "単位")]
-    [InlineData("頓用", "投与総量|回分", "錠")]
-    [InlineData("1回量が求まらない", "計算できない", "錠")]
-    public async Task DOC35_HZ598_the_prescription_text_names_the_kind_and_the_basis_of_every_amount_and_drops_no_line(string form, string words, string unit)
+    [InlineData("1回量・製剤量", "1日分量", "4.5錠（製剤量）", "1回1.5錠（製剤量）", true)]
+    [InlineData("1日量・製剤量", "1日分量", "4.5錠（製剤量）", "1回1.5錠（製剤量）", true)]
+    [InlineData("1回量・成分量", "1日分量", "750mg【原薬量】", "1回250mg【原薬量】", true)]
+    [InlineData("時点ごと", "1日分量", "時点ごとに異なる", "1回 朝6単位・昼4単位・夕5単位（製剤量）", true)]
+    [InlineData("頓用", "1回分量", "1錠（製剤量）", "1回1錠（製剤量）", true)]
+    [InlineData("投与総量", "投与総量", "3キット（製剤量）", "1回 朝6単位・昼4単位・夕5単位（製剤量）", true)]
+    [InlineData("1回量が求まらない", "1日分量", "1錠（製剤量）", "1回量：計算できない", false)]
+    [InlineData("投与総量がない", "投与総量", "記載なし", "1回 朝6単位・昼4単位・夕5単位（製剤量）", false)]
+    public async Task DOC35_HZ598_HZ563_every_amount_is_written_with_its_name_number_unit_and_basis_as_on_the_prescription_slip_and_no_line_is_dropped(
+        string form, string label, string quantity, string once, bool printable)
     {
         var w = await WorldAsync();
+        var timed = PerTiming("unit", "product", ("morning", "6"), ("noon", "4"), ("evening", "5"));
         var line = form switch
         {
             "1回量・製剤量" => Line(w.Drugs, 2, DrugA, Uniform("1.5")),
             "1日量・製剤量" => Line(w.Drugs, 2, DrugA, Uniform("4.5", per: "daily")),
             "1回量・成分量" => Line(w.Drugs, 2, DrugA, Uniform("250", "mg", substance: "ingredient")),
-            "時点ごと" => Line(w.Drugs, 2, DrugInsulin, PerTiming("unit", "product", ("morning", "6"), ("noon", "4"), ("evening", "5"))),
+            "時点ごと" or "投与総量" or "投与総量がない" => Line(w.Drugs, 2, DrugInsulin, timed),
             "頓用" => Line(w.Drugs, 2, DrugA, Uniform("1"), Prn, "10", "times"),
             _ => Line(w.Drugs, 2, DrugA, Uniform("1", per: "daily"), Tid), // 1日1錠を3回に分けられない
         };
+        if (form.StartsWith("投与総量", StringComparison.Ordinal))
+        {
+            // 試験のマスタのインスリンは内服なので、注射にして投与総量の単位（キット）を付ける
+            await ExecAdminAsync("""
+                SET session_replication_role = replica;
+                UPDATE orders.drug SET route = 'injection' WHERE release_id = @r AND code = @c;
+                INSERT INTO orders.drug_total_unit (tenant_id, release_id, drug_code, unit_code, unit_label, decimals) VALUES (@t, @r, @c, 'kit', 'キット', 0);
+                """, ("t", w.Tenant), ("r", w.Drugs.DrugRelease), ("c", DrugInsulin));
+            line["total"] = new JsonObject { ["amount"] = "3", ["unit"] = "kit" };
+        }
+
         var (rx, revision) = await CreateRxOkAsync(w.Doctor, w.E1, w.P1);
-        revision = await SaveRxOkAsync(w.Doctor, rx, w.P1, w.E1, revision, Line(w.Drugs, 1, DrugZ, Uniform("1"), Qd, "28"), line);
+        revision = await SaveRxOkAsync(w.Doctor, rx, w.P1, w.E1, revision, Line(w.Drugs, 1, DrugZ, Uniform("2"), Qd, "28"), line);
         var source = new Src(RxSource, await FinalizeRxOkAsync(w.Doctor, rx, w.P1, w.E1, revision));
+        if (form == "投与総量がない")
+        {
+            // 投与総量を求める前に確定した行の形（今は確定で止まるので、後から消す。Issue541SlipContentTests の PS16 と同じ道）
+            await ExecAdminAsync("""
+                SET session_replication_role = replica;
+                UPDATE orders.prescription_line SET total_amount = NULL, total_unit = NULL, total_unit_decimals = NULL WHERE tenant_id = @t AND line_no = 2;
+                """, ("t", w.Tenant));
+        }
 
         var doc = await SaveDocAsync(w.Doctor, (await LetterAsync(w)).List("drugs", source));
 
-        var text = await SourceTextAsync(doc, source);
-        Assert.Contains("降圧薬Z錠", text, StringComparison.Ordinal);
-        Assert.Contains(form == "時点ごと" ? "架空インスリン注" : DrugAName, text, StringComparison.Ordinal); // 刷れない行も落ちない
-        Assert.True(words.Split('|').Any(word => text.Contains(word, StringComparison.Ordinal)), $"{form} の文に「{words}」がない：{text}");
-        Assert.Contains(unit, text, StringComparison.Ordinal);
-        Assert.Contains(form == "1回量・成分量" ? "成分量" : "製剤量", text, StringComparison.Ordinal); // 基準
+        var text = Packed(await SourceTextAsync(doc, source));
+        var (first, second) = (Packed("降圧薬Z錠"), Packed(form is "時点ごと" or "投与総量" or "投与総量がない" ? "架空インスリン注" : DrugAName));
+        var (at1, at2) = (text.IndexOf(first, StringComparison.Ordinal), text.IndexOf(second, StringComparison.Ordinal));
+        Assert.True(at1 >= 0 && at2 > at1, $"{form}：処方の行が落ちたか、順が違う：{text}"); // 刷れない行も落ちない
+        AssertAmounts(text[at1..at2], "1日分量", "2錠（製剤量）", "1回2錠（製剤量）"); // 別の行の量を拾わないよう、薬の名前で区切って見る
+        AssertAmounts(text[at2..], label, quantity, once);
+
+        // 同じ処方の処方箋（刷る前の見本）の行と、量の名前・分量・用法・日数か回数まで同じ
+        var slips = await ReadAsync(await w.Clerk.GetAsync($"{Enc}/{w.E1}/prescription-slips"));
+        var entry = slips["prescriptions"]!.AsArray().Single(x => (string?)x!["prescriptionId"] == rx)!;
+        var lines = entry["preview"]!["pages"]!.AsArray().SelectMany(p => p!["lines"]!.AsArray()).ToDictionary(l => (int)l!["lineNo"]!, l => l!);
+        Assert.Equal(printable ? [1, 2] : [1], lines.Keys.Order());
+        foreach (var (no, slip) in lines)
+        {
+            var part = no == 1 ? text[at1..at2] : text[at2..];
+            var (slipLabel, slipQuantity) = ((string)slip["quantityLabel"]!, (string)slip["quantityText"]!);
+            if (no == 2) Assert.Equal((label, true), (slipLabel, slipQuantity.StartsWith(quantity, StringComparison.Ordinal))); // 試験の期待値が処方箋と同じ
+            // 「（用法及び用量の欄）」は処方箋の欄を指す言葉なので、文書の文にあってもなくてもよい
+            AssertAmounts(part, slipLabel, slipQuantity.Replace("（用法及び用量の欄）", "", StringComparison.Ordinal), ((string)slip["directionsText"]!).Split('　'));
+        }
+    }
+
+    /// <summary>空白と改行を除く（区切りの違いだけを許す）。DB の行は JSON の文字なので、改行は「\n」と書かれている。</summary>
+    private static string Packed(string text) => System.Text.RegularExpressions.Regex.Replace(text.Replace("\\n", "", StringComparison.Ordinal), @"\s", "");
+
+    /// <summary>量の名前のすぐ後にその数字・単位・基準が続き、用法の側の各部分も文字のとおりに出る。</summary>
+    private static void AssertAmounts(string part, string label, string quantity, params string[] directions)
+    {
+        var pair = $"{System.Text.RegularExpressions.Regex.Escape(Packed(label))}[：:]?{System.Text.RegularExpressions.Regex.Escape(Packed(quantity))}";
+        Assert.True(System.Text.RegularExpressions.Regex.IsMatch(part, pair), $"「{label}」と「{quantity}」が組で出ていない：{part}");
+        foreach (var words in directions) Assert.True(part.Contains(Packed(words), StringComparison.Ordinal), $"「{words}」がない：{part}");
     }
 
     [Fact]
