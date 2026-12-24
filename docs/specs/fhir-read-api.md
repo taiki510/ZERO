@@ -189,7 +189,7 @@ internal sealed class FhirReadService
 - **知らない引数は 400**（FHIR の `handling=strict` と同じ扱い。黙って無視して広い結果を返さない）。`_count`・`_sort`・`_elements` も基本形では受け付けない。
 - **件数の上限**：1回の検索の結果は 500 件まで。超えるときは切り詰めずに 422 の OperationOutcome（`too-costly`）を返す（切り詰めた結果で「先の予定がない」と判定させないため）。400日の範囲の1人の予定・受診では、診療所の規模で超えない見込み。
 - 並び：`start`（受診は `period.start`）の古い順、同じなら ID の順。
-- `Patient?name=`・`birthdate=` などの名前での検索は入れない。台帳の登録の画面のチケット（`care-followup.md` 10節）で、検索の記録（`patient.searched` と同じ扱い）と一緒に決める。
+- `Patient?name=`・`birthdate=` などの名前での検索は入れない。台帳の登録の画面のチケット（`care-followup.md` 10節）で、検索の記録（`patient.searched` と同じ扱い）と一緒に決める。→ #557 で決めた（`care-enrollment.md` 5節、ADR-0062）。一覧を返す検索は入れず、`phonetic`・`birthdate` を `_summary=count` のときだけ受けて件数だけを返す。この節の表と 8.1 は実装の PR で揃える。
 
 ### 5.2 拡張（この設計では作らない）
 
@@ -549,3 +549,4 @@ Appointment（受入条件4）：
 - 2026-12-08：v0.4（#308 の実装。developer）。実装で決めた細部を16節に書いた。
 - 2026-12-08：13節の「抽出の読みをまとめる」の行を、#417 の設計メモ `fhir-read-batch.md` と ADR-0034 を指すようにした。
 - 2026-12-22：13節に、検査の指示と結果の有無の読み（#562）の行を足した。
+- 2026-12-24：5.1 の名前での検索の行に、#557 の設計（`care-enrollment.md`、ADR-0062）の行き先を書き足した。
