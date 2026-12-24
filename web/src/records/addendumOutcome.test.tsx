@@ -1,0 +1,236 @@
+// #658 の実装の試験：受入テスト（addendumCorrection・addendumUnsaved の acceptance）が触れていない場合分け。架空の患者だけを使う。
+// 結果が分からない保存・破棄・作成、済んだのに一覧を読み直せないとき、第1版の追記の引用の断り、離れる前の窓の文。
+// 偽のサーバーと探し方は受入テストと同じ addendumTestkit.test.tsx。
+import { cleanup, configure, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  addendum, bare400, button, correcting, dialog, draftCard, field, finalizedCard, json, labQuote, must, newDraft, noButton, noDialog, noticeWithFocus, openExam, openHistory, original, originalCard, press, problem, settle, type,
+  type Addendum, type World,
+} from './addendumTestkit.test'
+import { leaveExamLines } from './leaveExam'
+
+configure({ asyncUtilTimeout: 5000 })
+vi.setConfig({ testTimeout: 20000 })
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const label = '診療の日時 2026/11/20 10:00 の記録'
+const world = (addenda: Addendum[]): World => ({ originals: [original('r-1', 'e-1', '2026-11-20T01:00:00Z', '架空の訴え', { addenda })] })
+const draft = (id: string) => must(draftCard(id), `追記 ${id} の下書き`)
+const card = (id: string) => must(finalizedCard(id), `確定した追記 ${id}`)
+const record = () => originalCard('r-1')
+const isRead = (c: { method: string; url: string }) => c.method === 'GET' && c.url.startsWith('/api/record-history/')
+
+describe('#658 結果が分からない保存・破棄・作成（「できなかった」と言い切らない）', () => {
+  it('保存の応答がない：入力を残し、もう一度保存すると同じ revision で送る。1回目が届いていれば「さきほどの保存か、別の画面での保存」と出す', async () => {
+    const { server } = await openHistory(world([newDraft('a-9', { subjective: '保存した内容' })]))
+    type(field('a-9', 'S'), '新しい内容')
+    server.intercept = (c) => (c.url.endsWith('/draft') ? 'lost-after' : undefined)
+    await press(button(draft('a-9'), '下書きを保存する'))
+    await noticeWithFocus(() => draft('a-9'), '追記の下書きを保存できたかどうか確かめられませんでした。入力は残っています。')
+    expect(field('a-9', 'S').value).toBe('新しい内容')
+    server.intercept = null
+    await press(button(draft('a-9'), '下書きを保存する'))
+    expect(server.posts(/\/draft$/).map((c) => c.body.expectedRevision)).toEqual([1, 1])
+    await noticeWithFocus(() => draft('a-9'), 'この下書きは、さきほどの保存か、別の画面での保存で、サーバーの内容が変わっています。')
+    expect(field('a-9', 'S').value).toBe('新しい内容')
+    await press(button(draft('a-9'), '入力を捨てて読み直す'))
+    await waitFor(() => expect(document.activeElement).toBe(field('a-9', 'S')))
+    expect(field('a-9', 'S').value).toBe('新しい内容') // 1回目の保存がサーバーに届いていた
+    expect(button(draft('a-9'), '下書きを保存する').disabled).toBe(true)
+  })
+
+  it('［入力を捨てて読み直す］の読み直しが失敗した：入力を残し、書きかけのまま、もう一度押せる', async () => {
+    const { server, dirty } = await openHistory(world([newDraft('a-9', { subjective: '保存した内容' })]))
+    type(field('a-9', 'S'), 'この画面の内容')
+    must(must(server.find('a-9'), 'a-9').a.draft, '下書き').revision = 5
+    await press(button(draft('a-9'), '下書きを保存する'))
+    server.intercept = (c) => (isRead(c) ? json({}, 500) : undefined)
+    await press(button(draft('a-9'), '入力を捨てて読み直す'))
+    await noticeWithFocus(() => draft('a-9'), '一覧を読み直せませんでした。入力は残っています。')
+    expect(field('a-9', 'S').value).toBe('この画面の内容')
+    expect(dirty.at(-1)).toBe(true)
+    server.intercept = null
+    await press(button(draft('a-9'), '入力を捨てて読み直す'))
+    await waitFor(() => expect(field('a-9', 'S').value).toBe('保存した内容'))
+    expect(dirty.at(-1)).toBe(false)
+  })
+
+  it('もう生きていない下書き（409 draft-discarded）では、保存・確定・破棄の操作を出さない。読み直すと、なくなったことを追記の節に出す', async () => {
+    const { server } = await openHistory(world([newDraft('a-9', { subjective: '保存した内容' })]))
+    type(field('a-9', 'S'), 'この画面の内容')
+    Object.assign(must(server.find('a-9'), 'a-9').a, { draft: null, ended: 'discarded' })
+    await press(button(draft('a-9'), '下書きを保存する'))
+    for (const name of ['下書きを保存する', '確定へ進む', '追記の下書きを破棄する']) noButton(draft('a-9'), name)
+    await press(button(draft('a-9'), '入力を捨てて読み直す'))
+    expect(draftCard('a-9')).toBeNull()
+    await noticeWithFocus(record, 'この下書きは、もうありません。')
+  })
+
+  it.each([['届いた後に切れた', 'lost-after'], ['届く前に切れた', 'lost-before']] as const)('破棄の応答がない（%s）：言い切らず、もう一度破棄すると1回だけ破棄されて完了を出す', async (_, how) => {
+    const { server } = await openHistory(world([correcting(addendum('a-1', { objective: '所見' }))]))
+    const send = async () => {
+      await press(button(draft('a-1'), '訂正の下書きを破棄する'))
+      const d = await dialog('訂正の下書きを破棄する')
+      type(within(d).getByLabelText(/破棄の理由/), '架空の理由')
+      await press(button(d, '破棄する'))
+    }
+    server.intercept = (c) => (c.url.endsWith('/discard') ? how : undefined)
+    await send()
+    await noticeWithFocus(() => draft('a-1'), '下書きを破棄できたかどうか確かめられませんでした。')
+    server.intercept = null
+    await send()
+    await noticeWithFocus(record, '訂正の下書きを破棄しました。今の追記は第1版のままです。')
+    expect(draftCard('a-1')).toBeNull()
+  })
+
+  it.each([['503', () => problem(503, 'commit-outcome-unknown')], ['符号のない 400', bare400]] as const)('［追記する］の結果が分からない（%s）：もう一度押すと同じ requestId で送り、下書きは1つだけ', async (_, how) => {
+    const { server } = await openHistory(world([]))
+    server.intercept = (c) => (c.url.endsWith('/addenda') ? how() : undefined)
+    await press(button(record(), '追記する'))
+    await noticeWithFocus(record, '追記を始められたかどうか確かめられませんでした。もう一度［追記する］を押してください')
+    server.intercept = null
+    await press(button(record(), '追記する'))
+    const [first, second] = server.posts(/\/addenda$/)
+    expect(second.body).toEqual(first.body)
+    expect(document.querySelectorAll('.addendum-draft')).toHaveLength(1)
+  })
+
+  it('確定の結果が分からないまま窓を閉じ、開き直して確定しても、同じ requestId で送る', async () => {
+    const { server } = await openHistory(world([newDraft('a-9', { subjective: '電話の内容' })]))
+    await press(button(draft('a-9'), '確定へ進む'))
+    server.intercept = (c) => (c.url.endsWith('/finalize') ? 'lost-before' : undefined)
+    await press(button(await dialog('追記を確定する'), '確定する'))
+    server.intercept = null
+    await press(button(await dialog('追記を確定する'), 'やめる'))
+    noDialog()
+    await noticeWithFocus(() => draft('a-9'), 'この下書きは、読み直した時点ではまだ確定されていません。')
+    await press(button(draft('a-9'), '確定へ進む'))
+    await press(button(await dialog('追記を確定する'), '確定する'))
+    const [first, second] = server.posts(/\/finalize$/)
+    expect(second.body).toEqual(first.body)
+    await noticeWithFocus(record, `${label}への追記を確定しました。`)
+  })
+
+  it('確かめ直しも分からない（404）：［一覧を読み直す］で、サーバーで済んでいた確定を出し、知らせにフォーカスを移す', async () => {
+    const { server } = await openHistory(world([newDraft('a-9', { subjective: '電話の内容' })]))
+    await press(button(draft('a-9'), '確定へ進む'))
+    server.intercept = (c) => (c.url.endsWith('/finalize') ? 'lost-after' : undefined)
+    await press(button(await dialog('追記を確定する'), '確定する'))
+    server.intercept = (c) => (c.url.endsWith('/finalize') ? json({}, 404) : undefined)
+    await press(button(await dialog('追記を確定する'), '確定されたか確かめる'))
+    await press(button(await dialog('追記を確定する'), '一覧を読み直す'))
+    noDialog()
+    expect(card('a-9').textContent).toContain('電話の内容')
+    await noticeWithFocus(record, 'への追記の下書きは、確定されたか破棄されています。')
+  })
+})
+
+describe('#658 済んだのに、一覧を読み直せないとき（画面H）', () => {
+  it('訂正の下書きができた：まだ出ていないと出し、読み直せたら、その知らせを消して書く欄にフォーカスを移す', async () => {
+    const { server } = await openHistory(world([addendum('a-1', { objective: '所見' })]))
+    server.intercept = (c) => (isRead(c) ? json({}, 500) : undefined)
+    await press(button(card('a-1'), 'この追記を訂正する'))
+    const pending = `${label}への追記の訂正の下書きはできましたが、一覧を読み直せなかったため、まだ出ていません。`
+    await noticeWithFocus(record, pending)
+    expect(document.body.textContent).not.toContain('書きかけの追記は残っています。') // 書きかけがないときは書かない
+    server.intercept = null
+    await press(button(document.body, 'もう一度読み直す'))
+    expect(document.body.textContent).not.toContain(pending)
+    await waitFor(() => expect(document.activeElement).toBe(field('a-1', 'O')))
+  })
+
+  it('追記を取消した：前の一覧の追記に「取消しました」と出し、訂正も取消も出さない。読み直せたら、フォーカスは見出し', async () => {
+    const { server } = await openHistory(world([addendum('a-1', { objective: '所見' })]))
+    await press(button(card('a-1'), 'この追記を取消にする'))
+    const d = await dialog('追記を取消にする')
+    type(within(d).getByLabelText(/取消の理由/), '架空の理由')
+    server.intercept = (c) => (isRead(c) ? json({}, 500) : undefined)
+    await press(button(d, '取消にする'))
+    await noticeWithFocus(record, 'を取消しました。元の記録は変わりません。')
+    expect(card('a-1').textContent).toContain('この追記は取消しました（一覧はまだ読み直せていません）。')
+    noButton(card('a-1'), 'この追記を訂正する')
+    noButton(card('a-1'), 'この追記を取消にする')
+    server.intercept = null
+    await press(button(document.body, 'もう一度読み直す'))
+    expect(finalizedCard('a-1')).toBeNull()
+    await waitFor(() => expect(document.activeElement).toBe(document.getElementById('history-screen-title')))
+  })
+
+  it('後の読み直しに追い越された読み直しは、失敗と扱わない', async () => {
+    const { server } = await openHistory(world([addendum('a-1', { objective: '所見' })]))
+    let release: () => void = () => undefined
+    const held = new Promise<void>((r) => (release = r))
+    let n = 0
+    server.intercept = async (c) => {
+      if (isRead(c) && ++n === 1) await held // 1つ目の読み直しだけ遅らせる
+      return undefined
+    }
+    await press(button(card('a-1'), 'この追記を訂正する')) // 訂正の下書きができ、読み直しが遅れている
+    await press(button(card('a-1'), 'この追記を取消にする'))
+    const d = await dialog('追記を取消にする')
+    type(within(d).getByLabelText(/取消の理由/), '架空の理由')
+    await press(button(d, '取消にする')) // 409 open-draft-exists の後の読み直しが先に終わる
+    await waitFor(() => expect(draftCard('a-1')).not.toBeNull())
+    release()
+    await settle()
+    expect(document.body.textContent).not.toContain('まだ出ていません')
+    expect(document.body.textContent).not.toContain('過去の記録を読み直しています')
+    expect(draft('a-1')).toBeTruthy()
+  })
+
+  it('取消した追記の件数が数でなければ、0件と読まずに読みの失敗にする', async () => {
+    const { server } = await openHistory(world([addendum('a-1', { objective: '所見' })]))
+    server.intercept = async (c) => {
+      if (!isRead(c)) return undefined
+      server.intercept = null
+      const h = (await (await fetch(c.url)).json()) as { records: Record<string, unknown>[] }
+      return json({ ...h, records: h.records.map((r) => ({ ...r, voidedAddendumCount: 'x' })) })
+    }
+    await press(button(record(), '追記する'))
+    await waitFor(() => expect(document.body.textContent).toContain('過去の記録を読み直せませんでした。'))
+  })
+})
+
+describe('#658 追記の引用：できない操作を頼まない（画面の設計 5節、HZ-528）', () => {
+  const gone = labQuote('2', 'LDLコレステロール', '112', { unit: 'mg/dL', sourceState: 'withdrawn' })
+
+  it('新しい追記（第1版）では、下書きを破棄して追記し直すよう案内する。「この引用を外してください」と書かない', async () => {
+    const { server } = await openHistory(world([newDraft('a-9', { subjective: '電話の内容' }, { quotations: [gone] })]))
+    expect(draft('a-9').textContent).toContain('引用した値 1件（追記の画面では、引用を足す・外すことはできません）')
+    await press(button(draft('a-9'), '確定へ進む'))
+    const d = await dialog('追記を確定する')
+    expect(d.textContent).toContain('この追記は確定できません。追記の画面では引用を外せません。下書きを破棄して、新しく追記してください。')
+    expect(d.textContent).not.toContain('この引用を外してください')
+    expect(button(d, '確定する').disabled).toBe(true)
+    expect(server.posts(/\/finalize$/)).toHaveLength(0)
+  })
+
+  it('確定した追記の、取り消された検査結果の引用では、「訂正してください」でなく、取消して追記し直すと書く', async () => {
+    const a = addendum('a-1', { subjective: '電話の内容' })
+    a.versions[0].quotations = [gone]
+    await openExam(world([a]))
+    expect(card('a-1').textContent).toContain('直すときは、書いた医師がこの追記を取消してから、正しい内容で新しく追記してください。')
+    expect(card('a-1').textContent).not.toContain('記録を直すときは訂正してください。')
+  })
+})
+
+describe('#658 診察画面を離れる前の窓の文（残っているものを全部。UI-3-8）', () => {
+  it('1つだけなら今までと同じ1つの文。2つ以上なら1行ずつ並べ、「失われます」は最後に1回だけ', () => {
+    expect(leaveExamLines(['unsaved'], '離れると')).toEqual(['診察の記録の入力を、下書きとして保存できませんでした。離れると、保存していない入力は失われます。'])
+    expect(leaveExamLines(['addendum-input'], 'ログアウトすると')).toEqual(['追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。ログアウトすると、入れた内容は失われます。'])
+    const lines = leaveExamLines(['disease-unknown', 'unsaved', 'guide-input', 'addendum-input'], '離れると')
+    expect(lines).toHaveLength(5)
+    expect(lines[0]).toContain('先に病名のタブで［確定されたか確かめる］を押してください。') // 結果が分からないものが先頭
+    expect(lines.at(-1)).toBe('離れると、入れた内容は失われます。')
+    expect(lines.join('').match(/失われます/g)).toHaveLength(1)
+  })
+  it('結果が分からないものだけなら、「失われます」と書かず、先に確かめる操作を案内する', () => {
+    const lines = leaveExamLines(['disease-unknown', 'guide-unknown'], '離れると')
+    expect(lines).toHaveLength(2)
+    expect(lines.join('')).not.toContain('失われます')
+    expect(lines[1]).toContain('先に次回の目安のタブで［保存されたか確かめる］を押してください。')
+  })
+})
