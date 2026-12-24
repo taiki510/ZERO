@@ -37,6 +37,7 @@ public static class CareSupportModule
         services.AddScoped<CareSourceResolver>();
         services.AddScoped<CareSettingStore>();
         services.AddScoped<ITenantSettingWriter>(sp => sp.GetRequiredService<CareSettingStore>());
+        services.AddScoped<ITenantSettingListing>(sp => sp.GetRequiredService<CareSettingStore>());
         services.AddScoped<ExtractionService>();
         return services;
     }

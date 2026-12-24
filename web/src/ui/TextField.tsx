@@ -94,7 +94,11 @@ export function TextArea({ label, hint, error, unit, labelHidden, fill, classNam
   )
 }
 
-type SelectFieldProps = FrameProps & Omit<SelectHTMLAttributes<HTMLSelectElement>, 'id' | 'aria-invalid' | 'aria-describedby'>
+type SelectFieldProps = FrameProps &
+  Omit<SelectHTMLAttributes<HTMLSelectElement>, 'id' | 'aria-invalid' | 'aria-describedby'> & {
+    /** 欄の要素（開いた直後にフォーカスを置くなど）。 */
+    ref?: Ref<HTMLSelectElement>
+  }
 
 /** 選ぶ欄。 */
 export function SelectField({ label, hint, error, unit, labelHidden, className, children, ...rest }: SelectFieldProps) {
