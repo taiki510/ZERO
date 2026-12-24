@@ -433,6 +433,7 @@ internal static partial class PrescriptionsEndpoints
                     nameKana = banner?.NameKana,
                     // 同じ読みの患者を見分けて開くため（prescriptions-ui.md 14.9・14.15 の1、patients.md 5節）。読めないときは null のまま返し、印なしと言い切らない。
                     birthDate = banner?.BirthDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                    age = banner?.Age,
                     hasSameKana = banner?.HasSameKana,
                     encounterId = r.EncounterId,
                     serviceDate = dates[r.EncounterId]?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),

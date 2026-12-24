@@ -61,7 +61,7 @@ export const viewOfLine = (l: RxLine): LineView => ({
   note: l.note === '' ? '' : `補足：${l.note}`,
 })
 
-/** 行の全文（「架空の薬 1回量 1錠（製剤量） 1日2回 朝夕食後 28日分　補足：…」）。 */
+/** 行の全文（「架空の薬 1回量 1錠（製剤量） 1日2回 朝夕食後 28日分 補足：…」）。 */
 export const fullText = (v: LineView): string => [v.drug, v.dose, v.usage, v.duration, v.total, v.note].filter((t) => t !== '').join(' ')
 
 const parts = ['drug', 'dose', 'usage', 'duration', 'total', 'note'] as const

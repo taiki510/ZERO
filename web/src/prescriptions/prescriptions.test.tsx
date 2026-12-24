@@ -91,7 +91,7 @@ function show(status: 'in_examination' | 'accepted' = 'in_examination') {
     <PrescriptionPanel
       encounterId="e-1"
       patient={patient}
-      encounterStatus={status}
+      encounter={{ encounterId: 'e-1', patientId: 'p-1', status, serviceDate: '2026-12-15', acceptedAt: '2026-12-15T00:02:00Z', department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: { staffId: 's-1', displayName: '架空 一郎' } } as never}
       allergyText="アレルギー：未確認"
       onRereadAllergy={() => undefined}
       onSummary={() => undefined}
@@ -215,7 +215,7 @@ describe('#545 14.8・PR #924 の臨床安全の S1：記録を確定した後�
       <PrescriptionPanel
         encounterId="e-1"
         patient={patient}
-        encounterStatus={status}
+        encounter={{ encounterId: 'e-1', patientId: 'p-1', status, serviceDate: '2026-12-15', acceptedAt: '2026-12-15T00:02:00Z', department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: { staffId: 's-1', displayName: '架空 一郎' } } as never}
         allergyText="アレルギー：未確認"
         onRereadAllergy={() => undefined}
         onSummary={() => undefined}

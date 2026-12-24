@@ -534,6 +534,8 @@ export type OpenCorrection = {
   readonly name: string
   readonly nameKana: string
   readonly birthDate: string
+  /** サーバーが数えた年齢（画面では数えない）。応答になければ undefined で、生年月日だけを出す。 */
+  readonly age?: number
   readonly hasSameKana: boolean
   readonly encounterId: string
   readonly serviceDate: string
@@ -555,6 +557,7 @@ export const fetchOpenCorrections = (): Promise<ApiResult<OpenCorrection[]>> =>
         name: str(r.name, '氏名'),
         nameKana: str(r.nameKana, '氏名カナ'),
         birthDate: str(r.birthDate, '生年月日'),
+        ...(typeof r.age === 'number' ? { age: r.age } : {}),
         hasSameKana: r.hasSameKana === true,
         encounterId: str(r.encounterId, '受付ID'),
         serviceDate: str(r.serviceDate, '診療日'),

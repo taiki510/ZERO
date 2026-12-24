@@ -88,6 +88,11 @@
   grid-template-rows: minmax(0, 4.2fr) minmax(0, 1fr);
 }
 
+/* 1600px 未満で、診察終了以後かつ記録の下書きがないとき：記録は読むだけなので、指示の面（処方のカード）を広くする（prescriptions-ui.md 14.3） */
+.write.finished {
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1.7fr);
+}
+
 /* 参照の面・指示の面：タブの列を留め、中身だけがスクロールする */
 .pane {
   min-height: 0;

@@ -5,6 +5,7 @@ import { cleanup, configure, fireEvent, render, screen, within } from '@testing-
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from './Workspace'
+import { todayIso } from '../billing/receiptFormat'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
@@ -70,7 +71,7 @@ function fakeServer() {
       const enc = /^\/api\/encounters\/(e-[12])$/.exec(url)
       if (enc) {
         const id = enc[1]!
-        return json({ encounterId: id, patientId: 'p-1', serviceDate: '2026-12-04', acceptedAt: acceptedAtOf[id], department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'return', status: 'in_examination' })
+        return json({ encounterId: id, patientId: 'p-1', serviceDate: todayIso() /* 今日の受付（前の日の受付には「本日」と書かない。#1071） */, acceptedAt: acceptedAtOf[id], department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'return', status: 'in_examination' })
       }
       const list = /^\/api\/encounters\/(e-[12])\/records$/.exec(url)
       if (list && method === 'GET') return json({ encounterId: list[1], patientId: 'p-1', finalizedVersions: [], myDrafts: [], otherDrafts: [] })

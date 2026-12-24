@@ -268,6 +268,10 @@ export type EncounterRow = IdentityRow & NextVisitSummary & {
   /** 処方箋の対応（docs/specs/prescription-slips.md 17.9）：古い紙の始末が要る・訂正の後の版が刷り待ち。応答に項目がなければ undefined（印を出さない）。 */
   readonly prescriptionSlipSettlementRequired?: boolean
   readonly prescriptionSlipReissueRequired?: boolean
+  /** 確定した処方に、確定も破棄もしていない訂正の下書きがあるか（docs/specs/prescriptions-ui.md 14.11）。応答に項目がなければ undefined（「訂正はない」と読まない）。 */
+  readonly prescriptionCorrectionInProgress?: boolean
+  /** 確定した処方がすべて取消された受付か（同じ節）。出る受付はサーバーが決める。応答に項目がなければ undefined。 */
+  readonly prescriptionsAllCancelled?: boolean
   /** 予約から作った受付の予約（予約なしの受付は null。appointments.md 13.10）。 */
   readonly appointmentId: string | null
   /**
@@ -371,6 +375,8 @@ export function parseEncounterRow(value: unknown): EncounterRow {
     recordsAllVoided: r.recordsAllVoided === true,
     ...(typeof r.prescriptionSlipSettlementRequired === 'boolean' ? { prescriptionSlipSettlementRequired: r.prescriptionSlipSettlementRequired } : {}),
     ...(typeof r.prescriptionSlipReissueRequired === 'boolean' ? { prescriptionSlipReissueRequired: r.prescriptionSlipReissueRequired } : {}),
+    ...(typeof r.prescriptionCorrectionInProgress === 'boolean' ? { prescriptionCorrectionInProgress: r.prescriptionCorrectionInProgress } : {}),
+    ...(typeof r.prescriptionsAllCancelled === 'boolean' ? { prescriptionsAllCancelled: r.prescriptionsAllCancelled } : {}),
     appointmentId: typeof r.appointmentId === 'string' ? r.appointmentId : null,
     labDueCount: typeof r.labDueCount === 'number' && Number.isInteger(r.labDueCount) && r.labDueCount >= 0 ? r.labDueCount : null,
     eligibility: parseEligibility(r.eligibility),

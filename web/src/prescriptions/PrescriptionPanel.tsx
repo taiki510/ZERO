@@ -600,17 +600,16 @@ export function PrescriptionPanel({
     if (focusRequest === null || focusRequest.n === handledFocus.current || list.phase === 'loading') return
     handledFocus.current = focusRequest.n
     const id = focusRequest.correctionOf
-    if (id === null) {
-      focusSoon({ kind: 'first' })
-      return
-    }
-    if (list.phase !== 'ok') return
-    if (list.data.myDrafts.some((d) => d.prescriptionId === id && d.versionNumber > 1)) {
-      focusSoon({ kind: 'head', id })
-      return
-    }
-    say('この処方の訂正の下書きは、もうありません（別の画面で確定か破棄をしています）。', 'info')
-    focusSoon({ kind: 'notice' })
+    const gone = id !== null && list.phase === 'ok' && !list.data.myDrafts.some((d) => d.prescriptionId === id && d.versionNumber > 1)
+    const failed = list.phase !== 'ok'
+    void (async () => {
+      await Promise.resolve() // 描き終えた後に当てる
+      if (id === null) focusSoon({ kind: 'first' })
+      else if (gone) {
+        say('この処方の訂正の下書きは、もうありません（別の画面で確定か破棄をしています）。', 'info')
+        focusSoon({ kind: 'notice' })
+      } else if (!failed) focusSoon({ kind: 'head', id })
+    })()
   }, [focusRequest, list, focusSoon, say])
 
   const dirty = cards.some((c) => c.block === null && cardKey(c) !== c.savedKey)
