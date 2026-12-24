@@ -260,20 +260,24 @@ internal static class QuestionnaireWriteEndpoints
         }
 
         // 入力の確かめ（6.4 の4）：項目が有効（今の版にある項目は無効の後も持ち越せる）、同じ項目が2回ない、答えの形が項目の形と合う、長さ・制御文字
-        var items = await d.Store.RowsAsync(new NpgsqlCommand("SELECT id, kind, name, active FROM reception.questionnaire_item"), x => (Id: x.GetGuid(0), Kind: x.GetString(1), Name: x.GetString(2), Active: x.GetBoolean(3)), ct);
+        var items = await d.Store.RowsAsync(new NpgsqlCommand("SELECT id, kind, name, active, standard_kind FROM reception.questionnaire_item"),
+            x => (Id: x.GetGuid(0), Kind: x.GetString(1), Name: x.GetString(2), Active: x.GetBoolean(3), Standard: x.IsDBNull(4) ? null : x.GetString(4)), ct);
         var carried = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT a.item_id FROM reception.questionnaire_answer a JOIN reception.questionnaire_entry_version v ON v.tenant_id = a.tenant_id AND v.id = a.entry_version_id
             WHERE v.questionnaire_id = @q AND v.version_number = (SELECT max(version_number) FROM reception.questionnaire_entry_version WHERE questionnaire_id = @q)
             """), x => x.GetGuid(0), ct, ("q", questionnaireId));
         var byId = items.ToDictionary(i => i.Id);
         var seen = new HashSet<Guid>();
+        var seenStandard = new HashSet<string>(StringComparer.Ordinal);
         foreach (var a in answers)
         {
+            // 同じ標準の種類（使わなくしたアレルギーの項目と、新しいアレルギーの項目など）の答えも、1つの版に1つだけ（片方の「あり」が画面に出ないことを防ぐ。HZ-624）
             var ok = seen.Add(a.ItemId) && byId.TryGetValue(a.ItemId, out var item) && (item.Active || carried.Contains(a.ItemId))
+                && (item.Standard is null || seenStandard.Add(item.Standard))
                 && (item.Kind == "text"
                     ? a.Presence is null && a.Text is not null
                     : a.Presence is not null && Presences.Contains(a.Presence))
-                && (a.Text is null || (a.Text.Length is >= 1 and <= 1000 && !QuestionnaireBody.HasForbiddenControl(a.Text)));
+                && (a.Text is null || (a.Text.Length <= 1000 && a.Text.Trim().Length > 0 && !QuestionnaireBody.HasForbiddenControl(a.Text)));
             if (!ok)
             {
                 return await d.RefuseAsync(StatusCodes.Status400BadRequest, "questionnaire-answer-invalid", "答えの項目・形・長さが正しくありません");
@@ -551,7 +555,8 @@ internal static class QuestionnaireWriteEndpoints
 
         if (link.EncounterId != encounter || link.PatientId != patient)
         {
-            return await d.MismatchAsync(patient, target);
+            // 前にこの受付・患者から取り消され、今は別の受付に結び付いている問診は、ほかの口と同じく「取り消された問診」と答える（9節。PR #933 のコード R3）
+            return await d.Store.WasUnlinkedFromAsync(questionnaireId, encounter, patient, ct) ? await d.UnlinkedAsync(patient, target) : await d.MismatchAsync(patient, target);
         }
 
         if (locked.ChangeNumber != expected)

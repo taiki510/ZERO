@@ -5,7 +5,7 @@ import { difference, type Difference } from './text'
 /** 1つの欄の入力。あり・なし・分からないと詳細は、合わせて1つの欄として扱う（コメント 3-B）。 */
 export type FieldValue = { readonly presence: Presence | null; readonly text: string; /** ［なし］を選んで消した詳細（選び直したら戻す）。 */ readonly kept?: string }
 export const emptyValue: FieldValue = { presence: null, text: '' }
-export type Field = { readonly key: string; readonly name: string; readonly kind: 'presence' | 'text' | 'free' }
+export type Field = { readonly key: string; readonly name: string; readonly kind: 'presence' | 'text' | 'free'; readonly standardKind?: string | null }
 export const isAnswered = (f: Field, v: FieldValue) => (f.kind === 'presence' ? v.presence !== null : v.text.trim() !== '')
 export const maxLength = (f: Field) => (f.kind === 'free' ? 4000 : 1000)
 /** 送れない入力の文。なければ null。 */

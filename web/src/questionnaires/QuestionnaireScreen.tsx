@@ -72,8 +72,8 @@ const fieldsOf = (items: readonly Item[], q: Questionnaire | null): Field[] => {
   // 今の版に答えのある、いまは使わない項目も出す（出さずに保存すると、答えが黙って消える）
   const carried = (q?.entry?.answers ?? []).filter((a) => !known.some((i) => i.itemId === a.itemId))
   return [
-    ...known.map((i): Field => ({ key: i.itemId, name: i.name, kind: i.kind })),
-    ...carried.map((a): Field => ({ key: a.itemId, name: a.itemName, kind: a.itemKind })),
+    ...known.map((i): Field => ({ key: i.itemId, name: i.name, kind: i.kind, standardKind: i.standardKind })),
+    ...carried.map((a): Field => ({ key: a.itemId, name: a.itemName, kind: a.itemKind, standardKind: a.standardKind })),
     { key: 'free', name: freeTextName, kind: 'free' },
   ]
 }
@@ -381,9 +381,12 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const locked = operation !== null || needsReread !== null || detached !== null
   const needsReason = q !== null && q.confirmation.state !== 'unconfirmed'
   const problems = fields.map((f) => fieldError(f, valueOf(f.key))).filter((e) => e !== null)
-  const filled = fields.some((f) => isAnswered(f, valueOf(f.key)))
+  const answered = fields.filter((f) => isAnswered(f, valueOf(f.key)))
+  const filled = answered.length > 0
   const reasonError = reason.trim().length > 200 ? `200文字までにしてください（今 ${reason.trim().length}文字）。` : null
-  const saveBlocker = !dirty ? '' : problems.length > 0 ? '入力の誤りを直すと保存できます。' : !filled ? '1つ以上の項目を書き写すと保存できます。' : needsReason && reason.trim() === '' ? '直す理由を入れると保存できます。' : reasonError
+  // 使わなくした項目の持ち越した答えと、同じ種類の新しい項目の答えは、1つの版に一緒に入れられない（HZ-624。サーバーも 400 で断る）
+  const doubled = answered.find((f, n) => f.standardKind != null && answered.findIndex((x) => x.standardKind === f.standardKind) !== n)
+  const saveBlocker = !dirty ? '' : doubled !== undefined ? `「${doubled.name}」の答えが2つあります。片方を消すと保存できます。` : problems.length > 0 ? '入力の誤りを直すと保存できます。' : !filled ? '1つ以上の項目を書き写すと保存できます。' : needsReason && reason.trim() === '' ? '直す理由を入れると保存できます。' : reasonError
   const canSave = canWrite && !cancelled && !locked && dirty && saveBlocker === null && formBase !== null
   const save = async () => {
     if (!canSave || busy.current || formBase === null) return

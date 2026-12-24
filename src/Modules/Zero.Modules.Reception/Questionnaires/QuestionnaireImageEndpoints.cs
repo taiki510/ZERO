@@ -15,8 +15,11 @@ namespace Zero.Modules.Reception.Questionnaires;
 /// </summary>
 internal static class QuestionnaireImageEndpoints
 {
-    /// <summary>1枚の大きさの上限（5 MiB）。経路の RequestSizeLimit も同じ値。</summary>
+    /// <summary>1枚の大きさの上限（5 MiB）。受け付けの境目は、この値で <see cref="ReadLimitedAsync"/> が決める。</summary>
     public const int MaxBytes = 5 * 1024 * 1024;
+
+    /// <summary>経路の上限。Kestrel は分割の転送の枠（塊ごとの長さの行と改行）も数えるので、枠の分だけ大きくする（PR #933 の動作確認 R1）。</summary>
+    public const int MaxRequestBytes = MaxBytes + (64 * 1024);
 
     private static readonly string[] AcceptedContentTypes = ["image/jpeg", "image/png", "application/octet-stream"];
     private static readonly string[] ImageKinds = ["questionnaire", "brought_document"];
