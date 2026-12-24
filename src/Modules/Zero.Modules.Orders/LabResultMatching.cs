@@ -154,7 +154,8 @@ internal static class LabResultMatching
 
     /// <summary>
     /// 違いの判定（6.3 の6）。ファイルの患者番号・指示の識別子が空のときは、その欄は比べない。書式の誤りで比べられないものは「違う」。
-    /// 患者番号は正規の表記の文字で比べ、指示の識別子は ID として比べる（大文字・小文字の違いだけの GUID は同じ指示）。カナは読みの鍵で比べ、鍵が作れなければ違う。
+    /// 患者番号は自動の照合（<see cref="NumberReason"/>）と同じ読み方で番号として比べる（先頭の 0 の有無は違いにしない。画面は7桁で出すので、文字で比べると同じ番号が「違う」になる）。
+    /// 指示の識別子は ID として比べる（大文字・小文字の違いだけの GUID は同じ指示）。カナは読みの鍵で比べ、鍵が作れなければ違う。
     /// 指示を選んだときは、採取日が指示の診療日より前なら違う（指示を選ばないときは比べない）。
     /// </summary>
     public static IdentityDifferences Differences(string? fileOrderRef, string? filePatientNumber, string fileKana, DateOnly fileBirthDate, string fileSex,
@@ -162,7 +163,7 @@ internal static class LabResultMatching
     {
         ArgumentNullException.ThrowIfNull(patient);
         var numberDiffers = !string.IsNullOrEmpty(filePatientNumber)
-            && !string.Equals(filePatientNumber, patient.PatientNumber.ToString(), StringComparison.Ordinal);
+            && !(PatientNumber.TryParse(filePatientNumber, out var fileNumber) && fileNumber == patient.PatientNumber);
         var orderDiffers = !string.IsNullOrEmpty(fileOrderRef)
             && (chosenOrder is null || !LabOrderId.TryParse(fileOrderRef, out var fileOrder) || fileOrder != chosenOrder.Value.Id);
         var kanaDiffers = !(PatientReading.TryCreateKey(fileKana, out var fileKey) && patient.Reading is { } patientKey && PatientReading.SameReading(fileKey, patientKey));

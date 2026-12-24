@@ -25,6 +25,14 @@
   font-size: var(--zero-font-size-sub);
 }
 
+/* 結び付けの行：文と［結び付けを確かめる］（検査結果の画面だけ） */
+.linkLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
 /* 受診時に説明する結果の件数の行（lab-result-followups.md 13.7 の5） */
 .explain {
   display: flex;

@@ -412,6 +412,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版29（#535。はじめ版26で作ったが、#949 が版26、#541 が版27、#547 が版28を先に使ったので、その次）：O欄への引用の2つの項目の種類（`records/record_draft_quotation.ndjson`・`record_version_quotation.ndjson`）を足した。読める版は `[1, …, 29]`。版28以下の書き出しには引用のファイルがなく、0件として読む（引用はこの版と同時に作ったので、知らせは出さない）。版28以下を名乗りながら引用のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 29節。
 - 版30（#562。はじめ版29で作ったが、#535 が版29を先に使ったので、その次）：検査漏れの抽出の列を足した。`care/task.ndjson` の `labReasonsResolved`・`labUncoveredCount`、`care/enrollment.ndjson` の `stillMatchingClosedLabTaskId`、`care/extraction_run.ndjson` の `labOverdueDays`・`labCreatedCount`・`labAlreadyOpenCount`・`labSuppressedCount`・`labNotMatchingCount`。作業の種類・条件・基準・閉じ方に検査漏れの符号が加わり、検査漏れの作業の `factFingerprint` は null。読める版は `[1, …, 30]`。版29以下は、条件を使っていない・0件・印なしとして読む。版29以下を名乗りながらこれらの項目を持つ書き出しは、知らない項目として拒む。取り込みの確かめは 17.13。
 - 版31（#609。実装の時点の main の版30（#562）の次）：患者の背景（アレルギー・既往歴・他院の処方薬）の5つの項目の種類（`patients/background_entry.ndjson`・`allergy_entry_version.ndjson`・`medical_history_entry_version.ndjson`・`outside_medication_entry_version.ndjson`・`background_section_event.ndjson`）を足した。読める版は `[1, …, 31]`。版30以下の書き出しは5つを0件として読み、知らせ `patients.background_not_in_export` をいつも出す（元に記録があったかが、古い目録からは分からないため）。版30以下を名乗りながらこれらのファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 30節。
+- 版32（#557。`care-enrollment.md` 8節。はじめ版31で作ったが、#609 が版31を先に使ったので、その次）：項目の種類 `care/enrollment_primary_staff_change.ndjson`（主担当の変更の履歴）を足した。`care/enrollment.ndjson` に `confirmedLookupId`、`care/source_patient_lookup.ndjson` に `sameKanaCount`・`sameBirthDateCount`・`sameKanaAndBirthDateCount` を足した。読める版は `[1, …, 32]`。版31以下は、確かめの参照なし・数なし・履歴なしとして読む。版31以下を名乗りながらこれらの項目・ファイルを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 17.14。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -1691,6 +1692,24 @@ a を採り、b の手順（数人の作業の詳細を元の画面と比べる�
 指示の参照（`referenceRef`）は連携元の中の番号で、書き出しにその指示があるかは照らさない（受診の参照と同じ。連携元が外の電子カルテのときは、書き出しの中にない）。時刻の前後は規則にしない。
 
 試験：`Issue562LabFollowUpExportTests`、目録の振り分けは `TenantExportTableCoverageTests`、形の版は `Issue345FormatVersionTests` などの版の数の試験。
+
+### 17.14 台帳の登録の確かめと、主担当の履歴（#557。`care-enrollment.md` 8節）
+
+項目の種類 `care.enrollment_primary_staff_change`（`care/enrollment_primary_staff_change.ndjson`。`id`, `enrollmentId`, `enrollmentVersion`, `fromStaffId`, `toStaffId`, `changedAt`, `changedBy`。`id` の昇順）と、`care.enrollment` の `confirmedLookupId`、`care.source_patient_lookup` の3つの数を足した（版32）。17.5 の確かめに、次を足す。どれも書き出し全体を拒み、何も入らない。値は出力に出さない。
+
+| 拒むもの | 規則の符号 |
+| --- | --- |
+| `confirmedLookupId` の行が書き出しにない | `reference.missing` |
+| `confirmedLookupId` の行の患者の鍵・職員が登録と違う、または結果が「見つかった」でない | `care.confirmation_mismatch` |
+| 同じ確かめを2つの登録が指す | `value.duplicate` |
+| 似た患者の数が負、または結果が「見つかった」でない行に数がある | `value.invalid` |
+| 履歴の行の登録・職員がいない | `reference.missing` |
+| 履歴の版が登録の版を超える・重なる、前の行の「後」と次の行の「前」が合わない、最後の「後」が今の主担当と違う、確かめのある登録に版1の行がない | `care.primary_staff_history_mismatch` |
+
+- 確かめの参照がない登録、履歴がない・途中から始まる登録は、版32でも受け付ける（この変更より前に作った登録）。
+- 確かめと登録の時刻の前後、30分の期限は確かめない（確かめの時刻は DB、登録の時刻はアプリの時計で付くので、正しいデータでも前後が逆になりうる）。
+
+試験：`Issue557EnrollmentExportTests`、生年月日の訂正の後に登録し直した台帳の往復 `Issue557CorrectionRoundTripTests`、目録の振り分け `TenantExportTableCoverageTests`、1つ前の版 `Issue345FormatVersionTests`。
 
 ## 18. 予診と測定の項目を範囲に足す（#531。`preinterview.md` 14節）
 

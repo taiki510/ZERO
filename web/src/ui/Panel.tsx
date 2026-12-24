@@ -1,5 +1,5 @@
 // 区切りの枠（面・カード。visual-design.md 5.6節・6節の型）。見出しと、見出しの右の操作を持つ。
-import { useId, type ReactNode } from 'react'
+import { useId, type ReactNode, type Ref } from 'react'
 import { StateLabel } from './StateLabel'
 import styles from './Panel.module.css'
 
@@ -17,17 +17,19 @@ type Props = {
   draft?: boolean
   /** 見出しの右に置く、その枠の操作。 */
   actions?: ReactNode
+  /** 操作の結果が出たとき、見出しへフォーカスを移す画面が渡す（UI-6-5・7-6）。渡すと、見出しにフォーカスを置けるようになる（Tab の止まりは増えない）。 */
+  headingRef?: Ref<HTMLHeadingElement>
   children: ReactNode
 }
 
 /** 区切りの枠。入力欄・ボタン・表は、地（bg）の上でなくこの枠（surface）の上に置く（2.7節）。 */
-export function Panel({ title, level = 2, variant = 'pane', draft = false, actions, children }: Props) {
+export function Panel({ title, level = 2, variant = 'pane', draft = false, actions, headingRef, children }: Props) {
   const id = useId()
   const Heading = level === 2 ? 'h2' : 'h3'
   return (
     <section aria-labelledby={id} className={[styles.panel, styles[variant], draft ? styles.draft : ''].filter(Boolean).join(' ')}>
       <div className={styles.head}>
-        <Heading id={id} className={styles.title}>
+        <Heading id={id} ref={headingRef} tabIndex={headingRef !== undefined ? -1 : undefined} className={styles.title}>
           {title}
         </Heading>
         {draft && <StateLabel kind="draft" />}

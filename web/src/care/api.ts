@@ -113,6 +113,8 @@ export type Condition = { readonly kind: string | null; readonly name: string | 
 export type Conditions = {
   readonly sourceConfigured: boolean
   readonly sourceKind: string | null
+  /** 連携元の患者番号の識別子の system（care-enrollment.md 6.3）。画面に写しを持たず、この値で患者の鍵を作る。構成がなければ null。 */
+  readonly patientIdentifierSystem: string | null
   readonly conditions: readonly Condition[]
   readonly limitations: readonly string[]
   readonly toCheckCount: number | null
@@ -162,6 +164,67 @@ export type TaskDetail = TaskRow & {
 
 export type StaffCandidate = { readonly staffId: string; readonly displayName: string; readonly roles: readonly string[]; readonly isCurrentUser: boolean }
 
+// ---- 台帳の登録（docs/specs/care-enrollment.md 6節・11.8） ----
+
+/** 確かめ（lookup）で読めた患者。値がない項目は null のまま持ち、送るときもそのまま送る（11.7 の3）。 */
+export type LookupPatient = {
+  readonly name: string | null
+  readonly kana: string | null
+  readonly birthDate: string | null
+  readonly age: number | null
+  readonly gender: string | null
+}
+
+/** 似た患者の数。null は確かめられなかった（0人とは読まない。HZ-215）。 */
+export type SimilarCounts = { readonly sameKana: number | null; readonly sameBirthDate: number | null; readonly sameKanaAndBirthDate: number | null }
+
+export type SourceLookup = {
+  /** 登録に使える確かめのときだけある。 */
+  readonly lookupId: string | null
+  readonly patientKey: PatientKey
+  readonly state: string
+  readonly stateText: string | null
+  readonly patient: LookupPatient | null
+  readonly active: boolean
+  readonly deceased: boolean
+  readonly alreadyEnrolled: boolean
+  readonly similar: SimilarCounts | null
+}
+
+export type PrimaryStaff = CareStaff & { readonly roles: readonly string[]; readonly valid: boolean }
+
+export type PrimaryStaffChange = {
+  readonly enrollmentVersion: number
+  readonly from: CareStaff | null
+  readonly to: CareStaff | null
+  readonly changedAt: string
+  readonly changedBy: CareStaff | null
+}
+
+/** 患者1人の台帳の登録1件（enrollments/search）。登録のときの生年月日は応答にない（6.3）。 */
+export type LedgerEntry = {
+  readonly enrollmentId: string
+  readonly version: number
+  readonly program: string
+  readonly status: string
+  readonly primaryStaff: PrimaryStaff | null
+  readonly startedAt: string
+  readonly startedBy: CareStaff | null
+  readonly endedAt: string | null
+  readonly endedBy: CareStaff | null
+  readonly endReason: string | null
+  readonly endNote: string | null
+  readonly endNoteWithheld: boolean
+  /** いまの連携元と照らした状態。null は確かめられなかった（「読める」ではない）。 */
+  readonly currentSourceState: string | null
+  readonly currentSourceStateText: string | null
+  readonly lastSourceState: string | null
+  readonly lastSourceStateText: string | null
+  readonly sourceStateSince: string | null
+  readonly openTasks: readonly { readonly taskId: string; readonly kind: string }[]
+  readonly primaryStaffChanges: readonly PrimaryStaffChange[]
+}
+
 // ---- 形の確かめ ----
 
 type Obj = Record<string, unknown>
@@ -208,6 +271,71 @@ function parseAssignee(v: unknown): Assignee | null {
   if (v === null || v === undefined) return null
   const a = obj(v, 'assignee')
   return { staffId: str(a.staffId, 'assignee.staffId'), displayName: strOrNull(a.displayName), valid: a.valid !== false, isCurrentUser: a.isCurrentUser === true }
+}
+
+export function parseLookup(v: unknown): SourceLookup {
+  const o = obj(v, 'lookup')
+  const p = o.patient === null || o.patient === undefined ? null : obj(o.patient, 'lookup.patient')
+  const s = o.similar === null || o.similar === undefined ? null : obj(o.similar, 'lookup.similar')
+  // 数は0以上の整数だけを読む。形の違う値は「確かめられなかった」に倒す（0人に倒さない）
+  const count = (x: unknown) => (typeof x === 'number' && Number.isInteger(x) && x >= 0 ? x : null)
+  return {
+    lookupId: strOrNull(o.lookupId),
+    patientKey: parseKey(o.patientKey),
+    state: str(o.state, 'lookup.state'),
+    stateText: strOrNull(o.stateText),
+    patient: p === null ? null : { name: strOrNull(p.name), kana: strOrNull(p.kana), birthDate: strOrNull(p.birthDate), age: numOrNull(p.age), gender: strOrNull(p.gender) },
+    active: o.active === true,
+    deceased: o.deceased === true,
+    alreadyEnrolled: o.alreadyEnrolled === true,
+    similar: s === null ? null : { sameKana: count(s.sameKana), sameBirthDate: count(s.sameBirthDate), sameKanaAndBirthDate: count(s.sameKanaAndBirthDate) },
+  }
+}
+
+export function parseLedger(v: unknown): LedgerEntry[] {
+  const items = obj(v, 'enrollments').items
+  // 件数の分からない応答を「登録なし」と読まない
+  if (!Array.isArray(items)) return bad('enrollments.items')
+  return items.map((r: unknown) => {
+    const o = obj(r, 'enrollment')
+    const primary = parseStaff(o.primaryStaff)
+    const status = str(o.status, 'enrollment.status')
+    if (status !== 'active' && status !== 'ended') bad('enrollment.status')
+    const primaryBody = primary === null ? {} : obj(o.primaryStaff, 'primaryStaff')
+    return {
+      enrollmentId: str(o.enrollmentId, 'enrollment.enrollmentId'),
+      version: num(o.version, 'enrollment.version'),
+      program: str(o.program, 'enrollment.program'),
+      status,
+      primaryStaff: primary === null ? null : { ...primary, roles: arr(primaryBody.roles).filter((x): x is string => typeof x === 'string'), valid: primaryBody.valid === true },
+      startedAt: str(o.startedAt, 'enrollment.startedAt'),
+      startedBy: parseStaff(o.startedBy),
+      endedAt: strOrNull(o.endedAt),
+      endedBy: parseStaff(o.endedBy),
+      endReason: strOrNull(o.endReason),
+      endNote: strOrNull(o.endNote),
+      endNoteWithheld: o.endNoteWithheld === true,
+      currentSourceState: strOrNull(o.currentSourceState),
+      currentSourceStateText: strOrNull(o.currentSourceStateText),
+      lastSourceState: strOrNull(o.lastSourceState),
+      lastSourceStateText: strOrNull(o.lastSourceStateText),
+      sourceStateSince: strOrNull(o.sourceStateSince),
+      openTasks: arr(o.openTasks).map((t) => {
+        const x = obj(t, 'openTask')
+        return { taskId: str(x.taskId, 'openTask.taskId'), kind: str(x.kind, 'openTask.kind') }
+      }),
+      primaryStaffChanges: arr(o.primaryStaffChanges).map((c) => {
+        const x = obj(c, 'primaryStaffChange')
+        return {
+          enrollmentVersion: num(x.enrollmentVersion, 'primaryStaffChange.enrollmentVersion'),
+          from: parseStaff(x.from),
+          to: parseStaff(x.to),
+          changedAt: str(x.changedAt, 'primaryStaffChange.changedAt'),
+          changedBy: parseStaff(x.changedBy),
+        }
+      }),
+    }
+  })
 }
 
 function parseLabOrder(v: unknown): LabOrder {
@@ -318,6 +446,7 @@ export function parseConditions(v: unknown): Conditions {
   return {
     sourceConfigured: o.sourceConfigured !== false,
     sourceKind: strOrNull(o.sourceKind),
+    patientIdentifierSystem: strOrNull(o.patientIdentifierSystem),
     conditions: arr(o.conditions).map((c) => {
       const x = obj(c, 'condition')
       return { kind: strOrNull(x.kind), name: strOrNull(x.name), text: str(x.text, 'condition.text'), inUse: x.inUse === true, source: strOrNull(x.source) ?? 'default' }
@@ -446,4 +575,46 @@ export function cancelTask(taskId: string, body: { patientKey: PatientKey; expec
 
 export function endEnrollment(enrollmentId: string, body: { patientKey: PatientKey; expectedVersion: number; reason: string; note?: string }): Promise<ApiResult<null>> {
   return call('POST', `/api/care/enrollments/${encodeURIComponent(enrollmentId)}/end`, ignore, body)
+}
+
+// ---- 台帳の登録（care-enrollment.md 6節）。患者の鍵と確かめた値は本文に入れ、URL に出さない ----
+
+/** 連携元の患者を1人確かめる（6.1）。 */
+export function lookupSourcePatient(patientKey: PatientKey): Promise<ApiResult<SourceLookup>> {
+  return call('POST', '/api/care/source-patients/lookup', parseLookup, { patientKey })
+}
+
+/** 患者1人の台帳の登録を読む（6.3）。 */
+export function fetchLedger(patientKey: PatientKey): Promise<ApiResult<LedgerEntry[]>> {
+  return call('POST', '/api/care/enrollments/search', parseLedger, { patientKey })
+}
+
+export type EnrollBody = {
+  lookupId: string
+  patientKey: PatientKey
+  confirmedName: string | null
+  confirmedKana: string | null
+  confirmedBirthDate: string | null
+  confirmedGender: string | null
+  similarAcknowledged: boolean
+  program: 'diabetes'
+  primaryStaffId: string | null
+}
+
+/** 台帳に登録する（6.2）。送り直しは、まったく同じ本文で行う。status は、送り直しの間に終えられた登録を見分けるために読む。 */
+export function enroll(body: EnrollBody): Promise<ApiResult<{ readonly enrollmentId: string; readonly status: string }>> {
+  return call(
+    'POST',
+    '/api/care/enrollments',
+    (v) => {
+      const o = obj(v, 'enrolled')
+      return { enrollmentId: str(o.enrollmentId, 'enrolled.enrollmentId'), status: str(o.status, 'enrolled.status') }
+    },
+    body,
+  )
+}
+
+/** 主担当を変える（6.4）。staffId が null なら「決めない」。 */
+export function changePrimaryStaff(enrollmentId: string, body: { patientKey: PatientKey; expectedVersion: number; staffId: string | null }): Promise<ApiResult<null>> {
+  return call('POST', `/api/care/enrollments/${encodeURIComponent(enrollmentId)}/primary-staff`, ignore, body)
 }

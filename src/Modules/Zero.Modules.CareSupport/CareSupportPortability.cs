@@ -68,6 +68,9 @@ internal sealed class CareSupportPortableSection(
     /// <summary>検査漏れの列を足した形の版（missed-lab-follow-up.md 6.1）。前の版は、使っていない・0件・印なしとして読む。</summary>
     internal const int LabSinceVersion = 30;
 
+    /// <summary>確かめと登録の結び付け・似た患者の数・主担当の履歴を足した形の版（care-enrollment.md 8.4）。前の版は、列を null、履歴を0件として読む。</summary>
+    internal const int ConfirmationSinceVersion = 32;
+
     public const string NotInExportRule = "care.not_in_export";
     public const string SourceNotConfiguredRule = "care.source_not_configured";
     public const string KeySystemDiffersRule = "care.key_system_differs";
@@ -94,7 +97,11 @@ internal sealed class CareSupportPortableSection(
     [
         "id", "patientKeySystem", "patientKeyValue", "program", "status", "primaryStaffId", "startedAt", "startedBy", "endedAt", "endedBy", "endReason", "endNote",
         "lastRunId", "lastSourceState", "sourceStateSinceRunId", "stillMatchingClosedTaskId", "identityBirthDate", "version", "stillMatchingClosedLabTaskId",
-    ], SinceVersion, new Dictionary<string, int>(StringComparer.Ordinal) { ["stillMatchingClosedLabTaskId"] = LabSinceVersion });
+        "confirmedLookupId",
+    ], SinceVersion, new Dictionary<string, int>(StringComparer.Ordinal) { ["stillMatchingClosedLabTaskId"] = LabSinceVersion, ["confirmedLookupId"] = ConfirmationSinceVersion });
+
+    internal static readonly PortableItemType EnrollmentPrimaryStaffChange = new("care.enrollment_primary_staff_change", "care/enrollment_primary_staff_change.ndjson",
+        ["id", "enrollmentId", "enrollmentVersion", "fromStaffId", "toStaffId", "changedAt", "changedBy"], ConfirmationSinceVersion);
 
     internal static readonly PortableItemType Task = new("care.task", "care/task.ndjson",
     [
@@ -112,14 +119,15 @@ internal sealed class CareSupportPortableSection(
         ["id", "taskId", "entryKind", "clientRequestId", "attemptedAt", "method", "result", "note", "enteredInErrorOf", "recordedAt", "recordedBy"], SinceVersion);
 
     internal static readonly PortableItemType SourcePatientLookup = new("care.source_patient_lookup", "care/source_patient_lookup.ndjson",
-        ["id", "patientKeySystem", "patientKeyValue", "lookedUpBy", "lookedUpAt", "result"], SinceVersion);
+        ["id", "patientKeySystem", "patientKeyValue", "lookedUpBy", "lookedUpAt", "result", "sameKanaCount", "sameBirthDateCount", "sameKanaAndBirthDateCount"],
+        SinceVersion, CareImportPlan.LookupCounts.ToDictionary(f => f, _ => ConfirmationSinceVersion, StringComparer.Ordinal));
 
     private readonly List<PortableNotice> _notices = [];
 
     public string Section => CareSupportModule.Schema;
 
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
-        [SettingChange, ExtractionRun, Enrollment, Task, TaskTrigger, TaskAssignment, ContactAttempt, SourcePatientLookup];
+        [SettingChange, ExtractionRun, Enrollment, Task, TaskTrigger, TaskAssignment, ContactAttempt, SourcePatientLookup, EnrollmentPrimaryStaffChange];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
 
@@ -140,7 +148,8 @@ internal sealed class CareSupportPortableSection(
             """, cancellationToken);
         await Write(writer, Enrollment, """
             SELECT id, patient_key_system, patient_key_value, program, status, primary_staff_id, started_at, started_by, ended_at, ended_by, end_reason, end_note,
-                   last_run_id, last_source_state, source_state_since_run_id, still_matching_closed_task_id, identity_birth_date, version, still_matching_closed_lab_task_id
+                   last_run_id, last_source_state, source_state_since_run_id, still_matching_closed_task_id, identity_birth_date, version, still_matching_closed_lab_task_id,
+                   confirmed_lookup_id
             FROM care.enrollment WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
         await Write(writer, Task, """
@@ -161,8 +170,12 @@ internal sealed class CareSupportPortableSection(
             FROM care.contact_attempt WHERE tenant_id = @tenant ORDER BY task_id, recorded_at, id
             """, cancellationToken);
         await Write(writer, SourcePatientLookup, """
-            SELECT id, patient_key_system, patient_key_value, looked_up_by, looked_up_at, result
+            SELECT id, patient_key_system, patient_key_value, looked_up_by, looked_up_at, result, same_kana_count, same_birth_date_count, same_kana_and_birth_date_count
             FROM care.source_patient_lookup WHERE tenant_id = @tenant ORDER BY id
+            """, cancellationToken);
+        await Write(writer, EnrollmentPrimaryStaffChange, """
+            SELECT id, enrollment_id, enrollment_version, from_staff_id, to_staff_id, changed_at, changed_by
+            FROM care.enrollment_primary_staff_change WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
     }
 
@@ -219,6 +232,20 @@ internal sealed class CareSupportPortableSection(
             if (row.NullableId<StaffId>("primaryStaffId") is { } primary)
             {
                 staffUses.Add((row, "primaryStaffId", new PortableStaffUse(primary, At(row.Timestamp("startedAt")), null)));
+            }
+
+            // 主担当の履歴（care-enrollment.md 8.4）：変えた職員はその時点で台帳を扱える職員。前後の主担当は実在だけ（後から職種が変わりうる）。
+            foreach (var change in e.PrimaryStaffChanges)
+            {
+                var at = At(change.Timestamp("changedAt"));
+                staffUses.Add((change, "changedBy", new PortableStaffUse(change.Id<StaffId>("changedBy"), at, Operation.CareEnrollmentManage)));
+                foreach (var field in new[] { "fromStaffId", "toStaffId" })
+                {
+                    if (change.NullableId<StaffId>(field) is { } assigned)
+                    {
+                        staffUses.Add((change, field, new PortableStaffUse(assigned, at, null)));
+                    }
+                }
             }
         }
 
@@ -299,29 +326,42 @@ internal sealed class CareSupportPortableSection(
         foreach (var row in plan.Lookups)
         {
             await Exec("""
-                INSERT INTO care.source_patient_lookup (id, tenant_id, patient_key_system, patient_key_value, looked_up_by, looked_up_at, result)
-                VALUES (@id, @tenant, @system, @value, @by, @at, @result)
+                INSERT INTO care.source_patient_lookup
+                  (id, tenant_id, patient_key_system, patient_key_value, looked_up_by, looked_up_at, result, same_kana_count, same_birth_date_count, same_kana_and_birth_date_count)
+                VALUES (@id, @tenant, @system, @value, @by, @at, @result, @kana, @birth, @both)
                 """, cancellationToken, ("id", row.Uuid("id")), ("system", row.Text("patientKeySystem")), ("value", row.Text("patientKeyValue")),
-                ("by", row.Id<StaffId>("lookedUpBy").Value), ("at", row.Timestamp("lookedUpAt")), ("result", row.Text("result")));
+                ("by", row.Id<StaffId>("lookedUpBy").Value), ("at", row.Timestamp("lookedUpAt")), ("result", row.Text("result")),
+                ("kana", NullableNumber(row, "sameKanaCount")), ("birth", NullableNumber(row, "sameBirthDateCount")), ("both", NullableNumber(row, "sameKanaAndBirthDateCount")));
         }
 
-        // 3. 台帳の登録（書き出しの状態のまま。enrollment_guard は UPDATE だけを見る。実行・作業を指す外部キーは遅らせて照らす）。
+        // 3. 台帳の登録と主担当の履歴（書き出しの状態のまま。登録は確かめの行を指すので、上の2の後。enrollment_guard は UPDATE だけを見る。実行・作業を指す外部キーは遅らせて照らす）。
         foreach (var e in plan.Enrollments.Values)
         {
             var row = e.Row;
             await Exec("""
                 INSERT INTO care.enrollment
                   (id, tenant_id, patient_key_system, patient_key_value, program, status, primary_staff_id, started_at, started_by, ended_at, ended_by, end_reason, end_note,
-                   last_run_id, last_source_state, source_state_since_run_id, still_matching_closed_task_id, identity_birth_date, version, still_matching_closed_lab_task_id)
+                   last_run_id, last_source_state, source_state_since_run_id, still_matching_closed_task_id, identity_birth_date, version, still_matching_closed_lab_task_id,
+                   confirmed_lookup_id)
                 VALUES (@id, @tenant, @system, @value, @program, @status, @primary, @startedAt, @startedBy, @endedAt, @endedBy, @endReason, @endNote,
-                        @lastRun, @lastState, @since, @stillMatching, @birthDate, @version, @stillMatchingLab)
+                        @lastRun, @lastState, @since, @stillMatching, @birthDate, @version, @stillMatchingLab, @confirmedLookup)
                 """, cancellationToken, ("id", e.Id), ("system", e.Key.System), ("value", e.Key.Value), ("program", row.Text("program")), ("status", row.Text("status")),
                 ("primary", row.NullableId<StaffId>("primaryStaffId")?.Value), ("startedAt", row.Timestamp("startedAt")), ("startedBy", row.Id<StaffId>("startedBy").Value),
                 ("endedAt", row.NullableTimestamp("endedAt")), ("endedBy", row.NullableId<StaffId>("endedBy")?.Value), ("endReason", row.NullableText("endReason")),
                 ("endNote", row.NullableText("endNote")), ("lastRun", row.NullableUuid("lastRunId")), ("lastState", row.NullableText("lastSourceState")),
                 ("since", row.NullableUuid("sourceStateSinceRunId")), ("stillMatching", row.NullableUuid("stillMatchingClosedTaskId")),
                 ("birthDate", row.IsNull("identityBirthDate") ? null : row.Date("identityBirthDate")), ("version", row.Number32("version")),
-                ("stillMatchingLab", row.NullableUuid("stillMatchingClosedLabTaskId")));
+                ("stillMatchingLab", row.NullableUuid("stillMatchingClosedLabTaskId")), ("confirmedLookup", row.NullableUuid("confirmedLookupId")));
+
+            foreach (var change in e.PrimaryStaffChanges)
+            {
+                await Exec("""
+                    INSERT INTO care.enrollment_primary_staff_change (id, tenant_id, enrollment_id, enrollment_version, from_staff_id, to_staff_id, changed_at, changed_by)
+                    VALUES (@id, @tenant, @enrollment, @version, @from, @to, @at, @by)
+                    """, cancellationToken, ("id", change.Uuid("id")), ("enrollment", e.Id), ("version", change.Number32("enrollmentVersion")),
+                    ("from", change.NullableId<StaffId>("fromStaffId")?.Value), ("to", change.NullableId<StaffId>("toStaffId")?.Value),
+                    ("at", change.Timestamp("changedAt")), ("by", change.Id<StaffId>("changedBy").Value));
+            }
         }
 
         // 4. 閉じた作業を1件ずつ（開いたまま入れ、子の行を入れてから閉じる）。5. 開いた作業と子の行。
@@ -460,7 +500,14 @@ internal sealed class CareImportPlan
     {
     }
 
-    internal sealed record EnrollmentEntry(PortableRow Row, Guid Id, SourcePatientKey Key);
+    /// <summary>似た患者の数の項目（care-enrollment.md 8.1）。</summary>
+    internal static readonly string[] LookupCounts = ["sameKanaCount", "sameBirthDateCount", "sameKanaAndBirthDateCount"];
+
+    internal sealed record EnrollmentEntry(PortableRow Row, Guid Id, SourcePatientKey Key)
+    {
+        /// <summary>主担当の履歴（登録の版の順）。</summary>
+        public List<PortableRow> PrimaryStaffChanges { get; } = [];
+    }
 
     internal sealed class TaskEntry(PortableRow row, Guid id, Guid enrollmentId, SourcePatientKey key, DateTime? closedAt)
     {
@@ -499,6 +546,8 @@ internal sealed class CareImportPlan
         plan.ReadRuns(reader);
         plan.ReadLookups(reader);
         plan.ReadEnrollments(reader);
+        plan.CheckConfirmations();
+        plan.ReadPrimaryStaffChanges(reader);
         plan.ReadTasks(reader);
         plan.CheckStillMatching();
         plan.ReadTriggers(reader);
@@ -554,7 +603,104 @@ internal sealed class CareImportPlan
             }
 
             _ = KeyOf(row);
+
+            // 似た患者の数は0以上で、患者をちょうど1人読めたときだけ持つ（表の CHECK と同じ決まりを、先に符号で止める）。
+            var readable = row.Text("result") == CareCodes.Code(SourceState.Readable);
+            foreach (var field in LookupCounts.Where(f => !row.IsNull(f)))
+            {
+                if (!readable || row.Number32(field) < 0)
+                {
+                    throw row.Violation(field, "value.invalid");
+                }
+            }
+
             Lookups.Add(row);
+        }
+    }
+
+    /// <summary>
+    /// 登録が指す確かめ（care-enrollment.md 8.4）：書き出しの中にあり、同じ患者・同じ職員の、読めた確かめで、1つの確かめを2つの登録が指さない。
+    /// 確かめと登録の時刻の前後・30分の期限は確かめない（確かめの時刻は DB、登録の時刻はアプリの時計で付くので、正しいデータでも逆になりうる）。
+    /// </summary>
+    private void CheckConfirmations()
+    {
+        var lookups = Lookups.ToDictionary(l => l.Uuid("id"));
+        var used = new HashSet<Guid>();
+        foreach (var e in Enrollments.Values)
+        {
+            if (e.Row.NullableUuid("confirmedLookupId") is not { } id)
+            {
+                continue;
+            }
+
+            if (!lookups.TryGetValue(id, out var lookup))
+            {
+                throw e.Row.Violation("confirmedLookupId", "reference.missing");
+            }
+
+            if (KeyOf(lookup) != e.Key || lookup.Id<StaffId>("lookedUpBy") != e.Row.Id<StaffId>("startedBy") || lookup.Text("result") != CareCodes.Code(SourceState.Readable))
+            {
+                throw e.Row.Violation("confirmedLookupId", "care.confirmation_mismatch");
+            }
+
+            if (!used.Add(id))
+            {
+                throw e.Row.Violation("confirmedLookupId", "value.duplicate");
+            }
+        }
+    }
+
+    /// <summary>
+    /// 主担当の履歴（8.4）：版の順に続き（前の行の「後」が次の行の「前」）、最後の「後」がいまの主担当と同じで、版が登録の版を超えない。版1の行に「前」はない。
+    /// 確かめを指す登録には必ず版1の行がある（履歴を消した細工を止める）。確かめを指さない、前からある登録は、履歴がないか途中から持つ（最初の行の「前」は照らさない）。
+    /// </summary>
+    private void ReadPrimaryStaffChanges(IPortableReader reader)
+    {
+        var ids = new HashSet<Guid>();
+        foreach (var row in reader.Rows(CareSupportPortableSection.EnrollmentPrimaryStaffChange))
+        {
+            if (!ids.Add(row.Uuid("id")))
+            {
+                throw row.Violation("id", "value.duplicate");
+            }
+
+            if (!Enrollments.TryGetValue(row.Uuid("enrollmentId"), out var enrollment))
+            {
+                throw row.Violation("enrollmentId", "reference.missing");
+            }
+
+            enrollment.PrimaryStaffChanges.Add(row);
+        }
+
+        const string Broken = "care.primary_staff_history_mismatch";
+        foreach (var e in Enrollments.Values)
+        {
+            var changes = e.PrimaryStaffChanges;
+            changes.Sort((a, b) => a.Number32("enrollmentVersion").CompareTo(b.Number32("enrollmentVersion")));
+            for (var i = 0; i < changes.Count; i++)
+            {
+                var (row, version) = (changes[i], changes[i].Number32("enrollmentVersion"));
+                var (from, to) = (row.NullableId<StaffId>("fromStaffId"), row.NullableId<StaffId>("toStaffId"));
+                if (version < 1 || version > e.Row.Number32("version") || (i > 0 && version == changes[i - 1].Number32("enrollmentVersion")))
+                {
+                    throw row.Violation("enrollmentVersion", Broken);
+                }
+
+                if (version == 1 ? from is not null : from == to || (i > 0 && from != changes[i - 1].NullableId<StaffId>("toStaffId")))
+                {
+                    throw row.Violation("fromStaffId", Broken);
+                }
+            }
+
+            if (changes.Count > 0 && changes[^1].NullableId<StaffId>("toStaffId") != e.Row.NullableId<StaffId>("primaryStaffId"))
+            {
+                throw e.Row.Violation("primaryStaffId", Broken);
+            }
+
+            if (!e.Row.IsNull("confirmedLookupId") && (changes.Count == 0 || changes[0].Number32("enrollmentVersion") != 1))
+            {
+                throw e.Row.Violation("confirmedLookupId", Broken);
+            }
         }
     }
 

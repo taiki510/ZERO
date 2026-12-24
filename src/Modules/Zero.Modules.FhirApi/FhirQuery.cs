@@ -15,6 +15,9 @@ internal enum FhirQueryKind
     Metadata,
     PatientByNumber,
     PatientRead,
+
+    /// <summary>件数だけの患者の検索（docs/specs/care-enrollment.md 5節、ADR-0062）。</summary>
+    PatientCount,
     AppointmentSearch,
     EncounterSearch,
 
@@ -39,6 +42,11 @@ internal sealed record FhirQuery(FhirQueryKind Kind, string ResourceType, FhirIn
     public PatientNumber? Number { get; init; }
 
     public bool NumberCheckFailed { get; init; }
+
+    /// <summary>件数だけの検索の、読みの鍵と生年月日（どちらか、または両方）。</summary>
+    public PatientReadingKey? Reading { get; init; }
+
+    public DateOnly? BirthDate { get; init; }
 
     public DateOnly? From { get; init; }
 
@@ -118,6 +126,11 @@ internal static partial class FhirQueryParser
 
     private static FhirQuery ParsePatientSearch(IReadOnlyList<KeyValuePair<string, string>> parameters)
     {
+        if (parameters.Any(p => p.Key is "phonetic" or "birthdate" or "_summary"))
+        {
+            return ParsePatientCount(parameters);
+        }
+
         var query = new FhirQuery(FhirQueryKind.PatientByNumber, "Patient", FhirInteraction.Search);
         if (parameters.Any(p => !string.Equals(p.Key, "identifier", StringComparison.Ordinal)))
         {
@@ -148,6 +161,54 @@ internal static partial class FhirQueryParser
         }
 
         return PatientNumber.TryParse(value, out var number) ? query with { Number = number } : query with { NumberCheckFailed = true };
+    }
+
+    /// <summary>
+    /// 件数だけの患者の検索（docs/specs/care-enrollment.md 5節、ADR-0062）：<c>phonetic</c>（読みの全体が、空白を除いて同じ）・<c>birthdate</c>（日付だけ）のどちらか
+    /// または両方を1つずつと、<c>_summary=count</c>。一覧を返す形（_summary のない検索）は受け付けない。
+    /// 読みの鍵を作れない値は 400（0件と返すと「数えられなかった」が「いない」に見える）。
+    /// </summary>
+    private static FhirQuery ParsePatientCount(IReadOnlyList<KeyValuePair<string, string>> parameters)
+    {
+        var query = new FhirQuery(FhirQueryKind.PatientCount, "Patient", FhirInteraction.Search);
+        if (parameters.Any(p => p.Key is not ("phonetic" or "birthdate" or "_summary")))
+        {
+            return query with { Error = "知らない検索の引数か、組み合わせられない引数があります。" };
+        }
+
+        List<string> Values(string name) => parameters.Where(p => string.Equals(p.Key, name, StringComparison.Ordinal)).Select(p => p.Value).ToList();
+        if (Values("_summary") is not ["count"])
+        {
+            return query with { Error = "phonetic・birthdate の検索は件数だけです。_summary=count をちょうど1つ指定してください。" };
+        }
+
+        var (phonetic, birthDates) = (Values("phonetic"), Values("birthdate"));
+        if (phonetic.Count > 1 || birthDates.Count > 1 || phonetic.Count + birthDates.Count == 0)
+        {
+            return query with { Error = "phonetic と birthdate は、どちらか一方か両方を1つずつ指定してください。" };
+        }
+
+        if (phonetic.Count == 1)
+        {
+            if (SplitUnescaped(phonetic[0], ',') is not { Count: 1 } alternatives || !PatientReading.TryCreateKey(Unescape(alternatives[0]), out var reading))
+            {
+                return query with { Error = "phonetic は全角のカタカナで1つだけ指定してください。" };
+            }
+
+            query = query with { Reading = reading };
+        }
+
+        if (birthDates.Count == 1)
+        {
+            if (!DateOnly.TryParseExact(birthDates[0], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var birth))
+            {
+                return query with { Error = "birthdate は日付（YYYY-MM-DD）を1つだけ指定してください（ge などは付けられません）。" };
+            }
+
+            query = query with { BirthDate = birth };
+        }
+
+        return query;
     }
 
     private static FhirQuery ParsePatientScopedSearch(FhirQueryKind kind, string type, IReadOnlyList<KeyValuePair<string, string>> parameters, IReadOnlySet<string> statusCodes)

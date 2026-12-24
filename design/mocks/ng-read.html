@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：栄養指導の記録を読む（医師）（#1126）</title>
+<link rel="stylesheet" href="ng.css">
+</head>
+<body>
+<!--
+  docs/specs/nutrition-records.md 15節の見本。15.9。未読の一覧から開いた直後。「訂正あり（未読）」で、前に読んだ版がある。
+  値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:38 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">未確認の結果（4件）</a></li>
+        <li><a href="#">栄養指導の記録・未読（3件）</a></li>
+        <li><a href="#">次回の目安・予約なし</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+        <li><a href="#">基本情報</a></li>
+        <li><a href="#">本日 09:55 の受付</a></li>
+        <li class=indent><a href="#">予診</a></li>
+        <li class=indent><a href="#">診察</a></li>
+        <li class=indent><a href="#">会計連携</a></li>
+        <li><a href="#" aria-current=page>栄養指導の記録</a></li>
+        <li><a href="#">過去の記録</a></li>
+        <li><a href="#">検査結果</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>栄養指導の記録　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span class="sub">11:31 時点の内容</span>
+        <button>読み直す</button>
+        <span class="spacer"></span>
+        <button>未読の一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="ng-grid">
+          <section class="ng-ref" aria-label="依頼">
+          <h2>あなたの依頼 <span class="sub">12/12 10:21 確定</span></h2>
+          <dl class="ng-text">
+            <dt>依頼の目的</dt><dd>間食の量と時間を見直したい。HbA1c が前回から上がっている。</dd>
+            <dt>指導してほしいこと</dt><dd>夕方の間食の置き換え方。外食の選び方。</dd>
+            <dt>注意点</dt><dd>架空血糖降下薬X を服用中。低血糖のときの対処は医師から説明済み。</dd>
+          </dl>
+          <h2>版</h2>
+          <table class="rows" aria-label="版"><thead><tr><th>版</th><th>確定</th><th>状態</th></tr></thead><tbody>
+            <tr><td>第2版（今の版）</td><td class="mono">12/12 11:20</td><td>表示中・未読</td></tr>
+            <tr><td>第1版</td><td class="mono">12/12 11:02</td><td>読んだ　<button class="quiet">第1版を見る</button></td></tr>
+          </tbody></table>
+          <p>訂正の理由：外食の回数の書き誤り。</p>
+          </section>
+          <section class="ng-col" aria-label="栄養指導の記録">
+            <article class="ng-card" aria-label="栄養指導の記録">
+              <div class="ng-head"><span class="state unconfirmed">訂正あり（未読）</span> <span class="sub">第2版　架空 栄子 12/12 11:20 確定</span><span class="spacer"></span></div>
+              <p class="ng-line"><span><span class="k">指導を始めた時刻</span><span class="mono">2026/12/12 10:40</span></span><span><span class="k">時間</span>30分</span><span><span class="k">形</span>個別</span><span><span class="k">書いた人</span>架空 栄子</span></p>
+              <p class="ng-line"><span><span class="k">依頼</span>架空 一郎（12/12 10:21 確定）　目的：間食の量と時間を見直したい。…</span></p>
+              <dl class="ng-soap">
+          <dt>S</dt><dd>夕食の前に菓子パンを1つ食べる日が多い（週4日くらい）。外食は週2回。</dd>
+          <dt>O</dt><dd>持参した食事の記録 5日分。間食は 16〜17時に集中。</dd>
+          <dt>A</dt><dd>間食の時間がほぼ決まっている。置き換えの候補に関心がある。</dd>
+          <dt>P</dt><dd>夕方の間食を、本人が選んだ2品に置き換えてみる。外食は定食の店を1つ試す。</dd>
+        </dl>
+            </article>
+          </section>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <span class="sub">［読んだ］は、いま表示している第2版に付きます。</span>
+        <span class="spacer"></span>
+        <button class="primary">読んだ</button>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

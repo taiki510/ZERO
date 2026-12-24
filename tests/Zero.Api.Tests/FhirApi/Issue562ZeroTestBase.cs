@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
+using Zero.Api.Tests.CareSupport;
 using Zero.Api.Tests.Orders;
 using Zero.Contracts.FhirRead;
 using Zero.Kernel.Fhir;
@@ -237,13 +238,9 @@ public abstract class Issue562ZeroTestBase : Issue533LabResultTestBase
     /// <summary>台帳に登録する。person は Person(i) の番号（生年月日は 1980-04-01 の i 日後）。</summary>
     protected static async Task EnrollAsync(Browser browser, string number, int person)
     {
-        var response = await browser.PostAsync($"{Care}/enrollments", new JsonObject
-        {
-            ["patientKey"] = CareKey(number),
-            ["confirmedBirthDate"] = new DateOnly(1980, 4, 1).AddDays(person).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-            ["program"] = "diabetes",
-            ["primaryStaffId"] = null,
-        });
+        var body = EnrollmentSteps.BodyOf(await EnrollmentSteps.UsableLookupAsync(browser, CareKey(number)));
+        body["confirmedBirthDate"] = new DateOnly(1980, 4, 1).AddDays(person).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        var response = await EnrollmentSteps.SendEnrollAsync(browser, body);
         Assert.True(response.StatusCode == HttpStatusCode.Created, $"台帳の登録が {(int)response.StatusCode}");
     }
 

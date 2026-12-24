@@ -1,0 +1,424 @@
+/*
+ * 検査結果の取り込みと照合の画面（docs/specs/lab-results-import.md 13節。見本 design/mocks/li-*.html・li.css）。
+ * 器は、一覧（LM1）が一覧の型、結び付け（LM2）と報告（LM3）が詳細の型、取り込み（LI1）と検査会社（LA1）が入力の型（experience-design.md 4節）。
+ * どれも本体の高さいっぱいに置き（Workspace の mainWork）、見出しの行と下の帯を留めて、間だけをスクロールさせる。
+ */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+.head,
+.filters {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 結び付けようとしている報告（どの検査のものか）。文として続けて流し、段を増やさない */
+.reportLine {
+  flex: none;
+  margin: 0;
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.mono {
+  font-family: var(--zero-font-mono);
+}
+
+/* 長い番号（受付番号・指示の番号）は、欄の幅で折り返す（隣の列を押し出さない） */
+.breakAll {
+  overflow-wrap: anywhere;
+}
+
+.sub {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.block {
+  display: block;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-1);
+}
+
+/* 並び順の切り替え（未確認の結果の範囲の切り替えと同じ形） */
+.seg {
+  display: inline-flex;
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  overflow: hidden;
+}
+
+.seg button {
+  min-height: var(--zero-control-height-small);
+  padding: 0 var(--zero-space-2);
+  border: 0;
+  border-radius: 0;
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-sub);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.seg button + button {
+  border-left: var(--zero-border-width) solid var(--zero-color-border-control);
+}
+
+.seg button[aria-pressed='true'] {
+  background: var(--zero-color-accent-subtle);
+  font-weight: var(--zero-font-weight-bold);
+  box-shadow: inset 0 calc(-1 * var(--zero-border-width-strong)) 0 var(--zero-color-accent);
+}
+
+.seg button:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+/* 受付番号で報告を開く：ラベルを欄の左に置いて、絞り込みの行を1段に収める */
+.accession {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--zero-space-2);
+  margin: 0;
+}
+
+.notices {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-1) var(--zero-space-4);
+}
+
+/* 知らせの上下の余白は、置き場の間隔だけにする（低い画面で、比べた表・一覧の行を押し下げない） */
+.notices.notices > *,
+.gap.gap > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.notices:focus-visible,
+.title:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+/* 知らせの中の1行：文と操作。入らなければ操作を次の行へ送る */
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+/* 探している患者（継続管理の作業から開いたとき）。結び付ける相手ではないので、対象の患者の枠と形を変える */
+.target {
+  flex: none;
+  display: grid;
+  gap: var(--zero-space-half);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+  line-height: var(--zero-line-height-dense);
+}
+
+.targetWho {
+  font-size: var(--zero-font-size-heading-3);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.list {
+  --zero-table-cell-padding-y: var(--zero-space-half);
+  --zero-table-cell-padding-x: var(--zero-space-1);
+  flex: 1 1 auto;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--zero-color-surface);
+}
+
+.message {
+  margin: 0;
+  padding: var(--zero-space-2) var(--zero-space-4);
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-half);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 下の帯：選んだ行・選んだ患者と、その操作。上に 2px の濃い線（ほかの一覧と同じ） */
+.band {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.bandText {
+  display: grid;
+  gap: var(--zero-space-half);
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.bandActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  margin-left: auto;
+}
+
+/* 見出しの行と帯の間（ここだけがスクロールする） */
+.scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.panels {
+  display: grid;
+  gap: var(--zero-panel-gap);
+  padding: var(--zero-panel-gap);
+  align-content: start;
+}
+
+.columns {
+  display: grid;
+  gap: var(--zero-panel-gap);
+  padding: var(--zero-panel-gap);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+}
+
+/* 比べる表の側を広くする（患者の欄を折り返さず、違う欄の注意までを低い画面でも見せる） */
+.compareColumns {
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+}
+
+/* 比べる表を留める。右の列（前の取消の理由・指示・結び付ける理由）が長くて送っても、違う欄を見ながら理由を書けるように */
+.compareColumns > :first-child {
+  position: sticky;
+  top: var(--zero-panel-gap);
+}
+
+/* 患者を探す間は、検索の結果（患者ID・氏名・生年月日・選ぶ操作）の側を広くする */
+.searchColumns {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+}
+
+.gap {
+  display: grid;
+  gap: var(--zero-space-2);
+  align-content: start;
+}
+
+.gap p {
+  margin: 0;
+}
+
+/* ファイルを選ぶ欄 */
+.file {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2) var(--zero-space-3);
+}
+
+.focusHeading {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 面の中の表（比べた結果・これまでの取り込み・検索の結果・値・検査会社） */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  line-height: var(--zero-line-height-dense);
+}
+
+.table th,
+.table td {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.table thead th {
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.table tbody th {
+  font-size: var(--zero-font-size-sub);
+  white-space: nowrap;
+}
+
+.table .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.compare th,
+.compare td {
+  padding-top: var(--zero-space-half);
+  padding-bottom: var(--zero-space-half);
+}
+
+/* 違う欄：左の太い線・太字・「違う」の印（色だけにしない） */
+.differs th {
+  box-shadow: inset var(--zero-indicator-width) 0 0 var(--zero-color-caution-border);
+}
+
+.differs td {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 患者を探す欄 */
+.search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1.2fr) max-content;
+  align-items: end;
+  gap: var(--zero-space-2);
+}
+
+.search input {
+  width: 100%;
+}
+
+.tableScroll {
+  overflow-x: auto;
+}
+
+/* 検査の指示の選び（1つを選ぶ） */
+.orders {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.order {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--zero-space-half) var(--zero-space-2);
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  line-height: var(--zero-line-height-dense);
+  cursor: pointer;
+}
+
+.order:has(input:checked) {
+  border: var(--zero-border-width-strong) solid var(--zero-color-accent);
+  background: var(--zero-color-accent-subtle);
+}
+
+.orderWhat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-half) var(--zero-space-2);
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--zero-space-1) var(--zero-space-3);
+  margin: 0;
+  line-height: var(--zero-line-height-dense);
+}
+
+.kv dt {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.kv dd {
+  margin: 0;
+  font-family: var(--zero-font-sans);
+  overflow-wrap: anywhere;
+}
+
+.kv dd.mono {
+  font-family: var(--zero-font-mono);
+}
+
+.patient {
+  font-size: var(--zero-font-size-heading-3);
+}
+
+.past {
+  display: grid;
+  gap: var(--zero-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.past li {
+  display: grid;
+  gap: var(--zero-space-half);
+  padding-top: var(--zero-space-1);
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+/* 検査会社の登録の欄 */
+.form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--zero-space-3) var(--zero-space-4);
+}
