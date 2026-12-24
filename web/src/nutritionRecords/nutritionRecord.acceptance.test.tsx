@@ -4,8 +4,8 @@
 import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  button, cannotPress, card, cards, colleague, correctingRecord, deferred, dialog, dietitian, draftRecord, e1, e1old, field, fieldOrNull, fillAll, finalizeButton, finalizedRecord, form, fourFields, historyItem, json, latest, lost, main,
-  minutesField, nHeading, openByNav, openHistory, openPatient, p1, p3, page, plusMinutes, press, pressIn, readsOf, recordsJson, recordsPath, req, seen, serve, settle, show, squash, startButton, tab, text, timeField, type, version, voidedNow, world, writes,
+  button, cannotPress, card, cards, colleague, correctingRecord, deferred, dialog, dietitian, draftRecord, draftRows, e1, e1old, field, fieldOrNull, fillAll, finalizeButton, finalizedRecord, form, fourFields, historyItem, json, latest, lost, main,
+  minutesField, nav, nHeading, openByNav, openHistory, openN, openPatient, p1, p3, page, plusMinutes, press, pressIn, readsOf, recordsJson, recordsPath, req, seen, serve, settle, show, squash, startButton, tab, text, timeField, type, version, voidedNow, world, writes,
   type Json, type World,
 } from './testkit.test'
 
@@ -415,6 +415,166 @@ describe('書きかけがあっても、確定した記録の訂正・取消に�
     expect(sent.length).toBeGreaterThan(1)
     for (const c of sent) expect(c.body).toEqual(sent[0]!.body)
     expect(w.records[0]!.versions).toHaveLength(2)
+  })
+})
+
+describe('保存していない入力があるまま、画面を離れる・別の患者を開く（15.2・15.5・HZ-110）', () => {
+  // 15.5：離れるときの保存は、診察画面の記録と同じ仕組み（先に保存し、終わってから移る。保存できなければ移らずに確かめる。exam.test.tsx の HZ-110）。
+  const typed = '書き足した大事な文'
+  const twoPatients = (records: World['records']) => world({ encounters: [e1(), { ...e1(), encounterId: 'e-3', who: p3 }], requests: [req('甲', p1)], records })
+  const readsOfP3 = (w: World) => w.calls.filter((c) => c.path.includes('p-3') || c.path.includes('e-3'))
+  const pressF2 = () => fireEvent.keyDown(document.activeElement ?? document.body, { key: 'F2' })
+  const leaveDialog = () => screen.findByRole('dialog', { name: '画面を移る前に確かめてください' })
+  /** 患者3 の「栄養指導」のどこにも、患者1 に書いた文がない（欄の中の文字も見る）。 */
+  const nothingOfP1 = () => {
+    const all = page() + [...document.querySelectorAll('textarea, input')].map((x) => (x as HTMLInputElement).value).join('')
+    for (const t of [typed, '【前の人】', '目的甲']) expect(all).not.toContain(t)
+  }
+
+  it('NG-U1（保存。通るとき）・HZ-110・HZ-007 書き足した直後に別の患者を開くと、先に前の患者・受付・記録へ書き足した文を保存してから移り、次の患者の画面に前の患者の文が出ない', async () => {
+    const w = serve(twoPatients([ready('前の人')]))
+    await openByNav(p1)
+    type(field('S'), typed)
+    await openPatient(p3)
+    const sent = writes(w, '/draft')
+    expect(sent.length).toBeGreaterThan(0)
+    for (const c of sent) {
+      expect(c.path).toBe('/api/nutrition-records/前の人/draft')
+      expect(c.body).toMatchObject({ patientId: 'p-1', encounterId: 'e-1', subjective: typed, plan: 'P欄【前の人】' })
+    }
+    // 移る前に送っている（自動の保存を待たない）
+    expect(w.calls.indexOf(sent[0]!)).toBeLessThan(w.calls.indexOf(readsOfP3(w)[0]!))
+    expect(w.records[0]!.draft!.subjective).toBe(typed)
+    await openN(p3)
+    nothingOfP1()
+    expect(fieldOrNull('S')).toBeNull()
+  })
+
+  it.each([
+    ['F2 で患者を探す', () => pressF2()],
+    ['左の列の［過去の記録］', () => fireEvent.click(within(nav()).getByRole('button', { name: '過去の記録' }))],
+    ['見出しの行の［栄養指導の一覧に戻る］', () => fireEvent.click(within(main()).getByRole('button', { name: '栄養指導の一覧に戻る' }))],
+  ] as [string, () => void][])('NG-U1（保存。失敗するとき。%s）・HZ-110 移らずに確かめを出し、［この画面に残る］で入力が元のまま残り、保存し直せる', async (_name, leave) => {
+    let broken = true
+    const w = twoPatients([ready('前の人')])
+    w.on = (c) => (broken && c.path.endsWith('/draft') ? json({ status: 500 }, 500) : undefined)
+    serve(w)
+    await openByNav(p1)
+    type(field('S'), typed)
+    leave()
+    const d = await leaveDialog()
+    expect(squash(d.textContent)).toContain('保存')
+    expect(writes(w, '/draft').at(-1)!.body).toMatchObject({ patientId: 'p-1', encounterId: 'e-1', subjective: typed })
+    fireEvent.click(within(d).getByRole('button', { name: 'この画面に残る' }))
+    await settle()
+    await nHeading(p1)
+    expect(fourFields()).toEqual([typed, 'O欄【前の人】', 'A欄【前の人】', 'P欄【前の人】'])
+    broken = false
+    await press(save)
+    await waitFor(() => expect(w.records[0]!.draft!.subjective).toBe(typed))
+  })
+
+  it('NG-U1（保存。失敗するとき。［確定した記録］のタブを開いているとき）・HZ-110 別の患者を探そうとしても移らずに確かめを出し、残って［書きかけ］に戻ると入力が元のまま残る', async () => {
+    const w = twoPatients([finalizedRecord('済み', { requestId: '甲' }), draftRecord('前の人')])
+    w.on = (c) => (c.path.endsWith('/draft') ? json({ status: 500 }, 500) : undefined)
+    serve(w)
+    await openByNav(p1)
+    type(field('S'), typed)
+    fireEvent.click(tab(/^確定した記録/)!)
+    await settle()
+    expect(fieldOrNull('S')).toBeNull()
+    pressF2()
+    const d = await leaveDialog()
+    expect(squash(d.textContent)).toContain('保存')
+    fireEvent.click(within(d).getByRole('button', { name: 'この画面に残る' }))
+    await settle()
+    await nHeading(p1)
+    fireEvent.click(tab(/^書きかけ/)!)
+    await waitFor(() => expect(fieldOrNull('S')?.value).toBe(typed))
+  })
+
+  it('NG-U1（保存。応答が遅いとき）・HZ-110・HZ-007 応答の前は移らず、入力が見えたまま。応答の後に移り、次の患者の画面に前の患者の文が出ない', async () => {
+    const slow = deferred()
+    let hold = true
+    const w = twoPatients([ready('前の人')])
+    w.on = (c) => (hold && c.path.endsWith('/draft') ? slow.promise : undefined)
+    serve(w)
+    await openByNav(p1)
+    type(field('S'), typed)
+    pressF2()
+    await settle(200)
+    expect(writes(w, '/draft')).toHaveLength(1)
+    expect(screen.queryByLabelText('患者ID')).toBeNull()
+    expect(fieldOrNull('S')?.value).toBe(typed)
+    hold = false
+    Object.assign(w.records[0]!.draft!, { subjective: typed, revision: 3 })
+    await slow.resolve(json({ revision: 3, lastDraftedAt: w.now, clinicalAtOutsideServiceDate: false }))
+    await screen.findByLabelText('患者ID')
+    expect(readsOfP3(w)).toEqual([])
+    await openPatient(p3)
+    await openN(p3)
+    nothingOfP1()
+    expect(fieldOrNull('S')).toBeNull()
+    expect(w.records[0]!.draft!.subjective).toBe(typed)
+  })
+})
+
+describe('今の書きかけを保存できないまま、別の書きかけ・訂正を開く（15.2 の「別の書きかけを開くとき」）', () => {
+  const typed = 'まだ保存していない文'
+  const rowOf = (correction: boolean) => {
+    const hit = draftRows().filter((r) => r.text.includes('訂正の下書き') === correction)
+    expect(hit, correction ? '訂正の下書きの行' : '下書きの行').toHaveLength(1)
+    return hit[0]!.button
+  }
+  const openRow = async (correction: boolean) => {
+    fireEvent.click(rowOf(correction))
+    await settle()
+  }
+  const toDone = async () => {
+    fireEvent.click(tab(/^確定した記録/)!)
+    await settle()
+  }
+
+  it.each([
+    ['札の［訂正する］', async () => { await toDone(); await onCard('【誤り】', '訂正する') }, '誤り', 'S欄【誤り】'],
+    ['札の［書きかけの訂正を開く］', async () => { await toDone(); await onCard('S欄【直し】', '書きかけの訂正を開く') }, '直し', 'S欄【直しの訂正】'],
+    ['並びの［開く］', async () => { await press('書きかけの並びに戻る'); await openRow(true) }, '直し', 'S欄【直しの訂正】'],
+  ] as [string, () => Promise<void>, string, string][])('NG-U19（%s）・HZ-110・HZ-532 保存できない間は開かず、訂正の作成も送らず、入力が元のまま残る。保存が通れば、入力を元の記録に保存してから開く', async (_name, open, target, opened) => {
+    let broken = true
+    const w: World = world({ requests: [req('甲', p1)], records: [finalizedRecord('誤り', { requestId: '甲' }), correctingRecord('直し', { requestId: '甲' }), draftRecord('続き')] })
+    w.on = (c) => (broken && c.path.endsWith('/draft') ? json({ status: 500 }, 500) : undefined)
+    serve(w)
+    const record = (id: string) => w.records.find((r) => r.recordId === id)!
+    await openByNav(p1)
+    // 書きかけが2件あるので、並びから新しい下書きのほうを開く
+    await openRow(false)
+    await waitFor(() => expect(fieldOrNull('S')?.value).toBe('S欄【続き】'))
+    type(field('S'), typed)
+    await open()
+    await seen('今の書きかけを保存できていないため、開いていません。［書きかけ］のタブで直してください。')
+    expect(writes(w, '/corrections')).toEqual([])
+    // 開こうとした記録の中身を、入力の欄に出していない
+    expect([undefined, typed]).toContain(fieldOrNull('S')?.value)
+    const failed = writes(w, '/draft')
+    expect(failed.length).toBeGreaterThan(0)
+    for (const c of failed) {
+      expect(c.path).toBe('/api/nutrition-records/続き/draft')
+      expect(c.body).toMatchObject({ patientId: 'p-1', encounterId: 'e-1', subjective: typed })
+    }
+    // ［書きかけ］に戻る（並びが出るときは、同じ下書きを開き直す）
+    fireEvent.click(tab(/^書きかけ/)!)
+    await settle()
+    if (fieldOrNull('S') === null) await openRow(false)
+    await waitFor(() => expect(fourFields()).toEqual([typed, 'O欄【続き】', 'A欄【続き】', 'P欄【続き】']))
+
+    broken = false
+    await open()
+    await waitFor(() => expect(fieldOrNull('S')?.value).toBe(opened))
+    expect(record('続き').draft!.subjective).toBe(typed)
+    expect(record(target).draft!.subjective).toBe(opened)
+    // 入力を、開いた記録のほうへ送っていない
+    for (const c of writes(w, '/draft').filter((x) => x.body.subjective === typed)) expect(c.path).toBe('/api/nutrition-records/続き/draft')
+    expect(writes(w, '/corrections').map((c) => c.path)).toEqual(target === '誤り' ? ['/api/nutrition-records/誤り/corrections'] : [])
   })
 })
 
