@@ -1,10 +1,10 @@
 // #546（問診の画面。リスクA）の実装前の受入テスト：操作の途中で患者を切り替えたとき・取り違えを直す操作が断られたとき
 // （docs/specs/questionnaire-intake.md 6.2・9節・17.1・17.7・17.10・17.11。HZ-006・HZ-007・HZ-601・HZ-605〜608）。
-// PR #1118 の実装前の確かめ（臨床安全）が足りないとした4点。qa が書いた。P1 は架空 春子（受付 E1）、P2 は架空 栄子（受付 E2）。
+// PR #1118 の実装前の確かめ（臨床安全）が足りないとした4点と、2回目の1点目（結果が分からない操作が残ったままの切り替え。【画面の設計】のコメント 3-C）。qa が書いた。P1 は架空 春子（受付 E1）、P2 は架空 栄子（受付 E2）。
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import {
-  ack, answer, asClerk, asDoctor, asNurse, callsTo, clerk, disabled, entry, group, holder, image, jst, look, nav, nurse, once, openExam, openQuestionnaire, penicillin, problem, questionnaire, reply, revoked, run, save, segment, serve, show,
+  ack, answer, asClerk, asDoctor, asNurse, callsTo, clerk, disabled, entry, footButton, group, holder, image, jst, look, nav, nurse, once, openConfirm, openExam, openQuestionnaire, penicillin, problem, questionnaire, reply, revoked, run, save, segment, serve, show,
   shownImages, state, strip, unansweredOf, urlsOfImage, type Call, type EncounterKey, type Json, type Server,
 } from './testkit.test'
 
@@ -125,6 +125,12 @@ async function pressAgain(f: Fix) {
   if (disabled(run(dialog, f.button))) await f.fill(dialog)
   fireEvent.click(run(dialog, f.button))
 }
+function pickFile() {
+  const input = document.querySelector('input[type="file"]')
+  expect(input, '画像を選ぶ input（type=file）が画面にない').not.toBeNull()
+  fireEvent.change(input!, { target: { files: [new File([new Uint8Array(10)], 'scan.png', { type: 'image/png' })] } })
+}
+const transfer = async () => void fireEvent.click(run(await ready(fixes.画像を移す), 'この問診へ移す'))
 
 describe('V-QI-05・HZ-006・HZ-007（17.10）：取り違えを直す操作の応答が、P2 を開いた後に届いたら捨てる（P2 の画面に完了も誤りも出さず、P2 の問診は変わらない）', () => {
   const arrivals: [string, (f: Fix) => Response | null][] = [
@@ -215,12 +221,6 @@ describe('V-QI-05・HZ-006・HZ-007（17.8・17.10）：診察画面でも、P1 
 })
 
 describe('HZ-601・HZ-007（6.2・17.7）：問診を作ってから続ける操作の途中で P2 を開いても、P2 に書かない', () => {
-  function pickFile() {
-    const input = document.querySelector('input[type="file"]')
-    expect(input, '画像を選ぶ input（type=file）が画面にない').not.toBeNull()
-    fireEvent.change(input!, { target: { files: [new File([new Uint8Array(10)], 'scan.png', { type: 'image/png' })] } })
-  }
-  const transfer = async () => void fireEvent.click(run(await ready(fixes.画像を移す), 'この問診へ移す'))
   const flows: [string, () => Promise<void> | void, RegExp][] = [['画像の添付', pickFile, /\/images$/], ['画像を移す', transfer, /\/image-transfers$/]]
 
   it('切り替えなければ、作った問診に移す（1つの操作に見せる）', async () => {
@@ -274,6 +274,197 @@ describe('HZ-601・HZ-007（6.2・17.7）：問診を作ってから続ける操
         expect(shownImages()).toEqual([])
         expect(screen.queryByRole('dialog')).toBeNull()
       }
+    },
+  )
+})
+
+// ---- 結果が分からない操作が残ったままの切り替え（3-C） ----
+
+/** 3-C の文（「画像を添付できたか確かめられませんでした。…」など、操作ごと）と、［…か確かめる］のボタン（窓の下に隠れたものも）。 */
+const unknownText = /たか確かめられませんでした/
+const checkButtons = () => screen.queryAllByRole('button', { name: /か確かめる$/, hidden: true }).map((b) => b.textContent)
+const requestIds = (calls: readonly Call[]) => calls.map((c) => c.body.requestId ?? c.query.get('requestId'))
+const targetOf = (c: Call) => ({ patientId: c.body.patientId ?? c.query.get('patientId'), encounterId: c.body.encounterId ?? c.query.get('encounterId') })
+
+/** 結果が分からない操作が P1 の画面に残っているところから、左の列で受付一覧へ移り、P2 の問診を開く。 */
+async function switchToP2(has: boolean) {
+  await act(async () => fireEvent.click(nav().getByRole('button', { name: '受付一覧', hidden: true })))
+  await openQuestionnaire('e-2')
+  if (has) await waitFor(() => expect(shownImages()).toEqual(['img-p2']))
+  else await screen.findByText('この受付に問診はありません。')
+  await settle()
+}
+/** P1 の操作の知らせも「確かめる」のボタンも、P2 の画面に残っていない。 */
+function expectDiscarded(has: boolean) {
+  expect(checkButtons()).toEqual([])
+  expect(document.body.textContent).not.toMatch(unknownText)
+  if (has) expectOnlyP2()
+  else {
+    expect(strip().textContent).toContain('0000104')
+    expect(main().textContent).not.toContain('春子')
+    expect(shownImages()).toEqual([])
+    expect(screen.queryByRole('dialog')).toBeNull()
+  }
+}
+/** P2 への書き込みは止められていない：操作のボタンが押せ、書くと P2 の患者・受付・問診へ、新しい requestId で送る。 */
+async function expectP2Writable(server: Server, has: boolean) {
+  const before = [...posts(server)]
+  const buttons = has ? ['画像を添付する', 'この画像を取り除く', '結び付けを取り消す', '取り除いた画像から移す'] : ['問診票の画像を添付する', '書き写しだけで始める', '結び付けを待つ問診から選ぶ', '取り除いた画像から移す']
+  for (const name of buttons) expect(disabled(screen.getByRole('button', { name })), name).toBe(false)
+  if (has) {
+    expect(disabled(footButton('確認済みにする'))).toBe(false)
+    type(chief(), '栄子の主訴')
+    save()
+    await screen.findByText(/書き写しを保存しました/)
+  } else {
+    pickFile()
+    await screen.findByText(/画像を添付しました/)
+  }
+  const added = posts(server).slice(before.length)
+  expect(added.map((c) => c.path)).toEqual(has ? ['/api/questionnaires/q-2/entries'] : ['/api/encounters/e-2/questionnaires', `/api/questionnaires/${String(server.at['e-2'].questionnaire!.questionnaireId)}/images`])
+  expect(targetOf(added.at(-1)!)).toEqual({ patientId: 'p-2', encounterId: 'e-2' })
+  expect(added[0]!.body.patientId).toBe('p-2')
+  for (const id of requestIds(added)) expect(requestIds(before)).not.toContain(id)
+}
+
+/** 結果が分からなくなる操作（P1 の問診に対するもの）。fixes の4つに、添付と確認済みにするを足す。 */
+type Unknown = { readonly path: RegExp; readonly check: string; readonly put: (server: Server) => void; readonly start: () => Promise<void> | void; readonly title: string | null }
+const unknowns: [string, Unknown][] = [
+  ['画像を添付する', { path: /\/images$/, check: '添付されたか確かめる', title: null, put: (s) => void (s.at['e-1'].questionnaire = q1()), start: pickFile }],
+  [
+    '確認済みにする',
+    {
+      path: /\/confirmations$/, check: '確認済みになったか確かめる', title: '問診を確認済みにする', put: (s) => void (s.at['e-1'].questionnaire = q1()),
+      start: async () => {
+        await look(1)
+        await look(2)
+        const dialog = await openConfirm()
+        tick(dialog)
+        fireEvent.click(run(dialog, '確認済みにする'))
+      },
+    },
+  ],
+  ...fixNames.map((name): [string, Unknown] => {
+    const f = fixes[name]
+    return [name, { path: f.path, check: f.check, title: f.title, put: (s) => f.put(s, 'e-1'), start: async () => void fireEvent.click(run(await ready(f), f.button)) }]
+  }),
+]
+
+describe('HZ-006・HZ-007・HZ-601（3-C）：結果が分からない操作が残ったまま P2 を開いたら、その操作を捨てる（P2 に書かず、P2 の操作も止めない）', () => {
+  /** 窓の操作は、窓を開いたままの切り替えと、［閉じる］を押して画面Q の先頭に文が残ったところからの切り替えの両方。 */
+  const cases = unknowns.flatMap(([name, u]): [string, string, Unknown, boolean][] => (u.title === null ? [[name, 'ボタンが出たまま', u, false]] : [[name, '窓を開いたまま', u, false], [name, '窓を［閉じる］で閉じた後', u, true]]))
+  it.each(cases)(
+    '%s（%s）：P1 で通信が切れて「確かめる」のボタンが出ているところから P2 を開くと、P2 の画面に P1 の知らせもボタンも残らず、新しい書き込みの要求が1件も出ない。P2 への書き込みは止まらない。P1 に戻っても残っていない',
+    async (_, __, u, close) => {
+      const server = serve({ 'e-2': q2() })
+      u.put(server)
+      once(server, 'POST', u.path, () => Promise.reject(new TypeError('offline')))
+      show(asNurse)
+      await openQuestionnaire('e-1')
+      if (server.at['e-1'].questionnaire !== null) await waitFor(() => expect(shownImages()).toEqual(['img-p1']))
+      await u.start()
+      expect(await screen.findByRole('button', { name: u.check })).toBeTruthy()
+      expect(document.body.textContent).toMatch(unknownText)
+      if (close) {
+        fireEvent.click(run(screen.getByRole('dialog', { name: u.title! }), '閉じる'))
+        await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+        expect(main().textContent).toMatch(unknownText)
+      }
+      expect(posts(server)).toHaveLength(1)
+      const [first] = posts(server)
+      expect(targetOf(first!).patientId).toBe('p-1')
+      if (first!.path.startsWith('/api/encounters/')) expect(first!.path).toContain('/e-1/') // 結び付け直すは、受付をパスで名指しする
+      else expect(targetOf(first!).encounterId).toBe('e-1')
+
+      await switchToP2(true)
+      expectDiscarded(true)
+      expect(posts(server)).toHaveLength(1)
+      expect(server.at['e-2'].questionnaire).toEqual(q2())
+      await expectP2Writable(server, true)
+
+      const written = posts(server).length
+      await openQuestionnaire('e-1')
+      await settle()
+      expect(checkButtons()).toEqual([])
+      expect(posts(server)).toHaveLength(written)
+    },
+  )
+})
+
+describe('HZ-601・HZ-007（3-C）：問診のない P1 で、問診の作成か続きの要求の結果が分からなくなったとき', () => {
+  const flows: [string, () => Promise<void> | void, RegExp, string][] = [['画像の添付', pickFile, /\/images$/, '添付されたか確かめる'], ['画像を移す', transfer, /\/image-transfers$/, '移されたか確かめる']]
+  const stages = [['問診の作成', 'create'], ['続きの要求', 'next']] as const
+  const cases = flows.flatMap(([name, start, next, check]) => stages.map(([label, lost]) => [name, label, start, next, check, lost] as const))
+  /** 作成は、サーバーでは済んで応答だけが失われる（同じ requestId なら 200 で同じ問診を返し、違えば 409）。続きは、届かないまま失われる。どちらも1回だけ。 */
+  const begin = async (start: () => Promise<void> | void, next: RegExp, check: string, lost: 'create' | 'next', has: boolean) => {
+    const server = serve({ 'e-2': has ? q2() : null })
+    server.misfiled = [waitingImage]
+    let dropped = false
+    let madeBy: unknown
+    server.first = (c) => {
+      if (c.method !== 'POST') return undefined
+      const drop = !dropped && (lost === 'create' ? create : next).test(c.path)
+      if (drop) dropped = true
+      const offline = () => Promise.reject(new TypeError('offline'))
+      if (c.path !== '/api/encounters/e-1/questionnaires') return drop ? offline() : undefined
+      const replay = madeBy !== undefined && c.body.requestId === madeBy
+      if (madeBy !== undefined && !replay) return problem(409, 'encounter-has-questionnaire', { questionnaireId: 'q-made' })
+      if (!replay) {
+        madeBy = c.body.requestId
+        server.at['e-1'].questionnaire = questionnaire('q-made', null, { changeNumber: 1, lastChangeKind: 'linked' })
+      }
+      return drop ? offline() : reply({ questionnaireId: 'q-made', changeNumber: 1 }, replay ? 200 : 201)
+    }
+    show(asClerk)
+    await openQuestionnaire('e-1')
+    await screen.findByText('この受付に問診はありません。')
+    await start()
+    const button = await screen.findByRole('button', { name: check })
+    await settle()
+    // 自動では送り直さない。ここまでの要求は、どれも P1 のもの
+    expect(posts(server)).toHaveLength(lost === 'create' ? 1 : 2)
+    expect(document.body.textContent).toMatch(unknownText)
+    return { server, button }
+  }
+
+  it.each(cases)('%s（%sの結果が分からない）：切り替えなければ、確かめ直しは最初と同じ requestId・同じ患者・受付で作成から順に送り、続きは作った問診へ送る', async (_, __, start, next, check, lost) => {
+    const { server, button } = await begin(start, next, check, lost, true)
+    fireEvent.click(button)
+    const total = lost === 'create' ? 3 : 4
+    await waitFor(() => expect(posts(server)).toHaveLength(total))
+    await waitFor(() => expect(shownImages().join()).toMatch(/^img-new-\d+$/))
+    await settle()
+    const sent = posts(server)
+    const made = '/api/encounters/e-1/questionnaires'
+    const follow = sent.at(-1)!.path
+    expect(follow).toMatch(next)
+    expect(follow).toContain('/api/questionnaires/q-made/')
+    expect(sent.map((c) => c.path)).toEqual(lost === 'create' ? [made, made, follow] : [made, follow, made, follow])
+    const creates = sent.filter((c) => c.path === made)
+    expect(creates[0]!.body).toMatchObject({ requestId: expect.any(String), patientId: 'p-1' })
+    expect(creates[1]!.body).toEqual(creates[0]!.body)
+    const nexts = sent.filter((c) => c.path === follow)
+    for (const c of nexts) {
+      expect(targetOf(c)).toEqual({ patientId: 'p-1', encounterId: 'e-1' })
+      expect([String(c.query), c.body]).toEqual([String(nexts[0]!.query), nexts[0]!.body])
+      if (nexts[0]!.raw instanceof File) expect(c.raw).toBe(nexts[0]!.raw)
+    }
+    // 済んだら、確かめるボタンも文も残らない
+    await waitFor(() => expect(checkButtons()).toEqual([]))
+    expect(document.body.textContent).not.toMatch(unknownText)
+    expect(server.at['e-2'].questionnaire).toEqual(q2())
+  })
+
+  it.each(cases.flatMap(([name, stage, ...rest]) => [[name, stage, 'P2 に問診がある', true, ...rest], [name, stage, 'P2 にも問診がない', false, ...rest]] as const))(
+    '%s（%sの結果が分からない。%s）：P2 を開いたら何も送らず、P2 の画面に知らせもボタンも残さない。P2 への書き込みは止まらない',
+    async (_, __, ___, has, start, next, check, lost) => {
+      const { server } = await begin(start, next, check, lost, has)
+      const count = posts(server).length
+      await switchToP2(has)
+      expectDiscarded(has)
+      expect(posts(server)).toHaveLength(count)
+      expect(server.at['e-2'].questionnaire).toEqual(has ? q2() : null)
+      await expectP2Writable(server, has)
     },
   )
 })
