@@ -69,7 +69,7 @@ public abstract class Issue561ZeroTestBase : Issue539NextVisitTestBase
     {
         SyncClock();
         var (s, today) = await NvAsync();
-        return new Zc(s, today, await AdminAsync(s));
+        return new Zc(s, today, (await RoleAsync(s, Role.Admin, 44)).Browser); // 本体の設定を変える SetOverdueAsync が、別の管理者（AdminAsync）を作る
     }
 
     private static readonly string[] Digits = ["〇", "一", "二", "三", "四", "五", "六", "七", "八", "九"];
