@@ -3,7 +3,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  ack, answer, asClerk, asDoctor, asNurse, asReader, callsTo, checked, chooseReason, clerk, confirmation, disabled, entry, footButton, group, holder, history, image, items, jst, look, nurse, once, openConfirm, openExam, openFromReception, openQuestionnaire,
+  ack, answer, asClerk, asDoctor, asNurse, callsTo, checked, chooseReason, clerk, confirmation, disabled, entry, footButton, group, holder, history, image, items, jst, look, nurse, once, openConfirm, openExam, openFromReception, openQuestionnaire,
   passMinute, penicillin, problem, questionnaire, reply, run, save, serve, show, shownImages, state, strip, unansweredOf, visits, type Json, type Kind,
 } from './testkit.test'
 
@@ -195,17 +195,7 @@ describe('読めない・権限がない・問診がないを、別の文で示�
     await waitFor(() => expect(chief().value).toBe('のどが渇く'))
   })
 
-  it('読むだけの職員（questionnaire.import がない）には、中身は出すが、書き込む操作を1つも出さない', async () => {
-    const server = serve({ 'e-1': questionnaire('q-1', penicillin, { images: [image('img-a')] }) })
-    show(asReader)
-    await openQuestionnaire('e-1')
-    await waitFor(() => expect(main().textContent).toMatch(/ペニシリン/))
-    await waitFor(() => expect(shownImages()).toEqual(['img-a']))
-    for (const name of ['書き写しを保存する', '確認済みにする', '画像を添付する', 'この画像を取り除く', '結び付けを取り消す', '取り除いた画像から移す', '未入力に戻す'])
-      expect(screen.queryByRole('button', { name }), name).toBeNull()
-    expect(server.calls.filter((c) => c.method === 'POST')).toEqual([])
-  })
-
+  // 読むだけの職員（管理栄養士）は、受付一覧でなく栄養指導の一覧から入るので、questionnaireDietitian で確かめる
   it('書き込みを 403 で断られたら、完了と出さず、入力を残し、権限がないと書く', async () => {
     const server = serve({ 'e-1': questionnaire('q-1') })
     once(server, 'POST', entries, () => problem(403, 'forbidden'))
@@ -326,7 +316,7 @@ describe('REQ-102 の1・HZ-601：画像を添付する', () => {
     expect(callsTo(server, 'POST', /\/images$/)).toHaveLength(1)
   })
 
-  it('添付の途中で通信が切れたら、完了と出さない。同じファイルの送り直しは同じ requestId で、二重に添付しない', async () => {
+  it('添付の途中で通信が切れたら、完了と出さない。［添付されたか確かめる］は同じ requestId で送り、二重に添付しない', async () => {
     const server = serve({ 'e-1': questionnaire('q-1', penicillin) })
     once(server, 'POST', /\/images$/, () => Promise.reject(new TypeError('offline')))
     show(asClerk)
@@ -335,10 +325,7 @@ describe('REQ-102 の1・HZ-601：画像を添付する', () => {
     pickFile()
     await waitFor(() => expect(within(main()).queryAllByRole('alert').length).toBeGreaterThan(0))
     expect(screen.queryByText(/画像を添付しました/)).toBeNull()
-    // 送り直しの操作があればそれを、なければ同じファイルを選び直す
-    const retry = within(main()).queryByRole('button', { name: /添付されたか確かめる|もう一度添付する/ })
-    if (retry === null) pickFile()
-    else fireEvent.click(retry)
+    fireEvent.click(within(main()).getByRole('button', { name: '添付されたか確かめる' }))
     await waitFor(() => expect(callsTo(server, 'POST', /\/images$/)).toHaveLength(2))
     const [first, second] = callsTo(server, 'POST', /\/images$/)
     expect(second!.query.get('requestId')).toBe(first!.query.get('requestId'))
@@ -393,19 +380,29 @@ describe('V-QI-07・HZ-606：画像を取り除く', () => {
     expect(sent!.body.disposition ?? null).toBeNull()
   })
 
-  it('HZ-620：取り除きの応答が届かず、理由を選び直してから送るときは、新しい requestId を使う（前の理由のまま成功に見せない）', async () => {
+  it('HZ-620：取り除きの応答が届かない間は、理由を選び直せない（選び直した理由を前の requestId で送らない）。窓を閉じて読み直し、別の理由で取り除くときは、新しい requestId を使う', async () => {
     const server = serve({ 'e-1': questionnaire('q-1', penicillin, { images: [image('img-a'), image('img-b')] }) })
     once(server, 'POST', /\/removal$/, () => Promise.reject(new TypeError('offline')))
     show(asClerk)
     await openQuestionnaire('e-1')
     await look(1)
     let dialog = await open()
-    fireEvent.click(within(dialog).getByRole('radio', { name: /^読めない/ }))
+    const radio = (name: RegExp) => within(dialog).getByRole('radio', { name }) as HTMLInputElement
+    fireEvent.click(radio(/^読めない/))
     fireEvent.click(run(dialog, '画像を取り除く'))
-    await waitFor(() => expect(within(document.body).queryAllByRole('alert').length).toBeGreaterThan(0))
-    dialog = screen.queryByRole('dialog', { name: '画像を取り除く' }) ?? (await open())
-    fireEvent.click(within(dialog).getByRole('radio', { name: /^別の患者のもの/ }))
-    fireEvent.click(within(dialog).getAllByRole('button').filter((b) => b.textContent !== 'やめる').at(-1)!)
+    // 結果が分からない間は、同じ中身で確かめるか、閉じるかだけ（中身が変わると同じ送信にならない。コメント 3-C）
+    await within(dialog).findByRole('button', { name: '取り除かれたか確かめる' })
+    expect(disabled(radio(/^別の患者のもの/))).toBe(true)
+    expect(radio(/^読めない/).checked).toBe(true)
+    fireEvent.click(run(dialog, '閉じる'))
+    // 読み直すと、画像は残っていた（1回目は通っていない）
+    expect(await within(main()).findByText(/画像を取り除けたか確かめられませんでした。［読み直す］を押して、今の状態を見てください。/)).toBeTruthy()
+    fireEvent.click(within(main()).getAllByRole('button', { name: '読み直す' })[0]!)
+    await waitFor(() => expect(within(main()).queryByText(/画像を取り除けたか確かめられませんでした。/)).toBeNull())
+    await look(1)
+    dialog = await open()
+    fireEvent.click(radio(/^別の患者のもの/))
+    fireEvent.click(run(dialog, '画像を取り除く'))
     await waitFor(() => expect(callsTo(server, 'POST', /\/removal$/)).toHaveLength(2))
     const [first, second] = callsTo(server, 'POST', /\/removal$/)
     expect(first!.body.reasonKind).toBe('unreadable')
@@ -441,7 +438,7 @@ describe('V-QI-07・HZ-606：画像を取り除く', () => {
 
 describe('QI-20 の取消・HZ-605：結び付けを取り消す', () => {
   const open = async () => {
-    fireEvent.click(screen.getByRole('button', { name: '結び付けを取り消す' }))
+    fireEvent.click(await screen.findByRole('button', { name: '結び付けを取り消す' }))
     return screen.findByRole('dialog', { name: '問診の結び付けを取り消す' })
   }
 
@@ -475,7 +472,7 @@ describe('QI-20 の取消・HZ-605：結び付けを取り消す', () => {
     once(server, 'POST', /\/unlink$/, () => Promise.reject(new TypeError('offline')))
     show(asNurse)
     await openQuestionnaire('e-1')
-    let dialog = await open()
+    const dialog = await open()
     type(within(dialog).getByRole('textbox', { name: /^理由/ }), '受付の取り違え')
     fireEvent.click(run(dialog, '結び付けを取り消す'))
     await waitFor(() => expect(within(document.body).queryAllByRole('alert').length).toBeGreaterThan(0))
@@ -484,8 +481,7 @@ describe('QI-20 の取消・HZ-605：結び付けを取り消す', () => {
       server.at['e-1'] = { questionnaire: null, unlinked: [{ questionnaireId: 'q-1', unlinkedAt: jst('10:12'), unlinkedBy: nurse, reason: '受付の取り違え' }] }
       return reply({ changeNumber: 4 })
     })
-    dialog = screen.queryByRole('dialog', { name: '問診の結び付けを取り消す' }) ?? (await open())
-    fireEvent.click(within(dialog).getAllByRole('button').filter((b) => b.textContent !== 'やめる').at(-1)!)
+    fireEvent.click(run(dialog, '取り消されたか確かめる'))
     expect(await screen.findByText(/この受付から取り消した問診/)).toBeTruthy()
     const [first, second] = callsTo(server, 'POST', /\/unlink$/)
     expect(second!.body).toEqual(first!.body)

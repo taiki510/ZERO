@@ -135,15 +135,11 @@ async function openExam(page: Page, v: Visit): Promise<Locator> {
   return page.getByRole('region', { name: '問診（患者の申告）' })
 }
 /**
- * 画像を添付する。種類の選びの形（ラジオか選択欄か）は設計（17.13）にないので、どちらでも通るようにする。
+ * 画像を添付する。種類はラジオで選ぶ（【画面の設計】のコメント 2。初めは「問診票」）。
  * 初めの1枚は「問診票の画像を添付する」（空の状態）、2枚目からは「画像を添付する」。
  */
 async function attach(page: Page, kind: '問診票' | '持参の書類', shade: number, n: number): Promise<void> {
-  if (kind === '持参の書類') {
-    const radio = page.getByRole('radio', { name: '持参の書類' })
-    if ((await radio.count()) > 0) await radio.check()
-    else await page.getByRole('combobox', { name: /種類/ }).selectOption({ label: '持参の書類' })
-  }
+  if (kind === '持参の書類') await page.getByRole('radio', { name: '持参の書類' }).check()
   const chooser = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: /^(問診票の)?画像を添付する$/ }).click()
   await (await chooser).setFiles({ name: 'kakuu-scan.png', mimeType: 'image/png', buffer: png(shade) })

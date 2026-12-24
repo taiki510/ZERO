@@ -55,6 +55,8 @@ type Fix = {
   readonly opener: string
   readonly title: string
   readonly button: string
+  /** 結果が分からないときに、実行のボタンと置き換わるボタン（【画面の設計】のコメント 3-C）。 */
+  readonly check: string
   /** 操作の前のサーバー（受付 e の問診と、待っている問診・画像）。 */
   readonly put: (server: Server, e: EncounterKey) => void
   /** 窓の中で、実行を押せるところまで選ぶ・入れる。 */
@@ -65,19 +67,19 @@ type Fix = {
 }
 const fixes: Record<'画像を取り除く' | '結び付けを取り消す' | '結び付け直す' | '画像を移す', Fix> = {
   画像を取り除く: {
-    path: /\/removal$/, opener: 'この画像を取り除く', title: '画像を取り除く', button: '画像を取り除く',
+    path: /\/removal$/, opener: 'この画像を取り除く', title: '画像を取り除く', button: '画像を取り除く', check: '取り除かれたか確かめる',
     put: (server, e) => void (server.at[e].questionnaire = q1()),
     fill: (dialog) => void fireEvent.click(within(dialog).getByRole('radio', { name: /^別の患者のもの/ })),
     done: () => reply({ changeNumber: 4 }, 201), finished: /画像を取り除きました/,
   },
   結び付けを取り消す: {
-    path: /\/unlink$/, opener: '結び付けを取り消す', title: '問診の結び付けを取り消す', button: '結び付けを取り消す',
+    path: /\/unlink$/, opener: '結び付けを取り消す', title: '問診の結び付けを取り消す', button: '結び付けを取り消す', check: '取り消されたか確かめる',
     put: (server, e) => void (server.at[e].questionnaire = q1()),
     fill: (dialog) => void type(within(dialog).getByRole('textbox', { name: /^理由/ }), '受付の取り違え'),
     done: () => reply({ changeNumber: 4 }, 201), finished: /取り消しました|この受付から取り消した問診/,
   },
   結び付け直す: {
-    path: /\/questionnaire-links$/, opener: '結び付けを待つ問診から選ぶ', title: '問診を結び付ける', button: '問診を結び付ける',
+    path: /\/questionnaire-links$/, opener: '結び付けを待つ問診から選ぶ', title: '問診を結び付ける', button: '問診を結び付ける', check: '結び付いたか確かめる',
     put: (server) => putWaiting(server),
     fill: async (dialog) => {
       fireEvent.click(await within(dialog).findByRole('option', { name: /受付の取り違え/ }))
@@ -87,7 +89,7 @@ const fixes: Record<'画像を取り除く' | '結び付けを取り消す' | '�
     done: () => reply({ linkNumber: 2, changeNumber: 7 }, 201), finished: /問診を結び付けました/,
   },
   画像を移す: {
-    path: /\/image-transfers$/, opener: '取り除いた画像から移す', title: '取り除いた画像を、この問診に移す', button: 'この問診へ移す',
+    path: /\/image-transfers$/, opener: '取り除いた画像から移す', title: '取り除いた画像を、この問診に移す', button: 'この問診へ移す', check: '移されたか確かめる',
     put: (server, e) => {
       server.at[e].questionnaire = e === 'e-1' ? q1() : q2()
       server.misfiled = [waitingImage]
@@ -117,12 +119,11 @@ const ready = async (f: Fix) => {
   expect(disabled(run(dialog, f.button))).toBe(false)
   return dialog
 }
-/** もう一度送る：窓が残っていればその実行のボタン（名前が変わっていてもよい）、閉じていれば開き直して押す。 */
+/** 断られた後にもう一度送る：窓が残っていればその実行のボタン、閉じていれば開き直して押す。 */
 async function pressAgain(f: Fix) {
   const dialog = screen.queryByRole('dialog', { name: f.title }) ?? (await openFix(f))
-  const button = () => (within(dialog).queryByRole('button', { name: f.button }) ?? within(dialog).getAllByRole('button').filter((b) => b.textContent !== 'やめる').at(-1)!) as HTMLButtonElement
-  if (button().disabled) await f.fill(dialog)
-  fireEvent.click(button())
+  if (disabled(run(dialog, f.button))) await f.fill(dialog)
+  fireEvent.click(run(dialog, f.button))
 }
 
 describe('V-QI-05・HZ-006・HZ-007（17.10）：取り違えを直す操作の応答が、P2 を開いた後に届いたら捨てる（P2 の画面に完了も誤りも出さず、P2 の問診は変わらない）', () => {
@@ -402,7 +403,7 @@ describe('9節・17.7・17.11：取り違えを直す操作が失敗したら、
     expect(document.body.textContent).not.toMatch(f.finished)
     expect(posts(server)).toHaveLength(1)
     server.first = () => undefined
-    await pressAgain(f)
+    fireEvent.click(run(dialog, f.check))
     await waitFor(() => expect(posts(server)).toHaveLength(2))
     const [first, second] = posts(server)
     expect(first!.body.requestId).toEqual(expect.any(String))

@@ -1,10 +1,10 @@
 // #546（問診の取り込みと確認の画面。リスクA。REQ-102）の受入テストの共通の部品。実装より先に、実装者とは別に qa が書いた。
 // 設計は docs/specs/questionnaire-intake.md 17節。部品の名前（画面Q の component など）は設計にないので、業務の枠（Workspace）を描き、
 // 受付一覧から［問診を開く］［診察画面を開く］で入る。応答の形は実装済みのサーバー（QuestionnaireEndpoints.cs・QuestionnaireViews.cs。PR #933）から写した。
-// 架空の患者だけを使う。P1 は架空 春子（受付 E1 09:55 と、同じ日の再受付 E3 14:00）、P2 は架空 栄子（受付 E2 10:20）。
+// 架空の患者だけを使う。P1 は架空 春子（受付 E1 09:55 と、同じ日の再受付 E3 14:00）、P2 は架空 栄子（受付 E2 10:20）、P3 は架空 夏男（受付 E4 10:40）。
 // 名前：CI のジョブの選び方（scripts/ci-select-jobs.sh）が web/src の *.test.* でないファイルを実装と数えるので、試験だけが使うこの部品も
 // *.test.tsx にし、末尾に偽のサーバー自身の試験を置く（#713 の受入テストと同じ形）。
-import { act, cleanup, configure, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
@@ -94,16 +94,18 @@ export function history(q: Json, over: Json = {}): Json {
 
 // ---- 偽のサーバー ----
 
-const people = {
+export const people = {
   'p-1': { patientId: 'p-1', patientNumber: '101', name: '架空　春子', nameKana: 'カクウ　ハルコ', birthDate: '1958-03-14', age: 68, sex: 'female' },
   'p-2': { patientId: 'p-2', patientNumber: '104', name: '架空　栄子', nameKana: 'カクウ　エイコ', birthDate: '1971-08-02', age: 55, sex: 'female' },
+  'p-3': { patientId: 'p-3', patientNumber: '215', name: '架空　夏男', nameKana: 'カクウ　ナツオ', birthDate: '1970-05-08', age: 56, sex: 'male' },
 } as const
 type PersonId = keyof typeof people
-export type EncounterKey = 'e-1' | 'e-2' | 'e-3'
+export type EncounterKey = 'e-1' | 'e-2' | 'e-3' | 'e-4'
 export const visits: Record<EncounterKey, { patientId: PersonId; time: string; number: string }> = {
   'e-1': { patientId: 'p-1', time: '09:55', number: '0000101' },
   'e-2': { patientId: 'p-2', time: '10:20', number: '0000104' },
   'e-3': { patientId: 'p-1', time: '14:00', number: '0000101' },
+  'e-4': { patientId: 'p-3', time: '10:40', number: '0000215' },
 }
 const department = { id: 'dep-1', code: '01', name: '糖尿病内科' }
 
@@ -152,9 +154,9 @@ export function serve(start: Partial<Record<EncounterKey, Json | null>> = {}): S
   }
   let sequence = 0
   const linked = (questionnaireId: string) => (Object.keys(visits) as EncounterKey[]).find((e) => at[e].questionnaire?.questionnaireId === questionnaireId)
-  const identityLinks = (id: PersonId): Json[] => (server.suspectedSame ? [{ linkId: 'l-1', otherPatient: people[id === 'p-1' ? 'p-2' : 'p-1'], reason: '試験', createdAt: jst('09:00'), createdBy: clerk, removal: null }] : [])
+  const identityLinks = (id: PersonId): Json[] => (server.suspectedSame && id !== 'p-3' ? [{ linkId: 'l-1', otherPatient: people[id === 'p-1' ? 'p-2' : 'p-1'], reason: '試験', createdAt: jst('09:00'), createdBy: clerk, removal: null }] : [])
   const detail = (id: PersonId): Json => ({
-    ...people[id], hasSameKana: false, hasActiveIdentityLink: server.suspectedSame,
+    ...people[id], hasSameKana: false, hasActiveIdentityLink: server.suspectedSame && id !== 'p-3',
     demographicsVersion: { versionId: `v-${id}`, version: 1, changeKind: 'registration', recordedAt: jst('09:00'), recordedBy: clerk },
     postalCode: null, address: null, phone: null, registeredAt: jst('09:00'), registeredBy: clerk, identityLinks: identityLinks(id), pendingCorrectionReview: false,
     visitInfoAvailable: false, lastVisitDate: null, versions: [], identityLinkHistory: [],
@@ -197,9 +199,9 @@ export function serve(start: Partial<Record<EncounterKey, Json | null>> = {}): S
     if (m && get) return server.unlinkedDetail[m[1]!] === undefined ? problem(404, 'not-found') : reply(server.unlinkedDetail[m[1]!])
     m = /^\/api\/unlinked-questionnaires\/[^/]+\/images\/([^/]+)\/content$/.exec(path)
     if (m && get) return imageBody(m[1]!)
-    m = /^\/api\/encounters\/(e-[123])$/.exec(path)
+    m = /^\/api\/encounters\/(e-[1234])$/.exec(path)
     if (m && get) return reply(encounter(m[1] as EncounterKey))
-    m = /^\/api\/encounters\/(e-[123])\/(records|prescriptions|prescription-sources|preinterviews)$/.exec(path)
+    m = /^\/api\/encounters\/(e-[1234])\/(records|prescriptions|prescription-sources|preinterviews)$/.exec(path)
     if (m && get) {
       const base = { encounterId: m[1], patientId: visits[m[1] as EncounterKey].patientId }
       if (m[2] === 'records') return reply({ ...base, finalizedVersions: [], myDrafts: [], otherDrafts: [] })
@@ -208,13 +210,13 @@ export function serve(start: Partial<Record<EncounterKey, Json | null>> = {}): S
       return reply({ ...base, items: [] })
     }
     // 患者の情報を読む口：開く理由を求める設定（REQ-702 の2）
-    const readsPatient = get && (/^\/api\/patients\/p-[12]$/.test(path) || /^\/api\/encounters\/[^/]+\/questionnaire(\/refresh)?$/.test(path) || path.startsWith('/api/questionnaires/'))
+    const readsPatient = get && (/^\/api\/patients\/p-[123]$/.test(path) || /^\/api\/encounters\/[^/]+\/questionnaire(\/refresh)?$/.test(path) || path.startsWith('/api/questionnaires/'))
     if (server.reasonRequired && readsPatient && !query.has('accessReason')) return problem(403, 'access-reason-required')
-    m = /^\/api\/patients\/(p-[12])$/.exec(path)
+    m = /^\/api\/patients\/(p-[123])$/.exec(path)
     if (m && get) return reply(detail(m[1] as PersonId))
-    m = /^\/api\/patients\/(p-[12])\/allergies(\/refresh)?$/.exec(path)
+    m = /^\/api\/patients\/(p-[123])\/allergies(\/refresh)?$/.exec(path)
     if (m && get) return reply(allergies(m[1]!))
-    m = /^\/api\/encounters\/(e-[123])\/questionnaire(\/refresh)?$/.exec(path)
+    m = /^\/api\/encounters\/(e-[1234])\/questionnaire(\/refresh)?$/.exec(path)
     if (m && get) {
       const e = m[1] as EncounterKey
       if (query.get('patientId') !== visits[e].patientId) return problem(409, 'questionnaire-context-mismatch')
@@ -222,7 +224,7 @@ export function serve(start: Partial<Record<EncounterKey, Json | null>> = {}): S
       if (refresh && c.headers.get('X-Zero-Open-Token') !== `open-${e}`) return problem(403, 'refresh-not-opened')
       return reply({ patientId: visits[e].patientId, encounterId: e, questionnaire: at[e].questionnaire, unlinkedFromThisEncounter: at[e].unlinked, openToken: refresh ? null : `open-${e}` })
     }
-    m = /^\/api\/encounters\/(e-[123])\/questionnaires$/.exec(path)
+    m = /^\/api\/encounters\/(e-[1234])\/questionnaires$/.exec(path)
     if (m && method === 'POST') {
       const e = m[1] as EncounterKey
       const live = at[e].questionnaire
@@ -232,7 +234,7 @@ export function serve(start: Partial<Record<EncounterKey, Json | null>> = {}): S
       at[e].questionnaire = questionnaire(questionnaireId, null, { changeNumber: 1, lastChangeKind: 'linked' })
       return reply({ questionnaireId, changeNumber: 1 }, 201)
     }
-    m = /^\/api\/encounters\/(e-[123])\/questionnaire-links$/.exec(path)
+    m = /^\/api\/encounters\/(e-[1234])\/questionnaire-links$/.exec(path)
     if (m && method === 'POST') {
       const e = m[1] as EncounterKey
       const source = server.unlinkedDetail[String(body.questionnaireId)]
@@ -392,8 +394,14 @@ const session = (userId: string, me: typeof clerk, role: string, permissions: re
 export const asClerk = session('dev-clerk', clerk, 'clerk', [...base, 'questionnaire.import'])
 export const asNurse = session('dev-nurse', nurse, 'nurse', [...base, 'questionnaire.import'])
 export const asDoctor = session('dev-doctor', doctor, 'physician', [...base, 'questionnaire.import', 'record.physician.write', 'record.physician.write.view', 'order.confirm', 'order.confirm.view'])
-/** 問診を読むだけの職員（管理栄養士の権限。書き込みの questionnaire.import がない）。 */
-export const asReader = session('dev-dietitian', { staffId: 't-1', displayName: '架空 栄養士' }, 'dietitian', base)
+/**
+ * 管理栄養士：問診を読むだけの職員。権限は PermissionTable の管理栄養士の列から写した（書き込みの questionnaire.import も、受付一覧と受付の読みの
+ * appointment.manage.view もない）。画面Q へは栄養指導の一覧（NW1）から入る（questionnaireDietitian）。
+ */
+export const asDietitian = session('dev-dietitian', { staffId: 't-1', displayName: '架空 栄養士' }, 'dietitian', [
+  'patient.basic.read', 'record.history.read', 'record.history.read.view', 'record.nutrition.write', 'record.nutrition.write.view', 'appointment.manage.nutrition', 'appointment.manage.nutrition.view',
+  'allergy.record.food', 'allergy.record.food.view', 'disease.read.view', 'questionnaire.import.view',
+])
 
 export const show = (who: Session) => render(<Workspace session={who} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
 export const nav = () => within(screen.getByRole('navigation', { name: '業務の行き先' }))
@@ -450,8 +458,9 @@ export async function look(n: number, within_: HTMLElement = document.body): Pro
   fireEvent.load(await within(within_).findByRole('img', { name: new RegExp(`${n}枚目`) }))
   await act(async () => {})
 }
-/** 確認済みにする窓を開く。 */
+/** 確認済みにする窓を開く（見出しは問診の読みより先に出るので、読み終えて押せるようになるまで待つ）。 */
 export async function openConfirm(): Promise<HTMLElement> {
+  await waitFor(() => expect(footButton('確認済みにする').disabled).toBe(false))
   fireEvent.click(footButton('確認済みにする'))
   return screen.findByRole('dialog', { name: '問診を確認済みにする' })
 }
