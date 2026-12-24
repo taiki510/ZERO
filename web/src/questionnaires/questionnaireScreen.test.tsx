@@ -1,4 +1,4 @@
-// #546（問診の画面）の、実装で決めたこと（docs/specs/questionnaire-intake.md 17.17）の画面の試験。実装のPRで開発担当が書いた。
+// #546（問診の画面）の、実装で決めたこと（docs/specs/questionnaire-intake.md 17.18）の画面の試験。実装のPRで開発担当が書いた。
 // 受入条件の試験は *.acceptance.test.tsx（qa が実装より先に書いた）。ここには、受入テストにない振る舞いだけを置く。
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'

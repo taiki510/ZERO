@@ -19,7 +19,7 @@ type DialogProps = {
   focusTitleOnChange?: boolean
   /** 中身の枠（.confirm-content）を縮めて、見出しから操作のボタンまでを1画面に収める（本文が長ければ枠の中だけスクロール）。 */
   fit?: boolean
-  /** 2つの面を並べて見比べる窓だけ、幅を 960px までにする（visual-design.md 5.9節の幅の例外。#546 の結び付ける窓・移す窓）。 */
+  /** 2つの面を並べて見比べる窓だけ、幅を 960px までにする（visual-design.md 5.9節の幅の例外。#546 の結び付ける窓・移す窓・［問診票を見る］の窓）。 */
   wide?: boolean
   children: ReactNode
 }

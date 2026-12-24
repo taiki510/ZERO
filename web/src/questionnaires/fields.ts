@@ -13,7 +13,7 @@ export function fieldError(f: Field, v: FieldValue): string | null {
   if (v.text.trim().length > maxLength(f)) return `${maxLength(f)}文字までにしてください（今 ${v.text.trim().length}文字）。`
   if (f.kind !== 'presence' || v.text.trim() === '') return null
   if (v.presence === null) return 'あり・なし・分からないのどれかを選んでください。'
-  // 選び違いのほうに倒さない：詳細を黙って捨てず、「なし　ペニシリン」のまま保存もしない（HZ-614）
+  // 選び違いのほうに倒さない：詳細を黙って捨てず、「なし」と薬の名前のまま保存もしない（HZ-614）
   if (v.presence === 'no') return '「なし」なのに詳細が入っています。選びを直すか、詳細を消してください。'
   return null
 }
