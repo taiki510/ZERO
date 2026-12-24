@@ -107,13 +107,13 @@ public interface IEncounterDirectory
     Task<IReadOnlyList<EncounterSummary>> ListOfPatientsOnDateAsync(IReadOnlyCollection<PatientId> patients, DateOnly serviceDate, CancellationToken cancellationToken);
 
     /// <summary>
-    /// いまの状態が「診察終了」「会計待ち」「会計済み」のどれかで、診療日が <paramref name="from"/> から <paramref name="to"/> まで（両端を含む）、
+    /// いまの状態が「診察終了」「会計待ち」「会計済み」のどれかで、診療日が <paramref name="firstDate"/> から <paramref name="lastDate"/> まで（両端を含む）、
     /// 原因 record_finalized の「診察終了」への変化の時刻が <paramref name="since"/> 以後の受付（取消と、診察中に戻した受付を除く）。
     /// 件数の上限を置かず、当たる受付をすべて返す（並びは変化の時刻・受付IDの順）。会計連携の「医師の確定と同時の送信」の背景の処理が、確定を見つけるために読む
     /// （docs/specs/billing-automation.md 8.1。確定のトランザクションには何も足さない）。「診察終了」だけにすると、背景の処理が見つける前に職員が送った・
     /// 会計済みにした受付が抜ける（#1061、HZ-107）。
     /// </summary>
-    Task<IReadOnlyList<EncounterSummary>> ListRecordFinalizedSinceAsync(DateOnly from, DateOnly to, DateTimeOffset since, CancellationToken cancellationToken);
+    Task<IReadOnlyList<EncounterSummary>> ListRecordFinalizedSinceAsync(DateOnly firstDate, DateOnly lastDate, DateTimeOffset since, CancellationToken cancellationToken);
 
     /// <summary>
     /// 受付の患者の「前回の受診日」：この受付の診療日より前の診療日で、取消していない同じ患者の受付の最新の日（docs/specs/lab-orders-and-nutrition-requests.md 3.2・7.4、ADR-0042 の決定2）。
