@@ -41,6 +41,7 @@ export function ObjectiveBox({
   onBlur,
   changed,
   head,
+  mark = null,
   quotes,
   savedCount,
   pendingCount,
@@ -54,6 +55,8 @@ export function ObjectiveBox({
   changed: boolean
   /** 欄の見出しの横（引用の件数と状態の札。枠をスクロールしても見える）。 */
   head: ReactNode
+  /** 件数の後ろの短い印（テンプレートで足した行数）。見出しの行を増やさず、入りきらなければこの印のほうを切る（record-templates.md 14.5、V-02）。 */
+  mark?: ReactNode
   quotes: ReactNode
   /** 並びの、保存した行の数と保存を待つ行の数（どちらかが増えたら、足した行が見えるところまで枠を送る。保存した行は、待つ行より高い）。 */
   savedCount: number
@@ -110,6 +113,7 @@ export function ObjectiveBox({
           {changed && '（変更あり）'}
         </label>
         {head}
+        {mark !== null && <span className={styles.headMark}>{mark}</span>}
       </div>
       {/* soap-frame：下書きの破線の枠を、他の3欄の入力と同じ決まり（index.css の .soap-draft）で付ける（UI-4-2） */}
       <div className={`${styles.objectiveBox} soap-frame`} ref={boxRef}>
