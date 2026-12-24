@@ -288,6 +288,8 @@ describe('UI-7-6・FS-7 操作の後のフォーカス（PR #1090 の画面 U2�
     })
     render(<LabFollowUpDetail patient={p1} session={nurse} followUpId="f-1" onBackToList={() => undefined} />)
     await screen.findByRole('button', { name: '対応待ちの一覧に戻る' })
+    // 戻るボタンは読み込みの間も出ているので、読み込みが終わったことを待つ（混んだ CI で、欄が出る前に押しにいって落ちた）
+    await waitFor(() => expect(screen.queryByText('結果への対応を読み込んでいます…')).toBeNull())
     return calls
   }
   // jsdom は押せなくなったボタンにフォーカスを残すので、本物のブラウザと同じ「外れた後」（body）から始める（fireEvent.click はフォーカスを移さない）
@@ -350,6 +352,7 @@ describe('UI-7-6・FS-7 操作の後のフォーカス（PR #1090 の画面 U2�
       )
       render(<LabFollowUpDetail patient={p1} session={nurse} followUpId="f-1" onBackToList={() => undefined} />)
       await screen.findByRole('button', { name: '対応待ちの一覧に戻る' })
+      await waitFor(() => expect(screen.queryByText('結果への対応を読み込んでいます…')).toBeNull())
       pressAttempt()
       const attempt = screen.getByRole('button', { name: /連絡の試みを記録する|記録しています/ })
       expect(await screen.findByText(/^記録しました/)).toBeTruthy()

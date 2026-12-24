@@ -54,13 +54,20 @@ import { newCareListCache } from '../care/listCache'
 import { CareTaskScreen } from '../care/CareTaskScreen'
 import { UnbookedListScreen } from '../nextVisit/UnbookedListScreen'
 import type { GuideSource } from '../nextVisit/useGuideSource'
+import { getUnmatchedCount, type UnmatchedCount } from '../labMatching/api'
+import { LabImportScreen } from '../labMatching/LabImportScreen'
+import { LabLinkScreen } from '../labMatching/LabLinkScreen'
+import { LabReportScreen } from '../labMatching/LabReportScreen'
+import { LabSourcesScreen } from '../labMatching/LabSourcesScreen'
+import { LabUnmatchedScreen, type LinkedNotice, type SearchedPatient } from '../labMatching/LabUnmatchedScreen'
+import { navCountText } from '../labMatching/text'
 import { LabPendingScreen, type LabPendingScope, type OpenLabReport } from '../labResults/LabPendingScreen'
 import { LabResultsScreen } from '../labResults/LabResultsScreen'
 import { LabFollowUpListScreen, type LabFollowUpScope, type OpenLabFollowUp } from '../labFollowUps/LabFollowUpListScreen'
 import { LabFollowUpsScreen } from '../labFollowUps/LabFollowUpsScreen'
 import { getFollowUpCount, type FollowUpCount } from '../labFollowUps/listApi'
 import { getPendingCount, type PendingCount } from '../labResults/pendingApi'
-import { fetchConditions, type PatientKey } from '../care/api'
+import { fetchConditions, type CarePatient, type PatientKey } from '../care/api'
 import { NutritionRequestScreen } from '../nutritionRequests/NutritionRequestScreen'
 import { NutritionWorklistScreen, type OpenNutritionRequest } from '../nutritionRequests/NutritionWorklistScreen'
 
@@ -108,6 +115,17 @@ type View =
   | 'nutritionList'
   | 'nutritionRequest'
   | 'recordTemplates'
+  | 'labImport'
+  | 'labUnmatched'
+  | 'labLink'
+  | 'labReport'
+  | 'labSources'
+
+/**
+ * 照合できなかった結果の一覧（LM1）と、そこから進む画面（LM2・LM3）。探している患者（継続管理の作業から来たとき）と結び付けた後の知らせは、
+ * この間だけ持ち、ほかの画面へ移ったら消す（lab-results-import.md 13.5。消し忘れないよう、画面を替える口 setView で消す）。
+ */
+const labMatchingViews: readonly View[] = ['labUnmatched', 'labLink', 'labReport']
 
 /** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
 type LeaveAction = 'move' | 'logout'
@@ -134,6 +152,9 @@ const PERM = {
   labConfirm: 'lab_result.confirm',
   /** 未確認の結果の一覧（LP）と左の列の件数（lab-results-review.md 7.3・7.4・13.7。医師だけ）。 */
   labPending: 'lab_result.confirm.view',
+  /** 検査結果の取り込み・結び付け・取消（LI1・LM2・LC2。lab-results-import.md 8節。医師・看護師・医事職員）と、照合できなかった結果を見る（LM1・LM3・左の列の件数）。 */
+  labImport: 'lab_result.import',
+  labUnmatched: 'lab_result.import.view',
   /** 医師の記録を書く（画面H の追記の入口。#548 の AD-1。医師だけ。表示の補助で、最後はサーバーの 403）。 */
   recordWrite: 'record.physician.write',
   /** 予約一覧（画面AP1。appointments.md 13.2）。どちらかの権限（管理栄養士は栄養指導の予約だけ）。 */
@@ -209,7 +230,18 @@ function landingView(roles: readonly string[], can: (permission: string) => bool
 export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, onLock, onLogout }: Props) {
   const can = useCallback((p: string) => session.permissions.includes(p), [session.permissions])
   // 覚えていた患者を開き直すとき（ロックを解いた後など）は、今のまま基本情報（3.5 の例外）
-  const [view, setView] = useState<View>(() => (patient !== null ? 'patient' : landingView(session.roles, (p) => session.permissions.includes(p))))
+  const [view, setViewOnly] = useState<View>(() => (patient !== null ? 'patient' : landingView(session.roles, (p) => session.permissions.includes(p))))
+  /** 継続管理の作業から来たときの、探している患者（LM1 の上に出すだけ）。画面の中の値だけで持ち、URL・保存領域・要求に入れない（LI-V7）。 */
+  const [labSearched, setLabSearched] = useState<SearchedPatient | null>(null)
+  /** 結び付けた後に一覧（LM1）に出す知らせ。 */
+  const [labLinked, setLabLinked] = useState<LinkedNotice | null>(null)
+  const setView = useCallback((next: View) => {
+    if (!labMatchingViews.includes(next)) {
+      setLabSearched(null)
+      setLabLinked(null)
+    }
+    setViewOnly(next)
+  }, [])
   const [opened, setOpened] = useState<Opened | null>(null)
   const [opening, setOpening] = useState<string | null>(patient !== null ? '患者の基本情報を読み込んでいます…' : null)
   const [openError, setOpenError] = useState<string | null>(null)
@@ -229,6 +261,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    */
   const [labResultsOpen, setLabResultsOpen] = useState<{ patientId: PatientId; reportId: string | null; n: number } | null>(null)
   /** 左の列の対応待ちと知らせの件数（lab-result-followups.md 7.3a・13.2）。'error' は読めなかった。 */
+  /** 左の列の照合できなかった結果の件数（件数だけの口 7.9）。読めなければ 'failed'（0件と出さない）。 */
+  const [unmatchedCount, setUnmatchedCount] = useState<UnmatchedCount | 'failed' | null>(null)
+  /** 結び付け（LM2）・報告（LM3）で開いている報告と、一覧（LM1）の開き直しの印。n は開いた回：開くたびに画面を作り直し、前の報告への応答を今の報告に当てない（LI-V5）。 */
+  const [labMatching, setLabMatching] = useState<{ reportId: string | null; n: number; returnedFrom?: string | null }>({ reportId: null, n: 0 })
   const [followUpCount, setFollowUpCount] = useState<FollowUpCount | 'error' | null>(null)
   /** 対応待ちの一覧（LF1）を開く範囲。n は開き直しの印（左の列から開くたびに読み直す）。範囲は画面の中で変えたときも持つ（左の列の今の項目に使う）。 */
   const [followUpList, setFollowUpList] = useState<{ scope: LabFollowUpScope; n: number }>({ scope: 'role', n: 0 })
@@ -299,7 +335,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 一覧の前に読んだ内容（［一覧に戻る］で前の一覧を出したまま読み直す）。このタブの中だけに持つ。 */
   const [careListCache, setCareListCache] = useState(newCareListCache)
   /** 継続管理の作業の詳細（K2）で開いている作業。n は開いた回（開き直すたびに画面を作り直し、前の作業の内容を残さない）。 */
-  const [careTask, setCareTask] = useState<(OpenTaskRequest & { n: number }) | null>(null)
+  const [careTask, setCareTask] = useState<(OpenTaskRequest & { n: number; returned?: boolean }) | null>(null)
   /** 前に K2 で見出しに出した作業の患者（替わったら知らせる。12.5 の5）。 */
   const [lastCareKey, setLastCareKey] = useState<PatientKey | null>(null)
   /** 連携元の種類（本体のときだけ［本体で患者を開く］を出す。12.11 の1）。 */
@@ -508,7 +544,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         if (pendingOpen.current === mine) pendingOpen.current = null
       }
     },
-    [loadDetail, keepEncounterScreens, discardInsuranceInput],
+    [loadDetail, keepEncounterScreens, discardInsuranceInput, setView],
   )
 
   // ロックを解いた後など、このタブが覚えている患者を、覚えている理由で読み直す。
@@ -530,7 +566,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         if (r.kind === 'failed' && r.message !== '') setOpenError(r.message)
       }
     })
-  }, [loadDetail])
+  }, [loadDetail, setView])
 
   /** 画面Cを読み直す（4.5節）。開いたときの理由を同じく渡し、もう一度選ばせない。 */
   const reload = useCallback(async () => {
@@ -553,7 +589,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       setView('home')
       setOpenError(r.kind === 'failed' && r.message !== '' ? r.message : '患者の基本情報を読み込めませんでした。患者を開き直してください。')
     }
-  }, [opened, loadDetail, closePatient])
+  }, [opened, loadDetail, closePatient, setView])
 
   const loadCount = useCallback(() => {
     if (!can(PERM.reviews)) return
@@ -583,6 +619,31 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   useEffect(() => {
     loadLabCount()
   }, [view, loadLabCount])
+
+  /**
+   * 左の列の照合できなかった結果の件数（lab-results-import.md 13.1）。画面を移ったとき、取り込み・結び付け・取消の後、60秒ごとに、件数だけの口で読む
+   * （一覧の口は閲覧の記録が残り、無操作の時刻を進めるので使わない）。読む権限のない職種では呼ばない。後から頼んだ読みだけを当てる。
+   */
+  const canSeeUnmatched = can(PERM.labUnmatched)
+  const unmatchedRound = useRef(0)
+  const loadUnmatchedCount = useCallback(() => {
+    if (!canSeeUnmatched) return
+    const mine = ++unmatchedRound.current
+    const settle = (next: UnmatchedCount | 'failed') => {
+      if (mine === unmatchedRound.current) setUnmatchedCount(next)
+    }
+    getUnmatchedCount()
+      .then((r) => settle(r.ok ? r.value : 'failed'))
+      .catch((e: unknown) => {
+        if (e instanceof UnauthorizedError) onUnauthorized()
+        else settle('failed')
+      })
+  }, [canSeeUnmatched, onUnauthorized])
+  useEffect(() => {
+    loadUnmatchedCount()
+    const timer = window.setInterval(loadUnmatchedCount, 60_000)
+    return () => window.clearInterval(timer)
+  }, [view, loadUnmatchedCount])
 
   /** 対応待ちの一覧と左の列の項目を出す職種（13.2：看護師・医事職員・医師）。管理栄養士は読む権限を持つが担当にならないので、職種でも絞る（許可の判断はサーバー）。 */
   const showsFollowUpList = can(PERM.labFollowUps) && session.roles.some((r) => r === 'nurse' || r === 'clerk' || r === 'physician')
@@ -795,10 +856,16 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         if (next === 'care') setCareList((l) => ({ mode: 'extract', n: l.n + 1 }))
         // 行き先の列から画面L1 を開いたときは、今日・選びなしから読み直す（billing-link-m3-ui.md 3節）。
         if (next === 'receiptVisits') setReceiptList((l) => ({ date: null, select: null, n: l.n + 1 }))
+        // 行き先の列から照合できなかった結果を開いたときは、探している患者・知らせを消して読み直す（lab-results-import.md 13.5）。
+        if (next === 'labUnmatched') {
+          setLabSearched(null)
+          setLabLinked(null)
+          setLabMatching((m) => ({ reportId: null, n: m.n + 1 }))
+        }
         setView(next)
       }, undefined, 'move', next !== 'register')
     },
-    [guard, closePatient],
+    [guard, closePatient, setView],
   )
 
   /**
@@ -1058,6 +1125,44 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     })
   }
 
+  /**
+   * K2 の［照合できなかった結果を開く］（lab-results-import.md 13.5）：作業の患者を「探している患者」として一覧の上に出す。
+   * K2 では本体の患者は閉じてある（openCareTask）。患者の情報は画面の中の値だけで渡す。
+   */
+  const openUnmatchedFromCare = (taskId: string, p: CarePatient) => {
+    setOpenError(null)
+    setLabSearched({ taskId, patientNumber: p.patientKey.value, name: p.name, kana: p.kana, birthDate: p.birthDate, age: p.age, gender: p.gender })
+    setLabLinked(null)
+    setLabMatching((m) => ({ reportId: null, n: m.n + 1 }))
+    setView('labUnmatched')
+  }
+  /** 探している患者の作業（K2）を開き直す。作業は読み直す（結び付けで「結果なし」が解けていることがある）。 */
+  const backToCareTask = () => {
+    setCareTask((t) => (t === null ? t : { ...t, n: t.n + 1, returned: true }))
+    setView('careTask')
+  }
+
+  /**
+   * 1つの報告を結び付ける画面（LM2）・報告の画面（LM3）を開く（lab-results-import.md 13.2 の1）。どの患者のものかがまだ決まっていない（別の患者の
+   * ものかもしれない）報告を扱うので、開いていた患者は閉じ、帯2に別の患者を残さない。保存していない入力（保険・資格確認の入力の途中を含む）が
+   * あれば、入る前に確かめる（keepsPatient を付けない）。開くたびに画面を作り直す（key）。
+   */
+  const openLabMatching = (next: 'labLink' | 'labReport', reportId: string) => {
+    guard(() => {
+      closePatient()
+      setOpenError(null)
+      setLabLinked(null)
+      setLabMatching((m) => ({ reportId, n: m.n + 1 }))
+      setView(next)
+    })
+  }
+  /** LM2・LM3 から一覧（LM1）に戻る。探している患者は残し、一覧は読み直す。 */
+  const backToUnmatched = (linked: LinkedNotice | null) => {
+    setLabLinked(linked)
+    setLabMatching((m) => ({ reportId: null, n: m.n + 1, returnedFrom: m.reportId }))
+    setView('labUnmatched')
+  }
+
   // 連携元の種類を読む（継続管理を使える職員だけ。読めなければ［本体で患者を開く］を出さない）。
   const canReadCare = can(PERM.careRead)
   useEffect(() => {
@@ -1207,7 +1312,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     const item = current.getBoundingClientRect()
     if (item.top < area.top) navEl.scrollTop -= area.top - item.top
     else if (item.bottom > area.bottom) navEl.scrollTop += Math.min(item.bottom - area.bottom, item.top - area.top)
-  }, [view, labPending.scope, followUpList.scope, opened?.token, labCount, followUpCount, reviewCount, examHere, preinterviewHere, billingHere, encounterHeading, nutritionHere])
+  }, [view, labPending.scope, followUpList.scope, opened?.token, labCount, followUpCount, unmatchedCount, reviewCount, examHere, preinterviewHere, billingHere, encounterHeading, nutritionHere])
 
   const denied = <Notice kind="error">この画面を使う権限がありません。必要なら管理者に頼んでください。</Notice>
   const bannerPatient =
@@ -1342,6 +1447,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     </ul>
                   </li>
                 )}
+                {/* 検査結果の取り込み（LI1）と、その下に字下げした照合できなかった結果（LM1。件数つき。lab-results-import.md 13.1） */}
+                {navItem('labImport', '検査結果の取り込み', PERM.labImport)}
+                {canSeeUnmatched && (
+                  <li>
+                    <ul className={`${styles.list} ${styles.indent}`}>{navItem('labUnmatched', `照合できなかった結果${navCountText(unmatchedCount)}`, PERM.labUnmatched)}</ul>
+                  </li>
+                )}
                 {navItem(
                   'reviews',
                   `訂正の確かめ待ち${reviewCount === null ? '' : reviewCount === 'error' ? '（件数を読み込めません）' : `（${reviewCount}件）`}`,
@@ -1351,6 +1463,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {can(PERM.careExtract) && navItem('care', '継続管理（対応候補）', PERM.careRead)}
                 {navItem('billingSettings', '会計連携の設定', PERM.settingsRead)}
                 {navItem('statusLabelSettings', '受付の状態の名前の設定', PERM.settingsRead)}
+                {navItem('labSources', '検査会社', PERM.settingsRead)}
                 {/* 自分のテンプレート（画面 TP。record-templates.md 14.6）：医師にだけ。「業務」の組の最後 */}
                 {navItem('recordTemplates', '記録のテンプレート', PERM.recordWrite)}
               </ul>
@@ -1404,7 +1517,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main className={view === 'exam' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'recordTemplates' ? styles.mainWork : styles.main}>
+          <main className={view === 'exam' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'recordTemplates' || view === 'labImport' || view === 'labSources' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
@@ -1527,6 +1640,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   taskId={careTask.taskId}
                   kind={careTask.kind}
                   switched={careTask.switched === true}
+                  returned={careTask.returned === true}
                   repickAfterClose={careRepick}
                   canReadLabResults={can(PERM.history)}
                   canReadLabOrders={can(PERM.specimenCollectView)}
@@ -1542,6 +1656,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     setView('care')
                   }}
                   onOpenInMain={can(PERM.read) ? openCareInMain : null}
+                  onOpenUnmatched={canSeeUnmatched ? (p) => openUnmatchedFromCare(careTask.taskId, p) : null}
                   onPatientShown={setLastCareKey}
                 />
               ) : (
@@ -1748,11 +1863,67 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   // 開く報告は、その報告を開いた患者が開いている患者と同じときだけ渡す（別の患者の報告 ID を当てない。LS-4）
                   initialReportId={labResultsOpen !== null && labResultsOpen.patientId === opened.ref.patientId ? (labResultsOpen.reportId ?? undefined) : undefined}
                   onReviewed={loadLabCount}
+                  onCheckLink={can(PERM.labImport) ? (reportId) => openLabMatching('labReport', reportId) : undefined}
                   followUps={followUpUse}
                 />
               ) : (
                 denied
               ))}
+            {view === 'labImport' &&
+              (can(PERM.labImport) ? (
+                <LabImportScreen onOpenUnmatched={() => go('labUnmatched')} onOpenReport={(reportId) => openLabMatching('labReport', reportId)} onChanged={loadUnmatchedCount} />
+              ) : (
+                denied
+              ))}
+            {view === 'labUnmatched' &&
+              (canSeeUnmatched ? (
+                <LabUnmatchedScreen
+                  key={labMatching.n}
+                  searched={labSearched}
+                  onBackToTask={backToCareTask}
+                  linked={labLinked}
+                  returnedFrom={labMatching.returnedFrom ?? null}
+                  onLink={(reportId) => openLabMatching('labLink', reportId)}
+                  onOpenReport={(reportId) => openLabMatching('labReport', reportId)}
+                  onOpenImport={can(PERM.labImport) ? () => go('labImport') : null}
+                  onChanged={loadUnmatchedCount}
+                />
+              ) : (
+                denied
+              ))}
+            {view === 'labLink' &&
+              labMatching.reportId !== null &&
+              (can(PERM.labImport) ? (
+                <LabLinkScreen
+                  key={labMatching.n}
+                  reportId={labMatching.reportId}
+                  onBack={() => backToUnmatched(null)}
+                  onOpenReport={(reportId) => openLabMatching('labReport', reportId)}
+                  onLinked={backToUnmatched}
+                  onChanged={loadUnmatchedCount}
+                />
+              ) : (
+                denied
+              ))}
+            {view === 'labReport' &&
+              labMatching.reportId !== null &&
+              (canSeeUnmatched ? (
+                <LabReportScreen
+                  key={labMatching.n}
+                  reportId={labMatching.reportId}
+                  canMatch={can(PERM.labImport)}
+                  onBack={() => backToUnmatched(null)}
+                  onLink={(reportId) => openLabMatching('labLink', reportId)}
+                  // 医師・看護師だけに出す（13.8）。ふつうの患者を開く口（開く理由・帯2の切り替えの知らせ）を通す
+                  onOpenPatient={
+                    can(PERM.history) && can(PERM.read) ? (p) => openFromList(p.patientId, `患者ID ${formatPatientNumber(p.patientNumber)}  ${p.name}  ${p.nameKana}  ${formatBirth(p.birthDate)}`, p.name) : null
+                  }
+                  onChanged={loadUnmatchedCount}
+                />
+              ) : (
+                denied
+              ))}
+            {view === 'labSources' && (can(PERM.settingsRead) ? <LabSourcesScreen canUpdate={can(PERM.settingsUpdate)} /> : denied)}
             {view === 'labFollowUpList' &&
               (showsFollowUpList ? (
                 <LabFollowUpListScreen

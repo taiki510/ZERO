@@ -22,7 +22,7 @@ export function itemsText(names: readonly string[]): string {
 export const blockedReasonText: Record<string, string> = {
   'identity-changed': '患者・検体の情報が前の報告と違っていた',
   'item-missing': '前の報告にあった項目が欠けていた',
-  'date-regressed': '報告日が前の報告より前だった',
+  'date-regressed': '届いた日が前の報告より前だった',
   'blocked-by-other': '同じファイルの別の報告を取り込めなかった',
 }
 

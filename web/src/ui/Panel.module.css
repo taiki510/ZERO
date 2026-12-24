@@ -42,6 +42,11 @@
   line-height: var(--zero-line-height-dense);
 }
 
+.title:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
 .card .title,
 .today .title {
   font-size: var(--zero-font-size-heading-2);

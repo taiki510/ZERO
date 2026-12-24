@@ -25,6 +25,8 @@ type Props = {
   initialReportId?: string
   /** 確認の結果が出た（左の列の件数を読み直す。13.5 の「確認の後」）。 */
   onReviewed?: () => void
+  /** ［結び付けを確かめる］：この報告の画面（LM3）を開く（結び付け・取消ができる職員だけ。lab-results-import.md 13.8）。 */
+  onCheckLink?: (reportId: string) => void
   /** 結果への対応（報告の「対応」の欄・確認の続き）を使う職種に渡す。省くと出さない。 */
   followUps?: FollowUpUse
 }
@@ -48,7 +50,7 @@ function Cell({ p }: { p: LabPoint }) {
   )
 }
 
-export function LabResultsScreen({ patient, canConfirm, accessReason = null, initialReportId, onReviewed, followUps }: Props) {
+export function LabResultsScreen({ patient, canConfirm, accessReason = null, initialReportId, onReviewed, onCheckLink, followUps }: Props) {
   const choose = useCallback(
     (table: LabTable) => (initialReportId !== undefined && table.reports.some((r) => r.reportId === initialReportId) ? initialReportId : newestReport(table)),
     [initialReportId],
@@ -188,7 +190,14 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
           {detail.kind === 'loading' && <p className={styles.muted}>検査結果を読み込んでいます…</p>}
           {detail.kind === 'error' && <Notice kind="error">{detail.text}</Notice>}
           {detail.kind === 'ok' && (
-            <ReportView detail={detail.detail} canConfirm={canConfirm && !readOnly} onConfirm={openConfirm} notice={notice} followUp={followUp} />
+            <ReportView
+              detail={detail.detail}
+              canConfirm={canConfirm && !readOnly}
+              onConfirm={openConfirm}
+              notice={notice}
+              followUp={followUp}
+              onCheckLink={onCheckLink !== undefined ? () => onCheckLink(detail.detail.reportId) : undefined}
+            />
           )}
         </div>
       </div>
