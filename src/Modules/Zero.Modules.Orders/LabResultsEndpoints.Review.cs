@@ -10,6 +10,7 @@ using Zero.Kernel.Identifiers;
 using Zero.Modules.Access;
 using Zero.Modules.Audit;
 using Zero.Modules.Patients;
+using Zero.Modules.Records;
 
 namespace Zero.Modules.Orders;
 
@@ -283,7 +284,7 @@ internal static partial class LabResultsEndpoints
 
     private static async Task<IResult> PendingAsync(
         string? scope, int? limit, LabResultStore store, OrdersSettingStore settings, IPatientDirectory patients, IStaffDirectory staffDirectory, IUnitOfWork unitOfWork,
-        IAuditRecorder recorder, CancellationToken ct)
+        IAuditRecorder recorder, ILabResultDocumentUses documentUses, CancellationToken ct)
     {
         scope ??= "mine";
         if (scope is not ("mine" or "all") || limit is < 1 or > 500)
@@ -300,7 +301,10 @@ internal static partial class LabResultsEndpoints
         var patientIds = page.Select(r => r.Summary.PatientId).Concat(unlinkNotices.Select(n => n.PatientId)).Concat(blockedNotices.Select(n => n.PatientId))
             .Distinct().Select(PatientId.From).ToList();
         var banners = await patients.GetBannersAsync(patientIds, ct);
-        var names = await StaffRefsAsync(staffDirectory, page.Select(r => r.Summary.ReviewerStaffId).Concat(unlinkNotices.Select(n => n.UnlinkedBy)), ct);
+        // 取り消した結び付けの値を差し込んだ文書（documents.md 6.7。#550）。医師だけが読むこの口にだけ足す（結果への対応の一覧には足さない）。
+        var documents = (await documentUses.ListAsync(unlinkNotices.Select(n => new LabResultLinkRef(n.LinkId)).ToList(), ct)).ToLookup(d => d.LinkId.Value);
+        var names = await StaffRefsAsync(staffDirectory, page.Select(r => r.Summary.ReviewerStaffId).Concat(unlinkNotices.Select(n => n.UnlinkedBy))
+            .Concat(documents.SelectMany(g => g).Select(d => d.FinalizedBy).OfType<StaffId>().Select(s => s.Value)), ct);
         // 取り消した結び付けを指す指示（#536。結果への対応の設計メモ 6.7）：知らせに、指示ごとの状態と、取消の時点で患者に伝えていたか（contactedPatient）を添える
         var unlinkedFollowUps = (await store.FollowUpsOfLinksAsync(unlinkNotices.Select(n => n.ReportId).ToList(), ct)).ToLookup(x => x.LinkId);
         // 目立たせる日数（5.6）。既定は値なし＝目立たせない。保存値が読めなければ値なしに倒し、出どころ failSafe を応答に出す（ADR-0014。画面が読めないことを示す）。
@@ -366,6 +370,11 @@ internal static partial class LabResultsEndpoints
                 {
                     followUpId = x.Id, code = x.Kind.Code, name = x.Kind.Name, assigneeRole = x.Kind.AssigneeRole, state = LabFollowUpState.Of(x),
                     contactedPatient = LabFollowUpState.ContactedPatient(x),
+                }).ToList(),
+                ["documentVersions"] = documents[n.LinkId].Select(d => new
+                {
+                    documentId = d.DocumentId, kind = d.Kind, versionNumber = d.VersionNumber, finalizedBy = d.FinalizedBy is { } by ? names(by.Value) : null,
+                    isCurrent = d.IsCurrent, cancelled = d.Cancelled, draft = d.Draft,
                 }).ToList(),
             })).ToList();
             body["blockedCorrectionNotices"] = blockedNotices.Select(s => With(IdentitySet(banners, s.PatientId), new Dictionary<string, object?>(StringComparer.Ordinal)

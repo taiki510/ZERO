@@ -138,7 +138,11 @@ internal sealed class PrescriptionSlipReader(
         new[] { slip.MainInsuranceVersionId, slip.PublicExpense1VersionId, slip.PublicExpense2VersionId }.OfType<Guid>().Select(InsuranceVersionId.From);
 
     /// <summary>確定版の行を、その行が指すマスタの版の薬・用法と合わせて読む。</summary>
-    public async Task<Dictionary<Guid, SlipVersionContent>> ContentsAsync(IReadOnlyCollection<VersionRow> versions, CancellationToken ct)
+    public Task<Dictionary<Guid, SlipVersionContent>> ContentsAsync(IReadOnlyCollection<VersionRow> versions, CancellationToken ct) =>
+        ContentsOfAsync(store, versions, ct);
+
+    /// <summary><see cref="ContentsAsync"/> の中身。処方箋を刷らない読み（文書に写す文。<see cref="QuotableOrders"/>）も同じものを使う。</summary>
+    internal static async Task<Dictionary<Guid, SlipVersionContent>> ContentsOfAsync(PrescriptionStore store, IReadOnlyCollection<VersionRow> versions, CancellationToken ct)
     {
         var contents = (await store.ContentsAsync(versions.Select(v => v.ContentId).ToList(), ct)).ToDictionary(c => c.Id);
         var lines = await store.LinesAsync(versions.Select(v => v.ContentId).ToList(), ct);

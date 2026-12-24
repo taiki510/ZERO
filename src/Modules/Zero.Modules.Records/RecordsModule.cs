@@ -74,6 +74,10 @@ public static class RecordsModule
         // O欄への引用（#535、docs/specs/record-quotations.md）。検査結果の側はオーダーが IQuotableLabValues を実装する。
         services.AddScoped<QuotationStore>();
 
+        // 文書（#550、docs/specs/documents.md 4節）が使う、予診の測定値と測定の項目の読み。
+        services.AddScoped<IQuotablePreinterviewValues, QuotablePreinterviewValues>();
+        services.AddScoped<IMeasurementItemCatalog, MeasurementItemCatalog>();
+
         // 栄養指導の記録（#538、docs/specs/nutrition-records.md 4.2）。依頼の側（オーダー）が読む口。
         services.AddScoped<NutritionRecordStore>();
         services.AddScoped<INutritionRecordFacts>(sp => sp.GetRequiredService<NutritionRecordStore>());

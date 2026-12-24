@@ -66,10 +66,41 @@ public readonly record struct LabResultLinkRef : IGuidIdentifier<LabResultLinkRe
     public override string ToString() => Value.ToString();
 }
 
+/// <summary>検査会社の参照（<c>orders.lab_result_source</c> の行の ID）。項目の符号の意味は検査会社ごとなので、文書の欄の対応（documents.md 5.2）は会社と符号の組で照らす。空の GUID は拒む。</summary>
+[JsonConverter(typeof(GuidIdentifierJsonConverter<LabSourceRef>))]
+public readonly record struct LabSourceRef : IGuidIdentifier<LabSourceRef>
+{
+    public LabSourceRef(Guid value) => Value = GuidIdentifier.RequireNotEmpty(value, nameof(LabSourceRef));
+
+    public Guid Value { get; }
+
+    public static LabSourceRef From(Guid value) => new(value);
+
+    public static bool TryParse(string? text, out LabSourceRef result) => GuidIdentifier.TryParse(text, out result);
+
+    public override string ToString() => Value.ToString();
+}
+
+/// <summary>取り込めなかった訂正の参照（<c>orders.lab_result_import_rejection</c> の行の ID。documents.md 5.7 の知らせが指す）。空の GUID は拒む。</summary>
+[JsonConverter(typeof(GuidIdentifierJsonConverter<LabRejectionRef>))]
+public readonly record struct LabRejectionRef : IGuidIdentifier<LabRejectionRef>
+{
+    public LabRejectionRef(Guid value) => Value = GuidIdentifier.RequireNotEmpty(value, nameof(LabRejectionRef));
+
+    public Guid Value { get; }
+
+    public static LabRejectionRef From(Guid value) => new(value);
+
+    public static bool TryParse(string? text, out LabRejectionRef result) => GuidIdentifier.TryParse(text, out result);
+
+    public override string ToString() => Value.ToString();
+}
+
 /// <summary>引用できる検査結果の値（患者の生きている結び付けの報告の、項目の今の値。record-quotations.md 4.2）。値・単位は届いた文字のまま（HZ-529）。</summary>
 public sealed record QuotableLabValue(
     LabResultRef ResultId, LabReportRef ReportId, LabResultLinkRef LinkId, int LinkNo, int VersionNumber, string ItemCode, string ItemName, string ValueText, string Unit,
-    DateOnly CollectedOn, DateOnly ReportedOn, string SourceName, string LabFlag, string ReferenceComparison, string CorrectionState, bool BlockedCorrection, string ReviewState)
+    DateOnly CollectedOn, DateOnly ReportedOn, LabSourceRef SourceId, string SourceName, string LabFlag, string ReferenceComparison, string CorrectionState, bool BlockedCorrection,
+    string ReviewState)
 {
     /// <summary>ログに値を出さない（ID だけ）。</summary>
     public override string ToString() => ResultId.ToString();
@@ -89,7 +120,17 @@ public abstract record QuotedLabValueState
     }
 
     /// <summary>その患者の報告として結び付いている、または結び付いていた値。</summary>
-    public abstract record OfPatient(string SourceName, IReadOnlyDictionary<LabResultLinkRef, int> LinkNumbers, bool BlockedCorrection) : QuotedLabValueState;
+    public abstract record OfPatient(string SourceName, IReadOnlyDictionary<LabResultLinkRef, int> LinkNumbers, bool BlockedCorrection) : QuotedLabValueState
+    {
+        /// <summary>
+        /// 取り込めていない訂正の ID（なければ null）。同じ中身の訂正がまた拒まれても変わらず、別の中身の訂正が届くと変わる
+        /// （同じ中身の拒否のうち、いちばん古い行を指す。文書の知らせを確かめた後に、別の訂正が届いたことを見分けるため。documents.md 5.7・6.7）。
+        /// </summary>
+        public LabRejectionRef? BlockedRejectionId { get; init; }
+
+        /// <summary>その患者への結び付けを最後に取り消した日時（取り消していなければ null）。</summary>
+        public DateTimeOffset? LastUnlinkedAt { get; init; }
+    }
 
     /// <summary>今の値。</summary>
     public sealed record Current(QuotableLabValue Value, string SourceName, IReadOnlyDictionary<LabResultLinkRef, int> LinkNumbers, bool BlockedCorrection)

@@ -51,19 +51,27 @@ internal sealed class QuotableLabValues(LabResultStore store, IUnitOfWork unitOf
             var links = fact.LinkIds.Zip(fact.LinkNumbers).ToDictionary(x => new LabResultLinkRef(x.First), x => (int)x.Second);
             if (!summaries.TryGetValue(fact.ReportId, out var summary))
             {
-                result[id] = new QuotedLabValueState.Withdrawn(fact.SourceName, links, fact.Blocked); // その患者への生きている結び付けがない
+                result[id] = new QuotedLabValueState.Withdrawn(fact.SourceName, links, fact.Blocked) { BlockedRejectionId = Rejection(fact), LastUnlinkedAt = fact.LastUnlinkedAt }; // その患者への生きている結び付けがない
             }
             else if (byItem.TryGetValue((fact.ReportId, fact.ItemCode), out var value) && value.ResultId == id.Value)
             {
-                result[id] = new QuotedLabValueState.Current(ToQuotable(value, summary), fact.SourceName, links, summary.Blocked is not null);
+                result[id] = new QuotedLabValueState.Current(ToQuotable(value, summary), fact.SourceName, links, summary.Blocked is not null)
+                {
+                    BlockedRejectionId = summary.Blocked is null ? null : Rejection(fact), LastUnlinkedAt = fact.LastUnlinkedAt,
+                };
             }
             else
             {
-                result[id] = new QuotedLabValueState.Superseded(value is null ? null : new LabResultRef(value.ResultId), fact.SourceName, links, summary.Blocked is not null);
+                result[id] = new QuotedLabValueState.Superseded(value is null ? null : new LabResultRef(value.ResultId), fact.SourceName, links, summary.Blocked is not null)
+                {
+                    BlockedRejectionId = summary.Blocked is null ? null : Rejection(fact), LastUnlinkedAt = fact.LastUnlinkedAt,
+                };
             }
         }
 
         return result;
+
+        static LabRejectionRef? Rejection(QuotedResultRow fact) => fact.BlockedRejectionId is { } id ? new LabRejectionRef(id) : null;
     }
 
     /// <summary>患者の生きている結び付けの報告の要約（確認の状態と、取り込めていない訂正の印。検査結果の画面と同じ照会）。</summary>
@@ -72,6 +80,6 @@ internal sealed class QuotableLabValues(LabResultStore store, IUnitOfWork unitOf
 
     private static QuotableLabValue ToQuotable(PatientLabValue v, LiveReportSummary summary) => new(
         new LabResultRef(v.ResultId), new LabReportRef(v.ReportId), new LabResultLinkRef(v.LinkId), v.LinkNo, v.VersionNumber, v.ItemCode, v.ItemName, v.ValueText, v.Unit,
-        v.CollectedOn, v.ReportedOn, v.SourceName, v.LabFlag, LabReportCorrections.ReferenceComparison(v.ValueKind, v.ValueNumeric, v.ReferenceLow, v.ReferenceHigh),
+        v.CollectedOn, v.ReportedOn, new LabSourceRef(v.SourceId), v.SourceName, v.LabFlag, LabReportCorrections.ReferenceComparison(v.ValueKind, v.ValueNumeric, v.ReferenceLow, v.ReferenceHigh),
         LabResultsEndpoints.CorrectionStateOf(v.VersionNumber, v.FromCorrection), summary.Blocked is not null, summary.ReviewState);
 }

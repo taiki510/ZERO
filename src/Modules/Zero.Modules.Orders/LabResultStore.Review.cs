@@ -35,7 +35,15 @@ internal sealed record PatientLabValue(
     decimal? ReferenceHigh, string ReferenceText, string LabFlag, string AccessionNo, short ItemNo);
 
 /// <summary>引用した値の報告・項目と、その患者への結び付け（取り消したものを含む。番号の順）。record-quotations.md 4.2。</summary>
-internal sealed record QuotedResultRow(Guid ResultId, Guid ReportId, string ItemCode, string SourceName, Guid[] LinkIds, short[] LinkNumbers, bool Blocked);
+internal sealed record QuotedResultRow(Guid ResultId, Guid ReportId, string ItemCode, string SourceName, Guid[] LinkIds, short[] LinkNumbers, bool Blocked,
+    Guid? BlockedRejectionId, DateTimeOffset? LastUnlinkedAt);
+
+/// <summary>検査結果の値の版と、その報告・その患者への結び付け（文書の差し込みの取り込みの照らし。documents.md 11節の X2）。</summary>
+internal sealed record LabValueFactRow(Guid ResultId, Guid ReportId, short VersionNumber, Guid SourceId, string ItemCode, string ItemName, string ValueText, string Unit,
+    DateOnly CollectedOn, Guid[] LinkIds);
+
+/// <summary>検査会社の項目の符号に届いたことのある名前・単位の1組（患者の情報を持たない。documents.md 4節の ILabItemCatalog）。</summary>
+internal sealed record LabItemSeenRow(Guid SourceId, string ItemCode, string ItemName, string Unit);
 
 /// <summary>確認の行（5.4）と、その確認の項目の値の ID。</summary>
 internal sealed record LabReviewRow(Guid Id, Guid LinkId, Guid PatientId, Guid ReportId, Guid ReviewedBy, DateTimeOffset ReviewedAt, IReadOnlyList<Guid> ResultIds);
@@ -246,7 +254,14 @@ internal sealed partial class LabResultStore
     /// </summary>
     public Task<List<QuotedResultRow>> QuotedResultsAsync(Guid patient, Guid[] results, CancellationToken ct) =>
         Db.QueryAsync($"""
-            SELECT x.id, x.report_id, x.item_code, s.name, links.ids, links.numbers, bc.n > 0
+            SELECT x.id, x.report_id, x.item_code, s.name, links.ids, links.numbers, bc.n > 0,
+                -- 最も新しい拒否と同じ中身の、いちばん古い拒否（同じ中身の送り直しでは変わらず、別の中身なら変わる。documents.md 5.7）
+                (SELECT f.rejection_id FROM orders.lab_result_import_rejection_report latest
+                 JOIN orders.lab_result_import_rejection_report f ON f.tenant_id = latest.tenant_id AND f.report_id = latest.report_id AND f.content_sha256 = latest.content_sha256
+                 JOIN orders.lab_result_import_rejection fj ON fj.tenant_id = f.tenant_id AND fj.id = f.rejection_id
+                 WHERE latest.tenant_id = r.tenant_id AND latest.report_id = r.id AND latest.rejection_id = bc.rejection_id
+                 ORDER BY fj.rejected_at, fj.id LIMIT 1),
+                (SELECT max(u.unlinked_at) FROM orders.lab_result_unlink u WHERE u.tenant_id = r.tenant_id AND u.report_id = r.id AND u.patient_id = @p)
             FROM orders.lab_result x
             JOIN orders.lab_report r ON r.tenant_id = x.tenant_id AND r.id = x.report_id
             JOIN orders.lab_result_source s ON s.tenant_id = r.tenant_id AND s.id = r.source_id
@@ -254,8 +269,32 @@ internal sealed partial class LabResultStore
                                 FROM orders.lab_result_link l WHERE l.tenant_id = r.tenant_id AND l.report_id = r.id AND l.patient_id = @p) links
             CROSS JOIN LATERAL {BlockedOfReport()} bc
             WHERE x.id = ANY(@ids) AND links.ids IS NOT NULL
-            """, r => new QuotedResultRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetFieldValue<Guid[]>(4), r.GetFieldValue<short[]>(5), r.GetBoolean(6)),
-            ct, ("p", patient), ("ids", results));
+            """, r => new QuotedResultRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetFieldValue<Guid[]>(4), r.GetFieldValue<short[]>(5), r.GetBoolean(6),
+            Opt<Guid>(r, 7), Opt<DateTimeOffset>(r, 8)), ct, ("p", patient), ("ids", results));
+
+    /// <summary>値の版の事実。その患者に結び付いたことのない値・見つからない ID は返さない。訂正で置き換わった版・取り消した結び付けも引ける。</summary>
+    public Task<List<LabValueFactRow>> LabValueFactsAsync(Guid patient, Guid[] results, CancellationToken ct) =>
+        Db.QueryAsync("""
+            SELECT x.id, x.report_id, x.version_number, r.source_id, x.item_code, x.item_name, x.value_text, x.unit, r.collected_on, links.ids
+            FROM orders.lab_result x
+            JOIN orders.lab_report r ON r.tenant_id = x.tenant_id AND r.id = x.report_id
+            CROSS JOIN LATERAL (SELECT array_agg(l.id) AS ids FROM orders.lab_result_link l WHERE l.tenant_id = r.tenant_id AND l.report_id = r.id AND l.patient_id = @p) links
+            WHERE x.id = ANY(@ids) AND links.ids IS NOT NULL
+            """, r => new LabValueFactRow(r.GetGuid(0), r.GetGuid(1), r.GetInt16(2), r.GetGuid(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetString(7),
+            r.GetFieldValue<DateOnly>(8), r.GetFieldValue<Guid[]>(9)), ct, ("p", patient), ("ids", results));
+
+    /// <summary>その患者のどれかの報告に、取り込めなかった訂正として結び付く拒否の ID（渡したもののうち。documents.md 11節の X7）。</summary>
+    public Task<List<(Guid Rejection, Guid Report)>> RejectionsOfReportsAsync(Guid[] rejections, CancellationToken ct) =>
+        Db.QueryAsync("SELECT b.rejection_id, b.report_id FROM orders.lab_result_import_rejection_report b WHERE b.rejection_id = ANY(@ids)",
+            r => (r.GetGuid(0), r.GetGuid(1)), ct, ("ids", rejections));
+
+    /// <summary>届いたことのある項目の符号・名前・単位（値も患者も読まない）。</summary>
+    public Task<List<LabItemSeenRow>> ItemsSeenAsync(CancellationToken ct) =>
+        Db.QueryAsync("""
+            SELECT DISTINCT r.source_id, x.item_code, x.item_name, x.unit
+            FROM orders.lab_result x JOIN orders.lab_report r ON r.tenant_id = x.tenant_id AND r.id = x.report_id
+            ORDER BY 1, 2, 3, 4
+            """, r => new LabItemSeenRow(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3)), ct);
 
     // ---- 確認（5.4・6.5） ----
 

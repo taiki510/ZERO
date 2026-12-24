@@ -97,7 +97,7 @@ internal sealed class PreinterviewStore(RecordsDbContext db, IUnitOfWork unitOfW
         return [.. current.SelectMany(v => measurements[v.Id].Select(m => new QuotableMeasurement(
             m.Row.Id, v.Id, v.PreinterviewId, v.PatientId, m.Item.Name, MeasurementCodes.ParseUnit(m.Row.Unit),
             MeasurementValue.Format(m.Row.Value, m.Row.DecimalPlaces), v.MeasuredAt, v.RecordedBy, v.EncounterId, v.VersionNumber, m.Item.StandardKind,
-            m.Item.DisplayOrder)))
+            m.Item.DisplayOrder, m.Item.Id)))
             .OrderBy(q => q.MeasuredAt).ThenBy(q => q.MeasurementId)];
     }
 
@@ -127,7 +127,8 @@ internal sealed class PreinterviewStore(RecordsDbContext db, IUnitOfWork unitOfW
         return rows.ToDictionary(r => r.m.Id, r =>
         {
             var measurement = new QuotableMeasurement(r.m.Id, r.v.Id, r.v.PreinterviewId, r.v.PatientId, r.i.Name, MeasurementCodes.ParseUnit(r.m.Unit),
-                MeasurementValue.Format(r.m.Value, r.m.DecimalPlaces), r.v.MeasuredAt, r.v.RecordedBy, r.v.EncounterId, r.v.VersionNumber, r.i.StandardKind, r.i.DisplayOrder);
+                MeasurementValue.Format(r.m.Value, r.m.DecimalPlaces), r.v.MeasuredAt, r.v.RecordedBy, r.v.EncounterId, r.v.VersionNumber, r.i.StandardKind, r.i.DisplayOrder,
+                r.i.Id);
             if (voided.Contains(r.v.PreinterviewId))
             {
                 return new QuotedMeasurementState(QuotationCodes.Withdrawn, null, measurement);
@@ -152,7 +153,7 @@ internal enum PreinterviewReadScope
 /// <summary>引用の候補の測定値1つ（6.9。#535 への約束）。値は項目の桁にそろえた文字。</summary>
 internal sealed record QuotableMeasurement(
     Guid MeasurementId, PreinterviewVersionId VersionId, PreinterviewId PreinterviewId, PatientId PatientId, string ItemName, MeasurementUnit Unit, string Value,
-    DateTimeOffset MeasuredAt, StaffId RecordedBy, EncounterId EncounterId, int VersionNumber, string? StandardKind, int DisplayOrder);
+    DateTimeOffset MeasuredAt, StaffId RecordedBy, EncounterId EncounterId, int VersionNumber, string? StandardKind, int DisplayOrder, MeasurementItemId ItemId);
 
 /// <summary>引用した測定値の今の状態（current・superseded・withdrawn）と、同じ項目の今の測定値の ID（訂正で置き換わったときだけ）。</summary>
 internal sealed record QuotedMeasurementState(string State, Guid? CurrentMeasurementId, QuotableMeasurement Measurement);

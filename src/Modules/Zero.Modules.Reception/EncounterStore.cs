@@ -380,6 +380,25 @@ internal sealed class EncounterStore(
                 row.e.AttendingPhysician, VisitKinds.Parse(row.e.VisitKind), EncounterStatusCodes.Parse(row.Status), row.e.AppointmentId);
     }
 
+    public async Task<IReadOnlyList<EncounterSummary>> GetManyAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(encounters);
+        var ids = encounters.Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return [];
+        }
+
+        await unitOfWork.BeginAsync(cancellationToken);
+        var rows = await (from e in db.Encounters.AsNoTracking()
+                          join s in db.States.AsNoTracking() on e.Id equals s.EncounterId
+                          join d in db.Departments.AsNoTracking() on e.DepartmentId equals d.Id
+                          where ids.Contains(e.Id)
+                          select new { e, s.Status, d.Code, d.Name }).ToListAsync(cancellationToken);
+        return [.. rows.Select(row => new EncounterSummary(row.e.Id, row.e.PatientId, row.e.ServiceDate, row.e.AcceptedAt, row.e.DepartmentId, row.Code, row.Name,
+            row.e.AttendingPhysician, VisitKinds.Parse(row.e.VisitKind), EncounterStatusCodes.Parse(row.Status), row.e.AppointmentId))];
+    }
+
     public async Task<IReadOnlyList<EncounterSummary>> ListOfPatientsOnDateAsync(IReadOnlyCollection<PatientId> patients, DateOnly serviceDate, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(patients);
