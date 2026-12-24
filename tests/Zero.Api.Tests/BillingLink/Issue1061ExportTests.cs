@@ -44,7 +44,6 @@ public sealed class Issue1061ExportTests : Issue1061Base, IAsyncLifetime
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-4")]
     [Trait("Hazard", "HZ-306")]
     [Trait("Hazard", "HZ-107")]

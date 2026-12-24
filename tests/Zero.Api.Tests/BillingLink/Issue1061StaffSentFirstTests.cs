@@ -116,7 +116,6 @@ public sealed class Issue1061StaffSentFirstTests : Issue1061Base
     // ======================= 来院の送信（BL8-09 の来院の側） =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-2")]
     [Trait("Hazard", "HZ-107")]
     public async Task BL8_09_when_staff_finished_the_visit_send_before_the_job_was_made_the_medical_data_is_sent_automatically_or_shown_as_not_sent_and_never_twice()
@@ -154,7 +153,6 @@ public sealed class Issue1061StaffSentFirstTests : Issue1061Base
     // ======================= 中途データの送信（BL8-09 の中途データの側） =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-2")]
     [Trait("Hazard", "HZ-107")]
     [InlineData(ReceiptSystemOwner)]
@@ -190,7 +188,6 @@ public sealed class Issue1061StaffSentFirstTests : Issue1061Base
     // ======================= 見つける前に「会計済み」まで進んだ受付 =======================
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-2")]
     [Trait("Hazard", "HZ-107")]
     [InlineData(ZeroOwner)]
@@ -232,7 +229,6 @@ public sealed class Issue1061StaffSentFirstTests : Issue1061Base
     // ======================= 途中・失敗 =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-2")]
     [Trait("Hazard", "HZ-107")]
     public async Task BL8_09_a_round_while_the_staff_visit_send_is_waiting_for_the_answer_sends_no_second_visit_and_the_medical_data_is_not_silently_missing_afterwards()
@@ -267,7 +263,6 @@ public sealed class Issue1061StaffSentFirstTests : Issue1061Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-2")]
     [Trait("Req", "REQ-503-3")]
     [Trait("Hazard", "HZ-107")]
@@ -296,7 +291,6 @@ public sealed class Issue1061StaffSentFirstTests : Issue1061Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-2")]
     [Trait("Hazard", "HZ-107")]
     public async Task BL8_09_when_staff_sent_the_visit_first_and_the_medical_data_cannot_be_converted_it_is_not_sent_and_the_staff_can_see_that()
@@ -314,7 +308,6 @@ public sealed class Issue1061StaffSentFirstTests : Issue1061Base
     // ======================= 医療機関の分離・患者の組 =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-2")]
     [Trait("Hazard", "HZ-107")]
     [Trait("Hazard", "HZ-106")]
@@ -407,7 +400,6 @@ public sealed class Issue1061StaffSentFirstTests : Issue1061Base
     /// 最後に数回の一回りの後で「どの受付も、中途データが1つあるか、送られていないことが見える」。乱数の種は 10617・10618（問題の順番が入る列を選んだ。入らない列は試験の中の確かめで落ちる）。落ちたら種と操作の列を出す。
     /// </summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-2")]
     [Trait("Hazard", "HZ-107")]
     [InlineData(10617)]
@@ -478,7 +470,6 @@ public sealed class Issue1061CommitUnknownTests : Issue1061Base
     protected override bool UsesCommitFault => true;
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-501-2")]
     [Trait("Hazard", "HZ-107")]
     public async Task BL8_11_after_staff_sent_the_visit_first_an_unknown_commit_of_the_automatic_send_neither_loses_nor_doubles_the_medical_data()
