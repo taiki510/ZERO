@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   ack, answer, asClerk, asNurse, callsTo, clerk, confirmation, disabled, entry, footButton, history, image, jst, look, nav, nurse, once, openConfirm, openQuestionnaire, passMinute, penicillin, problem, questionnaire, run, serve, show, shownImages,
   state, unansweredOf, type Json,
-} from './testkit'
+} from './testkit.test'
 
 const confirmations = /\/confirmations$/
 const two = () => [image('img-a'), image('img-b', { attachedAt: jst('09:59') })]

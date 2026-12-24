@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
   answer, asDoctor, callsTo, confirmation, entry, image, jst, nurse, openExam, passMinute, penicillin, problem, questionnaire, segment, serve, show, shownImages, unansweredOf, type Json, type Kind,
-} from './testkit'
+} from './testkit.test'
 
 const orders = () => screen.getByRole('region', { name: '今回の指示' })
 /** 処方の面の申告の行（「患者の申告：」から後ろ）。なければ null。 */

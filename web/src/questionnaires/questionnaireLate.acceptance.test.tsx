@@ -6,7 +6,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   ack, answer, asClerk, asDoctor, asNurse, callsTo, confirmation, group, holder, image, jst, look, nav, openConfirm, openExam, openQuestionnaire, passMinute, penicillin, questionnaire, reply, revoked, run, save, segment, serve, show,
   shownImages, state, strip, urlsOfImage, visits, type Call, type EncounterKey, type Json,
-} from './testkit'
+} from './testkit.test'
 
 const p2Answers = [answer('allergies', 'yes', '架空軟膏Z（かぶれ）'), answer('chief_complaint', null, 'めまい')]
 const q1 = () => questionnaire('q-1', penicillin, { images: [image('img-p1')] })

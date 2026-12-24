@@ -2,8 +2,10 @@
 // 設計は docs/specs/questionnaire-intake.md 17節。部品の名前（画面Q の component など）は設計にないので、業務の枠（Workspace）を描き、
 // 受付一覧から［問診を開く］［診察画面を開く］で入る。応答の形は実装済みのサーバー（QuestionnaireEndpoints.cs・QuestionnaireViews.cs。PR #933）から写した。
 // 架空の患者だけを使う。P1 は架空 春子（受付 E1 09:55 と、同じ日の再受付 E3 14:00）、P2 は架空 栄子（受付 E2 10:20）。
+// 名前：CI のジョブの選び方（scripts/ci-select-jobs.sh）が web/src の *.test.* でないファイルを実装と数えるので、試験だけが使うこの部品も
+// *.test.tsx にし、末尾に偽のサーバー自身の試験を置く（#713 の受入テストと同じ形）。
 import { act, cleanup, configure, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, beforeEach, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
 
@@ -469,3 +471,34 @@ export async function passMinute(): Promise<void> {
     await vi.advanceTimersByTimeAsync(61_000)
   })
 }
+
+// ---- 偽のサーバー自身の試験（このファイルを直接流すときだけ。ほかの試験が読み込んだときは足さない） ----
+
+if (expect.getState().testPath?.endsWith('testkit.test.tsx') === true)
+  describe('試験の部品：偽のサーバーが、患者・受付・変更の番号のずれを断る', () => {
+    const call = async (method: string, path: string, body?: Json) => {
+      const r = await fetch(path, { method, body: body === undefined ? undefined : JSON.stringify(body) })
+      const json = (await r.json()) as Json
+      return { status: r.status, type: json.type, json }
+    }
+    const mismatch = { status: 409, type: 'urn:zero:problem:questionnaire-context-mismatch' }
+
+    it('問診の読みは、受付と患者の組が違えば 409。合っていれば、その受付の患者の問診だけを返す', async () => {
+      serve({ 'e-1': questionnaire('q-1', penicillin) })
+      expect(await call('GET', '/api/encounters/e-1/questionnaire?patientId=p-2')).toMatchObject(mismatch)
+      expect((await call('GET', '/api/encounters/e-1/questionnaire?patientId=p-1')).json).toMatchObject({ patientId: 'p-1', encounterId: 'e-1', questionnaire: { questionnaireId: 'q-1' } })
+      expect((await call('GET', '/api/encounters/e-2/questionnaire?patientId=p-2')).json).toMatchObject({ patientId: 'p-2', questionnaire: null })
+    })
+
+    it('書き込みは、別の患者・別の受付・古い変更の番号を断り、何も変えない。正しい組だけが確認済みにする', async () => {
+      const server = serve({ 'e-1': questionnaire('q-1', penicillin) })
+      const right = { requestId: 'r-1', patientId: 'p-1', encounterId: 'e-1', expectedChangeNumber: 3 }
+      const path = '/api/questionnaires/q-1/confirmations'
+      expect(await call('POST', path, { ...right, patientId: 'p-2' })).toMatchObject(mismatch)
+      expect(await call('POST', path, { ...right, encounterId: 'e-3' })).toMatchObject(mismatch)
+      expect(await call('POST', path, { ...right, expectedChangeNumber: 2 })).toMatchObject({ status: 409, type: 'urn:zero:problem:questionnaire-changed' })
+      expect(server.at['e-1'].questionnaire).toMatchObject({ confirmation: { state: 'unconfirmed' } })
+      expect((await call('POST', path, right)).status).toBe(201)
+      expect(server.at['e-1'].questionnaire).toMatchObject({ confirmation: { state: 'confirmed' } })
+    })
+  })

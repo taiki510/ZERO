@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   ack, answer, asClerk, asDoctor, asNurse, asReader, callsTo, checked, chooseReason, clerk, confirmation, disabled, entry, footButton, group, holder, history, image, items, jst, look, nurse, once, openConfirm, openExam, openFromReception, openQuestionnaire,
   passMinute, penicillin, problem, questionnaire, reply, run, save, serve, show, shownImages, state, strip, unansweredOf, visits, type Json, type Kind,
-} from './testkit'
+} from './testkit.test'
 
 const entries = /\/entries$/
 const main = () => screen.getByRole('main')
