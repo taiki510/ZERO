@@ -240,7 +240,8 @@ describe('REQ-602・HZ-521・LI-V5（窓に出したものだけを送る）', (
     await sendLink()
     const [sent] = links(calls)
     expect(sent!.path).toBe('/api/lab-reports/r-mixed/links')
-    const { requestId, reviewerStaffId, ...rest } = sent!.body!
+    const { requestId, reviewerStaffId, sameSpecimenUnlinkIds, ...rest } = sent!.body!
+    expect(sameSpecimenUnlinkIds ?? []).toEqual([]) // 窓に出した別の報告の取消（#1133）はない。省いても空の並びでもよい（7.5）
     expect(String(requestId)).toMatch(/^[0-9a-f-]{36}$/)
     expect(reviewerStaffId ?? null).toBeNull() // 指示を選んだときは送らない（送ると 400）
     expect(rest).toEqual({ patientId: 'p-2', expectedDemographicsVersionId: versionOf(w, p1b), labOrderId: order1.labOrderId, expectedLinkNo: 1, reason: '検査会社に電話で確かめた' })
