@@ -50,7 +50,7 @@ export const physician: Session = {
   userId: 'dev-doctor',
   displayName: doctor.displayName,
   roles: ['physician'],
-  permissions: [...nurse.permissions, 'record.soap.write', 'record.soap.write.view', 'order.nutrition_request.confirm', 'order.nutrition_request.confirm.view'],
+  permissions: [...nurse.permissions, 'record.physician.write', 'record.physician.write.view', 'order.confirm', 'order.confirm.view', 'order.nutrition_request.confirm', 'order.nutrition_request.confirm.view'],
 }
 export const physician2: Session = { ...physician, userId: 'dev-doctor-2', displayName: doctor2.displayName }
 export const clerk: Session = { ...dietitian, userId: 'dev-clerk', displayName: '架空 花子', roles: ['clerk'], permissions: ['patient.basic.read', 'appointment.manage', 'appointment.manage.view'] }

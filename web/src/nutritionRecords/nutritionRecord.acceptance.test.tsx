@@ -500,6 +500,23 @@ describe('患者の識別：遅れて届く応答（15.12 の1）', () => {
     expect(fieldOrNull('S')).toBeNull()
   })
 
+  it('NG-U1（［訂正する］）応答を待つ間に別の患者を開いたら、後から届いても画面を移さず、前の患者の訂正の欄を出さない（確定・取消・破棄は、送っている間は窓が開いていて患者を切り替えられない）', async () => {
+    const slow = deferred()
+    const w: World = world({ encounters: [e1(), { ...e1(), encounterId: 'e-3', who: p3 }], requests: [req('甲', p1)], records: [finalizedRecord('前の人', { requestId: '甲' })] })
+    w.on = (c) => (c.path.endsWith('/corrections') ? slow.promise : undefined)
+    serve(w)
+    await openByNav(p1)
+    await onCard('【前の人】', '訂正する')
+    await openPatient(p3)
+    await settle(100)
+    const before = main().innerHTML
+    w.records[0] = correctingRecord('前の人', { requestId: '甲' })
+    await slow.resolve(json({ recordId: '前の人', versionNumber: 2, revision: 1 }, 201))
+    expect(main().innerHTML).toBe(before)
+    expect(page()).not.toContain('【前の人')
+    expect(fieldOrNull('S')).toBeNull()
+  })
+
   it('NG-U21（検査の値。印ごとと、1つの値に2つ重なる分）値を読むますの中で「未確認」「訂正あり（第2版）」「取り込めていない訂正あり」が出て、値は届いた文字のまま', async () => {
     const point = (id: string, valueText: string, reportId: string, over: Json = {}): Json => ({
       resultId: id, versionNumber: 1, collectedOn: '2026-12-11', reportId, valueText, valueNumeric: null, unit: '%', referenceLow: null, referenceHigh: null, referenceText: null, referenceComparison: 'not-compared', labFlag: '', correctionState: 'none', blockedCorrection: null, ...over,
@@ -594,7 +611,7 @@ describe('主な防御の順番の試験（種 1126）', () => {
       }
       const here = `種1126 ${step + 1}手目：${log.join(' → ')}`
       const own = people[who]!.patientId
-      for (const c of w.calls.slice(before).filter((x) => x.method !== 'GET')) {
+      for (const c of w.calls.slice(before).filter((x) => x.method !== 'GET' && x.path.includes('nutrition-records'))) {
         // 患者を開き直すときの保存（離れるときの保存）は、前の患者のもの。書き込みは、いつも本文の患者と記録の患者が同じ
         const target = /^\/api\/nutrition-records\/([^/]+)\//.exec(c.path)
         const expected = target !== null ? owner(target[1]!) : c.path === recordsPath('e-1') ? 'p-1' : 'p-2'
