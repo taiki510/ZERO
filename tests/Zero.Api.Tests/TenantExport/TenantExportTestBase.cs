@@ -337,6 +337,12 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         ("patients.insurance_version", "patients.insurance_version", "patients/insurance_version.ndjson", []),
         ("patients.insurance_verification", "patients.insurance_verification", "patients/insurance_verification.ndjson", []),
         ("patients.insurance_review_acknowledgement", "patients.insurance_review_acknowledgement", "patients/insurance_review_acknowledgement.ndjson", []),
+        // 患者の背景（#609。tenant-export.md 30節）。5表とも全列を書き出す（台帳も作り直さない）
+        ("patients.background_entry", "patients.background_entry", "patients/background_entry.ndjson", []),
+        ("patients.allergy_entry_version", "patients.allergy_entry_version", "patients/allergy_entry_version.ndjson", []),
+        ("patients.medical_history_entry_version", "patients.medical_history_entry_version", "patients/medical_history_entry_version.ndjson", []),
+        ("patients.outside_medication_entry_version", "patients.outside_medication_entry_version", "patients/outside_medication_entry_version.ndjson", []),
+        ("patients.background_section_event", "patients.background_section_event", "patients/background_section_event.ndjson", []),
         ("reception.department", "reception.department", "reception/department.ndjson", []),
         ("reception.encounter", "reception.encounter", "reception/encounter.ndjson", []),
         ("reception.encounter_status_change", "reception.encounter_status_change", "reception/encounter_status_change.ndjson", []),
@@ -542,6 +548,9 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         // 保険の細かな場面（公費・取り消し・組合せ番号の対応）は Issue612InsuranceExportTests が足す。番号はそこと重ならない架空の値（都道府県の桁が 00）
         await SeedBaseInsuranceAsync(clerk, p3.Id);
 
+        // 患者の背景（#609。tenant-export.md 30節）：p3 に、アレルギー・既往歴・他院の処方薬の件を1つずつ。5表すべてに行を置く。細かな場面は Issue609PatientBackgroundExportTestBase が作る
+        await SeedBaseBackgroundAsync(physician, p3.Id, marker);
+
         // 記録のひな形（#547）：医療機関のもの（文・選択・数値の項目）と医師のもの。3つの表すべてに行を置く
         await SeedRecordTemplatesAsync(admin1, setup.Physician, marker);
 
@@ -598,6 +607,29 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
             ["patientId"] = patientId, ["requestId"] = Guid.NewGuid().ToString(), ["verifiedOn"] = today.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
             ["method"] = "online_qualification",
         }));
+    }
+
+    /// <summary>場面の患者の背景（#609）：医師が、薬のアレルギー・既往歴・他院の処方薬を1件ずつ記録する。</summary>
+    private static async Task SeedBaseBackgroundAsync(Browser physician, string patientId, string marker)
+    {
+        async Task CreateAsync(string path, JsonObject body)
+        {
+            body["patientId"] = patientId;
+            body["requestId"] = Guid.NewGuid().ToString();
+            using var response = await physician.PostAsync($"{Api}/{patientId}/{path}/entries", body);
+            Assert.True(response.StatusCode == HttpStatusCode.Created, $"{path}：{(int)response.StatusCode}");
+        }
+
+        await CreateAsync("allergies", new JsonObject { ["category"] = "drug", ["cause"] = $"架空の薬 {marker}", ["symptom"] = "発疹（架空）" });
+        await CreateAsync("medical-background/medical-history", new JsonObject
+        {
+            ["conditionName"] = $"架空の病名 {marker}", ["period"] = "2015年頃", ["note"] = null, ["source"] = "self_report",
+        });
+        await CreateAsync("medical-background/outside-medications", new JsonObject
+        {
+            ["drugName"] = $"架空の他院の薬 {marker}", ["dosage"] = "1日1回", ["source"] = "medication_notebook",
+            ["prescriber"] = new JsonObject { ["kind"] = "institution", ["name"] = "架空医院" },
+        });
     }
 
     /// <summary>場面の訂正・破棄・取消・書き直し（#422。API は record-corrections.md 7.1）。書き直しの記録の ID を返す。</summary>

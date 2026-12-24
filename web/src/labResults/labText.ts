@@ -1,4 +1,5 @@
 // 検査結果の画面で使う文と選び方（部品のファイルから分けた関数。lab-results-review.md 13.3〜13.5）。
+import type { FollowUpSummary } from '../labFollowUps/api'
 import { formatDate, formatDateTime, formatTime } from '../ui'
 import type { LabReportDetail, LabTable, LabValue } from './api'
 
@@ -85,4 +86,15 @@ export function chooseForExam(table: LabTable): string | null {
 /** 採取日がいちばん新しい報告。 */
 export function newestReport(table: LabTable): string | null {
   return [...table.reports].sort((a, b) => b.collectedOn.localeCompare(a.collectedOn))[0]?.reportId ?? null
+}
+
+/**
+ * 確認し直す窓の、スクロールしても隠れない1行（13.7 の3）。対応の表は値の表の下にあり、項目が多いと窓の下に隠れて、あることも分からない（PR #1090 の画面 U1）。
+ * 指示を読めていないときは、対応がないように見せない（HZ-573）。
+ */
+export function followUpsAboveText(items: readonly FollowUpSummary[] | null): string | null {
+  if (items === null) return 'この報告への対応を読み込めていません。患者に伝えた後かもしれません。［やめる］で閉じ、［読み直す］を押して確かめてください。'
+  if (items.length === 0) return null
+  const unreadable = items.filter((f) => f.toldPatient === null).length
+  return `この報告への対応：${items.length}件（患者に伝えた ${items.filter((f) => f.toldPatient === true).length}件${unreadable > 0 ? `、伝えたか読み込めない ${unreadable}件` : ''}）。値の表の下にあります。`
 }

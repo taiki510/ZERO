@@ -402,6 +402,7 @@ public sealed class Issue535QuotationExportTests : Records.Issue535QuotationTest
         var x = await SeedAsync();
         var folder = await ExportOkAsync(x.Q);
         const int beforeQuotations = 28; // 引用は版29で足した。#562（検査漏れの列）が版30に上げたので、「今の1つ前」でなく、引用の前の版に固定した（#562 の PR で合わせた）
+        Issue345FormatVersionTests.MakeVersion30(folder); // 後の版で足した患者の背景のファイル（#609、版31）を先に除き、引用のファイルだけの違いにする（#609 の PR で足した）
 
         RewriteManifest(folder, m => m["formatVersion"] = beforeQuotations);
         var refusing = await NewTargetAsync();
