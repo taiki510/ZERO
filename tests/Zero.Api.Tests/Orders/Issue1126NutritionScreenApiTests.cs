@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Orders;
 /// 書きかけの読み（NG-23・NG-24）と順番の試験は Issue1126NutritionDraftListsTests.cs。
 /// </summary>
 [Trait("Issue", "1126")]
-[Trait("Status", "Pending")]
 public sealed class Issue1126NutritionScreenApiTests : Issue1126NutritionScreenTestBase
 {
     // ---------- NG-17：A1（7.2） ----------

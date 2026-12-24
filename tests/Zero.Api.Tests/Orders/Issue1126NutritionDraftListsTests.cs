@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Orders;
 /// 設計と、照らし方の書き分けは <see cref="Issue1126NutritionScreenTestBase"/>。
 /// </summary>
 [Trait("Issue", "1126")]
-[Trait("Status", "Pending")]
 public sealed class Issue1126NutritionDraftListsTests : Issue1126NutritionScreenTestBase
 {
     private const string Secret = "架空の書きかけの中身：ZQ1126";
