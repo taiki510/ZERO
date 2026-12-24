@@ -1,5 +1,5 @@
 // #546（問診の画面。リスクA）の実装前の受入テスト：操作の途中で患者を切り替えたとき・取り違えを直す操作が断られたとき
-// （docs/specs/questionnaire-intake.md 6.2・9節・17.1・17.7・17.10・17.11。HZ-006・HZ-007・HZ-601・HZ-607・HZ-608）。
+// （docs/specs/questionnaire-intake.md 6.2・9節・17.1・17.7・17.10・17.11。HZ-006・HZ-007・HZ-601・HZ-605〜608）。
 // PR #1118 の実装前の確かめ（臨床安全）が足りないとした4点。qa が書いた。P1 は架空 春子（受付 E1）、P2 は架空 栄子（受付 E2）。
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
@@ -369,7 +369,9 @@ describe('REQ-204 の3・UI-3-8・HZ-006（17.1）：保存していない書き
 
 describe('9節・17.7・17.11：取り違えを直す操作が失敗したら、完了と読ませず、見ていない変更に自動で当てない', () => {
   const selected = { 結び付け直す: ['img-w1', '架空降圧薬Y'], 画像を移す: ['img-m', null] } as const
-  const moves = ['結び付け直す', '画像を移す'] as const
+  /** 操作と、その失敗が関わる危険事象。 */
+  const hazards = [['HZ-606', '画像を取り除く'], ['HZ-605', '結び付けを取り消す'], ['HZ-608', '結び付け直す'], ['HZ-607', '画像を移す']] as const
+  const moves = [['HZ-608', '結び付け直す'], ['HZ-607', '画像を移す']] as const
   /** 操作の後に新しく出た知らせ（誤り・注意）の文。「〜しています…」は数えない。 */
   const notices = () => [...document.querySelectorAll('[role="alert"],[role="status"]')].map((n) => n.textContent ?? '').filter((t) => t !== '' && !t.includes('しています'))
   const told = (before: string[]) => notices().filter((t) => !before.includes(t))
@@ -382,7 +384,7 @@ describe('9節・17.7・17.11：取り違えを直す操作が失敗したら、
     return { f, server, dialog: await ready(f) }
   }
 
-  it.each(moves)('HZ-607・HZ-608：%sの途中で通信が切れたら、完了と出さず、自動で送り直さない。二度押しでも1回だけ送り、同じ内容の送り直しは同じ requestId', async (name) => {
+  it.each(moves)('%s：「%s」の途中で通信が切れたら、完了と出さず、自動で送り直さない。二度押しでも1回だけ送り、同じ内容の送り直しは同じ requestId', async (_, name) => {
     const { f, server, dialog } = await begin(name, 'e-2')
     const held = holder()
     server.first = (c) => (c.method === 'POST' ? held.hold(c) : undefined)
@@ -417,14 +419,14 @@ describe('9節・17.7・17.11：取り違えを直す操作が失敗したら、
     server.misfiled = []
     server.at['e-3'].questionnaire = questionnaire('q-9', [answer('current_medications', 'yes', '架空降圧薬Y')], { images: [image('img-w1')] })
   }
-  const refusals: [(typeof moves)[number], string, string, (server: Server) => Json][] = [
-    ['結び付け直す', '先に別の受付へ結び付けられた', 'questionnaire-already-linked', (s) => (goneElsewhere(s), {})],
-    ['結び付け直す', 'この受付にもう問診がある', 'encounter-has-questionnaire', (s) => ((s.at['e-2'].questionnaire = q2()), { questionnaireId: 'q-2' })],
-    ['結び付け直す', '患者の食い違い', 'questionnaire-context-mismatch', () => ({})],
-    ['画像を移す', '先に別の問診へ移された', 'questionnaire-image-already-transferred', (s) => (goneElsewhere(s), {})],
-    ['画像を移す', '患者の食い違い', 'questionnaire-context-mismatch', () => ({})],
+  const refusals: [...(typeof moves)[number], string, string, (server: Server) => Json][] = [
+    ['HZ-608', '結び付け直す', '先に別の受付へ結び付けられた', 'questionnaire-already-linked', (s) => (goneElsewhere(s), {})],
+    ['HZ-608', '結び付け直す', 'この受付にもう問診がある', 'encounter-has-questionnaire', (s) => ((s.at['e-2'].questionnaire = q2()), { questionnaireId: 'q-2' })],
+    ['HZ-608', '結び付け直す', '患者の食い違い', 'questionnaire-context-mismatch', () => ({})],
+    ['HZ-607', '画像を移す', '先に別の問診へ移された', 'questionnaire-image-already-transferred', (s) => (goneElsewhere(s), {})],
+    ['HZ-607', '画像を移す', '患者の食い違い', 'questionnaire-context-mismatch', () => ({})],
   ]
-  it.each(refusals)('HZ-607・HZ-608：%sが断られたら（409 %s：%s）、完了と出さず、選んだ問診・画像の中身を P2 の画面に残さず、自動で送り直さない', async (name, _, code, other) => {
+  it.each(refusals)('%s：「%s」が断られたら（%s。409 %s）、完了と出さず、選んだ問診・画像の中身を P2 の画面に残さず、自動で送り直さない', async (_, name, __, code, other) => {
     const { f, server, dialog } = await begin(name, 'e-2')
     const [shown, text] = selected[name]
     expect(shownImages()).toContain(shown) // 断られる前は、窓に出ている
@@ -442,7 +444,7 @@ describe('9節・17.7・17.11：取り違えを直す操作が失敗したら、
     expect(screen.getByRole('region', { name: '開いている患者' }).textContent).toContain('栄子')
   })
 
-  it('HZ-608：問診のない受付へ画像を移すときに、別の職員が先に問診を作っていたら（409 encounter-has-questionnaire）、見ていないその問診へ自動で移さず、完了と出さない', async () => {
+  it('HZ-607：問診のない受付へ画像を移すときに、別の職員が先に問診を作っていたら（409 encounter-has-questionnaire）、見ていないその問診へ自動で移さず、完了と出さない', async () => {
     const server = serve()
     server.misfiled = [waitingImage]
     const f = fixes.画像を移す
@@ -460,7 +462,7 @@ describe('9節・17.7・17.11：取り違えを直す操作が失敗したら、
     expect(document.body.textContent).not.toMatch(f.finished)
   })
 
-  it.each(fixNames)('HZ-605・HZ-606・HZ-607・HZ-608：%sの間に問診が変わっていたら（409 questionnaire-changed）、変わったことを知らせ、完了と出さず、自動で送り直さない。押し直すと読み直した番号で送る', async (name) => {
+  it.each(hazards)('%s：「%s」の間に問診が変わっていたら（409 questionnaire-changed）、変わったことを知らせ、完了と出さず、自動で送り直さない。押し直すと読み直した番号で送る', async (_, name) => {
     const e = name === '画像を取り除く' || name === '結び付けを取り消す' ? 'e-1' : 'e-2'
     const { f, server, dialog } = await begin(name, e)
     const now = server.at[e].questionnaire
