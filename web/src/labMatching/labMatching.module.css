@@ -128,14 +128,13 @@
 
 /* 知らせの上下の余白は、置き場の間隔だけにする（低い画面で、比べた表・一覧の行を押し下げない） */
 .notices.notices > *,
-.card.card > *,
 .gap.gap > * {
   margin-top: 0;
   margin-bottom: 0;
 }
 
 .notices:focus-visible,
-.focusHeading:focus-visible {
+.title:focus-visible {
   outline: var(--zero-focus-width) solid var(--zero-color-focus);
   outline-offset: calc(-1 * var(--zero-focus-width));
 }
@@ -271,17 +270,6 @@
   margin: 0;
   font-size: var(--zero-font-size-heading-3);
   line-height: var(--zero-line-height-dense);
-}
-
-.card {
-  display: grid;
-  gap: var(--zero-space-2);
-  align-content: start;
-  min-width: 0;
-  padding: var(--zero-space-2) var(--zero-space-3);
-  border: var(--zero-border-width) solid var(--zero-color-border-strong);
-  border-radius: var(--zero-radius-panel);
-  background: var(--zero-color-surface);
 }
 
 /* 面の中の表（比べた結果・これまでの取り込み・検索の結果・値・検査会社） */

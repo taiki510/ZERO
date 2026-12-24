@@ -38,6 +38,8 @@ type Props = {
   kind: string | null
   /** 同じ患者のもう一方の作業から替えて開いたか（12.4）。 */
   switched: boolean
+  /** 照合できなかった結果の一覧から［作業に戻る］で開き直したか（押したボタンが消えるので、見出しにフォーカスを置く。UI-7-6）。 */
+  returned: boolean
   /** 対応済みにした後の拾い直しの日数を使っているか。 */
   repickAfterClose: boolean
   /** 本体の［検査結果］を開ける職種か・検査の指示の中身を見られる職種か（連絡する前に確かめることの文。12.4）。 */
@@ -97,7 +99,7 @@ function attemptedAtOf(form: ContactForm): string | null {
   return Number.isNaN(new Date(iso).getTime()) ? null : iso
 }
 
-export function CareTaskScreen({ taskId, kind, switched, repickAfterClose, canReadLabResults, canReadLabOrders, onOpenTask, expectedKey, sameKana, previousKey, sourceKind, canHandle, canManageEnrollment, onBack, onOpenInMain, onOpenUnmatched, onPatientShown }: Props) {
+export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterClose, canReadLabResults, canReadLabOrders, onOpenTask, expectedKey, sameKana, previousKey, sourceKind, canHandle, canManageEnrollment, onBack, onOpenInMain, onOpenUnmatched, onPatientShown }: Props) {
   const env = useContext(PatientsEnvContext)
   const [view, setView] = useState<View>({ kind: 'loading' })
   const [notice, setNotice] = useState<{ kind: 'done' | 'error' | 'warning'; text: string } | null>(null)
@@ -212,10 +214,10 @@ export function CareTaskScreen({ taskId, kind, switched, repickAfterClose, canRe
     [taskId, handleThrown, previousKey, onPatientShown, switched],
   )
 
-  // もう一方の作業へ替えたら、押したボタンは消えるので、画面の見出しにフォーカスを置く（UI-7-6）。
+  // もう一方の作業へ替えた・照合できなかった結果の一覧から戻ったら、押したボタンは消えるので、画面の見出しにフォーカスを置く（UI-7-6）。
   useEffect(() => {
-    if (switched) heading.current?.focus()
-  }, [switched])
+    if (switched || returned) heading.current?.focus()
+  }, [switched, returned])
 
   const firstLoad = useRef(true)
   useEffect(() => {

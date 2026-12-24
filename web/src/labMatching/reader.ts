@@ -3,7 +3,7 @@
 // - 後から頼んだ読みがある・画面が外れたときは stale を返す。受け取った側は何も書き換えない。
 // - 応答の reportId が頼んだ報告と違えば使わない（同じ患者の報告が2つあると、患者も結び付けの番号も同じで、サーバーの患者の照合では止まらない）。
 // - 開く理由が要る（403 access-reason-required）ときは、理由を選ぶまで待ち、選んだら同じ報告を読み直す。選ばなければ declined。
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type AccessReason } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
@@ -65,6 +65,16 @@ export function useReportReader(reportId: string) {
   }, [env, reportId])
 
   return { read, ask }
+}
+
+/**
+ * 画面に入ったとき、押したボタンが前の画面ごと消えてフォーカスがページの外（body）に落ちていたら、この画面の見出しに置く（UI-7-6）。
+ * 左の列から開いたときは、押した項目が残ってフォーカスを持っているので、動かさない。
+ */
+export function useArrivalFocus(heading: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (document.activeElement === null || document.activeElement === document.body) heading.current?.focus()
+  }, [heading])
 }
 
 /** 画面が今も出ているか。外れた後に届いた結び付け・取消の応答を、今の画面・知らせ・フォーカスに使わない（13.2 の2）。 */

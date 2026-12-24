@@ -13,7 +13,7 @@ import { Button, formatDate, formatDateTime, Mark, Notice, Panel, PatientNumber,
 import { liveLink, type LinkedPatient, type ReportDetail, type ReportLink } from './api'
 import styles from './labMatching.module.css'
 import { AlreadyUnlinked, CurrentState, IdentityChanged, NoticeArea, type Target } from './parts'
-import { useAlive, useReportReader, type FreshRead } from './reader'
+import { useAlive, useArrivalFocus, useReportReader, type FreshRead } from './reader'
 import { differingFieldsText, fileSexText, identityChanged, methodText, notWritten, staffText } from './text'
 import { UnlinkDialog, type UnlinkOutcome, type UnlinkSnapshot } from './UnlinkDialog'
 
@@ -54,6 +54,8 @@ export function LabReportScreen({ reportId, canMatch, onBack, onLink, onOpenPati
   const [reloading, setReloading] = useState(false)
   const [dialog, setDialog] = useState<UnlinkSnapshot | null>(null)
   const messageRef = useRef<HTMLDivElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  useArrivalFocus(headingRef)
 
   /** 読んで当てる。読めなければ前の中身を消す（取り消した後に、前の結び付けを今のものとして残さない）。 */
   const load = useCallback(async (): Promise<FreshRead | null> => {
@@ -136,7 +138,7 @@ export function LabReportScreen({ reportId, canMatch, onBack, onLink, onOpenPati
     <section aria-labelledby="lab-report-title" className={styles.screen}>
       <ZeroLook>
         <div className={styles.head}>
-          <h1 id="lab-report-title" className={styles.title}>
+          <h1 id="lab-report-title" ref={headingRef} tabIndex={-1} className={styles.title}>
             検査結果の報告
           </h1>
           {detail !== null && (

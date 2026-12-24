@@ -209,6 +209,219 @@ describe('HZ-010：患者IDと生年月日をつなげて出さない', () => {
   })
 })
 
+const orderPanel = () => within(main()).getByRole('region', { name: '検査の指示を選ぶ' })
+const resultPanel = () => within(main()).getByRole('region', { name: '結果の側と選んだ患者を比べる' })
+const relinkReason = () => within(main()).queryByRole<HTMLTextAreaElement>('textbox', { name: /^結び付ける理由/ })
+const cancelled = 'この患者との結び付けは、前に取り消されています。'
+
+describe('REQ-602・HZ-521・HZ-528・LI-V16：前に取り消した患者を、もう一度選ぶとき（PR #1119 の臨床安全 S1・画面 U2）', () => {
+  const undone1 = kit.unlink({ reason: '理由その一', unlinkedBy: kit.me })
+  const undone2 = kit.unlink({ reason: 'この患者の検体ではないと検査会社から連絡', unlinkedAt: '2026-12-22T07:05:00Z' })
+  /** 識別の欄がすべて P3 と同じで、P1 と P3 の結び付けを順に取り消した報告。 */
+  const returned = () => {
+    const w = world()
+    const r = w.reports.find((x) => x.reportId === 'r-clean')!
+    r.links = [kit.link(p1, { unlink: undone1 }), kit.link(p3, { linkNo: 2, unlink: undone2 })]
+    return { w, r }
+  }
+
+  it('患者を選ぶ前に、取り消した結び付けのすべてを、患者・職員・日時・理由つきで新しい順に出す', async () => {
+    const { w, r } = returned()
+    show(w)
+    await openLink(r)
+    const text = squeeze(resultPanel().textContent)
+    const [newer, older] = [
+      squeeze(`前に結び付けを取り消しています：患者ID ${numberOf(p3)}　${p3.name}（${birthOf(p3)}）。架空 美咲が 2026/12/22 16:05 に取り消しました。理由：この患者の検体ではないと検査会社から連絡`),
+      squeeze(`前に結び付けを取り消しています：患者ID ${numberOf(p1)}　${p1.name}（${birthOf(p1)}）。あなたが 2026/12/22 15:30 に取り消しました。理由：理由その一`),
+    ]
+    expect(text).toContain(newer)
+    expect(text).toContain(older)
+    expect(text.indexOf(newer)).toBeLessThan(text.indexOf(older))
+  })
+
+  it('同じ患者を選ぶと、比べた欄に違いがなくても、指示の選びの先頭と窓に取消の事実と理由を出す。書いた理由は窓に出て、そのまま送る', async () => {
+    const { w, r } = returned()
+    const { calls } = show(w)
+    await openLink(r)
+    await kit.searchAndChoose(p3)
+    const said = squeeze(`${cancelled}架空 美咲が 2026/12/22 16:05 に取り消しました。理由：この患者の検体ではないと検査会社から連絡`)
+    await waitFor(() => expect(squeeze(orderPanel().textContent)).toMatch(new RegExp(`^検査の指示を選ぶ(注意)?.{0,2}${said}`)))
+    expect(screenText()).not.toContain('理由その一') // 別の患者（P1）の取消を、この患者のものと読ませない
+    await kit.pick(kit.orderRadio(kit.order3))
+    fireEvent.change(relinkReason()!, { target: { value: '検査会社が誤りと訂正した' } })
+    await press('内容を確かめて結び付ける', main())
+    const d = squeeze(linkDialog().textContent)
+    expect(d).toContain(said)
+    expect(d).toContain('比べた欄に違いはありません。')
+    expect(d).toContain('検査会社が誤りと訂正した')
+    await press('結び付ける', linkDialog())
+    expect(calls.filter(isLink)[0]!.body).toMatchObject({ patientId: 'p-3', expectedLinkNo: 3, reason: '検査会社が誤りと訂正した' })
+  })
+
+  it('取り消していない患者を選んだときは出さない。選び直すと、選ぶ前の知らせに戻る', async () => {
+    const { w, r } = returned()
+    show(w)
+    await openLink(r)
+    await kit.searchAndChoose(p1b)
+    await waitFor(() => expect(orderPanel()).toBeTruthy())
+    expect(screenText()).not.toContain(squeeze(cancelled))
+    expect(screenText()).not.toMatch(/理由その一|検査会社から連絡/)
+    await press('患者を選び直す', main())
+    expect(squeeze(resultPanel().textContent)).toContain('理由その一')
+  })
+})
+
+describe('REQ-602・HZ-521：結び付いている報告で、結び付ける画面を開く（13.15。PR #1119 のコード M1・画面 U1）', () => {
+  it('一覧を開いている間に別の職員が結び付けた報告：探す欄を出さず、並べも読まず、今の患者と［報告を開く］を出す。押すと報告の画面が開く', async () => {
+    const w = world()
+    const { calls } = show(w)
+    await openList()
+    mixedOf(w).links = [kit.link(p1)]
+    await kit.pressLink(mixedOf(w))
+    await linkHeading()
+    await seen(`この結果は、患者ID ${numberOf(p1)}　${p1.name}（${birthOf(p1)}）に結び付いています。架空 美咲が 2026/12/22 15:24 に結び付けました。`)
+    expect(within(main()).queryByRole('button', { name: '探す' })).toBeNull()
+    expect(within(main()).queryByRole('textbox')).toBeNull()
+    expect(kit.confirmButton().disabled).toBe(true)
+    await waitFor(() => expect(within(main()).getByRole('region', { name: 'いまの結び付け' }).contains(document.activeElement)).toBe(true))
+    await press('報告を開く', main())
+    await reportHeading()
+    await seen(mixedOf(w).accessionNo)
+    expect(calls.filter((c) => kit.isPreview(c))).toHaveLength(0)
+  })
+
+  it('窓から送って「先に結び付けています」と出た後も、［報告を開く］は1つだけ。選び直しても、探す欄は戻らず［報告を開く］が残る', async () => {
+    const w = world()
+    w.on = (c) => {
+      if (!isLink(c)) return undefined
+      mixedOf(w).links = [kit.link(p1)]
+      return problem(409, 'lab-report-already-linked')
+    }
+    show(w)
+    await openLink(mixedOf(w))
+    await toLinkDialog()
+    await press('結び付ける', linkDialog())
+    await seen('先に結び付けています')
+    expect(within(main()).getAllByRole('button', { name: '報告を開く' })).toHaveLength(1)
+    await press('患者を選び直す', main())
+    expect(within(main()).getAllByRole('button', { name: '報告を開く' })).toHaveLength(1)
+    expect(within(main()).queryByRole('button', { name: '探す' })).toBeNull()
+    await kit.expectFocusKept()
+  })
+})
+
+describe('LI-V12・UI-7-6：画面を移った後のフォーカス（PR #1119 の画面 U3）', () => {
+  const focused = (el: () => HTMLElement) => waitFor(() => expect(document.activeElement).toBe(el()))
+  const heading = (name: string | RegExp) => () => within(main()).getByRole('heading', { name, level: 1 })
+  const [list, reportH] = [heading(/^照合できなかった結果/), heading(/^検査結果の報告/)]
+
+  it('左の列から一覧を開いたときは、押した項目に残す', async () => {
+    show(world())
+    await waitFor(() => expect(within(nav()).getByRole('button', { name: /^照合できなかった結果/ })).toBeTruthy())
+    await press(/^照合できなかった結果/, nav())
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0))
+    expect(document.activeElement).toBe(within(nav()).getByRole('button', { name: /^照合できなかった結果/ }))
+  })
+
+  it.each([
+    ['報告（LM3）', '報告を開く', reportHeading],
+    ['結び付け（LM2）', '患者を選んで結び付ける', linkHeading],
+  ] as const)('%s から［一覧に戻る］：開いていた行に戻し、選んだ状態にはしない。↑↓ でそこから続けられる', async (_n, enter, opened) => {
+    const w = world()
+    show(w)
+    await openList()
+    fireEvent.click(kit.rowOf(mixedOf(w).accessionNo))
+    await press(enter, main())
+    await opened()
+    if (enter === '報告を開く') await focused(reportH)
+    else await focused(kit.kanaField)
+    await press('一覧に戻る', main())
+    await focused(() => kit.rowOf(mixedOf(w).accessionNo))
+    expect(within(main()).getByRole<HTMLButtonElement>('button', { name: '患者を選んで結び付ける' }).disabled).toBe(true)
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+    expect(within(main()).getByRole<HTMLButtonElement>('button', { name: '患者を選んで結び付ける' }).disabled).toBe(false)
+    expect(document.activeElement).not.toBe(kit.rowOf(mixedOf(w).accessionNo))
+  })
+
+  it('戻る前の行がなくなっていれば、一覧の見出しに置く。読んでいる間に職員が別の欄へ移っていれば、取り上げない', async () => {
+    const w = world()
+    show(w)
+    await openList()
+    fireEvent.click(kit.rowOf(mixedOf(w).accessionNo))
+    await press('報告を開く', main())
+    await reportHeading()
+    const row = mixedOf(w)
+    row.links = [kit.link(p1)]
+    await press('一覧に戻る', main())
+    await waitFor(() => expect(rows()).toHaveLength(3))
+    await focused(list)
+
+    row.links = []
+    await openByAccession(row)
+    await reportHeading()
+    const wait = deferred()
+    w.on = (c) => (kit.isList(c) ? wait.promise : undefined)
+    await press('一覧に戻る', main())
+    kit.field(/受付番号/).focus()
+    w.on = undefined
+    await wait.resolve(json({ totalCount: 4, urgentCount: 1, items: w.reports.map(kit.listRow) }))
+    await waitFor(() => expect(rows()).toHaveLength(4))
+    expect(document.activeElement).toBe(kit.field(/受付番号/))
+  })
+
+  it('完了の知らせの［この結び付けを開く］から報告へ：報告の見出しに置く', async () => {
+    const w = world()
+    show(w)
+    await openLink(mixedOf(w))
+    await toLinkDialog()
+    await press('結び付ける', linkDialog())
+    await seen('に結び付けました。確認する医師')
+    await press('この結び付けを開く', main())
+    await focused(reportH)
+  })
+
+  it('検査結果の画面の［結び付けを確かめる］から報告へ：報告の見出しに置く', async () => {
+    const r = report('r-x', 'K-X-0001', kit.fileOf(p3), { links: [kit.link(p3)] })
+    const item = (kit.detailBody(r, true).items as kit.Json[])[0]!
+    const w = world({
+      reports: [r],
+      on: (c) =>
+        c.path === '/api/patients/p-3/lab-results'
+          ? json({
+              patientId: 'p-3', pendingCount: 1,
+              series: [{ sourceId: 'src-a', itemCode: 'ITEM0', itemName: 'HbA1c', unit: '%', otherUnitSeries: [], points: [{ ...item, reportId: r.reportId, collectedOn: r.collectedOn, blockedCorrection: null }] }],
+              reports: [{ reportId: r.reportId, collectedOn: r.collectedOn, reportedOn: r.reportedOn, source: { sourceId: 'src-a', code: 'KKC', name: r.sourceName }, link: { linkNo: 1 }, reviewState: 'pending', correctionState: 'none', blockedCorrection: null, hasUrgentFlag: false, hasOutOfReference: true }],
+            })
+          : undefined,
+    })
+    show(w, nurse, { patientId: 'p-3', accessReason: null })
+    fireEvent.click(await within(nav()).findByRole('button', { name: '検査結果' }))
+    await screen.findByRole('article', { name: '検査結果 採取 2026/12/21' })
+    await press('結び付けを確かめる', main())
+    await focused(reportH)
+  })
+
+  it('取り込みの結果の［照合できなかった結果を開く］から一覧へ：一覧の見出しに置く', async () => {
+    show(world())
+    await kit.openImport()
+    fireEvent.change(document.querySelector('input[type=file]')!, { target: { files: [new File(['H'], 'a.csv')] } })
+    await press('取り込む', main())
+    await waitFor(() => expect(within(main()).getByRole('button', { name: '照合できなかった結果を開く' })).toBeTruthy())
+    await press('照合できなかった結果を開く', main())
+    await focused(list)
+  })
+
+  it('継続管理の作業の［照合できなかった結果を開く］から一覧へ、［作業に戻る］から作業へ：それぞれの見出しに置く', async () => {
+    show(world({ on: (c) => kit.careReply(c, p3) }), kit.withCare(nurse))
+    await kit.openCareTask()
+    await press('照合できなかった結果を開く', main())
+    await focused(list)
+    await press('作業に戻る', main())
+    await screen.findByRole('region', { name: 'この作業の患者' })
+    await focused(() => within(main()).getByRole('heading', { level: 1 }))
+  })
+})
+
 describe('左の列の件数の自動の読み（13.1）', () => {
   it('60秒ごとに件数だけの口で読み、一覧の口（閲覧の記録が残る）は呼ばない。権限のない職種では呼ばない', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })

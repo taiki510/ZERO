@@ -14,7 +14,7 @@ import { Button, formatDate, formatTime, Mark, Notice, PatientNumber, Table, Tex
 import { getUnmatched, searchReports, type FoundReport, type UnmatchedList, type UnmatchedRow } from './api'
 import styles from './labMatching.module.css'
 import { NoticeArea, ReportChoices } from './parts'
-import { useAlive } from './reader'
+import { useAlive, useArrivalFocus } from './reader'
 import { fileSexText, monthDay, monthDayTime, notWritten, unmatchedReasonText, urgentAdvice } from './text'
 
 /** 継続管理の作業から来たときの、探している患者（画面の中の値だけで渡す）。 */
@@ -37,6 +37,8 @@ type Props = {
   searched: SearchedPatient | null
   onBackToTask: () => void
   linked: LinkedNotice | null
+  /** 結び付け・報告の画面から戻ったときの、開いていた報告。その行が残っていれば、行にフォーカスを戻す（UI-7-6）。 */
+  returnedFrom: string | null
   /** LM2 を開く。 */
   onLink: (reportId: string) => void
   /** LM3 を開く。 */
@@ -59,7 +61,7 @@ function byKana(rows: readonly UnmatchedRow[]): UnmatchedRow[] {
   })
 }
 
-export function LabUnmatchedScreen({ searched, onBackToTask, linked, onLink, onOpenReport, onOpenImport, onChanged }: Props) {
+export function LabUnmatchedScreen({ searched, onBackToTask, linked, returnedFrom, onLink, onOpenReport, onOpenImport, onChanged }: Props) {
   const env = useContext(PatientsEnvContext)
   const [data, setData] = useState<{ list: UnmatchedList; at: string } | null>(null)
   const [failed, setFailed] = useState<'forbidden' | 'other' | null>(null)
@@ -71,6 +73,10 @@ export function LabUnmatchedScreen({ searched, onBackToTask, linked, onLink, onO
   const generation = useRef(0)
   const selectedRef = useRef<string | null>(null)
   const doneRef = useRef<HTMLDivElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  // 戻った行にフォーカスを移す求め。最初に読み終えたときの1回だけ（読み直しでは動かさない）。
+  const returning = useRef(returnedFrom)
+  const [focusRow, setFocusRow] = useState<{ key: string; n: number } | null>(null)
   useEffect(() => {
     selectedRef.current = selectedId
   }, [selectedId])
@@ -78,6 +84,8 @@ export function LabUnmatchedScreen({ searched, onBackToTask, linked, onLink, onO
   useEffect(() => {
     doneRef.current?.focus()
   }, [])
+  // 知らせがなければ、まず見出しに置く（読み終えて、戻る前の行が残っていれば、その行に移す）。
+  useArrivalFocus(headingRef)
 
   const load = useCallback(async () => {
     const mine = ++generation.current
@@ -91,6 +99,10 @@ export function LabUnmatchedScreen({ searched, onBackToTask, linked, onLink, onO
       }
       setFailed(null)
       setData({ list: result.value, at: new Date().toISOString() })
+      const back = returning.current
+      returning.current = null
+      // 読んでいる間に職員が別の場所へ移っていれば、フォーカスを取り上げない。
+      if (back !== null && document.activeElement === headingRef.current && result.value.items.some((r) => r.reportId === back)) setFocusRow({ key: back, n: 1 })
       const selected = selectedRef.current
       if (selected !== null && !result.value.items.some((r) => r.reportId === selected)) {
         setSelectedId(null)
@@ -179,7 +191,7 @@ export function LabUnmatchedScreen({ searched, onBackToTask, linked, onLink, onO
       <ZeroLook>
         {/* ① 見出しの行 */}
         <div className={styles.head}>
-          <h1 id="lab-unmatched-title" className={styles.title}>
+          <h1 id="lab-unmatched-title" ref={headingRef} tabIndex={-1} className={styles.title}>
             照合できなかった結果
           </h1>
           {data !== null && (
@@ -257,7 +269,12 @@ export function LabUnmatchedScreen({ searched, onBackToTask, linked, onLink, onO
               emptyText="照合できなかった結果はありません。"
               selectedKey={selectedId}
               onSelect={select}
-              onRowFocus={select}
+              onRowFocus={(r) => {
+                // 戻った行にはフォーカスだけを置き、選んだ状態にしない（自分で選んでから進む。13.2 の6）
+                if (r.reportId !== focusRow?.key) select(r)
+              }}
+              focusRequest={focusRow}
+              onFocusRequestHandled={() => setFocusRow(null)}
               onOpen={(r) => onLink(r.reportId)}
             />
           )}

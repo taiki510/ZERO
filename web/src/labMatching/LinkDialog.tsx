@@ -12,7 +12,7 @@ import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient
 import { postLink, type LinkBody, type LinkPreview, type PreviewOrder, type ReportDetail } from './api'
 import styles from './labMatching.module.css'
 import { differingRows, notCompared } from './linkCompare'
-import { IdentityChanged } from './parts'
+import { IdentityChanged, UnlinkedBefore } from './parts'
 import { useAlive } from './reader'
 import { identityChanged, staffText } from './text'
 
@@ -141,6 +141,7 @@ export function LinkDialog({ snapshot: s, onDone, onLate }: { snapshot: LinkSnap
       </DialogContext>
       <DialogBody label="結び付ける内容">
         <div className={styles.gap}>
+          <UnlinkedBefore links={s.detail.links} patientId={s.preview.patientId} />
           {identityChanged(s.detail.blockedReasons) && <IdentityChanged />}
           <dl className={styles.kv}>
             <dt>検査</dt>

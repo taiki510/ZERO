@@ -280,6 +280,11 @@ export function liveLink(detail: ReportDetail): ReportLink | null {
   return detail.links.find((l) => l.unlink === null) ?? null
 }
 
+/** 取り消した結び付け（番号の新しい順）。patientId を渡すと、その患者のものだけ。 */
+export function unlinked(links: readonly ReportLink[], patientId?: PatientId): ReportLink[] {
+  return links.filter((l) => l.unlink !== null && (patientId === undefined || l.patient.patientId === patientId)).sort((a, b) => b.linkNo - a.linkNo)
+}
+
 const reasonQuery = (accessReason: AccessReason | null) => (accessReason === null ? '' : `accessReason=${encodeURIComponent(accessReason)}`)
 
 export function getReport(reportId: string, accessReason: AccessReason | null): Promise<ApiResult<ReportDetail>> {

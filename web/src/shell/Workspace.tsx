@@ -264,7 +264,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 左の列の照合できなかった結果の件数（件数だけの口 7.9）。読めなければ 'failed'（0件と出さない）。 */
   const [unmatchedCount, setUnmatchedCount] = useState<UnmatchedCount | 'failed' | null>(null)
   /** 結び付け（LM2）・報告（LM3）で開いている報告と、一覧（LM1）の開き直しの印。n は開いた回：開くたびに画面を作り直し、前の報告への応答を今の報告に当てない（LI-V5）。 */
-  const [labMatching, setLabMatching] = useState<{ reportId: string | null; n: number }>({ reportId: null, n: 0 })
+  const [labMatching, setLabMatching] = useState<{ reportId: string | null; n: number; returnedFrom?: string | null }>({ reportId: null, n: 0 })
   const [followUpCount, setFollowUpCount] = useState<FollowUpCount | 'error' | null>(null)
   /** 対応待ちの一覧（LF1）を開く範囲。n は開き直しの印（左の列から開くたびに読み直す）。範囲は画面の中で変えたときも持つ（左の列の今の項目に使う）。 */
   const [followUpList, setFollowUpList] = useState<{ scope: LabFollowUpScope; n: number }>({ scope: 'role', n: 0 })
@@ -335,7 +335,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 一覧の前に読んだ内容（［一覧に戻る］で前の一覧を出したまま読み直す）。このタブの中だけに持つ。 */
   const [careListCache, setCareListCache] = useState(newCareListCache)
   /** 継続管理の作業の詳細（K2）で開いている作業。n は開いた回（開き直すたびに画面を作り直し、前の作業の内容を残さない）。 */
-  const [careTask, setCareTask] = useState<(OpenTaskRequest & { n: number }) | null>(null)
+  const [careTask, setCareTask] = useState<(OpenTaskRequest & { n: number; returned?: boolean }) | null>(null)
   /** 前に K2 で見出しに出した作業の患者（替わったら知らせる。12.5 の5）。 */
   const [lastCareKey, setLastCareKey] = useState<PatientKey | null>(null)
   /** 連携元の種類（本体のときだけ［本体で患者を開く］を出す。12.11 の1）。 */
@@ -1138,7 +1138,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   }
   /** 探している患者の作業（K2）を開き直す。作業は読み直す（結び付けで「結果なし」が解けていることがある）。 */
   const backToCareTask = () => {
-    setCareTask((t) => (t === null ? t : { ...t, n: t.n + 1 }))
+    setCareTask((t) => (t === null ? t : { ...t, n: t.n + 1, returned: true }))
     setView('careTask')
   }
 
@@ -1159,7 +1159,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** LM2・LM3 から一覧（LM1）に戻る。探している患者は残し、一覧は読み直す。 */
   const backToUnmatched = (linked: LinkedNotice | null) => {
     setLabLinked(linked)
-    setLabMatching((m) => ({ reportId: null, n: m.n + 1 }))
+    setLabMatching((m) => ({ reportId: null, n: m.n + 1, returnedFrom: m.reportId }))
     setView('labUnmatched')
   }
 
@@ -1639,6 +1639,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   taskId={careTask.taskId}
                   kind={careTask.kind}
                   switched={careTask.switched === true}
+                  returned={careTask.returned === true}
                   repickAfterClose={careRepick}
                   canReadLabResults={can(PERM.history)}
                   canReadLabOrders={can(PERM.specimenCollectView)}
@@ -1880,6 +1881,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   searched={labSearched}
                   onBackToTask={backToCareTask}
                   linked={labLinked}
+                  returnedFrom={labMatching.returnedFrom ?? null}
                   onLink={(reportId) => openLabMatching('labLink', reportId)}
                   onOpenReport={(reportId) => openLabMatching('labReport', reportId)}
                   onOpenImport={can(PERM.labImport) ? () => go('labImport') : null}

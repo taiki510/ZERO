@@ -7,7 +7,7 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState }
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { Button, formatDateTime, formatTime, Notice, ZeroLook } from '../ui'
+import { Button, formatDateTime, formatTime, Notice, Panel, ZeroLook } from '../ui'
 import { getImports, getUnmatchedCount, postImport, searchReports, type FoundReport, type Imported, type ImportHistoryRow, type Rejection, type UnmatchedCount } from './api'
 import styles from './labMatching.module.css'
 import { ReportChoices } from './parts'
@@ -121,45 +121,46 @@ export function LabImportScreen({ onOpenUnmatched, onOpenReport, onChanged }: Pr
         </div>
         <div className={styles.scroll}>
           <div className={styles.panels}>
-            <section aria-label="ファイルを取り込む" className={styles.card}>
-              <div className={styles.file}>
-                <label htmlFor="lab-import-file">検査会社から届いたファイル</label>
-                <input
-                  ref={fileRef}
-                  id="lab-import-file"
-                  type="file"
-                  className="visually-hidden"
-                  tabIndex={-1}
-                  disabled={busy}
-                  onChange={(e) => {
-                    choose(e.target.files?.[0])
-                    // 同じファイルを直して選び直したときも change が起きるように、欄は空に戻す（選んだファイルは状態で持つ）。
-                    e.target.value = ''
-                  }}
-                />
-                <Button disabled={busy} onClick={() => fileRef.current?.click()}>
-                  ファイルを選ぶ
-                </Button>
-                <span className={styles.breakAll}>選んだファイル：{chosen === null ? 'なし' : `${chosen.file.name}（${sizeText(chosen.file.size)}）`}</span>
-                <Button variant="primary" disabled={chosen === null} busy={busy} busyText="取り込んでいます…" onClick={() => void send()}>
-                  取り込む
-                </Button>
+            <Panel title="ファイルを取り込む" variant="card">
+              <div className={styles.gap}>
+                <div className={styles.file}>
+                  <label htmlFor="lab-import-file">検査会社から届いたファイル</label>
+                  <input
+                    ref={fileRef}
+                    id="lab-import-file"
+                    type="file"
+                    className="visually-hidden"
+                    tabIndex={-1}
+                    disabled={busy}
+                    onChange={(e) => {
+                      choose(e.target.files?.[0])
+                      // 同じファイルを直して選び直したときも change が起きるように、欄は空に戻す（選んだファイルは状態で持つ）。
+                      e.target.value = ''
+                    }}
+                  />
+                  <Button disabled={busy} onClick={() => fileRef.current?.click()}>
+                    ファイルを選ぶ
+                  </Button>
+                  <span className={styles.breakAll}>選んだファイル：{chosen === null ? 'なし' : `${chosen.file.name}（${sizeText(chosen.file.size)}）`}</span>
+                  <Button variant="primary" disabled={chosen === null} busy={busy} busyText="取り込んでいます…" onClick={() => void send()}>
+                    取り込む
+                  </Button>
+                </div>
+                <span className={styles.sub}>1 MiB までのファイルを1つ選びます。1行でも誤りがあれば、ファイルの全部を取り込みません。</span>
               </div>
-              <span className={styles.sub}>1 MiB までのファイルを1つ選びます。1行でも誤りがあれば、ファイルの全部を取り込みません。</span>
-            </section>
+            </Panel>
             {result !== null && (
-              <section aria-labelledby="lab-import-result" className={styles.card}>
-                <h2 id="lab-import-result" ref={resultRef} tabIndex={-1} className={styles.focusHeading}>
-                  取り込みの結果
-                </h2>
-                <ResultNotices
-                  result={result}
-                  source={result.kind === 'imported' ? sourceOf(history.rows, result.value.importId) : null}
-                  onRetry={() => void send()}
-                  onOpenUnmatched={onOpenUnmatched}
-                  onOpenReport={onOpenReport}
-                />
-              </section>
+              <Panel title="取り込みの結果" variant="card" headingRef={resultRef}>
+                <div className={styles.gap}>
+                  <ResultNotices
+                    result={result}
+                    source={result.kind === 'imported' ? sourceOf(history.rows, result.value.importId) : null}
+                    onRetry={() => void send()}
+                    onOpenUnmatched={onOpenUnmatched}
+                    onOpenReport={onOpenReport}
+                  />
+                </div>
+              </Panel>
             )}
             <History rows={history.rows} failed={history.failed} onReload={() => void loadHistory()} />
           </div>
@@ -308,84 +309,84 @@ function OpenByAccession({ accessionNo, onOpenReport }: { accessionNo: string; o
 /** これまでの取り込み（7.1）。取り込めなかった行も同じ並びに出し、次の職員がまだ入っていないファイルに気づけるようにする。 */
 function History({ rows, failed, onReload }: { rows: readonly ImportHistoryRow[] | null; failed: boolean; onReload: () => void }) {
   return (
-    <section aria-labelledby="lab-import-history" className={styles.card}>
-      <div className={styles.line}>
-        <h2 id="lab-import-history" className={styles.focusHeading}>
-          これまでの取り込み
-        </h2>
-        {/* 並びの注は、並びがあるときだけ出す（読めないときに件数と読める数字を残さない） */}
-        {rows !== null && rows.length > 0 && <span className={styles.sub}>新しい順に20件まで。件数は、取り込んだときの数です</span>}
-      </div>
-      {failed && (
-        <Notice kind="error">
-          <span className={styles.line}>
-            <span>これまでの取り込みを読み込めませんでした（取り込みがないのではありません）。{rows !== null && '下は前に読んだ内容です。'}</span>
-            <Button onClick={onReload}>もう一度読み込む</Button>
-          </span>
-        </Notice>
-      )}
-      {rows === null && !failed && <p role="status">これまでの取り込みを読み込んでいます…</p>}
-      {rows !== null && rows.length === 0 && !failed && <p>取り込みはまだありません。</p>}
-      {rows !== null && rows.length > 0 && (
-        <div className={styles.tableScroll}>
-          <table className={styles.table} aria-labelledby="lab-import-history">
-            <thead>
-              <tr>
-                <th scope="col">日時</th>
-                <th scope="col">職員</th>
-                <th scope="col">結果</th>
-                <th scope="col">検査会社・ファイル</th>
-                <th scope="col" className={styles.num}>
-                  報告
-                </th>
-                <th scope="col" className={styles.num}>
-                  自動で結び付いた
-                </th>
-                <th scope="col" className={styles.num}>
-                  照合できなかった
-                </th>
-                <th scope="col" className={styles.num}>
-                  訂正
-                </th>
-                <th scope="col" className={styles.num}>
-                  取り込み済み
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id}>
-                  <td className={`${styles.mono} ${styles.nowrap}`}>{monthDayTime(r.at)}</td>
-                  <td className={styles.nowrap}>{staffText(r.by)}</td>
-                  {r.kind === 'rejected' ? (
-                    <>
-                      <td className={styles.nowrap}>
-                        <strong>取り込めなかった</strong>
-                      </td>
-                      <td colSpan={6} className={styles.breakAll}>
-                        {rejectionReason(r)}
-                      </td>
-                    </>
-                  ) : (
-                    <>
-                      <td className={styles.nowrap}>取り込んだ</td>
-                      <td className={styles.breakAll}>
-                        {r.sourceName}
-                        <span className={`${styles.block} ${styles.sub}`}>{r.fileName}</span>
-                      </td>
-                      <td className={styles.num}>{r.reportCount}件</td>
-                      <td className={styles.num}>{r.linkedCount}件</td>
-                      <td className={styles.num}>{r.unmatchedCount}件</td>
-                      <td className={styles.num}>{r.correctedReportCount}件</td>
-                      <td className={styles.num}>{r.duplicateReportCount}件</td>
-                    </>
-                  )}
+    <Panel
+      title="これまでの取り込み"
+      variant="card"
+      // 並びの注は、並びがあるときだけ出す（読めないときに件数と読める数字を残さない）
+      actions={rows !== null && rows.length > 0 ? <span className={styles.sub}>新しい順に20件まで。件数は、取り込んだときの数です</span> : undefined}
+    >
+      <div className={styles.gap}>
+        {failed && (
+          <Notice kind="error">
+            <span className={styles.line}>
+              <span>これまでの取り込みを読み込めませんでした（取り込みがないのではありません）。{rows !== null && '下は前に読んだ内容です。'}</span>
+              <Button onClick={onReload}>もう一度読み込む</Button>
+            </span>
+          </Notice>
+        )}
+        {rows === null && !failed && <p role="status">これまでの取り込みを読み込んでいます…</p>}
+        {rows !== null && rows.length === 0 && !failed && <p>取り込みはまだありません。</p>}
+        {rows !== null && rows.length > 0 && (
+          <div className={styles.tableScroll}>
+            <table className={styles.table} aria-label="これまでの取り込み">
+              <thead>
+                <tr>
+                  <th scope="col">日時</th>
+                  <th scope="col">職員</th>
+                  <th scope="col">結果</th>
+                  <th scope="col">検査会社・ファイル</th>
+                  <th scope="col" className={styles.num}>
+                    報告
+                  </th>
+                  <th scope="col" className={styles.num}>
+                    自動で結び付いた
+                  </th>
+                  <th scope="col" className={styles.num}>
+                    照合できなかった
+                  </th>
+                  <th scope="col" className={styles.num}>
+                    訂正
+                  </th>
+                  <th scope="col" className={styles.num}>
+                    取り込み済み
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </section>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td className={`${styles.mono} ${styles.nowrap}`}>{monthDayTime(r.at)}</td>
+                    <td className={styles.nowrap}>{staffText(r.by)}</td>
+                    {r.kind === 'rejected' ? (
+                      <>
+                        <td className={styles.nowrap}>
+                          <strong>取り込めなかった</strong>
+                        </td>
+                        <td colSpan={6} className={styles.breakAll}>
+                          {rejectionReason(r)}
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td className={styles.nowrap}>取り込んだ</td>
+                        <td className={styles.breakAll}>
+                          {r.sourceName}
+                          <span className={`${styles.block} ${styles.sub}`}>{r.fileName}</span>
+                        </td>
+                        <td className={styles.num}>{r.reportCount}件</td>
+                        <td className={styles.num}>{r.linkedCount}件</td>
+                        <td className={styles.num}>{r.unmatchedCount}件</td>
+                        <td className={styles.num}>{r.correctedReportCount}件</td>
+                        <td className={styles.num}>{r.duplicateReportCount}件</td>
+                      </>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </Panel>
   )
 }

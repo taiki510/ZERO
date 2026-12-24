@@ -1,8 +1,8 @@
 // LM2・LM3 で共通の表示（docs/specs/lab-results-import.md 13.7 の「今の状態の文」・lab-results-review.md 13.12）。
 import type { ReactNode, Ref } from 'react'
 import type { PatientId } from '../patients/api'
-import { Button, formatDate, formatTime, Notice, PatientNumber } from '../ui'
-import { liveLink, type FoundReport, type LinkedPatient, type ReportLink } from './api'
+import { Button, formatDate, formatDateTime, formatTime, Notice, PatientNumber } from '../ui'
+import { liveLink, unlinked, type FoundReport, type LinkedPatient, type ReportLink } from './api'
 import styles from './labMatching.module.css'
 import type { FreshRead } from './reader'
 import { actorText, staffText } from './text'
@@ -27,15 +27,66 @@ export function NoticeArea({ ref, children }: { ref?: Ref<HTMLDivElement>; child
   )
 }
 
-/** 「この結果は、患者ID …に結び付いています。架空 美咲が 15:24 に結び付けました。確認する医師：…」 */
-function LinkedSentence({ link }: { link: ReportLink }) {
-  const at = formatTime(link.linkedAt)
+/**
+ * 「この結果は、患者ID …に結び付いています。架空 美咲が 15:24 に結び付けました。確認する医師：…」
+ * withDate：いまの操作の前後の話ではないとき（いつ結び付いたか分からない報告を開いたとき）は、日付も書く。
+ */
+export function LinkedSentence({ link, withDate = false }: { link: ReportLink; withDate?: boolean }) {
+  const at = withDate ? formatDateTime(link.linkedAt) : formatTime(link.linkedAt)
   return (
     <>
       この結果は、
       <Who patient={link.patient} />（{formatDate(link.patient.birthDate)}）に結び付いています。
       {link.method === 'auto' ? `${at} に自動で結び付きました。` : `${actorText(link.linkedBy, link.byMe)}が ${at} に結び付けました。`}確認する医師：{staffText(link.reviewer)}
     </>
+  )
+}
+
+/** 「架空 美咲が 2026/12/22 15:30 に取り消しました。理由：…」。前の職員が書いた理由を、次の職員が決める場所で見せる（HZ-528）。 */
+function Unlinked({ link }: { link: ReportLink }) {
+  const undo = link.unlink
+  if (undo === null) return null
+  return (
+    <>
+      {actorText(undo.unlinkedBy, undo.byMe)}が {formatDateTime(undo.unlinkedAt)} に取り消しました。理由：{undo.reason}
+    </>
+  )
+}
+
+/** 患者を選ぶ前：この報告の、取り消した結び付けのすべて（13.6）。 */
+export function PastUnlinked({ links }: { links: readonly ReportLink[] }) {
+  const past = unlinked(links)
+  if (past.length === 0) return null
+  return (
+    <Notice kind="warning">
+      <span className={styles.stack}>
+        {past.map((l) => (
+          <span key={l.linkNo} className={styles.breakAll}>
+            前に結び付けを取り消しています：
+            <Who patient={l.patient} />（{formatDate(l.patient.birthDate)}）。
+            <Unlinked link={l} />
+          </span>
+        ))}
+      </span>
+    </Notice>
+  )
+}
+
+/** 選んだ患者と、窓 LC1 の患者：この患者との結び付けが前に取り消されていること（13.6・13.7）。 */
+export function UnlinkedBefore({ links, patientId }: { links: readonly ReportLink[]; patientId: PatientId }) {
+  const past = unlinked(links, patientId)
+  if (past.length === 0) return null
+  return (
+    <Notice kind="warning">
+      <span className={styles.stack}>
+        <strong>この患者との結び付けは、前に取り消されています。</strong>
+        {past.map((l) => (
+          <span key={l.linkNo} className={styles.breakAll}>
+            <Unlinked link={l} />
+          </span>
+        ))}
+      </span>
+    </Notice>
   )
 }
 

@@ -15,13 +15,13 @@ import { formatBirth, normalizeKana, normalizePatientNumberInput, parseBirthDate
 import { ReasonDialog } from '../patients/ReasonDialog'
 import { RowIdentityMarks } from '../patients/RowIdentityMarks'
 import { Button, formatDate, Mark, Notice, Panel, PatientNumber, SelectField, TextArea, TextField, ZeroLook } from '../ui'
-import { getLinkPreview, getPhysicians, liveLink, type LinkPreview, type PreviewOrder, type ReportDetail, type ReportLink } from './api'
+import { getLinkPreview, getPhysicians, liveLink, unlinked, type LinkPreview, type PreviewOrder, type ReportDetail, type ReportLink } from './api'
 import styles from './labMatching.module.css'
 import type { LinkedNotice } from './LabUnmatchedScreen'
 import { compare, differingLabels, needsReason, unsubjected, type CompareRow } from './linkCompare'
 import { LinkDialog, type LinkOutcome, type LinkSnapshot } from './LinkDialog'
-import { AlreadyLinked, CurrentState, IdentityChanged, NoticeArea, type Target } from './parts'
-import { useAlive, useReportReader, type FreshRead } from './reader'
+import { AlreadyLinked, CurrentState, IdentityChanged, LinkedSentence, NoticeArea, PastUnlinked, UnlinkedBefore, type Target } from './parts'
+import { useAlive, useArrivalFocus, useReportReader, type FreshRead } from './reader'
 import { identityChanged, isBlank, reasonLimit, staffText } from './text'
 
 type Props = {
@@ -70,6 +70,8 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
   const [physicians, setPhysicians] = useState<readonly StaffRef[] | 'loading' | 'failed' | null>(null)
   const pick = useRef(0)
   const messageRef = useRef<HTMLDivElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  useArrivalFocus(headingRef)
   const compareRef = useRef<HTMLTableElement>(null)
   // 患者を選んだ・選び直した後の、次の描画でのフォーカスの行き先（1回だけ当てる）。
   const focusNext = useRef<'compare' | null>(null)
@@ -204,6 +206,8 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
   const order = ready !== null && choice !== null && choice !== 'none' ? (ready.orders.find((o) => o.labOrderId === choice.labOrderId) ?? null) : null
   const reviewer = choice === 'none' && Array.isArray(physicians) ? ((physicians as readonly StaffRef[]).find((p) => p.staffId === reviewerId) ?? null) : null
   const reasonNeeded = ready !== null && (reasonDemanded || needsReason(ready, choice === 'none' ? 'none' : order))
+  // 前に取り消した患者なら、違いがなくても理由の欄を出す（書けば結び付けに残る。必須にはしていない。13.6）。
+  const reasonOffered = reasonNeeded || (ready !== null && detail !== null && unlinked(detail.links, ready.patientId).length > 0)
   // 押せない理由は1つずつ出す（13.6）。
   const blockedBy =
     message?.kind === 'checking'
@@ -218,7 +222,7 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
             ? '確認する医師を選んでください。'
             : reasonNeeded && isBlank(reason)
               ? '違いがあるので、理由を入れてください。'
-              : reason.length > reasonLimit && reasonNeeded
+              : reason.length > reasonLimit && reasonOffered
                 ? `理由は${reasonLimit}字までです。`
                 : null
 
@@ -231,7 +235,7 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
       preview: ready,
       order,
       reviewer: order !== null ? order.author : reviewer,
-      reason: reasonNeeded ? reason : null,
+      reason: reasonOffered && !isBlank(reason) ? reason : null,
       expectedLinkNo: Math.max(0, ...detail.links.map((l) => l.linkNo)) + 1,
     })
   }
@@ -329,7 +333,7 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
     <section aria-labelledby="lab-link-title" className={styles.screen}>
       <ZeroLook>
         <div className={styles.head}>
-          <h1 id="lab-link-title" className={styles.title}>
+          <h1 id="lab-link-title" ref={headingRef} tabIndex={-1} className={styles.title}>
             検査結果を患者に結び付ける
           </h1>
           <span className={styles.spacer} />
@@ -387,6 +391,7 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
               >
                 <div className={styles.gap}>
                   <CompareTable ref={compareRef} detail={detail} preview={ready} />
+                  {patient === null && <PastUnlinked links={detail.links} />}
                   {preview?.kind === 'loading' && <p role="status">選んだ患者の情報を読み込んでいます…</p>}
                   {preview?.kind === 'failed' && (
                     <Notice kind="error">
@@ -400,12 +405,17 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
                 </div>
               </Panel>
               {/* 検索の欄と結果は、患者を選んでいる間は隠すだけにする（選び直しで、同じ条件から続けられる）。報告が替わればこの画面ごと作り直す */}
-              <div hidden={patient !== null}>
-                <PatientSearch detail={detail} hidden={patient !== null} focusNumber={focusNumber} onChoose={choosePatient} />
-              </div>
+              {(patient !== null || live === null) && (
+                <div hidden={patient !== null}>
+                  <PatientSearch detail={detail} hidden={patient !== null} focusNumber={focusNumber} onChoose={choosePatient} />
+                </div>
+              )}
+              {/* 結び付いている報告では探させない（選んでも結び付けられず、要らない患者の情報を開くだけになる）。同じ場所に、今の患者と取り消しへの道を置く */}
+              {patient === null && live !== null && <NowLinked link={live} onOpenReport={() => onOpenReport(reportId)} />}
               {ready !== null && (
                 <Panel title="検査の指示を選ぶ" variant="card">
                   <div className={styles.gap}>
+                    <UnlinkedBefore links={detail.links} patientId={ready.patientId} />
                     <span className={styles.sub}>
                       ファイルの指示の番号：{ready.fileOrderRef !== null ? <span className={`${styles.mono} ${styles.breakAll}`}>{ready.fileOrderRef}</span> : 'なし'}
                     </span>
@@ -425,10 +435,10 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
                         onRetry={() => void loadPhysicians()}
                       />
                     )}
-                    {choice !== null && reasonNeeded && (
+                    {choice !== null && reasonOffered && (
                       <>
                         <TextArea
-                          label={`違いがあっても結び付ける理由（必須。${reasonLimit}字まで）`}
+                          label={reasonNeeded ? `違いがあっても結び付ける理由（必須。${reasonLimit}字まで）` : `結び付ける理由（${reasonLimit}字まで）`}
                           fill
                           rows={2}
                           value={reason}
@@ -493,6 +503,28 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
         />
       )}
     </section>
+  )
+}
+
+/** 結び付いている報告で開いたとき（一覧を開いている間に、別の職員が先に結び付けた、など。13.15）。検索は消えているので、ここにフォーカスを置く。 */
+function NowLinked({ link, onOpenReport }: { link: ReportLink; onOpenReport: () => void }) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    ref.current?.focus()
+  }, [])
+  return (
+    <Panel title="いまの結び付け" variant="card">
+      <div ref={ref} tabIndex={-1} className={styles.gap}>
+        <Notice kind="info">
+          <span className={styles.stack}>
+            <span>
+              <LinkedSentence link={link} withDate />
+            </span>
+            <Button onClick={onOpenReport}>報告を開く</Button>
+          </span>
+        </Notice>
+      </div>
+    </Panel>
   )
 }
 
