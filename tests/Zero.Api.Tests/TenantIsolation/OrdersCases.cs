@@ -543,6 +543,34 @@ internal sealed class UnmatchedLabReportsCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }
 
+// 件数の口と受付番号の口（#1092。設計メモ 7.9・7.10）。別の医療機関の報告が数えられない・引けないことは Orders/Issue1092CountLookupImportsAcceptanceTests.cs の
+// A1_A6_A7_another_clinic_… が、同じ検査会社の符号・受付番号が両方にある場合も含めて確かめる。
+
+internal sealed class CountUnmatchedLabReportsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/lab-reports/unmatched/count";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/lab-reports/unmatched/count", ct); // 医療機関を入力に取らない
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class SearchLabReportsCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/lab-reports/search";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/lab-reports/search", new { accessionNo = "ISO-0001" }, ct); // 今の医療機関の報告だけに当てる（ID を入力に取らない）
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/lab-reports/search", new { accessionNo = "ISO-9999" }, ct); // ない受付番号と同じ応答（200 で空）
+}
+
 internal sealed class LabReportDetailCase : ITenantIsolationCase
 {
     public string Method => "GET";

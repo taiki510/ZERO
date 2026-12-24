@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：患者の基本情報の札「継続管理」・登録なし（#557）</title>
+<link rel="stylesheet" href="ce.css">
+</head>
+<body>
+<!--
+  docs/specs/care-enrollment.md 11節の見本。11.3 の札。場面：2026/12/24 10:38、医師が診察の後に、患者の基本情報を開いた。 値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:38 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">未確認の検査結果</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#">診察</a></li>
+          <li><a href="#" aria-current="page">基本情報</a></li>
+          <li><a href="#">検査結果</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>基本情報：架空 春子（患者ID <span class="mono">0000101</span>）</h1>
+        <span class="spacer"></span>
+        <button>患者を探す画面に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="patient-grid">
+          <section class="card today wide">
+            <h2>本日 2026/12/24</h2>
+            <p>10:00 受付　再診（糖尿病内科）　担当 架空 一郎　<span class="state plain">診察中</span></p>
+          </section>
+          <section class="card">
+            <h2>患者の情報</h2>
+            <div class="kv">
+              <span>氏名</span><span>架空 春子（カクウ ハルコ）</span><span></span>
+              <span>生年月日</span><span>1958/03/14（満68歳）</span><span></span>
+              <span>性別</span><span>女</span><span></span>
+              <span>住所</span><span>架空県架空市見本町1-2-3</span><span></span>
+              <span>電話</span><span class="mono">000-0000-0000</span><span></span>
+            </div>
+          </section>
+          <section class="card">
+            <h2>アレルギー・既往歴・他院の処方薬</h2>
+            <div class="allergy-line">アレルギー：あり　薬：架空抗菌薬K（発疹）</div>
+            <p>食物・その他：なし（確認済み）</p>
+            <p>既往歴：未確認（記録がありません）</p>
+          </section>
+          <section class="card">
+            <h2>保険・資格確認</h2>
+            <p>資格確認：確認済み（2026/12/24 09:58）</p>
+          </section>
+          <section class="card">
+            <h2>予約<span class="spacer"></span><button>予約を取る</button></h2>
+            <p>次回の目安：4週後（2027/01/21）</p>
+            <p class="sub">これからの予約はありません</p>
+          </section>
+          <section class="card">
+            <h2>同一人物の疑い<span class="spacer"></span><button>印を付ける</button></h2>
+            <p>いま付いている印：なし</p>
+          </section>
+          <section class="card" aria-labelledby="care-title">
+            <h2 id="care-title">継続管理<span class="spacer"></span><button>確かめて台帳に登録する</button></h2>
+            <p>糖尿病の台帳：<span class="state plain">登録なし</span></p>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
