@@ -34,7 +34,7 @@ public sealed class Issue546QuestionnaireImageTests : Issue546QuestionnaireTestB
         { "empty", "image/jpeg", 400, "questionnaire-image-empty" },
     };
 
-    private static byte[] SampleOf(string name) => name switch
+    internal static byte[] SampleOf(string name) => name switch
     {
         "pdf" => Pdf(),
         "gif" => Gif(),
@@ -290,7 +290,7 @@ public sealed class Issue546QuestionnaireImageTests : Issue546QuestionnaireTestB
     }
 
     /// <summary>長さを知らせない本文（Content-Length なしの分割の転送）を作るための、位置を動かせない流れ。</summary>
-    private sealed class NonSeekableStream(byte[] data) : Stream
+    internal sealed class NonSeekableStream(byte[] data) : Stream
     {
         private readonly MemoryStream _inner = new(data);
 

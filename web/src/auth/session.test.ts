@@ -17,6 +17,12 @@ describe('parseSession（#93 NFR-001・NFR-012 の画面側、応答の検証）
     expect(parseSession(valid)).toEqual(valid)
   })
 
+  it('職員のID（staffId）があれば受け取り、なければ「分からない」のまま受け取る（#546。問診の「あなたが入力した」の文に使う。推し量らない）', () => {
+    expect(parseSession({ ...valid, staffId: 's-1' }).staffId).toBe('s-1')
+    expect(parseSession({ ...valid, staffId: null }).staffId).toBeUndefined()
+    expect(() => parseSession({ ...valid, staffId: 1 })).toThrow(UnexpectedResponseError)
+  })
+
   it.each([
     ['null', null],
     ['配列', []],

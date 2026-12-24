@@ -21,11 +21,11 @@ import { hasVisibleText, notWritten, requestState, shortDateTime, staffName, typ
 type Filter = 'all' | 'requests' | 'appointments'
 
 /** 依頼の行から依頼を開く／予約の行から患者を開く。 */
-export type OpenNutritionRequest = { patientId: PatientId; identity: string; name: string; nutritionRequestId: string }
+export type OpenNutritionRequest = { patientId: PatientId; identity: string; name: string; nutritionRequestId: string; /** 行の本日の受付（なければ null。左の列の問診の入口に使う）。 */ encounterId: string | null }
 
 type Props = {
   onOpenRequest: (target: OpenNutritionRequest) => void
-  onOpenPatient: (row: IdentityRow) => void
+  onOpenPatient: (row: IdentityRow, encounterId: string | null) => void
 }
 
 type RequestRow = { kind: 'request'; key: string; patient: IdentityRow; encounter: RowEncounter | null; request: WorklistRequest; state: RequestState }
@@ -227,8 +227,8 @@ export function NutritionWorklistScreen({ onOpenRequest, onOpenPatient }: Props)
   const encounterText = (e: RowEncounter) => (statusLabels as Record<string, string | undefined>)[e.status] ?? `不明な状態（${e.status}）`
 
   const open = (row: Row) => {
-    if (row.kind === 'request') onOpenRequest({ patientId: row.patient.patientId, identity: identityText(row.patient), name: row.patient.name, nutritionRequestId: row.request.nutritionRequestId })
-    else onOpenPatient(row.patient)
+    if (row.kind === 'request') onOpenRequest({ patientId: row.patient.patientId, identity: identityText(row.patient), name: row.patient.name, nutritionRequestId: row.request.nutritionRequestId, encounterId: row.encounter?.encounterId ?? null })
+    else onOpenPatient(row.patient, row.encounter?.encounterId ?? null)
   }
   const select = (row: Row) => {
     setSelectedKey(row.key)

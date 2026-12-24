@@ -119,6 +119,19 @@ internal sealed class QuestionnaireViews(QuestionnaireStore store, IStaffDirecto
         ["orientation"] = i.Orientation, ["attachedAt"] = i.AttachedAt, ["attachedBy"] = views.Staff(i.AttachedBy), ["transferredFromAnotherQuestionnaire"] = i.Transferred,
     };
 
+    /// <summary>
+    /// 読んだ変更の番号までの行だけを残す。READ COMMITTED では文ごとに見える行が違うので、番号を読んだ後に確定した変更が混ざると、
+    /// 確かめていない新しい内容が「確認済み」で出うる（HZ-623。PR #933 のコード R1）。番号より後の行は、次の読み直しで番号と一緒に出る。
+    /// </summary>
+    public static (List<ChangeRow> Changes, List<VersionRow> Versions, List<ImageRow> Images, List<ConfirmationRow> Confirmations) AsOf(
+        int changeNumber, IEnumerable<ChangeRow> changes, IEnumerable<VersionRow> versions, IEnumerable<ImageRow> images, IEnumerable<ConfirmationRow> confirmations) =>
+        (changes.Where(c => c.Number <= changeNumber).ToList(),
+            versions.Where(v => v.ChangeNumber <= changeNumber).ToList(),
+            images.Where(i => i.ChangeNumber <= changeNumber).Select(i => i.RemovalChange > changeNumber
+                ? i with { RemovalKind = null, RemovalReason = null, Disposition = null, RemovedBy = null, RemovedAt = null, RemovalChange = null, TransferredOut = false }
+                : i).ToList(),
+            confirmations.Where(c => c.Through <= changeNumber).ToList());
+
     /// <summary>今の結び付けの問診の読み（7.2 の questionnaire）。</summary>
     public async Task<Dictionary<string, object?>> BuildAsync(LinkRow link, CancellationToken ct)
     {
@@ -129,6 +142,7 @@ internal sealed class QuestionnaireViews(QuestionnaireStore store, IStaffDirecto
         var answers = await AnswersAsync(q, ct);
         var images = await ImagesAsync(q, ct);
         var confirmations = (await ConfirmationsAsync(q, ct)).Where(c => c.LinkId == link.Id).ToList();
+        (changes, versions, images, confirmations) = AsOf(changeNumber, changes, versions, images, confirmations);
         var latest = versions.LastOrDefault();
         var latestAnswers = latest is null ? [] : answers.Where(a => a.VersionId == latest.Id).ToList();
 

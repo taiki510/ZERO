@@ -26,6 +26,10 @@ import { LabResultsExam } from '../labResults/LabResultsExam'
 import type { FollowUpUse } from '../labResults/useReportWindows'
 import { fetchEncounter, isBeforeExamination, type EncounterDetail } from '../reception/api'
 import { PreinterviewPanel } from './PreinterviewPanel'
+import type { Target as QuestionnaireTarget } from '../questionnaires/api'
+import { DeclaredAllergy, QuestionnaireSummary } from '../questionnaires/QuestionnaireExam'
+import { navText } from '../questionnaires/text'
+import { useQuestionnaireRead } from '../questionnaires/useQuestionnaireRead'
 import { allergyMarkClass, type AllergyLook } from '../patients/background/allergyMark'
 import { formatTime, visitKindLabels } from '../reception/format'
 import { useStatusLabels } from '../reception/statusLabelsContext'
@@ -129,6 +133,8 @@ type Props = {
    * notice は開き直した画面の上に出す完了の知らせ。省くと［状態を戻す］を出さない。
    */
   onReopen?: (notice: string) => void
+  /** 問診（患者の申告。questionnaire-intake.md 17.8・17.9）を出すか（読む権限 questionnaire.import.view）。onOpen は画面Q へ移る、onStatus は左の列に出す確認の状態。 */
+  questionnaire?: { onOpen: () => void; onStatus: (text: string | null) => void }
   /** 引用した検査結果の報告を、検査結果の画面（LR）で開く（record-quotations.md 14.7）。 */
   onOpenLabReport?: (reportId: string) => void
   /** 開き直した画面に出す完了の知らせ（onReopen で渡したもの）。 */
@@ -265,7 +271,17 @@ function revertedNoticeOf(encounter: EncounterDetail): string | null {
   return null
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, questionnaire }: Props) {
+  // 問診：1つの読みを、参照の面のまとまりと処方の面の申告の行の両方に使う（食い違わせない）
+  const questionnaireTarget: QuestionnaireTarget | null = questionnaire === undefined ? null : { patientId: patient.patientId, encounterId, accessReason }
+  const questionnaireReader = useQuestionnaireRead(questionnaireTarget)
+  const declared = questionnaireReader.view.data?.questionnaire ?? null
+  const declaredStatus = declared === null ? null : navText(declared)
+  const onQuestionnaireStatus = questionnaire?.onStatus
+  useLayoutEffect(() => {
+    onQuestionnaireStatus?.(declaredStatus)
+    return () => onQuestionnaireStatus?.(null)
+  }, [onQuestionnaireStatus, declaredStatus])
   const statusLabels = useStatusLabels()
   const canExamWrite = useHasPermission('record.physician.write')
   const canManageReception = useHasPermission('appointment.manage')
@@ -1584,10 +1600,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     <>
       {/* 「本日」の組と「前回から」の組を、組の見出しと区切りの線で分ける（5.2 の参照の面の決まりの2）。「本日」の組を上に置く */}
       <h3 className={styles.group}>本日（{formatDate(encounter.serviceDate)}）</h3>
+      {questionnaireTarget !== null && (
+        <QuestionnaireSummary reader={questionnaireReader} target={questionnaireTarget} patient={patient} receptionText={`本日 ${formatTime(encounter.acceptedAt)} 受付　${encounter.department.name}`} onOpenScreen={questionnaire?.onOpen} />
+      )}
       {canReadPreinterview ? (
         <>
-          <CandidatesNotice kind="preinterview" />
           <PreinterviewPanel encounterId={encounterId} patientId={patient.patientId} accessReason={accessReason} canRecord={false} quotable reloadToken={quoteReload} />
+          {/* 引用のボタンの案内は値の下に置く：上に置くと、問診のまとまりと合わせて血圧を画面の外へ押し出す（V-04・V-QI-11） */}
+          <CandidatesNotice kind="preinterview" />
           <EarlierTodayPreinterviews serviceDate={encounter.serviceDate} />
         </>
       ) : (
@@ -1661,9 +1681,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           panel: (
             <>
               {/* 処方の面の先頭に、帯2と同じ文と同じ形（同じ読みから作る。別に読まない）で出す（P-14、HZ-408。visual-design.md 5.4節） */}
-              <p className={`${styles.allergyLine} ${allergyMarkClass(allergyLook)}`} data-allergy-look={allergyLook}>
-                {allergyText}
-              </p>
+              <div className={styles.allergyRow}>
+                <p className={`${styles.allergyLine} ${allergyMarkClass(allergyLook)}`} data-allergy-look={allergyLook}>
+                  {allergyText}
+                </p>
+                {/* 患者の申告は、台帳の文と別の枠・別の言葉で右に並べる（17.9。申告を台帳の記録と読み違えない） */}
+                <DeclaredAllergy reader={questionnaireReader} />
+              </div>
               <PrescriptionPanel
                 encounterId={encounterId}
                 patient={patient}
