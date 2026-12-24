@@ -467,7 +467,7 @@ export function existingRecordId(body: Record<string, unknown>): string | null {
 // ---- 過去の記録（受付をまたぐ時系列。REQ-302。docs/specs/record-history.md） ----
 
 /** 記録の種類（いま作ってあるのは医師の SOAP だけ。看護・栄養指導の記録は M3 で足す）。 */
-export type HistoryRecordType = 'physician_soap' | 'prescription' | 'preinterview' | 'lab-order'
+export type HistoryRecordType = 'physician_soap' | 'prescription' | 'preinterview' | 'lab-order' | 'nutrition-request'
 /** 書いた職員の職種。 */
 export type HistoryProfession = 'physician' | 'nurse' | 'dietitian'
 
@@ -591,6 +591,42 @@ function parseHistoryLabOrder(x: unknown): HistoryLabOrder {
   }
 }
 
+/** 時系列に足した確定した栄養指導の依頼（lab-orders-and-nutrition-requests.md 7.7。#752）。読めるのは医師・看護師・管理栄養士。 */
+export type HistoryNutritionRequest = {
+  readonly patientId: string
+  readonly nutritionRequestId: string
+  readonly versionId: string
+  readonly author: StaffRef
+  readonly clinicalAt: string
+  readonly purpose: string
+  readonly requestedGuidance: string
+  readonly cautions: string
+  readonly status: 'finalized' | 'cancelled'
+  /** 取消（status が cancelled のときだけ）。理由は、応答に入っていても受け取らない（取り違えた別の患者のことが書かれうる。HZ-535）。 */
+  readonly cancellation: { readonly cause: string; readonly cancelledAt: string; readonly cancelledBy: StaffRef } | null
+}
+
+function parseHistoryNutritionRequest(x: unknown): HistoryNutritionRequest {
+  const f = rec(x)
+  // 取消した依頼を「確定」と出さない（HZ-516）。状態と取消の印が食い違えば、出さずに止める。
+  const status = f.status
+  if (status !== 'finalized' && status !== 'cancelled') throw new UnexpectedResponseError('栄養指導の依頼の状態の形が違います')
+  const c = f.cancellation === null || f.cancellation === undefined ? null : rec(f.cancellation)
+  if ((status === 'cancelled') !== (c !== null)) throw new UnexpectedResponseError('栄養指導の依頼の状態と取消の印が食い違います')
+  return {
+    patientId: str(f.patientId, '患者ID'),
+    nutritionRequestId: str(f.nutritionRequestId, '依頼ID'),
+    versionId: str(f.versionId, '版ID'),
+    author: staffRef(f.author),
+    clinicalAt: str(f.clinicalAt, '診療の日時'),
+    purpose: str(f.purpose, '依頼の目的'),
+    requestedGuidance: str(f.requestedGuidance, '指導してほしいこと'),
+    cautions: str(f.cautions, '注意点'),
+    status,
+    cancellation: c === null ? null : { cause: str(c.cause, '取消の区分'), cancelledAt: str(c.cancelledAt, '取消の日時'), cancelledBy: staffRef(c.cancelledBy) },
+  }
+}
+
 /**
  * 時系列に足した検査結果の報告（lab-results-review.md 6.8・13.10。#534）。値は返らない（報告の要約だけ）。読めるのは医師・看護師・管理栄養士。
  * 知らない状態は「未確認」の側に倒す（確認済みと読ませない）。
@@ -630,7 +666,7 @@ function parseHistoryLabReport(x: unknown): HistoryLabReport {
 }
 
 /** 時系列の他のモジュールの項目のうち、画面が種類ごとに分けて読むもの（ここに挙げない種類は処方として読み、形が違えば止める）。 */
-const separatelyReadItemTypes = new Set(['preinterview', 'lab-order', 'lab-report'])
+const separatelyReadItemTypes = new Set(['preinterview', 'lab-order', 'lab-report', 'nutrition-request'])
 
 export type HistoryOtherDraft = {
   readonly patientId: string
@@ -651,6 +687,8 @@ export type RecordHistory = {
   readonly prescriptions: readonly HistoryPrescription[]
   /** 確定した検査の指示（#532、lab-orders-ui.md 10節）。読めない職種には空。 */
   readonly labOrders: readonly HistoryLabOrder[]
+  /** 確定した栄養指導の依頼（#752、lab-orders-and-nutrition-requests.md 7.7）。読めない職種には空。 */
+  readonly nutritionRequests: readonly HistoryNutritionRequest[]
   /** 検査結果の報告（#534、lab-results-review.md 6.8・13.10）。値は返らない。読めない職種には空。 */
   readonly labReports: readonly HistoryLabReport[]
   /** 予診（#531、preinterview.md 6.8）。今の版を、測った日時を診療の日時として持つ。管理栄養士には身長・体重だけ（withheld）。 */
@@ -697,7 +735,7 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
     return {
       patientId: str(r.patientId, '患者ID'),
       omittedItemTypes: r.omittedItemTypes === undefined ? [] : list(r.omittedItemTypes).map((t) => {
-        if (t === 'physician_soap' || t === 'prescription' || t === 'preinterview' || t === 'lab-order' || t === 'lab-report') return t
+        if (t === 'physician_soap' || t === 'prescription' || t === 'preinterview' || t === 'lab-order' || t === 'lab-report' || t === 'nutrition-request') return t
         throw new UnexpectedResponseError('記録の種類の形が違います')
       }),
       truncated: r.truncated === true,
@@ -740,6 +778,7 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
         return { ...parsePreinterviewRow(f), patientId: str(f.patientId, '患者ID'), encounterId: str(f.encounterId, '受付ID'), clinicalAt: str(f.clinicalAt, '診療の日時'), author: staffRef(f.author) }
       }),
       labOrders: list(r.otherItems).filter((x) => isRecord(x) && x.recordType === 'lab-order').map(parseHistoryLabOrder),
+      nutritionRequests: list(r.otherItems).filter((x) => isRecord(x) && x.recordType === 'nutrition-request').map(parseHistoryNutritionRequest),
       labReports: list(r.otherItems).filter((x) => isRecord(x) && x.recordType === 'lab-report').map(parseHistoryLabReport),
       prescriptions: list(r.otherItems).filter((x) => !(isRecord(x) && typeof x.recordType === 'string' && separatelyReadItemTypes.has(x.recordType))).map((x): HistoryPrescription => {
         const f = rec(x)

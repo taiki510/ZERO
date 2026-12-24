@@ -2,7 +2,7 @@
 // 照らしたもの：docs/specs/experience-design.md 3.5節、#819 の【画面の設計】5節。
 // 決まり：上から順に当たったものにする（複数の職種を持つ職員も同じ）。職種は行き先を決めるだけで、出すかどうかは権限で決める（権限がなければ次の行へ。ADR-0005）。
 //   1. 医師・看護師・医事職員 → 受付一覧（appointment.manage.view があるとき）
-//   2. 管理栄養士 → 予約一覧（appointment.manage.view か appointment.manage.nutrition.view があるとき）
+//   2. 管理栄養士 → 栄養指導の一覧（record.nutrition.write があるとき。#752 で足した）、なければ予約一覧（appointment.manage.view か appointment.manage.nutrition.view があるとき）
 //   3. 管理者 → 会計連携の設定（settings.read があるとき）
 //   4. どれにも当たらない → システムの状態
 // 覚えていた患者を開き直すとき（patient !== null）は、今のまま基本情報。
@@ -29,6 +29,7 @@ function fakeServer() {
       if (url === '/api/system/status') return json({ status: 'ok', instanceId: 'x', instanceCreatedAt: '2026-12-01T00:00:00Z', applicationVersion: '0' })
       if (url === '/api/encounters') return json({ serviceDate: '2026-12-15', serverNow: '2026-12-15T01:00:00Z', items: [] })
       if (url.startsWith('/api/appointments')) return json({ date: '2026-12-15', serverNow: '2026-12-15T01:00:00Z', items: [] })
+      if (url === '/api/nutrition-worklist') return json({ date: '2026-12-15', serverNow: '2026-12-15T01:00:00Z', appointments: [], requests: [] })
       if (url === '/api/billing/settings') return json({ receiptVisitOwner: 'zero', updatedAt: null, updatedBy: null })
       if (url.startsWith('/api/patients/p-1')) {
         return json({
@@ -63,6 +64,7 @@ const P = {
   reception: 'appointment.manage.view',
   nutrition: 'appointment.manage.nutrition.view',
   settings: 'settings.read',
+  nutritionRecord: 'record.nutrition.write',
   read: 'patient.basic.read',
 }
 
@@ -89,7 +91,9 @@ const cases: Case[] = [
   { title: '医師 → 受付一覧', roles: ['physician'], permissions: [P.read, P.reception, 'record.physician.write'], heading: /^受付一覧$/, nav: '受付一覧' },
   { title: '看護師 → 受付一覧', roles: ['nurse'], permissions: [P.read, P.reception, 'preinterview.record'], heading: /^受付一覧$/, nav: '受付一覧' },
   { title: '医事職員 → 受付一覧', roles: ['clerk'], permissions: [P.read, P.reception, 'appointment.manage'], heading: /^受付一覧$/, nav: '受付一覧' },
-  { title: '管理栄養士 → 予約一覧', roles: ['dietitian'], permissions: [P.read, P.nutrition], heading: /^予約一覧/, nav: '予約一覧' },
+  { title: '管理栄養士 → 栄養指導の一覧（#752）', roles: ['dietitian'], permissions: [P.read, P.nutrition, P.nutritionRecord], heading: /^栄養指導の一覧/, nav: '栄養指導の一覧' },
+  { title: '管理栄養士・看護師（栄養指導の記録の権限もある）→ 受付一覧', roles: ['dietitian', 'nurse'], permissions: [P.read, P.reception, P.nutrition, P.nutritionRecord], heading: /^受付一覧$/, nav: '受付一覧' },
+  { title: '管理栄養士だが栄養指導の記録の権限がない → 予約一覧', roles: ['dietitian'], permissions: [P.read, P.nutrition], heading: /^予約一覧/, nav: '予約一覧' },
   { title: '管理者 → 会計連携の設定', roles: ['admin'], permissions: [P.settings], heading: /^会計連携の設定$/, nav: '会計連携の設定' },
   // 複数の職種：上の行で最初に当たるもの（職種の並びの順ではなく、決まりの表の順）
   { title: '管理者・医事職員（両方の権限）→ 受付一覧', roles: ['admin', 'clerk'], permissions: [P.read, P.reception, P.settings], heading: /^受付一覧$/, nav: '受付一覧' },

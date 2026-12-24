@@ -317,29 +317,48 @@ internal static partial class RecordsEndpoints
         var staff = store.CurrentStaff;
 
         // 冪等キー：同じ職員の同じ requestId。持ち主・使う場所・中身が同じで、置き換えられていなければ 200 で同じ ID。
-        if (await store.Db.Templates.AsNoTracking().SingleOrDefaultAsync(t => t.CreatedBy == staff && t.CreateRequestId == requestId, ct) is { } existing)
+        // まだ受け付けていなければ null。
+        async Task<IResult?> ReplayAsync()
         {
+            if (await store.Db.Templates.AsNoTracking().SingleOrDefaultAsync(t => t.CreatedBy == staff && t.CreateRequestId == requestId, ct) is not { } existing)
+            {
+                return null;
+            }
+
             var same = existing.OwnerStaffId == owner && existing.Revision == 1 && existing.Target == target && existing.Name == content.Name
                 && existing.DisplayOrder == content.DisplayOrder && existing.Active == content.Active
                 && (await store.ItemsAsync(existing.Id, ct)).SequenceEqual(content.Items);
-            await unitOfWork.RollbackAsync(ct);
             return same
                 ? Results.Ok(new { templateId = existing.Id.Value, revision = 1 })
                 : Problem(StatusCodes.Status409Conflict, "request-id-reused", "この要求は既に別の内容で受け付けています");
         }
 
-        if (content.Active && await store.NameInUseAsync(owner, target!, content.Name, null, ct))
+        // 名前と数で断る前に、もう一度 requestId を引く。同じ要求が同時に届くと、最初の引きの後に相手が確定して、
+        // その相手の行が名前の重なりや上限に当たりうる（#1072。READ COMMITTED なので、後の文で見えた行は引き直しでも見える）。
+        async Task<IResult> RefuseUnlessReplayAsync(IResult refusal)
+        {
+            var replay = await ReplayAsync();
+            await unitOfWork.RollbackAsync(ct);
+            return replay ?? refusal;
+        }
+
+        if (await ReplayAsync() is { } accepted)
         {
             await unitOfWork.RollbackAsync(ct);
-            return TemplateNameInUse();
+            return accepted;
+        }
+
+        if (content.Active && await store.NameInUseAsync(owner, target!, content.Name, null, ct))
+        {
+            return await RefuseUnlessReplayAsync(TemplateNameInUse());
         }
 
         // 数の上限（使わないものを含む）。同時に作ると少し超えうるが、害がないのでロックしない（5.3）。
         var max = owner is null ? RecordTemplateContent.MaxTenantTemplates : RecordTemplateContent.MaxOwnTemplates;
         if (await store.OwnedBy(owner).CountAsync(ct) >= max)
         {
-            await unitOfWork.RollbackAsync(ct);
-            return Problem(StatusCodes.Status409Conflict, "record-template-limit-reached", "テンプレートの数が上限に達しています", new() { ["limit"] = max });
+            return await RefuseUnlessReplayAsync(
+                Problem(StatusCodes.Status409Conflict, "record-template-limit-reached", "テンプレートの数が上限に達しています", new() { ["limit"] = max }));
         }
 
         var now = await store.NowAsync(ct);
