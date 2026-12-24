@@ -180,6 +180,13 @@ public abstract class Issue550Base : Issue535QuotationTestBase
         public string? CorrectionReason { get; set; }
         public List<JsonObject> Fields { get; set; } = [];
 
+        /// <summary>同じ中身で、画面が開いている患者・受付だけを替えたもの（患者の照合の試験に使う）。</summary>
+        public Doc As(string patientId, string encounterId) => new(Id, patientId, encounterId)
+        {
+            Revision = Revision, Version = Version, Attempt = Attempt, EntryDate = EntryDate, Round = Round?.DeepClone().AsObject(), CorrectionReason = CorrectionReason,
+            Fields = [.. Fields.Select(f => f.DeepClone().AsObject())],
+        };
+
         public JsonObject this[string key] => Fields.Single(f => (string)f["fieldKey"]! == key);
 
         public Doc Text(string key, string text) { this[key]["text"] = text; return this; }
@@ -385,6 +392,110 @@ public abstract class Issue550Base : Issue535QuotationTestBase
             ["acknowledged"] = acknowledged.DeepClone(),
         });
 
+    // ---------- 書き込みの口の表（7.1。作成を除く） ----------
+
+    /// <summary>文書を指すすべての書き込みの口（A・B の分。印刷・交付は C）。患者の照合・二重送信・権限の試験が共有する。</summary>
+    protected static readonly string[] WriteOps = ["save", "copies", "discard", "finalize", "corrections", "cancellation", "acknowledgements"];
+
+    public static TheoryData<string> AllWriteOps() => [.. WriteOps];
+
+    /// <summary>口がそのまま通る場面。Version は確定した版、Source は写す元の版、Notices は今の知らせの全部。</summary>
+    protected sealed record Stage(string Op, Doc Doc, string Version = "", string Source = "", JsonArray? Notices = null);
+
+    /// <summary>その口を医師A が正しく呼べば通る状態を作る。</summary>
+    protected async Task<Stage> StageAsync(World w, string op)
+    {
+        switch (op)
+        {
+            case "save" or "discard" or "finalize": return new Stage(op, await PlanAsync(w));
+            case "corrections" or "cancellation":
+                {
+                    var (doc, version) = await FinalPlanAsync(w);
+                    return new Stage(op, doc, version);
+                }
+            case "copies":
+                {
+                    var (_, source) = await FinalPlanAsync(w, goal: "架空の前回の目標");
+                    return new Stage(op, await NewDocAsync(w.Doctor, w.E1, w.P1, w.Care), Source: source);
+                }
+            case "acknowledgements":
+                {
+                    var (sourceDoc, source) = await FinalPlanAsync(w, goal: "架空の前回の目標");
+                    var (doc, version) = await CopiedPlanAsync(w, source);
+                    await CancelDocAsync(w.Doctor, sourceDoc, source);
+                    return new Stage(op, doc, version, source, Notices(("goal", "copied_cancelled", source)));
+                }
+            default: throw new ArgumentException(op);
+        }
+    }
+
+    /// <summary>その口の正しい本文。</summary>
+    protected static (HttpMethod Method, string Url, JsonObject Body) RequestOf(Stage s, Guid? requestId = null)
+    {
+        var (doc, body) = (s.Doc, new JsonObject { ["patientId"] = s.Doc.PatientId, ["encounterId"] = s.Doc.EncounterId });
+        if (s.Op is not ("save" or "copies")) body["requestId"] = (requestId ?? Guid.NewGuid()).ToString();
+        switch (s.Op)
+        {
+            case "save": return (HttpMethod.Put, $"{Docs}/{doc.Id}/draft", SaveBodyOf(doc));
+            case "copies":
+                body["expectedRevision"] = doc.Revision;
+                body["sourceVersionId"] = s.Source;
+                body["fieldKeys"] = new JsonArray("goal");
+                body["overwrite"] = new JsonArray();
+                return (HttpMethod.Post, $"{Docs}/{doc.Id}/draft/copies", body);
+            case "discard":
+                body["versionNumber"] = doc.Version;
+                body["attemptNumber"] = doc.Attempt;
+                body["reason"] = "架空の理由：書き始めを誤った";
+                return (HttpMethod.Post, $"{Docs}/{doc.Id}/draft/discard", body);
+            case "finalize":
+                body["expectedRevision"] = doc.Revision;
+                body["acknowledged"] = s.Notices?.DeepClone() ?? new JsonArray();
+                return (HttpMethod.Post, $"{Docs}/{doc.Id}/finalize", body);
+            case "corrections":
+                body["baseVersionId"] = s.Version;
+                return (HttpMethod.Post, $"{Docs}/{doc.Id}/corrections", body);
+            case "cancellation":
+                body["versionId"] = s.Version;
+                body["reason"] = "架空の理由：別の患者の計画を書いた";
+                return (HttpMethod.Post, $"{Docs}/{doc.Id}/cancellation", body);
+            case "acknowledgements":
+                body["versionId"] = s.Version;
+                body["acknowledged"] = s.Notices!.DeepClone();
+                return (HttpMethod.Post, $"{Docs}/{doc.Id}/acknowledgements", body);
+            default: throw new ArgumentException(s.Op);
+        }
+    }
+
+    protected static Task<HttpResponseMessage> SendOpAsync(Browser browser, Stage s, Action<JsonObject>? edit = null, Guid? requestId = null)
+    {
+        var (method, url, body) = RequestOf(s, requestId);
+        edit?.Invoke(body);
+        return browser.SendAsync(method, url, body);
+    }
+
+    protected static JsonArray Notices(params (string FieldKey, string Kind, string ObservedId)[] notices) =>
+        new(notices.Select(n => (JsonNode?)new JsonObject { ["fieldKey"] = n.FieldKey, ["kind"] = n.Kind, ["observedId"] = n.ObservedId }).ToArray());
+
+    /// <summary>前の版から目標だけを写して確定した療養計画書。</summary>
+    protected async Task<(Doc Doc, string Version)> CopiedPlanAsync(World w, string sourceVersion, string? encounterId = null, string? patientId = null, params string[] keys)
+    {
+        var doc = await CopiedDraftAsync(w, sourceVersion, encounterId, patientId, keys);
+        return (doc, await FinalizeDocAsync(w.Doctor, doc));
+    }
+
+    /// <summary>前の版から写した（既定は目標だけ）、知らせがなければ確定できる下書き。</summary>
+    protected async Task<Doc> CopiedDraftAsync(World w, string sourceVersion, string? encounterId = null, string? patientId = null, params string[] keys)
+    {
+        var doc = await NewDocAsync(w.Doctor, encounterId ?? w.E1, patientId ?? w.P1, w.Care);
+        doc = await CopyAsync(w.Doctor, doc, sourceVersion, keys.Length == 0 ? ["goal"] : keys);
+        (doc.EntryDate, doc.Round) = (w.Today, new JsonObject { ["kind"] = "continuation", ["number"] = 2 });
+        return await SaveDocAsync(w.Doctor, doc);
+    }
+
+    /// <summary>文書を指すすべての読みの口（A・B の分。写す元の候補と候補は書き手の下書きが要る）。</summary>
+    protected static string[] ReadTails(string versionId) => ["", "/source-candidates", "/copy-sources", "/versions", $"/versions/{versionId}"];
+
     protected static string At(Doc doc, string tail = "") => $"{Docs}/{doc.Id}{tail}?patientId={doc.PatientId}&encounterId={doc.EncounterId}";
 
     protected static async Task<JsonNode> GetDocAsync(Browser browser, Doc doc) => await ReadAsync(await browser.GetAsync(At(doc)));
@@ -450,6 +561,92 @@ public abstract class Issue550Base : Issue535QuotationTestBase
         await ReviewCurrentOkAsync(w.Doctor, report, person == 1 ? w.P1 : w.P2);
         return report;
     }
+
+    /// <summary>1人の患者に付いた、差し込める出所の全部。</summary>
+    protected sealed record Sources(Pre Pre, Src Height, Src Weight, Src Sbp, Src Dbp, string Accession, string Report, Src Hba1c, Src Fpg, string DiseaseId, Src Disease, string RxId, Src Rx)
+    {
+        public string[] Ids => [Pre.VersionId, Height.Id, Weight.Id, Sbp.Id, Dbp.Id, Report, Hba1c.Id, Fpg.Id, DiseaseId, Disease.Id, RxId, Rx.Id];
+    }
+
+    /// <summary>患者（person は 1 か 2）に、予診・確認済みの検査結果・病名・処方を1件ずつ付ける。</summary>
+    protected async Task<Sources> SourcesAsync(World w, int person = 1)
+    {
+        var (patient, encounter, accession) = (person == 1 ? w.P1 : w.P2, person == 1 ? w.E1 : w.E2, $"SRC-{person}");
+        var pre = await PreinterviewAsync(w.Q, patient, encounter, person == 1
+            ? [(Height, "165.2"), (Weight, "72.5"), (Sbp, "152"), (Dbp, "94")]
+            : [(Height, "171.8"), (Weight, "87.3"), (Sbp, "118"), (Dbp, "67")]);
+        var report = await ReviewedLabAsync(w, accession, person, person == 1 ? "7.45" : "8.31", person == 1 ? "130" : "241");
+        var (diseaseId, disease) = await DiseaseAsync(w, encounter, patient, person == 1 ? "架空の病名甲" : "架空の病名乙");
+        var (rxId, rx) = await RxAsync(w, encounter, patient, person == 1 ? "1.5" : "2.5");
+        return new Sources(pre, await PreAsync(pre, Height), await PreAsync(pre, Weight), await PreAsync(pre, Sbp), await PreAsync(pre, Dbp), accession, report,
+            await LabAsync(report), await LabAsync(report, "FPG"), diseaseId, disease, rxId, rx);
+    }
+
+    /// <summary>出所を変える。戻り値は、差し込み直せる今の出所（なければ null）と、狙った欄の中の版の状態。</summary>
+    protected async Task<(Src? Now, string State)> ChangeAsync(World w, Sources s, string change)
+    {
+        switch (change)
+        {
+            case "予診の訂正":
+                return (await PreAsync(await CorrectPreAsync(w.Q, s.Pre, (Height, "165.2"), (Weight, "73.1"), (Sbp, "152"), (Dbp, "94")), Weight), "superseded");
+            case "予診の取消": await VoidPreAsync(w.Q, s.Pre); return (null, "withdrawn");
+            case "検査結果の訂正":
+                await CorrectLabAsync(w.Q, s.Accession, hba1c: "7.95");
+                await ReviewCurrentOkAsync(w.Doctor, s.Report, w.P1);
+                return (await LabAsync(s.Report, version: 2), "superseded");
+            case "結び付けの取消": await UnlinkOkAsync(w.Q, s.Report, w.P1); return (null, "unlinked");
+            case "病名の訂正": return (await ChangeDiseaseAsync(w, w.E1, w.P1, s.DiseaseId, s.Disease.Id, "corrected", DiseaseOf("架空の病名丙")), "superseded");
+            case "病名の取消": await CancelDiseaseAsync(w, w.E1, w.P1, s.DiseaseId, s.Disease.Id); return (null, "withdrawn");
+            case "処方の訂正": return (await CorrectRxAsync(w, w.E1, w.P1, s.RxId, s.Rx.Id, "2"), "superseded");
+            case "処方の取消": await CancelRxAsync(w, w.E1, w.P1, s.RxId, s.Rx.Id); return (null, "withdrawn");
+            default: throw new ArgumentException(change);
+        }
+    }
+
+    /// <summary>療養計画書の値の欄のすべてに、出所を差し込む（保存はしない）。</summary>
+    protected static Doc WithValues(Doc doc, Sources s) =>
+        doc.Source("height", s.Height).Source("weight", s.Weight).Source("bp", s.Sbp, s.Dbp.Id).Source("hba1c", s.Hba1c).Source("fpg", s.Fpg);
+
+    /// <summary>紹介状の一覧の欄のすべてに、出所を差し込む（保存はしない）。</summary>
+    protected static Doc WithLists(Doc doc, Sources s) =>
+        doc.List("diseases", s.Disease).List("drugs", s.Rx).List("labs", s.Hba1c).List("measurements", s.Weight);
+
+    /// <summary>
+    /// 1つの予診（体重だけ）を、1日ずつ前の日に写して count 件に増やす（候補の上限の試験の準備。API で作ると600回の要求が要るため、管理用の接続で写す）。
+    /// 測定値の ID → 測った日（日本の日付）を返す。元の予診も含む。
+    /// </summary>
+    protected async Task<Dictionary<string, string>> ManyPreinterviewsAsync(Pre pre, int count)
+    {
+        await ExecAdminAsync("""
+            SET session_replication_role = replica;
+            CREATE TEMP TABLE g AS SELECT n, gen_random_uuid() AS pid, gen_random_uuid() AS vid FROM generate_series(1, @n) n;
+            INSERT INTO records.preinterview SELECT r.* FROM g, records.preinterview x,
+              jsonb_populate_record(NULL::records.preinterview, to_jsonb(x) || jsonb_build_object('id', g.pid, 'create_request_id', gen_random_uuid())) r WHERE x.id = @p;
+            INSERT INTO records.preinterview_version SELECT r.* FROM g, records.preinterview_version x,
+              jsonb_populate_record(NULL::records.preinterview_version, to_jsonb(x) || jsonb_build_object('id', g.vid, 'preinterview_id', g.pid, 'request_id', gen_random_uuid(),
+                'measured_at', x.measured_at - make_interval(days => g.n))) r WHERE x.id = @v;
+            INSERT INTO records.preinterview_measurement SELECT r.* FROM g, records.preinterview_measurement x,
+              jsonb_populate_record(NULL::records.preinterview_measurement, to_jsonb(x) || jsonb_build_object('id', gen_random_uuid(), 'version_id', g.vid)) r WHERE x.version_id = @v;
+            """, ("n", count), ("p", Guid.Parse(pre.Id)), ("v", Guid.Parse(pre.VersionId)));
+        var text = (string)(await ScalarAdminAsync("""
+            SELECT json_object_agg(m.id, (v.measured_at AT TIME ZONE 'Asia/Tokyo')::date)::text FROM records.preinterview_measurement m
+            JOIN records.preinterview_version v ON v.tenant_id = m.tenant_id AND v.id = m.version_id WHERE v.patient_id = @p
+            """, ("p", Guid.Parse(pre.PatientId))))!;
+        var days = JsonNode.Parse(text)!.AsObject().ToDictionary(x => x.Key, x => (string)x.Value!, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(count + 1, days.Count);
+        return days;
+    }
+
+    /// <summary>管理者が医療機関の情報の版を足す（#910 の口）。</summary>
+    protected static async Task RecordFacilityAsync(World w, int expectedVersion, string name) =>
+        await ReadAsync(await w.Admin.PostAsync("/api/facility-profile/versions", new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(), ["expectedVersion"] = expectedVersion, ["name"] = name, ["address"] = "架空県架空市9-9-9", ["phone"] = "000-0000-0000",
+            ["prefectureCode"] = "13", ["institutionCode"] = "0000000",
+        }));
+
+    protected async Task<string> RejectionIdAsync(string reportId) =>
+        (string)(await ScalarAdminAsync("SELECT r.rejection_id::text FROM orders.lab_result_import_rejection_report r JOIN orders.lab_result_import_rejection j ON j.tenant_id = r.tenant_id AND j.id = r.rejection_id WHERE r.report_id = @r ORDER BY j.rejected_at DESC LIMIT 1", ("r", Guid.Parse(reportId))))!;
 
     /// <summary>検査会社の訂正のうち、患者の番号の欄が食い違って取り込めないもの（取り込めていない訂正。lab-results-review.md 6.10）。</summary>
     protected async Task BlockedCorrectionAsync(World w, string accession, string hba1c)
