@@ -162,8 +162,8 @@ export function DeclaredAllergy({ reader }: { reader: QuestionnaireReader }) {
       <span><b>患者の申告：</b>アレルギー　{value === unanswered ? <span className={styles.unanswered}>{unanswered}</span> : (value ?? mismatch)}</span>
       <span className={styles.declaredState}>
         <ConfirmationLabel confirmation={q.confirmation} />
-        {/* 中身は左の面のまとまりに出す。ここは2段に収める（17.9） */}
-        {worthy && <span>確認済みの時点は {before.before.presence === null ? before.text : presenceText[before.before.presence]}</span>}
+        {/* 中身は左の面のまとまりに出す。ここは2段に収める（17.9。1366 の幅で、間の空きを入れると3段になる） */}
+        {worthy && <span className={styles.nowrap}>確認済みの時点は{before.before.presence === null ? before.text : presenceText[before.before.presence]}</span>}
         {view.staleAt !== null && <StateLabel kind="plain">古い表示</StateLabel>}
       </span>
     </p>

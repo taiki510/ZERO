@@ -150,7 +150,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: stretch;
-  gap: 0 var(--zero-space-2);
+  gap: 0 var(--zero-space-1);
   margin-bottom: var(--zero-space-2);
 }
 

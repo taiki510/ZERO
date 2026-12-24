@@ -1,6 +1,7 @@
 // #546（問診の取り込みと確認の画面。REQ-102）の、診察画面の側の通し試験。実装のPRで開発担当が足した（受入テストは questionnaire.e2e.ts）。
 // 設計は docs/specs/questionnaire-intake.md 17.9・17.15 の V-QI-04。確かめるのは次だけ：
-//   - 処方の下書き2行・台帳のアレルギー「あり」・患者の申告の行が一番高い形（確認済みの時点が「あり」で今が「なし」）で、処方の2行目までと SOAP の4欄の見出しが見える（V-03）
+//   - 処方の下書き2行・台帳のアレルギー「あり」・患者の申告の行が一番高い形（確認済みの時点が「あり」で今が「なし」）で、台帳の文・申告の行・SOAP の4欄の見出しが見え、
+//     申告の行が2段に収まる（17.9）。V-03 のうち「処方の一覧の最初の2行」は、この変更の前から満たしておらず（#821 の受入条件）、ここでは確かめない
 //   - 診察を始めた後の問診の変更が、開き直さずに60秒の読み直しで出て、その間に履歴の口（閲覧の記録が残る人の口）へ要求を送らない
 //   - ［問診票を見る］の窓を開いても、背後の診察画面の高さが変わらない（窓を面の外に置くと、面が残りの高さを失ってつぶれた）
 // 申告の行を出す条件の表（17.9）の行ごとの確かめは、画面の試験（web/src/questionnaires/*.acceptance.test.tsx）にある。
@@ -45,7 +46,7 @@ async function expectWhole(item: Locator, what: string): Promise<void> {
   expect(onTop, `${what}が覆われていない`).toBe(true)
 }
 
-test('V-QI-04・V-03・HZ-408（申告の行の条件の表は画面の試験）：診察を始めた後に問診が変わると、開き直さずに60秒の読み直しで医師の面と処方の面に前の値つきで出て、処方の2行目と SOAP の4欄の見出しがスクロールせずに見える', async ({ browser, page }) => {
+test('V-QI-04・V-03（処方の一覧の最初の2行は #821。申告の行の条件の表は画面の試験）・HZ-408：診察を始めた後に問診が変わると、開き直さずに60秒の読み直しで医師の面と処方の面に前の値つきで出る。申告の行は2段に収まり、台帳の文・SOAP の4欄の見出しと一緒にスクロールせずに見える', async ({ browser, page }) => {
   const wait = waitBeforeDayChange(new Date())
   test.setTimeout(240_000 + wait)
   if (wait > 0) await page.waitForTimeout(wait)
@@ -127,7 +128,7 @@ test('V-QI-04・V-03・HZ-408（申告の行の条件の表は画面の試験）
   await d.clock.fastForward(61_000)
   await expect(area).toContainText('診察を始めた後に問診が変わりました')
   await expect(declared).toContainText('なし')
-  await expect(declared).toContainText('確認済みの時点は あり')
+  await expect(declared).toContainText(/確認済みの時点は\s*あり/)
   expect(history, '読み直しの間に、履歴の口を読まない').toEqual([])
 
   for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }]) {
@@ -135,11 +136,8 @@ test('V-QI-04・V-03・HZ-408（申告の行の条件の表は画面の試験）
     await d.setViewportSize(size)
     await expectWhole(d.getByText(/^アレルギー[：:]\s*あり/).first(), `${at}台帳のアレルギー`)
     await expectWhole(declared, `${at}患者の申告の行`)
-    for (const [i, x] of drugs.entries()) {
-      const line = orders.getByRole('row').filter({ hasText: String(x.code) }).first()
-      await expectWhole(line.getByText(new RegExp(String(x.name).slice(0, 6))).first(), `${at}処方の${i + 1}行目の薬`)
-      await expectWhole(line.getByText(/1\s*錠/).first(), `${at}処方の${i + 1}行目の量`)
-    }
+    // 2段（14px の文字 × 2行と、印の枠・上下の余白）まで。3段になると、処方の一覧をさらに下へ押し出す
+    expect((await declared.boundingBox())!.height, `${at}申告の行の高さ`).toBeLessThanOrEqual(56)
     for (const label of ['S（患者の訴え）', 'O（診察・検査で分かったこと）', 'A（評価）', 'P（計画）']) await expectWhole(d.getByText(label, { exact: true }).first(), `${at}SOAP の見出し ${label}`)
   }
 

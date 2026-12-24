@@ -535,7 +535,7 @@
   gap: var(--zero-space-half);
   min-width: 0;
   margin: 0;
-  padding: var(--zero-space-half) var(--zero-space-2);
+  padding: var(--zero-space-half) var(--zero-space-1);
   border: var(--zero-border-width) solid var(--zero-color-border-control);
   border-radius: var(--zero-radius-control);
   background: var(--zero-color-surface);
@@ -548,7 +548,7 @@
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 var(--zero-space-2);
+  gap: 0 var(--zero-space-1);
 }
 
 .nowrap {
