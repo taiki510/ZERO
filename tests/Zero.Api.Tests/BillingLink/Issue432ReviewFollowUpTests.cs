@@ -323,7 +323,11 @@ public sealed class Issue432ReviewFollowUpTests : Issue432Base
     public async Task AC4_a_mismatch_row_opens_the_prescriptions_sent_and_the_records_of_the_encounter()
     {
         var r = await Ready431Async();
-        Means().FixReceiptSide(r.S.Tenant.Id, r.R.Number, r.R.Today, "01", new TimeOnly(9, 30, 0), "D0002");
+        // ZERO が送った受付時刻から1分ずらす。固定の時刻だと、受付がその分に作られた回に visit_time の相違が出ない（#1096）
+        var sent = TimeOnly.Parse((string)(await ScalarAdminAsync(
+            "SELECT visit_time::text FROM billing_link.submission WHERE encounter_id = @e AND kind = 'visit_registration' AND generation = 1",
+            ("e", Guid.Parse(r.EncounterId))))!, System.Globalization.CultureInfo.InvariantCulture);
+        Means().FixReceiptSide(r.S.Tenant.Id, r.R.Number, r.R.Today, "01", sent.AddMinutes(1), "D0002");
 
         var item = ItemOfEncounter(await RunOkAsync(r.S.Clerk, r.R.Today), r.EncounterId);
 

@@ -119,8 +119,9 @@ describe('REQ-512 次回の目安の面（14.2）', () => {
     expect(body).toEqual({ patientId: 'p-1', expectedVersionNumber: null, basis: 'weeks', intervalCount: 4, memo: '架空のメモ' })
     expect(await within(pane()).findByText('2026/12/26（土）10:00 栄養指導（予約済み）')).toBeTruthy()
     expect(within(pane()).getByText('4週後 → 2027/01/09（土）')).toBeTruthy()
-    expect(band().textContent).toContain('次回の目安：保存済み（4週後 2027/01/09）')
-    expect(document.activeElement).toBe(within(pane()).getByRole('heading', { name: /次回の目安（本日/ }))
+    // 帯の文とフォーカスは副作用で後から届くので待つ（lessons.md の #657・#715）
+    await waitFor(() => expect(band().textContent).toContain('次回の目安：保存済み（4週後 2027/01/09）'))
+    await waitFor(() => expect(document.activeElement).toBe(within(pane()).getByRole('heading', { name: /次回の目安（本日/ })))
   })
 
   it('足りない・範囲の外の値は送らずに欄の近くに出し、決め方を変えると前の欄の値を捨てる。月は月末に丸める', async () => {
@@ -279,7 +280,8 @@ describe('REQ-512 次回の目安の面（14.2）', () => {
     await start()
     expect(await within(pane()).findByText(/次回の目安を読み込めませんでした。/)).toBeTruthy()
     expect(within(pane()).queryAllByRole('radio')).toHaveLength(0)
-    expect(band().textContent).toContain('次回の目安：読み込めません')
+    // 帯の文は面の副作用で後から届くので待つ。「未記録」がないことは、帯が届いた後で確かめる
+    await waitFor(() => expect(band().textContent).toContain('次回の目安：読み込めません'))
     expect(band().textContent).not.toContain('未記録')
     broken = false
     fireEvent.click(within(pane()).getByRole('button', { name: '読み直す' }))

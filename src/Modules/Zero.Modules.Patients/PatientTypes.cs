@@ -253,6 +253,16 @@ public sealed record PatientIdentityKey(PatientReadingKey? Reading, DateOnly? Bi
 }
 
 /// <summary>
+/// 満年齢の数え方（docs/specs/lab-orders-and-nutrition-requests.md 14.10 の2、#752）。患者の常時表示の年齢（<see cref="PatientBanner.Age"/>）と同じ関数で、
+/// 日付を渡して数える。ほかのモジュールが自分で数えると、2月29日生まれの年齢が一覧と常時表示で食い違い、取り違えを疑わせる・見逃させる（HZ-001）。
+/// </summary>
+public static class PatientAge
+{
+    /// <summary><paramref name="day"/> の時点の満年齢。2月29日生まれは、うるう年でない年は3月1日に1つ上がる。</summary>
+    public static int On(DateOnly birthDate, DateOnly day) => DemographicsInput.Age(birthDate, day);
+}
+
+/// <summary>
 /// 患者の氏名カナの検証と読みの鍵（docs/specs/billing-link-m3.md 6.4.3）。部品の戻り値の境目の検証と、識別情報の比べの両方がこの1つを使う
 /// （規則を BillingLink や部品に写さない）。
 /// </summary>

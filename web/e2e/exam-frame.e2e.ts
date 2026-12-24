@@ -542,6 +542,9 @@ test('#666 受入条件4・UI-2-1・UI-3-7：1366×768 で SOAP に長く書き�
   await recordPreinterview(page, visit, Array.from({ length: 40 }, (_, i) => `試験の聞き取り ${i + 1} 行目`).join('\n'))
   await openExam(page, visit)
   await startExamination(page)
+  // ［状態を戻す］は、始めた後の受付の読み直しが終わってから見出しの行に出て、行が少し高くなる（見出しが 2.5px 下がる）。
+  // ここで見るのはスクロールで動かないことなので、行が出そろってから測り始める
+  await expect(page.getByRole('button', { name: '状態を戻す' })).toBeVisible()
 
   const before = {
     band: (await band2(page).boundingBox())!,
@@ -1239,7 +1242,7 @@ for (const size of [sizes.small, sizes.standard]) {
     await openExam(page, visit)
     await startExamination(page)
     // 確定できない理由の文が出ている（処方の下書きがある）状態で数える
-    await expect(page.locator('footer').getByText(/処方の下書きが 1 件あります/)).toBeVisible()
+    await expect(page.locator('footer').getByText('先に、処方 1 の下書きを確定か破棄してください', { exact: true })).toBeVisible()
     await expectPageDoesNotScroll(page)
     await expectSoapFieldsVisible(page, size, '処方の下書きがあり、診察を始めた直後')
     const atStart = await confirmBarShape(page)
@@ -1326,9 +1329,10 @@ for (const size of [sizes.small, sizes.standard]) {
     await prepareLabDraft(page, visit)
     await openExam(page, visit)
     await startExamination(page)
-    const reason = page.locator('footer').getByText('先に、処方 1 件・検査 2 件の下書きを確定か破棄してください', { exact: true })
+    const reason = page.locator('footer').getByText('先に、処方 1・検査 2 の下書きを確定か破棄してください', { exact: true })
     await expect(reason).toBeVisible()
-    await expect(page.locator('footer').getByRole('button', { name: '検査の面を開く' })).toBeVisible()
+    // 面を開くボタンは1つだけで、最初に下書きのある面（処方）を開く（lab-orders-and-nutrition-requests.md 14.6。#752）
+    await expect(page.locator('footer').getByRole('button', { name: /の面を開く$/ })).toHaveText(['処方の面を開く'])
     await expectPageDoesNotScroll(page)
     const linesAtStart = await expectSoapFieldsVisible(page, size, '処方と検査の下書きがあり、診察を始めた直後')
     const atStart = await confirmBarShape(page)
@@ -1361,7 +1365,7 @@ for (const size of [sizes.small, sizes.standard]) {
       await apiOk(page, 'POST', `/api/prescriptions/${d.prescriptionId}/discard`, { patientId: visit.patientId, encounterId: visit.encounterId, expectedRevision: d.revision, versionNumber: 1, attemptNumber: 1 })
     }
     await openExam(page, visit)
-    await expect(page.locator('footer').getByText('先に、検査の指示の下書き 2 件を確定か破棄してください', { exact: true })).toBeVisible()
+    await expect(page.locator('footer').getByText('先に、検査 2 の下書きを確定か破棄してください', { exact: true })).toBeVisible()
     await expect(page.locator('footer').getByRole('button', { name: '下書きを破棄する' })).toBeVisible()
     await expectPageDoesNotScroll(page)
     const linesLabOnly = await expectSoapFieldsVisible(page, size, '検査の下書きだけがあり、S を保存した後')
