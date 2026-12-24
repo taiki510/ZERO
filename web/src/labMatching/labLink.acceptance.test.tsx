@@ -163,7 +163,7 @@ describe('REQ-602：理由と確認する医師がそろうまで進めない', 
     await openLink(r)
     await searchAndChoose(p1b)
     await pick(orderRadio(order))
-    expect(linkReasonField()).not.toBeNull()
+    expect(within(main()).queryByRole('textbox', { name: /違いがあっても結び付ける理由/ })).not.toBeNull()
     expect(linkReasonField()!.placeholder).toBe('')
     await seen('違いがあるので、理由を入れてください。')
     expect(confirmButton().disabled).toBe(true)

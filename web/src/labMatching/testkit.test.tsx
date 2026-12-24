@@ -450,7 +450,8 @@ export function compared(label: string): string[] {
 export const orderRadio = (o: Order) => within(main()).getByRole<HTMLInputElement>('radio', { name: new RegExp(`${birthOf({ birthDate: o.serviceDate })}.*の指示`) })
 export const noOrderRadio = () => within(main()).getByRole<HTMLInputElement>('radio', { name: /指示を選ばずに結び付ける/ })
 export const reviewerField = () => within(main()).queryByRole<HTMLSelectElement>('combobox', { name: /確認する医師/ })
-export const linkReasonField = () => within(main()).queryByRole<HTMLTextAreaElement>('textbox', { name: /違いがあっても結び付ける理由/ })
+/** 結び付ける理由の欄（違いがあるときの「違いがあっても結び付ける理由」と、前に取り消した患者の「結び付ける理由」の両方。13.6）。 */
+export const linkReasonField = () => within(main()).queryByRole<HTMLTextAreaElement>('textbox', { name: /結び付ける理由/ })
 export async function pick(radio: HTMLElement) {
   fireEvent.click(radio)
   await settle()
