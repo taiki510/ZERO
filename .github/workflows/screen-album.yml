@@ -39,14 +39,16 @@ jobs:
   build:
     name: 撮影集を作る（見本と通し試験の流れ）
     runs-on: ubuntu-24.04
-    # 通し試験を流しながら2つの大きさで撮る。全体の実測は最長15分6秒（2026-12-23）で、CASE-01 が日付をまたぐのを待つ最長22分30秒を
-    # 足しても37分36秒（#1002。数え方は web/e2e/support/caseClock.ts、確かめは caseClock.test.ts）
-    timeout-minutes: 45
+    # 通し試験を流しながら2つの大きさで撮る。待ちを除いた全体は上限50分（最後の方の手順が毎回確かめる。2026-12-24 の実測の最長は
+    # 33分29秒）で、CASE-01 が日付をまたぐのを待つ最長22分30秒を足して72分30秒（#1135。数え方は web/e2e/support/caseClock.ts）
+    timeout-minutes: 80
     permissions:
       contents: read
     outputs:
       ready: ${{ steps.album.outputs.ready }}
     steps:
+      - name: ジョブの始まりの時刻を記録する（撮った後の手順が、かかった時間を上限と比べる）
+        run: echo "ZERO_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       # 止められた git が残したロックファイルを、チェックアウトの前に消す（#517・#518。理由は ci.yml の backend の同じ手順の注釈）
       - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
         shell: bash
@@ -95,6 +97,9 @@ jobs:
           # 7日分を残すと、オーナーのアカウントの保存容量の無料枠を使い切る（2026-12-22 に39件で約2.2GB）
           retention-days: 1
           if-no-files-found: error
+      - name: かかった時間が上限の内か確かめる（超えると、日付の変わり目の待ちが入る実行が打ち切られる。#1135）
+        working-directory: web
+        run: node e2e/support/checkJobBudget.ts
       - name: 撮れなかったものがあれば、このジョブを失敗にする（撮れたところまでは置き場に置く）
         if: ${{ steps.album.outputs.rc != '0' }}
         run: |
