@@ -430,3 +430,48 @@ for (const size of sizes) {
     await expectDialog(page, '作業を取り消す', [['メモの欄', dialogOf(page).getByRole('textbox')]])
   })
 }
+
+// ---- 作業から「照合できなかった結果」を開く（#713。lab-results-import.md 13.5・13.12 の LI-V2、missed-lab-follow-up.md 12.4）。実装者の試験 ----
+
+/** 取り込みの一覧の応答（項目は LabResultsEndpoints.cs の写し）。氏名・検査会社の名前・項目の並びが長い形。 */
+const unmatched: Json[] = Array.from({ length: 20 }, (_, i) => ({
+  reportId: `r-${i}`, sourceName: '架空臨床検査センター 第二検査所', accessionNo: `K-20261221-${String(5300 + i)}`,
+  subject: { name: '架空川原　美知恵莉', nameKana: 'カクウガワ　ジュンイチロウエモ', birthDate: '1951-06-15', sex: 'F', patientNumber: '9900101', orderRef: null },
+  collectedOn: '2026-12-21', reportedOn: '2026-12-22', itemNames: Array.from({ length: 12 }, (_x, n) => `架空検査${n + 1}`).join('・'),
+  hasUrgentFlag: i < 2, hasAbnormalFlag: true, reason: 'patient-order-mismatch', unlinkedAt: null, importedAt: '2026-12-22T06:20:00Z',
+  blockedCorrection: i === 1 ? { latestRejectedAt: '2026-12-22T00:12:00Z', reason: 'identity-changed', count: 1 } : null,
+}))
+
+for (const [size, rows] of [[sizes[0], 3], [sizes[1], 2]] as const) {
+  test(`LI-V2・LI-V7：作業から開いた「照合できなかった結果」で、${size.width}×${size.height} で、探している患者・件数・${rows}行以上・選んだ行の帯が見え、［作業に戻る］で同じ作業に戻る（看護師）`, async ({ page }) => {
+    await page.setViewportSize(size)
+    await page.route('**/api/lab-reports/unmatched**', (route) =>
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ totalCount: 20, urgentCount: 2, ...(route.request().url().includes('/count') ? {} : { items: unmatched }) }) }))
+    await openLabTask(page, 'dev-nurse', {})
+    await page.getByRole('main').getByRole('button', { name: '照合できなかった結果を開く' }).click()
+    const main = page.getByRole('main')
+    await expect(main.getByRole('heading', { name: /^照合できなかった結果/, level: 1 })).toBeVisible()
+    const looking = main.getByRole('region', { name: '探している患者' })
+    const list = main.getByRole('row').filter({ hasNot: page.getByRole('columnheader') })
+    await list.nth(1).click()
+    const band = page.getByRole('region', { name: '選んだ行の操作' })
+    await expectSeen([
+      ['探している患者の氏名', looking.getByText('架空川原　美知恵莉')],
+      ['探している患者のカナ', looking.getByText(/カクウガワ　ジュンイチロウエモ/)],
+      ['探している患者の生年月日', looking.getByText(/1951\/06\/15/)],
+      ['探している患者の患者ID', looking.getByText(/0056201/)],
+      ['［作業に戻る］', main.getByRole('button', { name: '作業に戻る' })],
+      ['件数', main.getByText(/20件（うち検査会社の緊急の印あり\s*2件）/)],
+      ['［患者を選んで結び付ける］', band.getByRole('button', { name: '患者を選んで結び付ける' })],
+      ['［報告を開く］', band.getByRole('button', { name: '報告を開く' })],
+    ])
+    let whole = 0
+    for (const row of await list.all()) {
+      if ((await hiddenBecause(row)) !== null) break
+      whole++
+    }
+    expect(whole, '入りきった行の数').toBeGreaterThanOrEqual(rows)
+    await main.getByRole('button', { name: '作業に戻る' }).click()
+    await expect(page.getByRole('region', { name: 'この作業の患者' })).toContainText('架空川原　美知恵莉')
+  })
+}
