@@ -248,6 +248,10 @@ internal static class DatabasePrivilegeRules
             ["care.task_assignment"] = ["finalized"],
             ["care.contact_attempt"] = ["finalized"],
             ["care.setting_change"] = ["finalized"],
+            // 台帳の主担当の変更の履歴（#557、docs/specs/care-enrollment.md 8.3）。追記だけ（誰がいつ主担当を誰に変えたかを書き換えさせない）。
+            // 移行 20261224042415_EnrollmentConfirmationAndPrimaryStaffHistory が zero_app に SELECT・INSERT だけを与え、所有者の書き換え・削除もトリガーが拒む。
+            // 保存期間（retention）は、ほかの継続管理の記録と同じく M5 の要求で決める。
+            ["care.enrollment_primary_staff_change"] = ["finalized"],
             // 登録の前の確かめで連携元の患者を引いた記録（#308、docs/specs/fhir-read-api.md 9節）。追記だけで、性格は「確定版・保存期間あり」。
             ["care.source_patient_lookup"] = ["finalized", "retention"],
         };
