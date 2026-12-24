@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Documents;
 /// 印刷・交付（C）と記録の版の印刷（D）の照合はその受入試験に置く。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550PatientMatchTests : Issue550Base
 {
     private const string NotOfPatient = "document-source-not-of-patient";

@@ -567,10 +567,6 @@ public sealed class InitialDocuments : Migration
     private static void CreateGuards(MigrationBuilder migrationBuilder)
     {
         migrationBuilder.Sql("""
-            CREATE FUNCTION documents.lock_document(tenant uuid, document uuid) RETURNS void
-            LANGUAGE sql
-            AS $$ SELECT pg_advisory_xact_lock(hashtextextended('zero.documents.document:' || tenant::text || ':' || document::text, 550)) $$;
-
             CREATE FUNCTION documents.append_only() RETURNS trigger
             LANGUAGE plpgsql
             AS $$
@@ -620,7 +616,7 @@ public sealed class InitialDocuments : Migration
             DECLARE
                 editable text[] := ARRAY['correction_reason','revision','entry_date','plan_round_kind','plan_round_number','last_saved_at','finalized_version_id'];
             BEGIN
-                PERFORM documents.lock_document(OLD.tenant_id, OLD.document_id);
+                PERFORM pg_advisory_xact_lock(hashtextextended('zero.documents.document:' || OLD.tenant_id::text || ':' || OLD.document_id::text, 0));
                 IF (to_jsonb(NEW) - editable) IS DISTINCT FROM (to_jsonb(OLD) - editable) THEN
                     RAISE EXCEPTION USING ERRCODE = 'ZR001', MESSAGE = '下書きの患者・様式・書き手・元の版は書き換えられません';
                 END IF;
@@ -643,7 +639,7 @@ public sealed class InitialDocuments : Migration
                 editable text[];
                 finalized uuid;
             BEGIN
-                PERFORM documents.lock_document(NEW.tenant_id, NEW.document_id);
+                PERFORM pg_advisory_xact_lock(hashtextextended('zero.documents.document:' || NEW.tenant_id::text || ':' || NEW.document_id::text, 0));
                 IF TG_OP = 'UPDATE' THEN
                     editable := CASE TG_TABLE_NAME
                         WHEN 'draft_field' THEN ARRAY['text','value_text','value2_text','value_date','checked','copied_from_version_id','copied_from_field_no']
@@ -673,7 +669,7 @@ public sealed class InitialDocuments : Migration
             LANGUAGE plpgsql
             AS $$
             BEGIN
-                PERFORM documents.lock_document(NEW.tenant_id, NEW.document_id);
+                PERFORM pg_advisory_xact_lock(hashtextextended('zero.documents.document:' || NEW.tenant_id::text || ':' || NEW.document_id::text, 0));
                 IF EXISTS (SELECT 1 FROM documents.document_cancellation c WHERE c.tenant_id = NEW.tenant_id AND c.document_id = NEW.document_id) THEN
                     RAISE EXCEPTION USING ERRCODE = 'ZR004', MESSAGE = '取消した文書に下書きは足せません';
                 END IF;
@@ -686,7 +682,7 @@ public sealed class InitialDocuments : Migration
             LANGUAGE plpgsql
             AS $$
             BEGIN
-                PERFORM documents.lock_document(NEW.tenant_id, NEW.document_id);
+                PERFORM pg_advisory_xact_lock(hashtextextended('zero.documents.document:' || NEW.tenant_id::text || ':' || NEW.document_id::text, 0));
                 IF EXISTS (SELECT 1 FROM documents.document_cancellation c WHERE c.tenant_id = NEW.tenant_id AND c.document_id = NEW.document_id) THEN
                     RAISE EXCEPTION USING ERRCODE = 'ZR004', MESSAGE = '取消した文書に版は足せません';
                 END IF;
@@ -703,7 +699,7 @@ public sealed class InitialDocuments : Migration
             LANGUAGE plpgsql
             AS $$
             BEGIN
-                PERFORM documents.lock_document(NEW.tenant_id, NEW.document_id);
+                PERFORM pg_advisory_xact_lock(hashtextextended('zero.documents.document:' || NEW.tenant_id::text || ':' || NEW.document_id::text, 0));
                 IF EXISTS (SELECT 1 FROM documents.document_version v WHERE v.tenant_id = NEW.tenant_id AND v.document_id = NEW.document_id
                              AND v.version_number = NEW.version_number AND v.draft_attempt_number = NEW.attempt_number) THEN
                     RAISE EXCEPTION USING ERRCODE = 'ZR004', MESSAGE = '確定した下書きは破棄できません';
@@ -717,7 +713,7 @@ public sealed class InitialDocuments : Migration
             LANGUAGE plpgsql
             AS $$
             BEGIN
-                PERFORM documents.lock_document(NEW.tenant_id, NEW.document_id);
+                PERFORM pg_advisory_xact_lock(hashtextextended('zero.documents.document:' || NEW.tenant_id::text || ':' || NEW.document_id::text, 0));
                 IF EXISTS (SELECT 1 FROM documents.document_version v WHERE v.tenant_id = NEW.tenant_id AND v.document_id = NEW.document_id
                              AND v.version_number > NEW.cancelled_version_number) THEN
                     RAISE EXCEPTION USING ERRCODE = 'ZR004', MESSAGE = '最新でない版で文書は取消できません';
@@ -771,7 +767,7 @@ public sealed class InitialDocuments : Migration
                 documents.document, documents.template_field_lab_item, documents.template_choice, documents.template_field, documents.template_version, documents.template CASCADE;
             DROP FUNCTION IF EXISTS documents.append_only(), documents.template_guard(), documents.template_version_seal(), documents.document_version_seal(), documents.draft_guard(),
                 documents.draft_content_guard(), documents.draft_added_guard(), documents.document_version_guard(), documents.draft_discard_guard(),
-                documents.document_cancellation_guard(), documents.lock_document(uuid, uuid);
+                documents.document_cancellation_guard();
             """);
     }
 }

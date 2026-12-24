@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Documents;
 /// 確定した版を DB が書き換えさせないことは Issue550DatabaseTests、確定の後の印は Issue550SourceMarkTests。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550FinalizeTests : Issue550Base
 {
     private const string Changed = "document-source-changed";

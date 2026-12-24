@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Documents;
 /// 条件だけを正しくした「対照」が通ることも確かめ、止めた理由が狙った条件であることを示す。所有者のトリガーの符号は「ZR」で始まることだけを照らす（番号は設計メモにない）。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550DatabaseTests : Issue550Base
 {
     private const string ForeignKey = "23503";

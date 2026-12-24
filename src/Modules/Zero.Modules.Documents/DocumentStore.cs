@@ -40,6 +40,9 @@ internal sealed class DocumentStore(DocumentsDb db, ICurrentUser user)
 
     public Task LockDocumentAsync(Guid document, CancellationToken ct) => db.LockDocumentAsync(document, ct);
 
+    public async Task<DateOnly> TodayAsync(CancellationToken ct) =>
+        (await db.QueryAsync("SELECT (now() AT TIME ZONE 'Asia/Tokyo')::date", r => r.GetFieldValue<DateOnly>(0), ct)).Single();
+
     /// <summary>名前の重なりと版の番号を確かめる前に、様式の変更を医療機関で1件ずつにする。</summary>
     public Task LockTemplatesAsync(CancellationToken ct) =>
         db.ExecAsync("SELECT pg_advisory_xact_lock(hashtextextended('zero.documents.template:' || @t::text, 550))", ct);

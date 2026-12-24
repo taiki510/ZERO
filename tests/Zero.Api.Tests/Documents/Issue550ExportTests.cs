@@ -19,7 +19,6 @@ namespace Zero.Api.Tests.Documents;
 /// E3 確定した版の中身の細工は、要約値の作り直し方（content_schema の直列化）が設計メモにないので、要約値も一緒に作り直す細工は実装の PR で足す。写しと出所の照らし（X1〜X4）は、要約値のない、確定していない下書きの行で確かめる。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
 {
     private const string Unknown = "00000000-0000-4000-8000-000000000550";

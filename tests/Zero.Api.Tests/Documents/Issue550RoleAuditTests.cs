@@ -17,7 +17,6 @@ namespace Zero.Api.Tests.Documents;
 /// A2 理由の要る読みの拒否は、今の OpenAsync と同じ patient.viewed_without_appointment の denied 1件（#996 の PS-49 と同じ）。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550RoleAuditTests : Issue550Base
 {
     private const string WithoutVisit = "patient.viewed_without_appointment";

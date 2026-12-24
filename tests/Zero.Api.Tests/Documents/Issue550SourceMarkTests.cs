@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.Documents;
 /// M3 unlinkNotices[].documentVersions[] の項目は documentId・kind・versionNumber・isCurrent・cancelled・draft（6.7 の並びから）。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550SourceMarkTests : Issue550Base
 {
     private static string[] StatesOf(JsonNode version) =>

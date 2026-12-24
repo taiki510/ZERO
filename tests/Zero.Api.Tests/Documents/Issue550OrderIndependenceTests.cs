@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.Documents;
 /// 落ちたときは、種と操作の列（操作の種類と患者の印だけ）を失敗の文に出す。印刷・交付の「確定した版だけ」は C の受入試験で足す。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550OrderIndependenceTests : Issue550Base
 {
     private const int Steps = 45;

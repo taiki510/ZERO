@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Documents;
 /// DB の守り（生きている下書きは1つ、訂正の理由）は Issue550DatabaseTests。印刷・交付に使えないこと（DOC-14）は、B では一覧の handoutBlock で見て、印刷・交付そのものは C に置く。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550CorrectionTests : Issue550Base
 {
     private const string Reason = "架空の理由：目標の直し";

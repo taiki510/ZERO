@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.Documents;
 /// S2 「差し込み・手で直した・手で入れた」は origin（inserted・edited・manual）で返る（6.4 と DOC-08 の edited から）。日付なしは valueDate が null。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550SourceTests : Issue550Base
 {
     /// <summary>候補の応答から、その出所の行（insertable を持つもの）を探す。</summary>

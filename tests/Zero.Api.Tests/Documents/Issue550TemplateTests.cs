@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Documents;
 /// DB が直接の INSERT を拒むことは Issue550DatabaseTests、書き出しは Issue550ExportTests。渡し方（標準の3つ）は C の受入試験に置く。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550TemplateTests : Issue550Base
 {
     private async Task<string> TemplatesPrintAsync(Guid tenant) => await DocumentsFingerprintAsync(tenant, TemplateTables);

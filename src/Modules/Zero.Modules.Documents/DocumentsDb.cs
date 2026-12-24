@@ -16,7 +16,7 @@ internal sealed class DocumentsDb(IUnitOfWork unitOfWork, ITenantContext tenant)
     public Guid TenantId => tenant.Required.Value;
 
     public Task ExecAsync([StringSyntax("sql")] string sql, CancellationToken ct, params (string Name, object? Value)[] parameters) =>
-        RunAsync(sql, async (batch, token) => await batch.ExecuteNonQueryAsync(token), ct, parameters);
+        RunAsync(sql, async (batch, token) => await batch.ExecuteNonQueryAsync(token), parameters, ct);
 
     public Task<List<T>> QueryAsync<T>([StringSyntax("sql")] string sql, Func<DbDataReader, T> map, CancellationToken ct, params (string Name, object? Value)[] parameters) =>
         RunAsync(sql, async (batch, token) =>
@@ -29,9 +29,9 @@ internal sealed class DocumentsDb(IUnitOfWork unitOfWork, ITenantContext tenant)
             }
 
             return rows;
-        }, ct, parameters);
+        }, parameters, ct);
 
-    private async Task<T> RunAsync<T>(string sql, Func<NpgsqlBatch, CancellationToken, Task<T>> run, CancellationToken ct, (string Name, object? Value)[] parameters)
+    private async Task<T> RunAsync<T>(string sql, Func<NpgsqlBatch, CancellationToken, Task<T>> run, (string Name, object? Value)[] parameters, CancellationToken ct)
     {
         await unitOfWork.BeginAsync(ct);
         await using var batch = new NpgsqlBatch((NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
@@ -53,8 +53,9 @@ internal sealed class DocumentsDb(IUnitOfWork unitOfWork, ITenantContext tenant)
         _ => new NpgsqlParameter(name, value),
     };
 
-    /// <summary>文書の勧告ロック（文書の書き込みを1件ずつにする。documents.md 6節）。所有者のトリガーと同じ関数で取る。</summary>
-    public Task LockDocumentAsync(Guid document, CancellationToken ct) => ExecAsync("SELECT documents.lock_document(@t, @d)", ct, ("d", document));
+    /// <summary>文書の勧告ロック（文書の書き込みを1件ずつにする。documents.md 6節）。鍵の式は、所有者のトリガー（移行 InitialDocuments）と同じにする。</summary>
+    public Task LockDocumentAsync(Guid document, CancellationToken ct) =>
+        ExecAsync("SELECT pg_advisory_xact_lock(hashtextextended('zero.documents.document:' || @t::text || ':' || @d::text, 0))", ct, ("d", document));
 
     public static T? Nullable<T>(DbDataReader r, int i)
         where T : struct => r.IsDBNull(i) ? null : r.GetFieldValue<T>(i);
