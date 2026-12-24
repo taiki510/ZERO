@@ -261,7 +261,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    */
   const [labResultsOpen, setLabResultsOpen] = useState<{ patientId: PatientId; reportId: string | null; n: number } | null>(null)
   /** 左の列の対応待ちと知らせの件数（lab-result-followups.md 7.3a・13.2）。'error' は読めなかった。 */
-  /** 左の列の照合できなかった結果の件数（件数だけの口 7.3b）。読めなければ 'failed'（0件と出さない）。 */
+  /** 左の列の照合できなかった結果の件数（件数だけの口 7.9）。読めなければ 'failed'（0件と出さない）。 */
   const [unmatchedCount, setUnmatchedCount] = useState<UnmatchedCount | 'failed' | null>(null)
   /** 結び付け（LM2）・報告（LM3）で開いている報告と、一覧（LM1）の開き直しの印。n は開いた回：開くたびに画面を作り直し、前の報告への応答を今の報告に当てない（LI-V5）。 */
   const [labMatching, setLabMatching] = useState<{ reportId: string | null; n: number }>({ reportId: null, n: 0 })
