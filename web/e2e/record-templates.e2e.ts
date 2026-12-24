@@ -74,6 +74,18 @@ async function openExam(page: Page, visit: Visit): Promise<void> {
   await expect(page.getByRole('heading', { name: new RegExp(`診察\\s対象：患者ID ${visit.number}`) })).toBeVisible()
   await page.getByRole('button', { name: '診察を始める' }).first().click()
   await expect(page.getByText('診察中', { exact: true }).first()).toBeVisible()
+  // ［状態を戻す］は、始めた後の受付の読み直しが終わってから見出しの行に出て、行が少し高くなる（欄は約1px 低くなる）。
+  // 出る前に欄の高さを測ると、テンプレートを入れて縮んだように見えるので、出るのを待つ（#714。exam-frame.e2e.ts と同じ）。
+  await expect(page.getByRole('button', { name: '状態を戻す' })).toBeVisible()
+}
+
+/** 画面の配置が決まるまで待つ。記録の面と指示の面の割り当ては ResizeObserver で決まるので、画面の大きさを変えた直後は前の大きさの割り当てが残る。 */
+const settled = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
+
+/** 欄の高さ（配置が決まってから測る）。 */
+async function fieldHeights(page: Page, letters: readonly ('S' | 'O' | 'A' | 'P')[]): Promise<number[]> {
+  await settled(page)
+  return Promise.all(letters.map(async (l) => (await field(page, l).boundingBox())!.height))
 }
 
 /** 窓で名前を打って絞り込み、候補が出てから Enter で選ぶ（キーボードだけ）。 */
@@ -123,7 +135,7 @@ test('REQ-304・#547：自分のテンプレートを作り、診察で入れて
   // 診察で入れる。
   await openExam(page, visit)
   await field(page, 'S').fill('前から書いていた訴え（架空）')
-  const heights = async () => Promise.all((['S', 'O', 'A', 'P'] as const).map(async (l) => (await field(page, l).boundingBox())!.height))
+  const heights = () => fieldHeights(page, ['S', 'O', 'A', 'P'])
   const before = await heights()
   await page.getByRole('button', { name: 'テンプレート', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: 'テンプレートを記録に入れる' })
@@ -331,7 +343,7 @@ test('#547 の TV-3：引用4件の O と4欄に文を足した状態でも、O 
     const line = (await label.boundingBox())!.height
     expect(head).toBeLessThanOrEqual(line + 2)
   }
-  const heights = async () => Promise.all((['S', 'A', 'P'] as const).map(async (l) => (await field(page, l).boundingBox())!.height))
+  const heights = () => fieldHeights(page, ['S', 'A', 'P'])
   for (const height of [768, 660]) {
     await page.setViewportSize({ width: 1366, height })
     await oneLine()
