@@ -192,14 +192,19 @@ public sealed class CareFailureTests : CareTestBase
     public async Task HZ001_enrollment_of_inactive_deceased_ambiguous_or_missing_source_patient_is_rejected()
     {
         var c = await SetUpCareAsync();
+        // #557 から、登録には同じ患者の使える確かめが要る。使えない患者からは確かめの ID が出ない（Issue557 の EN-1）ので、
+        // 4人とも使えるうちに確かめ、確かめた後に連携元が変わった形にする（登録の手順が連携元を読み直して拒むことを見る）
+        await PutSourceAsync(c, PatientResource("pt-a", "P-0101"), PatientResource("pt-d", "P-0102"), PatientResource("pt-x1", "P-0103"), PatientResource("pt-m", "P-9999"));
+        var bodies = new List<JsonObject>();
+        foreach (var number in new[] { "P-0101", "P-0102", "P-0103", "P-9999" }) bodies.Add(await EnrollBodyAsync(await As(c.NurseA), number));
         await PutSourceAsync(c, PatientResource("pt-a", "P-0101", active: false), PatientResource("pt-d", "P-0102", deceased: true),
-            PatientResource("pt-x1", "P-0103"), PatientResource("pt-x2", "P-0103"));
+            PatientResource("pt-x2", "P-0103"), PatientResource("pt-m", "P-9998"));
         var before = await TablesRowCountAsync(c);
         // 設計メモ 6.5：鍵の患者がちょうど1人いて、active で死亡でなく、生年月日が一致するときだけ登録を作り、そうでなければ
         // 409 patient-confirmation-mismatch で何も書かない（8.5 にこの場合の別の符号はないので、同じ符号と読んだ）
-        foreach (var number in new[] { "P-0101", "P-0102", "P-0103", "P-9999" })
+        foreach (var body in bodies)
         {
-            var response = await EnrollAsync(c, number);
+            var response = await EnrollmentSteps.SendEnrollAsync(await As(c.NurseA), body);
             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
             Assert.EndsWith("patient-confirmation-mismatch", await ProblemCodeAsync(response), StringComparison.Ordinal);
         }
@@ -215,7 +220,11 @@ public sealed class CareFailureTests : CareTestBase
         var response = await (await As(c.NurseA)).PostAsync($"{Care}/enrollments", new JsonObject
         {
             ["patientKey"] = Key("P-0002", "https://example.invalid/fhir/sid/other-system"),
+            ["lookupId"] = EnrollmentSteps.IdOf(await EnrollmentSteps.UsableLookupAsync(await As(c.NurseA), Key("P-0002"))).ToString(), // 正しい番号の種類での確かめ
+            ["confirmedName"] = null,
+            ["confirmedKana"] = null,
             ["confirmedBirthDate"] = "1975-06-15",
+            ["confirmedGender"] = null,
             ["program"] = "diabetes",
         });
         Assert.False(response.IsSuccessStatusCode);

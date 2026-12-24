@@ -139,17 +139,48 @@ export function DialogPatient({
   sex,
   label = '対象の患者',
   marks,
+  strongIdentity = false,
 }: {
-  name: string
-  nameKana?: string
+  name: ReactNode
+  nameKana?: ReactNode
   patientNumber: ReactNode
-  birth: string
-  sex: string
+  birth: ReactNode
+  sex: ReactNode
   /** 枠の頭の言葉。画面の設計が「対象の患者：」の型（UW の 3.4）を決めた窓は、その形を渡す（#545 の戻す窓）。 */
   label?: string
   /** 帯2と同じ患者の印（同じ読みの患者ありなど。Mark で渡す）。窓のために患者を別に読まない（#848 の窓D5。DU-5）。 */
   marks?: ReactNode
+  /**
+   * 生年月日と患者IDも、氏名と同じ大きさ・太さで出す（同姓同名を見分けてから行う登録の窓。REQ-801 の2、care-enrollment.md 11.4）。
+   * 値の前に「生年月日」「患者ID」の言葉を小さく添え、2行に分ける。
+   */
+  strongIdentity?: boolean
 }) {
+  if (strongIdentity)
+    return (
+      <div className={`${styles.patient} ${styles.strong}`} data-part="dialog-patient">
+        <span className={styles.patientLabel}>{label}</span>
+        <div className={styles.strongLine}>
+          <span className={styles.patientName}>{name}</span>
+          {nameKana !== undefined && <span>{nameKana}</span>}
+          <span>
+            <span className={styles.strongKey}>性別</span>
+            {sex}
+          </span>
+        </div>
+        <div className={styles.strongLine}>
+          <span>
+            <span className={styles.strongKey}>生年月日</span>
+            <span className={styles.strongValue}>{birth}</span>
+          </span>
+          <span>
+            <span className={styles.strongKey}>患者ID</span>
+            <span className={styles.strongValue}>{patientNumber}</span>
+          </span>
+        </div>
+        {marks}
+      </div>
+    )
   return (
     <div className={styles.patient} data-part="dialog-patient">
       <span className={styles.patientLabel}>{label}</span>

@@ -36,6 +36,12 @@ public interface IStandardApiPatientReads
 
     /// <summary>渡した患者IDのうち、いまの医療機関にいる患者。</summary>
     Task<IReadOnlySet<PatientId>> ExistingAsync(IReadOnlyCollection<PatientId> ids, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 読み・生年月日（両方なら両方）が今の版と同じ患者の数（docs/specs/care-enrollment.md 5節、ADR-0062）。返すのは整数だけで、誰かは返さない。
+    /// 使われていない記録も数え、過去の版は数えない。どちらも渡さなければ例外（全員の数を返す口にしない）。
+    /// </summary>
+    Task<int> CountAsync(PatientReadingKey? reading, DateOnly? birthDate, CancellationToken cancellationToken);
 }
 
 internal sealed class StandardApiPatientReads(PatientQueries queries, IUnitOfWork unitOfWork) : IStandardApiPatientReads
@@ -103,6 +109,20 @@ internal sealed class StandardApiPatientReads(PatientQueries queries, IUnitOfWor
         await unitOfWork.BeginAsync(cancellationToken);
         var found = await queries.Db.Patients.AsNoTracking().Where(p => list.Contains(p.Id)).Select(p => p.Id).ToListAsync(cancellationToken);
         return found.ToHashSet();
+    }
+
+    public async Task<int> CountAsync(PatientReadingKey? reading, DateOnly? birthDate, CancellationToken cancellationToken)
+    {
+        var key = reading?.Value;
+        if ((reading is null && birthDate is null) || (reading is not null && key is null))
+        {
+            throw new ArgumentException("読みの鍵か生年月日のどちらかが要ります。", nameof(reading));
+        }
+
+        await unitOfWork.BeginAsync(cancellationToken);
+        return await queries.Current
+            .Where(v => (key == null || v.NameKanaKey == key) && (birthDate == null || v.BirthDate == birthDate))
+            .CountAsync(cancellationToken);
     }
 
     /// <summary>患者の行と今の版（版の番号の最も大きい行）を組にして読む。行は患者IDで組み合わせる（並びに頼らない）。</summary>

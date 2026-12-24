@@ -19,6 +19,7 @@ internal static class CareExportCatalog
         new("care.task_assignment", "care.task_assignment", "care/task_assignment.ndjson", "task_id, changed_at, id"),
         new("care.contact_attempt", "care.contact_attempt", "care/contact_attempt.ndjson", "task_id, recorded_at, id"),
         new("care.source_patient_lookup", "care.source_patient_lookup", "care/source_patient_lookup.ndjson", "id"),
+        new("care.enrollment_primary_staff_change", "care.enrollment_primary_staff_change", "care/enrollment_primary_staff_change.ndjson", "id"), // #557（care-enrollment.md 8.4）
     ];
 
     internal static IEnumerable<CareTable> Exported => Tables.Where(t => t.File is not null);

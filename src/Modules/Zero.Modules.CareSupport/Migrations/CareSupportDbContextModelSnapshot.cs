@@ -110,6 +110,57 @@ namespace Zero.Modules.CareSupport.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.CareSupport.EnrollmentPrimaryStaffChangeRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<Guid>("ChangedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by");
+
+                    b.Property<Guid>("EnrollmentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("enrollment_id");
+
+                    b.Property<int>("EnrollmentVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("enrollment_version");
+
+                    b.Property<Guid?>("FromStaffId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("from_staff_id");
+
+                    b.Property<Guid?>("ToStaffId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("to_staff_id");
+
+                    b.HasKey("TenantId", "Id")
+                        .HasName("pk_enrollment_primary_staff_change");
+
+                    b.HasIndex("TenantId", "EnrollmentId", "EnrollmentVersion")
+                        .IsUnique()
+                        .HasDatabaseName("ux_enrollment_primary_staff_change_version");
+
+                    b.ToTable("enrollment_primary_staff_change", "care", t =>
+                        {
+                            t.HasCheckConstraint("ck_enrollment_primary_staff_change_changed", "enrollment_version = 1 OR from_staff_id IS DISTINCT FROM to_staff_id");
+
+                            t.HasCheckConstraint("ck_enrollment_primary_staff_change_first", "enrollment_version <> 1 OR from_staff_id IS NULL");
+
+                            t.HasCheckConstraint("ck_enrollment_primary_staff_change_version", "enrollment_version >= 1");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.CareSupport.EnrollmentRow", b =>
                 {
                     b.Property<Guid>("TenantId")
@@ -119,6 +170,10 @@ namespace Zero.Modules.CareSupport.Migrations
                     b.Property<Guid>("Id")
                         .HasColumnType("uuid")
                         .HasColumnName("id");
+
+                    b.Property<Guid?>("ConfirmedLookupId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("confirmed_lookup_id");
 
                     b.Property<string>("EndNote")
                         .HasColumnType("text")
@@ -202,10 +257,17 @@ namespace Zero.Modules.CareSupport.Migrations
                     b.HasAlternateKey("TenantId", "Id", "PatientKeySystem", "PatientKeyValue")
                         .HasName("ak_enrollment_tenant_id_id_patient_key_system_patient_key_value");
 
+                    b.HasIndex("TenantId", "ConfirmedLookupId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_enrollment_confirmed_lookup");
+
                     b.HasIndex("TenantId", "PatientKeySystem", "PatientKeyValue", "Program")
                         .IsUnique()
                         .HasDatabaseName("ux_enrollment_active_per_patient_program")
                         .HasFilter("status = 'active'");
+
+                    b.HasIndex("TenantId", "ConfirmedLookupId", "PatientKeySystem", "PatientKeyValue", "StartedBy")
+                        .HasDatabaseName("ix_enrollment_tenant_id_confirmed_lookup_id_patient_key_system");
 
                     b.ToTable("enrollment", "care", t =>
                         {
@@ -491,14 +553,33 @@ namespace Zero.Modules.CareSupport.Migrations
                         .HasColumnType("text")
                         .HasColumnName("result");
 
+                    b.Property<int?>("SameBirthDateCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("same_birth_date_count");
+
+                    b.Property<int?>("SameKanaAndBirthDateCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("same_kana_and_birth_date_count");
+
+                    b.Property<int?>("SameKanaCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("same_kana_count");
+
                     b.HasKey("TenantId", "Id")
                         .HasName("pk_source_patient_lookup");
+
+                    b.HasAlternateKey("TenantId", "Id", "PatientKeySystem", "PatientKeyValue", "LookedUpBy")
+                        .HasName("ak_source_patient_lookup_key_and_staff");
 
                     b.HasIndex("TenantId", "PatientKeySystem", "PatientKeyValue", "LookedUpAt")
                         .HasDatabaseName("ix_source_patient_lookup_tenant_id_patient_key_system_patient_");
 
                     b.ToTable("source_patient_lookup", "care", t =>
                         {
+                            t.HasCheckConstraint("ck_source_patient_lookup_counts", "(same_kana_count IS NULL OR same_kana_count >= 0) AND (same_birth_date_count IS NULL OR same_birth_date_count >= 0) AND (same_kana_and_birth_date_count IS NULL OR same_kana_and_birth_date_count >= 0)");
+
+                            t.HasCheckConstraint("ck_source_patient_lookup_counts_readable", "result = 'readable' OR (same_kana_count IS NULL AND same_birth_date_count IS NULL AND same_kana_and_birth_date_count IS NULL)");
+
                             t.HasCheckConstraint("ck_source_patient_lookup_patient_key", "char_length(patient_key_system) BETWEEN 1 AND 200 AND patient_key_value ~ '^[0-9A-Za-z][0-9A-Za-z._-]{0,63}$'");
 
                             t.HasCheckConstraint("ck_source_patient_lookup_result", "result IN ('readable','not_found','ambiguous','inactive','deceased','key_system_mismatch','malformed','source_unavailable','not_configured')");
@@ -794,6 +875,26 @@ namespace Zero.Modules.CareSupport.Migrations
                         .HasPrincipalKey("TenantId", "TaskId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
                         .HasConstraintName("fk_contact_attempt_contact_attempt_tenant_id_task_id_entered_i");
+                });
+
+            modelBuilder.Entity("Zero.Modules.CareSupport.EnrollmentPrimaryStaffChangeRow", b =>
+                {
+                    b.HasOne("Zero.Modules.CareSupport.EnrollmentRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "EnrollmentId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fk_enrollment_primary_staff_change_enrollment");
+                });
+
+            modelBuilder.Entity("Zero.Modules.CareSupport.EnrollmentRow", b =>
+                {
+                    b.HasOne("Zero.Modules.CareSupport.SourcePatientLookupRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ConfirmedLookupId", "PatientKeySystem", "PatientKeyValue", "StartedBy")
+                        .HasPrincipalKey("TenantId", "Id", "PatientKeySystem", "PatientKeyValue", "LookedUpBy")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .HasConstraintName("fk_enrollment_confirmed_lookup");
                 });
 
             modelBuilder.Entity("Zero.Modules.CareSupport.TaskAssignmentRow", b =>

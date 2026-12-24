@@ -75,6 +75,36 @@ public sealed class FhirRestClinicalSource : IClinicalSource
         return LookupOf(SearchSetOf(response, "Patient"), key);
     }
 
+    public async Task<int> CountSimilarPatientsAsync(string? kana, DateOnly? birthDate, CancellationToken cancellationToken)
+    {
+        if (kana is null && birthDate is null)
+        {
+            throw new ArgumentException("読みか生年月日のどちらかが要ります。", nameof(kana));
+        }
+
+        var parameters = new List<KeyValuePair<string, string>>(3);
+        if (kana is not null)
+        {
+            parameters.Add(new("phonetic", FhirSearchValues.Escape(kana)));
+        }
+
+        if (birthDate is { } birth)
+        {
+            parameters.Add(new("birthdate", birth.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
+        }
+
+        parameters.Add(new("_summary", "count"));
+
+        // 束には入れない（本体が束での件数の検索を断る。care-enrollment.md 5節）。
+        var bundle = SearchSetOf(await _port.ReadAsync(new FhirReadRequest("Patient", null, parameters), cancellationToken), "Patient");
+        if (bundle.Entry.Count != 0 || bundle.Total is not { } total || total < 0)
+        {
+            throw new ClinicalSourceUnavailableException("連携元の件数の検索の応答が、件数だけの形ではありません。");
+        }
+
+        return total;
+    }
+
     public async Task<IReadOnlyList<AppointmentFact>> ReadAppointmentsAsync(SourcePatientHandle patient, DateOnly since, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(patient);

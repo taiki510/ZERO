@@ -62,7 +62,7 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
                 : Single(request, new EntryResult(200, FhirConversion.Capability(), 0));
         }
 
-        var results = await ExecuteAsync(client, [request], currentTenant, staff, cancellationToken);
+        var results = await ExecuteAsync(client, [request], batch: false, currentTenant, staff, cancellationToken);
         return Single(request, results?[0] ?? Failure(503, "transient", TransientMessage));
     }
 
@@ -99,7 +99,7 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
             return BatchFailure(entries, started, 422, "too-costly", $"束の entry が {MaxBatchEntries} 個を超えます。束を分けてください（切り詰めて読むことはしません）。");
         }
 
-        var results = await ExecuteAsync(client, entries, currentTenant, staff, cancellationToken);
+        var results = await ExecuteAsync(client, entries, batch: true, currentTenant, staff, cancellationToken);
         if (results is null)
         {
             return BatchFailure(entries, started, 503, "transient", TransientMessage);
@@ -113,7 +113,8 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
     /// 1件の読みと束の共通の処理（fhir-read-batch.md 6.3節の3〜8）。entry ごとの結果を要求の並びで返す。
     /// 時間切れ・DB の失敗・監査が書けないときは null（呼ぶ側が 503 にする。成功の監査は残らない。ADR-0012）。呼んだ側の取り消しには従う（例外）。
     /// </summary>
-    private async Task<EntryResult[]?> ExecuteAsync(FhirClient client, IReadOnlyList<FhirReadRequest> requests, TenantId currentTenant, StaffId staff, CancellationToken cancellationToken)
+    private async Task<EntryResult[]?> ExecuteAsync(
+        FhirClient client, IReadOnlyList<FhirReadRequest> requests, bool batch, TenantId currentTenant, StaffId staff, CancellationToken cancellationToken)
     {
         var results = new EntryResult?[requests.Count];
         var queries = new FhirQuery?[requests.Count];
@@ -129,6 +130,11 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
             else if (query.Kind == FhirQueryKind.Metadata)
             {
                 results[i] = Failure(400, "invalid", "機能の宣言（metadata）は束の entry にできません。");
+            }
+            else if (batch && query.Kind == FhirQueryKind.PatientCount)
+            {
+                // 束は「患者ごとの読みを並べたもの」。患者を1人に絞らない件数の検索は、1件の読みだけで受ける（care-enrollment.md 5節、ADR-0062）。
+                results[i] = Failure(400, "invalid", "件数だけの患者の検索は束の entry にできません。");
             }
             else
             {
@@ -354,6 +360,13 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
 
                     break;
 
+                case FhirQueryKind.PatientCount:
+                    // 監査には、検索の値も件数も患者も入れない（care-enrollment.md 5節）。応答は件数だけで、リソースは返さない（ログの件数は、返したリソースの数の 0）。
+                    var total = await patients.CountAsync(query.Reading, query.BirthDate, ct);
+                    audits[i] = new AuditEvent(AuditAction.FhirPatientCounted, AuditOutcome.Succeeded);
+                    results[i] = new EntryResult(200, FhirConversion.CountOnly(total), 0);
+                    break;
+
                 default:
                 {
                     var patient = query.Patient!.Value;
@@ -439,6 +452,7 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
     {
         FhirQueryKind.PatientRead => AuditAction.FhirPatientRead,
         FhirQueryKind.PatientByNumber => AuditAction.FhirPatientSearched,
+        FhirQueryKind.PatientCount => AuditAction.FhirPatientCounted,
         FhirQueryKind.AppointmentSearch => AuditAction.FhirAppointmentsSearched,
         FhirQueryKind.EncounterSearch => AuditAction.FhirEncountersSearched,
         FhirQueryKind.ServiceRequestSearch => AuditAction.FhirServiceRequestsSearched,
