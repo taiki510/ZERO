@@ -80,6 +80,7 @@ import { NutritionReadScreen } from '../nutritionRecords/NutritionReadScreen'
 import { NutritionRecordScreen, type NutritionEntry } from '../nutritionRecords/NutritionRecordScreen'
 import { NutritionUnreadScreen, type OpenNutritionRecord } from '../nutritionRecords/NutritionUnreadScreen'
 import { NutritionRequestScreen } from '../nutritionRequests/NutritionRequestScreen'
+import { QuestionnaireScreen } from '../questionnaires/QuestionnaireScreen'
 import { NutritionWorklistScreen, type OpenNutritionRequest } from '../nutritionRequests/NutritionWorklistScreen'
 
 type Props = {
@@ -110,6 +111,7 @@ type View =
   | 'links'
   | 'exam'
   | 'preinterview'
+  | 'questionnaire'
   | 'billing'
   | 'history'
   | 'receiptVisits'
@@ -200,6 +202,9 @@ const PERM = {
   preinterviewInterview: 'preinterview.record',
   /** 予診を読む（どちらかの権限。管理栄養士は身長・体重だけが返る）。 */
   preinterviewRead: 'preinterview.record.height_weight.view',
+  /** 問診の取り込みと確認（画面Q。questionnaire-intake.md 8節・17.13）。書き込みは医事職員・看護師・医師、読むだけは管理栄養士も。 */
+  questionnaireWrite: 'questionnaire.import',
+  questionnaireRead: 'questionnaire.import.view',
   /** 本日の検査（段L5。lab-orders-ui.md 9節）を見る。医師・看護師。 */
   specimenCollectView: 'specimen.collect.view',
   /** 今の病名を読む（段D6。diseases-ui.md 14.6）。看護師・管理栄養士。医師は診察画面の面D1 を使う。 */
@@ -353,6 +358,16 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 会計連携（画面B。visit-flow.md 14.8節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [billing, setBilling] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [preinterview, setPreinterview] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
+  /** 問診（画面Q。questionnaire-intake.md 17節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
+  const [questionnaire, setQuestionnaire] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
+  const [questionnaireDirty, setQuestionnaireDirty] = useState(false)
+  /** 左の列の「問診（未確認）」に出す確認の状態。問診を読んでいる画面（画面Q・診察画面）が知らせ、離れたら消す（古い状態を残さない）。 */
+  const [questionnaireStatus, setQuestionnaireStatus] = useState<string | null>(null)
+  /**
+   * 栄養指導の一覧の行から患者を開いた回の、その行の本日の受付（管理栄養士が問診を読む入口。#546 のコメント 5）。
+   * token は患者を開いた回の印で、別の回（別の患者・開き直し・一覧以外からの開き方）には当てない（HZ-006・HZ-601）。
+   */
+  const [nutritionEncounter, setNutritionEncounter] = useState<{ token: number; patientId: PatientId; encounterId: string } | null>(null)
   /**
    * 処方箋の画面（PS。prescription-slips.md 17.1）で開いている受付。帯2の患者の受付だけで、別の患者を開いたら閉じる。
    * prescriptionId は選んでおく処方、back は開いた元の一覧（見出しに戻るボタンを出す）、n は開き直しの印。
@@ -522,6 +537,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     const keep = <T extends { encounterId: string }>(s: T | null): T | null => (s !== null && s.encounterId === encounterId ? s : null)
     setExam(keep)
     setPreinterview(keep)
+    setQuestionnaire(keep)
     setBilling(keep)
     setSlips(keep)
   }, [])
@@ -538,6 +554,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     setNutritionOpen(null)
     setNutritionRecord(null)
     setNutritionReading(null)
+    setNutritionEncounter(null)
   }, [keepEncounterScreens])
 
   /** 患者を開く（2.2節）。開けたら true。理由の段で［やめる］を選んだら false で、前の患者のまま。 */
@@ -595,6 +612,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         setNutritionOpen(null)
         setNutritionRecord(null)
         setNutritionReading(null)
+        setNutritionEncounter(null)
         setNotices(after?.notices ?? [])
         setCompare(after?.compare ?? false)
         // 結び付ける予約は、開いた患者が予約の患者と同じときだけ渡す（違えば渡さない。サーバーも 409 で止める）。
@@ -602,6 +620,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         // 次回の目安のもとの受付も、開いた患者のものだけを渡す（違えば渡さない。サーバーも 409 で止める。HZ-550）。
         setBookFrom(after?.bookFrom !== undefined && after.bookFrom.patientId === result.detail.patientId ? { token, source: after.bookFrom } : null)
         setPatientDirty(false)
+        setQuestionnaireDirty(false)
         discardInsuranceInput()
         setView('patient')
         return true
@@ -877,6 +896,20 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         return
       }
+      // 画面Q（問診）の書き写しの書きかけ（自動では保存しない。questionnaire-intake.md 17.11、UI-3-8）。
+      if (view === 'questionnaire' && questionnaireDirty && opened !== null) {
+        const input = `${opened.detail.name}さんの問診に、保存していない入力があります。`
+        setLeavePrompt({
+          action,
+          message:
+            action === 'logout' ? `${input}入力を捨ててログアウトしますか。` : target === undefined ? `${input}入力を捨てて別の画面に移りますか。` : `${input}入力を捨てて${opened.detail.name}さんの画面を閉じ、${target}を開きますか。`,
+          proceed: () => {
+            setQuestionnaireDirty(false)
+            proceed()
+          },
+        })
+        return
+      }
       // 結果への対応（LF2）の連絡の試みの書きかけ（自動では保存しない。PR #1047 の臨床安全 E2）。
       if (view === 'labFollowUps' && followUpDirty !== false && opened !== null) {
         const leave = target === undefined ? (action === 'logout' ? 'ログアウトすると' : '離れると') : `${opened.detail.name}さんの画面を閉じて${target}を開くと`
@@ -945,7 +978,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       leaveRest()
     },
-    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty, followUpDirty, templatesDirty, nutritionDirty, preinterviewDirty],
+    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty, questionnaireDirty, followUpDirty, templatesDirty, nutritionDirty, preinterviewDirty],
   )
 
   /**
@@ -1144,7 +1177,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     guard(() => {
       void openPatient(target.patientId, target.identity).then((ok) => {
         if (!ok) return
-        setNutritionOpen({ token: openedToken.current, nutritionRequestId: target.nutritionRequestId, n: ++nutritionRound.current })
+        const token = openedToken.current
+        setNutritionOpen({ token, nutritionRequestId: target.nutritionRequestId, n: ++nutritionRound.current })
+        setNutritionEncounter(target.encounterId === null ? null : { token, patientId: target.patientId, encounterId: target.encounterId })
         setView('nutritionRequest')
       })
     }, `${target.name}さん`)
@@ -1202,6 +1237,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     onLock()
   }
 
+  /** 栄養指導の一覧の行から患者を開く：行に本日の受付があれば、その受付を開いた回の印と一緒に覚える（問診の入口。#546 のコメント 5）。 */
+  const openNutritionPatient = (row: IdentityRow, encounterId: string | null) => {
+    guard(() => {
+      void openPatient(row.patientId, identityText(row)).then((ok) => {
+        if (ok) setNutritionEncounter(encounterId === null ? null : { token: openedToken.current, patientId: row.patientId, encounterId })
+      })
+    }, `${row.name}さん`)
+  }
+
   /** 受付一覧の行から予診の画面を開く（#531）：患者を開く口をそのまま通し、開けたらその受付の予診の面にする。 */
   const openPreinterview = (row: EncounterRow) => {
     guard(() => {
@@ -1210,6 +1254,18 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         setPreinterview({ encounterId: row.encounterId, patientId: row.patientId })
         setEncounterTime({ encounterId: row.encounterId, patientId: row.patientId, acceptedAt: row.acceptedAt })
         setView('preinterview')
+      })
+    }, row.name !== null ? `${row.name}さん` : identityText(row))
+  }
+
+  /** 受付一覧の行から問診（画面Q）を開く（questionnaire-intake.md 17.2）：患者を開く口をそのまま通し、開けたらその受付の問診にする。 */
+  const openQuestionnaire = (row: EncounterRow) => {
+    guard(() => {
+      void openPatient(row.patientId, identityText(row), { encounterId: row.encounterId }).then((ok) => {
+        if (!ok) return
+        setQuestionnaire({ encounterId: row.encounterId, patientId: row.patientId })
+        setEncounterTime({ encounterId: row.encounterId, patientId: row.patientId, acceptedAt: row.acceptedAt })
+        setView('questionnaire')
       })
     }, row.name !== null ? `${row.name}さん` : identityText(row))
   }
@@ -1534,16 +1590,22 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       </li>
     ) : null
   // 開いている患者の組の、受付の画面（帯2の患者の受付だけ。別の患者の受付は出さない。UI-3-7。experience-design.md 3.3）。
-  // 4つは keepEncounterScreens でいつも同じ1つの受付のものだけになる（別の受付の画面は開いたときに捨てる）。
+  // 5つは keepEncounterScreens でいつも同じ1つの受付のものだけになる（別の受付の画面は開いたときに捨てる）。
   const examHere = opened !== null && exam !== null && exam.patientId === opened.ref.patientId
   const preinterviewHere = opened !== null && preinterview !== null && preinterview.patientId === opened.ref.patientId
   const billingHere = opened !== null && billing !== null && billing.patientId === opened.ref.patientId
-  const slipsHere = opened !== null && slips !== null && slips.patientId === opened.ref.patientId
-  const hereEncounter = examHere ? exam : preinterviewHere ? preinterview : billingHere ? billing : slipsHere ? slips : null
+  const questionnaireHere = opened !== null && questionnaire !== null && questionnaire.patientId === opened.ref.patientId
+  /** 栄養指導の一覧から開いた回の、本日の受付（受付を名指しして開いた画面があれば、そちらを使う）。 */
+  const nutritionEncounterHere =
+    opened !== null && !questionnaireHere && nutritionEncounter !== null && nutritionEncounter.token === opened.token && nutritionEncounter.patientId === opened.ref.patientId ? nutritionEncounter : null
+  const questionnaireOf = questionnaireHere ? questionnaire : nutritionEncounterHere
+  const questionnaireLabel = questionnaireStatus === null ? '問診' : `問診（${questionnaireStatus}）`
   /** 開いている患者の回で開いた、栄養指導の依頼（別の患者・別の回のものは出さない）。 */
   const nutritionHere = opened !== null && nutritionOpen !== null && nutritionOpen.token === opened.token ? nutritionOpen : null
   const nutritionRecordHere = opened !== null && nutritionRecord !== null && nutritionRecord.token === opened.token ? nutritionRecord : null
   const nutritionReadingHere = opened !== null && nutritionReading !== null && nutritionReading.token === opened.token ? nutritionReading : null
+  const slipsHere = opened !== null && slips !== null && slips.patientId === opened.ref.patientId
+  const hereEncounter = examHere ? exam : preinterviewHere ? preinterview : questionnaireHere ? questionnaire : billingHere ? billing : slipsHere ? slips : null
   const hereTime = hereEncounter !== null && encounterTime !== null && encounterTime.encounterId === hereEncounter.encounterId && encounterTime.patientId === hereEncounter.patientId ? encounterTime.acceptedAt : null
   const encounterHeading =
     hereTime === null
@@ -1586,7 +1648,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     const item = current.getBoundingClientRect()
     if (item.top < area.top) navEl.scrollTop -= area.top - item.top
     else if (item.bottom > area.bottom) navEl.scrollTop += Math.min(item.bottom - area.bottom, item.top - area.top)
-  }, [view, labPending.scope, followUpList.scope, opened?.token, labCount, followUpCount, unmatchedCount, reviewCount, slipCount, examHere, preinterviewHere, billingHere, slipsHere, encounterHeading, nutritionReadingHere, nutritionUnread])
+  }, [view, labPending.scope, followUpList.scope, opened?.token, labCount, followUpCount, unmatchedCount, reviewCount, slipCount, examHere, preinterviewHere, questionnaireHere, questionnaireStatus, billingHere, slipsHere, encounterHeading, nutritionReadingHere, nutritionUnread, nutritionEncounterHere])
 
   /** ［この知らせを閉じる］：押したボタンは知らせと一緒に消えるので、今出ている画面の見出しに移す（UI-7-6）。どの画面でも出る知らせなので、見出しは本体から探す。 */
   const mainRef = useRef<HTMLElement>(null)
@@ -1783,6 +1845,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                       <span className={`${styles.groupTitle} ${styles.subGroupTitle}`}>{encounterHeading}</span>
                       <ul className={`${styles.list} ${styles.indent}`}>
                         {preinterviewHere && navItem('preinterview', '予診', PERM.preinterviewRecord)}
+                        {questionnaireHere && navItem('questionnaire', questionnaireLabel, PERM.questionnaireRead)}
                         {examHere && navItem('exam', '診察', PERM.read)}
                         {billingHere && navItem('billing', '会計連携', PERM.billing)}
                         {/* 処方箋は、処方の有無によらずいつも出す（院内へ訂正した後も、古い紙の始末の入口を消さない。17.1 の3） */}
@@ -1803,6 +1866,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                           </li>
                         )}
                       </ul>
+                    </li>
+                  )}
+                  {/* 栄養指導の一覧から開いた患者の、本日の受付の問診（#546 のコメント 5）。受付の時刻は読まない（管理栄養士に受付の読みの権限がない） */}
+                  {nutritionEncounterHere !== null && can(PERM.questionnaireRead) && (
+                    <li>
+                      <span className={`${styles.groupTitle} ${styles.subGroupTitle}`}>本日の受付</span>
+                      <ul className={`${styles.list} ${styles.indent}`}>{navItem('questionnaire', questionnaireLabel, PERM.questionnaireRead)}</ul>
                     </li>
                   )}
                   {/* 栄養指導（N。nutrition-records.md 15.1）：管理栄養士にはいつも出す。依頼の画面（NQ1）を開いている間も、この項目を今の場所とする */}
@@ -1845,7 +1915,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'recordTemplates' || view === 'slips' || view === 'slipAttention' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          <main ref={mainRef} className={view === 'exam' || view === 'questionnaire' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'recordTemplates' || view === 'slips' || view === 'slipAttention' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
@@ -1864,6 +1934,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   onOpenExam={openExam}
                   onOpenPreinterview={openPreinterview}
                   onOpenBilling={openBilling}
+                  onOpenQuestionnaire={openQuestionnaire}
                   onBookNext={openBookNext}
                   slips={showsSlips ? { count: slipCount, onReread: loadSlipCount, onOpenAttention: () => go('slipAttention'), onOpen: openSlips } : null}
                 />
@@ -1911,7 +1982,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               ))}
             {view === 'unbooked' &&
               (can(PERM.appointments) ? <UnbookedListScreen onOpenPatient={openRow} onBookNext={openBookNext} /> : denied)}
-            {view === 'nutritionList' && (can(PERM.nutrition) ? <NutritionWorklistScreen onOpenRequest={openNutritionRequest} onOpenPatient={openRow} /> : denied)}
+            {view === 'nutritionList' && (can(PERM.nutrition) ? <NutritionWorklistScreen onOpenRequest={openNutritionRequest} onOpenPatient={openNutritionPatient} /> : denied)}
             {view === 'nutritionRequest' &&
               opened !== null &&
               nutritionHere !== null &&
@@ -2175,6 +2246,20 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 allergyLook={allergyLook(allergy.view)}
                 onRereadAllergy={() => rereadAllergy('R2')}
                 accessReason={opened.ref.accessReason}
+                questionnaire={
+                  can(PERM.questionnaireRead)
+                    ? {
+                        onOpen: () => {
+                          const { encounterId, patientId } = exam
+                          guard(() => {
+                            setQuestionnaire({ encounterId, patientId })
+                            setView('questionnaire')
+                          }, undefined, 'move', true)
+                        },
+                        onStatus: setQuestionnaireStatus,
+                      }
+                    : undefined
+                }
                 background={
                   <MedicalSectionView
                     who={{ patientId: opened.ref.patientId, name: opened.detail.name, patientNumber: opened.detail.patientNumber, accessReason: opened.ref.accessReason }}
@@ -2226,6 +2311,25 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     </button>
                   </div>
                 </section>
+              ) : (
+                denied
+              ))}
+            {view === 'questionnaire' &&
+              questionnaireOf !== null &&
+              opened !== null &&
+              (can(PERM.questionnaireRead) ? (
+                <QuestionnaireScreen
+                  key={`${questionnaireOf.encounterId}:${opened.token}`}
+                  encounterId={questionnaireOf.encounterId}
+                  patient={opened.detail}
+                  accessReason={opened.ref.accessReason}
+                  canWrite={can(PERM.questionnaireWrite)}
+                  fromNutrition={!questionnaireHere}
+                  me={{ staffId: session.staffId, displayName: session.displayName }}
+                  onBack={() => go(questionnaireHere ? 'reception' : 'nutritionList')}
+                  onDirtyChange={setQuestionnaireDirty}
+                  onStatus={setQuestionnaireStatus}
+                />
               ) : (
                 denied
               ))}
