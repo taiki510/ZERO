@@ -68,6 +68,7 @@
             <dt>注意点</dt><dd>架空血糖降下薬X を服用中。低血糖のときの対処は医師から説明済み。</dd>
           </dl>
           <h2>身長・体重と検査の値 <span class="sub">項目ごとに新しい順に3回</span></h2>
+          <p class="sub">基準範囲・検査会社の印は、この表に出していません。</p>
           <table class="rows ng-values" aria-label="身長・体重と検査の値">
             <tbody>
               <tr><th scope="row">体重（kg）<span class="row2">予診</span></th><td class="num">58.4<span class="row2">本日 12/12</span></td><td class="num">58.0<span class="row2">11/14</span></td><td class="num">57.1<span class="row2">10/17</span></td></tr>
@@ -87,7 +88,7 @@
           <p><button class="quiet">過去の栄養指導をすべて見る</button></p>
           </section>
           <section class="ng-col" aria-label="この受付の栄養指導の記録">
-            <div class="notice success" role="status"><b>完了</b><span>訂正を確定しました（11:20）。依頼した医師の画面に「訂正あり（未読）」と出ます。</span></div>
+            <div class="notice success" role="status"><b>完了</b><span>訂正を確定しました（11:20）。依頼した医師の画面に、未読の記録として出ます。</span></div>
             <article class="ng-card" aria-label="栄養指導の記録">
               <div class="ng-head"><span class="state confirmed">確定</span> <span class="state">訂正あり（第2版）</span> <span class="sub">架空 栄子 12/12 11:20</span><span class="spacer"></span><button class="quiet">版を見る</button><button class="quiet">訂正する</button><button class="quiet">取消にする</button></div>
               <p class="ng-line"><span><span class="k">指導を始めた時刻</span><span class="mono">2026/12/12 10:40</span></span><span><span class="k">時間</span>30分</span><span><span class="k">形</span>個別</span><span><span class="k">書いた人</span>架空 栄子</span></p>
@@ -122,7 +123,7 @@
       <h2 id="t" tabindex="-1">栄養指導の記録を取消にする</h2>
       <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女</div>
       <div class="ctx">本日 09:55 受付　糖尿病内科　担当 架空 一郎</div>
-      <p>次の記録を取消にします。取消は元に戻せません。記録は「取消」の印を付けて残ります。依頼した医師の画面に「取消」と出ます。別の患者に書いていたときは、取消の後、正しい患者を開いて新しく書いてください。</p>
+      <p>次の記録を取消にします。取消は元に戻せません。記録は「取消」の印を付けて残ります。依頼した医師がこの記録を読んでいたときは、医師の画面に「取消」と出ます。別の患者に書いていたときは、取消の後、正しい患者を開いて新しく書いてください。</p>
       <div class="dialog-body">
         <p class="ng-line"><span>指導を始めた時刻 <span class="mono">2026/12/12 10:40</span></span><span>30分</span><span>個別</span><span>依頼：架空 一郎（12/12 10:21 確定）</span></p>
         <hr class="soft">
@@ -133,7 +134,7 @@
           <dt>P</dt><dd>夕方の間食を、本人が選んだ2品に置き換えてみる。外食は定食の店を1つ試す。</dd>
         </dl>
       </div>
-      <div><label for="v">取消の理由（必須）</label><textarea id="v" rows="2"></textarea></div>
+      <div><label for="v">取消の理由（必須）</label><p class="sub">取り違えた相手の患者の氏名・患者IDを書かないでください（理由は、この患者の記録を読める職員に見えます）。</p><textarea id="v" rows="2"></textarea></div>
       <p class="cannot">取消の理由を入れてください</p>
       <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy is-disabled" disabled>取消にする</button></div>
     </div>
