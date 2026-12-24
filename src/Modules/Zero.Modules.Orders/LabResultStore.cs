@@ -30,6 +30,12 @@ internal sealed record LabOrderMatchFacts(Guid Id, Guid PatientId, Guid Encounte
     public bool Finalized => CurrentAuthor is not null || Cancelled;
 }
 
+/// <summary>拒んだ取り込みの1行（5.5・7.1）。</summary>
+internal sealed record LabImportRejectionRow(Guid Id, string Code, int? Line, string? Field, string? AccessionNo, Guid RejectedBy, DateTimeOffset RejectedAt);
+
+/// <summary>結び付けが指す検査の指示の、診療日・今の版の書き手・検査の名前（7.7）。</summary>
+internal sealed record LinkedLabOrder(DateOnly ServiceDate, Guid Author, IReadOnlyList<string> TestNames);
+
 /// <summary>照合できなかった一覧の1行（7.3）。</summary>
 internal sealed record UnmatchedReportRow(LabReportRow Report, string SourceName, DateTimeOffset ImportedAt, string ItemNames, bool HasUrgentFlag, bool HasAbnormalFlag,
     DateTimeOffset? UnlinkedAt, LabBlockedMark? Blocked);
@@ -161,6 +167,14 @@ internal sealed partial class LabResultStore(PrescriptionStore db)
             VALUES (@t, @i, @c, @l::integer, @f::text, @a::text, @size::integer, @sha::bytea, @by, now())
             """, ct, ("t", TenantId), ("i", id), ("c", code), ("l", line), ("f", field), ("a", accessionNo), ("size", fileSize), ("sha", fileSha256),
             ("by", CurrentStaff.Value));
+
+    /// <summary>拒んだ取り込みの行（新しい順。7.1）。ファイルの大きさ・要約値は出さない（調べるときに DB で見る）。</summary>
+    public Task<List<LabImportRejectionRow>> ImportRejectionsAsync(int limit, CancellationToken ct) =>
+        db.QueryAsync("""
+            SELECT j.id, j.code, j.line_no, j.field_name, j.accession_no, j.rejected_by, j.rejected_at FROM orders.lab_result_import_rejection j
+            ORDER BY j.rejected_at DESC, j.id LIMIT @l
+            """, r => new LabImportRejectionRow(r.GetGuid(0), r.GetString(1), Nullable<int>(r, 2), NullableString(r, 3), NullableString(r, 4), r.GetGuid(5),
+            r.GetFieldValue<DateTimeOffset>(6)), ct, ("l", limit));
 
     // ---- 報告と値（5.3） ----
 
@@ -353,6 +367,34 @@ internal sealed partial class LabResultStore(PrescriptionStore db)
             LIMIT 50
             """, r => (r.GetGuid(0), r.GetFieldValue<DateOnly>(1), r.GetGuid(2), r.GetString(3)), ct, ("p", patient));
 
+    /// <summary>
+    /// 結び付けが指す検査の指示（7.7 の links[].order）：診療日と、今の版の書き手・検査の名前。取り消した指示も、取り消す前の最後の版で返す
+    /// （結び付けを取り消した後に指示が取り消されても、前の結び付けが何を指していたかを読めるように）。
+    /// </summary>
+    public async Task<Dictionary<Guid, LinkedLabOrder>> LinkedOrdersAsync(IReadOnlyCollection<Guid> orders, CancellationToken ct)
+    {
+        var result = new Dictionary<Guid, LinkedLabOrder>();
+        if (orders.Count == 0)
+        {
+            return result;
+        }
+
+        await using var batch = await BatchAsync("""
+            SELECT o.id, o.service_date, v.author,
+                ARRAY(SELECT i.test_name FROM orders.lab_order_item i WHERE i.tenant_id = v.tenant_id AND i.content_id = v.content_id ORDER BY i.item_no)
+            FROM orders.lab_order o JOIN orders.lab_order_version v ON v.tenant_id = o.tenant_id AND v.lab_order_id = o.id
+            WHERE o.id = ANY(@o)
+              AND NOT EXISTS (SELECT 1 FROM orders.lab_order_version n WHERE n.tenant_id = v.tenant_id AND n.supersedes_version_id = v.id)
+            """, ct, Array("o", NpgsqlDbType.Uuid, orders.ToArray()));
+        await using var reader = await batch.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            result[reader.GetGuid(0)] = new LinkedLabOrder(reader.GetFieldValue<DateOnly>(1), reader.GetGuid(2), reader.GetFieldValue<string[]>(3));
+        }
+
+        return result;
+    }
+
     /// <summary>生きている結び付けが1つ以上ある指示（6.5 の「結果あり」）。</summary>
     public async Task<HashSet<Guid>> OrdersWithLiveResultsAsync(IReadOnlyCollection<Guid> orders, CancellationToken ct)
     {
@@ -378,17 +420,39 @@ internal sealed partial class LabResultStore(PrescriptionStore db)
     /// <summary>取消のない結び付け（今の結び付け。5.4 の CurrentLabReportLinks の条件）。l は orders.lab_result_link。</summary>
     internal const string LiveLinkCondition = "NOT EXISTS (SELECT 1 FROM orders.lab_result_unlink u WHERE u.tenant_id = l.tenant_id AND u.link_id = l.id)";
 
-    // ---- 照合できなかった一覧（7.3） ----
+    /// <summary>生きている結び付けがある報告。r は orders.lab_report。</summary>
+    private const string HasLiveLink =
+        $"EXISTS (SELECT 1 FROM orders.lab_result_link l WHERE l.tenant_id = r.tenant_id AND l.report_id = r.id AND {LiveLinkCondition})";
+
+    // ---- 照合できなかった一覧（7.3）と件数（7.9） ----
+
+    /// <summary>照合できなかった報告（生きている結び付けのない報告）と、緊急の印の有無。一覧（7.3）と件数だけの口（7.9）が、同じ数え方になるように通る。</summary>
+    private const string OpenReport = $"""
+        SELECT r.*, EXISTS (SELECT 1 FROM {CurrentValuesOfReport} x WHERE x.lab_flag IN ('P','HH','LL')) AS urgent
+        FROM orders.lab_report r
+        WHERE NOT {HasLiveLink}
+        """;
+
+    /// <summary>照合できなかった報告の数と、そのうち緊急の印を含む数だけ（7.9）。</summary>
+    public async Task<(long Total, long Urgent)> UnmatchedCountAsync(CancellationToken ct) =>
+        (await db.QueryAsync($"SELECT count(*), count(*) FILTER (WHERE o.urgent) FROM ({OpenReport}) o", r => (r.GetInt64(0), r.GetInt64(1)), ct)).Single();
+
+    /// <summary>受付番号が完全に一致する報告（7.10）：報告 ID・検査会社の名前・採取日・今結び付いているか。同じ番号が検査会社ごとにありうる。</summary>
+    public Task<List<(Guid ReportId, string SourceName, DateOnly CollectedOn, bool Linked)>> ReportsByAccessionAsync(string accessionNo, CancellationToken ct) =>
+        db.QueryAsync($"""
+            SELECT r.id, s.name, r.collected_on, {HasLiveLink}
+            FROM orders.lab_result_source s JOIN orders.lab_report r ON r.tenant_id = s.tenant_id AND r.source_id = s.id
+            WHERE r.accession_no = @a
+            ORDER BY r.collected_on DESC, s.name, r.id
+            """, r => (r.GetGuid(0), r.GetString(1), r.GetFieldValue<DateOnly>(2), r.GetBoolean(3)), ct, ("a", accessionNo));
 
     public async Task<(long Total, long Urgent, List<UnmatchedReportRow> Items)> UnmatchedAsync(int limit, CancellationToken ct)
     {
         var rows = await db.QueryAsync($"""
             WITH open_report AS (
                 SELECT r.*,
-                    EXISTS (SELECT 1 FROM {CurrentValuesOfReport} x WHERE x.lab_flag IN ('P','HH','LL')) AS urgent,
                     EXISTS (SELECT 1 FROM {CurrentValuesOfReport} x WHERE x.lab_flag IN ('H','L','A')) AS abnormal
-                FROM orders.lab_report r
-                WHERE NOT EXISTS (SELECT 1 FROM orders.lab_result_link l WHERE l.tenant_id = r.tenant_id AND l.report_id = r.id AND {LiveLinkCondition})
+                FROM ({OpenReport}) r
             )
             SELECT {ReportColumns}, s.name, i.imported_at,
                 (SELECT string_agg(x.item_name, '・' ORDER BY x.item_no) FROM {CurrentValuesOfReport} x),

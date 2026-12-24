@@ -254,6 +254,10 @@ public sealed partial class AuditAction
     public static readonly AuditAction LabReportLinked = Define("lab_report.linked", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction LabReportUnlinked = Define("lab_report.unlinked", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction LabReportsUnmatchedViewed = Define("lab_reports.unmatched_viewed", ChainKind.Audit);
+
+    /// <summary>生きている結び付けのない報告（一度も結び付いていない・取り消した後）を読んだ。患者IDなし、対象は報告（#1092。questionnaire.unlinked_viewed と同じ形）。</summary>
+    public static readonly AuditAction LabReportUnlinkedViewed = Define("lab_report.unlinked_viewed", ChainKind.Audit);
+
     // 検査結果の確認（#534、docs/specs/lab-results-review.md 8節）。対象は報告。値・氏名・理由の文字は入れない。
     // 訂正は、生きている結び付けがあるときだけ患者を持つ（照合できなかった報告の訂正もある）。未確認の一覧の読みは複数の患者を出すので患者を持たない。
     public static readonly AuditAction LabReportReviewed = Define("lab_report.reviewed", ChainKind.Audit, requiresPatient: true);
