@@ -387,6 +387,35 @@ describe('書きかけがあっても、確定した記録の訂正・取消に�
     expect(w.records[0]!.versions.map((v) => [v.versionNumber, v.plan, v.correctionReason])).toEqual([[1, 'P欄【直す】', null], [2, '直した計画', '架空の書き誤り']])
     expect(squash(card('直した計画').textContent)).toContain('訂正あり（第2版）')
   })
+
+  it.each([
+    ['応答がない → 200', () => lost(), undefined],
+    ['符号のない 400 → 403', () => json({ status: 400 }, 400), 403],
+    ['500 → 404', () => json({ status: 500 }, 500), 404],
+  ] as [string, () => Response, number | undefined][])('NG-U12（訂正の確定。%s。サーバーでは確定していた場合）「確定していない」と言い切らず、同じ要求の ID で確かめ、読み直した状態（訂正あり（第2版））を出す', async (_name, fail, second) => {
+    const w: World = world({ requests: [req('甲', p1)], records: [correctingRecord('直し', { requestId: '甲' })] })
+    w.on = (c) => {
+      if (!c.path.endsWith('/finalize')) return undefined
+      if (c.nth > 1) return second === undefined ? undefined : json({ status: second }, second)
+      const r = w.records[0]!
+      r.versions.push({ ...r.draft!, versionId: '直し-v2', finalizedAt: w.now, finalizeId: c.body.requestId })
+      r.draft = null
+      return fail()
+    }
+    serve(w)
+    await openByNav(p1)
+    await press('内容を確かめて訂正を確定する')
+    fireEvent.click(within(await dialog()).getAllByRole('button').at(-1)!)
+    await seen('確かめられませんでした。')
+    expect(page()).not.toMatch(/確定(して|でき)(いません|ませんでした)/)
+    await pressIn(/確かめる$/)
+    await waitFor(() => expect(cards().some((c) => c.includes('S欄【直しの訂正】') && c.includes('訂正あり（第2版）'))).toBe(true))
+    expect(page()).not.toMatch(/確定(して|でき)(いません|ませんでした)/)
+    const sent = writes(w, '/finalize')
+    expect(sent.length).toBeGreaterThan(1)
+    for (const c of sent) expect(c.body).toEqual(sent[0]!.body)
+    expect(w.records[0]!.versions).toHaveLength(2)
+  })
 })
 
 describe('取消・破棄の後（15.7）', () => {
@@ -473,6 +502,34 @@ describe('取消・破棄の後（15.7）', () => {
     await waitFor(() => expect(fieldOrNull('S')).toBeNull())
     await seen('依頼は記録なしに戻りました。')
     expect(document.activeElement).not.toBe(document.body)
+  })
+
+  it.each([
+    ['応答がない', () => lost()],
+    ['500', () => json({ status: 500 }, 500)],
+    ['符号のない 400', () => json({ status: 400 }, 400)],
+  ] as [string, () => Response][])('NG-U12（破棄。%s。サーバーでは破棄していた場合）「破棄していない」と言い切らず、読み直して、書きかけが残っていない画面にする', async (_name, fail) => {
+    const w: World = world({ requests: [req('甲', p1)], records: [ready('不明')] })
+    w.on = (c) => {
+      if (!c.path.endsWith('/discard')) return undefined
+      // 破棄済みの下書きへの送り直しは、前の結果を 200 で返す（record-corrections.md 6.5）
+      if (c.nth > 1) return json({ recordId: '不明', versionNumber: 1, discardedAt: w.now })
+      w.records[0]!.draft = null
+      return fail()
+    }
+    serve(w)
+    await openByNav(p1)
+    await press('下書きを破棄する')
+    type(await reasonDialogField(), '架空の破棄の理由')
+    fireEvent.click(within(await dialog()).getAllByRole('button').at(-1)!)
+    await seen('確かめられませんでした')
+    expect(page()).not.toMatch(/破棄(して|でき)(いません|ませんでした)/)
+    await pressIn(/確かめる$/)
+    await waitFor(() => expect(fieldOrNull('S')).toBeNull())
+    expect(page()).not.toMatch(/破棄(して|でき)(いません|ませんでした)/)
+    expect(document.body.innerHTML).not.toContain('S欄【不明】')
+    const sent = writes(w, '/discard')
+    for (const c of sent) expect(c.body).toEqual(sent[0]!.body)
   })
 
   it('取消した受付では、書く操作をどれも出さない（確定した記録があるときも）', async () => {
