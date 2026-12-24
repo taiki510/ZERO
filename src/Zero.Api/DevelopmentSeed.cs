@@ -172,8 +172,8 @@ internal static class DevelopmentSeed
     }
 
     /// <summary>
-    /// 生成器の登録者「架空 データ生成」（<see cref="GeneratorLoginId"/>、医事職員）を、なければ作り、利用者IDと職員IDを返す
-    /// （synthetic-patients.md 3.2節）。パスワードと2つ目の要素の鍵はその都度作る乱数で、どこにも出さない（誰もログインできない職員）。
+    /// 生成器の登録者「架空 データ生成」（<see cref="GeneratorLoginId"/>、医事職員と看護師）を、なければ作り、利用者IDと職員IDを返す
+    /// （synthetic-patients.md 3.2節）。登録・保険は医事職員、アレルギーは看護師の操作で、どちらの行も書き出し・取り込みの時点の職種の確かめを通る（tenant-export.md 30.7、#609）。パスワードと2つ目の要素の鍵はその都度作る乱数で、どこにも出さない（誰もログインできない職員）。
     /// 本番の構成で呼ばせない確かめ（<see cref="EnsureAllowed"/>）は、呼ぶ側が先に通す。
     /// </summary>
     internal static async Task<(UserId User, StaffId Staff)> EnsureGeneratorAsync(string owner, TenantId tenant, CancellationToken cancellationToken)
@@ -185,7 +185,7 @@ internal static class DevelopmentSeed
 
         var password = "Kakuu-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
         var secret = System.Security.Cryptography.RandomNumberGenerator.GetBytes(SecondFactorSecret().Length);
-        await AccessModule.CreateDevelopmentUserAsync(owner, tenant, GeneratorLoginId, GeneratorDisplayName, password, [StaffRole.Clerk], secret, cancellationToken);
+        await AccessModule.CreateDevelopmentUserAsync(owner, tenant, GeneratorLoginId, GeneratorDisplayName, password, [StaffRole.Clerk, StaffRole.Nurse], secret, cancellationToken);
         return await AccessModule.FindUserAndStaffByLoginIdAsync(owner, tenant, GeneratorLoginId, cancellationToken)
                ?? throw new InvalidOperationException("作ったはずの生成器の登録者が見つかりません。");
     }
