@@ -1,0 +1,6 @@
+/* 聞き取りは、打った改行のまま出す（テンプレートは1項目1行で入る。record-templates.md 14.4。#993）。「聞き取り：」の次の行から始め、1項目目の頭もそろえる。 */
+.interview {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

@@ -50,6 +50,7 @@ type Server = {
   finalize?: () => Response
 }
 type Source = { sourceKind: string; sourceId: string }
+const template = { templateId: 't-1', scope: 'own', target: 'physician_soap', name: '定期受診（架空）', displayOrder: 1, active: true, revision: 1 }
 
 function serve(server: Server = {}) {
   let revision = 3
@@ -78,6 +79,8 @@ function serve(server: Server = {}) {
       return reply({ revision, lastDraftedAt: '2026-12-12T01:12:00Z', clinicalAtOutsideServiceDate: false, quotations: live })
     }
     if (url === '/api/records/r-1/finalize') return server.finalize?.() ?? reply({}, 500)
+    if (url === '/api/record-templates?target=physician_soap') return reply({ templates: [template] })
+    if (url === '/api/record-templates/t-1') return reply({ ...template, items: [{ section: 'objective', kind: 'text', body: '胸部：ラ音なし（架空）', label: null, selection: null, choices: [], unit: null, decimalPlaces: null }] })
     return new Response('', { status: 404 })
   }))
   return { saves, reads }
@@ -397,5 +400,28 @@ describe('14.2・14.7：並べ方と文', () => {
     const [value] = parsed(lab())
     expect(refusedText([{ values: [value], why: { kind: 'not-current', state: 'withdrawn' } }], '10:12').text).toContain('この患者の結果として取り消されていました')
     expect(refusedText([{ values: [value], why: { kind: 'not-current', state: 'superseded' } }], null).text).not.toContain('保存しました')
+  })
+})
+
+describe('REQ-304・#547：テンプレートの［入れる前に戻す］は引用の行に触れない', () => {
+  it('TV-4(4)：O に引用があり、テンプレートを入れた後にもう1つ引用を足してから戻すと、O の文は戻り、引用の行は2つとも残る（HZ-176）', async () => {
+    const { saves } = serve({ quotations: [quotation('m-pulse')] })
+    await open()
+    fireEvent.click(screen.getByRole('button', { name: 'テンプレート' }))
+    const dialog = within(await screen.findByRole('dialog', { name: 'テンプレートを記録に入れる' }))
+    fireEvent.click(await dialog.findByRole('option', { name: /定期受診（架空）/ }))
+    fireEvent.click(await dialog.findByRole('checkbox', { name: 'この文を入れる' }))
+    fireEvent.click(dialog.getByRole('button', { name: '記録に入れる' }))
+    const objective = screen.getByRole<HTMLTextAreaElement>('textbox', { name: /^O（/ })
+    expect(objective.value).toBe('胸部：ラ音なし（架空）')
+    await quote(/^O欄に引用　体重/)
+    await waitFor(() => expect(rows()).toHaveLength(2))
+    fireEvent.click(screen.getByRole('button', { name: '入れる前に戻す' }))
+    expect(objective.value).toBe('')
+    expect(rows()).toHaveLength(2)
+    fireEvent.blur(objective)
+    await waitFor(() => expect(saves.at(-1)?.objective).toBe(''))
+    expect(rows()).toHaveLength(2)
+    expect(sources(saves.at(-1)!)).toBeUndefined()
   })
 })

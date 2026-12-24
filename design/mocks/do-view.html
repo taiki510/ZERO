@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：画面 DO「文書」（医師。渡した版の値が別の患者のものだった）（#550）</title>
+<link rel="stylesheet" href="do.css">
+</head>
+<body>
+<!--
+  docs/specs/documents.md 20節の見本。20.6・20.10。2026/12/18 09:20。
+  値・氏名はすべて架空。外部から何も読み込まない。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1"><span class="product">ZERO</span><span class="env">試作・架空データ専用</span><span>利用者：架空 一郎　職種：医師</span><span class="spacer"></span><button>ロック</button><button>ログアウト</button></header>
+  <section class="band2" role="region" aria-label="開いている患者"><div class="ids"><span><span class="k">患者ID</span><b class="mono pid">0000101</b></span><span><span class="k">カナ</span>カクウ ハルコ</span><span class="name">架空 春子</span><span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span><span><span class="k">性別</span>女</span></div>
+    <div class="marks"><span class="mark">同じ読みの患者あり</span><span class="mark allergy">アレルギー：あり（薬 1件）</span><span class="sub stamp">（12/18 09:20 時点）</span></div></section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先"><h2>業務</h2><ul><li><a href="#">受付一覧</a></li><li><a href="#">予約一覧</a></li><li><a href="#">患者を探す（F2）</a></li><li><a href="#">未確認の結果（4件）</a></li><li><a href="#">処方箋の対応待ち（1件）</a></li></ul><div class="patient-group"><h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2><ul><li><a href="#">基本情報</a></li><li><a href="#">本日 09:10 の受付</a></li><li class=indent><a href="#">予診</a></li><li class=indent><a href="#">診察</a></li><li class=indent><a href="#">会計連携</a></li><li class=indent><a href="#">処方箋</a></li><li><a href="#" aria-current=page>文書（対応が要る 1・未交付 1・下書き 1）</a></li><li><a href="#">この患者の処方箋</a></li><li><a href="#">過去の記録</a></li><li><a href="#">検査結果</a></li></ul></div></nav>
+    <main>
+      <div class="screen-head"><h1>文書　架空 春子（患者ID <span class="mono">0000101</span>）</h1><span>対応が要る 1・未交付 1・下書き 1</span><span class="spacer"></span><span class="sub">09:20 時点の内容</span><button>読み直す</button><button>受付一覧に戻る</button></div>
+      <div class="screen-body"><div class="do-grid"><section class="pane" aria-label="この患者の文書"><div class="tabs"><b class="do-tabname">この患者の文書（4件）</b></div><div class="content"><p><b>療養計画書の直前の交付</b> 2026/12/17（1日前）</p><h3 class="group">対応が要る文書</h3><div class="do-item do-sel"><div class="do-line"><span class="do-ttl">療養計画書　第1版</span><span class="do-tag">交付済み</span><span class="do-tag">選択中</span></div><div class="do-origin">2026/12/17（木）09:55 の受付　確定 架空 一郎<div class="do-warn do-strong"><b>別の患者の値だった</b>：HbA1c</div></div></div><h3 class="group">本日の受付</h3><p><b>本日 09:10　糖尿病内科</b>　この受付の文書はありません。</p><h3 class="group">前の受付（本日の受付ではありません）</h3><div class="do-item "><div class="do-line"><span class="do-ttl">紹介状</span><span class="state draft">下書き</span><span class="spacer"></span><button class="quiet">続きを書く</button></div><div class="do-origin">2026/12/17（木）09:55 の受付　架空 一郎　保存 12/17 10:08</div></div><div class="do-item "><div class="do-line"><span class="do-ttl">紹介状　第1版</span><span class="do-need">未交付</span><span class="mark caution">渡せない：訂正中</span></div><div class="do-origin">2026/11/19（木）10:10 の受付　確定 11/19 架空 次郎</div></div><h3 class="group">前の受付の、渡した文書・取消した文書</h3><div class="do-item "><div class="do-line"><span class="do-ttl">療養計画書　第1版</span><span class="do-tag">交付済み</span></div><div class="do-origin">2026/08/27（木）の受付　初回　交付 2026/08/27</div></div></div></section><section class="pane" aria-label="選んだ文書"><div class="tabs"><b class="do-tabname">選んだ文書</b></div><div class="content do-detail"><h2>療養計画書　第1版 <span class="do-tag">交付済み</span></h2><p>2026/12/17（木）09:55 受付　継続（2回目）　確定 10:20 架空 一郎　交付 11:22 架空 事務子（窓口で手渡し）</p><div class="notice caution"><b>注意</b><div><b>HbA1c の値は、別の患者の検査結果でした</b>（検査結果の結び付けが 2026/12/18 09:10 に取り消されました）。この版は患者に渡しています。印刷と交付は止めています。［訂正を始める］で値を外すか、［取消にする］で取り消してください。</div></div><table class="do-content"><tbody><tr><th>記入日・回</th><td>2026/12/17　継続（2回目）</td></tr><tr><th>HbA1c</th><td>7.4 %（採取 2026/11/20）　差し込み：検査結果 HbA1c（NGSP）<div class="do-warn do-strong"><b>別の患者の値だった</b>　この患者の値ではありません</div></td></tr><tr><th>体重</th><td>58.0 kg（日付なし）　手で直した。直す前の値 58.4 kg（2026/12/17 測定）</td></tr><tr><th>血圧</th><td>138/82 mmHg（2026/12/17 測定）　差し込み：予診 血圧</td></tr><tr><th>達成の目標</th><td>体重 56 kg。HbA1c 7.0%未満。 <span class="do-tag">前回から写したまま</span><div class="do-origin">写した元：2026/08/27 第1版</div></td></tr></tbody></table><p><b>版</b>　第1版（最新）　<b>印刷</b>　11:21 架空 事務子（渡すため）</p></div></section></div></div>
+      <div class="screen-foot"><button class="heavy">訂正を始める</button><button class="heavy">取消にする</button><button>写しを印刷する</button><span class="spacer"></span><span>渡せない理由：HbA1c が別の患者の値です</span><button class="is-disabled" disabled>交付を記録する</button><button class="is-disabled" disabled>内容を確かめて印刷する</button></div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

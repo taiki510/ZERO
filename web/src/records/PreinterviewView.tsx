@@ -2,6 +2,7 @@
 import { staffName } from '../patients/api'
 import { formatDateTime } from '../ui'
 import { measurementText, type Measurement, type PreinterviewRow } from './preinterview'
+import ownStyles from './PreinterviewView.module.css'
 import { QuoteButton } from './QuoteButton'
 import { pairBloodPressure, valueText, type QuotedValue } from './quotations'
 import styles from './quotations.module.css'
@@ -50,7 +51,11 @@ export function PreinterviewView({ row, heading, quotable = false }: { row: Prei
         </ul>
       )}
       {quotable && recorded}
-      {row.interview !== null && <p className="preinterview-interview">聞き取り：{row.interview}</p>}
+      {row.interview !== null && (
+        <p className="preinterview-interview">
+          聞き取り：<span className={ownStyles.interview}>{row.interview}</span>
+        </p>
+      )}
       {row.withheld && <p className="field-hint">この予診の一部（身長・体重のほか）は、あなたの職種では出ません。</p>}
     </article>
   )
