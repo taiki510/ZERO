@@ -49,8 +49,11 @@ function Value({ values }: { values: readonly QuotedValue[] }) {
   )
 }
 
-/** 引用の1行。actions は値の右の操作、below は印の下（今の値など）。 */
-export function QuotationItem({ group, place, actions, below }: { group: QuotationGroup; place: QuotationPlace; actions?: ReactNode; below?: ReactNode }) {
+/**
+ * 引用の1行。actions は値の右の操作、below は印の下（今の値など）。
+ * advice：取り消された検査結果の囲みの、次にすること。既定の文の操作（引用を外す・記録を訂正する）ができない所（追記。#658）では、できることだけを渡す。
+ */
+export function QuotationItem({ group, place, actions, below, advice }: { group: QuotationGroup; place: QuotationPlace; actions?: ReactNode; below?: ReactNode; advice?: string }) {
   const q = group[0]
   const tag = sourceTag(q, place)
   const marks = stateMarks(q)
@@ -61,7 +64,7 @@ export function QuotationItem({ group, place, actions, below }: { group: Quotati
     <li className={[styles.row, stopped ? styles.stopped : ''].filter(Boolean).join(' ')} data-source-state={q.sourceState}>
       {labWithdrawn && (
         <div className={styles.withdrawnLab}>
-          <b>この患者の結果として取り消された検査結果です。</b>別の患者の結果だった可能性があります。{working ? 'この引用を外してください。' : '記録を直すときは訂正してください。'}
+          <b>この患者の結果として取り消された検査結果です。</b>別の患者の結果だった可能性があります。{advice ?? (working ? 'この引用を外してください。' : '記録を直すときは訂正してください。')}
         </div>
       )}
       <Value values={group} />
@@ -84,12 +87,12 @@ export function QuotationItem({ group, place, actions, below }: { group: Quotati
   )
 }
 
-/** 引用の並びの枠（小見出しつき）。引用がなければ呼ばない。 */
-export function QuotationBox({ groups, children, count = true }: { groups: readonly QuotationGroup[]; children: ReactNode; count?: boolean }) {
+/** 引用の並びの枠（小見出しつき）。引用がなければ呼ばない。title は小見出しの文（なければ「引用した値 N件」）。 */
+export function QuotationBox({ groups, children, count = true, title }: { groups: readonly QuotationGroup[]; children: ReactNode; count?: boolean; title?: string }) {
   return (
     <div className={styles.box} role="group" aria-label="O欄に引用した値">
       <p className={styles.boxHead}>
-        <b>{count ? `引用した値 ${groups.length}件` : '引用した値'}</b>
+        <b>{title ?? (count ? `引用した値 ${groups.length}件` : '引用した値')}</b>
         <StateCounts groups={groups} />
       </p>
       <ol className={styles.list}>{children}</ol>
@@ -104,19 +107,34 @@ export function FinalizedQuotations({
   patient,
   accessReason,
   onOpenLabReport,
+  advice,
 }: {
   quotations: readonly Quotation[]
   place: 'own' | 'other'
   patient: PatientDetail
   accessReason: string | null
   onOpenLabReport?: (reportId: string) => void
+  advice?: string
 }) {
   if (quotations.length === 0) return null
   const groups = groupQuotations(quotations)
   return (
     <QuotationBox groups={groups}>
       {groups.map((g) => (
-        <QuotationItem key={g[0].quotationId} group={g} place={place} actions={<OpenSource quotation={g[0]} patient={patient} accessReason={accessReason} onOpenLabReport={onOpenLabReport} />} />
+        <QuotationItem key={g[0].quotationId} group={g} place={place} advice={advice} actions={<OpenSource quotation={g[0]} patient={patient} accessReason={accessReason} onOpenLabReport={onOpenLabReport} />} />
+      ))}
+    </QuotationBox>
+  )
+}
+
+/** 追記の下書き・確定の窓の引用（読むだけ。追記の画面では足す・外す操作を作らない。record-quotations.md 14.7、#658）。 */
+export function CarriedQuotations({ quotations, place, title, advice = 'この引用がある追記は確定できません。' }: { quotations: readonly Quotation[]; place: 'draft' | 'confirm'; title?: string; advice?: string }) {
+  if (quotations.length === 0) return null
+  const groups = groupQuotations(quotations)
+  return (
+    <QuotationBox groups={groups} title={title}>
+      {groups.map((g) => (
+        <QuotationItem key={g[0].quotationId} group={g} place={place} advice={advice} />
       ))}
     </QuotationBox>
   )

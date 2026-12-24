@@ -1,5 +1,6 @@
 // 追記の状態の文言（#548。docs/specs/record-addenda.md 9節。AddendaParts と試験が使う）。
 import { staffName } from '../patients/api'
+import type { Problem } from '../patients/api'
 import { formatDateTime } from './historyFormat'
 import type { AddendumEntry } from './api'
 
@@ -35,4 +36,30 @@ export function liveAddendumWho(who: string, status: 'finalized' | 'draft'): str
 /** AD-5：有効な追記がある元の記録の取消を止めたときの文（record-addenda.md 9節）。 */
 export function liveAddendaText(who: readonly string[]): string {
   return `この記録には有効な追記が${who.length}件あります（${who.join('、')}）。取消すには、追記を書いた医師が先に追記を取消（下書きなら破棄）してください。この記録はまだ取消されていません。`
+}
+
+/**
+ * 追記の下書きの鍵。1つの元に下書きが2つある（別の画面で作った）ことがあるので、書きかけは元の記録ごとでなく下書きごとに数える（#658）。
+ * 版と試みも入れる：同じ追記の次の下書き（破棄した後・確定した後）を、前の下書きの欄や書きかけと取り違えない。
+ */
+export function draftKey(d: { readonly recordId: string; readonly versionNumber: number; readonly attemptNumber: number }): string {
+  return `${d.recordId}:${d.versionNumber}:${d.attemptNumber}`
+}
+
+/** 送った結果が分からない応答か：5xx と、符号のない 400（送り直しの判定より前の断り。1回目が済んでいるかもしれない）。 */
+export function outcomeUnknown(problem: Problem): boolean {
+  return problem.status >= 500 || (problem.status === 400 && problem.type === '')
+}
+
+/** 追記の引用に、取り消された検査結果があるときの、次にすること（追記は引用を外せず、訂正しても引き継ぐ。#658）。 */
+export const withdrawnInAddendum = '直すときは、書いた医師がこの追記を取消してから、正しい内容で新しく追記してください。'
+
+/** 引用で確定を断られたときに、とれる道だけを書いた文（追記の画面では引用を外せない。画面の設計の5節。#658）。 */
+export function cannotFinalizeQuotation(why: 'changed' | 'not-of-patient', isCorrection: boolean): string {
+  const way = isCorrection ? '訂正の下書きを破棄し、この追記を取消してから、正しい内容で新しく追記してください。' : '下書きを破棄して、新しく追記してください。'
+  const reason =
+    why === 'changed'
+      ? `引用した値が、引用した後に訂正または取消されているため、この${isCorrection ? '訂正' : '追記'}は確定できません。`
+      : 'この患者のものでない値が引用されているため、確定できません。'
+  return `${reason}追記の画面では引用を外せません。${way}`
 }
