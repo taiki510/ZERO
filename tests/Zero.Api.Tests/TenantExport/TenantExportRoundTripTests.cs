@@ -28,7 +28,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
             "id", "patientKeySystem", "patientKeyValue", "program", "status", "primaryStaffId", "startedAt", "startedBy", "endedAt", "endedBy", "endReason", "endNote",
             "lastRunId", "lastSourceState", "sourceStateSinceRunId", "stillMatchingClosedTaskId", "identityBirthDate", "version",
         ],
-        ["care/enrollment_primary_staff_change.ndjson"] = ["id", "enrollmentId", "enrollmentVersion", "fromStaffId", "toStaffId", "changedAt", "changedBy"], // 版31（#557。17.14）
+        ["care/enrollment_primary_staff_change.ndjson"] = ["id", "enrollmentId", "enrollmentVersion", "fromStaffId", "toStaffId", "changedAt", "changedBy"], // 版32（#557。17.14）
         ["care/task.ndjson"] =
         [
             "id", "kind", "enrollmentId", "patientKeySystem", "patientKeyValue", "status", "assigneeStaffId", "createdAt", "createdByRunId", "factFingerprint", "outcome",
@@ -66,6 +66,28 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         ],
         ["patients/insurance_verification.ndjson"] = ["id", "patientId", "insuranceId", "verifiedOn", "method", "requestId", "recordedAt", "recordedBy"],
         ["patients/insurance_review_acknowledgement.ndjson"] = ["id", "patientId", "insuranceVersionId", "changeKind", "acknowledgedAt", "acknowledgedBy"],
+        // 患者の背景（#609。tenant-export.md 30.3。形の版31）
+        ["patients/background_entry.ndjson"] = ["id", "patientId", "section", "requestId", "createdAt", "createdBy"],
+        ["patients/allergy_entry_version.ndjson"] =
+        [
+            "id", "patientId", "entryId", "section", "version", "changeKind", "status", "prevVersion", "prevStatus", "retractionReason", "recordedAt", "recordedBy",
+            "cause", "causeCodeSystem", "causeCode", "symptom",
+        ],
+        ["patients/medical_history_entry_version.ndjson"] =
+        [
+            "id", "patientId", "entryId", "section", "version", "changeKind", "status", "prevVersion", "prevStatus", "retractionReason", "recordedAt", "recordedBy",
+            "conditionName", "period", "note", "codeSystem", "code", "source",
+        ],
+        ["patients/outside_medication_entry_version.ndjson"] =
+        [
+            "id", "patientId", "entryId", "section", "version", "changeKind", "status", "prevVersion", "prevStatus", "retractionReason", "recordedAt", "recordedBy",
+            "drugName", "dosage", "prescriberKind", "prescriberName", "codeSystem", "code", "source", "endedPeriod",
+        ],
+        ["patients/background_section_event.ndjson"] =
+        [
+            "id", "patientId", "section", "stateVersion", "eventKind", "entryId", "prevStateVersion", "prevEventKind", "activeEntriesBefore", "activeEntriesAfter",
+            "source", "recordedAt", "recordedBy",
+        ],
         ["reception/department.ndjson"] = ["id", "code", "name", "displayOrder", "active"],
         ["reception/encounter.ndjson"] = ["id", "patientId", "serviceDate", "acceptedAt", "acceptedBy", "departmentId", "attendingPhysician", "visitKind", "sameDayReason", "identityLinkAcknowledged", "createRequestId", "appointmentId"],
         ["reception/encounter_status_change.ndjson"] = ["id", "encounterId", "sequence", "fromStatus", "toStatus", "cause", "reason", "sourceId", "changedAt", "changedBy", "changedByKind", "requestId"], // requestId は #545（手での戻し。版21）
@@ -171,7 +193,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         var manifest = ManifestOf(folder);
         Assert.Equal("zero.tenant-export", (string?)manifest["format"]);
-        Assert.Equal(31, (int?)manifest["formatVersion"]); // #557 の主担当の履歴と登録の確かめで版31。#562 の検査漏れの列で版30。#535 のO欄への引用で版29。#547 の記録のひな形で版28。#541 の処方箋の発行・交付・始末・出さないの記録で版27。#949 の検査結果への対応で版26。#543 の会計連携の検査・栄養指導の明細で版25。#546 の問診で版24。#911 の処方の行の投与総量で版23。#538 の栄養指導の記録で版22。#545 の手での戻しと受付の設定で版21。#910 の医療機関の届け出た情報で版20。#539 の次回の目安で版19。#534 の検査結果の訂正・確認で版18。#470 の病名の取消で版17。#733 の検査で版16。#548 の追記で版15。#530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
+        Assert.Equal(32, (int?)manifest["formatVersion"]); // #557（台帳の登録の確かめと主担当の履歴）で版32、#609（患者の背景）で版31、#562 の検査漏れの列で版30。#535 のO欄への引用で版29。#547 の記録のひな形で版28。#541 の処方箋の発行・交付・始末・出さないの記録で版27。#949 の検査結果への対応で版26。#543 の会計連携の検査・栄養指導の明細で版25。#546 の問診で版24。#911 の処方の行の投与総量で版23。#538 の栄養指導の記録で版22。#545 の手での戻しと受付の設定で版21。#910 の医療機関の届け出た情報で版20。#539 の次回の目安で版19。#534 の検査結果の訂正・確認で版18。#470 の病名の取消で版17。#733 の検査で版16。#548 の追記で版15。#530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
         Assert.True(Guid.TryParse((string?)manifest["exportId"], out _));
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$", (string?)manifest["createdAt"] ?? "");
         Assert.Equal(s.Tenant.Id.ToString(), (string?)manifest["tenant"]!["id"]);
@@ -403,6 +425,20 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         Check("patients/identity_link.ndjson", "createdBy", staff);
         Check("patients/identity_link_removal.ndjson", "linkId", links);
         Check("patients/identity_link_removal.ndjson", "removedBy", staff);
+        var backgroundEntries = Ids("patients/background_entry.ndjson"); // 患者の背景（#609）
+        Check("patients/background_entry.ndjson", "patientId", patients);
+        Check("patients/background_entry.ndjson", "createdBy", staff);
+        foreach (var file in new[]
+                 {
+                     "patients/allergy_entry_version.ndjson", "patients/medical_history_entry_version.ndjson", "patients/outside_medication_entry_version.ndjson",
+                     "patients/background_section_event.ndjson",
+                 })
+        {
+            Check(file, "patientId", patients);
+            Check(file, "entryId", backgroundEntries);
+            Check(file, "recordedBy", staff);
+        }
+
         Check("reception/encounter.ndjson", "patientId", patients);
         Check("reception/encounter.ndjson", "departmentId", departments);
         Check("reception/encounter.ndjson", "acceptedBy", staff);

@@ -245,7 +245,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `records.record_version` | 書き出す | |
 | `records.record_draft_quotation`・`records.record_version_quotation` | 書き出す（形の版29。#535） | O欄への引用（外した引用も）。29節 |
 | `audit.audit_entry`、`audit.chain_checkpoint` | 書き出す（記録庫） | `audit.audit_entry`・`audit.chain_checkpoint`。取り込み先の表には入れない（4.1節） |
-| `patients.background_entry`、`patients.allergy_entry_version`、`patients.medical_history_entry_version`、`patients.outside_medication_entry_version`、`patients.background_section_event` | v1 の範囲外 → #609 で範囲に足す（30節。実装の PR まではまだ漏れ） | アレルギー・既往歴・他院の処方薬の件・版・区分の台帳（#89、`docs/specs/patient-background.md` 4節）。全部の列を書き出す。項目の種類と取り込みの確かめは 30節 |
+| `patients.background_entry`、`patients.allergy_entry_version`、`patients.medical_history_entry_version`、`patients.outside_medication_entry_version`、`patients.background_section_event` | 書き出す（形の版31。#609） | アレルギー・既往歴・他院の処方薬の件・版・区分の台帳（#89、`docs/specs/patient-background.md` 4節）。全部の列を書き出す。項目の種類と取り込みの確かめは 30節 |
 | `patients.insurance`、`patients.insurance_version`、`patients.insurance_verification`、`patients.insurance_review_acknowledgement` | 書き出す（形の版13。#612） | 保険の記録（#90、`docs/specs/insurance.md` 4節・8節）。全部の列を書き出す。今の版は作り直さない（版の表だけが正本で、今の版は照会で決まる）。項目の種類と取り込みの確かめは 19節。#90 の最初の PR では範囲の外（`excluded` の `patient_insurance`）に置き、#612 で範囲に足した |
 | `billing_link.insurance_combination_link`、`billing_link.insurance_combination_member`、`billing_link.insurance_combination_link_removal` | 書き出す（形の版13。#612） | 保険の組合せ番号とレセコンの番号の対応（#611、`docs/specs/insurance.md` 9節）。指す先の保険の4表と一緒に範囲に足した（4表だけ足すと対応が黙って欠ける）。全部の列を書き出す。19節 |
 | `orders.*` | v1 の範囲外 → #447 で処方、#554 で病名を範囲に足す | 処方の6つの表は書き出す。マスタの行は書き出さず、版の参照だけを書く。表ごとの割り当てと項目の種類は 15.4。病名の4つの表は #554 で範囲に足す（16.4）。検査は下の3行 |
@@ -265,8 +265,6 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 「作り直す」と決めた列・表も、7節の比較で元の値と一致することを確かめる。一致しないなら規則の誤りである。
 
 この表の振り分けは、試験のデータ `tests/Zero.Api.Tests/TenantExport/TenantExportTableCatalog.cs` に写してある（#597）。`TenantExportTableCoverageTests` が、DB のすべての表がそこに1つだけ振り分けられていること（両方向）、「書き出す」の表の項目の種類が実際の書き出しの目録の `files` にあること、「v1 の範囲外」「書き出さない」が目録の `scope.excluded`・`scope.notExported` に載っていること、関門の規則で性格（監査ログ・確定版・保存期間あり）を持つ表を「書き出さない」にしていないことを確かめる。新しい表を作るPRは、移行・権限の一覧と同じPRで、この一覧とこの表に振り分けを足す（足し忘れると、表の名前を挙げて試験が落ちる）。
-
-#597 で見つけた漏れ：患者の背景（`patients.background_entry` などの5表）は、上の表で「v1 の範囲外」としているが、書き出しにも目録の `scope.excluded` にもなく、移った先でアレルギー・既往歴・他院の処方薬が黙って欠ける。試験の一覧では「分かっている漏れ」（`KnownGap`）として名指しで残してある。#609 で、`excluded` に載せるのではなく範囲に足すと決めた（30節）。実装の PR で直し、この段落を消す。
 
 ## 5. 書き出しの形 v1
 
@@ -413,7 +411,8 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版28（#547。はじめ版26で作ったが、#949 が版26、#541 が版27を先に使ったので、その次）：記録のひな形の3つの項目の種類（`records/record_template.ndjson`・`record_template_item.ndjson`・`record_template_choice.ndjson`）を足した。読める版は `[1, …, 28]`。版27以下の書き出しにはひな形がなく0件として読む。版27以下を名乗りながらこれらのファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 28節。
 - 版29（#535。はじめ版26で作ったが、#949 が版26、#541 が版27、#547 が版28を先に使ったので、その次）：O欄への引用の2つの項目の種類（`records/record_draft_quotation.ndjson`・`record_version_quotation.ndjson`）を足した。読める版は `[1, …, 29]`。版28以下の書き出しには引用のファイルがなく、0件として読む（引用はこの版と同時に作ったので、知らせは出さない）。版28以下を名乗りながら引用のファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 29節。
 - 版30（#562。はじめ版29で作ったが、#535 が版29を先に使ったので、その次）：検査漏れの抽出の列を足した。`care/task.ndjson` の `labReasonsResolved`・`labUncoveredCount`、`care/enrollment.ndjson` の `stillMatchingClosedLabTaskId`、`care/extraction_run.ndjson` の `labOverdueDays`・`labCreatedCount`・`labAlreadyOpenCount`・`labSuppressedCount`・`labNotMatchingCount`。作業の種類・条件・基準・閉じ方に検査漏れの符号が加わり、検査漏れの作業の `factFingerprint` は null。読める版は `[1, …, 30]`。版29以下は、条件を使っていない・0件・印なしとして読む。版29以下を名乗りながらこれらの項目を持つ書き出しは、知らない項目として拒む。取り込みの確かめは 17.13。
-- 版31（#557。`care-enrollment.md` 8節）：項目の種類 `care/enrollment_primary_staff_change.ndjson`（主担当の変更の履歴）を足した。`care/enrollment.ndjson` に `confirmedLookupId`、`care/source_patient_lookup.ndjson` に `sameKanaCount`・`sameBirthDateCount`・`sameKanaAndBirthDateCount` を足した。読める版は `[1, …, 31]`。版30以下は、確かめの参照なし・数なし・履歴なしとして読む。版30以下を名乗りながらこれらの項目・ファイルを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 17.14。
+- 版31（#609。実装の時点の main の版30（#562）の次）：患者の背景（アレルギー・既往歴・他院の処方薬）の5つの項目の種類（`patients/background_entry.ndjson`・`allergy_entry_version.ndjson`・`medical_history_entry_version.ndjson`・`outside_medication_entry_version.ndjson`・`background_section_event.ndjson`）を足した。読める版は `[1, …, 31]`。版30以下の書き出しは5つを0件として読み、知らせ `patients.background_not_in_export` をいつも出す（元に記録があったかが、古い目録からは分からないため）。版30以下を名乗りながらこれらのファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 30節。
+- 版32（#557。`care-enrollment.md` 8節。はじめ版31で作ったが、#609 が版31を先に使ったので、その次）：項目の種類 `care/enrollment_primary_staff_change.ndjson`（主担当の変更の履歴）を足した。`care/enrollment.ndjson` に `confirmedLookupId`、`care/source_patient_lookup.ndjson` に `sameKanaCount`・`sameBirthDateCount`・`sameKanaAndBirthDateCount` を足した。読める版は `[1, …, 32]`。版31以下は、確かめの参照なし・数なし・履歴なしとして読む。版31以下を名乗りながらこれらの項目・ファイルを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 17.14。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -1696,7 +1695,7 @@ a を採り、b の手順（数人の作業の詳細を元の画面と比べる�
 
 ### 17.14 台帳の登録の確かめと、主担当の履歴（#557。`care-enrollment.md` 8節）
 
-項目の種類 `care.enrollment_primary_staff_change`（`care/enrollment_primary_staff_change.ndjson`。`id`, `enrollmentId`, `enrollmentVersion`, `fromStaffId`, `toStaffId`, `changedAt`, `changedBy`。`id` の昇順）と、`care.enrollment` の `confirmedLookupId`、`care.source_patient_lookup` の3つの数を足した（版31）。17.5 の確かめに、次を足す。どれも書き出し全体を拒み、何も入らない。値は出力に出さない。
+項目の種類 `care.enrollment_primary_staff_change`（`care/enrollment_primary_staff_change.ndjson`。`id`, `enrollmentId`, `enrollmentVersion`, `fromStaffId`, `toStaffId`, `changedAt`, `changedBy`。`id` の昇順）と、`care.enrollment` の `confirmedLookupId`、`care.source_patient_lookup` の3つの数を足した（版32）。17.5 の確かめに、次を足す。どれも書き出し全体を拒み、何も入らない。値は出力に出さない。
 
 | 拒むもの | 規則の符号 |
 | --- | --- |
@@ -1707,7 +1706,7 @@ a を採り、b の手順（数人の作業の詳細を元の画面と比べる�
 | 履歴の行の登録・職員がいない | `reference.missing` |
 | 履歴の版が登録の版を超える・重なる、前の行の「後」と次の行の「前」が合わない、最後の「後」が今の主担当と違う、確かめのある登録に版1の行がない | `care.primary_staff_history_mismatch` |
 
-- 確かめの参照がない登録、履歴がない・途中から始まる登録は、版31でも受け付ける（この変更より前に作った登録）。
+- 確かめの参照がない登録、履歴がない・途中から始まる登録は、版32でも受け付ける（この変更より前に作った登録）。
 - 確かめと登録の時刻の前後、30分の期限は確かめない（確かめの時刻は DB、登録の時刻はアプリの時計で付くので、正しいデータでも前後が逆になりうる）。
 
 試験：`Issue557EnrollmentExportTests`、生年月日の訂正の後に登録し直した台帳の往復 `Issue557CorrectionRoundTripTests`、目録の振り分け `TenantExportTableCoverageTests`、1つ前の版 `Issue345FormatVersionTests`。
@@ -2415,7 +2414,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 ## 30. 患者の背景（アレルギー・既往歴・他院の処方薬）を範囲に足す（#609）
 
-#609 の着手前の設計。#597（PR #608）の網の試験が見つけた漏れで、`patients` の5表が、書き出しにも目録の `scope.excluded` にもない。土台は ADR-0028（形と範囲）、ADR-0032（件の版と区分の台帳の追記だけ）、`patient-background.md`（4節のデータモデル、5.2・6節の書き込み）。関わる危険事象は HZ-301〜304、HZ-401・HZ-402・HZ-404・HZ-407 と、30.9 の新しい候補。1〜29節の決まり（2.2 の ID を保つ、3.2 の書き方、3.3 の確かめ、5.4 の版の決まり、6.2 の1つのトランザクション、10節の失敗の扱い）をそのまま当て、患者の背景に固有のことだけを書く。新しい ADR は要らない（ADR-0028 の「範囲は版を上げて広げる」の中の判断）。
+#609 の設計（実装済み。形の版31）。#597（PR #608）の網の試験が見つけた漏れで、`patients` の5表が、書き出しにも目録の `scope.excluded` にもなかった。土台は ADR-0028（形と範囲）、ADR-0032（件の版と区分の台帳の追記だけ）、`patient-background.md`（4節のデータモデル、5.2・6節の書き込み）。関わる危険事象は HZ-301〜304、HZ-401・HZ-402・HZ-404・HZ-407 と、30.9 の新しい候補。1〜29節の決まり（2.2 の ID を保つ、3.2 の書き方、3.3 の確かめ、5.4 の版の決まり、6.2 の1つのトランザクション、10節の失敗の扱い）をそのまま当て、患者の背景に固有のことだけを書く。新しい ADR は要らない（ADR-0028 の「範囲は版を上げて広げる」の中の判断）。
 
 ### 30.1 決定と理由
 
@@ -2505,14 +2504,16 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 | 項目 | 決まり |
 | --- | --- |
-| 必須の文字（`cause`・`conditionName`・`drugName` は200文字まで） | 保存の形：前後の半角・全角の空白がない1文字以上で、制御文字（改行も）・書式の文字・対になっていないサロゲートを含まない。長さは Unicode のスカラー値で数える |
+| 必須の文字（`cause`・`conditionName`・`drugName` は200文字まで） | 保存の形：前後の半角・全角の空白がない1文字以上（ほかの種類の空白だけの値も、画面の入口と同じに「入力なし」とみなして拒む）で、制御文字（改行も）・書式の文字・対になっていないサロゲートを含まない。長さは Unicode のスカラー値で数える |
 | 任意の文字（`symptom`・`note` は1000、`dosage` は500、`prescriberName` は200、`period`・`endedPeriod` は100文字まで） | null か、上と同じ保存の形 |
 | `retractionReason` | 取り消しの版にだけあり、500文字まで。改行は許す。前後の空白と改行がない |
 | 符号（`section`・`changeKind`・`status`・`eventKind`・`source`・`prescriberKind`） | DB の CHECK の一覧の値。版の `section` は、その表の区分。アレルギーの「なし」の `source` は `online_eligibility` を除く |
 | `prescriberName` | 処方元が `institution` のときだけあり、そのときは必須。`endedPeriod` は服用終了・取り消しの版だけ |
 | コードの4項目（`causeCodeSystem`・`causeCode`・`codeSystem`・`code`） | null。今のどの口も書かず、画面も出さない値なので、取り込みを別の入口にしない。コードを書き始めるチケットが、同じ PR でこの決まりを直す |
 
-文字の検査は、`BackgroundInput`・`DemographicsInput` と同じ規則を使い、写しを作らない（保存の形かを見る関数は、保険の取り込みの `IsStoredText` を共通にする）。
+文字の検査は、`BackgroundInput`・`DemographicsInput` と同じ規則を使い、写しを作らない（保存の形かを見る関数は、保険の取り込みにあった `IsStoredText` を `DemographicsInput` に移して共通にした。このため、空白の文字だけの値を拒む決まりは保険の取り込みにも効く。保険の画面の入口も同じ値を保存しないので、正しい書き出しは拒まない）。
+
+知らない符号（区分・種類・状態・出来事）と、区分に合わない版の表は、(A) で行を読むときに `value.invalid` で先に拒む（(B)・(C) の移り方の規則は、決まった符号どうしの並びだけを見る）。服用中の版に `endedPeriod` が付いた書き出しは、(E) より先に (B) の写しの照らしで止まる。
 
 **(F) 職員**：件の `createdBy`、版と台帳の `recordedBy` が書き出しの職員として実在し（`reference.missing`）、その行の日時の時点の職種で、食物アレルギー（`allergy_food`）なら `allergy.record.food`、ほかの4区分なら `allergy.record` を持つ（`role.not_held_at_time`）。管理栄養士が書いた食物アレルギーは通り、薬のアレルギーは拒む。
 
@@ -2521,6 +2522,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 - 版どうし・台帳の行どうしの日時の前後。後から始まったトランザクションが先に番号を取ることがあり、`now()` は番号の順と逆になりうる。正しい書き出しを拒まないため（#926 と同じ）。順は `version`・`stateVersion` で見る。
 - 中身の同じ訂正の版。通常は作られないが、あっても害がない。
 - 同じ患者に同じ原因のアレルギーが2件あること。通常の書き込みでも許す。
+- **件の最後の訂正の版だけを抜いた書き出し。** 訂正と「変わりない」は台帳に行を作らないので、最後の版だけがなくても連なりも件数も合い、訂正前の内容（直したはずの古い原因など）が今の内容として入る。守れるのは署名だけ（12節の4。M4・本番前）。取り消し・服用終了の版だけを抜いたものは、(D) の2・3で止まる。
 - 値をそろえた細工。ある区分の行をまるごと別の患者に付け替えたもの、区分の最後の出来事を件・版とそろえて消したもの、原因の文字を別の正しい文字に変えたものは見つからない。守れるのは署名だけ（12節の4。M4・本番前）。
 
 ### 30.5 取り込みの流れ
@@ -2529,7 +2531,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 ### 30.6 形の版と古い書き出し
 
-- 形の版は、**実装の時点の main の版の次**（2026-12-23 の main は29）。開いている PR #1076（#562）が版30を使うので、先に入れば31になる。後から main に入る側が番号をずらす。5.4 の版の履歴の行は、実装の PR で番号が決まってから足す。
+- 形の版は **31**（実装の時点の main の版30（#562）の次）。5.4 に版の履歴の行がある。
 - 古い版の書き出しは5つを0件として読み、知らせ `patients.background_not_in_export`（項目の種類 `patients.background_entry`。件数なし）を**いつも**出す。今までの書き出しは記録があっても黙って落としていて、古い目録からは元に記録があったかが分からないため（保険の 19.4 と同じ考え方）。
 - 古い版から取り込んだ患者は、5区分とも台帳の行がないので「未確認」になる。「なし（確認済み）」には見えない。元の DB が残っていれば、版を上げて書き出し直す。残っていなければ、聞き直して記録する（手順書は M4）。
 - 古い版を名乗りながら5つのファイルを持つ書き出しは、知らない項目の種類として拒む（5.4）。
@@ -2580,8 +2582,11 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | 件数1の後の「なし」／アレルギーの「変わりない」 | `patients.background_state_event_invalid` |
 | **アレルギーの件と版を残したまま、その区分の台帳を「なし（確認済み）」の1行に替える** | `patients.background_ledger_mismatch` |
 | 取り消しの台帳の行だけを消す（区分の最後の行）／台帳の行の件を、同じ区分の別の件にする／台帳の行の職員か日時だけを変える | `patients.background_ledger_mismatch` |
-| 原因を201文字・空・制御文字入り・前後に空白つきにする／コードの項目に値を入れる | `value.invalid` |
+| 逆向き：台帳を残して、取り消しの版だけ・服用終了の版だけを抜く（服用終了の後の取り消しを抜いたものは、有効な件の数が変わらないので、この照らしでしか止まらない） | `patients.background_ledger_mismatch` |
+| 原因を201文字・空・制御文字入り・前後に空白つきにする／ほかの種類の空白だけにする／コードの項目に値を入れる／知らない符号にする | `value.invalid` |
 | 薬のアレルギーの記録者を管理栄養士に、既往歴の記録者を医事職員にする（件・版・台帳をそろえて） | `role.not_held_at_time` |
+
+受入テストは `Issue609PatientBackgroundExportTests.cs`（PB-1〜4・6〜10）と `Issue609PatientBackgroundTamperTests.cs`（PB-5）。逆向きの細工・ほかの種類の空白・知らない符号と、止まらないこと（最後の訂正の版だけを抜いたもの）の固定は、実装の PR が足した `Issue609PatientBackgroundTamperImplementationTests.cs` にある。
 
 **実装の PR で直す試験**
 

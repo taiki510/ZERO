@@ -337,7 +337,7 @@ public sealed class Issue562LabFollowUpExportTests : TenantExportTestBase
         await EnrollAsync(c, 1);
         await ExtractAsync(c);
         var folder = await ExportOkAsync(c.Tenant);
-        Issue345FormatVersionTests.MakeVersion30(folder); // 版31で足した分（#557）を先に除く。lying が拒まれる理由を、検査漏れの項目だけにするため
+        Issue345FormatVersionTests.MakeVersion30(folder); // 後の版で足した分（#609 の患者の背景、#557 の台帳の登録の確かめと主担当の履歴）を先に除き、検査漏れの列だけの違いにする
         var lying = Clone(folder);
         RewriteManifest(lying, m => m["formatVersion"] = PreviousFormatVersion);
 

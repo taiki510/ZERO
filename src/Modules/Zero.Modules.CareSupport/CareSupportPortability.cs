@@ -69,7 +69,7 @@ internal sealed class CareSupportPortableSection(
     internal const int LabSinceVersion = 30;
 
     /// <summary>確かめと登録の結び付け・似た患者の数・主担当の履歴を足した形の版（care-enrollment.md 8.4）。前の版は、列を null、履歴を0件として読む。</summary>
-    internal const int ConfirmationSinceVersion = 31;
+    internal const int ConfirmationSinceVersion = 32;
 
     public const string NotInExportRule = "care.not_in_export";
     public const string SourceNotConfiguredRule = "care.source_not_configured";

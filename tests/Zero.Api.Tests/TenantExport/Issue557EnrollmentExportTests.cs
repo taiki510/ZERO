@@ -25,8 +25,8 @@ public sealed class Issue557EnrollmentExportTests : TenantExportTestBase
     private const string HistoryType = "care.enrollment_primary_staff_change";
     private static readonly string[] CountFields = ["sameKanaCount", "sameBirthDateCount", "sameKanaAndBirthDateCount"];
 
-    /// <summary>この変更より前の形の版（2026-12-24 の main）。</summary>
-    private const int VersionBefore = 30;
+    /// <summary>この変更より前の形の版（2026-12-24 の main。書いた時点は版30で、#609 の患者の背景が版31を先に使ったので合わせた）。</summary>
+    private const int VersionBefore = 31;
 
     private static readonly Dictionary<string, string?> Sources = new() { [$"CareSupport:Sources:{Code}:Kind"] = "zero" };
 
@@ -303,7 +303,7 @@ public sealed class Issue557EnrollmentExportTests : TenantExportTestBase
         Assert.Equal(1, await CountAsync(target.Database, "SELECT count(*) FROM care.enrollment WHERE id = @e AND confirmed_lookup_id IS NULL", ("e", x.Other)));
     }
 
-    /// <summary>版30の書き出し（足した列も表もない）は、列を null、履歴を0件として読む。</summary>
+    /// <summary>版31の書き出し（足した列も表もない）は、列を null、履歴を0件として読む。</summary>
     [Fact]
     public async Task EN17_folder_written_in_the_previous_format_can_still_be_imported()
     {
