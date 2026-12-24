@@ -346,3 +346,126 @@ describe('#658 画面X：離れる前の窓に、残っているものを全部�
     expect(screen.getByRole<HTMLInputElement>('combobox', { name: '病名' }).value).toBe('2型糖尿病')
   })
 })
+
+describe('#658 画面H：追記の訂正を書きかけたまま、患者・画面を移る・ログアウトする前の確かめ（受入条件3の前半。画面の設計 6節。Workspace ごと開く）', () => {
+  // 画面H が知らせた書きかけ（onDirtyChange）で、Workspace が実際に止めることを確かめる。黙って移ると、誤った追記が今の追記として読まれ続ける。
+  const session: Session = {
+    userId: 'dev-doctor', displayName: '架空 一郎', roles: ['physician'], idleTimeoutSeconds: 600,
+    permissions: ['patient.basic.read', 'appointment.manage.view', 'record.history.read', 'record.history.read.view', 'record.physician.write', 'record.physician.write.view'],
+  }
+  const objective = '架空の所見を電話の内容で直しかけ'
+  const reason = '架空の理由を書きかけ'
+  const unsaved = '架空　太郎さんの追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。'
+  const moveTitle = '画面を移る前に確かめてください'
+  const logoutTitle = 'ログアウトする前に確かめてください'
+  const banner = () => screen.getByRole('region', { name: '開いている患者' })
+  const nav = (name: string) => button(screen.getByRole('navigation', { name: '業務の行き先' }), name)
+  const linked = () => button(banner(), '患者ID 0012357')
+  /** 開いている患者を変えずに読んだだけでも、もう1人の患者（p-2）を開き始めたと数える。 */
+  const opensOfOther = (server: Server) => server.calls.filter((c) => c.url.startsWith('/api/patients/p-2'))
+  const correction = () => correcting(addendum('a-1', { objective: '架空の所見' }))
+
+  /** 患者 p-1（「同一人物の疑い」で p-2 と結び付く）を開いた Workspace で、画面H を開く。 */
+  async function openWorkspaceHistory(a: Addendum) {
+    const server = new Server({ originals: [original('r-1', 'e-1', '2026-11-20T01:00:00Z', '架空の訴え', { addenda: [a] })] })
+    const p1 = patient as unknown as Record<string, unknown>
+    const p2 = { ...p1, patientId: 'p-2', patientNumber: '12357', name: '架空　花子', nameKana: 'カクウ　ハナコ', birthDate: '1975-05-05', age: 51, sex: 'female' }
+    const link = {
+      linkId: 'link-1', reason: '架空の理由', createdAt: '2026-12-01T00:00:00Z', createdBy: me, removal: null,
+      otherPatient: { patientId: 'p-2', patientNumber: p2.patientNumber, name: p2.name, nameKana: p2.nameKana, birthDate: p2.birthDate, sex: p2.sex },
+    }
+    server.intercept = ({ method, url }) => {
+      if (method !== 'GET') return undefined
+      if (url === '/api/patients/correction-reviews/count') return json({ count: 0 })
+      if (/^\/api\/patients\/p-1(\?|$)/.test(url)) return json({ ...p1, hasActiveIdentityLink: true, identityLinks: [link] })
+      if (/^\/api\/patients\/p-2(\?|$)/.test(url)) return json(p2)
+      return undefined
+    }
+    const onLogout = vi.fn(async () => undefined)
+    render(<Workspace session={session} patient={{ patientId: patient.patientId, accessReason: null }} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={onLogout} />)
+    await screen.findByRole('heading', { name: /基本情報：架空　太郎/ })
+    await press(nav('過去の記録'))
+    await screen.findByRole('list', { name: /診療の日時の新しい順/ })
+    await settle()
+    return { server, onLogout }
+  }
+
+  /** 開いている患者・画面H・書きかけの入力がそのままで、何も送っていない。 */
+  function expectStayed(server: Server, expected: { objective: string; reason: string }) {
+    noDialog()
+    expect(banner().textContent).toContain('0012340')
+    expect(banner().textContent).toContain('架空　太郎')
+    expect(banner().textContent).not.toContain('架空　花子')
+    expect(screen.getByRole('heading', { name: /過去の記録：架空　太郎/ })).toBeTruthy()
+    expect(field('a-1', 'O').value).toBe(expected.objective)
+    expect(reasonOf('a-1').value).toBe(expected.reason)
+    expect(opensOfOther(server)).toHaveLength(0)
+    expect(server.posts(/\/(draft|finalize|discard|void)$/)).toHaveLength(0)
+  }
+
+  it.each([
+    ['前から残っている訂正の下書き', correction, async () => undefined],
+    ['［この追記を訂正する］で始めた下書き', () => addendum('a-1', { objective: '架空の所見' }), () => press(button(originalCard('r-1'), correct))],
+  ])('別の患者を開く（%s。O の欄と理由が書きかけ）：両方の患者の氏名で確かめ、残ると患者も入力もそのまま。捨てて移るまで、もう1人の患者を読まない', async (_, make, start) => {
+    const { server } = await openWorkspaceHistory(make())
+    await start()
+    type(field('a-1', 'O'), objective)
+    type(reasonOf('a-1'), reason)
+    await settle()
+    await press(linked())
+    const d = await dialog(moveTitle)
+    expect(d.textContent).toContain(`${unsaved}架空　太郎さんの画面を閉じて架空　花子さんを開くと、入れた内容は失われます。`)
+    await waitFor(() => expect(document.activeElement).toBe(button(d, 'この画面に残る')))
+    expect(opensOfOther(server)).toHaveLength(0)
+    await press(button(d, 'この画面に残る'))
+    expectStayed(server, { objective, reason })
+
+    // 残った後も書きかけのまま。もう一度移ろうとすると、もう一度確かめる
+    await press(linked())
+    await press(button(await dialog(moveTitle), '入力を捨てて移る'))
+    await screen.findByRole('heading', { name: /基本情報：架空　花子/ })
+    expect(banner().textContent).toContain('0012357')
+    expect(draftCard('a-1')).toBeNull()
+    expect(server.posts(/\/(draft|finalize|discard|void)$/)).toHaveLength(0)
+    expectAllWritesNameTheirOwnRecord(server)
+  })
+
+  it.each([
+    ['受付一覧', () => press(nav('受付一覧'))],
+    ['基本情報（同じ患者の別の画面）', () => press(nav('基本情報'))],
+    ['検査結果（同じ患者の別の画面）', () => press(nav('検査結果'))],
+    ['F2（患者を探す）', async () => {
+      fireEvent.keyDown(window, { key: 'F2' })
+      await settle()
+    }],
+  ])('別の画面へ移る：%s（理由だけが書きかけ）：移る前に確かめ、残ると患者も画面も入力もそのまま。捨てると移る', async (_, move) => {
+    const { server } = await openWorkspaceHistory(correction())
+    type(reasonOf('a-1'), reason)
+    await settle()
+    await move()
+    const d = await dialog(moveTitle)
+    expect(d.textContent).toContain(`${unsaved}離れると、入れた内容は失われます。`)
+    await press(button(d, 'この画面に残る'))
+    expectStayed(server, { objective: '架空の所見', reason })
+    await move()
+    await press(button(await dialog(moveTitle), '入力を捨てて移る'))
+    noDialog()
+    expect(screen.queryByRole('heading', { name: /過去の記録：架空　太郎/ })).toBeNull()
+    expect(draftCard('a-1')).toBeNull()
+  })
+
+  it('ログアウト（O の欄だけが書きかけ）：ログアウトする前に確かめ、残るとログアウトせず、患者も入力もそのまま。捨てると1回だけログアウトする', async () => {
+    const { server, onLogout } = await openWorkspaceHistory(correction())
+    type(field('a-1', 'O'), objective)
+    await settle()
+    await press(button(screen.getByRole('banner'), 'ログアウト'))
+    const d = await dialog(logoutTitle)
+    expect(d.textContent).toContain(`${unsaved}ログアウトすると、入れた内容は失われます。`)
+    await press(button(d, 'この画面に残る'))
+    expect(onLogout).not.toHaveBeenCalled()
+    expectStayed(server, { objective, reason: '' })
+    await press(button(screen.getByRole('banner'), 'ログアウト'))
+    await press(button(await dialog(logoutTitle), '入力を捨ててログアウトする'))
+    expect(onLogout).toHaveBeenCalledTimes(1)
+  })
+})
