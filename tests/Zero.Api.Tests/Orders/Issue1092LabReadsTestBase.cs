@@ -130,7 +130,7 @@ public abstract class Issue1092LabReadsTestBase : Issue534LabReviewTestBase
 
     /// <summary>手で結び付ける（指示なしなら確認する医師は医師A）。理由は、違いがあってもなくても通るように必ず付ける。</summary>
     protected static async Task LinkToAsync(World w, Browser by, string reportId, Known patient, int linkNo, string? labOrderId = null, string reason = "架空の検査会社に電話で確かめた") =>
-        AssertSuccess(await LinkAsync(by, reportId, patient.Id, await DemographicsVersionOfAsync(w.Clerk, patient.Id), linkNo, labOrderId,
+        AssertSuccess(await LinkSeeingUnlinksAsync(by, reportId, patient.Id, await DemographicsVersionOfAsync(w.Clerk, patient.Id), linkNo, labOrderId,
             labOrderId is null ? w.C.S.PhysicianStaff.StaffId : null, reason));
 
     // ---------- 監査 ----------
