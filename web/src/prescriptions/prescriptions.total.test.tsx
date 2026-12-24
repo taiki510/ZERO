@@ -258,3 +258,87 @@ describe('#911 確定前の確認の投与総量の列（prescription-slips.md 7
     await act(async () => {})
   })
 })
+
+describe('#996 PS-V14 投与総量が、薬の選び直しと全角の数字で食い違わない（prescription-slips.md 17.11）', () => {
+  const otherInsulin = { ...insulinDrug, code: 'ZX0099', name: '架空インスリン注V' }
+  const field = () => screen.getByRole('textbox', { name: '投与総量（製剤量）' }) as HTMLInputElement
+  function open(put: () => Response | Promise<Response>) {
+    const calls = serve((url, method) => {
+      if (url === '/api/encounters/e-1/prescriptions' && method === 'GET') return list([draft([], [], false)])
+      if (url.startsWith('/api/order-masters/drugs?q=')) return json({ items: [insulinDrug, otherInsulin, oralDrug] })
+      if (url === '/api/prescriptions/rx-1/draft' && method === 'PUT') return put()
+      return undefined
+    })
+    show()
+    return calls
+  }
+  const saved = (total: string | null) => json({ revision: 4, lastDraftedAt: '2026-12-20T01:01:00Z', normalized: [{ lineNo: 1, amount: null, doses: null, duration: null, total }], review: [], availability: [] })
+
+  it('PS-V14：別の注射の薬を選び直すと投与総量が空に戻り、保存の本文に前の薬の数が入らない', async () => {
+    const calls = open(() => saved(null))
+    await pickDrug(/架空インスリン注U/)
+    await screen.findByRole('textbox', { name: '投与総量（製剤量）' })
+    fireEvent.change(field(), { target: { value: '3' } })
+    await pickDrug(/架空インスリン注V/)
+    await waitFor(() => expect(field().value).toBe(''))
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    const lines = calls.find((c) => c.method === 'PUT')?.body?.lines as Record<string, unknown>[]
+    expect(lines[0].drugCode).toBe('ZX0099')
+    expect('total' in lines[0]).toBe(false)
+  })
+
+  it('PS-V14：「３」を保存すると欄が「3」になり、直したことを欄の下に出す。書き換えたら知らせを消す', async () => {
+    open(() => saved('3'))
+    await pickDrug(/架空インスリン注U/)
+    await screen.findByRole('textbox', { name: '投与総量（製剤量）' })
+    fireEvent.change(field(), { target: { value: '３' } })
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
+    const note = await screen.findByText('全角の数字を半角に直しました（３ → 3）')
+    expect(field().value).toBe('3')
+    expect(note.closest('span')?.parentElement?.contains(field())).toBe(true)
+    fireEvent.change(field(), { target: { value: '4' } })
+    expect(screen.queryByText(/全角の数字を半角に直しました/)).toBeNull()
+  })
+
+  it('PS-V14：半角に直した知らせが出たまま別の薬を選び直したら、前の薬の数の知らせを残さない', async () => {
+    open(() => saved('3'))
+    await pickDrug(/架空インスリン注U/)
+    await screen.findByRole('textbox', { name: '投与総量（製剤量）' })
+    fireEvent.change(field(), { target: { value: '３' } })
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
+    await screen.findByText('全角の数字を半角に直しました（３ → 3）')
+    await pickDrug(/架空インスリン注V/)
+    await waitFor(() => expect(field().value).toBe(''))
+    expect(screen.queryByText(/全角の数字を半角に直しました/)).toBeNull()
+  })
+
+  it('PS-V14：保存の応答が届くまでに欄を書き換えたら、直した値を入れない', async () => {
+    let answer: (r: Response) => void = () => undefined
+    const calls = open(() => new Promise<Response>((resolve) => (answer = resolve)))
+    await pickDrug(/架空インスリン注U/)
+    await screen.findByRole('textbox', { name: '投与総量（製剤量）' })
+    fireEvent.change(field(), { target: { value: '３' } })
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
+    await waitFor(() => expect(calls.some((c) => c.method === 'PUT')).toBe(true))
+    fireEvent.change(field(), { target: { value: '5' } })
+    await act(async () => answer(saved('3')))
+    expect(field().value).toBe('5')
+    expect(screen.queryByText(/全角の数字を半角に直しました（３/)).toBeNull()
+  })
+
+  it('PS-V14：投与総量のない注射の行は、確定前の確認の投与総量の列に「未入力」と出す', async () => {
+    serve((url, method) => {
+      if (url === '/api/encounters/e-1/prescriptions' && method === 'GET') return list([draft([insulinLine(null)], [reviewOf(1, { totalRequired: true })], true)])
+      return undefined
+    })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: '内容を確かめて確定する' }))
+    const dialog = await screen.findByRole('dialog')
+    const row = within(dialog)
+      .getAllByRole('row')
+      .find((r) => r.textContent?.includes('架空インスリン注U'))
+    expect(within(row!).getAllByRole('cell')[4].textContent).toBe('未入力')
+    await act(async () => {})
+  })
+})

@@ -1,0 +1,839 @@
+[
+  {
+    "id": "first-7",
+    "title": "初回・7行",
+    "document": {
+      "schema": 1,
+      "formEdition": "2026-06-01",
+      "slipLabel": "3F9A21C0-1",
+      "issueNumber": 1,
+      "reissue": null,
+      "slipDate": "2026-12-17",
+      "slipDateText": "令和8年12月17日",
+      "patient": {
+        "patientNumber": "101",
+        "name": "架空\u3000春子",
+        "birthDateText": "昭和33年12月14日（1958年）",
+        "ageText": "満68歳",
+        "sex": "female",
+        "relationship": "insured"
+      },
+      "insurance": {
+        "main": {
+          "insurerNumber": "06139999",
+          "symbol": "架空12",
+          "number": "3456",
+          "branch": "01"
+        },
+        "publicExpenses": []
+      },
+      "facility": {
+        "name": "架空内科クリニック",
+        "address": "架空県架空市架空町1-1",
+        "phone": "000-0000-0000",
+        "prefectureCode": "99",
+        "scoreTableCode": "1",
+        "institutionCode": "0000000"
+      },
+      "prescriber": {
+        "name": "架空\u3000一郎",
+        "signatureMode": "seal"
+      },
+      "pages": [
+        {
+          "pageNumber": 1,
+          "pageCount": 1,
+          "lines": [
+            {
+              "lineNo": 1,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 2,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 3,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 4,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 5,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 6,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 7,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            }
+          ]
+        }
+      ],
+      "remarks": []
+    }
+  },
+  {
+    "id": "reissue-7",
+    "title": "ふつうの再発行（第12回）・短い所在地・7行",
+    "document": {
+      "schema": 1,
+      "formEdition": "2026-06-01",
+      "slipLabel": "3F9A21C0-12",
+      "issueNumber": 12,
+      "reissue": {
+        "cause": "lost",
+        "headline": "再発行（第12回）",
+        "remark": "再発行（第12回）。同じ処方の、この紙より前に発行した処方箋（第11回まで。直前の発行の番号 3F9A21C0-11）は使用しないでください。"
+      },
+      "slipDate": "2026-12-17",
+      "slipDateText": "令和8年12月17日",
+      "patient": {
+        "patientNumber": "101",
+        "name": "架空\u3000春子",
+        "birthDateText": "昭和33年12月14日（1958年）",
+        "ageText": "満68歳",
+        "sex": "female",
+        "relationship": "insured"
+      },
+      "insurance": {
+        "main": {
+          "insurerNumber": "06139999",
+          "symbol": "架空12",
+          "number": "3456",
+          "branch": "01"
+        },
+        "publicExpenses": []
+      },
+      "facility": {
+        "name": "架空内科クリニック",
+        "address": "架空県架空市架空町1-1",
+        "phone": "000-0000-0000",
+        "prefectureCode": "99",
+        "scoreTableCode": "1",
+        "institutionCode": "0000000"
+      },
+      "prescriber": {
+        "name": "架空\u3000一郎",
+        "signatureMode": "seal"
+      },
+      "pages": [
+        {
+          "pageNumber": 1,
+          "pageCount": 1,
+          "lines": [
+            {
+              "lineNo": 1,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 2,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 3,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 4,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 5,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 6,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 7,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            }
+          ]
+        }
+      ],
+      "remarks": []
+    }
+  },
+  {
+    "id": "reissue-long-facility",
+    "title": "再発行・所在地と名称が5段・公費2つ・5行",
+    "document": {
+      "schema": 1,
+      "formEdition": "2026-06-01",
+      "slipLabel": "3F9A21C0-2",
+      "issueNumber": 2,
+      "reissue": {
+        "cause": "lost",
+        "headline": "再発行（第2回）",
+        "remark": "再発行（第2回）。同じ処方の、この紙より前に発行した処方箋（第1回まで。直前の発行の番号 3F9A21C0-1）は使用しないでください。"
+      },
+      "slipDate": "2026-12-17",
+      "slipDateText": "令和8年12月17日",
+      "patient": {
+        "patientNumber": "101",
+        "name": "架空\u3000春子",
+        "birthDateText": "昭和33年12月14日（1958年）",
+        "ageText": "満68歳",
+        "sex": "female",
+        "relationship": "insured"
+      },
+      "insurance": {
+        "main": {
+          "insurerNumber": "06139999",
+          "symbol": "架空12",
+          "number": "3456",
+          "branch": "01"
+        },
+        "publicExpenses": [
+          {
+            "payerNumber": "54136015",
+            "recipientNumber": "9999996"
+          },
+          {
+            "payerNumber": "21136015",
+            "recipientNumber": "9999996"
+          }
+        ]
+      },
+      "facility": {
+        "name": "架架架架架架架架架架架架架架架架架架架架",
+        "address": "架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架",
+        "phone": "000-0000-0000",
+        "prefectureCode": "99",
+        "scoreTableCode": "1",
+        "institutionCode": "0000000"
+      },
+      "prescriber": {
+        "name": "架空\u3000一郎",
+        "signatureMode": "seal"
+      },
+      "pages": [
+        {
+          "pageNumber": 1,
+          "pageCount": 1,
+          "lines": [
+            {
+              "lineNo": 1,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 2,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 3,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 4,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 5,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            }
+          ]
+        }
+      ],
+      "remarks": []
+    }
+  },
+  {
+    "id": "reissue-long-names",
+    "title": "再発行・長い氏名と医師名と記号・番号と電話番号・5行",
+    "document": {
+      "schema": 1,
+      "formEdition": "2026-06-01",
+      "slipLabel": "3F9A21C0-2",
+      "issueNumber": 2,
+      "reissue": {
+        "cause": "lost",
+        "headline": "再発行（第2回）",
+        "remark": "再発行（第2回）。同じ処方の、この紙より前に発行した処方箋（第1回まで。直前の発行の番号 3F9A21C0-1）は使用しないでください。"
+      },
+      "slipDate": "2026-12-17",
+      "slipDateText": "令和8年12月17日",
+      "patient": {
+        "patientNumber": "101",
+        "name": "架架架架架架架架架架架架架架架架架架架架",
+        "birthDateText": "昭和33年12月14日（1958年）",
+        "ageText": "満68歳",
+        "sex": "female",
+        "relationship": "insured"
+      },
+      "insurance": {
+        "main": {
+          "insurerNumber": "06139999",
+          "symbol": "架架架架架架架架架架架架",
+          "number": "架架架架架架架架架架架架",
+          "branch": "01"
+        },
+        "publicExpenses": []
+      },
+      "facility": {
+        "name": "架空内科クリニック",
+        "address": "架空県架空市架空町1-1",
+        "phone": "0000000000000000000000000000000000000000",
+        "prefectureCode": "99",
+        "scoreTableCode": "1",
+        "institutionCode": "0000000"
+      },
+      "prescriber": {
+        "name": "架架架架架架架架架架架架架架架架架架架架架架",
+        "signatureMode": "seal"
+      },
+      "pages": [
+        {
+          "pageNumber": 1,
+          "pageCount": 1,
+          "lines": [
+            {
+              "lineNo": 1,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 2,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 3,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 4,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 5,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            }
+          ]
+        }
+      ],
+      "remarks": []
+    }
+  },
+  {
+    "id": "reissue-two-sheets",
+    "title": "再発行・2枚（7行と6行。10行目以降を含む）",
+    "document": {
+      "schema": 1,
+      "formEdition": "2026-06-01",
+      "slipLabel": "3F9A21C0-3",
+      "issueNumber": 3,
+      "reissue": {
+        "cause": "lost",
+        "headline": "再発行（第3回）",
+        "remark": "再発行（第3回）。同じ処方の、この紙より前に発行した処方箋（第2回まで。直前の発行の番号 3F9A21C0-2）は使用しないでください。"
+      },
+      "slipDate": "2026-12-17",
+      "slipDateText": "令和8年12月17日",
+      "patient": {
+        "patientNumber": "101",
+        "name": "架空\u3000春子",
+        "birthDateText": "昭和33年12月14日（1958年）",
+        "ageText": "満68歳",
+        "sex": "female",
+        "relationship": "insured"
+      },
+      "insurance": {
+        "main": {
+          "insurerNumber": "06139999",
+          "symbol": "架空12",
+          "number": "3456",
+          "branch": "01"
+        },
+        "publicExpenses": []
+      },
+      "facility": {
+        "name": "架空内科クリニック",
+        "address": "架空県架空市架空町1-1",
+        "phone": "000-0000-0000",
+        "prefectureCode": "99",
+        "scoreTableCode": "1",
+        "institutionCode": "0000000"
+      },
+      "prescriber": {
+        "name": "架空\u3000一郎",
+        "signatureMode": "seal"
+      },
+      "pages": [
+        {
+          "pageNumber": 1,
+          "pageCount": 2,
+          "lines": [
+            {
+              "lineNo": 1,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 2,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 3,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 4,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 5,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 6,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 7,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            }
+          ]
+        },
+        {
+          "pageNumber": 2,
+          "pageCount": 2,
+          "lines": [
+            {
+              "lineNo": 8,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 9,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 10,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 11,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 12,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 13,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            }
+          ]
+        }
+      ],
+      "remarks": []
+    }
+  },
+  {
+    "id": "longest-line-second-sheet",
+    "title": "再発行・13段の行（薬名200字と補足）が2枚目",
+    "document": {
+      "schema": 1,
+      "formEdition": "2026-06-01",
+      "slipLabel": "3F9A21C0-2",
+      "issueNumber": 2,
+      "reissue": {
+        "cause": "lost",
+        "headline": "再発行（第2回）",
+        "remark": "再発行（第2回）。同じ処方の、この紙より前に発行した処方箋（第1回まで。直前の発行の番号 3F9A21C0-1）は使用しないでください。"
+      },
+      "slipDate": "2026-12-17",
+      "slipDateText": "令和8年12月17日",
+      "patient": {
+        "patientNumber": "101",
+        "name": "架空\u3000春子",
+        "birthDateText": "昭和33年12月14日（1958年）",
+        "ageText": "満68歳",
+        "sex": "female",
+        "relationship": "insured"
+      },
+      "insurance": {
+        "main": {
+          "insurerNumber": "06139999",
+          "symbol": "架空12",
+          "number": "3456",
+          "branch": "01"
+        },
+        "publicExpenses": []
+      },
+      "facility": {
+        "name": "架空内科クリニック",
+        "address": "架空県架空市架空町1-1",
+        "phone": "000-0000-0000",
+        "prefectureCode": "99",
+        "scoreTableCode": "1",
+        "institutionCode": "0000000"
+      },
+      "prescriber": {
+        "name": "架空\u3000一郎",
+        "signatureMode": "seal"
+      },
+      "pages": [
+        {
+          "pageNumber": 1,
+          "pageCount": 2,
+          "lines": [
+            {
+              "lineNo": 1,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            }
+          ]
+        },
+        {
+          "pageNumber": 2,
+          "pageCount": 2,
+          "lines": [
+            {
+              "lineNo": 2,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": "架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架"
+            }
+          ]
+        }
+      ],
+      "remarks": []
+    }
+  },
+  {
+    "id": "signature",
+    "title": "再発行・署名（氏名を刷らない）・7行",
+    "document": {
+      "schema": 1,
+      "formEdition": "2026-06-01",
+      "slipLabel": "3F9A21C0-2",
+      "issueNumber": 2,
+      "reissue": {
+        "cause": "lost",
+        "headline": "再発行（第2回）",
+        "remark": "再発行（第2回）。同じ処方の、この紙より前に発行した処方箋（第1回まで。直前の発行の番号 3F9A21C0-1）は使用しないでください。"
+      },
+      "slipDate": "2026-12-17",
+      "slipDateText": "令和8年12月17日",
+      "patient": {
+        "patientNumber": "101",
+        "name": "架空\u3000春子",
+        "birthDateText": "昭和33年12月14日（1958年）",
+        "ageText": "満68歳",
+        "sex": "female",
+        "relationship": "insured"
+      },
+      "insurance": {
+        "main": {
+          "insurerNumber": "06139999",
+          "symbol": "架空12",
+          "number": "3456",
+          "branch": "01"
+        },
+        "publicExpenses": []
+      },
+      "facility": {
+        "name": "架空内科クリニック",
+        "address": "架空県架空市架空町1-1",
+        "phone": "000-0000-0000",
+        "prefectureCode": "99",
+        "scoreTableCode": "1",
+        "institutionCode": "0000000"
+      },
+      "prescriber": {
+        "name": null,
+        "signatureMode": "signature"
+      },
+      "pages": [
+        {
+          "pageNumber": 1,
+          "pageCount": 1,
+          "lines": [
+            {
+              "lineNo": 1,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 2,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 3,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 4,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 5,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 6,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            },
+            {
+              "lineNo": 7,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            }
+          ]
+        }
+      ],
+      "remarks": []
+    }
+  },
+  {
+    "id": "everything-longest",
+    "title": "再発行・氏名20字と所在地5段と備考3件（超過11段。容量は1行だけ）",
+    "document": {
+      "schema": 1,
+      "formEdition": "2026-06-01",
+      "slipLabel": "3F9A21C0-2",
+      "issueNumber": 2,
+      "reissue": {
+        "cause": "lost",
+        "headline": "再発行（第2回）",
+        "remark": "再発行（第2回）。同じ処方の、この紙より前に発行した処方箋（第1回まで。直前の発行の番号 3F9A21C0-1）は使用しないでください。"
+      },
+      "slipDate": "2026-12-17",
+      "slipDateText": "令和8年12月17日",
+      "patient": {
+        "patientNumber": "101",
+        "name": "架架架架架架架架架架架架架架架架架架架架",
+        "birthDateText": "昭和33年12月14日（1958年）",
+        "ageText": "満68歳",
+        "sex": "female",
+        "relationship": "insured"
+      },
+      "insurance": {
+        "main": {
+          "insurerNumber": "06139999",
+          "symbol": "架空12",
+          "number": "3456",
+          "branch": "01"
+        },
+        "publicExpenses": []
+      },
+      "facility": {
+        "name": "架架架架架架架架架架架架架架架架架架架架",
+        "address": "架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架",
+        "phone": "000-0000-0000",
+        "prefectureCode": "99",
+        "scoreTableCode": "1",
+        "institutionCode": "0000000"
+      },
+      "prescriber": {
+        "name": "架空\u3000一郎",
+        "signatureMode": "seal"
+      },
+      "pages": [
+        {
+          "pageNumber": 1,
+          "pageCount": 1,
+          "lines": [
+            {
+              "lineNo": 1,
+              "drugName": "架架架架架架架架架架架架架架架架架架架架",
+              "quantityLabel": "1日分量",
+              "quantityText": "3架架架架架架（製剤量）",
+              "directionsText": "1回1架架架架架架（製剤量）\u3000架架架架架架架架架架架架架架\u300028日分",
+              "noteText": null
+            }
+          ]
+        }
+      ],
+      "remarks": [
+        "架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架",
+        "架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架",
+        "架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架架"
+      ]
+    }
+  }
+]

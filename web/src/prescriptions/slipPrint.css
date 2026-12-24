@@ -1,0 +1,46 @@
+/*
+ * 印刷したときの見え方（docs/specs/prescription-slips.md 17.8）。main.tsx から読み、どの画面でも効かせる。
+ * - #slip-print（index.html。#root の外）に、発行の応答を受けた紙の中身があるときだけ、それを A5 で刷る。
+ * - 中身がないとき（Ctrl+P など）は、アプリの画面を刷らず、「この画面は処方箋ではありません」だけを刷る（発行の記録のない紙を作らせない）。
+ */
+@media screen {
+  #slip-print,
+  #slip-print-refusal {
+    display: none;
+  }
+}
+
+@media print {
+  @page {
+    size: A5 portrait;
+    margin: 0;
+  }
+
+  html,
+  body {
+    margin: 0;
+    background: transparent;
+  }
+
+  #root {
+    display: none;
+  }
+
+  #slip-print:not(:empty) + #slip-print-refusal {
+    display: none;
+  }
+
+  #slip-print-refusal {
+    margin: 0;
+    padding: var(--slip-pad);
+  }
+
+  #slip-print [data-slip-sheet] {
+    break-after: page;
+    break-inside: avoid;
+  }
+
+  #slip-print [data-slip-sheet]:last-child {
+    break-after: auto;
+  }
+}

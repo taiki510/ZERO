@@ -164,10 +164,12 @@ function version(insuranceId: string, k: InsuranceKind, value: unknown): Candida
 
 /**
  * 候補の保険を読む。取り消した件と古い版も読む（include=history）。今の選択が指す版を、選んだときの番号で出すため（M2）。
+ * accessReason は、患者を開いたときに選んだ理由（処方箋の画面から、今日の受付がない患者を開くとき。prescription-slips.md 17.6）。
  * 閲覧の記録は include の有無によらず1回の要求で1件（insurance.md 5.6節・7.3節）。
  */
-export function fetchCandidates(patientId: PatientId): Promise<ApiResult<CandidateList>> {
-  return call('GET', `/api/patients/${encodeURIComponent(patientId)}/insurances?include=history`, (v) => {
+export function fetchCandidates(patientId: PatientId, accessReason: string | null = null): Promise<ApiResult<CandidateList>> {
+  const reason = accessReason === null ? '' : `&accessReason=${encodeURIComponent(accessReason)}`
+  return call('GET', `/api/patients/${encodeURIComponent(patientId)}/insurances?include=history${reason}`, (v) => {
     const r = rec(v)
     const id = parsePatientId(r.patientId)
     if (id === null) throw new UnexpectedResponseError('患者IDの形が違います')

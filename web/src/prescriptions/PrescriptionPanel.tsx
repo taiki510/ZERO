@@ -7,7 +7,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
+import { Button, Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
 import { formatTime } from '../reception/format'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { finishedNotRevertableText } from '../reception/revertText'
@@ -62,9 +62,14 @@ type Props = {
    * 出ていないときに［状態を戻す］へ案内しない（PR #924 の臨床安全の S1）。
    */
   revertable?: boolean
+  /** 確定した院外処方の［処方箋を印刷する］（処方箋を見る権限があるときだけ渡す）。 */
+  onOpenSlips?: (prescriptionId: string) => void
 }
 
 const autosaveDelayMs = 3000
+
+/** 全角の数字・小数点・カンマを半角にする（知らせを出すかの判定だけに使う。直した値はサーバーの応答のもの）。 */
+const toHalfWidth = (s: string) => s.replace(/[０-９．，]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
 
 type LineForm = {
   key: string
@@ -84,6 +89,8 @@ type LineForm = {
   totalUnits: readonly TotalUnit[]
   totalAmount: string
   totalUnit: string
+  /** 投与総量の全角を半角に直した知らせ（欄の下に出す。書き換えたら消す）。 */
+  totalNote?: string
 }
 
 type SaveState = { kind: 'clean' } | { kind: 'saving' } | { kind: 'saved'; at: string } | { kind: 'failed'; message: string }
@@ -224,7 +231,7 @@ const formatDate = (iso: string) => formatDateOf(iso)
 
 const mismatchText = 'この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。'
 
-export function PrescriptionPanel({ encounterId, patient, encounterStatus, allergyText, onRereadAllergy, onSummary, onDirtyChange, registerFlush, revertable = false }: Props) {
+export function PrescriptionPanel({ encounterId, patient, encounterStatus, allergyText, onRereadAllergy, onSummary, onDirtyChange, registerFlush, revertable = false, onOpenSlips }: Props) {
   const statusLabels = useStatusLabels()
   const env = useContext(PatientsEnvContext)
   const [list, setList] = useState<ListView>({ phase: 'loading' })
@@ -437,7 +444,10 @@ export function PrescriptionPanel({ encounterId, patient, encounterStatus, aller
               const amount = n.amount !== null && !l.timedMode && l.amount !== n.amount ? n.amount : l.amount
               const days = n.duration !== null && l.days !== n.duration ? n.duration : l.days
               if (amount !== l.amount || days !== l.days) converted = true
-              return { ...l, amount, days }
+              // 投与総量は、直した値を欄に入れ、何をどう直したかを欄の下に出す（prescription-slips.md 17.11）
+              const total = n.total !== null && l.totalAmount !== n.total ? n.total : l.totalAmount
+              const totalNote = total !== l.totalAmount && toHalfWidth(l.totalAmount) !== l.totalAmount ? `全角の数字を半角に直しました（${l.totalAmount} → ${total}）` : l.totalNote
+              return { ...l, amount, days, totalAmount: total, totalNote }
             })
             const savedKey = keyOf(sentLines, card.dispensing)
             const unchanged = keyOf(c.lines, c.dispensing) === key
@@ -698,7 +708,7 @@ export function PrescriptionPanel({ encounterId, patient, encounterStatus, aller
         <h3 id="rx-finalized-title">この受付の確定した処方（{data.finalized.length}件）</h3>
         {data.finalized.length === 0 && cards.length === 0 && data.otherDrafts.length === 0 && <p>この受付の処方はまだありません（［前回の処方を写す］か［新しい処方を書く］で始めます）</p>}
         {data.finalized.map((f, i) => (
-          <FinalizedCard key={f.versionId} index={i + 1} rx={f} />
+          <FinalizedCard key={f.versionId} index={i + 1} rx={f} onOpenSlips={onOpenSlips === undefined ? undefined : () => onOpenSlips(f.prescriptionId)} />
         ))}
       </section>
 
@@ -795,7 +805,7 @@ export function PrescriptionPanel({ encounterId, patient, encounterStatus, aller
   )
 }
 
-function FinalizedCard({ index, rx }: { index: number; rx: FinalizedRx }) {
+function FinalizedCard({ index, rx, onOpenSlips }: { index: number; rx: FinalizedRx; onOpenSlips?: () => void }) {
   return (
     <article className="rx-card rx-card-finalized">
       <h4>
@@ -810,6 +820,12 @@ function FinalizedCard({ index, rx }: { index: number; rx: FinalizedRx }) {
           </li>
         ))}
       </ul>
+      {/* 確定した院外処方から、この受付の処方箋の画面を開く（医師が刷る医療機関。prescription-slips.md 17.1 の2） */}
+      {onOpenSlips !== undefined && rx.dispensing === 'outside' && (
+        <p className="form-actions">
+          <Button onClick={onOpenSlips}>処方箋を印刷する</Button>
+        </p>
+      )}
     </article>
   )
 }
@@ -992,6 +1008,7 @@ function LineEditor({
                 totalRequired: d.totalRequired,
                 totalUnits: d.totalUnits,
                 totalAmount: '',
+                totalNote: undefined,
                 totalUnit: d.totalUnits[0]?.code ?? '',
               }))
             }
@@ -1051,7 +1068,7 @@ function LineEditor({
                   size={6}
                   value={line.totalAmount}
                   readOnly={readOnly}
-                  onChange={(e) => onChange((l) => ({ ...l, totalAmount: e.target.value }))}
+                  onChange={(e) => onChange((l) => ({ ...l, totalAmount: e.target.value, totalNote: undefined }))}
                   onBlur={onBlur}
                 />
               </label>
@@ -1064,6 +1081,11 @@ function LineEditor({
                 ))}
               </select>
               {totalUnit !== undefined && totalUnit.decimals >= 0 && <span className="field-hint">{totalUnit.decimals === 0 ? '整数で' : `小数は${totalUnit.decimals}桁まで`}</span>}
+              {line.totalNote !== undefined && (
+                <span role="status" className="field-hint">
+                  {line.totalNote}
+                </span>
+              )}
             </span>
           )}
         </td>
