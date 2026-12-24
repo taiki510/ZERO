@@ -358,4 +358,9 @@
   .pane :global([role='tabpanel']) {
     padding-block: var(--zero-space-1);
   }
+
+  /* 参照の面のタブが2段になる分（［栄養指導］。#1126）、予診の見出しの上下を詰める。問診のまとまりが最も高くても血圧の値が見える（V-04） */
+  .pane :global(.preinterview-panel > h2) {
+    margin-block: var(--zero-space-1) var(--zero-space-half);
+  }
 }

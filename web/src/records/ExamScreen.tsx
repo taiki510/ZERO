@@ -1310,7 +1310,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const refTabItems = (loaded: { today: ReactNode; past: ReactNode; background: ReactNode } | null): TabItem[] => [
     { id: 'today', label: '本日と前回', panel: loaded?.today ?? loadingNote },
     { id: 'past', label: '前回まで', panel: loaded?.past ?? loadingNote },
-    ...labTab(loaded !== null),
+    // ［検査結果］の前に置く：後ろに置くと、検査のタブの名前が長いとき（未確認 0・受診時に説明 1）に 1366 の幅で3段に折れ、面の中身が1段分隠れる（V-04・V-12）
     ...(canReadNutrition
       ? [
           {
@@ -1334,6 +1334,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           },
         ]
       : []),
+    ...labTab(loaded !== null),
     { id: 'background', label: '病名・既往歴', panel: loaded?.background ?? loadingNote },
   ]
   const refPane = (items: TabItem[]) => (
