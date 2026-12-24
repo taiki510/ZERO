@@ -1,3 +1,5 @@
+import type { UnlinkAckedBy } from './api'
+
 // 対応の状態の文字（docs/specs/lab-result-followups.md 13.5）。一覧・詳細・指示の並びで同じ言葉にする（UI-4-2）。
 const STATE_TEXT: Record<string, string> = {
   pending: '対応待ち',
@@ -39,3 +41,13 @@ export function toldText(method: string | null): string {
       return '伝えた（方法は不明）'
   }
 }
+
+/** 取消の知らせに、先に確かめた記録があったときの言い方（13.9）。自分のときに「別の職員」と書かない。一覧（LF1）と詳細（LF2）で同じ文にする。 */
+export const alreadyAckedText: Record<Exclude<UnlinkAckedBy, 'this-request'>, string> = {
+  'other-staff': 'この知らせは、先に別の職員が確かめたと記録していました',
+  'self-earlier': 'この知らせは、あなたが先に確かめたと記録しています',
+  unknown: 'この知らせは、確かめたと記録されています',
+}
+
+/** 続けて添える文：今回のメモが残っていないこと。 */
+export const lostNoteText = (by: Exclude<UnlinkAckedBy, 'this-request'>) => `${by === 'unknown' ? '先に別の職員が記録していた場合は、' : ''}今回のメモは残っていません。`
