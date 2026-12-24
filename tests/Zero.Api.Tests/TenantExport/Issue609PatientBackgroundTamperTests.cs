@@ -27,6 +27,8 @@ public sealed class Issue609PatientBackgroundTamperTests : Issue609PatientBackgr
     private const string Invalid = "value.invalid";
     private const string RoleNotHeld = "role.not_held_at_time";
 
+    private static readonly string[] MovedKeys = ["id", "eventKind", "recordedAt", "recordedBy"];
+
     private static string NewId() => Guid.NewGuid().ToString();
 
     /// <summary>細工した後の、条件に合う行（1つ）の場所。</summary>
@@ -49,37 +51,37 @@ public sealed class Issue609PatientBackgroundTamperTests : Issue609PatientBackgr
     [Trait("Hazard", "HZ-402")]
     public Task PB5_A_row_moved_alone_to_another_patient_is_refused() => RunTampersAsync(s =>
     [
-        new("件の患者だけ", Mismatch, f => { Edit(f, EntryFile, r => (string?)r["id"] == s.Single.Id, r => r["patientId"] = s.P2); return AnyLine; }),
-        new("アレルギーの版の患者だけ", Mismatch, f => Edit(f, AllergyFile, VersionOf(s.Single, 1), r => r["patientId"] = s.P2)),
+        new("件の患者だけ", Mismatch, f => { Edit(f, EntryFile, r => (string?)r["id"] == s.Lone.Id, r => r["patientId"] = s.P2); return AnyLine; }),
+        new("アレルギーの版の患者だけ", Mismatch, f => Edit(f, AllergyFile, VersionOf(s.Lone, 1), r => r["patientId"] = s.P2)),
         new("既往歴の版の患者だけ", Mismatch, f => Edit(f, HistoryFile, VersionOf(s.H1, 3), r => r["patientId"] = s.P2)),
         new("他院の処方薬の版の患者だけ", Mismatch, f => Edit(f, OutsideFile, VersionOf(s.M3, 2), r => r["patientId"] = s.P2)),
-        new("件を指す台帳の行の患者だけ", Mismatch, f => Edit(f, LedgerFile, LedgerOf(s.Single, "entry_created"), r => r["patientId"] = s.P2)),
+        new("件を指す台帳の行の患者だけ", Mismatch, f => Edit(f, LedgerFile, LedgerOf(s.Lone, "entry_created"), r => r["patientId"] = s.P2)),
     ]);
 
     [Fact]
     [Trait("Hazard", "HZ-402")]
     public Task PB5_A_reference_to_nothing_in_the_export_is_refused() => RunTampersAsync(s =>
     [
-        new("件・版・台帳の患者をそろえてない ID に", Missing, f => { var id = NewId(); return EditWhole(f, s.Single, (_, r) => r["patientId"] = id); }),
+        new("件・版・台帳の患者をそろえてない ID に", Missing, f => { var id = NewId(); return EditWhole(f, s.Lone, (_, r) => r["patientId"] = id); }),
         new("アレルギーの版の件", Missing, f => Edit(f, AllergyFile, VersionOf(s.A, 2), r => r["entryId"] = NewId())),
         new("既往歴の版の件", Missing, f => Edit(f, HistoryFile, VersionOf(s.H1, 2), r => r["entryId"] = NewId())),
         new("他院の処方薬の版の件", Missing, f => Edit(f, OutsideFile, VersionOf(s.M1, 2), r => r["entryId"] = NewId())),
-        new("台帳の行の件", Missing, f => Edit(f, LedgerFile, LedgerOf(s.Single, "entry_created"), r => r["entryId"] = NewId())),
+        new("台帳の行の件", Missing, f => Edit(f, LedgerFile, LedgerOf(s.Lone, "entry_created"), r => r["entryId"] = NewId())),
         new("「なし」の行の患者", Missing, f => Edit(f, LedgerFile, LedgerOf(s.P2, Drug, 1), r => r["patientId"] = NewId())),
         new("訂正の版の職員", Missing, f => Edit(f, AllergyFile, VersionOf(s.A, 2), r => r["recordedBy"] = NewId())),
         new("既往歴の変わりないの版の職員", Missing, f => Edit(f, HistoryFile, VersionOf(s.H1, 2), r => r["recordedBy"] = NewId())),
         new("他院の処方薬の訂正の版の職員", Missing, f => Edit(f, OutsideFile, VersionOf(s.M3, 2), r => r["recordedBy"] = NewId())),
         new("「なし」の行の職員", Missing, f => Edit(f, LedgerFile, LedgerOf(s.P2, Drug, 1), r => r["recordedBy"] = NewId())),
-        new("件・版・台帳の職員をそろえてない ID に", Missing, f => { var id = NewId(); return EditWhole(f, s.Single, (file, r) => r[file == EntryFile ? "createdBy" : "recordedBy"] = id); }),
+        new("件・版・台帳の職員をそろえてない ID に", Missing, f => { var id = NewId(); return EditWhole(f, s.Lone, (file, r) => r[file == EntryFile ? "createdBy" : "recordedBy"] = id); }),
     ]);
 
     [Fact]
     [Trait("Hazard", "HZ-402")]
     public Task PB5_A_section_that_differs_from_its_entry_and_a_repeated_id_are_refused() => RunTampersAsync(s =>
     [
-        new("版の区分を薬から食物に", SectionMismatch, f => Edit(f, AllergyFile, VersionOf(s.Single, 1), r => r["section"] = Food)),
-        new("件の区分を薬から食物に", SectionMismatch, f => { Edit(f, EntryFile, r => (string?)r["id"] == s.Single.Id, r => r["section"] = Food); return AnyLine; }),
-        new("台帳の行の区分を薬から食物に", SectionMismatch, f => Edit(f, LedgerFile, LedgerOf(s.Single, "entry_created"), r => r["section"] = Food)),
+        new("版の区分を薬から食物に", SectionMismatch, f => Edit(f, AllergyFile, VersionOf(s.Lone, 1), r => r["section"] = Food)),
+        new("件の区分を薬から食物に", SectionMismatch, f => { Edit(f, EntryFile, r => (string?)r["id"] == s.Lone.Id, r => r["section"] = Food); return AnyLine; }),
+        new("台帳の行の区分を薬から食物に", SectionMismatch, f => Edit(f, LedgerFile, LedgerOf(s.Lone, "entry_created"), r => r["section"] = Food)),
         new("requestId の重なり", Duplicate, f =>
         {
             Edit(f, EntryFile, r => (string?)r["id"] == s.B.Id, r => r["requestId"] = (string)s.A.Body["requestId"]!);
@@ -92,8 +94,8 @@ public sealed class Issue609PatientBackgroundTamperTests : Issue609PatientBackgr
         }),
         new("アレルギーの版の ID の重なり", Duplicate, f =>
         {
-            Edit(f, AllergyFile, VersionOf(s.Single, 1), r => r["id"] = s.B.FirstVersion);
-            return [.. LineOf(f, AllergyFile, VersionOf(s.Single, 1)), .. LineOf(f, AllergyFile, VersionOf(s.B, 1))];
+            Edit(f, AllergyFile, VersionOf(s.Lone, 1), r => r["id"] = s.B.FirstVersion);
+            return [.. LineOf(f, AllergyFile, VersionOf(s.Lone, 1)), .. LineOf(f, AllergyFile, VersionOf(s.B, 1))];
         }),
         new("既往歴の版の ID の重なり", Duplicate, f =>
         {
@@ -210,15 +212,15 @@ public sealed class Issue609PatientBackgroundTamperTests : Issue609PatientBackgr
         new("台帳を1行もなくす", Ledger, f => { Remove(f, LedgerFile, r => LedgerIn(r, s.P1, Food)); return AnyLine; }),
         new("取り消しの台帳だけを消す（最後の行）", Ledger, f => { Remove(f, LedgerFile, LedgerOf(s.B, "entry_retracted")); return AnyLine; }),
         new("服用終了の台帳だけを消す（最後の行）", Ledger, f => { Remove(f, LedgerFile, LedgerOf(s.M2, "entry_discontinued")); return AnyLine; }),
-        new("台帳の行の件を、同じ区分の別の件に", Ledger, f => { Edit(f, LedgerFile, LedgerOf(s.Single, "entry_created"), r => r["entryId"] = s.A.Id); return AnyLine; }),
-        new("取り消しの台帳の件を、取り消していない件に", Ledger, f => { Edit(f, LedgerFile, LedgerOf(s.B, "entry_retracted"), r => r["entryId"] = s.Single.Id); return AnyLine; }),
+        new("台帳の行の件を、同じ区分の別の件に", Ledger, f => { Edit(f, LedgerFile, LedgerOf(s.Lone, "entry_created"), r => r["entryId"] = s.A.Id); return AnyLine; }),
+        new("取り消しの台帳の件を、取り消していない件に", Ledger, f => { Edit(f, LedgerFile, LedgerOf(s.B, "entry_retracted"), r => r["entryId"] = s.Lone.Id); return AnyLine; }),
         new("作成の台帳の職員だけ", Ledger, f => { Edit(f, LedgerFile, LedgerOf(s.A, "entry_created"), r => r["recordedBy"] = Nurse(s)); return AnyLine; }),
-        new("作成の台帳の日時だけ", Ledger, f => { Edit(f, LedgerFile, LedgerOf(s.A, "entry_created"), r => r["recordedAt"] = CreatedAt(f, s.Single)); return AnyLine; }),
+        new("作成の台帳の日時だけ", Ledger, f => { Edit(f, LedgerFile, LedgerOf(s.A, "entry_created"), r => r["recordedAt"] = CreatedAt(f, s.Lone)); return AnyLine; }),
         new("件の職員だけ", Ledger, f => { Edit(f, EntryFile, r => (string?)r["id"] == s.A.Id, r => r["createdBy"] = Nurse(s)); return AnyLine; }),
-        new("件の日時だけ", Ledger, f => { Edit(f, EntryFile, r => (string?)r["id"] == s.A.Id, r => r["createdAt"] = CreatedAt(f, s.Single)); return AnyLine; }),
+        new("件の日時だけ", Ledger, f => { Edit(f, EntryFile, r => (string?)r["id"] == s.A.Id, r => r["createdAt"] = CreatedAt(f, s.Lone)); return AnyLine; }),
         new("版1の職員だけ", Ledger, f => { Edit(f, AllergyFile, VersionOf(s.A, 1), r => r["recordedBy"] = Nurse(s)); return AnyLine; }),
         new("取り消しの版の職員だけ", Ledger, f => { Edit(f, AllergyFile, VersionOf(s.B, 2), r => r["recordedBy"] = Nurse(s)); return AnyLine; }),
-        new("取り消しの台帳の日時だけ", Ledger, f => { Edit(f, LedgerFile, LedgerOf(s.B, "entry_retracted"), r => r["recordedAt"] = CreatedAt(f, s.Single)); return AnyLine; }),
+        new("取り消しの台帳の日時だけ", Ledger, f => { Edit(f, LedgerFile, LedgerOf(s.B, "entry_retracted"), r => r["recordedAt"] = CreatedAt(f, s.Lone)); return AnyLine; }),
         new("服用終了の台帳の職員だけ", Ledger, f => { Edit(f, LedgerFile, LedgerOf(s.M2, "entry_discontinued"), r => r["recordedBy"] = s.C.DoctorStaff.StaffId.ToString()); return AnyLine; }),
         new("同じ件の取り消しが作成より前に来る並び（件数の移り方は正しい）", Ledger, f =>
         {
@@ -227,7 +229,7 @@ public sealed class Issue609PatientBackgroundTamperTests : Issue609PatientBackgr
             {
                 var created = rows.Single(LedgerOf(s.OrderB, "entry_created"));
                 var retracted = rows.Single(LedgerOf(s.OrderB, "entry_retracted"));
-                foreach (var key in new[] { "id", "eventKind", "recordedAt", "recordedBy" })
+                foreach (var key in MovedKeys)
                 {
                     var (x, y) = ((string)created[key]!, (string)retracted[key]!);
                     created[key] = y;
@@ -294,7 +296,7 @@ public sealed class Issue609PatientBackgroundTamperTests : Issue609PatientBackgr
         Value(OutsideFile, VersionOf(s.M3, 2), "prescriberKind", "市販薬なのに処方元の名前がある", "otc_supplement"),
         Value(OutsideFile, VersionOf(s.M3, 2), "prescriberName", "医療機関なのに処方元の名前がない", null),
         Value(AllergyFile, VersionOf(s.B, 2), "retractionReason", "取り消しなのに理由がない", null),
-        Value(AllergyFile, VersionOf(s.Single, 1), "retractionReason", "取り消していないのに理由がある", "架空の理由"),
+        Value(AllergyFile, VersionOf(s.Lone, 1), "retractionReason", "取り消していないのに理由がある", "架空の理由"),
         Value(AllergyFile, VersionOf(s.B, 2), "retractionReason", "501文字", new string('由', 501)),
         Value(AllergyFile, VersionOf(s.B, 2), "retractionReason", "空", ""),
         Value(AllergyFile, VersionOf(s.B, 2), "retractionReason", "後ろの改行", "架空の理由の後改行\n"),
@@ -316,7 +318,7 @@ public sealed class Issue609PatientBackgroundTamperTests : Issue609PatientBackgr
     [Trait("Hazard", "HZ-407")]
     public Task PB5_A_recorder_without_the_right_role_at_that_time_is_refused() => RunTampersAsync(s =>
     [
-        new("薬のアレルギーを管理栄養士に（件・版・台帳）", RoleNotHeld, f => ByStaff(f, s.Single, s.C.DietitianStaff)),
+        new("薬のアレルギーを管理栄養士に（件・版・台帳）", RoleNotHeld, f => ByStaff(f, s.Lone, s.C.DietitianStaff)),
         new("その他のアレルギーを管理栄養士に（件・版・台帳）", RoleNotHeld, f => ByStaff(f, s.OtherEntry, s.C.DietitianStaff)),
         new("食物アレルギーを医事職員に（件・版・台帳）", RoleNotHeld, f => ByStaff(f, s.FoodEntry, s.C.ClerkStaff)),
         new("既往歴を医事職員に（件・版・台帳）", RoleNotHeld, f => ByStaff(f, s.H1, s.C.ClerkStaff)),

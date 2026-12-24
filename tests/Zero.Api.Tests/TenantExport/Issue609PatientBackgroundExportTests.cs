@@ -300,13 +300,13 @@ public sealed class Issue609PatientBackgroundExportTests : Issue609PatientBackgr
 
         await AssertEachRefusedAsync(folder, a.C.Tenant.Id,
         [
-            new("件・版・台帳をそろえて別の医療機関の患者に", Missing, f => EditWhole(f, a.Single, (_, r) => r["patientId"] = c.P1)),
+            new("件・版・台帳をそろえて別の医療機関の患者に", Missing, f => EditWhole(f, a.Lone, (_, r) => r["patientId"] = c.P1)),
             new("「なし」の行を別の医療機関の患者に", Missing, f => Edit(f, LedgerFile, LedgerOf(a.P2, Drug, 1), r => r["patientId"] = c.P3)),
             new("版の件を別の医療機関の件に", Missing, f => Edit(f, AllergyFile, VersionOf(a.A, 2), r => r["entryId"] = c.A.Id)),
-            new("台帳の行の件を別の医療機関の件に", Missing, f => Edit(f, LedgerFile, LedgerOf(a.Single, "entry_created"), r => r["entryId"] = c.A.Id)),
+            new("台帳の行の件を別の医療機関の件に", Missing, f => Edit(f, LedgerFile, LedgerOf(a.Lone, "entry_created"), r => r["entryId"] = c.A.Id)),
             new("訂正の版の職員を別の医療機関の医師に", Missing, f => Edit(f, AllergyFile, VersionOf(a.A, 2), r => r["recordedBy"] = doctorOfC)),
             new("「なし」の職員を別の医療機関の医師に", Missing, f => Edit(f, LedgerFile, LedgerOf(a.P2, Drug, 1), r => r["recordedBy"] = doctorOfC)),
-            new("件・版・台帳の職員をそろえて別の医療機関の医師に", Missing, f => EditWhole(f, a.Single, (file, r) => r[file == EntryFile ? "createdBy" : "recordedBy"] = doctorOfC)),
+            new("件・版・台帳の職員をそろえて別の医療機関の医師に", Missing, f => EditWhole(f, a.Lone, (file, r) => r[file == EntryFile ? "createdBy" : "recordedBy"] = doctorOfC)),
         ], target);
 
         AssertSameRows(rowsOfC, await BackgroundRowsAsync(target.Database, c.C.Tenant.Id), "先に入れた医療機関の");

@@ -36,6 +36,8 @@ public abstract partial class Issue609PatientBackgroundExportTestBase : TenantEx
 
     protected static string TableOf(string file) => file[..^".ndjson".Length].Replace('/', '.');
 
+    private static readonly string[] Kinds = ["allergies", "medical-background"];
+
     protected static bool IsAllergy(string section) => section.StartsWith("allergy_", StringComparison.Ordinal);
 
     protected static string VersionFileOf(string section) => section switch { History => HistoryFile, Outside => OutsideFile, _ => AllergyFile };
@@ -158,12 +160,12 @@ public abstract partial class Issue609PatientBackgroundExportTestBase : TenantEx
     /// P5：他院の処方薬が服用終了で件数0、薬のアレルギーは作成・作成・取り消し、食物は「なし」の後に件を作って取り消した（「なし」は効力を失った）。
     /// </summary>
     protected sealed record Scene(Clinic C, string P1, string P2, string P3, string P4, string P5, string Encounter,
-        Entry A, Entry B, Entry Single, Entry FoodEntry, Entry OtherEntry, Entry H1, Entry H2, Entry M1, Entry M2, Entry M3, Entry M4,
+        Entry A, Entry B, Entry Lone, Entry FoodEntry, Entry OtherEntry, Entry H1, Entry H2, Entry M1, Entry M2, Entry M3, Entry M4,
         Entry OrderA, Entry OrderB, Entry Ended)
     {
         public string[] Patients => [P1, P2, P3, P4, P5];
 
-        public Entry[] Entries => [A, B, Single, FoodEntry, OtherEntry, H1, H2, M1, M2, M3, M4, OrderA, OrderB, Ended];
+        public Entry[] Entries => [A, B, Lone, FoodEntry, OtherEntry, H1, H2, M1, M2, M3, M4, OrderA, OrderB, Ended];
     }
 
     protected async Task<Clinic> SeedClinicAsync(string code, int slot)
@@ -275,7 +277,7 @@ public abstract partial class Issue609PatientBackgroundExportTestBase : TenantEx
     {
         var result = new SortedDictionary<string, List<string>>(StringComparer.Ordinal);
         foreach (var table in Files.Select(TableOf))
-            result[table] = await TextsAsync(db, $"SELECT (to_jsonb(r) - 'tenant_id')::text AS x FROM {table} r WHERE tenant_id = @t ORDER BY x COLLATE \"C\"", ("t", tenant));
+            result[table] = await TextsAsync(db, $"SELECT (to_jsonb(r) - 'tenant_id')::text FROM {table} r WHERE tenant_id = @t ORDER BY 1", ("t", tenant));
         return result;
     }
 
@@ -309,7 +311,7 @@ public abstract partial class Issue609PatientBackgroundExportTestBase : TenantEx
     /// <summary>帯と欄・既往歴と他院の処方薬・履歴つきの読み・件ごとの内容を、患者と件の全部について読む。</summary>
     protected static async Task<List<string>> ReadAllAsync(Browser b, IEnumerable<string> patients, IEnumerable<Entry> entries)
     {
-        var paths = patients.SelectMany(p => new[] { "allergies", "medical-background" }.SelectMany(k => new[] { $"{Api}/{p}/{k}", $"{Api}/{p}/{k}?include=history" }))
+        var paths = patients.SelectMany(p => Kinds.SelectMany(k => new[] { $"{Api}/{p}/{k}", $"{Api}/{p}/{k}?include=history" }))
             .Concat(entries.Select(e => EntryPath(e.Patient, e.Section, e.Id)));
         var bodies = new List<string>();
         foreach (var path in paths) bodies.Add(await StableBodyAsync(b, path));
