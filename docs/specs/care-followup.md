@@ -137,6 +137,8 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
   - 抽出の読み全体：30 秒（`ExtractionService.SourceReadDeadline`）。超えたら連携元が読めないとして `source_failed`（途中まで読めた結果を使わない。6.1 の4）。一覧を開いた職員が待つ時間なので、これ以上は延ばさない。
 - 抽出は、台帳の患者を束の読み（患者を鍵でまとめて引く・予定と受診をまとめて読む）で読む。1人の患者を読む操作（作業の詳細、登録の前の確かめ、閉じるときの予定の確かめ）は上の表の1件の読みのまま（`fhir-read-batch.md` 5.2・8節）。
 
+- #557 で、似た患者を数える `CountSimilarPatientsAsync`（読みが同じ・生年月日が同じ・両方が同じ人数。本人は除き、数えられなければ `null`）を口に足した（`care-enrollment.md` 4・5節）。
+
 ### 4.3 連携元の構成と、架空の連携元
 
 - 連携元は医療機関ごとに1つ。構成（種類、患者番号の識別子の system）は医療機関ごとの配置の構成（`appsettings` の `CareSupport:Sources:<医療機関コード>`）に置き、ADR-0014 の設定の保存先には入れない（URI は自由入力の文字列で、設定の保存先に入れない値のため）。構成のない医療機関では、診療支援層の API は「連携元がない」（8.5 の `care-source-not-configured`）を返し、抽出しない。
@@ -182,6 +184,8 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 - 部分一意：`(tenant_id, patient_key_system, patient_key_value, program) WHERE status='active'`。
 - 一意：`(tenant_id, id, patient_key_system, patient_key_value)`（作業から患者の鍵ごと複合の外部キーで指すため。下の `care.task`）。
 - `zero_app` には SELECT・INSERT・UPDATE。履歴は監査に残す（列の値の変化は監査の決まった列には載らないので、登録・主担当の変更・終了は操作の種類で区別する）。
+
+- #557 で足した列：`confirmed_lookup_id`（登録に使った確かめの行。別の患者・別の職員・別の医療機関の行を指せず、1つの確かめは1回だけ使える。書き換えられない）。主担当の変更は `care.enrollment_primary_staff_change`（追記だけ。登録のときの行から残す）に、前・後・変えた職員・日時・登録の版を書く。中身は `care-enrollment.md` 8節。
 
 **`care.extraction_run`（抽出の実行）**
 
@@ -335,7 +339,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 - 作業・台帳に書き込むすべての API は、本文に `patientKey`（system・value）を持つ。サーバーは、対象の作業・台帳の鍵と一致しなければ 409 `patient-mismatch` で拒み、拒んだことを監査に残す（本体の記録の画面と同じ守り方。`docs/specs/visit-flow.md` 7.2）。二重送信の再送の道（8.2 の `POST /tasks/{id}/contacts` など）も、この照らしを省かない。
 - 連絡の誤記の印は、同じ作業の試みしか指せない（5.2 の複合の外部キー）。URL の作業と本文の鍵が合っていても、別の作業（別の患者）の試みは 404 で拒む。
 - **台帳の登録の前の確かめ（v0.2 で足した）**：連携元の患者番号には、本体の検査用の数字（ADR-0022）のような打ち間違いの守りがあるとは限らない。そこで登録は2段にする。(1) `POST /source-patients/lookup`（8.1。鍵は本文に入れ、URL に出さない）で、連携元の鍵の患者を引き、表示（氏名・カナ・生年月日・性別・患者番号）と、すでに台帳にあるかだけを返す。何も書かず、引いたことを監査に残す。(2) `POST /enrollments` は本文に、(1) で見た生年月日を `confirmedBirthDate` として持つ。サーバーは連携元を引き直し、鍵の患者がちょうど1人いて、`active` で死亡でなく、生年月日が `confirmedBirthDate` と一致するときだけ登録を作る。一致しなければ 409 `patient-confirmation-mismatch` で何も書かない。この照らしで止まるのは、(1) と (2) の間に連携元の患者が入れ替わった・使われなくなった場合である。鍵を打ち間違えて別の患者を引いた場合は、(2) で送るのもその別の患者の生年月日（(1) で見た値）なので、ここでは止まらない。打ち間違いへの守りは、画面に出た氏名・生年月日・患者番号を職員が読んで気づく確かめの画面の操作だけで、生年月日が同じ別の患者ではそれも働きにくい（REQ-801 の1〜3、HZ-214・HZ-215。PR #565 の臨床安全レビュー必須1で直した。11.1 の申し送り）。登録の応答にも連携元の表示を返す。
-- 確かめの画面の手順（(1) の表示を職員が見て確かめてから登録の操作をする流れ）は 12節と、台帳の登録の画面のチケット（10節）で決める。それまでは `POST /enrollments` を、画面からは呼ばず、試験と e2e の準備（数えない）からだけ使う（9.4）。→ #557 で設計した（`care-enrollment.md`）。登録は確かめの行（`lookupId`）と、確かめた5項目を求める形に変わる。実装の PR でこの節と8節を揃える。
+- 確かめの画面の手順（(1) の表示を職員が見て確かめてから登録の操作をする流れ）は 12節と、台帳の登録の画面のチケット（10節）で決める。それまでは `POST /enrollments` を、画面からは呼ばず、試験と e2e の準備（数えない）からだけ使う（9.4）。→ #557 で画面を作り、登録は確かめの行（`lookupId`）と、職員が見た5項目を求める形に変えた（`care-enrollment.md` 6節。上の (1)(2) の「生年月日だけを照らす」は前の形で、今は5項目すべてを、確かめた職員と患者の鍵と一緒に照らす）。画面からも呼ぶ。
 - 「対応済み（予約あり）」で閉じるときの予定の参照は、連携元でその予定を読み、(1) 予定の患者が作業の患者と同じ鍵の患者である、(2) 状態が `pending`・`booked`、(3) 開始が今日以後、をすべて満たすときだけ受け付ける。満たさなければ 409 `appointment-not-for-patient` か 422 `appointment-not-bookable`。連携元が読めなければ 503（`other` で閉じる道は残る）。
 - 担当（割当・引継ぎの先）は、同じ医療機関の有効な職員で、作業を扱う操作（8.3）を持つ職員だけ（Access の公開の口 `CanStaffPerformAsync` で確かめる。6.8）。
 
@@ -414,8 +418,8 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | `GET /tasks?state=open\|closed&assignee=me\|none\|<staffId>&from=&to=` | 行ごとに：作業のID・`version`、患者（連携元の表示。読めなければ患者番号だけと印）、拾った理由（条件・基準日・条件の値・経過日数。`no_visit_in_lookback` は「400日以内に受診なし」）、最終受診日、最後の予定（日・状態）、担当（無効なら印）、連絡の回数と最後の結果（誤記の印の付いた試みは数えない）、`last_match_state` の印。別の欄に「閉じた後も条件に当たり続けている患者」（6.4）と「台帳の要確認」（6.7） | `care.task.read` |
 | `GET /tasks/{id}` | 上に加えて：電話番号（連携元）、予定の経過（取り消しの理由を含む）、割当・引継ぎの履歴、連絡の試みの全件、閉じた理由 | `care.task.read` |
 | `GET /tasks/{id}/fhir` | 作業を FHIR R4 の Task（`status`・`intent=order`・`code`・`for`＝患者の識別子・`owner`＝職員の表示・`identifier`）で返す（7.3） | `care.task.read` |
-| `POST /enrollments/search`（本文に `patientKey`） | 台帳の登録（`last_source_state`・`source_state_since` を含む）。何も書かない | `care.task.read` |
-| `POST /source-patients/lookup`（本文に `patientKey`） | 台帳の登録の前の確かめ（6.5）：連携元の鍵の患者の表示（氏名・カナ・生年月日・性別・患者番号）、`active`・死亡、ちょうど1人か、すでに台帳に有効な登録があるか。何も書かない | `care.enrollment.manage` |
+| `POST /enrollments/search`（本文に `patientKey`） | 台帳の登録（`last_source_state`・`source_state_since` を含む）。今の連携元と照らした状態 `currentSourceState`、職員・主担当・終えた理由・主担当の履歴（#557。`care-enrollment.md` 6.3・11.8）。何も書かない | `care.task.read` |
+| `POST /source-patients/lookup`（本文に `patientKey`） | 台帳の登録の前の確かめ（6.5）：連携元の鍵の患者の表示（氏名・カナ・生年月日・性別・患者番号）、`active`・死亡、ちょうど1人か、すでに台帳に有効な登録があるか。#557 で、確かめの行 `lookupId` と期限（30分）、年齢、似た患者の数（`similar`。数えられなければ `null`）を足した。書くのは確かめの行（`care.source_patient_lookup`）だけ | `care.enrollment.manage` |
 | `GET /extraction-runs/latest` | 最後の実行 | `care.task.read` |
 | `GET /staff-candidates` | 担当の候補：`care.task.handle` を持つ有効な職員の、職員のID・表示名・職種・自分か（`isCurrentUser`）。**ログインの利用者IDは返さない**（12.11 の4） | `care.task.handle` |
 
@@ -427,7 +431,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 
 | メソッド・パス | 本文 | 成功 | 操作 |
 | --- | --- | --- | --- |
-| `POST /enrollments` | `patientKey`、`confirmedBirthDate`（`POST /source-patients/lookup` で見た生年月日）、`program`、`primaryStaffId?` | 201。連携元の表示を返す。生年月日が連携元と合わなければ 409 `patient-confirmation-mismatch`（6.5） | `care.enrollment.manage` |
+| `POST /enrollments` | `lookupId`、`patientKey`、`confirmedName`・`confirmedKana`・`confirmedBirthDate`・`confirmedGender`（`POST /source-patients/lookup` で見た値）、`similarAcknowledged`、`program`、`primaryStaffId?`（#557） | 201。同じ `lookupId`・同じ中身の送り直しは 200。どちらも患者の情報を返さない。見た値が連携元と合わなければ 409 `patient-confirmation-mismatch`（`care-enrollment.md` 6.2） | `care.enrollment.manage` |
 | `POST /enrollments/{id}/primary-staff` | `patientKey`、`expectedVersion`、`staffId?` | 200 | `care.enrollment.manage` |
 | `POST /enrollments/{id}/end` | `patientKey`、`expectedVersion`、`reason`、`note?` | 200 | `care.enrollment.manage` |
 | `POST /extraction-runs` | なし | 200（件数と条件の写し） | `care.extraction.run` |
@@ -455,7 +459,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | --- | --- | --- |
 | `care.tasks_listed` | なし（件数） | 一覧を読んだ |
 | `care.task_viewed` | 作業のID | 詳細・FHIR の形を読んだ |
-| `care.enrollments_searched` | いまの実装はなし。→ #557 で、返した登録ごとに台帳のID（0件のときだけなし）にすると決めた（`care-enrollment.md` 6.3。実装は M5-03） | 患者の鍵で台帳を引いた |
+| `care.enrollments_searched` | 返した登録ごとに台帳のID。0件のときだけなし（#557。`care-enrollment.md` 6.3） | 患者の鍵で台帳を引いた |
 | `care.enrollment_created`・`care.enrollment_primary_staff_changed`・`care.enrollment_ended` | 台帳のID | 書き込み |
 | `care.extraction_run` | 実行のID | 抽出（失敗も別の短いトランザクションで残す） |
 | `care.source_patient_looked_up` | なし（患者の鍵は監査の決まった列に載らないので、要求の識別と件数だけ。#308 で鍵の扱いを決める。10節）。→ #308 で、対象を `care.source_patient_lookup` の行（鍵・職員・結果）にすると決めた（`docs/specs/fhir-read-api.md` 3.6・8.2・9節） | 登録の前の確かめで連携元の患者を引いた |
@@ -471,7 +475,10 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | 操作の権限がない | 403（拒否を監査に残す） |
 | 別の医療機関の作業・台帳のID | 404（本当にないときと同じ。ADR-0015） |
 | `patientKey` が対象と違う | 409 `patient-mismatch` |
-| 台帳の登録で、`confirmedBirthDate` が連携元の生年月日と違う | 409 `patient-confirmation-mismatch`（何も書かない） |
+| 台帳の登録で、見た氏名・カナ・生年月日・性別のどれかが連携元の今の値と違う（#557） | 409 `patient-confirmation-mismatch`（登録を書かない。拒んだことは監査に残る） |
+| 台帳の登録で、確かめ（`lookupId`）がない・別の職員のもの・期限切れ・使用済み（#557） | 409 `confirmation-required`・`confirmation-expired`・`confirmation-already-used`（別の患者の確かめは `patient-mismatch`） |
+| 台帳の登録で、似た患者がいるか数えられないのに「確かめた」がない（#557） | 422 `similar-not-acknowledged` |
+| 台帳の登録で、保存できたか分からない（コミットの応答を失った。#557） | 503 `commit-outcome-unknown`。同じ本文で送り直す |
 | 同じ `clientRequestId` で、作業・`patientKey`・中身のどれかが前の記録と違う | 409 `client-request-id-reused`（何も書かない） |
 | 誤記の印の先が、同じ作業の行でない（別の作業・別の医療機関・存在しない） | 404 |
 | 誤記の印の先が、同じ作業の印の行（`retraction`）である | 422 `not-an-attempt` |
@@ -565,7 +572,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | 連携元が EpisodeOfCare を出す場合に、台帳へ取り込むか | 既存の電子カルテと組み合わせる見極めのとき |
 | HTTP の連携元を別のプロセスに出す形（ADR-0027 の見直す条件） | #308 の設計。→ #308 では HTTP の口を作らず、同じプロセスの読みの口（Kernel の `IFhirReadPort`）で本体を読む。HTTP に替える形は `fhir-read-api.md` 7.3・ADR-0033 |
 | 職種の範囲（8.3）、連絡の方法・結果の一覧、閉じ方の一覧 | M5 の要求（analyst）。#273 は仮の値で作る。→ 決めた（`docs/requirements/care.md` の「職種の範囲」、REQ-807・809。#555）。職種の範囲と連絡の方法・結果は 8.3・5.2 の仮の値のまま。閉じ方に2つ足し、「その他」のメモを必須にする差は、`care.md` の「作ったものとの差」で M5-02 に回す |
-| 台帳の登録の画面と、連携元の患者の検索。登録の前に職員が患者を確かめる手順（6.5 の (1) の表示の見せ方、同じ生年月日の別の患者を防ぐ方法） | M5 の別のチケット（#308 に患者の検索を足すかと一緒に）。それまで `POST /enrollments` は画面から呼ばない。→ #557 で設計した（`care-enrollment.md`、ADR-0062） |
+| 台帳の登録の画面と、連携元の患者の検索。登録の前に職員が患者を確かめる手順（6.5 の (1) の表示の見せ方、同じ生年月日の別の患者を防ぐ方法） | M5 の別のチケット（#308 に患者の検索を足すかと一緒に）。それまで `POST /enrollments` は画面から呼ばない。→ #557 で作った（`care-enrollment.md`、ADR-0062） |
 | 連携元の患者の鍵（またはその要約）を、登録の前の確かめの監査（`care.source_patient_looked_up`）に載せる形。「この患者を誰が引いたか」をたどれるようにする | #308（監査の患者の欄と一緒に）。**実在の連携元につなぐ前に決める**（本番前の条件。いまの連携元は架空のデータだけ。臨床安全レビュー 推奨3・セキュリティレビュー 推奨1）。→ #308 で決めた（`fhir-read-api.md` 3.6・8.2。表 `care.source_patient_lookup` を監査の対象にする） |
 | HTTP の連携元で、患者番号・予定の参照を FHIR の検索に入れる前の確かめ（文字の種類と長さ）と逃がし（FHIR の検索の値で意味を持つ、カンマ・縦棒・ドル記号・逆斜線） | HTTP の連携元を作るとき（#308）。境界の型 `SourcePatientKey`・`SourceRef` の検証で文字の種類と長さを限るのは #273 の実装で入れる（セキュリティレビュー 推奨2）。→ #308 で、検索の値を組み立てる1つの関数で逃がし、本体の口が解いてから形を確かめると決めた（`fhir-read-api.md` 6.6・10.2） |
 | HTTP の連携元の資格情報（接続のトークンなど）の置き場所。`appsettings` には URI と system だけを置き、秘密は環境変数か秘密の保存先から読む | #308 の設計。本番前（セキュリティレビュー 推奨4） |
@@ -1029,3 +1036,4 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 - 2026-12-11：PR #615 の画面の確認（画面設計担当）の必須5件を直した。K1 の表は短い値だけを折り返さず、患者の列に最小の幅を持たせる（12.4）。K5〜K7 の実行で開いたボタンが消えたら、K2 の見出しにフォーカスを置く（UI-7-6）。K3 の候補は自分を先頭に職種ごとの1人1行の並び（12.6）。連携元が本体の患者IDは帯2と同じ形（0000045）で出す（12.5）。`GET /tasks?state=closed` も開いた作業の `counts` を返す（12.4）。
 - 2026-12-22：#562（M5-08）の設計（`missed-lab-follow-up.md`、ADR-0060）で、4.2 と10節に行き先を書き足した。受診中断の決定は変えていない。
 - 2026-12-24：#557（M5-03）の設計（`care-enrollment.md`、ADR-0062）で、6.5・6.7・8.4・10節・11.2・12.12 に行き先を書き足した。登録の API の形はその文書を正とし、本文は実装の PR で揃える。
+- 2026-12-24：#557 の実装の PR で、4.2・5.2・6.5・8.1・8.2・8.4・8.5・10節を、作った形（確かめの行と5項目の照らし、似た患者の数、主担当の履歴、検索の監査の対象）にそろえた。

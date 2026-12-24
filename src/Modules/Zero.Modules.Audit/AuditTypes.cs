@@ -365,6 +365,7 @@ public sealed partial class AuditAction
     // 患者を必須の種類にしない。成功の記録には、FhirApi が必ず患者を入れる（patient_searched の0件だけが患者なし）。
     public static readonly AuditAction FhirPatientRead = Define("fhir.patient_read", ChainKind.Audit);
     public static readonly AuditAction FhirPatientSearched = Define("fhir.patient_searched", ChainKind.Audit);
+    public static readonly AuditAction FhirPatientCounted = Define("fhir.patient_counted", ChainKind.Audit); // 件数だけの患者の検索（#557、ADR-0062）。患者・検索の値・件数は入れない
     public static readonly AuditAction FhirAppointmentsSearched = Define("fhir.appointments_searched", ChainKind.Audit);
     public static readonly AuditAction FhirEncountersSearched = Define("fhir.encounters_searched", ChainKind.Audit);
     public static readonly AuditAction FhirServiceRequestsSearched = Define("fhir.service_requests_searched", ChainKind.Audit); // 検査の指示（#562、missed-lab-follow-up.md 4.3）

@@ -36,7 +36,7 @@ public sealed class Issue308FhirReadAcceptanceTests : FhirApiTestBase
         static string[] Interactions(JsonNode r) => r["interaction"]!.AsArray().Select(i => (string)i!["code"]!).Order(StringComparer.Ordinal).ToArray();
         var patient = resources.Single(r => (string)r!["type"]! == "Patient")!;
         Assert.Equal(["read", "search-type"], Interactions(patient));
-        Assert.Equal(["identifier"], Search(patient));
+        Assert.Equal(["birthdate", "identifier", "phonetic"], Search(patient)); // phonetic・birthdate は件数だけの検索（#557、ADR-0062）
         foreach (var type in new[] { "Appointment", "Encounter" })
         {
             var r = resources.Single(x => (string)x!["type"]! == type)!;

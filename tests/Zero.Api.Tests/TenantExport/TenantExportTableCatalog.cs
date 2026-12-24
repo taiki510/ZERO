@@ -257,6 +257,7 @@ internal static class TenantExportTableCatalog
         // 診療支援層の保存先（#273）。#560 で範囲に足した（17.4節。設定は変更の記録から作り直す）
         ["care.__ef_migrations_history"] = NotTenantData(Migrations),
         ["care.enrollment"] = Same("care.enrollment"),
+        ["care.enrollment_primary_staff_change"] = Same("care.enrollment_primary_staff_change"), // #557（care-enrollment.md 8.4）
         ["care.extraction_run"] = Same("care.extraction_run"),
         ["care.task"] = Same("care.task"),
         ["care.task_trigger"] = Same("care.task_trigger"),

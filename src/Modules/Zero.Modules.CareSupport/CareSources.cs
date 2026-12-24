@@ -15,7 +15,25 @@ namespace Zero.Modules.CareSupport;
 /// <param name="TenantCode">医療機関コード（構成のキー）。</param>
 /// <param name="Kind">種類。fixture（架空の連携元）か zero（本体そのもの。#308、fhir-read-api.md 10.1節）。</param>
 /// <param name="PatientIdentifierSystem">患者番号の識別子の system。</param>
-internal sealed record CareSourceConfiguration(string TenantCode, string Kind, string PatientIdentifierSystem);
+internal sealed record CareSourceConfiguration(string TenantCode, string Kind, string PatientIdentifierSystem)
+{
+    /// <summary>
+    /// 台帳の登録に関わる入口（確かめ・登録・台帳の検索）で受けた患者の鍵を、連携元の形に直す（docs/specs/care-enrollment.md 7節）。
+    /// 本体（zero）の患者番号は、画面では0で埋めて見せるが、番号そのものに先頭の0はない。半角の数字1〜18桁だけを受け、先頭の0を落とす。数字以外・全部0は false。
+    /// ほかの種類の連携元では、先頭の0にも意味がありうるので何も直さない。保存した鍵と比べる口（作業への書き込みなど）では使わない。
+    /// </summary>
+    public bool TryNormalizeKey(SourcePatientKey key, out SourcePatientKey normalized)
+    {
+        normalized = key;
+        if (!string.Equals(Kind, CareSourceConfigurations.ZeroKind, StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var digits = key.Value.TrimStart('0');
+        return key.Value.Length <= 18 && key.Value.All(char.IsAsciiDigit) && digits.Length > 0 && SourcePatientKey.TryCreate(key.System, digits, out normalized);
+    }
+}
 
 /// <summary>
 /// 連携元の構成を読む（appsettings の CareSupport:Sources:&lt;医療機関コード&gt;:Kind と :PatientIdentifierSystem。4.3節）。

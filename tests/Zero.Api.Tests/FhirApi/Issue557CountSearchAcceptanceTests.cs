@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.FhirApi;
 /// </summary>
 [Trait("Issue", "557")]
 [Trait("Req", "EN-13")]
-[Trait("Status", "Pending")]
 public sealed class Issue557CountSearchAcceptanceTests : Issue557ZeroTestBase
 {
     private const string Kana = "カクウ　タロウ";

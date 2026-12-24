@@ -1472,6 +1472,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   focusTaskId={careTask?.taskId ?? null}
                   canManageEnrollment={can(PERM.careEnrollment)}
                   onOpenTask={openCareTask}
+                  onSearch={() => go('search')}
                 />
               ) : (
                 denied

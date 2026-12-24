@@ -74,7 +74,7 @@ function fakeServer(rows: Row[], options: Options = {}) {
   const identity = (r: Row) => ({
     patientId: r.patientId, patientNumber: r.patientNumber, name: r.name, nameKana: r.nameKana, birthDate: r.birthDate, age: 45, sex: r.sex, hasSameKana: false, hasActiveIdentityLink: false,
   })
-  const demographicsVersion = (r: Row) => ({ versionId: `v-${r.patientId}-${r.version}`, version: r.version, changeKind: r.version === 1 ? 'registration' : 'correction', recordedAt: '2026-12-01T00:00:00Z', recordedBy: staff })
+  const demographicsVersion = (r: Row) => ({ versionId: `v-${r.patientId}-${r.version}`, version: r.version, changeKind: r.version === 1 ? 'registration' : 'identity_correction', recordedAt: '2026-12-01T00:00:00Z', recordedBy: staff })
   const detail = (r: Row) => ({
     ...identity(r), demographicsVersion: demographicsVersion(r), postalCode: null, address: null, phone: null, registeredAt: '2026-12-01T00:00:00Z', registeredBy: staff, identityLinks: [],
     pendingCorrectionReview: false, visitInfoAvailable: false, lastVisitDate: null, identityLinkHistory: [],

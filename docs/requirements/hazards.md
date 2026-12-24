@@ -189,6 +189,16 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 検査漏れ画面 | `web/src/care/missedLab.test.tsx`（K1・K2・窓。実装の試験） |
 | 検査漏れ画面受入 | `web/src/care/missedLab.acceptance.test.tsx`（K1・K2・窓の受入テスト） |
 | 通し（検査漏れ） | `web/e2e/missed-lab.e2e.ts`（V-15〜V-17。本物のブラウザ。サーバーは偽の応答） |
+| 台帳登録 | `tests/Zero.Api.Tests/FhirApi/Issue557EnrollmentAcceptanceTests.cs`（確かめと登録の API。連携元は本体。#557） |
+| 台帳登録架空元 | `tests/Zero.Api.Tests/CareSupport/Issue557FixtureAcceptanceTests.cs`（架空の連携元で、読みの失敗・状態・記録の崩れを作る） |
+| 台帳登録数え | `tests/Zero.Api.Tests/FhirApi/Issue557CountSearchAcceptanceTests.cs`（標準の読みの、件数だけの患者の検索） |
+| 台帳登録DB | `tests/Zero.Api.Tests/FhirApi/Issue557DatabaseTests.cs`（`care` の表の制約） |
+| 台帳登録移行 | `tests/Zero.Api.Tests/CareSupport/Issue557MigrationTests.cs`（移行と、数の規則。実装の試験） |
+| 台帳登録失敗 | `tests/Zero.Api.Tests/FhirApi/Issue557WriteFailureTests.cs`（書き込みの途中の失敗。実装の試験） |
+| 台帳登録出入 | `tests/Zero.Api.Tests/TenantExport/Issue557EnrollmentExportTests.cs`・`Issue557CorrectionRoundTripTests.cs`（書き出しと取り込み。後のものは実装の試験） |
+| 台帳登録画面受入 | `web/src/patients/careEnrollment.acceptance.test.tsx`（基本情報の札と登録の窓。患者の切り替え・ロック・訂正との重なり） |
+| 台帳登録画面 | `web/src/care/enrollment/enrollment.test.tsx`（札の状態・3つの窓・失敗。実装の試験） |
+| 通し（台帳登録） | `web/e2e/care-enrollment.e2e.ts`（V-38・V-39・CE-5・CE-7・K-20。本物のブラウザとサーバー） |
 
 ## 出典
 
@@ -207,6 +217,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 確かめている試験：API受入 `REQ203_3_every_row_has_the_display_fields_and_results_are_capped_at_fifty_with_truncated_and_carry_no_address_or_phone`・`REQ204_2_search_marks_other_patients_with_the_same_kana_without_counting_itself`／画面「REQ-203-1・NFR-027-6：患者IDで1件だけ出ても自動では開かず…」／通し「REQ-203：患者IDで探すと自動では開かず、行の Enter で開く…」
 - 確かめている試験（処方箋。#541。HZ-562）：処方箋一覧 `R8_two_patients_with_the_same_name_are_told_apart_by_number_and_birth_date_on_their_own_items`／処方箋交付 `PS22_handover_and_settlement_with_another_patient_or_encounter_in_the_body_are_refused_with_a_denial`／処方箋保険 `An_insurance_version_of_another_patient_is_refused_with_a_denial_only_when_printing`／処方箋出さない `PS46_another_patient_an_old_version_and_an_open_correction_are_refused`
 - 確かめている試験（検査漏れの作業。#562）：検査漏れ印 `LM10_every_write_to_a_missed_lab_task_with_another_patients_key_is_rejected_with_patient_mismatch_and_writes_nothing`（割当・連絡・閉じる・取り消すの4つに別の患者の鍵を送ると 409 `patient-mismatch` で、何も書かれず、拒否が監査に残る）／検査漏れ画面受入「HZ-001・UI-3-10：同じ読みの患者の印は、種類で絞っても、もう一方の作業へ替えても消えない」
+- 確かめている試験（台帳の登録。#557。開いている患者と違う患者を登録しない）：台帳登録 `EN3_lookup_of_patient_a_cannot_enroll_patient_b_and_the_refusal_is_recorded_on_the_lookup`・`EN4_correction_of_any_item_after_the_lookup_refuses_the_enrollment_without_showing_the_new_value`（氏名・カナ・生年月日・性別を1つずつ）・`EN6_a_used_lookup_with_different_content_is_409_and_another_patient_is_also_recorded_as_refused`・`EN23_the_refusal_is_recorded_even_when_the_connection_is_cut_while_refusing`・`ORDER_any_order_of_lookup_enroll_correct_end_and_resend_keeps_every_enrollment_tied_to_its_own_lookup`／台帳登録架空元 `EN4_enrollment_is_refused_and_recorded_when_the_patient_became_unusable_after_the_lookup`・`EN12_in_a_source_that_is_not_the_core_leading_zeros_belong_to_the_number_and_point_to_different_patients`／台帳登録DB `EN15_db_refuses_an_enrollment_pointing_to_a_lookup_of_another_patient_staff_or_tenant_and_a_second_use`・`EN15_db_refuses_to_change_or_clear_the_confirmed_lookup_of_an_enrollment`／台帳登録出入 `EN17_import_refuses_a_tampered_folder_as_a_whole_without_printing_values`／台帳登録画面受入「CE-2：…」の5件（前の患者の確かめ・台帳が、切り替えた後・ロックの後に届いても出さず、送らない）・「11.7 の2：確かめの応答の患者番号が開いている患者と違えば…」・「CE-3：窓に今の値と「変わった」を出し…」／台帳登録画面「CE-4・HZ-001：登録の応答が、別の患者を開いた後・札が外れた後（ロック）に届いても…」
 - まだ確かめていないこと：
   - 同じ読みの判定は「読みの鍵」の完全一致だけで、小さい字・濁点の違い（ッ／ツ、ヴ／ブ）や聞き違いは印にならない（#222 の1。範囲は architect が決める）。
   - 白黒での見分け、実機の画面での読みやすさ（`patients-ui.md` 12節の画面の確認。`ux-designer` に回っている）。
@@ -219,6 +230,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 害：別人の記録を開いて操作する。別人どうしに印が付き、相手のアレルギーの印（REQ-205 の7）が別人に出る。
 - 対策：患者番号に検査用の数字（Damm 方式）を持たせ、1桁違いと隣の入れ替えを弾く（NFR-027 の6、UI-3-11、ADR-0022、`patients.md` 3.1節）。DB でも検査用の数字を確かめる。7桁にそろえて見せる。印の相手は、相手の識別情報を並べた表を出すまで付けられない（`patients-ui.md` 4.8節）。
 - 確かめている試験：単体 `PatientNumber_every_single_digit_error_and_adjacent_transposition_is_rejected_for_bodies_1_to_100000`・`PatientNumber_damm_check_digit_matches_the_known_value_572_to_4`／API受入 `REQ203_1_patient_number_with_a_wrong_check_digit_gives_400`／DB `REQ201_1_the_database_rejects_a_second_patient_with_the_same_number_and_a_number_failing_the_check_digit`／API受入 `REQ209_1_a_link_needs_a_reason_and_cannot_point_at_the_same_patient`／画面「REQ-203-1：検査用の数字が合わない患者IDは…」「REQ-209-1：相手を表示するまで［印を付ける］を押せず…」／書式「REQ-203-1：患者IDを7桁にそろえて見せ…」
+- 確かめている試験（台帳の登録。#557）：台帳登録 `EN3_lookup_of_patient_a_cannot_enroll_patient_b_and_the_refusal_is_recorded_on_the_lookup`・`EN4_a_shown_value_that_differs_from_the_source_refuses_the_enrollment`。画面では患者番号を打たせず、開いている患者の番号を使う（HZ-214）
 - まだ確かめていないこと：
   - 2桁以上の誤りは、別の実在の番号に当たりうる（検査用の数字の限界）。そのときの守りは、行の識別情報を見て開くこと（HZ-001 と同じ）だけ。
   - 口頭で聞いた番号の聞き違いは、検査用の数字では弾けない。
@@ -243,6 +255,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 害：片方のIDにだけあるアレルギーを見ずに、アレルギーのある薬を処方する（REQ-209 の根拠。PR #44 の臨床安全のレビュー）。
 - 対策：REQ-209（同一人物の疑いの印を相互に付け、帯2に「同一人物の疑い：相手の患者ID」を出し、そこから相手を開ける。記録は動かさない）、REQ-205 の7（相手のアレルギー「あり」の印）、REQ-209 の5（受付でどちらのIDかを職員が選ぶ）。帯2には相手の氏名を出さない（2人分の氏名が並んで読み違えるため。`patients-ui.md` 3節）。
 - 確かめている試験：API記録 `REQ209_2_a_link_is_visible_from_both_patients_with_the_other_patients_id_and_number`・`REQ209_3_a_link_changes_neither_patient_nor_their_versions`・`REQ209_6_removing_a_link_needs_a_reason_and_keeps_who_when_and_why_in_the_history_and_allows_linking_again`／帯2「REQ-209-2：相手の患者IDを『同一人物の疑い：患者ID』で出し、相手の氏名は出さない」／通し「REQ-201・202・208・209：…」（帯2に相手の患者ID、帯2から相手を開ける）
+- 対策と試験（継続管理の台帳。#557）：同一人物の疑いの印がある患者を台帳に登録する窓に、もう一方の患者IDでの受診・予約は数えないことを出す。誤りの向きは両方ある：来ている患者を拾う（要らない連絡）ことと、予定の超過の条件だけを使う設定で、予約がもう一方の患者IDにだけあると、来なくても拾われないこと。登録は止めない（`care-enrollment.md` 11.4）。台帳登録画面「11.4：同一人物の疑いの印があれば、もう一方の患者IDと、数えないことを知らせる（チェックは求めない）」。残る危険：印が付いていない二重登録では知らせが出ない。
 - まだ確かめていないこと：
   - 印は職員が気づいたときだけ付く。気づく前は何も出ない（対策の限界。統合を作らない間の残りの危険。OQ-06）。
   - 相手のアレルギーの印（REQ-205 の7、REQ-209 の4）は、アレルギーの記録（#89）がまだないので作っていない。#89 で、相手の状態が読めないときに印を出さないのではなく「読み込めなかった」と出すこと、相手が複数いるときは相手ごとに出すことを REQ-205 の7に足した。アレルギーの記録そのものの危険は HZ-401〜408。
@@ -1405,24 +1418,28 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：受診が途切れても誰も気づかない。台帳に載っていることが「管理中」という安心材料になる（HZ-212 より気づきにくい）。
 - 対策：抽出のたびに、有効なすべての登録の連携元での状態を更新し、「読める」以外の登録を、対応候補の一覧の「台帳の要確認」の欄に、登録ごとに患者番号・状態・その状態になってから最初の抽出の日つきで出す。欄から消えるのは登録を終えるか読めるに戻ったときだけ。抽出しなかった日は状態を変えない（REQ-802 の3〜5、`care-followup.md` 6.7。PR #322 の臨床安全レビュー必須1）。1人の記録の形の崩れで抽出全体を止めない（REQ-803 の9）。
 - 確かめている試験（#273、#417）：継続通し `AC_6_7_enrollment_that_becomes_unreadable_in_source_is_listed_not_silently_dropped`、継続実装 `AC_6_1_3_one_malformed_record_marks_only_that_enrollment_and_other_patients_are_still_picked`・`AC_6_1_3_record_level_shape_errors_are_not_reported_as_the_source_being_unavailable`、`tests/Zero.Api.Tests/CareSupport/Issue417FixtureExtractionBatchAcceptanceTests.cs` の `AC9_T_BB7_fixture_all_six_unreadable_states_at_batch_boundaries_do_not_shift_results_between_enrollments`
-- まだ確かめていないこと：「台帳の要確認」の欄を画面に出すこと（M5-02）。欄の件数を一覧の上と集計に出し、人の目に入るようにすること（REQ-805 の4、REQ-811 の1。M5-02・M5-04）。欄に長く残った登録を目立たせる日数は持たない（最初の抽出の日を出すだけ）。
+- 対策（登録の側。#557）：生年月日の記録がない患者を登録させない（本人の照らしができず、一度も抽出されない登録になるため）。患者の基本情報の札「継続管理」に、読むたびに今の連携元と照らした状態で「台帳の要確認」と注意を出す（抽出を待たない）。患者は読めても、最後の抽出で予約・受診・検査の記録の形が崩れていた登録にも出す（ただの「登録あり」に見せない）。生年月日の訂正のために終えた後は「今は継続管理の対象ではありません」と登録し直しの案内を出す（`care-enrollment.md` 6.2・6.3・11.3）。
+- 確かめている試験（#557）：台帳登録架空元 `EN21_patient_without_a_full_birth_date_gets_no_lookup_id_and_cannot_be_enrolled`・`EN22_search_reports_the_current_identity_state_before_any_extraction_without_birth_dates_or_names`・`EN22_when_the_source_cannot_be_read_the_ledger_is_still_returned_with_a_null_state`・`EN22_malformed_appointment_encounter_or_lab_record_is_reported_from_the_last_extraction_while_the_patient_is_readable`／台帳登録失敗 `S9_a_write_that_fails_halfway_leaves_no_enrollment_and_the_same_lookup_can_be_used_later`（途中で失敗したのに、登録できたことにしない）／台帳登録画面「CE-6 札が、今の状態を言い違えない」の全件・「11.5 登録できない患者・確かめられない患者」・「CE-4 結果が分からないとき、二重に登録しない・誤った結果を出さない」／通し（台帳登録）「CE-7・HZ-213：登録した後に生年月日を訂正すると…」
+- まだ確かめていないこと：記録の崩れは、次の抽出までは札に出ない（札は患者だけを読む）。記録が直っても、次の抽出までは注意が残る。「台帳の要確認」の欄を画面に出すこと（M5-02）。欄の件数を一覧の上と集計に出し、人の目に入るようにすること（REQ-805 の4、REQ-811 の1。M5-02・M5-04）。欄に長く残った登録を目立たせる日数は持たない（最初の抽出の日を出すだけ）。
 
 ### HZ-214 台帳の登録で患者番号を打ち間違え、別の患者を登録する
 
 - 起こりうること：看護師が、架空の患者Aを台帳に登録するつもりで、患者番号を1桁打ち間違え、連携元の別の患者Bを登録する。連携元の番号には、本体の検査用の数字（ADR-0022）のような打ち間違いの守りがあるとは限らない。
 - 害：Aは台帳にいないので、受診が途切れても拾われない（HZ-212 と同じ害）。Bは管理の対象でないのに拾われ、関係のない患者に連絡が行く。HZ-001・002 と同じ取り違えの、継続管理での新しい入口。
-- 対策（打ち間違いへの守り）：登録の前に、(1) 患者番号で連携元の患者を引き、氏名・カナ・生年月日・性別・患者番号を見せ（何も書かない）、職員がその表示を読んで本人かを確かめる（REQ-801 の1・2）。**打ち間違いを止めるのは、この画面の確かめだけ**。(2) の登録の送信は (1) で見た生年月日を写して送るので、打ち間違えて別の患者Bを引いたときは、Bの生年月日を送ることになり、サーバーの照らしは一致して通る。つまり、サーバーの照らしは打ち間違いを止めない（PR #565 の臨床安全レビュー必須1）。確かめの画面ができるまで、登録の API を画面から呼ばない（REQ-801 の5）。
+- 対策（打ち間違いへの守り）：登録の前に、(1) 患者番号で連携元の患者を引き、氏名・カナ・生年月日・性別・患者番号を見せ（何も書かない）、職員がその表示を読んで本人かを確かめる（REQ-801 の1・2）。**打ち間違いを止めるのは、この画面の確かめだけ**。(2) の登録の送信は (1) で見た生年月日を写して送るので、打ち間違えて別の患者Bを引いたときは、Bの生年月日を送ることになり、サーバーの照らしは一致して通る。つまり、サーバーの照らしは打ち間違いを止めない（PR #565 の臨床安全レビュー必須1）。#557 の画面では、番号を打つ入口をなくした：基本情報の札が、開いている患者の番号で引く。職員は番号を打たず、窓に出た5項目を読んで登録する。登録には、その職員が30分以内に引いた確かめの行が要り、確かめを通らない登録はサーバーが拒む（`care-enrollment.md` 3.1・6.2）。
 - 対策（(1) と (2) の間の入れ替わりへの守り。打ち間違いとは別の入口）：(2) でサーバーが連携元を引き直し、その番号の患者がちょうど1人・使われている・死亡でない・生年月日が送られた値と一致するときだけ登録する（REQ-801 の1、`care-followup.md` 6.5。PR #322 の臨床安全レビュー必須2）。(1) を見た後に連携元でその番号の患者が付け替わった・使われなくなった場合を止める。
-- 確かめている試験：打ち間違いへの守り（画面の確かめ）を確かめる試験は、まだない（M5-03）。(1) と (2) の間の入れ替わり・連携元の状態への守りは（#273、#308）：継続失敗 `HZ001_enrollment_with_a_birth_date_that_differs_from_the_source_patient_is_rejected_and_writes_nothing`・`HZ001_enrollment_of_inactive_deceased_ambiguous_or_missing_source_patient_is_rejected`・`HZ001_enrollment_with_a_key_system_that_differs_from_the_configured_system_is_rejected`、継続引き `AC6_T_L1_lookup_writes_one_lookup_row_and_the_audit_targets_that_row`（引いたことが記録に残る）
-- まだ確かめていないこと：打ち間違いへの守りのすべて。打ち間違いはサーバーでは止まらず、守りは画面の確かめ（REQ-801 の2・3。M5-03）だけ。M5-03 の画面は「サーバーで二重に守られている」前提で軽く作らない。生年月日が同じ別の患者を引いた場合は、画面の確かめも働きにくい（HZ-215）。
+- 確かめている試験（#557）：台帳登録 `EN2_enrollment_without_or_with_a_malformed_lookup_id_is_400_and_writes_nothing`・`EN2_unknown_other_staffs_and_other_tenants_lookups_are_refused_with_the_same_answer_and_write_nothing`／通し（台帳登録）「K-20・REQ-801：診察画面から、患者を探し直さず番号も打たずに、開いている患者を台帳に登録できる…」
+- 確かめている試験：(1) と (2) の間の入れ替わり・連携元の状態への守りは（#273、#308）：継続失敗 `HZ001_enrollment_with_a_birth_date_that_differs_from_the_source_patient_is_rejected_and_writes_nothing`・`HZ001_enrollment_of_inactive_deceased_ambiguous_or_missing_source_patient_is_rejected`・`HZ001_enrollment_with_a_key_system_that_differs_from_the_configured_system_is_rejected`、継続引き `AC6_T_L1_lookup_writes_one_lookup_row_and_the_audit_targets_that_row`（引いたことが記録に残る）
+- まだ確かめていないこと：API を直接使うと、打ち間違えた番号の別の患者を引いて、その人の値で登録できる（サーバーは打ち間違いを見分けない）。画面では、もともと別の患者を開いていれば、その患者を登録しうる（HZ-001）。連携元が本体でない医療機関では札を出さないので、画面からは登録できない（`care-enrollment.md` 12節）。
 
 ### HZ-215 登録の前の確かめで、同じ生年月日の別の患者を本人と取り違える
 
-- 起こりうること：架空の患者Aと同じ生年月日の別の患者Bが連携元にいる。看護師が番号を打ち間違えてBを引き、画面に出たBの生年月日がAと同じなので、氏名を読み飛ばして登録する。サーバーの照らし（生年月日の一致）は通る。
+- 起こりうること：架空の患者Aと同じ生年月日の別の患者Bが連携元にいる。看護師がBの基本情報を開いたまま（または API に打ち間違えた番号でBを引き）、画面に出たBの生年月日がAと同じなので、氏名を読み飛ばして登録する。サーバーの照らし（生年月日の一致）は通る。
 - 害：HZ-214 と同じ（Aが拾われず、Bに要らない連絡が行く）。サーバーでは止められず、画面の確かめだけが守りになる。これは HZ-214 と同じ限界（打ち間違いはそもそもサーバーの照らしでは止まらない。`care-followup.md` 6.5）で、この行は、その画面の確かめのうち、生年月日が同じで目で見分けにくい場合を分けたもの。
 - 対策：確かめの表示で、生年月日と患者番号を氏名と同じ大きさで出す。連携元に同じ読みか同じ生年月日の別の患者がいるときは、そのことを表示に出す（REQ-801 の2・3）。台帳の登録の後、最初の連絡（REQ-807）で本人に氏名・生年月日を確かめる運用は、要求にしない（連絡の手順は医療機関が決める）。
-- 確かめている試験：まだない（M5-03）
-- まだ確かめていないこと：すべて。同じ読み・同じ生年月日の患者がいることを知らせるには、連携元に氏名・生年月日での検索が要る（`care-followup.md` 11.2 の最後の行。#308 に足すかを M5-03 で決める）。#272 の比べ方で、CASE-02 の前に「同じ生年月日の別の患者がいる患者を登録する」変種を当てる。
+- 対策（#557）：窓に、読みが同じ・生年月日が同じ・両方が同じ患者の人数を出す（誰かは出さない）。1人でもいるか、数えられないときは、「5項目を読み、登録する患者だと確かめた」のチェックがないと登録できず、サーバーも 422 で止める。数えられなかったものを「いません」と出さない（`care-enrollment.md` 6.1・6.2・11.4）
+- 確かめている試験（#557）：台帳登録 `EN7_counts_same_kana_same_birth_date_and_both_without_the_patient_himself_and_never_shows_who_they_are`・`EN8_similar_patients_of_another_tenant_are_not_counted`・`EN9_a_similar_patient_requires_the_acknowledgement_on_the_server`／台帳登録架空元 `EN1_EN9_patient_whose_kana_gives_no_reading_key_has_null_kana_counts_and_needs_the_acknowledgement`・`EN7_similar_patients_whose_record_is_inactive_or_deceased_are_counted_too`／台帳登録移行 `EN7_the_count_excludes_the_patient_himself_and_a_count_of_zero_means_not_counted`・`EN9_any_similar_patient_or_unknown_count_needs_the_acknowledgement`／台帳登録画面「CE-1 似た患者の3つの場合を見分けて出す」／通し（台帳登録）「V-38・UI-5-1・HZ-215：…」
+- まだ確かめていないこと：職員が、出た人数を見て本当に見分けられるか（表示とチェックがあることまでしか確かめていない）。1文字違いの読み・聞き違いの読みは数えない。#272 の比べ方で、CASE-02 の前に「同じ生年月日の別の患者がいる患者を登録する」変種を当てる。
 
 ### HZ-216 予定の日の後に別の用件の受診や、別の用件の先の予約があると、受診が途切れた患者を拾えない
 
@@ -1464,7 +1481,8 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 対策：台帳を終えるのは `care.enrollment.manage` を持つ職員（医師・看護師）だけで、サーバーが確かめ、持たなければ 403 で作業も台帳も変えない（版の食い違いより先に返す。`care-followup.md` 8.5・12.11 の6）。閉じるダイアログでは「終える」「終えない」に既定を置かず、選ぶと閉じる内容の要約に台帳を終えることを書く（12.7 の K6）。台帳の版は K2 に描いた応答から送り、古ければ 409 で何も変えない。K8 は氏名を出せないので、患者ID・連携元での状態・その日・主担当・登録の開始日を出し、「本体か連携元で患者IDを確かめてから終えてください」と書く。理由は既定なし（12.7）。検査漏れの作業を閉じる窓は、「終える」を選ぶと、結果のない指示が残っていても拾わず、「閉じた後も条件に当たり続けている患者」にも出ないことを書く。K8 は、残る作業の全部と、受診の途切れも結果のない検査の指示も拾わなくなることを書く（`missed-lab-follow-up.md` 12.6・12.7。#562）。誤って終えたときは、登録し直せば、前の登録で閉じた作業に抑えられずに、条件に当たる患者を拾う（#1019。HZ-203）。
 - 確かめている試験（#556）：継続画面API `END1_close_with_end_enrollment_closes_the_task_and_ends_the_enrollment_together_with_two_audit_records`・`END3_a_clerk_without_enrollment_manage_gets_403_before_any_conflict_and_nothing_or_audit_is_written`・`END4_a_stale_enrollment_version_is_409_and_neither_the_task_nor_the_enrollment_changes`・`ORDER_close_with_end_enrollment_in_any_order_never_leaves_only_one_of_task_and_enrollment_changed`、継続画面 `REQ-809-1・12.7：他院へ移った＋台帳も終える`・`REQ-809-1：care.enrollment.manage を持たない職員には、台帳を終える選択を出さず`・`K8：台帳の登録を終える`
 - 確かめている試験（#562）：検査漏れ画面受入「拾う：選び直すたびに文が替わる（予約あり → 他院へ移った → 終える → 終えない → その他）。理由の外の指示が1件」（「終える」で拾わないと書き、拾うと読める文が消える）／検査漏れ画面「連携元で読めなくなった患者：要確認の欄と、登録を終える窓（K8）に、2つの作業が出る。拾わなくなることも書く」・「「他院へ移った」と「終える」を選ぶと、閉じる内容に、もう一方の作業が開いたままだと書く」／検査漏れ抽出 `LM7_a_patient_enrolled_again_is_picked_again_and_the_still_matching_mark_never_points_to_the_previous_enrollment`（終えている間は拾わず、登録し直すと拾う）
-- まだ確かめていないこと：終えた台帳を元に戻す操作（登録し直すしかない。M5-03）。受診中断の作業を閉じる窓には、終えると拾わなくなる文を足していない（足したのは検査漏れの作業の窓と K8）。「他院へ移った」の判断そのものの誤り（画面では防げない）。
+- 対策と試験（#557）：登録を終える入口が、患者の基本情報の札にも増えた。窓は K1 と同じ部品で、患者（氏名・生年月日・患者ID）と、登録・主担当・開いた作業・起きることを出す。誤って終えた後は、札に「今は継続管理の対象ではありません」と終えた登録・終えた職員が出て、そこから登録し直せる。遅れて届いた登録の送り直しは、終えた登録を生き返らせない。台帳登録 `EN6_a_late_resend_after_the_enrollment_ended_does_not_revive_it`／台帳登録画面「11.6：終える窓は、開いている患者・登録・主担当・開いた作業・起きることを出し…」・「11.6：生年月日が違う登録を終える窓には、別の患者のものだったおそれを出す…」・「CE-6：終えた登録だけのときは、対象でないことと…」／通し（台帳登録）「V-39・UI-5-1：…」
+- まだ確かめていないこと：終えた台帳を元に戻す操作はない（登録し直す）。受診中断の作業を閉じる窓には、終えると拾わなくなる文を足していない（足したのは検査漏れの作業の窓と K8）。「他院へ移った」の判断そのものの誤り（画面では防げない）。
 
 ### HZ-221 連携元を読めない患者・亡くなった患者が、「受診なし」「予定なし」の患者に見える
 
@@ -1571,6 +1589,38 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
   - **残る危険**：窓を開いた後に、別の職員が設定や台帳を変えた場合（文は開いたときの値のまま）。台帳の登録が終わったときの「結果を確かめた」はサーバーが止めるが、ほかの閉じ方では、「新しい作業になります」などの古い文のまま閉じられる。この場面の試験はない。
   - 窓の文を読んでも、本体で結果を確かめないまま閉じること。
   - 検査を読めないときは、確かめられない指示・まだ受診がない指示を見分けて書けない（どの指示も「拾いません」とだけ書くので、拾うとは読めない）。
+
+### HZ-232 似た患者の数を読めなかったのに、「いない」と読まれて登録される
+
+- 起こりうること：架空の患者Aを登録するとき、連携元の「生年月日が同じ患者」の検索だけが失敗する。画面が「0人」や「ほかにいません」と出し、看護師は似た患者Bがいることに気づかず登録する。
+- 害：HZ-215 と同じ（別の患者を登録する）。守りが黙って外れる。
+- 対策：数えられなかったものは 0 でなく `null` で返し、画面はその行に「確かめられませんでした」、注意の先頭に「似た患者がいないとは限りません」と出す。「確かめた」のチェックも求める。標準の口は、読みの鍵を作れない値を 0件でなく 400 にする（`care-enrollment.md` 5節・6.1・11.4）。
+- 確かめている試験（#557。試験の印は HZ-215）：台帳登録 `EN10_when_only_the_birth_date_count_fails_it_is_null_not_zero_and_needs_the_acknowledgement`／台帳登録架空元 `EN10_when_every_count_fails_the_patient_is_shown_the_counts_are_null_and_the_acknowledgement_is_required`／台帳登録数え `EN13_a_phonetic_value_without_a_reading_key_is_400_not_zero_and_the_message_does_not_repeat_it`／台帳登録画面「CE-1 似た患者の3つの場合を見分けて出す」／通し（台帳登録）「V-38・UI-5-1・HZ-215：…」（一部だけ読めないとき、注意の1行目が低い画面でも見える）
+- まだ確かめていないこと：数が少なく数えられる場合（連携元が本体でなく、読みの照合の意味が違うとき。`care-enrollment.md` 12節）。
+
+### HZ-233 同じ患者が、表記の違う患者番号で二重に台帳に載る
+
+- 起こりうること：架空の患者を、番号 `101` と `0000101` で2回登録する。鍵の文字が違うので「有効な登録は1つ」の守りにかからない。
+- 害：同じ患者に作業が2つでき、片方だけを閉じて、もう片方が残る・2人が別々に電話する。片方の登録だけを終えて、外れたと思う。
+- 対策：連携元が本体のとき、入口（確かめ・登録・検索・作業への書き込み）で番号を本体の形にそろえてから使う。形に合わない値は 400。連携元が本体でないときは、先頭の 0 も番号の一部として扱う（別の患者のことがある）（`care-enrollment.md` 7節）。
+- 確かめている試験（#557）：台帳登録 `EN11_zero_padded_numbers_are_stored_searched_and_returned_without_the_zeros_and_cannot_enroll_twice`・`EN11_a_number_that_is_not_the_core_form_is_400_at_the_three_entrances_and_not_a_source_failure`／台帳登録架空元 `EN12_in_a_source_that_is_not_the_core_leading_zeros_belong_to_the_number_and_point_to_different_patients`
+- まだ確かめていないこと：同じ人が2つの患者番号を持つ場合（HZ-003・HZ-004）は、別の患者として2つ登録できる。窓では、同一人物の疑いの印があるときだけ知らせる。
+
+### HZ-234 台帳の登録を終えた後に登録し直さず、継続管理から外れたままになる
+
+- 起こりうること：架空の患者の生年月日を訂正した後、看護師が「登録を終えてから登録し直してください」に従って登録を終えたが、登録し直す前に呼ばれ、そのままになる。
+- 害：以後の抽出で拾われない。終えた患者は対応候補の一覧にも出ないので、誰も気づかない。
+- 対策：基本情報の札に「今は継続管理の対象ではありません」と終えた登録を出し、生年月日の違いで終えたと見られるとき（理由が「他院へ移った」「死亡」でないとき）は、登録し直しの案内を出す。登録し直す操作は同じ札にある（`care-enrollment.md` 11.3）。
+- 確かめている試験（#557。試験の印は HZ-213）：台帳登録画面「CE-6：終えた登録だけのときは、対象でないことと、いちばん新しい登録の期間・理由・終えた職員を出し…」／通し（台帳登録）「CE-7・HZ-213：…」（終えた直後に案内が出て、登録し直すと消える）
+- まだ確かめていないこと：その患者の基本情報を開かなければ気づかない。終えることと登録し直すことを1つの操作にはしていない（`care-enrollment.md` 12節）。
+
+### HZ-235 正しい登録に「登録し直してください」と誤った注意が出て、終えたまま継続管理から外れる
+
+- 起こりうること：看護師が基本情報を開いた後、別の職員が生年月日を訂正する。看護師は窓に出た新しい値を確かめて登録したが、画面が開いたときの古い生年月日と比べて「違います。登録し直してください」と出し、看護師が登録を終える。または、訂正を元に戻した後も、前の抽出の「違う」が残って出る。
+- 害：正しい登録が終えられ、HZ-234 につながる。
+- 対策：生年月日を比べるのは画面でなくサーバーで、読むたびに連携元の今の値と照らす（`currentSourceState`）。登録の後と、確かめた値が画面と違ったときは、基本情報・帯2・札を読み直す。今が「読める」に戻っていれば、最後の抽出が「違う」でも印と注意を出さない（`care-enrollment.md` 6.3・11.3）。
+- 確かめている試験（#557。試験の印は HZ-213・HZ-313）：台帳登録架空元 `EN22_search_reports_the_current_identity_state_before_any_extraction_without_birth_dates_or_names`（訂正した・戻した）／台帳登録画面受入「CE-3：窓に今の値と「変わった」を出し、その値だけを送り、登録の後は基本情報と帯2を読み直して「台帳の要確認」を出さない」・「CE-3：登録せずに［やめる］でも…「登録し直してください」を出さず…」／台帳登録画面「CE-6 札が、今の状態を言い違えない」（今は読めて、最後の抽出が生年月日の違いのとき）
+- まだ確かめていないこと：本当に別の患者だったかは仕組みでは分からず、職員が「変更・訂正の履歴」を見て決める。
 
 ---
 
@@ -1774,6 +1824,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 対策：`tenant-export.md` 17節。継続管理の保存先を本体と同じ書き出しの部分にし、同じ時点で読み、1つのトランザクションで入れる（ADR-0044）。作業の鍵と登録の鍵の照らし（アプリの `care.task_patient_key_mismatch` と DB の複合の外部キーの二重）、誤記の印が同じ作業の試みを指すこと（DB の複合の外部キー）、「閉じた後も」の印がこの登録の対応済みの作業を指すこと（アプリの `care.still_matching_task_mismatch`。別の登録・別の患者・別の医療機関の作業を指すことは DB の複合の外部キーも拒む。対応済みであることはアプリだけの守り。抽出も同じ登録の作業だけから印を付けるので、登録し直した患者がいても書き出しは拒まれない。#1019、17.12）、職員の実在と時点の職種（行単位のセキュリティの内側）、`care.assignment_history_inconsistent`・`care.attempt_after_close`・`care.assignment_after_close`（17.5）。台帳の鍵と本体の患者番号は同じ書き出しで運び、どちらも書き換えない。連携元で読めない鍵は最初の抽出で「台帳の要確認」に出る（HZ-213）。反したら取り込み全体を取り消す。連携元の構成が別の実体を指すことは取り込みでは確かめられないので、登録のときに確かめた生年月日を台帳に残し（`care.enrollment.identity_birth_date`）、連携元を読むたびに比べて、合わない登録を「台帳の要確認」（`identity_mismatch`）に出し、作業に氏名・電話番号を出さない（`tenant-export.md` 17.2 の (3)、care-followup.md 6.7。#587 で実装した。照らしの値は DB のトリガーが書き換えを拒み、照らしに合わない作業を「予約あり」で閉じることもサーバーが 409 `patient-identity-unconfirmed` で拒む）。取り込みの出力に、構成が同じ実体を指すことは確かめていない旨（`care.source_identity_not_verified`）を出す（17.6）。
 - 確かめている試験：取り込みの規則（#560、`tests/Zero.Api.Tests/TenantExport/Issue560CareExportTests.cs`）：同じ患者の鍵に結び付いたまま `Care_RoundTrip_EveryTaskContactAndAssignmentStaysWithTheSamePatientKey`（17.9 の3）、全部の列の往復 `Care_RoundTrip_RowsAreIdenticalAndReExportIsByteIdentical`（2）、細工を規則の符号で拒む `Care_Import_RejectsEachTamperForTheIntendedRule`（6。c1〜c12・c14〜c18 の21通り）、分離 `Care_Export_ContainsNoRowOfOtherTenantAndImportDoesNotTouchOtherTenants`（7）、乱数の列 `Care_RoundTrip_RandomOperationOrderNeverBindsATaskToAnotherPatientOrTenant`（8。種3つ）、構成がないときの知らせ `Care_Import_ReportsMissingSourceConfigurationAndIdentityNotVerifiedWithoutShowingKeys`（10）、連携元 `zero` で作業の詳細・一覧・台帳の検索の本文が元と同じ `Care_AfterImport_TaskDetailShowsTheSamePatientFromTheZeroSource`（4）、移した後の最初の抽出で閉じた作業を抑える分岐と閉じた後の誤記の印から拾い直す分岐を元の側で通ったことを先に確かめ、取り込み先でも同じになり対応済みの患者に作業を作らない `Care_AfterImport_FirstExtractionDoesNotRecreateClosedTasksWithUnchangedFacts`（5。HZ-203）。実装担当の足しの試験（`Issue560CareExportUseTests.cs`）：通常の API だけで作った履歴（同じ時刻の引継ぎの後に閉じる）が取り込めて同じに見える `Care_AfterImport_HistoryMadeThroughTheApiIsImportedAndLooksTheSame`（4の足し）、鍵の system が違うときの知らせと「台帳の要確認」 `Care_Import_ReportsKeySystemDifferencesAndTheFirstExtractionListsThemForReview`（10）、構成が別の実体を指すとき別の人の氏名・電話番号を出さない `Care_AfterImport_SourcePointingToAnotherEntityShowsNoOtherPersonAndListsForReview`（11）。閉じる・取り消すの日時が前の割当・連絡より後になる（取り込みの「閉じた後の追記」の確かめと合う）ことは `tests/Zero.Api.Tests/CareSupport/Issue560ClosedAtImplementationTests.cs`。本人の照らし（#587、`tests/Zero.Api.Tests/CareSupport/Issue587IdentityBirthDateAcceptanceTests.cs`）：`AC3_extraction_marks_identity_mismatch_creates_no_task_and_lists_for_review_without_other_persons_name`、`AC3_extraction_after_mismatch_keeps_open_task_open_and_marks_it_unreadable`、`AC4_task_detail_read_before_any_extraction_after_mismatch_returns_identity_mismatch_and_no_other_persons_data`、`AC4_task_list_row_after_mismatch_returns_identity_mismatch_and_no_other_persons_name_or_dates`、連携元の生年月日がない・一部しかないときの `AC4_source_patient_without_full_birth_date_is_not_readable_before_extraction_and_open_task_is_not_closed`・`AC3_source_patient_without_full_birth_date_creates_no_task_in_extraction`、`AC5_legacy_enrollment_without_identity_birth_date_is_identity_unconfirmed_even_for_the_same_person`、`AC8_identity_birth_date_never_appears_in_responses_logs_or_audit_when_it_differs_from_source`、`AC9_random_operation_order_never_shows_other_persons_data_or_creates_task_for_unconfirmed_identity`。予約ありで閉じるのを止めることと DB の書き換えの拒否は `Issue587IdentityBirthDateImplementationTests.cs`（`Close_with_appointment_is_rejected_…` の3つ、`Db_refuses_to_rewrite_identity_birth_date_including_backfilling_a_legacy_enrollment`）。登録し直した患者がいる書き出し（#1019、`tests/Zero.Api.Tests/TenantExport/Issue1019ReenrollmentExportTests.cs`）：通常の操作の後の書き出しを取り込める `AC1_AC2_export_can_be_imported_after_the_task_was_closed_the_enrollment_ended_and_the_patient_was_enrolled_again`・`AC2_export_can_be_imported_when_the_open_task_of_the_previous_enrollment_is_closed_after_the_patient_was_enrolled_again`・`AC2_any_order_of_enroll_end_extract_close_and_cancel_keeps_references_in_the_same_enrollment_and_the_export_importable`（種3つ）、直す前のデータも版を上げれば書き出して取り込める `AC3_data_left_by_the_version_before_the_fix_can_be_exported_and_imported_after_the_upgrade`（登録し直した登録が有効・終えた、の2通り）、別の患者・別の医療機関・前の登録・同じ登録の取り消した作業を指す細工を規則の符号で拒み、何も入れない `AC4_import_still_refuses_a_still_matching_reference_that_is_not_a_done_task_of_the_same_enrollment`（4通り）、アプリを通さない書き込みでも DB が別の登録の作業を拒む `AC4_database_refuses_a_still_matching_reference_to_a_task_of_another_enrollment`（前の登録・別の患者の2通り）。
 - 確かめている試験（検査漏れの作業。#562、形の版30）：検査漏れ出入 `LM13_open_closed_and_reenrolled_missed_lab_tasks_round_trip_with_every_column`（全部の列の往復）・`LM13_import_refuses_a_tampered_missed_lab_row_as_a_whole_and_does_not_show_its_values`（種類と合わない理由・閉じ方・印、「閉じた後も」の指し先の14通りを規則の符号で拒み、何も入れない）・`LM14_the_export_can_be_imported_after_any_order_of_operations`（種2つ）／検査漏れ別登録 `Db_refuses_a_still_matching_missed_visit_mark_that_points_to_another_tenant_patient_or_enrollment`
+- 確かめている試験（登録の確かめと主担当の履歴。#557、形の版31）：台帳登録出入 `EN17_enrollments_lookups_with_counts_and_primary_staff_history_survive_a_round_trip`・`EN17_import_refuses_a_tampered_folder_as_a_whole_without_printing_values`（別の患者・別の職員の確かめを指す、確かめの使い回し、履歴のつながりの崩れなど）・`EN17_a_ledger_reenrolled_after_a_birth_date_correction_survives_a_round_trip`。検索の応答と札に、登録のときの生年月日を出さず、本人の照らしを通らない登録では終えたときのメモを出さない：台帳登録架空元 `EN22_search_reports_the_current_identity_state_before_any_extraction_without_birth_dates_or_names`・`EN22_end_note_is_withheld_unless_the_identity_check_passes`
 - 残る危険（#1019）：直す前の版で作り終えた書き出しのファイルのうち、「閉じた後も」の印が前の登録の作業を指す行を含むものは、取り込みが拒み、戻せない。元の DB があれば、版を上げて書き出し直せる。元の DB を失うと戻せないので、本番ではこの版より後の書き出しだけを控えに数える（`tenant-export.md` 17.12）。
 - まだ確かめていないこと：
   - 連絡・割当・拾った理由の行の `taskId` を同じ医療機関の別の患者の作業に付け替えた細工、作業の `enrollmentId` と鍵をそろえて別の患者の登録に付け替えた細工、台帳の鍵を同じ医療機関の別の実在する患者番号に書き換えた細工は、今のどの規則も通る（照らす2つ目の値が書き出しの中にない）。守れるのは署名（`tenant-export.md` 12節の4。M4・本番前。HZ-301 と同じ）。
@@ -2894,3 +2945,4 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-24：PR #1089 のレビュー（臨床安全 S1・コード M1・画面 M1）で、HZ-511 に、下書きにもなっていない依頼の入力があるまま記録を確定する場面と、画面の対策・試験・残る危険を足した。HZ-516 に、取消の後の読み直しに失敗したときの残る危険を足した。
 - 2026-12-24：#562（M5-08 検査漏れの抽出）の実装の PR #1076 で、`missed-lab-follow-up.md` 9節の表から HZ-223〜231 を足した。「確かめている試験」は、試験の `Hazard` の印と1つずつ突き合わせ、`Assert`・`expect` が確かめた範囲で書いた。HZ-502 を、台帳の患者で設定を使うときは後から拾う、と書き直した。HZ-202・216・221 の限界の文の置き場を「表の上に要点の1行、全文は表のすぐ下に畳まずに」に直し、HZ-220 に閉じる窓と K8 の文を足した。PR #1050 の臨床安全の推奨 R1〜R3 で、HZ-203 に拾い直した作業から前の対応が見えない残る危険と、登録し直した後に前の作業を閉じた場合を、HZ-220 に登録し直しで拾えることを、HZ-302 に `AC4_import_still_refuses_…` を足した。HZ-001・203・302・313 に #562 の試験を結び付けた。略号に検査漏れの12個を足した。HZ-526 は変わらない（一部の結果で拾えないことは HZ-227 に書いた）。同じ PR のレビューの後に、HZ-223（どの指示の結果か読めない報告）・HZ-228（取り違えた指示の作業を閉じた後）・HZ-231（登録が終わった作業の「結果を確かめた」をサーバーも止める）に対策と試験を足し、HZ-227 の V-15 の範囲を直し、略号を2つ足した。`Issue562LedgerSearchLeakTests` に誤って付いていた HZ-202 の印は外した。
 - 2026-12-24：#1092（検査結果の取り込みと照合の画面に要る読みの追加と、閲覧の監査・医事職員への値の返し方の直し）の実装の PR で、HZ-581（結び付いていない検査結果を誰が見たかが残らない）を足した。HZ-010・HZ-520・521・522・524・528・573 に、足した読みの対策と確かめている試験を書き入れた。略号に件数引き・詳細読み・閲覧監査・読み順番・読み実装を足した。画面の側は #713 で確かめる。
+- 2026-12-24：#557（M5-03 台帳の登録の画面と、連携元の患者の検索）の実装の PR で、HZ-001・002・004・213・214・215・220・313 に、登録の入口の対策と確かめている試験を書き入れ、`care-enrollment.md` 10.3 の候補4つを HZ-232〜235 として足した。新しい4つは番号が後から決まったので、試験の `Hazard` の印は元の番号（HZ-213・215・313）のまま（各項目に書いた）。略号に「台帳登録」の10個を足した。

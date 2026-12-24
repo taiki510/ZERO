@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.FhirApi;
 /// </summary>
 [Trait("Issue", "557")]
 [Trait("Req", "EN-15")]
-[Trait("Status", "Pending")]
 public sealed class Issue557DatabaseTests : Issue557ZeroTestBase
 {
     private const string Unique = "23505";

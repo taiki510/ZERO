@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 推測した点：台帳の検索の endNote・endNoteWithheld・currentSourceState は items[] の項目（6.3・11.8 の A2・A3）。
 /// </summary>
 [Trait("Issue", "557")]
-[Trait("Status", "Pending")]
 public sealed class Issue557FixtureAcceptanceTests : CareTestBase
 {
     private const string Number = "P-0002";

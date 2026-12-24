@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.FhirApi;
 /// Issue557FixtureAcceptanceTests、EN-13 は Issue557CountSearchAcceptanceTests、EN-15 は Issue557DatabaseTests、EN-17 は Issue557EnrollmentExportTests、EN-19 は画面の試験。
 /// </summary>
 [Trait("Issue", "557")]
-[Trait("Status", "Pending")]
 public sealed class Issue557EnrollmentAcceptanceTests : Issue557ZeroTestBase
 {
     private const string Kana = "カクウ　タロウ";

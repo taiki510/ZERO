@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
+using Zero.Api.Tests.CareSupport;
 
 namespace Zero.Api.Tests.TenantExport;
 
@@ -74,11 +75,7 @@ public sealed class Issue560CareExportUseTests : TenantExportTestBase
     {
         var lookup = await OkJsonAsync(await browser.PostAsync($"{Care}/source-patients/lookup", new JsonObject { ["patientKey"] = key.DeepClone() }));
         Assert.Equal("readable", (string?)lookup["state"]);
-        await OkJsonAsync(await browser.PostAsync($"{Care}/enrollments", new JsonObject
-        {
-            ["patientKey"] = key.DeepClone(), ["confirmedBirthDate"] = (string?)lookup["patient"]!["birthDate"], ["program"] = "diabetes",
-            ["primaryStaffId"] = primaryStaff?.ToString(),
-        }), HttpStatusCode.Created);
+        await OkJsonAsync(await EnrollmentSteps.SendEnrollAsync(browser, EnrollmentSteps.BodyOf(lookup, primaryStaff: primaryStaff)), HttpStatusCode.Created);
     }
 
     private static async Task<JsonNode> ExtractAsync(Browser browser) => await OkJsonAsync(await browser.PostAsync($"{Care}/extraction-runs"));

@@ -32,7 +32,7 @@ internal static class EnrollmentSteps
 
     public static async Task<JsonNode> LookupOkAsync(Browser browser, JsonObject key)
     {
-        var response = await browser.PostAsync(LookupPath, new JsonObject { ["patientKey"] = key });
+        var response = await browser.PostAsync(LookupPath, new JsonObject { ["patientKey"] = key.DeepClone() });
         var text = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         Assert.True(response.StatusCode == HttpStatusCode.OK, $"確かめが {(int)response.StatusCode}：{text}");
         return JsonNode.Parse(text)!;
