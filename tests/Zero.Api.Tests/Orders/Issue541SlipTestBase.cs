@@ -205,7 +205,46 @@ public abstract class Issue541SlipTestBase : Issue911TotalQuantityTestBase
         return body;
     }
 
-    protected static Task<HttpResponseMessage> IssueAsync(Browser browser, string rx, JsonObject body) => browser.PostAsync($"{Rx}/{rx}/slips", body);
+    /// <summary>
+    /// 発行の本文に previewDigest（窓で見た中身の要約値。7.1。#996 で必須になる）を付けて送るか。#996 の API が入る前は、知らない項目として 400 になるので false。
+    /// #996 の実装の PR で true にする（Pending を外すのと同じ扱い。試験の中身は変わらない）。true にし忘れると、発行する試験が全部 400 で落ちる。
+    /// </summary>
+    protected static bool SendsPreviewDigest => true;
+
+    /// <summary>形は正しい（小文字の16進64字）が、どの見本の値でもない要約値。</summary>
+    protected static readonly string UnknownDigest = new('0', 64);
+
+    /// <summary>
+    /// 発行する。本文に previewDigest がなければ、画面と同じく、送る直前に 8.1 を読んだ値を付ける（<see cref="SendsPreviewDigest"/>）。
+    /// 見本が読めない・刷れない（値が null）ときは <see cref="UnknownDigest"/> を付ける：照らしは他の止める理由より後（7.1 の手順6）なので、それぞれの試験が見ている理由で止まる。
+    /// </summary>
+    protected static async Task<HttpResponseMessage> IssueAsync(Browser browser, string rx, JsonObject body)
+    {
+        if (SendsPreviewDigest && !body.ContainsKey("previewDigest")) body["previewDigest"] = await DigestAsync(browser, rx, (string?)body["encounterId"]);
+        return await PostIssueAsync(browser, rx, body);
+    }
+
+    /// <summary>本文をそのまま送る（previewDigest を足さない）。</summary>
+    protected static Task<HttpResponseMessage> PostIssueAsync(Browser browser, string rx, JsonObject body) => browser.PostAsync($"{Rx}/{rx}/slips", body);
+
+    /// <summary>8.1 で今の見本の要約値を読む。閲覧の理由が要る設定なら理由を付けて読む。</summary>
+    protected static async Task<string> DigestAsync(Browser browser, string rx, string? encounterId)
+    {
+        if (encounterId is null) return UnknownDigest;
+        var response = await SlipsOfAsync(browser, encounterId);
+        if (response.StatusCode == HttpStatusCode.Forbidden) response = await SlipsOfAsync(browser, encounterId, AccessReason);
+        if (response.StatusCode != HttpStatusCode.OK) return UnknownDigest;
+        var entry = JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!["prescriptions"]!.AsArray().SingleOrDefault(x => (string?)x!["prescriptionId"] == rx);
+        return (string?)entry?["previewDigest"] ?? UnknownDigest;
+    }
+
+    /// <summary>送る直前の 8.1 の読みを数えたくない・待たせたくない試験のために、要約値を先に読んだ本文を作る（<see cref="SendsPreviewDigest"/> が false なら何も読まない）。</summary>
+    protected static async Task<JsonObject> PreparedBodyAsync(Browser browser, RxOf r)
+    {
+        var body = IssueBody(r);
+        if (SendsPreviewDigest) body["previewDigest"] = await DigestAsync(browser, r.Rx, r.At.E);
+        return body;
+    }
 
     protected static Task<HttpResponseMessage> IssueAsync(Browser browser, RxOf r, string? cause = null, string? reason = null, Guid? requestId = null, bool? waiverAcknowledged = null) =>
         IssueAsync(browser, r.Rx, IssueBody(r, requestId, cause, reason, waiverAcknowledged));

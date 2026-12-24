@@ -139,8 +139,10 @@ public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
         var w = await WorldAsync();
         var at = await VisitAsync(w);
         var r = await FinalizedAsync(w, at);
+        var prepared = await PreparedBodyAsync(w.Clerk, r); // 窓の中身の読み（8.1）は、発行の閲覧の記録と分けて数える
         var viewed = await CountAuditAsync(w.Tenant, "patient.viewed", at.P);
-        var issued = await IssueOkAsync(w, r);
+        var response = await OkAsync(await IssueAsync(w.Clerk, r.Rx, prepared), HttpStatusCode.Created);
+        var issued = new Slip((string)response["slipId"]!, (int)response["issueNumber"]!, response);
         Assert.Equal(1, await AuditTargetAsync(w.Tenant, "prescription.printed", "prescription_slip", issued.Id, at.P));
         Assert.Equal(viewed + 1, await CountAuditAsync(w.Tenant, "patient.viewed", at.P)); // 応答が識別情報と処方の中身を返すため（7.1 の10）
         foreach (var fragment in new[] { DrugAName, "毎食後", FacilityName, FacilityAddress })
@@ -599,9 +601,10 @@ public sealed class Issue541SlipIssueTests : Issue541SlipTestBase
         var oldSlip = await IssueOkAsync(w, old);
         await CancelRxAsync(w, old);
         var rows = await SlipRowsAsync(w.Tenant);
+        var prepared = await PreparedBodyAsync(w.Clerk, fresh); // 窓の中身の読み（8.1）も閲覧の記録を書くので、錠を取る前に済ませる
         await using (await HoldAuditLockAsync(w.Tenant))
         {
-            var responses = await Task.WhenAll(IssueAsync(w.Clerk, fresh), HandOverAsync(w.Clerk, issued.Id, at), WaiveAsync(w.Physician, corrected),
+            var responses = await Task.WhenAll(IssueAsync(w.Clerk, fresh.Rx, prepared), HandOverAsync(w.Clerk, issued.Id, at), WaiveAsync(w.Physician, corrected),
                 SettleAsync(w.Clerk, oldSlip.Id, old.At));
             Assert.All(responses, x => Assert.Equal(HttpStatusCode.ServiceUnavailable, x.StatusCode));
         }

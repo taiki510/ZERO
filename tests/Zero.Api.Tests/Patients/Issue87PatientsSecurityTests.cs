@@ -280,6 +280,9 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
             // 患者ごとの問診の一覧（#546、questionnaire-intake.md）。Reception のモジュールが足す。閲覧の記録（patient.viewed）を残す。
             // 試験は Reception/Issue546QuestionnaireImageTests.cs（QI-18）・Issue546QuestionnaireStateTests.cs（QI-16・QI-17）。
             "GET api/patients/{}/questionnaires",
+            // 患者の処方箋の一覧（#996、prescription-slips.md 8.4）。Orders のモジュールが足す。先頭に patientId を置き、閲覧の記録（OpenAsync）を通す。
+            // 試験は Orders/Issue996PatientSlipsTests.cs（PS49_…）と TenantIsolation/OrdersCases.cs。
+            "GET api/patients/{}/prescription-slips",
         ];
 
         var actual = Services.GetServices<EndpointDataSource>()

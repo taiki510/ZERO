@@ -353,7 +353,7 @@ describe('UI-4-7・UI-6-2 保存の失敗と回復（14.6）', () => {
     fireEvent.blur(purpose())
     await waitFor(() => expect(writes(calls).map((c) => c.method)).toEqual(['POST', 'PUT']))
     await waitFor(() => expect(unsaved.at(-1)).toBe('none'))
-    expect(summaries.at(-1)).toEqual({ kind: 'ok', drafts: 1, finalized: 0 })
+    await waitFor(() => expect(summaries.at(-1)).toEqual({ kind: 'ok', drafts: 1, finalized: 0 }))
   })
 
   it('HZ-511 書いているあいだに別の画面で記録が確定された：入力を読めるまま残し、破棄すると画面を離れる前の保存が通る（行き止まりにしない）', async () => {
@@ -384,7 +384,7 @@ describe('REQ-412-2・HZ-512 読めないときと、書けない受付（14.8�
     fireEvent.click(button('読み直す'))
     await waitFor(() => expect(text()).toContain('読み直せませんでした。10:25 時点の内容です。'))
     expect(text()).toContain('Aの目的')
-    expect(summaries.at(-1)).toEqual({ kind: 'failed' })
+    await waitFor(() => expect(summaries.at(-1)).toEqual({ kind: 'failed' })) // 件数は、文の描画の後の副作用で届く
   })
 
   it('記録を確定した後の受付では、書く欄を出さず、確定した依頼の取消は残す', async () => {
