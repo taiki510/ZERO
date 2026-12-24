@@ -17,12 +17,15 @@ export function BeforeContact({
   canReadLabResults,
   canReadLabOrders,
   onOpenInMain,
+  onOpenUnmatched,
 }: {
   detail: TaskDetail
   sourceKind: string | null
   canReadLabResults: boolean
   canReadLabOrders: boolean
   onOpenInMain: ((patientNumber: string) => void) | null
+  /** 「照合できなかった結果」の一覧を開く（一覧を開ける職種だけ。lab-results-import.md 13.5）。 */
+  onOpenUnmatched: (() => void) | null
 }) {
   const main = mainName(sourceKind)
   const n = detail.resultsWithoutOrderCount
@@ -32,9 +35,11 @@ export function BeforeContact({
     {
       key: 'unmatched',
       title: '1　照合できなかった結果',
-      // 一覧を開く画面は #713 で作る。できたら、職種ごとの文と［照合できなかった結果を開く］に替える（12.4 の表）。
-      text: '「照合できなかった結果」の一覧を開く画面が、まだありません。連絡の前に、この患者の結果が届いていないかを、検査会社に問い合わせてください。',
-      action: null,
+      text:
+        onOpenUnmatched !== null
+          ? 'この患者の結果が「照合できなかった結果」の一覧に残っていないか、氏名・生年月日で探してください。'
+          : '「照合できなかった結果」の一覧に、この患者の結果が残っていないか、医師・看護師・医事職員に確かめてもらってください。',
+      action: onOpenUnmatched !== null ? <Button onClick={onOpenUnmatched}>照合できなかった結果を開く</Button> : null,
     },
     {
       key: 'without-order',

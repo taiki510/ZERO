@@ -53,12 +53,12 @@ REQ-701 の表に、継続管理の行として足す（`PermissionTable` の `c
 - 受入条件：
   1. 登録は2段で行う。(1) 職員が患者番号（連携元の患者の鍵）を入れると、連携元のその患者の氏名・カナ・生年月日・性別・患者番号と、すでに台帳に有効な登録があるかが示される。この段では何も書かない。引いたことは操作の記録に残る（`care.source_patient_lookup`）。画面では、本体で開いている患者の番号を画面が渡し、職員に番号を打たせない（#557 の設計。`docs/specs/care-enrollment.md` 3.1）。(2) 職員が (1) の表示を見て登録の操作をする。送るときは (1) で見た生年月日を一緒に送り、サーバーは連携元を引き直して、その鍵の患者がちょうど1人いて、使われていて（`active`）、死亡でなく、生年月日が一致するときだけ登録する。生年月日の記録がない患者は登録できない（本人の照らしができず、抽出の対象にならないため。#557）。どれかが違えば何も書かず、理由が分かる文を出す。
   2. 確かめる項目は氏名・カナ・生年月日・性別・患者番号の5つで、(1) の表示は、同じ読みの別の患者がいるときの本体の見せ方（REQ-204 の同姓同名の印）と同じ考え方で、生年月日と患者番号を氏名と同じ大きさで出す。【推測】
-  3. 同じ生年月日の別の患者を防ぐため、連携元に同じ読み（カナ）か同じ生年月日の別の患者がいるときは、そのことを (1) の表示に出す（何人いるかだけ。別の患者の氏名は出さない）。【推測】（HZ-215。連携元に氏名・生年月日での検索がまだないので、作れるのは #308 にその検索を足した後。M5-03）
+  3. 同じ生年月日の別の患者を防ぐため、連携元に同じ読み（カナ）か同じ生年月日の別の患者がいるときは、そのことを (1) の表示に出す（何人いるかだけ。別の患者の氏名は出さない）。【推測】（HZ-215。#557 で、標準の口に件数だけの検索を足して作った。ADR-0062）
   4. 同じ患者・同じ管理の種類に有効な登録は1つだけ。2つ目は「すでに登録されている」として拒む。
   5. 登録の画面ができるまで、登録の API は画面から呼ばない（試験と e2e の準備だけ）。
   6. 登録した職員・日時・管理の種類・主担当が残り、操作の記録に残る（REQ-704）。
   7. 主担当は、同じ医療機関の有効な職員で、作業を扱う操作（`care.task.handle`）を持つ職員だけを選べる。
-- 作ってあるもの：(1)(4)(6)(7) と (1) の照らしの API（#273、#308）。試験：`HZ001_enrollment_with_a_birth_date_that_differs_from_the_source_patient_is_rejected_and_writes_nothing`・`HZ001_enrollment_of_inactive_deceased_ambiguous_or_missing_source_patient_is_rejected`・`HZ001_enrollment_with_a_key_system_that_differs_from_the_configured_system_is_rejected`・`AC_enrollment_twice_for_the_same_patient_is_rejected_with_already_enrolled`（`CareFailureTests`）、`AC6_T_L1_lookup_writes_one_lookup_row_and_the_audit_targets_that_row`（`Issue308SourcePatientLookupAcceptanceTests`）。(2)(3) の画面は M5-03。
+- 作ってあるもの：1〜7（#273、#308。画面・似た患者の数・確かめの行との照らしは #557。設計は `docs/specs/care-enrollment.md`）。5 は、画面ができたので、画面から確かめを通して呼ぶ形になった。試験：`HZ001_enrollment_with_a_birth_date_that_differs_from_the_source_patient_is_rejected_and_writes_nothing`・`HZ001_enrollment_of_inactive_deceased_ambiguous_or_missing_source_patient_is_rejected`・`HZ001_enrollment_with_a_key_system_that_differs_from_the_configured_system_is_rejected`・`AC_enrollment_twice_for_the_same_patient_is_rejected_with_already_enrolled`（`CareFailureTests`）、`AC6_T_L1_lookup_writes_one_lookup_row_and_the_audit_targets_that_row`（`Issue308SourcePatientLookupAcceptanceTests`）、確かめを通らない登録の拒否と似た患者の数 `EN1_…`〜`EN11_…`・`EN14_…`（`Issue557EnrollmentAcceptanceTests`・`Issue557FixtureAcceptanceTests`）、画面 `careEnrollment.acceptance.test.tsx`・`enrollment.test.tsx`、通し `care-enrollment.e2e.ts`。危険事象との結び付けは `hazards.md` の HZ-213〜215・HZ-232〜235。
 - 根拠：公開資料：[R-SaMD] F-22（医師・施設が登録する台帳に限る）。1は設計メモ 6.5（PR #322 の臨床安全レビュー必須2）。1のサーバーの照らしは、(1) と (2) の間に連携元の患者が入れ替わった場合への守りで、打ち間違いへの守りではない（(2) では (1) で見た生年月日を写して送るので、打ち間違えて別の患者を引けば、その患者の生年月日が送られて照らしは通る。PR #565 の臨床安全レビュー必須1）。打ち間違いへの守りは2・3の画面の確かめだけになる。職員が生年月日を診察券などから別に入れる形（照らしが打ち間違いも止める形）にしなかったのは【推測】：登録は診察の後に行い、手元に診察券がないことが多く、別に入れる手間をかけるより、表示を読んで確かめる形で足りると考えたため。M5-03 の実演で、表示の確かめで打ち間違いに気づけるかを見て、足りなければ別に入れる形に変える。2・3の見せ方は【推測】：患者番号の打ち間違いで別の患者を引いたとき、氏名だけでなく生年月日と番号が目に入れば気づける。同じ生年月日の別の患者は画面でも見分けにくいので、似た患者がいることを知らせて、確かめを促す（[S-154] の患者間違いの型）。
 - リスク目安：A（患者の同一性。登録の入口の取り違え。HZ-214・HZ-215）
 
@@ -73,7 +73,7 @@ REQ-701 の表に、継続管理の行として足す（`PermissionTable` の `c
   4. 「読める」以外の登録は、対応候補の一覧の「台帳の要確認」の欄に、登録ごとに、患者番号・状態・その状態になってから最初の抽出の日・主担当・開いた作業を出す。件数だけにしない。読めない登録では氏名を出さない。
   5. この欄から登録が消えるのは、登録を終えるか、次の抽出で読めるに戻ったときだけ。抽出をしなかった日（条件を使っていない日、連携元が読めない日）は、状態も日付も変えない。
   6. 主担当の変更は、変えた職員・日時・前と後の職員が残る。
-- 作ってあるもの：1〜5（#273）。6 は作っていない：主担当の変更は台帳の行を上書きし、操作の記録（`care.enrollment_primary_staff_changed`）には前と後の職員が残らない（「作ったものとの差」）。試験：`AC_6_7_enrollment_that_becomes_unreadable_in_source_is_listed_not_silently_dropped`（`CareThroughTimeTests`）、`AC_6_1_3_one_malformed_record_marks_only_that_enrollment_and_other_patients_are_still_picked`（`CareImplementationTests`）、`HZ001_enrollment_allows_only_one_active_registration_per_patient_and_program`（`CareDatabaseTests`）。
+- 作ってあるもの：1〜5（#273）。6 は #557 で作った（追記だけの表 `care.enrollment_primary_staff_change`。試験 `EN16_…`・`EN15_primary_staff_history_is_append_only_for_the_owner_and_for_the_app_role`）。試験：`AC_6_7_enrollment_that_becomes_unreadable_in_source_is_listed_not_silently_dropped`（`CareThroughTimeTests`）、`AC_6_1_3_one_malformed_record_marks_only_that_enrollment_and_other_patients_are_still_picked`（`CareImplementationTests`）、`HZ001_enrollment_allows_only_one_active_registration_per_patient_and_program`（`CareDatabaseTests`）。
 - 根拠：設計メモ 6.7（PR #322 の臨床安全レビュー必須1：台帳に載せたことが「管理中」という安心材料になり、読めない患者が誰にも気づかれずに外れる）。終える理由の一覧は【推測】：転院と死亡は台帳を終える主な理由で、ほかは数が少ないのでメモつきの「その他」で足りる。
 - リスク目安：A（漏れ。HZ-213）
 
@@ -216,7 +216,7 @@ REQ-701 の表に、継続管理の行として足す（`PermissionTable` の `c
 - 誰が・場面：管理者・医師が、後から「誰がこの患者の継続管理の情報を見たか」を確かめる。
 - 要求：診療支援層では、REQ-702 の「受付のない患者を開いた記録」に当たる別の記録は置かない。代わりに、一覧・詳細を開くたびに操作の記録に残し、患者をたどれるようにする。
 - 受入条件：
-  1. 一覧を開いた（件数）、作業の詳細を開いた（作業のID）、登録の前に患者を引いた（引いた行のID）、患者の台帳の登録を見た（登録ごとに台帳のID。#557 の設計で足した。作るのは M5-03）ことが、職員・日時つきで操作の記録に残る。
+  1. 一覧を開いた（件数）、作業の詳細を開いた（作業のID）、登録の前に患者を引いた（引いた行のID）、患者の台帳の登録を見た（登録ごとに台帳のID。#557。試験 `EN20_ledger_search_audits_each_returned_enrollment_and_an_empty_result_once_without_a_target`）ことが、職員・日時つきで操作の記録に残る。
   2. 作業のID・引いた行のID・台帳のIDから、連携元の患者の鍵をたどれる。操作の記録そのものには氏名・電話番号・メモを入れない。
   3. 一覧・詳細から本体のカルテを開いたときは、本体の REQ-702 の記録（受付のない患者を開いた記録）にかかる。
   4. 開く理由を選ばせることは、継続管理の画面ではしない。
@@ -261,7 +261,7 @@ REQ-701 の表に、継続管理の行として足す（`PermissionTable` の `c
   6. 「結果を確かめた」で閉じられるのは、作業の理由の指示がすべて、結果が結び付いたか取り消されたことを、抽出が確かめた後で、台帳の登録が有効な間だけ。受診の取り消しや日数の設定の変更で条件から外れただけでは、この閉じ方を使えない。
   7. 拾えないもの（台帳にいない患者、院内で行う検査、次の受診がない・次の受診まで長くあいた「次回の受診時」の指示、一部の検査だけ結果がある指示、検査の日〔「次回の受診時」は確定した日〕から400日を過ぎた指示、日付の合わない検体の結果が結び付いた指示）と、済んでいる検査が「結果なし」と出ることを、いつも示す。日付の指示は、何日先の日付でも、その日から数えて拾う。患者に結び付いていない結果が「照合できなかった結果」の一覧に残っていることがあり、連絡の前にそこを確かめるよう案内する。「検査をしていない」と断定せず、検査を勧める文・優先度を出さない。
 - 値の例：決めない。検査会社から結果が届くまでの日数より短くすると、結果待ちの指示を拾う。
-- 作ってあるもの：1〜7（#562。API と画面）。ただし、7 の案内の先（「照合できなかった結果」の一覧の画面）は #713 で作るので、いまは画面がまだないことを知らせ、検査会社に問い合わせるよう書く。日数（2）を設定する画面は #1057 で作る（いまは API で設定する）。#713 ができるまで、この条件は使い始めない（HZ-223）。試験（`Issue562*`）：`LM1_…`・`LM2_…`（1）、`LM8_…`・`LM11_the_conditions_say_…`（2）、`LM4_…`（3）、`LM6_…`（4）、`LM7_…`・`LM9_an_order_that_became_overdue_after_the_task_…`（5）、`LM9_a_task_that_dropped_out_…`・`A_task_whose_enrollment_ended_cannot_be_closed_as_resolved_…`（6）、`LM11_the_conditions_say_…` と画面の `missedLab.acceptance.test.tsx`・`missedLab.test.tsx`（7）。危険事象との結び付けは `hazards.md` の HZ-223〜231。
+- 作ってあるもの：1〜7（#562。API と画面）。7 の案内の先（「照合できなかった結果」の一覧の画面）は #713 で作った。日数（2）を設定する画面は #1057 で作る（いまは API で設定する）。試験（`Issue562*`）：`LM1_…`・`LM2_…`（1）、`LM8_…`・`LM11_the_conditions_say_…`（2）、`LM4_…`（3）、`LM6_…`（4）、`LM7_…`・`LM9_an_order_that_became_overdue_after_the_task_…`（5）、`LM9_a_task_that_dropped_out_…`・`A_task_whose_enrollment_ended_cannot_be_closed_as_resolved_…`（6）、`LM11_the_conditions_say_…` と画面の `missedLab.acceptance.test.tsx`・`missedLab.test.tsx`（7）。危険事象との結び付けは `hazards.md` の HZ-223〜231。
 - 根拠：公開資料：[R-SaMD] F-24。正本：[V]（Notion 01・07 の「検査漏れ」）。`open-questions.md` OQ-11 の仮の方針のうち、間隔でなく指示の後始末の部分。設計：`docs/specs/missed-lab-follow-up.md`。1の「最初の受診」と、3・4は【推測】：1は「本日の検査あり」（REQ-410 の5）と同じ受診を指すため。3は、一覧を見る医事職員・管理栄養士が検査の中身を見る操作を持たないため（REQ-701）。
 - 医療機器プログラムの見通し：F-24 の事務的な条件に限れば非該当側（断定はできない）。検査値を条件に足すと F-28 の区分になる。
 - リスク目安：A（漏れ、患者の取り違え）
@@ -278,9 +278,7 @@ REQ-701 の表に、継続管理の行として足す（`PermissionTable` の `c
 | REQ-809 の1 | 閉じ方に「受診を確かめた」「本人が受診を望まない」を足す。「受診を確かめた」は「条件に当たらなくなった」の印があるときだけ。「本人が受診を望まない」「その他」はメモ必須。「連絡がつかない」は試みが1件以上のときだけ | `TaskOutcome` は4つ（`appointment_booked`・`transferred`・`unreachable`・`other`）、メモは任意 | M5-02（`TaskOutcome` の CHECK と移行ファイル） |
 | REQ-809 の1 | 他院へ移ったとき、台帳の登録も終えるかを尋ねる | 別の操作 | M5-02（画面） |
 | REQ-809 の2 | 取り消しの「その他」はメモ必須 | メモは任意 | M5-02 |
-| REQ-801 の2・3 | 確かめの表示と、似た患者がいることの知らせ | 画面がない。連携元に氏名・生年月日の検索がない | M5-03（設計は `docs/specs/care-enrollment.md`） |
 | REQ-811 | 集計 | ない | M5-04 |
-| REQ-802 の6 | 主担当の変更で、変えた職員・日時・前と後の職員が残る | `care.enrollment.primary_staff_id` を上書きする。操作の記録には操作の種類・職員・日時・台帳のIDだけが残り、前と後の職員は残らない。登録のときの主担当も記録に載らないので、前の値を組み立て直せない（`care-followup.md` 5.2） | M5-02（主担当の変更の履歴を追記で残す表か、操作の記録に前後の職員を載せる形を決める）。→ 作られていないので、M5-03 で追記の表を足す（`docs/specs/care-enrollment.md` 8.3）。主担当は抽出のときの自動の割当の先を決める（REQ-806 の4）ので、誤った変更で作業が誰にも割り当たらなかったときに後からたどれるよう、A の扱いで直す |
 
 ## 書いていないもの
 

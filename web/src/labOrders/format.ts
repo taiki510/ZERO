@@ -57,7 +57,9 @@ export function shownAfterFinalizeText(timing: LabTiming | null, orderedOn: stri
 
 /** 進み具合（4.6）。知らない値は隠さず「不明な状態（値）」。 */
 export function progressText(progress: string): string {
-  return progress === 'Ordered' ? '指示済み' : `不明な状態（${progress}）`
+  if (progress === 'Ordered') return '指示済み'
+  if (progress === 'ResultAvailable') return '結果あり'
+  return `不明な状態（${progress}）`
 }
 
 /** 取消の区分（処方の取消の時系列の表示と同じ言葉。6節）。 */

@@ -1,0 +1,84 @@
+/*
+ * 栄養指導の記録の画面（#1126、docs/specs/nutrition-records.md 15節）の見本で足す見た目。
+ * 値はすべて visual/tokens.css の変数から読む（visual/components.css が読み込む）。色や文字の大きさの直接の値を書かない。
+ * 外部から何も読み込まない。クラス名は ng- で始め、部品の CSS の名前と重ねない。
+ */
+@import url("visual/components.css");
+
+/* ---------- 作業の型：左に参照の面、右に記録の面 ---------- */
+.ng-grid { height: 100%; display: grid; gap: var(--zero-panel-gap); padding: var(--zero-panel-gap); grid-template-columns: minmax(340px, 38%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+@media (min-width: 1600px) { .ng-grid { grid-template-columns: minmax(380px, 34%) minmax(0, 1fr); } }
+.ng-ref { min-height: 0; overflow: auto; border: var(--zero-border-width) solid var(--zero-color-border); border-radius: var(--zero-radius-panel); background: var(--zero-color-surface); padding: 0 var(--zero-space-3) var(--zero-space-2); }
+.ng-ref > h2 { margin: var(--zero-space-2) calc(-1 * var(--zero-space-3)) var(--zero-space-1); padding: var(--zero-space-half) var(--zero-space-3); font-size: var(--zero-font-size-heading-3); background: var(--zero-color-surface-muted); border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong); border-bottom: var(--zero-border-width) solid var(--zero-color-border); display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+.ng-ref > h2:first-child { margin-top: 0; border-top: 0; }
+.ng-text { display: grid; grid-template-columns: 1fr; gap: var(--zero-space-half); margin: 0; }
+.ng-text dt { font-weight: var(--zero-font-weight-bold); font-size: var(--zero-font-size-sub); }
+.ng-text dd { margin: 0 0 var(--zero-space-1); white-space: pre-wrap; max-width: 60em; line-height: var(--zero-line-height-dense); }
+.ng-none { color: var(--zero-color-text-muted); }
+.ng-ref table.rows td, .ng-ref table.rows th { white-space: nowrap; }
+.ng-ref table.rows th { position: static; }
+/* 値の表：項目ごとに3回分。値のすぐ下に日付と「未確認」「訂正あり」を置く（値を読む場所に印を出す） */
+.ng-values .row2 { display: block; font-size: var(--zero-font-size-sub); font-weight: var(--zero-font-weight-regular); color: var(--zero-color-text-muted); font-family: var(--zero-font-sans); }
+.ng-ref table.ng-values td.num { text-align: right; }
+.ng-values td, .ng-values th { line-height: var(--zero-line-height-dense); }
+.ng-ref table.ng-values th { background: transparent; border-bottom: var(--zero-border-width) solid var(--zero-color-border); }
+
+/* ---------- 記録の面 ---------- */
+.ng-write { min-height: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr); gap: var(--zero-space-1); border: var(--zero-border-width-strong) dashed var(--zero-color-border-strong); border-radius: var(--zero-radius-panel); background: var(--zero-color-draft-subtle); padding: var(--zero-space-1) var(--zero-space-2) var(--zero-space-2); }
+.ng-head { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+.ng-head h2 { margin: 0; font-size: var(--zero-font-size-heading-2); }
+.ng-head .spacer { flex: 1; }
+.ng-head button { min-height: var(--zero-control-height-small); }
+.ng-meta { display: flex; gap: var(--zero-space-1) var(--zero-space-5); align-items: center; flex-wrap: wrap; border-top: var(--zero-border-width) solid var(--zero-color-border); border-bottom: var(--zero-border-width) solid var(--zero-color-border); padding: var(--zero-space-1) 0; }
+.ng-meta > span { display: inline-flex; gap: var(--zero-space-2); align-items: center; white-space: nowrap; }
+.ng-meta .ng-time { width: 5.5em; }
+.ng-meta .ng-min { width: 4em; text-align: right; }
+.ng-meta fieldset { border: 0; margin: 0; padding: 0; display: inline-flex; gap: var(--zero-space-3); align-items: center; }
+.ng-meta fieldset label { font-weight: var(--zero-font-weight-regular); }
+.ng-meta fieldset b { white-space: nowrap; }
+.ng-fields { min-height: 0; display: grid; gap: var(--zero-space-1) var(--zero-space-3); grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; }
+.ng-fields .field label { line-height: var(--zero-line-height-dense); }
+
+/* 書き始めた時刻のままの知らせ：時刻の行の下に1行 */
+.ng-meta .ng-hint { flex-basis: 100%; }
+/* 書きかけと確定した記録の両方があるときのタブ（15.2）。中の面は、タブがないときと同じ形 */
+.ng-pane > .tabs { align-items: center; }
+.ng-pane > .tabs .spacer { flex: 1; }
+.ng-pane > .content { padding: var(--zero-space-1); display: grid; grid-template-rows: minmax(0, 1fr); }
+
+/* ---------- 確定した記録・書き始める前の札 ---------- */
+.ng-col { min-height: 0; overflow: auto; display: grid; gap: var(--zero-space-2); align-content: start; }
+.ng-card { background: var(--zero-color-surface); border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-panel); padding: var(--zero-space-2) var(--zero-space-3); display: grid; gap: var(--zero-space-2); }
+.ng-card.voided { background: var(--zero-color-voided-subtle); }
+.ng-card p, .ng-card h2 { margin: 0; }
+.ng-single { padding: var(--zero-space-3) var(--zero-space-4); display: grid; gap: var(--zero-space-3); max-width: 1100px; }
+.ng-meta .ng-reason { width: 20em; }
+.ng-line { display: flex; gap: var(--zero-space-1) var(--zero-space-4); flex-wrap: wrap; }
+.ng-line .k { color: var(--zero-color-text-muted); font-size: var(--zero-font-size-sub); margin-right: var(--zero-space-1); }
+.ng-soap { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--zero-space-1) var(--zero-space-3); margin: 0; }
+.ng-soap dt { font-weight: var(--zero-font-weight-bold); }
+.ng-soap dd { margin: 0; white-space: pre-wrap; max-width: 60em; }
+
+/* 選ぶ行：ラジオと、依頼を見分ける項目 */
+.ng-picks { border: 0; margin: 0; padding: 0; display: grid; gap: var(--zero-space-1); }
+.ng-picks legend { font-weight: var(--zero-font-weight-bold); margin-bottom: var(--zero-space-1); padding: 0; }
+.ng-pick { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 var(--zero-space-2); align-items: start; border: var(--zero-border-width) solid var(--zero-color-border-control); border-radius: var(--zero-radius-control); padding: var(--zero-space-1) var(--zero-space-2); background: var(--zero-color-surface); font-weight: var(--zero-font-weight-regular); }
+.ng-pick.on { border: var(--zero-border-width-strong) solid var(--zero-color-accent); background: var(--zero-color-accent-subtle); }
+.ng-pick .row2 { display: block; font-size: var(--zero-font-size-sub); }
+.ng-pick b { font-weight: var(--zero-font-weight-bold); }
+
+/* ---------- 医師の未読の一覧 ---------- */
+table.ng-list { table-layout: fixed; }
+table.ng-list td { white-space: normal; }
+table.ng-list td.nw { white-space: nowrap; }
+table.ng-list .row2 { display: block; font-size: var(--zero-font-size-sub); }
+
+/* ---------- 窓の中 ---------- */
+.dialog .ng-when { border: var(--zero-border-width-strong) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: var(--zero-space-1) var(--zero-space-3); display: flex; gap: var(--zero-space-1) var(--zero-space-5); flex-wrap: wrap; align-items: baseline; }
+.dialog .ng-when b { font-size: var(--zero-font-size-heading-2); }
+.dialog textarea { width: 100%; }
+
+/* ---------- 見本の台紙（ng-states.html で状態を並べるためだけ。画面の器ではない） ---------- */
+.ng-sheet { padding: var(--zero-space-4); display: grid; gap: var(--zero-space-4); grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+.ng-sheet > section { display: grid; gap: var(--zero-space-2); }
+.ng-sheet > section > h1 { font-size: var(--zero-font-size-heading-3); margin: 0; }

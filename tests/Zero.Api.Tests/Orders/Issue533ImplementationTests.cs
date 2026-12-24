@@ -242,6 +242,55 @@ public sealed class Issue533ImplementationTests : Issue533LabResultTestBase
             ("t", c.S.Tenant.Id), ("r", Guid.Parse(reportId))));
     }
 
+    // ---------- 患者番号の書き方（6.3 の6。PR #1119 の動作確認 Q1） ----------
+
+    /// <summary>
+    /// 画面は患者IDを7桁（先頭を 0 で埋める）で出すので、ファイルが7桁で返ることがある。同じ番号を書き方の違いだけで「違う」にすると、
+    /// 正しい患者を選ぶたびに注意が出て、本物の違いが読み飛ばされる（HZ-521）。
+    /// </summary>
+    [Theory]
+    [Trait("Req", "REQ-602-2")]
+    [Trait("Hazard", "HZ-521")]
+    [InlineData("own-7-digits", false)]
+    [InlineData("own-without-zeros", false)]
+    [InlineData("other-7-digits", true)]
+    [InlineData("own-with-a-wrong-check-digit", true)]
+    public async Task LR6_the_patient_number_is_compared_as_a_number_so_leading_zeros_are_not_a_difference_but_another_or_malformed_number_is(string kind, bool differs)
+    {
+        var c = await LrSetupAsync();
+        var wrongDigit = c.N1[..^1] + (char)('0' + ((c.N1[^1] - '0' + 1) % 10));
+        var text = kind switch
+        {
+            "own-7-digits" => c.N1.PadLeft(7, '0'),
+            "own-without-zeros" => c.N1,
+            "other-7-digits" => c.N2.PadLeft(7, '0'),
+            _ => wrongDigit.PadLeft(7, '0'),
+        };
+        Assert.Equal(kind == "own-without-zeros", text == c.N1); // 7桁の場合は、番号の文字が本当に違うこと
+        var reportId = await UnmatchedOfAsync(c, "NUM-FORM", "", text, person: 1);
+
+        var preview = (await JsonOf(await c.S.Clerk.GetAsync($"{Reports}/{reportId}/link-preview?patientId={c.P1}")))!;
+        Assert.Equal(text, (string)preview["subject"]!["patientNumber"]!); // 書かれた文字は変えずに返す
+        Assert.Equal(differs, (bool)preview["differences"]!["patientNumber"]!);
+        Assert.All(preview["orders"]!.AsArray(), o => Assert.Equal(differs, (bool)o!["identityDiffers"]!));
+
+        var withoutReason = await LinkOrderAsync(c, reportId, c.P1, c.O1);
+        if (differs)
+        {
+            Assert.Equal(HttpStatusCode.BadRequest, withoutReason.StatusCode);
+            AssertSuccess(await LinkOrderAsync(c, reportId, c.P1, c.O1, reason: "番号の書き誤りを検査会社に確かめた"));
+        }
+        else
+        {
+            AssertSuccess(withoutReason);
+        }
+
+        // 結び付けた後の報告（7.7）の違った欄も同じ判定
+        var link = (await JsonOf(await c.S.Clerk.GetAsync($"{Reports}/{reportId}")))!["links"]!.AsArray().Single()!;
+        Assert.Equal(differs, (bool)link["identityDiffer"]!);
+        Assert.Equal(differs ? ["patientNumber"] : [], link["differingFields"]!.AsArray().Select(f => (string)f!));
+    }
+
     // ---------- 受入テストの前提の食い違いで止まる段の、確かめたいことそのもの ----------
 
     [Fact]

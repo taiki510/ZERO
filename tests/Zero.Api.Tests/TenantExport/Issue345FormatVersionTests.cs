@@ -117,6 +117,39 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         });
     }
 
+    /// <summary>版32で足した主担当の履歴のファイル（#557、care-enrollment.md 8.4）。</summary>
+    internal const string PrimaryStaffChangeFile = "care/enrollment_primary_staff_change.ndjson";
+
+    /// <summary>
+    /// 今の書き出しを、版31の形（主担当の履歴のファイルと目録の行がない。#557 より前）に直す。登録の confirmedLookupId と確かめの数の列も除くので、
+    /// care/ に行のある場面でも使える。
+    /// </summary>
+    internal static void MakeVersion31(string folder)
+    {
+        File.Delete(Path.Combine(folder, PrimaryStaffChangeFile));
+        foreach (var (file, fields) in new[]
+                 {
+                     ("care/enrollment.ndjson", new[] { "confirmedLookupId" }),
+                     ("care/source_patient_lookup.ndjson", ["sameKanaCount", "sameBirthDateCount", "sameKanaAndBirthDateCount"]),
+                 })
+        {
+            Rewrite(folder, file, rows =>
+            {
+                foreach (var row in rows)
+                    foreach (var field in fields) row.Remove(field);
+                return rows;
+            });
+        }
+
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 31;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => (string?)f!["path"] == PrimaryStaffChangeFile).ToList())
+                files.Remove(entry);
+        });
+    }
+
     /// <summary>版31で足した患者の背景（アレルギー・既往歴・他院の処方薬）の5つのファイル（#609、tenant-export.md 30節）。</summary>
     internal static readonly string[] PatientBackgroundFiles =
     [
@@ -126,10 +159,11 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
 
     /// <summary>
     /// 今の書き出しを、版30の形（患者の背景の5つのファイルと目録の行がない。#609 より前）に直す。古い版を名乗りながら新しいファイルを持つ書き出しは拒まれるので、
-    /// 除いてから版を下げる（患者の背景のある場面では、記録なし＝未確認として読まれる。#609 の PR で足した）。
+    /// 除いてから版を下げる（患者の背景のある場面では、記録なし＝未確認として読まれる。#609 の PR で足した）。版32の分（#557）は先に <see cref="MakeVersion31"/> で戻す。
     /// </summary>
     internal static void MakeVersion30(string folder)
     {
+        MakeVersion31(folder);
         foreach (var path in PatientBackgroundFiles)
             File.Delete(Path.Combine(folder, path));
         RewriteManifest(folder, m =>
@@ -147,7 +181,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     /// <summary>
     /// 今の書き出しを、版28の形（O欄への引用の2つのファイルと目録の行がない。#535 より前）に直す。古い版を名乗りながら新しいファイルを持つ書き出しは拒まれるので、
     /// 除いてから版を下げる（引用のある場面では、引用なしとして読まれる。#535 の PR で足した。はじめ版25に下げる形で作ったが、#949 が版26、#541 が版27、#547 が版28を先に使ったので版28に下げる形にした）。
-    /// 版31の分（#609）は先に <see cref="MakeVersion30"/> で戻す。版30の検査漏れの列（#562）は除かない：care/ に行のある場面には使えない（この道具を使う場面に care/ の行はない）。
+    /// 版31・32の分（#609・#557）は先に <see cref="MakeVersion30"/> で戻す。版30の検査漏れの列（#562）は除かない：care/ に行のある場面には使えない（この道具を使う場面に care/ の行はない）。
     /// </summary>
     internal static void MakeVersion28(string folder)
     {
@@ -823,7 +857,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(31, (int?)ManifestOf(folder)["formatVersion"]); // #609（患者の背景）で版31、#562（検査漏れの列）で版30、#535（O欄への引用）で版29、#547（記録のひな形）で版28、#541（処方箋の発行・交付・始末・出さないの記録）で版27、#949（検査結果への対応）で版26、#543（会計連携の検査・栄養指導の明細）で版25、#546（問診）で版24、#911（処方の行の投与総量）で版23、#538（栄養指導の記録）で版22、#545（手での戻しと受付の設定）で版21、#910（医療機関の届け出た情報）で版20、#539（次回の目安）で版19、#534（検査結果の訂正・確認）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
+        Assert.Equal(32, (int?)ManifestOf(folder)["formatVersion"]); // #557（台帳の登録の確かめと主担当の履歴）で版32、#609（患者の背景）で版31、#562（検査漏れの列）で版30、#535（O欄への引用）で版29、#547（記録のひな形）で版28、#541（処方箋の発行・交付・始末・出さないの記録）で版27、#949（検査結果への対応）で版26、#543（会計連携の検査・栄養指導の明細）で版25、#546（問診）で版24、#911（処方の行の投与総量）で版23、#538（栄養指導の記録）で版22、#545（手での戻しと受付の設定）で版21、#910（医療機関の届け出た情報）で版20、#539（次回の目安）で版19、#534（検査結果の訂正・確認）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();

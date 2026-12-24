@@ -340,11 +340,13 @@ public sealed class PortableFolderReader : IPortableReader
     /// stillMatchingClosedLabTaskId）を足し、care/task.ndjson の factFingerprint を NULL 可にした（#562、missed-lab-follow-up.md 6.1、tenant-export.md 17.13）。
     /// 31：患者の背景の5つの表（patients/background_entry.ndjson・allergy_entry_version.ndjson・medical_history_entry_version.ndjson・
     /// outside_medication_entry_version.ndjson・background_section_event.ndjson）を足した（#609、tenant-export.md 30節）。
+    /// 32：台帳の登録の確かめの結び付け（care/enrollment.ndjson の confirmedLookupId、care/source_patient_lookup.ndjson の sameKanaCount・sameBirthDateCount・
+    /// sameKanaAndBirthDateCount）と、主担当の履歴（care/enrollment_primary_staff_change.ndjson）を足した（#557、care-enrollment.md 8.4、tenant-export.md 17.14）。
     /// </summary>
-    public const int CurrentVersion = 31;
+    public const int CurrentVersion = 32;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);

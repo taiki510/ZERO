@@ -17,6 +17,13 @@ public interface IClinicalSource
     /// <summary>患者を鍵で引く。一致が0件・2件以上なら、それぞれの状態で返す（例外にしない）。</summary>
     Task<SourcePatientLookup> FindPatientAsync(SourcePatientKey key, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// 読み（空白を除いた全体が同じ）・生年月日が同じ患者の数（docs/specs/care-enrollment.md 4・5節、ADR-0062）。両方を渡すと両方に当たる数。
+    /// 数だけを返し、誰かは返さない（患者の一覧を返す口は足さない）。引いた本人も数に入る（除くのは呼ぶ側。<see cref="SimilarPatientRules"/>）。
+    /// どちらも渡さなければ例外。読めない・読みを数えられる形にできないときは <see cref="ClinicalSourceUnavailableException"/>（0 と返さない）。
+    /// </summary>
+    Task<int> CountSimilarPatientsAsync(string? kana, DateOnly? birthDate, CancellationToken cancellationToken);
+
     /// <summary>患者の予定のうち、開始が <paramref name="since"/>（日本時間の日付）以後のもの。</summary>
     Task<IReadOnlyList<AppointmentFact>> ReadAppointmentsAsync(SourcePatientHandle patient, DateOnly since, CancellationToken cancellationToken);
 

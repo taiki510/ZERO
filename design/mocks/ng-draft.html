@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：栄養指導の記録の下書き（管理栄養士）（#1126）</title>
+<link rel="stylesheet" href="ng.css">
+</head>
+<body>
+<!--
+  docs/specs/nutrition-records.md 15節の見本。15.5。場面：CASE-01 の場面8（10:58、指導の途中から書いて保存した）。テンプレートを入れた直後で、見出しの行のボタンが最も多い状態。
+  値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 栄子　職種：管理栄養士</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:38 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">栄養指導の一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+        <li><a href="#">基本情報</a></li>
+        <li><a href="#" aria-current=page>栄養指導</a></li>
+        <li><a href="#">過去の記録</a></li>
+        <li><a href="#">検査結果</a></li>
+        <li><a href="#">結果への対応</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>栄養指導　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span>本日 09:55 受付　糖尿病内科　担当 架空 一郎</span>
+        <span>受付の状態 <span class="state plain">診察終了</span></span>
+        <span class="spacer"></span>
+        <button>栄養指導の一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="ng-grid">
+          <section class="ng-ref" aria-label="参照">
+          <h2>依頼 <span class="state plain">引き受け済み（記録中）</span> <span class="sub">架空 一郎　12/12 10:21 確定</span></h2>
+          <dl class="ng-text">
+            <dt>依頼の目的</dt><dd>間食の量と時間を見直したい。HbA1c が前回から上がっている。</dd>
+            <dt>指導してほしいこと</dt><dd>夕方の間食の置き換え方。外食の選び方。</dd>
+            <dt>注意点</dt><dd>架空血糖降下薬X を服用中。低血糖のときの対処は医師から説明済み。</dd>
+          </dl>
+          <h2>身長・体重と検査の値 <span class="sub">項目ごとに新しい順に3回</span></h2>
+          <p class="sub">基準範囲・検査会社の印は、この表に出していません。</p>
+          <table class="rows ng-values" aria-label="身長・体重と検査の値">
+            <tbody>
+              <tr><th scope="row">体重（kg）<span class="row2">予診</span></th><td class="num">58.4<span class="row2">本日 12/12</span></td><td class="num">58.0<span class="row2">11/14</span></td><td class="num">57.1<span class="row2">10/17</span></td></tr>
+              <tr><th scope="row">LDL-C（mg/dL）<span class="row2">架空検査センター</span></th><td class="num">118<span class="row2">12/11 未確認</span></td><td class="num">121<span class="row2">11/14</span></td><td class="num">―</td></tr>
+              <tr><th scope="row">HbA1c（%）<span class="row2">架空検査センター</span></th><td class="num">7.6<span class="row2">11/14</span></td><td class="num">7.2<span class="row2">09/12</span></td><td class="num">7.1<span class="row2">07/11</span></td></tr>
+            </tbody>
+          </table>
+          <p><button class="quiet">検査結果をすべて見る（ほか 9項目）</button></p>
+          <h2>前回の栄養指導 <span class="sub">2026/09/12（土）</span> <span class="state">確定</span></h2>
+          <p class="sub">架空 栄子　個別　30分　依頼：架空 一郎（09/12 確定）</p>
+          <dl class="ng-text">
+            <dt>S</dt><dd>朝食を抜く日が週に3回ある。</dd>
+            <dt>O</dt><dd>食事の記録を1週間分持参。</dd>
+            <dt>A</dt><dd>1日の食事の間隔が長い日がある。</dd>
+            <dt>P</dt><dd>朝食にとりやすい品を2つ決めた。次回に続きを聞く。</dd>
+          </dl>
+          <p><button class="quiet">過去の栄養指導をすべて見る</button></p>
+          </section>
+          <section class="ng-write" aria-label="栄養指導の記録（下書き）">
+            <div class="ng-head">
+              <span class="state draft">下書き</span> <span>依頼：架空 一郎（12/12 10:21 確定）</span>
+              <span class="spacer"></span>
+              <button class="quiet">入れる前に戻す</button>
+              <button class="quiet">テンプレート</button>
+            </div>
+            <div class="ng-meta">
+              <span><b>指導を始めた時刻</b><span class="mono">2026/12/12</span><input class="ng-time mono" value="10:40" aria-label="指導を始めた時刻"></span>
+              <span><label for="m">時間</label><input id="m" class="ng-min mono" value="30">分</span>
+              <fieldset><b>形</b><label><input type="radio" name="f" checked> 個別</label><label><input type="radio" name="f"> 集団</label></fieldset>
+            </div>
+            <div class="ng-fields">
+              <div class="field"><label>S（患者の訴え） <span class="sub">＋1行</span></label><div class="box is-focus">夕食の前に菓子パンを1つ食べる日が多い（週4日くらい）。外食は週2回。</div></div>
+              <div class="field"><label>O（食事・体重・検査で分かったこと）</label><div class="box">持参した食事の記録 5日分。間食は 16〜17時に集中。</div></div>
+              <div class="field"><label>A（評価）</label><div class="box">間食の時間がほぼ決まっている。置き換えの候補に関心がある。</div></div>
+              <div class="field"><label>P（計画）</label><div class="box">夕方の間食を、本人が選んだ2品に置き換えてみる。外食は定食の店を1つ試す。</div></div>
+            </div>
+          </section>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <button class="primary">下書きを保存する</button>
+        <span class="sub">保存しました（10:58）</span>
+        <button>下書きを破棄する</button>
+        <span class="spacer"></span>
+        <span class="sub"></span>
+        <button class="heavy">内容を確かめて確定する</button>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：栄養指導の記録・未読の一覧（医師）（#1126）</title>
+<link rel="stylesheet" href="ng.css">
+</head>
+<body>
+<!--
+  docs/specs/nutrition-records.md 15節の見本。15.8。一覧の型。場面：2026/12/12 11:30、診察の合間。3つの状態を含む。
+  値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">未確認の結果（4件）</a></li>
+        <li><a href="#" aria-current=page>栄養指導の記録・未読（3件）</a></li>
+        <li><a href="#">次回の目安・予約なし</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>栄養指導の記録・未読</h1>
+        <span>未読 1件・訂正あり（未読） 1件・取消（未確かめ） 1件</span>
+        <span class="sub">11:30 時点の内容</span>
+        <button>一覧を読み直す</button>
+      </div>
+      <div class="screen-body">
+        <div class="filters"><span class="sub">あなたが出した依頼の記録だけが出ます。開いて［読んだ］を押すと一覧から外れます。</span></div>
+        <div class="list-wrap">
+          <table class="list ng-list" aria-label="栄養指導の記録・未読">
+            <colgroup><col style="width:17%"><col style="width:9%"><col style="width:18%"><col style="width:12%"><col style="width:6%"><col style="width:20%"><col></colgroup>
+            <thead><tr><th>状態</th><th>患者ID</th><th>氏名（カナ）</th><th>生年月日</th><th>性別</th><th>指導した日・時間・形</th><th>書いた管理栄養士・確定</th></tr></thead>
+            <tbody>
+              <tr><td class="nw"><span class="mark caution">取消（未確かめ）</span></td><td class="mono nw">0000214</td><td>架空 晴子<span class="row-mark">カクウ ハルコ</span><span class="row-mark"><span class="mark">同じ読みの患者あり</span></span></td><td class="mono nw">1961/11/02<span class="row2">（満65歳）</span></td><td class="nw">女</td><td class="nw">2026/12/08（火） 14:00<span class="row2">30分　個別</span></td><td>架空 栄子<span class="row2 mono">12/10 16:40 取消</span></td></tr>
+              <tr class="selected" aria-selected="true"><td class="nw"><span class="state unconfirmed">未読</span><b class="row2">選択中</b></td><td class="mono nw">0000101</td><td>架空 春子<span class="row-mark">カクウ ハルコ</span><span class="row-mark"><span class="mark">同じ読みの患者あり</span></span></td><td class="mono nw">1958/03/14<span class="row2">（満68歳）</span></td><td class="nw">女</td><td class="nw">2026/12/12（土） 10:40<span class="row2">30分　個別</span></td><td>架空 栄子<span class="row2 mono">12/12 11:02 確定</span></td></tr>
+              <tr><td class="nw"><span class="state unconfirmed">訂正あり（未読）</span></td><td class="mono nw">0000187</td><td>架空 冬美<span class="row-mark">カクウ フユミ</span></td><td class="mono nw">1982/01/21<span class="row2">（満44歳）</span></td><td class="nw">女</td><td class="nw">2026/12/09（水） 15:20<span class="row2">20分　個別</span></td><td>架空 栄子<span class="row2 mono">12/11 09:10 確定（第2版）</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <span>選んだ行：患者ID <b class="mono">0000101</b>　<b>架空 春子</b>　1958/03/14（満68歳）　女</span>
+        <span class="spacer"></span>
+        <button class="primary">患者を開いて記録を読む</button>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

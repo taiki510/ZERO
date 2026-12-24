@@ -97,8 +97,7 @@ public sealed class Issue1092ReportDetailAcceptanceTests : Issue1092LabReadsTest
 
         var link = LinkOf(await DetailOkAsync(w.Clerk, reportId), 1);
         AssertIdentity(link["patient"], w.P1, "取り消した指示の結び付け");
-        Assert.Equal(w.C.O1, (string?)link["order"]!["labOrderId"]);
-        Assert.Equal(w.C.Today, (string?)link["order"]!["serviceDate"]);
+        AssertOrder(link["order"], w.C.O1, w.C.Today, w.C.S.PhysicianStaff.StaffId, DoctorAName); // 指示した医師・検査の名前まで（PR #1100 のコード R1）
     }
 
     [Fact]

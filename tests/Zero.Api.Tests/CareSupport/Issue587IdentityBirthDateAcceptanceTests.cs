@@ -133,11 +133,13 @@ public sealed class Issue587IdentityBirthDateAcceptanceTests : CareTestBase
         var c = await SetUpCareAsync();
         await PutSourceAsync(c, PatientResource("pt-2", Number));
         var before = await TablesRowCountAsync(c);
-        var response = await (await As(c.NurseA)).PostAsync($"{Care}/enrollments", new JsonObject
-        {
-            ["patientKey"] = Key(Number), ["program"] = "diabetes",
-        });
+        // 確かめはしたうえで、生年月日だけを送らない（#557 で必須の項目が増えたので、ほかの項目がないための 400 と取り違えないようにした）
+        var browser = await As(c.NurseA);
+        var body = await EnrollBodyAsync(browser, Number);
+        Assert.True(body.Remove("confirmedBirthDate"));
+        var response = await EnrollmentSteps.SendEnrollAsync(browser, body);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal(["confirmedBirthDate"], JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["errors"]!.AsObject().Select(e => e.Key));
         Assert.Equal(before, await TablesRowCountAsync(c));
         Assert.Equal(0, await Count("SELECT count(*) FROM care.enrollment WHERE tenant_id=@t AND identity_birth_date IS NULL", ("t", c.Tenant.Id)));
     }

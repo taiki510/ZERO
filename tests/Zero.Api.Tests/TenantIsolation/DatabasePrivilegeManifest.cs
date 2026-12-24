@@ -279,6 +279,7 @@ internal static class DatabasePrivilegeManifest
         // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["care.__ef_migrations_history"] = new(),
         ["care.enrollment"] = new("SELECT", "INSERT", "UPDATE"),
+        ["care.enrollment_primary_staff_change"] = new(["SELECT", "INSERT"], [Finalized]), // #557（care-enrollment.md 8.3）。主担当の履歴。確定版、追記だけ
         ["care.extraction_run"] = new(["SELECT", "INSERT"], [Finalized]),
         ["care.task"] = new("SELECT", "INSERT", "UPDATE"),
         ["care.task_trigger"] = new(["SELECT", "INSERT"], [Finalized]),

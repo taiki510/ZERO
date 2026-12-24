@@ -22,6 +22,13 @@ public static class FhirFacts
         return patient.Identifier.Any(i => string.Equals(i.System, key.System, StringComparison.Ordinal) && string.Equals(i.Value, key.Value, StringComparison.Ordinal));
     }
 
+    /// <summary>患者の読み（カナ）。</summary>
+    public static string? KanaOf(Patient patient)
+    {
+        ArgumentNullException.ThrowIfNull(patient);
+        return patient.Name.FirstOrDefault(n => n.Extension.Any(e => e.Value is Code { Value: "SYL" }))?.Text;
+    }
+
     /// <summary>患者の記録を、表示と事実に変える。</summary>
     public static SourcePatientRecord ToRecord(Patient patient, SourcePatientKey key)
     {
@@ -39,7 +46,7 @@ public static class FhirFacts
         };
         DateOnly? birth = DateOnly.TryParseExact(patient.BirthDate, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed) ? parsed : null;
         var name = patient.Name.FirstOrDefault(n => n.Extension.Count == 0)?.Text ?? patient.Name.FirstOrDefault()?.Text;
-        var kana = patient.Name.FirstOrDefault(n => n.Extension.Any(e => e.Value is Code { Value: "SYL" }))?.Text;
+        var kana = KanaOf(patient);
         var phone = patient.Telecom.FirstOrDefault(t => t.System == ContactPoint.ContactPointSystem.Phone)?.Value;
         var display = new SourcePatientDisplay(name, kana, birth, patient.Gender?.ToString().ToLowerInvariant(), key.Value, phone);
         return new SourcePatientRecord(new SourcePatientHandle(patient.Id), display, new PatientFacts(patient.Active ?? true, deceased));
