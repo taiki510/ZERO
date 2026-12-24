@@ -86,6 +86,29 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
+/* 訂正の下書きの入力の表：1920 の幅の指示の面では、欄の既定の幅だと日数が面の右へはみ出して切れる。
+   薬の名前の見える字数は変えず（字を小さくして、欄の幅を守る）、量と日数の欄だけを縮める */
+.input {
+  width: 100%;
+}
+
+.input td:nth-child(2):not([colspan]) input {
+  width: 100%;
+  min-width: 13em;
+  box-sizing: border-box;
+  font-size: var(--zero-font-size-sub);
+}
+
+.input td:nth-child(3) input:not([type='checkbox']) {
+  width: 4em;
+  box-sizing: border-box;
+}
+
+.input td:nth-child(5) input {
+  width: 3em;
+  box-sizing: border-box;
+}
+
 /* 元の版との違い（行のすぐ下。列を足すと面の幅からはみ出す） */
 .diff {
   font-size: var(--zero-font-size-sub);

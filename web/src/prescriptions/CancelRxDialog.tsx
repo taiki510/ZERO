@@ -11,7 +11,6 @@ import {
   cancelBlockers,
   dispensingText,
   encounterLineText,
-  fullText,
   isBillingStage,
   mixupBefore,
   otherBefore,
@@ -107,13 +106,37 @@ export function CancelRxDialog({ state, patient, statusLabels, today, onChange, 
               {`${dispensingText(rx.dispensing)}　第${rx.versionNumber}版（${rx.versionNumber > 1 ? '訂正あり。' : ''}確定：${whoWhen(rx.finalizedBy, rx.finalizedAt)}）`}
             </h3>
             {rx.versionNumber > 1 && <p className={styles.line}>第1版も含めて取消になります。</p>}
-            <ol className={styles.lines}>
-              {rx.lines.map((l) => (
-                <li key={l.lineNo} value={l.lineNo}>
-                  {fullText(viewOfLine(l))}
-                </li>
-              ))}
-            </ol>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th scope="col">行</th>
+                  <th scope="col">薬</th>
+                  <th scope="col">量（入れた量）</th>
+                  <th scope="col">用法</th>
+                  <th scope="col">日数</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rx.lines.map((l) => {
+                  const v = viewOfLine(l)
+                  return (
+                    <tr key={l.lineNo}>
+                      <td>{l.lineNo}</td>
+                      <td>
+                        {v.drug}
+                        {v.note !== '' && <div>{v.note}</div>}
+                      </td>
+                      <td>
+                        {v.dose}
+                        {v.total !== '' && <div>{v.total}</div>}
+                      </td>
+                      <td>{v.usage === '' ? '—' : v.usage}</td>
+                      <td>{v.duration === '' ? '—' : v.duration}</td>
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
             {state.replaced !== null && (
               <label className={styles.ack}>
                 <input

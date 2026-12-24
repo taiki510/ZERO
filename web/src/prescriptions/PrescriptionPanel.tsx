@@ -330,6 +330,15 @@ const failed: Record<Op, string> = { save: '保存できませんでした', fin
 type CancelEntry = CancelRxState & { readonly open: boolean }
 type ConfirmEntry = ConfirmRxState & { readonly open: boolean }
 
+/** 要素を縦にスクロールする、いちばん近い区画。 */
+function scrollPane(el: Element): HTMLElement | null {
+  for (let p = el.parentElement; p !== null; p = p.parentElement) {
+    const y = getComputedStyle(p).overflowY
+    if (y === 'auto' || y === 'scroll') return p
+  }
+  return null
+}
+
 /** 操作の後の注意（14.7 の2〜4）。同じ受付を開いている間は残す（会計連携の注意だけは、次の操作で消す）。 */
 type AfterNote = { readonly id: string; readonly text: string; readonly slips: string | null }
 
@@ -461,6 +470,10 @@ export function PrescriptionPanel({
     el.focus()
     // 知らせ・見出しが面の外に隠れたままにしない（14.10）
     el.scrollIntoView?.({ block: 'nearest' })
+    // 処方のカードへ移ったときは、カードの頭を面の上にそろえる（訂正の下書きの理由と1行目の量が、開いた直後に見えるように。14.17 の PC-V15）
+    const card = target.kind === 'cancel' ? null : el.closest('[data-rx-card]')
+    const pane = card === null ? null : scrollPane(card)
+    if (card !== null && pane !== null) pane.scrollTop += card.getBoundingClientRect().top - pane.getBoundingClientRect().top
   })
 
   const say = useCallback((text: string, kind: PanelMessage['kind'] = 'error') => setMessage({ kind, text }), [])
@@ -1544,13 +1557,6 @@ export function PrescriptionPanel({
     <div ref={rootRef} className="prescription-panel">
       {notices}
       {head}
-      {finished && (
-        <Notice kind="info">
-          {revertable
-            ? <>記録を確定した後の受付には処方を足せません。足すときは、見出しの［状態を戻す］で受付を「{statusLabels.in_examination}」に戻してください。</>
-            : finishedNotRevertableText('処方')}
-        </Notice>
-      )}
       {!started && !finished && encounterStatus !== 'cancelled' && <p>この受付はまだ「{statusLabels[encounterStatus]}」です。処方を書くには、記録の面で［診察を始める］を押してください。</p>}
       {others.map((o) => (
         <div key={o.prescriptionId} tabIndex={-1} data-rx-other="">
@@ -1601,6 +1607,14 @@ export function PrescriptionPanel({
         ))}
       </section>
 
+      {/* 足せないことの知らせは、足すボタンのあった所に出す（上に置くと、カードの操作が 1366×768 で面の外へ押し出される。14.3 の見本 pc-exam） */}
+      {finished && (
+        <Notice kind="info">
+          {revertable
+            ? <>記録を確定した後の受付には処方を足せません。足すときは、見出しの［状態を戻す］で受付を「{statusLabels.in_examination}」に戻してください。</>
+            : finishedNotRevertableText('処方')}
+        </Notice>
+      )}
       {!finished && (
         <p className="form-actions">
           <button type="button" onClick={() => void openSources()} disabled={panelBlock !== null}>
@@ -1858,7 +1872,7 @@ function DraftCard({
           />
         </div>
       )}
-      <table className="rx-lines">
+      <table className={correction ? `rx-lines ${cardStyles.input}` : 'rx-lines'}>
         <thead>
           <tr>
             <th scope="col">行</th>
