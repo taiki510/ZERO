@@ -217,6 +217,8 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 検査漏れ画面 | `web/src/care/missedLab.test.tsx`（K1・K2・窓。実装の試験） |
 | 検査漏れ画面受入 | `web/src/care/missedLab.acceptance.test.tsx`（K1・K2・窓の受入テスト） |
 | 通し（検査漏れ） | `web/e2e/missed-lab.e2e.ts`（V-15〜V-17。本物のブラウザ。サーバーは偽の応答） |
+| 継続管理設定画面 | `web/src/care/careSettings.test.tsx`（日数の設定の画面。実装の試験。#1057） |
+| 通し（継続管理設定） | `web/e2e/care-settings.e2e.ts`（本物のブラウザと API。#1057） |
 | 台帳登録 | `tests/Zero.Api.Tests/FhirApi/Issue557EnrollmentAcceptanceTests.cs`（確かめと登録の API。連携元は本体。#557） |
 | 台帳登録架空元 | `tests/Zero.Api.Tests/CareSupport/Issue557FixtureAcceptanceTests.cs`（架空の連携元で、読みの失敗・状態・記録の崩れを作る） |
 | 台帳登録数え | `tests/Zero.Api.Tests/FhirApi/Issue557CountSearchAcceptanceTests.cs`（標準の読みの、件数だけの患者の検索） |
@@ -1616,12 +1618,14 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
   - 確定した日が400日より前の指示でも、その結果を読み落とさないよう、報告は患者ごとの最も早い確定日から読む（4.4）。
   - どの指示の結果か読めない形の参照を持つ報告は、「指示のない結果」と数えず、その患者を「台帳の要確認」に出して拾わない（「実装で決めたこと」）。
   - 「結果を確かめた」（`lab_resolved`）で閉じられるのは、理由の指示がすべて、結果が結び付いたか終わったと抽出が確かめたとき（`lab_reasons_resolved`）だけ。サーバーが 422、DB の CHECK も拒む（5.4・5.5）。台帳の登録が終わった作業も、サーバーが 422 にする。期間の外に出て確かめられない指示は「当たらなくなった」としない。
+  - 日数を変える画面（#1057）で、「検査会社から結果が届くまでの日数より短くすると、結果を待っている指示も拾う」「照合できなかった結果に残っている患者も拾う」を畳まずに出し、確かめの窓にも効き方を書く。例や勧める日数は出さない（ADR-0014）。
+- 確かめている試験（日数の設定の画面。#1057）：継続管理設定画面「保存したことがなければ2つとも「使わない」で、日数の欄は空・押せず、例の日数を出さない。説明を畳まずに出す」・「確かめの窓は［やめる］にフォーカスを置き、今の値・新しい値・理由・効き方を出す。…」／通し（継続管理設定）「#1057：管理者が継続管理の日数の設定を見て変えられ、…」（1366×768・1920×1080 で開いた直後に、説明の文が全部見える）
 - 確かめている試験（拾いすぎの側）：検査漏れ抽出 `LM1_only_active_orders_are_judged_and_only_reports_that_carry_a_result_count_as_a_result`／検査漏れ本体 `LM1_LM9_a_real_order_without_a_result_is_picked_up_after_14_days_and_the_marks_follow_linking_and_unlinking_of_the_result`・`LM1_a_real_order_finalized_450_days_ago_for_a_day_within_400_days_is_picked_up_without_a_result_and_not_with_a_result_collected_before_400_days`・`LM1_LM5_reports_are_read_from_each_patients_earliest_finalized_active_order_when_it_is_before_400_days`／検査漏れ参照 `A_report_whose_order_reference_cannot_be_read_is_malformed_and_never_counted_as_a_result_without_an_order`（12通りの形）・`A_patient_whose_report_points_to_an_order_in_an_unreadable_form_is_listed_for_checking_and_not_picked_as_having_no_result`／検査漏れ印 `LM9_reports_linked_to_the_patient_without_an_order_are_counted_separately_and_never_as_a_result_of_the_order`・`LM11_the_texts_of_a_missed_lab_task_never_use_the_words_of_a_missed_visit_and_the_stored_reason_does_not_change_with_the_setting`（作業の文に「検査をしていない」「検査を受けてください」「推奨」が出ない）／検査漏れ画面受入「HZ-223：患者に連絡する前に確かめること（12.4）」（3職種 × 件数 1・0・`null`）・「LM-4：検査の中身と、してはいけない言い方が画面に出ない」／検査漏れ画面「まとまり3つと、結果の言葉4つが別々に出る。確かめられない指示を「結び付いた結果がない」と出さず、日付は拾ったときのものと書く」／通し（検査漏れ）の V-16（看護師・医事職員で、確かめることの3項目が開いた直後に見える）
 - 確かめている試験（結果がないのに閉じる側）：検査漏れ印 `LM9_a_task_that_dropped_out_of_the_condition_without_a_result_cannot_be_closed_as_resolved_and_is_picked_again_after_cancelling`（受診の取り消し・日数の変更）・`LM9_one_order_with_a_result_and_one_that_dropped_out_without_a_result_is_not_resolved`・`LM9_a_reason_order_that_left_the_400_days_is_shown_as_unknown_and_never_as_no_longer_matching`／検査漏れDB `LM9_db_refuses_an_outcome_of_the_other_kind_an_unresolved_lab_resolved_and_lab_values_on_a_missed_visit_task`／検査漏れ画面受入「LM-9：「結果を確かめた」を選べない理由（12.6 の表。上から最初に当たるもの）」
 - 確かめている試験（照合できなかった結果を開く道。#713）：一覧画面「%s：作業の画面の文が替わり、一覧の上に探している患者の氏名・カナ・生年月日…」「一覧が0件なら、まだ届いていないことがあるので検査会社に問い合わせるよう…」「全体が上限（500件）を超えたら、見つからなくても残っていないとは限らないと出す…」「管理栄養士にはボタンを出さず、確かめてもらうよう書く」／通し（検査漏れ）「LI-V2・LI-V7：作業から開いた「照合できなかった結果」で…」。K2 の項目1は、#713 で「画面がまだありません」から［照合できなかった結果を開く］に替わった。
 - まだ確かめていないこと：
   - 一覧に残った結果を、作業の患者のものだと気づけるかは、職員の目に任せる（表記の違う氏名の結果が抜けるので、画面は絞り込まない）。一覧の上限（500件）を超えた分は出ない（超えたことは注意で出す）。検査会社からまだ届いていない結果は、一覧からは分からない。
-  - 日数を設定する画面がまだなく、「検査会社から結果が届くまでの日数より短くすると、結果待ちの指示を拾う」と知らせる場所がない（いまは API で設定する）。
+  - 日数の設定の画面の説明を読まずに短い日数を入れることは、画面では止められない。検査会社から結果が届くまでの日数はシステムが知らないので、短すぎるかは判定しない。
   - 案内を読まずに電話することは、画面では止められない。抽出の後に結び付けが取り消された作業は、サーバーは「結果を確かめた」で閉じるのを通す（画面が止める。通すのは登録が有効なときだけで、次の抽出で拾い直す）。
 
 ### HZ-224 受診中断の開いた作業、前に閉じた作業、別の指示で開いた作業のせいで、検査漏れが拾われない・見えない
@@ -3360,4 +3364,5 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-24：#713 の PR #1119 で、前に取り消した患者への結び付けの理由を画面で必須にした（`eb59c478`）のに合わせ、HZ-528 の「必須にしていない」を直し、サーバーでは必須にしない理由、試験、残る危険（API の直接の呼び出し、別の受付番号での送り直し、二重の登録）を書いた。HZ-521 の対策・試験を合わせ、「同一人物の疑い」の印を窓で見る試験がないことを書いた。HZ-010 に報告の画面の試験を足した。
 - 2026-12-24：#546 の画面の実装の PR #1125 のレビュー（セキュリティ M1、コード M1・M2、臨床安全 M1、画面、動作確認 M1）の直しで、HZ-605 に「別の問診に替わったことを知らせない」、HZ-610 に「断られた画像の後の空の問診」、HZ-614 に「なし」に付いた詳細の扱い、HZ-625 に「保存し終えた答えが書きかけとして残る」の対策と試験を足した。HZ-611 に V-QI-11 の通し試験を足し、節の冒頭の「まだ確かめていない」から外した。略号に問診見直を足した。
 - 2026-12-24：#546 の PR #1125 で、テスト担当が受入テストを 6.2a（作成と最初の添付を1つの要求にする）に合わせた後の試験の名前に、HZ-601・610・625 の「確かめている試験」をそろえた。HZ-601・610 に、最初の添付の API の受入テストと画面・通しの試験を足し、HZ-610 の「まだ確かめていないこと」に画像の移しの残りを書いた。略号に問診最初の添付を足した（書き手は analyst でなく開発担当）。
+- 2026-12-24：#1057（継続管理の日数の設定の画面）の実装の PR で、HZ-223 に画面の対策と試験を足し、「日数を設定する画面がまだなく」を外して残る危険を書き直した。略号に継続管理設定画面・通し（継続管理設定）を足した（書き手は開発担当）。
 - 2026-12-24：#550（M3-20b 文書の作成と出力）の設計メモの PR #1151 で、`documents.md` 15節の候補を HZ-583〜600 として足し、HZ-001・006・007・008・103〜105・114・124・140・141・148・301〜304・519・528・540・563 に文書の分を書き足した（HZ-104・148 は 15節の一覧になく、書き足すときに加えた）。同じ PR で設計メモを v0.3 に直したのに合わせ、HZ-007・141・302・585・586・590・591・599 の対策と確かめる予定を直した（氏名の訂正の後の印刷・交付、DOC-11・20・27・36 など）。実装と試験はまだないので、試験は「確かめる予定」として受入テストの番号（DOC-xx）で書いた。領域の表の HZ-501〜599 を HZ-501〜600 に広げた。
