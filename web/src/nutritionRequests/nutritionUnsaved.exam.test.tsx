@@ -170,6 +170,7 @@ describe('REQ-412-1・HZ-511 保存できていない依頼の入力があるう
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(footer().textContent).toContain(unsavedReason)
     expect(purpose().value).toBe('待つあいだの依頼')
+    expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: /^S/ }).readOnly).toBe(false) // 窓を開かなかったら、記録の欄を書けないままにしない（#1138）
   })
 
   it('処方の下書きもあるときは、理由を1文にまとめ、面を開くボタンは処方の1つだけ', async () => {
