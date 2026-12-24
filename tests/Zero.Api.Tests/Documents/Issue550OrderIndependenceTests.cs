@@ -25,7 +25,7 @@ public sealed class Issue550OrderIndependenceTests : Issue550Base
     }
 
     /// <summary>1人の患者の、試験が覚えている状態（DB の並びに頼らず、同じ種なら同じ列になるように）。</summary>
-    private sealed class Person(string mark, int number, string id, string encounter)
+    private sealed class Person550(string mark, int number, string id, string encounter)
     {
         public string Mark { get; } = mark;
         public int Number { get; } = number;
@@ -52,13 +52,13 @@ public sealed class Issue550OrderIndependenceTests : Issue550Base
     {
         var random = new Random(seed);
         var w = await WorldAsync();
-        var people = new[] { new Person("P1", 1, w.P1, w.E1), new Person("P1'", 2, w.P2, w.E2) };
+        var people = new[] { new Person550("P1", 1, w.P1, w.E1), new Person550("P1'", 2, w.P2, w.E2) };
         var log = new List<string>();
         var versions = new Dictionary<string, string>(StringComparer.Ordinal);
         var refusals = new Dictionary<Op, int>();
         var finalized = 0;
 
-        async Task StepAsync(Op op, Person target, int step)
+        async Task StepAsync(Op op, Person550 target, int step)
         {
             log.Add($"{step}:{op}:{target.Mark}");
             try
@@ -86,7 +86,7 @@ public sealed class Issue550OrderIndependenceTests : Issue550Base
         foreach (var op in new[] { Op.InsertOther, Op.SaveAsOther, Op.CopyOther, Op.FinalizeAsOther }) Assert.True(refusals.GetValueOrDefault(op) >= 2, $"種 {seed}：{op} を拒んだのは {refusals.GetValueOrDefault(op)} 回だけ");
     }
 
-    private async Task<string> RunAsync(World w, Op op, Person target, Person other, Random random, int step)
+    private async Task<string> RunAsync(World w, Op op, Person550 target, Person550 other, Random random, int step)
     {
         switch (op)
         {
@@ -184,9 +184,9 @@ public sealed class Issue550OrderIndependenceTests : Issue550Base
         }
     }
 
-    private async Task Reload(Person person) => person.Open = await LoadAsync(person.Open!.Id);
+    private async Task Reload(Person550 person) => person.Open = await LoadAsync(person.Open!.Id);
 
-    private async Task<Doc> OpenAsync(World w, Person person) => person.Open ??= await PlanAsync(w, null, person.Encounter, person.Id);
+    private async Task<Doc> OpenAsync(World w, Person550 person) => person.Open ??= await PlanAsync(w, null, person.Encounter, person.Id);
 
     private static void Clear(Doc doc)
     {
@@ -204,7 +204,7 @@ public sealed class Issue550OrderIndependenceTests : Issue550Base
     }
 
     /// <summary>確定する。出所が変わっていれば差し込みを外して保存し直し、知らせがあれば確かめて、もう一度送る。</summary>
-    private async Task<string> FinalizeOpenAsync(World w, Person person)
+    private async Task<string> FinalizeOpenAsync(World w, Person550 person)
     {
         var doc = person.Open!;
         JsonArray? notices = null;

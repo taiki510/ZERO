@@ -31,7 +31,7 @@ public sealed class Issue550SourceMarkTests : Issue550Base
     private static (string Field, string Kind, string Observed)[] OpenNoticesOf(JsonNode version) =>
         [.. (version["notices"] as JsonArray ?? throw new Xunit.Sdk.XunitException("版に notices がない")).Select(n => ((string)n!["fieldKey"]!, (string)n["kind"]!, (string)n["observedId"]!))];
 
-    private async Task<string?> BlockAsync(World w, Doc doc, string versionId, Browser? browser = null) =>
+    private static async Task<string?> BlockAsync(World w, Doc doc, string versionId, Browser? browser = null) =>
         BlockOf(VersionIn(DocRowIn(await PatientDocsAsync(browser ?? w.Clerk, doc.PatientId), doc.Id), versionId));
 
     /// <summary>訂正を1回通す。edit で下書きを変え、理由を付けて確定する。</summary>

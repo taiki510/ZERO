@@ -259,7 +259,7 @@ public sealed class Issue550SourceTests : Issue550Base
         var w = await WorldAsync();
         var s = await SourcesAsync(w);
         var doc = await SaveDocAsync(w.Doctor, (await PlanAsync(w)).Source("weight", s.Weight).Value("bmi", "26.6"));
-        JsonObject Field(JsonNode json, string key) => FieldIn(json["draft"]!, key);
+        static JsonObject Field(JsonNode json, string key) => FieldIn(json["draft"]!, key);
         Assert.Equal("inserted", (string)Field(await GetDocAsync(w.Doctor, doc), "weight")["origin"]!);
 
         doc = await SaveDocAsync(w.Doctor, doc.Value("weight", "71.9"));
