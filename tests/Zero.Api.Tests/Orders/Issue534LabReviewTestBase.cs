@@ -71,12 +71,24 @@ public abstract class Issue534LabReviewTestBase : Issue533LabResultTestBase
         ];
     }
 
-    /// <summary>自動で結び付いた2項目の報告を1件作り、報告 ID を返す。</summary>
+    /// <summary>
+    /// 自動で結び付いた2項目の報告を1件作り、報告 ID を返す。同じ患者の前の報告の結び付けがその場面で取り消されているときは、
+    /// 自動では結び付かない（#1133。同じ採取日・同じ指示）ので、同じ指示に手で結び付ける。取消が1件もなければ、自動で結び付いたことを今までどおり確かめる。
+    /// </summary>
     protected async Task<string> LinkedReportAsync(LvCtx v, string accession, int person = 1)
     {
         var body = await ImportOkAsync(v.S.Clerk, Batch(TwoItems(v.C, accession, person)));
-        Assert.Equal(1, (int)body["linkedCount"]!);
-        return await ReportIdAsync(v.C, accession);
+        var reportId = await ReportIdAsync(v.C, accession);
+        var patient = person == 1 ? v.C.P1 : v.C.P2;
+        var undone = await CountAsync("""
+            SELECT count(*) FROM orders.lab_result_unlink u JOIN orders.lab_result_link l ON l.tenant_id = u.tenant_id AND l.id = u.link_id
+            WHERE l.patient_id = @p AND l.report_id <> @r
+            """, ("p", Guid.Parse(patient)), ("r", Guid.Parse(reportId)));
+        if (undone > 0 && (int)body["linkedCount"]! == 0)
+            AssertSuccess(await LinkSeeingUnlinksAsync(v.S.Clerk, reportId, patient, await DemographicsVersionOfAsync(v.S.Clerk, patient), labOrderId: person == 1 ? v.C.O1 : v.C.O2));
+        else
+            Assert.Equal(1, (int)body["linkedCount"]!);
+        return reportId;
     }
 
     /// <summary>
@@ -89,7 +101,8 @@ public abstract class Issue534LabReviewTestBase : Issue533LabResultTestBase
         var yesterday = Yesterday(v.C);
         await ImportOkAsync(v.S.Clerk, Batch(TwoItems(v.C, accession, person, collected: yesterday, reported: yesterday, viaOrder: false)));
         var reportId = await ReportIdAsync(v.C, accession);
-        AssertSuccess(await LinkNoOrderAsync(v.C, reportId, person == 1 ? v.C.P1 : v.C.P2));
+        var patient = person == 1 ? v.C.P1 : v.C.P2;
+        AssertSuccess(await LinkSeeingUnlinksAsync(v.S.Clerk, reportId, patient, await DemographicsVersionOfAsync(v.S.Clerk, patient), reviewer: v.S.PhysicianStaff.StaffId));
         return reportId;
     }
 
