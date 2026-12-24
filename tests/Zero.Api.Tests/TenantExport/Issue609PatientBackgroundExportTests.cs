@@ -150,13 +150,15 @@ public sealed class Issue609PatientBackgroundExportTests : Issue609PatientBackgr
         var target = await NewTargetAsync();
         await ImportOkAsync(target, folder);
 
+        // 3人とも読み終えてから書く（先に書くと、後の人の読みが元と変わる）
+        var there = new List<Browser>();
+        foreach (var (_, staff) in readers) there.Add(await ReturnAsync(target, staff));
+        for (var i = 0; i < readers.Length; i++) Assert.Equal(before[i], await ReadAllAsync(there[i], s.Patients, s.Entries));
         for (var i = 0; i < readers.Length; i++)
         {
-            var there = await ReturnAsync(target, readers[i].Item2);
-            Assert.Equal(before[i], await ReadAllAsync(there, s.Patients, s.Entries));
             var drug = (JsonObject)s.A.Body.DeepClone();
             drug["requestId"] = Guid.NewGuid().ToString();
-            using var written = await SendCreateAsync(there, s.P3, Drug, drug);
+            using var written = await SendCreateAsync(there[i], s.P3, Drug, drug);
             Assert.Equal(i == 0 ? HttpStatusCode.Created : HttpStatusCode.Forbidden, written.StatusCode); // 薬のアレルギーを書けるのは、3人のうち医師だけ
         }
     }
