@@ -29,6 +29,7 @@ internal static class CareSettingKeys
 {
     public const string OverdueDays = "care.extraction.overdue_days";
     public const string SinceLastVisitDays = "care.extraction.since_last_visit_days";
+    public const string LabOverdueDays = "care.extraction.lab_overdue_days";
     public const string EarlyWindowDays = "care.extraction.early_window_days";
     public const string RepickAfterCloseDays = "care.extraction.repick_after_close_days";
     public const string VisitClasses = "care.visit_classes";
@@ -38,6 +39,7 @@ internal static class CareSettingKeys
     {
         [OverdueDays] = (1, ExtractionRules.MaxDays),
         [SinceLastVisitDays] = (1, ExtractionRules.MaxDays),
+        [LabOverdueDays] = (1, LabRules.MaxDays),
         [EarlyWindowDays] = (1, 30),
         [RepickAfterCloseDays] = (1, ExtractionRules.MaxDays),
     };
@@ -128,7 +130,7 @@ internal sealed class CareSettingStore(CareSupportDbContext db, IUnitOfWork unit
         sources[CareSettingKeys.VisitClasses] = visitClasses.Source;
         var settings = new ExtractionSettings(
             Days(CareSettingKeys.OverdueDays), Days(CareSettingKeys.SinceLastVisitDays), Days(CareSettingKeys.EarlyWindowDays), Days(CareSettingKeys.RepickAfterCloseDays),
-            visitClasses.Value);
+            visitClasses.Value) { LabOverdueDays = Days(CareSettingKeys.LabOverdueDays) };
         return (settings, sources);
     }
 

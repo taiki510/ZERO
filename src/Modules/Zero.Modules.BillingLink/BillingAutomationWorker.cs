@@ -285,7 +285,7 @@ internal sealed class BillingAutomationWorker(IServiceScopeFactory scopes, Billi
             if (medical)
             {
                 var body = BillingAutomation.Body(("idempotencyKey", job.MedicalDataKey), ("patientId", job.Patient.Value));
-                result = await services.GetRequiredService<MedicalDataOperations>().SubmitAsync(job.Encounter, body, ct);
+                result = await services.GetRequiredService<MedicalDataOperations>().SubmitAsync(job.Encounter, body, MedicalDataSender.Automatic, ct);
             }
             else
             {

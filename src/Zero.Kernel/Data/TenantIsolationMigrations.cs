@@ -30,6 +30,8 @@ public static partial class TenantIsolationMigrations
     /// 既存の行を読む・書き換える移行の SQL を、同じ移行のトランザクションの中で FORCE を外して流し、FORCE に戻す（3.4節）。
     /// この補助を使う移行は suppressTransaction を使わない（途中で失敗しても FORCE が外れたまま残らないように）。
     /// 書き換えの中で医療機関を決めるときは、その行の tenant_id から決め、他のモジュールの表を読まない。
+    /// 行のある表に外部キーを足すのも、指す側・指される側の両方の表の FORCE を外している間に行う。かかったままだと、既にある行の照らしに行が見えず、
+    /// 違反した行を残したまま追加が通る（#1019。もう一方の表は <paramref name="sql"/> の中で外して戻す）。
     /// </summary>
     public static void WithoutForcedRowSecurity(this MigrationBuilder migrationBuilder, string schema, string table, string sql)
     {

@@ -505,6 +505,7 @@ public sealed class Issue431AuthorizationAndLogTests : Issue431Base
             ["patientId"] = r.PatientId,
             ["idempotencyKey"] = Guid.NewGuid().ToString(),
             ["replacesSubmissionId"] = "not-a-guid",
+            ["expectedContentsVersion"] = await CurrentContentsVersionAsync(r.S.Clerk, r.EncounterId), // 「印がない」の 400（#543）で通らないように、正しい印を付ける
         });
 
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);

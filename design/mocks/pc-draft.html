@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：処方の訂正の下書き（#1071）</title>
+<link rel="stylesheet" href="pc.css">
+</head>
+<body>
+<!--
+  docs/specs/prescriptions-ui.md 14.4 の見本。pc-exam.html の処方1で［訂正する］を押した後（2026/12/23 10:43）。
+  確定した処方のカードが、同じ位置で訂正の下書きに替わる。今の処方は第1版のままで、理由の欄は行の上に置く。
+  値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks"><span class="mark">同じ読みの患者あり</span><span class="mark allergy">アレルギー：あり（薬 1件）</span><span class="sub stamp">（10:40 時点）</span></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul><li><a href="#">受付一覧</a></li><li><a href="#">予約一覧</a></li><li><a href="#">患者を探す（F2）</a></li><li><a href="#">未確認の結果</a></li><li><a href="#">処方の訂正の下書き（1件）</a></li><li><a href="#">処方箋の対応待ち（1件）</a></li></ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#">基本情報</a></li><li><a href="#">本日 09:55 の受付</a></li>
+          <li class="indent"><a href="#">予診</a></li><li class="indent"><a href="#" aria-current="page">診察</a></li>
+          <li class="indent"><a href="#">会計連携</a></li><li class="indent"><a href="#">処方箋</a></li>
+          <li><a href="#">過去の記録</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>診察　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span>本日 09:55 受付　糖尿病内科　担当 架空 一郎　再診</span>
+        <span>受付の状態 <span class="state plain">診察終了</span></span>
+        <span class="spacer"></span>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="exam-grid">
+          <section class="pane" aria-label="参照">
+            <div class="tabs" role="tablist" aria-label="参照の面">
+              <button role="tab" aria-selected="true">本日と前回</button><button role="tab">前回まで</button><button role="tab">検査結果（未確認 0）</button><button role="tab">病名・既往歴</button>
+            </div>
+            <div class="content">
+              <h3 class="group">本日（12/23）</h3>
+              <p>予診 本日 09:58 確定　血圧 138/82 mmHg　脈拍 72 /分</p>
+              <h3 class="group">前回から（本日でない）</h3>
+              <p><b>処方　前回（11/25）</b>　<span class="state confirmed">確定</span></p>
+              <p>架空血糖降下薬X錠 250　1回量 1錠（製剤量）　1日2回 朝夕食後　28日分<br>架空降圧薬Y錠 5　1回量 1錠（製剤量）　1日1回 朝食後　28日分</p>
+              <p><button>前回の処方を写す</button></p>
+              <p>記録 前回（11/25）確定　P：次回 HbA1c</p>
+            </div>
+          </section>
+          <div class="write finished">
+          <section class="soap done-soap" aria-label="記録（SOAP）">
+            <div class="soap-head"><span class="state confirmed">確定（第1版。確定：架空 一郎 2026/12/23 10:31）</span><span class="spacer"></span><button>訂正する</button></div>
+            <div class="content"><p>S：低血糖の症状なし。間食が増えた（夕方）。</p><p>O：血圧 138/82 mmHg。足に傷なし。</p><p>A：2型糖尿病。</p><p>P：処方継続。次回 HbA1c。4週後。</p></div>
+          </section>
+          <section class="pane" aria-label="今回の指示">
+            <div class="tabs" role="tablist" aria-label="指示の面">
+              <button role="tab" aria-selected="true">処方（下書き 0・確定 2・訂正中 1）</button><button role="tab">検査の指示（確定 1）</button><button role="tab">病名</button><button role="tab">次回の目安</button>
+            </div>
+            <div class="content">
+              <div class="allergy-line">アレルギー：あり（薬 1件）</div>
+              <article class="rxc draft" aria-label="処方1の訂正の下書き">
+                <div class="l1"><h3>処方1　院外処方</h3><span class="state draft">訂正の下書き（第2版。元：第1版）</span><b>今の処方は第1版のままです</b><button aria-expanded="false">元の版を見る</button></div>
+                <div class="reason"><label for="r">訂正の理由（1〜500文字）</label><div class="box" id="r">1回量を 1錠 から 2錠 に直した（入れ間違い）。</div></div>
+                <table class="rows">
+                  <thead><tr><th>行</th><th>薬</th><th>量</th><th>用法</th><th>日数</th></tr></thead>
+                  <tbody>
+                    <tr><td>1</td><td>架空血糖降下薬X錠 250 <button class="quiet">選び直す</button></td><td>1回量 <span class="box">2</span> 錠（製剤量）</td><td>1日2回 朝夕食後</td><td><span class="box">28</span> 日分</td></tr>
+                    <tr class="diff"><td></td><td colspan="4"><span class="mark">変更あり</span> 第1版：1回量 1錠（製剤量）</td></tr>
+                    <tr><td>2</td><td>架空降圧薬Y錠 5 <button class="quiet">選び直す</button></td><td>1回量 <span class="box">1</span> 錠（製剤量）</td><td>1日1回 朝食後</td><td><span class="box">28</span> 日分</td></tr>
+                  </tbody>
+                </table>
+                <div class="ops"><button>薬を足す</button><button>下書きを保存する</button><span class="sub">保存しました（10:43）</span><button class="cancel">訂正の下書きを破棄する</button></div>
+                <div class="ops"><span class="sub">確定できない理由：なし</span><button class="heavy cancel">内容を確かめて訂正を確定する</button></div>
+              </article>
+              <article class="rxc" aria-label="処方2">
+                <div class="l1"><h3>処方2　院外処方</h3><span class="state confirmed">訂正あり（第2版。確定：架空 一郎 2026/12/23 10:36）</span><button>古い版を見る</button></div>
+                <ol><li>架空外用薬Z軟膏 0.1%　投与総量 2本（製剤量）　1日2回 塗布　（湿疹のある所）</li></ol>
+                <div class="sub">訂正の理由：投与総量を 1本 から 2本 に直した。</div>
+                <div class="ops"><button>訂正する</button><button>処方箋を印刷する</button><button class="cancel">取消にする</button></div>
+              </article>
+            </div>
+          </section>
+          </div>
+        </div>
+      </div>
+      <div class="screen-foot"><span class="sub">今回確定するもの：なし（記録は確定しています）</span></div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

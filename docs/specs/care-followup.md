@@ -129,7 +129,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | 患者の予定 | `GET Appointment?patient=<id>&date=ge<基準日−遡る期間>` | 予定ごとに：業務上の識別子（`Appointment.identifier`。ないときは `id:` を頭に付けた論理ID）、状態、開始日時、取り消しの理由の表示 |
 | 患者の受診 | `GET Encounter?patient=<id>&date=ge<基準日−遡る期間>` | 受診ごとに：識別子、状態、区分（`class`）、開始日時、`appointment` の参照 |
 
-- 病名・検査値・処方・観察（Condition・Observation・MedicationRequest など）は口に持たない。読めなければ使えないので、抽出の条件に紛れ込まない（F-23。CASE-02-S4）。→ #562 で、検査の指示の日付・状態と結果の有無だけを読む口を足すと決めた。検査の値と名前は今後も持たない（`missed-lab-follow-up.md` 4.4、ADR-0060）。
+- 病名・検査値・処方・観察（Condition・Observation・MedicationRequest など）は口に持たない。読めなければ使えないので、抽出の条件に紛れ込まない（F-23。CASE-02-S4）。→ #562 で、検査の指示の日付・状態と結果の有無だけを読む口（`ReadLabHistoriesAsync`）を足した。検査の値と名前は今後も持たない（`missed-lab-follow-up.md` 4.4、ADR-0060）。
 - 遡る期間はコードの定数（400日）にする。最終受診からの期間の条件の値の上限（7.1）より長くし、条件の判定に要る受診が期間の外に落ちないようにする。
 - 日時は日本時間の日付に直してから Core に渡す（E2 の S20）。
 - 連携元の読みは、作業の単位（DB のトランザクション）の外で、書き込みの前に済ませる。読みの時間の上限は2段にする（どちらも設定ではなく宿主の構成。`docs/specs/fhir-read-batch.md` 8.3）：
@@ -325,6 +325,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 
 - **閉じた後に誤記の印が付いた対応済みの作業**（印の `recorded_at` が作業の `closed_at` より後。5.2）は、取消と同じ扱いにする：次の抽出で条件に当たれば、指紋が同じでも、`repick_after_close_days` を待たずに新しい作業を作る（v0.3）。閉じた判断が、誤記だった連絡（例：別の患者に「つながった」）に基づいていたかもしれないため、拾い直す側に倒す。閉じた作業の行と結果は変えない。
 - **登録し直した患者**（台帳の登録を終えて、もう一度登録した。#1019）：前の登録の閉じた作業は、いまの登録の抑え・「閉じた後も」に使わない。前の登録で対応済みにしていて事実の指紋が同じでも、条件に当たれば一度は新しい作業を作る。登録し直すのは管理を始め直すことで、前の登録で「他院へ移った」などで閉じた判断を引き継ぐと、戻ってきた患者を漏らすため。新しい登録の作業を閉じた後は、上の表のとおり抑える。前の登録の**開いた**作業が残っている間は、部分一意（患者・種類ごとに1つ）で新しい作業を作らず、それを閉じた後の抽出で作る。受け入れること：前の登録で対応したばかりの患者を、登録し直した直後にもう一度拾うことがある（漏らすより、もう一度見るほうに倒す）。検査漏れの側（`missed-lab-follow-up.md` 5.3）と同じ決め方。
+- **管理の種類（`program`）を2つ目に増やすとき**：閉じた作業は登録ごと、開いた作業は患者・種類ごとに数えるので、1人が2つの有効な登録を持つと、一方の登録の作業を閉じた次の抽出で、もう一方の登録に閉じた作業がないため、対応した直後にもう一度拾う。いまは `diabetes` だけで起きない。増やすチケットで決める（PR #1050 のコードの推奨 R2）。
   - 直す前は、最後の閉じた作業を患者の鍵だけで選んでいたので、登録し直した登録の「閉じた後も」が前の登録の作業を指し、取り込みの規則 `care.still_matching_task_mismatch` で書き出し全体を戻せなかった。直す前のデータの扱いは `tenant-export.md` 17.12。
 - 割当済みと判定するのは、開いた作業があるときだけ（部分一意。3.5）。
 - 開いた作業がある患者は、条件に当たり続けても新しい作業を作らない（`already_open`）。
@@ -419,6 +420,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | `GET /staff-candidates` | 担当の候補：`care.task.handle` を持つ有効な職員の、職員のID・表示名・職種・自分か（`isCurrentUser`）。**ログインの利用者IDは返さない**（12.11 の4） | `care.task.handle` |
 
 - #556 で読みの応答に足したもの（12.11 の1〜5・8）：`GET /conditions` の `sourceKind`、`GET /tasks` の `counts`（開いた作業の すべて・担当なし・自分。`state=closed` の読みでも、開いた作業について返す。期間は当てない）・行の `assignee.isCurrentUser`・`stillMatchingAfterClose[].patient`・`enrollmentsToCheck[].startedAt`、`GET /tasks/{id}` の `enrollment`（`enrollmentId`・`version`・`status`・`primaryStaff`・`startedAt`）・`serverToday`・予定の `start`、患者の `age` と、読めなかったときの `unreadableReason`（決まった値だけ。12.11 の8）。
+- #562 で足したもの・替えたもの：作業の種類 `missed_lab_follow_up`、条件 `lab_order_without_result`、閉じ方 `lab_resolved`、`enrollmentsToCheck[]` の `openTaskId` → `openTasks[]`、行の `otherOpenTasks[]`・`uncoveredOrderCount`・`labReasonsResolved`・`matchStateAsOf`、詳細の `labReadable`・`labUnreadableReason`・`labOrders[]`・`resultsWithoutOrderCount`、`GET /conditions` の `repickAfterCloseDays`。決まりは `missed-lab-follow-up.md` 7節。
 - **患者番号（連携元の患者の鍵）を URL に入れない**（v0.3。セキュリティレビュー 必須1）。URL は ASP.NET Core の要求のログ、中継の装置のアクセスのログ、ブラウザの履歴に残り、監査のような保護を受けない。そこで、患者の鍵で引く読みの口（`POST /enrollments/search`・`POST /source-patients/lookup`）は、読むだけでも POST にして条件を本文に入れる。本体の患者の検索（`docs/specs/patients.md` 5.3 の `POST /api/patients/search`）と同じ決まりで、POST にしたことで `/api` のまとまりの偽造リクエスト対策（`RequireAntiforgeryForWrites`）の対象にも入る（エンドポイントごとに外さない）。URL の経路に入るのは、作業・台帳・試みの ID（`uuid`）だけにする。
 
 ### 8.2 書き込み（本文はすべて `patientKey` を持つ。作業への書き込みは `expectedVersion` を持つ）
@@ -554,7 +556,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | 項目 | いつ・誰が決めるか |
 | --- | --- |
 | 「次回の目安」による抽出と、その FHIR での表し方（CarePlan の activity、`proposed` の Appointment など） | 別のチケット（調べてから。M5） |
-| 検査漏れの抽出（F-24） | #562（M5-08）。→ `missed-lab-follow-up.md` で決めた。作業の種類・条件・閉じ方・設定・`extraction_run` の列を足す。この文書の本文は実装の PR で揃える |
+| 検査漏れの抽出（F-24） | #562（M5-08）。→ `missed-lab-follow-up.md` で決めた。作業の種類・条件・閉じ方・設定・`extraction_run` の列を足す。4.2・6.4・8.1 に行き先を書いた |
 | 診療科（`serviceType`）での「受診あり」の絞り込み | 本体の診療科のマスタ（M3）と #308 の変換の後に、別のチケット |
 | 夜間の自動の抽出（実行の主体、失敗の知らせ） | M5 の別のチケット |
 | 監査で連携元の患者の鍵を患者の欄として扱うか（「この患者を誰が見たか」） | #308（連携元が本体になるとき、鍵と本体の `PatientId` の対応が決まる）。→ 決めた：連携元が本体のときは本体の口が患者IDつきで監査に残す（`fhir-read-api.md` 8.1）。診療支援層の監査は患者の欄を持たないまま |

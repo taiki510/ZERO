@@ -99,8 +99,9 @@ export function guideOf(encounter: Pick<EncounterDetail, 'status'>, hasLink: boo
         actionDisabled: false,
       }
     case 'accepted':
+      // 「会計を進めて」と書かない：この時点では中途データが未送信のことがあり、すぐ下の節3が「レセコンに入れないで」と言うこともある（billing-link-m3-ui.md 14.2。HZ-171・HZ-106）。
       return {
-        text: `レセコンが受け付けました（レセコンの受付：${state.externalVisitRef ?? '―'}）。レセコンで会計を進めてください`,
+        text: `レセコンが受け付けました（レセコンの受付：${state.externalVisitRef ?? '―'}）。`,
         attention: false,
         action: null,
         actionDisabled: false,
@@ -108,7 +109,7 @@ export function guideOf(encounter: Pick<EncounterDetail, 'status'>, hasLink: boo
     case 'accepted_with_warning':
       // 受理と同じ見た目にしない（billing-medical-data.md 6.5）。警告の符号を示し、レセコンで内容を確かめるよう示す。
       return {
-        text: `要対応：レセコンが警告つきで受け付けました（符号 ${state.warningCode ?? '―'}、レセコンの受付：${state.externalVisitRef ?? '―'}）。レセコンで受付の内容を確かめてから会計を進めてください`,
+        text: `要対応：レセコンが警告つきで受け付けました（符号 ${state.warningCode ?? '―'}、レセコンの受付：${state.externalVisitRef ?? '―'}）。レセコンで受付の内容を確かめてください`,
         attention: true,
         action: null,
         actionDisabled: false,

@@ -29,6 +29,7 @@ import { LabDueStage } from '../labOrders/LabDueStage'
 import { ExamScreen, type ExamFlushResult } from '../records/ExamScreen'
 import { PreinterviewPanel } from '../records/PreinterviewPanel'
 import { HistoryScreen } from '../records/HistoryScreen'
+import { TemplateManageScreen } from '../records/TemplateManageScreen'
 import { fetchEncounter, type EncounterRow } from '../reception/api'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
 import { StatusLabelSettingsScreen } from '../reception/StatusLabelSettingsScreen'
@@ -102,6 +103,7 @@ type View =
   | 'labFollowUps'
   | 'labFollowUpList'
   | 'unbooked'
+  | 'recordTemplates'
 
 /** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
 type LeaveAction = 'move' | 'logout'
@@ -242,6 +244,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [examReopen, setExamReopen] = useState<{ n: number; at: string; notice: string }>({ n: 0, at: '', notice: '' })
   /** 過去の記録（画面H）の追記の下書きの書きかけ（#548）。 */
   const [historyDirty, setHistoryDirty] = useState(false)
+  /** 画面 TP（記録のテンプレート。#547）の保存していない入力。 */
+  const [templatesDirty, setTemplatesDirty] = useState(false)
   /** 会計連携（画面B。visit-flow.md 14.8節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [billing, setBilling] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [preinterview, setPreinterview] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
@@ -281,6 +285,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [lastCareKey, setLastCareKey] = useState<PatientKey | null>(null)
   /** 連携元の種類（本体のときだけ［本体で患者を開く］を出す。12.11 の1）。 */
   const [careSourceKind, setCareSourceKind] = useState<string | null>(null)
+  /** 対応済みにした後の拾い直しの日数を使っているか（読めていなければ偽。missed-lab-follow-up.md 12.8 の3）。 */
+  const [careRepick, setCareRepick] = useState(false)
   /** 患者を探す画面に入れておく患者ID（K2 の［本体で患者を開く］。URL に載せず、画面の中の状態で渡す。12.2）。 */
   const [searchPrefill, setSearchPrefill] = useState<{ number: string; n: number } | null>(null)
   /** 診察画面の「離れる前の保存」（保存できた・保存するものがなければ true）。 */
@@ -668,6 +674,19 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         return
       }
+      // 画面 TP の自分のテンプレートの、保存していない入力（患者に結び付かない入力。#547、UI-3-8）。
+      if (view === 'recordTemplates' && templatesDirty) {
+        const where = target === undefined ? '別の画面' : target
+        setLeavePrompt({
+          action,
+          message: action === 'logout' ? '保存していない入力があります。入力を捨ててログアウトしますか。' : `保存していない入力があります。入力を捨てて${where}を開きますか。`,
+          proceed: () => {
+            setTemplatesDirty(false)
+            proceed()
+          },
+        })
+        return
+      }
       // 節I（保険・資格確認）の入力の段は、開いた回の間このタブが持つので、同じ患者のまま別の画面へ移るだけなら捨てない（知らせない）。
       // 別の患者を開く・患者を閉じる・ログアウトするときは知らせ、切り替えたら捨てて新しい患者に引き継がない（insurance.md 13.6節。UI-3-8）。
       if (!patientDirty && insuranceDirty && !insuranceDialogDirty && keepsPatient && target === undefined && action === 'move') {
@@ -694,7 +713,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       setCompare(false)
       proceed()
     },
-    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty],
+    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty, templatesDirty],
   )
 
   /**
@@ -969,7 +988,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     let live = true
     fetchConditions()
       .then((r) => {
-        if (live && r.ok) setCareSourceKind(r.value.sourceKind)
+        if (!live || !r.ok) return
+        setCareSourceKind(r.value.sourceKind)
+        setCareRepick(r.value.repickAfterCloseDays !== null)
       })
       .catch((e: unknown) => {
         if (e instanceof UnauthorizedError) onUnauthorized()
@@ -1250,6 +1271,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {can(PERM.careExtract) && navItem('care', '継続管理（対応候補）', PERM.careRead)}
                 {navItem('billingSettings', '会計連携の設定', PERM.settingsRead)}
                 {navItem('statusLabelSettings', '受付の状態の名前の設定', PERM.settingsRead)}
+                {/* 自分のテンプレート（画面 TP。record-templates.md 14.6）：医師にだけ。「業務」の組の最後 */}
+                {navItem('recordTemplates', '記録のテンプレート', PERM.recordWrite)}
               </ul>
             </div>
             {/*
@@ -1299,7 +1322,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main className={view === 'exam' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' ? styles.mainWork : styles.main}>
+          <main className={view === 'exam' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'recordTemplates' ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
@@ -1403,6 +1426,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 <CareTaskScreen
                   key={careTask.n}
                   taskId={careTask.taskId}
+                  kind={careTask.kind}
+                  switched={careTask.switched === true}
+                  repickAfterClose={careRepick}
+                  canReadLabResults={can(PERM.history)}
+                  canReadLabOrders={can(PERM.specimenCollectView)}
+                  onOpenTask={openCareTask}
                   expectedKey={careTask.expectedKey}
                   sameKana={careTask.sameKana}
                   previousKey={lastCareKey}
@@ -1577,6 +1606,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   key={`${billing.encounterId}:${opened.token}`}
                   encounterId={billing.encounterId}
                   patient={opened.detail}
+                  accessReason={opened.ref.accessReason}
                   onBack={() => go('reception')}
                   onOpenEncounter={(encounterId) => {
                     // 会計連携の中で別の受付に移ったら、前の受付の診察・予診の画面を「この受付」に残さない
@@ -1650,6 +1680,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               ) : (
                 denied
               ))}
+            {view === 'recordTemplates' && (can(PERM.recordWrite) ? <TemplateManageScreen onDirtyChange={setTemplatesDirty} /> : denied)}
             {view === 'reviews' && (can(PERM.reviews) ? <ReviewsScreen onOpen={openReviewRow} /> : denied)}
             {view === 'links' && (can(PERM.links) ? <LinksScreen onOpen={openRow} /> : denied)}
           </main>

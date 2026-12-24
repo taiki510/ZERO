@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：処方の訂正を確定する確かめの窓（#1071）</title>
+<link rel="stylesheet" href="pc.css">
+</head>
+<body>
+<!--
+  docs/specs/prescriptions-ui.md 14.5 の見本（画面P3 の訂正の形）。pc-draft.html で［内容を確かめて訂正を確定する］を押した後。
+  上から 患者・受付・アレルギー（ここまで留める）→ 版の行 → 理由 → 第1版からの変更 → 第2版の全体（内容の区画がスクロール）。
+  値・氏名はすべて架空。
+-->
+<div class="dialog-backdrop demo">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="t">
+    <h2 id="t" tabindex="-1">処方の訂正を確定する</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　1958/03/14（満68歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+    <p class="ctx">操作している受付：2026/12/23 09:55 受付（本日）　糖尿病内科　担当 架空 一郎　診察終了</p>
+    <div class="allergy-line">アレルギー：あり（薬 1件）（10:44 時点）</div>
+    <div class="dialog-body">
+      <p><b>院外処方　第1版 → 院外処方　第2版</b>（第1版は「訂正済み」として残り、書き換えられません）。受付の状態は変わりません。</p>
+      <p><b>訂正の理由：</b>1回量を 1錠 から 2錠 に直した（入れ間違い）。</p>
+      <div class="sec-title">第1版からの変更（薬 1行）</div>
+      <table class="rx">
+        <thead><tr><th>所</th><th>第1版（元）</th><th>第2版（確定する内容）</th></tr></thead>
+        <tbody><tr><td>行 1 変更あり</td><td>架空血糖降下薬X錠 250　1回量 1錠（製剤量）　1日2回 朝夕食後　28日分</td><td class="new">架空血糖降下薬X錠 250　1回量 2錠（製剤量）　1日2回 朝夕食後　28日分</td></tr></tbody>
+      </table>
+      <div class="sec-title">第2版の全体（確定する内容）</div>
+      <table class="rx">
+        <thead><tr><th>行</th><th>薬</th><th>1回量</th><th>1日量</th><th>投与総量</th><th>用法</th><th>日数</th></tr></thead>
+        <tbody>
+          <tr><td>1</td><td>架空血糖降下薬X錠 250（ZX0001）</td><td><b>2錠（製剤量）</b><br><span class="sub">入れた量</span></td><td>4錠（製剤量）</td><td>―</td><td>1日2回 朝夕食後</td><td>28日分</td></tr>
+          <tr><td>2</td><td>架空降圧薬Y錠 5（ZX0014）</td><td><b>1錠（製剤量）</b><br><span class="sub">入れた量</span></td><td>1錠（製剤量）</td><td>―</td><td>1日1回 朝食後</td><td>28日分</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="cannot">確定できない理由：なし</div>
+    <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy">訂正を確定する</button></div>
+  </div>
+</div>
+</body>
+</html>

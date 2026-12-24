@@ -16,6 +16,16 @@ using Zero.Modules.Records;
 
 namespace Zero.Modules.BillingLink;
 
+/// <summary>中途データを送る主体の種類（billing-medical-data.md 6.1a）。職員の送信だけが、窓で見た内容の印を必須にする。サーバーの中の呼び出し元だけが決める。</summary>
+internal enum MedicalDataSender
+{
+    /// <summary>職員の操作（送信の口）。</summary>
+    Staff,
+
+    /// <summary>医師の確定と同時の自動の送信（BL-8）。人が下見を見ていないので、比べる印がない。</summary>
+    Automatic,
+}
+
 /// <summary>
 /// 中途データ（処方と病名。病名は BL-4b、#467）の送信・下見・照会・送り直し・「会計待ち」の印（docs/specs/billing-medical-data.md 6節）。確かめの順は来院の送信（BillingOperations）と同じ：
 /// 患者の照らし合わせ・取消・二重送信の確かめを、相手への照会より前に置く。外への呼び出しはトランザクションの外で行い、結果は別のトランザクションで書く。
@@ -26,7 +36,7 @@ internal sealed class MedicalDataOperations(
     IEncounterRecordFacts facts, IEncounterOpenOrderDrafts orderDrafts, IEncounterPrescriptionContents prescriptions, IUnitOfWork unitOfWork,
     IAuditRecorder recorder, ICurrentUser user, ITenantContext tenant, BillingLinkOptions options, EncounterLedgerReader snapshots,
     IEncounterPrescriptionFacts prescriptionFacts, IEncounterDiseasesForBilling diseases, BillingActorContext actors, ILogger<MedicalDataOperations> logger,
-    IEncounterLabOrdersForBilling labOrders, INutritionRecordFacts nutritionFacts, IStaffDirectory staffDirectory)
+    IEncounterLabOrdersForBilling labOrders, INutritionRecordFacts nutritionFacts, IStaffDirectory staffDirectory, IPatientAccessAudit access)
 {
     /// <summary>台帳の行の主体（職員の要求では職員、背景の処理では自動の種類。ADR-0038 決定4）。</summary>
     private BillingActor Actor => actors.Current;
@@ -38,7 +48,11 @@ internal sealed class MedicalDataOperations(
 
     // ---- 送信（6.1） ----
 
-    public async Task<IResult> SubmitAsync(EncounterId encounterId, JsonElement body, CancellationToken ct)
+    /// <summary>
+    /// 送信（6.1）。<paramref name="sender"/> が職員なら、窓で見た内容の印（<c>expectedContentsVersion</c>）を必須にし、受付のロックの後に比べる（6.1a。UI-5-2、HZ-111）。
+    /// 自動の送信（BL-8）は人が見ていないので対象外で、見分けはこの引数だけで行う（本文の値や、印がないことでは見分けない。#1020 のセキュリティの R2）。
+    /// </summary>
+    public async Task<IResult> SubmitAsync(EncounterId encounterId, JsonElement body, MedicalDataSender sender, CancellationToken ct)
     {
         // トランザクションの前の素早い確かめ（ロックなしの読み）。受付が見えなければ 404（別の医療機関の受付も同じ応答）、結び付けがなければ 409。相手には照会しない。
         if (await encounters.GetAsync(encounterId, ct) is null)
@@ -46,10 +60,11 @@ internal sealed class MedicalDataOperations(
             return await RollbackAsync(NotFoundResults.NotFound(), ct);
         }
 
-        var input = RequestBody.ReadIgnoringUnknown(body, "idempotencyKey", "patientId", "replacesSubmissionId");
+        var input = RequestBody.ReadIgnoringUnknown(body, "idempotencyKey", "patientId", "replacesSubmissionId", ExpectedContentsVersionField);
         _ = BillingOperations.ReadKey(input, "idempotencyKey");
         var patient = BillingOperations.ReadPatientId(input);
         _ = ReadReplaces(input);
+        _ = ReadExpectedContents(input, sender);
         if (input.ErrorResult() is { } invalid || patient is null)
         {
             return await RollbackAsync(input.ErrorResult()!, ct);
@@ -61,13 +76,13 @@ internal sealed class MedicalDataOperations(
         }
 
         await unitOfWork.RollbackAsync(ct);
-        return await SubmitCoreAsync(encounterId, body, retried: false, null, ct);
+        return await SubmitCoreAsync(encounterId, body, sender, retried: false, null, ct);
     }
 
     /// <summary>送る前の確かめ（6.1 の手順7a）で読んだ相手の中途データ。</summary>
     internal sealed record PreSendList(ExternalPatientNumber Number, DateOnly ServiceDate, ReceiptDepartmentCode Department, IReadOnlyList<ReceiptMedicalDataEntry> Entries);
 
-    private async Task<IResult> SubmitCoreAsync(EncounterId encounterId, JsonElement body, bool retried, PreSendList? preList, CancellationToken ct)
+    private async Task<IResult> SubmitCoreAsync(EncounterId encounterId, JsonElement body, MedicalDataSender sender, bool retried, PreSendList? preList, CancellationToken ct)
     {
         // 1. 受付をロックする。取消・患者の照らし合わせ（相手への照会より前）。
         var locked = await progress.LockAsync(encounterId, ct);
@@ -76,10 +91,11 @@ internal sealed class MedicalDataOperations(
             return await RollbackAsync(NotFoundResults.NotFound(), ct);
         }
 
-        var input = RequestBody.ReadIgnoringUnknown(body, "idempotencyKey", "patientId", "replacesSubmissionId");
+        var input = RequestBody.ReadIgnoringUnknown(body, "idempotencyKey", "patientId", "replacesSubmissionId", ExpectedContentsVersionField);
         var key = BillingOperations.ReadKey(input, "idempotencyKey");
         var patient = BillingOperations.ReadPatientId(input);
         var replaces = ReadReplaces(input);
+        var expected = ReadExpectedContents(input, sender);
         if (input.ErrorResult() is { } invalid || patient is null)
         {
             return await RollbackAsync(input.ErrorResult()!, ct);
@@ -167,6 +183,14 @@ internal sealed class MedicalDataOperations(
 
         var link = plan.Link!;
 
+        // 6.1a. 職員が窓で見た内容と、ロックの後に読んだ内容を比べる。違えば何も書かず、レセコンにも照会しない。手順7a の後の入り直しでも必ず通る
+        // （一覧を読んでいる間の変更も止める。preList の有無で分けない）。応答に新しい印や内容を入れない（見直さずに送り直す作りを作らせない）。
+        if (sender == MedicalDataSender.Staff && ContentsOf(encounterId, locked.PatientId, plan) != expected)
+        {
+            return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "contents-changed",
+                "確かめた後に、送る内容が変わりました。内容を読み直して、もう一度確かめてください"), ct);
+        }
+
         // 7a. 送る前の確かめ（3節の7）。外への呼び出しはトランザクションの外なので、まだ読んでいなければ取り消して読み、はじめから判定し直す。
         if (preList is null)
         {
@@ -178,7 +202,7 @@ internal sealed class MedicalDataOperations(
                 return ListUnavailable();
             }
 
-            return await SubmitCoreAsync(encounterId, body, retried, new PreSendList(link.Number, link.ServiceDate, plan.Department, listed), ct);
+            return await SubmitCoreAsync(encounterId, body, sender, retried, new PreSendList(link.Number, link.ServiceDate, plan.Department, listed), ct);
         }
 
         // 入り直しの後の結び付けの鍵が、抜けている間に読んだ一覧の鍵と違えば（付け替えなど）送らない（PR #465 の security の推奨）。
@@ -210,7 +234,7 @@ internal sealed class MedicalDataOperations(
         {
             // 同じ受付・同じ鍵の中途データを同時に送った（鍵の一意の索引）。やり直して手順2・7の結果を返す（エラーのログに出さない）。
             await unitOfWork.RollbackAsync(ct);
-            return await SubmitCoreAsync(encounterId, body, retried: true, preList, ct);
+            return await SubmitCoreAsync(encounterId, body, sender, retried: true, preList, ct);
         }
 
         if (locked.Status == EncounterStatus.ExaminationFinished
@@ -244,6 +268,33 @@ internal sealed class MedicalDataOperations(
 
         return await FinishAsync("send", summary, submission, attempt.Id, AttemptModes.Send, outcome);
     }
+
+    /// <summary>印を受ける本文の項目の名前（6.1a）。</summary>
+    private const string ExpectedContentsVersionField = "expectedContentsVersion";
+
+    /// <summary>窓で見た内容の印を読む。職員の送信では必須（ない・null・形が違えば 400）。自動の送信では読まない。</summary>
+    private static MedicalDataContentsVersion? ReadExpectedContents(RequestBody input, MedicalDataSender sender)
+    {
+        if (sender == MedicalDataSender.Automatic)
+        {
+            return null;
+        }
+
+        const string Message = "確かめた内容の印が正しくありません。内容を読み直してください";
+        if (MedicalDataContentsVersion.TryParse(input.String(ExpectedContentsVersionField, Message), out var version))
+        {
+            return version;
+        }
+
+        input.Errors[ExpectedContentsVersionField] = [Message];
+        return null;
+    }
+
+    /// <summary>送る内容の印（6.1a）。止まる理由があれば null（送れる印を渡さない）。下見と送信の両方がこの1か所から作る。</summary>
+    private static MedicalDataContentsVersion? ContentsOf(EncounterId encounter, PatientId patient, Plan plan) =>
+        plan.Problem is null && plan.Link is { } link
+            ? MedicalDataContentsVersion.Of(encounter, patient, link, plan.Drugs, plan.Diseases, plan.Labs, plan.Nutrition)
+            : null;
 
     /// <summary>送る前の確かめ・下見の結果（止まる理由か、送る明細）。</summary>
     private sealed record Plan(IResult? Problem, IReadOnlyList<object> Blockers)
@@ -410,7 +461,11 @@ internal sealed class MedicalDataOperations(
 
                 var item = new MedicalDataDrugItem(drugs.Count + 1, line.Drug, line.DrugName, claim, line.Route, basis.Dose, line.Usage, line.TimesPerDay, line.DurationKind,
                     line.DurationValue);
-                drugs.Add(new MedicalDrugRow(item, rx.Prescription, rx.Version, line.LineNo, rx.Dispensing, basis.Conversions));
+                drugs.Add(new MedicalDrugRow(item, rx.Prescription, rx.Version, line.LineNo, rx.Dispensing, basis.Conversions)
+                {
+                    UnitLabel = DoseUnitOf(basis.Dose) is { } unit && line.UnitLabels.TryGetValue(unit, out var label) ? label : null,
+                    UsageName = line.UsageName,
+                });
             }
         }
 
@@ -650,7 +705,11 @@ internal sealed class MedicalDataOperations(
 
     // ---- 下見（6.1 の GET） ----
 
-    public async Task<IResult> PreviewAsync(EncounterId encounterId, CancellationToken ct)
+    /// <summary>
+    /// 下見（6.1）。処方・病名・検査・栄養指導の事実を返すので、ほかの患者の読みと同じ共通の確かめ（受付が今日か・<paramref name="accessReason"/>）を通し、
+    /// 閲覧の記録を残してから返す（REQ-702 の1〜3。#1039）。記録を書けなければ中身も返さない。
+    /// </summary>
+    public async Task<IResult> PreviewAsync(EncounterId encounterId, string? accessReason, CancellationToken ct)
     {
         var summary = await encounters.GetAsync(encounterId, ct);
         if (summary is null)
@@ -658,8 +717,20 @@ internal sealed class MedicalDataOperations(
             return await RollbackAsync(NotFoundResults.NotFound(), ct);
         }
 
+        var hasVisitToday = summary.ServiceDate == await ledger.TodayAsync(ct) && summary.Status != EncounterStatus.Cancelled;
+        switch (await access.OpenAsync(summary.PatientId, hasVisitToday, accessReason, new AuditTarget(AuditTargetType.Encounter, AuditTargetId.From(encounterId.Value)), ct))
+        {
+            case PatientOpenDecision.ReasonRequired: // 拒否の記録は書かれ、トランザクションは取り消されている
+                return BillingOperations.Problem(StatusCodes.Status403Forbidden, "access-reason-required", "開く理由を選んでください");
+            case PatientOpenDecision.InvalidReason:
+                await unitOfWork.RollbackAsync(ct);
+                return Results.ValidationProblem(new Dictionary<string, string[]> { ["accessReason"] = ["開く理由の指定が正しくありません"] });
+            default:
+                break;
+        }
+
         var plan = await PlanAsync(summary.PatientId, summary, encounterId, ct);
-        await unitOfWork.RollbackAsync(ct);
+        await unitOfWork.CommitAsync(ct); // 書くのは閲覧の記録だけ
         return Results.Ok(new
         {
             patientId = summary.PatientId.Value,
@@ -668,6 +739,7 @@ internal sealed class MedicalDataOperations(
             serviceDate = plan.Link?.ServiceDate,
             departmentCode = plan.Link?.ReceiptDepartmentCode,
             owner = plan.Link?.Owner,
+            contentsVersion = ContentsOf(encounterId, summary.PatientId, plan)?.Value, // 窓で見た内容の印（6.1a。止まる理由があれば null）
             drugs = plan.Drugs.Select(d => DrugJson(d)).ToList(),
             diseases = plan.Diseases.Zip(plan.DiseaseSources, DiseaseJson).ToList(),
             labs = plan.Labs.Select(l => new
@@ -709,6 +781,8 @@ internal sealed class MedicalDataOperations(
         });
     }
 
+    private static string? DoseUnitOf(LineDose dose) => dose switch { UniformDose u => u.Quantity.Unit.Value, TimedDoses t => t.Unit.Value, _ => null };
+
     private static object DrugJson(MedicalDrugRow row)
     {
         var item = row.Item;
@@ -723,10 +797,12 @@ internal sealed class MedicalDataOperations(
             claimCode = item.ClaimCode.Value,
             mode = item.Dose is TimedDoses ? "per_timing" : "uniform",
             amount = item.Dose is UniformDose u ? u.Quantity.Amount.ToString() : null,
-            unit = item.Dose switch { UniformDose u2 => u2.Quantity.Unit.Value, TimedDoses t => t.Unit.Value, _ => null },
+            unit = DoseUnitOf(item.Dose),
+            unitLabel = row.UnitLabel, // 画面に出す名前（符号は画面に出さない）
             per = item.Dose is UniformDose u3 ? DoseCodes.Of(u3.Quantity.Per) : "once",
             timings = item.Dose is TimedDoses t2 ? t2.Doses.Select(d => new { timing = DoseCodes.Of(d.Timing), amount = d.Amount.ToString() }).ToList() : null,
             usageCode = item.Usage.Value,
+            usageName = row.UsageName,
             timesPerDay = item.TimesPerDay,
             durationKind = item.DurationKind,
             durationValue = item.DurationValue,
@@ -799,7 +875,7 @@ internal sealed class MedicalDataOperations(
         }
 
         // 2. 受付の行をロックする。
-        _ = await progress.LockAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
+        var locked = await progress.LockAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
         var summary = await encounters.GetAsync(submission.Encounter, ct) ?? throw new InvalidOperationException("送信の受付が見えなくなりました。");
 
         // 受付の患者が送信の行の患者と違えば 409（何も書かない。billing-automation.md 6.1 の表・BL8-19。職員の操作にも同じ確かめを掛ける）。
@@ -859,6 +935,21 @@ internal sealed class MedicalDataOperations(
         {
             return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "source-changed-since-submission",
                 "送った後に記録・処方が変わりました。同じ中身では送り直せません。新しい世代で送り直してください", state), ct);
+        }
+
+        // 4c. 送り直しも、最初の送信と同じ止まる理由（訂正の下書き・患者番号の対応の変更など）で止める（#1039 の2）。下書きは今の確定版を変えないので 4b では止まらず、
+        // 誤りと分かった訂正前の処方がレセコンに届く（prescriptions.md 15.8 の0、HZ-111）。4a の後の入り直しでも必ず通る。照会は中身を送らないので止めない（6.2）。
+        if (!inquiry)
+        {
+            if (locked.Status == EncounterStatus.Cancelled)
+            {
+                return await RollbackAsync(BillingOperations.Problem(StatusCodes.Status409Conflict, "encounter-cancelled", "取り消された受付です"), ct);
+            }
+
+            if ((await PlanAsync(submission.Patient, summary, submission.Encounter, ct)).Problem is { } stop)
+            {
+                return await RollbackAsync(stop, ct);
+            }
         }
 
         // 4a. 送り直しの送る前の確かめ（6.1 の手順7a と同じ）。

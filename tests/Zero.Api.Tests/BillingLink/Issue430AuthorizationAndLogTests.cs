@@ -68,7 +68,11 @@ public sealed class Issue430AuthorizationAndLogTests : Issue430Base
         Assert.Equal(HttpStatusCode.Unauthorized, (await MarkAsync(anonymous, r.VisitSubmissionId!, r.PatientId, r.EncounterId)).StatusCode);
 
         var noToken = await r.S.Clerk.SendAsync(HttpMethod.Post, MdPath(r.EncounterId),
-            new JsonObject { ["patientId"] = r.PatientId, ["idempotencyKey"] = Guid.NewGuid().ToString() }, withAntiforgery: false);
+            new JsonObject
+            {
+                ["patientId"] = r.PatientId, ["idempotencyKey"] = Guid.NewGuid().ToString(),
+                ["expectedContentsVersion"] = await CurrentContentsVersionAsync(r.S.Clerk, r.EncounterId), // 「印がない」の 400（#543）で通らないように、正しい印を付ける
+            }, withAntiforgery: false);
         Assert.Equal(HttpStatusCode.BadRequest, noToken.StatusCode);
         var noMarkToken = await r.S.Clerk.SendAsync(HttpMethod.Post, $"{Billing}/{r.VisitSubmissionId}/awaiting-billing-marks",
             new JsonObject { ["patientId"] = r.PatientId, ["encounterId"] = r.EncounterId }, withAntiforgery: false);
@@ -87,6 +91,8 @@ public sealed class Issue430AuthorizationAndLogTests : Issue430Base
     {
         var r = await ReadyAsync();
         var json = JsonNode.Parse(body.Replace("PATIENT", r.PatientId, StringComparison.Ordinal))!.AsObject();
+        // 患者・鍵の誤りで 400 になることを見るので、空の本文（{}）のほかは正しい印を付ける（「印がない」の 400（#543）で通らないように）
+        if (json.Count > 0) json["expectedContentsVersion"] = await CurrentContentsVersionAsync(r.S.Clerk, r.EncounterId);
         var response = await r.S.Clerk.PostAsync(MdPath(r.EncounterId), json);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
         Assert.Equal(0, await MdSubmissionsAsync(r.S.Tenant));

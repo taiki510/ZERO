@@ -76,18 +76,31 @@ public sealed class CareStructureTests : IClassFixture<ZeroApiFactory>
         || (t.HasElementType && IsPatientId(t.GetElementType()!));
 
     [Fact]
-    public void F23_clinical_source_port_has_only_patient_appointment_and_encounter_reads()
+    public void F23_clinical_source_port_has_no_lab_value_or_name_diagnosis_or_prescription()
     {
         var fhir = Load("Zero.CareSupport.Fhir");
         var port = fhir.GetTypes().SingleOrDefault(t => t.IsInterface && t.Name == "IClinicalSource");
         Assert.NotNull(port);
         var text = string.Join(" ", port!.GetMethods().Select(m => m.Name + " " + m.ReturnType + " " + string.Join(" ", m.GetParameters().Select(p => p.ParameterType + p.Name!))));
-        foreach (var forbidden in new[] { "Condition", "Observation", "Medication", "Diagnos", "Lab", "Prescri", "Allergy", "Procedure" })
+        foreach (var forbidden in new[] { "Condition", "Observation", "Medication", "Diagnos", "Prescri", "Allergy", "Procedure" })
             Assert.DoesNotContain(forbidden, text, StringComparison.OrdinalIgnoreCase);
         // 患者を鍵で引く・患者の予定・患者の受診（4.2 の表）と、その束の読み2つ（fhir-read-batch.md 5.2。#417）。口の型の一覧を名前で固定する。
+        // #562：検査の指示の日付・状態と結果の有無だけを読む口を1つ足した（missed-lab-follow-up.md 4.4、ADR-0060）。
         Assert.Equal(
-            ["FindPatientAsync", "FindPatientsAsync", "ReadAppointmentsAsync", "ReadEncountersAsync", "ReadHistoriesAsync"],
+            ["FindPatientAsync", "FindPatientsAsync", "ReadAppointmentsAsync", "ReadEncountersAsync", "ReadHistoriesAsync", "ReadLabHistoriesAsync"],
             port.GetMethods().Select(m => m.Name).Order(StringComparer.Ordinal).ToArray());
+
+        // 検査の値・名前・符号・単位・検体・指示した医師を置く項目がない。渡す事実の項目を、名前と型で固定する（足すと落ちる）
+        var core = Load("Zero.CareSupport.Core");
+        static string[] Members(Type t) => t.GetProperties(BindingFlags.Public | BindingFlags.Instance).Select(p => p.Name + ":" + (Nullable.GetUnderlyingType(p.PropertyType) ?? p.PropertyType).Name).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(
+            ["EncounterSourceId:String", "FinalizedOn:DateOnly", "OccurrenceDate:DateOnly", "Ref:String", "State:LabOrderState"],
+            Members(core.GetTypes().Single(t => t.Name == "LabOrderFact")));
+        Assert.Equal(["CollectedOn:DateOnly", "OrderRef:String"], Members(core.GetTypes().Single(t => t.Name == "LabReportFact")));
+        var history = fhir.GetTypes().Single(t => t.Name == "SourceLabHistory");
+        Assert.Equal(["Malformed", "Read"], history.GetNestedTypes().Select(t => t.Name).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(["Orders", "Patient", "Reports"], history.GetNestedType("Read")!.GetProperties().Select(p => p.Name).Order(StringComparer.Ordinal).ToArray());
+        Assert.Equal(["Patient"], history.GetNestedType("Malformed")!.GetProperties().Select(p => p.Name).ToArray());
     }
 
     [Fact]
@@ -124,6 +137,7 @@ public sealed class CareStructureTests : IClassFixture<ZeroApiFactory>
             .Where(f => f.IsLiteral && f.FieldType == typeof(string)).Select(f => (string)f.GetRawConstantValue()!).ToList();
         Assert.Contains("https://zero-emr.invalid/fhir/CodeSystem/care-task-kind", constants);
         Assert.Contains("missed-visit-follow-up", constants);
+        Assert.Contains("missed-lab-follow-up", constants); // #562
         Assert.Contains("https://zero-emr.invalid/fhir/NamingSystem/care-task", constants);
     }
 }

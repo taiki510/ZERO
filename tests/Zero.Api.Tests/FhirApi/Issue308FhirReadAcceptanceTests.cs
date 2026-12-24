@@ -17,7 +17,7 @@ public sealed class Issue308FhirReadAcceptanceTests : FhirApiTestBase
 
     [Fact]
     [Trait("Req", "T-R1")]
-    public async Task AC1_T_R1_metadata_declares_only_patient_appointment_encounter_with_the_listed_search_parameters()
+    public async Task AC1_T_R1_metadata_declares_only_the_listed_resources_with_the_listed_search_parameters()
     {
         var s = await SetUpReceptionAsync();
         var result = await FhirAsync(s.Clerk, "metadata", null);
@@ -29,7 +29,8 @@ public sealed class Issue308FhirReadAcceptanceTests : FhirApiTestBase
         Assert.Equal("4.0.1", (string?)cs["fhirVersion"]);
         Assert.Contains("json", cs["format"]!.AsArray().Select(f => (string?)f));
         var resources = cs["rest"]![0]!["resource"]!.AsArray();
-        Assert.Equal(["Appointment", "Encounter", "Patient"], resources.Select(r => (string)r!["type"]!).Order(StringComparer.Ordinal));
+        // ServiceRequest・DiagnosticReport は #562（missed-lab-follow-up.md 4.2）。検索だけで、1件の読みは作らない
+        Assert.Equal(["Appointment", "DiagnosticReport", "Encounter", "Patient", "ServiceRequest"], resources.Select(r => (string)r!["type"]!).Order(StringComparer.Ordinal));
 
         static string[] Search(JsonNode r) => r["searchParam"] is JsonArray a ? a.Select(p => (string)p!["name"]!).Order(StringComparer.Ordinal).ToArray() : [];
         static string[] Interactions(JsonNode r) => r["interaction"]!.AsArray().Select(i => (string)i!["code"]!).Order(StringComparer.Ordinal).ToArray();
@@ -41,6 +42,13 @@ public sealed class Issue308FhirReadAcceptanceTests : FhirApiTestBase
             var r = resources.Single(x => (string)x!["type"]! == type)!;
             Assert.Equal(["search-type"], Interactions(r));
             Assert.Equal(["date", "patient", "status"], Search(r));
+        }
+
+        foreach (var (type, parameters) in new[] { ("ServiceRequest", new[] { "authored", "category", "occurrence", "patient" }), ("DiagnosticReport", ["category", "date", "patient"]) })
+        {
+            var r = resources.Single(x => (string)x!["type"]! == type)!;
+            Assert.Equal(["search-type"], Interactions(r));
+            Assert.Equal(parameters, Search(r));
         }
 
         foreach (var absent in new[] { "Task", "EpisodeOfCare", "Practitioner" })

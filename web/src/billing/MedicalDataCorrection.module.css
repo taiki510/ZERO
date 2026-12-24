@@ -29,6 +29,11 @@
   gap: var(--zero-space-3);
 }
 
+/* 重い方の操作（拒否の後の削除の送り直し）を、主の操作から間を空けて置く（UI-2-6）。 */
+.gap {
+  margin-left: var(--zero-space-5);
+}
+
 .note {
   color: var(--zero-color-text-muted);
 }
