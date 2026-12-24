@@ -338,15 +338,15 @@ public sealed class Issue550RoleAuditTests : Issue550Base
         var w = await WorldAsync();
         async Task Expect(string action, string? patient, string[] targets, Func<Task> run)
         {
-            async Task<long> Count(string actor) => await CountAsync($"""
+            async Task<long> OfPatient() => await CountAsync("""
                 SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND chain_kind = 'audit' AND action = @a AND outcome = 'succeeded'
-                  AND patient_id IS NOT DISTINCT FROM @p::uuid {actor}
+                  AND patient_id IS NOT DISTINCT FROM @p::uuid
                 """, ("t", w.Tenant), ("a", action), ("p", patient is null ? DBNull.Value : Guid.Parse(patient)));
             var before = await DoneAsync(w, action);
             var known = await Targets(action);
             await run();
             Assert.True(before + 1 == await DoneAsync(w, action), $"{action} の記録が1件でない");
-            Assert.True(await Count("") == await DoneAsync(w, action), $"{action} の患者が違う");
+            Assert.True(await OfPatient() == await DoneAsync(w, action), $"{action} の患者が違う");
             var added = Assert.Single((await Targets(action)).Except(known).DefaultIfEmpty(""));
             if (targets.Length > 0) Assert.True(targets.Contains(added), $"{action} の対象が違う：{added}");
         }

@@ -221,7 +221,7 @@ public sealed class Issue550OrderIndependenceTests : Issue550Base
             }
 
             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
-            var code = (string?)json["code"];
+            var code = ((string?)json["type"])?.Split(':')[^1]; // W1
             if (code == "document-notices-unacknowledged") notices = NoticesOf(json);
             else
             {
