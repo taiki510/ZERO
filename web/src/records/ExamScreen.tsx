@@ -10,11 +10,14 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, Mark, Notice, PatientNumber, Tabs, toClinicInputValue, type TabItem } from '../ui'
+import { Button, Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, Mark, Notice, PatientNumber, StateLabel, Tabs, toClinicInputValue, type TabItem } from '../ui'
+import { TemplateDialog } from './TemplateDialog'
+import { sectionLetters } from './templateText'
 import styles from './ExamScreen.module.css'
 import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../diseases/DiseasePanel'
 import { PrescriptionPanel, type PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
 import { LabOrderPanel, type LabSummary } from '../labOrders/LabOrderPanel'
+import { NutritionRequestPanel, type NutritionSummary, type NutritionUnsaved } from '../nutritionRequests/NutritionRequestPanel'
 import { timingLabels as labTimingLabels } from '../labOrders/format'
 import { NextVisitGuidePanel, type GuideDirty } from '../nextVisit/NextVisitGuidePanel'
 import { loadingSummary as guideLoading, type GuidePaneSummary } from '../nextVisit/format'
@@ -205,9 +208,17 @@ function sameSoap(a: Soap, b: Soap): boolean {
 export type ExamFlushResult = boolean | 'disease-input' | 'disease-unknown' | 'addendum-input' | 'guide-input' | 'guide-unknown'
 
 /** 指示の面のタブ（5.2 の X.指示）。#666 で［記録］のタブをなくし、記録の面（SOAP）を常に出す。 */
-type OrderTab = 'prescription' | 'lab' | 'disease' | 'guide'
-const orderTabs: readonly OrderTab[] = ['prescription', 'lab', 'disease', 'guide']
-const orderTabNames: Record<OrderTab, string> = { prescription: '処方', lab: '検査', disease: '病名', guide: '次回の目安' }
+type OrderTab = 'prescription' | 'lab' | 'disease' | 'nutrition' | 'guide'
+const orderTabs: readonly OrderTab[] = ['prescription', 'lab', 'disease', 'nutrition', 'guide']
+const orderTabNames: Record<OrderTab, string> = { prescription: '処方', lab: '検査', disease: '病名', nutrition: '依頼', guide: '次回の目安' }
+
+/** 記録の確定を止めた下書きの種類（409 の kinds。lab-orders-and-nutrition-requests.md 6.5・14.6）の言葉。知らない種類は「ほかの指示」と書く。 */
+const draftKindNames: Record<string, string> = { prescription: '処方', lab_order: '検査の指示', nutrition_request: '栄養指導の依頼' }
+function openDraftsText(body: Readonly<Record<string, unknown>>): string {
+  const kinds = Array.isArray(body.kinds) ? body.kinds.filter((k): k is string => typeof k === 'string') : []
+  const names = [...new Set((kinds.length === 0 ? [''] : kinds).map((k) => draftKindNames[k] ?? 'ほかの指示'))]
+  return `${names.map((n) => `${n}の下書き`).join('・')}があります。確定するか破棄してから、記録を確定してください。`
+}
 /** 参照の面のタブ（5.2 の X.参照）。 */
 type RefTab = 'today' | 'past' | 'lab' | 'background'
 
@@ -288,6 +299,16 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const [startInfo, setStartInfo] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
   const [finalizedNotice, setFinalizedNotice] = useState<string | null>(null)
+  // ---- テンプレート（#547。record-templates.md 14節）。答えは窓の中にだけ持ち、ここには持たない ----
+  /** 下書きが別のものに替わるたびに進める番号。窓を開いた回の番号と違えば、その窓からは入れない（14.8）。 */
+  const [draftRound, setDraftRound] = useState(0)
+  /** 確定できた後、読み直しが終わるまで（画面の下書きは確定済みのもの）。 */
+  const [draftStale, setDraftStale] = useState(false)
+  /** 開いている窓（開いた回の番号と、開いたときの入れる先の行）。 */
+  const [templateOpen, setTemplateOpen] = useState<{ round: number; destination: ReactNode } | null>(null)
+  /** ［入れる前に戻す］の控え。4欄の文が次に変わったら・下書きが替わったら・確定できたら捨てる（14.5）。 */
+  const [templateUndo, setTemplateUndo] = useState<{ before: Soap; lines: Partial<Record<SoapField, number>> } | null>(null)
+  const [templateStatus, setTemplateStatus] = useState('')
   /** 確定した記録がある受付で、［この受付に新しい記録を書く］を押したか（押すまで4欄を出さない。14.6節）。 */
   const [composingNew, setComposingNew] = useState(false)
   const createRequestId = useRef(newRequestId())
@@ -348,6 +369,18 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const [labSummary, setLabSummary] = useState<LabSummary>({ kind: 'loading' })
   const [labDirty, setLabDirty] = useState(false)
   const labFlush = useRef<(() => Promise<boolean>) | null>(null)
+  /** 依頼の面（lab-orders-and-nutrition-requests.md 14.6）。権限がなければタブを出さず、読みも送らない。 */
+  const canRequestNutrition = useHasPermission('order.nutrition_request.confirm.view') && canPrescribe
+  const [nrSummary, setNrSummary] = useState<NutritionSummary>({ kind: 'loading' })
+  const [nrDirty, setNrDirty] = useState(false)
+  /** 下書きの件数に出ない、保存できていない依頼の入力（14.6。HZ-511）。あるあいだは記録を確定させない。 */
+  const [nrUnsaved, setNrUnsaved] = useState<NutritionUnsaved>('none')
+  const nrHeld: NutritionUnsaved = canRequestNutrition ? nrUnsaved : 'none'
+  const nrFlush = useRef<(() => Promise<boolean>) | null>(null)
+  const [nrReload, setNrReload] = useState(0)
+  const registerNrFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
+    nrFlush.current = flush
+  }, [])
   /** 記録の確定が下書きで止まったとき、検査の一覧を読み直す（4.8節）。 */
   const [labReload, setLabReload] = useState(0)
   /** 病名の面に戻ったとき、病名の一覧を読み直す（diseases-ui.md 14.7。#941）。 */
@@ -362,6 +395,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     if (next === 'lab' && tab !== 'lab') setLabReload((n) => n + 1)
     // 病名の面に戻ったときにも一覧を読み直す（diseases-ui.md 14.7 の「受付の中で画面を切り替えたとき」。REQ-407 の8、HZ-155。#941）
     if (next === 'disease' && tab !== 'disease') setDxReload((n) => n + 1)
+    // 引き受けは管理栄養士の操作で変わるので、依頼の面に移ったときに読み直す（14.6。入力中の欄は残す）
+    if (next === 'nutrition' && tab !== 'nutrition') setNrReload((n) => n + 1)
     if (next === 'guide' && tab !== 'guide') setGuideReload((n) => n + 1)
     setTab(next)
   }
@@ -374,7 +409,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const draftRef = useRef(draft)
   const clinicalRef = useRef(clinicalInput)
   const blockRef = useRef(block)
+  /** 依頼の面に、確定か破棄を待つものがあるか（記録の保存を待つあいだに書き始めた依頼も拾う）。 */
+  const nrOpenRef = useRef(false)
   useLayoutEffect(() => {
+    nrOpenRef.current = nrHeld !== 'none' || (canRequestNutrition && nrSummary.kind === 'ok' && nrSummary.drafts > 0)
     formRef.current = form
     reasonRef.current = reasonInput
     draftRef.current = draft
@@ -512,6 +550,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     changePending(() => noPending)
     setQuoteNotice(null)
     setQuoteStatus('')
+    setDraftRound((n) => n + 1)
+    setDraftStale(false)
+    setTemplateUndo(null)
+    setTemplateStatus('')
   }, [changePending])
 
   useEffect(() => {
@@ -543,8 +585,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     addendaDirtyRef.current = addendaDirty
     dxDirtyRef.current = dxDirty
     guideDirtyRef.current = guideDirty
-    onDirtyChange(dirty || rxDirty || labDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0)
-  }, [dirty, rxDirty, labDirty, dxDirty, guideDirty, addendaDirty, onDirtyChange])
+    onDirtyChange(dirty || rxDirty || labDirty || nrDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0)
+  }, [dirty, rxDirty, labDirty, nrDirty, dxDirty, guideDirty, addendaDirty, onDirtyChange])
 
   /** 失敗の応答を受ける（保存・作成で共通）。 */
   const onProblem = useCallback(
@@ -557,6 +599,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         setBlock({ kind: 'not-author' })
         return
       }
+      // 下書きが別のものに替わると分かった時点で、開いているテンプレートの窓からは入れない（読み直しを待たない。14.8）。
+      if (problem.type === 'draft-discarded' || problem.type === 'record-voided' || problem.type === 'draft-already-finalized') setDraftRound((n) => n + 1)
       if (problem.type === 'draft-discarded') {
         setMessage('この下書きは破棄されています（別の画面で破棄した可能性があります）。')
         const r = await loadAll()
@@ -741,7 +785,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     const record = await saveNow()
     const rx = rxFlush.current === null ? true : await rxFlush.current()
     const lab = labFlush.current === null ? true : await labFlush.current()
-    if (!record || !rx || !lab) return false
+    const nr = nrFlush.current === null ? true : await nrFlush.current()
+    if (!record || !rx || !lab || !nr) return false
     const dx = dxDirtyRef.current
     const guide = guideDirtyRef.current
     if (dx === 'unknown') return 'disease-unknown'
@@ -850,6 +895,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     // 保存していない変更があれば先に保存し、保存できた内容（その revision）で確かめさせる（NFR-022 の1、UI-5-2）。
     const d = await saveDraftNow()
     if (d === null || d.recordId === null) return
+    // 保存を待つあいだに依頼を書き始めた：窓を開かない（止まる理由は確定の帯に出ている。HZ-511）
+    if (nrOpenRef.current) return
     setConfirm({
       recordId: d.recordId,
       revision: d.revision,
@@ -870,6 +917,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     try {
       const r = await finalizeRecord(c.recordId, { requestId: c.requestId, patientId: patient.patientId, encounterId, expectedRevision: c.revision })
       if (r.ok) {
+        // 確定の成功を受けた時点で［入れる前に戻す］の控えを捨てる（読み直しを待つ間に、確定した文と画面を食い違わせない。HZ-104）。
+        setTemplateUndo(null)
+        setDraftStale(true)
         setUnknownFinalize(null)
         setConfirm(null)
         setBlock(null)
@@ -921,13 +971,15 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       } else if (p.type === 'correction-reason-required') {
         setMessage('訂正の理由が空のため、確定できませんでした。何を、なぜ直したかを入れてください。')
       } else if (p.type === 'open-prescription-drafts' || p.type === 'open-order-drafts') {
-        // 処方と検査の両方の下書きがあっても応答は処方の分だけを返すので、検査の下書きの行は検査の一覧から出す（lab-orders-ui.md 4.8節）。
+        // どの種類の下書きで止まったかは、応答の kinds で決める（原因でない種類を案内しない。lab-orders-and-nutrition-requests.md 14.6）。
+        // 件数と、誰の下書きかは、面の一覧を読み直して出す（lab-orders-ui.md 4.8節）。
         setMessage(
-          p.type === 'open-prescription-drafts'
+          p.type === 'open-prescription-drafts' && !(Array.isArray(p.body.kinds) && p.body.kinds.some((k) => k !== 'prescription'))
             ? `処方の下書きが ${typeof p.body.count === 'number' ? p.body.count : ''} 件あります。処方を確定するか破棄してから、記録を確定してください。`
-            : '指示の下書きがあります。検査の指示を確定するか破棄してから、記録を確定してください。',
+            : openDraftsText(p.body),
         )
         setLabReload((n) => n + 1)
+        setNrReload((n) => n + 1)
       } else {
         await onProblem(p, '確定できませんでした')
       }
@@ -1291,7 +1343,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             </section>
             {ordersPane(
               canPrescribe
-                ? orderTabs.map((t) => ({ id: t, label: orderTabNames[t], panel: loadingNote }))
+                ? orderTabs.filter((t) => t !== 'nutrition' || canRequestNutrition).map((t) => ({ id: t, label: orderTabNames[t], panel: loadingNote }))
                 : null,
             )}
           </div>
@@ -1306,6 +1358,62 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const started = !isBeforeExamination(encounter.status) // 予診済みも「診察を始める前」（preinterview.md 6.6）
   const readOnly = !started || block !== null || confirm !== null || encounter.status === 'cancelled'
   const revertedNotice = revertedNoticeOf(encounter)
+  // テンプレートと［入れる前に戻す］が押せないのは、4欄が読むだけの間（確定の結果が分からない間・衝突を解いている間を含む）。
+  const templateOff = readOnly || draftStale
+  /** 足した文の最後の行が見えるまで各欄を送り、足した最初の欄の文の終わりにフォーカスを置く（14.5）。 */
+  const revealFields = (fields: readonly SoapField[]) => {
+    window.setTimeout(() => {
+      for (const field of [...fields].reverse()) {
+        const el = document.getElementById(`soap-${field}`) as HTMLTextAreaElement | null
+        if (el === null) continue
+        if (field === 'objective') {
+          const box = el.parentElement
+          if (box !== null) box.scrollTop = Math.max(0, el.offsetTop + el.offsetHeight - box.clientHeight)
+        } else el.scrollTop = el.scrollHeight
+        if (field === fields[0]) {
+          el.focus()
+          el.setSelectionRange(el.value.length, el.value.length)
+        }
+      }
+    }, 0)
+  }
+  const openTemplate = () => {
+    const destination = (
+      <>
+        <span>
+          入れる先：本日 {formatTime(encounter.acceptedAt)} 受付（{encounter.department.name}）の記録
+          {draft.versionNumber > 1 && `（訂正の下書き 第${draft.versionNumber}版）`}
+        </span>
+        <StateLabel kind="draft" />
+      </>
+    )
+    setTemplateOpen({ round: draftRound, destination })
+  }
+  const insertTemplate = (next: Soap, lines: Partial<Record<SoapField, number>>) => {
+    const round = templateOpen?.round
+    setTemplateOpen(null)
+    if (templateOff || round !== draftRound) return
+    const fields = soapFields.filter((f) => lines[f] !== undefined)
+    setTemplateUndo({ before: form, lines })
+    setForm(next)
+    setTemplateStatus(`テンプレートの文を ${fields.map((f) => sectionLetters[f]).join('・')} に足しました。まだ確定していません。`)
+    revealFields(fields)
+  }
+  /** 4欄の文だけを直前の文に戻す（引用の行には触れない）。 */
+  const undoTemplate = () => {
+    if (templateOff || templateUndo === null) return
+    const fields = soapFields.filter((f) => templateUndo.lines[f] !== undefined)
+    setForm(templateUndo.before)
+    setTemplateUndo(null)
+    setTemplateStatus('入れる前に戻しました。')
+    revealFields(fields)
+  }
+  /** 4欄の文が変わったら、［入れる前に戻す］と「＋N行」を消す（書き足した文まで戻さないため）。 */
+  const changeField = (field: SoapField, value: string) => {
+    setForm((f) => ({ ...f, [field]: value }))
+    setTemplateUndo(null)
+  }
+  const addedMark = (field: SoapField) => (templateUndo?.lines[field] === undefined ? null : <span className={styles.added}>＋{templateUndo.lines[field]}行</span>)
   /** 戻した受付の知らせを記録の面の上に置くか（「診察中」のとき。「受付済み」「予診済み」は［診察を始める］の上。14.8） */
   const columnNotice = revertedNotice !== null && encounter.status === 'in_examination'
   // ［状態を戻す］の出し分け（14.8。14.6 の表と同じ。表示の補助で、許可はサーバー）。開き直す口がないときは出さない
@@ -1320,7 +1428,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   /** ［状態を戻す］が押せる形で出ているか（処方・検査の面の案内の出し分け。PR #924 の臨床安全の S1） */
   const revertable = revertOption !== null && revertOption.blockedBy === null
   /** 保存していない入力（戻した後は画面を開き直すので、入力があるうちは戻させない）。 */
-  const anyDirty = dirty || rxDirty || labDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0
+  const anyDirty = dirty || rxDirty || labDirty || nrDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0
   /**
    * ［状態を戻す］を押したとき（14.8）。戻した後は画面を開き直す（入力の欄を空にして読み直す）ので、保存していない入力があれば、
    * 画面を離れるときと同じ保存（記録・処方・検査の下書き）をしてから窓を開く。保存できない入力（入れかけの病名・追記、保存の失敗）が
@@ -1351,7 +1459,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       else if (saved === 'guide-input') setMessage(`次回の目安に、保存していない入力があります（目安は自動では保存されません）。${notReverted}目安を保存するか［入力をやめる］を押してから、もう一度［状態を戻す］を押してください。`)
       else if (saved === 'addendum-input') setMessage(`追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。${notReverted}追記を保存するか入力を消してから、もう一度［状態を戻す］を押してください。`)
       // 保存の失敗は、記録の面・処方の面・検査の面がそれぞれ理由を出している。記録の面に理由がまだなければ、戻していないことを出す
-      else setMessage((prev) => prev ?? `保存できなかった入力があるため、${notReverted}保存してから、もう一度［状態を戻す］を押してください。`)
+      else setMessage((prev) => prev ?? `保存できなかった入力があるため、${notReverted}保存するか破棄してから、もう一度［状態を戻す］を押してください。`)
     } finally {
       setRevertSaving(false)
     }
@@ -1360,19 +1468,25 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const canFinalize = draft.recordId !== null || !allBlank(form)
   const rxDrafts = canPrescribe && rxSummary !== null ? rxSummary.drafts : 0
   const labDrafts = canPrescribe && labSummary.kind === 'ok' ? labSummary.drafts : 0
-  // 検査の下書きの数は、記録の確定の応答に頼らず、検査の一覧から出す（lab-orders-ui.md 4.8節）。
-  // 処方と検査の両方の下書きがあるときは、2行に分けず1つの文にまとめる（確定の帯の高さを下書きの数で変えない。P-11・V-02。
-  // PR #779 の画面の再確認の必須1）。誰の下書きかは帯に出さず、検査のタブの名前（うち他の医師）と検査の面に任せる。
-  // 検査の下書きがあるときは帯に［検査の面を開く］も並び、保存の後は［下書きを破棄する］も並ぶので、1366 の幅で理由の列が
-  // 約 230px（14px で1行16字ほど）になる。その幅でも2行に収まる短い文にする。
+  const nrDrafts = canRequestNutrition && nrSummary.kind === 'ok' ? nrSummary.drafts : 0
+  // 下書きの数は、記録の確定の応答に頼らず、面の一覧から出す（lab-orders-ui.md 4.8節）。
+  // 種類ごとに文を並べず、1つの短い文にまとめる（確定の帯の高さを下書きの数で変えない。P-11・V-02。PR #779 の画面の再確認の必須1。
+  // 種類が3つになっても 1366 の幅で2行に収める。lab-orders-and-nutrition-requests.md 14.6）。0件の種類は書かない。誰の下書きかは面に任せる。
+  // 面を開くボタンは1つにし、最初に下書きのある面を開く。
+  const draftTabs = ([['prescription', rxDrafts], ['lab', labDrafts], ['nutrition', nrDrafts]] as const).filter(([, n]) => n > 0)
+  // 依頼は、最初の保存が終わるまでサーバーに下書きがなく、件数にもサーバーの 409 にも出ない。保存できていない入力そのものを理由にする（HZ-511）。
+  const firstDraftTab = nrHeld === 'stopped' ? 'nutrition' : (draftTabs[0]?.[0] ?? (nrHeld === 'input' ? 'nutrition' : undefined))
+  const draftCounts = draftTabs.map(([t, n]) => `${orderTabNames[t]} ${n}`).join('・')
   const draftsReason =
-    rxDrafts > 0 && labDrafts > 0
-      ? `先に、処方 ${rxDrafts} 件・検査 ${labDrafts} 件の下書きを確定か破棄してください`
-      : rxDrafts > 0
-      ? `処方の下書きが ${rxDrafts} 件あります。処方を確定するか破棄してから、記録を確定してください`
-      : labDrafts > 0
-      ? `先に、検査の指示の下書き ${labDrafts} 件を確定か破棄してください`
-      : null
+    nrHeld === 'stopped'
+      ? '依頼の面が止まっているため、確定できません。受付一覧から開き直してください'
+      : nrHeld === 'input'
+        ? draftTabs.length === 0
+          ? '先に、依頼の保存していない入力を保存か破棄してください'
+          : `先に、${draftCounts} の下書きと、依頼の保存していない入力を確定か破棄してください`
+        : draftTabs.length === 0
+          ? null
+          : `先に、${draftCounts} の下書きを確定か破棄してください`
   const isCorrection = draft.versionNumber > 1
   const baseVersion = isCorrection ? records.finalizedVersions.find((v) => v.recordId === draft.recordId) : undefined
   // 確定の帯に出す理由は、どの組み合わせでも1つの文だけにする（帯の2行の高さに収める）。
@@ -1448,6 +1562,22 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           : draft.recordId === null
             ? 'まだありません（書き始めると下書きを保存します）'
             : `下書き${draft.lastDraftedAt !== null ? `（最後に保存 ${formatTime(draft.lastDraftedAt)}）` : ''}`
+
+  // ［テンプレート］の2つのボタンがある見出しの行を1行に収めるため、入りきらない状態では括弧の補足を画面には出さない（V-02。
+  // record-templates.md 14.2）。読み上げの文は全文のまま。最後に保存した時刻は確定の帯にも出る。
+  const recordStateShort = !showEditor
+    ? null
+    : isCorrection
+      ? draft.lastDraftedAt !== null
+        ? `訂正の下書き（第${draft.versionNumber}版。元：第${draft.versionNumber - 1}版）`
+        : null
+      : draft.rewriteOf !== null && draft.versionNumber === 1
+        ? null
+        : draft.recordId === null
+          ? 'まだありません'
+          : templateUndo !== null && draft.lastDraftedAt !== null
+            ? '下書き'
+            : null
 
   const todayPanel = (
     <>
@@ -1588,6 +1718,30 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             />
           ),
         },
+        ...(canRequestNutrition
+          ? [
+              {
+                id: 'nutrition',
+                label: `依頼${nrHeld === 'stopped' ? '（止まっています）' : nrHeld === 'input' ? '（保存していない入力あり）' : nrSummary.kind === 'loading' ? '' : nrSummary.kind === 'failed' ? '（読めません）' : `（下書き ${nrSummary.drafts}・確定 ${nrSummary.finalized}）`}`,
+                panel: (
+                  <NutritionRequestPanel
+                    key={`${patient.patientId}:${encounterId}`}
+                    encounterId={encounterId}
+                    patient={patient}
+                    encounterStatus={encounter.status}
+                    encounterLine={encounterLine}
+                    accessReason={accessReason}
+                    onSummary={setNrSummary}
+                    onDirtyChange={setNrDirty}
+                    onUnsavedChange={setNrUnsaved}
+                    registerFlush={registerNrFlush}
+                    reloadToken={nrReload}
+                    revertable={revertable}
+                  />
+                ),
+              },
+            ]
+          : []),
         {
           id: 'guide',
           label: `次回の目安${guideSummary.tab}`,
@@ -1653,7 +1807,16 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           {/* 記録の面（SOAP の4欄と、記録の状態・診療の日時）。医師がいちばん長くいる所（5.2 の優先順位の2） */}
           <section aria-label="記録（SOAP）" className={styles.recordPane}>
             <div className={styles.recordHead}>
-              <span role="status">記録：{recordStateText}</span>
+              <span role="status">
+                {recordStateShort === null ? (
+                  <>記録：{recordStateText}</>
+                ) : (
+                  <>
+                    <span aria-hidden="true" className={styles.stateShort} data-text={`記録：${recordStateShort}`} />
+                    <span className="visually-hidden">記録：{recordStateText}</span>
+                  </>
+                )}
+              </span>
               <span>
                 診療の日時：
                 {clinicalInput === null ? (
@@ -1670,7 +1833,22 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                   </label>
                 )}
               </span>
+              {showEditor && (
+                <span className={styles.headActs}>
+                  {templateUndo !== null && (
+                    <Button variant="quiet" disabled={templateOff} onClick={undoTemplate}>
+                      入れる前に戻す
+                    </Button>
+                  )}
+                  <Button variant="quiet" disabled={templateOff} onClick={openTemplate}>
+                    テンプレート
+                  </Button>
+                </span>
+              )}
             </div>
+            <p role="status" className="visually-hidden">
+              {templateStatus}
+            </p>
             {clinicalMessage !== null && <Notice kind="error">{clinicalMessage}</Notice>}
             {outsideDate && (
               <Notice kind="warning">
@@ -1719,6 +1897,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                 onUseMine={() => {
                   const server = block.server
                   setDraft(draftOf(server))
+                  setTemplateUndo(null)
                   setBlock(null)
                   setMessage(null)
                 }}
@@ -1754,14 +1933,19 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                   const common = {
                     value: form[field],
                     readOnly,
-                    onChange: (v: string) => setForm((f) => ({ ...f, [field]: v })),
+                    onChange: (v: string) => changeField(field, v),
                     onBlur: () => void saveNow(),
                     changed: baseVersion !== undefined && baseVersion[field] !== form[field],
                   }
                   return field === 'objective' ? (
-                    <ObjectiveBox key={field} {...common} head={quoteHead} quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.length} boxRef={objectiveBoxRef} onHeadExtra={setQuoteHeadExtra} />
+                    <ObjectiveBox
+                      key={field}
+                      {...common}
+                      head={quoteHead}
+                      mark={addedMark(field)}
+quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.length} boxRef={objectiveBoxRef} onHeadExtra={setQuoteHeadExtra} />
                   ) : (
-                    <SoapBox key={field} field={field} {...common} inputRef={i === 0 ? firstFieldRef : undefined} />
+                    <SoapBox key={field} field={field} {...common} mark={addedMark(field)} inputRef={i === 0 ? firstFieldRef : undefined} />
                   )
                 })}
               </div>
@@ -1924,15 +2108,15 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               )}
             </div>
             <div className={styles.barFinalize}>
-              {labDrafts > 0 && started && block === null && (
+              {firstDraftTab !== undefined && started && block === null && (
                 <button
                   type="button"
                   onClick={() => {
-                    selectTab('lab')
-                    document.getElementById('exam-tab-lab')?.focus()
+                    selectTab(firstDraftTab)
+                    document.getElementById(`exam-tab-${firstDraftTab}`)?.focus()
                   }}
                 >
-                  検査の面を開く
+                  {orderTabNames[firstDraftTab]}の面を開く
                 </button>
               )}
               <button type="button" className="primary" disabled={readOnly || !canFinalize || finalizeBlockedReason !== null} onClick={() => void openConfirm()}>
@@ -1942,6 +2126,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           </div>
         )}
         <div className={styles.barTexts}>
+          {nrDrafts > 0 && <span>依頼 {nrDrafts}件（下書き）</span>}
           {canPrescribe && (guideSummary.editing ? <Mark kind="caution">{guideSummary.band}</Mark> : <span>{guideSummary.band}</span>)}
           {showEditor && finalizeBlockedReason !== null && started && block === null && <span className="field-hint">{finalizeBlockedReason}</span>}
         </div>
@@ -1983,6 +2168,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
                       .map((t) => `${labTimingLabels[t] === '日付を決める' ? '日付' : labTimingLabels[t]} ${labSummary.finalizedByTiming[t]}`)
                       .join('・')}）`}
               。記録を確定すると、この受付に検査の指示を足せなくなります。
+            </p>
+          )}
+          {canRequestNutrition && (
+            <p>
+              この受付の栄養指導の依頼：{nrSummary.kind !== 'ok' || nrHeld !== 'none' ? '確かめられませんでした' : nrSummary.finalized === 0 ? 'なし' : `確定 ${nrSummary.finalized} 件`}。記録を確定すると、この受付に依頼を足せなくなります。
             </p>
           )}
           {/* 次回の目安は確定の対象でない（窓の［確定する］は目安を送らない。14.3）。入力中でも確定は止めない */}
@@ -2043,6 +2233,17 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           </div>
         </Dialog>
       )}
+      {templateOpen !== null && (
+        <TemplateDialog
+          patient={patient}
+          destination={templateOpen.destination}
+          current={form}
+          readOnly={templateOff}
+          replaced={templateOpen.round !== draftRound}
+          onCancel={() => setTemplateOpen(null)}
+          onInsert={insertTemplate}
+        />
+      )}
       {voidTarget !== null && (
         <ReasonDialogFrame
           title="記録を取消にする"
@@ -2082,6 +2283,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             </p>
           )}
           {canPrescribe && labSummary.kind !== 'ok' && <p>この受付の検査の指示が残っているかを確かめられませんでした（記録を取消しても、検査の指示は取消されません）。</p>}
+          {canRequestNutrition && nrSummary.kind === 'ok' && nrSummary.finalized > 0 && (
+            <p>
+              この受付の栄養指導の依頼（確定 {nrSummary.finalized} 件）は、記録を取消しても取消されません。別の患者の依頼なら、依頼の面で［取消にする］を使ってください（取消さないと、管理栄養士の一覧に出たままです）。
+            </p>
+          )}
+          {canRequestNutrition && nrSummary.kind !== 'ok' && <p>この受付の栄養指導の依頼が残っているかを確かめられませんでした（記録を取消しても、依頼は取消されません）。</p>}
         </ReasonDialogFrame>
       )}
       {discardOpen !== null && (
@@ -2147,7 +2354,10 @@ function SoapBox({
   onChange,
   onBlur,
   changed = false,
+  mark = null,
 }: {
+  /** 欄の見出しの後ろの印（テンプレートで足した行数）。 */
+  mark?: ReactNode
   field: SoapField
   value: string
   readOnly: boolean
@@ -2164,6 +2374,7 @@ function SoapBox({
       <label htmlFor={id}>
         {soapLabels[field]}
         {changed && '（変更あり）'}
+        {mark}
       </label>
       <textarea id={id} ref={inputRef} value={value} readOnly={readOnly} maxLength={fieldMaxLength} rows={6} onChange={(e) => onChange(e.target.value)} onBlur={onBlur} />
       {left < fieldMaxLength * 0.1 && <p className="field-hint">あと {left} 文字</p>}

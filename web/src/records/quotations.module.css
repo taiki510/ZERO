@@ -193,6 +193,16 @@
   white-space: nowrap;
 }
 
+/* テンプレートで足した行数の印は、見出しの行を増やさない：幅 0 から残りを使い、入りきらなければこの印を切る（record-templates.md 14.5、V-02）。
+   左の負の余白は、列の間（gap）を打ち消して、残りがなくても次の行へ送られないようにするため */
+.objectiveHead > .headMark {
+  flex: 1 1 0;
+  min-width: 0;
+  /* clip：hidden はスクロールの箱になり、ベースラインがずれて見出しの行が高くなる */
+  overflow: clip;
+  margin-inline-start: calc(-1 * var(--zero-space-2));
+}
+
 .noticeSlot {
   scroll-margin-top: var(--zero-space-4);
 }

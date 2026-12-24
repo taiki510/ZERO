@@ -47,9 +47,19 @@ export function Dialog({ title, onCancel, initialFocus, focusTitle, focusTitleOn
   }, [title, focusTitleOnChange])
   // 開いている間、中のフォーカスが失われたら（押したボタンが押せなくなった・消えた。ブラウザは body に落とす）ダイアログに戻す。
   // 戻さないと、Tab が後ろの画面へ移り、Esc もダイアログに届かない（UI-7-6）。描画のたびに確かめ、遅れて落ちる分は focusout で拾う。
+  // body に落ちているように見えても、欄を移る途中（前の欄の blur の中で描画が走った）のことがあるので、次の番に移り終えた後を見て決める。
+  // ここですぐ戻すと、Tab やマウスで移る先からフォーカスを奪い、次に打った値が入らない。
   useEffect(() => {
     const el = ref.current
-    if (el !== null && focusLost(el)) el.focus()
+    if (el === null || !focusLost(el)) return
+    if (document.activeElement !== null && document.activeElement !== document.body) {
+      el.focus()
+      return
+    }
+    const timer = window.setTimeout(() => {
+      if (el.isConnected && focusLost(el)) el.focus()
+    }, 0)
+    return () => window.clearTimeout(timer)
   })
   return (
     <div className={zero ? styles.backdrop : 'dialog-backdrop'}>
