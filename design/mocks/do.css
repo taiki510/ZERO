@@ -9,7 +9,7 @@
 :root {
   --doc-w: 210mm; --doc-h: 297mm; --doc-pad-y: 12mm; --doc-pad-x: 15mm;
   --doc-font: 10.5pt; --doc-font-sub: 9pt; --doc-font-name: 13pt; --doc-font-title: 15pt;
-  --doc-row: 5.5mm; --doc-label: 46mm; --doc-line: 0.2mm; --doc-line-strong: 0.4mm;
+  --doc-row: 5.5mm; --doc-label: 47mm; --doc-line: 0.2mm; --doc-line-strong: 0.4mm;
   --doc-head: 32mm; --doc-foot: 6mm;
 }
 
@@ -99,11 +99,16 @@ table.do-content th { width: 9em; background: var(--zero-color-surface-muted); }
 .do-paper { width: var(--doc-w); height: var(--doc-h); padding: var(--doc-pad-y) var(--doc-pad-x); background: var(--zero-color-surface); color: var(--zero-color-text); font-size: var(--doc-font); line-height: var(--doc-row); display: flex; flex-direction: column; overflow: hidden; border: var(--doc-line) solid var(--zero-color-border-strong); }
 .do-paper p { margin: 0; }
 .do-paper .do-phead { flex: none; height: var(--doc-head); border-bottom: var(--doc-line-strong) solid var(--zero-color-text); overflow: hidden; }
-.do-paper .do-ptitle { display: grid; grid-template-columns: 1fr auto 1fr; align-items: baseline; font-size: var(--doc-font-title); font-weight: var(--zero-font-weight-bold); line-height: calc(1.5 * var(--doc-row)); }
+.do-paper .do-ptitle { display: grid; grid-template-columns: 1fr auto 1fr; align-items: baseline; font-size: var(--doc-font-title); font-weight: var(--zero-font-weight-bold); line-height: calc(1.5 * var(--doc-row)); height: calc(1.5 * var(--doc-row)); }
 .do-paper .do-ptitle span:last-child { text-align: right; font-size: var(--doc-font); }
 .do-paper .do-pname { font-size: var(--doc-font-name); font-weight: var(--zero-font-weight-bold); line-height: calc(1.5 * var(--doc-row)); }
-.do-paper .do-pname small { font-size: var(--doc-font); font-weight: var(--zero-font-weight-regular); }
+/* 小さい字の行の高さを0にする：字の大きさが混ざると、1行が決めた高さより伸びて頭からあふれる（撮って測った。20.11） */
+.do-paper .do-pname small { font-size: var(--doc-font); font-weight: var(--zero-font-weight-regular); line-height: 0; }
 .do-paper .do-pnote { font-size: var(--doc-font-sub); }
+.do-paper .do-pstate { font-weight: var(--zero-font-weight-bold); }
+.do-paper .do-pre { white-space: pre; }
+/* 氏名が2行で、写しと訂正版の文が両方出るとき：超えた分を1段に切り上げて頭に足す（20.11） */
+.do-paper .do-phead.do-tall { height: calc(var(--doc-head) + var(--doc-row)); }
 .do-paper .do-copy { border: var(--doc-line-strong) solid var(--zero-color-text); padding: 0 2mm; }
 .do-paper .do-pbody { flex: 1 1 0; min-height: 0; overflow: hidden; }
 .do-paper .do-prow { display: grid; grid-template-columns: var(--doc-label) minmax(0, 1fr); box-shadow: inset 0 calc(-1 * var(--doc-line)) 0 var(--zero-color-border-strong); }
