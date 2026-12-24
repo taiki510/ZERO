@@ -138,7 +138,8 @@ describe('HZ-549 目安の面：遅れて届いた応答と受付の照らし（
     expect(await within(pane()).findByText(/次回の目安を読み込めませんでした。/)).toBeTruthy()
     expect(pane().textContent).not.toContain('春子だけのメモ')
     expect(within(pane()).queryAllByRole('radio')).toHaveLength(0)
-    expect(footer().textContent).toContain('次回の目安：読み込めません')
+    // 帯の文は面の副作用（onSummary）で後から届くので待つ（lessons.md の #657・#715）
+    await waitFor(() => expect(footer().textContent).toContain('次回の目安：読み込めません'))
   })
 })
 
@@ -409,7 +410,8 @@ describe('HZ-580 ほかの医師の変更を、知らせずに置き換えない
     expect(footer().textContent).toContain('次回の目安：保存済み（4週後 2027/01/09）')
     fireEvent.click(within(pane()).getByRole('button', { name: '入力をやめる' }))
     await within(pane()).findByText('1週後 → 2026/12/19（土）')
-    expect(footer().textContent).toContain('次回の目安：保存済み（1週後 2026/12/19）')
+    // 帯の文は面の副作用（onSummary）で、面より後に届くので待つ（lessons.md の #657・#715）
+    await waitFor(() => expect(footer().textContent).toContain('次回の目安：保存済み（1週後 2026/12/19）'))
   })
 
   it('確かめ直しで自分の古い版が返り、読み直しが届く前に［目安を変える］を押して保存しても、別の医師の新しい版を置き換えない', async () => {
