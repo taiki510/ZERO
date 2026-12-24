@@ -63,6 +63,7 @@ export function DraftPane({ editor, editing: e, now, patient, paused, saves, onD
             readOnly={locked}
             maxLength={500}
             data-focus="reason"
+            fill
             className={styles.reason}
             onChange={(x) => editor.change({ reason: x.target.value })}
           />

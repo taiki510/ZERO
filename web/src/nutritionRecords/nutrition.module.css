@@ -220,6 +220,21 @@
   font-size: var(--zero-font-size-heading-3);
 }
 
+/* 切れ目のない長い文字（理由に書いた英数字など）があっても、札を置き場の幅より広げない（広がると、札の右側の文が切れて読めない） */
+.pad,
+.card,
+.refTab {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.card {
+  overflow-wrap: break-word;
+}
+
+.card .line > * {
+  min-width: 0;
+}
+
 .voided {
   background: var(--zero-color-voided-subtle);
 }
@@ -338,6 +353,17 @@
   background: var(--zero-color-surface);
 }
 
+/* 長い文（訂正の理由は500字まで）は文の側で折り返し、右端の「表示中」・ボタンを縮めない（縮むと1字ずつ折れる。15.9） */
+.rows > li > .line {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.showing {
+  flex: none;
+  white-space: nowrap;
+}
+
 .caution {
   font-weight: var(--zero-font-weight-bold);
 }
@@ -414,8 +440,10 @@
   text-align: right;
 }
 
+/* 訂正の理由（500字まで）。欄（TextField の fill）は置き場の幅いっぱいになるので、ここで最大の幅を決める（見本 ng-correction は 20em） */
 .reason {
-  width: min(100%, 40em);
+  width: 100%;
+  max-width: 40em;
 }
 
 .form {

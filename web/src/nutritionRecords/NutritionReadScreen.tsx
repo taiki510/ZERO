@@ -94,7 +94,7 @@ function VersionRows({ reader }: { reader: RecordReader }) {
               {record.readState !== null && record.readState !== 'voided' && (record.readVersionIds.includes(v.versionId) ? <StateLabel kind="acknowledged">読んだ</StateLabel> : <span>読んだ記録なし</span>)}
               {v.correctionReason !== null && <span>訂正の理由：{v.correctionReason}</span>}
             </span>
-            {showing ? <span>表示中</span> : record.voiding === null && <Button onClick={() => reader.show(v.versionId)}>第{v.versionNumber}版を見る</Button>}
+            {showing ? <span className={styles.showing}>表示中</span> : record.voiding === null && <Button onClick={() => reader.show(v.versionId)}>第{v.versionNumber}版を見る</Button>}
           </li>
         )
       })}
