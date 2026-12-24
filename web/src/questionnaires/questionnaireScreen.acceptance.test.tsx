@@ -285,15 +285,50 @@ describe('REQ-102 の1・HZ-601：画像を添付する', () => {
     expect(decodeURIComponent(server.calls.map((c) => `${c.path}?${c.query}`).join())).not.toContain('架空春子')
   })
 
-  it('問診のない受付では、問診を作ってから同じ受付に添付する（画面は1つの操作に見せる）', async () => {
+  it('問診のない受付では、問診の作成と添付を、今の患者と受付を名指しした1つの要求で送る（6.2a。先に問診だけを作らない）。選んだ種類とファイルをそのまま送り、保存した画像を読み直して出す', async () => {
     const server = serve()
     show(asClerk)
     await openQuestionnaire('e-1')
     await screen.findByText('この受付に問診はありません。')
+    fireEvent.click(screen.getByRole('radio', { name: '持参の書類' }))
+    const file = pickFile('架空春子のスキャン.png')
+    expect(await screen.findByText(/画像を添付しました（\d\d:\d\d）。画像の氏名・生年月日を、下の「見比べる患者」と見比べてください。/)).toBeTruthy()
+    const sent = server.calls.filter((c) => c.method === 'POST')
+    expect(sent.map((c) => c.path)).toEqual(['/api/encounters/e-1/questionnaires/images'])
+    expect(Object.fromEntries(sent[0]!.query)).toEqual({ patientId: 'p-1', kind: 'brought_document', requestId: expect.any(String) })
+    expect(sent[0]!.raw).toBe(file)
+    expect(sent[0]!.headers.get('Content-Type')).toBe('image/png')
+    const made = server.at['e-1'].questionnaire!
+    await waitFor(() => expect(shownImages()).toEqual((made.images as Json[]).map((i) => i.imageId)))
+    expect(screen.queryByText('この受付に問診はありません。')).toBeNull()
+    expect(decodeURIComponent(server.calls.map((c) => `${c.path}?${c.query}`).join())).not.toContain('架空春子')
+  })
+
+  it.each([
+    [415, 'questionnaire-image-format-unsupported', /この形式の画像は添付できません。JPEG か PNG で添付してください/],
+    [413, 'questionnaire-image-too-large', /画像が 5 MB を超えています。/],
+    [422, 'questionnaire-image-unreadable', /画像を読み取れませんでした。壊れているか、途中で切れています。/],
+    [422, 'questionnaire-image-dimensions-too-large', /画像が大きすぎます/],
+    [400, 'questionnaire-image-empty', /ファイルが空/],
+  ])('HZ-610：問診のない受付で、断られた最初の画像（%i %s）は、理由を書き、「この受付に問診はありません。」のまま。自動で送り直さず、問診だけを作る要求も出さない。選び直せば、新しい requestId で添付できる', async (status, code, text) => {
+    const server = serve()
+    once(server, 'POST', /\/images$/, () => problem(status, code))
+    show(asClerk)
+    await openQuestionnaire('e-1')
+    await screen.findByText('この受付に問診はありません。')
+    pickFile()
+    expect(await screen.findByText(text)).toBeTruthy()
+    expect(screen.queryByText(/画像を添付しました/)).toBeNull()
+    expect(screen.getByText('この受付に問診はありません。')).toBeTruthy()
+    expect(screen.queryByRole('region', { name: '確認の状態' })).toBeNull()
+    const posts = () => server.calls.filter((c) => c.method === 'POST')
+    expect(posts().map((c) => c.path)).toEqual(['/api/encounters/e-1/questionnaires/images'])
+
     pickFile()
     await screen.findByText(/画像を添付しました/)
-    expect(callsTo(server, 'POST', /\/questionnaires$/).map((c) => [c.path, c.body.patientId])).toEqual([['/api/encounters/e-1/questionnaires', 'p-1']])
-    expect(callsTo(server, 'POST', /\/images$/)[0]!.path).toBe('/api/questionnaires/q-new-1/images')
+    expect(screen.queryByText(text)).toBeNull()
+    expect(posts().map((c) => c.path)).toEqual(Array(2).fill('/api/encounters/e-1/questionnaires/images'))
+    expect(posts()[1]!.query.get('requestId')).not.toBe(posts()[0]!.query.get('requestId'))
   })
 
   it.each([

@@ -5,7 +5,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  answer, asClerk, callsTo, checked, entry, footButton, group, jst, nurse, openQuestionnaire, passMinute, questionnaire, save, serve, show, unansweredOf, type Json, type Kind, type Server,
+  answer, asClerk, callsTo, checked, entry, footButton, group, jst, nurse, once, openQuestionnaire, passMinute, questionnaire, save, serve, show, unansweredOf, type Json, type Kind, type Server,
 } from './testkit.test'
 
 const entries = /\/entries$/
@@ -150,7 +150,7 @@ describe('3-B：主訴だけを書きかけた間に、別の職員がアレル�
   })
 })
 
-describe('主な防御（別の職員が直した申告を黙って戻さない）：入力・別の職員の直し・60秒の経過・［読み直す］・保存の順番を乱数で入れ替えても、通った保存は触った欄だけを変える（種は 546・5462・54602）', () => {
+describe('主な防御（別の職員が直した申告を黙って戻さない。HZ-625）：入力・別の職員の直し・60秒の経過・［読み直す］・保存・応答の届かない保存の順番を乱数で入れ替えても、通った保存は触った欄だけを変える（種は 546・5462・54602）', () => {
   it.each([546, 5462, 54602])('種 %i', async (seed) => {
     const random = mulberry32(seed)
     const pick = <T,>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!
@@ -167,10 +167,11 @@ describe('主な防御（別の職員が直した申告を黙って戻さない�
     let refused = 0
     let kept = 0 // 別の職員の直しの後に、触っていない欄をそのまま残して通った保存
     let othersSinceSave = false
+    let lost = 0 // サーバーでは通ったが、応答が届かなかった保存
 
-    for (let i = 0; i < 80; i++) {
+    for (let i = 0; i < 110; i++) {
       const at = () => `種 ${seed}：${operations.join(' → ')}`
-      const operation = pick(['入力', '入力', '別の職員', '別の職員', '60秒', '読み直す', '読み直す', '保存', '保存'] as const)
+      const operation = pick(['入力', '入力', '別の職員', '別の職員', '60秒', '読み直す', '読み直す', '保存', '保存', '保存（応答が届かない）→ 読み直す'] as const)
       operations.push(operation)
       if (operation === '入力') {
         const kind = pick(['chief_complaint', 'chief_complaint', 'onset', 'onset', 'allergies'] as const)
@@ -196,13 +197,24 @@ describe('主な防御（別の職員が直した申告を黙って戻さない�
         const was = stored()
         const number = Number(server.at['e-1'].questionnaire!.changeNumber)
         const posted = sent(server).length
+        const drop = operation !== '保存'
+        // サーバーは処理するが、応答が届かない。職員は［読み直す］で今の内容を見る：通っていれば、その欄はもう「触った欄」ではない（PR #1125 のコードの必須 M2）
+        if (drop)
+          once(server, 'POST', entries, (call) => {
+            void server.answer(call)
+            return Promise.reject(new TypeError('offline'))
+          })
         save()
         await settle()
         await settle()
+        if (drop) {
+          reread()
+          await settle()
+        }
         const now = stored()
         if (sent(server).length > posted) expect(sent(server), `自動で送り直さない。${at()}`).toHaveLength(posted + 1)
         if (Number(server.at['e-1'].questionnaire!.changeNumber) === number) {
-          if (touched.size > 0) refused++
+          if (touched.size > 0 && !drop) refused++
           expect(now, at()).toEqual(was)
         } else {
           for (const kind of ['allergies', 'chief_complaint', 'onset', 'current_medications'] as const) {
@@ -212,6 +224,7 @@ describe('主な防御（別の職員が直した申告を黙って戻さない�
             else expect(now.get(kind), at()).toBe(mine)
           }
           if (othersSinceSave && touched.size > 0 && !touched.has('allergies')) kept++
+          if (drop) lost++
           othersSinceSave = false
           touched.clear()
         }
@@ -219,9 +232,10 @@ describe('主な防御（別の職員が直した申告を黙って戻さない�
       // 触った欄の入力は、何が届いても画面に残る
       for (const kind of ['chief_complaint', 'onset'] as const) if (touched.has(kind)) expect(`null:${field(texts[kind]).value}`, at()).toBe(touched.get(kind))
     }
-    // 空振りでないこと：断られた保存と、別の職員の直しを残して通った保存の両方がある
+    // 空振りでないこと：断られた保存、別の職員の直しを残して通った保存、応答の届かなかった保存がある
     expect(refused, operations.join(' → ')).toBeGreaterThan(0)
     expect(kept, operations.join(' → ')).toBeGreaterThan(0)
+    expect(lost, operations.join(' → ')).toBeGreaterThan(0)
   })
 })
 

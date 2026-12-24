@@ -3,6 +3,7 @@
 // 見つからない、画面とサーバーの組み合わせと、送らずに見える項目を確かめる：
 //   - QI-20（CASE-04-R3）：医事職員が2枚を添付して書き写し、看護師が確かめ、医師の診察画面に「患者の申告」として出る。別の患者（P1）の画面には出ない
 //   - QI-20 の取消と V-QI-08（移す窓は画面の試験だけ）：P1 の受付から取り消し、P4 の受付へ結び付け直す
+//   - QI-04 の画面の側（PR #1125 の動作確認 M1）：問診のない受付で断られた最初の画像が、問診を残さない（6.2a）。診察画面・受付の取消まで通す
 //   - V-QI-01（帯1・帯2・向き6の写真・1920×1080 は除く）、V-QI-06 の (a)(b) と窓のボタン（(c)〜(f) は画面の試験）
 // 予約は置かない（case01.e2e.ts は本日の予約が0件であることを前提にする）。架空の患者と、この試験の中で作る画像だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e questionnaire
@@ -297,6 +298,52 @@ test('QI-20・REQ-102 の1〜5・HZ-604・HZ-610：医事職員が問診票と�
   await expect(d.getByRole('img', { name: /問診票|持参の書類/ })).toHaveCount(0)
   expect(imageReads).toEqual([])
   await doctor.close()
+})
+
+test('QI-04・HZ-610（6.2a。413・空・画素の多すぎる画像は API と画面の試験）：問診のない受付で PDF と途中で切れた PNG を選ぶと、断られて「この受付に問診はありません。」のまま。医師の診察画面にも処方の面にも問診が出ず、受付を取り消せる', async ({ browser, page }) => {
+  await sameDay(page, 180_000)
+  await prepareItems(browser)
+  const clerk = await staffPage(browser, 'dev-clerk')
+  const c = clerk.page
+  const seenByDoctor = await prepareVisit(c, '架空 断画子', '1971-08-02', uniqueKana())
+  const toCancel = await prepareVisit(c, '架空 取消子', '1958-03-14', uniqueKana())
+  const none = c.getByText('この受付に問診はありません。')
+  const files = [
+    { name: 'kakuu-scan.pdf', mimeType: 'application/pdf', buffer: Buffer.from('%PDF-1.4\n%架空の試験のファイル\n%%EOF\n'), text: /この形式の画像は添付できません。JPEG か PNG で添付してください/ },
+    { name: 'kakuu-scan.png', mimeType: 'image/png', buffer: png(0xc0).subarray(0, 400), text: /画像を読み取れませんでした。壊れているか、途中で切れています。/ },
+  ]
+  for (const v of [seenByDoctor, toCancel]) {
+    await openQuestionnaire(c, v)
+    await expect(none).toBeVisible()
+    for (const { text, ...file } of files) {
+      const chooser = c.waitForEvent('filechooser')
+      await c.getByRole('button', { name: '問診票の画像を添付する' }).click()
+      await (await chooser).setFiles(file)
+      await expect(c.getByText(text)).toBeVisible()
+      await expect(none).toBeVisible()
+      await expect(c.getByText(/画像を添付しました/)).toHaveCount(0)
+    }
+    expect((await apiOk(c, 'GET', `/api/encounters/${v.encounterId}/questionnaire?patientId=${v.patientId}`)).questionnaire, 'サーバーにも問診がない').toBeNull()
+  }
+
+  const doctor = await staffPage(browser, 'dev-doctor')
+  await apiOk(doctor.page, 'POST', `/api/encounters/${seenByDoctor.encounterId}/start-examination`, { patientId: seenByDoctor.patientId })
+  const area = await openExam(doctor.page, seenByDoctor)
+  await expect(area).toContainText('この受付に問診はありません。')
+  await expect(area).not.toContainText(/未確認|未入力|中身なし/)
+  await doctor.page.getByRole('tablist', { name: '指示の面' }).getByRole('tab', { name: /^処方/ }).click()
+  await expect(doctor.page.getByRole('region', { name: '今回の指示' })).not.toContainText('患者の申告：')
+  await doctor.close()
+
+  // 問診が残っていないので、受付を取り消せる
+  await nav(c).getByRole('button', { name: '受付一覧' }).click()
+  await rowOf(c, toCancel).click()
+  await c.getByRole('region', { name: '選んだ行の操作' }).getByRole('button', { name: '受付を取り消す' }).click()
+  const dialog = c.getByRole('dialog', { name: '受付を取り消す' })
+  await dialog.getByLabel(/取り消す理由/).fill('試験：受付の誤り')
+  await dialog.getByRole('button', { name: '取消にする' }).click()
+  await expect(c.getByText(new RegExp(`受付を取り消しました：患者ID ${toCancel.number}`))).toBeVisible()
+  await clerk.close()
 })
 
 test('QI-20 の取消・V-QI-08（移す窓は画面の試験）・HZ-605・HZ-608：P1 の受付に入れた問診を理由つきで取り消すと、P1 には取り消した事実だけが残る。P4 の受付で、結び付け先の患者と画像を窓の中で見比べて結び付け直すと「未確認」から始まる', async ({ browser, page }) => {

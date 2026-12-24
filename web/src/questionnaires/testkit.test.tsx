@@ -131,6 +131,8 @@ export type Server = {
   suspectedSame: boolean
   /** 先に答える口。undefined ならふつうの応答。 */
   first: (call: Call) => Answer
+  /** ふつうの応答（first で、処理だけを済ませて応答を失わせるときに使う）。 */
+  readonly answer: (call: Call) => Answer
   readonly calls: Call[]
 }
 
@@ -150,9 +152,11 @@ function allergies(patientId: string): Json {
 export function serve(start: Partial<Record<EncounterKey, Json | null>> = {}): Server {
   const at = Object.fromEntries((Object.keys(visits) as EncounterKey[]).map((e) => [e, { questionnaire: start[e] ?? null, unlinked: [] as Json[] }])) as Server['at']
   const server: Server = {
-    at, histories: {}, unlinkedList: [], unlinkedDetail: {}, misfiled: [], items, status: 'in_examination', reasonRequired: false, suspectedSame: false, first: () => undefined, calls: [],
+    at, histories: {}, unlinkedList: [], unlinkedDetail: {}, misfiled: [], items, status: 'in_examination', reasonRequired: false, suspectedSame: false, first: () => undefined, answer: (call) => respond(call), calls: [],
   }
   let sequence = 0
+  /** 6.2a の口で通った送信（requestId ごと）。同じ送信には同じ組を返す。 */
+  const firstImages = new Map<string, { sent: string; raw: unknown; made: Json }>()
   const linked = (questionnaireId: string) => (Object.keys(visits) as EncounterKey[]).find((e) => at[e].questionnaire?.questionnaireId === questionnaireId)
   const identityLinks = (id: PersonId): Json[] => (server.suspectedSame && id !== 'p-3' ? [{ linkId: 'l-1', otherPatient: people[id === 'p-1' ? 'p-2' : 'p-1'], reason: '試験', createdAt: jst('09:00'), createdBy: clerk, removal: null }] : [])
   const detail = (id: PersonId): Json => ({
@@ -233,6 +237,26 @@ export function serve(start: Partial<Record<EncounterKey, Json | null>> = {}): S
       const questionnaireId = `q-new-${++sequence}`
       at[e].questionnaire = questionnaire(questionnaireId, null, { changeNumber: 1, lastChangeKind: 'linked' })
       return reply({ questionnaireId, changeNumber: 1 }, 201)
+    }
+    // 問診のない受付への最初の添付：作成と添付が1つの要求（6.2a。照合 → 冪等キー → 取消 → 既にある問診の順）
+    m = /^\/api\/encounters\/(e-[1234])\/questionnaires\/images$/.exec(path)
+    if (m && method === 'POST') {
+      const e = m[1] as EncounterKey
+      const live = at[e].questionnaire
+      const requestId = query.get('requestId')
+      if (requestId === null || !['questionnaire', 'brought_document'].includes(query.get('kind') ?? '') || !(c.raw instanceof File)) return problem(400, 'questionnaire-image-query-invalid')
+      if (query.get('patientId') !== visits[e].patientId) return problem(409, 'questionnaire-context-mismatch')
+      const sent = `${path}?${String(query)}`
+      const prior = firstImages.get(requestId)
+      if (prior !== undefined) return prior.sent === sent && prior.raw === c.raw ? reply(prior.made) : problem(409, 'request-id-reused')
+      if (server.status === 'cancelled') return problem(409, 'encounter-cancelled')
+      if (live !== null) return problem(409, 'encounter-has-questionnaire', { questionnaireId: live.questionnaireId })
+      const questionnaireId = `q-new-${++sequence}`
+      const imageId = `img-new-${++sequence}`
+      at[e].questionnaire = questionnaire(questionnaireId, null, { changeNumber: 2, images: [image(imageId, { kind: query.get('kind'), attachedAt: jst('10:06') })], lastChangeKind: 'image_attached', lastChangedAt: jst('10:06') })
+      const made = { questionnaireId, imageId, changeNumber: 2, width: 1240, height: 1754, mediaType: 'image/png' }
+      firstImages.set(requestId, { sent, raw: c.raw, made })
+      return reply(made, 201)
     }
     m = /^\/api\/encounters\/(e-[1234])\/questionnaire-links$/.exec(path)
     if (m && method === 'POST') {
@@ -450,12 +474,20 @@ export const footButton = (name: string): HTMLButtonElement => {
 }
 export const save = () => fireEvent.click(footButton('書き写しを保存する'))
 
-/** 画像の選びで n 枚目を画像の枠に出し、読み込み終えるまで（jsdom は画像を読み込まないので load を起こす）。 */
+/**
+ * 画像の選びで n 枚目を画像の枠に出し、読み込み終えるまで（jsdom は画像を読み込まないので load を起こす）。
+ * 見出しは問診の読みより先に出てよいので、n 枚目の選びのボタンか、n 枚目の画像そのものが出るまで待ってから選ぶ（待たないと、選ばないまま画像を待って落ちる）。
+ */
 export async function look(n: number, within_: HTMLElement = document.body): Promise<void> {
-  const pick = within(within_).queryByRole('group', { name: '画像の選び' })
-  const button = pick === null ? null : within(pick).queryByRole('button', { name: new RegExp(`${n}枚目`) })
+  const name = new RegExp(`${n}枚目`)
+  const pick = () => {
+    const pickers = within(within_).queryByRole('group', { name: '画像の選び' })
+    return pickers === null ? null : within(pickers).queryByRole('button', { name })
+  }
+  await waitFor(() => expect(pick() ?? within(within_).queryByRole('img', { name }), `${n}枚目の選びも画像も出ない`).not.toBeNull())
+  const button = pick()
   if (button !== null && button.getAttribute('aria-pressed') !== 'true') fireEvent.click(button)
-  fireEvent.load(await within(within_).findByRole('img', { name: new RegExp(`${n}枚目`) }))
+  fireEvent.load(await within(within_).findByRole('img', { name }))
   await act(async () => {})
 }
 /** 確認済みにする窓を開く（見出しは問診の読みより先に出るので、読み終えて押せるようになるまで待つ）。 */
@@ -512,5 +544,43 @@ if (expect.getState().testPath?.endsWith('testkit.test.tsx') === true)
       expect(server.at['e-1'].questionnaire).toMatchObject({ confirmation: { state: 'unconfirmed' } })
       expect((await call('POST', path, right)).status).toBe(201)
       expect(server.at['e-1'].questionnaire).toMatchObject({ confirmation: { state: 'confirmed' } })
+    })
+
+    it('最初の添付の口は、別の患者・違う中身の同じ requestId・既に問診のある受付を断り、何も変えない。同じ送信には同じ組を返す', async () => {
+      const server = serve({ 'e-2': questionnaire('q-2', penicillin) })
+      const file = new File([new Uint8Array(10)], 'scan.png', { type: 'image/png' })
+      const send = async (e: EncounterKey, patientId: string, requestId: string, raw = file, kind = 'questionnaire') => {
+        const r = await fetch(`/api/encounters/${e}/questionnaires/images?${String(new URLSearchParams({ patientId, kind, requestId }))}`, { method: 'POST', body: raw })
+        return { status: r.status, json: (await r.json()) as Json }
+      }
+      const reused = { status: 409, json: { type: 'urn:zero:problem:request-id-reused' } }
+      expect(await send('e-1', 'p-2', 'r-1')).toMatchObject({ status: 409, json: { type: mismatch.type } })
+      expect(server.at['e-1'].questionnaire).toBeNull()
+      const made = await send('e-1', 'p-1', 'r-1')
+      expect(made).toMatchObject({ status: 201, json: { changeNumber: 2 } })
+      expect(await send('e-1', 'p-1', 'r-1')).toEqual({ status: 200, json: made.json })
+      expect(await send('e-1', 'p-1', 'r-1', new File([new Uint8Array(11)], 'scan.png', { type: 'image/png' }))).toMatchObject(reused)
+      expect(await send('e-1', 'p-1', 'r-1', file, 'brought_document')).toMatchObject(reused)
+      expect(await send('e-2', 'p-2', 'r-2')).toMatchObject({ status: 409, json: { type: 'urn:zero:problem:encounter-has-questionnaire', questionnaireId: 'q-2' } })
+      expect(server.at['e-1'].questionnaire).toMatchObject({ questionnaireId: made.json.questionnaireId, changeNumber: 2, images: [{ imageId: made.json.imageId }] })
+      expect(server.at['e-2'].questionnaire).toEqual(questionnaire('q-2', penicillin))
+    })
+  })
+
+if (expect.getState().testPath?.endsWith('testkit.test.tsx') === true)
+  describe('試験の部品：look は、見出しが先に出て読みが遅れても、選びのボタンが出るのを待ってから選ぶ', () => {
+    it('問診の読みが、見出しの後に遅れて届いても、2枚目を出して見た扱いにする', async () => {
+      const server = serve({ 'e-1': questionnaire('q-1', penicillin, { images: [image('img-a'), image('img-b')] }) })
+      const held = holder()
+      server.first = (c) => (c.path === '/api/encounters/e-1/questionnaire' ? held.hold(c) : undefined)
+      show(asClerk)
+      await openQuestionnaire('e-1')
+      await waitFor(() => expect(held.pending).toHaveLength(1))
+      const looking = look(2)
+      await new Promise((r) => setTimeout(r, 300))
+      expect(shownImages()).toEqual([])
+      await held.deliver(0, (c) => server.answer(c) as Response)
+      await looking
+      expect(shownImages()).toEqual(['img-b'])
     })
   })

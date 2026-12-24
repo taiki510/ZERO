@@ -171,6 +171,8 @@ describe('V-QI-05・HZ-007：書き込みの応答が、患者を切り替えた
     // 送信中の窓は閉じられない作りもあるので、窓が残っていても左の列から移る操作で確かめる
     await act(async () => fireEvent.click(nav().getByRole('button', { name: '受付一覧', hidden: true })))
     await openQuestionnaire('e-2')
+    // 見出しは読みより先に出てよいので、P2 の問診が出てから届ける
+    await waitFor(() => expect(allergyDetail()).toBe('架空軟膏Z（かぶれ）'))
     await held.deliver(0, () => reply({ confirmedThroughChangeNumber: 3, changeNumber: 3 }, 201))
     expect(state().textContent).toContain('未確認')
     expect(screen.queryByText(/確認済み：/)).toBeNull()

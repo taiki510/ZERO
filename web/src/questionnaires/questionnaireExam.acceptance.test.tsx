@@ -90,6 +90,28 @@ describe('V-QI-02・HZ-610：まとまりと処方の面でも、未入力を「
   })
 })
 
+describe('HZ-610（17.6・17.8・17.9）：画像も書き写しもない問診を、紙の問診票が確認待ちであるとも、アレルギーが未入力であるとも読ませない', () => {
+  it('未確認で中身がない：まとまりは「問診票（中身なし）」で、「未確認」「未入力」が出ず、処方の面に申告の行が出ない', async () => {
+    serve({ 'e-1': questionnaire('q-1', null) })
+    show(asDoctor)
+    const area = await openExam('e-1')
+    await waitFor(() => expect(area.textContent).toContain('問診票（中身なし）'))
+    for (const text of ['未確認', '未入力', 'この受付に問診はありません']) expect(area.textContent).not.toContain(text)
+    expect(declared()).toBeNull()
+  })
+
+  it('対になる場合：画像が1枚あれば、書き写しがなくても「未確認」「アレルギー 未入力」が両方の面に出る', async () => {
+    serve({ 'e-1': questionnaire('q-1', null, { images: [image('img-a')] }) })
+    show(asDoctor)
+    const area = await openExam('e-1')
+    await waitFor(() => expect(area.textContent).toContain('未確認'))
+    expect(segment(area, 'アレルギー（申告）')).toContain('未入力')
+    expect(area.textContent).not.toContain('中身なし')
+    expect(declared()).toMatch(/アレルギー\s*未入力/)
+    expect(declared()).toContain('未確認')
+  })
+})
+
 describe('V-QI-04・HZ-614：処方の面の申告の行を出す条件（17.9 の表の行ごと）', () => {
   const was = (answers: Json[]) => confirmation('changed-after-confirmation', 2, answers)
   const same = (answers: Json[]) => confirmation('confirmed', 3, answers)
