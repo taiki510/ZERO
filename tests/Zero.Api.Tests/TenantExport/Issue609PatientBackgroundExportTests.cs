@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 細工した書き出しを拒む試験（PB-5）は <see cref="Issue609PatientBackgroundTamperTests"/>。
 /// </summary>
 [Trait("Issue", "609")]
-[Trait("Status", "Pending")]
 public sealed class Issue609PatientBackgroundExportTests : Issue609PatientBackgroundExportTestBase
 {
     private static readonly string[] Common =

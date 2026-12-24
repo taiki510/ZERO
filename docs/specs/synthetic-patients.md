@@ -59,11 +59,11 @@ C を選ぶ。部品の決まり：
 | 案 | 良い点 | 悪い点 |
 | --- | --- | --- |
 | A. 既存の架空の医事職員 `dev-clerk` として登録 | 足すものがない | 画面の「登録した職員」と監査ログで、生成したものと担当が手で登録したものの見分けがつかない |
-| **B. 生成専用の架空の職員 `dev-generator`（表示名「架空 データ生成」、職種は医事職員）として登録（選ぶ）** | 登録した職員と監査ログの操作した利用者が、生成したことの印になる（NFR-020 の1の印の2つ目）。医事職員は `patient.register` を持つので、書き出し・取り込みの「その時点で権限を持つ職員か」の確かめ（`tenant-export.md` の `role.not_held_at_time`）とも食い違わない | 職員を1人足す |
+| **B. 生成専用の架空の職員 `dev-generator`（表示名「架空 データ生成」、職種は医事職員と看護師）として登録（選ぶ）** | 登録した職員と監査ログの操作した利用者が、生成したことの印になる（NFR-020 の1の印の2つ目）。医事職員は `patient.register`、看護師は `allergy.record`・`allergy.record.food` を持つので（看護師は #609 で足した。`tenant-export.md` 30.7）、書き出し・取り込みの「その時点で権限を持つ職員か」の確かめ（`tenant-export.md` の `role.not_held_at_time`）とも食い違わない | 職員を1人足す |
 
 B を選ぶ。
 
-- `dev-generator` は Zero.Api の `DevelopmentSeed` が、なければ作る（`AccessModule.CreateDevelopmentUserAsync`）。パスワードと二要素の鍵は、その都度作る乱数で、どこにも出さない（誰もログインできない職員にする）。`DevelopmentSeed.AllUsers`（ログインできる架空の利用者の一覧。`scripts/dev-app.sh` の説明と照合する試験がある）には入れない。
+- `dev-generator` は Zero.Api の `DevelopmentSeed` が、なければ作る（`AccessModule.CreateDevelopmentUserAsync`）。すでにある開発用 DB の `dev-generator` は医事職員だけのまま直さないので、その DB の書き出しは、アレルギーの行が `role.not_held_at_time` で取り込めない。書き出しを試すときは DB を作り直す。パスワードと二要素の鍵は、その都度作る乱数で、どこにも出さない（誰もログインできない職員にする）。`DevelopmentSeed.AllUsers`（ログインできる架空の利用者の一覧。`scripts/dev-app.sh` の説明と照合する試験がある）には入れない。
 - 生成器の `ICurrentUser` の実装 `SyntheticDataActor` は、`IsAuthenticated = true`、渡された利用者ID・職員ID、`SessionId = null` を返す。生成器の scope の中だけで使い、DI の外に出さない。
 
 ### 3.3 種と決定性（「同じ種なら同じデータ」）

@@ -157,7 +157,10 @@ internal sealed partial class PatientsPortableSection(IUnitOfWork unitOfWork, IT
     public string Section => "patients";
 
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
-        [Patient, Counter, Demographics, Dismissed, Acknowledgement, Link, LinkRemoval, Insurance, InsuranceVersion, InsuranceVerification, InsuranceAcknowledgement];
+    [
+        Patient, Counter, Demographics, Dismissed, Acknowledgement, Link, LinkRemoval, Insurance, InsuranceVersion, InsuranceVerification, InsuranceAcknowledgement,
+        BackgroundEntry, AllergyVersion, MedicalHistoryVersion, OutsideMedicationVersion, BackgroundSectionEvent,
+    ];
 
     public IReadOnlyList<PortableNotice> Notices => _notices;
 
@@ -174,6 +177,7 @@ internal sealed partial class PatientsPortableSection(IUnitOfWork unitOfWork, IT
         await Write(writer, Link, "SELECT id, patient_low, patient_high, generation, reason, created_at, created_by FROM patients.identity_link WHERE tenant_id = @tenant ORDER BY id", cancellationToken);
         await Write(writer, LinkRemoval, "SELECT link_id, reason, removed_at, removed_by FROM patients.identity_link_removal WHERE tenant_id = @tenant ORDER BY link_id", cancellationToken);
         await ExportInsuranceAsync(writer, cancellationToken);
+        await ExportBackgroundAsync(writer, cancellationToken);
     }
 
     public Task ValidateAsync(IPortableReader reader, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -280,6 +284,7 @@ internal sealed partial class PatientsPortableSection(IUnitOfWork unitOfWork, IT
         }
 
         var insurance = ValidateInsurance(reader, patients.Keys.ToHashSet(), staffUses);
+        var background = ValidateBackground(reader, patients.Keys.ToHashSet(), staffUses);
 
         await staffCheck.RequireAllAsync(staffUses, cancellationToken);
 
@@ -347,6 +352,7 @@ internal sealed partial class PatientsPortableSection(IUnitOfWork unitOfWork, IT
         }
 
         await InsertInsuranceAsync(reader, insurance, cancellationToken);
+        await InsertBackgroundAsync(background, cancellationToken);
     }
 
     private static DateTimeOffset At(DateTime utc) => new(utc, TimeSpan.Zero);

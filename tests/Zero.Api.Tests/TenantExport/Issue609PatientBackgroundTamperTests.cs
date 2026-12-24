@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 符号が2つ以上ありうる細工（知らない changeKind・eventKind・status、版1の endedPeriod など）と、JSON で書けない対になっていないサロゲートは入れていない。
 /// </summary>
 [Trait("Issue", "609")]
-[Trait("Status", "Pending")]
 [Trait("Req", "PB-5")]
 public sealed class Issue609PatientBackgroundTamperTests : Issue609PatientBackgroundExportTestBase
 {
