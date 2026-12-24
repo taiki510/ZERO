@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Orders;
 public sealed class Issue1071DraftNumbersAcceptanceTests : Issue1071Base
 {
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-405-1")]
     [Trait("Hazard", "HZ-136")]
     [InlineData("save")]
@@ -44,7 +43,6 @@ public sealed class Issue1071DraftNumbersAcceptanceTests : Issue1071Base
     }
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-405-1")]
     [Trait("Hazard", "HZ-136")]
     [InlineData("save")]
@@ -75,7 +73,6 @@ public sealed class Issue1071DraftNumbersAcceptanceTests : Issue1071Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-405-1")]
     [Trait("Hazard", "HZ-136")]
     public async Task E1c_the_first_draft_of_a_new_prescription_is_also_named_by_version_and_attempt()
@@ -96,7 +93,6 @@ public sealed class Issue1071DraftNumbersAcceptanceTests : Issue1071Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-405-1")]
     public async Task E1d_malformed_numbers_are_400_and_write_nothing()
     {
@@ -123,7 +119,6 @@ public sealed class Issue1071DraftNumbersAcceptanceTests : Issue1071Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-405-1")]
     [Trait("Hazard", "HZ-136")]
     public async Task E1e_resending_the_same_finalize_after_version_three_was_started_returns_the_first_result_and_never_finalizes_version_three()
@@ -146,7 +141,6 @@ public sealed class Issue1071DraftNumbersAcceptanceTests : Issue1071Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-405-1")]
     [Trait("Hazard", "HZ-136")]
     [Trait("Hazard", "HZ-011")]

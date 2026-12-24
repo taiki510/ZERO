@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Orders;
 public sealed class Issue1071ListsAcceptanceTests : Issue1071Base
 {
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-405-1")]
     [Trait("Hazard", "HZ-136")]
     public async Task L1_the_order_of_finalized_prescriptions_stays_the_order_of_their_first_finalization_after_corrections_and_a_cancellation()
@@ -39,7 +38,6 @@ public sealed class Issue1071ListsAcceptanceTests : Issue1071Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-405-1")]
     public async Task L2_the_prescription_list_of_an_encounter_tells_who_is_reading_it()
     {
@@ -57,7 +55,6 @@ public sealed class Issue1071ListsAcceptanceTests : Issue1071Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-405-1")]
     [Trait("Hazard", "HZ-140")]
     [Trait("Hazard", "HZ-141")]
@@ -81,7 +78,6 @@ public sealed class Issue1071ListsAcceptanceTests : Issue1071Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-405-1")]
     [Trait("Hazard", "HZ-141")]
     [Trait("Hazard", "HZ-011")]

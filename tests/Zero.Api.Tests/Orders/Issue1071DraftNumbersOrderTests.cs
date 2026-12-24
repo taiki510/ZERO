@@ -21,7 +21,6 @@ public sealed class Issue1071DraftNumbersOrderTests : Issue1071Base
     private sealed record Seen(Correction Draft, string Amount);
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-405-1")]
     [Trait("Hazard", "HZ-136")]
     [InlineData(5)]
