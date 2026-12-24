@@ -370,7 +370,7 @@ export function LabLinkScreen({ reportId, onBack, onOpenReport, onLinked, onChan
             </NoticeArea>
           )}
           {detail !== null && (
-            <div className={`${styles.columns} ${styles.compareColumns}`}>
+            <div className={`${styles.columns} ${patient !== null ? styles.compareColumns : styles.searchColumns}`}>
               <Panel
                 title="結果の側と選んだ患者を比べる"
                 variant="card"

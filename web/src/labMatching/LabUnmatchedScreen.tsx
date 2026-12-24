@@ -144,7 +144,7 @@ export function LabUnmatchedScreen({ searched, onBackToTask, linked, onLink, onO
     },
     { key: 'birth', header: '生年月日', noWrap: true, numeric: true, cell: (r) => (r.subject.birthDate !== '' ? formatDate(r.subject.birthDate) : '（なし）') },
     { key: 'sex', header: '性別', noWrap: true, cell: (r) => fileSexText(r.subject.sex) },
-    { key: 'number', header: '患者ID', cell: (r) => (r.subject.patientNumber !== null ? <span className={`${styles.mono} ${styles.breakAll}`}>{r.subject.patientNumber}</span> : '（なし）') },
+    { key: 'number', header: '患者ID', cell: (r) => (r.subject.patientNumber !== null ? <span className={`${styles.mono} ${styles.breakAll}`}>{r.subject.patientNumber}</span> : <span className={styles.nowrap}>（なし）</span>) },
     {
       key: 'test',
       header: '検査',
@@ -305,7 +305,7 @@ function SelectedRow({ row }: { row: UnmatchedRow }) {
     <>
       <span>
         選んだ行：ファイルの氏名 <strong>{s.name !== '' ? s.name : notWritten}</strong>
-        {s.nameKana !== '' && `（${s.nameKana}）`}　<span className={styles.mono}>{s.birthDate !== '' ? formatDate(s.birthDate) : '生年月日なし'}</span>　{fileSexText(s.sex)}　採取 {monthDay(row.collectedOn)}　
+        {s.nameKana !== '' && `（${s.nameKana}）`}　<span className={styles.mono}>{s.birthDate !== '' ? formatDate(s.birthDate) : '生年月日なし'}</span>　{fileSexText(s.sex)}　採取 {monthDay(row.collectedOn)}{'　'}
         {itemsText(row.itemNames)}　受付番号 <span className={`${styles.mono} ${styles.breakAll}`}>{row.accessionNo}</span>
       </span>
       {row.hasUrgentFlag && <span className={styles.block}>{urgentAdvice}</span>}

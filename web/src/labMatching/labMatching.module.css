@@ -128,6 +128,7 @@
 
 /* 知らせの上下の余白は、置き場の間隔だけにする（低い画面で、比べた表・一覧の行を押し下げない） */
 .notices.notices > *,
+.card.card > *,
 .gap.gap > * {
   margin-top: 0;
   margin-bottom: 0;
@@ -241,6 +242,11 @@
 /* 比べる表の側を広くする（患者の欄を折り返さず、違う欄の注意までを低い画面でも見せる） */
 .compareColumns {
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+}
+
+/* 患者を探す間は、検索の結果（患者ID・氏名・生年月日・選ぶ操作）の側を広くする */
+.searchColumns {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
 }
 
 .gap {
@@ -388,7 +394,12 @@
 
 .kv dd {
   margin: 0;
+  font-family: var(--zero-font-sans);
   overflow-wrap: anywhere;
+}
+
+.kv dd.mono {
+  font-family: var(--zero-font-mono);
 }
 
 .patient {

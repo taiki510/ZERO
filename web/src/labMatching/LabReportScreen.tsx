@@ -248,7 +248,8 @@ function PatientLine({ patient: p }: { patient: LinkedPatient }) {
       <strong>
         <PatientNumber value={p.patientNumber} />
       </strong>
-      　{formatBirth(p.birthDate, p.age)}　{sexLabels[p.sex]}
+      {/* 改行のそばの全角の空白は組み立てで消えるので、文字として書く（患者IDと生年月日がつながらないように） */}
+      {`　${formatBirth(p.birthDate, p.age)}　${sexLabels[p.sex]}`}
     </p>
   )
 }
