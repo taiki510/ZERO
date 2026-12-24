@@ -180,7 +180,7 @@ public sealed class Issue546QuestionnaireFirstImageTests : Issue546Questionnaire
 
     [Fact]
     [Trait("Req", "REQ-102")]
-    [Trait("Hazard", "HZ-607")]
+    [Trait("Hazard", "HZ-601")]
     public async Task QI10_6_2a_resending_returns_the_same_pair_even_after_the_questionnaire_was_unlinked_and_the_encounter_cancelled_and_a_changed_request_is_409()
     {
         var w = await WorldAsync();
