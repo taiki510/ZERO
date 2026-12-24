@@ -19,10 +19,23 @@
 
 .head {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: var(--zero-space-1) var(--zero-space-4);
   border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+/* 長い氏名や前の確認が入っても、［戻る］は右の端の同じ場所に残す */
+.headText {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--zero-space-4);
+}
+
+.head > button {
+  flex: none;
 }
 
 .foot {
@@ -130,6 +143,11 @@
   padding: var(--zero-space-2) var(--zero-space-3);
 }
 
+.paneBody > p,
+.imageBody > p {
+  margin: 0;
+}
+
 /* 画像の枠が、患者の帯と操作の残りの高さを使う（V-QI-01：1366×660 でも 160px を下回らない） */
 .imageBody {
   flex: 1 1 0;
@@ -218,6 +236,7 @@
 
 .picker .pick {
   display: grid;
+  align-content: start;
   justify-items: start;
   gap: 0;
   min-height: 0;
@@ -379,6 +398,7 @@
 
 .lineRow dd {
   margin: 0;
+  font-family: inherit;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -509,10 +529,10 @@
 /* 処方の面：台帳のアレルギーの文と同じ行の右に、枠1px・色なしで置く（17.9） */
 .declared {
   flex: 1 1 18em;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0 var(--zero-space-2);
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: var(--zero-space-half);
   min-width: 0;
   margin: 0;
   padding: var(--zero-space-half) var(--zero-space-2);
@@ -522,6 +542,17 @@
   font-size: var(--zero-font-size-sub);
   line-height: var(--zero-line-height-dense);
   overflow-wrap: anywhere;
+}
+
+.declaredState {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--zero-space-2);
+}
+
+.nowrap {
+  white-space: nowrap;
 }
 
 /* ---- 窓 ---- */

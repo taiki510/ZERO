@@ -232,7 +232,7 @@ export function RemoveDialog({ patient, operation, onCheck, onClose, image, n, s
               </fieldset>
             )}
             <TextField
-              label={reasonKind === 'other' ? '理由の文（必須。200字まで）' : '理由の文（200字まで）'} value={reason} disabled={locked} error={reasonTooLong(reason)} className={styles.wideInput}
+              label={reasonKind === 'other' ? '理由の文（必須。200字まで）' : '理由の文（200字まで）'} value={reason} disabled={locked} error={reasonTooLong(reason)} fill className={styles.wideInput}
               hint="ほかの患者の氏名は書かないでください。この患者の画面に残ります。" onChange={(e) => setReason(e.target.value)}
             />
           </div>
@@ -268,7 +268,7 @@ export function UnlinkDialog({ patient, operation, onCheck, onClose, q, receptio
           <div className={styles.lineRow}><dt>確認の状態</dt><dd><ConfirmationLabel confirmation={q.confirmation} /></dd></div>
         </dl>
         <TextField
-          label="理由（必須。200字まで）" value={reason} disabled={locked} error={reasonTooLong(reason)} className={styles.wideInput} hint="ほかの患者の氏名は書かないでください。この患者の画面に残ります。"
+          label="理由（必須。200字まで）" value={reason} disabled={locked} error={reasonTooLong(reason)} fill className={styles.wideInput} hint="ほかの患者の氏名は書かないでください。この患者の画面に残ります。"
           onChange={(e) => setReason(e.target.value)}
         />
         <fieldset className={styles.reasons} disabled={locked}>

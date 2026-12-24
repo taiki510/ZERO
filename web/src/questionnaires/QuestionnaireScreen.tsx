@@ -6,7 +6,7 @@ import { staffName, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { fetchEncounter, type EncounterDetail } from '../reception/api'
-import { Button, Notice, PatientNumber, TextField, type NoticeKind } from '../ui'
+import { Button, Notice, PatientNumber, TextField, ZeroLook, type NoticeKind } from '../ui'
 import { formatDateOf, formatDateTime, formatTime } from '../ui/format'
 import {
   attachImage, confirmQuestionnaire, createQuestionnaire, imageUrl, linkQuestionnaire, readHistory, readItems, removeImage, saveEntry, standardOrder, transferImage, unlinkQuestionnaire,
@@ -584,6 +584,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   )
   const head = (
     <header className={styles.head}>
+      <div className={styles.headText}>
       {reading && !slow ? (
         <p className={styles.title}>{title}</p>
       ) : (
@@ -593,11 +594,12 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
       )}
       <span>{receptionText}</span>
       {q !== null && !blocked && (
-        <span role="region" aria-label="確認の状態">
+        <section aria-label="確認の状態" className={styles.line}>
           <ConfirmationLabel confirmation={q.confirmation} />
-        </span>
+          <ConfirmerLine confirmation={q.confirmation} />
+        </section>
       )}
-      <span className={styles.spacer} />
+      </div>
       <Button onClick={onBack}>{fromNutrition ? '栄養指導の一覧に戻る' : '受付一覧に戻る'}</Button>
     </header>
   )
@@ -606,12 +608,16 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
       読み直す
     </Button>
   )
-  const shell = (body: ReactNode, foot?: ReactNode) => (
-    <section aria-label="問診" className={styles.screen}>
-      {head}
-      {body}
-      {foot}
-    </section>
+  // 窓は面の中に置く：本体（mainWork）は最後の子に残りの高さを渡すので、面の隣に窓を置くと、窓を開いた間だけ面がつぶれる
+  const shell = (body: ReactNode, foot?: ReactNode, dialogs?: ReactNode) => (
+    <ZeroLook>
+      <section aria-label="問診" className={styles.screen}>
+        {head}
+        {body}
+        {foot}
+        {dialogs}
+      </section>
+    </ZeroLook>
   )
   if (blocked) {
     return shell(
@@ -774,7 +780,6 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
         {q === null && detached === null && <p>{canWrite ? '書き写しの欄は、問診を始めると出ます。' : '書き写しはありません。'}</p>}
         {q !== null && (
           <>
-            <ConfirmerLine confirmation={q.confirmation} />
             <TimingMark q={q} />
             <ChangesBox q={q} history={history} />
             {historyOpen && (
@@ -814,7 +819,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
               )
             })}
             {needsReason && editable && (
-              <TextField label="直す理由（確認済みの問診を直すとき必須。200字まで）" value={reason} disabled={locked} error={reasonError} className={styles.wideInput} onChange={(e) => setReason(e.target.value)} />
+              <TextField label="直す理由（確認済みの問診を直すとき必須。200字まで）" value={reason} disabled={locked} error={reasonError} fill className={styles.wideInput} onChange={(e) => setReason(e.target.value)} />
             )}
           </>
         )}
@@ -839,18 +844,16 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   )
 
   const common = { patient, operation, onCheck: check, onClose: operation === null ? () => setDialog(null) : closeDialog }
-  return (
+  return shell(
     <>
-      {shell(
-        <>
-          {top}
-          <div className={styles.grid}>
-            {imagePane}
-            {entryPane}
-          </div>
-        </>,
-        foot,
-      )}
+      {top}
+      <div className={styles.grid}>
+        {imagePane}
+        {entryPane}
+      </div>
+    </>,
+    foot,
+    <>
       {dialog?.kind === 'confirm' && <ConfirmDialog {...common} q={dialog.q} history={dialog.history} notice={dialog.notice} seen={seenIds} receptionText={receptionText} me={me} onConfirm={() => confirm(dialog.q)} />}
       {dialog?.kind === 'remove' && (
         <RemoveDialog {...common} image={dialog.image} n={dialog.n} src={image?.imageId === dialog.image.imageId ? shownSrc : null} last={dialog.last} onRemove={(v) => remove(dialog.q, dialog.image.imageId, v)} onUnlink={() => setDialog({ kind: 'unlink', q: dialog.q })} />
@@ -858,7 +861,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
       {dialog?.kind === 'unlink' && <UnlinkDialog {...common} q={dialog.q} receptionText={receptionText} unsaved={dirty} onUnlink={(v) => unlink(dialog.q, v)} />}
       {dialog?.kind === 'link' && <LinkDialog {...common} receptionText={receptionText} reload={dialog.reload} notice={dialog.notice} onLink={link} />}
       {dialog?.kind === 'transfer' && <TransferDialog {...common} receptionText={receptionText} onTransfer={(id) => transfer(dialog.q, id)} />}
-    </>
+    </>,
   )
 }
 const noneSeen: ReadonlySet<string> = new Set()

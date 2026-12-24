@@ -3,14 +3,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { type PatientDetail } from '../patients/api'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, Notice, PatientNumber, StateLabel } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, Notice, PatientNumber, StateLabel, ZeroLook } from '../ui'
 import { formatTime } from '../ui/format'
 import { imageUrl, readHistory, type Questionnaire, type Target } from './api'
 import type { HistoryView } from './fields'
 import { ImageViewer } from './ImageViewer'
 import { ChangesBox, ConfirmationLabel, ConfirmerLine, EntryRead, StaleNotice, TimingMark } from './Parts'
 import styles from './questionnaire.module.css'
-import { blockedText, confirmedValue, failedText, mismatch, previousValue, standardValue, unanswered } from './text'
+import { blockedText, failedText, mismatch, presenceText, previousValue, standardValue, unanswered } from './text'
 import type { QuestionnaireReader } from './useQuestionnaireRead'
 
 const rows = [
@@ -116,6 +116,7 @@ function QuestionnaireDialog({ q: current, target, patient, receptionText, onClo
     }
   }, [q, patientId, encounterId, accessReason])
   return (
+    <ZeroLook>
     <Dialog title="問診票を見る" onCancel={onClose} initialFocus={closeRef} wide>
       <DialogPatient name={patient.name} nameKana={patient.nameKana} patientNumber={<PatientNumber value={patient.patientNumber} />} birth={formatBirth(patient.birthDate, patient.age)} sex={sexLabels[patient.sex]} />
       <DialogContext>
@@ -138,6 +139,7 @@ function QuestionnaireDialog({ q: current, target, patient, receptionText, onClo
       </DialogBody>
       <DialogActions cancel={<Button ref={closeRef} onClick={onClose}>閉じる</Button>} action={onOpenScreen === undefined ? null : <Button onClick={() => { onClose(); onOpenScreen() }}>問診の画面を開く</Button>} />
     </Dialog>
+    </ZeroLook>
   )
 }
 
@@ -158,9 +160,12 @@ export function DeclaredAllergy({ reader }: { reader: QuestionnaireReader }) {
   return (
     <p className={styles.declared}>
       <span><b>患者の申告：</b>アレルギー　{value === unanswered ? <span className={styles.unanswered}>{unanswered}</span> : (value ?? mismatch)}</span>
-      <ConfirmationLabel confirmation={q.confirmation} />
-      {worthy && <span>確認済みの時点は {confirmedValue(before.before)}</span>}
-      {view.staleAt !== null && <StateLabel kind="plain">古い表示</StateLabel>}
+      <span className={styles.declaredState}>
+        <ConfirmationLabel confirmation={q.confirmation} />
+        {/* 中身は左の面のまとまりに出す。ここは2段に収める（17.9） */}
+        {worthy && <span>確認済みの時点は {before.before.presence === null ? before.text : presenceText[before.before.presence]}</span>}
+        {view.staleAt !== null && <StateLabel kind="plain">古い表示</StateLabel>}
+      </span>
     </p>
   )
 }

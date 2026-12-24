@@ -89,7 +89,7 @@ function ChangesTable({ d }: { d: Difference }) {
             <th scope="col">項目</th>
             <th scope="col">確認済みの時点（{versionText(d.beforeVersion)}）</th>
             <th scope="col">今（{versionText(d.nowVersion)}）</th>
-            <th scope="col">変わったか</th>
+            <th scope="col" className={styles.nowrap}>変わったか</th>
           </tr>
         </thead>
         <tbody>
@@ -98,7 +98,7 @@ function ChangesTable({ d }: { d: Difference }) {
               <th scope="row">{l.name}</th>
               <td>{l.before}</td>
               <td className={styles.strong}>{l.now}</td>
-              <td className={styles.strong}>変わった</td>
+              <td className={`${styles.strong} ${styles.nowrap}`}>変わった</td>
             </tr>
           ))}
         </tbody>
@@ -267,7 +267,7 @@ export function EntryField({ field, value, saved, disabled, onChange, onSave }: 
             <span className={styles.unanswered}>未入力（まだ書き写していません）</span>
           )}
         </div>
-        <TextField label={`${field.name}の詳細`} labelHidden value={value.text} disabled={disabled} error={error} onChange={(e) => onChange({ ...value, text: e.target.value })} onKeyDown={enter} className={styles.wideInput} />
+        <TextField label={`${field.name}の詳細`} labelHidden value={value.text} disabled={disabled} error={error} onChange={(e) => onChange({ ...value, text: e.target.value })} onKeyDown={enter} fill className={styles.wideInput} />
         {savedNote}
       </div>
     </div>
