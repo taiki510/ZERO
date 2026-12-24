@@ -563,7 +563,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 
 | 項目 | いつ・誰が決めるか |
 | --- | --- |
-| 「次回の目安」による抽出と、その FHIR での表し方（CarePlan の activity、`proposed` の Appointment など） | 別のチケット（調べてから。M5） |
+| 「次回の目安」による抽出と、その FHIR での表し方（CarePlan の activity、`proposed` の Appointment など） | #561（M5-07）。→ `next-visit-follow-up.md` で決めた：`ServiceRequest`（`intent = plan`）で表し、受診中断の作業の3つ目の理由にする（ADR-0064） |
 | 検査漏れの抽出（F-24） | #562（M5-08）。→ `missed-lab-follow-up.md` で決めた。作業の種類・条件・閉じ方・設定・`extraction_run` の列を足す。4.2・6.4・8.1 に行き先を書いた |
 | 診療科（`serviceType`）での「受診あり」の絞り込み | 本体の診療科のマスタ（M3）と #308 の変換の後に、別のチケット |
 | 夜間の自動の抽出（実行の主体、失敗の知らせ） | M5 の別のチケット |
