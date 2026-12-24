@@ -1,4 +1,6 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Zero.Kernel;
 using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Portability;
@@ -43,6 +45,15 @@ public static class RecordsPortability
         services.AddScoped<IPortableRecordVersionCheck, PortableRecordVersionCheck>(); // 会計連携の栄養指導の明細の確かめ（billing-medical-data.md 12.10。#543）
         services.AddScoped<IPortableNutritionRecordLinks, PortableNutritionRecordLinks>(); // 依頼の側（Orders）の取り込みが確かめる（nutrition-records.md 10節の (A)）
         services.AddScoped<IPortableRecordQuotationCheck, PortableRecordQuotationCheck>(); // 検査結果の側（Orders）の取り込みが引用の出所と写しを確かめる（record-quotations.md 9.3）
+
+        // 文書の取り込みが、差し込んだ予診の値と、様式の欄の測定の項目を照らす（documents.md 11節、#550）。
+        services.AddTenantScopedDbContext<RecordsDbContext>(
+            npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", RecordsModule.Schema),
+            options => options.UseSnakeCaseNamingConvention());
+        services.AddScoped<RecordStore>();
+        services.AddScoped<PreinterviewStore>();
+        services.AddScoped<IQuotablePreinterviewValues, QuotablePreinterviewValues>();
+        services.AddScoped<IMeasurementItemCatalog, MeasurementItemCatalog>();
         return services;
     }
 }

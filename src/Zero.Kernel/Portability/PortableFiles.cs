@@ -342,11 +342,12 @@ public sealed class PortableFolderReader : IPortableReader
     /// outside_medication_entry_version.ndjson・background_section_event.ndjson）を足した（#609、tenant-export.md 30節）。
     /// 32：台帳の登録の確かめの結び付け（care/enrollment.ndjson の confirmedLookupId、care/source_patient_lookup.ndjson の sameKanaCount・sameBirthDateCount・
     /// sameKanaAndBirthDateCount）と、主担当の履歴（care/enrollment_primary_staff_change.ndjson）を足した（#557、care-enrollment.md 8.4、tenant-export.md 17.14）。
+    /// 33：文書の17の表（documents/ の様式5つと文書12）を足した（#550、documents.md 11節、tenant-export.md 31節）。
     /// </summary>
-    public const int CurrentVersion = 32;
+    public const int CurrentVersion = 33;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
