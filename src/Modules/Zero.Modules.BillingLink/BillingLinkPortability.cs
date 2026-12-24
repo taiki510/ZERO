@@ -1887,15 +1887,22 @@ internal sealed partial class BillingLinkPortableSection(
                 cancellationToken, ("request", row.Uuid("id")));
         }
 
-        // 2. 取り込む設定の送信のきっかけが on_physician_finalize なら、いま診察終了で仕事のない受付すべてに、仕事と imported の終わり
-        //    （取り込み先の見つける段が、書き出しの直前に確定した受付を拾って送らないため）。
+        // 2. 取り込む設定の送信のきっかけが on_physician_finalize なら、仕事のない受付に、仕事と imported の終わり
+        //    （取り込み先の見つける段が、書き出しの直前に確定した受付を拾って送らないため）。範囲は見つける段（8.1）と合わせる（#1061、HZ-306）：
+        //    「診察終了」はすべて。「会計待ち」「会計済み」は、確定が設定を変えた時刻以後で、中途データをまだ送っていないものだけ
+        //    （送ってある受付は、取り込み先の見つける段が superseded で終える。送っていない意味の imported を出さない）。
         if (LatestSetting(settings, BillingLinkSettingKeys.SendTrigger) == SendTriggers.OnPhysicianFinalize)
         {
+            var switchedAt = OnFinalizeSince(settings);
+            var withMedicalData = submissions.Values.Where(r => r.Text("kind") == SubmissionKinds.MedicalData)
+                .Select(r => r.Id<EncounterId>("encounterId")).ToHashSet();
             var owner = LatestSetting(settings, BillingLinkSettingKeys.ReceiptVisitOwner) ?? Owners.Zero;
             var withJob = automation.Requests.Select(r => r.Id<EncounterId>("encounterId")).ToHashSet();
-            foreach (var encounter in await encounterCheck.GetExaminationFinishedAsync(cancellationToken))
+            foreach (var encounter in await encounterCheck.GetFinishedAsync(cancellationToken))
             {
-                if (withJob.Contains(encounter.Encounter))
+                if (withJob.Contains(encounter.Encounter)
+                    || (!encounter.ExaminationFinished
+                        && (withMedicalData.Contains(encounter.Encounter) || encounter.RecordFinalizedAt is not { } finalizedAt || finalizedAt < switchedAt)))
                 {
                     continue;
                 }
@@ -1940,6 +1947,27 @@ internal sealed partial class BillingLinkPortableSection(
         && BillingLinkSettingRules.TryParseStored(key, stored, out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String
             ? value.GetString()
             : null;
+
+    /// <summary>
+    /// 取り込む設定で、送信のきっかけを on_physician_finalize に変えた時刻（続けて on_physician_finalize の記録が並ぶときは、その最初の記録の時刻。
+    /// <see cref="AutomationSettings.OnFinalizeSince"/> と同じ決め方。値はすべて読めることを ValidateSettingsAsync で確かめてある）。最新の値がそうでなければ null。
+    /// </summary>
+    private static DateTime? OnFinalizeSince(List<PortableRow> settings)
+    {
+        DateTime? since = null;
+        foreach (var row in settings.Where(r => r.Text("key") == BillingLinkSettingKeys.SendTrigger).OrderByDescending(r => r.Number("revision")))
+        {
+            if (row.NullableText("value") is not { } stored || !BillingLinkSettingRules.TryParseStored(BillingLinkSettingKeys.SendTrigger, stored, out var value)
+                || value.GetString() != SendTriggers.OnPhysicianFinalize)
+            {
+                break;
+            }
+
+            since = row.Timestamp("changedAt");
+        }
+
+        return since;
+    }
 
     /// <summary>主体の種類（版4以下は staff。版5の値は取り込みの確かめ（Actor）で範囲を確かめてある）。</summary>
     private static string KindOf(PortableRow row, string field, int formatVersion) =>
