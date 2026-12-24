@@ -1,0 +1,485 @@
+// #546（問診の画面。リスクA）の実装前の受入テスト：操作の途中で患者を切り替えたとき・取り違えを直す操作が断られたとき
+// （docs/specs/questionnaire-intake.md 6.2・9節・17.1・17.7・17.10・17.11。HZ-006・HZ-007・HZ-601・HZ-607・HZ-608）。
+// PR #1118 の実装前の確かめ（臨床安全）が足りないとした4点。qa が書いた。P1 は架空 春子（受付 E1）、P2 は架空 栄子（受付 E2）。
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import {
+  ack, answer, asClerk, asDoctor, asNurse, callsTo, clerk, disabled, entry, group, holder, image, jst, look, nav, nurse, once, openExam, openQuestionnaire, penicillin, problem, questionnaire, reply, revoked, run, save, segment, serve, show,
+  shownImages, state, strip, unansweredOf, urlsOfImage, type Call, type EncounterKey, type Json, type Server,
+} from './testkit.test'
+
+const p2Answers = [answer('allergies', 'yes', '架空軟膏Z（かぶれ）')]
+const q1 = () => questionnaire('q-1', penicillin, { images: [image('img-p1'), image('img-p1b')] })
+const q2 = () => questionnaire('q-2', p2Answers, { images: [image('img-p2')] })
+const content = /\/content$/
+const read = /^\/api\/encounters\/[^/]+\/questionnaire$/
+const create = /^\/api\/encounters\/[^/]+\/questionnaires$/
+const main = () => screen.getByRole('main')
+const chief = () => screen.getByRole('textbox', { name: '主訴' }) as HTMLInputElement
+const allergyDetail = () => (group('アレルギー').getByRole('textbox') as HTMLInputElement).value
+const type = (field: HTMLElement, value: string) => fireEvent.change(field, { target: { value } })
+const inputs = () => [...document.querySelectorAll('input,textarea')].map((i) => (i as HTMLInputElement).value).join('｜')
+const posts = (server: Server) => server.calls.filter((c) => c.method === 'POST')
+const imageResponse = (id: string) => new Response(new Uint8Array(Number(image(id).byteSize)), { status: 200, headers: { 'Content-Type': 'image/png' } })
+/** 続きの要求や読み直しが出る間を置く。 */
+const settle = () => act(async () => new Promise((r) => setTimeout(r, 50)))
+
+/** 帯2・見比べる患者・書き写し・画像・確認の状態が、そろって P2 のもの。 */
+function expectOnlyP2() {
+  expect(screen.getByRole('region', { name: '開いている患者' }).textContent).toContain('栄子')
+  expect(strip().textContent).toContain('0000104')
+  expect(main().textContent).not.toContain('春子')
+  expect(allergyDetail()).toBe('架空軟膏Z（かぶれ）')
+  expect(state().textContent).toContain('未確認')
+  expect(shownImages()).toEqual(['img-p2'])
+  expect(screen.queryByRole('dialog')).toBeNull()
+}
+
+// ---- 取り違えを直す4つの操作 ----
+
+const waitingImage = { imageId: 'img-m', kind: 'questionnaire', mediaType: 'image/png', width: 1240, height: 1754, removedAt: jst('10:08'), removedBy: clerk, reason: null, disposition: 'awaiting_transfer' }
+/** 結び付けを待つ問診 q-9（架空降圧薬Y）を置く。 */
+function putWaiting(server: Server, changeNumber = 6) {
+  const unlinked = { questionnaireId: 'q-9', changeNumber, unlinkedAt: jst('10:12'), unlinkedBy: nurse, reason: '受付の取り違え', disposition: 'awaiting_relink' }
+  server.unlinkedList = [{ ...unlinked, imageCount: 1, hasEntry: true }]
+  server.unlinkedDetail = {
+    'q-9': { ...unlinked, provenance: 'patient-reported', entry: entry([answer('current_medications', 'yes', '架空降圧薬Y')]), images: [image('img-w1')], unansweredStandardKinds: ['chief_complaint', 'onset', 'allergies'] },
+  }
+}
+const tick = (dialog: HTMLElement) => {
+  if (!ack(dialog).checked) fireEvent.click(ack(dialog))
+}
+
+type Fix = {
+  readonly path: RegExp
+  readonly opener: string
+  readonly title: string
+  readonly button: string
+  /** 操作の前のサーバー（受付 e の問診と、待っている問診・画像）。 */
+  readonly put: (server: Server, e: EncounterKey) => void
+  /** 窓の中で、実行を押せるところまで選ぶ・入れる。 */
+  readonly fill: (dialog: HTMLElement) => Promise<void> | void
+  readonly done: () => Response
+  /** 済んだと読める文。 */
+  readonly finished: RegExp
+}
+const fixes: Record<'画像を取り除く' | '結び付けを取り消す' | '結び付け直す' | '画像を移す', Fix> = {
+  画像を取り除く: {
+    path: /\/removal$/, opener: 'この画像を取り除く', title: '画像を取り除く', button: '画像を取り除く',
+    put: (server, e) => void (server.at[e].questionnaire = q1()),
+    fill: (dialog) => void fireEvent.click(within(dialog).getByRole('radio', { name: /^別の患者のもの/ })),
+    done: () => reply({ changeNumber: 4 }, 201), finished: /画像を取り除きました/,
+  },
+  結び付けを取り消す: {
+    path: /\/unlink$/, opener: '結び付けを取り消す', title: '問診の結び付けを取り消す', button: '結び付けを取り消す',
+    put: (server, e) => void (server.at[e].questionnaire = q1()),
+    fill: (dialog) => void type(within(dialog).getByRole('textbox', { name: /^理由/ }), '受付の取り違え'),
+    done: () => reply({ changeNumber: 4 }, 201), finished: /取り消しました|この受付から取り消した問診/,
+  },
+  結び付け直す: {
+    path: /\/questionnaire-links$/, opener: '結び付けを待つ問診から選ぶ', title: '問診を結び付ける', button: '問診を結び付ける',
+    put: (server) => putWaiting(server),
+    fill: async (dialog) => {
+      fireEvent.click(await within(dialog).findByRole('option', { name: /受付の取り違え/ }))
+      await look(1, dialog)
+      tick(dialog)
+    },
+    done: () => reply({ linkNumber: 2, changeNumber: 7 }, 201), finished: /問診を結び付けました/,
+  },
+  画像を移す: {
+    path: /\/image-transfers$/, opener: '取り除いた画像から移す', title: '取り除いた画像を、この問診に移す', button: 'この問診へ移す',
+    put: (server, e) => {
+      server.at[e].questionnaire = e === 'e-1' ? q1() : q2()
+      server.misfiled = [waitingImage]
+    },
+    fill: async (dialog) => {
+      fireEvent.click(await within(dialog).findByRole('option', { name: /10:08/ }))
+      fireEvent.load(await within(dialog).findByRole('img', { name: /移す画像/ }))
+      await waitFor(() => expect(ack(dialog).disabled).toBe(false))
+      tick(dialog)
+    },
+    done: () => reply({ imageId: 'img-late', changeNumber: 4, width: 8, height: 8, mediaType: 'image/png' }, 201), finished: /画像を移しました/,
+  },
+}
+type FixName = keyof typeof fixes
+const fixNames = Object.keys(fixes) as FixName[]
+
+const openFix = async (f: Fix) => {
+  // 画像を出してから（取り除く画像を見ている状態。画像のない受付では待たない）
+  if (f.path.test('/removal')) await look(1)
+  fireEvent.click(await screen.findByRole('button', { name: f.opener }))
+  return screen.findByRole('dialog', { name: f.title })
+}
+/** 窓を開き、実行を押せるようにする。 */
+const ready = async (f: Fix) => {
+  const dialog = await openFix(f)
+  await f.fill(dialog)
+  expect(disabled(run(dialog, f.button))).toBe(false)
+  return dialog
+}
+/** もう一度送る：窓が残っていればその実行のボタン（名前が変わっていてもよい）、閉じていれば開き直して押す。 */
+async function pressAgain(f: Fix) {
+  const dialog = screen.queryByRole('dialog', { name: f.title }) ?? (await openFix(f))
+  const button = () => (within(dialog).queryByRole('button', { name: f.button }) ?? within(dialog).getAllByRole('button').filter((b) => b.textContent !== 'やめる').at(-1)!) as HTMLButtonElement
+  if (button().disabled) await f.fill(dialog)
+  fireEvent.click(button())
+}
+
+describe('V-QI-05・HZ-006・HZ-007（17.10）：取り違えを直す操作の応答が、P2 を開いた後に届いたら捨てる（P2 の画面に完了も誤りも出さず、P2 の問診は変わらない）', () => {
+  const arrivals: [string, (f: Fix) => Response | null][] = [
+    ['成功', (f) => f.done()],
+    ['409 questionnaire-changed', () => problem(409, 'questionnaire-changed', { changeNumber: 9 })],
+    ['通信の失敗', () => null],
+  ]
+  it.each(fixNames.flatMap((name) => arrivals.map(([label, make]) => [name, label, make] as const)))('%s（%s）', async (name, _, make) => {
+    const f = fixes[name]
+    const server = serve({ 'e-2': q2() })
+    f.put(server, 'e-1')
+    const held = holder()
+    server.first = (c) => (c.method === 'POST' && f.path.test(c.path) ? held.hold(c) : undefined)
+    show(asNurse)
+    await openQuestionnaire('e-1')
+    fireEvent.click(run(await ready(f), f.button))
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    // 止めた要求は P1 のもの
+    expect(held.pending[0]!.call.body.patientId).toBe('p-1')
+    // 送信中の窓は閉じられない作りもあるので、窓が残っていても左の列から移る
+    await act(async () => fireEvent.click(nav().getByRole('button', { name: '受付一覧', hidden: true })))
+    await openQuestionnaire('e-2')
+    await waitFor(() => expect(shownImages()).toEqual(['img-p2']))
+    expectOnlyP2()
+    const before = document.body.textContent
+    const response = make(f)
+    if (response === null) await held.fail()
+    else await held.deliver(0, () => response)
+    await settle()
+    expect(document.body.textContent).toBe(before)
+    expect(document.body.textContent).not.toMatch(f.finished)
+    expectOnlyP2()
+    expect(posts(server)).toHaveLength(1)
+  })
+})
+
+describe('V-QI-05・HZ-006・HZ-007（17.8・17.10）：診察画面でも、P1 の問診と画像の応答が P2 を開いた後に届いたら捨てる', () => {
+  const orders = () => screen.getByRole('region', { name: '今回の指示' })
+
+  it.each([['P2 に問診がある', true], ['P2 に問診がない', false]])('問診のまとまりの最初の読み（%s）：P2 のまとまりにも、処方の申告の行にも、P1 の申告が出ない', async (_, has) => {
+    const server = serve({ 'e-1': q1(), 'e-2': has ? q2() : null })
+    const held = holder()
+    server.first = (c) => (read.test(c.path) && c.path.includes('e-1') ? held.hold(c) : undefined)
+    show(asDoctor)
+    await openExam('e-1')
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    const area = await openExam('e-2')
+    const own = async () => {
+      if (has) {
+        await waitFor(() => expect(segment(area, 'アレルギー（申告）')).toContain('架空軟膏Z'))
+        expect(orders().textContent).toMatch(/患者の申告：\s*アレルギー\s*あり\s*架空軟膏Z/)
+      } else {
+        await waitFor(() => expect(area.textContent).toContain('この受付に問診はありません。'))
+        expect(orders().textContent).not.toContain('患者の申告：')
+      }
+    }
+    await own()
+    await held.deliver(0, () => reply({ patientId: 'p-1', encounterId: 'e-1', questionnaire: q1(), unlinkedFromThisEncounter: [], openToken: 'open-e-1' }))
+    await settle()
+    expect(area.isConnected).toBe(true)
+    await own()
+    expect(document.body.textContent).not.toContain('ペニシリン')
+  })
+
+  it('［問診票を見る］の画像：P2 の窓を開いている間に P1 の画像が届いても、P2 の窓に出さない（P2 の画像が届く前も後も）', async () => {
+    const server = serve({ 'e-1': { ...q1(), images: [image('img-p1')] }, 'e-2': q2() })
+    const held = holder()
+    server.first = (c) => (content.test(c.path) ? held.hold(c) : undefined)
+    const open = async (e: EncounterKey) => {
+      const area = await openExam(e)
+      fireEvent.click(await within(area).findByRole('button', { name: '問診票を見る' }))
+      return screen.findByRole('dialog', { name: '問診票を見る' })
+    }
+    show(asDoctor)
+    const first = await open('e-1')
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    fireEvent.click(within(first).getByRole('button', { name: '閉じる' }))
+    const dialog = await open('e-2')
+    await waitFor(() => expect(held.pending).toHaveLength(2))
+    await held.deliver(0, () => imageResponse('img-p1'))
+    expect(shownImages()).toEqual([])
+    await held.deliver(0, () => imageResponse('img-p2'))
+    await waitFor(() => expect(shownImages()).toEqual(['img-p2']))
+    for (const text of ['栄子', '0000104', '架空軟膏Z']) expect(dialog.textContent).toContain(text)
+    for (const text of ['春子', 'ペニシリン']) expect(dialog.textContent).not.toContain(text)
+    for (const url of urlsOfImage('img-p1')) expect(revoked.has(url)).toBe(true)
+  })
+})
+
+describe('HZ-601・HZ-007（6.2・17.7）：問診を作ってから続ける操作の途中で P2 を開いても、P2 に書かない', () => {
+  function pickFile() {
+    const input = document.querySelector('input[type="file"]')
+    expect(input, '画像を選ぶ input（type=file）が画面にない').not.toBeNull()
+    fireEvent.change(input!, { target: { files: [new File([new Uint8Array(10)], 'scan.png', { type: 'image/png' })] } })
+  }
+  const transfer = async () => void fireEvent.click(run(await ready(fixes.画像を移す), 'この問診へ移す'))
+  const flows: [string, () => Promise<void> | void, RegExp][] = [['画像の添付', pickFile, /\/images$/], ['画像を移す', transfer, /\/image-transfers$/]]
+
+  it('切り替えなければ、作った問診に移す（1つの操作に見せる）', async () => {
+    const server = serve()
+    server.misfiled = [waitingImage]
+    show(asClerk)
+    await openQuestionnaire('e-2')
+    await transfer()
+    await waitFor(() => expect(callsTo(server, 'POST', /\/image-transfers$/)).toHaveLength(1))
+    expect(callsTo(server, 'POST', create).map((c) => [c.path, c.body.patientId])).toEqual([['/api/encounters/e-2/questionnaires', 'p-2']])
+    const [sent] = callsTo(server, 'POST', /\/image-transfers$/)
+    expect(sent!.path).toBe('/api/questionnaires/q-new-1/image-transfers')
+    expect(sent!.body).toMatchObject({ patientId: 'p-2', encounterId: 'e-2', expectedChangeNumber: 1, sourceImageId: 'img-m' })
+  })
+
+  it.each(flows.flatMap(([name, start, next]) => [[name, 'P2 に問診がある', start, next, true], [name, 'P2 にも問診がない', start, next, false]] as const))(
+    '%s（%s）：P1 の問診の作成の応答を待つ間に P2 を開くと、応答が届いても、P2 の患者・受付・問診を指す書き込みは1件も出ない',
+    async (_, __, start, next, has) => {
+      const server = serve({ 'e-2': has ? q2() : null })
+      server.misfiled = [waitingImage]
+      const held = holder()
+      server.first = (c) => (c.method === 'POST' && create.test(c.path) ? held.hold(c) : undefined)
+      show(asClerk)
+      await openQuestionnaire('e-1')
+      await screen.findByText('この受付に問診はありません。')
+      await start()
+      await waitFor(() => expect(held.pending).toHaveLength(1))
+      expect(held.pending[0]!.call).toMatchObject({ path: '/api/encounters/e-1/questionnaires', body: { patientId: 'p-1' } })
+      await act(async () => fireEvent.click(nav().getByRole('button', { name: '受付一覧', hidden: true })))
+      await openQuestionnaire('e-2')
+      if (has) await waitFor(() => expect(shownImages()).toEqual(['img-p2']))
+      else await screen.findByText('この受付に問診はありません。')
+      const before = document.body.textContent
+      await held.deliver(0, () => {
+        server.at['e-1'].questionnaire = questionnaire('q-late', null, { changeNumber: 1, lastChangeKind: 'linked' })
+        return reply({ questionnaireId: 'q-late', changeNumber: 1 }, 201)
+      })
+      await settle()
+      // 続きを送るなら、作った P1 の問診へ、P1 の患者・受付の名指しでだけ（送らずに捨ててもよい）
+      for (const c of posts(server).slice(1)) {
+        expect(c.path).toMatch(next)
+        expect(c.path).toContain('/q-late/')
+        const target = { patientId: c.body.patientId ?? c.query.get('patientId'), encounterId: c.body.encounterId ?? c.query.get('encounterId') }
+        expect(target).toEqual({ patientId: 'p-1', encounterId: 'e-1' })
+      }
+      expect(server.at['e-2'].questionnaire).toEqual(has ? q2() : null)
+      expect(document.body.textContent).toBe(before)
+      if (has) expectOnlyP2()
+      else {
+        expect(main().textContent).toContain('この受付に問診はありません。')
+        expect(shownImages()).toEqual([])
+        expect(screen.queryByRole('dialog')).toBeNull()
+      }
+    },
+  )
+})
+
+describe('REQ-204 の3・UI-3-8・HZ-006（17.1）：保存していない書き写しがあるまま別の患者を開くと、切り替える前に知らせ、入力を引き継がない', () => {
+  const typed = '春子の書きかけの主訴'
+  const title = '画面を移る前に確かめてください'
+  const start = async () => {
+    const server = serve({ 'e-1': questionnaire('q-1', penicillin), 'e-2': questionnaire('q-2', p2Answers) })
+    server.suspectedSame = true
+    show(asClerk)
+    await openQuestionnaire('e-1')
+    await waitFor(() => expect(chief().value).toBe('のどが渇く'))
+    type(chief(), typed)
+    return server
+  }
+  /** 帯2の「同一人物の疑い」から、画面Q を開いたまま直に P2 を開く。 */
+  const openDirectly = () => {
+    fireEvent.click(within(screen.getByRole('region', { name: '開いている患者' })).getByRole('button', { name: '患者ID 0000104' }))
+    return screen.findByRole('dialog', { name: title })
+  }
+  /** 受付一覧から P2 の問診を開く。知らせは、一覧へ移るときでも、P2 の行から開くときでもよいが、P2 が開く前に必ず出る。 */
+  const openFromList = async () => {
+    await act(async () => fireEvent.click(nav().getByRole('button', { name: '受付一覧' })))
+    const early = screen.queryByRole('dialog', { name: title })
+    if (early !== null) return { dialog: early, atPatient: false }
+    fireEvent.click(await screen.findByRole('row', { name: /10:20/ }))
+    fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '問診を開く' }))
+    return { dialog: await screen.findByRole('dialog', { name: title }), atPatient: true }
+  }
+  const banner = () => screen.getByRole('region', { name: '開いている患者' }).textContent
+  const expectClean = async (server: Server) => {
+    await waitFor(() => expect(allergyDetail()).toBe('架空軟膏Z（かぶれ）'))
+    expect(strip().textContent).toContain('0000104')
+    expect(chief().value).toBe('')
+    expect(inputs()).not.toContain(typed)
+    expect(inputs()).not.toContain('ペニシリン')
+    expect(main().textContent).not.toContain('保存していない入力があります')
+    expect(posts(server)).toEqual([])
+  }
+
+  it('知らせに P1 と P2 の両方の氏名を書き、答えるまで P1 のまま。［この画面に残る］なら P1 と入力が残り、その後の保存は P1 に送る', async () => {
+    const server = await start()
+    const dialog = await openDirectly()
+    expect(dialog.textContent).toContain('保存していない入力')
+    for (const name of ['春子', '栄子']) expect(dialog.textContent).toContain(name)
+    expect(banner()).toContain('春子')
+    expect(document.activeElement).toBe(run(dialog, 'この画面に残る'))
+    fireEvent.click(run(dialog, 'この画面に残る'))
+    await settle()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(banner()).toContain('春子')
+    expect(strip().textContent).toContain('0000101')
+    expect(chief().value).toBe(typed)
+    expect(posts(server)).toEqual([])
+    save()
+    await screen.findByText(/書き写しを保存しました/)
+    expect(posts(server)).toHaveLength(1)
+    expect(posts(server)[0]).toMatchObject({ path: '/api/questionnaires/q-1/entries', body: { patientId: 'p-1', encounterId: 'e-1' } })
+  })
+
+  it('［入力を捨てて移る］なら、P2 の問診の欄に P1 の入力がなく、保存の要求も出ていない。P1 に戻っても捨てた入力は出ない', async () => {
+    const server = await start()
+    const dialog = await openDirectly()
+    fireEvent.click(run(dialog, '入力を捨てて移る'))
+    await waitFor(() => expect(banner()).toMatch(/氏名架空　栄子/))
+    await openQuestionnaire('e-2')
+    await expectClean(server)
+    await openQuestionnaire('e-1')
+    await waitFor(() => expect(chief().value).toBe('のどが渇く'))
+    expect(posts(server)).toEqual([])
+  })
+
+  it('受付一覧から P2 の問診を開くときも、P2 が開く前に知らせる。残れば P1 の入力が残り、捨てて移れば P2 に引き継がない', async () => {
+    const server = await start()
+    const asked = await openFromList()
+    expect(asked.dialog.textContent).toContain('保存していない入力')
+    expect(asked.dialog.textContent).toContain('春子')
+    if (asked.atPatient) expect(asked.dialog.textContent).toContain('栄子')
+    expect(banner()).toContain('春子')
+    fireEvent.click(run(asked.dialog, 'この画面に残る'))
+    await settle()
+    // 一覧へ移ってから知らせる作りなら、左の列から P1 の問診に戻って見る
+    if (screen.queryByRole('region', { name: '見比べる患者' }) === null) fireEvent.click(nav().getByRole('button', { name: /^問診/ }))
+    await waitFor(() => expect(chief().value).toBe(typed))
+    expect(strip().textContent).toContain('0000101')
+
+    fireEvent.click(run((await openFromList()).dialog, '入力を捨てて移る'))
+    await settle()
+    await openQuestionnaire('e-2')
+    await expectClean(server)
+  })
+})
+
+describe('9節・17.7・17.11：取り違えを直す操作が失敗したら、完了と読ませず、見ていない変更に自動で当てない', () => {
+  const selected = { 結び付け直す: ['img-w1', '架空降圧薬Y'], 画像を移す: ['img-m', null] } as const
+  const moves = ['結び付け直す', '画像を移す'] as const
+  /** 操作の後に新しく出た知らせ（誤り・注意）の文。「〜しています…」は数えない。 */
+  const notices = () => [...document.querySelectorAll('[role="alert"],[role="status"]')].map((n) => n.textContent ?? '').filter((t) => t !== '' && !t.includes('しています'))
+  const told = (before: string[]) => notices().filter((t) => !before.includes(t))
+  const begin = async (name: FixName, e: EncounterKey) => {
+    const f = fixes[name]
+    const server = serve()
+    f.put(server, e)
+    show(asNurse)
+    await openQuestionnaire(e)
+    return { f, server, dialog: await ready(f) }
+  }
+
+  it.each(moves)('HZ-607・HZ-608：%sの途中で通信が切れたら、完了と出さず、自動で送り直さない。二度押しでも1回だけ送り、同じ内容の送り直しは同じ requestId', async (name) => {
+    const { f, server, dialog } = await begin(name, 'e-2')
+    const held = holder()
+    server.first = (c) => (c.method === 'POST' ? held.hold(c) : undefined)
+    const before = notices()
+    const button = run(dialog, f.button)
+    fireEvent.click(button)
+    fireEvent.click(button)
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    await settle()
+    expect(posts(server)).toHaveLength(1)
+    expect(document.body.textContent).not.toMatch(f.finished)
+    await held.fail()
+    await waitFor(() => expect(told(before)).not.toEqual([]))
+    await settle()
+    expect(document.body.textContent).not.toMatch(f.finished)
+    expect(posts(server)).toHaveLength(1)
+    server.first = () => undefined
+    await pressAgain(f)
+    await waitFor(() => expect(posts(server)).toHaveLength(2))
+    const [first, second] = posts(server)
+    expect(first!.body.requestId).toEqual(expect.any(String))
+    expect([second!.path, second!.body]).toEqual([first!.path, first!.body])
+    // 送り直しが通れば、P2 の問診として出て窓は閉じる（通らないまま終わる作りを見逃さない）
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: f.title })).toBeNull())
+    await waitFor(() => expect(main().textContent).toMatch(name === '結び付け直す' ? f.finished : /2枚目/))
+  })
+
+  /** 別の職員が先に済ませたサーバー（問診 q-9・画像 img-m は P1 の再受付 E3 のもの）。 */
+  const goneElsewhere = (server: Server) => {
+    server.unlinkedList = []
+    server.unlinkedDetail = {}
+    server.misfiled = []
+    server.at['e-3'].questionnaire = questionnaire('q-9', [answer('current_medications', 'yes', '架空降圧薬Y')], { images: [image('img-w1')] })
+  }
+  const refusals: [(typeof moves)[number], string, string, (server: Server) => Json][] = [
+    ['結び付け直す', '先に別の受付へ結び付けられた', 'questionnaire-already-linked', (s) => (goneElsewhere(s), {})],
+    ['結び付け直す', 'この受付にもう問診がある', 'encounter-has-questionnaire', (s) => ((s.at['e-2'].questionnaire = q2()), { questionnaireId: 'q-2' })],
+    ['結び付け直す', '患者の食い違い', 'questionnaire-context-mismatch', () => ({})],
+    ['画像を移す', '先に別の問診へ移された', 'questionnaire-image-already-transferred', (s) => (goneElsewhere(s), {})],
+    ['画像を移す', '患者の食い違い', 'questionnaire-context-mismatch', () => ({})],
+  ]
+  it.each(refusals)('HZ-607・HZ-608：%sが断られたら（409 %s：%s）、完了と出さず、選んだ問診・画像の中身を P2 の画面に残さず、自動で送り直さない', async (name, _, code, other) => {
+    const { f, server, dialog } = await begin(name, 'e-2')
+    const [shown, text] = selected[name]
+    expect(shownImages()).toContain(shown) // 断られる前は、窓に出ている
+    if (text !== null) expect(dialog.textContent).toContain(text)
+    const before = notices()
+    once(server, 'POST', f.path, () => problem(409, code, other(server)))
+    fireEvent.click(run(dialog, f.button))
+    await waitFor(() => expect(told(before)).not.toEqual([]))
+    await waitFor(() => expect(shownImages()).not.toContain(shown))
+    await settle()
+    expect(shownImages()).not.toContain(shown)
+    expect(document.body.textContent).not.toContain('架空降圧薬Y')
+    expect(document.body.textContent).not.toMatch(f.finished)
+    expect(posts(server)).toHaveLength(1)
+    expect(screen.getByRole('region', { name: '開いている患者' }).textContent).toContain('栄子')
+  })
+
+  it('HZ-608：問診のない受付へ画像を移すときに、別の職員が先に問診を作っていたら（409 encounter-has-questionnaire）、見ていないその問診へ自動で移さず、完了と出さない', async () => {
+    const server = serve()
+    server.misfiled = [waitingImage]
+    const f = fixes.画像を移す
+    show(asNurse)
+    await openQuestionnaire('e-2')
+    const dialog = await ready(f)
+    server.at['e-2'].questionnaire = q2()
+    const before = notices()
+    fireEvent.click(run(dialog, f.button)) // 偽のサーバーが 409 を返す
+    await waitFor(() => expect(told(before)).not.toEqual([]))
+    await waitFor(() => expect(shownImages()).not.toContain('img-m'))
+    await settle()
+    expect(shownImages()).not.toContain('img-m')
+    expect(posts(server).map((c) => c.path)).toEqual(['/api/encounters/e-2/questionnaires'])
+    expect(document.body.textContent).not.toMatch(f.finished)
+  })
+
+  it.each(fixNames)('HZ-605・HZ-606・HZ-607・HZ-608：%sの間に問診が変わっていたら（409 questionnaire-changed）、変わったことを知らせ、完了と出さず、自動で送り直さない。押し直すと読み直した番号で送る', async (name) => {
+    const e = name === '画像を取り除く' || name === '結び付けを取り消す' ? 'e-1' : 'e-2'
+    const { f, server, dialog } = await begin(name, e)
+    const now = server.at[e].questionnaire
+    const later = name === '結び付け直す' ? 7 : 4
+    if (now === null) putWaiting(server, later)
+    else {
+      // 別の職員が書き写しを直した。画像の集まりは同じ
+      const answers = [answer('chief_complaint', null, '別の職員の主訴')]
+      server.at[e].questionnaire = { ...now, changeNumber: later, entry: entry(answers, { versionNumber: 2, enteredBy: clerk }), unansweredStandardKinds: unansweredOf(answers), lastChangedAt: jst('10:06') }
+    }
+    expect(document.body.textContent).not.toMatch(/変更しました|変わりました/)
+    fireEvent.click(run(dialog, f.button))
+    await waitFor(() => expect(document.body.textContent).toMatch(/変更しました|変わりました/))
+    await settle()
+    const sent = () => callsTo(server, 'POST', f.path).map((c: Call) => c.body.expectedChangeNumber)
+    expect(sent()).toEqual([later - 1])
+    expect(document.body.textContent).not.toMatch(f.finished)
+    if (now !== null) expect(server.at[e].questionnaire).toMatchObject({ questionnaireId: now.questionnaireId, changeNumber: later })
+    await pressAgain(f)
+    await waitFor(() => expect(sent()).toEqual([later - 1, later]))
+  })
+})

@@ -125,6 +125,8 @@ export type Server = {
   status: string
   /** 医療機関が開く理由を求める設定（accessReason のない読みは 403）。 */
   reasonRequired: boolean
+  /** P1 と P2 に「同一人物の疑い」の印を付ける（帯2に相手の患者IDのボタンが出て、画面Q から直に別の患者を開ける）。 */
+  suspectedSame: boolean
   /** 先に答える口。undefined ならふつうの応答。 */
   first: (call: Call) => Answer
   readonly calls: Call[]
@@ -146,14 +148,15 @@ function allergies(patientId: string): Json {
 export function serve(start: Partial<Record<EncounterKey, Json | null>> = {}): Server {
   const at = Object.fromEntries((Object.keys(visits) as EncounterKey[]).map((e) => [e, { questionnaire: start[e] ?? null, unlinked: [] as Json[] }])) as Server['at']
   const server: Server = {
-    at, histories: {}, unlinkedList: [], unlinkedDetail: {}, misfiled: [], items, status: 'in_examination', reasonRequired: false, first: () => undefined, calls: [],
+    at, histories: {}, unlinkedList: [], unlinkedDetail: {}, misfiled: [], items, status: 'in_examination', reasonRequired: false, suspectedSame: false, first: () => undefined, calls: [],
   }
   let sequence = 0
   const linked = (questionnaireId: string) => (Object.keys(visits) as EncounterKey[]).find((e) => at[e].questionnaire?.questionnaireId === questionnaireId)
+  const identityLinks = (id: PersonId): Json[] => (server.suspectedSame ? [{ linkId: 'l-1', otherPatient: people[id === 'p-1' ? 'p-2' : 'p-1'], reason: '試験', createdAt: jst('09:00'), createdBy: clerk, removal: null }] : [])
   const detail = (id: PersonId): Json => ({
-    ...people[id], hasSameKana: false, hasActiveIdentityLink: false,
+    ...people[id], hasSameKana: false, hasActiveIdentityLink: server.suspectedSame,
     demographicsVersion: { versionId: `v-${id}`, version: 1, changeKind: 'registration', recordedAt: jst('09:00'), recordedBy: clerk },
-    postalCode: null, address: null, phone: null, registeredAt: jst('09:00'), registeredBy: clerk, identityLinks: [], pendingCorrectionReview: false,
+    postalCode: null, address: null, phone: null, registeredAt: jst('09:00'), registeredBy: clerk, identityLinks: identityLinks(id), pendingCorrectionReview: false,
     visitInfoAvailable: false, lastVisitDate: null, versions: [], identityLinkHistory: [],
   })
   const encounter = (e: EncounterKey): Json => ({
