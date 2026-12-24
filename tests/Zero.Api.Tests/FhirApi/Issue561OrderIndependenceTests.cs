@@ -31,7 +31,7 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
     private const int Steps = 45;
     private const int DaysBeforeToday = 175;
 
-    private sealed class Enc(string id, DateOnly date, int seq, bool arrived)
+    private sealed class Visited(string id, DateOnly date, int seq, bool arrived)
     {
         public string Id { get; } = id;
         public DateOnly Date { get; } = date;
@@ -49,10 +49,10 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
         public string Status { get; set; } = "booked"; // booked・cancelled・noshow・visited
     }
 
-    private sealed class Person(Pat pat)
+    private sealed class Subject(Pat pat)
     {
         public Pat Pat { get; } = pat;
-        public List<Enc> Encounters { get; } = [];
+        public List<Visited> Encounters { get; } = [];
         public List<Booking> Bookings { get; } = [];
         public Dictionary<Guid, (DateOnly Day, int Seq)> Tasks { get; } = []; // 作業 → 作った日と順
     }
@@ -65,7 +65,7 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
         public TestStaff Admin { get; } = admin;
         public Random Random { get; } = new(seed);
         public StringBuilder Log { get; } = new StringBuilder().AppendLine(CultureInfo.InvariantCulture, $"種 {seed}");
-        public List<Person> People { get; } = [];
+        public List<Subject> People { get; } = [];
         public DateOnly Today { get; set; }
         public int Seq { get; set; }
         public int? C1 { get; set; }
@@ -75,7 +75,7 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
         public int Suppressed { get; set; }  // 当たっていて「閉じた後も」に出た回数
         public int Refused { get; set; }     // 「受診を確かめた」を 422 で拒んだ回数
 
-        public Person Pick() => People[Random.Next(People.Count)];
+        public Subject Pick() => People[Random.Next(People.Count)];
     }
 
     private DateOnly CareToday() => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(Clock.GetUtcNow(), TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo")).DateTime);
@@ -106,7 +106,7 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
         var r = new Run(new Zc(s with { Clerk = clerkBrowser, Physician = physicianBrowser }, today, adminBrowser), clerk, physician, admin, seed) { Today = CareToday() };
         for (var i = 1; i <= Patients; i++)
         {
-            var person = new Person(await PatAsync(r.C, i));
+            var person = new Subject(await PatAsync(r.C, i));
             r.People.Add(person);
             await VisitNowAsync(r, person, -50); // 取り消さない最初の受診
         }
@@ -117,26 +117,26 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
 
     // ---------- 操作 ----------
 
-    private async Task VisitNowAsync(Run r, Person p, int offset)
+    private async Task VisitNowAsync(Run r, Subject p, int offset)
     {
         var day = r.Today.AddDays(offset);
         if (p.Encounters.Any(e => e.Date == day)) return;
         var serverToday = await TodayAsync(r.C.S.Clerk);
-        p.Encounters.Add(new Enc(await VisitAsync(r.C, p.Pat, day.DayNumber - serverToday.DayNumber), day, ++r.Seq, arrived: false));
+        p.Encounters.Add(new Visited(await VisitAsync(r.C, p.Pat, day.DayNumber - serverToday.DayNumber), day, ++r.Seq, arrived: false));
     }
 
-    private async Task ArriveNowAsync(Run r, Person p)
+    private async Task ArriveNowAsync(Run r, Subject p)
     {
         if (p.Encounters.Any(e => e.Date == r.Today)) return;
         var serverToday = await TodayAsync(r.C.S.Clerk);
         var appointment = await SeedBookedAsync(r.C.S, p.Pat.Id, serverToday, "00:00");
         var encounter = await ArriveOkAsync(r.C.S, p.Pat.Id, appointment);
         await MoveVisitedAppointmentAsync(appointment, encounter, r.Today.DayNumber - serverToday.DayNumber);
-        p.Encounters.Add(new Enc(encounter, r.Today, ++r.Seq, arrived: true));
+        p.Encounters.Add(new Visited(encounter, r.Today, ++r.Seq, arrived: true));
         p.Bookings.Add(new Booking(appointment, r.Today) { Status = "visited" });
     }
 
-    private async Task<Booking> BookAsync(Run r, Person p, int daysAhead)
+    private async Task<Booking> BookAsync(Run r, Subject p, int daysAhead)
     {
         var day = r.Today.AddDays(daysAhead);
         while (p.Bookings.Any(b => b.Date == day)) day = day.AddDays(1);
@@ -145,7 +145,7 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
         return booking;
     }
 
-    private async Task NoShowAsync(Run r, Person p, Booking booking)
+    private async Task NoShowAsync(Run r, Subject p, Booking booking)
     {
         await NoShowOkAsync(r.C.S, booking.Id, p.Pat.Id);
         booking.Status = "noshow";
@@ -160,7 +160,7 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
         else r.C4 = days;
     }
 
-    private async Task<string> CloseAsync(Run r, Person p, bool cancel)
+    private async Task<string> CloseAsync(Run r, Subject p, bool cancel)
     {
         if (await OpenTaskAsync(r.C, p.Pat) is not { } task) return "（開いた作業なし）";
         var confirmable = (bool)(await TaskDetailAsync(r.C.S.Physician, task))["visitConfirmable"]!;
@@ -169,7 +169,7 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
         return outcome;
     }
 
-    private async Task<HttpResponseMessage> CloseRawAsync(Run r, Person p, Guid task, string outcome, bool cancel = false)
+    private async Task<HttpResponseMessage> CloseRawAsync(Run r, Subject p, Guid task, string outcome, bool cancel = false)
     {
         Clock.Advance(TimeSpan.FromSeconds(1));
         var body = new JsonObject
@@ -182,10 +182,10 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
         return await r.C.S.Physician.PostAsync($"{Care}/tasks/{task}/{(cancel ? "cancel" : "close")}", body);
     }
 
-    private async Task<Guid> EnrollmentAsync(Run r, Person p) =>
+    private async Task<Guid> EnrollmentAsync(Run r, Subject p) =>
         (Guid)(await ScalarAdminAsync("SELECT id FROM care.enrollment WHERE tenant_id = @t AND patient_key_value = @n AND status = 'active'", ("t", r.C.S.Tenant.Id), ("n", p.Pat.Number)))!;
 
-    private async Task ReenrollAsync(Run r, Person p)
+    private async Task ReenrollAsync(Run r, Subject p)
     {
         var enrollment = await EnrollmentAsync(r, p);
         Clock.Advance(TimeSpan.FromSeconds(1));
@@ -201,7 +201,7 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
         await EnrollAsync(r.C.S.Physician, p.Pat);
     }
 
-    private async Task<string> StepAsync(Run r, Person p)
+    private async Task<string> StepAsync(Run r, Subject p)
     {
         var random = r.Random;
         var s = r.C.S;
@@ -270,7 +270,7 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
     }
 
     /// <summary>取り直して、また来院しない、を2回続ける。1回目と2回目の後だけでなく、当日の抽出も確かめる（5.7 の18・19・26）。</summary>
-    private async Task RebookAndNoShowTwiceAsync(Run r, Person p)
+    private async Task RebookAndNoShowTwiceAsync(Run r, Subject p)
     {
         for (var round = 1; round <= 2; round++)
         {
@@ -314,7 +314,7 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
             Assert.Equal(hits, (int)run["createdCount"]! + (int)run["alreadyOpenCount"]! + (int)run["suppressedCount"]!); // O2
     }
 
-    private async Task CheckAsync(Run r, Person p, JsonNode? row, bool hit)
+    private async Task CheckAsync(Run r, Subject p, JsonNode? row, bool hit)
     {
         var who = $"患者{p.Pat.Index}";
         var enrollment = await EnrollmentAsync(r, p);
@@ -373,7 +373,7 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
     }
 
     /// <summary>O4：先の予定も「作業の後の受診」もなければ、「受診を確かめた」で閉じられない。</summary>
-    private async Task CheckCannotConfirmAsync(Run r, Person p, Guid task, bool pickedByGuide, bool confirmable)
+    private async Task CheckCannotConfirmAsync(Run r, Subject p, Guid task, bool pickedByGuide, bool confirmable)
     {
         var (day, seq) = p.Tasks[task];
         var visits = p.Encounters.Where(e => !e.Cancelled && e.Date <= r.Today).ToList();
@@ -411,7 +411,7 @@ public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
     {
         var r = await StartAsync(seed);
         // どの患者にも1度ずつ、決まった列を乱数で選んだ位置に入れる
-        var forced = r.People.Select((p, i) => (Person: p, At: (i * Steps / Patients) + r.Random.Next(Steps / Patients))).ToList();
+        var forced = r.People.Select((p, i) => (Subject: p, At: (i * Steps / Patients) + r.Random.Next(Steps / Patients))).ToList();
         try
         {
             await ExtractAndCheckAsync(r);

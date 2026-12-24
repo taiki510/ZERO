@@ -39,7 +39,7 @@ public sealed class Issue561DisclosureTests : Issue561Base
     {
         var c = await SetUpCareAsync();
         var url = $"/api/settings/{GuideDays}";
-        JsonObject Body(JsonNode value) => new() { ["value"] = value, ["useDefault"] = false, ["expectedRevision"] = 0, ["reason"] = "試験の設定" };
+        static JsonObject Body(JsonNode value) => new() { ["value"] = value, ["useDefault"] = false, ["expectedRevision"] = 0, ["reason"] = "試験の設定" };
         foreach (var staff in new[] { c.NurseA, c.Clerk, c.Dietitian })
             Assert.Equal(HttpStatusCode.Forbidden, (await (await As(staff)).SendAsync(HttpMethod.Put, url, Body(new JsonObject { ["days"] = 14 }))).StatusCode);
         var admin = await As(c.Admin);
