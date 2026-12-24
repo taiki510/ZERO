@@ -6,13 +6,15 @@
 // LX から LR へ移るボタンは置かない（13.2）。「項目ごと」の見方は、この PR では作っていない（PR 本文の「確かめていないこと」）。
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Session } from '../auth/session'
+import { getPatientFollowUps, type PatientFollowUp } from '../labFollowUps/api'
+import type { ExamVisit } from '../labFollowUps/visit'
 import type { PatientDetail } from '../patients/api'
-import { Button, formatDate, formatTime, Notice } from '../ui'
+import { Button, formatDate, formatTime, Mark, Notice } from '../ui'
 import type { LabReportSummary, LabValue } from './api'
-import { ConfirmDialog, notThisPatientText, ReportMarks, ReportView, ReviewStateLabel, type ConfirmOutcome, type PreviousValue, type ReportNotice } from './LabReport'
-import { CandidatesNotice } from '../records/QuotationParts'
-import { chooseForExam, doneText } from './labText'
+import { ReportMarks, ReportView, ReviewStateLabel, type PreviousValue } from './LabReport'
+import { chooseForExam } from './labText'
 import { useLabResults } from './useLabResults'
+import { useReportWindows, type FollowUpUse } from './useReportWindows'
 import styles from './labResults.module.css'
 
 function todayIso(): string {
@@ -23,13 +25,24 @@ type Props = {
   patient: PatientDetail
   session?: Session
   canConfirm: boolean
+  /** 患者を開いたときに選んだ開く理由（なければ null）。7.1・7.2 と、対応の指示の件数の読みに付ける。 */
+  accessReason?: string | null
+  /** 結果への対応（報告の「対応」の欄・確認の続き・受診時に説明の件数）を使う職種に渡す。省くと出さない。 */
+  followUps?: FollowUpUse
+  /** 診察画面で開いている受付（受診時に説明の記録に使う）。 */
+  visit?: ExamVisit | null
   /** タブを開いた回数。変わるたびに読み直し、開く報告を 13.3 の決め方で選び直す（前に開いていた報告を引き継がない）。 */
   openCount?: number
   /** 変わるたびに、開いている報告のまま読み直す（引用が断られた後など。#535）。 */
   reloadToken?: number
   /** タブの名前に出す未確認の件数（7.1 の pendingCount。読めなければ null）。 */
   onPendingCount?: (count: number | null) => void
+  /** タブの名前に出す、開いている「受診時に説明」の件数（lab-result-followups.md 13.7 の5。読めなければ null）。 */
+  onExplainCount?: (count: number | null) => void
 }
+
+/** 開いている「受診時に説明」の指示。failed は、件数を読めなかった（0件と見分ける）。 */
+type Explain = { kind: 'loading' } | { kind: 'failed' } | { kind: 'ok'; count: number; items: readonly PatientFollowUp[] }
 
 /** 報告の並びの区画の中だけをスクロールして、選択中の行を見える位置に送る（V-08。画面全体はスクロールしない）。 */
 function keepRowVisible(list: HTMLElement | null, row: HTMLElement | null) {
@@ -40,28 +53,54 @@ function keepRowVisible(list: HTMLElement | null, row: HTMLElement | null) {
   else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight
 }
 
-export function LabResultsExam({ patient, canConfirm, openCount, reloadToken = 0, onPendingCount }: Props) {
-  const { table, detail, openReportId, openReport, reload } = useLabResults(patient.patientId, undefined, chooseForExam)
-  const [confirming, setConfirming] = useState(false)
-  /** 開いた報告の見出しに出す知らせ（確認の後・訂正が届いた 409・先に確認済み）。 */
-  const [notice, setNotice] = useState<ReportNotice | null>(null)
-  /** 報告の並びの上に出す知らせ（結び付けが変わった・読み直しで報告が外れた。報告の表示が消えても残す。13.5）。 */
-  const [listNotice, setListNotice] = useState<{ kind: 'warning' | 'error'; text: string } | null>(null)
-  const [readOnly, setReadOnly] = useState(false)
+export function LabResultsExam({ patient, canConfirm, accessReason = null, followUps, visit = null, openCount, reloadToken = 0, onPendingCount, onExplainCount }: Props) {
+  const { table, detail, openReportId, openReport, reload: reloadResults } = useLabResults(patient.patientId, undefined, chooseForExam, accessReason)
+  // 受診時に説明する結果の件数（6.9 の openExplainAtVisitCount）。検査結果の読みと一緒に読み直す。応答の患者が違えば使わない（FS-1）
+  const readsExplain = followUps !== undefined
+  const [explain, setExplain] = useState<Explain>({ kind: 'loading' })
+  const explainRound = useRef(0)
+  const readExplain = useCallback(async () => {
+    if (!readsExplain) return
+    const mine = ++explainRound.current
+    const r = await getPatientFollowUps(patient.patientId, accessReason).catch(() => null)
+    if (mine !== explainRound.current) return
+    if (r === null || !r.ok || r.value.patientId !== patient.patientId || r.value.openExplainAtVisitCount === null) {
+      setExplain({ kind: 'failed' })
+      return
+    }
+    const items = r.value.items.filter((f) => f.handling === 'explain_at_visit' && !f.linkUnlinked && (f.state === 'pending' || f.state === 'unreached'))
+    setExplain({ kind: 'ok', count: r.value.openExplainAtVisitCount, items })
+  }, [readsExplain, patient.patientId, accessReason])
+  useEffect(() => {
+    const gen = explainRound
+    void (async () => {
+      await readExplain()
+    })()
+    return () => {
+      gen.current++
+    }
+  }, [readExplain])
+  const reload = useCallback(
+    (reportId: string | null) => {
+      void readExplain()
+      return reloadResults(reportId)
+    },
+    [readExplain, reloadResults],
+  )
+  const { notice, listNotice, clearNotices, readOnly, openConfirm, followUp, showFollowUps, rereadRef, windows } = useReportWindows({ patient, accessReason, table, detail, openReportId, reload, canConfirm, followUps, visit })
   const handledOpen = useRef(openCount)
-  const shownPatient = useRef(patient.patientId)
-  useLayoutEffect(() => {
-    shownPatient.current = patient.patientId
-  }, [patient.patientId])
   const listRef = useRef<HTMLUListElement>(null)
   const rowRefs = useRef(new Map<string, HTMLLIElement>())
 
+  const clear = useRef(clearNotices)
+  useEffect(() => {
+    clear.current = clearNotices
+  })
   useEffect(() => {
     if (openCount === handledOpen.current) return
     handledOpen.current = openCount
     void (async () => {
-      setNotice(null)
-      setListNotice(null)
+      clear.current()
       await reload(null)
     })()
   }, [openCount, reload])
@@ -81,21 +120,23 @@ export function LabResultsExam({ patient, canConfirm, openCount, reloadToken = 0
     else if (table.kind === 'error') onPendingCount(null)
   }, [table, onPendingCount])
 
+  useEffect(() => {
+    if (onExplainCount === undefined) return
+    if (explain.kind === 'ok') onExplainCount(explain.count)
+    else if (explain.kind === 'failed') onExplainCount(null)
+  }, [explain, onExplainCount])
+
   // 報告を開いたら（タブを開いた・行を選んだ・件数の行の日付を押した）、選択中の行を並びの区画の中で見える位置に送る。
   useLayoutEffect(() => {
     if (openReportId === null) return
     keepRowVisible(listRef.current, rowRefs.current.get(openReportId) ?? null)
   }, [openReportId, table])
 
-  const [shownFor, setShownFor] = useState(patient.patientId)
-
-  // 患者が変わったら、知らせ・窓を閉じる（前の患者の知らせを残さない）。
-  if (shownFor !== patient.patientId) {
-    setShownFor(patient.patientId)
-    setConfirming(false)
-    setNotice(null)
-    setListNotice(null)
-    setReadOnly(false)
+  // 患者が変わったら、前の患者の件数を出さない（LS-6）。
+  const [explainFor, setExplainFor] = useState(patient.patientId)
+  if (explainFor !== patient.patientId) {
+    setExplainFor(patient.patientId)
+    setExplain({ kind: 'loading' })
   }
 
   // 「これまで」は同じ系列（6.1 の鍵：検査会社・項目の符号・単位）の前の値だけ。検査会社をまたいでつながない（REQ-603 の1）。
@@ -121,57 +162,55 @@ export function LabResultsExam({ patient, canConfirm, openCount, reloadToken = 0
     [table, detail],
   )
 
-  const onDone = async (o: ConfirmOutcome) => {
-    setConfirming(false)
-    const requestedFor = patient.patientId
-    const reportId = openReportId
-    if (o.kind === 'reread' && o.readOnly === true) setReadOnly(true)
-    setNotice(null)
-    setListNotice(null)
-    const outcome = await reload(reportId)
-    if (shownPatient.current !== requestedFor) return // 待つ間に患者が変わった（前の患者の知らせを出さない）
-    const gone = outcome === 'gone' ? `${notThisPatientText}` : ''
-    if (o.kind === 'reread' && o.link === true) {
-      // 結び付けが変わった：報告の表示が消えても読めるよう、報告の並びの上に出す（13.5。UW-3-1）。
-      setListNotice({ kind: 'warning', text: `${o.text}${gone}` })
-      return
-    }
-    const shown: ReportNotice =
-      o.kind === 'done' ? { kind: 'done', text: doneText(o.at) } : o.kind === 'already' ? { kind: 'already' } : { kind: o.level, text: o.text }
-    if (outcome === 'kept') {
-      setNotice(shown)
-      return
-    }
-    // 読み直しで報告を開けなかったときも、断られた知らせを消さない。
-    const text = shown.kind === 'already' ? 'この報告は、先に確認済みになっています。確認済みにしていません。' : shown.text
-    setListNotice({ kind: shown.kind === 'error' ? 'error' : 'warning', text: `${text}${gone}` })
-  }
-
-  if (table.kind === 'loading') return <p className={styles.muted}>検査結果を読み込んでいます…</p>
+  // 窓は、読み直しの間（報告の表示が消える間）も消えないよう、どの状態でも同じ場所に描く
+  if (table.kind === 'loading')
+    return (
+      <>
+        <p className={styles.muted}>検査結果を読み込んでいます…</p>
+        {windows}
+      </>
+    )
   if (table.kind === 'error')
     return (
-      <div className={styles.root}>
-        {listNotice !== null && <Notice kind={listNotice.kind}>{listNotice.text}</Notice>}
-        <Notice kind="error">{table.text}</Notice>
-        <Button onClick={() => void reload(null)}>読み直す</Button>
-      </div>
+      <>
+        <div className={styles.root}>
+          {listNotice !== null && <Notice kind={listNotice.kind}>{listNotice.text}</Notice>}
+          <Notice kind="error">{table.text}</Notice>
+          <Button ref={rereadRef} onClick={() => void reload(null)}>
+            読み直す
+          </Button>
+        </div>
+        {windows}
+      </>
     )
   const reports = [...table.table.reports].sort((a, b) => b.collectedOn.localeCompare(a.collectedOn))
   if (reports.length === 0)
     return (
-      <div className={styles.root}>
-        {listNotice !== null && <Notice kind={listNotice.kind}>{listNotice.text}</Notice>}
-        <p className={styles.muted}>この患者の検査結果はありません。</p>
-      </div>
+      <>
+        <div className={styles.root}>
+          {listNotice !== null && <Notice kind={listNotice.kind}>{listNotice.text}</Notice>}
+          <p className={styles.muted}>この患者の検査結果はありません。</p>
+          {/* 結び付けが変わって報告がなくなった後も、フォーカスをページの外に落とさない（UI-7-6） */}
+          <div>
+            <Button ref={rereadRef} variant="quiet" onClick={() => void reload(null)}>
+              読み直す
+            </Button>
+          </div>
+        </div>
+        {windows}
+      </>
     )
   const today = todayIso()
   // 取り込めていない訂正の件数の行（13.3。期間によらず、報告の並びの上に注意の形で。採取日を3件まで）。
   const blocked = [...table.table.reports].filter((r) => r.blockedCorrection !== null).sort((a, b) => b.collectedOn.localeCompare(a.collectedOn))
+  // 受診時に説明する結果の行の採取日（13.7 の5）。押すと、その報告を開いて、対応の欄を見える位置へ送る。1つの報告に2件あっても、日付は1つ
+  const explainReports = explain.kind === 'ok' ? reports.flatMap((r) => (explain.items.some((f) => f.reportId === r.reportId) ? [{ reportId: r.reportId, collectedOn: r.collectedOn }] : [])) : []
   const openSummary: LabReportSummary | undefined = reports.find((r) => r.reportId === openReportId)
   const pendingLeft = reports.some((r) => r.reviewState !== 'reviewed' && r.reportId !== openReportId)
   // 開いた報告が確認済み（確認の後など）か、何も開いていないときに、未確認の報告が残っていれば出す（13.5 の「確認の後」）。
   const showNext = pendingLeft && (openSummary === undefined || openSummary.reviewState === 'reviewed')
   return (
+    <>
     <div className={styles.root}>
       <div className={styles.toolbar}>
         <span>見方：報告ごと</span>
@@ -179,10 +218,10 @@ export function LabResultsExam({ patient, canConfirm, openCount, reloadToken = 0
         <span className={styles.muted}>{formatTime(table.at.toISOString())} 時点</span>
         <Button
           variant="quiet"
+          ref={rereadRef}
           onClick={() => {
             // 読み直したら、前の確認の知らせを残さない（どの報告の知らせか分からなくなる。PR #874 の動作確認の推奨）
-            setNotice(null)
-            setListNotice(null)
+            clearNotices()
             void reload(openReportId)
           }}
         >
@@ -190,7 +229,27 @@ export function LabResultsExam({ patient, canConfirm, openCount, reloadToken = 0
         </Button>
       </div>
       {listNotice !== null && <Notice kind={listNotice.kind}>{listNotice.text}</Notice>}
-      <CandidatesNotice kind="lab" />
+      {explain.kind === 'ok' && explain.count > 0 && (
+        <p className={styles.explain}>
+          <Mark kind="caution">{`受診時に説明する結果：${explain.count}件`}</Mark>
+          {explainReports.map((f) => (
+            <button
+              key={f.reportId}
+              type="button"
+              className={styles.colButton}
+              onClick={() => {
+                clearNotices()
+                showFollowUps(f.reportId)
+                // もう開いている報告は読み直さず、対応の欄へ送るだけにする
+                if (f.reportId !== openReportId || detail.kind !== 'ok') void openReport(f.reportId)
+              }}
+            >
+              採取 {formatDate(f.collectedOn).slice(5)}
+            </button>
+          ))}
+        </p>
+      )}
+      {explain.kind === 'failed' && <p className={styles.caution}>受診時に説明する結果の件数を読み込めませんでした。［読み直す］を押してください。</p>}
       {blocked.length > 0 && (
         <p className={styles.caution}>
           取り込めていない訂正あり {blocked.length}件（
@@ -201,8 +260,7 @@ export function LabResultsExam({ patient, canConfirm, openCount, reloadToken = 0
                 type="button"
                 className={styles.colButton}
                 onClick={() => {
-                  setNotice(null)
-                  setListNotice(null)
+                  clearNotices()
                   void openReport(r.reportId)
                 }}
               >
@@ -217,8 +275,7 @@ export function LabResultsExam({ patient, canConfirm, openCount, reloadToken = 0
         <div>
           <Button
             onClick={() => {
-              setNotice(null)
-              setListNotice(null)
+              clearNotices()
               void openReport(chooseForExam({ ...table.table, reports: table.table.reports.filter((r) => r.reviewState !== 'reviewed') }))
             }}
           >
@@ -240,8 +297,7 @@ export function LabResultsExam({ patient, canConfirm, openCount, reloadToken = 0
               className={styles.reportRow}
               aria-current={r.reportId === openReportId}
               onClick={() => {
-                setNotice(null)
-                setListNotice(null)
+                clearNotices()
                 void openReport(r.reportId)
               }}
             >
@@ -260,15 +316,15 @@ export function LabResultsExam({ patient, canConfirm, openCount, reloadToken = 0
           detail={detail.detail}
           when={detail.detail.collectedOn === today ? '本日' : '前回'}
           canConfirm={canConfirm && !readOnly}
-          onConfirm={() => setConfirming(true)}
+          onConfirm={openConfirm}
           previous={previous}
           notice={notice}
+          followUp={followUp}
           quotable
         />
       )}
-      {confirming && detail.kind === 'ok' && (
-        <ConfirmDialog patient={patient} detail={detail.detail} onCancel={() => setConfirming(false)} onDone={(o) => void onDone(o)} />
-      )}
     </div>
+    {windows}
+    </>
   )
 }

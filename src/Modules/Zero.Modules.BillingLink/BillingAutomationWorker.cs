@@ -150,16 +150,20 @@ internal sealed class BillingAutomationWorker(IServiceScopeFactory scopes, Billi
             return;
         }
 
-        // 8.3 の4：前提がその日のうちにそろわなかった仕事は expired。
+        // 8.3 の2：見つける（確定のトランザクションには何も足さない。8.1）。今日より前の受付も、送らずに次の段で終えるために見つける。
         var today = BillingAutomation.TokyoDate(now);
-        await EndAllAsync(unitOfWork, store, [.. open.Where(j => j.ServiceDate < today)], AutoSendOutcomes.Expired, ct);
-
-        // 8.3 の2：見つける（確定のトランザクションには何も足さない。8.1）。
         await DetectAsync(services, today, switchedAt, owner, ct);
+        var found = await store.OpenJobsAsync(ct);
+        await unitOfWork.RollbackAsync(ct);
+
+        // 8.3 の4：今日より前の仕事は送らずに終える。
+        foreach (var past in found.Where(j => j.ServiceDate < today))
+        {
+            await EndPastAsync(unitOfWork, store, past, ct);
+        }
 
         // 8.3 の3：進める（今日の終わりのない仕事）。
-        var jobs = (await store.OpenJobsAsync(ct)).Where(j => j.ServiceDate == today).ToList();
-        await unitOfWork.RollbackAsync(ct);
+        var jobs = found.Where(j => j.ServiceDate == today).ToList();
         (DateTimeOffset, Guid)? cursor;
         lock (_cursorLock)
         {
@@ -187,6 +191,20 @@ internal sealed class BillingAutomationWorker(IServiceScopeFactory scopes, Billi
         await unitOfWork.CommitAsync(ct);
     }
 
+    /// <summary>
+    /// 今日より前の仕事を、送らずに終える（8.3 の4）。中途データの送信が既にあれば、送った主体のとおり submitted・superseded
+    /// （送ってあるのに「手で送る」意味の expired を出さない。#1061）。なければ、その日のうちに送れなかったので expired。
+    /// </summary>
+    private static async Task EndPastAsync(IUnitOfWork unitOfWork, BillingAutomationStore store, AutoSendJob job, CancellationToken ct)
+    {
+        var facts = await store.FactsAsync(job.Encounter, ct);
+        await EndAsync(unitOfWork, store, job, OutcomeOfExisting(facts, job) ?? AutoSendOutcomes.Expired, null, null, ct);
+    }
+
+    /// <summary>8.3 の3 の a：中途データの送信（世代1）が既にあるときの終わり。仕事の鍵なら submitted、別の鍵（職員の送信）なら superseded。なければ null。</summary>
+    private static string? OutcomeOfExisting(AutoSendFacts facts, AutoSendJob job) =>
+        facts.MedicalDataKey is not { } key ? null : key == job.MedicalDataKey ? AutoSendOutcomes.Submitted : AutoSendOutcomes.Superseded;
+
     private static async Task DetectAsync(IServiceProvider services, DateOnly today, DateTimeOffset switchedAt, string owner, CancellationToken ct)
     {
         var unitOfWork = services.GetRequiredService<IUnitOfWork>();
@@ -195,18 +213,17 @@ internal sealed class BillingAutomationWorker(IServiceScopeFactory scopes, Billi
         var progress = services.GetRequiredService<IEncounterProgress>();
         var recorder = services.GetRequiredService<IAuditRecorder>();
 
-        // since は「設定を変えた時刻」と「今日の0時」の遅い方（8.1）。毎回この範囲を読み切る（件数の上限を置かない）。
-        var midnight = BillingAutomation.TokyoMidnight(today);
-        var since = switchedAt > midnight ? switchedAt : midnight;
-        var found = await encounters.ListRecordFinalizedSinceAsync(today, since, ct);
+        // 設定を変えた時刻より後に確定した受付を、今日と、今日より前の決めた日数について読む（8.1）。毎回この範囲を読み切る（件数の上限を置かない）。
+        var found = await encounters.ListRecordFinalizedSinceAsync(today.AddDays(-BillingAutomation.DetectionDaysBack), today, switchedAt, ct);
         var existing = await store.EncountersWithJobsAsync([.. found.Select(f => f.EncounterId)], ct);
         await unitOfWork.RollbackAsync(ct);
 
         foreach (var summary in found.Where(f => !existing.Contains(f.EncounterId)))
         {
-            // 受付ごとに1つのトランザクション：受付の行をロック → 診察終了で取消でないことを確かめ直す → 仕事の行 → 監査 → コミット。
+            // 受付ごとに1つのトランザクション：受付の行をロック → 診察終了より後で取消でないことを確かめ直す → 仕事の行 → 監査 → コミット。
+            // 職員が先に送った・会計済みにした受付も外さない（外すと、中途データが黙って抜ける。#1061、HZ-107）。
             var locked = await progress.LockAsync(summary.EncounterId, ct);
-            if (locked is null || locked.Status != EncounterStatus.ExaminationFinished)
+            if (locked is null || locked.Status is not (EncounterStatus.ExaminationFinished or EncounterStatus.AwaitingBilling or EncounterStatus.Settled))
             {
                 await unitOfWork.RollbackAsync(ct);
                 continue;
@@ -236,9 +253,9 @@ internal sealed class BillingAutomationWorker(IServiceScopeFactory scopes, Billi
         await unitOfWork.RollbackAsync(ct);
 
         // a. 中途データの送信（世代1）が既にある：仕事の鍵なら submitted、別の鍵（職員の送信）なら superseded。
-        if (facts.MedicalDataKey is { } existingKey)
+        if (OutcomeOfExisting(facts, job) is { } ended)
         {
-            await EndAsync(unitOfWork, store, job, existingKey == job.MedicalDataKey ? AutoSendOutcomes.Submitted : AutoSendOutcomes.Superseded, null, null, ct);
+            await EndAsync(unitOfWork, store, job, ended, null, null, ct);
             return;
         }
 

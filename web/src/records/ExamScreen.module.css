@@ -185,6 +185,26 @@
   line-height: var(--zero-line-height-dense);
 }
 
+/* 記録の面の見出しの右のテンプレートの2つのボタン（#547。1組で動かし、入りきらない幅では組ごと次の行へ送る。VD-5-8） */
+.headActs {
+  display: inline-flex;
+  gap: var(--zero-space-2);
+  margin-inline-start: auto;
+}
+
+/* 見出しの行の状態の短い表示（読み上げと全文は visually-hidden の要素が持つ） */
+.stateShort::after {
+  content: attr(data-text);
+}
+
+/* テンプレートで足した行数（欄の見出しの後ろ。欄の高さを変えない） */
+.added {
+  margin-inline-start: var(--zero-space-2);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+  white-space: nowrap;
+}
+
 /*
  * SOAP の4欄（1366：S｜O／A｜P の2列2段。1920：縦に4欄）。面の見える高さ（記録の状態の行を除く）いっぱいに広げ、
  * この受付の確定した記録などは4欄の下（面の中のスクロール）に置く。知らせが出たときは4欄が下にずれ、面の中でスクロールする。

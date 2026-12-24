@@ -399,13 +399,13 @@ test('#819 PM の回答の2・UW-6-6・R1（HZ-010）：1366×768 で一覧が�
   expect(th.y, '一覧を下まで送ると列の見出しが区画の上から外れる').toBeGreaterThanOrEqual(after.y - 1)
 })
 
-test('#819 受入条件・3.5：ログインの直後に、医事職員・医師・看護師は受付一覧、管理栄養士は予約一覧、管理者は会計連携の設定が出る。［システムの状態］で今のシステムの状態が開く', async ({ page }) => {
+test('#819 受入条件・3.5：ログインの直後に、医事職員・医師・看護師は受付一覧、管理栄養士は栄養指導の一覧（#752）、管理者は会計連携の設定が出る。［システムの状態］で今のシステムの状態が開く', async ({ page }) => {
   test.setTimeout(300_000)
   const expected: { user: DevUserId; heading: RegExp }[] = [
     { user: 'dev-clerk', heading: /^受付一覧$/ },
     { user: 'dev-doctor', heading: /^受付一覧$/ },
     { user: 'dev-nurse', heading: /^受付一覧$/ },
-    { user: 'dev-dietitian', heading: /^予約一覧/ },
+    { user: 'dev-dietitian', heading: /^栄養指導の一覧/ },
     { user: 'dev-admin', heading: /^会計連携の設定$/ },
   ]
   for (const e of expected) {

@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：手で結び付ける（患者を探す）（#713）</title>
+<link rel="stylesheet" href="li.css">
+</head>
+<body>
+<!--
+  画面 LM2 の1段目。結果の側を左に出したまま、右で患者を探す。欄には結果のカナと生年月日を入れておくが、探すのは職員が押したとき。
+  場面は、生年月日を消して探し直したところ（同じ読みの2人が並ぶ）。1人だけ見つかっても選ばない。継続管理から来たときも、探している患者をここに出さない・入れない。
+  値・氏名・医療機関・検査会社はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 花子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">検査結果の取り込み</a></li>
+        <li class="indent"><a href="#" aria-current="page">照合できなかった結果（4件。緊急の印 1件）</a></li>
+        <li><a href="#">対応待ち（2件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>検査結果を患者に結び付ける</h1><span class="spacer"></span><button>一覧に戻る</button></div>
+      <div class="screen-body">
+        <div class="li-report"><span>架空検査センター</span><span>受付番号 <span class="mono">K-20261221-0052</span></span><span>採取 <span class="mono">2026/12/21</span></span><span>届いた日 <span class="mono">2026/12/22</span></span><span>届いた項目：HbA1c、空腹時血糖、LDLコレステロール、中性脂肪、クレアチニン</span></div>
+        <div class="li-link">
+          <section class="li-card" aria-label="結果の側と選んだ患者">
+            <h2>結果の側と選んだ患者を比べる</h2>
+            <table class="li-compare">
+              <thead><tr><th></th><th>結果の側（ファイル）</th><th>選んだ患者：まだ選んでいません</th><th>比べた結果</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">患者ID</th><td><span class="mono">0000101</span></td><td></td><td></td></tr>
+                <tr><th scope="row">氏名</th><td>架空 春子</td><td></td><td></td></tr>
+                <tr><th scope="row">カナ</th><td>カクウ ハルコ</td><td></td><td></td></tr>
+                <tr><th scope="row">生年月日</th><td><span class="mono">1961/07/02</span></td><td></td><td></td></tr>
+                <tr><th scope="row">性別</th><td>女</td><td></td><td></td></tr>
+              </tbody>
+            </table>
+          </section>
+          <section class="li-card" aria-label="患者を探す">
+            <h2>患者を探す</h2>
+            <div class="li-search">
+              <div class="li-f"><label for="s1">患者ID</label><input id="s1" type="text"></div>
+              <div class="li-f"><label for="s2">カナ（先頭から）</label><input id="s2" type="text" value="カクウ ハルコ"></div>
+              <div class="li-f"><label for="s3">生年月日</label><input id="s3" type="text" value=""></div>
+              <button class="primary">探す</button>
+            </div>
+            <span class="field-hint">結果のカナと生年月日を入れて始めます。消したり直したりして、広く探せます。</span>
+            <span>2人見つかりました（カナ「カクウ ハルコ」）</span>
+            <table class="rows">
+              <thead><tr><th>患者ID</th><th>氏名・カナ</th><th>生年月日</th><th>性別</th><th></th></tr></thead>
+              <tbody>
+                <tr><td class="mono">0000101</td><td>架空 春子<br><span class="sub">カクウ ハルコ</span><br><span class="mark">同じ読みの患者あり</span></td><td><span class="mono">1958/03/14</span><br><span class="sub">満68歳</span></td><td>女</td><td><button>この患者を選ぶ</button></td></tr>
+                <tr><td class="mono">0000102</td><td>架空 春子<br><span class="sub">カクウ ハルコ</span><br><span class="mark">同じ読みの患者あり</span></td><td><span class="mono">1961/07/02</span><br><span class="sub">満65歳</span></td><td>女</td><td><button>この患者を選ぶ</button></td></tr>
+              </tbody>
+            </table>
+          </section>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <span>患者を選ぶと、検査の指示を選べます。</span><span class="spacer"></span><button disabled>内容を確かめて結び付ける</button>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

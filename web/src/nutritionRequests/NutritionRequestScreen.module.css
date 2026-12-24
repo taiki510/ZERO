@@ -1,0 +1,92 @@
+/* 栄養指導の依頼（NQ1。lab-orders-and-nutrition-requests.md 14.5）。見出しの行と操作の行を留め、間の区画だけがスクロールする。 */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+.head,
+.foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.head {
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.foot {
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.sub {
+  font-size: var(--zero-font-size-sub);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  align-content: start;
+  gap: var(--zero-space-3);
+  padding: var(--zero-space-3) var(--zero-space-4);
+}
+
+.body > * {
+  max-width: 1100px;
+}
+
+.card {
+  display: grid;
+  gap: var(--zero-space-3);
+  padding: var(--zero-space-3) var(--zero-space-4);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+}
+
+.voided {
+  background: var(--zero-color-voided-subtle);
+}
+
+.cardTitle {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+  margin: 0;
+  font-size: var(--zero-font-size-heading-2);
+}
+
+.meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-5);
+  margin: 0;
+}
+
+.key {
+  margin-right: var(--zero-space-1);
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}

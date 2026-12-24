@@ -379,8 +379,8 @@ internal sealed partial class PatientsPortableSection
         if (kind == InsuranceCodes.Medical)
         {
             Require(row, "insurerNumber", InsuranceDigits.IsDigits(row.NullableText("insurerNumber"), 6, 8));
-            Require(row, "insuredSymbol", row.IsNull("insuredSymbol") || IsStoredText(row.NullableText("insuredSymbol")!, 40));
-            Require(row, "insuredNumber", row.NullableText("insuredNumber") is { } number && IsStoredText(number, 40));
+            Require(row, "insuredSymbol", row.IsNull("insuredSymbol") || DemographicsInput.IsStoredText(row.NullableText("insuredSymbol")!, 40));
+            Require(row, "insuredNumber", row.NullableText("insuredNumber") is { } number && DemographicsInput.IsStoredText(number, 40));
             Require(row, "insuredBranch", row.IsNull("insuredBranch") || InsuranceDigits.IsDigits(row.NullableText("insuredBranch"), 2));
             Require(row, "insuredRelationship", row.NullableText("insuredRelationship") is "insured" or "dependent");
         }
@@ -396,8 +396,7 @@ internal sealed partial class PatientsPortableSection
 
         if (row.NullableText("reason") is { } reason)
         {
-            Require(row, "reason", !DemographicsInput.HasForbiddenCharacters(reason, allowNewline: true)
-                && reason.Trim(' ', '　', '\n', '\r') == reason && reason.Length > 0 && reason.EnumerateRunes().Count() <= 500);
+            Require(row, "reason", DemographicsInput.IsStoredReason(reason));
         }
 
         static void Require(PortableRow row, string field, bool ok)
@@ -408,10 +407,6 @@ internal sealed partial class PatientsPortableSection
             }
         }
     }
-
-    /// <summary>記号・番号の保存の形：前後の空白を除いた1文字以上で、共通の拒否（制御文字など）に当たらない。</summary>
-    private static bool IsStoredText(string text, int max) =>
-        text.Length > 0 && text.Trim(' ', '　') == text && !DemographicsInput.HasForbiddenCharacters(text) && text.EnumerateRunes().Count() <= max;
 
     /// <summary>件 → 版（件ごとに番号の順。前の版の外部キーのため）→ 確かめ → 確かめ終わりの順に入れる。</summary>
     private async Task InsertInsuranceAsync(IPortableReader reader, List<PortableRow> versions, CancellationToken cancellationToken)

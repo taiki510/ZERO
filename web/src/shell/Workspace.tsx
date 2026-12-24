@@ -29,6 +29,7 @@ import { LabDueStage } from '../labOrders/LabDueStage'
 import { ExamScreen, type ExamFlushResult } from '../records/ExamScreen'
 import { PreinterviewPanel } from '../records/PreinterviewPanel'
 import { HistoryScreen } from '../records/HistoryScreen'
+import { TemplateManageScreen } from '../records/TemplateManageScreen'
 import { fetchEncounter, type EncounterRow } from '../reception/api'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
 import { StatusLabelSettingsScreen } from '../reception/StatusLabelSettingsScreen'
@@ -64,6 +65,8 @@ import { LabFollowUpsScreen } from '../labFollowUps/LabFollowUpsScreen'
 import { getFollowUpCount, type FollowUpCount } from '../labFollowUps/listApi'
 import { getPendingCount, type PendingCount } from '../labResults/pendingApi'
 import { fetchConditions, type PatientKey } from '../care/api'
+import { NutritionRequestScreen } from '../nutritionRequests/NutritionRequestScreen'
+import { NutritionWorklistScreen, type OpenNutritionRequest } from '../nutritionRequests/NutritionWorklistScreen'
 
 type Props = {
   session: Session
@@ -110,6 +113,9 @@ type View =
   | 'slipAttention'
   | 'patientSlips'
   | 'facilityProfile'
+  | 'nutritionList'
+  | 'nutritionRequest'
+  | 'recordTemplates'
 
 /** 離れる前の確かめを出した操作。見出し・ボタン・文の言葉を操作の名前に合わせるために使う。 */
 type LeaveAction = 'move' | 'logout'
@@ -176,6 +182,11 @@ const PERM = {
   careExtract: 'care.extraction.run',
   careHandle: 'care.task.handle',
   careEnrollment: 'care.enrollment.manage',
+  /**
+   * 栄養指導の一覧と依頼（NW1・NQ1。lab-orders-and-nutrition-requests.md 14.3。管理栄養士だけ）。医師・看護師は API では読める（.view）が出さない：
+   * 一覧を読むだけで患者ごとに閲覧の記録が残り、使う場面もないため。
+   */
+  nutrition: 'record.nutrition.write',
 } as const
 
 /** 帯2と同じアレルギーの文（処方の確定の確かめに出す。prescriptions-ui.md 5節）。読み込めないときは「ない」と読める文にしない。 */
@@ -202,6 +213,8 @@ const medicalSignature = (m: MedicalBackground) =>
 function landingView(roles: readonly string[], can: (permission: string) => boolean): View {
   const has = (...names: string[]) => names.some((n) => roles.includes(n))
   if (has('physician', 'nurse', 'clerk') && can(PERM.reception)) return 'reception'
+  // 予約のない患者の依頼は栄養指導の一覧にしか出ないので、予約一覧より先にする（14.3。HZ-512。#752）
+  if (has('dietitian') && can(PERM.nutrition)) return 'nutritionList'
   if (has('dietitian') && (can(PERM.appointments) || can(PERM.nutritionAppointments))) return 'appointments'
   if (has('admin') && can(PERM.settingsRead)) return 'billingSettings'
   return 'home'
@@ -234,7 +247,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 対応待ちの一覧（LF1）を開く範囲。n は開き直しの印（左の列から開くたびに読み直す）。範囲は画面の中で変えたときも持つ（左の列の今の項目に使う）。 */
   const [followUpList, setFollowUpList] = useState<{ scope: LabFollowUpScope; n: number }>({ scope: 'role', n: 0 })
   /** 対応待ちの一覧から開いた指示。token は患者を開いた回の印で、別の回（別の患者・開き直し）には当てない（HZ-570）。 */
-  const [followUpOpen, setFollowUpOpen] = useState<{ token: number; followUpId: string; n: number } | null>(null)
+  const [followUpOpen, setFollowUpOpen] = useState<{ token: number; followUpId: string | null; n: number } | null>(null)
+  /**
+   * 栄養指導の一覧から開いた依頼（NQ1。14.4）。token は患者を開いた回の印で、別の回（別の患者・開き直し）には当てない。
+   * n は依頼を開いた回：開くたびに画面を作り直し、前の依頼への応答を今の依頼に当てない（HZ-007・HZ-510）。
+   */
+  const [nutritionOpen, setNutritionOpen] = useState<{ token: number; nutritionRequestId: string; n: number } | null>(null)
+  const nutritionRound = useRef(0)
   const [searchFocus, setSearchFocus] = useState(0)
   const [patientDirty, setPatientDirty] = useState(false)
   /** 節I（保険・資格確認）のダイアログ（取り消すの理由）に、保存していない入力があるか（insurance.md 13.6節。UI-3-8）。 */
@@ -256,6 +275,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [examReopen, setExamReopen] = useState<{ n: number; at: string; notice: string }>({ n: 0, at: '', notice: '' })
   /** 過去の記録（画面H）の追記の下書きの書きかけ（#548）。 */
   const [historyDirty, setHistoryDirty] = useState(false)
+  /** 結果への対応（LF2）の連絡の試みの書きかけ（記録できたか分からない送信を含む。lab-result-followups.md 13.4 の4、UI-3-8）。 */
+  const [followUpDirty, setFollowUpDirty] = useState<'input' | 'unknown' | false>(false)
+  /** 画面 TP（記録のテンプレート。#547）の保存していない入力。 */
+  const [templatesDirty, setTemplatesDirty] = useState(false)
   /** 会計連携（画面B。visit-flow.md 14.8節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [billing, setBilling] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [preinterview, setPreinterview] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
@@ -397,6 +420,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     async (patientId: PatientId, reason: AccessReason | null): Promise<Load> => {
       try {
         const r = await getPatient(patientId, reason)
+        // 応答の患者が、頼んだ患者と違えば使わない（別の患者の氏名・電話番号を、開こうとした患者の指示と並べない。FS-1・HZ-570）
+        if (r.ok && r.value.patientId !== patientId) return { kind: 'failed', message: '患者の基本情報を正しく読み込めませんでした。患者を探し直してください。' }
         if (r.ok) return { kind: 'ok', detail: r.value }
         if (r.problem.status === 404) return { kind: 'failed', message: 'この患者を開けませんでした。患者を探し直してください。' }
         return { kind: 'failed', message: '患者の基本情報を読み込めませんでした。時間をおいてもう一度開いてください。' }
@@ -439,6 +464,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     setOpened(null)
     setBannerNotice(null)
     keepEncounterScreens(null)
+    setNutritionOpen(null)
   }, [keepEncounterScreens])
 
   /** 患者を開く（2.2節）。開けたら true。理由の段で［やめる］を選んだら false で、前の患者のまま。 */
@@ -492,6 +518,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         // 開き直したら、受付の画面は、これから開く受付のものだけを残す（受付を名指ししない開き方なら全部捨てる。同じ患者の開き直しでも）。
         keepEncounterScreens(after?.encounterId ?? null)
+        // 前に開いていた栄養指導の依頼は捨てる（これから開く依頼は、開けた後に openNutritionRequest が当てる）。
+        setNutritionOpen(null)
         setNotices(after?.notices ?? [])
         setCompare(after?.compare ?? false)
         // 結び付ける予約は、開いた患者が予約の患者と同じときだけ渡す（違えば渡さない。サーバーも 409 で止める）。
@@ -717,6 +745,35 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         return
       }
+      // 結果への対応（LF2）の連絡の試みの書きかけ（自動では保存しない。PR #1047 の臨床安全 E2）。
+      if (view === 'labFollowUps' && followUpDirty !== false && opened !== null) {
+        const leave = target === undefined ? (action === 'logout' ? 'ログアウトすると' : '離れると') : `${opened.detail.name}さんの画面を閉じて${target}を開くと`
+        setLeavePrompt({
+          action,
+          message:
+            followUpDirty === 'unknown'
+              ? `${opened.detail.name}さんの連絡の試みを記録できたか分かっていません。${leave}、同じ操作として送り直せなくなります。先に［連絡の試みを記録する］をもう一度押してください。`
+              : `${opened.detail.name}さんの連絡の試みに、記録していない入力があります。${leave}、入れた内容は失われます。`,
+          proceed: () => {
+            setFollowUpDirty(false)
+            proceed()
+          },
+        })
+        return
+      }
+      // 画面 TP の自分のテンプレートの、保存していない入力（患者に結び付かない入力。#547、UI-3-8）。
+      if (view === 'recordTemplates' && templatesDirty) {
+        const where = target === undefined ? '別の画面' : target
+        setLeavePrompt({
+          action,
+          message: action === 'logout' ? '保存していない入力があります。入力を捨ててログアウトしますか。' : `保存していない入力があります。入力を捨てて${where}を開きますか。`,
+          proceed: () => {
+            setTemplatesDirty(false)
+            proceed()
+          },
+        })
+        return
+      }
       // 節I（保険・資格確認）の入力の段は、開いた回の間このタブが持つので、同じ患者のまま別の画面へ移るだけなら捨てない（知らせない）。
       // 別の患者を開く・患者を閉じる・ログアウトするときは知らせ、切り替えたら捨てて新しい患者に引き継がない（insurance.md 13.6節。UI-3-8）。
       if (!patientDirty && insuranceDirty && !insuranceDialogDirty && keepsPatient && target === undefined && action === 'move') {
@@ -743,7 +800,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       setCompare(false)
       proceed()
     },
-    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty],
+    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty, followUpDirty, templatesDirty],
   )
 
   /**
@@ -779,6 +836,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           setSearchPrefill(null)
         }
         if (next !== 'search') setSearchNotice(null)
+        // 栄養指導の一覧に戻ったら、開いていた依頼の回を終える（14.4 の6）。
+        if (next === 'nutritionList') setNutritionOpen(null)
         // 行き先の列から継続管理を開いたときは、抽出してから一覧を読む（12.4 の1）。
         if (next === 'care') setCareList((l) => ({ mode: 'extract', n: l.n + 1 }))
         // 行き先の列から画面L1 を開いたときは、今日・選びなしから読み直す（billing-link-m3-ui.md 3節）。
@@ -897,6 +956,41 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         const token = openedToken.current
         setFollowUpOpen((cur) => ({ token, followUpId: target.followUpId, n: (cur?.n ?? 0) + 1 }))
         setView('labFollowUps')
+      })
+    }, `${target.name}さん`)
+  }
+
+  /**
+   * 開いている患者の「結果への対応」（LF2）を開く（左の列・報告の「対応」から）。同じ患者なので患者は開き直さない。followUpId を省くと並びの先頭。
+   * 診察画面などの書きかけは、ほかの行き先と同じ確かめを通す。
+   */
+  const openOwnFollowUps = (followUpId: string | null) => {
+    if (opened === null || (view === 'labFollowUps' && followUpId === null)) return
+    const token = opened.token
+    guard(
+      () => {
+        setFollowUpOpen((cur) => ({ token, followUpId, n: (cur?.n ?? 0) + 1 }))
+        setView('labFollowUps')
+      },
+      undefined,
+      'move',
+      true,
+    )
+  }
+
+  /** 検査結果の画面・診察画面に渡す、結果への対応の使い方（読む権限があるときだけ。表示の補助で、許可はサーバー）。 */
+  const followUpUse = can(PERM.labFollowUps) ? { staffName: session.displayName, onOpen: (followUpId: string) => openOwnFollowUps(followUpId) } : undefined
+
+  /**
+   * 栄養指導の一覧の行から依頼を開く（14.4）：患者を開く口をそのまま通し（保存していない入力の確かめ・開く理由もそこで出る）、
+   * 開けたときだけ、選んだ依頼の ID を開いた回の印と一緒に渡す。
+   */
+  const openNutritionRequest = (target: OpenNutritionRequest) => {
+    guard(() => {
+      void openPatient(target.patientId, target.identity).then((ok) => {
+        if (!ok) return
+        setNutritionOpen({ token: openedToken.current, nutritionRequestId: target.nutritionRequestId, n: ++nutritionRound.current })
+        setView('nutritionRequest')
       })
     }, `${target.name}さん`)
   }
@@ -1201,6 +1295,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const billingHere = opened !== null && billing !== null && billing.patientId === opened.ref.patientId
   const slipsHere = opened !== null && slips !== null && slips.patientId === opened.ref.patientId
   const hereEncounter = examHere ? exam : preinterviewHere ? preinterview : billingHere ? billing : slipsHere ? slips : null
+  /** 開いている患者の回で開いた、栄養指導の依頼（別の患者・別の回のものは出さない）。 */
+  const nutritionHere = opened !== null && nutritionOpen !== null && nutritionOpen.token === opened.token ? nutritionOpen : null
   const hereTime = hereEncounter !== null && encounterTime !== null && encounterTime.encounterId === hereEncounter.encounterId && encounterTime.patientId === hereEncounter.patientId ? encounterTime.acceptedAt : null
   const encounterHeading =
     hereTime === null
@@ -1243,7 +1339,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     const item = current.getBoundingClientRect()
     if (item.top < area.top) navEl.scrollTop -= area.top - item.top
     else if (item.bottom > area.bottom) navEl.scrollTop += Math.min(item.bottom - area.bottom, item.top - area.top)
-  }, [view, labPending.scope, followUpList.scope, opened?.token, labCount, followUpCount, reviewCount, slipCount, examHere, preinterviewHere, billingHere, slipsHere, encounterHeading])
+  }, [view, labPending.scope, followUpList.scope, opened?.token, labCount, followUpCount, reviewCount, slipCount, examHere, preinterviewHere, billingHere, slipsHere, encounterHeading, nutritionHere])
 
   /** ［この知らせを閉じる］：押したボタンは知らせと一緒に消えるので、今出ている画面の見出しに移す（UI-7-6）。どの画面でも出る知らせなので、見出しは本体から探す。 */
   const mainRef = useRef<HTMLElement>(null)
@@ -1347,6 +1443,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               <ul className={styles.list}>
                 {navItem('reception', '受付一覧', PERM.reception)}
                 {receiptOwner === 'receipt_system' && navItem('receiptVisits', 'レセコンの受付', PERM.receiptVisits)}
+                {navItem('nutritionList', '栄養指導の一覧', PERM.nutrition)}
                 {navItem('appointments', '予約一覧', can(PERM.appointments) ? PERM.appointments : PERM.nutritionAppointments)}
                 {navItem('unbooked', '次回の目安・予約なし', PERM.appointments)}
                 {navItem('search', '患者を探す（F2）', PERM.read)}
@@ -1404,6 +1501,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {navItem('billingSettings', '会計連携の設定', PERM.settingsRead)}
                 {navItem('statusLabelSettings', '受付の状態の名前の設定', PERM.settingsRead)}
                 {navItem('facilityProfile', '医療機関の情報の設定', PERM.settingsRead)}
+                {/* 自分のテンプレート（画面 TP。record-templates.md 14.6）：医師にだけ。「業務」の組の最後 */}
+                {navItem('recordTemplates', '記録のテンプレート', PERM.recordWrite)}
               </ul>
             </div>
             {/*
@@ -1448,6 +1547,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                       </ul>
                     </li>
                   )}
+                  {/* 栄養指導の依頼（NQ1。14.4）：一覧から依頼を開いた後だけ出す */}
+                  {nutritionHere !== null && navItem('nutritionRequest', '栄養指導の依頼', PERM.nutrition)}
                   {navItem('history', '過去の記録', PERM.history)}
                   {/* この患者の処方箋（17.9a）：前の日の受付の処方箋を開く入口。今日の受付の有無によらず出す */}
                   {navItem('patientSlips', 'この患者の処方箋', PERM.slipsView)}
@@ -1462,7 +1563,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   {/* 結果への対応（LF2。lab-result-followups.md 13.2）。開いた後に指示の並びと詳細を出す */}
                   {can(PERM.labFollowUps) && (
                     <li>
-                      <button type="button" className={styles.navItem} aria-current={view === 'labFollowUps' ? 'page' : undefined} onClick={() => setView('labFollowUps')}>
+                      <button type="button" className={styles.navItem} aria-current={view === 'labFollowUps' ? 'page' : undefined} onClick={() => openOwnFollowUps(null)}>
                         結果への対応
                       </button>
                     </li>
@@ -1472,7 +1573,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'slips' || view === 'slipAttention' || view === 'patientSlips' ? styles.mainWork : styles.main}>
+          <main ref={mainRef} className={view === 'exam' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'recordTemplates' || view === 'slips' || view === 'slipAttention' || view === 'patientSlips' ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
@@ -1538,6 +1639,22 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               ))}
             {view === 'unbooked' &&
               (can(PERM.appointments) ? <UnbookedListScreen onOpenPatient={openRow} onBookNext={openBookNext} /> : denied)}
+            {view === 'nutritionList' && (can(PERM.nutrition) ? <NutritionWorklistScreen onOpenRequest={openNutritionRequest} onOpenPatient={openRow} /> : denied)}
+            {view === 'nutritionRequest' &&
+              opened !== null &&
+              nutritionHere !== null &&
+              (can(PERM.nutrition) ? (
+                <NutritionRequestScreen
+                  key={`${opened.token}:${nutritionHere.n}`}
+                  patient={opened.detail}
+                  nutritionRequestId={nutritionHere.nutritionRequestId}
+                  accessReason={opened.ref.accessReason}
+                  myName={session.displayName}
+                  onBack={() => go('nutritionList')}
+                />
+              ) : (
+                denied
+              ))}
             {view === 'receiptVisits' &&
               (can(PERM.receiptVisits) ? (
                 <ReceiptVisitsScreen
@@ -1741,7 +1858,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 canPrescribe={can(PERM.prescription)}
                 onOpenSlips={showsSlips ? (prescriptionId) => openSlipsHere({ encounterId: exam.encounterId, prescriptionId }, null) : undefined}
                 canReadPreinterview={can(PERM.preinterviewRead)}
-                labResults={can(PERM.history) ? { canConfirm: can(PERM.labConfirm), onPendingChanged: loadLabCount } : undefined}
+                labResults={can(PERM.history) ? { canConfirm: can(PERM.labConfirm), onPendingChanged: loadLabCount, followUps: followUpUse } : undefined}
                 allergyText={allergyLine(allergy.view)}
                 allergyLook={allergyLook(allergy.view)}
                 onRereadAllergy={() => rereadAllergy('R2')}
@@ -1846,6 +1963,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   // 開く報告は、その報告を開いた患者が開いている患者と同じときだけ渡す（別の患者の報告 ID を当てない。LS-4）
                   initialReportId={labResultsOpen !== null && labResultsOpen.patientId === opened.ref.patientId ? (labResultsOpen.reportId ?? undefined) : undefined}
                   onReviewed={loadLabCount}
+                  followUps={followUpUse}
                 />
               ) : (
                 denied
@@ -1873,10 +1991,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   accessReason={opened.ref.accessReason}
                   initialFollowUpId={followUpOpen !== null && followUpOpen.token === opened.token ? followUpOpen.followUpId : null}
                   onRecorded={loadFollowUpCount}
+                  onDirtyChange={setFollowUpDirty}
+                  onBackToList={showsFollowUpList ? () => openFollowUpList(followUpList.scope) : undefined}
+                  // 検査結果の画面を読める職種（医師・看護師）だけ。医事職員には出さない（13.4 の6）
+                  onOpenReport={can(PERM.history) ? (reportId) => openLabResults(reportId) : undefined}
                 />
               ) : (
                 denied
               ))}
+            {view === 'recordTemplates' && (can(PERM.recordWrite) ? <TemplateManageScreen onDirtyChange={setTemplatesDirty} /> : denied)}
             {view === 'reviews' && (can(PERM.reviews) ? <ReviewsScreen onOpen={openReviewRow} /> : denied)}
             {view === 'links' && (can(PERM.links) ? <LinksScreen onOpen={openRow} /> : denied)}
           </main>

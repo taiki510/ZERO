@@ -2,6 +2,7 @@
 // 応答は使う項目だけを確かめて型にする。形が違えば UnexpectedResponseError にし、推測で補わない。
 // 7.1・7.2 の応答の先頭の patientId は、ここでは照らさない（照らす相手は画面が開いている患者の ID。LS-1。画面の側で照らす）。
 import { UnexpectedResponseError } from '../auth/session'
+import { parseSummary, type FollowUpSummary } from '../labFollowUps/api'
 import { call, type ApiResult, type StaffRef } from '../patients/api'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -122,6 +123,8 @@ export type LabReportSummary = {
   readonly blockedCorrection: BlockedMark | null
   readonly hasUrgentFlag: boolean
   readonly hasOutOfReference: boolean
+  /** この報告への対応の指示（生きている結び付けのものだけ。lab-result-followups.md 6.9）。応答になければ null（「指示なし」と読ませない。HZ-575）。 */
+  readonly followUps: readonly FollowUpSummary[] | null
 }
 
 /** 7.1 患者の結果の表。patientId は応答の先頭のまま（画面が照らす）。 */
@@ -170,12 +173,15 @@ export function parseTable(v: unknown): LabTable {
       blockedCorrection: blocked(rr.blockedCorrection),
       hasUrgentFlag: rr.hasUrgentFlag === true,
       hasOutOfReference: rr.hasOutOfReference === true,
+      followUps: Array.isArray(rr.followUps) ? rr.followUps.map(parseSummary) : null,
     }
   })
   return { patientId: optStr(r.patientId), pendingCount: num(r.pendingCount, '件数'), series, reports }
 }
 
 export type ReviewRecord = {
+  /** 確認の ID（後から対応を指示するときに、どの確認に対する指示かを送る）。応答になければ null。 */
+  readonly reviewId: string | null
   readonly reviewedBy: StaffRef | null
   readonly reviewedAt: string
   /** 呼んだ職員の確認か（13.5 の 409 already-reviewed の文に使う）。 */
@@ -234,6 +240,7 @@ export function parseDetail(v: unknown): LabReportDetail {
       reviews: (Array.isArray(l.reviews) ? l.reviews : []).map((w) => {
         const wr = rec(w)
         return {
+          reviewId: optStr(wr.reviewId),
           reviewedBy: staff(wr.reviewedBy),
           reviewedAt: str(wr.reviewedAt, '日時'),
           byMe: wr.byMe === true,
@@ -288,6 +295,11 @@ export function getLabReport(reportId: string, accessReason: string | null = nul
 export type ReviewBody = { readonly requestId: string; readonly patientId: string; readonly linkNo: number; readonly resultIds: readonly string[] }
 
 /** 7.5 確認する。patientId は画面が開いている患者、linkNo・resultIds は窓に出した 7.2 の応答から（LS-3）。 */
-export function postReview(reportId: string, body: ReviewBody): Promise<ApiResult<{ reviewedAt: string | null }>> {
-  return call('POST', `/api/lab-reports/${encodeURIComponent(reportId)}/reviews`, (v) => ({ reviewedAt: isRecord(v) ? optStr(v.reviewedAt) : null }), body)
+export function postReview(reportId: string, body: ReviewBody): Promise<ApiResult<{ reviewId: string | null; reviewedAt: string | null }>> {
+  return call(
+    'POST',
+    `/api/lab-reports/${encodeURIComponent(reportId)}/reviews`,
+    (v) => ({ reviewId: isRecord(v) ? optStr(v.reviewId) : null, reviewedAt: isRecord(v) ? optStr(v.reviewedAt) : null }),
+    body,
+  )
 }

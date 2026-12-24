@@ -592,11 +592,11 @@ internal static partial class LabResultsEndpoints
 
         var me = store.CurrentStaff;
         var explained = entryKind == "completion" && method == "explained_at_visit";
-        // 受診時に説明の完了は医師だけ（7.0）。
+        // 受診時に説明の完了は医師だけ（7.0）。拒んだことを、拒否の記録と監査（denied）に残す（8節。#1026）。
         if (explained && !await staffDirectory.CanStaffPerformAsync(me, Operation.LabResultConfirm, ct))
         {
-            await unitOfWork.RollbackAsync(ct);
-            return Problem(StatusCodes.Status403Forbidden, "forbidden", "受診時に説明の記録は医師だけができます");
+            var refusedOn = (await store.FollowUpAsync(followUpId, ct))!;
+            return await FollowUpForbiddenAsync(unitOfWork, denials, recorder, AuditAction.LabFollowUpCompleted, refusedOn, "forbidden", "受診時に説明の記録は医師だけができます");
         }
 
         LockedEncounter? locked = null;
@@ -638,6 +638,12 @@ internal static partial class LabResultsEndpoints
         var row = entryKind == "retraction"
             ? await RetractionRowAsync(f, retracts!.Value, note!, requestId, me, staffDirectory, ct)
             : await AttemptOrCompletionRowAsync(f, entryKind!, occurredAt!.Value, method!, result, note, encounterId, locked, requestId, store, encounters, ct);
+        if (row.ForbiddenTitle is { } forbidden)
+        {
+            // 受診時に説明の完了に付ける誤記の印は医師だけ（6.5）。完了と同じく、拒んだことを残す（8節。#1026）。
+            return await FollowUpForbiddenAsync(unitOfWork, denials, recorder, auditAction, f, "forbidden", forbidden);
+        }
+
         if (row.Refused is { } refused)
         {
             await unitOfWork.RollbackAsync(ct);
@@ -659,7 +665,8 @@ internal static partial class LabResultsEndpoints
         attemptCount = LabFollowUpState.LiveAttempts(f).Count,
     };
 
-    private sealed record ActionDecision(LabFollowUpActionRow? Row, IResult? Refused);
+    /// <summary>書く行か、断る応答。職種による拒否（403）は、呼ぶ側が拒否の記録と監査に残すので、文だけを返す。</summary>
+    private sealed record ActionDecision(LabFollowUpActionRow? Row, IResult? Refused, string? ForbiddenTitle = null);
 
     private static async Task<ActionDecision> RetractionRowAsync(LabFollowUpFacts f, Guid retracts, string note, Guid requestId, StaffId me, IStaffDirectory staffDirectory,
         CancellationToken ct)
@@ -682,7 +689,7 @@ internal static partial class LabResultsEndpoints
 
         if (target is { EntryKind: "completion", Method: "explained_at_visit" } && !await staffDirectory.CanStaffPerformAsync(me, Operation.LabResultConfirm, ct))
         {
-            return new(null, Problem(StatusCodes.Status403Forbidden, "forbidden", "受診時に説明の記録の誤記の印は医師だけが付けられます"));
+            return new(null, null, ForbiddenTitle: "受診時に説明の記録の誤記の印は医師だけが付けられます");
         }
 
         return new(new LabFollowUpActionRow(Guid.NewGuid(), f.Id, f.PatientId, "retraction", null, null, null, null, note, retracts, f.Unlinked is not null, me.Value,

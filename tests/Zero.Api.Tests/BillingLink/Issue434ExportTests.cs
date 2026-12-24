@@ -75,7 +75,7 @@ public sealed class Issue434ExportTests : Issue434Base, IAsyncLifetime
 
         var before = await SnapshotAsync(Root.Database, s.Tenant.Id);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(30, (int?)ManifestOf(folder)["formatVersion"]); // #562（検査漏れの列）で版30、#535 で版29（O欄への引用）、#547 で版28（記録のひな形）、#541 で版27（処方箋の発行・交付・始末・出さないの記録）、#949 で版26（検査結果への対応）、#543 で版25（会計連携の検査・栄養指導の明細）、#546 で版24（問診）、#911 で版23（処方の行の投与総量）、#538 で版22（栄養指導の記録）、#545 で版21（手での戻しと受付の設定）、#910 で版20（医療機関の届け出た情報）、#539 で版19（次回の目安）、#534 で版18（検査結果の訂正・確認）、#470 で版17（病名の取消）、#733 で版16（検査の指示・セット・結果）、#548 で版15（記録の追記）、#530 で版14（受付の保険の選択と資格確認）。#467 で版6（送った病名の明細）、#447 で版7（処方）、#542 で版8（会計済み）、#554 で版9（病名）、#531 で版10（予診）、#560 で版11（継続管理）、#540 で版12（処方の取消）、#612 で版13（保険）に上げた。版5の項目はそのまま書く
+        Assert.Equal(31, (int?)ManifestOf(folder)["formatVersion"]); // #609（患者の背景）で版31、#562（検査漏れの列）で版30、#535 で版29（O欄への引用）、#547 で版28（記録のひな形）、#541 で版27（処方箋の発行・交付・始末・出さないの記録）、#949 で版26（検査結果への対応）、#543 で版25（会計連携の検査・栄養指導の明細）、#546 で版24（問診）、#911 で版23（処方の行の投与総量）、#538 で版22（栄養指導の記録）、#545 で版21（手での戻しと受付の設定）、#910 で版20（医療機関の届け出た情報）、#539 で版19（次回の目安）、#534 で版18（検査結果の訂正・確認）、#470 で版17（病名の取消）、#733 で版16（検査の指示・セット・結果）、#548 で版15（記録の追記）、#530 で版14（受付の保険の選択と資格確認）。#467 で版6（送った病名の明細）、#447 で版7（処方）、#542 で版8（会計済み）、#554 で版9（病名）、#531 で版10（予診）、#560 で版11（継続管理）、#540 で版12（処方の取消）、#612 で版13（保険）に上げた。版5の項目はそのまま書く
         var target = await NewTargetAsync();
         await ImportOkAsync(target, folder);
         var after = await SnapshotAsync(target.Database, s.Tenant.Id);
@@ -150,6 +150,49 @@ public sealed class Issue434ExportTests : Issue434Base, IAsyncLifetime
         var run = await worker.RunTenantOnceAsync(new TenantId(s.Tenant.Id), now.AddMinutes(10), Ct);
         Assert.Null(run.FailedExceptionType);
         Assert.Equal(counts, await TextsOnAsync(target.Database, Count, ("t", s.Tenant.Id)));
+    }
+
+    /// <summary>
+    /// 取り込みが足す imported の範囲（#1061 で「会計待ち」「会計済み」に広げた。設計メモ 15.3）：職員が中途データまで送り終えた受付と、設定を変える前に確定した受付には足さない
+    /// （送ってあるのに「医事職員が手で送る」意味の imported を出さない）。取り込み先の一回りでは、どちらも送らない。
+    /// </summary>
+    [Fact]
+    [Trait("Issue", "1061")]
+    [Trait("Req", "REQ-501-4")]
+    [Trait("Hazard", "HZ-306")]
+    [Trait("Hazard", "HZ-107")]
+    public async Task BL8_21_2_import_does_not_mark_as_imported_an_encounter_whose_medical_data_staff_had_sent_or_that_was_finalized_before_the_switch()
+    {
+        var s = await SetUpReceptionAsync();
+        var before = await FinalizedAsync(s, 1); // 設定を変える前に確定
+        await UseOnFinalizeAsync(s);
+        var sent = await FinalizedAsync(s, 2);
+        var notSent = await FinalizedAsync(s, 3);
+        foreach (var r in new[] { before, sent, notSent }) await AssertStatusAsync(await SubmitAsync(s.Clerk, r.EncounterId, r.PatientId), HttpStatusCode.OK);
+        await AssertStatusAsync(await SendMdAsync(s.Clerk, sent.EncounterId, sent.PatientId), HttpStatusCode.OK);
+        foreach (var r in new[] { before, sent, notSent })
+        {
+            Assert.Null(await JobAsync(r.EncounterId));
+            Assert.Equal("awaiting_billing", await EncounterStatusAsync(r.EncounterId));
+        }
+
+        var target = await NewTargetAsync();
+        await ImportOkAsync(target, await ExportOkAsync(s.Tenant));
+
+        const string Outcome = "SELECT o.outcome FROM billing_link.auto_send_request r JOIN billing_link.auto_send_outcome o ON o.tenant_id = r.tenant_id AND o.request_id = r.id WHERE r.encounter_id = @e";
+        Assert.Equal(["imported"], await TextsOnAsync(target.Database, Outcome, ("e", Guid.Parse(notSent.EncounterId))));
+        Assert.Empty(await TextsOnAsync(target.Database, Outcome, ("e", Guid.Parse(sent.EncounterId))));
+        Assert.Empty(await TextsOnAsync(target.Database, Outcome, ("e", Guid.Parse(before.EncounterId))));
+
+        const string Count = "SELECT (SELECT count(*) FROM billing_link.submission_attempt WHERE tenant_id = @t) || '/' || (SELECT count(*) FROM billing_link.submission WHERE tenant_id = @t)";
+        var counts = await TextsOnAsync(target.Database, Count, ("t", s.Tenant.Id));
+        var worker = target.App.Services.GetServices<IHostedService>().OfType<Zero.Modules.BillingLink.BillingAutomationWorker>().Single();
+        for (var i = 0; i < 2; i++) Assert.Null((await worker.RunTenantOnceAsync(new TenantId(s.Tenant.Id), null, Ct)).FailedExceptionType);
+
+        Assert.Equal(counts, await TextsOnAsync(target.Database, Count, ("t", s.Tenant.Id)));
+        Assert.Equal(["imported"], await TextsOnAsync(target.Database, Outcome, ("e", Guid.Parse(notSent.EncounterId))));
+        Assert.Equal(["superseded"], await TextsOnAsync(target.Database, Outcome, ("e", Guid.Parse(sent.EncounterId))));
+        Assert.Empty(await TextsOnAsync(target.Database, Outcome, ("e", Guid.Parse(before.EncounterId))));
     }
 
     // ======================= 3. 古い版 =======================

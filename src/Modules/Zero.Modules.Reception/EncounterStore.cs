@@ -459,14 +459,16 @@ internal sealed class EncounterStore(
         return result;
     }
 
-    public async Task<IReadOnlyList<EncounterSummary>> ListRecordFinalizedSinceAsync(DateOnly serviceDate, DateTimeOffset since, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<EncounterSummary>> ListRecordFinalizedSinceAsync(DateOnly firstDate, DateOnly lastDate, DateTimeOffset since, CancellationToken cancellationToken)
     {
         since = since.ToUniversalTime(); // Npgsql は timestamptz に UTC の値だけを書ける
         await unitOfWork.BeginAsync(cancellationToken);
         var rows = await (from e in db.Encounters.AsNoTracking()
                           join s in db.States.AsNoTracking() on e.Id equals s.EncounterId
                           join d in db.Departments.AsNoTracking() on e.DepartmentId equals d.Id
-                          where e.ServiceDate == serviceDate && s.Status == EncounterStatusCodes.ExaminationFinished
+                          where e.ServiceDate >= firstDate && e.ServiceDate <= lastDate
+                                && (s.Status == EncounterStatusCodes.ExaminationFinished || s.Status == EncounterStatusCodes.AwaitingBilling
+                                    || s.Status == EncounterStatusCodes.Settled)
                           let finalizedAt = db.StatusChanges.Where(c => c.EncounterId == e.Id && c.Cause == Causes.RecordFinalized
                                                                          && c.ToStatus == EncounterStatusCodes.ExaminationFinished)
                                                             .Max(c => (DateTimeOffset?)c.ChangedAt)

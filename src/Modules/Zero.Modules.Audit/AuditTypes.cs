@@ -224,6 +224,9 @@ public sealed partial class AuditAction
     /// <summary>受け付けた後に取消した依頼の取消を、管理栄養士が確かめた（#538、nutrition-records.md 6.8）。患者は依頼の患者、対象は依頼。</summary>
     public static readonly AuditAction NutritionRequestCancellationAcknowledged = Define("nutrition_request.cancellation_acknowledged", ChainKind.Audit, requiresPatient: true);
 
+    /// <summary>管理栄養士の一覧を読んだ（#960。患者IDなし。一覧の単位の記録で、reception.appointment_list_viewed と同じ形）。患者ごとの patient.viewed は別に残る。</summary>
+    public static readonly AuditAction NutritionRequestWorklistViewed = Define("nutrition_request.worklist_viewed", ChainKind.Audit);
+
     // 次回の目安（#539、docs/specs/next-visit-guide.md 8.2節）。患者IDは目安の行（受付から写した値）から取る。メモ・取り除きの理由は入れない。
     public static readonly AuditAction NextVisitGuideRecorded = Define("next_visit_guide.recorded", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction NextVisitGuideRemoved = Define("next_visit_guide.removed", ChainKind.Audit, requiresPatient: true);
@@ -251,6 +254,10 @@ public sealed partial class AuditAction
     public static readonly AuditAction LabReportLinked = Define("lab_report.linked", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction LabReportUnlinked = Define("lab_report.unlinked", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction LabReportsUnmatchedViewed = Define("lab_reports.unmatched_viewed", ChainKind.Audit);
+
+    /// <summary>生きている結び付けのない報告（一度も結び付いていない・取り消した後）を読んだ。患者IDなし、対象は報告（#1092。questionnaire.unlinked_viewed と同じ形）。</summary>
+    public static readonly AuditAction LabReportUnlinkedViewed = Define("lab_report.unlinked_viewed", ChainKind.Audit);
+
     // 検査結果の確認（#534、docs/specs/lab-results-review.md 8節）。対象は報告。値・氏名・理由の文字は入れない。
     // 訂正は、生きている結び付けがあるときだけ患者を持つ（照合できなかった報告の訂正もある）。未確認の一覧の読みは複数の患者を出すので患者を持たない。
     public static readonly AuditAction LabReportReviewed = Define("lab_report.reviewed", ChainKind.Audit, requiresPatient: true);

@@ -8,18 +8,29 @@
 .head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--zero-space-3);
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+.spacer {
+  flex: 1;
 }
 
 .title {
   margin: 0;
   font-size: var(--zero-font-size-heading-2);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
 }
 
 .columns {
   display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  /* 左右を同じ幅に：右が狭いと、押せない理由が3つとも2行に折れ、1366×660 で下に隠れる（V-11） */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--zero-space-4);
   align-items: start;
 }
@@ -54,8 +65,10 @@
   color: var(--zero-color-text-muted);
 }
 
+/* 字体を戻す：index.css の dd は等幅で、氏名やメモの文まで等幅になる（一覧の LabFollowUpListScreen.module.css と同じ） */
 .facts dd {
   margin: 0;
+  font-family: var(--zero-font-sans);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -69,7 +82,8 @@
 .row {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--zero-space-2);
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-2);
 }
 
 .reasons {
@@ -87,11 +101,60 @@
   color: var(--zero-color-text-muted);
 }
 
-/* 確かめの窓の中の知らせ（13.8 の最後の項目・13.9）。操作の列のすぐ上に置く */
-.dialogProblem {
+/* 取り違え・別の患者の結果を伝えた：ほかの注意より強く（太い破線の枠。一覧の知らせと同じ形）。赤にしない（UI-8-4） */
+.strong > [data-kind='warning'] {
+  border-width: var(--zero-border-width-strong);
+  border-style: dashed;
+}
+
+.text {
+  margin: 0;
+}
+
+.values {
+  margin: 0;
+  padding-left: var(--zero-space-4);
+}
+
+/* 連絡先：電話をかける前に見る値。右の列の一番上（13.4 の3） */
+.contact {
+  margin: 0;
+  padding: var(--zero-space-1) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+}
+
+.phone {
+  font-family: var(--zero-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--zero-font-size-heading-2);
+}
+
+/* 欄を横に並べる（入らなければ折り返す）。電話の間に、書式と［対応済みにする］が一緒に見える高さにする（V-11） */
+.pair {
   display: flex;
-  flex-direction: column;
-  gap: var(--zero-space-2);
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+.grow {
+  flex: 1 1 calc(var(--zero-font-size-body) * 12);
+  min-width: 0;
+}
+
+/* 欄の条件・変えられない理由 */
+.reason {
+  margin: 0;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.formError {
+  margin: 0;
+  color: var(--zero-color-safety);
+  font-weight: var(--zero-font-weight-bold);
 }
 
 .records {

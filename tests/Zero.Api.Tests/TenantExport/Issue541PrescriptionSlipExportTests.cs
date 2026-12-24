@@ -129,7 +129,7 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
 
         var (target, folder) = await RoundTripAsync(x.S.Tenant);
         Assert.Equal(before, await SlipRowsAsync(target.Database, x.S.Tenant.Id));
-        Assert.Equal(PreviousFormatVersion + 4, (int?)ManifestOf(folder)["formatVersion"]); // 処方箋で版27、その後 #547（記録のひな形）が版28に、#535（O欄への引用）が版29に、#562（検査漏れの列）が版30に上げた（#547・#535・#562 の PR で合わせた）
+        Assert.Equal(PreviousFormatVersion + 5, (int?)ManifestOf(folder)["formatVersion"]); // 処方箋で版27、その後 #547（記録のひな形）が版28に、#535（O欄への引用）が版29に、#562（検査漏れの列）が版30に、#609（患者の背景）が版31に上げた（#547・#535・#562 の PR で合わせた）
 
         var contents = await TextsAsync(target.Database, "SELECT content_sha256 || '|' || content FROM orders.prescription_slip WHERE tenant_id = @t ORDER BY issue_number", ("t", x.S.Tenant.Id));
         Assert.Equal(2, contents.Count);

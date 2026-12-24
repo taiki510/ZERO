@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：結び付けの確かめの窓（#713）</title>
+<link rel="stylesheet" href="li.css">
+</head>
+<body>
+<!--
+  窓 LC1（重い操作）。［内容を確かめて結び付ける］を押したところ。最初のフォーカスは［やめる］（UI-5-4）。
+  患者・検査・指示・違う欄（両側の値）・理由の全部を出す。理由は前の画面で入れてあり、窓では直さない（［やめる］で戻って直す）。
+  値・氏名・医療機関・検査会社はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 花子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">検査結果の取り込み</a></li>
+        <li class="indent"><a href="#" aria-current="page">照合できなかった結果（4件。緊急の印 1件）</a></li>
+        <li><a href="#">対応待ち（2件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>検査結果を患者に結び付ける</h1><span class="spacer"></span><button>一覧に戻る</button></div>
+      <div class="screen-body">
+        <div class="li-report"><span>架空検査センター</span><span>受付番号 <span class="mono">K-20261221-0052</span></span><span>採取 <span class="mono">2026/12/21</span></span><span>届いた日 <span class="mono">2026/12/22</span></span><span>届いた項目：HbA1c、空腹時血糖、LDLコレステロール、中性脂肪、クレアチニン</span></div>
+        <div class="li-link">
+          <section class="li-card" aria-label="結果の側と選んだ患者">
+            <h2>結果の側と選んだ患者を比べる<span class="spacer"></span><button class="quiet">患者を選び直す</button></h2>
+            <span><span class="mark">同じ読みの患者あり</span></span>
+            <table class="li-compare">
+              <thead><tr><th></th><th>結果の側（ファイル）</th><th>選んだ患者（ZERO）</th><th>比べた結果</th></tr></thead>
+              <tbody>
+                <tr class="li-differs"><th scope="row">患者ID</th><td><span class="mono">0000101</span></td><td><span class="mono">0000102</span></td><td><span class="mark caution">違う</span></td></tr>
+                <tr><th scope="row">氏名</th><td>架空 春子</td><td>架空 春子</td><td><span class="li-same">目で比べてください</span></td></tr>
+                <tr><th scope="row">カナ</th><td>カクウ ハルコ</td><td>カクウ ハルコ</td><td><span class="li-same">同じ</span></td></tr>
+                <tr><th scope="row">生年月日</th><td><span class="mono">1961/07/02</span></td><td><span class="mono">1961/07/02</span>（満65歳）</td><td><span class="li-same">同じ</span></td></tr>
+                <tr><th scope="row">性別</th><td>女</td><td>女</td><td><span class="li-same">同じ</span></td></tr>
+              </tbody>
+            </table>
+            <div class="notice caution"><b>注意</b><span><b>違う欄があります：患者ID、指示の番号。</b>カナや生年月日が同じでも、患者IDが違えば別の人の結果のことがあります。</span></div>
+          </section>
+          <section class="li-card" aria-label="検査の指示と理由">
+            <h2>検査の指示を選ぶ</h2>
+            <span class="sub">ファイルの指示の番号：<span class="mono">6f1c2a90-4d1e-4b7e-9a51-0c2d7e3b8f10</span></span>
+            <div class="li-orders" role="radiogroup" aria-label="検査の指示">
+              <label class="li-order li-chosen"><input type="radio" name="o" checked><span class="li-what"><b>2026/12/21 の指示</b>（架空 一郎）<span>HbA1c、空腹時血糖、脂質</span><span class="mark caution">指示の番号が違う</span></span></label>
+              <label class="li-order"><input type="radio" name="o"><span class="li-what"><b>2026/12/22 の指示</b>（架空 二郎）<span>尿酸</span><span class="mark caution">指示の番号が違う</span><span class="mark caution">採取日がこの指示より前</span></span></label>
+              <label class="li-order"><input type="radio" name="o"><span class="li-what"><b>指示を選ばずに結び付ける</b><span class="sub">確認する医師を選びます</span><span class="mark caution">指示の番号が違う</span></span></label>
+            </div>
+            <div class="li-f"><label for="why">違いがあっても結び付ける理由（必須。500字まで）</label><textarea id="why" rows="2">検査会社に電話で確かめた。患者IDの書き誤りで、0000102 の検体とのこと。</textarea></div>
+          </section>
+        </div>
+      </div>
+      <div class="screen-foot">
+        <span>選んだ患者：患者ID <b class="mono">0000102</b>　<b>架空 春子</b>（カクウ ハルコ）　<span class="mono">1961/07/02</span>（満65歳）　女</span><span class="spacer"></span><button class="heavy">内容を確かめて結び付ける</button>
+      </div>
+    </main>
+  </div>
+</div>
+<div class="dialog-backdrop" role="presentation">
+  <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dlg-title">
+    <h2 id="dlg-title">検査結果を患者に結び付ける</h2>
+    <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000102</b>　<span class="mono">1961/07/02</span>（満65歳）　女　<span class="mark">同じ読みの患者あり</span></div>
+    <p class="ctx">この患者の検査結果にします。確認する医師（架空 一郎）の「未確認の結果」に出ます。誤ったときは、理由を付けて取り消せます。</p>
+    <div class="dialog-body">
+      <p>検査：採取 2026/12/21　届いた日 2026/12/22　架空検査センター　<span class="nowrap">受付番号 <span class="mono">K-20261221-0052</span></span></p>
+      <p>届いた項目：HbA1c、空腹時血糖、LDLコレステロール、中性脂肪、クレアチニン</p>
+      <p>検査の指示：2026/12/21（架空 一郎）　HbA1c、空腹時血糖、脂質</p>
+      <table class="li-compare">
+        <thead><tr><th>違う欄</th><th>結果の側（ファイル）</th><th>選んだ患者・指示（ZERO）</th></tr></thead>
+        <tbody>
+          <tr class="li-differs"><th scope="row">患者ID</th><td class="mono">0000101</td><td class="mono">0000102</td></tr>
+          <tr class="li-differs"><th scope="row">指示の番号</th><td class="mono">6f1c2a90-4d1e-4b7e-9a51-0c2d7e3b8f10</td><td>2026/12/21 の指示（番号が違う）</td></tr>
+        </tbody>
+      </table>
+      <p>理由：検査会社に電話で確かめた。患者IDの書き誤りで、0000102 の検体とのこと。</p>
+    </div>
+    <div class="acts"><button class="is-focus">やめる</button><span class="spacer"></span><button class="heavy">結び付ける</button></div>
+  </div>
+</div>
+</body>
+</html>

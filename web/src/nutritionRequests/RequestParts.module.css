@@ -1,0 +1,27 @@
+/* 依頼の3つの欄（見本 nr.css の .nr-text・.nr-none）。 */
+.text {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--zero-space-2) var(--zero-space-4);
+  margin: 0;
+}
+
+.text dt {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 字体を戻す：index.css の dd は等幅（患者ID・数値・日付のためのもの。VD-3-1） */
+.text dd {
+  margin: 0;
+  max-width: 60em;
+  font-family: var(--zero-font-sans);
+}
+
+.written {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.none {
+  color: var(--zero-color-text-muted);
+}

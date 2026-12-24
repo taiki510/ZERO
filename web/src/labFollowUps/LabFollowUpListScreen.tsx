@@ -33,7 +33,7 @@ import {
 import { ackUnlink, type UnlinkAckedBy } from './api'
 import { getFollowUpCount, getFollowUpList, type FollowUpCount, type FollowUpList, type FollowUpNotice, type FollowUpQuery, type FollowUpRow, type FollowUpStaff, type NoticeRecord } from './listApi'
 import styles from './LabFollowUpListScreen.module.css'
-import { followUpStateKind, followUpStateText, METHOD_TEXT, RESULT_TEXT, toldText } from './state'
+import { alreadyAckedText, followUpStateKind, followUpStateText, lostNoteText, METHOD_TEXT, RESULT_TEXT, toldText } from './state'
 
 /** 範囲（13.3 の2）。role は自分の職種の開いているもの、instructed は自分が指示した（医師だけ）、closed は自分の職種の閉じたもの。 */
 export type LabFollowUpScope = 'role' | 'instructed' | 'notices' | 'closed'
@@ -71,13 +71,6 @@ function staffText(s: FollowUpStaff | null): string {
 
 /** 知らせの文に出す患者。 */
 const whoText = (who: IdentityRow) => `${who.name}（患者ID ${formatPatientNumber(who.patientNumber)}）`
-
-/** 先に記録があったとき（200）の言い方。自分のときに「別の職員」と書かない（13.9）。 */
-const alreadyText: Record<Exclude<UnlinkAckedBy, 'this-request'>, string> = {
-  'other-staff': 'この知らせは、先に別の職員が確かめたと記録していました',
-  'self-earlier': 'この知らせは、あなたが先に確かめたと記録しています',
-  unknown: 'この知らせは、確かめたと記録されています',
-}
 
 /** 患者の組の1行（患者ID・氏名（カナ）・生年月日（満年齢）・性別と、取り違えの印）。 */
 function WhoLine({ who }: { who: IdentityRow }) {
@@ -234,8 +227,12 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
     const buttons = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('button[data-ack]') ?? [])
     ;(buttons[Math.min(at, buttons.length - 1)] ?? headingRef.current)?.focus()
   }, [closed, target, busy, data])
-  /** 記録できたか分からないまま窓を閉じた知らせ。読み直しで消えていたら、記録されていたことを伝える（黙って消さない）。 */
-  const unsure = useRef<FollowUpNotice | null>(null)
+  /**
+   * 記録できたか分からないまま窓を閉じた知らせ（指示の ID ごと。2件続けて分からなくなっても、両方を覚えておく）。
+   * 知らせの範囲を読めたときにだけ外し、消えていたものは、記録されていたことを患者ごとに伝える（黙って消さない。PR #1047 の R4・R5・R7）。
+   * 読み直しの失敗・範囲の切り替えでは外さない。
+   */
+  const unsure = useRef(new Map<string, FollowUpNotice>())
 
   /** 読む（範囲の切り替え・読み直し）。後から頼んだ読みだけを当てる（遅れて届いた前の範囲の行を出さない）。 */
   const load = useCallback(
@@ -258,10 +255,10 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
         }
         setFailure(null)
         setData({ query, list: result.value, at: new Date() })
-        const left = unsure.current
-        unsure.current = null
-        if (left !== null && next === 'notices' && !result.value.notices.some((n) => n.followUpId === left.followUpId)) {
-          setMessage({ kind: 'warning', text: `この知らせは、確かめたと記録されています：${whoText(left)}。先に別の職員が記録していた場合は、今回のメモは残っていません。` })
+        if (next === 'notices' && unsure.current.size > 0) {
+          const gone = [...unsure.current.values()].filter((left) => !result.value.notices.some((n) => n.followUpId === left.followUpId))
+          unsure.current.clear()
+          if (gone.length > 0) setMessage({ kind: 'warning', text: `${alreadyAckedText.unknown}：${gone.map(whoText).join('、')}。${lostNoteText('unknown')}` })
         }
         const selected = selectedRef.current
         if (next !== 'notices' && selected !== null && !result.value.items.some((r) => r.followUpId === selected)) {
@@ -302,7 +299,6 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
     setMessage(null)
     setSelectedId(null)
     refocusAt.current = null
-    unsure.current = null
     setScope(next)
     onScopeChange(next)
   }
@@ -351,7 +347,8 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
   /** changed：送ったので、一覧を読み直す。unknown：記録できたか分からないまま閉じた。 */
   const closeDialog = (changed: boolean, unknown = false) => {
     if (target === null) return
-    unsure.current = unknown ? target.notice : null
+    if (unknown) unsure.current.set(target.notice.followUpId, target.notice)
+    else if (changed) unsure.current.delete(target.notice.followUpId)
     refocusAt.current = Math.max(0, notices.findIndex((n) => n.followUpId === target.notice.followUpId))
     setTarget(null)
     setClosed((n) => n + 1)
@@ -366,7 +363,7 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
     setMessage(
       by === 'this-request'
         ? { kind: 'done', text: `知らせを確かめたと記録しました：${who}（${formatTime(new Date())}）。` }
-        : { kind: 'warning', text: `${alreadyText[by]}：${who}。${by === 'unknown' ? '先に別の職員が記録していた場合は、' : ''}今回のメモは残っていません。` },
+        : { kind: 'warning', text: `${alreadyAckedText[by]}：${who}。${lostNoteText(by)}` },
     )
   }
 
