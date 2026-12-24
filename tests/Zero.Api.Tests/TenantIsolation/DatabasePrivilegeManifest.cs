@@ -311,7 +311,7 @@ internal static class DatabasePrivilegeManifest
     };
 
     /// <summary>zero_app に USAGE を与えるスキーマ。ここにないスキーマ（public を含む）には何も与えない。CREATE はどこにも与えない。</summary>
-    internal static readonly IReadOnlySet<string> SchemasWithAppUsage = new HashSet<string>(StringComparer.Ordinal) { "platform", "tenancy", "access", "audit", "patients", "reception", "records", "orders", "billing_link", "care" };
+    internal static readonly IReadOnlySet<string> SchemasWithAppUsage = new HashSet<string>(StringComparer.Ordinal) { "platform", "tenancy", "access", "audit", "patients", "reception", "records", "orders", "documents", "billing_link", "care" };
 
     /// <summary>
     /// EXECUTE を与える関数（schema.name）と、その役割。破棄の関数（NFR-063 の2）ができたら zero_purge だけで足す。

@@ -201,7 +201,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         Assert.Equal(s.Tenant.DisplayName, (string?)manifest["tenant"]!["displayName"]);
         Assert.NotNull(manifest["producer"]);
         var included = manifest["scope"]!["included"]!.AsArray().Select(x => (string?)x).Order().ToArray();
-        Assert.Equal(["access", "audit", "billing_link", "care", "orders", "patients", "reception", "records"], included); // 会計連携は #433 で、処方（orders）は #447 で、継続管理（care）は #560 で範囲に足した（14.6・15.6・17.6）
+        Assert.Equal(["access", "audit", "billing_link", "care", "documents", "orders", "patients", "reception", "records"], included); // 文書は #550 で足した（31節）。 会計連携は #433 で、処方（orders）は #447 で、継続管理（care）は #560 で範囲に足した（14.6・15.6・17.6）
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(x => (string?)x!["area"]).Order().ToArray();
         Assert.Equal(["auth_history", "settings"], excluded); // 検査の指示・セット・結果は #733 で範囲に入った（20.6）。病名（Orders の病名の表）は #554 で（16.6）、care は #560 で、保険の記録（#90）は #612 で範囲に入った（17.6・4.2）。検査の指示（#532）は後続のチケットで範囲に足すまで外に置く
         Assert.NotNull(manifest["externalReferences"]); // 範囲の外の参照がなくても、項目は空の配列で置く（3.2節・16.6）
