@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Zero.CareSupport.Core;
 using Zero.Kernel.Http;
+using Zero.Modules.Audit;
 
 namespace Zero.Modules.CareSupport;
 
@@ -35,6 +36,16 @@ internal static class CareInput
 
     public static IResult PatientMismatch() =>
         Problem(StatusCodes.Status409Conflict, "patient-mismatch", "開いている患者と作業・台帳の患者が違います。一覧から開き直してください");
+
+    /// <summary>
+    /// 開いている患者と違う患者への書き込みを拒んだ記録（care.patient_mismatch_rejected）。開いているトランザクションを取り消し、新しいトランザクションで書く。
+    /// 送ってすぐ接続を切っても記録を避けられないよう、要求の CancellationToken は渡さず、自分の時間の上限を持つ（docs/specs/care-enrollment.md 6.2、lessons #85）。
+    /// </summary>
+    public static async Task RecordPatientMismatchAsync(IAuditRecorder audit, AuditTarget target)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await audit.RecordFailureAsync(new AuditEvent(AuditAction.CarePatientMismatchRejected, AuditOutcome.Denied) { Target = target }, timeout.Token);
+    }
 
     public static IResult TaskClosed() => Problem(StatusCodes.Status409Conflict, "task-closed", "この作業はもう閉じています");
 

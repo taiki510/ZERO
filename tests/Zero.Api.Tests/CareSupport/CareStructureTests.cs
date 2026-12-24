@@ -86,8 +86,10 @@ public sealed class CareStructureTests : IClassFixture<ZeroApiFactory>
             Assert.DoesNotContain(forbidden, text, StringComparison.OrdinalIgnoreCase);
         // 患者を鍵で引く・患者の予定・患者の受診（4.2 の表）と、その束の読み2つ（fhir-read-batch.md 5.2。#417）。口の型の一覧を名前で固定する。
         // #562：検査の指示の日付・状態と結果の有無だけを読む口を1つ足した（missed-lab-follow-up.md 4.4、ADR-0060）。
+        // #557：似た患者の「数」だけを読む口を1つ足した（care-enrollment.md 4節、ADR-0062）。患者の一覧・検索の結果は返さない（下で戻り値の型を固定する）。
+        Assert.Equal(typeof(Task<int>), port.GetMethod("CountSimilarPatientsAsync")!.ReturnType);
         Assert.Equal(
-            ["FindPatientAsync", "FindPatientsAsync", "ReadAppointmentsAsync", "ReadEncountersAsync", "ReadHistoriesAsync", "ReadLabHistoriesAsync"],
+            ["CountSimilarPatientsAsync", "FindPatientAsync", "FindPatientsAsync", "ReadAppointmentsAsync", "ReadEncountersAsync", "ReadHistoriesAsync", "ReadLabHistoriesAsync"],
             port.GetMethods().Select(m => m.Name).Order(StringComparer.Ordinal).ToArray());
 
         // 検査の値・名前・符号・単位・検体・指示した医師を置く項目がない。渡す事実の項目を、名前と型で固定する（足すと落ちる）

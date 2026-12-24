@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
+using Zero.Api.Tests.CareSupport;
 using static Zero.Api.Tests.CareSupport.Issue562Resources;
 
 namespace Zero.Api.Tests.TenantExport;
@@ -110,10 +111,7 @@ public sealed class Issue562LabFollowUpExportTests : TenantExportTestBase
     private async Task<Guid> EnrollAsync(Clinic c, int patient)
     {
         Clock.Advance(TimeSpan.FromSeconds(1));
-        return Guid.Parse((string)(await OkAsync(await c.Browser.PostAsync($"{Care}/enrollments", new JsonObject
-        {
-            ["patientKey"] = KeyOf(patient), ["confirmedBirthDate"] = "1975-06-15", ["program"] = "diabetes", ["primaryStaffId"] = c.Staff.StaffId.ToString(),
-        }), HttpStatusCode.Created))["enrollmentId"]!);
+        return await EnrollmentSteps.ConfirmAndEnrollAsync(c.Browser, KeyOf(patient), c.Staff.StaffId);
     }
 
     private async Task EndAsync(Clinic c, int patient, Guid enrollment)
@@ -339,7 +337,7 @@ public sealed class Issue562LabFollowUpExportTests : TenantExportTestBase
         await EnrollAsync(c, 1);
         await ExtractAsync(c);
         var folder = await ExportOkAsync(c.Tenant);
-        Issue345FormatVersionTests.MakeVersion30(folder); // 後の版で足した患者の背景のファイル（#609、版31）を先に除き、検査漏れの列だけの違いにする（#609 の PR で足した）
+        Issue345FormatVersionTests.MakeVersion30(folder); // 後の版で足した分（#609 の患者の背景、#557 の台帳の登録の確かめと主担当の履歴）を先に除き、検査漏れの列だけの違いにする
         var lying = Clone(folder);
         RewriteManifest(lying, m => m["formatVersion"] = PreviousFormatVersion);
 

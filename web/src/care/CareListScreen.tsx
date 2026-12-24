@@ -6,9 +6,8 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState }
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
-import { Button, Dialog, Mark, Notice, SelectField } from '../ui'
+import { Button, Mark, Notice, SelectField } from '../ui'
 import {
-  endEnrollment,
   fetchConditions,
   fetchTasks,
   runExtraction,
@@ -20,6 +19,7 @@ import {
   type TaskList,
   type TaskRow,
 } from './api'
+import { EndEnrollmentDialog, type EndResult } from './enrollment/EndEnrollmentDialog'
 import { kindLabel, LAB_KIND, labConditionOff, limitationLine, ownerText, resultsRemain, VISIT_KIND } from './labFollowUp'
 import type { CareListCache } from './listCache'
 import styles from './MissedLab.module.css'
@@ -56,6 +56,8 @@ type Props = {
   focusTaskId: string | null
   canManageEnrollment: boolean
   onOpenTask: (request: OpenTaskRequest) => void
+  /** ［患者を探す］（台帳に登録する患者を開く）。 */
+  onSearch: () => void
 }
 
 type Extraction = { kind: 'running' } | { kind: 'done' } | { kind: 'notice'; message: string } | { kind: 'skipped' }
@@ -69,7 +71,7 @@ function closedFromDefault(): string {
   return p === null ? '' : p.date
 }
 
-export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnrollment, onOpenTask }: Props) {
+export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnrollment, onOpenTask, onSearch }: Props) {
   const env = useContext(PatientsEnvContext)
   const back = mode === 'list' && cache.list !== null
   const [extraction, setExtraction] = useState<Extraction>(mode === 'extract' ? { kind: 'running' } : { kind: 'skipped' })
@@ -541,20 +543,64 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
         </>
       )}
 
+      {canManageEnrollment && (
+        <p className={styles.sub}>
+          患者を台帳に登録するには、患者の「基本情報」を開いて「継続管理」から登録します。 <Button onClick={onSearch}>患者を探す</Button>
+        </p>
+      )}
+
       {ending !== null && (
         <EndEnrollmentDialog
-          row={ending}
-          onCancel={() => setEnding(null)}
-          onDone={(text, kind) => {
+          target={ending}
+          identity={
+            <>
+              <Notice kind="warning">氏名を出せない患者です。本体か連携元で患者IDを確かめてから終えてください。</Notice>
+              <p>
+                患者ID <span className="patient-number">{patientIdText(ending.patientKey)}</span>　連携元での状態：{ending.stateText}（
+                {ending.sinceDate === null ? 'いつからかは分かりません' : `${slashDate(ending.sinceDate)} の抽出から`}）
+              </p>
+            </>
+          }
+          facts={
+            <>
+              <dt>登録の開始</dt>
+              <dd>{ending.startedAt === null ? '分かりません' : tokyoDateTime(ending.startedAt)}</dd>
+              <dt>主担当</dt>
+              <dd>{ending.primaryStaff === null ? 'なし' : staffText(ending.primaryStaff)}</dd>
+            </>
+          }
+          unknownText="終えられたか分かりません。［やめる］を押して、一覧で確かめてください。"
+          onThrown={(e) => {
+            fail(e)
+            return e instanceof UnauthorizedError ? '' : e instanceof ForbiddenError ? 'この操作の権限がありません。必要なら管理者に頼んでください。' : null
+          }}
+          onCancel={(unsure) => {
             setEnding(null)
-            setNotice({ kind, text })
+            if (unsure) readAgain(filter, closedFrom)
+          }}
+          onDone={(result) => {
+            setEnding(null)
+            setNotice(endNotice(result, ending))
             readAgain(filter, closedFrom)
           }}
-          onFailure={fail}
         />
       )}
     </section>
   )
+}
+
+/** 登録を終える窓（K8）の結果の知らせ。 */
+function endNotice(result: EndResult, row: CheckRow): { kind: 'done' | 'error' | 'warning'; text: string } {
+  switch (result) {
+    case 'ended':
+      return { kind: 'done', text: `台帳の登録を終えました（患者ID ${patientIdText(row.patientKey)}）。` }
+    case 'enrollment-ended':
+      return { kind: 'warning', text: '台帳の登録は、すでに終わっています。何も変えていません。読み直しました。' }
+    case 'version-conflict':
+      return { kind: 'warning', text: '台帳の登録が、開いた後に変わりました（主担当の変更など）。何も変えていません。読み直したので、確かめてからもう一度押してください。' }
+    case 'patient-mismatch':
+      return { kind: 'error', text: '画面の患者と台帳の患者が一致しないため、何も変えていません。読み直しました。' }
+  }
 }
 
 function extractionFailure(problem: Problem): string {
@@ -652,108 +698,3 @@ function PatientCell({ patient, sameKana, onOpen }: { patient: CarePatient; same
     </>
   )
 }
-
-const endReasons = [
-  { code: 'transferred', label: '他院へ移った' },
-  { code: 'deceased', label: '死亡' },
-  { code: 'other', label: 'その他' },
-] as const
-
-/** K8：台帳の登録を終える（12.7）。氏名のない行なので、患者IDを確かめさせる文を出す。理由は既定なし、その他はメモ必須（REQ-802 の1）。 */
-function EndEnrollmentDialog({
-  row,
-  onCancel,
-  onDone,
-  onFailure,
-}: {
-  row: CheckRow
-  onCancel: () => void
-  onDone: (text: string, kind: 'done' | 'error' | 'warning') => void
-  onFailure: (e: unknown) => void
-}) {
-  const [reason, setReason] = useState<string | null>(null)
-  const [note, setNote] = useState('')
-  const [sending, setSending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const firstRef = useRef<HTMLInputElement>(null)
-  const inFlight = useRef(false)
-  const noteMissing = reason === 'other' && note.trim() === ''
-  const ready = reason !== null && !noteMissing && !sending
-
-  const submit = async () => {
-    if (!ready || inFlight.current || reason === null) return
-    inFlight.current = true
-    setSending(true)
-    setError(null)
-    try {
-      const r = await endEnrollment(row.enrollmentId, {
-        patientKey: row.patientKey,
-        expectedVersion: row.version,
-        reason,
-        ...(note.trim() === '' ? {} : { note: note.trim() }),
-      })
-      if (r.ok) onDone(`台帳の登録を終えました（患者ID ${patientIdText(row.patientKey)}）。`, 'done')
-      else if (r.problem.type === 'enrollment-ended') onDone('台帳の登録は、すでに終わっています。何も変えていません。読み直しました。', 'warning')
-      else if (r.problem.type === 'version-conflict')
-        onDone('台帳の登録が、開いた後に変わりました（主担当の変更など）。何も変えていません。読み直したので、確かめてからもう一度押してください。', 'warning')
-      else if (r.problem.type === 'patient-mismatch') onDone('画面の患者と台帳の患者が一致しないため、何も変えていません。読み直しました。', 'error')
-      else setError(`終えられませんでした（理由：${typeof r.problem.body.title === 'string' ? r.problem.body.title : '不明'}）。何も変えていません。`)
-    } catch (e) {
-      onFailure(e)
-      if (!(e instanceof UnauthorizedError) && !(e instanceof ForbiddenError))
-        setError('終えられたか分かりません（通信できませんでした）。通信を確かめて、一覧を読み直してから確かめてください。')
-    } finally {
-      inFlight.current = false
-      setSending(false)
-    }
-  }
-
-  return (
-    <Dialog title="台帳の登録を終える" onCancel={sending ? undefined : onCancel} initialFocus={firstRef}>
-      <Notice kind="warning">氏名を出せない患者です。本体か連携元で患者IDを確かめてから終えてください。</Notice>
-      <dl className="dialog-identity">
-        <dt>患者ID</dt>
-        <dd className="patient-number">{patientIdText(row.patientKey)}</dd>
-        <dt>連携元での状態</dt>
-        <dd>
-          {row.stateText}（{row.sinceDate === null ? 'いつからかは分かりません' : `${slashDate(row.sinceDate)} の抽出から`}）
-        </dd>
-        <dt>登録の開始</dt>
-        <dd>{row.startedAt === null ? '分かりません' : tokyoDateTime(row.startedAt)}</dd>
-        <dt>主担当</dt>
-        <dd>{row.primaryStaff === null ? 'なし' : staffText(row.primaryStaff)}</dd>
-        <dt>開いた作業</dt>
-        <dd>{row.openTasks.length === 0 ? 'なし' : `${row.openTasks.map((t) => kindLabel(t.kind)).join('・')}（${row.openTasks.length}件）`}</dd>
-      </dl>
-      {row.openTasks.length > 0 && <p>登録を終えても、作業は開いたままです。それぞれ閉じるか取り消してください。</p>}
-      <p>登録を終えると、この患者の受診の途切れも、結果のない検査の指示も拾いません。</p>
-      <fieldset>
-        <legend>終える理由（既定はありません）</legend>
-        {endReasons.map((r, i) => (
-          <label key={r.code} className="choice">
-            <input ref={i === 0 ? firstRef : undefined} type="radio" name="end-reason" checked={reason === r.code} onChange={() => setReason(r.code)} />
-            {r.label}
-          </label>
-        ))}
-      </fieldset>
-      <label className="field">
-        メモ（理由が「その他」のときは入れてください）
-        <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={2000} />
-      </label>
-      {reason === null && <p className="field-hint">終える理由を選んでください。</p>}
-      {noteMissing && <p className="field-error">理由が「その他」なので、メモを入れてください。</p>}
-      {error !== null && <Notice kind="error">{error}</Notice>}
-      {sending && <p role="status">送っています…</p>}
-      <div className="dialog-actions">
-        <button type="button" onClick={onCancel} disabled={sending}>
-          やめる
-        </button>
-        <span className="spacer" />
-        <button type="button" className="danger" disabled={!ready} onClick={() => void submit()}>
-          登録を終える
-        </button>
-      </div>
-    </Dialog>
-  )
-}
-

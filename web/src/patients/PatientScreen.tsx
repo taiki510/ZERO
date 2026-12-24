@@ -21,6 +21,7 @@ import { digitsOnly, formatBirth, formatDate, formatDateTime, formatPatientNumbe
 import { AddLinkDialog, RemoveLinkDialog } from './LinkDialogs'
 import { useFailureText } from './env'
 import { Dialog, Notice, PatientNumber } from '../ui'
+import { EnrollmentCard } from '../care/enrollment/EnrollmentCard'
 import { AcceptPanel } from '../reception/AcceptPanel'
 import { useHasPermission } from '../auth/permissions'
 import { fetchPatientAppointments, type AppointmentRow } from '../appointments/api'
@@ -383,6 +384,8 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
           </>
         )}
       </section>
+
+      <EnrollmentCard detail={detail} reloadPatient={reload} blockedReason={compare !== null ? '先に、同じ人かどうかを決めてください。' : undefined} />
 
       <History detail={detail} />
 

@@ -322,6 +322,7 @@ public sealed class Issue609PatientBackgroundExportTests : Issue609PatientBackgr
     {
         var s = await SeedAsync();
         var old = Clone(await ExportWithBackgroundAsync(s.C.Tenant));
+        Issue345FormatVersionTests.MakeVersion31(old); // 後の版で足した台帳の列とファイル（#557、版32）を先に除き、患者の背景の5つのファイルだけの違いにする（#557 の PR で足した）
         foreach (var file in Files) File.Delete(Path.Combine(old, file));
         RewriteManifest(old, m =>
         {
@@ -356,6 +357,7 @@ public sealed class Issue609PatientBackgroundExportTests : Issue609PatientBackgr
         var folder = await ExportWithBackgroundAsync(s.C.Tenant);
         var target = await NewTargetAsync();
         var lying = Clone(folder);
+        Issue345FormatVersionTests.MakeVersion31(lying); // 後の版で足した台帳の列とファイル（#557、版32）を先に除き、患者の背景の5つのファイルだけの違いにする（#557 の PR で足した）
         RewriteManifest(lying, m => m["formatVersion"] = PreviousFormatVersion); // 5つのファイルを持ったまま、1つ前の版を名乗る
         Assert.NotEqual(0, (await ImportAsync(target, lying)).Exit);
         Assert.Null(await FindRowLeftAsync(target.Database, s.C.Tenant.Id));

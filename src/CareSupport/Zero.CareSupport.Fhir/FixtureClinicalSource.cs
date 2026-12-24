@@ -120,6 +120,38 @@ public sealed class FixtureClinicalSource : IClinicalSource
         return System.Threading.Tasks.Task.FromResult(new SourcePatientLookup(state, record));
     }
 
+    /// <summary>
+    /// 件数だけの検索を手元でまねる（docs/specs/care-enrollment.md 5節）。本体と同じく、読みは全角のカタカナの全体を空白を除いて比べ、状態（使われていない・死亡）では絞らない。
+    /// 読みを数えられる形にできなければ、本体が 400 を返すのと同じく「読めない」。
+    /// </summary>
+    public Task<int> CountSimilarPatientsAsync(string? kana, DateOnly? birthDate, CancellationToken cancellationToken)
+    {
+        if (kana is null && birthDate is null)
+        {
+            throw new ArgumentException("読みか生年月日のどちらかが要ります。", nameof(kana));
+        }
+
+        lock (_lock)
+        {
+            CountRead();
+            string? key = null;
+            if (kana is not null && !TryKanaKey(kana, out key))
+            {
+                throw new ClinicalSourceUnavailableException("架空の連携元が読みを数えられる形にできません。");
+            }
+
+            var birth = birthDate?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+            return System.Threading.Tasks.Task.FromResult(_resources.Values.OfType<Patient>().Count(p =>
+                (key is null || (TryKanaKey(FhirFacts.KanaOf(p), out var own) && own == key)) && (birth is null || p.BirthDate == birth)));
+        }
+    }
+
+    private static bool TryKanaKey(string? kana, out string? key)
+    {
+        key = kana is null ? null : string.Concat(kana.Where(c => c is not (' ' or '\u3000')));
+        return !string.IsNullOrEmpty(key) && key.All(c => c is (>= '\u30A1' and <= '\u30FA') or '\u30FC' or '\u30FB');
+    }
+
     public Task<IReadOnlyList<AppointmentFact>> ReadAppointmentsAsync(SourcePatientHandle patient, DateOnly since, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(patient);

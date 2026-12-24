@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Hosting;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
+using Zero.Api.Tests.CareSupport;
 
 namespace Zero.Api.Tests.FhirApi;
 
@@ -59,10 +60,7 @@ public sealed class Issue308ZeroSourceTests : FhirApiTestBase
         var body = (await JsonOf(lookup))!;
         Assert.Equal("readable", (string?)body["state"]);
         Assert.Equal(p.Number, (string?)body["patient"]!["patientNumber"]);
-        var enroll = await nurse.PostAsync($"{Care}/enrollments", new JsonObject
-        {
-            ["patientKey"] = KeyOf(p), ["confirmedBirthDate"] = (string?)body["patient"]!["birthDate"], ["program"] = "diabetes", ["primaryStaffId"] = null,
-        });
+        var enroll = await EnrollmentSteps.SendEnrollAsync(nurse, EnrollmentSteps.BodyOf(body)); // 確かめに出た値だけを送る（#557）
         Assert.Equal(HttpStatusCode.Created, enroll.StatusCode);
     }
 
