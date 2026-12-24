@@ -77,6 +77,22 @@
     <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy">台帳に登録する</button></div>
   </div>
 </div>
+<div><p class="demo-label">基本情報を開いた後に生年月日が訂正されていて、同一人物の疑いの印もある</p>
+  <div class="dialog ce" role="dialog" aria-modal="true" aria-label="継続管理の台帳に登録する">
+    <h2 tabindex="-1">継続管理の台帳に登録する</h2>
+    <div class="who ce-who">
+      <span class="sub">対象の患者</span>
+      <div class="r"><span class="big name">架空 春子</span><span>（カクウ ハルコ）</span><span><span class="k">性別</span>女</span></div>
+      <div class="r"><span><span class="k">生年月日</span><span class="big">1958/03/04（満68歳）</span>　<span class="mark caution">変わった</span></span><span><span class="k">患者ID</span><span class="big mono">0000101</span></span></div>
+    </div>
+    <p>この画面を開いた後に、患者の情報が変わりました。</p>
+    <div class="dialog-body ce-body" role="region" aria-label="登録の内容" tabindex="0"><p>読みか生年月日が同じ患者：ほかにいません。</p>
+      <div class="notice caution"><b>注意</b><span>同一人物の疑いの印があります（患者ID <span class="mono">0000219</span>）。もう一方の患者IDでの受診・予約は数えないので、来ている患者を拾うことがあります。</span></div>
+      <p>「糖尿病」の台帳に登録します。継続管理の抽出の対象になります。登録した記録は消せません。対象から外すときは、登録を終えます。</p>
+      <div class="ce-line"><label for="st">主担当（任意）</label><select id="st"><option>決めない</option></select></div></div>
+    <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy">台帳に登録する</button></div>
+  </div>
+</div>
 <div><p class="demo-label">すでに登録がある</p>
   <div class="dialog ce" role="dialog" aria-modal="true" aria-label="継続管理の台帳に登録する">
     <h2 tabindex="-1">継続管理の台帳に登録する</h2>
@@ -86,6 +102,18 @@
       <div class="r"><span><span class="k">生年月日</span><span class="big">1958/03/14（満68歳）</span></span><span><span class="k">患者ID</span><span class="big mono">0000101</span></span></div>
     </div>
     <div class="notice caution" role="status"><b>注意</b><span>この患者は、すでに台帳に登録されています。登録するものはありません。</span></div>
+    <div class="acts"><button>やめる</button><span class="spacer"></span></div>
+  </div>
+</div>
+<div><p class="demo-label">生年月日の記録がない</p>
+  <div class="dialog ce" role="dialog" aria-modal="true" aria-label="継続管理の台帳に登録する">
+    <h2 tabindex="-1">継続管理の台帳に登録する</h2>
+    <div class="who ce-who">
+      <span class="sub">対象の患者</span>
+      <div class="r"><span class="big name">架空 春子</span><span>（カクウ ハルコ）</span><span><span class="k">性別</span>女</span></div>
+      <div class="r"><span><span class="k">生年月日</span>記録がありません</span><span><span class="k">患者ID</span><span class="big mono">0000101</span></span></div>
+    </div>
+    <div class="notice caution" role="status"><b>注意</b><span>生年月日の記録がない患者なので、登録できません。</span></div>
     <div class="acts"><button>やめる</button><span class="spacer"></span></div>
   </div>
 </div>
@@ -99,6 +127,18 @@
     </div>
     <div class="notice caution" role="status"><b>注意</b><span>使われていない患者の記録なので、登録できません。</span></div>
     <div class="acts"><button>やめる</button><span class="spacer"></span></div>
+  </div>
+</div>
+<div><p class="demo-label">結果が分からない後の送り直しが、拒まれた</p>
+  <div class="dialog ce" role="dialog" aria-modal="true" aria-label="継続管理の台帳に登録する">
+    <h2 tabindex="-1">継続管理の台帳に登録する</h2>
+    <div class="who ce-who">
+      <span class="sub">対象の患者</span>
+      <div class="r"><span class="big name">架空 春子</span><span>（カクウ ハルコ）</span><span><span class="k">性別</span>女</span></div>
+      <div class="r"><span><span class="k">生年月日</span><span class="big">1958/03/14（満68歳）</span></span><span><span class="k">患者ID</span><span class="big mono">0000101</span></span></div>
+    </div>
+    <div class="notice error" role="alert"><b>エラー</b><span>登録できたか分かりません。［やめる］を押して、登録があるかを「継続管理」で確かめてください。</span></div>
+    <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy" disabled>もう一度登録する</button></div>
   </div>
 </div>
 <div><p class="demo-label">患者を確かめられなかった</p>
