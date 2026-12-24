@@ -10,7 +10,7 @@ import { cleanup, configure, fireEvent, screen, waitFor, within } from '@testing
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   buttonIn, cancelRx, card, clerk, disease, doctor2, draft, drugX, drugZ, expectIn, expectNotIn, focused, fillCancel, isCancel, isEncounter, isOpenList, isRxList, isSources, isVersions, line, nav, noDialog, NOW, numberOf, openCancel, openCorrectionConfirm, openExam, openReception,
-  openRx, p1, p1b, panel, patientBand, physician, problem, record, rx, rxTab, screenText, seen, sendCancel, sendCorrection, serve, settle, show, squeeze, textOf, ver, visit, world, YESTERDAY,
+  openRx, p1, p1b, panel, patientBand, physician, problem, reasonBox, record, rx, rxTab, screenText, seen, sendCancel, sendCorrection, serve, settle, show, squeeze, textOf, ver, visit, world, YESTERDAY,
   type Call, type World,
 } from './correctionKit.test'
 
@@ -42,6 +42,8 @@ async function chooseReason() {
   fireEvent.click(within(d).getByRole('radio', { name: /結果の確認と連絡/ }))
   fireEvent.click(buttonIn(d, '開く'))
 }
+/** 取消の後の知らせの［処方の面を開く］。版1の下書きがあると確定の帯にも同じ名前のボタンが前から出るので、帯のものは数えない。 */
+const openRxButtons = () => screen.queryAllByRole('button', { name: '処方の面を開く' }).filter((b) => b.closest('footer') === null)
 const listRow = (who: typeof p1) => screen.getAllByRole('row').filter((r) => textOf(r).includes(numberOf(who)))[0]
 
 describe('REQ-405 #1071 書き手の閉じていない訂正の下書きの一覧（14.9。PC-V8、HZ-141）', () => {
@@ -193,7 +195,8 @@ describe('REQ-323-5 #1071 記録を取消した後に残る処方（14.13。PC-V
     await waitFor(() => expect(screenText()).toContain(`この受付の処方（${count}）は取消されていません`))
     expect(screenText()).toMatch(LEFT)
     await seen(ASK)
-    fireEvent.click(screen.getByRole('button', { name: '処方の面を開く' }))
+    expect(openRxButtons()).toHaveLength(1)
+    fireEvent.click(openRxButtons()[0])
     await waitFor(() => expect(rxTab().getAttribute('aria-selected')).toBe('true'))
     const target = await card(drug)
     await waitFor(() => expect(target.contains(focused())).toBe(true))
@@ -220,7 +223,7 @@ describe('REQ-323-5 #1071 記録を取消した後に残る処方（14.13。PC-V
     await settle()
     expect(screenText()).not.toContain('は取消されていません')
     expect(screenText()).not.toContain(squeeze(ASK))
-    expect(screen.queryByRole('button', { name: '処方の面を開く' })).toBeNull()
+    expect(openRxButtons()).toHaveLength(0)
     cleanup()
 
     const failing = world({ records: { 'e-p-1': [record(p1)] } })
@@ -237,20 +240,23 @@ describe('REQ-323-5 #1071 記録を取消した後に残る処方（14.13。PC-V
     await openRx()
     await voidRecord()
     await seen('この受付に処方が残っているか、確かめられませんでした。［処方の面を開く］で確かめてください。')
-    expect(screen.getByRole('button', { name: '処方の面を開く' })).toBeDefined()
+    expect(openRxButtons()).toHaveLength(1)
   })
 })
 
 describe('REQ-323-5 #1071 病名を取消した後に残る処方（14.13。PC-V13 の病名の側、HZ-140）', () => {
   async function cancelDisease(cause: 'mixup' | 'other') {
-    fireEvent.click(await screen.findByRole('tab', { name: /^病名/ }))
+    fireEvent.click(await within(await screen.findByRole('tablist', { name: '指示の面' })).findByRole('tab', { name: /^病名/ }))
     const cell = await screen.findByText('架空の脂質の病名', { selector: 'td *, td' })
     const b = buttonIn(cell.closest('tr')!, '取消にする')
     await waitFor(() => expect(b.disabled).toBe(false))
     fireEvent.click(b)
     const d = await screen.findByRole('dialog')
     await within(d).findByRole('radio', { name: /取り違え/ })
-    fillCancel(d, cause)
+    // 区分の名前は病名の窓のもの（「取り違え（別の患者・別の受付に付けた）」）で、処方の窓と違う
+    fireEvent.click(within(d).getByRole('radio', { name: cause === 'mixup' ? /^取り違え/ : /^その他/ }))
+    fireEvent.change(reasonBox(d), { target: { value: '架空の理由：別の患者に付けた' } })
+    for (const c of within(d).queryAllByRole<HTMLInputElement>('checkbox')) if (!c.checked) fireEvent.click(c)
     sendCancel(d)
     await waitFor(noDialog)
   }
@@ -266,7 +272,8 @@ describe('REQ-323-5 #1071 病名を取消した後に残る処方（14.13。PC-V
     await cancelDisease('mixup')
     await seen(`この受付に処方（${count}）が残っています。別の患者のものなら、確定した処方は取消に、下書きは破棄してください。`)
     expect(screenText()).not.toContain('の受付の処方は、ここでは確かめていません')
-    fireEvent.click(screen.getByRole('button', { name: '処方の面を開く' }))
+    expect(openRxButtons()).toHaveLength(1)
+    fireEvent.click(openRxButtons()[0])
     await waitFor(() => expect(rxTab().getAttribute('aria-selected')).toBe('true'))
   })
 
@@ -278,7 +285,7 @@ describe('REQ-323-5 #1071 病名を取消した後に残る処方（14.13。PC-V
     await cancelDisease('other')
     await settle()
     expect(screenText()).not.toContain('が残っています')
-    expect(screen.queryByRole('button', { name: '処方の面を開く' })).toBeNull()
+    expect(openRxButtons()).toHaveLength(0)
     cleanup()
 
     const old = world({ rxs: both(), diseases: { 'e-p-1': [disease(p1, 'e-old')] } })
