@@ -231,21 +231,21 @@ public sealed class Issue550SourceTests : Issue550Base
         var w = await WorldAsync();
         var yesterday = Yesterday(w.Q.C);
         // LDL という名前の欄に、HDL の符号を対応させた様式（単位は同じ）
-        await ImportOkAsync(w.Clerk, Batch(R("Q-7", "", "", w.Today, item: "HDL-C", itemName: "HDLコレステロール", value: "58", unit: "mg/dL", low: "40", high: "90", collected: yesterday, reported: yesterday)));
+        await ImportOkAsync(w.Clerk, Batch(R("Q-7", "", "", w.Today, item: "HDLC", itemName: "HDLコレステロール", value: "58", unit: "mg/dL", low: "40", high: "90", collected: yesterday, reported: yesterday)));
         var report = await ReportIdAsync(w.Q.C, "Q-7");
         AssertSuccess(await LinkNoOrderAsync(w.Q.C, report, w.P1));
         await ReviewCurrentOkAsync(w.Doctor, report, w.P1);
-        var template = await CreateTemplateOkAsync(w.Admin, "other", "対応を誤った様式", F("identity", "patient_identity", "患者"), FromLab(w.Q, "ldl", "LDLコレステロール", "HDL-C", "mg/dL"));
-        var hdl = await LabAsync(report, "HDL-C");
+        var template = await CreateTemplateOkAsync(w.Admin, "other", "対応を誤った様式", F("identity", "patient_identity", "患者"), FromLab(w.Q, "ldl", "LDLコレステロール", "HDLC", "mg/dL"));
+        var hdl = await LabAsync(report, "HDLC");
         var doc = await NewDocAsync(w.Doctor, w.E1, w.P1, template);
 
         var row = RowsOf(await CandidatesOfAsync(w.Doctor, doc), hdl.Id)[0].ToJsonString(Plain);
-        foreach (var shown in new[] { "HDLコレステロール", "HDL-C" }) Assert.Contains(shown, row, StringComparison.Ordinal);
+        foreach (var shown in new[] { "HDLコレステロール", "HDLC" }) Assert.Contains(shown, row, StringComparison.Ordinal);
 
         doc = await SaveDocAsync(w.Doctor, doc.Source("ldl", hdl));
         var version = await FinalizeDocAsync(w.Doctor, doc);
         var field = FieldIn(VersionIn(await GetVersionAsync(w.Doctor, doc, version), version), "ldl").ToJsonString(Plain);
-        foreach (var shown in new[] { "HDLコレステロール", "HDL-C" }) Assert.Contains(shown, field, StringComparison.Ordinal);
+        foreach (var shown in new[] { "HDLコレステロール", "HDLC" }) Assert.Contains(shown, field, StringComparison.Ordinal);
     }
 
     // ---------- DOC-08：手で直した値と、残る値 ----------
