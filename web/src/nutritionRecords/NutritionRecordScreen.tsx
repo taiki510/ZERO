@@ -368,6 +368,12 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   const selectTab = (id: string) => {
     if (id === 'done') void saveDraftNow() // 画面を離れるときと同じ保存。保存できなくても、訂正・取消に着けるように切り替えは止めない（15.2）
     setTab(id === 'done' ? 'done' : 'draft')
+    // 過去の記録から札で来たときは、まだ書きかけを開いていない。1件だけなら並びを挟まずに開く（フォーカスはタブに残す。15.12）
+    const only = myDrafts.length === 1 ? myDrafts[0] : undefined
+    if (id !== 'done' && only !== undefined && shown !== null && peek() === null) {
+      setListing(false)
+      openInEditor(only, shown.encounter)
+    }
   }
 
   const manualSave = async () => {
