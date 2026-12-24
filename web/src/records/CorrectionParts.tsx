@@ -2,12 +2,12 @@
 // 画面X（ExamScreen）と画面H（HistoryScreen）が使う。要求の patientId・encounterId は呼ぶ側が開いた受付の値だけを渡す（RC-1）。
 // 版・試み・revision は、操作したカードの値をそのまま送る（RC-2）。読んだ応答の patientId が開いている患者と違えば出さない（RC-3）。
 // 出し分けは表示の補助で、許可はサーバーが決める（ADR-0005）。
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { ForbiddenError, staffName, type AccessReason, type PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
 import { ReasonDialog } from '../patients/ReasonDialog'
-import { Dialog, Notice } from '../ui'
+import { Button, Dialog, Notice } from '../ui'
 import { formatDateTime } from './historyFormat'
 import { FinalizedQuotations } from './QuotationParts'
 import { revealBelowHeader } from './reveal'
@@ -84,6 +84,8 @@ export function VersionsPanel({
   onClose,
   place,
   onOpenLabReport,
+  what = '記録',
+  quotationAdvice,
 }: {
   recordId: string
   patient: PatientDetail
@@ -92,6 +94,10 @@ export function VersionsPanel({
   /** 引用の札の出し方（own：この受付の診察画面、other：過去の記録）。 */
   place: 'own' | 'other'
   onOpenLabReport?: (reportId: string) => void
+  /** 見出しの「版の一覧：○○（書いた職員：…）」の言葉（追記の版の一覧では「追記」。#658）。 */
+  what?: '記録' | '追記'
+  /** 取り消された検査結果の引用の、次にすること（追記は引用を外せないので、既定の文と違う。#658）。 */
+  quotationAdvice?: string
 }) {
   const failure = useFailureText()
   const [reason, setReason] = useState<string | null>(accessReason)
@@ -150,7 +156,7 @@ export function VersionsPanel({
     <section className="versions-panel" aria-labelledby={`versions-${recordId}`}>
       <h5 id={`versions-${recordId}`} tabIndex={-1} ref={headingRef}>
         版の一覧
-        {state.kind === 'ok' && `：記録（書いた職員：${staffName(state.data.author)}）`}
+        {state.kind === 'ok' && `：${what}（書いた職員：${staffName(state.data.author)}）`}
         <button type="button" onClick={onClose}>
           閉じる
         </button>
@@ -210,7 +216,7 @@ export function VersionsPanel({
                   <p>診療の日時 {formatDateTime(opened.content.clinicalAt)}</p>
                   <SoapView
                     soap={opened.content}
-                    quotations={<FinalizedQuotations quotations={opened.content.quotations} place={place} patient={patient} accessReason={state.reason} onOpenLabReport={onOpenLabReport} />}
+                    quotations={<FinalizedQuotations quotations={opened.content.quotations} place={place} patient={patient} accessReason={state.reason} onOpenLabReport={onOpenLabReport} advice={quotationAdvice} />}
                   />
                 </>
               )}
@@ -231,12 +237,12 @@ export function PatientLine({ patient }: { patient: PatientDetail }) {
   )
 }
 
-/** 理由の欄（取消・破棄・訂正）。Enter では送らない。 */
-export function ReasonField({ id, label, value, onChange }: { id: string; label: string; value: string; onChange: (v: string) => void }) {
+/** 理由の欄（取消・破棄・訂正）。Enter では送らない。readOnly は、もう送れない入力を写せる形で残すとき・同じ理由で送り直すとき。 */
+export function ReasonField({ id, label, value, onChange, readOnly, inputRef }: { id: string; label: string; value: string; onChange: (v: string) => void; readOnly?: boolean; inputRef?: Ref<HTMLTextAreaElement> }) {
   return (
     <div className="reason-field">
       <label htmlFor={id}>{label}（500文字まで）</label>
-      <textarea id={id} rows={2} value={value} maxLength={reasonMaxLength} onChange={(e) => onChange(e.target.value)} />
+      <textarea id={id} ref={inputRef} rows={2} value={value} maxLength={reasonMaxLength} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />
       <ReasonHint value={value} />
     </div>
   )
@@ -382,7 +388,10 @@ export function RewritePanel({
   )
 }
 
-/** 理由つきの確かめのダイアログ（画面C1・D1）。理由が空の間は実行を押せず、押せない理由を欄の近くに出す（UI-5-7）。 */
+/**
+ * 理由つきの確かめのダイアログ（画面C1・D1）。理由が空の間は実行を押せず、押せない理由を欄の近くに出す（UI-5-7）。
+ * unknown：送った結果が分からない。理由を変えずに同じ操作を送り直す形にする（16.10）。
+ */
 export function ReasonDialogFrame({
   title,
   patient,
@@ -394,6 +403,7 @@ export function ReasonDialogFrame({
   error,
   onCancel,
   onSubmit,
+  unknown = false,
   children,
 }: {
   title: string
@@ -406,6 +416,7 @@ export function ReasonDialogFrame({
   error: string | null
   onCancel: () => void
   onSubmit: (reason: string) => void
+  unknown?: boolean
   children?: React.ReactNode
 }) {
   const [reason, setReason] = useState('')
@@ -418,18 +429,18 @@ export function ReasonDialogFrame({
       ))}
       {children}
       {/* 最初のフォーカスは見出し（UI-5-4、16.5）。理由の欄に置くと、開いた直後に下へスクロールし、見出し・対象の患者が見えなくなる。 */}
-      <ReasonField id="dialog-reason" label={reasonLabel} value={reason} onChange={setReason} />
+      <ReasonField id="dialog-reason" label={reasonLabel} value={reason} onChange={setReason} readOnly={unknown} />
       {blank && <p className="field-hint">理由を入れると［{actionLabel}］を押せます</p>}
-      {error !== null && <Notice kind="error">{error}</Notice>}
+      {error !== null && <Notice kind={unknown ? 'warning' : 'error'}>{error}</Notice>}
       {sending && <p role="status">{sendingLabel}</p>}
       <div className="dialog-actions">
-        <button type="button" disabled={sending} onClick={onCancel}>
+        <Button disabled={sending} onClick={onCancel}>
           やめる
-        </button>
+        </Button>
         <span className="spacer" />
-        <button type="button" className="danger" disabled={sending || blank} onClick={() => onSubmit(reason)}>
-          {actionLabel}
-        </button>
+        <Button variant="heavy" disabled={sending || blank} onClick={() => onSubmit(reason)}>
+          {unknown ? 'もう一度送って確かめる' : actionLabel}
+        </Button>
       </div>
     </Dialog>
   )
