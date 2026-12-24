@@ -1,20 +1,20 @@
 // 画面 TP「記録のテンプレート」（#547。docs/specs/record-templates.md 14.6・14.7節。見本 design/mocks/tp-manage.html）。
-// 医師が自分のテンプレート（医師の記録 SOAP 用）を作る・直す。患者に結び付かない画面で、患者の情報は読まない・持たない。
+// 自分のテンプレートを作る・直す。医師は医師の記録（SOAP）と予診の聞き取り、看護師は予診の聞き取り（#993）。患者に結び付かない画面で、患者の情報は読まない・持たない。
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。他の職員のテンプレートは、サーバーが返さない。
-import { useCallback, useContext, useEffect, useRef, useState, type Ref } from 'react'
+import { useCallback, useContext, useEffect, useMemo, useRef, useState, type Ref } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { Button, Dialog, DialogActions, formatTime, Mark, Notice, SelectField, Table, TextArea, TextField, ZeroLook } from '../ui'
 import { soapFields, soapLabels } from './api'
-import { createTemplate, fetchTemplate, fetchTemplates, templateUnitLabels, updateTemplate, type TemplateDetail, type TemplateKind, type TemplateSection, type TemplateSummary } from './templateApi'
+import { createTemplate, fetchTemplate, fetchTemplates, targetSections, templateUnitLabels, updateTemplate, type TemplateDetail, type TemplateKind, type TemplateSection, type TemplateSummary, type TemplateTarget } from './templateApi'
 import { contentOf, emptyForm, formOf, hasErrors, newItem, noErrors, signature, validate, type EditForm, type EditItem, type FormErrors } from './templateForm'
 import styles from './TemplateManageScreen.module.css'
 
 type Load<T> = { kind: 'loading' } | { kind: 'failed' } | { kind: 'ok'; value: T }
 
 /** 開いているもの。新しいテンプレートは、作成の要求の印を保存できるまで変えない（送り直しで二重に作らない）。 */
-type Editing = { kind: 'new'; requestId: string } | { kind: 'existing'; templateId: string }
+type Editing = { kind: 'new'; requestId: string } | { kind: 'existing'; templateId: string; target: TemplateTarget }
 
 type SaveState =
   | { kind: 'idle' }
@@ -29,13 +29,32 @@ type SaveState =
 type FocusTarget = 'save' | 'view' | 'server' | 'name'
 
 /** 移る先（保存していない入力の確かめの文に使う）。 */
-type Target = { kind: 'new' } | { kind: 'row'; row: TemplateSummary }
+type Target = { kind: 'new' } | { kind: 'row'; row: Row }
+
+type Row = TemplateSummary & { readonly target: TemplateTarget }
+
+const targetColumnLabels: Record<TemplateTarget, string> = { physician_soap: '医師の記録', preinterview_interview: '予診' }
+const targetLabels: Record<TemplateTarget, string> = { physician_soap: '医師の記録（SOAP）', preinterview_interview: '予診の聞き取り' }
 
 const kindLabels: Record<TemplateKind, string> = { choice: '選択肢', number: '数値', text: '決まった文' }
 
-export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty: boolean) => void }) {
+type Props = {
+  /** 医師の記録（SOAP）のテンプレートを作れる（record.physician.write）。 */
+  physician: boolean
+  /** 予診の聞き取りのテンプレートを作れる（preinterview.record）。 */
+  preinterview: boolean
+  onDirtyChange: (dirty: boolean) => void
+}
+
+export function TemplateManageScreen({ physician, preinterview, onDirtyChange }: Props) {
   const env = useContext(PatientsEnvContext)
-  const [list, setList] = useState<Load<readonly TemplateSummary[]>>({ kind: 'loading' })
+  /** 使う場所（並びは医師の記録、予診の順）。 */
+  const targets = useMemo<readonly TemplateTarget[]>(
+    () => [...(physician ? (['physician_soap'] as const) : []), ...(preinterview ? (['preinterview_interview'] as const) : [])],
+    [physician, preinterview],
+  )
+  const choosing = targets.length > 1
+  const [list, setList] = useState<Load<readonly Row[]>>({ kind: 'loading' })
   const [editing, setEditing] = useState<Editing | null>(null)
   const [detail, setDetail] = useState<Load<null>>({ kind: 'ok', value: null })
   const [form, setForm] = useState<EditForm>(emptyForm)
@@ -51,6 +70,7 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
   const serverRef = useRef<HTMLHeadingElement>(null)
   const stayRef = useRef<HTMLButtonElement>(null)
   const nameRef = useRef<HTMLInputElement>(null)
+  const targetRef = useRef<HTMLSelectElement>(null)
   const screenRef = useRef<HTMLElement>(null)
   /** 開き直したら進める。前に開いたものの応答は当てない。 */
   const seq = useRef(0)
@@ -84,16 +104,20 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
     [env],
   )
 
-  const loadList = useCallback(async (): Promise<readonly TemplateSummary[] | null> => {
+  const loadList = useCallback(async (): Promise<readonly Row[] | null> => {
     const mine = ++listSeq.current
     try {
-      const r = await fetchTemplates(true)
+      // 使う場所ごとに読む。片方だけ読めないときも失敗にする（読めた分だけ出すと「ない」と読める。UI-6-10）。
+      const results = await Promise.all(targets.map(async (target) => ({ target, r: await fetchTemplates(target, true) })))
       if (mine !== listSeq.current) return null
-      if (!r.ok) {
-        setList({ kind: 'failed' })
-        return null
+      const own: Row[] = []
+      for (const { target, r } of results) {
+        if (!r.ok) {
+          setList({ kind: 'failed' })
+          return null
+        }
+        own.push(...r.value.filter((t) => t.scope === 'own').map((t) => ({ ...t, target })))
       }
-      const own = r.value.filter((t) => t.scope === 'own')
       setList({ kind: 'ok', value: own })
       return own
     } catch (error) {
@@ -101,23 +125,23 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
       if (mine === listSeq.current) setList({ kind: 'failed' })
       return null
     }
-  }, [handle])
+  }, [handle, targets])
 
   const open = useCallback(
-    async (templateId: string) => {
+    async (templateId: string, target: TemplateTarget) => {
       const mine = ++seq.current
-      setEditing({ kind: 'existing', templateId })
+      setEditing({ kind: 'existing', templateId, target })
       setDetail({ kind: 'loading' })
       setSave({ kind: 'idle' })
       setErrors(noErrors)
       try {
         const r = await fetchTemplate(templateId)
         if (mine !== seq.current) return
-        if (!r.ok) {
+        if (!r.ok || r.value.items.some((i) => !targetSections[target].includes(i.section))) {
           setDetail({ kind: 'failed' })
           return
         }
-        const next = formOf(r.value)
+        const next = formOf(r.value, target)
         setForm(next)
         setBase(signature(next))
         setRevision(r.value.revision)
@@ -134,7 +158,7 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
   useEffect(() => {
     void (async () => {
       const own = await loadList()
-      if (own !== null && own.length > 0 && seq.current === 0) await open(own[0].templateId)
+      if (own !== null && own.length > 0 && seq.current === 0) await open(own[0].templateId, own[0].target)
     })()
   }, [loadList, open])
 
@@ -142,14 +166,16 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
     seq.current++
     setEditing({ kind: 'new', requestId: crypto.randomUUID() })
     setDetail({ kind: 'ok', value: null })
-    setForm(emptyForm)
-    setBase(signature(emptyForm))
+    // 使う場所が2つある職員には、既定を置かずに選ばせる（作った後は変えられないため）。
+    const next: EditForm = { ...emptyForm, target: choosing ? '' : targets[0] }
+    setForm(next)
+    setBase(signature(next))
     setSave({ kind: 'idle' })
     setErrors(noErrors)
-    window.setTimeout(() => nameRef.current?.focus(), 0)
+    window.setTimeout(() => (choosing ? targetRef : nameRef).current?.focus(), 0)
   }
 
-  const go = (target: Target) => (target.kind === 'new' ? startNew() : void open(target.row.templateId))
+  const go = (target: Target) => (target.kind === 'new' ? startNew() : void open(target.row.templateId, target.row.target))
   const request = (target: Target) => {
     if (dirty) setAsk(target)
     else go(target)
@@ -162,7 +188,8 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
   const changeItem = (key: number, patch: Partial<EditItem>) => change((f) => ({ ...f, items: f.items.map((i) => (i.key === key ? { ...i, ...patch } : i)) }))
 
   const addItem = (kind: TemplateKind) => {
-    const item = newItem(kind)
+    if (form.target === '') return
+    const item = newItem(kind, form.target)
     change((f) => ({ ...f, items: [...f.items, item] }))
     window.setTimeout(() => screenRef.current?.querySelector<HTMLElement>(`[data-key="${item.key}"] input, [data-key="${item.key}"] textarea`)?.focus(), 0)
   }
@@ -201,13 +228,14 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
       return
     }
     const mine = seq.current
+    const target = form.target as TemplateTarget // validate を通った入力は、使う場所が決まっている。
     const content = contentOf(form)
     const sent = signature(form)
     setSave({ kind: 'sending' })
     try {
       const r =
         editing.kind === 'new'
-          ? await createTemplate(editing.requestId, content)
+          ? await createTemplate(editing.requestId, target, content)
           : await updateTemplate(editing.templateId, withRevision ?? revision, content)
       if (mine !== seq.current) return
       if (r.ok) {
@@ -216,9 +244,9 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
         // 次の版の番号を得るために中身を読み直す。
         const again = await fetchTemplate(r.value.templateId)
         if (mine !== seq.current) return
-        setEditing({ kind: 'existing', templateId: r.value.templateId })
+        setEditing({ kind: 'existing', templateId: r.value.templateId, target })
         if (again.ok) {
-          const next = formOf(again.value)
+          const next = formOf(again.value, target)
           setForm(next)
           setBase(signature(next))
           setRevision(again.value.revision)
@@ -288,7 +316,8 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
     }
   }
   const adoptServer = (server: TemplateDetail) => {
-    const next = formOf(server)
+    if (editing?.kind !== 'existing') return
+    const next = formOf(server, editing.target)
     setForm(next)
     setBase(signature(next))
     setRevision(server.revision)
@@ -303,12 +332,20 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
   const selectedId = editing?.kind === 'existing' ? editing.templateId : null
   const openedName = rows.find((r) => r.templateId === selectedId)?.name ?? form.name
 
+  /** 予診のテンプレートか（入れる欄がなく、言葉と案内が違う）。 */
+  const forInterview = form.target === 'preinterview_interview' || !physician
+  const unchosen = form.target === ''
+
   const guide = (
     <Notice kind="warning">
       <ul className={styles.guide}>
         <li>患者の氏名・患者ID や、実際の記録の文を書かないでください。ほかの患者の記録に入ります。</li>
         <li>診て・聞いて決まること（「足の傷なし」など）は、決まった文でなく、選択肢の項目にしてください。</li>
-        <li>予診の測定値と検査の値は、診察画面の［O欄に引用］で入れてください。</li>
+        <li>
+          {forInterview
+            ? '血圧・体重などの測定値は、テンプレートに入れず、予診の測定値の欄に入れてください。'
+            : '予診の測定値と検査の値は、診察画面の［O欄に引用］で入れてください。'}
+        </li>
       </ul>
     </Notice>
   )
@@ -318,7 +355,7 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
       <section ref={screenRef} className={styles.screen} aria-labelledby="templates-title">
         <header className={styles.head}>
           <h1 id="templates-title">記録のテンプレート</h1>
-          <span className={styles.sub}>自分のテンプレート（ほかの職員には見えません）</span>
+          <span className={styles.sub}>自分のテンプレート（ほかの職員には見えません）{physician ? '' : '　使う場所：予診の聞き取り'}</span>
           <span className={styles.spacer} />
           <Button disabled={sending} onClick={() => request({ kind: 'new' })}>
             新しいテンプレートを作る
@@ -337,10 +374,11 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
               </>
             )}
             {list.kind === 'ok' && (
-              <Table<TemplateSummary>
+              <Table<Row>
                 caption="自分のテンプレート"
                 columns={[
                   { key: 'name', header: '名前', cell: (t) => t.name },
+                  ...(choosing ? [{ key: 'target', header: '使う場所', cell: (t: Row) => targetColumnLabels[t.target], noWrap: true }] : []),
                   { key: 'active', header: '状態', cell: (t) => (t.active ? '使う' : <Mark kind="neutral">使わない</Mark>), noWrap: true },
                 ]}
                 rows={rows}
@@ -361,7 +399,7 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
               <>
                 <Notice kind="error">テンプレートを読み込めませんでした。</Notice>
                 <p>
-                  <Button onClick={() => void open(editing.templateId)}>もう一度読み込む</Button>
+                  <Button onClick={() => void open(editing.templateId, editing.target)}>もう一度読み込む</Button>
                 </p>
               </>
             )}
@@ -369,16 +407,35 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
               <>
                 <h2 className={styles.paneTitle}>
                   {editing.kind === 'new' ? '新しいテンプレート' : `${openedName} を直す`}
-                  <span className={styles.sub}>　使う場所：医師の記録（SOAP）</span>
+                  {choosing && editing.kind === 'existing' && <span className={styles.sub}>　使う場所：{targetLabels[editing.target]}</span>}
+                  {!choosing && physician && <span className={styles.sub}>　使う場所：{targetLabels[targets[0]]}</span>}
                 </h2>
                 {guide}
                 <fieldset className={styles.fields} disabled={sending}>
                   <div className={styles.meta}>
+                    {choosing && editing.kind === 'new' && (
+                      <SelectField
+                        ref={targetRef}
+                        label="使う場所"
+                        value={form.target}
+                        error={errors.target}
+                        disabled={form.items.length > 0}
+                        hint={form.items.length > 0 ? '使う場所を変えるときは、項目をすべて外してください。' : undefined}
+                        onChange={(e) => change((f) => ({ ...f, target: e.target.value as TemplateTarget | '' }))}
+                      >
+                        <option value="">選んでください</option>
+                        {targets.map((t) => (
+                          <option key={t} value={t}>
+                            {targetColumnLabels[t]}
+                          </option>
+                        ))}
+                      </SelectField>
+                    )}
                     <TextField ref={nameRef} label="名前" hint="50文字まで" size={26} value={form.name} error={errors.name} onChange={(e) => change((f) => ({ ...f, name: e.target.value }))} />
                     <TextField label="並び順" hint="小さい数が上" numeric inputMode="numeric" value={form.order} error={errors.order} onChange={(e) => change((f) => ({ ...f, order: e.target.value }))} />
                     <label className={styles.check}>
                       <input type="checkbox" checked={form.active} onChange={(e) => change((f) => ({ ...f, active: e.target.checked }))} />
-                      診察画面で使う
+                      {unchosen ? '使う' : forInterview ? '予診で使う' : '診察画面で使う'}
                     </label>
                   </div>
                   <h3 className={styles.itemsTitle}>項目（{form.items.length}件）</h3>
@@ -387,13 +444,15 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
                       <span className={styles.number}>{i + 1}</span>
                       <div>
                         <div className={styles.kind}>{item.kind === 'choice' ? `${kindLabels.choice}（${item.multiple ? 'いくつでも' : '1つ選ぶ'}）` : kindLabels[item.kind]}</div>
-                        <SelectField label="入れる欄" value={item.section} onChange={(e) => changeItem(item.key, { section: e.target.value as TemplateSection })}>
-                          {soapFields.map((f) => (
-                            <option key={f} value={f}>
-                              {soapLabels[f]}
-                            </option>
-                          ))}
-                        </SelectField>
+                        {!forInterview && (
+                          <SelectField label="入れる欄" value={item.section} onChange={(e) => changeItem(item.key, { section: e.target.value as TemplateSection })}>
+                            {soapFields.map((f) => (
+                              <option key={f} value={f}>
+                                {soapLabels[f]}
+                              </option>
+                            ))}
+                          </SelectField>
+                        )}
                       </div>
                       <div className={styles.itemFields}>
                         {item.kind !== 'text' && (
@@ -448,14 +507,15 @@ export function TemplateManageScreen({ onDirtyChange }: { onDirtyChange: (dirty:
                     </div>
                   ))}
                   {errors.items !== undefined && <Notice kind="error">{errors.items}</Notice>}
+                  {unchosen && <p className={styles.sub}>使う場所を選ぶと、項目を足せます。</p>}
                   <div className={styles.add}>
-                    <Button data-add="" disabled={form.items.length >= 50} onClick={() => addItem('choice')}>
+                    <Button data-add="" disabled={unchosen || form.items.length >= 50} onClick={() => addItem('choice')}>
                       選択肢の項目を足す
                     </Button>
-                    <Button disabled={form.items.length >= 50} onClick={() => addItem('number')}>
+                    <Button disabled={unchosen || form.items.length >= 50} onClick={() => addItem('number')}>
                       数値の項目を足す
                     </Button>
-                    <Button disabled={form.items.length >= 50} onClick={() => addItem('text')}>
+                    <Button disabled={unchosen || form.items.length >= 50} onClick={() => addItem('text')}>
                       決まった文を足す
                     </Button>
                   </div>
@@ -535,7 +595,8 @@ function ServerView({ server, headingRef }: { server: TemplateDetail; headingRef
       <ol>
         {server.items.map((i, n) => (
           <li key={n} className={styles.serverItem}>
-            {soapLabels[i.section]}／{kindLabels[i.kind]}：
+            {i.section === 'interview' ? '' : `${soapLabels[i.section]}／`}
+            {kindLabels[i.kind]}：
             {i.kind === 'text' ? i.body : i.kind === 'choice' ? `${i.label}（${i.choices.join('、')}）${i.selection === 'multiple' ? 'いくつでも' : ''}` : `${i.label}（${templateUnitLabels[i.unit ?? '']}、小数${i.decimalPlaces}桁）`}
           </li>
         ))}

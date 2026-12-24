@@ -53,7 +53,7 @@ afterEach(() => {
 
 async function open() {
   const onDirty = vi.fn()
-  render(<TemplateManageScreen onDirtyChange={onDirty} />)
+  render(<TemplateManageScreen physician preinterview={false} onDirtyChange={onDirty} />)
   await screen.findByRole('textbox', { name: '名前' })
   return onDirty
 }
@@ -164,10 +164,93 @@ describe('REQ-304・#547：自分のテンプレートの管理', () => {
 
   it('1件もなければ、その旨と案内だけを出し、保存は押せない', async () => {
     serve({ list: [] })
-    render(<TemplateManageScreen onDirtyChange={() => undefined} />)
+    render(<TemplateManageScreen physician preinterview={false} onDirtyChange={() => undefined} />)
     expect(await screen.findByText('自分のテンプレートはまだありません。')).toBeTruthy()
     expect(screen.queryByRole('textbox', { name: '名前' })).toBeNull()
     expect(screen.getByText(/患者の氏名・患者ID や/)).toBeTruthy()
     expect((saveButton() as HTMLButtonElement).disabled).toBe(true)
+  })
+})
+
+describe('REQ-304・#993：予診の聞き取りのテンプレートの管理（TV-17 の出し分け）', () => {
+  const soapUrl = '/api/record-templates?target=physician_soap&includeInactive=true'
+  const interviewUrl = '/api/record-templates?target=preinterview_interview&includeInactive=true'
+  const interviewItems = [{ section: 'interview', kind: 'text', body: '足の状態を聞いた（架空）', label: null, selection: null, choices: [], unit: null, decimalPlaces: null }]
+
+  function serveBoth(options: { interviewStatus?: number; calls?: string[] } = {}) {
+    const posts: Json[] = []
+    const interviewRows: Json[] = [row('t-9', '予診の型（架空）', { target: 'preinterview_interview' })]
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input)
+        options.calls?.push(url)
+        if (init?.method === 'POST') {
+          const body = JSON.parse(String(init.body)) as Json
+          posts.push(body)
+          interviewRows.push(row('t-new', String(body.name), { target: 'preinterview_interview' }))
+          return reply({ templateId: 't-new', revision: 1 }, 201)
+        }
+        if (url === soapUrl) return reply({ templates: [row('t-1', '定期受診（架空）')] })
+        if (url === interviewUrl) return options.interviewStatus === undefined ? reply({ templates: interviewRows }) : new Response('', { status: options.interviewStatus })
+        if (url === '/api/record-templates/t-1') return reply({ ...row('t-1', '定期受診（架空）'), items })
+        return reply({ ...row(url.split('/').pop()!, '予診の型（架空）'), items: interviewItems })
+      }),
+    )
+    return { posts }
+  }
+  const screenFor = (physician: boolean) => render(<TemplateManageScreen physician={physician} preinterview onDirtyChange={() => undefined} />)
+
+  it('医師：一覧に使う場所の列を出し、医師の記録・予診の順に並べる。新しく作るときは使う場所を選ぶまで項目を足せず、項目を足すと変えられない', async () => {
+    const { posts } = serveBoth()
+    screenFor(true)
+    await screen.findByRole('textbox', { name: '名前' })
+    const rows = within(screen.getByRole('table', { name: '自分のテンプレート' })).getAllByRole('row').slice(1)
+    expect(rows.map((r) => r.textContent?.replace('選択中', ''))).toEqual(['定期受診（架空）医師の記録使う', '予診の型（架空）予診使う'])
+
+    fireEvent.click(screen.getByRole('button', { name: '新しいテンプレートを作る' }))
+    const select = screen.getByRole<HTMLSelectElement>('combobox', { name: '使う場所' })
+    await waitFor(() => expect(document.activeElement).toBe(select))
+    expect(select.value).toBe('')
+    const add = () => screen.getByRole<HTMLButtonElement>('button', { name: '決まった文を足す' })
+    expect(add().disabled).toBe(true)
+    expect(screen.getByText('使う場所を選ぶと、項目を足せます。')).toBeTruthy()
+    fireEvent.change(name(), { target: { value: '予診の型2（架空）' } })
+    fireEvent.click(saveButton())
+    expect(screen.getByText('使う場所を選んでください。')).toBeTruthy()
+    expect(posts).toEqual([])
+
+    fireEvent.change(select, { target: { value: 'preinterview_interview' } })
+    fireEvent.click(add())
+    expect(select.disabled).toBe(true)
+    expect(screen.getByText('使う場所を変えるときは、項目をすべて外してください。')).toBeTruthy()
+    expect(screen.queryByRole('combobox', { name: '入れる欄' })).toBeNull()
+    expect(screen.getByRole('checkbox', { name: '予診で使う' })).toBeTruthy()
+    expect(screen.getByText('血圧・体重などの測定値は、テンプレートに入れず、予診の測定値の欄に入れてください。')).toBeTruthy()
+    fireEvent.change(items1().getByRole('textbox', { name: '文' }), { target: { value: '足の状態を聞いた（架空）' } })
+    fireEvent.click(saveButton())
+    await screen.findByText(/^保存しました（/)
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).toMatchObject({ target: 'preinterview_interview', items: [{ section: 'interview', kind: 'text', body: '足の状態を聞いた（架空）' }] })
+  })
+
+  it('看護師：予診の聞き取りだけを読み、使う場所は選ばせず列も出さない', async () => {
+    const calls: string[] = []
+    serveBoth({ calls })
+    screenFor(false)
+    await screen.findByRole('textbox', { name: '名前' })
+    expect(calls).not.toContain(soapUrl)
+    expect(screen.getByText(/使う場所：予診の聞き取り/)).toBeTruthy()
+    expect(screen.queryByRole('columnheader', { name: '使う場所' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '新しいテンプレートを作る' }))
+    expect(screen.queryByRole('combobox', { name: '使う場所' })).toBeNull()
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '決まった文を足す' }).disabled).toBe(false)
+  })
+
+  it('片方の使う場所の一覧が読めないときは、読めた分だけを出さず、失敗にする（UI-6-10）', async () => {
+    serveBoth({ interviewStatus: 500 })
+    screenFor(true)
+    expect(await screen.findByText('テンプレートの一覧を読み込めませんでした。')).toBeTruthy()
+    expect(screen.queryByText('定期受診（架空）')).toBeNull()
   })
 })

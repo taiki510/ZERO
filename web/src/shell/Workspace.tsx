@@ -185,6 +185,8 @@ const PERM = {
   slipsWaive: 'order.confirm',
   /** 予診を記録する（看護師・医師は全部、管理栄養士は身長・体重だけ。中身の確かめはサーバー。preinterview.md 8節。#531）。 */
   preinterviewRecord: 'preinterview.record.height_weight',
+  /** 聞き取りを記録する（医師・看護師）。予診のテンプレートの呼び出しと管理はこれで出し分ける（#993。管理栄養士は持たない）。 */
+  preinterviewInterview: 'preinterview.record',
   /** 予診を読む（どちらかの権限。管理栄養士は身長・体重だけが返る）。 */
   preinterviewRead: 'preinterview.record.height_weight.view',
   /** 本日の検査（段L5。lab-orders-ui.md 9節）を見る。医師・看護師。 */
@@ -315,6 +317,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [followUpDirty, setFollowUpDirty] = useState<'input' | 'unknown' | false>(false)
   /** 画面 TP（記録のテンプレート。#547）の保存していない入力。 */
   const [templatesDirty, setTemplatesDirty] = useState(false)
+  /** 予診の画面（画面P）の、記録していない入力（#993）。面が知らせる。ここで先に「書きかけなし」にはしない。 */
+  const [preinterviewDirty, setPreinterviewDirty] = useState(false)
   /** 会計連携（画面B。visit-flow.md 14.8節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [billing, setBilling] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [preinterview, setPreinterview] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
@@ -835,6 +839,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         return
       }
+      const leaveRest = () => {
       // 節I（保険・資格確認）の入力の段は、開いた回の間このタブが持つので、同じ患者のまま別の画面へ移るだけなら捨てない（知らせない）。
       // 別の患者を開く・患者を閉じる・ログアウトするときは知らせ、切り替えたら捨てて新しい患者に引き継がない（insurance.md 13.6節。UI-3-8）。
       if (!patientDirty && insuranceDirty && !insuranceDialogDirty && keepsPatient && target === undefined && action === 'move') {
@@ -860,8 +865,20 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       setReg(null)
       setCompare(false)
       proceed()
+      }
+      // 予診の書きかけ（予診は自動では保存しない。#993）。残りの入力（基本情報・保険）の確かめは、この後に続ける。
+      if (view === 'preinterview' && preinterviewDirty && opened !== null) {
+        const leave = target === undefined ? (action === 'logout' ? 'ログアウトすると' : '離れると') : `${opened.detail.name}さんの画面を閉じて${target}を開くと`
+        setLeavePrompt({
+          action,
+          message: `${opened.detail.name}さんの予診に、記録していない入力があります（予診は自動では保存されません）。${leave}、入れた内容は失われます。`,
+          proceed: leaveRest,
+        })
+        return
+      }
+      leaveRest()
     },
-    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty, followUpDirty, templatesDirty],
+    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty, followUpDirty, templatesDirty, preinterviewDirty],
   )
 
   /**
@@ -885,6 +902,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
 
   const go = useCallback(
     (next: View) => {
+      // 予診の画面で左の列の［予診］を押しても、何も離れないので確かめない。
+      if (next === 'preinterview' && view === 'preinterview') return
       guard(() => {
         setOpenError(null)
         if (next === 'register') {
@@ -912,7 +931,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         setView(next)
       }, undefined, 'move', next !== 'register')
     },
-    [guard, closePatient, setView],
+    [guard, closePatient, setView, view],
   )
 
   /**
@@ -1615,7 +1634,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {navItem('facilityProfile', '医療機関の情報の設定', PERM.settingsRead)}
                 {navItem('labSources', '検査会社', PERM.settingsRead)}
                 {/* 自分のテンプレート（画面 TP。record-templates.md 14.6）：医師にだけ。「業務」の組の最後 */}
-                {navItem('recordTemplates', '記録のテンプレート', PERM.recordWrite)}
+                {navItem('recordTemplates', '記録のテンプレート', can(PERM.recordWrite) ? PERM.recordWrite : PERM.preinterviewInterview)}
               </ul>
             </div>
             {/*
@@ -2010,6 +2029,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                         patientId={opened.ref.patientId}
                         accessReason={opened.ref.accessReason}
                         canRecord
+                        onDirtyChange={setPreinterviewDirty}
+                        template={
+                          can(PERM.preinterviewInterview)
+                            ? { patient: opened.detail, destination: `入れる先：${hereTime === null || hereTime === 'failed' ? 'この受付' : encounterHeading}の予診の聞き取り` }
+                            : undefined
+                        }
                       />
                     </div>
                     {can(PERM.diseaseRead) && (
@@ -2171,7 +2196,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               ) : (
                 denied
               ))}
-            {view === 'recordTemplates' && (can(PERM.recordWrite) ? <TemplateManageScreen onDirtyChange={setTemplatesDirty} /> : denied)}
+            {view === 'recordTemplates' &&
+              (can(PERM.recordWrite) || can(PERM.preinterviewInterview) ? (
+                // 使う場所は職員の権限で決まる（医師は2つ、看護師は予診だけ。#993）。
+                <TemplateManageScreen physician={can(PERM.recordWrite)} preinterview={can(PERM.preinterviewInterview)} onDirtyChange={setTemplatesDirty} />
+              ) : (
+                denied
+              ))}
             {view === 'reviews' && (can(PERM.reviews) ? <ReviewsScreen onOpen={openReviewRow} /> : denied)}
             {view === 'links' && (can(PERM.links) ? <LinksScreen onOpen={openRow} /> : denied)}
           </main>
