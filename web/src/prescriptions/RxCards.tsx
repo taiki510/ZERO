@@ -66,7 +66,7 @@ export function FinalizedCard({
         {rx.copiedFrom !== null && <span>{`写し（元：${formatDateOf(rx.copiedFrom.finalizedAt)} ${staffName(rx.copiedFrom.finalizedBy)} 確定）`}</span>}
         {rx.versionNumber > 1 && <VersionsButton open={versionsOpen} onToggle={() => setVersionsOpen((o) => !o)} />}
       </div>
-      {rx.versionNumber > 1 && rx.correctionReason !== null && <p className={styles.text}>訂正の理由：{rx.correctionReason}</p>}
+      {rx.versionNumber > 1 && rx.correctionReason !== null && <p className={styles.written}>訂正の理由：{rx.correctionReason}</p>}
       <RxLines lines={rx.lines} />
       {rx.correctionInProgress !== null && (
         <p className={styles.text}>{`${staffName(rx.correctionInProgress.author)} 医師が第${rx.correctionInProgress.versionNumber}版を書いています。上は訂正する前の内容です。`}</p>
@@ -117,7 +117,7 @@ export function CancelledCard({ rx, readVersions }: { rx: CancelledRx; readVersi
       <p className={styles.text}>
         {`第${c.cancelledVersionNumber}版のときに取消　区分：${c.cause === null ? '不明' : causeLabels[c.cause]}`}
       </p>
-      <p className={styles.text}>取消の理由：{c.reason}</p>
+      <p className={styles.written}>取消の理由：{c.reason}</p>
       <div className={styles.ops}>
         <Button className={styles.small} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
           {open ? '取消した内容を閉じる' : '取消した内容を開く'}
@@ -207,7 +207,7 @@ function Versions({ prescriptionId, read }: { prescriptionId: string; read: Read
                   {`第${v.versionNumber}版の中身を${shown ? '閉じる' : '開く'}`}
                 </Button>
               </div>
-              {v.correctionReason !== null && <p className={styles.text}>訂正の理由：{v.correctionReason}</p>}
+              {v.correctionReason !== null && <p className={styles.written}>訂正の理由：{v.correctionReason}</p>}
               {shown && (
                 <>
                   {old && <p className={styles.warning}>{`第${v.versionNumber}版（古い版）の中身です。今の処方ではありません。`}</p>}

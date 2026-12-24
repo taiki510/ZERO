@@ -157,7 +157,7 @@ type LineForm = {
 }
 
 type SaveState = { kind: 'clean' } | { kind: 'saving' } | { kind: 'saved'; at: string } | { kind: 'failed'; message: string }
-type CardBlock = 'mismatch' | 'not-author' | 'discarded' | 'rx-cancelled' | 'conflict' | null
+type CardBlock = 'mismatch' | 'not-author' | 'discarded' | 'finalized' | 'rx-cancelled' | 'conflict' | null
 
 type Card = {
   prescriptionId: string
@@ -179,6 +179,11 @@ type Card = {
   errors: readonly LineError[]
   save: SaveState
   block: CardBlock
+  /**
+   * もう保存できない下書き（別の画面で破棄・確定・取消された、入れ替わった）。書いた内容を読むためだけに、今の処方の下に残す。
+   * 今の処方のカードを置き換えず、件数・自動の保存・離れるときの確かめに数えない（14.10）。
+   */
+  closed: boolean
   showSource: boolean
   normalizedNote: string | null
 }
@@ -269,6 +274,9 @@ function bodyLines(lines: readonly LineForm[]): SaveLine[] {
 
 const keyOf = (lines: readonly LineForm[], dispensing: string, reason: string) => JSON.stringify([dispensing, bodyLines(lines), reason])
 const cardKey = (c: Card) => keyOf(c.lines, c.dispensing, c.reason)
+/** 下書きの番号。同じ処方でも、破棄して作り直した下書き・次の版の訂正の下書きは別のもの（PU-8）。 */
+const draftKey = (d: { prescriptionId: string; versionNumber: number; attemptNumber: number }) => `${d.prescriptionId}:${d.versionNumber}:${d.attemptNumber}`
+const isLive = (c: Card, id: string) => !c.closed && c.prescriptionId === id
 
 function cardFromDraft(d: MyRxDraft, usages: readonly Usage[]): Card {
   const lines = d.lines.length === 0 ? [emptyLine()] : d.lines.map((l) => lineFromServer(l, usages))
@@ -292,6 +300,7 @@ function cardFromDraft(d: MyRxDraft, usages: readonly Usage[]): Card {
     errors: [],
     save: { kind: 'clean' },
     block: null,
+    closed: false,
     showSource: false,
     normalizedNote: null,
   }
@@ -342,10 +351,14 @@ function scrollPane(el: Element): HTMLElement | null {
 /** 操作の後の注意（14.7 の2〜4）。同じ受付を開いている間は残す（会計連携の注意だけは、次の操作で消す）。 */
 type AfterNote = { readonly id: string; readonly text: string; readonly slips: string | null }
 
-type PanelMessage = { readonly kind: 'error' | 'info'; readonly text: string }
+/** saveOf は、どの下書きの保存の失敗を知らせる文か（その下書きを保存できたら消す）。 */
+type PanelMessage = { readonly kind: 'error' | 'info'; readonly text: string; readonly saveOf?: string }
 
-/** 次の描画の後に移すフォーカスの行き先（UI-7-6）。lost は、押した所が消えたり押せなくなったりしたときだけ移す。 */
-type FocusTarget = { kind: 'notice' } | { kind: 'head'; id: string } | { kind: 'reason'; id: string } | { kind: 'cancel'; id: string } | { kind: 'first' } | { kind: 'lost'; id: string | null }
+/**
+ * 次の描画の後に移すフォーカスの行き先（UI-7-6）。lost は、押した所が消えたり押せなくなったりしたときだけ移す。
+ * unsaved は、押した［下書きを保存する］が失敗したとき（理由の欄・行の誤り・知らせの順に、直す所へ移す）。
+ */
+type FocusTarget = { kind: 'notice' } | { kind: 'unsaved'; id: string } | { kind: 'head'; id: string } | { kind: 'reason'; id: string } | { kind: 'cancel'; id: string } | { kind: 'first' } | { kind: 'lost'; id: string | null }
 
 const focusLost = () => {
   const active = document.activeElement
@@ -458,7 +471,14 @@ export function PrescriptionPanel({
     else if (target.kind === 'head') el = find('data-rx-head', target.id)
     else if (target.kind === 'reason') el = find('data-rx-card', target.id)?.querySelector<HTMLElement>('textarea') ?? null
     else if (target.kind === 'cancel') el = find('data-rx-cancel', target.id)
-    else if (target.kind === 'first')
+    else if (target.kind === 'unsaved') {
+      nextFocus.current = null
+      const card = cards.find((c) => isLive(c, target.id))
+      const at = find('data-rx-card', target.id)
+      if (card !== undefined && card.reasonError !== null) el = at?.querySelector<HTMLElement>('textarea') ?? null
+      else if (card !== undefined && card.errors.length > 0 && message === null) el = at?.querySelector<HTMLElement>('.field-error') ?? null
+      el ??= shown() ?? find('data-rx-unsaved', target.id)
+    } else if (target.kind === 'first')
       el = root.querySelector('[data-rx-list="finalized"] [data-rx-head]') ?? root.querySelector('[data-rx-head]') ?? root.querySelector('[data-rx-other]') ?? shown() ?? root.querySelector('h3')
     else {
       nextFocus.current = null
@@ -471,12 +491,12 @@ export function PrescriptionPanel({
     // 知らせ・見出しが面の外に隠れたままにしない（14.10）
     el.scrollIntoView?.({ block: 'nearest' })
     // 処方のカードへ移ったときは、カードの頭を面の上にそろえる（訂正の下書きの理由と1行目の量が、開いた直後に見えるように。14.17 の PC-V15）
-    const card = target.kind === 'cancel' ? null : el.closest('[data-rx-card]')
+    const card = target.kind === 'cancel' || target.kind === 'unsaved' ? null : el.closest('[data-rx-card]')
     const pane = card === null ? null : scrollPane(card)
     if (card !== null && pane !== null) pane.scrollTop += card.getBoundingClientRect().top - pane.getBoundingClientRect().top
   })
 
-  const say = useCallback((text: string, kind: PanelMessage['kind'] = 'error') => setMessage({ kind, text }), [])
+  const say = useCallback((text: string, kind: PanelMessage['kind'] = 'error', saveOf?: string) => setMessage({ kind, text, saveOf }), [])
   const clearNotices = useCallback(() => {
     setMessage(null)
     setNotice(null)
@@ -544,20 +564,16 @@ export function PrescriptionPanel({
   }, [encounterId, matches, failure, withReason])
 
   /**
-   * 一覧の自分の下書きを、カードに当てる（入力中のカードは残し、なくなったカードは消す）。
-   * 断られて読むだけになった訂正の下書きは、一覧からなくなっても残す（書いた理由と量を、読み直しで黙って消さない。14.10）。
+   * 一覧の自分の下書きを、カードに当てる。手元のカードを残すのは、版と試みの番号まで同じ下書きだけ（PU-8）。
+   * 一覧になくなった下書きのうち、書いた内容を失わせられないもの（断られたもの、保存していない入力があるもの）は、
+   * 読むだけの「もう保存できない下書き」にして残す（書いた理由と量を、読み直しで黙って消さない。14.10）。
    */
   const takeDrafts = useCallback((data: EncounterPrescriptions, replace: string[] = []) => {
     const u = usagesRef.current ?? []
     setCards((current) => {
-      const next: Card[] = []
-      for (const d of data.myDrafts) {
-        const existing = current.find((c) => c.prescriptionId === d.prescriptionId)
-        next.push(existing !== undefined && !replace.includes(d.prescriptionId) ? existing : cardFromDraft(d, u))
-      }
-      for (const c of current)
-        if (c.versionNumber > 1 && (c.block === 'discarded' || c.block === 'rx-cancelled') && !replace.includes(c.prescriptionId) && next.every((n) => n.prescriptionId !== c.prescriptionId)) next.push(c)
-      return next
+      const next = data.myDrafts.map((d) => (replace.includes(d.prescriptionId) ? undefined : current.find((c) => !c.closed && draftKey(c) === draftKey(d))) ?? cardFromDraft(d, u))
+      const kept = current.filter((c) => c.closed || (!next.includes(c) && !replace.includes(c.prescriptionId) && (c.block === 'discarded' || c.block === 'rx-cancelled' || cardKey(c) !== c.savedKey)))
+      return [...next, ...kept.map((c) => (c.closed ? c : { ...c, closed: true }))]
     })
   }, [])
 
@@ -597,7 +613,8 @@ export function PrescriptionPanel({
   }, [registerReread, reload])
 
   // タブの名前の件数（2.1節）。自分の下書きは画面のカード、他の医師の下書きと確定は一覧から。訂正の下書きは「下書き」に数えない（14.3）。
-  const newDrafts = cards.filter((c) => c.versionNumber === 1).length
+  const live = cards.filter((c) => !c.closed)
+  const newDrafts = live.filter((c) => c.versionNumber === 1).length
   useEffect(() => {
     if (list.phase !== 'ok') {
       onSummary(null)
@@ -625,20 +642,35 @@ export function PrescriptionPanel({
     })()
   }, [focusRequest, list, focusSoon, say])
 
-  const dirty = cards.some((c) => c.block === null && cardKey(c) !== c.savedKey)
+  const dirty = live.some((c) => c.block === null && cardKey(c) !== c.savedKey)
   useEffect(() => {
     onDirtyChange(dirty)
   }, [dirty, onDirtyChange])
 
   // f は後から（やり直しで2回以上）呼ばれることがある。中で e.target を読むと、欄が前の値に戻った後に読んで入力が消えるので、値は呼ぶ前に取り出す（#1071）
   const updateCard = useCallback((id: string, f: (c: Card) => Card) => {
-    setCards((cs) => cs.map((c) => (c.prescriptionId === id ? f(c) : c)))
+    setCards((cs) => cs.map((c) => (isLive(c, id) ? f(c) : c)))
   }, [])
+
+  /** 指した下書きがもうない（別の画面で破棄・確定・取消された）。先に保存を止め、一覧を読み直してから、今の処方がどの版かを添えて知らせる（14.10）。 */
+  const refuse = useCallback(
+    async (id: string, block: 'discarded' | 'finalized' | 'rx-cancelled', op: Op, text: string) => {
+      const card = cardsRef.current.find((c) => isLive(c, id))
+      updateCard(id, (c) => ({ ...c, block, save: op === 'save' ? { kind: 'failed', message: failed.save } : { kind: 'clean' } }))
+      const data = await reload()
+      if (!alive.current) return
+      say(`${text}${card === undefined || block === 'rx-cancelled' ? '' : nowSentence(data, id, card.versionNumber - 1)}`)
+      if (nextFocus.current === null) focusSoon({ kind: 'lost', id })
+      if (card !== undefined && card.versionNumber > 1) onCorrectionsChanged?.()
+    },
+    [updateCard, reload, say, focusSoon, onCorrectionsChanged],
+  )
 
   const onProblem = useCallback(
     async (id: string | null, p: Problem, op: Op) => {
-      const card = id === null ? undefined : cardsRef.current.find((c) => c.prescriptionId === id)
-      const correction = card !== undefined && card.versionNumber > 1
+      const card = id === null ? undefined : cardsRef.current.find((c) => isLive(c, id))
+      /** 保存の失敗の知らせは、その下書きを保存できたら消す。 */
+      const tell = (text: string) => say(text, 'error', op === 'save' && card !== undefined ? draftKey(card) : undefined)
       switch (p.type) {
         case 'prescription-context-mismatch':
           if (id !== null) updateCard(id, (c) => ({ ...c, block: 'mismatch', save: { kind: 'failed', message: '保存していません' } }))
@@ -650,36 +682,32 @@ export function PrescriptionPanel({
           return
         case 'not-draft-author':
           if (id !== null) updateCard(id, (c) => ({ ...c, block: 'not-author' }))
-          say('この下書きは別の利用者のものなので、保存・確定できません。')
+          tell('この下書きは別の利用者のものなので、保存・確定できません。')
           return
         case 'not-prescription-author':
           if (id !== null) updateCard(id, (c) => ({ ...c, block: 'not-author' }))
-          say(`${notDone[op]}${notAuthorSentence}`)
+          tell(`${notDone[op]}${notAuthorSentence}`)
           return
         case 'draft-discarded':
         case 'draft-not-found':
-          if (id !== null) updateCard(id, (c) => ({ ...c, block: 'discarded', save: { kind: 'clean' } }))
-          say(`この下書きは、別の画面で破棄されています。${correction ? `処方は第${card.versionNumber - 1}版のままです。` : ''}`)
+          if (id !== null) await refuse(id, 'discarded', op, 'この下書きは、別の画面で破棄されています。')
           return
         case 'draft-already-finalized':
-          say('この処方は、既に確定されています（別の画面で確定した可能性があります）。')
-          await reload()
-          if (correction) onCorrectionsChanged?.()
+          if (id !== null) await refuse(id, 'finalized', op, 'この処方は、既に確定されています（別の画面で確定した可能性があります）。')
           return
         case 'prescription-cancelled':
-          if (id !== null) updateCard(id, (c) => ({ ...c, block: 'rx-cancelled', save: { kind: 'clean' } }))
-          say(`${notDone[op]}この処方は、既に取消になっています。`)
+          if (id !== null) await refuse(id, 'rx-cancelled', op, `${notDone[op]}この処方は、既に取消になっています。`)
           return
         case 'draft-revision-conflict':
-          if (id !== null) updateCard(id, (c) => ({ ...c, block: 'conflict', save: { kind: 'clean' } }))
-          say(conflictText(typeof p.body.lastDraftedAt === 'string' ? p.body.lastDraftedAt : null))
+          if (id !== null) updateCard(id, (c) => ({ ...c, block: 'conflict', save: op === 'save' ? { kind: 'failed', message: failed.save } : { kind: 'clean' } }))
+          tell(conflictText(typeof p.body.lastDraftedAt === 'string' ? p.body.lastDraftedAt : null))
           return
         case 'correction-reason-required':
         case 'correction-reason-too-long':
           if (id !== null) updateCard(id, (c) => ({ ...c, reasonError: reasonRequiredText, save: { kind: 'failed', message: failed[op] } }))
           return
         case 'master-release-changed': {
-          say('薬・用法の一覧が新しい版に変わりました。印の付いた行を選び直してください。')
+          tell('薬・用法の一覧が新しい版に変わりました。印の付いた行を選び直してください。')
           const u = await fetchUsages().catch(() => null)
           if (u !== null && u.ok) setUsages(u.value)
           if (id !== null) updateCard(id, (c) => ({ ...c, lines: c.lines.map((l) => ({ ...l, availability: 'release-outdated' })), save: { kind: 'failed', message: '保存できませんでした' } }))
@@ -698,18 +726,20 @@ export function PrescriptionPanel({
           say('選んだ処方は、選んでから写すまでの間に訂正・取消されました。一覧を読み直しました。')
           return
         case 'request-id-reused':
-          say('同じ操作が別の内容で送られています。画面を読み直してください。')
+          tell('同じ操作が別の内容で送られています。画面を読み直してください。')
           return
         default:
-          if (p.status === 400 && id !== null) {
+          if (p.status === 400 && id !== null && op === 'save') {
+            // 直す所は行の誤りの文。前の保存の失敗の知らせを残さない
+            setMessage((now) => (now?.saveOf === undefined ? now : null))
             const errors = lineErrors(p.body)
             updateCard(id, (c) => ({ ...c, errors, save: { kind: 'failed', message: `保存できませんでした（入力の誤り ${errors.length || 1} 件）` } }))
             return
           }
-          say(`${failed[op]}。時間をおいてもう一度試してください。`)
+          tell(`${failed[op]}。時間をおいてもう一度試してください。`)
       }
     },
-    [updateCard, reload, say, stop, onCorrectionsChanged],
+    [updateCard, refuse, say, stop],
   )
 
   /** カードを保存する（同じカードへの保存は1件ずつ）。保存できた（保存するものがない）ら最新のカード、だめなら null。 */
@@ -717,11 +747,19 @@ export function PrescriptionPanel({
     (id: string): Promise<Card | null> => {
       const previous = savingChains.current.get(id) ?? Promise.resolve()
       const run = previous.then(async (): Promise<Card | null> => {
-        const card = cardsRef.current.find((c) => c.prescriptionId === id)
+        const card = cardsRef.current.find((c) => isLive(c, id))
         if (card === undefined || card.block !== null) return null
         const lines = bodyLines(card.lines)
         const key = cardKey(card)
-        if (key === card.savedKey) return card
+        /** この下書きの、前の保存の失敗の知らせを消す（直ったのに「保存できませんでした」を残さない）。 */
+        const settled = () => setMessage((now) => (now?.saveOf === draftKey(card) ? null : now))
+        if (key === card.savedKey) {
+          if (card.save.kind === 'failed') {
+            settled()
+            updateCard(id, (c) => ({ ...c, errors: [], save: { kind: 'clean' } }))
+          }
+          return card
+        }
         if (stoppedRef.current) return null
         updateCard(id, (c) => ({ ...c, save: { kind: 'saving' } }))
         try {
@@ -738,6 +776,8 @@ export function PrescriptionPanel({
           if (!alive.current) return null
           if (!r.ok) {
             await onProblem(id, r.problem, 'save')
+            // どの断りでも「保存しています…」のまま残さない
+            updateCard(id, (c) => (c.save.kind === 'saving' ? { ...c, save: { kind: 'failed', message: failed.save } } : c))
             return null
           }
           // 保存できた内容をカードに当てる（純な関数。次の保存がすぐ読めるよう、写し cardsRef にも先に当てる）。
@@ -774,15 +814,16 @@ export function PrescriptionPanel({
               normalizedNote: converted ? '全角の数字を半角に直しました' : null,
             }
           }
-          const latest = cardsRef.current.find((c) => c.prescriptionId === id)
+          settled()
+          const latest = cardsRef.current.find((c) => isLive(c, id))
           const result = latest === undefined ? null : apply(latest)
-          if (result !== null) cardsRef.current = cardsRef.current.map((c) => (c.prescriptionId === id ? result : c))
-          setCards((cs) => cs.map((c) => (c.prescriptionId === id ? apply(c) : c)))
+          if (result !== null) cardsRef.current = cardsRef.current.map((c) => (isLive(c, id) ? result : c))
+          setCards((cs) => cs.map((c) => (isLive(c, id) ? apply(c) : c)))
           return result
         } catch (error) {
           const text = failure(error, '保存できませんでした')
           updateCard(id, (c) => ({ ...c, save: { kind: 'failed', message: '保存できませんでした' } }))
-          if (text !== '') say(text)
+          if (text !== '') say(text, 'error', draftKey(card))
           return null
         }
       })
@@ -795,7 +836,7 @@ export function PrescriptionPanel({
   const flushAll = useCallback(async (): Promise<boolean> => {
     let ok = true
     for (const c of cardsRef.current) {
-      if (c.block !== null) continue
+      if (c.closed || c.block !== null) continue
       if ((await saveCard(c.prescriptionId)) === null) ok = false
     }
     return ok
@@ -807,7 +848,7 @@ export function PrescriptionPanel({
   }, [registerFlush, flushAll])
 
   // 自動の保存：最後の入力から3秒（4.7節）。確定の確かめ・破棄の窓の間は止める。
-  const dirtyKeys = cards.filter((c) => c.block === null && cardKey(c) !== c.savedKey).map((c) => `${c.prescriptionId}:${cardKey(c)}`).join('|')
+  const dirtyKeys = live.filter((c) => c.block === null && cardKey(c) !== c.savedKey).map((c) => `${c.prescriptionId}:${cardKey(c)}`).join('|')
   const holdSaves = stopped || opening !== null || discard !== null || confirms.some((c) => c.open)
   useEffect(() => {
     if (dirtyKeys === '' || holdSaves) return
@@ -835,8 +876,8 @@ export function PrescriptionPanel({
       if (data === null) return
       const created = data.myDrafts.find((d) => d.prescriptionId === r.value.prescriptionId)
       takeDrafts(data)
-      if (created !== undefined && cardsRef.current.every((c) => c.prescriptionId !== created.prescriptionId)) {
-        setCards((cs) => [...cs.filter((c) => c.prescriptionId !== created.prescriptionId), cardFromDraft(created, usagesRef.current ?? [])])
+      if (created !== undefined && cardsRef.current.every((c) => !isLive(c, created.prescriptionId))) {
+        setCards((cs) => [...cs.filter((c) => !isLive(c, created.prescriptionId)), cardFromDraft(created, usagesRef.current ?? [])])
       }
     } catch (error) {
       const text = failure(error, '処方を作れませんでした')
@@ -882,12 +923,19 @@ export function PrescriptionPanel({
     setOpening(id)
     try {
       const saved = await saveCard(id)
-      if (saved === null) return
+      if (saved === null) {
+        focusSoon({ kind: 'unsaved', id })
+        return
+      }
       const data = await loadList()
       if (data === null) return
-      const draft = data.myDrafts.find((d) => d.prescriptionId === id && d.versionNumber === saved.versionNumber && d.attemptNumber === saved.attemptNumber)
+      const draft = data.myDrafts.find((d) => draftKey(d) === draftKey(saved))
       if (draft === undefined) {
-        say('この下書きが見つかりません。画面を読み直してください。')
+        // 一覧から分かることだけを書く。版が進んでいても、この下書きが確定されたのか、破棄の後の別の下書きが確定されたのかは分からない
+        const now = data.finalized.find((f) => f.prescriptionId === id)
+        if (data.cancelled.some((c) => c.prescriptionId === id)) await refuse(id, 'rx-cancelled', 'finalize', `${notDone.finalize}この処方は、既に取消になっています。`)
+        else if (now !== undefined && now.versionNumber >= saved.versionNumber) await refuse(id, 'discarded', 'finalize', `${notDone.finalize}この下書きは、もうありません（別の画面で確定か破棄をしています）。`)
+        else await refuse(id, 'discarded', 'finalize', 'この下書きは、別の画面で破棄されています。')
         return
       }
       // 保存の後に別の画面で保存されていたら、欄と中身がずれたまま続けない
@@ -901,7 +949,7 @@ export function PrescriptionPanel({
         r.blocking.map((b) => `行${r.lineNo}：${b === 'incomplete' || b === 'total-quantity-missing' ? blockingText(b, r.totalQuantityCause, null) : '選び直しが要る（薬・用法が今の一覧で使えません）'}`),
       )
       if (!draft.complete && draft.lines.length === 0) reasons.push('薬が1つもありません')
-      setBlockers((b) => ({ ...b, [id]: reasons }))
+      setBlockers((b) => ({ ...b, [draftKey(draft)]: reasons }))
       if (reasons.length > 0) return
       onRereadAllergy()
       writeConfirms((now) => [...now.filter((c) => c.prescriptionId !== id), { prescriptionId: id, draft, requestId: newRequestId(), acks: [], phase: 'confirm', notice: null, sent: null, open: true }])
@@ -988,14 +1036,22 @@ export function PrescriptionPanel({
         if (correction) onCorrectionsChanged?.()
         return
       }
-      const decided = p.type === 'draft-already-finalized' || p.type === 'draft-discarded' || p.type === 'draft-not-found' || p.type === 'draft-revision-conflict'
+      const decided = p.type === 'draft-already-finalized' || p.type === 'draft-discarded' || p.type === 'draft-not-found' || p.type === 'draft-revision-conflict' ||
+        // この3つも、同じ requestId の確定がなかったと確かめた後の判定（最初の確定は行われていない）
+        p.type === 'master-entry-unavailable' || p.type === 'prescription-incomplete' || p.type === 'note-quantity-unacknowledged'
       if (!decided) {
         patchConfirm(id, { phase: 'unknown', notice: finalizeStillUnknown })
         return
       }
     }
     if (p.type === 'note-quantity-unacknowledged') {
-      patchConfirm(id, { phase: 'confirm', notice: '補足に量が書かれた行を確かめてください。' })
+      // sent を残さない：次は、入れ直したチェックで送る
+      if (c.open) patchConfirm(id, { phase: 'confirm', sent: null, notice: '補足に量が書かれた行を確かめてください。' })
+      else {
+        dropConfirm(id)
+        say(`${notDone.finalize}補足に量が書かれた行があります。もう一度、内容を確かめて確定してください。`)
+        focusSoon({ kind: 'notice' })
+      }
       return
     }
     dropConfirm(id)
@@ -1005,8 +1061,8 @@ export function PrescriptionPanel({
       await reload([id])
       return
     }
-    if (p.type === 'correction-reason-required' || p.type === 'correction-reason-too-long') focusSoon({ kind: 'reason', id })
     await onProblem(id, p, 'finalize')
+    focusSoon(p.type === 'correction-reason-required' || p.type === 'correction-reason-too-long' ? { kind: 'reason', id } : { kind: 'notice' })
   }
 
   const closeConfirm = (id: string) => {
@@ -1342,8 +1398,12 @@ export function PrescriptionPanel({
     focusSoon({ kind: 'notice' })
     // 走っている自動の保存が終わってから、いちばん新しい revision で破棄する
     await savingChains.current.get(id)
-    const card = cardsRef.current.find((c) => c.prescriptionId === id)
+    const card = cardsRef.current.find((c) => isLive(c, id))
     if (!alive.current || card === undefined || card.block !== null) return
+    if (draftKey(card) !== draftKey(target)) {
+      say(`${notDone.discard}窓を開いている間に、下書きが入れ替わりました。今の下書きを確かめてください。`)
+      return
+    }
     const correction = card.versionNumber > 1
     const r = await attempt(discardPrescription(id, { patientId: patient.patientId, encounterId, versionNumber: card.versionNumber, attemptNumber: card.attemptNumber, expectedRevision: card.revision }))
     if (!alive.current) return
@@ -1354,9 +1414,13 @@ export function PrescriptionPanel({
     focusSoon({ kind: 'notice' })
     if (r.kind === 'ok') {
       const at = formatTime(new Date().toISOString())
-      setNotice(correction ? `訂正の下書きを破棄しました（${at}）。処方は第${card.versionNumber - 1}版のままです。` : `処方の下書きを破棄しました（${at}）。`)
-      setCards((cs) => cs.filter((c) => c.prescriptionId !== id))
-      await reload()
+      setCards((cs) => cs.filter((c) => !isLive(c, id)))
+      // 二度目の破棄も 200 になる。その間に別の画面で訂正が確定していることがあるので、今の版は読み直した一覧から書く
+      const data = await reload()
+      if (!alive.current) return
+      setMessage(null)
+      setNotice(`${correction ? '訂正' : '処方'}の下書きを破棄しました（${at}）。${nowSentence(data, id, card.versionNumber - 1)}`)
+      focusSoon({ kind: 'notice' })
       if (correction) onCorrectionsChanged?.()
       return
     }
@@ -1372,16 +1436,19 @@ export function PrescriptionPanel({
       return
     }
     await onProblem(id, r.problem, 'discard')
+    focusSoon({ kind: 'notice' })
   }
 
-  /** 保存されている内容に切り替える・断られた下書きを閉じて今の処方に戻る。 */
-  const reloadCard = async (id: string) => {
+  /** 保存されている内容に切り替える・もう保存できない下書きを閉じて今の処方に戻る。閉じるときは、同じ処方の書きかけの下書きには触らない。 */
+  const reloadCard = async (card: Card) => {
+    const id = card.prescriptionId
     const data = await loadList()
     if (data === null) return
     clearNotices()
-    updateCard(id, (c) => ({ ...c, block: null }))
-    takeDrafts(data, [id])
-    focusSoon({ kind: 'head', id })
+    if (card.closed) setCards((cs) => cs.filter((c) => !(c.closed && draftKey(c) === draftKey(card))))
+    takeDrafts(data, card.closed ? [] : [id])
+    const remains = [...data.finalized, ...data.cancelled, ...data.myDrafts].some((x) => x.prescriptionId === id)
+    focusSoon(remains ? { kind: 'head', id } : { kind: 'first' })
   }
 
   const confirmOpen = confirms.find((c) => c.open)
@@ -1400,7 +1467,7 @@ export function PrescriptionPanel({
           today={today}
           allergyText={allergyText}
           otherFinalized={list.phase !== 'ok' ? 0 : list.data.finalized.filter((f) => f.prescriptionId !== confirmOpen.prescriptionId).length}
-          otherDrafts={cards.length - 1}
+          otherDrafts={live.length - 1}
           onAck={(lineNo, checked) =>
             patchConfirm(confirmOpen.prescriptionId, { acks: checked ? [...confirmOpen.acks, lineNo].sort((a, b) => a - b) : confirmOpen.acks.filter((n) => n !== lineNo) })
           }
@@ -1526,10 +1593,29 @@ export function PrescriptionPanel({
   const data = list.data
   const masterLine = usages !== null && usages.length > 0 ? `用法 ${usages[0].source} ${usages[0].version}` : null
   const others = newOtherDrafts(data)
-  const newCards = cards.filter((c) => c.versionNumber === 1)
-  const corrections = cards.filter((c) => c.versionNumber > 1)
-  /** 一覧の確定した処方にない訂正の下書き（別の画面で取消されたなど、断られて読むだけで残したもの）。 */
-  const orphans = corrections.filter((c) => data.finalized.every((f) => f.prescriptionId !== c.prescriptionId))
+  const newCards = live.filter((c) => c.versionNumber === 1)
+  const corrections = live.filter((c) => c.versionNumber > 1)
+  const known = (c: Card) => data.finalized.some((f) => f.prescriptionId === c.prescriptionId) || data.cancelled.some((x) => x.prescriptionId === c.prescriptionId)
+  const closedCard = (card: Card) => (
+    <DraftCard
+      key={`closed:${draftKey(card)}`}
+      index={0}
+      card={card}
+      now={nowSentence(data, card.prescriptionId, -1)}
+      usages={usages ?? []}
+      readOnly
+      canDiscard={false}
+      blockers={null}
+      onChange={() => undefined}
+      onSave={() => undefined}
+      onSaveClick={() => undefined}
+      onFinalize={() => undefined}
+      onDiscard={() => undefined}
+      onReload={() => void reloadCard(card)}
+    />
+  )
+  /** もう保存できない下書き。その処方の今のカードのすぐ下に置く（処方がもうないものは、書きかけの下書きの後）。 */
+  const closedOf = (id: string) => cards.filter((c) => c.closed && c.prescriptionId === id).map(closedCard)
 
   const draftCard = (card: Card, index: number) => {
     const correction = card.versionNumber > 1
@@ -1543,13 +1629,13 @@ export function PrescriptionPanel({
         // 訂正の下書きは「診察終了」以後も書ける。版1の下書きは診察中だけ（14.4）
         readOnly={held || !(started || (correction && finished))}
         canDiscard={!held && encounterStatus !== 'cancelled'}
-        blockers={blockers[card.prescriptionId] ?? null}
+        blockers={blockers[draftKey(card)] ?? null}
         onChange={(f) => updateCard(card.prescriptionId, f)}
         onSave={() => void saveCard(card.prescriptionId)}
-        onSaveClick={() => void saveCard(card.prescriptionId).then(() => focusSoon({ kind: 'lost', id: card.prescriptionId }))}
+        onSaveClick={() => void saveCard(card.prescriptionId).then((saved) => focusSoon({ kind: saved === null ? 'unsaved' : 'lost', id: card.prescriptionId }))}
         onFinalize={() => void openConfirm(card.prescriptionId)}
         onDiscard={() => setDiscard(card)}
-        onReload={() => void reloadCard(card.prescriptionId)}
+        onReload={() => void reloadCard(card)}
       />
     )
   }
@@ -1568,14 +1654,14 @@ export function PrescriptionPanel({
       ))}
 
       {newCards.map((card, i) => draftCard(card, i + 1))}
-      {orphans.map((card, i) => draftCard(card, data.finalized.length + i + 1))}
+      {cards.filter((c) => c.closed && !known(c)).map(closedCard)}
 
       <section aria-labelledby="rx-finalized-title" className="rx-finalized">
         <h3 id="rx-finalized-title" tabIndex={-1}>
           この受付の確定した処方（{data.finalized.length}件）
         </h3>
         {data.finalized.length === 0 &&
-          cards.length === 0 &&
+          live.length === 0 &&
           others.length === 0 &&
           (data.cancelled.length === 0 ? (
             <p>この受付の処方はまだありません（［前回の処方を写す］か［新しい処方を書く］で始めます）</p>
@@ -1585,26 +1671,38 @@ export function PrescriptionPanel({
         <div data-rx-list="finalized">
           {data.finalized.map((f, i) => {
             const correction = corrections.find((c) => c.prescriptionId === f.prescriptionId)
-            if (correction !== undefined) return draftCard(correction, i + 1)
+            if (correction !== undefined)
+              return (
+                <Fragment key={f.prescriptionId}>
+                  {draftCard(correction, i + 1)}
+                  {closedOf(f.prescriptionId)}
+                </Fragment>
+              )
             return (
-              <FinalizedCard
-                key={f.versionId}
-                index={i + 1}
-                rx={f}
-                encounterStatus={encounterStatus}
-                viewerStaffId={data.viewerStaffId}
-                locked={stopped || starting || (reading !== null && reading !== f.prescriptionId) || lockedIds.has(f.prescriptionId)}
-                reading={reading === f.prescriptionId}
-                readVersions={readVersions}
-                onStart={() => void startCorrection(f)}
-                onCancel={() => void openCancel(f)}
-                onOpenSlips={onOpenSlips === undefined ? undefined : () => onOpenSlips(f.prescriptionId)}
-              />
+              <Fragment key={f.prescriptionId}>
+                <FinalizedCard
+                  key={f.versionId}
+                  index={i + 1}
+                  rx={f}
+                  encounterStatus={encounterStatus}
+                  viewerStaffId={data.viewerStaffId}
+                  locked={stopped || starting || (reading !== null && reading !== f.prescriptionId) || lockedIds.has(f.prescriptionId)}
+                  reading={reading === f.prescriptionId}
+                  readVersions={readVersions}
+                  onStart={() => void startCorrection(f)}
+                  onCancel={() => void openCancel(f)}
+                  onOpenSlips={onOpenSlips === undefined ? undefined : () => onOpenSlips(f.prescriptionId)}
+                />
+                {closedOf(f.prescriptionId)}
+              </Fragment>
             )
           })}
         </div>
         {data.cancelled.map((c) => (
-          <CancelledCard key={`cancelled:${c.prescriptionId}`} rx={c} readVersions={readVersions} />
+          <Fragment key={`cancelled:${c.prescriptionId}`}>
+            <CancelledCard rx={c} readVersions={readVersions} />
+            {closedOf(c.prescriptionId)}
+          </Fragment>
         ))}
       </section>
 
@@ -1712,6 +1810,17 @@ function countsOf(data: EncounterPrescriptions): RxCounts {
 
 const belowText = (count: number): string => (count === 0 ? '' : `下の注意 ${count}件を確かめてください。`)
 
+/**
+ * 断られた・破棄した後に添える「今の処方」の文。手元のカードの番号から推し量らず、読み直した一覧から作る（読めなければ何も書かない。14.10）。
+ * base は、その下書きの元の版（新しい処方なら 0、比べないなら -1）。
+ */
+function nowSentence(data: EncounterPrescriptions | null, id: string, base: number): string {
+  if (data === null) return ''
+  if (data.cancelled.some((c) => c.prescriptionId === id)) return 'この処方は取消になっています。'
+  const n = data.finalized.find((f) => f.prescriptionId === id)?.versionNumber
+  return n === undefined ? '' : n === base ? `処方は第${n}版のままです。` : `今の処方は第${n}版です。`
+}
+
 const conflictText = (at: string | null): string =>
   `この下書きは、別の画面で保存されています${at === null ? '' : `（${formatTime(at)}）`}。この画面の入力は、まだ保存されていません。［保存されている内容に切り替える］で読み直してください。`
 
@@ -1737,6 +1846,7 @@ function viewOfForm(l: LineForm): LineView | null {
 function DraftCard({
   index,
   card,
+  now = '',
   usages,
   readOnly,
   canDiscard,
@@ -1750,6 +1860,8 @@ function DraftCard({
 }: {
   index: number
   card: Card
+  /** もう保存できない下書きに添える、今の処方がどの版かの文。 */
+  now?: string
   usages: readonly Usage[]
   readOnly: boolean
   /** 破棄だけは、受付済み・予診済みに戻した受付でもできる（14.3。残った下書きを片付けるために診察を始めさせない）。 */
@@ -1767,7 +1879,16 @@ function DraftCard({
   const dirty = key !== card.savedKey
   const review = card.reviewKey === key ? card.review : null
   const correction = card.versionNumber > 1
-  const base = card.base
+  const { base, closed } = card
+  /** 保存の失敗。書いている所から見えるように、カードの下の端（カードの終わりが面の外なら面の下の端）に留める（14.10）。 */
+  const unsaved = card.save.kind === 'failed' && !closed ? `${card.save.message}${dirty ? '。この画面の入力は、まだ保存されていません。' : ''}` : null
+  const cardRef = useRef<HTMLElement>(null)
+  const failedNow = unsaved !== null
+  useEffect(() => {
+    // 留めた知らせが、書いている欄を隠したままにしない（欄の scroll-margin のぶん面を送る）
+    const active = document.activeElement
+    if (failedNow && active !== null && cardRef.current?.contains(active) === true) active.scrollIntoView?.({ block: 'nearest' })
+  }, [failedNow])
   const baseVersion = base?.versionNumber ?? card.versionNumber - 1
   const setLine = (k: string, f: (l: LineForm) => LineForm) => onChange((c) => ({ ...c, lines: c.lines.map((l) => (l.key === k ? f(l) : l)) }))
   const reasons =
@@ -1790,9 +1911,15 @@ function DraftCard({
     return d?.kind === 'changed' ? `変更あり　第${baseVersion}版：${changedParts(d.base, d.next).base}` : null
   }
   return (
-    <article className={correction ? `${cardStyles.card} ${cardStyles.correction}` : 'rx-card'} aria-label={`処方${index}`} data-rx-card={card.prescriptionId}>
-      <h4 className={correction ? cardStyles.title : undefined} tabIndex={-1} data-rx-head={card.prescriptionId}>
-        処方{index}
+    <article
+      ref={cardRef}
+      className={`${closed ? `${cardStyles.card} ${cardStyles.voided}` : correction ? `${cardStyles.card} ${cardStyles.correction}` : 'rx-card'}${failedNow ? ` ${cardStyles.hasUnsaved}` : ''}`}
+      aria-label={closed ? `もう保存できない${correction ? '訂正の' : ''}下書き` : `処方${index}`}
+      data-rx-card={closed ? undefined : card.prescriptionId}
+      data-rx-closed={closed ? card.prescriptionId : undefined}
+    >
+      <h4 className={correction || closed ? cardStyles.title : undefined} tabIndex={-1} data-rx-head={closed ? undefined : card.prescriptionId}>
+        {!closed && `処方${index}`}
         <label>
           <span className="visually-hidden">院外・院内</span>
           <select value={card.dispensing} disabled={readOnly} onChange={(e) => { const { value } = e.target; onChange((c) => ({ ...c, dispensing: value })) }}>
@@ -1800,9 +1927,15 @@ function DraftCard({
             <option value="inside">院内処方</option>
           </select>
         </label>
-        {correction ? <StateLabel kind="draft">{`訂正の下書き（第${card.versionNumber}版。元：第${baseVersion}版）`}</StateLabel> : '　下書き'}
+        {closed ? (
+          <StateLabel kind="superseded">{correction ? `もう保存できない訂正の下書き（第${card.versionNumber}版。元：第${baseVersion}版）` : 'もう保存できない下書き'}</StateLabel>
+        ) : correction ? (
+          <StateLabel kind="draft">{`訂正の下書き（第${card.versionNumber}版。元：第${baseVersion}版）`}</StateLabel>
+        ) : (
+          '　下書き'
+        )}
         {card.lastDraftedAt !== null && `（最後に保存 ${formatTime(card.lastDraftedAt)}）`}
-        {!correction && card.copiedFrom !== null && (
+        {!correction && !closed && card.copiedFrom !== null && (
           <>
             　写し（元：{formatDate(card.copiedFrom.finalizedAt)} {staffName(card.copiedFrom.finalizedBy)} 確定）
             <button type="button" onClick={() => onChange((c) => ({ ...c, showSource: !c.showSource }))}>
@@ -1811,7 +1944,7 @@ function DraftCard({
           </>
         )}
       </h4>
-      {correction && (
+      {correction && !closed && (
         <div className={cardStyles.ops}>
           <strong>今の処方は第{baseVersion}版のままです</strong>
           {base !== null && base.dispensing !== card.dispensing && <span>{`変更あり　第${baseVersion}版：${dispensingText(base.dispensing)}`}</span>}
@@ -1822,7 +1955,7 @@ function DraftCard({
           )}
         </div>
       )}
-      {correction && card.showSource && base !== null && (
+      {correction && !closed && card.showSource && base !== null && (
         <div className={cardStyles.stage}>
           <p className={cardStyles.text}>
             {`元の版：${dispensingText(base.dispensing)}　第${base.versionNumber}版（確定：${whoWhen(base.finalizedBy, base.finalizedAt)}）。訂正を確定するまで、今の処方はこの版です。`}
@@ -1830,7 +1963,7 @@ function DraftCard({
           <RxLines lines={base.lines} />
         </div>
       )}
-      {!correction && card.showSource && card.copiedFrom !== null && (
+      {!correction && !closed && card.showSource && card.copiedFrom !== null && (
         <div className="rx-source-view">
           {card.copiedFrom.correctionInProgress !== null && (
             <p>
@@ -1851,9 +1984,10 @@ function DraftCard({
           </Button>
         </p>
       )}
-      {correction && (card.block === 'discarded' || card.block === 'rx-cancelled' || card.block === 'not-author') && (
+      {(closed || card.block === 'discarded' || card.block === 'finalized' || card.block === 'rx-cancelled' || card.block === 'not-author') && (
         <div className={cardStyles.ops}>
-          <span>この訂正の下書きは、もう保存・確定できません。書いた内容は、閉じるまで読めます。</span>
+          {now !== '' && <strong>{now}</strong>}
+          <span>この{correction ? '訂正の' : ''}下書きは、もう保存・確定できません。書いた内容は、閉じるまで読めます。</span>
           <Button className={cardStyles.small} onClick={onReload}>
             書いた内容を閉じて読み直す
           </Button>
@@ -1911,48 +2045,56 @@ function DraftCard({
       </table>
       {diffs.map((d, i) => d.kind === 'removed' && <p key={i} className={cardStyles.text}>{`消した行：${fullText(d.base)}`}</p>)}
       {card.normalizedNote !== null && <p className="field-hint">{card.normalizedNote}</p>}
-      {!correction && (
+      {!correction && !closed && (
         <p>
           <button type="button" disabled={readOnly || card.lines.length >= 50} onClick={() => onChange((c) => ({ ...c, lines: [...c.lines, emptyLine()] }))}>
             薬を足す
           </button>
         </p>
       )}
-      {!correction && <p>確定できない理由：{cannot.length === 0 ? 'なし' : cannot.join('／')}</p>}
-      <div className={correction ? cardStyles.ops : 'form-actions'}>
-        {correction && (
-          <Button className={cardStyles.small} disabled={readOnly || card.lines.length >= 50} onClick={() => onChange((c) => ({ ...c, lines: [...c.lines, emptyLine()] }))}>
-            薬を足す
+      {!correction && !closed && <p>確定できない理由：{cannot.length === 0 ? 'なし' : cannot.join('／')}</p>}
+      {!closed && (
+        <div className={correction ? cardStyles.ops : 'form-actions'}>
+          {correction && (
+            <Button className={cardStyles.small} disabled={readOnly || card.lines.length >= 50} onClick={() => onChange((c) => ({ ...c, lines: [...c.lines, emptyLine()] }))}>
+              薬を足す
+            </Button>
+          )}
+          <Button className={cardStyles.small} disabled={readOnly || !dirty} onClick={onSaveClick}>
+            下書きを保存する
           </Button>
-        )}
-        <Button className={cardStyles.small} disabled={readOnly || !dirty} onClick={onSaveClick}>
-          下書きを保存する
-        </Button>
-        <span role="status" className="save-state">
-          {card.save.kind === 'saving' && '保存しています…'}
-          {card.save.kind !== 'saving' && card.save.kind !== 'failed' && dirty && '保存していない変更があります'}
-          {card.save.kind === 'saved' && !dirty && `保存しました（${formatTime(card.save.at)}）`}
-          {card.save.kind === 'failed' && card.save.message}
-        </span>
-        <Button className={correction ? `${cardStyles.small} ${cardStyles.end}` : cardStyles.small} disabled={!canDiscard} onClick={onDiscard}>
-          {correction ? '訂正の下書きを破棄する' : '下書きを破棄する'}
-        </Button>
-        {!correction && (
-          <>
-            <span className="spacer" />
-            <button type="button" className="primary" disabled={readOnly || (!dirty && shown !== null && shown.length > 0)} onClick={onFinalize}>
-              内容を確かめて確定する
-            </button>
-          </>
-        )}
-      </div>
-      {correction && (
+          <span role="status" className="save-state">
+            {card.save.kind === 'saving' && '保存しています…'}
+            {card.save.kind !== 'saving' && card.save.kind !== 'failed' && dirty && '保存していない変更があります'}
+            {card.save.kind === 'saved' && !dirty && `保存しました（${formatTime(card.save.at)}）`}
+            {/* 見える文はカードの下の端に留めた1か所だけ。読み上げはここで行う */}
+            {unsaved !== null && <span className="visually-hidden">{unsaved}</span>}
+          </span>
+          <Button className={correction ? `${cardStyles.small} ${cardStyles.end}` : cardStyles.small} disabled={!canDiscard} onClick={onDiscard}>
+            {correction ? '訂正の下書きを破棄する' : '下書きを破棄する'}
+          </Button>
+          {!correction && (
+            <>
+              <span className="spacer" />
+              <button type="button" className="primary" disabled={readOnly || (!dirty && shown !== null && shown.length > 0)} onClick={onFinalize}>
+                内容を確かめて確定する
+              </button>
+            </>
+          )}
+        </div>
+      )}
+      {correction && !closed && (
         <div className={cardStyles.ops}>
           <p className={cardStyles.text}>確定できない理由：{cannot.length === 0 ? 'なし' : cannot.join('／')}</p>
           <Button variant="heavy" className={cardStyles.end} disabled={readOnly || reasonProblem !== null || (!dirty && shown !== null && shown.length > 0)} onClick={onFinalize}>
             内容を確かめて訂正を確定する
           </Button>
         </div>
+      )}
+      {unsaved !== null && (
+        <p className={cardStyles.unsaved} tabIndex={-1} data-rx-unsaved={card.prescriptionId}>
+          {unsaved}
+        </p>
       )}
     </article>
   )
@@ -2133,7 +2275,7 @@ function LineEditor({
             </span>
           ))}
           {[...doseErrors, ...errors.filter((e) => !doseErrors.includes(e))].map((e, i) => (
-            <span key={i} className="field-error" role="alert">
+            <span key={i} className="field-error" role="alert" tabIndex={-1}>
               　{lineErrorText(e.code, e.allowedDecimals)}
             </span>
           ))}

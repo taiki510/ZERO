@@ -5,6 +5,7 @@ import { useContext, useEffect, useState, type ReactNode } from 'react'
 import { formatPatientNumber } from '../patients/format'
 import { useFailureText } from '../patients/env'
 import { staffName, type PatientDetail } from '../patients/api'
+import { clinicToday } from '../patients/insurance/text'
 import { Button, Dialog, DialogActions, DialogBody, formatDate, formatDateOf, formatTime, Notice } from '../ui'
 import { QuoteContext } from './quotationContext'
 import { fetchPreinterviewVersions, type PreinterviewRow } from './preinterview'
@@ -280,12 +281,13 @@ export function EarlierTodayPreinterviews({ serviceDate }: { serviceDate: string
   const c = useContext(QuoteContext)?.candidates
   if (c?.kind !== 'ok' || c.data.preinterviews === null) return null
   const rows = c.data.preinterviews.filter((p) => !p.sameEncounter && formatDateOf(p.measuredAt) === formatDate(serviceDate))
+  const which = serviceDate === clinicToday() ? '本日 先の受付' : '同じ日の先の受付'
   return (
     <>
       {byPreinterview(rows).map((g) => (
-        <section key={g[0].preinterviewId} aria-label={`予診　本日 先の受付（${formatTime(g[0].measuredAt)} 測定）`}>
+        <section key={g[0].preinterviewId} aria-label={`予診　${which}（${formatTime(g[0].measuredAt)} 測定）`}>
           <h4 className={styles.refHead}>
-            予診　本日 先の受付（{formatTime(g[0].measuredAt)} 測定）<span className={styles.sub}>　記録：{staffName(g[0].recordedBy)}</span>
+            予診　{which}（{formatTime(g[0].measuredAt)} 測定）<span className={styles.sub}>　記録：{staffName(g[0].recordedBy)}</span>
           </h4>
           <CandidateValues rows={g} />
         </section>

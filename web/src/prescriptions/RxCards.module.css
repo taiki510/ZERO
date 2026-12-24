@@ -47,6 +47,13 @@
   overflow-wrap: anywhere;
 }
 
+/* 職員が書いた文（訂正・取消の理由）。入れた改行を残す（訂正の下書きの欄・確かめの窓と同じ見え方） */
+.written {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .ops {
   display: flex;
   flex-wrap: wrap;
@@ -121,6 +128,25 @@
 
 .blocked {
   margin: 0;
+}
+
+/* 保存の失敗（14.10）。カードの下の端に留め、カードの終わりが面の外にある間は面の下の端に見せる。
+   中身を押し下げないので、書いている所と押すところは動かない */
+.unsaved {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin: 0;
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-safety);
+  background: var(--zero-color-safety-subtle);
+  font-size: var(--zero-font-size-body);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 留めた知らせの下に、書いている欄を隠さない */
+.hasUnsaved :is(input, select, textarea, button) {
+  scroll-margin-bottom: calc(var(--zero-control-height) + var(--zero-space-2));
 }
 
 /* 操作の後の知らせのまとまり（面のいちばん上。14.7） */

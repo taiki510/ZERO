@@ -296,13 +296,15 @@ function voidedLines(after: VoidedAfter, rx: RxCounts | null, canPrescribe: bool
  * 戻した受付の知らせ（reception-list-remaining.md 14.8。HZ-158・HZ-159）。戻した職員と後で診る医師は別の人になりうるので、診察画面で残るものと確定し直しを示す。
  * 条件は状態・manualRevertCount・everExaminationFinished だけで決め、記録が生きているかは使わない（記録をすべて取消して戻した受付でも出す）。「診察終了」以後は出さない。
  */
-function revertedNoticeOf(encounter: EncounterDetail): string | null {
+function revertedNoticeOf(encounter: EncounterDetail, isToday = true): string | null {
+  // 前の日の受付（処方の訂正の下書きの一覧から開いたとき）では、参照の面の組の見出しが「受付日」になる
+  const group = isToday ? '本日' : '受付日'
   if (encounter.manualRevertCount < 1) return null
   if (encounter.status === 'in_examination' && encounter.everExaminationFinished) {
-    return 'この受付は「診察終了」から戻されています。前に確定した記録・処方・検査の指示・病名と、参照の「本日」の予診を確かめ、別の患者のものなら取消してください。記録を確定し直すと「診察終了」になります（処方の確定だけでは会計連携に送れません）。'
+    return `この受付は「診察終了」から戻されています。前に確定した記録・処方・検査の指示・病名と、参照の「${group}」の予診を確かめ、別の患者のものなら取消してください。記録を確定し直すと「診察終了」になります（処方の確定だけでは会計連携に送れません）。`
   }
   if (!encounter.everExaminationFinished && (encounter.status === 'accepted' || encounter.status === 'pre_examined' || encounter.status === 'in_examination')) {
-    return 'この受付は状態を戻したことがあります。前に書いた下書きと、参照の「本日」の予診を確かめ、別の患者のものなら破棄・取消してください（予診は予診の面で取消します）。'
+    return `この受付は状態を戻したことがあります。前に書いた下書きと、参照の「${group}」の予診を確かめ、別の患者のものなら破棄・取消してください（予診は予診の面で取消します）。`
   }
   return null
 }
@@ -541,6 +543,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     if (stopText !== null) stopNoticeRef.current?.focus()
   }, [stopText])
   const backRef = useRef<HTMLButtonElement>(null)
+  /** 記録を取消した後の知らせのまとまりと、残る処方の注意・その［処方の面を開く］（prescriptions-ui.md 14.13）。 */
+  const voidedRef = useRef<HTMLDivElement>(null)
+  const leftRxRef = useRef<HTMLDivElement>(null)
+  const leftRxButtonRef = useRef<HTMLButtonElement>(null)
   const startRef = useRef<HTMLButtonElement>(null)
   const firstFieldRef = useRef<HTMLTextAreaElement>(null)
 
@@ -1155,7 +1161,17 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         billed: r.value.encounterStatus === 'awaiting_billing' || r.value.encounterStatus === 'settled',
       })
       await reloadAndTake()
-      window.setTimeout(() => backRef.current?.focus(), 0)
+      // 知らせは記録の面の先頭に出る。［取消にする］を押した所は記録の面の下の方なので、知らせまで面を送る（UI-4-7）。
+      // 処方が残る（読めない）ときは、することの文とボタンの全体を見せ、フォーカスをボタンに置く。残らなければ［受付一覧に戻る］（16.5）
+      window.setTimeout(() => {
+        revealBelowHeader(voidedRef.current)
+        if (leftRxButtonRef.current === null) {
+          backRef.current?.focus()
+          return
+        }
+        leftRxRef.current?.scrollIntoView?.({ block: 'nearest' })
+        leftRxButtonRef.current.focus({ preventScroll: true })
+      }, 0)
     } catch (error) {
       setVoidTarget(null)
       setMessage(failure(error, '取消できませんでした'))
@@ -1350,7 +1366,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           },
         ]
   const refTabItems = (loaded: { today: ReactNode; past: ReactNode; background: ReactNode } | null): TabItem[] => [
-    { id: 'today', label: '本日と前回', panel: loaded?.today ?? loadingNote },
+    { id: 'today', label: encounter === null || encounter.serviceDate === todayIso() ? '本日と前回' : '受付日と前回', panel: loaded?.today ?? loadingNote },
     { id: 'past', label: '前回まで', panel: loaded?.past ?? loadingNote },
     ...labTab(loaded !== null),
     { id: 'background', label: '病名・既往歴', panel: loaded?.background ?? loadingNote },
@@ -1417,7 +1433,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
 
   const started = !isBeforeExamination(encounter.status) // 予診済みも「診察を始める前」（preinterview.md 6.6）
   const readOnly = !started || block !== null || confirm !== null || encounter.status === 'cancelled'
-  const revertedNotice = revertedNoticeOf(encounter)
+  // 前の日の受付（処方の訂正の下書きの一覧から開いたとき。prescriptions-ui.md 14.9）を、画面のどこでも「本日」と書かない
+  const isToday = encounter.serviceDate === todayIso()
+  const dayText = isToday ? '本日' : `${formatDate(encounter.serviceDate)}（本日ではありません）`
+  const revertedNotice = revertedNoticeOf(encounter, isToday)
   // テンプレートと［入れる前に戻す］が押せないのは、4欄が読むだけの間（確定の結果が分からない間・衝突を解いている間を含む）。
   const templateOff = readOnly || draftStale
   /** 足した文の最後の行が見えるまで各欄を送り、足した最初の欄の文の終わりにフォーカスを置く（14.5）。 */
@@ -1441,7 +1460,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     const destination = (
       <>
         <span>
-          入れる先：本日 {formatTime(encounter.acceptedAt)} 受付（{encounter.department.name}）の記録
+          入れる先：{dayText} {formatTime(encounter.acceptedAt)} 受付（{encounter.department.name}）の記録
           {draft.versionNumber > 1 && `（訂正の下書き 第${draft.versionNumber}版）`}
         </span>
         <StateLabel kind="draft" />
@@ -1573,8 +1592,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   // 確定した記録がある受付では、自分の下書きがないとき4欄を出さない（気づかずに2つ目の記録を作らせない）。
   const showEditor = draft.recordId !== null || records.finalizedVersions.length === 0 || composingNew
   const lastFinalized = records.finalizedVersions.at(-1)
-  // 前の日の受付（処方の訂正の下書きの一覧から開いたとき）を「本日」と書かない
-  const encounterLine = `${encounter.serviceDate === todayIso() ? '本日' : `${formatDate(encounter.serviceDate)}（本日ではありません）`} ${formatTime(encounter.acceptedAt)} 受付　${encounter.department.name}　担当 ${staffName(encounter.attendingPhysician)}　${visitKindLabels[encounter.visitKind]}`
+  const encounterLine = `${dayText} ${formatTime(encounter.acceptedAt)} 受付　${encounter.department.name}　担当 ${staffName(encounter.attendingPhysician)}　${visitKindLabels[encounter.visitKind]}`
   // 書き直しの入口と段W1（16.7）。この受付にまだ記録がない（確定した記録も自分の下書きもない）ときは、入口を確定の帯に出し、
   // P1 の受付を開いた直後に見える位置で押せるようにする。開いた段W1 は4欄の上に出す。記録があるとき・書き始めたときは「この受付の確定した記録」の下。
   // 入口を4欄の上に置かないのは、1366×660／768 で記録の面の4欄（各3行・4行以上。V-02）を区画の中に収めるため（PR #779 の動作確認の必須1）。
@@ -1653,9 +1671,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const todayPanel = (
     <>
       {/* 「本日」の組と「前回から」の組を、組の見出しと区切りの線で分ける（5.2 の参照の面の決まりの2）。「本日」の組を上に置く */}
-      <h3 className={styles.group}>本日（{formatDate(encounter.serviceDate)}）</h3>
+      <h3 className={styles.group}>{isToday ? `本日（${formatDate(encounter.serviceDate)}）` : `受付日（${formatDate(encounter.serviceDate)}。本日ではありません）`}</h3>
       {questionnaireTarget !== null && (
-        <QuestionnaireSummary reader={questionnaireReader} target={questionnaireTarget} patient={patient} receptionText={`本日 ${formatTime(encounter.acceptedAt)} 受付　${encounter.department.name}`} onOpenScreen={questionnaire?.onOpen} />
+        <QuestionnaireSummary reader={questionnaireReader} target={questionnaireTarget} patient={patient} receptionText={`${dayText} ${formatTime(encounter.acceptedAt)} 受付　${encounter.department.name}`} onOpenScreen={questionnaire?.onOpen} />
       )}
       {canReadPreinterview ? (
         <>
@@ -1667,7 +1685,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       ) : (
         <p className={styles.paneNote}>予診は、この職種では表示しません。</p>
       )}
-      <h3 className={styles.group}>前回から（本日でない）</h3>
+      <h3 className={styles.group}>前回から（{isToday ? '本日でない' : '受付日より前'}）</h3>
       {canReadPreinterview && <PreviousPreinterview serviceDate={encounter.serviceDate} />}
       {/* 中身（前回の処方・記録・検査結果の要約）は後から足す（5.2 の表。M3）。空のまま置くと「前回はない（初診）」と読まれうるので、まだ出していないことを文で書く */}
       <p className={styles.paneNote}>前回の処方・記録・検査結果の要約は、この面にはまだ出していません。前回までの記録は、左の列の［過去の記録］で見てください。</p>
@@ -1769,7 +1787,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               ? ''
               : labSummary.kind === 'failed'
                 ? '（読み込めませんでした）'
-                : `（下書き ${labSummary.drafts}${labSummary.others > 0 ? `（うち他の医師 ${labSummary.others}）` : ''}・確定 ${labSummary.finalized}${labSummary.due > 0 ? `・本日 ${labSummary.due}` : ''}）`
+                : `（下書き ${labSummary.drafts}${labSummary.others > 0 ? `（うち他の医師 ${labSummary.others}）` : ''}・確定 ${labSummary.finalized}${labSummary.due > 0 ? `・${isToday ? '本日' : '受付日'} ${labSummary.due}` : ''}）`
           }`,
           panel: (
             <LabOrderPanel
@@ -1839,6 +1857,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               patient={patient}
               encounterStatus={encounter.status}
               acceptedAt={encounter.acceptedAt}
+              serviceDate={encounter.serviceDate}
               encounterLine={encounterLine}
               nextAppointment={encounter.nextAppointment}
               onSummary={setGuideSummary}
@@ -1943,13 +1962,15 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               </Notice>
             )}
 
-            {finalizedNotice !== null && <Notice kind="done">{typeof finalizedNotice === 'string' ? finalizedNotice : voidedLines(finalizedNotice, canPrescribe ? rxSummary : null, canPrescribe).join(' ')}</Notice>}
+            <div ref={voidedRef}>{finalizedNotice !== null && <Notice kind="done">{typeof finalizedNotice === 'string' ? finalizedNotice : voidedLines(finalizedNotice, canPrescribe ? rxSummary : null, canPrescribe).join(' ')}</Notice>}</div>
             {/* 記録を取消した後に残る処方（prescriptions-ui.md 14.13、HZ-140）：することと、処方の面へ進むボタン。件数は今の一覧から出すので、処方を取消・破棄すると消える */}
             {canPrescribe && finalizedNotice !== null && typeof finalizedNotice !== 'string' && (rxSummary === null || rxSummary.finalized + rxSummary.drafts > 0) && (
-              <Notice kind="warning">
-                <p>{rxSummary === null ? leftRxUnread : leftRxAsk}</p>
-                <Button onClick={openRxPane}>処方の面を開く</Button>
-              </Notice>
+              <div ref={leftRxRef}>
+                <Notice kind="warning">
+                  <p>{rxSummary === null ? leftRxUnread : leftRxAsk}</p>
+                  <Button ref={leftRxButtonRef} onClick={openRxPane}>処方の面を開く</Button>
+                </Notice>
+              </div>
             )}
             {showReopenNotice && (
               <div ref={reopenNoticeRef} tabIndex={-1}>
