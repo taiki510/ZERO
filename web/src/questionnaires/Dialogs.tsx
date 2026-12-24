@@ -1,18 +1,18 @@
 // 問診の重い操作の確かめの窓（questionnaire-intake.md 17.7、#546 の【画面の設計】コメント 3-C）。
 // 並びは visual-design.md 5.9：見出し → 患者の枠 → すぐ下の行 → 何が起きるか → 内容（ここだけスクロール）→ 確かめの欄 → できない理由 → 操作の列。
 // 送信と結果の扱いは画面（QuestionnaireScreen）が持つ。結果が分からない間は、中身を変えられなくし、同じ中身の確かめ直しか、閉じるかだけにする。
-import { useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { Fragment, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { staffName, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, Notice, PatientNumber, TextField } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, Notice, PatientNumber, StateLabel, TextField } from '../ui'
 import { formatDateTime, formatTime } from '../ui/format'
 import {
   misfiledImageUrl, readMisfiled, readWaiting, readWaitingDetail, waitingImageUrl, type MisfiledImage, type Outcome, type Questionnaire, type QuestionnaireImage, type RemovalReason, type WaitingDetail, type WaitingQuestionnaire,
 } from './api'
 import { differenceOf, type HistoryView } from './fields'
 import { ImageFrame, ImageViewer, SizeToggle } from './ImageViewer'
-import { ConfirmationLabel, EntryLines } from './Parts'
+import { ConfirmationLabel, EntryLines, Value } from './Parts'
 import styles from './questionnaire.module.css'
 import { imageCounts, imageKindText, imageName, linesOf, nthText, operations, ownChanges, removalText, unknownText, unseenText, versionOf } from './text'
 import { useImage } from './useImage'
@@ -119,10 +119,15 @@ export function ConfirmDialog({ patient, operation, onCheck, onClose, q, history
   const lines = linesOf(versionOf(q))
   // 確認済みの時点にだけあった項目（消えたもの）も、変わった行として出す
   const gone = (d?.lines ?? []).filter((l) => !lines.some((x) => x.key === l.key)).map((l) => ({ key: l.key, name: l.name, value: l.now }))
-  const rows = [...lines, ...gone].map((l) => ({ ...l, before: d?.lines.find((x) => x.key === l.key)?.before ?? null }))
+  const rows: { key: string; name: string; value: ReactNode; before: string | null }[] = [...lines, ...gone].map((l) => ({ ...l, value: <Value text={l.value} />, before: d?.lines.find((x) => x.key === l.key)?.before ?? null }))
   const imageRow = {
     key: 'images', name: '画像', before: d?.images?.before ?? null,
-    value: `${q.images.length}枚（${imageCounts(q.images)}）${q.images.map((i, n) => `　${nthText(n + 1)}：${seen.has(i.imageId) ? '見た' : 'まだ見ていない'}`).join('')}`,
+    value: (
+      <>
+        {q.images.length}枚（{imageCounts(q.images)}）
+        {q.images.map((i, n) => <Fragment key={i.imageId}>　{nthText(n + 1)}：{seen.has(i.imageId) ? '見た' : <span className={styles.unanswered}>まだ見ていない</span>}</Fragment>)}
+      </>
+    ),
   }
   const all = [...rows.filter((r) => r.before !== null), ...(imageRow.before !== null ? [imageRow] : []), ...rows.filter((r) => r.before === null), ...(imageRow.before === null ? [imageRow] : [])]
   // 変わった行のうち、アレルギーのすぐ次に画像を置く（別の患者の画像が入る差し替えを見落とさない。17.7）
@@ -162,7 +167,7 @@ export function ConfirmDialog({ patient, operation, onCheck, onClose, q, history
               <tr key={r.key}>
                 <th scope="row">{r.name}</th>
                 <td className={r.before !== null ? styles.strong : undefined}>{r.value}</td>
-                {previous && <td>{r.before === null ? (d === null ? '―' : '同じ') : <><b>変わった</b>　前：{r.before}</>}</td>}
+                {previous && <td>{r.before === null ? (d === null ? '―' : '同じ') : <><StateLabel kind="plain">変わった</StateLabel>　前：<Value text={r.before} /></>}</td>}
               </tr>
             ))}
           </tbody>
@@ -265,7 +270,7 @@ export function UnlinkDialog({ patient, operation, onCheck, onClose, q, receptio
         <dl className={styles.lines}>
           <div className={styles.lineRow}><dt>画像</dt><dd>{imageCounts(q.images)}</dd></div>
           <div className={styles.lineRow}><dt>書き写し</dt><dd>{q.entry === null ? 'なし' : `あり（第${q.entry.versionNumber}版、${staffName(q.entry.enteredBy)} ${formatTime(q.entry.enteredAt)}）`}</dd></div>
-          <div className={styles.lineRow}><dt>確認の状態</dt><dd><ConfirmationLabel confirmation={q.confirmation} /></dd></div>
+          <div className={styles.lineRow}><dt>確認の状態</dt><dd><ConfirmationLabel q={q} /></dd></div>
         </dl>
         <TextField
           label="理由（必須。200字まで）" value={reason} disabled={locked} error={reasonTooLong(reason)} fill className={styles.wideInput} hint="ほかの患者の氏名は書かないでください。この患者の画面に残ります。"

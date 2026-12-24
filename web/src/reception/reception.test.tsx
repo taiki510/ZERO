@@ -418,6 +418,24 @@ describe('画面R3：受付を取り消す（REQ-103 の5、visit-flow.md 14.5�
     await vi.waitFor(() => expect(calls.filter((c) => c.url === '/api/encounters').length).toBe(before + 1))
   })
 
+  it.each([
+    [['questionnaire'], 'この受付に問診が残っているため、取り消せません。［問診を開く］で結び付けを取り消してから、もう一度取り消してください。'],
+    [
+      ['questionnaire', 'prescription', 'clinical_record', 'preinterview'],
+      'この受付に問診とほかの記録が残っているため、取り消せません。問診は、［問診を開く］で結び付けを取り消してください。予診は、記録した職員に取消を頼んでください。処方・医師の記録は、診察した医師に取消（下書きなら破棄）を頼んでください。どれも残っていない状態にしてから、もう一度取り消してください。',
+    ],
+  ])('HZ-605（#546。questionnaire-intake.md 6.8・17.11）：問診が残っている受付（%j）の 409 は、自分で外せることを書き、問診だけなら医師に頼む文を出さない', async (remainingRecordKinds, text) => {
+    fakeServer({ lists: [() => json(listBody([row(taro)]))], cancels: [() => json({ type: 'urn:zero:problem:encounter-has-records', title: 'x', status: 409, remainingRecordKinds }, 409)] })
+    renderWorkspace()
+    await openReception()
+    fireEvent.click(within(band()).getByRole('button', { name: '受付を取り消す' }))
+    const dialog = await screen.findByRole('dialog', { name: '受付を取り消す' })
+    fireEvent.change(within(dialog).getByLabelText(/取り消す理由/), { target: { value: '架空の理由' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消にする' }))
+    expect(await within(dialog).findByText(text)).toBeTruthy()
+    expect(within(dialog).queryByRole('button', { name: '取消にする' })).toBeNull()
+  })
+
   it('既に取り消された受付への取消（別の職員・別の理由）は「既に取り消されています」と出す', async () => {
     fakeServer({ lists: [() => json(listBody([row(taro)]))], cancels: [() => problem(409, 'encounter-already-cancelled')] })
     renderWorkspace()

@@ -344,7 +344,8 @@ export type WriteBase = { readonly requestId: string; readonly patientId: string
 
 const post = <T>(url: string, body: object, parse: (value: Json) => T) => send(url, { method: 'POST', body: JSON.stringify(body) }, json((v) => parse(rec(v, 'write'))))
 const changeNumberOf = (r: Json) => ({ changeNumber: int(r.changeNumber, 'changeNumber') })
-const imageCreated = (r: Json) => ({ imageId: str(r.imageId, 'imageId'), changeNumber: int(r.changeNumber, 'changeNumber') })
+/** 作られた画像。画像の移しは問診を作ってから続けることがあるので、書き込んだ問診（要求のパスのもの）を添える。 */
+const imageCreated = (questionnaireId: string) => (r: Json) => ({ questionnaireId, imageId: str(r.imageId, 'imageId'), changeNumber: int(r.changeNumber, 'changeNumber') })
 
 export const createQuestionnaire = (encounterId: string, body: { requestId: string; patientId: string }) =>
   post(`/api/encounters/${id(encounterId)}/questionnaires`, body, (r) => ({ questionnaireId: str(r.questionnaireId, 'questionnaireId'), changeNumber: int(r.changeNumber, 'changeNumber') }))
@@ -357,11 +358,18 @@ export const unlinkQuestionnaire = (questionnaireId: string, body: WriteBase & {
   post(`/api/questionnaires/${id(questionnaireId)}/unlink`, body, changeNumberOf)
 export const linkQuestionnaire = (encounterId: string, body: { requestId: string; patientId: string; questionnaireId: string; expectedChangeNumber: number }) =>
   post(`/api/encounters/${id(encounterId)}/questionnaire-links`, body, changeNumberOf)
-export const transferImage = (questionnaireId: string, body: WriteBase & { sourceImageId: string }) => post(`/api/questionnaires/${id(questionnaireId)}/image-transfers`, body, imageCreated)
+export const transferImage = (questionnaireId: string, body: WriteBase & { sourceImageId: string }) => post(`/api/questionnaires/${id(questionnaireId)}/image-transfers`, body, imageCreated(questionnaireId))
 /** 画像の添付：ファイルのバイト列をそのまま本文にする（6.3）。ファイルの名前は送らない。 */
+const postImage = <T>(url: string, file: File, parse: (value: Json) => T) =>
+  send(url, { method: 'POST', body: file, contentType: file.type === '' ? 'application/octet-stream' : file.type }, json((v) => parse(rec(v, 'image'))))
 export const attachImage = (questionnaireId: string, body: WriteBase & { kind: ImageKind }, file: File) =>
-  send(
+  postImage(
     `/api/questionnaires/${id(questionnaireId)}/images?${query({ patientId: body.patientId, encounterId: body.encounterId, expectedChangeNumber: String(body.expectedChangeNumber), kind: body.kind, requestId: body.requestId })}`,
-    { method: 'POST', body: file, contentType: file.type === '' ? 'application/octet-stream' : file.type },
-    json((v) => imageCreated(rec(v, 'image'))),
+    file, imageCreated(questionnaireId),
+  )
+/** 問診のない受付への最初の添付（6.2a）。作成と添付が1つの要求なので、画像が断られても中身のない問診が残らない。 */
+export const createWithImage = (encounterId: string, body: { requestId: string; patientId: string; kind: ImageKind }, file: File) =>
+  postImage(
+    `/api/encounters/${id(encounterId)}/questionnaires/images?${query({ patientId: body.patientId, kind: body.kind, requestId: body.requestId })}`,
+    file, (r) => imageCreated(str(r.questionnaireId, 'questionnaireId'))(r),
   )

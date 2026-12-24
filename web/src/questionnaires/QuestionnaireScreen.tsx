@@ -1,6 +1,6 @@
 // 画面Q：問診の取り込みと確認（questionnaire-intake.md 17節、#546 の【画面の設計】のコメント）。REQ-102・REQ-204。
 // 受付と開いた回（token）を key にして置く：患者・受付を切り替えると、読み・画像・書きかけ・送信中や結果の分からない操作を、丸ごと捨てる（HZ-006・HZ-007・HZ-113）。
-// 送信中に画面を離れたら、応答は使わず、続きの要求（作った問診への添付など）も送らない。どの書き込みも、この画面の患者と受付を名指しする。
+// 送信中に画面を離れたら、応答は使わず、続きの要求（作った問診への画像の移し）も送らない。どの書き込みも、この画面の患者と受付を名指しする。
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { staffName, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
@@ -9,17 +9,17 @@ import { fetchEncounter, type EncounterDetail } from '../reception/api'
 import { Button, Notice, PatientNumber, TextField, ZeroLook, type NoticeKind } from '../ui'
 import { formatDateOf, formatDateTime, formatTime } from '../ui/format'
 import {
-  attachImage, confirmQuestionnaire, createQuestionnaire, imageUrl, linkQuestionnaire, readHistory, readItems, removeImage, saveEntry, standardOrder, transferImage, unlinkQuestionnaire,
-  type AnswerInput, type Answer, type History, type ImageKind, type Item, type Outcome, type Questionnaire, type QuestionnaireImage, type QuestionnaireRead, type RemovalReason, type Target,
+  attachImage, confirmQuestionnaire, createQuestionnaire, createWithImage, imageUrl, linkQuestionnaire, readHistory, readItems, removeImage, saveEntry, standardOrder, transferImage, unlinkQuestionnaire,
+  type AnswerInput, type History, type ImageKind, type Item, type Outcome, type Questionnaire, type QuestionnaireImage, type QuestionnaireRead, type RemovalReason, type Target,
 } from './api'
 import { ConfirmDialog, LinkDialog, RemoveDialog, TransferDialog, UnlinkDialog, type Operation } from './Dialogs'
-import { emptyValue, fieldError, isAnswered, type Field, type FieldValue, type HistoryView } from './fields'
+import { cleanForm, fieldError, hasInput, isAnswered, rebase, sameValue, storedValue, type Field, type FieldValue, type Form, type HistoryView } from './fields'
 import { ImageViewer } from './ImageViewer'
 import {
   ChangesBox, ConfirmationLabel, ConfirmerLine, EntryField, EntryRead, HistoryPanel, MissingField, StaleNotice, TimingMark, UnlinkedList,
 } from './Parts'
 import styles from './questionnaire.module.css'
-import { blockedText, cancelledText, closedUnknownText, failedText, freeTextName, imageKindText, lastChange, noPermission, operations, refusalText, standardNames, stateText, unanswered, unknownText, valueText } from './text'
+import { blockedText, cancelledText, closedUnknownText, failedText, freeTextName, hasNoContent, imageKindText, isBlank, lastChange, navText, noPermission, operations, refusalText, standardNames, unanswered, unknownText, valueText } from './text'
 import { useQuestionnaireRead, type ReadView } from './useQuestionnaireRead'
 
 type Props = {
@@ -47,18 +47,10 @@ type OpenDialog =
   | { readonly kind: 'link'; readonly reload: number; readonly notice: string | null }
   | { readonly kind: 'transfer'; readonly q: Questionnaire | null }
 
-/**
- * 書きかけ。触った欄だけを持ち、触っていない欄はいつも base の内容を出す（別の職員の直しを、古い申告で黙って戻さない。コメント 3-B、HZ-625）。
- * base は、欄と送る変更の番号のもと。書きかけがある間は［読み直す］か保存の 409 の後の読み直しでだけ進める。
- */
-type Form = { readonly base: Questionnaire | null; readonly touched: Readonly<Record<string, FieldValue>>; /** 読み直しをまたいだ触った欄（違えば「今保存されている内容」を添える）。 */ readonly compare: readonly string[] }
-const cleanForm: Form = { base: null, touched: {}, compare: [] }
-const hasInput = (f: Form) => Object.keys(f.touched).length > 0
 const acceptedText = (e: EncounterDetail) => `${formatDateOf(e.acceptedAt) === formatDateOf(Date.now()) ? `本日 ${formatTime(e.acceptedAt)}` : formatDateTime(e.acceptedAt)} 受付　${e.department.name}`
 const loadingDelayMs = 150
 const newId = () => crypto.randomUUID()
 const now = () => formatTime(Date.now())
-const sameValue = (a: FieldValue, b: FieldValue) => a.presence === b.presence && a.text === b.text
 
 type Problem = Extract<Outcome<never>, { kind: 'problem' }>
 type OperationKey = keyof typeof operations
@@ -76,11 +68,6 @@ const fieldsOf = (items: readonly Item[], q: Questionnaire | null): Field[] => {
     ...carried.map((a): Field => ({ key: a.itemId, name: a.itemName, kind: a.itemKind, standardKind: a.standardKind })),
     { key: 'free', name: freeTextName, kind: 'free' },
   ]
-}
-const storedValue = (q: Questionnaire | null, key: string): FieldValue => {
-  if (key === 'free') return { presence: null, text: q?.entry?.freeText ?? '' }
-  const a: Answer | undefined = q?.entry?.answers.find((x) => x.itemId === key)
-  return a === undefined ? emptyValue : { presence: a.presence, text: a.text ?? '' }
 }
 
 export function QuestionnaireScreen({ encounterId, patient, accessReason, canWrite, fromNutrition = false, me, onBack, onDirtyChange, onStatus }: Props) {
@@ -110,8 +97,12 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const latest = useRef<{ form: Form; needsReread: typeof needsReread; detached: string | null; operation: Operation | null; q: Questionnaire | null; view: ReadView | null }>({ form, needsReread, detached, operation, q: null, view: null })
   const busy = useRef(false)
   const resend = useRef<(() => Promise<void>) | null>(null)
-  /** 自分の書き込みが返した変更の番号（ここまでの変更は「変わりました」と知らせない）。 */
-  const ownNumber = useRef(0)
+  /** 自分の書き込みが返した変更の番号（ここまでの変更は「変わりました」と知らせない）。番号は問診ごとなので、返した問診と組で持つ（HZ-006・HZ-605）。 */
+  const ownWrite = useRef<{ questionnaireId: string; changeNumber: number } | null>(null)
+  const noteOwn = (questionnaireId: string, changeNumber: number) => {
+    const o = ownWrite.current
+    ownWrite.current = { questionnaireId, changeNumber: o?.questionnaireId === questionnaireId ? Math.max(o.changeNumber, changeNumber) : changeNumber }
+  }
   const lastSave = useRef<{ content: string; requestId: string } | null>(null)
   const historyFlight = useRef<{ key: string; promise: Promise<History | null> } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
@@ -120,6 +111,10 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const formRef = useRef<HTMLDivElement>(null)
   const messageRef = useRef<HTMLDivElement>(null)
   const unknownRef = useRef<HTMLDivElement>(null)
+  const changesRef = useRef<HTMLHeadingElement>(null)
+  const confirmRef = useRef<HTMLButtonElement>(null)
+  const closedRef = useRef<HTMLDivElement>(null)
+  const hadDialog = useRef(false)
 
   // ---- 読んだ内容を当てる（番号・欄・画像の選びを、同じ更新で進める） ----
   const unlinkedText = (next: QuestionnaireRead): string => {
@@ -150,7 +145,9 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
       if (q.entry?.versionNumber === f.base.entry?.versionNumber) setForm({ ...f, base: q })
       return
     }
-    setForm({ ...f, base: q, compare: Object.keys(f.touched) })
+    const rebased = rebase(f, q)
+    setForm(rebased)
+    if (!hasInput(rebased)) setReason('')
     setArrival(null)
   }
   const reader = useQuestionnaireRead(target, (next, previous) => {
@@ -159,7 +156,8 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     const [a, b] = [previous.questionnaire, next.questionnaire]
     const same = a !== null && b !== null && a.questionnaireId === b.questionnaireId
     if (same && b.changeNumber < a.changeNumber) return false
-    if ((a === null && b === null) || (same && a.changeNumber === b.changeNumber) || (b !== null && b.changeNumber <= ownNumber.current)) return true
+    const own = b !== null && b.questionnaireId === ownWrite.current?.questionnaireId && b.changeNumber <= ownWrite.current.changeNumber
+    if ((a === null && b === null) || (same && a.changeNumber === b.changeNumber) || own) return true
     const f = latest.current.form
     if (hasInput(f) && detached === null) {
       if (b === null || b.questionnaireId !== f.base?.questionnaireId) detach(next)
@@ -262,7 +260,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
 
   const blocked = view.phase === 'blocked'
   const reported = dirty && !blocked
-  const status = q === null || blocked ? null : stateText(q.confirmation).text
+  const status = q === null || blocked ? null : navText(q)
   // 本体の表示と左の列・離れる前の確かめが食い違う間を作らないよう、描画と同じ確定の中で知らせる
   useLayoutEffect(() => onDirtyChange(reported), [onDirtyChange, reported])
   useLayoutEffect(() => onStatus(status), [onStatus, status])
@@ -304,7 +302,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     setOperation((o) => (o === null ? null : { ...o, phase: 'closed' }))
   }
   const base = (questionnaireId: string, expectedChangeNumber: number, requestId: string) => ({ questionnaireId, body: { requestId, patientId, encounterId, expectedChangeNumber } })
-  /** 問診がなければ作ってから続ける。画面を離れていたら続きを送らない。送り直しは、同じ requestId で作るところから。 */
+  /** 画像の移し：問診がなければ作ってから続ける。画面を離れていたら続きを送らない。送り直しは、同じ requestId で作るところから。 */
   const onQuestionnaire = <T,>(current: Questionnaire | null, next: (questionnaireId: string, changeNumber: number) => Promise<Outcome<T>>): (() => Promise<Outcome<T>>) => {
     if (current !== null) return () => next(current.questionnaireId, current.changeNumber)
     const createId = newId()
@@ -312,13 +310,13 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
       const made = await createQuestionnaire(encounterId, { requestId: createId, patientId })
       if (made.kind !== 'ok') return made
       if (!live.current) return { kind: 'offline' }
-      ownNumber.current = Math.max(ownNumber.current, made.value.changeNumber)
+      noteOwn(made.value.questionnaireId, made.value.changeNumber)
       return next(made.value.questionnaireId, made.value.changeNumber)
     }
   }
   /** 書き込みが通った後：読み直してから、完了の知らせを出す。 */
-  const succeeded = async (changeNumber: number, done: Message, after?: () => void) => {
-    ownNumber.current = Math.max(ownNumber.current, changeNumber)
+  const succeeded = async (questionnaireId: string, changeNumber: number, done: Message, after?: () => void) => {
+    noteOwn(questionnaireId, changeNumber)
     setDialog(null)
     const next = await reread((d) => adopt(d, true))
     if (!live.current) return
@@ -358,10 +356,14 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const attach = (file: File) => {
     const chosen = kind // ファイルを選び終えた時点の種類
     const requestId = newId()
-    const send = onQuestionnaire(q, (id, n) => attachImage(id, { ...base(id, n, requestId).body, kind: chosen }, file))
+    // 問診がなければ、作成と添付を1つの要求で送る（6.2a）。先に作ると、画像が断られたときに中身のない問診が残る
+    const send = () =>
+      q === null
+        ? createWithImage(encounterId, { requestId, patientId, kind: chosen }, file)
+        : attachImage(q.questionnaireId, { ...base(q.questionnaireId, q.changeNumber, requestId).body, kind: chosen }, file)
     void run('attach', send, async (r, again) => {
       if (r.kind === 'problem') return refused('attach', r, again, 'images')
-      await succeeded(r.value.changeNumber, { area: 'images', kind: 'done', text: `画像を添付しました（${now()}）。画像の氏名・生年月日を、下の「見比べる患者」と見比べてください。` }, () => {
+      await succeeded(r.value.questionnaireId, r.value.changeNumber, { area: 'images', kind: 'done', text: `画像を添付しました（${now()}）。画像の氏名・生年月日を、下の「見比べる患者」と見比べてください。` }, () => {
         setKind('questionnaire')
         setSelected(r.value.imageId)
         setFocusField((n) => n + 1)
@@ -372,7 +374,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     const requestId = newId()
     void run('create', () => createQuestionnaire(encounterId, { requestId, patientId }), async (r, again) => {
       if (r.kind === 'problem') return refused('create', r, again, 'images')
-      await succeeded(r.value.changeNumber, { area: 'images', kind: 'done', text: `問診を始めました（${now()}）。紙を見て、右の欄に書き写してください。` }, () => setFocusField((n) => n + 1))
+      await succeeded(r.value.questionnaireId, r.value.changeNumber, { area: 'images', kind: 'done', text: `問診を始めました（${now()}）。紙を見て、右の欄に書き写してください。` }, () => setFocusField((n) => n + 1))
     })
   }
 
@@ -404,16 +406,16 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     setOperation({ name: 'save', phase: 'sending' })
     const result = await saveEntry(formBase.questionnaireId, { requestId: lastSave.current.requestId, ...content })
     if (!live.current) return
-    await saved(result)
+    await saved(formBase.questionnaireId, result)
     if (!live.current) return
     busy.current = false
     setOperation(null)
   }
-  const saved = async (r: Outcome<{ changeNumber: number }>) => {
+  const saved = async (questionnaireId: string, r: Outcome<{ changeNumber: number }>) => {
     const say = (kindOf: NoticeKind, text: string) => live.current && setMessage({ area: 'foot', kind: kindOf, text })
     if (r.kind === 'ok') {
       lastSave.current = null
-      ownNumber.current = Math.max(ownNumber.current, r.value.changeNumber)
+      noteOwn(questionnaireId, r.value.changeNumber)
       const next = await reread((d) => {
         latest.current = { ...latest.current, needsReread: 'saved' }
         adopt(d)
@@ -469,7 +471,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const confirm = (of: Questionnaire) => {
     const { questionnaireId, body } = base(of.questionnaireId, of.changeNumber, newId())
     void run('confirm', () => confirmQuestionnaire(questionnaireId, body), async (r, again) => {
-      if (r.kind === 'ok') return succeeded(r.value.changeNumber, { area: 'foot', kind: 'done', text: `問診を確認済みにしました（${now()}）。` })
+      if (r.kind === 'ok') return succeeded(questionnaireId, r.value.changeNumber, { area: 'foot', kind: 'done', text: `問診を確認済みにしました（${now()}）。` })
       if (r.code !== 'questionnaire-changed') return refused('confirm', r, again, 'foot')
       const next = await reread((d) => adopt(d))
       const current = next?.questionnaire ?? null
@@ -492,7 +494,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     const { questionnaireId, body } = base(of.questionnaireId, of.changeNumber, newId())
     void run('remove', () => removeImage(questionnaireId, imageId, { ...body, ...value }), async (r, again) => {
       if (r.kind === 'problem') return refused('remove', r, again, 'images')
-      await succeeded(r.value.changeNumber, { area: 'images', kind: 'done', text: `画像を取り除きました（${now()}）。` })
+      await succeeded(questionnaireId, r.value.changeNumber, { area: 'images', kind: 'done', text: `画像を取り除きました（${now()}）。` })
     })
   }
   const unlink = (of: Questionnaire, value: { reason: string; disposition: 'awaiting_relink' | 'set_aside' }) => {
@@ -502,14 +504,14 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
       // 取り消した問診の書きかけは残さない（窓で知らせてある）
       setForm(cleanForm)
       setHistoryOpen(false)
-      await succeeded(r.value.changeNumber, { area: 'images', kind: 'done', text: `結び付けを取り消しました（${now()}）。` })
+      await succeeded(questionnaireId, r.value.changeNumber, { area: 'images', kind: 'done', text: `結び付けを取り消しました（${now()}）。` })
     })
   }
   const link = (value: { questionnaireId: string; expectedChangeNumber: number }) => {
     const requestId = newId()
     void run('link', () => linkQuestionnaire(encounterId, { requestId, patientId, ...value }), async (r, again) => {
       if (r.kind === 'ok')
-        return succeeded(r.value.changeNumber, { area: 'images', kind: 'done', text: `問診を結び付けました（${now()}）。確認は引き継がれていません。画像と書き写しを見比べて、確認済みにしてください。` })
+        return succeeded(value.questionnaireId, r.value.changeNumber, { area: 'images', kind: 'done', text: `問診を結び付けました（${now()}）。確認は引き継がれていません。画像と書き写しを見比べて、確認済みにしてください。` })
       if (r.code !== 'questionnaire-changed') return refused('link', r, again, 'images')
       setDialog((d) => ({
         kind: 'link', reload: (d?.kind === 'link' ? d.reload : 0) + 1,
@@ -524,7 +526,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     const send = onQuestionnaire(of, (id, n) => transferImage(id, { ...base(id, n, requestId).body, sourceImageId }))
     void run('transfer', send, async (r, again) => {
       if (r.kind === 'problem') return refused('transfer', r, again, 'images')
-      await succeeded(r.value.changeNumber, { area: 'images', kind: 'done', text: `画像を移しました（${now()}）。画像の氏名・生年月日を、下の「見比べる患者」と見比べてください。` }, () => setSelected(r.value.imageId))
+      await succeeded(r.value.questionnaireId, r.value.changeNumber, { area: 'images', kind: 'done', text: `画像を移しました（${now()}）。画像の氏名・生年月日を、下の「見比べる患者」と見比べてください。` }, () => setSelected(r.value.imageId))
     })
   }
 
@@ -537,6 +539,11 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     const current = latest.current.q
     if (!editable) return headingRef.current?.focus()
     if (current === null) return attachRef.current?.focus()
+    // 確かめ直す問診は、変更の表から読ませる：欄へ移すと面が下へ送られ、「あり→なし」に気づかないまま始まる（17.3・17.12）
+    if (current.confirmation.state === 'changed-after-confirmation') {
+      if (formRef.current !== null) formRef.current.scrollTop = 0
+      return changesRef.current?.focus({ preventScroll: true })
+    }
     const first = standardOrder.find((k) => current.unansweredStandardKinds.includes(k))
     const item = first === undefined || typeof items === 'string' ? undefined : items.find((i) => i.standardKind === first)
     const field = item === undefined ? null : formRef.current?.querySelector<HTMLElement>(`[data-field="${CSS.escape(item.itemId)}"] input`)
@@ -551,6 +558,15 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   useEffect(() => {
     if (focusField > 0) focusFirst()
   }, [focusField, focusFirst])
+  // 窓を閉じた後（やめる・結果が分からないまま閉じる）：開く前のボタンが押せずフォーカスが body に落ちたら、置き直す（UI-7-6）。
+  // ［確認済みにする］は、履歴を読む間に押せなくなるので、窓が戻し先を覚えられない
+  const hasDialog = dialog !== null
+  useEffect(() => {
+    const opened = hadDialog.current
+    hadDialog.current = hasDialog
+    if (!opened || hasDialog || (operation !== null && operation.phase !== 'closed') || (document.activeElement !== null && document.activeElement !== document.body)) return
+    ;(operation !== null ? closedRef.current : confirmRef.current?.disabled === false ? confirmRef.current : headingRef.current)?.focus()
+  }, [hasDialog, operation])
   // 押したボタンが操作の結果で消えたら、知らせにフォーカスを移す（UI-7-6）
   useEffect(() => {
     if (message !== null && (document.activeElement === null || document.activeElement === document.body)) messageRef.current?.focus()
@@ -572,7 +588,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const image = images[at]
   const sending = operation?.phase === 'sending'
   const noWrite = !editable || locked
-  const isEmpty = q !== null && q.entry === null && images.length === 0
+  const isEmpty = q !== null && isBlank(q)
   const checkUnknown = unknownHere !== null || (operation?.phase === 'sending' && operation.again === true)
 
   // すぐに読めたときは、読み込み中の表示（見出し・「読み込んでいます…」）を一瞬だけ挟まない。対象の患者は、その間も同じ場所に文で出す
@@ -593,9 +609,10 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
         </h2>
       )}
       <span>{receptionText}</span>
-      {q !== null && !blocked && (
+      {/* 中身のない問診は、画像の面の「問診票（中身なし）。…」だけで知らせる（同じことを2か所に出さない） */}
+      {q !== null && !blocked && !hasNoContent(q) && (
         <section aria-label="確認の状態" className={styles.line}>
-          <ConfirmationLabel confirmation={q.confirmation} />
+          <ConfirmationLabel q={q} />
           <ConfirmerLine confirmation={q.confirmation} />
         </section>
       )}
@@ -663,7 +680,11 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const top = (
     <div className={styles.top}>
       {view.staleAt !== null && <StaleNotice staleAt={view.staleAt} readAt={view.readAt} />}
-      {closed !== null && <Notice kind="error">{closedUnknownText(closed)}</Notice>}
+      {closed !== null && (
+        <div ref={closedRef} tabIndex={-1} className={styles.focusable}>
+          <Notice kind="error">{closedUnknownText(closed)}</Notice>
+        </div>
+      )}
       {detached !== null && <Notice kind="error">{detached}</Notice>}
       {arrivalHere && <Notice kind="warning">{arrival}</Notice>}
       {cancelled && canWrite && <Notice kind="warning">{cancelledText}</Notice>}
@@ -781,7 +802,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
         {q !== null && (
           <>
             <TimingMark q={q} />
-            <ChangesBox q={q} history={history} />
+            <ChangesBox q={q} history={history} titleRef={changesRef} />
             {historyOpen && (
               <section aria-label="問診の履歴" className={styles.card}>
                 <h3 className={styles.boxTitle}>問診の履歴</h3>
@@ -838,7 +859,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
         </span>
         <span className={styles.spacer} />
         <span className={styles.footText}>{!cancelled && detached === null ? confirmBlocker : ''}</span>
-        <Button variant="heavy" disabled={noWrite || confirmBlocker !== null} onClick={() => void openConfirm()}>確認済みにする</Button>
+        <Button ref={confirmRef} variant="heavy" disabled={noWrite || confirmBlocker !== null} onClick={() => void openConfirm()}>確認済みにする</Button>
       </div>
     </footer>
   )

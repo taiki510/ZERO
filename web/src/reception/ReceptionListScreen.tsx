@@ -922,6 +922,26 @@ type CancelProps = {
 
 const REASON_MAX = 200
 
+/** 受付の取消が、記録が残っていて断られたときの、問診のほかに残っているものの名前（サーバーの RecordKind。予診は別に書く）。 */
+const remainingNames: Record<string, string> = {
+  clinical_record: '医師の記録', prescription: '処方', disease: '病名', lab_order: '検査の指示', next_visit_guide: '次回までの案内', nutrition_request: '栄養指導の依頼',
+}
+
+/**
+ * 問診が残っていて取り消せないときの文（questionnaire-intake.md 6.8・17.11）。医事職員が自分で外せるので、医師に頼む文にしない。
+ * ほかの記録も残っていれば、問診を外しただけでは取り消せないことが分かるよう、名前と頼む相手を続けて書く。
+ */
+function questionnaireRemainsText(others: readonly string[]): string {
+  const byDoctor = others.filter((k) => k !== 'preinterview').map((k) => remainingNames[k] ?? 'ほかの記録')
+  const asks = [
+    others.includes('preinterview') ? '予診は、記録した職員に取消を頼んでください。' : '',
+    byDoctor.length > 0 ? `${[...new Set(byDoctor)].join('・')}は、診察した医師に取消（下書きなら破棄）を頼んでください。` : '',
+  ].join('')
+  return asks === ''
+    ? 'この受付に問診が残っているため、取り消せません。［問診を開く］で結び付けを取り消してから、もう一度取り消してください。'
+    : `この受付に問診とほかの記録が残っているため、取り消せません。問診は、［問診を開く］で結び付けを取り消してください。${asks}どれも残っていない状態にしてから、もう一度取り消してください。`
+}
+
 /** 画面R3：受付を取り消す（14.5節）。重い操作。最初のフォーカスは理由の欄で、Enter 1回では取り消さない（UI-5-4）。 */
 function CancelDialog({ row, onClose, onDone }: CancelProps) {
   const labels = useStatusLabels()
@@ -950,6 +970,11 @@ function CancelDialog({ row, onClose, onDone }: CancelProps) {
       const p = r.problem
       if (p.status === 409 && p.type === 'encounter-has-records') {
         // 16.9：「下書きなら破棄」だけを示さない（記録をすべて取消した受付で残るのが確定した処方なら、医師に破棄する下書きはない）。
+        const kinds = Array.isArray(p.body.remainingRecordKinds) ? p.body.remainingRecordKinds.filter((k): k is string => typeof k === 'string') : []
+        if (kinds.includes('questionnaire')) {
+          setFinal({ text: questionnaireRemainsText(kinds.filter((k) => k !== 'questionnaire')), reloadList: true })
+          return
+        }
         const lead = row.recordsAllVoided ? 'この受付の医師の記録はすべて取消されていますが、処方が残っている可能性があります。' : ''
         setFinal({
           text: `${lead}この受付には、記録か処方（確定したもの・下書き）が残っているため、取り消せません。記録をすべて取消しても、処方は取消されません。どれが残っているかを、診察した医師に確かめてもらってください（下書きなら、書いた医師が破棄すると取り消せます）。`,

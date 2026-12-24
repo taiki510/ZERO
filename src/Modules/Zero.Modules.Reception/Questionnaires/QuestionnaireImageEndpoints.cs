@@ -10,7 +10,7 @@ using static Zero.Modules.Reception.Questionnaires.QuestionnaireDeps;
 namespace Zero.Modules.Reception.Questionnaires;
 
 /// <summary>
-/// 問診の画像の受け取り（6.3）と配信（7.3・7.5・7.6）。本文は multipart にせずバイト列そのもので受け、記憶の中だけで読む（一時ファイルを作らない。3.3）。
+/// 問診の画像の受け取り（6.2a・6.3）と配信（7.3・7.5・7.6）。本文は multipart にせずバイト列そのもので受け、記憶の中だけで読む（一時ファイルを作らない。3.3）。
 /// 本文を読み終え、部品 Zero.ImageFiles で確かめ、SHA-256 を計算するまでを、DB のトランザクションとロックの前に行う。
 /// </summary>
 internal static class QuestionnaireImageEndpoints
@@ -36,72 +36,11 @@ internal static class QuestionnaireImageEndpoints
             return Problem(StatusCodes.Status400BadRequest, "questionnaire-image-query-invalid", "画像の添付の指定が正しくありません");
         }
 
-        if (!MediaTypeHeaderValue.TryParse(http.Request.ContentType, out var contentType) || !AcceptedContentTypes.Contains(contentType.MediaType.Value?.ToLowerInvariant()))
+        var (received, rejected) = await ReceiveAsync(http, d, Target(AuditTargetType.Questionnaire, questionnaireId));
+        if (rejected is not null)
         {
-            return Problem(StatusCodes.Status415UnsupportedMediaType, "questionnaire-image-format-unsupported", "JPEG か PNG の画像を添付してください");
+            return rejected;
         }
-
-        // 2. 本文を上限つきで記憶に読む
-        byte[] original;
-        if (http.Request.ContentLength is > MaxBytes)
-        {
-            return await RejectAsync(d, questionnaireId, StatusCodes.Status413PayloadTooLarge, "questionnaire-image-too-large", "画像が大きすぎます（5 MB まで）");
-        }
-
-        try
-        {
-            original = await ReadLimitedAsync(http.Request.Body, ct);
-        }
-        catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge)
-        {
-            original = [];
-            return await RejectAsync(d, questionnaireId, StatusCodes.Status413PayloadTooLarge, "questionnaire-image-too-large", "画像が大きすぎます（5 MB まで）");
-        }
-
-        if (original.Length > MaxBytes)
-        {
-            return await RejectAsync(d, questionnaireId, StatusCodes.Status413PayloadTooLarge, "questionnaire-image-too-large", "画像が大きすぎます（5 MB まで）");
-        }
-
-        if (original.Length == 0)
-        {
-            return await RejectAsync(d, questionnaireId, StatusCodes.Status400BadRequest, "questionnaire-image-empty", "画像のファイルが空です");
-        }
-
-        // 3. 部品で確かめる（宣言の Content-Type は判定に使わない）
-        // 部品が例外で止まったときは結果なし（null）とし、下で「読めない」として拒む
-        ImageInspectionResult? result;
-        try
-        {
-            result = ImageFileInspector.Inspect(original, ImageLimits.Default);
-        }
-        catch (Exception e) when (e is not OutOfMemoryException)
-        {
-            LogInspectorFailure(d.Logger, e.GetType().Name, original.Length);
-            result = null;
-        }
-
-        if (result is not InspectedImage image)
-        {
-            var code = (result as ImageRejection)?.Code ?? ImageRejectionCode.Unreadable;
-            return code switch
-            {
-                ImageRejectionCode.FormatUnsupported => await RejectAsync(d, questionnaireId, StatusCodes.Status415UnsupportedMediaType, "questionnaire-image-format-unsupported", "JPEG か PNG の画像を添付してください"),
-                ImageRejectionCode.DimensionsTooLarge => await RejectAsync(d, questionnaireId, StatusCodes.Status422UnprocessableEntity, "questionnaire-image-dimensions-too-large", "画像の画素が多すぎます"),
-                _ => await RejectAsync(d, questionnaireId, StatusCodes.Status422UnprocessableEntity, "questionnaire-image-unreadable", "画像として読めません"),
-            };
-        }
-
-        var stored = image.SanitizedBytes;
-        if (stored.Length > MaxBytes)
-        {
-            // 作り直した JPEG は、受け取ったものより数バイト大きくなりうる（上限ちょうどの画像。PR #933 のセキュリティ R1）。DB の CHECK で止まる前に拒む
-            return await RejectAsync(d, questionnaireId, StatusCodes.Status413PayloadTooLarge, "questionnaire-image-too-large", "画像が大きすぎます（5 MB まで）");
-        }
-
-        var sha = SHA256.HashData(stored);
-        var originalSha = SHA256.HashData(original);
-        var mediaType = image.Format == ImageFormat.Jpeg ? "image/jpeg" : "image/png";
 
         // 4〜7. トランザクション、ロック、照合、冪等キー、状態の確かめ、書き込み
         var (locked, error) = await QuestionnaireWriteEndpoints.LockForImageAsync(d, questionnaireId, encounter, patient, ct);
@@ -119,7 +58,7 @@ internal static class QuestionnaireImageEndpoints
         if (prior.Count > 0)
         {
             var p = prior[0];
-            if (p.Moved || p.Q != questionnaireId || p.Kind != kind || !p.Original.AsSpan().SequenceEqual(originalSha))
+            if (p.Moved || p.Q != questionnaireId || p.Kind != kind || !p.Original.AsSpan().SequenceEqual(received!.OriginalSha))
             {
                 return await d.RequestIdReusedAsync();
             }
@@ -144,32 +83,207 @@ internal static class QuestionnaireImageEndpoints
         }
 
         var next = locked.ChangeNumber + 1;
-        var id = Guid.CreateVersion7();
+        Guid id;
         try
         {
             await d.Store.AddChangeAsync(questionnaireId, next, "image_attached", me, ct);
-            await d.Store.ExecuteAsync(new NpgsqlCommand("""
-                INSERT INTO reception.questionnaire_image (id, tenant_id, questionnaire_id, change_number, change_kind, kind, media_type, byte_size, width, height, orientation, sha256, original_sha256, attached_by, request_id)
-                VALUES (@id, @t, @q, @n, 'image_attached', @k, @m, @size, @w, @h, @o, @sha, @osha, @by, @r);
-                INSERT INTO reception.questionnaire_image_content (tenant_id, image_id, byte_size, sha256, content) VALUES (@t, @id, @size, @sha, @bytes);
-                """), ct, ("id", id), ("q", questionnaireId), ("n", next), ("k", kind), ("m", mediaType), ("size", stored.Length), ("w", image.Width), ("h", image.Height),
-                ("o", (short)image.Orientation), ("sha", sha), ("osha", originalSha), ("by", me), ("r", request), ("bytes", stored));
+            id = await InsertImageAsync(d, questionnaireId, next, kind, request, locked.Link!.PatientId, received!, ct);
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
         {
             return await d.RequestIdReusedAsync();
         }
 
-        d.Recorder.Record(new AuditEvent(AuditAction.QuestionnaireImageAttached, AuditOutcome.Succeeded)
-        {
-            Patient = PatientId.From(locked.Link!.PatientId), Target = Target(AuditTargetType.QuestionnaireImage, id),
-        });
         if (await QuestionnaireWriteEndpoints.CommitImageAsync(d, ct) is { } failed)
         {
             return failed;
         }
 
-        return Results.Json(QuestionnaireWriteEndpoints.ImageCreated(id, next, image.Width, image.Height, mediaType), statusCode: StatusCodes.Status201Created);
+        return Results.Json(QuestionnaireWriteEndpoints.ImageCreated(id, next, received!.Image.Width, received.Image.Height, received.MediaType), statusCode: StatusCodes.Status201Created);
+    }
+
+    /// <summary>受け取って確かめ終えた画像。OriginalSha は受け取ったバイト列（送り直しの見分け）、Sha は落とした後のもの。</summary>
+    private sealed record ReceivedImage(byte[] Stored, InspectedImage Image, string MediaType, byte[] Sha, byte[] OriginalSha);
+
+    /// <summary>
+    /// 6.3 の1〜3：Content-Type、上限つきの読み、部品での確かめ、ハッシュ。2つの添付の口（6.2a・6.3）で同じものを使う。DB の業務の表には触れない。
+    /// 拒んだときは、<paramref name="target"/>（パスの問診か受付）を対象に監査へ拒否を残した応答を返す。
+    /// </summary>
+    private static async Task<(ReceivedImage? Image, IResult? Rejected)> ReceiveAsync(HttpContext http, QuestionnaireDeps d, AuditTarget target)
+    {
+        var ct = http.RequestAborted;
+        if (!MediaTypeHeaderValue.TryParse(http.Request.ContentType, out var contentType) || !AcceptedContentTypes.Contains(contentType.MediaType.Value?.ToLowerInvariant()))
+        {
+            return (null, Problem(StatusCodes.Status415UnsupportedMediaType, "questionnaire-image-format-unsupported", "JPEG か PNG の画像を添付してください"));
+        }
+
+        // 2. 本文を上限つきで記憶に読む
+        byte[] original;
+        if (http.Request.ContentLength is > MaxBytes)
+        {
+            return (null, await RejectAsync(d, target, StatusCodes.Status413PayloadTooLarge, "questionnaire-image-too-large", "画像が大きすぎます（5 MB まで）"));
+        }
+
+        try
+        {
+            original = await ReadLimitedAsync(http.Request.Body, ct);
+        }
+        catch (BadHttpRequestException e) when (e.StatusCode == StatusCodes.Status413PayloadTooLarge)
+        {
+            return (null, await RejectAsync(d, target, StatusCodes.Status413PayloadTooLarge, "questionnaire-image-too-large", "画像が大きすぎます（5 MB まで）"));
+        }
+
+        if (original.Length > MaxBytes)
+        {
+            return (null, await RejectAsync(d, target, StatusCodes.Status413PayloadTooLarge, "questionnaire-image-too-large", "画像が大きすぎます（5 MB まで）"));
+        }
+
+        if (original.Length == 0)
+        {
+            return (null, await RejectAsync(d, target, StatusCodes.Status400BadRequest, "questionnaire-image-empty", "画像のファイルが空です"));
+        }
+
+        // 3. 部品で確かめる（宣言の Content-Type は判定に使わない）
+        // 部品が例外で止まったときは結果なし（null）とし、下で「読めない」として拒む
+        ImageInspectionResult? result;
+        try
+        {
+            result = ImageFileInspector.Inspect(original, ImageLimits.Default);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            LogInspectorFailure(d.Logger, e.GetType().Name, original.Length);
+            result = null;
+        }
+
+        if (result is not InspectedImage image)
+        {
+            var code = (result as ImageRejection)?.Code ?? ImageRejectionCode.Unreadable;
+            return (null, code switch
+            {
+                ImageRejectionCode.FormatUnsupported => await RejectAsync(d, target, StatusCodes.Status415UnsupportedMediaType, "questionnaire-image-format-unsupported", "JPEG か PNG の画像を添付してください"),
+                ImageRejectionCode.DimensionsTooLarge => await RejectAsync(d, target, StatusCodes.Status422UnprocessableEntity, "questionnaire-image-dimensions-too-large", "画像の画素が多すぎます"),
+                _ => await RejectAsync(d, target, StatusCodes.Status422UnprocessableEntity, "questionnaire-image-unreadable", "画像として読めません"),
+            });
+        }
+
+        var stored = image.SanitizedBytes;
+        if (stored.Length > MaxBytes)
+        {
+            // 作り直した JPEG は、受け取ったものより数バイト大きくなりうる（上限ちょうどの画像。PR #933 のセキュリティ R1）。DB の CHECK で止まる前に拒む
+            return (null, await RejectAsync(d, target, StatusCodes.Status413PayloadTooLarge, "questionnaire-image-too-large", "画像が大きすぎます（5 MB まで）"));
+        }
+
+        return (new ReceivedImage(stored, image, image.Format == ImageFormat.Jpeg ? "image/jpeg" : "image/png", SHA256.HashData(stored), SHA256.HashData(original)), null);
+    }
+
+    /// <summary>画像と中身の行を足す（変更の行は呼ぶ側が足した後）。監査の記録も積む。</summary>
+    private static async Task<Guid> InsertImageAsync(QuestionnaireDeps d, Guid questionnaire, int change, string kind, Guid request, Guid patient, ReceivedImage received, CancellationToken ct)
+    {
+        var id = Guid.CreateVersion7();
+        await d.Store.ExecuteAsync(new NpgsqlCommand("""
+            INSERT INTO reception.questionnaire_image (id, tenant_id, questionnaire_id, change_number, change_kind, kind, media_type, byte_size, width, height, orientation, sha256, original_sha256, attached_by, request_id)
+            VALUES (@id, @t, @q, @n, 'image_attached', @k, @m, @size, @w, @h, @o, @sha, @osha, @by, @r);
+            INSERT INTO reception.questionnaire_image_content (tenant_id, image_id, byte_size, sha256, content) VALUES (@t, @id, @size, @sha, @bytes);
+            """), ct, ("id", id), ("q", questionnaire), ("n", change), ("k", kind), ("m", received.MediaType), ("size", received.Stored.Length), ("w", received.Image.Width), ("h", received.Image.Height),
+            ("o", (short)received.Image.Orientation), ("sha", received.Sha), ("osha", received.OriginalSha), ("by", d.Me), ("r", request), ("bytes", received.Stored));
+        d.Recorder.Record(new AuditEvent(AuditAction.QuestionnaireImageAttached, AuditOutcome.Succeeded)
+        {
+            Patient = PatientId.From(patient), Target = Target(AuditTargetType.QuestionnaireImage, id),
+        });
+        return id;
+    }
+
+    // ---- 6.2a 問診の作成と最初の画像の添付 ----
+
+    /// <summary>
+    /// 問診のない受付への最初の添付。作成と添付を1つのトランザクションで行い、どこで断っても問診・変更・結び付け・画像を残さない
+    /// （先に問診を作ると、画像が断られたときに中身のない問診が残る。PR #1125 の動作確認 M1）。
+    /// </summary>
+    internal static async Task<IResult> CreateWithImageAsync(EncounterId encounterId, string? patientId, string? kind, string? requestId, HttpContext http, QuestionnaireDeps d)
+    {
+        var ct = http.RequestAborted;
+        if (!Guid.TryParse(patientId, out var patient) || !Guid.TryParse(requestId, out var request) || kind is null || !ImageKinds.Contains(kind) || patient == Guid.Empty || request == Guid.Empty)
+        {
+            return Problem(StatusCodes.Status400BadRequest, "questionnaire-image-query-invalid", "画像の添付の指定が正しくありません");
+        }
+
+        var encounter = encounterId.Value;
+        var (received, rejected) = await ReceiveAsync(http, d, Target(AuditTargetType.Encounter, encounter));
+        if (rejected is not null)
+        {
+            return rejected;
+        }
+
+        var rows = await d.Encounters.LockRowsAsync(encounterId, ct);
+        if (rows is not { } r)
+        {
+            return await d.NotFoundAsync();
+        }
+
+        if (r.Encounter.PatientId.Value != patient)
+        {
+            return await d.MismatchAsync(patient, Target(AuditTargetType.Encounter, encounter));
+        }
+
+        // 送り直し：同じ職員・同じ requestId の問診と画像が、この口で作った1組で、受付・患者・種類・ファイルが同じときだけ、同じ答えを返す
+        var me = d.Me;
+        var prior = await d.Store.RowsAsync(new NpgsqlCommand("""
+            SELECT q.id, i.id, i.width, i.height, i.media_type,
+                   COALESCE(i.questionnaire_id = q.id AND i.change_number = 2 AND i.transferred_from_image_id IS NULL AND i.original_sha256 = @osha AND i.kind = @k
+                            AND l.encounter_id = @e AND l.patient_id = @p, false)
+            FROM (SELECT id, tenant_id FROM reception.questionnaire WHERE created_by = @by AND create_request_id = @r) q
+            FULL JOIN (SELECT * FROM reception.questionnaire_image WHERE attached_by = @by AND request_id = @r) i ON true
+            LEFT JOIN reception.questionnaire_link l ON l.tenant_id = q.tenant_id AND l.questionnaire_id = q.id AND l.link_number = 1
+            """), x => x.GetBoolean(5) ? (Q: x.GetGuid(0), Image: x.GetGuid(1), W: x.GetInt32(2), H: x.GetInt32(3), Media: x.GetString(4)) : ((Guid Q, Guid Image, int W, int H, string Media)?)null,
+            ct, ("by", me), ("r", request), ("osha", received!.OriginalSha), ("k", kind), ("e", encounter), ("p", patient));
+        if (prior.Count > 0)
+        {
+            if (prior is not [{ } same])
+            {
+                return await d.RequestIdReusedAsync();
+            }
+
+            await d.Store.UnitOfWork.CommitAsync(ct);
+            return Results.Ok(CreatedWithImage(same.Q, same.Image, same.W, same.H, same.Media));
+        }
+
+        if (r.State.Status == EncounterStatusCodes.Cancelled)
+        {
+            return await d.EncounterCancelledAsync();
+        }
+
+        if (await d.Store.LiveLinkOnEncounterAsync(encounter, ct) is { } live)
+        {
+            return await QuestionnaireWriteEndpoints.EncounterHasQuestionnaireAsync(d, live);
+        }
+
+        Guid questionnaire;
+        Guid image;
+        try
+        {
+            questionnaire = await QuestionnaireWriteEndpoints.InsertQuestionnaireAsync(d, encounter, patient, request, ct);
+            await d.Store.AddChangeAsync(questionnaire, 2, "image_attached", me, ct);
+            image = await InsertImageAsync(d, questionnaire, 2, kind, request, patient, received, ct);
+        }
+        catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            return await d.RequestIdReusedAsync();
+        }
+
+        if (await QuestionnaireWriteEndpoints.CommitImageAsync(d, ct) is { } failed)
+        {
+            return failed;
+        }
+
+        return Results.Json(CreatedWithImage(questionnaire, image, received.Image.Width, received.Image.Height, received.MediaType), statusCode: StatusCodes.Status201Created);
+    }
+
+    private static Dictionary<string, object?> CreatedWithImage(Guid questionnaire, Guid image, int width, int height, string mediaType)
+    {
+        var body = QuestionnaireWriteEndpoints.ImageCreated(image, 2, width, height, mediaType);
+        body["questionnaireId"] = questionnaire;
+        return body;
     }
 
     /// <summary>上限を1バイトでも超えたところで止めて読む（Content-Length のない要求）。上限を超えたら上限+1 バイトの配列を返す。</summary>
@@ -194,14 +308,14 @@ internal static class QuestionnaireImageEndpoints
     }
 
     /// <summary>
-    /// 2・3で拒んだ：DB の業務の表に何も書かず、監査に拒否を残す（対象はパスの問診。患者IDと拒否の符号は入れない。6.3 の3）。
+    /// 2・3で拒んだ：DB の業務の表に何も書かず、監査に拒否を残す（対象はパスの問診か受付。患者IDと拒否の符号は入れない。6.3 の3・6.2a の1）。
     /// トランザクションの外で書き、要求の取り消し（RequestAborted）を渡さない。
     /// </summary>
-    private static async Task<IResult> RejectAsync(QuestionnaireDeps d, Guid questionnaireId, int status, string type, string title)
+    private static async Task<IResult> RejectAsync(QuestionnaireDeps d, AuditTarget target, int status, string type, string title)
     {
         using var timeout = new CancellationTokenSource(RejectionRecordTimeout);
         await d.Recorder.RecordFailureAsync(
-            new AuditEvent(AuditAction.QuestionnaireImageRejected, AuditOutcome.Denied) { Target = Target(AuditTargetType.Questionnaire, questionnaireId) },
+            new AuditEvent(AuditAction.QuestionnaireImageRejected, AuditOutcome.Denied) { Target = target },
             timeout.Token);
         return Problem(status, type, title);
     }

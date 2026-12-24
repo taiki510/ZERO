@@ -28,7 +28,7 @@ import { fetchEncounter, isBeforeExamination, type EncounterDetail } from '../re
 import { PreinterviewPanel } from './PreinterviewPanel'
 import type { Target as QuestionnaireTarget } from '../questionnaires/api'
 import { DeclaredAllergy, QuestionnaireSummary } from '../questionnaires/QuestionnaireExam'
-import { stateText } from '../questionnaires/text'
+import { navText } from '../questionnaires/text'
 import { useQuestionnaireRead } from '../questionnaires/useQuestionnaireRead'
 import { allergyMarkClass, type AllergyLook } from '../patients/background/allergyMark'
 import { formatTime, visitKindLabels } from '../reception/format'
@@ -276,7 +276,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const questionnaireTarget: QuestionnaireTarget | null = questionnaire === undefined ? null : { patientId: patient.patientId, encounterId, accessReason }
   const questionnaireReader = useQuestionnaireRead(questionnaireTarget)
   const declared = questionnaireReader.view.data?.questionnaire ?? null
-  const declaredStatus = declared === null ? null : stateText(declared.confirmation).text
+  const declaredStatus = declared === null ? null : navText(declared)
   const onQuestionnaireStatus = questionnaire?.onStatus
   useLayoutEffect(() => {
     onQuestionnaireStatus?.(declaredStatus)
@@ -1604,8 +1604,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       )}
       {canReadPreinterview ? (
         <>
-          <CandidatesNotice kind="preinterview" />
           <PreinterviewPanel encounterId={encounterId} patientId={patient.patientId} accessReason={accessReason} canRecord={false} quotable reloadToken={quoteReload} />
+          {/* 引用のボタンの案内は値の下に置く：上に置くと、問診のまとまりと合わせて血圧を画面の外へ押し出す（V-04・V-QI-11） */}
+          <CandidatesNotice kind="preinterview" />
           <EarlierTodayPreinterviews serviceDate={encounter.serviceDate} />
         </>
       ) : (

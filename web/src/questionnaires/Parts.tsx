@@ -1,5 +1,5 @@
 // 問診の書き写し・確認の状態・変更の表・履歴の部品（questionnaire-intake.md 17.5・17.6）。画面Q・診察画面の窓・確かめの窓で使う。
-import type { KeyboardEvent, ReactNode } from 'react'
+import type { KeyboardEvent, ReactNode, Ref } from 'react'
 import { staffName, type StaffRef } from '../patients/api'
 import { Button, Mark, Notice, StateLabel, TextArea, TextField } from '../ui'
 import { formatDateTime, formatTime } from '../ui/format'
@@ -11,8 +11,8 @@ import {
 } from './text'
 
 /** 確認の状態のラベル。どこでも同じ言葉・同じ形（17.6）。 */
-export function ConfirmationLabel({ confirmation }: { confirmation: Confirmation }) {
-  const s = stateText(confirmation)
+export function ConfirmationLabel({ q }: { q: Pick<Questionnaire, 'confirmation' | 'entry' | 'images'> }) {
+  const s = stateText(q)
   return <StateLabel kind={s.kind}>{s.text}</StateLabel>
 }
 
@@ -41,6 +41,9 @@ export function TimingMark({ q }: { q: Questionnaire }) {
   )
 }
 
+/** 申告の値。「未入力」は、患者の答えと紛れないよう、どこでも枠つきの印で出す（UI-4-2、HZ-610）。 */
+export const Value = ({ text, long = false }: { text: string; long?: boolean }) => (text === unanswered ? <span className={styles.unanswered}>{long ? '未入力（まだ書き写していません）' : unanswered}</span> : text)
+
 /** 書き写しの全文（読むだけ）。 */
 export function EntryLines({ lines, names, long = false }: { lines: readonly Line[]; names?: (name: string) => string; long?: boolean }) {
   return (
@@ -48,7 +51,7 @@ export function EntryLines({ lines, names, long = false }: { lines: readonly Lin
       {lines.map((l) => (
         <div key={l.key} className={styles.lineRow}>
           <dt>{names === undefined ? l.name : names(l.name)}</dt>
-          <dd>{l.value === unanswered ? <span className={styles.unanswered}>{long ? '未入力（まだ書き写していません）' : unanswered}</span> : l.value}</dd>
+          <dd><Value text={l.value} long={long} /></dd>
         </div>
       ))}
     </dl>
@@ -61,7 +64,7 @@ export function EntryLines({ lines, names, long = false }: { lines: readonly Lin
  * 「確認済みのあとの変更」の囲み。変わった項目だけを、確認済みの時点と今で並べる。
  * 履歴が今より古いときは表を畳み、読めないときは読めなかったと書く（「変わっていない」と読ませない）。
  */
-export function ChangesBox({ q, history }: { q: Questionnaire; history: HistoryView }) {
+export function ChangesBox({ q, history, titleRef }: { q: Questionnaire; history: HistoryView; /** 画面Q は、開いたときにここへフォーカスを置く（17.12）。 */ titleRef?: Ref<HTMLHeadingElement> }) {
   if (q.confirmation.state !== 'changed-after-confirmation') return null
   const d = differenceOf(q, history)
   const body = (): ReactNode => {
@@ -72,7 +75,7 @@ export function ChangesBox({ q, history }: { q: Questionnaire; history: HistoryV
   }
   return (
     <section aria-label="確認済みのあとの変更" className={styles.changed}>
-      <h3 className={styles.boxTitle}>確認済みのあとの変更{d === null ? '' : `（${d.changes.length}件）`}</h3>
+      <h3 ref={titleRef} tabIndex={titleRef === undefined ? undefined : -1} className={`${styles.boxTitle} ${styles.focusable}`}>確認済みのあとの変更{d === null ? '' : `（${d.changes.length}件）`}</h3>
       {body()}
     </section>
   )
@@ -96,9 +99,9 @@ function ChangesTable({ d }: { d: Difference }) {
           {lines.map((l) => (
             <tr key={l.key}>
               <th scope="row">{l.name}</th>
-              <td>{l.before}</td>
-              <td className={styles.strong}>{l.now}</td>
-              <td className={`${styles.strong} ${styles.nowrap}`}>変わった</td>
+              <td><Value text={l.before} /></td>
+              <td className={styles.strong}><Value text={l.now} /></td>
+              <td className={styles.nowrap}><StateLabel kind="plain">変わった</StateLabel></td>
             </tr>
           ))}
         </tbody>
@@ -246,7 +249,7 @@ export function EntryField({ field, value, saved, disabled, onChange, onSave }: 
     )
   }
   const choose = (presence: Presence) => {
-    // ［なし］に詳細が残ると「なし」と「ペニシリン」が並ぶ形になるので外す。選び直したら戻す
+    // ［なし］に詳細が残ると「なし」と「ペニシリン」が並ぶ形になるので外す。選び直したら戻す。［なし］の後に書いた詳細は fieldError が止める
     if (presence === 'no') onChange({ presence, text: '', kept: value.text === '' ? value.kept : value.text })
     else onChange({ presence, text: value.presence === 'no' && value.text === '' ? (value.kept ?? '') : value.text })
   }

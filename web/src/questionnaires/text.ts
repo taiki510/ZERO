@@ -23,11 +23,20 @@ export const lastChangeText = (q: Questionnaire): string => changeText(q.lastCha
 export const lastChange = (q: Questionnaire): string => `${formatTime(q.lastChangedAt)}、${lastChangeText(q)}`
 
 export type StateText = { readonly text: string; readonly kind: 'unconfirmed' | 'acknowledged' }
-/** 確認の状態。変わった後は「確認済み」とだけ出さない（17.6、HZ-612）。 */
-export function stateText(confirmation: Confirmation): StateText {
+type Content = { readonly entry: Entry | null; readonly images: readonly QuestionnaireImage[] }
+/** 画像も書き写しもない（確認済みにできない）。 */
+export const isBlank = (q: Content): boolean => q.entry === null && q.images.length === 0
+/** 中身のない問診（17.6・17.8）：一度も確認済みにしておらず、画像も書き写しもない。確認済みにした後で空になった問診には当てはめない。 */
+export const hasNoContent = (q: Content & { readonly confirmation: Confirmation }): boolean => q.confirmation.state === 'unconfirmed' && isBlank(q)
+/** 確認の状態。変わった後は「確認済み」とだけ出さない（17.6、HZ-612）。中身のない問診は、確認待ちと読ませない。 */
+export function stateText(q: Content & { readonly confirmation: Confirmation }): StateText {
+  const { confirmation } = q
+  if (hasNoContent(q)) return { text: '問診票（中身なし）', kind: 'unconfirmed' }
   if (confirmation.state === 'confirmed') return { text: '確認済み', kind: 'acknowledged' }
   return { text: confirmation.state === 'unconfirmed' ? '未確認' : '未確認（変更あり）', kind: 'unconfirmed' }
 }
+/** 左の行き先の列の「問診（…）」の括弧の中。中身のない問診は「問診（中身なし）」（括弧を重ねない）。 */
+export const navText = (q: Content & { readonly confirmation: Confirmation }): string => (hasNoContent(q) ? '中身なし' : stateText(q).text)
 /** 「確認済み：架空 看子（看護師）2026/12/17 10:04」「前の確認：架空 看子（看護師）10:04」。 */
 export function confirmerText(c: Confirmation): string | null {
   if (c.state === 'unconfirmed') return null

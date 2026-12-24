@@ -502,10 +502,35 @@
 }
 
 /* ---- 診察画面 ---- */
+/* すぐ下の予診の血圧まで画面に入れる（V-04・V-QI-11）ので、行の間を詰め、確認の職員・画像・ボタンを1行に収める */
 .summary {
   display: grid;
-  gap: var(--zero-space-1);
-  margin-bottom: var(--zero-space-2);
+  gap: var(--zero-space-half);
+  margin-bottom: var(--zero-space-1);
+  line-height: var(--zero-line-height-dense);
+}
+
+.sub {
+  font-size: var(--zero-font-size-sub);
+}
+
+.summary .lines {
+  gap: 0;
+}
+
+.summary .timing {
+  font-size: var(--zero-font-size-sub);
+}
+
+.summaryFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--zero-space-2);
+}
+
+.summaryFoot > button {
+  min-height: var(--zero-control-height-small);
 }
 
 .summary p {

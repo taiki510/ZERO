@@ -121,35 +121,47 @@ internal static class QuestionnaireWriteEndpoints
 
         if (await d.Store.LiveLinkOnEncounterAsync(encounterId.Value, ct) is { } live)
         {
-            return await d.RefuseAsync(StatusCodes.Status409Conflict, "encounter-has-questionnaire", "この受付には問診があります", new() { ["questionnaireId"] = live.QuestionnaireId });
+            return await EncounterHasQuestionnaireAsync(d, live);
         }
 
-        var q = Guid.CreateVersion7();
+        Guid q;
         try
         {
-            await d.Store.ExecuteAsync(new NpgsqlCommand("INSERT INTO reception.questionnaire (id, tenant_id, created_by, create_request_id) VALUES (@q, @t, @by, @r)"), ct, ("q", q), ("by", me), ("r", requestId));
-            await d.Store.AddChangeAsync(q, 1, "linked", me, ct);
-            await d.Store.ExecuteAsync(new NpgsqlCommand("""
-                INSERT INTO reception.questionnaire_link (id, tenant_id, questionnaire_id, link_number, change_number, change_kind, encounter_id, patient_id, linked_by, request_id)
-                VALUES (@l, @t, @q, 1, 1, 'linked', @e, @p, @by, @r);
-                INSERT INTO reception.questionnaire_state (tenant_id, questionnaire_id, last_change_number) VALUES (@t, @q, 1);
-                """), ct, ("l", Guid.CreateVersion7()), ("q", q), ("e", encounterId.Value), ("p", patient), ("by", me), ("r", requestId));
+            q = await InsertQuestionnaireAsync(d, encounterId.Value, patient, requestId, ct);
         }
         catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.UniqueViolation)
         {
             return await d.RequestIdReusedAsync();
         }
 
-        d.Recorder.Record(new AuditEvent(AuditAction.QuestionnaireCreated, AuditOutcome.Succeeded)
-        {
-            Patient = PatientId.From(patient), Target = Target(AuditTargetType.Questionnaire, q),
-        });
         if (await CommitAsync(d, ct) is { } failed)
         {
             return failed;
         }
 
         return Results.Json(new Dictionary<string, object?> { ["questionnaireId"] = q, ["changeNumber"] = 1 }, statusCode: StatusCodes.Status201Created);
+    }
+
+    internal static Task<IResult> EncounterHasQuestionnaireAsync(QuestionnaireDeps d, LinkRow live) =>
+        d.RefuseAsync(StatusCodes.Status409Conflict, "encounter-has-questionnaire", "この受付には問診があります", new() { ["questionnaireId"] = live.QuestionnaireId });
+
+    /// <summary>問診・変更1・結び付け1・状態の行を足し、監査の記録を積む（6.2 の4。6.2a も使う）。呼ぶ側が、受付の行のロックと照合を済ませている。</summary>
+    internal static async Task<Guid> InsertQuestionnaireAsync(QuestionnaireDeps d, Guid encounter, Guid patient, Guid requestId, CancellationToken ct)
+    {
+        var me = d.Me;
+        var q = Guid.CreateVersion7();
+        await d.Store.ExecuteAsync(new NpgsqlCommand("INSERT INTO reception.questionnaire (id, tenant_id, created_by, create_request_id) VALUES (@q, @t, @by, @r)"), ct, ("q", q), ("by", me), ("r", requestId));
+        await d.Store.AddChangeAsync(q, 1, "linked", me, ct);
+        await d.Store.ExecuteAsync(new NpgsqlCommand("""
+            INSERT INTO reception.questionnaire_link (id, tenant_id, questionnaire_id, link_number, change_number, change_kind, encounter_id, patient_id, linked_by, request_id)
+            VALUES (@l, @t, @q, 1, 1, 'linked', @e, @p, @by, @r);
+            INSERT INTO reception.questionnaire_state (tenant_id, questionnaire_id, last_change_number) VALUES (@t, @q, 1);
+            """), ct, ("l", Guid.CreateVersion7()), ("q", q), ("e", encounter), ("p", patient), ("by", me), ("r", requestId));
+        d.Recorder.Record(new AuditEvent(AuditAction.QuestionnaireCreated, AuditOutcome.Succeeded)
+        {
+            Patient = PatientId.From(patient), Target = Target(AuditTargetType.Questionnaire, q),
+        });
+        return q;
     }
 
     // ---- 6.4 入力 ----

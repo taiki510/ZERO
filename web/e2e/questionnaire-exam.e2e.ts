@@ -1,5 +1,5 @@
 // #546（問診の取り込みと確認の画面。REQ-102）の、診察画面の側の通し試験。実装のPRで開発担当が足した（受入テストは questionnaire.e2e.ts）。
-// 設計は docs/specs/questionnaire-intake.md 17.9・17.15 の V-QI-04。確かめるのは次だけ：
+// 設計は docs/specs/questionnaire-intake.md 17.9・17.15 の V-QI-04・V-QI-11。V-QI-04 で確かめるのは次だけ：
 //   - 処方の下書き2行・台帳のアレルギー「あり」・患者の申告の行が一番高い形（確認済みの時点が「あり」で今が「なし」）で、台帳の文・申告の行・SOAP の4欄の見出しが見え、
 //     申告の行が2段に収まる（17.9）。V-03 のうち「処方の一覧の最初の2行」は、この変更の前から満たしておらず（#821 の受入条件）、ここでは確かめない
 //   - 診察を始めた後の問診の変更が、開き直さずに60秒の読み直しで出て、その間に履歴の口（閲覧の記録が残る人の口）へ要求を送らない
@@ -40,7 +40,9 @@ async function expectWhole(item: Locator, what: string): Promise<void> {
   await expect(item, what).toBeInViewport({ ratio: 0.99 })
   const onTop = await item.evaluate((el) => {
     const r = el.getBoundingClientRect()
-    const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    // 折り返した文は行ごとの箱を持つ。外接の箱の中央は行の外（隣の文の上）になりうるので、最初の行の箱の中央で見る
+    const first = el.getClientRects()[0] ?? r
+    const hit = document.elementFromPoint(first.left + first.width / 2, first.top + first.height / 2)
     return hit !== null && (el === hit || el.contains(hit))
   })
   expect(onTop, `${what}が覆われていない`).toBe(true)
@@ -148,5 +150,85 @@ test('V-QI-04・V-03（処方の一覧の最初の2行は #821。申告の行の
   await expect(view).toBeVisible()
   await expectWhole(view.getByRole('button', { name: '閉じる' }), '窓の［閉じる］')
   expect(Math.abs((await orders.boundingBox())!.height - before)).toBeLessThanOrEqual(1)
+  await doctor.close()
+})
+
+test('V-QI-11・V-04・HZ-408：問診のまとまりが最も高い状態（確認済みのあとにアレルギーの申告が変わり、診察を始めた後の変更もある。長い氏名）でも、まとまりの見出し・アレルギー・服用中の薬と、予診の見出し・血圧の値が、スクロールせずに見える', async ({ browser, page }) => {
+  const wait = waitBeforeDayChange(new Date())
+  test.setTimeout(180_000 + wait)
+  if (wait > 0) await page.waitForTimeout(wait)
+
+  const admin = await staffPage(browser, 'dev-admin')
+  await apiOk(admin.page, 'POST', '/api/admin/questionnaire-items/standard')
+  await admin.close()
+  const letters = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモ'
+  const kana = Array.from({ length: 6 }, () => letters[Math.floor(Math.random() * letters.length)]).join('')
+  const clerk = await staffPage(browser, 'dev-clerk')
+  const c = clerk.page
+  const options = (await apiOk(c, 'GET', '/api/reception/options')) as { departments: { id: string; name: string }[]; physicians: { staffId: string; displayName: string }[] }
+  const patient = await apiOk(c, 'POST', '/api/patients', {
+    requestId: crypto.randomUUID(), name: '架空小路左衛門 金之助太郎丸', nameKana: `カクウコウジサエモン ${kana}タロウマル`, birthDate: '1958-03-14', sex: 'male', postalCode: null, address: null, phone: null,
+  })
+  const patientId = String(patient.patientId)
+  const encounter = await apiOk(c, 'POST', '/api/encounters', {
+    requestId: crypto.randomUUID(), patientId, departmentId: options.departments.find((d) => d.name === '糖尿病内科')!.id,
+    attendingPhysician: options.physicians.find((p) => p.displayName === '架空 医師')!.staffId, visitKind: 'return', identityLinkAcknowledged: false,
+  })
+  const encounterId = String(encounter.encounterId)
+  const items = (await apiOk(c, 'GET', '/api/questionnaire-items')).items as { itemId: string; standardKind: string | null }[]
+  const itemOf = (kind: string) => items.find((i) => i.standardKind === kind)!.itemId
+  const created = await apiOk(c, 'POST', `/api/encounters/${encounterId}/questionnaires`, { requestId: crypto.randomUUID(), patientId })
+  const path = `/api/questionnaires/${String(created.questionnaireId)}`
+  const chief = { itemId: itemOf('chief_complaint'), text: 'のどが渇く。体がだるい' }
+
+  // 看護師が自分で書き写して確認済みにし（「書き写しと同じ職員」の印が付く）、予診（血圧・脈拍・体重）を記録する
+  const nurse = await staffPage(browser, 'dev-nurse')
+  const n = nurse.page
+  const first = await apiOk(n, 'POST', `${path}/entries`, {
+    requestId: crypto.randomUUID(), patientId, encounterId, expectedChangeNumber: 1, freeText: '', answers: [{ itemId: itemOf('allergies'), presence: 'yes', text: 'ペニシリン（発疹）' }, chief],
+  })
+  const confirmed = await apiOk(n, 'POST', `${path}/confirmations`, { requestId: crypto.randomUUID(), patientId, encounterId, expectedChangeNumber: first.changeNumber })
+  const measured = (await apiOk(n, 'GET', '/api/measurement-items')).items as { itemId: string; standardKind: string | null; unit: string }[]
+  await apiOk(n, 'POST', `/api/encounters/${encounterId}/preinterviews`, {
+    requestId: crypto.randomUUID(), patientId, measuredAt: new Date().toISOString(),
+    measurements: Object.entries({ systolic_bp: 138, diastolic_bp: 82, pulse_rate: 72, body_weight: 58.4 }).map(([kind, value]) => {
+      const item = measured.find((i) => i.standardKind === kind)!
+      return { itemId: item.itemId, unit: item.unit, value, confirmOutOfRange: false }
+    }),
+  })
+  await nurse.close()
+
+  // 医師が診察を始めた後に、医事職員がアレルギーを「なし」に直す
+  const doctor = await staffPage(browser, 'dev-doctor')
+  const d = doctor.page
+  await apiOk(d, 'POST', `/api/encounters/${encounterId}/start-examination`, { patientId })
+  await apiOk(c, 'POST', `${path}/entries`, {
+    requestId: crypto.randomUUID(), patientId, encounterId, expectedChangeNumber: confirmed.changeNumber, freeText: '', answers: [{ itemId: itemOf('allergies'), presence: 'no' }, chief], correctionReason: '紙の丸の読み違い',
+  })
+  await clerk.close()
+
+  await d.reload()
+  await d.getByRole('navigation', { name: '業務の行き先' }).getByRole('button', { name: '受付一覧' }).click()
+  const row = d.getByRole('row').filter({ hasText: String(patient.patientNumber).padStart(7, '0') })
+  await row.click()
+  await row.press('Enter')
+  const area = d.getByRole('region', { name: '問診（患者の申告）' })
+  await expect(area).toContainText('診察を始めた後に問診が変わりました')
+  const pre = d.getByRole('region', { name: '予診', exact: true })
+  await expect(pre).toContainText('138')
+  for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }]) {
+    const at = `${size.width}×${size.height} `
+    await d.setViewportSize(size)
+    for (const [what, item] of [
+      ['まとまりの見出し', area.getByRole('heading', { name: '問診（患者の申告）' })],
+      ['確認の状態', area.getByText('未確認（変更あり）')],
+      ['診察を始めた後の変更の印', area.getByText(/診察を始めた後に問診が変わりました/)],
+      ['アレルギーの申告', area.getByText('アレルギー（申告）')],
+      ['確認済みの時点の値', area.getByText(/確認済みの時点（\d\d:\d\d）は あり：ペニシリン（発疹）/)],
+      ['服用中の薬の申告', area.getByText('服用中の薬（申告）')],
+      ['予診の見出し', pre.getByRole('heading', { name: '予診', exact: true })],
+      ['血圧の値', pre.getByText(/138.*82/)],
+    ] as const) await expectWhole(item, `${at}${what}`)
+  }
   await doctor.close()
 })

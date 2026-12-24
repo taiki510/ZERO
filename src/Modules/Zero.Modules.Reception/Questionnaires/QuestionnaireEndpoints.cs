@@ -36,6 +36,8 @@ internal static class QuestionnaireEndpoints
         api.MapGet("/patients/{patientId:guid}/questionnaires", PatientListAsync).RequireOperation(read);
 
         // 画像の受け取りは本文をそのまま読む（multipart・フォームを使わない。一時ファイルを作らない。3.3）。上限は 5 MiB（QuestionnaireImageEndpoints.MaxBytes）。
+        api.MapPost("/encounters/{encounterId}/questionnaires/images", QuestionnaireImageEndpoints.CreateWithImageAsync).RequireOperation(write)
+            .WithMetadata(new RequestSizeLimitAttribute(QuestionnaireImageEndpoints.MaxRequestBytes));
         api.MapPost("/questionnaires/{questionnaireId:guid}/images", QuestionnaireImageEndpoints.AttachAsync).RequireOperation(write)
             .WithMetadata(new RequestSizeLimitAttribute(QuestionnaireImageEndpoints.MaxRequestBytes));
         api.MapGet("/questionnaires/{questionnaireId:guid}/images/{imageId:guid}/content", QuestionnaireImageEndpoints.ContentOfLinkedAsync).RequireOperation(read);

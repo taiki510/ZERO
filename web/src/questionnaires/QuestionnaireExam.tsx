@@ -5,12 +5,12 @@ import { type PatientDetail } from '../patients/api'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, Notice, PatientNumber, StateLabel, ZeroLook } from '../ui'
 import { formatTime } from '../ui/format'
-import { imageUrl, readHistory, type Questionnaire, type Target } from './api'
+import { imageUrl, readHistory, type Presence, type Questionnaire, type Target } from './api'
 import type { HistoryView } from './fields'
 import { ImageViewer } from './ImageViewer'
 import { ChangesBox, ConfirmationLabel, ConfirmerLine, EntryRead, StaleNotice, TimingMark } from './Parts'
 import styles from './questionnaire.module.css'
-import { blockedText, failedText, mismatch, presenceText, previousValue, standardValue, unanswered } from './text'
+import { blockedText, failedText, hasNoContent, mismatch, presenceText, previousValue, standardValue, unanswered } from './text'
 import type { QuestionnaireReader } from './useQuestionnaireRead'
 
 const rows = [
@@ -33,17 +33,18 @@ export function QuestionnaireSummary({ reader, target, patient, receptionText, o
   const { view, reread, block } = reader
   const [open, setOpen] = useState(false)
   const q = view.data?.questionnaire ?? null
+  const empty = q !== null && hasNoContent(q)
   // 問診が外れた・開く理由が要るようになったら、窓も残さない
-  if (open && q === null) setOpen(false)
+  if (open && (q === null || empty)) setOpen(false)
   const again = <Button variant="quiet" onClick={() => void reread()}>読み直す</Button>
   return (
     <section aria-label="問診（患者の申告）" className={styles.summary}>
       <div className={styles.summaryTitle}>
         <h4 className={styles.subTitle}>問診（患者の申告）</h4>
-        {q !== null && (
+        {q !== null && !empty && (
           <>
-            <span>本日 {formatTime(q.entry?.enteredAt ?? q.lastChangedAt)}</span>
-            <ConfirmationLabel confirmation={q.confirmation} />
+            <span className={styles.sub}>本日 {formatTime(q.entry?.enteredAt ?? q.lastChangedAt)}</span>
+            <ConfirmationLabel q={q} />
           </>
         )}
       </div>
@@ -63,7 +64,14 @@ export function QuestionnaireSummary({ reader, target, patient, receptionText, o
         </>
       )}
       {view.data !== null && q === null && <p>この受付に問診はありません。</p>}
-      {q !== null && (
+      {q !== null && empty && (
+        <>
+          <TimingMark q={q} />
+          <p>問診票（中身なし）。画像も書き写しもありません。</p>
+          {onOpenScreen !== undefined && <div className={styles.summaryFoot}><Button variant="quiet" onClick={onOpenScreen}>問診の画面を開く</Button></div>}
+        </>
+      )}
+      {q !== null && !empty && (
         <>
           <TimingMark q={q} />
           <dl className={styles.lines}>
@@ -75,20 +83,20 @@ export function QuestionnaireSummary({ reader, target, patient, receptionText, o
                   <dt>{label}</dt>
                   <dd>
                     {value === unanswered ? <span className={styles.unanswered}>{unanswered}</span> : value}
-                    {before !== null && <>　<b>変わった</b>　確認済みの時点（{before.at}）は {before.text}</>}
+                    {before !== null && <span className={styles.sub}>　<b>変わった</b>　確認済みの時点（{before.at}）は {before.text}</span>}
                   </dd>
                 </div>
               )
             })}
           </dl>
-          <ConfirmerLine confirmation={q.confirmation} />
-          <div className={styles.row}>
-            <span>画像 {q.images.length}枚</span>
+          <div className={styles.summaryFoot}>
+            <ConfirmerLine confirmation={q.confirmation} />
+            <span className={styles.sub}>画像 {q.images.length}枚</span>
             <Button variant="quiet" onClick={() => setOpen(true)}>問診票を見る</Button>
           </div>
         </>
       )}
-      {open && q !== null && <QuestionnaireDialog q={q} target={target} patient={patient} receptionText={receptionText} onClose={() => setOpen(false)} onOpenScreen={onOpenScreen} onReasonRequired={block} />}
+      {open && q !== null && !empty && <QuestionnaireDialog q={q} target={target} patient={patient} receptionText={receptionText} onClose={() => setOpen(false)} onOpenScreen={onOpenScreen} onReasonRequired={block} />}
     </section>
   )
 }
@@ -121,10 +129,10 @@ function QuestionnaireDialog({ q: current, target, patient, receptionText, onClo
       <DialogPatient name={patient.name} nameKana={patient.nameKana} patientNumber={<PatientNumber value={patient.patientNumber} />} birth={formatBirth(patient.birthDate, patient.age)} sex={sexLabels[patient.sex]} />
       <DialogContext>
         <span>{receptionText}</span>
-        <ConfirmationLabel confirmation={q.confirmation} />
+        <ConfirmationLabel q={q} />
         <ConfirmerLine confirmation={q.confirmation} />
       </DialogContext>
-      {current.changeNumber !== q.changeNumber && <Notice kind="warning">この窓を開いた後に、問診が変わりました。閉じて開き直すと、最新の内容を出します。</Notice>}
+      {(current.questionnaireId !== q.questionnaireId || current.changeNumber !== q.changeNumber) && <Notice kind="warning">この窓を開いた後に、問診が変わりました。閉じて開き直すと、最新の内容を出します。</Notice>}
       <DialogBody label="問診の内容">
         <div className={styles.viewing}>
           <div className={styles.stack}>
@@ -146,24 +154,27 @@ function QuestionnaireDialog({ q: current, target, patient, receptionText, onClo
 /**
  * 処方の面の、患者の申告の行（17.9）。台帳のアレルギーの文とは別の枠・別の言葉で出す。
  * 「なし」は出さない（台帳の「なし（確認済み）」と読み違えるため）。確認済みの時点が「あり」「分からない」だったときだけ、前の値を添えて出す（HZ-614）。
+ * 詳細のある「なし」は、選び違いで薬の名前が書かれていることがあるので、隠さず中身ごと出す（画面では保存できないが、画面を通らない答えもありうる）。
  */
 export function DeclaredAllergy({ reader }: { reader: QuestionnaireReader }) {
   const { view } = reader
   if (view.phase === 'failed') return <p className={styles.declared}><b>患者の申告：</b>読み込めませんでした</p>
   const q = view.data?.questionnaire ?? null
-  if (q === null) return null
+  // 中身のない問診（17.8）は、紙があると読ませないよう、申告の行も出さない
+  if (q === null || hasNoContent(q)) return null
   const answers = q.entry?.answers ?? []
   const value = standardValue('allergies', answers, q.unansweredStandardKinds)
   const before = previousValue(q, 'allergies')
-  const worthy = before !== null && before.before.answered && before.before.presence !== 'no'
-  if (value !== unanswered && !worthy && answers.find((a) => a.standardKind === 'allergies')?.presence === 'no') return null
+  const bareNo = (a: { presence: Presence | null; text: string | null } | undefined) => a?.presence === 'no' && (a.text ?? '') === ''
+  const worthy = before !== null && before.before.answered && !bareNo(before.before)
+  if (value !== unanswered && !worthy && bareNo(answers.find((a) => a.standardKind === 'allergies'))) return null
   return (
     <p className={styles.declared}>
       <span><b>患者の申告：</b>アレルギー　{value === unanswered ? <span className={styles.unanswered}>{unanswered}</span> : (value ?? mismatch)}</span>
       <span className={styles.declaredState}>
-        <ConfirmationLabel confirmation={q.confirmation} />
+        <ConfirmationLabel q={q} />
         {/* 中身は左の面のまとまりに出す。ここは2段に収める（17.9。1366 の幅で、間の空きを入れると3段になる） */}
-        {worthy && <span className={styles.nowrap}>確認済みの時点は{before.before.presence === null ? before.text : presenceText[before.before.presence]}</span>}
+        {worthy && <span className={styles.nowrap}>確認済みの時点は{before.before.presence === null || before.before.presence === 'no' ? before.text : presenceText[before.before.presence]}</span>}
         {view.staleAt !== null && <StateLabel kind="plain">古い表示</StateLabel>}
       </span>
     </p>
