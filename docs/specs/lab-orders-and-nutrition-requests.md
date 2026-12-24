@@ -367,7 +367,7 @@ Orders が公開するもの（ほかは `internal`）：`readonly record struct
 
 ### 7.5 栄養指導の依頼（医師）
 
-`POST /api/encounters/{encounterId}/nutrition-requests`、`PUT /api/nutrition-requests/{id}/draft`（`purpose`・`requestedGuidance`・`cautions`）、`POST …/finalize`・`…/discard`・`…/cancel`：検査の指示と同じ本文の形。`GET /api/encounters/{encounterId}/nutrition-requests`（`order.nutrition_request.confirm.view`）：`finalized`（受け付けの有無・受け付けた職員・日時を含む。`records` は `nutrition-records.md` 7.5）、`cancelled`、`myDrafts`、`otherDrafts`、`earlierOpen`・`earlierOpenTruncated`、`serverNow`（この読みの DB の時刻。医師の面の時点の表示に使う。#752）。
+`POST /api/encounters/{encounterId}/nutrition-requests`、`PUT /api/nutrition-requests/{id}/draft`（`purpose`・`requestedGuidance`・`cautions`）、`POST …/finalize`・`…/discard`・`…/cancel`：検査の指示と同じ本文の形。`GET /api/encounters/{encounterId}/nutrition-requests`（`order.nutrition_request.confirm.view`）：`finalized`（受け付けの有無・受け付けた職員・日時を含む。`records` は `nutrition-records.md` 7.5）、`cancelled`（#1126 の実装から、行に `records` を足す。同 7.5）、`myDrafts`、`otherDrafts`、`earlierOpen`・`earlierOpenTruncated`、`serverNow`（この読みの DB の時刻。医師の面の時点の表示に使う。#752）。
 
 `earlierOpen`（#752。この患者の、ほかの受付で出した、記録がまだの依頼。前の受付で出した誤った依頼を取消すために要る。14.6）：
 
