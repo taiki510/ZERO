@@ -2,7 +2,7 @@
 import type { ReactNode, Ref } from 'react'
 import type { PatientId } from '../patients/api'
 import { Button, formatDate, formatDateTime, formatTime, Notice, PatientNumber } from '../ui'
-import { liveLink, unlinked, type FoundReport, type LinkedPatient, type ReportLink } from './api'
+import { liveLink, unlinked, type FoundReport, type LinkedPatient, type ReportLink, type SameSpecimenUnlink } from './api'
 import styles from './labMatching.module.css'
 import type { FreshRead } from './reader'
 import { actorText, staffText } from './text'
@@ -85,6 +85,31 @@ export function UnlinkedBefore({ links, patientId }: { links: readonly ReportLin
             <Unlinked link={l} />
           </span>
         ))}
+      </span>
+    </Notice>
+  )
+}
+
+/** 「この結果と採取日・検査の指示が同じ」。偽のほうを「違う」とは書かない。 */
+const sameText = (u: SameSpecimenUnlink) => `この結果と${[...(u.sameCollectedOn ? ['採取日'] : []), ...(u.sameOrder ? ['検査の指示'] : [])].join('・')}が同じ`
+
+/**
+ * 選んだ患者と、窓 LC1 の患者：同じ検体かもしれない別の報告で、この患者との結び付けが前に取り消されていること（6.2.1・13.6・13.7。HZ-528）。
+ * 結び付け直されていないときは何も足さない（別の患者に結び付いているかは応答にない。推測で書かない）。
+ */
+export function SameSpecimenUnlinked({ undone }: { undone: readonly SameSpecimenUnlink[] }) {
+  if (undone.length === 0) return null
+  return (
+    <Notice kind="warning">
+      <span className={styles.stack}>
+        <strong>同じ検体かもしれない別の報告で、この患者との結び付けが前に取り消されています。</strong>
+        {undone.map((u) => (
+          <span key={u.linkId} className={styles.breakAll}>
+            受付番号 {u.accessionNo}（{u.sourceName}、採取 {formatDate(u.collectedOn)}。{sameText(u)}）：{actorText(u.unlinkedBy, u.byMe)}が {formatDateTime(u.unlinkedAt)} に取り消しました。理由：{u.reason}
+            {u.nowLinkedToThisPatient && <strong className={styles.block}>受付番号 {u.accessionNo} の報告は、その後、この患者に結び付け直されています。</strong>}
+          </span>
+        ))}
+        <span>この患者の検体か分からないときは、結び付けずに検査会社に問い合わせてください。</span>
       </span>
     </Notice>
   )

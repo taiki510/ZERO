@@ -203,12 +203,34 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
     private static async Task<string> DemographicsVersionIdAsync(Browser browser, string patientId) =>
         (string)(await OpenAsync(browser, patientId))["demographicsVersion"]!["versionId"]!;
 
-    private static async Task<JsonNode> LinkAsync(Browser browser, string reportId, string patientId, int expectedLinkNo, string? labOrderId, Guid? reviewer, string? reason) =>
-        await OkJsonAsync(await browser.PostAsync($"/api/lab-reports/{reportId}/links", new JsonObject
+    /// <summary>
+    /// 手の結び付け。同じ検体と見なせる別の報告の取消を知らせずに 409 same-specimen-unlinks-changed になったら（#1133）、画面と同じに並べを読み直し、
+    /// 出た取消の ID を付けて1回だけ送り直す（守りそのものは Issue1133 の試験が確かめる）。
+    /// </summary>
+    private static async Task<JsonNode> LinkAsync(Browser browser, string reportId, string patientId, int expectedLinkNo, string? labOrderId, Guid? reviewer, string? reason)
+    {
+        var body = new JsonObject
         {
             ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["expectedDemographicsVersionId"] = await DemographicsVersionIdAsync(browser, patientId),
             ["expectedLinkNo"] = expectedLinkNo, ["labOrderId"] = labOrderId, ["reviewerStaffId"] = reviewer?.ToString(), ["reason"] = reason,
-        }));
+        };
+        var first = await browser.PostAsync($"/api/lab-reports/{reportId}/links", body.DeepClone());
+        if (!await IsSameSpecimenConflictAsync(first)) return await OkJsonAsync(first);
+        body["reason"] = reason ?? "前の取消を読み、検査会社に確かめた（試験）";
+        body["sameSpecimenUnlinkIds"] = await SameSpecimenUnlinkIdsAsync(browser, reportId, patientId);
+        return await OkJsonAsync(await browser.PostAsync($"/api/lab-reports/{reportId}/links", body));
+    }
+
+    internal static async Task<bool> IsSameSpecimenConflictAsync(HttpResponseMessage response) =>
+        response.StatusCode == HttpStatusCode.Conflict && (await response.Content.ReadAsStringAsync(Ct)).Contains("same-specimen-unlinks-changed", StringComparison.Ordinal);
+
+    /// <summary>並べ（7.4）に出た、同じ検体と見なせる別の報告の取消の ID。空なら 409 が誤りなので落とす。</summary>
+    internal static async Task<JsonArray> SameSpecimenUnlinkIdsAsync(Browser browser, string reportId, string patientId)
+    {
+        var unlinks = (await OkJsonAsync(await browser.GetAsync($"/api/lab-reports/{reportId}/link-preview?patientId={patientId}")))["sameSpecimenUnlinks"]!.AsArray();
+        Assert.NotEmpty(unlinks);
+        return new JsonArray(unlinks.Select(u => (JsonNode?)JsonValue.Create((string)u!["linkId"]!)).ToArray());
+    }
 
     private static async Task<JsonNode> UnlinkAsync(Browser browser, string reportId, int linkNo, string patientId, string reason) =>
         await OkJsonAsync(await browser.PostAsync($"/api/lab-reports/{reportId}/links/{linkNo}/unlink", new JsonObject

@@ -14,7 +14,8 @@ internal readonly record struct LabResultValue(string Text, decimal? Numeric);
 internal readonly record struct LabResultUnit(string Text);
 
 /// <summary>
-/// 照合の規則（6.2 の自動の照合と、6.3 の6 の違いの判定・7.4 の違いの印）。自動・手・並べの3か所がこの1か所を使う（画面の印とサーバーの判定を同じ規則にする）。
+/// 照合の規則（6.2 の自動の照合と、6.3 の6 の違いの判定・7.4 の違いの印、6.2.1 の同じ検体と見なす条件）。自動・手・並べの3か所がこの1か所を使う
+/// （画面の印とサーバーの判定を同じ規則にする）。
 /// </summary>
 internal static class LabResultMatching
 {
@@ -27,12 +28,15 @@ internal static class LabResultMatching
 
     /// <summary>
     /// 自動の照合（6.2 の表を上から順に確かめ、最初に当たった理由）。表の区切りのとおり、番号の照らし（1〜7）→ 状態の照らし（8・9）→
-    /// 本人と検体の照らし（10・11）の順に呼ぶ（取り消された指示を指し生年月日も違う報告は order-cancelled。docs/specs/tenant-export.md 20.3）。
+    /// 本人と検体の照らし（10・11）→ 前に取り消した検体の照らし（12）の順に呼ぶ（取り消された指示を指し生年月日も違う報告は order-cancelled。
+    /// docs/specs/tenant-export.md 20.3）。12 を番号・本人と検体の照らしに混ぜない：書き出しの取り込みがその2つを使い、12 を照らすと正しい書き出しを拒む（6.2.1）。
     /// </summary>
+    /// <param name="undone">照合の材料に出てくる患者の、取り消した結び付け。新しい報告なので、どれも別の報告のもの。</param>
     public static AutoOutcome Auto(LabResultFileReport report, IReadOnlyDictionary<Guid, LabOrderMatchFacts> orders,
-        IReadOnlyDictionary<PatientNumber, PatientMatchIdentity> patients)
+        IReadOnlyDictionary<PatientNumber, PatientMatchIdentity> patients, IEnumerable<UndoneLink> undone)
     {
         ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(undone);
         if (NumberReason(report.OrderRef, report.PatientNumber, orders, patients, out var order, out var patient) is { } numberReason)
         {
             return new(numberReason, null, null);
@@ -48,7 +52,39 @@ internal static class LabResultMatching
             return new(identityReason, null, null);
         }
 
+        if (undone.Any(u => SameSpecimen(null, patient!.PatientId.Value, report.OrderRef, report.CollectedOn, u) is not null))
+        {
+            return new("previously-unlinked", null, null);
+        }
+
         return new(null, order, patient);
+    }
+
+    /// <summary>取り消した結び付けと、その報告（6.2.1 の条件の材料。どれも後から変わらない値）。</summary>
+    public sealed record UndoneLink(Guid LinkId, Guid ReportId, Guid PatientId, Guid? LinkedOrderId, DateOnly CollectedOn, string? OrderRefText);
+
+    /// <summary>同じ検体と見なした根拠（採取日が同じ・指示が同じ。少なくとも一方は真）。</summary>
+    public readonly record struct SameSpecimenGrounds(bool CollectedOn, bool Order);
+
+    /// <summary>
+    /// 報告を患者に結び付けるとき、取り消した結び付けの検体と同じ検体と見なすか（6.2.1）。見なさなければ null。
+    /// 条件は、別の報告の、同じ患者（ID で比べる）の取り消した結び付けで、採取日が同じか、報告のファイルの指示の識別子が、取り消した結び付けの指示か
+    /// その報告のファイルの指示の識別子と同じ指示を指すこと（ID で比べ、空・書式の誤りは「同じ」にしない）。迷えば人が見る側に倒す。
+    /// 職員が選んだ指示では変えない（患者を選んだ時点の知らせと、送ったときの判定を分けない）。
+    /// </summary>
+    /// <param name="reportId">結び付けようとしている報告。まだ ID のない新しい報告は null。</param>
+    public static SameSpecimenGrounds? SameSpecimen(Guid? reportId, Guid patientId, string? fileOrderRef, DateOnly collectedOn, UndoneLink undone)
+    {
+        ArgumentNullException.ThrowIfNull(undone);
+        if (undone.ReportId == reportId || undone.PatientId != patientId)
+        {
+            return null;
+        }
+
+        var sameOrder = LabOrderId.TryParse(fileOrderRef, out var order)
+            && (undone.LinkedOrderId == order.Value || (LabOrderId.TryParse(undone.OrderRefText, out var undoneOrder) && undoneOrder == order));
+        var sameDay = undone.CollectedOn == collectedOn;
+        return sameDay || sameOrder ? new SameSpecimenGrounds(sameDay, sameOrder) : null;
     }
 
     /// <summary>
