@@ -55,7 +55,7 @@ public sealed class Issue550ImplementationTests : Issue550Base
         await FinalizeDocAsync(w.Doctor, plan);
     }
 
-    /// <summary>アプリの符号の一覧と、移行の CHECK の一覧が同じ（片方だけに足すと、保存が 500 になるか、取り込みで拒まれる）。</summary>
+    /// <summary>アプリの符号の一覧と、移行の CHECK の一覧が同じ（片方だけに足すと、保存が 500 になるか、取り込みで拒まれる）。差し込みの出所の種類は、ほかの列と組の CHECK なのでここでは照らさない。</summary>
     [Fact]
     [Trait("Req", "REQ-331")]
     public async Task DOC26_the_codes_of_the_application_are_the_codes_the_database_accepts()
@@ -72,8 +72,6 @@ public sealed class Issue550ImplementationTests : Issue550Base
 
         await Same("template", "kind", DocumentKinds.All);
         await Same("template_field", "kind", FieldKinds.All);
-        await Same("draft_source", "source_kind", SourceKinds.All);
-        await Same("version_source", "source_kind", SourceKinds.All);
         await Same("document_notice_ack", "kind", NoticeKinds.All);
     }
 }

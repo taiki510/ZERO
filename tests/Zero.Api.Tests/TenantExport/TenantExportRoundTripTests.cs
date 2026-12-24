@@ -17,6 +17,88 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     /// <summary>診療支援層の項目の種類の項目（tenant-export.md 17.4 の表の写し。care.setting は作り直すのでファイルがない）。</summary>
     private static readonly Dictionary<string, string[]> CareKeys = new()
     {
+        // 文書と様式（#550、31節。版33）
+        ["documents/template.ndjson"] =
+        [
+            "id", "kind", "name", "active", "displayOrder", "revision", "createdAt", "createdBy", "updatedAt", "updatedBy",
+        ],
+        ["documents/template_version.ndjson"] =
+        [
+            "id", "templateId", "versionNumber", "previousVersionNumber", "title", "identityFieldNo", "identityKind", "createdAt", "createdBy",
+            "requestId",
+        ],
+        ["documents/template_field.ndjson"] =
+        [
+            "versionId", "fieldNo", "fieldKey", "kind", "label", "role", "required", "unitText", "valueOrigin", "measurementItemId",
+        ],
+        ["documents/template_choice.ndjson"] =
+        [
+            "versionId", "fieldNo", "kind", "choiceNo", "choiceKey", "label",
+        ],
+        ["documents/template_field_lab_item.ndjson"] =
+        [
+            "versionId", "fieldNo", "kind", "sourceId", "itemCode",
+        ],
+        ["documents/document.ndjson"] =
+        [
+            "id", "patientId", "encounterId", "kind", "templateId", "createdAt", "createdBy", "requestId",
+        ],
+        ["documents/document_draft.ndjson"] =
+        [
+            "documentId", "versionNumber", "attemptNumber", "patientId", "templateVersionId", "previousAttemptNumber", "author", "baseVersionId",
+            "baseVersionNumber", "correctionReason", "correctionRequestId", "revision", "entryDate", "planRoundKind", "planRoundNumber", "createdAt",
+            "lastSavedAt", "finalizedVersionId",
+        ],
+        ["documents/draft_field.ndjson"] =
+        [
+            "documentId", "versionNumber", "attemptNumber", "patientId", "templateVersionId", "fieldNo", "kind", "text", "valueText", "value2Text",
+            "valueDate", "checked", "copiedFromVersionId", "copiedFromFieldNo",
+        ],
+        ["documents/draft_choice.ndjson"] =
+        [
+            "documentId", "versionNumber", "attemptNumber", "patientId", "templateVersionId", "fieldNo", "kind", "choiceNo", "selected",
+        ],
+        ["documents/draft_source.ndjson"] =
+        [
+            "id", "documentId", "versionNumber", "attemptNumber", "patientId", "templateVersionId", "fieldNo", "fieldKind", "position", "sourceKind",
+            "sourceId", "source2Id", "preinterviewVersionId", "labReportId", "labLinkId", "labResultVersion", "labSourceId", "itemCode", "itemName",
+            "valueText", "value2Text", "unit", "measuredAt", "recordedBy", "collectedOn", "sourceVersionNumber", "sourceFinalizedAt", "text",
+            "textSchema", "insertedAt", "insertedBy", "addedRevision", "removedRevision",
+        ],
+        ["documents/document_version.ndjson"] =
+        [
+            "id", "documentId", "patientId", "versionNumber", "templateVersionId", "draftAttemptNumber", "finalizedBy", "finalizedAt",
+            "finalizedFromRevision", "finalizeRequestId", "correctionReason", "entryDate", "planRoundKind", "planRoundNumber",
+            "patientDemographicsVersion", "facilityProfileVersionId", "physicianName", "contentSchema", "contentSha256",
+        ],
+        ["documents/version_field.ndjson"] =
+        [
+            "versionId", "documentId", "patientId", "templateVersionId", "fieldNo", "kind", "text", "valueText", "value2Text", "valueDate", "checked",
+            "copiedFromVersionId", "copiedFromFieldNo",
+        ],
+        ["documents/version_choice.ndjson"] =
+        [
+            "versionId", "documentId", "patientId", "templateVersionId", "fieldNo", "kind", "choiceNo", "selected",
+        ],
+        ["documents/version_source.ndjson"] =
+        [
+            "id", "versionId", "documentId", "patientId", "templateVersionId", "fieldNo", "fieldKind", "position", "sourceKind", "sourceId",
+            "source2Id", "preinterviewVersionId", "labReportId", "labLinkId", "labResultVersion", "labSourceId", "itemCode", "itemName", "valueText",
+            "value2Text", "unit", "measuredAt", "recordedBy", "collectedOn", "sourceVersionNumber", "sourceFinalizedAt", "text", "textSchema",
+            "insertedAt", "insertedBy",
+        ],
+        ["documents/draft_discard.ndjson"] =
+        [
+            "documentId", "versionNumber", "attemptNumber", "reason", "discardedBy", "discardedAt", "requestId",
+        ],
+        ["documents/document_cancellation.ndjson"] =
+        [
+            "documentId", "cancelledVersionId", "cancelledVersionNumber", "reason", "cancelledBy", "cancelledAt", "requestId",
+        ],
+        ["documents/document_notice_ack.ndjson"] =
+        [
+            "id", "versionId", "documentId", "patientId", "fieldNo", "kind", "observedId", "acknowledgedBy", "acknowledgedAt", "requestId",
+        ],
         ["care/setting_change.ndjson"] = ["id", "key", "revision", "oldValue", "value", "reason", "changedAt", "changedBy"],
         ["care/extraction_run.ndjson"] =
         [
