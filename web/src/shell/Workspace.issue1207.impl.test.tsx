@@ -176,6 +176,37 @@ describe('REQ-204 #1207 P1 を閉じる・P1 の画面を離れる操作と重�
     expect(server.reasoned).toEqual([])
   })
 
+  // 窓の後ろは押せないので、画面では、先に押した操作が書きかけの保存などを待ってから進む経路で起きうる。ここでは直接押して代える
+  it('受入条件2：P1 の窓が出ているときに P1 を閉じたら（登録に移る）、P1 の窓も閉じる', async () => {
+    const server = await startBoth()
+    await answer(server, 'slips', p1, reasonRequired())
+    await answer(server, 'detail', p2, json({ title: 'x', status: 500 }, 500))
+    expect(squeeze(reasonDialog().textContent)).toContain(num7(p1))
+    fireEvent.click(navItem('新しい患者を登録する'))
+    await settle()
+    expect(screen.queryAllByRole('dialog')).toHaveLength(0)
+    expect(squeeze(banner().textContent)).not.toContain(squeeze(p1.name))
+    expect(server.reasoned).toEqual([])
+  })
+
+  it('受入条件1：P2 が開いた直後、P1 の画面がまだ消えないうちに P1 の求めが届いても、P2 の帯2の上に P1 の窓を出さない', async () => {
+    const server = await startBoth()
+    const [slips, detail] = server.held
+    expect([slips.patient, detail.patient]).toEqual([p1, p2])
+    server.holding = false
+    // 1つの act の中では、終わるまで描き直さない。P2 を当てた後、P1 の画面が消える前に、P1 の応答を届ける
+    await act(async () => {
+      detail.give(json(detailOf(p2)))
+      await new Promise((r) => setTimeout(r, 30))
+      slips.give(reasonRequired())
+      await new Promise((r) => setTimeout(r, 30))
+    })
+    await settle()
+    expect(squeeze(banner().textContent)).toContain(squeeze(p2.name))
+    expect(screen.queryAllByRole('dialog')).toHaveLength(0)
+    expect(server.reasoned).toEqual([])
+  })
+
   it('P1 の処方箋を離れた後に P2 を開くのが失敗しても、移った先の画面に、離れた画面のための P1 の窓を出さない', async () => {
     const server = await startBoth()
     await answer(server, 'slips', p1, reasonRequired())
