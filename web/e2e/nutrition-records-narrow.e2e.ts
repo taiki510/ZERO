@@ -1,6 +1,6 @@
-// #1126 の実装で足した通し試験：狭くなって読めなくなった2か所（訂正の理由の欄、版の並びの「表示中」。docs/specs/nutrition-records.md 15.7・15.9）。
-// 受入テスト（nutrition-records-layout.e2e.ts の V-40〜V-45）は、この2か所の幅を見ていなかった。架空の患者だけを使う。
-// 撮影集（scripts/dev-app.sh album --grep 狭くなった）では、2つの画面を撮る。
+// #1126 の実装で足した通し試験：文の長さで幅や位置が崩れた3か所（書き始める前の帯、訂正の理由の欄、版の並びの「表示中」。docs/specs/nutrition-records.md 15.4・15.7・15.9）。
+// 受入テスト（nutrition-records-layout.e2e.ts の V-40〜V-45）は、この3か所を見ていなかった。架空の患者だけを使う。
+// 撮影集（scripts/dev-app.sh album --grep 狭くなった）では、3つの画面を撮る。
 import { snap } from './support/album.ts'
 import { expect, test } from './support/test.ts'
 import {
@@ -14,7 +14,7 @@ const sizes = [
 /** 見本（design/mocks/ng.css の .ng-reason）の幅 20em。 */
 const MOCK_REASON_WIDTH = 320
 
-test('狭くなった所の直し：訂正の理由の欄が見本の幅より狭くならず、記録を読む画面の版の並びで、訂正の理由が長くても「表示中」と［第N版を見る］が1行で出る', async ({ browser, page }) => {
+test('狭くなった所の直し：書き始める前の帯は、依頼の目的が1000字でも1段で、依頼を選んでもボタンが動かない。訂正の理由の欄が見本の幅より狭くならず、記録を読む画面の版の並びで、訂正の理由が長くても「表示中」と［第N版を見る］が1行で出る', async ({ browser, page }) => {
   await sameDay(page, 180_000)
   const clerk = await staffPage(browser, 'dev-clerk')
   const doctor = await staffPage(browser, 'dev-doctor')
@@ -25,6 +25,37 @@ test('狭くなった所の直し：訂正の理由の欄が見本の幅より�
   await clerk.close()
   await startExamination(m, v)
   const r = await acceptedRequest(m, d, v, short('架空'))
+
+  // 書き始める前の帯：目的が上限（1000字）の依頼を選んでも、帯が伸びて受付・依頼の行を押し出したり、ボタンが動いたりしない
+  const purpose = `${'間食を減らす相談。'.repeat(120)}`.slice(0, 1000)
+  await acceptedRequest(m, d, v, { ...short('長い依頼'), purpose })
+  await openByNav(d, v)
+  const start = button(d, '栄養指導の記録を書き始める')
+  const pick = main(d).getByRole('radio', { name: /^間食を減らす相談。/ })
+  const without = main(d).getByRole('radio', { name: /^依頼なし/ })
+  /** 帯（ボタンの親）とボタンの位置。帯の中の文（依頼の要約）が見えているか。 */
+  const band = () =>
+    start.evaluate((el) => {
+      const foot = el.parentElement!
+      const { left, top } = el.getBoundingClientRect()
+      return { left: Math.round(left), top: Math.round(top), height: Math.round(foot.getBoundingClientRect().height), button: Math.round(el.getBoundingClientRect().height), words: foot.innerText, over: foot.scrollWidth - foot.clientWidth }
+    })
+  for (const size of [{ width: 1366, height: 660 }, ...sizes]) {
+    const at = `${size.width}×${size.height}：`
+    await d.setViewportSize(size)
+    await without.check()
+    const none = await band()
+    expect.soft(none.words, `${at}「依頼なし」を選んだことが帯に出ない`).toContain('依頼なし')
+    await pick.check()
+    const chosen = await band()
+    expect.soft(chosen.words, `${at}選んだ依頼が帯に出ない`).toContain('間食を減らす相談。')
+    expect.soft(chosen.height, `${at}帯が1段でない（ボタンの高さ ${chosen.button}）`).toBeLessThan(chosen.button * 2)
+    expect.soft({ left: chosen.left, top: chosen.top, height: chosen.height }, `${at}依頼を選び直すと、ボタンか帯が動く`).toEqual({ left: none.left, top: none.top, height: none.height })
+    expect.soft(chosen.over, `${at}帯が横にはみ出す幅`).toBeLessThanOrEqual(0)
+    expect.soft(await hiddenBecause(start), `${at}［栄養指導の記録を書き始める］の全部が見えない`).toBeNull()
+  }
+  await snap(d, 'start-long-purpose')
+
   const first = await finalizedRecord(d, v, r.id, soap('初め'))
   await readRecord(m, v, first)
   await correctedRecord(d, v, first, soap('第二版'))
@@ -74,7 +105,7 @@ test('狭くなった所の直し：訂正の理由の欄が見本の幅より�
     expect.soft(await side.evaluate((el) => el.scrollWidth - el.clientWidth), `${at}左の面が横にはみ出す幅`).toBeLessThanOrEqual(0)
     const pad = main(m).getByRole('region', { name: '記録', exact: true })
     expect.soft(await pad.evaluate((el) => el.scrollWidth - el.clientWidth), `${at}右の札が横にはみ出す幅`).toBeLessThanOrEqual(0)
-    expect.soft(await wordsSeen(side,'理由の終わり', true), `${at}長い理由の終わりまで読める`).toBe(true)
+    expect.soft(await wordsSeen(side, '理由の終わり', true), `${at}長い理由の終わりまで読める`).toBe(true)
   }
   await snap(m, 'reading-versions')
   await doctor.close()
