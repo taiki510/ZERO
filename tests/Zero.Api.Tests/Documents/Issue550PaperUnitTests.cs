@@ -1,7 +1,6 @@
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Printing;
 using Zero.Modules.Documents;
-using Zero.Modules.Orders;
 using Zero.Modules.Patients;
 
 namespace Zero.Api.Tests.Documents;
@@ -107,8 +106,8 @@ public sealed class Issue550PaperUnitTests
     [Trait("Req", "REQ-403-2")]
     public void PS47_the_width_of_the_slip_text_is_unchanged_by_the_shared_component()
     {
-        Assert.Equal(1 + 2 + 1 + 2, PrescriptionSlipComposer.HalfWidths("A字ｱ—"));
-        Assert.Equal(0, PrescriptionSlipComposer.HalfWidths(""));
+        Assert.Equal(1 + 2 + 1 + 2, Zero.Modules.Orders.PrescriptionSlipComposer.HalfWidths("A字ｱ—"));
+        Assert.Equal(0, Zero.Modules.Orders.PrescriptionSlipComposer.HalfWidths(""));
     }
 
     // ---------- 見直しの時期（6.10） ----------
