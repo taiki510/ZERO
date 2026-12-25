@@ -512,14 +512,14 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 
 1. 記録の行を読む（見えなければ 404）。本文の `patientId`・`encounterId` が記録の患者・受付と違えば 409 `record-context-mismatch`（REQ-301 の1、NFR-027 の3。別のタブ・別の患者の画面からの確定を止める）。
 2. `IEncounterProgress.LockAsync(受付)` で受付の行をロックする。
-3. 同じ `requestId` で既に確定した版があれば（同じ職員）：同じ記録で、版の `finalized_from_revision` が `expectedRevision` と同じなら、その版を 200 で返す（何も足さない）。違えば 409 `request-id-reused`（6.0 の「ロックの後に確かめる」）。
-4. 下書きの行を `FOR UPDATE` で読む。下書きの `author` が今の職員でなければ 403 `not-draft-author`（NFR-012 の3、REQ-320 の1。拒否の記録を残す）。既に確定していれば 409 `draft-already-finalized`。`revision` が `expectedRevision` と違えば 409 `draft-revision-conflict`（医師が画面で見た内容と違う内容を確定させない。NFR-022）。4欄がすべて空なら 400。`clinical_at` の日付（`Asia/Tokyo`）が受付の診療日と違えば 400 `clinical-at-outside-service-date`（7.2）。
+3. 同じ `requestId` で既に確定した版があれば（同じ職員）：同じ記録で、本文の `versionNumber`・`attemptNumber` がその版を確定した下書きと同じ、版の `finalized_from_revision` が `expectedRevision` と同じなら、その版を 200 で返す（何も足さない）。1つでも違えば 409 `request-id-reused`（6.0 の「ロックの後に確かめる」）。
+4. 本文の `versionNumber`・`attemptNumber` の下書きの行を `FOR UPDATE` で読む（なければ 409 `draft-not-found`）。**最新の下書きではなく、画面が見ていた下書きを読む**（#1183。`revision` は版・試みごとに1から数えるので、`revision` だけを比べると、別の画面で確定・破棄した後に始まった別の下書きと番号が偶然そろい、見ていない中身が確定する。HZ-104）。確かめる順は、下書きの書き手、確定・破棄の状態、`revision` とし、最新の下書きの番号や中身は返さない。下書きの `author` が今の職員でなければ 403 `not-draft-author`（NFR-012 の3、REQ-320 の1。拒否の記録を残す）。既に確定していれば 409 `draft-already-finalized`。`revision` が `expectedRevision` と違えば 409 `draft-revision-conflict`（医師が画面で見た内容と違う内容を確定させない。NFR-022）。4欄がすべて空なら 400。`clinical_at` の日付（`Asia/Tokyo`）が受付の診療日と違えば 400 `clinical-at-outside-service-date`（7.2）。
 5. `IPatientDirectory.GetCurrentDemographicsVersionAsync(患者)` で患者の版の番号を読む。
 6. `record_version` に版を足し（`finalized_from_revision` に下書きの `revision` を入れる）、下書きの `finalized_version_id` を入れる。
 7. `IEncounterProgress.RecordFinalizedAsync(ロック, 版の ID)`（記録の種類が医師の SOAP のとき）。
 8. 監査（`record.finalized`、受付の側は `reception.status_changed`）を積み、コミットする。
 
-「結果が分からない」（503 `commit-outcome-unknown`）のときは、画面は同じ `requestId`・同じ `expectedRevision` で送り直す（ADR-0012）。1回目が保存されていれば手順3で同じ版が返る。
+「結果が分からない」（503 `commit-outcome-unknown`）のときは、画面は同じ `requestId`・同じ `versionNumber`・`attemptNumber`・同じ `expectedRevision` で送り直す（ADR-0012）。1回目が保存されていれば手順3で同じ版が返る。
 
 > #421（ADR-0036）で足す：手順4の後に、医師の SOAP なら同じ受付の確定も破棄もしていない処方の下書きを `IEncounterOpenOrderDrafts`（Records が定め、Orders が実装）で数え、1件でもあれば 409 `open-prescription-drafts`。あわせて、`examination_finished` 以降の受付には処方を作らせない（409 `encounter-examination-finished`。記録の確定の後に下書きができて漏れるのを防ぐ）。受付の取消（6.4）は処方があっても拒む（`IEncounterRecordPresence` を Records と Orders の複数の実装にする）。細部は `docs/specs/prescriptions.md` 3.3・6.5。
 
@@ -531,7 +531,7 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
   3. 取消の受付なら 409 `encounter-cancelled`。
   4. 同じ職員の、同じ受付・同じ種類の確定していない記録があれば 409 `open-draft-exists`（その記録の ID を返す。二度押しや別のタブで記録が2つにならないように）。
   5. 記録の行と版1の下書きを足す。`clinical_at` には受付時刻を入れる。受付の状態は変えない（診察の開始は 7.1 の操作）。
-- 保存 `PUT /api/records/{recordId}/draft`：受付のロックは取らない（受付の状態を変えないため）。下書きの行を `FOR UPDATE` で読み、記録の患者・受付と本文を照らし、作成者を確かめ（違えば 403 `not-draft-author`）、`revision` を比べ（違えば 409 `draft-revision-conflict`。今の `revision` と保存した時刻だけを返す）、内容を書いて `revision` を1つ増やす。`clinicalAt` の日付が受付の診療日（`IEncounterDirectory.GetAsync`。受付の行は変わらないのでロックは要らない）と違っても、保存は受け付け、応答の `clinicalAtOutsideServiceDate` を true にする（止めるのは確定だけ。6.2 の手順4、7.2）。保存でも止めると、医師が日付を誤ったまま書き続けたとき、自動の保存（14.6）が本文ごと拒まれ、自動ロックの前の保存も失敗して入力を失うため（PR #251 の code の推奨1）。
+- 保存 `PUT /api/records/{recordId}/draft`：受付のロックは取らない（受付の状態を変えないため）。記録の患者・受付と本文を照らし、本文の `versionNumber`・`attemptNumber` の下書きの行を `FOR UPDATE` で読み（最新の下書きではない。6.2 の手順4と同じ。#1183。なければ 409 `draft-not-found`）、作成者を確かめ（違えば 403 `not-draft-author`）、その下書きが確定済みなら 409 `draft-already-finalized`・破棄済みなら 409 `draft-discarded` で断り、`revision` を比べ（違えば 409 `draft-revision-conflict`。今の `revision` と保存した時刻だけを返す）、内容を書いて `revision` を1つ増やす。`clinicalAt` の日付が受付の診療日（`IEncounterDirectory.GetAsync`。受付の行は変わらないのでロックは要らない）と違っても、保存は受け付け、応答の `clinicalAtOutsideServiceDate` を true にする（止めるのは確定だけ。6.2 の手順4、7.2）。保存でも止めると、医師が日付を誤ったまま書き続けたとき、自動の保存（14.6）が本文ごと拒まれ、自動ロックの前の保存も失敗して入力を失うため（PR #251 の code の推奨1）。
 
 ### 6.4 受付の取消（#244）
 
@@ -604,8 +604,8 @@ UPDATE を与える表のうち、行が誰の・どの記録のものかを決�
 | --- | --- | --- |
 | `POST /api/encounters/{encounterId}/records` | `record.physician.write` | 本文：`requestId`、`patientId`、`recordType`（`physician_soap`）。201 で `recordId`・`revision`。同じ `requestId` の送り直しで中身が同じなら 200（新しく作らない）、違えば 409 `request-id-reused`。6.3 |
 | `GET /api/encounters/{encounterId}/records` | `record.physician.write.view` | 受付の記録の一覧と中身：確定した版（全員分）と、自分の下書き（他人の下書きは「下書きあり（書き手）」だけを示し中身を返さない。REQ-302 の4）。項目は下の表。患者の情報を返すので、読む前に `IPatientAccessAudit.OpenAsync(患者, 受付が今日か, accessReason)` を呼ぶ |
-| `PUT /api/records/{recordId}/draft` | `record.physician.write` | 本文：`patientId`、`encounterId`、`expectedRevision`、`subjective`、`objective`、`assessment`、`plan`、`clinicalAt`。200 で `revision`・`lastDraftedAt`・`clinicalAtOutsideServiceDate`（`clinicalAt` の日付が受付の診療日と違えば true。保存は受け付ける）。内容は返さない。6.3 |
-| `POST /api/records/{recordId}/finalize` | `record.physician.write` | 本文：`requestId`、`patientId`、`encounterId`、`expectedRevision`。200 で版の ID・版の番号・確定日時・受付の状態。6.2 |
+| `PUT /api/records/{recordId}/draft` | `record.physician.write` | 本文：`patientId`、`encounterId`、`versionNumber`・`attemptNumber`（見ていた下書きの番号。必須で、ない・範囲の外なら 400。#1183）、`expectedRevision`、`subjective`、`objective`、`assessment`、`plan`、`clinicalAt`。200 で `revision`・`lastDraftedAt`・`clinicalAtOutsideServiceDate`（`clinicalAt` の日付が受付の診療日と違えば true。保存は受け付ける）。内容は返さない。6.3 |
+| `POST /api/records/{recordId}/finalize` | `record.physician.write` | 本文：`requestId`、`patientId`、`encounterId`、`versionNumber`・`attemptNumber`（確かめの窓に出した下書きの番号。必須。#1183）、`expectedRevision`。200 で版の ID・版の番号・確定日時・受付の状態。6.2 |
 
 `GET /api/encounters/{encounterId}/records` の応答の項目（`encounterId`・`patientId` と、次の3つの配列。並びはどれも記録の作成順）：
 
@@ -873,7 +873,7 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 - 取消と記録の作成を同時に送っても、「記録のある取消の受付」ができない（どちらかが先に終わり、後の方が 409。HZ-105、6.4）。
 - `clinicalAt` の日付が受付の診療日と違う保存は 200 で内容が残り、応答と `myDrafts` の `clinicalAtOutsideServiceDate` が true。その下書きの確定は 400 `clinical-at-outside-service-date` で、版を足さず受付の状態も変えない。日付を直して保存すると false に戻り、確定できる。
 - 記録の作成を同じ `requestId` で送り直すと、1回目の記録が 200 で返り（409 `open-draft-exists` にならない）、記録は1つのまま。同じ `requestId` で別の受付に送ると 409 `request-id-reused`。違う `requestId` で同じ受付に2つ目を作ろうとすると 409 `open-draft-exists`。
-- 確定した版の `finalized_from_revision` が、確定したときの下書きの `revision` と同じ。同じ `requestId` の送り直しで、`expectedRevision` が版の `finalized_from_revision` と違えば 409 `request-id-reused`。
+- 確定した版の `finalized_from_revision` が、確定したときの下書きの `revision` と同じ。同じ `requestId` の送り直しで、`versionNumber`・`attemptNumber` が確定した下書きと違うか、`expectedRevision` が版の `finalized_from_revision` と違えば 409 `request-id-reused`。
 - 全部空の確定が 400、空白だけの欄は空とみなす。DB の CHECK も、所有者の接続で全部空の行を入れて拒まれることで確かめる。
 - `GET /api/encounters/{id}/records`：2人の医師が同じ受付に書いたとき、各医師の応答の `myDrafts` に自分の下書きの中身だけがあり、`otherDrafts` に相手の書き手の名前だけがある（相手の4欄の文字が応答の本文のどこにも出ない）。確定した版は両方の医師に `finalizedVersions` で返る。
 
@@ -1151,10 +1151,13 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
   - ［下書きを保存する］も置く（自動の保存を待たずに今すぐ保存したいとき）。近道のキーは付けない（Ctrl+S はブラウザの「ページを保存」と重なる。UI-7-7）。
   - 保存の状態を、ボタンの横に文字で残す：「保存していない変更があります」「保存しています…」「保存しました（10:31）」「保存できませんでした（下を見てください）」。数秒で消える知らせにしない（UI-4-7）。
   - **最初の保存**：この受付に自分の記録がないときは、最初の保存で記録を作り（`POST /api/encounters/{id}/records`）、続けて下書きを保存する（`PUT /api/records/{id}/draft`）。画面を開いただけ・診察を始めただけでは記録を作らない（記録を作ると受付を取り消せなくなる。6.4、13節の3）。作成の `requestId` は画面を開くたびに作る。409 `open-draft-exists`（別のタブ・別の端末で、自分が同じ受付の記録を書き始めていた）なら、その記録を読み、下の `draft-revision-conflict` と同じ並べる表示にする。
-  - 保存の要求には、必ずこの画面の `patientId`・`encounterId` と、読んだときの `revision`（`expectedRevision`）を入れる（7.2）。
+  - 保存の要求には、必ずこの画面の `patientId`・`encounterId` と、読んだ下書きの `versionNumber`・`attemptNumber`・`revision`（`expectedRevision`）を入れる（7.2。#1183）。画面が「最新の下書き」を推し量って番号を入れ直さない（record-corrections.md の RC-2）。
 - **他の医師の下書きがあるとき**（REQ-302 の4、NFR-012 の3）：`GET /api/encounters/{id}/records` が「下書きあり（書き手）」を返したら、4欄の上に「この受付には、架空 二郎 医師の下書き（未確定）があります。中身は書いた医師だけが見られます。あなたが書くと、別の記録になります」と出す。自分の記録は書ける（6.3 は同じ職員の記録だけを1つに限る）。比べた案：他の医師の下書きがあれば書かせない。担当の交代で書く必要がある医師を止め、止める根拠の要求もないため採らない。代わりに、同じ受付に2人の記録ができることを書く前に知らせる。
 - **確定した記録の表示**：この受付の確定した記録（全員分）を、4欄の下に確定の順に、「記録1　確定（確定：架空 一郎 2026/12/04 10:40）　診療の日時 09:02」と4欄の中身で出す（読むだけ）。自分の記録を確定した後、同じ受付にもう1件書く必要があるとき（書き忘れ）は、確定した記録の下の［この受付に新しい記録を書く］で、新しい記録の下書きを始める。M2.5 には訂正（REQ-321）がないので、確定した記録を直す操作は置かず、［この受付に新しい記録を書く］の近くに「確定した記録は直せません（訂正はまだ使えません）。書き足すことは新しい記録として残ります」と書く。新しい記録は訂正ではなく、元の記録に「訂正あり」と出さない（ui-guidelines 4節の訂正の形を使わない）。
-- **409 `draft-revision-conflict`**（UI-6-7。書き手本人しか保存できないので、相手は常に「自分の別の画面」）：「この下書きは、別の画面であなたが 10:35 に保存しています。この画面の入力は、まだ保存されていません」と出し、`GET /api/encounters/{id}/records` で読んだ保存済みの内容と、この画面の入力を左右に並べる。選ぶ操作は2つ：［この画面の入力で保存する］（読み直した `revision` で保存し直す）と［保存されている内容に切り替える］（この画面の入力を捨てる。中くらいの確かめ「この画面の入力を捨てます」を出す。ui-guidelines 5節の中くらい）。選ぶまで自動の保存を止める。
+- **409 `draft-revision-conflict`**（UI-6-7。書き手本人しか保存できないので、相手は常に「自分の別の画面」）：「この下書きは、別の画面であなたが 10:35 に保存しています。この画面の入力は、まだ保存されていません」と出し、`GET /api/encounters/{id}/records` で読んだ保存済みの内容と、この画面の入力を左右に並べる。選ぶ操作は2つ：［この画面の入力で保存する］（読み直した `revision` で保存し直す）と［保存されている内容に切り替える］（この画面の入力を捨てる。中くらいの確かめ「この画面の入力を捨てます」を出す。ui-guidelines 5節の中くらい）。選ぶまで自動の保存を止める。読み直した下書きの版・試みが、この画面で書いていたものと違うときは、並べて選ばせず、次の「書いていた下書きが別の画面で終わっていたとき」と同じ扱いにする（別の下書きを、この画面の入力で上書きさせない）。
+- **書いていた下書きが別の画面で終わっていたとき**（409 `draft-already-finalized`・`draft-discarded`・`draft-not-found`。#1183、HZ-104）：書いていた下書きが確定・破棄された（見つからない）ことを知らせ、読み直した記録に切り替える。別の下書きが始まっていれば、続けて「今は訂正の下書き（第N版）を開いています。内容を確かめてください。」（初版なら「今は別の下書きを開いています。」）と書く。
+  - 保存していなかった入力（この画面で変えた欄、足した引用、訂正の理由、診療の日時）は、別の下書きの欄に入れず、記録の面の知らせの下に「保存できなかった入力（下書きに書いたもの）です。どの下書きにも入っていません。要る文は写してください。」として読むだけで残す。変えていない欄は、確定・破棄された下書きに入っているので出さない。長いときはその区画の中だけがスクロールする。
+  - 消すのは［保存できなかった入力を消す］と確かめの窓だけ。残っている間に患者を切り替える・受付一覧に戻るときは、離れる前の知らせ（UI-3-8）に「保存できなかった入力が、記録の面に残っています。」を出す。
 - **409 `record-context-mismatch`**（REQ-301 の1、NFR-027 の3）：「この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください」と出し、4欄を読むだけにして入力を残す（写し取って使えるように、選択とコピーはできるようにする）。自動の保存を止める。画面の側で患者を推し量って保存し直す操作は置かない（7節：409 の本文は、行が属する患者を返さない）。
 - **403 `not-draft-author`**：「この下書きは別の利用者のものなので、保存・確定できません」と出し、4欄を読むだけにする。それ以外の 403 は UI-6-6 のとおりセッションを問い直す（ロック中ならロック画面へ）。
 - **自動ロック・ロック**：画面が作り直される前に入力を下書きとして保存する（UI-6-3）。自動の保存（入力が止まって3秒）があるので、失いうるのは最後の数秒の入力だけ。ロックの直前に保存できなかったとき（通信の失敗）は、ロックを解いた後に失ったことを知らせる手段がこの版ではない（14.13 の U4）。
@@ -1183,11 +1186,11 @@ HZ-107 には、同じ日・同じ診療科の2つ目の受付を送ると、照
 - 4欄がすべて空（空白だけを含む）のときは、［内容を確かめて確定する］を押せなくし、ボタンの近くに「4つの欄がすべて空のため、確定できません」と出す（REQ-303 の1、UI-5-7）。空の欄があっても確定は止めない。ダイアログでは空の欄を「（空）」と出す。
 - ダイアログには、対象の患者（患者ID・氏名・カナ・生年月日・性別）、受付、診療の日時、4欄の全文を出す（UI-5-1、NFR-022 の1）。4欄が長いときはダイアログの中身だけがスクロールし、患者と受付の行と［やめる］［確定する］は、1366×768 でも常に見える位置に留める。
 - 最初のフォーカスは見出し（確かめる内容）。Enter 1回では確定しない（UI-5-4）。Tab で 4欄の区画（矢印・PageDown・End で最後まで送れる。UI-7-1）→［やめる］→［確定する］。Esc で閉じ（＝やめる）、［内容を確かめて確定する］にフォーカスを戻す（UI-7-6）。ダイアログを開いている間は、後ろの4欄を書き換えられない。
-- 確定の要求：`requestId`（ダイアログを開くたびに作る）、`patientId`、`encounterId`、`expectedRevision`。送信の間は［確定する］を押せなくし、「確定しています…」と出す（UI-5-6）。
+- 確定の要求：`requestId`（ダイアログを開くたびに作る）、`patientId`、`encounterId`、`versionNumber`、`attemptNumber`、`expectedRevision`。版・試み・`revision` は、ダイアログを開いたときの対象に持たせた値で、送る時点の「今の下書き」から取り直さない（#1183）。送信の間は［確定する］を押せなくし、「確定しています…」と出す（UI-5-6）。
 - **確定できたとき**：ダイアログを閉じ、見出しを「記録：確定（確定：架空 一郎 2026/12/04 10:40）」、受付の状態を応答の値（「診察終了」）に変え、4欄を読むだけにする。画面の上に「確定しました（10:40）。受付の状態：診察終了」を残し、フォーカスを［受付一覧に戻る］に置く（次の患者へ移る流れのため）。
 - **409 `draft-revision-conflict`**（ダイアログを開いた後に、別の画面で自分が保存した）：確定せずに「確かめている間に、別の画面でこの下書きが保存されました（10:41）。最新の内容で確かめ直してください」と出し、ダイアログを閉じて 14.6 の並べる表示に移る（UI-5-2）。
-- **409 `draft-already-finalized`**：「この記録は、既に確定されています（別の画面で確定した可能性があります）」と出し、記録を読み直して確定した版を出す。
-- **結果が分からない失敗**（応答が届かない、503 `commit-outcome-unknown`。6.2 の最後）：「確定できたかどうか確かめられませんでした。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には確定しません）」と出す。ダイアログは閉じず、［確定されたか確かめる］と［やめる］だけを出し、後ろの4欄も書き換えられないままにする。［確定されたか確かめる］は同じ `requestId`・同じ `expectedRevision` で送り直す（ADR-0012）。内容を直して確定する経路を作らない。［やめる］で閉じたときも4欄は読むだけのままにし、画面の上に「確定できたかどうか分かっていません。［確定されたか確かめる］を押してください」と、同じ操作を残す。
+- **409 `draft-already-finalized`**：「この記録は、既に確定されています（別の画面で確定した可能性があります）」と出し、ダイアログを閉じ、記録を読み直して確定した版を出す。訂正の下書きが別の画面で始まっていれば、その下書きを開いたことも知らせに書く（14.6 の「書いていた下書きが別の画面で終わっていたとき」。409 `draft-discarded`・`draft-not-found` も同じ）。
+- **結果が分からない失敗**（応答が届かない、503 `commit-outcome-unknown`。6.2 の最後）：「確定できたかどうか確かめられませんでした。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には確定しません）」と出す。ダイアログは閉じず、［確定されたか確かめる］と［やめる］だけを出し、後ろの4欄も書き換えられないままにする。［確定されたか確かめる］は同じ `requestId`・同じ `versionNumber`・`attemptNumber`・同じ `expectedRevision` で送り直す（ADR-0012）。内容を直して確定する経路を作らない。［やめる］で閉じたときも4欄は読むだけのままにし、画面の上に「確定できたかどうか分かっていません。［確定されたか確かめる］を押してください」と、同じ操作を残す。
 - **400（4欄がすべて空）**：画面で止めているので通常は起きない。起きたら「4つの欄がすべて空のため、確定できませんでした」。
 - **診療の日時の日付が受付の日と違うとき**：［内容を確かめて確定する］を押せなくし、ボタンの近くに「診療の日時が受付の日と違うため、確定できません（上の注意を見てください）」と出す（14.6 の注意と同じ条件。UI-5-7）。
 - **400 `clinical-at-outside-service-date`**（画面で止めているので通常は起きない。別の画面で日付を直した、など）：確定せずにダイアログを閉じ、14.6 の診療の日時の欄の近くに「診療の日時が受付の日と違うため、確定できませんでした。日付を直してから確定してください」と出し、フォーカスを［直す］に置く。4欄の入力はそのまま残す。

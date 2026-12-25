@@ -857,7 +857,8 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
             const x = rec(a)
             return {
               ...addendumEntry(x),
-              attemptNumber: typeof x.attemptNumber === 'number' ? num(x.attemptNumber, '試みの番号') : 1,
+              // 自分の下書きの行には必ず入る。保存・確定で送る番号なので、ないときに推し量らず読めない応答とする（#1183）。確定した版の行にはない（使わない）。
+              attemptNumber: x.status === 'draft' || x.attemptNumber !== undefined ? num(x.attemptNumber, '試みの番号') : 1,
               revision: typeof x.revision === 'number' ? num(x.revision, '下書きの版') : null,
               correctionReason: typeof x.correctionReason === 'string' ? x.correctionReason : null,
             }
