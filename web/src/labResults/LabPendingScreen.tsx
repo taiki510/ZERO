@@ -502,7 +502,7 @@ function Remaining({ n, children }: { n: UnlinkNotice; children?: (x: RemainingA
         <span key={x.reportId} className={styles.noticeLine}>
           <RemainingLine r={x} subject="取り消した結果">
             {remainingState(x)}。{x.toldPatient === true && <strong>患者に伝えた記録があります。</strong>}
-            {x.concernsMe === false && 'この報告への対応は、あなたの記録では変わりません。'}
+            {x.concernsMe === false && 'この報告への対応は、今は、あなたの記録では変わりません。'}
           </RemainingLine>
           {children?.(x)}
         </span>
@@ -551,7 +551,7 @@ function NoticeList({
                   )}
                 </Remaining>
                 {n.remaining.length > 0 && (
-                  <span>採り直した正しい検体のこともあります。結果を開いて確かめ、この患者の検体でなければ、［結び付けを確かめる］から取り消してください。{n.remaining.some((x) => x.concernsMe === true) && 'まだ判断できないときは、記録せずに残してください。残している間、担当は対応済みにできません。'}</span>
+                  <span>採り直した正しい検体のこともあります。結果を開いて確かめ、この患者の検体でなければ、［結び付けを確かめる］から取り消してください。{n.remaining.some((x) => x.concernsMe === true) && 'まだ判断できないときは、記録せずに残してください。担当が対応済みにできないのは、この結果に関わる医師の誰かが記録するまでです。ほかの医師が記録すると、あなたが残していても、対応済みにできるようになります。'}</span>
                 )}
                 <span>{toldText(n, belowText)}訂正の連絡が要るかを判断してください。</span>
                 <span className={styles.noticeActs}>

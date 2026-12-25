@@ -386,6 +386,23 @@ describe('HZ-528・LI-V24：医師への取消の知らせと、確かめたと�
     expect(d.textContent).not.toContain('下の報告')
   })
 
+  // #1169（PR #1204 のコード M1・画面 U1）。止めは、関わる医師の1人が記録すれば外れ、ほかの関わる医師の知らせは残る。応答からは、もう外れたかが分からない
+  it('HZ-546・HZ-572：自分が残していても、ほかの関わる医師が記録すれば担当が対応済みにできることを書き、「残している間は止まる」と言い切らない。自分が関わらない報告は、「今は」自分の記録では変わらないと書く', async () => {
+    const { el, dialog } = await showNotice(notice({ basis: 'remaining-report', remaining: [remaining(1, mine), remaining(2)] }))
+    expectInOrder(squeeze(el.textContent), [
+      '［結び付けを確かめる］から取り消してください。',
+      'まだ判断できないときは、記録せずに残してください。',
+      '担当が対応済みにできないのは、この結果に関わる医師の誰かが記録するまでです。',
+      'ほかの医師が記録すると、あなたが残していても、対応済みにできるようになります。',
+    ])
+    expect(squeeze(el.textContent)).not.toContain('残している間')
+    const region = within(await dialog()).getByRole('region', { name: '確かめる知らせ' })
+    for (const place of [el, region]) {
+      expect(squeeze(place.textContent).split('この報告への対応は、今は、あなたの記録では変わりません。')).toHaveLength(2) // SPC-7302 の1件だけ
+      expect(squeeze(place.textContent)).not.toContain('この報告への対応は、あなたの記録では')
+    }
+  })
+
   it('残っている報告を1件ずつ、状態の3つの文で出し、押すとその患者のその報告を開く。［確かめたと記録する］は同じ行に置かない', async () => {
     const { el, opened, dialog } = await showNotice(notice({
       basis: 'remaining-report',
