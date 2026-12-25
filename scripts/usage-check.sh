@@ -160,7 +160,9 @@ info="$(jq -R -c 'fromjson? | select(type == "object" and .type == "rate_limit_e
 if [[ -z "$info" ]]; then
   if (( probe_status != 0 )); then
     head -c 500 "$work/err.txt" >&2
-    unknown "問い合わせが失敗した（終了コード ${probe_status}）"
+    # 中継プログラムの失敗の行（パスや秘密は含まない）は理由にも入れ、標準エラーを捨てる呼び出し元でも残るようにする（#1224）
+    transport="$(LC_ALL=C grep -a -o -E '^Claude transport failed [][A-Za-z0-9_ (),:.<>-]{1,200}$' "$work/err.txt" | tail -n 1)"
+    unknown "問い合わせが失敗した（終了コード ${probe_status}${transport:+。${transport}}）"
   fi
   unknown "出力に使用量の行（rate_limit_event）がない"
 fi
