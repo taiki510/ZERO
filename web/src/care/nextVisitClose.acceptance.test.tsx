@@ -1,6 +1,6 @@
 // #561（M5-07「次回の目安」による抽出、リスクA）：作業を閉じる窓（K6）の受入試験。実装より先に、実装者とは別に qa が書いた（実装前の受入テスト）。
 // 確かめるもの：【画面の設計】第1版の 4.1・4.3、第2版の 4.2（1段落目 1〜5・2段落目 ア〜エ）、確かめの推奨 R1・R3・R7・R8・R9。
-// 4.2 の文が実際の抽出と合うかは tests/Zero.Api.Tests/CareSupport/Issue561CloseTextTests.cs、窓が画面に収まるか（V-51）は web/e2e/next-visit-follow-up.e2e.ts。
+// 4.2 の文が実際の抽出と合うかは tests/Zero.Api.Tests/CareSupport/Issue561ScreenTextTests.cs、窓が画面に収まるか（V-51）は web/e2e/next-visit-follow-up.e2e.ts。
 // 作業は 11/19（日本時間）に作り、最後の抽出は 11/27、サーバーの今日は 11/28。推測した点（P1〜P4）は nextVisitKit.test.tsx の頭。
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
