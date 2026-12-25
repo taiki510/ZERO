@@ -1,5 +1,5 @@
 // 下書きの破棄と、その後の書き直しの細かい分かれ（#1173、HZ-110）。受入テスト discardRewrite.acceptance.test.tsx が見ていない場面を確かめる：
-// 破棄できたか分からないまま読み直しも失敗したときの、訂正・書き直し・引用のある下書き／確定した記録がある受付／別の画面での確定／破棄の途中の保存。
+// 破棄できたか分からないまま読み直しも失敗したときの、訂正・書き直し・引用のある下書き／確定した記録がある受付／別の画面での確定・作成／続けての破棄／破棄の途中の保存。
 // 架空の患者だけを使う。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -51,6 +51,8 @@ class FakeServer {
   saveOld: Handler = () => problem(409, 'draft-discarded')
   /** 次の一覧の読みを1回だけ失敗させる。 */
   failNextList = false
+  /** あれば、これが終わるまで一覧を返さない。 */
+  listGate: Promise<void> | null = null
 
   constructor(myDrafts: Record<string, unknown>[], finalizedVersions: Record<string, unknown>[] = []) {
     this.myDrafts = myDrafts
@@ -75,6 +77,7 @@ class FakeServer {
         this.failNextList = false
         return problem(500, 'internal-error')
       }
+      if (this.listGate !== null) await this.listGate
       return json({ encounterId: 'e-1', patientId: 'p-1', finalizedVersions: this.finalizedVersions, myDrafts: this.myDrafts, otherDrafts: [] })
     }
     if (url === '/api/encounters/e-1/records') return this.create()
@@ -206,6 +209,46 @@ describe('#1173 破棄の応答が分からず、読み直して分かったこ�
     expect(await screen.findByText(/破棄できませんでした/)).toBeTruthy()
     expect(screen.queryByText(/下書きを破棄しました/)).toBeNull()
     expect(subjective().value).toBe('保存の前の入力')
+  })
+})
+
+describe('#1173 破棄の後の読み直しに、別の画面で作った自分の下書きがあるとき', () => {
+  it.each(['何も書かない', '待つ間に書く'] as const)('%s：書いていなければその下書きを開き、書いていれば書いた文を消さない', async (how) => {
+    const server = new FakeServer([draft()])
+    await open(server)
+    let release = () => {}
+    server.listGate = new Promise((resolve) => {
+      release = resolve
+    })
+    server.discard = () => {
+      server.myDrafts = [draft({ recordId: 'r-3', subjective: '別の画面で書いた訴え' })]
+      return json({ recordId: 'r-1', versionNumber: 1, discardedAt: '2026-12-04T01:35:00Z' })
+    }
+    submitDiscard(await openDiscardDialog())
+    await settle()
+    expect(subjective().value).toBe('')
+    if (how === '待つ間に書く') write('待つ間に書いた文')
+    release()
+    await settle()
+    expect(subjective().value).toBe(how === '待つ間に書く' ? '待つ間に書いた文' : '別の画面で書いた訴え')
+  })
+})
+
+describe('#1173 破棄を続けて行うとき', () => {
+  it('2つ目の破棄ができなかったとき、1つ目の「破棄しました」を並べて出さない', async () => {
+    const server = new FakeServer([draft()])
+    await open(server)
+    server.discard = () => {
+      server.myDrafts = [draft({ revision: 9, subjective: '残っている下書き' })]
+      return json({ recordId: 'r-1', versionNumber: 1, discardedAt: '2026-12-04T01:35:00Z' })
+    }
+    submitDiscard(await openDiscardDialog())
+    expect(await screen.findByText(/下書きを破棄しました/)).toBeTruthy()
+    await settle()
+    server.discard = () => problem(503, 'commit-outcome-unknown')
+    submitDiscard(await openDiscardDialog())
+    expect(await screen.findByText(/破棄できませんでした/)).toBeTruthy()
+    expect(screen.queryByText(/下書きを破棄しました/)).toBeNull()
   })
 })
 

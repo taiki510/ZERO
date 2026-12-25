@@ -1227,7 +1227,6 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     const time = at === null ? '' : `（${formatTime(at)}）`
     setDiscardOpen(null)
     setComposingNew(false)
-    setMessage(null)
     setFinalizedNotice(
       card.versionNumber > 1
         ? `訂正の下書きを破棄しました${time}。記録は第${card.versionNumber - 1}版のままです。`
@@ -1258,6 +1257,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     while (saving.current !== null) await saving.current
     const card = draftRef.current ?? d
     if (card.recordId === null) return
+    // 前の知らせを残すと、「破棄しました」（前の下書き）と「破棄できませんでした」（この下書き）が並ぶ（確定・訂正の操作と同じく先に消す）
+    setMessage(null)
+    setFinalizedNotice(null)
     setDiscardOpen({ sending: true, error: null })
     // 破棄の結果が分かるまで、保存（自動の保存・画面を離れる前の保存）を待たせる。待った保存は、替わった後の下書きを読む（#1173）。
     let release = () => {}
