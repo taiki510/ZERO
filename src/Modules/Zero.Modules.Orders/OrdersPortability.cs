@@ -126,6 +126,15 @@ public static class OrdersPortability
         services.AddScoped<IPortablePrescriptionCheck, PortablePrescriptionCheck>();
         services.AddScoped<IPortableDiseaseCheck, PortableDiseaseCheck>();
         services.AddScoped<IPortableLabOrderCheck, PortableLabOrderCheck>(); // 会計連携の検査の明細の確かめ（billing-medical-data.md 12.10。#543）
+
+        // 文書の取り込みが、差し込んだ検査結果・病名・処方と、様式の欄の検査の項目を照らす（documents.md 11節、#550）。
+        services.AddScoped<IPrescriptionSlipState, PrescriptionSlipState>();
+        services.AddScoped<PrescriptionStore>();
+        services.AddScoped<DiseaseStore>();
+        services.AddScoped<LabResultStore>();
+        services.AddScoped<IQuotableOrders, QuotableOrders>();
+        services.AddScoped<ILabItemCatalog, LabItemCatalog>();
+        services.AddScoped<IPortableLabValueCheck, PortableLabValueCheck>();
         return services;
     }
 

@@ -1,4 +1,6 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Zero.Kernel;
 using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Portability;
@@ -17,6 +19,12 @@ public static class ReceptionPortability
         services.AddScoped<ITenantPortableSection, ReceptionPortableSection>();
         services.AddScoped<IPortableEncounterCheck, PortableEncounterCheck>();
         services.AddScoped<IPortableDepartmentCheck, PortableDepartmentCheck>();
+
+        // 文書の取り込みが使う Orders の読みの口（処方を出した日）が、受付の診療日を読む（documents.md 11節、#550）。
+        services.AddTenantScopedDbContext<ReceptionDbContext>(
+            npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", ReceptionModule.Schema),
+            options => options.UseSnakeCaseNamingConvention());
+        services.AddScoped<IEncounterDirectory, EncounterStore>();
         return services;
     }
 }

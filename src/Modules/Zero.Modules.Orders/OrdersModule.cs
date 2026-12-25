@@ -153,12 +153,25 @@ public static class OrdersModule
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<NutritionRequestStore>());
         services.AddScoped<IPatientTimelineSource, NutritionRequestTimelineSource>(); // 時系列の依頼の行（#752、7.7節）
         services.AddScoped<IQuotableLabValues, QuotableLabValues>(); // O欄への引用（#535、record-quotations.md 4.2）
+        services.AddScoped<IQuotableOrders, QuotableOrders>(); // 文書に写す病名・処方（#550、documents.md 4節）
+        services.AddScoped<ILabItemCatalog, LabItemCatalog>(); // 文書の様式の欄の対応を作るための、検査会社ごとの項目（同上）
+        services.AddScoped<IPortableLabValueCheck, PortableLabValueCheck>(); // 文書の差し込みの取り込みの照らし（documents.md 11節）
         services.AddScoped<INutritionRequestLinks, NutritionRequestLinks>(); // 栄養指導の記録の結び付け（#538、nutrition-records.md 4.2）
         services.AddScoped<IEncounterOpenWork, OrdersOpenWork>(); // 受付に残る指示の種類と件数（#545、reception-list-remaining.md 4.4・5.2）
         // 次回の目安（#539、docs/specs/next-visit-guide.md）：受付の取消の口（今の版が「記録」の目安がある。6.4節）。受付一覧の要約は上の OrderStatesOfEncounter がまとめて返す。
         services.AddScoped<NextVisitGuideStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<NextVisitGuideStore>());
         return services;
+    }
+
+    /// <summary>頼る公開の口が登録されているかを、起動のときに確かめる（登録がないと、知らせが黙って空になるため）。</summary>
+    public static void EnsureDependenciesRegistered(IServiceProviderIsService services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        if (!services.IsService(typeof(ILabResultDocumentUses)))
+        {
+            throw new InvalidOperationException($"オーダーのモジュールが頼る {nameof(ILabResultDocumentUses)} の実装が登録されていません（documents.md 4節）。");
+        }
     }
 
     /// <summary>処方とマスタの API を足す（/api の下に）。</summary>

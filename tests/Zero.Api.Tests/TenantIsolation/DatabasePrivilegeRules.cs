@@ -191,6 +191,28 @@ internal static class DatabasePrivilegeRules
             ["orders.prescription_slip_settlement"] = ["finalized", "retention"],
             ["orders.prescription_slip_waiver"] = ["finalized", "retention"],
 
+            // 文書（#550、docs/specs/documents.md 5.1節の表、ADR-0063。移行 20261225010000_InitialDocuments）。性格は 5.1節のとおりで、DELETE はどの表にも与えない。
+            // 様式の版とその中身は追記だけの確定版（様式は患者の記録ではないので、保存期間は付けない）。様式の今の値（documents.template）は UPDATE のある「その他」なので載せない。
+            ["documents.template_version"] = ["finalized"],
+            ["documents.template_field"] = ["finalized"],
+            ["documents.template_choice"] = ["finalized"],
+            ["documents.template_field_lab_item"] = ["finalized"],
+            // 文書と下書き・下書きの中身は保存期間あり。下書きの4表は書き換えるが消させない。文書（documents.document）は権限が SELECT・INSERT だけで、
+            // UPDATE がないことは起動時の確かめの一覧 DocumentsModule.AppendOnlyTables と DatabasePrivilegeManifest が確かめる。
+            ["documents.document"] = ["retention"],
+            ["documents.document_draft"] = ["retention"],
+            ["documents.draft_field"] = ["retention"],
+            ["documents.draft_choice"] = ["retention"],
+            ["documents.draft_source"] = ["retention"],
+            // 確定した版とその中身、下書きの破棄・文書の取消・知らせを確かめた記録は追記だけ（SELECT・INSERT だけ。所有者の書き換え・削除・TRUNCATE もトリガーが拒む）。
+            ["documents.document_version"] = ["finalized", "retention"],
+            ["documents.version_field"] = ["finalized", "retention"],
+            ["documents.version_choice"] = ["finalized", "retention"],
+            ["documents.version_source"] = ["finalized", "retention"],
+            ["documents.draft_discard"] = ["finalized", "retention"],
+            ["documents.document_cancellation"] = ["finalized", "retention"],
+            ["documents.document_notice_ack"] = ["finalized", "retention"],
+
             // 会計連携の台帳と患者の対応（#246、docs/specs/visit-flow.md 5.3節）。追記だけ（REQ-501 の4）。いまの対応は M3 で付け替える（UPDATE を足す）が消させない。
             ["billing_link.patient_link"] = ["finalized", "retention"],
             ["billing_link.patient_link_current"] = ["retention"],
@@ -397,6 +419,10 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     // 確定版の表（#533 の検査結果の結び付けと拒んだ取り込み）も同じ調べ方に載っていること。結び付けの患者を UPDATE で付け替える変更を止める。
     [InlineData("GRANT UPDATE (patient_id) ON orders.lab_result_link TO zero_app", "orders.lab_result_link：zero_app に UPDATE がある")]
     [InlineData("GRANT DELETE ON orders.lab_result_import_rejection TO zero_app_login", "orders.lab_result_import_rejection：zero_app_login に DELETE がある")]
+    // 確定版の表（#550 の文書の確定した版・様式の版・取消）も同じ調べ方に載っていること。
+    [InlineData("GRANT UPDATE (content_sha256) ON documents.document_version TO zero_app", "documents.document_version：zero_app に UPDATE がある")]
+    [InlineData("GRANT UPDATE ON documents.template_version TO zero_app", "documents.template_version：zero_app に UPDATE がある")]
+    [InlineData("GRANT DELETE ON documents.document_cancellation TO zero_app_login", "documents.document_cancellation：zero_app_login に DELETE がある")]
     public async Task NFR017_1_the_gate_check_catches_update_including_column_level_or_delete_on_an_audit_table(string breakIt, string expected)
     {
         await using var db = new TestDatabase();

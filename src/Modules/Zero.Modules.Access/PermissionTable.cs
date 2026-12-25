@@ -77,6 +77,8 @@ internal static class PermissionTable
         new(Operation.SpecimenSubmit, Operation.SpecimenSubmitView, O, O, X, O, X),
         new(Operation.BillingOperate, Operation.BillingOperateView, V, V, X, O, X),
         new(Operation.PrescriptionPrint, Operation.PrescriptionPrintView, O, D, X, O, X),
+        new(Operation.DocumentWrite, Operation.DocumentWriteView, O, X, X, X, X), // 文書の作成・確定（#550、documents.md 8節）
+        new(Operation.DocumentPrint, Operation.DocumentPrintView, O, O, X, O, X), // 文書の印刷・交付と一覧（同上）
         new(Operation.LabResultImport, Operation.LabResultImportView, O, O, X, O, X),
         new(Operation.LabResultConfirm, Operation.LabResultConfirmView, O, X, X, X, X),
         new(Operation.LabResultRespond, Operation.LabResultRespondView, O, O, O, O, X),
@@ -130,6 +132,7 @@ internal static class PhysicianOnlyOperations
         Operation.NutritionRequestConfirm, // 栄養指導の依頼の確定
         Operation.PhysicianRecordWrite, // 医師の記録の確定
         Operation.VerbalOrderConfirm, // 口頭指示の追認
+        Operation.DocumentWrite, // 文書の作成・確定・訂正・取消・破棄（#550、documents.md 8節）
     };
 
     public static bool Contains(Operation operation) => All.Contains(operation);
