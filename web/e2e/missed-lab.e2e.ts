@@ -9,6 +9,7 @@
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { loginByScreen, type DevUserId } from './support/devApp.ts'
+import { expectSeen, hiddenBecause } from './support/visible.ts'
 
 type Json = Record<string, unknown>
 
@@ -137,47 +138,6 @@ async function openLabTask(page: Page, user: DevUserId, server: Server): Promise
   await expect(page.getByRole('heading', { name: /検査の結果がない指示の対応/ })).toBeVisible()
 }
 
-// ---- 見えているか ----
-
-/** 要素の文字（文字のない入力の欄は枠）の全部が見えているか。見えていなければ、隠れているわけを返す。 */
-async function hiddenBecause(target: Locator): Promise<string | null> {
-  return target.evaluate((el) => {
-    const range = document.createRange()
-    range.selectNodeContents(el)
-    const boxes = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0)
-    if (boxes.length === 0 || el instanceof HTMLTextAreaElement || el instanceof HTMLButtonElement) boxes.push(el.getBoundingClientRect())
-    const clip = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
-    for (let n: Element | null = el; n !== null && n !== document.documentElement; n = n.parentElement) {
-      const style = getComputedStyle(n)
-      if (n === el || (style.overflowX === 'visible' && style.overflowY === 'visible')) continue
-      const r = n.getBoundingClientRect()
-      if (style.overflowX !== 'visible') {
-        clip.left = Math.max(clip.left, r.left)
-        clip.right = Math.min(clip.right, r.right)
-      }
-      if (style.overflowY !== 'visible') {
-        clip.top = Math.max(clip.top, r.top)
-        clip.bottom = Math.min(clip.bottom, r.bottom)
-      }
-    }
-    for (const b of boxes) {
-      if (b.left < clip.left - 1 || b.right > clip.right + 1 || b.top < clip.top - 1 || b.bottom > clip.bottom + 1) {
-        return `はみ出している（上${Math.round(b.top)} 下${Math.round(b.bottom)}、見える範囲 上${Math.round(clip.top)} 下${Math.round(clip.bottom)}）`
-      }
-      const hit = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2)
-      if (hit !== null && !el.contains(hit) && !hit.contains(el)) return `ほかの要素（${hit.tagName}）が重なっている`
-    }
-    return null
-  })
-}
-
-async function expectSeen(items: [string, Locator][]): Promise<void> {
-  for (const [name, target] of items) {
-    await expect(target, `${name} がない`).toHaveCount(1)
-    expect.soft(await hiddenBecause(target), `${name} の全部が見えない`).toBeNull()
-  }
-}
-
 // ---- V-15：K1 ----
 
 for (const { size, rows } of [
@@ -192,7 +152,7 @@ for (const { size, rows } of [
       ...conditions.map((c, i): [string, Locator] => [`条件${i + 1}`, page.getByText(`${c.name}：${c.text}`, { exact: true })]),
       ['拾えない漏れの1行', page.getByText(limitationText, { exact: true })],
       ['台帳の要確認の件数', page.getByText(/^台帳の要確認\s*1件$/)],
-      ['閉じた後もの件数', page.getByText(/^閉じた後も条件に当たり続けている患者\s*0件$/)],
+      ['閉じた後もの件数', page.getByText(/^閉じた後も残っている患者\s*0件$/)],
       ['絞り込みの件数（すべて）', filters.getByText('9件', { exact: true })],
       ['絞り込みの件数（担当なし）', filters.getByText('2件', { exact: true })],
       ['絞り込みの件数（自分の担当）', filters.getByText('0件', { exact: true })],

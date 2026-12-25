@@ -103,13 +103,14 @@ public abstract class Issue561Base : Issue562Base
 
     protected sealed record Scene(Ctx C, Guid Task);
 
-    /// <summary>C4 だけを使い、5.7 の表のとおり 12/16 に作業ができたところ（患者1）。</summary>
-    protected async Task<Scene> PickedByGuideAsync()
+    /// <summary>C4 だけを使い、5.7 の表のとおり 12/16 に作業ができたところ（患者1）。before は、最初の抽出より前から連携元にある記録。</summary>
+    protected async Task<Scene> PickedByGuideAsync(params JsonObject[] before)
     {
         var c = await SetUpCareAsync();
         GoTo(PickDay);
         await UseC4Async(c);
         await AddWithGuideAsync(c, 1);
+        foreach (var resource in before) await PutSourceAsync(c, resource);
         await RunAsync(c);
         var task = await OpenVisitTaskAsync(c, 1);
         Assert.Equal([new VisitReason(GuideCondition, GuideBasis, "nv-1", D(Target), N, 15)], await VisitReasonsAsync(task));
