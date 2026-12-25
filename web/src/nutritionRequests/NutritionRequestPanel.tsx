@@ -7,7 +7,9 @@
 // - 照合の 409（nutrition-request-context-mismatch）を受けたら、入力を残して読むだけにし、自動の保存も止める（LU-4）。
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { UnauthorizedError } from '../auth/session'
-import { ForbiddenError, type PatientDetail, type Problem } from '../patients/api'
+import { parseStaff, ForbiddenError, type PatientDetail, type Problem, type StaffRef } from '../patients/api'
+import type { LinkedRecords } from '../nutritionRecords/api'
+import { ReadStateLabel } from '../nutritionRecords/RecordParts'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import type { EncounterStatus } from '../reception/api'
@@ -60,6 +62,8 @@ type Props = {
   reloadToken: number
   /** 見出しの［状態を戻す］が押せる形で出ているか（検査の指示の面と同じ）。 */
   revertable: boolean
+  /** ［記録を読む］：画面を移らずに、参照の「栄養指導」のタブでその記録を開く（nutrition-records.md 15.10）。 */
+  onReadRecord?: (recordId: string) => void
 }
 
 const autosaveDelayMs = 3000
@@ -106,7 +110,7 @@ const afterCancel = (t: Cancel, acceptance: Acceptance | null, first: string, no
   ...(t.cause === 'mixup' ? reissueTexts : []),
 ]
 
-export function NutritionRequestPanel({ encounterId, patient, encounterStatus, encounterLine, accessReason, onSummary, onDirtyChange, onUnsavedChange, registerFlush, reloadToken, revertable }: Props) {
+export function NutritionRequestPanel({ encounterId, patient, encounterStatus, encounterLine, accessReason, onSummary, onDirtyChange, onUnsavedChange, registerFlush, reloadToken, revertable, onReadRecord }: Props) {
   const env = useContext(PatientsEnvContext)
   const statusLabels = useStatusLabels()
   const headingId = useId()
@@ -647,7 +651,7 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
         setCancel(null)
         switch (type) {
           case 'nutrition-request-has-records':
-            complain(`取消していません。${hasRecordsText}。`, '取消')
+            complain(`取消していません。${hasRecordsText(recordAuthorsOf(r.problem))}`, '取消')
             break
           case 'not-order-author':
             complain('取消していません。取消できるのは依頼した医師だけです。', '取消')
@@ -741,7 +745,7 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
 
   /** ［取消にする］、または取消せない理由。 */
   const cancelAction = (r: FinalizedRequest, earlier: EarlierRequest | null) => {
-    if (hasRecords(r)) return <span className={styles.sub}>{hasRecordsText}</span>
+    if (hasRecords(r)) return <span className={styles.sub}>{hasRecordsText([...r.records.finalized.map((x) => x.author), ...r.records.otherDraftAuthors])}</span>
     if (!r.authoredByMe) return <span className={styles.sub}>取消できるのは依頼した医師（{staffName(r.requestedBy)}）です</span>
     return (
       <Button variant="heavy" disabled={stop !== null || unsure} disabledReason={unsure ? '［読み直す］で今の状態を確かめるまで押せません' : undefined} onClick={() => openCancel(r, earlier)}>
@@ -896,6 +900,7 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
                   </h4>
                   <RequestMeta request={r} />
                   <RequestTextList text={r} />
+                  <CardRecords finalized={r.records.finalized} voided={r.records.voided} onRead={onReadRecord} />
                   <div className={styles.head}>
                     <span className={styles.spacer} />
                     {cancelAction(r, null)}
@@ -903,7 +908,7 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
                 </article>
               ))}
               {data.cancelled.map((c) => (
-                <CancelledCard key={c.versionId} request={c} open={openRows.includes(c.nutritionRequestId)} onToggle={() => toggleRow(c.nutritionRequestId)} />
+                <CancelledCard key={c.versionId} request={c} onReadRecord={onReadRecord} open={openRows.includes(c.nutritionRequestId)} onToggle={() => toggleRow(c.nutritionRequestId)} />
               ))}
             </section>
 
@@ -927,6 +932,7 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
                           <b>目的</b>：{r.purpose}
                         </p>
                       )}
+                      <CardRecords finalized={r.records.finalized} voided={r.records.voided} onRead={onReadRecord} />
                       <div className={styles.head}>
                         <Button variant="quiet" aria-expanded={open} onClick={() => toggleRow(r.nutritionRequestId)}>
                           {open ? '内容を閉じる' : '内容を見る'}
@@ -970,6 +976,41 @@ export function NutritionRequestPanel({ encounterId, patient, encounterStatus, e
   )
 }
 
+/** 409 nutrition-request-has-records の本文の書き手（records[].author）。形が違えば名前を出さない。 */
+function recordAuthorsOf(problem: Problem): StaffRef[] {
+  const records = problem.body.records
+  if (!Array.isArray(records)) return []
+  return records.flatMap((x: unknown) => {
+    try {
+      return [parseStaff((x as { author?: unknown }).author)]
+    } catch {
+      return []
+    }
+  })
+}
+
+/** 札の、栄養指導の記録の状態（依頼した医師にだけ）と［記録を読む］。取消した記録は、確かめていないものだけを出す。 */
+function CardRecords({ finalized, voided, onRead }: { finalized: LinkedRecords['finalized']; voided: LinkedRecords['voided']; onRead?: (recordId: string) => void }) {
+  const rows = [
+    ...voided
+      .filter((r) => r.readState !== null && r.readState !== 'voided')
+      .map((r) => ({ recordId: r.recordId, readState: r.readState, when: `${formatDateTime(r.voidedAt)} 取消　${staffName(r.author)}` })),
+    ...finalized.map((r) => ({ recordId: r.recordId, readState: r.readState === 'read' ? null : r.readState, when: `${formatDateTime(r.finalizedAt)} 確定　${staffName(r.author)}` })),
+  ]
+  return rows.map((r) => (
+    <div key={r.recordId} className={styles.head}>
+      {r.readState !== null && <ReadStateLabel state={r.readState} unreadText="栄養指導の記録あり（未読）" />}
+      {rows.length > 1 && <span className={styles.sub}>{r.when}</span>}
+      <span className={styles.spacer} />
+      {onRead !== undefined && (
+        <Button variant="quiet" aria-label={rows.length > 1 ? `記録を読む　${r.when}` : undefined} onClick={() => onRead(r.recordId)}>
+          記録を読む
+        </Button>
+      )}
+    </div>
+  ))
+}
+
 /** 確定した医師・日時と、引き受けた管理栄養士・日時（REQ-412 の2）。 */
 function RequestMeta({ request: r }: { request: FinalizedRequest }) {
   return (
@@ -986,7 +1027,7 @@ function RequestMeta({ request: r }: { request: FinalizedRequest }) {
   )
 }
 
-function CancelledCard({ request: c, open, onToggle }: { request: CancelledRequest; open: boolean; onToggle: () => void }) {
+function CancelledCard({ request: c, open, onToggle, onReadRecord }: { request: CancelledRequest; open: boolean; onToggle: () => void; onReadRecord?: (recordId: string) => void }) {
   return (
     <article className={`${styles.card} ${styles.voided}`} aria-label="取消した依頼">
       <h4 className={styles.cardTitle}>
@@ -995,6 +1036,7 @@ function CancelledCard({ request: c, open, onToggle }: { request: CancelledReque
       <p className={styles.line}>
         取消した依頼です。有効な依頼ではありません（取消：{staffName(c.cancelledBy)} {formatDateTime(c.cancelledAt)}　区分：{causeText(c.cause)}　理由：{c.reason}）
       </p>
+      <CardRecords finalized={[]} voided={c.voidedRecords} onRead={onReadRecord} />
       <div>
         <Button variant="quiet" aria-expanded={open} onClick={onToggle}>
           {open ? '中身を閉じる' : '中身を見る'}

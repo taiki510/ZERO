@@ -150,7 +150,9 @@ internal static class PrescriptionSlipComposer
     /// <summary>用法と量・日数の区切り（全角の空白）。</summary>
     private const string Gap = "　";
 
-    private const string VariesByTimingText = "時点ごとに異なる（用法及び用量の欄）";
+    private const string VariesByTimingWords = "時点ごとに異なる";
+
+    private const string VariesByTimingText = VariesByTimingWords + "（用法及び用量の欄）";
 
     /// <summary>
     /// 元号の始まりの日（新しい順。Orders の中の1つの表）。明治は太陽暦になった日（明治6年1月1日）から使い、それより前の日は西暦だけで書く。
@@ -269,39 +271,16 @@ internal static class PrescriptionSlipComposer
             return SlipBlockers.AsNeededRequiresTimes;
         }
 
-        string onceText;       // 用法及び用量の欄の1回量
-        string? dailyText;     // 1日量（内服だけが使う。時点ごとに違えば決まった文）
-        switch (line.Dose)
+        if (asNeeded && line.Dose is UniformDose { Quantity.Per: DosePer.Daily })
         {
-            case UniformDose { Quantity: { Per: DosePer.Once } once }:
-                onceText = Text(once.Amount, once.Substance, line.DoseUnitLabel);
-                dailyText = Converted(DoseRules.DailyFromOnce(once, line.TimesPerDay, line.DoseDecimals), line.DoseUnitLabel);
-                break;
-            case UniformDose { Quantity: var daily }:
-                if (asNeeded)
-                {
-                    return SlipBlockers.AsNeededRequiresOnce;
-                }
+            return SlipBlockers.AsNeededRequiresOnce;
+        }
 
-                if (Converted(DoseRules.OnceFromDaily(daily, line.TimesPerDay, line.DoseDecimals), line.DoseUnitLabel) is not { } converted)
-                {
-                    return SlipBlockers.OnceNotConvertible;
-                }
-
-                onceText = converted;
-                dailyText = Text(daily.Amount, daily.Substance, line.DoseUnitLabel);
-                break;
-            case TimedDoses timed:
-                onceText = " " + string.Join("・", timed.Doses.Select(d => $"{TimingName(d.Timing)}{d.Amount}{line.DoseUnitLabel}")) + Basis(timed.Substance);
-                dailyText = DoseRules.DailyFromTimed(timed, line.DoseDecimals) switch
-                {
-                    DoseConversion.Converted c => Text(c.Quantity.Amount, c.Quantity.Substance, line.DoseUnitLabel),
-                    DoseConversion.NotConvertible { Reason: DoseRules.VariesByTiming } => VariesByTimingText,
-                    _ => null,
-                };
-                break;
-            default:
-                return SlipBlockers.OnceNotConvertible; // 量のない行は確定できない（prescriptions.md 6.3）。
+        // 用法及び用量の欄の1回量と、1日量（内服だけが使う。時点ごとに違えば決まった文）
+        var (once, dailyText) = AmountsOf(line);
+        if (once is not { } onceText)
+        {
+            return SlipBlockers.OnceNotConvertible; // 1回量が割り切れない。量のない行は確定できない（prescriptions.md 6.3）。
         }
 
         string label;
@@ -323,9 +302,74 @@ internal static class PrescriptionSlipComposer
             return SlipBlockers.OnceNotConvertible; // 1日量が型の上限を超える（値を作らない）。
         }
 
-        var duration = string.Create(CultureInfo.InvariantCulture, $"{line.DurationValue}{(line.DurationKind == "times" ? "回分" : "日分")}");
-        text = new SlipLineText(line.LineNo, line.DrugName, label, quantity, $"1回{onceText}{Gap}{line.UsageName}{Gap}{duration}", NoteOf(line.Note));
+        text = new SlipLineText(line.LineNo, line.DrugName, label, quantity, $"1回{onceText}{Gap}{line.UsageName}{Gap}{DurationOf(line)}", NoteOf(line.Note));
         return null;
+    }
+
+    /// <summary>
+    /// 行の1回量と1日量の文字（<see cref="DoseRules"/> の結果だけ。求まらなければ null）。処方箋の行（<see cref="LineOf"/>）と、
+    /// 文書に写す文（<see cref="DocumentLineOf"/>）が共有する。
+    /// </summary>
+    private static (string? Once, string? Daily) AmountsOf(SlipLineInput line)
+    {
+        switch (line.Dose)
+        {
+            case UniformDose { Quantity: { Per: DosePer.Once } once }:
+                return (Text(once.Amount, once.Substance, line.DoseUnitLabel), Converted(DoseRules.DailyFromOnce(once, line.TimesPerDay, line.DoseDecimals), line.DoseUnitLabel));
+            case UniformDose { Quantity: var daily }:
+                return (Converted(DoseRules.OnceFromDaily(daily, line.TimesPerDay, line.DoseDecimals), line.DoseUnitLabel), Text(daily.Amount, daily.Substance, line.DoseUnitLabel));
+            case TimedDoses timed:
+                return (" " + string.Join("・", timed.Doses.Select(d => $"{TimingName(d.Timing)}{d.Amount}{line.DoseUnitLabel}")) + Basis(timed.Substance),
+                    DoseRules.DailyFromTimed(timed, line.DoseDecimals) switch
+                    {
+                        DoseConversion.Converted c => Text(c.Quantity.Amount, c.Quantity.Substance, line.DoseUnitLabel),
+                        DoseConversion.NotConvertible { Reason: DoseRules.VariesByTiming } => VariesByTimingText,
+                        _ => null,
+                    });
+            default:
+                return (null, null);
+        }
+    }
+
+    private static string DurationOf(SlipLineInput line) =>
+        string.Create(CultureInfo.InvariantCulture, $"{line.DurationValue}{(line.DurationKind == "times" ? "回分" : "日分")}");
+
+    /// <summary>
+    /// 文書（紹介状など）に写す処方の1行の文（docs/specs/documents.md 4節、HZ-598）。量の名前・単位・基準は処方箋の行と同じ <see cref="AmountsOf"/> で書く。
+    /// 処方箋なら刷るのを止める行も落とさない：求まらない量は「計算できない」、ない投与総量は「記載なし」と書き、医師が入れた形の量は必ず出す。値は作らない。
+    /// </summary>
+    internal static string DocumentLineOf(SlipLineInput line)
+    {
+        ArgumentNullException.ThrowIfNull(line);
+        var (once, daily) = AmountsOf(line);
+        var dailyText = daily == VariesByTimingText ? VariesByTimingWords : daily; // 「（用法及び用量の欄）」は処方箋の欄を指す言葉なので付けない
+        var parts = new List<string> { line.DrugName };
+        if (TotalQuantityRules.IsRequired(line.Route))
+        {
+            parts.Add($"投与総量：{(line.Total is { } total ? Text(total.Amount, DoseSubstance.Product, line.TotalUnitLabel) : "記載なし")}");
+            if (once is null)
+            {
+                parts.Add($"1日分量：{dailyText ?? "計算できない"}"); // 1回量が求まらないときも、医師が入れた1日量を落とさない
+            }
+        }
+        else if (line.TimesPerDay is null && once is not null)
+        {
+            parts.Add($"1回分量：{once.TrimStart()}");
+        }
+        else
+        {
+            parts.Add($"1日分量：{dailyText ?? "計算できない"}");
+        }
+
+        parts.Add(once is null ? "1回量：計算できない" : $"1回{once}");
+        parts.Add(line.UsageName);
+        parts.Add(DurationOf(line));
+        if (NoteOf(line.Note) is { } note)
+        {
+            parts.Add($"補足：{note}");
+        }
+
+        return string.Join(Gap, parts);
     }
 
     /// <summary>行の補足。紙は1つの続いた文として折り返すので、改行・タブは全角の空白1つに直す（ほかの文字は変えない）。空なら null。</summary>

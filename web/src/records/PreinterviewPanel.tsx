@@ -162,6 +162,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
     setMessage(null)
     // 送った後は戻せないようにする。応答が届かなくても記録されていることがあり、画面の文だけを消すと「消した」と思い込む（HZ-104 の型）。
     setUndo(null)
+    setTemplateStatus('')
     try {
       const r = await recordPreinterview(encounterId, {
         requestId: requestId.current,

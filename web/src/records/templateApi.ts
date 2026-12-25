@@ -5,7 +5,7 @@ import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult } from '../patients/api'
 
 export type TemplateScope = 'own' | 'tenant'
-/** 使う場所。栄養指導の記録を書く画面からの呼び出しは #1126。医療機関のテンプレート（#992）は先に作れる。 */
+/** 使う場所。医師の記録・栄養指導の記録（#1126）・予診の聞き取り（#993）。医療機関のテンプレート（#992）は、この3つとも作れる。 */
 export type TemplateTarget = 'physician_soap' | 'nutrition_guidance' | 'preinterview_interview'
 export type TemplateSection = 'subjective' | 'objective' | 'assessment' | 'plan' | 'interview'
 /** 使う場所ごとの、入れる欄。 */

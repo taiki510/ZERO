@@ -146,12 +146,15 @@ internal static class DevelopmentSeed
         // 架空の記録のひな形（record-templates.md、#547）：同じ使う場所と名前がなければ入れる。
         var templatesAdded = await Zero.Modules.Records.RecordsModule.SeedDevelopmentRecordTemplatesAsync(owner, tenant, adminStaff, cancellationToken);
 
+        // 架空の文書の様式（documents.md 14節の8、#550）：同じ種類と名前がなければ入れる。
+        var documentTemplatesAdded = await Zero.Modules.Documents.DocumentsModule.SeedDevelopmentTemplatesAsync(owner, tenant, adminStaff, cancellationToken);
+
         // 患者：生成器（Zero.SyntheticData）が、患者の登録の公開の口（IPatientRegistrar）経由で入れる（#91。synthetic-patients.md 5.3節）。
         // 同じ種からは同じ識別子になるので、2回目以降は既存の患者が返り、増えない。
         var generator = await EnsureGeneratorAsync(owner, tenant, cancellationToken);
         var patients = await SyntheticData.SyntheticPatients.RunAsync(appConnection, tenant, generator.User, generator.Staff, PatientSeed, PatientCount, cancellationToken);
 
-        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0 && followUpKindsAdded == 0 && templatesAdded == 0 &&!facilityProfileAdded && patients.Registered == 0 && patients.BackgroundWritten == 0)
+        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0 && followUpKindsAdded == 0 && templatesAdded == 0 && documentTemplatesAdded == 0 && !facilityProfileAdded && patients.Registered == 0 && patients.BackgroundWritten == 0)
         {
             await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");
             return 0;
@@ -160,7 +163,7 @@ internal static class DevelopmentSeed
         await output.WriteLineAsync(
             $"架空のデータを入れました：医療機関 {TenantCodeText}、利用者 {string.Join("・", Users.Select(u => u.LoginId))}" +
             $"（ほかに医師B {string.Join("・", CaseUsers.Select(u => u.LoginId))}）、" +
-            $"診療科 {string.Join("・", ReceptionModule.DevelopmentDepartments.Select(d => d.Name))}、架空の医薬品・用法のマスタ、架空の医療機関の届け出た情報、架空の記録のテンプレート、" +
+            $"診療科 {string.Join("・", ReceptionModule.DevelopmentDepartments.Select(d => d.Name))}、架空の医薬品・用法のマスタ、架空の医療機関の届け出た情報、架空の記録のテンプレート、架空の文書の様式、" +
             $"架空の患者 {patients.Registered + patients.AlreadyRegistered} 人（保険 {patients.InsurancesRecorded + patients.InsurancesAlready} 件、" +
             $"アレルギー {patients.AllergiesCreated + patients.AllergiesAlready} 件。登録した職員は「{GeneratorDisplayName}」）。");
         if (patients.Skipped > 0)

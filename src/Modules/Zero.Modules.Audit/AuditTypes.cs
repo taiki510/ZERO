@@ -227,6 +227,19 @@ public sealed partial class AuditAction
     /// <summary>管理栄養士の一覧を読んだ（#960。患者IDなし。一覧の単位の記録で、reception.appointment_list_viewed と同じ形）。患者ごとの patient.viewed は別に残る。</summary>
     public static readonly AuditAction NutritionRequestWorklistViewed = Define("nutrition_request.worklist_viewed", ChainKind.Audit);
 
+    // 文書（#550、docs/specs/documents.md 9.2節）。患者IDは文書の行から取る。文書の中身・理由・出所の患者のIDは入れない。
+    // DocumentSourceDenied（拒否）：別の患者の値・写した元を送った、画面が開いている患者・受付が文書の行と違う（読みと書き込み）。
+    public static readonly AuditAction DocumentDraftCreated = Define("document.draft_created", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction DocumentDraftSaved = Define("document.draft_saved", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction DocumentDraftDiscarded = Define("document.draft_discarded", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction DocumentPreviousCopied = Define("document.previous_copied", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction DocumentFinalized = Define("document.finalized", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction DocumentCorrectionStarted = Define("document.correction_started", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction DocumentCancelled = Define("document.cancelled", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction DocumentNoticesAcknowledged = Define("document.notices_acknowledged", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction DocumentSourceDenied = Define("document.source_denied", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction DocumentTemplateSaved = Define("document.template_saved", ChainKind.Audit);
+
     // 次回の目安（#539、docs/specs/next-visit-guide.md 8.2節）。患者IDは目安の行（受付から写した値）から取る。メモ・取り除きの理由は入れない。
     public static readonly AuditAction NextVisitGuideRecorded = Define("next_visit_guide.recorded", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction NextVisitGuideRemoved = Define("next_visit_guide.removed", ChainKind.Audit, requiresPatient: true);
@@ -559,6 +572,18 @@ public sealed class AuditTargetType
 
     /// <summary>次回の目安の版（orders.next_visit_guide_version の行。#539）。</summary>
     public static readonly AuditTargetType NextVisitGuideVersion = new("next_visit_guide_version");
+
+    /// <summary>文書（documents.document の行。#550、docs/specs/documents.md 9.2）。</summary>
+    public static readonly AuditTargetType Document = new("document");
+
+    /// <summary>文書の確定した版（documents.document_version の行。#550）。</summary>
+    public static readonly AuditTargetType DocumentVersion = new("document_version");
+
+    /// <summary>文書の様式の版（documents.template_version の行。#550）。</summary>
+    public static readonly AuditTargetType DocumentTemplateVersion = new("document_template_version");
+
+    /// <summary>患者の文書の一覧の閲覧（対象のIDは患者ID。#550、documents.md 9.1）。</summary>
+    public static readonly AuditTargetType PatientDocuments = new("patient_documents");
 
     /// <summary>医療機関の届け出た情報の版（access.facility_profile_version の行。#910、docs/specs/prescription-slips.md 9.2）。</summary>
     public static readonly AuditTargetType FacilityProfileVersion = new("facility_profile_version");

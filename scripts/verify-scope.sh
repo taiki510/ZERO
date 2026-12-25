@@ -36,7 +36,7 @@ all() {
 # モジュール → 試験の名前空間。モジュールを足したら、ここにも足す（scripts/test-verify-scope.sh が漏れを落とす）
 module_tests() {
   case "$1" in
-    Orders|BillingLink|Reception|Records|Patients|CareSupport|FhirApi) echo "$1" ;;
+    Orders|Documents|BillingLink|Reception|Records|Patients|CareSupport|FhirApi) echo "$1" ;;
     Access) echo "Access Auth Authorization" ;;   # 利用者・ログイン・権限
     Audit) echo "Audit Authorization" ;;          # 監査の操作の一覧は、権限の表の試験も読む
     Tenancy|Platform) echo "TenantIsolation" ;;

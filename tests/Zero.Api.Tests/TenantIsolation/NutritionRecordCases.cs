@@ -90,6 +90,18 @@ internal sealed class UnreadNutritionRecordsCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }
 
+internal sealed class UnreadNutritionRecordCountCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/nutrition-records/unread/count";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/nutrition-records/unread/count", ct); // 医療機関を入力に取らない（件数だけ。#1126）
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
 internal sealed class LinkableNutritionRequestsCase : ITenantIsolationCase
 {
     public string Method => "GET";

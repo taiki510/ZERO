@@ -72,4 +72,11 @@ export const reissueTexts: readonly string[] = [
   '今日の受付がない、または記録を確定した後なら、ZERO の中では出し直せません。ZERO の外で控え、次の受診のときに出してください。',
 ]
 
-export const hasRecordsText = '栄養指導の記録があるため、取消できません'
+/**
+ * 記録がある依頼を取消せない理由と、次にすること（nutrition-records.md 15.10）。条件を先に書くのは、「もう要らない」だけの取消のために、
+ * 正しく行った指導の記録まで取消させないため。authors は生きている記録と書きかけの書き手（分からなければ名前を出さない）。
+ */
+export function hasRecordsText(authors: readonly StaffRef[]): string {
+  const names = [...new Set(authors.map(staffName))].join('、')
+  return `栄養指導の記録があるため、取消できません。指導が正しく行われているなら、依頼は取消さずに残してください。別の患者に出したなど、依頼が誤っていたときは、書いた管理栄養士${names === '' ? '' : `（${names}）`}に直接伝えて、書きかけの破棄か、記録の取消をしてもらってください。その後で取消できます。`
+}

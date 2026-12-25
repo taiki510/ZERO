@@ -11,6 +11,7 @@ using Zero.Modules.Access;
 using Zero.Modules.Audit;
 using Zero.Modules.BillingLink;
 using Zero.Modules.CareSupport;
+using Zero.Modules.Documents;
 using Zero.Modules.Orders;
 using Zero.Modules.Patients;
 using Zero.Modules.Reception;
@@ -34,9 +35,9 @@ internal static class TenantPortabilityCommands
     /// 処方（Orders）は Records の後、会計連携の前（会計連携は Orders の公開の口で処方の版を確かめる。15.3）。
     /// 診療支援層（care）は職員（Access）のほかに依存しないが、本体の診療の部分をすべて入れた後に置く（失敗の出力が本体の規則を先に出す。17.3）。
     /// </summary>
-    private static readonly string[] SectionOrder = ["access", "patients", "reception", "records", "orders", "billing_link", "care", "audit"];
+    private static readonly string[] SectionOrder = ["access", "patients", "reception", "records", "orders", "documents", "billing_link", "care", "audit"];
 
-    private static readonly string[] MigrationSchemas = ["tenancy", "access", "patients", "reception", "records", "orders", "billing_link", "care", "audit"];
+    private static readonly string[] MigrationSchemas = ["tenancy", "access", "patients", "reception", "records", "orders", "documents", "billing_link", "care", "audit"];
 
     // ---- 書き出し（6.1節） ----
 
@@ -300,6 +301,7 @@ internal static class TenantPortabilityCommands
         services.AddReceptionPortability();
         services.AddRecordsPortability();
         services.AddOrdersPortability(); // 会計連携の前（会計連携が処方の版の口を使う。tenant-export.md 15.3）
+        services.AddDocumentsPortability(); // 出所（予診・検査結果・病名・処方）の後（documents.md 11節）
         services.AddBillingLinkPortability();
 
         // 連携元の構成の節だけを渡す（所有者の資格情報 ZeroMigration などを部品に見せない）。取り込みの知らせ（tenant-export.md 17.6）に使う。

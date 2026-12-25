@@ -120,6 +120,18 @@ public sealed partial class Operation
     /// <summary>病名を見る（REQ-407。#470、diseases.md 15.5.3）。看護師・管理栄養士は今の病名だけを読む口（閲）。取消した病名と版の履歴は order.confirm.view（医師だけ）。</summary>
     public static readonly Operation DiseaseRead = Define("disease.read", "order.disease", OperationAction.Read);
     public static readonly Operation DiseaseReadView = View(DiseaseRead);
+
+    /// <summary>文書（療養計画書・紹介状など。#550、docs/specs/documents.md 8節）の作成・確定・訂正・取消・破棄。医師だけ（設定で広げられない）。</summary>
+    public static readonly Operation DocumentWrite = Define("document.write", "document", OperationAction.Create);
+
+    /// <summary>文書の下書き・古い版・取消した版の中身と、写しの印刷（医師だけ）。</summary>
+    public static readonly Operation DocumentWriteView = View(DocumentWrite);
+
+    /// <summary>確定した文書の今の版の印刷と交付の記録。看護師・医事職員も行う（documents.md 8節）。</summary>
+    public static readonly Operation DocumentPrint = Define("document.print", "document.print", OperationAction.Create);
+
+    /// <summary>文書の一覧と、渡せる今の版を開くこと（返す項目は職種で違う。documents.md 8.1）。</summary>
+    public static readonly Operation DocumentPrintView = View(DocumentPrint);
     public static readonly Operation NutritionRequestConfirm = Define("order.nutrition_request.confirm", "order.nutrition_request", OperationAction.Confirm);
     public static readonly Operation NutritionRequestConfirmView = View(NutritionRequestConfirm);
     public static readonly Operation ProcedureExecutionRecord = Define("procedure.execution.record", "order.execution", OperationAction.Create);

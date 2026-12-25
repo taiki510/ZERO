@@ -1,5 +1,5 @@
 // 窓「テンプレートを記録に入れる」（#547。docs/specs/record-templates.md 14.3・14.4・14.7・14.8節。見本 design/mocks/tp-*.html）。
-// 予診の聞き取り（#993）も同じ窓を使い、言葉と入れる欄だけを変える（14.9）。
+// 予診の聞き取り（#993）と栄養指導の記録（#1126）も同じ窓を使い、言葉と入れる欄だけを変える（14.9）。
 // 選んだテンプレートと答えは、この部品の中にだけ持つ。診察画面は患者・受付を開くたびに作り直すので、前の患者の答えは残らない。
 // 窓を閉じる・画面が消えた後に届いた応答は捨てる。入れる先の下書きが替わった（replaced）・書けなくなった（readOnly）ときは入れない。
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -8,9 +8,9 @@ import { ForbiddenError, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Button, Candidates, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, Mark, Notice, PatientNumber, ZeroLook } from '../ui'
-import { fieldMaxLength, soapLabels, type Soap, type SoapField } from './api'
+import { fieldMaxLength, type Soap, type SoapField } from './api'
 import { fetchTemplate, fetchTemplates, targetSections, templateUnitLabels, type TemplateDetail, type TemplateItem, type TemplateScope, type TemplateSummary } from './templateApi'
-import { appendText, composedText, excludedItems, firstInvalid, hasAnswer, noAnswer, numberError, planInsert, sectionLetters, type Answer, type Answers } from './templateText'
+import { appendText, composedText, excludedItems, firstInvalid, hasAnswer, noAnswer, numberError, planInsert, sectionLetters, soapLabelsOf, type Answer, type Answers } from './templateText'
 import styles from './TemplateDialog.module.css'
 
 type Common = {
@@ -20,8 +20,9 @@ type Common = {
   onCancel: () => void
 }
 
-type PhysicianProps = Common & {
-  target?: 'physician_soap'
+/** 4欄の記録の下書き（医師の記録、栄養指導の記録）。 */
+type SoapProps = Common & {
+  target?: 'physician_soap' | 'nutrition_guidance'
   /** いまの4欄の文（入れるときに、この後ろに足す）。 */
   current: Soap
   readOnly: boolean
@@ -38,20 +39,23 @@ type PreinterviewProps = Common & {
   onInsert: (next: string, addedLines: number) => void
 }
 
-type Props = PhysicianProps | PreinterviewProps
+type Props = SoapProps | PreinterviewProps
 
 /** 聞き取りの欄の上限（preinterview.md）。 */
 export const interviewMaxLength = 2000
 
+const recordWords = {
+  title: 'テンプレートを記録に入れる',
+  kept: '記録の入力は残っています。',
+  preview: '記録に入る文',
+  action: '記録に入れる',
+  answers: '答える（答えた項目だけが記録に入ります）',
+  notYet: '記録には入っていません。',
+} as const
+
 const words = {
-  physician_soap: {
-    title: 'テンプレートを記録に入れる',
-    kept: '記録の入力は残っています。',
-    preview: '記録に入る文',
-    action: '記録に入れる',
-    answers: '答える（答えた項目だけが記録に入ります）',
-    notYet: '記録には入っていません。',
-  },
+  physician_soap: recordWords,
+  nutrition_guidance: recordWords,
   preinterview_interview: {
     title: 'テンプレートを聞き取りに入れる',
     kept: '予診の入力は残っています。',
@@ -73,6 +77,7 @@ export function TemplateDialog(props: Props) {
   const target = props.target ?? 'physician_soap'
   const word = words[target]
   const sections = targetSections[target]
+  const labels = soapLabelsOf(target)
   const readOnly = props.target === 'preinterview_interview' ? false : props.readOnly
   const replaced = props.target === 'preinterview_interview' ? false : props.replaced
   const env = useContext(PatientsEnvContext)
@@ -323,7 +328,7 @@ export function TemplateDialog(props: Props) {
                     if (inField.length === 0) return null
                     return (
                       <section key={field}>
-                        <h3 className={styles.sectionTitle}>{field === 'interview' ? '聞き取り' : soapLabels[field]}</h3>
+                        <h3 className={styles.sectionTitle}>{field === 'interview' ? '聞き取り' : labels[field]}</h3>
                         {inField.map(({ item, i }) => (
                           <ItemField
                             key={i}
