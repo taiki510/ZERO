@@ -328,6 +328,7 @@ public sealed class Issue1169SpecimenDoubtOrderTests : Issue1169SpecimenDoubtTes
             await AckStep(0);
             await CheckAsync();
             await CompleteStep(tasks[0]);
+            await CheckAsync(); // 対応済みで、医師が確かめた（この後 A を結び付け直すと、疑いは消える）
             await LinkStep(reps[0], 1, null);
             await CheckAsync();
             await UndoStep(reps[0]);
