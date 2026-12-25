@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+
 using Npgsql;
 
 namespace Zero.Api.Tests.Reception;
@@ -150,15 +151,12 @@ public sealed class Issue546QuestionnaireConcurrencyTests : Issue546Questionnair
         var holder = new NpgsqlConnection(Root.Database.AdminConnectionString);
         await holder.OpenAsync(Ct);
         var tx = await holder.BeginTransactionAsync(Ct);
-        var sql = table switch
+        await using var command = table switch
         {
-            "reception.questionnaire_image" => "LOCK TABLE reception.questionnaire_image IN ACCESS EXCLUSIVE MODE",
-            "reception.questionnaire_answer" => "LOCK TABLE reception.questionnaire_answer IN ACCESS EXCLUSIVE MODE",
+            "reception.questionnaire_image" => new NpgsqlCommand("LOCK TABLE reception.questionnaire_image IN ACCESS EXCLUSIVE MODE", holder, tx),
+            "reception.questionnaire_answer" => new NpgsqlCommand("LOCK TABLE reception.questionnaire_answer IN ACCESS EXCLUSIVE MODE", holder, tx),
             _ => throw new InvalidOperationException(table),
         };
-#pragma warning disable CA2100 // 上の switch の定数の文だけを流す
-        await using var command = new NpgsqlCommand(sql, holder, tx);
-#pragma warning restore CA2100
         await command.ExecuteNonQueryAsync(Ct);
         return (holder, tx);
     }
