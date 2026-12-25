@@ -68,7 +68,7 @@ function serve(kind: Kind) {
       if (encounter !== undefined)
         return reply({ encounterId: encounter, patientId: encounter === 'e-1' ? 'p-1' : 'p-2', serviceDate: '2026-12-12', acceptedAt, department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'return', status: 'in_examination' })
       if (url === '/api/encounters/e-2/records')
-        return reply({ encounterId: 'e-2', patientId: 'p-2', finalizedVersions: [], otherDrafts: [], myDrafts: [{ recordId: 'r-2', versionNumber: 1, revision: 1, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: at, subjective: '次の患者の文', objective: '', assessment: '', plan: '', quotations: [] }] })
+        return reply({ encounterId: 'e-2', patientId: 'p-2', finalizedVersions: [], otherDrafts: [], myDrafts: [{ recordId: 'r-2', versionNumber: 1, attemptNumber: 1, revision: 1, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: at, subjective: '次の患者の文', objective: '', assessment: '', plan: '', quotations: [] }] })
       if (url === '/api/encounters/e-1/records') {
         await gates.records.shift()
         const done = state.finalized
