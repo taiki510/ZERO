@@ -1,0 +1,197 @@
+// 栄養指導の画面で、押したボタンが消える・押せなくなる操作の後のフォーカスの行き先（#1126。docs/specs/nutrition-records.md 15.11・15.12、UI-7-6）。
+// PR #1160 の動作確認の必須の指摘（M1・M2）を直したときに、開発担当が足した。画面の部品と偽の API は testkit.test.tsx。架空の患者だけを使う。
+// fireEvent.click はフォーカスを移さないので、押す前にボタンへフォーカスを置く（置かないと、ボタンが消えて body に落ちることが試されない）。
+import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  button, cannotPress, correctingRecord, deferred, draftRecord, draftRows, e1, field, fieldOrNull, finalizedRecord, json, linkablePath, main, openByNav, p1, page, problem, recordsJson, recordsPath, req, seen, serve, settle, squash, tab,
+  type, version, world, writes,
+  type World,
+} from './testkit.test'
+
+configure({ asyncUtilTimeout: 5000 })
+vi.setConfig({ testTimeout: 40000 })
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+const focused = () => document.activeElement?.getAttribute('data-focus') ?? document.activeElement?.tagName
+/** キーボードで押す：フォーカスを置いてから押す。 */
+const pressFocused = async (b: HTMLElement) => {
+  act(() => b.focus())
+  expect(document.activeElement).toBe(b)
+  fireEvent.click(b)
+  await settle()
+}
+const pressByKey = async (name: string) => pressFocused(await screen.findByRole('button', { name }))
+
+const oneDraft = (): World => world({ requests: [req('甲', p1)], records: [draftRecord('下書き', { requestId: '甲' })] })
+/** 別のタブが、同じ下書きを保存した。 */
+const otherTabSaves = (w: World) => {
+  const d = w.records[0]!.draft!
+  Object.assign(d, { subjective: '別のタブの文', revision: d.revision + 1, lastDraftedAt: '2026-12-12T02:01:00Z' })
+}
+const otherTabDiscards = (w: World) => {
+  w.records[0]!.draft = null
+}
+const otherTabFinalizes = (w: World) => {
+  const r = w.records[0]!
+  r.versions.push(version(r.recordId, 1, '【別のタブの文】', { finalizedAt: '2026-12-12T02:15:00Z' }))
+  r.draft = null
+}
+/** 書いて［下書きを保存する］を押し、衝突の知らせを出す。 */
+async function intoConflict(w: World) {
+  serve(w)
+  await openByNav(p1)
+  otherTabSaves(w)
+  type(field('S'), 'この画面の文')
+  await pressByKey('下書きを保存する')
+  await seen('この下書きは、あなたが別の画面で先に保存しています（11:01）')
+}
+
+describe('動作確認 M1：押したボタンが消えても、フォーカスを body に落とさない（15.12。UI-7-6）', () => {
+  it('［書きかけの並びに戻る］：並びの見出し「この受付の書きかけ」へ移る（［訂正する］で書きかけが2件になった後）', async () => {
+    serve(world({ requests: [req('甲', p1)], records: [draftRecord('続き', { requestId: '甲' }), finalizedRecord('済', { requestId: '甲' })] }))
+    await openByNav(p1)
+    fireEvent.click(tab(/^確定した記録/)!)
+    await settle()
+    await pressByKey('訂正する')
+    await waitFor(() => expect(focused()).toBe('reason'))
+    await pressByKey('書きかけの並びに戻る')
+    expect(draftRows()).toHaveLength(2)
+    expect(document.activeElement).toBe(within(main()).getByRole('heading', { name: 'この受付の書きかけ' }))
+  })
+
+  it('［この画面の入力で保存し直す］：保存を待つ間も、保存できた後も S の欄にあり、保存できたことが帯に出る', async () => {
+    const w = oneDraft()
+    await intoConflict(w)
+    const slow = deferred()
+    w.on = (c) => (c.path.endsWith('/draft') ? slow.promise : undefined)
+    await pressByKey('この画面の入力で保存し直す')
+    await seen('保存しています…')
+    expect(document.activeElement).toBe(field('S'))
+    await slow.resolve(json({ revision: 4, lastDraftedAt: '2026-12-12T02:05:00Z', clinicalAtOutsideServiceDate: false }))
+    await seen('保存しました（11:05）')
+    expect(document.activeElement).toBe(field('S'))
+    expect(writes(w, '/draft').at(-1)!.body).toMatchObject({ expectedRevision: 3, subjective: 'この画面の文' })
+  })
+
+  it.each([
+    ['また別の画面で保存されていた', otherTabSaves, 'conflict'],
+    ['別の画面で破棄されていた', otherTabDiscards, 'ended'],
+  ])('［この画面の入力で保存し直す］で断られた（%s）：その知らせへ移り、入力は残る', async (_name, meanwhile, to) => {
+    const w = oneDraft()
+    await intoConflict(w)
+    meanwhile(w)
+    if (to === 'ended') w.on = (c) => (c.path.endsWith('/draft') ? problem(409, 'draft-discarded') : undefined)
+    await pressByKey('この画面の入力で保存し直す')
+    await waitFor(() => expect(focused()).toBe(to))
+    expect(field('S').value).toBe('この画面の文')
+  })
+
+  it('［この画面の入力を捨てて、先に保存した内容にする］：S の欄へ移り、先に保存した内容が入っている', async () => {
+    await intoConflict(oneDraft())
+    await pressByKey('この画面の入力を捨てて、先に保存した内容にする')
+    expect(document.activeElement).toBe(field('S'))
+    expect(field('S').value).toBe('別のタブの文')
+  })
+
+  it.each([
+    ['そのまま待つ', false, 'conflict'],
+    ['待つ間に S の欄へ移った', true, 'S'],
+  ])('先に保存した内容を読めなかったときの［読み直す］（%s）：読めたら衝突の知らせへ移る。別の欄へ移っていたら動かさない', async (_name, moves, to) => {
+    const w = oneDraft()
+    let holding: Promise<Response> | Response = json({ status: 500 }, 500)
+    w.on = (c) => (c.method === 'GET' && c.path === recordsPath('e-1') && writes(w, '/draft').length > 0 ? holding : undefined)
+    serve(w)
+    await openByNav(p1)
+    otherTabSaves(w)
+    type(field('S'), 'この画面の文')
+    await pressByKey('下書きを保存する')
+    await seen('先に保存した内容を読み込めませんでした。')
+    const slow = deferred()
+    holding = slow.promise
+    await pressByKey('読み直す')
+    if (moves) act(() => field('S').focus())
+    await slow.resolve(json(recordsJson(w, w.encounters[0]!)))
+    await seen('別のタブの文')
+    expect(focused()).toBe(to)
+  })
+
+  it.each([
+    ['別の画面で破棄', otherTabDiscards, 'draft-discarded', '取消していない記録はありません。'],
+    ['別の画面で確定', otherTabFinalizes, 'draft-already-finalized', 'S欄【別のタブの文】'],
+  ])('［入力を捨てて読み直す］（%s）：読み直しを待つ間も、読めた後も、患者を書いた見出しにある', async (_name, meanwhile, code, after) => {
+    const w = oneDraft()
+    serve(w)
+    await openByNav(p1)
+    meanwhile(w)
+    w.on = (c) => (c.path.endsWith('/draft') ? problem(409, code) : undefined)
+    type(field('S'), 'この画面の文')
+    await pressByKey('下書きを保存する')
+    await seen('この下書きは、別の画面で確定または破棄されています。')
+    const slow = deferred()
+    w.on = (c) => (c.method === 'GET' && c.path === recordsPath('e-1') ? slow.promise : undefined)
+    await pressByKey('入力を捨てて読み直す')
+    expect(focused()).toBe('heading')
+    await slow.resolve(json(recordsJson(w, w.encounters[0]!)))
+    await seen(after)
+    expect(fieldOrNull('S')).toBeNull()
+    expect(focused()).toBe('heading')
+  })
+
+  it.each([
+    ['書きかけの並び', linkablePath(p1), '書きかけの記録があるか確かめられませんでした。', oneDraft],
+    ['選んだ受付の記録', recordsPath('e-1'), '受付の記録を読み込めませんでした', () => world({ requests: [req('甲', p1)] })],
+  ])('読めなかったときの［読み直す］（%s）：読めたら見出しへ移る', async (_name, path, failed, make) => {
+    const w = make()
+    let fails = true
+    w.on = (c) => (fails && c.path === path ? json({ status: 500 }, 500) : undefined)
+    serve(w)
+    await openByNav(p1)
+    await seen(failed)
+    fails = false
+    // 左の「依頼」の段にも［読み直す］がありうるので、右の面のものを押す
+    await pressFocused(within(screen.getByRole('region', { name: '栄養指導の記録' })).getByRole('button', { name: '読み直す' }))
+    await waitFor(() => expect(page()).not.toContain(squash(failed)))
+    expect(focused()).toBe('heading')
+  })
+
+  it('［別の日の受付を選ぶ］：「指導した受付」の見出しへ移る', async () => {
+    serve(world({ encounters: [e1(), { ...e1(), encounterId: 'e-0', serviceDate: '2026-12-10', acceptedAt: '2026-12-10T00:55:00Z' }], requests: [req('甲', p1)] }))
+    await openByNav(p1)
+    await pressByKey('別の日の受付を選ぶ')
+    expect(button('別の日の受付を選ぶ')).toBeNull()
+    expect(focused()).toBe('start')
+  })
+})
+
+describe('動作確認 M2：［下書きを保存する］を押して、もう保存できないと分かったとき（15.11）', () => {
+  it.each([
+    ['別の画面で破棄（初版）', () => draftRecord('下書き', { requestId: '甲' }), otherTabDiscards, 'draft-discarded'],
+    ['別の画面で確定（初版）', () => draftRecord('下書き', { requestId: '甲' }), otherTabFinalizes, 'draft-already-finalized'],
+    ['別の画面で訂正をやめた（訂正の下書き）', () => correctingRecord('下書き', { requestId: '甲' }), otherTabDiscards, 'draft-discarded'],
+  ])('%s：フォーカスは知らせへ移り、保存・破棄・確定のどれも押せない。入力は写せるように残り、もう一度は送らない', async (_name, record, meanwhile, code) => {
+    const w = world({ requests: [req('甲', p1)], records: [record()] })
+    serve(w)
+    await openByNav(p1)
+    meanwhile(w)
+    w.on = (c) => (c.path.endsWith('/draft') ? problem(409, code) : undefined)
+    type(field('S'), '直しかけの文')
+    await pressByKey('下書きを保存する')
+    await seen('この下書きは、別の画面で確定または破棄されています。この入力は、もう保存できません。')
+    expect(focused()).toBe('ended')
+    for (const name of [/^下書きを保存する$/, /^(下書きを破棄する|訂正をやめる（下書きを破棄）)$/, /^内容を確かめて/]) expect(cannotPress(button(name)!), String(name)).toBe(true)
+    fireEvent.click(button('下書きを保存する')!)
+    await settle()
+    expect(writes(w, '/draft')).toHaveLength(1)
+    expect(field('S').value).toBe('直しかけの文')
+  })
+
+  it('別の画面で先に保存していただけのとき：衝突の知らせへ移り、押せる操作が知らせの中にある', async () => {
+    await intoConflict(oneDraft())
+    expect(focused()).toBe('conflict')
+    for (const name of ['この画面の入力を捨てて、先に保存した内容にする', 'この画面の入力で保存し直す']) expect(document.activeElement!.contains(button(name)), name).toBe(true)
+  })
+})

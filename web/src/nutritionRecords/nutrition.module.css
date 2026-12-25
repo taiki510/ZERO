@@ -360,6 +360,12 @@
   padding: var(--zero-space-1) 0 0 var(--zero-space-4);
 }
 
+/* この受付の書きかけの並びの見出し */
+.listTitle {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+}
+
 .rows {
   display: grid;
   gap: var(--zero-space-1);

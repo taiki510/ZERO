@@ -77,7 +77,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   const [showsVoided, setShowsVoided] = useState(false)
   /** ［下書きを保存する］を押した回数（［入れる前に戻す］を消す合図。15.5）。 */
   const [saves, setSaves] = useState(0)
-  const [focus, setFocus] = useState<{ readonly what: string; readonly n: number }>({ what: 'heading', n: 0 })
+  const [focus, setFocus] = useState<{ readonly what: string; readonly n: number; readonly onlyLost: boolean }>({ what: 'heading', n: 0, onlyLost: false })
   const editor = useDraftEditor(patientId, accessReason, win !== null)
   const alive = useRef(true)
   const linkRound = useRef(0)
@@ -94,7 +94,9 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   const shown = records !== null && records.encounterId === encounterId ? records : null
   const now = shown?.serverNow ?? link?.serverNow ?? openedAt
 
-  const focusOn = useCallback((what: string) => setFocus((f) => ({ what, n: f.n + 1 })), [])
+  const focusOn = useCallback((what: string) => setFocus((f) => ({ what, n: f.n + 1, onlyLost: false })), [])
+  /** 待つ間に押したボタンが消えたときだけ移す（別の欄へ移って書き始めた職員のフォーカスは奪わない）。 */
+  const focusIfLost = useCallback((what: string) => setFocus((f) => ({ what, n: f.n + 1, onlyLost: true })), [])
   const say = useCallback(
     (kind: NoticeKind, text: string, open?: Message['open']) => {
       setMessage({ kind, text, open })
@@ -104,6 +106,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   )
   // 操作の後のフォーカス（押したボタンは消える。UI-7-6）。印を付けた要素が出た描画で移す。
   useEffect(() => {
+    if (focus.onlyLost && document.activeElement !== null && document.activeElement !== document.body) return
     const target = screenRef.current?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focus.what)}"]`) ?? screenRef.current?.querySelector<HTMLElement>('[data-focus="heading"]')
     target?.focus()
     if (focus.what.startsWith('card:')) target?.scrollIntoView?.({ block: 'start' })
@@ -401,14 +404,36 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
     }
   }
 
+  /** 手で保存した後：保存できなかったら、その理由（欄の上の知らせか、誤りのある欄）へフォーカスを移す（15.11・15.12）。 */
+  const showWhyNotSaved = (saved: boolean) => {
+    const e = peek()
+    if (saved || !alive.current || e === null) return
+    if (e.ended !== null) focusOn('ended')
+    else if (e.conflict !== null) focusOn('conflict')
+    else if (e.timeError !== null) focusOn('time')
+    else if (e.minutesError !== null) focusOn('minutes')
+  }
   const manualSave = async () => {
     setMessage(null)
     setSaves((n) => n + 1)
-    if (await saveDraftNow()) return
+    showWhyNotSaved(await saveDraftNow())
+  }
+  // 衝突の知らせのボタンは、押すと知らせごと消える。どちらの内容にしても、続きを書く S の欄へ移す（15.12）
+  const takeLatest = () => {
+    editor.takeLatest()
+    focusOn('S')
+  }
+  const keepMine = async () => {
+    const saving = editor.keepMine()
+    focusOn('S')
+    showWhyNotSaved(await saving)
+  }
+  const rereadConflict = async () => {
+    await editor.refresh()
     const e = peek()
     if (!alive.current || e === null) return
-    if (e.timeError !== null) focusOn('time')
-    else if (e.minutesError !== null) focusOn('minutes')
+    if (e.ended !== null) focusIfLost('ended')
+    else if (e.conflict?.latest != null) focusIfLost('conflict')
   }
 
   const askFinalize = () => {
@@ -557,6 +582,12 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
     }
   }
 
+  /** 読み直せたら［読み直す］は消える。 */
+  const rereadThenFocus = async (read: () => Promise<unknown>) => {
+    await read()
+    if (alive.current) focusIfLost('heading')
+  }
+
   const draftPanel =
     here !== null && !listing ? (
       <DraftPane
@@ -567,14 +598,21 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
         patient={patient}
         paused={win !== null || busy || !writable}
         saves={saves}
+        onTakeLatest={takeLatest}
+        onKeepMine={() => void keepMine()}
+        onRereadConflict={() => void rereadConflict()}
         onDrop={() => {
           editor.close()
           setListing(false)
+          focusOn('heading')
           void rereadAll()
         }}
       />
     ) : (
       <div className={styles.pad}>
+        <h2 tabIndex={-1} data-focus="list" className={styles.listTitle}>
+          この受付の書きかけ
+        </h2>
         <DraftRows rows={myDrafts} encounterOf={() => shown?.encounter ?? null} chosen={null} now={now} onOpen={(row) => void openDraft(encounterId ?? '', row.recordId, null, 'S')} />
       </div>
     )
@@ -643,7 +681,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
                     {failure.kind === 'wrong' || failure.kind === 'denied' || view.kind === 'encounter'
                       ? failureTextOf(failure, '栄養指導の記録を読み込めませんでした')
                       : '書きかけの記録があるか確かめられませんでした。'}{' '}
-                    {failure.kind !== 'wrong' && <Button onClick={() => void rereadAll()}>読み直す</Button>}
+                    {failure.kind !== 'wrong' && <Button onClick={() => void rereadThenFocus(rereadAll)}>読み直す</Button>}
                   </Notice>
                 </div>
               ) : opening || view.kind === 'wait' || (view.kind === 'encounter' && shown === null && here === null) || (view.kind !== 'encounter' && link === null) ? (
@@ -661,7 +699,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
                   {startFailure !== null && (
                     <Notice kind="error">
                       {failureTextOf(startFailure, '受付の記録を読み込めませんでした')}{' '}
-                      {startFailure.kind !== 'wrong' && startEncounterId !== null && <Button onClick={() => void loadRecords(startEncounterId)}>読み直す</Button>}
+                      {startFailure.kind !== 'wrong' && startEncounterId !== null && <Button onClick={() => void rereadThenFocus(() => loadRecords(startEncounterId))}>読み直す</Button>}
                     </Notice>
                   )}
                   <StartPane
@@ -674,6 +712,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
                     onShowOthers={() => {
                       setOthers(true)
                       setPicked(null)
+                      focusOn('start')
                     }}
                     request={chosenRequest === undefined ? undefined : request}
                     onRequest={setRequest}
@@ -716,6 +755,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
                   onClick={() => {
                     setMessage(null)
                     setListing(true)
+                    focusOn('list')
                   }}
                 >
                   書きかけの並びに戻る
@@ -734,10 +774,10 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
               </Button>
             </>
           )}
-          {view.kind === 'start' && link !== null && link.encounters.length === 0 && <Button onClick={() => void rereadAll()}>読み直す</Button>}
+          {view.kind === 'start' && link !== null && link.encounters.length === 0 && <Button onClick={() => void rereadThenFocus(rereadAll)}>読み直す</Button>}
           {view.kind === 'encounter' && side === 'draft' && here !== null && !listing && writable && (
             <>
-              <Button variant="primary" onClick={() => void manualSave()}>
+              <Button variant="primary" disabled={here.ended !== null} onClick={() => void manualSave()}>
                 下書きを保存する
               </Button>
               <span role="status" className={`${styles.sub} ${styles.saveState}`}>

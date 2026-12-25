@@ -20,10 +20,14 @@ type Props = {
   saves: number
   /** もう保存できない下書きを捨てて読み直す。 */
   onDrop: () => void
+  /** 別の画面で先に保存していたとき：先に保存した内容にする／この画面の入力で保存し直す／読み直す。押した後のフォーカスは画面が移す。 */
+  onTakeLatest: () => void
+  onKeepMine: () => void
+  onRereadConflict: () => void
 }
 
 /** 書きかけが替わったら作り直す（key に記録・版・回）。テンプレートの答えと［入れる前に戻す］を、別の書きかけに持ち越さない（HZ-175）。 */
-export function DraftPane({ editor, editing: e, now, patient, paused, saves, onDrop }: Props) {
+export function DraftPane({ editor, editing: e, now, patient, paused, saves, onDrop, onTakeLatest, onKeepMine, onRereadConflict }: Props) {
   const correction = e.versionNumber > 1
   const locked = e.ended !== null
   const v = e.values
@@ -57,7 +61,23 @@ export function DraftPane({ editor, editing: e, now, patient, paused, saves, onD
           </div>
         )}
         {e.failure !== null && e.ended === null && <Notice kind="error">{e.failure}</Notice>}
-        {e.conflict !== null && <Conflict editor={editor} editing={e} now={now} onSettle={template.clear} />}
+        {e.conflict !== null && (
+          <div tabIndex={-1} data-focus="conflict">
+            <Conflict
+              editing={e}
+              now={now}
+              onReread={onRereadConflict}
+              onTakeLatest={() => {
+                template.clear()
+                onTakeLatest()
+              }}
+              onKeepMine={() => {
+                template.clear()
+                onKeepMine()
+              }}
+            />
+          </div>
+        )}
         {correction && (
           <TextField
             label="訂正の理由（必須）"
@@ -109,7 +129,7 @@ export function DraftPane({ editor, editing: e, now, patient, paused, saves, onD
 }
 
 /** 別の画面で先に保存していた：今の内容と自分の入力の両方を読めるようにし、どちらにするかを選ばせる（黙って上書きしない）。 */
-function Conflict({ editor, editing: e, now, onSettle }: { editor: DraftEditor; editing: Editing; now: string; onSettle: () => void }) {
+function Conflict({ editing: e, now, onReread, onTakeLatest, onKeepMine }: { editing: Editing; now: string; onReread: () => void; onTakeLatest: () => void; onKeepMine: () => void }) {
   const latest = e.conflict?.latest ?? null
   const at = e.conflict?.at ?? null
   return (
@@ -120,7 +140,7 @@ function Conflict({ editor, editing: e, now, onSettle }: { editor: DraftEditor; 
       {latest === null ? (
         <p>
           先に保存した内容を読み込めませんでした。
-          <Button onClick={() => void editor.refresh()}>読み直す</Button>
+          <Button onClick={onReread}>読み直す</Button>
         </p>
       ) : (
         <>
@@ -131,20 +151,8 @@ function Conflict({ editor, editing: e, now, onSettle }: { editor: DraftEditor; 
             <SoapList soap={latest} />
           </details>
           <div className={styles.line}>
-            <Button
-              onClick={() => {
-                onSettle()
-                editor.takeLatest()
-              }}
-            >
-              この画面の入力を捨てて、先に保存した内容にする</Button>
-            <Button
-              onClick={() => {
-                onSettle()
-                void editor.keepMine()
-              }}
-            >
-              この画面の入力で保存し直す</Button>
+            <Button onClick={onTakeLatest}>この画面の入力を捨てて、先に保存した内容にする</Button>
+            <Button onClick={onKeepMine}>この画面の入力で保存し直す</Button>
           </div>
         </>
       )}
