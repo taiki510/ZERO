@@ -6,6 +6,8 @@ import { Button, Dialog, DialogActions, Notice } from '../ui'
 import styles from './KeptInputs.module.css'
 
 export type KeptInput = {
+  /** 残すたびに変わる番号（描くときの key。1件を消したとき、フォーカスが別の入力の消すボタンに移らないようにする）。 */
+  readonly id: number
   /** 入力していた下書きを開いた回の印（同じ回の入力は1つにまとめる）。 */
   readonly opened: symbol
   /** 入力していた下書きの名前。 */
@@ -27,8 +29,8 @@ export function KeptInputs({ inputs, boxRef, onRemove }: { inputs: readonly Kept
   if (inputs.length === 0) return null
   return (
     <div ref={boxRef} tabIndex={-1} role="group" aria-label="保存できなかった入力" className={styles.box}>
-      {inputs.map((k, i) => (
-        <Notice key={i} kind="warning">
+      {inputs.map((k) => (
+        <Notice key={k.id} kind="warning">
           {/* 文は「注意：」に続けて同じ行から始める（見出しだけで1行を使うと、低い画面で中身が見えなくなる） */}
           <span>保存できなかった入力（{k.from}に書いたもの）です。どの下書きにも入っていません。要る文は写してください。</span>
           <span className={styles.remove}>

@@ -33,7 +33,7 @@ export function QuoteButton({ sourceIds, collectedOn, canReread = false }: { sou
         {!truncated && canReread && <Button onClick={context.reread}>読み直す</Button>}
       </span>
     )
-  return <QuoteAction label="O欄に引用" text={text} off={context.full} onClick={() => context.quote(found)} />
+  return <QuoteAction label="O欄に引用" text={text} off={context.full || context.paused} onClick={() => context.quote(found)} />
 }
 
 /** 押せないときも disabled にせず aria-disabled にする：押した後にフォーカスをボタンに残し、Tab で次の値へ進めるため（14.3 の4、K-04）。 */
