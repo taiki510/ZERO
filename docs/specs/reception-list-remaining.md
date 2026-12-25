@@ -545,7 +545,7 @@ public interface IEncounterOpenWork
 | RL-18 | 履歴：番号の順に遷移が並び、取消と戻しの理由が出る。別の医療機関の受付は 404。管理栄養士・管理者は 403。`reception.status_history_viewed` が患者ID つきで残る。応答に患者の識別情報がない | 7.3 |
 | RL-19 | 一覧の行の `revert` が、操作の確かめ（7.2）と同じ答えになる（戻せる・戻せない・会計連携で止まる、の各場面で、`revert` が示す戻す先で送ると通り、`null` の行で送ると 409 か 400） | 表示と確かめの一致 |
 | RL-20 | 書き出し：戻しの行と設定の行を含む医療機関の往復。表の外の組、「診察終了」の後の「診察中」からの戻し、理由のない戻し、診療日と違う日の戻し、送信の行か終わりのない仕事がある時点の「診察終了」からの戻し、規則に外れた表示名を入れたファイルは取り込み全体を拒む | 10節 |
-| RL-21 | 起動：`IEncounterRevertBlockers`・`IEncounterOpenWork` の実装がないと起動しない。`IEncounterRevertBlockers` は BillingLink の実装、`IEncounterOpenWork` は Records と Orders の実装が登録されている | 5.2 |
+| RL-21 | 起動：`IEncounterRevertBlockers`・`IEncounterOpenWork` の実装がないと起動しない。`IEncounterRevertBlockers` は BillingLink の実装、`IEncounterOpenWork` は Records・Orders・Documents（#550。種類 `document`。下書きと、取消していない確定した文書を数える）の実装が登録されている | 5.2 |
 | RL-22 | 今日の受付だけ：前の日の受付（予診済み・診察中・診察終了のそれぞれ）を戻すと 409 `revert-not-today`、何も書かれない。1件の受付の応答の `revert` が `null`。前の日に保存された戻しを同じ `requestId`・同じ本文で今日送り直すと 200 で同じ結果（手順5が5aより先）。日付は DB の時刻の Asia/Tokyo で決まる（UTC の日付と違う 0〜9時の時刻で確かめる） | 4.2。HZ-159 |
 | RL-23 | 記録がすべて取消された「診察終了」の受付、処方がすべて取消された「診察終了」の受付を戻せ、戻した「診察中」の一覧の行に `recordsAllVoided`・`prescriptionsAllCancelled` が出る。戻したことのない「診察中」の受付で処方をすべて取消しても `prescriptionsAllCancelled` は出ない。1件の受付の応答の `everExaminationFinished` は、「診察終了」から戻した「診察中」（記録をすべて取消した後も）で真、戻したことのない「診察中」・診察の前や途中で戻した受付で偽（`revert` が `null` の受付でも返る。他のモジュールの状態に頼らない）。戻した後、生きている記録・処方がなければ受付を取り消せ、あれば 409 `encounter-has-records` | 4.5（ADR-0037 の見直し）。HZ-158 |
 | RL-24 | 予約：予約から作った受付で記録を確定（予約は受診済み）→ 戻し → 記録の取消 → 受付の取消、で予約が `encounter_cancelled` の出来事で「予約済み」に戻り、`reception.appointment_inconsistency_detected` が積まれない。戻しのない「受付済み」「診察中」の受付の取消での予約の扱いは今のまま（`arrived` から戻す） | 4.3、5.3。HZ-161 |

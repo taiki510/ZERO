@@ -59,6 +59,7 @@ Zero.Api     →  すべて（組み立てるだけ）
 - 新しいモジュール（M3 の診療録・受付・処方など）は、Kernel・Audit・Access・Patients を参照してよい。M3 の設計メモで向きを足す。
   - M2.5 で Reception・Records・BillingLink と模擬の相手 `Zero.ReceiptSystem.Mock` を足した（`Patients ← Reception ← Records ← BillingLink`。`docs/specs/visit-flow.md` 4.1節、ADR-0023）。
   - M3-04（#533）で、検査結果のファイルの読みの部品 `Zero.LabResultFiles` を足した（`Orders → Zero.LabResultFiles`。部品は何も参照しない。`docs/specs/lab-results-import.md` 3.2節、ADR-0045）。
+  - #550 で `Zero.Modules.Documents`（スキーマ `documents`。文書と様式）を足した（`Documents → Kernel, Audit, Access, Patients, Reception, Records, Orders`。どのモジュールも Documents を参照しない。Reception・Orders からの問い合わせ（受付に残るもの、結び付けの取消の知らせに添える文書の版）は、それぞれが定めた口 `IEncounterOpenWork`・`ILabResultDocumentUses` を Documents が実装する。`docs/specs/documents.md` 3節、ADR-0063）。
   - #91 で、架空患者データの生成器 `Zero.SyntheticData` を足した（`Zero.SyntheticData → Kernel, Audit, Patients`。モジュールではなく、表・スキーマ・エンドポイントを持たない。Access・Tenancy は参照せず、参照されてよいのは Zero.Api だけ。中身は `internal` で、`InternalsVisibleTo` で Zero.Api と試験にだけ見せる。`docs/specs/synthetic-patients.md` 3.1節）。患者の登録の公開の口 `IPatientRegistrar` を参照してよい製品のアセンブリは Patients と `Zero.SyntheticData` だけ（構造の試験が確かめる）。
 - この向きは、各プロジェクトの参照を読む自動テスト（#82 で置く。`tests/Zero.Api.Tests` で、アセンブリの参照の一覧を上の表と比べる）で確かめる。
 

@@ -182,7 +182,7 @@ public sealed class Issue561NextVisitFollowUpExportTests : TenantExportTestBase
     {
         var x = await SeedAsync();
         var folder = await ExportOkAsync(x.C.Tenant);
-        Assert.Equal(PreviousFormatVersion + 1, (int)ManifestOf(folder)["formatVersion"]!);
+        Assert.Equal(PreviousFormatVersion + 2, (int)ManifestOf(folder)["formatVersion"]!); // 次回の目安の列で版33、その後 #550（文書と様式）が版34に上げた（#550 の PR で合わせた）
         // 足した項目がファイルに書かれている（往復で両側とも欠けていて一致する、を防ぐ）
         var tasks = RowsOf(folder, TaskFile);
         Assert.True((bool)tasks.Single(r => (string?)r["id"] == x.Confirmed.ToString())[AddedToTask]!);
@@ -310,6 +310,7 @@ public sealed class Issue561NextVisitFollowUpExportTests : TenantExportTestBase
         await ExtractAsync(c);
         await CloseAsync(c, 1, task, "visit_confirmed");
         var folder = await ExportOkAsync(c.Tenant);
+        Issue345FormatVersionTests.MakeVersion33(folder); // 後の版で足した文書のファイル（#550、版34）を先に除き、次回の目安の列だけの違いにする（#550 の PR で足した）
         var lying = Clone(folder);
         RewriteManifest(lying, m => m["formatVersion"] = PreviousFormatVersion);
         foreach (var (file, field) in new[] { (RunFile, AddedToRun), (TaskFile, AddedToTask) })

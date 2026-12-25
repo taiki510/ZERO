@@ -40,7 +40,7 @@ public abstract class Issue535QuotationTestBase : Issue534LabReviewTestBase
 
     private static readonly Dictionary<string, string> UnitOf = new(StringComparer.Ordinal)
     {
-        [Sbp] = "mm[Hg]", [Dbp] = "mm[Hg]", [Pulse] = "/min", [Weight] = "kg",
+        [Sbp] = "mm[Hg]", [Dbp] = "mm[Hg]", [Pulse] = "/min", [Weight] = "kg", ["body_height"] = "cm",
     };
 
     // ---------- 場面 ----------

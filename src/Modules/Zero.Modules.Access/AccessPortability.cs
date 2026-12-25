@@ -1,12 +1,26 @@
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using NpgsqlTypes;
+using Zero.Kernel;
 using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
 using Zero.Kernel.Portability;
 using Zero.Kernel.Tenancy;
 
 namespace Zero.Modules.Access;
+
+/// <summary>運用者の手順の利用者（だれもログインしていない）。</summary>
+internal sealed class PortabilityUser : ICurrentUser
+{
+    public bool IsAuthenticated => false;
+
+    public UserId? UserId => null;
+
+    public StaffId? StaffId => null;
+
+    public Guid? SessionId => null;
+}
 
 /// <summary>書き出し・取り込みの登録（運用者の手順が組み立てる。docs/specs/tenant-export.md 3節）。</summary>
 public static class AccessPortability
@@ -17,6 +31,13 @@ public static class AccessPortability
         services.AddScoped<ITenantPortableSection, AccessPortableSection>();
         services.AddScoped<IPortableStaffCheck, PortableStaffCheck>();
         services.AddScoped<IPortableFacilityProfileCheck, PortableFacilityProfileCheck>();
+
+        // 文書（documents）の取り込みが、出所の写しを各モジュールの公開の読みの口で照らすために要るもの（documents.md 11節、#550）。職員のいない利用者で、権限を要る操作は通らない。
+        services.AddTenantScopedDbContext<AccessDbContext>(
+            npgsql => npgsql.MigrationsHistoryTable("__ef_migrations_history", AccessModule.Schema),
+            options => options.UseSnakeCaseNamingConvention());
+        services.AddScoped<IStaffDirectory, StaffDirectory>();
+        services.AddScoped<ICurrentUser, PortabilityUser>();
         return services;
     }
 }

@@ -133,6 +133,8 @@ public interface IQuotableLabValues
 
 Reception（受付の状態は引用で変わらない）、BillingLink（引用は会計連携に何も送らず、`IEncounterRecordFacts` にも数えない）、Patients、Access（新しい操作を足さない。7節）。
 
+#550 で `QuotableLabValue` に検査会社の ID（`SourceId`）を足した（文書の欄が「どの検査会社のどの符号の値を受けるか」を持つため。`documents.md` 4節）。記録への引用の応答には出さない。
+
 ## 5. データモデル
 
 共通の決まりは `visit-flow.md` 5節のとおり（`tenant_id`・行単位のセキュリティ・一意制約と外部キーに `tenant_id`、時刻は DB の `now()`、職員の列は `ICurrentUser.StaffId`、スキーマをまたぐ外部キーを張らない）。CHECK は、NULL になれる列を NULL にした行を当てて拒まれることを試験で確かめる（lessons「バックエンドとDB」の CHECK と NULL）。
@@ -458,6 +460,8 @@ Reception（受付の状態は引用で変わらない）、BillingLink（引用
 | 予診・検査結果の FHIR の Observation | 6.5 の FHIR の行で文として出している引用を、Observation への参照（`DocumentReference.context.related` など）に変える。写しの文は残す |
 | 引用の後の訂正・取消の知らせ（15節の1） | 状態は 6.5 の読みで決まる。知らせを作るときは、出所から引用している記録を引く Records の公開の読み（出所の ID → 記録・版・書き手）を足し、Orders の取消の知らせ（`lab-results-review.md` 6.7）と同じ「出来事＋相手の決まり＋既読の行」の形にする |
 | S・A・P への引用 | `section` の CHECK に値を足す |
+
+- 療養計画書・紹介状への差し込み（#550）は、引用の行の種類を足す形でなく、Documents の `draft_source`・`version_source` に置いた（ADR-0063。`documents.md` 5.4）。出所を引く口は、予診が Records の `IQuotablePreinterviewValues`、検査結果がこのメモの 4.2 の口、病名・処方が Orders の `IQuotableOrders`。
 
 ## 14. 画面と操作の流れ
 

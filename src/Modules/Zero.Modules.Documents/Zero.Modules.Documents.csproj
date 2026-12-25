@@ -1,0 +1,41 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <RootNamespace>Zero.Modules.Documents</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.EntityFrameworkCore" />
+    <PackageReference Include="Npgsql.EntityFrameworkCore.PostgreSQL" />
+    <PackageReference Include="EFCore.NamingConventions" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <!--
+    依存の向き（docs/specs/documents.md 4節、ADR-0063）：文書は、本体の診療のモジュールの右端に置く。
+    出所（予診・検査結果・病名・処方）は、Records・Orders の公開の読みの口からだけ引き、ほかのモジュールの表を直接読まない。
+  -->
+  <ItemGroup>
+    <ProjectReference Include="..\..\Zero.Kernel\Zero.Kernel.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Audit\Zero.Modules.Audit.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Tenancy\Zero.Modules.Tenancy.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Access\Zero.Modules.Access.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Patients\Zero.Modules.Patients.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Reception\Zero.Modules.Reception.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Records\Zero.Modules.Records.csproj" />
+    <ProjectReference Include="..\Zero.Modules.Orders\Zero.Modules.Orders.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Zero.Api" />
+    <InternalsVisibleTo Include="Zero.Api.Tests" />
+  </ItemGroup>
+
+</Project>
