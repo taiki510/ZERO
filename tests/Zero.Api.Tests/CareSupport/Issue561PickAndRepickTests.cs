@@ -235,8 +235,8 @@ public sealed class Issue561PickAndRepickTests : Issue561Base
     [Trait("Hazard", "HZ-203")]
     public async Task NB9_a_guide_that_was_dealt_with_is_picked_again_only_after_something_undoes_it(string how)
     {
-        var (c, task) = await PickedByGuideAsync();
-        if (how is "booking-cancelled" or "confirmed-booking-cancelled") await PutSourceAsync(c, Appt("ap-late", 1, new DateOnly(2027, 3, 1), "cancelled"));
+        // より先の日付の取り消し済みの予定は、最初の抽出より前からある（#1175 のコードレビュー R2。後から入れると、最初の抽出が見ていない予定になり、確かめたい形と違う）
+        var (c, task) = await PickedByGuideAsync(how is "booking-cancelled" or "confirmed-booking-cancelled" ? [Appt("ap-late", 1, new DateOnly(2027, 3, 1), "cancelled")] : []);
         switch (how)
         {
             case "cancelled-task":

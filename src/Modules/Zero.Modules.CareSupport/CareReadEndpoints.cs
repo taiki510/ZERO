@@ -81,7 +81,7 @@ internal static class CareReadEndpoints
 
         var limitations = new List<string>
         {
-            "診療科で絞っていないので、予定の日の後に別の用件で受診した患者は拾えない",
+            "診療科で絞っていないので、予定の日に来院せず、その後に別の用件で受診した患者は拾えない",
             "診療科で絞っていないので、別の用件・別の診療科の先の予約がある患者は拾えない",
         };
         if (settings.SinceLastVisitDays is null)
@@ -100,9 +100,9 @@ internal static class CareReadEndpoints
                 "予約はあるが来院しなかった患者は、次回の目安の条件では拾わない。「予定の超過」の条件で拾う" + (settings.OverdueDays is null ? "が、いまは使っていないので拾えない" : ""),
                 "目安を記録した受診の後の日に予約が1つでもある患者は、別の用件の予約や、目安から大きく離れた予約でも、次回の目安の条件では拾わない",
                 $"次回の目安を記録した最後の受診から{NextVisitRules.LookbackDays}日を過ぎた患者は、次回の目安の条件では拾わない",
-                "台帳に登録していない患者の次回の目安は拾わない（本体の「目安はあるが予約がない」の一覧で見る）",
+                "台帳に登録していない患者の次回の目安は拾わない（本体の「次回の目安・予約なし」の一覧で見る）",
                 "次回の目安の後に受診していても、新しい目安も先の予約もない患者は拾う。来たばかりのことがあるので、連絡の前に最後の受診を確かめてください",
-                "本体の「目安はあるが予約がない」の一覧にも同じ患者が出る。連絡の前に、予約が取られていないかを確かめてください",
+                "本体の「次回の目安・予約なし」の一覧（目安はあるが予約がない患者。医師・看護師・医事職員が見られる）にも同じ患者が出る。連絡の前に、予約が取られていないかを確かめてください",
             ]);
         }
 
@@ -348,6 +348,9 @@ internal static class CareReadEndpoints
         }
     }
 
+    /// <summary>職員が読む文の中の日付（YYYY/MM/DD。画面のほかの日付と形をそろえる）。</summary>
+    private static string Slash(DateOnly date) => date.ToString("yyyy/MM/dd", CultureInfo.InvariantCulture);
+
     private static object TriggerBody(TaskTriggerRow t) => new
     {
         condition = t.ConditionKind,
@@ -360,10 +363,10 @@ internal static class CareReadEndpoints
         text = t.ReferenceBasis switch
         {
             "no_visit_in_lookback" => $"{ExtractionRules.LookbackDays}日以内に受診なし（{t.ThresholdDays}日以上の条件）",
-            "last_visit" => $"最後の受診（{CareInput.Iso(t.ReferenceDate)}）から{t.ElapsedDays}日（{t.ThresholdDays}日以上の条件）",
-            "appointment" => $"予定の日（{CareInput.Iso(t.ReferenceDate)}）から{t.ElapsedDays}日たって受診なし（{t.ThresholdDays}日以上の条件）",
-            "lab_order" => $"検査の日（{CareInput.Iso(t.ReferenceDate)}）から{t.ElapsedDays}日たって、結び付いた結果がない（{t.ThresholdDays}日以上の条件）",
-            "next_visit_guide" => $"次回の目安の日（{CareInput.Iso(t.ReferenceDate)}）から{t.ElapsedDays}日たって、目安の後の予約がない（{t.ThresholdDays}日以上の条件）",
+            "last_visit" => $"最後の受診（{Slash(t.ReferenceDate)}）から{t.ElapsedDays}日（{t.ThresholdDays}日以上の条件）",
+            "appointment" => $"予定の日（{Slash(t.ReferenceDate)}）から{t.ElapsedDays}日たって受診なし（{t.ThresholdDays}日以上の条件）",
+            "lab_order" => $"検査の日（{Slash(t.ReferenceDate)}）から{t.ElapsedDays}日たって、結び付いた結果がない（{t.ThresholdDays}日以上の条件）",
+            "next_visit_guide" => $"次回の目安の日（{Slash(t.ReferenceDate)}）から{t.ElapsedDays}日たって、目安の後の予約がない（{t.ThresholdDays}日以上の条件）",
             _ => throw new InvalidOperationException("知らない理由の基準です（別の種類の文で見せない）。"),
         },
     };
@@ -391,10 +394,10 @@ internal static class CareReadEndpoints
             return task.LastMatchState switch
             {
                 "no_longer_matching" when task.VisitOrBookingFound => "条件に当たらなくなった（先の予約か、作業の後の受診がある）。確かめて閉じてください",
-                "no_longer_matching" when hasGuideReason => "次回の目安が変わったか、取り除かれた。受診も先の予約も確かめられていない",
+                "no_longer_matching" when hasGuideReason => "次回の目安が変わったか、取り除かれた。先の予約がなく、受診が戻ったことも確かめられていない",
                 "no_longer_matching" => "条件に当たらなくなった（受診があったか、予定が直された）。どちらかを確かめてから閉じてください",
-                "matching" when task.VisitOrBookingFound => "作業の後に受診があるが、先の予約も新しい次回の目安もない",
-                "matching" when onlyReasonRemains => "いまの条件には当たらないが、拾った理由が残っている。先の予約も、最後の予約の後の受診も確かめられていない",
+                "matching" when task.VisitOrBookingFound => "作業の後に受診があるが、先の予約がない（次回の目安の日は過ぎたまま）",
+                "matching" when onlyReasonRemains => "いまの条件には当たらないが、拾った理由が残っている。先の予約がなく、受診が戻ったことも確かめられていない",
                 "out_of_scope" => "管理対象から外れた",
                 "unreadable" => "連携元で患者を読めない",
                 _ => null,
@@ -439,6 +442,10 @@ internal static class CareReadEndpoints
         var now = ExtractionRules.Decide(today, settings, patient.Facts, view.Appointments, view.Encounters, guides, open, []);
         return now.Triggers.Count == 0 && now.Marks == new VisitTaskMarks(MatchState.Matching, false);
     }
+
+    /// <summary>次回の目安のほかの条件（予定の超過・最終受診からの期間）だけで、いま当たっているか。当たっていれば、目安を読まなくても <see cref="OnlyReasonRemains"/> は偽と決まる。</summary>
+    private static bool MatchesWithoutGuide(DateOnly today, ExtractionSettings settings, PatientView view, PatientFacts patient) =>
+        ExtractionRules.Decide(today, settings with { NextVisitOverdueDays = null }, patient, view.Appointments, view.Encounters, null, null, []).Triggers.Count > 0;
 
     /// <summary>「閉じた後も」の欄の行の文。種類で分ける（missed-lab-follow-up.md 7.2）。受診中断では、いまの条件には当たらない患者も出る（next-visit-follow-up.md 5.6）ので、当たり続けていると言い切らない。</summary>
     private static string StillMatchingText(string kind) => CareCodes.Parse<CareTaskKind>(kind) switch
@@ -617,6 +624,7 @@ internal static class CareReadEndpoints
         }
 
         // 「いまの条件には当たらないが、拾った理由が残っている」を分けるための目安は、要る患者の分だけをまとめて1回で読む（作業ごとに読まない）。
+        // 目安のほかの条件だけで当たる患者は、目安を読んでも文が変わらないので読まない（読むと、本体の側に患者ごとの閲覧の記録が残る。ADR-0064 の影響）。
         var guides = new Dictionary<SourcePatientHandle, NextVisitGuideFacts>();
         if (source is not null && settings.NextVisitOverdueDays is not null)
         {
@@ -624,7 +632,7 @@ internal static class CareReadEndpoints
             foreach (var task in tasks.Where(MayHaveOnlyReason))
             {
                 var view = await PatientAsync(SourcePatientKey.FromStored(task.PatientKeySystem, task.PatientKeyValue), identities.GetValueOrDefault(task.EnrollmentId));
-                if (view.Lookup is { State: SourceState.Readable, Patient: { } patient })
+                if (view.Lookup is { State: SourceState.Readable, Patient: { } patient } && !MatchesWithoutGuide(today, settings, view, patient.Facts))
                 {
                     handles.Add(patient.Handle);
                 }
@@ -755,7 +763,10 @@ internal static class CareReadEndpoints
         object? StaffRef(StaffId? id) => id is { } s ? new { staffId = s.Value, displayName = names.GetValueOrDefault(s) } : null;
         var today = care.Today();
         var view = await ReadPatientAsync(source, key, identityBirthDate, settings.VisitClasses, today, ct);
-        var guide = IsLab(task) ? null : await ReadGuideAsync(source, view, settings, settingSources, today, ct);
+        // 台帳の登録を終えた患者の、もう閉じた作業では、目安を読まない（ADR-0064 の決定9。ほかの理由より先に決め、連携元に送らない）。開いた作業は、登録を終えていても連絡が残りうるので読む。
+        var guide = IsLab(task) ? null
+            : task.Status != Open && enrollment.Status != Active ? GuideView.NotRead("enrollment-ended")
+            : await ReadGuideAsync(source, view, settings, settingSources, today, ct);
         var hasGuideReason = HasGuideReason(triggers);
         var labs = IsLab(task) ? await ReadLabsAsync(source, view, task, triggers, settings, settingSources, closedLabs, today, ct) : null;
         var retractions = attempts.Where(a => a.EntryKind == "retraction").ToDictionary(a => a.EnteredInErrorOf!.Value);
@@ -841,7 +852,7 @@ internal static class CareReadEndpoints
 
     /// <summary>
     /// 作業の患者のいまの目安をその場で読む（next-visit-follow-up.md 7.3）。C1・C2 だけで拾った作業でも読む（連絡する人が、まだ早い電話か・医師が次回を出さないとしたかを知るため）。
-    /// 条件を使っていない・設定が読めない・患者を読めない・本人の照らしに合わない・連携元の状態が「読める」以外のときは、目安の読みを送らない。
+    /// 台帳の登録を終えた患者の閉じた作業では、この関数を呼ばない。条件を使っていない・設定が読めない・患者を読めない・本人の照らしに合わない・連携元の状態が「読める」以外のときは、目安の読みを送らない。
     /// </summary>
     private static async Task<GuideView> ReadGuideAsync(
         CareSource? source, PatientView view, ExtractionSettings settings, IReadOnlyDictionary<string, CareSettingSource> settingSources, DateOnly today, CancellationToken ct)

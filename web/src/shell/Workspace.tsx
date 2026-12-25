@@ -77,6 +77,7 @@ import { LabFollowUpsScreen } from '../labFollowUps/LabFollowUpsScreen'
 import { getFollowUpCount, type FollowUpCount } from '../labFollowUps/listApi'
 import { getPendingCount, type PendingCount } from '../labResults/pendingApi'
 import { fetchConditions, type CarePatient, type PatientKey } from '../care/api'
+import { visitConditionsOff } from '../care/nextVisitGuide'
 import { fetchUnreadCount } from '../nutritionRecords/api'
 import { NutritionReadScreen } from '../nutritionRecords/NutritionReadScreen'
 import { NutritionRecordScreen, type NutritionEntry } from '../nutritionRecords/NutritionRecordScreen'
@@ -185,6 +186,8 @@ const PERM = {
   /** 予約一覧（画面AP1。appointments.md 13.2）。どちらかの権限（管理栄養士は栄養指導の予約だけ）。 */
   appointments: 'appointment.manage.view',
   nutritionAppointments: 'appointment.manage.nutrition.view',
+  /** 栄養指導の予約を取る（管理栄養士はこれだけを持つ。診察の予約を取るのは createEncounter と同じ権限）。 */
+  bookNutrition: 'appointment.manage.nutrition',
   /** 保険を読む（docs/specs/insurance.md 5節。医師・看護師・医事職員）と、書く（医事職員）。 */
   insuranceView: 'insurance.record.view',
   insuranceRecord: 'insurance.record',
@@ -423,6 +426,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [careSourceKind, setCareSourceKind] = useState<string | null>(null)
   /** 対応済みにした後の拾い直しの日数を使っているか（読めていなければ偽。missed-lab-follow-up.md 12.8 の3）。 */
   const [careRepick, setCareRepick] = useState(false)
+  /** 受診中断の条件を1つも使っていないと分かっているか（読めていなければ偽。next-visit-follow-up.md 12.3）。 */
+  const [careVisitOff, setCareVisitOff] = useState(false)
   /** 患者を探す画面に入れておく患者ID（K2 の［本体で患者を開く］。URL に載せず、画面の中の状態で渡す。12.2）。 */
   const [searchPrefill, setSearchPrefill] = useState<{ number: string; n: number } | null>(null)
   /** 診察画面の「離れる前の保存」（保存できた・保存するものがなければ true）。 */
@@ -1551,6 +1556,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         if (!live || !r.ok) return
         setCareSourceKind(r.value.sourceKind)
         setCareRepick(r.value.repickAfterCloseDays !== null)
+        setCareVisitOff(visitConditionsOff(r.value))
       })
       .catch((e: unknown) => {
         if (e instanceof UnauthorizedError) onUnauthorized()
@@ -2187,6 +2193,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   repickAfterClose={careRepick}
                   canReadLabResults={can(PERM.history)}
                   canReadLabOrders={can(PERM.specimenCollectView)}
+                  visitConditionsOff={careVisitOff}
+                  canViewAppointments={can(PERM.appointments)}
+                  booksNutritionOnly={can(PERM.bookNutrition) && !can(PERM.createEncounter)}
                   onOpenTask={openCareTask}
                   expectedKey={careTask.expectedKey}
                   sameKana={careTask.sameKana}

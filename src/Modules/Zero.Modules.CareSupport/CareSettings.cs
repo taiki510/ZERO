@@ -115,8 +115,8 @@ internal sealed class CareSettingStore(CareSupportDbContext db, IUnitOfWork unit
 {
     public bool Owns(string key) => CareSettingKeys.IsKnown(key);
 
-    /// <summary>設定の一覧に並べる定義（画面で変えられる2つ。#1057）。説明の文と危険の検討がまだないほかの日数は、並べない。</summary>
-    private static readonly string[] ListedDayKeys = [CareSettingKeys.LabOverdueDays, CareSettingKeys.RepickAfterCloseDays];
+    /// <summary>設定の一覧に並べる定義（画面で変えられる3つ。#1057・#561）。説明の文と危険の検討がまだないほかの日数は、並べない。</summary>
+    private static readonly string[] ListedDayKeys = [CareSettingKeys.NextVisitOverdueDays, CareSettingKeys.LabOverdueDays, CareSettingKeys.RepickAfterCloseDays];
 
     public async Task<IReadOnlyList<TenantSettingListItem>> ListAsync(CancellationToken cancellationToken)
     {
