@@ -90,20 +90,22 @@ public abstract class Issue422TestBase : RecordsTestBase
         return ((int)json["versionNumber"]!, (int)json["revision"]!);
     }
 
-    /// <summary>訂正の下書きの保存の本文（今の保存の本文 + correctionReason）。clinicalAt は受付時刻（覚えていなければ DB から読む）。</summary>
+    /// <summary>訂正の下書きの保存の本文（今の保存の本文 + correctionReason）。名指しする下書きは、最初の訂正（第2版の試み1）が既定（#1183）。clinicalAt は受付時刻（覚えていなければ DB から読む）。</summary>
     protected async Task<JsonObject> CorrectionSaveBodyAsync(string patientId, string encounterId, int expectedRevision, string? reason,
-        string s = "訂正した訴え", string o = "架空の所見", string a = "架空の評価", string p = "架空の計画", DateTimeOffset? clinicalAt = null)
+        string s = "訂正した訴え", string o = "架空の所見", string a = "架空の評価", string p = "架空の計画", DateTimeOffset? clinicalAt = null,
+        int versionNumber = 2, int attemptNumber = 1)
     {
         var at = clinicalAt ?? await AcceptedAtInDbAsync(encounterId);
-        var body = SaveBody(patientId, encounterId, expectedRevision, s, o, a, p, at);
+        var body = SaveBody(patientId, encounterId, expectedRevision, s, o, a, p, at, versionNumber, attemptNumber);
         body["correctionReason"] = reason;
         return body;
     }
 
     protected async Task<int> SaveCorrectionOkAsync(Browser browser, string recordId, string patientId, string encounterId, int expectedRevision, string reason,
-        string s = "訂正した訴え")
+        string s = "訂正した訴え", int versionNumber = 2, int attemptNumber = 1)
     {
-        var response = await SaveAsync(browser, recordId, await CorrectionSaveBodyAsync(patientId, encounterId, expectedRevision, reason, s));
+        var response = await SaveAsync(browser, recordId, await CorrectionSaveBodyAsync(patientId, encounterId, expectedRevision, reason, s,
+            versionNumber: versionNumber, attemptNumber: attemptNumber));
         var body = await response.Content.ReadAsStringAsync(Ct);
         Assert.True(response.StatusCode == HttpStatusCode.OK, $"訂正の保存が {(int)response.StatusCode}: {body}");
         return (int)JsonNode.Parse(body)!["revision"]!;
@@ -113,9 +115,9 @@ public abstract class Issue422TestBase : RecordsTestBase
     protected async Task<string> CorrectOkAsync(Browser browser, string recordId, string patientId, string encounterId, string baseVersionId,
         string reason = "架空の理由：数値の誤記", string s = "訂正した訴え")
     {
-        var (_, revision) = await StartCorrectionOkAsync(browser, recordId, patientId, encounterId, baseVersionId);
-        revision = await SaveCorrectionOkAsync(browser, recordId, patientId, encounterId, revision, reason, s);
-        var response = await FinalizeAsync(browser, recordId, patientId, encounterId, revision);
+        var (versionNumber, revision) = await StartCorrectionOkAsync(browser, recordId, patientId, encounterId, baseVersionId);
+        revision = await SaveCorrectionOkAsync(browser, recordId, patientId, encounterId, revision, reason, s, versionNumber);
+        var response = await FinalizeAsync(browser, recordId, patientId, encounterId, revision, versionNumber: versionNumber);
         var body = await response.Content.ReadAsStringAsync(Ct);
         Assert.True(response.StatusCode == HttpStatusCode.OK, $"訂正の確定が {(int)response.StatusCode}: {body}");
         return (string)JsonNode.Parse(body)!["versionId"]!;
@@ -125,12 +127,12 @@ public abstract class Issue422TestBase : RecordsTestBase
     protected async Task<string> CorrectAllFieldsOkAsync(Browser browser, string recordId, string patientId, string encounterId, string baseVersionId,
         string reason, string s, string o, string a, string p, DateTimeOffset clinicalAt)
     {
-        var (_, revision) = await StartCorrectionOkAsync(browser, recordId, patientId, encounterId, baseVersionId);
-        var save = await SaveAsync(browser, recordId, await CorrectionSaveBodyAsync(patientId, encounterId, revision, reason, s, o, a, p, clinicalAt));
+        var (versionNumber, revision) = await StartCorrectionOkAsync(browser, recordId, patientId, encounterId, baseVersionId);
+        var save = await SaveAsync(browser, recordId, await CorrectionSaveBodyAsync(patientId, encounterId, revision, reason, s, o, a, p, clinicalAt, versionNumber));
         var saved = await save.Content.ReadAsStringAsync(Ct);
         Assert.True(save.StatusCode == HttpStatusCode.OK, $"訂正の保存が {(int)save.StatusCode}: {saved}");
         revision = (int)JsonNode.Parse(saved)!["revision"]!;
-        var response = await FinalizeAsync(browser, recordId, patientId, encounterId, revision);
+        var response = await FinalizeAsync(browser, recordId, patientId, encounterId, revision, versionNumber: versionNumber);
         var body = await response.Content.ReadAsStringAsync(Ct);
         Assert.True(response.StatusCode == HttpStatusCode.OK, $"訂正の確定が {(int)response.StatusCode}: {body}");
         return (string)JsonNode.Parse(body)!["versionId"]!;

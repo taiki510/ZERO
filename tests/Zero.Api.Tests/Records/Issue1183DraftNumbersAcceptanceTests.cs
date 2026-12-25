@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Records;
 /// 記録の保存・確定が、本文で名指しした下書き（versionNumber・attemptNumber・expectedRevision）にだけ届くこと（#1183、HZ-104。REQ-320・321）。
 /// 決めた形は <see cref="Issue1183TestBase"/>。医師の記録・追記・栄養指導の記録のどれでも同じ。実装前の受入試験（実装の PR で Pending を外す）。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue1183DraftNumbersAcceptanceTests : Issue1183TestBase
 {
     private const string TextOfA = "タブAの窓に出ている文";

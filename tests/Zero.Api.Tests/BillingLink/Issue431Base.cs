@@ -245,12 +245,13 @@ public abstract class Issue431Base : Issue430Base
             ["baseVersionId"] = baseVersionId,
         });
         Assert.True(started.StatusCode == HttpStatusCode.Created, $"訂正の作成が {(int)started.StatusCode}: {await started.Content.ReadAsStringAsync(Ct)}");
-        var revision = (int)(await JsonOf(started))!["revision"]!;
-        var body = SaveBody(r.PatientId, r.EncounterId, revision, text, "架空の所見", "架空の評価", "架空の計画", await AcceptedAtAsync(r.EncounterId));
+        var draft = (await JsonOf(started))!;
+        var (revision, versionNumber) = ((int)draft["revision"]!, (int)draft["versionNumber"]!);
+        var body = SaveBody(r.PatientId, r.EncounterId, revision, text, "架空の所見", "架空の評価", "架空の計画", await AcceptedAtAsync(r.EncounterId), versionNumber);
         body["correctionReason"] = "架空の理由：数値の誤記";
         var saved = await SaveAsync(r.S.Physician, r.RecordId, body);
         Assert.True(saved.StatusCode == HttpStatusCode.OK, $"訂正の保存が {(int)saved.StatusCode}: {await saved.Content.ReadAsStringAsync(Ct)}");
-        var finalized = await FinalizeAsync(r.S.Physician, r.RecordId, r.PatientId, r.EncounterId, (int)(await JsonOf(saved))!["revision"]!);
+        var finalized = await FinalizeAsync(r.S.Physician, r.RecordId, r.PatientId, r.EncounterId, (int)(await JsonOf(saved))!["revision"]!, versionNumber: versionNumber);
         Assert.True(finalized.StatusCode == HttpStatusCode.OK, $"訂正の確定が {(int)finalized.StatusCode}: {await finalized.Content.ReadAsStringAsync(Ct)}");
         return (string)(await JsonOf(finalized))!["versionId"]!;
     }
@@ -267,7 +268,8 @@ public abstract class Issue431Base : Issue430Base
         });
         Assert.Equal(HttpStatusCode.Created, started.StatusCode);
         var json = (await JsonOf(started))!;
-        var body = SaveBody(r.PatientId, r.EncounterId, (int)json["revision"]!, "保存だけの訂正", "架空の所見", "架空の評価", "架空の計画", await AcceptedAtAsync(r.EncounterId));
+        var body = SaveBody(r.PatientId, r.EncounterId, (int)json["revision"]!, "保存だけの訂正", "架空の所見", "架空の評価", "架空の計画", await AcceptedAtAsync(r.EncounterId),
+            (int)json["versionNumber"]!, (int?)json["attemptNumber"] ?? 1);
         body["correctionReason"] = "架空の理由：書きかけ";
         var saved = await SaveAsync(r.S.Physician, r.RecordId, body);
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);

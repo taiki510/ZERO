@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.Records;
 ///  (c) 相手の患者・受付を名指しした確定は 409 で何も変わらない
 /// 落ちたときは、種と操作の列（種類と番号だけ）を出す。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue1183OrderIndependenceTests : Issue1183TestBase
 {
     private const int Steps = 60;

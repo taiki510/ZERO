@@ -97,13 +97,13 @@ public abstract class Issue1126NutritionScreenTestBase : Issue538NutritionRecord
     /// <summary>
     /// 別の日の受付に書く記録の保存の本文。指導の日時は受付の診療日の正午（日本時間）にする（受付時刻 accepted_at はずらしていないので、使うと診療日の外になる）。
     /// </summary>
-    protected async Task<JsonObject> SaveBodyOnAsync(string patientId, string encounterId, int revision, string s, string? correctionReason = null)
+    protected async Task<JsonObject> SaveBodyOnAsync(string patientId, string encounterId, int revision, string s, string? correctionReason = null, int versionNumber = 1)
     {
         var date = DateOnly.FromDateTime((DateTime)(await ScalarAdminAsync("SELECT service_date::timestamp FROM reception.encounter WHERE id = @e", ("e", Guid.Parse(encounterId))))!);
         var noon = new DateTimeOffset(date.ToDateTime(new TimeOnly(12, 0)), Jst);
         var accepted = await EncounterAcceptedAtAsync(encounterId);
         var at = DateOnly.FromDateTime(accepted.ToOffset(Jst).DateTime) == date ? accepted : noon;
-        return NgSaveBody(patientId, encounterId, revision, at, s: s, correctionReason: correctionReason);
+        return NgSaveBody(patientId, encounterId, revision, at, s: s, correctionReason: correctionReason, versionNumber: versionNumber);
     }
 
     /// <summary>記録を作り、書いて確定する（別の日の受付でもよい）。</summary>

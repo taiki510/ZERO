@@ -129,11 +129,13 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
         (await TextsAsync(Root.Database, """SELECT to_char(accepted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') FROM reception.encounter WHERE id = @e""",
             ("e", Guid.Parse(encounterId)))).Single();
 
-    private static JsonObject NgSaveBody(string patientId, string encounterId, int revision, string clinicalAt, int? minutes, string? form, string subjective, string? reason = null)
+    private static JsonObject NgSaveBody(string patientId, string encounterId, int revision, string clinicalAt, int? minutes, string? form, string subjective, string? reason = null,
+        int versionNumber = 1)
     {
         var body = new JsonObject
         {
-            ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedRevision"] = revision, ["clinicalAt"] = clinicalAt,
+            ["patientId"] = patientId, ["encounterId"] = encounterId,
+            ["versionNumber"] = versionNumber, ["attemptNumber"] = 1, ["expectedRevision"] = revision, ["clinicalAt"] = clinicalAt,
             ["guidanceMinutes"] = minutes, ["guidanceForm"] = form,
             ["subjective"] = subjective, ["objective"] = "架空の栄養指導の所見：体重 70.0kg", ["assessment"] = "架空の栄養指導の評価", ["plan"] = "架空の栄養指導の計画",
         };
@@ -153,10 +155,11 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
     private static async Task<int> SaveNgAsync(Browser dietitian, string recordId, JsonObject body) =>
         (int)(await OkJsonAsync(await dietitian.SendAsync(HttpMethod.Put, $"{NRec}/{recordId}/draft", body)))["revision"]!;
 
-    private static async Task<string> FinalizeNgAsync(Browser dietitian, string recordId, string patientId, string encounterId, int revision) =>
+    private static async Task<string> FinalizeNgAsync(Browser dietitian, string recordId, string patientId, string encounterId, int revision, int versionNumber = 1) =>
         (string)(await OkJsonAsync(await dietitian.PostAsync($"{NRec}/{recordId}/finalize", new JsonObject
         {
-            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedRevision"] = revision,
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId,
+            ["versionNumber"] = versionNumber, ["attemptNumber"] = 1, ["expectedRevision"] = revision,
         })))["versionId"]!;
 
     private async Task<(string Id, string VersionId)> FinalizedNgAsync(Browser dietitian, string encounterId, string patientId, string? requestId, int minutes, string form, string subjective)
@@ -210,8 +213,8 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
         {
             ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = p1, ["encounterId"] = eA, ["baseVersionId"] = g1v1,
         }));
-        var g1rev = await SaveNgAsync(d, g1, NgSaveBody(p1, eA, (int)correction["revision"]!, await AcceptedAtAsync(eA), 45, "individual", "架空の栄養指導の聞き取り（版2）", "架空の訂正の理由：時間の誤記"));
-        var g1v2 = await FinalizeNgAsync(d, g1, p1, eA, g1rev);
+        var g1rev = await SaveNgAsync(d, g1, NgSaveBody(p1, eA, (int)correction["revision"]!, await AcceptedAtAsync(eA), 45, "individual", "架空の栄養指導の聞き取り（版2）", "架空の訂正の理由：時間の誤記", 2));
+        var g1v2 = await FinalizeNgAsync(d, g1, p1, eA, g1rev, 2);
         Clock.Advance(TimeSpan.FromSeconds(1));
         await ReadNgAsync(doc, g1, p1, g1v2);
 

@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Records;
 /// 直す前は 200 で、第2版の書きかけが確定する・前の文で上書きされ訂正の理由も消える。直した後は 400 で何も変わらない（前の版の画面を開いたままのタブを想定）。
 /// タブB の操作だけは、番号つきの本文を知らない直す前のサーバーでも流せるように、400 なら番号を除いて送り直す。タブA の要求には使わない。
 /// </summary>
-[Trait("Status", "Pending")]
 public sealed class Issue1183ReproductionTests : Issue1183TestBase
 {
     [Theory]
