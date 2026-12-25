@@ -1,6 +1,6 @@
 // 結び付けを取り消しても、同じ検体かもしれない別の報告が前の患者に残ること（#1145。リスクA。HZ-528・HZ-555）の通し試験。
 // 実装より先に、実装者とは別に qa が書いた（実装前の受入テスト）。文と置き場は #1145 の【画面の設計】、番号（LI-V17 など）はその6節の表。
-//   ここで確かめる：LI-V17・V18・V19・V21・V22、LI-V26（ほかの報告がある場合の1本）。
+//   ここで確かめる：LI-V17・V18・V19・V21・V22（対応の行き先の文が全部出る場合は #1169）、LI-V26（ほかの報告がある場合の1本）。
 //   ここで確かめない：LI-V20（実装者が測り、画面の確認で見る）、LI-V23〜V25・V27 と V26 のほかの報告がない場合（画面の試験）。
 // 用語：A は取り消す（取り消した）報告、X は同じ患者に残る、採取日が同じ別の報告。
 // 患者・報告・結び付け・取消は、どれも API で作った実データ。差し替えるのは、送信中・結果が分からない間を作る POST と、LI-V19 の理由の長さだけ。
@@ -446,6 +446,66 @@ test('HZ-528・LI-V22：残る報告だけを確認した医師への知らせ�
     const items: [string, Locator][] = [...frame(d, s.p, '記録する'), ['「元に戻せません」の文', d.getByText(/記録すると、この知らせは消え、元に戻せません。/)]]
     await expect(d).toBeVisible()
     await expect(d.getByRole('region', { name: '確かめる知らせ' })).toContainText(remain)
+    await expectSeen(`${at} 開いた直後`, items)
+    const net = await holdAndCut(page, /\/unlink-notices\/ack$/)
+    await d.getByRole('button', { name: '記録する', exact: true }).click()
+    await expect(d.getByRole('button', { name: 'やめる', exact: true })).toBeDisabled()
+    await expectSeen(`${at} 送信中`, items)
+    net.cut()
+    const failed = d.getByText(/記録できたか分かりません/)
+    await expect(failed).toBeVisible()
+    await expectSeen(`${at} 失敗`, [...items, ['失敗の知らせ', failed]])
+    await net.restore()
+    await d.getByRole('button', { name: 'やめる', exact: true }).click()
+    await expect(d).toHaveCount(0)
+  }
+})
+
+test('HZ-572・LI-V22（#1169。残り2件とも、自分が確認し、患者に伝えた記録がある場合）：確かめたと記録する窓で、残り2件・受付番号20字・理由500字・結び付け直しありでも、開いた直後・送信中・失敗のときに、患者・スクロールしない所の文の全部・［やめる］・［記録する］が見える（1366×768 と 1366×660）', async ({ page }) => {
+  const s = await start(page)
+  const day = dayBefore(3)
+  const a = await importLinked(page, s, 'A', day)
+  const x = [await importLinked(page, s, 'X1', day), await importLinked(page, s, 'X2', day)]
+  await logout(page)
+  await loginByScreen(page, 'dev-doctor', { exact: true }) // 確認した医師本人にだけ出るので、予備の利用者に替えない
+  const kinds = (await apiOk(page, 'GET', '/api/lab-followup-kinds')).items as { kindId: string; code: string }[]
+  for (const r of x) {
+    const resultIds = ((await apiOk(page, 'GET', `/api/lab-reports/${r.reportId}`)).items as { resultId: string }[]).map((i) => i.resultId)
+    const review = await apiOk(page, 'POST', `/api/lab-reports/${r.reportId}/reviews`, { requestId: crypto.randomUUID(), patientId: s.p.patientId, linkNo: 1, resultIds })
+    const made = await apiOk(page, 'POST', `/api/lab-reports/${r.reportId}/follow-ups`, { requestId: crypto.randomUUID(), patientId: s.p.patientId, linkNo: 1, reviewId: review.reviewId, resultIds, kindId: kinds.find((k) => k.code === 'phone')!.kindId, memo: '架空の相談', encounterId: null, completeAtVisit: false, occurredAt: null, note: null })
+    await apiOk(page, 'POST', `/api/lab-followups/${String(made.followUpId)}/actions`, { requestId: crypto.randomUUID(), patientId: s.p.patientId, entryKind: 'completion', occurredAt: new Date().toISOString(), method: 'phone', result: null, note: null, encounterId: null, retractsActionId: null })
+  }
+  await logout(page)
+  await loginByScreen(page, 'dev-clerk')
+  await unlinkByApi(page, s, a, WITH_LINES)
+  await linkByApi(page, s, a, 2, '架空：検査会社に確かめた')
+  await logout(page)
+
+  await loginByScreen(page, 'dev-doctor', { exact: true })
+  for (const size of SIZES) {
+    const at = `${size.width}×${size.height}`
+    await page.setViewportSize(size)
+    const notice = await openNotice(page, s.p)
+    await expect(notice).toContainText('その後、この患者に結び付け直されています。')
+    await expect(notice.getByText('患者に伝えた記録があります。')).toHaveCount(2)
+    await notice.getByRole('button', { name: '確かめたと記録する' }).click()
+    const d = page.getByRole('dialog', { name: '結び付けの取消の知らせを確かめたと記録する' })
+    await expect(d).toBeVisible()
+    // #1169 の画面の設計 5.2 の1〜5。どれも、スクロールする区画（確かめる知らせ）の外の文
+    const sentences: [string, Locator][] = [
+      ['5.2 の1', d.getByText(/記録すると、この知らせは消え、元に戻せません。/)],
+      ['5.2 の2（対応済みにできるようになる）', d.getByText(/の結果への対応を、担当が対応済みにできるようになります。/)],
+      ['5.2 の2（この患者の検体でなければ）', d.getByText(/この患者の検体でなければ、記録の前に［やめる］で閉じ、その結果を開いて［結び付けを確かめる］から取り消してください。/)],
+      ['5.2 の3（伝え直し）', d.getByText(/の結果は、患者に伝えた記録があります。伝え直しが要るかを判断してから記録してください。/)],
+      ['5.2 の4（一覧の先頭に出なくなる）', d.getByText(/の対応済みの対応は、担当の一覧の先頭に出なくなります。/)],
+      ['5.2 の5', d.getByText(/患者に伝えたことがあれば、訂正の連絡が要るかを判断してから記録してください。/)],
+    ]
+    const region = d.getByRole('region', { name: '確かめる知らせ' })
+    for (const [name, sentence] of sentences.slice(1, 5)) await expect(sentence, `${name} が1つに決まらない`).toHaveCount(1)
+    await expect(region.getByText(/担当が対応済みにできるようになります|伝え直しが要るかを判断してから|担当の一覧の先頭に出なくなります/), '5.2 の文を、スクロールする区画の中に置いた').toHaveCount(0)
+    // 2〜4 は、当てはまる報告の受付番号を名指しする（2件なので「ほか」にしない）
+    for (const r of x) for (const [name, sentence] of [sentences[1]!, sentences[3]!, sentences[4]!]) await expect(sentence, `${name} の受付番号`).toContainText(r.accession)
+    const items = [...frame(d, s.p, '記録する'), ...sentences]
     await expectSeen(`${at} 開いた直後`, items)
     const net = await holdAndCut(page, /\/unlink-notices\/ack$/)
     await d.getByRole('button', { name: '記録する', exact: true }).click()
