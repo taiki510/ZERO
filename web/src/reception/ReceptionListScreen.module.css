@@ -266,6 +266,13 @@
   white-space: nowrap;
 }
 
+/* 処方の訂正中の知らせ（prescriptions-ui.md 14.11）。訂正中の行だけに出る */
+.bandCorrection {
+  margin: 0;
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
 /* ボタンの並び。左に開くボタン、右の端に［受付を取り消す］（間は刻み5以上。VD-4-2）。選んでいないときも高さを取る */
 .bandActions {
   display: flex;

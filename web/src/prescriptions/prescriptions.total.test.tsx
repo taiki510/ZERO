@@ -144,7 +144,7 @@ function show() {
     <PrescriptionPanel
       encounterId="e-1"
       patient={patient}
-      encounterStatus="in_examination"
+      encounter={{ encounterId: 'e-1', patientId: 'p-1', status: 'in_examination', serviceDate: '2026-12-15', acceptedAt: '2026-12-15T00:02:00Z', department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: { staffId: 's-1', displayName: '架空 一郎' } } as never}
       allergyText="アレルギー：なし"
       onRereadAllergy={() => undefined}
       onSummary={() => undefined}

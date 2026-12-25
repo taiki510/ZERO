@@ -1,15 +1,20 @@
 // X.指示「次回の目安」の面と確定の帯（docs/specs/next-visit-guide.md 14.2・14.3・14.8。REQ-512）を、診察画面ごと偽の API で確かめる。架空の患者だけを使う。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Workspace } from '../shell/Workspace'
 import { acceptedAt, doctor, encounterDetail, encounterRow, fakeApi, guideRead, haruko, haruko2, json, nutrition, otherDoctor, physician, prior, problem, removedVersion, serviceDate, setVersion, type Call } from './testkit'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
 
+// 今日の受付の画面を確かめるので、時計を受付の日に合わせる（前の日の受付には「本日」と書かない。#1071）。待ちは実時間のまま
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-12T02:40:00Z') })
+})
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 type Server = {
