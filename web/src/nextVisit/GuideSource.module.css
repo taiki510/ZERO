@@ -1,0 +1,32 @@
+/* 予約を作る段の「次回の目安から」の枠と、予約した後の表（docs/specs/next-visit-guide.md 14.5。見本 design/mocks/nv.css の .nv-source・.nv-pair）。 */
+.source {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin: var(--zero-space-2) 0;
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface-muted);
+}
+
+.source p {
+  margin: 0;
+}
+
+.pair {
+  margin: var(--zero-space-1) 0 0;
+  border-collapse: collapse;
+}
+
+.pair th,
+.pair td {
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.pair th {
+  color: var(--zero-color-text-muted);
+  font-weight: var(--zero-font-weight-regular);
+}

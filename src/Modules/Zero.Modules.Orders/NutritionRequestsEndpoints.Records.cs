@@ -149,12 +149,12 @@ internal static partial class NutritionRequestsEndpoints
 
     private static Task<IResult> AcknowledgeCancellationAsync(
         NutritionRequestId nutritionRequestId, JsonElement body, NutritionRequestStore store, IUnitOfWork unitOfWork, IAuditRecorder recorder,
-        IAuthorizationDenialLog denials, CancellationToken ct) =>
-        AcknowledgeCancellationCoreAsync(nutritionRequestId, body, store, unitOfWork, recorder, denials, retried: false, ct);
+        IAuthorizationDenialLog denials, IStaffDirectory staffDirectory, CancellationToken ct) =>
+        AcknowledgeCancellationCoreAsync(nutritionRequestId, body, store, unitOfWork, recorder, denials, staffDirectory, retried: false, ct);
 
     private static async Task<IResult> AcknowledgeCancellationCoreAsync(
         NutritionRequestId nutritionRequestId, JsonElement body, NutritionRequestStore store, IUnitOfWork unitOfWork, IAuditRecorder recorder,
-        IAuthorizationDenialLog denials, bool retried, CancellationToken ct)
+        IAuthorizationDenialLog denials, IStaffDirectory staffDirectory, bool retried, CancellationToken ct)
     {
         // 1. 依頼を読む（見えなければ 404）。本文の患者と照らす（受付をまたぐ一覧から開くので受付は求めない）。
         //    ロックは取らない（取消・受け付けの行は追記だけで戻らないので、確かめた後に条件が崩れない。6.8）。
@@ -184,10 +184,10 @@ internal static partial class NutritionRequestsEndpoints
         var staff = store.CurrentStaff;
         if (await store.CancellationAckByRequestAsync(staff.Value, requestId, ct) is { } previous)
         {
+            var same = previous.NutritionRequestId == request.Id && previous.PatientId == request.PatientId;
+            var previousJson = same ? await AckedJsonAsync(previous, staffDirectory, ct) : null;
             await unitOfWork.RollbackAsync(ct);
-            return previous.NutritionRequestId == request.Id && previous.PatientId == request.PatientId
-                ? Results.Ok(new { nutritionRequestId = request.Id, ackedAt = previous.AckedAt })
-                : RequestIdReused();
+            return previousJson is null ? RequestIdReused() : Results.Ok(previousJson);
         }
 
         // 3. 受け付けてから取消した依頼だけ（DB の外部キーも両方を求める）。
@@ -200,8 +200,9 @@ internal static partial class NutritionRequestsEndpoints
         // 4. 既に確かめてあれば前の結果（確かめは依頼ごとに1つ。どの管理栄養士が確かめても一覧から外れる。5.5）。
         if (await store.CancellationAckAsync(request.Id, ct) is { } acked)
         {
+            var ackedJson = await AckedJsonAsync(acked, staffDirectory, ct);
             await unitOfWork.RollbackAsync(ct);
-            return Results.Ok(new { nutritionRequestId = request.Id, ackedAt = acked.AckedAt });
+            return Results.Ok(ackedJson);
         }
 
         try
@@ -212,16 +213,24 @@ internal static partial class NutritionRequestsEndpoints
         {
             // 同時に確かめた。戻して1からやり直す（2か4で前の結果になる）。
             await unitOfWork.RollbackAsync(ct);
-            return await AcknowledgeCancellationCoreAsync(nutritionRequestId, body, store, unitOfWork, recorder, denials, retried: true, ct);
+            return await AcknowledgeCancellationCoreAsync(nutritionRequestId, body, store, unitOfWork, recorder, denials, staffDirectory, retried: true, ct);
         }
 
         var saved = await store.CancellationAckAsync(request.Id, ct) ?? throw new InvalidOperationException("取消の確かめの行が見えません。");
+        var savedJson = await AckedJsonAsync(saved, staffDirectory, ct);
         recorder.Record(new AuditEvent(AuditAction.NutritionRequestCancellationAcknowledged, AuditOutcome.Succeeded)
         {
             Patient = PatientId.From(request.PatientId),
             Target = RequestTarget(request.Id),
         });
         await unitOfWork.CommitAsync(ct);
-        return Results.Ok(new { nutritionRequestId = request.Id, ackedAt = saved.AckedAt });
+        return Results.Ok(savedJson);
+    }
+
+    /// <summary>取消の確かめの 200 の本文（7.6節）。別の職員が先に確かめていても 200 なので、確かめた人を行の値で返す（画面が今の職員だと決めつけない。HZ-516）。</summary>
+    private static async Task<object> AckedJsonAsync(NutritionCancellationAckRow ack, IStaffDirectory staffDirectory, CancellationToken ct)
+    {
+        var names = await StaffRefsAsync(staffDirectory, [ack.AckedBy], ct);
+        return new { nutritionRequestId = ack.NutritionRequestId, ackedBy = names(ack.AckedBy), ackedAt = ack.AckedAt };
     }
 }

@@ -64,8 +64,11 @@
 | [0056](0056-prescription-slip-printing-issuance-and-total-quantity.md) | 処方箋は、サーバーが決めた印字の中身をブラウザの印刷で刷り、発行を処方ごとの番号の鎖で追記だけの表に持つ。投与総量は1回量・1日量と別の型で医師が入れ、医療機関の届け出た情報は Access に置く | 提案 | #541（設計メモ `docs/specs/prescription-slips.md`） |
 | [0057](0057-lab-result-followups-on-reviews-with-derived-state.md) | 検査結果への対応の指示は、結び付けと根拠の確認を指す追記だけの行で持ち、状態は列に持たず事実の行から決める。完了は明示の記録で誤記の印で戻せ、訂正の印と取消の知らせは確かめの行で閉じる。対応の種類は医療機関の表に持つ | 提案 | #536（設計メモ `docs/specs/lab-result-followups.md`。ADR-0050 の決定3の取消の知らせの相手を広げる） |
 | [0058](0058-billing-lab-and-nutrition-send-triggers.md) | 会計連携の中途データに、検査は「当日」の確定した指示だけを、栄養指導は確定した記録（実施の事実）だけを入れる。栄養指導の算定の項目は ZERO で選ばない | 提案 | #543（設計メモ `docs/specs/billing-medical-data.md` 12節） |
-| [0059](0059-record-templates-expand-to-text.md) | 記録のひな形は、答えを文にして下書きに入れ、記録には値の列もひな形への参照も持たない。ひな形は Records に医療機関のものと職員本人のものを行で持つ | 提案 | #547（設計メモ `docs/specs/record-templates.md`） |
-| [0060](0060-lab-order-facts-for-care-support.md) | 診療支援層に渡す検査の情報を、指示の日付・状態と結果の有無に限り（値と名前は出さない）、検査漏れを別の種類の作業にして指示ごとに片付きを決める | 提案 | #562（設計メモ `docs/specs/missed-lab-follow-up.md`） |
+| [0059](0059-record-templates-expand-to-text.md) | 記録のひな形は、答えを文にして下書きに入れ、記録には値の列もひな形への参照も持たない。ひな形は Records に医療機関のものと職員本人のものを行で持つ | 採用 | #547（設計メモ `docs/specs/record-templates.md`） |
+| [0060](0060-lab-order-facts-for-care-support.md) | 診療支援層に渡す検査の情報を、指示の日付・状態と結果の有無に限り（値と名前は出さない）、検査漏れを別の種類の作業にして指示ごとに片付きを決める | 採用 | #562（設計メモ `docs/specs/missed-lab-follow-up.md`） |
+| [0062](0062-count-only-patient-search-in-standard-read.md) | 標準の読みの口に、件数だけを返す患者の検索（読み・生年月日）を足す。患者の一覧は返さず、患者を探すのは本体の検索で行う | 提案 | #557（設計メモ `docs/specs/care-enrollment.md`） |
+| [0063](0063-documents-module-template-versions-and-value-sources.md) | 文書（療養計画書・紹介状など）を新しいモジュール Documents に置き、様式は版の行で、差し込んだ値は「文書の値」と「出所の写し」の両方で持つ。出所が変わった差し込みは直すまで確定できず、印刷と交付は別の記録にする | 提案 | #550（設計メモ `docs/specs/documents.md`） |
+| [0064](0064-next-visit-guide-as-service-request-and-extraction.md) | 次回の目安を計画の `ServiceRequest`（`intent = plan`、`FOLLOWUP`）で診療支援層に渡し、「予約がない」の判定は診療支援層で本体と同じ規則で組む。拾った患者は受診中断の作業の3つ目の理由にし、拾い直しは目安の参照と日の組で、「受診を確かめた」は予定か受診を確かめたときだけにする | 提案 | #561（設計メモ `docs/specs/next-visit-follow-up.md`） |
 
 ## 書き方
 

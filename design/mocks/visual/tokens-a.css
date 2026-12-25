@@ -89,4 +89,23 @@
   --zero-shadow-panel: none;
   --zero-shadow-dialog: 0 4px 16px rgb(0 0 0 / 0.25);
   --zero-color-backdrop: rgb(0 0 0 / 0.4);
+
+  /* 処方箋の紙（A5。印字の型。画面の文字の決まり UI-8-1 の外。prescription-slips.md 17.7） */
+  --slip-font: 9pt;
+  --slip-font-label: 7pt;
+  --slip-font-name: 12pt;
+  --slip-font-reissue: 14pt;
+  --slip-row: 4.5mm;
+  --slip-row-label: 3mm;
+  --slip-line-height-tight: 1.2;
+  --slip-title-spacing: 0.5em;
+  --slip-pad: 6mm;
+  --slip-gap: 1mm;
+  --slip-gap-margin: 4mm;
+  --slip-cell-y: 0.4mm;
+  --slip-cell-x: 1mm;
+  --slip-indent: 4mm;
+  --slip-line: 0.2mm;
+  --slip-line-strong: 0.4mm;
+  --slip-line-svg: 0.3;
 }

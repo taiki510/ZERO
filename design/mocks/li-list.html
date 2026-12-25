@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：照合できなかった結果の一覧（#713）</title>
+<link rel="stylesheet" href="li.css">
+</head>
+<body>
+<!--
+  画面 LM1。医事職員、2026/12/22 15:21、取り込みの結果から開いた直後に2行目を選んだところ。一覧の型（受付一覧と同じ形）。
+  緊急の印のある報告が先、その中と残りは取り込んだ順の古いもの。まだ誰の結果か決まっていないので、帯2は空のまま。
+  値・氏名・医療機関・検査会社はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 花子　職種：医事職員</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">検査結果の取り込み</a></li>
+        <li class="indent"><a href="#" aria-current="page">照合できなかった結果（4件。緊急の印 1件）</a></li>
+        <li><a href="#">対応待ち（2件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>照合できなかった結果</h1>
+        <span>4件（うち検査会社の緊急の印あり 1件）</span>
+        <span class="sub">15:21 時点の内容</span><button>一覧を読み直す</button>
+        <span class="spacer"></span>
+        <button>検査結果の取り込みを開く</button>
+      </div>
+      <div class="screen-body">
+        <div class="filters">
+          <span class="seg" role="group" aria-label="並び"><button aria-pressed="true">緊急の印 → 古い順</button><button aria-pressed="false">カナの順</button></span>
+          <span class="sub">氏名・生年月日・患者IDは、ファイルに書かれたものです。</span>
+          <span class="spacer"></span>
+          <span class="li-line"><label for="acc">受付番号で報告を開く</label><input id="acc" type="text" size="16"><button>開く</button></span>
+        </div>
+        <div class="list-wrap">
+          <table class="list" aria-label="照合できなかった結果">
+            <thead><tr><th></th><th>氏名・カナ</th><th>生年月日</th><th class="li-nowrap">性別</th><th>患者ID</th><th>検査</th><th>採取日</th><th>照合できなかった理由</th><th>印</th><th>取り込んだ日時</th></tr></thead>
+            <tbody>
+              <tr><td></td><td class="wrap">架空 秋子<span class="row-mark">カクウ アキコ</span></td><td class="mono">1949/11/30</td><td>女</td><td class="mono">0000303</td><td class="wrap">カリウム ほか7項目<span class="li-row2">架空検査センター <span class="mono">K-20261221-0044</span></span></td><td class="mono">12/21<span class="li-row2">届いた日 12/22</span></td><td class="wrap">指示の番号に当たる検査の指示がない</td><td class="wrap"><span class="li-marks"><span class="mark urgent">検査会社の緊急の印あり</span></span></td><td class="mono">12/22 15:20</td></tr>
+              <tr><td></td><td class="wrap">架空 信夫<span class="row-mark">カクウ ノブオ</span></td><td class="mono">1970/05/08</td><td>男</td><td class="mono">0000215</td><td class="wrap">尿酸 ほか1項目<span class="li-row2">架空検査センター <span class="mono">K-20261216-0019</span></span></td><td class="mono">12/16<span class="li-row2">届いた日 12/17</span></td><td class="wrap">結び付けを取り消した（12/21 11:02）</td><td class="wrap"><span class="li-marks"><span class="mark blocked">取り込めていない訂正あり</span></span></td><td class="mono">12/17 10:05</td></tr>
+              <tr><td></td><td class="wrap">ｶｸｳ ﾌﾕﾐ<span class="row-mark">氏名：書かれていない</span></td><td class="mono">1982/01/21</td><td>女</td><td class="mono">（なし）</td><td class="wrap">HbA1c ほか3項目<span class="li-row2">架空臨床検査 <span class="mono">R-88120</span></span></td><td class="mono">12/15<span class="li-row2">届いた日 12/18</span></td><td class="wrap">指示の番号がない</td><td class="wrap"><span class="li-marks"><span class="mark">検査会社の印あり</span></span></td><td class="mono">12/18 09:30</td></tr>
+              <tr class="selected" aria-selected="true"><td><span class="sel">選択中</span></td><td class="wrap">架空 春子<span class="row-mark">カクウ ハルコ</span></td><td class="mono">1961/07/02</td><td>女</td><td class="mono">0000101</td><td class="wrap">HbA1c ほか4項目<span class="li-row2">架空検査センター <span class="mono">K-20261221-0052</span></span></td><td class="mono">12/21<span class="li-row2">届いた日 12/22</span></td><td class="wrap">患者IDと指示の患者が違う</td><td class="wrap"><span class="li-marks"><span class="mark">検査会社の印あり</span></span></td><td class="mono">12/22 15:20</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="selected-bar">
+        <span class="who">選んだ行：ファイルの氏名 <b>架空 春子</b>（カクウ ハルコ）　<span class="mono">1961/07/02</span>　女　採取 12/21　HbA1c ほか4項目　受付番号 <span class="mono">K-20261221-0052</span></span>
+        <div class="acts"><button class="primary">患者を選んで結び付ける</button><button>報告を開く</button></div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

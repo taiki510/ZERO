@@ -153,6 +153,20 @@ internal sealed class SubmissionLedger(
         // 検査・栄養指導の部分（billing-medical-data.md 12.7）。受付ごとに呼ばず、まとめて読む（12.7 の8）。
         var labFacts = await labOrders.GetFactsManyAsync(ids, cancellationToken);
         var nutritionOf = await nutritionFacts.GetEncounterFactsManyAsync(ids, cancellationToken);
+
+        // 削除の後に送り直すものがあるか（prescriptions.md 15.8 の4、billing-medical-data.md 12.8）。画面Bと受付一覧が、削除の確かめ・「直した」の確かめと同じ1つの判定を使う。
+        // 値は読むときに決め、台帳に持たない。病名を読むのは、削除が deleted の受付だけ。
+        var resendRequired = new Dictionary<EncounterId, bool>();
+        foreach (var ledger in ledgers.Values)
+        {
+            if (ledger.LatestMedicalData is { } deleted && ledger.DeletionStatus(deleted) == Outcomes.Deleted)
+            {
+                resendRequired[ledger.Encounter] = !EncounterLedger.NothingToResend(
+                    deleted, prescriptions[ledger.Encounter], (await diseases.ListAsync(ledger.Encounter, cancellationToken)).Count,
+                    await diseases.CancellationsAsync(ledger.Encounter, cancellationToken), labFacts.GetValueOrDefault(ledger.Encounter), nutritionOf.GetValueOrDefault(ledger.Encounter));
+            }
+        }
+
         var statuses = encounters.DistinctBy(e => e.EncounterId).ToDictionary(e => e.EncounterId, e => e.Status);
 
         // 自動の送り直し・確定と同時の送信の状態（billing-automation.md 9節）。台帳から決め、部品を呼ばない。
@@ -170,7 +184,8 @@ internal sealed class SubmissionLedger(
                 : owner == Owners.ReceiptSystem ? BillingLinkMode.ReceiptVisitLink : BillingLinkMode.Submission;
             var ledger = ledgers[s.Encounter];
             var status = statuses[s.Encounter];
-            var md = medical[s.Encounter].WithDeletion(ledger.LatestMedicalData is { } latest ? ledger.DeletionStatus(latest) : null)
+            var md = medical[s.Encounter].WithDeletion(ledger.LatestMedicalData is { } latest ? ledger.DeletionStatus(latest) : null,
+                    resendRequired.TryGetValue(s.Encounter, out var resend) ? resend : null)
                 .WithAutomaticResend(ResendOf(s.Encounter, SubmissionKinds.MedicalData));
             return s.View.WithLink(mode, s.LinkOwner is not null).WithMedicalData(md)
                 .WithAutomaticResend(ResendOf(s.Encounter, SubmissionKinds.VisitRegistration))

@@ -808,8 +808,12 @@ internal static partial class PrescriptionsEndpoints
     {
         var now = await store.NowAsync(ct);
         var today = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(now, TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo")).DateTime);
-        var hasVisitToday = summary.ServiceDate == today && summary.Status != EncounterStatus.Cancelled;
-        switch (await access.OpenAsync(summary.PatientId, hasVisitToday, accessReason, ct))
+        return await OpenPatientAsync(summary.PatientId, summary.ServiceDate == today && summary.Status != EncounterStatus.Cancelled, accessReason, access, unitOfWork, ct);
+    }
+
+    private static async Task<IResult?> OpenPatientAsync(PatientId patient, bool hasVisitToday, string? accessReason, IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
+    {
+        switch (await access.OpenAsync(patient, hasVisitToday, accessReason, ct))
         {
             case PatientOpenDecision.ReasonRequired:
                 return Problem(StatusCodes.Status403Forbidden, "access-reason-required", "開く理由を選んでください");

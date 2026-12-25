@@ -12,13 +12,20 @@ type DialogProps = {
   initialFocus?: RefObject<HTMLElement | null>
   /** 最初のフォーカスを見出しに置く（中身を読ませてから操作させる重い確かめ。initialFocus より後に見る）。 */
   focusTitle?: boolean
+  /**
+   * 開いたまま見出しが変わったら（同じ窓が次の段に変わる）、フォーカスを見出しに移す（押したボタンは次の段で消える。UI-7-6。
+   * docs/specs/lab-result-followups.md 13.7 の2）。
+   */
+  focusTitleOnChange?: boolean
   /** 中身の枠（.confirm-content）を縮めて、見出しから操作のボタンまでを1画面に収める（本文が長ければ枠の中だけスクロール）。 */
   fit?: boolean
+  /** 2つの面を並べて見比べる窓だけ、幅を 960px までにする（visual-design.md 5.9節の幅の例外。#546 の結び付ける窓・移す窓・［問診票を見る］の窓）。 */
+  wide?: boolean
   children: ReactNode
 }
 
 /** 重なる画面（UI-7-6）：Esc で閉じ、開いている間フォーカスを外に出さず、閉じたら開く前の場所に戻す。 */
-export function Dialog({ title, onCancel, initialFocus, focusTitle, fit, children }: DialogProps) {
+export function Dialog({ title, onCancel, initialFocus, focusTitle, focusTitleOnChange = false, fit, wide = false, children }: DialogProps) {
   const zero = useZeroLook()
   const id = useId()
   const ref = useRef<HTMLDivElement>(null)
@@ -34,11 +41,27 @@ export function Dialog({ title, onCancel, initialFocus, focusTitle, fit, childre
     if (target === titleRef.current || target === ref.current) ref.current?.scrollTo?.({ top: 0 })
     return () => before?.focus()
   }, [])
+  const shownTitle = useRef(title)
+  useEffect(() => {
+    if (shownTitle.current === title) return
+    shownTitle.current = title
+    if (focusTitleOnChange) titleRef.current?.focus()
+  }, [title, focusTitleOnChange])
   // 開いている間、中のフォーカスが失われたら（押したボタンが押せなくなった・消えた。ブラウザは body に落とす）ダイアログに戻す。
   // 戻さないと、Tab が後ろの画面へ移り、Esc もダイアログに届かない（UI-7-6）。描画のたびに確かめ、遅れて落ちる分は focusout で拾う。
+  // body に落ちているように見えても、欄を移る途中（前の欄の blur の中で描画が走った）のことがあるので、次の番に移り終えた後を見て決める。
+  // ここですぐ戻すと、Tab やマウスで移る先からフォーカスを奪い、次に打った値が入らない。
   useEffect(() => {
     const el = ref.current
-    if (el !== null && focusLost(el)) el.focus()
+    if (el === null || !focusLost(el)) return
+    if (document.activeElement !== null && document.activeElement !== document.body) {
+      el.focus()
+      return
+    }
+    const timer = window.setTimeout(() => {
+      if (el.isConnected && focusLost(el)) el.focus()
+    }, 0)
+    return () => window.clearTimeout(timer)
   })
   return (
     <div className={zero ? styles.backdrop : 'dialog-backdrop'}>
@@ -49,7 +72,7 @@ export function Dialog({ title, onCancel, initialFocus, focusTitle, fit, childre
         aria-labelledby={id}
         tabIndex={-1}
         // 見た目の決まりの形では、いつも見出しから操作の列までを1画面に収め、DialogBody だけをスクロールさせる（5.9節）。
-        className={zero ? styles.dialog : fit === true ? 'dialog dialog-fit' : 'dialog'}
+        className={zero ? `${styles.dialog} ${wide ? styles.wide : ''}` : fit === true ? 'dialog dialog-fit' : 'dialog'}
         onBlur={() => {
           // 押せなくなったボタンからフォーカスが外れたとき（focusout の先がない）。外れた後の状態を見てから戻す。
           window.setTimeout(() => {
@@ -88,7 +111,7 @@ export function Dialog({ title, onCancel, initialFocus, focusTitle, fit, childre
           }
         }}
       >
-        <h2 id={id} ref={titleRef} tabIndex={focusTitle === true ? -1 : undefined} className={zero ? styles.title : undefined}>
+        <h2 id={id} ref={titleRef} tabIndex={focusTitle === true || focusTitleOnChange ? -1 : undefined} className={zero ? styles.title : undefined}>
           {title}
         </h2>
         {children}
@@ -116,17 +139,48 @@ export function DialogPatient({
   sex,
   label = '対象の患者',
   marks,
+  strongIdentity = false,
 }: {
-  name: string
-  nameKana?: string
+  name: ReactNode
+  nameKana?: ReactNode
   patientNumber: ReactNode
-  birth: string
-  sex: string
+  birth: ReactNode
+  sex: ReactNode
   /** 枠の頭の言葉。画面の設計が「対象の患者：」の型（UW の 3.4）を決めた窓は、その形を渡す（#545 の戻す窓）。 */
   label?: string
   /** 帯2と同じ患者の印（同じ読みの患者ありなど。Mark で渡す）。窓のために患者を別に読まない（#848 の窓D5。DU-5）。 */
   marks?: ReactNode
+  /**
+   * 生年月日と患者IDも、氏名と同じ大きさ・太さで出す（同姓同名を見分けてから行う登録の窓。REQ-801 の2、care-enrollment.md 11.4）。
+   * 値の前に「生年月日」「患者ID」の言葉を小さく添え、2行に分ける。
+   */
+  strongIdentity?: boolean
 }) {
+  if (strongIdentity)
+    return (
+      <div className={`${styles.patient} ${styles.strong}`} data-part="dialog-patient">
+        <span className={styles.patientLabel}>{label}</span>
+        <div className={styles.strongLine}>
+          <span className={styles.patientName}>{name}</span>
+          {nameKana !== undefined && <span>{nameKana}</span>}
+          <span>
+            <span className={styles.strongKey}>性別</span>
+            {sex}
+          </span>
+        </div>
+        <div className={styles.strongLine}>
+          <span>
+            <span className={styles.strongKey}>生年月日</span>
+            <span className={styles.strongValue}>{birth}</span>
+          </span>
+          <span>
+            <span className={styles.strongKey}>患者ID</span>
+            <span className={styles.strongValue}>{patientNumber}</span>
+          </span>
+        </div>
+        {marks}
+      </div>
+    )
   return (
     <div className={styles.patient} data-part="dialog-patient">
       <span className={styles.patientLabel}>{label}</span>

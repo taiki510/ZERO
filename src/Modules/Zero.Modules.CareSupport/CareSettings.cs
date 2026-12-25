@@ -29,6 +29,7 @@ internal static class CareSettingKeys
 {
     public const string OverdueDays = "care.extraction.overdue_days";
     public const string SinceLastVisitDays = "care.extraction.since_last_visit_days";
+    public const string LabOverdueDays = "care.extraction.lab_overdue_days";
     public const string EarlyWindowDays = "care.extraction.early_window_days";
     public const string RepickAfterCloseDays = "care.extraction.repick_after_close_days";
     public const string VisitClasses = "care.visit_classes";
@@ -38,6 +39,7 @@ internal static class CareSettingKeys
     {
         [OverdueDays] = (1, ExtractionRules.MaxDays),
         [SinceLastVisitDays] = (1, ExtractionRules.MaxDays),
+        [LabOverdueDays] = (1, LabRules.MaxDays),
         [EarlyWindowDays] = (1, 30),
         [RepickAfterCloseDays] = (1, ExtractionRules.MaxDays),
     };
@@ -107,9 +109,33 @@ internal static class CareSettingKeys
 /// 継続管理の設定の読み書き（いまの医療機関の値だけ。作業の単位のトランザクションの中で呼ぶ）。設定のモジュール（ADR-0014）ができるまで、
 /// Access の仮の置き場所 <c>PUT /api/settings/{key}</c> がこの口に渡す（<see cref="ITenantSettingWriter"/>）。変更できるのは管理者（呼び出し側が確かめる）。
 /// </summary>
-internal sealed class CareSettingStore(CareSupportDbContext db, IUnitOfWork unitOfWork, TimeProvider clock, IAuditRecorder recorder) : ITenantSettingWriter
+internal sealed class CareSettingStore(CareSupportDbContext db, IUnitOfWork unitOfWork, TimeProvider clock, IAuditRecorder recorder) : ITenantSettingWriter, ITenantSettingListing
 {
     public bool Owns(string key) => CareSettingKeys.IsKnown(key);
+
+    /// <summary>設定の一覧に並べる定義（画面で変えられる2つ。#1057）。説明の文と危険の検討がまだないほかの日数は、並べない。</summary>
+    private static readonly string[] ListedDayKeys = [CareSettingKeys.LabOverdueDays, CareSettingKeys.RepickAfterCloseDays];
+
+    public async Task<IReadOnlyList<TenantSettingListItem>> ListAsync(CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var rows = await db.Settings.AsNoTracking().Where(r => ListedDayKeys.Contains(r.Key)).ToDictionaryAsync(r => r.Key, StringComparer.Ordinal, cancellationToken);
+        return ListedDayKeys.Order(StringComparer.Ordinal).Select(key =>
+        {
+            var row = rows.GetValueOrDefault(key);
+            var read = ReadDays(key, row?.Value);
+            var (min, max) = CareSettingKeys.DayRanges[key];
+            return new TenantSettingListItem(key, "clinicalRule", "integer", min, max, "day", null,
+                read.Value is { } days ? JsonSerializer.SerializeToElement(days) : null, SourceName(read.Source), row?.Revision ?? 0);
+        }).ToList();
+    }
+
+    private static string SourceName(CareSettingSource source) => source switch
+    {
+        CareSettingSource.Stored => "stored",
+        CareSettingSource.Default => "default",
+        _ => "failSafe",
+    };
 
     /// <summary>抽出に使う有効な設定と、出どころが FailSafe の設定のキー（6.1 の1・7.1節）。</summary>
     public async Task<(ExtractionSettings Settings, IReadOnlyDictionary<string, CareSettingSource> Sources)> ReadExtractionSettingsAsync(CancellationToken cancellationToken)
@@ -128,7 +154,7 @@ internal sealed class CareSettingStore(CareSupportDbContext db, IUnitOfWork unit
         sources[CareSettingKeys.VisitClasses] = visitClasses.Source;
         var settings = new ExtractionSettings(
             Days(CareSettingKeys.OverdueDays), Days(CareSettingKeys.SinceLastVisitDays), Days(CareSettingKeys.EarlyWindowDays), Days(CareSettingKeys.RepickAfterCloseDays),
-            visitClasses.Value);
+            visitClasses.Value) { LabOverdueDays = Days(CareSettingKeys.LabOverdueDays) };
         return (settings, sources);
     }
 

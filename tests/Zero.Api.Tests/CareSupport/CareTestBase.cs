@@ -186,17 +186,29 @@ public abstract class CareTestBase : AuthzTestBase
 
     // ---- 操作 ----
 
-    /// <summary>台帳に登録する（確認の生年月日つき。6.5）。</summary>
+    /// <summary>
+    /// 確かめてから台帳に登録する（care-enrollment.md 6.1・6.2。#557）。送る値は確かめの応答に出たもので、生年月日だけを <paramref name="birth"/> にする。
+    /// 確かめが使えない（読めない・権限がない・見つからない）ときは、ない lookupId で登録を送り、登録の口の答えを返す。
+    /// </summary>
     protected async Task<HttpResponseMessage> EnrollAsync(Ctx c, string number, string birth = "1975-06-15", Guid? primaryStaff = null, TestStaff? by = null)
     {
         var browser = await As(by ?? c.NurseA);
-        return await browser.PostAsync($"{Care}/enrollments", new JsonObject
+        return await EnrollmentSteps.SendEnrollAsync(browser, await EnrollBodyAsync(browser, number, birth, primaryStaff));
+    }
+
+    /// <summary>確かめをして、登録の本文を作る（送らない）。</summary>
+    protected static async Task<JsonObject> EnrollBodyAsync(Browser browser, string number, string birth = "1975-06-15", Guid? primaryStaff = null)
+    {
+        var response = await browser.PostAsync(EnrollmentSteps.LookupPath, new JsonObject { ["patientKey"] = Key(number) });
+        var lookup = response.StatusCode == HttpStatusCode.OK ? JsonNode.Parse(await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))! : null;
+        var body = lookup?["patient"] is null ? new JsonObject
         {
-            ["patientKey"] = Key(number),
-            ["confirmedBirthDate"] = birth,
-            ["program"] = "diabetes",
+            ["patientKey"] = Key(number), ["confirmedName"] = null, ["confirmedKana"] = null, ["confirmedGender"] = null, ["similarAcknowledged"] = true, ["program"] = "diabetes",
             ["primaryStaffId"] = primaryStaff?.ToString(),
-        });
+        } : EnrollmentSteps.BodyOf(lookup, primaryStaff: primaryStaff);
+        body["lookupId"] ??= Guid.NewGuid().ToString();
+        body["confirmedBirthDate"] = birth;
+        return body;
     }
 
     protected async Task EnrollOkAsync(Ctx c, string number, string birth = "1975-06-15", Guid? primaryStaff = null)

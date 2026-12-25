@@ -50,7 +50,11 @@ public sealed record PortableSettlementConfirmedTransition(EncounterId Encounter
 /// </summary>
 public sealed record PortablePreinterviewRecordedTransition(EncounterId Encounter, PreinterviewVersionRef? Source, StaffId? ChangedBy);
 
-public sealed record PortableExaminationFinishedEncounter(EncounterId Encounter, PatientId Patient, DateOnly ServiceDate);
+/// <summary>
+/// 取り込んだ受付のうち、いまの状態が「診察終了」「会計待ち」「会計済み」のもの（billing-automation.md 15.3、#1061）。
+/// <paramref name="ExaminationFinished"/> は、いまの状態が「診察終了」か。<paramref name="RecordFinalizedAt"/> は、記録の確定で「診察終了」になった最後の時刻。
+/// </summary>
+public sealed record PortableFinishedEncounter(EncounterId Encounter, PatientId Patient, DateOnly ServiceDate, bool ExaminationFinished, DateTime? RecordFinalizedAt);
 
 /// <summary>
 /// 取り込んだ受付の遷移のうち、「診察終了」からの手での戻し（cause = manual_revert、fromStatus = examination_finished。#545、reception-list-remaining.md 10節）。
@@ -73,8 +77,8 @@ public interface IPortableEncounterCheck
     /// <summary>いまの医療機関の受付の遷移のうち、会計済みにした遷移（cause = settlement_confirmed）のすべて（受付・番号の順。billing-link-m3.md 14.11、#542）。</summary>
     Task<IReadOnlyList<PortableSettlementConfirmedTransition>> GetSettlementConfirmedTransitionsAsync(CancellationToken cancellationToken);
 
-    /// <summary>いまの医療機関の受付のうち、いまの状態が診察終了のもの（受付の ID の順。billing-automation.md 15.3）。</summary>
-    Task<IReadOnlyList<PortableExaminationFinishedEncounter>> GetExaminationFinishedAsync(CancellationToken cancellationToken);
+    /// <summary>いまの医療機関の受付のうち、いまの状態が「診察終了」「会計待ち」「会計済み」のもの（受付の ID の順。billing-automation.md 15.3）。</summary>
+    Task<IReadOnlyList<PortableFinishedEncounter>> GetFinishedAsync(CancellationToken cancellationToken);
 
     /// <summary>いまの医療機関の受付の遷移のうち、予診を記録した遷移（cause = preinterview_recorded）のすべて（受付・番号の順。preinterview.md 14節、#531）。</summary>
     Task<IReadOnlyList<PortablePreinterviewRecordedTransition>> GetPreinterviewRecordedTransitionsAsync(CancellationToken cancellationToken);
@@ -185,19 +189,26 @@ internal sealed class PortableEncounterCheck(IUnitOfWork unitOfWork, ITenantCont
         return result;
     }
 
-    public async Task<IReadOnlyList<PortableExaminationFinishedEncounter>> GetExaminationFinishedAsync(CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<PortableFinishedEncounter>> GetFinishedAsync(CancellationToken cancellationToken)
     {
-        var result = new List<PortableExaminationFinishedEncounter>();
+        var result = new List<PortableFinishedEncounter>();
         await using var command = PortableSql.Command(unitOfWork, tenantContext, """
-            SELECT e.id, e.patient_id, e.service_date FROM reception.encounter e
+            SELECT e.id, e.patient_id, e.service_date, s.status = @finished,
+                   (SELECT max(c.changed_at) FROM reception.encounter_status_change c
+                    WHERE c.tenant_id = e.tenant_id AND c.encounter_id = e.id AND c.cause = @cause AND c.to_status = @finished)
+            FROM reception.encounter e
             JOIN reception.encounter_state s ON s.tenant_id = e.tenant_id AND s.encounter_id = e.id
-            WHERE e.tenant_id = @tenant AND s.status = @status ORDER BY e.id
+            WHERE e.tenant_id = @tenant AND s.status IN (@finished, @awaiting, @settled) ORDER BY e.id
             """);
-        command.Parameters.AddWithValue("status", EncounterStatusCodes.ExaminationFinished);
+        command.Parameters.AddWithValue("finished", EncounterStatusCodes.ExaminationFinished);
+        command.Parameters.AddWithValue("awaiting", EncounterStatusCodes.AwaitingBilling);
+        command.Parameters.AddWithValue("settled", EncounterStatusCodes.Settled);
+        command.Parameters.AddWithValue("cause", Causes.RecordFinalized);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         while (await reader.ReadAsync(cancellationToken))
         {
-            result.Add(new PortableExaminationFinishedEncounter(new EncounterId(reader.GetGuid(0)), new PatientId(reader.GetGuid(1)), reader.GetFieldValue<DateOnly>(2)));
+            result.Add(new PortableFinishedEncounter(new EncounterId(reader.GetGuid(0)), new PatientId(reader.GetGuid(1)), reader.GetFieldValue<DateOnly>(2),
+                reader.GetBoolean(3), reader.IsDBNull(4) ? null : reader.GetDateTime(4)));
         }
 
         return result;

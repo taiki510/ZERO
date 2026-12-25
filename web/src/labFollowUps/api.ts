@@ -46,6 +46,8 @@ export type CorrectionValue = { readonly itemName: string; readonly beforeValue:
 export type FollowUpDetail = {
   readonly patientId: string
   readonly followUpId: string
+  /** 指示の元の報告（［この報告の結果を開く］が開く報告）。応答になければ null。 */
+  readonly reportId: string | null
   readonly code: string
   readonly name: string
   readonly assigneeRole: string
@@ -64,7 +66,8 @@ export type FollowUpDetail = {
   readonly blockedCorrection: { readonly rejectionId: string | null; readonly reason: string; readonly identitySuspect: boolean; readonly acknowledged: boolean } | null
   readonly reportReviewState: string | null
   readonly contactedPatient: boolean | null
-  readonly unlinkAcked: boolean
+  /** 取消の知らせを確かめた記録（誰が・いつ・メモ）。なければ null。 */
+  readonly unlinkAcked: { readonly ackedAt: string | null; readonly ackedBy: StaffRef | null; readonly note: string | null } | null
   readonly correctionValuesWithheld: boolean
   readonly correctionValues: readonly CorrectionValue[]
   /**
@@ -98,11 +101,13 @@ export function parseDetail(value: unknown): FollowUpDetail {
   const completion = isRecord(b.completion) ? b.completion : null
   const mark = isRecord(b.correctionMark) ? b.correctionMark : null
   const blocked = isRecord(b.blockedCorrection) ? b.blockedCorrection : null
+  const acked = isRecord(b.unlinkAcked) ? b.unlinkAcked : null
   const values = isRecord(b.correctionValues) ? list(b.correctionValues.items) : []
   const currentIds = isRecord(b.correctionValues) ? list(b.correctionValues.currentResultIds) : []
   return {
     patientId: str(b.patientId, '患者ID'),
     followUpId: str(b.followUpId, '指示の ID'),
+    reportId: optStr(b.reportId),
     code: str(b.code, '種類'),
     name: str(b.name, '種類の名前'),
     assigneeRole: str(b.assigneeRole, '担当の職種'),
@@ -128,7 +133,7 @@ export function parseDetail(value: unknown): FollowUpDetail {
         : { rejectionId: optStr(blocked.rejectionId), reason: str(blocked.reason, '理由'), identitySuspect: blocked.identitySuspect === true, acknowledged: blocked.acknowledged === true },
     reportReviewState: unlinked ? null : optStr(b.reportReviewState),
     contactedPatient: typeof b.contactedPatient === 'boolean' ? b.contactedPatient : null,
-    unlinkAcked: isRecord(b.unlinkAcked),
+    unlinkAcked: acked ? { ackedAt: optStr(acked.ackedAt), ackedBy: staff(acked.ackedBy), note: optStr(acked.note) } : null,
     // 真でない限り「値を出せる」と読まない：値の表は、応答に値の並べがあるときだけ作る（13.4 の6）
     correctionValuesWithheld: b.correctionValuesWithheld !== false,
     correctionValues: unlinked
@@ -148,26 +153,66 @@ const enc = encodeURIComponent
 export const getFollowUpDetail = (patientId: string, followUpId: string, accessReason: string | null = null): Promise<ApiResult<FollowUpDetail>> =>
   call('GET', `/api/patients/${enc(patientId)}/lab-followups/${enc(followUpId)}${accessReason !== null ? `?accessReason=${enc(accessReason)}` : ''}`, parseDetail)
 
-/** 指示の並び（7.2。見出しの行の下の1行1指示）。 */
-export type FollowUpSummary = { readonly followUpId: string; readonly name: string; readonly state: FollowUpState; readonly instructedAt: string; readonly linkUnlinked: boolean }
+/**
+ * 指示の要約。指示の並び（7.2。見出しの行の下の1行1指示）と、患者の結果の表の報告ごとの指示（7.1 の reports[].followUps[]。対応の欄）で同じ形。
+ * toldPatient は「患者に伝えたか」。応答になければ null（分からないものを「伝えていない」と読ませない）。
+ */
+export type FollowUpSummary = {
+  readonly followUpId: string
+  readonly code: string | null
+  readonly name: string
+  readonly handling: string | null
+  readonly memo: string | null
+  readonly instructedBy: StaffRef | null
+  readonly instructedAt: string
+  readonly state: FollowUpState
+  readonly linkUnlinked: boolean
+  readonly toldPatient: boolean | null
+  readonly toldAt: string | null
+  readonly toldMethod: string | null
+}
 
-export type PatientFollowUps = { readonly patientId: string; readonly openCount: number; readonly items: readonly FollowUpSummary[] }
+export function parseSummary(value: unknown): FollowUpSummary {
+  const f = rec(value)
+  return {
+    followUpId: str(f.followUpId, '指示の ID'),
+    code: optStr(f.code),
+    name: str(f.name, '種類の名前'),
+    handling: optStr(f.handling),
+    memo: optStr(f.memo),
+    instructedBy: staff(f.instructedBy),
+    instructedAt: str(f.instructedAt, '指示の日時'),
+    state: str(f.state, '状態'),
+    linkUnlinked: isRecord(f.linkUnlinked),
+    toldPatient: typeof f.toldPatient === 'boolean' ? f.toldPatient : null,
+    toldAt: optStr(f.toldAt),
+    toldMethod: optStr(f.toldMethod),
+  }
+}
+
+/** 指示の並びの1件（元の報告と採取日を添える）。 */
+export type PatientFollowUp = FollowUpSummary & { readonly reportId: string | null; readonly collectedOn: string | null }
+
+export type PatientFollowUps = {
+  readonly patientId: string
+  readonly openCount: number
+  /** 開いている「受診時に説明」の件数（6.9）。応答になければ null（0件と読ませない）。 */
+  readonly openExplainAtVisitCount: number | null
+  readonly items: readonly PatientFollowUp[]
+}
 
 function parsePatientFollowUps(value: unknown): PatientFollowUps {
   const b = rec(value)
-  const items = list(b.reports).flatMap((r) =>
-    list(rec(r).followUps).map((x) => {
-      const f = rec(x)
-      return {
-        followUpId: str(f.followUpId, '指示の ID'),
-        name: str(f.name, '種類の名前'),
-        state: str(f.state, '状態'),
-        instructedAt: str(f.instructedAt, '指示の日時'),
-        linkUnlinked: isRecord(f.linkUnlinked),
-      }
-    }),
-  )
-  return { patientId: str(b.patientId, '患者ID'), openCount: typeof b.openCount === 'number' ? b.openCount : 0, items }
+  const items = list(b.reports).flatMap((r) => {
+    const report = rec(r)
+    return list(report.followUps).map((x) => ({ ...parseSummary(x), reportId: optStr(report.reportId), collectedOn: optStr(report.collectedOn) }))
+  })
+  return {
+    patientId: str(b.patientId, '患者ID'),
+    openCount: typeof b.openCount === 'number' ? b.openCount : 0,
+    openExplainAtVisitCount: typeof b.openExplainAtVisitCount === 'number' ? b.openExplainAtVisitCount : null,
+    items,
+  }
 }
 
 export const getPatientFollowUps = (patientId: string, accessReason: string | null = null): Promise<ApiResult<PatientFollowUps>> =>
@@ -202,5 +247,52 @@ export const ackCorrection = (followUpId: string, patientId: string, requestId: 
 export const ackBlocked = (followUpId: string, patientId: string, requestId: string, rejectionId: string): Promise<ApiResult<null>> =>
   call('POST', `/api/lab-followups/${enc(followUpId)}/blocked-correction-acks`, ignore, { requestId, patientId, rejectionId })
 
-export const ackUnlink = (followUpId: string, patientId: string, requestId: string, note: string): Promise<ApiResult<null>> =>
-  call('POST', `/api/lab-followups/${enc(followUpId)}/unlink-acks`, ignore, { requestId, patientId, note: note === '' ? null : note })
+/**
+ * 取消の知らせに残っている確かめの記録が、誰のものか（6.7 の ackedBy）。this-request：この操作（送り直しを含む）。self-earlier：自分が別の操作で先に。
+ * other-staff：別の職員が先に。応答になければ unknown（自分の記録とみなさない。メモが残っていないことがあるため）。
+ */
+export type UnlinkAckedBy = 'this-request' | 'self-earlier' | 'other-staff' | 'unknown'
+
+const parseAckedBy = (value: unknown): UnlinkAckedBy => {
+  const by = isRecord(value) ? value.ackedBy : undefined
+  return by === 'this-request' || by === 'self-earlier' || by === 'other-staff' ? by : 'unknown'
+}
+
+export const ackUnlink = (followUpId: string, patientId: string, requestId: string, note: string): Promise<ApiResult<UnlinkAckedBy>> =>
+  call('POST', `/api/lab-followups/${enc(followUpId)}/unlink-acks`, parseAckedBy, { requestId, patientId, note: note === '' ? null : note })
+
+/** 対応の種類（7.0。使っているものだけが、医療機関の決めた並びで返る）。 */
+export type FollowUpKind = { readonly kindId: string; readonly code: string; readonly name: string; readonly handling: string }
+
+export const getFollowUpKinds = (): Promise<ApiResult<readonly FollowUpKind[]>> =>
+  call('GET', '/api/lab-followup-kinds', (value) =>
+    list(rec(value).items).map((x) => {
+      const k = rec(x)
+      return { kindId: str(k.kindId, '種類の ID'), code: str(k.code, '種類'), name: str(k.name, '種類の名前'), handling: str(k.handling, '種類の扱い') }
+    }),
+  )
+
+/** 指示する（6.2）。completeAtVisit は「この受付で、いま説明した」（指示と同時に対応済みにする）。 */
+export type InstructInput = {
+  readonly linkNo: number
+  readonly reviewId: string
+  readonly resultIds: readonly string[]
+  readonly kindId: string
+  readonly memo: string | null
+  readonly encounterId: string | null
+  readonly completeAtVisit: boolean
+  readonly occurredAt: string | null
+}
+
+export const instructFollowUp = (reportId: string, patientId: string, requestId: string, input: InstructInput): Promise<ApiResult<null>> =>
+  call('POST', `/api/lab-reports/${enc(reportId)}/follow-ups`, ignore, { requestId, patientId, ...input, note: null })
+
+/** 受診時に説明したと記録する（6.4）。受付は、開いている患者の今日の受付。 */
+export type ExplainInput = { readonly encounterId: string; readonly occurredAt: string; readonly note: string | null }
+
+export const recordExplained = (followUpId: string, patientId: string, requestId: string, input: ExplainInput): Promise<ApiResult<null>> =>
+  call('POST', `/api/lab-followups/${enc(followUpId)}/actions`, ignore, { requestId, patientId, entryKind: 'completion', method: 'explained_at_visit', ...input })
+
+/** 指示を取り下げる（6.8。医師だけ。理由は必須）。 */
+export const withdrawFollowUp = (followUpId: string, patientId: string, requestId: string, reason: string): Promise<ApiResult<null>> =>
+  call('POST', `/api/lab-followups/${enc(followUpId)}/withdrawal`, ignore, { requestId, patientId, reason })

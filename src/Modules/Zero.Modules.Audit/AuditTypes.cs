@@ -147,6 +147,10 @@ public sealed partial class AuditAction
     /// <summary>確定した記録への追記の下書きを作った（#548、docs/specs/record-addenda.md 8節）。患者は元の記録の患者（＝追記の患者）、対象は追記の記録。本文は入れない。</summary>
     public static readonly AuditAction RecordAddendumCreated = Define("record.addendum_created", ChainKind.Audit, requiresPatient: true);
 
+    // O欄への引用で、出所が記録の患者の値でない・開いている患者と記録の患者が違う・出所の種類の読みの操作がない（拒否だけ。#535、docs/specs/record-quotations.md 8節）。
+    // 送られた出所の ID・出所の患者は入れない。
+    public static readonly AuditAction RecordQuotationDenied = Define("record.quotation_denied", ChainKind.Audit, requiresPatient: true);
+
     /// <summary>書き直しで、写す元の患者の記録が別の患者の下書きに写された（写す元の患者の側から辿れるように。対象は写す元の記録）。</summary>
     public static readonly AuditAction RecordRewriteSourceCopied = Define("record.rewrite_source_copied", ChainKind.Audit, requiresPatient: true);
 
@@ -220,6 +224,9 @@ public sealed partial class AuditAction
     /// <summary>受け付けた後に取消した依頼の取消を、管理栄養士が確かめた（#538、nutrition-records.md 6.8）。患者は依頼の患者、対象は依頼。</summary>
     public static readonly AuditAction NutritionRequestCancellationAcknowledged = Define("nutrition_request.cancellation_acknowledged", ChainKind.Audit, requiresPatient: true);
 
+    /// <summary>管理栄養士の一覧を読んだ（#960。患者IDなし。一覧の単位の記録で、reception.appointment_list_viewed と同じ形）。患者ごとの patient.viewed は別に残る。</summary>
+    public static readonly AuditAction NutritionRequestWorklistViewed = Define("nutrition_request.worklist_viewed", ChainKind.Audit);
+
     // 次回の目安（#539、docs/specs/next-visit-guide.md 8.2節）。患者IDは目安の行（受付から写した値）から取る。メモ・取り除きの理由は入れない。
     public static readonly AuditAction NextVisitGuideRecorded = Define("next_visit_guide.recorded", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction NextVisitGuideRemoved = Define("next_visit_guide.removed", ChainKind.Audit, requiresPatient: true);
@@ -228,6 +235,10 @@ public sealed partial class AuditAction
 
     // 医療機関の届け出た情報の版の記録（#910、docs/specs/prescription-slips.md 9.2）。患者を持たない。対象は版の行。名称・所在地・電話などの値は入れない。
     public static readonly AuditAction FacilityProfileRecorded = Define("facility.profile_recorded", ChainKind.Audit);
+
+    // 記録のひな形（#547、docs/specs/record-templates.md 8節）。患者を持たない。対象はひな形。名前・中身は入れない（REQ-704 の2）。
+    public static readonly AuditAction RecordTemplateCreated = Define("record_template.created", ChainKind.Audit);
+    public static readonly AuditAction RecordTemplateUpdated = Define("record_template.updated", ChainKind.Audit);
 
     // 検査のセット（#532、8節）。患者を持たない。対象はセット（名前・項目はセットの行にある）。
     public static readonly AuditAction LabSetCreated = Define("lab_set.created", ChainKind.Audit);
@@ -243,6 +254,10 @@ public sealed partial class AuditAction
     public static readonly AuditAction LabReportLinked = Define("lab_report.linked", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction LabReportUnlinked = Define("lab_report.unlinked", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction LabReportsUnmatchedViewed = Define("lab_reports.unmatched_viewed", ChainKind.Audit);
+
+    /// <summary>生きている結び付けのない報告（一度も結び付いていない・取り消した後）を読んだ。患者IDなし、対象は報告（#1092。questionnaire.unlinked_viewed と同じ形）。</summary>
+    public static readonly AuditAction LabReportUnlinkedViewed = Define("lab_report.unlinked_viewed", ChainKind.Audit);
+
     // 検査結果の確認（#534、docs/specs/lab-results-review.md 8節）。対象は報告。値・氏名・理由の文字は入れない。
     // 訂正は、生きている結び付けがあるときだけ患者を持つ（照合できなかった報告の訂正もある）。未確認の一覧の読みは複数の患者を出すので患者を持たない。
     public static readonly AuditAction LabReportReviewed = Define("lab_report.reviewed", ChainKind.Audit, requiresPatient: true);
@@ -350,8 +365,11 @@ public sealed partial class AuditAction
     // 患者を必須の種類にしない。成功の記録には、FhirApi が必ず患者を入れる（patient_searched の0件だけが患者なし）。
     public static readonly AuditAction FhirPatientRead = Define("fhir.patient_read", ChainKind.Audit);
     public static readonly AuditAction FhirPatientSearched = Define("fhir.patient_searched", ChainKind.Audit);
+    public static readonly AuditAction FhirPatientCounted = Define("fhir.patient_counted", ChainKind.Audit); // 件数だけの患者の検索（#557、ADR-0062）。患者・検索の値・件数は入れない
     public static readonly AuditAction FhirAppointmentsSearched = Define("fhir.appointments_searched", ChainKind.Audit);
     public static readonly AuditAction FhirEncountersSearched = Define("fhir.encounters_searched", ChainKind.Audit);
+    public static readonly AuditAction FhirServiceRequestsSearched = Define("fhir.service_requests_searched", ChainKind.Audit); // 検査の指示（#562、missed-lab-follow-up.md 4.3）
+    public static readonly AuditAction FhirDiagnosticReportsSearched = Define("fhir.diagnostic_reports_searched", ChainKind.Audit); // 検査結果の有無（同）
 
     // ---- 監査ログそのものの操作（NFR-017 の2・3。audit の連鎖） ----
     public static readonly AuditAction AuditViewed = Define("audit.viewed", ChainKind.Audit);
@@ -549,6 +567,9 @@ public sealed class AuditTargetType
 
     /// <summary>検査のセット（orders.lab_set の行。#532）。</summary>
     public static readonly AuditTargetType LabSet = new("lab_set");
+
+    /// <summary>記録のひな形（records.record_template の行。#547）。</summary>
+    public static readonly AuditTargetType RecordTemplate = new("record_template");
 
     /// <summary>検査結果の取り込み（orders.lab_result_import の行。#533）。</summary>
     public static readonly AuditTargetType LabResultImport = new("lab_result_import");

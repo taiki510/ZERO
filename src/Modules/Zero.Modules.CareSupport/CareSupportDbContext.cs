@@ -9,7 +9,7 @@ namespace Zero.Modules.CareSupport;
 /// <summary>
 /// 診療支援層の表（care スキーマ。docs/specs/care-followup.md 5節）。どの表も医療機関で分ける（行単位のセキュリティは移行の SQL で付ける）。
 /// 移行の SQL で足すもの（EF のモデルには出ない）：行単位のセキュリティ、権限、遅らせて照らす外部キー（care.extraction_run を指す4つと、
-/// 台帳から閉じた作業を指す1つ）、閉じた作業・終えた台帳の更新を拒むトリガー、連絡の試みの INSERT のトリガー。
+/// 台帳から閉じた作業を指す2つ。受診中断と検査漏れ）、閉じた作業・終えた台帳の更新を拒むトリガー、連絡の試みの INSERT のトリガー。
 /// 追記だけの表（extraction_run・task_trigger・task_assignment・contact_attempt・setting_change）には、zero_app に SELECT と INSERT だけを与える。
 /// 連携元の患者の氏名・カナ・生年月日・電話番号は保存しない（毎回連携元から読む。5.3節）。
 /// </summary>
@@ -27,6 +27,8 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
     }
 
     public DbSet<EnrollmentRow> Enrollments => Set<EnrollmentRow>();
+
+    public DbSet<EnrollmentPrimaryStaffChangeRow> EnrollmentPrimaryStaffChanges => Set<EnrollmentPrimaryStaffChangeRow>();
 
     public DbSet<ExtractionRunRow> ExtractionRuns => Set<ExtractionRunRow>();
 
@@ -89,6 +91,29 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
             entity.HasAlternateKey(x => new { x.TenantId, x.Id, x.PatientKeySystem, x.PatientKeyValue });
             entity.HasIndex(x => new { x.TenantId, x.PatientKeySystem, x.PatientKeyValue, x.Program })
                 .IsUnique().HasFilter("status = 'active'").HasDatabaseName("ux_enrollment_active_per_patient_program");
+
+            // 登録が指す確かめの行は、同じ患者・同じ職員のものだけ（docs/specs/care-enrollment.md 8.2）。1つの確かめから作れる登録は1つ。NULL はこの列を足す移行より前の登録だけ。
+            entity.HasOne<SourcePatientLookupRow>().WithMany()
+                .HasForeignKey(x => new { x.TenantId, x.ConfirmedLookupId, x.PatientKeySystem, x.PatientKeyValue, x.StartedBy })
+                .HasPrincipalKey(l => new { l.TenantId, l.Id, l.PatientKeySystem, l.PatientKeyValue, l.LookedUpBy })
+                .HasConstraintName("fk_enrollment_confirmed_lookup").OnDelete(DeleteBehavior.NoAction);
+            entity.HasIndex(x => new { x.TenantId, x.ConfirmedLookupId }).IsUnique().HasDatabaseName("ux_enrollment_confirmed_lookup");
+        });
+
+        // 主担当の履歴（docs/specs/care-enrollment.md 8.3）。追記だけ（UPDATE・DELETE は権限とトリガー enrollment_primary_staff_change_guard が拒む。トリガーは EF のモデルに出ない）。
+        modelBuilder.Entity<EnrollmentPrimaryStaffChangeRow>(entity =>
+        {
+            entity.ToTable("enrollment_primary_staff_change", t =>
+            {
+                t.HasCheckConstraint("ck_enrollment_primary_staff_change_version", "enrollment_version >= 1");
+                t.HasCheckConstraint("ck_enrollment_primary_staff_change_first", "enrollment_version <> 1 OR from_staff_id IS NULL");
+                t.HasCheckConstraint("ck_enrollment_primary_staff_change_changed", "enrollment_version = 1 OR from_staff_id IS DISTINCT FROM to_staff_id");
+            });
+            entity.HasKey(x => new { x.TenantId, x.Id });
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.HasIndex(x => new { x.TenantId, x.EnrollmentId, x.EnrollmentVersion }).IsUnique().HasDatabaseName("ux_enrollment_primary_staff_change_version");
+            entity.HasOne<EnrollmentRow>().WithMany().HasForeignKey(x => new { x.TenantId, x.EnrollmentId }).HasPrincipalKey(e => new { e.TenantId, e.Id })
+                .HasConstraintName("fk_enrollment_primary_staff_change_enrollment").OnDelete(DeleteBehavior.NoAction);
         });
 
         modelBuilder.Entity<ExtractionRunRow>(entity =>
@@ -102,12 +127,23 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_extraction_run_counts",
                     "enrolled_count >= 0 AND created_count >= 0 AND already_open_count >= 0 AND suppressed_count >= 0"
                     + " AND unreadable_count >= 0 AND out_of_scope_count >= 0 AND not_matching_count >= 0");
+
+                // 検査漏れ（C3。missed-lab-follow-up.md 6節）。使っていない・読めなかった実行に、検査漏れの件数を残さない。
+                t.HasCheckConstraint("ck_extraction_run_lab",
+                    $"(lab_overdue_days IS NULL OR lab_overdue_days BETWEEN 1 AND {LabRules.MaxDays})"
+                    + " AND lab_created_count >= 0 AND lab_already_open_count >= 0 AND lab_suppressed_count >= 0 AND lab_not_matching_count >= 0"
+                    + " AND ((lab_overdue_days IS NOT NULL AND outcome = 'completed')"
+                    + " OR (lab_created_count = 0 AND lab_already_open_count = 0 AND lab_suppressed_count = 0 AND lab_not_matching_count = 0))");
                 t.HasCheckConstraint("ck_extraction_run_failed_counts",
                     "outcome = 'completed' OR (created_count + already_open_count + suppressed_count + unreadable_count + out_of_scope_count + not_matching_count) = 0");
             });
             entity.HasKey(x => new { x.TenantId, x.Id });
             entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.FailsafeSettingKeys).HasDefaultValueSql("'{}'::text[]");
+            entity.Property(x => x.LabCreatedCount).HasDefaultValue(0);
+            entity.Property(x => x.LabAlreadyOpenCount).HasDefaultValue(0);
+            entity.Property(x => x.LabSuppressedCount).HasDefaultValue(0);
+            entity.Property(x => x.LabNotMatchingCount).HasDefaultValue(0);
             entity.HasIndex(x => new { x.TenantId, x.RunAt });
         });
 
@@ -135,14 +171,32 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_task_note_required", "close_note IS NOT NULL OR outcome IS DISTINCT FROM 'declined'");
                 t.HasCheckConstraint("ck_task_match_state", $"last_match_state IS NULL OR last_match_state IN ({CareCodes.SqlList<MatchState>()})");
                 t.HasCheckConstraint("ck_task_last_run", "(last_match_state IS NULL) = (last_run_id IS NULL)");
-                t.HasCheckConstraint("ck_task_fingerprint", "char_length(fact_fingerprint) BETWEEN 1 AND 400");
+
+                // 事実の指紋は受診中断だけが持つ（検査漏れの拾い直しは、理由の指示の参照で決める。missed-lab-follow-up.md 5.3）。
+                t.HasCheckConstraint("ck_task_fingerprint",
+                    "(kind = 'missed_visit_follow_up') = (fact_fingerprint IS NOT NULL) AND (fact_fingerprint IS NULL OR char_length(fact_fingerprint) BETWEEN 1 AND 400)");
+
+                // 種類の違う閉じ方を持たせない（5.5）。
+                t.HasCheckConstraint("ck_task_outcome_kind",
+                    "(outcome IS DISTINCT FROM 'lab_resolved' OR kind = 'missed_lab_follow_up') AND (outcome IS DISTINCT FROM 'visit_confirmed' OR kind = 'missed_visit_follow_up')");
+
+                // 検査漏れの印（5.2・5.4）。「結果を確かめた」で閉じられるのは、理由の指示がすべて済んだと抽出が確かめた印があるときだけ（HZ-223）。
+                t.HasCheckConstraint("ck_task_lab_state",
+                    "lab_uncovered_count >= 0 AND (kind = 'missed_lab_follow_up' OR (lab_uncovered_count = 0 AND NOT lab_reasons_resolved))"
+                    + " AND (NOT lab_reasons_resolved OR last_match_state IS NOT DISTINCT FROM 'no_longer_matching')"
+                    + " AND (outcome IS DISTINCT FROM 'lab_resolved' OR lab_reasons_resolved)");
                 t.HasCheckConstraint("ck_task_version", "version >= 1");
             });
             entity.HasKey(x => new { x.TenantId, x.Id });
             entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.LabUncoveredCount).HasDefaultValue(0);
+            entity.Property(x => x.LabReasonsResolved).HasDefaultValue(false);
             entity.HasIndex(x => new { x.TenantId, x.PatientKeySystem, x.PatientKeyValue, x.Kind })
                 .IsUnique().HasFilter("status = 'open'").HasDatabaseName("ux_task_open_per_patient_kind");
             entity.HasIndex(x => new { x.TenantId, x.Status, x.AssigneeStaffId });
+
+            // 台帳の「閉じた後も」の列が、同じ登録の作業だけを指すための一意（外部キー fk_enrollment_still_matching_closed_task の先。遅らせて照らすので移行に SQL で書く。#1019）。
+            entity.HasAlternateKey(x => new { x.TenantId, x.EnrollmentId, x.Id });
 
             // 作業の患者の鍵は、台帳の登録の鍵と同じ（DB が守る。HZ-001）。
             entity.HasOne<EnrollmentRow>().WithMany()
@@ -158,13 +212,17 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_task_trigger_condition", $"condition_kind IN ({CareCodes.SqlList<ConditionKind>()})");
                 t.HasCheckConstraint("ck_task_trigger_basis", $"reference_basis IN ({CareCodes.SqlList<ReferenceBasis>()})");
                 t.HasCheckConstraint("ck_task_trigger_condition_basis", "(condition_kind = 'appointment_overdue') = (reference_basis = 'appointment')");
+                t.HasCheckConstraint("ck_task_trigger_lab_basis", "(condition_kind = 'lab_order_without_result') = (reference_basis = 'lab_order')");
                 t.HasCheckConstraint("ck_task_trigger_reference",
-                    "(reference_basis IN ('appointment','last_visit')) = (reference_ref IS NOT NULL)"
+                    "(reference_basis IN ('appointment','last_visit','lab_order')) = (reference_ref IS NOT NULL)"
                     + " AND (reference_ref IS NULL OR reference_ref ~ '^[0-9A-Za-z][0-9A-Za-z:._-]{0,127}$')");
                 t.HasCheckConstraint("ck_task_trigger_days", "threshold_days > 0 AND elapsed_days >= threshold_days");
                 t.HasCheckConstraint("ck_task_trigger_seq", "seq >= 1");
             });
             entity.HasKey(x => new { x.TenantId, x.TaskId, x.Seq });
+
+            // 検査漏れの理由は、指示ごとに1行（missed-lab-follow-up.md 6節）。
+            entity.HasIndex(x => new { x.TenantId, x.TaskId, x.ReferenceRef }).IsUnique().HasFilter("reference_basis = 'lab_order'").HasDatabaseName("ux_task_trigger_lab_order");
             entity.HasOne<TaskRow>().WithMany().HasForeignKey(x => new { x.TenantId, x.TaskId }).HasPrincipalKey(t => new { t.TenantId, t.Id }).OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -246,10 +304,20 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
             {
                 t.HasCheckConstraint("ck_source_patient_lookup_patient_key", PatientKeyCheck);
                 t.HasCheckConstraint("ck_source_patient_lookup_result", $"result IN ({SourcePatientLookupResults.SqlList})");
+
+                // 似た患者の数（care-enrollment.md 8.1）。NULL は「数えられなかった」。患者をちょうど1人読めたとき以外は数を持たない。
+                t.HasCheckConstraint("ck_source_patient_lookup_counts",
+                    "(same_kana_count IS NULL OR same_kana_count >= 0) AND (same_birth_date_count IS NULL OR same_birth_date_count >= 0)"
+                    + " AND (same_kana_and_birth_date_count IS NULL OR same_kana_and_birth_date_count >= 0)");
+                t.HasCheckConstraint("ck_source_patient_lookup_counts_readable",
+                    "result = 'readable' OR (same_kana_count IS NULL AND same_birth_date_count IS NULL AND same_kana_and_birth_date_count IS NULL)");
             });
             entity.HasKey(x => new { x.TenantId, x.Id });
             entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.LookedUpAt).HasDefaultValueSql("now()");
+
+            // 登録（enrollment.confirmed_lookup_id）が、同じ患者・同じ職員の確かめだけを指すための候補キー（care-enrollment.md 8.1・8.2）。
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id, x.PatientKeySystem, x.PatientKeyValue, x.LookedUpBy }).HasName("ak_source_patient_lookup_key_and_staff");
             entity.HasIndex(x => new { x.TenantId, x.PatientKeySystem, x.PatientKeyValue, x.LookedUpAt });
         });
     }
@@ -275,6 +343,13 @@ internal sealed class SourcePatientLookupRow : ITenantScoped
     public DateTimeOffset LookedUpAt { get; set; }
 
     public required string Result { get; set; }
+
+    /// <summary>同じ読みの、ほかの患者の数（本人を除く。care-enrollment.md 4・8.1節）。NULL は「数えられなかった」で、0（いない）と読まない。</summary>
+    public int? SameKanaCount { get; set; }
+
+    public int? SameBirthDateCount { get; set; }
+
+    public int? SameKanaAndBirthDateCount { get; set; }
 }
 
 /// <summary>確かめの結果の符号（9節。Core の SourceState の符号と、連携元が読めない・構成がない）。</summary>
@@ -336,11 +411,47 @@ internal sealed class EnrollmentRow : ITenantScoped
 
     /// <summary>
     /// 最後の抽出で「閉じた後も条件に当たり続けている」と判定したときの、その閉じた作業（6.4節）。それ以外は NULL。
-    /// 設計メモ 5.2節にない列：閉じた作業の行は書き換えないので、どの患者が当たり続けているかを一覧の別の欄に出すために台帳の側に持つ。
+    /// 閉じた作業の行は書き換えないので、どの患者が当たり続けているかを一覧の別の欄に出すために台帳の側に持つ（5.2節）。
+    /// この登録の作業しか指せないことを DB の外部キーが守る（移行 StillMatchingTaskOfSameEnrollment。EF のモデルには出ない。#1019）。対応済みであることはアプリだけが守る。
     /// </summary>
     public Guid? StillMatchingClosedTaskId { get; set; }
 
+    /// <summary>
+    /// 検査漏れの「閉じた後も」の列（missed-lab-follow-up.md 5.3・6節）。当たる指示を片付けている作業のうち、閉じた日時が最も新しいもの。
+    /// 受診中断の列と同じく、この登録の作業しか指せないことを DB の外部キーが守る（移行 MissedLabFollowUp。EF のモデルには出ない）。
+    /// </summary>
+    public Guid? StillMatchingClosedLabTaskId { get; set; }
+
+    /// <summary>
+    /// どの確かめ（care.source_patient_lookup）から作った登録か（care-enrollment.md 8.2）。職員が何を見て確かめたかを後からたどり、送り直しを見分けるため。
+    /// 書き換えない（DB のトリガー enrollment_guard が守る）。NULL はこの列を足す移行より前の登録だけ。
+    /// </summary>
+    public Guid? ConfirmedLookupId { get; set; }
+
     public int Version { get; set; }
+}
+
+/// <summary>
+/// 台帳の登録の主担当の履歴（care.enrollment_primary_staff_change。care-enrollment.md 8.3、REQ-802 の6）。追記だけ。
+/// 登録で1行（版1。主担当なしでも1行）、変えるたびに1行。<see cref="EnrollmentVersion"/> は、その変更でできた登録の版。
+/// </summary>
+internal sealed class EnrollmentPrimaryStaffChangeRow : ITenantScoped
+{
+    public Guid Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public Guid EnrollmentId { get; set; }
+
+    public int EnrollmentVersion { get; set; }
+
+    public StaffId? FromStaffId { get; set; }
+
+    public StaffId? ToStaffId { get; set; }
+
+    public DateTimeOffset ChangedAt { get; set; }
+
+    public StaffId ChangedBy { get; set; }
 }
 
 /// <summary>抽出の実行（5.2節の care.extraction_run。追記だけ）。</summary>
@@ -383,6 +494,17 @@ internal sealed class ExtractionRunRow : ITenantScoped
     public int OutOfScopeCount { get; set; }
 
     public int NotMatchingCount { get; set; }
+
+    /// <summary>検査漏れの条件（C3）の日数。使っていない・設定が読めないなら null で、下の4つは0（missed-lab-follow-up.md 6節）。</summary>
+    public int? LabOverdueDays { get; set; }
+
+    public int LabCreatedCount { get; set; }
+
+    public int LabAlreadyOpenCount { get; set; }
+
+    public int LabSuppressedCount { get; set; }
+
+    public int LabNotMatchingCount { get; set; }
 }
 
 /// <summary>作業（5.2節の care.task）。閉じた作業は書き換えない（トリガー）。</summary>
@@ -408,7 +530,8 @@ internal sealed class TaskRow : ITenantScoped
 
     public Guid CreatedByRunId { get; set; }
 
-    public required string FactFingerprint { get; set; }
+    /// <summary>作ったときの事実の指紋（受診中断だけ。検査漏れは null）。</summary>
+    public string? FactFingerprint { get; set; }
 
     public string? Outcome { get; set; }
 
@@ -425,6 +548,12 @@ internal sealed class TaskRow : ITenantScoped
     public Guid? LastRunId { get; set; }
 
     public string? LastMatchState { get; set; }
+
+    /// <summary>この作業の理由にない、いま当たる指示の数（検査漏れだけ。最後に判定できた抽出のもの。missed-lab-follow-up.md 5.2・5.4）。</summary>
+    public int LabUncoveredCount { get; set; }
+
+    /// <summary>理由の指示がすべて読めて、どれも結果があるか終わっていると、最後の抽出が確かめたか（検査漏れだけ。5.4）。</summary>
+    public bool LabReasonsResolved { get; set; }
 
     public int Version { get; set; }
 }

@@ -75,7 +75,7 @@ want "web/e2e/ の下でもインストーラの形なら、試験のファイ�
   "backend frontend e2e container_job" false "$(files test/1-x web/e2e/x.dmg)"
 want "バックエンドの試験が呼ぶスクリプト（scripts/fetch-fhir-packages.sh）：バックエンドと運用のスクリプトを流す" \
   "backend ops" false "$(files infra/1-x scripts/fetch-fhir-packages.sh)"
-want "バックエンドの試験を2つの組に分けて流すスクリプト（scripts/ci-backend-tests.sh。#947）：バックエンドと運用のスクリプト（つなぎ目の試験）を流す" \
+want "バックエンドの試験を組に分けて流すスクリプト（scripts/ci-backend-tests.sh。#947）：バックエンドと運用のスクリプト（つなぎ目の試験）を流す" \
   "backend ops" false "$(files infra/1-x scripts/ci-backend-tests.sh)"
 want "そのつなぎ目の試験だけ（scripts/test-ci-backend-tests.sh）：運用のスクリプトだけを流す" \
   "ops" false "$(files infra/1-x scripts/test-ci-backend-tests.sh)"
@@ -212,6 +212,14 @@ while IFS=$'\t' read -r path file; do
   out="$(printf '%s\n' "$probe" | "$sel" pull_request feat/1-x --files 2>/dev/null)"
   if grep -qx 'backend=true' <<<"$out"; then pass=$((pass + 1)); echo "  通過：$probe を変えたら、読む試験（$file）のためにバックエンドが流れる"
   else fail=$((fail + 1)); echo "  失敗：$probe を変えても、読む試験（$file）があるのにバックエンドが流れない（scripts/ci-select-jobs.sh の表に足す）"; fi
+  # 手元の検査（scripts/verify-scope.sh。#1031）でも、その文書・設定を読む試験のフォルダが選ばれること。src/ を広く読む構造の試験は、
+  # 手元では選ばず、CIの全件に任せる。直下の試験は、バックエンドを流すときはいつも流れる
+  dir="${file#tests/Zero.Api.Tests/}"
+  [[ "$path" != src && "$path" != src/* && "$dir" == */* ]] || continue
+  out="$(printf '%s\n' "$probe" | "$src/scripts/verify-scope.sh" feat/1-x 2>/dev/null)"
+  if grep -qx 'backend=all' <<<"$out" || grep -qE "^namespaces=(.* )?${dir%%/*}( .*)?\$" <<<"$out"; then
+    pass=$((pass + 1)); echo "  通過：$probe を変えたら、手元の検査でも読む試験（${dir%%/*}）が選ばれる"
+  else fail=$((fail + 1)); echo "  失敗：$probe を変えても、手元の検査で読む試験（${dir%%/*}）が選ばれない（scripts/verify-scope.sh の表に足す）"; fi
 done <<<"$reads"
 
 echo

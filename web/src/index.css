@@ -372,7 +372,8 @@ fieldset.form-row > legend.label {
 }
 
 /* 下書きの間は破線の枠・黄系の淡い背景（ui-guidelines 4節、UI-4-1・4-2）。 */
-.soap-draft .soap-box textarea {
+.soap-draft .soap-box textarea,
+.soap-draft .soap-box .soap-frame {
   border: 2px dashed #8a6d00;
   background: #fffbe6;
 }
@@ -413,6 +414,21 @@ fieldset.form-row > legend.label {
 
 .dialog-fit > * {
   flex-shrink: 0;
+}
+
+/*
+ * 縦の flex では段落の上下の余白が重ならず、行の間が2倍に開く。半分にして元の間隔に戻す。戻さないと、1366×660 で
+ * 確定の結果が分からない間に、操作のボタンが窓の外に出る（V-07）。段落に付けたクラスの余白（.dialog-identity など）には勝たせない。
+ */
+:where(.dialog-fit > p) {
+  margin: 0.5rem 0;
+}
+
+/* 高さの低い画面では、氏名や検査の指示の行が2行に折れてもボタンが窓に収まるように、さらに半分にする。 */
+@media (max-height: 700px) {
+  :where(.dialog-fit > p) {
+    margin: 0.25rem 0;
+  }
 }
 
 .dialog-fit > .confirm-content {

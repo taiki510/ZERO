@@ -194,6 +194,15 @@ export function UiBook() {
               onOpen={(v) => setOpened(v.name)}
             />
             <p className={styles.caption}>↑↓ で行を移り、Space で選び、Enter で開く。{opened !== null && `開いた行：${opened}`}</p>
+            <Table
+              caption="まとまりの見出しの行があるとき"
+              columns={visitColumns}
+              rows={visits}
+              rowKey={(v) => v.id}
+              rowLabel={(v) => `${v.time} ${v.name}`}
+              emptyText=""
+              groupOf={(v) => (v === visits[0] ? '先のまとまり（1件）' : `そのほか（${visits.length - 1}件）`)}
+            />
             <Table caption="空のとき" columns={visitColumns} rows={[]} rowKey={(v) => v.id} rowLabel={(v) => v.name} emptyText="本日の受付はありません（絞り込み：診察待ち）" />
           </section>
 

@@ -37,12 +37,20 @@ public static class RecordsModule
         "records.preinterview", "records.preinterview_version", "records.preinterview_measurement", "records.preinterview_voiding", "records.measurement_item_change",
         // 栄養指導の記録の既読と取消の確かめ（#538、nutrition-records.md 5.1・5.4）
         "records.nutrition_record_read", "records.nutrition_record_void_ack",
+        // 確定した版の引用（#535、record-quotations.md 5.1）
+        "records.record_version_quotation",
     ];
 
     /// <summary>
     /// 所有者のトリガー（取消・版・下書き・書き直しの守り。docs/specs/record-corrections.md 5.4）が出す SQLSTATE。
     /// </summary>
     public const string CorrectionGuardSqlState = "ZR002";
+
+    /// <summary>
+    /// 確定した版の引用の封（既にある版に引用を足す・確定した版の引用を書き換える・消す）を拒む所有者のトリガーが出す SQLSTATE
+    /// （docs/specs/record-quotations.md 5.1。処方の中身の封と同じ意味なので同じ符号）。
+    /// </summary>
+    public const string QuotationSealedSqlState = "ZR003";
 
     /// <summary>記録ごとの勧告ロックの鍵の種（hashtextextended の第2引数。移行のトリガーと同じ値。record-corrections.md 5.4）。</summary>
     internal const long RecordLockSeed = 422;
@@ -63,9 +71,15 @@ public static class RecordsModule
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<PreinterviewStore>());
         services.AddScoped<IPatientTimelineSource, PreinterviewTimelineSource>();
 
+        // O欄への引用（#535、docs/specs/record-quotations.md）。検査結果の側はオーダーが IQuotableLabValues を実装する。
+        services.AddScoped<QuotationStore>();
+
         // 栄養指導の記録（#538、docs/specs/nutrition-records.md 4.2）。依頼の側（オーダー）が読む口。
         services.AddScoped<NutritionRecordStore>();
         services.AddScoped<INutritionRecordFacts>(sp => sp.GetRequiredService<NutritionRecordStore>());
+
+        // 記録のひな形（#547、docs/specs/record-templates.md）。
+        services.AddScoped<RecordTemplateStore>();
 
         // 受付に残る記録・予診の種類と件数（#545、reception-list-remaining.md 4.4・5.2。表示のための口）。
         services.AddScoped<IEncounterOpenWork, RecordOpenWork>();
@@ -89,6 +103,12 @@ public static class RecordsModule
         {
             throw new InvalidOperationException($"記録のモジュールが頼る {nameof(INutritionRequestLinks)} の実装が登録されていません（nutrition-records.md 4.2節）。");
         }
+
+        // 検査結果の引用の照らしに要る（record-quotations.md 4.2）。なければ候補が黙って空になるので止める。
+        if (!services.IsService(typeof(IQuotableLabValues)))
+        {
+            throw new InvalidOperationException($"記録のモジュールが頼る {nameof(IQuotableLabValues)} の実装が登録されていません（record-quotations.md 4.2節）。");
+        }
     }
 
     /// <summary>記録のAPIを足す（/api の下に）。</summary>
@@ -102,7 +122,16 @@ public static class RecordsModule
     /// 開発用の架空の医療機関に、7つの標準の測定の項目を範囲なしで入れる（足りない種類だけ。preinterview.md 5.2、#531）。所有者の接続で動く。
     /// 本物の医療機関では管理者が POST /api/admin/measurement-items/standard で入れる。
     /// </summary>
-    internal static async Task<int> SeedDevelopmentMeasurementItemsAsync(string ownerConnectionString, TenantId tenant, CancellationToken cancellationToken = default)
+    internal static Task<int> SeedDevelopmentMeasurementItemsAsync(string ownerConnectionString, TenantId tenant, CancellationToken cancellationToken = default) =>
+        SeedAsync(ownerConnectionString, tenant, async db => (await RecordsEndpoints.AddStandardItemsAsync(db, cancellationToken)).Count, cancellationToken);
+
+    /// <summary>開発用の架空の医療機関に、架空の記録のひな形を足りないものだけ入れる（record-templates.md 16節の A、#547）。所有者の接続で動く。</summary>
+    internal static Task<int> SeedDevelopmentRecordTemplatesAsync(
+        string ownerConnectionString, TenantId tenant, StaffId admin, CancellationToken cancellationToken = default) =>
+        SeedAsync(ownerConnectionString, tenant, db => RecordTemplateDevelopmentSeed.AddAsync(db, admin, cancellationToken), cancellationToken);
+
+    private static async Task<int> SeedAsync(
+        string ownerConnectionString, TenantId tenant, Func<RecordsDbContext, Task<int>> add, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(ownerConnectionString);
         var configuration = new ConfigurationBuilder()
@@ -119,9 +148,9 @@ public static class RecordsModule
         await scope.ServiceProvider.GetRequiredService<ITenantContext>().SetAsync(tenant, cancellationToken);
         var unitOfWork = scope.ServiceProvider.GetRequiredService<IUnitOfWork>();
         await unitOfWork.BeginAsync(cancellationToken);
-        var added = await RecordsEndpoints.AddStandardItemsAsync(scope.ServiceProvider.GetRequiredService<RecordsDbContext>(), cancellationToken);
+        var added = await add(scope.ServiceProvider.GetRequiredService<RecordsDbContext>());
         await unitOfWork.CommitAsync(cancellationToken);
-        return added.Count;
+        return added;
     }
 
     /// <summary>このモジュールのDBスキーマを最新にする。移行用の接続（zero_owner）で動く。受付のスキーマの後に呼ぶ。</summary>

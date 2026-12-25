@@ -543,6 +543,34 @@ internal sealed class UnmatchedLabReportsCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }
 
+// 件数の口と受付番号の口（#1092。設計メモ 7.9・7.10）。別の医療機関の報告が数えられない・引けないことは Orders/Issue1092CountLookupImportsAcceptanceTests.cs の
+// A1_A6_A7_another_clinic_… が、同じ検査会社の符号・受付番号が両方にある場合も含めて確かめる。
+
+internal sealed class CountUnmatchedLabReportsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/lab-reports/unmatched/count";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/lab-reports/unmatched/count", ct); // 医療機関を入力に取らない
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class SearchLabReportsCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/lab-reports/search";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/lab-reports/search", new { accessionNo = "ISO-0001" }, ct); // 今の医療機関の報告だけに当てる（ID を入力に取らない）
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/lab-reports/search", new { accessionNo = "ISO-9999" }, ct); // ない受付番号と同じ応答（200 で空）
+}
+
 internal sealed class LabReportDetailCase : ITenantIsolationCase
 {
     public string Method => "GET";
@@ -945,7 +973,7 @@ internal sealed class IssuePrescriptionSlipCase : ITenantIsolationCase
         clientOfA.PostAsJsonAsync($"/api/prescriptions/{Guid.NewGuid()}/slips", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
 
     private static object Body(Guid patient, Guid encounter) =>
-        new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, versionId = Guid.NewGuid(), slipDate = "2026-12-01" };
+        new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, versionId = Guid.NewGuid(), slipDate = "2026-12-01", previewDigest = new string('0', 64) };
 }
 
 internal sealed class WaivePrescriptionSlipCase : ITenantIsolationCase
@@ -1018,6 +1046,24 @@ internal sealed class EncounterPrescriptionSlipsCase : ITenantIsolationCase
 
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.GetAsync($"/api/encounters/{Guid.NewGuid()}/prescription-slips?patientId={Guid.NewGuid()}", ct);
+}
+
+/// <summary>
+/// 患者の処方箋の一覧（8.4。#996）。口ができるまでは「登録されていないエンドポイントの事例」で目録の試験が落ちるので abstract にして目録に載せない。
+/// #996 の実装の PR で abstract を sealed に替える（Pending を外すのと同じ扱い）。替え忘れると、目録の試験が「分離の事例がないエンドポイント」で落ちる。
+/// 分離そのものの確かめは Orders/Issue996PatientSlipsTests.cs（PS-49）。
+/// </summary>
+internal sealed class PatientPrescriptionSlipsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/patients/{patientId}/prescription-slips";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/patients/{b.ResourceIds["patient"]}/prescription-slips", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/patients/{Guid.NewGuid()}/prescription-slips", ct);
 }
 
 internal sealed class PrescriptionSlipAttentionCase : ITenantIsolationCase

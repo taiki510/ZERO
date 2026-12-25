@@ -1,39 +1,21 @@
-// 確定した記録への追記の画面の部品（#548。docs/specs/record-addenda.md 9節の AD-1〜AD-6）。画面X（ExamScreen）と画面H（HistoryScreen）が、
+// 確定した記録への追記の画面の部品（#548・#658。docs/specs/record-addenda.md 9節の AD-1〜AD-10）。画面X（ExamScreen）と画面H（HistoryScreen）が、
 // 元の記録のカードの直下に置く。要求の patientId・encounterId は、呼ぶ側がカードを出した応答の値（画面X は開いた受付、画面H は行の受付）だけを渡す（AD-1）。
-// baseVersionId はカードに出ている元の版の ID、版・試み・revision は操作した下書きのカードの値をそのまま送る（RC-2）。
-// 出し分けは表示の補助で、許可はサーバーが決める（ADR-0005。書いた医師でなければ 403）。
-import { useEffect, useRef, useState } from 'react'
+// 追記の baseVersionId はカードに出ている元の版の ID、訂正の baseVersionId は押した追記のカードの版の ID を送る（元の記録の版ではない。HZ-147）。
+// 下書きのカードと確定・破棄の窓は AddendumDraftEditor.tsx。出し分けは表示の補助で、許可はサーバーが決める（ADR-0005。書いた医師でなければ 403）。
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, staffName, type PatientDetail, type StaffRef } from '../patients/api'
 import { useFailureText } from '../patients/env'
-import { Dialog, Notice } from '../ui'
-import { addendumBand, addendumBillingNote, liveAddendaBadge, staleVersionNote } from './addendumFormat'
-import { PatientLine, ReasonDialogFrame, ReasonField, VoidedContent } from './CorrectionParts'
+import { Button, Notice } from '../ui'
+import styles from './addenda.module.css'
+import { AddendumSoap } from './AddendumContent'
+import { AddendumDraftEditor, type AddendumDraftCard, type Reread } from './AddendumDraftEditor'
+import { addendumBand, draftKey, liveAddendaBadge, outcomeUnknown, staleVersionNote, withdrawnInAddendum } from './addendumFormat'
+import { ReasonDialogFrame, VersionsPanel, VoidedContent } from './CorrectionParts'
+import { CarriedQuotations, FinalizedQuotations } from './QuotationParts'
+import quoteStyles from './quotations.module.css'
 import { revealBelowHeader } from './reveal'
-import {
-  allBlank,
-  createAddendum,
-  discardDraft,
-  fieldMaxLength,
-  finalizeRecord,
-  saveAddendumDraft,
-  soapFields,
-  soapLabels,
-  voidRecord,
-  type AddendumEntry,
-  type Soap,
-  type SoapField,
-} from './api'
-
-/** 追記の下書きのカード（自分の下書き。中身つき）。 */
-export type AddendumDraftCard = Soap & {
-  readonly recordId: string
-  readonly versionNumber: number
-  readonly attemptNumber: number
-  readonly revision: number
-  readonly correctionReason: string | null
-  /** この追記が指す元の版の番号（作成のときに送った版。元を後で訂正しても変わらない。AD-2・AD-4）。 */
-  readonly addendumOfVersionNumber: number
-}
+import { createAddendum, startCorrection, voidRecord, type AddendumEntry } from './api'
 
 export type AddendaOriginal = {
   readonly recordId: string
@@ -57,33 +39,28 @@ type Props = {
   readonly hiddenVoidedCount?: number
   /** 医師で、追記を書ける画面か（表示の補助）。 */
   readonly canWrite: boolean
-  readonly onChanged: () => Promise<void> | void
-  readonly onDirtyChange?: (dirty: boolean) => void
+  /** 引用の札の出し方（own：この受付の診察画面、other：過去の記録）。 */
+  readonly place: 'own' | 'other'
+  readonly accessReason: string | null
+  readonly onOpenLabReport?: (reportId: string) => void
+  /** 一覧を読み直す。読めなかった・差し替えなかったときは null。 */
+  readonly onReread: Reread
+  /** 書きかけの有無を、下書きの鍵（draftKey）ごとに知らせる。 */
+  readonly onDirtyChange: (key: string, dirty: boolean) => void
 }
 
-function newRequestId(): string {
-  return crypto.randomUUID()
+type Message = {
+  readonly kind: 'done' | 'error' | 'warning'
+  readonly text: string
+  /** この recordId の下書きが一覧に出たら、知らせを消す（「まだ出ていません」が残らない）。 */
+  readonly until?: string
 }
 
-type Message = { readonly kind: 'done' | 'error' | 'warning'; readonly text: string }
+type VoidTarget = { readonly addendum: AddendumEntry; readonly versionId: string; readonly requestId: string; readonly sending: boolean; readonly error: string | null; readonly unknown: boolean }
 
-/** 追記の、中身のある欄だけ（追記の多くは1欄。空の欄は出さない）。 */
-function AddendumSoap({ soap }: { soap: Soap }) {
-  return (
-    <>
-      {soapFields.filter((f) => soap[f].trim() !== '').map((f) => (
-        <div key={f}>
-          <h6>{soapLabels[f]}</h6>
-          <p className="soap-text">{soap[f]}</p>
-        </div>
-      ))}
-    </>
-  )
-}
-
-export function AddendaSection({ original, patient, encounterId, addenda, myDrafts, otherDraftAuthors, hiddenVoidedCount = 0, canWrite, onChanged, onDirtyChange }: Props) {
+export function AddendaSection({ original, patient, encounterId, addenda, myDrafts, otherDraftAuthors, hiddenVoidedCount = 0, canWrite, place, accessReason, onOpenLabReport, onReread, onDirtyChange }: Props) {
   const failure = useFailureText()
-  const [creating, setCreating] = useState(false)
+  const [starting, setStarting] = useState(false)
   const [message, setMessage] = useState<Message | null>(null)
   // 操作の結果は、押した元の記録のカードの中（この節）に出し、そこまで画面を動かしてフォーカスを移す（UI-6-2。#548 の画面の確認の必須2）。
   const noticeRef = useRef<HTMLDivElement>(null)
@@ -92,145 +69,229 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
     revealBelowHeader(noticeRef.current)
     noticeRef.current?.focus({ preventScroll: true })
   }, [message])
-  // 作った追記の下書きの S の欄にフォーカスを置く（UI-7-4。#548 の画面の確認の推奨1）。
-  const [createdId, setCreatedId] = useState<string | null>(null)
-  const [voidTarget, setVoidTarget] = useState<{ addendum: AddendumEntry; requestId: string; sending: boolean; error: string | null } | null>(null)
+  // 作った下書き・読み直した下書きの、書く欄にフォーカスを置く（UI-7-4。#548 の画面の確認の推奨1）。
+  const [focusDraft, setFocusDraft] = useState<string | null>(null)
+  const [voidTarget, setVoidTarget] = useState<VoidTarget | null>(null)
+  /** 確定・破棄できた下書き。読み直しが失敗しても、まだ確定していないと読んで二度押さないように、カードを消す。 */
+  const [finished, setFinished] = useState<ReadonlySet<string>>(new Set())
+  /** 取消できた追記。読み直しが失敗しても、有効な追記として操作させない。 */
+  const [voidedIds, setVoidedIds] = useState<ReadonlySet<string>>(new Set())
+  /** 入力を捨てて読み直した回数（同じ下書きのカードを、読み直した中身で作り直す）。 */
+  const [rounds, setRounds] = useState<ReadonlyMap<string, number>>(new Map())
+
+  const drafts = myDrafts.filter((d) => !finished.has(draftKey(d)))
   const live = addenda.filter((a) => a.status === 'finalized' && a.voiding === null)
   const voided = addenda.filter((a) => a.status === 'finalized' && a.voiding !== null)
-  const createRequest = useRef<string | null>(null)
+  /** 訂正の下書きは、直す追記の直下に出す（どの追記の訂正かを位置で取り違えない。AD-9）。ほかの下書きは追記の並びの後。 */
+  const correctionOf = (a: AddendumEntry) => drafts.find((d) => d.recordId === a.recordId && d.versionNumber >= 2)
+  const restDrafts = drafts.filter((d) => d.versionNumber < 2 || !live.some((a) => a.recordId === d.recordId))
+  const hasCorrection = drafts.some((d) => d.versionNumber >= 2)
+  const shownMessage = message !== null && (message.until === undefined || !myDrafts.some((d) => d.recordId === message.until)) ? message : null
 
-  const startAddendum = async () => {
+  /** 作成・訂正の開始の requestId。元の版・追記の版ごとに1つ作り、はっきりした答えが返るまで使い回す（送り直しで下書きを二重に作らない）。 */
+  const startRequests = useRef(new Map<string, string>())
+  const startBusy = useRef(false)
+
+  /** ［追記する］（target が null）と［この追記を訂正する］。 */
+  const start = async (target: AddendumEntry | null) => {
+    const versionId = target === null ? original.versionId : target.versionId
+    if (startBusy.current || versionId === null) return
+    startBusy.current = true
     setMessage(null)
-    setCreatedId(null)
-    setCreating(true)
-    createRequest.current ??= newRequestId()
+    setFocusDraft(null)
+    setStarting(true)
+    const button = target === null ? '［追記する］' : '［この追記を訂正する］'
+    const what = target === null ? '追記' : '訂正'
+    const unknown = () => setMessage({ kind: 'warning', text: `${what}を始められたかどうか確かめられませんでした。もう一度${button}を押してください（同じ操作として送るので、下書きは二重にできません）。` })
+    const requestId = startRequests.current.get(versionId) ?? crypto.randomUUID()
+    startRequests.current.set(versionId, requestId)
+    const body = { requestId, patientId: patient.patientId, encounterId, baseVersionId: versionId }
     try {
-      const r = await createAddendum(original.recordId, { requestId: createRequest.current, patientId: patient.patientId, encounterId, baseVersionId: original.versionId })
-      createRequest.current = null
-      if (!r.ok) {
-        switch (r.problem.type) {
-          case 'open-draft-exists':
-            setMessage({ kind: 'warning', text: 'この記録には、確定していないあなたの追記があります。下に出ている下書きに書いてください。' })
-            break
-          case 'version-not-latest':
-            setMessage({ kind: 'warning', text: 'この記録には、画面で見ている版より新しい版があります（別の画面で訂正した可能性があります）。一覧を読み直しました。もう一度［追記する］を押してください。' })
-            break
-          case 'record-voided':
-            setMessage({ kind: 'error', text: 'この記録は取消されているため、追記できません。' })
-            break
-          case 'record-context-mismatch':
-            setMessage({ kind: 'error', text: 'この画面は、開いている患者・受付と合いません。追記を作っていません。受付一覧から開き直してください。' })
-            break
-          default:
-            setMessage({ kind: 'error', text: r.problem.status === 403 ? '追記を書けるのは医師だけです。' : '追記を始められませんでした。開き直して、もう一度試してください。' })
-        }
-        await onChanged()
+      const r = target === null ? await createAddendum(original.recordId, body) : await startCorrection(target.recordId, body)
+      if (!r.ok && outcomeUnknown(r.problem)) {
+        unknown()
         return
       }
-      setCreatedId(r.value.recordId)
-      await onChanged()
+      startRequests.current.delete(versionId)
+      if (!r.ok) {
+        const reread = (await onReread()) !== null
+        setMessage(target === null ? createRefused(r.problem.type, r.problem.status, reread) : correctionRefused(r.problem.type, reread))
+        return
+      }
+      const recordId = target === null ? (r.value as { readonly recordId: string }).recordId : target.recordId
+      setFocusDraft(recordId)
+      if ((await onReread()) === null)
+        setMessage({ kind: 'warning', until: recordId, text: `${original.label}への追記の${target === null ? '' : '訂正の'}下書きはできましたが、一覧を読み直せなかったため、まだ出ていません。` })
     } catch (error) {
-      setMessage({ kind: 'error', text: failure(error, '追記を始められませんでした') })
+      if (error instanceof UnauthorizedError || error instanceof ForbiddenError) setMessage({ kind: 'error', text: failure(error, `${what}を始められませんでした`) })
+      else unknown()
     } finally {
-      setCreating(false)
+      startBusy.current = false
+      setStarting(false)
     }
   }
 
-  const sendVoid = async (reason: string) => {
-    if (voidTarget === null || voidTarget.addendum.versionId === null) return
-    const t = voidTarget
+  const draftFinished = (key: string, text: string) => {
+    setFinished((prev) => new Set(prev).add(key))
+    setFocusDraft(null)
+    setMessage({ kind: 'done', text })
+    onDirtyChange(key, false)
+    void onReread()
+  }
+  const draftAbandoned = (key: string, recordId: string, alive: boolean) => {
+    if (!alive) {
+      setMessage({ kind: 'warning', text: '入力を捨てて、一覧を読み直しました。この下書きは、もうありません。' })
+      return
+    }
+    setMessage(null)
+    setFocusDraft(recordId)
+    setRounds((prev) => new Map(prev).set(key, (prev.get(key) ?? 0) + 1))
+  }
+
+  const sendVoid = async (t: VoidTarget, reason: string) => {
     setVoidTarget({ ...t, sending: true, error: null })
+    const unknown = () =>
+      setVoidTarget({ ...t, sending: false, unknown: true, error: '取消できたかどうか確かめられませんでした。［もう一度送って確かめる］を押してください（同じ理由でもう一度送ります。二重には取消しません）。' })
+    const notAuthor = '追記を取消できるのは、その追記を書いた医師だけです。'
+    /** 送り直しが断られた：1回目が済んでいるかもしれないので「取消していません」と言い切らない。 */
+    const unsure = (reread: boolean) => `追記を取消できたかどうか分かりません。${reread ? '一覧を読み直しました。取消の印を一覧で確かめてください。' : '一覧を読み直して確かめてください。'}`
     try {
-      const r = await voidRecord(t.addendum.recordId, { requestId: t.requestId, patientId: patient.patientId, encounterId, versionId: t.addendum.versionId!, reason })
-      if (!r.ok) {
-        if (r.problem.status === 400) {
-          setVoidTarget({ ...t, sending: false, error: '取消の理由を入れてください（500文字まで）。' })
-          return
-        }
+      const r = await voidRecord(t.addendum.recordId, { requestId: t.requestId, patientId: patient.patientId, encounterId, versionId: t.versionId, reason })
+      if (r.ok) {
         setVoidTarget(null)
-        setMessage({
-          kind: 'error',
-          text: r.problem.type === 'not-record-author' ? '追記を取消できるのは、その追記を書いた医師だけです。' : '追記を取消できませんでした。一覧を読み直しました。',
-        })
-        await onChanged()
+        setVoidedIds((prev) => new Set(prev).add(t.addendum.recordId))
+        setMessage({ kind: 'done', text: `${original.label}への追記（書いた職員：${staffName(t.addendum.author)}）を取消しました。元の記録は変わりません。` })
+        await onReread()
+        return
+      }
+      if (r.problem.status === 400 && r.problem.type !== '') {
+        setVoidTarget({ ...t, sending: false, error: '取消の理由を入れてください（500文字まで）。' })
+        return
+      }
+      if (outcomeUnknown(r.problem) && !(t.unknown && r.problem.status === 400)) {
+        unknown()
         return
       }
       setVoidTarget(null)
-      setMessage({ kind: 'done', text: `${original.label}への追記（書いた職員：${staffName(t.addendum.author)}）を取消しました。元の記録は変わりません。` })
-      await onChanged()
-    } catch (error) {
-      setVoidTarget(null)
+      const reread = (await onReread()) !== null
+      const listed = reread ? '一覧を読み直しました。' : '一覧は読み直せていません。'
       setMessage({
-        kind: 'error',
-        text: error instanceof ForbiddenError ? '追記を取消できるのは、その追記を書いた医師だけです。' : failure(error, '追記を取消できませんでした'),
+        kind: t.unknown ? 'warning' : 'error',
+        text:
+          r.problem.type === 'record-already-voided' || r.problem.type === 'record-voided'
+            ? `この追記は既に取消されています。${listed}`
+            : t.unknown
+              ? unsure(reread)
+              : r.problem.type === 'not-record-author'
+                ? notAuthor
+                : r.problem.type === 'version-not-latest'
+                  ? `この追記は、別の画面であなたが訂正しています。取消していません。${listed}最新の内容を確かめてから、もう一度［この追記を取消にする］を押してください。`
+                  : r.problem.type === 'open-draft-exists'
+                    ? `この追記には、あなたの訂正の下書きがあります。取消していません。${listed}先に訂正の下書きを破棄してください。`
+                    : `追記を取消していません。${listed}`,
       })
+    } catch (error) {
+      if (error instanceof ForbiddenError || error instanceof UnauthorizedError) {
+        const text = failure(error, '追記を取消していません') // 403 はセッションを問い直す（UI-6-6）
+        setVoidTarget(null)
+        if (error instanceof ForbiddenError) setMessage(t.unknown ? { kind: 'warning', text: unsure(false) } : { kind: 'error', text: notAuthor })
+        else if (text !== '') setMessage({ kind: 'error', text })
+      } else unknown()
     }
   }
+  const cancelVoid = async (t: VoidTarget) => {
+    setVoidTarget(null)
+    if (!t.unknown) return
+    const reread = (await onReread()) !== null
+    setMessage({ kind: 'warning', text: reread ? '一覧を読み直しました。追記を取消できたかどうかは、取消の印を一覧で確かめてください。' : '一覧を読み直せませんでした。追記を取消できたかどうかは、まだ分かっていません。' })
+  }
+
+  const editor = (d: AddendumDraftCard, base: AddendumEntry | null) => {
+    const key = draftKey(d)
+    return (
+      <AddendumDraftEditor
+        key={`${key}:${rounds.get(key) ?? 0}`}
+        draft={d}
+        base={base}
+        label={original.label}
+        originalVersionNumber={original.versionNumber}
+        patient={patient}
+        encounterId={encounterId}
+        onReread={onReread}
+        onDirtyChange={onDirtyChange}
+        onFinished={draftFinished}
+        onGone={(text) => setMessage({ kind: 'warning', text })}
+        onAbandoned={draftAbandoned}
+        focusOnMount={focusDraft === d.recordId}
+      />
+    )
+  }
+  const quotationsOf = (a: AddendumEntry, advice: string) =>
+    a.quotations === null || a.quotations.length === 0 ? null : (
+      <FinalizedQuotations quotations={a.quotations} place={place} patient={patient} accessReason={accessReason} onOpenLabReport={onOpenLabReport} advice={advice} />
+    )
+  const versions = { patient, accessReason, place, onOpenLabReport }
 
   return (
     <section className="addenda" aria-label={`${original.label}の追記`} data-original-record-id={original.recordId}>
       {liveAddendaBadge(addenda) !== null && <p className="addenda-badge">{liveAddendaBadge(addenda)}</p>}
       {otherDraftAuthors.length > 0 && (
         <p className="field-hint">
-          他の医師（{otherDraftAuthors.map(staffName).join('、')}）が、この記録に追記を書いています（確定前）。中身は書いた医師だけが見られます。
+          他の医師（{otherDraftAuthors.map(staffName).join('、')}）が、この記録に追記を書いているか、訂正しています（確定前）。中身は書いた医師だけが見られます。
         </p>
       )}
-      {live.map((a) => (
-        <article key={a.recordId} className="addendum" data-addendum-record-id={a.recordId}>
-          <h5>
-            {addendumBand(a)}　書いた職員：{staffName(a.author)}
-          </h5>
-          {staleVersionNote(a, original.versionNumber) !== null && <p className="field-hint">{staleVersionNote(a, original.versionNumber)}</p>}
-          <AddendumSoap soap={a} />
-          {/* 追記を取消せるのは書いた医師だけなので、書き手にだけ出す（表示の補助。最後はサーバーの 403。#548 の画面の確認の必須2） */}
-          {canWrite && a.writtenByMe && (
-            <div className="form-actions">
-              <span className="spacer" />
-              <button type="button" className="danger" onClick={() => setVoidTarget({ addendum: a, requestId: newRequestId(), sending: false, error: null })}>
-                この追記を取消にする
-              </button>
-            </div>
-          )}
-        </article>
-      ))}
+      {live.map((a) => {
+        const correction = correctionOf(a)
+        const voidedNow = voidedIds.has(a.recordId)
+        const mine = canWrite && a.writtenByMe && a.versionId !== null && !voidedNow
+        return (
+          <Fragment key={a.recordId}>
+            <AddendumCard
+              addendum={a}
+              originalVersionNumber={original.versionNumber}
+              versions={versions}
+              quotations={quotationsOf(a, withdrawnInAddendum)}
+              starting={starting}
+              onCorrect={mine && drafts.length === 0 ? () => void start(a) : undefined}
+              // 追記を取消せるのは書いた医師だけなので、書き手にだけ出す（表示の補助。最後はサーバーの 403。#548 の画面の確認の必須2）
+              onVoid={mine && correction === undefined && a.versionId !== null ? voidOpener(a, a.versionId) : undefined}
+              hint={
+                voidedNow
+                  ? 'この追記は取消しました（一覧はまだ読み直せていません）。'
+                  : correction !== undefined
+                    ? 'この追記の訂正の下書きを、下で書いています。訂正の下書きがあるため取消できません。取消すには、先に訂正の下書きを破棄してください'
+                    : mine && drafts.length > 0
+                      ? 'この記録に、確定していないあなたの追記があります。確定するか破棄すると、この追記を訂正できます'
+                      : null
+              }
+            />
+            {correction !== undefined && editor(correction, a)}
+          </Fragment>
+        )
+      })}
       {voided.length > 0 && (
         <details className="addenda-voided">
           <summary>取消した追記（{voided.length}件）</summary>
           {voided.map((a) => (
-            <article key={a.recordId} className="addendum voided" data-addendum-record-id={a.recordId}>
-              <h5 className="voided-band">
-                {addendumBand(a)}　書いた職員：{staffName(a.author)}
-              </h5>
-              {a.voiding !== null && <VoidedContent voiding={a.voiding} soap={a} />}
-            </article>
+            <VoidedAddendumCard key={a.recordId} addendum={a} versions={versions} quotations={quotationsOf(a, '')} />
           ))}
         </details>
       )}
       {hiddenVoidedCount > 0 && <p className="field-hint">取消した追記が{hiddenVoidedCount}件あります（［取消を表示］に印を付けて絞り込むと見られます）。</p>}
 
-      {myDrafts.map((d) => (
-        <AddendumDraftEditor
-          key={`${d.recordId}:${d.versionNumber}:${d.attemptNumber}`}
-          draft={d}
-          original={original}
-          patient={patient}
-          encounterId={encounterId}
-          onChanged={onChanged}
-          onDirtyChange={onDirtyChange}
-          focusOnMount={createdId === d.recordId}
-        />
-      ))}
+      {restDrafts.map((d) => editor(d, addenda.find((a) => a.status === 'finalized' && a.recordId === d.recordId) ?? null))}
 
-      {canWrite && !original.voided && myDrafts.length === 0 && (
+      {canWrite && !original.voided && drafts.length === 0 && (
         <div className="form-actions">
-          <button type="button" disabled={creating} onClick={() => void startAddendum()}>
+          <Button disabled={starting} onClick={() => void start(null)}>
             追記する
-          </button>
+          </Button>
           <span className="field-hint">確定した記録は書き換わりません。後から分かったことを、この記録に結び付けて足します。</span>
         </div>
       )}
+      {canWrite && !original.voided && hasCorrection && <p className="field-hint">追記の訂正の下書きを確定するか破棄すると、新しい追記を書けます</p>}
       <div ref={noticeRef} tabIndex={-1} className="addenda-notice">
-        {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
+        {shownMessage !== null && <Notice kind={shownMessage.kind}>{shownMessage.text}</Notice>}
       </div>
 
       {voidTarget !== null && (
@@ -240,266 +301,178 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
           lines={[`${original.label}への${addendumBand(voidTarget.addendum)}　書いた職員：${staffName(voidTarget.addendum.author)}`]}
           reasonLabel="取消の理由*"
           actionLabel="取消にする"
-          sendingLabel="取消しています…"
+          sendingLabel={voidTarget.unknown ? '確かめています…' : '取消しています…'}
           sending={voidTarget.sending}
           error={voidTarget.error}
-          onCancel={() => setVoidTarget(null)}
-          onSubmit={(reason) => void sendVoid(reason)}
+          unknown={voidTarget.unknown}
+          onCancel={() => void cancelVoid(voidTarget)}
+          onSubmit={(reason) => void sendVoid(voidTarget, reason)}
         >
-          <div className="confirm-content">
-            <AddendumSoap soap={voidTarget.addendum} />
+          <div className="confirm-content" role="region" tabIndex={0} aria-label="取消する追記の内容">
+            <AddendumSoap
+              soap={voidTarget.addendum}
+              quotations={voidTarget.addendum.quotations === null || voidTarget.addendum.quotations.length === 0 ? null : <CarriedQuotations quotations={voidTarget.addendum.quotations} place="confirm" advice="" />}
+            />
+            {voidTarget.addendum.quotations === null && <QuotationCount addendum={voidTarget.addendum} />}
           </div>
           <p>取消した追記は消えません。「取消」の印と理由をつけて残り、元に戻せません。元の記録は変わりません。</p>
         </ReasonDialogFrame>
       )}
     </section>
   )
+
+  function voidOpener(addendum: AddendumEntry, versionId: string) {
+    return () => {
+      setMessage(null)
+      setVoidTarget({ addendum, versionId, requestId: crypto.randomUUID(), sending: false, error: null, unknown: false })
+    }
+  }
 }
 
-type Phase = { kind: 'idle' } | { kind: 'saving' } | { kind: 'confirm'; sending: boolean; requestId: string } | { kind: 'discard'; sending: boolean; error: string | null }
-
-/** 追記の下書きのカード（AD-2：元の記録のカードの直下に入れ子で、見出しに元の記録・版と患者を出す）。 */
-function AddendumDraftEditor({
-  draft,
-  original,
-  patient,
-  encounterId,
-  onChanged,
-  onDirtyChange,
-  focusOnMount,
-}: {
-  draft: AddendumDraftCard
-  original: AddendaOriginal
-  patient: PatientDetail
-  encounterId: string
-  onChanged: () => Promise<void> | void
-  onDirtyChange?: (dirty: boolean) => void
-  /** ［追記する］で作ったばかりの下書きなら、S の欄にフォーカスを置く（UI-7-4）。 */
-  focusOnMount: boolean
-}) {
-  const failure = useFailureText()
-  const [form, setForm] = useState<Soap>({ subjective: draft.subjective, objective: draft.objective, assessment: draft.assessment, plan: draft.plan })
-  const [reason, setReason] = useState(draft.correctionReason ?? '')
-  const [revision, setRevision] = useState(draft.revision)
-  const [saved, setSaved] = useState<Soap>(form)
-  const [savedReason, setSavedReason] = useState(reason)
-  const [phase, setPhase] = useState<Phase>({ kind: 'idle' })
-  const [error, setError] = useState<string | null>(null)
-  // 追記の多くは S か O の1欄で足りるので、A・P は既定で畳む（中身があれば開く。record-addenda.md 9節）。
-  const [showAll, setShowAll] = useState(draft.assessment !== '' || draft.plan !== '')
-  const subjectiveRef = useRef<HTMLTextAreaElement>(null)
-  const assessmentRef = useRef<HTMLTextAreaElement>(null)
-  const focusFirst = useRef(focusOnMount)
-  useEffect(() => {
-    if (focusFirst.current) subjectiveRef.current?.focus()
-    focusFirst.current = false
-  }, [])
-  // ［A（評価）・P（計画）の欄も開く］を押したら、開いた A の欄にフォーカスを移す（押したボタンは消えるため。UI-7-4）。
-  const focusAssessment = useRef(false)
-  useEffect(() => {
-    if (showAll && focusAssessment.current) assessmentRef.current?.focus()
-    focusAssessment.current = false
-  }, [showAll])
-  const isCorrection = draft.versionNumber >= 2
-  const dirty = soapFields.some((f) => form[f] !== saved[f]) || (isCorrection && reason !== savedReason)
-
-  // 呼ぶ側の関数は描画ごとに変わりうるので、最新のものを ref に持ち、書きかけの有無が変わったときだけ知らせる（描画の繰り返しを起こさない）。
-  const dirtyChange = useRef(onDirtyChange)
-  useEffect(() => {
-    dirtyChange.current = onDirtyChange
-  })
-  useEffect(() => {
-    dirtyChange.current?.(dirty)
-  }, [dirty])
-  useEffect(() => () => dirtyChange.current?.(false), [])
-
-  const body = { ...form, patientId: patient.patientId, encounterId, expectedRevision: revision, ...(isCorrection ? { correctionReason: reason } : {}) }
-
-  const save = async (): Promise<number | null> => {
-    setError(null)
-    setPhase({ kind: 'saving' })
-    try {
-      const r = await saveAddendumDraft(draft.recordId, body)
-      if (!r.ok) {
-        setError(
-          r.problem.type === 'draft-revision-conflict'
-            ? 'この追記の下書きは別の画面で保存されています。一覧を読み直してから書いてください（いま書いた内容は、この欄に残っています）。'
-            : r.problem.type === 'record-context-mismatch'
-              ? 'この画面は、開いている患者・受付と合いません。保存していません。受付一覧から開き直してください。'
-              : r.problem.status === 403
-                ? 'この下書きは別の利用者のものなので、保存できません。'
-                : '追記を保存できませんでした。',
-        )
-        setPhase({ kind: 'idle' })
-        return null
-      }
-      setRevision(r.value.revision)
-      setSaved(form)
-      setSavedReason(reason)
-      setPhase({ kind: 'idle' })
-      return r.value.revision
-    } catch (e) {
-      setError(failure(e, '追記を保存できませんでした'))
-      setPhase({ kind: 'idle' })
-      return null
-    }
+/** ［追記する］が断られたとき。reread：一覧を読み直せたか。 */
+function createRefused(type: string, status: number, reread: boolean): Message {
+  switch (type) {
+    case 'open-draft-exists':
+      return { kind: 'warning', text: reread ? 'この記録には、確定していないあなたの追記があります。下に出ている下書きに書いてください。' : 'この記録には、確定していないあなたの追記があります。一覧を読み直せなかったため、まだ出ていません。' }
+    case 'version-not-latest':
+      return { kind: 'warning', text: `この記録には、画面で見ている版より新しい版があります（別の画面で訂正した可能性があります）。${reread ? '一覧を読み直しました。もう一度［追記する］を押してください。' : '一覧を読み直してから、もう一度［追記する］を押してください。'}` }
+    case 'record-voided':
+      return { kind: 'error', text: 'この記録は取消されているため、追記できません。' }
+    case 'record-context-mismatch':
+      return { kind: 'error', text: 'この画面は、開いている患者・受付と合いません。追記を作っていません。受付一覧から開き直してください。' }
+    default:
+      return { kind: 'error', text: status === 403 ? '追記を書けるのは医師だけです。' : '追記を始められませんでした。開き直して、もう一度試してください。' }
   }
+}
 
-  const openConfirm = async () => {
-    const current = dirty ? await save() : revision
-    if (current === null) return
-    setPhase({ kind: 'confirm', sending: false, requestId: newRequestId() })
+/** ［この追記を訂正する］が断られたとき（画面の設計の4節）。 */
+function correctionRefused(type: string, reread: boolean): Message {
+  switch (type) {
+    case 'not-record-author':
+      return { kind: 'error', text: '追記を訂正できるのは、その追記を書いた医師だけです。' }
+    case 'version-not-latest':
+      return { kind: 'warning', text: `この追記は、別の画面であなたが訂正しています。${reread ? '一覧を読み直しました。最新の内容を確かめてから、' : '一覧を読み直して最新の内容を確かめてから、'}もう一度［この追記を訂正する］を押してください。` }
+    case 'open-draft-exists':
+      return { kind: 'warning', text: `この追記には、別の画面であなたが始めた訂正の下書きがあります。${reread ? '下に出ている下書きに書いてください。' : '一覧を読み直せなかったため、まだ出ていません。'}` }
+    case 'record-voided':
+      return { kind: 'error', text: `この追記は既に取消されています。${reread ? '一覧を読み直しました。' : '一覧は読み直せていません。'}` }
+    case 'record-context-mismatch':
+      return { kind: 'error', text: 'この画面は、開いている患者・受付と合いません。訂正を始めていません。受付一覧から開き直してください。' }
+    default:
+      return { kind: 'error', text: '訂正を始められませんでした。開き直して、もう一度試してください。' }
   }
+}
 
-  const sendFinalize = async (requestId: string) => {
-    setPhase({ kind: 'confirm', sending: true, requestId })
-    try {
-      const r = await finalizeRecord(draft.recordId, { requestId, patientId: patient.patientId, encounterId, expectedRevision: revision })
-      if (!r.ok) {
-        setPhase({ kind: 'idle' })
-        setError(
-          r.problem.type === 'all-fields-empty'
-            ? 'どの欄も空のため、確定できません。'
-            : r.problem.type === 'correction-reason-required'
-              ? '訂正の理由を入れてください。'
-              : r.problem.type === 'record-voided'
-                ? '元の記録が取消されているため、追記を確定できません。'
-                : '追記を確定できませんでした。一覧を読み直してから、もう一度試してください。',
-        )
-        return
-      }
-      setPhase({ kind: 'idle' })
-      onDirtyChange?.(false)
-      await onChanged()
-    } catch (e) {
-      setPhase({ kind: 'idle' })
-      setError(failure(e, '追記を確定できたかどうか分かりません。一覧を読み直して確かめてください'))
-    }
-  }
+type VersionsView = { readonly patient: PatientDetail; readonly accessReason: string | null; readonly place: 'own' | 'other'; readonly onOpenLabReport?: (reportId: string) => void }
 
-  const sendDiscard = async (why: string) => {
-    setPhase({ kind: 'discard', sending: true, error: null })
-    try {
-      const r = await discardDraft(draft.recordId, {
-        patientId: patient.patientId,
-        encounterId,
-        versionNumber: draft.versionNumber,
-        attemptNumber: draft.attemptNumber,
-        expectedRevision: revision,
-        reason: why,
-      })
-      if (!r.ok) {
-        if (r.problem.status === 400) {
-          setPhase({ kind: 'discard', sending: false, error: '破棄の理由を入れてください（500文字まで）。' })
-          return
-        }
-        setPhase({ kind: 'idle' })
-        setError('追記の下書きを破棄できませんでした。一覧を読み直してから、もう一度試してください。')
-        return
-      }
-      setPhase({ kind: 'idle' })
-      onDirtyChange?.(false)
-      await onChanged()
-    } catch (e) {
-      setPhase({ kind: 'idle' })
-      setError(failure(e, '追記の下書きを破棄できませんでした'))
-    }
-  }
-
-  const fields: readonly SoapField[] = showAll ? soapFields : ['subjective', 'objective']
-  // 見出しと確定の確かめには、元の今の版ではなく、この追記が実際に指す版を出す（下書きの後に元が訂正されても読み違えない。AD-2・AD-4、HZ-149）。
-  const target = `${original.label} 第${draft.addendumOfVersionNumber}版への追記`
-  const title = `追記（${isCorrection ? `訂正の下書き・第${draft.versionNumber}版` : '下書き'}）：${target}`
-  const stale = staleVersionNote(draft, original.versionNumber)
-  const busy = phase.kind === 'saving' || (phase.kind === 'confirm' && phase.sending)
-
+/** 時系列（件数だけの応答）の追記の引用の件数と印。元の記録の件数には足さない（record-quotations.md 14.7）。 */
+function QuotationCount({ addendum: a }: { addendum: AddendumEntry }) {
+  if (a.quotations !== null || a.quotationCount === 0) return null
   return (
-    <article className="addendum addendum-draft" data-addendum-record-id={draft.recordId}>
-      <h5>{title}</h5>
-      <PatientLine patient={patient} />
-      {stale !== null && <Notice kind="warning">{stale}。今の版の中身を読み直してから確定してください。</Notice>}
-      <p className="field-hint">{addendumBillingNote}</p>
-      {fields.map((f) => (
-        <div key={f} className="soap-box">
-          <label htmlFor={`addendum-${draft.recordId}-${f}`}>{soapLabels[f]}</label>
-          <textarea
-            id={`addendum-${draft.recordId}-${f}`}
-            ref={f === 'subjective' ? subjectiveRef : f === 'assessment' ? assessmentRef : undefined}
-            rows={4}
-            value={form[f]}
-            maxLength={fieldMaxLength}
-            onChange={(e) => setForm({ ...form, [f]: e.target.value })}
-          />
-        </div>
-      ))}
-      {!showAll && (
-        <button
-          type="button"
-          onClick={() => {
-            focusAssessment.current = true
-            setShowAll(true)
-          }}
-        >
-          A（評価）・P（計画）の欄も開く
-        </button>
-      )}
-      {isCorrection && <ReasonField id={`addendum-${draft.recordId}-reason`} label="訂正の理由*" value={reason} onChange={setReason} />}
-      {error !== null && <Notice kind="error">{error}</Notice>}
-      {phase.kind === 'saving' && <p role="status">保存しています…</p>}
-      <div className="form-actions">
-        <button type="button" disabled={busy || !dirty} onClick={() => void save()}>
-          下書きを保存する
-        </button>
-        <button type="button" className="primary" disabled={busy || allBlank(form)} onClick={() => void openConfirm()}>
-          確定へ進む
-        </button>
-        {allBlank(form) && <span className="field-hint">どれかの欄を書くと確定へ進めます</span>}
-        <span className="spacer" />
-        <button type="button" className="danger" disabled={busy} onClick={() => setPhase({ kind: 'discard', sending: false, error: null })}>
-          追記の下書きを破棄する
-        </button>
-      </div>
+    <p className={styles.quotationLine}>
+      引用 {a.quotationCount}件{a.quotationSourceChanged && <span className={quoteStyles.mark}>出所の確かめが要る引用あり</span>}
+    </p>
+  )
+}
 
-      {phase.kind === 'confirm' && (
-        <Dialog title="追記を確定する" onCancel={phase.sending ? undefined : () => setPhase({ kind: 'idle' })} focusTitle fit>
-          <PatientLine patient={patient} />
-          <p>
-            {target}
-            {isCorrection ? `（訂正・第${draft.versionNumber}版）` : ''}
-          </p>
-          {stale !== null && <Notice kind="warning">{stale}。今の版の中身を読み直してから確定してください。</Notice>}
-          <div className="confirm-content">
-            <AddendumSoap soap={form} />
-          </div>
-          <p>確定した追記は書き換わりません。元の記録の中身と確定日時は変わりません。{addendumBillingNote}</p>
-          {phase.sending && <p role="status">確定しています…</p>}
-          <div className="dialog-actions">
-            <button type="button" disabled={phase.sending} onClick={() => setPhase({ kind: 'idle' })}>
-              戻る
-            </button>
+/**
+ * ［この追記の古い版を見る］と、その版の一覧（画面の設計の3節）。記録を読める職種の全部に出す。訂正すると前の版が一覧から消えるため。
+ * 値の返らない画面（過去の記録）の、引用のある第1版は［引用した値を見る］。閉じたら、押したボタンへフォーカスを戻す（UI-7-6）。
+ */
+function useVersions(a: AddendumEntry, view: VersionsView) {
+  const [open, setOpen] = useState(false)
+  const buttonRef = useRef<HTMLButtonElement>(null)
+  const name = a.versionNumber >= 2 ? 'この追記の古い版を見る' : a.quotations === null && a.quotationCount > 0 ? '引用した値を見る' : null
+  return {
+    button: name !== null && (
+      <Button ref={buttonRef} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        {name}
+      </Button>
+    ),
+    panel: name !== null && open && (
+      <VersionsPanel
+        {...view}
+        recordId={a.recordId}
+        what="追記"
+        quotationAdvice={a.voiding === null ? withdrawnInAddendum : ''}
+        onClose={() => {
+          setOpen(false)
+          buttonRef.current?.focus()
+        }}
+      />
+    ),
+  }
+}
+
+/** 確定した追記の1件。操作は、左に訂正と古い版、右端に離して取消（UI-2-6）。版の一覧は、この追記の直下。 */
+function AddendumCard({
+  addendum: a,
+  originalVersionNumber,
+  versions,
+  quotations,
+  starting,
+  onCorrect,
+  onVoid,
+  hint,
+}: {
+  addendum: AddendumEntry
+  originalVersionNumber: number
+  versions: VersionsView
+  quotations: React.ReactNode
+  starting: boolean
+  onCorrect?: () => void
+  onVoid?: () => void
+  /** 訂正・取消を出さない理由（なければ null）。 */
+  hint: string | null
+}) {
+  const { button, panel } = useVersions(a, versions)
+  const stale = staleVersionNote(a, originalVersionNumber)
+  return (
+    <>
+      <article className="addendum" data-addendum-record-id={a.recordId}>
+        <h5>
+          {addendumBand(a)}　書いた職員：{staffName(a.author)}
+        </h5>
+        {stale !== null && <p className="field-hint">{stale}</p>}
+        <AddendumSoap soap={a} quotations={quotations} />
+        <QuotationCount addendum={a} />
+        {(onCorrect !== undefined || onVoid !== undefined || hint !== null || button !== false) && (
+          <div className={`form-actions ${styles.actions}`}>
+            {onCorrect !== undefined && (
+              <Button disabled={starting} onClick={onCorrect}>
+                この追記を訂正する
+              </Button>
+            )}
+            {button}
+            {hint !== null && <span className="field-hint">{hint}</span>}
             <span className="spacer" />
-            <button type="button" className="primary" disabled={phase.sending} onClick={() => void sendFinalize(phase.requestId)}>
-              確定する
-            </button>
+            {onVoid !== undefined && (
+              <Button variant="heavy" onClick={onVoid}>
+                この追記を取消にする
+              </Button>
+            )}
           </div>
-        </Dialog>
-      )}
-      {phase.kind === 'discard' && (
-        <ReasonDialogFrame
-          title="追記の下書きを破棄する"
-          patient={patient}
-          lines={[title]}
-          reasonLabel="破棄の理由*"
-          actionLabel="破棄する"
-          sendingLabel="破棄しています…"
-          sending={phase.sending}
-          error={phase.error}
-          onCancel={() => setPhase({ kind: 'idle' })}
-          onSubmit={(why) => void sendDiscard(why)}
-        >
-          <p>破棄した下書きは消えません。「破棄」の印と理由をつけて残り、元に戻せません。</p>
-        </ReasonDialogFrame>
-      )}
-    </article>
+        )}
+      </article>
+      {panel}
+    </>
+  )
+}
+
+/** 取消した追記の1件。第2版以降なら、取消した後も古い版を読める。 */
+function VoidedAddendumCard({ addendum: a, versions, quotations }: { addendum: AddendumEntry; versions: VersionsView; quotations: React.ReactNode }) {
+  const { button, panel } = useVersions(a, versions)
+  return (
+    <>
+      <article className="addendum voided" data-addendum-record-id={a.recordId}>
+        <h5 className="voided-band">
+          {addendumBand(a)}　書いた職員：{staffName(a.author)}
+        </h5>
+        {a.voiding !== null && <VoidedContent voiding={a.voiding} soap={a} quotations={quotations} />}
+        <QuotationCount addendum={a} />
+        {button !== false && <div className="form-actions">{button}</div>}
+      </article>
+      {panel}
+    </>
   )
 }

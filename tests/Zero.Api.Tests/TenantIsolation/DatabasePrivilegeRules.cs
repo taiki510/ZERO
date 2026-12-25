@@ -98,6 +98,9 @@ internal static class DatabasePrivilegeRules
             // 起動時の確かめの一覧 RecordsModule.AppendOnlyTables と同じ。
             ["records.record_voiding"] = ["finalized", "retention"],
             ["records.record_draft_discard"] = ["finalized", "retention"],
+            // O欄への引用（#535、record-quotations.md 5節）。下書きの引用は、外した印を付けるために UPDATE があるので "finalized" にしない（record_draft と同じ）。
+            ["records.record_draft_quotation"] = ["retention"],
+            ["records.record_version_quotation"] = ["finalized", "retention"],
 
             // 予診（#531、docs/specs/preinterview.md 5.1節、ADR-0043）。予診・版・測定値・取消は追記だけ（訂正は新しい版、取消は追記の行。REQ-106、REQ-320 の3）。
             // 測定の項目の変更の履歴も追記だけ。設計メモ 5.1 は「監査ログ」とするが、性格 "audit" は監査モジュールの表（AuditModule.AppendOnlyTables）に限るので、
@@ -245,6 +248,10 @@ internal static class DatabasePrivilegeRules
             ["care.task_assignment"] = ["finalized"],
             ["care.contact_attempt"] = ["finalized"],
             ["care.setting_change"] = ["finalized"],
+            // 台帳の主担当の変更の履歴（#557、docs/specs/care-enrollment.md 8.3）。追記だけ（誰がいつ主担当を誰に変えたかを書き換えさせない）。
+            // 移行 20261224042415_EnrollmentConfirmationAndPrimaryStaffHistory が zero_app に SELECT・INSERT だけを与え、所有者の書き換え・削除もトリガーが拒む。
+            // 保存期間（retention）は、ほかの継続管理の記録と同じく M5 の要求で決める。
+            ["care.enrollment_primary_staff_change"] = ["finalized"],
             // 登録の前の確かめで連携元の患者を引いた記録（#308、docs/specs/fhir-read-api.md 9節）。追記だけで、性格は「確定版・保存期間あり」。
             ["care.source_patient_lookup"] = ["finalized", "retention"],
         };

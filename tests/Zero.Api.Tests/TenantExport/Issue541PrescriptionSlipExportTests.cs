@@ -69,10 +69,19 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
             return body;
         }
 
-        var first = (string)(await SendAsync(s.Setup.Clerk, $"/api/prescriptions/{rx}/slips", At(("versionId", v1))))["slipId"]!;
+        // 発行の本文には、窓で見た中身の要約値（previewDigest）が要るようになる（#996）。8.1 が値を返すときだけ付ける
+        async Task<JsonObject> IssueBodyAsync(params (string Key, JsonNode? Value)[] more)
+        {
+            var body = At(more);
+            var list = await JsonOf(await s.Setup.Clerk.GetAsync($"{Enc}/{encounter}/prescription-slips"));
+            if ((string?)list!["prescriptions"]!.AsArray().Single(x => (string?)x!["prescriptionId"] == rx)!["previewDigest"] is { } digest) body["previewDigest"] = digest;
+            return body;
+        }
+
+        var first = (string)(await SendAsync(s.Setup.Clerk, $"/api/prescriptions/{rx}/slips", await IssueBodyAsync(("versionId", v1))))["slipId"]!;
         await SendAsync(s.Setup.Clerk, $"/api/prescription-slips/{first}/handover", At());
         var second = (string)(await SendAsync(s.Setup.Clerk, $"/api/prescriptions/{rx}/slips",
-            At(("versionId", v1), ("reissue", new JsonObject { ["cause"] = "other", ["reason"] = "架空の理由：窓口で濡れた" }))))["slipId"]!;
+            await IssueBodyAsync(("versionId", v1), ("reissue", new JsonObject { ["cause"] = "other", ["reason"] = "架空の理由：窓口で濡れた" }))))["slipId"]!;
 
         var started = await SendAsync(s.Setup.Physician, $"/api/prescriptions/{rx}/corrections", At(("baseVersionId", v1)));
         var save = At(("expectedRevision", (int)started["revision"]!), ("dispensing", "outside"), ("correctionReason", "架空の理由：日数の誤り"),
@@ -120,7 +129,7 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
 
         var (target, folder) = await RoundTripAsync(x.S.Tenant);
         Assert.Equal(before, await SlipRowsAsync(target.Database, x.S.Tenant.Id));
-        Assert.Equal(PreviousFormatVersion + 1, (int?)ManifestOf(folder)["formatVersion"]);
+        Assert.Equal(PreviousFormatVersion + 6, (int?)ManifestOf(folder)["formatVersion"]); // 処方箋で版27、その後 #547（記録のひな形）が版28に、#535（O欄への引用）が版29に、#562（検査漏れの列）が版30に、#609（患者の背景）が版31に、#557（台帳の登録の確かめと主担当の履歴）が版32に上げた（#547・#535・#562 の PR で合わせた）
 
         var contents = await TextsAsync(target.Database, "SELECT content_sha256 || '|' || content FROM orders.prescription_slip WHERE tenant_id = @t ORDER BY issue_number", ("t", x.S.Tenant.Id));
         Assert.Equal(2, contents.Count);
@@ -137,6 +146,7 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
     /// <summary>今の書き出しを、処方箋の表がない版26の形に直す。</summary>
     private static void MakeVersion26(string folder)
     {
+        Issue345FormatVersionTests.MakeVersion27(folder); // 版28で足した記録のひな形（#547）と、版29で足したO欄への引用（#535）を先に除く
         foreach (var file in SlipFiles) File.Delete(Path.Combine(folder, file));
         RewriteManifest(folder, m =>
         {
@@ -167,6 +177,7 @@ public sealed class Issue541PrescriptionSlipExportTests : TenantExportTestBase
     {
         var x = await SeedAsync();
         var folder = Clone(await ExportOkAsync(x.S.Tenant));
+        Issue345FormatVersionTests.MakeVersion27(folder); // 拒む理由が処方箋のファイルだけになるようにする（#547・#535）
         RewriteManifest(folder, m => m["formatVersion"] = PreviousFormatVersion);
         await AssertRefusedAsync(x, folder, "古い版を名乗る", null);
     }

@@ -65,6 +65,63 @@ function busyDay(): Json[] {
   return rows
 }
 
+/**
+ * busyDay の診察の後の行に、次回の目安の印（#539。next-visit-guide.md 14.4）を足した日：予約なし（注意の形）・予約あり・未記録。
+ * いちばん印の多い行（要対応・本日の検査あり）の代わりに、目安と資格確認・保険だけの行を置く。目安の印は1行の幅を取るので、
+ * それらと重なる行は3段以上になりうる（3段になる日は行の数の下限の対象にしない。本日の検査ありだけが重なる2段の日は guideLabDay）。
+ */
+function guideDay(): Json[] {
+  const guide = (targetDate: string): Json => ({ guideId: 'g819', versionNumber: 1, basis: 'weeks', intervalCount: 4, targetDate, hasMemo: true })
+  const near = new Date(Date.now() + 28 * 86_400_000).toISOString().slice(0, 10)
+  const appointment: Json = { appointmentId: 'a819', serviceDate: near, startTime: '10:00', kind: 'consultation', status: 'booked' }
+  const rows = busyDay()
+  Object.assign(rows[3] as Json, { recordsAllVoided: false, labDueCount: 0, nextVisitGuide: guide(near), nextVisitLabCount: 0, nextAppointment: null })
+  Object.assign(rows[4] as Json, { nextVisitGuide: guide(near), nextVisitLabCount: 0, nextAppointment: appointment })
+  Object.assign(rows[5] as Json, { labDueCount: 0, nextVisitGuide: guide(near), nextVisitLabCount: 0, nextAppointment: appointment })
+  Object.assign(rows[6] as Json, { nextVisitGuide: null, nextVisitLabCount: 0, nextAppointment: null })
+  return rows
+}
+
+/**
+ * 診察の後の10行のすべてに、次回の目安（予約なし）・本日の検査あり・資格確認：確認済みの印が重なる日（印は2段）。糖尿病の外来では受診のたびに
+ * 検査があるのはふつうなので、行の数の下限を求める（PR #999 の画面の確認の M4）。
+ * さらに「次回の検査あり」「要対応」「保険：未選択」などが重なって3段になる日は、下限の対象にしない（同じ確認の答え）。
+ */
+function guideLabDay(): Json[] {
+  const near = new Date(Date.now() + 28 * 86_400_000).toISOString().slice(0, 10)
+  const rows = busyDay()
+  for (const r of rows.slice(0, 10)) {
+    Object.assign(r, {
+      status: 'examination_finished', billing: notSubmitted, recordsAllVoided: false, labDueCount: 1, nextVisitLabCount: 0, nextAppointment: null, eligibility: 'verified', insuranceSelected: true,
+      nextVisitGuide: { guideId: 'g819', versionNumber: 1, basis: 'weeks', intervalCount: 4, targetDate: near, hasMemo: true },
+    })
+  }
+  return rows
+}
+
+/**
+ * 診察の後の10行のすべてに、処方箋の印（古い紙の始末が要る・刷り待ちを交互に）と資格確認：確認済みの印がある日（印は2段。#996。PR #1082 の臨床安全 R4）。
+ * 次回の目安・本日の検査ありも重なって3段になる日は、下限の対象にしない（guideLabDay と同じ決め方）。
+ */
+function slipDay(): Json[] {
+  const rows = busyDay()
+  rows.slice(0, 10).forEach((r, i) =>
+    Object.assign(r, {
+      status: 'examination_finished', billing: notSubmitted, recordsAllVoided: false, labDueCount: 0, nextVisitLabCount: 0, nextAppointment: null, eligibility: 'verified', insuranceSelected: true,
+      prescriptionSlipSettlementRequired: i % 2 === 0, prescriptionSlipReissueRequired: true,
+    }),
+  )
+  return rows
+}
+
+/** 見出しの「処方箋の対応：N件」の件数（17.9）。ready が終わるまで答えない（件数が届く前の見え方を確かめるとき）。 */
+async function serveSlipCount(page: Page, count: number, ready: Promise<void> = Promise.resolve()): Promise<void> {
+  await page.route('**/api/prescription-slips/attention/count', async (route: Route) => {
+    await ready
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ count }) })
+  })
+}
+
 async function serveList(page: Page, items: Json[]): Promise<void> {
   await page.route('**/api/encounters', async (route: Route) => {
     if (route.request().method() !== 'GET') return route.fallback()
@@ -133,13 +190,22 @@ async function textLines(l: Locator): Promise<number> {
 }
 
 for (const size of [
-  { width: 1366, height: 768, rows: 8 },
-  { width: 1366, height: 660, rows: 6 },
+  { width: 1366, height: 768, rows: 8, day: 'すべての行に2段目の印がある日', items: busyDay },
+  { width: 1366, height: 660, rows: 6, day: 'すべての行に2段目の印がある日', items: busyDay },
+  { width: 1366, height: 768, rows: 8, day: 'すべての行に2段目の印があり、診察の後の行に次回の目安の印もある日（#539。3段になる行はない）', items: guideDay },
+  { width: 1366, height: 660, rows: 6, day: 'すべての行に2段目の印があり、診察の後の行に次回の目安の印もある日（#539。3段になる行はない）', items: guideDay },
+  { width: 1366, height: 768, rows: 8, day: '診察の後の10行に、次回の目安・本日の検査あり・資格確認：確認済みの印が重なる日（#539。3段になる行はない）', items: guideLabDay },
+  { width: 1366, height: 660, rows: 6, day: '診察の後の10行に、次回の目安・本日の検査あり・資格確認：確認済みの印が重なる日（#539。3段になる行はない）', items: guideLabDay },
+  { width: 1366, height: 768, rows: 8, day: '診察の後の10行に、処方箋の印と資格確認：確認済みの印がある日（#996。3段になる行はない）', items: slipDay },
+  { width: 1366, height: 660, rows: 6, day: '診察の後の10行に、処方箋の印と資格確認：確認済みの印がある日（#996。3段になる行はない）', items: slipDay },
 ]) {
-  test(`#819・V-05：${size.width}×${size.height} で、すべての行に2段目の印がある日に、一覧の行が${size.rows}行以上、見出しの行・列の見出し・選んだ行の帯と一緒にスクロールせずに見える`, async ({ page }) => {
+  test(`#819・V-05：${size.width}×${size.height} で、${size.day}に、一覧の行が${size.rows}行以上、見出しの行・列の見出し・選んだ行の帯と一緒にスクロールせずに見える`, async ({ page }) => {
     await page.setViewportSize({ width: size.width, height: size.height })
-    await serveList(page, busyDay())
+    await serveList(page, size.items())
+    await serveSlipCount(page, 2)
     await openReception(page)
+    // 見出しの「処方箋の対応」の件数が届いた後の配置で測る（届く前だけを測ると、届いて見出しが伸びる作りを見落とす。#996）
+    await expect(page.getByRole('main').getByRole('button', { name: '処方箋の対応：2件（前の日を含む）' })).toBeVisible()
     await expectPageDoesNotScroll(page)
 
     const viewport = { x: 0, y: 0, width: size.width, height: size.height }
@@ -161,9 +227,29 @@ for (const size of [
     const boxes = await bodyRows(page).evaluateAll((trs) => trs.map((tr) => tr.getBoundingClientRect()).map((r) => ({ y: r.y, height: r.height })))
     const fully = boxes.filter((b) => b.y >= visibleTop - 1 && b.y + b.height <= Math.min(area.y + area.height, bandBox.y) + 1).length
     test.info().annotations.push({ type: 'V-05', description: `${size.width}×${size.height}：見えている行 ${fully}行（行の高さ ${boxes.map((b) => Math.round(b.height)).join('・')}px）` })
+    console.log(`計測 V-05 ${size.width}×${size.height}（${size.day}）：${fully}行。区画の見える高さ ${Math.round(Math.min(area.y + area.height, bandBox.y) - visibleTop)}px、帯 ${Math.round(bandBox.height)}px、行の高さ ${boxes.map((b) => Math.round(b.height)).join('・')}px`)
     expect(fully, `${size.width}×${size.height} で見えている一覧の行の数`).toBeGreaterThanOrEqual(size.rows)
   })
 }
+
+test('#996・V-05：1366×660 で、見出しの「処方箋の対応」の件数が届く前と後で、一覧の区画の上端と高さ・［受付を作る］の位置が動かない（行を押そうとした所に別の行が来ない）', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 660 })
+  await serveList(page, busyDay())
+  let release: () => void = () => undefined
+  await serveSlipCount(page, 128, new Promise<void>((resolve) => (release = resolve)))
+  await openReception(page)
+  const main = page.getByRole('main')
+  await expect(main.getByRole('button', { name: '処方箋の対応：読み込んでいます…' })).toBeVisible()
+  const place = async () => {
+    const area = await listViewport(page)
+    const create = await boxOf(main.getByRole('button', { name: '受付を作る（患者を探す）' }))
+    return { top: area.y, height: area.height, createX: create.x, createY: create.y }
+  }
+  const before = await place()
+  release()
+  await expect(main.getByRole('button', { name: '処方箋の対応：128件（前の日を含む）' })).toBeVisible()
+  expect(await place()).toEqual(before)
+})
 
 for (const size of [
   { width: 1366, height: 768 },
@@ -275,6 +361,86 @@ for (const size of [
   })
 }
 
+for (const size of [
+  { width: 1366, height: 768 },
+  { width: 1366, height: 660 },
+]) {
+  for (const user of ['dev-doctor', 'dev-clerk'] as const) {
+    test(`#996・PR #1082 の M3（VD-4-2・UI-2-6・P-11）：${size.width}×${size.height} の${user === 'dev-doctor' ? '医師' : '医事職員'}で、「受付済み」と「診察中」（［状態を戻す］が出る）の行を続けて選んでも、帯の高さと開くボタン・［受付を取り消す］の位置が変わらず、［受付を取り消す］は開くボタンと24px以上離れ、長い氏名でも識別の文と［状態を戻す］が重ならない`, async ({ page }) => {
+      await page.setViewportSize(size)
+      const near = new Date(Date.now() + 28 * 86_400_000).toISOString().slice(0, 10)
+      const after: Json = {
+        nextVisitGuide: { guideId: 'g996', versionNumber: 1, basis: 'weeks', intervalCount: 4, targetDate: near, hasMemo: true },
+        nextVisitLabCount: 3,
+        nextAppointment: { appointmentId: 'a996', serviceDate: near, startTime: '10:00', kind: 'consultation', status: 'booked' },
+      }
+      const inExam: Json = { status: 'in_examination', statusSequence: 2, manualRevertCount: 0, revert: { to: 'accepted', operation: 'appointment.manage', blockedBy: null }, ...after }
+      const rows = busyDay()
+      Object.assign(rows[0] as Json, { status: 'accepted', statusSequence: 1, revert: null })
+      Object.assign(rows[1] as Json, inExam)
+      // 氏名21字・カナ23字の患者（識別の文がいちばん長くなる行）
+      Object.assign(rows[2] as Json, inExam, { name: '試験の長い名字　長い名前の患者その三十番目', nameKana: 'シケンノナガイミョウジ　ナガイナマエノカンジャ', department: { id: 'dep-1', code: '01', name: '糖尿病内科' } })
+      await serveList(page, rows)
+      await openReception(page, user)
+
+      const revert = band(page).getByRole('button', { name: '状態を戻す' })
+      const openers = [user === 'dev-doctor' ? '診察画面を開く' : '会計連携を開く', '患者を開く', '保険と資格確認', '処方箋を印刷する', '次の予約を取る']
+      const measure = async (i: number) => {
+        await bodyRows(page).nth(i).click()
+        await expect(band(page)).toContainText(`患者ID 00${81901 + i}`)
+        const boxes = new Map<string, Box>()
+        for (const name of [...openers, '受付を取り消す']) boxes.set(name, await boxOf(band(page).getByRole('button', { name })))
+        return { band: await boxOf(band(page)), boxes }
+      }
+      /** ［受付を取り消す］と、同じ高さの範囲にある・上下に隣り合う開くボタンとの間（横と縦の空きの大きい方）。 */
+      const gaps = (boxes: Map<string, Box>) => {
+        const c = boxes.get('受付を取り消す') as Box
+        return openers.map((name) => {
+          const o = boxes.get(name) as Box
+          return { name, gap: Math.max(c.x - (o.x + o.width), o.x - (c.x + c.width), c.y - (o.y + o.height), o.y - (c.y + c.height)) }
+        })
+      }
+
+      const accepted = await measure(0)
+      await expect(revert).toHaveCount(0)
+      const examining = await measure(1)
+      await expect(revert).toBeVisible()
+      console.log(`計測 M3 ${size.width}×${size.height} ${user}：帯 ${accepted.band.height}px → ${examining.band.height}px、［受付を取り消す］ ${JSON.stringify(accepted.boxes.get('受付を取り消す'))} → ${JSON.stringify(examining.boxes.get('受付を取り消す'))}`)
+
+      // 1. 開くボタンと［受付を取り消す］の位置
+      for (const [name, before] of accepted.boxes) {
+        const now = examining.boxes.get(name) as Box
+        expect(Math.abs(now.x - before.x), `［${name}］の横の位置が動いた`).toBeLessThanOrEqual(1)
+        expect(Math.abs(now.y - before.y), `［${name}］の縦の位置が動いた`).toBeLessThanOrEqual(1)
+      }
+      // 2. 帯の高さ
+      expect(Math.abs(examining.band.height - accepted.band.height), '帯の高さが変わった').toBeLessThanOrEqual(1)
+      // 3. ［受付を取り消す］と開くボタンの間
+      for (const m of [accepted, examining]) for (const g of gaps(m.boxes)) expect(g.gap, `［受付を取り消す］と［${g.name}］の間`).toBeGreaterThanOrEqual(24)
+
+      // 4. 長い氏名：識別の文・次回の目安の行が［状態を戻す］と重ならず、識別の文は全部読める。下のボタンの位置も変わらない
+      const long = await measure(2)
+      await expect(revert).toBeVisible()
+      const revertBox = await boxOf(revert)
+      for (const text of [/選んだ行：患者ID/, /次回の目安：/, /次の予約：/]) {
+        const right = await band(page).getByText(text).first().evaluate((el) => {
+          const range = document.createRange()
+          range.selectNodeContents(el)
+          return Math.max(...Array.from(range.getClientRects()).map((r) => r.right))
+        })
+        expect(right, `「${text.source}」の文が［状態を戻す］に掛かっている`).toBeLessThanOrEqual(revertBox.x)
+      }
+      await expect(band(page)).toContainText('試験の長い名字　長い名前の患者その三十番目（シケンノナガイミョウジ　ナガイナマエノカンジャ）')
+      for (const [name, before] of accepted.boxes) {
+        const now = long.boxes.get(name) as Box
+        expect(Math.abs(now.x - before.x) + Math.abs(now.y - before.y), `長い氏名の行で［${name}］の位置が動いた`).toBeLessThanOrEqual(1)
+      }
+      expect(long.band.y + long.band.height, '帯が画面の下にはみ出している').toBeLessThanOrEqual(size.height + 1)
+      console.log(`計測 M3 長い氏名 ${size.width}×${size.height} ${user}：帯 ${long.band.height}px`)
+    })
+  }
+}
+
 test('#819 PM の回答の2・UW-6-6・R1（HZ-010）：1366×768 で一覧が横にはみ出すなら一覧の区画の中だけが横にスクロールし、右端まで送っても患者ID・氏名（取り違えの印）・カナが見えたまま', async ({ page }) => {
   await page.setViewportSize({ width: 1366, height: 768 })
   await serveList(page, busyDay())
@@ -313,13 +479,13 @@ test('#819 PM の回答の2・UW-6-6・R1（HZ-010）：1366×768 で一覧が�
   expect(th.y, '一覧を下まで送ると列の見出しが区画の上から外れる').toBeGreaterThanOrEqual(after.y - 1)
 })
 
-test('#819 受入条件・3.5：ログインの直後に、医事職員・医師・看護師は受付一覧、管理栄養士は予約一覧、管理者は会計連携の設定が出る。［システムの状態］で今のシステムの状態が開く', async ({ page }) => {
+test('#819 受入条件・3.5：ログインの直後に、医事職員・医師・看護師は受付一覧、管理栄養士は栄養指導の一覧（#752）、管理者は会計連携の設定が出る。［システムの状態］で今のシステムの状態が開く', async ({ page }) => {
   test.setTimeout(300_000)
   const expected: { user: DevUserId; heading: RegExp }[] = [
     { user: 'dev-clerk', heading: /^受付一覧$/ },
     { user: 'dev-doctor', heading: /^受付一覧$/ },
     { user: 'dev-nurse', heading: /^受付一覧$/ },
-    { user: 'dev-dietitian', heading: /^予約一覧/ },
+    { user: 'dev-dietitian', heading: /^栄養指導の一覧/ },
     { user: 'dev-admin', heading: /^会計連携の設定$/ },
   ]
   for (const e of expected) {

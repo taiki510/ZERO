@@ -392,6 +392,76 @@ for (const size of [sizes.small, sizes.standard]) {
   })
 }
 
+// ───────────────────────── #535 PR #1016 の画面の確認の M2：O の欄の見出しに引用の状態の札が出ても V-02 ─────────────────────────
+
+/** O の欄の枠（文と引用の並び）の、今見えている行数。引用があるときは、文の入力でなく枠の高さで数える（experience-design.md 7節の V-02）。 */
+async function visibleObjectiveLines(page: Page): Promise<number> {
+  return recordPane(page).getByLabel(soapLabels[1]).evaluate((text) => {
+    const box = text.parentElement!
+    const s = getComputedStyle(text)
+    let top = Math.max(box.getBoundingClientRect().top + box.clientTop, 0)
+    let bottom = Math.min(box.getBoundingClientRect().top + box.clientTop + box.clientHeight, window.innerHeight)
+    for (let p = box.parentElement; p !== null && p !== document.documentElement; p = p.parentElement) {
+      if (getComputedStyle(p).overflowY === 'visible') continue
+      const inner = p.getBoundingClientRect().top + p.clientTop
+      top = Math.max(top, inner)
+      bottom = Math.min(bottom, inner + p.clientHeight)
+    }
+    return Math.max(0, bottom - top - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)) / parseFloat(s.lineHeight)
+  })
+}
+
+for (const size of [sizes.small, sizes.standard]) {
+  test(`#535 PR #1016 の画面の確認の M2・V-02（SOAP の4欄の行数だけ）：${size.width}×${size.height} で、O の欄の見出しに「出所が変わった」「出所を確かめられない」の札が1つでも2つでも、4欄が下限の行数だけ見える`, async ({ page }) => {
+    test.setTimeout(180000)
+    await page.setViewportSize(size)
+    await page.goto('/')
+    await loginByScreen(page, 'dev-clerk')
+    const visit = await prepareVisit(page, '試験 冬子', '1958-03-14')
+    await logout(page)
+    await loginByScreen(page, 'dev-doctor')
+    await prepareSoapDraft(page, visit, '試験の訴え', '試験の所見')
+
+    // 配置だけを見るので、下書きの引用は応答を差し替えて置く（状態をサーバーが正しく決めることは QT-07・QT-08 が受け持つ）
+    let states: string[] = []
+    await page.route(`**/api/encounters/${visit.encounterId}/records`, async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      const response = await route.fetch()
+      const json = (await response.json()) as { myDrafts: Json[] }
+      for (const draft of json.myDrafts) {
+        draft.quotations = states.map((sourceState, i) => ({
+          quotationId: crypto.randomUUID(), section: 'objective', position: i + 1, sourceKind: 'preinterview_measurement', sourceId: crypto.randomUUID(),
+          itemName: ['体重', '脈拍', '体温'][i], value: ['64.2', '72', '36.5'][i], unit: ['kg', '/min', 'Cel'][i], standardKind: ['body_weight', 'pulse_rate', 'body_temperature'][i],
+          measuredAt: new Date().toISOString(), collectedOn: null, recordedBy: { staffId: crypto.randomUUID(), displayName: '架空 看護' }, sourceName: null, reportId: null, linkNo: null,
+          preinterviewId: crypto.randomUUID(), preinterviewVersionId: crypto.randomUUID(), preinterviewEncounterId: visit.encounterId, sameEncounter: true,
+          quotedAt: new Date().toISOString(), sourceState, blockedCorrection: false, currentSourceId: null,
+        }))
+      }
+      await route.fulfill({ response, json })
+    })
+
+    const minLines = size.height >= 768 ? 4 : 3
+    const changed = recordPane(page).getByText(/^出所が変わった 1件$/)
+    const unknown = recordPane(page).getByText(/^出所を確かめられない 1件$/)
+    for (const next of [['current'], ['superseded', 'current'], ['superseded', 'unknown', 'current']]) {
+      states = next
+      await openExam(page, visit)
+      await expect(recordPane(page).getByText(`引用 ${next.length}件`, { exact: true })).toBeInViewport()
+      // 札は、枠をスクロールしても見える見出しの行に出る（14.7。もう1つは並びの小見出し）
+      if (next.includes('superseded')) await expect(changed.first()).toBeInViewport({ ratio: 1 })
+      if (next.includes('unknown')) await expect(unknown.first()).toBeInViewport({ ratio: 1 })
+      await expectPageDoesNotScroll(page)
+      const lines = [await visibleObjectiveLines(page)]
+      for (const label of [soapLabels[0], soapLabels[2], soapLabels[3]]) lines.push(await visibleLines(recordPane(page).getByLabel(label)))
+      const measured = `${next.join('・')}：O・S・A・P の順に ${lines.map((n) => n.toFixed(2)).join('、')} 行`
+      expect(Math.min(...lines), measured).toBeGreaterThanOrEqual(minLines - 0.05)
+      // 札の分は指示の面から取るので、指示の面のタブと先頭の文は見えたまま
+      await expect(orderTabs(page).getByRole('tab').first()).toBeInViewport({ ratio: 1 })
+      await expect(ordersPane(page).getByText(/^アレルギー[：:]/).first()).toBeInViewport({ ratio: 1 })
+    }
+  })
+}
+
 // ───────────────────────── 受入条件2・5.2：診察画面の4区画と、1920×1080 の3列 ─────────────────────────
 
 test('#666 受入条件2・5.2：診察画面が 参照｜記録｜指示 の面と確定の帯に分かれ、今ある中身がそれぞれの区画にある。1920×1080 では3列が同時に見える', async ({ page }) => {
@@ -472,6 +542,9 @@ test('#666 受入条件4・UI-2-1・UI-3-7：1366×768 で SOAP に長く書き�
   await recordPreinterview(page, visit, Array.from({ length: 40 }, (_, i) => `試験の聞き取り ${i + 1} 行目`).join('\n'))
   await openExam(page, visit)
   await startExamination(page)
+  // ［状態を戻す］は、始めた後の受付の読み直しが終わってから見出しの行に出て、行が少し高くなる（見出しが 2.5px 下がる）。
+  // ここで見るのはスクロールで動かないことなので、行が出そろってから測り始める
+  await expect(page.getByRole('button', { name: '状態を戻す' })).toBeVisible()
 
   const before = {
     band: (await band2(page).boundingBox())!,
@@ -1169,7 +1242,7 @@ for (const size of [sizes.small, sizes.standard]) {
     await openExam(page, visit)
     await startExamination(page)
     // 確定できない理由の文が出ている（処方の下書きがある）状態で数える
-    await expect(page.locator('footer').getByText(/処方の下書きが 1 件あります/)).toBeVisible()
+    await expect(page.locator('footer').getByText('先に、処方 1 の下書きを確定か破棄してください', { exact: true })).toBeVisible()
     await expectPageDoesNotScroll(page)
     await expectSoapFieldsVisible(page, size, '処方の下書きがあり、診察を始めた直後')
     const atStart = await confirmBarShape(page)
@@ -1256,9 +1329,10 @@ for (const size of [sizes.small, sizes.standard]) {
     await prepareLabDraft(page, visit)
     await openExam(page, visit)
     await startExamination(page)
-    const reason = page.locator('footer').getByText('先に、処方 1 件・検査 2 件の下書きを確定か破棄してください', { exact: true })
+    const reason = page.locator('footer').getByText('先に、処方 1・検査 2 の下書きを確定か破棄してください', { exact: true })
     await expect(reason).toBeVisible()
-    await expect(page.locator('footer').getByRole('button', { name: '検査の面を開く' })).toBeVisible()
+    // 面を開くボタンは1つだけで、最初に下書きのある面（処方）を開く（lab-orders-and-nutrition-requests.md 14.6。#752）
+    await expect(page.locator('footer').getByRole('button', { name: /の面を開く$/ })).toHaveText(['処方の面を開く'])
     await expectPageDoesNotScroll(page)
     const linesAtStart = await expectSoapFieldsVisible(page, size, '処方と検査の下書きがあり、診察を始めた直後')
     const atStart = await confirmBarShape(page)
@@ -1291,7 +1365,7 @@ for (const size of [sizes.small, sizes.standard]) {
       await apiOk(page, 'POST', `/api/prescriptions/${d.prescriptionId}/discard`, { patientId: visit.patientId, encounterId: visit.encounterId, expectedRevision: d.revision, versionNumber: 1, attemptNumber: 1 })
     }
     await openExam(page, visit)
-    await expect(page.locator('footer').getByText('先に、検査の指示の下書き 2 件を確定か破棄してください', { exact: true })).toBeVisible()
+    await expect(page.locator('footer').getByText('先に、検査 2 の下書きを確定か破棄してください', { exact: true })).toBeVisible()
     await expect(page.locator('footer').getByRole('button', { name: '下書きを破棄する' })).toBeVisible()
     await expectPageDoesNotScroll(page)
     const linesLabOnly = await expectSoapFieldsVisible(page, size, '検査の下書きだけがあり、S を保存した後')

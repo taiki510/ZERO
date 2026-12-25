@@ -66,7 +66,7 @@
 | --- | --- | --- | --- |
 | REQ-205 の5・7「処方の入力画面にも出す」 | 帯の口（7.1節）。処方の画面はこの口をそのまま使える | 処方の画面に出すこと、処方の確定の前に読み直して変わっていれば知らせること（HZ-408） | M3 の処方のチケット（T-29）の設計メモ |
 | REQ-205 の3・REQ-206 の1「医薬品マスタからの選択」 | DB にコード体系・コードの列を空で持つ | API で受け取り、マスタで確かめる | M3 の処方のチケット |
-| 医療機関単位の書き出し（ADR-0028） | `tenant-export.md` 4.2節に「v1 の範囲外」として表を載せる | 書き出しの範囲に足す | M2 の区切り（`tenant-export.md` 9節。PM がチケットにする） |
+| 医療機関単位の書き出し（ADR-0028） | `tenant-export.md` 4.2節に「v1 の範囲外」として表を載せる | 書き出しの範囲に足す | #609 で足した（形の版31。`tenant-export.md` 30節） |
 
 ## 3. 比べた案と選んだもの
 
@@ -705,7 +705,7 @@ HZ-406 の「確かめている試験」には、上の表の名前を実装の 
 - Access：`RequireAnyOperation(params Operation[])`（5.4節）。`authorization.md` 3.1節に一文を足す。
 - Kernel：`ICurrentUser` に読み取りだけの `SessionId`（今のセッションの ID。認証されていなければ null）を足し、Access の `CurrentUser` がセッションのクッキーの値から返す（7.1節の `openToken` をセッションに結ぶため）。Patients は Access のクッキーの中の項目の名前を直接読まない。Data Protection は ASP.NET Core の標準の部品（セッションのクッキーで既に使っている鍵の置き場）で、依存部品は増えない。
 - Audit：`IPatientAccessAudit.OpenAsync` に対象の引数（9節）、`AuditAction` と `AuditTargetType` の追加。`audit-integrity-chain.md` 12.3節の一覧も直す。
-- 書き出し（ADR-0028）：`tenant-export.md` 4.2節に5表を「v1 の範囲外（#89。M2 の区切りで範囲に足す）」として載せる。
+- 書き出し（ADR-0028）：#609 で5表を範囲に足した（形の版31。`tenant-export.md` 30節に、項目の種類、取り込みで確かめること、試験）。4節の列・符号・移り方や、件と台帳の書き方を変えるときは、同 30.4 も同じ PR で直す。
 
 ## 13. 画面と操作の流れ
 

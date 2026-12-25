@@ -5,6 +5,7 @@ using Hl7.Fhir.Model;
 using Hl7.Fhir.Serialization;
 using Zero.CareSupport.Core;
 using Zero.Contracts.FhirRead;
+using Zero.Kernel.Fhir;
 
 namespace Zero.CareSupport.Fhir;
 
@@ -48,6 +49,8 @@ public sealed class FhirRestClinicalSource : IClinicalSource
     /// <summary>1つの束に入れる患者の数（fhir-read-batch.md 8.1節）。履歴は1人につき予定と受診の2つの entry なので、束あたり最大 200（本体の上限 MaxBatchEntries と同じ）。</summary>
     public const int MaxPatientsPerBatch = 100;
 
+    private static readonly string LabCategory = FhirSearchValues.Token(ZeroFhirNamespaces.DiagnosticServiceSection, ZeroFhirNamespaces.LaboratoryCategoryCode);
+
     private static readonly JsonSerializerOptions StrictFhir = new JsonSerializerOptions().ForFhir(ModelInfo.ModelInspector);
 
     private readonly IFhirReadPort _port;
@@ -70,6 +73,36 @@ public sealed class FhirRestClinicalSource : IClinicalSource
 
         var response = await _port.ReadAsync(PatientRequest(key), cancellationToken);
         return LookupOf(SearchSetOf(response, "Patient"), key);
+    }
+
+    public async Task<int> CountSimilarPatientsAsync(string? kana, DateOnly? birthDate, CancellationToken cancellationToken)
+    {
+        if (kana is null && birthDate is null)
+        {
+            throw new ArgumentException("読みか生年月日のどちらかが要ります。", nameof(kana));
+        }
+
+        var parameters = new List<KeyValuePair<string, string>>(3);
+        if (kana is not null)
+        {
+            parameters.Add(new("phonetic", FhirSearchValues.Escape(kana)));
+        }
+
+        if (birthDate is { } birth)
+        {
+            parameters.Add(new("birthdate", birth.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)));
+        }
+
+        parameters.Add(new("_summary", "count"));
+
+        // 束には入れない（本体が束での件数の検索を断る。care-enrollment.md 5節）。
+        var bundle = SearchSetOf(await _port.ReadAsync(new FhirReadRequest("Patient", null, parameters), cancellationToken), "Patient");
+        if (bundle.Entry.Count != 0 || bundle.Total is not { } total || total < 0)
+        {
+            throw new ClinicalSourceUnavailableException("連携元の件数の検索の応答が、件数だけの形ではありません。");
+        }
+
+        return total;
     }
 
     public async Task<IReadOnlyList<AppointmentFact>> ReadAppointmentsAsync(SourcePatientHandle patient, DateOnly since, CancellationToken cancellationToken)
@@ -163,6 +196,69 @@ public sealed class FhirRestClinicalSource : IClinicalSource
     }
 
     /// <summary>
+    /// 検査の指示と結果の有無の読み（docs/specs/missed-lab-follow-up.md 4.4）。全員の指示を先に読み終えてから、生きている指示のある患者だけの報告を読む。
+    /// どちらも100人ずつの束で、応答の確かめ（件数・位置・続きのページ・種類）は予定・受診と同じ関数を通す。
+    /// </summary>
+    public async Task<IReadOnlyList<SourceLabHistory>> ReadLabHistoriesAsync(IReadOnlyList<SourcePatientHandle> patients, DateOnly since, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(patients);
+        var results = new SourceLabHistory?[patients.Count];
+        var orders = new LabOrderSet?[patients.Count];
+        foreach (var chunk in Enumerable.Range(0, patients.Count).Chunk(MaxPatientsPerBatch))
+        {
+            var requests = new List<FhirReadRequest>(chunk.Length * 2);
+            foreach (var i in chunk)
+            {
+                ArgumentNullException.ThrowIfNull(patients[i], nameof(patients));
+                requests.Add(LabScoped("ServiceRequest", patients[i], "authored", since));
+                requests.Add(LabScoped("ServiceRequest", patients[i], "occurrence", since));
+            }
+
+            var bundles = await BatchAsync(requests, cancellationToken);
+            for (var j = 0; j < chunk.Length; j++)
+            {
+                // 別の患者の指示が混ざっていれば、束全体が読めない（ClinicalSourceUnavailableException。ここでは受けない）。
+                var patient = patients[chunk[j]];
+                var authored = OrdersOf(bundles[2 * j], patient);
+                var occurring = OrdersOf(bundles[(2 * j) + 1], patient);
+                try
+                {
+                    orders[chunk[j]] = LabOrderSet.Merge(authored.Concat(occurring), since);
+                }
+                catch (ClinicalSourceRecordMalformedException)
+                {
+                    results[chunk[j]] = new SourceLabHistory.Malformed(patient);
+                }
+            }
+        }
+
+        foreach (var chunk in Enumerable.Range(0, patients.Count).Where(i => orders[i]?.ReportsFrom is not null).Chunk(MaxPatientsPerBatch))
+        {
+            var bundles = await BatchAsync(chunk.Select(i => LabScoped("DiagnosticReport", patients[i], "date", orders[i]!.ReportsFrom!.Value)).ToList(), cancellationToken);
+            for (var j = 0; j < chunk.Length; j++)
+            {
+                var patient = patients[chunk[j]];
+                var reports = ReportsOf(bundles[j], patient);
+                try
+                {
+                    results[chunk[j]] = orders[chunk[j]]!.With(patient, reports);
+                }
+                catch (ClinicalSourceRecordMalformedException)
+                {
+                    results[chunk[j]] = new SourceLabHistory.Malformed(patient);
+                }
+            }
+        }
+
+        for (var i = 0; i < patients.Count; i++)
+        {
+            results[i] ??= orders[i]?.With(patients[i], null);
+        }
+
+        return EnsureAnswersPatients(patients, results);
+    }
+
+    /// <summary>
     /// 8.4 の (1) の照らし（鍵）。並べ替えをした処理とは別に、要求と結果を同じ添字で読むだけで確かめる（位置の数え直しをしない）。
     /// 数が違う・結果がない・別の鍵に答えた結果があれば、連携元が読めないとする（HZ-208）。
     /// </summary>
@@ -209,6 +305,23 @@ public sealed class FhirRestClinicalSource : IClinicalSource
         return checkedResults;
     }
 
+    /// <summary>検査の読みの、同じ照らし。</summary>
+    private static List<SourceLabHistory> EnsureAnswersPatients(IReadOnlyList<SourcePatientHandle> patients, SourceLabHistory?[] results)
+    {
+        var checkedResults = new List<SourceLabHistory>(patients.Count);
+        for (var i = 0; i < patients.Count; i++)
+        {
+            if (results[i] is not { } result || result.Patient != patients[i])
+            {
+                throw new ClinicalSourceUnavailableException("束の検査の読みの結果が、求めた患者に答えていません。");
+            }
+
+            checkedResults.Add(result);
+        }
+
+        return checkedResults;
+    }
+
     private bool SystemMatches(SourcePatientKey key) => string.Equals(key.System, _patientIdentifierSystem, StringComparison.Ordinal);
 
     private static FhirReadRequest PatientRequest(SourcePatientKey key) =>
@@ -220,6 +333,40 @@ public sealed class FhirRestClinicalSource : IClinicalSource
             new("patient", FhirSearchValues.Escape(patient.SourceId)),
             new("date", "ge" + since.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
         ]);
+
+    private static FhirReadRequest LabScoped(string resourceType, SourcePatientHandle patient, string dateParameter, DateOnly since) =>
+        new(resourceType, null,
+        [
+            new("patient", FhirSearchValues.Escape(patient.SourceId)),
+            new("category", LabCategory),
+            new(dateParameter, "ge" + since.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+        ]);
+
+    /// <summary>患者の検査の指示の検索の結果。すべての指示の subject がその患者でなければ、連携元が読めない（8.2 の5、AC6）。</summary>
+    private static List<ServiceRequest> OrdersOf(Bundle bundle, SourcePatientHandle patient)
+    {
+        var orders = Resources<ServiceRequest>(bundle).ToList();
+        if (orders.Any(o => !IsOf(o.Subject, patient)))
+        {
+            throw new ClinicalSourceUnavailableException("連携元の検査の指示の検索の結果に、求めた患者のものでない指示があります。");
+        }
+
+        return orders;
+    }
+
+    /// <summary>患者の検査の報告の検索の結果。すべての報告の subject がその患者でなければ、連携元が読めない（8.2 の5、AC6）。</summary>
+    private static List<DiagnosticReport> ReportsOf(Bundle bundle, SourcePatientHandle patient)
+    {
+        var reports = Resources<DiagnosticReport>(bundle).ToList();
+        if (reports.Any(r => !IsOf(r.Subject, patient)))
+        {
+            throw new ClinicalSourceUnavailableException("連携元の検査の報告の検索の結果に、求めた患者のものでない報告があります。");
+        }
+
+        return reports;
+    }
+
+    private static bool IsOf(ResourceReference? subject, SourcePatientHandle patient) => string.Equals(subject?.Reference, "Patient/" + patient.SourceId, StringComparison.Ordinal);
 
     /// <summary>
     /// 患者の番号の検索の結果を読む。結果の Patient はすべて求めた鍵の識別子を持たなければならない（持たないものがあれば、黙って除かずに連携元が読めない。8.2 の5、AC6）。

@@ -287,6 +287,7 @@ public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reaso
 | 確定者 | `authenticator`＝`Practitioner/{FinalizedBy}` | 標準に近い |
 | 確定日時 | `date` | **ZERO の約束**（R4 の `date` は「参照が作られた日時」。版ごとの参照は確定で作られるので、この意味で使う）。同じ値を Provenance の `recorded` にも出す |
 | S・O・A・P | `content` を4つ、この順に。`attachment.title`＝`S`・`O`・`A`・`P`、`contentType`＝`text/plain;charset=UTF-8`（**この値だけ**）、`data`＝UTF-8 の本文。空の欄は `data` を付けない | **ZERO の約束**（欄を title で見分ける） |
+| O欄に引用した値（#535。`record-quotations.md` 6.5） | O の `data` の、医師の文の後に1件1行の文で足す（例「引用：血圧（上） 138 mm[Hg]（測定 2026-12-16 10:03、記録 Practitioner/<職員の ID>）」）。職員の名前・検査会社の名前は入れない。引用のない版は今のまま | **ZERO の約束**。文で出すので、引用の行としては戻らない（全量書き出しが受け持つ）。出所の今の状態（訂正・取消）は出さない（本番前に決める。HZ-183）。Observation への参照は、予診・検査結果の Observation への変換を作るチケットで足す |
 
 版ごとの Provenance（`id` は下の決め方、`target`＝`DocumentReference/{RecordId}/_history/{版}`、`recorded`＝確定日時、`agent`＝確定者、`activity`＝版1は `CREATE`・版2以降は `UPDATE`、`reason[0].text`＝訂正の理由）。取消した記録には、取消の Provenance を1件足す（`id` は下の決め方、`target`＝取消した版、`recorded`＝取消の日時、`agent`＝取消した職員、`activity`＝v3-DataOperation の `NULLIFY`（実装の検証で、製品の検証器が誤り0件・警告0件で通すことを確かめた。T-P4）、`reason[0].text`＝取消の理由）。
 
@@ -332,6 +333,8 @@ public sealed record RecordVoidingSnapshot(int VoidedVersionNumber, string Reaso
 | 最後の下書きの保存日時（`record_version.last_drafted_at`）、確定の元の下書きの改訂の番号（`finalized_from_revision`）、確定の冪等キー（`finalize_request_id`）、作成の冪等キー（`clinical_record.create_request_id`） | 書き出さない（ZERO の中だけ） |
 | 書き直しの元（`rewrite_of_record_id`・`rewrite_of_patient_id`） | 書き出さない（別の患者の記録を指すため。3.5） |
 | 下書き（`record_draft`）と下書きの破棄（`record_draft_discard`） | 書き出さない（確定した記録でない） |
+| 下書きの引用（`record_draft_quotation`。#535） | 書き出さない（確定した記録でない） |
+| 確定した版の引用（`record_version_quotation` の全部の列。#535） | 書き出さない（引用の行としては出さず、読み直しでも戻らない。独自の公開形式の全量書き出しが受け持つ。`tenant-export.md` の版29）。項目の名前・値・単位・測った日時（分まで）か採取日・記録した職員の ID は、O の文の後に文で写して出す（5.3）。取消した記録は O の文ごと出さない |
 | 追記（記録の種類 `physician_addendum` と、その版・取消。追記の元を指す列 `addendum_of_record_id`・`addendum_of_version_id`・`addendum_of_version_number`。#548） | この設計の範囲外（書き出さない。`IFhirInterchangeRecordReads` は種類 `physician_soap` の記録だけを読む）。DocumentReference の `relatesTo`（`code = appends`）で元を指す形は、往復変換のチケットで決める（`record-addenda.md` 12節の3）。独自の公開形式の全量書き出しには入る（`tenant-export.md` の版14） |
 | 予診（`preinterview`・`preinterview_version`・`preinterview_measurement`・`preinterview_voiding`）と測定の項目の台帳（`measurement_item`・`measurement_item_change`） | この設計の範囲外（書き出さない。独自の公開形式の全量書き出しに入れるのは `preinterview.md` 14節。#531 の最初の PR の時点では未実装）。JP Core のバイタルサインの Observation への変換は別のチケット（11節、`preinterview.md` 14節。#531 の実装の PR で T-C2 の一覧に足した） |
 
@@ -370,7 +373,7 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 
 ### 7.1 パッケージの取得
 
-- E1 の `fetch-packages.sh` を製品の試験用に `scripts/fetch-fhir-packages.sh` として置く。取得するのは `hl7.fhir.r4.core` 4.0.1、`jp-core.r4` 1.2.0（スナップショット）、`jpfhir-terminology.r4` 2.2611.0 の3つで、SHA-256 は E1 の値をそのまま使う。置き場所はリポジトリの外（環境変数 `ZERO_FHIR_PACKAGES`、既定 `~/.cache/zero-fhir/packages`）。取得済みで SHA-256 が合えば取りに行かない。
+- E1 の `fetch-packages.sh` を製品の試験用に `scripts/fetch-fhir-packages.sh` として置く。取得するのは `hl7.fhir.r4.core` 4.0.1、`jp-core.r4` 1.2.0（スナップショット）、`jpfhir-terminology.r4` 2.2611.0 の3つで、SHA-256 は E1 の値を使う（JP Core と用語集は、提供元が 2026-12-19〜20 に同じ版番号のまま作り直したので、2026-12-23 に取得したものの値に改めた。#1052）。置き場所はリポジトリの外（環境変数 `ZERO_FHIR_PACKAGES`、既定 `~/.cache/zero-fhir/packages`）。取得済みで SHA-256 が合えば取りに行かない。
 - `scripts/verify.sh` が `dotnet test` の前にこの手順を呼ぶ。CI の変更なので `gate-change-approved` と独立レビューが要る（CLAUDE.md の「必ず守ること」の3）。
 - パッケージがない・SHA-256 が合わないとき、検証の試験は**飛ばさずに失敗する**（失敗の文に取得の手順を書く）。飛ばすと関門が黙って弱くなるため。例外は、クラウドの担当のセッション（`CLAUDE_CODE_REMOTE=true`）で、取得が通信の理由で失敗したとき（`scripts/fetch-fhir-packages.sh` の終了コード3）だけで、理由を書いて飛ばす（#747。クラウドの環境の網の設定や提供元の都合で届かないことがあり、担当の手元の確かめが毎回落ちるため）。関門である CI と仮想マシンには印がないので、そこでは今までどおり失敗し、SHA-256 が合わないときはクラウドでも失敗する。
 - 版（試験の部品の `Directory.Packages.props` の行）：`Firely.Fhir.Validation.R4` 3.7.0、`Firely.Fhir.Packages` 6.3.0（E1 と同じ。公開から7日以上たっている）。
@@ -507,4 +510,5 @@ Zero.Api --export-fhir <医療機関コード> <書き出し先のフォルダ>
 - v0.5（2026-12-10）：#531（予診）の実装の PR で、予診と測定の項目の台帳の表を 5.4 に「範囲外（書き出さない）」として足し、11節の未決事項に予診の測定値を足した（T-C2）。
 - v0.6（2026-12-11）：#90（保険の記録）の実装の PR で、保険の4つの表を 5.4 に「範囲外（書き出さない）」として足した（T-C2）。
 - v0.7（2026-12-11）：#548（記録の追記）の実装の PR で、追記を 5.4 に「範囲外（書き出さない）」として足した。
+- v0.8（2026-12-22）：#535（O欄への引用）の実装の PR で、引用の文を 5.3 に、引用の2つの表を 5.4 に「書き出さない（値と出所は O の文に写す）」として足した（T-C2）。
 - v0.3（2026-12-10）：PR #523 の再レビュー（S1-2）を受けて直した。今の `FhirReadService` が本体で容器から口を取り出す作りなので、型の外形だけの試験（旧 (c)〜(e)）では道を塞げない。往復変換の読みの口をサーバーの容器に登録せず `FhirExport` の容器だけに置く形（3.1・4.1・4.4・6節・T-U4）と、メソッドの本体（IL）まで見る走査（4.1 の (c)・(d)、対照の (e)）を併用し、`Add*FhirInterchange` と `FhirExport` を呼べる型を固定した（(f)。レビューの推奨 R7 を取り込んだ）。旧 (e)（容器を受け取らない）は今の `FhirReadService` と両立しないので外した。壊して確かめる (g2)〜(g5) と、試験で守れない残りを 10節に足した。

@@ -177,9 +177,12 @@ internal sealed class FhirReadService
 | --- | --- | --- | --- |
 | 機能の宣言 | `metadata` | なし | CapabilityStatement（5.1 のこの表の対話と検索の引数だけを宣言する。`kind=instance`、`fhirVersion=4.0.1`、`format=json`） |
 | 患者を番号で引く | `Patient?identifier=<system>\|<value>` | `identifier` がちょうど1つ。system は `ZeroFhirNamespaces.PatientNumber` と一致。value は患者番号の形（`PatientNumber` の解釈を通る） | searchset。0件か1件（患者番号は医療機関の中で一意。ADR-0022）。検査用の数字が合わない値は 0件 |
+| 似た患者を数える（#557） | `Patient?phonetic=<カナ>&_summary=count`、`Patient?birthdate=<YYYY-MM-DD>&_summary=count`、両方を並べた形 | `_summary=count` が必須。`phonetic`・`birthdate` は1つずつ、どちらか一方か両方。`identifier` と組み合わせられず、束の entry にもできない | searchset の `total` だけ（`entry`・`link` を出さない）。値の決まりは `care-enrollment.md` 5節、ADR-0062 |
 | 患者を読む | `Patient/<id>` | id は `PatientId` の形（uuid） | Patient（6.1）。ないとき・別の医療機関のときは同じ 404 |
 | 患者の予定 | `Appointment?patient=<id>&date=ge<日付>` | `patient` がちょうど1つ（`Patient/<id>` か `<id>`）。`date` は `ge`・`gt`・`le`・`lt` の日付（`YYYY-MM-DD`）を0〜2個。`status`（カンマ区切りのコード）は任意 | searchset（6.2） |
 | 患者の受診 | `Encounter?patient=<id>&date=ge<日付>` | `patient` がちょうど1つ。`date` は上と同じ。`status` は任意 | searchset（6.3）。取り消した受付も `entered-in-error` で返す（数えるかは読む側が決める。`care-followup.md` 6.2） |
+| 患者の検査の指示（#562） | `ServiceRequest?patient=<id>&category=<system>\|LAB&authored=ge<日付>`（または `occurrence=`） | `patient`・`category` がちょうど1つ。`category` は `LAB` だけ。`authored`・`occurrence` はどちらか一方を0〜2個 | searchset。要素の一覧と決まりは `missed-lab-follow-up.md` 4.2。検査の名前・値・指示した医師を出さない |
+| 患者の検査の結果の有無（#562） | `DiagnosticReport?patient=<id>&category=<system>\|LAB&date=ge<日付>` | `patient`・`category` がちょうど1つ。`date` は0〜2個 | 同上。値・検査会社・受付番号を出さない |
 
 共通の決まり：
 
@@ -187,7 +190,7 @@ internal sealed class FhirReadService
 - **知らない引数は 400**（FHIR の `handling=strict` と同じ扱い。黙って無視して広い結果を返さない）。`_count`・`_sort`・`_elements` も基本形では受け付けない。
 - **件数の上限**：1回の検索の結果は 500 件まで。超えるときは切り詰めずに 422 の OperationOutcome（`too-costly`）を返す（切り詰めた結果で「先の予定がない」と判定させないため）。400日の範囲の1人の予定・受診では、診療所の規模で超えない見込み。
 - 並び：`start`（受診は `period.start`）の古い順、同じなら ID の順。
-- `Patient?name=`・`birthdate=` などの名前での検索は入れない。台帳の登録の画面のチケット（`care-followup.md` 10節）で、検索の記録（`patient.searched` と同じ扱い）と一緒に決める。
+- `Patient?name=`・`birthdate=` などの名前での検索は入れない。台帳の登録の画面のチケット（`care-followup.md` 10節）で、検索の記録（`patient.searched` と同じ扱い）と一緒に決める。→ #557 で決めた（`care-enrollment.md` 5節、ADR-0062）。一覧を返す検索は入れず、`phonetic`・`birthdate` を `_summary=count` のときだけ受けて件数だけを返す（上の表。#557 で実装した）。
 
 ### 5.2 拡張（この設計では作らない）
 
@@ -309,7 +312,7 @@ ADR-0027 は、診療支援層を別のプロセスに出すのは実在の外�
 
 | クライアント | 範囲（コードの定数。設定では変えない） | 職員に求める操作 | 出す項目の限り |
 | --- | --- | --- | --- |
-| `zero-care-support`（同じプロセスの診療支援層） | `system/Patient.rs`、`system/Appointment.rs`、`system/Encounter.rs` | `care.task.read`・`care.extraction.run`・`care.task.handle`・`care.enrollment.manage` のどれか | 6節の「出さないもの」を出さない。病名・検査・処方・記録のリソースは範囲になく、口もない |
+| `zero-care-support`（同じプロセスの診療支援層） | `system/Patient.rs`、`system/Appointment.rs`、`system/Encounter.rs`、`system/ServiceRequest.s`、`system/DiagnosticReport.s`（最後の2つは #562。検索だけ。似た患者を数える検索（#557）は `system/Patient.rs` の `s` に入り、範囲を足していない） | `care.task.read`・`care.extraction.run`・`care.task.handle`・`care.enrollment.manage` のどれか | 6節の「出さないもの」を出さない。病名・検査の値と名前・処方・記録のリソースは範囲になく、口もない。検査は指示の日付・状態と結果の有無だけ（ADR-0060） |
 
 - `system/` にしたのは 3.4 の理由（抽出の結果を職員で変えない）。ただし本体の側でも職員を確かめるので、職員のいない「機械だけ」の読みにはならない。
 - `*`（すべてのリソース）、書き込み（`c`・`u`・`d`）は持たせない。
@@ -338,8 +341,10 @@ M6 は「外部アプリ向けAPI（範囲を限ったトークン、失効、�
 | --- | --- | --- |
 | `fhir.patient_read` | 必須（読んだ患者） | `Patient/<id>` の読み。番号の検索で1件返したとき |
 | `fhir.patient_searched` | なし | 番号の検索で0件のとき |
+| `fhir.patient_counted`（#557） | なし | 似た患者を数える検索。拒んだとき・失敗したときも同じ種類。検索の値も件数も入れない |
 | `fhir.appointments_searched` | 必須（`patient` の患者） | 予定の検索（0件でも残す） |
 | `fhir.encounters_searched` | 必須（`patient` の患者） | 受診の検索（0件でも残す） |
+| `fhir.service_requests_searched`・`fhir.diagnostic_reports_searched` | 必須（`patient` の患者） | 検査の指示・結果の有無の検索（0件でも残す。#562） |
 
 - 成否は `succeeded`・`denied`（7.1 の2・3で拒んだ）・`failed`。拒んだときの患者の欄は、要求の患者がいまの医療機関にいるときだけ入れる（ほかの医療機関の患者の有無を記録の差で見せない）。
 - 操作した利用者は職員（`actor_kind = staff`）。対象（`target_type`・`target_id`）は入れない。検索の引数・件数の中身・名前空間は入れない。
@@ -424,7 +429,7 @@ FhirApi は表を持たない。診療支援層の `care` スキーマに1つ足
 
 範囲（受入条件1・7）：
 
-- T-R1：`metadata` が Patient（read・search の `identifier`）・Appointment（search の `patient`・`date`・`status`）・Encounter（search の `patient`・`date`・`status`）だけを宣言し、Task・EpisodeOfCare・Practitioner を宣言しない。
+- T-R1：`metadata` が Patient（read・search の `identifier` と、件数だけの `phonetic`・`birthdate`。#557）・Appointment（search の `patient`・`date`・`status`）・Encounter（search の `patient`・`date`・`status`）だけを宣言し、Task・EpisodeOfCare・Practitioner を宣言しない。
 - T-R2：Task・EpisodeOfCare・Practitioner・Condition への要求が 404、`Patient/<id>/_history` が 405。
 - T-R3：知らない引数（`_count`・`name`・`appointment` など）が 400。`patient` のない Appointment・Encounter の検索が 400。
 
@@ -546,3 +551,5 @@ Appointment（受入条件4）：
 - 2026-12-08：v0.4（#308 の実装。developer）。実装で決めた細部を16節に書いた。
 - 2026-12-08：13節の「抽出の読みをまとめる」の行を、#417 の設計メモ `fhir-read-batch.md` と ADR-0034 を指すようにした。
 - 2026-12-22：13節に、検査の指示と結果の有無の読み（#562）の行を足した。
+- 2026-12-24：5.1 の名前での検索の行に、#557 の設計（`care-enrollment.md`、ADR-0062）の行き先を書き足した。
+- 2026-12-24：#557 の実装の PR で、似た患者を数える検索（`phonetic`・`birthdate` と `_summary=count`）を 5.1 の表に、監査の種類 `fhir.patient_counted` を 8.1 に足し、7.2 と 12.1 の T-R1 をそろえた。

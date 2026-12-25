@@ -92,10 +92,32 @@ function longNameDay(): Json[] {
   return rows
 }
 
+/**
+ * 次回の目安の印（#539。next-visit-guide.md 14.4）のある日：longNameDay の診察の後の行すべてに、予約なし（注意の形）・予約あり・
+ * 年の付くいちばん長い文・未記録・次回の検査ありを混ぜた日。
+ */
+function guideDay(): Json[] {
+  const guide = (targetDate: string): Json => ({ guideId: 'g872', versionNumber: 1, basis: 'weeks', intervalCount: 4, targetDate, hasMemo: true })
+  const appointment = (serviceDate: string): Json => ({ appointmentId: 'a872', serviceDate, startTime: '10:00', kind: 'nutrition_guidance', status: 'booked' })
+  const far = String(new Date().getUTCFullYear() + 2)
+  const near = new Date(Date.now() + 28 * 86_400_000).toISOString().slice(0, 10)
+  const kinds: Json[] = [
+    { nextVisitGuide: guide(near), nextVisitLabCount: 1, nextAppointment: null },
+    { nextVisitGuide: guide(near), nextVisitLabCount: 0, nextAppointment: appointment(near) },
+    { nextVisitGuide: guide(`${far}-01-09`), nextVisitLabCount: 1, nextAppointment: appointment(`${far}-01-10`) },
+    { nextVisitGuide: null, nextVisitLabCount: 0, nextAppointment: null },
+  ]
+  const rows = longNameDay()
+  for (const i of [9, 10, 11, 12]) Object.assign(rows[i] as Json, { status: 'examination_finished' })
+  rows.filter((r) => ['examination_finished', 'awaiting_billing', 'settled'].includes(String(r.status))).forEach((r, i) => Object.assign(r, kinds[i % kinds.length]))
+  return rows
+}
+
 /** 試験に流す日。名前は試験の名前に入れ、どのデータで確かめたかを読めるようにする。 */
 const days = [
   { name: '印の多い日（氏名・カナの短い患者だけ）', items: markedDay },
   { name: '氏名10字・カナ12〜13字の同じ読みの2人と同一人物の疑いの印のある日', items: longNameDay },
+  { name: '診察の後の行に次回の目安の印があり、氏名・カナの長い患者もいる日（#539）', items: guideDay },
 ] as const
 
 async function serveList(page: Page, items: Json[]): Promise<void> {

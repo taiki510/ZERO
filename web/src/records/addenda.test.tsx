@@ -218,6 +218,7 @@ describe('画面X：追記を書く（REQ-322 の1、AD-1・AD-2・AD-6、HZ-101
     fireEvent.change(within(editor).getByLabelText(/S（患者の訴え）/), { target: { value: '電話で聞いた追加の情報' } })
     fireEvent.click(within(editor).getByRole('button', { name: '確定へ進む' }))
     const dialog = await screen.findByRole('dialog', { name: '追記を確定する' })
+    expect(within(dialog).getByRole('region', { name: '確定する追記の内容' }).tabIndex).toBe(0) // UI-7-1：スクロールする中身に Tab で入れる
     const save = calls.find((c) => c.method === 'PUT' && c.url === '/api/records/a-1/draft')!
     expect(save.body).toMatchObject({ patientId: 'p-1', encounterId: 'e-1', expectedRevision: 1, subjective: '電話で聞いた追加の情報' })
     expect(save.body).not.toHaveProperty('clinicalAt') // 追記の日時は作成の時刻のまま
@@ -241,7 +242,7 @@ describe('画面X：有効な追記がある記録の取消（HZ-108、AD-5）',
     })
     await openExam()
     const card = screen.getByRole('heading', { name: /記録1/ }).closest('article')!
-    expect(card.textContent).toContain('他の医師（架空 二郎）が、この記録に追記を書いています（確定前）')
+    expect(card.textContent).toContain('他の医師（架空 二郎）が、この記録に追記を書いているか、訂正しています（確定前）')
     fireEvent.click(within(card).getByRole('button', { name: '取消にする' }))
     expect(await screen.findByText(/この記録には有効な追記が2件あります（架空 二郎の確定した追記、架空 二郎の追記の下書き）。/)).toBeTruthy()
     expect(screen.queryByRole('dialog', { name: '記録を取消にする' })).toBeNull()

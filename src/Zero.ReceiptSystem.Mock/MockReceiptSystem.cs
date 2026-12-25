@@ -248,6 +248,12 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
         public TimeOnly VisitTime { get; set; }
         public ReceiptPatientIdentity? Identity { get; init; }
 
+        /// <summary>
+        /// 故障で置いた受付（「別の受付時刻」の受付）。送信・照会の受付時刻と同じ分になるときは、受付時刻を1分ずらす（#1094。
+        /// ZERO の受付時刻は一日のどの分にもなるので、固定の時刻では重なる分が残る）。レセコンの側を直したら外す。
+        /// </summary>
+        public bool KeepsVisitTimeDifferent { get; set; }
+
         /// <summary>会計済み・保険組合せの違う受付（二重登録の確かめに数えない。ORCA は会計前・同じ保険組合せの受付だけを見る）。</summary>
         public bool NotCountedForDuplicates { get; init; }
 
@@ -383,6 +389,7 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
             var number = submission.Patient.Value;
             lock (_gate)
             {
+                KeepVisitTimesDifferent(number, submission.ServiceDate, submission.Department.Value, submission.VisitTime);
                 var blocking = _entries.Where(e => e.Alive && !e.NotCountedForDuplicates && e.OnKey(number, submission.ServiceDate, submission.Department.Value)).ToList();
                 if (blocking.Count > 0)
                 {
@@ -462,6 +469,7 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
         {
             lock (_gate)
             {
+                KeepVisitTimesDifferent(number, date, department, visitTime);
                 if (knownRef is not null && _entries.FirstOrDefault(e => e.Alive && e.Reference.Value == knownRef) is { } byRef)
                 {
                     if (byRef.OnKey(number, date, department))
@@ -493,6 +501,15 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
 
         private static TimeOnly Minute(TimeOnly time) => new(time.Hour, time.Minute, 0);
 
+        /// <summary>鍵の、故障で置いた受付の受付時刻が、送信・照会の受付時刻と同じ分なら1分ずらす（呼ぶ側が <c>_gate</c> を持つ）。</summary>
+        private void KeepVisitTimesDifferent(string number, DateOnly date, string? department, TimeOnly time)
+        {
+            foreach (var entry in _entries.Where(e => e.KeepsVisitTimeDifferent && e.Alive && e.OnKey(number, date, department) && Minute(e.VisitTime) == Minute(time)))
+            {
+                entry.VisitTime = entry.VisitTime.AddMinutes(1);
+            }
+        }
+
         /// <summary>その日の取り消されていない受付（会計済みも含む。一覧に出さない故障の受付は除く）。並びは識別子の順（診療日・通し番号の順）。</summary>
         public IReadOnlyList<ReceiptVisitListItem> List(DateOnly date)
         {
@@ -521,6 +538,7 @@ public sealed partial class MockReceiptSystem : IReceiptSystemAdapter
                 onKey[0].Physician = physician;
                 onKey[0].VisitTime = time;
                 onKey[0].FactsMissing = false;
+                onKey[0].KeepsVisitTimeDifferent = false; // 直した後は、送った時刻と同じ値を返せる
                 return true;
             }
         }

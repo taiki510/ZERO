@@ -266,7 +266,7 @@ CASE-01 の場面3（10:00、看護師A）：看護師が受付一覧で予診�
 
 ### 6.5 受付ごとの読み `GET /api/encounters/{encounterId}/preinterviews?patientId=`
 
-照合（6.1）の後、その受付の予診を、測った日時の順に返す。各予診は今の版（測った日時・測定値・聞き取り・記録した職員と職種・記録した日時・版の番号）と、取消の有無（取消なら理由・取消した職員・日時）を持つ。訂正した予診は `versionNumber ≥ 2` で、前の版は 6.5.1 で読む。測定値は項目の ID・項目の名前・単位の符号・値（文字の10進数。項目の小数の桁にそろえる。`numeric(8,2)` のまま `138.00` と返さない）を持つ。`out_of_range_confirmed`・範囲の写しは返さない（3.3）。
+照合（6.1）の後、その受付の予診を、測った日時の順に返す。各予診は今の版（測った日時・測定値・聞き取り・記録した職員と職種・記録した日時・版の番号）と、取消の有無（取消なら理由・取消した職員・日時）を持つ。訂正した予診は `versionNumber ≥ 2` で、前の版は 6.5.1 で読む。測定値は測定値の ID（`measurementId`。O欄への引用（#535）の候補の `sourceId` と照らす）・項目の ID・項目の名前・単位の符号・値（文字の10進数。項目の小数の桁にそろえる。`numeric(8,2)` のまま `138.00` と返さない）を持つ。`out_of_range_confirmed`・範囲の写しは返さない（3.3）。
 
 6.5.1 `GET /api/preinterviews/{preinterviewId}/versions?patientId=&encounterId=`：版の一覧（すべての版の中身と訂正の理由）。照合（6.1）。
 
@@ -306,7 +306,7 @@ DB：`encounter_status_change.to_status` の CHECK に `'pre_examined'`、`cause
 
 - `IEncounterRecordPresence`（Records の実装）は、取消していない予診が1件でもあれば true を返す。予診のある受付は取り消せず（409 `encounter-has-records`）、予診を取消してから受付を取り消す。別の患者の受付に予診を記録した場合の後始末は「予診を取消 → 受付を取消」の順になる。
 - `IEncounterRecordStateSource`（受付一覧の「記録はすべて取消」の印。`EncounterRecordState.AllVoided`）には、予診を数えない。印の「記録」は医師の記録のまま（`record-corrections.md` 3.1）。理由：印は、医師の記録をすべて取消した受付（来院していない患者の受付など）に医事職員が気づいて取り消すきっかけ（H1）である。生きている予診を `HasLiveRecord` に数えると、別の患者の受付 E に看護師が予診を記録し、医師が E の記録をすべて取消した場面で、E に印が出なくなる。E は `examination_finished` のまま普通の表示で残り、誰も気づかず、P1 の測定値が P1' の時系列と引用の候補に残り続ける。数えなければ印が出て、医事職員が受付を取り消そうとし、次の 409 で予診が残っていると分かる。
-- 受付の取消の 409 `encounter-has-records` で、何が残っているかを示す。本文に `remainingRecordKinds`（`clinical_record`・`preinterview`・`prescription`・`disease` のうち、生きているものがある種類）を入れる。形：`IEncounterRecordPresence` に種類の符号を返すプロパティ `RecordKind` を足し、Records は予診の分を医師の記録とは別の実装として登録する（Orders の処方・病名が既に別の実装なのと同じ）。Reception は、true を返した実装の種類を集めて本文に入れる。医事職員は予診を読めない（REQ-701）ので、画面は中身でなく「予診が残っています。予診を記録した職員に取消を頼んでください」と出す（文言は画面の節）。これは Reception の公開の型の変更で、実装の PR で Reception と Orders の実装も直す。BillingLink が受付の取消を呼んで返す 409（`CorrectionOperations.cs` の `encounter-has-records`）は、このチケットでは今の本文のままにする（送った後の受付の取消は、医師の記録の取消から始まる別の流れで、予診が残る場面は同じ 409 で止まるので安全側）。
+- 受付の取消の 409 `encounter-has-records` で、何が残っているかを示す。本文に `remainingRecordKinds`（`clinical_record`・`preinterview`・`prescription`・`disease` のうち、生きているものがある種類。#1126 の実装から、栄養指導の記録は `clinical_record` に含めず `nutrition_record`。`nutrition-records.md` 7.7）を入れる。形：`IEncounterRecordPresence` に種類の符号を返すプロパティ `RecordKind` を足し、Records は予診の分を医師の記録とは別の実装として登録する（Orders の処方・病名が既に別の実装なのと同じ）。Reception は、true を返した実装の種類を集めて本文に入れる。医事職員は予診を読めない（REQ-701）ので、画面は中身でなく「予診が残っています。予診を記録した職員に取消を頼んでください」と出す（文言は画面の節）。これは Reception の公開の型の変更で、実装の PR で Reception と Orders の実装も直す。BillingLink が受付の取消を呼んで返す 409（`CorrectionOperations.cs` の `encounter-has-records`）は、このチケットでは今の本文のままにする（送った後の受付の取消は、医師の記録の取消から始まる別の流れで、予診が残る場面は同じ 409 で止まるので安全側）。
 - 記録の取消の応答の `encounterRecordsAllVoided`（`RecordCorrectionsEndpoints.cs` 124・376行。`record-corrections.md` では医師の記録についての値）も、予診を数えない。上の印と同じ部品（`RecordStore` の医師の記録の数え方）を使い、予診の実装を別にするので変わらない。
 - 予診は会計連携に何も送らず、`IEncounterRecordFacts`（送った後に変わった印）にも数えない。
 
@@ -328,7 +328,7 @@ DB：`encounter_status_change.to_status` の CHECK に `'pre_examined'`、`cause
 
 ### 6.9 M3-06（O欄への引用）が使う読み（Records の中）
 
-`internal` の読み `PreinterviewReader.ListQuotableAsync(PatientId, ct)`：その患者の、取消していない予診の今の版の測定値を、測定値の ID・版の ID・予診の ID・患者 ID・項目の名前・単位・値・測った日時・記録した職員とともに返す。訂正で置き換えられた版の測定値・取消した予診の測定値は返さない。M3-06 は、引用として送られた測定値の ID を、この読みと同じ条件（今の版・取消なし・**下書きの患者と同じ患者**）で照らし、外れれば拒む。引用を文に写すか値の欄を持つかは M3-06 の設計で決める（このメモは測定値の ID が版ごとに変わる（訂正で新しい行になる）ことだけを約束する）。
+`internal` の読み `PreinterviewReader.ListQuotableAsync(PatientId, ct)`：その患者の、取消していない予診の今の版の測定値を、測定値の ID・版の ID・予診の ID・患者 ID・項目の名前・単位・値・測った日時・記録した職員とともに返す。訂正で置き換えられた版の測定値・取消した予診の測定値は返さない。M3-06 は、引用として送られた測定値の ID を、この読みと同じ条件（今の版・取消なし・**下書きの患者と同じ患者**）で照らし、外れれば拒む。引用は文に写さず、出所の参照と値の写しを持つ引用の行にした（#535。`record-quotations.md` 3.1、ADR-0052）（このメモは測定値の ID が版ごとに変わる（訂正で新しい行になる）ことだけを約束する）。
 
 ## 7. API
 

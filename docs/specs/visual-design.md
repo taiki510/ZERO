@@ -325,7 +325,7 @@ WCAG 2.2 の相対輝度の式で計算した（文字は 4.5:1 以上、入力�
 
 ### 5.9 確かめのダイアログ
 
-- `surface` の地、`border-strong` の2px の枠、`shadow-dialog`、後ろに `backdrop`。幅は 720px まで。
+- `surface` の地、`border-strong` の2px の枠、`shadow-dialog`、後ろに `backdrop`。幅は 720px まで。画像を窓の中で見比べる窓（問診の結び付け直し・画像を移す・［問診票を見る］。`Dialog` の `wide`）だけは 960px まで（画像の氏名を読むため。#546）。
 - VD-5-7（守る。UI-5-1・HZ-401）：中身の並びは次の型で決める。型が決めるのは**並びと置く場所**で、どの行を載せるかは、その操作の設計メモ（処方の確定なら `prescriptions-ui.md` 5節の画面P3）が決める。設計メモが求める行を、型にないからと落とさない。
   1. 見出し（20px。操作の名前「処方を確定する」）
   2. 対象の患者の枠（`surface-muted` の地、氏名 20px 太字・患者ID・生年月日と年齢・性別。UI-5-1）。氏名を見出しより小さくしない（ダイアログを開いている間は帯2が後ろの幕で暗くなるので、ダイアログの中で患者がいちばん目立つようにする。VD-3-3）
@@ -463,6 +463,25 @@ T4（#664）は、下の名前をそのまま CSS の変数（`:root` の custom
 | `--zero-shadow-panel` | `none` | `0 1px 2px rgb(27 31 36 / 0.12)` | `none` |
 | `--zero-shadow-dialog` | `0 4px 16px rgb(0 0 0 / 0.25)` | `0 4px 16px rgb(27 31 36 / 0.25)` | `0 0 0 2px #111111` |
 | `--zero-color-backdrop` | `rgb(0 0 0 / 0.4)` | `rgb(0 0 0 / 0.4)` | `rgb(0 0 0 / 0.4)` |
+| `--slip-font` | `9pt` | `9pt` | `9pt` |
+| `--slip-font-label` | `7pt` | `7pt` | `7pt` |
+| `--slip-font-name` | `12pt` | `12pt` | `12pt` |
+| `--slip-font-reissue` | `14pt` | `14pt` | `14pt` |
+| `--slip-row` | `4.5mm` | `4.5mm` | `4.5mm` |
+| `--slip-row-label` | `3mm` | `3mm` | `3mm` |
+| `--slip-line-height-tight` | `1.2` | `1.2` | `1.2` |
+| `--slip-title-spacing` | `0.5em` | `0.5em` | `0.5em` |
+| `--slip-pad` | `6mm` | `6mm` | `6mm` |
+| `--slip-gap` | `1mm` | `1mm` | `1mm` |
+| `--slip-gap-margin` | `4mm` | `4mm` | `4mm` |
+| `--slip-cell-y` | `0.4mm` | `0.4mm` | `0.4mm` |
+| `--slip-cell-x` | `1mm` | `1mm` | `1mm` |
+| `--slip-indent` | `4mm` | `4mm` | `4mm` |
+| `--slip-line` | `0.2mm` | `0.2mm` | `0.2mm` |
+| `--slip-line-strong` | `0.4mm` | `0.4mm` | `0.4mm` |
+| `--slip-line-svg` | `0.3` | `0.3` | `0.3` |
+
+- `--slip-*` は処方箋の紙（A5）の寸法で、画面の値ではない（`prescription-slips.md` 17.7。画面の文字の下限 UI-8-1 は当てない）。印字の型（`web/src/prescriptions/SlipPaper.module.css`）だけが読む。#996
 
 ## 8. 見た目の方向性の案
 

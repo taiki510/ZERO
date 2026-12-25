@@ -3,14 +3,15 @@
 // 開く報告は initialReportId（LP・時系列から渡す）。なければ採取日がいちばん新しい報告。入口は、左の列の「開いている患者」の組の［検査結果］、
 // 未確認の結果の一覧（LP）の［結果を開く］、過去の記録の行の［検査結果の画面で開く］（枠 Workspace が開く）。グラフ（13.6 の「グラフ」）と期間の切り替え
 // （と、期間で絞ったときの空の文の［すべて］。13.9）はまだ作っていない（#534 の残り）。期間は今は絞らない（7.1 を from なしで読む）。
-import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback } from 'react'
 import type { Session } from '../auth/session'
 import type { PatientDetail } from '../patients/api'
 import { Button, formatDate, formatTime, Notice, PatientNumber, StateLabel } from '../ui'
 import type { LabPoint, LabTable } from './api'
-import { BlockedMarkText, ConfirmDialog, notThisPatientText, ReportView, ReviewStateLabel, type ConfirmOutcome, type ReportNotice } from './LabReport'
-import { correctionText, doneText, newestReport } from './labText'
+import { BlockedMarkText, ReportView, ReviewStateLabel } from './LabReport'
+import { correctionText, newestReport } from './labText'
 import { useLabResults } from './useLabResults'
+import { useReportWindows, type FollowUpUse } from './useReportWindows'
 import styles from './labResults.module.css'
 
 type Props = {
@@ -24,6 +25,10 @@ type Props = {
   initialReportId?: string
   /** 確認の結果が出た（左の列の件数を読み直す。13.5 の「確認の後」）。 */
   onReviewed?: () => void
+  /** ［結び付けを確かめる］：この報告の画面（LM3）を開く（結び付け・取消ができる職員だけ。lab-results-import.md 13.8）。 */
+  onCheckLink?: (reportId: string) => void
+  /** 結果への対応（報告の「対応」の欄・確認の続き）を使う職種に渡す。省くと出さない。 */
+  followUps?: FollowUpUse
 }
 
 /**
@@ -45,87 +50,75 @@ function Cell({ p }: { p: LabPoint }) {
   )
 }
 
-export function LabResultsScreen({ patient, canConfirm, accessReason = null, initialReportId, onReviewed }: Props) {
+export function LabResultsScreen({ patient, canConfirm, accessReason = null, initialReportId, onReviewed, onCheckLink, followUps }: Props) {
   const choose = useCallback(
     (table: LabTable) => (initialReportId !== undefined && table.reports.some((r) => r.reportId === initialReportId) ? initialReportId : newestReport(table)),
     [initialReportId],
   )
   const { table, detail, openReportId, openReport, reload } = useLabResults(patient.patientId, undefined, choose, accessReason)
-  const [confirming, setConfirming] = useState(false)
-  const [notice, setNotice] = useState<ReportNotice | null>(null)
-  const [sideNotice, setSideNotice] = useState<{ kind: 'warning' | 'error'; text: string } | null>(null)
-  const [readOnly, setReadOnly] = useState(false)
-  const [shownFor, setShownFor] = useState(patient.patientId)
-  const shownPatient = useRef(patient.patientId)
-  useLayoutEffect(() => {
-    shownPatient.current = patient.patientId
-  }, [patient.patientId])
-
-  // 患者が変わったら、知らせ・窓を閉じる（前の患者の知らせを残さない）。
-  if (shownFor !== patient.patientId) {
-    setShownFor(patient.patientId)
-    setConfirming(false)
-    setNotice(null)
-    setSideNotice(null)
-    setReadOnly(false)
-  }
-
-  // 断られた知らせは、読み直しで報告が外れても消さない（LX と同じ。13.5）。
-  const onDone = async (o: ConfirmOutcome) => {
-    setConfirming(false)
-    const requestedFor = patient.patientId
-    if (o.kind === 'reread' && o.readOnly === true) setReadOnly(true)
-    setNotice(null)
-    setSideNotice(null)
-    const outcome = await reload(openReportId)
-    onReviewed?.()
-    if (shownPatient.current !== requestedFor) return
-    const gone = outcome === 'gone' ? notThisPatientText : ''
-    if (o.kind === 'reread' && o.link === true) {
-      setSideNotice({ kind: 'warning', text: `${o.text}${gone}` })
-      return
-    }
-    const shown: ReportNotice =
-      o.kind === 'done' ? { kind: 'done', text: doneText(o.at) } : o.kind === 'already' ? { kind: 'already' } : { kind: o.level, text: o.text }
-    if (outcome === 'kept') {
-      setNotice(shown)
-      return
-    }
-    const text = shown.kind === 'already' ? 'この報告は、先に確認済みになっています。確認済みにしていません。' : shown.text
-    setSideNotice({ kind: shown.kind === 'error' ? 'error' : 'warning', text: `${text}${gone}` })
-  }
+  const { notice, listNotice: sideNotice, clearNotices, readOnly, openConfirm, followUp, rereadRef, windows } = useReportWindows({
+    patient,
+    accessReason,
+    table,
+    detail,
+    openReportId,
+    reload,
+    canConfirm,
+    followUps,
+    visit: null,
+    onReviewed,
+  })
 
   const heading = (
     <h2>
       検査結果　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
     </h2>
   )
+  // 窓は、読み直しの間（報告の表示が消える間）も作り直さないよう、どの状態でも同じ場所に描く
   if (table.kind === 'loading')
     return (
-      <div className={styles.root}>
-        {heading}
-        <p className={styles.muted}>検査結果を読み込んでいます…</p>
-      </div>
+      <>
+        <div className={styles.root}>
+          {heading}
+          <p className={styles.muted}>検査結果を読み込んでいます…</p>
+        </div>
+        {windows}
+      </>
     )
+  const reread = (
+    <div>
+      <Button ref={rereadRef} onClick={() => void reload(null)}>
+        読み直す
+      </Button>
+    </div>
+  )
   if (table.kind === 'error')
     return (
-      <div className={styles.root}>
-        {heading}
-        {sideNotice !== null && <Notice kind={sideNotice.kind}>{sideNotice.text}</Notice>}
-        <Notice kind="error">{table.text}</Notice>
-        <Button onClick={() => void reload(null)}>読み直す</Button>
-      </div>
+      <>
+        <div className={styles.root}>
+          {heading}
+          {sideNotice !== null && <Notice kind={sideNotice.kind}>{sideNotice.text}</Notice>}
+          <Notice kind="error">{table.text}</Notice>
+          {reread}
+        </div>
+        {windows}
+      </>
     )
   const reports = [...table.table.reports].sort((a, b) => a.collectedOn.localeCompare(b.collectedOn))
   if (reports.length === 0)
     return (
-      <div className={styles.root}>
-        {heading}
-        {sideNotice !== null && <Notice kind={sideNotice.kind}>{sideNotice.text}</Notice>}
-        <p className={styles.muted}>この患者の検査結果はありません。</p>
-      </div>
+      <>
+        <div className={styles.root}>
+          {heading}
+          {sideNotice !== null && <Notice kind={sideNotice.kind}>{sideNotice.text}</Notice>}
+          <p className={styles.muted}>この患者の検査結果はありません。</p>
+          {reread}
+        </div>
+        {windows}
+      </>
     )
   return (
+    <>
     <div className={styles.root}>
       <div className={styles.toolbar}>
         {heading}
@@ -133,11 +126,11 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
         <span className={styles.spacer} />
         <span className={styles.muted}>{formatTime(table.at.toISOString())} 時点</span>
         <Button
+          ref={rereadRef}
           variant="quiet"
           onClick={() => {
             // 読み直したら、前の確認の知らせを残さない（どの報告の知らせか分からなくなる。PR #874 の動作確認の推奨）
-            setNotice(null)
-            setSideNotice(null)
+            clearNotices()
             void reload(openReportId)
           }}
         >
@@ -156,8 +149,7 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
                       type="button"
                       className={styles.colButton}
                       onClick={() => {
-                        setNotice(null)
-                        setSideNotice(null)
+                        clearNotices()
                         void openReport(r.reportId)
                       }}
                     >
@@ -198,13 +190,19 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
           {detail.kind === 'loading' && <p className={styles.muted}>検査結果を読み込んでいます…</p>}
           {detail.kind === 'error' && <Notice kind="error">{detail.text}</Notice>}
           {detail.kind === 'ok' && (
-            <ReportView detail={detail.detail} canConfirm={canConfirm && !readOnly} onConfirm={() => setConfirming(true)} notice={notice} />
+            <ReportView
+              detail={detail.detail}
+              canConfirm={canConfirm && !readOnly}
+              onConfirm={openConfirm}
+              notice={notice}
+              followUp={followUp}
+              onCheckLink={onCheckLink !== undefined ? () => onCheckLink(detail.detail.reportId) : undefined}
+            />
           )}
         </div>
       </div>
-      {confirming && detail.kind === 'ok' && (
-        <ConfirmDialog patient={patient} detail={detail.detail} onCancel={() => setConfirming(false)} onDone={(o) => void onDone(o)} />
-      )}
     </div>
+    {windows}
+    </>
   )
 }

@@ -597,7 +597,7 @@ public sealed class Issue246BillingLinkAcceptanceTests : BillingLinkTestBase
         var sent = StateOf(JsonNode.Parse(text)!);
         Assert.Equal("unknown", Status(sent));
         Assert.Equal("adapter_fault", (string)sent["lastAttempt"]!["unknownCause"]!);
-        Assert.DoesNotContain("99006", text, StringComparison.Ordinal);
+        IdentifierNoise.AssertNumberNotShown("99006", text); // 時刻の小数部（.499006 など）や ID の数字の並びを除いて照らす（#705・#714）
         Assert.DoesNotContain("Exception", text, StringComparison.Ordinal);
         Assert.DoesNotContain("   at ", text, StringComparison.Ordinal);
         AssertNoWordInLogs("99006");

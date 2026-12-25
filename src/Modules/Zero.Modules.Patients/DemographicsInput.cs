@@ -117,6 +117,18 @@ internal static partial class DemographicsInput
         return false;
     }
 
+    /// <summary>
+    /// 保存の形の文字か（取り込みが、画面から入る値と同じ形だけを受けるための確かめ。書き直さず、違えば拒む）：前後の半角・全角の空白を除いた1文字以上で、
+    /// 空白の文字だけでなく、共通の拒否（<see cref="HasForbiddenCharacters"/>）に当たらず、<paramref name="max"/> 文字（スカラー値）以内。
+    /// 画面からの入口（BackgroundInput.Optional）と同じ決まり。
+    /// </summary>
+    public static bool IsStoredText(string text, int max) =>
+        !string.IsNullOrWhiteSpace(text) && text.Trim(' ', '　') == text && !HasForbiddenCharacters(text) && Length(text) <= max;
+
+    /// <summary>保存の形の理由か：<see cref="NormalizeReason"/> を通した後の形（500文字まで。改行は許すが、前後の空白と改行はない）。</summary>
+    public static bool IsStoredReason(string text) =>
+        !string.IsNullOrWhiteSpace(text) && text.Trim(' ', '　', '\n', '\r') == text && !HasForbiddenCharacters(text, allowNewline: true) && Length(text) <= 500;
+
     private static int Length(string text) => text.EnumerateRunes().Count();
 
     /// <summary>前後の空白を除き、続く空白（半角・全角）を全角の空白1つにまとめる。</summary>

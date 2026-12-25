@@ -243,12 +243,22 @@ public abstract class Issue949FollowUpExportTestBase : TenantExportTestBase
     protected async Task RelinkAsync(Ground g, string reportId, string patientId)
     {
         var next = (int)await CountAsync(Root.Database, "SELECT count(*) FROM orders.lab_result_link WHERE report_id = @r", ("r", Guid.Parse(reportId))) + 1;
-        await OkJsonAsync(await g.Clerk.PostAsync($"/api/lab-reports/{reportId}/links", new JsonObject
+        var body = new JsonObject
         {
             ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId,
             ["expectedDemographicsVersionId"] = (string)(await OpenAsync(g.Clerk, patientId))["demographicsVersion"]!["versionId"]!,
             ["expectedLinkNo"] = next, ["labOrderId"] = null, ["reviewerStaffId"] = g.S.Setup.PhysicianStaff.StaffId.ToString(), ["reason"] = "検査会社に確かめた（試験）",
-        }));
+        };
+        var first = await g.Clerk.PostAsync($"/api/lab-reports/{reportId}/links", body.DeepClone());
+        if (!await Issue733LabExportTests.IsSameSpecimenConflictAsync(first))
+        {
+            await OkJsonAsync(first);
+            return;
+        }
+
+        // 同じ検体と見なせる別の報告の取消を知らせずに 409 になった（#1133）。画面と同じに並べを読み直し、取消の ID を付けて送り直す
+        body["sameSpecimenUnlinkIds"] = await Issue733LabExportTests.SameSpecimenUnlinkIdsAsync(g.Clerk, reportId, patientId);
+        await OkJsonAsync(await g.Clerk.PostAsync($"/api/lab-reports/{reportId}/links", body));
     }
 
     // ---- 対応（#536 の API。lab-result-followups.md 6節・7.5） ----

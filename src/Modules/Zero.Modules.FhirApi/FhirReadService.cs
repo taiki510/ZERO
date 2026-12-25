@@ -10,6 +10,7 @@ using Zero.Kernel.Identifiers;
 using Zero.Kernel.Tenancy;
 using Zero.Modules.Access;
 using Zero.Modules.Audit;
+using Zero.Modules.Orders;
 using Zero.Modules.Patients;
 using Zero.Modules.Reception;
 
@@ -61,7 +62,7 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
                 : Single(request, new EntryResult(200, FhirConversion.Capability(), 0));
         }
 
-        var results = await ExecuteAsync(client, [request], currentTenant, staff, cancellationToken);
+        var results = await ExecuteAsync(client, [request], batch: false, currentTenant, staff, cancellationToken);
         return Single(request, results?[0] ?? Failure(503, "transient", TransientMessage));
     }
 
@@ -98,7 +99,7 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
             return BatchFailure(entries, started, 422, "too-costly", $"束の entry が {MaxBatchEntries} 個を超えます。束を分けてください（切り詰めて読むことはしません）。");
         }
 
-        var results = await ExecuteAsync(client, entries, currentTenant, staff, cancellationToken);
+        var results = await ExecuteAsync(client, entries, batch: true, currentTenant, staff, cancellationToken);
         if (results is null)
         {
             return BatchFailure(entries, started, 503, "transient", TransientMessage);
@@ -112,7 +113,8 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
     /// 1件の読みと束の共通の処理（fhir-read-batch.md 6.3節の3〜8）。entry ごとの結果を要求の並びで返す。
     /// 時間切れ・DB の失敗・監査が書けないときは null（呼ぶ側が 503 にする。成功の監査は残らない。ADR-0012）。呼んだ側の取り消しには従う（例外）。
     /// </summary>
-    private async Task<EntryResult[]?> ExecuteAsync(FhirClient client, IReadOnlyList<FhirReadRequest> requests, TenantId currentTenant, StaffId staff, CancellationToken cancellationToken)
+    private async Task<EntryResult[]?> ExecuteAsync(
+        FhirClient client, IReadOnlyList<FhirReadRequest> requests, bool batch, TenantId currentTenant, StaffId staff, CancellationToken cancellationToken)
     {
         var results = new EntryResult?[requests.Count];
         var queries = new FhirQuery?[requests.Count];
@@ -128,6 +130,11 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
             else if (query.Kind == FhirQueryKind.Metadata)
             {
                 results[i] = Failure(400, "invalid", "機能の宣言（metadata）は束の entry にできません。");
+            }
+            else if (batch && query.Kind == FhirQueryKind.PatientCount)
+            {
+                // 束は「患者ごとの読みを並べたもの」。患者を1人に絞らない件数の検索は、1件の読みだけで受ける（care-enrollment.md 5節、ADR-0062）。
+                results[i] = Failure(400, "invalid", "件数だけの患者の検索は束の entry にできません。");
             }
             else
             {
@@ -258,7 +265,7 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
     }
 
     /// <summary>
-    /// 許した entry を、1つのトランザクションで、種類ごと（予定・受診は範囲ごと）にまとめて読む（fhir-read-batch.md 6.2節）。
+    /// 許した entry を、1つのトランザクションで、種類ごと（予定・受診・検査は範囲ごと）にまとめて読む（fhir-read-batch.md 6.2節）。
     /// 成功・失敗の監査は、読んだ後・コミットの直前に、entry の並びの順でまとめて積む（7節。ADR-0012 決定1）。監査が書けなければ例外で、何も返さない。
     /// </summary>
     private static async System.Threading.Tasks.Task ReadCoreAsync(IServiceProvider services, IUnitOfWork unitOfWork, FhirQuery?[] queries, EntryResult?[] results, CancellationToken ct)
@@ -275,8 +282,11 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
         var readIds = queries.Where(q => q is { Kind: FhirQueryKind.PatientRead }).Select(q => q!.Patient!.Value).Distinct().ToList();
         var byId = readIds.Count == 0 ? new Dictionary<PatientId, PatientStandardIdentity>() : await patients.GetIdentitiesAsync(readIds, ct);
 
-        // 予定・受診の検索：患者のいる・いないを決め、いる患者を範囲（from・to の組）ごとに読む。最も広い範囲でまとめて読まない（6.2節・H11）。
-        var scopedIds = queries.Where(q => q is { Kind: FhirQueryKind.AppointmentSearch or FhirQueryKind.EncounterSearch }).Select(q => q!.Patient!.Value).Distinct().ToList();
+        // 予定・受診・検査の検索：患者のいる・いないを決め、いる患者を範囲（from・to の組）ごとに読む。最も広い範囲でまとめて読まない（6.2節・H11）。
+        var scopedIds = queries.Where(q => q is
+        {
+            Kind: FhirQueryKind.AppointmentSearch or FhirQueryKind.EncounterSearch or FhirQueryKind.ServiceRequestSearch or FhirQueryKind.DiagnosticReportSearch,
+        }).Select(q => q!.Patient!.Value).Distinct().ToList();
         var existing = scopedIds.Count == 0 ? new HashSet<PatientId>() : await patients.ExistingAsync(scopedIds, ct);
         var appointments = new Dictionary<(DateOnly? From, DateOnly? To), IReadOnlyDictionary<PatientId, IReadOnlyList<AppointmentSnapshot>>>();
         var encounters = new Dictionary<(DateOnly? From, DateOnly? To), IReadOnlyDictionary<PatientId, IReadOnlyList<EncounterSummary>>>();
@@ -290,6 +300,21 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
         {
             encounters[group.Key] = await services.GetRequiredService<IStandardApiEncounterReads>()
                 .ListForPatientsAsync(group.Select(q => q!.Patient!.Value).Distinct().ToList(), group.Key.From, group.Key.To, MaxResults + 1, ct);
+        }
+
+        // 検査の指示と、結果の有無（docs/specs/missed-lab-follow-up.md 4.2節）。指示は、絞る日付の種類（確定した日・検査の日）でも分ける。
+        var labOrders = new Dictionary<(StandardLabOrderPeriod Period, DateOnly? From, DateOnly? To), IReadOnlyDictionary<PatientId, IReadOnlyList<StandardLabOrder>>>();
+        var labReports = new Dictionary<(DateOnly? From, DateOnly? To), IReadOnlyDictionary<PatientId, IReadOnlyList<StandardLabReport>>>();
+        foreach (var group in queries.Where(q => q is { Kind: FhirQueryKind.ServiceRequestSearch } && existing.Contains(q.Patient!.Value)).GroupBy(q => (q!.OrderPeriod, q.From, q.To)))
+        {
+            labOrders[group.Key] = await services.GetRequiredService<IStandardApiLabReads>()
+                .ListOrdersForPatientsAsync(group.Select(q => q!.Patient!.Value).Distinct().ToList(), group.Key.OrderPeriod, group.Key.From, group.Key.To, MaxResults + 1, ct);
+        }
+
+        foreach (var group in queries.Where(q => q is { Kind: FhirQueryKind.DiagnosticReportSearch } && existing.Contains(q.Patient!.Value)).GroupBy(q => (q!.From, q.To)))
+        {
+            labReports[group.Key] = await services.GetRequiredService<IStandardApiLabReads>()
+                .ListReportsForPatientsAsync(group.Select(q => q!.Patient!.Value).Distinct().ToList(), group.Key.From, group.Key.To, MaxResults + 1, ct);
         }
 
         // 担当医の表示名は、束の全体でまとめて1回引く。
@@ -335,6 +360,13 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
 
                     break;
 
+                case FhirQueryKind.PatientCount:
+                    // 監査には、検索の値も件数も患者も入れない（care-enrollment.md 5節）。応答は件数だけで、リソースは返さない（ログの件数は、返したリソースの数の 0）。
+                    var total = await patients.CountAsync(query.Reading, query.BirthDate, ct);
+                    audits[i] = new AuditEvent(AuditAction.FhirPatientCounted, AuditOutcome.Succeeded);
+                    results[i] = new EntryResult(200, FhirConversion.CountOnly(total), 0);
+                    break;
+
                 default:
                 {
                     var patient = query.Patient!.Value;
@@ -348,7 +380,19 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
                     var action = AuditActionOf(query.Kind);
                     List<Resource> resources;
                     int count;
-                    if (query.Kind == FhirQueryKind.AppointmentSearch)
+                    if (query.Kind == FhirQueryKind.ServiceRequestSearch)
+                    {
+                        var rows = labOrders[(query.OrderPeriod, query.From, query.To)].TryGetValue(patient, out var list) ? list : [];
+                        count = rows.Count;
+                        resources = count > MaxResults ? [] : rows.Select(FhirConversion.ToServiceRequest).Cast<Resource>().ToList();
+                    }
+                    else if (query.Kind == FhirQueryKind.DiagnosticReportSearch)
+                    {
+                        var rows = labReports[(query.From, query.To)].TryGetValue(patient, out var list) ? list : [];
+                        count = rows.Count;
+                        resources = count > MaxResults ? [] : rows.Select(FhirConversion.ToDiagnosticReport).Cast<Resource>().ToList();
+                    }
+                    else if (query.Kind == FhirQueryKind.AppointmentSearch)
                     {
                         var rows = appointments[(query.From, query.To)].TryGetValue(patient, out var list) ? list : [];
                         count = rows.Count;
@@ -408,8 +452,13 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
     {
         FhirQueryKind.PatientRead => AuditAction.FhirPatientRead,
         FhirQueryKind.PatientByNumber => AuditAction.FhirPatientSearched,
+        FhirQueryKind.PatientCount => AuditAction.FhirPatientCounted,
         FhirQueryKind.AppointmentSearch => AuditAction.FhirAppointmentsSearched,
-        _ => AuditAction.FhirEncountersSearched,
+        FhirQueryKind.EncounterSearch => AuditAction.FhirEncountersSearched,
+        FhirQueryKind.ServiceRequestSearch => AuditAction.FhirServiceRequestsSearched,
+        FhirQueryKind.DiagnosticReportSearch => AuditAction.FhirDiagnosticReportsSearched,
+        // 知らない種類を別の種類として記録しない（足し忘れに気づけるように止める。missed-lab-follow-up.md 4.3節）。
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
     };
 
     private static EntryResult Failure(int status, string issueCode, string message) => new(status, FhirConversion.Outcome(issueCode, message), 0);
@@ -441,8 +490,11 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
         var patients = CountKind(entries, "Patient");
         var appointments = CountKind(entries, "Appointment");
         var encounters = CountKind(entries, "Encounter");
+        var labOrders = CountKind(entries, "ServiceRequest");
+        var labReports = CountKind(entries, "DiagnosticReport");
+        var others = total - patients - appointments - encounters - labOrders - labReports;
         var elapsed = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        LogBatch(logger, total, patients, appointments, encounters, total - patients - appointments - encounters, entryStatuses, status, elapsed);
+        LogBatch(logger, total, patients, appointments, encounters, labOrders, labReports, others, entryStatuses, status, elapsed);
     }
 
     private static int CountKind(IReadOnlyList<FhirReadRequest> entries, string resourceType) =>
@@ -454,7 +506,7 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
 
     /// <summary>ログに出すリソースの種類（知らない値はそのまま出さない）。</summary>
     private static string Safe(string? resourceType) =>
-        resourceType is "metadata" or "Patient" or "Appointment" or "Encounter" ? resourceType : "other";
+        resourceType is "metadata" or "Patient" or "Appointment" or "Encounter" or "ServiceRequest" or "DiagnosticReport" ? resourceType : "other";
 
     // アプリのログには、リソースの種類・状態コード・件数だけを出す（要求の引数・患者番号・ID は出さない。6.6節）。相関IDはログの仕組みが付ける。
     [LoggerMessage(EventId = 9302, Level = LogLevel.Error, Message = "標準 API の読みの拒否を記録できませんでした：{DeniedCount} 件")]
@@ -465,8 +517,8 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
 
     // 束1回につき1行（fhir-read-batch.md 6.4節）。entry ごとの行は出さない。
     [LoggerMessage(EventId = 9303, Level = LogLevel.Information,
-        Message = "標準 API の読みの束：{EntryCount} 個（Patient {PatientCount}・Appointment {AppointmentCount}・Encounter {EncounterCount}・その他 {OtherCount}）→ {StatusCode}、entry の状態 {EntryStatuses}、{ElapsedMs} ms")]
-    private static partial void LogBatch(ILogger logger, int entryCount, int patientCount, int appointmentCount, int encounterCount, int otherCount,
+        Message = "標準 API の読みの束：{EntryCount} 個（Patient {PatientCount}・Appointment {AppointmentCount}・Encounter {EncounterCount}・ServiceRequest {LabOrderCount}・DiagnosticReport {LabReportCount}・その他 {OtherCount}）→ {StatusCode}、entry の状態 {EntryStatuses}、{ElapsedMs} ms")]
+    private static partial void LogBatch(ILogger logger, int entryCount, int patientCount, int appointmentCount, int encounterCount, int labOrderCount, int labReportCount, int otherCount,
         string entryStatuses, int statusCode, long elapsedMs);
 }
 

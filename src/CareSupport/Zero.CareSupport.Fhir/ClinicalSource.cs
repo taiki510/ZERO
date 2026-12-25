@@ -5,7 +5,8 @@ namespace Zero.CareSupport.Fhir;
 /// <summary>
 /// 連携元の口（docs/specs/care-followup.md 4.2節、ADR-0027）。診療支援層が本体（または既存の電子カルテ）から読むものは、この口だけを通す。
 /// FHIR R4 の検索に対応する読み方だけを持つ：患者を鍵で引く（Patient?identifier=）、患者の予定（Appointment?patient=&amp;date=ge）、
-/// 患者の受診（Encounter?patient=&amp;date=ge）。病名・検査値・処方・観察は口に持たない（読めなければ抽出の条件に紛れ込まない。F-23）。
+/// 患者の受診（Encounter?patient=&amp;date=ge）、患者の検査の指示と結果の有無（ServiceRequest・DiagnosticReport。ADR-0060、docs/specs/missed-lab-follow-up.md 4.4）。
+/// 病名・検査の値・検査の名前・処方・観察は口に持たない（読めなければ抽出の条件に紛れ込まない。F-23）。
 /// 連携元そのものが読めない（接続できない、時間切れ、応答の形が不正）ときは <see cref="ClinicalSourceUnavailableException"/> を出す。
 /// 1人の患者の記録の形が正しくないときは、<see cref="FindPatientAsync"/> は <see cref="SourceState.Malformed"/> を返し、
 /// 予定・受診の読みは <see cref="ClinicalSourceRecordMalformedException"/> を出す（抽出はその登録だけを読めないとする。6.1 の3）。
@@ -15,6 +16,13 @@ public interface IClinicalSource
 {
     /// <summary>患者を鍵で引く。一致が0件・2件以上なら、それぞれの状態で返す（例外にしない）。</summary>
     Task<SourcePatientLookup> FindPatientAsync(SourcePatientKey key, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 読み（空白を除いた全体が同じ）・生年月日が同じ患者の数（docs/specs/care-enrollment.md 4・5節、ADR-0062）。両方を渡すと両方に当たる数。
+    /// 数だけを返し、誰かは返さない（患者の一覧を返す口は足さない）。引いた本人も数に入る（除くのは呼ぶ側。<see cref="SimilarPatientRules"/>）。
+    /// どちらも渡さなければ例外。読めない・読みを数えられる形にできないときは <see cref="ClinicalSourceUnavailableException"/>（0 と返さない）。
+    /// </summary>
+    Task<int> CountSimilarPatientsAsync(string? kana, DateOnly? birthDate, CancellationToken cancellationToken);
 
     /// <summary>患者の予定のうち、開始が <paramref name="since"/>（日本時間の日付）以後のもの。</summary>
     Task<IReadOnlyList<AppointmentFact>> ReadAppointmentsAsync(SourcePatientHandle patient, DateOnly since, CancellationToken cancellationToken);
@@ -35,6 +43,25 @@ public interface IClinicalSource
     /// 連携元そのものが読めなければ <see cref="ClinicalSourceUnavailableException"/>（読めた分も返さない）。
     /// </summary>
     Task<IReadOnlyList<SourcePatientHistory>> ReadHistoriesAsync(IReadOnlyList<SourcePatientHandle> patients, DateOnly since, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 患者の検査の指示と、結果の有無をまとめて読む（missed-lab-follow-up.md 4.4）。<paramref name="patients"/> と同じ長さ・同じ並びで返し、各結果は答えた患者（Patient）を持つ。
+    /// 2段で読む：先に指示（確定した日か検査の日が <paramref name="since"/> 以後）、後に報告（生きている指示が1つでもある患者だけ。採取日が、<paramref name="since"/> と
+    /// その患者の生きている指示の最も早い確定日の、早いほう以後）。間に結果が結び付いたときに「結果がある」と読める側へ倒すため。
+    /// 呼ぶのは、検査漏れの条件を使っていて、連携元の状態が「読める」、本人の照らしに合う患者だけ（使わない情報を読まない）。
+    /// 1人の記録の形の崩れは <see cref="SourceLabHistory.Malformed"/>。連携元が読めない・別の患者の指示や報告が混ざっていれば <see cref="ClinicalSourceUnavailableException"/>。
+    /// </summary>
+    Task<IReadOnlyList<SourceLabHistory>> ReadLabHistoriesAsync(IReadOnlyList<SourcePatientHandle> patients, DateOnly since, CancellationToken cancellationToken);
+}
+
+/// <summary>検査の指示と結果の読みの結果1つ。どの患者に答えたか（<see cref="Patient"/>）を持つ（HZ-208 と同じ照らし）。</summary>
+public abstract record SourceLabHistory(SourcePatientHandle Patient)
+{
+    /// <summary>読めた。<paramref name="Reports"/> は、生きている指示がなく報告を読まなかったときは null（「0件」と分ける）。</summary>
+    public sealed record Read(SourcePatientHandle Patient, IReadOnlyList<LabOrderFact> Orders, IReadOnlyList<LabReportFact>? Reports) : SourceLabHistory(Patient);
+
+    /// <summary>この患者の検査の指示・報告の記録の形が崩れている（この登録だけを読めないとする）。</summary>
+    public sealed record Malformed(SourcePatientHandle Patient) : SourceLabHistory(Patient);
 }
 
 /// <summary>束の患者の引きの結果1つ。どの鍵に答えたか（<see cref="Key"/>）を持つ（位置だけで対応させない。fhir-read-batch.md 8.4節、HZ-208）。</summary>
@@ -103,7 +130,7 @@ public sealed class ClinicalSourceUnavailableException : ClinicalSourceReadExcep
 }
 
 /// <summary>
-/// 連携元は読めたが、1人の患者の記録（Patient・Appointment・Encounter）の形が正しくない（論理IDがない、参照の値が鍵の形に合わない、状態が読めない）。
+/// 連携元は読めたが、1人の患者の記録（Patient・Appointment・Encounter・ServiceRequest・DiagnosticReport）の形が正しくない（論理IDがない、参照の値が鍵の形に合わない、状態が読めない）。
 /// 抽出はその登録だけを <see cref="SourceState.Malformed"/>（読めない）として数え、ほかの患者の判定は続ける（6.1 の3）。
 /// 1件の崩れで医療機関の抽出全体を止めると、関係のない患者も拾われなくなるため（#335 のコードレビュー必須1）。
 /// 文には入力の値を入れない。

@@ -152,6 +152,26 @@ export function fetchPreinterviews(encounterId: string, patientId: PatientId, ac
   })
 }
 
+/** 1つの予診のすべての版（版の番号の順。取消した予診は、すべての版に取消の印を付ける）。引用の［元の記録を開く］で読む（record-quotations.md 14.7）。 */
+export function fetchPreinterviewVersions(
+  preinterviewId: string,
+  encounterId: string,
+  patientId: PatientId,
+  accessReason: string | null,
+): Promise<ApiResult<{ readonly patientId: string; readonly preinterviewId: string; readonly versions: readonly PreinterviewRow[] }>> {
+  const params = new URLSearchParams({ patientId, encounterId })
+  if (accessReason !== null) params.set('accessReason', accessReason)
+  return call('GET', `/api/preinterviews/${encodeURIComponent(preinterviewId)}/versions?${params.toString()}`, (v) => {
+    const r = rec(v)
+    const id = str(r.preinterviewId, '予診ID')
+    return {
+      patientId: str(r.patientId, '患者ID'),
+      preinterviewId: id,
+      versions: list(r.versions).map((x) => parsePreinterviewRow({ ...rec(x), preinterviewId: id, voiding: r.voiding })),
+    }
+  })
+}
+
 /** 使っている測定の項目（表示の順）。 */
 export function fetchMeasurementItems(): Promise<ApiResult<readonly MeasurementItem[]>> {
   return call('GET', '/api/measurement-items', (v) =>

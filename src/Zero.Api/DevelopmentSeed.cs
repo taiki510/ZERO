@@ -143,13 +143,15 @@ internal static class DevelopmentSeed
         var facilityProfileAdded = await AccessModule.SeedDevelopmentFacilityProfileAsync(owner, tenant, adminStaff, cancellationToken);
         // 検査結果への対応の種類（lab-result-followups.md 5.1、#536）：同じ符号がなければ架空の3つを入れる。
         var followUpKindsAdded = await Zero.Modules.Orders.OrdersModule.SeedDevelopmentFollowUpKindsAsync(owner, tenant, adminStaff, cancellationToken);
+        // 架空の記録のひな形（record-templates.md、#547）：同じ使う場所と名前がなければ入れる。
+        var templatesAdded = await Zero.Modules.Records.RecordsModule.SeedDevelopmentRecordTemplatesAsync(owner, tenant, adminStaff, cancellationToken);
 
         // 患者：生成器（Zero.SyntheticData）が、患者の登録の公開の口（IPatientRegistrar）経由で入れる（#91。synthetic-patients.md 5.3節）。
         // 同じ種からは同じ識別子になるので、2回目以降は既存の患者が返り、増えない。
         var generator = await EnsureGeneratorAsync(owner, tenant, cancellationToken);
         var patients = await SyntheticData.SyntheticPatients.RunAsync(appConnection, tenant, generator.User, generator.Staff, PatientSeed, PatientCount, cancellationToken);
 
-        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0 && followUpKindsAdded == 0 && !facilityProfileAdded && patients.Registered == 0 && patients.BackgroundWritten == 0)
+        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0 && followUpKindsAdded == 0 && templatesAdded == 0 &&!facilityProfileAdded && patients.Registered == 0 && patients.BackgroundWritten == 0)
         {
             await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");
             return 0;
@@ -158,7 +160,7 @@ internal static class DevelopmentSeed
         await output.WriteLineAsync(
             $"架空のデータを入れました：医療機関 {TenantCodeText}、利用者 {string.Join("・", Users.Select(u => u.LoginId))}" +
             $"（ほかに医師B {string.Join("・", CaseUsers.Select(u => u.LoginId))}）、" +
-            $"診療科 {string.Join("・", ReceptionModule.DevelopmentDepartments.Select(d => d.Name))}、架空の医薬品・用法のマスタ、架空の医療機関の届け出た情報、" +
+            $"診療科 {string.Join("・", ReceptionModule.DevelopmentDepartments.Select(d => d.Name))}、架空の医薬品・用法のマスタ、架空の医療機関の届け出た情報、架空の記録のテンプレート、" +
             $"架空の患者 {patients.Registered + patients.AlreadyRegistered} 人（保険 {patients.InsurancesRecorded + patients.InsurancesAlready} 件、" +
             $"アレルギー {patients.AllergiesCreated + patients.AllergiesAlready} 件。登録した職員は「{GeneratorDisplayName}」）。");
         if (patients.Skipped > 0)
@@ -170,8 +172,8 @@ internal static class DevelopmentSeed
     }
 
     /// <summary>
-    /// 生成器の登録者「架空 データ生成」（<see cref="GeneratorLoginId"/>、医事職員）を、なければ作り、利用者IDと職員IDを返す
-    /// （synthetic-patients.md 3.2節）。パスワードと2つ目の要素の鍵はその都度作る乱数で、どこにも出さない（誰もログインできない職員）。
+    /// 生成器の登録者「架空 データ生成」（<see cref="GeneratorLoginId"/>、医事職員と看護師）を、なければ作り、利用者IDと職員IDを返す
+    /// （synthetic-patients.md 3.2節）。登録・保険は医事職員、アレルギーは看護師の操作で、どちらの行も書き出し・取り込みの時点の職種の確かめを通る（tenant-export.md 30.7、#609）。パスワードと2つ目の要素の鍵はその都度作る乱数で、どこにも出さない（誰もログインできない職員）。
     /// 本番の構成で呼ばせない確かめ（<see cref="EnsureAllowed"/>）は、呼ぶ側が先に通す。
     /// </summary>
     internal static async Task<(UserId User, StaffId Staff)> EnsureGeneratorAsync(string owner, TenantId tenant, CancellationToken cancellationToken)
@@ -183,7 +185,7 @@ internal static class DevelopmentSeed
 
         var password = "Kakuu-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
         var secret = System.Security.Cryptography.RandomNumberGenerator.GetBytes(SecondFactorSecret().Length);
-        await AccessModule.CreateDevelopmentUserAsync(owner, tenant, GeneratorLoginId, GeneratorDisplayName, password, [StaffRole.Clerk], secret, cancellationToken);
+        await AccessModule.CreateDevelopmentUserAsync(owner, tenant, GeneratorLoginId, GeneratorDisplayName, password, [StaffRole.Clerk, StaffRole.Nurse], secret, cancellationToken);
         return await AccessModule.FindUserAndStaffByLoginIdAsync(owner, tenant, GeneratorLoginId, cancellationToken)
                ?? throw new InvalidOperationException("作ったはずの生成器の登録者が見つかりません。");
     }

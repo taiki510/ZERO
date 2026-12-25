@@ -139,6 +139,7 @@ public static class OrdersModule
         services.AddScoped<IEncounterLabOrdersForBilling, LabOrdersForBilling>();
         // 検査結果の取り込みと照合（#533、docs/specs/lab-results-import.md）。
         services.AddScoped<LabResultStore>();
+        services.AddScoped<IStandardApiLabReads, StandardApiLabReads>(); // 標準 API の検査の指示と結果の有無の読み（#562、missed-lab-follow-up.md 4.1。使うのは FhirApi だけ）
         services.AddScoped<IPatientTimelineSource, LabReportTimelineSource>(); // 検査結果（#534、lab-results-review.md 6.8）
         // Orders の設定（目立たせる日数。lab-results-review.md 5.6。次回の目安の「過ぎた」の日数。next-visit-guide.md 6.8 の4）。
         // Access の仮の置き場所 /api/settings が Kernel の口を通して使う。
@@ -149,6 +150,8 @@ public static class OrdersModule
         // 記録の確定の口は上の OrderDraftsOfEncounter がまとめて返す。
         services.AddScoped<NutritionRequestStore>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<NutritionRequestStore>());
+        services.AddScoped<IPatientTimelineSource, NutritionRequestTimelineSource>(); // 時系列の依頼の行（#752、7.7節）
+        services.AddScoped<IQuotableLabValues, QuotableLabValues>(); // O欄への引用（#535、record-quotations.md 4.2）
         services.AddScoped<INutritionRequestLinks, NutritionRequestLinks>(); // 栄養指導の記録の結び付け（#538、nutrition-records.md 4.2）
         services.AddScoped<IEncounterOpenWork, OrdersOpenWork>(); // 受付に残る指示の種類と件数（#545、reception-list-remaining.md 4.4・5.2）
         // 次回の目安（#539、docs/specs/next-visit-guide.md）：受付の取消の口（今の版が「記録」の目安がある。6.4節）。受付一覧の要約は上の OrderStatesOfEncounter がまとめて返す。

@@ -27,6 +27,8 @@ table.list td .st .mark { padding: 0 var(--zero-space-1); }
 table.list td .st .mark.muted { border-color: transparent; color: var(--zero-color-text-muted); }
 
 /* ---------- 選んだ行の帯の下の行（14.6）：左に戻しの事実、右に押せない理由 ---------- */
+.selected-bar .top { display: flex; gap: var(--zero-space-5); align-items: flex-start; }
+.selected-bar .top .who { flex: 1; min-width: 0; }
 .selected-bar .hint-line { display: flex; gap: var(--zero-space-3); align-items: center; font-size: var(--zero-font-size-sub); min-height: calc(var(--zero-space-5) + var(--zero-space-1)); }
 .selected-bar .hint-line .spacer { flex: 1; }
 .selected-bar .hint-line .why { color: var(--zero-color-text-muted); }

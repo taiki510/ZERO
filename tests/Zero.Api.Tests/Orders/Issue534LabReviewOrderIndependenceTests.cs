@@ -61,7 +61,8 @@ public sealed class Issue534LabReviewOrderIndependenceTests : Issue534LabReviewT
                         var person = random.Next(2) + 1;
                         await ImportOkAsync(v.S.Clerk, Batch(TwoItems(v.C, acc, person, collected: y, reported: y, viaOrder: false)));
                         var id = await ReportIdAsync(v.C, acc);
-                        AssertSuccess(await LinkNoOrderAsync(v.C, id, person == 1 ? v.C.P1 : v.C.P2));
+                        var owner = person == 1 ? v.C.P1 : v.C.P2;
+                        AssertSuccess(await LinkSeeingUnlinksAsync(v.S.Clerk, id, owner, await DemographicsVersionOfAsync(v.S.Clerk, owner), reviewer: v.S.PhysicianStaff.StaffId));
                         reports.Add((acc, id, person));
                         filePerson[acc] = person;
                         break;
@@ -97,7 +98,7 @@ public sealed class Issue534LabReviewOrderIndependenceTests : Issue534LabReviewT
                         var next = (int)await CountAsync("SELECT count(*) FROM orders.lab_result_link WHERE report_id = @r", ("r", Guid.Parse(pick.ReportId))) + 1;
                         var person = random.Next(2) + 1;
                         var patient = person == 1 ? v.C.P1 : v.C.P2;
-                        AssertSuccess(await LinkAsync(v.S.Clerk, pick.ReportId, patient, await DemographicsVersionOfAsync(v.S.Clerk, patient), next, null,
+                        AssertSuccess(await LinkSeeingUnlinksAsync(v.S.Clerk, pick.ReportId, patient, await DemographicsVersionOfAsync(v.S.Clerk, patient), next, null,
                             random.Next(2) == 0 ? v.DoctorAId : v.DoctorBStaff.StaffId, reason: person == pick.Person ? null : "検査会社に確かめた"));
                         var i = reports.IndexOf(pick);
                         reports[i] = (pick.Accession, pick.ReportId, person);

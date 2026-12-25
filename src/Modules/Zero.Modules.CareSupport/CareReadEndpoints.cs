@@ -32,6 +32,7 @@ internal static class CareReadEndpoints
 
         var c1Source = sources.GetValueOrDefault(CareSettingKeys.OverdueDays, CareSettingSource.Default);
         var c2Source = sources.GetValueOrDefault(CareSettingKeys.SinceLastVisitDays, CareSettingSource.Default);
+        var c3Source = sources.GetValueOrDefault(CareSettingKeys.LabOverdueDays, CareSettingSource.Default);
         const string Unreadable = "設定が読めないため、いまは使っていない";
         var conditions = new object[]
         {
@@ -55,6 +56,16 @@ internal static class CareReadEndpoints
                 text = settings.SinceLastVisitDays is { } d2 ? $"最後の受診から{d2}日以上たち、先の予定がない（{ExtractionRules.LookbackDays}日以内に受診がなければ、すぐに拾う）"
                     : c2Source == CareSettingSource.FailSafe ? Unreadable : "使っていない",
             },
+            new
+            {
+                kind = CareCodes.Code(ConditionKind.LabOrderWithoutResult),
+                name = "検査の結果なし",
+                inUse = settings.LabOverdueDays is not null,
+                days = settings.LabOverdueDays,
+                source = SourceName(c3Source),
+                text = settings.LabOverdueDays is { } d3 ? $"検査の日から{d3}日以上たっても、指示に結び付いた結果がない"
+                    : c3Source == CareSettingSource.FailSafe ? Unreadable : "使っていない",
+            },
         };
 
         var limitations = new List<string>
@@ -67,6 +78,25 @@ internal static class CareReadEndpoints
             limitations.Add("最終受診からの期間の条件を使っていないので、予定を取り消して取り直していない患者・次の予定がない患者は拾えない");
         }
 
+        // 検査の結果なし（missed-lab-follow-up.md 7.1）。どの漏れが拾えないかを、使っている日数から計算した値で出す（HZ-227）。
+        if (settings.LabOverdueDays is { } labDays)
+        {
+            limitations.AddRange(
+            [
+                "台帳に登録していない患者の検査の指示は拾わない",
+                "院内で行う検査の指示は拾わない（結果を記録する道がないため）",
+                $"「次回の受診時」の検査の指示は、次の受診があるまで拾わない。指示から次の受診まで{ExtractionRules.LookbackDays - labDays}日より長くあくと、一度も拾わない",
+                "指示した検査の一部の結果だけが届いていても「結果あり」とするので、残りの検査の漏れは拾えない",
+                "患者や指示に結び付いていない結果は「結果なし」と数える。検査が済んでいて、結果が「照合できなかった結果」の一覧に残っていることがある",
+                $"検査の日（「次回の受診時」の指示は、確定した日）から{ExtractionRules.LookbackDays}日を過ぎた指示は拾わない",
+                "指示の日や予定の日より前に採った検体の結果でも、指示に結び付いていれば「結果あり」とする",
+            ]);
+        }
+        else
+        {
+            limitations.Add("検査の結果なしの条件を使っていないので、検査の結果がない指示は拾っていない");
+        }
+
         var failsafe = new List<string>();
         if (c1Source == CareSettingSource.FailSafe)
         {
@@ -76,6 +106,11 @@ internal static class CareReadEndpoints
         if (c2Source == CareSettingSource.FailSafe)
         {
             failsafe.Add("最終受診からの期間");
+        }
+
+        if (c3Source == CareSettingSource.FailSafe)
+        {
+            failsafe.Add("検査の結果なし");
         }
 
         if (settings.NoConditionInUse)
@@ -117,6 +152,9 @@ internal static class CareReadEndpoints
 
             // 連携元の種類（zero・fixture）。画面は、本体のときだけ［本体で患者を開く］を出す（12.11 の1）。
             sourceKind = source?.Configuration.Kind,
+
+            // 患者の鍵の system。画面は、開いている患者の番号と組にして送る（care-enrollment.md 6.3。画面に写しの定数を持たない）。
+            patientIdentifierSystem = source?.Configuration.PatientIdentifierSystem,
             conditions,
             earlyWindowDays = settings.EarlyWindowDays,
             repickAfterCloseDays = settings.RepickAfterCloseDays,
@@ -146,6 +184,11 @@ internal static class CareReadEndpoints
         unreadableCount = run.UnreadableCount,
         outOfScopeCount = run.OutOfScopeCount,
         notMatchingCount = run.NotMatchingCount,
+        labOverdueDays = run.LabOverdueDays,
+        labCreatedCount = run.LabCreatedCount,
+        labAlreadyOpenCount = run.LabAlreadyOpenCount,
+        labSuppressedCount = run.LabSuppressedCount,
+        labNotMatchingCount = run.LabNotMatchingCount,
         notice,
     };
 
@@ -171,7 +214,16 @@ internal static class CareReadEndpoints
 
     // ---- 一覧（GET /tasks） ----
 
-    private sealed record PatientView(object Patient, string? LastVisitDate, object? LastAppointment, string? Phone, IReadOnlyList<AppointmentFact> Appointments);
+    private sealed record PatientView(object Patient, string? LastVisitDate, object? LastAppointment, string? Phone, IReadOnlyList<AppointmentFact> Appointments)
+    {
+        /// <summary>読めなかった理由（読めたら null）。</summary>
+        public string? UnreadableReason { get; init; }
+
+        /// <summary>読めた患者（状態は「読める」・使われていない・死亡のどれか）と、その受診。検査の読み（missed-lab-follow-up.md 7.2）に使う。</summary>
+        public SourcePatientLookup? Lookup { get; init; }
+
+        public IReadOnlyList<EncounterFact> Encounters { get; init; } = [];
+    }
 
     /// <summary>
     /// 読めなかった理由（12.11 の8 の unreadableReason）。画面は readable=false のとき、予定・受診・電話番号の値を「ない」と読まず「分かりません」と出す。
@@ -196,7 +248,7 @@ internal static class CareReadEndpoints
         CareSource? source, SourcePatientKey key, DateOnly? identityBirthDate, IReadOnlySet<string> visitClasses, DateOnly today, CancellationToken ct)
     {
         PatientView Fallback(string reason) => new(
-            new { patientKey = new { system = key.System, value = key.Value }, readable = false, unreadableReason = reason, name = (string?)null }, null, null, null, []);
+            new { patientKey = new { system = key.System, value = key.Value }, readable = false, unreadableReason = reason, name = (string?)null }, null, null, null, []) { UnreadableReason = reason };
         if (source is null)
         {
             return Fallback("source-not-configured");
@@ -254,7 +306,7 @@ internal static class CareReadEndpoints
                             && !encounters.Any(e => ExtractionRules.IsCountedEncounter(e, visitClasses) && (e.AppointmentSourceIds.Contains(lastAppointment.SourceId) || e.StartDate >= lastAppointment.StartDate)),
                     },
                 display.Phone,
-                appointments);
+                appointments) { Lookup = lookup, Encounters = encounters };
         }
         catch (ClinicalSourceReadException)
         {
@@ -275,19 +327,65 @@ internal static class CareReadEndpoints
         {
             "no_visit_in_lookback" => $"{ExtractionRules.LookbackDays}日以内に受診なし（{t.ThresholdDays}日以上の条件）",
             "last_visit" => $"最後の受診（{CareInput.Iso(t.ReferenceDate)}）から{t.ElapsedDays}日（{t.ThresholdDays}日以上の条件）",
-            _ => $"予定の日（{CareInput.Iso(t.ReferenceDate)}）から{t.ElapsedDays}日たって受診なし（{t.ThresholdDays}日以上の条件）",
+            "appointment" => $"予定の日（{CareInput.Iso(t.ReferenceDate)}）から{t.ElapsedDays}日たって受診なし（{t.ThresholdDays}日以上の条件）",
+            "lab_order" => $"検査の日（{CareInput.Iso(t.ReferenceDate)}）から{t.ElapsedDays}日たって、結び付いた結果がない（{t.ThresholdDays}日以上の条件）",
+            _ => throw new InvalidOperationException("知らない理由の基準です（別の種類の文で見せない）。"),
         },
     };
 
-    private static string? MatchStateText(string? state) => state switch
+    private static bool IsLab(TaskRow task) => CareCodes.Parse<CareTaskKind>(task.Kind) == CareTaskKind.MissedLabFollowUp;
+
+    /// <summary>抽出の後の印の文（care-followup.md 6.6、missed-lab-follow-up.md 7.2・12.3・12.8 の2）。種類で分ける。</summary>
+    private static string? MatchStateText(TaskRow task, bool labInUse)
     {
-        "no_longer_matching" => "条件に当たらなくなった（先の予定か受診がある）。確かめて閉じてください",
-        "out_of_scope" => "管理対象から外れた",
-        "unreadable" => "連携元で患者を読めない",
-        _ => null,
+        if (!IsLab(task))
+        {
+            return task.LastMatchState switch
+            {
+                "no_longer_matching" => "条件に当たらなくなった（先の予定か受診がある）。確かめて閉じてください",
+                "out_of_scope" => "管理対象から外れた",
+                "unreadable" => "連携元で患者を読めない",
+                _ => null,
+            };
+        }
+
+        var uncovered = task.LabUncoveredCount;
+        var current = uncovered > 0 ? $"この作業の理由にない、結果のない指示がほかに{uncovered}件ある" : null;
+        var lastKnown = uncovered > 0 ? $"最後に確かめたときは、この作業の理由にない、結果のない指示がほかに{uncovered}件あった" : null;
+
+        // 条件を使っていない・設定が読めない間は「結果を確かめた」で閉じられないので、閉じるよう促さない（12.8 の2）。
+        var sentences = task.LastMatchState switch
+        {
+            "matching" => new[] { current },
+            "no_longer_matching" when task.LabReasonsResolved =>
+                ["この作業の指示は、すべて結果が結び付いたか、取り消された", labInUse ? "確かめて閉じてください" : null, current],
+            "no_longer_matching" => ["この作業の指示は条件に当たらなくなったが、結果のないものがある（受診の取り消しか、日数の設定の変更）", current],
+            "out_of_scope" => ["管理対象から外れた", lastKnown],
+            "unreadable" => ["連携元で患者を読めない", lastKnown],
+            _ => [],
+        };
+        var text = string.Join("。", sentences.OfType<string>());
+        return text.Length == 0 ? null : text;
+    }
+
+    /// <summary>「閉じた後も条件に当たり続けている」の行の文。種類で分ける（missed-lab-follow-up.md 7.2）。</summary>
+    private static string StillMatchingText(string kind) => CareCodes.Parse<CareTaskKind>(kind) switch
+    {
+        CareTaskKind.MissedVisitFollowUp => "閉じた後も条件に当たり続けている（同じ事実のまま。拾い直しの日数を使っていないか、まだ満たない）",
+        CareTaskKind.MissedLabFollowUp => "対応済みにした指示に、まだ結び付いた結果がない",
+        _ => throw new InvalidOperationException("知らない作業の種類です。"),
     };
 
-    private static string SourceStateText(string state) => state switch
+    /// <summary>もう一方の種類の開いた作業（同じ患者。7.2 の otherOpenTasks）の1件。</summary>
+    private static object OtherOpenTask(TaskRow task, StaffId me, IReadOnlyDictionary<StaffId, string> names, Func<StaffId, bool> valid) => new
+    {
+        taskId = task.Id,
+        kind = task.Kind,
+        assignee = task.AssigneeStaffId is { } a ? new { staffId = a.Value, displayName = names.GetValueOrDefault(a), valid = valid(a), isCurrentUser = a == me } : null,
+    };
+
+    /// <summary>連携元での状態の文。台帳の要確認（K1）と、患者の基本情報の札（care-enrollment.md 11.3）で同じ文を使う。</summary>
+    internal static string SourceStateText(string state) => state switch
     {
         "not_found" => "連携元で患者が見つからない",
         "ambiguous" => "連携元で同じ番号の患者が複数いる",
@@ -301,7 +399,7 @@ internal static class CareReadEndpoints
     };
 
     public static async Task<IResult> ListAsync(
-        string? state, string? assignee, string? from, string? to, CareDb care, CareSourceResolver sources, CareSettingStore settingsStore, IStaffDirectory staff,
+        string? state, string? assignee, string? from, string? to, string? kind, CareDb care, CareSourceResolver sources, CareSettingStore settingsStore, IStaffDirectory staff,
         IAuditRecorder audit, CancellationToken ct)
     {
         var errors = new Dictionary<string, string[]>();
@@ -327,6 +425,11 @@ internal static class CareReadEndpoints
             {
                 errors["assignee"] = ["me・none・職員のIDのどれかを指定してください"];
             }
+        }
+
+        if (kind is not null && !CareCodes.TryParse<CareTaskKind>(kind, out _))
+        {
+            errors["kind"] = ["作業の種類を指定してください"];
         }
 
         DateOnly? fromDate = null;
@@ -377,7 +480,10 @@ internal static class CareReadEndpoints
         var openTasks = closedList == true
             ? await db.Tasks.AsNoTracking().Where(t => t.Status == Open).ToListAsync(ct) // 期間（from・to）は閉じた日の範囲なので、開いた作業の件数には当てない（K1 の開いた作業の読みも期間を付けない）
             : tasks;
-        var assigneeIds = tasks.Concat(openTasks).Select(t => t.AssigneeStaffId).OfType<StaffId>().Distinct().ToList();
+        // 同じ患者のもう一方の作業を出すために、開いた作業の全部を読む（絞り込み・期間で落とさない。missed-lab-follow-up.md 7.2）。
+        var allOpen = await db.Tasks.AsNoTracking().Where(t => t.Status == Open).OrderBy(t => t.CreatedAt).ThenBy(t => t.Id).ToListAsync(ct);
+        var openByKey = allOpen.ToLookup(t => (t.PatientKeySystem, t.PatientKeyValue));
+        var assigneeIds = tasks.Concat(openTasks).Concat(allOpen).Select(t => t.AssigneeStaffId).OfType<StaffId>().Distinct().ToList();
         var assigneeStates = await staff.GetStaffOperationStatesAsync(assigneeIds, Operation.CareTaskHandle, ct);
         var me = care.CurrentStaff;
         bool Unassigned(TaskRow t) => t.AssigneeStaffId is not { } a || !assigneeStates.GetValueOrDefault(a);
@@ -393,6 +499,9 @@ internal static class CareReadEndpoints
             _ => tasks,
         };
 
+        // 種類の絞り込み（missed-lab-follow-up.md 7.2）。件数（counts）には当てない。
+        tasks = kind is null ? tasks : tasks.Where(t => t.Kind == kind).ToList();
+
         var taskIds = tasks.Select(t => t.Id).ToList();
         var triggers = (await db.TaskTriggers.AsNoTracking().Where(t => taskIds.Contains(t.TaskId)).ToListAsync(ct)).ToLookup(t => t.TaskId);
         var enrollmentIds = tasks.Select(t => t.EnrollmentId).Distinct().ToList();
@@ -400,19 +509,20 @@ internal static class CareReadEndpoints
         var contacts = (await db.ContactAttempts.AsNoTracking().Where(c => taskIds.Contains(c.TaskId)).ToListAsync(ct)).ToLookup(c => c.TaskId);
 
         // 閉じた後も条件に当たり続けている患者（6.4節）と、台帳の要確認（6.7節）
-        var stillMatching = await db.Enrollments.AsNoTracking()
-            .Where(e => e.Status == Active && e.StillMatchingClosedTaskId != null)
-            .Join(db.Tasks.AsNoTracking(), e => e.StillMatchingClosedTaskId, t => (Guid?)t.Id, (e, t) => new
-            {
-                e.Id, e.PatientKeySystem, e.PatientKeyValue, e.IdentityBirthDate, TaskId = t.Id, t.Status, t.Outcome, t.ClosedAt,
-            })
-            .ToListAsync(ct);
+        // 種類ごとに1行で、同じ患者が両方に出てよい（missed-lab-follow-up.md 7.2）。
+        var stillEnrollments = await db.Enrollments.AsNoTracking()
+            .Where(e => e.Status == Active && (e.StillMatchingClosedTaskId != null || e.StillMatchingClosedLabTaskId != null))
+            .OrderBy(e => e.StartedAt).ThenBy(e => e.Id).ToListAsync(ct);
+        var stillIds = stillEnrollments.SelectMany(e => new[] { e.StillMatchingClosedTaskId, e.StillMatchingClosedLabTaskId }).OfType<Guid>().ToList();
+        var stillTasks = await db.Tasks.AsNoTracking().Where(t => stillIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, ct);
+        var stillMatching = stillEnrollments
+            .SelectMany(e => new[] { e.StillMatchingClosedTaskId, e.StillMatchingClosedLabTaskId }.OfType<Guid>().Select(id => (Enrollment: e, Task: stillTasks[id]))).ToList();
         var needsCheck = await db.Enrollments.AsNoTracking()
             .Where(e => e.Status == Active && e.LastSourceState != null && e.LastSourceState != "readable").OrderBy(e => e.StartedAt).ToListAsync(ct);
         var sinceRuns = needsCheck.Select(e => e.SourceStateSinceRunId).OfType<Guid>().ToList();
         var sinceDates = await db.ExtractionRuns.AsNoTracking().Where(r => sinceRuns.Contains(r.Id)).ToDictionaryAsync(r => r.Id, r => r.AsOfDate, ct);
-        var openByKey = (await db.Tasks.AsNoTracking().Where(t => t.Status == Open).Select(t => new { t.Id, t.PatientKeySystem, t.PatientKeyValue }).ToListAsync(ct))
-            .ToDictionary(t => (t.PatientKeySystem, t.PatientKeyValue), t => t.Id);
+        var markRuns = tasks.Select(t => t.LastRunId).OfType<Guid>().Distinct().ToList();
+        var markDates = await db.ExtractionRuns.AsNoTracking().Where(r => markRuns.Contains(r.Id)).ToDictionaryAsync(r => r.Id, r => r.AsOfDate, ct);
         var names = await staff.GetDisplayNamesAsync(
             assigneeIds.Concat(needsCheck.Select(e => e.PrimaryStaffId).OfType<StaffId>()).Distinct().ToList(), ct);
         var lastRun = await db.ExtractionRuns.AsNoTracking().OrderByDescending(r => r.RunAt).FirstOrDefaultAsync(ct);
@@ -420,11 +530,25 @@ internal static class CareReadEndpoints
         await care.UnitOfWork.CommitAsync(ct);
 
         var today = care.Today();
+
+        // 同じ患者が2種類の作業・「閉じた後も」の行に出ても、連携元は1回だけ読む（登録のときの生年月日が違えば、照らしの結果が違うので分ける）。
+        var views = new Dictionary<(SourcePatientKey, DateOnly?), PatientView>();
+        async Task<PatientView> PatientAsync(SourcePatientKey key, DateOnly? identityBirthDate)
+        {
+            if (!views.TryGetValue((key, identityBirthDate), out var known))
+            {
+                known = await ReadPatientAsync(source, key, identityBirthDate, settings.VisitClasses, today, ct);
+                views.Add((key, identityBirthDate), known);
+            }
+
+            return known;
+        }
+
         var items = new List<object>();
         foreach (var task in tasks)
         {
             var key = SourcePatientKey.FromStored(task.PatientKeySystem, task.PatientKeyValue);
-            var view = await ReadPatientAsync(source, key, identities.GetValueOrDefault(task.EnrollmentId), settings.VisitClasses, today, ct);
+            var view = await PatientAsync(key, identities.GetValueOrDefault(task.EnrollmentId));
             var attempts = contacts[task.Id].ToList();
             var retracted = attempts.Where(a => a.EntryKind == "retraction").Select(a => a.EnteredInErrorOf).ToHashSet();
             var counted = attempts.Where(a => a.EntryKind == "attempt" && !retracted.Contains(a.Id)).OrderBy(a => a.AttemptedAt).ThenBy(a => a.RecordedAt).ToList();
@@ -444,7 +568,12 @@ internal static class CareReadEndpoints
                 contactCount = counted.Count,
                 lastContactResult = counted.LastOrDefault()?.Result,
                 matchState = task.LastMatchState,
-                matchStateText = MatchStateText(task.LastMatchState),
+                matchStateText = MatchStateText(task, settings.LabOverdueDays is not null),
+                matchStateAsOf = task.LastRunId is { } markRun && markDates.TryGetValue(markRun, out var markedOn) ? CareInput.Iso(markedOn) : null,
+                uncoveredOrderCount = IsLab(task) ? task.LabUncoveredCount : (int?)null,
+                labReasonsResolved = IsLab(task) ? task.LabReasonsResolved : (bool?)null,
+                otherOpenTasks = openByKey[(task.PatientKeySystem, task.PatientKeyValue)].Where(t => t.Kind != task.Kind)
+                    .Select(t => OtherOpenTask(t, me, names, s => assigneeStates.GetValueOrDefault(s))).ToList(),
                 createdAt = task.CreatedAt,
                 closedAt = task.ClosedAt,
                 outcome = task.Outcome,
@@ -453,10 +582,9 @@ internal static class CareReadEndpoints
 
         // 閉じた後も条件に当たり続けている患者の行にも、一覧の行と同じ形の患者の表示を付ける（読めなければ患者IDと理由だけ。12.11 の5）。
         var stillPatients = new List<object>();
-        foreach (var s in stillMatching)
+        foreach (var (e, _) in stillMatching)
         {
-            var key = SourcePatientKey.FromStored(s.PatientKeySystem, s.PatientKeyValue);
-            stillPatients.Add((await ReadPatientAsync(source, key, s.IdentityBirthDate, settings.VisitClasses, today, ct)).Patient);
+            stillPatients.Add((await PatientAsync(SourcePatientKey.FromStored(e.PatientKeySystem, e.PatientKeyValue), e.IdentityBirthDate)).Patient);
         }
 
         return Results.Ok(new
@@ -465,14 +593,15 @@ internal static class CareReadEndpoints
             counts,
             stillMatchingAfterClose = stillMatching.Select((s, i) => new
             {
-                enrollmentId = s.Id,
-                patientKey = new { system = s.PatientKeySystem, value = s.PatientKeyValue },
+                enrollmentId = s.Enrollment.Id,
+                patientKey = new { system = s.Enrollment.PatientKeySystem, value = s.Enrollment.PatientKeyValue },
                 patient = stillPatients[i],
-                closedTaskId = s.TaskId,
-                closedStatus = s.Status,
-                closedOutcome = s.Outcome,
-                closedAt = s.ClosedAt,
-                text = "閉じた後も条件に当たり続けている（同じ事実のまま。拾い直しの日数を使っていないか、まだ満たない）",
+                kind = s.Task.Kind,
+                closedTaskId = s.Task.Id,
+                closedStatus = s.Task.Status,
+                closedOutcome = s.Task.Outcome,
+                closedAt = s.Task.ClosedAt,
+                text = StillMatchingText(s.Task.Kind),
             }).ToList(),
             enrollmentsToCheck = needsCheck.Select(e => new
             {
@@ -484,7 +613,10 @@ internal static class CareReadEndpoints
                 sinceDate = e.SourceStateSinceRunId is { } run && sinceDates.TryGetValue(run, out var date) ? CareInput.Iso(date) : null,
                 primaryStaff = e.PrimaryStaffId is { } p ? new { staffId = p.Value, displayName = names.GetValueOrDefault(p) } : null,
                 startedAt = e.StartedAt, // 登録の開始日（K8 の手がかり。12.7）
-                openTaskId = openByKey.TryGetValue((e.PatientKeySystem, e.PatientKeyValue), out var openTask) ? openTask : (Guid?)null,
+
+
+                // 開いた作業の全部（種類つき）。1つだけ選ぶと、もう一方の作業が要確認の欄から見えなくなる（REQ-802 の4、HZ-230）。
+                openTasks = openByKey[(e.PatientKeySystem, e.PatientKeyValue)].Select(t => new { taskId = t.Id, kind = t.Kind }).ToList(),
             }).ToList(),
             lastRun = lastRun is null ? null : RunBody(lastRun, null),
             ranToday = lastRun is not null && lastRun.AsOfDate == today && lastRun.Outcome == "completed",
@@ -506,7 +638,13 @@ internal static class CareReadEndpoints
         }
 
         var source = await sources.CurrentAsync(ct);
-        var (settings, _) = await settingsStore.ReadExtractionSettingsAsync(ct);
+        var (settings, settingSources) = await settingsStore.ReadExtractionSettingsAsync(ct);
+        var key = SourcePatientKey.FromStored(task.PatientKeySystem, task.PatientKeyValue);
+        var others = await db.Tasks.AsNoTracking()
+            .Where(t => t.Status == Open && t.PatientKeySystem == task.PatientKeySystem && t.PatientKeyValue == task.PatientKeyValue && t.Kind != task.Kind)
+            .OrderBy(t => t.CreatedAt).ThenBy(t => t.Id).ToListAsync(ct);
+        var markedOn = task.LastRunId is { } markRun ? await db.ExtractionRuns.AsNoTracking().Where(r => r.Id == markRun).Select(r => (DateOnly?)r.AsOfDate).SingleOrDefaultAsync(ct) : null;
+        var closedLabs = IsLab(task) && task.Status == Open && settings.LabOverdueDays is not null ? await ClosedLabTasks.OfPatientAsync(care, key, ct) : [];
         var triggers = await db.TaskTriggers.AsNoTracking().Where(t => t.TaskId == taskId).OrderBy(t => t.Seq).ToListAsync(ct);
         var enrollment = await db.Enrollments.AsNoTracking().SingleAsync(e => e.Id == task.EnrollmentId, ct);
         var identityBirthDate = enrollment.IdentityBirthDate;
@@ -514,16 +652,18 @@ internal static class CareReadEndpoints
         var attempts = await db.ContactAttempts.AsNoTracking().Where(c => c.TaskId == taskId).OrderBy(c => c.RecordedAt).ThenBy(c => c.Id).ToListAsync(ct);
         var staffIds = assignments.SelectMany(a => new[] { a.FromStaffId, a.ToStaffId, a.ChangedBy })
             .Concat(attempts.Select(a => (StaffId?)a.RecordedBy)).Append(task.AssigneeStaffId).Append(task.ClosedBy).Append(enrollment.PrimaryStaffId)
+            .Concat(others.Select(t => t.AssigneeStaffId))
             .OfType<StaffId>().Distinct().ToList();
         var names = await staff.GetDisplayNamesAsync(staffIds, ct);
         var assigneeValid = task.AssigneeStaffId is { } current && await staff.CanStaffPerformAsync(current, Operation.CareTaskHandle, ct);
+        var otherStates = await staff.GetStaffOperationStatesAsync(others.Select(t => t.AssigneeStaffId).OfType<StaffId>().Distinct().ToList(), Operation.CareTaskHandle, ct);
         audit.Record(new AuditEvent(AuditAction.CareTaskViewed, AuditOutcome.Succeeded) { Target = new AuditTarget(AuditTargetType.CareTask, new AuditTargetId(taskId)) });
         await care.UnitOfWork.CommitAsync(ct);
 
         object? StaffRef(StaffId? id) => id is { } s ? new { staffId = s.Value, displayName = names.GetValueOrDefault(s) } : null;
-        var key = SourcePatientKey.FromStored(task.PatientKeySystem, task.PatientKeyValue);
         var today = care.Today();
         var view = await ReadPatientAsync(source, key, identityBirthDate, settings.VisitClasses, today, ct);
+        var labs = IsLab(task) ? await ReadLabsAsync(source, view, task, triggers, settings, settingSources, closedLabs, today, ct) : null;
         var retractions = attempts.Where(a => a.EntryKind == "retraction").ToDictionary(a => a.EnteredInErrorOf!.Value);
         return Results.Ok(new
         {
@@ -559,7 +699,17 @@ internal static class CareReadEndpoints
                 retraction = retractions.TryGetValue(a.Id, out var r) ? new { reason = r.Note, recordedAt = r.RecordedAt, recordedBy = StaffRef(r.RecordedBy) } : null,
             }).ToList(),
             matchState = task.LastMatchState,
-            matchStateText = MatchStateText(task.LastMatchState),
+            matchStateText = MatchStateText(task, settings.LabOverdueDays is not null),
+            matchStateAsOf = markedOn is { } marked ? CareInput.Iso(marked) : null,
+            uncoveredOrderCount = IsLab(task) ? task.LabUncoveredCount : (int?)null,
+            labReasonsResolved = IsLab(task) ? task.LabReasonsResolved : (bool?)null,
+            otherOpenTasks = others.Select(t => OtherOpenTask(t, care.CurrentStaff, names, s => otherStates.GetValueOrDefault(s))).ToList(),
+
+            // 検査の指示と結果の有無（検査漏れだけ。missed-lab-follow-up.md 7.2）。連携元をその場で読んだ値で、保存しない。検査の名前は返さない。
+            labReadable = labs?.Readable,
+            labUnreadableReason = labs?.UnreadableReason,
+            labOrders = labs?.Orders,
+            resultsWithoutOrderCount = labs?.ResultsWithoutOrder,
             createdAt = task.CreatedAt,
             outcome = task.Outcome,
             outcomeAppointmentRef = task.OutcomeAppointmentRef,
@@ -578,6 +728,94 @@ internal static class CareReadEndpoints
             // サーバーの今日（日本時間）。K6 の予約の候補（今日以後）を画面の時計で決めない。
             serverToday = CareInput.Iso(today),
         });
+    }
+
+    /// <summary>作業の詳細に出す、検査の指示と結果の有無（7.2）。読めなければ理由だけを持ち、0件・空の一覧と区別する。</summary>
+    private sealed record LabView(bool Readable, string? UnreadableReason, IReadOnlyList<object>? Orders, int? ResultsWithoutOrder)
+    {
+        public static LabView NotRead(string reason) => new(false, reason, null, null);
+    }
+
+    /// <summary>
+    /// 作業の患者の検査をその場で読む（missed-lab-follow-up.md 4.4・7.2・12.8 の1）。条件を使っていない・設定が読めない・患者を読めない・連携元の状態が「読める」以外
+    /// （死亡・使われていない記録）のときは、検査の読みを送らない。登録が終わっているかは見ない（抽出が拾わなくなった指示が、どこにも出なくなるため）。
+    /// </summary>
+    private static async Task<LabView> ReadLabsAsync(
+        CareSource? source, PatientView view, TaskRow task, List<TaskTriggerRow> triggers, ExtractionSettings settings,
+        IReadOnlyDictionary<string, CareSettingSource> settingSources, IReadOnlyList<ClosedLabTask> closed, DateOnly today, CancellationToken ct)
+    {
+        if (settings.LabOverdueDays is not { } overdue)
+        {
+            return LabView.NotRead(settingSources.GetValueOrDefault(CareSettingKeys.LabOverdueDays) == CareSettingSource.FailSafe ? "setting-unreadable" : "condition-not-in-use");
+        }
+
+        if (view.UnreadableReason is { } reason)
+        {
+            return LabView.NotRead(reason);
+        }
+
+        if (source is null || view.Lookup is not { State: SourceState.Readable, Patient: { } patient })
+        {
+            return LabView.NotRead("source-state");
+        }
+
+        SourceLabHistory history;
+        try
+        {
+            history = (await source.Source.ReadLabHistoriesAsync([patient.Handle], today.AddDays(-ExtractionRules.LookbackDays), ct)).Single();
+        }
+        catch (ClinicalSourceUnavailableException)
+        {
+            return LabView.NotRead("source-unavailable");
+        }
+
+        if (history is not SourceLabHistory.Read lab || lab.Patient != patient.Handle)
+        {
+            return LabView.NotRead(history is SourceLabHistory.Malformed ? "malformed" : "source-unavailable");
+        }
+
+        var statuses = LabRules.Evaluate(today, overdue, settings.VisitClasses, lab.Orders, lab.Reports ?? [], view.Encounters);
+        var byRef = statuses.ToDictionary(s => s.Order.Ref, StringComparer.Ordinal);
+        var reasons = triggers.Select(t => (Ref: t.ReferenceRef!, t.ReferenceDate)).ToList();
+        object Row(LabOrderStatus? s, string coverage, DateOnly? storedBasis = null)
+        {
+            var known = s is not null && s.Standing != LabOrderStanding.Unknown;
+            var basis = known ? s!.BasisDate : storedBasis; // 確かめられない指示には、拾ったときの基準の日だけを出す（どの指示かが分かるように）
+            return new
+            {
+                orderedOn = known ? CareInput.Iso(s!.Order.FinalizedOn) : null,
+                due = known ? (s!.Order.OccurrenceDate is null ? "next_visit" : "dated") : null,
+                basisDate = basis is { } b ? CareInput.Iso(b) : null,
+                elapsedDays = known && basis is { } from ? today.DayNumber - from.DayNumber : (int?)null,
+                state = (known ? s!.Standing : LabOrderStanding.Unknown) switch
+                {
+                    LabOrderStanding.NoResult => "no_result",
+                    LabOrderStanding.ResultLinked => "result_linked",
+                    LabOrderStanding.OrderEnded => "order_ended",
+                    _ => "unknown",
+                },
+                coverage,
+                linkedCollectedOn = known && s!.LinkedCollectedOn is { } collected ? CareInput.Iso(collected) : null,
+            };
+        }
+
+        var rows = reasons.Select(r => Row(byRef.GetValueOrDefault(r.Ref), "in_task", r.ReferenceDate)).ToList();
+        if (task.Status == Open)
+        {
+            // 閉じた作業では理由の指示だけ（閉じた後の漏れは、新しい作業か「閉じた後も」に出る）。
+            var refs = reasons.Select(r => r.Ref).ToHashSet(StringComparer.Ordinal);
+            var outside = statuses.Where(s => s.Matches && !refs.Contains(s.Order.Ref)).OrderBy(s => s.BasisDate).ThenBy(s => s.Order.Ref, StringComparer.Ordinal)
+                .Select(s => (Status: s, Settled: LabRules.IsSettled(today, settings, s, closed, view.Appointments))).ToList();
+            rows.AddRange(outside.Where(x => !x.Settled).Select(x => Row(x.Status, "uncovered")));
+            rows.AddRange(outside.Where(x => x.Settled).Select(x => Row(x.Status, "settled")));
+        }
+
+        // 指示を選ばずに患者へ結び付けた報告の数。いつから数えるか（理由の指示の最も早い確定日）を決められない・報告を読んでいないときは null（0件と分ける）。
+        var reasonOrders = reasons.Select(r => byRef.GetValueOrDefault(r.Ref)?.Order).ToList();
+        int? withoutOrder = lab.Reports is { } reports && reasonOrders.All(o => o is not null)
+            ? reports.Count(r => r.OrderRef is null && r.CollectedOn >= reasonOrders.Min(o => o!.FinalizedOn))
+            : null;
+        return new LabView(true, null, rows, withoutOrder);
     }
 
     // ---- 担当の候補（GET /staff-candidates） ----

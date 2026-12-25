@@ -40,6 +40,9 @@ internal static partial class LabResultsEndpoints
         api.MapPost("/lab-result-imports", ImportAsync).RequireOperation(Operation.LabResultImport)
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(MaxUploadBodyBytes));
         api.MapGet("/lab-reports/unmatched", UnmatchedAsync).RequireOperation(Operation.LabResultImportView);
+        // 60秒ごとの自動の読みに使うので、無操作の時刻を進めない（ADR-0032 の決定4。7.9）。
+        api.MapGet("/lab-reports/unmatched/count", UnmatchedCountAsync).RequireOperation(Operation.LabResultImportView).WithMetadata(DoesNotExtendSessionMetadata.Instance);
+        api.MapPost("/lab-reports/search", SearchReportsAsync).RequireOperation(Operation.LabResultImportView);
         api.MapGet("/lab-reports/{reportId:guid}", DetailAsync).RequireAnyOperation(Operation.LabResultImportView, Operation.RecordHistoryReadView);
         api.MapGet("/lab-reports/{reportId:guid}/link-preview", PreviewAsync).RequireOperation(Operation.LabResultImportView);
         api.MapPost("/lab-reports/{reportId:guid}/links", LinkAsync).RequireOperation(Operation.LabResultImport);
@@ -85,6 +88,52 @@ internal static partial class LabResultsEndpoints
 
         input.Errors[name] = [message];
         return Guid.Empty;
+    }
+
+    /// <summary>識別子の並び。省略・null は空と読み、重なりは1つと数える。並びでない・識別子でないものがあれば誤りにする。</summary>
+    private static HashSet<Guid> ReadGuidSet(RequestBody input, string name, string message)
+    {
+        var values = new HashSet<Guid>();
+        if (input.Element(name) is not { } element)
+        {
+            return values;
+        }
+
+        if (element.ValueKind != JsonValueKind.Array)
+        {
+            input.Errors[name] = [message];
+            return values;
+        }
+
+        foreach (var item in element.EnumerateArray())
+        {
+            if (ReadGuidText(item) is not { } value)
+            {
+                input.Errors[name] = [message];
+                return values;
+            }
+
+            values.Add(value);
+        }
+
+        return values;
+    }
+
+    private static Guid? ReadGuidText(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        try
+        {
+            return Guid.TryParse(element.GetString(), out var value) && value != Guid.Empty ? value : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null; // UTF-8 として読めない文字列（#221）
+        }
     }
 
     /// <summary>理由の文字（1〜500文字、空白だけでない、改行・タブのほかの制御文字なし）。null は「理由なし」。</summary>
@@ -135,6 +184,42 @@ internal static partial class LabResultsEndpoints
             default:
                 return null;
         }
+    }
+
+    /// <summary>
+    /// 1つの報告の読み（7.4・7.7）で開く患者の全員について、閲覧の記録を積む。理由は1回の読みに1つ（7節「開く理由が要るときの形」）。
+    /// 理由の要る患者がいれば、1人目で止めずに全員を確かめ（拒否の記録は患者ごとに残る）、403 に患者の ID と結び付けの番号だけを返す（氏名・生年月日・患者番号は入れない）。
+    /// このとき、受付のある患者の成功の記録も残さない（中身を返さないため）。null なら続けてよい。
+    /// </summary>
+    private static async Task<IResult?> OpenReportPatientsAsync(HttpContext context, IEnumerable<(PatientId Patient, List<short> LinkNos)> patients, string? accessReason,
+        IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
+    {
+        var visit = context.RequestServices.GetService<IPatientVisitInfo>();
+        var reasonRequired = new List<object>();
+        foreach (var (patient, linkNos) in patients)
+        {
+            var hasVisitToday = visit is not null && await visit.HasVisitTodayAsync(patient, ct);
+            switch (await access.OpenAsync(patient, hasVisitToday, accessReason, ct))
+            {
+                case PatientOpenDecision.ReasonRequired:
+                    reasonRequired.Add(new { patientId = patient.Value, linkNos });
+                    break;
+                case PatientOpenDecision.InvalidReason:
+                    await unitOfWork.RollbackAsync(ct);
+                    return Results.ValidationProblem(new Dictionary<string, string[]> { ["accessReason"] = ["開く理由の指定が正しくありません"] });
+                default:
+                    break;
+            }
+        }
+
+        if (reasonRequired.Count == 0)
+        {
+            return null;
+        }
+
+        await unitOfWork.RollbackAsync(ct); // 拒否の後に積んだ成功の記録を捨てる
+        return Problem(StatusCodes.Status403Forbidden, "access-reason-required", "開く理由を選んでください",
+            new Dictionary<string, object?>(StringComparer.Ordinal) { ["accessReasonPatients"] = reasonRequired });
     }
 
     /// <summary>
@@ -323,7 +408,7 @@ internal static partial class LabResultsEndpoints
     private static bool IsValidFileName(string? name) => LabTextRules.IsValidFileName(name);
 
     private static async Task<IResult> ImportAsync(
-        HttpContext context, LabResultStore store, IUnitOfWork unitOfWork, IAuditRecorder recorder, IPatientIdentityMatching patients, IEncounterProgress progress,
+        HttpContext context, LabResultStore store, IUnitOfWork unitOfWork, IAuditRecorder recorder, IPatientIdentityMatching patients, IEncounterProgress progress, IStaffDirectory staffDirectory,
         CancellationToken ct)
     {
         // 1. 上限つきで本文を記憶にだけ読む。
@@ -374,12 +459,12 @@ internal static partial class LabResultsEndpoints
 
         var parsed = read.File!;
         var sha = SHA256.HashData(file);
-        return await ImportParsedAsync(parsed, sha, file.Length, upload.FileName!, requestId, store, unitOfWork, recorder, patients, progress, retried: false, ct);
+        return await ImportParsedAsync(parsed, sha, file.Length, upload.FileName!, requestId, store, unitOfWork, recorder, patients, progress, staffDirectory, retried: false, ct);
     }
 
     private static async Task<IResult> ImportParsedAsync(
         LabResultFile parsed, byte[] sha, int size, string fileName, Guid requestId, LabResultStore store, IUnitOfWork unitOfWork, IAuditRecorder recorder,
-        IPatientIdentityMatching patients, IEncounterProgress progress, bool retried, CancellationToken ct)
+        IPatientIdentityMatching patients, IEncounterProgress progress, IStaffDirectory staffDirectory, bool retried, CancellationToken ct)
     {
         // 3. 医療機関の取り込みの勧告ロックの下で、冪等キーと同じファイルを見る（どちらも何も書かない）。
         await store.LockImportsAsync(ct);
@@ -392,12 +477,14 @@ internal static partial class LabResultsEndpoints
 
         if (await store.ImportByShaAsync(sha, ct) is { } same)
         {
+            // 先に取り込んだ職員（送り直した職員ではない。13.13 の A7）。
+            var importer = await StaffRefsAsync(staffDirectory, [same.ImportedBy], ct);
             recorder.Record(new AuditEvent(AuditAction.LabResultImportDuplicate, AuditOutcome.Succeeded)
             {
                 Target = new AuditTarget(AuditTargetType.LabResultImport, AuditTargetId.From(same.Id)),
             });
             await unitOfWork.CommitAsync(ct);
-            return Results.Ok(ImportJson(same, alreadyImported: true));
+            return Results.Ok(ImportJson(same, importer, alreadyImported: true));
         }
 
         // 4. 検査会社が登録済みで使っているものか。
@@ -469,6 +556,8 @@ internal static partial class LabResultsEndpoints
         var orders = await store.OrderFactsAsync(orderIds, ct);
         var numbers = fresh.Select(f => PatientNumber.TryParse(f.Report.PatientNumber, out var n) ? (PatientNumber?)n : null).OfType<PatientNumber>().Distinct().ToList();
         var byNumber = await patients.FindByNumbersAsync(numbers, ct);
+        // 前に取り消した検体の送り直し（6.2 の12）の材料。受付のロックの後に読む（同じ受付の指示の取消は、ここまでに確定しているか、この取り込みの後になる）。
+        var undone = (await store.UndoneLinksOfPatientsAsync(byNumber.Values.Select(p => p.PatientId.Value).Distinct().ToList(), ct)).Select(u => u.Link).ToList();
 
         var importId = Guid.NewGuid();
         var newReports = new List<NewLabReport>();
@@ -477,7 +566,7 @@ internal static partial class LabResultsEndpoints
         var autoLinked = new List<(Guid ReportId, PatientId Patient)>();
         foreach (var (report, contentSha) in fresh)
         {
-            var outcome = LabResultMatching.Auto(report, orders, byNumber);
+            var outcome = LabResultMatching.Auto(report, orders, byNumber, undone);
             var reportId = Guid.NewGuid();
             newReports.Add(new NewLabReport(reportId, report.AccessionNo, report.OrderRef.Length == 0 ? null : report.OrderRef,
                 report.PatientNumber.Length == 0 ? null : report.PatientNumber, report.SubjectName, report.SubjectNameKana, report.BirthDate, report.Sex, report.CollectedOn,
@@ -554,7 +643,7 @@ internal static partial class LabResultsEndpoints
         {
             // 8. 同時に別の取り込みが同じ報告・同じファイルを入れた（勧告ロックを通らない道ができたときの守り）。戻して1から一度だけやり直す。
             await unitOfWork.RollbackAsync(ct);
-            return await ImportParsedAsync(parsed, sha, size, fileName, requestId, store, unitOfWork, recorder, patients, progress, retried: true, ct);
+            return await ImportParsedAsync(parsed, sha, size, fileName, requestId, store, unitOfWork, recorder, patients, progress, staffDirectory, retried: true, ct);
         }
 
         recorder.Record(new AuditEvent(AuditAction.LabResultImported, AuditOutcome.Succeeded)
@@ -577,11 +666,12 @@ internal static partial class LabResultsEndpoints
 
         await unitOfWork.CommitAsync(ct);
         var saved = await store.ImportByShaAsync(sha, ct) ?? throw new InvalidOperationException("取り込みの行が見えません。");
+        var savedBy = await StaffRefsAsync(staffDirectory, [saved.ImportedBy], ct);
         await unitOfWork.CommitAsync(ct);
-        return Results.Json(ImportJson(saved, alreadyImported: false), statusCode: StatusCodes.Status201Created);
+        return Results.Json(ImportJson(saved, savedBy, alreadyImported: false), statusCode: StatusCodes.Status201Created);
     }
 
-    private static object ImportJson(LabResultImportRow row, bool alreadyImported) => new
+    private static object ImportJson(LabResultImportRow row, Func<Guid, object> names, bool alreadyImported) => new
     {
         importId = row.Id,
         alreadyImported,
@@ -592,7 +682,7 @@ internal static partial class LabResultsEndpoints
         unmatchedCount = row.UnmatchedCount,
         duplicateReportCount = row.DuplicateReportCount,
         correctedReportCount = row.CorrectedReportCount,
-        importedBy = row.ImportedBy,
+        importedBy = names(row.ImportedBy),
         importedAt = row.ImportedAt,
     };
 
@@ -603,12 +693,13 @@ internal static partial class LabResultsEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["limit"] = ["件数の指定が正しくありません"] });
         }
 
-        var rows = await store.ImportsAsync(limit ?? 50, ct);
-        var names = await StaffRefsAsync(staffDirectory, rows.Select(r => r.Import.ImportedBy), ct);
+        // 取り込んだ行と拒んだ行を、合わせて新しい順に並べる（13.3・13.13 の A7）。どちらも上限まで読めば、合わせた上位は必ずその中にある。
+        var max = limit ?? 50;
+        var imports = await store.ImportsAsync(max, ct);
+        var rejections = await store.ImportRejectionsAsync(max, ct);
+        var names = await StaffRefsAsync(staffDirectory, imports.Select(r => r.Import.ImportedBy).Concat(rejections.Select(r => r.RejectedBy)), ct);
         await unitOfWork.CommitAsync(ct);
-        return Results.Ok(new
-        {
-            items = rows.Select(r => new
+        var items = imports.Select(r => (At: r.Import.ImportedAt, r.Import.Id, Row: (object)new
             {
                 importId = r.Import.Id,
                 importedAt = r.Import.ImportedAt,
@@ -623,8 +714,20 @@ internal static partial class LabResultsEndpoints
                 linkedCount = r.Import.LinkedCount,
                 unmatchedCount = r.Import.UnmatchedCount,
                 duplicateReportCount = r.Import.DuplicateReportCount,
-            }).ToList(),
-        });
+                correctedReportCount = r.Import.CorrectedReportCount,
+            }))
+            .Concat(rejections.Select(r => (At: r.RejectedAt, r.Id, Row: (object)new
+            {
+                rejectionId = r.Id,
+                rejectedAt = r.RejectedAt,
+                rejectedBy = names(r.RejectedBy),
+                code = r.Code,
+                line = r.Line,
+                field = r.Field,
+                accessionNo = r.AccessionNo,
+            })))
+            .OrderByDescending(x => x.At).ThenBy(x => x.Id).Take(max).Select(x => x.Row).ToList();
+        return Results.Ok(new { items });
     }
 
     // ---- 検査会社（5.1・7.8） ----

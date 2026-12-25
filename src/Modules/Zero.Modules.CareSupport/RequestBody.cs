@@ -54,6 +54,9 @@ internal sealed class RequestBody
 
     public bool Has(string name) => _properties.TryGetValue(name, out var value) && value.ValueKind != JsonValueKind.Null;
 
+    /// <summary>項目のキーがあるか（値が null でもあるとする）。「見たうえで、なかった」を null で送らせる項目に使う。</summary>
+    public bool HasKey(string name) => _properties.ContainsKey(name);
+
     public JsonElement? Element(string name) => _properties.TryGetValue(name, out var value) && value.ValueKind != JsonValueKind.Null ? value : null;
 
     /// <summary>文字列の項目。無い・null は null。文字列でなければ誤りにして null。</summary>

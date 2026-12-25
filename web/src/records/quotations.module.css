@@ -1,0 +1,264 @@
+/*
+ * O欄への引用（#535、docs/specs/record-quotations.md 14節。見本 design/mocks/quote.css）。
+ * 色・大きさは見た目の値（tokens.css）だけを使う。赤系は使わない（VD-2-3）。
+ */
+
+/* 引用した値の並び：医師の文と、線と灰の地で分ける。書き換えられない行 */
+.box {
+  flex: none;
+  border-top: var(--zero-border-width) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.box .boxHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-half) var(--zero-space-2);
+  align-items: baseline;
+  margin: 0;
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.box .list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+/* 1つの引用は2行：値と操作、出所 */
+.list .row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: 0 var(--zero-space-2);
+  align-items: baseline;
+  margin: 0;
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.list .row:last-child {
+  border-bottom: 0;
+}
+
+.value {
+  overflow-wrap: anywhere;
+}
+
+.name {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.num {
+  font-family: var(--zero-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--zero-space-1);
+}
+
+.row button,
+.refRow button,
+.cannot button {
+  min-height: var(--zero-control-height-small);
+  padding-top: 0;
+  padding-bottom: 0;
+  font-size: var(--zero-font-size-sub);
+}
+
+.source {
+  grid-column: 1 / -1;
+  min-width: 0;
+  color: var(--zero-color-text-muted);
+}
+
+.marks {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-half) var(--zero-space-2);
+  align-items: baseline;
+  margin-top: var(--zero-space-half);
+}
+
+/* 出所の種類の札。太い枠は「この受付の値でない」（日付を札の中に入れる） */
+.tag {
+  display: inline-block;
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  padding: 0 var(--zero-space-1);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  white-space: nowrap;
+}
+
+.strongTag {
+  border-width: var(--zero-border-width-strong);
+  border-color: var(--zero-color-border-strong);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 出所の状態の印（注意の形：2px の破線、茶の文字） */
+.mark {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-caution-subtle);
+  color: var(--zero-color-caution);
+  padding: 0 var(--zero-space-1);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 下書きの O の枠の中では、囲みの上下の余白を取らず、1366×768 で囲みと値と［外す］が一緒に見えるようにする（14.7「値を読む前に読む」） */
+.objectiveBox .row .withdrawnLab {
+  padding-top: 0;
+  padding-bottom: 0;
+  margin-bottom: 0;
+}
+
+/* 検査結果の結び付けの取消：札でなく、値の前の囲み（HZ-528） */
+.withdrawnLab {
+  grid-column: 1 / -1;
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-caution-subtle);
+  color: var(--zero-color-text);
+  padding: var(--zero-space-1) var(--zero-space-2);
+  margin-bottom: var(--zero-space-1);
+}
+
+.withdrawnLab b {
+  color: var(--zero-color-caution);
+}
+
+/* まだ記録に入っていない引用：破線の枠と文字で分ける */
+.list .sending {
+  border: var(--zero-border-width) dashed var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+
+/* 出所が変わって確定できない行：左の太い線（形）と印の文字 */
+.list .stopped {
+  box-shadow: inset var(--zero-indicator-width) 0 0 var(--zero-color-caution-border);
+  background: var(--zero-color-caution-subtle);
+}
+
+/* O の欄の枠：文と引用の並びを、1つの枠でスクロールする（入力の中ではスクロールしない） */
+.objectiveBox {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow-y: auto;
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+}
+
+.objectiveBox:has(textarea:focus) {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+/*
+ * 他の3欄の決まり（.soap .soap-box textarea）より強くするため、クラスを重ねる。
+ * 枠の線（下書きは 2px）が入力の外にあり、その分だけ入力が低くなるので、下の余白を取らずに行数を保つ（V-02。1366×768 で4行）。上の余白は、文の頭を他の欄とそろえるため残す
+ */
+.objectiveBox textarea.objectiveText.objectiveText {
+  flex: 1 0 auto;
+  height: auto;
+  min-height: calc(2 * var(--zero-line-height-dense) * 1em + 2 * var(--zero-space-1));
+  padding-bottom: 0;
+  border: 0;
+  outline: none;
+  overflow: hidden;
+}
+
+/* 欄の見出しと件数・状態の札は1行に並べ、入りきらない札だけを折り返す（1366 の幅では、件数が欄の名前の横、2つの札が次の1行に並ぶ） */
+.objectiveHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--zero-space-2);
+}
+
+.objectiveHead > span {
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+  white-space: nowrap;
+}
+
+/* テンプレートで足した行数の印は、見出しの行を増やさない：幅 0 から残りを使い、入りきらなければこの印を切る（record-templates.md 14.5、V-02）。
+   左の負の余白は、列の間（gap）を打ち消して、残りがなくても次の行へ送られないようにするため */
+.objectiveHead > .headMark {
+  flex: 1 1 0;
+  min-width: 0;
+  /* clip：hidden はスクロールの箱になり、ベースラインがずれて見出しの行が高くなる */
+  overflow: clip;
+  margin-inline-start: calc(-1 * var(--zero-space-2));
+}
+
+.noticeSlot {
+  scroll-margin-top: var(--zero-space-4);
+}
+
+/* 参照の面の値の行 */
+.refValues {
+  list-style: none;
+  margin: var(--zero-space-1) 0;
+  padding: 0;
+}
+
+.refValues .refRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--zero-space-half) var(--zero-space-2);
+  margin: 0;
+  padding: var(--zero-space-half) 0;
+}
+
+.labRow {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.quoteButton {
+  white-space: nowrap;
+}
+
+/* 押せないボタン（引用済み・引用しています…）。フォーカスは受ける */
+.offButton {
+  white-space: nowrap;
+  border-color: var(--zero-color-border);
+  background: var(--zero-color-surface-muted);
+  color: var(--zero-color-text-muted);
+  cursor: default;
+}
+
+.cannot,
+.line {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.refHead {
+  margin: var(--zero-space-2) 0 0;
+}
+
+.sub {
+  font-weight: var(--zero-font-weight-regular);
+  font-size: var(--zero-font-size-sub);
+}
+
+.previous > summary {
+  cursor: pointer;
+  font-weight: var(--zero-font-weight-bold);
+}

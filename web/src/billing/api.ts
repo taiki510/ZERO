@@ -5,6 +5,7 @@
 import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult, type StaffRef } from '../patients/api'
 import type { PatientId } from '../patients/patientId'
+import { parsePreview, type MedicalDataPreview } from './medicalData'
 import { parseBillingView, parseChangedAfterSubmission, parseMedicalDataView, type BillingView, type ChangedAfterSubmission, type MedicalDataView } from '../reception/api'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -105,6 +106,13 @@ export type Ledger = {
   readonly visitLink: VisitLink | null
   /** 中途データの送信の状態（billing-medical-data.md 6.3。来院の送信の状態とまとめない）。古い応答では null。 */
   readonly medicalData?: MedicalDataView | null
+  /** 中途データの削除の送信（最大の世代の分。billing-link-m3.md 14節の10）。削除の照会・送り直しに使う。なければ null。 */
+  readonly medicalDataDeletion?: { readonly submissionId: string } | null
+}
+
+function deletionOf(value: unknown): { submissionId: string } | null {
+  if (value === null || value === undefined) return null
+  return { submissionId: str(rec(value).submissionId, '削除の送信の識別子') }
 }
 
 function visitLink(value: unknown): VisitLink | null {
@@ -157,7 +165,7 @@ export function fetchLedger(encounterId: string): Promise<ApiResult<Ledger>> {
     const link = visitLink(r.visitLink)
     // 会計連携の形と結び付けの有無は、台帳の応答の値で決める（サーバーが受付ごとに決める。10節の2）。
     const state = { ...parseState(r.state), mode: r.mode === 'receipt_visit_link' ? ('receipt_visit_link' as const) : ('submission' as const), linked: link !== null }
-    return { state, attempts: list(r.attempts).map(attempt), visitLink: link, medicalData: parseMedicalDataView(r.medicalData) }
+    return { state, attempts: list(r.attempts).map(attempt), visitLink: link, medicalData: parseMedicalDataView(r.medicalData), medicalDataDeletion: deletionOf(r.medicalDataDeletion) }
   })
 }
 
@@ -195,9 +203,50 @@ export function recordFixedAtReceipt(encounterId: string, patientId: PatientId, 
   return call('POST', `/api/encounters/${encodeURIComponent(encounterId)}/billing-manual-resolutions`, ignoreBody, { patientId, kind: 'fixed_at_receipt', submissionId, idempotencyKey })
 }
 
-/** 削除した後の新しい世代の送り直し（billing-link-m3.md 12.4）。 */
-export function resendMedicalData(encounterId: string, patientId: PatientId, replacesSubmissionId: string, idempotencyKey: string): Promise<ApiResult<null>> {
-  return call('POST', `/api/encounters/${encodeURIComponent(encounterId)}/medical-data-submissions`, ignoreBody, { idempotencyKey, patientId, replacesSubmissionId })
+/**
+ * 中途データの下見（billing-medical-data.md 6.1）。患者の内容を返すので、患者を開いたときに選んだ開く理由があれば付ける（#1039）。
+ * 理由が要るのに付いていなければ 403 access-reason-required（ForbiddenError の reasonRequired）。
+ */
+export function fetchMedicalDataPreview(encounterId: string, accessReason: string | null): Promise<ApiResult<MedicalDataPreview>> {
+  const query = accessReason === null ? '' : `?accessReason=${encodeURIComponent(accessReason)}`
+  return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}/medical-data-preview${query}`, parsePreview)
+}
+
+/** 応答の中途データの状態。形が読めなければ「結果が分からない」として扱う（呼ぶ側が同じ鍵で確かめ直す）。 */
+function sentState(value: unknown): MedicalDataView {
+  const view = parseMedicalDataView(value)
+  if (view === null) throw new UnexpectedResponseError('中途データの状態の形が違います')
+  return view
+}
+
+/**
+ * 中途データの送信（billing-medical-data.md 6.1。replacesSubmissionId があれば新しい世代。billing-link-m3.md 12.4）。
+ * expectedContentsVersion は、窓に出した下見の印（職員が見た内容）。開く前の下見や、送る直前に読み直した値を入れない。
+ */
+export function submitMedicalData(
+  encounterId: string,
+  patientId: PatientId,
+  idempotencyKey: string,
+  expectedContentsVersion: string,
+  replacesSubmissionId: string | null,
+): Promise<ApiResult<MedicalDataView>> {
+  const body = { idempotencyKey, patientId, expectedContentsVersion }
+  return call('POST', `/api/encounters/${encodeURIComponent(encounterId)}/medical-data-submissions`, sentState, replacesSubmissionId === null ? body : { ...body, replacesSubmissionId })
+}
+
+/** 同じ世代の中途データの送り直し（前に送った明細をそのまま送る。今の内容と違えばサーバーが 409 source-changed-since-submission で止める）。 */
+export function resendSameMedicalData(submissionId: string, patientId: PatientId, encounterId: string, attemptKey: string): Promise<ApiResult<MedicalDataView>> {
+  return call('POST', `/api/billing-submissions/${encodeURIComponent(submissionId)}/resends`, sentState, { attemptKey, patientId, encounterId })
+}
+
+/** 中途データ・中途データの削除の照会（結果は使わず、状態を読み直す）。 */
+export function inquireMedicalData(submissionId: string, patientId: PatientId, encounterId: string, attemptKey: string): Promise<ApiResult<null>> {
+  return call('POST', `/api/billing-submissions/${encodeURIComponent(submissionId)}/inquiries`, ignoreBody, { attemptKey, patientId, encounterId })
+}
+
+/** 中途データの削除の送り直し（billing-link-m3.md 12.4。submissionId は削除の送信）。 */
+export function resendDeletion(submissionId: string, patientId: PatientId, encounterId: string, attemptKey: string): Promise<ApiResult<null>> {
+  return call('POST', `/api/billing-submissions/${encodeURIComponent(submissionId)}/resends`, ignoreBody, { attemptKey, patientId, encounterId })
 }
 
 /** 409 same-day-visit-already-submitted の、同じ患者の別の受付（なければ null。別の患者の受付はサーバーが返さない）。 */

@@ -9,7 +9,7 @@
 # 書き込みの権限（contents: write）は publish のジョブだけが持ち、そのジョブはアプリも画面の依存部品も動かさない。
 # アプリと通し試験を動かす build は読み取りだけで、撮影集を成果物として publish に渡す。publish は scripts/album-publish.sh で
 # 撮影集の形（ページと PNG）に合うことを確かめてから、screen-album だけに送る（ブランチの名前は決め打ち）。
-# 外部アクションはコミットのハッシュで固定する（ci.yml と同じ版）。実行先はリポジトリ変数 CI_RUNS_ON（ADR-0010）。
+# 外部アクションはコミットのハッシュで固定する（ci.yml と同じ版）。実行先は GitHub のホストランナーに固定する（ADR-0061）。
 name: Screen album
 
 on:
@@ -38,14 +38,17 @@ concurrency:
 jobs:
   build:
     name: 撮影集を作る（見本と通し試験の流れ）
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
-    # 通し試験（ci.yml の e2e は30分）に、2つの大きさの撮影の分を足す
-    timeout-minutes: 45
+    runs-on: ubuntu-24.04
+    # 通し試験を流しながら2つの大きさで撮る。待ちを除いた全体は上限50分（最後の方の手順が毎回確かめる。2026-12-24 の実測の最長は
+    # 33分29秒）で、CASE-01 が日付をまたぐのを待つ最長22分30秒を足して72分30秒（#1135。数え方は web/e2e/support/caseClock.ts）
+    timeout-minutes: 80
     permissions:
       contents: read
     outputs:
       ready: ${{ steps.album.outputs.ready }}
     steps:
+      - name: ジョブの始まりの時刻を記録する（撮った後の手順が、かかった時間を上限と比べる）
+        run: echo "ZERO_JOB_STARTED_AT=$(date +%s)" >> "$GITHUB_ENV"
       # 止められた git が残したロックファイルを、チェックアウトの前に消す（#517・#518。理由は ci.yml の backend の同じ手順の注釈）
       - name: 残った git のロックファイルを消す（セルフホストのランナーの作業フォルダ）
         shell: bash
@@ -90,8 +93,13 @@ jobs:
         with:
           name: screen-album
           path: ${{ steps.album.outputs.dir }}
-          retention-days: 7
+          # publish に渡すだけなので短くする。最新の撮影集はブランチ screen-album に残る。1回で約80MBあり、
+          # 7日分を残すと、オーナーのアカウントの保存容量の無料枠を使い切る（2026-12-22 に39件で約2.2GB）
+          retention-days: 1
           if-no-files-found: error
+      - name: かかった時間が上限の内か確かめる（超えると、日付の変わり目の待ちが入る実行が打ち切られる。#1135）
+        working-directory: web
+        run: node e2e/support/checkJobBudget.ts
       - name: 撮れなかったものがあれば、このジョブを失敗にする（撮れたところまでは置き場に置く）
         if: ${{ steps.album.outputs.rc != '0' }}
         run: |
@@ -106,7 +114,7 @@ jobs:
     needs: [build]
     # build が途中で失敗しても、撮れたところまでの撮影集があれば置く。main から動かしたときだけ置く
     if: ${{ !cancelled() && needs.build.outputs.ready == 'true' && github.ref == 'refs/heads/main' }}
-    runs-on: ${{ fromJSON(vars.CI_RUNS_ON || '"ubuntu-24.04"') }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       # screen-album に送るためだけに使う（scripts/album-publish.sh。送り先のブランチの名前は決め打ち）

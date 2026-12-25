@@ -9,6 +9,7 @@ const report = (over: Partial<LabReportSummary> & { reportId: string }): LabRepo
   sourceName: '架空検査センター',
   linkNo: 1,
   reviewState: 'pending',
+  followUps: [],
   corrected: false,
   blockedCorrection: null,
   hasUrgentFlag: false,

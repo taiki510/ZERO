@@ -166,6 +166,33 @@ public abstract class Issue533LabResultTestBase : Issue532LabTestBase
         return await browser.PostAsync($"{Reports}/{reportId}/links", body);
     }
 
+    /// <summary>
+    /// 画面と同じ手順で結び付ける（#1133）。同じ検体と見なせる別の報告の取消を知らせずに送って 409 same-specimen-unlinks-changed になったら、
+    /// 並べ（7.4）を読み直し、出た取消の ID を付けて（理由がなければ書いて）1回だけ送り直す。ほかの応答はそのまま返す。
+    /// 取り消した報告のある患者に、別の報告を結び付ける場面のある試験（操作の順番を入れ替える試験など）で使う。守りそのものは Issue1133 の試験が確かめる。
+    /// </summary>
+    protected static async Task<HttpResponseMessage> LinkSeeingUnlinksAsync(Browser browser, string reportId, string patientId, string versionId, int expectedLinkNo = 1,
+        string? labOrderId = null, Guid? reviewer = null, string? reason = null, Guid? requestId = null, bool fillReason = true)
+    {
+        var first = await LinkAsync(browser, reportId, patientId, versionId, expectedLinkNo, labOrderId, reviewer, reason, requestId);
+        if (first.StatusCode != HttpStatusCode.Conflict || await ProblemTypeAsync(first) != ProblemOf("same-specimen-unlinks-changed")) return first;
+        var preview = (await JsonOf(await browser.GetAsync($"{Reports}/{reportId}/link-preview?patientId={patientId}")))!;
+        var unlinks = preview["sameSpecimenUnlinks"]!.AsArray();
+        Assert.NotEmpty(unlinks); // 知らせる取消がないのに 409 を返してはならない
+        var body = new JsonObject
+        {
+            ["requestId"] = (requestId ?? Guid.NewGuid()).ToString(),
+            ["patientId"] = patientId,
+            ["expectedDemographicsVersionId"] = versionId,
+            ["expectedLinkNo"] = expectedLinkNo,
+            ["labOrderId"] = labOrderId,
+            ["reason"] = reason ?? (fillReason ? "前の取消を読み、検査会社に確かめた（試験）" : null),
+            ["sameSpecimenUnlinkIds"] = new JsonArray(unlinks.Select(u => (JsonNode?)JsonValue.Create((string)u!["linkId"]!)).ToArray()),
+        };
+        if (reviewer is not null) body["reviewerStaffId"] = reviewer.Value.ToString();
+        return await browser.PostAsync($"{Reports}/{reportId}/links", body);
+    }
+
     protected static async Task<HttpResponseMessage> LinkOrderAsync(LrCtx c, string reportId, string patientId, string labOrderId, int expectedLinkNo = 1, string? reason = null, Guid? requestId = null) =>
         await LinkAsync(c.S.Clerk, reportId, patientId, await DemographicsVersionOfAsync(c.S.Clerk, patientId), expectedLinkNo, labOrderId, null, reason, requestId);
 

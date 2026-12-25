@@ -185,10 +185,14 @@ public sealed class Issue541SlipInsuranceAndFacilityTests : Issue541SlipTestBase
         var at = await VisitAsync(w, selectNoInsurance: false);
         var expired = await RecordInsAsync(w, at, MedicalBody(from: "2025-04-01", to: "2026-03-31"));
         await SelectAsync(w, at, expired.VersionId, [], null);
-        var issued = await IssueOkAsync(w, await FinalizedAsync(w, at));
+        var r = await FinalizedAsync(w, at);
+        Assert.True((await RxEntryAsync(w, r))["insuranceOutOfPeriod"]!.GetValue<bool>()); // 発行の前に分かる
+        var issued = await IssueOkAsync(w, r);
         Assert.True(issued.Body["insuranceOutOfPeriod"]!.GetValue<bool>());
         Assert.Equal("1234", (string)issued.Document["insurance"]!["main"]!["number"]!);
-        Assert.True((await SlipsOfOkAsync(w.Clerk, at.E))["insurance"]!["outOfPeriod"]!.GetValue<bool>());
+        var list = await SlipsOfOkAsync(w.Clerk, at.E);
+        Assert.True(RxEntry(list, r.Rx)["insuranceOutOfPeriod"]!.GetValue<bool>());
+        Assert.False((list["insurance"] as JsonObject)?.ContainsKey("outOfPeriod") ?? false, "受付に1つの outOfPeriod が残っている（8.1 でなくした）");
     }
 
     // ======================= PS-27・PS-29（発行に関わる残り） =======================

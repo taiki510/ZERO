@@ -7,6 +7,7 @@ import type { PatientId } from '../patients/patientId'
 import { parseRxLine, type RxLine } from '../prescriptions/api'
 import { isEncounterStatus, type EncounterStatus } from '../reception/api'
 import { parsePreinterviewRow, type PreinterviewRow } from './preinterview'
+import { groupQuotations, parseQuotations, type Quotation, type SourceRef } from './quotations'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -102,6 +103,25 @@ export type AddendumEntry = Soap & {
   readonly addendumOfVersionNumber: number
   readonly clinicalAt: string
   readonly voiding: Voiding | null
+} & QuotationSummary
+
+/**
+ * 追記の引用（record-quotations.md 14.7）。受付ごとの一覧は中身（quotations）を、時系列は件数だけ（quotations は null）を返す。
+ * 件数は画面の並びの行の数（血圧の上と下は1件）。sourceChanged は「今の値と確かめられない引用があるか」で、「変わった」と言い切らない。
+ */
+export type QuotationSummary = { readonly quotations: readonly Quotation[] | null; readonly quotationCount: number; readonly quotationSourceChanged: boolean }
+
+export function summaryOfQuotations(quotations: readonly Quotation[]): QuotationSummary {
+  return { quotations, quotationCount: groupQuotations(quotations).length, quotationSourceChanged: quotations.some((q) => q.sourceState !== 'current') }
+}
+
+function quotationSummary(r: Record<string, unknown>): QuotationSummary {
+  if (r.quotations !== undefined && r.quotations !== null) return summaryOfQuotations(parseQuotations(r.quotations))
+  return {
+    quotations: null,
+    quotationCount: typeof r.quotationCount === 'number' ? num(r.quotationCount, '引用の件数') : 0,
+    quotationSourceChanged: r.quotationSourceChanged === true,
+  }
 }
 
 /** 自分の追記の下書き（受付ごとの一覧の myDrafts のうち addendumOf のあるもの）。 */
@@ -116,6 +136,7 @@ function addendumEntry(value: unknown): AddendumEntry {
   if (status !== 'finalized' && status !== 'draft') throw new UnexpectedResponseError('追記の状態の形が違います')
   return {
     ...soap(a),
+    ...quotationSummary(a),
     recordId: str(a.recordId, '追記の記録ID'),
     status,
     versionId: typeof a.versionId === 'string' ? a.versionId : null,
@@ -136,7 +157,14 @@ function addenda(value: unknown): AddendumEntry[] {
   return value === undefined ? [] : list(value).map(addendumEntry)
 }
 
+/** 取消した追記の件数。項目がなければ0（追記のない古い応答）。項目があるのに数でなければ、0件と読まずに読みの失敗にする（取消した追記を見落とさない）。 */
+function voidedAddendumCount(value: unknown): number {
+  return value === undefined ? 0 : num(value, '取消した追記の件数')
+}
+
 export type FinalizedVersion = Soap & {
+  /** O欄に引用した値（確定した版の写し）と、出所の今の状態（record-quotations.md 7.3）。 */
+  readonly quotations: readonly Quotation[]
   /** この記録に結び付いた追記（取消した追記も含む。画面が畳む。record-addenda.md 7.2）。 */
   readonly addenda: readonly AddendumEntry[]
   readonly voiding: Voiding | null
@@ -152,6 +180,8 @@ export type FinalizedVersion = Soap & {
 }
 
 export type MyDraft = Soap & {
+  /** O欄に引用した値（外していないもの。record-quotations.md 7.3）。 */
+  readonly quotations: readonly Quotation[]
   readonly recordId: string
   readonly versionNumber: number
   /** 下書きの試みの番号（破棄の本文に、このカードの値をそのまま送る。RC-2）。 */
@@ -188,6 +218,7 @@ export function fetchRecords(encounterId: string): Promise<ApiResult<EncounterRe
       const d = rec(x)
       const draft: MyDraft = {
         ...soap(d),
+        quotations: parseQuotations(d.quotations),
         recordId: str(d.recordId, '記録ID'),
         versionNumber: num(d.versionNumber, '版の番号'),
         attemptNumber: typeof d.attemptNumber === 'number' ? num(d.attemptNumber, '試みの番号') : 1,
@@ -213,6 +244,7 @@ export function fetchRecords(encounterId: string): Promise<ApiResult<EncounterRe
         const f = rec(x)
         return {
           ...soap(f),
+          quotations: parseQuotations(f.quotations),
           recordId: str(f.recordId, '記録ID'),
           versionId: str(f.versionId, '版ID'),
           versionNumber: num(f.versionNumber, '版の番号'),
@@ -258,15 +290,21 @@ export function createRecord(encounterId: string, patientId: PatientId, requestI
   }, { requestId, patientId, recordType: 'physician_soap', ...(rewriteOfRecordId === undefined ? {} : { rewriteOfRecordId }) })
 }
 
-export type Saved = { readonly revision: number; readonly lastDraftedAt: string; readonly clinicalAtOutsideServiceDate: boolean }
+export type Saved = {
+  readonly revision: number
+  readonly lastDraftedAt: string
+  readonly clinicalAtOutsideServiceDate: boolean
+  /** 保存した後の引用（サーバーの写し）。応答になければ null（引用は前のまま）。 */
+  readonly quotations: readonly Quotation[] | null
+}
 
 export function saveDraft(
   recordId: string,
-  body: Soap & { patientId: PatientId; encounterId: string; expectedRevision: number; clinicalAt: string; correctionReason?: string },
+  body: Soap & { patientId: PatientId; encounterId: string; expectedRevision: number; clinicalAt: string; correctionReason?: string; quotations?: readonly SourceRef[] },
 ): Promise<ApiResult<Saved>> {
   return call('PUT', `/api/records/${encodeURIComponent(recordId)}/draft`, (v) => {
     const r = rec(v)
-    return { revision: num(r.revision, '下書きの版'), lastDraftedAt: str(r.lastDraftedAt, '保存した時刻'), clinicalAtOutsideServiceDate: r.clinicalAtOutsideServiceDate === true }
+    return { quotations: r.quotations === undefined ? null : parseQuotations(r.quotations), revision: num(r.revision, '下書きの版'), lastDraftedAt: str(r.lastDraftedAt, '保存した時刻'), clinicalAtOutsideServiceDate: r.clinicalAtOutsideServiceDate === true }
   }, body)
 }
 
@@ -297,7 +335,7 @@ export function saveAddendumDraft(
 ): Promise<ApiResult<Saved>> {
   return call('PUT', `/api/records/${encodeURIComponent(recordId)}/draft`, (v) => {
     const r = rec(v)
-    return { revision: num(r.revision, '下書きの版'), lastDraftedAt: str(r.lastDraftedAt, '保存した時刻'), clinicalAtOutsideServiceDate: false }
+    return { quotations: r.quotations === undefined ? null : parseQuotations(r.quotations), revision: num(r.revision, '下書きの版'), lastDraftedAt: str(r.lastDraftedAt, '保存した時刻'), clinicalAtOutsideServiceDate: false }
   }, body)
 }
 
@@ -349,6 +387,8 @@ export type RewriteSource = {
   readonly reason: string
   /** この記録に付いていた取消した追記の件数（追記は写されない。record-addenda.md 12節の2、HZ-150）。 */
   readonly voidedAddendumCount: number
+  /** この記録に引用があるか（引用は写されない。record-quotations.md 14.2）。 */
+  readonly hasQuotations: boolean
 }
 
 export type RewriteSources = { readonly encounterId: string; readonly patientId: string; readonly items: readonly RewriteSource[] }
@@ -369,7 +409,8 @@ export function fetchRewriteSources(encounterId: string): Promise<ApiResult<Rewr
           clinicalAt: str(i.clinicalAt, '診療の日時'),
           voidedAt: str(i.voidedAt, '取消の日時'),
           reason: str(i.reason, '取消の理由'),
-          voidedAddendumCount: typeof i.voidedAddendumCount === 'number' ? num(i.voidedAddendumCount, '取消した追記の件数') : 0,
+          voidedAddendumCount: voidedAddendumCount(i.voidedAddendumCount),
+          hasQuotations: i.hasQuotations === true,
         }
       }),
     }
@@ -433,13 +474,13 @@ export function fetchVersions(recordId: string, accessReason: string | null): Pr
   })
 }
 
-export type VersionContent = Soap & VersionRow & { readonly patientId: string; readonly recordId: string }
+export type VersionContent = Soap & VersionRow & { readonly quotations: readonly Quotation[]; readonly patientId: string; readonly recordId: string }
 
 /** 1つの版の中身（確定した時点のまま。7.3）。 */
 export function fetchVersion(recordId: string, versionId: string, accessReason: string | null): Promise<ApiResult<VersionContent>> {
   return call('GET', `/api/records/${encodeURIComponent(recordId)}/versions/${encodeURIComponent(versionId)}${reasonQuery(accessReason)}`, (v) => {
     const r = rec(v)
-    return { ...soap(r), ...versionRow(r), patientId: str(r.patientId, '患者ID'), recordId: str(r.recordId, '記録ID') }
+    return { ...soap(r), ...versionRow(r), quotations: parseQuotations(r.quotations), patientId: str(r.patientId, '患者ID'), recordId: str(r.recordId, '記録ID') }
   })
 }
 
@@ -451,11 +492,15 @@ export function existingRecordId(body: Record<string, unknown>): string | null {
 // ---- 過去の記録（受付をまたぐ時系列。REQ-302。docs/specs/record-history.md） ----
 
 /** 記録の種類（いま作ってあるのは医師の SOAP だけ。看護・栄養指導の記録は M3 で足す）。 */
-export type HistoryRecordType = 'physician_soap' | 'prescription' | 'preinterview' | 'lab-order'
+export type HistoryRecordType = 'physician_soap' | 'prescription' | 'preinterview' | 'lab-order' | 'nutrition-request'
 /** 書いた職員の職種。 */
 export type HistoryProfession = 'physician' | 'nurse' | 'dietitian'
 
 export type HistoryRow = Soap & {
+  /** O欄に引用した値の件数（値は返らない。版の中身で見る。record-quotations.md 7.3）。 */
+  readonly quotationCount: number
+  /** 出所が変わった・確かめられない引用がある。 */
+  readonly quotationSourceChanged: boolean
   /** この行の患者。画面は開いている患者と照らし、違えば出さない（後で写す・引用する操作が、行の患者と記録・版の ID を使う）。 */
   readonly patientId: string
   readonly recordId: string
@@ -571,6 +616,42 @@ function parseHistoryLabOrder(x: unknown): HistoryLabOrder {
   }
 }
 
+/** 時系列に足した確定した栄養指導の依頼（lab-orders-and-nutrition-requests.md 7.7。#752）。読めるのは医師・看護師・管理栄養士。 */
+export type HistoryNutritionRequest = {
+  readonly patientId: string
+  readonly nutritionRequestId: string
+  readonly versionId: string
+  readonly author: StaffRef
+  readonly clinicalAt: string
+  readonly purpose: string
+  readonly requestedGuidance: string
+  readonly cautions: string
+  readonly status: 'finalized' | 'cancelled'
+  /** 取消（status が cancelled のときだけ）。理由は、応答に入っていても受け取らない（取り違えた別の患者のことが書かれうる。HZ-535）。 */
+  readonly cancellation: { readonly cause: string; readonly cancelledAt: string; readonly cancelledBy: StaffRef } | null
+}
+
+function parseHistoryNutritionRequest(x: unknown): HistoryNutritionRequest {
+  const f = rec(x)
+  // 取消した依頼を「確定」と出さない（HZ-516）。状態と取消の印が食い違えば、出さずに止める。
+  const status = f.status
+  if (status !== 'finalized' && status !== 'cancelled') throw new UnexpectedResponseError('栄養指導の依頼の状態の形が違います')
+  const c = f.cancellation === null || f.cancellation === undefined ? null : rec(f.cancellation)
+  if ((status === 'cancelled') !== (c !== null)) throw new UnexpectedResponseError('栄養指導の依頼の状態と取消の印が食い違います')
+  return {
+    patientId: str(f.patientId, '患者ID'),
+    nutritionRequestId: str(f.nutritionRequestId, '依頼ID'),
+    versionId: str(f.versionId, '版ID'),
+    author: staffRef(f.author),
+    clinicalAt: str(f.clinicalAt, '診療の日時'),
+    purpose: str(f.purpose, '依頼の目的'),
+    requestedGuidance: str(f.requestedGuidance, '指導してほしいこと'),
+    cautions: str(f.cautions, '注意点'),
+    status,
+    cancellation: c === null ? null : { cause: str(c.cause, '取消の区分'), cancelledAt: str(c.cancelledAt, '取消の日時'), cancelledBy: staffRef(c.cancelledBy) },
+  }
+}
+
 /**
  * 時系列に足した検査結果の報告（lab-results-review.md 6.8・13.10。#534）。値は返らない（報告の要約だけ）。読めるのは医師・看護師・管理栄養士。
  * 知らない状態は「未確認」の側に倒す（確認済みと読ませない）。
@@ -610,14 +691,14 @@ function parseHistoryLabReport(x: unknown): HistoryLabReport {
 }
 
 /** 時系列の他のモジュールの項目のうち、画面が種類ごとに分けて読むもの（ここに挙げない種類は処方として読み、形が違えば止める）。 */
-const separatelyReadItemTypes = new Set(['preinterview', 'lab-order', 'lab-report'])
+const separatelyReadItemTypes = new Set(['preinterview', 'lab-order', 'lab-report', 'nutrition-request'])
 
 export type HistoryOtherDraft = {
   readonly patientId: string
   readonly recordId: string
   readonly encounterId: string | null
   readonly author: StaffRef
-  /** 追記の下書きなら元の記録の ID（元の行に「他の医師が追記を書いています」を出す）。 */
+  /** 追記の下書きなら元の記録の ID（元の行に「他の医師が追記を書いているか、訂正しています」を出す）。 */
   readonly addendumOfRecordId: string | null
 }
 
@@ -631,6 +712,8 @@ export type RecordHistory = {
   readonly prescriptions: readonly HistoryPrescription[]
   /** 確定した検査の指示（#532、lab-orders-ui.md 10節）。読めない職種には空。 */
   readonly labOrders: readonly HistoryLabOrder[]
+  /** 確定した栄養指導の依頼（#752、lab-orders-and-nutrition-requests.md 7.7）。読めない職種には空。 */
+  readonly nutritionRequests: readonly HistoryNutritionRequest[]
   /** 検査結果の報告（#534、lab-results-review.md 6.8・13.10）。値は返らない。読めない職種には空。 */
   readonly labReports: readonly HistoryLabReport[]
   /** 予診（#531、preinterview.md 6.8）。今の版を、測った日時を診療の日時として持つ。管理栄養士には身長・体重だけ（withheld）。 */
@@ -677,7 +760,7 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
     return {
       patientId: str(r.patientId, '患者ID'),
       omittedItemTypes: r.omittedItemTypes === undefined ? [] : list(r.omittedItemTypes).map((t) => {
-        if (t === 'physician_soap' || t === 'prescription' || t === 'preinterview' || t === 'lab-order' || t === 'lab-report') return t
+        if (t === 'physician_soap' || t === 'prescription' || t === 'preinterview' || t === 'lab-order' || t === 'lab-report' || t === 'nutrition-request') return t
         throw new UnexpectedResponseError('記録の種類の形が違います')
       }),
       truncated: r.truncated === true,
@@ -710,7 +793,9 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
               correctionReason: typeof x.correctionReason === 'string' ? x.correctionReason : null,
             }
           }),
-          voidedAddendumCount: typeof f.voidedAddendumCount === 'number' ? num(f.voidedAddendumCount, '取消した追記の件数') : 0,
+          voidedAddendumCount: voidedAddendumCount(f.voidedAddendumCount),
+          quotationCount: typeof f.quotationCount === 'number' ? num(f.quotationCount, '引用の件数') : 0,
+          quotationSourceChanged: f.quotationSourceChanged === true,
         }
       }),
       preinterviews: list(r.otherItems).filter((x) => isRecord(x) && x.recordType === 'preinterview').map((x): HistoryPreinterview => {
@@ -718,6 +803,7 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
         return { ...parsePreinterviewRow(f), patientId: str(f.patientId, '患者ID'), encounterId: str(f.encounterId, '受付ID'), clinicalAt: str(f.clinicalAt, '診療の日時'), author: staffRef(f.author) }
       }),
       labOrders: list(r.otherItems).filter((x) => isRecord(x) && x.recordType === 'lab-order').map(parseHistoryLabOrder),
+      nutritionRequests: list(r.otherItems).filter((x) => isRecord(x) && x.recordType === 'nutrition-request').map(parseHistoryNutritionRequest),
       labReports: list(r.otherItems).filter((x) => isRecord(x) && x.recordType === 'lab-report').map(parseHistoryLabReport),
       prescriptions: list(r.otherItems).filter((x) => !(isRecord(x) && typeof x.recordType === 'string' && separatelyReadItemTypes.has(x.recordType))).map((x): HistoryPrescription => {
         const f = rec(x)

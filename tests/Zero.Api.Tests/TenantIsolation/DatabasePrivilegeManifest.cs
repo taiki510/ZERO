@@ -126,6 +126,10 @@ internal static class DatabasePrivilegeManifest
         // 栄養指導の記録の既読と取消の確かめ（#538、docs/specs/nutrition-records.md 5.1・5.4）。追記だけ。
         ["records.nutrition_record_read"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["records.nutrition_record_void_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // O欄への引用（#535、docs/specs/record-quotations.md 5節、ADR-0052）。下書きの引用は UPDATE まで（変えられるのは外した印だけ。トリガーが拒む）、
+        // 確定した版の引用は追記だけ。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
+        ["records.record_draft_quotation"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
+        ["records.record_version_quotation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #531（docs/specs/preinterview.md 5.1節、ADR-0043）。予診の4つの表は追記だけ（SELECT・INSERT）。測定の項目は UPDATE まで（名前・範囲・順・有効）、
         // 項目の変更の履歴は追記だけ。DELETE はどの表にも与えない。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["records.measurement_item"] = new(["SELECT", "INSERT", "UPDATE"]),
@@ -134,6 +138,10 @@ internal static class DatabasePrivilegeManifest
         ["records.preinterview_version"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["records.preinterview_measurement"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["records.preinterview_voiding"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #547（docs/specs/record-templates.md 5節）。ひな形は記録でないので置き換えられる：台帳は UPDATE まで、項目と選択肢は丸ごと置き換えるので DELETE まで。
+        ["records.record_template"] = new(["SELECT", "INSERT", "UPDATE"]),
+        ["records.record_template_item"] = new(["SELECT", "INSERT", "DELETE"]),
+        ["records.record_template_choice"] = new(["SELECT", "INSERT", "DELETE"]),
         // #421（docs/specs/prescriptions.md 5.1節、ADR-0036）。マスタは SELECT だけ（読み込みは所有者の接続。版の行は所有者も書き換えられない）。
         // 処方・中身・行・時点ごとの量・確定した版は追記だけ（SELECT・INSERT。確定した処方を書き換え・削除させない。REQ-404 の2）。下書きは UPDATE まで（DELETE は与えない）。
         // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
@@ -271,6 +279,7 @@ internal static class DatabasePrivilegeManifest
         // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["care.__ef_migrations_history"] = new(),
         ["care.enrollment"] = new("SELECT", "INSERT", "UPDATE"),
+        ["care.enrollment_primary_staff_change"] = new(["SELECT", "INSERT"], [Finalized]), // #557（care-enrollment.md 8.3）。主担当の履歴。確定版、追記だけ
         ["care.extraction_run"] = new(["SELECT", "INSERT"], [Finalized]),
         ["care.task"] = new("SELECT", "INSERT", "UPDATE"),
         ["care.task_trigger"] = new(["SELECT", "INSERT"], [Finalized]),

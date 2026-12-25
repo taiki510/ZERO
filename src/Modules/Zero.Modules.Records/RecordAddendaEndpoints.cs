@@ -221,31 +221,34 @@ internal static partial class RecordsEndpoints
     /// 元の記録の確定した追記の1行（追記の最新の確定した版）。中身つき（読める職員だけが呼ぶ一覧の中）。
     /// <c>writtenByMe</c> は、追記の記録を書いた職員が今の職員か（画面が［この追記を取消にする］を書き手にだけ出す表示の補助。許可は取消の口が決める。#548 の画面の確認の必須2）。
     /// </summary>
-    private static object AddendumJson(ClinicalRecordRow addendum, RecordVersionRow latest, RecordVoidingRow? voiding, Func<StaffId, object> names, StaffId currentStaff) => new
+    private static Dictionary<string, object?> AddendumJson(
+        ClinicalRecordRow addendum, RecordVersionRow latest, RecordVoidingRow? voiding, Func<StaffId, object> names, StaffId currentStaff) => new(StringComparer.Ordinal)
     {
-        recordId = addendum.Id.Value,
-        status = "finalized",
-        writtenByMe = addendum.Author == currentStaff,
-        versionId = (Guid?)latest.Id.Value,
-        versionNumber = latest.VersionNumber,
-        author = names(latest.Author),
-        finalizedAt = (DateTimeOffset?)latest.FinalizedAt,
-        finalizedBy = names(latest.FinalizedBy),
-        addendumOfVersionNumber = addendum.AddendumOfVersionNumber,
-        clinicalAt = latest.ClinicalAt,
-        subjective = latest.Subjective,
-        objective = latest.Objective,
-        assessment = latest.Assessment,
-        plan = latest.Plan,
-        voiding = VoidingJson(voiding, names),
+        ["recordId"] = addendum.Id.Value,
+        ["status"] = "finalized",
+        ["writtenByMe"] = addendum.Author == currentStaff,
+        ["versionId"] = latest.Id.Value,
+        ["versionNumber"] = latest.VersionNumber,
+        ["author"] = names(latest.Author),
+        ["finalizedAt"] = latest.FinalizedAt,
+        ["finalizedBy"] = names(latest.FinalizedBy),
+        ["addendumOfVersionNumber"] = addendum.AddendumOfVersionNumber,
+        ["clinicalAt"] = latest.ClinicalAt,
+        ["subjective"] = latest.Subjective,
+        ["objective"] = latest.Objective,
+        ["assessment"] = latest.Assessment,
+        ["plan"] = latest.Plan,
+        ["voiding"] = VoidingJson(voiding, names),
     };
 
     /// <summary>
     /// 元の記録ごとの、確定した版のある追記（版1の確定の古い順）。<paramref name="includeVoided"/> が偽なら取消した追記を除き、除いた件数を返す。
+    /// <paramref name="addQuotations"/> は、行に引用（または引用の件数）を足す。
     /// </summary>
     private static (List<object> Rows, int VoidedCount) FinalizedAddendaOf(
         RecordId original, IEnumerable<ClinicalRecordRow> addenda, IReadOnlyCollection<RecordVersionRow> versions, IReadOnlyCollection<RecordVoidingRow> voidings,
-        Func<StaffId, object> names, StaffId currentStaff, bool includeVoided)
+        Func<StaffId, object> names, StaffId currentStaff, bool includeVoided,
+        Action<Dictionary<string, object?>, ClinicalRecordRow, RecordVersionRow> addQuotations)
     {
         var rows = new List<object>();
         var voidedCount = 0;
@@ -262,7 +265,10 @@ internal static partial class RecordsEndpoints
                 continue;
             }
 
-            rows.Add(AddendumJson(addendum, mine.MaxBy(v => v.VersionNumber)!, voiding, names, currentStaff));
+            var latest = mine.MaxBy(v => v.VersionNumber)!;
+            var row = AddendumJson(addendum, latest, voiding, names, currentStaff);
+            addQuotations(row, addendum, latest); // 受付ごとの一覧は引用の中身、時系列は件数だけ（record-quotations.md 6.5）
+            rows.Add(row);
         }
 
         return (rows, voidedCount);

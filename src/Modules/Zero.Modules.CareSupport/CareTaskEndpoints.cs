@@ -45,8 +45,7 @@ internal static class CareTaskEndpoints
         if (!string.Equals(task.PatientKeySystem, key.Value.System, StringComparison.Ordinal) || !string.Equals(task.PatientKeyValue, key.Value.Value, StringComparison.Ordinal))
         {
             // 取り違えの防止（6.5節。CASE-02-S2、HZ-001）。拒んだことを監査に残す（本文に作業の実際の患者を入れない）。
-            await audit.RecordFailureAsync(
-                new AuditEvent(AuditAction.CarePatientMismatchRejected, AuditOutcome.Denied) { Target = new AuditTarget(AuditTargetType.CareTask, new AuditTargetId(task.Id)) }, ct);
+            await CareInput.RecordPatientMismatchAsync(audit, new AuditTarget(AuditTargetType.CareTask, new AuditTargetId(task.Id)));
             return (null, CareInput.PatientMismatch());
         }
 
@@ -288,11 +287,11 @@ internal static class CareTaskEndpoints
     /// <summary>
     /// 作業を閉じる。本文の endEnrollment（{ expectedVersion }）があれば、同じトランザクションで台帳の登録も「他院へ移った」で終える（12.11 の6）。
     /// 台帳も終える要求は、ほかのどの確かめよりも先に care.enrollment.manage を確かめ、持たなければ 403 で何も書かない（409 で他人の変更を教えない。12.14 の12(a)）。
-    /// 閉じ方の条件（visit_confirmed・unreachable）とメモの必須もここで確かめる（12.11 の7。画面で押せなくするのは補助）。
+    /// 閉じ方の条件（visit_confirmed・lab_resolved・unreachable）とメモの必須もここで確かめる（12.11 の7。画面で押せなくするのは補助）。
     /// </summary>
     public static async Task<IResult> CloseAsync(
-        Guid taskId, JsonElement body, CareDb care, CareSourceResolver sources, IStaffDirectory staff, IAuthorizationDenialLog denials, IAuditRecorder audit,
-        CancellationToken ct)
+        Guid taskId, JsonElement body, CareDb care, CareSourceResolver sources, CareSettingStore settingsStore, IStaffDirectory staff, IAuthorizationDenialLog denials,
+        IAuditRecorder audit, CancellationToken ct)
     {
         var input = RequestBody.Read(body, "patientKey", "expectedVersion", "outcome", "appointmentRef", "note", "endEnrollment");
         if (input.Has("endEnrollment") && !await CanEndEnrollmentAsync(care, staff, denials, audit, ct))
@@ -354,7 +353,7 @@ internal static class CareTaskEndpoints
             }
         }
 
-        if (await OutcomeNotAllowedAsync(care, task, outcome!.Value, ct) is { } notAllowed)
+        if (await OutcomeNotAllowedAsync(care, settingsStore, task, outcome!.Value, ct) is { } notAllowed)
         {
             await care.UnitOfWork.RollbackAsync(ct);
             return notAllowed;
@@ -455,9 +454,43 @@ internal static class CareTaskEndpoints
         return false;
     }
 
-    /// <summary>閉じ方の条件（12.11 の7、REQ-809 の1、HZ-219）。満たさなければ 422 outcome-not-allowed。</summary>
-    private static async Task<IResult?> OutcomeNotAllowedAsync(CareDb care, TaskRow task, TaskOutcome outcome, CancellationToken ct)
+    /// <summary>
+    /// 閉じ方の条件（12.11 の7、REQ-809 の1、HZ-219、missed-lab-follow-up.md 5.5）。満たさなければ 422 outcome-not-allowed。
+    /// 種類の違う閉じ方は、印が付いていても通さない（HZ-230）。DB の CHECK（ck_task_outcome_kind・ck_task_lab_state）が2つ目の守り。
+    /// </summary>
+    private static async Task<IResult?> OutcomeNotAllowedAsync(CareDb care, CareSettingStore settingsStore, TaskRow task, TaskOutcome outcome, CancellationToken ct)
     {
+        var kind = CareCodes.Parse<CareTaskKind>(task.Kind);
+        if (outcome == TaskOutcome.VisitConfirmed && kind != CareTaskKind.MissedVisitFollowUp)
+        {
+            return CareInput.Problem(StatusCodes.Status422UnprocessableEntity, "outcome-not-allowed", "「受診を確かめた」は、受診中断の作業でだけ選べます");
+        }
+
+        if (outcome == TaskOutcome.LabResolved)
+        {
+            if (kind != CareTaskKind.MissedLabFollowUp)
+            {
+                return CareInput.Problem(StatusCodes.Status422UnprocessableEntity, "outcome-not-allowed", "「結果を確かめた」は、検査の結果なしの作業でだけ選べます");
+            }
+
+            // 使わない設定に戻した・設定が読めないときの印は前の抽出のもので、いま確かめられない（5.5）。
+            var (settings, _) = await settingsStore.ReadExtractionSettingsAsync(ct);
+            if (settings.LabOverdueDays is null || !task.LabReasonsResolved)
+            {
+                return CareInput.Problem(StatusCodes.Status422UnprocessableEntity, "outcome-not-allowed",
+                    "「結果を確かめた」は、「検査の結果なし」の条件を使っていて、作業の指示がすべて済んだと抽出で確かめたときだけ選べます");
+            }
+
+            // 作業の台帳の登録が終わっていれば、印の後に結び付けが取り消されても拾い直されない（HZ-231）。確かめてから閉じるまでに終わらないよう、行をロックして読む
+            // （順は作業 → 台帳。「他院へ移った」と台帳を一緒に終えるときと同じ）。
+            await care.LockEnrollmentAsync(task.EnrollmentId, ct);
+            var enrollmentStatus = await care.Db.Enrollments.AsNoTracking().Where(e => e.Id == task.EnrollmentId).Select(e => e.Status).SingleAsync(ct);
+            if (enrollmentStatus != CareCodes.Code(EnrollmentStatus.Active))
+            {
+                return CareInput.Problem(StatusCodes.Status422UnprocessableEntity, "outcome-not-allowed", "「結果を確かめた」は、台帳の登録が有効なときだけ選べます");
+            }
+        }
+
         if (outcome == TaskOutcome.VisitConfirmed && task.LastMatchState != CareCodes.Code(MatchState.NoLongerMatching))
         {
             return CareInput.Problem(StatusCodes.Status422UnprocessableEntity, "outcome-not-allowed",

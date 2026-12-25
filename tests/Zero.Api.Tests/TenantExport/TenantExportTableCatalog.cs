@@ -28,12 +28,6 @@ internal static class TenantExportTableCatalog
 
         /// <summary>医療機関のデータでない（移行の記録・システム全体の情報）。tenant_id の列を持たないこと（試験が確かめる）。</summary>
         NotTenantData,
-
-        /// <summary>
-        /// 書き出しにも目録の excluded にも載っていない、分かっている漏れ（#597 で見つけた）。<see cref="Disposition.Detail"/> は理由と申し送り。
-        /// ここに足すのは「黙って欠ける」ことを認めることなので、新しい表をここに逃がさない。漏れを直したら Exported か Excluded に移す。
-        /// </summary>
-        KnownGap,
     }
 
     internal sealed record Disposition(Kind Kind, string Detail);
@@ -44,12 +38,8 @@ internal static class TenantExportTableCatalog
     private static Disposition Excluded(string area) => new(Kind.Excluded, area);
     private static Disposition NotExported(string category) => new(Kind.NotExported, category);
     private static Disposition NotTenantData(string reason) => new(Kind.NotTenantData, reason);
-    private static Disposition KnownGap(string reason) => new(Kind.KnownGap, reason);
 
     private const string Migrations = "移行の記録（目録の producer.migrations に名前だけ書く）";
-
-    private const string PatientBackgroundGap =
-        "アレルギー・既往歴・他院の処方薬（#89）。tenant-export.md 4.2 は「v1 の範囲外・M2 の区切りで足す」とするが、書き出しにも目録の scope.excluded にもない（#597 で見つけた。範囲に足すか excluded に載せるかは PM がチケットにする）";
 
     /// <summary>キーは schema.table。</summary>
     internal static readonly IReadOnlyDictionary<string, Disposition> Tables = new Dictionary<string, Disposition>(StringComparer.Ordinal)
@@ -88,11 +78,12 @@ internal static class TenantExportTableCatalog
         ["patients.correction_review_acknowledgement"] = Same("patients.correction_review_acknowledgement"),
         ["patients.identity_link"] = Same("patients.identity_link"),
         ["patients.identity_link_removal"] = Same("patients.identity_link_removal"),
-        ["patients.background_entry"] = KnownGap(PatientBackgroundGap),
-        ["patients.allergy_entry_version"] = KnownGap(PatientBackgroundGap),
-        ["patients.medical_history_entry_version"] = KnownGap(PatientBackgroundGap),
-        ["patients.outside_medication_entry_version"] = KnownGap(PatientBackgroundGap),
-        ["patients.background_section_event"] = KnownGap(PatientBackgroundGap),
+        // 患者の背景（アレルギー・既往歴・他院の処方薬。#89）。#597 で見つけた漏れを #609 で範囲に足した（tenant-export.md 30節。形の版31）。全列を書き出す
+        ["patients.background_entry"] = Same("patients.background_entry"),
+        ["patients.allergy_entry_version"] = Same("patients.allergy_entry_version"),
+        ["patients.medical_history_entry_version"] = Same("patients.medical_history_entry_version"),
+        ["patients.outside_medication_entry_version"] = Same("patients.outside_medication_entry_version"),
+        ["patients.background_section_event"] = Same("patients.background_section_event"),
         // 保険の記録（#90）。#612 で範囲に足した（目録の excluded から patient_insurance を外す。tenant-export.md 4.2節・insurance.md 8節）
         ["patients.insurance"] = Same("patients.insurance"),
         ["patients.insurance_version"] = Same("patients.insurance_version"),
@@ -141,6 +132,11 @@ internal static class TenantExportTableCatalog
         ["records.preinterview_version"] = Same("records.preinterview_version"),
         ["records.preinterview_measurement"] = Same("records.preinterview_measurement"),
         ["records.preinterview_voiding"] = Same("records.preinterview_voiding"),
+        ["records.record_template"] = Same("records.record_template"), // #547（record-templates.md 9節）
+        ["records.record_template_item"] = Same("records.record_template_item"),
+        ["records.record_template_choice"] = Same("records.record_template_choice"),
+        ["records.record_draft_quotation"] = Same("records.record_draft_quotation"), // #535（tenant-export.md 29節）
+        ["records.record_version_quotation"] = Same("records.record_version_quotation"),
 
         ["orders.__ef_migrations_history"] = NotTenantData(Migrations),
         ["orders.master_release"] = NotExported("order_masters"), // 版の参照（orders.master_reference）だけを書く（15.2）
@@ -252,6 +248,7 @@ internal static class TenantExportTableCatalog
         // 診療支援層の保存先（#273）。#560 で範囲に足した（17.4節。設定は変更の記録から作り直す）
         ["care.__ef_migrations_history"] = NotTenantData(Migrations),
         ["care.enrollment"] = Same("care.enrollment"),
+        ["care.enrollment_primary_staff_change"] = Same("care.enrollment_primary_staff_change"), // #557（care-enrollment.md 8.4）
         ["care.extraction_run"] = Same("care.extraction_run"),
         ["care.task"] = Same("care.task"),
         ["care.task_trigger"] = Same("care.task_trigger"),

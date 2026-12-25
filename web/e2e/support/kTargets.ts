@@ -1,4 +1,4 @@
-// 場面ごとの手数の目標（体験の設計 docs/specs/experience-design.md 6節の K-01〜K-15）。#857
+// 場面ごとの手数の目標（体験の設計 docs/specs/experience-design.md 6節の K の表）。#857
 // 通し試験（case01.e2e.ts）の出力で、場面の数と並べて読むための写し。合否にはしない（6節の「合否ではなく」）。
 // 表との一致は kTargets.test.ts が6節の表から読んで確かめる。6節を直したら、ここも直す。
 
@@ -19,6 +19,7 @@ export const K_TARGETS: readonly KTarget[] = [
   { id: 'K-06', operations: 2, screenChanges: 0 },
   { id: 'K-07', operations: 3, screenChanges: 1 },
   { id: 'K-08', operations: 4, screenChanges: 1 },
+  { id: 'K-16', operations: 2, screenChanges: 0 },
   { id: 'K-10', operations: 6, screenChanges: 1 },
   { id: 'K-11', operations: 5, screenChanges: 1 },
   { id: 'K-12', operations: 2, screenChanges: 0 },
@@ -26,23 +27,34 @@ export const K_TARGETS: readonly KTarget[] = [
   { id: 'K-09', operations: 5, screenChanges: 1 },
   { id: 'K-14', operations: 2, screenChanges: 1 },
   { id: 'K-15', operations: 1, screenChanges: 1 },
+  { id: 'K-17', operations: 3, screenChanges: 0 },
+  { id: 'K-18', operations: 3, screenChanges: 1 },
+  { id: 'K-19', operations: 4, screenChanges: 0 },
+  { id: 'K-20', operations: 3, screenChanges: 1 },
+  { id: 'K-21', operations: 2, screenChanges: 0 },
+  { id: 'K-22', operations: 1, screenChanges: 1 },
+  { id: 'K-23', operations: 7, screenChanges: 2 },
+  { id: 'K-24', operations: 2, screenChanges: 0 },
 ]
 
-/** case01.e2e.ts の場面（id の頭の番号）と K の対応。対応する K がない場面は載せない。 */
+/** case01.e2e.ts・next-visit.e2e.ts・care-enrollment.e2e.ts の場面（id の最初の空白までの名前。「5の引用 …」なら「5の引用」）と K の対応。対応する K がない場面は載せない。 */
 const SCENE_TO_K: Readonly<Record<string, { k: string; note?: string }>> = {
   '1': { k: 'K-01' },
   '3': { k: 'K-07', note: '目標の 3 に欄の間の移動（Tab。＋3）は入っていない。場面は欄へ移る操作も数えるため、目標より多くなる' },
   '4': { k: 'K-02', note: '場面は患者を探す手順を含むため、目標より多くなる' },
+  '5の引用': { k: 'K-04' },
   '7': { k: 'K-06', note: '今は記録だけの確定（処方・指示は含まない）' },
   '9': { k: 'K-08' },
+  '10': { k: 'K-10', note: '印刷の画面の［印刷］はブラウザの外の操作なので数えない（目標の 6 は含む）' },
+  '11': { k: 'K-09', note: '開始から長さの欄へ移る Tab を含む（目標は開始・長さの入力を数えない）' },
+  '台帳の登録': { k: 'K-20' },
 }
 
 export type SceneTarget = KTarget & { readonly sceneNote?: string }
 
 /** 場面の id（「1 受付」など）に対応する K と目標。なければ null。 */
 export function targetForScene(sceneId: string): SceneTarget | null {
-  const m = /^(\d+)(?:\s|$)/.exec(sceneId)
-  const hit = m === null ? undefined : SCENE_TO_K[m[1]]
+  const hit = SCENE_TO_K[sceneId.split(' ')[0]]
   if (hit === undefined) return null
   const t = K_TARGETS.find((k) => k.id === hit.k)
   return t === undefined ? null : { ...t, sceneNote: hit.note }

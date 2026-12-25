@@ -6,6 +6,7 @@ using Hl7.Fhir.Model;
 using Hl7.Fhir.Serialization;
 using Zero.Kernel.Fhir;
 using Zero.Kernel.Identifiers;
+using Zero.Modules.Orders;
 using Zero.Modules.Patients;
 using Zero.Modules.Reception;
 using ZeroAppointmentStatus = Zero.Modules.Reception.AppointmentStatus;
@@ -16,7 +17,7 @@ namespace Zero.Modules.FhirApi;
 /// <summary>
 /// 業務の型から FHIR R4 への変換（docs/specs/fhir-read-api.md 6節。ADR-0003）。FHIR の形を内部の型にしない。
 /// 出さないもの：住所・郵便番号・電話番号・死亡・同一人物の疑いの印・版の一覧（Patient）、メモ・職員が書いた理由の文・出来事の一覧・作った職員・冪等キー（Appointment）、
-/// 受付の理由・来院の種類（Encounter）。Practitioner の参照は出さず、担当医は表示名だけ。
+/// 受付の理由・来院の種類（Encounter）。検査の名前・符号・検体・緊急の印・指示した医師・院内か外注か（ServiceRequest）、検査の名前・値・検査会社・受付番号（DiagnosticReport）。Practitioner の参照は出さず、担当医は表示名だけ。
 /// </summary>
 internal static class FhirConversion
 {
@@ -171,6 +172,58 @@ internal static class FhirConversion
         return encounter;
     }
 
+    // ---- 検査の指示 → ServiceRequest、結果の報告の有無 → DiagnosticReport（docs/specs/missed-lab-follow-up.md 4.2節、ADR-0060） ----
+
+    /// <summary>LOINC の「Laboratory report」。報告の種類を表す（R4 で必須の code）。どの検査かは表さない。</summary>
+    private const string LaboratoryReportLoinc = "11502-2";
+
+    /// <summary>
+    /// 検査の指示。要素は 4.2節の表のものだけ（参照の表示・符号の表示の文字も付けない）。日付のない指示（次回の受診時）は occurrence を出さない。
+    /// </summary>
+    public static ServiceRequest ToServiceRequest(StandardLabOrder order)
+    {
+        ArgumentNullException.ThrowIfNull(order);
+        var id = order.LabOrderId.Value.ToString();
+        return new ServiceRequest
+        {
+            Id = id,
+            Identifier = [new Identifier(ZeroFhirNamespaces.LabOrder, id)],
+            Status = order.Cancelled ? RequestStatus.Revoked : RequestStatus.Active,
+            Intent = RequestIntent.Order,
+            Category = [Laboratory()],
+            Subject = new ResourceReference("Patient/" + order.PatientId.Value),
+            Encounter = new ResourceReference("Encounter/" + order.EncounterId.Value),
+            AuthoredOn = DateTimeText(order.FinalizedAt),
+            Occurrence = order.OccurrenceDate is { } on ? new FhirDateTime(on.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)) : null,
+        };
+    }
+
+    /// <summary>結果の報告の有無。要素は 4.2節の表のものだけ。status は final（ZERO の報告は途中かどうかを持たない）。</summary>
+    public static DiagnosticReport ToDiagnosticReport(StandardLabReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        var id = report.LabReportId.Value.ToString();
+        var resource = new DiagnosticReport
+        {
+            Id = id,
+            Identifier = [new Identifier(ZeroFhirNamespaces.LabReport, id)],
+            Status = DiagnosticReport.DiagnosticReportStatus.Final,
+            Category = [Laboratory()],
+            Code = new CodeableConcept { Coding = [new Coding("http://loinc.org", LaboratoryReportLoinc)] },
+            Subject = new ResourceReference("Patient/" + report.PatientId.Value),
+            Effective = new FhirDateTime(report.CollectedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+        };
+        if (report.LabOrderId is { } order)
+        {
+            resource.BasedOn = [new ResourceReference("ServiceRequest/" + order.Value)];
+        }
+
+        return resource;
+    }
+
+    private static CodeableConcept Laboratory() =>
+        new() { Coding = [new Coding(ZeroFhirNamespaces.DiagnosticServiceSection, ZeroFhirNamespaces.LaboratoryCategoryCode)] };
+
     // ---- 共通 ----
 
     public static Bundle SearchSet(IReadOnlyList<Resource> resources) => new()
@@ -184,6 +237,9 @@ internal static class FhirConversion
             Search = new Bundle.SearchComponent { Mode = Bundle.SearchEntryMode.Match },
         }).ToList(),
     };
+
+    /// <summary>件数だけの検索の応答（FHIR R4 の _summary=count。ADR-0062）。entry も link も出さない（link には検索の値が入るため）。</summary>
+    public static Bundle CountOnly(int total) => new() { Type = Bundle.BundleType.Searchset, Total = total };
 
     /// <summary>
     /// 読みの束の応答（FHIR R4 の batch-response。docs/specs/fhir-read-batch.md 5.1節）。entry の並びは要求の並びと同じ。
@@ -236,7 +292,7 @@ internal static class FhirConversion
     public static CapabilityStatement Capability() => new()
     {
         Status = PublicationStatus.Active,
-        Date = "2026-12-08",
+        Date = "2026-12-24",
         Kind = CapabilityStatementKind.Instance,
         FhirVersion = FHIRVersion.N4_0_1,
         Format = ["json"],
@@ -252,28 +308,40 @@ internal static class FhirConversion
                     new CapabilityStatement.SystemInteractionComponent
                     {
                         Code = CapabilityStatement.SystemRestfulInteraction.Batch,
-                        Documentation = $"読みの束。entry は Patient?identifier=・Patient/<id>・Appointment?patient=・Encounter?patient= の GET だけで、1つの束に {FhirReadService.MaxBatchEntries} 個まで。超えると束全体を 422 にし、切り詰めない。",
+                        Documentation = $"読みの束。entry は Patient?identifier=・Patient/<id>・Appointment?patient=・Encounter?patient=・ServiceRequest?patient=&category=・DiagnosticReport?patient=&category= の GET だけで、1つの束に {FhirReadService.MaxBatchEntries} 個まで。超えると束全体を 422 にし、切り詰めない。",
                     },
                 ],
                 Resource =
                 [
                     CapabilityResource("Patient", [CapabilityStatement.TypeRestfulInteraction.Read, CapabilityStatement.TypeRestfulInteraction.SearchType],
-                        ("identifier", SearchParamType.Token)),
+                        ("identifier", SearchParamType.Token), ("phonetic", SearchParamType.String), ("birthdate", SearchParamType.Date)),
                     CapabilityResource("Appointment", [CapabilityStatement.TypeRestfulInteraction.SearchType],
                         ("patient", SearchParamType.Reference), ("date", SearchParamType.Date), ("status", SearchParamType.Token)),
                     CapabilityResource("Encounter", [CapabilityStatement.TypeRestfulInteraction.SearchType],
                         ("patient", SearchParamType.Reference), ("date", SearchParamType.Date), ("status", SearchParamType.Token)),
+                    CapabilityResource("ServiceRequest", [CapabilityStatement.TypeRestfulInteraction.SearchType],
+                        ("patient", SearchParamType.Reference), ("category", SearchParamType.Token), ("authored", SearchParamType.Date), ("occurrence", SearchParamType.Date)),
+                    CapabilityResource("DiagnosticReport", [CapabilityStatement.TypeRestfulInteraction.SearchType],
+                        ("patient", SearchParamType.Reference), ("category", SearchParamType.Token), ("date", SearchParamType.Date)),
                 ],
             },
         ],
     };
+
+    private const string PatientCountDocumentation =
+        "件数だけの検索（_summary=count が必須。患者の一覧は返さない）。phonetic は読みの全体が空白を除いて同じ、birthdate は日付だけ。両方を渡すと両方に当たる数。identifier とは組み合わせられず、束の entry にもできない。";
 
     private static CapabilityStatement.ResourceComponent CapabilityResource(
         string type, CapabilityStatement.TypeRestfulInteraction[] interactions, params (string Name, SearchParamType Type)[] searchParams) => new()
     {
         TypeElement = new Code<ResourceType>(Enum.Parse<ResourceType>(type)),
         Interaction = interactions.Select(i => new CapabilityStatement.ResourceInteractionComponent { Code = i }).ToList(),
-        SearchParam = searchParams.Select(p => new CapabilityStatement.SearchParamComponent { Name = p.Name, Type = p.Type }).ToList(),
+        SearchParam = searchParams.Select(p => new CapabilityStatement.SearchParamComponent
+        {
+            Name = p.Name,
+            Type = p.Type,
+            Documentation = p.Name is "phonetic" or "birthdate" ? PatientCountDocumentation : null,
+        }).ToList(),
     };
 
     private static CodeableConcept Department(string code, string name) =>

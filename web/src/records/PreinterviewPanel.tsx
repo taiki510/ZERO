@@ -2,16 +2,16 @@
 // 診察画面（画面X）では読むだけ、看護師の予診の画面では入力もする。画面の細部は画面設計担当の確認の前の仮の形（preinterview.md 15節は未記入）。
 // 決まり（15節の「必ず入れること」）：単位は欄の横に文字で出して選ばせない／範囲の外は「入力の確かめ」で「異常」「高値」と書かず、保存した後に印を付けない／
 // 測った日時と記録した日時を見分けられるように出す／管理栄養士には身長・体重だけを出し「ない」と読ませない。
-import { useEffect, useRef, useState } from 'react'
-import { staffName } from '../patients/api'
+// 聞き取りの欄はテンプレートを呼び出せる（#993。record-templates.md 14.9節とチケットの画面の設計）。
+import { useEffect, useId, useRef, useState } from 'react'
+import type { PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import type { PatientId } from '../patients/patientId'
-import { formatDateTime, fromClinicInputValue, Notice, toClinicInputValue } from '../ui'
+import { Button, formatDateTime, fromClinicInputValue, Notice, toClinicInputValue, ZeroLook } from '../ui'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import {
   fetchMeasurementItems,
   fetchPreinterviews,
-  measurementText,
   measurementInputs,
   outOfRangeItems,
   recordPreinterview,
@@ -20,38 +20,9 @@ import {
   type OutOfRangeAnswer,
   type PreinterviewRow,
 } from './preinterview'
-
-const professionText = { physician: '医師', nurse: '看護師', dietitian: '管理栄養士' } as const
-
-/** 予診1件の表示（受付ごとの面と時系列で共通）。比較の印・計算値を付けない（REQ-106 の6・7）。 */
-export function PreinterviewView({ row, heading }: { row: PreinterviewRow; heading: string }) {
-  return (
-    <article className={row.voiding !== null ? 'finalized-record voided' : 'finalized-record'} data-preinterview-id={row.preinterviewId} data-version-id={row.versionId}>
-      <h3>
-        {heading}
-        {row.versionNumber >= 2 && <span className="history-status">　訂正あり（第{row.versionNumber}版）</span>}
-        {row.voiding !== null && (
-          <span className="history-status">
-            　取消（{staffName(row.voiding.voidedBy)} {formatDateTime(row.voiding.voidedAt)}
-            {row.voiding.reason !== null && `　理由：${row.voiding.reason}`}）
-          </span>
-        )}
-      </h3>
-      <p>
-        測った日時 {formatDateTime(row.measuredAt)}　記録した日時 {formatDateTime(row.recordedAt)}　記録した職員：{staffName(row.recordedBy)}（{professionText[row.profession]}）
-      </p>
-      {row.measurements.length > 0 && (
-        <ul className="preinterview-measurements">
-          {row.measurements.map((m) => (
-            <li key={m.measurementId}>{measurementText(m)}</li>
-          ))}
-        </ul>
-      )}
-      {row.interview !== null && <p className="preinterview-interview">聞き取り：{row.interview}</p>}
-      {row.withheld && <p className="field-hint">この予診の一部（身長・体重のほか）は、あなたの職種では出ません。</p>}
-    </article>
-  )
-}
+import styles from './PreinterviewPanel.module.css'
+import { PreinterviewView } from './PreinterviewView'
+import { TemplateDialog, interviewMaxLength } from './TemplateDialog'
 
 type Props = {
   readonly encounterId: string
@@ -59,8 +30,19 @@ type Props = {
   readonly accessReason: string | null
   /** 入力の欄を出すか（看護師の予診の画面。診察画面では読むだけ）。 */
   readonly canRecord: boolean
+  /** 値の行に［O欄に引用］を出すか（診察画面の参照の面だけ。#535）。 */
+  readonly quotable?: boolean
+  /** 変わるたびに読み直す（引用が断られた後など）。 */
+  readonly reloadToken?: number
   /** 記録した後（受付の状態が変わったことを呼ぶ側に知らせる）。 */
   readonly onRecorded?: () => void
+  /**
+   * 聞き取りでテンプレートを呼び出せる職員（preinterview.record。医師・看護師）にだけ渡す。patient は開いている患者、destination は窓の「入れる先」の行。
+   * 身長・体重だけを記録できる管理栄養士には渡さない（押すと 403 になるボタンを出さない）。
+   */
+  readonly template?: { readonly patient: PatientDetail; readonly destination: string }
+  /** 記録していない入力（測定値・聞き取り）があるか。離れるときの確かめに使う（UI-3-8）。 */
+  readonly onDirtyChange?: (dirty: boolean) => void
 }
 
 type Loaded = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ok'; rows: readonly PreinterviewRow[] }
@@ -71,7 +53,7 @@ function localNow(): string {
 }
 
 /** 受付の予診の面。 */
-export function PreinterviewPanel({ encounterId, patientId, accessReason, canRecord, onRecorded }: Props) {
+export function PreinterviewPanel({ encounterId, patientId, accessReason, canRecord, quotable = false, reloadToken = 0, onRecorded, template, onDirtyChange }: Props) {
   const statusLabels = useStatusLabels()
   const failure = useFailureText()
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' })
@@ -84,6 +66,45 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
   /** 範囲の外で確かめを求められた項目（422 の応答。どの入力についての答えかを、送った入力の文字と一緒に持つ。lessons「画面」）。 */
   const [outOfRange, setOutOfRange] = useState<OutOfRangeAnswer[]>([])
   const requestId = useRef<string>(crypto.randomUUID())
+
+  // ---- テンプレート（#993）。窓の答えは窓の中にだけ持つ。この面は受付と開いた回ごとに作り直すので、前の患者の答え・文は残らない ----
+  const [templateOpen, setTemplateOpen] = useState(false)
+  /** ［入れる前に戻す］の控え。聞き取りの文が変わる・もう一度入れる・予診を送るまで出す。 */
+  const [undo, setUndo] = useState<{ readonly before: string; readonly lines: number } | null>(null)
+  const [templateStatus, setTemplateStatus] = useState('')
+  const interviewId = useId()
+  const interviewRef = useRef<HTMLTextAreaElement>(null)
+
+  /** 欄の終わりにフォーカスを置き、足した最後の行まで欄の中と面を送る。 */
+  const revealInterview = () => {
+    window.setTimeout(() => {
+      const el = interviewRef.current
+      if (el === null) return
+      el.focus({ preventScroll: true })
+      el.setSelectionRange(el.value.length, el.value.length)
+      el.scrollTop = el.scrollHeight
+      el.scrollIntoView?.({ block: 'nearest' })
+    }, 0)
+  }
+  const insertTemplate = (next: string, lines: number) => {
+    setTemplateOpen(false)
+    setUndo({ before: interview, lines })
+    setInterview(next)
+    setTemplateStatus('テンプレートの文を聞き取りに足しました。まだ記録していません。')
+    revealInterview()
+  }
+  const undoTemplate = () => {
+    if (undo === null || busy) return
+    setInterview(undo.before)
+    setUndo(null)
+    setTemplateStatus('入れる前に戻しました。')
+    revealInterview()
+  }
+
+  const dirty = canRecord && (interview.trim() !== '' || Object.values(values).some((v) => v.trim() !== ''))
+  // 「書きかけなし」は、記録できて欄が空になったときと、この面が消えるときにだけ知らせる。
+  useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
 
   /** 読み直しの求め（記録した後に進める）。応答は、頼んだときの受付・患者の回にだけ当てる（live。lessons「画面」）。 */
   const [round, setRound] = useState(0)
@@ -105,7 +126,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
     return () => {
       live = false
     }
-  }, [encounterId, patientId, accessReason, failure, round])
+  }, [encounterId, patientId, accessReason, failure, round, reloadToken])
 
   useEffect(() => {
     if (!canRecord) return
@@ -139,6 +160,8 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
     }
     setBusy(true)
     setMessage(null)
+    // 送った後は戻せないようにする。応答が届かなくても記録されていることがあり、画面の文だけを消すと「消した」と思い込む（HZ-104 の型）。
+    setUndo(null)
     try {
       const r = await recordPreinterview(encounterId, {
         requestId: requestId.current,
@@ -193,7 +216,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
           <ol className="history-list" aria-label="この受付の予診（測った日時の順）">
             {loaded.rows.map((row) => (
               <li key={row.versionId}>
-                <PreinterviewView row={row} heading={`予診（測った日時 ${formatDateTime(row.measuredAt)}）`} />
+                <PreinterviewView row={row} heading={`予診（測った日時 ${formatDateTime(row.measuredAt)}）`} quotable={quotable} />
               </li>
             ))}
           </ol>
@@ -229,10 +252,40 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
               )
             })}
           </div>
-          <label>
-            聞き取り
-            <textarea value={interview} maxLength={2000} rows={3} onChange={(e) => setInterview(e.target.value)} />
-          </label>
+          <div className={styles.interview}>
+            <div className={styles.head}>
+              <label htmlFor={interviewId}>聞き取り</label>
+              {undo !== null && <span className={styles.added}>＋{undo.lines}行</span>}
+              {template !== undefined && (
+                <ZeroLook>
+                  <span className={styles.actions}>
+                    {undo !== null && (
+                      <Button variant="quiet" disabled={busy} onClick={undoTemplate}>
+                        入れる前に戻す
+                      </Button>
+                    )}
+                    <Button variant="quiet" disabled={busy} onClick={() => setTemplateOpen(true)}>
+                      テンプレート
+                    </Button>
+                  </span>
+                </ZeroLook>
+              )}
+            </div>
+            <p role="status" className="visually-hidden">
+              {templateStatus}
+            </p>
+            <textarea
+              id={interviewId}
+              ref={interviewRef}
+              value={interview}
+              maxLength={interviewMaxLength}
+              rows={3}
+              onChange={(e) => {
+                setInterview(e.target.value)
+                setUndo(null)
+              }}
+            />
+          </div>
           <label>
             測った日時
             <input type="datetime-local" value={measuredAt} onChange={(e) => setMeasuredAt(e.target.value)} />
@@ -249,6 +302,17 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
             )}
           </div>
         </form>
+      )}
+      {/* 窓は予診の <form> の外に置く。中に置くと、窓の欄の Enter で予診が送られうる（UI-7-5）。 */}
+      {templateOpen && template !== undefined && (
+        <TemplateDialog
+          target="preinterview_interview"
+          patient={template.patient}
+          destination={<span>{template.destination}</span>}
+          current={interview}
+          onCancel={() => setTemplateOpen(false)}
+          onInsert={insertTemplate}
+        />
       )}
     </section>
   )

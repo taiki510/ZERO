@@ -1,0 +1,44 @@
+/* 追記の節の部品（#658。チケット #658 の画面の設計）。値は見た目の値（tokens.css）だけを使う。追記の囲みと下書きの形は index.css（#548）のまま。 */
+
+/* 知らせの中の［入力を捨てて読み直す］：文の次の行の右端（直前に押したボタンの場所に出さない） */
+.abandon {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--zero-space-2);
+}
+
+/* 引用の件数の行と印 */
+.quotationLine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-half) var(--zero-space-2);
+  align-items: baseline;
+  margin: var(--zero-space-1) 0;
+}
+
+/* 操作の行：診察の画面の記録の列は 1920 幅でも約560px しかなく、3つのボタンが1行に入らない。入らないときは折り返し、
+   取消・破棄（最後の要素）は折り返した行でも右端に離す（UI-2-6） */
+.actions {
+  flex-wrap: wrap;
+}
+
+.actions > :last-child {
+  margin-left: auto;
+}
+
+/* 畳んだ欄を開くボタンと、その下の訂正の理由を離す */
+.openRest {
+  margin-bottom: var(--zero-space-2);
+}
+
+/* 訂正の理由の欄の右端を、上の4欄にそろえる（共通の決まりは枠と余白を幅に含めない） */
+.reason textarea {
+  box-sizing: border-box;
+}
+
+/* 保存の状態の行：文がないときも1行分の高さを残し、下の操作の行を動かさない */
+.saveStatus {
+  min-height: calc(var(--zero-line-height-body) * 1em);
+  margin: var(--zero-space-1) 0;
+  line-height: var(--zero-line-height-body);
+}

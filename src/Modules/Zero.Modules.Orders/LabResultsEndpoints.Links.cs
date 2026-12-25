@@ -4,6 +4,7 @@ using Npgsql;
 using Zero.Kernel.Data;
 using Zero.Kernel.Http;
 using Zero.Kernel.Identifiers;
+using Zero.LabResultFiles;
 using Zero.Modules.Access;
 using Zero.Modules.Audit;
 using Zero.Modules.Patients;
@@ -61,11 +62,69 @@ internal static partial class LabResultsEndpoints
         });
     }
 
+    // ---- 件数だけの口（7.9）と、受付番号から報告を引く口（7.10） ----
+
+    /// <summary>照合できなかった報告の件数だけを返す。患者の情報を返さないので監査を残さず、自動の読みに使うので無操作の時刻も進めない（8節）。</summary>
+    private static async Task<IResult> UnmatchedCountAsync(LabResultStore store, IUnitOfWork unitOfWork, CancellationToken ct)
+    {
+        var (total, urgent) = await store.UnmatchedCountAsync(ct);
+        await unitOfWork.CommitAsync(ct);
+        return Results.Ok(new { totalCount = total, urgentCount = urgent });
+    }
+
+    /// <summary>受付番号が完全に一致する報告を返す。番号は本文で受け、患者の情報・値を返さない（監査は続けて読む 7.7 が残す。8節）。</summary>
+    private static async Task<IResult> SearchReportsAsync(JsonElement body, LabResultStore store, IUnitOfWork unitOfWork, CancellationToken ct)
+    {
+        const string Invalid = "受付番号は、半角の英数字とハイフンで20文字以内で入れてください";
+        var input = RequestBody.Read(body, "accessionNo");
+        var accessionNo = input.String("accessionNo", Invalid);
+        if (accessionNo is null || !LabResultFieldRules.IsAccessionNo(accessionNo))
+        {
+            input.Errors.TryAdd("accessionNo", [Invalid]);
+        }
+
+        if (input.ErrorResult() is { } invalid)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return invalid;
+        }
+
+        var rows = await store.ReportsByAccessionAsync(accessionNo!, ct);
+        await unitOfWork.CommitAsync(ct);
+        return Results.Ok(new
+        {
+            items = rows.Select(r => new { reportId = r.ReportId, sourceName = r.SourceName, collectedOn = Iso(r.CollectedOn), linked = r.Linked }).ToList(),
+        });
+    }
+
+    /// <summary>生きている結び付けのない報告を返す読みに、報告を対象にした閲覧の監査を積む（患者 ID・氏名・受付番号・値は入れない。8節、13.13 の A4）。</summary>
+    private static void RecordUnlinkedView(IAuditRecorder recorder, Guid reportId) =>
+        recorder.Record(new AuditEvent(AuditAction.LabReportUnlinkedViewed, AuditOutcome.Succeeded) { Target = ReportTarget(reportId) });
+
     // ---- 並べ（7.4） ----
 
+    /// <summary>
+    /// 報告を患者に結び付けるときに知らせる、別の報告の取り消した結び付け（同じ検体と見なせるもの。取消の新しい順。6.2.1）。
+    /// 並べ（7.4）と、手の結び付けの照らし（6.3 の6）が同じものを読む。
+    /// </summary>
+    private static async Task<List<(PatientUndoneLinkRow Undone, LabResultMatching.SameSpecimenGrounds Same)>> SameSpecimenUnlinksAsync(
+        LabResultStore store, LabReportRow report, PatientId patient, CancellationToken ct)
+    {
+        var result = new List<(PatientUndoneLinkRow, LabResultMatching.SameSpecimenGrounds)>();
+        foreach (var undone in await store.UndoneLinksOfPatientsAsync([patient.Value], ct))
+        {
+            if (LabResultMatching.SameSpecimen(report.Id, patient.Value, report.OrderRefText, report.CollectedOn, undone.Link) is { } same)
+            {
+                result.Add((undone, same));
+            }
+        }
+
+        return result;
+    }
+
     private static async Task<IResult> PreviewAsync(
-        Guid reportId, string? patientId, string? accessReason, HttpContext context, LabResultStore store, IPatientIdentityMatching patients, IStaffDirectory staffDirectory,
-        IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
+        Guid reportId, string? patientId, string? accessReason, HttpContext context, LabResultStore store, IPatientIdentityMatching patients, IPatientDirectory patientDirectory,
+        IStaffDirectory staffDirectory, IPatientAccessAudit access, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
     {
         var report = await store.ReportAsync(reportId, ct);
         if (report is null)
@@ -86,14 +145,30 @@ internal static partial class LabResultsEndpoints
             return NotFoundResults.NotFound();
         }
 
-        if (await OpenPatientAsync(context, patient, accessReason, access, unitOfWork, ct) is { } refused)
+        // 結果の側の氏名・カナ・生年月日も返すので、選んだ患者に加えて、報告の側の閲覧も残す（8節）。生きている結び付けがあればその患者、なければ報告を対象に。
+        var links = await store.LinksOfReportAsync(report.Id, ct);
+        var unlinked = (await store.UnlinksOfReportAsync(report.Id, ct)).Select(u => u.LinkId).ToHashSet();
+        var live = links.FirstOrDefault(l => !unlinked.Contains(l.Id));
+        var opened = new[] { patient.Value }.Concat(live is null ? [] : [live.PatientId]).Distinct()
+            .Select(p => (PatientId.From(p), links.Where(l => l.PatientId == p).Select(l => l.LinkNo).ToList()));
+        if (await OpenReportPatientsAsync(context, opened, accessReason, access, unitOfWork, ct) is { } refused)
         {
             return refused;
         }
 
+        if (live is null)
+        {
+            RecordUnlinkedView(recorder, report.Id);
+        }
+
+        // 年齢・同じ読みの印・同一人物の疑いの印（患者の検索と同じ項目。13.13 の A3）。氏名などは、送る版（demographicsVersionId）と同じ identity から出す。
+        var banner = (await patientDirectory.GetBannersAsync([patient], ct)).GetValueOrDefault(patient)
+            ?? throw new InvalidOperationException("並べる患者の表示が見つかりません。");
         var differences = LabResultMatching.Differences(report, identity, null);
         var orders = await store.LinkableOrdersAsync(patient.Value, ct);
-        var names = await StaffRefsAsync(staffDirectory, orders.Select(o => o.Author), ct);
+        var sameSpecimen = await SameSpecimenUnlinksAsync(store, report, patient, ct);
+        var names = await StaffRefsAsync(staffDirectory, orders.Select(o => o.Author).Concat(sameSpecimen.Select(s => s.Undone.UnlinkedBy)), ct);
+        var me = store.CurrentStaff.Value;
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(new
         {
@@ -107,6 +182,9 @@ internal static partial class LabResultsEndpoints
                 nameKana = identity.NameKana,
                 birthDate = Iso(identity.BirthDate),
                 sex = SexCode(identity.Sex),
+                age = banner.Age,
+                hasSameKana = banner.HasSameKana,
+                hasActiveIdentityLink = banner.ActiveIdentityLinks.Count > 0,
             },
             subject = SubjectJson(report),
             // 欄ごとの違いの印（6.3 の6と同じ規則。サーバーの判定と同じ1か所）。指示の欄は、選ぶ指示ごとに orders[].orderRefDiffers で示す。
@@ -135,6 +213,21 @@ internal static partial class LabResultsEndpoints
                     identityDiffers = withOrder.Any,
                 };
             }).ToList(),
+            // 同じ検体と見なせる、別の報告の取消（6.2.1）。その報告の氏名・値と、別の患者に結び付いているかは返さない。
+            sameSpecimenUnlinks = sameSpecimen.Select(s => new
+            {
+                linkId = s.Undone.Link.LinkId,
+                sourceName = s.Undone.SourceName,
+                accessionNo = s.Undone.AccessionNo,
+                collectedOn = Iso(s.Undone.Link.CollectedOn),
+                sameCollectedOn = s.Same.CollectedOn,
+                sameOrder = s.Same.Order,
+                unlinkedAt = s.Undone.UnlinkedAt,
+                unlinkedBy = names(s.Undone.UnlinkedBy),
+                byMe = s.Undone.UnlinkedBy == me,
+                reason = s.Undone.Reason,
+                nowLinkedToThisPatient = s.Undone.NowLinkedToThisPatient,
+            }).ToList(),
         });
     }
 
@@ -157,7 +250,8 @@ internal static partial class LabResultsEndpoints
             return NotFoundResults.NotFound();
         }
 
-        var input = RequestBody.Read(body, "requestId", "patientId", "expectedDemographicsVersionId", "labOrderId", "reviewerStaffId", "expectedLinkNo", "reason");
+        var input = RequestBody.Read(body, "requestId", "patientId", "expectedDemographicsVersionId", "labOrderId", "reviewerStaffId", "expectedLinkNo", "reason",
+            "sameSpecimenUnlinkIds");
         var requestId = ReadGuid(input, "requestId", "要求の識別子が正しくありません");
         var patientText = input.String("patientId", "患者の指定が正しくありません");
         if (!PatientId.TryParse(patientText, out var patient))
@@ -196,6 +290,8 @@ internal static partial class LabResultsEndpoints
             input.Errors["expectedLinkNo"] = ["結び付けの番号の指定が正しくありません"];
         }
 
+        // 画面が窓に出した、別の報告の取消（7.4 の sameSpecimenUnlinks の linkId）。省略・null は「何も出していない」。
+        var shownUnlinks = ReadGuidSet(input, "sameSpecimenUnlinkIds", "知らせた取消の指定が正しくありません");
         var reason = ReadReason(input, "理由を500文字以内で入れてください");
         if (input.ErrorResult() is { } invalid)
         {
@@ -304,7 +400,22 @@ internal static partial class LabResultsEndpoints
             reviewerStaff = chosenReviewer;
         }
 
-        // 6. 違いの判定（サーバーで決める。並べの印と同じ規則）。違えば理由が要る。
+        // 6. 知らせた取消の照らし（6.2.1）：同じ検体と見なせる別の報告の取消を、報告のロックの下で求め直し、画面が知らせたものと違えば、理由があっても止める
+        //    （書いてある理由は、取消を知らずに書いたもの）。中身・ID・件数は返さない。
+        var unlinksNow = (await SameSpecimenUnlinksAsync(store, report, patient, ct)).Select(s => s.Undone.Link.LinkId).ToHashSet();
+        if (!unlinksNow.SetEquals(shownUnlinks))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Conflict("same-specimen-unlinks-changed", "同じ検体かもしれない別の報告の取消が、並べたときと違います。並べ直してください");
+        }
+
+        if (unlinksNow.Count > 0 && reason is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return BadRequest("link-reason-required", "同じ検体かもしれない別の報告で、この患者との結び付けが取り消されています。確かめた理由を入れてください");
+        }
+
+        //    違いの判定（サーバーで決める。並べの印と同じ規則）。違えば理由が要る。
         var differences = LabResultMatching.Differences(report, identity, chosenOrder);
         if (differences.Any && reason is null)
         {
@@ -427,7 +538,8 @@ internal static partial class LabResultsEndpoints
 
     private static async Task<IResult> DetailAsync(
         Guid reportId, string? accessReason, HttpContext context, LabResultStore store, IStaffDirectory staffDirectory, IPatientAccessAudit access,
-        IPatientIdentityMatching patientVersions, IUnitOfWork unitOfWork, IAuthorizationDenialLog denials, IAuditRecorder recorder, CancellationToken ct)
+        IPatientDirectory patientDirectory, IPatientIdentityMatching patientVersions, IUnitOfWork unitOfWork, IAuthorizationDenialLog denials, IAuditRecorder recorder,
+        CancellationToken ct)
     {
         var report = await store.ReportAsync(reportId, ct);
         if (report is null)
@@ -465,13 +577,22 @@ internal static partial class LabResultsEndpoints
         }
 
         // 履歴に出る患者（今の結び付けの患者と、取り消した結び付けの患者）のそれぞれについて閲覧の記録を積む（取り消した後も前の患者の ID を返すため）。
-        foreach (var patient in links.Select(l => l.PatientId).Distinct())
+        var opened = links.GroupBy(l => l.PatientId).Select(g => (PatientId.From(g.Key), g.Select(l => l.LinkNo).ToList()));
+        if (await OpenReportPatientsAsync(context, opened, accessReason, access, unitOfWork, ct) is { } refused)
         {
-            if (await OpenPatientAsync(context, PatientId.From(patient), accessReason, access, unitOfWork, ct) is { } refused)
-            {
-                return refused;
-            }
+            return refused;
         }
+
+        // 生きている結び付けのない報告は、上の患者の閲覧に加えて、報告を対象にした監査を残す（結果が本当は誰のものか決まっていないため。13.13 の A4）。
+        if (live is null)
+        {
+            RecordUnlinkedView(recorder, report.Id);
+        }
+
+        // 値の並べは record.history.read を持つ職員にだけ返す（医事職員には項目の名前だけ。職種の名前でなく権限で決める。13.13 の A5）。
+        var canReadValues = await staffDirectory.CanStaffPerformAsync(store.CurrentStaff, Operation.RecordHistoryRead, ct);
+        var banners = await patientDirectory.GetBannersAsync(links.Select(l => PatientId.From(l.PatientId)).Distinct().ToList(), ct);
+        var linkedOrders = await store.LinkedOrdersAsync(links.Select(l => l.LabOrderId).OfType<Guid>().Distinct().ToList(), ct);
 
         // lab-results-review.md 7.2：版の履歴・改訂・確認の履歴・取り込めていない訂正・指示の検査・違った欄・今の確認の状態を足す。
         var versions = await store.ResultVersionsOfReportAsync(report.Id, ct);
@@ -493,8 +614,10 @@ internal static partial class LabResultsEndpoints
         var current = versions.GroupBy(v => v.ItemCode, StringComparer.Ordinal).Select(g => g.MaxBy(v => v.VersionNumber)!).ToList();
         var versionById = versions.ToDictionary(v => v.Id);
         var names = await StaffRefsAsync(staffDirectory,
-            links.SelectMany(l => new[] { l.LinkedBy, l.ReviewerStaffId }).Concat(unlinks.Values.Select(u => u.UnlinkedBy)).Concat(reviews.Select(w => w.ReviewedBy)), ct);
-        await unitOfWork.CommitAsync(ct);
+            links.SelectMany(l => new[] { l.LinkedBy, l.ReviewerStaffId }).Concat(unlinks.Values.Select(u => u.UnlinkedBy)).Concat(reviews.Select(w => w.ReviewedBy))
+                .Concat(linkedOrders.Values.Select(o => o.Author)), ct);
+        await unitOfWork.CommitAsync(ct); // 閲覧の記録を書き終えてから返す（ADR-0012）
+        var me = store.CurrentStaff.Value;
         object ValueJson(LabResultVersionRow v) => new
         {
             resultId = v.Id,
@@ -514,30 +637,53 @@ internal static partial class LabResultsEndpoints
             referenceComparison = LabReportCorrections.ReferenceComparison(v.ValueKind, v.ValueNumeric, v.ReferenceLow, v.ReferenceHigh),
             correctionState = CorrectionStateOf(v.VersionNumber, v.CorrectionId is not null),
         };
-        return Results.Ok(new
+        Dictionary<string, object?> ReviewJson(LabReviewRow w)
         {
-            patientId = live?.PatientId,
-            reportId = report.Id,
-            accessionNo = report.AccessionNo,
-            source = new { sourceId = source.Id, code = source.Code, name = source.Name },
-            subject = SubjectJson(report),
-            collectedOn = Iso(report.CollectedOn),
-            reportedOn = Iso(revisions[^1].ReportedOn),
-            initialOutcome = report.InitialOutcome,
-            unmatchedReason = report.UnmatchedReason,
-            reviewState = summary?.ReviewState,
-            correctionState = current.Any(v => v.CorrectionId is not null) ? "corrected" : "none",
-            blockedCorrections = blocked.Select(b => new { rejectionId = b.RejectionId, rejectedAt = b.RejectedAt, reason = b.Reason }).ToList(),
-            orderedTests,
-            revisions = revisions.Select(r => new { revisionNo = r.RevisionNo, reportedOn = Iso(r.ReportedOn), importedAt = r.ImportedAt }).ToList(),
-            items = current.Select(ValueJson).ToList(),
-            results = current.Select(ValueJson).ToList(),
-            history = versions.Select(ValueJson).ToList(),
-            links = links.Select(l => new
+            var review = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["reviewId"] = w.Id,
+                ["reviewedBy"] = names(w.ReviewedBy),
+                ["reviewedAt"] = w.ReviewedAt,
+                // 呼んだ職員の確認か（13.5 の 409 already-reviewed の文を「あなた」と「別の医師」で分けるため。画面は自分の職員 ID を持たない）。
+                ["byMe"] = w.ReviewedBy == me,
+            };
+            if (canReadValues)
+            {
+                review["items"] = w.ResultIds.Where(versionById.ContainsKey).Select(id => new
+                {
+                    resultId = id,
+                    itemCode = versionById[id].ItemCode,
+                    versionNumber = versionById[id].VersionNumber,
+                }).ToList();
+            }
+
+            return review;
+        }
+
+        var body = new Dictionary<string, object?>(StringComparer.Ordinal)
+        {
+            ["patientId"] = live?.PatientId,
+            ["reportId"] = report.Id,
+            ["accessionNo"] = report.AccessionNo,
+            ["source"] = new { sourceId = source.Id, code = source.Code, name = source.Name },
+            ["subject"] = SubjectJson(report),
+            ["collectedOn"] = Iso(report.CollectedOn),
+            ["reportedOn"] = Iso(revisions[^1].ReportedOn),
+            ["initialOutcome"] = report.InitialOutcome,
+            ["unmatchedReason"] = report.UnmatchedReason,
+            ["reviewState"] = summary?.ReviewState,
+            ["correctionState"] = current.Any(v => v.CorrectionId is not null) ? "corrected" : "none",
+            ["blockedCorrections"] = blocked.Select(b => new { rejectionId = b.RejectionId, rejectedAt = b.RejectedAt, reason = b.Reason }).ToList(),
+            ["orderedTests"] = orderedTests,
+            ["revisions"] = revisions.Select(r => new { revisionNo = r.RevisionNo, reportedOn = Iso(r.ReportedOn), importedAt = r.ImportedAt }).ToList(),
+            ["valuesWithheld"] = !canReadValues,
+            ["links"] = links.Select(l => new
             {
                 linkNo = l.LinkNo,
                 patientId = l.PatientId,
+                patient = LinkPatientJson(banners, l.PatientId),
                 labOrderId = l.LabOrderId,
+                order = l.LabOrderId is { } linkedOrder ? LinkOrderJson(linkedOrders, linkedOrder, names) : null,
                 method = l.Method,
                 identityDiffer = l.IdentityDiffer,
                 differingFields = linkDiffering.GetValueOrDefault(l.Id) ?? [],
@@ -545,22 +691,51 @@ internal static partial class LabResultsEndpoints
                 reviewer = names(l.ReviewerStaffId),
                 linkedBy = names(l.LinkedBy),
                 linkedAt = l.LinkedAt,
-                unlink = unlinks.TryGetValue(l.Id, out var u) ? new { reason = u.Reason, unlinkedBy = names(u.UnlinkedBy), unlinkedAt = u.UnlinkedAt } : null,
-                reviews = reviews.Where(w => w.LinkId == l.Id).Select(w => new
-                {
-                    reviewId = w.Id,
-                    reviewedBy = names(w.ReviewedBy),
-                    reviewedAt = w.ReviewedAt,
-                    // 呼んだ職員の確認か（13.5 の 409 already-reviewed の文を「あなた」と「別の医師」で分けるため。画面は自分の職員 ID を持たない）。
-                    byMe = w.ReviewedBy == store.CurrentStaff.Value,
-                    items = w.ResultIds.Where(versionById.ContainsKey).Select(id => new
-                    {
-                        resultId = id,
-                        itemCode = versionById[id].ItemCode,
-                        versionNumber = versionById[id].VersionNumber,
-                    }).ToList(),
-                }).ToList(),
+                // 自動の結び付けは照合の規則が患者を選んだので、取り込んだ職員が読んでも「自分の操作」にしない（7節「7.7 の結び付けの形」）。
+                byMe = l.Method == "manual" && l.LinkedBy == me,
+                unlink = unlinks.TryGetValue(l.Id, out var u)
+                    ? new { reason = u.Reason, unlinkedBy = names(u.UnlinkedBy), unlinkedAt = u.UnlinkedAt, byMe = u.UnlinkedBy == me }
+                    : null,
+                reviews = reviews.Where(w => w.LinkId == l.Id).Select(ReviewJson).ToList(),
             }).ToList(),
-        });
+        };
+        // 欄を1つずつ消さず、並べごと入れない（後から並べに足した欄も漏れないように。13.13 の A5）。
+        if (canReadValues)
+        {
+            body["items"] = current.Select(ValueJson).ToList();
+            body["results"] = current.Select(ValueJson).ToList();
+            body["history"] = versions.Select(ValueJson).ToList();
+        }
+        else
+        {
+            body["itemNames"] = current.Select(v => v.ItemName).ToList();
+        }
+
+        return Results.Ok(body);
+    }
+
+    /// <summary>
+    /// 結び付けの患者を見分ける情報（7.7 の links[].patient。患者の今の版）。患者 ID を鍵にして組む（並び順で組み合わせない。HZ-010）。
+    /// 患者の表示がなければ、欠けた行を出さずに応答全体を失敗にする（例外の文に患者の情報を入れない）。
+    /// </summary>
+    private static object LinkPatientJson(IReadOnlyDictionary<PatientId, PatientBanner> banners, Guid patientId)
+    {
+        var banner = banners.GetValueOrDefault(PatientId.From(patientId)) ?? throw new InvalidOperationException("結び付けの患者の表示が見つかりません。");
+        return new
+        {
+            patientId,
+            patientNumber = banner.PatientNumber.ToString(),
+            name = banner.Name,
+            nameKana = banner.NameKana,
+            birthDate = Iso(banner.BirthDate),
+            age = banner.Age,
+            sex = SexCode(banner.Sex),
+        };
+    }
+
+    private static object LinkOrderJson(Dictionary<Guid, LinkedLabOrder> orders, Guid labOrderId, Func<Guid, object> names)
+    {
+        var order = orders.GetValueOrDefault(labOrderId) ?? throw new InvalidOperationException("結び付けの検査の指示が見つかりません。");
+        return new { labOrderId, serviceDate = Iso(order.ServiceDate), author = names(order.Author), testNames = order.TestNames };
     }
 }

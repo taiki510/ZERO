@@ -2,6 +2,7 @@
 // 応答は使う項目だけを確かめて型にする。形が違えば UnexpectedResponseError にし、推測で補わない。
 // 書き込みの本文には、いつも操作の対象の患者 patientId を入れる（サーバーが受付の患者と照らす。REQ-301 の1）。
 import { UnexpectedResponseError } from '../auth/session'
+import { parseNextVisitSummary, type NextVisitSummary } from '../nextVisit/api'
 import { call, type ApiResult, type IdentityRow, type StaffRef } from '../patients/api'
 import { isSex } from '../patients/format'
 import { parsePatientId, type PatientId } from '../patients/patientId'
@@ -100,6 +101,12 @@ export type BillingView = {
    * 照会がない・古い応答では null。state が found のときが「会計確定済み」（REQ-502 の3）。
    */
   readonly settlement?: SettlementSummary | null
+  /** 送った後に変わった印（受付で1つ。来院の状態の側だけに入る。billing-link-m3.md 12.3 の4）。 */
+  readonly changedAfterSubmission?: ChangedAfterSubmission | null
+  /** レセコンの受付の取消の示し（billing-link-m3.md 12.6）。cancelled_at_receipt は、レセコンの受付を取り消したのに ZERO の受付が取消でない形。 */
+  readonly receiptVisitCancellation?: string | null
+  /** レセコンの受付の取消の送信の状態（cancelling・cancelled・unknown など）。取消を送っていなければ null。 */
+  readonly visitCancellation?: string | null
 }
 
 /** 受付一覧・画面B の行に出す、最新の会計の結果の照会（14.9）。 */
@@ -141,22 +148,34 @@ export type MedicalDataView = {
   readonly resendRequired: boolean | null
   /** 送った後に取消された病名の数（diseases.md 15.7 の4）。画面には数を出さない（14.9）。 */
   readonly cancelledDiseaseCount: number | null
+  /** 最後の試行（画面B の台帳の応答だけ。拒否の符号と、送り直しの窓の「前回の結果」に使う）。受付一覧の行では null。 */
+  readonly lastAttempt?: { readonly outcome: string | null; readonly errorCode: string | null; readonly at: string | null } | null
 }
 
-/** 送った後に変わった部分（records・prescriptions・diseases。billing-link-m3.md 12.3 の4）。受付で1つで、来院の状態（state）の側だけに入る。 */
-export type ChangedAfterSubmission = { readonly parts: readonly string[] }
+/**
+ * 送った後に変わった部分（records・prescriptions・diseases・lab_orders・nutrition。billing-link-m3.md 12.3 の4、billing-medical-data.md 12.7）と、
+ * 最後の変更の時刻。受付で1つで、来院の状態（state）の側だけに入る。
+ */
+export type ChangedAfterSubmission = { readonly parts: readonly string[]; readonly lastChangedAt?: string | null }
 
 /** 送った後に変わった印を読む（なければ null）。中途データの状態の側には入らない（サーバーは常に null を返す。PR #934 の動作確認 M1）。 */
 export function parseChangedAfterSubmission(value: unknown): ChangedAfterSubmission | null {
   if (typeof value !== 'object' || value === null) return null
-  const parts = (value as Record<string, unknown>).parts
-  return { parts: Array.isArray(parts) ? parts.filter((x): x is string => typeof x === 'string') : [] }
+  const { parts, lastChangedAt } = value as Record<string, unknown>
+  return { parts: Array.isArray(parts) ? parts.filter((x): x is string => typeof x === 'string') : [], lastChangedAt: typeof lastChangedAt === 'string' ? lastChangedAt : null }
 }
 
 function deletionStatus(value: unknown): string | null {
   if (typeof value === 'string') return value
   if (typeof value === 'object' && value !== null && typeof (value as Record<string, unknown>).status === 'string') return (value as Record<string, unknown>).status as string
   return null
+}
+
+function lastAttemptOf(value: unknown): MedicalDataView['lastAttempt'] {
+  if (typeof value !== 'object' || value === null) return null
+  const r = value as Record<string, unknown>
+  const text = (v: unknown) => (typeof v === 'string' ? v : null)
+  return { outcome: text(r.outcome), errorCode: text(r.errorCode), at: text(r.finishedAt) ?? text(r.startedAt) }
 }
 
 export function parseMedicalDataView(value: unknown): MedicalDataView | null {
@@ -174,6 +193,7 @@ export function parseMedicalDataView(value: unknown): MedicalDataView | null {
     deletion: deletionStatus(r.deletion),
     resendRequired: typeof r.resendRequired === 'boolean' ? r.resendRequired : null,
     cancelledDiseaseCount: typeof r.cancelledDiseaseCount === 'number' ? r.cancelledDiseaseCount : null,
+    lastAttempt: lastAttemptOf(r.lastAttempt),
   }
 }
 
@@ -210,7 +230,16 @@ export function parseBillingView(value: unknown): BillingView {
     warningCode: typeof r.warningCode === 'string' ? r.warningCode : null,
     medicalData: parseMedicalDataView(r.medicalData),
     settlement: settlementSummary(r.settlement),
+    changedAfterSubmission: parseChangedAfterSubmission(r.changedAfterSubmission),
+    receiptVisitCancellation: typeof r.receiptVisitCancellation === 'string' ? r.receiptVisitCancellation : null,
+    visitCancellation: typeof r.visitCancellation === 'string' ? r.visitCancellation : null,
   }
+}
+
+/** レセコンの受付の取消の形：取消済み（送る相手の受付がない）か、結果待ち（結果が分かるまで送らない）。どちらでもなければ null（サーバーの送信の条件と同じ。billing-link-m3.md 12.6）。 */
+export function receiptVisitStop(b: Pick<BillingView, 'receiptVisitCancellation' | 'visitCancellation'>): 'cancelled' | 'unsettled' | null {
+  if (b.receiptVisitCancellation === 'cancelled_at_receipt' || b.visitCancellation === 'cancelled') return 'cancelled'
+  return b.visitCancellation === 'cancelling' || b.visitCancellation === 'unknown' ? 'unsettled' : null
 }
 
 export type Department = { readonly id: string; readonly code: string; readonly name: string }
@@ -226,7 +255,7 @@ function staffRef(value: unknown): StaffRef {
 }
 
 /** 受付一覧の1行（visit-flow.md 7.1節）。識別情報は、サーバーが患者ごとの今の版から組み立てたもの。 */
-export type EncounterRow = IdentityRow & {
+export type EncounterRow = IdentityRow & NextVisitSummary & {
   readonly encounterId: string
   readonly status: EncounterStatus
   readonly acceptedAt: string
@@ -236,6 +265,9 @@ export type EncounterRow = IdentityRow & {
   readonly billing: BillingView
   /** 記録がすべて取消された「診察終了」「会計待ち」の受付か（#422、record-corrections.md 7.5）。 */
   readonly recordsAllVoided: boolean
+  /** 処方箋の対応（docs/specs/prescription-slips.md 17.9）：古い紙の始末が要る・訂正の後の版が刷り待ち。応答に項目がなければ undefined（印を出さない）。 */
+  readonly prescriptionSlipSettlementRequired?: boolean
+  readonly prescriptionSlipReissueRequired?: boolean
   /** 予約から作った受付の予約（予約なしの受付は null。appointments.md 13.10）。 */
   readonly appointmentId: string | null
   /**
@@ -337,6 +369,8 @@ export function parseEncounterRow(value: unknown): EncounterRow {
     visitKind: visitKind(r.visitKind),
     billing: parseBillingView(r.billing),
     recordsAllVoided: r.recordsAllVoided === true,
+    ...(typeof r.prescriptionSlipSettlementRequired === 'boolean' ? { prescriptionSlipSettlementRequired: r.prescriptionSlipSettlementRequired } : {}),
+    ...(typeof r.prescriptionSlipReissueRequired === 'boolean' ? { prescriptionSlipReissueRequired: r.prescriptionSlipReissueRequired } : {}),
     appointmentId: typeof r.appointmentId === 'string' ? r.appointmentId : null,
     labDueCount: typeof r.labDueCount === 'number' && Number.isInteger(r.labDueCount) && r.labDueCount >= 0 ? r.labDueCount : null,
     eligibility: parseEligibility(r.eligibility),
@@ -345,13 +379,14 @@ export function parseEncounterRow(value: unknown): EncounterRow {
     revert: revertOption(r.revert),
     lastManualRevert: manualRevertMark(r.lastManualRevert),
     manualRevertCount: count(r.manualRevertCount),
+    ...parseNextVisitSummary(r),
   }
 }
 
 export type ReceptionOptions = { readonly departments: readonly Department[]; readonly physicians: readonly StaffRef[] }
 
 /** 1件の受付（visit-flow.md 7.1節）。患者の識別情報は持たない。 */
-export type EncounterDetail = {
+export type EncounterDetail = NextVisitSummary & {
   readonly encounterId: string
   readonly patientId: PatientId
   /** 診療日（YYYY-MM-DD。Asia/Tokyo）。 */
@@ -539,6 +574,7 @@ export function fetchEncounter(encounterId: string): Promise<ApiResult<Encounter
       manualRevertCount: count(r.manualRevertCount),
       everExaminationFinished: r.everExaminationFinished === true,
       openWork: openWorkItems(r.openWork),
+      ...parseNextVisitSummary(r),
     }
   })
 }
