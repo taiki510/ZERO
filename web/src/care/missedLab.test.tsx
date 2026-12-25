@@ -127,7 +127,7 @@ describe('12.3 K1：種類と、もう一方の作業', () => {
     expect(text()).toContain('開いている作業はありません（絞り込み：すべて、種類：検査の結果なし）')
     expect(text()).toContain('件数は、すべての種類の数です')
     expect(reads()).toBe(before)
-    const rows = within(screen.getByRole('region', { name: '閉じた後も条件に当たり続けている患者' })).getAllByRole('listitem').map((li) => squeeze(li.textContent))
+    const rows = within(screen.getByRole('region', { name: '閉じた後も残っている患者' })).getAllByRole('listitem').map((li) => squeeze(li.textContent))
     expect(rows[0]).toMatch(/^検査の結果なし/)
     expect(rows[1]).toMatch(/^受診中断/)
     // 閉じた作業へ切り替えても、選んだ種類は保つ
