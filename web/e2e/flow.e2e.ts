@@ -80,6 +80,8 @@ async function searchAndAccept(page: Page, kana: string, number: string, shoot: 
   await panel.getByRole('radio', { name: '内科', exact: true }).check()
   await panel.getByLabel('担当医*').selectOption({ index: 1 })
   await panel.getByRole('radio', { name: '初診' }).check()
+  // この患者の本日の予約を読み終えるまで、段は Enter を受け付けない（#714。reception.e2e.ts と同じ）
+  await expect(panel.getByRole('button', { name: '受付する', exact: true })).toBeEnabled()
   await shoot('reception-create')
   const created = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/encounters')
   await panel.getByRole('radio', { name: '初診' }).press('Enter')

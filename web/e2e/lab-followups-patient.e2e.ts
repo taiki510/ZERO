@@ -1,6 +1,6 @@
 // 検査結果への対応の画面のうち、患者を開いた側（#1026。リスクA。docs/specs/lab-result-followups.md 13節）の通し試験。実装より先に qa が書いた（実装前の受入テスト）。
 // 本物のブラウザと手元で起動したアプリで、次を確かめる（設計メモ 13.12 の表のうち、#1026 の画面の分だけ。V-10・K-11・V-13 の取消の知らせの窓は lab-followups-list.e2e.ts）。
-//   V-11：看護師の LF2（帯2、見出しの行、3つの確かめの知らせ、電話番号、2つのボタンと3つの押せない理由）。電話番号の違う同じ読みの患者を先に開いてから切り替える。
+//   V-11：看護師と医師の LF2（帯2、見出しの行、4つの確かめの知らせ（検体の確かめ待ちは #1169）、電話番号、2つのボタンと4つの押せない理由）。電話番号の違う同じ読みの患者を先に開いてから切り替える。
 //   V-12：医師の診察画面（参照の面の4つのタブの名前、件数の行、［受診時に説明したと記録する］、見出しの行が1行）。
 //   V-13（残りの3つの窓）：対応済みにする・受診時に説明したと記録する・確認の続きの段。
 //   K-12・K-13 と、指示から完了までの流れ（実データ）。
@@ -247,7 +247,24 @@ const tenActions = (done: boolean): Json[] =>
 
 // ======================================================================
 
-test('V-11・V-13（対応済みにする窓だけ）・FS-1・FS-2（電話番号の切り替えだけ）：看護師・1366×768 と 1366×660・3つの確かめの知らせが重なり、メモ500字・記録10件・長い氏名とカナ・同じ読みとアレルギーの印の患者で、項目ごとに全部見える', async ({ page }) => {
+/** V-11：4つの知らせの見出しの文、電話番号、2つのボタンと、押せない理由の全部。知らせの本文の続きはスクロールで読めればよい（#1169 の画面の設計 7節）。 */
+async function expectV11(page: Page, p: Person, at: string): Promise<void> {
+  const b = band2(page)
+  for (const [text, label] of [[p.number, '患者ID'], [p.name, '氏名'], [p.kana, 'カナ'], [slash(p.birthDate), '生年月日'], [/満?\d+歳/, '年齢'], ['同じ読みの患者あり', '同じ読みの印'], [/アレルギー[：:]\s*あり/, 'アレルギー']] as const)
+    await expectWhole(b.getByText(text).last(), `${at} 帯2の${label}`)
+  const m = main(page)
+  await expectWhole(m.getByRole('heading', { name: new RegExp(`対象：患者ID ${p.number}.*${p.name}`) }), `${at} 見出しの行の患者`)
+  await expectWhole(m.getByText('連絡がつかず残す', { exact: true }).first(), `${at} 状態`)
+  for (const text of [/検体の取り違えの疑いがあります。/, 'この結果がこの患者のものかを、医師がまだ確かめていません。', /結果が訂正されました（/, /医師が訂正後の値をまだ確認していません/]) await expectWhole(m.getByText(text).last(), `${at} 知らせ ${String(text)}`)
+  await expectWhole(m.getByText(p.phone).last(), `${at} 電話番号`)
+  await expectWhole(m.getByRole('button', { name: '連絡の試みを記録する' }), `${at} ［連絡の試みを記録する］`)
+  const complete = m.getByRole('button', { name: '対応済みにする' })
+  await expectWhole(complete, `${at} ［対応済みにする］`)
+  await expect(complete).toBeDisabled()
+  for (const text of ['検体の取り違えの疑いが消えるまで、対応済みにできません。', '医師が取消の知らせを確かめたと記録するまで、対応済みにできません。', '医師が訂正後の値を確認し直すまで、対応済みにできません。', '先に［訂正後の値を見たと記録する］を押してください。']) await expectWhole(m.getByText(text, { exact: true }), `${at} 押せない理由「${text}」`)
+}
+
+test('V-11・V-13（対応済みにする窓だけ）・FS-1・FS-2（電話番号の切り替えだけ）：看護師と医師（V-13 と切り替えは看護師だけ）・1366×768 と 1366×660・4つの確かめの知らせが重なり、メモ500字・記録10件・長い氏名とカナ・同じ読みとアレルギーの印の患者で、項目ごとに全部見える', async ({ page }) => {
   const { p1, p2, labs1, labs2 } = await prepare(page, { p1: [1], p2: [1] })
   await loginByScreen(page, 'dev-doctor')
   await reviewAndInstruct(page, labs1[0]!, p1, 'phone', '架空の相談')
@@ -268,6 +285,7 @@ test('V-11・V-13（対応済みにする窓だけ）・FS-1・FS-2（電話番�
         correctionValues: { items: [{ itemName: 'HbA1c', beforeValue: '7.40', afterValue: '8.80', unit: '%', resultId: crypto.randomUUID() }], currentResultIds: [crypto.randomUUID()] },
         blockedCorrection: { latestRejectedAt: new Date().toISOString(), reason: 'identity-changed', count: 1, rejectionId: crypto.randomUUID(), identitySuspect: true, acknowledged: false },
         reportReviewState: 'pending-corrected',
+        specimenDoubt: { confirmedByPhysician: false },
       })
     }
     await route.fulfill({ response: real, json: body })
@@ -285,20 +303,8 @@ test('V-11・V-13（対応済みにする窓だけ）・FS-1・FS-2（電話番�
     await expect(main(page).getByText(p2.phone)).toBeVisible()
     await expect(page.getByText(p1.phone), `${at}：前の患者の電話番号が残っている`).toHaveCount(0)
 
-    const b = band2(page)
-    for (const [text, label] of [[p2.number, '患者ID'], [p2.name, '氏名'], [p2.kana, 'カナ'], [slash(p2.birthDate), '生年月日'], [/満?\d+歳/, '年齢'], ['同じ読みの患者あり', '同じ読みの印'], [/アレルギー[：:]\s*あり/, 'アレルギー']] as const)
-      await expectWhole(b.getByText(text).last(), `${at} 帯2の${label}`)
-    const m = main(page)
-    await expectWhole(m.getByRole('heading', { name: new RegExp(`対象：患者ID ${p2.number}.*${p2.name}`) }), `${at} 見出しの行の患者`)
-    await expectWhole(m.getByRole('button', { name: '対応待ちの一覧に戻る' }), `${at} ［対応待ちの一覧に戻る］`)
-    await expectWhole(m.getByText('連絡がつかず残す', { exact: true }).first(), `${at} 状態`)
-    for (const text of [/検体の取り違えの疑いがあります。/, /結果が訂正されました（/, /医師が訂正後の値をまだ確認していません/]) await expectWhole(m.getByText(text).last(), `${at} 知らせ ${String(text)}`)
-    await expectWhole(m.getByText(p2.phone).last(), `${at} 電話番号`)
-    await expectWhole(m.getByRole('button', { name: '連絡の試みを記録する' }), `${at} ［連絡の試みを記録する］`)
-    const complete = m.getByRole('button', { name: '対応済みにする' })
-    await expectWhole(complete, `${at} ［対応済みにする］`)
-    await expect(complete).toBeDisabled()
-    for (const text of ['検体の取り違えの疑いが消えるまで、対応済みにできません。', '医師が訂正後の値を確認し直すまで、対応済みにできません。', '先に［訂正後の値を見たと記録する］を押してください。']) await expectWhole(m.getByText(text, { exact: true }), `${at} 押せない理由「${text}」`)
+    await expectWhole(main(page).getByRole('button', { name: '対応待ちの一覧に戻る' }), `${at} ［対応待ちの一覧に戻る］`)
+    await expectV11(page, p2, at)
 
     // V-13：対応済みにする窓（知らせのない状態で開き直す）
     marks = false
@@ -321,6 +327,18 @@ test('V-11・V-13（対応済みにする窓だけ）・FS-1・FS-2（電話番�
     await net.restore()
   }
   expect(await stateOf(page, p2, id2), '確かめの間に対応済みになった').not.toBe('completed')
+  await logout(page)
+
+  // 医師：左の列の［結果への対応］から開く（文は医師の方が長い。#1169 の画面の設計 3.2）
+  marks = true
+  await loginByScreen(page, 'dev-doctor')
+  for (const size of SIZES) {
+    await page.setViewportSize(size)
+    await openExam(page, p2)
+    await nav(page).getByRole('button', { name: '結果への対応', exact: true }).click()
+    await expect(page.getByRole('heading', { name: new RegExp(`^結果への対応\\s*対象：患者ID ${p2.number}`) })).toBeVisible()
+    await expectV11(page, p2, `医師 ${size.width}×${size.height}`)
+  }
 })
 
 test('V-12・V-13（受診時に説明したと記録する窓・確認の続きの段だけ）：医師・1366×768 と 1366×660・開いている「受診時に説明」が1件の患者で、タブの名前4つ・件数の行・ボタンが全部見え、見出しの行は1行。窓は内容が最も長いときも識別とボタンが見える', async ({ page }) => {

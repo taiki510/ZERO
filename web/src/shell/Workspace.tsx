@@ -56,6 +56,7 @@ import { summaryText } from '../patients/background/text'
 import { hhmm, useBackgroundRead, type ReadView } from '../patients/background/useBackgroundRead'
 import { InsuranceNotice, InsuranceSection, type InsuranceFocus, type InsuranceStage } from '../patients/insurance/InsuranceSection'
 import { useInsuranceRead } from '../patients/insurance/useInsuranceRead'
+import { useReasonAsks } from './reasonAsks'
 import { SystemStatusPanel } from './SystemStatusPanel'
 import styles from './Workspace.module.css'
 import { CareListScreen, type OpenTaskRequest } from '../care/CareListScreen'
@@ -158,6 +159,9 @@ type LeaveAction = 'move' | 'logout'
 
 /** token：この患者をこの回に開いたことの印。開き直すたび・閉じるたびに変わる（読み直しの応答を、頼んだときの「開いた回」に当てるため）。 */
 type Opened = { ref: PatientRef; detail: PatientDetail; token: number }
+
+/** 帯2の、患者を切り替えた知らせの初め（UI-3-6）。 */
+const SWITCHED = '患者を切り替えました'
 
 type Load = { kind: 'ok'; detail: PatientDetail } | { kind: 'reason' } | { kind: 'failed'; message: string }
 
@@ -435,9 +439,6 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const registerExamFlush = useCallback((flush: (() => Promise<ExamFlushResult>) | null) => {
     examFlush.current = flush
   }, [])
-  const [reasonPrompt, setReasonPrompt] = useState<{ identity: string; choose: (r: AccessReason) => void; cancel: () => void } | null>(null)
-  /** 処方箋の読みで、今出している開く理由の窓の答え（askSlipReason）。 */
-  const slipReasonAsk = useRef<{ token: number; answer: Promise<AccessReason | null> } | null>(null)
   const [leavePrompt, setLeavePrompt] = useState<{ message: string | readonly string[]; proceed: () => void; action: LeaveAction } | null>(null)
   const stayRef = useRef<HTMLButtonElement>(null)
   /** ログアウトの要求を送っている間（二度押しで二重に送らない。UI-5-6）。ref で同じ描画の中の二度目の押下も止める。 */
@@ -452,6 +453,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const generation = useRef(0)
   /** 開いている途中の要求の世代（なければ null）。開く途中に届いた読み直しの応答も捨てる。 */
   const pendingOpen = useRef<number | null>(null)
+  /** 開く理由の窓（1つ）と、窓を待っている求め（reasonAsks.ts。#1207）。 */
+  const { prompt: reasonPrompt, ask: askReason, showNext: showNextReason, dropWaiting: dropWaitingReasons, endAll: endReasons } = useReasonAsks(pendingOpen)
   /** 読み直しの通し番号。同じ患者の読み直しが重なったときは、最後に頼んだものだけを当てる（古い内容で新しい内容を上書きしない）。 */
   const reloadSeq = useRef(0)
   /**
@@ -508,6 +511,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     onPatientChange?.(opened?.ref ?? null)
   }, [opened, onPatientChange])
 
+  // 画面を移ったら、窓を待っている読みの求めは要らない（読んでいた画面がもうない。移った先に、関係のない理由の窓を後から出さない。#1207）。
+  useEffect(() => dropWaitingReasons('read'), [view, dropWaitingReasons])
+
   // 帯2の変化の知らせは、切り替えた直後の短い間だけ出す（UI-3-6）。
   useEffect(() => {
     if (bannerNotice === null) return
@@ -555,11 +561,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     setSlips(keep)
   }, [])
 
-  /** 開いている患者を閉じる。帯2の切り替えの知らせも消す（開いていない患者の氏名を帯2に残さない。UI-3-7）。受付の画面も捨てる。 */
+  /** 開いている患者を閉じる。帯2の切り替えの知らせも消す（開いていない患者の氏名を帯2に残さない。UI-3-7）。受付の画面と、開く理由の求めも捨てる。 */
   const closePatient = useCallback(() => {
     generation.current++
     pendingOpen.current = null
     openedToken.current++
+    endReasons()
     setOpening(null)
     setOpened(null)
     setBannerNotice(null)
@@ -568,7 +575,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     setNutritionRecord(null)
     setNutritionReading(null)
     setNutritionEncounter(null)
-  }, [keepEncounterScreens])
+  }, [keepEncounterScreens, endReasons])
 
   /** 患者を開く（2.2節）。開けたら true。理由の段で［やめる］を選んだら false で、前の患者のまま。 */
   const openPatient = useCallback(
@@ -579,7 +586,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     ): Promise<boolean> => {
       const mine = ++generation.current
       pendingOpen.current = mine
+      // 前に開き始めた患者の、まだ出していない窓は出さない（後から頼んだほうだけを開く）
+      dropWaitingReasons('open')
       setOpenError(null)
+      // 前に切り替えた知らせが残ると、これから開く患者に切り替わったと読める（#1207）
+      setBannerNotice((cur) => (cur !== null && cur.startsWith(SWITCHED) ? null : cur))
       setOpening('患者の基本情報を読み込んでいます…')
       try {
         let reason: AccessReason | null = null
@@ -588,19 +599,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         if (generation.current !== mine) return false
         if (result.kind === 'reason') {
           setOpening(null)
-          const chosen = await new Promise<AccessReason | null>((resolve) =>
-            setReasonPrompt({
-              identity,
-              choose: (r) => {
-                setReasonPrompt(null)
-                resolve(r)
-              },
-              cancel: () => {
-                setReasonPrompt(null)
-                resolve(null)
-              },
-            }),
-          )
+          const chosen = await askReason({ kind: 'open', token: mine, identity })
           if (chosen === null || generation.current !== mine) return false
           reason = chosen
           setOpening('患者の基本情報を読み込んでいます…')
@@ -614,9 +613,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         }
         generation.current++
         const token = ++openedToken.current
+        // 前の患者の求めは要らない。窓が出ていれば閉じる（切り替えた後の帯2の上に、前の患者の窓を残さない。#1207）
+        endReasons()
         setOpenError(null)
         setOpened((previous) => {
-          if (previous === null || previous.ref.patientId !== result.detail.patientId) setBannerNotice(`患者を切り替えました：${result.detail.name}`)
+          if (previous === null || previous.ref.patientId !== result.detail.patientId) setBannerNotice(`${SWITCHED}：${result.detail.name}`)
           return { ref: { patientId: result.detail.patientId, accessReason: reason }, detail: result.detail, token }
         })
         // 開き直したら、受付の画面は、これから開く受付のものだけを残す（受付を名指ししない開き方なら全部捨てる。同じ患者の開き直しでも）。
@@ -638,10 +639,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         setView('patient')
         return true
       } finally {
-        if (pendingOpen.current === mine) pendingOpen.current = null
+        if (pendingOpen.current === mine) {
+          pendingOpen.current = null
+          // 開かずに終わった（やめた・失敗した）。待たせていた、開いている患者の読みの求めを出す
+          showNextReason()
+        }
       }
     },
-    [loadDetail, keepEncounterScreens, discardInsuranceInput, setView],
+    [loadDetail, keepEncounterScreens, discardInsuranceInput, setView, askReason, showNextReason, dropWaitingReasons, endReasons],
   )
 
   // ロックを解いた後など、このタブが覚えている患者を、覚えている理由で読み直す。
@@ -1381,35 +1386,19 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     )
   }
 
-  /** 処方箋の読み・発行で、サーバーが開く理由を求めた（9.2）。選んだ理由は、開いた患者の理由としても持つ（二度聞かない）。 */
+  /**
+   * 開いている患者の読み・発行（処方箋・診察・保険の窓）で、サーバーが開く理由を求めた（9.2）。選んだ理由は、開いた患者の理由としても持つ（二度聞かない）。
+   * 呼んだ時点で別の患者を開いている・閉じているときは、窓を出さずに「選ばずに閉じた」とする（遅れて届いた前の患者の求め。#1207）。
+   */
   const askSlipReason = (): Promise<AccessReason | null> => {
-    if (opened === null) return Promise.resolve(null)
+    if (opened === null || openedToken.current !== opened.token) return Promise.resolve(null)
     const { token, detail } = opened
-    // 2つの読み（紙の一覧と控えなど）が同時に理由を求めても窓は1つ。どちらも同じ答えで進む（先に待っていた方が終わらなくなるのを防ぐ）
-    if (slipReasonAsk.current?.token === token) return slipReasonAsk.current.answer
-    const identity = `患者ID ${formatPatientNumber(detail.patientNumber)}  ${detail.name}  ${detail.nameKana}  ${formatBirth(detail.birthDate, detail.age)}`
-    const answer = new Promise<AccessReason | null>((resolve) =>
-      setReasonPrompt({
-        identity,
-        choose: (reason) => {
-          slipReasonAsk.current = null
-          setReasonPrompt(null)
-          if (openedToken.current !== token) {
-            resolve(null)
-            return
-          }
-          setOpened((cur) => (cur !== null && cur.token === token ? { ...cur, ref: { ...cur.ref, accessReason: reason } } : cur))
-          resolve(reason)
-        },
-        cancel: () => {
-          slipReasonAsk.current = null
-          setReasonPrompt(null)
-          resolve(null)
-        },
-      }),
-    )
-    slipReasonAsk.current = { token, answer }
-    return answer
+    return askReason({
+      kind: 'read',
+      token,
+      identity: `患者ID ${formatPatientNumber(detail.patientNumber)}  ${detail.name}  ${detail.nameKana}  ${formatBirth(detail.birthDate, detail.age)}`,
+      onChosen: (reason) => setOpened((cur) => (cur !== null && cur.token === token ? { ...cur, ref: { ...cur.ref, accessReason: reason } } : cur)),
+    })
   }
 
   /** 発行の応答が、PS を離れた後に届いた。紙の中身は出さず、紙の一覧で確かめてもらう（17.3 の2。HZ-006・007）。 */
@@ -2576,7 +2565,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           </main>
         </div>
         </div>
-        {reasonPrompt !== null && <ReasonDialog identity={reasonPrompt.identity} onChoose={reasonPrompt.choose} onCancel={reasonPrompt.cancel} />}
+        {reasonPrompt !== null && <ReasonDialog key={reasonPrompt.id} identity={reasonPrompt.identity} onChoose={reasonPrompt.choose} onCancel={reasonPrompt.cancel} />}
         {leavePrompt !== null && (
           <Dialog title={leavePrompt.action === 'logout' ? 'ログアウトする前に確かめてください' : '画面を移る前に確かめてください'} onCancel={() => setLeavePrompt(null)} initialFocus={stayRef}>
             {(typeof leavePrompt.message === 'string' ? [leavePrompt.message] : leavePrompt.message).map((line) => (

@@ -100,6 +100,7 @@ function followUp(followUpId: string, who: Who, reportId: string, kind: Kind = p
     linkUnlinked: null,
     correctionMark: null,
     blockedCorrection: null,
+    specimenDoubt: null, // #1169（6.6b）。疑いがなくても項目は必ずある
     reportReviewState: 'reviewed',
     contactedPatient: null,
     unlinkAcked: null,
@@ -238,7 +239,7 @@ function serve(w: World): Call[] {
         const closed = q.get('include') === 'closed'
         const items = w.followUps.filter((f) => isOpen(f) !== closed).map(listRow)
         const notices = closed ? [] : w.notices
-        return json({ totalCount: items.length, correctionMarkCount: 0, blockedCorrectionCount: 0, unlinkNoticeCount: notices.length, items, unlinkNotices: notices })
+        return json({ totalCount: items.length, correctionMarkCount: 0, blockedCorrectionCount: 0, specimenDoubtCount: 0, unlinkNoticeCount: notices.length, items, unlinkNotices: notices })
       }
       if (path === '/api/lab-reviews/pending/count') return json({ mine: 0, all: 0, reviewerInactive: 0, unlinkNotices: 0, blockedCorrectionNotices: 0 })
       if (path === '/api/patients/correction-reviews/count') return json({ count: 0 })
@@ -1668,5 +1669,131 @@ describe('HZ-570・HZ-571 操作の順番を入れ替えても成り立つ（des
     } catch (e) {
       throw new Error(`種 ${seed}、操作の列：${ops.join(' → ')}`, { cause: e })
     }
+  })
+})
+
+// ======================================================================
+// #1169（同じ検体かもしれない結果の取消を、対応の担当に見せる。リスクA）。実装より先に qa が足した。文は #1169 の【画面の設計】4節から写した。
+
+describe('FS-9・FS-10・HZ-572 診察画面・検査結果の画面の「対応」の欄（#1169）', () => {
+  const doubt = (confirmedByPhysician: boolean): Json => ({ specimenDoubt: { confirmedByPhysician } })
+  const WAITING = '検体の確かめ待ち（医師）'
+  const UNDONE = '同じ検体かもしれない結果の取消あり'
+  const LINES = /連絡の前に医師に確かめる|伝え直しが要るか医師に確かめる|取消の知らせを確かめる|伝える前に検体を確かめる/
+  const REASON = '医師が取消の知らせを確かめたと記録するまで、説明したと記録できません。'
+  const NEXT = '「未確認の結果」の［知らせ］で記録してください。出ていなければ、「結果への対応」でこの指示を開いてください。'
+  const EXPLAIN_NOW =
+    '同じ検体かもしれない別の結果の取消を、医師がまだ確かめていないため、説明したとは記録できません。指示していません。「いま説明した」を外して指示だけを出し、「未確認の結果」の［知らせ］で確かめたと記録してから、説明を記録してください。'
+  const tight = (el: Element | null) => (el?.textContent ?? '').replace(/\s+/g, '')
+  const has = (el: Element | null, part: string) => tight(el).includes(part.replace(/\s+/g, ''))
+
+  it.each(places)('%s：状態の後に、その指示の印だけを出す（次の1行は出さない）。疑いのない指示には出さない', async (_place, open) => {
+    serve(world({
+      reports: [report('r-1', p1)],
+      followUps: [
+        followUp('f-calm', p1, 'r-1', phoneKind),
+        followUp('f-wait', p1, 'r-1', guideKind, doubt(false)),
+        followUp('f-seen', p1, 'r-1', { ...phoneKind, kindId: 'k-letter', code: 'letter', name: '手紙で連絡' }, { ...doubt(true), state: 'completed', completion: { occurredAt: '2026-12-16T02:20:00+00:00', method: 'letter' } }),
+      ],
+    }))
+    show(physician)
+    await open(p1)
+    await waitFor(async () => expect(has(await article(), WAITING)).toBe(true))
+    const text = tight(await article())
+    expect([text.split(WAITING).length - 1, text.split(UNDONE).length - 1]).toEqual([1, 1])
+    // それぞれの指示の名前と状態の後にある（疑いのない「電話で連絡」には付かない）
+    expect(text).toMatch(new RegExp(`受診の案内.{0,20}対応待ち.{0,4}${WAITING}`))
+    expect(text).toMatch(new RegExp(`手紙で連絡.{0,20}対応済み.{0,60}${UNDONE}`))
+    expect(text).not.toMatch(LINES)
+  })
+
+  it('［受診時に説明したと記録する］：確かめ待ちの間は押せず、ボタンの後・メモの前に理由と次の道を出す。医師が確かめた後と、疑いのない指示では押せて、理由を出さない', async () => {
+    const w = world({ reports: [report('r-1', p1)], followUps: [followUp('f-1', p1, 'r-1', explainKind, doubt(false))] })
+    const calls = serve(w)
+    show(physician)
+    await openX(p1)
+    const opener = await within(await article()).findByRole('button', { name: '受診時に説明したと記録する' })
+    expect((opener as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(opener)
+    await settle()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    const text = tight(await article())
+    const at = ['受診時に説明したと記録する', REASON, NEXT, 'f-1のメモ'].map((p) => text.indexOf(p.replace(/\s+/g, '')))
+    expect(at.every((n) => n >= 0), text).toBe(true)
+    expect(at).toEqual([...at].sort((a, b) => a - b))
+    expect(posts(calls)).toEqual([])
+
+    for (const over of [doubt(true), { specimenDoubt: null }]) {
+      cleanup()
+      serve(world({ reports: [report('r-1', p1)], followUps: [followUp('f-1', p1, 'r-1', explainKind, over)] }))
+      show(physician)
+      await openX(p1)
+      const button1 = await within(await article()).findByRole('button', { name: '受診時に説明したと記録する' })
+      expect((button1 as HTMLButtonElement).disabled).toBe(false)
+      expect(has(await article(), REASON)).toBe(false)
+    }
+  })
+
+  it('説明の窓を開いた後に別の結果が取り消された（409）：同じ文を窓に出し、記録したと言わず、読み直して欄に注意と押せない理由を出す', async () => {
+    const w: World = world({
+      reports: [report('r-1', p1)],
+      followUps: [followUp('f-1', p1, 'r-1', explainKind)],
+      on: (m, path) => {
+        if (m !== 'POST' || !path.endsWith('/actions')) return undefined
+        Object.assign(w.followUps[0]!, doubt(false))
+        return problem(409, 'lab-followup-specimen-doubt')
+      },
+    })
+    const calls = serve(w)
+    show(physician)
+    await openX(p1)
+    const dialog = await openExplain()
+    fireEvent.click(button(dialog, '説明したと記録する'))
+    await waitFor(() => expect(has(dialogNow(), REASON)).toBe(true))
+    expect(document.body.textContent).not.toMatch(/記録しました/)
+    expect(posts(calls)).toHaveLength(1)
+    fireEvent.click(button(dialogNow(), 'やめる'))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    await waitFor(async () => expect(has(await article(), WAITING)).toBe(true))
+    expect((within(await article()).getByRole('button', { name: '受診時に説明したと記録する' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('「いま説明した」が 409：指示していないことと次の道を出し、種類とメモを残す。チェックを外せば、そのまま指示だけを出せる', async () => {
+    const w = world({
+      reports: [report('r-1', p1, { state: 'pending' })],
+      on: (m, path, body) => (m === 'POST' && path.endsWith('/follow-ups') && body.completeAtVisit === true ? problem(409, 'lab-followup-specimen-doubt') : undefined),
+    })
+    const calls = serve(w)
+    show(physician)
+    await openX(p1)
+    const dialog = await confirmToNext()
+    fireEvent.change(kindBox(dialog), { target: { value: 'k-explain' } })
+    fireEvent.change(memoBox(dialog), { target: { value: '架空の説明のメモ' } })
+    fireEvent.click(within(dialog).getByRole('checkbox', { name: /この受付/ }))
+    fireEvent.click(button(dialog, '説明したと記録する'))
+    await waitFor(() => expect(has(dialogNow(), EXPLAIN_NOW)).toBe(true))
+    expect(document.body.textContent).not.toMatch(/指示しました|記録しました（/)
+    expect([kindBox(dialogNow()).value, memoBox(dialogNow()).value]).toEqual(['k-explain', '架空の説明のメモ'])
+
+    fireEvent.click(within(dialogNow()).getByRole('checkbox', { name: /この受付/ }))
+    const send = button(dialogNow(), '指示する')
+    expect(send.disabled).toBe(false)
+    fireEvent.click(send)
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const sent = posts(calls, '/follow-ups')
+    expect(sent.map((c) => c.body!.completeAtVisit)).toEqual([true, false])
+    expect(sent[1]!.body).toMatchObject({ patientId: 'p-1', kindId: 'k-explain', memo: '架空の説明のメモ' })
+    expect(w.followUps.map((f) => f.state)).toEqual(['pending'])
+  })
+
+  it.each(places)('FS-11 %s：結果の表の指示に specimenDoubt の項目がない応答は「検査結果を読み込めませんでした」にし、疑いのない指示として出さない', async (_place, open) => {
+    const lacking = followUp('f-1', p1, 'r-1', explainKind)
+    delete lacking.specimenDoubt
+    serve(world({ reports: [report('r-1', p1)], followUps: [lacking] }))
+    show(physician)
+    await open(p1)
+    expect(await screen.findByText(/検査結果を読み込めませんでした/)).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '受診時に説明したと記録する' })).toBeNull()
+    expect(document.body.textContent).not.toContain('f-1 のメモ')
   })
 })
