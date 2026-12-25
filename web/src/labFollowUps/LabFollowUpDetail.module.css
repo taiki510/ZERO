@@ -2,7 +2,7 @@
 .screen {
   display: flex;
   flex-direction: column;
-  gap: var(--zero-space-3);
+  gap: var(--zero-space-2);
 }
 
 .head {
@@ -29,8 +29,8 @@
 
 .columns {
   display: grid;
-  /* 左右を同じ幅に：右が狭いと、押せない理由が3つとも2行に折れ、1366×660 で下に隠れる（V-11） */
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* 左を少し広く：知らせが4つ重なる医師の画面で、最後の知らせの見出しまで 1366×660 に入れる。これより右を狭くすると、押せない理由と書式が折れて下に隠れる（V-11） */
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
   gap: var(--zero-space-4);
   align-items: start;
 }
@@ -51,7 +51,12 @@
 .notices {
   display: flex;
   flex-direction: column;
-  gap: var(--zero-space-2);
+  gap: var(--zero-space-1);
+}
+
+/* 知らせの部品自身の上下の余白を、並びの間隔（gap）に足さない。4つ重なっても、見出しの文が 1366×660 に入るようにする（V-11） */
+.notices [data-kind] {
+  margin: 0;
 }
 
 .facts {
@@ -86,14 +91,48 @@
   gap: var(--zero-space-1) var(--zero-space-2);
 }
 
+/* 押せない理由。大きさは共通部品 Button の理由と同じ。4つ重なっても 1366×660 に全部入るようにする（V-11） */
 .reasons {
   margin: 0;
   padding-left: var(--zero-space-4);
   color: var(--zero-color-text);
+  font-size: var(--zero-font-size-sub);
 }
 
 .changed {
   font-weight: var(--zero-font-weight-bold);
+}
+
+/* 知らせの文と、その操作。操作は文の右に置き、入らなければ下に折り返す（知らせの高さを抑える。V-11） */
+.noticeRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+.noticeRow > :first-child {
+  flex: 1 1 calc(var(--zero-font-size-body) * 18);
+  min-width: 0;
+}
+
+/* 同じ検体かもしれない結果の取消の注意：事実・次の行動・操作を段に分ける */
+.doubt {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ［読み直す］と「知らせが出ていないとき」を1行に並べる（開いた文は、残りの幅で折り返す） */
+.doubtActs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+.doubtActs > details {
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 /* 誤記の印の付いた行（打ち消し線は使わない。印の理由を文字で並べる。visual-design.md の取消と同じ考え） */

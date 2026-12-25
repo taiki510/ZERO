@@ -6,6 +6,7 @@ import { Button, Dialog, DialogActions, DialogBody, DialogContext, formatDate, f
 import { withdrawFollowUp } from './api'
 import { refusalText } from './refusal'
 import { heldHint, unknownText, useSender } from './sending'
+import type { SpecimenDoubt } from './specimenDoubt'
 import { followUpStateText } from './state'
 import styles from './steps.module.css'
 import { WhoBox } from './WhoBox'
@@ -18,10 +19,24 @@ export type WithdrawTarget = {
   readonly instructedBy: StaffRef | null
   readonly instructedAt: string
   readonly collectedOn: string | null
+  readonly specimenDoubt: SpecimenDoubt | null
 }
 
 /** 閉じ方。unknown：記録できたか分からないまま。refused：断られたので、読み直してほしい（type・文を添える）。 */
 export type WithdrawOutcome = { kind: 'done' } | { kind: 'cancelled' } | { kind: 'unknown' } | { kind: 'refused'; text: string }
+
+/** 同じ検体の疑いがある指示：取り下げは、結果を患者から外す操作でも、判断を待つための操作でもないことを、理由を書く前に読ませる（13.8）。 */
+function DoubtBeforeWithdraw({ doubt }: { doubt: SpecimenDoubt }) {
+  return (
+    <Notice kind="warning">
+      <div className={styles.form}>
+        <span>取り下げても、この結果はこの患者の結果のまま残ります。この患者のものでなければ、取り下げではなく、検査結果の画面の［結び付けを確かめる］から取り消してください。</span>
+        <span>取り下げるのは、連絡の試みも止めたいときか、別の医師が指示し直すときです。この患者のものと分かったら、あらためて対応を指示してください。</span>
+        {!doubt.confirmedByPhysician && <span>判断を待つだけなら、取り下げは要りません（対応済みにはできないままです）。</span>}
+      </div>
+    </Notice>
+  )
+}
 
 export function WithdrawDialog({ patient, target, onClose }: { patient: PatientDetail; target: WithdrawTarget; onClose: (o: WithdrawOutcome) => void }) {
   const cancelRef = useRef<HTMLButtonElement>(null)
@@ -51,6 +66,7 @@ export function WithdrawDialog({ patient, target, onClose }: { patient: PatientD
         </DialogContext>
         <DialogBody label="取り下げる内容">
           <div className={styles.form}>
+            {target.specimenDoubt !== null && <DoubtBeforeWithdraw doubt={target.specimenDoubt} />}
             <p className={styles.text}>指示のメモ：{target.memo ?? '（メモなし）'}</p>
             <TextArea
               label="取り下げる理由（必須）"

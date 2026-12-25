@@ -1,8 +1,9 @@
 // 検査結果への対応の書き込みを断られたときの文（docs/specs/lab-result-followups.md 13.6・13.9）。LF2・診察画面・検査結果の画面の窓で同じ文にする。
 // サーバーの type ごとに、何が起きたか・記録したか・次にすることを書く。
+import { cannotCompleteText, cannotExplainNowText, cannotExplainText } from './specimenDoubt'
 
-/** 断られた操作。文の「記録していません」「指示していません」を合わせる。 */
-export type RefusedAction = 'record' | 'instruct'
+/** 断られた操作。文の「記録していません」「指示していません」を合わせる。explain は、受診時に説明したとの記録。 */
+export type RefusedAction = 'record' | 'explain' | 'instruct'
 
 export function refusalText(type: string, status: number, action: RefusedAction = 'record'): string {
   const not = action === 'instruct' ? '指示していません。' : '記録していません。'
@@ -26,6 +27,8 @@ export function refusalText(type: string, status: number, action: RefusedAction 
       return action === 'instruct' ? 'この結果は、医師の確認がまだです。指示していません。読み直して、先に確認済みにしてください。' : '医師が訂正後の値を確認し直すまで、対応済みにできません。'
     case 'lab-followup-identity-suspect':
       return '検体の取り違えの疑いが消えるまで、対応済みにできません。'
+    case 'lab-followup-specimen-doubt':
+      return action === 'instruct' ? cannotExplainNowText : action === 'explain' ? cannotExplainText : cannotCompleteText
     case 'lab-followup-blocked-correction-unacknowledged':
       return action === 'instruct'
         ? '取り込めていない訂正があるため、説明したとは記録できません。「いま説明した」を外して指示だけを出し、「結果への対応」で訂正を見たと記録してください。'
@@ -68,6 +71,7 @@ const staleTypes = new Set([
   'lab-followup-correction-unacknowledged',
   'lab-report-not-reviewed',
   'lab-followup-identity-suspect',
+  'lab-followup-specimen-doubt',
   'lab-followup-blocked-correction-unacknowledged',
   'already-retracted',
 ])

@@ -32,6 +32,8 @@ async function accept(page: Page, department: string): Promise<void> {
   await panel.getByRole('radio', { name: department, exact: true }).check()
   await panel.getByLabel('担当医*').selectOption({ index: 1 })
   await panel.getByRole('radio', { name: '再診' }).check()
+  // この患者の本日の予約を読み終えるまで、段は Enter を受け付けない（［受付する］も押せない。AcceptPanel の todaysLoading）。押せるようになってから Enter を押す（#714）
+  await expect(panel.getByRole('button', { name: '受付する', exact: true })).toBeEnabled()
   await panel.getByRole('radio', { name: '再診' }).press('Enter')
 }
 
