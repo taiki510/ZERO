@@ -545,6 +545,19 @@ describe('K3・K6・K7：担当と閉じる（12.5〜12.7）', () => {
     expect(within(dialog).getByRole('button', { name: '作業を閉じる' })).toHaveProperty('disabled', true)
   })
 
+  it('#561・HZ-219：「受診を確かめた」を選べるかは、印でなくサーバーの visitConfirmable で決める（目安が取り除かれただけなら印があっても選べず、受診が確かめられていれば条件に当たったままでも選べる）', async () => {
+    const removed = await openClose({ matchState: 'no_longer_matching', visitConfirmable: false })
+    expect(within(removed.dialog).getByRole('radio', { name: /受診を確かめた/ })).toHaveProperty('disabled', true)
+    expect(within(removed.dialog).getByText(/先の予約も、作業の後の受診も、抽出で確かめられていないため選べません/)).toBeTruthy()
+    expect(within(removed.dialog).queryByText(/条件に当たらなくなった印がないため選べません/)).toBeNull()
+    cleanup()
+    const visited = await openClose({ matchState: 'matching', visitConfirmable: true })
+    const confirmed = within(visited.dialog).getByRole('radio', { name: /受診を確かめた/ })
+    expect(confirmed).toHaveProperty('disabled', false)
+    fireEvent.click(confirmed)
+    expect(confirmed).toHaveProperty('checked', true)
+  })
+
   it('REQ-809-1：予約ありの候補は今日以後の予約済み・仮の予約だけで時刻を出し、候補が1つでも既定で選ばない', async () => {
     const appts = [
       { appointmentRef: 'ap-1', date: '2026-12-14', start: '2026-12-14T10:00:00+09:00', status: 'booked', cancelReason: null },
