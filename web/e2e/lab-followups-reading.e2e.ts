@@ -491,7 +491,8 @@ test('V-12（診察中・同じ検体の取消を医師がまだ確かめてい�
         const at = `${long ? '氏名が長い・5件' : '氏名が短い・1件'} ${size.width}×${size.height} 診察中・${draft}`
         await page.setViewportSize(size)
         await openLabTab(page, p)
-        await expectWhole(explainLine(page), `${at} 件数の行`)
+        // 件数の行は照らさない：取消の囲みのある報告が自動で開くと、囲みと先頭の値を見せるために区画が送られ（LI-V19・V20）、行が上へ隠れることがある。件数はタブの名前で見える
+        await expectWhole(page.getByRole('tab', { name: /^検査結果（.*受診時に説明 1）/ }), `${at} タブの名前の件数`)
         await page.getByRole('button', { name: `採取 ${slash(day).slice(5)}`, exact: true }).click()
         await expect(report(page, day).locator(':focus')).toContainText('対応：')
         await expect(explainButton(page, day), `${at} 医師が確かめるまで押せない`).toBeDisabled()

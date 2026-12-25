@@ -608,11 +608,14 @@ function accessionsText(reports: readonly RemainingAfterUnlink[]): string {
   return `受付番号 ${sorted.length > 2 ? `${sorted[0]} ほか ${sorted.length - 1}件` : sorted.join(' と ')}`
 }
 
+const GONE = '記録すると、この知らせは消え、元に戻せません。'
+
 /** 記録すると、残っている報告への対応の何が変わるか（lab-results-review.md 13.7。HZ-572）。当てはまる文だけを、当てはまる報告の受付番号で書く。 */
 function AckEffects({ remaining, readable }: { remaining: readonly RemainingAfterUnlink[]; readable: boolean }) {
   if (!readable)
     return (
       <p>
+        {GONE}
         <strong>残っている報告への対応を読み込めていません。</strong>［やめる］で閉じ、［一覧を読み直す］を押してください。
       </p>
     )
@@ -621,8 +624,12 @@ function AckEffects({ remaining, readable }: { remaining: readonly RemainingAfte
   const both = mine.filter((x) => x.toldPatient === true)
   return (
     <>
-      {mine.length > 0 && (
+      {/* 1つ目の文と同じ段落に続ける（段落を分けると、失敗の知らせが出たときに 1366×660 でボタンがはみ出す。LI-V22） */}
+      {mine.length === 0 ? (
+        <p>{GONE}</p>
+      ) : (
         <p>
+          {GONE}
           <strong>{accessionsText(mine)} の結果への対応を、担当が対応済みにできるようになります。</strong>
           この患者の検体でなければ、記録の前に［やめる］で閉じ、その結果を開いて［結び付けを確かめる］から取り消してください。
         </p>
@@ -671,7 +678,6 @@ function UnlinkAckDialog({ notice, busy, onCancel, onSend }: { notice: UnlinkNot
         </div>
       </DialogBody>
       <div className={styles.effects}>
-        <p>記録すると、この知らせは消え、元に戻せません。</p>
         <AckEffects remaining={notice.remaining} readable={readable} />
         <p>{toldText(notice, remainingText)}訂正の連絡が要るかを判断してから記録してください。</p>
       </div>
