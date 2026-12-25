@@ -455,7 +455,7 @@ internal static class CareTaskEndpoints
     }
 
     /// <summary>
-    /// 閉じ方の条件（12.11 の7、REQ-809 の1、HZ-219、missed-lab-follow-up.md 5.5）。満たさなければ 422 outcome-not-allowed。
+    /// 閉じ方の条件（12.11 の7、REQ-809 の1、HZ-219、missed-lab-follow-up.md 5.5、next-visit-follow-up.md 5.5）。満たさなければ 422 outcome-not-allowed。
     /// 種類の違う閉じ方は、印が付いていても通さない（HZ-230）。DB の CHECK（ck_task_outcome_kind・ck_task_lab_state）が2つ目の守り。
     /// </summary>
     private static async Task<IResult?> OutcomeNotAllowedAsync(CareDb care, CareSettingStore settingsStore, TaskRow task, TaskOutcome outcome, CancellationToken ct)
@@ -491,10 +491,18 @@ internal static class CareTaskEndpoints
             }
         }
 
-        if (outcome == TaskOutcome.VisitConfirmed && task.LastMatchState != CareCodes.Code(MatchState.NoLongerMatching))
+        if (outcome == TaskOutcome.VisitConfirmed)
         {
-            return CareInput.Problem(StatusCodes.Status422UnprocessableEntity, "outcome-not-allowed",
-                "「受診を確かめた」は、作業に「条件に当たらなくなった」の印があるときだけ選べます");
+            // 次回の目安で拾った作業は、目安が変わった・取り除かれただけでも「条件に当たらなくなった」になるので、印だけでは受診を確かめたことにならない（5.5 の表）。
+            // 作業の行はロックしてある。一覧・詳細の visitConfirmable と同じ関数で決める。
+            var guideCode = CareCodes.Code(ConditionKind.NextVisitUnbooked);
+            var hasGuideReason = await care.Db.TaskTriggers.AsNoTracking().AnyAsync(t => t.TaskId == task.Id && t.ConditionKind == guideCode, ct);
+            if (!CareReadEndpoints.VisitConfirmable(task, hasGuideReason))
+            {
+                return CareInput.Problem(StatusCodes.Status422UnprocessableEntity, "outcome-not-allowed", hasGuideReason
+                    ? "「受診を確かめた」は、先の予約か、作業の後の受診があると抽出で確かめたときだけ選べます"
+                    : "「受診を確かめた」は、作業に「条件に当たらなくなった」の印があるときだけ選べます");
+            }
         }
 
         if (outcome == TaskOutcome.Unreachable)

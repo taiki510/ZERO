@@ -413,6 +413,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版30（#562。はじめ版29で作ったが、#535 が版29を先に使ったので、その次）：検査漏れの抽出の列を足した。`care/task.ndjson` の `labReasonsResolved`・`labUncoveredCount`、`care/enrollment.ndjson` の `stillMatchingClosedLabTaskId`、`care/extraction_run.ndjson` の `labOverdueDays`・`labCreatedCount`・`labAlreadyOpenCount`・`labSuppressedCount`・`labNotMatchingCount`。作業の種類・条件・基準・閉じ方に検査漏れの符号が加わり、検査漏れの作業の `factFingerprint` は null。読める版は `[1, …, 30]`。版29以下は、条件を使っていない・0件・印なしとして読む。版29以下を名乗りながらこれらの項目を持つ書き出しは、知らない項目として拒む。取り込みの確かめは 17.13。
 - 版31（#609。実装の時点の main の版30（#562）の次）：患者の背景（アレルギー・既往歴・他院の処方薬）の5つの項目の種類（`patients/background_entry.ndjson`・`allergy_entry_version.ndjson`・`medical_history_entry_version.ndjson`・`outside_medication_entry_version.ndjson`・`background_section_event.ndjson`）を足した。読める版は `[1, …, 31]`。版30以下の書き出しは5つを0件として読み、知らせ `patients.background_not_in_export` をいつも出す（元に記録があったかが、古い目録からは分からないため）。版30以下を名乗りながらこれらのファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 30節。
 - 版32（#557。`care-enrollment.md` 8節。はじめ版31で作ったが、#609 が版31を先に使ったので、その次）：項目の種類 `care/enrollment_primary_staff_change.ndjson`（主担当の変更の履歴）を足した。`care/enrollment.ndjson` に `confirmedLookupId`、`care/source_patient_lookup.ndjson` に `sameKanaCount`・`sameBirthDateCount`・`sameKanaAndBirthDateCount` を足した。読める版は `[1, …, 32]`。版31以下は、確かめの参照なし・数なし・履歴なしとして読む。版31以下を名乗りながらこれらの項目・ファイルを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 17.14。
+- 版33（#561。実装の時点の main の版32（#557）の次）：次回の目安による抽出の列を足した。`care/task.ndjson` の `visitOrBookingFound`、`care/extraction_run.ndjson` の `nextVisitOverdueDays`。拾った理由の条件に `next_visit_unbooked`、基準に `next_visit_guide` が加わる。読める版は `[1, …, 33]`。版32以下は、確かめていない（偽）・使っていない（null）として読む。版32以下を名乗りながらこれらの項目を持つ書き出しは、知らない項目として拒む。取り込みの確かめは 17.15。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -1710,6 +1711,22 @@ a を採り、b の手順（数人の作業の詳細を元の画面と比べる�
 - 確かめと登録の時刻の前後、30分の期限は確かめない（確かめの時刻は DB、登録の時刻はアプリの時計で付くので、正しいデータでも前後が逆になりうる）。
 
 試験：`Issue557EnrollmentExportTests`、生年月日の訂正の後に登録し直した台帳の往復 `Issue557CorrectionRoundTripTests`、目録の振り分け `TenantExportTableCoverageTests`、1つ前の版 `Issue345FormatVersionTests`。
+
+### 17.15 次回の目安による作業（#561。`next-visit-follow-up.md` 6.2）
+
+項目の種類は増やさず、`care` の2表に列を1つずつ足した（版33）。17.5 の確かめに、次を足す。どれも書き出し全体を拒み、何も入らない。値は出力に出さない。
+
+| 拒むもの | 規則の符号 |
+| --- | --- |
+| 拾った理由の条件 `next_visit_unbooked` と基準 `next_visit_guide` が組になっていない。その理由に参照がない。同じ作業に2行ある | `care.trigger_mismatch` |
+| `visitOrBookingFound` が真なのに、検査漏れの作業か、最後の抽出で判定できていない作業（印が `matching`・`no_longer_matching` のどちらでもない） | `value.invalid` |
+| 次回の目安の理由がある作業を「受診を確かめた」（`visit_confirmed`）で閉じたのに、`visitOrBookingFound` が偽 | `value.invalid` |
+| 抽出の実行の日数が 1〜365 でない | `value.out_of_range` |
+
+- 最後から2つ目の確かめは2つの表にまたがるので、DB の CHECK にはない（書き込みでは、作業の行をロックしてサーバーが確かめる）。
+- **照らさないこと**：理由の目安の参照が Orders の目安の表にあるか（連携元は別の電子カルテでもありうる）。時刻の前後。次回の目安の理由がない作業を「受診を確かめた」で閉じたときの `visitOrBookingFound`（前からある正しいデータを拒まないため）。
+
+試験：`Issue561NextVisitFollowUpExportTests`、目録の振り分けは `TenantExportTableCoverageTests`、1つ前の版は `Issue345FormatVersionTests`。
 
 ## 18. 予診と測定の項目を範囲に足す（#531。`preinterview.md` 14節）
 

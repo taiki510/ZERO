@@ -124,12 +124,22 @@ public sealed class CareImplementationTests : CareTestBase
 
     private static readonly PatientFacts Alive = new(true, false);
 
+    /// <summary>開いた作業がなく、次回の目安の条件を使わないときの判定（#561 で判定の引数が変わったので、ここで合わせる。確かめる中身は変えない）。</summary>
+    private static PatientDecision Decide(
+        DateOnly today, ExtractionSettings settings, PatientFacts patient, IReadOnlyList<AppointmentFact> appointments, IReadOnlyList<EncounterFact> encounters, ClosedVisitTask? closed = null) =>
+        ExtractionRules.Decide(today, settings, patient, appointments, encounters, null, null, closed is null ? [] : [closed]);
+
+    /// <summary>「最終受診からの期間」で拾って閉じた作業。</summary>
+    private static ClosedVisitTask Closed(CareTaskStatus status, DateOnly closedOn, string fingerprint) =>
+        new(Guid.NewGuid(), status, closedOn, new DateTimeOffset(closedOn.ToDateTime(new TimeOnly(1, 0)), TimeSpan.Zero), closedOn, status == CareTaskStatus.Done ? TaskOutcome.Other : null, null,
+            fingerprint, false, [new VisitReason(ConditionKind.SinceLastVisit, "E-1", Today0.AddDays(-50), 42)]);
+
     [Fact]
     public void HZ203_S26_cancelled_task_does_not_suppress_a_new_task_even_with_the_same_facts()
     {
         IReadOnlyList<EncounterFact> visits = [Visit("1", -50)];
         var fingerprint = ExtractionRules.Fingerprint([], visits);
-        var decision = ExtractionRules.Decide(Today0, Settings(c2: 42), Alive, [], visits, false, new ClosedTaskInfo(CareTaskStatus.Cancelled, Today0, fingerprint, false));
+        var decision = Decide(Today0, Settings(c2: 42), Alive, [], visits, Closed(CareTaskStatus.Cancelled, Today0, fingerprint));
         Assert.Equal(DecisionOutcome.Create, decision.Outcome);
     }
 
@@ -138,10 +148,10 @@ public sealed class CareImplementationTests : CareTestBase
     {
         IReadOnlyList<EncounterFact> visits = [Visit("1", -50)];
         var fingerprint = ExtractionRules.Fingerprint([], visits);
-        var closed = new ClosedTaskInfo(CareTaskStatus.Done, Today0.AddDays(-13), fingerprint, false);
-        Assert.Equal(DecisionOutcome.Suppressed, ExtractionRules.Decide(Today0, Settings(c2: 42), Alive, [], visits, false, closed).Outcome);
-        Assert.Equal(DecisionOutcome.Suppressed, ExtractionRules.Decide(Today0, Settings(c2: 42, repick: 14), Alive, [], visits, false, closed).Outcome);
-        Assert.Equal(DecisionOutcome.Create, ExtractionRules.Decide(Today0.AddDays(1), Settings(c2: 42, repick: 14), Alive, [], visits, false, closed).Outcome);
+        var closed = Closed(CareTaskStatus.Done, Today0.AddDays(-13), fingerprint);
+        Assert.Equal(DecisionOutcome.Suppressed, Decide(Today0, Settings(c2: 42), Alive, [], visits, closed).Outcome);
+        Assert.Equal(DecisionOutcome.Suppressed, Decide(Today0, Settings(c2: 42, repick: 14), Alive, [], visits, closed).Outcome);
+        Assert.Equal(DecisionOutcome.Create, Decide(Today0.AddDays(1), Settings(c2: 42, repick: 14), Alive, [], visits, closed).Outcome);
     }
 
     [Fact]
@@ -157,9 +167,9 @@ public sealed class CareImplementationTests : CareTestBase
     [Fact]
     public void HZ202_E2_S10_S25_C1_alone_does_not_pick_cancelled_or_unbooked_but_C2_does_with_no_visit_in_lookback()
     {
-        var cancelled = ExtractionRules.Decide(Today0, Settings(c1: 7), Alive, [Appt("1", AppointmentState.Cancelled, -30)], [Visit("1", -60)], false, null);
+        var cancelled = Decide(Today0, Settings(c1: 7), Alive, [Appt("1", AppointmentState.Cancelled, -30)], [Visit("1", -60)]);
         Assert.Equal(DecisionOutcome.NotMatching, cancelled.Outcome);
-        var noVisit = ExtractionRules.Decide(Today0, Settings(c2: 42), Alive, [], [], false, null);
+        var noVisit = Decide(Today0, Settings(c2: 42), Alive, [], []);
         Assert.Equal(DecisionOutcome.Create, noVisit.Outcome);
         var trigger = Assert.Single(noVisit.Triggers);
         Assert.Equal(ReferenceBasis.NoVisitInLookback, trigger.Basis);
@@ -171,16 +181,16 @@ public sealed class CareImplementationTests : CareTestBase
     {
         IReadOnlyList<AppointmentFact> appointments = [Appt("1", AppointmentState.Booked, -10)];
         IReadOnlyList<EncounterFact> visits = [Visit("1", -12)];
-        Assert.Equal(DecisionOutcome.Create, ExtractionRules.Decide(Today0, Settings(c1: 7), Alive, appointments, visits, false, null).Outcome);
-        Assert.Equal(DecisionOutcome.NotMatching, ExtractionRules.Decide(Today0, Settings(c1: 7, early: 3), Alive, appointments, visits, false, null).Outcome);
+        Assert.Equal(DecisionOutcome.Create, Decide(Today0, Settings(c1: 7), Alive, appointments, visits).Outcome);
+        Assert.Equal(DecisionOutcome.NotMatching, Decide(Today0, Settings(c1: 7, early: 3), Alive, appointments, visits).Outcome);
     }
 
     [Fact]
     public void AC_6_2_inactive_or_deceased_patient_is_out_of_scope_and_both_conditions_give_two_triggers()
     {
-        Assert.Equal(DecisionOutcome.OutOfScope, ExtractionRules.Decide(Today0, Settings(c2: 42), new PatientFacts(false, false), [], [], false, null).Outcome);
-        Assert.Equal(DecisionOutcome.OutOfScope, ExtractionRules.Decide(Today0, Settings(c2: 42), new PatientFacts(true, true), [], [], false, null).Outcome);
-        var both = ExtractionRules.Decide(Today0, Settings(c1: 7, c2: 42), Alive, [Appt("1", AppointmentState.NoShow, -50)], [Visit("1", -60)], false, null);
+        Assert.Equal(DecisionOutcome.OutOfScope, Decide(Today0, Settings(c2: 42), new PatientFacts(false, false), [], []).Outcome);
+        Assert.Equal(DecisionOutcome.OutOfScope, Decide(Today0, Settings(c2: 42), new PatientFacts(true, true), [], []).Outcome);
+        var both = Decide(Today0, Settings(c1: 7, c2: 42), Alive, [Appt("1", AppointmentState.NoShow, -50)], [Visit("1", -60)]);
         Assert.Equal(2, both.Triggers.Count);
     }
 

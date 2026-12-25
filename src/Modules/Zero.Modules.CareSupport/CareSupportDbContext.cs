@@ -134,6 +134,9 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
                     + " AND lab_created_count >= 0 AND lab_already_open_count >= 0 AND lab_suppressed_count >= 0 AND lab_not_matching_count >= 0"
                     + " AND ((lab_overdue_days IS NOT NULL AND outcome = 'completed')"
                     + " OR (lab_created_count = 0 AND lab_already_open_count = 0 AND lab_suppressed_count = 0 AND lab_not_matching_count = 0))");
+
+                // 次回の目安（C4。next-visit-follow-up.md 6.1）。件数は受診中断の列に入るので、日数だけを持つ。
+                t.HasCheckConstraint("ck_extraction_run_next_visit", $"next_visit_overdue_days IS NULL OR next_visit_overdue_days BETWEEN 1 AND {ExtractionRules.MaxDays}");
                 t.HasCheckConstraint("ck_extraction_run_failed_counts",
                     "outcome = 'completed' OR (created_count + already_open_count + suppressed_count + unreadable_count + out_of_scope_count + not_matching_count) = 0");
             });
@@ -185,12 +188,18 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
                     "lab_uncovered_count >= 0 AND (kind = 'missed_lab_follow_up' OR (lab_uncovered_count = 0 AND NOT lab_reasons_resolved))"
                     + " AND (NOT lab_reasons_resolved OR last_match_state IS NOT DISTINCT FROM 'no_longer_matching')"
                     + " AND (outcome IS DISTINCT FROM 'lab_resolved' OR lab_reasons_resolved)");
+
+                // 「先の予定か、作業の後の受診がある」と確かめた値（next-visit-follow-up.md 5.5・6.1）。受診中断の作業で、最後の抽出が判定できたときだけ真になる。
+                // 印が NULL のときに条件の全体が NULL になって素通りしないよう、NULL でないことを先に照らす。
+                t.HasCheckConstraint("ck_task_visit_found",
+                    "NOT visit_or_booking_found OR (kind = 'missed_visit_follow_up' AND last_match_state IS NOT NULL AND last_match_state IN ('matching','no_longer_matching'))");
                 t.HasCheckConstraint("ck_task_version", "version >= 1");
             });
             entity.HasKey(x => new { x.TenantId, x.Id });
             entity.Property(x => x.Id).ValueGeneratedNever();
             entity.Property(x => x.LabUncoveredCount).HasDefaultValue(0);
             entity.Property(x => x.LabReasonsResolved).HasDefaultValue(false);
+            entity.Property(x => x.VisitOrBookingFound).HasDefaultValue(false);
             entity.HasIndex(x => new { x.TenantId, x.PatientKeySystem, x.PatientKeyValue, x.Kind })
                 .IsUnique().HasFilter("status = 'open'").HasDatabaseName("ux_task_open_per_patient_kind");
             entity.HasIndex(x => new { x.TenantId, x.Status, x.AssigneeStaffId });
@@ -213,8 +222,9 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_task_trigger_basis", $"reference_basis IN ({CareCodes.SqlList<ReferenceBasis>()})");
                 t.HasCheckConstraint("ck_task_trigger_condition_basis", "(condition_kind = 'appointment_overdue') = (reference_basis = 'appointment')");
                 t.HasCheckConstraint("ck_task_trigger_lab_basis", "(condition_kind = 'lab_order_without_result') = (reference_basis = 'lab_order')");
+                t.HasCheckConstraint("ck_task_trigger_guide_basis", "(condition_kind = 'next_visit_unbooked') = (reference_basis = 'next_visit_guide')");
                 t.HasCheckConstraint("ck_task_trigger_reference",
-                    "(reference_basis IN ('appointment','last_visit','lab_order')) = (reference_ref IS NOT NULL)"
+                    "(reference_basis IN ('appointment','last_visit','lab_order','next_visit_guide')) = (reference_ref IS NOT NULL)"
                     + " AND (reference_ref IS NULL OR reference_ref ~ '^[0-9A-Za-z][0-9A-Za-z:._-]{0,127}$')");
                 t.HasCheckConstraint("ck_task_trigger_days", "threshold_days > 0 AND elapsed_days >= threshold_days");
                 t.HasCheckConstraint("ck_task_trigger_seq", "seq >= 1");
@@ -223,6 +233,9 @@ internal sealed class CareSupportDbContext : TenantScopedDbContext
 
             // 検査漏れの理由は、指示ごとに1行（missed-lab-follow-up.md 6節）。
             entity.HasIndex(x => new { x.TenantId, x.TaskId, x.ReferenceRef }).IsUnique().HasFilter("reference_basis = 'lab_order'").HasDatabaseName("ux_task_trigger_lab_order");
+
+            // 次回の目安の理由は、作業に1つまで（next-visit-follow-up.md 5.2・6.1）。
+            entity.HasIndex(x => new { x.TenantId, x.TaskId }).IsUnique().HasFilter("condition_kind = 'next_visit_unbooked'").HasDatabaseName("ux_task_trigger_next_visit");
             entity.HasOne<TaskRow>().WithMany().HasForeignKey(x => new { x.TenantId, x.TaskId }).HasPrincipalKey(t => new { t.TenantId, t.Id }).OnDelete(DeleteBehavior.Restrict);
         });
 
@@ -505,6 +518,9 @@ internal sealed class ExtractionRunRow : ITenantScoped
     public int LabSuppressedCount { get; set; }
 
     public int LabNotMatchingCount { get; set; }
+
+    /// <summary>次回の目安の条件（C4）の日数。使っていない・設定が読めないなら null（読めなかったことは <see cref="FailsafeSettingKeys"/> に残る）。</summary>
+    public int? NextVisitOverdueDays { get; set; }
 }
 
 /// <summary>作業（5.2節の care.task）。閉じた作業は書き換えない（トリガー）。</summary>
@@ -554,6 +570,12 @@ internal sealed class TaskRow : ITenantScoped
 
     /// <summary>理由の指示がすべて読めて、どれも結果があるか終わっていると、最後の抽出が確かめたか（検査漏れだけ。5.4）。</summary>
     public bool LabReasonsResolved { get; set; }
+
+    /// <summary>
+    /// 先の予定か、作業の後の受診があり、「予定の超過」「最終受診からの期間」にはもう当たらないと、最後の抽出が確かめたか（受診中断だけ。next-visit-follow-up.md 5.5）。
+    /// 印（<see cref="LastMatchState"/>）とは別に決める：受診しただけで目安の漏れが残っている作業は、matching のまま真になる。
+    /// </summary>
+    public bool VisitOrBookingFound { get; set; }
 
     public int Version { get; set; }
 }

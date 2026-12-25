@@ -71,6 +71,9 @@ internal sealed class CareSupportPortableSection(
     /// <summary>確かめと登録の結び付け・似た患者の数・主担当の履歴を足した形の版（care-enrollment.md 8.4）。前の版は、列を null、履歴を0件として読む。</summary>
     internal const int ConfirmationSinceVersion = 32;
 
+    /// <summary>次回の目安の列と値を足した形の版（next-visit-follow-up.md 6.2）。前の版は、使っていない・確かめていないとして読む。</summary>
+    internal const int NextVisitSinceVersion = 33;
+
     public const string NotInExportRule = "care.not_in_export";
     public const string SourceNotConfiguredRule = "care.source_not_configured";
     public const string KeySystemDiffersRule = "care.key_system_differs";
@@ -83,7 +86,7 @@ internal sealed class CareSupportPortableSection(
     [
         "id", "runAt", "asOfDate", "runBy", "overdueDays", "sinceLastVisitDays", "earlyWindowDays", "repickAfterCloseDays", "failsafeSettingKeys", "visitClasses",
         "outcome", "enrolledCount", "createdCount", "alreadyOpenCount", "suppressedCount", "unreadableCount", "outOfScopeCount", "notMatchingCount",
-        "labOverdueDays", "labCreatedCount", "labAlreadyOpenCount", "labSuppressedCount", "labNotMatchingCount",
+        "labOverdueDays", "labCreatedCount", "labAlreadyOpenCount", "labSuppressedCount", "labNotMatchingCount", "nextVisitOverdueDays",
     ], SinceVersion, new Dictionary<string, int>(StringComparer.Ordinal)
     {
         ["labOverdueDays"] = LabSinceVersion,
@@ -91,6 +94,7 @@ internal sealed class CareSupportPortableSection(
         ["labAlreadyOpenCount"] = LabSinceVersion,
         ["labSuppressedCount"] = LabSinceVersion,
         ["labNotMatchingCount"] = LabSinceVersion,
+        ["nextVisitOverdueDays"] = NextVisitSinceVersion,
     });
 
     internal static readonly PortableItemType Enrollment = new("care.enrollment", "care/enrollment.ndjson",
@@ -107,7 +111,13 @@ internal sealed class CareSupportPortableSection(
     [
         "id", "kind", "enrollmentId", "patientKeySystem", "patientKeyValue", "status", "assigneeStaffId", "createdAt", "createdByRunId", "factFingerprint", "outcome",
         "outcomeAppointmentRef", "cancelReason", "closedAt", "closedBy", "closeNote", "lastRunId", "lastMatchState", "version", "labUncoveredCount", "labReasonsResolved",
-    ], SinceVersion, new Dictionary<string, int>(StringComparer.Ordinal) { ["labUncoveredCount"] = LabSinceVersion, ["labReasonsResolved"] = LabSinceVersion });
+        "visitOrBookingFound",
+    ], SinceVersion, new Dictionary<string, int>(StringComparer.Ordinal)
+    {
+        ["labUncoveredCount"] = LabSinceVersion,
+        ["labReasonsResolved"] = LabSinceVersion,
+        ["visitOrBookingFound"] = NextVisitSinceVersion,
+    });
 
     internal static readonly PortableItemType TaskTrigger = new("care.task_trigger", "care/task_trigger.ndjson",
         ["taskId", "seq", "conditionKind", "referenceBasis", "referenceRef", "referenceDate", "thresholdDays", "elapsedDays", "asOfDate"], SinceVersion);
@@ -143,7 +153,7 @@ internal sealed class CareSupportPortableSection(
         await Write(writer, ExtractionRun, """
             SELECT id, run_at, as_of_date, run_by, overdue_days, since_last_visit_days, early_window_days, repick_after_close_days, failsafe_setting_keys, visit_classes,
                    outcome, enrolled_count, created_count, already_open_count, suppressed_count, unreadable_count, out_of_scope_count, not_matching_count,
-                   lab_overdue_days, lab_created_count, lab_already_open_count, lab_suppressed_count, lab_not_matching_count
+                   lab_overdue_days, lab_created_count, lab_already_open_count, lab_suppressed_count, lab_not_matching_count, next_visit_overdue_days
             FROM care.extraction_run WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
         await Write(writer, Enrollment, """
@@ -154,7 +164,8 @@ internal sealed class CareSupportPortableSection(
             """, cancellationToken);
         await Write(writer, Task, """
             SELECT id, kind, enrollment_id, patient_key_system, patient_key_value, status, assignee_staff_id, created_at, created_by_run_id, fact_fingerprint, outcome,
-                   outcome_appointment_ref, cancel_reason, closed_at, closed_by, close_note, last_run_id, last_match_state, version, lab_uncovered_count, lab_reasons_resolved
+                   outcome_appointment_ref, cancel_reason, closed_at, closed_by, close_note, last_run_id, last_match_state, version, lab_uncovered_count, lab_reasons_resolved,
+                   visit_or_booking_found
             FROM care.task WHERE tenant_id = @tenant ORDER BY id
             """, cancellationToken);
         await Write(writer, TaskTrigger, """
@@ -309,9 +320,9 @@ internal sealed class CareSupportPortableSection(
                 INSERT INTO care.extraction_run
                   (id, tenant_id, run_at, as_of_date, run_by, overdue_days, since_last_visit_days, early_window_days, repick_after_close_days, failsafe_setting_keys,
                    visit_classes, outcome, enrolled_count, created_count, already_open_count, suppressed_count, unreadable_count, out_of_scope_count, not_matching_count,
-                   lab_overdue_days, lab_created_count, lab_already_open_count, lab_suppressed_count, lab_not_matching_count)
+                   lab_overdue_days, lab_created_count, lab_already_open_count, lab_suppressed_count, lab_not_matching_count, next_visit_overdue_days)
                 VALUES (@id, @tenant, @at, @asOf, @by, @overdue, @since, @early, @repick, @failsafe, @classes, @outcome, @enrolled, @created, @alreadyOpen, @suppressed,
-                        @unreadable, @outOfScope, @notMatching, @labDays, @labCreated, @labOpen, @labSuppressed, @labNotMatching)
+                        @unreadable, @outOfScope, @notMatching, @labDays, @labCreated, @labOpen, @labSuppressed, @labNotMatching, @nextVisitDays)
                 """, cancellationToken, ("id", row.Uuid("id")), ("at", row.Timestamp("runAt")), ("asOf", row.Date("asOfDate")), ("by", row.Id<StaffId>("runBy").Value),
                 ("overdue", NullableNumber(row, "overdueDays")), ("since", NullableNumber(row, "sinceLastVisitDays")), ("early", NullableNumber(row, "earlyWindowDays")),
                 ("repick", NullableNumber(row, "repickAfterCloseDays")), ("failsafe", row.TextArray("failsafeSettingKeys")), ("classes", row.TextArray("visitClasses")),
@@ -320,7 +331,7 @@ internal sealed class CareSupportPortableSection(
                 ("outOfScope", row.Number32("outOfScopeCount")), ("notMatching", row.Number32("notMatchingCount")),
                 ("labDays", NullableNumber(row, "labOverdueDays")), ("labCreated", CareImportPlan.LabCount(row, "labCreatedCount")),
                 ("labOpen", CareImportPlan.LabCount(row, "labAlreadyOpenCount")), ("labSuppressed", CareImportPlan.LabCount(row, "labSuppressedCount")),
-                ("labNotMatching", CareImportPlan.LabCount(row, "labNotMatchingCount")));
+                ("labNotMatching", CareImportPlan.LabCount(row, "labNotMatchingCount")), ("nextVisitDays", NullableNumber(row, "nextVisitOverdueDays")));
         }
 
         foreach (var row in plan.Lookups)
@@ -381,13 +392,14 @@ internal sealed class CareSupportPortableSection(
             INSERT INTO care.task
               (id, tenant_id, kind, enrollment_id, patient_key_system, patient_key_value, status, assignee_staff_id, created_at, created_by_run_id, fact_fingerprint,
                outcome, outcome_appointment_ref, cancel_reason, closed_at, closed_by, close_note, last_run_id, last_match_state, version,
-               lab_uncovered_count, lab_reasons_resolved)
+               lab_uncovered_count, lab_reasons_resolved, visit_or_booking_found)
             VALUES (@id, @tenant, @kind, @enrollment, @system, @value, 'open', @assignee, @createdAt, @createdBy, @fingerprint,
-                    NULL, NULL, NULL, NULL, NULL, NULL, @lastRun, @lastState, @version, @labUncovered, @labResolved)
+                    NULL, NULL, NULL, NULL, NULL, NULL, @lastRun, @lastState, @version, @labUncovered, @labResolved, @visitFound)
             """, cancellationToken, ("id", t.Id), ("kind", row.Text("kind")), ("enrollment", t.EnrollmentId), ("system", t.Key.System), ("value", t.Key.Value),
             ("assignee", row.NullableId<StaffId>("assigneeStaffId")?.Value), ("createdAt", row.Timestamp("createdAt")), ("createdBy", row.Uuid("createdByRunId")),
             ("fingerprint", row.NullableText("factFingerprint")), ("lastRun", row.NullableUuid("lastRunId")), ("lastState", row.NullableText("lastMatchState")),
-            ("version", row.Number32("version")), ("labUncovered", CareImportPlan.LabCount(row, "labUncoveredCount")), ("labResolved", CareImportPlan.LabReasonsResolved(row)));
+            ("version", row.Number32("version")), ("labUncovered", CareImportPlan.LabCount(row, "labUncoveredCount")), ("labResolved", CareImportPlan.LabReasonsResolved(row)),
+            ("visitFound", CareImportPlan.VisitOrBookingFound(row)));
 
         foreach (var trigger in t.Triggers)
         {
@@ -583,6 +595,12 @@ internal sealed class CareImportPlan
                     throw row.Violation(field, "value.invalid");
                 }
             }
+
+            // 次回の目安の日数（ck_extraction_run_next_visit と同じ決まり。next-visit-follow-up.md 6.2）。
+            if (!row.IsNull("nextVisitOverdueDays") && row.Number32("nextVisitOverdueDays") is < 1 or > ExtractionRules.MaxDays)
+            {
+                throw row.Violation("nextVisitOverdueDays", "value.out_of_range");
+            }
         }
     }
 
@@ -591,6 +609,9 @@ internal sealed class CareImportPlan
 
     /// <summary>「理由の指示はすべて済んだ」の印。版29以下の書き出しにはなく、なしとして読む。</summary>
     internal static bool LabReasonsResolved(PortableRow row) => !row.IsNull("labReasonsResolved") && row.Bool("labReasonsResolved");
+
+    /// <summary>「先の予定か、作業の後の受診がある」の値。版32以下の書き出しにはなく、確かめていないとして読む。</summary>
+    internal static bool VisitOrBookingFound(PortableRow row) => !row.IsNull("visitOrBookingFound") && row.Bool("visitOrBookingFound");
 
     private void ReadLookups(IPortableReader reader)
     {
@@ -816,6 +837,13 @@ internal sealed class CareImportPlan
         {
             throw row.Violation("labReasonsResolved", "value.invalid");
         }
+
+        // 「先の予定か、作業の後の受診がある」は、受診中断の作業で、最後の抽出が判定できたときだけ（ck_task_visit_found。next-visit-follow-up.md 6.1）。
+        if (VisitOrBookingFound(row)
+            && (lab || row.NullableText("lastMatchState") is not { } state || (state != CareCodes.Code(MatchState.Matching) && state != CareCodes.Code(MatchState.NoLongerMatching))))
+        {
+            throw row.Violation("visitOrBookingFound", "value.invalid");
+        }
     }
 
     /// <summary>「閉じた後も条件に当たり続けている」の作業は、この登録の閉じた（対応済みの）、その列の種類の作業。この登録のものであることは DB の外部キーが2つ目の守り（#1019）、対応済みであることはアプリだけの守り。</summary>
@@ -854,6 +882,19 @@ internal sealed class CareImportPlan
                 throw row.Violation("conditionKind", "care.trigger_mismatch");
             }
 
+            // 次回の目安の条件と基準は必ず組で、参照があり、作業に1行まで（ck_task_trigger_guide_basis・ck_task_trigger_reference・ux_task_trigger_next_visit。
+            // next-visit-follow-up.md 6.2）。目安が本体にあるか・時刻の前後は照らさない（連携元は別の電子カルテでもありうる。正しい書き出しを拒まない）。
+            var guide = IsGuideReason(row);
+            if (guide != (row.Text("referenceBasis") == CareCodes.Code(ReferenceBasis.NextVisitGuide)))
+            {
+                throw row.Violation("referenceBasis", "care.trigger_mismatch");
+            }
+
+            if (guide && (row.IsNull("referenceRef") || task.Triggers.Exists(IsGuideReason)))
+            {
+                throw row.Violation("referenceRef", "care.trigger_mismatch");
+            }
+
             // 検査漏れの理由は、指示ごとに1行（ux_task_trigger_lab_order）。
             if (labTask && task.Triggers.Exists(t => t.NullableText("referenceRef") == row.NullableText("referenceRef")))
             {
@@ -871,6 +912,13 @@ internal sealed class CareImportPlan
                 throw task.Row.Violation("id", "care.trigger_mismatch");
             }
 
+            // 次回の目安で拾った作業を「受診を確かめた」で閉じられるのは、先の予定か受診を確かめたときだけ（5.5。DB の CHECK には置けない2つの表の決まり）。
+            // 目安の理由がない作業には確かめない（前からある正しいデータを拒まない）。
+            if (task.Row.NullableText("outcome") == CareCodes.Code(TaskOutcome.VisitConfirmed) && !VisitOrBookingFound(task.Row) && task.Triggers.Exists(IsGuideReason))
+            {
+                throw task.Row.Violation("visitOrBookingFound", "value.invalid");
+            }
+
             task.Triggers.Sort((a, b) => a.Number32("seq").CompareTo(b.Number32("seq")));
             for (var i = 0; i < task.Triggers.Count; i++)
             {
@@ -881,6 +929,8 @@ internal sealed class CareImportPlan
             }
         }
     }
+
+    private static bool IsGuideReason(PortableRow row) => row.Text("conditionKind") == CareCodes.Code(ConditionKind.NextVisitUnbooked);
 
     private void ReadAssignments(IPortableReader reader)
     {

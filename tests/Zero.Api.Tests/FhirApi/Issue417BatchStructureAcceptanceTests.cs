@@ -14,7 +14,7 @@ namespace Zero.Api.Tests.FhirApi;
 [Trait("Issue", "417")]
 public sealed class Issue417BatchStructureAcceptanceTests
 {
-    private static readonly string[] StandardApiTypes = ["IStandardApiPatientReads", "IStandardApiAppointmentReads", "IStandardApiEncounterReads", "IStandardApiLabReads"]; // 最後は #562（missed-lab-follow-up.md 4.1）
+    private static readonly string[] StandardApiTypes = ["IStandardApiPatientReads", "IStandardApiAppointmentReads", "IStandardApiEncounterReads", "IStandardApiLabReads", "IStandardApiNextVisitGuideReads"]; // 最後の2つは #562（missed-lab-follow-up.md 4.1）と #561（next-visit-follow-up.md 4.1）
 
     private static List<Assembly> AllProductAssemblies() =>
         Directory.EnumerateFiles(AppContext.BaseDirectory, "Zero.*.dll")
@@ -59,16 +59,17 @@ public sealed class Issue417BatchStructureAcceptanceTests
     {
         var assemblies = AllProductAssemblies();
 
-        // 4つの型が定義されている（定義するのは Patients・Reception・Orders）。なければ「誰も参照しない」で通ってしまうので、先に確かめる
+        // 5つの型が定義されている（定義するのは Patients・Reception・Orders）。なければ「誰も参照しない」で通ってしまうので、先に確かめる
         Assert.NotNull(FindType("Zero.Modules.Patients", "IStandardApiPatientReads"));
         Assert.NotNull(FindType("Zero.Modules.Reception", "IStandardApiAppointmentReads"));
         Assert.NotNull(FindType("Zero.Modules.Reception", "IStandardApiEncounterReads"));
         Assert.NotNull(FindType("Zero.Modules.Orders", "IStandardApiLabReads"));
+        Assert.NotNull(FindType("Zero.Modules.Orders", "IStandardApiNextVisitGuideReads"));
 
         // Records・BillingLink・Zero.Api・AI の部品は、どんな名前であってもこれらの型を使うと落ちる
         Assert.Equal(["Zero.Modules.FhirApi"], AssembliesReferencing(assemblies, StandardApiTypes));
         foreach (var type in StandardApiTypes)
-            Assert.Equal(["Zero.Modules.FhirApi"], AssembliesReferencing(assemblies, type)); // 4つのそれぞれも FhirApi が使う
+            Assert.Equal(["Zero.Modules.FhirApi"], AssembliesReferencing(assemblies, type)); // 5つのそれぞれも FhirApi が使う
     }
 
     [Fact]

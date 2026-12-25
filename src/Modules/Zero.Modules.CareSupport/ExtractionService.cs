@@ -27,7 +27,7 @@ internal abstract record ExtractionResult
 /// 受診中断と検査漏れの抽出（docs/specs/care-followup.md 6.1節、docs/specs/missed-lab-follow-up.md 5節）。職員の操作で動かす（3.4節）。
 /// 1. 有効な設定を値と出どころの組で読む。条件が1つも使われていなければ、読みをせずに件数0の実行を記録する（登録・作業の状態は更新しない）。
 /// 2・3. 台帳の active の登録の患者・予定・受診を、連携元の束の読みでまとめて読む（DB のトランザクションの外。fhir-read-batch.md 8.3節）。
-///    検査漏れの条件を使っているときだけ、続けて検査の指示と結果の有無を読む（missed-lab-follow-up.md 4.4）。
+///    次回の目安の条件を使っているときだけ、続けて目安を読み（next-visit-follow-up.md 4.5）、検査漏れの条件を使っているときだけ、検査の指示と結果の有無を読む（missed-lab-follow-up.md 4.4）。
 ///    1人の患者の記録の形が崩れていれば、その登録だけを malformed（読めない）として数え、ほかの登録は続ける。
 /// 4. 連携元そのものが読めなければ、途中まで読めた結果も使わず、source_failed を記録する（読めなかった患者を「受診あり」「対象外」に数えない。
 ///    登録の状態・作業の印も更新しない）。
@@ -51,6 +51,9 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
     {
         /// <summary>検査の指示と結果の有無。読むのは、検査漏れの条件を使っていて連携元の状態が「読める」患者だけ（ほかは null）。</summary>
         public SourceLabHistory.Read? Lab { get; init; }
+
+        /// <summary>次回の目安。読むのは、次回の目安の条件を使っていて連携元の状態が「読める」患者だけ（ほかは null）。</summary>
+        public NextVisitGuideFacts? Guides { get; init; }
     }
 
     public async Task<ExtractionResult> RunAsync(CancellationToken ct)
@@ -80,7 +83,7 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
         List<Reading> readings;
         try
         {
-            readings = await ReadSourceAsync(source, enrollments, today, settings.LabOverdueDays is not null, ct);
+            readings = await ReadSourceAsync(source, enrollments, today, settings.NextVisitOverdueDays is not null, settings.LabOverdueDays is not null, ct);
         }
         catch (ClinicalSourceUnavailableException)
         {
@@ -108,13 +111,15 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
     /// 3. Patient が返った患者（Readable・Inactive・Deceased。対象外の患者も指紋の計算に予定・受診を使うので Readable に絞らない）のうち、
     ///    本人の照らし（6.7節。<see cref="IdentityRules"/>）に合う患者だけを ReadHistoriesAsync で全員まとめて読む。
     ///    合わない登録は identity_mismatch・identity_unconfirmed（読めない）とし、別の人かもしれない患者の予定・受診は読まない。
+    ///    次回の目安の条件を使っているとき（<paramref name="readGuides"/>）は、そのうち状態が「読める」で予定・受診の形が崩れていない患者の目安を ReadNextVisitGuidesAsync で読む
+    ///    （next-visit-follow-up.md 4.5。予定を遡る期間より古い目安の患者の予定の読み直しも、この中で行う）。目安の記録の形の崩れも、その登録だけを malformed とする。
     ///    検査漏れの条件を使っているとき（<paramref name="readLabs"/>）は、そのうち状態が「読める」で予定・受診の形が崩れていない患者の検査を ReadLabHistoriesAsync で読む
     ///    （死亡・使われていない記録では読まない。missed-lab-follow-up.md 4.4）。検査の記録の形の崩れも、その登録だけを malformed とする。
     /// 4. 結果を登録へ戻した直後に、登録ごとに、結果が答えた鍵・患者がその登録のものかを照らす（8.4 の (2)。HZ-208）。
     /// 5. 書き込みの前に、読みの結果が登録とちょうど1つずつあることを確かめる（8.3 の件数の不変条件）。
     /// どれかが合わない・読み全体が時間の上限（<see cref="SourceReadDeadline"/>）を超えた・連携元が読めないときは <see cref="ClinicalSourceUnavailableException"/>（途中まで読めた結果も使わない。6.1 の4）。
     /// </summary>
-    private static async Task<List<Reading>> ReadSourceAsync(CareSource source, List<EnrollmentInfo> enrollments, DateOnly today, bool readLabs, CancellationToken ct)
+    private static async Task<List<Reading>> ReadSourceAsync(CareSource source, List<EnrollmentInfo> enrollments, DateOnly today, bool readGuides, bool readLabs, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(SourceReadDeadline);
@@ -123,6 +128,7 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
         var asked = enrollments.Where(e => string.Equals(e.Key.System, system, StringComparison.Ordinal)).ToList();
         var lookups = new Dictionary<Guid, SourcePatientKeyedLookup>();
         var histories = new Dictionary<Guid, SourcePatientHistory>();
+        var guides = new Dictionary<Guid, SourceNextVisitHistory>();
         var labs = new Dictionary<Guid, SourceLabHistory>();
         try
         {
@@ -153,9 +159,24 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
                         histories.Add(withPatient[i].Id, read[i]);
                     }
 
-                    var withLabs = readLabs
-                        ? withPatient.Where(e => lookups[e.Id].Lookup.State == SourceState.Readable && histories[e.Id] is SourcePatientHistory.Read).ToList()
-                        : [];
+                    var readable = withPatient.Where(e => lookups[e.Id].Lookup.State == SourceState.Readable && histories[e.Id] is SourcePatientHistory.Read).ToList();
+                    if (readGuides && readable.Count > 0)
+                    {
+                        var guideRead = await source.Source.ReadNextVisitGuidesAsync(
+                            readable.Select(e => lookups[e.Id].Lookup.Patient!.Handle).ToList(), today.AddDays(-NextVisitRules.LookbackDays), since, deadline.Token);
+                        if (guideRead.Count != readable.Count)
+                        {
+                            throw new ClinicalSourceUnavailableException("連携元の次回の目安の読みの結果の数が、読んだ患者の数と合いません。");
+                        }
+
+                        for (var i = 0; i < readable.Count; i++)
+                        {
+                            guides.Add(readable[i].Id, guideRead[i]);
+                        }
+                    }
+
+                    // 目安の形が崩れた患者は、この後どの種類も判定しないので、検査も読まない。
+                    var withLabs = readLabs ? readable.Where(e => guides.GetValueOrDefault(e.Id) is not SourceNextVisitHistory.Malformed).ToList() : [];
                     if (withLabs.Count > 0)
                     {
                         var labRead = await source.Source.ReadLabHistoriesAsync(withLabs.Select(e => lookups[e.Id].Lookup.Patient!.Handle).ToList(), since, deadline.Token);
@@ -212,6 +233,13 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
                 throw new ClinicalSourceUnavailableException("連携元の履歴の読みの結果が、台帳の登録の患者に答えていません。");
             }
 
+            // 次回の目安の読みが、この登録の Patient に答えたものか（8.4 の (2) と同じ照らし。別の患者の目安で拾わない）。
+            guides.TryGetValue(enrollment.Id, out var guide);
+            if (guide is not null && guide.Patient != patient.Handle)
+            {
+                throw new ClinicalSourceUnavailableException("連携元の次回の目安の読みの結果が、台帳の登録の患者に答えていません。");
+            }
+
             // 検査の読みが、この登録の Patient に答えたものか（8.4 の (2) と同じ照らし）。
             labs.TryGetValue(enrollment.Id, out var lab);
             if (lab is not null && lab.Patient != patient.Handle)
@@ -219,10 +247,13 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
                 throw new ClinicalSourceUnavailableException("連携元の検査の読みの結果が、台帳の登録の患者に答えていません。");
             }
 
-            // この患者の記録（予定・受診・検査）の形だけが崩れている。この登録は読めない（malformed）とし、ほかの登録の判定は続ける（6.1 の3）。
-            // 検査だけが崩れているときも、どちらの種類も判定しない（一部だけ判定して「条件に当たらない」と見せない。missed-lab-follow-up.md 8節）。
-            readings.Add(history is SourcePatientHistory.Read r && lab is not SourceLabHistory.Malformed
-                ? new Reading(enrollment, keyed.Lookup.State, patient.Facts, r.Appointments, r.Encounters) { Lab = lab as SourceLabHistory.Read }
+            // この患者の記録（予定・受診・次回の目安・検査）の形だけが崩れている。この登録は読めない（malformed）とし、ほかの登録の判定は続ける（6.1 の3）。
+            // 目安・検査だけが崩れているときも、どちらの種類も判定しない（一部だけ判定して「条件に当たらない」と見せない。missed-lab-follow-up.md 8節）。
+            readings.Add(history is SourcePatientHistory.Read r && lab is not SourceLabHistory.Malformed && guide is not SourceNextVisitHistory.Malformed
+                ? new Reading(enrollment, keyed.Lookup.State, patient.Facts, r.Appointments, r.Encounters)
+                {
+                    Lab = lab as SourceLabHistory.Read, Guides = (guide as SourceNextVisitHistory.Read)?.Facts,
+                }
                 : new Reading(enrollment, SourceState.Malformed, null, [], []));
         }
 
@@ -262,6 +293,7 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
         EarlyWindowDays = settings.EarlyWindowDays,
         RepickAfterCloseDays = settings.RepickAfterCloseDays,
         LabOverdueDays = settings.LabOverdueDays,
+        NextVisitOverdueDays = settings.NextVisitOverdueDays,
         FailsafeSettingKeys = failsafeKeys,
         VisitClasses = settings.VisitClasses.Order(StringComparer.Ordinal).ToArray(),
         Outcome = outcome,
@@ -274,7 +306,7 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
         return CareDb.After(latest, care.Now());
     }
 
-    private sealed record OpenTask(Guid Id, string Kind, string System, string Value);
+    private sealed record OpenTask(Guid Id, string Kind, string System, string Value, DateTimeOffset CreatedAt);
 
     private async Task<ExtractionResult> WriteAsync(
         DateOnly today, ExtractionSettings settings, string[] failsafeKeys, List<Reading> readings, int enrolled, string? notice, CancellationToken ct)
@@ -319,22 +351,13 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
         // 判定に使う作業の状態は、ロックを取った後に読む（読みの間に閉じた・作られた作業を見落とさない）。
         var stillActive = (await db.Enrollments.AsNoTracking().Where(e => e.Status == active).Select(e => e.Id).ToListAsync(ct)).ToHashSet();
         var openTasks = (await db.Tasks.AsNoTracking().Where(t => t.Status == open)
-            .Select(t => new OpenTask(t.Id, t.Kind, t.PatientKeySystem, t.PatientKeyValue)).ToListAsync(ct))
+            .Select(t => new OpenTask(t.Id, t.Kind, t.PatientKeySystem, t.PatientKeyValue, t.CreatedAt)).ToListAsync(ct))
             .ToDictionary(t => (t.Kind, t.System, t.Value));
 
-        // 最後の閉じた作業は、同じ台帳の登録のものだけを見る（6.4節の「登録し直した患者」。#1019）。患者の鍵だけで選ぶと、登録し直した患者が前の登録の閉じた作業で
+        // 閉じた作業は、同じ台帳の登録のものだけを見る（6.4節の「登録し直した患者」。#1019）。患者の鍵だけで選ぶと、登録し直した患者が前の登録の閉じた作業で
         // 抑えられ、「閉じた後も」の列が前の登録の作業を指して、取り込みの規則 care.still_matching_task_mismatch と DB の外部キーに反する。
-        var closed = (await db.Database.SqlQuery<ClosedTaskQueryRow>($"""
-            SELECT DISTINCT ON (t.enrollment_id)
-                   t.id AS id, t.enrollment_id AS enrollment_id, t.status AS status, t.closed_at AS closed_at,
-                   t.fact_fingerprint AS fingerprint,
-                   EXISTS (SELECT 1 FROM care.contact_attempt c
-                           WHERE c.tenant_id = t.tenant_id AND c.task_id = t.id AND c.entry_kind = 'retraction' AND c.recorded_at > t.closed_at) AS retracted
-            FROM care.task t
-            WHERE t.tenant_id = {tenant} AND t.kind = {VisitKind} AND t.status <> 'open'
-            ORDER BY t.enrollment_id, t.closed_at DESC, t.id DESC
-            """).ToListAsync(ct))
-            .ToDictionary(c => c.EnrollmentId);
+        // 最後の1つだけでなく全部を読む：次回の目安の拾い直しは、同じ目安で拾った作業のうち最後に閉じたもので決める（next-visit-follow-up.md 5.3）。
+        var (visitReasons, closedVisits) = visitInUse ? await VisitTasksAsync(ct) : (null, []);
         var closedLabs = labInUse ? await ClosedLabTasks.ByActiveEnrollmentAsync(care, ct) : [];
         var openLabIds = labInUse ? openTasks.Values.Where(t => t.Kind == LabKind).Select(t => t.Id).ToList() : [];
         var openLabReasons = (await db.TaskTriggers.AsNoTracking().Where(t => openLabIds.Contains(t.TaskId)).OrderBy(t => t.Seq)
@@ -371,7 +394,9 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
 
             var assignee = enrollment.PrimaryStaff is { } primary && staffStates.GetValueOrDefault(primary) ? primary : (StaffId?)null;
             var target = new TaskTarget(run, today, now, enrollment, assignee);
-            var visitStill = visitInUse ? await ApplyVisitAsync(target, settings, reading, openVisit, closed.GetValueOrDefault(enrollment.Id), ct) : null;
+            var visitStill = visitInUse ? await ApplyVisitAsync(
+                    target, settings, reading, openVisit, openVisit is null ? [] : visitReasons![openVisit.Id].ToList(), closedVisits.GetValueOrDefault(enrollment.Id, []), ct)
+                : null;
             var labStill = labInUse
                 ? await ApplyLabAsync(target, settings, reading, openLab, openLab is null ? null : openLabReasons[openLab.Id].ToList(), closedLabs.GetValueOrDefault(enrollment.Id, []), ct)
                 : null;
@@ -398,20 +423,49 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
     /// <summary>作業を作る先：実行・今日・時刻・登録・担当（主担当が有効なときだけ）。</summary>
     private sealed record TaskTarget(ExtractionRunRow Run, DateOnly Today, DateTimeOffset Now, EnrollmentInfo Enrollment, StaffId? Assignee);
 
-    /// <summary>受診中断の判定（care-followup.md 6.2〜6.6）を書く。「閉じた後も」に出す作業を返す。</summary>
+    /// <summary>
+    /// 受診中断の作業の拾った理由（作業ごと）と、いま有効な台帳の登録の、閉じた受診中断の作業（登録ごと）を読む（next-visit-follow-up.md 5.3・5.4）。
+    /// </summary>
+    private async Task<(ILookup<Guid, VisitReason> Reasons, Dictionary<Guid, IReadOnlyList<ClosedVisitTask>> Closed)> VisitTasksAsync(CancellationToken ct)
+    {
+        var tenant = care.Tenant;
+        var rows = await care.Db.Database.SqlQuery<ClosedTaskQueryRow>($"""
+            SELECT t.id AS id, t.enrollment_id AS enrollment_id, t.status AS status, t.created_at AS created_at, t.closed_at AS closed_at, t.outcome AS outcome,
+                   t.outcome_appointment_ref AS appointment_ref, t.fact_fingerprint AS fingerprint,
+                   EXISTS (SELECT 1 FROM care.contact_attempt c
+                           WHERE c.tenant_id = t.tenant_id AND c.task_id = t.id AND c.entry_kind = 'retraction' AND c.recorded_at > t.closed_at) AS retracted
+            FROM care.task t
+            JOIN care.enrollment e ON e.tenant_id = t.tenant_id AND e.id = t.enrollment_id AND e.status = 'active'
+            WHERE t.tenant_id = {tenant} AND t.kind = {VisitKind} AND t.status <> 'open'
+            """).ToListAsync(ct);
+        var reasons = (await (from r in care.Db.TaskTriggers.AsNoTracking()
+                              join t in care.Db.Tasks.AsNoTracking() on r.TaskId equals t.Id
+                              where t.Kind == VisitKind
+                              orderby r.TaskId, r.Seq
+                              select r).ToListAsync(ct)).ToLookup(r => r.TaskId, ReasonOf);
+        var closed = rows.GroupBy(r => r.EnrollmentId).ToDictionary(g => g.Key, g => (IReadOnlyList<ClosedVisitTask>)g.Select(r => new ClosedVisitTask(
+            r.Id, CareCodes.Parse<CareTaskStatus>(r.Status), CareDb.JapanDate(r.CreatedAt), r.ClosedAt, CareDb.JapanDate(r.ClosedAt),
+            r.Outcome is { } outcome ? CareCodes.Parse<TaskOutcome>(outcome) : null, r.AppointmentRef, r.Fingerprint, r.Retracted, reasons[r.Id].ToList())).ToList());
+        return (reasons, closed);
+    }
+
+    /// <summary>受診中断の拾った理由の行を、判定に使う形にする（一覧・詳細の印の文も同じ形を使う）。</summary>
+    internal static VisitReason ReasonOf(TaskTriggerRow row) => new(CareCodes.Parse<ConditionKind>(row.ConditionKind), row.ReferenceRef, row.ReferenceDate, row.ThresholdDays);
+
+    /// <summary>受診中断の判定（care-followup.md 6.2〜6.6、next-visit-follow-up.md 5節）を書く。「閉じた後も」に出す作業を返す。</summary>
     private async Task<Guid?> ApplyVisitAsync(
-        TaskTarget target, ExtractionSettings settings, Reading reading, OpenTask? openTask, ClosedTaskQueryRow? lastClosed, CancellationToken ct)
+        TaskTarget target, ExtractionSettings settings, Reading reading, OpenTask? openTask, IReadOnlyList<VisitReason> openReasons, IReadOnlyList<ClosedVisitTask> closed,
+        CancellationToken ct)
     {
         var run = target.Run;
         Guid? stillMatching = null;
-        var openState = MatchState.Unreadable;
+        var marks = new VisitTaskMarks(MatchState.Unreadable, false);
         if (reading.Facts is { } facts)
         {
-            var closedInfo = lastClosed is null
-                ? null
-                : new ClosedTaskInfo(CareCodes.Parse<CareTaskStatus>(lastClosed.Status), CareDb.JapanDate(lastClosed.ClosedAt), lastClosed.Fingerprint, lastClosed.Retracted);
-            var decision = ExtractionRules.Decide(target.Today, settings, facts, reading.Appointments, reading.Encounters, openTask is not null, closedInfo);
-            openState = decision.OpenTaskState;
+            var open = openTask is null ? null : new OpenVisitTask(CareDb.JapanDate(openTask.CreatedAt), openReasons);
+            var decision = ExtractionRules.Decide(target.Today, settings, facts, reading.Appointments, reading.Encounters, reading.Guides, open, closed);
+            marks = decision.Marks ?? marks;
+            stillMatching = decision.StillMatchingTaskId;
             switch (decision.Outcome)
             {
                 case DecisionOutcome.OutOfScope:
@@ -424,7 +478,6 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
                     break;
                 case DecisionOutcome.Suppressed:
                     run.SuppressedCount++;
-                    stillMatching = lastClosed!.Id;
                     break;
                 case DecisionOutcome.Create when await CreateTaskAsync(target, VisitKind, decision.Fingerprint, decision.Triggers, ct):
                     run.CreatedCount++;
@@ -439,7 +492,7 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
 
         if (openTask is not null)
         {
-            await SetOpenTaskStateAsync(openTask.Id, run.Id, openState, ct);
+            await SetOpenTaskStateAsync(openTask.Id, run.Id, marks.State, ct, marks.VisitOrBookingFound);
         }
 
         return stillMatching;
@@ -515,10 +568,12 @@ internal sealed class ExtractionService(CareDb care, CareSourceResolver sources,
     /// <summary>
     /// 開いた作業の印を更新する。version は上げない（6.6節）。閉じた行は書き換えない（WHERE status='open'）。
     /// 検査漏れの「済んだと確かめた」印はここで外し、理由の外の漏れの数は最後に確かめたまま残す（読めない・対象外のとき。missed-lab-follow-up.md 5.4）。
+    /// 受診中断の「先の予定か、作業の後の受診がある」も、判定できたときだけ真を渡し、読めない・対象外では偽に戻す（next-visit-follow-up.md 5.5）。
     /// </summary>
-    private Task<int> SetOpenTaskStateAsync(Guid taskId, Guid runId, MatchState state, CancellationToken ct) =>
+    private Task<int> SetOpenTaskStateAsync(Guid taskId, Guid runId, MatchState state, CancellationToken ct, bool visitOrBookingFound = false) =>
         care.ExecuteAsync($"""
-            UPDATE care.task SET last_run_id = {runId}, last_match_state = {CareCodes.Code(state)}, lab_reasons_resolved = false
+            UPDATE care.task SET last_run_id = {runId}, last_match_state = {CareCodes.Code(state)}, lab_reasons_resolved = false,
+                   visit_or_booking_found = {visitOrBookingFound}
             WHERE tenant_id = {care.Tenant} AND id = {taskId} AND status = 'open'
             """, ct);
 
@@ -629,7 +684,13 @@ internal sealed class ClosedTaskQueryRow
 
     public string Status { get; set; } = "";
 
+    public DateTimeOffset CreatedAt { get; set; }
+
     public DateTimeOffset ClosedAt { get; set; }
+
+    public string? Outcome { get; set; }
+
+    public string? AppointmentRef { get; set; }
 
     public string Fingerprint { get; set; } = "";
 

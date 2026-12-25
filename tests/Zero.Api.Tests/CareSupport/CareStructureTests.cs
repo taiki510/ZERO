@@ -89,7 +89,7 @@ public sealed class CareStructureTests : IClassFixture<ZeroApiFactory>
         // #557：似た患者の「数」だけを読む口を1つ足した（care-enrollment.md 4節、ADR-0062）。患者の一覧・検索の結果は返さない（下で戻り値の型を固定する）。
         Assert.Equal(typeof(Task<int>), port.GetMethod("CountSimilarPatientsAsync")!.ReturnType);
         Assert.Equal(
-            ["CountSimilarPatientsAsync", "FindPatientAsync", "FindPatientsAsync", "ReadAppointmentsAsync", "ReadEncountersAsync", "ReadHistoriesAsync", "ReadLabHistoriesAsync"],
+            ["CountSimilarPatientsAsync", "FindPatientAsync", "FindPatientsAsync", "ReadAppointmentsAsync", "ReadEncountersAsync", "ReadHistoriesAsync", "ReadLabHistoriesAsync", "ReadNextVisitGuidesAsync"],
             port.GetMethods().Select(m => m.Name).Order(StringComparer.Ordinal).ToArray());
 
         // 検査の値・名前・符号・単位・検体・指示した医師を置く項目がない。渡す事実の項目を、名前と型で固定する（足すと落ちる）
