@@ -41,6 +41,30 @@ public sealed class IdentifierNoiseTests
         Assert.False(IdentifierNoise.ContainsOutsideIds($"74{Guid7421}21", "7421"));
     }
 
+    // ---------- #1225：小数の値は、時刻と経過時間の小数部には当たらず、値として出れば当たる ----------
+
+    [Theory]
+    [InlineData("8.31", "{\"createdAt\":\"2026-12-25T12:00:28.3141+09:00\"}")]
+    [InlineData("8.31", "(\"2026-12-25 12:00:08.312345+00\")")]
+    [InlineData("8.3777", "Request finished - 200 - application/json 8.3777ms")]
+    public void Issue1225_a_decimal_inside_a_time_or_an_elapsed_time_is_not_found(string value, string text)
+    {
+        Assert.Contains(value, text, StringComparison.Ordinal); // 対照：そのままの部分一致では当たる
+        Assert.DoesNotContain(value, IdentifierNoise.StripTimingFractions(text), StringComparison.Ordinal);
+        Assert.False(IdentifierNoise.ContainsOutsideIds(text, value));
+    }
+
+    [Theory]
+    [InlineData("8.31", "{\"at\":\"2026-12-25T12:00:28.3141+09:00\",\"valueText\":\"8.31\"}")]
+    [InlineData("8.31", "HbA1c 8.31%（12:00:00）")]
+    [InlineData("8.31", "{\"value\":8.3100}")]
+    [InlineData("8.31", "12:00:28 8.31")]
+    public void Issue1225_a_decimal_shown_as_a_value_is_still_found(string value, string text)
+    {
+        Assert.Contains(value, IdentifierNoise.StripTimingFractions(text), StringComparison.Ordinal);
+        Assert.True(IdentifierNoise.ContainsOutsideIds(text, value));
+    }
+
     // ---------- #705：数字だけの番号・金額は、日付・時刻・ハッシュ・GUID の数字の並びと重なっても落ちず、値として出れば落ちる ----------
 
     /// <summary>2026-12-17 の main の CI（実行 50003583595）で AC1 を落とした監査の行のハッシュの一部（試験の架空の値）。</summary>

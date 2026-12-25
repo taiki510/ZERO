@@ -400,7 +400,7 @@ public sealed class Issue533ImplementationTests : Issue533LabResultTestBase
             "x.tenant_id = @t AND x.chain_kind = 'audit' AND x.action = 'lab_result.import_rejected'", ("t", c.S.Tenant.Id));
         Assert.NotEqual("", audit);
         Assert.DoesNotContain("架空", audit, StringComparison.Ordinal);
-        Assert.DoesNotContain("8.15", audit, StringComparison.Ordinal);
+        Assert.DoesNotContain("8.15", IdentifierNoise.StripTimingFractions(audit), StringComparison.Ordinal);
     }
     // ---------- レビューの必須の直し：拒んだ取り込みの理由（設計メモ 5.5・8節。コードレビュー必須2） ----------
 

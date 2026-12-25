@@ -288,7 +288,7 @@ public sealed class Issue550SourceMarkTests : Issue550Base
         Assert.True((bool)Row(open)["draft"]!);
         Assert.NotEqual(true, (bool?)Row(final)["draft"]);
         var raw = new JsonArray(rows.Select(r => (JsonNode?)r.DeepClone()).ToArray()).ToJsonString(Plain);
-        foreach (var hidden in new[] { "7.45", "架空の目標", theirs.Doc.Id }) Assert.DoesNotContain(hidden, raw, StringComparison.OrdinalIgnoreCase); // 値と中身は返さない
+        foreach (var hidden in new[] { "7.45", "架空の目標", theirs.Doc.Id }) Assert.DoesNotContain(hidden, IdentifierNoise.StripTimingFractions(raw), StringComparison.OrdinalIgnoreCase); // 値と中身は返さない
         Assert.NotEmpty(finalVersion);
 
         // 管理栄養士・医事職員も読む「結果への対応の一覧」には、文書の項目がない
