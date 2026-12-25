@@ -111,7 +111,7 @@ internal sealed class LabOrdersForBilling(
         var refs = live.Select(v => NutritionRequestRef.From(v.NutritionRequestId)).Distinct().ToList();
         var summaries = refs.Count == 0
             ? new Dictionary<NutritionRequestRef, NutritionRequestRecordSummary>()
-            : await nutritionRecords.GetByRequestsAsync(refs, null, cancellationToken);
+            : await nutritionRecords.GetByRequestsAsync(refs, NutritionSummaryViewer.None, cancellationToken);
         var awaiting = refs.Count(r => !(summaries.TryGetValue(r, out var s) && s.HasLiveFinalizedRecord));
 
         return new EncounterLabOrdersForBilling(sameDay, due, awaiting);

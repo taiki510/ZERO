@@ -136,17 +136,21 @@ internal sealed class RecordStore(RecordsDbContext db, IUnitOfWork unitOfWork, I
 
     // ---- 受付が頼る口 ----
 
-    /// <summary>受付の取消の 409 で残っている種類として示す符号（医師の記録。#531、preinterview.md 6.7）。</summary>
+    /// <summary>
+    /// 受付の取消の 409 で残っている種類として示す符号（栄養指導の記録でない記録。#531、preinterview.md 6.7）。栄養指導の記録は
+    /// <see cref="NutritionRecordStore"/> が別の符号で数える（nutrition-records.md 7.7 の A5、#1126）。
+    /// </summary>
     public string RecordKind => "clinical_record";
 
     /// <summary>
     /// 受付に生きている記録が1件でもあるか（受付の取消の確かめ。受付の行のロックの下で呼ばれる。visit-flow.md 6.4節）。破棄した下書きしかない記録・
-    /// 取消した記録は数えない（#422、record-corrections.md 4.2・6.6）。
+    /// 取消した記録は数えない（#422、record-corrections.md 4.2・6.6）。「医師の SOAP だけ」とは書かない：追記や後で足す種類がどちらにも数えられず、
+    /// 記録のある受付を取り消せてしまう（#1126 の A5）。
     /// </summary>
     public async Task<bool> HasAnyRecordAsync(EncounterId encounter, CancellationToken cancellationToken)
     {
         await unitOfWork.BeginAsync(cancellationToken);
-        return await LiveRecords.AnyAsync(r => r.EncounterId == encounter, cancellationToken);
+        return await LiveRecords.AnyAsync(r => r.EncounterId == encounter && r.RecordType != RecordCodes.NutritionGuidance, cancellationToken);
     }
 
     /// <summary>

@@ -217,7 +217,8 @@ describe('REQ-304・#993：予診の聞き取りにテンプレートを入れ�
     expect(onDirty).toHaveBeenLastCalledWith(true)
     fireEvent.click(screen.getByRole('button', { name: '予診を記録する' }))
     await screen.findByText(/^予診を記録しました。/)
-    expect(onDirty).toHaveBeenLastCalledWith(false)
+    // 「書きかけなし」は、知らせの描画の後の effect で届く（混んだときは findBy* の後になる。lessons.md の #657・#715）。
+    await waitFor(() => expect(onDirty).toHaveBeenLastCalledWith(false))
   })
 
   it('TV-17：予診の窓の候補は、予診の聞き取りのテンプレートだけ（診察の記録のものは出ない）', async () => {
