@@ -7,7 +7,7 @@
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
-import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
+import { ForbiddenError, NetworkError, staffName, type AccessReason, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Button, Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, Mark, Notice, PatientNumber, StateLabel, Tabs, toClinicInputValue, type TabItem } from '../ui'
@@ -15,7 +15,9 @@ import { TemplateDialog } from './TemplateDialog'
 import { sectionLetters } from './templateText'
 import styles from './ExamScreen.module.css'
 import { DiseasePanel, type DiseaseDirty, type DiseaseSummary } from '../diseases/DiseasePanel'
-import { PrescriptionPanel, type PrescriptionSummary } from '../prescriptions/PrescriptionPanel'
+import { leftRxAsk, leftRxUnread } from '../prescriptions/correctionText'
+import { PrescriptionPanel, type PrescriptionSummary, type RxCounts, type RxFocusRequest } from '../prescriptions/PrescriptionPanel'
+import { ReasonDeclinedError, useWithReason } from '../prescriptions/slipFlow'
 import { LabOrderPanel, type LabSummary } from '../labOrders/LabOrderPanel'
 import { NutritionReferenceTab, type NutritionPick } from '../nutritionRecords/NutritionReferenceTab'
 import { NutritionRequestPanel, type NutritionSummary, type NutritionUnsaved } from '../nutritionRequests/NutritionRequestPanel'
@@ -33,6 +35,7 @@ import { navText } from '../questionnaires/text'
 import { useQuestionnaireRead } from '../questionnaires/useQuestionnaireRead'
 import { allergyMarkClass, type AllergyLook } from '../patients/background/allergyMark'
 import { formatTime, visitKindLabels } from '../reception/format'
+import { todayIso } from '../billing/receiptFormat'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { RevertDialog } from '../reception/RevertDialog'
 import { openWorkSummary, revertDoneText } from '../reception/revertText'
@@ -127,6 +130,13 @@ type Props = {
   onRereadAllergy?: () => void
   /** この患者を開いたときに選んだ理由（版の一覧にそのまま付ける。record-corrections.md 16.8）。 */
   accessReason?: string | null
+  /** 開く理由を選ばせる窓（枠が持つ）。開いた後に今日の受付が取消された・日付が変わったなどで、サーバーが理由を求めたときに使う（prescriptions-ui.md 14.15）。 */
+  askReason?: () => Promise<AccessReason | null>
+  /** 処方の訂正の下書きを作った・確定した・破棄した（左の列の件数を読み直す。prescriptions-ui.md 14.9）。 */
+  onCorrectionsChanged?: () => void
+  /** 処方の訂正の下書きの一覧から開いたときの、最初に出す下書きの処方。受け取ったら onCorrectionOpened を呼ぶ（戻ってきたときにもう一度当てない）。 */
+  openCorrectionOf?: string | null
+  onCorrectionOpened?: () => void
   /** 予診の面を出すか（preinterview.record.view か height_weight.view。#531）。 */
   canReadPreinterview?: boolean
   /**
@@ -234,9 +244,9 @@ type RefTab = 'today' | 'past' | 'lab' | 'nutrition' | 'background'
  * quoteExtra は、O の欄の見出しが引用の状態の札で折れて増えた高さ。同じ分だけ記録の面を高くし、O の枠の行数（V-02）を保つ（PR #1016 の M2。
  * 段の割り当ては .soap の --quote-head-extra）。どちらも折れていないとき・3列（1600px 以上。.write が display: contents）のとき・測れないときは
  * null（CSS の割り当てのまま）。
- * 割り当ての比は CSS（.write の 1.1 : 1、知らせ A があるときの 4.2 : 1）と同じにする。
+ * 割り当ての比は CSS（.write の 1.1 : 1、知らせ A があるときの 4.2 : 1、記録を書かない .finished の 1 : 1.7）と同じにする。
  */
-function compensatedWriteRows(head: HTMLElement, write: HTMLElement, withNotice: boolean, quoteExtra: number): string | null {
+function compensatedWriteRows(head: HTMLElement, write: HTMLElement, withNotice: boolean, quoteExtra: number, finished: boolean): string | null {
   const headStyle = getComputedStyle(head)
   const tallest = Math.max(0, ...Array.from(head.children).map((el) => (el as HTMLElement).offsetHeight))
   const folded = head.clientHeight - parseFloat(headStyle.paddingTop || '0') - parseFloat(headStyle.paddingBottom || '0') - tallest
@@ -246,7 +256,7 @@ function compensatedWriteRows(head: HTMLElement, write: HTMLElement, withNotice:
   if (writeStyle.display === 'contents') return null
   const gap = parseFloat(writeStyle.rowGap || '0') || 0
   const height = write.clientHeight - gap
-  const share = withNotice ? 4.2 / 5.2 : 1.1 / 2.1
+  const share = withNotice ? 4.2 / 5.2 : finished ? 1 / 2.7 : 1.1 / 2.1
   const record = (height + extra) * share + quoteExtra
   const order = height - record
   if (!(height > 0) || !(order > 0)) return null
@@ -257,22 +267,50 @@ function newRequestId(): string {
   return crypto.randomUUID()
 }
 
+const noReasonDialog = (): Promise<AccessReason | null> => Promise.resolve(null)
+
+/** 記録を取消した後の知らせの元（文は、今の処方の件数と合わせて voidedLines で作る）。 */
+type VoidedAfter = { readonly done: string; readonly allVoided: boolean; readonly billed: boolean }
+
+/** 記録を取消した後の知らせの文（record-corrections.md 16.5、prescriptions-ui.md 14.13）。rx は今の処方の件数（読めなければ null）。 */
+function voidedLines(after: VoidedAfter, rx: RxCounts | null, canPrescribe: boolean): string[] {
+  const lines = [after.done]
+  const live = rx === null ? null : rx.finalized + rx.drafts
+  if (rx !== null && live !== null && live > 0) {
+    lines.push(`この受付の処方（確定 ${rx.finalized}件・下書き ${rx.drafts}件）は取消されていません。記録の取消では処方は取消されません。別の患者の処方なら、次の受診で写さないでください。`)
+  } else if (rx === null) {
+    // 処方を読める職種では、続く注意が確かめられなかったことと進む先を出す
+    lines.push(canPrescribe ? '記録の取消では処方は取消されません。' : 'この受付の処方が残っているかを確かめられませんでした（記録の取消では処方は取消されません）。')
+  }
+  if (!after.allVoided) return lines
+  if (after.billed) {
+    lines.push('この受付の医師の記録は、すべて取消になりました。会計連携へ送った後のため、受付はここでは取り消せません（レセコンの側の取消が要ります）。医事職員に知らせてください。')
+  } else if (live === 0) {
+    lines.push('この受付の医師の記録は、すべて取消になりました。患者がこの受付で来院していないなら、医事職員に受付の取消を頼んでください（受付一覧に「記録はすべて取消」と出ます）。')
+  } else {
+    lines.push('この受付の医師の記録は、すべて取消になりました。処方が残っていると、受付はまだ取り消せません。')
+  }
+  return lines
+}
+
 /**
  * 戻した受付の知らせ（reception-list-remaining.md 14.8。HZ-158・HZ-159）。戻した職員と後で診る医師は別の人になりうるので、診察画面で残るものと確定し直しを示す。
  * 条件は状態・manualRevertCount・everExaminationFinished だけで決め、記録が生きているかは使わない（記録をすべて取消して戻した受付でも出す）。「診察終了」以後は出さない。
  */
-function revertedNoticeOf(encounter: EncounterDetail): string | null {
+function revertedNoticeOf(encounter: EncounterDetail, isToday = true): string | null {
+  // 前の日の受付（処方の訂正の下書きの一覧から開いたとき）では、参照の面の組の見出しが「受付日」になる
+  const group = isToday ? '本日' : '受付日'
   if (encounter.manualRevertCount < 1) return null
   if (encounter.status === 'in_examination' && encounter.everExaminationFinished) {
-    return 'この受付は「診察終了」から戻されています。前に確定した記録・処方・検査の指示・病名と、参照の「本日」の予診を確かめ、別の患者のものなら取消してください。記録を確定し直すと「診察終了」になります（処方の確定だけでは会計連携に送れません）。'
+    return `この受付は「診察終了」から戻されています。前に確定した記録・処方・検査の指示・病名と、参照の「${group}」の予診を確かめ、別の患者のものなら取消してください。記録を確定し直すと「診察終了」になります（処方の確定だけでは会計連携に送れません）。`
   }
   if (!encounter.everExaminationFinished && (encounter.status === 'accepted' || encounter.status === 'pre_examined' || encounter.status === 'in_examination')) {
-    return 'この受付は状態を戻したことがあります。前に書いた下書きと、参照の「本日」の予診を確かめ、別の患者のものなら破棄・取消してください（予診は予診の面で取消します）。'
+    return `この受付は状態を戻したことがあります。前に書いた下書きと、参照の「${group}」の予診を確かめ、別の患者のものなら破棄・取消してください（予診は予診の面で取消します）。`
   }
   return null
 }
 
-export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, questionnaire }: Props) {
+export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, registerFlush, background, labResults, canPrescribe = false, allergyText = '', allergyLook = 'loading', onRereadAllergy, accessReason = null, canReadPreinterview = false, onReopen, reopenNotice = null, onOpenLabReport, onOpenSlips, askReason, onCorrectionsChanged, openCorrectionOf = null, onCorrectionOpened, questionnaire }: Props) {
   // 問診：1つの読みを、参照の面のまとまりと処方の面の申告の行の両方に使う（食い違わせない）
   const questionnaireTarget: QuestionnaireTarget | null = questionnaire === undefined ? null : { patientId: patient.patientId, encounterId, accessReason }
   const questionnaireReader = useQuestionnaireRead(questionnaireTarget)
@@ -315,7 +353,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const [clinicalMessage, setClinicalMessage] = useState<string | null>(null)
   const [startInfo, setStartInfo] = useState<string | null>(null)
   const [confirm, setConfirm] = useState<Confirm | null>(null)
-  const [finalizedNotice, setFinalizedNotice] = useState<string | null>(null)
+  const [finalizedNotice, setFinalizedNotice] = useState<string | VoidedAfter | null>(null)
   // ---- テンプレート（#547。record-templates.md 14節）。答えは窓の中にだけ持ち、ここには持たない ----
   /** 下書きが別のものに替わるたびに進める番号。窓を開いた回の番号と違えば、その窓からは入れない（14.8）。 */
   const [draftRound, setDraftRound] = useState(0)
@@ -351,6 +389,21 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   }, [labPending])
   const [rxSummary, setRxSummary] = useState<PrescriptionSummary>(null)
   const [rxDirty, setRxDirty] = useState(false)
+  /** 処方の面の中で、フォーカスを置く先の求め（一覧から開いた訂正の下書き・［処方の面を開く］。prescriptions-ui.md 14.9・14.13）。 */
+  const [rxFocus, setRxFocus] = useState<RxFocusRequest | null>(openCorrectionOf === null ? null : { n: 1, correctionOf: openCorrectionOf })
+  const correctionOpened = useRef(onCorrectionOpened)
+  useEffect(() => {
+    correctionOpened.current?.()
+  }, [])
+  const rxReread = useRef<(() => Promise<RxCounts | null>) | null>(null)
+  const registerRxReread = useCallback((reread: (() => Promise<RxCounts | null>) | null) => {
+    rxReread.current = reread
+  }, [])
+  /** 処方の一覧を読み直して、今の件数にする（記録・病名の取消の後。読めなければ null。14.13）。 */
+  const rereadRx = async (): Promise<void> => {
+    const counts = await (rxReread.current?.() ?? Promise.resolve(null))
+    if (alive.current) setRxSummary(counts)
+  }
   const [dxSummary, setDxSummary] = useState<DiseaseSummary>(null)
   const [dxDirty, setDxDirty] = useState<DiseaseDirty>(false)
   /** 次回の目安の面の状態（タブの名前・確定の帯・確かめの窓に出す。next-visit-guide.md 14.2・14.3）と、保存していない入力。 */
@@ -414,6 +467,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     if (next === 'nutrition' && tab !== 'nutrition') setNrReload((n) => n + 1)
     if (next === 'guide' && tab !== 'guide') setGuideReload((n) => n + 1)
     setTab(next)
+  }
+  /** ［処方の面を開く］：処方のタブに移り、最初の確定した処方（なければ下書き）のカードにフォーカスを置く。 */
+  const openRxPane = () => {
+    selectTab('prescription')
+    setRxFocus((cur) => ({ n: (cur?.n ?? 0) + 1, correctionOf: null }))
   }
   const registerRxFlush = useCallback((flush: (() => Promise<boolean>) | null) => {
     rxFlush.current = flush
@@ -496,6 +554,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     if (stopText !== null) stopNoticeRef.current?.focus()
   }, [stopText])
   const backRef = useRef<HTMLButtonElement>(null)
+  /** 記録を取消した後の知らせのまとまりと、残る処方の注意・その［処方の面を開く］（prescriptions-ui.md 14.13）。 */
+  const voidedRef = useRef<HTMLDivElement>(null)
+  const leftRxRef = useRef<HTMLDivElement>(null)
+  const leftRxButtonRef = useRef<HTMLButtonElement>(null)
   const startRef = useRef<HTMLButtonElement>(null)
   const firstFieldRef = useRef<HTMLTextAreaElement>(null)
 
@@ -517,9 +579,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   )
 
   /** 受付と記録を読み直す。自分の下書きがあれば、それを開く（入力は読み直した内容にする）。 */
+  const { withReason } = useWithReason(accessReason as AccessReason | null, askReason ?? noReasonDialog, alive)
   const loadAll = useCallback(async (): Promise<EncounterRecords | null> => {
     try {
-      const [e, r] = await Promise.all([fetchEncounter(encounterId), fetchRecords(encounterId)])
+      const [e, r] = await Promise.all([withReason((reason) => fetchEncounter(encounterId, reason)), withReason((reason) => fetchRecords(encounterId, reason))])
       if (!e.ok || !r.ok) {
         setLoadError('この受付の診察画面を開けませんでした。受付一覧から開き直してください。')
         return null
@@ -533,24 +596,24 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       setRecords(r.value)
       return r.value
     } catch (error) {
-      setLoadError(failure(error, '診察画面を開けませんでした'))
+      setLoadError(error instanceof ReasonDeclinedError ? 'この患者を開く理由を選んでいないため、診察画面を開いていません。受付一覧から開き直してください。' : failure(error, '診察画面を開けませんでした'))
       return null
     }
-  }, [encounterId, patient.patientId, failure])
+  }, [encounterId, patient.patientId, failure, withReason])
 
   /**
    * 1件の受付だけを読み直す（［診察を始める］の後。［状態を戻す］の出し分けと窓の前提を、サーバーの今の値にそろえる）。
    * 読めないときは前の表示のまま（［状態を戻す］は出さない）。受付の患者が帯2の患者と違えば、loadAll と同じく何も出さない（14.2節）。
    */
   const rereadEncounter = useCallback(async (): Promise<void> => {
-    const e = await fetchEncounter(encounterId).catch(() => null)
+    const e = await withReason((reason) => fetchEncounter(encounterId, reason)).catch(() => null)
     if (e === null || !e.ok) return
     if (e.value.patientId !== patient.patientId || e.value.encounterId !== encounterId) {
       setLoadError('この受付は、開いている患者のものではありません。受付一覧から開き直してください。')
       return
     }
     setEncounter(e.value)
-  }, [encounterId, patient.patientId])
+  }, [encounterId, patient.patientId, withReason])
 
   const takeDraft = useCallback((mine: MyDraft | undefined, acceptedAt: string) => {
     const next: Draft =
@@ -576,14 +639,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     void (async () => {
       const r = await loadAll()
       if (!alive || r === null) return
-      const e = await fetchEncounter(encounterId).catch(() => null)
+      const e = await withReason((reason) => fetchEncounter(encounterId, reason)).catch(() => null)
       if (!alive || e === null || !e.ok) return
       takeDraft(r.myDrafts[0], e.value.acceptedAt)
     })()
     return () => {
       alive = false
     }
-  }, [loadAll, takeDraft, encounterId])
+  }, [loadAll, takeDraft, encounterId, withReason])
 
   /** 送る診療の日時（ref だけを読む。saveNow の依存に入れなくてよい）。 */
   const clinicalAtToSend = (): string | null => {
@@ -1101,28 +1164,25 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       setVoidTarget(null)
       setVersionsOf(null) // 開いていた版の一覧は取消の前の状態なので閉じる
       // 取消は書き直しではないことと、この受付に残る処方を知らせる（11節の「取消を書き直しと思い込む」、10節の4、16.5）。
-      const lines = [
-        `記録${t.index + 1}を取消しました（${formatTime(r.value.voidedAt)}）。正しい患者への書き直しはまだです。書き直すときは、正しい患者の同じ日の受付を開き、［取消した記録を写して書き直す］を押してください。`,
-      ]
-      const rx = canPrescribe ? rxSummary : null
-      const liveRx = rx === null ? null : rx.finalized + rx.drafts
-      if (rx !== null && liveRx !== null && liveRx > 0) {
-        lines.push(`この受付の処方（確定 ${rx.finalized}件・下書き ${rx.drafts}件）は取消されていません。記録の取消では処方は取消されません。別の患者の処方なら、次の受診で写さないでください。`)
-      } else if (rx === null) {
-        lines.push('この受付の処方が残っているかを確かめられませんでした。「処方」のタブで確かめてください（記録の取消では処方は取消されません）。')
-      }
-      if (r.value.encounterRecordsAllVoided) {
-        if (r.value.encounterStatus === 'awaiting_billing' || r.value.encounterStatus === 'settled') {
-          lines.push('この受付の医師の記録は、すべて取消になりました。会計連携へ送った後のため、受付はここでは取り消せません（レセコンの側の取消が要ります）。医事職員に知らせてください。')
-        } else if (liveRx === 0) {
-          lines.push('この受付の医師の記録は、すべて取消になりました。患者がこの受付で来院していないなら、医事職員に受付の取消を頼んでください（受付一覧に「記録はすべて取消」と出ます）。')
-        } else {
-          lines.push('この受付の医師の記録は、すべて取消になりました。処方が残っていると、受付はまだ取り消せません。')
-        }
-      }
-      setFinalizedNotice(lines.join(' '))
+      // 残る処方は、窓を開いたときの件数でなく、取消の後に読み直した一覧で数える（prescriptions-ui.md 14.13）。
+      if (canPrescribe) await rereadRx()
+      setFinalizedNotice({
+        done: `記録${t.index + 1}を取消しました（${formatTime(r.value.voidedAt)}）。正しい患者への書き直しはまだです。書き直すときは、正しい患者の同じ日の受付を開き、［取消した記録を写して書き直す］を押してください。`,
+        allVoided: r.value.encounterRecordsAllVoided,
+        billed: r.value.encounterStatus === 'awaiting_billing' || r.value.encounterStatus === 'settled',
+      })
       await reloadAndTake()
-      window.setTimeout(() => backRef.current?.focus(), 0)
+      // 知らせは記録の面の先頭に出る。［取消にする］を押した所は記録の面の下の方なので、知らせまで面を送る（UI-4-7）。
+      // 処方が残る（読めない）ときは、することの文とボタンの全体を見せ、フォーカスをボタンに置く。残らなければ［受付一覧に戻る］（16.5）
+      window.setTimeout(() => {
+        revealBelowHeader(voidedRef.current)
+        if (leftRxButtonRef.current === null) {
+          backRef.current?.focus()
+          return
+        }
+        leftRxRef.current?.scrollIntoView?.({ block: 'nearest' })
+        leftRxButtonRef.current.focus({ preventScroll: true })
+      }, 0)
     } catch (error) {
       setVoidTarget(null)
       setMessage(failure(error, '取消できませんでした'))
@@ -1218,19 +1278,28 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const writeRef = useRef<HTMLDivElement>(null)
   const layoutReady = encounter !== null && records !== null && draft !== null && loadError === null
   const noticeInColumn = encounter !== null && encounter.status === 'in_examination' && revertedNoticeOf(encounter) !== null
+  // 診察終了以後で、記録の下書き（訂正の下書きを含む）がない：記録は読むだけなので、1600px 未満では指示の面を広くする（prescriptions-ui.md 14.3）
+  const recordFinished =
+    encounter !== null &&
+    (encounter.status === 'examination_finished' || encounter.status === 'awaiting_billing' || encounter.status === 'settled') &&
+    records !== null &&
+    records.finalizedVersions.length > 0 &&
+    draft !== null &&
+    draft.recordId === null &&
+    !composingNew
   useLayoutEffect(() => {
     const head = headRef.current
     const write = writeRef.current
     if (!layoutReady || head === null || write === null || typeof ResizeObserver === 'undefined') return
     const measure = () => {
-      write.style.gridTemplateRows = compensatedWriteRows(head, write, noticeInColumn, quoteHeadExtra) ?? ''
+      write.style.gridTemplateRows = compensatedWriteRows(head, write, noticeInColumn, quoteHeadExtra, recordFinished) ?? ''
     }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(head)
     observer.observe(write)
     return () => observer.disconnect()
-  }, [layoutReady, noticeInColumn, quoteHeadExtra])
+  }, [layoutReady, noticeInColumn, quoteHeadExtra, recordFinished])
 
   // ---- 器（experience-design.md 5.2）：見出しの行 ／ 参照｜記録｜指示 の面 ／ 確定の帯。ページはスクロールさせず、面ごとにスクロールする ----
   const title = (
@@ -1308,7 +1377,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           },
         ]
   const refTabItems = (loaded: { today: ReactNode; past: ReactNode; background: ReactNode } | null): TabItem[] => [
-    { id: 'today', label: '本日と前回', panel: loaded?.today ?? loadingNote },
+    { id: 'today', label: encounter === null || encounter.serviceDate === todayIso() ? '本日と前回' : '受付日と前回', panel: loaded?.today ?? loadingNote },
     { id: 'past', label: '前回まで', panel: loaded?.past ?? loadingNote },
     // ［検査結果］の前に置く：後ろに置くと、検査のタブの名前が長いとき（未確認 0・受診時に説明 1）に 1366 の幅で3段に折れ、面の中身が1段分隠れる（V-04・V-12）
     ...(canReadNutrition
@@ -1400,7 +1469,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
 
   const started = !isBeforeExamination(encounter.status) // 予診済みも「診察を始める前」（preinterview.md 6.6）
   const readOnly = !started || block !== null || confirm !== null || encounter.status === 'cancelled'
-  const revertedNotice = revertedNoticeOf(encounter)
+  // 前の日の受付（処方の訂正の下書きの一覧から開いたとき。prescriptions-ui.md 14.9）を、画面のどこでも「本日」と書かない
+  const isToday = encounter.serviceDate === todayIso()
+  const dayText = isToday ? '本日' : `${formatDate(encounter.serviceDate)}（本日ではありません）`
+  const revertedNotice = revertedNoticeOf(encounter, isToday)
   // テンプレートと［入れる前に戻す］が押せないのは、4欄が読むだけの間（確定の結果が分からない間・衝突を解いている間を含む）。
   const templateOff = readOnly || draftStale
   /** 足した文の最後の行が見えるまで各欄を送り、足した最初の欄の文の終わりにフォーカスを置く（14.5）。 */
@@ -1424,7 +1496,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     const destination = (
       <>
         <span>
-          入れる先：本日 {formatTime(encounter.acceptedAt)} 受付（{encounter.department.name}）の記録
+          入れる先：{dayText} {formatTime(encounter.acceptedAt)} 受付（{encounter.department.name}）の記録
           {draft.versionNumber > 1 && `（訂正の下書き 第${draft.versionNumber}版）`}
         </span>
         <StateLabel kind="draft" />
@@ -1556,7 +1628,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   // 確定した記録がある受付では、自分の下書きがないとき4欄を出さない（気づかずに2つ目の記録を作らせない）。
   const showEditor = draft.recordId !== null || records.finalizedVersions.length === 0 || composingNew
   const lastFinalized = records.finalizedVersions.at(-1)
-  const encounterLine = `本日 ${formatTime(encounter.acceptedAt)} 受付　${encounter.department.name}　担当 ${staffName(encounter.attendingPhysician)}　${visitKindLabels[encounter.visitKind]}`
+  const encounterLine = `${dayText} ${formatTime(encounter.acceptedAt)} 受付　${encounter.department.name}　担当 ${staffName(encounter.attendingPhysician)}　${visitKindLabels[encounter.visitKind]}`
   // 書き直しの入口と段W1（16.7）。この受付にまだ記録がない（確定した記録も自分の下書きもない）ときは、入口を確定の帯に出し、
   // P1 の受付を開いた直後に見える位置で押せるようにする。開いた段W1 は4欄の上に出す。記録があるとき・書き始めたときは「この受付の確定した記録」の下。
   // 入口を4欄の上に置かないのは、1366×660／768 で記録の面の4欄（各3行・4行以上。V-02）を区画の中に収めるため（PR #779 の動作確認の必須1）。
@@ -1635,9 +1707,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const todayPanel = (
     <>
       {/* 「本日」の組と「前回から」の組を、組の見出しと区切りの線で分ける（5.2 の参照の面の決まりの2）。「本日」の組を上に置く */}
-      <h3 className={styles.group}>本日（{formatDate(encounter.serviceDate)}）</h3>
+      <h3 className={styles.group}>{isToday ? `本日（${formatDate(encounter.serviceDate)}）` : `受付日（${formatDate(encounter.serviceDate)}。本日ではありません）`}</h3>
       {questionnaireTarget !== null && (
-        <QuestionnaireSummary reader={questionnaireReader} target={questionnaireTarget} patient={patient} receptionText={`本日 ${formatTime(encounter.acceptedAt)} 受付　${encounter.department.name}`} onOpenScreen={questionnaire?.onOpen} />
+        <QuestionnaireSummary reader={questionnaireReader} target={questionnaireTarget} patient={patient} receptionText={`${dayText} ${formatTime(encounter.acceptedAt)} 受付　${encounter.department.name}`} onOpenScreen={questionnaire?.onOpen} />
       )}
       {canReadPreinterview ? (
         <>
@@ -1649,7 +1721,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       ) : (
         <p className={styles.paneNote}>予診は、この職種では表示しません。</p>
       )}
-      <h3 className={styles.group}>前回から（本日でない）</h3>
+      <h3 className={styles.group}>前回から（{isToday ? '本日でない' : '受付日より前'}）</h3>
       {canReadPreinterview && <PreviousPreinterview serviceDate={encounter.serviceDate} />}
       {/* 中身（前回の処方・記録・検査結果の要約）は後から足す（5.2 の表。M3）。空のまま置くと「前回はない（初診）」と読まれうるので、まだ出していないことを文で書く */}
       <p className={styles.paneNote}>前回の処方・記録・検査結果の要約は、この面にはまだ出していません。前回までの記録は、左の列の［過去の記録］で見てください。</p>
@@ -1713,30 +1785,35 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     ? [
         {
           id: 'prescription',
-          label: `処方${rxSummary === null ? '' : `（下書き ${rxSummary.drafts}${rxSummary.others > 0 ? `（うち他の医師 ${rxSummary.others}）` : ''}・確定 ${rxSummary.finalized}）`}`,
+          label: `処方${rxSummary === null ? '' : `（下書き ${rxSummary.drafts}${rxSummary.others > 0 ? `（うち他の医師 ${rxSummary.others}）` : ''}・確定 ${rxSummary.finalized}${rxSummary.correcting > 0 ? `・訂正中 ${rxSummary.correcting}` : ''}${rxSummary.cancelled > 0 ? `・取消 ${rxSummary.cancelled}` : ''}）`}`,
           panel: (
-            <>
-              {/* 処方の面の先頭に、帯2と同じ文と同じ形（同じ読みから作る。別に読まない）で出す（P-14、HZ-408。visual-design.md 5.4節） */}
-              <div className={styles.allergyRow}>
-                <p className={`${styles.allergyLine} ${allergyMarkClass(allergyLook)}`} data-allergy-look={allergyLook}>
-                  {allergyText}
-                </p>
-                {/* 患者の申告は、台帳の文と別の枠・別の言葉で右に並べる（17.9。申告を台帳の記録と読み違えない） */}
-                <DeclaredAllergy reader={questionnaireReader} />
-              </div>
-              <PrescriptionPanel
-                encounterId={encounterId}
-                patient={patient}
-                encounterStatus={encounter.status}
-                allergyText={allergyText}
-                onRereadAllergy={() => onRereadAllergy?.()}
-                onSummary={setRxSummary}
-                onDirtyChange={setRxDirty}
-                registerFlush={registerRxFlush}
-                revertable={revertable}
-                onOpenSlips={onOpenSlips}
-              />
-            </>
+            <PrescriptionPanel
+              encounterId={encounterId}
+              patient={patient}
+              encounter={encounter}
+              allergyText={allergyText}
+              onRereadAllergy={() => onRereadAllergy?.()}
+              onSummary={setRxSummary}
+              onDirtyChange={setRxDirty}
+              registerFlush={registerRxFlush}
+              revertable={revertable}
+              onOpenSlips={onOpenSlips}
+              accessReason={accessReason as AccessReason | null}
+              askReason={askReason}
+              registerReread={registerRxReread}
+              onCorrectionsChanged={onCorrectionsChanged}
+              focusRequest={rxFocus}
+              // 処方の面の先頭（訂正・取消の知らせの下）に、帯2と同じ文と同じ形（同じ読みから作る。別に読まない）で出す（P-14、HZ-408。visual-design.md 5.4節）
+              head={
+                <div className={styles.allergyRow}>
+                  <p className={`${styles.allergyLine} ${allergyMarkClass(allergyLook)}`} data-allergy-look={allergyLook}>
+                    {allergyText}
+                  </p>
+                  {/* 患者の申告は、台帳の文と別の枠・別の言葉で右に並べる（17.9。申告を台帳の記録と読み違えない） */}
+                  <DeclaredAllergy reader={questionnaireReader} />
+                </div>
+              }
+            />
           ),
         },
         {
@@ -1746,7 +1823,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               ? ''
               : labSummary.kind === 'failed'
                 ? '（読み込めませんでした）'
-                : `（下書き ${labSummary.drafts}${labSummary.others > 0 ? `（うち他の医師 ${labSummary.others}）` : ''}・確定 ${labSummary.finalized}${labSummary.due > 0 ? `・本日 ${labSummary.due}` : ''}）`
+                : `（下書き ${labSummary.drafts}${labSummary.others > 0 ? `（うち他の医師 ${labSummary.others}）` : ''}・確定 ${labSummary.finalized}${labSummary.due > 0 ? `・${isToday ? '本日' : '受付日'} ${labSummary.due}` : ''}）`
           }`,
           panel: (
             <LabOrderPanel
@@ -1755,6 +1832,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               encounterStatus={encounter.status}
               serviceDate={encounter.serviceDate}
               encounterLine={encounterLine}
+              accessReason={accessReason}
               onSummary={setLabSummary}
               onDirtyChange={setLabDirty}
               registerFlush={registerLabFlush}
@@ -1777,6 +1855,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               onSummary={setDxSummary}
               onDirtyChange={setDxDirty}
               reloadToken={dxReload}
+              leftRx={{ counts: rxSummary, reread: rereadRx, onOpen: openRxPane }}
             />
           ),
         },
@@ -1815,6 +1894,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               patient={patient}
               encounterStatus={encounter.status}
               acceptedAt={encounter.acceptedAt}
+              serviceDate={encounter.serviceDate}
               encounterLine={encounterLine}
               nextAppointment={encounter.nextAppointment}
               onSummary={setGuideSummary}
@@ -1860,7 +1940,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       <div className={styles.panes}>
         <QuoteContext value={quoting}>{refPane(refTabItems({ today: todayPanel, past: pastPanel, background: backgroundPanel }))}</QuoteContext>
 
-        <div ref={writeRef} className={[styles.write, columnNotice ? styles.withNotice : ''].filter(Boolean).join(' ')}>
+        <div ref={writeRef} className={[styles.write, columnNotice ? styles.withNotice : '', recordFinished ? styles.finished : ''].filter(Boolean).join(' ')}>
           {/*
             戻した受付の知らせ（「診察中」のとき）と記録の面を1つの列にまとめ、知らせを記録の面の上に置く（14.8。見本 rl-exam.html）。
             1600px 未満では知らせの分を指示の面から取り、SOAP の欄の高さ（V-02）を保つ。1600px 以上でも知らせは記録の列の上に残る
@@ -1919,7 +1999,21 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               </Notice>
             )}
 
-            {finalizedNotice !== null && <Notice kind="done">{finalizedNotice}</Notice>}
+            {/* 知らせがないときは包む div も出さない。空の div でも記録の面の行間（gap）を1つ取り、A・P の欄が下がって V-02 を満たさなくなる */}
+            {finalizedNotice !== null && (
+              <div ref={voidedRef}>
+                <Notice kind="done">{typeof finalizedNotice === 'string' ? finalizedNotice : voidedLines(finalizedNotice, canPrescribe ? rxSummary : null, canPrescribe).join(' ')}</Notice>
+              </div>
+            )}
+            {/* 記録を取消した後に残る処方（prescriptions-ui.md 14.13、HZ-140）：することと、処方の面へ進むボタン。件数は今の一覧から出すので、処方を取消・破棄すると消える */}
+            {canPrescribe && finalizedNotice !== null && typeof finalizedNotice !== 'string' && (rxSummary === null || rxSummary.finalized + rxSummary.drafts > 0) && (
+              <div ref={leftRxRef}>
+                <Notice kind="warning">
+                  <p>{rxSummary === null ? leftRxUnread : leftRxAsk}</p>
+                  <Button ref={leftRxButtonRef} onClick={openRxPane}>処方の面を開く</Button>
+                </Notice>
+              </div>
+            )}
             {showReopenNotice && (
               <div ref={reopenNoticeRef} tabIndex={-1}>
                 <Notice kind="done">{reopenNotice}</Notice>
@@ -2193,6 +2287,8 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
         )}
         <div className={styles.barTexts}>
           {nrDrafts > 0 && <span>依頼 {nrDrafts}件（下書き）</span>}
+          {/* 処方の訂正の下書きは記録の確定を止めず、記録の確定では確定しない（prescriptions-ui.md 14.4） */}
+          {canPrescribe && rxSummary !== null && rxSummary.correcting > 0 && <span>処方の訂正中：{rxSummary.correcting}件（この確定には入りません）</span>}
           {canPrescribe && (guideSummary.editing ? <Mark kind="caution">{guideSummary.band}</Mark> : <span>{guideSummary.band}</span>)}
           {showEditor && finalizeBlockedReason !== null && started && block === null && <span className="field-hint">{finalizeBlockedReason}</span>}
         </div>

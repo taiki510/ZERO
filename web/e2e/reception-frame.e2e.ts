@@ -114,6 +114,21 @@ function slipDay(): Json[] {
   return rows
 }
 
+/**
+ * 診察の後の10行に、「処方はすべて取消」と「処方の訂正中」（#1071。prescriptions-ui.md 14.11）を交互に、資格確認：確認済みの印と一緒に置いた日（印は2段）。
+ * 帯の文が増える「処方の訂正中」の行を選んだときの高さは測らない（最初に選ばれている行は「処方はすべて取消」）。
+ */
+function correctionDay(): Json[] {
+  const rows = busyDay()
+  rows.slice(0, 10).forEach((r, i) =>
+    Object.assign(r, {
+      status: 'examination_finished', billing: notSubmitted, recordsAllVoided: false, labDueCount: 0, nextVisitLabCount: 0, nextAppointment: null, eligibility: 'verified', insuranceSelected: true,
+      prescriptionsAllCancelled: i % 2 === 0, prescriptionCorrectionInProgress: i % 2 === 1,
+    }),
+  )
+  return rows
+}
+
 /** 見出しの「処方箋の対応：N件」の件数（17.9）。ready が終わるまで答えない（件数が届く前の見え方を確かめるとき）。 */
 async function serveSlipCount(page: Page, count: number, ready: Promise<void> = Promise.resolve()): Promise<void> {
   await page.route('**/api/prescription-slips/attention/count', async (route: Route) => {
@@ -198,6 +213,8 @@ for (const size of [
   { width: 1366, height: 660, rows: 6, day: '診察の後の10行に、次回の目安・本日の検査あり・資格確認：確認済みの印が重なる日（#539。3段になる行はない）', items: guideLabDay },
   { width: 1366, height: 768, rows: 8, day: '診察の後の10行に、処方箋の印と資格確認：確認済みの印がある日（#996。3段になる行はない）', items: slipDay },
   { width: 1366, height: 660, rows: 6, day: '診察の後の10行に、処方箋の印と資格確認：確認済みの印がある日（#996。3段になる行はない）', items: slipDay },
+  { width: 1366, height: 768, rows: 8, day: '診察の後の10行に、処方の訂正中か処方はすべて取消の印と資格確認：確認済みの印がある日（#1071 PC-V9。3段になる行はない）', items: correctionDay },
+  { width: 1366, height: 660, rows: 6, day: '診察の後の10行に、処方の訂正中か処方はすべて取消の印と資格確認：確認済みの印がある日（#1071 PC-V9。3段になる行はない）', items: correctionDay },
 ]) {
   test(`#819・V-05：${size.width}×${size.height} で、${size.day}に、一覧の行が${size.rows}行以上、見出しの行・列の見出し・選んだ行の帯と一緒にスクロールせずに見える`, async ({ page }) => {
     await page.setViewportSize({ width: size.width, height: size.height })
@@ -206,6 +223,11 @@ for (const size of [
     await openReception(page)
     // 見出しの「処方箋の対応」の件数が届いた後の配置で測る（届く前だけを測ると、届いて見出しが伸びる作りを見落とす。#996）
     await expect(page.getByRole('main').getByRole('button', { name: '処方箋の対応：2件（前の日を含む）' })).toBeVisible()
+    if (size.items === correctionDay) {
+      // 印が出ていない画面の行の数を測って通ったことにしない
+      await expect(bodyRows(page).filter({ hasText: '処方の訂正中' })).toHaveCount(5)
+      await expect(bodyRows(page).filter({ hasText: '処方はすべて取消' })).toHaveCount(5)
+    }
     await expectPageDoesNotScroll(page)
 
     const viewport = { x: 0, y: 0, width: size.width, height: size.height }

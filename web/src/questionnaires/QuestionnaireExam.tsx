@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from 'react'
 import { type PatientDetail } from '../patients/api'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, Notice, PatientNumber, StateLabel, ZeroLook } from '../ui'
-import { formatTime } from '../ui/format'
+import { formatDateOf, formatTime } from '../ui/format'
 import { imageUrl, readHistory, type Presence, type Questionnaire, type Target } from './api'
 import type { HistoryView } from './fields'
 import { ImageViewer } from './ImageViewer'
@@ -28,6 +28,9 @@ type Props = {
   onOpenScreen?: () => void
 }
 
+/** 書いた日時。今日のものだけを「本日」と書く（前の日の受付も、処方の訂正の下書きの一覧から開ける）。 */
+const dayTimeText = (iso: string) => `${formatDateOf(iso) === formatDateOf(new Date().toISOString()) ? '本日' : formatDateOf(iso)} ${formatTime(iso)}`
+
 /** 参照の面の「本日」の組の先頭のまとまり。読み直し・失敗でも、同じ区画のまま中身だけを替える。 */
 export function QuestionnaireSummary({ reader, target, patient, receptionText, onOpenScreen }: Props) {
   const { view, reread, block } = reader
@@ -43,7 +46,7 @@ export function QuestionnaireSummary({ reader, target, patient, receptionText, o
         <h4 className={styles.subTitle}>問診（患者の申告）</h4>
         {q !== null && !empty && (
           <>
-            <span className={styles.sub}>本日 {formatTime(q.entry?.enteredAt ?? q.lastChangedAt)}</span>
+            <span className={styles.sub}>{dayTimeText(q.entry?.enteredAt ?? q.lastChangedAt)}</span>
             <ConfirmationLabel q={q} />
           </>
         )}

@@ -81,6 +81,8 @@ export function TextField({ label, hint, error, unit, labelHidden, fill, numeric
 type TextAreaProps = FrameProps & {
   /** ラベルの後ろの補足（テンプレートで足した行数「＋1行」など）。 */
   labelNote?: string
+  /** 欄の要素（始めた直後や誤りのときにフォーカスを移すなど）。 */
+  ref?: Ref<HTMLTextAreaElement>
 } & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'id' | 'aria-invalid' | 'aria-describedby'>
 
 /** 複数行の入力欄。 */
