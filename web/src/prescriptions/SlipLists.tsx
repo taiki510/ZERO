@@ -2,19 +2,17 @@
 // - 処方箋の対応待ち：受付の日をまたいで、古い紙の始末と刷り待ちが残っている処方。患者を開かずに気づくための画面。
 // - この患者の処方箋：開いている患者の、前の日を含む受付の処方。患者が紙をなくしたときの再発行の入口。
 // どちらも書き込みをせず、選んだ行の患者・受付・処方の処方箋の画面（PS）を開くだけ。患者の組は応答の行の中のまま出す（HZ-006・HZ-561）。
-import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
-import { UnauthorizedError } from '../auth/session'
-import { ForbiddenError, type AccessReason, type ApiResult, type PatientDetail, type PatientId } from '../patients/api'
-import { PatientsEnvContext } from '../patients/env'
-import { Button, formatDate, formatDateTime, formatPatientNumber, formatTime, Mark, Notice, PatientNumber, Table, ZeroLook, type Column } from '../ui'
+import { useCallback } from 'react'
+import { type AccessReason, type PatientDetail, type PatientId } from '../patients/api'
+import { formatDate, formatDateTime, formatPatientNumber, formatTime, Mark, PatientNumber, type Column } from '../ui'
+import { ListFrame } from './ListFrame'
 import { getAttention, getPatientSlips, type AttentionRow, type PatientSlipRow } from './slipsApi'
-import { ReasonDeclinedError, useAlive, useWithReason } from './slipFlow'
+import { useAlive, useWithReason } from './slipFlow'
 import { dateWithWeekday, prescriptionTarget, shortDateTime, slipStatusText } from './slipText'
+import { useList } from './useList'
 import styles from './Slips.module.css'
 
 export type OpenSlips = { readonly encounterId: string; readonly prescriptionId: string }
-
-const DENIED = 'この画面を使う権限がありません。必要なら管理者に頼んでください。'
 
 const handoverText = (handover: string) => (handover === 'recorded' ? '記録あり' : handover === 'not-recorded' ? '記録がありません' : `不明（${handover}）`)
 
@@ -29,162 +27,6 @@ function Tasks({ row }: { row: { settlementRequired: boolean; newVersionPending:
 }
 const tasksText = (row: { settlementRequired: boolean; newVersionPending: boolean }) =>
   [...(row.settlementRequired ? ['古い紙の始末'] : []), ...(row.newVersionPending ? ['刷り待ち（医師に確かめる）'] : [])].join('、') || '対応なし'
-
-/** reason は、開く理由を選ばずに閉じた（この患者の処方箋だけ）。 */
-type ListFailure = 'failed' | 'denied' | 'reason'
-
-/** 読む・読み直す。後から頼んだ読みだけを当て、読めなければ前の行を残さない（患者の行を古いまま出さない）。 */
-function useList<T>(read: () => Promise<ApiResult<T> | 'mismatch'>) {
-  const env = useContext(PatientsEnvContext)
-  const [data, setData] = useState<{ value: T; at: Date } | null>(null)
-  const [busy, setBusy] = useState(true)
-  const [failure, setFailure] = useState<ListFailure | null>(null)
-  const generation = useRef(0)
-  const alive = useAlive()
-  const load = useCallback(async () => {
-    const mine = ++generation.current
-    const current = () => alive.current && mine === generation.current
-    const fail = (why: ListFailure) => {
-      setData(null)
-      setFailure(why)
-      setBusy(false)
-    }
-    setBusy(true)
-    try {
-      const r = await read()
-      if (!current()) return
-      if (r === 'mismatch' || !r.ok) return fail('failed')
-      setData({ value: r.value, at: new Date() })
-      setFailure(null)
-      setBusy(false)
-    } catch (e) {
-      if (!current()) return
-      if (e instanceof ReasonDeclinedError) return fail('reason')
-      if (e instanceof UnauthorizedError) env.onUnauthorized()
-      if (e instanceof ForbiddenError) env.onForbidden()
-      fail(e instanceof ForbiddenError ? 'denied' : 'failed')
-    }
-  }, [alive, env, read])
-  useEffect(() => {
-    const gen = generation
-    void (async () => {
-      await load()
-    })()
-    return () => {
-      gen.current++
-    }
-  }, [load])
-  return { data, busy, failure, load }
-}
-
-type FrameProps<T> = {
-  title: string
-  titleId: string
-  who?: ReactNode
-  headText: string
-  rereadLabel: string
-  loadingText: string
-  failedText: string
-  emptyText: string
-  caption: string
-  columns: Column<T>[]
-  rows: readonly T[] | null
-  rowKey: (row: T) => string
-  rowLabel: (row: T) => string
-  at: Date | null
-  busy: boolean
-  failure: ListFailure | null
-  onReread: () => void
-  onOpen: (row: T) => void
-  /** 帯に出す、選んだ行の識別。 */
-  band: (row: T) => ReactNode
-  /** 先頭の行を選んでおく（この患者の処方箋だけ。患者が1人なので、取り違える別の患者の行がない）。 */
-  selectFirst?: boolean
-  footer?: ReactNode
-}
-
-/** 一覧の型の器：見出しの行 → 知らせ → 一覧（この区画だけスクロール）→ 選んだ行の帯。 */
-function ListFrame<T>(p: FrameProps<T>) {
-  const [chosen, setChosen] = useState<string | null>(null)
-  const rows = p.rows ?? []
-  const selected = rows.find((r) => p.rowKey(r) === chosen) ?? (p.selectFirst === true && chosen === null ? (rows.at(0) ?? null) : null)
-
-  // 開いたとき、押したボタンが前の画面と一緒に消えていれば見出しに置く（UI-7-6。17.14）。左の列から開いたときは、押した項目が残るので動かさない。
-  // 先頭の行を選んでおく一覧では、行が届いたら選んである行へ移す。待つ間に職員がほかへ移っていれば動かさない。
-  const titleRef = useRef<HTMLHeadingElement>(null)
-  const listRef = useRef<HTMLDivElement>(null)
-  const awaitingRow = useRef(false)
-  useEffect(() => {
-    if (document.activeElement !== null && document.activeElement !== document.body) return
-    titleRef.current?.focus()
-    awaitingRow.current = true
-  }, [])
-  const loaded = p.rows !== null
-  const { selectFirst } = p
-  useEffect(() => {
-    if (!loaded || !awaitingRow.current) return
-    awaitingRow.current = false
-    // 表の中で Tab の止まる行＝選んである行。行がなければ見出しのまま
-    if (selectFirst === true && document.activeElement === titleRef.current) listRef.current?.querySelector<HTMLElement>('tbody tr[tabindex="0"]')?.focus()
-  }, [loaded, selectFirst])
-  return (
-    <section aria-labelledby={p.titleId} className={styles.screen}>
-      <ZeroLook>
-        <div className={styles.head}>
-          <h1 id={p.titleId} ref={titleRef} tabIndex={-1} className={styles.title}>
-            {p.title}
-          </h1>
-          {p.who}
-          {p.rows !== null && <span>{p.headText}</span>}
-          <span role="status" className={`${styles.muted} ${styles.nowrap}`}>
-            {p.busy ? '読み込んでいます…' : p.at === null ? '' : `${formatTime(p.at)} 時点の内容`}
-          </span>
-          <Button onClick={p.onReread}>{p.rereadLabel}</Button>
-        </div>
-        {p.failure !== null && (
-          <div className={styles.listNotice}>
-            {p.failure === 'reason' ? (
-              <Notice kind="warning">この患者を開く理由を選んでいないため、処方箋を出していません。［{p.rereadLabel}］を押すと、理由を選べます。</Notice>
-            ) : (
-              <Notice kind="error">{p.failure === 'denied' ? DENIED : p.failedText}</Notice>
-            )}
-          </div>
-        )}
-        <div ref={listRef} className={styles.list}>
-          {p.rows === null && p.busy && (
-            <p role="status" className={styles.listMessage}>
-              {p.loadingText}
-            </p>
-          )}
-          {p.rows !== null && (
-            <Table
-              caption={p.caption}
-              captionHidden
-              columns={p.columns}
-              rows={rows}
-              rowKey={p.rowKey}
-              rowLabel={p.rowLabel}
-              emptyText={p.emptyText}
-              selectedKey={selected === null ? null : p.rowKey(selected)}
-              onSelect={(r) => setChosen(p.rowKey(r))}
-              onRowFocus={(r) => setChosen(p.rowKey(r))}
-              onOpen={p.onOpen}
-            />
-          )}
-          {p.footer}
-        </div>
-        {p.rows !== null && rows.length > 0 && (
-          <section aria-label="選んだ行の操作" className={styles.band}>
-            {selected === null ? <span>行を選んでいません。一覧の行を選んでください。</span> : p.band(selected)}
-            <Button variant="primary" disabled={selected === null} onClick={() => selected !== null && p.onOpen(selected)}>
-              処方箋の画面を開く
-            </Button>
-          </section>
-        )}
-      </ZeroLook>
-    </section>
-  )
-}
 
 // ---- 処方箋の対応待ち（8.3） ----
 
@@ -243,6 +85,7 @@ export function SlipAttentionScreen({ onOpen, onLoaded }: { onOpen: (target: Ope
       busy={busy}
       failure={failure}
       onReread={() => void load()}
+      openLabel="処方箋の画面を開く"
       onOpen={(r) =>
         onOpen({
           patientId: r.patientId,
@@ -341,6 +184,7 @@ export function PatientSlipsScreen({
       busy={busy}
       failure={failure}
       onReread={() => void load()}
+      openLabel="処方箋の画面を開く"
       onOpen={onOpen}
       selectFirst
       band={(r) => (

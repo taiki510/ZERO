@@ -77,7 +77,11 @@ export function TextField({ label, hint, error, unit, labelHidden, fill, numeric
   )
 }
 
-type TextAreaProps = FrameProps & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'id' | 'aria-invalid' | 'aria-describedby'>
+type TextAreaProps = FrameProps &
+  Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'id' | 'aria-invalid' | 'aria-describedby'> & {
+    /** 欄の要素（始めた直後や誤りのときにフォーカスを移すなど）。 */
+    ref?: Ref<HTMLTextAreaElement>
+  }
 
 /** 複数行の入力欄。 */
 export function TextArea({ label, hint, error, unit, labelHidden, fill, className, ...rest }: TextAreaProps) {

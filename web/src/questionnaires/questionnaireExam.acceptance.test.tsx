@@ -18,6 +18,8 @@ const none = [answer('chief_complaint', null, 'のどが渇く')]
 
 describe('QI-20・REQ-102 の3・4：診察画面に「患者の申告」として、確かめた職員・日時つきで出る', () => {
   it('まとまりに、本日・確認の状態・アレルギー・服用中の薬・主訴の申告と、確かめた職員・日時が出る。台帳のアレルギー（架空抗菌薬K）と混ざらない', async () => {
+    // 時計を受付の日に合わせる（問診を書いた日が今日のときだけ「本日」と書く。#1071）
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(jst('10:30')) })
     serve({ 'e-1': questionnaire('q-1', penicillin, { images: [image('img-a')], confirmation: confirmation('confirmed', 3, penicillin) }) })
     show(asDoctor)
     const area = await openExam('e-1')

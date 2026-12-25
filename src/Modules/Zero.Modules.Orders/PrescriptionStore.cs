@@ -443,9 +443,17 @@ internal sealed class PrescriptionStore(IUnitOfWork unitOfWork, ITenantContext t
             """, r => (Rx: r.GetGuid(0), Author: r.GetGuid(1), Version: r.GetInt32(2)), ct, ("p", prescriptions.Distinct().ToArray())))
         .ToDictionary(x => x.Rx, x => (x.Author, x.Version));
 
+    /// <summary>
+    /// 処方ごとの今の確定版。並びは処方を最初に確定した順（版1の確定の時刻）：訂正の確定で処方の順と番号が入れ替わると、
+    /// 別の処方を取消す取り違えになる（prescriptions-ui.md 14.15 の3。HZ-136）。
+    /// </summary>
     public Task<List<VersionRow>> CurrentVersionsOfPrescriptionsAsync(IReadOnlyCollection<Guid> prescriptions, CancellationToken ct) =>
-        QueryAsync($"SELECT {VersionColumns} FROM orders.prescription_version v WHERE v.prescription_id = ANY(@p) AND {CurrentVersionCondition} ORDER BY v.finalized_at, v.id",
-            MapVersion, ct, ("p", prescriptions.ToArray()));
+        QueryAsync($"""
+            SELECT {VersionColumns} FROM orders.prescription_version v
+            WHERE v.prescription_id = ANY(@p) AND {CurrentVersionCondition}
+            ORDER BY (SELECT f.finalized_at FROM orders.prescription_version f
+                      WHERE f.tenant_id = v.tenant_id AND f.prescription_id = v.prescription_id AND f.version_number = 1), v.prescription_id
+            """, MapVersion, ct, ("p", prescriptions.ToArray()));
 
     public Task<List<VersionRow>> CurrentVersionsOfPatientAsync(Guid patient, int limit, CancellationToken ct) =>
         CurrentVersionsOfPatientAsync(patient, null, null, limit, ct);

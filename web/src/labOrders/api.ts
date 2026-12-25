@@ -271,8 +271,9 @@ function parseSets(value: unknown): LabSet[] {
 
 const enc = encodeURIComponent
 
-export const fetchLabOrders = (encounterId: string): Promise<ApiResult<EncounterLabOrders>> =>
-  call('GET', `/api/encounters/${enc(encounterId)}/lab-orders`, parseEncounterLabOrders)
+/** 受付の検査の指示（過去の受付では、患者を開いたときに選んだ理由を付ける）。 */
+export const fetchLabOrders = (encounterId: string, accessReason: string | null = null): Promise<ApiResult<EncounterLabOrders>> =>
+  call('GET', `/api/encounters/${enc(encounterId)}/lab-orders${accessReason === null ? '' : `?accessReason=${enc(accessReason)}`}`, parseEncounterLabOrders)
 
 export const fetchLabDue = (encounterId: string): Promise<ApiResult<DueLabOrders>> =>
   call('GET', `/api/encounters/${enc(encounterId)}/lab-orders/due`, parseDue)

@@ -915,6 +915,8 @@ API（受入条件ごと）：
   - 手順5（マスタの今の版）・手順6（補足の量の確認）は訂正でもそのまま当てる（訂正の版も、今のマスタで医師が確かめた中身にする）。
   - 手順8：版の行の `supersedes_*`・`correction_reason` に下書きの値を写す。受付の状態は変えない。
   - 応答に `printedSlipAffected`（15.9。その操作で古くなった紙があるときだけ真。`prescription-slips.md` 4.3、#541）を足す。
+- **指す下書き（#1071。HZ-136）**：保存・確定の本文に `versionNumber`・`attemptNumber` を足し、画面が見ている試みを指す。`revision` は下書きごとに1から数え直すので、番号がないと、別のタブで破棄して作り直した下書きに、見ていない保存・確定が届く。合う下書きがなければ 409 `draft-not-found`、指した下書きが確定・破棄済みなら 409 `draft-already-finalized`・`draft-discarded`（どれも何も書かない）。画面は必ず両方を送る。両方とも送らない本文は最新の下書きを指す（#1071 より前の形のまま）。片方だけは 400。
+- 訂正の作成を同時に二重に送ったとき（同じ `requestId`）は、一意の索引の違反の後に1回だけやり直し、先に作られた下書きを 200 で返す（#1071。#636 の1）。別の要求なら 409 `open-draft-exists`。
 - 同時の訂正：生きている下書きは処方ごとに1つ（15.5 の索引）なので、2つ目のタブ・2人目の作成は 15.6.1 の手順6 で 409、すり抜けても索引の違反（409 `open-draft-exists` に直す）。同じ下書きを2つのタブで確定すると、後の方は `revision` か `draft-already-finalized` で 409。
 
 #### 15.6.3 取消（REQ-405 の1）
@@ -951,18 +953,21 @@ API（受入条件ごと）：
 | API | 本文 | 応答 |
 | --- | --- | --- |
 | `POST /api/prescriptions/{prescriptionId}/corrections`（新） | `requestId`、`patientId`、`encounterId`、`baseVersionId` | 201：`prescriptionId`、`versionNumber`、`attemptNumber`、`revision`。15.6.1 |
-| `PUT /api/prescriptions/{prescriptionId}/draft`（変更） | 今の本文に `correctionReason`（版2以降だけ） | 今のまま。15.6.2 |
-| `POST /api/prescriptions/{prescriptionId}/finalize`（変更） | 今のまま | 今の応答に `printedSlipAffected` |
+| `PUT /api/prescriptions/{prescriptionId}/draft`（変更） | 今の本文に `correctionReason`（版2以降だけ）と、`versionNumber`・`attemptNumber`（#1071。15.6.2） | 今のまま。15.6.2 |
+| `POST /api/prescriptions/{prescriptionId}/finalize`（変更） | 今の本文に `versionNumber`・`attemptNumber`（#1071。15.6.2） | 今の応答に `printedSlipAffected` |
 | `POST /api/prescriptions/{prescriptionId}/cancel`（新） | `requestId`、`patientId`、`encounterId`、`versionId`、`cause`、`reason` | 200。15.6.3 |
 | `POST /api/prescriptions/{prescriptionId}/discard`（変更） | 今の本文に `versionNumber`・`attemptNumber` | 今のまま。15.6.4 |
-| `GET /api/prescriptions/open-corrections`（新） | ― | 今の職員が書き手の、確定も破棄もしていない訂正の下書き（版2以降）の一覧。受付・日をまたいで返す。件ごとに `prescriptionId`、`patientId`、患者の表示名（受付一覧と同じ項目。Patients の公開の口で読む）、`encounterId`、受付の診療日、`versionNumber`、`attemptNumber`、作った時刻。処方の中身は返さない。置き去りの訂正の下書きを書き手に見せ、確定か破棄で閉じてもらうため（15.3 の3、15.13）。受付一覧と同じく一覧の読みとして扱い、患者ごとの `OpenAsync` は呼ばない（中身を開くのは受付の処方の一覧で、そこで呼ぶ）。画面の設計から、件ごとに生年月日と「同じ読みの患者あり」の印を足す頼みがある（`prescriptions-ui.md` 14.15 の1。実装の #1071 で足す）。`patients.md` 5節の「`OpenAsync` を呼ばずに識別情報を返してよい口」の表に載る（#836。一覧の単位の記録は積まない理由もそこ）。どの画面に出すかは画面の節 |
+| `GET /api/prescriptions/open-corrections`（新） | ― | 今の職員が書き手の、確定も破棄もしていない訂正の下書き（版2以降）の一覧。受付・日をまたいで返す。件ごとに `prescriptionId`、`patientId`、患者の表示名（受付一覧と同じ項目。Patients の公開の口で読む）、`encounterId`、受付の診療日、`versionNumber`、`attemptNumber`、作った時刻。処方の中身は返さない。置き去りの訂正の下書きを書き手に見せ、確定か破棄で閉じてもらうため（15.3 の3、15.13）。受付一覧と同じく一覧の読みとして扱い、患者ごとの `OpenAsync` は呼ばない（中身を開くのは受付の処方の一覧で、そこで呼ぶ）。件ごとに `birthDate`・`age`・`hasSameKana`（同じ読みの患者あり）も返す（`prescriptions-ui.md` 14.15 の1。#1071 で足した。識別情報を読めないときは `null` のままで、「印なし」とは言わない）。`patients.md` 5節の「`OpenAsync` を呼ばずに識別情報を返してよい口」の表に載る（#836。一覧の単位の記録は積まない理由もそこ）。どの画面に出すかは画面の節 |
 | `GET /api/prescriptions/{prescriptionId}/versions`（新） | ― | 先頭に `prescriptionId`・`patientId`・`encounterId`。`versions`：版ごとに `versionId`、`versionNumber`、`finalizedAt`、`finalizedBy`（`staffId`・`displayName`）、`correctionReason`、`dispensing`、`lines`（7.3 の確定した版の行と同じ形）、`acknowledgedNoteLines`。`cancellation`：`cancelledVersionNumber`、`cancelledAt`、`cancelledBy`、`cause`、`reason`（なければ `null`）。古い版を開く（REQ-405 の1「古い版は残る」） |
 
 受付の処方の一覧（7.3。変更）：
 
 - `finalized` の各件に `correctionInProgress`（この処方に訂正の下書きがあるか。書き手と版の番号だけ）を足す。`finalized` は今の確定版だけ（取消を含まない）。
 - 配列 `cancelled` を足す：この受付の取消した処方ごとに `prescriptionId`、`lastVersionNumber`、`cancellation`（`cancelledAt`・`cancelledBy`・`cause`・`reason`）、`lines`（取消した版の行）。画面は既定で行を畳み、見出しに取消と理由を出す（取消した別の患者の処方を、この患者の処方として読ませない。記録の HZ-121 の形。見せ方は ux-designer）。
-- `myDrafts` の訂正の下書きに `base`（`versionId`・`versionNumber`・`finalizedAt`・`lines`）と `correctionReason` を足す（元の版と見比べる。`copiedFrom` と同じ考え）。`otherDrafts` は訂正の下書きも書き手だけを返す（今のまま）。
+- 応答の先頭に `viewerStaffId`（読んでいる職員。画面が書き手かどうかを氏名でなく ID で決めるため。許可はサーバーが決める。#1071）を足す。
+- `finalized` は、処方を最初に確定した順（版1の `finalizedAt`）に並べる。訂正で並びと番号が替わると、別の処方を取消す取り違えになる（#1071。HZ-136）。
+- `myDrafts[].copiedFrom` に `correctionInProgress`（写した元の処方に訂正の下書きがあるか。`finalized` の各件と同じ形）を足す（#1071。HZ-140・141）。
+- `myDrafts` の訂正の下書きに `base`（`versionId`・`versionNumber`・`finalizedAt`・`finalizedBy`・`dispensing`・`lines`）と `correctionReason` を足す（元の版と見比べる。`copiedFrom` と同じ考え）。`otherDrafts` は訂正の下書きも書き手だけを返す（今のまま）。
 
 写す元の候補（7.4）：候補は今のまま（今の確定版だけ。取消・訂正済みは出さない）。各件に `correctionInProgress`（受付の処方の一覧と同じ形）を足す。訂正中の版を写すことは止めない（訂正を破棄することもあり、写すかどうかは医師が決める）が、画面は訂正中であることを示す（置き去りの訂正の下書きのまま、誤りと分かった元の版を次の受診で黙って写さないため。15.13）。
 

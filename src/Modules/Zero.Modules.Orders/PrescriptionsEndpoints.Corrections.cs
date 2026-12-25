@@ -93,9 +93,14 @@ internal static partial class PrescriptionsEndpoints
 
     // ---- 訂正の下書きを作る（15.6.1） ----
 
-    private static async Task<IResult> StartCorrectionAsync(
+    private static Task<IResult> StartCorrectionAsync(
         PrescriptionId prescriptionId, JsonElement body, PrescriptionStore store, IEncounterProgress progress, IUnitOfWork unitOfWork, IAuditRecorder recorder,
-        IAuthorizationDenialLog denials, CancellationToken ct)
+        IAuthorizationDenialLog denials, CancellationToken ct) =>
+        StartCorrectionCoreAsync(prescriptionId, body, store, progress, unitOfWork, recorder, denials, retried: false, ct);
+
+    private static async Task<IResult> StartCorrectionCoreAsync(
+        PrescriptionId prescriptionId, JsonElement body, PrescriptionStore store, IEncounterProgress progress, IUnitOfWork unitOfWork, IAuditRecorder recorder,
+        IAuthorizationDenialLog denials, bool retried, CancellationToken ct)
     {
         // 1. 処方を読む（見えなければ 404）。本文の患者・受付と照らす。
         var rx = await store.PrescriptionAsync(prescriptionId.Value, ct);
@@ -191,7 +196,8 @@ internal static partial class PrescriptionsEndpoints
         var contentId = Guid.NewGuid();
         await store.InsertContentAsync(contentId, rx.Id, rx.PatientId, dispensing, complete, lines, ct);
 
-        // 9. 訂正の下書きを足す（版 = 最新 + 1、試み = 同じ版の最後の試み + 1）。すり抜けた同時の作成は一意の索引で 409 に直す。
+        // 9. 訂正の下書きを足す（版 = 最新 + 1、試み = 同じ版の最後の試み + 1）。すり抜けた同時の作成は一意の索引で止まるので、1回だけやり直す：
+        //    同じ requestId の二重送りなら3で1回目の下書きを 200 で返し、別の要求なら6で 409 になる（#636 の1、prescriptions-ui.md 14.15 の2）。
         var attempt = await store.LastAttemptAsync(rx.Id, latest.VersionNumber + 1, ct) + 1;
         try
         {
@@ -200,6 +206,11 @@ internal static partial class PrescriptionsEndpoints
         catch (PostgresException ex) when (IsUniqueViolation(ex))
         {
             await unitOfWork.RollbackAsync(ct);
+            if (!retried)
+            {
+                return await StartCorrectionCoreAsync(prescriptionId, body, store, progress, unitOfWork, recorder, denials, retried: true, ct);
+            }
+
             return Conflict("open-draft-exists", "この処方には確定も破棄もしていない下書きがあります。先に確定か破棄をしてください");
         }
 
@@ -420,6 +431,10 @@ internal static partial class PrescriptionsEndpoints
                     patientNumber = banner?.PatientNumber.ToString(),
                     name = banner?.Name,
                     nameKana = banner?.NameKana,
+                    // 同じ読みの患者を見分けて開くため（prescriptions-ui.md 14.9・14.15 の1、patients.md 5節）。読めないときは null のまま返し、印なしと言い切らない。
+                    birthDate = banner?.BirthDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                    age = banner?.Age,
+                    hasSameKana = banner?.HasSameKana,
                     encounterId = r.EncounterId,
                     serviceDate = dates[r.EncounterId]?.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
                     versionNumber = r.VersionNumber,

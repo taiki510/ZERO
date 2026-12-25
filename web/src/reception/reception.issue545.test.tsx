@@ -12,7 +12,7 @@
 //   (d) 押せない［状態を戻す］は disabled か aria-disabled="true"。
 // 架空の患者だけを使う。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
 
@@ -642,6 +642,11 @@ describe('REQ-105-2 #545 V-RL-11：診察画面の戻した受付の知らせが
   const NOTICE_A =
     'この受付は「診察終了」から戻されています。前に確定した記録・処方・検査の指示・病名と、参照の「本日」の予診を確かめ、別の患者のものなら取消してください。記録を確定し直すと「診察終了」になります（処方の確定だけでは会計連携に送れません）。'
   const NOTICE_B = 'この受付は状態を戻したことがあります。前に書いた下書きと、参照の「本日」の予診を確かめ、別の患者のものなら破棄・取消してください（予診は予診の面で取消します）。'
+
+  // 今日の受付の画面を確かめるので、時計を受付の日に合わせる（前の日の受付には「本日」と書かない。#1071）。待ちは実時間のまま
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-15T01:42:00Z') })
+  })
 
   /** text を含み、子にはそれを含まない一番内側の要素。 */
   function deepest(text: string): HTMLElement | null {
