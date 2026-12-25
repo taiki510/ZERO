@@ -2,6 +2,7 @@
 // 応答の先頭の patientId は、ここでは照らさない（照らす相手は画面が開いている患者。画面の側で照らす。FS-1）。
 import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult, type StaffRef } from '../patients/api'
+import { parseSpecimenDoubt, type SpecimenDoubt } from './specimenDoubt'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -64,6 +65,12 @@ export type FollowUpDetail = {
   readonly linkUnlinked: { readonly unlinkedAt: string | null; readonly unlinkedBy: StaffRef | null; readonly reason: string | null } | null
   readonly correctionMark: { readonly correctionId: string; readonly importedAt: string; readonly changedItemNames: readonly string[] } | null
   readonly blockedCorrection: { readonly rejectionId: string | null; readonly reason: string; readonly identitySuspect: boolean; readonly acknowledged: boolean } | null
+  /** 同じ検体かもしれない別の結果の取消（6.6b）。null は疑いなし。 */
+  readonly specimenDoubt: SpecimenDoubt | null
+  /** 患者に伝えたか（つながった連絡・説明・対応済み）と、その日時・方法。応答になければ null。 */
+  readonly toldPatient: boolean | null
+  readonly toldAt: string | null
+  readonly toldMethod: string | null
   readonly reportReviewState: string | null
   readonly contactedPatient: boolean | null
   /** 取消の知らせを確かめた記録（誰が・いつ・メモ）。なければ null。 */
@@ -104,6 +111,7 @@ export function parseDetail(value: unknown): FollowUpDetail {
   const acked = isRecord(b.unlinkAcked) ? b.unlinkAcked : null
   const values = isRecord(b.correctionValues) ? list(b.correctionValues.items) : []
   const currentIds = isRecord(b.correctionValues) ? list(b.correctionValues.currentResultIds) : []
+  const doubt = parseSpecimenDoubt(b.specimenDoubt)
   return {
     patientId: str(b.patientId, '患者ID'),
     followUpId: str(b.followUpId, '指示の ID'),
@@ -131,6 +139,10 @@ export function parseDetail(value: unknown): FollowUpDetail {
       unlinked || !blocked
         ? null
         : { rejectionId: optStr(blocked.rejectionId), reason: str(blocked.reason, '理由'), identitySuspect: blocked.identitySuspect === true, acknowledged: blocked.acknowledged === true },
+    specimenDoubt: unlinked ? null : doubt,
+    toldPatient: typeof b.toldPatient === 'boolean' ? b.toldPatient : null,
+    toldAt: optStr(b.toldAt),
+    toldMethod: optStr(b.toldMethod),
     reportReviewState: unlinked ? null : optStr(b.reportReviewState),
     contactedPatient: typeof b.contactedPatient === 'boolean' ? b.contactedPatient : null,
     unlinkAcked: acked ? { ackedAt: optStr(acked.ackedAt), ackedBy: staff(acked.ackedBy), note: optStr(acked.note) } : null,
@@ -167,6 +179,8 @@ export type FollowUpSummary = {
   readonly instructedAt: string
   readonly state: FollowUpState
   readonly linkUnlinked: boolean
+  /** 同じ検体かもしれない別の結果の取消（6.6b）。null は疑いなし。 */
+  readonly specimenDoubt: SpecimenDoubt | null
   readonly toldPatient: boolean | null
   readonly toldAt: string | null
   readonly toldMethod: string | null
@@ -184,6 +198,7 @@ export function parseSummary(value: unknown): FollowUpSummary {
     instructedAt: str(f.instructedAt, '指示の日時'),
     state: str(f.state, '状態'),
     linkUnlinked: isRecord(f.linkUnlinked),
+    specimenDoubt: parseSpecimenDoubt(f.specimenDoubt),
     toldPatient: typeof f.toldPatient === 'boolean' ? f.toldPatient : null,
     toldAt: optStr(f.toldAt),
     toldMethod: optStr(f.toldMethod),

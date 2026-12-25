@@ -124,7 +124,7 @@ function reportDetail(p: typeof p1, reportId: string) {
 const followUp = (p: typeof p1) => ({
   patientId: p.patientId, followUpId: `f-${p.patientId}`, reportId: `r-${p.patientId}`, linkNo: 1, reviewId: `rv-${p.patientId}`, kindId: 'k-phone', code: 'phone', name: '電話で連絡', handling: 'contact', assigneeRole: 'nurse',
   memo: `${p.patientId} への架空のメモ`, instructedBy: doctor, instructedAt: '2026-12-16T06:05:00Z', collectedOn: '2026-12-10', sourceName: '架空検査センター', itemNames: 'HbA1c', state: 'pending', attemptCount: 0, lastAttempt: null,
-  completion: null, withdrawal: null, linkUnlinked: null, correctionMark: null, blockedCorrection: null, reportReviewState: 'reviewed', contactedPatient: null, unlinkAcked: null, hasCorrectionMark: false, hasBlockedCorrection: false,
+  completion: null, withdrawal: null, linkUnlinked: null, correctionMark: null, blockedCorrection: null, specimenDoubt: null, reportReviewState: 'reviewed', contactedPatient: null, unlinkAcked: null, hasCorrectionMark: false, hasBlockedCorrection: false,
   toldPatient: false, toldAt: null, toldMethod: null, actions: [], correctionValuesWithheld: false, correctionValues: null,
 })
 

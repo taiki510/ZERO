@@ -1,8 +1,9 @@
 // 報告の「対応」の欄（docs/specs/lab-result-followups.md 13.7 の3・4。見本 design/mocks/lf-exam.html）。診察画面の検査結果（X.参照）と検査結果の画面（LR）で同じもの。
 // 確認済みの報告にだけ出す。指示がなければ「対応の指示なし」と言い切り、読めていないときは言い切らない（HZ-575）。
 import type { Ref } from 'react'
-import { Button, formatDateTime, StateLabel } from '../ui'
+import { Button, formatDateTime, Mark, StateLabel } from '../ui'
 import type { FollowUpSummary } from './api'
+import { awaitsPhysician, cannotExplainText, doubtMark, explainNextText } from './specimenDoubt'
 import { followUpStateKind, followUpStateText } from './state'
 import styles from './steps.module.css'
 
@@ -48,11 +49,18 @@ export function FollowUpLines({ items, explainHere, onInstruct, onExplain, ref }
           <b>対応：</b>
           <span>{f.name}</span>
           <StateLabel kind={followUpStateKind(f.state)}>{followUpStateText(f.state, f.linkUnlinked)}</StateLabel>
+          {f.specimenDoubt !== null && <Mark kind="caution">{doubtMark(f.specimenDoubt)}</Mark>}
           {/* メモは500字まで入る。長いメモがボタンを画面の外へ押し出さないよう、ボタンはメモの前に置く（V-12） */}
           {canExplain(f) && (
-            <Button variant="heavy" onClick={() => onExplain?.(f)}>
+            <Button variant="heavy" disabled={awaitsPhysician(f.specimenDoubt)} aria-describedby={awaitsPhysician(f.specimenDoubt) ? `explain-reason-${f.followUpId}` : undefined} onClick={() => onExplain?.(f)}>
               受診時に説明したと記録する
             </Button>
+          )}
+          {canExplain(f) && awaitsPhysician(f.specimenDoubt) && (
+            <span id={`explain-reason-${f.followUpId}`}>
+              <b>{cannotExplainText}</b>
+              {explainNextText}
+            </span>
           )}
           <span className={styles.muted}>
             指示 {f.instructedBy?.displayName ?? '不明な職員'} {formatDateTime(f.instructedAt).slice(5)}　メモ：{f.memo ?? '（メモなし）'}

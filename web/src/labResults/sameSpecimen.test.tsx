@@ -338,7 +338,7 @@ describe('HZ-555・LI-V26（ほかの報告がない場合を含む）：渡さ�
 
 describe('HZ-528・LI-V24：医師への取消の知らせと、確かめたと記録する窓（LP）', () => {
   const remaining = (n: number, over: Json = {}): Json => ({
-    reportId: `r-x${n}`, linkNo: 1, sourceName: '架空検査センター', accessionNo: `SPC-730${n}`, collectedOn: '2026-12-20', sameCollectedOn: true, sameOrder: false, method: 'auto', linkedAt: '2026-12-21T05:00:00Z', reviewState: 'pending', reviewedByMe: false, ...over,
+    reportId: `r-x${n}`, linkNo: 1, sourceName: '架空検査センター', accessionNo: `SPC-730${n}`, collectedOn: '2026-12-20', sameCollectedOn: true, sameOrder: false, method: 'auto', linkedAt: '2026-12-21T05:00:00Z', reviewState: 'pending', reviewedByMe: false, concernsMe: false, toldPatient: false, ...over,
   })
   const notice = (over: Json = {}): Json => ({
     ...p1, reportId: 'r-a', linkNo: 1, collectedOn: '2026-12-20', itemNames: 'HbA1c', reviewedAt: null, unlinkedAt: '2026-12-21T06:30:00Z', unlinkedBy: misaki, unlinkReason: '架空の取消の理由', basis: 'this-report',
@@ -359,13 +359,13 @@ describe('HZ-528・LI-V24：医師への取消の知らせと、確かめたと�
     return { el, opened, dialog }
   }
   const TELL = '患者に伝えたことがあれば、訂正の連絡が要るかを判断し'
-  const mine = { reviewState: 'reviewed', reviewedByMe: true }
+  const mine = { reviewState: 'reviewed', reviewedByMe: true, concernsMe: true }
 
   it.each([
     ['this-report・残りなし', { reviewedAt: '2026-12-21T03:00:00Z' }, 'あなたが 2026/12/21 12:00 に確認済みにした結果です。', 'この結果をもとに', 'この結果をもとに'],
     ['this-report・残りあり', { reviewedAt: '2026-12-21T03:00:00Z', remaining: [remaining(1)] }, 'あなたが 2026/12/21 12:00 に確認済みにした結果です。', 'この結果や下の報告の結果をもとに', 'この結果や残っている報告の結果をもとに'],
     ['remaining-report・残りを確認した', { basis: 'remaining-report', remaining: [remaining(1), remaining(2, mine)] }, 'あなたは、この報告でなく、下の報告を確認しています。', '下の報告の結果をもとに', '残っている報告の結果をもとに'],
-    ['remaining-report・残りに指示した', { basis: 'remaining-report', remaining: [remaining(1)] }, 'あなたは、この報告でなく、下の報告に対応を指示しています。', '下の報告の結果をもとに', '残っている報告の結果をもとに'],
+    ['remaining-report・残りに指示した', { basis: 'remaining-report', remaining: [remaining(1, { concernsMe: true })] }, 'あなたは、この報告でなく、下の報告に対応を指示しています。', '下の報告の結果をもとに', '残っている報告の結果をもとに'],
   ] as const)('%s：なぜ自分に出ているかと、どの結果をもとに伝えたことかを書き分ける（知らせと窓）', async (_n, over, why, told, toldInDialog) => {
     const { el, dialog } = await showNotice(notice(over))
     expect(squeeze(el.textContent)).toContain(squeeze(why))
@@ -377,7 +377,12 @@ describe('HZ-528・LI-V24：医師への取消の知らせと、確かめたと�
     expect(squeeze(region.textContent)).toContain('架空の取消の理由')
     // 「元に戻せません」と伝えたことの文は、スクロールする区画の外（いつも見える所）に置く
     expect(region.textContent).not.toContain('元に戻せません')
-    expect(squeeze(d.textContent)).toContain(squeeze(`記録すると、この知らせは消え、元に戻せません。${toldInDialog}${TELL}てから記録してください。`))
+    // 自分が関わる報告があれば、記録で止めが外れることを、2つの文の間に書く（#1169。文の中身は specimenDoubtNotice.acceptance.test.tsx）
+    const outside = squeeze(d.textContent).replace(squeeze(region.textContent), '')
+    const release = 'の結果への対応を、担当が対応済みにできるようになります。'
+    const concerned = 'basis' in over
+    expect(outside.includes(release)).toBe(concerned)
+    expectInOrder(outside, ['記録すると、この知らせは消え、元に戻せません。', ...(concerned ? [release] : []), `${toldInDialog}${TELL}てから記録してください。`])
     expect(d.textContent).not.toContain('下の報告')
   })
 

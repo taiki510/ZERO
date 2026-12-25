@@ -42,7 +42,7 @@ export function ExplainDialog({
     if (r === null) return
     if (r.kind === 'ok') onClose({ kind: 'done' })
     else if (r.kind === 'unknown') setProblem({ text: unknownText(button), stale: false })
-    else setProblem({ text: refusalText(r.type, r.status), stale: r.status === 409 || r.status === 404 })
+    else setProblem({ text: refusalText(r.type, r.status, 'explain'), stale: r.status === 409 || r.status === 404 })
   }
   const close = () => onClose(unknown ? { kind: 'unknown' } : problem?.stale === true ? { kind: 'refused', text: problem.text } : { kind: 'cancelled' })
 

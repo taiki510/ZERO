@@ -96,6 +96,13 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
+/* 同じ検体かもしれない結果の取消の注意：事実・次の行動・操作を段に分ける */
+.doubt {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-half);
+}
+
 /* 誤記の印の付いた行（打ち消し線は使わない。印の理由を文字で並べる。visual-design.md の取消と同じ考え） */
 .retracted {
   color: var(--zero-color-text-muted);

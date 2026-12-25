@@ -40,6 +40,7 @@ import {
   type PendingCount,
   type PendingList,
   type PendingRow,
+  type RemainingAfterUnlink,
   type UnlinkNotice,
 } from './pendingApi'
 import { sortRemaining } from './sameSpecimen'
@@ -486,15 +487,13 @@ function Relinked({ n }: { n: UnlinkNotice }) {
   )
 }
 
-type RemainingItem = UnlinkNotice['remaining'][number]
-
-function remainingState(x: RemainingItem): string {
+function remainingState(x: RemainingAfterUnlink): string {
   if (x.reviewState === 'reviewed') return x.reviewedByMe ? '確認済み（あなたが確認）' : '確認済み'
   return x.reviewState === 'pending-corrected' ? '未確認（訂正あり）' : '未確認'
 }
 
 /** 同じ検体かもしれないのに、この患者に結び付いたままの報告（取り込みメモ 6.4.1。HZ-528）。children は、報告ごとに右に置く操作。 */
-function Remaining({ n, children }: { n: UnlinkNotice; children?: (x: RemainingItem) => ReactNode }) {
+function Remaining({ n, children }: { n: UnlinkNotice; children?: (x: RemainingAfterUnlink) => ReactNode }) {
   if (n.remaining.length === 0) return null
   return (
     <>
@@ -502,7 +501,8 @@ function Remaining({ n, children }: { n: UnlinkNotice; children?: (x: RemainingI
       {sortRemaining(n.remaining).map((x) => (
         <span key={x.reportId} className={styles.noticeLine}>
           <RemainingLine r={x} subject="取り消した結果">
-            {remainingState(x)}。
+            {remainingState(x)}。{x.toldPatient === true && <strong>患者に伝えた記録があります。</strong>}
+            {x.concernsMe === false && 'この報告への対応は、あなたの記録では変わりません。'}
           </RemainingLine>
           {children?.(x)}
         </span>
@@ -551,7 +551,7 @@ function NoticeList({
                   )}
                 </Remaining>
                 {n.remaining.length > 0 && (
-                  <span>採り直した正しい検体のこともあります。結果を開いて確かめ、この患者の検体でなければ、［結び付けを確かめる］から取り消してください。</span>
+                  <span>採り直した正しい検体のこともあります。結果を開いて確かめ、この患者の検体でなければ、［結び付けを確かめる］から取り消してください。{n.remaining.some((x) => x.concernsMe === true) && 'まだ判断できないときは、記録せずに残してください。残している間、担当は対応済みにできません。'}</span>
                 )}
                 <span>{toldText(n, belowText)}訂正の連絡が要るかを判断してください。</span>
                 <span className={styles.noticeActs}>
@@ -602,12 +602,45 @@ function NoticeList({
   )
 }
 
+/** 文に当てはまる報告だけを、受付番号で名指しする。3件以上は先頭と件数（全部は上の区画で読める）。 */
+function accessionsText(reports: readonly RemainingAfterUnlink[]): string {
+  const sorted = sortRemaining(reports).map((x) => x.accessionNo)
+  return `受付番号 ${sorted.length > 2 ? `${sorted[0]} ほか ${sorted.length - 1}件` : sorted.join(' と ')}`
+}
+
+/** 記録すると、残っている報告への対応の何が変わるか（lab-results-review.md 13.7。HZ-572）。当てはまる文だけを、当てはまる報告の受付番号で書く。 */
+function AckEffects({ remaining, readable }: { remaining: readonly RemainingAfterUnlink[]; readable: boolean }) {
+  if (!readable)
+    return (
+      <p>
+        <strong>残っている報告への対応を読み込めていません。</strong>［やめる］で閉じ、［一覧を読み直す］を押してください。
+      </p>
+    )
+  const mine = remaining.filter((x) => x.concernsMe === true)
+  const told = remaining.filter((x) => x.toldPatient === true)
+  const both = mine.filter((x) => x.toldPatient === true)
+  return (
+    <>
+      {mine.length > 0 && (
+        <p>
+          <strong>{accessionsText(mine)} の結果への対応を、担当が対応済みにできるようになります。</strong>
+          この患者の検体でなければ、記録の前に［やめる］で閉じ、その結果を開いて［結び付けを確かめる］から取り消してください。
+        </p>
+      )}
+      {told.length > 0 && <p>{accessionsText(told)} の結果は、患者に伝えた記録があります。伝え直しが要るかを判断してから記録してください。</p>}
+      {both.length > 0 && <p>記録すると、{accessionsText(both)} の対応済みの対応は、担当の一覧の先頭に出なくなります。</p>}
+    </>
+  )
+}
+
 /** 結び付けの取消の知らせを確かめたと記録する窓（13.7。重い操作。最初のフォーカスは［やめる］。見本 lab-notice-confirm.html）。 */
 function UnlinkAckDialog({ notice, busy, onCancel, onSend }: { notice: UnlinkNotice; busy: boolean; onCancel: () => void; onSend: (requestId: string) => Promise<string | null> }) {
   const cancelRef = useRef<HTMLButtonElement>(null)
   // 窓を開いたときに作り、送り直しでは同じものを使う（6.7 の既読は同じ requestId なら同じ結果）。
   const requestId = useRef(crypto.randomUUID())
   const [error, setError] = useState<string | null>(null)
+  // 記録で何が変わるかを読めていなければ、記録させない（担当の止めを外す記録だと知らせないまま、記録させない）
+  const readable = notice.remaining.every((x) => x.concernsMe !== null && x.toldPatient !== null)
   return (
     <Dialog title="結び付けの取消の知らせを確かめたと記録する" onCancel={busy ? undefined : onCancel} initialFocus={cancelRef}>
       <DialogPatient
@@ -636,7 +669,11 @@ function UnlinkAckDialog({ notice, busy, onCancel, onSend }: { notice: UnlinkNot
           </span>
         </div>
       </DialogBody>
-      <p>記録すると、この知らせは消え、元に戻せません。{toldText(notice, remainingText)}訂正の連絡が要るかを判断してから記録してください。</p>
+      <div className={styles.effects}>
+        <p>記録すると、この知らせは消え、元に戻せません。</p>
+        <AckEffects remaining={notice.remaining} readable={readable} />
+        <p>{toldText(notice, remainingText)}訂正の連絡が要るかを判断してから記録してください。</p>
+      </div>
       {error !== null && <Notice kind="error">{error}</Notice>}
       <DialogActions
         cancel={
@@ -649,6 +686,7 @@ function UnlinkAckDialog({ notice, busy, onCancel, onSend }: { notice: UnlinkNot
             variant="heavy"
             busy={busy}
             busyText="記録しています…"
+            disabled={!readable}
             onClick={() => {
               setError(null)
               void onSend(requestId.current).then(setError)

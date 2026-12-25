@@ -9,10 +9,12 @@ import { Button, Notice, Panel, StateLabel, Table, ZeroLook, formatDate, formatD
 import { ackBlocked, getFollowUpDetail, type FollowUpAction, type FollowUpDetail, type UnlinkAckedBy } from './api'
 import type { AttemptDraft } from './attemptDraft'
 import { AttemptForm } from './AttemptForm'
+import { DoubtNotice } from './DoubtNotice'
 import styles from './LabFollowUpDetail.module.css'
 import { CompleteDialog, CorrectionDialog, RetractDialog, UnlinkNoticeDialog, type DialogHost } from './LabFollowUpDialogs'
 import { isStale, refusalText } from './refusal'
 import { unknownText, useSender, type SendResult } from './sending'
+import { awaitsPhysician, cannotCompleteText } from './specimenDoubt'
 import { alreadyAckedText, followUpStateKind, followUpStateText, lostNoteText, METHOD_TEXT, RESULT_TEXT } from './state'
 import { WithdrawDialog, type WithdrawOutcome } from './WithdrawDialog'
 
@@ -41,7 +43,7 @@ type DialogKind = { kind: 'complete' } | { kind: 'correction' } | { kind: 'unlin
 function stillApplies(d: DialogKind, x: FollowUpDetail): boolean {
   switch (d.kind) {
     case 'complete':
-      return isOpen(x) && x.correctionMark === null && (x.reportReviewState === null || x.reportReviewState === 'reviewed') && (x.blockedCorrection === null || (!x.blockedCorrection.identitySuspect && x.blockedCorrection.acknowledged))
+      return isOpen(x) && !awaitsPhysician(x.specimenDoubt) && x.correctionMark === null && (x.reportReviewState === null || x.reportReviewState === 'reviewed') && (x.blockedCorrection === null || (!x.blockedCorrection.identitySuspect && x.blockedCorrection.acknowledged))
     case 'correction':
       return x.correctionMark !== null && !x.correctionValuesWithheld
     case 'unlink':
@@ -52,6 +54,9 @@ function stillApplies(d: DialogKind, x: FollowUpDetail): boolean {
       return x.actions.some((a) => a.actionId === d.actionId && a.retraction === null)
   }
 }
+
+/** 詳細の読みの答え。mine が偽なら、後から頼んだ読みに追い越された（答えは使わない）。 */
+type Fetched = { mine: boolean; detail: FollowUpDetail | null; forbidden: boolean }
 
 /** 操作の後のフォーカスの行き先。要素は、押したボタン。 */
 type FocusTo = 'back' | 'keep' | HTMLElement
@@ -84,6 +89,8 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
   const setMessage = (m: Message | null) => setMessageFor(m === null ? null : { ...m, target })
   const [dialog, setDialog] = useState<{ d: DialogKind; n: number } | null>(null)
   const dialogCount = useRef(0)
+  /** 同じ検体の取消の注意の［読み直す］。 */
+  const [reread, setReread] = useState<'idle' | 'reading' | 'failed'>('idle')
   const canRespond = session.permissions.includes('lab_result.respond')
   const canConfirm = session.permissions.includes('lab_result.confirm')
   const blockedSender = useSender<string, null>((requestId, rejectionId) => ackBlocked(followUpId, patient.patientId, requestId, rejectionId))
@@ -111,6 +118,8 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
   const backRef = useRef<HTMLButtonElement>(null)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const wantsBack = useRef(false)
+  /** 注意の［読み直す］の後：押したボタンが注意ごと消えたら、一覧に戻るボタンでなく画面の見出しに移す（変わった内容を上から読ませる。13.8）。 */
+  const wantsTitle = useRef(false)
   const pressedRef = useRef<HTMLElement | null>(null)
   const [focusAsk, setFocusAsk] = useState(0)
   const askFocus = (to: FocusTo) => {
@@ -126,13 +135,15 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
     const sending = stays && (pressed as HTMLButtonElement).disabled
     if (!wantsBack.current && lost && stays) {
       if (!sending) pressed.focus()
-    } else if (wantsBack.current || lost) (backRef.current ?? titleRef.current)?.focus()
+    } else if (wantsBack.current || lost) (wantsTitle.current && !wantsBack.current ? titleRef.current : (backRef.current ?? titleRef.current))?.focus()
     wantsBack.current = false
+    wantsTitle.current = false
     pressedRef.current = null
   }, [focusAsk])
 
   /** 詳細を読む。応答の患者・指示が開いているものと違えば null（FS-1）。後から頼んだ読みがあれば、前の応答は捨てる（FS-2）。 */
-  const fetchDetail = useCallback(async (): Promise<{ mine: boolean; detail: FollowUpDetail | null; forbidden: boolean }> => {
+  const latest = useRef<Promise<Fetched> | null>(null)
+  const readOnce = useCallback(async (): Promise<Fetched> => {
     const mine = ++round.current
     const r = await getFollowUpDetail(patient.patientId, followUpId, accessReason).catch(() => null)
     if (mine !== round.current) return { mine: false, detail: null, forbidden: false }
@@ -140,6 +151,7 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
     if (r.value.patientId !== patient.patientId || r.value.followUpId !== followUpId) return { mine: true, detail: null, forbidden: false }
     return { mine: true, detail: r.value, forbidden: false }
   }, [patient.patientId, followUpId, accessReason])
+  const fetchDetail = useCallback(() => (latest.current = readOnce()), [readOnce])
 
   const read = useCallback(async () => {
     setLoad({ kind: 'loading' })
@@ -148,12 +160,38 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
     setLoad(got.detail === null ? { kind: 'failed', forbidden: got.forbidden } : { kind: 'ok', detail: got.detail })
   }, [fetchDetail])
 
-  /** 画面を出したまま読み直す（読み込み中に切り替えず、窓・書式の入力を残す）。読めなければ今の内容を残し、null を返す。 */
+  /**
+   * 画面を出したまま読み直す（読み込み中に切り替えず、窓・書式の入力を残す）。読めなければ今の内容を残し、null を返す。
+   * 後から頼んだ読みに追い越されたら、失敗とせず、その読みの答えを待って返す（［読み直す］と、記録の後の読み直しが重なるとき。PR #1090 の画面 U5）。
+   */
   const refresh = useCallback(async (): Promise<FollowUpDetail | null> => {
-    const got = await fetchDetail()
-    if (got.mine && got.detail !== null) setLoad({ kind: 'ok', detail: got.detail })
+    let asked = fetchDetail()
+    let got = await asked
+    while (!got.mine && latest.current !== null && latest.current !== asked) {
+      asked = latest.current
+      got = await asked
+    }
+    if (got.mine && got.detail !== null) {
+      setLoad({ kind: 'ok', detail: got.detail })
+      setReread('idle')
+    }
     return got.detail
   }, [fetchDetail])
+
+  /** 同じ検体の取消の注意の［読み直す］：医師が記録したかを読む。連絡の試みの書きかけは残す。 */
+  const rereadDoubt = async (pressed: HTMLElement) => {
+    markSent(pressed)
+    setReread('reading')
+    const fresh = await refresh()
+    if (fresh === null) setReread('failed')
+    else {
+      // 「［読み直す］を押してください」と頼んでいた知らせは、読めたので消す（書式の知らせは、送り直しの案内なので残す）
+      setMessageFor((m) => (m !== null && m.near !== 'form' && m.text.includes('［読み直す］') ? null : m))
+      onChanged?.()
+    }
+    wantsTitle.current = true
+    askFocus(pressed)
+  }
 
   useEffect(() => {
     const gen = round
@@ -200,7 +238,7 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
         </span>
       </Notice>
     )
-  const reread = <Button onClick={() => void read()}>読み直す</Button>
+  const readAgain = <Button onClick={() => void read()}>読み直す</Button>
 
   if (load.kind === 'loading')
     return (
@@ -218,7 +256,7 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
           {load.forbidden ? 'この画面を使う権限がありません。必要なら管理者に頼んでください。' : '結果への対応を読み込めませんでした。通信を確かめて、読み直してください。'}
         </Notice>
         <div className={styles.row}>
-          {!load.forbidden && reread}
+          {!load.forbidden && readAgain}
           {back}
         </div>
       </ZeroLook>
@@ -235,6 +273,7 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
   // 押せない理由（13.6。当てはまるものすべて）
   const reasons: string[] = []
   if (blocked?.identitySuspect === true) reasons.push('検体の取り違えの疑いが消えるまで、対応済みにできません。')
+  if (awaitsPhysician(f.specimenDoubt)) reasons.push(cannotCompleteText)
   if (reviewPending) reasons.push('医師が訂正後の値を確認し直すまで、対応済みにできません。')
   if (f.correctionMark !== null) reasons.push(f.correctionValuesWithheld ? '看護師か医師が訂正後の値を見たと記録するまで、対応済みにできません。' : '先に［訂正後の値を見たと記録する］を押してください。')
   if (blocked !== null && !blocked.identitySuspect && !blocked.acknowledged) reasons.push('先に［見たと記録する］を押してください。')
@@ -354,7 +393,7 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
           )}
           {back}
         </div>
-        {message !== null && !nearForm && topMessage(message.text.includes('［読み直す］') ? reread : undefined)}
+        {message !== null && !nearForm && topMessage(message.text.includes('［読み直す］') ? readAgain : undefined)}
         <div className={styles.columns}>
           <div className={styles.column}>
             <div className={styles.notices}>
@@ -378,6 +417,8 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
                   <Notice kind="warning">検体の取り違えの疑いがあります。この結果を伝えないでください。医師に確かめてください。{closedText !== null && !open && closedText}{blocked.acknowledged && '（見たと記録済み）'}{ackBlockedButton}</Notice>
                 </div>
               )}
+              {f.specimenDoubt !== null && <DoubtNotice followUp={f} doubt={f.specimenDoubt} physician={canConfirm} rereading={reread === 'reading'} onReread={(pressed) => void rereadDoubt(pressed)} />}
+              {awaitsPhysician(f.specimenDoubt) && reread === 'failed' && <Notice kind="error">最新の内容を読み込めませんでした。通信を確かめて、もう一度［読み直す］を押してください。</Notice>}
               {blocked !== null && !blocked.identitySuspect && (
                 <Notice kind="warning">
                   {closedText !== null ? '伝えた後に、取り込めていない訂正が分かりました。' : '検査会社の訂正が届きましたが、取り込めていません。'}
