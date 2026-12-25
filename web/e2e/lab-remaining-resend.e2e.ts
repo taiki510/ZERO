@@ -45,7 +45,10 @@ const letters = 'アイウエオカキクケコサシスセソタチツテトナ
 const article = (page: Page, day: string) => page.getByRole('article', { name: `検査結果 採取 ${slash(day)}` })
 const focusKept = async (page: Page) => expect(await page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body), 'フォーカスがページの外（body）に落ちた').toBe(true)
 
-// ---- 見えているか（lab-matching.e2e.ts と同じ判定。文字の全部の行が、画面とスクロールする区画の中に入り、上に何も重なっていない） ----
+// ---- 見えているか（文字の全部の行が、画面とスクロールする区画の中に入り、上に何も重なっていない） ----
+// lab-matching.e2e.ts の判定と違うのは、固定（position: fixed）の窓の扱いだけ。固定の要素は、DOM の上の区画の overflow では切り取られず、画面で切り取られる。
+// 窓を描く場所がスクロールする区画の中（LX・LP）でも、その区画の枠では測らない。窓そのものと窓の中の区画の枠では、今までどおり測る。
+// 祖先に固定の基準を変える指定（transform など）が付いたら、本物のブラウザと同じく、その祖先から上の枠でまた測る。
 
 async function hiddenBecause(target: Locator): Promise<string | null> {
   return target.evaluate((el) => {
@@ -54,8 +57,15 @@ async function hiddenBecause(target: Locator): Promise<string | null> {
     const boxes = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0)
     if (boxes.length === 0 || el instanceof HTMLButtonElement) boxes.push(el.getBoundingClientRect())
     const clip = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+    const holdsFixed = (s: CSSStyleDeclaration) =>
+      [s.transform, s.translate, s.rotate, s.scale, s.perspective, s.filter, s.backdropFilter].some((v) => v !== 'none') ||
+      /layout|paint|strict|content/.test(s.contain) ||
+      /transform|translate|rotate|scale|perspective|filter|contain/.test(s.willChange)
+    let outOfAncestors = false
     for (let n: Element | null = el; n !== null && n !== document.documentElement; n = n.parentElement) {
       const style = getComputedStyle(n)
+      if (outOfAncestors && !holdsFixed(style)) continue
+      outOfAncestors = style.position === 'fixed'
       if (n === el || (style.overflowX === 'visible' && style.overflowY === 'visible')) continue
       const r = n.getBoundingClientRect()
       if (style.overflowX !== 'visible') {
