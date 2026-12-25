@@ -92,7 +92,7 @@ scripts/dev-app.sh browse .dev-app/tasks/check.ts      # Write で手順のフ�
 - 流す：`scripts/dev-app.sh e2e`（引数は `playwright test` に渡る。例：`scripts/dev-app.sh e2e --grep NFR-012`）。CI では `ci.yml` の「画面の通し試験」で毎回流れる。`scripts/verify.sh --full` でも流れる。
 - 架空の利用者は試験の間で共有する。ほかの試験が使った利用者の状態（ロック、パスワードの変更など）を前提にしない。失敗が続く操作は、利用者がロックされるので試験にしない。
 - 型検査と lint は `npm run check` に入っている（`web/tsconfig.e2e.json`）。vitest の試験（`*.test.tsx`）とは別に流れる。
-- 失敗したときの画面と記録は、出た場所の `test-results/` にある（画面は Read で見る）。CI では、失敗したときだけ成果物 `e2e-results` に残る。
+- 失敗したときの画面と記録は、出た場所の `test-results/` にある（画面は Read で見る）。CI では、失敗したときだけ成果物 `e2e-results-<組>` に残る。
 
 ## 撮影集（見本とアプリの主な流れを、決まった大きさで撮ってまとめる）
 
