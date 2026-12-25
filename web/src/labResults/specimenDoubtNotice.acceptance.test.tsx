@@ -54,8 +54,8 @@ async function show(rows: Json[]) {
 }
 
 const TOLD = '患者に伝えた記録があります。'
-const NOT_MINE = 'この報告への対応は、あなたの記録では変わりません。'
-const HOLD = 'まだ判断できないときは、記録せずに残してください。残している間、担当は対応済みにできません。'
+const NOT_MINE = 'この報告への対応は、今は、あなたの記録では変わりません。'
+const HOLD = 'まだ判断できないときは、記録せずに残してください。担当が対応済みにできないのは、この結果に関わる医師の誰かが記録するまでです。ほかの医師が記録すると、あなたが残していても、対応済みにできるようになります。'
 const LAST = '記録すると、この知らせは消え、元に戻せません。'
 const OPENS = (who: string) => `${who} の結果への対応を、担当が対応済みにできるようになります。`
 const UNDO = 'この患者の検体でなければ、記録の前に［やめる］で閉じ、その結果を開いて［結び付けを確かめる］から取り消してください。'
@@ -101,8 +101,8 @@ describe('FS-12・HZ-572 医師の知らせと、確かめたと記録する窓�
     expect(at).toEqual([...at].sort((a, b) => a - b))
     // 当てはまらない文は、どの受付番号でも出さない
     expect([outside.includes('担当が対応済みにできるようになります'), outside.includes(squeeze(TOLD)), outside.includes('担当の一覧の先頭に出なくなります')]).toEqual([who.opens !== null, who.retell !== null, who.leaves !== null])
-    // 取り下げを案内せず、記録がないことを「伝えていません」と言い切らない
-    expect(squeeze(el.textContent) + squeeze(dialog.textContent)).not.toMatch(/取り下げ|伝えていません/)
+    // 取り下げを案内せず、記録がないことを「伝えていません」と言い切らない。止めは関わる医師の1人の記録で外れるので、「残している間」は止まるとも書かない（PR #1204 のコード M1・画面 U1）
+    expect(squeeze(el.textContent) + squeeze(dialog.textContent)).not.toMatch(/取り下げ|伝えていません|残している間/)
     expect(record.disabled).toBe(false)
     expect(posts).toEqual([])
   })
