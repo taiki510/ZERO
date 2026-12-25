@@ -50,7 +50,7 @@ public abstract class Issue1169SpecimenDoubtTestBase : Issue1145RemainingResendT
     /// <summary>A と同じ検体と見なされない報告（採取日も指示も違う）を取り込む。既定の A は O1・診療日の採取。</summary>
     protected Task<string> ImportUnrelatedAsync(RlCtx x, string accession = "SPU-9001", int day = 3) => ImportOneAsync(x, accession, Row1(x, accession, orderRef: x.O1b, day: day));
 
-    protected async Task AckAsync(RlCtx x, Browser doctor, string reportId, int linkNo = 1) => AssertSuccess(await UnlinkAckAsync(doctor, reportId, linkNo, x.P1));
+    protected static async Task AckAsync(RlCtx x, Browser doctor, string reportId, int linkNo = 1) => AssertSuccess(await UnlinkAckAsync(doctor, reportId, linkNo, x.P1));
 
     // ---------- 疑いの読み ----------
 
