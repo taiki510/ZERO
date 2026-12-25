@@ -2728,10 +2728,12 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
   - 知らせを見た職員・医師が動かなければ、X は残る。照合できなかった一覧の A の行には、残りがあることは出ない（開けば出る）。
   - 採り直した正しい検体にも印が出て、正しいと分かっても消す操作がない。印が見慣れて読まれなくなりうる。
   - X を確認した医師が使っていない医師なら、知らせは読まれない（ほかの医師には X の印で伝わる）。
-  - 対応の担当の一覧・記録への引用・文書には、この印が出ない。対応の担当が、疑いを知らないまま患者に連絡しうる（#1169。HZ-572）。
+  - 記録への引用・文書には、この印が出ない。対応の担当の一覧・詳細には、下の #1169 の注意が出る。
   - 採取日と指示の両方が変わった送り直しと、二重の登録は当たらない。手で選んだ指示は条件に使わないので、向きによって当たらないことがある。
   - A が誤って同じ患者に結び付け直されると、X の印は全画面で消え、管理栄養士には何も出ない。医師・看護師には、X の報告に「その後、この患者に結び付け直されています」つきで残る。
   - A と X が同じ指示に結び付いていると、A を取り消しても指示は「結果あり」のまま（HZ-501・HZ-525）。
+- 対策（対応の指示が付いた X が P の検体でないとき。#1169。`lab-result-followups.md` 6.6b の5・13.17）：P の検体でないときの操作は、X の結び付けの取り消しだけ。指示の取り下げは、その代わりにならない（X は P の結果として残り、P に伝えた後でも訂正の連絡の判断が求められない）。詳細（LF2）の医師への注意と、確かめたと記録する窓は、結び付けの取り消しを案内し、窓と知らせは取り下げを案内しない。取り下げの窓は、取り下げても結果は P に残ることを先に書く。まだ判断できないときは、記録も取り下げもせずに残す。
+- 確かめている試験（#1169。試験の名前と印は HZ-572）：画面 `web/src/labFollowUps/specimenDoubt.acceptance.test.tsx` の「FS-9・HZ-572 医師に出す注意（3.2）」、`web/src/labResults/specimenDoubtNotice.acceptance.test.tsx` の「FS-12・HZ-572 医師の知らせと、確かめたと記録する窓…」（窓と知らせに「取り下げ」が出ない）、`web/src/labFollowUps/specimenDoubt.test.tsx` の「FS-14・HZ-572 指示を取り下げる窓…」。API `LF24_a_withdrawn_instruction_leaves_the_open_list_silently_and_only_undoing_the_resend_tells_that_the_patient_was_contacted`。
 - まだ確かめていないこと（#1145）：注意が2つ並んだとき（取り込めていない訂正と前の取消）の読みやすさ、白黒での見分けは、画面の確認で見る。診察画面（LX）で医師が閉じた「取消の理由と、次にすることを読む」を開かないまま確認へ進む場合は、確認する窓の囲みで読む形にしたが、読まれるかは確かめられない。
 - 確かめている試験（文書の作成・確定・書き出し。#550 の A・B、`tests/Zero.Api.Tests/Documents/Issue550<略号>Tests.cs`）：SourceMark `DOC17_HZ589_the_notice_of_a_cancelled_link_names_the_documents_that_still_carry_the_value_and_only_those`／ReviewFix `DOC17_HZ589_cancelling_the_link_made_again_to_the_same_patient_also_names_the_documents_filled_under_the_first_link`・`DOC17_HZ589_a_report_moved_between_patients_names_only_the_documents_of_the_patient_whose_link_was_cancelled`。
 - まだ確かめていないこと：
@@ -2840,6 +2842,10 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：取消をした報告は前の患者の表・時系列から消えているので判断の入口がなくなり、別の人の検査値を本人の値として伝えたままになる。
 - 対策：取消の知らせの記録だけ確かめの窓を出し、前の患者の識別と「元に戻せません」を出し、最初のフォーカスは［やめる］。知らせを種類ごとにまとめる（13.7）。サーバーは、確認していない医師の既読を 403 にする（6.7）。
 - 確かめている試験：一覧受入 `LV9_unlinking_a_reviewed_report_removes_it_from_the_previous_patient_and_notifies_each_reviewer_until_acked_and_others_cannot_ack`（サーバーの側）。画面（LV-23 の 13.7 の部分。PR #916）：`web/src/labResults/labPending.test.tsx` の「知らせがあれば、どの範囲でも一覧の上に件数の1行を出し、［知らせを開く］で知らせの並びに移る」（種類ごとの小見出しで取消のまとまりが上、前の患者の組、訂正の連絡の判断を促す文）・「必須2：取り込めていない訂正は窓を出さずに送り、送る患者は知らせの患者。結び付けの取消は確かめの窓（最初のフォーカスは［やめる］）を出してから送る」（取り込めていない訂正は窓を出さない。取消は窓が出て、最初のフォーカスが［やめる］、窓に前の患者の患者ID と「元に戻せません」の文が出て、［記録する］を押すまで送らない。送る `patientId` は前の患者）・「取消の知らせの記録で通信が切れたら、窓の中に文を出し、送り直しは同じ requestId」・「UI-7-6：知らせを記録して知らせごと消えたら、フォーカスを残っている知らせの最初の操作へ、なければ見出しへ移す（body に落とさない）」（PR #916 の画面の確認の必須 M1）。
+- 害（同じ検体かもしれない別の報告が残るとき。#1169）：記録は、残っている報告への対応の完了の止めも外す。対応済みの指示は、担当の一覧の先頭から消える。
+- 対策（#1169。`lab-result-followups.md` 13.17）：知らせと窓に、残っている報告ごとに、患者に伝えた記録があるかと、読んでいる医師の記録で変わるかを出し、窓のスクロールしない所に、記録すると担当が対応済みにできるようになること・伝え直しの判断・一覧の先頭から消えることを、当てはまる受付番号を名指しして書く。患者の検体でなければ、記録の前に閉じて結び付けを取り消すよう案内する。これらを決める項目が応答になければ記録させない。
+  - 誤って記録したときの戻し方（既読は元に戻せない）：残っている報告がこの患者の検体でなければ、その結び付けを取り消す。まだ判断できず、連絡も止めたいなら、開いている指示を取り下げ、この患者の検体と分かったら指示し直す（既読は残っているので、指示し直しても止まらない）。記録する前なら、記録も取り下げもせずに残せば、残っている報告に関わる医師（確認したか、対応を指示した医師）の誰かが記録するまでは、対応済みにできないまま止まる。関わる医師が2人以上いるときは、ほかの1人が記録すると、自分が残していても止めは外れ、自分の知らせは残る。知らせには、このことを書く（「残している間は止まる」と読ませない）。対応済みの指示を担当の一覧に戻す方法はない（HZ-572 の「残る危険（#1169）」）。
+- 確かめている試験（#1169。画面と通しの名前の印は HZ-572）：`web/src/labResults/specimenDoubtNotice.acceptance.test.tsx` の「FS-12・HZ-572 …」、`web/src/labResults/sameSpecimen.test.tsx` の「HZ-528・LI-V24：医師への取消の知らせと、確かめたと記録する窓（LP）」（自分が関わる報告の有無で、止めが外れる文が出る・出ない）と、その中の「HZ-546・HZ-572：自分が残していても、ほかの関わる医師が記録すれば担当が対応済みにできることを書き…」（知らせの文。関わる医師の1人の記録で外れることは API の `LF22_only_a_doctor_involved_in_the_resend_releases_the_completion`）、通し `web/e2e/lab-remaining-resend.e2e.ts` の「HZ-572・LI-V22（#1169…）」、API `LF28_*`（知らせの2つの項目と、外れる・外れないの一致）。
 - まだ確かめていないこと：窓で Enter を押すと記録されずに閉じること、［記録する］の二度押しで1回だけ記録されることは、試験でなく PR #916 の画面の確認・動作確認で手で見た。記録した取消の知らせを後から読み直す表示はない（置くなら 7.3 を広げるので architect の確かめが要る）。取消の知らせに取り消した職員の職種は出ない（7.3 に項目がない。PR #916 の臨床安全の推奨 R4、見送り）。窓の患者の帯の札は「対象の患者」で、下の文で前の患者だと補っている（札を「前の患者」にするのは、PR #916 の画面の確認の推奨 R4。関連する次の変更で）。
 
 ### HZ-547 検査会社が緊急の印を付けなかった危険な値が、範囲外のほかの値と同じ見た目で埋もれる
@@ -3063,7 +3069,40 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験：`LF7_*`・`LF8_*`（`Issue536FollowUpUnlinkAndPatientAcceptanceTests`。`LF8_relinking_to_P2_…` は、P1 の側の指示に印・値・確認の状態が出ないことに加えて、結び付け直した先（P2）の報告の確認の状態が「未確認」（`pending`）で、訂正の事実が `correctionState = corrected` で出ることを確かめる。テスト担当が 9f655bf5 で期待を確認メモ 5.4 に合わせた）、`LF17_*`。書き出し→取り込みの後の守りは出入（#949）`FollowUps_Database_AfterImportTheAppendOnlyAndStateTriggersStillRefuseInTheTarget`・`FollowUps_Import_RefusesRowsThatBreakTheStateTransitionsOfAnInstruction`。
 - 確かめている試験（LF1。#950）：対応一覧画面「REQ-602-5・HZ-572 取消の知らせの範囲」「REQ-602-5・HZ-572 取消の知らせの確かめの窓」の各試験（「HZ-572 同じ患者に「伝えていた」と「中止になった」の2件があるとき…「中止になった」方の窓と送り先はその指示で、「伝えていた」知らせは残る」を含む）、対応一覧API `R6_reading_the_list_records_one_list_view_and_one_patient_view_per_former_patient_in_the_notices_and_the_count_records_none`、対応一覧SQL（記録した時点の職種、種 951）、対応一覧通し V-13・K-11、対応一覧実装「HZ-572 一覧の上の知らせの1行は、どの範囲でも、範囲の［知らせ（N件）］・開いた先と同じ知らせを数える」の各試験（医師の「自分が指示した」の範囲の「自分が指示した看護師の担当の知らせだけがあるとき、1行を出さない…」と「別の医師が指示した医師の担当の知らせがあるとき…1行を同じ件数で出し…」、「UI-6-10 件数だけを読めないとき…」を含む）、「記録の結果の伝え方」（「最初の送信が失敗した後の送り直しが 200 のとき…」「送信中と送り直しの間は、メモを変えられない…」を含む）、「失敗の後に［やめる］で窓を閉じ、読み直しで知らせが消えたときのフォーカス」、対応一覧SQL `Resending_an_unlink_ack_says_whose_record_remains_so_another_nurses_record_is_not_reported_as_mine`（送り直しで、残っている記録が誰のものかを返し、別の看護師のメモだけが残る）。
 - まだ確かめていないこと：対応の指示を介さずに結果を伝えた職員には知らせが届かない（HZ-528 の「まだ確かめていないこと」）。
-- 残る危険（#1145）：取り消した報告と同じ検体かもしれない別の報告が残っているとき、その報告への対応の指示は中止にならず、対応の担当の一覧・詳細には取り違えの疑いが出ない。担当が疑いを知らないまま患者に連絡しうる（指示した医師には取消の知らせが出る。対応の側への出し方は #1169）。
+- 起こりうること（同じ検体かもしれない別の報告の取消。#1169）：報告 A と、同じ検体の送り直し X が同じ患者に結び付き、X に対応の指示がある。A が「この患者の検体ではない」と取り消されても、X の指示は中止にならない。対応の担当（医事職員は検査結果の画面を読めない）が疑いを知らないまま、別人の値かもしれない結果で患者に連絡する。伝えて閉じた後の取消では、伝え直しの判断が漏れる。
+- 対策（#1169。`lab-result-followups.md` 6.6b）：当たるかは #1133・#1145 と同じ1か所の条件（`LabResultMatching.SameSpecimen`）で決め、表に残さず読むたびに求める。
+  - 注意：対応の一覧・詳細・患者ごとの指示の並び・結果の表の「対応」の欄・確認し直す窓の表に出す。担当に返すのは `specimenDoubt: { confirmedByPhysician }` だけで、A の値・理由・職員・ほかの患者のことは返さない。項目のない応答は「読み込めませんでした」にし、疑いなしと出さない。
+  - 完了の止め：X のこの結び付けを確認したか対応を指示した医師が、A の取消の知らせを確かめたと記録するまで、対応済み・受診時の説明・「いま説明した」を 409 `lab-followup-specimen-doubt` にする。当たる取消が複数なら全部の記録が要る。A を同じ患者に結び付け直しただけでは外れない。連絡の試み・誤記の印・取り下げは止めない。
+  - 伝えた後：確かめ待ちの間は、完了した指示も開いている一覧の先頭に戻し、件数（`specimenDoubtCount`）に数える。
+  - 医師が記録した後も注意は残す（A が同じ患者に結び付け直されていれば消える）。
+  - 知らせが出ない医師しかいないとき：指示した医師に頼むか、別の医師が指示し直すと、その医師にも知らせが出て外せる。
+- 確かめている試験（#1169。API。`tests/Zero.Api.Tests/Orders/Issue1169SpecimenDoubt{Acceptance,Information,Order}Tests.cs`・`Issue1169ImplementationTests.cs`）：
+  - 注意と並び・件数：`LF20_undoing_the_other_report_marks_the_nurses_and_the_clerks_instructions_everywhere_and_puts_them_first`・`LF20_a_limited_list_still_counts_every_doubt_and_keeps_the_oldest_doubt_first`。当たらない取消では変わらない：`LF21_unrelated_undos_change_neither_the_mark_nor_the_order_nor_the_counts_and_the_completion_goes_through`。
+  - 完了の止めと外し方：`LF22_until_a_physician_confirms_no_role_can_complete_but_attempts_retractions_withdrawals_and_instructions_go_through`・`LF22_explaining_right_now_is_refused_without_leaving_an_instruction_and_the_same_instruction_goes_through_without_it`・`LF22_only_a_doctor_involved_in_the_resend_releases_the_completion`・`LF22_when_two_matching_reports_are_undone_both_have_to_be_confirmed`・`LF22_a_confirmation_made_before_the_resend_arrived_counts_once_that_doctor_is_involved_in_the_resend`、実装 `Resending_a_recorded_completion_after_the_undo_returns_the_same_result_while_a_new_completion_is_refused`・`Resending_a_recorded_explained_right_now_instruction_after_the_undo_returns_the_same_result_while_a_new_one_is_refused`。
+  - 結び付け直し：`LF23_linking_the_undone_report_back_does_not_clear_the_doubt_until_the_doctor_confirms`・`LF23_after_the_confirmation_linking_back_clears_the_mark_and_another_undo_of_the_same_report_brings_the_stop_back`・`LF23_linking_the_undone_report_to_another_patient_keeps_the_mark_after_the_confirmation`・`LF23_another_matching_undo_after_the_confirmation_brings_the_doubt_and_the_stop_back`。
+  - 伝えた後・取り下げ・X の取消：`LF24_an_undo_after_the_completion_brings_the_instruction_back_first_until_a_doctor_confirms`・`LF24_marking_the_completion_as_a_mistake_reopens_it_with_the_doubt_and_the_stop`・`LF24_a_withdrawn_instruction_leaves_the_open_list_silently_and_only_undoing_the_resend_tells_that_the_patient_was_contacted`・`LF24_undoing_the_resend_itself_replaces_the_doubt_with_the_undo_notice`。
+  - 返す情報：`LF25_the_undo_adds_nothing_but_the_doubt_and_its_count_and_never_tells_about_the_undone_report_or_the_other_patient`。
+  - 同時と順番：`LF26_when_the_undo_meets_the_completion_it_ends_either_not_completed_or_completed_and_listed_with_the_doubt`・`LF26_in_any_order_the_doubts_the_list_the_count_and_the_stop_agree_and_some_doctor_can_always_release_it`（種 1169・11691・116911）。
+  - 書き出しと取り込み：`LF27_unconfirmed_and_confirmed_doubts_and_one_raised_after_the_completion_survive_export_and_import_with_the_same_stop`（`Issue1169SpecimenDoubtExportTests`）。
+  - 医師の知らせの項目と外せる道：`LF28_concerns_me_is_true_for_the_reviewer_and_the_instructor_of_the_resend_false_for_the_undone_reports_reviewer_and_predicts_the_release`・`LF28_a_doctor_who_reviewed_only_the_previous_link_of_the_resend_is_not_concerned_and_does_not_release_it`・`LF28_told_patient_says_whether_any_instruction_of_the_resend_has_a_live_record_of_telling_the_patient`・`FS13_when_the_involved_doctor_is_away_another_doctor_who_instructs_on_the_resend_gets_the_notice_and_releases_the_stop`（開いている指示・対応済みの指示）。
+- 確かめている試験（#1169。画面。偽のサーバー）：
+  - `web/src/labFollowUps/lf1List.acceptance.test.tsx` の「FS-9・HZ-572 一覧の「確かめ」の列…」（FS-11 の一覧を含む）。
+  - `web/src/labFollowUps/patientSide.acceptance.test.tsx` の「FS-9・FS-10・HZ-572 診察画面・検査結果の画面の「対応」の欄（#1169）」（FS-11 の結果の表を含む）。
+  - `web/src/labFollowUps/specimenDoubt.acceptance.test.tsx` の「FS-9・HZ-572 担当…」「FS-9・HZ-572 医師に出す注意」「FS-9 疑いのない指示では…」「FS-10・HZ-572 ［対応済みにする］を押せない理由と、409」「FS-10・HZ-572 確かめ待ちの注意の［読み直す］」「FS-11・HZ-572 詳細の応答に…」。
+  - `web/src/labResults/specimenDoubtNotice.acceptance.test.tsx` の「FS-12・HZ-572 医師の知らせと、確かめたと記録する窓…」。
+  - `web/src/labFollowUps/specimenDoubt.test.tsx` の「FS-14・HZ-572 指示を取り下げる窓…」「HZ-572・HZ-573 確認し直す窓の「この報告への対応」の表の印」「FS-11・HZ-572 患者ごとの指示の並び（7.2）の応答」「UI-7-6・HZ-572 ［読み直す］が、記録の後の読み直しに追い越された」。
+- 確かめている試験（#1169。通し。本物のサーバー。一覧の見え方は応答の差し替えを含む）：`web/e2e/lab-specimen-doubt.e2e.ts` の「HZ-572・流れ…」「HZ-572・FS-13…」（開いている指示）、`web/e2e/lab-followups-reading.e2e.ts` の「V-12（診察中・同じ検体の取消を医師がまだ確かめていない…）」、`web/e2e/lab-remaining-resend.e2e.ts` の「HZ-572・LI-V22（#1169…）」、`web/e2e/lab-followups-list.e2e.ts` の V-10、`web/e2e/lab-followups-patient.e2e.ts` の V-11。
+- わざと壊す確かめ（#1169。PR #1204 の本文の表）：11通りを1つずつ壊し、どれも API の試験が落ちた。
+- 残る危険（#1169）：
+  - 連絡の試みは止めないので、注意を見落として伝えることはありうる。
+  - 医師が中身を確かめずに知らせを記録すると、完了の止めが外れる（注意は残る。HZ-546）。
+  - 採り直した正しい検体でも1度止まる。注意が見慣れて読まれなくなりうる。
+  - 条件が #1145 と同じなので、採取日とファイルの指示の両方が変わった送り直しと、二重の登録（別の患者 ID）には出ない。
+  - A が同じ患者に結び付け直されていて医師の既読もあると、担当には何も出なくなる。順番は問わず、既読の後に事情を知らない職員が結び付け直しても注意が消え、記録した医師にも伝わらない。
+  - 指示を取り下げると、疑いが残っていても担当の一覧に出ない（詳細と患者ごとの読みには出る）。つながった試みで患者に伝えていた場合も同じ。X の結び付けを取り消せば 6.7 の知らせが出る。
+  - 対応済みの指示は、医師が知らせを記録すると担当の一覧の先頭から消え、記録を打ち消さずに戻す操作はない（画面の設計の N2）。
+  - この仕組みを入れる前に付いた既読と、古い書き出しから取り込んだ既読も「医師が確かめた」と数える。その医師は、止めを外す記録だとは知らされていない。
+- まだ確かめていないこと（#1169。PR #1204 の本文）：患者に伝えた後で知らせが4つ重なった医師の詳細は測っていない（V-11 の状態に入っていない）。診察画面で取消の囲みのある報告が自動で開くと、囲みと先頭の値を見せる送り（LI-V19・V20）で「受診時に説明する結果」の件数の行が上へ隠れる（V-12 の通し試験はタブの名前の件数を照らす）。一覧は、カナが17字の患者が並ぶと 1366 の幅で表が横にはみ出し、「確かめ」の印の端が切れる（この PR より前からの作り）。
 - 対策（#1026）：詳細（LF2）に、取消の知らせを確かめた記録（誰が・いつ・メモ）を出す。LF2 の同じ窓も `ackedBy` を使い、先に別の記録があったときは「記録しました」と言わず、今回のメモが残っていないことを伝える。LF1 で「記録できたか分からない」まま閉じた知らせの控えは、指示の ID ごとに持ち、知らせの範囲を読めたときにだけ外して、消えていた知らせを患者ごとに伝える。#1026 より前は、(1) 窓を閉じた後の読み直しが失敗した、(2) 範囲を切り替えた、(3) 2件続けて分からなくなった、の順番で、知らせが黙って消えていた（PR #1047 のコード R5・臨床安全 R7・動作確認 R4）。
 - 確かめている試験（#1026）：患者側画面「LF2 の取消の知らせ」の節（確かめた記録が出る、`ackedBy` の4通り、訂正を見たと記録する間に結び付けが取り消されたときの知らせ）、「LF1 の「記録できたか分からない」知らせの控え」の節（上の (1)〜(3) を1つずつ）。
 - 残る危険（LF1 の「記録できたか分からない」知らせが黙って消える順番。#1026 のコードを読んで分かったもので、試験はない）：控えは一覧の画面の中にだけある。
@@ -3765,5 +3804,7 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-25：#1145 の実装の PR で、HZ-528 に、取り消した後に残る報告の知らせと、医師の画面（検査結果・確認済みの窓・検査結果の確認待ち・取消の知らせ・過去の記録）に出す前の取消の対策・確かめている試験・残る危険を書き、「実装がまだ」を外した。HZ-501・524・525・555・572 に、同じ PR の対策と試験を足した。略号に残送の試験を足した（書き手は analyst でなく開発担当）。
 - 2026-12-25：#1173 の実装の PR で、HZ-110 に、下書きを破棄した後に同じ画面で書き直した文が消える起こり方と、その対策・確かめている試験・残る危険を足した（書き手は analyst でなく開発担当）。同じ PR #1191 のレビュー（コード M1、臨床安全 S1・K1、セキュリティ M1・R1、動作確認 Q1）を受けて、HZ-187（確かめた下書きと違う下書きを破棄する）を足し、HZ-102 に、画面が消えた後に届いた応答の扱いを足した。
 - 2026-12-25：#1126（栄養指導の記録の画面）の実装の PR で、`nutrition-records.md` 15.15 の案 (i)〜(p) を HZ-701〜708 として足し、HZ-517 の対策（「取消（未確かめ）」を未読の一覧だけに出す）を札・参照のタブにも出すことに直し、HZ-518・530〜532 に画面の対策・試験・残る危険を足した。HZ-001・006・007・010・110・515・516・519・529 には、#1126 の画面と API の試験の名前を各行に書き分けた。テンプレートの呼び出し（HZ-104・172・175・176・177・530）に、栄養指導の下書きの対策と試験を足した。同じ PR（#1160）のレビューの必須（コード M1〜M3、臨床安全 S1〜S3、画面 U1・U2・U4）を受けて、HZ-104 に別のタブで先に確定・破棄されていた場面、HZ-110 に読み直しを待つ間の欄、HZ-519・531 に問診と一緒に残っているときの文、HZ-532 に左の「依頼」の段を足し、HZ-707 の試験の記述を直した。同じ PR の画面の確認の必須 U8・U9 を受けて、HZ-104 に版を切り替えたときの見出し、HZ-532 に「依頼なし」の注意が見える所まで送ることと帯の件数を足した。
+- 2026-12-25：#1169 の実装の PR #1204 で、`lab-result-followups.md` 15節に沿い、HZ-572 に同じ検体かもしれない別の報告の取消を担当が知らないまま連絡する経路・対策・試験・残る危険を、HZ-528 に取り下げでなく結び付けの取り消しを案内する対策を、HZ-546 に完了の止めが外れる害・窓の対策・戻し方を足し、対応の担当に疑いが出ないという #1145 の残る危険を直した。
+- 2026-12-25：#1169 の PR #1204 のレビュー（コード M1、画面 U1・R2、セキュリティ R1、臨床安全 R1・R2）の直しで、HZ-546 の「残せば対応済みにできないまま止まる」を、残っている報告に関わる医師の誰かが記録するまでに限り、ほかの医師の記録で外れることと、知らせの文の試験を足した。HZ-528 の「残る危険（#1145）」の途中に入っていた #1169 の対策と試験の2行を、残る危険の後へ移した（文は変えていない）。
 - 2026-12-25：#1086（処方箋の画面の通し試験の残り）で、HZ-146・560〜565 に通し（処方箋残り）の試験を `expect` が確かめた範囲で書き、「回した先がない」「#1086 に入っていない」の記述を直した。PR #1082 の R8 を再現し、HZ-561・562 に直っていない不具合として書いた（書き手はテスト担当）。
 - 2026-12-25：#561 の画面の実装の PR #1202 に合わせ、欄の旧い名前を「閉じた後も残っている患者」に替え、HZ-236・240・243・244・245・247 の「画面の設計が先」を画面の対策と試験の名前に置き換えた。HZ-219・220・225・231 に閉じる窓の対策と残る危険を、HZ-006・007・202・203・301 に試験の名前を足した。略号に #561 の画面などの8個を足した（書き手は analyst）。

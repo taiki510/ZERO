@@ -59,6 +59,7 @@ function row(i: number, over: Json = {}): Json {
     linkUnlinked: null,
     correctionMark: null,
     blockedCorrection: null,
+    specimenDoubt: null,
     reportReviewState: 'reviewed',
     contactedPatient: null,
     unlinkAcked: null,
@@ -79,8 +80,9 @@ const correctionMark = { correctionId: 'c950', importedAt: '2026-12-17T00:12:00+
 const unreached = { state: 'unreached', attemptCount: 2, lastAttempt: { occurredAt: '2026-12-17T07:20:00+00:00', method: 'phone', result: 'not_reached', recordedBy: nurseRef } }
 const longPatient = { name: '架空川原　美知恵莉子', nameKana: 'カクウガワ　ジュンイチロウ', hasSameKana: true }
 
-/** 13.12 の V-10 の「確かめる状態」：指示12件。先頭から、取り違えの疑い・印2つ（訂正と医師の確認待ち）・長い氏名とカナで同じ読みの印。サーバーの並び（印のあるものが先）。 */
+/** 13.12 の V-10 の「確かめる状態」：指示13件。先頭から、同じ検体かもしれない結果の取消の確かめ待ち（#1169）・取り違えの疑い・印2つ（訂正と医師の確認待ち）・長い氏名とカナで同じ読みの印。サーバーの並び（確かめ待ちがいちばん先、印のあるものが次）。 */
 const busyItems: Json[] = [
+  row(13, { specimenDoubt: { confirmedByPhysician: false } }),
   row(1, { ...unreached, blockedCorrection: { latestRejectedAt: '2026-12-17T02:00:00+00:00', reason: 'identity-changed', count: 1, rejectionId: 'j950', identitySuspect: true, acknowledged: false } }),
   row(2, { ...unreached, correctionMark, reportReviewState: 'pending-corrected' }),
   row(3, { ...unreached, ...longPatient }),
@@ -114,7 +116,7 @@ async function serveLists(page: Page): Promise<void> {
     if (route.request().method() !== 'GET') return route.fallback()
     const body = new URL(route.request().url()).pathname.endsWith('/count')
       ? { role: busyItems.length, instructed: 0, all: busyItems.length, correctionMarks: 1, blockedCorrections: 1, unlinkNotices: 1 }
-      : { totalCount: busyItems.length, correctionMarkCount: 1, blockedCorrectionCount: 1, unlinkNoticeCount: 1, items: busyItems, unlinkNotices: [longNotice] }
+      : { totalCount: busyItems.length, correctionMarkCount: 1, blockedCorrectionCount: 1, specimenDoubtCount: 1, unlinkNoticeCount: 1, items: busyItems, unlinkNotices: [longNotice] }
     return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   })
 }
@@ -177,18 +179,20 @@ async function takeScrollbarSpace(page: Page): Promise<void> {
 /** 行ごとに見えるはずの状態と印（文字）。 */
 const marksOf = (i: number): string[] =>
   i === 0
-    ? ['連絡がつかず残す', '取り込めていない訂正あり', '検体の取り違えの疑い']
+    ? ['対応待ち', '検体の確かめ待ち（医師）', '連絡の前に医師に確かめる']
     : i === 1
-      ? ['連絡がつかず残す', '結果が訂正された', '医師が訂正後の値をまだ確認していません']
+      ? ['連絡がつかず残す', '取り込めていない訂正あり', '検体の取り違えの疑い']
       : i === 2
-        ? ['連絡がつかず残す', '印なし']
-        : ['対応待ち', '印なし']
+        ? ['連絡がつかず残す', '結果が訂正された', '医師が訂正後の値をまだ確認していません']
+        : i === 3
+          ? ['連絡がつかず残す', '印なし']
+          : ['対応待ち', '印なし']
 
 for (const c of [
   { width: 1366, height: 768, rows: 4 },
   { width: 1366, height: 660, rows: 3 },
 ] as const) {
-  test(`V-10（見た目の読みやすさは画面の確認）：${c.width}×${c.height}・看護師・指示12件（取り違えの疑い・印2つ・氏名10字とカナ13字と同じ読みの印）・知らせ1件・縦のスクロールバーが出る日に、見出しの行、範囲、知らせの1行、選んだ行の帯の識別と［患者を開いて対応する］が全部見え、行が${c.rows}行以上入り、見えている行の状態と印の右端が切れない`, async ({ page }) => {
+  test(`V-10（見た目の読みやすさは画面の確認）：${c.width}×${c.height}・看護師・指示13件（検体の確かめ待ち（#1169）・取り違えの疑い・印2つ・氏名10字とカナ13字と同じ読みの印）・知らせ1件・縦のスクロールバーが出る日に、見出しの行と3種類の件数、範囲、知らせの1行、選んだ行の帯の識別と［患者を開いて対応する］が全部見え、行が${c.rows}行以上入り、見えている行の状態と印の右端が切れない`, async ({ page }) => {
     await page.setViewportSize({ width: c.width, height: c.height })
     await serveLists(page)
     await page.goto('/')
@@ -198,17 +202,18 @@ for (const c of [
     await expect(bodyRows).toHaveCount(busyItems.length)
     await takeScrollbarSpace(page)
     // 選ぶのは、帯の識別が最も長くなる行（氏名10字・カナ13字・同じ読みの印）
-    await bodyRows.nth(2).click()
+    await bodyRows.nth(3).click()
 
     const m = main(page)
     await expectWhole(m.getByRole('heading', { name: '対応待ち', level: 1 }), '見出し')
     await expectWhole(m.getByRole('button', { name: '一覧を読み直す' }), '［一覧を読み直す］')
     await expectWhole(m.getByText(/\d\d:\d\d 時点の内容/).last(), '時点')
     const range = m.getByRole('group', { name: '範囲' })
-    for (const name of ['看護師の対応待ち（12件）', '知らせ（1件）', '閉じたもの']) await expectWhole(range.getByRole('button', { name, exact: true }), `範囲「${name}」`)
+    for (const name of ['看護師の対応待ち（13件）', '知らせ（1件）', '閉じたもの']) await expectWhole(range.getByRole('button', { name, exact: true }), `範囲「${name}」`)
     // 見出しの行の件数（訂正・取り込めていない訂正）。「結果が訂正された」は行の印にもあるので、件数の付いた最も内側の要素で探す
     await expectWhole(m.getByText(/結果が訂正された\s*1件/).last(), '結果が訂正された の件数')
     await expectWhole(m.getByText(/取り込めていない訂正\s*1件/).last(), '取り込めていない訂正 の件数')
+    await expectWhole(m.getByText(/検体の確かめ待ち\s*1件/).last(), '検体の確かめ待ち の件数')
     await expectWhole(m.getByText(/確かめていない知らせが\s*1件あります/).last(), '知らせの1行')
     await expectWhole(m.getByRole('button', { name: '知らせを開く' }), '［知らせを開く］')
 
@@ -238,6 +243,13 @@ for (const c of [
         expect(right, `行 ${i + 1} の「${text}」の右端が、一覧の見える右端の外`).toBeLessThanOrEqual(area.right + 0.5)
       }
     }
+
+    // 確かめ待ちの行を選んだ帯：患者、印と次にすること、ボタン（#1169 の画面の設計 2節）
+    await bodyRows.nth(0).click()
+    await expectWhole(b.getByText('0095013').last(), '確かめ待ちの行の帯の患者ID')
+    await expectWhole(b.getByText('検体の確かめ待ち（医師）').last(), '帯の印')
+    await expectWhole(b.getByText('連絡の前に医師に確かめる').last(), '帯の次にすること')
+    await expectWhole(b.getByRole('button', { name: '患者を開いて対応する' }), '確かめ待ちの行の［患者を開いて対応する］')
   })
 
   test(`V-13（取消の知らせの窓だけ。ほかの3つの窓は #1026）：${c.width}×${c.height}・取消の時点の記録10件・理由400字・メモ500字でも、開いた直後・メモを入れた後・送信中・結果が分からない間に、患者の氏名・患者ID・生年月日と年齢・実行のボタン・［やめる］が全部見える`, async ({ page }) => {

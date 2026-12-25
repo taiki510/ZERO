@@ -29,7 +29,14 @@ internal static partial class LabResultsEndpoints
             };
 
     /// <summary>
-    /// 指示の中身（7.1）。結び付けが取り消された指示では、訂正の印・取り込めていない訂正の印・報告の確認の状態を null にする（6.6 の3・6.9）。
+    /// 同じ検体の疑い（6.6b の2）。返すのは、医師が確かめたかの真偽だけ（取り消された報告のこと・理由・確かめた医師・ほかの患者のことは返さない）。疑いがなければ null
+    /// （項目は必ず置く。画面は、項目のない応答を「疑いなし」と読まない）。
+    /// </summary>
+    private static object? DoubtJson(LabFollowUpDoubt doubt) =>
+        doubt == LabFollowUpDoubt.None ? null : new { confirmedByPhysician = doubt == LabFollowUpDoubt.Confirmed };
+
+    /// <summary>
+    /// 指示の中身（7.1）。結び付けが取り消された指示では、訂正の印・取り込めていない訂正の印・同じ検体の疑い・報告の確認の状態を null にする（6.6 の3・6.9）。
     /// 結果の値・値の ID は持たない（詳細の値の並べは <see cref="FollowUpDetailAsync"/> が足す）。
     /// </summary>
     private static Dictionary<string, object?> FollowUpJson(LabFollowUpFacts f, StaffAt names)
@@ -65,6 +72,7 @@ internal static partial class LabResultsEndpoints
             ["linkUnlinked"] = EventJson(f.Unlinked, names, "unlinkedAt", "unlinkedBy", "reason"),
             ["correctionMark"] = CorrectionMarkJson(LabFollowUpState.CorrectionMark(f)),
             ["blockedCorrection"] = FollowUpBlockedJson(LabFollowUpState.BlockedMark(f)),
+            ["specimenDoubt"] = DoubtJson(LabFollowUpState.DoubtMark(f)),
             ["reportReviewState"] = f.Unlinked is null ? f.ReportReviewState : null,
             ["contactedPatient"] = LabFollowUpState.ContactedPatient(f),
             ["unlinkAcked"] = EventJson(f.UnlinkAck, names, "ackedAt", "ackedBy", "note"),
@@ -196,6 +204,7 @@ internal static partial class LabResultsEndpoints
                 ["attemptCount"] = LabFollowUpState.LiveAttempts(f).Count,
                 ["hasCorrectionMark"] = LabFollowUpState.CorrectionMark(f) is not null,
                 ["hasBlockedCorrection"] = LabFollowUpState.BlockedMark(f) is not null,
+                ["specimenDoubt"] = DoubtJson(LabFollowUpState.DoubtMark(f)),
             };
             AddTold(row, f);
             return (object)row;
@@ -275,9 +284,11 @@ internal static partial class LabResultsEndpoints
         }
 
         // 出す行と件数は SQL の側で決め、出す行の中身だけを読む（PR #940 のコード R2・R3）。取消の知らせは、開いているものの一覧にだけ付け、limit で切らない。
-        var selected = await store.FollowUpPageAsync(scope, include == "open", limit ?? 200, roles, ct);
-        var page = await store.FollowUpFactsAsync(selected.Ids, ct);
-        var notices = include == "open" ? await store.FollowUpFactsAsync(await store.FollowUpUnlinkNoticeIdsAsync(scope, roles, ct), ct) : [];
+        // 同じ検体の疑いは1回だけ求め、並び・件数・行の注意に同じ表を使う（6.6b の4）。
+        var doubts = await store.SpecimenDoubtsAsync(ct);
+        var selected = await store.FollowUpPageAsync(scope, include == "open", limit ?? 200, roles, doubts, ct);
+        var page = await store.FollowUpFactsAsync(selected.Ids, doubts, ct);
+        var notices = include == "open" ? await store.FollowUpFactsAsync(await store.FollowUpUnlinkNoticeIdsAsync(scope, roles, ct), doubts, ct) : [];
         var banners = await patients.GetBannersAsync(page.Select(f => f.PatientId).Concat(notices.Select(n => n.PatientId)).Distinct().Select(PatientId.From).ToList(), ct);
         var names = await FollowUpStaffAsync(staffDirectory, StaffOf(page.Concat(notices)), ct);
         var body = new Dictionary<string, object?>(StringComparer.Ordinal)
@@ -285,6 +296,7 @@ internal static partial class LabResultsEndpoints
             ["totalCount"] = selected.Total,
             ["correctionMarkCount"] = selected.CorrectionMarks,
             ["blockedCorrectionCount"] = selected.BlockedCorrections,
+            ["specimenDoubtCount"] = selected.SpecimenDoubts,
             ["unlinkNoticeCount"] = notices.Count,
             // 一覧の行の name・nameKana などは患者を見分ける組（受付一覧と同じ名前。HZ-010）。種類の名前は kindName にする（組を最後に重ねて、名前の重なりで患者の名前を消さない）
             ["items"] = page.Select(f => With(ListRow(FollowUpJson(f, names)), IdentitySet(banners, f.PatientId))).ToList(),
@@ -324,7 +336,7 @@ internal static partial class LabResultsEndpoints
     {
         var me = store.CurrentStaff;
         var roles = await MyRolesAsync(staffDirectory, me, ct);
-        var counts = await store.FollowUpCountsAsync(roles, ct);
+        var counts = await store.FollowUpCountsAsync(roles, await store.SpecimenDoubtsAsync(ct), ct);
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(new
         {

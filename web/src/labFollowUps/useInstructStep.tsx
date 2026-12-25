@@ -128,6 +128,8 @@ export function useInstructStep({ patient, detail, reviewId, visit, active, leav
         onChange={(e) => {
           setKindId(e.target.value)
           setExplained(false)
+          // 「いま説明した」が断られた文は、その種類の指示についてのもの。種類を変えたら出さない（チェックを外しただけなら、次にすることとして残す）
+          if (problem?.type === 'lab-followup-specimen-doubt') setProblem(null)
         }}
       >
         <option value="">選んでください</option>
