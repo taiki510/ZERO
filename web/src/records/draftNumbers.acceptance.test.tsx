@@ -235,6 +235,19 @@ describe('REQ-324・HZ-104：追記の保存・確定は、見ている下書き
     expect(must(server.find('a-1'), 'a-1').a.versions.at(-1)?.soap.subjective).toBe('書き足した文')
   })
 
+  it('確定の窓を開いている間に、別の画面で確定されて訂正が始まっていた（revision は同じ）：訂正を確定せず、別の画面で確定されたことを出し、「確定しました」と出さない', async () => {
+    const { server } = await openHistory(world(newDraft('a-1', { subjective: '追記の文' })))
+    server.intercept = judged(server, [{ versionNumber: 1, attemptNumber: 1, how: 'finalized' }])
+    await pressAddendum(button(card(), '確定へ進む'))
+    Object.assign(must(server.find('a-1'), 'a-1').a, correcting(addendum('a-1', { subjective: '追記の文' }), { reason: 'タブBの理由' }))
+    await pressAddendum(within(await addendumDialog('追記を確定する')).getByRole<HTMLButtonElement>('button', { name: '確定する' }))
+    expect(server.posts(/\/finalize$/).map((c) => numbersOf(c.body))).toEqual([{ versionNumber: 1, attemptNumber: 1, expectedRevision: 1 }])
+    expect(document.body.textContent).toMatch(/別の画面で(先に)?確定/)
+    expect(document.body.textContent).not.toMatch(/への追記を(確定|訂正)しました/)
+    const { a } = must(server.find('a-1'), 'a-1')
+    expect([a.versions.length, a.draft?.versionNumber, a.draft?.reason]).toEqual([1, 2, 'タブBの理由'])
+  })
+
   it('保存する前に別の画面で確定されて訂正が始まっていた（revision は同じ）：入力は残り、別の画面で確定されたことを出し、訂正の書きかけには書かない', async () => {
     const { server } = await openHistory(world(newDraft('a-1', { subjective: '追記の文' })))
     server.intercept = judged(server, [{ versionNumber: 1, attemptNumber: 1, how: 'finalized' }])
