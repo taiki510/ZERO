@@ -1962,7 +1962,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               </Notice>
             )}
 
-            <div ref={voidedRef}>{finalizedNotice !== null && <Notice kind="done">{typeof finalizedNotice === 'string' ? finalizedNotice : voidedLines(finalizedNotice, canPrescribe ? rxSummary : null, canPrescribe).join(' ')}</Notice>}</div>
+            {/* 知らせがないときは包む div も出さない。空の div でも記録の面の行間（gap）を1つ取り、A・P の欄が下がって V-02 を満たさなくなる */}
+            {finalizedNotice !== null && (
+              <div ref={voidedRef}>
+                <Notice kind="done">{typeof finalizedNotice === 'string' ? finalizedNotice : voidedLines(finalizedNotice, canPrescribe ? rxSummary : null, canPrescribe).join(' ')}</Notice>
+              </div>
+            )}
             {/* 記録を取消した後に残る処方（prescriptions-ui.md 14.13、HZ-140）：することと、処方の面へ進むボタン。件数は今の一覧から出すので、処方を取消・破棄すると消える */}
             {canPrescribe && finalizedNotice !== null && typeof finalizedNotice !== 'string' && (rxSummary === null || rxSummary.finalized + rxSummary.drafts > 0) && (
               <div ref={leftRxRef}>
