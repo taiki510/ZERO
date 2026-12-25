@@ -67,5 +67,92 @@ for e in 's/part: \[1, 2, 3\]/part: [1, 2]/' 's#ZERO_ALBUM_PART/3#ZERO_ALBUM_PAR
   check "壊すと落ちる：$e" '! cmp -s "$Y" "$T/broken.yml" && ! wired "$T/broken.yml"'
 done
 
-if (( fails > 0 )); then echo "test-album-merge: ${fails} 件失敗" >&2; exit 1; fi
+# publish は書き込みの権限（contents: write）を持つ。そこで動くリポジトリのコードが1つでも関門の一覧にないと、その1つだけを
+# 変えるPRが、関門の検知にかからずに後の手順（トークンを持つ）を書き換えられる。unguarded <作業コピー> は崩れているところを出す
+# （何も出なければよい）。run の中身は許す形だけを並べ、呼ぶファイルと、.ts が読み込むファイルを順にたどる
+PUBLISH_RUN='git_dir="$GITHUB_WORKSPACE/.git"
+[ -d "$git_dir" ] || exit 0
+find "$git_dir" -type f -name '\''*.lock'\'' -print -delete
+scripts/album-merge.sh "$RUNNER_TEMP/screen-album-parts" 3 "$RUNNER_TEMP/screen-album-publish"
+scripts/album-publish.sh "$RUNNER_TEMP/screen-album-publish" "https://github.com/$REPOSITORY.git"
+{
+echo '\''### 撮影集を置きました'\''
+echo
+echo "https://github.com/$REPOSITORY/blob/screen-album/README.md"
+} >>"$GITHUB_STEP_SUMMARY"
+rm -rf "$RUNNER_TEMP/screen-album-parts" "$RUNNER_TEMP/screen-album-publish"'
+unguarded() {
+  local root="$1" job runs f line spec dep i
+  job="$(awk '/^  publish:$/{f=1; next} f && /^ ? ?[^ #]/{exit} f' "$root/.github/workflows/screen-album.yml" | grep -vE '^ *(#|$)')"
+  # run の書き方は「run: …」と「run: |」だけ（フロー形式・引用符付きの鍵・ローカルのアクションは落とす）
+  if grep -E 'run["'\'']? *:|^ *- *\{|uses: *["'\'']?\.' <<<"$job" | grep -qvE '^ +(- )?run: [^{>"'\'']'; then
+    echo "publish に、読めない形の手順がある"
+  fi
+  runs="$(awk '{ ind = match($0, /[^ ]/) - 1 }
+    block && ind > at { sub(/^ +/, ""); print; next }
+    { block = 0 }
+    /^ +(- )?run: / { at = index($0, "run:") - 1; v = substr($0, at + 6); if (v == "|") block = 1; else print v }' <<<"$job")"
+  [[ "$runs" == "$PUBLISH_RUN" ]] || echo "publish の run が決まった行でない"
+  local files=()
+  mapfile -t files < <(grep -oE '^(scripts|web)/[A-Za-z0-9_./-]+' <<<"$runs")
+  for ((i = 0; i < ${#files[@]}; i++)); do
+    f="${files[i]}"
+    grep -qE -f "$root/scripts/protected-paths.regex" <<<"$f" || echo "関門の一覧にない：$f"
+    [[ -f "$root/$f" ]] || { echo "ファイルがない：$f"; continue; }
+    case "$f" in
+      *.sh)
+        while IFS= read -r dep; do
+          [[ " ${files[*]} " == *" $dep "* ]] || files+=("$dep")
+        done < <(grep -vE '^ *#' "$root/$f" | grep -oE '(^ *|(node|bash|sh|source|\.) +)(scripts|web)/[A-Za-z0-9_./-]+' | grep -oE '(scripts|web)/.*') ;;
+      *.ts)
+        # 「import type …」は実行時に読まないので除く。それ以外の読み込みは、node: の標準の部品か、相対パスの1行の形だけ
+        while IFS= read -r line; do
+          [[ "$line" =~ ^(import|export)\ type\  ]] && continue
+          if [[ "$line" =~ ^(import|export)\ .*\ from\ \'([^\']+)\'$ ]]; then spec="${BASH_REMATCH[2]}"; else echo "読めない読み込み：$f：$line"; continue; fi
+          case "$spec" in
+            node:*) ;;
+            .*) dep="$(realpath -m --relative-to="$root" "$root/$(dirname "$f")/$spec")"
+              [[ " ${files[*]} " == *" $dep "* ]] || files+=("$dep") ;;
+            *) echo "標準でない部品を読み込む：$f：$spec" ;;
+          esac
+        done < <(grep -E '^ *import\b|^ *export .* from |\bimport *\(|\brequire *\(|^\} *from ' "$root/$f") ;;
+    esac
+  done
+  for f in scripts/album-merge.sh scripts/album-publish.sh web/e2e/album/build.ts web/e2e/support/albumPages.ts; do
+    [[ " ${files[*]} " == *" $f "* ]] || echo "たどれていない：$f"
+  done
+}
+copy() {
+  rm -rf "$T/copy"; mkdir -p "$T/copy/.github/workflows" "$T/copy/scripts" "$T/copy/web/e2e/album" "$T/copy/web/e2e/support"
+  local f
+  for f in .github/workflows/screen-album.yml scripts/protected-paths.regex scripts/album-merge.sh scripts/album-publish.sh \
+    web/e2e/album/build.ts web/e2e/support/albumPages.ts; do cp "$src/$f" "$T/copy/$f"; done
+}
+found="$(unguarded "$src")"
+check "publish で動くリポジトリのコードは、読み込む先も含めてすべて関門の一覧にある" '[[ -z "$found" ]]'
+[[ -z "$found" ]] || sed 's/^/       /' <<<"$found"
+# broken <説明> <落ちる理由> <壊すファイル> <sed の式>
+broken() {
+  local reason="$2"
+  copy
+  sed -i "$4" "$T/copy/$3"
+  if cmp -s "$src/$3" "$T/copy/$3"; then echo "FAIL - 壊せていない：$1"; fails=$((fails + 1)); return; fi
+  found="$(unguarded "$T/copy")"
+  check "壊すと落ちる：$1" 'grep -qF -- "$reason" <<<"$found"'
+  grep -qF -- "$reason" <<<"$found" || sed 's/^/       /' <<<"$found"
+}
+for f in scripts/album-merge.sh scripts/album-publish.sh web/e2e/album/build.ts web/e2e/support/albumPages.ts; do
+  e="${f//\//\\/}"; e="${e//./\\\\.}"
+  broken "関門の一覧から $f を外す" "関門の一覧にない：$f" scripts/protected-paths.regex "s/|$e\\\$//"
+done
+L=.github/workflows/screen-album.yml
+broken "publish に手順を足す" "publish の run が決まった行でない" $L '/^  publish:$/,$ s/^    steps:$/    steps:\n      - run: scripts\/other.sh/'
+broken "publish にフロー形式の手順を足す" "読めない形の手順がある" $L '/^  publish:$/,$ s/^    steps:$/    steps:\n      - { run: scripts\/other.sh }/'
+broken "publish にローカルのアクションを足す" "読めない形の手順がある" $L '/^  publish:$/,$ s/^    steps:$/    steps:\n      - uses: .\/web\/action/'
+broken "build.ts が一覧にないファイルを読み込む" "関門の一覧にない：web/e2e/support/other.ts" web/e2e/album/build.ts "1i import { x } from '../support/other.ts'"
+broken "albumPages.ts の型だけの読み込みを、実行時の読み込みにする" "関門の一覧にない：web/e2e/support/album.ts" web/e2e/support/albumPages.ts 's/^import type /import /'
+broken "build.ts が動的に読み込む" "読めない読み込み" web/e2e/album/build.ts "1i const x = await import('../support/other.ts')"
+broken "album-merge.sh が一覧にないスクリプトを呼ぶ" "関門の一覧にない：scripts/other.sh" scripts/album-merge.sh '$ a bash scripts/other.sh'
+
+if (( fails > 0 )); then echo "test-album-merge:${fails} 件失敗" >&2; exit 1; fi
 echo "test-album-merge: すべて通過"

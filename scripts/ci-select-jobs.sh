@@ -69,6 +69,8 @@ kind_of() {
     web/package.json) echo web-package ;;          # ClientRequirementsTests が読む。scripts/test-dev-app.sh も @playwright/test の版を読む
     web/package-lock.json) echo web-lock ;;        # scripts/test-dev-app.sh が @playwright/test の版を読む
     web/index.html|web/public/*) echo web-read-by-tests ;;   # ClientRequirementsTests が読む（index.html、public/manifest.*）
+    # 撮影集の publish（書き込みの権限を持つジョブ）で動くコード。関門の一覧との突き合わせ（scripts/test-album-merge.sh）も流す
+    web/e2e/album/build.ts|web/e2e/support/albumPages.ts) echo album-publish-code ;;
     web/e2e/*|web/src/*.test.ts|web/src/*.test.tsx) echo test-web ;;
     web/*) echo web ;;
     scripts/dev-app.sh) echo dev-app ;;            # 通し試験はこのスクリプトでアプリを起動して流す。DevelopmentSeedTests も読み、動かす
@@ -106,6 +108,7 @@ jobs_of() {
     dev-app) echo "backend e2e ops" ;;
     fhir-fetch|backend-runner|gate-list|dev-app-skill) echo "backend ops" ;;
     e2e-runner) echo "e2e ops" ;;
+    album-publish-code) echo "frontend e2e container_job ops" ;;
     ops) echo "ops" ;;
     dockerignore) echo "e2e container_job" ;;
     doc|experiment) echo "" ;;

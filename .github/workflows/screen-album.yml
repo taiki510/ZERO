@@ -10,6 +10,9 @@
 # アプリと通し試験を動かす build は読み取りだけで、組ごとの撮影集を成果物として publish に渡す。publish は scripts/album-merge.sh で
 # 1つにまとめ（トークンは渡さない）、scripts/album-publish.sh で撮影集の形（ページと PNG）に合うことを確かめてから、
 # screen-album だけに送る（ブランチの名前は決め打ち）。
+# publish で動くリポジトリのコードは、読み込む先も含めてすべて関門のファイル（scripts/protected-paths.regex）にする。一覧にないコードは、
+# 同じ作業フォルダの後の手順（トークンを持つ）を書き換えても関門の変更検知にかからないため。足すときは一覧にも足す
+# （scripts/test-album-merge.sh が確かめる）。
 # 外部アクションはコミットのハッシュで固定する（ci.yml と同じ版）。実行先は GitHub のホストランナーに固定する（ADR-0061）。
 name: Screen album
 
