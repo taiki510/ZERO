@@ -282,7 +282,7 @@ public sealed class Issue550PrintExportTests : Issue550PrintBase, IAsyncLifetime
         var single = CopyOf(folder);
         ChangePair(single, old, oldVersion, ("source2Id", null), ("value2Text", null), ("itemName", upperName));
         await ImportsAsync(target, single, "組の行と、上だけの行");
-        Assert.Equal(["82", ""], await TextsAsync(target.Database, "SELECT coalesce(value2_text, '') FROM documents.version_source WHERE tenant_id = @t ORDER BY 1 DESC", ("t", w.Tenant)));
+        Assert.Equal("82|", string.Join('|', await TextsAsync(target.Database, "SELECT coalesce(value2_text, '') FROM documents.version_source WHERE tenant_id = @t ORDER BY 1 DESC", ("t", w.Tenant)))); // 組の行と、上だけの行
     }
 
     /// <summary>K7：渡し方を一度も読んでいない（標準の行がない）医療機関の書き出しは入る。</summary>
