@@ -171,7 +171,7 @@ async function linkByApi(page: Page, s: Site, r: Report, expectedLinkNo: number,
   await apiOk(page, 'POST', `/api/lab-reports/${r.reportId}/links`, { requestId: crypto.randomUUID(), patientId: s.p.patientId, expectedDemographicsVersionId: s.p.versionId, expectedLinkNo, labOrderId: null, reviewerStaffId: s.reviewer, reason })
 }
 
-const unlinkByApi = (page: Page, s: Site, r: Report, reason: string) => apiOk(page, 'POST', `/api/lab-reports/${r.reportId}/links/1/unlink`, { requestId: crypto.randomUUID(), patientId: s.p.patientId, reason })
+const unlinkByApi = (page: Page, s: Site, r: Report, reason: string, linkNo = 1) => apiOk(page, 'POST', `/api/lab-reports/${r.reportId}/links/${linkNo}/unlink`, { requestId: crypto.randomUUID(), patientId: s.p.patientId, reason })
 
 async function reviewByApi(page: Page, s: Site, r: Report): Promise<void> {
   const resultIds = ((await apiOk(page, 'GET', `/api/lab-reports/${r.reportId}`)).items as { resultId: string }[]).map((x) => x.resultId)
@@ -519,6 +519,52 @@ test('HZ-572・LI-V22（#1169。残り2件とも、自分が確認し、患者�
     await d.getByRole('button', { name: 'やめる', exact: true }).click()
     await expect(d).toHaveCount(0)
   }
+})
+
+test('HZ-589・HZ-528（#1199）：同じ患者へ結び付け直した後、誰も確認しないうちに取り消されても、前の結び付けで確認した医師に、残っている報告の側・取り消した報告の側のどちらの知らせも出て、前の結び付けのことだと書く。確かめたと記録すると消える（医師・1366×768）', async ({ page }) => {
+  const s = await start(page)
+  await page.setViewportSize(SIZES[0])
+  const day = dayBefore(3)
+  const a = await importLinked(page, s, 'A', day)
+  const x = await importLinked(page, s, 'X1', day)
+  const as = async (user: 'dev-doctor' | 'dev-clerk') => {
+    await logout(page)
+    await loginByScreen(page, user, { exact: user === 'dev-doctor' }) // 知らせは確認した医師本人にだけ出るので、医師は予備の利用者に替えない
+  }
+  const record = async (why: string, inDialog: string) => {
+    const notice = await openNotice(page, s.p)
+    await expect(notice).toContainText(why)
+    await expect(notice).not.toContainText('あなたが確認')
+    await notice.getByRole('button', { name: '確かめたと記録する' }).click()
+    const d = page.getByRole('dialog', { name: '結び付けの取消の知らせを確かめたと記録する' })
+    await expect(d.getByRole('region', { name: '確かめる知らせ' })).toContainText(inDialog)
+    await expectSeen('開いた直後', frame(d, s.p, '記録する'))
+    await d.getByRole('button', { name: '記録する', exact: true }).click()
+    await expect(d).toHaveCount(0)
+    await expect(notice).toHaveCount(0)
+  }
+
+  // X を結び付け1で確認 → 取り消す → 1回目の知らせを既読にする → 結び付け直す（結び付け2は誰も確認しない）
+  await as('dev-doctor')
+  await reviewByApi(page, s, x)
+  await as('dev-clerk')
+  await unlinkByApi(page, s, x, '架空：検体の取り違えと連絡')
+  await as('dev-doctor')
+  await apiOk(page, 'POST', `/api/lab-reports/${x.reportId}/links/1/unlink-notices/ack`, { requestId: crypto.randomUUID(), patientId: s.p.patientId })
+  await as('dev-clerk')
+  await linkByApi(page, s, x, 2, '架空：検査会社に確かめた')
+
+  // 残っている X の側：A を取り消す
+  await unlinkByApi(page, s, a, '架空：別の患者の検体だった')
+  await as('dev-doctor')
+  await record('あなたは、この報告でなく、下の報告が前にこの患者に結び付いていたときに、確認したか、対応を指示しました。', '残っている報告が前にこの患者に結び付いていたときに、確認したか、対応を指示しました。')
+
+  // 取り消した報告の側：X をもう一度取り消す
+  await as('dev-clerk')
+  await unlinkByApi(page, s, x, '架空：やはり別の患者の検体だった', 2)
+  await as('dev-doctor')
+  const again = 'あなたは、この結果がこの患者に結び付いていたとき（前の結び付けを含みます）に、確認したか、対応を指示しました。'
+  await record(again, again)
 })
 
 test('HZ-555・HZ-528・LI-V26（ほかの報告がある場合だけ）：知らせを開いた後に残る報告が取り消されたら、［受付番号 … の結果を開く］を押しても別の報告の値を出さず、そのことを書いてフォーカスを移す。［読み直す］でも別の報告を開かず、職員が選ぶと開く（医師・1366×768）', async ({ page, browser }) => {
