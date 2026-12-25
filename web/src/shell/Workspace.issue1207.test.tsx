@@ -641,121 +641,134 @@ describe('REQ-204 #1207 待っている求めと、切り替えの知らせ（HZ
 })
 
 describe('REQ-204 #1207 主な防御（患者の取り違え）：操作と応答の順番を入れ替えても、窓の患者は答えるまで替わらず、理由は窓の患者にだけ使われ、知らせと中身は帯2の患者のもの（HZ-006・HZ-562）', () => {
+  // 一度理由を選ぶと、その患者を開いている間は求めが起きないので、短い回を最初からやり直して重ねる。
   it.each([1207, 12070, 120700])('種 %i', async (seed) => {
     const random = mulberry32(seed)
-    const choose = <T,>(items: readonly T[]) => items[Math.floor(random() * items.length)]
-    const server = fakeServer()
-    renderWorkspace({ patientId: p1.patientId, accessReason: null })
-    await within(navigation()).findByRole('button', { name: 'この患者の処方箋' })
-    await settle(0)
-    server.needsReason.add(p1).add(p2)
-    server.hold = () => true
-    server.calls.length = 0
-
-    const operations: string[] = []
-    /** 窓で選ばれた理由（患者と理由の組）。理由つきの要求は、この組のどれかでなければならない。 */
-    const given = new Set<string>()
-    let shown: Patient | null = null
-    /** 開き始めて、まだ開いても、やめてもいない患者。 */
-    let opening: Patient | null = null
-    let sawBoth = 0
-
-    const bannerPatient = () => {
-      const text = squeeze(banner().textContent)
-      const found = patients.filter((p) => text.includes(`氏名${squeeze(p.name)}`))
-      expect(found, operations.join(' → ')).toHaveLength(1)
-      return found[0]
+    let overlaps = 0
+    for (let round = 1; round <= 10; round++) {
+      overlaps += await playRound(random, `種 ${seed}・${round}回目`)
+      cleanup()
     }
-    /** いま出ている窓の患者（なければ null）。窓は1つだけで、2人の患者IDが混ざらない。 */
-    const dialogPatient = () => {
-      const at = `種 ${seed}：${operations.join(' → ')}`
-      const all = dialogs()
-      expect(all.length, at).toBeLessThanOrEqual(1)
-      if (all.length === 0) return null
-      const found = patients.filter((p) => squeeze(all[0].textContent).includes(`患者ID${num7(p)}`))
-      expect(found, at).toHaveLength(1)
-      return found[0]
-    }
-    const check = () => {
-      const at = `種 ${seed}：${operations.join(' → ')}`
-      const here = bannerPatient()
-      const now = dialogPatient()
-      if (opening === here) opening = null
-      // 答えていない窓は、別の患者の窓に替わらず、勝手に閉じない（窓が出ている間は、別の患者を開き始められないため）
-      if (shown !== null) expect(now?.patientId, at).toBe(shown.patientId)
-      // 別の患者を開き始めた後に出る窓は、その患者のものだけ
-      if (opening !== null && now !== null) expect(now.patientId, at).toBe(opening.patientId)
-      shown = now
-      // 中身と知らせは、帯2の患者のものだけ
-      expect(screenText(), at).not.toContain(otherOf(here).slipLabel)
-      if (notice().includes(SWITCHED)) expect(notice(), at).toBe(switchedTo(here))
-      for (const c of server.calls) if (c.reason !== null) expect(given.has(`${c.patient.patientId} ${c.reason}`), `${at}（${c.patient.patientId} に、窓で選んでいない理由 ${c.reason} を使った）`).toBe(true)
-    }
-    const answerDialog = async (how: 'choose' | 'cancel') => {
-      const p = dialogPatient()!
-      if (how === 'cancel') {
-        operations.push(`やめる（${p.patientId}）`)
-        if (opening === p) opening = null
-        pressCancel()
-      } else {
-        const reason = choose(Object.keys(REASONS) as Reason[])
-        operations.push(`選んで開く（${p.patientId} ${reason}）`)
-        given.add(`${p.patientId} ${reason}`)
-        pick(reason)
-        pressOpen()
-      }
-      shown = null // 答えたので、次の患者の窓が出てよい
-      await settle(0)
-    }
-    const deliver = async () => {
-      const [h] = server.held.splice(Math.floor(random() * server.held.length), 1)
-      operations.push(`届く（${h.call.kind} ${h.call.patient.patientId}${h.call.reason === null ? '' : ' 理由つき'}）`)
-      if (shown !== null && h.call.reason === null && h.call.patient !== shown) sawBoth++
-      await act(async () => h.release())
-      await settle(0)
-    }
-
-    for (let step = 0; step < 60; step++) {
-      const can: (() => Promise<void>)[] = []
-      if (server.held.length > 0) can.push(deliver, deliver)
-      if (dialogPatient() !== null) {
-        can.push(() => answerDialog('choose'), () => answerDialog('cancel'))
-      } else {
-        // 窓が出ている間は、窓の外を押せない
-        const here = bannerPatient()
-        const reread = screen.queryByRole('button', { name: '読み直す' })
-        can.push(async () => {
-          operations.push(`帯2から ${otherOf(here).patientId} を開く`)
-          opening = otherOf(here)
-          pressLinkTo(opening)
-          await settle(0)
-        })
-        can.push(async () => {
-          operations.push(reread === null ? 'この患者の処方箋へ' : '読み直す')
-          fireEvent.click(reread ?? within(navigation()).getByRole('button', { name: 'この患者の処方箋' }))
-          await settle(0)
-        })
-      }
-      await choose(can)()
-      check()
-    }
-
-    // 残りをすべて届け、窓にすべて答えると、答えを待ったままの読みも窓も残らない
-    for (let i = 0; i < 100 && (server.held.length > 0 || dialogPatient() !== null); i++) {
-      if (dialogPatient() !== null) await answerDialog('choose')
-      else await deliver()
-      check()
-    }
-    await settle()
-    check()
-    const at = `種 ${seed}：${operations.join(' → ')}`
-    expect(server.held, at).toHaveLength(0)
-    expect(dialogs(), at).toHaveLength(0)
-    expect(screenText(), at).not.toContain('読み込んでいます')
-    // 空振りでない：窓が出ている間に、別の患者の理由のない読みが返った場面を通っている
-    expect(sawBoth, at).toBeGreaterThan(0)
+    // 空振りでない：別の患者の窓が出ている間に、開いている患者の読みが理由を求めた場面を通っている
+    expect(overlaps, `種 ${seed}`).toBeGreaterThan(0)
   })
 })
+
+/** 開く・読み直す・届く・答えるを乱数で選んで重ね、最後に残りを片づける。窓が重なりかけた回数を返す。 */
+async function playRound(random: () => number, label: string): Promise<number> {
+  const choose = <T,>(items: readonly T[]) => items[Math.floor(random() * items.length)]
+  const server = fakeServer()
+  renderWorkspace({ patientId: choose(patients).patientId, accessReason: null })
+  fireEvent.click(await within(navigation()).findByRole('button', { name: 'この患者の処方箋' }))
+  await waitFor(() => expect(screenText()).toContain('時点の内容'))
+  server.needsReason.add(p1).add(p2)
+  server.hold = () => true
+  server.calls.length = 0
+
+  const operations: string[] = []
+  /** 窓で選ばれた理由（患者と理由の組）。理由つきの要求は、この組のどれかでなければならない。 */
+  const given = new Set<string>()
+  let shown: Patient | null = null
+  /** 開き始めて、まだ開いても、やめてもいない患者。 */
+  let opening: Patient | null = null
+  let overlaps = 0
+
+  const bannerPatient = () => {
+    const text = squeeze(banner().textContent)
+    const found = patients.filter((p) => text.includes(`氏名${squeeze(p.name)}`))
+    expect(found, `${label}：${operations.join(' → ')}`).toHaveLength(1)
+    return found[0]
+  }
+  /** いま出ている窓の患者（なければ null）。窓は1つだけで、2人の患者IDが混ざらない。 */
+  const dialogPatient = () => {
+    const at = `${label}：${operations.join(' → ')}`
+    const all = dialogs()
+    expect(all.length, at).toBeLessThanOrEqual(1)
+    if (all.length === 0) return null
+    const found = patients.filter((p) => squeeze(all[0].textContent).includes(`患者ID${num7(p)}`))
+    expect(found, at).toHaveLength(1)
+    return found[0]
+  }
+  const check = () => {
+    const at = `${label}：${operations.join(' → ')}`
+    const here = bannerPatient()
+    const now = dialogPatient()
+    if (opening === here) opening = null
+    // 答えていない窓は、別の患者の窓に替わらず、勝手に閉じない（窓が出ている間は、別の患者を開き始められないため）
+    if (shown !== null) expect(now?.patientId, at).toBe(shown.patientId)
+    // 別の患者を開き始めた後に出る窓は、その患者のものだけ
+    if (opening !== null && now !== null) expect(now.patientId, at).toBe(opening.patientId)
+    shown = now
+    // 中身と知らせは、帯2の患者のものだけ
+    expect(screenText(), at).not.toContain(otherOf(here).slipLabel)
+    if (notice().includes(SWITCHED)) expect(notice(), at).toBe(switchedTo(here))
+    for (const c of server.calls) if (c.reason !== null) expect(given.has(`${c.patient.patientId} ${c.reason}`), `${at}（${c.patient.patientId} に、窓で選んでいない理由 ${c.reason} を使った）`).toBe(true)
+  }
+  const answerDialog = async (how: 'choose' | 'cancel') => {
+    const p = dialogPatient()!
+    if (how === 'cancel') {
+      operations.push(`やめる（${p.patientId}）`)
+      if (opening === p) opening = null
+      pressCancel()
+    } else {
+      const reason = choose(Object.keys(REASONS) as Reason[])
+      operations.push(`選んで開く（${p.patientId} ${reason}）`)
+      given.add(`${p.patientId} ${reason}`)
+      pick(reason)
+      pressOpen()
+    }
+    shown = null // 答えたので、次の患者の窓が出てよい
+    await settle(0)
+  }
+  const deliver = async () => {
+    const [h] = server.held.splice(Math.floor(random() * server.held.length), 1)
+    operations.push(`届く（${h.call.kind} ${h.call.patient.patientId}${h.call.reason === null ? '' : ' 理由つき'}）`)
+    if (shown !== null && shown !== bannerPatient() && h.call.kind === 'slips' && h.call.reason === null && h.call.patient === bannerPatient()) overlaps++
+    await act(async () => h.release())
+    await settle(0)
+  }
+
+  const reread = async () => {
+    const button = screen.queryByRole('button', { name: '読み直す' })
+    operations.push(button === null ? 'この患者の処方箋へ' : '読み直す')
+    fireEvent.click(button ?? within(navigation()).getByRole('button', { name: 'この患者の処方箋' }))
+    await settle(0)
+  }
+  const openOther = async () => {
+    opening = otherOf(bannerPatient())
+    operations.push(`帯2から ${opening.patientId} を開く`)
+    pressLinkTo(opening)
+    await settle(0)
+  }
+
+  // 初めの2手は決めておく（読み直しと、別の患者を開く要求が、どちらも返っていない状態から始める）
+  await reread()
+  await openOther()
+  check()
+  for (let step = 0; step < 12; step++) {
+    const can: (() => Promise<void>)[] = []
+    if (server.held.length > 0) can.push(deliver, deliver, deliver)
+    // 窓が出ている間は、窓の外を押せない
+    if (dialogPatient() !== null) can.push(() => answerDialog('choose'), () => answerDialog('cancel'))
+    else if (server.held.length < 4) can.push(reread, openOther)
+    await choose(can)()
+    check()
+  }
+
+  // 残りをすべて届け、窓にすべて答えると、答えを待ったままの読みも窓も残らない
+  for (let i = 0; i < 100 && (server.held.length > 0 || dialogPatient() !== null); i++) {
+    if (dialogPatient() !== null) await answerDialog('choose')
+    else await deliver()
+    check()
+  }
+  await settle()
+  check()
+  const at = `${label}：${operations.join(' → ')}`
+  expect(server.held, at).toHaveLength(0)
+  expect(dialogs(), at).toHaveLength(0)
+  expect(screenText(), at).not.toContain('読み込んでいます')
+  return overlaps
+}
 
 function mulberry32(seed: number): () => number {
   let a = seed
