@@ -398,8 +398,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const keptRef = useRef<readonly KeptInput[]>([])
   const keptBoxRef = useRef<HTMLDivElement>(null)
   const messageRef = useRef<HTMLDivElement>(null)
-  /** 入力を残した回数（欄の中身が替わったので、書いていた欄からフォーカスを外す求め）。 */
-  const [keptFocus, setKeptFocus] = useState(0)
+  /** 下書きが別のものに替わったので、記録の面を理由の知らせまで送る求め（毎回新しい値を入れる）。focus：残した入力があるので、書いていた欄・下の帯からフォーカスも移す。 */
+  const [replacedView, setReplacedView] = useState<{ readonly focus: boolean } | null>(null)
+  const finalizedTitleRef = useRef<HTMLHeadingElement>(null)
+  const barRef = useRef<HTMLElement>(null)
+  const errorTitleRef = useRef<HTMLHeadingElement>(null)
   /** 別の画面で片付いていたために、最後に別のものへ替えた下書きと、その片付き方（破棄の窓を閉じるときの知らせに書く）。 */
   const replacedDraft = useRef<{ opened: symbol; how: '破棄' | '取消' | '確定' | null } | null>(null)
   /** 結果が分からない確定（同じ requestId・同じ revision で送り直すだけにする。ADR-0012、14.7節）。 */
@@ -710,7 +713,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     keptRef.current = next
     setKept(next)
   }, [])
-  /** 下書きが別のものに替わる前に、保存していない入力（変えた欄・訂正の理由・診療の日時・足す引用）を画面に残す（#1183、HZ-104）。 */
+  /** 下書きが別のものに替わる前に、保存していない入力（変えた欄・訂正の理由・診療の日時・足す引用）を画面に残し、替わったことの知らせを見せる（#1183、HZ-104）。 */
   const keepInput = useCallback((): void => {
     const d = draftRef.current
     if (d === null) return
@@ -720,22 +723,24 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     if (d.versionNumber > 1 && reasonRef.current !== d.savedReason) items.push({ label: '訂正の理由', text: reasonRef.current })
     const clinicalAt = clinicalRef.current === null || clinicalRef.current === toClinicInputValue(d.clinicalAt) ? null : fromClinicInputValue(clinicalRef.current)
     if (clinicalAt !== null) items.push({ label: '診療の日時', text: formatDateTime(clinicalAt) })
+    setReplacedView({ focus: items.length > 0 })
     if (items.length === 0) return
     changeKept([...keptRef.current.filter((k) => k.opened !== d.opened), { opened: d.opened, from: d.versionNumber > 1 ? `訂正の下書き（第${d.versionNumber}版）` : '下書き', items }])
-    setKeptFocus((n) => n + 1)
   }, [changeKept])
-  // 書いていた欄の中身が別の下書きに替わったので、続けて打った文がそこへ入らないよう、残した入力へフォーカスを移す。ほかの面・窓に移っていれば動かさない。
+  // 欄の中身が別の下書きに替わったので、フォーカスがどこにあっても、記録の面を理由の知らせまで送る（黙って替わったように見せない。UI-6-9）。
+  // 入力を残したときは、続けて打った文が別の下書きへ入らないよう、書いていた欄から残した入力へフォーカスを移す。
+  // 下の帯のボタンから押したときも移す（押したボタンは押せなくなるので、放っておくと body に落ちる。UI-7-6）。ほかの面・窓に移っていれば動かさない。
   useLayoutEffect(() => {
-    if (keptFocus === 0) return
+    if (replacedView === null) return
     const box = keptBoxRef.current
+    revealBelowHeader(messageRef.current ?? box) // 理由の文から見せる（その下に残した入力が続く）
     const now = document.activeElement
     const writing = (now instanceof HTMLTextAreaElement || now instanceof HTMLInputElement) && now.closest('[data-record-editor]') !== null
-    if (box === null || !(now === null || now === document.body || writing)) return
-    revealBelowHeader(messageRef.current ?? box) // 残した理由の文から見せる（その下に残した入力が続く）
+    if (!replacedView.focus || box === null || !(now === null || now === document.body || writing || barRef.current?.contains(now) === true)) return
     box.focus({ preventScroll: true })
     // フォーカスを移しても、前の欄の選択位置は残る。日本語入力などの文字の挿入はそこへ入りうるので、選択も消す。
     document.getSelection()?.removeAllRanges()
-  }, [keptFocus])
+  }, [replacedView])
 
   /** 失敗の応答を受ける（保存・作成で共通）。 */
   const onProblem = useCallback(
@@ -1101,8 +1106,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     setMessage(null)
     setFinalizedNotice(null)
     // 保存していない変更があれば先に保存し、保存できた内容（その revision）で確かめさせる（NFR-022 の1、UI-5-2）。
+    const pressed = draftRef.current?.opened
     const d = await saveDraftNow()
     if (d === null || d.recordId === null) return
+    // 待つ間に別の下書きへ替わった（2度押しの2回目など）：替わったことの知らせを、押したときに見ていない下書きの窓で覆わない（HZ-104）
+    if (d.opened !== pressed) return
     // 保存を待つあいだに依頼を書き始めた：窓を開かない（止まる理由は確定の帯に出ている。HZ-511）
     if (nrOpenRef.current) return
     setConfirm({
@@ -1514,13 +1522,21 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     </h2>
   )
 
-  const keptInputs = <KeptInputs inputs={kept} boxRef={keptBoxRef} onRemove={(opened) => changeKept(keptRef.current.filter((k) => k.opened !== opened))} />
+  const removeKept = (opened: symbol) => {
+    changeKept(keptRef.current.filter((k) => k.opened !== opened))
+    // 押したボタンは窓ごと消える。フォーカスが body に落ちていたら、残りの入力、なければ S の欄（欄がなければ確定した記録か画面の見出し）へ移す（UI-7-6）。
+    window.setTimeout(() => {
+      if (document.activeElement !== null && document.activeElement !== document.body) return
+      ;(keptBoxRef.current ?? firstFieldRef.current ?? finalizedTitleRef.current ?? errorTitleRef.current)?.focus()
+    }, 0)
+  }
+  const keptInputs = <KeptInputs inputs={kept} boxRef={keptBoxRef} onRemove={removeKept} />
 
   if (loadError !== null) {
     return (
       <section aria-labelledby="exam-title" className={styles.screen}>
         <header className={styles.head}>
-          <h2 id="exam-title" className={styles.title}>
+          <h2 id="exam-title" ref={errorTitleRef} tabIndex={-1} className={styles.title}>
             診察
           </h2>
           <span className={styles.spacer} />
@@ -2359,7 +2375,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
             )}
 
             <section aria-labelledby="finalized-title">
-              <h3 id="finalized-title">この受付の確定した記録</h3>
+              <h3 id="finalized-title" ref={finalizedTitleRef} tabIndex={-1}>この受付の確定した記録</h3>
               {records.finalizedVersions.length === 0 ? (
                 <p>まだありません。</p>
               ) : (
@@ -2465,7 +2481,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
         下の段は文だけ：左に次回の目安の今の状態（next-visit-guide.md 14.3。下書きを持たないので件数に数えない）、右に確定できない理由
         （どの組み合わせでも1つの文だけ）。文が出ても消えても帯の高さを変えず、確定のボタンは状態によらず右端に留める（P-11。PR #779 の画面の必須2）。
       */}
-      <footer className={styles.bar}>
+      <footer ref={barRef} className={styles.bar}>
         {showEditor && (
           <div className={styles.barActions}>
             <div className={styles.barSave}>

@@ -14,6 +14,14 @@ export type KeptInput = {
   readonly items: readonly { readonly label: string; readonly text: string }[]
 }
 
+function Items({ of }: { of: KeptInput }) {
+  return of.items.map((item) => (
+    <p key={item.label} className="soap-text">
+      <strong>{item.label}</strong>：{item.text.trim() === '' ? '（空にした）' : item.text}
+    </p>
+  ))
+}
+
 export function KeptInputs({ inputs, boxRef, onRemove }: { inputs: readonly KeptInput[]; boxRef: RefObject<HTMLDivElement | null>; onRemove: (opened: symbol) => void }) {
   const [removing, setRemoving] = useState<KeptInput | null>(null)
   if (inputs.length === 0) return null
@@ -21,26 +29,27 @@ export function KeptInputs({ inputs, boxRef, onRemove }: { inputs: readonly Kept
     <div ref={boxRef} tabIndex={-1} role="group" aria-label="保存できなかった入力" className={styles.box}>
       {inputs.map((k, i) => (
         <Notice key={i} kind="warning">
-          <div className={styles.head}>
-            <span>
-              保存できなかった入力（{k.from}に書いたもの）です。どの下書きにも入っていません。要る文は写してください。
-            </span>
+          {/* 文は「注意：」に続けて同じ行から始める（見出しだけで1行を使うと、低い画面で中身が見えなくなる） */}
+          <span>保存できなかった入力（{k.from}に書いたもの）です。どの下書きにも入っていません。要る文は写してください。</span>
+          <span className={styles.remove}>
             <Button variant="quiet" onClick={() => setRemoving(k)}>
               保存できなかった入力を消す
             </Button>
-          </div>
+          </span>
           <div className={styles.items} role="region" tabIndex={0} aria-label={`保存できなかった入力の内容（${k.from}）`}>
-            {k.items.map((item) => (
-              <p key={item.label} className="soap-text">
-                <strong>{item.label}</strong>：{item.text.trim() === '' ? '（空にした）' : item.text}
-              </p>
-            ))}
+            <Items of={k} />
           </div>
         </Notice>
       ))}
+      {/* 記録の面では中身の一部しか見えないことがあるので、何を失うか（どの下書きの、どの項目の、どの文か）を窓に全部出す */}
       {removing !== null && (
-        <Dialog title="保存できなかった入力を消します" onCancel={() => setRemoving(null)}>
-          <p>消した入力は戻せません。要る文を写したか確かめてください。</p>
+        <Dialog title="保存できなかった入力を消す" onCancel={() => setRemoving(null)} fit>
+          <p>
+            {removing.from}に書いた {removing.items.map((item) => item.label).join('・')} の入力を消します。どの下書きにも入っていません。消した入力は戻せません。要る文を写したか確かめてください。
+          </p>
+          <div className="confirm-content" role="region" tabIndex={0} aria-label="消す入力の内容">
+            <Items of={removing} />
+          </div>
           <DialogActions
             cancel={<Button onClick={() => setRemoving(null)}>やめる</Button>}
             action={

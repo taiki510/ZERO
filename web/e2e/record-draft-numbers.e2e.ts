@@ -85,6 +85,21 @@ async function finalizeAndCorrectOnTabB(tab: Page, v: Visit): Promise<Draft> {
   return (await recordsOf(tab, v)).drafts[0]!
 }
 
+/** タブB：第2版の訂正を確定し、第3版の訂正を書きかける。 */
+async function finalizeCorrectionAndCorrectAgain(tab: Page, v: Visit): Promise<Draft> {
+  await tab.getByRole('button', { name: '内容を確かめて訂正を確定する' }).click()
+  await tab.getByRole('dialog', { name: '訂正を確定する' }).getByRole('button', { name: '訂正を確定する', exact: true }).click()
+  await expect(tab.getByText(/訂正を確定しました（/)).toBeVisible()
+  await tab.getByRole('button', { name: '訂正する' }).click()
+  const reason = tab.getByRole('textbox', { name: /^訂正の理由/ })
+  await expect(reason).toBeEditable()
+  await reason.fill('架空の理由：タブBの2回目')
+  await save(tab).click()
+  await expect.poll(async () => (await recordsOf(tab, v)).drafts.map((d) => [d.versionNumber, d.correctionReason])).toEqual([[3, '架空の理由：タブBの2回目']])
+  await expect(tab.getByText(/保存していない変更があります/)).toHaveCount(0)
+  return (await recordsOf(tab, v)).drafts[0]!
+}
+
 async function openTabB(page: Page): Promise<Page> {
   const tab = await page.context().newPage()
   await tab.setViewportSize({ width: 1366, height: 768 })
@@ -136,6 +151,20 @@ test('#1183・HZ-104：長い文を書いて次の欄へ移ったとき（自動
   await snap(page, 'kept-long-input')
   await page.waitForTimeout(3500)
   expect(await recordsOf(page, v)).toEqual({ drafts: [correction], versions: [[1, 'タブAの最初の文']] })
+
+  // 消す窓：長い文でも、何を消すかの文とボタンが画面の中にあり、中身は最後の行まで読める
+  await page.setViewportSize({ width: 1366, height: 660 })
+  await kept(page).getByRole('button', { name: '保存できなかった入力を消す' }).click()
+  const dialog = page.getByRole('dialog', { name: '保存できなかった入力を消す' })
+  await expect(dialog.getByText(/^下書きに書いた S（患者の訴え） の入力を消します。/)).toBeInViewport({ ratio: 1 })
+  for (const name of ['やめる', '入力を消す']) await expect(dialog.getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+  const content = dialog.getByRole('region', { name: '消す入力の内容' })
+  await expect(content).toBeInViewport({ ratio: 1 })
+  expect((await content.innerText()).match(/架空の経過を続けて書いた。/g)).toHaveLength(25)
+  await snap(page, 'remove-long-input')
+  await content.focus()
+  await page.keyboard.press('End')
+  await expect.poll(() => content.evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop)).toBeLessThan(2)
 })
 
 test('#1183・HZ-104：確定の窓を開いたまま、別のタブで確定して訂正を書きかけた。前のタブの［確定する］は訂正の下書きを確定せず、「確定しました」と出さない', async ({ page }) => {
@@ -155,3 +184,46 @@ test('#1183・HZ-104：確定の窓を開いたまま、別のタブで確定し
   await expect(kept(page)).toHaveCount(0) // 保存していなかった文はない
   expect(await recordsOf(page, v)).toEqual({ drafts: [correction], versions: [[1, 'タブAの窓に出ている文']] })
 })
+
+// 画面の確認 U1（PR #1208）：訂正の理由の欄は記録の面の下のほうにあり、ここまで送ると知らせの場所は面の上に隠れる
+for (const { button, size } of [
+  { button: '下書きを保存する', size: { width: 1366, height: 660 } },
+  { button: '内容を確かめて訂正を確定する', size: { width: 1366, height: 768 } },
+])
+  test(`#1183・HZ-104：訂正の理由まで面を送って［${button}］を押し、断られた（${size.width}×${size.height}）：知らせと残した入力が画面の中に見え、フォーカスは残した入力にある。消した後は S の欄に移る`, async ({ page }) => {
+    test.setTimeout(180000)
+    const v = await startOnTabA(page, '最初の文')
+    const tab = await openTabB(page)
+    await finalizeAndCorrectOnTabB(tab, v)
+    // タブA も同じ第2版の訂正の下書きを開く。タブB が第2版を確定し、第3版の訂正を書きかける
+    await openExam(page, v)
+    await page.setViewportSize(size)
+    const reason = page.getByRole('textbox', { name: /^訂正の理由/ })
+    await expect(reason).toHaveValue('架空の理由：タブB')
+    const correction = await finalizeCorrectionAndCorrectAgain(tab, v)
+
+    await reason.click()
+    await page.keyboard.press('End')
+    await page.keyboard.type('。タブAで書き足した理由')
+    await reason.evaluate((el) => el.scrollIntoView({ block: 'end' }))
+    await page.getByRole('button', { name: button }).click()
+
+    const why = page.getByText(/別の画面で確定した可能性があります）。今は訂正の下書き（第3版）を開いています。/)
+    await expect(why).toBeInViewport({ ratio: 1 })
+    await expect(kept(page)).toContainText('訂正の理由：架空の理由：タブB。タブAで書き足した理由')
+    await expect(kept(page)).toBeInViewport({ ratio: 1 })
+    await expect(kept(page)).toBeFocused()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    expect((await recordsOf(page, v)).drafts).toEqual([correction])
+    await snap(page, `kept-from-bar-${size.height}`)
+
+    await kept(page).getByRole('button', { name: '保存できなかった入力を消す' }).click()
+    const dialog = page.getByRole('dialog', { name: '保存できなかった入力を消す' })
+    await expect(dialog).toContainText('訂正の下書き（第2版）に書いた 訂正の理由 の入力を消します。')
+    await expect(dialog.getByText('。タブAで書き足した理由')).toBeInViewport({ ratio: 1 })
+    await expect(dialog.getByRole('button', { name: '入力を消す' })).toBeInViewport({ ratio: 1 })
+    await snap(page, `remove-kept-${size.height}`)
+    await dialog.getByRole('button', { name: '入力を消す' }).click()
+    await expect(kept(page)).toHaveCount(0)
+    await expect(subjective(page)).toBeFocused()
+  })

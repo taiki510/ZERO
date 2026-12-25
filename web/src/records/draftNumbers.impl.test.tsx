@@ -1,5 +1,5 @@
 // 別の画面で下書きが替わったときの、画面の細かい分かれ（#1183、HZ-104）。受入テスト draftNumbers.acceptance.test.tsx が見ていない場面を確かめる：
-// 残した入力の中身・消すまでの確かめ・画面を離れる前の知らせ／読み直しも失敗したとき／確定の結果が分からない後の送り直しの番号／
+// 残した入力の中身・消すまでの確かめ・画面を離れる前の知らせ・知らせまで面を送ることとフォーカスの行き先／読み直しも失敗したとき／確定の結果が分からない後の送り直しの番号／
 // 別の画面の訂正の下書きが見つかったとき／破棄の後に前の食い違いの文が残らないこと／追記の、確定できたか分からない後の読み直し。架空の患者だけを使う。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -112,7 +112,7 @@ describe('REQ-321・HZ-104：保存できなかった入力を画面に残す（
 
     // 消すのは、確かめてから
     await press('保存できなかった入力を消す')
-    fireEvent.click(within(await screen.findByRole('dialog', { name: '保存できなかった入力を消します' })).getByRole('button', { name: 'やめる' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '保存できなかった入力を消す' })).getByRole('button', { name: 'やめる' }))
     expect(kept()).not.toBeNull()
     await press('保存できなかった入力を消す')
     await press('入力を消す')
@@ -144,6 +144,125 @@ describe('REQ-321・HZ-104：保存できなかった入力を画面に残す（
     expect(document.activeElement).toBe(back)
   })
 
+  /** 面を送った先（jsdom は位置を持たないので、呼ばれた要素の文で見る。実際の見え方は web/e2e/record-draft-numbers.e2e.ts）。 */
+  const watchReveal = () => {
+    const shown: string[] = []
+    Element.prototype.scrollIntoView = function (this: Element) {
+      shown.push(this.textContent)
+    }
+    return shown
+  }
+  afterEach(() => {
+    Reflect.deleteProperty(Element.prototype, 'scrollIntoView')
+  })
+
+  it.each(['下書きを保存する', '内容を確かめて訂正を確定する'])('下の帯の［%s］を押して断られた：記録の面を理由の知らせまで送り、フォーカスを残した入力へ移す（body に落とさない）', async (name) => {
+    const server = new Fake([correctionRow()], [finalizedRow(1)])
+    await open()
+    server.save = () => problem('draft-already-finalized')
+    server.finalized = [finalizedRow(1), finalizedRow(2)]
+    server.drafts = [correctionRow({ versionNumber: 3, correctionReason: '別の画面の理由' })]
+    change(reason(), 'この画面で書き足した理由')
+    const shown = watchReveal()
+    const pressed = screen.getByRole('button', { name })
+    pressed.focus()
+    fireEvent.click(pressed)
+    await waitFor(() => expect(document.activeElement).toBe(must(kept(), '残した入力')))
+    await settle()
+    expect(document.activeElement).toBe(kept())
+    expect(shown).toEqual([expect.stringMatching(/別の画面で確定した可能性があります）。今は訂正の下書き（第3版）を開いています。/)])
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('ほかの所にフォーカスがあるときも、面は理由の知らせまで送る。残す入力がないとき（確定の窓で断られた）も同じ', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    server.finalized = [finalizedRow(1)]
+    server.drafts = [correctionRow()]
+    await press('内容を確かめて確定する')
+    const shown = watchReveal()
+    await press('確定する')
+    expect(kept()).toBeNull()
+    expect(shown).toEqual([expect.stringMatching(/別の画面で確定した可能性があります）。今は訂正の下書き（第2版）を開いています。/)])
+
+    server.save = () => problem('draft-discarded')
+    server.drafts = [correctionRow({ attemptNumber: 2 })]
+    change(S(), 'この画面の書きかけ')
+    const back = screen.getByRole('button', { name: '受付一覧に戻る' })
+    back.focus()
+    await press('下書きを保存する')
+    expect(document.activeElement).toBe(back)
+    expect(shown[1]).toMatch(/別の画面で破棄した可能性があります/)
+  })
+
+  it('［内容を確かめて確定する］を続けて2回押し、1回目の保存が断られた：2回目が、見ていない訂正の下書きの確定の窓を開かない', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    server.save = () => problem('draft-already-finalized')
+    server.finalized = [finalizedRow(1)]
+    server.drafts = [correctionRow()]
+    change(S(), '書いている途中の文')
+    const finalize = screen.getByRole('button', { name: '内容を確かめて確定する' })
+    fireEvent.click(finalize)
+    fireEvent.click(finalize)
+    await waitFor(() => expect(kept()).not.toBeNull())
+    await settle()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByText(/別の画面で確定した可能性があります）。今は訂正の下書き（第2版）/)).toBeTruthy()
+  })
+
+  it('消す窓に、どの下書きのどの項目の何を消すかを全部出す。消した後のフォーカスは、残りがあれば残した入力、なければ S の欄（body に落とさない）', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    server.save = () => problem('draft-already-finalized')
+    server.finalized = [finalizedRow(1)]
+    server.drafts = [correctionRow()]
+    change(S(), '残したい訴え')
+    change(screen.getByRole('textbox', { name: /^P（計画）/ }), '残したい計画')
+    await press('下書きを保存する')
+    server.save = () => problem('draft-discarded')
+    server.drafts = [correctionRow({ attemptNumber: 2 })]
+    change(reason(), '残したい理由')
+    await press('下書きを保存する')
+
+    const removeButtons = () => within(must(kept(), '残した入力')).getAllByRole('button', { name: '保存できなかった入力を消す' })
+    const openRemove = async (i: number) => {
+      removeButtons()[i].focus()
+      fireEvent.click(removeButtons()[i])
+      return screen.findByRole('dialog', { name: '保存できなかった入力を消す' })
+    }
+    const second = await openRemove(1)
+    expect(second.textContent).toContain('訂正の下書き（第2版）に書いた 訂正の理由 の入力を消します。')
+    expect(second.textContent).toContain('訂正の理由：残したい理由')
+    expect(second.textContent).not.toContain('残したい訴え')
+    await press('入力を消す')
+    expect(removeButtons()).toHaveLength(1)
+    expect(document.activeElement).toBe(kept())
+
+    const first = await openRemove(0)
+    expect(first.textContent).toContain('下書きに書いた S（患者の訴え）・P（計画） の入力を消します。')
+    expect(first.textContent).toContain('消した入力は戻せません。')
+    expect(within(first).getByRole('region', { name: '消す入力の内容' }).textContent).toBe('S（患者の訴え）：残したい訴えP（計画）：残したい計画')
+    await press('入力を消す')
+    expect(kept()).toBeNull()
+    expect(document.activeElement).toBe(S())
+  })
+
+  it('記録の欄が出ていないときに最後の1件を消したら、確定した記録の見出しへフォーカスを移す', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    server.save = () => problem('draft-already-finalized')
+    server.finalized = [finalizedRow(1)]
+    server.drafts = []
+    change(S(), 'この画面だけにある文')
+    await press('下書きを保存する')
+    expect(screen.queryByRole('textbox', { name: /^S（患者の訴え）/ })).toBeNull()
+    screen.getByRole('button', { name: '保存できなかった入力を消す' }).focus()
+    await press('保存できなかった入力を消す')
+    await press('入力を消す')
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'この受付の確定した記録' }))
+  })
+
   it('読み直しも失敗して診察画面を開けないときも、書いた文は画面で読める', async () => {
     const server = new Fake([draftRow()])
     await open()
@@ -154,6 +273,10 @@ describe('REQ-321・HZ-104：保存できなかった入力を画面に残す（
     await screen.findByText(/この受付の診察画面を開けませんでした/)
     expect(must(kept(), '残した入力').textContent).toContain('どこにも残っていない文')
     expect(screen.getByText(/別の画面で確定した可能性があります/)).toBeTruthy()
+    screen.getByRole('button', { name: '保存できなかった入力を消す' }).focus()
+    await press('保存できなかった入力を消す')
+    await press('入力を消す')
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: '診察' }))
   })
 
   it.each(['draft-not-found', 'draft-revision-conflict'])('409 %s で、読み直すとその下書きがもうない：入力を残し、上書きを選ばせない', async (type) => {

@@ -6,18 +6,14 @@
   gap: var(--zero-space-1);
 }
 
-.head {
-  display: flex;
-  align-items: start;
-  justify-content: space-between;
-  gap: var(--zero-space-1) var(--zero-space-3);
-}
-
-.head > button {
-  flex: none;
+/* 消す操作は右の端に置き、文はその左を回り込む（文は知らせの見出しと同じ行から始まる） */
+.remove {
+  float: right;
+  margin-left: var(--zero-space-3);
 }
 
 .items {
+  clear: both;
   max-height: var(--layout-kept-max-height);
   overflow: auto;
 }
