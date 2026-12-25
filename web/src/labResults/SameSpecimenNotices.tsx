@@ -69,13 +69,14 @@ export function PreviousUnlinks({ undone, place, canUndo = true, action }: { und
   ))
   const next = <span>{nextStepText(place, canUndo, !first.sameReport)}</span>
   return (
-    <div className={styles.box}>
+    <div className={styles.box} data-part="previous-unlinks">
       <Notice kind="warning">
-        <div className={styles.stack}>
-          <span>
-            <strong>{first.sameReport ? unlinkedBeforeText : unlinkedElsewhereText}</strong>
-            {exam && 'この患者の検体かを確かめてください。'}
-          </span>
+        {/* 疑いの文は「注意：」と同じ行から始める（低い画面で、1行でも値を押し下げない） */}
+        <span>
+          <strong>{first.sameReport ? unlinkedBeforeText : unlinkedElsewhereText}</strong>
+          {exam && 'この患者の検体かを確かめてください。'}
+        </span>
+        <div className={`${styles.stack} ${styles.rest}`}>
           {exam ? (
             <>
               {relinked(first)}

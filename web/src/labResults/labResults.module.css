@@ -123,6 +123,11 @@
   padding: var(--zero-space-2) var(--zero-space-3);
 }
 
+/* 診察画面の参照の面は幅が狭い：左右の余白を詰め、見出しの印と［確認済みにする］を1段に収める（LI-V19） */
+.reportExam {
+  padding-inline: var(--zero-space-2);
+}
+
 .reportHead {
   position: sticky;
   top: 0;

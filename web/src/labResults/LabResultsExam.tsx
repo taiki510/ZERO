@@ -53,6 +53,32 @@ function keepRowVisible(list: HTMLElement | null, row: HTMLElement | null) {
   else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight
 }
 
+/** 中身をスクロールする、いちばん近い祖先の区画。 */
+function scrollArea(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p !== null; p = p.parentElement) {
+    const overflow = getComputedStyle(p).overflowY
+    if (overflow === 'auto' || overflow === 'scroll') return p
+  }
+  return null
+}
+
+/**
+ * 同じ検体かもしれない別の報告の取消の囲みが出ている報告を開いたら、囲みと先頭の値が区画の中に見えるところまで、要る分だけ区画を送る（LI-V19・V20）。
+ * 低い画面では、報告の並びと見出しの下に囲みが収まらず、疑いに気づかないまま［確認済みにする］を押せるため。
+ * 選択中の行は隠さない（V-08）。それでも囲みが入らなければ、囲みを優先する。
+ */
+function revealUnlinks(root: HTMLElement | null, row: HTMLElement | null) {
+  const box = root?.querySelector('[data-part="previous-unlinks"]') ?? null
+  const area = root === null ? null : scrollArea(root)
+  if (box === null || area === null) return
+  const seen = area.getBoundingClientRect()
+  const firstValue = box.closest('article')?.querySelector('li') ?? box
+  const toValue = firstValue.getBoundingClientRect().bottom - seen.bottom
+  const toRow = row === null ? toValue : row.getBoundingClientRect().top - seen.top
+  const move = Math.max(Math.min(toValue, toRow), box.getBoundingClientRect().bottom - seen.bottom)
+  if (move > 0) area.scrollTop += Math.ceil(move)
+}
+
 export function LabResultsExam({ patient, canConfirm, accessReason = null, followUps, visit = null, openCount, reloadToken = 0, onPendingCount, onExplainCount }: Props) {
   const { table, detail, openReportId, openReport, reload: reloadResults } = useLabResults(patient.patientId, undefined, chooseForExam, accessReason)
   // 受診時に説明する結果の件数（6.9 の openExplainAtVisitCount）。検査結果の読みと一緒に読み直す。応答の患者が違えば使わない（FS-1）
@@ -91,6 +117,9 @@ export function LabResultsExam({ patient, canConfirm, accessReason = null, follo
   const handledOpen = useRef(openCount)
   const listRef = useRef<HTMLUListElement>(null)
   const rowRefs = useRef(new Map<string, HTMLLIElement>())
+  const rootRef = useRef<HTMLDivElement>(null)
+  /** 囲みを見える位置へ送り終えた報告。同じ報告の読み直しでは、職員が読んでいる位置を動かさない。 */
+  const revealedFor = useRef<string | null>(null)
 
   const clear = useRef(clearNotices)
   useEffect(() => {
@@ -99,6 +128,7 @@ export function LabResultsExam({ patient, canConfirm, accessReason = null, follo
   useEffect(() => {
     if (openCount === handledOpen.current) return
     handledOpen.current = openCount
+    revealedFor.current = null
     void (async () => {
       clear.current()
       await reload(null)
@@ -131,6 +161,13 @@ export function LabResultsExam({ patient, canConfirm, accessReason = null, follo
     if (openReportId === null) return
     keepRowVisible(listRef.current, rowRefs.current.get(openReportId) ?? null)
   }, [openReportId, table])
+
+  const shownReportId = detail.kind === 'ok' ? detail.detail.reportId : null
+  useLayoutEffect(() => {
+    if (shownReportId === null || shownReportId === revealedFor.current) return
+    revealedFor.current = shownReportId
+    revealUnlinks(rootRef.current, rowRefs.current.get(shownReportId) ?? null)
+  }, [shownReportId])
 
   // 患者が変わったら、前の患者の件数を出さない（LS-6）。
   const [explainFor, setExplainFor] = useState(patient.patientId)
@@ -217,7 +254,7 @@ export function LabResultsExam({ patient, canConfirm, accessReason = null, follo
   const showNext = pendingLeft && (openSummary === undefined || openSummary.reviewState === 'reviewed')
   return (
     <>
-    <div className={styles.root}>
+    <div className={styles.root} ref={rootRef}>
       <div className={styles.toolbar}>
         <span>見方：報告ごと</span>
         <span className={styles.spacer} />

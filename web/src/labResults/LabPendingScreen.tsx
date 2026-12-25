@@ -437,16 +437,19 @@ export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Prop
         )}
       </ZeroLook>
       {confirmTarget !== null && (
-        <UnlinkAckDialog
-          notice={confirmTarget}
-          busy={sending !== null}
-          onCancel={() => setConfirmTarget(null)}
-          onSend={async (requestId) => {
-            const outcome = await ack('unlink', confirmTarget, requestId)
-            if (outcome.ok) setConfirmTarget(null)
-            return outcome.ok ? null : outcome.text
-          }}
-        />
+        // 見た目の決まりの形の窓だけが、長い理由の区画を縮めて、患者・「元に戻せません」・ボタンを画面の中に保つ（LI-V22）
+        <ZeroLook>
+          <UnlinkAckDialog
+            notice={confirmTarget}
+            busy={sending !== null}
+            onCancel={() => setConfirmTarget(null)}
+            onSend={async (requestId) => {
+              const outcome = await ack('unlink', confirmTarget, requestId)
+              if (outcome.ok) setConfirmTarget(null)
+              return outcome.ok ? null : outcome.text
+            }}
+          />
+        </ZeroLook>
       )}
     </section>
   )

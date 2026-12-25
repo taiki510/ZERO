@@ -18,6 +18,10 @@
   overflow-wrap: anywhere;
 }
 
+.rest {
+  margin-top: var(--zero-space-1);
+}
+
 /* 長い受付番号は、途中で切らずに折り返す */
 .wrap {
   overflow-wrap: anywhere;

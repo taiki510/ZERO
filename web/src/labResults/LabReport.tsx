@@ -182,7 +182,7 @@ export function ReportView({ detail, place, when, canConfirm, onConfirm, previou
   const inBox = undone !== null && undone.length > 0
   const noticeShown = notice == null ? null : notice.kind === 'already' ? { kind: 'warning' as const, text: alreadyReviewedText(detail) } : notice
   return (
-    <article className={styles.report} aria-label={`検査結果 採取 ${formatDate(detail.collectedOn)}`}>
+    <article className={place === 'exam' ? `${styles.report} ${styles.reportExam}` : styles.report} aria-label={`検査結果 採取 ${formatDate(detail.collectedOn)}`}>
       <header className={styles.reportHead}>
         <h3 className={styles.reportTitle}>
           <span>
