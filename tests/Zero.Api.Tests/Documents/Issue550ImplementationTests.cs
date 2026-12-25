@@ -94,6 +94,37 @@ public sealed class Issue550ImplementationTests : Issue550Base
         Assert.Equal("document/draft=1", await LeftAsync());
     }
 
+    /// <summary>
+    /// 移行を、行のある DB に当てる。文書の行がある DB にもう一度当てても（アプリの起動のたびに起きる）どの行も変わらない。文書の表がまだなく、患者・受付・予診のある DB に当てると、
+    /// 文書の表だけができ、ほかのモジュールの行は変わらない。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-330")]
+    public async Task DOC01_the_migration_leaves_documents_and_the_rows_of_the_other_modules_unchanged()
+    {
+        var w = await WorldAsync();
+        await PreinterviewAsync(w.Q, w.P1, w.E1, (Weight, "72.5"));
+        await FinalPlanAsync(w);
+        await PlanAsync(w);
+        var owner = Root.Database.OwnerConnectionString;
+        async Task<string> OthersAsync()
+        {
+            var parts = new List<string>();
+            foreach (var table in new[] { "patients.patient", "reception.encounter", "records.preinterview_measurement" })
+                parts.Add((string)(await ScalarAdminAsync($"SELECT string_agg(to_jsonb(x)::text, E'\\n' ORDER BY to_jsonb(x)::text) FROM {table} x WHERE x.tenant_id = @t", ("t", w.Tenant)))!);
+            return string.Join("\n--\n", parts);
+        }
+
+        var (documents, others) = (await DocumentsFingerprintAsync(w.Tenant), await OthersAsync());
+        await DocumentsModule.MigrateAsync(owner, Ct);
+        Assert.Equal(documents, await DocumentsFingerprintAsync(w.Tenant));
+
+        await ExecAdminAsync("DROP SCHEMA documents CASCADE");
+        await DocumentsModule.MigrateAsync(owner, Ct);
+        Assert.Equal(others, await OthersAsync());
+        Assert.Equal(0, await CountAsync("SELECT count(*) FROM documents.document"));
+    }
+
     /// <summary>アプリの符号の一覧と、移行の CHECK の一覧が同じ（片方だけに足すと、保存が 500 になるか、取り込みで拒まれる）。差し込みの出所の種類は、ほかの列と組の CHECK なのでここでは照らさない。</summary>
     [Fact]
     [Trait("Req", "REQ-331")]
