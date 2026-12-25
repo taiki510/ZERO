@@ -211,7 +211,6 @@ public sealed class Issue561ScreenTextTests : Issue561Base
     [Trait("Req", "NB-10")]
     [Trait("Req", "REQ-809")]
     [Trait("Hazard", "HZ-219")]
-    [Trait("Status", "Pending")]
     public async Task The_text_of_the_mark_only_says_what_was_confirmed(string how, string expected)
     {
         var (c, task) = await PickedByGuideAsync();
@@ -264,7 +263,6 @@ public sealed class Issue561ScreenTextTests : Issue561Base
     [Trait("Req", "NB-11")]
     [Trait("Req", "REQ-803")]
     [Trait("Hazard", "HZ-202")]
-    [Trait("Status", "Pending")]
     public async Task The_limitations_do_not_contradict_the_guide_condition_and_call_the_list_by_the_name_on_the_screen()
     {
         var c = await SetUpCareAsync();

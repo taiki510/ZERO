@@ -87,7 +87,6 @@ public sealed class Issue561GuideScopeTests : Issue561ZeroTestBase
     [Trait("Req", "NB-4")]
     [Trait("Req", "REQ-701")]
     [Trait("Hazard", "HZ-301")]
-    [Trait("Status", "Pending")]
     public async Task The_guide_is_read_for_every_open_task_and_for_a_closed_one_only_while_the_enrollment_is_active(string how)
     {
         var ending = await OpenedAsync();
@@ -106,7 +105,6 @@ public sealed class Issue561GuideScopeTests : Issue561ZeroTestBase
     [Trait("Req", "NB-4")]
     [Trait("Req", "REQ-701")]
     [Trait("Hazard", "HZ-301")]
-    [Trait("Status", "Pending")]
     public async Task A_closed_task_stops_showing_the_guide_when_the_enrollment_ends_later()
     {
         var x = await OpenedAsync();
@@ -124,7 +122,6 @@ public sealed class Issue561GuideScopeTests : Issue561ZeroTestBase
     [InlineData("死亡")]
     [Trait("Req", "NB-4")]
     [Trait("Req", "REQ-701")]
-    [Trait("Status", "Pending")]
     public async Task The_ended_enrollment_is_the_reason_whatever_else_is_wrong(string scene)
     {
         var x = await OpenedAsync();
@@ -160,7 +157,6 @@ public sealed class Issue561GuideScopeTests : Issue561ZeroTestBase
     [Fact]
     [Trait("Req", "NB-4")]
     [Trait("Req", "REQ-701")]
-    [Trait("Status", "Pending")]
     public async Task A_closed_task_of_an_ended_enrollment_stays_hidden_after_the_patient_is_enrolled_again()
     {
         var x = await OpenedAsync();

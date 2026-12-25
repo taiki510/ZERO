@@ -45,6 +45,19 @@ export type LabOrder = {
   readonly linkedCollectedOn: string | null
 }
 
+/** いまの次回の目安（受診中断の作業だけ。next-visit-follow-up.md 7.3）。目安のメモ・医師の名前は応答にないし、あっても読まない。 */
+export type NextVisitGuide = {
+  readonly readable: boolean
+  readonly unreadableReason: string | null
+  /** unbooked・booked・noshow_only・withdrawn・none。読めないときは null。 */
+  readonly state: string | null
+  readonly overdue: boolean | null
+  readonly baseDate: string | null
+  readonly targetDate: string | null
+  readonly category: string | null
+  readonly latestVisitAfterBase: string | null
+}
+
 export type TaskRow = {
   readonly taskId: string
   readonly version: number
@@ -55,6 +68,8 @@ export type TaskRow = {
   readonly triggers: readonly string[]
   /** 理由ごとの基準の日（triggers と同じ順）。 */
   readonly triggerDates: readonly (string | null)[]
+  /** 理由ごとの条件の符号（triggers と同じ順）。 */
+  readonly triggerConditions: readonly (string | null)[]
   readonly lastVisitDate: string | null
   readonly lastAppointment: CareAppointment | null
   readonly assignee: Assignee | null
@@ -162,6 +177,8 @@ export type TaskDetail = TaskRow & {
   readonly labOrders: readonly LabOrder[] | null
   /** 指示を選ばずに結び付けた結果の数。null は読んでいない（0件ではない）。 */
   readonly resultsWithoutOrderCount: number | null
+  /** いまの次回の目安。検査の結果なしの作業と、応答にないときは null。 */
+  readonly nextVisitGuide: NextVisitGuide | null
 }
 
 export type StaffCandidate = { readonly staffId: string; readonly displayName: string; readonly roles: readonly string[]; readonly isCurrentUser: boolean }
@@ -365,6 +382,21 @@ function parseAppointment(v: unknown): CareAppointment {
   }
 }
 
+function parseGuide(v: unknown): NextVisitGuide | null {
+  if (v === null || v === undefined) return null
+  const o = obj(v, 'nextVisitGuide')
+  return {
+    readable: o.readable === true,
+    unreadableReason: strOrNull(o.unreadableReason),
+    state: strOrNull(o.state),
+    overdue: typeof o.overdue === 'boolean' ? o.overdue : null,
+    baseDate: strOrNull(o.baseDate),
+    targetDate: strOrNull(o.targetDate),
+    category: strOrNull(o.category),
+    latestVisitAfterBase: strOrNull(o.latestVisitAfterBase),
+  }
+}
+
 function parseRow(v: unknown): TaskRow {
   const o = obj(v, 'task')
   const assignee = o.assignee === null || o.assignee === undefined ? null : obj(o.assignee, 'assignee')
@@ -376,6 +408,7 @@ function parseRow(v: unknown): TaskRow {
     patient: parsePatient(o.patient),
     triggers: arr(o.triggers).map((t) => str(obj(t, 'trigger').text, 'trigger.text')),
     triggerDates: arr(o.triggers).map((t) => strOrNull(obj(t, 'trigger').referenceDate)),
+    triggerConditions: arr(o.triggers).map((t) => strOrNull(obj(t, 'trigger').condition)),
     lastVisitDate: strOrNull(o.lastVisitDate),
     lastAppointment: o.lastAppointment === null || o.lastAppointment === undefined ? null : parseAppointment(o.lastAppointment),
     assignee:
@@ -503,6 +536,7 @@ export function parseDetail(v: unknown): TaskDetail {
     labUnreadableReason: strOrNull(o.labUnreadableReason),
     labOrders: Array.isArray(o.labOrders) ? o.labOrders.map(parseLabOrder) : null,
     resultsWithoutOrderCount: numOrNull(o.resultsWithoutOrderCount),
+    nextVisitGuide: parseGuide(o.nextVisitGuide),
   }
 }
 
