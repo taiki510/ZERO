@@ -1,6 +1,7 @@
 // 別の画面で下書きが替わったときの、画面の細かい分かれ（#1183、HZ-104）。受入テスト draftNumbers.acceptance.test.tsx が見ていない場面を確かめる：
 // 残した入力の中身・消すまでの確かめ・画面を離れる前の知らせ・知らせまで面を送ることとフォーカスの行き先／読み直しも失敗したとき／確定の結果が分からない後の送り直しの番号／
-// 別の画面の訂正の下書きが見つかったとき／破棄の後に前の食い違いの文が残らないこと／追記の、確定できたか分からない後の読み直し。架空の患者だけを使う。
+// 別の画面の訂正の下書きが見つかったとき／破棄の後に前の食い違いの文が残らないこと／追記の、確定できたか分からない後の読み直し。
+// #1138：確定が断られた後に欄がまた書けること、待つ間のボタン、断られた理由の知らせとフォーカス、［訂正する］が断られた後の遅い読み直し。架空の患者だけを使う。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
@@ -31,6 +32,8 @@ const finalizedRow = (n: number) => ({
 })
 const correctionRow = (over: Json = {}) => draftRow({ versionNumber: 2, subjective: '訂正の書きかけ', baseVersionId: 'v-1', correctionReason: '前に保存した理由', ...over })
 
+const pulse = { sourceKind: 'preinterview_measurement', sourceId: 'm-pulse', preinterviewId: 'pi-1', versionId: 'pv-1', versionNumber: 1, encounterId: 'e-1', sameEncounter: true, standardKind: 'pulse_rate', itemName: '脈拍', value: '72', unit: '/min', measuredAt: at, recordedBy: doctor, quoted: false }
+
 /** 答えを場面ごとに差し替える偽のサーバー。 */
 class Fake {
   drafts: Json[]
@@ -41,6 +44,8 @@ class Fake {
   create: () => Response = () => json({ recordId: 'r-9', revision: 1 }, 201)
   discard: () => Response | Promise<Response> = () => json({ recordId: 'r-1', versionNumber: 1, discardedAt: at })
   listFails = false
+  /** 予診に、O欄に引用できる脈拍を1つ置く。 */
+  withPulse = false
   /** 置いてあれば、受付の記録の読み直しはこれを待ってから答える（遅れて届く読み直し）。 */
   listWaits: Promise<void> | null = null
 
@@ -61,6 +66,9 @@ class Fake {
     if (url === '/api/encounters/e-1/records' && method === 'GET')
       return this.listFails ? problem('internal-error', {}, 500) : json({ encounterId: 'e-1', patientId: 'p-1', finalizedVersions: this.finalized, myDrafts: this.drafts, otherDrafts: [] })
     if (url === '/api/encounters/e-1/records') return this.create()
+    if (this.withPulse && url.startsWith('/api/encounters/e-1/preinterviews'))
+      return json({ patientId: 'p-1', encounterId: 'e-1', preinterviews: [{ preinterviewId: 'pi-1', versionId: 'pv-1', versionNumber: 1, measuredAt: at, recordedAt: at, recordedBy: doctor, profession: 'nurse', interview: null, withheld: false, voiding: null, measurements: [{ ...pulse, measurementId: 'm-pulse', itemId: 'i-pulse' }] }] })
+    if (this.withPulse && url.startsWith('/api/records/r-1/quotation-candidates')) return json({ patientId: 'p-1', preinterviewMeasurements: [pulse], labValues: [], preinterviewTruncated: false, labTruncated: false })
     if (/^\/api\/records\/[^/]+\/draft$/.test(url)) return this.save(body)
     if (/^\/api\/records\/[^/]+\/finalize$/.test(url)) return this.finalize(body)
     if (/^\/api\/records\/[^/]+\/discard$/.test(url)) return this.discard()
@@ -99,7 +107,7 @@ describe('REQ-321・HZ-104：保存できなかった入力を画面に残す（
     change(reason(), 'この画面で書いた理由')
     await press('下書きを保存する')
     const box = must(kept(), '残した入力')
-    expect(box.textContent).toContain('訂正の下書き（第2版）に書いたもの')
+    expect(box.textContent, '同じ第2版の新しい下書きと見分ける').toContain('破棄された訂正の下書き（第2版）に書いたもの')
     expect(box.textContent).toContain('S（患者の訴え）：この画面で直した訴え')
     expect(box.textContent).toContain('訂正の理由：この画面で書いた理由')
     expect(box.textContent).not.toContain('O（') // 変えていない欄は出さない
@@ -273,8 +281,9 @@ describe('REQ-321・HZ-104：保存できなかった入力を画面に残す（
       fireEvent.click(removeButtons()[i])
       return screen.findByRole('dialog', { name: '保存できなかった入力を消す' })
     }
-    const second = await openRemove(1)
-    expect(second.textContent).toContain('訂正の下書き（第2版）に書いた 訂正の理由 の入力を消します。')
+    // 新しく残したものが上（すぐ上の理由の文は、新しいほうの話）
+    const second = await openRemove(0)
+    expect(second.textContent).toContain('破棄された訂正の下書き（第2版）に書いた 訂正の理由 の入力を消します。')
     expect(second.textContent).toContain('訂正の理由：残したい理由')
     expect(second.textContent).not.toContain('残したい訴え')
     await press('入力を消す')
@@ -407,6 +416,209 @@ describe('REQ-320・HZ-104：名指しの番号と知らせ（#1183）', () => {
     await screen.findByText(/下書きを破棄しました/)
     await settle()
     expect(screen.queryByText(/まだ保存されていません/)).toBeNull()
+  })
+})
+
+describe('REQ-320：確定へ進む間は書けず、進めなければまた書ける（#1138。受入テスト examSaveConfirm.acceptance.test.tsx が見ていない分かれ）', () => {
+  const boxes = () => [...document.querySelectorAll<HTMLTextAreaElement>('[data-record-editor] textarea')]
+  const alerts = () => screen.queryAllByRole('alert').map((e) => e.textContent).join(' ')
+
+  it.each([
+    ['診療の日時が受付の日と違う', () => problem('clinical-at-outside-service-date', {}, 400), /診療の日時が受付の日と違うため、確定できませんでした/],
+    ['検査の指示の下書きが残っている', () => problem('open-order-drafts', { kinds: ['lab_order'] }), /検査の指示の下書きがあります/],
+    ['処方の下書きが残っている', () => problem('open-prescription-drafts', { count: 1, kinds: ['prescription'] }), /処方の下書きが 1 件あります/],
+    ['500', () => problem('internal-error', {}, 500), /確定できませんでした/],
+    ['403（権限がない）', () => problem('forbidden', {}, 403), /この操作の権限がありません/],
+  ] as const)('確定そのものが断られた（%s）：送信中は書けず、断られたら理由が出て、4欄と訂正の理由をまた書ける。フォーカスは確定のボタンに戻り、直した文が次に保存される', async (_, answer, text) => {
+    const server = new Fake([correctionRow()], [finalizedRow(1)])
+    await open()
+    let reply: () => void = () => undefined
+    server.finalize = () => new Promise<Response>((resolve) => (reply = () => resolve(answer())))
+    await press('内容を確かめて訂正を確定する')
+    await press('訂正を確定する')
+    expect(boxes()).toHaveLength(5)
+    expect(boxes().filter((b) => !b.readOnly)).toEqual([])
+    await act(async () => reply())
+    await settle()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(alerts()).toMatch(text)
+    expect(boxes()).toHaveLength(5)
+    expect(boxes().filter((b) => b.readOnly)).toEqual([])
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: '内容を確かめて訂正を確定する' }))
+
+    server.save = () => json({ revision: 3, lastDraftedAt: at, clinicalAtOutsideServiceDate: false, quotations: [] })
+    change(S(), '断られた後に直した訴え')
+    change(reason(), '断られた後に直した理由')
+    await press('下書きを保存する')
+    expect(server.bodies(/\/draft$/).at(-1)).toMatchObject({ subjective: '断られた後に直した訴え', correctionReason: '断られた後に直した理由' })
+  })
+
+  it('確定へ進む保存を待つ間、確定のボタンは押せない形（aria-disabled）でもフォーカスを失わず、［下書きを破棄する］［下書きを保存する］は押せない', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    let answer: (r: Response) => void = () => undefined
+    server.save = () => new Promise<Response>((resolve) => (answer = resolve))
+    change(S(), '書き足した文')
+    const finalize = screen.getByRole<HTMLButtonElement>('button', { name: '内容を確かめて確定する' })
+    finalize.focus()
+    await press('内容を確かめて確定する')
+    expect([finalize.disabled, finalize.getAttribute('aria-disabled')]).toEqual([false, 'true'])
+    expect(document.activeElement).toBe(finalize)
+    for (const name of ['下書きを破棄する', '下書きを保存する']) expect(screen.getByRole<HTMLButtonElement>('button', { name }).disabled, name).toBe(true)
+    await act(async () => answer(json({ revision: 3, lastDraftedAt: at, clinicalAtOutsideServiceDate: false, quotations: [] })))
+    await screen.findByRole('dialog', { name: '記録を確定する' })
+  })
+
+  it('確定へ進む保存を待つ間に、間を空けて確定のボタンをもう一度押し、保存が失敗した：2回目の分で保存し直して窓を開くことはせず、失敗の知らせを残す', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    let answer: (r: Response) => void = () => undefined
+    server.save = () => new Promise<Response>((resolve) => (answer = resolve))
+    change(S(), '書き足した文')
+    await press('内容を確かめて確定する')
+    await press('内容を確かめて確定する')
+    server.save = () => json({ revision: 3, lastDraftedAt: at, clinicalAtOutsideServiceDate: false, quotations: [] })
+    await act(async () => answer(problem('internal-error', {}, 500)))
+    await settle()
+    expect(server.bodies(/\/draft$/)).toHaveLength(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(alerts()).toMatch(/保存できませんでした/)
+    expect([S().readOnly, S().value]).toEqual([false, '書き足した文'])
+  })
+
+  it('確定へ進む保存を待つ間は、［O欄に引用］を押しても受け付けない（ボタンは押せない形で残る）。窓を閉じると押せる', async () => {
+    const server = new Fake([draftRow()])
+    server.withPulse = true
+    render(<ExamScreen encounterId="e-1" patient={patient} onBack={() => undefined} onDirtyChange={() => undefined} registerFlush={() => undefined} canReadPreinterview />)
+    const quote = await screen.findByRole('button', { name: /^O欄に引用　脈拍/ })
+    let answer: (r: Response) => void = () => undefined
+    server.save = () => new Promise<Response>((resolve) => (answer = resolve))
+    change(S(), '書き足した文')
+    await press('内容を確かめて確定する')
+    expect(quote.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(quote)
+    await act(async () => answer(json({ revision: 3, lastDraftedAt: at, clinicalAtOutsideServiceDate: false, quotations: [] })))
+    await screen.findByRole('dialog', { name: '記録を確定する' })
+    await settle()
+    expect(server.bodies(/\/draft$/)).toHaveLength(1)
+    await press('やめる')
+    expect(quote.getAttribute('aria-disabled')).toBeNull()
+  })
+})
+
+describe('REQ-321・HZ-104・HZ-110：断られた理由の知らせと、待つ間に書いた文（#1208 のレビューの推奨。#1138）', () => {
+  it('自動の保存が断られ、読み直しを待つ間に［内容を確かめて確定する］を押しても、次の下書きがなくても、理由の知らせは残る', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    server.save = () => problem('draft-already-finalized')
+    server.finalized = [finalizedRow(1)]
+    server.drafts = []
+    let arrive: () => void = () => undefined
+    server.listWaits = new Promise<void>((resolve) => (arrive = resolve))
+    change(S(), '書いている途中の文')
+    fireEvent.blur(S())
+    await screen.findByText(/別の画面で確定した可能性があります/)
+    await press('内容を確かめて確定する')
+    await act(async () => arrive())
+    await settle()
+    expect(must(kept(), '残した入力').textContent).toContain('書いている途中の文')
+    expect(screen.getByText(/この記録は、既に確定されています（別の画面で確定した可能性があります）。/)).toBeTruthy()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('確定が「既に確定」で断られ、残す入力も次の下書きもない：フォーカスは理由の知らせへ移り（body に落とさない）、確定した内容を確かめるよう書く', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    await press('内容を確かめて確定する')
+    server.finalized = [finalizedRow(1)]
+    server.drafts = []
+    await press('確定する')
+    const text = '既に確定されています（別の画面で確定した可能性があります）。確定した内容を下で確かめてください。'
+    expect(screen.getByText(new RegExp(text))).toBeTruthy()
+    expect(kept()).toBeNull()
+    expect(screen.queryByRole('button', { name: '内容を確かめて確定する' })).toBeNull()
+    expect(document.activeElement?.textContent).toContain(text)
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
+  it('破棄の応答がなく、確かめたら別の画面で確定されていた：読み直しを待つ間に書いた文も残す', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    server.discard = () => Promise.reject(new TypeError('network'))
+    server.finalized = [finalizedRow(1)]
+    server.drafts = []
+    // 1回目の読み（破棄できたかの確かめ）と2回目の読み（画面の読み直し）を別々に待たせる
+    let first: () => void = () => undefined
+    let second: () => void = () => undefined
+    server.listWaits = new Promise<void>((resolve) => (first = resolve))
+    await press('下書きを破棄する')
+    change(screen.getByLabelText(/破棄の理由/), '架空の理由')
+    await press('破棄する')
+    server.listWaits = new Promise<void>((resolve) => (second = resolve))
+    await act(async () => first())
+    await settle()
+    expect(kept()).toBeNull()
+    change(S(), '読み直しを待つ間に書いた文')
+    await act(async () => second())
+    await settle()
+    expect(must(kept(), '残した入力').textContent).toContain('読み直しを待つ間に書いた文')
+    expect(screen.getByText(/この記録は、既に確定されています/)).toBeTruthy()
+  })
+
+  it('破棄の窓を開いている間に、下書きが見つからない（draft-not-found）と分かった：片付き方が分からないので「別のものに替わりました」と書く', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    let answer: (r: Response) => void = () => undefined
+    server.save = () => new Promise<Response>((resolve) => (answer = resolve))
+    server.drafts = []
+    change(S(), 'この画面の文')
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
+    fireEvent.click(screen.getByRole('button', { name: '下書きを破棄する' }))
+    await act(async () => answer(problem('draft-not-found')))
+    await settle()
+    change(screen.getByLabelText(/破棄の理由/), '架空の理由')
+    await press('破棄する')
+    expect(screen.getByText(/破棄しようとした下書きは、別のものに替わりました。今の操作では何も破棄していません。/)).toBeTruthy()
+    expect(document.body.textContent).not.toContain('null')
+    expect(server.bodies(/\/discard$/)).toEqual([])
+  })
+
+  /** ［訂正する］が断られ、その読み直しが遅い間に、新しい記録に書き始めたところまで進める。 */
+  const writeWhileRereading = async (server: Fake) => {
+    await open('訂正する')
+    let arrive: () => void = () => undefined
+    server.listWaits = new Promise<void>((resolve) => (arrive = resolve))
+    server.drafts = [correctionRow()]
+    await press('訂正する')
+    await press('この受付に新しい記録を書く')
+    change(S(), '新しい記録に書き始めた文')
+    return () => act(async () => arrive())
+  }
+
+  it('［訂正する］が断られた後の読み直しが遅れて届いた：待つ間に新しい記録に書き始めた文を残してから、訂正の下書きに替える', async () => {
+    const arrive = await writeWhileRereading(new Fake([], [finalizedRow(1)]))
+    await arrive()
+    await settle()
+    expect(must(kept(), '残した入力').textContent).toContain('新しい記録に書き始めた文')
+    expect(S().value).toBe('訂正の書きかけ')
+    expect(screen.getByText(/訂正を始められませんでした/)).toBeTruthy()
+  })
+
+  it('同じ場面で、書き始めた文の保存が途中だった：保存が終わるのを待ち、保存できた文を「保存できなかった」と書かない', async () => {
+    const server = new Fake([], [finalizedRow(1)])
+    let answer: (r: Response) => void = () => undefined
+    server.save = () => new Promise<Response>((resolve) => (answer = resolve))
+    const arrive = await writeWhileRereading(server)
+    fireEvent.blur(S())
+    await settle()
+    await arrive()
+    await settle()
+    expect(S().value).toBe('新しい記録に書き始めた文')
+    await act(async () => answer(json({ revision: 2, lastDraftedAt: at, clinicalAtOutsideServiceDate: false, quotations: [] })))
+    await settle()
+    expect(server.bodies(/\/draft$/)).toHaveLength(1)
+    expect(S().value).toBe('訂正の書きかけ')
+    expect(kept()).toBeNull()
   })
 })
 

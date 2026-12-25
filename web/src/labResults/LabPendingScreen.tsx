@@ -466,10 +466,23 @@ export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Prop
 const belowText = '下の報告'
 const remainingText = '残っている報告'
 
-/** この知らせが、なぜこの医師に出ているか（basis）。残る報告の側の知らせで「確認済みにした結果です」と読ませない。 */
-function concernText(n: UnlinkNotice, others: string): string | null {
-  if (n.basis === 'remaining-report') return `あなたは、この報告でなく、${others}${n.remaining.some((x) => x.reviewedByMe) ? 'を確認しています。' : 'に対応を指示しています。'}`
-  return n.reviewedAt !== null ? `あなたが ${formatDateTime(n.reviewedAt)} に確認済みにした結果です。` : null
+/**
+ * この知らせが、なぜこの医師に出ているか（basis）。残る報告の側の知らせで「確認済みにした結果です」と読ませない。
+ * 前の結び付けだけに関わった医師にも出る（#1199）。reviewedByMe・concernsMe・reviewedAt は、今の（取り消した）結び付けだけの値なので、どれも当たらなければ
+ * 前の結び付けのことを書く。応答は、前に確認したのか指示したのかを分けないので、文も分けない。
+ */
+function concernText(n: UnlinkNotice, others: string): string {
+  if (n.basis === 'remaining-report') {
+    const why = n.remaining.some((x) => x.reviewedByMe)
+      ? 'を確認しています。'
+      : n.remaining.every((x) => x.concernsMe === false)
+        ? 'が前にこの患者に結び付いていたときに、確認したか、対応を指示しました。'
+        : 'に対応を指示しています。'
+    return `あなたは、この報告でなく、${others}${why}`
+  }
+  if (n.reviewedAt !== null) return `あなたが ${formatDateTime(n.reviewedAt)} に確認済みにした結果です。`
+  // 取り消した結び付けに指示だけを出した医師と、前の結び付けだけに関わった医師。応答では分けられないので、どちらでも正しい文にする
+  return 'あなたは、この結果がこの患者に結び付いていたとき（前の結び付けを含みます）に、確認したか、対応を指示しました。'
 }
 
 /** 患者に伝えたことの文の前半。どの結果をもとに伝えたことかを、残る報告を含めて言う。 */
@@ -540,7 +553,7 @@ function NoticeList({
                   <WhoLine who={n} /> <RowIdentityMarks row={n} />
                 </span>
                 <span className={styles.asWritten}>
-                  {`採取 ${formatDate(n.collectedOn)}　${itemsText(n.itemNames)}。${concernText(n, belowText) ?? ''}${staffText(n.unlinkedBy?.displayName)}が ${formatDateTime(n.unlinkedAt)} に結び付けを取り消しました${n.unlinkReason !== null ? `（理由：${n.unlinkReason}）` : ''}。`}
+                  {`採取 ${formatDate(n.collectedOn)}　${itemsText(n.itemNames)}。${concernText(n, belowText)}${staffText(n.unlinkedBy?.displayName)}が ${formatDateTime(n.unlinkedAt)} に結び付けを取り消しました${n.unlinkReason !== null ? `（理由：${n.unlinkReason}）` : ''}。`}
                 </span>
                 <Relinked n={n} />
                 <Remaining n={n}>

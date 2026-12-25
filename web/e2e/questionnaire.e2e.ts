@@ -5,13 +5,16 @@
 //   - QI-20 の取消と V-QI-08（移す窓は画面の試験だけ）：P1 の受付から取り消し、P4 の受付へ結び付け直す
 //   - QI-04 の画面の側（PR #1125 の動作確認 M1）：問診のない受付で断られた最初の画像が、問診を残さない（6.2a）。診察画面・受付の取消まで通す
 //   - V-QI-01（帯1・帯2・向き6の写真・1920×1080 は除く）、V-QI-06 の (a)(b) と窓のボタン（(c)〜(f) は画面の試験）
+//   - V-QI-10（K-29〜K-31 の手数。画像1枚の問診）
 // 予約は置かない（case01.e2e.ts は本日の予約が0件であることを前提にする）。架空の患者と、この試験の中で作る画像だけを使う。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e questionnaire
-import { crc32, deflateSync } from 'node:zlib'
 import type { Browser, Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
+import { caseMeter, formatCounts, type SceneCount } from './support/caseMeter.ts'
 import { appUrl, loginByScreen, restrictToApp, type DevUserId } from './support/devApp.ts'
+import { K_TARGETS } from './support/kTargets.ts'
+import { png } from './support/png.ts'
 
 test.use({ viewport: { width: 1366, height: 768 } })
 
@@ -90,25 +93,6 @@ async function prepareVisit(clerk: Page, name: string, birthDate: string, kana: 
     identityLinkAcknowledged: false,
   })
   return { name, birth: birthDate.replaceAll('-', '/'), number: String(created.json.patientNumber).padStart(7, '0'), patientId, encounterId: String(encounter.encounterId) }
-}
-
-/** 縦長の A4 の形の、灰色1色の PNG（中身に文字はない）。shade を変えて別の画像にする。 */
-function png(shade: number, width = 620, height = 877): Buffer {
-  const chunk = (type: string, data: Buffer): Buffer => {
-    const typed = Buffer.concat([Buffer.from(type, 'ascii'), data])
-    const out = Buffer.alloc(typed.length + 8)
-    out.writeUInt32BE(data.length, 0)
-    typed.copy(out, 4)
-    out.writeUInt32BE(crc32(typed), typed.length + 4)
-    return out
-  }
-  const head = Buffer.alloc(13)
-  head.writeUInt32BE(width, 0)
-  head.writeUInt32BE(height, 4)
-  head[8] = 8 // 1画素8ビット、灰色（種類 0）
-  const rows = Buffer.alloc((width + 1) * height, shade)
-  for (let y = 0; y < height; y++) rows[y * (width + 1)] = 0 // 行の先頭はフィルタなし
-  return Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk('IHDR', head), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
 }
 
 const nav = (page: Page) => page.getByRole('navigation', { name: '業務の行き先' })
@@ -466,4 +450,95 @@ test('V-QI-01（帯1・帯2・向き6の写真・1920×1080 は除く）・V-QI-
     }
   }
   await clerk.close()
+})
+
+/** 入力を除く操作と画面の移り変わりが、体験の設計 6節の目標（kTargets.ts）以下であること。 */
+function expectWithinTarget(scene: SceneCount, k: string): void {
+  const target = K_TARGETS.find((t) => t.id === k)!
+  expect(scene.operations - scene.entries, `${k} の入力を除く操作`).toBeLessThanOrEqual(target.operations)
+  expect(scene.screenChanges, `${k} の画面の移り変わり`).toBeLessThanOrEqual(target.screenChanges)
+}
+
+test('V-QI-10（K-29・K-30・K-31。画像1枚の問診）：受付一覧から、添付して主訴を書き写すまで4手、確認済みにするまで5手（どちらも画面の移り変わり1回）。診察を始めた医師は、操作なしでアレルギーと服用中の薬の申告が読め、画像は2手で開いて閉じる', async ({ browser, page }) => {
+  await sameDay(page, 300_000)
+  await prepareItems(browser)
+  const clerk = await staffPage(browser, 'dev-clerk')
+  const c = clerk.page
+  const v = await prepareVisit(c, '架空 手数子', '1971-08-02', uniqueKana())
+
+  // K-29：始まりは受付一覧を開いた状態
+  // 受付は API で作ったので、一覧を読み直してから数え始める
+  await c.reload()
+  await nav(c).getByRole('button', { name: '受付一覧' }).click()
+  await expect(rowOf(c, v)).toBeVisible()
+  const writing = caseMeter(c)
+  await writing.scene('問診の書き写し', '医事職員')
+  await writing.click(rowOf(c, v))
+  await writing.click(c.getByRole('region', { name: '選んだ行の操作' }).getByRole('button', { name: '問診を開く' }))
+  const add = c.getByRole('button', { name: '問診票の画像を添付する' })
+  await writing.ready(add)
+  const chooser = c.waitForEvent('filechooser')
+  await writing.click(add) // ファイルを選ぶ操作は、この1手に含める（体験の設計の K-29）
+  await (await chooser).setFiles({ name: 'kakuu-scan.png', mimeType: 'image/png', buffer: png(0xe0) })
+  await writing.ready(c.getByText(/画像を添付しました（\d\d:\d\d）。/))
+  // 添付の後、最初の未入力の標準の項目（アレルギー）にフォーカスがある（UI-7-4）。欄への入力と欄の間の移動は、手数の目標の外なので、数える道具を通さない
+  await expect(group(c, 'アレルギー').getByRole('radio', { name: 'あり', exact: true })).toBeFocused()
+  await c.getByRole('textbox', { name: '主訴' }).fill('のどが渇く（架空）')
+  await writing.click(c.getByRole('button', { name: '書き写しを保存する' }))
+  await writing.ready(c.getByText(/書き写しを保存しました（\d\d:\d\d）。/))
+  const written = await writing.finish()
+  console.log(formatCounts('問診（K-29）', written))
+  expectWithinTarget(written[0], 'K-29')
+  await clerk.close()
+
+  // K-30：看護師。画像が1枚なので、画像の選びの操作はない
+  const nurse = await staffPage(browser, 'dev-nurse')
+  const n = nurse.page
+  await nav(n).getByRole('button', { name: '受付一覧' }).click()
+  await expect(rowOf(n, v)).toBeVisible()
+  const confirming = caseMeter(n)
+  await confirming.scene('問診の確認', '看護師')
+  await confirming.click(rowOf(n, v))
+  await confirming.click(n.getByRole('region', { name: '選んだ行の操作' }).getByRole('button', { name: '問診を開く' }))
+  await confirming.ready(picture(n, 1))
+  await loaded(picture(n, 1))
+  await confirming.click(n.getByRole('button', { name: '確認済みにする', exact: true }))
+  const dialog = n.getByRole('dialog', { name: '問診を確認済みにする' })
+  await confirming.click(dialog.getByRole('checkbox', { name: ackName }))
+  await confirming.click(dialog.getByRole('button', { name: '確認済みにする' }))
+  await confirming.ready(state(n).getByText(/架空 看護師（看護師）/))
+  const confirmed = await confirming.finish()
+  console.log(formatCounts('問診（K-30）', confirmed))
+  expectWithinTarget(confirmed[0], 'K-30')
+  await nurse.close()
+
+  // K-31：始まりは、診察を始めた診察画面。読むための操作はない
+  const doctor = await staffPage(browser, 'dev-doctor')
+  const d = doctor.page
+  await apiOk(d, 'POST', `/api/encounters/${v.encounterId}/start-examination`, { patientId: v.patientId })
+  const area = await openExam(d, v)
+  await expect(area).toContainText('確認済み')
+  for (const size of sizes) {
+    await d.setViewportSize(size)
+    for (const label of ['アレルギー（申告）', '服用中の薬（申告）']) {
+      // 見出し（dt）と値（dd）の両方が、送らずに見える
+      const term = area.getByRole('term').filter({ hasText: label })
+      for (const item of [term, term.locator('xpath=following-sibling::dd[1]')]) {
+        await expectWhole(item, `${size.width}×${size.height}：${label}`)
+        await expectOnTop(item, `${size.width}×${size.height}：${label}`)
+      }
+    }
+  }
+  const reading = caseMeter(d)
+  await reading.scene('問診の画像を見る', '医師')
+  await reading.click(area.getByRole('button', { name: '問診票を見る' }))
+  const view = d.getByRole('dialog', { name: '問診票を見る' })
+  await reading.ready(picture(view, 1))
+  await reading.click(view.getByRole('button', { name: '閉じる' }))
+  await expect(view).toBeHidden()
+  const read = await reading.finish()
+  console.log(formatCounts('問診（K-31 の画像）', read))
+  expect(read[0].operations, '画像を開いて閉じる手数').toBeLessThanOrEqual(2)
+  expect(read[0].screenChanges).toBe(0)
+  await doctor.close()
 })
