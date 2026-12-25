@@ -1,6 +1,6 @@
 // 確定した処方のカード・取消した処方のカード・版の一覧（docs/specs/prescriptions-ui.md 14.3・14.8、PU-10・PU-13）。
 // 取消した処方・古い版・訂正中の処方の中身を出す場所には、必ず同じ所に状態の文字を出す（HZ-139・HZ-141）。
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { staffName } from '../patients/api'
 import type { EncounterStatus } from '../reception/api'
 import { Button, Mark, Notice, StateLabel, formatDateOf } from '../ui'
@@ -160,6 +160,11 @@ function Versions({ prescriptionId, read }: { prescriptionId: string; read: Read
       live = false
     }
   }, [prescriptionId, read, round])
+  // 一覧はカードの下の端に開くので、いちばん新しい版の行が見えるまで面を送る（開いたことに気づけるように）
+  const newest = useRef<HTMLLIElement>(null)
+  useEffect(() => {
+    if (view.phase === 'ok') newest.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [view.phase])
   if (view.phase === 'loading') return <p role="status">版を読み込んでいます…</p>
   if (view.phase === 'failed')
     return (
@@ -184,11 +189,11 @@ function Versions({ prescriptionId, read }: { prescriptionId: string; read: Read
     <ul className={styles.versions} aria-label="版の一覧（新しい順）">
       {[...versions]
         .sort((a, b) => b.versionNumber - a.versionNumber)
-        .map((v) => {
+        .map((v, i) => {
           const old = v.versionNumber < latest
           const shown = opened.includes(v.versionNumber)
           return (
-            <li key={v.versionId} className={styles.stage}>
+            <li key={v.versionId} ref={i === 0 ? newest : undefined} className={styles.stage}>
               <div className={styles.head}>
                 <strong>第{v.versionNumber}版</strong>
                 {old ? (

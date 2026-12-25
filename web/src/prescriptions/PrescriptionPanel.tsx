@@ -1884,8 +1884,8 @@ function DraftCard({
   const unsaved = card.save.kind === 'failed' && !closed ? `${card.save.message}${dirty ? '。この画面の入力は、まだ保存されていません。' : ''}` : null
   const cardRef = useRef<HTMLElement>(null)
   const failedNow = unsaved !== null
-  useEffect(() => {
-    // 留めた知らせが、書いている欄を隠したままにしない（欄の scroll-margin のぶん面を送る）
+  useLayoutEffect(() => {
+    // 留めた知らせが、書いている欄を一瞬でも隠さない（知らせを描くのと同じ確定の中で、欄の scroll-margin のぶん面を送る）
     const active = document.activeElement
     if (failedNow && active !== null && cardRef.current?.contains(active) === true) active.scrollIntoView?.({ block: 'nearest' })
   }, [failedNow])

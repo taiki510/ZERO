@@ -144,9 +144,9 @@
   font-weight: var(--zero-font-weight-bold);
 }
 
-/* 留めた知らせの下に、書いている欄を隠さない */
+/* 留めた知らせの下に、書いている欄を隠さない（知らせの高さ（幅の狭い面では2行）と、面の下の余白のぶん） */
 .hasUnsaved :is(input, select, textarea, button) {
-  scroll-margin-bottom: calc(var(--zero-control-height) + var(--zero-space-2));
+  scroll-margin-bottom: calc(var(--zero-control-height) * 2 + var(--zero-space-4));
 }
 
 /* 操作の後の知らせのまとまり（面のいちばん上。14.7） */
