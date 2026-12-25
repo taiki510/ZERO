@@ -316,7 +316,7 @@ public sealed class Issue550PrintRoleAuditTests : Issue550PrintBase
         foreach (var patient in new[] { w.P1, w.P2 }) await RawAsync(await w.Dietitian.GetAsync(CountsUrl(patient)), HttpStatusCode.Forbidden); // 断られた読みは数えない
         var (reader, _) = await StaffOfAsync(w.Q.S.Tenant, Role.Clerk, 48); // ほかに患者を開いていない職員
         foreach (var patient in new[] { w.P1, w.P2 }) await RawAsync(await reader.GetAsync(CountsUrl(patient)));
-        var expected = JsonNode.Parse((string)(await ScalarAdminAsync("SELECT coalesce(json_agg(seq ORDER BY seq), '[]')::text FROM audit.audit_entry WHERE tenant_id = @t AND target_type = 'patient_document_counts' AND outcome = 'succeeded'", ("t", w.Tenant)))!)!
+        var expected = JsonNode.Parse((string)(await ScalarAdminAsync("SELECT coalesce(json_agg(chain_seq ORDER BY chain_seq), '[]')::text FROM audit.audit_entry WHERE tenant_id = @t AND target_type = 'patient_document_counts' AND outcome = 'succeeded'", ("t", w.Tenant)))!)!
             .AsArray().Select(x => (long)x!).ToArray();
         Assert.Equal(2, expected.Length);
 

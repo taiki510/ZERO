@@ -351,6 +351,8 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 
 知らせには、取り消した結び付けの値を差し込んだ文書の版（渡した古い版・取消した文書を含む）を `documentVersions[]` として添える（#550、`documents.md` 6.7）。口には、取り消した結び付けの ID のほかに報告・患者・取消の時刻を渡す（同じ患者へ結び付け直した値は、差し込んだときの結び付けの ID だけでは見つからないため）。口 `ILabResultDocumentUses` は Orders が定め、Documents が実装する。文書の中身は返さず、医師だけが読む一覧（確認待ちの `unlinkNotices[]`）に限り、管理栄養士・医事職員も読む対応の一覧には足さない。
 
+版ごとに、紙が外に出たかを4つの項目で返す（#550 の C、`documents.md` 6.7）：渡すために刷ったか `handoutPrinted`、渡したか `handedOver` と最後の日 `lastHandedOverOn`、写しの目的ごとの `copies[]`（`purpose`・`lastPrintedOn`）。日付は日本の日付。渡すための印刷と写しは1つにまとめない（写しだけを院外に出した版を「外に出ていない」と読ませないため）。書いている途中の下書きでは偽・null・空。
+
 ### 6.8 過去の記録の時系列（REQ-302）
 
 - Orders が `IPatientTimelineSource` を実装する `LabReportTimelineSource` を足す。項目の種類 `lab-report`、職種 `physician`（検査の指示の続きとして読む。`LabOrderTimelineSource` と同じ）。
