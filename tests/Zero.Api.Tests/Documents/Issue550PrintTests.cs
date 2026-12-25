@@ -111,6 +111,9 @@ public sealed class Issue550PrintTests : Issue550PrintBase
 
     // ---------- 渡せる状態の表（6.8）。一覧の符号と、印刷・交付の符号が一致する（DOC-36 の最後） ----------
 
+    /// <summary>結び直しと知らせ・出所の変化が、互いに打ち消さない順。</summary>
+    private static readonly string[] StateOrder = ["結び直しの未確認", "確かめていない知らせ", "出所の変化", "古い版", "訂正中", "取消", "生年月日", "読めない"];
+
     [Theory]
     [Trait("Req", "REQ-332")]
     [Trait("Hazard", "HZ-591")]
@@ -138,8 +141,7 @@ public sealed class Issue550PrintTests : Issue550PrintBase
         await PrintOkAsync(w.Clerk, doc, version); // 変わる前は渡せる
         Assert.Null(await BlockAsync(w, doc, version));
         var all = states.Split('＋');
-        // 結び直しと知らせ・出所の変化は、互いに打ち消さない順で作る
-        foreach (var state in new[] { "結び直しの未確認", "確かめていない知らせ", "出所の変化", "古い版", "訂正中", "取消", "生年月日", "読めない" }.Where(all.Contains))
+        foreach (var state in StateOrder.Where(all.Contains))
         {
             switch (state)
             {

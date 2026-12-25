@@ -219,10 +219,11 @@ public sealed class Issue550CopyPrintTests : Issue550PrintBase
         var (doc, version) = await LabPlanAsync(w, ("hba1c", s.Hba1c));
         var letter = await LetterAsync(w);
         var plain = await FinalizeDocAsync(w.Doctor, letter);
+        var row = await SourceRowAsync(version, s.Hba1c.Id);
         await BreakLabReadsAsync();
 
         await StoppedAsync(w, Unreadable, () => CopyPrintRawAsync(w.Doctor, doc, version));
-        await StoppedAsync(w, Unreadable, () => CopyPrintRawAsync(w.Doctor, doc, version, unlinked: [await SourceRowAsync(version, s.Hba1c.Id)]));
+        await StoppedAsync(w, Unreadable, () => CopyPrintRawAsync(w.Doctor, doc, version, unlinked: [row]));
         await CopyPrintOkAsync(w.Doctor, letter, plain);
 
         await RestoreLabReadsAsync();

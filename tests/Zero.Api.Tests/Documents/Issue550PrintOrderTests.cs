@@ -29,7 +29,7 @@ public sealed class Issue550PrintOrderTests : Issue550PrintBase
         Handout, Handout2, Resend, Copy, HandOver, HandOver2, AsOther,
     }
 
-    private sealed class Lab(string report, string accession, string value)
+    private sealed class LabReport(string report, string accession, string value)
     {
         public string Report { get; } = report;
         public string Accession { get; } = accession;
@@ -46,13 +46,13 @@ public sealed class Issue550PrintOrderTests : Issue550PrintBase
 
     private sealed record Registration(string Id, string Name, string Birth);
 
-    private sealed class Version(Document document, string id, Registration at, string? weight, Lab? lab, string? labValue)
+    private sealed class Version(Document document, string id, Registration at, string? weight, LabReport? lab, string? labValue)
     {
         public Document Document { get; } = document;
         public string Id { get; } = id;
         public Registration At { get; } = at;
         public string? Weight { get; } = weight;
-        public Lab? Lab { get; } = lab;
+        public LabReport? Lab { get; } = lab;
         public string? LabValue { get; } = labValue;
         public HashSet<string> Acknowledged { get; } = [];
         public string Print { get; set; } = "";
@@ -74,7 +74,7 @@ public sealed class Issue550PrintOrderTests : Issue550PrintBase
         public List<Registration> Registrations { get; } = [now];
         public List<Pre> Pres { get; } = [];
         public HashSet<string> CurrentWeights { get; } = [];
-        public List<Lab> Labs { get; } = [];
+        public List<LabReport> Labs { get; } = [];
         public List<Document> Documents { get; } = [];
         public List<Printed> Handouts { get; } = [];
         public Dictionary<string, int> Seen { get; } = new(StringComparer.Ordinal);
@@ -179,7 +179,7 @@ public sealed class Issue550PrintOrderTests : Issue550PrintBase
                 {
                     var accession = $"PO-{step}";
                     var report = await ReviewedLabAsync(w, accession, 1, $"7.{random.Next(10)}{random.Next(10)}");
-                    m.Labs.Add(new Lab(report, accession, (await LabAsync(report)).Id));
+                    m.Labs.Add(new LabReport(report, accession, (await LabAsync(report)).Id));
                     return;
                 }
             case Op.CorrectLab when m.Labs.Where(l => l is { Linked: true, Blocked: null }).ToList() is { Count: > 0 } labs:

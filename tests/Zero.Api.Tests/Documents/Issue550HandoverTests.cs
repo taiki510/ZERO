@@ -119,7 +119,8 @@ public sealed class Issue550HandoverTests : Issue550PrintBase
         // 刷ってあれば、印を送っても行には残らない
         await PrintOkAsync(w.Clerk, doc, v2);
         await HandOverOkAsync(w, w.Clerk, doc, v2, notPrinted: true);
-        Assert.Equal([true, false], (await HandoverRowsAsync(v2)).Select(r => (bool)r["not_printed_acknowledged"]!).ToArray());
+        var kept = (await HandoverRowsAsync(v2)).Select(r => (bool)r["not_printed_acknowledged"]!).ToArray();
+        Assert.Equal((2, true, false), (kept.Length, kept[0], kept[^1]));
     }
 
     [Fact]
@@ -249,7 +250,8 @@ public sealed class Issue550HandoverTests : Issue550PrintBase
         await CancelDocAsync(w.Doctor, doc, v2);
         Assert.Equal("cancelled-after-handover", await StateAsync(w.Clerk, doc, v2));
         // 渡した後に訂正され、文書ごと取消された第1版は、6.10 の表の2行のどちらにも当たる（設計メモが順を決めていない）。「渡した」「未交付」には戻らないことだけを見る
-        Assert.Contains(await StateAsync(w.Clerk, doc, v1), new[] { "cancelled-after-handover", "corrected-after-handover" });
+        var old = await StateAsync(w.Clerk, doc, v1);
+        Assert.True(old is "cancelled-after-handover" or "corrected-after-handover", old);
 
         // 渡さずに取消した文書は「未交付」のまま
         var (other, only) = await FinalPlanAsync(w, goal: "架空の別の目標");
@@ -299,7 +301,7 @@ public sealed class Issue550HandoverTests : Issue550PrintBase
     {
         var w = await WorldAsync();
         var methods = await MethodsAsync(w.Admin);
-        Assert.Equal(new[] { "in_person", "mail", "other" }, methods.Select(m => (string)m["code"]!).Order(StringComparer.Ordinal));
+        Assert.Equal("in_person mail other", string.Join(' ', methods.Select(m => (string)m["code"]!).Order(StringComparer.Ordinal)));
         Assert.All(methods, m => Assert.True((bool)m["active"]!));
         Assert.Equal("窓口で手渡し", (string)methods.Single(m => (string)m["code"]! == "in_person")["label"]!);
         var inPerson = await MethodIdAsync(w.Clerk);
