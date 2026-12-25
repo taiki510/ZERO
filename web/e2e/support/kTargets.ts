@@ -39,6 +39,9 @@ export const K_TARGETS: readonly KTarget[] = [
   { id: 'K-26', operations: 4, screenChanges: 0 },
   { id: 'K-27', operations: 4, screenChanges: 2 },
   { id: 'K-28', operations: 2, screenChanges: 2 },
+  { id: 'K-29', operations: 4, screenChanges: 1 },
+  { id: 'K-30', operations: 5, screenChanges: 1 },
+  { id: 'K-31', operations: 0, screenChanges: 0 },
 ]
 
 /** case01.e2e.ts・next-visit.e2e.ts・care-enrollment.e2e.ts・nutrition-records.e2e.ts の場面（id の最初の空白までの名前。「5の引用 …」なら「5の引用」）と K の対応。対応する K がない場面は載せない。 */
@@ -55,6 +58,8 @@ const SCENE_TO_K: Readonly<Record<string, { k: string; note?: string }>> = {
   '栄養指導の記録を書き始める': { k: 'K-25' },
   '書き終えた記録を確定する': { k: 'K-26' },
   '依頼した医師が未読の記録を読む': { k: 'K-27' },
+  '問診の書き写し': { k: 'K-29' },
+  '問診の確認': { k: 'K-30', note: '画像が1枚の問診。画像が2枚以上なら、2枚目以降を出す操作（枚数−1）が足される' },
 }
 
 export type SceneTarget = KTarget & { readonly sceneNote?: string }
