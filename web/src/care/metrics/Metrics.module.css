@@ -1,0 +1,195 @@
+/* 継続管理の集計（docs/specs/care-metrics.md 14節。見本 design/mocks/cm.css）。値は web/src/ui/tokens.css の変数だけを使う。 */
+
+/* 画面は本体の高さいっぱい。見出しの行・説明の下に、左（選んだ期間）と右（いまの数）の区画を置き、区画ごとにスクロールする。 */
+.screen {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: var(--zero-space-1) var(--zero-space-3) var(--zero-space-2);
+  gap: var(--zero-space-1);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+}
+
+.head h1 {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-2);
+}
+
+.period {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+}
+
+.period b {
+  white-space: nowrap;
+}
+
+.spacer {
+  flex: 1 1 auto;
+}
+
+.sub {
+  font-size: var(--zero-font-size-sub);
+}
+
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--zero-space-3);
+}
+
+.top {
+  display: grid;
+  gap: var(--zero-space-half);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.top p {
+  margin: 0;
+}
+
+.grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(320px, 30%);
+  gap: var(--zero-panel-gap);
+}
+
+.pane {
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  background: var(--zero-color-surface);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+}
+
+/* いまの数：太い枠と見出しの言葉で、期間の数と分ける（色で分けない） */
+.now {
+  border-width: var(--zero-border-width-strong);
+  padding: 0 var(--zero-space-2) var(--zero-space-2);
+}
+
+.pane h2 {
+  margin: var(--zero-space-1) 0;
+  font-size: var(--zero-font-size-heading-3);
+}
+
+.pane h3 {
+  margin: var(--zero-space-2) 0 var(--zero-space-half);
+  font-size: var(--zero-font-size-body);
+}
+
+.table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  line-height: var(--zero-line-height-dense);
+}
+
+.table th,
+.table td {
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  vertical-align: top;
+  font-weight: var(--zero-font-weight-regular);
+  overflow-wrap: anywhere;
+}
+
+/* 受診中断の列を広くする：条件が3つあり、変化と読めない間の1行が 1366 の幅で折れると、V-52 の行が 1366×660 で隠れる */
+.table .labelColumn {
+  width: 16.5%;
+}
+
+.table .visitColumn {
+  width: 46%;
+}
+
+.table .nowColumn {
+  width: 40%;
+}
+
+/* 種類の見出しは区画の上に留める。「この期間は探していない」を、下の数を読む間も見えるようにする（V-53） */
+.table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--zero-color-header-bg);
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+}
+
+.kindName {
+  margin-right: var(--zero-space-2);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.table .group th {
+  background: var(--zero-color-surface-muted);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.group .sub {
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.note {
+  display: block;
+  font-size: var(--zero-font-size-sub);
+}
+
+.lines {
+  display: grid;
+  font-size: var(--zero-font-size-sub);
+}
+
+.break {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--zero-font-size-sub);
+}
+
+.break li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  gap: var(--zero-space-2);
+}
+
+.ledger {
+  padding: 0 var(--zero-space-2) var(--zero-space-2);
+}
+
+.ledger ul {
+  margin: 0;
+  padding-left: var(--zero-space-5);
+}
+
+/* K10：何の数の一覧か */
+.what {
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+  padding: var(--zero-space-1) var(--zero-space-3);
+}
+
+.what p {
+  margin: 0;
+}
+
+.whatTitle {
+  font-size: var(--zero-font-size-heading-3);
+  font-weight: var(--zero-font-weight-bold);
+}

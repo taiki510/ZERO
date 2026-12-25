@@ -50,6 +50,7 @@ public static class CareSupportModule
         var care = api.MapGroup("/care");
         care.MapGet("/conditions", CareReadEndpoints.ConditionsAsync).RequireOperation(Operation.CareTaskRead);
         care.MapGet("/tasks", CareReadEndpoints.ListAsync).RequireOperation(Operation.CareTaskRead);
+        care.MapGet("/metrics", CareMetricsEndpoints.MetricsAsync).RequireOperation(Operation.CareTaskRead);
         care.MapGet("/tasks/{taskId}", CareReadEndpoints.DetailAsync).RequireOperation(Operation.CareTaskRead);
         care.MapGet("/tasks/{taskId}/fhir", CareReadEndpoints.FhirAsync).RequireOperation(Operation.CareTaskRead);
         care.MapGet("/staff-candidates", CareReadEndpoints.StaffCandidatesAsync).RequireOperation(Operation.CareTaskHandle);
