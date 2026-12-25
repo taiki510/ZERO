@@ -50,8 +50,8 @@ test('HZ-186：訂正の保存を待つ間は欄に打っても入らず、窓�
   const encounterId = String(encounter.encounterId)
   const context = { patientId: patient.patientId, encounterId }
   const finalize = async (recordId: unknown, revision: unknown, content: Json) => {
-    const saved = await apiOk(page, 'PUT', `/api/records/${String(recordId)}/draft`, { ...context, expectedRevision: revision, ...content })
-    return apiOk(page, 'POST', `/api/records/${String(recordId)}/finalize`, { requestId: crypto.randomUUID(), ...context, expectedRevision: saved.revision })
+    const saved = await apiOk(page, 'PUT', `/api/records/${String(recordId)}/draft`, { ...context, versionNumber: 1, attemptNumber: 1, expectedRevision: revision, ...content })
+    return apiOk(page, 'POST', `/api/records/${String(recordId)}/finalize`, { requestId: crypto.randomUUID(), ...context, versionNumber: 1, attemptNumber: 1, expectedRevision: saved.revision })
   }
   const record = await apiOk(page, 'POST', `/api/encounters/${encounterId}/records`, { requestId: crypto.randomUUID(), patientId: patient.patientId, recordType: 'physician_soap' })
   const clinicalAt = (await apiOk(page, 'GET', `/api/encounters/${encounterId}`)).acceptedAt

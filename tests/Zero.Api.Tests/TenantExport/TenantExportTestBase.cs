@@ -653,10 +653,10 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         // r1 を訂正して確定（版2。理由つき）
         var v1 = await LatestVersionAsync(e1, r1);
         var started = await OkAsync(await s.Physician.PostAsync($"{Rec}/{r1}/corrections", Correction(p1, e1, v1)));
-        var body = SaveBody(p1, e1, (int)started["revision"]!, $"訂正した訴え {marker}", "胸部に雑音なし", "架空の評価", "架空の計画");
+        var body = SaveBody(p1, e1, (int)started["revision"]!, $"訂正した訴え {marker}", "胸部に雑音なし", "架空の評価", "架空の計画", versionNumber: 2);
         body["correctionReason"] = "数値の誤記（試験の理由）";
         var saved = await OkAsync(await SaveAsync(s.Physician, r1, body));
-        await OkAsync(await FinalizeAsync(s.Physician, r1, p1, e1, (int)saved["revision"]!));
+        await OkAsync(await FinalizeAsync(s.Physician, r1, p1, e1, (int)saved["revision"]!, versionNumber: 2));
 
         // r3 の訂正を始めて破棄し、r3 を取消す
         var v3 = await LatestVersionAsync(e3, r3);

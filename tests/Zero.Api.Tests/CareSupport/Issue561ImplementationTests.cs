@@ -347,7 +347,7 @@ public sealed class Issue561MarkTextTests : Issue561Base
         var (c, task) = await PickedByGuideAsync();
         await PutSourceAsync(c, VisitResource("enc-1-later", 1, PickDay));
         await RunAsync(c);
-        Assert.Equal("作業の後に受診があるが、先の予約も新しい次回の目安もない", await TextAsync(c, task));
+        Assert.Equal("作業の後に受診があるが、先の予約がない（次回の目安の日は過ぎたまま）", await TextAsync(c, task));
         await CloseOkAsync(c, task, 1, "visit_confirmed");
         Assert.False((bool)(await DetailAsync(c, task))["visitConfirmable"]!); // 閉じた作業は、もう閉じられない
     }

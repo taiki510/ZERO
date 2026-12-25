@@ -106,7 +106,7 @@ function server(s: Server = {}): Call[] {
         return json({
           ...own,
           finalizedVersions: [],
-          myDrafts: [{ recordId: `r-${id}`, versionNumber: 1, revision: 1, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '架空の計画' }],
+          myDrafts: [{ recordId: `r-${id}`, versionNumber: 1, attemptNumber: 1, revision: 1, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '架空の計画' }],
           otherDrafts: [],
         })
       case '/prescriptions':

@@ -38,11 +38,14 @@ public abstract class Issue548TestBase : Issue422TestBase
     }
 
     /// <summary>追記の保存の本文（clinicalAt を送らない。6.2）。</summary>
-    protected static JsonObject AddendumSaveBody(string patientId, string encounterId, int expectedRevision, string s = "追記：電話で聞いた追加の情報", string o = "", string a = "", string p = "") =>
+    protected static JsonObject AddendumSaveBody(string patientId, string encounterId, int expectedRevision, string s = "追記：電話で聞いた追加の情報", string o = "", string a = "", string p = "",
+        int versionNumber = 1, int attemptNumber = 1) =>
         new()
         {
             ["patientId"] = patientId,
             ["encounterId"] = encounterId,
+            ["versionNumber"] = versionNumber,
+            ["attemptNumber"] = attemptNumber,
             ["expectedRevision"] = expectedRevision,
             ["subjective"] = s,
             ["objective"] = o,
@@ -77,13 +80,13 @@ public abstract class Issue548TestBase : Issue422TestBase
     protected static async Task<string> CorrectAddendumOkAsync(Browser browser, string addendumId, string patientId, string encounterId, string baseVersionId,
         string reason, string s)
     {
-        var (_, revision) = await StartCorrectionOkAsync(browser, addendumId, patientId, encounterId, baseVersionId);
-        var body = AddendumSaveBody(patientId, encounterId, revision, s);
+        var (versionNumber, revision) = await StartCorrectionOkAsync(browser, addendumId, patientId, encounterId, baseVersionId);
+        var body = AddendumSaveBody(patientId, encounterId, revision, s, versionNumber: versionNumber);
         body["correctionReason"] = reason;
         var saved = await SaveAsync(browser, addendumId, body);
         var savedBody = await saved.Content.ReadAsStringAsync(Ct);
         Assert.True(saved.StatusCode == HttpStatusCode.OK, $"追記の訂正の保存が {(int)saved.StatusCode}: {savedBody}");
-        var response = await FinalizeAsync(browser, addendumId, patientId, encounterId, (int)JsonNode.Parse(savedBody)!["revision"]!);
+        var response = await FinalizeAsync(browser, addendumId, patientId, encounterId, (int)JsonNode.Parse(savedBody)!["revision"]!, versionNumber: versionNumber);
         var finalized = await response.Content.ReadAsStringAsync(Ct);
         Assert.True(response.StatusCode == HttpStatusCode.OK, $"追記の訂正の確定が {(int)response.StatusCode}: {finalized}");
         return (string)JsonNode.Parse(finalized)!["versionId"]!;

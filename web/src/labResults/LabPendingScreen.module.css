@@ -203,3 +203,14 @@
   gap: var(--zero-space-2);
   min-height: var(--zero-control-height);
 }
+
+/* 確かめたと記録する窓の、スクロールしない所の文（記録すると何が変わるか） */
+.effects {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-half);
+}
+
+.effects > p {
+  margin: 0;
+}

@@ -173,7 +173,8 @@ public sealed class Issue535QuotationOrderIndependenceTests : Issue535QuotationT
                 return await QuoteOpAsync(q, op, target, other, random);
             case Op.Finalize when target.Draft is not null:
                 {
-                    using var response = await FinalizeAsync(q.Doctor, target.Draft.RecordId, target.Id, target.Encounter, target.Draft.Revision);
+                    using var response = await FinalizeAsync(q.Doctor, target.Draft.RecordId, target.Id, target.Encounter, target.Draft.Revision,
+                        versionNumber: target.Draft.VersionNumber, attemptNumber: target.Draft.AttemptNumber);
                     AssertNotServerError(response);
                     if (response.StatusCode != HttpStatusCode.OK) return ""; // 出所が変わっていれば 409
                     (target.Version, target.Record) = ((string)(await JsonOf(response))!["versionId"]!, target.Draft.RecordId);

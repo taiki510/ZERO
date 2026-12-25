@@ -118,8 +118,8 @@ export async function acceptedRequest(doctor: Page, dietitian: Page, v: Visit, t
 export type Soap = { subjective: string; objective: string; assessment: string; plan: string }
 export const soap = (n: string): Soap => ({ subjective: `${n}の訴え`, objective: `${n}の所見`, assessment: `${n}の評価`, plan: `${n}の計画` })
 export type Written = { recordId: string; versionId: string }
-export type Draft = { recordId: string; revision: number }
-type DraftRow = Soap & { recordId: string; clinicalAt: string; guidanceMinutes: number | null; guidanceForm: string | null; versionNumber: number; nutritionRequest: { nutritionRequestId: string } | null }
+export type Draft = { recordId: string; versionNumber: number; attemptNumber: number; revision: number }
+type DraftRow = Soap & { recordId: string; clinicalAt: string; guidanceMinutes: number | null; guidanceForm: string | null; versionNumber: number; attemptNumber: number; nutritionRequest: { nutritionRequestId: string } | null }
 type RecordList = { encounterId: string; patientId: string; finalizedVersions: (DraftRow & { voided?: unknown })[]; myDrafts: DraftRow[] }
 
 /** その受付の栄養指導の記録（管理栄養士で）。 */
@@ -138,12 +138,12 @@ async function saveDraft(dietitian: Page, v: Visit, recordId: string, revision: 
   const now = (await recordsOf(dietitian, v.patientId, v.encounterId)).myDrafts.find((d) => d.recordId === recordId)
   expect(now, '準備した下書きが読めない').toBeDefined()
   const saved = await apiOk(dietitian, 'PUT', `/api/nutrition-records/${recordId}/draft`, {
-    ...own(v), expectedRevision: revision, ...texts, clinicalAt: now!.clinicalAt, guidanceMinutes: 30, guidanceForm: 'individual', ...(correctionReason === null ? {} : { correctionReason }),
+    ...own(v), versionNumber: now!.versionNumber, attemptNumber: now!.attemptNumber, expectedRevision: revision, ...texts, clinicalAt: now!.clinicalAt, guidanceMinutes: 30, guidanceForm: 'individual', ...(correctionReason === null ? {} : { correctionReason }),
   })
-  return { recordId, revision: Number(saved.revision) }
+  return { recordId, versionNumber: now!.versionNumber, attemptNumber: now!.attemptNumber, revision: Number(saved.revision) }
 }
 async function finalizeDraft(dietitian: Page, v: Visit, d: Draft): Promise<Written> {
-  const done = await apiOk(dietitian, 'POST', `/api/nutrition-records/${d.recordId}/finalize`, { requestId: newId(), ...own(v), expectedRevision: d.revision })
+  const done = await apiOk(dietitian, 'POST', `/api/nutrition-records/${d.recordId}/finalize`, { requestId: newId(), ...own(v), versionNumber: d.versionNumber, attemptNumber: d.attemptNumber, expectedRevision: d.revision })
   return { recordId: d.recordId, versionId: String(done.versionId) }
 }
 export const finalizedRecord = async (dietitian: Page, v: Visit, requestId: string | null, texts: Soap): Promise<Written> =>
@@ -214,12 +214,12 @@ export async function importLab(admin: Page, clerk: Page, v: Visit, birthDate: s
 export async function physicianDraft(doctor: Page, v: Visit, texts: Soap): Promise<Draft> {
   const detail = await apiOk(doctor, 'GET', `/api/encounters/${v.encounterId}`)
   const record = await apiOk(doctor, 'POST', `/api/encounters/${v.encounterId}/records`, { requestId: newId(), patientId: v.patientId, recordType: 'physician_soap' })
-  const saved = await apiOk(doctor, 'PUT', `/api/records/${String(record.recordId)}/draft`, { ...own(v), expectedRevision: record.revision, clinicalAt: detail.acceptedAt, ...texts })
-  return { recordId: String(record.recordId), revision: Number(saved.revision) }
+  const saved = await apiOk(doctor, 'PUT', `/api/records/${String(record.recordId)}/draft`, { ...own(v), versionNumber: 1, attemptNumber: 1, expectedRevision: record.revision, clinicalAt: detail.acceptedAt, ...texts })
+  return { recordId: String(record.recordId), versionNumber: 1, attemptNumber: 1, revision: Number(saved.revision) }
 }
 export const physicianRecord = async (doctor: Page, v: Visit, texts: Soap): Promise<void> => {
   const d = await physicianDraft(doctor, v, texts)
-  await apiOk(doctor, 'POST', `/api/records/${d.recordId}/finalize`, { requestId: newId(), ...own(v), expectedRevision: d.revision })
+  await apiOk(doctor, 'POST', `/api/records/${d.recordId}/finalize`, { requestId: newId(), ...own(v), versionNumber: 1, attemptNumber: 1, expectedRevision: d.revision })
 }
 /** 記録を確定して「診察終了」になった受付を、「診察中」に戻す。 */
 export async function finishAndRevert(doctor: Page, v: Visit): Promise<void> {

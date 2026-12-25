@@ -1,11 +1,12 @@
 // 継続管理の日数の設定を読み書きする口（docs/specs/tenant-settings.md 8節の形。missed-lab-follow-up.md 12.8 の4）。
-// 読みは設定の一覧（GET /api/settings。settings.read）の2行、書きはキーごと（PUT /api/settings/{key}。settings.update）。
+// 読みは設定の一覧（GET /api/settings。settings.read）の3行、書きはキーごと（PUT /api/settings/{key}。settings.update）。
 import { UnexpectedResponseError } from '../auth/session'
 import { call, type ApiResult } from '../patients/api'
 
+export const nextVisitOverdueKey = 'care.extraction.next_visit_overdue_days'
 export const labOverdueKey = 'care.extraction.lab_overdue_days'
 export const repickKey = 'care.extraction.repick_after_close_days'
-export type CareDayKey = typeof labOverdueKey | typeof repickKey
+export type CareDayKey = typeof nextVisitOverdueKey | typeof labOverdueKey | typeof repickKey
 
 /** days が null なら「使わない」。source が failSafe なら、保存した値が読めず、いまは使っていない。 */
 export type CareDaySetting = {
@@ -44,7 +45,7 @@ function parseRow(rows: unknown[], key: CareDayKey): CareDaySetting {
 export function fetchCareDaySettings(): Promise<ApiResult<CareDaySettings>> {
   return call('GET', '/api/settings', (v): CareDaySettings => {
     if (!Array.isArray(v)) throw new UnexpectedResponseError('設定の一覧の形が違います')
-    return { [labOverdueKey]: parseRow(v, labOverdueKey), [repickKey]: parseRow(v, repickKey) }
+    return { [nextVisitOverdueKey]: parseRow(v, nextVisitOverdueKey), [labOverdueKey]: parseRow(v, labOverdueKey), [repickKey]: parseRow(v, repickKey) }
   })
 }
 

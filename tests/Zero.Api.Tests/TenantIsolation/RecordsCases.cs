@@ -49,7 +49,7 @@ internal sealed class SaveDraftCase : ITenantIsolationCase
 
     private static object Body(Guid patient, Guid encounter) => new
     {
-        patientId = patient, encounterId = encounter, expectedRevision = 1, subjective = "試験", objective = "", assessment = "", plan = "",
+        patientId = patient, encounterId = encounter, versionNumber = 1, attemptNumber = 1, expectedRevision = 1, subjective = "試験", objective = "", assessment = "", plan = "",
         clinicalAt = DateTimeOffset.UtcNow.AddMinutes(-1),
     };
 }
@@ -66,7 +66,7 @@ internal sealed class FinalizeRecordCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.PostAsJsonAsync($"/api/records/{Guid.NewGuid()}/finalize", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
 
-    private static object Body(Guid patient, Guid encounter) => new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, expectedRevision = 1 };
+    private static object Body(Guid patient, Guid encounter) => new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, versionNumber = 1, attemptNumber = 1, expectedRevision = 1 };
 }
 
 internal sealed class RecordHistoryCase : ITenantIsolationCase

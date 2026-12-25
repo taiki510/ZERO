@@ -585,11 +585,33 @@ public sealed class Issue949FollowUpExportTests : Issue949FollowUpExportTestBase
         Guid[] kinds = [g.Phone, g.Guide, g.Explain]; // 少ない種類で、同じ種類の指示が重なる場合を作る
         var value = 0;
         string NextValue() => string.Create(CultureInfo.InvariantCulture, $"{7.10m + (++value * 0.10m):0.00}");
-        async Task TryAsync(string label, Task<HttpResponseMessage> send)
+        // 戻り値は、同じ検体の疑い（#1169）で断られたか。断られた理由がこれなら、列に「×疑い」で残す
+        async Task<bool> TryAsync(string label, Task<HttpResponseMessage> send)
         {
             using var response = await send;
             Assert.True((int)response.StatusCode < 500, $"{label}：{(int)response.StatusCode}\n{trail}");
-            trail.Append(label).Append(response.IsSuccessStatusCode ? "、" : "×、");
+            var doubt = response.StatusCode == HttpStatusCode.Conflict && (await response.Content.ReadAsStringAsync(Ct)).Contains("lab-followup-specimen-doubt", StringComparison.Ordinal);
+            trail.Append(label).Append(response.IsSuccessStatusCode ? "、" : doubt ? "×疑い、" : "×、");
+            return doubt;
+        }
+
+        // 「いま説明した」が同じ検体の疑いで止まったとき（#1169）の、画面が案内する手順（lab-result-followups.md 13.9）：指示だけを出す → 取消の知らせを確かめたと記録する → 説明を記録する。
+        // どれも通るはずなので、断られたら落とす。乱数は引かない（操作の列は変わらない）
+        async Task ExplainAfterReleasingTheDoubtAsync(string reportId, string patientId, string encounterId)
+        {
+            var followUp = await InstructAsync(g.Instructor, reportId, g.Explain);
+            foreach (var undone in await TextsAsync(db, """
+                         SELECT l.report_id::text || ' ' || l.link_no::text FROM orders.lab_result_link l JOIN orders.lab_result_unlink u ON u.tenant_id = l.tenant_id AND u.link_id = l.id
+                         WHERE l.tenant_id = @t AND l.patient_id = @p AND l.report_id <> @r ORDER BY u.unlinked_at
+                         """, ("t", g.Tenant), ("p", Guid.Parse(patientId)), ("r", Guid.Parse(reportId))))
+            {
+                var parts = undone.Split(' ');
+                await OkJsonAsync(await g.Instructor.PostAsync($"/api/lab-reports/{parts[0]}/links/{parts[1]}/unlink-notices/ack", new JsonObject
+                { ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId }));
+            }
+
+            await OkJsonAsync(await ActionRawAsync(g.Instructor, followUp, patientId, "completion", method: "explained_at_visit", encounter: encounterId));
+            trail.Append("（指示だけ → 知らせを確かめた → 説明を記録）、");
         }
 
         for (var step = 0; step < 90; step++)
@@ -606,7 +628,8 @@ public sealed class Issue949FollowUpExportTests : Issue949FollowUpExportTestBase
                     {
                         var kind = random.Next(kinds.Length);
                         var explained = kinds[kind] == g.Explain && random.Next(2) == 0 ? (live.Value.Patient == g.P1 ? g.EA : g.EB) : null;
-                        await TryAsync($"指示({i},{kind}{(explained is null ? "" : "説明")})", InstructRawAsync(g.Instructor, reports[i], kinds[kind], explainedAt: explained));
+                        var doubt = await TryAsync($"指示({i},{kind}{(explained is null ? "" : "説明")})", InstructRawAsync(g.Instructor, reports[i], kinds[kind], explainedAt: explained));
+                        if (doubt) await ExplainAfterReleasingTheDoubtAsync(reports[i], live.Value.Patient, explained!);
                         break;
                     }
 

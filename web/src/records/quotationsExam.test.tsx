@@ -63,7 +63,7 @@ function serve(server: Server = {}) {
     const method = init?.method ?? 'GET'
     const body = typeof init?.body === 'string' ? (JSON.parse(init.body) as Json) : {}
     if (url === '/api/encounters/e-1') return reply({ encounterId: 'e-1', patientId: 'p-1', serviceDate: '2026-12-12', acceptedAt: '2026-12-12T00:55:00Z', department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'return', status: 'in_examination' })
-    if (url === '/api/encounters/e-1/records') return reply({ encounterId: 'e-1', patientId: 'p-1', finalizedVersions: [], otherDrafts: [], myDrafts: [{ recordId: 'r-1', versionNumber: 1, revision, clinicalAt: '2026-12-12T00:55:00Z', clinicalAtOutsideServiceDate: false, lastDraftedAt: at, ...soap, quotations: live }] })
+    if (url === '/api/encounters/e-1/records') return reply({ encounterId: 'e-1', patientId: 'p-1', finalizedVersions: [], otherDrafts: [], myDrafts: [{ recordId: 'r-1', versionNumber: 1, attemptNumber: 1, revision, clinicalAt: '2026-12-12T00:55:00Z', clinicalAtOutsideServiceDate: false, lastDraftedAt: at, ...soap, quotations: live }] })
     if (url.startsWith('/api/encounters/e-1/preinterviews')) return reply({ patientId: 'p-1', encounterId: 'e-1', preinterviews: [{ preinterviewId: 'pi-1', versionId: 'pv-1', versionNumber: 1, measuredAt: at, recordedAt: at, recordedBy: nurse, profession: 'nurse', interview: null, withheld: false, voiding: null, measurements: (server.measurements ?? ['m-high', 'm-low', 'm-pulse', 'm-weight']).map((id) => ({ ...measurement(id), measurementId: id, itemId: `i-${id}` })) }] })
     if (url.startsWith('/api/records/r-1/quotation-candidates')) {
       reads.push(url)

@@ -429,15 +429,15 @@ public sealed class Issue538NutritionRecordAcceptanceTests : Issue538NutritionRe
         var revision = (int)created["revision"]!;
         foreach (var blank in new[] { "", "　　" })
         {
-            revision = await SaveNgOkAsync(c.Dietitian, recordId, NgSaveBody(c.P1, c.E1, revision, at, 60, "group", "版2の聞き取り", correctionReason: blank));
+            revision = await SaveNgOkAsync(c.Dietitian, recordId, NgSaveBody(c.P1, c.E1, revision, at, 60, "group", "版2の聞き取り", correctionReason: blank, versionNumber: 2));
             var versionsBefore = await CountAsync("SELECT count(*) FROM records.record_version WHERE record_id = @r", ("r", Guid.Parse(recordId)));
-            var refused = await FinalizeNgAsync(c.Dietitian, recordId, c.P1, c.E1, revision);
+            var refused = await FinalizeNgAsync(c.Dietitian, recordId, c.P1, c.E1, revision, versionNumber: 2);
             await AssertProblemAsync(refused, HttpStatusCode.BadRequest, "correction-reason-required");
             Assert.Equal(versionsBefore, await CountAsync("SELECT count(*) FROM records.record_version WHERE record_id = @r", ("r", Guid.Parse(recordId))));
         }
 
-        revision = await SaveNgOkAsync(c.Dietitian, recordId, NgSaveBody(c.P1, c.E1, revision, at, 60, "group", "版2の聞き取り", correctionReason: "架空の理由：時間の誤記"));
-        var v2 = await FinalizeNgOkAsync(c.Dietitian, recordId, c.P1, c.E1, revision);
+        revision = await SaveNgOkAsync(c.Dietitian, recordId, NgSaveBody(c.P1, c.E1, revision, at, 60, "group", "版2の聞き取り", correctionReason: "架空の理由：時間の誤記", versionNumber: 2));
+        var v2 = await FinalizeNgOkAsync(c.Dietitian, recordId, c.P1, c.E1, revision, versionNumber: 2);
 
         Assert.Equal(v1Row, await NgVersionRowAsync(v1)); // 版1は変わらない
         var versions = await OkJsonAsync(await VersionsOfAsync(c.Dietitian, recordId));

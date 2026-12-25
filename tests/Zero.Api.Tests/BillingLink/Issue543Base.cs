@@ -269,12 +269,15 @@ public abstract class Issue543Base : Issue434Base
             SELECT accepted_at + (service_date - (accepted_at AT TIME ZONE 'Asia/Tokyo')::date) * interval '1 day' FROM reception.encounter WHERE id = @i
             """, ("i", Guid.Parse(encounterId))))!;
 
-    private static JsonObject NgBody(string patientId, string encounterId, int revision, DateTimeOffset clinicalAt, int minutes, string form, string? correctionReason = null)
+    private static JsonObject NgBody(string patientId, string encounterId, int revision, DateTimeOffset clinicalAt, int minutes, string form, string? correctionReason = null,
+        int versionNumber = 1, int attemptNumber = 1)
     {
         var body = new JsonObject
         {
             ["patientId"] = patientId,
             ["encounterId"] = encounterId,
+            ["versionNumber"] = versionNumber,
+            ["attemptNumber"] = attemptNumber,
             ["expectedRevision"] = revision,
             ["clinicalAt"] = clinicalAt.ToString("O", CultureInfo.InvariantCulture),
             ["guidanceMinutes"] = minutes,
@@ -321,12 +324,13 @@ public abstract class Issue543Base : Issue434Base
     protected Task<Ng543> FinalizedNgAsync(Ready543 r, bool withRequest = false, int minutes = 30, string form = "individual") =>
         FinalizedNgAsync(r.S, r.EncounterId, r.PatientId, withRequest ? r.RequestId ?? throw new Xunit.Sdk.XunitException("場面に依頼がない") : null, minutes, form);
 
-    private async Task<string> FinalizeNgOkAsync(Setup s, string recordId, string patientId, string encounterId, int revision)
+    private async Task<string> FinalizeNgOkAsync(Setup s, string recordId, string patientId, string encounterId, int revision, int versionNumber = 1, int attemptNumber = 1)
     {
         var (dietitian, _) = await DietitianOfAsync(s);
         var finalized = await dietitian.PostAsync($"/api/nutrition-records/{recordId}/finalize", new JsonObject
         {
-            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedRevision"] = revision,
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId,
+            ["versionNumber"] = versionNumber, ["attemptNumber"] = attemptNumber, ["expectedRevision"] = revision,
         });
         var text = await finalized.Content.ReadAsStringAsync(Ct);
         Assert.True(finalized.StatusCode == HttpStatusCode.OK, $"栄養指導の記録の確定が {(int)finalized.StatusCode}: {text}");
@@ -345,7 +349,7 @@ public abstract class Issue543Base : Issue434Base
         Assert.True(started.StatusCode == HttpStatusCode.Created, $"栄養指導の記録の訂正の作成が {(int)started.StatusCode}: {startedText}");
         var json = JsonNode.Parse(startedText)!;
         var saved = await dietitian.SendAsync(HttpMethod.Put, $"/api/nutrition-records/{ng.RecordId}/draft",
-            NgBody(patientId, encounterId, (int)json["revision"]!, ng.GuidedAt, minutes, ng.Form, "架空の理由：時間の誤記"));
+            NgBody(patientId, encounterId, (int)json["revision"]!, ng.GuidedAt, minutes, ng.Form, "架空の理由：時間の誤記", (int)json["versionNumber"]!));
         var savedText = await saved.Content.ReadAsStringAsync(Ct);
         Assert.True(saved.StatusCode == HttpStatusCode.OK, $"栄養指導の記録の訂正の保存が {(int)saved.StatusCode}: {savedText}");
         return ((int)JsonNode.Parse(savedText)!["revision"]!, (int?)json["versionNumber"] ?? ng.VersionNumber + 1, (int?)json["attemptNumber"] ?? 1);
@@ -354,8 +358,8 @@ public abstract class Issue543Base : Issue434Base
     /// <summary>記録を訂正して確定する（時間を変える）。新しい版を返す。</summary>
     protected async Task<Ng543> CorrectNgAsync(Setup s, string encounterId, string patientId, Ng543 ng, int minutes = 45)
     {
-        var (revision, number, _) = await NgCorrectionDraftAsync(s, encounterId, patientId, ng, minutes);
-        var versionId = await FinalizeNgOkAsync(s, ng.RecordId, patientId, encounterId, revision);
+        var (revision, number, attempt) = await NgCorrectionDraftAsync(s, encounterId, patientId, ng, minutes);
+        var versionId = await FinalizeNgOkAsync(s, ng.RecordId, patientId, encounterId, revision, number, attempt);
         return ng with { VersionId = versionId, VersionNumber = number, Minutes = minutes };
     }
 

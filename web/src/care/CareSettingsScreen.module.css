@@ -26,10 +26,10 @@
   margin: 0;
 }
 
-/* 2列。入りきらない幅では縦に積む */
+/* 3列（幅 1366 で、3つの説明が開いた直後に見える。#1057・#561）。入りきらない幅では、列を減らして縦に積む */
 .cards {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(27 * var(--zero-space-4))), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, calc(21 * var(--zero-space-4))), 1fr));
   gap: var(--zero-space-3);
   align-items: start;
 }

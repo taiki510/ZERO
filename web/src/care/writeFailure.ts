@@ -68,7 +68,7 @@ export function describeFailure(problem: Problem, button: string, patient: CareP
         message:
           kind === LAB_KIND
             ? 'この閉じ方は、いまの作業の状態では選べません（まだ結果のない指示がある、条件をいまは使っていない、台帳の登録を終えている、連絡の記録がない、のどれか）。作業は閉じていません。読み直しました。'
-            : 'この閉じ方は、いまの作業の状態では選べません（条件に当たらなくなった印がない／連絡の記録がない）。読み直しました。',
+            : 'この閉じ方は、いまの作業の状態では選べません。作業は閉じていません。読み直した内容を確かめて、閉じ方を選び直してください。',
       }
     case 'enrollment-version-conflict':
       return {
