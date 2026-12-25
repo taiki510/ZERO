@@ -74,6 +74,7 @@ kind_of() {
     scripts/dev-app.sh) echo dev-app ;;            # 通し試験はこのスクリプトでアプリを起動して流す。DevelopmentSeedTests も読み、動かす
     scripts/fetch-fhir-packages.sh) echo fhir-fetch ;;   # バックエンドの試験（FhirPackages.cs）が呼ぶ
     scripts/ci-backend-tests.sh) echo backend-runner ;;  # バックエンドのジョブの「テスト」の手順が呼ぶ（#947）。つなぎ目の試験は運用のスクリプトのジョブで流れる
+    scripts/ci-e2e-tests.sh) echo e2e-runner ;;          # 通し試験のジョブの手順が呼ぶ（#1179）。つなぎ目の試験は運用のスクリプトのジョブで流れる
     scripts/protected-paths.regex) echo gate-list ;;     # DatabasePrivilegeRulesTests が読む
     .claude/skills/dev-app/*) echo dev-app-skill ;;      # DevelopmentSeedTests が SKILL.md を読む
     scripts/*|.claude/*) echo ops ;;
@@ -104,6 +105,7 @@ jobs_of() {
     test-web|web) echo "frontend e2e container_job" ;;
     dev-app) echo "backend e2e ops" ;;
     fhir-fetch|backend-runner|gate-list|dev-app-skill) echo "backend ops" ;;
+    e2e-runner) echo "e2e ops" ;;
     ops) echo "ops" ;;
     dockerignore) echo "e2e container_job" ;;
     doc|experiment) echo "" ;;

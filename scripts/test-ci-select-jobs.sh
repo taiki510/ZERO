@@ -79,6 +79,8 @@ want "バックエンドの試験を組に分けて流すスクリプト（scrip
   "backend ops" false "$(files infra/1-x scripts/ci-backend-tests.sh)"
 want "そのつなぎ目の試験だけ（scripts/test-ci-backend-tests.sh）：運用のスクリプトだけを流す" \
   "ops" false "$(files infra/1-x scripts/test-ci-backend-tests.sh)"
+want "通し試験を組に分けて流すスクリプト（scripts/ci-e2e-tests.sh。#1179）：通し試験と運用のスクリプト（つなぎ目の試験）を流す" \
+  "e2e ops" false "$(files infra/1-x scripts/ci-e2e-tests.sh)"
 want "ビルドの設定（Directory.Packages.props・global.json・Zero.slnx・.editorconfig）：バックエンド・通し試験・コンテナを流す" \
   "backend e2e container_job" false "$(files deps/1-x Directory.Packages.props,global.json,Zero.slnx,.editorconfig)"
 want "配布の定義（deploy/）：画面以外のすべてを流す" \
