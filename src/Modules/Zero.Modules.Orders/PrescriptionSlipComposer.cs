@@ -5,6 +5,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Unicode;
+using Zero.Kernel.Printing;
 
 namespace Zero.Modules.Orders;
 
@@ -398,8 +399,13 @@ internal static class PrescriptionSlipComposer
 
     // ---- 段とページ（6.7・17.7） ----
 
+    /// <summary>処方箋の紙の字の幅：半角は全角の半分（紙の欄は折り返すので、少し超えても切れない。6.7）。</summary>
+    private const int HalfWidth = PaperTextWidth.Full / 2;
+
+    private static readonly PaperTextWidth SlipFont = new(HalfWidth);
+
     /// <summary>字の幅（半角を1、全角を2と数える）。</summary>
-    internal static int HalfWidths(string text) => text.EnumerateRunes().Sum(r => r.Value is (>= 0x20 and <= 0x7E) or (>= 0xFF61 and <= 0xFF9F) ? 1 : 2);
+    internal static int HalfWidths(string text) => SlipFont.Of(text) / HalfWidth;
 
     private static int Rows(int halfWidths, int charsPerRow) => (halfWidths + (charsPerRow * 2) - 1) / (charsPerRow * 2);
 

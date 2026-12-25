@@ -130,6 +130,12 @@ public abstract record QuotedLabValueState
 
         /// <summary>その患者への結び付けを最後に取り消した日時（取り消していなければ null）。</summary>
         public DateTimeOffset? LastUnlinkedAt { get; init; }
+
+        /// <summary>
+        /// 生きている結び付けで確認した医師がいるか（documents.md 6.8 の表の7）。今の値（<see cref="Current"/>）はその値の版を確認した医師、訂正された値
+        /// （<see cref="Superseded"/>）はその結び付けで1回でも確認した医師で見る。結び付けが取り消された値（<see cref="Withdrawn"/>）では、いつも偽。
+        /// </summary>
+        public bool ReviewedOnLiveLink { get; init; }
     }
 
     /// <summary>今の値。</summary>
