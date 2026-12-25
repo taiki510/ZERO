@@ -41,6 +41,8 @@ class Fake {
   create: () => Response = () => json({ recordId: 'r-9', revision: 1 }, 201)
   discard: () => Response | Promise<Response> = () => json({ recordId: 'r-1', versionNumber: 1, discardedAt: at })
   listFails = false
+  /** 置いてあれば、受付の記録の読み直しはこれを待ってから答える（遅れて届く読み直し）。 */
+  listWaits: Promise<void> | null = null
 
   constructor(drafts: Json[], finalized: Json[] = []) {
     this.drafts = drafts
@@ -55,12 +57,14 @@ class Fake {
   private async answer(url: string, method: string, body: Json): Promise<Response> {
     this.calls.push({ method, url, body })
     if (url === '/api/encounters/e-1') return json({ encounterId: 'e-1', patientId: 'p-1', serviceDate: '2026-12-12', acceptedAt, department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'return', status: 'in_examination' })
+    if (url === '/api/encounters/e-1/records' && method === 'GET') await this.listWaits
     if (url === '/api/encounters/e-1/records' && method === 'GET')
       return this.listFails ? problem('internal-error', {}, 500) : json({ encounterId: 'e-1', patientId: 'p-1', finalizedVersions: this.finalized, myDrafts: this.drafts, otherDrafts: [] })
     if (url === '/api/encounters/e-1/records') return this.create()
     if (/^\/api\/records\/[^/]+\/draft$/.test(url)) return this.save(body)
     if (/^\/api\/records\/[^/]+\/finalize$/.test(url)) return this.finalize(body)
     if (/^\/api\/records\/[^/]+\/discard$/.test(url)) return this.discard()
+    if (/^\/api\/records\/[^/]+\/corrections$/.test(url)) return problem('open-draft-exists', { recordId: 'r-1' })
     return new Response('', { status: 404 })
   }
 }
@@ -75,11 +79,11 @@ const press = async (name: string) => {
   await settle()
 }
 type View = { dirty: () => boolean | undefined; flush: () => Promise<ExamFlushResult> }
-async function open(): Promise<View> {
+async function open(ready = '下書きを保存する'): Promise<View> {
   const dirty: boolean[] = []
   let flush: (() => Promise<ExamFlushResult>) | null = null
   render(<ExamScreen encounterId="e-1" patient={patient} onBack={() => undefined} onDirtyChange={(d) => dirty.push(d)} registerFlush={(f) => (flush = f ?? flush)} />)
-  await screen.findByRole('button', { name: '下書きを保存する' })
+  await screen.findByRole('button', { name: ready })
   await settle()
   return { dirty: () => dirty.at(-1), flush: () => act(async () => must(flush, '離れる前の保存')()) }
 }
@@ -195,6 +199,29 @@ describe('REQ-320・HZ-104：名指しの番号と知らせ（#1183）', () => {
     expect(sent).toHaveLength(2)
     expect(sent[0]).toMatchObject({ versionNumber: 2, attemptNumber: 3, expectedRevision: 5 })
     expect(sent[1]).toEqual(sent[0])
+  })
+
+  it('確定の窓を開いた後に、前の操作の読み直しが遅れて届いて下書きが替わっても、確定で送る記録・版・試み・revision は窓を開いたときのもの', async () => {
+    const server = new Fake([], [finalizedRow(1)])
+    await open('訂正する')
+    // 別の画面で訂正が始まっていて、この画面の［訂正する］は断られた。その読み直しが返る前に、新しい記録を書いて確定の窓を開く
+    let arrive: () => void = () => undefined
+    server.listWaits = new Promise<void>((resolve) => (arrive = resolve))
+    server.drafts = [correctionRow({ attemptNumber: 3, revision: 7 })]
+    await press('訂正する')
+    await press('この受付に新しい記録を書く')
+    server.save = () => json({ recordId: 'r-9', revision: 2, lastDraftedAt: at, clinicalAtOutsideServiceDate: false, quotations: [] })
+    change(S(), '新しい記録の文')
+    await press('内容を確かめて確定する')
+    const dialog = await screen.findByRole('dialog', { name: '記録を確定する' })
+    await act(async () => arrive())
+    await settle()
+    expect(S().value, '読み直しで下書きが替わっている（この試験の前提）').toBe('訂正の書きかけ')
+    expect(dialog.textContent).toContain('新しい記録の文')
+    fireEvent.click(within(dialog).getByRole('button', { name: '確定する' }))
+    await settle()
+    expect(server.calls.filter((c) => c.url.endsWith('/finalize')).map((c) => c.url)).toEqual(['/api/records/r-9/finalize'])
+    expect(server.bodies(/\/finalize$/)[0]).toMatchObject({ versionNumber: 1, attemptNumber: 1, expectedRevision: 2 })
   })
 
   it('同じ下書きが別の画面で保存されていた（食い違いの表示の間）に［破棄する］が済んだ：「破棄しました」の後に「まだ保存されていません」を残さない', async () => {
