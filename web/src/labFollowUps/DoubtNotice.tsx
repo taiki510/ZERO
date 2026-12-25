@@ -82,13 +82,6 @@ export function DoubtNotice({ followUp: f, doubt, physician, rereading, onReread
               <li>この患者のものでない：開いた画面の［結び付けを確かめる］から取り消します。</li>
               <li>まだ判断できない：記録も取り下げもせずに残します。対応済みにはできないままです。</li>
             </ul>
-            {/* 知らせが出るのは、この結果に関わった医師だけ。ほかの医師が行き止まりにならない道（頼む・指示し直す）を、開いて読む形で置く */}
-            <details>
-              <summary>知らせが出ていないとき</summary>
-              知らせが出るのは、この結果を確認した医師と、対応を指示した医師です。出ていなければ、{instructorOf(f)}に頼んでください。頼めないときは、結果を確かめたうえで、
-              {open ? 'この指示を取り下げ、検査結果の画面の［対応を指示する］で指示し直してください。' : '検査結果の画面の［対応を指示する］で指示してください。'}
-              あなたにも知らせが出ます。
-            </details>
           </>
         ) : (
           <span>
@@ -97,10 +90,21 @@ export function DoubtNotice({ followUp: f, doubt, physician, rereading, onReread
           </span>
         )}
         {/* 読み込み中も押せなくしない（押したボタンからフォーカスが落ちる。後から頼んだ読みだけが当たる） */}
-        <span className={styles.row}>
-          <Button onClick={(e) => onReread(e.currentTarget)}>読み直す</Button>
-          {rereading && '読み込んでいます…'}
-        </span>
+        <div className={styles.doubtActs}>
+          <span className={styles.row}>
+            <Button onClick={(e) => onReread(e.currentTarget)}>読み直す</Button>
+            {rereading && '読み込んでいます…'}
+          </span>
+          {/* 知らせが出るのは、この結果に関わった医師だけ。ほかの医師が行き止まりにならない道（頼む・指示し直す）を、開いて読む形で置く */}
+          {physician && (
+            <details>
+              <summary>知らせが出ていないとき</summary>
+              知らせが出るのは、この結果を確認した医師と、対応を指示した医師です。出ていなければ、{instructorOf(f)}に頼んでください。頼めないときは、結果を確かめたうえで、
+              {open ? 'この指示を取り下げ、検査結果の画面の［対応を指示する］で指示し直してください。' : '検査結果の画面の［対応を指示する］で指示してください。'}
+              あなたにも知らせが出ます。
+            </details>
+          )}
+        </div>
       </div>
     </Notice>
   )
