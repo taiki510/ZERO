@@ -154,8 +154,10 @@ export function LabResultsExam({ patient, canConfirm, accessReason = null, follo
           valueText: p.valueText,
           unit: p.unit,
           collectedOn: p.collectedOn,
-          mark: p.blockedCorrection !== null ? '取り込めていない訂正あり' : p.correctionState === 'corrected' ? '訂正あり' : null,
-          blocked: p.blockedCorrection !== null,
+          marks: [
+            ...(p.blockedCorrection !== null ? [{ text: '取り込めていない訂正あり', caution: true }] : p.correctionState === 'corrected' ? [{ text: '訂正あり', caution: false }] : []),
+            ...(p.sameSpecimenUnlinked ? [{ text: '別の報告で結び付けの取消あり', caution: true }] : []),
+          ],
         }))
       return { values, otherUnits: series.otherUnits }
     },
@@ -202,7 +204,11 @@ export function LabResultsExam({ patient, canConfirm, accessReason = null, follo
     )
   const today = todayIso()
   // 取り込めていない訂正の件数の行（13.3。期間によらず、報告の並びの上に注意の形で。採取日を3件まで）。
-  const blocked = [...table.table.reports].filter((r) => r.blockedCorrection !== null).sort((a, b) => b.collectedOn.localeCompare(a.collectedOn))
+  // 別の報告で結び付けの取消がある報告の件数の行も、同じ形で別の行に出す（lab-results-import.md 13.8）。
+  const markedRows = [
+    { text: '取り込めていない訂正あり', reports: reports.filter((r) => r.blockedCorrection !== null) },
+    { text: '別の報告で結び付けの取消あり', reports: reports.filter((r) => r.sameSpecimenUnlinked) },
+  ]
   // 受診時に説明する結果の行の採取日（13.7 の5）。押すと、その報告を開いて、対応の欄を見える位置へ送る。1つの報告に2件あっても、日付は1つ
   const explainReports = explain.kind === 'ok' ? reports.flatMap((r) => (explain.items.some((f) => f.reportId === r.reportId) ? [{ reportId: r.reportId, collectedOn: r.collectedOn }] : [])) : []
   const openSummary: LabReportSummary | undefined = reports.find((r) => r.reportId === openReportId)
@@ -250,26 +256,29 @@ export function LabResultsExam({ patient, canConfirm, accessReason = null, follo
         </p>
       )}
       {explain.kind === 'failed' && <p className={styles.caution}>受診時に説明する結果の件数を読み込めませんでした。［読み直す］を押してください。</p>}
-      {blocked.length > 0 && (
-        <p className={styles.caution}>
-          取り込めていない訂正あり {blocked.length}件（
-          {blocked.slice(0, 3).map((r, i) => (
-            <span key={r.reportId}>
-              {i > 0 && '、'}
-              <button
-                type="button"
-                className={styles.colButton}
-                onClick={() => {
-                  clearNotices()
-                  void openReport(r.reportId)
-                }}
-              >
-                {formatDate(r.collectedOn).slice(5)}
-              </button>
-            </span>
-          ))}
-          {blocked.length > 3 && `、ほか${blocked.length - 3}件`}）
-        </p>
+      {markedRows.map(
+        (row) =>
+          row.reports.length > 0 && (
+            <p key={row.text} className={styles.caution}>
+              {row.text} {row.reports.length}件（
+              {row.reports.slice(0, 3).map((r, i) => (
+                <span key={r.reportId}>
+                  {i > 0 && '、'}
+                  <button
+                    type="button"
+                    className={styles.colButton}
+                    onClick={() => {
+                      clearNotices()
+                      void openReport(r.reportId)
+                    }}
+                  >
+                    {formatDate(r.collectedOn).slice(5)}
+                  </button>
+                </span>
+              ))}
+              {row.reports.length > 3 && `、ほか${row.reports.length - 3}件`}）
+            </p>
+          ),
       )}
       {showNext && (
         <div>
@@ -304,7 +313,7 @@ export function LabResultsExam({ patient, canConfirm, accessReason = null, follo
               <span>{r.reportId === openReportId ? '選択中' : ''}</span>
               <span>{formatDate(r.collectedOn)}</span>
               <ReviewStateLabel state={r.reviewState} />
-              <ReportMarks urgent={r.hasUrgentFlag} outside={r.hasOutOfReference} blocked={r.blockedCorrection !== null} />
+              <ReportMarks urgent={r.hasUrgentFlag} outside={r.hasOutOfReference} blocked={r.blockedCorrection !== null} unlinkedElsewhere={r.sameSpecimenUnlinked} />
             </button>
           </li>
         ))}
@@ -314,6 +323,7 @@ export function LabResultsExam({ patient, canConfirm, accessReason = null, follo
       {detail.kind === 'ok' && (
         <ReportView
           detail={detail.detail}
+          place="exam"
           when={detail.detail.collectedOn === today ? '本日' : '前回'}
           canConfirm={canConfirm && !readOnly}
           onConfirm={openConfirm}

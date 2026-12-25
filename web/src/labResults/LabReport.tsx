@@ -1,7 +1,7 @@
 // 報告の表示（LX と LR で同じ部品。lab-results-review.md 13.4）と、確認済みにする確かめの窓（LC。13.5）。
 // 値は届いた文字（valueText）のまま出し、数から作り直さない（HZ-529）。基準範囲との比べと検査会社の印は、言葉・形・置き場で分け、色を付けない（13.4 の「色」）。
 // 確認の要求の patientId は画面が開いている患者、linkNo・resultIds は窓に出した 7.2 の応答から取る（LS-3）。窓を開くときに報告を読み直さない。
-import { useContext, useRef, useState } from 'react'
+import { Fragment, useContext, useRef, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import type { FollowUpSummary } from '../labFollowUps/api'
 import { FollowUpLines, type FollowUpActions } from '../labFollowUps/FollowUpLines'
@@ -15,6 +15,7 @@ import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDate, formatDateOf, formatDateTime, formatTime, Notice, PatientNumber, StateLabel, Table, ZeroLook } from '../ui'
 import { postReview, type LabReportDetail, type LabValue, type ReviewState } from './api'
+import { PreviousUnlinks, UnlinkedElsewhereOnly } from './SameSpecimenNotices'
 import { alreadyReviewedText, blockedReasonText, correctionText, followUpsAboveText, linkChangedText, referenceText, reviewHistoryLine } from './labText'
 import { CandidatesNotice } from '../records/QuotationParts'
 import { QuoteButton } from '../records/QuoteButton'
@@ -34,17 +35,23 @@ export function BlockedMarkText() {
   return <span className={styles.caution}>取り込めていない訂正あり</span>
 }
 
+/** 別の報告で結び付けの取消ありの印（同じ検体かもしれない別の報告の取消。HZ-528）。取り込めていない訂正の印と同じ形で、1つにまとめない。 */
+export function UnlinkedElsewhereMarkText() {
+  return <span className={styles.caution}>別の報告で結び付けの取消あり</span>
+}
+
 /**
- * 報告の印（報告の並び・時系列の行。13.3・13.10、`ui-guidelines.md` 4節の検査結果の印）。印ごとに別の要素にし、検査会社の緊急の印と取り込めていない訂正は
- * 注意の形（2px の破線・茶の文字）、基準範囲外は 1px の枠。どれもなければ「印なし」。
+ * 報告の印（報告の並び・時系列の行。13.3・13.10、`ui-guidelines.md` 4節の検査結果の印）。印ごとに別の要素にし、検査会社の緊急の印・取り込めていない訂正・
+ * 別の報告で結び付けの取消は注意の形（2px の破線・茶の文字）、基準範囲外は 1px の枠。どれもなければ「印なし」。
  */
-export function ReportMarks({ urgent, outside, blocked }: { urgent: boolean; outside: boolean; blocked: boolean }) {
-  if (!urgent && !outside && !blocked) return <span className={styles.quiet}>印なし</span>
+export function ReportMarks({ urgent, outside, blocked, unlinkedElsewhere }: { urgent: boolean; outside: boolean; blocked: boolean; unlinkedElsewhere: boolean }) {
+  if (!urgent && !outside && !blocked && !unlinkedElsewhere) return <span className={styles.quiet}>印なし</span>
   return (
     <span className={styles.marks}>
       {urgent && <span className={styles.caution}>検査会社の緊急の印あり</span>}
       {outside && <span className={styles.outside}>基準範囲外あり</span>}
       {blocked && <BlockedMarkText />}
+      {unlinkedElsewhere && <UnlinkedElsewhereMarkText />}
     </span>
   )
 }
@@ -110,14 +117,16 @@ function reviewedLine(detail: LabReportDetail): string | null {
   return `確認済み：${last.reviewedBy?.displayName ?? '不明な職員'}　${formatDateTime(last.reviewedAt)}`
 }
 
-/** 「これまで」の1つの値（13.3）。mark は日付の括弧の中に添える文字。blocked は注意の形にする。 */
-export type PreviousValue = { valueText: string; unit: string; collectedOn: string; mark: string | null; blocked: boolean }
+/** 「これまで」の1つの値（13.3）。marks は日付の括弧の中に添える印で、当たるものを全部出す。caution は注意の形にする。 */
+export type PreviousValue = { valueText: string; unit: string; collectedOn: string; marks: readonly { text: string; caution: boolean }[] }
 
 /** 報告の知らせ。already は 409 already-reviewed の後で、文は表示している 7.2 の確認の履歴から書く。 */
 export type ReportNotice = { kind: 'done' | 'warning' | 'error'; text: string } | { kind: 'already' }
 
 type Props = {
   detail: LabReportDetail
+  /** 診察画面の参照の面（exam）か、検査結果の画面（results）か。取消の囲みの形と、次にすることの文が変わる。 */
+  place: 'exam' | 'results'
   /** 「本日」か「前回」か（LX。採取日が今日なら本日）。LR は省く。 */
   when?: string
   canConfirm: boolean
@@ -136,7 +145,7 @@ type Props = {
 function PreviousLine({ values, otherUnits }: { values: readonly PreviousValue[]; otherUnits: readonly string[] }) {
   if (values.length === 0 && otherUnits.length === 0) return null
   // 印のある値が並ぶと1行に収まらないので、印のある値があれば1つずつ改行して並べる（13.3）。
-  const marked = values.some((p) => p.mark !== null)
+  const marked = values.some((p) => p.marks.length > 0)
   return (
     <span className={styles.history}>
       {values.length > 0 && (
@@ -147,11 +156,11 @@ function PreviousLine({ values, otherUnits }: { values: readonly PreviousValue[]
               <span key={`${p.collectedOn}-${i}`}>
                 {p.valueText}
                 {p.unit !== '' ? ` ${p.unit}` : ''}（{formatDate(p.collectedOn).slice(5)}
-                {p.mark !== null && (
-                  <>
-                    。<span className={p.blocked ? styles.caution : undefined}>{p.mark}</span>
-                  </>
-                )}
+                {p.marks.map((m) => (
+                  <Fragment key={m.text}>
+                    。<span className={m.caution ? styles.caution : undefined}>{m.text}</span>
+                  </Fragment>
+                ))}
                 ）{!marked && i < values.length - 1 ? '、' : ''}
               </span>
             ))}
@@ -164,10 +173,13 @@ function PreviousLine({ values, otherUnits }: { values: readonly PreviousValue[]
 }
 
 /** 開いた報告（13.4）。見出しは区画の上に留める。 */
-export function ReportView({ detail, when, canConfirm, onConfirm, previous, notice, followUp, quotable = false, onCheckLink }: Props) {
+export function ReportView({ detail, place, when, canConfirm, onConfirm, previous, notice, followUp, quotable = false, onCheckLink }: Props) {
   const link = linkLine(detail)
   const reviewed = reviewedLine(detail)
   const checkLink = onCheckLink !== undefined && detail.liveLink !== null ? <Button onClick={onCheckLink}>結び付けを確かめる</Button> : null
+  // 取消の囲みを出している間は、［結び付けを確かめる］を囲みの最後に置く（読んだ所から見えるように。同じボタンを2つ並べない）
+  const undone = detail.liveLink?.previousUnlinks ?? null
+  const inBox = undone !== null && undone.length > 0
   const noticeShown = notice == null ? null : notice.kind === 'already' ? { kind: 'warning' as const, text: alreadyReviewedText(detail) } : notice
   return (
     <article className={styles.report} aria-label={`検査結果 採取 ${formatDate(detail.collectedOn)}`}>
@@ -179,6 +191,7 @@ export function ReportView({ detail, when, canConfirm, onConfirm, previous, noti
           <ReviewStateLabel state={detail.reviewState} />
           {detail.corrected && <StateLabel kind="corrected">訂正あり</StateLabel>}
           {detail.blockedCorrections.length > 0 && <BlockedMarkText />}
+          {detail.liveLink?.sameSpecimenUnlinked === true && <UnlinkedElsewhereMarkText />}
           {canConfirm && detail.reviewState !== 'reviewed' && detail.liveLink !== null && (
             <Button variant="heavy" onClick={onConfirm}>
               確認済みにする
@@ -193,12 +206,17 @@ export function ReportView({ detail, when, canConfirm, onConfirm, previous, noti
         {noticeShown !== null && <Notice kind={noticeShown.kind}>{noticeShown.text}</Notice>}
       </header>
       <BlockedBox detail={detail} />
+      {undone !== null ? (
+        <PreviousUnlinks undone={undone} place={place} canUndo={place === 'exam' || checkLink !== null} action={checkLink} />
+      ) : (
+        detail.liveLink?.sameSpecimenUnlinked === true && <UnlinkedElsewhereOnly />
+      )}
       {/* 対応の欄は留める見出しに入れない：メモは500字まで入り、留めると値と取り込めていない訂正の囲みを覆って読めなくなる（PR #1090 の臨床安全 S1・画面 U3） */}
       {followUp !== undefined && detail.reviewState === 'reviewed' && <FollowUpLines {...followUp} />}
       {link !== null && (
         <p className={`${styles.muted} ${styles.linkLine}`}>
           <span>{link}</span>
-          {checkLink}
+          {!inBox && checkLink}
         </p>
       )}
       {/* 引用の案内は、使う場所（値の並び）のすぐ前に置く。報告の並びの上に置くと、対応の欄のボタンを画面の外へ押し下げる（V-12。PR #1090 の画面 U4） */}
@@ -234,7 +252,7 @@ export function ReportView({ detail, when, canConfirm, onConfirm, previous, noti
       {link === null && detail.liveLink !== null && (
         <p className={`${styles.muted} ${styles.linkLine}`}>
           <span>結び付け：自動（患者ID・生年月日・性別が一致）</span>
-          {checkLink}
+          {!inBox && checkLink}
         </p>
       )}
       <p className={styles.muted}>
@@ -477,7 +495,6 @@ export function ConfirmDialog({
           </p>
           {!next && (
             <>
-              {linkLine(detail) !== null && <p>{linkLine(detail)}</p>}
               <p>
                 指示した検査：{detail.orderedTests.length > 0 ? detail.orderedTests.join('、') : 'なし（指示のない結果）'}　届いた項目：{detail.items.length}項目（下の表）
               </p>
@@ -497,6 +514,9 @@ export function ConfirmDialog({
           </DialogBody>
         ) : (
           <DialogBody label="確認する値">
+            {/* 取消の理由・結び付けた理由は長い（500字まで）ので、縮まない上の行でなく、スクロールする区画に置く（患者とボタンを押し出さない。UI-5-1） */}
+            <PreviousUnlinks undone={link?.previousUnlinks ?? []} place="confirm" />
+            {linkLine(detail) !== null && <p className={styles.asWritten}>{linkLine(detail)}</p>}
             <p>
               {resend ? `訂正で変わった値を含む ${detail.items.length}項目の値を確認済みにします。` : `この報告の ${detail.items.length}項目の値を確認済みにします。`}
               確認済みにすると、未確認の結果の一覧から消えます。取り消せません。

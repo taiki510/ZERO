@@ -4,7 +4,7 @@
 // - ［結果を開く］は行の患者 ID で患者を開く口を通し、開いた後に検査結果の画面（LR）がその患者の ID で読む（LS-4。開く処理は枠が持つ）。
 // - ［確認済みにする］は一覧にも帯にも置かない（UI-5-9。確認は報告を開いた表示からだけ）。
 // - 知らせの［確かめたと記録する］は、取り込めていない訂正なら窓を出さずに送り、結び付けの取消なら確かめの窓を出す（13.7。必須2）。
-import { useCallback, useContext, useEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError, type PatientId } from '../patients/api'
 import { identityText, PatientsEnvContext } from '../patients/env'
@@ -14,6 +14,7 @@ import {
   Button,
   Dialog,
   DialogActions,
+  DialogBody,
   DialogContext,
   DialogPatient,
   formatDate,
@@ -41,6 +42,8 @@ import {
   type PendingRow,
   type UnlinkNotice,
 } from './pendingApi'
+import { sortRemaining } from './sameSpecimen'
+import { RemainingLine } from './SameSpecimenNotices'
 import styles from './LabPendingScreen.module.css'
 
 /** 範囲（13.7 の絞り込みの行）。notices は［知らせ］（中身は scope=mine の応答の知らせ）。 */
@@ -305,7 +308,7 @@ export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Prop
         </span>
       ),
     },
-    { key: 'marks', header: '印', cell: (r) => <ReportMarks urgent={r.hasUrgentFlag} outside={r.hasOutOfReference} blocked={r.blockedCorrection !== null} /> },
+    { key: 'marks', header: '印', cell: (r) => <ReportMarks urgent={r.hasUrgentFlag} outside={r.hasOutOfReference} blocked={r.blockedCorrection !== null} unlinkedElsewhere={r.sameSpecimenUnlinked} /> },
     {
       key: 'days',
       header: '残っている日数',
@@ -319,7 +322,8 @@ export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Prop
     },
   ]
 
-  const open = (r: PendingRow | BlockedNotice) => onOpenReport({ patientId: r.patientId, identity: identityText(r), name: r.name, reportId: r.reportId })
+  /** 行・知らせの患者で、その報告を開く。reportId を渡すと、同じ患者の別の報告（取消の知らせの、残っている報告）を開く。 */
+  const open = (r: PendingRow | BlockedNotice | UnlinkNotice, reportId = r.reportId) => onOpenReport({ patientId: r.patientId, identity: identityText(r), name: r.name, reportId })
 
   const urgentText = list === null ? '' : `${list.totalCount}件（うち検査会社の緊急の印あり ${list.urgentCount}件）`
   const cutText = list !== null && items.length < list.totalCount ? `上の ${items.length}件を出しています（全部で ${list.totalCount}件）` : null
@@ -403,7 +407,7 @@ export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Prop
               selectedKey={selectedId}
               onSelect={(r) => setSelectedId(r.reportId)}
               onRowFocus={(r) => setSelectedId(r.reportId)}
-              onOpen={open}
+              onOpen={(r) => open(r)}
             />
           )}
           {list !== null && scope === 'notices' && (
@@ -448,6 +452,56 @@ export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Prop
   )
 }
 
+/** 残っている報告の呼び方：知らせでは並びが下に、窓では上に来るので、窓では「残っている報告」と書く。 */
+const belowText = '下の報告'
+const remainingText = '残っている報告'
+
+/** この知らせが、なぜこの医師に出ているか（basis）。残る報告の側の知らせで「確認済みにした結果です」と読ませない。 */
+function concernText(n: UnlinkNotice, others: string): string | null {
+  if (n.basis === 'remaining-report') return `あなたは、この報告でなく、${others}${n.remaining.some((x) => x.reviewedByMe) ? 'を確認しています。' : 'に対応を指示しています。'}`
+  return n.reviewedAt !== null ? `あなたが ${formatDateTime(n.reviewedAt)} に確認済みにした結果です。` : null
+}
+
+/** 患者に伝えたことの文の前半。どの結果をもとに伝えたことかを、残る報告を含めて言う。 */
+function toldText(n: UnlinkNotice, others: string): string {
+  const source = n.basis === 'remaining-report' ? `${others}の結果` : n.remaining.length > 0 ? `この結果や${others}の結果` : 'この結果'
+  return `${source}をもとに患者に伝えたことがあれば、`
+}
+
+function Relinked({ n }: { n: UnlinkNotice }) {
+  if (!n.nowLinkedToThisPatient) return null
+  return (
+    <span>
+      <strong>その後、この患者に結び付け直されています。</strong>取り違えの疑いが解けたとは限りません。
+    </span>
+  )
+}
+
+type RemainingItem = UnlinkNotice['remaining'][number]
+
+function remainingState(x: RemainingItem): string {
+  if (x.reviewState === 'reviewed') return x.reviewedByMe ? '確認済み（あなたが確認）' : '確認済み'
+  return x.reviewState === 'pending-corrected' ? '未確認（訂正あり）' : '未確認'
+}
+
+/** 同じ検体かもしれないのに、この患者に結び付いたままの報告（取り込みメモ 6.4.1。HZ-528）。children は、報告ごとに右に置く操作。 */
+function Remaining({ n, children }: { n: UnlinkNotice; children?: (x: RemainingItem) => ReactNode }) {
+  if (n.remaining.length === 0) return null
+  return (
+    <>
+      <strong>同じ検体かもしれない別の報告が、この患者に結び付いたままです（{n.remaining.length}件）。</strong>
+      {sortRemaining(n.remaining).map((x) => (
+        <span key={x.reportId} className={styles.noticeLine}>
+          <RemainingLine r={x} subject="取り消した結果">
+            {remainingState(x)}。
+          </RemainingLine>
+          {children?.(x)}
+        </span>
+      ))}
+    </>
+  )
+}
+
 /** 知らせの並び（13.7）：種類ごとにまとめ、取消のまとまりを上にする。各知らせの先頭にも種類の言葉を太字で置く。 */
 function NoticeList({
   list,
@@ -458,7 +512,7 @@ function NoticeList({
 }: {
   list: PendingList
   sending: string | null
-  onOpen: (n: BlockedNotice) => void
+  onOpen: (n: BlockedNotice | UnlinkNotice, reportId: string) => void
   onAckBlocked: (n: BlockedNotice) => void
   onAckUnlink: (n: UnlinkNotice) => void
 }) {
@@ -472,13 +526,25 @@ function NoticeList({
             <Notice key={`unlink:${n.reportId}:${n.linkNo}`} kind="warning">
               <div className={styles.noticeBody}>
                 <span>
-                  <strong>結び付けを取り消した結果</strong>　前の患者：<WhoLine who={n} /> <RowIdentityMarks row={n} />
+                  {/* 結び付け直されていれば、いまも結び付いているので「前の患者」と言わない */}
+                  <strong>結び付けを取り消した結果</strong>　{n.nowLinkedToThisPatient ? '患者：' : '前の患者：'}
+                  <WhoLine who={n} /> <RowIdentityMarks row={n} />
                 </span>
-                <span>
-                  採取 {formatDate(n.collectedOn)}　{itemsText(n.itemNames)}。{n.reviewedAt !== null ? `あなたが ${formatDateTime(n.reviewedAt)} に確認済みにした結果です。` : ''}
-                  {staffText(n.unlinkedBy?.displayName)}が {formatDateTime(n.unlinkedAt)} に結び付けを取り消しました{n.unlinkReason !== null ? `（理由：${n.unlinkReason}）` : ''}。
+                <span className={styles.asWritten}>
+                  {`採取 ${formatDate(n.collectedOn)}　${itemsText(n.itemNames)}。${concernText(n, belowText) ?? ''}${staffText(n.unlinkedBy?.displayName)}が ${formatDateTime(n.unlinkedAt)} に結び付けを取り消しました${n.unlinkReason !== null ? `（理由：${n.unlinkReason}）` : ''}。`}
                 </span>
-                <span>この結果をもとに患者に伝えたことがあれば、訂正の連絡が要るかを判断してください。</span>
+                <Relinked n={n} />
+                <Remaining n={n}>
+                  {(x) => (
+                    <Button disabled={sending !== null} onClick={() => onOpen(n, x.reportId)}>
+                      受付番号 {x.accessionNo} の結果を開く
+                    </Button>
+                  )}
+                </Remaining>
+                {n.remaining.length > 0 && (
+                  <span>採り直した正しい検体のこともあります。結果を開いて確かめ、この患者の検体でなければ、［結び付けを確かめる］から取り消してください。</span>
+                )}
+                <span>{toldText(n, belowText)}訂正の連絡が要るかを判断してください。</span>
                 <span className={styles.noticeActs}>
                   <Button disabled={sending !== null} onClick={() => onAckUnlink(n)}>
                     確かめたと記録する
@@ -510,7 +576,7 @@ function NoticeList({
                     {blockedReasonText[n.reason] ?? '不明'}）。{second}
                   </span>
                   <span className={styles.noticeActs}>
-                    <Button disabled={sending !== null} onClick={() => onOpen(n)}>
+                    <Button disabled={sending !== null} onClick={() => onOpen(n, n.reportId)}>
                       結果を開く
                     </Button>
                     <Button disabled={sending !== null} busy={sending === key} busyText="記録しています…" onClick={() => onAckBlocked(n)}>
@@ -544,19 +610,24 @@ function UnlinkAckDialog({ notice, busy, onCancel, onSend }: { notice: UnlinkNot
       />
       <DialogContext>
         <p>
-          前の患者（結び付けを取り消す前の患者）です。
+          {notice.nowLinkedToThisPatient ? '取り消した結び付けの患者です。' : '前の患者（結び付けを取り消す前の患者）です。'}
           <RowIdentityMarks row={notice} />
         </p>
-        <p>
-          検査：採取 {formatDate(notice.collectedOn)}　{itemsText(notice.itemNames)}。
-          {notice.reviewedAt !== null && `あなたが ${formatDateTime(notice.reviewedAt)} に確認済みにした結果`}
-        </p>
-        <p>
-          取消：{staffText(notice.unlinkedBy?.displayName)}　{formatDateTime(notice.unlinkedAt)}
-          {notice.unlinkReason !== null && `（理由：${notice.unlinkReason}）`}
-        </p>
       </DialogContext>
-      <p>記録すると、この知らせは消え、元に戻せません。この結果をもとに患者に伝えたことがあれば、訂正の連絡が要るかを判断してから記録してください。</p>
+      {/* 理由（500字まで）と残っている報告は長くなるので、スクロールする区画に置く（患者・「元に戻せません」・ボタンを窓の外へ押し出さない。UI-5-1） */}
+      <DialogBody label="確かめる知らせ">
+        <div className={styles.noticeBody}>
+          <Relinked n={notice} />
+          <Remaining n={notice} />
+          <span>
+            検査：採取 {formatDate(notice.collectedOn)}　{itemsText(notice.itemNames)}。{concernText(notice, remainingText)}
+          </span>
+          <span className={styles.asWritten}>
+            {`取消：${staffText(notice.unlinkedBy?.displayName)}　${formatDateTime(notice.unlinkedAt)}${notice.unlinkReason !== null ? `（理由：${notice.unlinkReason}）` : ''}`}
+          </span>
+        </div>
+      </DialogBody>
+      <p>記録すると、この知らせは消え、元に戻せません。{toldText(notice, remainingText)}訂正の連絡が要るかを判断してから記録してください。</p>
       {error !== null && <Notice kind="error">{error}</Notice>}
       <DialogActions
         cancel={

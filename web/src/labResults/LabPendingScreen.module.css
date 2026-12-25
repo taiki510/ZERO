@@ -159,6 +159,12 @@
   gap: var(--zero-space-1);
 }
 
+/* 職員が書いた理由を含む文：改行を残し、切れ目のない長い文は折り返す */
+.asWritten {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .noticeActs {
   display: flex;
   flex-wrap: wrap;

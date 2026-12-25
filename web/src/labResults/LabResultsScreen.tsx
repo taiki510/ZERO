@@ -1,14 +1,15 @@
 // 検査結果の画面（LR。lab-results-review.md 13.2・13.6。見本 design/mocks/lab-results.html）。患者の作業の中の画面で、左に時系列の表、右に開いた報告。
 // 表は 7.1 の系列を行、報告（採取日）を列にし、値は届いた文字のまま出す（HZ-529）。列の見出しを押すと、その報告を右に開く。
-// 開く報告は initialReportId（LP・時系列から渡す）。なければ採取日がいちばん新しい報告。入口は、左の列の「開いている患者」の組の［検査結果］、
+// 開く報告は initialReportId（LP・時系列から渡す）。渡されなければ採取日がいちばん新しい報告。渡された報告が表にないとき（知らせを開いた後に結び付けが
+// 取り消された、など）は、別の報告を開かずにそのことを書く（選んだ結果のつもりで、別の報告の値を読ませない。HZ-555）。入口は、左の列の「開いている患者」の組の［検査結果］、
 // 未確認の結果の一覧（LP）の［結果を開く］、過去の記録の行の［検査結果の画面で開く］（枠 Workspace が開く）。グラフ（13.6 の「グラフ」）と期間の切り替え
 // （と、期間で絞ったときの空の文の［すべて］。13.9）はまだ作っていない（#534 の残り）。期間は今は絞らない（7.1 を from なしで読む）。
-import { useCallback } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import type { Session } from '../auth/session'
 import type { PatientDetail } from '../patients/api'
 import { Button, formatDate, formatTime, Notice, PatientNumber, StateLabel } from '../ui'
 import type { LabPoint, LabTable } from './api'
-import { BlockedMarkText, ReportView, ReviewStateLabel } from './LabReport'
+import { BlockedMarkText, ReportView, ReviewStateLabel, UnlinkedElsewhereMarkText } from './LabReport'
 import { correctionText, newestReport } from './labText'
 import { useLabResults } from './useLabResults'
 import { useReportWindows, type FollowUpUse } from './useReportWindows'
@@ -46,13 +47,14 @@ function Cell({ p }: { p: LabPoint }) {
       {p.labFlag !== '' && <span>検査会社の印：{p.labFlag}</span>}
       {correction !== null && <StateLabel kind="corrected">{correction}</StateLabel>}
       {p.blockedCorrection !== null && <BlockedMarkText />}
+      {p.sameSpecimenUnlinked && <UnlinkedElsewhereMarkText />}
     </>
   )
 }
 
 export function LabResultsScreen({ patient, canConfirm, accessReason = null, initialReportId, onReviewed, onCheckLink, followUps }: Props) {
   const choose = useCallback(
-    (table: LabTable) => (initialReportId !== undefined && table.reports.some((r) => r.reportId === initialReportId) ? initialReportId : newestReport(table)),
+    (table: LabTable) => (initialReportId === undefined ? newestReport(table) : table.reports.some((r) => r.reportId === initialReportId) ? initialReportId : null),
     [initialReportId],
   )
   const { table, detail, openReportId, openReport, reload } = useLabResults(patient.patientId, undefined, choose, accessReason)
@@ -68,6 +70,22 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
     visit: null,
     onReviewed,
   })
+
+  // 渡された報告が、もうこの患者の結果にない。職員が報告を選ぶまで出す（確認の後などの、結び付けが変わった知らせが出ていれば、重ねない）。
+  const missing = initialReportId !== undefined && table.kind === 'ok' && openReportId === null && sideNotice === null && !table.table.reports.some((r) => r.reportId === initialReportId)
+  const missingRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    // 押したボタンは前の画面・読み直しの間に消えている。職員がこの画面の外の欄などへ移っていたら、動かさない（UI-7-6）
+    if (missing && (document.activeElement === null || document.activeElement === document.body)) missingRef.current?.focus()
+  }, [missing])
+  const missingNotice = missing && (
+    <div ref={missingRef} tabIndex={-1} className={styles.focusable}>
+      <Notice kind="warning">
+        選んだ結果は、もうこの患者の結果ではありません（結び付けが変わりました）。別の報告は開いていません。
+        {table.table.reports.length > 0 && '表の列の見出し（採取日）を選ぶと、報告を開きます。'}
+      </Notice>
+    </div>
+  )
 
   const heading = (
     <h2>
@@ -111,6 +129,7 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
         <div className={styles.root}>
           {heading}
           {sideNotice !== null && <Notice kind={sideNotice.kind}>{sideNotice.text}</Notice>}
+          {missingNotice}
           <p className={styles.muted}>この患者の検査結果はありません。</p>
           {reread}
         </div>
@@ -158,6 +177,7 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
                     <ReviewStateLabel state={r.reviewState} />
                     {r.corrected && <StateLabel kind="corrected">訂正あり</StateLabel>}
                     {r.blockedCorrection !== null && <BlockedMarkText />}
+                    {r.sameSpecimenUnlinked && <UnlinkedElsewhereMarkText />}
                   </th>
                 ))}
               </tr>
@@ -186,12 +206,14 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
         </div>
         <div>
           {sideNotice !== null && <Notice kind={sideNotice.kind}>{sideNotice.text}</Notice>}
-          {detail.kind === 'none' && <p className={styles.muted}>表の列の見出し（採取日）を選ぶと、ここに報告を開きます。</p>}
+          {missingNotice}
+          {detail.kind === 'none' && !missing && <p className={styles.muted}>表の列の見出し（採取日）を選ぶと、ここに報告を開きます。</p>}
           {detail.kind === 'loading' && <p className={styles.muted}>検査結果を読み込んでいます…</p>}
           {detail.kind === 'error' && <Notice kind="error">{detail.text}</Notice>}
           {detail.kind === 'ok' && (
             <ReportView
               detail={detail.detail}
+              place="results"
               canConfirm={canConfirm && !readOnly}
               onConfirm={openConfirm}
               notice={notice}
