@@ -257,7 +257,7 @@ const dialogOf = (page: Page) => page.getByRole('dialog')
 /** 4.2 の知らせ。1段落目（書き出しで見分ける）と2段落目の両方を含む、最も内側の要素。 */
 const afterNotice = (page: Page, now: string) => dialogOf(page).locator('*').filter({ hasText: now.slice(0, now.indexOf('（')) }).filter({ hasText: '閉じた後：' }).last()
 
-/** 窓のどの時点でも：患者・種類・知らせの全文・［やめる］と実行のボタンが見え、閉じ方の並びが3行ぶん（96px）以上見える。 */
+/** 窓のどの時点でも：患者（患者ID・氏名・生年月日と年齢を、準備した患者の値で）・種類・知らせの全文・［やめる］と実行のボタンが見え、閉じ方の並びが3行ぶん（96px）以上見える。 */
 async function expectDialog(page: Page, [now, after]: readonly [string, string], extra: [string, Locator][] = []): Promise<void> {
   const dialog = dialogOf(page)
   const notice = afterNotice(page, now)
@@ -267,6 +267,7 @@ async function expectDialog(page: Page, [now, after]: readonly [string, string],
   await expectSeen([
     ['患者ID', dialog.getByText('0056101', { exact: true })],
     ['氏名', dialog.getByText(/^架空川原\s美知恵莉$/)],
+    ['生年月日と年齢', dialog.getByText('1951/06/15（満75歳）', { exact: true })],
     ['種類', dialog.getByText('受診中断', { exact: true })],
     ['4.2 の知らせの全文', notice],
     ['［やめる］', dialog.getByRole('button', { name: 'やめる' })],

@@ -287,12 +287,13 @@ for (const size of sizes) {
 
 const dialogOf = (page: Page) => page.getByRole('dialog')
 
-/** 窓のどの時点でも見えていること：患者、種類、［やめる］、実行のボタン。K6 では「閉じた後：」の文の全体も。 */
+/** 窓のどの時点でも見えていること：患者（患者ID・氏名・生年月日と年齢を、準備した患者の値で）、種類、［やめる］、実行のボタン。K6 では「閉じた後：」の文の全体も。 */
 async function expectDialog(page: Page, run: string, extra: [string, Locator][] = []): Promise<void> {
   const dialog = dialogOf(page)
   await expectSeen([
     ['患者ID', dialog.getByText('0056201', { exact: true })],
     ['氏名', dialog.getByText(/^架空川原\s美知恵莉$/)],
+    ['生年月日と年齢', dialog.getByText('1951/06/15（満75歳）', { exact: true })],
     ['種類', dialog.getByText('検査の結果なし', { exact: true })],
     ['［やめる］', dialog.getByRole('button', { name: 'やめる' })],
     [`［${run}］`, dialog.getByRole('button', { name: run, exact: true })],
