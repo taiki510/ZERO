@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Zero.Kernel;
 using Zero.Kernel.Data;
+using Zero.Kernel.Settings;
 using Zero.Modules.Orders;
 using Zero.Modules.Reception;
 
@@ -10,7 +11,7 @@ namespace Zero.Modules.Documents;
 
 /// <summary>
 /// 文書のモジュール（docs/specs/documents.md、ADR-0063、#550）。様式（療養計画書・紹介状など）、文書の下書きと確定した版、出所からの差し込み、訂正・取消・破棄、
-/// 出所が変わった知らせを持つ。確定したものは記録と同じく上書きできない。印刷・交付（6.8〜6.10）は後の段（17節の C・D）で足す。
+/// 出所が変わった知らせ、印刷と交付の記録を持つ。確定したものは記録と同じく上書きできない。
 /// </summary>
 public static partial class DocumentsModule
 {
@@ -36,7 +37,7 @@ public static partial class DocumentsModule
     [
         "documents.template_version", "documents.template_field", "documents.template_choice", "documents.template_field_lab_item", "documents.document",
         "documents.document_version", "documents.version_field", "documents.version_choice", "documents.version_source", "documents.draft_discard",
-        "documents.document_cancellation", "documents.document_notice_ack",
+        "documents.document_cancellation", "documents.document_notice_ack", "documents.document_print", "documents.document_handover", "documents.setting_change",
     ];
 
     public static IServiceCollection AddDocumentsModule(this IServiceCollection services)
@@ -50,6 +51,11 @@ public static partial class DocumentsModule
         services.AddScoped<TemplateService>();
         services.AddScoped<DocumentReader>();
         services.AddScoped<DocumentService>();
+        services.AddScoped<HandoverMethodService>();
+        // 見直しの月数（6.10）。設定の口が、持ち主のモジュールの置き場所に書く（ADR-0014）。
+        services.AddScoped<DocumentsSettingStore>();
+        services.AddScoped<ITenantSettingWriter>(sp => sp.GetRequiredService<DocumentsSettingStore>());
+        services.AddScoped<ITenantSettingListing>(sp => sp.GetRequiredService<DocumentsSettingStore>());
         // 受付の取消の口（生きている文書があれば止める。documents.md 6.6）と、受付に残るものの一覧（reception-list-remaining.md 5.2）。
         services.AddScoped<DocumentEncounterWork>();
         services.AddScoped<IEncounterRecordPresence>(sp => sp.GetRequiredService<DocumentEncounterWork>());
@@ -63,6 +69,7 @@ public static partial class DocumentsModule
     {
         ArgumentNullException.ThrowIfNull(endpoints);
         TemplateEndpoints.Map(endpoints);
+        HandoverMethodEndpoints.Map(endpoints);
         DocumentEndpoints.Map(endpoints);
         return endpoints;
     }

@@ -12,7 +12,9 @@ internal static class DocumentHttp
 
     private static readonly TimeZoneInfo Japan = TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo");
 
-    public static DateOnly JapanDate(DateTimeOffset at) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, Japan).DateTime);
+    public static DateTime JapanTime(DateTimeOffset at) => TimeZoneInfo.ConvertTime(at, Japan).DateTime;
+
+    public static DateOnly JapanDate(DateTimeOffset at) => DateOnly.FromDateTime(JapanTime(at));
 
     public static IResult Problem(int status, string code, string title, params (string Name, object? Value)[] extra)
     {

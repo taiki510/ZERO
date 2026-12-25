@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Documents;
 /// 所有者のトリガーの符号は、設計メモに番号がないので、拒まれることだけを見る。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550PrintDatabaseTests : Issue550PrintBase
 {
     private const string ForeignKey = "23503";

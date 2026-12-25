@@ -17,7 +17,6 @@ namespace Zero.Api.Tests.Documents;
 /// 規則の符号は設計メモにないので、「規則で拒む」「何も書かない」「出力に ID が出ない」までを照らす。どの規則で止まるかは、実装の後に符号の名前を決めて照らす（1回目の E2 と同じ）。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550PrintExportTests : Issue550PrintBase, IAsyncLifetime
 {
     private const string Unknown = "00000000-0000-4000-8000-000000000550";

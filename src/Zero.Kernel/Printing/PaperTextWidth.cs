@@ -15,7 +15,7 @@ public sealed class PaperTextWidth(int half, string wide = "")
     public const int Full = 10;
 
     private int Of(Rune rune) =>
-        rune.Value is (>= 0x20 and <= 0x7E) or (>= 0xFF61 and <= 0xFF9F) && !(rune.IsAscii && wide.Contains((char)rune.Value, StringComparison.Ordinal)) ? half : Full;
+        rune.Value is (>= 0x20 and <= 0x7E) or (>= 0xFF61 and <= 0xFF9F) && !wide.Contains((char)rune.Value, StringComparison.Ordinal) ? half : Full;
 
     /// <summary>文字の並びの幅（10分の1の単位）。</summary>
     public int Of(string text)
@@ -37,7 +37,7 @@ public sealed class PaperTextWidth(int half, string wide = "")
         {
             var row = new StringBuilder();
             var used = 0;
-            void Add(string piece)
+            foreach (var piece in Pieces(line, limit))
             {
                 var width = Of(piece);
                 if (used + width > limit && row.Length > 0)
@@ -51,25 +51,28 @@ public sealed class PaperTextWidth(int half, string wide = "")
                 used += width;
             }
 
-            var elements = StringInfo.GetTextElementEnumerator(line);
-            while (elements.MoveNext())
-            {
-                var element = elements.GetTextElement();
-                if (Of(element) <= limit)
-                {
-                    Add(element);
-                    continue;
-                }
-
-                foreach (var rune in element.EnumerateRunes())
-                {
-                    Add(rune.ToString());
-                }
-            }
-
             rows.Add(row.ToString());
         }
 
         return rows;
+    }
+
+    private IEnumerable<string> Pieces(string line, int limit)
+    {
+        var elements = StringInfo.GetTextElementEnumerator(line);
+        while (elements.MoveNext())
+        {
+            var element = elements.GetTextElement();
+            if (Of(element) <= limit)
+            {
+                yield return element;
+                continue;
+            }
+
+            foreach (var rune in element.EnumerateRunes())
+            {
+                yield return rune.ToString();
+            }
+        }
     }
 }

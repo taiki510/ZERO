@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Documents;
 /// （#550 の C。docs/specs/documents.md 6.3・6.4・6.7、22.3）の受入試験。実装より先に qa が書いた。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550NoticeAndCandidateTests : Issue550PrintBase
 {
     // ---------- K8・DOC-17 ----------

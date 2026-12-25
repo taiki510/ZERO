@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Documents;
 /// 症例と違うところ：HbA1c の採取日は D-27 でなく昨日（取り込みの補助の日付のまま）、主病は様式が1つを選ぶ形なので糖尿病だけ、P1' の重点は様式にある「服薬」。処方箋と会計は通さない。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 [Trait("Case", "CASE-01-v2")]
 public sealed class Issue550CaseTests : Issue550PrintBase
 {

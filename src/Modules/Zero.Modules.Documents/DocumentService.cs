@@ -242,12 +242,22 @@ internal sealed partial class DocumentService(
                 return Conflict("facility-profile-missing", "医療機関の名称・所在地が登録されていません");
             }
 
-            if (DocumentContent.EstimatePages(template, content) > DocumentContent.MaxPages)
+            var me = store.CurrentStaff;
+            var identity = (await identities.GetCurrentAsync([patient], ct))[patient];
+            var name = (await staff.GetDisplayNamesAsync([me], ct))[me];
+            var version = new VersionRow(Guid.CreateVersion7(), id, document.PatientId, draft.Key.Version, draft.TemplateVersionId, draft.Key.Attempt, me.Value, default, draft.Revision,
+                requestId, draft.CorrectionReason, draft.EntryDate, draft.RoundKind, draft.RoundNumber, identity.Version, facility?.Id.Value, name, DocumentContent.Schema);
+            var final = content with { Sources = rows };
+
+            // 枚数は、刷るときと同じ部品で組み立てて数える（見積もりを別に持つと、確定できた文書の枚数が食い違う。22.4）。
+            var paper = DocumentPaper.Compose(new PaperInput(template, version, final, identity, await reader.AddressAsync(template, patient, identity.Version, ct), facility,
+                draft.EntryDate ?? (all.Versions[id].MinBy(v => v.Number) is { } first ? JapanDate(first.FinalizedAt) : Today)), null);
+            if (paper.PageCount > DocumentPaper.MaxPages)
             {
                 return Conflict("document-too-long", "紙が10枚を超えます。短くしてください");
             }
 
-            var notices = DocumentState.Notices(all, id, content, states);
+            var notices =DocumentState.Notices(all, id, content, states);
             if (!notices.SetEquals(Match(template, acknowledged)) || acknowledged.Count != notices.Count)
             {
                 var facts = await reader.LoadAsync(patient, content, ct);
@@ -255,12 +265,6 @@ internal sealed partial class DocumentService(
                     ("notices", DocumentState.Sorted(notices).Select(n => DocumentReader.NoticeBody(facts!, template, n)).ToList()));
             }
 
-            var me = store.CurrentStaff;
-            var identity = (await identities.GetCurrentAsync([patient], ct))[patient];
-            var name = (await staff.GetDisplayNamesAsync([me], ct))[me];
-            var version = new VersionRow(Guid.CreateVersion7(), id, document.PatientId, draft.Key.Version, draft.TemplateVersionId, draft.Key.Attempt, me.Value, default, draft.Revision,
-                requestId, draft.CorrectionReason, draft.EntryDate, draft.RoundKind, draft.RoundNumber, identity.Version, facility?.Id.Value, name, DocumentContent.Schema);
-            var final = content with { Sources = rows };
             await store.InsertVersionAsync(draft, version, final, DocumentContent.Hash(version, final), notices, ct);
             Record(AuditAction.DocumentFinalized, document, AuditTargetType.DocumentVersion, version.Id);
             return await OkAsync(new { versionId = version.Id, versionNumber = version.Number }, ct);
@@ -479,15 +483,16 @@ internal sealed partial class DocumentService(
             return await DenyAsync(document, ContextMismatch());
         }
 
-        return await OpenAsync(http, document.PatientId, new AuditTarget(AuditTargetType.Document, AuditTargetId.From(id)), ct) ?? await run(document);
+        return await OpenAsync(http.Request.Query["accessReason"], document.PatientId, new AuditTarget(AuditTargetType.Document, AuditTargetId.From(id)), ct) ?? await run(document);
     }
 
     /// <summary>患者を開いてよいかを確かめ、閲覧の記録を積む。null なら続けてよい。</summary>
-    private async Task<IResult?> OpenAsync(HttpContext http, Guid patient, AuditTarget target, CancellationToken ct)
+    /// <param name="reason">開く理由（読みはクエリ、書き込みは本文の <c>accessReason</c>）。</param>
+    private async Task<IResult?> OpenAsync(string? reason, Guid patient, AuditTarget target, CancellationToken ct)
     {
         var id = new PatientId(patient);
         var hasVisitToday = services.GetService<IPatientVisitInfo>() is { } visit && await visit.HasVisitTodayAsync(id, ct);
-        switch (await access.OpenAsync(id, hasVisitToday, http.Request.Query["accessReason"], target, ct))
+        switch (await access.OpenAsync(id, hasVisitToday, reason, target, ct))
         {
             case PatientOpenDecision.ReasonRequired:
                 return Problem(StatusCodes.Status403Forbidden, "access-reason-required", "開く理由を選んでください");
@@ -515,7 +520,10 @@ internal sealed partial class DocumentService(
         var content = draft is not null && draft.Author == store.CurrentStaff.Value ? await store.DraftContentAsync(draft.Key, ct) : null;
         var facts = (await reader.LoadAsync(new PatientId(document.PatientId), content, ct))!;
         var visit = (await encounters.GetAsync(new EncounterId(document.EncounterId), ct))!;
-        return await OkAsync(reader.DocumentBody(facts, document, visit, Today, physician, content), ct);
+
+        // 渡せる状態の今の版だけ、渡す紙の中身を全職種に返す（渡せない版・古い版の中身は、医師でない職員に返さない。8.1）。
+        var paper = facts.All.Latest(id) is { } latest && facts.HandoutBlock(latest) is null ? await reader.PaperAsync(facts, latest, null, ct) : null;
+        return await OkAsync(reader.DocumentBody(facts, document, visit, Today, physician, content, paper), ct);
     }, ct);
 
     public Task<IResult> VersionsAsync(Guid id, HttpContext http, CancellationToken ct) => ReadAsync(id, http, async document =>
@@ -610,13 +618,17 @@ internal sealed partial class DocumentService(
 
     public async Task<IResult> ListAsync(Guid patientId, HttpContext http, CancellationToken ct)
     {
-        http.Response.Headers.CacheControl = "no-store";
         var kind = (string?)http.Request.Query["kind"];
-        if (kind is not null && !DocumentKinds.All.Contains(kind))
-        {
-            return Invalid("kind", "種類が正しくありません");
-        }
+        return kind is not null && !DocumentKinds.All.Contains(kind) ? Invalid("kind", "種類が正しくありません")
+            : await ReadPatientAsync(patientId, http, AuditTargetType.PatientDocuments,
+                async (facts, patient, physician) => await reader.ListBodyAsync(facts, patient, kind, Today, physician, ct), ct);
+    }
 
+    /// <summary>患者を指す読みの、共通の手順：患者 → 開く理由と閲覧の記録（対象の種類は口ごと。9.1）→ 中身。</summary>
+    private async Task<IResult> ReadPatientAsync(
+        Guid patientId, HttpContext http, AuditTargetType target, Func<DocumentFacts, PatientId, bool, Task<object>> body, CancellationToken ct)
+    {
+        http.Response.Headers.CacheControl = "no-store";
         await unitOfWork.BeginAsync(ct);
         Today = await store.TodayAsync(ct);
         if (patientId == Guid.Empty || !(await identities.GetCurrentAsync([new PatientId(patientId)], ct)).ContainsKey(new PatientId(patientId)))
@@ -624,12 +636,12 @@ internal sealed partial class DocumentService(
             return Results.NotFound();
         }
 
-        if (await OpenAsync(http, patientId, new AuditTarget(AuditTargetType.PatientDocuments, AuditTargetId.From(patientId)), ct) is { } refused)
+        if (await OpenAsync(http.Request.Query["accessReason"], patientId, new AuditTarget(target, AuditTargetId.From(patientId)), ct) is { } refused)
         {
             return refused;
         }
 
         var facts = (await reader.LoadAsync(new PatientId(patientId), null, ct))!;
-        return await OkAsync(await reader.ListBodyAsync(facts, new PatientId(patientId), kind, Today, await CanReadContentAsync(ct), ct), ct);
+        return await OkAsync(await body(facts, new PatientId(patientId), await CanReadContentAsync(ct)), ct);
     }
 }

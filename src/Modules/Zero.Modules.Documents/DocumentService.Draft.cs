@@ -175,7 +175,8 @@ internal sealed partial class DocumentService
             }
 
             var copy = state.Copy!;
-            if (!DocumentRules.FieldAccepts(field, source, state.MeasurementItemId, state.IsBloodPressurePair, copy.LabSourceId, copy.ItemCode))
+            if (!DocumentRules.FieldAccepts(field, source, state.MeasurementItemId, state.IsBloodPressurePair, copy.LabSourceId, copy.ItemCode)
+                || (field.Kind == FieldKinds.MeasurementList && state.IsHalfOfBloodPressure))
             {
                 return Problem(StatusCodes.Status400BadRequest, "source-field-mismatch", "この欄に差し込めない項目です", at);
             }
@@ -274,7 +275,9 @@ internal sealed partial class DocumentService
         var s = RequestBody.Read(json, "sourceKind", "sourceId", "source2Id");
         var kind = s.String("sourceKind", "種類が正しくありません");
         var source = new SourceRef(kind ?? string.Empty, s.RequiredId("sourceId"), s.OptionalId("source2Id"));
-        return s.Errors.Count == 0 && kind is not null && SourceKinds.All.Contains(kind) && source.Id2 != source.Id ? source : null;
+
+        // 上と下が同じ値の組は、出所を引いた後に「この欄に差し込めない」で断る（血圧の組でないため。CheckSourcesAsync）。
+        return s.Errors.Count == 0 && kind is not null && SourceKinds.All.Contains(kind) ? source : null;
     }
 
     // ---- 前回の写し ----

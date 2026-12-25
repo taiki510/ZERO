@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Documents;
 /// 結び付け1は医師A が確認し、文書は確定済み。結び付け直しは、取り消した後に同じ P1 へ。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 [Trait("Req", "REQ-332")]
 [Trait("Req", "REQ-602")]
 [Trait("Hazard", "HZ-585")]

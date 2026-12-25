@@ -18,7 +18,6 @@ namespace Zero.Api.Tests.Documents;
 /// 落ちたときは、種と操作の列（操作の種類だけ）を失敗の文に出す。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550PrintOrderTests : Issue550PrintBase
 {
     private const int Steps = 70;

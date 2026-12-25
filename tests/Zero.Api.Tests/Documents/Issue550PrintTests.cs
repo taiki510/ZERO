@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Documents;
 /// 結び付け直した後の未確認（22.2 の J1〜J8）は <see cref="Issue550RelinkedPrintTests"/>、写しの印刷は <see cref="Issue550CopyPrintTests"/>、交付だけの決まりは <see cref="Issue550HandoverTests"/>。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550PrintTests : Issue550PrintBase
 {
     /// <summary>長い文が3つあり、紙で3枚になる様式（1つの文が28段。22.4 の数から作る）。</summary>

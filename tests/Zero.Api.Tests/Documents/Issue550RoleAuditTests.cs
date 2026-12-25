@@ -156,7 +156,7 @@ public sealed class Issue550RoleAuditTests : Issue550Base
 
     private static string Decode(string raw) => Regex.Unescape(raw);
 
-    /// <summary>口の一覧と試験の表を照らす（DOC-32 の最後の文）。C の口は、その受入試験が足すまでここに名前だけを置く。</summary>
+    /// <summary>口の一覧と試験の表を照らす（DOC-32 の最後の文）。</summary>
     [Fact]
     [Trait("Req", "REQ-701")]
     public void DOC32_REQ701_every_document_route_of_the_app_is_in_the_table_of_these_tests()
@@ -168,17 +168,14 @@ public sealed class Issue550RoleAuditTests : Issue550Base
             "PUT api/documents/{}/draft", "POST api/documents/{}/draft/copies", "POST api/documents/{}/draft/discard", "POST api/documents/{}/finalize",
             "POST api/documents/{}/corrections", "POST api/documents/{}/cancellation", "POST api/documents/{}/acknowledgements",
             "GET api/document-templates", "POST api/document-templates", "POST api/document-templates/{}/versions", "PATCH api/document-templates/{}", "GET api/document-templates/lab-items",
-        ];
-        string[] later =
-        [
-            "POST api/documents/{}/prints", "POST api/documents/{}/handovers", "GET api/patients/{}/document-counts",
-            "GET api/document-handover-methods", "POST api/document-handover-methods", "PATCH api/document-handover-methods/{}",
+            "POST api/documents/{}/prints", "POST api/documents/{}/handovers", "GET api/patients/{}/document-counts", // Issue550PrintRoleAuditTests
+            "GET api/document-handover-methods", "POST api/document-handover-methods", "PATCH api/document-handover-methods/{}", // Issue550HandoverTests
         ];
         var routes = Services.GetRequiredService<EndpointDataSource>().Endpoints.OfType<RouteEndpoint>()
             .SelectMany(e => (e.Metadata.GetMetadata<IHttpMethodMetadata>()?.HttpMethods ?? ["*"]).Select(m => $"{m} {Regex.Replace((e.RoutePattern.RawText ?? "").Trim('/'), @"\{[^}]*\}", "{}")}"))
             .Where(r => Regex.IsMatch(r, "/document(s|-)", RegexOptions.IgnoreCase)).Distinct().ToArray();
         Assert.Empty(tested.Except(routes, StringComparer.OrdinalIgnoreCase));
-        Assert.Empty(routes.Except(tested.Concat(later), StringComparer.OrdinalIgnoreCase));
+        Assert.Empty(routes.Except(tested, StringComparer.OrdinalIgnoreCase));
     }
 
     // ---------- DOC-26 ----------

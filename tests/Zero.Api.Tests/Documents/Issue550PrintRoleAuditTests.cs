@@ -17,7 +17,6 @@ namespace Zero.Api.Tests.Documents;
 /// 分離の事例の一覧（TenantIsolation/DocumentCases.cs）は、アプリに登録のない口の事例を拒むので、C の口の事例は実装の PR で足す。ここでは、正しい形の本文を実際に送って確かめる。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550PrintRoleAuditTests : Issue550PrintBase
 {
     private const string WithoutVisit = "patient.viewed_without_appointment";

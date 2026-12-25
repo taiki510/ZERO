@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Documents;
 /// 渡せる状態の表の8つの符号で交付が止まることは <see cref="Issue550PrintTests"/>、結び付け直した後の未確認は <see cref="Issue550RelinkedPrintTests"/>。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550HandoverTests : Issue550PrintBase
 {
     private static async Task<string> StateAsync(Browser browser, Doc doc, string versionId) =>

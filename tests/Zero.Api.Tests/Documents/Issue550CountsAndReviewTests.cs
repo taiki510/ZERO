@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Documents;
 /// 一覧の handoutBlock と印刷・交付の符号の一致（DOC-36 の最後）は <see cref="Issue550PrintTests"/>。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550CountsAndReviewTests : Issue550PrintBase
 {
     private sealed record Counts(int Undelivered, int Previous, int InProgress);

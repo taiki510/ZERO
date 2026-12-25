@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Documents;
 /// 出所の変化の種類ごとの状態の文は <see cref="Issue550PrintTests"/>（渡すための印刷が止まることと同じ場面で見る）、結び付け直した後の未確認は <see cref="Issue550RelinkedPrintTests"/>。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550CopyPrintTests : Issue550PrintBase
 {
     [Fact]
