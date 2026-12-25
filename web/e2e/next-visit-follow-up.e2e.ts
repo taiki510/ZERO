@@ -253,20 +253,21 @@ const REPICK = '閉じてから設定の日数がたっても、まだ条件に�
 const ENDING = '台帳の登録も終えるので、次回の目安の後の予約がないままでも、もう拾いません。一覧の「閉じた後も残っている患者」にも出ません。'
 
 const dialogOf = (page: Page) => page.getByRole('dialog')
-/** 4.2 の知らせ。1段落目と2段落目の両方を含む、最も内側の要素。 */
-const afterNotice = (page: Page) => dialogOf(page).locator('*').filter({ hasText: '次回の目安の後の予約' }).filter({ hasText: '閉じた後：' }).last()
+/** 4.2 の知らせ。1段落目（書き出しで見分ける）と2段落目の両方を含む、最も内側の要素。 */
+const afterNotice = (page: Page, now: string) => dialogOf(page).locator('*').filter({ hasText: now.slice(0, now.indexOf('（')) }).filter({ hasText: '閉じた後：' }).last()
 
 /** 窓のどの時点でも：患者・種類・知らせの全文・［やめる］と実行のボタンが見え、閉じ方の並びが3行ぶん（96px）以上見える。 */
 async function expectDialog(page: Page, [now, after]: readonly [string, string], extra: [string, Locator][] = []): Promise<void> {
   const dialog = dialogOf(page)
-  await expect(afterNotice(page), '4.2 の知らせ').toHaveCount(1)
-  const squeezed = async () => ((await afterNotice(page).textContent()) ?? '').replace(/\s+/g, '')
+  const notice = afterNotice(page, now)
+  await expect(notice, '4.2 の知らせ').toHaveCount(1)
+  const squeezed = async () => ((await notice.textContent()) ?? '').replace(/\s+/g, '')
   await expect.poll(squeezed, '知らせの全文').toContain(`${now}閉じた後：${after}`)
   await expectSeen([
     ['患者ID', dialog.getByText('0056101', { exact: true })],
     ['氏名', dialog.getByText(/^架空川原\s美知恵莉$/)],
     ['種類', dialog.getByText('受診中断', { exact: true })],
-    ['4.2 の知らせの全文', afterNotice(page)],
+    ['4.2 の知らせの全文', notice],
     ['［やめる］', dialog.getByRole('button', { name: 'やめる' })],
     ['［作業を閉じる］', dialog.getByRole('button', { name: '作業を閉じる', exact: true })],
     ...extra,
