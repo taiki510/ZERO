@@ -34,6 +34,9 @@ public sealed class Issue550PrintRoleAuditTests : Issue550PrintBase
         _ => throw new ArgumentException(op),
     };
 
+    /// <summary>通らなかった応答に現れてはいけない言葉：紙の中身と、文書に書いた文（場面の文には「目印」を入れる）・患者の氏名。</summary>
+    private static readonly string[] PaperWords = ["\"paper\"", "\"pages\"", "\"lines\"", "目印", "架空の", "太郎"];
+
     private Task<string> RowsAsync(World w) => DocumentsFingerprintAsync(w.Tenant, [.. DocumentTables, .. OutputTables]);
 
     private static async Task<string> RawAsync(HttpResponseMessage response, HttpStatusCode? status = null)
@@ -180,6 +183,54 @@ public sealed class Issue550PrintRoleAuditTests : Issue550PrintBase
         await RawAsync(await w.Doctor.PostAsync(url, good)); // 対照
     }
 
+    /// <summary>
+    /// 開いている文書の患者・受付は合っていて、版の ID だけが別の文書のもの（遅れて届いた応答、2つのタブ、画面の誤り）。別の文書の紙を出さず、渡した記録にしない。
+    /// どの版も、それ自身の文書でなら通る（対照）。止まる理由は、文書と版の組だけになる。断りの符号は設計メモにないので決めない（4xx で、中身がないことまで）。
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(OutputOps))]
+    [Trait("Req", "REQ-331")]
+    [Trait("Req", "REQ-332")]
+    [Trait("Hazard", "HZ-583")]
+    public async Task DOC31_HZ583_a_version_of_another_document_of_the_same_patient_or_of_another_patient_is_not_printed_copied_or_handed_over(string op)
+    {
+        var w = await WorldAsync();
+        var (open, version) = await FinalPlanAsync(w, goal: "目印の開いた目標");
+        var letter = await SaveDocAsync(w.Doctor, (await LetterAsync(w)).Text("purpose", "目印の紹介の目的")); // 患者も受付も同じ
+        var (elsewhere, elsewhereVersion) = await FinalPlanAsync(w, await SecondEncounterAsync(w.Q, w.P1), goal: "目印の別の受付の目標");
+        var (another, anotherVersion) = await FinalPlanAsync(w, w.E2, w.P2, goal: "目印の別の患者の目標");
+        (string What, Doc Doc, string Version)[] others =
+        [
+            ("同じ患者・同じ受付の紹介状", letter, await FinalizeDocAsync(w.Doctor, letter)), ("同じ患者の別の受付の計画", elsewhere, elsewhereVersion), ("別の患者の計画", another, anotherVersion),
+        ];
+
+        // 交付は、刷っていないことで先に止まらないよう、印を付ける
+        async Task<HttpResponseMessage> SendAsync(Doc doc, string versionId)
+        {
+            var (url, body) = await RequestAsync(w, op, doc, versionId);
+            if (op == "handover") body["notPrintedAcknowledged"] = true;
+            return await w.Doctor.PostAsync(url, body);
+        }
+
+        foreach (var (what, _, foreign) in others)
+        {
+            var (rows, audits) = (await RowsAsync(w), await OutputAuditsAsync(w));
+            using var response = await SendAsync(open, foreign);
+            var raw = Regex.Unescape(await response.Content.ReadAsStringAsync(Ct));
+            Assert.True((int)response.StatusCode is >= 400 and < 500, $"{op} で{what}の版：{(int)response.StatusCode}：{raw}");
+            foreach (var word in PaperWords) Assert.False(raw.Contains(word, StringComparison.Ordinal), $"{op} で{what}の版：断りに {word} がある");
+            Assert.True(rows == await RowsAsync(w), $"{op} で{what}の版：断ったのに行が変わった");
+            Assert.Equal(audits, await OutputAuditsAsync(w));
+        }
+
+        foreach (var (what, doc, own) in others.Prepend(("開いている文書", open, version)))
+        {
+            using var response = await SendAsync(doc, own);
+            Assert.True(response.IsSuccessStatusCode, $"対照：{what}が {(int)response.StatusCode}");
+            Assert.Equal(doc.Id, (string)Assert.Single(await OutputRowsAsync(op == "handover" ? "document_handover" : "document_print", own))["document_id"]!);
+        }
+    }
+
     // ---------- DOC-33：閲覧の理由と記録 ----------
 
     /// <summary>印刷の 201・送り直しの 200・件数は、患者の情報を返す口（9.1）。理由が要るのになければ、印刷の行も「刷った」記録も残らない。</summary>
@@ -316,6 +367,56 @@ public sealed class Issue550PrintRoleAuditTests : Issue550PrintBase
                 WHERE a.tenant_id = @t AND a.chain_kind = 'audit' AND a.action = @a AND a.outcome = 'succeeded' AND a.patient_id = @p AND a.target_id = @i AND s.id = @s AND a.purpose IS NOT DISTINCT FROM @u::text
                 """, ("t", w.Tenant), ("a", action), ("p", Guid.Parse(w.P1)), ("i", Guid.Parse(target)), ("s", Guid.Parse(staff)), ("u", purpose is null ? DBNull.Value : purpose)), $"{action} の患者・対象・職員・目的のどれかが違う");
         }
+    }
+
+    /// <summary>
+    /// 行を書き始めた後に、操作の記録を書けずに止まる：行だけが残らず、紙の中身を返さない。直った後に同じ requestId で送ると1行だけできる。
+    /// 監査の全部が書けない場合だけだと、閲覧の記録（9.1）が先に落ちて、行と操作の記録が別々に書かれる作りでも通る。そこで、その操作の記録だけが書けない場合も見る。
+    /// </summary>
+    [Theory]
+    [InlineData("handout", false)]
+    [InlineData("handout", true)]
+    [InlineData("copy", false)]
+    [InlineData("copy", true)]
+    [InlineData("handover", false)]
+    [InlineData("handover", true)]
+    [Trait("Req", "REQ-801")]
+    [Trait("Req", "REQ-332")]
+    public async Task DOC34_stopped_midway_when_the_record_of_the_operation_cannot_be_written_no_row_and_no_paper_is_left_and_the_same_request_later_makes_one_row(string op, bool onlyThisOperation)
+    {
+        var w = await WorldAsync();
+        var (doc, version) = await FinalPlanAsync(w, goal: "目印の目標");
+        if (op == "handover") await PrintOkAsync(w.Clerk, doc, version); // 交付の前提
+        var staff = op == "copy" ? w.Doctor : w.Clerk;
+        var table = op == "handover" ? "document_handover" : "document_print";
+        var (url, body) = await RequestAsync(w, op, doc, version);
+        var (rows, audits) = (await RowsAsync(w), await OutputAuditsAsync(w));
+
+        await ExecAdminAsync(onlyThisOperation
+            ? """
+              CREATE FUNCTION public.qa550_block() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'qa550: audit insert blocked'; END $$;
+              CREATE TRIGGER qa550_block BEFORE INSERT ON audit.audit_entry FOR EACH ROW WHEN (NEW.action IN ('document.printed', 'output.printed', 'document.handed_over')) EXECUTE FUNCTION public.qa550_block();
+              """
+            : "REVOKE INSERT ON audit.audit_entry FROM zero_app");
+        try
+        {
+            using var response = await staff.PostAsync(url, body.DeepClone());
+            var raw = Regex.Unescape(await response.Content.ReadAsStringAsync(Ct));
+            Assert.True((int)response.StatusCode >= 500, $"{op}：操作の記録が書けないのに {(int)response.StatusCode}：{raw}");
+            foreach (var word in PaperWords) Assert.False(raw.Contains(word, StringComparison.Ordinal), $"{op}：止まった応答に {word} がある");
+        }
+        finally
+        {
+            await ExecAdminAsync(onlyThisOperation ? "DROP TRIGGER qa550_block ON audit.audit_entry; DROP FUNCTION public.qa550_block()" : "GRANT INSERT ON audit.audit_entry TO zero_app");
+        }
+
+        Assert.True(rows == await RowsAsync(w), $"{op}：操作の記録が書けなかったのに、行が残った");
+        Assert.Equal(audits, await OutputAuditsAsync(w));
+
+        var again = await RawAsync(await staff.PostAsync(url, body.DeepClone()));
+        Assert.Equal(op != "handover", again.Contains("\"paper\"", StringComparison.Ordinal));
+        Assert.Equal((string)body["requestId"]!, (string)Assert.Single(await OutputRowsAsync(table, version))["request_id"]!);
+        Assert.Equal((audits.Handout + (op == "handout" ? 1 : 0), audits.Copy + (op == "copy" ? 1 : 0), audits.Handover + (op == "handover" ? 1 : 0)), await OutputAuditsAsync(w));
     }
 
     // ---------- DOC-30：値を出さない ----------
