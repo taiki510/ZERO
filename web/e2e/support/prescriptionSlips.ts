@@ -167,7 +167,9 @@ export async function expectSlipsScreen(page: Page, visit: Visit): Promise<void>
 /** 受付一覧の行の帯の［処方箋を印刷する］から、その受付の処方箋の画面を開く（17.1 の入口1）。 */
 export async function openSlips(page: Page, visit: Visit): Promise<void> {
   await nav(page).getByRole('button', { name: '受付一覧' }).click()
-  const row = page.getByRole('row').filter({ hasText: visit.number })
+  // 受付一覧を開いたままだと、項目を押しても読み直さない。作った直後の受付は、自動の読み直し（15秒）を待たずにここで読み直す
+  await page.getByRole('button', { name: '一覧を読み直す' }).click()
+  const row =page.getByRole('row').filter({ hasText: visit.number })
   await expect(row).toHaveCount(1)
   await row.click()
   const open = page.getByRole('region', { name: '選んだ行の操作' }).getByRole('button', { name: '処方箋を印刷する' })

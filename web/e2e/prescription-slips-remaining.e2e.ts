@@ -3,9 +3,9 @@
 //   PS-V20 は、8.1 の応答の印だけを差し替えて、本物のブラウザでの見え方を見る。
 // 版の番号の指定など、処方の保存・確定の口の細部には頼らない（support/prescriptionSlips.ts の saveAndFinalize）。
 // 架空の患者・保険だけを使う（保険者番号・公費の番号は架空の形式の値）。部品は support/prescriptionSlips.ts。
-import type { Locator, Page, Route } from '@playwright/test'
+import type { BrowserContext, Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
-import { forceIdleLock, loginByScreen } from './support/devApp.ts'
+import { loginByScreen } from './support/devApp.ts'
 import {
   afterPrint, apiOk, correct, expectSlipsScreen, issuePath, lines, logout, masters, measureSheets, nav, openPrintDialog, openSlips, papers, prepareVisit,
   prescribe, printArea, printed, printFromScreen, recordPrints, saveAndFinalize, selectInsuranceByApi, startCorrection, uniqueKana, unknownOutcome,
@@ -44,9 +44,16 @@ async function correctInsurance(page: Page, visit: Visit, target: Candidate, ins
 
 type Desk = { page: Page; close: () => Promise<void> }
 
+/** 作った別の席。試験の終わりに閉じる（開いたままだと、後の試験の間も自動の読み直しが続く）。 */
+const desks: BrowserContext[] = []
+test.afterEach(async () => {
+  for (const context of desks.splice(0)) await context.close()
+})
+
 /** 同じブラウザの別の枠に、別の職員の席を作る（画面の職員のログインは変えない）。 */
 async function desk(page: Page, userId: 'dev-doctor' | 'dev-clerk' | 'dev-admin'): Promise<Desk> {
   const context = await page.context().browser()!.newContext({ baseURL: process.env.ZERO_APP_URL, locale: 'ja-JP', timezoneId: 'Asia/Tokyo' })
+  desks.push(context)
   const other = await context.newPage()
   await other.goto('/')
   // 処方の訂正・取消は確定した医師だけができるので、医師は予備の利用者に振り分けない
@@ -583,8 +590,37 @@ test('PS-V6・HZ-560：受付一覧の「処方箋の対応：N件」は自動�
   await expect(tab.getByRole('row').filter({ hasText: visit.number })).toHaveCount(1)
   expect(await audited()).toBe(auditedBefore + 1)
 
+  // ここから後は人の操作をせず、時計だけを自動の読み直しの間隔（15秒）ずつ進める。
+  // 読み直しを人の操作と数える不具合があると、そのたびに無操作の時間が数え直され、ロックがかからない。
+  const idle = Number((await apiOk(tab, 'GET', '/api/auth/session')).idleTimeoutSeconds)
+  expect(idle).toBeGreaterThan(30)
+  let reread = 0
+  tab.on('response', (r) => {
+    if (new URL(r.url()).pathname === '/api/prescription-slips/attention/count') reread++
+  })
   await nav(tab).getByRole('button', { name: '受付一覧' }).click()
-  await forceIdleLock(tab)
+  await expect(heading).toBeVisible()
+  // 一覧の中身が出てから進める（読み終わる前は、次の自動の読み直しの予定がまだない）
+  await expect(tab.getByRole('row').filter({ hasText: visit.number })).toHaveCount(1)
+  const atLastOperation = reread
+  const lock = tab.getByRole('dialog', { name: '画面ロック' })
+  const steps = Math.ceil(idle / 15) + 2
+  for (let step = 1; step <= steps && !(await lock.isVisible()); step++) {
+    const seen = reread
+    await tab.clock.runFor(15_000)
+    // 読み直しの応答が画面に届くのを待ってから、次へ進める（ロックした後は読み直さなくてよい）。
+    // 次の予定は前の読みの応答の後に置かれるので、まだ読んでいなければ1秒ずつ足す
+    await expect
+      .poll(async () => {
+        if (reread > seen || (await lock.isVisible())) return true
+        await tab.clock.runFor(1_000)
+        return false
+      })
+      .toBe(true)
+    if (step === Math.floor(steps / 2)) await expect(lock).toHaveCount(0)
+  }
+  await expect(lock).toBeVisible()
+  expect(reread - atLastOperation).toBeGreaterThan(Math.floor(steps / 2))
 })
 
 test('PS-V20・HZ-561（前の日の受付は通し試験で作れないので、8.1 の応答の印と日付だけを差し替える）：1366×660 と 1366×768 で、初めて刷る注意とチェックが窓を開いた直後にスクロールせずに見え、チェックするまで刷れない', async ({ page }) => {
