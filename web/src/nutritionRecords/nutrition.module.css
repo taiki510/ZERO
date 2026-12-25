@@ -360,9 +360,10 @@
   padding: var(--zero-space-1) 0 0 var(--zero-space-4);
 }
 
-/* この受付の書きかけの並びの見出し */
+/* この受付の書きかけの並びの見出し。フォーカスの枠が、送る面の端で切れない分だけ離す */
 .listTitle {
-  margin: 0;
+  justify-self: start;
+  margin: var(--zero-space-1);
   font-size: var(--zero-font-size-heading-3);
 }
 

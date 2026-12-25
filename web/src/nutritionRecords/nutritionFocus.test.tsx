@@ -142,7 +142,7 @@ describe('動作確認 M1：押したボタンが消えても、フォーカス�
   })
 
   it.each([
-    ['書きかけの並び', linkablePath(p1), '書きかけの記録があるか確かめられませんでした。', oneDraft],
+    ['書きかけの有無', linkablePath(p1), '書きかけの記録があるか確かめられませんでした。', () => world({ requests: [req('甲', p1)] })],
     ['選んだ受付の記録', recordsPath('e-1'), '受付の記録を読み込めませんでした', () => world({ requests: [req('甲', p1)] })],
   ])('読めなかったときの［読み直す］（%s）：読めたら見出しへ移る', async (_name, path, failed, make) => {
     const w = make()
@@ -172,7 +172,7 @@ describe('動作確認 M2：［下書きを保存する］を押して、もう�
     ['別の画面で破棄（初版）', () => draftRecord('下書き', { requestId: '甲' }), otherTabDiscards, 'draft-discarded'],
     ['別の画面で確定（初版）', () => draftRecord('下書き', { requestId: '甲' }), otherTabFinalizes, 'draft-already-finalized'],
     ['別の画面で訂正をやめた（訂正の下書き）', () => correctingRecord('下書き', { requestId: '甲' }), otherTabDiscards, 'draft-discarded'],
-  ])('%s：フォーカスは知らせへ移り、保存・破棄・確定のどれも押せない。入力は写せるように残り、もう一度は送らない', async (_name, record, meanwhile, code) => {
+  ])('HZ-110（%s）フォーカスは知らせへ移り、保存・破棄・確定のどれも押せない。入力は写せるように残り、もう一度は送らない', async (_name, record, meanwhile, code) => {
     const w = world({ requests: [req('甲', p1)], records: [record()] })
     serve(w)
     await openByNav(p1)
