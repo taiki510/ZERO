@@ -11,6 +11,7 @@ import { fetchRecordHistory, noHistoryFilter, type HistoryNutritionRecord, type 
 import { unitLabels } from '../records/preinterview'
 import { Button, formatDateOf, Notice, StateLabel } from '../ui'
 import type { EncounterView } from './api'
+import { useRereadFocus } from './focusAfter'
 import styles from './nutrition.module.css'
 import { SoapList } from './RecordParts'
 import { dateTimeNear, dayNear, formText, minutesText, requestText, staffName } from './text'
@@ -71,19 +72,22 @@ function Failed({ failure, what, onReload }: { failure: Failure; what: string; o
 }
 
 function RequestSection({ id, reads }: { id: string; reads: RequestReads }) {
+  const [headingRef, afterReread] = useRereadFocus()
   const read = reads.of(id)
   if (read.kind !== 'ok')
     return (
       <>
-        <h2>依頼</h2>
-        {read.kind === 'loading' ? <p role="status">依頼を読み込んでいます…</p> : <Failed failure={read} what="依頼を読み込めませんでした" onReload={() => void reads.reload(id)} />}
+        <h2 ref={headingRef} tabIndex={-1}>
+          依頼
+        </h2>
+        {read.kind === 'loading' ? <p role="status">依頼を読み込んでいます…</p> : <Failed failure={read} what="依頼を読み込めませんでした" onReload={() => afterReread(reads.reload(id))} />}
       </>
     )
   const d = read.value
   const state = requestState({ cancelled: d.cancelled, accepted: d.acceptance !== null, acknowledged: d.acknowledgement !== null, ...recordStateOf(d.records) })
   return (
     <>
-      <h2>
+      <h2 ref={headingRef} tabIndex={-1}>
         依頼 <RequestStateMark state={state} />
         <span className={styles.sub}>
           {staffName(d.requestedBy)}　{dateTimeNear(d.finalizedAt, d.serverNow)} 確定
@@ -151,6 +155,7 @@ const labRows = (table: LabTable, now: string): ValueRow[] =>
 
 function Values({ patient, accessReason, onOpenLabResults }: { patient: PatientDetail; accessReason: string | null; onOpenLabResults: () => void }) {
   const id = patient.patientId
+  const [headingRef, afterReread] = useRereadFocus()
   const body = useRead(
     `body:${id}`,
     () => fetchRecordHistory(id, accessReason, { ...noHistoryFilter, recordType: 'preinterview' }),
@@ -161,14 +166,14 @@ function Values({ patient, accessReason, onOpenLabResults }: { patient: PatientD
   const rest = lab.read.kind === 'ok' ? lab.read.value.series.length - labItems : 0
   return (
     <>
-      <h2>
+      <h2 ref={headingRef} tabIndex={-1}>
         身長・体重と検査の値 <span className={styles.sub}>項目ごとに新しい順に3回</span>
       </h2>
       <p className={styles.sub}>基準範囲・検査会社の印は、この表に出していません。</p>
       {body.read.kind === 'loading' && <p role="status">身長・体重を読み込んでいます…</p>}
-      {body.read.kind !== 'loading' && body.read.kind !== 'ok' && <Failed failure={body.read} what="身長・体重を読み込めませんでした" onReload={() => void body.reload()} />}
+      {body.read.kind !== 'loading' && body.read.kind !== 'ok' && <Failed failure={body.read} what="身長・体重を読み込めませんでした" onReload={() => afterReread(body.reload())} />}
       {lab.read.kind === 'loading' && <p role="status">検査の値を読み込んでいます…</p>}
-      {lab.read.kind !== 'loading' && lab.read.kind !== 'ok' && <Failed failure={lab.read} what="検査の値を読み込めませんでした" onReload={() => void lab.reload()} />}
+      {lab.read.kind !== 'loading' && lab.read.kind !== 'ok' && <Failed failure={lab.read} what="検査の値を読み込めませんでした" onReload={() => afterReread(lab.reload())} />}
       {rows.length > 0 && (
         <table className={styles.values} aria-label="身長・体重と検査の値">
           <tbody>
@@ -219,6 +224,7 @@ function previousOf(rows: readonly HistoryNutritionRecord[], encounter: Encounte
 
 function Previous({ patient, accessReason, encounter, onOpenHistory }: { patient: PatientDetail; accessReason: string | null; encounter: EncounterView | null; onOpenHistory: () => void }) {
   const id = patient.patientId
+  const [headingRef, afterReread] = useRereadFocus()
   const { read, reload } = useRead(
     `previous:${id}`,
     () => fetchRecordHistory(id, accessReason, { ...noHistoryFilter, recordType: 'nutrition_guidance' }),
@@ -228,7 +234,7 @@ function Previous({ patient, accessReason, encounter, onOpenHistory }: { patient
   const last = read.kind === 'ok' ? previousOf(read.value.nutritionRecords, encounter) : null
   return (
     <>
-      <h2>
+      <h2 ref={headingRef} tabIndex={-1}>
         前回の栄養指導{' '}
         {last !== null && (
           <>
@@ -238,7 +244,7 @@ function Previous({ patient, accessReason, encounter, onOpenHistory }: { patient
         )}
       </h2>
       {read.kind === 'loading' && <p role="status">前回の栄養指導を読み込んでいます…</p>}
-      {read.kind !== 'loading' && read.kind !== 'ok' && <Failed failure={read} what="前回の栄養指導を読み込めませんでした" onReload={() => void reload()} />}
+      {read.kind !== 'loading' && read.kind !== 'ok' && <Failed failure={read} what="前回の栄養指導を読み込めませんでした" onReload={() => afterReread(reload())} />}
       {read.kind === 'ok' && last === null && <p>この受付より前の栄養指導の記録はありません。{read.value.truncated && '記録が多いため、古い記録は確かめていません。'}</p>}
       {last !== null && (
         <>

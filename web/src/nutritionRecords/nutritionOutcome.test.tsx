@@ -265,6 +265,38 @@ describe('左の「依頼」の段（15.2。HZ-532）', () => {
     for (const [i, t] of ['引き受けた依頼が1件', 'まだ引き受けていない依頼が1件', '依頼が1件、取消されています'].entries()) expect(warnings[i]).toContain(t)
     expect(within(main()).getByRole('button', { name: '栄養指導の一覧を開く' })).toBeTruthy()
   })
+
+  // 画面の確認 U9。jsdom は配置を計算しないので、見える所にあるかは通し試験（web/e2e/nutrition-records-narrow.e2e.ts）で測る
+  it('HZ-532「依頼なし」を選ぶと、帯に結び付けていない依頼の件数が続き、注意が見える所まで面を送る（フォーカスはラジオに残る）。1件もなければ「依頼なし」だけ', async () => {
+    const scrolled: Element[] = []
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this)
+    }
+    try {
+      const band = () => squash(button('栄養指導の記録を書き始める')!.parentElement!.textContent)
+      const without = () => within(main()).getByRole('radio', { name: '依頼なし' })
+      const waiting = req('待ち', p1, { acceptance: null })
+      const gone = req('消えた', p1, { cancellation: { cancelledAt: '2026-12-12T01:35:00Z', cancelledBy: doctor, cause: 'mixup' } })
+      serve(world({ encounters: [e1()], requests: [req('甲', p1), waiting, gone] }))
+      await openByNav(p1)
+      expect(scrolled).toEqual([])
+      without().focus()
+      fireEvent.click(without())
+      await settle()
+      expect(band()).toContain('依頼なし（引き受けた依頼1件・まだ引き受けていない依頼1件・取消された依頼1件）')
+      expect(scrolled).toHaveLength(1)
+      expect([...scrolled[0]!.querySelectorAll('[data-kind="warning"]')]).toHaveLength(3)
+      expect(document.activeElement).toBe(without())
+      cleanup()
+      serve(world({ encounters: [e1()] }))
+      await openByNav(p1)
+      fireEvent.click(without())
+      await settle()
+      expect(band()).toBe('依頼なし栄養指導の記録を書き始める')
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
+    }
+  })
 })
 
 describe('版の見分け（15.9。UI-4-2）と、欄の名前（15.5）', () => {

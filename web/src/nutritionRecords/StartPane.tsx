@@ -1,5 +1,6 @@
 // 栄養指導の記録を書き始める前（docs/specs/nutrition-records.md 15.4）：自分の書きかけの並びと、受付・依頼の選び。
 // 依頼の結び付けは後から変えられない（ADR-0053）ので、受付・依頼・患者を1つの画面に並べてから書き始める。
+import { useEffect, useRef } from 'react'
 import { WrittenText } from '../nutritionRequests/RequestParts'
 import { isEncounterStatus } from '../reception/api'
 import { formatServiceDate } from '../reception/format'
@@ -104,6 +105,12 @@ type StartProps = {
 export function StartPane(p: StartProps) {
   const now = p.link.serverNow
   const labels = useStatusLabels()
+  const withoutRef = useRef<HTMLDivElement>(null)
+  const without = p.request === null
+  // 「依頼なし」の注意は選んだ行の下に出る。依頼の目的が長いと画面の下に隠れるので、見える所まで面を送る（15.4 の2。フォーカスは選んだラジオに残す）
+  useEffect(() => {
+    if (without) withoutRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [without])
   const statusText = (s: string) => (isEncounterStatus(s) ? labels[s] : `不明な状態（${s}）`)
   const draftIn = (encounterId: string) => p.link.myOpenDrafts.find((d) => d.encounter.encounterId === encounterId)
   if (p.link.encounters.length === 0)
@@ -169,12 +176,12 @@ export function StartPane(p: StartProps) {
           {p.link.items.map((i) => (
             <RequestPick key={i.nutritionRequestId} item={i} on={p.request === i.nutritionRequestId} encounter={p.encounter} now={now} onPick={() => p.onRequest(i.nutritionRequestId)} onOpenDraft={p.onOpenDraft} />
           ))}
-          <div>
-            <label className={p.request === null ? `${styles.pick} ${styles.on}` : styles.pick}>
-              <input type="radio" name="nutrition-request" checked={p.request === null} onChange={() => p.onRequest(null)} />
+          <div ref={withoutRef}>
+            <label className={without ? `${styles.pick} ${styles.on}` : styles.pick}>
+              <input type="radio" name="nutrition-request" checked={without} onChange={() => p.onRequest(null)} />
               <b>依頼なし</b>
             </label>
-            {p.request === null && <WithoutRequest link={p.link} onOpenWorklist={p.onOpenWorklist} />}
+            {without && <WithoutRequest link={p.link} onOpenWorklist={p.onOpenWorklist} />}
           </div>
         </fieldset>
       </section>

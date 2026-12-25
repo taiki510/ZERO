@@ -1,10 +1,11 @@
 // #1126 の実装で足した通し試験：文の長さで幅や位置が崩れた3か所（書き始める前の帯、訂正の理由の欄、版の並びの「表示中」。docs/specs/nutrition-records.md 15.4・15.7・15.9）。
 // 受入テスト（nutrition-records-layout.e2e.ts の V-40〜V-45）は、この3か所を見ていなかった。架空の患者だけを使う。
 // 撮影集（scripts/dev-app.sh album --grep 狭くなった）では、3つの画面を撮る。
+// 2つめの試験は、画面の確認 U9（「依頼なし」の注意が、長い依頼の下に隠れる）の直しを守る。
 import { snap } from './support/album.ts'
 import { expect, test } from './support/test.ts'
 import {
-  acceptedRequest, button, card, correctedRecord, finalizedRecord, hiddenBecause, main, openByNav, openFromUnread, prepareLongPatient, readRecord, sameDay, short, soap, staffPage, startExamination, wordsSeen,
+  acceptedRequest, apiOk, button, card, correctedRecord, finalizedRecord, finalizeRequest, hiddenBecause, main, openByNav, openFromUnread, own, prepareLongPatient, readRecord, sameDay, short, soap, staffPage, startExamination, wordsSeen,
 } from './support/nutrition.ts'
 
 const sizes = [
@@ -109,4 +110,62 @@ test('狭くなった所の直し：書き始める前の帯は、依頼の目�
   }
   await snap(m, 'reading-versions')
   await doctor.close()
+})
+
+test('HZ-532 依頼の目的が1000字でも、「依頼なし」を選んだ直後に、引き受けた・まだ引き受けていない・取消された依頼の注意が3つとも画面の中に見え、帯に件数が出る。フォーカスは「依頼なし」に残り、続けて押しても別の操作に当たらない', async ({ browser, page }) => {
+  await sameDay(page, 120_000)
+  const clerk = await staffPage(browser, 'dev-clerk')
+  const doctor = await staffPage(browser, 'dev-doctor')
+  const dietitian = await staffPage(browser, 'dev-dietitian')
+  const d = dietitian.page
+  const m = doctor.page
+  const v = await prepareLongPatient(clerk.page)
+  await clerk.close()
+  await startExamination(m, v)
+  await acceptedRequest(m, d, v, { ...short('長い依頼'), purpose: '間食を減らす相談。'.repeat(120).slice(0, 1000) })
+  await finalizeRequest(m, v, short('待っている依頼'))
+  const gone = await finalizeRequest(m, v, short('取消した依頼'))
+  await apiOk(m, 'POST', `/api/nutrition-requests/${gone.id}/cancel`, { requestId: crypto.randomUUID(), ...own(v), expectedVersionId: gone.versionId, cause: 'other', reason: '架空の理由' })
+  await doctor.close()
+
+  await openByNav(d, v)
+  const start = button(d, '栄養指導の記録を書き始める')
+  const pick = main(d).getByRole('radio', { name: /^間食を減らす相談。/ })
+  const without = main(d).getByRole('radio', { name: /^依頼なし/ })
+  const notices = [
+    ['引き受けた依頼', 'この患者には、引き受けた依頼が 1件あります。その依頼の指導なら、依頼を選んでください。'],
+    ['まだ引き受けていない依頼', 'この患者には、まだ引き受けていない依頼が 1件あります。その依頼の指導なら、先に依頼を引き受けてください。'],
+    ['取消された依頼', 'この患者の依頼が 1件、取消されています。取消された依頼の内容で指導していないか確かめてください。'],
+  ] as const
+  for (const size of [{ width: 1366, height: 660 }, ...sizes]) {
+    const at = `${size.width}×${size.height}：`
+    await d.setViewportSize(size)
+    await pick.check()
+    // 人が「依頼なし」の行まで送って押す形にする：行が面のいちばん下に見えている所から押す（下に出る注意が、最も隠れやすい）
+    await without.evaluate((el) => el.closest('label')!.scrollIntoView({ block: 'end' }))
+    const box = (await without.boundingBox())!
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+    await d.mouse.click(point.x, point.y)
+    await expect(without).toBeChecked()
+    for (const [name, words] of notices) {
+      const notice = main(d).getByRole('status').filter({ hasText: words })
+      await expect(notice, `${at}「${name}」の注意`).toHaveCount(1)
+      await expect.poll(() => hiddenBecause(notice), { message: `${at}「${name}」の注意の全部が見えない`, timeout: 5_000 }).toBeNull()
+    }
+    expect.soft(await hiddenBecause(button(d, '栄養指導の一覧を開く')), `${at}［栄養指導の一覧を開く］の全部が見えない`).toBeNull()
+    expect.soft(await hiddenBecause(without), `${at}選んだ「依頼なし」が見えない`).toBeNull()
+    await expect(without, `${at}フォーカスが「依頼なし」から動いた`).toBeFocused()
+    // 帯は、面を送っても見えている。件数が「…」で切れない
+    const chosen = d.getByText('依頼なし（引き受けた依頼 1件・まだ引き受けていない依頼 1件・取消された依頼 1件）', { exact: true })
+    expect.soft(await hiddenBecause(chosen), `${at}帯の件数の全部が見えない`).toBeNull()
+    expect.soft(await chosen.evaluate((el) => el.scrollWidth - el.clientWidth), `${at}帯の件数が切れた幅`).toBeLessThanOrEqual(0)
+    expect.soft(await hiddenBecause(start), `${at}［栄養指導の記録を書き始める］の全部が見えない`).toBeNull()
+    // 2回押し：面が動いた後の同じ点を押しても、一覧へ移らず、書き始めない
+    await d.waitForTimeout(150)
+    await d.mouse.click(point.x, point.y)
+    await expect(start, `${at}続けて押すと、書き始める前の画面から移った`).toBeVisible()
+    await expect(without, `${at}続けて押すと、選びが変わった`).toBeChecked()
+    if (size.height === 660) await snap(d, 'start-without-request')
+  }
+  await dietitian.close()
 })

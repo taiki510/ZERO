@@ -4,8 +4,8 @@
 import { act, cleanup, configure, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
-  button, cannotPress, correctingRecord, deferred, draftRecord, draftRows, e1, field, fieldOrNull, finalizedRecord, json, linkablePath, main, openByNav, p1, page, problem, recordsJson, recordsPath, req, seen, serve, settle, squash, tab,
-  type, version, world, writes,
+  button, cannotPress, correctingRecord, deferred, doctor, draftRecord, draftRows, e1, field, fieldOrNull, finalizedRecord, json, linkablePath, main, nav, nvHeading, openByNav, p1, page, physician, press, problem, recordsJson, recordsPath, req,
+  requestJson, seen, serve, settle, show, squash, tab, type, version, versionJson, versionsJson, voidedNow, world, writes,
   type World,
 } from './testkit.test'
 
@@ -316,5 +316,135 @@ describe('保存の応答を待つ間に別の操作をしたとき：断られ�
     await settle()
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(focused()).toBe(to)
+  })
+})
+
+// PR #1160 の画面の確認 U8：記録を読む画面（NV）と、読めなかった段の［読み直す］。
+describe('U8：記録を読む画面で押すと消えるボタンの後も、フォーカスを body に落とさない（15.9・15.12。UI-7-6）', () => {
+  const reading = (): World =>
+    world({ me: doctor, requests: [req('甲', p1)], records: [finalizedRecord('直し', { requestId: '甲', versions: [version('直し', 1, '【直しの1】'), version('直し', 2, '【直しの2】')], readVersionIds: ['直し-v1'] })] })
+  async function openAsDoctor(w: World) {
+    serve(w)
+    show(physician)
+    await settle()
+    fireEvent.click(within(nav()).getByRole('button', { name: /^栄養指導の記録・未読/ }))
+    await settle()
+    fireEvent.click(within(main()).getAllByRole('row').find((r) => within(r).queryAllByRole('cell').length > 0)!)
+    await press('患者を開いて記録を読む')
+    await nvHeading(p1)
+    await settle()
+  }
+  const cardHeading = () => within(screen.getByRole('article', { name: '栄養指導の記録' })).getByRole('heading', { level: 2 })
+  const versionPath = (n: number) => `/api/records/直し/versions/直し-v${n}`
+
+  it.each([
+    ['［第1版を見る］', '第1版を見る', 1, '訂正済み（第2版に置き換え）第1版（前の版。今の版ではありません）'],
+    ['［第2版を見る］', '第2版を見る', 2, '訂正あり（未読）第2版'],
+    ['［今の版に戻る］', '今の版に戻る', 2, '訂正あり（未読）第2版'],
+  ])('HZ-104 %s：中身を待つ間から札の見出しにあり、見出しで、どの版に替わったかが分かる。中身が届いても動かない', async (_name, name, n, heading) => {
+    const w = reading()
+    await openAsDoctor(w)
+    if (n === 2) await pressByKey('第1版を見る')
+    const slow = deferred()
+    w.on = (c) => (c.path === versionPath(n) ? slow.promise : undefined)
+    await pressByKey(name)
+    await seen('記録の内容を読み込んでいます')
+    expect(document.activeElement).toBe(cardHeading())
+    expect(squash(cardHeading().textContent)).toBe(heading)
+    await slow.resolve(json(versionJson(w, w.records[0]!, w.records[0]!.versions[n - 1]!)))
+    await seen(`S欄【直しの${n}】`)
+    expect(document.activeElement).toBe(cardHeading())
+    expect(squash(cardHeading().textContent)).toBe(heading)
+  })
+
+  it('［内容を読み直す］：待つ間も、また読めなくても、読めた後も、札の見出しにある', async () => {
+    const w = reading()
+    let fails = true
+    w.on = (c) => (fails && c.path === versionPath(2) ? json({ status: 500 }, 500) : undefined)
+    await openAsDoctor(w)
+    await pressByKey('内容を読み直す')
+    expect(button('内容を読み直す')).not.toBeNull()
+    expect(document.activeElement).toBe(cardHeading())
+    fails = false
+    await pressByKey('内容を読み直す')
+    await seen('S欄【直しの2】')
+    expect(document.activeElement).toBe(cardHeading())
+  })
+
+  it.each([
+    ['そのまま待つ', false],
+    ['待つ間に［未読の一覧に戻る］へ移った', true],
+  ])('［記録を読み直す］（%s）：また読めなければボタンに残り、読めたら札の見出しへ移る。別の所へ移っていたら動かさない', async (_name, moves) => {
+    const w = reading()
+    w.on = (c) => (c.path === '/api/records/直し/versions' ? json({ status: 500 }, 500) : undefined)
+    await openAsDoctor(w)
+    await pressByKey('記録を読み直す')
+    expect(document.activeElement).toBe(button('記録を読み直す'))
+    const slow = deferred()
+    w.on = (c) => (c.path === '/api/records/直し/versions' ? slow.promise : undefined)
+    await pressByKey('記録を読み直す')
+    if (moves) act(() => button('未読の一覧に戻る')!.focus())
+    await slow.resolve(json(versionsJson(w, w.records[0]!)))
+    await seen('S欄【直しの2】')
+    expect(document.activeElement).toBe(moves ? button('未読の一覧に戻る') : cardHeading())
+  })
+
+  it('HZ-007［記録を読み直す］で別の患者の内容が届いた：中身を出さず、その知らせへ移る', async () => {
+    const w = reading()
+    w.on = (c) => (c.path === '/api/records/直し/versions' ? json({ status: 500 }, 500) : undefined)
+    await openAsDoctor(w)
+    w.on = (c) => (c.path === '/api/records/直し/versions' ? json({ ...versionsJson(w, w.records[0]!), patientId: 'p-2' }) : undefined)
+    await pressByKey('記録を読み直す')
+    await seen('開いている患者と違う内容が届きました。')
+    expect(document.activeElement).not.toBe(document.body)
+    expect(squash(document.activeElement!.textContent)).toContain('開いている患者と違う内容が届きました。')
+  })
+
+  it.each([
+    ['そのまま待つ', false],
+    ['待つ間に［未読の一覧に戻る］へ移った', true],
+  ])('［依頼を読み直す］（%s）：また読めなければボタンに残り、読めたら「あなたの依頼」の見出しへ移る。別の所へ移っていたら動かさない', async (_name, moves) => {
+    const w = reading()
+    const path = '/api/nutrition-requests/甲'
+    w.on = (c) => (c.path === path ? json({ status: 500 }, 500) : undefined)
+    await openAsDoctor(w)
+    await pressByKey('依頼を読み直す')
+    expect(document.activeElement).toBe(button('依頼を読み直す'))
+    const slow = deferred()
+    w.on = (c) => (c.path === path ? slow.promise : undefined)
+    await pressByKey('依頼を読み直す')
+    if (moves) act(() => button('未読の一覧に戻る')!.focus())
+    await slow.resolve(json(requestJson(w, w.requests[0]!)))
+    await seen('目的甲')
+    expect(document.activeElement).toBe(moves ? button('未読の一覧に戻る') : screen.getByRole('heading', { level: 2, name: /^あなたの依頼/ }))
+  })
+
+  it('［取消した内容を見る］は押しても消えないので、フォーカスはボタンに残る', async () => {
+    const w = reading()
+    w.records[0]!.voiding = voidedNow()
+    await openAsDoctor(w)
+    await pressByKey('取消した内容を見る')
+    await seen('S欄【直しの2】')
+    expect(document.activeElement).toBe(button('取消した内容を閉じる'))
+  })
+
+  it.each([
+    ['依頼', '依頼を読み込めませんでした', '/api/nutrition-requests/甲', /^依頼/],
+    ['身長・体重', '身長・体重を読み込めませんでした', '/api/record-history/p-1', /^身長・体重と検査の値/],
+    ['検査の値', '検査の値を読み込めませんでした', '/api/patients/p-1/lab-results', /^身長・体重と検査の値/],
+    ['前回の栄養指導', '前回の栄養指導を読み込めませんでした', '/api/record-history/p-1', /^前回の栄養指導/],
+  ])('同じ形：記録を書く画面の左の段の［読み直す］（%s）：読めたら、その段の見出しへ移る', async (_name, failed, path, heading) => {
+    const w = oneDraft()
+    let fails = true
+    w.on = (c) => (fails && c.path === path ? json({ status: 500 }, 500) : undefined)
+    serve(w)
+    await openByNav(p1)
+    await seen(failed)
+    fails = false
+    const left = within(screen.getByRole('region', { name: '参照' }))
+    const notice = left.getAllByRole('alert').find((n) => squash(n.textContent).includes(squash(failed)))!
+    await pressFocused(within(notice).getByRole('button', { name: '読み直す' }))
+    await waitFor(() => expect(page()).not.toContain(squash(failed)))
+    expect(document.activeElement).toBe(left.getByRole('heading', { name: heading }))
   })
 })

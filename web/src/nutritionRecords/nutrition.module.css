@@ -116,6 +116,11 @@
   font-size: var(--zero-font-size-heading-3);
 }
 
+/* 読み直した後にフォーカスを受ける見出し。面の端で枠が切れないよう、内側に描く */
+.ref > h2:focus-visible {
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
 .ref > h2:first-child {
   margin-top: 0;
   border-top: 0;

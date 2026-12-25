@@ -27,6 +27,8 @@ export type RecordReader = {
   /** ［読んだ］を出してよいか（依頼した医師・未読・今の版を全部読み込めた）。 */
   readonly canRead: boolean
   readonly canAcknowledge: boolean
+  /** 押すと消えるボタン（版の切り替え・読み直し）の結果が描かれるたびに増える。札が、行き場を失ったフォーカスを見出しへ移す（UI-7-6）。 */
+  readonly landing: number
   readonly show: (versionId: string) => void
   readonly hide: () => void
   readonly reload: () => void
@@ -44,6 +46,7 @@ export function useRecordReader(patientId: string, recordId: string, accessReaso
   const [message, setMessage] = useState<ReaderMessage | null>(null)
   const [sending, setSending] = useState(false)
   const [readAt, setReadAt] = useState<string | null>(null)
+  const [landing, setLanding] = useState(0)
   const alive = useRef(true)
   const round = useRef(0)
   const inFlight = useRef(false)
@@ -66,8 +69,8 @@ export function useRecordReader(patientId: string, recordId: string, accessReaso
     [env, recordId, accessReason, patientId],
   )
 
-  /** 版の並びを読み、取消していなければ今の版を出す。 */
-  const load = useCallback(async (): Promise<NutritionVersions | null> => {
+  /** 版の並びを読み、取消していなければ今の版を出す。pressed は、失敗の知らせの［記録を読み直す］から（読めると、そのボタンが消える）。 */
+  const load = useCallback(async (pressed = false): Promise<NutritionVersions | null> => {
     const mine = ++round.current
     const read = await readOnce(
       env,
@@ -77,6 +80,7 @@ export function useRecordReader(patientId: string, recordId: string, accessReaso
     if (!alive.current || mine !== round.current) return null
     setVersions(read)
     setShown(null)
+    if (pressed) setLanding((n) => n + 1)
     if (read.kind !== 'ok') return null
     const latest = latestVersion(read.value)
     if (latest !== undefined && read.value.voiding === null) await show(latest.versionId)
@@ -174,8 +178,10 @@ export function useRecordReader(patientId: string, recordId: string, accessReaso
     readAt,
     canRead,
     canAcknowledge,
+    landing,
     show: (versionId) => {
       setMessage(null)
+      setLanding((n) => n + 1)
       void show(versionId)
     },
     hide: () => {
@@ -184,7 +190,7 @@ export function useRecordReader(patientId: string, recordId: string, accessReaso
     },
     reload: () => {
       setMessage(null)
-      void load()
+      void load(true)
     },
     markRead,
     acknowledge,

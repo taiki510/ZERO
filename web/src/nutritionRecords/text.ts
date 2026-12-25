@@ -2,7 +2,7 @@
 import type { Problem, StaffRef } from '../patients/api'
 import { formatServiceDate } from '../reception/format'
 import { formatDate, formatDateOf, formatDateTime, formatTime } from '../ui'
-import type { EncounterView, FinalizedRecord, LinkableItem, LinkedRecords, RequestLink } from './api'
+import type { EncounterView, FinalizedRecord, Linkable, LinkableItem, LinkedRecords, RequestLink } from './api'
 
 export const staffName = (s: StaffRef | null): string => s?.displayName ?? '不明な職員'
 
@@ -31,6 +31,16 @@ export function dayNear(day: string, now: string): string {
 export function requestText(link: RequestLink | null, now: string): string {
   if (link === null) return '依頼なし'
   return `${staffName(link.requestedBy)}（${link.finalizedAt === null ? '確定の日時は不明' : `${dateTimeNear(link.finalizedAt, now)} 確定`}）`
+}
+
+/**
+ * 書き始める前の帯の「依頼なし」。結び付けていない依頼があれば、件数を続ける（15.4 の3）。
+ * 選んだ行の下の注意は、面を送ると見えなくなる。帯はいつも見えるので、書き始めるボタンの横でも気づける（HZ-532）。
+ */
+export function withoutRequestText(link: Linkable): string {
+  const counts = [['引き受けた依頼', link.items.length], ['まだ引き受けていない依頼', link.notAcceptedCount], ['取消された依頼', link.cancelledCount]] as const
+  const found = counts.filter(([, n]) => n > 0).map(([name, n]) => `${name} ${n}件`)
+  return found.length === 0 ? '依頼なし' : `依頼なし（${found.join('・')}）`
 }
 
 /** 受付の行（「本日 09:55 受付・糖尿病内科・担当 架空 一郎」）。本日でなければ日付で書く（15.7）。 */

@@ -2,6 +2,7 @@
 import { useEffect, useRef } from 'react'
 import { Button, formatDateTime, Notice, StateLabel } from '../ui'
 import type { NutritionVersions } from './api'
+import { focusLost } from './focusAfter'
 import styles from './nutrition.module.css'
 import { ReadStateLabel, RecordFacts, SoapList } from './RecordParts'
 import { staffName } from './text'
@@ -27,20 +28,30 @@ function RecordState({ record, readAt, versionNumber }: { record: NutritionVersi
 }
 
 /** 記録の札。取消した記録の中身は、［取消した内容を見る］で開くまで作らない。 */
-export function ReaderCard({ reader, headingRef }: { reader: RecordReader; headingRef?: React.Ref<HTMLHeadingElement> }) {
-  const { versions, shown } = reader
+export function ReaderCard({ reader }: { reader: RecordReader }) {
+  const { versions, shown, landing } = reader
+  const headingRef = useRef<HTMLHeadingElement>(null)
+  const failedRef = useRef<HTMLDivElement>(null)
+  // ［第N版を見る］［今の版に戻る］［内容を読み直す］［記録を読み直す］は、押すと消える。札の見出し（なければ失敗の知らせ）へ移す（15.12。UI-7-6）
+  useEffect(() => {
+    if (landing > 0 && focusLost()) (headingRef.current ?? failedRef.current)?.focus()
+  }, [landing])
   if (versions.kind === 'loading') return <p role="status">栄養指導の記録を読み込んでいます…</p>
   if (versions.kind !== 'ok')
     return (
-      <Notice kind="error">
-        {failureTextOf(versions, '栄養指導の記録を読み込めませんでした')} {versions.kind !== 'wrong' && <Button onClick={reader.reload}>記録を読み直す</Button>}
-      </Notice>
+      <div ref={failedRef} tabIndex={-1}>
+        <Notice kind="error">
+          {failureTextOf(versions, '栄養指導の記録を読み込めませんでした')} {versions.kind !== 'wrong' && <Button onClick={reader.reload}>記録を読み直す</Button>}
+        </Notice>
+      </div>
     )
   const record = versions.value
   const latest = latestVersion(record)
   const now = versions.at
   const content = shown?.read.kind === 'ok' ? shown.read.value : null
   const voiding = record.voiding
+  /** 出している版の番号。中身を待つ間も見出しに出し、フォーカスが移ったときに、どの版に替わったかが読み上げで分かるようにする。 */
+  const shownNumber = shown === null ? undefined : record.versions.find((v) => v.versionId === shown.versionId)?.versionNumber
   /** 出している前の版（今の版・取消した記録では undefined）。中身が届く前から、前の版として見せる。 */
   const old = voiding === null && shown !== null && !reader.showsLatest ? record.versions.find((v) => v.versionId === shown.versionId) : undefined
   return (
@@ -48,9 +59,9 @@ export function ReaderCard({ reader, headingRef }: { reader: RecordReader; headi
       <div className={styles.cardHead}>
         <h2 ref={headingRef} tabIndex={-1}>
           <RecordState record={record} readAt={reader.readAt} versionNumber={old?.versionNumber ?? null} />
-          {content !== null && (
+          {shownNumber !== undefined && (
             <span>
-              第{content.versionNumber}版{old !== undefined && '（前の版。今の版ではありません）'}
+              第{shownNumber}版{old !== undefined && '（前の版。今の版ではありません）'}
             </span>
           )}
         </h2>

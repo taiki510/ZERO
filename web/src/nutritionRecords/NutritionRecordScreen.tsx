@@ -20,7 +20,7 @@ import { RecordCards } from './RecordCards'
 import { RecordWindowDialog, type RecordWindow } from './RecordWindows'
 import { ReferencePane, type RequestsShown } from './ReferencePane'
 import { DraftRows, DraftsPane, StartPane } from './StartPane'
-import { afterRemovalText, deniedText, encounterText, isAfter, isToday, isUnclear, problemText, staffName } from './text'
+import { afterRemovalText, deniedText, encounterText, isAfter, isToday, isUnclear, problemText, staffName, withoutRequestText } from './text'
 import { useDraftEditor } from './useDraftEditor'
 import { failureTextOf, readOnce, useRequestReads, type Failure } from './useReads'
 
@@ -778,7 +778,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
         <div className={view.kind === 'start' ? `${styles.foot} ${styles.footStart}` : styles.foot}>
           {view.kind === 'start' && failure === null && link !== null && link.encounters.length > 0 && (
             <>
-              <span className={styles.chosen}>{chosenRequest === null ? '依頼なし' : item !== undefined && chosenRequest !== undefined ? `依頼：${staffName(item.requestedBy)}　${item.purpose}` : ''}</span>
+              <span className={styles.chosen}>{chosenRequest === null ? withoutRequestText(link) : item !== undefined && chosenRequest !== undefined ? `依頼：${staffName(item.requestedBy)}　${item.purpose}` : ''}</span>
               {cannotStart !== null && <span>{cannotStart}</span>}
               <Button variant="primary" busy={busy} disabled={cannotStart !== null} onClick={() => void start()}>
                 栄養指導の記録を書き始める

@@ -6,6 +6,7 @@ import { RequestStateMark, RequestTextList } from '../nutritionRequests/RequestP
 import { requestState } from '../nutritionRequests/text'
 import type { PatientDetail } from '../patients/api'
 import { Button, formatDateTime, Notice, PatientNumber, StateLabel, ZeroLook } from '../ui'
+import { useRereadFocus } from './focusAfter'
 import styles from './nutrition.module.css'
 import { ReaderActions, ReaderCard } from './ReaderCard'
 import { dateTimeNear, staffName } from './text'
@@ -21,6 +22,7 @@ export function NutritionReadScreen({ patient, recordId, accessReason, onBack, o
   const reads = useRequestReads(requestId === null ? [] : [requestId], patient.patientId, accessReason)
   const headingRef = useRef<HTMLHeadingElement>(null)
   useEffect(() => headingRef.current?.focus(), [])
+  const [requestRef, afterReread] = useRereadFocus()
   const request = requestId === null ? null : reads.of(requestId)
   const mine = record?.readState !== null
   return (
@@ -35,7 +37,7 @@ export function NutritionReadScreen({ patient, recordId, accessReason, onBack, o
         </div>
         <div className={styles.grid}>
           <section className={styles.ref} aria-label="依頼と版">
-            <h2>
+            <h2 ref={requestRef} tabIndex={-1}>
               {mine && requestId !== null ? 'あなたの依頼' : '依頼'}
               {request?.kind === 'ok' && (
                 <>
@@ -54,7 +56,7 @@ export function NutritionReadScreen({ patient, recordId, accessReason, onBack, o
             {request?.kind === 'ok' && <RequestTextList text={request.value} />}
             {request !== null && request.kind !== 'ok' && request.kind !== 'loading' && (
               <Notice kind="error">
-                {failureTextOf(request, '依頼を読み込めませんでした')} {request.kind !== 'wrong' && requestId !== null && <Button onClick={() => void reads.reload(requestId)}>依頼を読み直す</Button>}
+                {failureTextOf(request, '依頼を読み込めませんでした')} {request.kind !== 'wrong' && requestId !== null && <Button onClick={() => afterReread(reads.reload(requestId))}>依頼を読み直す</Button>}
               </Notice>
             )}
             {record !== null && (
