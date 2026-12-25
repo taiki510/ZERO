@@ -79,7 +79,7 @@ public sealed class Issue550PrintExportTests : Issue550PrintBase, IAsyncLifetime
         {
             var to = Path.Combine(copy, Path.GetRelativePath(folder, file));
             Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-            File.Copy(file, to);
+            System.IO.File.Copy(file, to);
         }
 
         return copy;
