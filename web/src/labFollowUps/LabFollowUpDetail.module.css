@@ -29,8 +29,8 @@
 
 .columns {
   display: grid;
-  /* 左右を同じ幅に：右が狭いと、押せない理由が3つとも2行に折れ、1366×660 で下に隠れる（V-11） */
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  /* 左を少し広く：知らせが4つ重なる医師の画面で、最後の知らせの見出しまで 1366×660 に入れる。これより右を狭くすると、押せない理由と書式が折れて下に隠れる（V-11） */
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
   gap: var(--zero-space-4);
   align-items: start;
 }
@@ -101,6 +101,19 @@
 
 .changed {
   font-weight: var(--zero-font-weight-bold);
+}
+
+/* 知らせの文と、その操作。操作は文の右に置き、入らなければ下に折り返す（知らせの高さを抑える。V-11） */
+.noticeRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+.noticeRow > :first-child {
+  flex: 1 1 calc(var(--zero-font-size-body) * 18);
+  min-width: 0;
 }
 
 /* 同じ検体かもしれない結果の取消の注意：事実・次の行動・操作を段に分ける */

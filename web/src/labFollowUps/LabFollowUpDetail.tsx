@@ -369,11 +369,9 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
 
   // 取り込めていない訂正を見たと記録する操作：その知らせの中に置く（13.6 の3）。記録しても「見たと記録済み」が残るので、窓は出さない
   const ackBlockedButton = !unlinked && canRespond && blocked !== null && !blocked.acknowledged && blocked.rejectionId !== null && (
-    <div>
-      <Button busy={blockedSender.busy} busyText="記録しています…" onClick={(e) => void ackBlockedNow(blocked.rejectionId!, e.currentTarget)}>
-        見たと記録する
-      </Button>
-    </div>
+    <Button busy={blockedSender.busy} busyText="記録しています…" onClick={(e) => void ackBlockedNow(blocked.rejectionId!, e.currentTarget)}>
+      見たと記録する
+    </Button>
   )
 
   return (
@@ -414,33 +412,47 @@ export function LabFollowUpDetail({ patient, session, followUpId, accessReason =
               )}
               {blocked?.identitySuspect === true && (
                 <div className={styles.strong}>
-                  <Notice kind="warning">検体の取り違えの疑いがあります。この結果を伝えないでください。医師に確かめてください。{closedText !== null && !open && closedText}{blocked.acknowledged && '（見たと記録済み）'}{ackBlockedButton}</Notice>
+                  <Notice kind="warning">
+                    <div className={styles.noticeRow}>
+                      <span>
+                        検体の取り違えの疑いがあります。この結果を伝えないでください。医師に確かめてください。{closedText !== null && !open && closedText}
+                        {blocked.acknowledged && '（見たと記録済み）'}
+                      </span>
+                      {ackBlockedButton}
+                    </div>
+                  </Notice>
                 </div>
               )}
               {f.specimenDoubt !== null && <DoubtNotice followUp={f} doubt={f.specimenDoubt} physician={canConfirm} rereading={reread === 'reading'} onReread={(pressed) => void rereadDoubt(pressed)} />}
               {awaitsPhysician(f.specimenDoubt) && reread === 'failed' && <Notice kind="error">最新の内容を読み込めませんでした。通信を確かめて、もう一度［読み直す］を押してください。</Notice>}
               {blocked !== null && !blocked.identitySuspect && (
                 <Notice kind="warning">
-                  {closedText !== null ? '伝えた後に、取り込めていない訂正が分かりました。' : '検査会社の訂正が届きましたが、取り込めていません。'}
-                  {f.correctionValuesWithheld ? '医師のメモのほかに、値を伝えないでください。' : '表の値は訂正の前の値です。'}
-                  {closedText !== null && !open && closedText}
-                  {blocked.acknowledged && '（見たと記録済み）'}
-                  {ackBlockedButton}
+                  <div className={styles.noticeRow}>
+                    <span>
+                      {closedText !== null ? '伝えた後に、取り込めていない訂正が分かりました。' : '検査会社の訂正が届きましたが、取り込めていません。'}
+                      {f.correctionValuesWithheld ? '医師のメモのほかに、値を伝えないでください。' : '表の値は訂正の前の値です。'}
+                      {closedText !== null && !open && closedText}
+                      {blocked.acknowledged && '（見たと記録済み）'}
+                    </span>
+                    {ackBlockedButton}
+                  </div>
                 </Notice>
               )}
               {f.correctionMark !== null && (
                 <Notice kind="warning">
-                  {closedText !== null && !open ? '伝えた後に、結果が訂正されました。' : ''}
-                  結果が訂正されました（{formatDateTime(f.correctionMark.importedAt)}。変わった項目：{f.correctionMark.changedItemNames.join('・')}）。
-                  {f.correctionValuesWithheld
-                    ? '訂正後の値は、医事職員の画面には出ません。看護師か医師に、訂正後の値を見たと記録するよう頼んでください。'
-                    : '訂正の前の値を伝えていないか確かめてください。'}
-                  {closedText !== null && !open && closedText}
-                  {canRespond && !f.correctionValuesWithheld && !unlinked && (
-                    <div>
+                  <div className={styles.noticeRow}>
+                    <span>
+                      {closedText !== null && !open ? '伝えた後に、結果が訂正されました。' : ''}
+                      結果が訂正されました（{formatDateTime(f.correctionMark.importedAt)}。変わった項目：{f.correctionMark.changedItemNames.join('・')}）。
+                      {f.correctionValuesWithheld
+                        ? '訂正後の値は、医事職員の画面には出ません。看護師か医師に、訂正後の値を見たと記録するよう頼んでください。'
+                        : '訂正の前の値を伝えていないか確かめてください。'}
+                      {closedText !== null && !open && closedText}
+                    </span>
+                    {canRespond && !f.correctionValuesWithheld && !unlinked && (
                       <Button onClick={(e) => openDialog({ kind: 'correction' }, e.currentTarget)}>訂正後の値を見たと記録する</Button>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </Notice>
               )}
               {f.correctionMark && f.correctionValuesWithheld && <p>医師が指示を取り下げて、指示し直すこともあります。</p>}

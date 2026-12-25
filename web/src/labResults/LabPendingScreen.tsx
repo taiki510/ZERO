@@ -642,7 +642,8 @@ function UnlinkAckDialog({ notice, busy, onCancel, onSend }: { notice: UnlinkNot
   // 記録で何が変わるかを読めていなければ、記録させない（担当の止めを外す記録だと知らせないまま、記録させない）
   const readable = notice.remaining.every((x) => x.concernsMe !== null && x.toldPatient !== null)
   return (
-    <Dialog title="結び付けの取消の知らせを確かめたと記録する" onCancel={busy ? undefined : onCancel} initialFocus={cancelRef}>
+    // 広い形：記録すると何が変わるかの文（スクロールしない所）が最も長く、失敗の知らせも出たとき、720px では 1366×660 で2つのボタンがはみ出す（LI-V22。#1169）
+    <Dialog title="結び付けの取消の知らせを確かめたと記録する" onCancel={busy ? undefined : onCancel} initialFocus={cancelRef} wide>
       <DialogPatient
         name={notice.name}
         nameKana={notice.nameKana}
