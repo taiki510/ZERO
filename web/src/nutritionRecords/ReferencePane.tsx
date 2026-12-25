@@ -20,11 +20,19 @@ import { failureTextOf, useRead, type Failure, type RequestReads } from './useRe
 const labItems = 5
 const pointsShown = 3
 
+/**
+ * 左の「依頼」の段に出すもの。空の並びは「依頼なし」（選んだか、出している記録がどれも依頼なし）だけに使う。依頼があるのに「依頼なし」と読ませない（HZ-532）。
+ * - unpicked：書き始める前で、まだ選んでいない
+ * - waiting：記録を読んでいる・読めていない
+ * - none-live：取消していない記録がない（取消した記録は、どれも依頼なし）
+ */
+export type RequestsShown = readonly string[] | 'unpicked' | 'waiting' | 'none-live'
+const instead = { unpicked: '依頼を選ぶと、ここに出ます。', waiting: '記録を読み込むと、ここに出ます。', 'none-live': '取消していない記録がないため、依頼を出していません。' } as const
+
 type Props = {
   patient: PatientDetail
   accessReason: string | null
-  /** 出す依頼。'unpicked' は、書き始める前でまだ選んでいないとき。空の並びは「依頼なし」。 */
-  requests: readonly string[] | 'unpicked'
+  requests: RequestsShown
   reads: RequestReads
   /** 今の受付（前回は、これより前の記録）。決まっていなければ null。 */
   encounter: EncounterView | null
@@ -35,10 +43,10 @@ type Props = {
 export function ReferencePane({ patient, accessReason, requests, reads, encounter, onOpenLabResults, onOpenHistory }: Props) {
   return (
     <section className={styles.ref} aria-label="参照">
-      {requests === 'unpicked' ? (
+      {typeof requests === 'string' ? (
         <>
           <h2>依頼</h2>
-          <p className={styles.sub}>依頼を選ぶと、ここに出ます。</p>
+          <p className={styles.sub}>{instead[requests]}</p>
         </>
       ) : requests.length === 0 ? (
         <>

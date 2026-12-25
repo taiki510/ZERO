@@ -2,12 +2,13 @@
 // 結果が分からないときは「していない」と言い切らず、同じ要求（同じ本文・同じ requestId）で確かめ直し、記録を読み直した状態で決める。
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ForbiddenError, type ApiResult, type PatientDetail, type Problem } from '../patients/api'
+import { ForbiddenError, type ApiResult, type PatientDetail } from '../patients/api'
 import { formatBirth, sexLabels } from '../patients/format'
 import type { NutritionRequestDetail } from '../nutritionRequests/api'
 import { WrittenText } from '../nutritionRequests/RequestParts'
 import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDateTime, formatTime, Mark, Notice, PatientNumber, TextArea, ZeroLook } from '../ui'
 import { discardDraft, finalizeRecord, voidRecord, type EncounterView, type FinalizedRecord, type RequestLink } from './api'
+import type { Outcome } from './conclusion'
 import { fieldLabels, isDirty, isStartTime, letterNames, letters, type Editing } from './draftEdit'
 import styles from './nutrition.module.css'
 import { SoapList } from './RecordParts'
@@ -19,9 +20,6 @@ export type RecordWindow =
   | { readonly kind: 'void'; readonly record: FinalizedRecord }
   | { readonly kind: 'discard'; readonly editing: Editing }
 
-/** 送った結果。refused は断り（はじめての送信で、理由が分かるもの）。denied は権限なし。 */
-export type Outcome = { readonly kind: 'done'; readonly at: string } | { readonly kind: 'refused'; readonly problem: Problem } | { readonly kind: 'denied' }
-
 type Props = {
   window: RecordWindow
   patient: PatientDetail
@@ -30,8 +28,8 @@ type Props = {
   now: string
   onCancel: () => void
   onOutcome: (o: Outcome) => void
-  /** 結果が分からない後の確かめ：記録を読み直して状態で決める。読めなければ false（窓は開いたまま）。at は送り直しの応答の時刻。 */
-  onCheck: (at: string | null) => Promise<boolean>
+  /** 結果が分からない後の確かめ：記録を読み直して状態で決める。読めなければ false（窓は開いたまま）。outcome は送り直しの結果（分からなければ null）。 */
+  onCheck: (outcome: Outcome | null) => Promise<boolean>
   onFailure: (error: unknown) => void
 }
 
@@ -79,23 +77,20 @@ export function RecordWindowDialog({ window: w, patient, encounter, request, now
     inFlight.current = true
     setSending(true)
     setCheckFailed(false)
-    let at: string | null = null
     let outcome: Outcome | null = null
     try {
       const r = await send()
-      if (r.ok) {
-        at = r.value.at
-        outcome = { kind: 'done', at }
-      } else if (!isUnclear(r.problem)) outcome = { kind: 'refused', problem: r.problem }
+      if (r.ok) outcome = { kind: 'done', at: r.value.at }
+      else if (!isUnclear(r.problem)) outcome = { kind: 'refused', problem: r.problem }
     } catch (e) {
       if (!alive.current) return
       onFailure(e)
       if (e instanceof ForbiddenError) outcome = { kind: 'denied' }
     }
     if (!alive.current) return
-    // 一度でも結果が分からなくなった後は、断り（400・403・404・409）でも「していない」と決めず、記録を読み直した状態で決める
+    // 一度でも結果が分からなくなった後は、断り（400・403・404・409）でも「していない」と決めず、断りの符号と、記録を読み直した状態で決める
     if (phase === 'unclear') {
-      const settled = await onCheck(at)
+      const settled = await onCheck(outcome)
       if (!alive.current) return
       if (!settled) setCheckFailed(true)
     } else if (outcome !== null) onOutcome(outcome)

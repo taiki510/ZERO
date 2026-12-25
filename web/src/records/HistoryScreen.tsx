@@ -17,6 +17,7 @@ import { cancelCauseText, destinationLabels, groupBySpecimen, timingText } from 
 import { formatServiceDate } from '../reception/format'
 import { RequestTextList } from '../nutritionRequests/RequestParts'
 import { causeText } from '../nutritionRequests/text'
+import { fieldLabels } from '../nutritionRecords/draftEdit'
 import { formText, isUnread, minutesText, readStateText, requestText } from '../nutritionRecords/text'
 import { SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
 import { AddendaSection } from './AddendaParts'
@@ -657,7 +658,7 @@ function NutritionRecordItem({ row, patient, accessReason, links }: { row: Histo
       <p>
         時間 {minutesText(row.guidanceMinutes)}　{formText(row.guidanceForm)}　{row.request === null ? '依頼なし' : `依頼：${requestText(row.request, now)}`}
       </p>
-      {row.voiding !== null ? <VoidedContent voiding={row.voiding} soap={row} /> : <SoapView soap={row} />}
+      {row.voiding !== null ? <VoidedContent voiding={row.voiding} soap={row} labels={fieldLabels} /> : <SoapView soap={row} labels={fieldLabels} />}
       <div className={styles.abandon}>
         {!draft && links?.onRead !== undefined && <Button onClick={() => links.onRead?.(row.recordId)}>開いて読む</Button>}
         {links?.onWrite !== undefined && links.onWrite.myName === staffName(row.author) && (

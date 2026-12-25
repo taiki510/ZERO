@@ -50,9 +50,11 @@ export function DraftPane({ editor, editing: e, now, patient, paused, saves, onD
           {template.status}
         </p>
         {e.ended !== null && (
-          <Notice kind="error">
-            {e.ended} <Button onClick={onDrop}>入力を捨てて読み直す</Button>
-          </Notice>
+          <div tabIndex={-1} data-focus="ended">
+            <Notice kind="error">
+              {e.ended} <Button onClick={onDrop}>入力を捨てて読み直す</Button>
+            </Notice>
+          </div>
         )}
         {e.failure !== null && e.ended === null && <Notice kind="error">{e.failure}</Notice>}
         {e.conflict !== null && <Conflict editor={editor} editing={e} now={now} onSettle={template.clear} />}

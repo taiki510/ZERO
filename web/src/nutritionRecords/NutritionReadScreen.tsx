@@ -77,7 +77,7 @@ export function NutritionReadScreen({ patient, recordId, accessReason, onBack, o
   )
 }
 
-/** 版の並び（新しい順）。「読んだ」か「未読」は、依頼した医師にだけ出す。 */
+/** 版の並び（新しい順）。「読んだ」か「未読」は、依頼した医師にだけ出す。取消した記録では、読むよう促さないので「未読」を出さない。 */
 function VersionRows({ reader }: { reader: RecordReader }) {
   if (reader.versions.kind !== 'ok') return null
   const record = reader.versions.value
@@ -91,7 +91,7 @@ function VersionRows({ reader }: { reader: RecordReader }) {
             <span className={styles.line}>
               <b>第{v.versionNumber}版</b>
               <span>{formatDateTime(v.finalizedAt)} 確定</span>
-              {record.readState !== null && record.readState !== 'voided' && (record.readVersionIds.includes(v.versionId) ? <StateLabel kind="acknowledged">読んだ</StateLabel> : <span>読んだ記録なし</span>)}
+              {record.readState !== null && record.readState !== 'voided' && (record.readVersionIds.includes(v.versionId) ? <StateLabel kind="acknowledged">読んだ</StateLabel> : record.voiding === null && <span>未読</span>)}
               {v.correctionReason !== null && <span>訂正の理由：{v.correctionReason}</span>}
             </span>
             {showing ? <span className={styles.showing}>表示中</span> : record.voiding === null && <Button onClick={() => reader.show(v.versionId)}>第{v.versionNumber}版を見る</Button>}

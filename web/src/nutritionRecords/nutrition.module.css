@@ -29,6 +29,23 @@
   border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
 }
 
+/* 書き始める前の帯：依頼の目的（1000字まで）は1行で切り、理由とボタンは縮めずに右端に置く。全文は左の面と依頼の行にある（15.4 の3） */
+.footStart {
+  flex-wrap: nowrap;
+}
+
+.footStart > * {
+  flex: none;
+}
+
+.footStart > .chosen {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* 保存の状態の文は、最も長い文（保存していない入力があります）の幅を取っておく。文が変わっても、右のボタンを動かさない（V-41） */
 .saveState {
   min-width: 14.5em;
@@ -235,7 +252,9 @@
   min-width: 0;
 }
 
-.voided {
+/* 取消した記録と、訂正された後に開いた前の版（どちらも今の内容ではない。UI-4-2） */
+.voided,
+.superseded {
   background: var(--zero-color-voided-subtle);
 }
 
@@ -332,6 +351,13 @@
   align-items: center;
   gap: var(--zero-space-1) var(--zero-space-2);
   padding: var(--zero-space-1) var(--zero-space-4);
+}
+
+/* 「依頼なし」を選んだときの注意。選びの行の下に、1つずつ縦に並べる */
+.underNotices {
+  display: grid;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-1) 0 0 var(--zero-space-4);
 }
 
 .rows {

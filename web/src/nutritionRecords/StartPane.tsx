@@ -218,15 +218,15 @@ function RequestPick({ item, on, encounter, now, onPick, onOpenDraft }: { item: 
 /** 「依頼なし」を選んだときだけの知らせ（15.4 の2）。止めない（依頼のない指導は REQ-306 の1 で認めている）。 */
 function WithoutRequest({ link, onOpenWorklist }: { link: Linkable; onOpenWorklist: () => void }) {
   return (
-    <div className={styles.under}>
-      {link.items.length > 0 && <p>この患者には、引き受けた依頼が {link.items.length}件あります。その依頼の指導なら、依頼を選んでください。</p>}
+    <div className={styles.underNotices}>
+      {link.items.length > 0 && <Notice kind="warning">この患者には、引き受けた依頼が {link.items.length}件あります。その依頼の指導なら、依頼を選んでください。</Notice>}
       {link.notAcceptedCount > 0 && (
-        <p>
-          この患者には、まだ引き受けていない依頼が {link.notAcceptedCount}件あります。その依頼の指導なら、先に依頼を引き受けてください。
+        <Notice kind="warning">
+          この患者には、まだ引き受けていない依頼が {link.notAcceptedCount}件あります。その依頼の指導なら、先に依頼を引き受けてください。{' '}
           <Button onClick={onOpenWorklist}>栄養指導の一覧を開く</Button>
-        </p>
+        </Notice>
       )}
-      {link.cancelledCount > 0 && <p>この患者の依頼が {link.cancelledCount}件、取消されています。取消された依頼の内容で指導していないか確かめてください。</p>}
+      {link.cancelledCount > 0 && <Notice kind="warning">この患者の依頼が {link.cancelledCount}件、取消されています。取消された依頼の内容で指導していないか確かめてください。</Notice>}
     </div>
   )
 }

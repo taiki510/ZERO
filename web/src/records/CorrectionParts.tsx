@@ -7,6 +7,7 @@ import { ForbiddenError, staffName, type AccessReason, type PatientDetail } from
 import { useFailureText } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
 import { ReasonDialog } from '../patients/ReasonDialog'
+import { fieldLabels as nutritionFieldLabels } from '../nutritionRecords/draftEdit'
 import { formText, minutesText, readStateText, requestText } from '../nutritionRecords/text'
 import { Button, Dialog, Notice } from '../ui'
 import { formatDateTime } from './historyFormat'
@@ -22,6 +23,7 @@ import {
   type RecordVersions,
   type RewriteSource,
   type Soap,
+  type SoapField,
   type VersionContent,
   type VersionRow,
   type Voiding,
@@ -32,13 +34,13 @@ export function ReasonHint({ value }: { value: string }) {
   return left < reasonMaxLength * 0.1 ? <p className="field-hint">あと {left} 文字</p> : null
 }
 
-/** 4欄を読むだけで出す。quotations は O の文の後に並べる引用（record-quotations.md 14.2）。 */
-export function SoapView({ soap, quotations }: { soap: Soap; quotations?: ReactNode }) {
+/** 4欄を読むだけで出す。欄の名前は記録の種類で違う（栄養指導の記録は soapLabelsOf('nutrition_guidance')。nutrition-records.md 15.5）。quotations は O の文の後に並べる引用（record-quotations.md 14.2）。 */
+export function SoapView({ soap, quotations, labels = soapLabels }: { soap: Soap; quotations?: ReactNode; labels?: Readonly<Record<SoapField, string>> }) {
   return (
     <>
       {soapFields.map((f) => (
         <div key={f}>
-          <h5>{soapLabels[f]}</h5>
+          <h5>{labels[f]}</h5>
           <p className="soap-text">{soap[f] === '' ? '（空）' : soap[f]}</p>
           {f === 'objective' && quotations}
         </div>
@@ -51,7 +53,7 @@ export function SoapView({ soap, quotations }: { soap: Soap; quotations?: ReactN
  * 取消した記録の4欄（RC-5）。既定で畳み、［取消した内容を開く］で開く。開いた状態は覚えない（画面を開き直すと畳む）。
  * 開いた中身の上に帯を出し、背景を灰系にする（打ち消し線は使わない）。
  */
-export function VoidedContent({ voiding, soap, quotations }: { voiding: Voiding; soap: Soap; quotations?: ReactNode }) {
+export function VoidedContent({ voiding, soap, quotations, labels }: { voiding: Voiding; soap: Soap; quotations?: ReactNode; labels?: Readonly<Record<SoapField, string>> }) {
   const [open, setOpen] = useState(false)
   return (
     <div className="voided-record">
@@ -61,7 +63,7 @@ export function VoidedContent({ voiding, soap, quotations }: { voiding: Voiding;
       {open && (
         <div className="voided-content">
           <p className="voided-band">{voidingBand(voiding)}</p>
-          <SoapView soap={soap} quotations={quotations} />
+          <SoapView soap={soap} quotations={quotations} labels={labels} />
         </div>
       )}
     </div>
@@ -227,6 +229,7 @@ export function VersionsPanel({
                   </p>
                   <SoapView
                     soap={opened.content}
+                    labels={state.data.nutrition === null ? undefined : nutritionFieldLabels}
                     quotations={<FinalizedQuotations quotations={opened.content.quotations} place={place} patient={patient} accessReason={state.reason} onOpenLabReport={onOpenLabReport} advice={quotationAdvice} />}
                   />
                 </>

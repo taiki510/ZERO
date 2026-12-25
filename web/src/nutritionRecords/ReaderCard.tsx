@@ -8,9 +8,11 @@ import { staffName } from './text'
 import { failureTextOf } from './useReads'
 import { latestVersion, type RecordReader } from './useRecordReader'
 
-/** 記録の状態の札：依頼した医師には読みの状態、ほかの職員には記録の状態だけ。 */
-function RecordState({ record, readAt }: { record: NutritionVersions; readAt: string | null }) {
+/** 記録の状態の札：依頼した医師には読みの状態、ほかの職員には記録の状態だけ。versionNumber は、前の版を出しているときのその版。 */
+function RecordState({ record, readAt, versionNumber }: { record: NutritionVersions; readAt: string | null; versionNumber: number | null }) {
   const latest = latestVersion(record)
+  // 前の版を出している間は、今の版の状態（訂正あり（未読）など）を付けない。訂正された後の内容と読ませない（UI-4-2）
+  if (versionNumber !== null) return <StateLabel kind="superseded">{`訂正済み（第${versionNumber + 1}版に置き換え）`}</StateLabel>
   if (record.readState !== null) {
     return (
       <>
@@ -39,14 +41,16 @@ export function ReaderCard({ reader, headingRef }: { reader: RecordReader; headi
   const now = versions.at
   const content = shown?.read.kind === 'ok' ? shown.read.value : null
   const voiding = record.voiding
+  /** 出している前の版（今の版・取消した記録では undefined）。中身が届く前から、前の版として見せる。 */
+  const old = voiding === null && shown !== null && !reader.showsLatest ? record.versions.find((v) => v.versionId === shown.versionId) : undefined
   return (
-    <article className={voiding === null ? styles.card : `${styles.card} ${styles.voided}`} aria-label="栄養指導の記録" data-record-id={record.recordId}>
+    <article className={voiding !== null ? `${styles.card} ${styles.voided}` : old !== undefined ? `${styles.card} ${styles.superseded}` : styles.card} aria-label="栄養指導の記録" data-record-id={record.recordId}>
       <div className={styles.cardHead}>
         <h2 ref={headingRef} tabIndex={-1}>
-          <RecordState record={record} readAt={reader.readAt} />
+          <RecordState record={record} readAt={reader.readAt} versionNumber={old?.versionNumber ?? null} />
           {content !== null && (
             <span>
-              第{content.versionNumber}版{voiding === null && !reader.showsLatest && '（前の版。今の版ではありません）'}
+              第{content.versionNumber}版{old !== undefined && '（前の版。今の版ではありません）'}
             </span>
           )}
         </h2>
