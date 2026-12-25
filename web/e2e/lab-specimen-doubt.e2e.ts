@@ -31,7 +31,7 @@ const REASON = '架空：送り直しの前の検体と連絡'
 /** 担当の種類（医事職員）。開発の種には看護師と医師の種類しかないので、前の実行が作ったものがなければ管理者で1つ作る。 */
 async function ensureClerkKind(admin: Page): Promise<void> {
   const r = await api(admin, 'POST', '/api/admin/lab-followup-kinds', { requestId: crypto.randomUUID(), code: 'e2e_clerk_letter', name: '手紙で連絡（試験）', handling: 'contact', assigneeRole: 'clerk', active: true, displayOrder: 90 })
-  if (r.status === 409) expect(r.json.type).toBe('lab-followup-kind-code-taken')
+  if (r.status === 409) expect(r.json.type).toBe('urn:zero:problem:lab-followup-kind-code-taken')
   else expect(r.status, '医事職員の種類の登録').toBeLessThan(400)
 }
 
