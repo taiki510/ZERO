@@ -46,8 +46,11 @@ export function FollowUpLines({ items, explainHere, onInstruct, onExplain, ref }
       )}
       {sorted.slice(0, shownMax).map((f) => (
         <p key={f.followUpId} className={styles.line}>
-          <b>対応：</b>
-          <span>{f.name}</span>
+          {/* 種類の前に間を空けない：診察画面の参照の幅で、状態の印まで1行に入れる（V-12。#1169） */}
+          <span>
+            <b>対応：</b>
+            <span>{f.name}</span>
+          </span>
           <StateLabel kind={followUpStateKind(f.state)}>{followUpStateText(f.state, f.linkUnlinked)}</StateLabel>
           {f.specimenDoubt !== null && <Mark kind="caution">{doubtMark(f.specimenDoubt)}</Mark>}
           {/* メモは500字まで入る。長いメモがボタンを画面の外へ押し出さないよう、ボタンはメモの前に置く（V-12） */}

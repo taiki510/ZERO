@@ -92,7 +92,7 @@ export function DoubtNotice({ followUp: f, doubt, physician, rereading, onReread
         {/* 読み込み中も押せなくしない（押したボタンからフォーカスが落ちる。後から頼んだ読みだけが当たる） */}
         <div className={styles.doubtActs}>
           <span className={styles.row}>
-            <Button onClick={(e) => onReread(e.currentTarget)}>読み直す</Button>
+            <Button variant="quiet" onClick={(e) => onReread(e.currentTarget)}>読み直す</Button>
             {rereading && '読み込んでいます…'}
           </span>
           {/* 知らせが出るのは、この結果に関わった医師だけ。ほかの医師が行き止まりにならない道（頼む・指示し直す）を、開いて読む形で置く */}
