@@ -78,6 +78,15 @@ public sealed class Issue558MetricsRulesTests
         Assert.Equal(new DayStats(4, 1.5m, 3), DayStats.Of([3, 0, 1, 2]));
     }
 
+    [Fact]
+    public void MT5_作る前の日時の連絡は0日()
+    {
+        var task = Task(Jst(2026, 11, 5), closed: Jst(2026, 11, 8), status: CareTaskStatus.Done, outcome: TaskOutcome.Other,
+            attempted: Jst(2026, 11, 3), recorded: Jst(2026, 11, 5));
+        var summary = MetricsRules.Summarize(Visit, [task], [], November);
+        Assert.Equal(new DayStats(1, 0, 0), summary.DaysToFirstContact);
+    }
+
     private static MetricsRun Run(DateTimeOffset at, int? overdue = null, int? since = 42, int? lab = null, bool completed = true,
         params ConditionKind[] unreadable) =>
         new(at, MetricsPeriod.JapanDate(at), completed, new ConditionValues(overdue, since, lab, null, null, null, ["AMB"], []), unreadable, 0, 0);

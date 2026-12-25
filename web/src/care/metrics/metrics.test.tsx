@@ -227,7 +227,9 @@ describe('REQ-811 いまの数の知らせ（14.4、V-55、HZ-254）', () => {
     expect(nowNotice(now('source_failed', old, old, old))).toBe(
       '最後の抽出（2026/12/01 08:55）は連携元を読めませんでした。「閉じた後も残っている患者」と「台帳の要確認」は、前の抽出の数です。その抽出の後に条件に当たった患者は、「開いている作業」にも入っていません。',
     )
-    expect(nowNotice(now('no_condition', old, old, old))).toContain('条件を1つも使っていません')
+    expect(nowNotice(now('no_condition', old, old, old))).toBe(
+      '最後の抽出（2026/12/01 08:55）は条件を1つも使っていません。「閉じた後も残っている患者」と「台帳の要確認」は、前の抽出の数です。その抽出の後に条件に当たった患者は、「開いている作業」にも入っていません。',
+    )
   })
 
   it('HZ-254：片方の種類だけ古ければ、その種類の名前で出す', () => {
@@ -357,5 +359,201 @@ describe('REQ-811 画面K9・K10（14.3〜14.7）', () => {
     fireEvent.click(screen.getByRole('button', { name: '数え直す' }))
     await screen.findByText('数え直せませんでした。下は 2026/12/01 09:00 に数えた数です。')
     expect(within(periodPane()).getAllByRole('table').length).toBeGreaterThan(0)
+  })
+})
+
+const button = (name: RegExp | string) => screen.getByRole('button', { name })
+const focused = () => document.activeElement
+/** キーボードの職員と同じく、押したボタンにフォーカスがある状態から押す。 */
+const press = (el: HTMLElement) => {
+  el.focus()
+  fireEvent.click(el)
+}
+
+/** 担当なし・担当ごと・閉じた後も・要確認が揃った「いまの数」。 */
+const nowNumbers = (): Metrics['now'] => ({
+  lastRun: { runAt: T('12-01', '08:55'), result: 'no_condition' },
+  tasks: [
+    { kind: VISIT, open: 6, unassigned: 3, stillMatchingAfterClose: 2, lastCompletedAt: T('11-30', '17:05') },
+    { kind: LAB, open: 0, unassigned: 0, stillMatchingAfterClose: 1, lastCompletedAt: T('11-12', '09:30') },
+  ],
+  byAssignee: [{ staffId: 'staff-1', displayName: '架空 看子', isCurrentUser: false, tasks: [{ kind: VISIT, open: 3 }, { kind: LAB, open: 0 }] }],
+  enrollmentsToCheck: { count: 4, lastCompletedAt: T('11-30', '17:05') },
+})
+
+describe('REQ-811 いまの数の表示と降り方（14.4・14.6、V-55、HZ-254・HZ-258）', () => {
+  it('V-55・HZ-254：知らせの全文と、閉じた後も（種類ごと）・台帳の要確認の横の抽出の日時が出る', async () => {
+    fakeServer({ metrics: () => json(metrics({ now: nowNumbers() })) })
+    await openMetrics()
+    expect(
+      within(nowPane()).getByText(
+        '最後の抽出（2026/12/01 08:55）は条件を1つも使っていません。「閉じた後も残っている患者」と「台帳の要確認」は、前の抽出の数です。その抽出の後に条件に当たった患者は、「開いている作業」にも入っていません。',
+      ),
+    ).toBeTruthy()
+    const rowOf = (name: string) => within(nowPane()).getByRole('rowheader', { name }).closest('tr')!
+    const [visit, lab] = within(rowOf('閉じた後も残っている患者')).getAllByRole('cell')
+    expect(visit!.textContent).toBe('2件2026/11/30 17:05 の抽出')
+    expect(lab!.textContent).toBe('1件2026/11/12 09:30 の抽出')
+    expect(within(rowOf('台帳の要確認')).getByRole('cell').textContent).toBe('4件2026/11/30 17:05 の抽出')
+  })
+
+  it.each([
+    ['開いている作業', '受診中断、いま開いている作業6件の一覧を開く', '/api/care/tasks?state=open&kind=missed_visit_follow_up', 'いま開いている作業'],
+    ['担当なし・担当が無効', '受診中断、いま開いている作業のうち、担当なし・担当が無効3件の一覧を開く', '/api/care/tasks?state=open&kind=missed_visit_follow_up&assignee=none', 'いま開いている作業（担当なし・担当が無効）'],
+    ['担当ごと', '受診中断、担当 架空 看子 のいま開いている作業3件の一覧を開く', '/api/care/tasks?state=open&kind=missed_visit_follow_up&assignee=staff-1', 'いま開いている作業（担当：架空 看子）'],
+  ])('HZ-258：いまの数（%s）を押すと、その数の条件で一覧を読む', async (_, name, url, title) => {
+    const calls = fakeServer({ metrics: () => json(metrics({ now: nowNumbers() })) })
+    await openMetrics()
+    fireEvent.click(within(nowPane()).getByRole('button', { name }))
+    await screen.findByRole('table')
+    expect(focused()?.textContent?.replace(/\s+/g, ' ')).toBe(`受診中断：${title} 1件`)
+    expect(calls.at(-1)!.url).toBe(url)
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([])
+  })
+
+  it.each([
+    ['閉じた後も残っている患者', '受診中断、閉じた後も残っている患者2件の一覧を開く', '閉じた後も残っている'],
+    ['台帳の要確認', '台帳の要確認4件の一覧を開く', '要確認'],
+  ])('HZ-258：「%s」の数は対応候補の欄へ移り、抽出は動かず、［集計に戻る］で戻る', async (_, name, heading) => {
+    const calls = fakeServer({ metrics: () => json(metrics({ now: nowNumbers() })) })
+    await openMetrics()
+    press(within(nowPane()).getByRole('button', { name }))
+    await screen.findByRole('heading', { level: 1, name: '継続管理 対応候補' })
+    await waitFor(() => expect(focused()?.tagName).toMatch(/^H/))
+    expect(focused()?.textContent).toContain(heading)
+    press(button('集計に戻る'))
+    await waitFor(() => expect(focused()?.getAttribute('aria-label')).toBe(name))
+    expect(calls.filter((c) => c.method === 'POST')).toEqual([])
+  })
+})
+
+describe('REQ-811 操作の後のフォーカス（UI-7-6、14.2・14.11）', () => {
+  const openRows = () => within(periodPane()).getByRole('button', { name: /期間の終わりに開いていた作業7件の一覧を開く/ })
+  const untilToday = (url: string) =>
+    url.includes('from=2026-12-01') ? json(metrics({ period: { from: '2026-12-01', to: '2026-12-01', endsToday: true } })) : json(metrics())
+
+  it('(a) 数を押して一覧を開くと、読み込みの前から何の数かの1行目にある。読み直しを押しても外れない', async () => {
+    let fail = true
+    fakeServer({ tasks: (url) => (fail ? new Response('', { status: 500 }) : echoList(url)) })
+    await openMetrics()
+    press(openRows())
+    expect(focused()?.textContent).toContain('受診中断：期間の終わりに開いていた作業')
+    await screen.findByText(/一覧を読み込めませんでした/)
+    fail = false
+    press(button('一覧を読み直す'))
+    expect(focused()?.textContent).toContain('受診中断：期間の終わりに開いていた作業')
+    await screen.findByRole('table')
+  })
+
+  it('(b)［期間を指定する］を［やめる］と、［期間を指定する］に戻る', async () => {
+    fakeServer()
+    await openMetrics()
+    press(button('期間を指定する'))
+    press(button('やめる'))
+    expect(focused()).toBe(button('期間を指定する'))
+  })
+
+  it('(c)［次の月］で今月まで来て押せなくなったら、［前の月］へ移る', async () => {
+    fakeServer({ metrics: untilToday })
+    await openMetrics()
+    press(button('次の月'))
+    await screen.findByText('今日までの途中の数')
+    expect(button('次の月')).toHaveProperty('disabled', true)
+    expect(focused()).toBe(button('前の月'))
+  })
+
+  it('(d) 一覧から戻った後に月を動かしても、前に押した数へ飛ばない', async () => {
+    fakeServer({ metrics: untilToday })
+    await openMetrics()
+    press(openRows())
+    await screen.findByRole('table')
+    press(button('集計に戻る'))
+    await waitFor(() => expect(focused()).toBe(openRows()))
+    await waitFor(() => expect(screen.queryByText(/数え直しています/)).toBeNull())
+    press(button('次の月'))
+    await screen.findByText('今日までの途中の数')
+    await act(async () => {})
+    expect(focused()).toBe(button('前の月'))
+  })
+
+  it('期間の誤りは、誤りの欄へ移る', async () => {
+    fakeServer()
+    await openMetrics()
+    press(button('期間を指定する'))
+    fireEvent.change(screen.getByLabelText('終わりの日'), { target: { value: '2027/01/01' } })
+    press(button('この期間で集計する'))
+    expect(focused()).toBe(screen.getByLabelText('終わりの日'))
+  })
+
+  it('一覧から作業を開いて戻り、集計へ戻ると、開いた行、押した数の順にフォーカスがある', async () => {
+    fakeServer()
+    await openMetrics()
+    press(openRows())
+    const table = await screen.findByRole('table')
+    const dataRow = within(table).getAllByRole('row')[1]!
+    dataRow.focus()
+    fireEvent.keyDown(dataRow, { key: 'Enter' })
+    press(await screen.findByRole('button', { name: '一覧に戻る' }))
+    await waitFor(() => expect(focused()?.getAttribute('aria-selected')).toBe('true'))
+    press(button('集計に戻る'))
+    await waitFor(() => expect(focused()).toBe(openRows()))
+  })
+
+  it('数え直して0件になりボタンがなくなったら、その行の見出しへ移る', async () => {
+    let zero = false
+    const base = metrics()
+    fakeServer({ metrics: () => json(zero ? metrics({ tasks: [{ ...base.tasks[0]!, openAtEnd: 0 }, base.tasks[1]!] }) : base) })
+    await openMetrics()
+    press(openRows())
+    await screen.findByRole('table')
+    zero = true
+    press(button('集計に戻る'))
+    await waitFor(() => expect(focused()).toBe(within(periodPane()).getByRole('rowheader', { name: '開いていた作業' })))
+  })
+
+  it('選んだ月を読み込んでいる間に「いまの数」を開いて戻っても、選んだ月のまま', async () => {
+    let hold = true
+    fakeServer({
+      metrics: (url) => {
+        if (!url.includes('from=2026-10-01')) return json(metrics({ now: nowNumbers() }))
+        if (hold) return new Promise<Response>(() => undefined)
+        return json(metrics({ period: { from: '2026-10-01', to: '2026-10-31', endsToday: false }, now: nowNumbers() }))
+      },
+    })
+    await openMetrics()
+    press(button('前の月'))
+    // 数を出していない間は、「…に数えた」を出さない。
+    expect(screen.queryByText(/に数えた$/)).toBeNull()
+    hold = false
+    press(within(nowPane()).getByRole('button', { name: '台帳の要確認4件の一覧を開く' }))
+    await screen.findByRole('heading', { level: 1, name: '継続管理 対応候補' })
+    press(button('集計に戻る'))
+    await within(periodPane()).findAllByRole('table')
+    expect(within(screen.getByRole('group', { name: '集計の期間' })).getByText('2026/10/01〜2026/10/31')).toBeTruthy()
+  })
+})
+
+describe('REQ-811 K10 のいまの状態と、拾った作業の印（14.4・14.6）', () => {
+  it('閉じた作業の日時には「に閉じた」を付け、予約の日時と読ませない（取消も同じ）', async () => {
+    const closed = (id: string, status: string, outcome: string | null) => ({ ...row(id), status, outcome, closedAt: T('12-01', '08:58') })
+    fakeServer({
+      tasks: (url) => {
+        const q = new URL(url, 'http://x').searchParams
+        return json(listBody([closed('t-1', 'done', 'appointment_booked'), closed('t-2', 'cancelled', null)], { code: q.get('metric'), kind: q.get('kind'), breakdown: null, from: q.get('from'), to: q.get('to') }))
+      },
+    })
+    await openMetrics()
+    press(within(periodPane()).getByRole('button', { name: /期間の終わりに開いていた作業7件の一覧を開く/ }))
+    await screen.findByRole('table')
+    expect(screen.getAllByText('2026/12/01 08:58 に閉じた')).toHaveLength(2)
+  })
+
+  it('HZ-259：期間の抽出で条件の設定が読めなかったら、「拾った作業」の横にも印を出す', async () => {
+    const bad = conditionRow('11-02', { sinceLastVisitDays: null, failsafeSettingKeys: ['care.extraction.since_last_visit_days'] })
+    fakeServer({ metrics: () => json(metrics({ conditions: { before: null, changes: [bad], atEnd: null } })) })
+    await openMetrics()
+    const cells = within(within(periodPane()).getByRole('rowheader', { name: '拾った作業' }).closest('tr')!).getAllByRole('cell')
+    expect(within(cells[0]!).getByText('設定が読めない間があった')).toBeTruthy()
+    expect(within(cells[1]!).queryByText('設定が読めない間があった')).toBeNull()
   })
 })

@@ -35,7 +35,7 @@ internal sealed class CareStaffCandidatesCase : ITenantIsolationCase
 }
 
 // 集計（#558）は件数と名前の列だけを返し、IDを受け取らない。別の医療機関の行が数に入らないことは、
-// CareSupport/Issue558CareMetricsTests の MT-14 が2つの医療機関を作って確かめる。
+// CareSupport/Issue558CareMetricsTests の MT-12 が2つの医療機関を作って確かめる。
 internal sealed class CareMetricsCase : ITenantIsolationCase
 {
     public string Method => "GET";

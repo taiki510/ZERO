@@ -31,7 +31,7 @@ import {
 } from './text'
 
 /** K10 や対応候補へ降りて戻るまで、画面の中の値だけで持つもの（URL・保存領域に入れない）。 */
-export type MetricsMemo = { readonly data: Metrics; readonly scroll: { readonly left: number; readonly right: number }; readonly focusKey: string }
+export type MetricsMemo = { readonly data: Metrics; /** 見出しに出ていた期間（読み込み中・失敗でも、選んだ期間を保つ）。 */ readonly period: Period; readonly scroll: { readonly left: number; readonly right: number }; readonly focusKey: string }
 
 export type ListSection = 'still' | 'check' | 'limits'
 
@@ -52,9 +52,11 @@ export function MetricsScreen({ memo, onDrill, onOpenList }: Props) {
   const env = useContext(PatientsEnvContext)
   const [data, setData] = useState<Metrics | null>(memo?.data ?? null)
   /** 左の区画（期間の数）を出してよいか。別の期間を頼んだら、前の期間の数は消す。 */
-  const [leftShown, setLeftShown] = useState(memo !== null)
-  const [heading, setHeading] = useState<Period | null>(memo?.data.period ?? null)
-  const [loading, setLoading] = useState<{ period: Period | null; keep: boolean } | null>({ period: memo?.data.period ?? null, keep: memo !== null })
+  /** 戻ったとき、前の数が選んでいた期間のものなら残して数え直す。違う期間なら消して読み直す。 */
+  const memoShown = memo !== null && memo.data.period.from === memo.period.from && memo.data.period.to === memo.period.to
+  const [leftShown, setLeftShown] = useState(memoShown)
+  const [heading, setHeading] = useState<Period | null>(memo?.period ?? null)
+  const [loading, setLoading] = useState<{ period: Period | null; keep: boolean } | null>({ period: memo?.period ?? null, keep: memoShown })
   const [failure, setFailure] = useState<Failure | null>(null)
   const [forbidden, setForbidden] = useState(false)
   const [form, setForm] = useState<{ from: string; to: string; errors: Errors } | null>(null)
@@ -62,7 +64,13 @@ export function MetricsScreen({ memo, onDrill, onOpenList }: Props) {
   const left = useRef<HTMLElement>(null)
   const right = useRef<HTMLElement>(null)
   const root = useRef<HTMLElement>(null)
+  /** 戻ったときのフォーカスの求め。1度当てたら空にする。 */
   const returned = useRef(memo)
+  const previousButton = useRef<HTMLButtonElement>(null)
+  const nextButton = useRef<HTMLButtonElement>(null)
+  const periodButton = useRef<HTMLButtonElement>(null)
+  const fromInput = useRef<HTMLInputElement>(null)
+  const toInput = useRef<HTMLInputElement>(null)
 
   /** keep は同じ期間の数え直し（前の数を残す）。 */
   const load = (period: Period | null, keep: boolean) => {
@@ -128,7 +136,7 @@ export function MetricsScreen({ memo, onDrill, onOpenList }: Props) {
   useEffect(() => {
     if (!first.current) return
     first.current = false
-    load(returned.current?.data.period ?? null, returned.current !== null)
+    load(returned.current?.period ?? null, memoShown)
   })
 
   // 戻ってきたら、スクロールの位置と、押した数のボタンへのフォーカスを戻す。
@@ -144,6 +152,7 @@ export function MetricsScreen({ memo, onDrill, onOpenList }: Props) {
   useLayoutEffect(() => {
     const saved = returned.current
     if (saved === null || loading !== null) return
+    returned.current = null
     const active = document.activeElement
     if (active !== null && active !== document.body) return
     const row = saved.focusKey.split('|')[0] as string
@@ -154,6 +163,7 @@ export function MetricsScreen({ memo, onDrill, onOpenList }: Props) {
 
   const snapshot = (focusKey: string): MetricsMemo => ({
     data: data as Metrics,
+    period: heading ?? (data as Metrics).period,
     scroll: { left: left.current?.scrollTop ?? 0, right: right.current?.scrollTop ?? 0 },
     focusKey,
   })
@@ -161,15 +171,21 @@ export function MetricsScreen({ memo, onDrill, onOpenList }: Props) {
   const now = today()
   const previous = heading === null ? null : monthFrom(heading.from, -1, now)
   const next = heading === null ? null : monthFrom(heading.from, 1, now)
-  const move = (p: Period) => {
+  const move = (p: Period, step: -1 | 1) => {
+    returned.current = null
     setForm(null)
     load(p, false)
+    // 端の月まで来ると押したボタンが押せなくなるので、反対の向きのボタンへ（UI-7-6）。
+    if (monthFrom(p.from, step, now) === null) (step === 1 ? previousButton : nextButton).current?.focus()
   }
   const submit = () => {
     if (form === null) return
     const checked = checkPeriod(form.from, form.to, now)
-    if ('errors' in checked) setForm({ ...form, errors: checked.errors })
-    else {
+    if ('errors' in checked) {
+      setForm({ ...form, errors: checked.errors })
+      ;(checked.errors.from !== null ? fromInput : toInput).current?.focus()
+    } else {
+      returned.current = null
       setForm({ ...form, errors: noErrors })
       load(checked.period, false)
     }
@@ -191,15 +207,16 @@ export function MetricsScreen({ memo, onDrill, onOpenList }: Props) {
       <div className={styles.head}>
         <h1 id="care-metrics-title">継続管理の集計</h1>
         <div className={styles.period} role="group" aria-label="集計の期間">
-          <Button disabled={previous === null} onClick={() => previous !== null && move(previous)}>
+          <Button ref={previousButton} disabled={previous === null} onClick={() => previous !== null && move(previous, -1)}>
             前の月
           </Button>
           {shownPeriod !== null && <b>{range(shownPeriod)}</b>}
           {endsToday && <Mark kind="neutral">今日までの途中の数</Mark>}
-          <Button disabled={next === null} onClick={() => next !== null && move(next)}>
+          <Button ref={nextButton} disabled={next === null} onClick={() => next !== null && move(next, 1)}>
             次の月
           </Button>
           <Button
+            ref={periodButton}
             onClick={() =>
               setForm((f) => (f === null ? { from: shownPeriod === null ? '' : slashDate(shownPeriod.from), to: shownPeriod === null ? '' : slashDate(shownPeriod.to), errors: noErrors } : null))
             }
@@ -208,7 +225,7 @@ export function MetricsScreen({ memo, onDrill, onOpenList }: Props) {
           </Button>
         </div>
         <span className={styles.spacer} />
-        {data !== null && <span className={styles.sub}>{tokyoDateTime(data.computedAt)} に数えた</span>}
+        {data !== null && leftShown && <span className={styles.sub}>{tokyoDateTime(data.computedAt)} に数えた</span>}
         <Button onClick={() => load(heading, data !== null && leftShown)}>数え直す</Button>
       </div>
       {form !== null && (
@@ -220,10 +237,16 @@ export function MetricsScreen({ memo, onDrill, onOpenList }: Props) {
             submit()
           }}
         >
-          <TextField label="始まりの日" hint="例：2026/11/01" error={form.errors.from} value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} />
-          <TextField label="終わりの日" hint="例：2026/11/30" error={form.errors.to} value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} />
+          <TextField ref={fromInput} label="始まりの日" hint="例：2026/11/01" error={form.errors.from} value={form.from} onChange={(e) => setForm({ ...form, from: e.target.value })} />
+          <TextField ref={toInput} label="終わりの日" hint="例：2026/11/30" error={form.errors.to} value={form.to} onChange={(e) => setForm({ ...form, to: e.target.value })} />
           <Button type="submit">この期間で集計する</Button>
-          <Button variant="quiet" onClick={() => setForm(null)}>
+          <Button
+            variant="quiet"
+            onClick={() => {
+              setForm(null)
+              periodButton.current?.focus()
+            }}
+          >
             やめる
           </Button>
         </form>
@@ -561,12 +584,12 @@ function NowNumbers({ m, onDrill, onOpenList }: { m: Metrics; onDrill: (d: Drill
     )
   }
 
-  const openRow = (row: string, label: string, assignee: 'all' | 'none', pick: (t: Metrics['now']['tasks'][number]) => number) => (
+  const openRow = (row: string, label: string, spoken: string, assignee: 'all' | 'none', pick: (t: Metrics['now']['tasks'][number]) => number) => (
     <tr>
       <RowHead id={row}>{label}</RowHead>
       {m.now.tasks.map((t) => (
         <td key={t.kind}>
-          {nowDrill(t.kind, assignee, null, null, pick(t), row, `いま${label}`)}
+          {nowDrill(t.kind, assignee, null, null, pick(t), row, spoken)}
           {pick(t) === 0 && t.lastCompletedAt === null && <Note>一度も探していない</Note>}
         </td>
       ))}
@@ -588,7 +611,7 @@ function NowNumbers({ m, onDrill, onOpenList }: { m: Metrics; onDrill: (d: Drill
       <table className={styles.table}>
         <thead>
           <tr>
-            <td className={styles.nowColumn} />
+            <th className={styles.nowColumn} />
             {m.now.tasks.map((t) => (
               <th key={t.kind} scope="col">
                 <b>{kindLabel(t.kind)}</b>
@@ -597,8 +620,8 @@ function NowNumbers({ m, onDrill, onOpenList }: { m: Metrics; onDrill: (d: Drill
           </tr>
         </thead>
         <tbody>
-          {openRow('now-open', '開いている作業', 'all', (t) => t.open)}
-          {openRow('now-unassigned', 'うち、担当なし・担当が無効', 'none', (t) => t.unassigned)}
+          {openRow('now-open', '開いている作業', 'いま開いている作業', 'all', (t) => t.open)}
+          {openRow('now-unassigned', 'うち、担当なし・担当が無効', 'いま開いている作業のうち、担当なし・担当が無効', 'none', (t) => t.unassigned)}
           <tr>
             <RowHead id="now-still">閉じた後も残っている患者</RowHead>
             {m.now.tasks.map((t) => (
@@ -638,7 +661,7 @@ function NowNumbers({ m, onDrill, onOpenList }: { m: Metrics; onDrill: (d: Drill
       {m.now.byAssignee.length === 0 ? (
         <p>担当が決まっている作業はありません。</p>
       ) : (
-        <table className={styles.table}>
+        <table className={`${styles.table} ${styles.counts}`}>
           <thead>
             <tr>
               <th scope="col" className={styles.nowColumn}>

@@ -30,6 +30,10 @@ export function MetricListScreen({ drill, focusTaskId, onOpenTask, onBack }: Pro
   const rowRefs = useRef(new Map<string, HTMLTableRowElement>())
   const title = useRef<HTMLParagraphElement>(null)
   const focused = useRef(false)
+  // 開いた直後は、押した元のボタンが消えているので、何の数かの1行目に置く（UI-7-6）。作業から戻ったときも、行を当てるまでここに置く。
+  useLayoutEffect(() => {
+    title.current?.focus()
+  }, [])
   const readSeq = useRef(0)
 
   const read = useCallback(() => {
@@ -54,6 +58,8 @@ export function MetricListScreen({ drill, focusTaskId, onOpenTask, onBack }: Pro
   useLayoutEffect(() => {
     if (focusTaskId === null || focused.current || state.kind !== 'ok') return
     focused.current = true
+    // 読み込みを待つ間に別の所へ移っていたら、動かさない。
+    if (document.activeElement !== title.current && document.activeElement !== document.body) return
     const row = rowRefs.current.get(focusTaskId)
     if (row !== undefined) row.focus()
     else title.current?.focus()
@@ -87,6 +93,7 @@ export function MetricListScreen({ drill, focusTaskId, onOpenTask, onBack }: Pro
           一覧を読み込めませんでした（作業がないのではありません）。通信を確かめて、もう一度読み込んでください。{' '}
           <Button
             onClick={() => {
+              title.current?.focus()
               setState({ kind: 'loading' })
               read()
             }}

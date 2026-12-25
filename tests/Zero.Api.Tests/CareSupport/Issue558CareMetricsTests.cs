@@ -247,7 +247,7 @@ public sealed class Issue558CareMetricsTests : Issue562Base
     }
 
     [Fact]
-    public async Task MT8_すべての数から降りた一覧の行の数が一致し_件数と行の形は変わらない()
+    public async Task MT8_期間のすべての数から降りた一覧の行の数が一致し_件数と行の形は変わらない()
     {
         var (c, _) = await BuildDecemberAsync();
         var metrics = await MetricsAsync(c);
@@ -284,6 +284,141 @@ public sealed class Issue558CareMetricsTests : Issue562Base
         Assert.Equal(listed + drills, await Count("SELECT count(*) FROM audit.audit_entry WHERE tenant_id=@t AND action='care.tasks_listed'", ("t", c.Tenant.Id)));
         var denied = await (await As(c.Admin)).GetAsync($"{Care}/tasks?metric=done&kind={VisitKind}&from=2026-12-01&to=2026-12-31");
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    [Fact]
+    [Trait("Hazard", "HZ-258")]
+    public async Task MT8_MT7_いまのすべての数から降りた行の数が一致する()
+    {
+        var (c, tasks) = await BuildDecemberAsync();
+        // 閉じた患者2・5は次の抽出で「閉じた後も」に出る。患者3の担当は、割り当てた後に作業を扱えない職種にする（担当が無効）。
+        await RunAsync(c);
+        await SucceedAsync(AssignAsync(c, tasks[2], No(3), c.NurseB, c.NurseA));
+        await Db("UPDATE access.staff SET roles = (SELECT roles FROM access.staff WHERE id=@a) WHERE id=@i", ("a", c.Admin.StaffId), ("i", c.NurseB.StaffId));
+
+        var metrics = await MetricsAsync(c);
+        var list = await ListTasksAsync(c, c.NurseA);
+        async Task<int> RowsAsync(string query) => (await ListTasksAsync(c, c.NurseA, query))[ItemsField]!.AsArray().Count;
+        var assignees = metrics["now"]!["byAssignee"]!.AsArray();
+        Assert.Equal(c.NurseA.StaffId.ToString(), (string?)Assert.Single(assignees)!["staffId"]);
+
+        foreach (var kind in new[] { VisitKind, LabKind })
+        {
+            var now = NowOf(metrics, kind);
+            Assert.Equal(N(now["open"]), await RowsAsync($"state=open&kind={kind}"));
+            Assert.Equal(N(now["unassigned"]), await RowsAsync($"state=open&kind={kind}&assignee=none"));
+            foreach (var a in assignees)
+            {
+                var open = N(a!["tasks"]!.AsArray().Single(t => (string?)t!["kind"] == kind)!["open"]);
+                Assert.Equal(open, await RowsAsync($"state=open&kind={kind}&assignee={(string)a["staffId"]!}"));
+            }
+
+            var still = list["stillMatchingAfterClose"]!.AsArray().Count(r => (string?)r!["kind"] == kind);
+            Assert.Equal(1, N(now["stillMatchingAfterClose"]));
+            Assert.Equal(1, still);
+        }
+
+        // 担当が無効の作業は「担当なし・担当が無効」に入り、担当ごとの表には入らない。
+        Assert.True(N(NowOf(metrics, VisitKind)["unassigned"]) >= 1);
+        Assert.Contains((await ListTasksAsync(c, c.NurseA, $"state=open&kind={VisitKind}&assignee=none"))[ItemsField]!.AsArray(),
+            r => (string?)r!["taskId"] == tasks[2].ToString());
+
+        var toCheck = list["enrollmentsToCheck"]!.AsArray().Count;
+        Assert.Equal(1, toCheck);
+        Assert.Equal(toCheck, N(metrics["now"]!["enrollmentsToCheck"]!["count"]));
+
+        // MT-7：有効な抽出の直後の toCheckAtLastRun は「要確認」の行の数。条件を使わない抽出の後も、前の数と日付のまま。
+        var today = $"from={D(Today())}&to={D(Today())}";
+        var checkedAtRun = (await MetricsAsync(c, today))["enrollments"]!["toCheckAtLastRun"]!;
+        Assert.Equal(toCheck, N(checkedAtRun["count"]));
+        foreach (var key in new[] { "care.extraction.since_last_visit_days", LabDays })
+        {
+            await SetDaysAsync(c, key, null);
+        }
+
+        await RunAsync(c);
+        var after = await MetricsAsync(c, today);
+        Assert.Equal("no_condition", (string?)after["now"]!["lastRun"]!["result"]);
+        Assert.Equal(RawText(checkedAtRun), RawText(after["enrollments"]!["toCheckAtLastRun"]!));
+    }
+
+    [Theory]
+    [Trait("Hazard", "HZ-259")]
+    [InlineData("care.extraction.overdue_days", VisitKind, "overdueDays")]
+    [InlineData("care.extraction.since_last_visit_days", VisitKind, "sinceLastVisitDays")]
+    [InlineData("care.extraction.next_visit_overdue_days", VisitKind, "nextVisitOverdueDays")]
+    [InlineData(LabDays, LabKind, "labOverdueDays")]
+    public async Task MT6_MT15_設定が読めない実行は_その条件の種類の読めない回に数える(string key, string kind, string field)
+    {
+        var c = await SetUpCareAsync();
+        var other = kind == VisitKind ? LabKind : VisitKind;
+        // もう一方の種類は使える設定にして、実行そのものは有効にする。
+        await SetDaysAsync(c, other == LabKind ? LabDays : "care.extraction.since_last_visit_days", 14);
+        await SetDaysAsync(c, key, 14);
+        await Db("UPDATE care.setting SET value='{\"days\": 99999}'::jsonb WHERE tenant_id=@t AND key=@k", ("t", c.Tenant.Id), ("k", key));
+        await RunAsync(c);
+
+        var metrics = await MetricsAsync(c, $"from={D(Today())}&to={D(Today())}");
+        var search = TasksOf(metrics, kind)["search"]!;
+        Assert.Equal((0, 1, 0), (N(search["completed"]), N(search["settingUnreadable"]), N(search["notInUse"])));
+        Assert.Equal(1, N(TasksOf(metrics, other)["search"]!["completed"]));
+        var values = metrics["conditions"]!["changes"]!.AsArray().Single()!["values"]!;
+        Assert.Null(values[field]);
+        Assert.Equal(key, (string?)Assert.Single(values["failsafeSettingKeys"]!.AsArray()));
+    }
+
+    [Fact]
+    [Trait("Hazard", "HZ-254")]
+    public async Task MT16_閉じた後もと要確認がある組は_失敗_条件なし_片方だけの抽出で_更新した数だけ日時が進む()
+    {
+        var c = await SetUpCareAsync();
+        await UseC2Async(c);
+        await UseLabAsync(c);
+        await AddAsync(c, 1, VisitResource("enc-1", 1, Today().AddDays(-50)));
+        await AddWithOverdueOrderAsync(c, 5);
+        await AddAsync(c, 8, VisitResource("enc-8", 8, Today()));
+        await PutSourceAsync(c, PatientResource(Pt(8), No(8), "架空　患者8", deceased: true));
+        await RunAsync(c);
+        await CloseOkAsync(c, (await OpenTaskOrNullAsync(c, 1, VisitKind))!.Value, 1);
+        await CloseOkAsync(c, await OpenLabTaskAsync(c, 5), 5);
+
+        async Task SetAvailableAsync(bool available) => Assert.True(
+            (await (await As(c.NurseA)).SendAsync(HttpMethod.Put, DevSourceAvailability, new JsonObject { ["available"] = available })).IsSuccessStatusCode);
+        static (int, string?, int, string?, int, string?) Numbers(JsonNode m) => (
+            N(NowOf(m, VisitKind)["stillMatchingAfterClose"]), (string?)NowOf(m, VisitKind)["lastCompletedAt"],
+            N(NowOf(m, LabKind)["stillMatchingAfterClose"]), (string?)NowOf(m, LabKind)["lastCompletedAt"],
+            N(m["now"]!["enrollmentsToCheck"]!["count"]), (string?)m["now"]!["enrollmentsToCheck"]!["lastCompletedAt"]);
+
+        AdvanceDays(1);
+        await RunAsync(c);
+        var tenth = Numbers(await MetricsAsync(c));
+        Assert.Equal((1, 1, 1), (tenth.Item1, tenth.Item3, tenth.Item5));
+
+        AdvanceDays(10);
+        await SetAvailableAsync(false);
+        await ExtractAsync(c);
+        var failed = await MetricsAsync(c);
+        Assert.Equal("source_failed", (string?)failed["now"]!["lastRun"]!["result"]);
+        Assert.Equal(tenth, Numbers(failed));
+        await SetAvailableAsync(true);
+
+        foreach (var key in new[] { "care.extraction.since_last_visit_days", LabDays })
+        {
+            await SetDaysAsync(c, key, null);
+        }
+
+        await RunAsync(c);
+        var off = await MetricsAsync(c);
+        Assert.Equal("no_condition", (string?)off["now"]!["lastRun"]!["result"]);
+        Assert.Equal(tenth, Numbers(off));
+
+        await UseC2Async(c);
+        await RunAsync(c);
+        var visitOnly = Numbers(await MetricsAsync(c));
+        Assert.Equal((1, 1, 1), (visitOnly.Item1, visitOnly.Item3, visitOnly.Item5));
+        Assert.NotEqual(tenth.Item2, visitOnly.Item2);
+        Assert.Equal(tenth.Item4, visitOnly.Item4);
+        Assert.Equal(visitOnly.Item2, visitOnly.Item6);
     }
 
     [Fact]
@@ -461,15 +596,29 @@ public sealed class Issue558CareMetricsTests : Issue562Base
         var patients = 0;
         var ended = new HashSet<int>();
         var start = Today();
+        // 過ぎた日の数（最初に見たとき）。誤記の印で変わる2つは除く（care-metrics.md 5.2）。
+        var seen = new Dictionary<DateOnly, string>();
+        static string Past(JsonNode m)
+        {
+            var copy = m.DeepClone();
+            foreach (var kind in copy["tasks"]!.AsArray())
+            {
+                kind!.AsObject().Remove("daysToFirstContact");
+                kind.AsObject().Remove("neverContactedAtEnd");
+            }
+
+            return RawText(copy["enrollments"]!) + RawText(copy["runs"]!) + RawText(copy["conditions"]!) + RawText(copy["tasks"]!);
+        }
 
         for (var day = 0; day < 4; day++)
         {
             for (var step = 0; step < 6; step++)
             {
                 var open = await QueryAsync("SELECT concat_ws('|', id::text, patient_key_value) FROM care.task WHERE tenant_id=@t AND status='open' ORDER BY patient_key_value", ("t", c.Tenant.Id));
-                var op = random.Next(open.Count == 0 ? 3 : 7);
+                // 0 登録、1 抽出、2 登録を終える、3 登録し直す、4 割当、5 連絡、6 閉じる、7 取り消す、8 誤記の印。
+                var op = random.Next(open.Count == 0 ? 4 : 9);
                 log.Add($"{day}:{op}");
-                if (op == 0 || (op < 3 && patients == 0))
+                if (op == 0 || (op < 4 && patients == 0))
                 {
                     patients++;
                     await AddAsync(c, patients, VisitResource($"enc-{patients}", patients, Today().AddDays(-50)));
@@ -483,16 +632,33 @@ public sealed class Issue558CareMetricsTests : Issue562Base
                     var n = random.Next(patients) + 1;
                     if (ended.Add(n)) Assert.True((int)(await EndEnrollmentAsync(c, n)).StatusCode < 500);
                 }
+                else if (op == 3)
+                {
+                    if (ended.Count > 0)
+                    {
+                        var n = ended.Order().ElementAt(random.Next(ended.Count));
+                        var again = await EnrollAsync(c, No(n));
+                        Assert.True((int)again.StatusCode < 500, $"種 {seed} {string.Join(" ", log)}：{(int)again.StatusCode}");
+                        if (again.StatusCode == HttpStatusCode.Created) ended.Remove(n);
+                    }
+                }
                 else
                 {
                     var parts = open[random.Next(open.Count)].Split('|');
                     var (task, number) = (Guid.Parse(parts[0]), parts[1]);
+                    if (op == 8 && await Count("SELECT count(*) FROM care.contact_attempt WHERE tenant_id=@t AND task_id=@i", ("t", c.Tenant.Id), ("i", task)) == 0)
+                    {
+                        continue;
+                    }
+
                     var response = op switch
                     {
-                        3 => await AssignAsync(c, task, number, c.NurseB, c.NurseA),
-                        4 => await ContactAsync(c, task, number, c.NurseA),
-                        5 => await CloseAsync(c, task, number, c.NurseA),
-                        _ => await CancelTaskAsync(c, task, number, c.NurseA),
+                        4 => await AssignAsync(c, task, number, c.NurseB, c.NurseA),
+                        5 => await ContactAsync(c, task, number, c.NurseA),
+                        6 => await CloseAsync(c, task, number, c.NurseA),
+                        7 => await CancelTaskAsync(c, task, number, c.NurseA),
+                        _ => await (await As(c.NurseA)).PostAsync($"{Care}/tasks/{task}/contacts/{await AttemptIdAsync(c, task)}/retraction",
+                            new JsonObject { ["patientKey"] = Key(number), ["clientRequestId"] = Guid.NewGuid().ToString(), ["reason"] = "別の患者の分（試験）" }),
                     };
                     Assert.True((int)response.StatusCode < 500, $"種 {seed} {string.Join(" ", log)}：{(int)response.StatusCode}");
                 }
@@ -503,6 +669,13 @@ public sealed class Issue558CareMetricsTests : Issue562Base
             var d = Today().AddDays(-1);
             var now = await MetricsAsync(c, $"from={D(d)}&to={D(d)}");
             var earlier = await MetricsAsync(c, $"from={D(d.AddDays(-1))}&to={D(d.AddDays(-1))}");
+            seen[d] = Past(now);
+            foreach (var (past, numbers) in seen)
+            {
+                var again = Past(await MetricsAsync(c, $"from={D(past)}&to={D(past)}"));
+                Assert.True(numbers == again, $"{message}：{D(past)} の数が後の操作で変わった");
+            }
+
             foreach (var kind in new[] { VisitKind, LabKind })
             {
                 var today = TasksOf(now, kind);

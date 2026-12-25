@@ -67,7 +67,7 @@ export function TaskTable({ rows, caption, mode, selected, onSelect, rowRefs, on
     return (
       <>
         <div>{row.status === 'cancelled' ? '取消' : `対応済み（${outcomeLabel(row.outcome)}）`}</div>
-        {row.closedAt !== null && <div className={styles.sub}>{tokyoDateTime(row.closedAt)}</div>}
+        {row.closedAt !== null && <div className={styles.sub}>{tokyoDateTime(row.closedAt)} に閉じた</div>}
       </>
     )
   }
