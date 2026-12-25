@@ -89,7 +89,7 @@ public sealed class Issue422CorrectionAcceptanceTests : Issue422TestBase
         // 下書きの元は版2（一つ前の版）
         Assert.Equal(v2, (string)(await ListRecordsOkAsync(f.S.Physician, f.EncounterId))["myDrafts"]![0]!["baseVersionId"]!);
         await DiscardOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, 3, 1, 1);
-        var v3 = await CorrectOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, v2, "架空の理由：二回目");
+        var v3 = await CorrectOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, v2, "架空の理由：二回目", attemptNumber: 2);
 
         Assert.Equal(Guid.Parse(v2), (Guid)(await ScalarAdminAsync("SELECT supersedes_version_id FROM records.record_version WHERE id = @i", ("i", Guid.Parse(v3))))!);
         Assert.Equal(v2Row, await VersionRowAsync(v2));

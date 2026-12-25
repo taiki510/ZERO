@@ -66,9 +66,10 @@ import {
 } from './api'
 import { ReasonDialogFrame, ReasonField, RewritePanel, SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
 import { AddendaSection } from './AddendaParts'
+import { KeptInputs, type KeptInput } from './KeptInputs'
 import { useAddendaDirty } from './addendaDirty'
 import { examLeftHeads, type ExamLeft } from './leaveExam'
-import { liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
+import { draftKey, liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
 import { blankReason } from './correctionFormat'
 import { ObjectiveBox } from './ObjectiveBox'
@@ -213,11 +214,19 @@ function sameDraft(a: { recordId: string | null; versionNumber: number; attemptN
   return a.recordId === b.recordId && a.versionNumber === b.versionNumber && a.attemptNumber === b.attemptNumber
 }
 
+/** 読み直した受付の記録から、画面で見ていた下書きがどうなったかを決める。 */
+function fateOf(all: EncounterRecords, seen: Draft): '確定' | '破棄' {
+  const finalized = all.finalizedVersions.some((v) => v.recordId === seen.recordId && v.versionNumber >= seen.versionNumber)
+  return finalized ? '確定' : '破棄'
+}
+
 type SaveState = { kind: 'clean' } | { kind: 'saving' } | { kind: 'saved'; at: string } | { kind: 'failed'; message: string }
 
+/** 確定の窓。版・試みの番号と revision は、窓を開いたときのもの（送り直しも同じ番号で送る。#1183、HZ-104）。 */
 type Confirm = {
   recordId: string
   revision: number
+  attemptNumber: number
   soap: Soap
   clinicalAt: string
   requestId: string
@@ -384,8 +393,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const createRequestId = useRef(newRequestId())
   /** 破棄できたか分からない下書き。後の保存で「破棄済み」と分かっても、画面に書いた文を消さない（#1173）。 */
   const unknownDiscard = useRef<Draft | null>(null)
+  /** 別の画面で下書きが確定・破棄されていて、保存できなかった入力。別の下書きには書かず、職員が消すまで記録の面に残す（#1183、HZ-104）。 */
+  const [kept, setKept] = useState<readonly KeptInput[]>([])
+  const keptRef = useRef<readonly KeptInput[]>([])
+  const keptBoxRef = useRef<HTMLDivElement>(null)
+  /** 入力を残した回数（欄の中身が替わったので、書いていた欄からフォーカスを外す求め）。 */
+  const [keptFocus, setKeptFocus] = useState(0)
   /** 別の画面で片付いていたために、最後に別のものへ替えた下書きと、その片付き方（破棄の窓を閉じるときの知らせに書く）。 */
-  const replacedDraft = useRef<{ opened: symbol; how: '破棄' | '取消' | '確定' } | null>(null)
+  const replacedDraft = useRef<{ opened: symbol; how: '破棄' | '取消' | '確定' | null } | null>(null)
   /** 結果が分からない確定（同じ requestId・同じ revision で送り直すだけにする。ADR-0012、14.7節）。 */
   const [unknownFinalize, setUnknownFinalize] = useState<Confirm | null>(null)
   const saving = useRef<Promise<Draft | null> | null>(null)
@@ -639,6 +654,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     const nextForm: Soap = { subjective: next.saved.subjective, objective: next.saved.objective, assessment: next.saved.assessment, plan: next.saved.plan }
     if (mine === undefined) createRequestId.current = newRequestId()
     unknownDiscard.current = null
+    setBlock((b) => (b?.kind === 'conflict' ? null : b)) // 前の下書きの食い違いを、替わった後の下書きに残さない（「破棄しました」と「まだ保存されていません」が並ぶ）
     // 順番を待っている保存が、描き直しの前に前の下書き・前の入力を送らないよう、写しも一緒に替える（#1173）
     draftRef.current = next
     formRef.current = nextForm
@@ -686,18 +702,52 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   useEffect(() => {
     dxDirtyRef.current = dxDirty
     guideDirtyRef.current = guideDirty
-    onDirtyChange(dirty || rxDirty || labDirty || nrDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0)
-  }, [dirty, rxDirty, labDirty, nrDirty, dxDirty, guideDirty, addendaDirty, onDirtyChange])
+    onDirtyChange(dirty || rxDirty || labDirty || nrDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0 || kept.length > 0)
+  }, [dirty, rxDirty, labDirty, nrDirty, dxDirty, guideDirty, addendaDirty, kept, onDirtyChange])
+
+  const changeKept = useCallback((next: readonly KeptInput[]) => {
+    keptRef.current = next
+    setKept(next)
+  }, [])
+  /** 下書きが別のものに替わる前に、保存していない入力（変えた欄・訂正の理由・診療の日時・足す引用）を画面に残す（#1183、HZ-104）。 */
+  const keepInput = useCallback((): void => {
+    const d = draftRef.current
+    if (d === null) return
+    const items: { label: string; text: string }[] = soapFields.filter((f) => formRef.current[f] !== d.saved[f]).map((f) => ({ label: soapLabels[f], text: formRef.current[f] }))
+    const quotes = pendingRef.current.adds.map((a) => valueText(a.values))
+    if (quotes.length > 0) items.push({ label: 'O欄に引用しようとした値', text: quotes.join('、') })
+    if (d.versionNumber > 1 && reasonRef.current !== d.savedReason) items.push({ label: '訂正の理由', text: reasonRef.current })
+    const clinicalAt = clinicalRef.current === null || clinicalRef.current === toClinicInputValue(d.clinicalAt) ? null : fromClinicInputValue(clinicalRef.current)
+    if (clinicalAt !== null) items.push({ label: '診療の日時', text: formatDateTime(clinicalAt) })
+    if (items.length === 0) return
+    changeKept([...keptRef.current.filter((k) => k.opened !== d.opened), { opened: d.opened, from: d.versionNumber > 1 ? `訂正の下書き（第${d.versionNumber}版）` : '下書き', items }])
+    setKeptFocus((n) => n + 1)
+  }, [changeKept])
+  // 書いていた欄の中身が別の下書きに替わったので、続けて打った文がそこへ入らないよう、残した入力へフォーカスを移す。ほかの面・窓に移っていれば動かさない。
+  useLayoutEffect(() => {
+    if (keptFocus === 0) return
+    const box = keptBoxRef.current
+    const now = document.activeElement
+    const writing = (now instanceof HTMLTextAreaElement || now instanceof HTMLInputElement) && now.closest('[data-record-editor]') !== null
+    if (box === null || !(now === null || now === document.body || writing)) return
+    revealBelowHeader(box)
+    box.focus({ preventScroll: true })
+  }, [keptFocus])
 
   /** 失敗の応答を受ける（保存・作成で共通）。 */
   const onProblem = useCallback(
     async (problem: Problem, what: string): Promise<void> => {
       /** 開いている下書きは別の画面で片付いていた：知らせて、読み直した下書き（なければ空）に替える。 */
-      const replaceDraft = async (how: '破棄' | '取消' | '確定', text: string): Promise<void> => {
+      const replaceDraft = async (how: '破棄' | '取消' | '確定' | null, text: string, read?: EncounterRecords): Promise<void> => {
+        const seen = draftRef.current?.opened
         setMessage(text)
-        if (draftRef.current !== null) replacedDraft.current = { opened: draftRef.current.opened, how }
-        const r = await loadAll()
-        if (r !== null && encounter !== null) takeDraft(r.myDrafts[0], encounter.acceptedAt)
+        if (seen !== undefined) replacedDraft.current = { opened: seen, how }
+        const r = read ?? (await loadAll())
+        if (draftRef.current?.opened !== seen) return // 待つ間に、もう別の下書きに替わっている
+        keepInput() // 読み直しを待つ間に書いた分も含めて残す（読めなかったときは、読めなかった画面に出す）
+        if (r === null || encounter === null) return
+        takeDraft(r.myDrafts[0], encounter.acceptedAt)
+        if (r.myDrafts.length > 0) setMessage(`${text}今は${r.myDrafts[0].versionNumber > 1 ? `訂正の下書き（第${r.myDrafts[0].versionNumber}版）` : '別の下書き'}を開いています。内容を確かめてください。`)
       }
       if (problem.type === 'record-context-mismatch') {
         setBlock({ kind: 'mismatch' })
@@ -708,7 +758,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         return
       }
       // 下書きが別のものに替わると分かった時点で、開いているテンプレートの窓からは入れない（読み直しを待たない。14.8）。
-      if (problem.type === 'draft-discarded' || problem.type === 'record-voided' || problem.type === 'draft-already-finalized') setDraftRound((n) => n + 1)
+      if (problem.type === 'draft-discarded' || problem.type === 'record-voided' || problem.type === 'draft-already-finalized' || problem.type === 'draft-not-found') setDraftRound((n) => n + 1)
       if (problem.type === 'draft-discarded') {
         await replaceDraft('破棄', 'この下書きは破棄されています（別の画面で破棄した可能性があります）。')
         return
@@ -717,15 +767,36 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         await replaceDraft('取消', 'この記録は取消されています（別の画面で取消した可能性があります）。')
         return
       }
+      if (problem.type === 'draft-not-found') {
+        await replaceDraft(null, 'この下書きは見つかりません（別の画面で片付けた可能性があります）。')
+        return
+      }
       if (problem.type === 'encounter-cancelled') {
         setBlock({ kind: 'cancelled' })
         return
       }
       if (problem.type === 'draft-revision-conflict' || problem.type === 'open-draft-exists') {
         const r = await loadAll()
-        const server = r?.myDrafts.find((d) => problem.type === 'open-draft-exists' ? d.recordId === existingRecordId(problem.body) : d.recordId === draftRef.current?.recordId)
-        if (server !== undefined) {
+        if (r === null) {
+          keepInput()
+          return
+        }
+        const seen = draftRef.current
+        const exists = problem.type === 'open-draft-exists'
+        const server = r.myDrafts.find((d) => (exists ? d.recordId === existingRecordId(problem.body) : seen !== null && sameDraft(d, seen)))
+        // 上書きを選ばせるのは、同じ下書き（同じ版・試み）か、初版の下書きだけ。訂正の下書きを、別の下書きの入力で上書きさせない（#1183、HZ-104）
+        if (server !== undefined && (!exists || server.versionNumber === 1)) {
           setBlock({ kind: 'conflict', server, at: server.lastDraftedAt })
+          return
+        }
+        if (server !== undefined) {
+          await replaceDraft(null, 'この受付には、別の画面で始めた訂正の下書きがあります。', r)
+          return
+        }
+        if (!exists && seen !== null) {
+          const how = fateOf(r, seen)
+          setDraftRound((n) => n + 1)
+          await replaceDraft(how, how === '確定' ? 'この記録は、既に確定されています（別の画面で確定した可能性があります）。' : 'この下書きは破棄されています（別の画面で破棄した可能性があります）。', r)
           return
         }
       }
@@ -741,7 +812,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       setSave({ kind: 'failed', message: `${what}（下を見てください）` })
       setMessage(`${what}。入力を確かめて、もう一度保存してください。`)
     },
-    [loadAll, encounter, takeDraft],
+    [loadAll, encounter, takeDraft, keepInput],
   )
 
   /** 今の入力を下書きとして保存し、保存できた下書きを返す（保存するものがなければ今の下書き）。保存できなければ null。重ならないよう1件ずつ送る。 */
@@ -797,6 +868,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             result = await saveDraft(recordId, {
               patientId: patient.patientId,
               encounterId,
+              versionNumber: d.versionNumber,
+              attemptNumber: d.attemptNumber,
               expectedRevision: revision,
               clinicalAt,
               ...content,
@@ -920,6 +993,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     if (dx === 'unknown') left.push('disease-unknown')
     if (guide === 'unknown') left.push('guide-unknown')
     if (!record || !rx || !lab || !nr) left.push('unsaved')
+    if (keptRef.current.length > 0) left.push('kept-input')
     if (dx === 'input') left.push('disease-input')
     if (guide === 'input') left.push('guide-input')
     if (addendaDirtyNow.current.size > 0) left.push('addendum-input')
@@ -1031,6 +1105,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     setConfirm({
       recordId: d.recordId,
       revision: d.revision,
+      attemptNumber: d.attemptNumber,
       soap: d.saved,
       clinicalAt: d.clinicalAt,
       requestId: newRequestId(),
@@ -1046,7 +1121,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const sendFinalize = async (c: Confirm) => {
     setConfirm({ ...c, phase: 'sending', stop: null })
     try {
-      const r = await finalizeRecord(c.recordId, { requestId: c.requestId, patientId: patient.patientId, encounterId, expectedRevision: c.revision })
+      const r = await finalizeRecord(c.recordId, { requestId: c.requestId, patientId: patient.patientId, encounterId, versionNumber: c.versionNumber, attemptNumber: c.attemptNumber, expectedRevision: c.revision })
       if (r.ok) {
         // 確定の成功を受けた時点で［入れる前に戻す］の控えを捨てる（読み直しを待つ間に、確定した文と画面を食い違わせない。HZ-104）。
         setTemplateUndo(null)
@@ -1318,6 +1393,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       setDiscardOpen(null)
       if (outcome === 'finalized') {
         setMessage('この記録は、既に確定されています（別の画面で確定した可能性があります）。')
+        keepInput()
         await reloadAndTake()
         return
       }
@@ -1435,6 +1511,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     </h2>
   )
 
+  const keptInputs = <KeptInputs inputs={kept} boxRef={keptBoxRef} onRemove={(opened) => changeKept(keptRef.current.filter((k) => k.opened !== opened))} />
+
   if (loadError !== null) {
     return (
       <section aria-labelledby="exam-title" className={styles.screen}>
@@ -1449,6 +1527,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         </header>
         <div className={styles.errorBody}>
           <Notice kind="error">{loadError}</Notice>
+          {message !== null && kept.length > 0 && <Notice kind="error">{message}</Notice>}
+          {keptInputs}
         </div>
       </section>
     )
@@ -1670,7 +1750,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   /** ［状態を戻す］が押せる形で出ているか（処方・検査の面の案内の出し分け。PR #924 の臨床安全の S1） */
   const revertable = revertOption !== null && revertOption.blockedBy === null
   /** 保存していない入力（戻した後は画面を開き直すので、入力があるうちは戻させない）。 */
-  const anyDirty = dirty || rxDirty || labDirty || nrDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0
+  const anyDirty = dirty || rxDirty || labDirty || nrDirty || dxDirty !== false || guideDirty !== false || addendaDirty.size > 0 || kept.length > 0
   /**
    * ［状態を戻す］を押したとき（14.8）。戻した後は画面を開き直す（入力の欄を空にして読み直す）ので、保存していない入力があれば、
    * 画面を離れるときと同じ保存（記録・処方・検査の下書き）をしてから窓を開く。保存できない入力（入れかけの病名・追記、保存の失敗）が
@@ -1699,6 +1779,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       const how: Record<Exclude<ExamLeft, 'unsaved'>, string> = {
         'disease-unknown': '先に病名のタブで［確定されたか確かめる］を押してください。',
         'guide-unknown': '先に次回の目安のタブで［保存されたか確かめる］を押してください。',
+        'kept-input': `要る文を写して［保存できなかった入力を消す］を押してから${again}`,
         'disease-input': `病名を確定するか入力を消してから${again}`,
         'guide-input': `目安を保存するか［入力をやめる］を押してから${again}`,
         'addendum-input': `追記を保存するか入力を消してから${again}`,
@@ -2150,7 +2231,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             )}
             {startInfo !== null && <Notice kind="info">{startInfo}</Notice>}
             {message !== null && <Notice kind="error">{message}</Notice>}
-
+            {keptInputs}
 
             {encounter.status === 'cancelled' || block?.kind === 'cancelled' ? (
               <Notice kind="error">この受付は取り消されています。受付一覧を読み直してください。</Notice>
@@ -2213,6 +2294,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               <QuoteContext value={quoting}>
               <div
                 className={[styles.soap, draft.recordId === null && allBlank(form) ? '' : 'soap-draft'].filter(Boolean).join(' ')}
+                data-record-editor=""
                 style={{ '--quote-head-extra': `${quoteHeadExtra}px` } as CSSProperties}
               >
                 {soapFields.map((field, i) => {
@@ -2237,7 +2319,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
               </div>
               </QuoteContext>
               {isCorrection && (
-                <div className="correction-reason">
+                <div className="correction-reason" data-record-editor="">
                   <ReasonField id="correction-reason" label="訂正の理由*" value={reasonInput} onChange={(v) => setReasonInput(v)} />
                   <p className="field-hint">訂正を確定するには理由が要ります（何を、なぜ直したか）</p>
                   {baseVersion !== undefined && (
@@ -2345,7 +2427,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
                         onOpenLabReport={onOpenLabReport}
                         onReread={async () => {
                           setAddendaBlock(null)
-                          return (await loadAll())?.myAddendumDrafts.map((d) => d.recordId) ?? null
+                          return (await loadAll())?.myAddendumDrafts.map((d) => draftKey(d)) ?? null
                         }}
                         onDirtyChange={reportAddendumDirty}
                       />

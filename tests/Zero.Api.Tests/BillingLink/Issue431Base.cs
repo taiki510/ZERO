@@ -234,8 +234,8 @@ public abstract class Issue431Base : Issue430Base
 
     // ---------- 記録の訂正・取消・2件目（record-corrections.md の口。Issue422TestBase と同じ本文） ----------
 
-    /// <summary>記録を訂正して確定し、新しい版の ID を返す（版が1つ増える）。</summary>
-    protected async Task<string> CorrectRecordAsync(Ready431 r, string baseVersionId, string text = "訂正した訴え")
+    /// <summary>記録を訂正して確定し、新しい版の ID を返す（版が1つ増える）。前にやめた訂正があれば attemptNumber を渡す（#1183）。</summary>
+    protected async Task<string> CorrectRecordAsync(Ready431 r, string baseVersionId, string text = "訂正した訴え", int attemptNumber = 1)
     {
         var started = await r.S.Physician.PostAsync($"{Rec}/{r.RecordId}/corrections", new JsonObject
         {
@@ -247,11 +247,11 @@ public abstract class Issue431Base : Issue430Base
         Assert.True(started.StatusCode == HttpStatusCode.Created, $"訂正の作成が {(int)started.StatusCode}: {await started.Content.ReadAsStringAsync(Ct)}");
         var draft = (await JsonOf(started))!;
         var (revision, versionNumber) = ((int)draft["revision"]!, (int)draft["versionNumber"]!);
-        var body = SaveBody(r.PatientId, r.EncounterId, revision, text, "架空の所見", "架空の評価", "架空の計画", await AcceptedAtAsync(r.EncounterId), versionNumber);
+        var body = SaveBody(r.PatientId, r.EncounterId, revision, text, "架空の所見", "架空の評価", "架空の計画", await AcceptedAtAsync(r.EncounterId), versionNumber, attemptNumber);
         body["correctionReason"] = "架空の理由：数値の誤記";
         var saved = await SaveAsync(r.S.Physician, r.RecordId, body);
         Assert.True(saved.StatusCode == HttpStatusCode.OK, $"訂正の保存が {(int)saved.StatusCode}: {await saved.Content.ReadAsStringAsync(Ct)}");
-        var finalized = await FinalizeAsync(r.S.Physician, r.RecordId, r.PatientId, r.EncounterId, (int)(await JsonOf(saved))!["revision"]!, versionNumber: versionNumber);
+        var finalized = await FinalizeAsync(r.S.Physician, r.RecordId, r.PatientId, r.EncounterId, (int)(await JsonOf(saved))!["revision"]!, versionNumber: versionNumber, attemptNumber: attemptNumber);
         Assert.True(finalized.StatusCode == HttpStatusCode.OK, $"訂正の確定が {(int)finalized.StatusCode}: {await finalized.Content.ReadAsStringAsync(Ct)}");
         return (string)(await JsonOf(finalized))!["versionId"]!;
     }

@@ -43,7 +43,7 @@ function serve(server: Server = {}) {
   const saves: Json[] = []
   const calls: string[] = []
   const records = (patientId: string, encounterId: string, recordId: string, content: Soap) =>
-    reply({ encounterId, patientId, finalizedVersions: [], otherDrafts: [], myDrafts: [{ recordId, versionNumber: 1, revision, clinicalAt: '2026-12-12T00:55:00Z', clinicalAtOutsideServiceDate: false, lastDraftedAt: at, ...content, quotations: [] }] })
+    reply({ encounterId, patientId, finalizedVersions: [], otherDrafts: [], myDrafts: [{ recordId, versionNumber: 1, attemptNumber: 1, revision, clinicalAt: '2026-12-12T00:55:00Z', clinicalAtOutsideServiceDate: false, lastDraftedAt: at, ...content, quotations: [] }] })
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -145,7 +145,7 @@ describe('REQ-304・#547：テンプレートを記録に入れる', () => {
     expect(screen.getByText('テンプレートの文を S に足しました。まだ確定していません。')).toBeTruthy()
     fireEvent.blur(field('S'))
     await waitFor(() => expect(saves).toHaveLength(1))
-    expect(saves[0]).toEqual({ patientId: 'p-1', encounterId: 'e-1', expectedRevision: 3, clinicalAt: '2026-12-12T00:55:00Z', ...inserted })
+    expect(saves[0]).toEqual({ patientId: 'p-1', encounterId: 'e-1', versionNumber: 1, attemptNumber: 1, expectedRevision: 3, clinicalAt: '2026-12-12T00:55:00Z', ...inserted })
     expect(calls.filter((c) => c.includes('finalize'))).toEqual([])
   })
 
@@ -224,7 +224,7 @@ describe('REQ-304・#547：テンプレートを記録に入れる', () => {
   })
 
   it('TV-4(3)：保存が衝突して見比べている間は、戻すを押せず、この画面の入力は変わらない', async () => {
-    serve({ saves: [() => problem(409, 'draft-revision-conflict')], reread: async () => reply({ encounterId: 'e-1', patientId: 'p-1', finalizedVersions: [], otherDrafts: [], myDrafts: [{ recordId: 'r-1', versionNumber: 1, revision: 9, clinicalAt: '2026-12-12T00:55:00Z', clinicalAtOutsideServiceDate: false, lastDraftedAt: at, ...before, quotations: [] }] }) })
+    serve({ saves: [() => problem(409, 'draft-revision-conflict')], reread: async () => reply({ encounterId: 'e-1', patientId: 'p-1', finalizedVersions: [], otherDrafts: [], myDrafts: [{ recordId: 'r-1', versionNumber: 1, attemptNumber: 1, revision: 9, clinicalAt: '2026-12-12T00:55:00Z', clinicalAtOutsideServiceDate: false, lastDraftedAt: at, ...before, quotations: [] }] }) })
     await open()
     await insert()
     fireEvent.blur(field('S'))

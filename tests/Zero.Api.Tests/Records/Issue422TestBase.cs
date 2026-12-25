@@ -111,13 +111,13 @@ public abstract class Issue422TestBase : RecordsTestBase
         return (int)JsonNode.Parse(body)!["revision"]!;
     }
 
-    /// <summary>訂正を作って理由と中身を保存し、確定して新しい版の ID を返す。</summary>
+    /// <summary>訂正を作って理由と中身を保存し、確定して新しい版の ID を返す。前にやめた訂正があれば attemptNumber を渡す（#1183）。</summary>
     protected async Task<string> CorrectOkAsync(Browser browser, string recordId, string patientId, string encounterId, string baseVersionId,
-        string reason = "架空の理由：数値の誤記", string s = "訂正した訴え")
+        string reason = "架空の理由：数値の誤記", string s = "訂正した訴え", int attemptNumber = 1)
     {
         var (versionNumber, revision) = await StartCorrectionOkAsync(browser, recordId, patientId, encounterId, baseVersionId);
-        revision = await SaveCorrectionOkAsync(browser, recordId, patientId, encounterId, revision, reason, s, versionNumber);
-        var response = await FinalizeAsync(browser, recordId, patientId, encounterId, revision, versionNumber: versionNumber);
+        revision = await SaveCorrectionOkAsync(browser, recordId, patientId, encounterId, revision, reason, s, versionNumber, attemptNumber);
+        var response = await FinalizeAsync(browser, recordId, patientId, encounterId, revision, versionNumber: versionNumber, attemptNumber: attemptNumber);
         var body = await response.Content.ReadAsStringAsync(Ct);
         Assert.True(response.StatusCode == HttpStatusCode.OK, $"訂正の確定が {(int)response.StatusCode}: {body}");
         return (string)JsonNode.Parse(body)!["versionId"]!;

@@ -1,0 +1,22 @@
+/* 保存できなかった入力（#1183）。記録の面の知らせの下に置く。長い文でも欄を押し下げすぎないよう、中身だけをスクロールさせる。 */
+.box {
+  --layout-kept-max-height: 9rem;
+  display: grid;
+  gap: var(--zero-space-1);
+}
+
+.head {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+.head > button {
+  flex: none;
+}
+
+.items {
+  max-height: var(--layout-kept-max-height);
+  overflow: auto;
+}

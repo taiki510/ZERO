@@ -67,7 +67,7 @@ export function RecordWindowDialog({ window: w, patient, encounter, request, now
 
   const send = async (): Promise<ApiResult<{ readonly at: string }>> => {
     const target = { patientId: patient.patientId, encounterId: encounter.encounterId }
-    if (w.kind === 'finalize') return finalizeRecord(w.editing.recordId, { ...target, requestId, expectedRevision: w.editing.revision })
+    if (w.kind === 'finalize') return finalizeRecord(w.editing.recordId, { ...target, requestId, versionNumber: w.editing.versionNumber, attemptNumber: w.editing.attemptNumber, expectedRevision: w.editing.revision })
     if (w.kind === 'void') return voidRecord(w.record.recordId, { ...target, requestId, versionId: w.record.versionId, reason })
     return discardDraft(w.editing.recordId, { ...target, versionNumber: w.editing.versionNumber, attemptNumber: w.editing.attemptNumber, expectedRevision: w.editing.revision, reason })
   }

@@ -71,6 +71,8 @@ async function prepareAcceptedVisit(page: Page, name: string, kana: string, dise
   const saved = await api(page, 'PUT', `/api/records/${String(record.recordId)}/draft`, {
     patientId,
     encounterId,
+    versionNumber: 1,
+    attemptNumber: 1,
     expectedRevision: record.revision,
     clinicalAt: detail.acceptedAt,
     subjective: '架空の訴え',
@@ -78,7 +80,7 @@ async function prepareAcceptedVisit(page: Page, name: string, kana: string, dise
     assessment: '架空の評価',
     plan: '架空の計画',
   })
-  await api(page, 'POST', `/api/records/${String(record.recordId)}/finalize`, { requestId: crypto.randomUUID(), patientId, encounterId, expectedRevision: saved.revision })
+  await api(page, 'POST', `/api/records/${String(record.recordId)}/finalize`, { requestId: crypto.randomUUID(), patientId, encounterId, versionNumber: 1, attemptNumber: 1, expectedRevision: saved.revision })
   await logout(page)
 
   await loginByScreen(page, 'dev-clerk')

@@ -78,7 +78,7 @@ public sealed class Issue431ChangedMarkTests : Issue431Base
         AssertParts(await ChangedPartsAsync(r), "下書きの保存と破棄だけ");
 
         // 対照：確定すれば印が出る
-        await CorrectRecordAsync(r, r.RecordVersionId);
+        await CorrectRecordAsync(r, r.RecordVersionId, attemptNumber: 2);
         AssertParts(await ChangedPartsAsync(r), "対照：訂正の確定", "records");
     }
 

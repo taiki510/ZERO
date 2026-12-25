@@ -62,7 +62,7 @@ function server(s: Server = {}) {
       case undefined:
         return s.detail?.(id) ?? json(encounterDetail(id, people[id].person))
       case '/records':
-        return json({ ...own, finalizedVersions: [], myDrafts: [{ recordId: `r-${id}`, versionNumber: 1, revision: 1, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '' }], otherDrafts: [] })
+        return json({ ...own, finalizedVersions: [], myDrafts: [{ recordId: `r-${id}`, versionNumber: 1, attemptNumber: 1, revision: 1, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '' }], otherDrafts: [] })
       case '/prescriptions':
         return json({ ...own, finalized: [], myDrafts: [], otherDrafts: [] })
       case '/next-visit-guide':

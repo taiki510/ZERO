@@ -223,7 +223,7 @@ export function fetchRecords(encounterId: string, accessReason: string | null = 
         quotations: parseQuotations(d.quotations),
         recordId: str(d.recordId, '記録ID'),
         versionNumber: num(d.versionNumber, '版の番号'),
-        attemptNumber: typeof d.attemptNumber === 'number' ? num(d.attemptNumber, '試みの番号') : 1,
+        attemptNumber: num(d.attemptNumber, '試みの番号'),
         baseVersionId: typeof d.baseVersionId === 'string' ? d.baseVersionId : null,
         correctionReason: typeof d.correctionReason === 'string' ? d.correctionReason : null,
         rewriteOf: rewriteOf(d.rewriteOf),
@@ -300,9 +300,12 @@ export type Saved = {
   readonly quotations: readonly Quotation[] | null
 }
 
+/** 保存・確定で名指しする下書き：同じ記録でも、確定して訂正を始める・やめて作り直すと、版か試みの番号が変わる（revision は版・試みごとに数え直すので、それだけでは見分けられない。#1183、HZ-104）。 */
+export type DraftNumbers = { readonly versionNumber: number; readonly attemptNumber: number }
+
 export function saveDraft(
   recordId: string,
-  body: Soap & { patientId: PatientId; encounterId: string; expectedRevision: number; clinicalAt: string; correctionReason?: string; quotations?: readonly SourceRef[] },
+  body: Soap & DraftNumbers & { patientId: PatientId; encounterId: string; expectedRevision: number; clinicalAt: string; correctionReason?: string; quotations?: readonly SourceRef[] },
 ): Promise<ApiResult<Saved>> {
   return call('PUT', `/api/records/${encodeURIComponent(recordId)}/draft`, (v) => {
     const r = rec(v)
@@ -312,7 +315,7 @@ export function saveDraft(
 
 export type Finalized = { readonly versionId: string; readonly versionNumber: number; readonly finalizedAt: string; readonly encounterStatus: EncounterStatus }
 
-export function finalizeRecord(recordId: string, body: { requestId: string; patientId: PatientId; encounterId: string; expectedRevision: number }): Promise<ApiResult<Finalized>> {
+export function finalizeRecord(recordId: string, body: DraftNumbers & { requestId: string; patientId: PatientId; encounterId: string; expectedRevision: number }): Promise<ApiResult<Finalized>> {
   return call('POST', `/api/records/${encodeURIComponent(recordId)}/finalize`, (v) => {
     const r = rec(v)
     return { versionId: str(r.versionId, '版ID'), versionNumber: num(r.versionNumber, '版の番号'), finalizedAt: str(r.finalizedAt, '確定日時'), encounterStatus: encounterStatus(r.encounterStatus) }
@@ -333,7 +336,7 @@ export function createAddendum(
 /** 追記の下書きを保存する（日時は書き始めた時刻のまま変えられないので送らない。record-addenda.md 6.2）。 */
 export function saveAddendumDraft(
   recordId: string,
-  body: Soap & { patientId: PatientId; encounterId: string; expectedRevision: number; correctionReason?: string },
+  body: Soap & DraftNumbers & { patientId: PatientId; encounterId: string; expectedRevision: number; correctionReason?: string },
 ): Promise<ApiResult<Saved>> {
   return call('PUT', `/api/records/${encodeURIComponent(recordId)}/draft`, (v) => {
     const r = rec(v)
