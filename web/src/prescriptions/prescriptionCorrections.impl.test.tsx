@@ -126,13 +126,13 @@ describe('REQ-405 #1071 別の画面で下書きが入れ替わった後に、�
     const calls = serve(w)
     show()
     await openRx()
-    expect(screen.getByRole('tab', { name: /^処方（下書き 1/ })).toBeTruthy()
+    expect(await screen.findByRole('tab', { name: /^処方（下書き 1/ })).toBeTruthy() // 件数は描画の後の効果で届く
     w.hooks.push({ when: isSave, reply: () => { w.rxs[0].versions.push(ver('rx-p-1', 1)); w.rxs[0].draft = draft(2); return problem(409, 'draft-already-finalized') } })
     fireEvent.change(within(panel()).getAllByRole('textbox', { name: '量' })[0], { target: { value: '7' } })
     fireEvent.click(within(panel()).getByRole('button', { name: '下書きを保存する' }))
     await seen('この処方は、既に確定されています')
     await waitFor(() => closedCard())
-    expect(screen.getByRole('tab', { name: /^処方（下書き 0/ })).toBeTruthy()
+    expect(await screen.findByRole('tab', { name: /^処方（下書き 0/ })).toBeTruthy() // 件数は描画の後の効果で届く
     expectIn(panel(), '訂正の下書き（第2版。元：第1版）')
     expectIn(closedCard(), '今の処方は第1版です。')
     expect(within(closedCard()).getAllByRole<HTMLInputElement>('textbox', { name: '量' })[0].value).toBe('7')
