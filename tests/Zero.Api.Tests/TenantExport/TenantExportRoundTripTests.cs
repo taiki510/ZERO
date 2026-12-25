@@ -99,6 +99,22 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         [
             "id", "versionId", "documentId", "patientId", "fieldNo", "kind", "observedId", "acknowledgedBy", "acknowledgedAt", "requestId",
         ],
+        // 印刷・交付・渡し方・設定の変更の記録（#550 の C。形の版35）
+        ["documents/document_print.ndjson"] =
+        [
+            "id", "versionId", "documentId", "patientId", "printNumber", "printKind", "purpose", "layoutVersion", "pageCount", "composedSha256", "printedAt",
+            "printedBy", "requestId", "acknowledgedDemographicsVersion", "unlinkedSourcesAcknowledged",
+        ],
+        ["documents/document_handover.ndjson"] =
+        [
+            "id", "versionId", "documentId", "patientId", "encounterId", "methodId", "handedAt", "handedBy", "requestId", "acknowledgedDemographicsVersion",
+            "notPrintedAcknowledged",
+        ],
+        ["documents/handover_method.ndjson"] =
+        [
+            "id", "code", "label", "active", "displayOrder", "requestId", "createdAt", "createdBy", "updatedAt", "updatedBy",
+        ],
+        ["documents/setting_change.ndjson"] = ["id", "key", "revision", "oldValue", "value", "reason", "changedBy", "changedAt"],
         ["care/setting_change.ndjson"] = ["id", "key", "revision", "oldValue", "value", "reason", "changedAt", "changedBy"],
         ["care/extraction_run.ndjson"] =
         [
