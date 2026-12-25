@@ -140,6 +140,13 @@
   white-space: nowrap;
 }
 
+/* 行の印：共通の印（Mark）と同じ 14px にして1つを1段に収める。印が4つ付いた行でも、1366×768 で3行見えるようにする（V-09。#1145） */
+.rowMarks > span {
+  gap: var(--zero-space-half);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
 /* 知らせの並び */
 .noticeList {
   display: flex;

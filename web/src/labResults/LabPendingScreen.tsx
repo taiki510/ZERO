@@ -73,9 +73,15 @@ function staffText(name: string | null | undefined): string {
   return name ?? '不明な職員'
 }
 
-/** 日数の文（「8日（12/04から）」。UW-4-5）。起点は日本の日付。 */
-function daysText(row: PendingRow): string {
-  return `${row.pendingDays}日（${formatDateOf(row.pendingSince).slice(5)}から）`
+/** 日数の文（「8日（12/04から）」。UW-4-5）。起点は日本の日付。2段にして、印の列に幅を譲る（V-09。#1145）。 */
+function DaysText({ row }: { row: PendingRow }) {
+  return (
+    <span className={styles.nowrap}>
+      {`${row.pendingDays}日`}
+      <br />
+      {`（${formatDateOf(row.pendingSince).slice(5)}から）`}
+    </span>
+  )
 }
 
 /** 患者の組の1行（患者ID・氏名（カナ）・生年月日（満年齢）・性別。13.7 の選んだ行の帯と知らせ）。 */
@@ -308,7 +314,7 @@ export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Prop
         </span>
       ),
     },
-    { key: 'marks', header: '印', cell: (r) => <ReportMarks urgent={r.hasUrgentFlag} outside={r.hasOutOfReference} blocked={r.blockedCorrection !== null} unlinkedElsewhere={r.sameSpecimenUnlinked} /> },
+    { key: 'marks', header: '印', cell: (r) => <span className={styles.rowMarks}><ReportMarks urgent={r.hasUrgentFlag} outside={r.hasOutOfReference} blocked={r.blockedCorrection !== null} unlinkedElsewhere={r.sameSpecimenUnlinked} /></span> },
     {
       key: 'days',
       header: '残っている日数',
@@ -316,7 +322,7 @@ export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Prop
       cell: (r) => (
         <span className={styles.stack}>
           {r.overdue && list?.highlightAfterDays != null && <StateLabel kind="plain">{`${list.highlightAfterDays}日を過ぎた`}</StateLabel>}
-          <span className={styles.nowrap}>{daysText(r)}</span>
+          <DaysText row={r} />
         </span>
       ),
     },
