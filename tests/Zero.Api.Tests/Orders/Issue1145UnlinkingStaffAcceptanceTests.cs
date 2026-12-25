@@ -13,7 +13,6 @@ public sealed class Issue1145UnlinkingStaffAcceptanceTests : Issue1145RemainingR
     // ---------- LR-26 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-602-4")]
     [Trait("Hazard", "HZ-528")]
@@ -62,7 +61,6 @@ public sealed class Issue1145UnlinkingStaffAcceptanceTests : Issue1145RemainingR
 
     /// <summary>何が同じか・どう結び付いたかの場面ごとに、取り消す前と後の両方で、残る報告が出る。条件は 6.2.1 と同じ1か所（LR-19 の (b)(c)(i)(j) に当たる）。</summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-602-4")]
     [Trait("Hazard", "HZ-528")]
@@ -116,7 +114,6 @@ public sealed class Issue1145UnlinkingStaffAcceptanceTests : Issue1145RemainingR
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-602-4")]
     [Trait("Hazard", "HZ-528")]
@@ -139,7 +136,6 @@ public sealed class Issue1145UnlinkingStaffAcceptanceTests : Issue1145RemainingR
 
     /// <summary>A が今どこに結び付いているかで、取り消した結び付けの並びが変わる。P1 に戻れば、同じ X は生きている結び付けの側に1度だけ出る。</summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-602-6")]
     [Trait("Hazard", "HZ-528")]
@@ -167,7 +163,6 @@ public sealed class Issue1145UnlinkingStaffAcceptanceTests : Issue1145RemainingR
     /// 別の医療機関の場面は、同じ受付番号・同じ採取日の報告が、向こうの患者に結び付いていて確認済み。
     /// </summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-602-4")]
     [Trait("Req", "REQ-703")]
@@ -231,7 +226,6 @@ public sealed class Issue1145UnlinkingStaffAcceptanceTests : Issue1145RemainingR
 
     /// <summary>7.7 に項目を足しても、閲覧の記録は増えない（足す項目は、既に開いた患者の情報だけ。8節）。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-702")]
     [Trait("Hazard", "HZ-528")]

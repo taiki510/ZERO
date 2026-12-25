@@ -13,7 +13,6 @@ public sealed class Issue1145ReviewerNoticeAcceptanceTests : Issue1145RemainingR
     // ---------- LR-30 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-528")]
@@ -60,7 +59,6 @@ public sealed class Issue1145ReviewerNoticeAcceptanceTests : Issue1145RemainingR
 
     /// <summary>両方を確認した医師は this-report。知らせを出しても、前の患者の閲覧の記録は今までどおり残る。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Req", "REQ-702")]
@@ -85,7 +83,6 @@ public sealed class Issue1145ReviewerNoticeAcceptanceTests : Issue1145RemainingR
 
     /// <summary>確認の時刻でも、結び付けの時刻でも絞らない：取消を知らないまま後から確認した医師と、取消の後に理由つきで手で結び付けた報告を確認した医師にも出す。</summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-528")]
@@ -115,7 +112,6 @@ public sealed class Issue1145ReviewerNoticeAcceptanceTests : Issue1145RemainingR
 
     /// <summary>既読にする前に A が結び付け直されても、知らせは消えない（PR #1166 の S1）。同じ患者に戻ったときだけ nowLinkedToThisPatient が真。</summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-528")]
@@ -146,7 +142,6 @@ public sealed class Issue1145ReviewerNoticeAcceptanceTests : Issue1145RemainingR
     /// A を確認した医師（this-report）の A の知らせは残り、残りの並びが空になる（PR #1166 の R8）。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-528")]
@@ -168,7 +163,6 @@ public sealed class Issue1145ReviewerNoticeAcceptanceTests : Issue1145RemainingR
     // ---------- LR-31 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-528")]
@@ -190,7 +184,6 @@ public sealed class Issue1145ReviewerNoticeAcceptanceTests : Issue1145RemainingR
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-528")]

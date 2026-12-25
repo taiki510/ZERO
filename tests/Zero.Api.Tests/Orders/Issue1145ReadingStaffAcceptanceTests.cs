@@ -14,7 +14,6 @@ public sealed class Issue1145ReadingStaffAcceptanceTests : Issue1145RemainingRes
     // ---------- LR-28 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-603")]
     [Trait("Hazard", "HZ-528")]
@@ -58,7 +57,6 @@ public sealed class Issue1145ReadingStaffAcceptanceTests : Issue1145RemainingRes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-602-2")]
     [Trait("Req", "REQ-603")]
@@ -77,7 +75,6 @@ public sealed class Issue1145ReadingStaffAcceptanceTests : Issue1145RemainingRes
 
     /// <summary>A を結び付け直した先で、X の印と前の取消の出方が分かれる。A 自身には「同じ報告」の取消として出る（印は付けない）。</summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-602-6")]
     [Trait("Hazard", "HZ-528")]
@@ -113,7 +110,6 @@ public sealed class Issue1145ReadingStaffAcceptanceTests : Issue1145RemainingRes
 
     /// <summary>前の患者の取消を今の患者の画面に出さない（逆向き）と、P1' にある同じ採取日の報告に P1 の取消が付かないこと。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-602-6")]
     [Trait("Hazard", "HZ-528")]
@@ -137,7 +133,6 @@ public sealed class Issue1145ReadingStaffAcceptanceTests : Issue1145RemainingRes
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-603")]
     [Trait("Hazard", "HZ-528")]
@@ -159,7 +154,6 @@ public sealed class Issue1145ReadingStaffAcceptanceTests : Issue1145RemainingRes
     // ---------- LR-29 ----------
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-701")]
     [Trait("Hazard", "HZ-528")]

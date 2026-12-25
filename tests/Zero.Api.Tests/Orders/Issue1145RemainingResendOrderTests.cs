@@ -14,7 +14,6 @@ public sealed class Issue1145RemainingResendOrderTests : Issue1145RemainingResen
     // ---------- LR-32 同時 ----------
 
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-602-4")]
     [Trait("Req", "REQ-604-7")]
@@ -127,7 +126,6 @@ public sealed class Issue1145RemainingResendOrderTests : Issue1145RemainingResen
     /// 乱数の前に、どの結果も必ず1回は起きる決まった並びを流す（空振りを防ぐ）。
     /// </summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Issue", "1145")]
     [Trait("Req", "REQ-602-4")]
     [Trait("Req", "REQ-603")]

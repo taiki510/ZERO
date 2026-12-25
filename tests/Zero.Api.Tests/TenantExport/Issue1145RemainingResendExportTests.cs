@@ -59,7 +59,6 @@ public sealed class Issue1145RemainingResendExportTests : Issue949FollowUpExport
     [InlineData("both-moved-to-another-patient")]
     [Trait("Req", "#1145")]
     [Trait("Hazard", "HZ-528")]
-    [Trait("Status", "Pending")]
     public async Task LR34_an_ack_by_the_doctor_who_reviewed_only_the_remaining_report_survives_export_and_import(string later)
     {
         var s = await SceneAsync();
@@ -90,7 +89,6 @@ public sealed class Issue1145RemainingResendExportTests : Issue949FollowUpExport
     [InlineData("same-day-another-patient")]
     [Trait("Req", "#1145")]
     [Trait("Hazard", "HZ-528")]
-    [Trait("Status", "Pending")]
     public async Task LR34_an_ack_rewritten_to_a_doctor_who_has_nothing_to_do_with_either_report_is_refused(string other)
     {
         var s = await SceneAsync();

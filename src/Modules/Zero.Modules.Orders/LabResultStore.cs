@@ -22,8 +22,8 @@ internal sealed record LabResultValueRow(Guid Id, string ItemCode, string ItemNa
 internal sealed record LabResultLinkRow(Guid Id, Guid ReportId, short LinkNo, Guid PatientId, Guid? LabOrderId, Guid ReviewerStaffId, string Method, int DemographicsVersion,
     bool IdentityDiffer, string? Reason, Guid LinkedBy, DateTimeOffset LinkedAt, Guid? RequestId);
 
-/// <summary>患者の、取り消した結び付け（同じ検体の送り直しの照らし 6.2.1 と、その知らせ 7.4 に出す中身）。</summary>
-internal sealed record PatientUndoneLinkRow(LabResultMatching.UndoneLink Link, string SourceName, string AccessionNo, DateTimeOffset UnlinkedAt, Guid UnlinkedBy, string Reason,
+/// <summary>患者の、取り消した結び付け（同じ検体の送り直しの照らし 6.2.1 と、その知らせ 7.4・7.7 に出す中身）。</summary>
+internal sealed record PatientUndoneLinkRow(LabResultMatching.LinkFacts Link, string SourceName, string AccessionNo, DateTimeOffset UnlinkedAt, Guid UnlinkedBy, string Reason,
     bool NowLinkedToThisPatient);
 
 internal sealed record LabResultUnlinkRow(Guid LinkId, Guid ReportId, Guid PatientId, string Reason, Guid UnlinkedBy, DateTimeOffset UnlinkedAt, Guid RequestId);
@@ -385,7 +385,7 @@ internal sealed partial class LabResultStore(PrescriptionStore db)
         await using var reader = await batch.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            var link = new LabResultMatching.UndoneLink(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), Nullable<Guid>(reader, 3),
+            var link = new LabResultMatching.LinkFacts(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), Nullable<Guid>(reader, 3),
                 reader.GetFieldValue<DateOnly>(4), NullableString(reader, 5));
             result.Add(new PatientUndoneLinkRow(link, reader.GetString(6), reader.GetString(7), reader.GetFieldValue<DateTimeOffset>(8), reader.GetGuid(9),
                 reader.GetString(10), reader.GetBoolean(11)));
