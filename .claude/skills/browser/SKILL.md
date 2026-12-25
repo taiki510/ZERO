@@ -89,10 +89,10 @@ scripts/dev-app.sh browse .dev-app/tasks/check.ts      # Write で手順のフ�
 
 - 置き場所：`web/e2e/<名前>.e2e.ts`。`import { expect, test } from './support/test.ts'` を使う（開ける先をこのアプリだけに限る守りが自動で効く）。ログイン・ロック・再認証は `./support/devApp.ts` の `loginByScreen`・`forceIdleLock`・`unlockByScreen`。
 - 試験の名前に、確かめる受入条件（要求の番号など）を入れる。例は `web/e2e/lock.e2e.ts`（NFR-012：ロックの後に再読み込みしてもロック画面に戻る）。
-- 流す：`scripts/dev-app.sh e2e`（引数は `playwright test` に渡る。例：`scripts/dev-app.sh e2e --grep NFR-012`）。CI では `ci.yml` の「画面の通し試験」で毎回流れる。`scripts/verify.sh --full` でも流れる。
+- 流す：`scripts/dev-app.sh e2e`（引数は `playwright test` に渡る。例：`scripts/dev-app.sh e2e --grep NFR-012`）。CI では `ci.yml` の「画面の通し試験」で3つの組に分かれて毎回流れる（`scripts/ci-e2e-tests.sh`。組ごとにアプリと DB が別なので、ほかのファイルの試験が残したデータに頼らない）。`scripts/verify.sh --full` でも流れる。
 - 架空の利用者は試験の間で共有する。ほかの試験が使った利用者の状態（ロック、パスワードの変更など）を前提にしない。失敗が続く操作は、利用者がロックされるので試験にしない。
 - 型検査と lint は `npm run check` に入っている（`web/tsconfig.e2e.json`）。vitest の試験（`*.test.tsx`）とは別に流れる。
-- 失敗したときの画面と記録は、出た場所の `test-results/` にある（画面は Read で見る）。CI では、失敗したときだけ成果物 `e2e-results` に残る。
+- 失敗したときの画面と記録は、出た場所の `test-results/` にある（画面は Read で見る）。CI では、失敗したときだけ成果物 `e2e-results-<組>` に残る。
 
 ## 撮影集（見本とアプリの主な流れを、決まった大きさで撮ってまとめる）
 
@@ -119,7 +119,7 @@ scripts/dev-app.sh album --grep 一本の流れ      # 流れを絞る（残り�
 
 ### 置き場（ブランチ screen-album）
 
-CI（`.github/workflows/screen-album.yml`）が、画面に写るものが変わりうる変更（`web/`・`design/`・`src/`・`deploy/` など）が main に入るたびに撮影集を作り、このリポジトリのブランチ `screen-album` に置く。
+CI（`.github/workflows/screen-album.yml`）が、画面に写るものが変わりうる変更（`web/`・`design/`・`src/`・`deploy/` など）が main に入るたびに、通し試験と同じ3つの組に分けて撮り、1つにまとめて（`scripts/album-merge.sh`）、このリポジトリのブランチ `screen-album` に置く。
 
 - 入口：https://github.com/taiki510/ZERO/blob/screen-album/README.md （github.com にログインしたブラウザで開くだけで、スマートフォンでも画像が並んで見える。zip を落として展開する形ではない）。週次報告にこのリンクを載せる（`.claude/skills/pm-cycle/reports.md`）。
 - 手で作り直すときは、Actions の「Screen album」を main で動かす（workflow_dispatch。main 以外から動かしても置き場には置かない）。
