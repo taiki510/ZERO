@@ -6,7 +6,7 @@
 <link rel="stylesheet" href="qs.css">
 </head>
 <body>
-<!-- 画面QS の状態と、書き写しの画面（Q）の欄に足す注記。docs/specs/questionnaire-intake.md 17.19。値はすべて架空。 -->
+<!-- 画面QS の状態。docs/specs/questionnaire-intake.md 17.19 の5。画面Q に足すものは qs-q-states.html。値はすべて架空。 -->
 <div class="li-states">
   <section class="li-card"><h2>項目が1つもない</h2>
     <span>問診の項目がありません。足すまで、問診の画像と自由記述だけを残せます。診察画面のアレルギー・服用中の薬・主訴（申告）は「未入力」と出ます。</span>
@@ -19,7 +19,7 @@
     <table class="rows"><thead><tr><th>名前</th><th>状態</th><th>操作</th></tr></thead><tbody>
       <tr><td>アレルギー</td><td><span class="state voided">使わない</span><br><span class="sub">書き写せません。診察画面と処方の画面は「未入力」と出ます。</span></td><td><button>使うに戻す</button></td></tr>
       <tr><td>服用中の薬</td><td>まだ足していない</td><td><button>足す</button></td></tr>
-      <tr><td>主訴<br><span class="sub">書き写しの画面での名前：今日のご用件</span></td><td><span class="state plain">使う</span></td><td><button>変える</button> <button>標準の名前に戻す</button></td></tr>
+      <tr><td>主訴<br><span class="sub">書き写しの画面での名前：今日のご用件</span><br><span class="sub">この名前の間に書き写した答えは、戻した後も「主訴」の答えとして残ります。</span></td><td><span class="state plain">使う</span></td><td><button>変える</button> <button>標準の名前に戻す</button></td></tr>
     </tbody></table>
   </section>
   <section class="li-card"><h2>開いた後に、先に変更されていた</h2>
@@ -35,13 +35,8 @@
   <section class="li-card"><h2>同じ名前の項目がある</h2>
     <div class="li-f field-error"><label for="s3">名前</label><input id="s3" type="text" value="お酒"><span class="field-msg-error">同じ名前の項目があります（使わない）。その項目を「使う」に戻すか、別の名前を入れてください。</span></div>
   </section>
-  <section class="li-card"><h2>書き写しの画面（Q）：名前が変わった項目・今は使わない項目</h2>
-    <div class="qs-q"><b>たばこを吸うか</b><div class="qs-a"><span>（●）あり　（　）なし　（　）分からない　<button class="quiet">未入力に戻す</button></span><span class="sub">書き写したときの名前：たばこ</span></div></div>
-    <div class="qs-q"><b>お酒</b><div class="qs-a"><span>（　）あり　（●）なし　（　）分からない　<button class="quiet">未入力に戻す</button></span><span class="sub">今は使わない項目です。未入力に戻して保存すると、入れ直せません。</span></div></div>
-  </section>
-  <section class="li-card"><h2>書き写しの画面（Q）：書いている間に、使わない項目になった</h2>
-    <div class="notice caution"><b>注意</b><span>書き写しを保存できませんでした。入力は残っています。問診の項目を読み直しました。「お酒」は使わない項目になったので、書き写せません。</span></div>
-    <div class="qs-q"><b>お酒</b><div class="qs-a"><span>（●）あり　週に3回くらい</span><span class="li-line"><span class="sub">この入力は保存できません。残すときは、自由記述に書いてください。</span><button>この入力を捨てる</button></span></div></div>
+  <section class="li-card"><h2>名前に「アレルギー」「薬」がある（止めない）</h2>
+    <div class="li-f"><label for="s4">名前</label><input id="s4" type="text" value="食べ物のアレルギー"><span class="field-hint">アレルギーと服用中の薬は、標準の項目に書き写します。</span></div>
   </section>
 </div>
 </body>

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：項目が変わったときの書き写しの画面（#546）</title>
+<link rel="stylesheet" href="qs.css">
+</head>
+<body>
+<!-- 項目の名前・使わないが変わったときに、画面Q・変更の表・確認済みにする窓に足すもの。docs/specs/questionnaire-intake.md 17.19 の6。値はすべて架空。 -->
+<div class="li-states">
+  <section class="li-card"><h2>書き写しの画面（Q）：名前が変わった項目・今は使わない項目</h2>
+    <div class="qs-q"><b>たばこを吸うか</b><div class="qs-a"><span>（●）あり　（　）なし　（　）分からない　<button class="quiet">未入力に戻す</button></span><span class="sub">書き写したときの名前：たばこ</span></div></div>
+    <div class="qs-q"><b>お酒</b><div class="qs-a"><span>（　）あり　（●）なし　（　）分からない　<button class="quiet">未入力に戻す</button></span><span class="sub">今は使わない項目です。未入力に戻して保存すると、入れ直せません。</span></div></div>
+  </section>
+  <section class="li-card"><h2>書き写しの画面（Q）：書いている間に、使わない項目になった</h2>
+    <div class="notice caution"><b>注意</b><span>書き写しを保存できませんでした。入力は残っています。問診の項目を読み直しました。「お酒」は使わない項目になったので、書き写せません。</span></div>
+    <div class="qs-q"><b>お酒</b><div class="qs-a"><span>（●）あり　週に3回くらい</span><span class="li-line"><span class="sub">この入力は保存できません。残すときは、自由記述に書いてください。</span><button>この入力を捨てる</button></span></div></div>
+  </section>
+  <section class="li-card"><h2>書き写しの画面（Q）：書いている間に名前が変わり、読み直した</h2>
+    <div class="notice caution"><b>注意</b><span>「たばこ」は「お酒」に名前が変わりました。紙と見比べてください。</span></div>
+    <div class="qs-q"><b>お酒</b><div class="qs-a"><span>（　）あり　（●）なし　（　）分からない　<button class="quiet">未入力に戻す</button></span><span class="sub">入力したときの名前：たばこ</span></div></div>
+  </section>
+  <section class="li-card"><h2>書き写しの画面（Q）：保存した後、名前が違っていた</h2>
+    <div class="notice success"><b>完了</b><span>書き写しを保存しました（10:12）。</span></div>
+    <div class="notice caution"><b>注意</b><span>「たばこ」の答えは、「お酒」という名前で保存されています。紙と見比べてください。</span></div>
+  </section>
+  <section class="li-card"><h2>確認済みのあとの変更：名前だけが変わった項目</h2>
+    <table class="rows"><thead><tr><th>項目</th><th>確認済みの時点（第1版）</th><th>今（第2版）</th><th>変わったか</th></tr></thead><tbody>
+      <tr><td>主訴</td><td>頭が痛い</td><td><b>頭が痛い。昨日から</b></td><td><span class="state plain">変わった</span></td></tr>
+      <tr><td>お酒</td><td>たばこ：なし</td><td><b>お酒：なし</b></td><td><span class="state plain">名前が変わった</span></td></tr>
+    </tbody></table>
+    <span class="sub">ほか 5項目は変わっていません。</span>
+  </section>
+  <section class="li-card"><h2>確認済みにする窓：名前だけが変わった項目</h2>
+    <table class="rows"><thead><tr><th>項目</th><th>申告（今の内容）</th><th>前の確認（10:04）からの変更</th></tr></thead><tbody>
+      <tr><td>お酒</td><td><b>なし</b></td><td><span class="state plain">名前が変わった</span>　前：たばこ：なし</td></tr>
+      <tr><td>アレルギー</td><td>なし</td><td>同じ</td></tr>
+    </tbody></table>
+  </section>
+</div>
+</body>
+</html>
