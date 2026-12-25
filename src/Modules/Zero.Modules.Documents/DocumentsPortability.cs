@@ -326,7 +326,7 @@ internal sealed class DocumentsPortableSection(
         }
 
         var acks = Read(reader, Ack);
-        await CheckAcksAsync(acks, versionById, byId, templates.Versions, contents, ct);
+        await CheckAcksAsync(acks, versionById, byId, contents, ct);
         await CheckPeopleAsync(documents, drafts.Values, versions, discards.Values, cancellations, acks,
             draftSources.Concat<IEnumerable<PortedRow>>(versionSources).SelectMany(g => g), ct);
         await CheckVersionReferencesAsync(versions, ct);
@@ -606,7 +606,7 @@ internal sealed class DocumentsPortableSection(
         }
     }
 
-    private async Task CheckAcksAsync(List<PortedRow> acks, Dictionary<Guid, PortedRow> versions, Dictionary<Guid, PortedRow> documents, Dictionary<Guid, TemplateVersion> templates,
+    private async Task CheckAcksAsync(List<PortedRow> acks, Dictionary<Guid, PortedRow> versions, Dictionary<Guid, PortedRow> documents,
         Dictionary<Guid, ContentRows> contents, CancellationToken ct)
     {
         var rejected = await labs.GetRejectedReportsAsync(
@@ -624,8 +624,6 @@ internal sealed class DocumentsPortableSection(
                 : field!.CopiedVersionId is not null && versions.TryGetValue(observed, out var o) && o.Id("patient_id") == a.Id("patient_id")
                     && documents[o.Id("document_id")].Text("kind") == DocumentKinds.CarePlan, "observed_id", "documents.notice");
         }
-
-        _ = templates;
     }
 
     // ---- X6・X8 ----

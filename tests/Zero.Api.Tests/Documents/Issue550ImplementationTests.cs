@@ -55,6 +55,45 @@ public sealed class Issue550ImplementationTests : Issue550Base
         await FinalizeDocAsync(w.Doctor, plan);
     }
 
+    /// <summary>
+    /// 受付に残るものの件数（openWork。reception-list-remaining.md 4.4・5.2）に、文書が種類 document で出る。書きかけと、取消していない確定した文書だけを、その受付の分だけ数える。
+    /// 訂正中の文書は「確定」の1件で、書きかけには数えない（先に破棄してから取消す、という1つの始末なので二重に数えない）。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-105-2")]
+    [Trait("Hazard", "HZ-105")]
+    [Trait("Hazard", "HZ-158")]
+    public async Task DOC15_HZ105_HZ158_the_documents_left_on_an_encounter_are_counted_by_state_and_not_mixed_with_another_encounter()
+    {
+        var w = await WorldAsync();
+        AssertSuccess(await StartAsync(w.Doctor, w.E1, w.P1)); // 件数は、状態を戻せる受付でだけ返る
+        async Task<string> LeftAsync()
+        {
+            var work = (await ReadAsync(await w.Doctor.GetAsync($"{Enc}/{w.E1}")))["openWork"]!.AsArray();
+            return string.Join(",", work.Select(i => $"{(string)i!["kind"]!}/{(string)i["state"]!}={(int)i["count"]!}"));
+        }
+
+        // 同じ患者の別の受付の文書は数えない
+        await NewDocAsync(w.Doctor, await SecondEncounterAsync(w.Q, w.P1), w.P1, w.Care);
+        Assert.Equal("", await LeftAsync());
+
+        var (doc, version) = await FinalPlanAsync(w);
+        Assert.Equal("document/finalized=1", await LeftAsync());
+        var plan = await PlanAsync(w);
+        await NewDocAsync(w.DoctorB, w.E1, w.P1, w.Referral);
+        Assert.Equal("document/draft=2,document/finalized=1", await LeftAsync());
+
+        var correction = await CorrectAsync(w.Doctor, doc, version);
+        Assert.Equal("document/draft=2,document/finalized=1", await LeftAsync());
+
+        await DiscardDocAsync(w.Doctor, correction);
+        await DiscardDocAsync(w.Doctor, plan);
+        Assert.Equal("document/draft=1,document/finalized=1", await LeftAsync());
+
+        await CancelDocAsync(w.Doctor, doc, version);
+        Assert.Equal("document/draft=1", await LeftAsync());
+    }
+
     /// <summary>アプリの符号の一覧と、移行の CHECK の一覧が同じ（片方だけに足すと、保存が 500 になるか、取り込みで拒まれる）。差し込みの出所の種類は、ほかの列と組の CHECK なのでここでは照らさない。</summary>
     [Fact]
     [Trait("Req", "REQ-331")]

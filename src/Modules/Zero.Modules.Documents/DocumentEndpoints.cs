@@ -11,7 +11,7 @@ internal static class DocumentEndpoints
 {
     public static void Map(IEndpointRouteBuilder api)
     {
-                api.MapPost("/encounters/{encounterId:guid}/documents", (Guid encounterId, JsonElement body, DocumentService s, CancellationToken ct) => s.CreateAsync(encounterId, body, ct))
+        api.MapPost("/encounters/{encounterId:guid}/documents", (Guid encounterId, JsonElement body, DocumentService s, CancellationToken ct) => s.CreateAsync(encounterId, body, ct))
             .RequireOperation(Operation.DocumentWrite);
         api.MapPut("/documents/{id:guid}/draft", (Guid id, JsonElement body, DocumentService s, CancellationToken ct) => s.SaveAsync(id, body, ct)).RequireOperation(Operation.DocumentWrite);
         api.MapPost("/documents/{id:guid}/draft/copies", (Guid id, JsonElement body, DocumentService s, CancellationToken ct) => s.CopyAsync(id, body, ct))
