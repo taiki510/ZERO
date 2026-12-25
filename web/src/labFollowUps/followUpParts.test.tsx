@@ -20,7 +20,7 @@ afterEach(() => {
 })
 
 const patient = { patientId: 'p-1', patientNumber: '0000215', name: '架空　夏男', nameKana: 'カクウ　ナツオ', birthDate: '1961-07-02', sex: 'male', age: 65, hasSameKana: true } as unknown as PatientDetail
-const target = { followUpId: 'f-1', name: '電話で連絡', memo: '架空のメモ', state: 'pending', instructedBy: { staffId: 'd-1', displayName: '架空 一郎' }, instructedAt: '2026-12-16T06:05:00Z', collectedOn: '2026-12-14' }
+const target = { followUpId: 'f-1', name: '電話で連絡', memo: '架空のメモ', state: 'pending', instructedBy: { staffId: 'd-1', displayName: '架空 一郎' }, instructedAt: '2026-12-16T06:05:00Z', collectedOn: '2026-12-14', specimenDoubt: null }
 
 /** 送った本文を貯め、答えを順に返す。'cut' は通信が切れた。 */
 function answers(...list: (number | 'cut')[]) {
@@ -137,7 +137,7 @@ const reportOf = (reviewState: LabReportDetail['reviewState']): LabReportDetail 
 describe('HZ-573・HZ-579 報告の対応の欄の置き場（PR #1090 の臨床安全 S1・画面 U3）', () => {
   it('対応の欄は、上に留まる見出しに入れず、取り込めていない訂正の囲みの後・値の前に置く（長いメモが値と囲みを覆わない）', () => {
     const f = { ...target, handling: 'contact', linkUnlinked: false, memo: '長いメモ' } as unknown as FollowUpSummary
-    render(<ReportView detail={reportOf('reviewed')} canConfirm onConfirm={() => undefined} followUp={{ items: [f], explainHere: true, onInstruct: () => undefined }} notice={{ kind: 'done', text: '指示しました（10:11）。' }} />)
+    render(<ReportView place="exam" detail={reportOf('reviewed')} canConfirm onConfirm={() => undefined} followUp={{ items: [f], explainHere: true, onInstruct: () => undefined }} notice={{ kind: 'done', text: '指示しました（10:11）。' }} />)
     const memo = screen.getByText(/長いメモ/)
     expect(memo.closest('header')).toBeNull()
     expect(memo.compareDocumentPosition(screen.getByText(/訂正が届きましたが、取り込めていません/)) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
@@ -153,7 +153,7 @@ describe('V-12・UI-7-6 引用の案内の置き場と、［採取 …］から�
   it('引用の案内は、対応の欄の後・値の前に出す（［受診時に説明したと記録する］を押し下げない）', () => {
     render(
       <QuoteContext value={{ candidates: { kind: 'off' } } as never}>
-        <ReportView detail={reportOf('reviewed')} canConfirm onConfirm={() => undefined} followUp={{ items: [f], explainHere: true, onExplain: () => undefined }} quotable />
+        <ReportView place="exam" detail={reportOf('reviewed')} canConfirm onConfirm={() => undefined} followUp={{ items: [f], explainHere: true, onExplain: () => undefined }} quotable />
       </QuoteContext>,
     )
     const hint = screen.getByText(/下書きを保存すると使えます/)

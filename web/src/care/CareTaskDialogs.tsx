@@ -24,6 +24,7 @@ import {
   uncoveredLine,
 } from './labFollowUp'
 import styles from './MissedLab.module.css'
+import { guideAfterClose, visitConfirmedBlocked } from './nextVisitGuide'
 import { TaskKind } from './parts'
 import { appointmentStatusLabel, appointmentWhen, birthText, genderLabel, methodLabel, patientIdText, outcomeLabel, resultLabel, staffText, tokyoDateTime, tokyoParts } from './text'
 import type { FailureHandling } from './writeFailure'
@@ -73,7 +74,7 @@ function useSubmit(send: Send, onDone: Done) {
       setSending(false)
     }
   }
-  return { sending, error, run }
+  return { sending, error, run, clearError: () => setError(null) }
 }
 
 // ---- K3 ----
@@ -319,24 +320,18 @@ function bookable(detail: TaskDetail): CareAppointment[] {
 }
 
 /** 選べない閉じ方と、その理由。 */
-function blockedOutcomes(detail: TaskDetail): Partial<Record<Outcome, string>> {
+function blockedOutcomes(detail: TaskDetail, visitConditionsOff: boolean): Partial<Record<Outcome, string>> {
   const noContact = detail.contacts.every((c) => c.retraction !== null)
-  if (detail.kind === LAB_KIND) {
-    const why = labResolvedBlocked(detail)
-    return { ...(why !== null ? { lab_resolved: why } : {}), ...(noContact ? { unreachable: '選べません：連絡の記録がありません。' } : {}) }
-  }
-  return {
-    ...(detail.matchState !== 'no_longer_matching'
-      ? { visit_confirmed: '条件に当たらなくなった印がないため選べません。受診を確かめたなら、次の抽出で印が付いてから閉じるか、その他とメモで閉じてください' }
-      : {}),
-    ...(noContact ? { unreachable: '連絡の記録がないため選べません' } : {}),
-  }
+  const [confirmed, why] =
+    detail.kind === LAB_KIND ? (['lab_resolved', labResolvedBlocked(detail)] as const) : (['visit_confirmed', visitConfirmedBlocked(detail, visitConditionsOff)] as const)
+  return { ...(why !== null ? { [confirmed]: why } : {}), ...(noContact ? { unreachable: '選べません：連絡の記録がありません。' } : {}) }
 }
 
 export function CloseDialog({
   detail,
   canManageEnrollment,
   repickAfterClose,
+  visitConditionsOff,
   send,
   onReload,
   onCancel,
@@ -346,6 +341,8 @@ export function CloseDialog({
   canManageEnrollment: boolean
   /** 対応済みにした後の拾い直しの日数を使っているか（読めていなければ偽。12.8 の3）。 */
   repickAfterClose: boolean
+  /** 受診中断の条件を1つも使っていないと分かっているか（読めていなければ偽。next-visit-follow-up.md 12.3）。 */
+  visitConditionsOff: boolean
   send: Send
   onReload: () => void
   onCancel: () => void
@@ -359,9 +356,9 @@ export function CloseDialog({
   const noteBox = useRef<HTMLDivElement>(null)
   const choices = useRef<HTMLFieldSetElement>(null)
   const { inner, compact } = useCompact()
-  const { sending, error, run } = useSubmit(send, onDone)
+  const { sending, error, run, clearError } = useSubmit(send, onDone)
   const outcomes = detail.kind === LAB_KIND ? labOutcomes : visitOutcomes
-  const disabledReason = blockedOutcomes(detail)
+  const disabledReason = blockedOutcomes(detail, visitConditionsOff)
   const first = outcomes.find((o) => disabledReason[o] === undefined)
   const candidates = bookable(detail)
   const chosenAppointment = candidates.find((a) => a.appointmentRef === appointment)
@@ -388,7 +385,15 @@ export function CloseDialog({
     outcome === null
       ? '（閉じ方を選んでいません）'
       : `対応済み（${outcomeLabel(outcome)}${outcome === 'appointment_booked' && chosenAppointment !== undefined ? `：${appointmentWhen(chosenAppointment)}` : ''}）${endEnrollment ? `・台帳の登録も終える${others === '' ? '' : `（${others}の作業は開いたままです）`}` : ''}${note.trim() === '' ? '' : `・メモ「${note.trim().slice(0, 20)}${note.trim().length > 20 ? '…' : ''}」`}`
-  const after = detail.kind === LAB_KIND ? afterCloseText(detail, outcome, canManageEnrollment ? endChoice : 'keep', repickAfterClose) : null
+  const ending = canManageEnrollment ? endChoice : 'keep'
+  const after = detail.kind === LAB_KIND ? afterCloseText(detail, outcome, ending, repickAfterClose) : null
+  const guide = guideAfterClose(detail, outcome, ending)
+  // 受診中断で、選んだ閉じ方が断られた（422 outcome-not-allowed）。次の閉じ方を選ぶまで知らせを残し、「閉じ方を選んでください」と重ねない（next-visit-follow-up.md 12.3）。
+  const refused = detail.kind !== LAB_KIND && error?.clearOutcome === true
+  const choose = (o: Outcome) => {
+    if (refused) clearError()
+    setOutcome(o)
+  }
 
   // メモが必須の閉じ方を選んだら、メモの欄が見える位置まで中身を送る（フォーカスは選んだ閉じ方に残す。12.6）。
   useEffect(() => {
@@ -401,6 +406,11 @@ export function CloseDialog({
     choices.current?.scrollIntoView?.({ block: 'start' })
     choices.current?.querySelector('input[name="care-outcome"]:checked')?.scrollIntoView?.({ block: 'nearest' })
   }, [noteRequired, outcome, compact, error])
+
+  // 断られた後は、閉じ方の並びの先頭（どの閉じ方がなぜ選べないか）を見せる。読み直しで行が増え、送った位置がずれるので、届いた後にも送る。
+  useEffect(() => {
+    if (refused) choices.current?.scrollIntoView?.({ block: 'start' })
+  }, [refused, compact, detail])
 
   const submit = () => {
     if (!ready || outcome === null) return
@@ -456,7 +466,7 @@ export function CloseDialog({
                         checked={outcome === o}
                         disabled={reason !== undefined}
                         aria-describedby={reason !== undefined ? `care-outcome-why-${o}` : undefined}
-                        onChange={() => setOutcome(o)}
+                        onChange={() => choose(o)}
                       />
                       {outcomeChoiceLabels[o]}
                     </label>
@@ -482,6 +492,11 @@ export function CloseDialog({
                             {detail.patient.readable
                               ? 'この患者の今日以後の予約が連携元にありません。予約を取ってから、［予約を読み直す］を押してください。'
                               : '連携元を読めないため、予約の候補を出せません。'}
+                          </p>
+                        )}
+                        {detail.kind !== LAB_KIND && candidates.length > 0 && (
+                          <p>
+                            この画面では、予約の種類（診察・栄養指導）は分かりません。診察の予約かを確かめてください。栄養指導の予約だけなら、閉じずに、診察の予約を取るか、医事職員か看護師に頼んでください。
                           </p>
                         )}
                         <Button onClick={onReload} disabled={sending}>
@@ -527,8 +542,20 @@ export function CloseDialog({
               閉じた後：{after.text}
             </p>
           ))}
-        {missing !== null && !sending && <DialogCannot>{missing}。</DialogCannot>}
-        {error !== null && <Notice kind={error.kind}>{error.message}</Notice>}
+        {guide !== null && (
+          <div className={styles.tight}>
+            <Notice kind="warning">
+              <p>{guide.fact}</p>
+              <p>閉じた後：{guide.after}</p>
+            </Notice>
+          </div>
+        )}
+        {missing !== null && !sending && !(refused && outcome === null) && <DialogCannot>{missing}。</DialogCannot>}
+        {error !== null && (
+          <div className={refused ? styles.tight : undefined}>
+            <Notice kind={error.kind}>{error.message}</Notice>
+          </div>
+        )}
         <DialogActions
           cancel={
             <Button onClick={onCancel} disabled={sending}>

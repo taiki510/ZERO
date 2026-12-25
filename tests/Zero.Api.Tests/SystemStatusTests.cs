@@ -52,6 +52,10 @@ public sealed class SystemStatusTests(ZeroApiFactory factory) : IClassFixture<Ze
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Contains("frame-ancestors 'none'", response.Headers.GetValues("Content-Security-Policy").Single(), StringComparison.Ordinal);
+        // 問診の画像を blob: で出すために img-src だけを広げる（#546）。ほかは同じオリジンだけのまま
+        Assert.Equal(
+            "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'",
+            response.Headers.GetValues("Content-Security-Policy").Single());
         Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
     }
 }

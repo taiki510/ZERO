@@ -1,0 +1,161 @@
+/* 処方の面のカード（docs/specs/prescriptions-ui.md 14.3・14.4・14.8。見本 design/mocks/pc-*.html）。見た目の値は変数だけを使う。 */
+.card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--zero-space-1);
+  margin-bottom: var(--zero-space-2);
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+}
+
+/* 訂正の下書き：下書きと同じ形（破線と淡い地。UI 4節） */
+.correction {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-border-strong);
+  background: var(--zero-color-draft-subtle);
+}
+
+/* 取消した処方：灰系の地。打ち消し線は使わない（UI 4節） */
+.voided {
+  background: var(--zero-color-voided-subtle);
+}
+
+.head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-1) var(--zero-space-2);
+}
+
+.title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+}
+
+.lines {
+  margin: 0;
+  padding-left: var(--zero-space-5);
+  line-height: var(--zero-line-height-dense);
+}
+
+.text {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 職員が書いた文（訂正・取消の理由）。入れた改行を残す（訂正の下書きの欄・確かめの窓と同じ見え方） */
+.written {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ops {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+}
+
+.small {
+  min-height: var(--zero-control-height-small);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 取消・破棄の入口は、よく使う操作から離して右の端に置く（UI-2-6） */
+.end {
+  margin-left: auto;
+}
+
+/* 古い版・取消した中身・元の版を、その場で開いた所 */
+.stage {
+  display: grid;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-voided-subtle);
+}
+
+.versions {
+  display: grid;
+  gap: var(--zero-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.warning {
+  margin: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 訂正の下書きの入力の表：1920 の幅の指示の面では、欄の既定の幅だと日数が面の右へはみ出して切れる。
+   薬の名前の見える字数は変えず（字を小さくして、欄の幅を守る）、量と日数の欄だけを縮める */
+.input {
+  width: 100%;
+}
+
+.input td:nth-child(2):not([colspan]) input {
+  width: 100%;
+  min-width: 13em;
+  box-sizing: border-box;
+  font-size: var(--zero-font-size-sub);
+}
+
+.input td:nth-child(3) input:not([type='checkbox']) {
+  width: 4em;
+  box-sizing: border-box;
+}
+
+.input td:nth-child(5) input {
+  width: 3em;
+  box-sizing: border-box;
+}
+
+/* 元の版との違い（行のすぐ下。列を足すと面の幅からはみ出す） */
+.diff {
+  font-size: var(--zero-font-size-sub);
+}
+
+.reason textarea {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.blocked {
+  margin: 0;
+}
+
+/* 保存の失敗（14.10）。カードの下の端に留め、カードの終わりが面の外にある間は面の下の端に見せる。
+   中身を押し下げないので、書いている所と押すところは動かない */
+.unsaved {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  margin: 0;
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-safety);
+  background: var(--zero-color-safety-subtle);
+  font-size: var(--zero-font-size-body);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 留めた知らせの下に、書いている欄を隠さない（知らせの高さ（幅の狭い面では2行）と、面の下の余白のぶん） */
+.hasUnsaved :is(input, select, textarea, button) {
+  scroll-margin-bottom: calc(var(--zero-control-height) * 2 + var(--zero-space-4));
+}
+
+/* 操作の後の知らせのまとまり（面のいちばん上。14.7） */
+.notices {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin-bottom: var(--zero-space-2);
+}
+
+.notices:empty {
+  display: none;
+}

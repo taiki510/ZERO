@@ -90,6 +90,52 @@ internal static partial class LabResultsEndpoints
         return Guid.Empty;
     }
 
+    /// <summary>識別子の並び。省略・null は空と読み、重なりは1つと数える。並びでない・識別子でないものがあれば誤りにする。</summary>
+    private static HashSet<Guid> ReadGuidSet(RequestBody input, string name, string message)
+    {
+        var values = new HashSet<Guid>();
+        if (input.Element(name) is not { } element)
+        {
+            return values;
+        }
+
+        if (element.ValueKind != JsonValueKind.Array)
+        {
+            input.Errors[name] = [message];
+            return values;
+        }
+
+        foreach (var item in element.EnumerateArray())
+        {
+            if (ReadGuidText(item) is not { } value)
+            {
+                input.Errors[name] = [message];
+                return values;
+            }
+
+            values.Add(value);
+        }
+
+        return values;
+    }
+
+    private static Guid? ReadGuidText(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.String)
+        {
+            return null;
+        }
+
+        try
+        {
+            return Guid.TryParse(element.GetString(), out var value) && value != Guid.Empty ? value : null;
+        }
+        catch (InvalidOperationException)
+        {
+            return null; // UTF-8 として読めない文字列（#221）
+        }
+    }
+
     /// <summary>理由の文字（1〜500文字、空白だけでない、改行・タブのほかの制御文字なし）。null は「理由なし」。</summary>
     private static string? ReadReason(RequestBody input, string message)
     {
@@ -510,6 +556,8 @@ internal static partial class LabResultsEndpoints
         var orders = await store.OrderFactsAsync(orderIds, ct);
         var numbers = fresh.Select(f => PatientNumber.TryParse(f.Report.PatientNumber, out var n) ? (PatientNumber?)n : null).OfType<PatientNumber>().Distinct().ToList();
         var byNumber = await patients.FindByNumbersAsync(numbers, ct);
+        // 前に取り消した検体の送り直し（6.2 の12）の材料。受付のロックの後に読む（同じ受付の指示の取消は、ここまでに確定しているか、この取り込みの後になる）。
+        var undone = (await store.UndoneLinksOfPatientsAsync(byNumber.Values.Select(p => p.PatientId.Value).Distinct().ToList(), ct)).Select(u => u.Link).ToList();
 
         var importId = Guid.NewGuid();
         var newReports = new List<NewLabReport>();
@@ -518,7 +566,7 @@ internal static partial class LabResultsEndpoints
         var autoLinked = new List<(Guid ReportId, PatientId Patient)>();
         foreach (var (report, contentSha) in fresh)
         {
-            var outcome = LabResultMatching.Auto(report, orders, byNumber);
+            var outcome = LabResultMatching.Auto(report, orders, byNumber, undone);
             var reportId = Guid.NewGuid();
             newReports.Add(new NewLabReport(reportId, report.AccessionNo, report.OrderRef.Length == 0 ? null : report.OrderRef,
                 report.PatientNumber.Length == 0 ? null : report.PatientNumber, report.SubjectName, report.SubjectNameKana, report.BirthDate, report.Sex, report.CollectedOn,

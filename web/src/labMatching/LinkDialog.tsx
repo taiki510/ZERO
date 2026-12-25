@@ -12,7 +12,7 @@ import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient
 import { postLink, type LinkBody, type LinkPreview, type PreviewOrder, type ReportDetail } from './api'
 import styles from './labMatching.module.css'
 import { differingRows, notCompared } from './linkCompare'
-import { IdentityChanged, UnlinkedBefore } from './parts'
+import { IdentityChanged, SameSpecimenUnlinked, UnlinkedBefore } from './parts'
 import { useAlive } from './reader'
 import { identityChanged, staffText } from './text'
 
@@ -29,7 +29,7 @@ export type LinkSnapshot = {
 }
 
 export type LinkOutcome =
-  | { readonly kind: 'cancelled' | 'done' | 'left-unknown' | 'request-id-reused' | 'taken' | 'demographics-changed' | 'order-not-current' | 'context-mismatch' | 'not-found' | 'refused' }
+  | { readonly kind: 'cancelled' | 'done' | 'left-unknown' | 'request-id-reused' | 'taken' | 'demographics-changed' | 'unlinks-changed' | 'order-not-current' | 'context-mismatch' | 'not-found' | 'refused' }
   | { readonly kind: 'done-after-resend'; readonly linkNo: number }
   | { readonly kind: 'resend-refused'; readonly why: 'forbidden' | 'not-found' }
   | { readonly kind: 'field'; readonly field: 'reason' | 'reviewer' | 'order'; readonly text: string }
@@ -39,6 +39,8 @@ function refusal(type: string, errors: Record<string, string>): LinkOutcome {
   switch (type) {
     case 'patient-demographics-changed':
       return { kind: 'demographics-changed' }
+    case 'same-specimen-unlinks-changed':
+      return { kind: 'unlinks-changed' }
     case 'lab-order-not-current':
       return { kind: 'order-not-current' }
     case 'lab-report-already-linked':
@@ -79,6 +81,8 @@ export function LinkDialog({ snapshot: s, onDone, onLate }: { snapshot: LinkSnap
     reviewerStaffId: s.order !== null ? null : (s.reviewer?.staffId ?? null),
     expectedLinkNo: s.expectedLinkNo,
     reason: s.reason,
+    // この窓に出している取消だけを「知らせた」として送る。
+    sameSpecimenUnlinkIds: s.preview.sameSpecimenUnlinks.map((u) => u.linkId),
   }))
 
   const send = async () => {
@@ -142,6 +146,7 @@ export function LinkDialog({ snapshot: s, onDone, onLate }: { snapshot: LinkSnap
       <DialogBody label="結び付ける内容">
         <div className={styles.gap}>
           <UnlinkedBefore links={s.detail.links} patientId={s.preview.patientId} />
+          <SameSpecimenUnlinked undone={s.preview.sameSpecimenUnlinks} />
           {identityChanged(s.detail.blockedReasons) && <IdentityChanged />}
           <dl className={styles.kv}>
             <dt>検査</dt>

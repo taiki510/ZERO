@@ -578,6 +578,7 @@
           "Zero.Modules.Audit": "[1.0.0, )",
           "Zero.Modules.BillingLink": "[1.0.0, )",
           "Zero.Modules.CareSupport": "[1.0.0, )",
+          "Zero.Modules.Documents": "[1.0.0, )",
           "Zero.Modules.FhirApi": "[1.0.0, )",
           "Zero.Modules.Orders": "[1.0.0, )",
           "Zero.Modules.Patients": "[1.0.0, )",
@@ -665,6 +666,22 @@
           "Zero.Kernel": "[1.0.0, )",
           "Zero.Modules.Access": "[1.0.0, )",
           "Zero.Modules.Audit": "[1.0.0, )",
+          "Zero.Modules.Tenancy": "[1.0.0, )"
+        }
+      },
+      "zero.modules.documents": {
+        "type": "Project",
+        "dependencies": {
+          "EFCore.NamingConventions": "[10.0.1, )",
+          "Microsoft.EntityFrameworkCore": "[10.0.16, )",
+          "Npgsql.EntityFrameworkCore.PostgreSQL": "[10.0.4, )",
+          "Zero.Kernel": "[1.0.0, )",
+          "Zero.Modules.Access": "[1.0.0, )",
+          "Zero.Modules.Audit": "[1.0.0, )",
+          "Zero.Modules.Orders": "[1.0.0, )",
+          "Zero.Modules.Patients": "[1.0.0, )",
+          "Zero.Modules.Reception": "[1.0.0, )",
+          "Zero.Modules.Records": "[1.0.0, )",
           "Zero.Modules.Tenancy": "[1.0.0, )"
         }
       },

@@ -45,7 +45,7 @@ function serve(over: { create?: (nth: number) => Answer; saveRecord?: () => Answ
         return json({
           ...own,
           finalizedVersions: [],
-          myDrafts: [{ recordId: 'r-1', versionNumber: 1, revision: 1, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '' }],
+          myDrafts: [{ recordId: 'r-1', versionNumber: 1, attemptNumber: 1, revision: 1, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '' }],
           otherDrafts: [],
         })
       case '/api/encounters/e-1/prescriptions':

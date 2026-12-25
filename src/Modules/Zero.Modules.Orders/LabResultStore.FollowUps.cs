@@ -4,7 +4,7 @@ namespace Zero.Modules.Orders;
 
 // 検査結果への対応の指示と記録の表の読み書き（docs/specs/lab-result-followups.md 5・6節、#536、ADR-0057）。状態は列に持たず、指示の事実（LabFollowUpFacts）と
 // 記録の行から LabFollowUpState の1か所で決める（6.1）。訂正の印（6.6 の1）・取り込めていない訂正の印（6.6a の1）は、下の FactsSql の1か所の照会で決め、
-// どちらも結び付けが生きている指示にだけ付く（取り消した結び付けでは照会が NULL を返す。S1・M1）。
+// どちらも結び付けが生きている指示にだけ付く（取り消した結び付けでは照会が NULL を返す。S1・M1）。同じ検体の疑い（6.6b）は LabFollowUpSpecimenDoubt が決める。
 
 /// <summary>対応の種類（5.1）。</summary>
 internal sealed record LabFollowUpKindRow(Guid Id, string Code, string Name, string Handling, string AssigneeRole, bool Active, short DisplayOrder);
@@ -22,17 +22,20 @@ internal sealed record LabFollowUpCorrection(Guid CorrectionId, DateTimeOffset I
 /// <summary>取り込めていない訂正の印（6.6a の1）。値・氏名・届いた識別の欄は持たない。</summary>
 internal sealed record LabFollowUpBlocked(DateTimeOffset LatestAt, string Reason, int Count, Guid LatestRejectionId, bool IdentitySuspect, bool Acknowledged);
 
-/// <summary>指示の事実（指示の行と、結び付け・取消・取り下げ・確かめ・報告の今の状態）。結び付けが取り消されていれば、報告の今の中身（確認の状態・訂正・拒否）は持たない。</summary>
+/// <summary>
+/// 指示の事実（指示の行と、結び付け・取消・取り下げ・確かめ・報告の今の状態）。結び付けが取り消されていれば、報告の今の中身（確認の状態・訂正・拒否・同じ検体の疑い）は持たない。
+/// 同じ検体の疑いの null は「求めていない」で、「疑いなし」ではない（<see cref="LabFollowUpState.DoubtMark"/> が例外にする。6.6b の4）。
+/// </summary>
 internal sealed record LabFollowUpFacts(
     Guid Id, Guid ReportId, Guid LinkId, short LinkNo, Guid PatientId, Guid ReviewId, LabFollowUpKindRow Kind, string? Memo, Guid InstructedBy,
     DateTimeOffset InstructedAt, Guid RequestId, DateOnly CollectedOn, string SourceName, string ItemNames, LabFollowUpEvent? Unlinked, LabFollowUpEvent? Withdrawal,
-    string? ReportReviewState, LabFollowUpCorrection? Correction, LabFollowUpBlocked? Blocked, LabFollowUpEvent? UnlinkAck)
+    string? ReportReviewState, LabFollowUpCorrection? Correction, LabFollowUpBlocked? Blocked, LabFollowUpEvent? UnlinkAck, LabFollowUpDoubt? Doubt)
 {
     public IReadOnlyList<LabFollowUpActionRow> Actions { get; init; } = [];
 }
 
 /// <summary>一覧に出す指示の ID と、件数の上限で切る前の件数（7.3）。</summary>
-internal sealed record LabFollowUpPage(IReadOnlyList<Guid> Ids, int Total, int CorrectionMarks, int BlockedCorrections);
+internal sealed record LabFollowUpPage(IReadOnlyList<Guid> Ids, int Total, int CorrectionMarks, int BlockedCorrections, int SpecimenDoubts);
 
 /// <summary>件数（7.3a）。</summary>
 internal sealed record LabFollowUpCounts(int Role, int Instructed, int All, int CorrectionMarks, int BlockedCorrections, int UnlinkNotices);
@@ -140,8 +143,13 @@ internal static class LabFollowUpState
     /// <summary>取り込めていない訂正の印（6.6a の1）。結び付けが生きている指示だけ。</summary>
     public static LabFollowUpBlocked? BlockedMark(LabFollowUpFacts f) => f.Unlinked is null ? f.Blocked : null;
 
-    /// <summary>「何かが変わった」もの（一覧の先頭。6.8）：訂正の印か、確かめていない取り込めていない訂正の印がある。</summary>
-    public static bool NeedsAttention(LabFollowUpFacts f) => CorrectionMark(f) is not null || BlockedMark(f) is { Acknowledged: false };
+    /// <summary>同じ検体の疑い（6.6b の1）。結び付けが生きている指示だけ。</summary>
+    public static LabFollowUpDoubt DoubtMark(LabFollowUpFacts f) =>
+        f.Unlinked is not null ? LabFollowUpDoubt.None : f.Doubt ?? throw new InvalidOperationException("同じ検体の疑いを求めていない指示です。");
+
+    /// <summary>「何かが変わった」もの（一覧の先頭。6.8）：訂正の印か、確かめていない取り込めていない訂正の印か、医師がまだ確かめていない同じ検体の疑いがある。</summary>
+    public static bool NeedsAttention(LabFollowUpFacts f) =>
+        CorrectionMark(f) is not null || BlockedMark(f) is { Acknowledged: false } || DoubtMark(f) == LabFollowUpDoubt.Unconfirmed;
 }
 
 internal sealed partial class LabResultStore
@@ -241,30 +249,35 @@ internal sealed partial class LabResultStore
     private static LabFollowUpEvent? Event(DbDataReader r, int o) =>
         r.IsDBNull(o) ? null : new LabFollowUpEvent(r.GetFieldValue<DateTimeOffset>(o), r.GetGuid(o + 1), Text(r, o + 2));
 
+    /// <summary>1行の事実。同じ検体の疑いは行からは分からないので null（まだ求めていない）とし、<see cref="ReadFactsAsync"/> が必ず埋める。</summary>
     private static LabFollowUpFacts MapFacts(DbDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetInt16(3), r.GetGuid(4), r.GetGuid(5), MapKind(r, 6), Text(r, 13), r.GetGuid(14),
             r.GetFieldValue<DateTimeOffset>(15), r.GetGuid(16), r.GetFieldValue<DateOnly>(17), r.GetString(18), r.GetString(19), Event(r, 20), Event(r, 23), Text(r, 26),
             r.IsDBNull(27) ? null : new LabFollowUpCorrection(r.GetGuid(27), r.GetFieldValue<DateTimeOffset>(28), r.GetFieldValue<string[]>(29), r.GetBoolean(30)),
             r.IsDBNull(31) ? null : new LabFollowUpBlocked(r.GetFieldValue<DateTimeOffset>(31), r.GetString(33), r.GetInt32(32), r.GetGuid(34), r.GetBoolean(35), r.GetBoolean(36)),
-            Event(r, 37));
+            Event(r, 37), null);
 
     /// <summary>指示の事実と記録の全件。<paramref name="followUp"/>・<paramref name="patient"/>・<paramref name="report"/> で絞る（どれも null なら医療機関のすべて）。</summary>
     public Task<List<LabFollowUpFacts>> FollowUpFactsAsync(Guid? followUp, Guid? patient, Guid? report, CancellationToken ct) =>
-        ReadFactsAsync(followUp, patient, report, null, ct);
+        ReadFactsAsync(followUp, patient, report, null, null, ct);
 
-    /// <summary>指示の事実と記録の全件を、渡した ID の順で返す（一覧。医療機関のすべてを読まない）。</summary>
-    public async Task<List<LabFollowUpFacts>> FollowUpFactsAsync(IReadOnlyList<Guid> ids, CancellationToken ct)
+    /// <summary>
+    /// 指示の事実と記録の全件を、渡した ID の順で返す（一覧。医療機関のすべてを読まない）。疑いは、並びと件数を決めたのと同じ表（<paramref name="doubts"/>）から埋める
+    /// （別々に求めると、間に取消が確定したとき、件数と行が食い違う。6.6b の4）。
+    /// </summary>
+    public async Task<List<LabFollowUpFacts>> FollowUpFactsAsync(IReadOnlyList<Guid> ids, LabFollowUpDoubts doubts, CancellationToken ct)
     {
         if (ids.Count == 0)
         {
             return [];
         }
 
-        var facts = (await ReadFactsAsync(null, null, null, ids.Distinct().ToArray(), ct)).ToDictionary(f => f.Id);
+        var facts = (await ReadFactsAsync(null, null, null, ids.Distinct().ToArray(), doubts, ct)).ToDictionary(f => f.Id);
         return ids.Select(id => facts[id]).ToList();
     }
 
-    private async Task<List<LabFollowUpFacts>> ReadFactsAsync(Guid? followUp, Guid? patient, Guid? report, Guid[]? ids, CancellationToken ct)
+    /// <summary>疑い（6.6b）は、ここでいつも埋める。<paramref name="known"/> が null なら、読んだ指示の結び付けの分を求める。</summary>
+    private async Task<List<LabFollowUpFacts>> ReadFactsAsync(Guid? followUp, Guid? patient, Guid? report, Guid[]? ids, LabFollowUpDoubts? known, CancellationToken ct)
     {
         var facts = await Db.QueryAsync(FactsSql, MapFacts, ct, ("f", followUp), ("p", patient), ("rep", report), ("ids", ids));
         if (facts.Count == 0)
@@ -272,13 +285,15 @@ internal sealed partial class LabResultStore
             return facts;
         }
 
+        var doubts = known ?? await SpecimenDoubtsAsync(facts.Where(f => f.Unlinked is null).Select(f => f.LinkId).Distinct().ToList(), ct);
+
         var actions = (await Db.QueryAsync("""
                 SELECT a.id, a.followup_id, a.patient_id, a.entry_kind, a.occurred_at, a.method, a.result, a.encounter_id, a.note, a.retracts_action_id, a.after_unlink,
                     a.recorded_by, a.recorded_at, a.request_id
                 FROM orders.lab_followup_action a WHERE a.followup_id = ANY(@ids) ORDER BY a.recorded_at, a.id
                 """, MapAction, ct, ("ids", facts.Select(f => f.Id).ToArray())))
             .ToLookup(a => a.FollowUpId);
-        return facts.Select(f => f with { Actions = actions[f.Id].ToList() }).ToList();
+        return facts.Select(f => f with { Actions = actions[f.Id].ToList(), Doubt = f.Unlinked is null ? doubts.Of(f.LinkId) : LabFollowUpDoubt.None }).ToList();
     }
 
     public async Task<LabFollowUpFacts?> FollowUpAsync(Guid followUp, CancellationToken ct) => (await FollowUpFactsAsync(followUp, null, null, ct)).SingleOrDefault();
@@ -288,9 +303,10 @@ internal sealed partial class LabResultStore
     /// <summary>
     /// 一覧と件数を絞るための、指示ごとの真偽の照会（c）。医療機関のすべての指示の中身をアプリに運ばずに、出す行と件数だけを決める（PR #940 のコード R2・R3）。
     /// 真偽の意味は <see cref="LabFollowUpState"/> と同じ：completed は打ち消されていない完了（LiveCompletion）、contacted は取消の時点の連絡の事実（ContactedPatient）、
-    /// marked・blocked は確かめを待つ印（CorrectionMark、BlockedMark の Acknowledged = false）。どちらかを変えたら、もう一方も変える
+    /// marked・blocked は確かめを待つ印（CorrectionMark、BlockedMark の Acknowledged = false）、doubtful は医師がまだ確かめていない同じ検体の疑い（DoubtMark の
+    /// Unconfirmed。当たるかは SQL に写さず、C# で決めた結び付けの並び @doubtful を渡す。6.6b の4）。どちらかを変えたら、もう一方も変える
     /// （Issue950FollowUpListTests と Issue950FollowUpListSqlTests が、一覧・件数と指示ごとの状態の一致を確かめる）。
-    /// <paramref name="withMarks"/> が偽なら印を求めない（取消の知らせは結び付けが取り消された指示だけで、印が付かない）。
+    /// <paramref name="withMarks"/> が偽なら印と疑いを求めない（取消の知らせは結び付けが取り消された指示だけで、印が付かない）。
     /// </summary>
     private static string FollowUpFlags(bool withMarks) => $"""
         WITH c AS (
@@ -304,7 +320,8 @@ internal sealed partial class LabResultStore
                           AND NOT EXISTS (SELECT 1 FROM orders.lab_followup_action x WHERE x.tenant_id = a.tenant_id AND x.followup_id = a.followup_id
                                             AND x.entry_kind = 'retraction' AND x.retracts_action_id = a.id AND x.after_unlink = false)) AS contacted,
                 {(withMarks ? "cm.id IS NOT NULL AND cardinality(cm.names) > 0 AND NOT cm.acked" : "false")} AS marked,
-                {(withMarks ? "bc.at IS NOT NULL AND NOT bc.acked" : "false")} AS blocked
+                {(withMarks ? "bc.at IS NOT NULL AND NOT bc.acked" : "false")} AS blocked,
+                {(withMarks ? "u.link_id IS NULL AND f.link_id = ANY(@doubtful)" : "false")} AS doubtful
             FROM orders.lab_followup f
             JOIN orders.lab_followup_kind k ON k.tenant_id = f.tenant_id AND k.id = f.kind_id
             JOIN orders.lab_result_link l ON l.tenant_id = f.tenant_id AND l.id = f.link_id
@@ -316,8 +333,8 @@ internal sealed partial class LabResultStore
             WHERE @scope = 'all' OR (@scope = 'role' AND k.assignee_role = ANY(@roles)) OR (@scope = 'instructed' AND f.instructed_by = @me))
         """;
 
-    /// <summary>「開いているもの」（6.8）：開いた指示と、確かめを待つ印のある、取り下げていない指示。</summary>
-    private const string OpenItem = "((NOT c.completed AND NOT c.withdrawn AND NOT c.unlinked) OR ((c.completed OR NOT c.withdrawn) AND (c.marked OR c.blocked)))";
+    /// <summary>「開いているもの」（6.8）：開いた指示と、確かめを待つ印か確かめ待ちの疑いのある、取り下げていない指示（完了したものを含む）。</summary>
+    private const string OpenItem = "((NOT c.completed AND NOT c.withdrawn AND NOT c.unlinked) OR ((c.completed OR NOT c.withdrawn) AND (c.marked OR c.blocked OR c.doubtful)))";
 
     /// <summary>「閉じたもの」（6.8）：完了・取り下げ・確かめ済みの中止。</summary>
     private const string ClosedItem = "(c.completed OR c.withdrawn OR (c.unlinked AND c.unlink_acked))";
@@ -325,17 +342,23 @@ internal sealed partial class LabResultStore
     /// <summary>取消の知らせ（6.7。<see cref="LabFollowUpState.NeedsUnlinkNotice"/>）。</summary>
     private const string UnlinkNoticeItem = "(c.unlinked AND NOT c.unlink_acked AND ((NOT c.completed AND NOT c.withdrawn) OR c.contacted))";
 
-    /// <summary>一覧（7.3）に出す指示の ID（並びのとおり。<paramref name="limit"/> 件まで）と、切る前の件数。並びは、開いているものでは印のあるものが先、その中で指示の古い順。</summary>
-    public async Task<LabFollowUpPage> FollowUpPageAsync(string scope, bool open, int limit, IReadOnlySet<string> roles, CancellationToken ct)
+    /// <summary>
+    /// 一覧（7.3）に出す指示の ID（並びのとおり。<paramref name="limit"/> 件まで）と、切る前の件数。並びは、開いているものでは印か確かめ待ちの疑いのあるものが先、
+    /// その中で指示の古い順。
+    /// </summary>
+    public async Task<LabFollowUpPage> FollowUpPageAsync(string scope, bool open, int limit, IReadOnlySet<string> roles, LabFollowUpDoubts doubts, CancellationToken ct)
     {
         var rows = await Db.QueryAsync($"""
             {FollowUpFlags(withMarks: true)}
-            SELECT c.id, count(*) OVER ()::int, (count(*) FILTER (WHERE c.marked) OVER ())::int, (count(*) FILTER (WHERE c.blocked) OVER ())::int
+            SELECT c.id, count(*) OVER ()::int, (count(*) FILTER (WHERE c.marked) OVER ())::int, (count(*) FILTER (WHERE c.blocked) OVER ())::int,
+                (count(*) FILTER (WHERE c.doubtful) OVER ())::int
             FROM c WHERE {(open ? OpenItem : ClosedItem)}
-            ORDER BY {(open ? "(c.marked OR c.blocked) DESC, " : "")}c.instructed_at, c.id LIMIT @limit
-            """, r => (Id: r.GetGuid(0), Total: r.GetInt32(1), Marked: r.GetInt32(2), Blocked: r.GetInt32(3)), ct,
-            ("scope", scope), ("roles", roles.ToArray()), ("me", CurrentStaff.Value), ("limit", limit));
-        return rows.Count == 0 ? new LabFollowUpPage([], 0, 0, 0) : new LabFollowUpPage(rows.Select(r => r.Id).ToList(), rows[0].Total, rows[0].Marked, rows[0].Blocked);
+            ORDER BY {(open ? "(c.marked OR c.blocked OR c.doubtful) DESC, " : "")}c.instructed_at, c.id LIMIT @limit
+            """, r => (Id: r.GetGuid(0), Total: r.GetInt32(1), Marked: r.GetInt32(2), Blocked: r.GetInt32(3), Doubtful: r.GetInt32(4)), ct,
+            ("scope", scope), ("roles", roles.ToArray()), ("me", CurrentStaff.Value), ("limit", limit), ("doubtful", doubts.UnconfirmedLinks));
+        return rows.Count == 0
+            ? new LabFollowUpPage([], 0, 0, 0, 0)
+            : new LabFollowUpPage(rows.Select(r => r.Id).ToList(), rows[0].Total, rows[0].Marked, rows[0].Blocked, rows[0].Doubtful);
     }
 
     /// <summary>取消の知らせ（6.7）の指示の ID。取消の古い順。件数で切らない（黙って落とすと、伝えた患者への訂正の連絡の判断が抜ける。HZ-572）。</summary>
@@ -346,7 +369,7 @@ internal sealed partial class LabResultStore
             """, r => r.GetGuid(0), ct, ("scope", scope), ("roles", roles.ToArray()), ("me", CurrentStaff.Value));
 
     /// <summary>件数（7.3a）。担当の職種・自分が指示した・全体の「開いているもの」と、担当の職種の範囲の印・取消の知らせ。</summary>
-    public async Task<LabFollowUpCounts> FollowUpCountsAsync(IReadOnlySet<string> roles, CancellationToken ct) =>
+    public async Task<LabFollowUpCounts> FollowUpCountsAsync(IReadOnlySet<string> roles, LabFollowUpDoubts doubts, CancellationToken ct) =>
         (await Db.QueryAsync($"""
             {FollowUpFlags(withMarks: true)}
             SELECT (count(*) FILTER (WHERE c.mine AND c.open))::int, (count(*) FILTER (WHERE c.instructed_by = @me AND c.open))::int, (count(*) FILTER (WHERE c.open))::int,
@@ -354,7 +377,7 @@ internal sealed partial class LabResultStore
                 (count(*) FILTER (WHERE c.mine AND c.notice))::int
             FROM (SELECT c.*, c.assignee_role = ANY(@roles) AS mine, {OpenItem} AS open, {UnlinkNoticeItem} AS notice FROM c) c
             """, r => new LabFollowUpCounts(r.GetInt32(0), r.GetInt32(1), r.GetInt32(2), r.GetInt32(3), r.GetInt32(4), r.GetInt32(5)), ct,
-            ("scope", "all"), ("roles", roles.ToArray()), ("me", CurrentStaff.Value))).Single();
+            ("scope", "all"), ("roles", roles.ToArray()), ("me", CurrentStaff.Value), ("doubtful", doubts.UnconfirmedLinks))).Single();
 
     private static LabFollowUpActionRow MapAction(DbDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetString(3), Opt<DateTimeOffset>(r, 4), Text(r, 5), Text(r, 6), Opt<Guid>(r, 7), Text(r, 8), Opt<Guid>(r, 9),
@@ -471,13 +494,6 @@ internal sealed partial class LabResultStore
 
     /// <summary>DB の今の時刻（トランザクションの開始の時刻。未来の日時を拒む。5.3）。</summary>
     public Task<DateTimeOffset> NowAsync(CancellationToken ct) => Db.NowAsync(ct);
-
-    /// <summary>@me が確認したか、指示を出した、取り消した結び付けか（取消の知らせの既読の相手。6.7。確認メモ 7.6 の not-reviewer の条件を広げた）。</summary>
-    public async Task<bool> ReviewedOrInstructedLinkAsync(Guid link, CancellationToken ct) =>
-        (await Db.QueryAsync("""
-            SELECT EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.link_id = @l AND w.reviewed_by = @me)
-                OR EXISTS (SELECT 1 FROM orders.lab_followup x WHERE x.link_id = @l AND x.instructed_by = @me)
-            """, r => r.GetBoolean(0), ct, ("l", link), ("me", CurrentStaff.Value))).Single();
 
     /// <summary>取り消した結び付けを指す指示（指示した医師への知らせの followUps[]。6.7）。</summary>
     public Task<List<LabFollowUpFacts>> FollowUpsOfLinksAsync(IReadOnlyCollection<Guid> reports, CancellationToken ct) =>

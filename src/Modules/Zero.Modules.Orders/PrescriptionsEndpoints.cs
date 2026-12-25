@@ -117,6 +117,23 @@ internal static partial class PrescriptionsEndpoints
         return 0;
     }
 
+    /// <summary>
+    /// 保存・確定の本文が指す下書きの版と試み（15.6.2。HZ-136）。revision は下書きごとに1から数え直すので、番号がないと、別のタブで入れ替わった
+    /// 下書きに、見ていない医師の保存・確定が届く。画面は必ず両方を送る。送らない本文は最新の下書きを指す（#1071 より前の形）。片方だけは 400。
+    /// </summary>
+    private static (int Version, int Attempt)? ReadDraftNumbers(RequestBody input) =>
+        input.Element("versionNumber") is null && input.Element("attemptNumber") is null
+            ? null
+            : (ReadPositive(input, "versionNumber", "版の番号の指定が正しくありません"), ReadPositive(input, "attemptNumber", "試みの番号の指定が正しくありません"));
+
+    /// <summary>本文が指した下書きを FOR UPDATE で読む。番号に合う下書きがなければ null（確定済み・破棄済みの下書きは返し、呼ぶ側がその理由で断る）。</summary>
+    private static async Task<DraftRow?> LockNamedDraftAsync(PrescriptionStore store, Guid prescription, (int Version, int Attempt)? named, CancellationToken ct) =>
+        named is { } n
+            ? await store.LockDraftAsync(prescription, n.Version, n.Attempt, ct)
+            : await store.LockLatestDraftAsync(prescription, ct) ?? throw new InvalidOperationException("処方に下書きがありません。");
+
+    private static IResult DraftNotFound() => Conflict("draft-not-found", "指した処方の下書きがありません。画面を開き直してください");
+
     private static string ReadDispensing(RequestBody input)
     {
         var text = input.String("dispensing", "院外・院内の指定が正しくありません") ?? "outside";
@@ -385,11 +402,12 @@ internal static partial class PrescriptionsEndpoints
             return NotFoundResults.NotFound();
         }
 
-        var input = RequestBody.Read(body, "patientId", "encounterId", "expectedRevision", "dispensing", "lines", "correctionReason");
+        var input = RequestBody.Read(body, "patientId", "encounterId", "versionNumber", "attemptNumber", "expectedRevision", "dispensing", "lines", "correctionReason");
         var patient = ReadPatientId(input);
         var correctionReason = input.String("correctionReason", "訂正の理由の指定が正しくありません");
         var encounter = ReadEncounterId(input);
         var expectedRevision = ReadExpectedRevision(input);
+        var named = ReadDraftNumbers(input);
         var dispensing = ReadDispensing(input);
         if (!input.Has("lines"))
         {
@@ -407,7 +425,13 @@ internal static partial class PrescriptionsEndpoints
             return await ContextMismatchAsync(unitOfWork, denials, recorder, AuditAction.PrescriptionDraftSaved, PatientId.From(rx.PatientId), RxTarget(rx.Id));
         }
 
-        var draft = await store.LockLatestDraftAsync(rx.Id, ct) ?? throw new InvalidOperationException("処方に下書きがありません。");
+        var draft = await LockNamedDraftAsync(store, rx.Id, named, ct);
+        if (draft is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return DraftNotFound();
+        }
+
         if (draft.Author != store.CurrentStaff.Value)
         {
             return await NotDraftAuthorAsync(unitOfWork, denials, recorder, AuditAction.PrescriptionDraftSaved, rx);
@@ -520,11 +544,12 @@ internal static partial class PrescriptionsEndpoints
             return NotFoundResults.NotFound();
         }
 
-        var input = RequestBody.Read(body, "requestId", "patientId", "encounterId", "expectedRevision", "acknowledgedNoteLines");
+        var input = RequestBody.Read(body, "requestId", "patientId", "encounterId", "versionNumber", "attemptNumber", "expectedRevision", "acknowledgedNoteLines");
         var requestId = ReadRequestId(input);
         var patient = ReadPatientId(input);
         var encounter = ReadEncounterId(input);
         var expectedRevision = ReadExpectedRevision(input);
+        var named = ReadDraftNumbers(input);
         var acknowledged = new List<int>();
         if (input.Element("acknowledgedNoteLines") is { } ack)
         {
@@ -570,7 +595,7 @@ internal static partial class PrescriptionsEndpoints
         var staff = store.CurrentStaff;
         if (await store.VersionByRequestAsync(staff.Value, requestId, ct) is { } done)
         {
-            if (done.PrescriptionId != rx.Id || done.FinalizedFromRevision != expectedRevision)
+            if (done.PrescriptionId != rx.Id || done.FinalizedFromRevision != expectedRevision || (named is { } n && n.Version != done.VersionNumber))
             {
                 await unitOfWork.RollbackAsync(ct);
                 return Conflict("request-id-reused", "この要求は既に別の内容で受け付けています");
@@ -582,7 +607,13 @@ internal static partial class PrescriptionsEndpoints
         }
 
         // 4. 下書きを FOR UPDATE で読み、作成者・破棄・確定済み・revision・揃っているかを確かめる。
-        var draft = await store.LockLatestDraftAsync(rx.Id, ct) ?? throw new InvalidOperationException("処方に下書きがありません。");
+        var draft = await LockNamedDraftAsync(store, rx.Id, named, ct);
+        if (draft is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return DraftNotFound();
+        }
+
         if (draft.Author != staff.Value)
         {
             return await NotDraftAuthorAsync(unitOfWork, denials, recorder, AuditAction.PrescriptionFinalized, rx);
@@ -767,7 +798,7 @@ internal static partial class PrescriptionsEndpoints
         if (draft is null)
         {
             await unitOfWork.RollbackAsync(ct);
-            return Conflict("draft-not-found", "指した処方の下書きがありません。画面を開き直してください");
+            return DraftNotFound();
         }
 
         if (draft.Author != store.CurrentStaff.Value)
@@ -854,7 +885,8 @@ internal static partial class PrescriptionsEndpoints
         var bases = await store.VersionsAsync(myDrafts.Where(d => d.BaseVersionId is not null).Select(d => d.BaseVersionId!.Value).ToList(), ct);
         var cancellations = await store.CancellationsAsync(ids, ct);
         var cancelledVersions = await store.CancelledVersionsOfPrescriptionsAsync(cancellations.Select(c => c.PrescriptionId).ToList(), ct);
-        var correcting = await store.CorrectionsInProgressAsync(ids, ct);
+        // 写した元の処方（別の受付のものを含む）の訂正中の印も出す（prescriptions-ui.md 14.15 の5）。
+        var correcting = await store.CorrectionsInProgressAsync(ids.Concat(sources.Select(s => s.PrescriptionId)).ToList(), ct);
         var contentIds = versions.Select(v => v.ContentId).Concat(myDrafts.Select(d => d.ContentId)).Concat(sources.Select(s => s.ContentId))
             .Concat(bases.Select(b => b.ContentId)).Concat(cancelledVersions.Select(v => v.ContentId)).ToList();
         var contents = (await store.ContentsAsync(contentIds, ct)).ToDictionary(c => c.Id);
@@ -878,6 +910,7 @@ internal static partial class PrescriptionsEndpoints
                 ["finalizedAt"] = s.FinalizedAt,
                 ["finalizedBy"] = names(s.FinalizedBy),
                 ["dispensing"] = contents[s.ContentId].Dispensing,
+                ["correctionInProgress"] = CorrectionJson(correcting, s.PrescriptionId, names),
             };
             if (withLines)
             {
@@ -947,6 +980,8 @@ internal static partial class PrescriptionsEndpoints
         {
             encounterId = summary.EncounterId.Value,
             patientId = summary.PatientId.Value,
+            // 読んでいる職員（14.15 の4）。画面は、処方の書き手かを氏名でなくこの ID で決める（出し分けだけ。許可はサーバー）。
+            viewerStaffId = staff,
             finalized,
             cancelled,
             myDrafts = mine,

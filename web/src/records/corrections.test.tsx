@@ -99,7 +99,7 @@ function fakeServer(state: { finalized: Record<string, unknown>[]; myDrafts: Rec
             subjective: '確定した訴え', objective: '架空の所見', assessment: '架空の評価', plan: '架空の計画', baseVersionId: 'v-1', correctionReason: null, rewriteOf: null,
           },
         ]
-        return json({ recordId: 'r-1', versionNumber: 2, revision: 1 }, 201)
+        return json({ recordId: 'r-1', versionNumber: 2, attemptNumber: 1, revision: 1 }, 201)
       }
       if (url === '/api/records/rewrite-sources?encounterId=e-1')
         return json({

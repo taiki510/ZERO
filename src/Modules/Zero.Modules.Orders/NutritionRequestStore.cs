@@ -197,6 +197,27 @@ internal sealed class NutritionRequestStore(PrescriptionStore db) : IEncounterRe
             """, MapVersion, ct, ("p", patient), ("limit", limit));
 
     /// <summary>
+    /// 患者の、結び付けられない依頼の件数（nutrition-records.md 7.6 の otherRequests、#1126 の A3）。中身・依頼の ID は返さない。患者の条件は SQL に入れる（HZ-010）。
+    /// 引き受けていない依頼：確定した版があり、取消の行も受け付けの行もない。取消した依頼：受け付けの行があり取消の確かめの行がない（日付によらない）か、
+    /// 取消の日付（Asia/Tokyo）が <paramref name="cancelledSince"/> 以後（両方に当たっても1）。
+    /// </summary>
+    public async Task<(int NotAccepted, int Cancelled)> OtherRequestCountsAsync(Guid patient, DateOnly cancelledSince, CancellationToken ct) =>
+        (await db.QueryAsync("""
+            SELECT
+              (SELECT count(*) FROM orders.nutrition_request o
+               WHERE o.patient_id = @p
+                 AND EXISTS (SELECT 1 FROM orders.nutrition_request_version v WHERE v.tenant_id = o.tenant_id AND v.nutrition_request_id = o.id)
+                 AND NOT EXISTS (SELECT 1 FROM orders.nutrition_request_cancellation x WHERE x.tenant_id = o.tenant_id AND x.nutrition_request_id = o.id)
+                 AND NOT EXISTS (SELECT 1 FROM orders.nutrition_request_acceptance a WHERE a.tenant_id = o.tenant_id AND a.nutrition_request_id = o.id)),
+              (SELECT count(*) FROM orders.nutrition_request o
+               JOIN orders.nutrition_request_cancellation x ON x.tenant_id = o.tenant_id AND x.nutrition_request_id = o.id
+               WHERE o.patient_id = @p
+                 AND ((x.cancelled_at AT TIME ZONE 'Asia/Tokyo')::date >= @since
+                      OR (EXISTS (SELECT 1 FROM orders.nutrition_request_acceptance a WHERE a.tenant_id = o.tenant_id AND a.nutrition_request_id = o.id)
+                          AND NOT EXISTS (SELECT 1 FROM orders.nutrition_request_cancellation_ack k WHERE k.tenant_id = o.tenant_id AND k.nutrition_request_id = o.id))))
+            """, r => ((int)r.GetInt64(0), (int)r.GetInt64(1)), ct, ("p", patient), ("since", cancelledSince))).Single();
+
+    /// <summary>
     /// 患者の、<paramref name="encounter"/> とは別の受付で出した依頼の今の確定版（取消していない）。確定の新しい順（7.5節の earlierOpen）。
     /// 患者の条件は SQL に入れる（ほかの患者の依頼を読まない。HZ-010）。上限は付けない：記録の済んだ依頼を呼ぶ側が除いた後に数える。
     /// </summary>

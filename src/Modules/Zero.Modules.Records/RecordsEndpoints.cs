@@ -20,7 +20,8 @@ namespace Zero.Modules.Records;
 /// 記録の API（docs/specs/visit-flow.md 7.2節）。判定の順は、認証 → 操作の権限（403）→ 対象の取得（404。別の医療機関の ID は存在しない ID と
 /// 1バイトも違わない応答）→ 入力の検査（400）→ 業務の判断（409・作成者でない 403）。
 /// 書き込みの本文は操作の対象の患者 patientId（保存・確定は受付 encounterId も）を持ち、記録・受付が属する患者・受付と食い違えば 409 record-context-mismatch
-/// （本文に実際の患者・受付を入れない）。記録の中身（4欄）を返すのは GET だけ。書き込みの応答・失敗の本文・ログに中身を写さない。
+/// （本文に実際の患者・受付を入れない）。保存・確定は、画面で見ている下書きを versionNumber・attemptNumber・expectedRevision で名指しし、
+/// サーバーは名指しされた下書きだけを見る（最新の下書きに読み替えない。#1183、HZ-104）。記録の中身（4欄）を返すのは GET だけ。書き込みの応答・失敗の本文・ログに中身を写さない。
 /// 確定した版を変える口（PUT・PATCH・DELETE）は作らない（REQ-320 の3）。
 /// </summary>
 internal static partial class RecordsEndpoints
@@ -131,6 +132,16 @@ internal static partial class RecordsEndpoints
         input.Errors["expectedRevision"] = ["下書きの版の指定が正しくありません"];
         return 0;
     }
+
+    /// <summary>
+    /// 保存・確定の本文が名指しした下書きの版・試みの番号。どちらも必須（ない・形が違えば 400）。省いた本文を「最新の下書き」と読まない：revision は
+    /// 版・試みごとに 1 から数え直すので、revision だけでは、画面に出ていない訂正の下書きと区別できない（#1183、HZ-104）。
+    /// </summary>
+    private static (int VersionNumber, short AttemptNumber) ReadDraftNumbers(RequestBody input) =>
+        (ReadPositiveInt(input, "versionNumber", int.MaxValue), (short)ReadPositiveInt(input, "attemptNumber", short.MaxValue));
+
+    private static IResult DraftNotFound() =>
+        Problem(StatusCodes.Status409Conflict, "draft-not-found", "指定された下書きがありません。開き直してください");
 
     /// <summary>4欄のひとつ。必ず文字列（空は可）、20,000文字以下、NUL を含まない。誤りの文に入力の値を含めない。</summary>
     private static string ReadField(RequestBody input, string name)
@@ -395,11 +406,12 @@ internal static partial class RecordsEndpoints
         // 栄養指導の記録だけ、指導の時間（分）・形を受ける（医師の記録の本文に足すと知らない項目で 400。7.1）。
         var isNutrition = api == RecordApi.Nutrition;
         string[] keys = isNutrition
-            ? ["patientId", "encounterId", "expectedRevision", "subjective", "objective", "assessment", "plan", "clinicalAt", "correctionReason", "guidanceMinutes", "guidanceForm"]
-            : ["patientId", "encounterId", "expectedRevision", "subjective", "objective", "assessment", "plan", "clinicalAt", "correctionReason", "quotations"];
+            ? ["patientId", "encounterId", "versionNumber", "attemptNumber", "expectedRevision", "subjective", "objective", "assessment", "plan", "clinicalAt", "correctionReason", "guidanceMinutes", "guidanceForm"]
+            : ["patientId", "encounterId", "versionNumber", "attemptNumber", "expectedRevision", "subjective", "objective", "assessment", "plan", "clinicalAt", "correctionReason", "quotations"];
         var input = RequestBody.Read(body, keys);
         var patient = ReadPatientId(input);
         var encounter = ReadEncounterId(input);
+        var (versionNumber, attemptNumber) = ReadDraftNumbers(input);
         var expectedRevision = ReadExpectedRevision(input);
         var subjective = ReadField(input, "subjective");
         var objective = ReadField(input, "objective");
@@ -450,10 +462,17 @@ internal static partial class RecordsEndpoints
             return ContextMismatch();
         }
 
-        var draft = await store.LockLatestDraftAsync(record.Id, ct) ?? throw new InvalidOperationException("記録に下書きがありません。");
-        if (draft.Author != store.CurrentStaff)
+        // 本文で名指しした版・試みの下書き（最新の下書きではない。別の画面で確定・破棄された後の、次の下書きに書かない。#1183）。
+        var draft = await store.LockDraftAsync(record.Id, versionNumber, attemptNumber, ct);
+        if ((draft?.Author ?? record.Author) != store.CurrentStaff)
         {
             return await DenyAsync(recorder, AuditAction.RecordDraftSaved, record);
+        }
+
+        if (draft is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return DraftNotFound();
         }
 
         if (await store.DiscardOfAsync(draft, ct) is not null)
@@ -557,10 +576,11 @@ internal static partial class RecordsEndpoints
         }
 
         // 端末から送られた確定日時・確定した職員は受け付けない（知らない項目は 400。REQ-320 の2）。
-        var input = RequestBody.Read(body, "requestId", "patientId", "encounterId", "expectedRevision");
+        var input = RequestBody.Read(body, "requestId", "patientId", "encounterId", "versionNumber", "attemptNumber", "expectedRevision");
         var requestId = ReadRequestId(input);
         var patient = ReadPatientId(input);
         var encounter = ReadEncounterId(input);
+        var (versionNumber, attemptNumber) = ReadDraftNumbers(input);
         var expectedRevision = ReadExpectedRevision(input);
         if (input.ErrorResult() is { } invalid || patient is null || encounter is null)
         {
@@ -577,12 +597,15 @@ internal static partial class RecordsEndpoints
         // 2. 受付の行をロックする（ロックの順番：受付 → 自分の行 → 監査。6.0節）。
         var locked = await progress.LockAsync(encounter.Value, ct) ?? throw new InvalidOperationException("記録の受付が見えません。");
 
-        // 3. 同じ職員の同じ requestId で確定した版があれば：同じ記録・同じ revision ならその版を返す（何も足さない）。違えば 409。
+        // 3. 同じ職員の同じ requestId で確定した版があれば：同じ記録・同じ下書き（版・試み）・同じ revision なら
+        // その版を返す（何も足さない）。違えば 409（訂正の下書きを名指ししたのに、前の版の結果を「確定した」と返さない。#1183）。
         var staff = store.CurrentStaff;
         var done = await store.Db.Versions.AsNoTracking().SingleOrDefaultAsync(v => v.FinalizedBy == staff && v.FinalizeRequestId == requestId, ct);
         if (done is not null)
         {
-            if (done.RecordId != record.Id || done.FinalizedFromRevision != expectedRevision)
+            var sameDraft = await store.Db.Drafts.AsNoTracking().AnyAsync(
+                d => d.RecordId == record.Id && d.VersionNumber == versionNumber && d.AttemptNumber == attemptNumber && d.FinalizedVersionId == done.Id, ct);
+            if (!sameDraft || done.FinalizedFromRevision != expectedRevision)
             {
                 await unitOfWork.RollbackAsync(ct);
                 return Problem(StatusCodes.Status409Conflict, "request-id-reused", "この要求は既に別の内容で受け付けています");
@@ -593,9 +616,9 @@ internal static partial class RecordsEndpoints
             return Results.Ok(isNutrition ? NutritionFinalizedBody(record, done) : FinalizedBody(record, done, current.Status));
         }
 
-        // 4. 下書きを FOR UPDATE で読み、作成者・確定済み・revision・中身・診療の日時を確かめる。
-        var draft = await store.LockLatestDraftAsync(record.Id, ct) ?? throw new InvalidOperationException("記録に下書きがありません。");
-        if (draft.Author != staff)
+        // 4. 本文で名指しした版・試みの下書きを FOR UPDATE で読み（最新の下書きではない。#1183）、作成者・確定済み・revision・中身・診療の日時を確かめる。
+        var draft = await store.LockDraftAsync(record.Id, versionNumber, attemptNumber, ct);
+        if ((draft?.Author ?? record.Author) != staff)
         {
             return await DenyAsync(recorder, AuditAction.RecordFinalized, record);
         }
@@ -605,6 +628,12 @@ internal static partial class RecordsEndpoints
         {
             await unitOfWork.RollbackAsync(ct);
             return RecordVoided();
+        }
+
+        if (draft is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return DraftNotFound();
         }
 
         if (await store.DiscardOfAsync(draft, ct) is not null)

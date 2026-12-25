@@ -26,7 +26,14 @@ internal sealed record LiveReportSummary(
     Guid ReportId, string AccessionNo, Guid LinkId, short LinkNo, Guid PatientId, Guid? LabOrderId, Guid ReviewerStaffId, string Method, bool IdentityDiffer,
     int DemographicsVersion, DateTimeOffset LinkedAt, DateOnly CollectedOn, DateOnly ReportedOn, Guid SourceId, string SourceCode, string SourceName, string ItemNames,
     bool HasUrgentFlag, bool HasAbnormalFlag, bool HasOutOfReference, bool Corrected, string ReviewState, DateTimeOffset PendingSince, LabBlockedMark? Blocked,
-    Guid? LastReviewedBy, DateTimeOffset? LastReviewedAt, bool ReviewedByMe, LabBlockedMark? UnackedBlockedForMe);
+    Guid? LastReviewedBy, DateTimeOffset? LastReviewedAt, bool ReviewedByMe, LabBlockedMark? UnackedBlockedForMe, string? OrderRefText)
+{
+    /// <summary>「別の報告で結び付けの取消あり」の印（取り込みメモ 6.4.1 の API の3。#1145）。読む職員の全員に返す。</summary>
+    public bool SameSpecimenUnlinked { get; init; }
+
+    /// <summary>同じ検体と見なす条件（6.2.1）の材料。</summary>
+    public LabResultMatching.LinkFacts LinkFacts => new(LinkId, ReportId, PatientId, LabOrderId, CollectedOn, OrderRefText);
+}
 
 /// <summary>患者の今の値の1点（6.3 の CurrentPatientLabValues）。</summary>
 internal sealed record PatientLabValue(
@@ -35,7 +42,15 @@ internal sealed record PatientLabValue(
     decimal? ReferenceHigh, string ReferenceText, string LabFlag, string AccessionNo, short ItemNo);
 
 /// <summary>引用した値の報告・項目と、その患者への結び付け（取り消したものを含む。番号の順）。record-quotations.md 4.2。</summary>
-internal sealed record QuotedResultRow(Guid ResultId, Guid ReportId, string ItemCode, string SourceName, Guid[] LinkIds, short[] LinkNumbers, bool Blocked);
+internal sealed record QuotedResultRow(Guid ResultId, Guid ReportId, string ItemCode, string SourceName, Guid[] LinkIds, short[] LinkNumbers, bool Blocked,
+    Guid? BlockedRejectionId, DateTimeOffset? LastUnlinkedAt);
+
+/// <summary>検査結果の値の版と、その報告・その患者への結び付け（文書の差し込みの取り込みの照らし。documents.md 11節の X2）。</summary>
+internal sealed record LabValueFactRow(Guid ResultId, Guid ReportId, short VersionNumber, Guid SourceId, string ItemCode, string ItemName, string ValueText, string Unit,
+    DateOnly CollectedOn, Guid[] LinkIds);
+
+/// <summary>検査会社の項目の符号に届いたことのある名前・単位の1組（患者の情報を持たない。documents.md 4節の ILabItemCatalog）。</summary>
+internal sealed record LabItemSeenRow(Guid SourceId, string ItemCode, string ItemName, string Unit);
 
 /// <summary>確認の行（5.4）と、その確認の項目の値の ID。</summary>
 internal sealed record LabReviewRow(Guid Id, Guid LinkId, Guid PatientId, Guid ReportId, Guid ReviewedBy, DateTimeOffset ReviewedAt, IReadOnlyList<Guid> ResultIds);
@@ -47,9 +62,26 @@ internal sealed record LabResultVersionRow(Guid Id, string ItemCode, string Item
 /// <summary>報告の改訂（改訂1は報告の行、2以降は訂正の行）。</summary>
 internal sealed record LabReportRevisionRow(short RevisionNo, Guid? CorrectionId, DateOnly ReportedOn, DateTimeOffset ImportedAt, short ChangedItemCount, short AddedItemCount);
 
-/// <summary>取消の知らせ（6.7）。患者は取り消した結び付けの患者。</summary>
-internal sealed record UnlinkNoticeRow(Guid ReportId, short LinkNo, Guid LinkId, Guid PatientId, DateOnly CollectedOn, string ItemNames, DateTimeOffset? ReviewedAt,
-    DateTimeOffset UnlinkedAt, Guid UnlinkedBy, string Reason);
+/// <summary>
+/// 取消の知らせ（6.7）。患者は取り消した結び付けの患者。Remaining は、同じ検体かもしれないのに同じ患者に残っている報告（取り込みメモ 6.4.1。#1145）。
+/// ByThisReport は、取り消した結び付けそのもので自分が確認・指示したか（偽なら、残っている報告の側だけ）。
+/// </summary>
+internal sealed record UnlinkNoticeRow(LabResultMatching.LinkFacts Link, short LinkNo, string ItemNames, DateTimeOffset? ReviewedAt, DateTimeOffset UnlinkedAt,
+    Guid UnlinkedBy, string Reason, bool ByThisReport)
+{
+    public Guid ReportId => Link.ReportId;
+
+    public Guid LinkId => Link.LinkId;
+
+    public Guid PatientId => Link.PatientId;
+
+    public DateOnly CollectedOn => Link.CollectedOn;
+
+    public IReadOnlyList<RemainingReport> Remaining { get; init; } = [];
+
+    /// <summary>取り消した報告が、今また同じ患者に結び付いているか（別の患者に結び付いているかは区別しない）。</summary>
+    public bool NowLinkedToThisPatient { get; init; }
+}
 
 internal sealed partial class LabResultStore
 {
@@ -180,8 +212,16 @@ internal sealed partial class LabResultStore
     /// <summary>
     /// 生きている結び付けのある報告の要約。<paramref name="patient"/> を渡せばその患者だけ。<paramref name="report"/> を渡せばその報告だけ。
     /// 確認の状態・いつから残っているか・取り込めていない訂正の印（全体と、@me が既読にしていないもの）を同じ照会で決める。
+    /// 別の報告の取消の印（#1145）は、続けて引いた患者の取消と、照合の規則（C#）で決める。
     /// </summary>
-    public Task<List<LiveReportSummary>> LiveReportSummariesAsync(Guid? patient, Guid? report, CancellationToken ct) =>
+    public async Task<List<LiveReportSummary>> LiveReportSummariesAsync(Guid? patient, Guid? report, CancellationToken ct)
+    {
+        var rows = await LiveReportRowsAsync(patient, report, ct);
+        var undone = (await UndoneLinksOfPatientsAsync(rows.Select(r => r.PatientId).Distinct().ToList(), ct)).ToLookup(u => u.Link.PatientId);
+        return rows.Select(r => SameSpecimenUnlinked(r.LinkFacts, undone[r.PatientId]) ? r with { SameSpecimenUnlinked = true } : r).ToList();
+    }
+
+    private Task<List<LiveReportSummary>> LiveReportRowsAsync(Guid? patient, Guid? report, CancellationToken ct) =>
         Db.QueryAsync($"""
             SELECT r.id, r.accession_no, l.id, l.link_no, l.patient_id, l.lab_order_id, l.reviewer_staff_id, l.method, l.identity_differ, l.demographics_version, l.linked_at,
                 r.collected_on, {CurrentReportedOn}, s.id, s.code, s.name,
@@ -193,7 +233,7 @@ internal sealed partial class LabResultStore
                 bc.at, bc.n, bc.reason, bc.rejection_id,
                 lr.reviewed_by, lr.reviewed_at,
                 EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.tenant_id = l.tenant_id AND w.link_id = l.id AND w.reviewed_by = @me),
-                bm.at, bm.n, bm.reason, bm.rejection_id
+                bm.at, bm.n, bm.reason, bm.rejection_id, r.order_ref_text
             FROM orders.lab_result_link l
             JOIN orders.lab_report r ON r.tenant_id = l.tenant_id AND r.id = l.report_id
             JOIN orders.lab_result_source s ON s.tenant_id = r.tenant_id AND s.id = r.source_id
@@ -214,7 +254,7 @@ internal sealed partial class LabResultStore
             """, r => new LiveReportSummary(r.GetGuid(0), r.GetString(1), r.GetGuid(2), r.GetInt16(3), r.GetGuid(4), Opt<Guid>(r, 5), r.GetGuid(6), r.GetString(7),
             r.GetBoolean(8), r.GetInt32(9), r.GetFieldValue<DateTimeOffset>(10), r.GetFieldValue<DateOnly>(11), r.GetFieldValue<DateOnly>(12), r.GetGuid(13), r.GetString(14),
             r.GetString(15), r.GetString(16), r.GetBoolean(17), r.GetBoolean(18), r.GetBoolean(19), r.GetBoolean(20), r.GetString(21), r.GetFieldValue<DateTimeOffset>(22),
-            MapBlocked(r, 23), Opt<Guid>(r, 27), Opt<DateTimeOffset>(r, 28), r.GetBoolean(29), MapBlocked(r, 30)), ct,
+            MapBlocked(r, 23), Opt<Guid>(r, 27), Opt<DateTimeOffset>(r, 28), r.GetBoolean(29), MapBlocked(r, 30), Text(r, 34)), ct,
             ("me", CurrentStaff.Value), ("p", patient), ("rep", report));
 
     /// <summary>報告の取り込めていない訂正の印（結び付けによらない。照合できなかった報告にも付く。6.10 の2）。</summary>
@@ -246,7 +286,14 @@ internal sealed partial class LabResultStore
     /// </summary>
     public Task<List<QuotedResultRow>> QuotedResultsAsync(Guid patient, Guid[] results, CancellationToken ct) =>
         Db.QueryAsync($"""
-            SELECT x.id, x.report_id, x.item_code, s.name, links.ids, links.numbers, bc.n > 0
+            SELECT x.id, x.report_id, x.item_code, s.name, links.ids, links.numbers, bc.n > 0,
+                -- 最も新しい拒否と同じ中身の、いちばん古い拒否（同じ中身の送り直しでは変わらず、別の中身なら変わる。documents.md 5.7）
+                (SELECT f.rejection_id FROM orders.lab_result_import_rejection_report latest
+                 JOIN orders.lab_result_import_rejection_report f ON f.tenant_id = latest.tenant_id AND f.report_id = latest.report_id AND f.content_sha256 = latest.content_sha256
+                 JOIN orders.lab_result_import_rejection fj ON fj.tenant_id = f.tenant_id AND fj.id = f.rejection_id
+                 WHERE latest.tenant_id = r.tenant_id AND latest.report_id = r.id AND latest.rejection_id = bc.rejection_id
+                 ORDER BY fj.rejected_at, fj.id LIMIT 1),
+                (SELECT max(u.unlinked_at) FROM orders.lab_result_unlink u WHERE u.tenant_id = r.tenant_id AND u.report_id = r.id AND u.patient_id = @p)
             FROM orders.lab_result x
             JOIN orders.lab_report r ON r.tenant_id = x.tenant_id AND r.id = x.report_id
             JOIN orders.lab_result_source s ON s.tenant_id = r.tenant_id AND s.id = r.source_id
@@ -254,8 +301,32 @@ internal sealed partial class LabResultStore
                                 FROM orders.lab_result_link l WHERE l.tenant_id = r.tenant_id AND l.report_id = r.id AND l.patient_id = @p) links
             CROSS JOIN LATERAL {BlockedOfReport()} bc
             WHERE x.id = ANY(@ids) AND links.ids IS NOT NULL
-            """, r => new QuotedResultRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetFieldValue<Guid[]>(4), r.GetFieldValue<short[]>(5), r.GetBoolean(6)),
-            ct, ("p", patient), ("ids", results));
+            """, r => new QuotedResultRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetFieldValue<Guid[]>(4), r.GetFieldValue<short[]>(5), r.GetBoolean(6),
+            Opt<Guid>(r, 7), Opt<DateTimeOffset>(r, 8)), ct, ("p", patient), ("ids", results));
+
+    /// <summary>値の版の事実。その患者に結び付いたことのない値・見つからない ID は返さない。訂正で置き換わった版・取り消した結び付けも引ける。</summary>
+    public Task<List<LabValueFactRow>> LabValueFactsAsync(Guid patient, Guid[] results, CancellationToken ct) =>
+        Db.QueryAsync("""
+            SELECT x.id, x.report_id, x.version_number, r.source_id, x.item_code, x.item_name, x.value_text, x.unit, r.collected_on, links.ids
+            FROM orders.lab_result x
+            JOIN orders.lab_report r ON r.tenant_id = x.tenant_id AND r.id = x.report_id
+            CROSS JOIN LATERAL (SELECT array_agg(l.id) AS ids FROM orders.lab_result_link l WHERE l.tenant_id = r.tenant_id AND l.report_id = r.id AND l.patient_id = @p) links
+            WHERE x.id = ANY(@ids) AND links.ids IS NOT NULL
+            """, r => new LabValueFactRow(r.GetGuid(0), r.GetGuid(1), r.GetInt16(2), r.GetGuid(3), r.GetString(4), r.GetString(5), r.GetString(6), r.GetString(7),
+            r.GetFieldValue<DateOnly>(8), r.GetFieldValue<Guid[]>(9)), ct, ("p", patient), ("ids", results));
+
+    /// <summary>その患者のどれかの報告に、取り込めなかった訂正として結び付く拒否の ID（渡したもののうち。documents.md 11節の X7）。</summary>
+    public Task<List<(Guid Rejection, Guid Report)>> RejectionsOfReportsAsync(Guid[] rejections, CancellationToken ct) =>
+        Db.QueryAsync("SELECT b.rejection_id, b.report_id FROM orders.lab_result_import_rejection_report b WHERE b.rejection_id = ANY(@ids)",
+            r => (r.GetGuid(0), r.GetGuid(1)), ct, ("ids", rejections));
+
+    /// <summary>届いたことのある項目の符号・名前・単位（値も患者も読まない）。</summary>
+    public Task<List<LabItemSeenRow>> ItemsSeenAsync(CancellationToken ct) =>
+        Db.QueryAsync("""
+            SELECT DISTINCT r.source_id, x.item_code, x.item_name, x.unit
+            FROM orders.lab_result x JOIN orders.lab_report r ON r.tenant_id = x.tenant_id AND r.id = x.report_id
+            ORDER BY 1, 2, 3, 4
+            """, r => new LabItemSeenRow(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetString(3)), ct);
 
     // ---- 確認（5.4・6.5） ----
 
@@ -344,22 +415,46 @@ internal sealed partial class LabResultStore
     /// <summary>
     /// @me が確認したか、対応を指示した（#536。結果への対応の設計メモ 6.7）、取り消した結び付けで、@me がまだ既読にしていないもの。
     /// 確認していない指示した医師の行では、確認の日時は null。
+    /// 加えて、同じ検体かもしれない別の報告が同じ患者に結び付いて生きていて、@me がその報告を確認したか対応を指示したもの（取り込みメモ 6.4.1。#1145）。
+    /// 取り消した報告が同じ患者に結び付け直されていても、結び付けや確認が取消より後でも出す（知らせを漏らさない側に倒す）。
     /// </summary>
-    public Task<List<UnlinkNoticeRow>> UnlinkNoticesForMeAsync(CancellationToken ct) =>
-        Db.QueryAsync($"""
-            SELECT r.id, l.link_no, l.id, u.patient_id, r.collected_on,
+    public async Task<List<UnlinkNoticeRow>> UnlinkNoticesForMeAsync(CancellationToken ct)
+    {
+        // 候補：まだ既読にしていない取消で、同じ患者のどれかの結び付けに @me が関わっているもの。相手に当たるかは、下で照合の規則を使って決める。
+        var candidates = await Db.QueryAsync($"""
+            WITH mine AS (
+                SELECT m.id, m.patient_id FROM orders.lab_result_link m
+                WHERE EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.tenant_id = m.tenant_id AND w.link_id = m.id AND w.reviewed_by = @me)
+                   OR EXISTS (SELECT 1 FROM orders.lab_followup x WHERE x.tenant_id = m.tenant_id AND x.link_id = m.id AND x.instructed_by = @me)
+            )
+            SELECT l.id, r.id, u.patient_id, l.lab_order_id, r.collected_on, r.order_ref_text, l.link_no,
                 coalesce((SELECT string_agg(cur.item_name, '・' ORDER BY cur.item_no) FROM {CurrentValuesOfReport} cur), ''),
                 (SELECT max(w.reviewed_at) FROM orders.lab_result_review w WHERE w.tenant_id = l.tenant_id AND w.link_id = l.id AND w.reviewed_by = @me),
-                u.unlinked_at, u.unlinked_by, u.reason
+                u.unlinked_at, u.unlinked_by, u.reason, EXISTS (SELECT 1 FROM mine WHERE mine.id = l.id)
             FROM orders.lab_result_unlink u
             JOIN orders.lab_result_link l ON l.tenant_id = u.tenant_id AND l.id = u.link_id
             JOIN orders.lab_report r ON r.tenant_id = l.tenant_id AND r.id = l.report_id
-            WHERE (EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.tenant_id = l.tenant_id AND w.link_id = l.id AND w.reviewed_by = @me)
-                   OR EXISTS (SELECT 1 FROM orders.lab_followup x WHERE x.tenant_id = l.tenant_id AND x.link_id = l.id AND x.instructed_by = @me))
+            WHERE EXISTS (SELECT 1 FROM mine WHERE mine.patient_id = u.patient_id)
               AND NOT EXISTS (SELECT 1 FROM orders.lab_result_unlink_ack a WHERE a.tenant_id = u.tenant_id AND a.link_id = u.link_id AND a.staff_id = @me)
             ORDER BY u.unlinked_at, r.id
-            """, r => new UnlinkNoticeRow(r.GetGuid(0), r.GetInt16(1), r.GetGuid(2), r.GetGuid(3), r.GetFieldValue<DateOnly>(4), r.GetString(5),
-            r.IsDBNull(6) ? null : r.GetFieldValue<DateTimeOffset>(6), r.GetFieldValue<DateTimeOffset>(7), r.GetGuid(8), r.GetString(9)), ct, ("me", CurrentStaff.Value));
+            """, r => new UnlinkNoticeRow(
+                new LabResultMatching.LinkFacts(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), Opt<Guid>(r, 3), r.GetFieldValue<DateOnly>(4), Text(r, 5)),
+                r.GetInt16(6), r.GetString(7), Opt<DateTimeOffset>(r, 8), r.GetFieldValue<DateTimeOffset>(9), r.GetGuid(10), r.GetString(11), r.GetBoolean(12)),
+            ct, ("me", CurrentStaff.Value));
+
+        var live = (await LiveLinksOfPatientsAsync(candidates.Select(c => c.PatientId).Distinct().ToList(), ct)).ToLookup(l => l.Link.PatientId);
+        var result = new List<UnlinkNoticeRow>();
+        foreach (var candidate in candidates)
+        {
+            var remaining = RemainingAfter(candidate.Link, live[candidate.PatientId]);
+            if (candidate.ByThisReport || remaining.Any(x => x.Row.ReviewedByMe || x.Row.InstructedByMe))
+            {
+                result.Add(candidate with { Remaining = remaining, NowLinkedToThisPatient = live[candidate.PatientId].Any(l => l.Link.ReportId == candidate.ReportId) });
+            }
+        }
+
+        return result;
+    }
 
     public async Task<(Guid LinkId, Guid PatientId, DateTimeOffset AckedAt)?> UnlinkAckByRequestAsync(Guid requestId, CancellationToken ct) =>
         (await Db.QueryAsync("SELECT a.link_id, a.patient_id, a.acked_at FROM orders.lab_result_unlink_ack a WHERE a.staff_id = @me AND a.request_id = @q",

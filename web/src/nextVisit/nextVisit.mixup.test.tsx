@@ -1,16 +1,21 @@
 // 次回の目安の画面の安全の約束（docs/specs/next-visit-guide.md 14.8）のうち、遅れて届いた応答・受付の照らし・二重の送信を確かめる。テスト担当が #539 の動作確認で足した。
 // nextVisit.exam.test.tsx・nextVisit.booking.test.tsx にない分だけを置く。枠（Workspace）ごと偽の API で確かめる。架空の患者だけを使う。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
 import { acceptedAt, clerk, doctor, encounterDetail, encounterRow, fakeApi, guideRead, haruko, haruko2, json, otherDoctor, physician, prior, removedVersion, serviceDate, setVersion, type Call } from './testkit'
 
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 30000 })
+// 今日の受付の画面を確かめるので、時計を受付の日に合わせる（前の日の受付には「本日」と書かない。#1071）。待ちは実時間のまま
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-12T02:40:00Z') })
+})
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 
 // 2人は同じ読み。目安の値・メモは、画面のほかの値と重ならないものにする
@@ -57,7 +62,7 @@ function server(s: Server = {}) {
       case undefined:
         return s.detail?.(id) ?? json(encounterDetail(id, people[id].person))
       case '/records':
-        return json({ ...own, finalizedVersions: [], myDrafts: [{ recordId: `r-${id}`, versionNumber: 1, revision: 1, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '' }], otherDrafts: [] })
+        return json({ ...own, finalizedVersions: [], myDrafts: [{ recordId: `r-${id}`, versionNumber: 1, attemptNumber: 1, revision: 1, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '' }], otherDrafts: [] })
       case '/prescriptions':
         return json({ ...own, finalized: [], myDrafts: [], otherDrafts: [] })
       case '/next-visit-guide':

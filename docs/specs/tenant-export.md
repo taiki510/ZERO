@@ -256,6 +256,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `orders.nutrition_request`、`orders.nutrition_request_draft`、`orders.nutrition_request_version`、`orders.nutrition_request_cancellation`、`orders.nutrition_request_acceptance` | 書き出す（`orders/<表の名前>.ndjson`。#733、形の版16） | 栄養指導の依頼と受け付け（#537、`lab-orders-and-nutrition-requests.md` 5.5）。#537 の実装が範囲の外（`orders_lab`）のまま #733 より先に入ったので、#733 で検査と同じ版で範囲に入れた（20.2 の A に伴う決まり）。項目の種類と取り込みの確かめは 20.11 |
 | `orders.next_visit_guide`、`orders.next_visit_guide_version` | 書き出す（`orders/<表の名前>.ndjson`。#539、形の版19） | 次回の目安と版（`next-visit-guide.md` 5.2・5.5）。全部の列を書き出す。項目の種類と取り込みの確かめは 21節 |
 | `orders.prescription_slip`、`orders.prescription_slip_handover`、`orders.prescription_slip_settlement`、`orders.prescription_slip_waiver` | 書き出す（`orders/<表の名前>.ndjson`。#541、形の版27） | 処方箋の発行・交付・始末・「出さない」の記録（`prescription-slips.md` 5節・13節）。全部の列を書き出す。項目の種類と取り込みの確かめは 27節 |
+| `documents.template`、`documents.template_version`、`documents.template_field`、`documents.template_choice`、`documents.template_field_lab_item`、`documents.document`、`documents.document_draft`、`documents.draft_field`、`documents.draft_choice`、`documents.draft_source`、`documents.document_version`、`documents.version_field`、`documents.version_choice`、`documents.version_source`、`documents.draft_discard`、`documents.document_cancellation`、`documents.document_notice_ack` | 書き出す（`documents/<表の名前>.ndjson`。#550、形の版34） | 様式と、文書の下書き・確定した版・破棄・取消・確かめの記録（`documents.md` 5節・11節）。医療機関の ID を除く全部の列を書き出す。取り込みの確かめは 31節 |
 | `orders.setting_change` | 書き出す（`orders/setting_change.ndjson`。#534、形の版18） | Orders の設定の変更の記録（#534 の `orders.lab_review.highlight_after_days`。#539 の `orders.next_visit_guide.overdue_after_days` も同じ表に入る。`lab-results-review.md` 5.6・12節）。値はキーごとの定義で確かめる |
 | `orders.setting` | 作り直す | キーごとに、変更の記録の `revision` が最大の行から（`care.setting` と同じ） |
 | `billing_link.*` | v1 の範囲外 → BL-7 で範囲に足す | 会計連携の台帳。#274 の範囲（患者・受付・記録）の外。M3 の区切りで最初に足す（9節）。表ごとの割り当てと項目の種類は 14.4（#433） |
@@ -413,6 +414,8 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版30（#562。はじめ版29で作ったが、#535 が版29を先に使ったので、その次）：検査漏れの抽出の列を足した。`care/task.ndjson` の `labReasonsResolved`・`labUncoveredCount`、`care/enrollment.ndjson` の `stillMatchingClosedLabTaskId`、`care/extraction_run.ndjson` の `labOverdueDays`・`labCreatedCount`・`labAlreadyOpenCount`・`labSuppressedCount`・`labNotMatchingCount`。作業の種類・条件・基準・閉じ方に検査漏れの符号が加わり、検査漏れの作業の `factFingerprint` は null。読める版は `[1, …, 30]`。版29以下は、条件を使っていない・0件・印なしとして読む。版29以下を名乗りながらこれらの項目を持つ書き出しは、知らない項目として拒む。取り込みの確かめは 17.13。
 - 版31（#609。実装の時点の main の版30（#562）の次）：患者の背景（アレルギー・既往歴・他院の処方薬）の5つの項目の種類（`patients/background_entry.ndjson`・`allergy_entry_version.ndjson`・`medical_history_entry_version.ndjson`・`outside_medication_entry_version.ndjson`・`background_section_event.ndjson`）を足した。読める版は `[1, …, 31]`。版30以下の書き出しは5つを0件として読み、知らせ `patients.background_not_in_export` をいつも出す（元に記録があったかが、古い目録からは分からないため）。版30以下を名乗りながらこれらのファイルを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 30節。
 - 版32（#557。`care-enrollment.md` 8節。はじめ版31で作ったが、#609 が版31を先に使ったので、その次）：項目の種類 `care/enrollment_primary_staff_change.ndjson`（主担当の変更の履歴）を足した。`care/enrollment.ndjson` に `confirmedLookupId`、`care/source_patient_lookup.ndjson` に `sameKanaCount`・`sameBirthDateCount`・`sameKanaAndBirthDateCount` を足した。読める版は `[1, …, 32]`。版31以下は、確かめの参照なし・数なし・履歴なしとして読む。版31以下を名乗りながらこれらの項目・ファイルを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 17.14。
+- 版33（#561。実装の時点の main の版32（#557）の次）：次回の目安による抽出の列を足した。`care/task.ndjson` の `visitOrBookingFound`、`care/extraction_run.ndjson` の `nextVisitOverdueDays`。拾った理由の条件に `next_visit_unbooked`、基準に `next_visit_guide` が加わる。読める版は `[1, …, 33]`。版32以下は、確かめていない（偽）・使っていない（null）として読む。版32以下を名乗りながらこれらの項目を持つ書き出しは、知らない項目として拒む。取り込みの確かめは 17.15。
+- 版34（#550。はじめ版33で作ったが、#561 が版33を先に使ったので、その次。`documents.md` 11節）：文書と様式の17の項目の種類（`documents/*.ndjson`）を足した。読める版は `[1, …, 34]`。版33以下の書き出しには文書のファイルがなく、0件として読む（文書はこの版と同時に作ったので、知らせは出さない）。版33以下を名乗りながらこれらを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 31節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -1711,6 +1714,22 @@ a を採り、b の手順（数人の作業の詳細を元の画面と比べる�
 
 試験：`Issue557EnrollmentExportTests`、生年月日の訂正の後に登録し直した台帳の往復 `Issue557CorrectionRoundTripTests`、目録の振り分け `TenantExportTableCoverageTests`、1つ前の版 `Issue345FormatVersionTests`。
 
+### 17.15 次回の目安による作業（#561。`next-visit-follow-up.md` 6.2）
+
+項目の種類は増やさず、`care` の2表に列を1つずつ足した（版33）。17.5 の確かめに、次を足す。どれも書き出し全体を拒み、何も入らない。値は出力に出さない。
+
+| 拒むもの | 規則の符号 |
+| --- | --- |
+| 拾った理由の条件 `next_visit_unbooked` と基準 `next_visit_guide` が組になっていない。その理由に参照がない。同じ作業に2行ある | `care.trigger_mismatch` |
+| `visitOrBookingFound` が真なのに、検査漏れの作業か、最後の抽出で判定できていない作業（印が `matching`・`no_longer_matching` のどちらでもない） | `value.invalid` |
+| 次回の目安の理由がある作業を「受診を確かめた」（`visit_confirmed`）で閉じたのに、`visitOrBookingFound` が偽 | `value.invalid` |
+| 抽出の実行の日数が 1〜365 でない | `value.out_of_range` |
+
+- 最後から2つ目の確かめは2つの表にまたがるので、DB の CHECK にはない（書き込みでは、作業の行をロックしてサーバーが確かめる）。
+- **照らさないこと**：理由の目安の参照が Orders の目安の表にあるか（連携元は別の電子カルテでもありうる）。時刻の前後。次回の目安の理由がない作業を「受診を確かめた」で閉じたときの `visitOrBookingFound`（前からある正しいデータを拒まないため）。
+
+試験：`Issue561NextVisitFollowUpExportTests`、目録の振り分けは `TenantExportTableCoverageTests`、1つ前の版は `Issue345FormatVersionTests`。
+
 ## 18. 予診と測定の項目を範囲に足す（#531。`preinterview.md` 14節）
 
 設計は `preinterview.md` 14節。ここには実装（PR #593）で決めた形だけを書く。
@@ -1995,7 +2014,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 確かめないもの（理由）：
 
 - 自動の照合の状態の照らし（6.2 の8・9。指示が確定していない・取り消された）：結び付けた時点の指示の状態で決まり、後から変わる。自動で結び付いた報告を手で取り消し（6.4）、その後に指示を取り消すのは正しい操作の順で、取り込み先の今の状態で計算し直すと規則9 `order-cancelled` に当たり、正しい書き出しを拒む。結び付けた時点で指示が確定していて取り消されていなかったことは、入れる順（指示の取消を最後に入れる。20.2）と DB のトリガー（取消した・確定していない指示に結び付けない）で守る。6.2 の10・11 は後から変わらない値どうしの比べなので、上の (L) で照らす。
-- 自動の照合の「前に結び付けを取り消した検体の送り直し」（6.2 の12、`lab-results-import.md` 6.2.1。#1133 で足す）：取り消しは後から増える。送り直しの報告が先に自動で結び付き、その後に前の報告の結び付けを取り消すのは正しい操作の順で、取り込みで照らすと正しい書き出しを拒む。12を足す前に自動で結び付いた報告も同じ。`unmatchedReason` の許す値に `previously-unlinked` を足すだけで、形の版は上げない（17.11 と同じ扱い）。
+- 自動の照合の「前に結び付けを取り消した検体の送り直し」（6.2 の12、`lab-results-import.md` 6.2.1。#1133）：取り消しは後から増える。送り直しの報告が先に自動で結び付き、その後に前の報告の結び付けを取り消すのは正しい操作の順で、取り込みで照らすと正しい書き出しを拒む。12を足す前に自動で結び付いた報告も同じ。`unmatchedReason` の許す値に `previously-unlinked` を足しただけで、形の版は上げていない（17.11 と同じ扱い）。
 - 自動の結び付けのカナ：6.2 の自動の照合はカナを使わない。結果のファイルのカナが患者のカナと表記だけ違う（全角と半角、空白の有無など）報告が自動で結び付くのは正しい動きで、拒まない。
 - 結び付け・その取消と、指示の確定・取消の時刻の前後：どれも別のトランザクションの開始の時刻（DB の `now()`）どうしで、正しく並んだ操作でも前後が逆に記録されうる（3.3節の (B)、16.5 の受付の状態の行と同じ理由）。順序は、番号の続き方（上の表）と DB のトリガー（取消した・確定していない指示に結び付けない、結果の付いた指示を取り消さない）で守る。
 - 結び付けの基本情報の版の `recordedAt` と `linkedAt` の前後（(A) の結び付けの行）：同じく別のトランザクションの時刻どうしで、正しい操作でも逆に記録されうる。取り込み（6.1）は取り込みの勧告ロックを取った後に、患者の行をロックせずに今の版を読む（`LabResultsEndpoints.cs` の `LockImportsAsync` の後の `FindByNumbersAsync`）ので、取り込みが始まった後（ロックを待つ間など）に基本情報の直しがコミットされると、取り込みは新しい版を読み、`linkedAt`（取り込みのトランザクションの開始の時刻）が版の `recordedAt` より前になる。手の結び付けも同じ形。この前後を確かめると正しい書き出しを拒むので確かめず、版の実在と患者の一致（別の患者の版を指さない。HZ-308）だけを確かめる。比べた版の中身は上の (L) の照らし直しで確かめる。検査の指示の版の `orders.demographics_after_finalized`（(A) の2行目）は、処方・病名・記録の版と同じ符号・同じ規則のままにする（同じ形の時刻の比べが処方・病名・記録の版にもあり、扱いを1つに決めるのは別の変更。20.10 の4）。
@@ -2129,7 +2148,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | (C) 確認の時刻が結び付けの時刻以後で、取り消した結び付けなら取消の時刻以前 | `orders.time_out_of_order` |
 | (C) 確認の行の `itemCount` が、確認の項目の行の数と同じ | `orders.lab_result_review_item_count_mismatch` |
 | (C) 確認の項目が、確認の時刻にその項目の今の版だった（その版を入れた取り込みの `importedAt` が確認の時刻以前の版のうち最大） | `orders.lab_result_review_item_not_current` |
-| (C) 取消の知らせの既読の職員が、その結び付けで確認した職員（#949 で「対応の指示を出した職員」にも広げた。26節）。取り込めていない訂正の既読の職員が、既読の結び付けの確認する医師か、その結び付けで確認した職員 | `orders.lab_result_ack_not_reviewer` |
+| (C) 取消の知らせの既読の職員が、その結び付けで確認した職員（#949 で「対応の指示を出した職員」にも広げた。#1145 で、同じ検体かもしれない別の報告の側で確認・指示した職員にも広げる。26節）。取り込めていない訂正の既読の職員が、既読の結び付けの確認する医師か、その結び付けで確認した職員 | `orders.lab_result_ack_not_reviewer` |
 
 確かめないもの（理由）：既読の時刻と取消・拒否の時刻の前後（別のトランザクションの開始の時刻どうしで、正しい操作の順でも逆に記録されうる。20.5 の「確かめないもの」と同じ理由）。確認の項目の版の確かめ（(C) の3つ目）も別のトランザクションの時刻どうしを比べる。確認は報告の勧告ロックの下で今の値を読み直す（`lab-results-review.md` 6.5 の1）が、確認のトランザクションの開始の時刻が、ロックを待つ間にコミットした訂正の取り込みの開始の時刻より前になる場合は、正しい書き出しを拒みうる（同じ報告への取り込みと確認が同時に走ったときだけ。実装の PR の「レビューで見てほしい点」に挙げた）。
 
@@ -2323,6 +2342,8 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | 同じ結び付け・同じ種類に、一度も閉じていない指示が多くて1つ | `orders.lab_followup_multiple_open` |
 
 20.12 の (C) の「取消の知らせの既読の職員」は、その結び付けで確認した職員か、対応の指示を出した職員とする（`lab-result-followups.md` 6.7 が知らせの相手を広げたのに合わせた）。版25以下には指示の行がないので、確認した職員でなければ、既読の時点で `lab_result.confirm` を持っていたこと（`role.not_held_at_time`）だけを照らす。
+
+**#1145 で広げた決まり**：上に加えて、同じ患者への**別の報告**の結び付けで、取り消した結び付けと同じ検体と見なせるもの（`lab-results-import.md` 6.4.1 の条件。`LabResultMatching.SameSpecimen` を使う）で確認したか、対応の指示を出した職員も通す。その結び付けが取り消し済みでも通し、時刻の前後も照らさない（既読の後に取り消した・結び付け直した書き出しも正しいため）。既読の口（確認メモ 7.6）が通す条件と同じ関数を使い、通った行が必ず取り込めるようにする。この照らしは、相手を広げる実装と**同じ PR** で変える（分けると、その間の正しい書き出しが拒まれる）。項目の種類・項目・決まった書き方は変わらないので、形の版は上げない（17.11 の、符号に値を足した前例と同じ扱い。広げる前の ZERO は、広げた相手の既読を含む書き出しを `orders.lab_result_ack_not_reviewer` で拒み、黙って落とすことはない）。版25以下の扱いは変えない。
 
 担当の職種の照らしのために、Access の公開の口 `IPortableStaffCheck` に、時点の職種の名前を返す `RolesAtAsync` を足した（いまの医療機関の職員だけを、行単位のセキュリティの内側で引く）。
 
@@ -2626,3 +2647,27 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 1. **元の DB で台帳と件の数が既に食い違っている患者がいる医療機関**（`patient-background.md` 14節の、500 になる状態）：書き出しは成功するが、取り込みは `patients.background_ledger_mismatch` で全体を拒む。通常の操作では作られないので、黙って入れずに拒む。直す運用の手順は、同 14節の未決事項と一緒に本番前に決める。M4 の移行の手順書には、元を止める前に空の DB へ取り込んでみる演習を入れ、拒まれることに先に気づけるようにする。
 2. **古い版から取り込んだことを、診察する職員にどう伝えるか**：試作のデータだけの今は、運用者の出力と手順で足りる。画面に出すかは M4 の移行の手順書で決める。
+
+## 31. 文書と様式を範囲に足す（#550）
+
+`documents.md` 11節で決めた17の表を、すべての列（医療機関の ID を除く）で書き出す。部分は `documents` で、`orders` の後に取り込む（差し込みの出所の予診・検査結果・病名・処方が先に入っている必要がある）。列の一覧は `DocumentsPortability.cs` の `Tables` の1か所に置き、表の列とちょうど同じであることを試験が照らす。
+
+**入れる順**：様式 → 欄・選択肢・検査の項目 → 様式の版（番号順）。文書の行 → 文書ごとに試みの順で、下書き（確定の印なし）→ 欄・選択・差し込み → 破棄 → 版の欄・選択・差し込み → 版 → 知らせの確かめ → 下書きの確定の印。最後に取消。封のトリガーは外さない。
+
+**拒む規則**（出力はファイル・行・項目・規則の符号だけ。見つからない ID と、別の医療機関の ID は同じ規則）：
+
+| 確かめ（`documents.md` 11節） | 規則の符号 |
+| --- | --- |
+| X1：受付・文書・下書き・版・子の行の患者が同じ | `documents.encounter_patient`・`documents.document_patient`・`documents.document_missing`・`documents.draft_missing`・`documents.version_missing` |
+| X2：差し込みの出所がその患者の値で、写しの列が出所のとおり。文は作り方の版（`text_schema`）が今と同じときだけ照らし、知らない版は拒む | `documents.source_not_of_patient`・`documents.source_copy`・`documents.text_schema_unknown` |
+| X3：血圧の上と下が、同じ予診の版の収縮期と拡張期 | `documents.blood_pressure_pair` |
+| X4：欄が受ける出所・単位、欄と選択の行が様式と過不足ない、値の書き方、日付は手で入れた・直した値だけ、様式の決まり（API と同じ関数） | `documents.source_field`・`documents.source_unit`・`documents.content_fields`・`documents.content_choices`・`documents.value_source`・`documents.manual_value`・`documents.value_date_not_allowed`・`template.*`・`documents.template_*` |
+| X5：版の中身と確定した下書きの中身が同じ、要約値が作り直した値と同じ、版の番号が1から続く | `documents.version_content`・`documents.content_sha256`・`documents.content_schema_unknown`・`documents.version_sequence`・`documents.version_draft`・`documents.base_version`・`documents.finalized_version` |
+| X6：書いた・確定した・取消した・破棄した・確かめた・差し込んだ職員が、その時点で医師。様式を書いた職員がこの医療機関の職員 | `documents.staff_not_physician`・`documents.staff_missing` |
+| X7：写した元が同じ患者の療養計画書の、同じ符号の写せる欄で、輪にならない。確かめた知らせの相手がその文書のもの。取消は最新の版だけで、書きかけが残っていない | `documents.copied_from`・`documents.copied_from_cycle`・`documents.notice`・`documents.cancelled_version`・`documents.cancelled_with_draft` |
+| X8：患者の基本情報・医療機関の情報の版がある。文書の入口で受けた文字の決まり（写しの列には、出所の入口より厳しくしないよう、DB に入らない文字だけを拒む） | `documents.demographics_version`・`documents.facility_version`・`documents.text_characters` |
+| 同じキー（ID、番号の組）の行の重なり。小さい整数の列の範囲 | `value.duplicate`・`value.out_of_range` |
+
+**残る危険**：下書きと版の、手で書いた文を同じように書き換え、要約値も作り直した細工は見分けられない（要約値は鍵のない SHA-256 で、書き出しの署名ではない。HZ-308 の残りと同じ）。写しと出所の照らしは、出所の側も同じように書き換えた細工には効かない。
+
+**試験**：往復・細工・別の医療機関の ID は `Issue550ExportTests`、当たった規則の符号と、要約値も作り直した細工は `Issue550PortabilityRuleTests`、見えない文字の入った写しの往復は `Issue550ReviewFixTests`。

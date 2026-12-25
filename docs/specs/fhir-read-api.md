@@ -181,7 +181,8 @@ internal sealed class FhirReadService
 | 患者を読む | `Patient/<id>` | id は `PatientId` の形（uuid） | Patient（6.1）。ないとき・別の医療機関のときは同じ 404 |
 | 患者の予定 | `Appointment?patient=<id>&date=ge<日付>` | `patient` がちょうど1つ（`Patient/<id>` か `<id>`）。`date` は `ge`・`gt`・`le`・`lt` の日付（`YYYY-MM-DD`）を0〜2個。`status`（カンマ区切りのコード）は任意 | searchset（6.2） |
 | 患者の受診 | `Encounter?patient=<id>&date=ge<日付>` | `patient` がちょうど1つ。`date` は上と同じ。`status` は任意 | searchset（6.3）。取り消した受付も `entered-in-error` で返す（数えるかは読む側が決める。`care-followup.md` 6.2） |
-| 患者の検査の指示（#562） | `ServiceRequest?patient=<id>&category=<system>\|LAB&authored=ge<日付>`（または `occurrence=`） | `patient`・`category` がちょうど1つ。`category` は `LAB` だけ。`authored`・`occurrence` はどちらか一方を0〜2個 | searchset。要素の一覧と決まりは `missed-lab-follow-up.md` 4.2。検査の名前・値・指示した医師を出さない |
+| 患者の検査の指示（#562） | `ServiceRequest?patient=<id>&category=<system>\|LAB&authored=ge<日付>`（または `occurrence=`） | `patient`・`category` がちょうど1つ。`category` は `LAB`（目安は次の行）。`authored`・`occurrence` はどちらか一方を0〜2個 | searchset。要素の一覧と決まりは `missed-lab-follow-up.md` 4.2。検査の名前・値・指示した医師を出さない |
+| 患者の次回の受診の目安（#561） | `ServiceRequest?patient=<id>&category=http://terminology.hl7.org/CodeSystem/v2-0276\|FOLLOWUP&authored=ge<日付>` | `patient`・`category` がちょうど1つ。`authored` は0〜2個で、下限の `ge`・`gt` だけ（上限の `le`・`lt` は 400）。`occurrence` は受け付けない。`LAB` と一緒には求められない | searchset。要素の一覧と決まりは `next-visit-follow-up.md` 4.2。`authoredOn` は目安を記録した受診の日。メモ・記録した医師・取り除きの理由を出さない |
 | 患者の検査の結果の有無（#562） | `DiagnosticReport?patient=<id>&category=<system>\|LAB&date=ge<日付>` | `patient`・`category` がちょうど1つ。`date` は0〜2個 | 同上。値・検査会社・受付番号を出さない |
 
 共通の決まり：
@@ -312,10 +313,11 @@ ADR-0027 は、診療支援層を別のプロセスに出すのは実在の外�
 
 | クライアント | 範囲（コードの定数。設定では変えない） | 職員に求める操作 | 出す項目の限り |
 | --- | --- | --- | --- |
-| `zero-care-support`（同じプロセスの診療支援層） | `system/Patient.rs`、`system/Appointment.rs`、`system/Encounter.rs`、`system/ServiceRequest.s`、`system/DiagnosticReport.s`（最後の2つは #562。検索だけ。似た患者を数える検索（#557）は `system/Patient.rs` の `s` に入り、範囲を足していない） | `care.task.read`・`care.extraction.run`・`care.task.handle`・`care.enrollment.manage` のどれか | 6節の「出さないもの」を出さない。病名・検査の値と名前・処方・記録のリソースは範囲になく、口もない。検査は指示の日付・状態と結果の有無だけ（ADR-0060） |
+| `zero-care-support`（同じプロセスの診療支援層） | `system/Patient.rs`、`system/Appointment.rs`、`system/Encounter.rs`、`system/ServiceRequest.s`、`system/DiagnosticReport.s`（最後の2つは #562。検索だけ。`ServiceRequest` は、検査の指示と次回の受診の目安（#561）の2種類を読む。似た患者を数える検索（#557）は `system/Patient.rs` の `s` に入り、範囲を足していない） | `care.task.read`・`care.extraction.run`・`care.task.handle`・`care.enrollment.manage` のどれか | 6節の「出さないもの」を出さない。病名・検査の値と名前・処方・記録のリソースは範囲になく、口もない。検査は指示の日付・状態と結果の有無だけ（ADR-0060）。次回の受診の目安は、目安を記録した受診・その日・目安の日・状態だけで、メモ・医師・取り除きの理由は出さない（ADR-0064） |
 
 - `system/` にしたのは 3.4 の理由（抽出の結果を職員で変えない）。ただし本体の側でも職員を確かめるので、職員のいない「機械だけ」の読みにはならない。
 - `*`（すべてのリソース）、書き込み（`c`・`u`・`d`）は持たせない。
+- 範囲はリソースの種類ごとにしか決められない。`system/ServiceRequest.s` を持つクライアントは、検査の指示と次回の受診の目安の両方を読める。`ServiceRequest` にほかの種類を足すとき・外部のアプリに範囲を開けるときは、読ませてよいかを設計で決め直す（#561）。
 - この表は FhirApi の中の定数の一覧（`FhirClients`）で、`IFhirReadPort` の DI の登録はこの表の `zero-care-support` の行を指す（4.2）。表の行を足すのは、クライアントを足す設計の PR（セキュリティのレビューを受ける）に限る。
 
 ### 7.3 M6 の外部アプリ向け API と食い違わないこと（受入条件6）
@@ -345,6 +347,7 @@ M6 は「外部アプリ向けAPI（範囲を限ったトークン、失効、�
 | `fhir.appointments_searched` | 必須（`patient` の患者） | 予定の検索（0件でも残す） |
 | `fhir.encounters_searched` | 必須（`patient` の患者） | 受診の検索（0件でも残す） |
 | `fhir.service_requests_searched`・`fhir.diagnostic_reports_searched` | 必須（`patient` の患者） | 検査の指示・結果の有無の検索（0件でも残す。#562） |
+| `fhir.follow_up_requests_searched`（#561） | 必須（`patient` の患者） | 次回の受診の目安の検索（0件でも残す）。`category` をほかの引数の誤りより先に読み、`FOLLOWUP` を名乗る要求は、拒んだときもこの種類で残す。`category` のない・知らない `ServiceRequest` の要求の拒否は `fhir.service_requests_searched` |
 
 - 成否は `succeeded`・`denied`（7.1 の2・3で拒んだ）・`failed`。拒んだときの患者の欄は、要求の患者がいまの医療機関にいるときだけ入れる（ほかの医療機関の患者の有無を記録の差で見せない）。
 - 操作した利用者は職員（`actor_kind = staff`）。対象（`target_type`・`target_id`）は入れない。検索の引数・件数の中身・名前空間は入れない。
@@ -553,3 +556,4 @@ Appointment（受入条件4）：
 - 2026-12-22：13節に、検査の指示と結果の有無の読み（#562）の行を足した。
 - 2026-12-24：5.1 の名前での検索の行に、#557 の設計（`care-enrollment.md`、ADR-0062）の行き先を書き足した。
 - 2026-12-24：#557 の実装の PR で、似た患者を数える検索（`phonetic`・`birthdate` と `_summary=count`）を 5.1 の表に、監査の種類 `fhir.patient_counted` を 8.1 に足し、7.2 と 12.1 の T-R1 をそろえた。
+- 2026-12-25：#561（M5-07）の実装の PR で、5.1・7.2・8.1 に次回の受診の目安の検索（`ServiceRequest` の `FOLLOWUP`）を足した。範囲の行は増えていない（`system/ServiceRequest.s` で両方を読む）。

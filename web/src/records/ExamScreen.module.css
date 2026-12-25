@@ -88,6 +88,11 @@
   grid-template-rows: minmax(0, 4.2fr) minmax(0, 1fr);
 }
 
+/* 1600px 未満で、診察終了以後かつ記録の下書きがないとき：記録は読むだけなので、指示の面（処方のカード）を広くする（prescriptions-ui.md 14.3） */
+.write.finished {
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1.7fr);
+}
+
 /* 参照の面・指示の面：タブの列を留め、中身だけがスクロールする */
 .pane {
   min-height: 0;
@@ -96,8 +101,10 @@
 /*
  * 面の中の見出しと段落の余白を詰める（見本 frame.css の .pane h2・h3 と同じ考え方）。1366×660 で、処方の面の先頭（アレルギーの文・
  * 最初の操作。V-03）と SOAP の4欄（V-02）を同時に収めるため。面の中身の並び・文言の載せ替えは段2。
+ * 面の中から開いた窓（［問診票を見る］）の見出しは、窓の見出しの大きさのままにする（#546）。:where() を外さない：外すと優先順位が
+ * 上がり、面が自分で決めた見出しの余白（NextVisitGuidePanel.module.css の .head .title）に勝って、1366 の幅で保存のボタンが面の外に出る（HZ-580）。
  */
-.pane :global(h2),
+.pane :global(h2:not(:where([role='dialog'] h2))),
 .pane :global(h3),
 .recordPane :global(h3) {
   margin: var(--zero-space-2) 0 var(--zero-space-1);
@@ -145,10 +152,21 @@
  * 処方の面の先頭のアレルギーの文（P-14。帯2と同じ文）。枠・色・太さは状態ごとに帯2の印と同じ形にする
  * （patients/background/AllergyMark.module.css。状態によらず赤い枠にしない。HZ-401・HZ-408、UI-8-4）。ここでは置き場だけ。
  */
+.allergyRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 0 var(--zero-space-1);
+  margin-bottom: var(--zero-space-2);
+}
+
+.pane .allergyRow > * {
+  margin: 0;
+}
+
 .pane .allergyLine {
   width: fit-content;
   max-width: 100%;
-  margin: 0 0 var(--zero-space-2);
 }
 
 /* 記録の面：先頭に記録の状態と診療の日時、その下に SOAP の4欄。4欄は面の残りの高さを分け合う。
@@ -344,5 +362,10 @@
 
   .pane :global([role='tabpanel']) {
     padding-block: var(--zero-space-1);
+  }
+
+  /* 参照の面のタブが2段になる分（［栄養指導］。#1126）、予診の見出しの上下を詰める。問診のまとまりが最も高くても血圧の値が見える（V-04） */
+  .pane :global(.preinterview-panel > h2) {
+    margin-block: var(--zero-space-1) var(--zero-space-half);
   }
 }

@@ -139,6 +139,9 @@ public static class Req701Table
         new("care.extraction.run", "受診中断の抽出を動かす", "care-followup.md 8.3", O, O, O, O),
         new("care.task.handle", "継続管理の作業の割当・連絡・閉じる", "care-followup.md 8.3", O, O, O, O),
         new("care.enrollment.manage", "管理対象の台帳の登録・終了", "care-followup.md 8.3", O, O, X, X),
+        // 文書（#550、docs/specs/documents.md 8節）。文書を書く・確定する・訂正する・取消す・破棄する・知らせを確かめる・中身を読むのは医師だけ。代行入力（REQ-307）は後のチケット
+        new("document.write", "文書を書く・確定する・訂正する・取消す", "REQ-330・331", O, X, X, X),
+        new("document.print", "確定した文書の印刷・交付の記録と一覧", "REQ-330・332", O, O, X, O),
     ];
 
     /// <summary>REQ-701 の2：設定で変えられない、医師だけの操作（tenant-settings.md 6.1節の一覧と同じ中身）。</summary>
@@ -148,6 +151,7 @@ public static class Req701Table
         "order.nutrition_request.confirm", // 栄養指導の依頼の確定
         "record.physician.write", // 医師の記録の確定
         "verbal_order.confirm", // 口頭指示の追認
+        "document.write", // 文書の確定・訂正・取消（#550）
     };
 
     /// <summary>医師以外の職種が医師だけの操作をするための組み合わせ（職種を複数持つ場合を含む。医師を含まない）。</summary>

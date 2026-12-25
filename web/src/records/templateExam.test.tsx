@@ -43,7 +43,7 @@ function serve(server: Server = {}) {
   const saves: Json[] = []
   const calls: string[] = []
   const records = (patientId: string, encounterId: string, recordId: string, content: Soap) =>
-    reply({ encounterId, patientId, finalizedVersions: [], otherDrafts: [], myDrafts: [{ recordId, versionNumber: 1, revision, clinicalAt: '2026-12-12T00:55:00Z', clinicalAtOutsideServiceDate: false, lastDraftedAt: at, ...content, quotations: [] }] })
+    reply({ encounterId, patientId, finalizedVersions: [], otherDrafts: [], myDrafts: [{ recordId, versionNumber: 1, attemptNumber: 1, revision, clinicalAt: '2026-12-12T00:55:00Z', clinicalAtOutsideServiceDate: false, lastDraftedAt: at, ...content, quotations: [] }] })
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -61,6 +61,7 @@ function serve(server: Server = {}) {
       }
       if (url === '/api/encounters/e-2/records') return records('p-2', 'e-2', 'r-2', { subjective: '次の患者の文', objective: '', assessment: '', plan: '' })
       if (url === '/api/record-templates?target=physician_soap') return reply({ templates: [summary] })
+      if (url === '/api/record-templates?target=preinterview_interview') return reply({ templates: [{ ...summary, templateId: 't-9', target: 'preinterview_interview', name: '予診の型（架空）' }] })
       if (url === '/api/record-templates/t-1') return server.detail?.() ?? reply({ ...summary, items })
       if (/^\/api\/records\/r-\d\/draft$/.test(url) && method === 'PUT') {
         saves.push(body)
@@ -144,8 +145,17 @@ describe('REQ-304・#547：テンプレートを記録に入れる', () => {
     expect(screen.getByText('テンプレートの文を S に足しました。まだ確定していません。')).toBeTruthy()
     fireEvent.blur(field('S'))
     await waitFor(() => expect(saves).toHaveLength(1))
-    expect(saves[0]).toEqual({ patientId: 'p-1', encounterId: 'e-1', expectedRevision: 3, clinicalAt: '2026-12-12T00:55:00Z', ...inserted })
+    expect(saves[0]).toEqual({ patientId: 'p-1', encounterId: 'e-1', versionNumber: 1, attemptNumber: 1, expectedRevision: 3, clinicalAt: '2026-12-12T00:55:00Z', ...inserted })
     expect(calls.filter((c) => c.includes('finalize'))).toEqual([])
+  })
+
+  it('#993 の TV-17：診察の窓の候補は、医師の記録のテンプレートだけ（予診用は出ない）', async () => {
+    serve()
+    await open()
+    const dialog = await openDialog()
+    await dialog.findByRole('option', { name: /定期受診（架空）/ })
+    expect(dialog.queryByRole('option', { name: /予診の型（架空）/ })).toBeNull()
+    expect(dialog.getAllByRole('option')).toHaveLength(1)
   })
 
   it('TV-2：決まった文は、チェックを入れたものだけが入る', async () => {
@@ -214,7 +224,7 @@ describe('REQ-304・#547：テンプレートを記録に入れる', () => {
   })
 
   it('TV-4(3)：保存が衝突して見比べている間は、戻すを押せず、この画面の入力は変わらない', async () => {
-    serve({ saves: [() => problem(409, 'draft-revision-conflict')], reread: async () => reply({ encounterId: 'e-1', patientId: 'p-1', finalizedVersions: [], otherDrafts: [], myDrafts: [{ recordId: 'r-1', versionNumber: 1, revision: 9, clinicalAt: '2026-12-12T00:55:00Z', clinicalAtOutsideServiceDate: false, lastDraftedAt: at, ...before, quotations: [] }] }) })
+    serve({ saves: [() => problem(409, 'draft-revision-conflict')], reread: async () => reply({ encounterId: 'e-1', patientId: 'p-1', finalizedVersions: [], otherDrafts: [], myDrafts: [{ recordId: 'r-1', versionNumber: 1, attemptNumber: 1, revision: 9, clinicalAt: '2026-12-12T00:55:00Z', clinicalAtOutsideServiceDate: false, lastDraftedAt: at, ...before, quotations: [] }] }) })
     await open()
     await insert()
     fireEvent.blur(field('S'))

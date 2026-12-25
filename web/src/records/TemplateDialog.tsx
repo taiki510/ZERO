@@ -1,4 +1,5 @@
 // 窓「テンプレートを記録に入れる」（#547。docs/specs/record-templates.md 14.3・14.4・14.7・14.8節。見本 design/mocks/tp-*.html）。
+// 予診の聞き取り（#993）と栄養指導の記録（#1126）も同じ窓を使い、言葉と入れる欄だけを変える（14.9）。
 // 選んだテンプレートと答えは、この部品の中にだけ持つ。診察画面は患者・受付を開くたびに作り直すので、前の患者の答えは残らない。
 // 窓を閉じる・画面が消えた後に届いた応答は捨てる。入れる先の下書きが替わった（replaced）・書けなくなった（readOnly）ときは入れない。
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -7,23 +8,63 @@ import { ForbiddenError, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Button, Candidates, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, Mark, Notice, PatientNumber, ZeroLook } from '../ui'
-import { fieldMaxLength, soapFields, soapLabels, type Soap, type SoapField } from './api'
-import { fetchTemplate, fetchTemplates, templateUnitLabels, type TemplateDetail, type TemplateItem, type TemplateScope, type TemplateSummary } from './templateApi'
-import { composedText, excludedItems, firstInvalid, hasAnswer, noAnswer, numberError, planInsert, sectionLetters, type Answer, type Answers } from './templateText'
+import { fieldMaxLength, type Soap, type SoapField } from './api'
+import { fetchTemplate, fetchTemplates, targetSections, templateUnitLabels, type TemplateDetail, type TemplateItem, type TemplateScope, type TemplateSummary } from './templateApi'
+import { appendText, composedText, excludedItems, firstInvalid, hasAnswer, noAnswer, numberError, planInsert, sectionLetters, soapLabelsOf, type Answer, type Answers } from './templateText'
 import styles from './TemplateDialog.module.css'
 
-type Props = {
+type Common = {
   patient: PatientDetail
   /** 入れる先の行（窓を開いたときのまま。下書きが替わっても変えない）。 */
   destination: ReactNode
+  onCancel: () => void
+}
+
+/** 4欄の記録の下書き（医師の記録、栄養指導の記録）。 */
+type SoapProps = Common & {
+  target?: 'physician_soap' | 'nutrition_guidance'
   /** いまの4欄の文（入れるときに、この後ろに足す）。 */
   current: Soap
   readOnly: boolean
   /** 窓を開いた後に、入れる先の下書きが別のものに替わった。 */
   replaced: boolean
-  onCancel: () => void
   onInsert: (next: Soap, addedLines: Partial<Record<SoapField, number>>) => void
 }
+
+/** 予診の聞き取り。下書きも自動の保存もないので、読むだけ・下書きが替わる状態（14.7 の G・H）はない。 */
+type PreinterviewProps = Common & {
+  target: 'preinterview_interview'
+  /** いまの聞き取りの文。 */
+  current: string
+  onInsert: (next: string, addedLines: number) => void
+}
+
+type Props = SoapProps | PreinterviewProps
+
+/** 聞き取りの欄の上限（preinterview.md）。 */
+export const interviewMaxLength = 2000
+
+const recordWords = {
+  title: 'テンプレートを記録に入れる',
+  kept: '記録の入力は残っています。',
+  preview: '記録に入る文',
+  action: '記録に入れる',
+  answers: '答える（答えた項目だけが記録に入ります）',
+  notYet: '記録には入っていません。',
+} as const
+
+const words = {
+  physician_soap: recordWords,
+  nutrition_guidance: recordWords,
+  preinterview_interview: {
+    title: 'テンプレートを聞き取りに入れる',
+    kept: '予診の入力は残っています。',
+    preview: '聞き取りに入る文',
+    action: '聞き取りに入れる',
+    answers: '答える（答えた項目だけが聞き取りに入ります）',
+    notYet: '聞き取りには入っていません。',
+  },
+} as const
 
 type Load<T> = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ok'; value: T }
 
@@ -31,7 +72,14 @@ const forbiddenText = 'この操作の権限がありません。必要なら管
 
 const scopeLabels: Record<TemplateScope, string> = { own: '自分', tenant: '医療機関' }
 
-export function TemplateDialog({ patient, destination, current, readOnly, replaced, onCancel, onInsert }: Props) {
+export function TemplateDialog(props: Props) {
+  const { patient, destination, onCancel } = props
+  const target = props.target ?? 'physician_soap'
+  const word = words[target]
+  const sections = targetSections[target]
+  const labels = soapLabelsOf(target)
+  const readOnly = props.target === 'preinterview_interview' ? false : props.readOnly
+  const replaced = props.target === 'preinterview_interview' ? false : props.replaced
   const env = useContext(PatientsEnvContext)
   const [list, setList] = useState<Load<readonly TemplateSummary[]>>({ kind: 'loading' })
   const [query, setQuery] = useState('')
@@ -73,16 +121,16 @@ export function TemplateDialog({ patient, destination, current, readOnly, replac
 
   const loadList = useCallback(async () => {
     const mine = ++listSeq.current
-    const failed = 'テンプレートの一覧を読み込めませんでした。記録の入力は残っています。'
+    const failed = `テンプレートの一覧を読み込めませんでした。${word.kept}`
     setList({ kind: 'loading' })
     try {
-      const r = await fetchTemplates()
+      const r = await fetchTemplates(target)
       if (mine !== listSeq.current) return
       setList(r.ok ? { kind: 'ok', value: r.value } : { kind: 'failed', message: failed })
     } catch (error) {
       if (mine === listSeq.current) setList({ kind: 'failed', message: failureText(error, failed) })
     }
-  }, [failureText])
+  }, [failureText, target, word])
 
   useEffect(() => {
     void (async () => {
@@ -92,12 +140,17 @@ export function TemplateDialog({ patient, destination, current, readOnly, replac
 
   const loadDetail = async (row: TemplateSummary) => {
     const mine = ++detailSeq.current
-    const failed = 'テンプレートを読み込めませんでした。記録の入力は残っています。'
+    const failed = `テンプレートを読み込めませんでした。${word.kept}`
     setDetail({ kind: 'loading' })
     try {
       const r = await fetchTemplate(row.templateId)
       if (mine !== detailSeq.current) return
       if (r.ok) {
+        // 使う場所にない欄の項目があれば、黙って落とさず、読めないものとする。
+        if (r.value.items.some((i) => !sections.includes(i.section))) {
+          setDetail({ kind: 'failed', message: failed })
+          return
+        }
         setDetail({ kind: 'ok', value: r.value })
       } else if (r.problem.status === 404) {
         setPicked(null)
@@ -175,24 +228,28 @@ export function TemplateDialog({ patient, destination, current, readOnly, replac
       answersRef.current?.querySelector<HTMLElement>(`[data-item="${invalid}"] input`)?.focus()
       return
     }
-    const plan = planInsert(current, composedText(items, answers))
-    if (!plan.ok) {
-      const letter = sectionLetters[plan.field]
+    const over = (name: string, subject: string, length: number, max: number) =>
       setOverflow(
-        `記録に入れませんでした。${letter} が ${fieldMaxLength.toLocaleString('ja-JP')}文字を超えます（いま入れると ${plan.length.toLocaleString('ja-JP')}文字）。答えは残っています。答えを減らすか、［やめる］を押して（答えは消えます）${letter} の文を短くしてください。`,
+        `${name}に入れませんでした。${subject}が ${max.toLocaleString('ja-JP')}文字を超えます（いま入れると ${length.toLocaleString('ja-JP')}文字）。答えは残っています。答えを減らすか、［やめる］を押して（答えは消えます）${subject.trimEnd()}の文を短くしてください。`,
       )
+    if (props.target === 'preinterview_interview') {
+      const one = appendText(props.current, composedText(items, answers).interview ?? '', interviewMaxLength)
+      if (!one.ok) over('聞き取り', '聞き取り', one.next.length, interviewMaxLength)
+      else props.onInsert(one.next, one.addedLines)
       return
     }
-    onInsert(plan.next, plan.addedLines)
+    const plan = planInsert(props.current, composedText(items, answers))
+    if (!plan.ok) over('記録', `${sectionLetters[plan.field]} `, plan.length, fieldMaxLength)
+    else props.onInsert(plan.next, plan.addedLines)
   }
 
   const shownRows = list.kind === 'ok' ? list.value.filter((t) => t.name.includes(query)) : []
   const text = composedText(items, answers)
-  const excluded = excludedItems(items, answers)
+  const excluded = excludedItems(items, answers, sections)
 
   return (
     <ZeroLook>
-      <Dialog title="テンプレートを記録に入れる" onCancel={discard !== null ? backToAnswers : () => ask('close')} initialFocus={pickRef} fit>
+      <Dialog title={word.title} onCancel={discard !== null ? backToAnswers : () => ask('close')} initialFocus={pickRef} fit>
         <DialogPatient
           label="対象の患者："
           name={patient.name}
@@ -265,13 +322,13 @@ export function TemplateDialog({ patient, destination, current, readOnly, replac
             )}
             {detail.kind === 'ok' && (
               <div className={styles.fill}>
-                <div className={styles.answers} ref={answersRef} role="group" aria-label="答える（答えた項目だけが記録に入ります）">
-                  {soapFields.map((field) => {
+                <div className={styles.answers} ref={answersRef} role="group" aria-label={word.answers}>
+                  {sections.map((field) => {
                     const inField = items.map((item, i) => ({ item, i })).filter(({ item }) => item.section === field)
                     if (inField.length === 0) return null
                     return (
                       <section key={field}>
-                        <h3 className={styles.sectionTitle}>{soapLabels[field]}</h3>
+                        <h3 className={styles.sectionTitle}>{field === 'interview' ? '聞き取り' : labels[field]}</h3>
                         {inField.map(({ item, i }) => (
                           <ItemField
                             key={i}
@@ -288,12 +345,12 @@ export function TemplateDialog({ patient, destination, current, readOnly, replac
                     )
                   })}
                 </div>
-                <div className={styles.preview} role="region" aria-label="記録に入る文" tabIndex={0}>
-                  <h3 className={styles.sectionTitle}>記録に入る文</h3>
-                  {soapFields.map((field) =>
+                <div className={styles.preview} role="region" aria-label={word.preview} tabIndex={0}>
+                  <h3 className={styles.sectionTitle}>{word.preview}</h3>
+                  {sections.map((field) =>
                     text[field] === undefined ? null : (
                       <div key={field}>
-                        <h4 className={styles.outTitle}>{sectionLetters[field]} の今の文の後ろ</h4>
+                        <h4 className={styles.outTitle}>{field === 'interview' ? '今の文の後ろ' : `${sectionLetters[field]} の今の文の後ろ`}</h4>
                         <p className={styles.out}>{text[field]}</p>
                       </div>
                     ),
@@ -328,7 +385,7 @@ export function TemplateDialog({ patient, destination, current, readOnly, replac
                 picked !== null &&
                 detail.kind === 'ok' && (
                   <Button variant="primary" disabled={cannot !== null || !answered} onClick={insert}>
-                    記録に入れる
+                    {word.action}
                   </Button>
                 )
               }
@@ -336,7 +393,7 @@ export function TemplateDialog({ patient, destination, current, readOnly, replac
           </>
         ) : (
           <>
-            <Notice kind="warning">{`答えた内容があります。記録には入っていません。捨てて${discard === 'close' ? '閉じますか' : '選び直しますか'}`}</Notice>
+            <Notice kind="warning">{`答えた内容があります。${word.notYet}捨てて${discard === 'close' ? '閉じますか' : '選び直しますか'}`}</Notice>
             <DialogActions
               cancel={
                 <Button ref={backRef} onClick={backToAnswers}>

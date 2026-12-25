@@ -75,11 +75,11 @@ async function finalizeRecord(page: Page, visit: Visit): Promise<void> {
   const created = await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/records`, { requestId: crypto.randomUUID(), patientId: visit.patientId, recordType: 'physician_soap' })
   const encounter = await apiOk(page, 'GET', `/api/encounters/${visit.encounterId}`)
   const saved = await apiOk(page, 'PUT', `/api/records/${String(created.recordId)}/draft`, {
-    patientId: visit.patientId, encounterId: visit.encounterId, expectedRevision: created.revision, clinicalAt: encounter.acceptedAt,
+    patientId: visit.patientId, encounterId: visit.encounterId, versionNumber: 1, attemptNumber: 1, expectedRevision: created.revision, clinicalAt: encounter.acceptedAt,
     subjective: visit.text, objective: '', assessment: '', plan: '',
   })
   await apiOk(page, 'POST', `/api/records/${String(created.recordId)}/finalize`, {
-    requestId: crypto.randomUUID(), patientId: visit.patientId, encounterId: visit.encounterId, expectedRevision: saved.revision,
+    requestId: crypto.randomUUID(), patientId: visit.patientId, encounterId: visit.encounterId, versionNumber: 1, attemptNumber: 1, expectedRevision: saved.revision,
   })
 }
 

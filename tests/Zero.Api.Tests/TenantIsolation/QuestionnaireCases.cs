@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using Zero.Api.Tests.Reception;
 
 namespace Zero.Api.Tests.TenantIsolation;
 
@@ -59,6 +60,26 @@ internal sealed class UpdateQuestionnaireItemCase()
 
 internal sealed class CreateQuestionnaireCase()
     : QuestionnaireCase("POST", "/api/encounters/{encounterId}/questionnaires", id => $"/api/encounters/{id("encounter")}/questionnaires");
+
+/// <summary>問診のない受付への最初の画像の添付（6.2a）。受付の照合は画像の確かめの後にあるので、本物の画像を送って、そこまで進める。</summary>
+internal sealed class CreateQuestionnaireWithImageCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/encounters/{encounterId}/questionnaires/images";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        SendAsync(clientOfA, QuestionnaireCaseIds.Of(b, "encounter"), QuestionnaireCaseIds.Of(b, "patient"), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => SendAsync(clientOfA, Guid.NewGuid(), Guid.NewGuid(), ct);
+
+    private static async Task<HttpResponseMessage> SendAsync(HttpClient client, Guid encounter, Guid patient, CancellationToken ct)
+    {
+        using var content = new ByteArrayContent(Issue546ImageSamples.Jpeg());
+        content.Headers.ContentType = new("image/jpeg");
+        return await client.PostAsync($"/api/encounters/{encounter}/questionnaires/images?patientId={patient}&kind=questionnaire&requestId={Guid.NewGuid()}", content, ct);
+    }
+}
 
 internal sealed class RelinkQuestionnaireCase()
     : QuestionnaireCase("POST", "/api/encounters/{encounterId}/questionnaire-links", id => $"/api/encounters/{id("encounter")}/questionnaire-links");

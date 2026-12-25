@@ -459,3 +459,49 @@ test('V-12・K-13（診察中・氏名が長い・報告5件（未確認4件）�
     }
   }
 })
+
+// #1169：同じ検体かもしれない別の結果が取り消され、医師がまだ確かめていない間。ボタンは押せない形になり、理由の文が続く。取消の囲みも同じ報告に出るので、対応の欄が最も下がる。
+test('V-12（診察中・同じ検体の取消を医師がまだ確かめていない。#1169・HZ-572）：医師・1366×768 と 1366×660・下書きなしと下書きあり。氏名が短い報告1件と、氏名が長い・報告5件・メモ500字の指示3件・取り込めていない訂正ありの両方で、［採取 …］を1回押すと、押せない［受診時に説明したと記録する］の全体と、理由の文の全部と、状態の印が見える', async ({ page }) => {
+  // 数字は、患者を2人作り、それぞれ4通りの画面を開く分
+  test.setTimeout(300_000)
+  const REASON = /^医師が取消の知らせを確かめたと記録するまで、説明したと記録できません。「未確認の結果」の［知らせ］で記録してください。出ていなければ、「結果への対応」でこの指示を開いてください。$/
+  for (const long of [false, true]) {
+    const name = long ? '架空小路 秋左衛門之介' : NAME
+    const { source, p, reviewer, kana } = await prepare(page, name, long ? 'アキザエモンノスケ' : 'アキヒコ')
+    const days = (long ? [1, 8, 15, 22, 29] : [1]).map(dayBefore)
+    const target = long ? 1 : 0
+    const day = days[target]!
+    const ids: string[] = []
+    for (const [i, d] of days.entries()) ids.push(await importAndLink(page, source, `${source}-${i + 1}`, kana, d, p, reviewer, name))
+    const wrong = await importAndLink(page, source, `${source}-X`, kana, day, p, reviewer, name)
+    await logout(page)
+    await loginByScreen(page, 'dev-doctor')
+    await reviewAndInstruct(page, ids[target]!, p, long ? ['phone', 'visit_guidance', 'explain_at_visit'] : ['explain_at_visit'], long ? memo500 : memo51)
+    await logout(page)
+    await loginByScreen(page, 'dev-clerk')
+    await apiOk(page, 'POST', `/api/lab-reports/${wrong}/links/1/unlink`, { requestId: crypto.randomUUID(), patientId: p.patientId, reason: '架空：別の患者の検体だった' })
+    if (long) expect(await send(page, source, `${source}-2`, kana, day, { birthDate: '1959-05-22', name }), '患者の情報が違う訂正が拒まれていない').toBeGreaterThanOrEqual(400)
+    await logout(page)
+
+    await loginByScreen(page, 'dev-doctor')
+    await consult(page, p)
+    for (const draft of ['下書きなし', '下書きあり']) {
+      if (draft === '下書きあり') await writeDraft(page)
+      for (const size of SIZES) {
+        const at = `${long ? '氏名が長い・5件' : '氏名が短い・1件'} ${size.width}×${size.height} 診察中・${draft}`
+        await page.setViewportSize(size)
+        await openLabTab(page, p)
+        // 件数の行は照らさない：取消の囲みのある報告が自動で開くと、囲みと先頭の値を見せるために区画が送られ（LI-V19・V20）、行が上へ隠れることがある。件数はタブの名前で見える
+        await expectWhole(page.getByRole('tab', { name: /^検査結果（.*受診時に説明 1）/ }), `${at} タブの名前の件数`)
+        await page.getByRole('button', { name: `採取 ${slash(day).slice(5)}`, exact: true }).click()
+        await expect(report(page, day).locator(':focus')).toContainText('対応：')
+        await expect(explainButton(page, day), `${at} 医師が確かめるまで押せない`).toBeDisabled()
+        await expectWhole(explainButton(page, day), `${at} 押せない［受診時に説明したと記録する］`)
+        await expectWhole(report(page, day).getByText(REASON), `${at} 押せない理由の全文`)
+        await expectWhole(report(page, day).getByText('検体の確かめ待ち（医師）', { exact: true }).first(), `${at} 状態の印`)
+        if (draft === '下書きなし' && size.height === 768) await snap(page, long ? 'consult-doubt-long' : 'consult-doubt')
+      }
+    }
+    await logout(page)
+  }
+})

@@ -148,6 +148,29 @@ export function differ(s: Subject, w: Who, order: Order | null, collectedOn: str
   }
 }
 
+/** 結び付けの ID（7.4 の sameSpecimenUnlinks[].linkId、7.5 の sameSpecimenUnlinkIds）。 */
+export const linkIdOf = (r: Report, linkNo: number) => `lk-${r.reportId}-${linkNo}`
+/** 別の報告で取り消した、同じ検体と見なせる結び付け（7.4 の sameSpecimenUnlinks[]。6.2.1 の条件と順。#1133）。 */
+export function sameSpecimenUnlinks(w: World, x: Report, who: Who): Json[] {
+  return w.reports
+    .filter((a) => a.reportId !== x.reportId)
+    .flatMap((a) =>
+      a.links.flatMap((l) => {
+        if (l.unlink === null || l.who.patientId !== who.patientId) return []
+        const sameCollectedOn = a.collectedOn === x.collectedOn
+        const ref = x.subject.orderRef
+        const sameOrder = ref !== null && (ref === (l.order?.labOrderId ?? null) || ref === a.subject.orderRef)
+        if (!sameCollectedOn && !sameOrder) return []
+        return [{
+          linkId: linkIdOf(a, l.linkNo), sourceName: a.sourceName, accessionNo: a.accessionNo, collectedOn: a.collectedOn, sameCollectedOn, sameOrder,
+          unlinkedAt: l.unlink.unlinkedAt, unlinkedBy: l.unlink.unlinkedBy, byMe: l.unlink.unlinkedBy.staffId === me.staffId, reason: l.unlink.reason,
+          nowLinkedToThisPatient: alive(a)?.who.patientId === who.patientId,
+        }]
+      }),
+    )
+    .sort((a, b) => b.unlinkedAt.localeCompare(a.unlinkedAt))
+}
+
 // ---------- 応答（7節） ----------
 
 export function listRow(r: Report): Json {
@@ -180,6 +203,8 @@ export function detailBody(r: Report, canReadValues: boolean): Json {
       labOrderId: l.order?.labOrderId ?? null, order: l.order === null ? null : orderBody(l.order), method: l.method, identityDiffer: l.differingFields.length > 0,
       differingFields: l.differingFields, reason: l.reason, reviewer: l.reviewer, linkedBy: l.linkedBy, linkedAt: l.linkedAt, byMe: l.method === 'manual' && l.linkedBy.staffId === me.staffId,
       unlink: l.unlink === null ? null : { ...l.unlink, byMe: l.unlink.unlinkedBy.staffId === me.staffId },
+      // 同じ検体かもしれない別の報告（#1145。7.7 の sameSpecimenLinks・previousUnlinks・sameSpecimenUnlinked）。既定は、当たる報告がない場合。
+      sameSpecimenLinks: [], ...(l.unlink === null ? { previousUnlinks: [], sameSpecimenUnlinked: false } : {}),
       reviews: l.reviews.map((v) => ({ ...v, byMe: false, ...(canReadValues ? { items: values.map((x) => ({ resultId: x.resultId, itemCode: x.itemCode, versionNumber: 1 })) } : {}) })),
     })),
     ...(canReadValues ? { items: values, results: values, history: values } : { itemNames: r.itemNames }),
@@ -196,6 +221,7 @@ export function previewBody(w: World, r: Report, who: Who): Json {
       const d = differ(r.subject, who, o, r.collectedOn)
       return { labOrderId: o.labOrderId, serviceDate: o.serviceDate, author: o.author, testNames: o.testNames.join('・'), matchesFileOrderRef: r.subject.orderRef !== null && !d.orderRef, orderRefDiffers: d.orderRef, collectedBeforeOrder: d.collectedOn, identityDiffers: Object.values(d).some(Boolean) }
     }),
+    sameSpecimenUnlinks: sameSpecimenUnlinks(w, r, who),
   }
 }
 export const versionOf = (w: World, who: Who) => `ver-${who.patientId}-${w.versions?.[who.patientId] ?? 1}`
@@ -259,9 +285,13 @@ function linkReport(w: World, r: Report, body: Json): Response {
   const order = body.labOrderId == null ? null : (w.orders.find((o) => o.labOrderId === body.labOrderId) ?? null)
   if (order !== null && order.who.patientId !== who.patientId) return problem(409, 'lab-result-context-mismatch')
   if (order === null && body.reviewerStaffId == null) return problem(400, 'reviewer-required')
+  // 知らせた取消の照らし（6.3 の6。#1133）。省略・null は空。集合が違えば、理由の有無によらず 409（ID も件数も返さない）。
+  const undone = sameSpecimenUnlinks(w, r, who).map((u) => String(u.linkId))
+  const told = new Set((body.sameSpecimenUnlinkIds as string[] | null | undefined) ?? [])
+  if (told.size !== undone.length || undone.some((id) => !told.has(id))) return problem(409, 'same-specimen-unlinks-changed')
   const d = differ(r.subject, who, order, r.collectedOn)
   const differingFields = Object.entries(d).filter(([, v]) => v).map(([k]) => k)
-  if (differingFields.length > 0 && (body.reason ?? null) === null) return problem(400, 'link-reason-required')
+  if ((differingFields.length > 0 || undone.length > 0) && (body.reason ?? null) === null) return problem(400, 'link-reason-required')
   const reviewer = order?.author ?? [doctor, doctor2].find((x) => x.staffId === body.reviewerStaffId)
   if (reviewer === undefined) return problem(400, 'reviewer-not-physician')
   const linkNo = Number(body.expectedLinkNo)
@@ -551,6 +581,25 @@ if (expect.getState().testPath?.endsWith('testkit.test.tsx') === true)
       expect(await post(`${links}/1/unlink`, { requestId: 'q-3', patientId: 'p-1', reason: 'x' })).toEqual([409, 'urn:zero:problem:lab-result-context-mismatch'])
       expect((await post(`${links}/1/unlink`, { requestId: 'q-4', patientId: 'p-2', reason: 'x' }))[0]).toBe(200)
       expect(counts(w)).toEqual({ totalCount: 4, urgentCount: 1 })
+      vi.unstubAllGlobals()
+    })
+    it('別の報告で取り消した同じ検体（#1133）：並べに出て、知らせた取消の ID が違えば理由があっても 409、同じでも理由がなければ 400、両方あれば 201', async () => {
+      const a = report('r-a', 'K-A-0001', fileOf(p3), { links: [link(p3, { unlink: unlink() })] })
+      const x = report('r-x', 'K-X-0002', fileOf(p3))
+      const w = world({ reports: [a, x] })
+      serve(w)
+      const post = async (body: Json) => {
+        const r = await fetch('/api/lab-reports/r-x/links', { method: 'POST', body: JSON.stringify(body) })
+        return [r.status, ((await r.json()) as Json).type]
+      }
+      const body = { requestId: 'q-1', patientId: 'p-3', expectedDemographicsVersionId: 'ver-p-3-1', labOrderId: null, reviewerStaffId: 'd-1', expectedLinkNo: 1, reason: '確かめた' }
+      expect(sameSpecimenUnlinks(w, x, p3)).toMatchObject([{ linkId: 'lk-r-a-1', sameCollectedOn: true, sameOrder: false, nowLinkedToThisPatient: false }])
+      expect(sameSpecimenUnlinks(w, x, p1)).toEqual([])
+      expect(sameSpecimenUnlinks(w, { ...x, collectedOn: '2026-12-20' }, p3)).toEqual([])
+      for (const ids of [undefined, null, [], ['lk-r-a-2'], ['lk-r-a-1', 'lk-r-a-2']]) expect(await post({ ...body, sameSpecimenUnlinkIds: ids })).toEqual([409, 'urn:zero:problem:same-specimen-unlinks-changed'])
+      expect(await post({ ...body, reason: null, sameSpecimenUnlinkIds: ['lk-r-a-1'] })).toEqual([400, 'urn:zero:problem:link-reason-required'])
+      expect(x.links).toHaveLength(0)
+      expect((await post({ ...body, sameSpecimenUnlinkIds: ['lk-r-a-1'] }))[0]).toBe(201)
       vi.unstubAllGlobals()
     })
   })

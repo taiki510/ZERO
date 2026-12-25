@@ -6,6 +6,7 @@ import { call, type ApiResult, type StaffRef } from '../patients/api'
 import type { PatientId } from '../patients/patientId'
 import { parseRxLine, type RxLine } from '../prescriptions/api'
 import { isEncounterStatus, type EncounterStatus } from '../reception/api'
+import { parseGuidance, parseRequestLink, type RequestLink } from '../nutritionRecords/api'
 import { parsePreinterviewRow, type PreinterviewRow } from './preinterview'
 import { groupQuotations, parseQuotations, type Quotation, type SourceRef } from './quotations'
 
@@ -211,8 +212,9 @@ export type EncounterRecords = {
   readonly otherAddendumDrafts: readonly OtherAddendumDraft[]
 }
 
-export function fetchRecords(encounterId: string): Promise<ApiResult<EncounterRecords>> {
-  return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}/records`, (v) => {
+/** 受付の記録（過去の受付では、患者を開いたときに選んだ理由を付ける）。 */
+export function fetchRecords(encounterId: string, accessReason: string | null = null): Promise<ApiResult<EncounterRecords>> {
+  return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}/records${reasonQuery(accessReason)}`, (v) => {
     const r = rec(v)
     const drafts = list(r.myDrafts).map((x) => {
       const d = rec(x)
@@ -221,7 +223,7 @@ export function fetchRecords(encounterId: string): Promise<ApiResult<EncounterRe
         quotations: parseQuotations(d.quotations),
         recordId: str(d.recordId, '記録ID'),
         versionNumber: num(d.versionNumber, '版の番号'),
-        attemptNumber: typeof d.attemptNumber === 'number' ? num(d.attemptNumber, '試みの番号') : 1,
+        attemptNumber: num(d.attemptNumber, '試みの番号'),
         baseVersionId: typeof d.baseVersionId === 'string' ? d.baseVersionId : null,
         correctionReason: typeof d.correctionReason === 'string' ? d.correctionReason : null,
         rewriteOf: rewriteOf(d.rewriteOf),
@@ -298,9 +300,12 @@ export type Saved = {
   readonly quotations: readonly Quotation[] | null
 }
 
+/** 保存・確定で名指しする下書き：同じ記録でも、確定して訂正を始める・やめて作り直すと、版か試みの番号が変わる（revision は版・試みごとに数え直すので、それだけでは見分けられない。#1183、HZ-104）。 */
+export type DraftNumbers = { readonly versionNumber: number; readonly attemptNumber: number }
+
 export function saveDraft(
   recordId: string,
-  body: Soap & { patientId: PatientId; encounterId: string; expectedRevision: number; clinicalAt: string; correctionReason?: string; quotations?: readonly SourceRef[] },
+  body: Soap & DraftNumbers & { patientId: PatientId; encounterId: string; expectedRevision: number; clinicalAt: string; correctionReason?: string; quotations?: readonly SourceRef[] },
 ): Promise<ApiResult<Saved>> {
   return call('PUT', `/api/records/${encodeURIComponent(recordId)}/draft`, (v) => {
     const r = rec(v)
@@ -310,7 +315,7 @@ export function saveDraft(
 
 export type Finalized = { readonly versionId: string; readonly versionNumber: number; readonly finalizedAt: string; readonly encounterStatus: EncounterStatus }
 
-export function finalizeRecord(recordId: string, body: { requestId: string; patientId: PatientId; encounterId: string; expectedRevision: number }): Promise<ApiResult<Finalized>> {
+export function finalizeRecord(recordId: string, body: DraftNumbers & { requestId: string; patientId: PatientId; encounterId: string; expectedRevision: number }): Promise<ApiResult<Finalized>> {
   return call('POST', `/api/records/${encodeURIComponent(recordId)}/finalize`, (v) => {
     const r = rec(v)
     return { versionId: str(r.versionId, '版ID'), versionNumber: num(r.versionNumber, '版の番号'), finalizedAt: str(r.finalizedAt, '確定日時'), encounterStatus: encounterStatus(r.encounterStatus) }
@@ -331,7 +336,7 @@ export function createAddendum(
 /** 追記の下書きを保存する（日時は書き始めた時刻のまま変えられないので送らない。record-addenda.md 6.2）。 */
 export function saveAddendumDraft(
   recordId: string,
-  body: Soap & { patientId: PatientId; encounterId: string; expectedRevision: number; correctionReason?: string },
+  body: Soap & DraftNumbers & { patientId: PatientId; encounterId: string; expectedRevision: number; correctionReason?: string },
 ): Promise<ApiResult<Saved>> {
   return call('PUT', `/api/records/${encodeURIComponent(recordId)}/draft`, (v) => {
     const r = rec(v)
@@ -436,6 +441,8 @@ export type RecordVersions = {
   readonly author: StaffRef
   readonly voiding: Voiding | null
   readonly versions: readonly VersionRow[]
+  /** 栄養指導の記録だけにある項目（依頼か「依頼なし」と、依頼した医師から見た状態。nutrition-records.md 7.4）。ほかの記録では null。 */
+  readonly nutrition: { readonly request: RequestLink | null; readonly readState: string | null } | null
 }
 
 function versionStatus(value: unknown): VersionStatus {
@@ -470,17 +477,27 @@ export function fetchVersions(recordId: string, accessReason: string | null): Pr
       author: staffRef(r.author),
       voiding: voiding(r.voiding),
       versions: list(r.versions).map((x) => versionRow(rec(x))),
+      nutrition: r.recordType === 'nutrition_guidance' ? { request: parseRequestLink(r.nutritionRequest), readState: typeof r.readStateForViewer === 'string' ? r.readStateForViewer : null } : null,
     }
   })
 }
 
-export type VersionContent = Soap & VersionRow & { readonly quotations: readonly Quotation[]; readonly patientId: string; readonly recordId: string }
+export type VersionContent = Soap &
+  VersionRow & {
+    readonly quotations: readonly Quotation[]
+    readonly patientId: string
+    readonly recordId: string
+    /** 栄養指導の時間と形（ほかの記録では null）。 */
+    readonly guidance: Guidance | null
+  }
+
+export type Guidance = { readonly guidanceMinutes: number | null; readonly guidanceForm: string | null }
 
 /** 1つの版の中身（確定した時点のまま。7.3）。 */
 export function fetchVersion(recordId: string, versionId: string, accessReason: string | null): Promise<ApiResult<VersionContent>> {
   return call('GET', `/api/records/${encodeURIComponent(recordId)}/versions/${encodeURIComponent(versionId)}${reasonQuery(accessReason)}`, (v) => {
     const r = rec(v)
-    return { ...soap(r), ...versionRow(r), quotations: parseQuotations(r.quotations), patientId: str(r.patientId, '患者ID'), recordId: str(r.recordId, '記録ID') }
+    return { ...soap(r), ...versionRow(r), quotations: parseQuotations(r.quotations), patientId: str(r.patientId, '患者ID'), recordId: str(r.recordId, '記録ID'), guidance: r.recordType === 'nutrition_guidance' ? parseGuidance(r) : null }
   })
 }
 
@@ -491,8 +508,8 @@ export function existingRecordId(body: Record<string, unknown>): string | null {
 
 // ---- 過去の記録（受付をまたぐ時系列。REQ-302。docs/specs/record-history.md） ----
 
-/** 記録の種類（いま作ってあるのは医師の SOAP だけ。看護・栄養指導の記録は M3 で足す）。 */
-export type HistoryRecordType = 'physician_soap' | 'prescription' | 'preinterview' | 'lab-order' | 'nutrition-request'
+/** 記録の種類。 */
+export type HistoryRecordType = 'physician_soap' | 'nutrition_guidance' | 'prescription' | 'preinterview' | 'lab-order' | 'nutrition-request'
 /** 書いた職員の職種。 */
 export type HistoryProfession = 'physician' | 'nurse' | 'dietitian'
 
@@ -616,6 +633,43 @@ function parseHistoryLabOrder(x: unknown): HistoryLabOrder {
   }
 }
 
+/** 栄養指導の記録（nutrition-records.md 7.4・15.10）。readState は、読んだ職員が依頼した医師のときだけ値がある。 */
+export type HistoryNutritionRecord = Soap &
+  Guidance & {
+    readonly patientId: string
+    readonly recordId: string
+    readonly versionId: string | null
+    readonly versionNumber: number
+    readonly encounterId: string
+    readonly status: 'finalized' | 'draft'
+    readonly author: StaffRef
+    readonly clinicalAt: string
+    readonly finalizedAt: string | null
+    readonly voiding: Voiding | null
+    readonly request: RequestLink | null
+    readonly readState: string | null
+  }
+
+function parseHistoryNutritionRecord(f: Record<string, unknown>): HistoryNutritionRecord {
+  if (f.status !== 'finalized' && f.status !== 'draft') throw new UnexpectedResponseError('記録の状態の形が違います')
+  return {
+    ...soap(f),
+    ...parseGuidance(f),
+    patientId: str(f.patientId, '患者ID'),
+    recordId: str(f.recordId, '記録ID'),
+    versionId: typeof f.versionId === 'string' ? f.versionId : null,
+    versionNumber: num(f.versionNumber, '版の番号'),
+    encounterId: str(f.encounterId, '受付ID'),
+    status: f.status,
+    author: staffRef(f.author),
+    clinicalAt: str(f.clinicalAt, '診療の日時'),
+    finalizedAt: typeof f.finalizedAt === 'string' ? f.finalizedAt : null,
+    voiding: voiding(f.voiding),
+    request: parseRequestLink(f.nutritionRequest),
+    readState: typeof f.readStateForViewer === 'string' ? f.readStateForViewer : null,
+  }
+}
+
 /** 時系列に足した確定した栄養指導の依頼（lab-orders-and-nutrition-requests.md 7.7。#752）。読めるのは医師・看護師・管理栄養士。 */
 export type HistoryNutritionRequest = {
   readonly patientId: string
@@ -669,6 +723,8 @@ export type HistoryLabReport = {
   readonly hasUrgentFlag: boolean
   readonly hasOutOfReference: boolean
   readonly blockedCorrection: boolean
+  /** 別の報告で結び付けの取消あり（lab-results-import.md 6.4.1。HZ-528）。 */
+  readonly sameSpecimenUnlinked: boolean
 }
 
 function parseHistoryLabReport(x: unknown): HistoryLabReport {
@@ -687,6 +743,7 @@ function parseHistoryLabReport(x: unknown): HistoryLabReport {
     hasUrgentFlag: f.hasUrgentFlag === true,
     hasOutOfReference: f.hasOutOfReference === true,
     blockedCorrection: isRecord(f.blockedCorrection),
+    sameSpecimenUnlinked: f.sameSpecimenUnlinked === true,
   }
 }
 
@@ -708,6 +765,10 @@ export type HistoryPreinterview = PreinterviewRow & { readonly patientId: string
 export type RecordHistory = {
   readonly patientId: string
   readonly records: readonly HistoryRow[]
+  /** 栄養指導の記録（#1126、nutrition-records.md 7.4・15.10）。 */
+  readonly nutritionRecords: readonly HistoryNutritionRecord[]
+  /** この画面が知らない種類の記録の件数。1件でも全体を止めず、出していないことを知らせる（15.13 の前提の直し）。 */
+  readonly unknownRecordCount: number
   /** 他のモジュールの項目（いまは処方）。画面が records と診療の日時で並べ合わせる。処方を読めない職種には空。 */
   readonly prescriptions: readonly HistoryPrescription[]
   /** 確定した検査の指示（#532、lab-orders-ui.md 10節）。読めない職種には空。 */
@@ -740,9 +801,15 @@ function historyProfession(value: unknown): HistoryProfession {
   throw new UnexpectedResponseError('職種の形が違います')
 }
 
-function historyRecordType(value: unknown): 'physician_soap' {
-  if (value === 'physician_soap') return value
-  throw new UnexpectedResponseError('記録の種類の形が違います')
+/** 時系列の記録を種類ごとに分ける。種類が文字でない行は、応答の形が違うので止める。 */
+function rowsOfRecordType(value: unknown): { soap: Record<string, unknown>[]; nutrition: Record<string, unknown>[]; unknown: Record<string, unknown>[] } {
+  const rows = list(value).map(rec)
+  const typeOf = (r: Record<string, unknown>) => str(r.recordType, '記録の種類')
+  return {
+    soap: rows.filter((r) => typeOf(r) === 'physician_soap'),
+    nutrition: rows.filter((r) => typeOf(r) === 'nutrition_guidance'),
+    unknown: rows.filter((r) => typeOf(r) !== 'physician_soap' && typeOf(r) !== 'nutrition_guidance'),
+  }
 }
 
 /** 患者の過去の記録を読む（患者IDを必ず指定する。応答の患者IDと各行の患者IDは、呼んだ側が開いている患者と照らす）。 */
@@ -757,15 +824,17 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
   const query = params.toString()
   return call('GET', `/api/record-history/${encodeURIComponent(patientId)}${query === '' ? '' : `?${query}`}`, (v) => {
     const r = rec(v)
+    const rows = rowsOfRecordType(r.records)
     return {
       patientId: str(r.patientId, '患者ID'),
+      nutritionRecords: rows.nutrition.map(parseHistoryNutritionRecord),
+      unknownRecordCount: rows.unknown.length,
       omittedItemTypes: r.omittedItemTypes === undefined ? [] : list(r.omittedItemTypes).map((t) => {
-        if (t === 'physician_soap' || t === 'prescription' || t === 'preinterview' || t === 'lab-order' || t === 'lab-report' || t === 'nutrition-request') return t
+        if (t === 'physician_soap' || t === 'nutrition_guidance' || t === 'prescription' || t === 'preinterview' || t === 'lab-order' || t === 'lab-report' || t === 'nutrition-request') return t
         throw new UnexpectedResponseError('記録の種類の形が違います')
       }),
       truncated: r.truncated === true,
-      records: list(r.records).map((x): HistoryRow => {
-        const f = rec(x)
+      records: rows.soap.map((f): HistoryRow => {
         const status = f.status
         if (status !== 'finalized' && status !== 'draft') throw new UnexpectedResponseError('記録の状態の形が違います')
         return {
@@ -775,7 +844,7 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
           versionId: typeof f.versionId === 'string' ? f.versionId : null,
           versionNumber: num(f.versionNumber, '版の番号'),
           encounterId: typeof f.encounterId === 'string' ? f.encounterId : null,
-          recordType: historyRecordType(f.recordType),
+          recordType: 'physician_soap',
           profession: historyProfession(f.profession),
           status,
           author: staffRef(f.author),
@@ -788,7 +857,8 @@ export function fetchRecordHistory(patientId: PatientId, accessReason: string | 
             const x = rec(a)
             return {
               ...addendumEntry(x),
-              attemptNumber: typeof x.attemptNumber === 'number' ? num(x.attemptNumber, '試みの番号') : 1,
+              // 自分の下書きの行には必ず入る。保存・確定で送る番号なので、ないときに推し量らず読めない応答とする（#1183）。確定した版の行にはない（使わない）。
+              attemptNumber: x.status === 'draft' || x.attemptNumber !== undefined ? num(x.attemptNumber, '試みの番号') : 1,
               revision: typeof x.revision === 'number' ? num(x.revision, '下書きの版') : null,
               correctionReason: typeof x.correctionReason === 'string' ? x.correctionReason : null,
             }

@@ -17,7 +17,7 @@ console.log(`待ちを除いたジョブの時間：${text(used)}（上限 ${tex
 if (used > JOB_BUDGET_WITHOUT_WAIT_SECONDS) {
   console.error(
     '::error::通し試験を流すジョブが上限を超えました。このままだと、日付の変わり目の待ちが入る実行が打ち切られます。' +
-      '通し試験を分けるか、持ち時間（timeout-minutes）と JOB_BUDGET_WITHOUT_WAIT_SECONDS を見直してください（web/e2e/support/caseClock.ts）。',
+      '通し試験の組を増やしてください（通し試験は scripts/ci-e2e-tests.sh、撮影集は screen-album.yml。上限の決め方は web/e2e/support/caseClock.ts）。',
   )
   process.exit(1)
 }

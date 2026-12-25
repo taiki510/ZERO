@@ -21,6 +21,8 @@
 export type Session = {
   readonly userId: string
   readonly displayName: string
+  /** 自分の職員ID（authentication.md 7.1節）。「あなたが入力しました」を、表示名でなくIDの一致で決めるため（#546）。ない応答もありうる。 */
+  readonly staffId?: string
   /** ログインした医療機関のコード。ロック画面の再認証に使う。 */
   readonly tenantCode?: string
   /**
@@ -88,12 +90,15 @@ export const maxIdleTimeoutSeconds = 60 * 60
  */
 export function parseSession(value: unknown): Session {
   if (!isRecord(value)) throw new UnexpectedResponseError('セッションの応答の形が違います')
-  const { userId, displayName, tenantCode, roles, permissions, idleTimeoutSeconds } = value
+  const { userId, displayName, staffId, tenantCode, roles, permissions, idleTimeoutSeconds } = value
   if (typeof userId !== 'string' || userId === '') {
     throw new UnexpectedResponseError('セッションの応答に利用者IDがありません')
   }
   if (typeof displayName !== 'string') {
     throw new UnexpectedResponseError('セッションの応答に表示名がありません')
+  }
+  if (staffId !== undefined && staffId !== null && typeof staffId !== 'string') {
+    throw new UnexpectedResponseError('セッションの応答の職員IDの形が違います')
   }
   if (tenantCode !== undefined && typeof tenantCode !== 'string') {
     throw new UnexpectedResponseError('セッションの応答の医療機関コードの形が違います')
@@ -116,6 +121,7 @@ export function parseSession(value: unknown): Session {
   return {
     userId,
     displayName,
+    ...(typeof staffId === 'string' ? { staffId } : {}),
     ...(tenantCode === undefined ? {} : { tenantCode }),
     roles: [...roles],
     permissions: [...permissions],

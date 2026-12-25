@@ -22,6 +22,10 @@ internal sealed record LabResultValueRow(Guid Id, string ItemCode, string ItemNa
 internal sealed record LabResultLinkRow(Guid Id, Guid ReportId, short LinkNo, Guid PatientId, Guid? LabOrderId, Guid ReviewerStaffId, string Method, int DemographicsVersion,
     bool IdentityDiffer, string? Reason, Guid LinkedBy, DateTimeOffset LinkedAt, Guid? RequestId);
 
+/// <summary>患者の、取り消した結び付け（同じ検体の送り直しの照らし 6.2.1 と、その知らせ 7.4・7.7 に出す中身）。</summary>
+internal sealed record PatientUndoneLinkRow(LabResultMatching.LinkFacts Link, string SourceName, string AccessionNo, DateTimeOffset UnlinkedAt, Guid UnlinkedBy, string Reason,
+    bool NowLinkedToThisPatient);
+
 internal sealed record LabResultUnlinkRow(Guid LinkId, Guid ReportId, Guid PatientId, string Reason, Guid UnlinkedBy, DateTimeOffset UnlinkedAt, Guid RequestId);
 
 /// <summary>照合に使う検査の指示の事実（今の確定版の書き手、取消の有無）。</summary>
@@ -349,6 +353,42 @@ internal sealed partial class LabResultStore(PrescriptionStore db)
             var facts = new LabOrderMatchFacts(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), reader.GetFieldValue<DateOnly>(3), Nullable<Guid>(reader, 4),
                 reader.GetBoolean(5));
             result[facts.Id] = facts;
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// 患者の取り消した結び付けのすべて（取消の新しい順。6.2.1）。NowLinkedToThisPatient は、その報告が今、同じ患者に結び付いているか
+    /// （別の患者に結び付いているかは返さない）。患者をまとめて1回で引く（ix_lab_result_link_tenant_id_patient_id）。
+    /// 取消は後から増えるので、照らすときは決まったロック（取り込みは受付の行、手の結び付けは報告の勧告ロック）の後に読む。
+    /// </summary>
+    public async Task<List<PatientUndoneLinkRow>> UndoneLinksOfPatientsAsync(IReadOnlyCollection<Guid> patients, CancellationToken ct)
+    {
+        var result = new List<PatientUndoneLinkRow>();
+        if (patients.Count == 0)
+        {
+            return result;
+        }
+
+        await using var batch = await BatchAsync($"""
+            SELECT x.id, x.report_id, x.patient_id, x.lab_order_id, r.collected_on, r.order_ref_text, s.name, r.accession_no, y.unlinked_at, y.unlinked_by, y.reason,
+                EXISTS (SELECT 1 FROM orders.lab_result_link l
+                        WHERE l.tenant_id = x.tenant_id AND l.report_id = x.report_id AND l.patient_id = x.patient_id AND {LiveLinkCondition})
+            FROM orders.lab_result_link x
+            JOIN orders.lab_result_unlink y ON y.tenant_id = x.tenant_id AND y.link_id = x.id
+            JOIN orders.lab_report r ON r.tenant_id = x.tenant_id AND r.id = x.report_id
+            JOIN orders.lab_result_source s ON s.tenant_id = r.tenant_id AND s.id = r.source_id
+            WHERE x.patient_id = ANY(@p)
+            ORDER BY y.unlinked_at DESC, x.linked_at DESC, x.link_no DESC, x.id
+            """, ct, Array("p", NpgsqlDbType.Uuid, patients.ToArray()));
+        await using var reader = await batch.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+        {
+            var link = new LabResultMatching.LinkFacts(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), Nullable<Guid>(reader, 3),
+                reader.GetFieldValue<DateOnly>(4), NullableString(reader, 5));
+            result.Add(new PatientUndoneLinkRow(link, reader.GetString(6), reader.GetString(7), reader.GetFieldValue<DateTimeOffset>(8), reader.GetGuid(9),
+                reader.GetString(10), reader.GetBoolean(11)));
         }
 
         return result;

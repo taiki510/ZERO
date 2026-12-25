@@ -12,6 +12,7 @@ const report = (over: Partial<LabReportSummary> & { reportId: string }): LabRepo
   followUps: [],
   corrected: false,
   blockedCorrection: null,
+  sameSpecimenUnlinked: false,
   hasUrgentFlag: false,
   hasOutOfReference: false,
   ...over,

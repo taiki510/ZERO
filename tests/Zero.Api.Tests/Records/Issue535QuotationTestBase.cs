@@ -40,7 +40,7 @@ public abstract class Issue535QuotationTestBase : Issue534LabReviewTestBase
 
     private static readonly Dictionary<string, string> UnitOf = new(StringComparer.Ordinal)
     {
-        [Sbp] = "mm[Hg]", [Dbp] = "mm[Hg]", [Pulse] = "/min", [Weight] = "kg",
+        [Sbp] = "mm[Hg]", [Dbp] = "mm[Hg]", [Pulse] = "/min", [Weight] = "kg", ["body_height"] = "cm",
     };
 
     // ---------- 場面 ----------
@@ -61,7 +61,7 @@ public abstract class Issue535QuotationTestBase : Issue534LabReviewTestBase
 
     protected sealed record Pre(string Id, string VersionId, int VersionNumber, string PatientId, string EncounterId);
 
-    protected sealed record Draft(string RecordId, string PatientId, string EncounterId, int Revision);
+    protected sealed record Draft(string RecordId, string PatientId, string EncounterId, int Revision, int VersionNumber = 1, int AttemptNumber = 1);
 
     protected sealed record Src(string Kind, string Id)
     {
@@ -195,7 +195,8 @@ public abstract class Issue535QuotationTestBase : Issue534LabReviewTestBase
         var yesterday = Yesterday(q.C);
         await ImportOkAsync(q.S.Clerk, Batch(TwoItems(q.C, accession, person, hba1c, fpg, collected: yesterday, reported: yesterday, viaOrder: false)));
         var report = await ReportIdAsync(q.C, accession);
-        AssertSuccess(await LinkNoOrderAsync(q.C, report, person == 1 ? q.P1 : q.P2));
+        var patient = person == 1 ? q.P1 : q.P2;
+        AssertSuccess(await LinkSeeingUnlinksAsync(q.S.Clerk, report, patient, await DemographicsVersionOfAsync(q.S.Clerk, patient), reviewer: q.C.S.PhysicianStaff.StaffId));
         return report;
     }
 
@@ -236,7 +237,8 @@ public abstract class Issue535QuotationTestBase : Issue534LabReviewTestBase
     /// <summary>保存の本文。quotes が null なら quotations を送らない（引用を変えない）。</summary>
     protected async Task<JsonObject> QuoteBodyAsync(Draft draft, IEnumerable<Src>? quotes, string s = "架空の訴え", string o = "架空の所見", string? correctionReason = null)
     {
-        var body = SaveBody(draft.PatientId, draft.EncounterId, draft.Revision, s, o, "架空の評価", "架空の計画", await AcceptedAtAsync(draft.EncounterId));
+        var body = SaveBody(draft.PatientId, draft.EncounterId, draft.Revision, s, o, "架空の評価", "架空の計画", await AcceptedAtAsync(draft.EncounterId),
+            draft.VersionNumber, draft.AttemptNumber);
         if (quotes is not null) body["quotations"] = new JsonArray(quotes.Select(x => (JsonNode?)x.ToJson()).ToArray());
         if (correctionReason is not null) body["correctionReason"] = correctionReason;
         return body;
@@ -253,7 +255,8 @@ public abstract class Issue535QuotationTestBase : Issue534LabReviewTestBase
     }
 
     protected static async Task<string> FinalizeOkAsync(Browser doctor, Draft draft) =>
-        (string)(await ReadAsync(await FinalizeAsync(doctor, draft.RecordId, draft.PatientId, draft.EncounterId, draft.Revision)))["versionId"]!;
+        (string)(await ReadAsync(await FinalizeAsync(doctor, draft.RecordId, draft.PatientId, draft.EncounterId, draft.Revision,
+            versionNumber: draft.VersionNumber, attemptNumber: draft.AttemptNumber)))["versionId"]!;
 
     protected static Task<HttpResponseMessage> StartCorrectionAsync(Browser doctor, Draft draft, string baseVersionId) =>
         doctor.PostAsync($"{Rec}/{draft.RecordId}/corrections", new JsonObject
@@ -261,8 +264,11 @@ public abstract class Issue535QuotationTestBase : Issue534LabReviewTestBase
             ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = draft.PatientId, ["encounterId"] = draft.EncounterId, ["baseVersionId"] = baseVersionId,
         });
 
-    protected static async Task<Draft> CorrectionDraftAsync(Browser doctor, Draft draft, string baseVersionId) =>
-        draft with { Revision = (int)(await ReadAsync(await StartCorrectionAsync(doctor, draft, baseVersionId)))["revision"]! };
+    protected static async Task<Draft> CorrectionDraftAsync(Browser doctor, Draft draft, string baseVersionId)
+    {
+        var json = await ReadAsync(await StartCorrectionAsync(doctor, draft, baseVersionId));
+        return draft with { Revision = (int)json["revision"]!, VersionNumber = (int)json["versionNumber"]!, AttemptNumber = 1 };
+    }
 
     protected static async Task VoidRecordAsync(Browser doctor, Draft draft, string versionId) =>
         await ReadAsync(await doctor.PostAsync($"{Rec}/{draft.RecordId}/void", new JsonObject

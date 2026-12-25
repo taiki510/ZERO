@@ -203,12 +203,34 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
     private static async Task<string> DemographicsVersionIdAsync(Browser browser, string patientId) =>
         (string)(await OpenAsync(browser, patientId))["demographicsVersion"]!["versionId"]!;
 
-    private static async Task<JsonNode> LinkAsync(Browser browser, string reportId, string patientId, int expectedLinkNo, string? labOrderId, Guid? reviewer, string? reason) =>
-        await OkJsonAsync(await browser.PostAsync($"/api/lab-reports/{reportId}/links", new JsonObject
+    /// <summary>
+    /// 手の結び付け。同じ検体と見なせる別の報告の取消を知らせずに 409 same-specimen-unlinks-changed になったら（#1133）、画面と同じに並べを読み直し、
+    /// 出た取消の ID を付けて1回だけ送り直す（守りそのものは Issue1133 の試験が確かめる）。
+    /// </summary>
+    private static async Task<JsonNode> LinkAsync(Browser browser, string reportId, string patientId, int expectedLinkNo, string? labOrderId, Guid? reviewer, string? reason)
+    {
+        var body = new JsonObject
         {
             ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["expectedDemographicsVersionId"] = await DemographicsVersionIdAsync(browser, patientId),
             ["expectedLinkNo"] = expectedLinkNo, ["labOrderId"] = labOrderId, ["reviewerStaffId"] = reviewer?.ToString(), ["reason"] = reason,
-        }));
+        };
+        var first = await browser.PostAsync($"/api/lab-reports/{reportId}/links", body.DeepClone());
+        if (!await IsSameSpecimenConflictAsync(first)) return await OkJsonAsync(first);
+        body["reason"] = reason ?? "前の取消を読み、検査会社に確かめた（試験）";
+        body["sameSpecimenUnlinkIds"] = await SameSpecimenUnlinkIdsAsync(browser, reportId, patientId);
+        return await OkJsonAsync(await browser.PostAsync($"/api/lab-reports/{reportId}/links", body));
+    }
+
+    internal static async Task<bool> IsSameSpecimenConflictAsync(HttpResponseMessage response) =>
+        response.StatusCode == HttpStatusCode.Conflict && (await response.Content.ReadAsStringAsync(Ct)).Contains("same-specimen-unlinks-changed", StringComparison.Ordinal);
+
+    /// <summary>並べ（7.4）に出た、同じ検体と見なせる別の報告の取消の ID。空なら 409 が誤りなので落とす。</summary>
+    internal static async Task<JsonArray> SameSpecimenUnlinkIdsAsync(Browser browser, string reportId, string patientId)
+    {
+        var unlinks = (await OkJsonAsync(await browser.GetAsync($"/api/lab-reports/{reportId}/link-preview?patientId={patientId}")))["sameSpecimenUnlinks"]!.AsArray();
+        Assert.NotEmpty(unlinks);
+        return new JsonArray(unlinks.Select(u => (JsonNode?)JsonValue.Create((string)u!["linkId"]!)).ToArray());
+    }
 
     private static async Task<JsonNode> UnlinkAsync(Browser browser, string reportId, int linkNo, string patientId, string reason) =>
         await OkJsonAsync(await browser.PostAsync($"/api/lab-reports/{reportId}/links/{linkNo}/unlink", new JsonObject
@@ -571,7 +593,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         // （#470・#534・#539・#910・#545・#538 の PR で合わせた）。#911（処方の行の投与総量）が版23に上げたので7つ先（#911 の PR で合わせた）、
         // #546（問診）が版24に上げたので8つ先（#546 の PR で合わせた）、#543（会計連携の検査・栄養指導の明細）が版25に上げたので9つ先（#543 の PR で合わせた）。
         // #562（検査漏れの抽出）が版30に上げたので14先（#562 の PR で合わせた）
-        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 17, $"形の版が、検査の版 {PreviousFormatVersion + 1} の16先（#470 の病名の取消、#534 の検査結果の訂正・確認、#539 の次回の目安、#910 の医療機関の届け出た情報、#545 の手での戻しと受付の設定、#538 の栄養指導の記録、#911 の処方の行の投与総量、#546 の問診、#543 の会計連携の検査・栄養指導の明細、#949 の検査結果への対応、#541 の処方箋、#547 の記録のひな形、#535 のO欄への引用、#562 の検査漏れの抽出、#609 の患者の背景、#557 の台帳の登録の確かめと主担当の履歴の版）になっていない（20.6）：{manifest["formatVersion"]}");
+        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 19, $"形の版が、検査の版 {PreviousFormatVersion + 1} の18先（#470 の病名の取消、#534 の検査結果の訂正・確認、#539 の次回の目安、#910 の医療機関の届け出た情報、#545 の手での戻しと受付の設定、#538 の栄養指導の記録、#911 の処方の行の投与総量、#546 の問診、#543 の会計連携の検査・栄養指導の明細、#949 の検査結果への対応、#541 の処方箋、#547 の記録のひな形、#535 のO欄への引用、#562 の検査漏れの抽出、#609 の患者の背景、#557 の台帳の登録の確かめと主担当の履歴、#561 の次回の目安による抽出の列、#550 の文書と様式の版）になっていない（20.6）：{manifest["formatVersion"]}");
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(a => (string?)a!["area"]).ToArray();
         Assert.DoesNotContain("orders_lab", excluded);
         Assert.DoesNotContain(manifest["externalReferences"]!.AsArray(), r => ((string?)r!["target"] ?? "").StartsWith("orders.lab", StringComparison.Ordinal));

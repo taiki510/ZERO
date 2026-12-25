@@ -358,6 +358,10 @@ namespace Zero.Modules.CareSupport.Migrations
                         .HasDefaultValue(0)
                         .HasColumnName("lab_suppressed_count");
 
+                    b.Property<int?>("NextVisitOverdueDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("next_visit_overdue_days");
+
                     b.Property<int>("NotMatchingCount")
                         .HasColumnType("integer")
                         .HasColumnName("not_matching_count");
@@ -419,6 +423,8 @@ namespace Zero.Modules.CareSupport.Migrations
                             t.HasCheckConstraint("ck_extraction_run_failed_counts", "outcome = 'completed' OR (created_count + already_open_count + suppressed_count + unreadable_count + out_of_scope_count + not_matching_count) = 0");
 
                             t.HasCheckConstraint("ck_extraction_run_lab", "(lab_overdue_days IS NULL OR lab_overdue_days BETWEEN 1 AND 180) AND lab_created_count >= 0 AND lab_already_open_count >= 0 AND lab_suppressed_count >= 0 AND lab_not_matching_count >= 0 AND ((lab_overdue_days IS NOT NULL AND outcome = 'completed') OR (lab_created_count = 0 AND lab_already_open_count = 0 AND lab_suppressed_count = 0 AND lab_not_matching_count = 0))");
+
+                            t.HasCheckConstraint("ck_extraction_run_next_visit", "next_visit_overdue_days IS NULL OR next_visit_overdue_days BETWEEN 1 AND 365");
 
                             t.HasCheckConstraint("ck_extraction_run_outcome", "outcome IN ('completed','source_failed')");
                         });
@@ -739,6 +745,12 @@ namespace Zero.Modules.CareSupport.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("version");
 
+                    b.Property<bool>("VisitOrBookingFound")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(false)
+                        .HasColumnName("visit_or_booking_found");
+
                     b.HasKey("TenantId", "Id")
                         .HasName("pk_task");
 
@@ -787,6 +799,8 @@ namespace Zero.Modules.CareSupport.Migrations
                             t.HasCheckConstraint("ck_task_status", "status IN ('open','done','cancelled')");
 
                             t.HasCheckConstraint("ck_task_version", "version >= 1");
+
+                            t.HasCheckConstraint("ck_task_visit_found", "NOT visit_or_booking_found OR (kind = 'missed_visit_follow_up' AND last_match_state IS NOT NULL AND last_match_state IN ('matching','no_longer_matching'))");
                         });
                 });
 
@@ -837,6 +851,11 @@ namespace Zero.Modules.CareSupport.Migrations
                     b.HasKey("TenantId", "TaskId", "Seq")
                         .HasName("pk_task_trigger");
 
+                    b.HasIndex("TenantId", "TaskId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_task_trigger_next_visit")
+                        .HasFilter("condition_kind = 'next_visit_unbooked'");
+
                     b.HasIndex("TenantId", "TaskId", "ReferenceRef")
                         .IsUnique()
                         .HasDatabaseName("ux_task_trigger_lab_order")
@@ -844,17 +863,19 @@ namespace Zero.Modules.CareSupport.Migrations
 
                     b.ToTable("task_trigger", "care", t =>
                         {
-                            t.HasCheckConstraint("ck_task_trigger_basis", "reference_basis IN ('appointment','last_visit','no_visit_in_lookback','lab_order')");
+                            t.HasCheckConstraint("ck_task_trigger_basis", "reference_basis IN ('appointment','last_visit','no_visit_in_lookback','lab_order','next_visit_guide')");
 
-                            t.HasCheckConstraint("ck_task_trigger_condition", "condition_kind IN ('appointment_overdue','since_last_visit','lab_order_without_result')");
+                            t.HasCheckConstraint("ck_task_trigger_condition", "condition_kind IN ('appointment_overdue','since_last_visit','lab_order_without_result','next_visit_unbooked')");
 
                             t.HasCheckConstraint("ck_task_trigger_condition_basis", "(condition_kind = 'appointment_overdue') = (reference_basis = 'appointment')");
 
                             t.HasCheckConstraint("ck_task_trigger_days", "threshold_days > 0 AND elapsed_days >= threshold_days");
 
+                            t.HasCheckConstraint("ck_task_trigger_guide_basis", "(condition_kind = 'next_visit_unbooked') = (reference_basis = 'next_visit_guide')");
+
                             t.HasCheckConstraint("ck_task_trigger_lab_basis", "(condition_kind = 'lab_order_without_result') = (reference_basis = 'lab_order')");
 
-                            t.HasCheckConstraint("ck_task_trigger_reference", "(reference_basis IN ('appointment','last_visit','lab_order')) = (reference_ref IS NOT NULL) AND (reference_ref IS NULL OR reference_ref ~ '^[0-9A-Za-z][0-9A-Za-z:._-]{0,127}$')");
+                            t.HasCheckConstraint("ck_task_trigger_reference", "(reference_basis IN ('appointment','last_visit','lab_order','next_visit_guide')) = (reference_ref IS NOT NULL) AND (reference_ref IS NULL OR reference_ref ~ '^[0-9A-Za-z][0-9A-Za-z:._-]{0,127}$')");
 
                             t.HasCheckConstraint("ck_task_trigger_seq", "seq >= 1");
                         });

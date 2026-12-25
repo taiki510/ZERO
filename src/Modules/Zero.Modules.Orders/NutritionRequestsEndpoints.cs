@@ -758,7 +758,10 @@ internal static partial class NutritionRequestsEndpoints
 
         var acceptances = (await store.AcceptancesAsync(ids, ct)).ToDictionary(a => a.NutritionRequestId);
         // 結び付いた栄養指導の記録（nutrition-records.md 7.5）。1回で読む。readStateForViewer は今の職員が依頼した医師の記録だけ。
-        var recordSummaries = await RecordSummariesAsync(recordFacts, current.Select(v => v.NutritionRequestId), store.CurrentStaff, ct);
+        // 取消した依頼の分も同じ1回で読む（読んだ記録の取消に、依頼も取消した後でも気づけるように。7.5 の A7、HZ-517）。
+        var recordSummaries = await RecordSummariesAsync(recordFacts,
+            current.Select(v => v.NutritionRequestId).Concat(cancellations.Select(c => c.NutritionRequestId)), OwnRecordsViewer(store.CurrentStaff), ct);
+        var draftDates = await DraftServiceDatesAsync(encounters, recordSummaries.Values, ct);
         var names = await StaffRefsAsync(staffDirectory,
             current.Select(v => v.Author).Concat(cancelledVersions.Select(v => v.Author)).Concat(drafts.Select(d => d.Author))
                 .Concat(cancellations.Select(c => c.CancelledBy)).Concat(acceptances.Values.Select(a => a.AcceptedBy))
@@ -777,7 +780,7 @@ internal static partial class NutritionRequestsEndpoints
             acceptance = AcceptanceJson(acceptances.GetValueOrDefault(v.NutritionRequestId), names),
             // 依頼した医師が今の職員か（画面が［取消にする］を出すかの補助。許可は取消の 403 not-order-author）。
             authoredByMe = v.Author == staff,
-            records = RecordsJson(recordSummaries[v.NutritionRequestId], names),
+            records = RecordsJson(recordSummaries[v.NutritionRequestId], draftDates, names, withVoided: true),
         }).ToList();
         var cancelled = cancellations.Select(c =>
         {
@@ -796,6 +799,7 @@ internal static partial class NutritionRequestsEndpoints
                 reason = c.Reason,
                 cancelledBy = names(c.CancelledBy),
                 cancelledAt = c.CancelledAt,
+                records = RecordsJson(recordSummaries[c.NutritionRequestId], draftDates, names, withVoided: true),
             };
         }).ToList();
         var mine = drafts.Where(d => d.Author == staff).Select(d => new
@@ -841,7 +845,7 @@ internal static partial class NutritionRequestsEndpoints
             return ([], false);
         }
 
-        var summaries = await RecordSummariesAsync(recordFacts, candidates.Select(v => v.NutritionRequestId), store.CurrentStaff, ct);
+        var summaries = await RecordSummariesAsync(recordFacts, candidates.Select(v => v.NutritionRequestId), OwnRecordsViewer(store.CurrentStaff), ct);
         var open = candidates.Where(v => !summaries[v.NutritionRequestId].HasLiveFinalizedRecord).ToList();
         var shown = open.Take(EarlierOpenLimit).ToList();
         var ids = shown.Select(v => v.NutritionRequestId).ToList();
@@ -856,6 +860,7 @@ internal static partial class NutritionRequestsEndpoints
 
         var names = await StaffRefsAsync(staffDirectory, shown.Select(v => v.Author).Concat(acceptances.Values.Select(a => a.AcceptedBy))
             .Concat(RecordAuthors(shown.Select(v => summaries[v.NutritionRequestId]))), ct);
+        var draftDates = await DraftServiceDatesAsync(encounters, shown.Select(v => summaries[v.NutritionRequestId]), ct);
         var staff = store.CurrentStaff.Value;
         var rows = shown.Select(object (v) =>
         {
@@ -878,7 +883,7 @@ internal static partial class NutritionRequestsEndpoints
                 cautions = v.Text.Cautions,
                 acceptance = AcceptanceJson(acceptances.GetValueOrDefault(v.NutritionRequestId), names),
                 authoredByMe = v.Author == staff,
-                records = RecordsJson(summaries[v.NutritionRequestId], names),
+                records = RecordsJson(summaries[v.NutritionRequestId], draftDates, names, withVoided: true),
             };
         }).ToList();
         return (rows, open.Count > EarlierOpenLimit);
@@ -919,7 +924,7 @@ internal static partial class NutritionRequestsEndpoints
         var cancellations = (await store.CancellationsAsync(allIds, ct)).ToDictionary(c => c.NutritionRequestId);
         var acceptances = (await store.AcceptancesAsync(allIds, ct)).ToDictionary(a => a.NutritionRequestId);
         var cancellationAcks = (await store.CancellationAcksAsync(allIds, ct)).ToDictionary(a => a.NutritionRequestId);
-        var recordSummaries = await RecordSummariesAsync(recordFacts, allIds, null, ct);
+        var recordSummaries = await RecordSummariesAsync(recordFacts, allIds, NutritionSummaryViewer.None, ct);
         var finalizedOnDaySet = finalizedOnDay.ToHashSet();
         bool Shown(Guid id)
         {
@@ -1037,7 +1042,7 @@ internal static partial class NutritionRequestsEndpoints
 
     private static async Task<IResult> OpenAsync(
         NutritionRequestId nutritionRequestId, string? accessReason, NutritionRequestStore store, IPatientVisitInfo visits, IStaffDirectory staffDirectory,
-        IPatientAccessAudit access, INutritionRecordFacts recordFacts, IUnitOfWork unitOfWork, CancellationToken ct)
+        IPatientAccessAudit access, INutritionRecordFacts recordFacts, IEncounterDirectory encounters, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         await unitOfWork.BeginAsync(ct);
         var request = await store.RequestAsync(nutritionRequestId.Value, ct);
@@ -1060,7 +1065,8 @@ internal static partial class NutritionRequestsEndpoints
         var acceptance = await store.AcceptanceAsync(request.Id, ct);
         var cancellationAck = await store.CancellationAckAsync(request.Id, ct);
         // 結び付いた栄養指導の記録（nutrition-records.md 7.6。7.5 と同じ形で、readStateForViewer は null）。
-        var recordSummary = (await RecordSummariesAsync(recordFacts, [request.Id], null, ct))[request.Id];
+        var recordSummary = (await RecordSummariesAsync(recordFacts, [request.Id], OwnDraftsViewer(store.CurrentStaff), ct))[request.Id];
+        var draftDates = await DraftServiceDatesAsync(encounters, [recordSummary], ct);
         var names = await StaffRefsAsync(staffDirectory, new[] { version.Author }.Concat(acceptance is null ? [] : [acceptance.AcceptedBy])
             .Concat(cancellationAck is null ? [] : [cancellationAck.AckedBy]).Concat(cancellation is null ? [] : [cancellation.CancelledBy])
             .Concat(RecordAuthors([recordSummary])), ct);
@@ -1084,7 +1090,7 @@ internal static partial class NutritionRequestsEndpoints
             cancelled = cancellation is not null,
             cancellation = CancellationJson(cancellation, names),
             cancellationAcknowledgement = CancellationAckJson(cancellationAck, names),
-            records = RecordsJson(recordSummary, names),
+            records = RecordsJson(recordSummary, draftDates, names, withVoided: false),
         });
     }
 

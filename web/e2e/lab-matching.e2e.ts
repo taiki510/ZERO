@@ -395,7 +395,8 @@ const listItems = Array.from({ length: 20 }, (_, i): Json => ({
 }))
 const link = (over: Json = {}): Json => ({
   linkNo: 1, patientId: chosen.patientId, patient: chosen, labOrderId: null, order: null, method: 'manual', identityDiffer: true, differingFields: ['patientNumber', 'orderRef', 'birthDate', 'sex', 'kana', 'collectedOn'],
-  reason: '理'.repeat(500), reviewer: doctor, linkedBy: clerkRef, linkedAt: '2026-12-22T06:24:00Z', byMe: false, unlink: null, reviews: [{ reviewId: 'rv-713', reviewedBy: doctor, reviewedAt: '2026-12-22T07:10:00Z', byMe: false }], ...over,
+  reason: '理'.repeat(500), reviewer: doctor, linkedBy: clerkRef, linkedAt: '2026-12-22T06:24:00Z', byMe: false, unlink: null, reviews: [{ reviewId: 'rv-713', reviewedBy: doctor, reviewedAt: '2026-12-22T07:10:00Z', byMe: false }],
+  sameSpecimenLinks: [], ...((over.unlink ?? null) === null ? { previousUnlinks: [], sameSpecimenUnlinked: false } : {}), ...over, // 同じ検体かもしれない別の報告（#1145。7.7）。既定は、当たる報告がない場合
 })
 const detail = (links: Json[]): Json => ({
   patientId: links.length > 0 ? chosen.patientId : null, reportId: 'r713-1', accessionNo: accession, source: { sourceId: 's-713', code: 'KKC', name: '架空臨床検査センター 第二検査所' }, subject, collectedOn: '2026-12-21', reportedOn: '2026-12-22',
@@ -405,8 +406,9 @@ const detail = (links: Json[]): Json => ({
 const preview: Json = {
   patientId: chosen.patientId, demographicsVersionId: 'v-713', reportId: 'r713-1', patient: chosen, subject, differences: { patientNumber: true, birthDate: true, sex: true, kana: true }, fileOrderRef: subject.orderRef, orderRefDiffersWithoutOrder: true,
   orders: Array.from({ length: 5 }, (_, i) => ({ labOrderId: `o713-${i}`, serviceDate: `2026-12-2${2 - (i % 3)}`, author: doctor, testNames: tests.slice(0, 6 + i).join('・'), matchesFileOrderRef: false, orderRefDiffers: true, collectedBeforeOrder: i % 3 === 0, identityDiffers: true })),
+  sameSpecimenUnlinks: [], // 別の報告で取り消した、同じ検体と見なせる結び付け（#1133）
 }
-type Fake = { linked?: boolean; links?: Json[]; post?: (route: Route) => Promise<void> }
+type Fake = { linked?: boolean; links?: Json[]; /** 並べ（7.4）の応答に足す項目。 */ preview?: Json; post?: (route: Route) => Promise<void> }
 async function openFake(page: Page, size: { width: number; height: number }, user: DevUserId, fake: Fake = {}): Promise<void> {
   const reply = (route: Route, body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
   await page.route('**/api/lab-reports/**', async (route) => {
@@ -414,7 +416,7 @@ async function openFake(page: Page, size: { width: number; height: number }, use
     if (path.endsWith('/unmatched/count')) return reply(route, { totalCount: 20, urgentCount: 2 })
     if (path.endsWith('/unmatched')) return reply(route, { totalCount: 20, urgentCount: 2, items: listItems })
     if (path.endsWith('/search')) return reply(route, { items: [{ reportId: 'r713-1', sourceName: '架空臨床検査センター 第二検査所', collectedOn: '2026-12-21', linked: true }] })
-    if (path.endsWith('/link-preview')) return reply(route, preview)
+    if (path.endsWith('/link-preview')) return reply(route, { ...preview, ...fake.preview })
     if (route.request().method() === 'POST' && fake.post !== undefined) return fake.post(route)
     if (path.endsWith('/r713-1')) return reply(route, detail(fake.links ?? (fake.linked === true ? [link()] : [])))
     return route.fulfill({ status: 404, contentType: 'application/problem+json', body: '{}' })
@@ -564,3 +566,96 @@ for (const size of sizes) {
     await expectSeen([...(await whoIn(d)), ['［結び付ける］', d.getByRole('button', { name: '結び付ける', exact: true })], ['取消の知らせの1行目', d.getByText(before)]])
   })
 }
+
+// ======================================================================
+// #1133：取り消した検体が、別の受付番号で送り直されたとき（実装より先に qa が書いた受入テスト。文は #1133 の【画面の設計】）
+// ======================================================================
+
+const resentHead = '同じ検体かもしれない別の報告で、この患者との結び付けが前に取り消されています。'
+
+for (const size of sizes) {
+  test(`HZ-528（#1133）：${size.width}×${size.height} で、理由500字の別の報告の取消2件と同じ報告の取消1件・違う欄6つ・書いた理由500字でも、指示の選びと理由の欄へスクロールで届き、窓は開いた直後と結果が分からないときに患者と2つのボタンが見える`, async ({ page }) => {
+    const undone = (n: number): Json => ({
+      linkId: `ln-1133-${n}`, sourceName: '架空臨床検査センター 第二検査所', accessionNo: `K-20261221-00521234${n}`, collectedOn: '2026-12-21', sameCollectedOn: true, sameOrder: n === 6,
+      unlinkedAt: `2026-12-22T0${n}:30:00Z`, unlinkedBy: clerkRef, byMe: false, reason: '消'.repeat(500), nowLinkedToThisPatient: n === 6,
+    })
+    await openFake(page, size, 'dev-clerk', {
+      links: [link({ reason: null, reviews: [], unlink: { reason: '取'.repeat(500), unlinkedBy: clerkRef, unlinkedAt: '2026-12-22T06:30:00Z', byMe: false } })],
+      preview: { sameSpecimenUnlinks: [undone(7), undone(6)] },
+      post: (route) => route.abort('connectionreset'),
+    })
+    await compareAll(page)
+    // 知らせの全体が出ている（代わりの短い文のままでは確かめたことにならない）
+    const panel = main(page).getByRole('region', { name: '検査の指示を選ぶ' })
+    await expect(panel).toContainText('この患者との結び付けは、前に取り消されています。')
+    await expect(panel).toContainText(resentHead)
+    for (const n of [7, 6]) await expect(panel).toContainText(`受付番号 K-20261221-00521234${n}（`)
+    await expect(panel).toContainText('消'.repeat(500))
+
+    const orders = panel.getByRole('radio', { name: /の指示/ })
+    await expect(orders).toHaveCount(5)
+    for (const [name, order] of [['最初の指示', orders.first()], ['最後の指示', orders.last()]] as const) {
+      await order.scrollIntoViewIfNeeded()
+      await expectSeen([[name, order]])
+    }
+    await panel.getByRole('radio', { name: /2026\/12\/22 の指示/ }).last().check()
+    const reason = panel.getByRole('textbox', { name: /違いがあっても結び付ける理由（必須。500字まで）/ })
+    await reason.scrollIntoViewIfNeeded()
+    await reason.fill('理'.repeat(500))
+    await expectSeen([
+      ['理由の欄', reason],
+      ['［内容を確かめて結び付ける］', main(page).getByRole('button', { name: '内容を確かめて結び付ける' })],
+    ])
+
+    await main(page).getByRole('button', { name: '内容を確かめて結び付ける' }).click()
+    const d = linkDialog(page)
+    await expect(d).toContainText(resentHead)
+    const items = async (): Promise<[string, Locator][]> => [...(await whoIn(d)), ['［結び付ける］', d.getByRole('button', { name: '結び付ける', exact: true })]]
+    await expectSeen(await items())
+    await d.getByRole('button', { name: '結び付ける', exact: true }).click()
+    const unknown = d.getByText(/結び付けられたか、確かめられませんでした/)
+    await expect(unknown).toBeVisible()
+    await expectSeen([...(await items()), ['分からないという知らせ', unknown]])
+  })
+}
+
+test('REQ-602・HZ-528（#1133。本物のサーバー）：比べている間に、同じ採取日の別の報告の結び付けが取り消されたら、理由を書いて送っても結び付かず、取消を読んで理由を書き直すと結び付く', async ({ page }) => {
+  const source = await start(page)
+  const p = await register(page, `カクウ ${pick(letters, 6)}`, '1961-07-02')
+  await importByApi(page, source, [{ accession: `${source}-1`, who: p }])
+  await choosePatient(page, `${source}-1`, p)
+  let d = await openLinkDialog(page, (await reviewers(page))[0]!)
+  await d.getByRole('button', { name: '結び付ける', exact: true }).click()
+  await expect(main(page).getByText(/に結び付けました/)).toBeVisible()
+
+  // 同じ採取日の結果が、別の受付番号・生年月日の書き誤りで届く。並べた時点では、まだ取消がない
+  await importByApi(page, source, [{ accession: `${source}-2`, who: { ...p, birthDate: '1961-07-20' } }])
+  await main(page).getByRole('button', { name: '一覧を読み直す' }).click()
+  await choosePatient(page, `${source}-2`, p)
+  await expect(main(page)).not.toContainText(resentHead)
+  const doctorName = (await reviewers(page))[0]!
+  const reason = () => main(page).getByRole('textbox', { name: /違いがあっても結び付ける理由/ })
+  await main(page).getByRole('combobox', { name: /確認する医師/ }).selectOption({ label: doctorName })
+  await reason().fill('架空：生年月日は検査会社の誤記')
+  d = await openLinkDialog(page, doctorName)
+
+  // その間に、前の報告の結び付けが取り消される
+  const found = (await apiOk(page, 'POST', '/api/lab-reports/search', { accessionNo: `${source}-1` })) as { items: { reportId: string }[] }
+  await apiOk(page, 'POST', `/api/lab-reports/${found.items[0]!.reportId}/links/1/unlink`, { requestId: crypto.randomUUID(), patientId: p.patientId, reason: '架空：検体の取り違えと連絡' })
+  await d.getByRole('button', { name: '結び付ける', exact: true }).click()
+  await expect(main(page).getByText(/結び付けていません。\s*比べている間に、同じ検体かもしれない別の報告で、この患者との結び付けが取り消されました。書いてあった理由は消しました。/)).toBeVisible()
+  await expect(linkDialog(page)).toHaveCount(0)
+  await focusKept(page)
+  await expect(main(page)).toContainText(resentHead)
+  await expect(main(page)).toContainText(new RegExp(`受付番号\\s*${source}-1（架空検査センター ${source}、採取 ${slash(daysAgo(3))}。この結果と採取日が同じ）：あなたが`))
+  await expect(main(page)).toContainText('理由：架空：検体の取り違えと連絡')
+  await expect(reason()).toHaveValue('')
+  await expect(main(page).getByRole('button', { name: '内容を確かめて結び付ける' })).toBeDisabled()
+
+  await reason().fill('架空：取り直した検体と検査会社に確かめた')
+  d = await openLinkDialog(page, doctorName)
+  await expect(d).toContainText(`${source}-1`)
+  await d.getByRole('button', { name: '結び付ける', exact: true }).click()
+  await expect(main(page).getByText(new RegExp(`患者ID ${p.number}）に結び付けました`))).toBeVisible()
+  await expect(bodyRows(page).filter({ hasText: `${source}-2` })).toHaveCount(0)
+})

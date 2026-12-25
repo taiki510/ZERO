@@ -3,6 +3,7 @@
 // 7.4・7.7 の応答の reportId・patientId は、ここでは照らさない（照らす相手は画面が開いている報告・選んだ患者。13.2 の2。画面の側で照らす）。
 import { requestToken, UnauthorizedError, UnexpectedResponseError } from '../auth/session'
 import { parseLabValue, type LabValue, type ReviewState } from '../labResults/api'
+import { parsePreviousUnlink, parseRemainingReport, parseSameSpecimenUnlink, sortRemaining, type PreviousUnlink, type RemainingReport, type SameSpecimenUnlink } from '../labResults/sameSpecimen'
 import { call, ForbiddenError, NetworkError, parseStaff, problemPrefix, type AccessReason, type ApiResult, type StaffRef } from '../patients/api'
 import { isSex, type Sex } from '../patients/format'
 import { parsePatientId, type PatientId } from '../patients/patientId'
@@ -194,6 +195,17 @@ export type ReportLink = {
   readonly byMe: boolean
   readonly unlink: Unlinked | null
   readonly reviews: readonly LinkReview[]
+  /** 取り消した（取り消す）と、同じ患者に残る、同じ検体かもしれない別の報告（6.4.1）。並びがない応答は使わない（残りがないように見せない）。 */
+  readonly sameSpecimenLinks: readonly RemainingLink[]
+  /** 生きている結び付けだけ：その前にあった取消（6.4.1）。取り消した結び付けでは空。 */
+  readonly previousUnlinks: readonly PreviousUnlink[]
+}
+
+export type RemainingLink = RemainingReport & { readonly linkedBy: StaffRef | null; readonly byMe: boolean }
+
+function remainingLink(value: unknown): RemainingLink {
+  const r = rec(value)
+  return { ...parseRemainingReport(value), linkedBy: optStaff(r.linkedBy), byMe: r.byMe === true }
 }
 
 export type ReportDetail = {
@@ -248,6 +260,8 @@ function reportLink(value: unknown): ReportLink {
       const v = rec(x)
       return { reviewedBy: optStaff(v.reviewedBy), reviewedAt: str(v.reviewedAt, '確認の日時') }
     }),
+    sameSpecimenLinks: list(r.sameSpecimenLinks).map(remainingLink),
+    previousUnlinks: undo === null ? list(r.previousUnlinks).map(parsePreviousUnlink) : [],
   }
 }
 
@@ -278,6 +292,22 @@ export function parseReport(v: unknown): ReportDetail {
 /** 生きている結び付け（取り消していないもの。1つだけ）。 */
 export function liveLink(detail: ReportDetail): ReportLink | null {
   return detail.links.find((l) => l.unlink === null) ?? null
+}
+
+/** 取り消した後も前の患者に残っている、同じ検体かもしれない別の報告（6.4.1・13.9）。患者ごとに分け、同じ患者と報告の組は1つにする。 */
+export type RemainingAtPatient = { readonly patient: LinkedPatient; readonly reports: readonly RemainingLink[] }
+
+export function remainingAfterUnlinks(detail: ReportDetail): RemainingAtPatient[] {
+  const groups = new Map<PatientId, { patient: LinkedPatient; reports: Map<string, RemainingLink> }>()
+  for (const l of unlinked(detail.links)) {
+    for (const x of l.sameSpecimenLinks) {
+      const group = groups.get(l.patient.patientId) ?? { patient: l.patient, reports: new Map<string, RemainingLink>() }
+      groups.set(l.patient.patientId, group)
+      const seen = group.reports.get(x.reportId)
+      group.reports.set(x.reportId, seen === undefined ? x : { ...seen, sameCollectedOn: seen.sameCollectedOn || x.sameCollectedOn, sameOrder: seen.sameOrder || x.sameOrder })
+    }
+  }
+  return [...groups.values()].map((g) => ({ patient: g.patient, reports: sortRemaining([...g.reports.values()]) }))
 }
 
 /** 取り消した結び付け（番号の新しい順）。patientId を渡すと、その患者のものだけ。 */
@@ -325,6 +355,8 @@ export type LinkPreview = {
   readonly fileOrderRef: string | null
   readonly orderRefDiffersWithoutOrder: boolean
   readonly orders: readonly PreviewOrder[]
+  /** 取消の新しい順。並びがない応答は使わない（取消を知らせずに結び付けさせない）。 */
+  readonly sameSpecimenUnlinks: readonly SameSpecimenUnlink[]
 }
 
 export function getLinkPreview(reportId: string, patient: PatientId, accessReason: AccessReason | null): Promise<ApiResult<LinkPreview>> {
@@ -365,6 +397,7 @@ export function getLinkPreview(reportId: string, patient: PatientId, accessReaso
           identityDiffers: bool(o.identityDiffers, '違いの印'),
         }
       }),
+      sameSpecimenUnlinks: list(r.sameSpecimenUnlinks).map(parseSameSpecimenUnlink),
     }
   })
 }
@@ -382,6 +415,8 @@ export type LinkBody = {
   readonly reviewerStaffId: string | null
   readonly expectedLinkNo: number
   readonly reason: string | null
+  /** 窓に出した、別の報告の取消（sameSpecimenUnlinks）の linkId。サーバーが今の取消と照らす（6.3 の6）。 */
+  readonly sameSpecimenUnlinkIds: readonly string[]
 }
 
 export function postLink(reportId: string, body: LinkBody): Promise<ApiResult<{ linkNo: number }>> {

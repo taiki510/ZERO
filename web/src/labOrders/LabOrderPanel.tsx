@@ -67,6 +67,8 @@ type Props = {
   serviceDate: string
   /** 画面X の見出しの受付の行（「本日 09:02 受付 内科 担当 …」）。確定・取消の確かめに出す（LU-5）。 */
   encounterLine: string
+  /** この患者を開いたときに選んだ理由（一覧の読みにそのまま付ける）。 */
+  accessReason?: string | null
   onSummary: (summary: LabSummary) => void
   onDirtyChange: (dirty: boolean) => void
   registerFlush: (flush: (() => Promise<boolean>) | null) => void
@@ -177,7 +179,7 @@ const finalizedText = (author: { staffId: string; displayName: string | null }, 
 
 const contentLine = (c: LabContent) => contentLineOf(c)
 
-export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDate, encounterLine, onSummary, onDirtyChange, registerFlush, reloadToken = 0, revertable = false }: Props) {
+export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDate, encounterLine, accessReason = null, onSummary, onDirtyChange, registerFlush, reloadToken = 0, revertable = false }: Props) {
   const statusLabels = useStatusLabels()
   const env = useContext(PatientsEnvContext)
   const [list, setList] = useState<ListView>({ phase: 'loading' })
@@ -236,7 +238,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
   const loadList = useCallback(async (): Promise<EncounterLabOrders | null> => {
     const mine = ++listSeq.current
     try {
-      const r = await fetchLabOrders(encounterId)
+      const r = await fetchLabOrders(encounterId, accessReason)
       if (!alive.current || mine !== listSeq.current) return null
       if (!r.ok || !matches(r.value)) {
         setList({ phase: 'failed' })
@@ -251,7 +253,7 @@ export function LabOrderPanel({ encounterId, patient, encounterStatus, serviceDa
       if (text !== '') setMessage(text)
       return null
     }
-  }, [encounterId, matches, failure])
+  }, [encounterId, accessReason, matches, failure])
 
   /** 一覧の自分の下書きをカードに当てる（入力中のカードは残し、なくなったカードは消す）。 */
   const takeDrafts = useCallback((data: EncounterLabOrders, replace: string[] = []) => {

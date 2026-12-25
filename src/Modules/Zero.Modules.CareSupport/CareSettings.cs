@@ -30,6 +30,7 @@ internal static class CareSettingKeys
     public const string OverdueDays = "care.extraction.overdue_days";
     public const string SinceLastVisitDays = "care.extraction.since_last_visit_days";
     public const string LabOverdueDays = "care.extraction.lab_overdue_days";
+    public const string NextVisitOverdueDays = "care.extraction.next_visit_overdue_days";
     public const string EarlyWindowDays = "care.extraction.early_window_days";
     public const string RepickAfterCloseDays = "care.extraction.repick_after_close_days";
     public const string VisitClasses = "care.visit_classes";
@@ -40,6 +41,7 @@ internal static class CareSettingKeys
         [OverdueDays] = (1, ExtractionRules.MaxDays),
         [SinceLastVisitDays] = (1, ExtractionRules.MaxDays),
         [LabOverdueDays] = (1, LabRules.MaxDays),
+        [NextVisitOverdueDays] = (1, ExtractionRules.MaxDays),
         [EarlyWindowDays] = (1, 30),
         [RepickAfterCloseDays] = (1, ExtractionRules.MaxDays),
     };
@@ -113,8 +115,8 @@ internal sealed class CareSettingStore(CareSupportDbContext db, IUnitOfWork unit
 {
     public bool Owns(string key) => CareSettingKeys.IsKnown(key);
 
-    /// <summary>設定の一覧に並べる定義（画面で変えられる2つ。#1057）。説明の文と危険の検討がまだないほかの日数は、並べない。</summary>
-    private static readonly string[] ListedDayKeys = [CareSettingKeys.LabOverdueDays, CareSettingKeys.RepickAfterCloseDays];
+    /// <summary>設定の一覧に並べる定義（画面で変えられる3つ。#1057・#561）。説明の文と危険の検討がまだないほかの日数は、並べない。</summary>
+    private static readonly string[] ListedDayKeys = [CareSettingKeys.NextVisitOverdueDays, CareSettingKeys.LabOverdueDays, CareSettingKeys.RepickAfterCloseDays];
 
     public async Task<IReadOnlyList<TenantSettingListItem>> ListAsync(CancellationToken cancellationToken)
     {
@@ -154,7 +156,7 @@ internal sealed class CareSettingStore(CareSupportDbContext db, IUnitOfWork unit
         sources[CareSettingKeys.VisitClasses] = visitClasses.Source;
         var settings = new ExtractionSettings(
             Days(CareSettingKeys.OverdueDays), Days(CareSettingKeys.SinceLastVisitDays), Days(CareSettingKeys.EarlyWindowDays), Days(CareSettingKeys.RepickAfterCloseDays),
-            visitClasses.Value) { LabOverdueDays = Days(CareSettingKeys.LabOverdueDays) };
+            visitClasses.Value) { LabOverdueDays = Days(CareSettingKeys.LabOverdueDays), NextVisitOverdueDays = Days(CareSettingKeys.NextVisitOverdueDays) };
         return (settings, sources);
     }
 

@@ -129,11 +129,13 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
         (await TextsAsync(Root.Database, """SELECT to_char(accepted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') FROM reception.encounter WHERE id = @e""",
             ("e", Guid.Parse(encounterId)))).Single();
 
-    private static JsonObject NgSaveBody(string patientId, string encounterId, int revision, string clinicalAt, int? minutes, string? form, string subjective, string? reason = null)
+    private static JsonObject NgSaveBody(string patientId, string encounterId, int revision, string clinicalAt, int? minutes, string? form, string subjective, string? reason = null,
+        int versionNumber = 1)
     {
         var body = new JsonObject
         {
-            ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedRevision"] = revision, ["clinicalAt"] = clinicalAt,
+            ["patientId"] = patientId, ["encounterId"] = encounterId,
+            ["versionNumber"] = versionNumber, ["attemptNumber"] = 1, ["expectedRevision"] = revision, ["clinicalAt"] = clinicalAt,
             ["guidanceMinutes"] = minutes, ["guidanceForm"] = form,
             ["subjective"] = subjective, ["objective"] = "架空の栄養指導の所見：体重 70.0kg", ["assessment"] = "架空の栄養指導の評価", ["plan"] = "架空の栄養指導の計画",
         };
@@ -153,10 +155,11 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
     private static async Task<int> SaveNgAsync(Browser dietitian, string recordId, JsonObject body) =>
         (int)(await OkJsonAsync(await dietitian.SendAsync(HttpMethod.Put, $"{NRec}/{recordId}/draft", body)))["revision"]!;
 
-    private static async Task<string> FinalizeNgAsync(Browser dietitian, string recordId, string patientId, string encounterId, int revision) =>
+    private static async Task<string> FinalizeNgAsync(Browser dietitian, string recordId, string patientId, string encounterId, int revision, int versionNumber = 1) =>
         (string)(await OkJsonAsync(await dietitian.PostAsync($"{NRec}/{recordId}/finalize", new JsonObject
         {
-            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedRevision"] = revision,
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId,
+            ["versionNumber"] = versionNumber, ["attemptNumber"] = 1, ["expectedRevision"] = revision,
         })))["versionId"]!;
 
     private async Task<(string Id, string VersionId)> FinalizedNgAsync(Browser dietitian, string encounterId, string patientId, string? requestId, int minutes, string form, string subjective)
@@ -210,8 +213,8 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
         {
             ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = p1, ["encounterId"] = eA, ["baseVersionId"] = g1v1,
         }));
-        var g1rev = await SaveNgAsync(d, g1, NgSaveBody(p1, eA, (int)correction["revision"]!, await AcceptedAtAsync(eA), 45, "individual", "架空の栄養指導の聞き取り（版2）", "架空の訂正の理由：時間の誤記"));
-        var g1v2 = await FinalizeNgAsync(d, g1, p1, eA, g1rev);
+        var g1rev = await SaveNgAsync(d, g1, NgSaveBody(p1, eA, (int)correction["revision"]!, await AcceptedAtAsync(eA), 45, "individual", "架空の栄養指導の聞き取り（版2）", "架空の訂正の理由：時間の誤記", 2));
+        var g1v2 = await FinalizeNgAsync(d, g1, p1, eA, g1rev, 2);
         Clock.Advance(TimeSpan.FromSeconds(1));
         await ReadNgAsync(doc, g1, p1, g1v2);
 
@@ -304,7 +307,7 @@ public sealed class Issue538NutritionRecordExportTests : TenantExportTestBase
         // (2) 目録：形の版22（はじめ版21で書いたが、#545 が先に版21を使ったので合わせた）の後、#911（処方の行の投与総量）が版23に、#546（問診）が版24に、#543（会計連携の検査・栄養指導の明細）が版25に、#949（検査結果への対応）が版26に、#541（処方箋の発行）が版27に、#547（記録のひな形）が版28に上げた（#911・#546・#543・#949・#547 の PR で合わせた）。
         // 新しい3つのファイルが項目の種類つきで files にあり、行の数が元と同じ。記録の新しい項目がファイルにある
         var manifest = ManifestOf(folder);
-        Assert.Equal(32, (int?)manifest["formatVersion"]); // #557（台帳の登録の確かめと主担当の履歴）で版32、#609（患者の背景）で版31、#562（検査漏れの列）で版30、#949 で版26（検査結果への対応）、#541 で版27（処方箋の発行・交付・始末・出さないの記録）、#547 で版28（記録のひな形）、#535 で版29（O欄への引用）
+        Assert.Equal(34, (int?)manifest["formatVersion"]); // #550（文書と様式）で版34、#561（次回の目安による抽出の列）で版33、#557（台帳の登録の確かめと主担当の履歴）で版32、#609（患者の背景）で版31、#562（検査漏れの列）で版30、#949 で版26（検査結果への対応）、#541 で版27（処方箋の発行・交付・始末・出さないの記録）、#547 で版28（記録のひな形）、#535 で版29（O欄への引用）
         var listed = manifest["files"]!.AsArray().ToDictionary(f => (string)f!["path"]!, f => (string?)f!["itemType"]);
         foreach (var (file, itemType) in NewFiles)
         {

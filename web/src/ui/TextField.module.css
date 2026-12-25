@@ -12,6 +12,13 @@
   line-height: var(--zero-line-height-dense);
 }
 
+.note {
+  margin-left: var(--zero-space-1);
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+}
+
 .control {
   display: inline-flex;
   gap: var(--zero-space-2);

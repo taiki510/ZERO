@@ -69,6 +69,10 @@ internal static partial class LabResultsEndpoints
         _ => Conflict("lab-followup-stopped", "この結果の結び付けが取り消されたため、対応は中止されています。読み直してください"),
     };
 
+    /// <summary>同じ検体の疑いを医師がまだ確かめていない間の、対応済みの止め（6.4 の7a・6.2 の7。#1169）。取り消された報告のことは返さない。</summary>
+    private static IResult SpecimenDoubtRefused() =>
+        Conflict("lab-followup-specimen-doubt", "同じ検体かもしれない別の結果の取消を、医師がまだ確かめていません。医師が確かめたと記録するまで、対応済みにできません");
+
     /// <summary>職員の職種（担当かどうかの判定。6.6 の4・6.6a の5・6.7）。いまの医療機関の、対応の記録の操作を持つ職員の一覧から引く。</summary>
     private static async Task<IReadOnlySet<string>> MyRolesAsync(IStaffDirectory staffDirectory, StaffId me, CancellationToken ct) =>
         (await staffDirectory.ListStaffWithOperationAsync(Operation.LabResultRespond, ct)).FirstOrDefault(s => s.StaffId == me)?.Roles.ToHashSet(StringComparer.Ordinal)
@@ -459,7 +463,7 @@ internal static partial class LabResultsEndpoints
             return Conflict("lab-followup-already-open", "同じ種類の対応が、まだ開いています");
         }
 
-        // 7. 受診時に説明：今日の受付で、取り込めていない訂正の印がないこと（6.4 の7と同じ止め）。
+        // 7. 受診時に説明：今日の受付で、取り込めていない訂正の印と、医師がまだ確かめていない同じ検体の疑いがないこと（6.4 の7・7a と同じ止め）。
         if (completeAtVisit)
         {
             var encounter = await encounters.GetAsync(EncounterId.From(encounterId!.Value), ct) ?? throw new InvalidOperationException("ロックした受付が読めません。");
@@ -482,6 +486,12 @@ internal static partial class LabResultsEndpoints
                 return rejections.Any(x => x.Reason == "identity-changed")
                     ? Conflict("lab-followup-identity-suspect", "検体の取り違えの疑いがあります。この結果を伝えないでください")
                     : Conflict("lab-followup-blocked-correction-unacknowledged", "取り込めていない訂正があります。先に指示だけを出し、確かめてから対応済みにしてください");
+            }
+
+            if ((await store.SpecimenDoubtsAsync([live.Id], ct)).Of(live.Id) == LabFollowUpDoubt.Unconfirmed)
+            {
+                await unitOfWork.RollbackAsync(ct);
+                return SpecimenDoubtRefused();
             }
         }
 
@@ -739,7 +749,7 @@ internal static partial class LabResultsEndpoints
 
         if (entryKind == "completion")
         {
-            // 5〜7（6.4）。連絡の試みは止めない（6.4 の注）。
+            // 5〜7a（6.4）。連絡の試みは止めない（6.4 の注）。
             if (LabFollowUpState.CorrectionMark(f) is not null)
             {
                 return new(null, Conflict("lab-followup-correction-unacknowledged", "結果が訂正されました。訂正後の値を見たと記録してから対応済みにしてください"));
@@ -761,6 +771,11 @@ internal static partial class LabResultsEndpoints
                 {
                     return new(null, Conflict("lab-followup-blocked-correction-unacknowledged", "取り込めていない訂正があります。確かめてから対応済みにしてください"));
                 }
+            }
+
+            if (LabFollowUpState.DoubtMark(f) == LabFollowUpDoubt.Unconfirmed)
+            {
+                return new(null, SpecimenDoubtRefused());
             }
         }
 

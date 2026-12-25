@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：文書の様式（管理者）（#550）</title>
+<link rel="stylesheet" href="do.css">
+</head>
+<body>
+<!--
+  docs/specs/documents.md 20節の見本。20.12。氏名・生年月日の欄には［外す］がない。検査の項目の名前と符号を欄の名前と並べる。
+  値・氏名はすべて架空。外部から何も読み込まない。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1"><span class="product">ZERO</span><span class="env">試作・架空データ専用</span><span>利用者：架空 管理子　職種：管理者</span><span class="spacer"></span><button>ロック</button><button>ログアウト</button></header>
+  <section class="band2" role="region" aria-label="開いている患者"><div class="ids">患者を開いていません</div><div class="marks"></div></section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先"><h2>業務</h2><ul><li><a href="#" aria-current=page>設定</a></li></ul></nav>
+    <main>
+      <div class="screen-head"><h1>文書の様式を直す：療養計画書（架空の様式）</h1><span>今の版：第1版（2026/12/01 架空 管理子）</span><span class="spacer"></span><button>設定に戻る</button></div>
+      <div class="screen-body"><div class="do-form"><p>様式の名前 <input value="療養計画書（架空の様式）" aria-label="様式の名前">　紙の題 <input value="療養計画書" aria-label="紙の題">　種類 療養計画書（後から変えられません）</p>
+<table class="rows"><thead><tr><th>順</th><th>欄の名前</th><th>種類</th><th>単位</th><th>何を載せるか</th><th>必須</th><th>並び</th><th>操作</th></tr></thead><tbody><tr><td class="num">1</td><td>患者の氏名・生年月日</td><td>患者</td><td>―</td><td>患者の登録</td><td>必ず載る</td><td><button class="quiet">上へ</button> <button class="quiet">下へ</button></td><td><span class="sub">外せません（すべての紙に載せます）</span></td></tr><tr><td class="num">2</td><td>記入日</td><td>日付</td><td>―</td><td>医師が入れる</td><td>必須</td><td><button class="quiet">上へ</button> <button class="quiet">下へ</button></td><td><button class="quiet">直す</button> <button class="quiet">外す</button></td></tr><tr><td class="num">3</td><td>主病</td><td>選択肢（複数）</td><td>―</td><td>糖尿病・高血圧症・脂質異常症</td><td>必須</td><td><button class="quiet">上へ</button> <button class="quiet">下へ</button></td><td><button class="quiet">直す</button> <button class="quiet">外す</button></td></tr><tr><td class="num">4</td><td>達成の目標</td><td>文</td><td>―</td><td>医師が書く（前回から写せる）</td><td>必須</td><td><button class="quiet">上へ</button> <button class="quiet">下へ</button></td><td><button class="quiet">直す</button> <button class="quiet">外す</button></td></tr><tr><td class="num">5</td><td>体重</td><td>値</td><td>kg</td><td>予診の「体重」</td><td>―</td><td><button class="quiet">上へ</button> <button class="quiet">下へ</button></td><td><button class="quiet">直す</button> <button class="quiet">外す</button></td></tr><tr><td class="num">6</td><td>血圧</td><td>血圧（上と下）</td><td>mmHg</td><td>予診の「血圧」</td><td>―</td><td><button class="quiet">上へ</button> <button class="quiet">下へ</button></td><td><button class="quiet">直す</button> <button class="quiet">外す</button></td></tr><tr><td class="num">7</td><td>LDL</td><td>値</td><td>mg/dL</td><td>検査結果の「LDL コレステロール」〔架空コード 3F070〕架空検査センター</td><td>―</td><td><button class="quiet">上へ</button> <button class="quiet">下へ</button></td><td><button class="quiet">直す</button> <button class="quiet">外す</button></td></tr><tr><td class="num">8</td><td>BMI</td><td>値</td><td>kg/m²</td><td>医師が手で入れる</td><td>―</td><td><button class="quiet">上へ</button> <button class="quiet">下へ</button></td><td><button class="quiet">直す</button> <button class="quiet">外す</button></td></tr><tr><td class="num">9</td><td>医師・医療機関</td><td>自動</td><td>―</td><td>確定した医師と医療機関の情報</td><td>―</td><td><button class="quiet">上へ</button> <button class="quiet">下へ</button></td><td><button class="quiet">直す</button> <button class="quiet">外す</button></td></tr></tbody></table>
+<div class="do-line"><button>欄を足す</button><span>検査結果の欄は、欄の名前と検査の項目の名前が同じものを指すかを見比べてください（例：順7）。</span></div></div></div>
+      <div class="screen-foot"><span>保存すると第2版になります。書いている途中の文書と確定した文書は、第1版のまま変わりません。</span><span class="spacer"></span><button class="primary">第2版として保存する</button></div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

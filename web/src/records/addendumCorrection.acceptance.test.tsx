@@ -255,7 +255,7 @@ describe('#658 訂正の確定（HZ-149・REQ-322 の3。画面の設計 2節）
     const [fin] = server.posts(/\/finalize$/)
     expect(save.body).toMatchObject({ expectedRevision: 1, subjective: '', objective: '直した所見', correctionReason: reason })
     expect(fin.url).toBe('/api/records/a-1/finalize')
-    expect(fin.body).toEqual({ requestId: expect.any(String), patientId: 'p-1', encounterId: 'e-1', expectedRevision: 2 }) // 窓に出した内容の revision
+    expect(fin.body).toEqual({ requestId: expect.any(String), patientId: 'p-1', encounterId: 'e-1', versionNumber: 2, attemptNumber: 1, expectedRevision: 2 }) // 窓に出した内容の revision
     await noticeWithFocus(() => section('r-1'), `${oldRow}への追記を訂正しました（第2版）。前の版は［この追記の古い版を見る］で読めます。`)
     noDialog()
     expect(draftCard('a-1')).toBeNull()

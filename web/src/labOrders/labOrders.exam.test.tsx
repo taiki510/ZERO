@@ -1,7 +1,7 @@
 // 診察画面（画面X）と検査の面の関係（#532、docs/specs/lab-orders-ui.md 2.1・4.8節）を、偽のAPIで確かめる。架空の患者だけを使う。
 // 検査の下書きの行は記録の確定の応答に頼らず検査の一覧から出す。処方と検査の両方の下書きがあっても、検査の下書きの残りに気づける。
 import { act, cleanup, configure, fireEvent, render, screen, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Session } from '../auth/session'
 import { Workspace } from '../shell/Workspace'
 
@@ -88,7 +88,7 @@ function fakeServer(server: Server) {
           encounterId: 'e-1',
           patientId: 'p-1',
           finalizedVersions: [],
-          myDrafts: [{ recordId: 'r-1', versionNumber: 1, revision: 2, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: '2026-12-04T01:30:00Z', subjective: '咳', objective: '', assessment: '', plan: '' }],
+          myDrafts: [{ recordId: 'r-1', versionNumber: 1, attemptNumber: 1, revision: 2, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: '2026-12-04T01:30:00Z', subjective: '咳', objective: '', assessment: '', plan: '' }],
           otherDrafts: [],
         })
       if (url === '/api/records/r-1/finalize') return server.recordFinalize?.() ?? problem(500, 'x')
@@ -130,7 +130,12 @@ async function openExam() {
   await screen.findByRole('heading', { name: /診察　対象：患者ID/ })
 }
 
+// 今日の受付の画面を確かめるので、時計を受付の日に合わせる（前の日の受付には「本日」と書かない。#1071）。待ちは実時間のまま
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-04T01:42:00Z') })
+})
 afterEach(() => {
+  vi.useRealTimers()
   cleanup()
   vi.unstubAllGlobals()
 })

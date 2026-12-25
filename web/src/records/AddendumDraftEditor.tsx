@@ -23,6 +23,7 @@ import {
   saveAddendumDraft,
   soapFields,
   soapLabels,
+  type DraftNumbers,
   type QuotationSummary,
   type Soap,
   type SoapField,
@@ -40,7 +41,7 @@ export type AddendumDraftCard = Soap &
     readonly addendumOfVersionNumber: number
   }
 
-/** 読み直した後の、自分の追記の下書きの recordId の並び。読めなかった・一覧を差し替えなかったときは null。 */
+/** 読み直した後の、自分の追記の下書きの鍵（draftKey。同じ追記でも、確定して訂正を始めた・やめて作り直した下書きは別のもの。#1183）の並び。読めなかった・一覧を差し替えなかったときは null。 */
 export type Reread = () => Promise<readonly string[] | null>
 
 type Props = {
@@ -64,8 +65,8 @@ type Props = {
   focusOnMount: boolean
 }
 
-/** サーバーにある下書きの1つの版：revision と、その中身。確定の窓に出す内容と、確定で送る revision は、必ず同じ1つから取る（UI-5-2、NFR-022。AD-11）。 */
-type SavedDraft = { readonly revision: number; readonly form: Soap; readonly reason: string; readonly quotations: readonly Quotation[] | null }
+/** サーバーにある下書きの1つの版：版・試みの番号と revision、その中身。確定の窓に出す内容と、確定で送る revision は、必ず同じ1つから取る（UI-5-2、NFR-022。AD-11）。 */
+type SavedDraft = DraftNumbers & { readonly revision: number; readonly form: Soap; readonly reason: string; readonly quotations: readonly Quotation[] | null }
 
 type Confirm = {
   readonly kind: 'confirm'
@@ -186,6 +187,8 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
         ? 'この下書きは、別の画面で破棄されています。'
         : problem.type === 'draft-already-finalized'
           ? 'この下書きは、別の画面で確定されています。'
+          : problem.type === 'draft-not-found'
+            ? 'この下書きは見つかりません（別の画面で片付けた可能性があります）。'
           : problem.type === 'record-voided'
             ? isCorrection
               ? 'この追記は、別の画面で取消されています。'
@@ -205,7 +208,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
     setPhase({ kind: 'saving', forConfirm })
     const sent = { form, reason }
     try {
-      const r = await saveAddendumDraft(draft.recordId, { ...form, patientId: patient.patientId, encounterId, expectedRevision: revision, ...(isCorrection ? { correctionReason: reason } : {}) })
+      const r = await saveAddendumDraft(draft.recordId, { ...form, patientId: patient.patientId, encounterId, versionNumber: draft.versionNumber, attemptNumber: draft.attemptNumber, expectedRevision: revision, ...(isCorrection ? { correctionReason: reason } : {}) })
       if (!r.ok || !forConfirm) setPhase({ kind: 'idle' })
       if (!r.ok) {
         if (outcomeUnknown(r.problem)) {
@@ -226,7 +229,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
       setSaved(sent.form)
       setSavedReason(sent.reason)
       setSavedNote({ at: r.value.lastDraftedAt, focus: !forConfirm })
-      return { revision: r.value.revision, ...sent, quotations: r.value.quotations }
+      return { versionNumber: draft.versionNumber, attemptNumber: draft.attemptNumber, revision: r.value.revision, ...sent, quotations: r.value.quotations }
     } catch (e) {
       setPhase({ kind: 'idle' })
       if (e instanceof UnauthorizedError || e instanceof ForbiddenError) fail(failure(e, '追記の下書きを保存できませんでした'))
@@ -241,7 +244,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
   const openConfirm = async () => {
     // 引用がある下書きは、変更がなくても保存し、その応答の値を窓に出す（画面H の一覧には値がない。確定する値の全部を見せる。UI-5-1）。
     const quoted = draft.quotationCount > 0
-    const done: SavedDraft | null = dirty || quoted ? await save(true) : { revision, form: saved, reason: savedReason, quotations: draft.quotations }
+    const done: SavedDraft | null = dirty || quoted ? await save(true) : { versionNumber: draft.versionNumber, attemptNumber: draft.attemptNumber, revision, form: saved, reason: savedReason, quotations: draft.quotations }
     if (done === null) return
     if (quoted && done.quotations === null) {
       setPhase({ kind: 'idle' })
@@ -265,7 +268,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
     setPhase({ ...c, sending: true })
     const unknownText = '確定できたかどうか確かめられませんでした。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には確定しません）。'
     try {
-      const r = await finalizeRecord(draft.recordId, { requestId: c.requestId, patientId: patient.patientId, encounterId, expectedRevision: c.content.revision })
+      const r = await finalizeRecord(draft.recordId, { requestId: c.requestId, patientId: patient.patientId, encounterId, versionNumber: c.content.versionNumber, attemptNumber: c.content.attemptNumber, expectedRevision: c.content.revision })
       if (r.ok) {
         close()
         onFinished(key, isCorrection ? `${label}への追記を訂正しました（第${r.value.versionNumber}版）。前の版は［この追記の古い版を見る］で読めます。` : `${label}への追記を確定しました。`)
@@ -315,7 +318,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
     const drafts = await onReread()
     setRereading(false)
     if (drafts === null) warn('一覧を読み直せませんでした。この下書きを確定できたかどうかは、まだ分かっていません。もう一度確定へ進むと、同じ操作として送ります。')
-    else if (drafts.includes(draft.recordId)) warn('一覧を読み直しました。この下書きは、読み直した時点ではまだ確定されていません。')
+    else if (drafts.includes(key)) warn('一覧を読み直しました。この下書きは、読み直した時点ではまだ確定されていません。')
     else onGone(`一覧を読み直しました。${label}への追記の下書きは、確定されたか破棄されています。今の追記を一覧で確かめてください。`)
   }
 
@@ -365,7 +368,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
       setMessage((m) => (m === null ? null : { ...m, text: `一覧を読み直せませんでした。入力は残っています。通信を確かめて、もう一度［入力を捨てて読み直す］を押してください。` }))
       return
     }
-    onAbandoned(key, draft.recordId, drafts.includes(draft.recordId))
+    onAbandoned(key, draft.recordId, drafts.includes(key))
   }
 
   const fields: readonly SoapField[] = showAll ? soapFields : ['subjective', 'objective']

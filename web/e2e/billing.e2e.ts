@@ -67,6 +67,8 @@ test('REQ-501・REQ-502-1：医事職員が受付一覧から会計連携を開�
   const saved = await api(page, 'PUT', `/api/records/${String(record.recordId)}/draft`, {
     patientId: patient.patientId,
     encounterId,
+    versionNumber: 1,
+    attemptNumber: 1,
     expectedRevision: record.revision,
     clinicalAt: detail.acceptedAt,
     subjective: '架空の訴え',
@@ -74,7 +76,7 @@ test('REQ-501・REQ-502-1：医事職員が受付一覧から会計連携を開�
     assessment: '架空の評価',
     plan: '架空の計画',
   })
-  await api(page, 'POST', `/api/records/${String(record.recordId)}/finalize`, { requestId: crypto.randomUUID(), patientId: patient.patientId, encounterId, expectedRevision: saved.revision })
+  await api(page, 'POST', `/api/records/${String(record.recordId)}/finalize`, { requestId: crypto.randomUUID(), patientId: patient.patientId, encounterId, versionNumber: 1, attemptNumber: 1, expectedRevision: saved.revision })
   await logout(page)
 
   // 医事職員：受付一覧の行の上の Enter で会計連携を開く（14.3節）。

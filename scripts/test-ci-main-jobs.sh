@@ -46,7 +46,7 @@ pr_run() {
   local id="$1" k="$2" c="$3" n s jobs=""; shift 3
   printf '{"artifacts":[{"workflow_run":{"id":%s,"repository_id":1,"head_repository_id":%s}}]}' "$id" "${HEAD_REPO:-1}" >"$F/art-$k.json"
   printf '{"event":"%s","conclusion":"%s","path":".github/workflows/%s"}' "${EVENT:-pull_request}" "$c" "${WORKFLOW:-ci.yml}" >"$F/run-$id.json"
-  for n in "バックエンド（ビルド・テスト 1/6）" "バックエンド（ビルド・テスト 2/6）" "バックエンド（ビルド・テスト 3/6）" "バックエンド（ビルド・テスト 4/6）" "バックエンド（ビルド・テスト 5/6）" "バックエンド（ビルド・テスト 6/6）" "画面（lint）" "画面の通し試験（ブラウザ）" "運用のスクリプト（偽の claude）" "コンテナ（ビルド）"; do
+  for n in "バックエンド（ビルド・テスト 1/6）" "バックエンド（ビルド・テスト 2/6）" "バックエンド（ビルド・テスト 3/6）" "バックエンド（ビルド・テスト 4/6）" "バックエンド（ビルド・テスト 5/6）" "バックエンド（ビルド・テスト 6/6）" "画面（lint）" "画面の通し試験（ブラウザ 1/3）" "画面の通し試験（ブラウザ 2/3）" "画面の通し試験（ブラウザ 3/3）" "運用のスクリプト（偽の claude）" "コンテナ（ビルド）"; do
     s=success; [[ " $* " != *" ${n%%（*} "* ]] || s=skipped
     jobs+="${jobs:+,}{\"name\":\"$n\",\"conclusion\":\"$s\"}"
   done

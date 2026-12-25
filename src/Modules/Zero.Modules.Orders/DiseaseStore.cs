@@ -181,6 +181,13 @@ internal sealed class DiseaseStore(IUnitOfWork unitOfWork, ITenantContext tenant
         (await QueryAsync($"SELECT {VersionColumns} FROM orders.disease_version v WHERE v.finalized_by = @b AND v.finalize_request_id = @q", MapVersion, ct,
             ("b", finalizedBy), ("q", requestId))).SingleOrDefault();
 
+    public Task<List<DiseaseVersionRow>> VersionsAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
+        QueryAsync($"SELECT {VersionColumns} FROM orders.disease_version v WHERE v.id = ANY(@ids)", MapVersion, ct, ("ids", ids.Distinct().ToArray()));
+
+    public Task<List<DiseaseVersionRow>> VersionsOfDiseasesAsync(IReadOnlyCollection<Guid> diseases, CancellationToken ct) =>
+        QueryAsync($"SELECT {VersionColumns} FROM orders.disease_version v WHERE v.disease_id = ANY(@d) ORDER BY v.disease_id, v.version_number", MapVersion, ct,
+            ("d", diseases.Distinct().ToArray()));
+
     public Task<List<DiseaseVersionRow>> VersionsOfDiseaseAsync(Guid disease, CancellationToken ct) =>
         QueryAsync($"SELECT {VersionColumns} FROM orders.disease_version v WHERE v.disease_id = @d ORDER BY v.version_number", MapVersion, ct, ("d", disease));
 

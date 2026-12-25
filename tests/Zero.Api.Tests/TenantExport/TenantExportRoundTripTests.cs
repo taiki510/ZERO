@@ -17,6 +17,88 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     /// <summary>診療支援層の項目の種類の項目（tenant-export.md 17.4 の表の写し。care.setting は作り直すのでファイルがない）。</summary>
     private static readonly Dictionary<string, string[]> CareKeys = new()
     {
+        // 文書と様式（#550、31節。版33）
+        ["documents/template.ndjson"] =
+        [
+            "id", "kind", "name", "active", "displayOrder", "revision", "createdAt", "createdBy", "updatedAt", "updatedBy",
+        ],
+        ["documents/template_version.ndjson"] =
+        [
+            "id", "templateId", "versionNumber", "previousVersionNumber", "title", "identityFieldNo", "identityKind", "createdAt", "createdBy",
+            "requestId",
+        ],
+        ["documents/template_field.ndjson"] =
+        [
+            "versionId", "fieldNo", "fieldKey", "kind", "label", "role", "required", "unitText", "valueOrigin", "measurementItemId",
+        ],
+        ["documents/template_choice.ndjson"] =
+        [
+            "versionId", "fieldNo", "kind", "choiceNo", "choiceKey", "label",
+        ],
+        ["documents/template_field_lab_item.ndjson"] =
+        [
+            "versionId", "fieldNo", "kind", "sourceId", "itemCode",
+        ],
+        ["documents/document.ndjson"] =
+        [
+            "id", "patientId", "encounterId", "kind", "templateId", "createdAt", "createdBy", "requestId",
+        ],
+        ["documents/document_draft.ndjson"] =
+        [
+            "documentId", "versionNumber", "attemptNumber", "patientId", "templateVersionId", "previousAttemptNumber", "author", "baseVersionId",
+            "baseVersionNumber", "correctionReason", "correctionRequestId", "revision", "entryDate", "planRoundKind", "planRoundNumber", "createdAt",
+            "lastSavedAt", "finalizedVersionId",
+        ],
+        ["documents/draft_field.ndjson"] =
+        [
+            "documentId", "versionNumber", "attemptNumber", "patientId", "templateVersionId", "fieldNo", "kind", "text", "valueText", "value2Text",
+            "valueDate", "checked", "copiedFromVersionId", "copiedFromFieldNo",
+        ],
+        ["documents/draft_choice.ndjson"] =
+        [
+            "documentId", "versionNumber", "attemptNumber", "patientId", "templateVersionId", "fieldNo", "kind", "choiceNo", "selected",
+        ],
+        ["documents/draft_source.ndjson"] =
+        [
+            "id", "documentId", "versionNumber", "attemptNumber", "patientId", "templateVersionId", "fieldNo", "fieldKind", "position", "sourceKind",
+            "sourceId", "source2Id", "preinterviewVersionId", "labReportId", "labLinkId", "labResultVersion", "labSourceId", "itemCode", "itemName",
+            "valueText", "value2Text", "unit", "measuredAt", "recordedBy", "collectedOn", "sourceVersionNumber", "sourceFinalizedAt", "text",
+            "textSchema", "insertedAt", "insertedBy", "addedRevision", "removedRevision",
+        ],
+        ["documents/document_version.ndjson"] =
+        [
+            "id", "documentId", "patientId", "versionNumber", "templateVersionId", "draftAttemptNumber", "finalizedBy", "finalizedAt",
+            "finalizedFromRevision", "finalizeRequestId", "correctionReason", "entryDate", "planRoundKind", "planRoundNumber",
+            "patientDemographicsVersion", "facilityProfileVersionId", "physicianName", "contentSchema", "contentSha256",
+        ],
+        ["documents/version_field.ndjson"] =
+        [
+            "versionId", "documentId", "patientId", "templateVersionId", "fieldNo", "kind", "text", "valueText", "value2Text", "valueDate", "checked",
+            "copiedFromVersionId", "copiedFromFieldNo",
+        ],
+        ["documents/version_choice.ndjson"] =
+        [
+            "versionId", "documentId", "patientId", "templateVersionId", "fieldNo", "kind", "choiceNo", "selected",
+        ],
+        ["documents/version_source.ndjson"] =
+        [
+            "id", "versionId", "documentId", "patientId", "templateVersionId", "fieldNo", "fieldKind", "position", "sourceKind", "sourceId",
+            "source2Id", "preinterviewVersionId", "labReportId", "labLinkId", "labResultVersion", "labSourceId", "itemCode", "itemName", "valueText",
+            "value2Text", "unit", "measuredAt", "recordedBy", "collectedOn", "sourceVersionNumber", "sourceFinalizedAt", "text", "textSchema",
+            "insertedAt", "insertedBy",
+        ],
+        ["documents/draft_discard.ndjson"] =
+        [
+            "documentId", "versionNumber", "attemptNumber", "reason", "discardedBy", "discardedAt", "requestId",
+        ],
+        ["documents/document_cancellation.ndjson"] =
+        [
+            "documentId", "cancelledVersionId", "cancelledVersionNumber", "reason", "cancelledBy", "cancelledAt", "requestId",
+        ],
+        ["documents/document_notice_ack.ndjson"] =
+        [
+            "id", "versionId", "documentId", "patientId", "fieldNo", "kind", "observedId", "acknowledgedBy", "acknowledgedAt", "requestId",
+        ],
         ["care/setting_change.ndjson"] = ["id", "key", "revision", "oldValue", "value", "reason", "changedAt", "changedBy"],
         ["care/extraction_run.ndjson"] =
         [
@@ -193,7 +275,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         var manifest = ManifestOf(folder);
         Assert.Equal("zero.tenant-export", (string?)manifest["format"]);
-        Assert.Equal(32, (int?)manifest["formatVersion"]); // #557（台帳の登録の確かめと主担当の履歴）で版32、#609（患者の背景）で版31、#562 の検査漏れの列で版30。#535 のO欄への引用で版29。#547 の記録のひな形で版28。#541 の処方箋の発行・交付・始末・出さないの記録で版27。#949 の検査結果への対応で版26。#543 の会計連携の検査・栄養指導の明細で版25。#546 の問診で版24。#911 の処方の行の投与総量で版23。#538 の栄養指導の記録で版22。#545 の手での戻しと受付の設定で版21。#910 の医療機関の届け出た情報で版20。#539 の次回の目安で版19。#534 の検査結果の訂正・確認で版18。#470 の病名の取消で版17。#733 の検査で版16。#548 の追記で版15。#530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
+        Assert.Equal(34, (int?)manifest["formatVersion"]); // #550（文書と様式）で版34、#561（次回の目安による抽出の列）で版33、#557（台帳の登録の確かめと主担当の履歴）で版32、#609（患者の背景）で版31、#562 の検査漏れの列で版30。#535 のO欄への引用で版29。#547 の記録のひな形で版28。#541 の処方箋の発行・交付・始末・出さないの記録で版27。#949 の検査結果への対応で版26。#543 の会計連携の検査・栄養指導の明細で版25。#546 の問診で版24。#911 の処方の行の投与総量で版23。#538 の栄養指導の記録で版22。#545 の手での戻しと受付の設定で版21。#910 の医療機関の届け出た情報で版20。#539 の次回の目安で版19。#534 の検査結果の訂正・確認で版18。#470 の病名の取消で版17。#733 の検査で版16。#548 の追記で版15。#530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
         Assert.True(Guid.TryParse((string?)manifest["exportId"], out _));
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$", (string?)manifest["createdAt"] ?? "");
         Assert.Equal(s.Tenant.Id.ToString(), (string?)manifest["tenant"]!["id"]);
@@ -201,7 +283,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         Assert.Equal(s.Tenant.DisplayName, (string?)manifest["tenant"]!["displayName"]);
         Assert.NotNull(manifest["producer"]);
         var included = manifest["scope"]!["included"]!.AsArray().Select(x => (string?)x).Order().ToArray();
-        Assert.Equal(["access", "audit", "billing_link", "care", "orders", "patients", "reception", "records"], included); // 会計連携は #433 で、処方（orders）は #447 で、継続管理（care）は #560 で範囲に足した（14.6・15.6・17.6）
+        Assert.Equal(["access", "audit", "billing_link", "care", "documents", "orders", "patients", "reception", "records"], included); // 文書は #550 で足した（31節）。 会計連携は #433 で、処方（orders）は #447 で、継続管理（care）は #560 で範囲に足した（14.6・15.6・17.6）
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(x => (string?)x!["area"]).Order().ToArray();
         Assert.Equal(["auth_history", "settings"], excluded); // 検査の指示・セット・結果は #733 で範囲に入った（20.6）。病名（Orders の病名の表）は #554 で（16.6）、care は #560 で、保険の記録（#90）は #612 で範囲に入った（17.6・4.2）。検査の指示（#532）は後続のチケットで範囲に足すまで外に置く
         Assert.NotNull(manifest["externalReferences"]); // 範囲の外の参照がなくても、項目は空の配列で置く（3.2節・16.6）

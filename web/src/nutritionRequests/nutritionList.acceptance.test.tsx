@@ -66,7 +66,7 @@ describe('REQ-412-2・HZ-512 一覧を最初に見る（14.3）', () => {
     // 左の列が出そろうまで待つ（まだ描かれていないのを「出ない」と数えない）
     await within(nav()).findByRole('button', { name: '受付一覧' })
     await settle()
-    expect(within(nav()).queryByRole('button', { name: /栄養指導の/ })).toBeNull()
+    expect(within(nav()).queryByRole('button', { name: /栄養指導の(一覧|依頼)/ })).toBeNull()
     expect(listReads(calls)).toEqual([])
   })
 })

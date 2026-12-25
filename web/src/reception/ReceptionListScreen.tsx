@@ -5,6 +5,7 @@
 // 行ごとにボタンを並べず、選んだ行の患者を「選んだ行の操作の帯」に大きく出してから操作させる（隣の行を押す誤りを防ぐ。UI-2-6）。
 // 選んだ行は受付IDで持つ（行の位置で持たない。読み直しで並びが変わっても帯の患者は変わらない。5.3、HZ-010）。
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
+import { remainingRecordsText } from './remainingRecords'
 import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useHasPermission } from '../auth/permissions'
 import { guideMark, guideText, nextAppointmentText } from '../nextVisit/format'
@@ -45,6 +46,8 @@ const PERM = {
   billing: 'billing.operate.view',
   /** 予診を記録する（看護師。#531。医師は診察画面で読む） */
   preinterview: 'preinterview.record',
+  /** 問診（画面Q）を開く（読む権限。questionnaire-intake.md 17.2）。 */
+  questionnaire: 'questionnaire.import.view',
 } as const
 
 type Props = {
@@ -58,6 +61,8 @@ type Props = {
   onOpenBilling: (row: EncounterRow) => void
   /** ［予診を開く］（看護師。#531）：行の患者を開いてから、その受付の予診の面を開く。 */
   onOpenPreinterview?: (row: EncounterRow) => void
+  /** 問診（画面Q）を開く。 */
+  onOpenQuestionnaire?: (row: EncounterRow) => void
   /** ［次の予約を取る］（next-visit-guide.md 14.4）：行の患者を開いてから、この受付の目安から予約を作る段を開く。 */
   onBookNext?: (row: EncounterRow) => void
   /**
@@ -65,6 +70,8 @@ type Props = {
    * count は対応の件数（前の日を含む。'error' は読めなかった）、onReread は自動の読み直しのたびに件数だけを読み直す。
    */
   slips?: { readonly count: number | 'error' | null; readonly onReread: () => void; readonly onOpenAttention: () => void; readonly onOpen: (row: EncounterRow) => void } | null
+  /** 職員が［一覧を読み直す］を押した（自動の反映では呼ばない。左の列の処方の訂正の下書きの件数を読み直す。prescriptions-ui.md 14.9）。 */
+  onReread?: () => void
   /** 開いたときに選ぶ受付（予約一覧の［受付一覧で見る］。appointments.md 13.4）。 */
   initialSelect?: string | null
 }
@@ -89,7 +96,7 @@ const eligibilityMarkKinds: Record<EligibilitySummary, MarkKind> = {
 }
 
 /**
- * 状態の列の2段目の印（#775 の1、visual-design.md 5.4節・VD-5-10）。順は 要対応：記録はすべて取消 → 本日の検査あり → 資格確認 → 保険。
+ * 状態の列の2段目の印（#775 の1、visual-design.md 5.4節・VD-5-10）。順は 要対応：記録はすべて取消 → 処方の訂正中 → 処方はすべて取消 → 本日の検査あり → 資格確認 → 保険。
  * 注意の印を先頭に置き、折り返したときにも行の頭で読めるようにする。どの行にどの印を出すかの判定は、載せ替えの前のまま変えない：
  * 「要対応：記録はすべて取消」は状態によらず出し、ほかは取消の行には出さない。資格確認が読めていない行（eligibility が null）には
  * 資格確認の印を出さない（「確認済み」として扱わない。UI-6-10、HZ-146）。
@@ -104,6 +111,22 @@ function statusMarks(row: EncounterRow): ReactNode[] {
     )
   }
   if (row.status === 'cancelled') return marks
+  // 処方の訂正中（prescriptions-ui.md 14.11。HZ-141）：確定か破棄を医師に頼むまで、会計連携の送信と処方箋の印刷が止まるので注意の形
+  if (row.prescriptionCorrectionInProgress === true) {
+    marks.push(
+      <Mark key="rx-correction" kind="caution">
+        処方の訂正中
+      </Mark>,
+    )
+  }
+  // 処方はすべて取消（同じ節）：事実を示すだけで、この印だけではすることがないので枠だけにし、注意の件数に数えない
+  if (row.prescriptionsAllCancelled === true) {
+    marks.push(
+      <Mark key="rx-cancelled" kind="neutral">
+        処方はすべて取消
+      </Mark>,
+    )
+  }
   // 戻した受付の印（#545、reception-list-remaining.md 14.4。HZ-160）。「診察終了」以後で戻したことのある受付だけ注意の形
   if (row.lastManualRevert !== null) {
     marks.push(
@@ -192,13 +215,13 @@ function guideMarkOf(row: EncounterRow): { text: string; caution: boolean } | nu
 
 /**
  * 状態の列に注意の形の印がある受付か（14.5 の「状態の列の注意：N件」。PR #872 の申し送り1、HZ-146）。statusMarks の注意の形と同じ条件：
- * 要対応：記録はすべて取消（状態によらない）、資格確認：確認できなかった、状態を戻したことあり（注意の形のとき）、次回の目安があり予約がない（#539）、処方箋の対応（#996）。
+ * 要対応：記録はすべて取消（状態によらない）、資格確認：確認できなかった、状態を戻したことあり（注意の形のとき）、次回の目安があり予約がない（#539）、処方箋の対応（#996）、処方の訂正中（#1071）。
  */
 function hasStatusCaution(row: EncounterRow): boolean {
   if (row.recordsAllVoided) return true
   if (row.status === 'cancelled') return false
   if (row.eligibility !== null && eligibilityMarkKinds[row.eligibility] === 'caution') return true
-  if (guideMarkOf(row)?.caution === true || slipMarkOf(row) !== null) return true
+  if (guideMarkOf(row)?.caution === true || slipMarkOf(row) !== null || row.prescriptionCorrectionInProgress === true) return true
   return row.lastManualRevert === null && row.manualRevertCount >= 1 && afterExaminationStatuses.includes(row.status)
 }
 
@@ -248,10 +271,11 @@ function focusUntouchedSince(atOpen: Element | null): boolean {
 /** 帯の操作のボタン。並びは職種によらず固定（5.3、P-11）。見えるものの先頭が、その職種の Enter の既定の操作になる。 */
 type BandAction = { label: string; run: () => void; isDefault: boolean }
 
-export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpenBilling, onOpenPreinterview, onBookNext, slips = null, initialSelect = null }: Props) {
+export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpenBilling, onOpenPreinterview, onOpenQuestionnaire, onBookNext, slips = null, onReread, initialSelect = null }: Props) {
   const canManage = useHasPermission(PERM.manage)
   const canExam = useHasPermission(PERM.exam)
   const canBilling = useHasPermission(PERM.billing)
+  const canQuestionnaire = useHasPermission(PERM.questionnaire) && onOpenQuestionnaire !== undefined
   const canPreinterview = useHasPermission(PERM.preinterview) && onOpenPreinterview !== undefined
   const canOpen = useHasPermission(PERM.read)
   /** 状態の履歴を読める（7.3 の口の権限。表示の補助で、許可はサーバー）。 */
@@ -486,13 +510,15 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
     else onOpenPatient(row)
   }
 
-  /** 選んだ行の帯のボタン（取消の行には出さない）。並びは固定：診察画面 → 予診 → 会計連携 → 患者 → 保険と資格確認 → 処方箋 → 次の予約。先頭が defaultAction と同じ操作になる。 */
+  /** 選んだ行の帯のボタン（取消の行には［問診を開く］だけを出す）。並びは固定：診察画面 → 予診 → 会計連携 → 問診 → 患者 → 保険と資格確認 → 処方箋 → 次の予約。先頭が defaultAction と同じ操作になる。 */
   const bandActions = (row: EncounterRow): BandAction[] => {
-    if (row.status === 'cancelled') return []
+    // 取り消した受付は、問診だけを開ける（別の患者の問診票が残っていたら、画像の取り除きと結び付けの取消ができる。questionnaire-intake.md 17.11）
+    if (row.status === 'cancelled') return canOpen && canQuestionnaire ? [{ label: '問診を開く', run: () => onOpenQuestionnaire?.(row), isDefault: false }] : []
     const opens: { label: string; run: () => void; show: boolean }[] = [
       { label: '診察画面を開く', run: () => onOpenExam(row), show: canOpen && canExam },
       { label: '予診を開く', run: () => onOpenPreinterview?.(row), show: canOpen && canPreinterview },
       { label: '会計連携を開く', run: () => onOpenBilling(row), show: canOpen && canBilling },
+      { label: '問診を開く', run: () => onOpenQuestionnaire?.(row), show: canOpen && canQuestionnaire },
       { label: '患者を開く', run: () => onOpenPatient(row), show: canOpen },
     ]
     const shown = opens.filter((a) => a.show).map((a, i) => ({ label: a.label, run: a.run, isDefault: i === 0 }))
@@ -632,7 +658,9 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
             <Button
               aria-disabled={busy || undefined}
               onClick={() => {
-                if (!busy) reload()
+                if (busy) return
+                reload()
+                onReread?.()
               }}
             >
               一覧を読み直す
@@ -820,6 +848,10 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
                     </>
                   )}
                 </p>
+                {/* 処方の訂正中（prescriptions-ui.md 14.11）：止まっているものと、頼む相手。帯は下に留まるので、文が増えても下のボタンの位置は変わらない */}
+                {selected !== null && selected.status !== 'cancelled' && selected.prescriptionCorrectionInProgress === true && (
+                  <p className={styles.bandCorrection}>処方の訂正が確定していません。会計連携の送信と処方箋の印刷は止まっています。医師に、訂正の確定か破棄を頼んでください。</p>
+                )}
               </div>
               {/* ［状態を戻す］は帯の右上（14.6）。ボタンの並びに混ぜると、1366 の幅で並びが2段に折れ、［受付を取り消す］が開くボタンの場所に来る（PR #1082 の M3）。
                   識別の文は残りの幅で折り返すので、長い氏名でもボタンと重ならない。窓を開くだけなので、ふつうの形 */}
@@ -839,7 +871,7 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
             </div>
             <div className={styles.bandActions}>
               <div className={styles.bandOpens}>
-                {selected !== null && selected.status === 'cancelled' && <p className={styles.bandNote}>取り消した受付です。この行に操作はありません。</p>}
+                {selected !== null && selected.status === 'cancelled' && <p className={styles.bandNote}>{actions.length === 0 ? '取り消した受付です。この行に操作はありません。' : '取り消した受付です。問診だけを開けます。'}</p>}
                 {actions.map((a) => (
                   <Button key={a.label} variant={a.isDefault ? 'primary' : 'normal'} disabled={busy} onClick={a.run}>
                     {a.label}
@@ -974,10 +1006,12 @@ function CancelDialog({ row, onClose, onDone }: CancelProps) {
       }
       const p = r.problem
       if (p.status === 409 && p.type === 'encounter-has-records') {
+        const remaining = remainingRecordsText(p.body.remainingRecordKinds)
         // 16.9：「下書きなら破棄」だけを示さない（記録をすべて取消した受付で残るのが確定した処方なら、医師に破棄する下書きはない）。
-        const lead = row.recordsAllVoided ? 'この受付の医師の記録はすべて取消されていますが、処方が残っている可能性があります。' : ''
+        const withQuestionnaire = Array.isArray(p.body.remainingRecordKinds) && p.body.remainingRecordKinds.includes('questionnaire')
+        const lead = row.recordsAllVoided && !withQuestionnaire ? 'この受付の医師の記録はすべて取消されていますが、処方が残っている可能性があります。' : ''
         setFinal({
-          text: `${lead}この受付には、記録か処方（確定したもの・下書き）が残っているため、取り消せません。記録をすべて取消しても、処方は取消されません。どれが残っているかを、診察した医師に確かめてもらってください（下書きなら、書いた医師が破棄すると取り消せます）。`,
+          text: remaining !== null ? `${lead}${remaining}` : `${lead}この受付には、記録か処方（確定したもの・下書き）が残っているため、取り消せません。記録をすべて取消しても、処方は取消されません。どれが残っているかを、診察した医師に確かめてもらってください（下書きなら、書いた医師が破棄すると取り消せます）。`,
           reloadList: true,
         })
       } else if (p.status === 409 && p.type === 'encounter-billing-submitted') {

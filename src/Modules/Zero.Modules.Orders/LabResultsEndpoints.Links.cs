@@ -103,6 +103,63 @@ internal static partial class LabResultsEndpoints
 
     // ---- 並べ（7.4） ----
 
+    /// <summary>
+    /// 報告を患者に結び付けるときに知らせる、別の報告の取り消した結び付け（同じ検体と見なせるもの。取消の新しい順。6.2.1）。
+    /// 並べ（7.4）と、手の結び付けの照らし（6.3 の6）が同じものを読む。
+    /// </summary>
+    private static async Task<List<(PatientUndoneLinkRow Undone, LabResultMatching.SameSpecimenGrounds Same)>> SameSpecimenUnlinksAsync(
+        LabResultStore store, LabReportRow report, PatientId patient, CancellationToken ct)
+    {
+        var result = new List<(PatientUndoneLinkRow, LabResultMatching.SameSpecimenGrounds)>();
+        foreach (var undone in await store.UndoneLinksOfPatientsAsync([patient.Value], ct))
+        {
+            if (LabResultMatching.SameSpecimen(report.Id, patient.Value, report.OrderRefText, report.CollectedOn, undone.Link) is { } same)
+            {
+                result.Add((undone, same));
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>取り消した結び付けの1件（7.4 の sameSpecimenUnlinks[]・7.7 の previousUnlinks[]）。その報告の氏名・値と、別の患者に結び付いているかは返さない。</summary>
+    private static Dictionary<string, object?> UndoneLinkJson(PatientUndoneLinkRow undone, LabResultMatching.SameSpecimenGrounds same, Func<Guid, object> names, Guid me) =>
+        new(StringComparer.Ordinal)
+        {
+            ["linkId"] = undone.Link.LinkId,
+            ["sourceName"] = undone.SourceName,
+            ["accessionNo"] = undone.AccessionNo,
+            ["collectedOn"] = Iso(undone.Link.CollectedOn),
+            ["sameCollectedOn"] = same.CollectedOn,
+            ["sameOrder"] = same.Order,
+            ["unlinkedAt"] = undone.UnlinkedAt,
+            ["unlinkedBy"] = names(undone.UnlinkedBy),
+            ["byMe"] = undone.UnlinkedBy == me,
+            ["reason"] = undone.Reason,
+            ["nowLinkedToThisPatient"] = undone.NowLinkedToThisPatient,
+        };
+
+    /// <summary>
+    /// 取り消した（取り消すとした）結び付けの後に同じ患者に残る報告の1件（7.7 の sameSpecimenLinks[] と、取消の知らせの remaining[] に共通の項目。6.4.1）。
+    /// 値・項目の名前・ファイルに書かれた氏名は返さない（医事職員も読むため）。
+    /// </summary>
+    private static Dictionary<string, object?> RemainingJson(RemainingReport remaining) => new(StringComparer.Ordinal)
+    {
+        ["reportId"] = remaining.Row.Link.ReportId,
+        ["linkNo"] = remaining.Row.LinkNo,
+        ["sourceName"] = remaining.Row.SourceName,
+        ["accessionNo"] = remaining.Row.AccessionNo,
+        ["collectedOn"] = Iso(remaining.Row.Link.CollectedOn),
+        ["sameCollectedOn"] = remaining.Same.CollectedOn,
+        ["sameOrder"] = remaining.Same.Order,
+        ["method"] = remaining.Row.Method,
+        ["linkedAt"] = remaining.Row.LinkedAt,
+        ["reviewState"] = remaining.Row.ReviewState,
+    };
+
+    /// <summary>自動の結び付けは照合の規則が患者を選んだので、取り込んだ職員が読んでも「自分の操作」にしない（7節「7.7 の結び付けの形」）。</summary>
+    private static bool LinkedByMe(string method, Guid linkedBy, Guid me) => method == "manual" && linkedBy == me;
+
     private static async Task<IResult> PreviewAsync(
         Guid reportId, string? patientId, string? accessReason, HttpContext context, LabResultStore store, IPatientIdentityMatching patients, IPatientDirectory patientDirectory,
         IStaffDirectory staffDirectory, IPatientAccessAudit access, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
@@ -147,7 +204,9 @@ internal static partial class LabResultsEndpoints
             ?? throw new InvalidOperationException("並べる患者の表示が見つかりません。");
         var differences = LabResultMatching.Differences(report, identity, null);
         var orders = await store.LinkableOrdersAsync(patient.Value, ct);
-        var names = await StaffRefsAsync(staffDirectory, orders.Select(o => o.Author), ct);
+        var sameSpecimen = await SameSpecimenUnlinksAsync(store, report, patient, ct);
+        var names = await StaffRefsAsync(staffDirectory, orders.Select(o => o.Author).Concat(sameSpecimen.Select(s => s.Undone.UnlinkedBy)), ct);
+        var me = store.CurrentStaff.Value;
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(new
         {
@@ -192,6 +251,8 @@ internal static partial class LabResultsEndpoints
                     identityDiffers = withOrder.Any,
                 };
             }).ToList(),
+            // 同じ検体と見なせる、別の報告の取消（6.2.1）。
+            sameSpecimenUnlinks = sameSpecimen.Select(s => UndoneLinkJson(s.Undone, s.Same, names, me)).ToList(),
         });
     }
 
@@ -214,7 +275,8 @@ internal static partial class LabResultsEndpoints
             return NotFoundResults.NotFound();
         }
 
-        var input = RequestBody.Read(body, "requestId", "patientId", "expectedDemographicsVersionId", "labOrderId", "reviewerStaffId", "expectedLinkNo", "reason");
+        var input = RequestBody.Read(body, "requestId", "patientId", "expectedDemographicsVersionId", "labOrderId", "reviewerStaffId", "expectedLinkNo", "reason",
+            "sameSpecimenUnlinkIds");
         var requestId = ReadGuid(input, "requestId", "要求の識別子が正しくありません");
         var patientText = input.String("patientId", "患者の指定が正しくありません");
         if (!PatientId.TryParse(patientText, out var patient))
@@ -253,6 +315,8 @@ internal static partial class LabResultsEndpoints
             input.Errors["expectedLinkNo"] = ["結び付けの番号の指定が正しくありません"];
         }
 
+        // 画面が窓に出した、別の報告の取消（7.4 の sameSpecimenUnlinks の linkId）。省略・null は「何も出していない」。
+        var shownUnlinks = ReadGuidSet(input, "sameSpecimenUnlinkIds", "知らせた取消の指定が正しくありません");
         var reason = ReadReason(input, "理由を500文字以内で入れてください");
         if (input.ErrorResult() is { } invalid)
         {
@@ -361,7 +425,22 @@ internal static partial class LabResultsEndpoints
             reviewerStaff = chosenReviewer;
         }
 
-        // 6. 違いの判定（サーバーで決める。並べの印と同じ規則）。違えば理由が要る。
+        // 6. 知らせた取消の照らし（6.2.1）：同じ検体と見なせる別の報告の取消を、報告のロックの下で求め直し、画面が知らせたものと違えば、理由があっても止める
+        //    （書いてある理由は、取消を知らずに書いたもの）。中身・ID・件数は返さない。
+        var unlinksNow = (await SameSpecimenUnlinksAsync(store, report, patient, ct)).Select(s => s.Undone.Link.LinkId).ToHashSet();
+        if (!unlinksNow.SetEquals(shownUnlinks))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return Conflict("same-specimen-unlinks-changed", "同じ検体かもしれない別の報告の取消が、並べたときと違います。並べ直してください");
+        }
+
+        if (unlinksNow.Count > 0 && reason is null)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return BadRequest("link-reason-required", "同じ検体かもしれない別の報告で、この患者との結び付けが取り消されています。確かめた理由を入れてください");
+        }
+
+        //    違いの判定（サーバーで決める。並べの印と同じ規則）。違えば理由が要る。
         var differences = LabResultMatching.Differences(report, identity, chosenOrder);
         if (differences.Any && reason is null)
         {
@@ -559,9 +638,42 @@ internal static partial class LabResultsEndpoints
         var revisionOf = revisions.Where(r => r.CorrectionId is not null).ToDictionary(r => r.CorrectionId!.Value, r => r.RevisionNo);
         var current = versions.GroupBy(v => v.ItemCode, StringComparer.Ordinal).Select(g => g.MaxBy(v => v.VersionNumber)!).ToList();
         var versionById = versions.ToDictionary(v => v.Id);
+
+        // 同じ検体かもしれない別の報告（6.4.1。#1145）。出すのは、上で閲覧の記録を積んだ患者の結び付けだけ。
+        // (1) 取り消した（取り消すとした）後に同じ患者に残る報告。取り消した後、この報告が同じ患者に結び付け直されていれば、生きている結び付けの側にだけ出す。
+        // (2) 生きている結び付けの側の、前の取消：別の報告のものと、同じ報告を同じ患者に結び付け直したもの。
+        // どちらも職員の書いた理由・受付番号を含むので、照合を受け持つ職員（取り込みの閲覧）にだけ返す。ほかの職員（管理栄養士）には、真偽の印だけ。
+        LabResultMatching.LinkFacts FactsOf(LabResultLinkRow l) => new(l.Id, l.ReportId, l.PatientId, l.LabOrderId, report.CollectedOn, report.OrderRefText);
+        var remainingOf = new Dictionary<Guid, List<RemainingReport>>();
+        var previousOf = new List<(PatientUndoneLinkRow Undone, LabResultMatching.SameSpecimenGrounds Same, bool SameReport)>();
+        if (canSeeMatching)
+        {
+            var liveLinks = (await store.LiveLinksOfPatientsAsync(links.Select(l => l.PatientId).Distinct().ToList(), ct)).ToLookup(x => x.Link.PatientId);
+            foreach (var l in links)
+            {
+                remainingOf[l.Id] = l.Id != live?.Id && l.PatientId == live?.PatientId ? [] : LabResultStore.RemainingAfter(FactsOf(l), liveLinks[l.PatientId]);
+            }
+
+            if (live is not null)
+            {
+                foreach (var undone in await store.UndoneLinksOfPatientsAsync([live.PatientId], ct))
+                {
+                    if (undone.Link.ReportId == report.Id)
+                    {
+                        previousOf.Add((undone, new LabResultMatching.SameSpecimenGrounds(true, true), true)); // 同じ報告そのもの（画面は何が同じかを書かない）
+                    }
+                    else if (LabResultMatching.SameSpecimen(FactsOf(live), undone.Link) is { } same)
+                    {
+                        previousOf.Add((undone, same, false));
+                    }
+                }
+            }
+        }
+
         var names = await StaffRefsAsync(staffDirectory,
             links.SelectMany(l => new[] { l.LinkedBy, l.ReviewerStaffId }).Concat(unlinks.Values.Select(u => u.UnlinkedBy)).Concat(reviews.Select(w => w.ReviewedBy))
-                .Concat(linkedOrders.Values.Select(o => o.Author)), ct);
+                .Concat(linkedOrders.Values.Select(o => o.Author)).Concat(remainingOf.Values.SelectMany(r => r).Select(r => r.Row.LinkedBy))
+                .Concat(previousOf.Select(p => p.Undone.UnlinkedBy)), ct);
         await unitOfWork.CommitAsync(ct); // 閲覧の記録を書き終えてから返す（ADR-0012）
         var me = store.CurrentStaff.Value;
         object ValueJson(LabResultVersionRow v) => new
@@ -606,6 +718,53 @@ internal static partial class LabResultsEndpoints
             return review;
         }
 
+        Dictionary<string, object?> LinkJson(LabResultLinkRow l)
+        {
+            var link = new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                ["linkNo"] = l.LinkNo,
+                ["patientId"] = l.PatientId,
+                ["patient"] = LinkPatientJson(banners, l.PatientId),
+                ["labOrderId"] = l.LabOrderId,
+                ["order"] = l.LabOrderId is { } linkedOrder ? LinkOrderJson(linkedOrders, linkedOrder, names) : null,
+                ["method"] = l.Method,
+                ["identityDiffer"] = l.IdentityDiffer,
+                ["differingFields"] = linkDiffering.GetValueOrDefault(l.Id) ?? [],
+                ["reason"] = l.Reason,
+                ["reviewer"] = names(l.ReviewerStaffId),
+                ["linkedBy"] = names(l.LinkedBy),
+                ["linkedAt"] = l.LinkedAt,
+                ["byMe"] = LinkedByMe(l.Method, l.LinkedBy, me),
+                ["unlink"] = unlinks.TryGetValue(l.Id, out var u)
+                    ? new { reason = u.Reason, unlinkedBy = names(u.UnlinkedBy), unlinkedAt = u.UnlinkedAt, byMe = u.UnlinkedBy == me }
+                    : null,
+                ["reviews"] = reviews.Where(w => w.LinkId == l.Id).Select(ReviewJson).ToList(),
+            };
+            if (l.Id == live?.Id)
+            {
+                link["sameSpecimenUnlinked"] = summary?.SameSpecimenUnlinked ?? false;
+            }
+
+            // 管理栄養士の応答には、項目ごと入れない（6.4.1 の API の1・2）。
+            if (canSeeMatching)
+            {
+                link["sameSpecimenLinks"] = remainingOf[l.Id].Select(x => With(RemainingJson(x), new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["linkedBy"] = names(x.Row.LinkedBy),
+                    ["byMe"] = LinkedByMe(x.Row.Method, x.Row.LinkedBy, me),
+                })).ToList();
+                if (l.Id == live?.Id)
+                {
+                    link["previousUnlinks"] = previousOf.Select(p => With(UndoneLinkJson(p.Undone, p.Same, names, me), new Dictionary<string, object?>(StringComparer.Ordinal)
+                    {
+                        ["sameReport"] = p.SameReport,
+                    })).ToList();
+                }
+            }
+
+            return link;
+        }
+
         var body = new Dictionary<string, object?>(StringComparer.Ordinal)
         {
             ["patientId"] = live?.PatientId,
@@ -623,27 +782,7 @@ internal static partial class LabResultsEndpoints
             ["orderedTests"] = orderedTests,
             ["revisions"] = revisions.Select(r => new { revisionNo = r.RevisionNo, reportedOn = Iso(r.ReportedOn), importedAt = r.ImportedAt }).ToList(),
             ["valuesWithheld"] = !canReadValues,
-            ["links"] = links.Select(l => new
-            {
-                linkNo = l.LinkNo,
-                patientId = l.PatientId,
-                patient = LinkPatientJson(banners, l.PatientId),
-                labOrderId = l.LabOrderId,
-                order = l.LabOrderId is { } linkedOrder ? LinkOrderJson(linkedOrders, linkedOrder, names) : null,
-                method = l.Method,
-                identityDiffer = l.IdentityDiffer,
-                differingFields = linkDiffering.GetValueOrDefault(l.Id) ?? [],
-                reason = l.Reason,
-                reviewer = names(l.ReviewerStaffId),
-                linkedBy = names(l.LinkedBy),
-                linkedAt = l.LinkedAt,
-                // 自動の結び付けは照合の規則が患者を選んだので、取り込んだ職員が読んでも「自分の操作」にしない（7節「7.7 の結び付けの形」）。
-                byMe = l.Method == "manual" && l.LinkedBy == me,
-                unlink = unlinks.TryGetValue(l.Id, out var u)
-                    ? new { reason = u.Reason, unlinkedBy = names(u.UnlinkedBy), unlinkedAt = u.UnlinkedAt, byMe = u.UnlinkedBy == me }
-                    : null,
-                reviews = reviews.Where(w => w.LinkId == l.Id).Select(ReviewJson).ToList(),
-            }).ToList(),
+            ["links"] = links.Select(LinkJson).ToList(),
         };
         // 欄を1つずつ消さず、並べごと入れない（後から並べに足した欄も漏れないように。13.13 の A5）。
         if (canReadValues)

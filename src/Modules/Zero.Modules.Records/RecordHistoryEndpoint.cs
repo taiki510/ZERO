@@ -47,7 +47,7 @@ internal static partial class RecordsEndpoints
     private static async Task<IResult> HistoryAsync(
         PatientId patientId, string? accessReason, string? profession, string? recordType, string? from, string? to, string? includeVoided,
         RecordStore store, QuotationStore quotations, IPatientDirectory patients, IPatientVisitInfo visit, IStaffDirectory staffDirectory, IPatientAccessAudit access,
-        IUnitOfWork unitOfWork, [FromServices] IEnumerable<IPatientTimelineSource> sources, CancellationToken ct)
+        IUnitOfWork unitOfWork, [FromServices] IEnumerable<IPatientTimelineSource> sources, NutritionRecordStore nutrition, INutritionRequestLinks links, CancellationToken ct)
     {
         var now = await store.NowAsync(ct);
         if (!await patients.ExistsAsync(patientId, ct))
@@ -147,6 +147,11 @@ internal static partial class RecordsEndpoints
                 .Concat(voidings.Select(x => x.VoidedBy)).Concat(records.Where(r => r.NutritionRequestedBy is not null).Select(r => r.NutritionRequestedBy!.Value)),
             ct);
 
+        // 栄養指導の記録（nutrition-records.md 7.4、#1126 の A6）：依頼の確定の日時と、読んだ職員が依頼した医師の記録の読みの状態を、それぞれ1回で読む。
+        var requestDates = await NutritionRequestDatesAsync(links, records, ct);
+        var mineToRead = records.Where(r => r.NutritionRequestedBy == staff).Select(r => r.Id).ToList();
+        var readStates = mineToRead.Count == 0 ? new Dictionary<RecordId, NutritionRecordReadState>() : await nutrition.ReadStatesAsync(mineToRead, staff, ct);
+
         // 引用は件数と、今の値と確かめられないものがあるかだけ（値は返さない。record-quotations.md 6.5）。自分の下書きと、各記録の最新の確定した版。
         var quoted = await quotations.ViewAsync(
             patientId, versions.GroupBy(v => v.RecordId).Select(g => g.MaxBy(v => v.VersionNumber)!.Id).ToList(), drafts.Where(d => d.Author == staff).ToList(), ct);
@@ -241,7 +246,7 @@ internal static partial class RecordsEndpoints
             if (versions.Where(v => v.RecordId == record.Id).MaxBy(v => v.VersionNumber) is { } v && InPeriod(v.ClinicalAt))
             {
                 // 各記録の最新の確定した版だけ。versionNumber が2以上なら画面が「訂正あり（第N版）」を出し、古い版は版の一覧から開く（REQ-302 の3、#422）。
-                rows.Add((v.ClinicalAt, record.Id.Value, WithNutritionFields(record, v.GuidanceMinutes, v.GuidanceForm, names, new
+                rows.Add((v.ClinicalAt, record.Id.Value, WithNutritionReadState(WithNutritionFields(record, v.GuidanceMinutes, v.GuidanceForm, requestDates, names, new
                 {
                     patientId = record.PatientId.Value,
                     recordId = record.Id.Value,
@@ -265,7 +270,7 @@ internal static partial class RecordsEndpoints
                     rewriteOf,
                     addenda = addendaRows,
                     voidedAddendumCount,
-                })));
+                }), readStates.TryGetValue(record.Id, out var readState) ? readState : null)));
             }
 
             foreach (var d in drafts.Where(d => d.RecordId == record.Id))
@@ -277,7 +282,7 @@ internal static partial class RecordsEndpoints
                         continue;
                     }
 
-                    rows.Add((d.ClinicalAt, record.Id.Value, WithNutritionFields(record, d.GuidanceMinutes, d.GuidanceForm, names, new
+                    rows.Add((d.ClinicalAt, record.Id.Value, WithNutritionReadState(WithNutritionFields(record, d.GuidanceMinutes, d.GuidanceForm, requestDates, names, new
                     {
                         patientId = record.PatientId.Value,
                         recordId = record.Id.Value,
@@ -301,7 +306,7 @@ internal static partial class RecordsEndpoints
                         rewriteOf,
                         addenda = new List<object>(),
                         voidedAddendumCount = 0,
-                    })));
+                    }), null)));
                 }
                 else
                 {
