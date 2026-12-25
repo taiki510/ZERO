@@ -77,7 +77,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   const [showsVoided, setShowsVoided] = useState(false)
   /** ［下書きを保存する］を押した回数（［入れる前に戻す］を消す合図。15.5）。 */
   const [saves, setSaves] = useState(0)
-  const [focus, setFocus] = useState<{ readonly what: string; readonly n: number; readonly onlyLost: boolean }>({ what: 'heading', n: 0, onlyLost: false })
+  const [focus, setFocus] = useState<{ readonly what: string; readonly n: number; readonly from: Element | null | 'anywhere' }>({ what: 'heading', n: 0, from: 'anywhere' })
   const editor = useDraftEditor(patientId, accessReason, win !== null)
   const alive = useRef(true)
   const linkRound = useRef(0)
@@ -94,9 +94,12 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   const shown = records !== null && records.encounterId === encounterId ? records : null
   const now = shown?.serverNow ?? link?.serverNow ?? openedAt
 
-  const focusOn = useCallback((what: string) => setFocus((f) => ({ what, n: f.n + 1, onlyLost: false })), [])
-  /** 待つ間に押したボタンが消えたときだけ移す（別の欄へ移って書き始めた職員のフォーカスは奪わない）。 */
-  const focusIfLost = useCallback((what: string) => setFocus((f) => ({ what, n: f.n + 1, onlyLost: true })), [])
+  const focusOn = useCallback((what: string) => setFocus((f) => ({ what, n: f.n + 1, from: 'anywhere' })), [])
+  /**
+   * 応答を待った後に移すとき：フォーカスが、押した所（from。消えるボタンなら渡さない）か body に残っているときだけ移す。
+   * 待つ間に別の欄・タブへ移った職員のフォーカスは奪わない（続けて打った文字が欄に入らなくなる）。
+   */
+  const focusIfStill = useCallback((what: string, from: Element | null = null) => setFocus((f) => ({ what, n: f.n + 1, from })), [])
   const say = useCallback(
     (kind: NoticeKind, text: string, open?: Message['open']) => {
       setMessage({ kind, text, open })
@@ -106,7 +109,10 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   )
   // 操作の後のフォーカス（押したボタンは消える。UI-7-6）。印を付けた要素が出た描画で移す。
   useEffect(() => {
-    if (focus.onlyLost && document.activeElement !== null && document.activeElement !== document.body) return
+    // 窓が開いている間は、後ろの画面へ移さない（Esc も Tab も窓に届かなくなる）。閉じたときの行き先は窓が決める
+    if (document.querySelector('[role="dialog"]') !== null) return
+    const active = document.activeElement
+    if (focus.from !== 'anywhere' && active !== null && active !== document.body && active !== focus.from) return
     const target = screenRef.current?.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focus.what)}"]`) ?? screenRef.current?.querySelector<HTMLElement>('[data-focus="heading"]')
     target?.focus()
     if (focus.what.startsWith('card:')) target?.scrollIntoView?.({ block: 'start' })
@@ -404,19 +410,20 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
     }
   }
 
-  /** 手で保存した後：保存できなかったら、その理由（欄の上の知らせか、誤りのある欄）へフォーカスを移す（15.11・15.12）。 */
-  const showWhyNotSaved = (saved: boolean) => {
+  /** 手で保存した後：保存できなかったら、その理由（欄の上の知らせか、誤りのある欄）へフォーカスを移す（15.11・15.12）。from は、押した後にフォーカスがあった所。 */
+  const showWhyNotSaved = (saved: boolean, from: Element | null) => {
     const e = peek()
     if (saved || !alive.current || e === null) return
-    if (e.ended !== null) focusOn('ended')
-    else if (e.conflict !== null) focusOn('conflict')
-    else if (e.timeError !== null) focusOn('time')
-    else if (e.minutesError !== null) focusOn('minutes')
+    if (e.ended !== null) focusIfStill('ended', from)
+    else if (e.conflict !== null) focusIfStill('conflict', from)
+    else if (e.timeError !== null) focusIfStill('time', from)
+    else if (e.minutesError !== null) focusIfStill('minutes', from)
   }
   const manualSave = async () => {
     setMessage(null)
     setSaves((n) => n + 1)
-    showWhyNotSaved(await saveDraftNow())
+    const pressed = document.activeElement
+    showWhyNotSaved(await saveDraftNow(), pressed)
   }
   // 衝突の知らせのボタンは、押すと知らせごと消える。どちらの内容にしても、続きを書く S の欄へ移す（15.12）
   const takeLatest = () => {
@@ -426,14 +433,17 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   const keepMine = async () => {
     const saving = editor.keepMine()
     focusOn('S')
-    showWhyNotSaved(await saving)
+    const written = peek()?.values
+    const saved = await saving
+    // S の欄に残っていても、待つ間に書き足していれば、書いている途中なので移さない
+    showWhyNotSaved(saved, peek()?.values === written ? (screenRef.current?.querySelector('[data-focus="S"]') ?? null) : null)
   }
   const rereadConflict = async () => {
     await editor.refresh()
     const e = peek()
     if (!alive.current || e === null) return
-    if (e.ended !== null) focusIfLost('ended')
-    else if (e.conflict?.latest != null) focusIfLost('conflict')
+    if (e.ended !== null) focusIfStill('ended')
+    else if (e.conflict?.latest != null) focusIfStill('conflict')
   }
 
   const askFinalize = () => {
@@ -444,11 +454,12 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   }
   const askDiscard = () =>
     once(async () => {
+      const pressed = document.activeElement
       await saveDraftNow() // 送っている途中の保存を終わらせ、版をそろえる。保存できなくても破棄は止めない
       const e = peek()
       if (!alive.current || e === null) return
       // 保存を送って、別の画面で確定・破棄されていたと分かった：破棄の窓を出さず、欄の知らせを読ませる
-      if (e.ended !== null) return focusOn('ended')
+      if (e.ended !== null) return focusIfStill('ended', pressed)
       setMessage(null)
       setWin({ kind: 'discard', editing: e })
     })
@@ -585,7 +596,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
   /** 読み直せたら［読み直す］は消える。 */
   const rereadThenFocus = async (read: () => Promise<unknown>) => {
     await read()
-    if (alive.current) focusIfLost('heading')
+    if (alive.current) focusIfStill('heading')
   }
 
   const draftPanel =
@@ -783,7 +794,7 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
               <span role="status" className={`${styles.sub} ${styles.saveState}`}>
                 {here.saving ? '保存しています…' : dirty ? '保存していない入力があります' : here.savedHere ? `保存しました（${formatTime(here.lastDraftedAt)}）` : `最後に保存 ${formatTime(here.lastDraftedAt)}`}
               </span>
-              <Button disabled={busy || here.ended !== null} onClick={() => void askDiscard()}>
+              <Button data-focus="discard" disabled={busy || here.ended !== null} onClick={() => void askDiscard()}>
                 {here.versionNumber > 1 ? '訂正をやめる（下書きを破棄）' : '下書きを破棄する'}
               </Button>
               <span className={styles.finalize}>
@@ -832,7 +843,11 @@ export function NutritionRecordScreen({ patient, entry, accessReason, myName, on
             encounter={encounter}
             request={windowRequest === null ? null : reads.of(windowRequest.nutritionRequestId)}
             now={now}
-            onCancel={() => setWin(null)}
+            onCancel={() => {
+              setWin(null)
+              // 保存の応答を待ってから開いた破棄の窓は、待つ間に押せなくなったボタンからフォーカスが body に落ちていて、窓だけでは戻せない
+              if (win.kind === 'discard') focusIfStill('discard')
+            }}
             onOutcome={(o) => void onOutcome(win, o)}
             onCheck={(o) => onCheck(win, o)}
             onFailure={onFailure}

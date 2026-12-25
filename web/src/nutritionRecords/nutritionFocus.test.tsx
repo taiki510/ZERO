@@ -195,3 +195,126 @@ describe('動作確認 M2：［下書きを保存する］を押して、もう�
     for (const name of ['この画面の入力を捨てて、先に保存した内容にする', 'この画面の入力で保存し直す']) expect(document.activeElement!.contains(button(name)), name).toBe(true)
   })
 })
+
+// PR #1160 のコードレビュー M7・R2：保存の応答を待つ間に、職員は窓を開いたり別の欄・タブへ移ったりできる。遅れて届いた断りが、そこからフォーカスを奪わない。
+describe('保存の応答を待つ間に別の操作をしたとき：断られても、窓の後ろや前の場所へフォーカスを移さない（15.12。UI-7-6）', () => {
+  /** 書いて保存を押し、応答を止めておく。refuse で、別のタブが先に保存していた断りを届ける。 */
+  async function savingSlowly(w: World, pressSave: () => Promise<void>) {
+    const slow = deferred()
+    w.on = (c) => (c.path.endsWith('/draft') ? slow.promise : undefined)
+    await pressSave()
+    await seen('保存しています…')
+    return { refuse: () => slow.resolve(problem(409, 'draft-revision-conflict', { currentRevision: 9, lastDraftedAt: '2026-12-12T02:01:00Z' })), answer: slow.resolve }
+  }
+  async function writeAndSave() {
+    const w = oneDraft()
+    serve(w)
+    await openByNav(p1)
+    type(field('S'), 'この画面の文')
+    otherTabSaves(w)
+    return savingSlowly(w, () => pressByKey('下書きを保存する'))
+  }
+  const conflictSeen = () => seen('この下書きは、あなたが別の画面で先に保存しています（11:01）')
+
+  it('M7 ［下書きを破棄する］を押した：破棄の窓の見出しにあり、Esc で窓が閉じて［下書きを破棄する］に戻る', async () => {
+    const { refuse } = await writeAndSave()
+    await pressByKey('下書きを破棄する')
+    expect(document.activeElement, '待つ間は押せなくなり、フォーカスが body に落ちる（ブラウザと同じ）').toBe(document.body)
+    await refuse()
+    const win = await screen.findByRole('dialog')
+    await conflictSeen()
+    await settle()
+    expect(document.activeElement).toBe(within(win).getAllByRole('heading')[0])
+    fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(document.activeElement).toBe(button('下書きを破棄する'))
+  })
+
+  it('M7 別の書きかけを開く前の保存が断られ、「保存できていません」の知らせが出た：開いている取消の窓の後ろへは移さない', async () => {
+    const w = world({ requests: [req('甲', p1)], records: [draftRecord('続き', { requestId: '甲' }), correctingRecord('直し中', { requestId: '甲' }), finalizedRecord('済', { requestId: '甲' })] })
+    serve(w)
+    await openByNav(p1)
+    await pressFocused(draftRows().find((r) => !r.text.includes('訂正'))!.button)
+    expect(field('S').value).toContain('【続き】')
+    type(field('S'), 'この画面の文')
+    const slow = deferred()
+    w.on = (c) => (c.path.endsWith('/draft') ? slow.promise : undefined)
+    fireEvent.click(tab(/^確定した記録/)!)
+    await waitFor(() => expect(writes(w, '/draft')).toHaveLength(1))
+    await pressByKey('書きかけの訂正を開く')
+    await pressByKey('取消にする')
+    const win = await screen.findByRole('dialog')
+    await slow.resolve(json({ status: 500 }, 500))
+    await waitFor(() => expect(main().querySelector('[data-focus="message"]')).not.toBeNull())
+    await settle()
+    expect(win.contains(document.activeElement)).toBe(true)
+  })
+
+  it.each([
+    ['S の欄', () => field('S')],
+    ['［確定した記録］のタブ', () => tab(/^確定した記録/)!],
+  ])('R2 ［下書きを保存する］の後に%sへ移った：断られても、そこにある', async (_name, to) => {
+    const w = world({ requests: [req('甲', p1)], records: [draftRecord('下書き', { requestId: '甲' }), finalizedRecord('済', { requestId: '甲' })] })
+    serve(w)
+    await openByNav(p1)
+    if (fieldOrNull('S') === null) await pressFocused(draftRows()[0]!.button)
+    type(field('S'), 'この画面の文')
+    const d = w.records[0]!.draft!
+    Object.assign(d, { subjective: '別のタブの文', revision: d.revision + 1, lastDraftedAt: '2026-12-12T02:01:00Z' })
+    const { refuse } = await savingSlowly(w, () => pressByKey('下書きを保存する'))
+    const there = to()
+    act(() => there.focus())
+    if (there.getAttribute('role') === 'tab') fireEvent.click(there)
+    await refuse()
+    await settle()
+    expect(document.activeElement).toBe(to())
+    if (there.getAttribute('role') === 'tab') fireEvent.click(tab(/^書きかけ/)!)
+    await conflictSeen()
+  })
+
+  it('R2 時刻の誤りで断られた：待つ間に移った O の欄にあり、続きの字が時刻の欄に入らない。誤りの文は時刻の欄に出る', async () => {
+    const w = oneDraft()
+    serve(w)
+    await openByNav(p1)
+    type(field('S'), 'この画面の文')
+    const { answer } = await savingSlowly(w, () => pressByKey('下書きを保存する'))
+    act(() => field('O').focus())
+    await answer(json({ title: 'x', status: 400, errors: { clinicalAt: ['今より後の日時は入れられません'] } }, 400))
+    await seen('今より後の時刻は入れられません。')
+    await settle()
+    expect(document.activeElement).toBe(field('O'))
+  })
+
+  it.each([
+    ['そのまま待つと、時刻の欄へ移る', false, 'time'],
+    ['待つ間に S の欄を書き足していれば、S の欄から動かさない', true, 'S'],
+  ])('R2 ［この画面の入力で保存し直す］が時刻の誤りで断られた：%s', async (_name, adds, to) => {
+    const w = oneDraft()
+    await intoConflict(w)
+    const { answer } = await savingSlowly(w, () => pressByKey('この画面の入力で保存し直す'))
+    expect(document.activeElement).toBe(field('S'))
+    if (adds) type(field('S'), 'この画面の文と続き')
+    await answer(json({ title: 'x', status: 400, errors: { clinicalAt: ['今より後の日時は入れられません'] } }, 400))
+    await seen('今より後の時刻は入れられません。')
+    await settle()
+    expect(focused()).toBe(to)
+  })
+
+  it.each([
+    ['そのまま待つと、その知らせへ移る', false, 'ended'],
+    ['待つ間に S の欄へ移っていれば、動かさない', true, 'S'],
+  ])('R2 ［下書きを破棄する］の前の保存で、もう保存できないと分かった（窓は出さない）：%s', async (_name, moves, to) => {
+    const w = oneDraft()
+    serve(w)
+    await openByNav(p1)
+    type(field('S'), 'この画面の文')
+    otherTabDiscards(w)
+    const { answer } = await savingSlowly(w, () => pressByKey('下書きを破棄する'))
+    if (moves) act(() => field('S').focus())
+    await answer(problem(409, 'draft-discarded'))
+    await seen('この下書きは、別の画面で確定または破棄されています。')
+    await settle()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(focused()).toBe(to)
+  })
+})
