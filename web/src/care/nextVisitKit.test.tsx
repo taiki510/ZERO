@@ -216,7 +216,8 @@ export function guideSection(): HTMLElement | null {
   const heading = screen.queryAllByRole('heading').find((h) => squeeze(h.textContent) === GUIDE_HEADING)
   return heading?.closest('section') ?? null
 }
-export const guideText = () => squeeze(guideSection()?.textContent).replace(GUIDE_HEADING, '')
+/** 節の文の全体（見出しと、共通の知らせの頭の「エラー：」「注意：」を除く）。 */
+export const guideText = () => squeeze(guideSection()?.textContent).replace(GUIDE_HEADING, '').replace(/^(エラー|注意)：/, '')
 /** 節の中の、見出しと値の組（出た順）。 */
 export const guideRows = (): [string, string][] => [...(guideSection()?.querySelectorAll('dt') ?? [])].map((dt) => [squeeze(dt.textContent), squeeze(dt.nextElementSibling?.textContent)])
 
