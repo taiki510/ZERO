@@ -469,6 +469,23 @@ describe('REQ-320：確定へ進む間は書けず、進めなければまた書
     await screen.findByRole('dialog', { name: '記録を確定する' })
   })
 
+  it('確定へ進む保存を待つ間に、間を空けて確定のボタンをもう一度押し、保存が失敗した：2回目の分で保存し直して窓を開くことはせず、失敗の知らせを残す', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    let answer: (r: Response) => void = () => undefined
+    server.save = () => new Promise<Response>((resolve) => (answer = resolve))
+    change(S(), '書き足した文')
+    await press('内容を確かめて確定する')
+    await press('内容を確かめて確定する')
+    server.save = () => json({ revision: 3, lastDraftedAt: at, clinicalAtOutsideServiceDate: false, quotations: [] })
+    await act(async () => answer(problem('internal-error', {}, 500)))
+    await settle()
+    expect(server.bodies(/\/draft$/)).toHaveLength(1)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(alerts()).toMatch(/保存できませんでした/)
+    expect([S().readOnly, S().value]).toEqual([false, '書き足した文'])
+  })
+
   it('確定へ進む保存を待つ間は、［O欄に引用］を押しても受け付けない（ボタンは押せない形で残る）。窓を閉じると押せる', async () => {
     const server = new Fake([draftRow()])
     server.withPulse = true
