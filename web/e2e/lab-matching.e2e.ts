@@ -395,7 +395,8 @@ const listItems = Array.from({ length: 20 }, (_, i): Json => ({
 }))
 const link = (over: Json = {}): Json => ({
   linkNo: 1, patientId: chosen.patientId, patient: chosen, labOrderId: null, order: null, method: 'manual', identityDiffer: true, differingFields: ['patientNumber', 'orderRef', 'birthDate', 'sex', 'kana', 'collectedOn'],
-  reason: '理'.repeat(500), reviewer: doctor, linkedBy: clerkRef, linkedAt: '2026-12-22T06:24:00Z', byMe: false, unlink: null, reviews: [{ reviewId: 'rv-713', reviewedBy: doctor, reviewedAt: '2026-12-22T07:10:00Z', byMe: false }], ...over,
+  reason: '理'.repeat(500), reviewer: doctor, linkedBy: clerkRef, linkedAt: '2026-12-22T06:24:00Z', byMe: false, unlink: null, reviews: [{ reviewId: 'rv-713', reviewedBy: doctor, reviewedAt: '2026-12-22T07:10:00Z', byMe: false }],
+  sameSpecimenLinks: [], ...((over.unlink ?? null) === null ? { previousUnlinks: [], sameSpecimenUnlinked: false } : {}), ...over, // 同じ検体かもしれない別の報告（#1145。7.7）。既定は、当たる報告がない場合
 })
 const detail = (links: Json[]): Json => ({
   patientId: links.length > 0 ? chosen.patientId : null, reportId: 'r713-1', accessionNo: accession, source: { sourceId: 's-713', code: 'KKC', name: '架空臨床検査センター 第二検査所' }, subject, collectedOn: '2026-12-21', reportedOn: '2026-12-22',

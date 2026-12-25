@@ -2506,6 +2506,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   canMatch={can(PERM.labImport)}
                   onBack={() => backToUnmatched(null)}
                   onLink={(reportId) => openLabMatching('labLink', reportId)}
+                  onOpenReport={(reportId) => openLabMatching('labReport', reportId)}
                   // 医師・看護師だけに出す（13.8）。ふつうの患者を開く口（開く理由・帯2の切り替えの知らせ）を通す
                   onOpenPatient={
                     can(PERM.history) && can(PERM.read) ? (p) => openFromList(p.patientId, `患者ID ${formatPatientNumber(p.patientNumber)}  ${p.name}  ${p.nameKana}  ${formatBirth(p.birthDate)}`, p.name) : null

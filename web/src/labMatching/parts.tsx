@@ -2,7 +2,9 @@
 import type { ReactNode, Ref } from 'react'
 import type { PatientId } from '../patients/api'
 import { Button, formatDate, formatDateTime, formatTime, Notice, PatientNumber } from '../ui'
-import { liveLink, unlinked, type FoundReport, type LinkedPatient, type ReportLink, type SameSpecimenUnlink } from './api'
+import { RemainingLine } from '../labResults/SameSpecimenNotices'
+import { sameGroundsText, type SameSpecimenUnlink } from '../labResults/sameSpecimen'
+import { liveLink, unlinked, type FoundReport, type LinkedPatient, type RemainingAtPatient, type RemainingLink, type ReportLink } from './api'
 import styles from './labMatching.module.css'
 import type { FreshRead } from './reader'
 import { actorText, staffText } from './text'
@@ -90,9 +92,6 @@ export function UnlinkedBefore({ links, patientId }: { links: readonly ReportLin
   )
 }
 
-/** 「この結果と採取日・検査の指示が同じ」。偽のほうを「違う」とは書かない。 */
-const sameText = (u: SameSpecimenUnlink) => `この結果と${[...(u.sameCollectedOn ? ['採取日'] : []), ...(u.sameOrder ? ['検査の指示'] : [])].join('・')}が同じ`
-
 /**
  * 選んだ患者と、窓 LC1 の患者：同じ検体かもしれない別の報告で、この患者との結び付けが前に取り消されていること（6.2.1・13.6・13.7。HZ-528）。
  * 結び付け直されていないときは何も足さない（別の患者に結び付いているかは応答にない。推測で書かない）。
@@ -105,11 +104,57 @@ export function SameSpecimenUnlinked({ undone }: { undone: readonly SameSpecimen
         <strong>同じ検体かもしれない別の報告で、この患者との結び付けが前に取り消されています。</strong>
         {undone.map((u) => (
           <span key={u.linkId} className={styles.breakAll}>
-            受付番号 {u.accessionNo}（{u.sourceName}、採取 {formatDate(u.collectedOn)}。{sameText(u)}）：{actorText(u.unlinkedBy, u.byMe)}が {formatDateTime(u.unlinkedAt)} に取り消しました。理由：{u.reason}
+            受付番号 {u.accessionNo}（{u.sourceName}、採取 {formatDate(u.collectedOn)}。{sameGroundsText(u)}）：{actorText(u.unlinkedBy, u.byMe)}が {formatDateTime(u.unlinkedAt)} に取り消しました。理由：{u.reason}
             {u.nowLinkedToThisPatient && <strong className={styles.block}>受付番号 {u.accessionNo} の報告は、その後、この患者に結び付け直されています。</strong>}
           </span>
         ))}
         <span>この患者の検体か分からないときは、結び付けずに検査会社に問い合わせてください。</span>
+      </span>
+    </Notice>
+  )
+}
+
+/** 残る報告の、結び付けた方法と医師の確認（13.9）。 */
+function remainingFacts(r: RemainingLink): string {
+  const method = r.method === 'auto' ? '自動で結び付き' : r.method === 'manual' ? `${actorText(r.linkedBy, r.byMe)}が手で結び付け` : `不明な方法（${r.method}）で結び付き`
+  const review = r.reviewState === 'reviewed' ? '医師が確認済み' : r.reviewState === 'pending-corrected' ? '訂正の後の値は、医師がまだ確認していない' : '医師はまだ確認していない'
+  return `${method}。${review}。`
+}
+
+/** 窓 LC2：この結び付けを取り消しても、同じ検体かもしれない別の報告が残ること（6.4.1・13.9。HZ-528）。全部を出す。 */
+export function RemainsAfterUnlink({ remaining }: { remaining: readonly RemainingLink[] }) {
+  if (remaining.length === 0) return null
+  return (
+    <Notice kind="warning">
+      <span className={styles.stack}>
+        <strong>この結び付けを取り消しても、同じ検体かもしれない別の報告は、この患者に結び付いたままです（{remaining.length}件）。</strong>
+        {remaining.map((r) => (
+          <RemainingLine key={r.reportId} r={r}>
+            {remainingFacts(r)}
+          </RemainingLine>
+        ))}
+        <span>採り直した正しい検体のこともあります。取り消した後に、その報告を開いて確かめてください。</span>
+      </span>
+    </Notice>
+  )
+}
+
+/** 取り消した後の LM3：前の患者に残っている、同じ検体かもしれない別の報告（6.4.1・13.9。HZ-528）。 */
+export function RemainsAtPatient({ group, onOpenReport }: { group: RemainingAtPatient; onOpenReport: (reportId: string) => void }) {
+  const { patient, reports } = group
+  return (
+    <Notice kind="warning">
+      <span className={styles.stack}>
+        <strong>
+          同じ検体かもしれない別の報告が、前の患者（患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}）に結び付いたままです（{reports.length}件）。
+        </strong>
+        {reports.map((r) => (
+          <span key={r.reportId} className={styles.stack}>
+            <RemainingLine r={r}>{remainingFacts(r)}</RemainingLine>
+            <Button onClick={() => onOpenReport(r.reportId)}>受付番号 {r.accessionNo} の報告を開く</Button>
+          </span>
+        ))}
+        <span>採り直した正しい検体のこともあります。この患者の検体でないと確かめられたら、その報告も取り消してください。分からないときは検査会社に問い合わせてください。</span>
       </span>
     </Notice>
   )

@@ -19,6 +19,7 @@ ci|scripts/host/test-agents.sh|別のプロセスの担当（scripts/agents.sh �
 both|.claude/hooks/test-guard-pm-actions.sh|取り込み前の検査とフック（偽の gh で）
 both|scripts/test-check-image-pins.sh|コンテナイメージの固定（検査そのものの試験と、ワークフローと compose.yaml の一致）
 both|scripts/test-ci-backend-tests.sh|バックエンドの試験を組に分けるスクリプトと ci.yml のつなぎ目（#947・#1054）
+both|scripts/test-ci-e2e-tests.sh|ブラウザの通し試験を組に分けるスクリプトと ci.yml のつなぎ目（#1179）
 ci|scripts/host/test-cloud-wake.sh|仮想マシンの起こし役（#691）
 both|scripts/test-heavy-slot.sh|重い試験の同時実行の上限（使い捨ての枠の置き場で。#638）
 both|scripts/test-dev-app.sh|作業コピーごとのアプリの起動（偽の docker と、重ね合わせた compose の構成）
@@ -33,6 +34,7 @@ both|scripts/host/test-cleanup-leftovers.sh|作業 VM の残りものの片付�
 both|scripts/test-ticket-metrics.sh|チケットごとの総量の記録（#276）
 both|scripts/test-pm-status.sh|PMの周の初めの状況確認
 both|scripts/cloud/test-gh-rest.sh|クラウドのセッションで使う gh の代わり（#675）
+both|scripts/test-album-merge.sh|組に分けて撮った撮影集を1つにまとめる手順（#1179）
 both|scripts/test-album-publish.sh|撮影集を置き場に置く手順（使い捨ての送り先で。#665）
 both|scripts/cloud/test-cloud-hooks.sh|クラウドの PM の周と担当のフック（#677）
 both|scripts/cloud/test-cloud-verify.sh|クラウドのセッションで verify を環境の理由で落とさない仕組み（#747）

@@ -255,11 +255,20 @@ jobs:
   # ブラウザの通し試験（#165、ADR-0019）。担当が手元で使うのと同じ道具（scripts/dev-app.sh の up と e2e）で、
   # アプリを架空データで起動し、ブラウザのコンテナ（deploy/compose.yaml の browser。イメージはダイジェストで固定）から開く。
   # ブラウザは外への出口のないネットワークにだけつながり、開けるのはこのジョブで起動したアプリだけ。sudo は使わない。
+  # 試験を3つの組に分け、別々のランナーで並べて流す（#1179。1つのジョブでは51分37秒かかり、下の上限50分を超えた）。
+  # 分け方と、全件が流れることの確かめは scripts/ci-e2e-tests.sh。組の番号がそこまで届くこと（この欄と「通し試験」の手順の形、
+  # マトリクスとスクリプトの組の数が同じこと）は scripts/test-ci-e2e-tests.sh が確かめるので、書き方を変えるときは合わせて直す。
+  # アプリと DB は組ごとに別なので、試験はほかのファイルの試験が残したデータに頼れない
   e2e:
-    name: 画面の通し試験（ブラウザ）
+    name: 画面の通し試験（ブラウザ ${{ matrix.part }}/3）
+    strategy:
+      # 1つの組が落ちても、ほかの組は最後まで流す（落ちた試験の全体を見せる）
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     runs-on: ubuntu-24.04
     # 日本時間 23:38 以後に始まった CASE-01 は、日付が変わるまで最長22分30秒待つ（web/e2e/support/caseClock.ts）。待ちを除いた
-    # ジョブの時間は上限50分（最後の手順が毎回確かめる。2026-12-24 の実測の最長は32分19秒）で、足して72分30秒なので80分にした（#1135）。
+    # ジョブの時間は上限50分（最後の手順が毎回、組ごとに確かめる）で、足して72分30秒なので80分にした（#1135）。
     # 足りることは caseClock.test.ts がこの値を読んで確かめる
     timeout-minutes: 80
     # バックエンドと画面が通ってから流す（今までどおり）。変更に関係がなく飛ばしたもの（skipped）は、通ったものと同じに扱う。
@@ -295,12 +304,13 @@ jobs:
         env:
           # 失敗したときの画面と記録の置き場（ジョブの一時フォルダ。リポジトリの外）
           ZERO_SCREENS_ROOT: ${{ runner.temp }}/zero-screens
-        run: scripts/dev-app.sh e2e
+          ZERO_E2E_PART: ${{ matrix.part }}
+        run: scripts/ci-e2e-tests.sh "$ZERO_E2E_PART"
       - name: 失敗したときの画面と記録を残す（架空データだけ）
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-results
+          name: e2e-results-${{ matrix.part }}
           path: ${{ runner.temp }}/zero-screens
           retention-days: 7
       - name: かかった時間が上限の内か確かめる（超えると、日付の変わり目の待ちが入る実行が打ち切られる。#1135）

@@ -741,7 +741,7 @@ function LabReportItem({ row, onOpen }: { row: HistoryLabReport; onOpen?: (repor
         {row.sourceName}　{items}
       </p>
       <p>
-        <ReportMarks urgent={row.hasUrgentFlag} outside={row.hasOutOfReference} blocked={row.blockedCorrection} />
+        <ReportMarks urgent={row.hasUrgentFlag} outside={row.hasOutOfReference} blocked={row.blockedCorrection} unlinkedElsewhere={row.sameSpecimenUnlinked} />
       </p>
       {onOpen !== undefined && (
         <p>

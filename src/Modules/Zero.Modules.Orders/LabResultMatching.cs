@@ -33,7 +33,7 @@ internal static class LabResultMatching
     /// </summary>
     /// <param name="undone">照合の材料に出てくる患者の、取り消した結び付け。新しい報告なので、どれも別の報告のもの。</param>
     public static AutoOutcome Auto(LabResultFileReport report, IReadOnlyDictionary<Guid, LabOrderMatchFacts> orders,
-        IReadOnlyDictionary<PatientNumber, PatientMatchIdentity> patients, IEnumerable<UndoneLink> undone)
+        IReadOnlyDictionary<PatientNumber, PatientMatchIdentity> patients, IEnumerable<LinkFacts> undone)
     {
         ArgumentNullException.ThrowIfNull(report);
         ArgumentNullException.ThrowIfNull(undone);
@@ -60,8 +60,11 @@ internal static class LabResultMatching
         return new(null, order, patient);
     }
 
-    /// <summary>取り消した結び付けと、その報告（6.2.1 の条件の材料。どれも後から変わらない値）。</summary>
-    public sealed record UndoneLink(Guid LinkId, Guid ReportId, Guid PatientId, Guid? LinkedOrderId, DateOnly CollectedOn, string? OrderRefText);
+    /// <summary>
+    /// 結び付けと、その報告（6.2.1 の条件の材料。どれも後から変わらない値）。取り消した結び付け、取り消すとしたら何が残るかを見る生きている結び付け、
+    /// 残っている側の結び付け（6.4.1）のどれも、この形で渡す。
+    /// </summary>
+    public sealed record LinkFacts(Guid LinkId, Guid ReportId, Guid PatientId, Guid? LinkedOrderId, DateOnly CollectedOn, string? OrderRefText);
 
     /// <summary>同じ検体と見なした根拠（採取日が同じ・指示が同じ。少なくとも一方は真）。</summary>
     public readonly record struct SameSpecimenGrounds(bool CollectedOn, bool Order);
@@ -73,7 +76,7 @@ internal static class LabResultMatching
     /// 職員が選んだ指示では変えない（患者を選んだ時点の知らせと、送ったときの判定を分けない）。
     /// </summary>
     /// <param name="reportId">結び付けようとしている報告。まだ ID のない新しい報告は null。</param>
-    public static SameSpecimenGrounds? SameSpecimen(Guid? reportId, Guid patientId, string? fileOrderRef, DateOnly collectedOn, UndoneLink undone)
+    public static SameSpecimenGrounds? SameSpecimen(Guid? reportId, Guid patientId, string? fileOrderRef, DateOnly collectedOn, LinkFacts undone)
     {
         ArgumentNullException.ThrowIfNull(undone);
         if (undone.ReportId == reportId || undone.PatientId != patientId)
@@ -85,6 +88,28 @@ internal static class LabResultMatching
             && (undone.LinkedOrderId == order.Value || (LabOrderId.TryParse(undone.OrderRefText, out var undoneOrder) && undoneOrder == order));
         var sameDay = undone.CollectedOn == collectedOn;
         return sameDay || sameOrder ? new SameSpecimenGrounds(sameDay, sameOrder) : null;
+    }
+
+    /// <summary>
+    /// 同じ患者に結び付いている（いた）別の報告の結び付け <paramref name="other"/> が、<paramref name="undone"/> を取り消した（取り消すとした）とき、
+    /// 同じ検体かもしれない報告として残るか（6.4.1）。条件は上の1か所。<paramref name="other"/> の側は、結び付けの指示でなくファイルの指示で比べる。
+    /// </summary>
+    public static SameSpecimenGrounds? SameSpecimen(LinkFacts other, LinkFacts undone)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return SameSpecimen(other.ReportId, other.PatientId, other.OrderRefText, other.CollectedOn, undone);
+    }
+
+    /// <summary>
+    /// 取消の知らせに関わる職員か（6.4.1 の「知らせの相手を広げる決まり」）：確認したか対応を指示した結び付け <paramref name="involved"/> の中に、取り消した結び付けそのものか、
+    /// 同じ患者への別の報告の、同じ検体と見なせる結び付けがある。既読の口（7.6）と、書き出しの取り込みの照らしが、どちらも取り消し済みの結び付けを含めて渡す
+    /// （口を通った既読が、必ず取り込めるように）。知らせを出す相手は、これより狭く、別の報告は生きている結び付けだけで決める。
+    /// </summary>
+    public static bool ConcernsUnlink(LinkFacts undone, IEnumerable<LinkFacts> involved)
+    {
+        ArgumentNullException.ThrowIfNull(undone);
+        ArgumentNullException.ThrowIfNull(involved);
+        return involved.Any(i => i.LinkId == undone.LinkId || SameSpecimen(i, undone) is not null);
     }
 
     /// <summary>

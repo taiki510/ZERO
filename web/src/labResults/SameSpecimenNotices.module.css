@@ -1,0 +1,52 @@
+/* 同じ検体かもしれない別の報告の取消の囲み（lab-results-import.md 13.8・13.9、lab-results-review.md 13.4）。見た目の値は tokens.css の変数だけを使う。 */
+
+/* 知らせの上下の余白は、置き場の間隔だけにする（低い画面で値を押し下げない） */
+.box.box > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.box {
+  line-height: var(--zero-line-height-dense);
+}
+
+.stack {
+  display: grid;
+  gap: var(--zero-space-1);
+  justify-items: start;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rest {
+  margin-top: var(--zero-space-1);
+}
+
+/* 長い受付番号は、途中で切らずに折り返す */
+.wrap {
+  overflow-wrap: anywhere;
+}
+
+/* 職員が書いた理由は、書かれたまま（改行を残す） */
+.asWritten {
+  white-space: pre-wrap;
+}
+
+.fold {
+  max-width: 100%;
+}
+
+.fold > summary {
+  color: var(--zero-color-accent);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.fold > summary:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.fold > div {
+  margin-top: var(--zero-space-1);
+}
