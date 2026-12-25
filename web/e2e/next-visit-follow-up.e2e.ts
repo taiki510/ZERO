@@ -1,5 +1,5 @@
 // #561（M5-07「次回の目安」による抽出、リスクA）の画面の通し試験。実装より先に、実装者とは別に qa が書いた（実装前の受入テスト）。
-// 確かめるもの：【画面の設計】第2版7節の V-15（足す分）・V-49・V-50 の並び・V-51 と、メモ・医師の名前・取り除きの理由が画面に出ないこと。
+// 確かめるもの：【画面の設計】第2版7節の V-15（足す分）・V-49・V-50 の並び、第3版の差し替え4の V-51 と、メモ・医師の名前・取り除きの理由が画面に出ないこと。
 // 1366×768 と 1366×660 で、決めた項目が「全部」見えるかを項目ごとに測る。
 // 開発用のアプリには継続管理の連携元の構成がないので、ログインと画面は本物のアプリを使い、/api/care の応答だけをブラウザの中で差し替える（missed-lab.e2e.ts と同じ形）。
 // 応答の項目と符号は CareReadEndpoints.cs の写し。したがって、この試験は見える範囲だけを確かめる。
@@ -249,8 +249,9 @@ const STALE =
   'この作業を作った日（2026/12/16）以後の受診は見つからず、次回の目安の後の予約もありません。最後の抽出（2026/12/25）の後に、予約や受診が取り消されたことがあります。' +
   '「受診を確かめた」を選ぶ前に、一覧の［抽出し直す］で確かめ直してください。'
 const STAYS = '次の抽出の後もこのままなら、新しい作業になるか、一覧の「閉じた後も残っている患者」に出ます。欄に出るだけのときは、担当が付きません。'
-const REPICK = '閉じてから設定の日数がたっても、まだ条件に当たれば、もう一度拾います。'
 const ENDING = '台帳の登録も終えるので、次回の目安の後の予約がないままでも、もう拾いません。一覧の「閉じた後も残っている患者」にも出ません。'
+/** 422 の知らせの全文（第3版の差し替え3）。 */
+const NOT_ALLOWED = 'この閉じ方は、いまの作業の状態では選べません。作業は閉じていません。読み直した内容を確かめて、閉じ方を選び直してください。'
 
 const dialogOf = (page: Page) => page.getByRole('dialog')
 /** 4.2 の知らせ。1段落目（書き出しで見分ける）と2段落目の両方を含む、最も内側の要素。 */
@@ -287,43 +288,71 @@ async function expectDialog(page: Page, [now, after]: readonly [string, string],
   expect.soft(height, '閉じ方の並びの見える高さ').toBeGreaterThanOrEqual(96)
 }
 
+/** 最も長い文（1段落目の3＋エ）になる作業。 */
+const staleTask: Json = { nextVisitGuide: guide({ category: 'cancelled', latestVisitAfterBase: null }), matchState: 'no_longer_matching' }
+
+/** 作業を開いて、閉じる窓を出す。拾い直しの日数を使う設定で、閉じる操作は 422 で断られる。 */
+async function openCloseDialog(page: Page, over: Json): Promise<Locator> {
+  await openTask(page, 'dev-nurse', { items: [task(over)], repick: 30, close: { status: 422, body: { type: 'urn:zero:problem:outcome-not-allowed', title: 'x', status: 422 } } })
+  await page.getByRole('button', { name: /^作業を閉じる/ }).click()
+  return dialogOf(page)
+}
+/** 「受診を確かめた」で送り、422 の知らせの全文と、選び直す並びの先頭が見えることを確かめる。 */
+async function expectRefused(page: Page, texts: readonly [string, string]): Promise<Locator> {
+  const dialog = dialogOf(page)
+  await dialog.getByRole('radio', { name: /受診を確かめた/ }).check()
+  await dialog.getByRole('button', { name: '作業を閉じる', exact: true }).click()
+  const notice = dialog.getByText(/この閉じ方は、いまの作業の状態では選べません/)
+  await expect(notice).toContainText(NOT_ALLOWED)
+  await expectDialog(page, texts, [
+    ['422 の知らせ', notice],
+    ['閉じ方の並びの先頭', dialog.getByText('閉じ方（既定はありません）', { exact: true })],
+  ])
+  return notice
+}
+
 for (const size of sizes) {
   for (const scene of [
-    { label: '最も長い文（1段落目の3＋エ＋拾い直しの日数）', now: STALE, over: { nextVisitGuide: guide({ category: 'cancelled', latestVisitAfterBase: null }), matchState: 'no_longer_matching' }, repick: 30, stays: STAYS + REPICK },
-    { label: '受診だけがあった作業（1段落目の1＋エ）', now: VISITED, over: {}, repick: undefined, stays: STAYS },
+    { label: '最も長い文（1段落目の3＋エ）', now: STALE, over: staleTask },
+    { label: '受診だけがあった作業（1段落目の1＋エ）', now: VISITED, over: {} },
   ])
-    test(`V-51：K6 で、${at(size)} の、${scene.label}で、開いた直後・「受診を確かめた」・「その他」・「他院へ移った」と「終える」・422 の後に、患者・種類・4.2 の知らせの全文・ボタンが見え、閉じ方の並びが96px以上見える（看護師）`, async ({ page }) => {
+    test(`V-51：K6 で、${at(size)} の、${scene.label}で、開いた直後・「受診を確かめた」・「その他」・「他院へ移った」と「終える」・422 の後・その後に「その他」を選び直した後に、患者・種類・4.2 の知らせの全文・ボタンが見え、閉じ方の並びが96px以上見える（看護師）`, async ({ page }) => {
       await page.setViewportSize(size)
-      await openTask(page, 'dev-nurse', {
-        items: [task(scene.over)], repick: scene.repick, close: { status: 422, body: { type: 'urn:zero:problem:outcome-not-allowed', title: 'x', status: 422 } },
-      })
-      await page.getByRole('button', { name: /^作業を閉じる/ }).click()
-      const dialog = dialogOf(page)
-      await test.step('開いた直後', () => expectDialog(page, [scene.now, scene.stays]))
-      await test.step('「受診を確かめた」', async () => {
-        await dialog.getByRole('radio', { name: /受診を確かめた/ }).check()
-        await expectDialog(page, [scene.now, scene.stays])
-      })
-      await test.step('「その他」（メモが必須）', async () => {
-        await dialog.getByRole('radio', { name: /その他/ }).check()
-        await expectDialog(page, [scene.now, scene.stays], [
+      const texts = [scene.now, STAYS] as const
+      const dialog = await openCloseDialog(page, scene.over)
+      const expectOther = () =>
+        expectDialog(page, texts, [
           ['押せない理由', dialog.getByText(/この閉じ方はメモが要ります/)],
           ['メモの欄', dialog.getByRole('textbox')],
         ])
+      await test.step('開いた直後', () => expectDialog(page, texts))
+      await test.step('「受診を確かめた」', async () => {
+        await dialog.getByRole('radio', { name: /受診を確かめた/ }).check()
+        await expectDialog(page, texts)
+      })
+      await test.step('「その他」（メモが必須）', async () => {
+        await dialog.getByRole('radio', { name: /その他/ }).check()
+        await expectOther()
       })
       await test.step('「他院へ移った」と「終える」', async () => {
         await dialog.getByRole('radio', { name: /他院へ移った/ }).check()
         await dialog.getByRole('radio', { name: '終える', exact: true }).check()
         await expectDialog(page, [scene.now, ENDING])
       })
-      await test.step('422 の後', async () => {
-        await dialog.getByRole('radio', { name: /受診を確かめた/ }).check()
-        await dialog.getByRole('button', { name: '作業を閉じる', exact: true }).click()
-        const notice = dialog.getByText(/この閉じ方は、いまの作業の状態では選べません/)
-        await expect(notice).toBeAttached()
-        await expectDialog(page, [scene.now, scene.stays], [['422 の知らせ', notice]])
+      const refusal = await test.step('422 の後', () => expectRefused(page, texts))
+      await test.step('422 の後に「その他」を選び直した後（422 の知らせは消える）', async () => {
+        await dialog.getByRole('radio', { name: /その他/ }).check()
+        await expect(refusal).toHaveCount(0)
+        await expectOther()
       })
     })
+
+  test(`V-51（もう一方の作業がある患者の 422 の後だけ）：K6 で、${at(size)} の、最も長い文（1段落目の3＋エ）でも、患者・種類・4.2 と 422 の知らせの全文・ボタンが見え、閉じ方の並びが先頭から96px以上見える（看護師）`, async ({ page }) => {
+    await page.setViewportSize(size)
+    const dialog = await openCloseDialog(page, { ...staleTask, otherOpenTasks: [{ taskId: 't-lab', kind: LAB, assignee }] })
+    await expect(dialog, 'もう一方の作業がある場面になっている').toContainText(/「検査の結果なし」の作業（.*）は、開いたままです。/)
+    await expectRefused(page, [STALE, STAYS])
+  })
 }
 
 // ---- 出してはいけないもの ----

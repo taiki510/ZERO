@@ -185,7 +185,7 @@ public sealed class Issue561ScreenTextTests : Issue561Base
         Assert.Empty(await ListedAsync(c, 1));
         Assert.Null(await OpenTaskOrNullAsync(c, 1, VisitKind));
 
-        GoTo(Dec(23)); // 拾い直しの日数がたった。登録が有効な患者だけを、もう一度拾う（4.2 の拾い直しの文）
+        GoTo(Dec(23)); // 拾い直しの日数がたった。登録が有効な患者だけを、もう一度拾う（エの「新しい作業になるか」。日数の文は出さない。第3版の差し替え1）
         await RunAsync(c);
         Assert.NotNull(await OpenTaskOrNullAsync(c, 2, VisitKind));
         Assert.Null(await OpenTaskOrNullAsync(c, 1, VisitKind));

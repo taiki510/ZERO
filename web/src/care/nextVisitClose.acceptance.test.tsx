@@ -1,5 +1,5 @@
 // #561（M5-07「次回の目安」による抽出、リスクA）：作業を閉じる窓（K6）の受入試験。実装より先に、実装者とは別に qa が書いた（実装前の受入テスト）。
-// 確かめるもの：【画面の設計】第1版の 4.1・4.3、第2版の 4.2（1段落目 1〜5・2段落目 ア〜エ）、確かめの推奨 R1・R3・R7・R8・R9。
+// 確かめるもの：【画面の設計】第1版の 4.1・4.3、第2版の 4.2（1段落目 1〜5・2段落目 ア〜ウ）、第3版の差し替え1（エ）・差し替え3（422 の文と出し方）、確かめの推奨 R1・R3・R7・R8・R9。
 // 4.2 の文が実際の抽出と合うかは tests/Zero.Api.Tests/CareSupport/Issue561ScreenTextTests.cs、窓が画面に収まるか（V-51）は web/e2e/next-visit-follow-up.e2e.ts。
 // 作業は 11/19（日本時間）に作り、最後の抽出は 11/27、サーバーの今日は 11/28。推測した点（P1〜P4）は nextVisitKit.test.tsx の頭。
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -86,7 +86,8 @@ const after = {
   undecided: `台帳の登録も終えると、${SILENT}`,
   stays: '次の抽出の後もこのままなら、新しい作業になるか、一覧の「閉じた後も残っている患者」に出ます。欄に出るだけのときは、担当が付きません。',
 }
-const REPICK = '閉じてから設定の日数がたっても、まだ条件に当たれば、もう一度拾います。'
+/** 拾い直しの日数を使っていても出さない（第3版の差し替え1）。仕組みに任せて閉じる側に倒れないように。 */
+const REPICK = /もう一度拾います|拾い直します|設定の日数/
 const PICKS_UP = /新しい作業|もう一度拾います|拾い直します/
 
 /** 窓の知らせが「1段落目 → 閉じた後：2段落目」のとおりで、後ろに別の「拾う」文が続かず、スクロールする中身の外にある。null は、知らせごと出ない。 */
@@ -157,12 +158,15 @@ describe('4.2 の2段落目（S2）：閉じた後にどうなるかを、言い
   const visited = { latestVisitAfterBase: '2026-11-25' }
   const FACT = fact.visited('2026/11/25')
   it.each([
-    ['拾い直しの日数を使わない', null, ''],
-    ['拾い直しの日数を使う', 30, REPICK],
-  ] as const)('%s：閉じ方を選び直すと文も変わる（未選択 → 他院へ移った → 終える → 終えない → その他 → 予約あり → 受診を確かめた）', async (_label, repick, more) => {
+    ['拾い直しの日数を使わない', null],
+    ['拾い直しの日数を使う（使わないときと同じ文。「もう一度拾います」を出さない）', 30],
+  ] as const)('%s：閉じ方を選び直すと文も変わる（未選択 → 他院へ移った → 終える → 終えない → その他 → 予約あり → 受診を確かめた）', async (_label, repick) => {
     const { dialog } = await openClose({ tasks: [withGuide(visited)], repick })
-    const stays = after.stays + more
-    expectAfter(dialog, [FACT, stays], 'まだ選んでいない')
+    const expectStays = (when: string) => {
+      expectAfter(dialog, [FACT, after.stays], when)
+      expect(dialogText(dialog), when).not.toMatch(REPICK)
+    }
+    expectStays('まだ選んでいない')
     choose(dialog, /他院へ移った/)
     expectAfter(dialog, [FACT, after.undecided], '終えるかを選ぶ前')
     expect(dialogText(dialog)).not.toMatch(PICKS_UP)
@@ -170,13 +174,13 @@ describe('4.2 の2段落目（S2）：閉じた後にどうなるかを、言い
     expectAfter(dialog, [FACT, after.ending], '終える')
     expect(dialogText(dialog)).not.toMatch(PICKS_UP)
     choose(dialog, '終えない')
-    expectAfter(dialog, [FACT, stays], '終えない')
+    expectStays('終えない')
     choose(dialog, /その他/)
-    expectAfter(dialog, [FACT, stays], 'その他')
+    expectStays('その他')
     choose(dialog, /予約あり/)
     expectAfter(dialog, null, '予約あり')
     choose(dialog, /受診を確かめた/)
-    expectAfter(dialog, [FACT, stays], '受診を確かめた')
+    expectStays('受診を確かめた')
   })
 
   it('「終える」を選んだ後にほかの閉じ方へ替えたら、登録を終える文を残さない（送る本文にも、登録を終える指示を入れない）', async () => {
@@ -278,8 +282,9 @@ describe('4.3「予約あり」：予約の種類は分からないと書く（H
 // ======================= 失敗・結果が分からない・読み直しを待つ間 =======================
 
 describe('窓を開いた後に事実が変わったとき：窓の文が、読み直した事実に替わる（HZ-225）', () => {
-  const NOT_ALLOWED =
-    'この閉じ方は、いまの作業の状態では選べません（先の予約も受診が戻ったことも確かめられていない、連絡の記録がない、のどちらか）。作業は閉じていません。読み直しました。'
+  /** 第3版の差し替え3。どの理由かは、読み直した後の「選べません：…」の行に出す。 */
+  const NOT_ALLOWED = 'この閉じ方は、いまの作業の状態では選べません。作業は閉じていません。読み直した内容を確かめて、閉じ方を選び直してください。'
+  const CHOOSE = '閉じ方を選んでください'
   const bookedTask = withGuide({ state: 'booked', overdue: false, category: null }, { matchState: 'no_longer_matching', matchStateText: '条件に当たらなくなった' })
   /** 予約が取り消され、抽出もし直された後の作業。 */
   const cancelledTask = withGuide({ category: 'cancelled' }, { version: 6, matchState: 'matching', visitConfirmable: false, appointments: [] })
@@ -293,6 +298,7 @@ describe('窓を開いた後に事実が変わったとき：窓の文が、読�
     writeMemo(dialog, '架空のメモ')
     fireEvent.click(submitOf(dialog))
     await waitFor(() => expect(dialogText(dialog)).toContain(squeeze(NOT_ALLOWED)))
+    expect(dialogText(dialog), '理由は、閉じ方の下の行に任せる').not.toContain('のどちらか')
     await waitFor(() => expectAfter(dialog, [fact.nothing, after.stays]))
     expect(why(dialog, /受診を確かめた/).text).toContain('選べません：最後の抽出（2026/11/27）では、先の予約がなく')
     expect(within(dialog).getAllByRole('radio').some((r) => (r as HTMLInputElement).checked)).toBe(false)
@@ -303,6 +309,57 @@ describe('窓を開いた後に事実が変わったとき：窓の文が、読�
     fireEvent.click(submitOf(dialog))
     await waitFor(() => expect(closesOf(calls)).toHaveLength(2))
     expect(closesOf(calls)[1].body).toEqual({ patientKey: p1.patientKey, expectedVersion: 6, outcome: 'other', note: '架空のメモ' })
+  })
+
+  it('「連絡がつかない」が 422 で断られた（連絡の記録に誤記の印が付いていた）：どの理由かが、その閉じ方の下の「選べません：…」で分かる', async () => {
+    const { dialog } = await openClose({
+      tasks: [withGuide({})], detail: (_id, nth) => (nth >= 2 ? json(withGuide({}, { version: 6, contacts: [], contactCount: 0 })) : undefined), post: () => problem(422, 'outcome-not-allowed'),
+    })
+    choose(dialog, /連絡がつかない/)
+    expect(why(dialog, /連絡がつかない/)).toEqual({ disabled: false, text: '' })
+    fireEvent.click(submitOf(dialog))
+    await waitFor(() => expect(dialogText(dialog)).toContain(squeeze(NOT_ALLOWED)))
+    await waitFor(() => expect(why(dialog, /連絡がつかない/)).toEqual({ disabled: true, text: '選べません：連絡の記録がありません。' }))
+  })
+
+  it('422 の知らせは、次の閉じ方を選ぶまで残り、選ぶと消える（メモを書いただけでは消えない）。もう一度断られたら、また出る。出ている間は「閉じ方を選んでください」を重ねて出さない', async () => {
+    const { calls, dialog } = await openClose({ tasks: [withGuide({ category: 'cancelled' })], post: () => problem(422, 'outcome-not-allowed') })
+    expect(dialogText(dialog), '開いた直後は、選ぶよう促す').toContain(CHOOSE)
+    const refused = () => {
+      const text = dialogText(dialog)
+      expect(text).toContain(squeeze(NOT_ALLOWED))
+      expect(text).not.toContain(CHOOSE)
+      expect(submitOf(dialog).disabled).toBe(true)
+    }
+    // 同じ閉じ方を選び直したとき（2回目）も、前の答えを残さない
+    for (const times of [1, 2]) {
+      choose(dialog, /受診を確かめた/)
+      expect(dialogText(dialog), `${times}回目に選んだ後`).not.toContain('この閉じ方は、いまの作業の状態では')
+      fireEvent.click(submitOf(dialog))
+      await waitFor(() => expect(closesOf(calls)).toHaveLength(times))
+      await waitFor(refused)
+    }
+    writeMemo(dialog, '架空のメモ')
+    refused()
+    choose(dialog, /その他/)
+    expect(dialogText(dialog)).not.toContain('この閉じ方は、いまの作業の状態では')
+    expect(memoOf(dialog).value).toBe('架空のメモ')
+    expect(submitOf(dialog).disabled).toBe(false)
+    expect(closesOf(calls)).toHaveLength(2)
+  })
+
+  it.each([
+    ['409 version-conflict', () => problem(409, 'version-conflict'), 'この作業は、開いた後に変わりました'],
+    ['422 appointment-not-bookable', () => problem(422, 'appointment-not-bookable'), '選んだ予約は、この患者の今日以後の予約として確かめられませんでした。作業は閉じていません。'],
+    ['500', () => json({}, 500), '記録できませんでした。入力は残っています。'],
+  ])('ほかの失敗の知らせは、閉じ方を選び直しても消さない（消すのは 422 outcome-not-allowed だけ）：%s', async (_label, fail, message) => {
+    const { dialog } = await openClose({ tasks: [bookedTask], post: fail })
+    choose(dialog, /予約あり/)
+    choose(dialog, /2026\/12\/10/)
+    fireEvent.click(submitOf(dialog))
+    await waitFor(() => expect(dialogText(dialog)).toContain(squeeze(message)))
+    choose(dialog, /その他/)
+    expect(dialogText(dialog)).toContain(squeeze(message))
   })
 
   it.each([
