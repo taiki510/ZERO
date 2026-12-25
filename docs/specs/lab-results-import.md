@@ -488,7 +488,7 @@ ADR は足さない。ADR-0045 の決定4（自動で結び付けるのは条件
    - 項目：7.4 の `sameSpecimenUnlinks[]` と同じ名前・同じ意味のものに、`sameReport`（(b) なら真）を足す。(b) では `nowLinkedToThisPatient` は常に真で、画面は `sameCollectedOn`・`sameOrder` を使わない（同じ報告だと書く）。
    - `lab_result.import.view` を持つ職員にだけ返す。取消の理由は職員の自由な文で、ほかの人のことが書かれうる（6.2.1 の `reason` の項）。
 3. 同じ結び付けと、7.1 の `reports[]`・各点、7.3 の `items[]`、時系列の行（いずれも `lab-results-review.md`）に、真偽の `sameSpecimenUnlinked`：上の (a) の取消が1つ以上あり、そのうち `nowLinkedToThisPatient` が偽のものがあるとき真。値を読む職員の全員に返す。(b) では真にしない（同じ報告を人が見直して結び付け直した。事実は `previousUnlinks[]` に出る）。
-4. 7.3 の `unlinkNotices[]`（`lab-results-review.md`）に `remaining[]`（項目は1と同じ形から `linkedBy`・`byMe` を除き、`reviewedByMe` を足す）と、`basis`（`this-report`＝A を確認したか A に対応を指示した、`remaining-report`＝残っている X の側だけ。両方なら `this-report`）と、真偽の `nowLinkedToThisPatient`（A が今 P に結び付いている。2と同じ意味）。A が P に結び付け直されていても、`remaining[]` は空にしない。
+4. 7.3 の `unlinkNotices[]`（`lab-results-review.md`）に `remaining[]`（項目は1と同じ形から `linkedBy`・`byMe` を除き、`reviewedByMe` を足す）と、`basis`（`this-report`＝A を確認したか A に対応を指示した、`remaining-report`＝残っている X の側だけ。両方なら `this-report`）と、真偽の `nowLinkedToThisPatient`（A が今 P に結び付いている。2と同じ意味）。A が P に結び付け直されていても、`remaining[]` は空にしない。#1169 で `remaining[]` に真偽の `concernsMe`・`toldPatient` を足す（定義は `lab-result-followups.md` 6.6b の8）。
 5. 取消の口（7.6）の本文と応答は変えない。応答に残りを入れない：7.6 は `OpenAsync` を通さず、患者の情報を返せば閲覧の記録が抜ける。画面は取消の後に 7.7 を読み直しており、そこで今の残りが分かる。
 
 **取り消しは止めない**：窓に出した並びが古くなっていても 409 にしない（6.3 の6 の照らしとは逆）。取消は「この患者から外す」安全な側の操作で、止めると別人の値が残る時間が延びる。取消の後に読み直した 7.7 が、その時点の残りを出す。読み直しに失敗したら、残りがないように見せず、確かめられなかったことを書く（13.9）。
