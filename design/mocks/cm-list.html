@@ -9,7 +9,7 @@
 <!--
   docs/specs/care-metrics.md 14.6 の画面 K10（集計から開いた作業）の見本。
   場面：2026/12/01 09:04、医師が K9 の「期間の終わりに開いていた作業」（受診中断、2026/11、7件）を押した直後。
-  12/01 に1件が閉じられたので、開いている作業と閉じた作業が混ざる。並びは作った日の古い順だけ。値・氏名はすべて架空。
+  12/01 08:58（集計した 09:00 より前）に1件が閉じられたので、開いている作業と閉じた作業が混ざる。並びは作った日の古い順だけ。値・氏名はすべて架空。
 -->
 <div class="app">
   <header class="band1" aria-label="帯1">
@@ -44,7 +44,7 @@
         <div class="mf-body">
           <div class="cm-what">
             <p class="what">受診中断：期間の終わりに開いていた作業　7件</p>
-            <p>期間 2026/11/01〜2026/11/30。2026/12/01 09:04 に読んだ一覧です。集計の後に閉じた作業も入っています。</p>
+            <p>期間 2026/11/01〜2026/11/30。2026/12/01 09:04 に読んだ一覧です。期間の終わり（2026/11/30）より後に閉じた作業も入っています。</p>
           </div>
           <p>同じ読みの患者がいるかは、この一覧では確かめていません。氏名・生年月日・患者IDで見分けてください。</p>
           <table class="list mf" aria-label="受診中断：期間の終わりに開いていた作業">
@@ -56,7 +56,7 @@
                 <td class="nw">2026/10/21</td><td class="nw">2026/07/23</td><td><span class="nw">2026/10/07（水）</span> <span class="nw">来院せず</span></td><td>担当なし</td><td>なし</td><td><b>開いている</b></td>
               </tr>
               <tr>
-                <td><span class="name">架空 夏男</span><span class="line2">カクウ ナツオ　<span class="nw">1970/05/08（満56歳）</span>　<span class="nw">男性</span>　<span class="nw">患者ID <span class="mono">0000215</span></span></span><span class="line2">ほかに開いている作業：<b>検査の結果なし</b>（担当なし）</span></td>
+                <td><span class="name">架空 夏男</span><span class="line2">カクウ ナツオ　<span class="nw">1970/05/08（満56歳）</span>　<span class="nw">男性</span>　<span class="nw">患者ID <span class="mono">0000215</span></span></span></td>
                 <td><span class="kind">受診中断</span><span class="line2">予定の日（2026/10/28）から21日たって、受診がない（21日以上の条件）</span></td>
                 <td class="nw">2026/11/18</td><td class="nw">2026/09/30</td><td><span class="nw">2026/12/08（火）</span> <span class="nw">予約済み</span></td><td>架空 美咲</td><td>2回・最後：つながった</td><td><b>対応済み（予約あり）</b><span class="line2">2026/12/01 08:58 に閉じた</span></td>
               </tr>

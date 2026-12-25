@@ -38,6 +38,7 @@ export const K_TARGETS: readonly KTarget[] = [
   { id: 'K-25', operations: 2, screenChanges: 1 },
   { id: 'K-26', operations: 4, screenChanges: 0 },
   { id: 'K-27', operations: 4, screenChanges: 2 },
+  { id: 'K-28', operations: 2, screenChanges: 2 },
 ]
 
 /** case01.e2e.ts・next-visit.e2e.ts・care-enrollment.e2e.ts・nutrition-records.e2e.ts の場面（id の最初の空白までの名前。「5の引用 …」なら「5の引用」）と K の対応。対応する K がない場面は載せない。 */

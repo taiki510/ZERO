@@ -43,7 +43,7 @@
     <p class="demo-label">4. いまの数：最後の抽出が片方の種類だけを探した／一度も確かめていない</p>
     <div class="cm-pane now">
       <h2>いまの数 <span class="sub">2026/12/20 17:10。選んだ期間によらない</span></h2>
-      <div class="notice caution" role="status"><b>注意</b><span>最後の抽出（2026/12/20 17:02）は「検査の結果なし」を探していません。「検査の結果なし」の「閉じた後も残っている患者」は、前の抽出の数です。</span></div>
+      <div class="notice caution" role="status"><b>注意</b><span>最後の抽出（2026/12/20 17:02）は「検査の結果なし」を探していません。「検査の結果なし」の「閉じた後も残っている患者」は、前の抽出の数です。その抽出の後に「検査の結果なし」の条件に当たった患者は、「開いている作業」にも入っていません。</span></div>
       <table class="cm">
         <thead><tr><th scope="col"></th><th scope="col"><b>受診中断</b></th><th scope="col"><b>検査の結果なし</b></th></tr></thead>
         <tbody>
@@ -67,6 +67,15 @@
     <p class="demo-label">6. 読み込み中・失敗（前の期間の数は消す）</p>
     <p role="status">2026/10/01〜2026/10/31 の数を集計しています…</p>
     <div class="notice error" role="alert"><b>エラー</b><span>2026/10/01〜2026/10/31 の数を集計できませんでした（0件なのではありません）。通信を確かめて、［数え直す］を押してください。</span></div>
+  </div>
+  <div>
+    <p class="demo-label">7. 使っていた条件：設定が読めない間があったとき（同じ日に直った／別の値に変わった／間が2つ／期間の全部）</p>
+    <div class="cm-lines">
+      <span>最終受診からの期間：90日 <span class="mark caution">設定が読めない間があった</span>（2026/11/02 09:10 の抽出から、2026/11/02 13:25 の前まで）</span>
+      <span>最終受診からの期間：90日 → 120日（2026/11/05 の抽出から） <span class="mark caution">設定が読めない間があった</span>（2026/11/02 の抽出から、2026/11/05 の前まで）</span>
+      <span>最終受診からの期間：90日 <span class="mark caution">設定が読めない間があった</span>（2026/11/02 の抽出から、2026/11/05 の前まで。ほかに1回。下の「条件の値の移り変わり」）</span>
+      <span>最終受診からの期間：設定が読めない <span class="mark caution">設定が読めない間があった</span>（2026/11/02 の抽出から、期間の終わりまで）</span>
+    </div>
   </div>
 </div>
 </body>
