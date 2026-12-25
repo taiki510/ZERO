@@ -533,7 +533,7 @@ test('HZ-562・HZ-006：処方箋の画面の2つの読み（控えと一覧の�
   expect(reasoned).toHaveLength(2)
 })
 
-test('PS-V6・HZ-560：受付一覧の「処方箋の対応：N件」は自動の読み直しで増え、読めなければそう出る。自動では件数の口だけを呼んで閲覧の記録を積まず、無操作のロックもかかる。対応待ちを人が開くと記録が1行積まれる（サーバーの無操作の時刻は見ていない）', async ({ page }) => {
+test('PS-V6・HZ-560：受付一覧の「処方箋の対応：N件」は自動の読み直しで増え、読めなければそう出る。自動では件数の口だけを呼んで一覧の閲覧の記録（prescription.slip_attention_viewed）を積まず、画面の無操作のロックもかかる。対応待ちを人が開くとその記録が1行積まれる（サーバーの無操作の時刻と、ほかの操作の監査の行は見ていない）', async ({ page }) => {
   test.setTimeout(300000)
   const [visit, rx, doctor] = await prepare(page, async () => prepareVisit(page, uniqueKana(), '1975-04-05', '架空 太郎'), (d, v) => prescribe(d, v))
   await openSlips(page, visit)
