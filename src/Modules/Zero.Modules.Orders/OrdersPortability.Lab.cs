@@ -136,7 +136,7 @@ internal sealed partial class OrdersPortableSection
     private static readonly string[] UnmatchedReasons =
     [
         "no-order-ref", "order-ref-invalid", "patient-number-missing", "patient-number-invalid", "order-not-found", "patient-not-found", "patient-order-mismatch",
-        "order-not-finalized", "order-cancelled", "demographics-mismatch", "collected-before-order",
+        "order-not-finalized", "order-cancelled", "demographics-mismatch", "collected-before-order", "previously-unlinked",
     ];
 
     // ---- 書き出し（20.4） ----
@@ -1567,6 +1567,7 @@ internal sealed partial class OrdersPortableSection
         }
 
         // 5. 自動の結び付けは、報告の照合の材料と、識別の照らし（番号の照らし・本人と検体の照らし。状態の照らしは使わない）で合う。比べる患者は結び付けの版（20.5 の (L)）。
+        //    前に取り消した検体の送り直し（6.2 の12）は照らさない：先に両方が自動で結び付き、後から片方を取り消した正しい書き出しを拒むため（20.5 の「確かめないもの」）。
         foreach (var link in linkList.Where(l => l.Method == "auto"))
         {
             var report = reports[link.Report];

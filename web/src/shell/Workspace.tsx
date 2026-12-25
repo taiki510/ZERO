@@ -131,6 +131,7 @@ type View =
   | 'nutritionList'
   | 'nutritionRequest'
   | 'recordTemplates'
+  | 'facilityTemplates'
   | 'labImport'
   | 'labUnmatched'
   | 'labLink'
@@ -326,7 +327,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [historyDirty, setHistoryDirty] = useState(false)
   /** 結果への対応（LF2）の連絡の試みの書きかけ（記録できたか分からない送信を含む。lab-result-followups.md 13.4 の4、UI-3-8）。 */
   const [followUpDirty, setFollowUpDirty] = useState<'input' | 'unknown' | false>(false)
-  /** 画面 TP（記録のテンプレート。#547）の保存していない入力。 */
+  /** 画面 TP（記録のテンプレート #547、医療機関のテンプレート #992）の保存していない入力。消すのは画面自身（消えたときと保存できたとき）。 */
   const [templatesDirty, setTemplatesDirty] = useState(false)
   /** 予診の画面（画面P）の、記録していない入力（#993）。面が知らせる。ここで先に「書きかけなし」にはしない。 */
   const [preinterviewDirty, setPreinterviewDirty] = useState(false)
@@ -854,10 +855,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             target === undefined
               ? `${opened.detail.name}さんの追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。${leave}、入れた内容は失われます。`
               : `${opened.detail.name}さんの追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。${opened.detail.name}さんの画面を閉じて${target}を開くと、入れた内容は失われます。`,
-          proceed: () => {
-            setHistoryDirty(false)
-            proceed()
-          },
+          proceed,
         })
         return
       }
@@ -891,16 +889,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         return
       }
-      // 画面 TP の自分のテンプレートの、保存していない入力（患者に結び付かない入力。#547、UI-3-8）。
-      if (view === 'recordTemplates' && templatesDirty) {
+      // 画面 TP の自分・医療機関のテンプレートの、保存していない入力（患者に結び付かない入力。#547・#992、UI-3-8）。
+      // ここでは印を消さない。移った先が開かず画面に残ったら、次に離れるときも確かめる（画面が消えれば、画面が印を消す）。
+      if ((view === 'recordTemplates' || view === 'facilityTemplates') && templatesDirty) {
         const where = target === undefined ? '別の画面' : target
         setLeavePrompt({
           action,
           message: action === 'logout' ? '保存していない入力があります。入力を捨ててログアウトしますか。' : `保存していない入力があります。入力を捨てて${where}を開きますか。`,
-          proceed: () => {
-            setTemplatesDirty(false)
-            proceed()
-          },
+          proceed,
         })
         return
       }
@@ -969,6 +965,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     (next: View) => {
       // 予診の画面で左の列の［予診］を押しても、何も離れないので確かめない。
       if (next === 'preinterview' && view === 'preinterview') return
+      // テンプレートの画面で、同じ行き先をもう一度押しても何も離れない。
+      if (view === next && (next === 'recordTemplates' || next === 'facilityTemplates')) return
       guard(() => {
         setOpenError(null)
         if (next === 'register') {
@@ -1748,6 +1746,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {navItem('facilityProfile', '医療機関の情報の設定', PERM.settingsRead)}
                 {navItem('careSettings', '継続管理の設定', PERM.settingsRead)}
                 {navItem('labSources', '検査会社', PERM.settingsRead)}
+                {navItem('facilityTemplates', '医療機関のテンプレート', PERM.settingsRead)}
                 {/* 自分のテンプレート（画面 TP。record-templates.md 14.6）：医師にだけ。「業務」の組の最後 */}
                 {navItem('recordTemplates', '記録のテンプレート', can(PERM.recordWrite) ? PERM.recordWrite : PERM.preinterviewInterview)}
               </ul>
@@ -1828,7 +1827,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'questionnaire' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'recordTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          <main ref={mainRef} className={view === 'exam' || view === 'questionnaire' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
@@ -2360,10 +2359,17 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               ) : (
                 denied
               ))}
-            {view === 'recordTemplates' &&
-              (can(PERM.recordWrite) || can(PERM.preinterviewInterview) ? (
+            {(view === 'recordTemplates' || view === 'facilityTemplates') &&
+              (view === 'facilityTemplates' ? (
+                can(PERM.settingsRead) ? (
+                  // key で範囲ごとに作り直す。自分の画面の入力・版の番号・遅れた応答を、医療機関の画面に持ち越さない（#992）。
+                  <TemplateManageScreen key="tenant" scope="tenant" canUpdate={can(PERM.settingsUpdate)} onDirtyChange={setTemplatesDirty} />
+                ) : (
+                  denied
+                )
+              ) : can(PERM.recordWrite) || can(PERM.preinterviewInterview) ? (
                 // 使う場所は職員の権限で決まる（医師は2つ、看護師は予診だけ。#993）。
-                <TemplateManageScreen physician={can(PERM.recordWrite)} preinterview={can(PERM.preinterviewInterview)} onDirtyChange={setTemplatesDirty} />
+                <TemplateManageScreen key="own" physician={can(PERM.recordWrite)} preinterview={can(PERM.preinterviewInterview)} onDirtyChange={setTemplatesDirty} />
               ) : (
                 denied
               ))}

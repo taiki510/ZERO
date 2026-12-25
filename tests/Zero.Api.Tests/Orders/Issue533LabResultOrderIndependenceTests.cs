@@ -104,7 +104,7 @@ public sealed class Issue533LabResultOrderIndependenceTests : Issue533LabResultT
                         var open = await FirstUnmatchedAsync(c);
                         if (open is null) break;
                         var (reportId, number) = open.Value;
-                        var response = await LinkAsync(c.S.Clerk, reportId, pick.Patient, await DemographicsVersionOfAsync(c.S.Clerk, pick.Patient), await NextLinkNoAsync(reportId), pick.Id, null,
+                        var response = await LinkSeeingUnlinksAsync(c.S.Clerk, reportId, pick.Patient, await DemographicsVersionOfAsync(c.S.Clerk, pick.Patient), await NextLinkNoAsync(reportId), pick.Id, null,
                             "試験：同じ患者として確かめた");
                         Assert.True(response.StatusCode is HttpStatusCode.OK or HttpStatusCode.Created, $"{(int)response.StatusCode} {number}");
                         linked.Add((reportId, await NextLinkNoAsync(reportId) - 1, pick.Patient));
@@ -130,7 +130,7 @@ public sealed class Issue533LabResultOrderIndependenceTests : Issue533LabResultT
                         var wrongPatient = pick.Patient == c.P1 ? c.P2 : c.P1;
                         if (open.Value.Number == (wrongPatient == c.P1 ? c.N1 : c.N2))
                         {
-                            var response = await LinkAsync(c.S.Clerk, open.Value.ReportId, pick.Patient, await DemographicsVersionOfAsync(c.S.Clerk, pick.Patient), await NextLinkNoAsync(open.Value.ReportId), pick.Id, null, null);
+                            var response = await LinkSeeingUnlinksAsync(c.S.Clerk, open.Value.ReportId, pick.Patient, await DemographicsVersionOfAsync(c.S.Clerk, pick.Patient), await NextLinkNoAsync(open.Value.ReportId), pick.Id, null, null, fillReason: false);
                             Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
                             expectNoChange = true;
                         }
@@ -189,7 +189,7 @@ public sealed class Issue533LabResultOrderIndependenceTests : Issue533LabResultT
                         var open = await FirstUnmatchedAsync(c);
                         if (open is null) break;
                         var r = Guid.NewGuid();
-                        AssertSuccess(await LinkAsync(c.S.Clerk, open.Value.ReportId, pick.Patient, await DemographicsVersionOfAsync(c.S.Clerk, pick.Patient), await NextLinkNoAsync(open.Value.ReportId), pick.Id, null, "試験：確かめた", r));
+                        AssertSuccess(await LinkSeeingUnlinksAsync(c.S.Clerk, open.Value.ReportId, pick.Patient, await DemographicsVersionOfAsync(c.S.Clerk, pick.Patient), await NextLinkNoAsync(open.Value.ReportId), pick.Id, null, "試験：確かめた", r));
                         var other = await FirstUnmatchedAsync(c);
                         if (other is not null)
                         {

@@ -195,7 +195,8 @@ public abstract class Issue535QuotationTestBase : Issue534LabReviewTestBase
         var yesterday = Yesterday(q.C);
         await ImportOkAsync(q.S.Clerk, Batch(TwoItems(q.C, accession, person, hba1c, fpg, collected: yesterday, reported: yesterday, viaOrder: false)));
         var report = await ReportIdAsync(q.C, accession);
-        AssertSuccess(await LinkNoOrderAsync(q.C, report, person == 1 ? q.P1 : q.P2));
+        var patient = person == 1 ? q.P1 : q.P2;
+        AssertSuccess(await LinkSeeingUnlinksAsync(q.S.Clerk, report, patient, await DemographicsVersionOfAsync(q.S.Clerk, patient), reviewer: q.C.S.PhysicianStaff.StaffId));
         return report;
     }
 

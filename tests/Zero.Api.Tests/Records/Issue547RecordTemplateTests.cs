@@ -583,6 +583,14 @@ public sealed class Issue547RecordTemplateTests : RecordsTestBase
         {
             Assert.Equal(HttpStatusCode.Forbidden, (await browser.PostAsync(Admin, Body("勝手な共通の型"))).StatusCode);
             Assert.Equal(HttpStatusCode.Forbidden, (await PutAsync(browser, $"{Admin}/{shared}", Replace("勝手な置き換え", 1))).StatusCode);
+
+            // 管理者の口は読みも断り、本文に名前を出さない（#992 の TV-19）。
+            foreach (var url in new[] { Admin, $"{Admin}/{shared}" })
+            {
+                var read = await browser.GetAsync(url);
+                Assert.Equal(HttpStatusCode.Forbidden, read.StatusCode);
+                Assert.DoesNotContain("管理の型", await read.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            }
         }
 
         // 管理者は記録を書く操作がないので、職員の口は使えない。
