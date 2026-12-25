@@ -1,6 +1,7 @@
 // 栄養指導の依頼の API（docs/specs/lab-orders-and-nutrition-requests.md 7.5・7.6）を呼ぶ口。
 // 応答は使う項目だけを確かめて型にする。形が違えば UnexpectedResponseError にし、推測で補わない（一覧がないことを「0件」と読まない。HZ-512）。
 // 取消の理由は、管理栄養士の読みの応答にあっても受け取らない（別の患者のことが書かれうる。HZ-535）。
+import { parseLinkedRecords, type LinkedRecords } from '../nutritionRecords/api'
 import { UnexpectedResponseError } from '../auth/session'
 import { call, parseIdentityRow, parseStaff, type ApiResult, type IdentityRow, type PatientId, type StaffRef } from '../patients/api'
 
@@ -146,16 +147,12 @@ export const fetchNutritionWorklist = (): Promise<ApiResult<NutritionWorklist>> 
 
 // ---- 依頼を開く・引き受ける・取消を確かめる（7.6） ----
 
-/** 依頼に結び付く栄養指導の記録（下書きの数と、確定した記録の数）。 */
-export type RequestRecords = { readonly openDraftCount: number; readonly finalizedCount: number }
-
-function parseRecords(value: unknown): RequestRecords {
-  const r = rec(value)
-  return { openDraftCount: num(r.openDraftCount, '記録の下書きの件数'), finalizedCount: list(r.finalized).length }
-}
+/** 依頼に結び付く栄養指導の記録（nutrition-records.md 7.5・7.7。形は nutritionRecords/api.ts）。 */
+export type RequestRecords = LinkedRecords
+const parseRecords = parseLinkedRecords
 
 /** 札を決めるときの record の形（14.7。NQ1・医師の面）。 */
-export const recordStateOf = (r: RequestRecords): { recordState: string; finalizedCount: number } => ({
+export const recordStateOf = (r: Pick<RequestRecords, 'openDraftCount' | 'finalizedCount'>): { recordState: string; finalizedCount: number } => ({
   recordState: r.finalizedCount > 0 ? 'finalized' : r.openDraftCount > 0 ? 'drafting' : 'none',
   finalizedCount: r.finalizedCount,
 })
@@ -231,6 +228,8 @@ export type CancelledRequest = RequestText & {
   readonly reason: string
   readonly cancelledBy: StaffRef
   readonly cancelledAt: string
+  /** 結び付いていた記録のうち、確定した後に取消したもの（未確かめの知らせ。HZ-517）。 */
+  readonly voidedRecords: LinkedRecords['voided']
 }
 
 export type RequestDraft = RequestText & { readonly nutritionRequestId: string; readonly revision: number; readonly lastDraftedAt: string }
@@ -281,6 +280,7 @@ export function parseEncounterRequests(value: unknown): EncounterNutritionReques
         reason: str(c.reason, '取消の理由'),
         cancelledBy: parseStaff(c.cancelledBy),
         cancelledAt: str(c.cancelledAt, '取消の日時'),
+        voidedRecords: c.records === undefined || c.records === null ? [] : parseRecords(c.records).voided,
       }
     }),
     myDrafts: list(r.myDrafts).map((v) => {

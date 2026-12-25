@@ -32,4 +32,17 @@ internal sealed class NutritionRequestLinks(NutritionRequestStore store, IEncoun
             PatientId.From(row.PatientId), EncounterId.From(row.EncounterId), encounter.ServiceDate, StaffId.From(row.Author),
             HasCurrentVersion: version is not null, Cancelled: cancellation is not null, AcceptedAt: acceptance?.AcceptedAt);
     }
+
+    public async Task<IReadOnlyDictionary<NutritionRequestRef, DateTimeOffset>> GetFinalizedAtAsync(
+        IReadOnlyCollection<NutritionRequestRef> requests, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(requests);
+        if (requests.Count == 0)
+        {
+            return new Dictionary<NutritionRequestRef, DateTimeOffset>();
+        }
+
+        var versions = await store.LatestVersionsAsync(requests.Select(r => r.Value).ToList(), cancellationToken);
+        return versions.ToDictionary(v => NutritionRequestRef.From(v.NutritionRequestId), v => v.FinalizedAt);
+    }
 }

@@ -17,6 +17,8 @@ import { cancelCauseText, destinationLabels, groupBySpecimen, timingText } from 
 import { formatServiceDate } from '../reception/format'
 import { RequestTextList } from '../nutritionRequests/RequestParts'
 import { causeText } from '../nutritionRequests/text'
+import { fieldLabels } from '../nutritionRecords/draftEdit'
+import { formText, isUnread, minutesText, readStateText, requestText } from '../nutritionRecords/text'
 import { SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
 import { AddendaSection } from './AddendaParts'
 import { useAddendaDirty } from './addendaDirty'
@@ -31,6 +33,7 @@ import {
   type HistoryFilter,
   type HistoryProfession,
   type HistoryRecordType,
+  type HistoryNutritionRecord,
   type HistoryPreinterview,
   type HistoryLabOrder,
   type HistoryLabReport,
@@ -52,6 +55,17 @@ type Props = {
   onDirtyChange?: (dirty: boolean) => void
   /** 検査結果の行の［検査結果の画面で開く］（lab-results-review.md 13.10。同じ患者の検査結果の画面 LR でその報告を開く）。なければボタンを出さない。 */
   onOpenLabReport?: (reportId: string) => void
+  /** 栄養指導の記録の行の行き先（nutrition-records.md 15.10）。渡されたときだけボタンを出す。 */
+  nutrition?: NutritionLinks
+  /** 開いたときに当てておく絞り込み（［過去の栄養指導をすべて見る］）。 */
+  initialFilter?: HistoryFilter
+}
+
+export type NutritionLinks = {
+  /** ［開いて読む］（医師。画面 NV）。 */
+  readonly onRead?: (recordId: string) => void
+  /** ［栄養指導の画面で開く］（書いた管理栄養士本人の行だけ。画面 N）。 */
+  readonly onWrite?: { readonly myName: string; readonly open: (row: { encounterId: string; recordId: string; draft: boolean }) => void }
 }
 
 /**
@@ -65,7 +79,7 @@ type State = { readonly cond: string; readonly shown: { readonly kind: 'ok'; rea
 
 /** 応答に、開いている患者と違う記録が混ざっているか（取り違えを防ぐ。HZ-006・007）。 */
 function hasOtherPatient(h: RecordHistory, patientId: string): boolean {
-  return h.patientId !== patientId || [h.records, h.prescriptions, h.labOrders, h.labReports, h.nutritionRequests, h.preinterviews, h.otherDrafts].some((rows) => rows.some((x) => x.patientId !== patientId))
+  return h.patientId !== patientId || [h.records, h.nutritionRecords, h.prescriptions, h.labOrders, h.labReports, h.nutritionRequests, h.preinterviews, h.otherDrafts].some((rows) => rows.some((x) => x.patientId !== patientId))
 }
 
 /** 自分の追記の下書きと、その元の記録の名前。 */
@@ -77,10 +91,10 @@ const originalLabel = (row: HistoryRow) => `診療の日時 ${formatDateTime(row
 
 const sameFilter = (a: HistoryFilter, b: HistoryFilter) => JSON.stringify(a) === JSON.stringify(b)
 
-export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onOpenLabReport }: Props) {
+export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onOpenLabReport, nutrition, initialFilter = noHistoryFilter }: Props) {
   const failure = useFailureText()
-  const [draftFilter, setDraftFilter] = useState<HistoryFilter>(noHistoryFilter)
-  const [filter, setFilter] = useState<HistoryFilter>(noHistoryFilter)
+  const [draftFilter, setDraftFilter] = useState<HistoryFilter>(initialFilter)
+  const [filter, setFilter] = useState<HistoryFilter>(initialFilter)
   const [state, setState] = useState<State | null>(null)
   const [rangeError, setRangeError] = useState<string | null>(null)
   const [rereading, setRereading] = useState(false)
@@ -294,7 +308,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
       {current?.kind === 'ok' && current.alert !== null && (
         <HistoryAlert alert={current.alert} at={current.at} dirty={dirtyKeys.size > 0} busy={rereading} onReread={(discard) => void rereadFromAlert(discard)} />
       )}
-      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onReread={reread} onDirtyChange={reportDirty} onOpenLabReport={onOpenLabReport} />}
+      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onReread={reread} onDirtyChange={reportDirty} onOpenLabReport={onOpenLabReport} nutrition={nutrition} />}
       {filterPrompt !== null && (
         <Dialog title="絞り込みを変える前に確かめてください" onCancel={() => setFilterPrompt(null)} initialFocus={stayRef}>
           <p>{patient.name}さんの追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。絞り込みを変えると、入れた内容は失われます。</p>
@@ -339,6 +353,7 @@ function HistoryAlert({ alert, at, dirty, busy, onReread }: { alert: Alert; at: 
 
 type Entry =
   | { readonly kind: 'record'; readonly row: HistoryRow }
+  | { readonly kind: 'nutrition-record'; readonly row: HistoryNutritionRecord }
   | { readonly kind: 'prescription'; readonly row: HistoryPrescription }
   | { readonly kind: 'preinterview'; readonly row: HistoryPreinterview }
   | { readonly kind: 'lab-order'; readonly row: HistoryLabOrder }
@@ -349,6 +364,7 @@ type Entry =
 function mergeEntries(history: RecordHistory): Entry[] {
   const all: Entry[] = [
     ...history.records.map((row): Entry => ({ kind: 'record', row })),
+    ...history.nutritionRecords.map((row): Entry => ({ kind: 'nutrition-record', row })),
     ...history.prescriptions.map((row): Entry => ({ kind: 'prescription', row })),
     ...history.preinterviews.map((row): Entry => ({ kind: 'preinterview', row })),
     ...history.labOrders.map((row): Entry => ({ kind: 'lab-order', row })),
@@ -367,6 +383,7 @@ function HistoryList({
   onReread,
   onDirtyChange,
   onOpenLabReport,
+  nutrition,
 }: {
   history: RecordHistory
   appliedText: string | null
@@ -376,6 +393,7 @@ function HistoryList({
   onReread: Reread
   onDirtyChange: (key: string, dirty: boolean) => void
   onOpenLabReport?: (reportId: string) => void
+  nutrition?: NutritionLinks
 }) {
   const entries = mergeEntries(history)
   const omittedText = history.omittedItemTypes.length === 0 ? null : history.omittedItemTypes.map((t) => (t === 'preinterview' ? '予診の一部（身長・体重のほか）' : t === 'lab-report' ? '検査結果' : recordTypeLabels[t])).join('、')
@@ -387,8 +405,9 @@ function HistoryList({
         </Notice>
       )}
       {omittedText !== null && <Notice kind="warning">{omittedText}は、あなたの職種ではこの一覧に出ません（{omittedText}がないという意味ではありません）。</Notice>}
+      {history.unknownRecordCount > 0 && <Notice kind="warning">この画面では出せない記録が {history.unknownRecordCount}件あります（種類が分からないため、一覧に出していません）。</Notice>}
       {entries.length === 0 ? (
-        omittedText !== null && appliedText !== null ? null : <p>{appliedText !== null ? `条件（${appliedText}）に合う記録はありません。` : 'この患者の確定した記録はまだありません。'}</p>
+        history.unknownRecordCount > 0 ? null : omittedText !== null && appliedText !== null ? null : <p>{appliedText !== null ? `条件（${appliedText}）に合う記録はありません。` : 'この患者の確定した記録はまだありません。'}</p>
       ) : (
         <ol className="history-list" aria-label="記録（診療の日時の新しい順）">
           {entries.map((e) =>
@@ -399,6 +418,10 @@ function HistoryList({
             ) : e.kind === 'lab-order' ? (
               <li key={`lab:${e.row.versionId}`}>
                 <LabOrderItem row={e.row} />
+              </li>
+            ) : e.kind === 'nutrition-record' ? (
+              <li key={`ng:${e.row.recordId}:${e.row.versionId ?? 'draft'}`}>
+                <NutritionRecordItem row={e.row} patient={patient} accessReason={accessReason} links={nutrition} />
               </li>
             ) : e.kind === 'nutrition-request' ? (
               <li key={`nr:${e.row.versionId}`}>
@@ -597,6 +620,58 @@ function LabOrderContent({ row }: { row: HistoryLabOrder }) {
       </p>
       <p className="lab-items">{groupBySpecimen(row.items)}</p>
     </>
+  )
+}
+
+/**
+ * 栄養指導の記録（nutrition-records.md 15.10）。依頼した医師にだけ「未読」「訂正あり（未読）」「取消（未確かめ）」を出す。
+ * ここでは［読んだ］を押せない（ほかの記録と並んで一部だけが見え、読み終えたかを画面で決められない）。取消した記録の中身は開くまで出さない。
+ */
+function NutritionRecordItem({ row, patient, accessReason, links }: { row: HistoryNutritionRecord; patient: PatientDetail; accessReason: string | null; links?: NutritionLinks }) {
+  const draft = row.status === 'draft'
+  const [versionsOpen, setVersionsOpen] = useState(false)
+  const [now] = useState(() => new Date().toISOString())
+  const status = draft
+    ? row.versionNumber >= 2
+      ? `訂正の下書き（第${row.versionNumber}版・あなたの下書き・未確定）`
+      : '下書き（あなたの下書き・未確定）'
+    : row.voiding !== null
+      ? `取消（取消：${staffName(row.voiding.voidedBy)} ${formatDateTime(row.voiding.voidedAt)}　理由：${row.voiding.reason}）`
+      : row.versionNumber >= 2
+        ? `訂正あり（第${row.versionNumber}版）`
+        : '確定'
+  const mark = row.readState !== null && (isUnread(row.readState) || row.readState === 'voided_unacknowledged') ? readStateText(row.readState) : null
+  return (
+    <article className={draft ? 'finalized-record history-draft' : row.voiding !== null ? 'finalized-record voided' : 'finalized-record'} data-record-id={row.recordId} data-patient-id={row.patientId} data-version-id={row.versionId ?? ''}>
+      <h3>
+        診療の日時 {formatDateTime(row.clinicalAt)}　{recordTypeLabels.nutrition_guidance}　<span className="history-status">{status}</span>
+        {mark !== null && (
+          <>
+            {'　'}
+            <StateLabel kind={row.readState === 'voided_unacknowledged' ? 'voided' : 'unconfirmed'}>{mark}</StateLabel>
+          </>
+        )}
+      </h3>
+      <p>
+        書いた職員：{staffName(row.author)}（{professionLabels.dietitian}）{row.finalizedAt !== null && `　確定：${formatDateTime(row.finalizedAt)}`}
+      </p>
+      <p>
+        時間 {minutesText(row.guidanceMinutes)}　{formText(row.guidanceForm)}　{row.request === null ? '依頼なし' : `依頼：${requestText(row.request, now)}`}
+      </p>
+      {row.voiding !== null ? <VoidedContent voiding={row.voiding} soap={row} labels={fieldLabels} /> : <SoapView soap={row} labels={fieldLabels} />}
+      <div className={styles.abandon}>
+        {!draft && links?.onRead !== undefined && <Button onClick={() => links.onRead?.(row.recordId)}>開いて読む</Button>}
+        {links?.onWrite !== undefined && links.onWrite.myName === staffName(row.author) && (
+          <Button onClick={() => links.onWrite?.open({ encounterId: row.encounterId, recordId: row.recordId, draft })}>栄養指導の画面で開く</Button>
+        )}
+        {!draft && (row.versionNumber >= 2 || row.voiding !== null) && (
+          <Button aria-expanded={versionsOpen} onClick={() => setVersionsOpen((o) => !o)}>
+            古い版を見る
+          </Button>
+        )}
+      </div>
+      {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} place="other" />}
+    </article>
   )
 }
 

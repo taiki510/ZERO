@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Serialization;
 using Zero.Kernel.Identifiers;
 using Zero.Modules.Reception;
@@ -48,6 +49,35 @@ public sealed record NutritionRequestLinkInfo(
 public interface INutritionRequestLinks
 {
     Task<NutritionRequestLinkInfo?> GetAsync(NutritionRequestRef request, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 依頼ごとの、取消の有無によらない最新の確定版の確定の日時（7.7、#1126）。表示のためだけに使う（同じ医師の依頼が2つある患者で、記録の依頼を見分ける）。
+    /// 見えない依頼は結果に入れない（呼ぶ側は null と返し、例外にしない。日時1つのために患者の過去の記録の全体を読めなくしない）。
+    /// </summary>
+    Task<IReadOnlyDictionary<NutritionRequestRef, DateTimeOffset>> GetFinalizedAtAsync(IReadOnlyCollection<NutritionRequestRef> requests, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// 栄養指導の画面のために返す受付の形（nutrition-records.md 7.7 の <c>encounter</c>、#1126）。Records と Orders のどの応答でも同じ形にするため、ここの1か所で作る。
+/// 来院の種類・来院の理由・予約・保険・会計連携の状態は入れない（管理栄養士は受付の一覧の権限を持たない。8節）。
+/// </summary>
+public static class NutritionEncounterView
+{
+    /// <param name="encounter">受付の要約。</param>
+    /// <param name="attendingPhysician">担当医の <c>staffId</c>・<c>displayName</c>（呼ぶ側の職員の表示の形）。</param>
+    public static object Of(EncounterSummary encounter, object attendingPhysician)
+    {
+        ArgumentNullException.ThrowIfNull(encounter);
+        return new
+        {
+            encounterId = encounter.EncounterId.Value,
+            serviceDate = encounter.ServiceDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            acceptedAt = encounter.AcceptedAt,
+            departmentName = encounter.DepartmentName,
+            attendingPhysician,
+            status = EncounterStatusCodeNames.Of(encounter.Status),
+        };
+    }
 }
 
 /// <summary>依頼した医師ごとの、栄養指導の記録の読みの状態（nutrition-records.md 3.5・5.4。列に持たず、読むときに決める）。</summary>
@@ -94,11 +124,46 @@ public sealed record NutritionRecordSummaryItem(
 /// <param name="OpenDraftCount">確定も破棄もしていない下書き（記録中）の数（訂正の下書きを含む）。</param>
 /// <param name="Finalized">確定した版のある記録（取消していないもの）。確定の古い順。</param>
 /// <param name="LiveRecords">生きている記録の書き手と状態（依頼の取消の 409 に使う。draft・finalized）。</param>
+/// <param name="Voided">確定した後に取消した記録（取消の新しい順）。<paramref name="Finalized"/> には入れない（7.5、#1126 の A7）。</param>
+/// <param name="MyDrafts">自分の下書きを分ける職員（<see cref="NutritionSummaryViewer.DraftsOf"/>）が書き手の下書き。最後に保存した日時の古い順。</param>
+/// <param name="OtherDraftAuthors">ほかの職員の下書きの書き手。同じ人は1つ、職員の ID の順（書いた順・件数を返さない。REQ-302 の4）。</param>
 public sealed record NutritionRequestRecordSummary(
     bool HasLiveRecord, bool HasLiveFinalizedRecord, int OpenDraftCount, IReadOnlyList<NutritionRecordSummaryItem> Finalized,
-    IReadOnlyList<NutritionLiveRecord> LiveRecords)
+    IReadOnlyList<NutritionLiveRecord> LiveRecords, IReadOnlyList<NutritionVoidedRecordItem> Voided, IReadOnlyList<NutritionMyDraftItem> MyDrafts,
+    IReadOnlyList<StaffId> OtherDraftAuthors)
 {
-    public static readonly NutritionRequestRecordSummary None = new(false, false, 0, [], []);
+    public static readonly NutritionRequestRecordSummary None = new(false, false, 0, [], [], [], [], []);
+}
+
+/// <summary>依頼に結び付いた、確定した後に取消した記録（中身（4欄）・取消の理由・取消した人は持たない。7.5）。</summary>
+/// <param name="VersionNumber">取消したときの版。</param>
+/// <param name="ReadStateForViewer">読む職員が依頼した医師のときだけ値。ほかは null。</param>
+public sealed record NutritionVoidedRecordItem(RecordId RecordId, int VersionNumber, StaffId Author, DateTimeOffset VoidedAt, NutritionRecordReadState? ReadStateForViewer);
+
+/// <summary>依頼に結び付いた、自分の下書き（中身は持たない。7.7）。</summary>
+public sealed record NutritionMyDraftItem(RecordId RecordId, EncounterId EncounterId, int VersionNumber);
+
+/// <summary>患者の、ある職員が書き手の確定していない栄養指導の下書き（中身は持たない。7.6 の <c>myOpenDrafts</c>）。</summary>
+/// <param name="DraftStartedAt">版1の下書きを書き始めた日時（記録の作成の時刻）。訂正の下書きでは DB にないので null。</param>
+public sealed record NutritionOpenDraft(
+    RecordId RecordId, PatientId PatientId, EncounterId EncounterId, int VersionNumber, DateTimeOffset? DraftStartedAt, DateTimeOffset LastDraftedAt,
+    NutritionRequestRef? Request, StaffId? RequestedBy);
+
+/// <summary>
+/// 要約を読む職員の2つの役（7.7、#1126）。引数の順の取り違えを防ぐため、StaffId? を2つ並べず、名前で入れる型にする。
+/// </summary>
+public sealed record NutritionSummaryViewer
+{
+    public static readonly NutritionSummaryViewer None = new();
+
+    /// <summary>既読の状態を返す職員（依頼した医師のときだけ値が入る）。</summary>
+    public StaffId? ReadStatesOf { get; init; }
+
+    /// <summary>
+    /// 自分の下書きを分ける職員。null なら、全員の下書きを <see cref="NutritionRequestRecordSummary.OtherDraftAuthors"/> の側に入れる
+    /// （渡し忘れても、同僚の下書きの記録 ID・受付が応答に出ない向きにする）。
+    /// </summary>
+    public StaffId? DraftsOf { get; init; }
 }
 
 /// <summary>生きている記録の書き手と状態（中身は持たない）。</summary>
@@ -112,7 +177,13 @@ public interface INutritionRecordFacts
 {
     /// <summary>依頼ごとの要約。結び付いた記録のない依頼は <see cref="NutritionRequestRecordSummary.None"/>。</summary>
     Task<IReadOnlyDictionary<NutritionRequestRef, NutritionRequestRecordSummary>> GetByRequestsAsync(
-        IReadOnlyCollection<NutritionRequestRef> requests, StaffId? viewer, CancellationToken cancellationToken);
+        IReadOnlyCollection<NutritionRequestRef> requests, NutritionSummaryViewer viewer, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 患者の、<paramref name="author"/> が書き手の、確定も破棄もしていない栄養指導の下書きすべて（受付の日・依頼の有無・版によらない。上限なし）。
+    /// 最後に保存した日時の古い順。患者・書き手・種類の3つを SQL の条件に入れる（7.7、HZ-010）。
+    /// </summary>
+    Task<IReadOnlyList<NutritionOpenDraft>> ListOpenDraftsOfPatientAsync(PatientId patient, StaffId author, CancellationToken cancellationToken);
 
     /// <summary>その日（Asia/Tokyo）に確定した版のある、生きている（取消していない）記録の依頼（6.8 の (e)）。</summary>
     Task<IReadOnlyCollection<NutritionRequestRef>> ListRequestsFinalizedOnAsync(DateOnly serviceDate, CancellationToken cancellationToken);

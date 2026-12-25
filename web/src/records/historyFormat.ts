@@ -6,7 +6,7 @@ import type { HistoryProfession, HistoryRecordType } from './api'
 export { formatDateTime } from '../ui/format'
 
 export const professionLabels: Record<HistoryProfession, string> = { physician: '医師', nurse: '看護師', dietitian: '管理栄養士' }
-export const recordTypeLabels: Record<HistoryRecordType, string> = { physician_soap: '医師の記録（SOAP）', prescription: '処方', preinterview: '予診', 'lab-order': '検査の指示', 'nutrition-request': '栄養指導の依頼' }
+export const recordTypeLabels: Record<HistoryRecordType, string> = { physician_soap: '医師の記録（SOAP）', nutrition_guidance: '栄養指導の記録', prescription: '処方', preinterview: '予診', 'lab-order': '検査の指示', 'nutrition-request': '栄養指導の依頼' }
 
 /**
  * いま一覧に当てている絞り込みの条件を文字にする（UI-6-10。欄の値ではなく、一覧を読んだときの条件を出す）。

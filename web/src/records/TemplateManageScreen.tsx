@@ -1,5 +1,5 @@
 // 画面 TP「記録のテンプレート」（#547）と「医療機関のテンプレート」（#992）。docs/specs/record-templates.md 14.6・14.7・14.9節。見本 design/mocks/tp-manage.html。
-// scope が own なら自分のテンプレート（医師は医師の記録（SOAP）と予診の聞き取り、看護師は予診の聞き取り。#993）、tenant なら管理者が扱う医療機関のテンプレート。
+// scope が own なら自分のテンプレート（医師は医師の記録（SOAP）と予診の聞き取り、看護師は予診の聞き取り（#993）、管理栄養士は栄養指導の記録（#1126））、tenant なら管理者が扱う医療機関のテンプレート。
 // 患者に結び付かない画面で、患者の情報は読まない・持たない。範囲を替えるときは key を分けて作り直す（入力・版の番号・遅れた応答を持ち越さない）。
 // 出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。他の職員のテンプレートは、サーバーが返さない。
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react'
@@ -7,7 +7,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { Button, Dialog, DialogActions, formatTime, Mark, Notice, SelectField, Table, TextArea, TextField, ZeroLook } from '../ui'
-import { soapFields, soapLabels } from './api'
+import { soapFields } from './api'
 import {
   createTemplate,
   fetchFacilityTemplates,
@@ -24,6 +24,7 @@ import {
   type TemplateTarget,
 } from './templateApi'
 import { contentOf, emptyForm, formOf, hasErrors, newItem, noErrors, signature, validate, type EditForm, type EditItem, type FormErrors, type ItemField } from './templateForm'
+import { soapLabelsOf } from './templateText'
 import styles from './TemplateManageScreen.module.css'
 
 type Load<T> = { kind: 'loading' } | { kind: 'failed' } | { kind: 'ok'; value: T }
@@ -58,16 +59,20 @@ const allTargets: readonly TemplateTarget[] = ['physician_soap', 'nutrition_guid
 
 const targetColumnLabels: Record<TemplateTarget, string> = { physician_soap: '医師の記録', nutrition_guidance: '栄養指導の記録', preinterview_interview: '予診' }
 const targetLabels: Record<TemplateTarget, string> = { physician_soap: '医師の記録（SOAP）', nutrition_guidance: '栄養指導の記録（SOAP）', preinterview_interview: '予診の聞き取り' }
+/** 使う場所が1つの職員の、見出しの右の「使う場所：」。管理栄養士の画面では「栄養指導の記録」だけにする（14.9 の #1126）。 */
+const ownPlaceLabels: Record<TemplateTarget, string> = { ...targetLabels, nutrition_guidance: '栄養指導の記録' }
 const useLabels: Record<TemplateTarget, string> = { physician_soap: '診察画面で使う', nutrition_guidance: '栄養指導で使う', preinterview_interview: '予診で使う' }
 
 const kindLabels: Record<TemplateKind, string> = { choice: '選択肢', number: '数値', text: '決まった文' }
 
-/** 案内の3行目（測定値の扱い）。 */
-const valueGuides = {
-  soap: '予診の測定値と検査の値は、診察画面の［O欄に引用］で入れてください。',
-  interview: '血圧・体重などの測定値は、テンプレートに入れず、予診の測定値の欄に入れてください。',
-  other: '体重などの測定値と検査の値は、テンプレートに入れないでください。',
+/** 案内の3行目：測った値・検査の値をテンプレートに写させない（HZ-177）。 */
+const valueGuides: Record<TemplateTarget, string> = {
+  physician_soap: '予診の測定値と検査の値は、診察画面の［O欄に引用］で入れてください。',
+  nutrition_guidance: '体重や検査の値は、テンプレートに入れないでください。値は、記録を書く画面の左に日付つきで出ます。',
+  preinterview_interview: '血圧・体重などの測定値は、テンプレートに入れず、予診の測定値の欄に入れてください。',
 }
+/** 医療機関のテンプレートの、栄養指導と使う場所を選ぶ前の3行目（どの場所でも誤りにならない文。14.9 の #992）。 */
+const facilityValueGuide = '体重などの測定値と検査の値は、テンプレートに入れないでください。'
 
 /** 範囲（自分のもの／医療機関のもの）で替わる言葉。 */
 const words = {
@@ -100,6 +105,8 @@ type Props = { onDirtyChange: (dirty: boolean) => void } & (
       physician: boolean
       /** 予診の聞き取りのテンプレートを作れる（preinterview.record）。 */
       preinterview: boolean
+      /** 栄養指導の記録のテンプレートを作れる（record.nutrition.write）。 */
+      nutrition?: boolean
     }
   | {
       scope: 'tenant'
@@ -114,14 +121,15 @@ export function TemplateManageScreen(props: Props) {
   const facility = props.scope === 'tenant'
   const physician = props.scope !== 'tenant' && props.physician
   const preinterview = props.scope !== 'tenant' && props.preinterview
+  const nutrition = props.scope !== 'tenant' && props.nutrition === true
   const canUpdate = props.scope !== 'tenant' || props.canUpdate
   const text = words[scope]
   const env = useContext(PatientsEnvContext)
-  /** 使う場所。 */
-  const targets = useMemo<readonly TemplateTarget[]>(
-    () => (facility ? allTargets : [...(physician ? (['physician_soap'] as const) : []), ...(preinterview ? (['preinterview_interview'] as const) : [])]),
-    [facility, physician, preinterview],
-  )
+  /** 使う場所（並びは allTargets の順）。 */
+  const targets = useMemo<readonly TemplateTarget[]>(() => {
+    const writable: Record<TemplateTarget, boolean> = { physician_soap: physician, nutrition_guidance: nutrition, preinterview_interview: preinterview }
+    return facility ? allTargets : allTargets.filter((t) => writable[t])
+  }, [facility, physician, nutrition, preinterview])
   const choosing = targets.length > 1
   const [list, setList] = useState<Load<readonly Row[]>>({ kind: 'loading' })
   const [editing, setEditing] = useState<Editing | null>(null)
@@ -456,8 +464,10 @@ export function TemplateManageScreen(props: Props) {
   const unchosen = form.target === ''
   /** 予診のテンプレートか（入れる欄がなく、案内が違う）。 */
   const forInterview = place === 'preinterview_interview'
-  /** 案内の3行目。自分のテンプレートは、選ぶ前も医師の記録の文（画面 TP のまま）。医療機関のテンプレートは、どの場所でも誤りにならない文。 */
-  const valueGuide = forInterview ? valueGuides.interview : place === 'physician_soap' || (place === '' && !facility) ? valueGuides.soap : valueGuides.other
+  /** 入れる欄の名前。栄養指導の記録では O の欄の名前が違う（#1126）。 */
+  const labels = soapLabelsOf(place)
+  /** 案内の3行目。自分のテンプレートは、選ぶ前は先頭の場所の文。 */
+  const valueGuide = facility && (place === '' || place === 'nutrition_guidance') ? facilityValueGuide : valueGuides[place === '' ? targets[0] : place]
   const conflictOpen = conflict !== null && conflict.done === null
 
   const guide = (
@@ -475,7 +485,7 @@ export function TemplateManageScreen(props: Props) {
       <section ref={screenRef} className={styles.screen} aria-labelledby="templates-title">
         <header className={styles.head}>
           <h1 id="templates-title">{text.title}</h1>
-          <span className={styles.sub}>{facility ? '書ける職種の全員に見えます' : `自分のテンプレート（ほかの職員には見えません）${physician ? '' : '　使う場所：予診の聞き取り'}`}</span>
+          <span className={styles.sub}>{facility ? '書ける職種の全員に見えます' : `自分のテンプレート（ほかの職員には見えません）${physician || choosing ? '' : `　使う場所：${ownPlaceLabels[targets[0]]}`}`}</span>
           <span className={styles.spacer} />
           {canUpdate && (
             <Button disabled={sending} onClick={() => request({ kind: 'new' })}>
@@ -575,7 +585,7 @@ export function TemplateManageScreen(props: Props) {
                           <SelectField label="入れる欄" value={item.section} onChange={(e) => changeItem(item.key, { section: e.target.value as TemplateSection })}>
                             {soapFields.map((f) => (
                               <option key={f} value={f}>
-                                {soapLabels[f]}
+                                {labels[f]}
                               </option>
                             ))}
                           </SelectField>
@@ -647,7 +657,7 @@ export function TemplateManageScreen(props: Props) {
                     </Button>
                   </div>}
                 </fieldset>
-                {conflictOpen && conflict.server !== null && <ServerView server={conflict.server} headingRef={serverRef} />}
+                {conflictOpen && conflict.server !== null && <ServerView server={conflict.server} labels={labels} headingRef={serverRef} />}
               </>
             )}
           </section>
@@ -716,7 +726,7 @@ export function TemplateManageScreen(props: Props) {
 }
 
 /** 保存されている内容（読むだけ）。入力と見比べるために下に並べる。 */
-function ServerView({ server, headingRef }: { server: TemplateDetail; headingRef: Ref<HTMLHeadingElement> }) {
+function ServerView({ server, labels, headingRef }: { server: TemplateDetail; labels: ReturnType<typeof soapLabelsOf>; headingRef: Ref<HTMLHeadingElement> }) {
   return (
     <section className={styles.server} aria-label="保存されている内容">
       <h3 className={styles.itemsTitle} ref={headingRef} tabIndex={-1}>
@@ -728,7 +738,7 @@ function ServerView({ server, headingRef }: { server: TemplateDetail; headingRef
       <ol>
         {server.items.map((i, n) => (
           <li key={n} className={styles.serverItem}>
-            {i.section === 'interview' ? '' : `${soapLabels[i.section]}／`}
+            {i.section === 'interview' ? '' : `${labels[i.section]}／`}
             {kindLabels[i.kind]}：
             {i.kind === 'text' ? i.body : i.kind === 'choice' ? `${i.label}（${i.choices.join('、')}）${i.selection === 'multiple' ? 'いくつでも' : ''}` : `${i.label}（${templateUnitLabels[i.unit ?? '']}、小数${i.decimalPlaces}桁）`}
           </li>

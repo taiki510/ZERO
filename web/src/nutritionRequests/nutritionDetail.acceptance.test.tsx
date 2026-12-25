@@ -35,11 +35,11 @@ async function openPatientByF2(who: Who) {
 }
 
 describe('REQ-412-3・4・HZ-001 一覧から依頼を開く（14.4・14.5）', () => {
-  it('患者を開けてから依頼を読み、見出しに患者、箱に札・医師・日時・3つの欄の全文を出す。左の列の「栄養指導の依頼」は開いた後だけ出る', async () => {
+  it('患者を開けてから依頼を読み、見出しに患者、箱に札・医師・日時・3つの欄の全文を出す。左の列には［栄養指導］が患者を開いた後だけ出て、［栄養指導の依頼］は出ない（#1126 で置き換え。nutrition-records.md 15.1）', async () => {
     const r = req('r-1', p1, { purpose: '架空の目的\n2行目', cautions: '' })
     const calls = serve({ requests: [r, req('r-2', p1b)] })
     await openList()
-    expect(within(nav()).queryByRole('button', { name: '栄養指導の依頼' })).toBeNull()
+    expect(within(nav()).queryByRole('button', { name: '栄養指導' })).toBeNull()
     expect(detailReads(calls)).toEqual([])
     await openRequest(r)
     const patientAt = calls.findIndex((c) => c.path === '/api/patients/p-1')
@@ -50,7 +50,8 @@ describe('REQ-412-3・4・HZ-001 一覧から依頼を開く（14.4・14.5）', 
     expect((await nq1Heading(p1)).textContent).toContain('試験 春子')
     for (const t of ['引き受け待ち', '架空 一郎', '10:05', 'まだいません', '架空の目的\n2行目', 'r-1 の指導', '記載なし', '10:25', '引き受けは取り消せません。引き受けた後も、記録するまで一覧に残ります。']) expect(text()).toContain(t)
     expect(text()).not.toContain('r-2')
-    expect(within(nav()).getByRole('button', { name: '栄養指導の依頼' }).getAttribute('aria-current')).toBe('page')
+    expect(within(nav()).getAllByRole('button', { name: '栄養指導' })).toHaveLength(1)
+    expect(within(nav()).queryByRole('button', { name: '栄養指導の依頼' })).toBeNull()
   })
 
   it('患者を開けなかったときは、依頼を読まず、依頼の画面も出さない', async () => {
@@ -82,13 +83,14 @@ describe('REQ-412-3・4・HZ-001 一覧から依頼を開く（14.4・14.5）', 
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('一覧に戻ると開いた依頼を捨てる。別の患者を開くと、左の列の「栄養指導の依頼」が消え、前の患者の依頼の中身が残らない', async () => {
+  it('一覧に戻ると開いた依頼を捨てる。別の患者を開くと、前の患者の依頼の画面も中身も残らない（左の列の［栄養指導］は、開いている患者のものとして残る）', async () => {
     const r = req('r-1', p1)
     serve({ requests: [r, req('r-2', p1b)] })
     await openList()
     await openRequest(r)
     await openPatientByF2(p3)
-    expect(within(nav()).queryByRole('button', { name: '栄養指導の依頼' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: /^栄養指導の依頼/ })).toBeNull()
+    expect(within(nav()).getAllByRole('button', { name: '栄養指導' })).toHaveLength(1)
     expect(document.body.textContent).not.toContain('r-1 の目的')
     expect(acceptButton()).toBeNull()
   })
