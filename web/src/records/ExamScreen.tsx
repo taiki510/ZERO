@@ -402,6 +402,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const [replacedView, setReplacedView] = useState<{ readonly focus: boolean } | null>(null)
   const finalizedTitleRef = useRef<HTMLHeadingElement>(null)
   const barRef = useRef<HTMLElement>(null)
+  /** 確定のボタンを押し始めたときに開いていた下書き（pressFinalize が比べる）。 */
+  const pressedDraft = useRef<symbol | null>(null)
   const errorTitleRef = useRef<HTMLHeadingElement>(null)
   /** 別の画面で片付いていたために、最後に別のものへ替えた下書きと、その片付き方（破棄の窓を閉じるときの知らせに書く）。 */
   const replacedDraft = useRef<{ opened: symbol; how: '破棄' | '取消' | '確定' | null } | null>(null)
@@ -1102,6 +1104,20 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     if (beforeExamination) startRef.current?.focus()
   }, [ready, beforeExamination, showReopenNotice])
 
+  /**
+   * ［内容を確かめて確定する］が押された。替わった下書きの確定の窓を、替わったことの知らせを読む前に開かない（HZ-104）。
+   * 応答は1回の押下の途中でも返る（ボタンを押し下げた時点で、書いていた欄を離れたときの保存が始まる）ので、押した時点でなく、押し始めたときの下書きと比べる。
+   */
+  const pressFinalize = (clicks: number) => {
+    const from = pressedDraft.current
+    pressedDraft.current = null
+    if (clicks > 1 || (clicks === 1 && from !== null && from !== draftRef.current?.opened)) {
+      // 2度押しの2回目など：窓を開かず、知らせも消さない。押したことでボタンに移ったフォーカスは、残した入力に戻す
+      if (keptRef.current.length > 0) setReplacedView({ focus: true })
+      return
+    }
+    void openConfirm() // キーボードの操作（clicks が0）もここへ来る
+  }
   const openConfirm = async () => {
     setMessage(null)
     setFinalizedNotice(null)
@@ -2513,7 +2529,13 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
                   {orderTabNames[firstDraftTab]}の面を開く
                 </button>
               )}
-              <button type="button" className="primary" disabled={readOnly || !canFinalize || finalizeBlockedReason !== null} onClick={() => void openConfirm()}>
+              <button
+                type="button"
+                className="primary"
+                disabled={readOnly || !canFinalize || finalizeBlockedReason !== null}
+                onPointerDown={() => (pressedDraft.current = draftRef.current?.opened ?? null)}
+                onClick={(e) => pressFinalize(e.detail)}
+              >
                 {isCorrection ? '内容を確かめて訂正を確定する' : '内容を確かめて確定する'}
               </button>
             </div>
@@ -2580,7 +2602,12 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
             ))}
           {/* 中身の区画だけがスクロールする（V-07）。Tab で入れて、キーボードだけで最後まで読める（UI-7-1） */}
           <div className="confirm-content" role="region" tabIndex={0} aria-label="確定する記録の内容">
-            {/* 理由（500文字まで）と書き直しの行は、区画の外に置くと低い画面でボタンが窓の外に出る */}
+            {/* 注意・理由（500文字まで）・書き直しの行は、区画の外に置くと低い画面でボタンが窓の外に出る */}
+            {kept.length > 0 && (
+              <Notice kind="warning">
+                保存できなかった入力（{[...new Set(kept.map((k) => k.from))].join('・')}に書いたもの）が残っています。写した文のほかは、この内容に入っていません。
+              </Notice>
+            )}
             {confirm.versionNumber > 1 && <p className="soap-text">訂正の理由：{confirm.reason}</p>}
             {confirm.rewriteOf !== null && (
               <p>書き直し：取消した記録（{confirm.rewriteOf.voidedAt === null ? '―' : formatDateTime(confirm.rewriteOf.voidedAt)} 取消）から写した文章です。</p>

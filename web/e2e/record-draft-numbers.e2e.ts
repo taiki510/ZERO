@@ -227,3 +227,74 @@ for (const { button, size } of [
     await expect(kept(page)).toHaveCount(0)
     await expect(subjective(page)).toBeFocused()
   })
+
+// 画面の確認 U4（PR #1208）：1回目の応答が返る前と返った後の、どちらで2回目を押しても同じにする。押す・離すを分けて送り、応答との前後を決めて押す（待つ時間に頼らない）
+for (const when of ['1回目の応答が返る前', '1回目の応答が返った後', '欄から直接押し、押している間に欄の自動の保存の応答が返った（押したのは1回）'] as const)
+  test(`#1183・HZ-104：確定のボタンの2度押し（${when}）：替わった下書きの確定の窓を開かず、理由の知らせも消さない。読んでから押し直すと、残した入力が入っていないことを窓に書く`, async ({ page }) => {
+    test.setTimeout(180000)
+    const v = await startOnTabA(page, '最初の文')
+    const tab = await openTabB(page)
+    await finalizeAndCorrectOnTabB(tab, v)
+    await openExam(page, v)
+    await expect(page.getByRole('textbox', { name: /^訂正の理由/ })).toHaveValue('架空の理由：タブB')
+    const correction = await finalizeCorrectionAndCorrectAgain(tab, v)
+
+    const once = when.startsWith('欄から')
+    if (once) {
+      await subjective(page).click()
+      await page.keyboard.press('End')
+      await page.keyboard.type('に、タブAで書き足した文')
+    } else await page.getByRole('textbox', { name: /^訂正の理由/ }).fill('タブAで書き直した理由')
+
+    // 保存の要求を、放すまで止める
+    let release = () => {}
+    const held = new Promise<void>((resolve) => (release = resolve))
+    await page.route('**/api/records/*/draft', async (route) => {
+      await held
+      await route.continue()
+    })
+    const finalize = page.getByRole('button', { name: '内容を確かめて訂正を確定する' })
+    // ボタンに届いた押下の回数（何度目か）と、そのとき残した入力が出ていたか＝1回目の応答が返っていたか
+    await finalize.evaluate((el) => {
+      const seen: [number, boolean][] = []
+      Object.assign(window, { pressesSeen: seen })
+      el.addEventListener('click', (e) => seen.push([(e as MouseEvent).detail, document.querySelector('[aria-label="保存できなかった入力"]') !== null]), true)
+    })
+    const box = (await finalize.boundingBox())!
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+    await page.mouse.down()
+    if (once) {
+      release()
+      await expect(kept(page)).toBeVisible()
+      await page.mouse.up()
+    } else {
+      await page.mouse.up()
+      if (when === '1回目の応答が返った後') {
+        release()
+        await expect(kept(page)).toBeVisible()
+      }
+      await page.mouse.down({ clickCount: 2 })
+      await page.mouse.up({ clickCount: 2 })
+      release()
+    }
+    const why = page.getByText(/別の画面で確定した可能性があります）。今は訂正の下書き（第3版）を開いています。/)
+    await expect(kept(page)).toBeFocused()
+    await page.waitForTimeout(500) // 遅れて窓が開かないことも見る
+    expect(await page.evaluate(() => (window as unknown as { pressesSeen: unknown }).pressesSeen)).toEqual(once ? [[1, true]] : [[1, false], [2, when === '1回目の応答が返った後']])
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await expect(why).toBeInViewport({ ratio: 1 })
+    await expect(kept(page)).toBeInViewport({ ratio: 1 })
+    await expect(kept(page)).toBeFocused()
+    expect((await recordsOf(page, v)).drafts).toEqual([correction])
+
+    // 知らせを読んでから改めて押すと、今の下書き（第3版）の窓が開く。低い画面でも、注意とボタンが見える
+    await page.setViewportSize({ width: 1366, height: 660 })
+    await finalize.click()
+    const dialog = page.getByRole('dialog', { name: '訂正を確定する' })
+    await expect(dialog).toContainText('架空の理由：タブBの2回目')
+    await expect(dialog.getByText('保存できなかった入力（訂正の下書き（第2版）に書いたもの）が残っています。写した文のほかは、この内容に入っていません。')).toBeInViewport({ ratio: 1 })
+    for (const name of ['やめる', '訂正を確定する']) await expect(dialog.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
+    await snap(page, `finalize-with-kept-${once ? 'press' : when === '1回目の応答が返った後' ? 'after' : 'before'}`)
+    await dialog.getByRole('button', { name: 'やめる' }).click()
+    await expect(kept(page)).toContainText('タブAで書き')
+  })
