@@ -397,6 +397,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const [kept, setKept] = useState<readonly KeptInput[]>([])
   const keptRef = useRef<readonly KeptInput[]>([])
   const keptBoxRef = useRef<HTMLDivElement>(null)
+  const messageRef = useRef<HTMLDivElement>(null)
   /** 入力を残した回数（欄の中身が替わったので、書いていた欄からフォーカスを外す求め）。 */
   const [keptFocus, setKeptFocus] = useState(0)
   /** 別の画面で片付いていたために、最後に別のものへ替えた下書きと、その片付き方（破棄の窓を閉じるときの知らせに書く）。 */
@@ -730,8 +731,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     const now = document.activeElement
     const writing = (now instanceof HTMLTextAreaElement || now instanceof HTMLInputElement) && now.closest('[data-record-editor]') !== null
     if (box === null || !(now === null || now === document.body || writing)) return
-    revealBelowHeader(box)
+    revealBelowHeader(messageRef.current ?? box) // 残した理由の文から見せる（その下に残した入力が続く）
     box.focus({ preventScroll: true })
+    // フォーカスを移しても、前の欄の選択位置は残る。日本語入力などの文字の挿入はそこへ入りうるので、選択も消す。
+    document.getSelection()?.removeAllRanges()
   }, [keptFocus])
 
   /** 失敗の応答を受ける（保存・作成で共通）。 */
@@ -2230,7 +2233,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
               </div>
             )}
             {startInfo !== null && <Notice kind="info">{startInfo}</Notice>}
-            {message !== null && <Notice kind="error">{message}</Notice>}
+            {message !== null && (
+              <div ref={messageRef}>
+                <Notice kind="error">{message}</Notice>
+              </div>
+            )}
             {keptInputs}
 
             {encounter.status === 'cancelled' || block?.kind === 'cancelled' ? (

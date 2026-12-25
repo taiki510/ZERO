@@ -119,6 +119,25 @@ test('#1183・HZ-104：別のタブで確定して訂正を書きかけた後、
   await expect(page.getByRole('dialog')).toContainText('保存できなかった入力が、記録の面に残っています。')
 })
 
+test('#1183・HZ-104：長い文を書いて次の欄へ移ったとき（自動の保存）に断られても、別の画面で確定された理由の文と残した入力が画面の中に見え、続けて打った文は訂正の下書きに入らない', async ({ page }) => {
+  test.setTimeout(180000)
+  const v = await startOnTabA(page, 'タブAの最初の文')
+  const correction = await finalizeAndCorrectOnTabB(await openTabB(page), v)
+
+  await subjective(page).fill(`タブAの長い文。${'\n架空の経過を続けて書いた。'.repeat(25)}`)
+  await page.getByLabel('P（計画）').click() // 欄を離れると自動で保存する
+  await expect(kept(page)).toBeFocused()
+  await expect(page.getByText(/別の画面で確定した可能性があります）。今は訂正の下書き（第2版）を開いています。/)).toBeInViewport({ ratio: 1 })
+  await expect(kept(page)).toBeInViewport({ ratio: 1 })
+  await expect(kept(page)).toContainText('S（患者の訴え）：タブAの長い文。')
+  // 日本語は文字の挿入（フォーカスでなく選択位置に入る）、英数字はキー入力。どちらも訂正の下書きの欄に入らない
+  await page.keyboard.type('続けて打った文 abc')
+  await expect(kept(page)).toBeFocused()
+  await snap(page, 'kept-long-input')
+  await page.waitForTimeout(3500)
+  expect(await recordsOf(page, v)).toEqual({ drafts: [correction], versions: [[1, 'タブAの最初の文']] })
+})
+
 test('#1183・HZ-104：確定の窓を開いたまま、別のタブで確定して訂正を書きかけた。前のタブの［確定する］は訂正の下書きを確定せず、「確定しました」と出さない', async ({ page }) => {
   test.setTimeout(180000)
   const v = await startOnTabA(page, 'タブAの窓に出ている文')

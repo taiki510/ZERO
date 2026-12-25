@@ -1,6 +1,7 @@
 /* 保存できなかった入力（#1183）。記録の面の知らせの下に置く。長い文でも欄を押し下げすぎないよう、中身だけをスクロールさせる。 */
 .box {
-  --layout-kept-max-height: 9rem;
+  /* 1366×768 で、上の理由の文と一緒に記録の面に収まる高さ */
+  --layout-kept-max-height: 4rem;
   display: grid;
   gap: var(--zero-space-1);
 }
@@ -19,4 +20,10 @@
 .items {
   max-height: var(--layout-kept-max-height);
   overflow: auto;
+}
+
+@media (min-height: 900px) {
+  .box {
+    --layout-kept-max-height: 9rem;
+  }
 }
