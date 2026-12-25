@@ -90,6 +90,8 @@ jobs:
           dir="$(find "$ZERO_SCREENS_ROOT" -mindepth 3 -maxdepth 3 -name README.md -type f -printf '%h\n' | head -1)"
           if [ -n "$dir" ]; then
             echo "$rc" >"$dir/album-exit"
+            # 見本はどの組も同じものを撮る。成果物の保存容量を使わないよう、まとめるときに使う組1の分だけを残す
+            [ "$ZERO_ALBUM_PART" = 1 ] || rm -rf "$dir/mocks"
             echo "dir=$dir" >>"$GITHUB_OUTPUT"
             echo "ready=true" >>"$GITHUB_OUTPUT"
             { echo '### 撮影集'; echo; cat "$dir/README.md"; } >>"$GITHUB_STEP_SUMMARY"
