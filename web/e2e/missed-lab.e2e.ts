@@ -9,6 +9,7 @@
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { loginByScreen, type DevUserId } from './support/devApp.ts'
+import { expectSeen, hiddenBecause } from './support/visible.ts'
 
 type Json = Record<string, unknown>
 
@@ -137,47 +138,6 @@ async function openLabTask(page: Page, user: DevUserId, server: Server): Promise
   await expect(page.getByRole('heading', { name: /検査の結果がない指示の対応/ })).toBeVisible()
 }
 
-// ---- 見えているか ----
-
-/** 要素の文字（文字のない入力の欄は枠）の全部が見えているか。見えていなければ、隠れているわけを返す。 */
-async function hiddenBecause(target: Locator): Promise<string | null> {
-  return target.evaluate((el) => {
-    const range = document.createRange()
-    range.selectNodeContents(el)
-    const boxes = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0)
-    if (boxes.length === 0 || el instanceof HTMLTextAreaElement || el instanceof HTMLButtonElement) boxes.push(el.getBoundingClientRect())
-    const clip = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
-    for (let n: Element | null = el; n !== null && n !== document.documentElement; n = n.parentElement) {
-      const style = getComputedStyle(n)
-      if (n === el || (style.overflowX === 'visible' && style.overflowY === 'visible')) continue
-      const r = n.getBoundingClientRect()
-      if (style.overflowX !== 'visible') {
-        clip.left = Math.max(clip.left, r.left)
-        clip.right = Math.min(clip.right, r.right)
-      }
-      if (style.overflowY !== 'visible') {
-        clip.top = Math.max(clip.top, r.top)
-        clip.bottom = Math.min(clip.bottom, r.bottom)
-      }
-    }
-    for (const b of boxes) {
-      if (b.left < clip.left - 1 || b.right > clip.right + 1 || b.top < clip.top - 1 || b.bottom > clip.bottom + 1) {
-        return `はみ出している（上${Math.round(b.top)} 下${Math.round(b.bottom)}、見える範囲 上${Math.round(clip.top)} 下${Math.round(clip.bottom)}）`
-      }
-      const hit = document.elementFromPoint((b.left + b.right) / 2, (b.top + b.bottom) / 2)
-      if (hit !== null && !el.contains(hit) && !hit.contains(el)) return `ほかの要素（${hit.tagName}）が重なっている`
-    }
-    return null
-  })
-}
-
-async function expectSeen(items: [string, Locator][]): Promise<void> {
-  for (const [name, target] of items) {
-    await expect(target, `${name} がない`).toHaveCount(1)
-    expect.soft(await hiddenBecause(target), `${name} の全部が見えない`).toBeNull()
-  }
-}
-
 // ---- V-15：K1 ----
 
 for (const { size, rows } of [
@@ -192,7 +152,7 @@ for (const { size, rows } of [
       ...conditions.map((c, i): [string, Locator] => [`条件${i + 1}`, page.getByText(`${c.name}：${c.text}`, { exact: true })]),
       ['拾えない漏れの1行', page.getByText(limitationText, { exact: true })],
       ['台帳の要確認の件数', page.getByText(/^台帳の要確認\s*1件$/)],
-      ['閉じた後もの件数', page.getByText(/^閉じた後も条件に当たり続けている患者\s*0件$/)],
+      ['閉じた後もの件数', page.getByText(/^閉じた後も残っている患者\s*0件$/)],
       ['絞り込みの件数（すべて）', filters.getByText('9件', { exact: true })],
       ['絞り込みの件数（担当なし）', filters.getByText('2件', { exact: true })],
       ['絞り込みの件数（自分の担当）', filters.getByText('0件', { exact: true })],
@@ -327,12 +287,13 @@ for (const size of sizes) {
 
 const dialogOf = (page: Page) => page.getByRole('dialog')
 
-/** 窓のどの時点でも見えていること：患者、種類、［やめる］、実行のボタン。K6 では「閉じた後：」の文の全体も。 */
+/** 窓のどの時点でも見えていること：患者（患者ID・氏名・生年月日と年齢を、準備した患者の値で）、種類、［やめる］、実行のボタン。K6 では「閉じた後：」の文の全体も。 */
 async function expectDialog(page: Page, run: string, extra: [string, Locator][] = []): Promise<void> {
   const dialog = dialogOf(page)
   await expectSeen([
     ['患者ID', dialog.getByText('0056201', { exact: true })],
     ['氏名', dialog.getByText(/^架空川原\s美知恵莉$/)],
+    ['生年月日と年齢', dialog.getByText('1951/06/15（満75歳）', { exact: true })],
     ['種類', dialog.getByText('検査の結果なし', { exact: true })],
     ['［やめる］', dialog.getByRole('button', { name: 'やめる' })],
     [`［${run}］`, dialog.getByRole('button', { name: run, exact: true })],

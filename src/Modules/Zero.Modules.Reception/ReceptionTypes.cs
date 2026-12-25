@@ -101,6 +101,12 @@ public interface IEncounterDirectory
     Task<EncounterSummary?> GetAsync(EncounterId encounter, CancellationToken cancellationToken);
 
     /// <summary>
+    /// 受付の集まりの要約（取消した受付を含む。並びは問わない）。見えない受付は結果に入らない。患者の文書の一覧が、文書ごとの受付を1件ずつ読まないため
+    /// （docs/specs/documents.md 4節、#550）。
+    /// </summary>
+    Task<IReadOnlyList<EncounterSummary>> GetManyAsync(IReadOnlyCollection<EncounterId> encounters, CancellationToken cancellationToken);
+
+    /// <summary>
     /// 患者の集まりの、ある診療日の受付（取消を除く。受付時刻の順）。過去の日も読む（会計連携のレセコンの受付の一覧が、
     /// 結び付けの候補を示すため。billing-link-m3-ui.md 10節の1）。
     /// </summary>

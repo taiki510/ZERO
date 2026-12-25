@@ -286,7 +286,7 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
           {toCheck.length > 0 && <span className="tag">確かめが要ります</span>}{' '}
           <a href="#care-to-check">見る</a>
           {'　'}
-          <span>閉じた後も条件に当たり続けている患者 {still.length}件</span>
+          <span>閉じた後も残っている患者 {still.length}件</span>
           {still.length > 0 && <span className="tag">確かめが要ります</span>}{' '}
           <a href="#care-still-matching">見る</a>
         </p>
@@ -510,7 +510,12 @@ export function CareListScreen({ cache, onCache, mode, focusTaskId, canManageEnr
             )}
           </section>
           <section id="care-still-matching" aria-labelledby="care-still-title" className="care-other">
-            <h2 id="care-still-title">閉じた後も条件に当たり続けている患者</h2>
+            <h2 id="care-still-title">閉じた後も残っている患者</h2>
+            {still.length > 0 && (
+              <p>
+                担当は付いていません。閉じた作業を開いて、予約や連絡がまだ要るかを確かめてください。受診中断で予約が要るときは、本体で診察の予約を取るか、医師に新しい次回の目安を記録してもらってください。
+              </p>
+            )}
             {still.length === 0 ? (
               <p>0件です。</p>
             ) : (

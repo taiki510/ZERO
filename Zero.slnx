@@ -19,6 +19,7 @@
     <Project Path="src/Modules/Zero.Modules.BillingLink/Zero.Modules.BillingLink.csproj" />
     <Project Path="src/Modules/Zero.Modules.CareSupport/Zero.Modules.CareSupport.csproj" />
     <Project Path="src/Modules/Zero.Modules.FhirApi/Zero.Modules.FhirApi.csproj" />
+    <Project Path="src/Modules/Zero.Modules.Documents/Zero.Modules.Documents.csproj" />
     <Project Path="src/Modules/Zero.Modules.Orders/Zero.Modules.Orders.csproj" />
     <Project Path="src/Modules/Zero.Modules.Patients/Zero.Modules.Patients.csproj" />
     <Project Path="src/Modules/Zero.Modules.Platform/Zero.Modules.Platform.csproj" />

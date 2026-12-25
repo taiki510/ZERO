@@ -32,6 +32,8 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         // #533（lab-results-import.md 3.2節、ADR-0045）。Orders は検査結果のファイルの読みの部品（Zero.LabResultFiles）を使う。部品は何も参照しない（LR-13）。
         ["Zero.Modules.Orders"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records", "Zero.LabResultFiles"],
         ["Zero.LabResultFiles"] = [],
+        // #550（docs/specs/documents.md 4節、ADR-0063）。文書は出所の公開の読みの口（予診＝Records、検査結果・病名・処方＝Orders）を使う。本体の診療のモジュールの右端。
+        ["Zero.Modules.Documents"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records", "Zero.Modules.Orders"],
         // BillingLink は BL-4 で Orders の公開の読みの口（確定した処方）を使う（prescriptions.md 13節の16。今は参照していない）。
         ["Zero.Modules.BillingLink"] = ["Zero.Kernel", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception", "Zero.Modules.Records", "Zero.Modules.Orders"],
         // #273（docs/specs/care-followup.md 4.1節、ADR-0027）。診療支援層：業務の規則（Core）は Zero.* を参照しない。FHIR の変換（Fhir）は Core だけ。
@@ -58,7 +60,7 @@ public sealed class ModuleStructureTests(ZeroApiFactory factory) : IClassFixture
         ["Zero.Api"] =
         [
             "Zero.Kernel", "Zero.Modules.Platform", "Zero.Modules.Audit", "Zero.Modules.Tenancy", "Zero.Modules.Access", "Zero.Modules.Patients", "Zero.Modules.Reception",
-            "Zero.Modules.Records", "Zero.Modules.Orders", "Zero.Modules.BillingLink", "Zero.Modules.CareSupport", "Zero.Modules.FhirApi", "Zero.ReceiptSystem.Mock",
+            "Zero.Modules.Records", "Zero.Modules.Orders", "Zero.Modules.Documents", "Zero.Modules.BillingLink", "Zero.Modules.CareSupport", "Zero.Modules.FhirApi", "Zero.ReceiptSystem.Mock",
             "Zero.SyntheticData",
         ],
     };

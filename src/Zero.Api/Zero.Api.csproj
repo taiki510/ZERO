@@ -15,6 +15,7 @@
     <ProjectReference Include="..\Modules\Zero.Modules.Platform\Zero.Modules.Platform.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Reception\Zero.Modules.Reception.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Records\Zero.Modules.Records.csproj" />
+    <ProjectReference Include="..\Modules\Zero.Modules.Documents\Zero.Modules.Documents.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Orders\Zero.Modules.Orders.csproj" />
     <ProjectReference Include="..\Modules\Zero.Modules.Tenancy\Zero.Modules.Tenancy.csproj" />
     <ProjectReference Include="..\Zero.ReceiptSystem.Mock\Zero.ReceiptSystem.Mock.csproj" />

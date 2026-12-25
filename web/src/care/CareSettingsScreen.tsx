@@ -6,7 +6,7 @@ import { useFailureText } from '../patients/env'
 import { ForbiddenError } from '../patients/api'
 import { UnauthorizedError } from '../auth/session'
 import { Button, Dialog, DialogActions, DialogBody, formatTime, Notice, Panel, TextArea, TextField } from '../ui'
-import { fetchCareDaySettings, labOverdueKey, putCareDaySetting, repickKey, type CareDayKey, type CareDaySetting, type CareDaySettings } from './settingsApi'
+import { fetchCareDaySettings, labOverdueKey, nextVisitOverdueKey, putCareDaySetting, repickKey, type CareDayKey, type CareDaySetting, type CareDaySettings } from './settingsApi'
 import styles from './CareSettingsScreen.module.css'
 
 const REASON_MAX = 500
@@ -21,6 +21,18 @@ type CardText = {
 }
 
 const cards: Readonly<Record<CareDayKey, CardText>> = {
+  [nextVisitOverdueKey]: {
+    title: '次回の目安を過ぎた患者を拾う日数',
+    description: [
+      '医師が記録した次回の目安の日から、この日数以上たっても、目安の後の予約がない患者を拾います。日数は医師が決めてください。1〜365日。使わないときは「使わない」を選びます。',
+      '継続管理の台帳の患者だけに効きます。本体の「次回の目安・予約なし」の一覧の印には効きません。',
+    ],
+    effect: (before, after) => {
+      if (after === null) return '次の抽出から、次回の目安では患者を拾いません。開いている作業は消えません。'
+      const picks = `次の抽出から、次回の目安の日から${after}日以上たっても、目安の後の予約がない患者を拾います。`
+      return typeof before === 'number' && after > before ? `${picks}開いている作業は消えません。` : `${picks}すでにその日数を過ぎている患者も拾うので、作業が増えることがあります。`
+    },
+  },
   [labOverdueKey]: {
     title: '検査の結果がない指示を拾う日数',
     description: [
@@ -39,11 +51,11 @@ const cards: Readonly<Record<CareDayKey, CardText>> = {
     title: '対応済みにした後の拾い直しの日数',
     description: [
       '対応済みで閉じた作業の患者が条件に当たり続けているとき、閉じてから何日たったら、もう一度拾うかを決めます。受診中断と検査の結果なしの両方に効きます。日数は医師が決めてください。1〜365日。',
-      '「使わない」では、日数がたっただけでは拾い直しません。「閉じた後も条件に当たり続けている患者」に出ます。',
+      '「使わない」では、日数がたっただけでは拾い直しません。「閉じた後も残っている患者」に出ます。',
     ],
     effect: (_before, after) =>
       after === null
-        ? '次の抽出から、日数がたっただけでは拾い直しません。「閉じた後も条件に当たり続けている患者」に出ます。'
+        ? '次の抽出から、日数がたっただけでは拾い直しません。「閉じた後も残っている患者」に出ます。'
         : `次の抽出から、対応済みで閉じて${after}日以上たち、条件に当たり続けている患者を、もう一度拾います。`,
   },
 }
@@ -99,10 +111,11 @@ export function CareSettingsScreen({ canUpdate }: { canUpdate: boolean }) {
           <>
             <p className={styles.lead}>日数の設定は、次の抽出から効きます。使わない設定では、その条件で患者を拾いません。</p>
             <div className={styles.cards}>
+              <DayCard settingKey={nextVisitOverdueKey} initial={load.settings[nextVisitOverdueKey]} canUpdate={canUpdate} />
               <DayCard settingKey={labOverdueKey} initial={load.settings[labOverdueKey]} canUpdate={canUpdate} />
               <DayCard settingKey={repickKey} initial={load.settings[repickKey]} canUpdate={canUpdate} />
             </div>
-            <p className={styles.lead}>受診中断を拾う日数は、この画面ではまだ変えられません。</p>
+            <p className={styles.lead}>受診中断を拾うほかの日数（予定の超過、最終受診からの期間）は、この画面ではまだ変えられません。</p>
           </>
         )}
       </div>

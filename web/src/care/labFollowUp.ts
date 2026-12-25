@@ -7,6 +7,8 @@ import { slashDate, sourceStateText, staffText } from './text'
 export const LAB_KIND = 'missed_lab_follow_up'
 export const VISIT_KIND = 'missed_visit_follow_up'
 const LAB_CONDITION = 'lab_order_without_result'
+/** 「次回の目安」の条件の符号（next-visit-follow-up.md 7.1）。 */
+export const GUIDE_CONDITION = 'next_visit_unbooked'
 
 const kindLabels: Readonly<Record<string, string>> = { [VISIT_KIND]: '受診中断', [LAB_KIND]: '検査の結果なし' }
 
@@ -53,7 +55,7 @@ export function sceneOf(d: TaskDetail): Scene {
   return d.labReadable === true ? 'picks' : 'unreadable'
 }
 
-const SILENT = '結果のない指示が残っていても拾いません。「閉じた後も条件に当たり続けている患者」にも出ません。'
+const SILENT = '結果のない指示が残っていても拾いません。「閉じた後も残っている患者」にも出ません。'
 const notPicked: Readonly<Record<Exclude<Scene, 'picks'>, string>> = {
   ended: `台帳の登録を終えているので、${SILENT}`,
   notInUse: `「検査の結果なし」の条件をいまは使っていないので、${SILENT}`,
@@ -83,7 +85,7 @@ function remaining(d: TaskDetail) {
     notYetVisited,
     dated: count(orders, (o) => o.state === 'no_result' && o.basisDate !== null),
     uncovered: count(d.labOrders ?? [], (o) => o.coverage === 'uncovered'),
-    unknownText: unknown === 0 ? '' : `確かめられない指示${unknown}件は、この後は拾いません。「閉じた後も条件に当たり続けている患者」にも出ません。結果を本体で確かめてください。`,
+    unknownText: unknown === 0 ? '' : `確かめられない指示${unknown}件は、この後は拾いません。「閉じた後も残っている患者」にも出ません。結果を本体で確かめてください。`,
     notYetText: notYetVisited === 0 ? '' : `まだ受診がない指示（次回の受診時）${notYetVisited}件は、次の受診があるまで拾いません。`,
   }
 }
@@ -109,7 +111,7 @@ export function afterCloseText(d: TaskDetail, outcome: string | null, endEnrollm
     text += `${r.unknown > 0 || showNotYet ? 'この作業のほかの指示は' : 'この作業の指示は'}、予約の日から設定の日数がたっても結果がなければ、もう一度拾います（400日を過ぎた指示は拾いません）。`
   } else if (outcome !== null && outcome !== 'appointment_booked' && outcome !== 'lab_resolved' && r.dated + r.notYetVisited > 0) {
     text += `${r.unknown > 0 ? 'この作業のほかの指示は' : 'この作業の指示は'}、${repickAfterClose ? '閉じてから設定の日数がたつまでは、' : ''}条件に当たっても、新しい作業になりません。`
-    if (r.uncovered === 0) text += '当たっている間は「閉じた後も条件に当たり続けている患者」に出ます。'
+    if (r.uncovered === 0) text += '当たっている間は「閉じた後も残っている患者」に出ます。'
     if (repickAfterClose) text += '400日を過ぎた指示は、その後も拾いません。'
   }
   if (r.uncovered > 0) text += `この作業の理由にない${r.uncovered}件は、次の抽出でも条件に当たれば、新しい作業になります。`
@@ -228,6 +230,11 @@ export function limitationLine(c: Conditions): string {
   }
   const has = (kind: string) => used.some((x) => x.kind === kind)
   const [overdue, since, lab] = [has('appointment_overdue'), has('since_last_visit'), has(LAB_CONDITION)]
+  // 次回の目安は、受診が戻った患者も拾うので、「別の用件で受診した患者」を例に出さない（最終受診からの期間も使うときは、広い方の例のまま。next-visit-follow-up.md 12.4）。
+  if (has(GUIDE_CONDITION) && !since) {
+    const missed = ['次回の目安も予約もない患者', '別の用件の予約がある患者', ...(overdue ? [] : ['予約したが来院しなかった患者'])]
+    return `ここに出ない漏れもあります（${[...missed, lab ? '次の受診がまだない検査の指示' : '検査の結果がない指示'].join('、')}など）`
+  }
   const visit = since ? ['別の用件の受診や予約がある患者'] : overdue ? ['予約を取り消したままの患者', '別の用件で受診した患者'] : lab ? ['受診の途切れた患者'] : null
   if (visit === null) return 'ここに出ない漏れもあります'
   const labs = !lab ? ['検査の結果がない指示'] : overdue && !since ? ['次の受診がまだない検査の指示'] : ['次の受診がまだない検査の指示', '一部だけ届いた結果']

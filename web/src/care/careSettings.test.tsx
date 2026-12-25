@@ -10,6 +10,7 @@ import { CareSettingsScreen } from './CareSettingsScreen'
 configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
 
+const GUIDE = 'care.extraction.next_visit_overdue_days'
 const LAB = 'care.extraction.lab_overdue_days'
 const REPICK = 'care.extraction.repick_after_close_days'
 const labTitle = '検査の結果がない指示を拾う日数'
@@ -28,6 +29,7 @@ type Put = { url: string; body: { value: { days?: number; off?: boolean }; expec
 /** 偽のサーバー。put が応答を返せばそれを使い、なければ版を照らして保存する。 */
 function server(options: { lab?: Row; repick?: Row; get?: () => Response | null; put?: (p: Put, apply: () => Response) => Response | Promise<Response> } = {}) {
   const rows: Record<string, Row> = {
+    [GUIDE]: { value: null, source: 'default', revision: 0 }, // 次回の目安の日数（#561）。確かめは nextVisitListSettings.acceptance.test.tsx
     [LAB]: options.lab ?? { value: null, source: 'default', revision: 0 },
     [REPICK]: options.repick ?? { value: null, source: 'default', revision: 0 },
   }
@@ -36,7 +38,7 @@ function server(options: { lab?: Row; repick?: Row; get?: () => Response | null;
     'fetch',
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/api/settings') return options.get?.() ?? json([row(LAB, 180, rows[LAB]), row(REPICK, 365, rows[REPICK])])
+      if (url === '/api/settings') return options.get?.() ?? json([row(GUIDE, 365, rows[GUIDE]), row(LAB, 180, rows[LAB]), row(REPICK, 365, rows[REPICK])])
       if (init?.method !== 'PUT') return json({}, 404)
       const put: Put = { url, body: JSON.parse(String(init.body)) as Put['body'] }
       puts.push(put)
@@ -100,7 +102,7 @@ describe('#1057 継続管理の日数の設定', () => {
     ])
       expect(card(labTitle).getByText(text)).toBeTruthy()
     expect(card(repickTitle).getByText(/受診中断と検査の結果なしの両方に効きます。/)).toBeTruthy()
-    expect(screen.getByText('受診中断を拾う日数は、この画面ではまだ変えられません。')).toBeTruthy()
+    expect(screen.getByText('受診中断を拾うほかの日数（予定の超過、最終受診からの期間）は、この画面ではまだ変えられません。')).toBeTruthy()
   })
 
   it.each([
