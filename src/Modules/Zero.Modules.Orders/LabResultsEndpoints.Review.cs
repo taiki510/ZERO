@@ -309,7 +309,9 @@ internal static partial class LabResultsEndpoints
         var names = await StaffRefsAsync(staffDirectory, page.Select(r => r.Summary.ReviewerStaffId).Concat(unlinkNotices.Select(n => n.UnlinkedBy))
             .Concat(documents.SelectMany(g => g).Select(d => d.FinalizedBy).OfType<StaffId>().Select(s => s.Value)), ct);
         // 取り消した結び付けを指す指示（#536。結果への対応の設計メモ 6.7）：知らせに、指示ごとの状態と、取消の時点で患者に伝えていたか（contactedPatient）を添える
-        var unlinkedFollowUps = (await store.FollowUpsOfLinksAsync(unlinkNotices.Select(n => n.ReportId).ToList(), ct)).ToLookup(x => x.LinkId);
+        // 同じ患者に残っている報告を指す指示（#1169。同 6.6b の8）：患者に伝えた記録があるかを添える
+        var noticeFollowUps = (await store.FollowUpsOfLinksAsync(unlinkNotices.SelectMany(n => n.Remaining.Select(x => x.Row.Link.ReportId).Append(n.ReportId)).ToList(), ct))
+            .ToLookup(x => x.LinkId);
         // 目立たせる日数（5.6）。既定は値なし＝目立たせない。保存値が読めなければ値なしに倒し、出どころ failSafe を応答に出す（ADR-0014。画面が読めないことを示す）。
         var (highlightAfterDays, highlightSource) = await settings.ReadHighlightAfterDaysAsync(ct);
         var items = page.Select(r =>
@@ -376,8 +378,12 @@ internal static partial class LabResultsEndpoints
                 ["remaining"] = n.Remaining.Select(x => With(RemainingJson(x), new Dictionary<string, object?>(StringComparer.Ordinal)
                 {
                     ["reviewedByMe"] = x.Row.ReviewedByMe,
+                    // 読んでいる医師の記録が、この報告への対応の止めを外すか（今の結び付けを確認したか対応を指示した。6.6b の1と同じ条件）
+                    ["concernsMe"] = x.Row.ReviewedByMe || x.Row.InstructedByMe,
+                    // 今の結び付けの指示（取り下げたものを含む）のどれかに、患者に伝えた記録があるか
+                    ["toldPatient"] = noticeFollowUps[x.Row.Link.LinkId].Any(f => LabFollowUpState.ToldPatient(f).Told),
                 })).ToList(),
-                ["followUps"] = unlinkedFollowUps[n.LinkId].Select(x => new
+                ["followUps"] = noticeFollowUps[n.LinkId].Select(x => new
                 {
                     followUpId = x.Id, code = x.Kind.Code, name = x.Kind.Name, assigneeRole = x.Kind.AssigneeRole, state = LabFollowUpState.Of(x),
                     contactedPatient = LabFollowUpState.ContactedPatient(x),

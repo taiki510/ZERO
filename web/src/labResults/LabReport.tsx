@@ -6,6 +6,7 @@ import { UnauthorizedError } from '../auth/session'
 import type { FollowUpSummary } from '../labFollowUps/api'
 import { FollowUpLines, type FollowUpActions } from '../labFollowUps/FollowUpLines'
 import { useInstructStep, type InstructOutcome } from '../labFollowUps/useInstructStep'
+import { doubtMark } from '../labFollowUps/specimenDoubt'
 import { followUpStateKind, followUpStateText, METHOD_TEXT } from '../labFollowUps/state'
 import steps from '../labFollowUps/steps.module.css'
 import type { ExamVisit } from '../labFollowUps/visit'
@@ -13,7 +14,7 @@ import { WithdrawDialog, type WithdrawTarget } from '../labFollowUps/WithdrawDia
 import { ForbiddenError, NetworkError, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
-import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDate, formatDateOf, formatDateTime, formatTime, Notice, PatientNumber, StateLabel, Table, ZeroLook } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, formatDate, formatDateOf, formatDateTime, formatTime, Mark, Notice, PatientNumber, StateLabel, Table, ZeroLook } from '../ui'
 import { postReview, type LabReportDetail, type LabValue, type ReviewState } from './api'
 import { PreviousUnlinks, UnlinkedElsewhereOnly } from './SameSpecimenNotices'
 import { alreadyReviewedText, blockedReasonText, correctionText, followUpsAboveText, linkChangedText, referenceText, reviewHistoryLine } from './labText'
@@ -314,7 +315,12 @@ function ReportFollowUps({ items, marks, onWithdraw }: { items: readonly FollowU
               const mark = marks.get(f.followUpId)
               if (mark === 'unknown') return '取り下げできたか分かりません'
               const state = mark === 'withdrawn' ? 'withdrawn' : f.state
-              return <StateLabel kind={followUpStateKind(state)}>{followUpStateText(state, f.linkUnlinked)}</StateLabel>
+              return (
+                <span className={steps.stack}>
+                  <StateLabel kind={followUpStateKind(state)}>{followUpStateText(state, f.linkUnlinked)}</StateLabel>
+                  {f.specimenDoubt !== null && <Mark kind="caution">{doubtMark(f.specimenDoubt)}</Mark>}
+                </span>
+              )
             },
           },
           { key: 'told', header: '患者に伝えたか', cell: toldLine },

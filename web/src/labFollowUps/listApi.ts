@@ -3,6 +3,7 @@
 // （ほかの行と組み替えない。FS-4・HZ-010）。
 import { UnexpectedResponseError } from '../auth/session'
 import { call, parseIdentityRow, type ApiResult, type IdentityRow, type StaffRef } from '../patients/api'
+import { parseSpecimenDoubt, type SpecimenDoubt } from './specimenDoubt'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -65,6 +66,8 @@ export type FollowUpRow = IdentityRow & {
   readonly corrected: boolean
   readonly awaitsReview: boolean
   readonly blockedCorrection: FollowUpBlockedMark | null
+  /** 同じ検体かもしれない別の結果の取消（6.6b）。null は疑いなし。 */
+  readonly specimenDoubt: SpecimenDoubt | null
 }
 
 /** 取消の時点の記録（6.7）。誤記の印は、取消の後に付いたものも並べる。 */
@@ -97,6 +100,8 @@ export type FollowUpList = {
   readonly totalCount: number
   readonly correctionMarkCount: number
   readonly blockedCorrectionCount: number
+  /** 医師がまだ確かめていない、同じ検体の取消のある指示の件数。 */
+  readonly specimenDoubtCount: number
   readonly items: readonly FollowUpRow[]
   readonly notices: readonly FollowUpNotice[]
 }
@@ -107,6 +112,7 @@ function parseRow(value: unknown): FollowUpRow {
   const completion = isRecord(i.completion) ? i.completion : null
   const unlinked = isRecord(i.linkUnlinked) ? i.linkUnlinked : null
   const blocked = isRecord(i.blockedCorrection) ? i.blockedCorrection : null
+  const doubt = parseSpecimenDoubt(i.specimenDoubt)
   return {
     ...parseIdentityRow(i),
     followUpId: str(i.followUpId, '指示の ID'),
@@ -126,6 +132,7 @@ function parseRow(value: unknown): FollowUpRow {
     awaitsReview: unlinked === null && i.reportReviewState === 'pending-corrected',
     // 確かめ済み（acknowledged）は、真のときだけ。読めなければ確かめが要る側に倒す
     blockedCorrection: unlinked === null && blocked ? { identitySuspect: blocked.identitySuspect === true, acknowledged: blocked.acknowledged === true } : null,
+    specimenDoubt: unlinked === null ? doubt : null,
   }
 }
 
@@ -168,6 +175,7 @@ export function parseFollowUpList(value: unknown): FollowUpList {
     totalCount: num(r.totalCount, '件数'),
     correctionMarkCount: num(r.correctionMarkCount, '件数'),
     blockedCorrectionCount: num(r.blockedCorrectionCount, '件数'),
+    specimenDoubtCount: num(r.specimenDoubtCount, '件数'),
     items: list(r.items).map(parseRow),
     notices: list(r.unlinkNotices).map(parseNotice),
   }

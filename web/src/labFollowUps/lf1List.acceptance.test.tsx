@@ -68,6 +68,7 @@ function row(who: Who, followUpId: string, over: Json = {}): Json {
     linkUnlinked: null,
     correctionMark: null,
     blockedCorrection: null,
+    specimenDoubt: null, // #1169（6.6b）。疑いがなくても項目は必ずある
     reportReviewState: 'reviewed',
     contactedPatient: null,
     unlinkAcked: null,
@@ -113,13 +114,14 @@ const contacted = (who: Who, followUpId: string, over: Json = {}): Json =>
     ...over,
   })
 
-type ListOver = { items?: Json[]; notices?: Json[]; totalCount?: number; correctionMarkCount?: number; blockedCorrectionCount?: number }
+type ListOver = { items?: Json[]; notices?: Json[]; totalCount?: number; correctionMarkCount?: number; blockedCorrectionCount?: number; specimenDoubtCount?: number }
 
 function listBody({ items = [], notices = [], ...over }: ListOver): Json {
   return {
     totalCount: over.totalCount ?? items.length,
     correctionMarkCount: over.correctionMarkCount ?? items.filter((i) => i.correctionMark !== null).length,
     blockedCorrectionCount: over.blockedCorrectionCount ?? items.filter((i) => i.blockedCorrection !== null && (i.blockedCorrection as Json).acknowledged === false).length,
+    specimenDoubtCount: over.specimenDoubtCount ?? items.filter((i) => (i.specimenDoubt as Json | null)?.confirmedByPhysician === false).length,
     unlinkNoticeCount: notices.length,
     items,
     unlinkNotices: notices,
@@ -1063,5 +1065,97 @@ describe('HZ-570・HZ-572 操作の順番を入れ替えても成り立つ（des
     } catch (e) {
       throw new Error(`種 ${seed}、操作の列：${ops.join(' → ')}`, { cause: e })
     }
+  })
+})
+
+// #1169（同じ検体かもしれない結果の取消を、対応の担当に見せる。リスクA）。実装より先に qa が足した。文は #1169 の【画面の設計】2節から写した。
+describe('FS-9・HZ-572 一覧の「確かめ」の列：同じ検体かもしれない結果の取消の印と、次にすること（#1169）', () => {
+  const doubt = (confirmedByPhysician: boolean): Json => ({ specimenDoubt: { confirmedByPhysician } })
+  const completed: Json = { state: 'completed', completion: { occurredAt: '2026-12-16T02:20:00+00:00', method: 'phone', encounterId: null, recordedBy: nurseRef } }
+  const withdrawn: Json = { state: 'withdrawn', withdrawal: { withdrawnAt: '2026-12-17T02:00:00+00:00', withdrawnBy: doctor, reason: '架空の理由' } }
+  const WAITING = '検体の確かめ待ち（医師）'
+  const UNDONE = '同じ検体かもしれない結果の取消あり'
+  const ASK = '連絡の前に医師に確かめる'
+  const RETELL = '伝え直しが要るか医師に確かめる'
+  const CONFIRM = '取消の知らせを確かめる'
+  const CHECK = '伝える前に検体を確かめる'
+  const lines = [ASK, RETELL, CONFIRM, CHECK]
+  const items = () => [
+    row(p1, 'f-wait-open', doubt(false)),
+    row(p1, 'f-wait-done', { ...completed, ...doubt(false) }),
+    row(p1, 'f-seen-open', doubt(true)),
+    row(p1b, 'f-seen-done', { ...completed, ...doubt(true) }),
+    row(p1b, 'f-wait-gone', { ...withdrawn, ...doubt(false) }),
+    row(p1b, 'f-seen-gone', { ...withdrawn, ...doubt(true) }),
+    row(p3, 'f-suspect', { blockedCorrection: blocked({ reason: 'identity-changed', identitySuspect: true }), ...doubt(false) }),
+    row(p3, 'f-calm'),
+  ]
+
+  it.each([
+    ['看護師', nurse, [ASK, RETELL, ASK]],
+    ['医事職員', clerk, [ASK, RETELL, ASK]],
+    ['医師', physician, [CONFIRM, CONFIRM, CHECK]],
+  ] as const)('%s：状態ごとの印と1行が、その行にだけ出る。医師が確かめた対応済み・取り下げは印だけ、疑いのない行は「印なし」', async (_role, session, [waitOpen, waitDone, seenOpen]) => {
+    const calls = serve({ items: items(), notices: [] })
+    await openList(session)
+    await screen.findByRole('table')
+    const expected: [string, string | null, string | null][] = [
+      ['f-wait-open', WAITING, waitOpen],
+      ['f-wait-done', WAITING, waitDone],
+      ['f-seen-open', UNDONE, seenOpen],
+      ['f-seen-done', UNDONE, null],
+      ['f-wait-gone', WAITING, null],
+      ['f-seen-gone', UNDONE, null],
+      ['f-suspect', WAITING, null], // 「伝えない」と「伝えてよいか確かめる」を並べない
+      ['f-calm', null, null],
+    ]
+    for (const [id, mark, line] of expected) {
+      const text = rowWith(`${id} のメモ`).textContent
+      expect([WAITING, UNDONE].filter((m) => text.includes(m)), `${id} の印`).toEqual(mark === null ? [] : [mark])
+      expect(lines.filter((l) => text.includes(l)), `${id} の次の1行`).toEqual(line === null ? [] : [line])
+      if (mark !== null && line !== null) expect(text.indexOf(line), `${id} の1行は印の下`).toBeGreaterThan(text.indexOf(mark))
+    }
+    const suspect = rowWith('f-suspect のメモ').textContent
+    expect(suspect.indexOf('検体の取り違えの疑い')).toBeGreaterThanOrEqual(0)
+    expect(suspect.indexOf(WAITING)).toBeGreaterThan(suspect.indexOf('検体の取り違えの疑い')) // 並びは取り違えの疑いの次
+    expect(suspect.indexOf('取り込めていない訂正あり')).toBeGreaterThan(suspect.indexOf(WAITING))
+    expect(rowWith('f-calm のメモ').textContent).toContain('印なし')
+    expect(posts(calls)).toEqual([])
+  })
+
+  it('選んだ行の帯：先頭の印がこれのときは次の1行も続けて出し、取り違えの疑いが先頭のときと疑いのない行では出さない。帯にも記録する操作を置かない', async () => {
+    const calls = serve({ items: items(), notices: [] })
+    await openList(nurse)
+    await screen.findByRole('table')
+    for (const [id, mark, line] of [['f-wait-done', WAITING, RETELL], ['f-seen-open', UNDONE, ASK], ['f-suspect', '検体の取り違えの疑い', null], ['f-calm', null, null]] as const) {
+      fireEvent.click(rowWith(`${id} のメモ`))
+      const text = band().textContent
+      if (mark !== null) expect(text, id).toContain(mark)
+      else expect(text, id).not.toMatch(/検体/)
+      expect(lines.filter((l) => text.includes(l)), id).toEqual(line === null ? [] : [line])
+      expect(within(band()).getAllByRole('button').map((b) => b.textContent)).toEqual(['患者を開いて対応する'])
+    }
+    expect(posts(calls)).toEqual([])
+  })
+
+  it('見出しの「検体の確かめ待ち N件」は API の件数から出し（行から数えない）、0件なら出さない', async () => {
+    let over: ListOver = { totalCount: 230, specimenDoubtCount: 4 }
+    serve({ items: [], notices: [], list: () => json(listBody({ items: [row(p1, 'f-1', doubt(false))], ...over })) })
+    await openList(nurse)
+    await screen.findByRole('table')
+    const main = screen.getByRole('main')
+    expect(main.textContent).toMatch(/検体の確かめ待ち\s*4件/)
+    over = { totalCount: 1, specimenDoubtCount: 0 }
+    fireEvent.click(screen.getByRole('button', { name: '一覧を読み直す' }))
+    await waitFor(() => expect(main.textContent).not.toMatch(/検体の確かめ待ち\s*\d+件/))
+  })
+
+  it('FS-11 行に specimenDoubt の項目がない応答は「対応待ちを読み込めませんでした」にし、「印なし」と出さない', async () => {
+    const lacking = row(p1, 'f-1')
+    delete lacking.specimenDoubt
+    serve({ items: [], notices: [], list: () => json({ ...listBody({ items: [row(p3, 'f-2')] }), items: [row(p3, 'f-2'), lacking] }) })
+    await openList(nurse)
+    expect(await screen.findByText('対応待ちを読み込めませんでした。通信を確かめて、［一覧を読み直す］を押してください。')).toBeTruthy()
+    expect(screen.queryByText('印なし')).toBeNull()
   })
 })

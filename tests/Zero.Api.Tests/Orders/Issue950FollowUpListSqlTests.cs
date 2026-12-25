@@ -202,8 +202,10 @@ public sealed class Issue950FollowUpListSqlTests : Issue536LabFollowUpTestBase
         var states = FollowUpsIn(await PatientFollowUpsOkAsync(f.DoctorA, f.C.P1)).ToList();
         static bool Marked(JsonObject x) => x["correctionMark"] is not null;
         static bool Blocked(JsonObject x) => x["blockedCorrection"] is { } b && !(bool)b["acknowledged"]!;
+        static bool Doubtful(JsonObject x) => x["specimenDoubt"] is { } d && !(bool)d["confirmedByPhysician"]!; // 6.6b。ほかの報告の取消で付く（#1169）
+        static bool First(JsonObject x) => Marked(x) || Blocked(x) || Doubtful(x);
         static string At(JsonObject x) => ((DateTimeOffset)x["instructedAt"]!).UtcDateTime.ToString("o");
-        static bool Open(JsonObject x) => (string)x["state"]! is StatePending or StateUnreached || ((string)x["state"]! != StateWithdrawn && (Marked(x) || Blocked(x)));
+        static bool Open(JsonObject x) => (string)x["state"]! is StatePending or StateUnreached || ((string)x["state"]! != StateWithdrawn && First(x));
         static bool Closed(JsonObject x) => (string)x["state"]! is StateCompleted or StateWithdrawn || ((string)x["state"]! == StateStopped && x["unlinkAcked"] is not null);
         static bool Notice(JsonObject x) => x["linkUnlinked"] is not null && x["unlinkAcked"] is null && ((string)x["state"]! == StateStopped || (bool)x["contactedPatient"]!);
         static string[] Ids(IEnumerable<JsonObject> rows) => rows.Select(x => (string)x["followUpId"]!).ToArray();
@@ -211,11 +213,12 @@ public sealed class Issue950FollowUpListSqlTests : Issue536LabFollowUpTestBase
         foreach (var (browser, role) in new[] { (f.Nurse, "nurse"), (f.Clerk, "clerk") })
         {
             var mine = states.Where(x => (string)x["assigneeRole"]! == role).ToList();
-            var open = mine.Where(Open).OrderByDescending(x => Marked(x) || Blocked(x)).ThenBy(At, StringComparer.Ordinal).ToList();
+            var open = mine.Where(Open).OrderByDescending(First).ThenBy(At, StringComparer.Ordinal).ToList();
             var list = await ListOkAsync(browser);
             Assert.True(Ids(open).SequenceEqual(Items(list).Select(i => (string)i["followUpId"]!)), trail);
             Assert.True(Ids(mine.Where(Notice)).Order(StringComparer.Ordinal).SequenceEqual(Items(list, "unlinkNotices").Select(i => (string)i["followUpId"]!).Order(StringComparer.Ordinal)), trail);
-            Assert.True(((int)list["totalCount"]!, (int)list["correctionMarkCount"]!, (int)list["blockedCorrectionCount"]!) == (open.Count, open.Count(Marked), open.Count(Blocked)), trail);
+            Assert.True(((int)list["totalCount"]!, (int)list["correctionMarkCount"]!, (int)list["blockedCorrectionCount"]!, (int)list["specimenDoubtCount"]!)
+                == (open.Count, open.Count(Marked), open.Count(Blocked), open.Count(Doubtful)), trail);
             var closed = await ListOkAsync(browser, include: "closed");
             Assert.True(Ids(mine.Where(Closed).OrderBy(At, StringComparer.Ordinal)).SequenceEqual(Items(closed).Select(i => (string)i["followUpId"]!)), trail);
             var count = await CountOkAsync(browser);
