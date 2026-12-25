@@ -134,7 +134,7 @@ internal static partial class LabResultsEndpoints
         var followUps = await FollowUpSummariesOfPatientAsync(store, staffDirectory, patient.Value, ct); // 報告ごとの指示の要約（#536。結果への対応の設計メモ 6.9）
         await unitOfWork.CommitAsync(ct);
 
-        var blockedByReport = summaries.ToDictionary(s => s.ReportId, s => s.Blocked);
+        var summaryOf = summaries.ToDictionary(s => s.ReportId);
         var keys = values.Select(v => (v.SourceId, v.ItemCode, v.Unit)).Distinct().ToList();
         var series = values
             .GroupBy(v => (v.SourceId, v.ItemCode, v.Unit))
@@ -158,7 +158,7 @@ internal static partial class LabResultsEndpoints
                     valueKind = newest.ValueKind,
                     otherUnitSeries = keys.Where(k => k.SourceId == g.Key.SourceId && k.ItemCode == g.Key.ItemCode && k.Unit != g.Key.Unit)
                         .Select(k => new { sourceId = k.SourceId, itemCode = k.ItemCode, unit = k.Unit }).ToList(),
-                    points = g.Select(v => PointJson(v, blockedByReport.GetValueOrDefault(v.ReportId))).ToList(),
+                    points = g.Select(v => PointJson(v, summaryOf.GetValueOrDefault(v.ReportId))).ToList(),
                 };
             }).ToList();
 
@@ -187,6 +187,7 @@ internal static partial class LabResultsEndpoints
                 reviewState = s.ReviewState,
                 correctionState = s.Corrected ? "corrected" : "none",
                 blockedCorrection = BlockedJson(s.Blocked),
+                sameSpecimenUnlinked = s.SameSpecimenUnlinked,
                 lastReview = s.LastReviewedBy is { } by ? new { reviewedBy = names(by), reviewedAt = s.LastReviewedAt } : null,
                 hasUrgentFlag = s.HasUrgentFlag,
                 hasAbnormalFlag = s.HasAbnormalFlag,
@@ -196,7 +197,7 @@ internal static partial class LabResultsEndpoints
         });
     }
 
-    private static object PointJson(PatientLabValue v, LabBlockedMark? blocked) => new
+    private static object PointJson(PatientLabValue v, LiveReportSummary? summary) => new
     {
         resultId = v.ResultId,
         versionNumber = v.VersionNumber,
@@ -220,7 +221,8 @@ internal static partial class LabResultsEndpoints
         labFlag = v.LabFlag, // 検査会社の印（届いたとおり。比べと別の項目。6.2）
         referenceComparison = LabReportCorrections.ReferenceComparison(v.ValueKind, v.ValueNumeric, v.ReferenceLow, v.ReferenceHigh),
         correctionState = CorrectionStateOf(v.VersionNumber, v.FromCorrection),
-        blockedCorrection = BlockedJson(blocked),
+        blockedCorrection = BlockedJson(summary?.Blocked),
+        sameSpecimenUnlinked = summary?.SameSpecimenUnlinked ?? false,
     };
 
     /// <summary>
@@ -327,6 +329,7 @@ internal static partial class LabResultsEndpoints
                 ["reviewState"] = s.ReviewState,
                 ["correctionState"] = s.Corrected ? "corrected" : "none",
                 ["blockedCorrection"] = BlockedJson(s.Blocked),
+                ["sameSpecimenUnlinked"] = s.SameSpecimenUnlinked,
                 ["pendingSince"] = r.PendingSince,
                 ["pendingDays"] = days,
                 ["overdue"] = highlightAfterDays is { } limitDays && days >= limitDays,
@@ -366,6 +369,13 @@ internal static partial class LabResultsEndpoints
                 ["unlinkedAt"] = n.UnlinkedAt,
                 ["unlinkedBy"] = names(n.UnlinkedBy),
                 ["unlinkReason"] = n.Reason,
+                // 同じ検体かもしれないのに同じ患者に残っている報告と、どちらの報告の側の知らせか、結び付け直されているか（取り込みメモ 6.4.1。#1145）
+                ["basis"] = n.ByThisReport ? "this-report" : "remaining-report",
+                ["nowLinkedToThisPatient"] = n.NowLinkedToThisPatient,
+                ["remaining"] = n.Remaining.Select(x => With(RemainingJson(x), new Dictionary<string, object?>(StringComparer.Ordinal)
+                {
+                    ["reviewedByMe"] = x.Row.ReviewedByMe,
+                })).ToList(),
                 ["followUps"] = unlinkedFollowUps[n.LinkId].Select(x => new
                 {
                     followUpId = x.Id, code = x.Kind.Code, name = x.Kind.Name, assigneeRole = x.Kind.AssigneeRole, state = LabFollowUpState.Of(x),
@@ -583,8 +593,10 @@ internal static partial class LabResultsEndpoints
             return await ContextMismatchAsync(unitOfWork, denials, recorder, AuditAction.LabReportUnlinkNoticeAcked, PatientId.From(unlink.PatientId), report.Id);
         }
 
-        // 確認した医師に加えて、対応を指示した医師も既読にできる（#536。結果への対応の設計メモ 6.7。知らせは指示した医師にも出る）
-        if (!await store.ReviewedOrInstructedLinkAsync(link.Id, ct))
+        // 確認した医師に加えて、対応を指示した医師も既読にできる（#536。結果への対応の設計メモ 6.7。知らせは指示した医師にも出る）。
+        // 同じ検体かもしれない別の報告の側で確認・指示した医師も、その報告が後で取り消されていても通す（取り込みメモ 6.4.1。#1145）。
+        var facts = new LabResultMatching.LinkFacts(link.Id, report.Id, link.PatientId, link.LabOrderId, report.CollectedOn, report.OrderRefText);
+        if (!LabResultMatching.ConcernsUnlink(facts, await store.LinksInvolvingMeAsync(link.PatientId, ct)))
         {
             await unitOfWork.RollbackAsync(ct);
             return NotReviewer();

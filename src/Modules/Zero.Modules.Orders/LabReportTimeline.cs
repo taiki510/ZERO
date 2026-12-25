@@ -62,6 +62,7 @@ internal sealed class LabReportTimelineSource(LabResultStore store, IStaffDirect
                     ["reviewState"] = s.ReviewState,
                     ["correctionState"] = s.Corrected ? "corrected" : "none",
                     ["blockedCorrection"] = s.Blocked is null ? null : new { latestRejectedAt = s.Blocked.LatestAt, reason = s.Blocked.LatestReason, count = s.Blocked.Count },
+                    ["sameSpecimenUnlinked"] = s.SameSpecimenUnlinked, // 同じ検体かもしれない別の報告で、結び付けの取消あり（取り込みメモ 6.4.1。#1145）
                 });
             }).ToList();
     }

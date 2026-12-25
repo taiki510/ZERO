@@ -128,6 +128,11 @@ test('HZ-108・REQ-323 の1〜4：P1\' の受付に誤って確定した記録�
   // ③ 同じ日の P1 の受付を開き、取消した記録を写して書き直す（写す元の患者は段W1 の表の行に出る）。
   //   キーボードだけで通す（16.7・16.11）：入口は4欄の上で見え、開いた段は画面に入り、一覧の1行目にフォーカスが来る。
   await openExam(page, p1)
+  // 候補は、同じ医師が同じ診療日に取消してまだ書き直していない記録の全部。通し試験は DB と利用者を分け合うので、
+  // ほかの試験が取消したままの記録も並ぶ（#1180）。件数ではなく、この試験が取消した記録の有無で確かめる。
+  const sourceIds = async () =>
+    ((await apiOk(page, 'GET', `/api/records/rewrite-sources?encounterId=${p1.encounterId}`)).items as { recordId: string }[]).map((i) => i.recordId)
+  expect(await sourceIds()).toContain(wrongRecord)
   const entry = page.getByRole('button', { name: '取消した記録を写して書き直す' })
   await expect(entry).toBeInViewport()
   await entry.focus()
@@ -150,7 +155,7 @@ test('HZ-108・REQ-323 の1〜4：P1\' の受付に誤って確定した記録�
   expect(right.finalizedVersions).toHaveLength(1)
   expect(right.finalizedVersions[0]!.rewriteOf?.recordId).toBe(wrongRecord)
   expect(right.finalizedVersions[0]!.subjective).toBe('P1の診察：架空の訴え')
-  expect(((await apiOk(page, 'GET', `/api/records/rewrite-sources?encounterId=${p1.encounterId}`)).items as unknown[]).length).toBe(0)
+  expect(await sourceIds()).not.toContain(wrongRecord)
   await expect(page.locator('article.finalized-record').filter({ hasText: '記録1' })).toContainText('書き直し（取消した記録から写した）')
 
   // P1' の過去の記録：取消は既定で出ず、「取消を表示」で印つきで出る（API で確かめる）。
