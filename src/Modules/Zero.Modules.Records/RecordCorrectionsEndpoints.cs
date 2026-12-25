@@ -710,17 +710,17 @@ internal static partial class RecordsEndpoints
 
     private static async Task<IResult> VersionsAsync(
         RecordId recordId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, QuotationStore quotations, IPatientVisitInfo visit, IStaffDirectory staffDirectory,
-        IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct) =>
-        await VersionsCoreAsync(recordId, null, accessReason, store, nutrition, quotations, visit, staffDirectory, access, unitOfWork, ct);
+        IPatientAccessAudit access, INutritionRequestLinks links, IUnitOfWork unitOfWork, CancellationToken ct) =>
+        await VersionsCoreAsync(recordId, null, accessReason, store, nutrition, quotations, visit, staffDirectory, access, links, unitOfWork, ct);
 
     private static async Task<IResult> VersionAsync(
         RecordId recordId, RecordVersionId versionId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, QuotationStore quotations, IPatientVisitInfo visit,
-        IStaffDirectory staffDirectory, IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct) =>
-        await VersionsCoreAsync(recordId, versionId, accessReason, store, nutrition, quotations, visit, staffDirectory, access, unitOfWork, ct);
+        IStaffDirectory staffDirectory, IPatientAccessAudit access, INutritionRequestLinks links, IUnitOfWork unitOfWork, CancellationToken ct) =>
+        await VersionsCoreAsync(recordId, versionId, accessReason, store, nutrition, quotations, visit, staffDirectory, access, links, unitOfWork, ct);
 
     private static async Task<IResult> VersionsCoreAsync(
         RecordId recordId, RecordVersionId? versionId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, QuotationStore quotations, IPatientVisitInfo visit,
-        IStaffDirectory staffDirectory, IPatientAccessAudit access, IUnitOfWork unitOfWork, CancellationToken ct)
+        IStaffDirectory staffDirectory, IPatientAccessAudit access, INutritionRequestLinks links, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         await unitOfWork.BeginAsync(ct);
         var record = await store.Db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.Id == recordId, ct);
@@ -849,7 +849,7 @@ internal static partial class RecordsEndpoints
         if (record.RecordType == RecordCodes.NutritionGuidance)
         {
             // 栄養指導の記録（#538、nutrition-records.md 7.4）：依頼、版の時間・形、読んだ職員が依頼した医師なら読みの状態と既読にした版。
-            var json = await NutritionVersionsExtrasAsync(result, record, one, store, nutrition, names, ct);
+            var json = await NutritionVersionsExtrasAsync(result, record, one, store, nutrition, links, names, ct);
             await unitOfWork.CommitAsync(ct);
             return Results.Ok(json);
         }

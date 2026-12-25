@@ -433,6 +433,19 @@ internal sealed class EncounterStore(
             row.e.AttendingPhysician, VisitKinds.Parse(row.e.VisitKind), EncounterStatusCodes.Parse(row.Status), row.e.AppointmentId))];
     }
 
+    public async Task<IReadOnlyList<EncounterSummary>> ListOfPatientAsync(PatientId patient, DateOnly firstDate, DateOnly lastDate, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        var rows = await (from e in db.Encounters.AsNoTracking()
+                          join s in db.States.AsNoTracking() on e.Id equals s.EncounterId
+                          join d in db.Departments.AsNoTracking() on e.DepartmentId equals d.Id
+                          where e.PatientId == patient && e.ServiceDate >= firstDate && e.ServiceDate <= lastDate && s.Status != EncounterStatusCodes.Cancelled
+                          orderby e.ServiceDate descending, e.AcceptedAt descending, e.Id
+                          select new { e, s.Status, d.Code, d.Name }).ToListAsync(cancellationToken);
+        return [.. rows.Select(row => new EncounterSummary(row.e.Id, row.e.PatientId, row.e.ServiceDate, row.e.AcceptedAt, row.e.DepartmentId, row.Code, row.Name,
+            row.e.AttendingPhysician, VisitKinds.Parse(row.e.VisitKind), EncounterStatusCodes.Parse(row.Status), row.e.AppointmentId))];
+    }
+
     public async Task<DateOnly?> GetPreviousServiceDateAsync(EncounterId encounter, CancellationToken cancellationToken)
     {
         await unitOfWork.BeginAsync(cancellationToken);

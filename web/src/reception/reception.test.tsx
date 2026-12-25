@@ -424,6 +424,15 @@ describe('画面R3：受付を取り消す（REQ-103 の5、visit-flow.md 14.5�
       ['questionnaire', 'prescription', 'clinical_record', 'preinterview'],
       'この受付に問診とほかの記録が残っているため、取り消せません。問診は、［問診を開く］で結び付けを取り消してください。予診は、記録した職員に取消を頼んでください。処方・医師の記録は、診察した医師に取消（下書きなら破棄）を頼んでください。どれも残っていない状態にしてから、もう一度取り消してください。',
     ],
+    // 栄養指導の記録を取消・破棄できるのは、書いた管理栄養士だけ。医師に頼ませない（nutrition-records.md 15.11。HZ-519・HZ-531）
+    [
+      ['questionnaire', 'nutrition_record'],
+      'この受付に問診とほかの記録が残っているため、取り消せません。問診は、［問診を開く］で結び付けを取り消してください。栄養指導の記録は、書いた管理栄養士に頼んでください（確定した記録は取消、書きかけは破棄）。どれも残っていない状態にしてから、もう一度取り消してください。',
+    ],
+    [
+      ['nutrition_record', 'questionnaire', 'preinterview', 'next_visit_guide'],
+      'この受付に問診とほかの記録が残っているため、取り消せません。問診は、［問診を開く］で結び付けを取り消してください。栄養指導の記録は、書いた管理栄養士に頼んでください（確定した記録は取消、書きかけは破棄）。予診は、記録した職員に取消を頼んでください。次回の目安は、診察した医師に取消（下書きなら破棄）を頼んでください。どれも残っていない状態にしてから、もう一度取り消してください。',
+    ],
   ])('HZ-605（#546。questionnaire-intake.md 6.8・17.11）：問診が残っている受付（%j）の 409 は、自分で外せることを書き、問診だけなら医師に頼む文を出さない', async (remainingRecordKinds, text) => {
     fakeServer({ lists: [() => json(listBody([row(taro)]))], cancels: [() => json({ type: 'urn:zero:problem:encounter-has-records', title: 'x', status: 409, remainingRecordKinds }, 409)] })
     renderWorkspace()
