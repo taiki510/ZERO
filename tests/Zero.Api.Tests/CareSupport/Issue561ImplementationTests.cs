@@ -145,6 +145,109 @@ public sealed class Issue561RuleTests
         Assert.Equal(picked ? null : closed.TaskId, decision.StillMatchingTaskId);
     }
 
+    // ---- 「予約あり」で閉じた予約がなくなったとき（5.3 の4） ----
+
+    /// <summary>
+    /// より先の日付の取り消し済みの予定が、作業より前からある患者。指紋の予定の部分はその予定のままで変わらないので、5.3 の6 では見つからず、4 だけが効く。
+    /// </summary>
+    [Theory]
+    [Trait("Req", "NB-9")]
+    [Trait("Req", "REQ-804")]
+    [Trait("Hazard", "HZ-203")]
+    [Trait("Hazard", "HZ-237")]
+    [InlineData(AppointmentState.Cancelled, true)]
+    [InlineData(AppointmentState.EnteredInError, true)]
+    [InlineData(null, true)] // 連携元に見つからない
+    [InlineData(AppointmentState.Fulfilled, false)] // 対照：取り消されていない（来院した）
+    public void A_guide_closed_with_a_booking_is_picked_again_when_that_booking_is_lost_even_if_a_later_appointment_was_already_cancelled(AppointmentState? booking, bool picked)
+    {
+        var late = Appt(AppointmentState.Cancelled, Today.AddDays(75), "late");
+        var closedOn = Today.AddDays(-1);
+        var fingerprint = ExtractionRules.Fingerprint([late], [Visit(Base)]);
+        var closed = ClosedByGuide(closedOn, TaskOutcome.AppointmentBooked, fingerprint) with { AppointmentRef = "A-1" };
+        List<AppointmentFact> appointments = booking is { } state ? [late, Appt(state, Today)] : [late];
+        Assert.Equal(fingerprint, ExtractionRules.Fingerprint(appointments, [Visit(Base)])); // 指紋では見つからない場面になっている
+
+        var decision = Decide(Today, null, appointments, [Visit(Base)], closed);
+        Assert.Equal(picked ? DecisionOutcome.Create : DecisionOutcome.Suppressed, decision.Outcome);
+        Assert.Equal(picked ? null : closed.TaskId, decision.StillMatchingTaskId);
+    }
+
+    // ---- 目安だけで拾って閉じた作業は、後の受診の途切れ（C1・C2）を抑えない（5.3、5.7 の29・30） ----
+
+    /// <summary>受診が作業より前（同じ日を含む）にあると、受診が途切れた日になっても事実の指紋は変わらない。最後の受診から42日で、目安の条件を使わないときと同じ日に拾う。</summary>
+    [Theory]
+    [Trait("Req", "NB-9")]
+    [Trait("Req", "REQ-804")]
+    [Trait("Hazard", "HZ-203")]
+    [Trait("Hazard", "HZ-251")]
+    [InlineData(TaskOutcome.Other, -1)] // 昨日の受診を見て「その他」で閉じた
+    [InlineData(TaskOutcome.VisitConfirmed, 0)] // 受診した当日に拾われ、「受診を確かめた」で閉じた
+    public void A_task_picked_only_by_the_guide_does_not_hide_the_patient_when_the_visits_stop_later(TaskOutcome outcome, int visitFromToday)
+    {
+        EncounterFact[] visits = [Visit(Base, "0"), Visit(Today.AddDays(visitFromToday))];
+        var stopped = Today.AddDays(visitFromToday + 42);
+        var closed = ClosedByGuide(Today, outcome, ExtractionRules.Fingerprint([], visits));
+
+        var before = Decide(stopped.AddDays(-1), 42, [], visits, closed);
+        Assert.Equal((DecisionOutcome.Suppressed, (Guid?)closed.TaskId), (before.Outcome, before.StillMatchingTaskId)); // 受診が途切れるまでは、受診しただけでは拾い直さない
+
+        foreach (var day in new[] { stopped, stopped.AddDays(100) })
+        {
+            var decision = Decide(day, 42, [], visits, closed);
+            Assert.Equal((DecisionOutcome.Create, (Guid?)null), (decision.Outcome, decision.StillMatchingTaskId));
+            Assert.Equal([ConditionKind.SinceLastVisit, ConditionKind.NextVisitUnbooked], decision.Triggers.Select(t => t.Condition));
+        }
+
+        // 対照：目安の条件を使わなければ（この作業もない）、同じ日に拾う
+        var c2Only = new ExtractionSettings(null, 42, null, null, Amb);
+        Assert.Equal(DecisionOutcome.NotMatching, ExtractionRules.Decide(stopped.AddDays(-1), c2Only, Alive, [], visits, null, null, []).Outcome);
+        Assert.Equal(DecisionOutcome.Create, ExtractionRules.Decide(stopped, c2Only, Alive, [], visits, null, null, []).Outcome);
+
+        // 拾い直した作業（受診の途切れの理由がある）を閉じた後は、同じ事実のまま作り続けない
+        var second = closed with
+        {
+            TaskId = Guid.NewGuid(), CreatedOn = stopped, ClosedAt = At(stopped), ClosedOn = stopped, Outcome = TaskOutcome.Other,
+            Reasons = [new VisitReason(ConditionKind.SinceLastVisit, "E-1", visits[1].StartDate, 42), .. closed.Reasons],
+        };
+        var after = Decide(stopped.AddDays(100), 42, [], visits, closed, second);
+        Assert.Equal((DecisionOutcome.Suppressed, (Guid?)second.TaskId), (after.Outcome, after.StillMatchingTaskId));
+    }
+
+    /// <summary>
+    /// 受診の途切れで拾って閉じた作業の後に、目安だけで拾って閉じた作業がある患者。抑えたときの「閉じた後も」は、いま当たっている条件を片付けている対応済みの作業のうち、
+    /// 最後に閉じたものを指す。取り消した作業は指さない（指すと、取り込みの規則 care.still_matching_task_mismatch で書き出しを戻せない）。
+    /// </summary>
+    [Theory]
+    [Trait("Req", "NB-9")]
+    [Trait("Hazard", "HZ-251")]
+    [InlineData(CareTaskStatus.Done, true, true)] // 目安の漏れも残り、その作業で片付いている
+    [InlineData(CareTaskStatus.Done, false, false)] // 目安が取り除かれ、いまは受診の途切れだけに当たる
+    [InlineData(CareTaskStatus.Cancelled, false, false)]
+    public void The_closed_task_shown_for_a_suppressed_patient_is_one_that_deals_with_a_condition_met_now(CareTaskStatus status, bool guideStands, bool showsTheLaterTask)
+    {
+        EncounterFact[] visits = [Visit(Base)];
+        var fingerprint = ExtractionRules.Fingerprint([], visits);
+        var byGuide = ClosedByGuide(Today, status == CareTaskStatus.Done ? TaskOutcome.Other : null, fingerprint) with { Status = status };
+        var byVisit = byGuide with
+        {
+            TaskId = Guid.NewGuid(), Status = CareTaskStatus.Done, Outcome = TaskOutcome.Other, ClosedAt = At(Today.AddDays(-1)), ClosedOn = Today.AddDays(-1),
+            Reasons = [new VisitReason(ConditionKind.SinceLastVisit, "E-1", Base, 42)],
+        };
+        var guide = Guide("nv-1", state: guideStands ? NextVisitGuideState.Set : NextVisitGuideState.Withdrawn);
+        var settings = new ExtractionSettings(null, 42, null, null, Amb) { NextVisitOverdueDays = 14 };
+        var decision = ExtractionRules.Decide(Today.AddDays(1), settings, Alive, [], visits, new NextVisitGuideFacts([guide], null), null, [byVisit, byGuide]);
+        Assert.Equal((DecisionOutcome.Suppressed, (Guid?)(showsTheLaterTask ? byGuide : byVisit).TaskId), (decision.Outcome, decision.StillMatchingTaskId));
+    }
+
+    /// <summary>目安だけで拾って、その日に作り、閉じた作業。</summary>
+    private static ClosedVisitTask ClosedByGuide(DateOnly closedOn, TaskOutcome? outcome, string fingerprint) =>
+        new(Guid.NewGuid(), CareTaskStatus.Done, closedOn, At(closedOn), closedOn, outcome, null, fingerprint, false, [new VisitReason(ConditionKind.NextVisitUnbooked, "nv-1", Target, 14)]);
+
+    private static PatientDecision Decide(DateOnly today, int? sinceLastVisit, IReadOnlyList<AppointmentFact> appointments, IReadOnlyList<EncounterFact> visits, params ClosedVisitTask[] closed) =>
+        ExtractionRules.Decide(today, new ExtractionSettings(null, sinceLastVisit, null, null, Amb) { NextVisitOverdueDays = 14 }, Alive, appointments, visits,
+            new NextVisitGuideFacts([Guide("nv-1")], null), null, closed);
+
     [Fact]
     [Trait("Req", "NB-11")]
     public void Judging_with_the_guide_condition_but_without_reading_the_guides_is_an_error_and_not_a_patient_who_does_not_match() =>
@@ -248,6 +351,77 @@ public sealed class Issue561MarkTextTests : Issue561Base
         await CloseOkAsync(c, task, 1, "visit_confirmed");
         Assert.False((bool)(await DetailAsync(c, task))["visitConfirmable"]!); // 閉じた作業は、もう閉じられない
     }
+}
+
+/// <summary>
+/// 閉じた後の拾い直しのうち、受入試験の場面にない2つを、抽出から閉じる操作まで通して確かめる（next-visit-follow-up.md 5.3、5.7 の29・30。実装者の試験。PR #1175 のレビュー）。
+/// </summary>
+[Trait("Issue", "561")]
+public sealed class Issue561RepickAfterReviewTests : Issue561Base
+{
+    /// <summary>患者1 は目安だけで拾って閉じる。患者2 は同じ日に受診し、目安の記録がない（対照）。受診が途切れた日に、2人とも拾われる。</summary>
+    [Theory]
+    [InlineData("other", 15)] // 昨日の受診を見て「その他」で閉じた
+    [InlineData("visit_confirmed", 16)] // 受診した当日に拾われ、「受診を確かめた」で閉じた
+    [Trait("Req", "NB-9")]
+    [Trait("Req", "REQ-804")]
+    [Trait("Hazard", "HZ-203")]
+    [Trait("Hazard", "HZ-251")]
+    public async Task A_patient_whose_guide_task_was_closed_is_picked_when_the_visits_stop_on_the_same_day_as_a_patient_without_a_guide(string outcome, int visitDay)
+    {
+        var c = await SetUpCareAsync();
+        GoTo(PickDay);
+        await UseC4Async(c);
+        await UseSinceLastVisitAsync(c, 42);
+        await AddWithGuideAsync(c, 1);
+        await PutSourceAsync(c, VisitResource("enc-1-v", 1, Dec(visitDay)));
+        await AddAsync(c, 2, VisitResource("enc-2-v", 2, Dec(visitDay)));
+        await RunAsync(c);
+        var task = await OpenVisitTaskAsync(c, 1);
+        Assert.Equal([GuideCondition], (await VisitReasonsAsync(task)).Select(r => r.Condition));
+        await RunAsync(c);
+        await CloseOkAsync(c, task, 1, outcome);
+        await AssertNotPickedAsync(c, 1, task);
+
+        GoTo(Dec(visitDay).AddDays(41));
+        await AssertNotPickedAsync(c, 1, task);
+        Assert.Null(await OpenTaskOrNullAsync(c, 2, VisitKind));
+
+        GoTo(Dec(visitDay).AddDays(42));
+        var second = await AssertPickedAsync(c, 1, task);
+        Assert.Equal([GuideCondition, "since_last_visit"], (await VisitReasonsAsync(second)).Select(r => r.Condition));
+        await OpenVisitTaskAsync(c, 2);
+
+        await CloseOkAsync(c, second, 1);
+        await AssertNotPickedAsync(c, 1, second); // 閉じるたびに作り続けない
+    }
+
+    /// <summary>より先の日付の取り消し済みの予定が、作業より前からある患者。予約を取って「予約あり」で閉じ、その予約が取り消されると、指紋は同じでも拾い直す（5.3 の4）。</summary>
+    [Fact]
+    [Trait("Req", "NB-9")]
+    [Trait("Req", "REQ-804")]
+    [Trait("Hazard", "HZ-203")]
+    [Trait("Hazard", "HZ-237")]
+    public async Task A_guide_closed_with_a_booking_is_picked_again_when_it_is_cancelled_although_a_later_appointment_was_cancelled_before_the_task()
+    {
+        var c = await SetUpCareAsync();
+        GoTo(PickDay);
+        await UseC4Async(c);
+        await AddWithGuideAsync(c, 1);
+        await PutSourceAsync(c, Appt("ap-late", 1, new DateOnly(2027, 3, 1), "cancelled"));
+        await RunAsync(c);
+        var task = await OpenVisitTaskAsync(c, 1);
+        await PutSourceAsync(c, Appt("ap-1", 1, Dec(25)));
+        await RunAsync(c);
+        await CloseOkAsync(c, task, 1, "appointment_booked", ApptRef("ap-1"));
+        await AssertNotPickedAsync(c, 1, null);
+
+        await PutSourceAsync(c, Appt("ap-1", 1, Dec(25), "cancelled"));
+        var second = await AssertPickedAsync(c, 1, task);
+        Assert.Equal(await FingerprintAsync(task), await FingerprintAsync(second)); // 指紋（5.3 の6）で拾ったのではない
+    }
+
+    private async Task<string?> FingerprintAsync(Guid task) => (string?)JsonNode.Parse(await TaskRowAsync(task))!["fact_fingerprint"];
 }
 
 /// <summary>

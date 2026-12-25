@@ -115,21 +115,24 @@ public static class ExtractionRules
             return new PatientDecision(triggers.Count > 0 ? DecisionOutcome.AlreadyOpen : DecisionOutcome.NotMatching, triggers, fingerprint, new VisitTaskMarks(state, found), null);
         }
 
-        var lastClosed = Latest(closed);
         if (triggers.Count == 0)
         {
+            var lastClosed = Latest(closed);
             // 条件を使わなくした・日数を延ばした・取り直した予約にまた来なかっただけの患者を、欄から消さない（5.6節の表の3行目）。
             var still = lastClosed is { Status: CareTaskStatus.Done } && lastClosed.Reasons.Any(r => now.Remains(r, lastClosed.CreatedOn)) ? lastClosed.TaskId : (Guid?)null;
             return new PatientDecision(DecisionOutcome.NotMatching, [], fingerprint, null, still);
         }
 
-        var settling = guideTrigger is null ? null : SettlingTask(now, guideTrigger, closed);
-        if ((visitTriggers.Count > 0 && ShouldCreate(today, settings, fingerprint, lastClosed)) || (guideTrigger is not null && settling is null))
+        // 当たっている条件（C1・C2 と、C4）ごとに、片付けている対応済みの作業を探す。片付いていないものが1つでもあれば作る。
+        var settlingVisit = visitTriggers.Count == 0 ? null : SettlingVisitTask(today, settings, fingerprint, closed);
+        var settlingGuide = guideTrigger is null ? null : SettlingGuideTask(now, guideTrigger, closed);
+        if ((visitTriggers.Count > 0 && settlingVisit is null) || (guideTrigger is not null && settlingGuide is null))
         {
             return new PatientDecision(DecisionOutcome.Create, triggers, fingerprint, null, null);
         }
 
-        return new PatientDecision(DecisionOutcome.Suppressed, triggers, fingerprint, null, visitTriggers.Count > 0 ? lastClosed!.TaskId : settling!.TaskId);
+        var shown = Latest(new[] { settlingVisit, settlingGuide }.OfType<ClosedVisitTask>())!;
+        return new PatientDecision(DecisionOutcome.Suppressed, triggers, fingerprint, null, shown.TaskId);
     }
 
     /// <summary>
@@ -144,20 +147,24 @@ public static class ExtractionRules
 
     private static ClosedVisitTask? Latest(IEnumerable<ClosedVisitTask> tasks) => tasks.OrderByDescending(t => t.ClosedAt).ThenByDescending(t => t.TaskId).FirstOrDefault();
 
-    /// <summary>C1・C2 で当たるとき、閉じた作業の後に新しい作業を作るか（6.4節の表）。</summary>
-    private static bool ShouldCreate(DateOnly today, ExtractionSettings settings, string fingerprint, ClosedVisitTask? lastClosed)
+    /// <summary>
+    /// C1・C2 で当たっていることを片付けている作業（6.4節の表）。C1・C2 の理由を1つでも持つ作業のうち、最後に閉じたものだけで決める。片付いていなければ null。
+    /// C4 だけで拾った作業は使わない：受診が作業より前にあると、その後に受診が途切れても事実の指紋が変わらず、二度と拾えなくなる（next-visit-follow-up.md 5.3、HZ-251）。
+    /// </summary>
+    private static ClosedVisitTask? SettlingVisitTask(DateOnly today, ExtractionSettings settings, string fingerprint, IReadOnlyList<ClosedVisitTask> closed)
     {
-        if (lastClosed is null || lastClosed.Status == CareTaskStatus.Cancelled || lastClosed.RetractedAfterClose)
+        var last = Latest(closed.Where(t => t.Reasons.Any(r => r.Condition != ConditionKind.NextVisitUnbooked)));
+        if (last is null || last.Status == CareTaskStatus.Cancelled || last.RetractedAfterClose)
         {
-            return true; // 取消は「対応が要らない」という意味を持たない（HZ-203、S26）。閉じた後の誤記の印は取消と同じ扱い
+            return null; // 取消は「対応が要らない」という意味を持たない（HZ-203、S26）。閉じた後の誤記の印は取消と同じ扱い
         }
 
-        if (!string.Equals(lastClosed.CreatedFingerprint, fingerprint, StringComparison.Ordinal))
+        if (!string.Equals(last.CreatedFingerprint, fingerprint, StringComparison.Ordinal))
         {
-            return true; // 事実が変わった（CASE-02-v4 など）
+            return null; // 事実が変わった（CASE-02-v4 など）
         }
 
-        return RepickDaysPassed(today, settings, lastClosed);
+        return RepickDaysPassed(today, settings, last) ? null : last;
     }
 
     private static bool RepickDaysPassed(DateOnly today, ExtractionSettings settings, ClosedVisitTask task) =>
@@ -167,7 +174,7 @@ public static class ExtractionRules
     /// いまの組（目安の参照と目安の日）を片付けている作業（next-visit-follow-up.md 5.3節）。同じ組を C4 の理由に持つ作業のうち、最後に閉じたものだけで決める。
     /// 片付いていなければ null。事実の指紋の違いは使わない（受診しただけの患者を、すぐに拾い直すため）。
     /// </summary>
-    private static ClosedVisitTask? SettlingTask(Situation now, Trigger current, IReadOnlyList<ClosedVisitTask> closed)
+    private static ClosedVisitTask? SettlingGuideTask(Situation now, Trigger current, IReadOnlyList<ClosedVisitTask> closed)
     {
         var last = Latest(closed.Where(t => t.Reasons.Any(r => IsPair(r, current.Reference!.Value.Value, current.ReferenceDate))));
         if (last is null || last.Status == CareTaskStatus.Cancelled || last.RetractedAfterClose || RepickDaysPassed(now.Today, now.Settings, last))

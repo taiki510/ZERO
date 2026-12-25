@@ -182,7 +182,7 @@ internal sealed class FhirReadService
 | 患者の予定 | `Appointment?patient=<id>&date=ge<日付>` | `patient` がちょうど1つ（`Patient/<id>` か `<id>`）。`date` は `ge`・`gt`・`le`・`lt` の日付（`YYYY-MM-DD`）を0〜2個。`status`（カンマ区切りのコード）は任意 | searchset（6.2） |
 | 患者の受診 | `Encounter?patient=<id>&date=ge<日付>` | `patient` がちょうど1つ。`date` は上と同じ。`status` は任意 | searchset（6.3）。取り消した受付も `entered-in-error` で返す（数えるかは読む側が決める。`care-followup.md` 6.2） |
 | 患者の検査の指示（#562） | `ServiceRequest?patient=<id>&category=<system>\|LAB&authored=ge<日付>`（または `occurrence=`） | `patient`・`category` がちょうど1つ。`category` は `LAB`（目安は次の行）。`authored`・`occurrence` はどちらか一方を0〜2個 | searchset。要素の一覧と決まりは `missed-lab-follow-up.md` 4.2。検査の名前・値・指示した医師を出さない |
-| 患者の次回の受診の目安（#561） | `ServiceRequest?patient=<id>&category=<ZERO の符号の体系>\|FOLLOWUP&authored=ge<日付>` | `patient`・`category` がちょうど1つ。`authored` は0〜2個で、下限の `ge`・`gt` だけ（上限の `le`・`lt` は 400）。`occurrence` は受け付けない。`LAB` と一緒には求められない | searchset。要素の一覧と決まりは `next-visit-follow-up.md` 4.2。`authoredOn` は目安を記録した受診の日。メモ・記録した医師・取り除きの理由を出さない |
+| 患者の次回の受診の目安（#561） | `ServiceRequest?patient=<id>&category=http://terminology.hl7.org/CodeSystem/v2-0276\|FOLLOWUP&authored=ge<日付>` | `patient`・`category` がちょうど1つ。`authored` は0〜2個で、下限の `ge`・`gt` だけ（上限の `le`・`lt` は 400）。`occurrence` は受け付けない。`LAB` と一緒には求められない | searchset。要素の一覧と決まりは `next-visit-follow-up.md` 4.2。`authoredOn` は目安を記録した受診の日。メモ・記録した医師・取り除きの理由を出さない |
 | 患者の検査の結果の有無（#562） | `DiagnosticReport?patient=<id>&category=<system>\|LAB&date=ge<日付>` | `patient`・`category` がちょうど1つ。`date` は0〜2個 | 同上。値・検査会社・受付番号を出さない |
 
 共通の決まり：
