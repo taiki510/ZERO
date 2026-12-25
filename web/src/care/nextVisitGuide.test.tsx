@@ -1,10 +1,11 @@
-// #561（M5-07「次回の目安」による抽出）の画面の、実装者の試験。受入試験（nextVisit*.acceptance.test.tsx）にない2つを確かめる：
+// #561（M5-07「次回の目安」による抽出）の画面の、実装者の試験。受入試験（nextVisit*.acceptance.test.tsx）にない3つを確かめる：
 //  1. 確かめの推奨 R1 の後半：受診中断の条件を1つも使っていない間は、抽出し直しても「受診を確かめた」を選べるようにならないので、［抽出し直す］を案内しない。
 //  2. 閉じ方が断られた（422）後、閉じ方の並びの先頭（どれがなぜ選べないか）を見せる。
+//  3. 応答に目安の項目がない（形の誤り）とき、節を隠さない。
 // 架空の患者・職員だけを使う。
 import { fireEvent, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { choose, conditionsOf, dialogText, json, openClose, problem, reset, squeeze, submitOf, unread, visitTask, type Json, type Use } from './nextVisitKit.test'
+import { choose, conditionsOf, dialogText, guideSection, guideText, json, openClose, openDetail, problem, reset, squeeze, submitOf, unread, visitTask, type Json, type Use } from './nextVisitKit.test'
 
 afterEach(() => {
   reset()
@@ -77,5 +78,13 @@ describe('閉じ方が断られた後（422）', () => {
     } finally {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
     }
+  })
+})
+
+describe('応答に次回の目安の項目がないとき（形の誤り）', () => {
+  it('受診中断の作業では、節を隠さず、読めなかったことと［読み直す］を出す（隠すと「目安がない」と読める。UI-6-10）', async () => {
+    await openDetail({ tasks: [visitTask({ nextVisitGuide: null })] })
+    expect(guideText()).toContain('次回の目安を読めませんでした（理由：不明。目安がないのではありません）。')
+    expect(within(guideSection()!).queryByRole('button', { name: '読み直す' })).not.toBeNull()
   })
 })
