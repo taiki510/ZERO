@@ -203,6 +203,8 @@ export function detailBody(r: Report, canReadValues: boolean): Json {
       labOrderId: l.order?.labOrderId ?? null, order: l.order === null ? null : orderBody(l.order), method: l.method, identityDiffer: l.differingFields.length > 0,
       differingFields: l.differingFields, reason: l.reason, reviewer: l.reviewer, linkedBy: l.linkedBy, linkedAt: l.linkedAt, byMe: l.method === 'manual' && l.linkedBy.staffId === me.staffId,
       unlink: l.unlink === null ? null : { ...l.unlink, byMe: l.unlink.unlinkedBy.staffId === me.staffId },
+      // 同じ検体かもしれない別の報告（#1145。7.7 の sameSpecimenLinks・previousUnlinks・sameSpecimenUnlinked）。既定は、当たる報告がない場合。
+      sameSpecimenLinks: [], ...(l.unlink === null ? { previousUnlinks: [], sameSpecimenUnlinked: false } : {}),
       reviews: l.reviews.map((v) => ({ ...v, byMe: false, ...(canReadValues ? { items: values.map((x) => ({ resultId: x.resultId, itemCode: x.itemCode, versionNumber: 1 })) } : {}) })),
     })),
     ...(canReadValues ? { items: values, results: values, history: values } : { itemNames: r.itemNames }),

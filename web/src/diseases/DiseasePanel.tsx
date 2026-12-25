@@ -39,6 +39,7 @@ import {
 import { CancelDialog, cancelUnknownText, type CancelState } from './CancelDialog'
 import { cancelBlockers, clinicToday, requiredAcks } from './cancelText'
 import { rereadFailedText, staleText, useRereadWhenVisible, useStale, withReadTimeout } from './fresh'
+import { leftRxText, leftRxUnread } from '../prescriptions/correctionText'
 import styles from './DiseasePanel.module.css'
 import { changeKindLabels, formatAt, formatDay, marksOf, outcomeLabels, previewDisplayName, sameDiseaseKey, sortRows, trimName, uncodedMark, versionText } from './format'
 
@@ -67,7 +68,15 @@ type Props = {
    * 面はタブを離れても消さずに残すので、この契機がないと、最長3分は古い表示の印なしに前の一覧が残る。最初の値では読まない（開いたときの読みは別にある）。
    */
   reloadToken?: number
+  /**
+   * 区分「取り違え」の取消の後に、この受付に残る処方を知らせる（docs/specs/prescriptions-ui.md 14.13、HZ-140）。処方を読める職種だけに渡す。
+   * reread は処方の一覧の読み直し、counts は今の件数（読めていなければ null）、onOpen は処方の面を開く。
+   */
+  leftRx?: { readonly counts: { readonly finalized: number; readonly drafts: number } | null; readonly reread: () => Promise<unknown>; readonly onOpen: () => void }
 }
+
+/** 病名が付いた受付（取消の前の読みの値）。 */
+type CreatedIn = { readonly serviceDate: string; readonly here: boolean }
 
 type Mode = 'add' | 'outcome' | 'updated' | 'corrected'
 
@@ -245,7 +254,7 @@ export function DiseasePanel(props: Props) {
   return <DiseasePanelBody key={`${props.encounterId}:${props.patient.patientId}`} {...props} />
 }
 
-function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, encounterLine, accessReason, onSummary, onDirtyChange, reloadToken = 0 }: Props) {
+function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, encounterLine, accessReason, onSummary, onDirtyChange, reloadToken = 0, leftRx }: Props) {
   const env = useContext(PatientsEnvContext)
   const [list, setList] = useState<ListView>({ phase: 'loading' })
   const [form, setForm] = useState<Form | null>(null)
@@ -265,11 +274,13 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
   /** 取消の窓D5（14.3）。開いている間は、ほかの病名の取消を開かない。 */
   const [cancel, setCancel] = useState<CancelState | null>(null)
   /** 結果が分からないまま窓D5 を閉じた取消（14.10・7.1）。同じ requestId・同じ本文で送り直すだけにする。 */
-  const [pendingCancel, setPendingCancel] = useState<{ diseaseId: string; body: CancelBody; displayName: string } | null>(null)
+  const [pendingCancel, setPendingCancel] = useState<{ diseaseId: string; body: CancelBody; displayName: string; created: CreatedIn | null } | null>(null)
   /** 取消にした後の完了の知らせ（14.4）。 */
   const [cancelDone, setCancelDone] = useState<string | null>(null)
   /** 取り違えの取消の後の注意（14.4）。閉じる操作を置かず、患者・受付を替える（面を作り直す）まで残す。 */
   const [mixupNotice, setMixupNotice] = useState(false)
+  /** 取り違えの取消の後の、残る処方の知らせ（prescriptions-ui.md 14.13）。件数は今の一覧から出し、処方を取消・破棄したら消える。 */
+  const [leftRxAfter, setLeftRxAfter] = useState<{ created: CreatedIn | null } | null>(null)
   /** 取消の失敗で窓を閉じたときの知らせ（14.10）。 */
   const [cancelNotice, setCancelNotice] = useState<string | null>(null)
   const [showCancelled, setShowCancelled] = useState(false)
@@ -715,6 +726,10 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     void readPreview(row.diseaseId)
   }
 
+  /** 病名が付いた受付（取消の前の読みが届いていなければ null）。 */
+  const createdOf = (c: CancelState): CreatedIn | null =>
+    c.preview.phase === 'ok' ? { serviceDate: c.preview.data.createdEncounter.serviceDate, here: c.preview.data.createdEncounter.createdInThisEncounter } : null
+
   /** ［やめる］・Esc。結果が分からない取消は、面D1 の上に同じ操作を残す（7.1 の3）。 */
   const closeCancel = () => {
     const c = cancel
@@ -722,7 +737,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     cancelSeq.current += 1
     setCancel(null)
     if (c.phase === 'unknown' && c.sentBody !== null) {
-      setPendingCancel({ diseaseId: c.diseaseId, body: c.sentBody, displayName: c.preview.phase === 'ok' ? c.preview.data.disease.displayName : '' })
+      setPendingCancel({ diseaseId: c.diseaseId, body: c.sentBody, displayName: c.preview.phase === 'ok' ? c.preview.data.disease.displayName : '', created: createdOf(c) })
       void loadList()
       // 開いた行の［取消にする］は押せなくなるので、面D1 の上に残した［取消にできたか確かめる］にフォーカスを置く（UI-7-6。面がそこまでスクロールする。PR #934 の画面 M2）
       focusOn(`${uid}-cancel-retry`)
@@ -731,7 +746,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     focusOn(cancelButtonId(c.diseaseId))
   }
 
-  const onCancelled = async (result: CancelResult, displayName: string) => {
+  const onCancelled = async (result: CancelResult, displayName: string, created: CreatedIn | null) => {
     cancelSeq.current += 1
     setCancel(null)
     setPendingCancel(null)
@@ -739,6 +754,13 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     setCancelDone(`${patient.name} さんの病名「${displayName}」を取消にしました（${formatTime(result.cancelledAt)}）。`)
     // 正しい患者への注意は、画面の入力でなくサーバーの応答の cause で決める（14.4）
     if (result.cause === 'mixup') setMixupNotice(true)
+    setLeftRxAfter(null)
+    if (result.cause === 'mixup' && leftRx !== undefined) {
+      // 読み直してから出す（窓を開いたときの件数で数えない）。読めなければ件数は null になり、確かめられなかったことを出す
+      void leftRx.reread().then(() => {
+        if (alive.current) setLeftRxAfter({ created })
+      })
+    }
     setHistory((h) => (h?.diseaseId === result.diseaseId ? null : h))
     await loadList()
     if (!alive.current) return
@@ -746,7 +768,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
   }
 
   /** 取消の要求。窓から送るとき（c あり）と、結果が分からないまま閉じた後に面D1 から送り直すとき（c なし）がある。 */
-  const postCancel = async (diseaseId: string, body: CancelBody, displayName: string, c: CancelState | null) => {
+  const postCancel = async (diseaseId: string, body: CancelBody, displayName: string, created: CreatedIn | null, c: CancelState | null) => {
     if (cancelSending.current) return
     cancelSending.current = true
     if (c !== null) setCancel({ ...c, phase: 'sending', sentBody: body, reasonError: null, causeError: null, conflict: null })
@@ -762,7 +784,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
       const r = await cancelDisease(diseaseId, body)
       if (!alive.current) return
       if (r.ok) {
-        await onCancelled(r.value, displayName)
+        await onCancelled(r.value, displayName, created)
         return
       }
       const p = r.problem
@@ -855,7 +877,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     const c = cancel
     if (c === null || c.phase === 'sending') return
     if (c.phase === 'unknown' && c.sentBody !== null) {
-      void postCancel(c.diseaseId, c.sentBody, c.preview.phase === 'ok' ? c.preview.data.disease.displayName : '', c)
+      void postCancel(c.diseaseId, c.sentBody, c.preview.phase === 'ok' ? c.preview.data.disease.displayName : '', createdOf(c), c)
       return
     }
     if (c.preview.phase !== 'ok') return
@@ -864,7 +886,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
     const missing = (need.older && !c.acks.older ? 1 : 0) + (need.noAddable && !c.acks.noAddable ? 1 : 0)
     if (c.cause === null || cancelBlockers({ cause: c.cause, reason: c.reason, missingAcks: missing }) !== null) return
     const body: CancelBody = { requestId: c.requestId, patientId: patient.patientId, encounterId, versionId: data.disease.versionId, cause: c.cause, reason: trimName(c.reason) }
-    void postCancel(c.diseaseId, body, data.disease.displayName, c)
+    void postCancel(c.diseaseId, body, data.disease.displayName, createdOf(c), c)
   }
 
   /** 画面X の受付の見出しの文から、診療科と担当医を取り出す（窓D5 の受付の行。日付と時刻は取消の前の読みの値を使う）。 */
@@ -902,6 +924,8 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
   const sorted = sortRows(rows)
   const unknownSentence = '病名を確定できたかどうか分かっていません。［確定されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には付きません）。'
 
+  const leftRxNotice = leftRx === undefined || leftRxAfter === null ? null : leftRx.counts === null ? leftRxUnread : leftRxText(leftRx.counts)
+
   const cancelledRows = list.phase === 'ok' ? list.data.cancelled : []
   const old = stale || rereadFailedAt !== null
   const readAtText = lastReadAt === null ? '' : formatTime(lastReadAt)
@@ -921,7 +945,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
       {pendingCancel !== null && (
         <Notice kind="warning">
           <span>{cancelUnknownText}</span>{' '}
-          <Button id={`${uid}-cancel-retry`} variant="primary" onClick={() => void postCancel(pendingCancel.diseaseId, pendingCancel.body, pendingCancel.displayName, null)}>
+          <Button id={`${uid}-cancel-retry`} variant="primary" onClick={() => void postCancel(pendingCancel.diseaseId, pendingCancel.body, pendingCancel.displayName, pendingCancel.created, null)}>
             取消にできたか確かめる
           </Button>
         </Notice>
@@ -933,7 +957,7 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
           </span>
         </Notice>
       )}
-      {(cancelDone !== null || mixupNotice) && (
+      {(cancelDone !== null || mixupNotice || leftRxNotice !== null) && (
         <div className={styles.after}>
           {/* 完了の知らせは共通部品の Notice（完了。UI-6-9）。フォーカスは知らせの文に置く（14.4。PR #934 の画面 M1） */}
           {cancelDone !== null && (
@@ -944,6 +968,15 @@ function DiseasePanelBody({ encounterId, patient, encounterStatus, serviceDate, 
             </Notice>
           )}
           {mixupNotice && <Notice kind="warning">{mixupText}</Notice>}
+          {leftRxNotice !== null && leftRx !== undefined && (
+            <Notice kind="warning">
+              <p>
+                {leftRxNotice}
+                {leftRxAfter?.created?.here === false && `（病名が付いた ${formatDay(leftRxAfter.created.serviceDate)} の受付の処方は、ここでは確かめていません）`}
+              </p>
+              <Button onClick={leftRx.onOpen}>処方の面を開く</Button>
+            </Notice>
+          )}
         </div>
       )}
       <section aria-label="病名の一覧" className={list.phase === 'ok' && old ? styles.stale : undefined}>

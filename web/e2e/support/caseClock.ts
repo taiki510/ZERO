@@ -46,7 +46,8 @@ export function waitBeforeDayChange(serverNow: Date): number {
  * 通し試験を流すジョブの、待ちを除いた全体の上限（秒）。CI が毎回、実際にかかった時間と比べ、超えたら失敗にする（checkJobBudget.ts。#1135）。
  * 持ち時間の根拠を「測った時点の値」で持つと、通し試験が増えても誰も気づけず、日付の変わり目の実行だけが打ち切られるため。
  * 決めた時点の実測の最長は、e2e が32分19秒（2026-12-24、run 51586076652）、撮影集が33分29秒（同、run 51584018162）で、約1.5倍にした。
- * 超えたら、通し試験を分けるか、持ち時間（timeout-minutes）とこの値を一緒に見直す（関係は caseClock.test.ts が確かめる）。
+ * 翌日に e2e が51分37秒になって超えたので、どちらも3つの組に分けて並べて流す（#1179。scripts/ci-e2e-tests.sh）。上限は組のジョブごとに当てる。
+ * また超えたら、組を増やす。持ち時間（timeout-minutes）を変えるなら、この値と一緒に見直す（関係は caseClock.test.ts が確かめる）。
  */
 export const JOB_BUDGET_WITHOUT_WAIT_SECONDS = 50 * 60
 

@@ -137,7 +137,7 @@ const reportOf = (reviewState: LabReportDetail['reviewState']): LabReportDetail 
 describe('HZ-573・HZ-579 報告の対応の欄の置き場（PR #1090 の臨床安全 S1・画面 U3）', () => {
   it('対応の欄は、上に留まる見出しに入れず、取り込めていない訂正の囲みの後・値の前に置く（長いメモが値と囲みを覆わない）', () => {
     const f = { ...target, handling: 'contact', linkUnlinked: false, memo: '長いメモ' } as unknown as FollowUpSummary
-    render(<ReportView detail={reportOf('reviewed')} canConfirm onConfirm={() => undefined} followUp={{ items: [f], explainHere: true, onInstruct: () => undefined }} notice={{ kind: 'done', text: '指示しました（10:11）。' }} />)
+    render(<ReportView place="exam" detail={reportOf('reviewed')} canConfirm onConfirm={() => undefined} followUp={{ items: [f], explainHere: true, onInstruct: () => undefined }} notice={{ kind: 'done', text: '指示しました（10:11）。' }} />)
     const memo = screen.getByText(/長いメモ/)
     expect(memo.closest('header')).toBeNull()
     expect(memo.compareDocumentPosition(screen.getByText(/訂正が届きましたが、取り込めていません/)) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy()
@@ -153,7 +153,7 @@ describe('V-12・UI-7-6 引用の案内の置き場と、［採取 …］から�
   it('引用の案内は、対応の欄の後・値の前に出す（［受診時に説明したと記録する］を押し下げない）', () => {
     render(
       <QuoteContext value={{ candidates: { kind: 'off' } } as never}>
-        <ReportView detail={reportOf('reviewed')} canConfirm onConfirm={() => undefined} followUp={{ items: [f], explainHere: true, onExplain: () => undefined }} quotable />
+        <ReportView place="exam" detail={reportOf('reviewed')} canConfirm onConfirm={() => undefined} followUp={{ items: [f], explainHere: true, onExplain: () => undefined }} quotable />
       </QuoteContext>,
     )
     const hint = screen.getByText(/下書きを保存すると使えます/)

@@ -10,7 +10,8 @@ import { formatBirth, sexLabels } from '../patients/format'
 import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, formatDate, formatDateTime, Notice, PatientNumber, TextArea } from '../ui'
 import { postUnlink, type ReportDetail, type ReportLink } from './api'
 import styles from './labMatching.module.css'
-import { IdentityChanged } from './parts'
+import { sortRemaining } from '../labResults/sameSpecimen'
+import { IdentityChanged, RemainsAfterUnlink } from './parts'
 import { useAlive } from './reader'
 import { identityChanged, isBlank, methodText, reasonLimit, staffText } from './text'
 
@@ -102,6 +103,7 @@ export function UnlinkDialog({ snapshot, onDone, onLate }: { snapshot: UnlinkSna
       <DialogBody label="取り消す結び付け">
         <div className={styles.gap}>
           {identityChanged(detail.blockedReasons) && <IdentityChanged short />}
+          <RemainsAfterUnlink remaining={sortRemaining(link.sameSpecimenLinks)} />
           <p>
             検査：採取 {formatDate(detail.collectedOn)}　届いた日 {formatDate(detail.reportedOn)}　{detail.sourceName}　受付番号 <span className={styles.breakAll}>{detail.accessionNo}</span>
           </p>

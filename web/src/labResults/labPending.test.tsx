@@ -49,6 +49,9 @@ const unlinkNotice = {
   unlinkedAt: '2026-12-11T07:02:00+00:00',
   unlinkedBy: { staffId: 'c-1', displayName: '架空 花子' },
   unlinkReason: '別の患者の検体だった',
+  basis: 'this-report',
+  nowLinkedToThisPatient: false,
+  remaining: [],
 }
 
 const blockedNotice = {

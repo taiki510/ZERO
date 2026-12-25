@@ -211,8 +211,9 @@ export type EncounterRecords = {
   readonly otherAddendumDrafts: readonly OtherAddendumDraft[]
 }
 
-export function fetchRecords(encounterId: string): Promise<ApiResult<EncounterRecords>> {
-  return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}/records`, (v) => {
+/** 受付の記録（過去の受付では、患者を開いたときに選んだ理由を付ける）。 */
+export function fetchRecords(encounterId: string, accessReason: string | null = null): Promise<ApiResult<EncounterRecords>> {
+  return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}/records${reasonQuery(accessReason)}`, (v) => {
     const r = rec(v)
     const drafts = list(r.myDrafts).map((x) => {
       const d = rec(x)
@@ -669,6 +670,8 @@ export type HistoryLabReport = {
   readonly hasUrgentFlag: boolean
   readonly hasOutOfReference: boolean
   readonly blockedCorrection: boolean
+  /** 別の報告で結び付けの取消あり（lab-results-import.md 6.4.1。HZ-528）。 */
+  readonly sameSpecimenUnlinked: boolean
 }
 
 function parseHistoryLabReport(x: unknown): HistoryLabReport {
@@ -687,6 +690,7 @@ function parseHistoryLabReport(x: unknown): HistoryLabReport {
     hasUrgentFlag: f.hasUrgentFlag === true,
     hasOutOfReference: f.hasOutOfReference === true,
     blockedCorrection: isRecord(f.blockedCorrection),
+    sameSpecimenUnlinked: f.sameSpecimenUnlinked === true,
   }
 }
 

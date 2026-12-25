@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    実験 E3（#559）。受診の間隔が違う架空の100人に、製品の抽出の判定（Zero.CareSupport.Core）をそのまま当てる。
+    製品のソリューション（Zero.slnx）には入れない。CI でもビルドしない。製品の側からは参照しない。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>Zero.Experiments.E3</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/CareSupport/Zero.CareSupport.Core/Zero.CareSupport.Core.csproj" />
+  </ItemGroup>
+</Project>
