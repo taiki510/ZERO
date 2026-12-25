@@ -6,7 +6,7 @@
 //  (2) 一覧は role=table、作業の詳細は role=region name=「この作業の患者」、ダイアログは role=dialog。ボタンの名前は設計メモの［］の中のとおり。
 //  (3) API の JSON の項目名は、今の実装の形（CareReadEndpoints）に 12.11 の足す項目（sourceKind・appointments[].start・enrollment・assignee.isCurrentUser・
 //      unreadableReason・staff-candidates の items）を足した形。409 version-conflict の変更者は lastChange（API 試験の H2 と同じ）。
-//  (4) 「別の欄」の見出しは「台帳の要確認」「閉じた後も条件に当たり続けている患者」。ここの [見る] などの操作の名前は設計メモのとおり。
+//  (4) 「別の欄」の見出しは「台帳の要確認」「閉じた後も残っている患者」。ここの [見る] などの操作の名前は設計メモのとおり。
 // 架空の患者だけを使う。保険者番号などは使わない。
 import type { ComponentProps } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -177,7 +177,7 @@ describe('K1：対応候補の一覧（12.4。REQ-803 の8・REQ-805、HZ-202）
     expect(screen.getByText(/予定の超過：使っていない/)).toBeTruthy()
     expect(screen.getByText(/他の診療科だけを受診している患者は拾えません/)).toBeTruthy()
     expect(screen.getByText(/台帳の要確認\s*0件/)).toBeTruthy()
-    expect(screen.getByText(/閉じた後も条件に当たり続けている患者\s*0件/)).toBeTruthy()
+    expect(screen.getByText(/閉じた後も残っている患者\s*0件/)).toBeTruthy()
   })
 
   it('CASE-02-S5：条件を2つとも使っていない（設定なし）と設定が読めない（failsafe）は、別の文で出し、「該当する患者はいません」にしない', async () => {
@@ -532,15 +532,15 @@ describe('K3・K6・K7：担当と閉じる（12.5〜12.7）', () => {
     return { calls, dialog }
   }
 
-  it('REQ-809-1・HZ-219：閉じ方に既定を置かず、選べない閉じ方は隠さず押せない形で理由を出す（連絡の記録がない／条件に当たらなくなった印がない）', async () => {
+  it('REQ-809-1・HZ-219：閉じ方に既定を置かず、選べない閉じ方は隠さず押せない形で理由を出す（連絡の記録がない／抽出でまだ確かめていない）', async () => {
     const { dialog } = await openClose({})
     expect(within(dialog).getByText(/架空\s夏男/)).toBeTruthy()
     const unreachable = within(dialog).getByRole('radio', { name: /連絡がつかない/ })
     const confirmed = within(dialog).getByRole('radio', { name: /受診を確かめた/ })
     expect(unreachable).toHaveProperty('disabled', true)
     expect(confirmed).toHaveProperty('disabled', true)
-    expect(within(dialog).getByText(/連絡の記録がないため選べません/)).toBeTruthy()
-    expect(within(dialog).getByText(/条件に当たらなくなった印がないため選べません/)).toBeTruthy()
+    expect(within(dialog).getByText('選べません：連絡の記録がありません。')).toBeTruthy()
+    expect(within(dialog).getByText('選べません：この作業は、作った後の抽出でまだ確かめていません。一覧の［抽出し直す］の後に選べることがあります。')).toBeTruthy()
     for (const radio of within(dialog).getAllByRole('radio')) expect(radio).toHaveProperty('checked', false)
     expect(within(dialog).getByRole('button', { name: '作業を閉じる' })).toHaveProperty('disabled', true)
   })
@@ -548,8 +548,8 @@ describe('K3・K6・K7：担当と閉じる（12.5〜12.7）', () => {
   it('#561・HZ-219：「受診を確かめた」を選べるかは、印でなくサーバーの visitConfirmable で決める（目安が取り除かれただけなら印があっても選べず、受診が確かめられていれば条件に当たったままでも選べる）', async () => {
     const removed = await openClose({ matchState: 'no_longer_matching', visitConfirmable: false })
     expect(within(removed.dialog).getByRole('radio', { name: /受診を確かめた/ })).toHaveProperty('disabled', true)
-    expect(within(removed.dialog).getByText(/先の予約も、作業の後の受診も、抽出で確かめられていないため選べません/)).toBeTruthy()
-    expect(within(removed.dialog).queryByText(/条件に当たらなくなった印がないため選べません/)).toBeNull()
+    expect(within(removed.dialog).getByText(/^選べません：次回の目安が変わったか、取り除かれただけです。先の予約がなく、受診が戻ったことも確かめられていません。/)).toBeTruthy()
+    expect(within(removed.dialog).queryByText(/作った後の抽出でまだ確かめていません/)).toBeNull()
     cleanup()
     const visited = await openClose({ matchState: 'matching', visitConfirmable: true })
     const confirmed = within(visited.dialog).getByRole('radio', { name: /受診を確かめた/ })

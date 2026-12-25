@@ -172,6 +172,16 @@ div.conditions ul {
   line-height: var(--zero-line-height-dense);
 }
 
+/* K6：知らせが2つ並んでも操作の列を窓の外へ押し出さないよう、行間と外側の余白を詰める（V-51） */
+.tight > div {
+  margin: 0;
+  line-height: var(--zero-line-height-dense);
+}
+
+.tight p {
+  margin: 0;
+}
+
 .choices {
   display: grid;
   gap: var(--zero-space-half);

@@ -12,6 +12,8 @@ import { AssignDialog, CancelDialog, CloseDialog, RetractDialog } from './CareTa
 import type { OpenTaskRequest } from './CareListScreen'
 import { kindLabel, LAB_KIND, ownerText, taskHeading } from './labFollowUp'
 import { BeforeContact, LabOrders, LabMark } from './LabSections'
+import { visitMarkText } from './nextVisitGuide'
+import { NextVisitSection, NutritionHandoff } from './NextVisitSection'
 import {
   appointmentStatusLabel,
   appointmentWhen,
@@ -45,6 +47,11 @@ type Props = {
   /** 本体の［検査結果］を開ける職種か・検査の指示の中身を見られる職種か（連絡する前に確かめることの文。12.4）。 */
   canReadLabResults: boolean
   canReadLabOrders: boolean
+  /** 受診中断の条件を1つも使っていないと分かっているか（閉じる窓の、選べない理由の文に使う）。 */
+  visitConditionsOff: boolean
+  /** 本体の診察の予約を見られる職種か・診察の予約を取れず栄養指導の予約だけを取れる職種か（予約への案内を出し分ける。next-visit-follow-up.md 12.2）。 */
+  canViewAppointments: boolean
+  booksNutritionOnly: boolean
   onOpenTask: (request: OpenTaskRequest) => void
   /** 一覧の行の患者の鍵（一覧から開いたとき）。応答の患者がこれと違えば中身を出さない（12.5 の4）。 */
   expectedKey: PatientKey | null
@@ -99,7 +106,7 @@ function attemptedAtOf(form: ContactForm): string | null {
   return Number.isNaN(new Date(iso).getTime()) ? null : iso
 }
 
-export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterClose, canReadLabResults, canReadLabOrders, onOpenTask, expectedKey, sameKana, previousKey, sourceKind, canHandle, canManageEnrollment, onBack, onOpenInMain, onOpenUnmatched, onPatientShown }: Props) {
+export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterClose, canReadLabResults, canReadLabOrders, visitConditionsOff, canViewAppointments, booksNutritionOnly, onOpenTask, expectedKey, sameKana, previousKey, sourceKind, canHandle, canManageEnrollment, onBack, onOpenInMain, onOpenUnmatched, onPatientShown }: Props) {
   const env = useContext(PatientsEnvContext)
   const [view, setView] = useState<View>({ kind: 'loading' })
   const [notice, setNotice] = useState<{ kind: 'done' | 'error' | 'warning'; text: string } | null>(null)
@@ -123,11 +130,16 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
   const opener = useRef<HTMLElement | null>(null)
   /** K2 の見出し。戻す先のボタンが無くなったときのフォーカスの置き場（UI-7-6）。 */
   const heading = useRef<HTMLHeadingElement>(null)
+  /** 「次回の目安」の節の見出し。節の［読み直す］が読めて消えたときのフォーカスの置き場。 */
+  const guideHeading = useRef<HTMLHeadingElement>(null)
+  /** 最後にフォーカスを戻す先として覚えたボタンが、「次回の目安」の節の［読み直す］か。 */
+  const returnedToGuide = useRef(false)
   /** フォーカスを戻したボタン。実行の後の読み直しで消えたら（誤記の印・閉じる・取り消す）、見出しに移す。 */
   const returnedTo = useRef<HTMLElement | null>(null)
   const openDialog = (state: DialogState, from: HTMLElement) => {
     opener.current = from
     returnedTo.current = null
+    returnedToGuide.current = false
     setDialog(state)
   }
   useEffect(() => {
@@ -231,8 +243,17 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
     const el = returnedTo.current
     if (el === null || el.isConnected) return
     returnedTo.current = null
-    if (document.activeElement === null || document.activeElement === document.body) heading.current?.focus()
+    const target = (returnedToGuide.current ? guideHeading.current : null) ?? heading.current
+    returnedToGuide.current = false
+    if (document.activeElement === null || document.activeElement === document.body) target?.focus()
   }, [view])
+
+  /** 「次回の目安」の節の［読み直す］。読めるとボタンが消えるので、節の見出しにフォーカスを移す（待つ間にほかへ移っていれば移さない）。 */
+  const reloadGuide = (button: HTMLElement) => {
+    returnedTo.current = button
+    returnedToGuide.current = true
+    void load(false)
+  }
 
   useEffect(() => {
     if (changed === null) return
@@ -421,13 +442,16 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
                 <li key={i}>{t}</li>
               ))}
             </ul>
-            {lab ? <LabMark detail={detail} /> : detail.matchStateText !== null && <p className="tag">{detail.matchStateText}</p>}
+            {lab ? <LabMark detail={detail} /> : detail.matchStateText !== null && <p>{visitMarkText(detail)}</p>}
           </section>
 
           {lab && <LabOrders detail={detail} sourceKind={sourceKind} onReload={() => void load(false)} />}
 
+          <NextVisitSection detail={detail} canOpenMainList={sourceKind === 'zero' && canViewAppointments} headingRef={guideHeading} onReload={reloadGuide} />
+
           <section aria-labelledby="care-s2" className="care-section">
             <h2 id="care-s2">連絡先と予定の経過</h2>
+            <NutritionHandoff detail={detail} nutritionOnly={sourceKind === 'zero' && booksNutritionOnly} />
             <dl className="care-facts">
               <dt>電話番号</dt>
               <dd>
@@ -630,6 +654,7 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
               detail={detail}
               canManageEnrollment={canManageEnrollment}
               repickAfterClose={repickAfterClose}
+              visitConditionsOff={visitConditionsOff}
               send={send}
               onReload={() => void load(false)}
               onCancel={() => setDialog(null)}
