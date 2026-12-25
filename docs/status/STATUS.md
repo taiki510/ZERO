@@ -20,7 +20,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 2. #1187（#550 の A・B・A。`Refs`。受入テストは #1161）：最初のレビュー4件は要修正。指摘の直しはプッシュ済みで、`developer` は main（#1175）の取り込みをプッシュ中。終わったら最終報告を読み、再確認（コード・セキュリティ・臨床安全・動作確認）を同じ周に起こす。関門の2ファイル等は `gate-change-approved` が要る。本番前は #1159。
 3. #561（A。API 側は #1175 で取り込み済み）：残りは画面。`qa` が画面の受入テストを作成中（`test/561-next-visit-screens`）。PR が出たら `clinical-safety-reviewer` 1人が実装前の確かめ → 「足りる」のコミットの上に `developer`。
 4. #1173（A。受入テストは #1189。実装前の確かめ「足りる」781821ca）：`developer` が実装中（`Closes`）。PR が出たら3役割と `qa` の動作確認。`HZ-110` の追記が本文で回されたら、レビューの前に `analyst`。
-5. #1169（A。`Refs`）：`architect` が `lab-result-followups.md` の追記を作成中。PR が出たら `clinical-safety-reviewer` が確かめる → 受入テスト。
+5. #1169（A。`Refs`）：設計の追記の PR #1190。`clinical-safety-reviewer` が確かめ中。取り込んだら画面の文言（`ux-designer` のコメント）と受入テスト（`qa`）。
 
 ## 次にやること
 
