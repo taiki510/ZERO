@@ -316,8 +316,8 @@ describe('#1173 破棄の途中の保存（record-corrections.md 16.6）', () =>
 describe('#1173 破棄の窓を開いた後に、開いている下書きが別のものに替わったとき（HZ-187）', () => {
   /** 別の画面で r-1 を片付け、（あれば）新しい下書き r-3 を保存した。 */
   const elsewhere = {
-    '別の画面で破棄': { type: 'draft-discarded', versions: [], notice: /この下書きは破棄されています.*何も破棄していません/ },
-    '別の画面で確定': { type: 'draft-already-finalized', versions: [finalized('r-1')], notice: /この記録は、既に確定されています.*何も破棄していません/ },
+    '別の画面で破棄': { type: 'draft-discarded', versions: [], notice: /破棄しようとした下書きは、既に破棄されていました.*何も破棄していません/ },
+    '別の画面で確定': { type: 'draft-already-finalized', versions: [finalized('r-1')], notice: /破棄しようとした下書きは、既に確定されていました.*何も破棄していません/ },
   } as const
   const cases = (Object.keys(elsewhere) as (keyof typeof elsewhere)[]).flatMap((how) => (['応答が返る前', '応答が返った後'] as const).map((when) => [how, when] as const))
 

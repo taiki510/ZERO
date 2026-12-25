@@ -384,8 +384,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const createRequestId = useRef(newRequestId())
   /** 破棄できたか分からない下書き。後の保存で「破棄済み」と分かっても、画面に書いた文を消さない（#1173）。 */
   const unknownDiscard = useRef<Draft | null>(null)
-  /** 別の画面で片付いていたために、最後に別のものへ替えた下書きと、そのときの知らせ（破棄の窓を閉じるときにもう一度書く）。 */
-  const replacedDraft = useRef<{ opened: symbol; text: string } | null>(null)
+  /** 別の画面で片付いていたために、最後に別のものへ替えた下書きと、その片付き方（破棄の窓を閉じるときの知らせに書く）。 */
+  const replacedDraft = useRef<{ opened: symbol; how: '破棄' | '取消' | '確定' } | null>(null)
   /** 結果が分からない確定（同じ requestId・同じ revision で送り直すだけにする。ADR-0012、14.7節）。 */
   const [unknownFinalize, setUnknownFinalize] = useState<Confirm | null>(null)
   const saving = useRef<Promise<Draft | null> | null>(null)
@@ -693,9 +693,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const onProblem = useCallback(
     async (problem: Problem, what: string): Promise<void> => {
       /** 開いている下書きは別の画面で片付いていた：知らせて、読み直した下書き（なければ空）に替える。 */
-      const replaceDraft = async (text: string): Promise<void> => {
+      const replaceDraft = async (how: '破棄' | '取消' | '確定', text: string): Promise<void> => {
         setMessage(text)
-        if (draftRef.current !== null) replacedDraft.current = { opened: draftRef.current.opened, text }
+        if (draftRef.current !== null) replacedDraft.current = { opened: draftRef.current.opened, how }
         const r = await loadAll()
         if (r !== null && encounter !== null) takeDraft(r.myDrafts[0], encounter.acceptedAt)
       }
@@ -710,11 +710,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       // 下書きが別のものに替わると分かった時点で、開いているテンプレートの窓からは入れない（読み直しを待たない。14.8）。
       if (problem.type === 'draft-discarded' || problem.type === 'record-voided' || problem.type === 'draft-already-finalized') setDraftRound((n) => n + 1)
       if (problem.type === 'draft-discarded') {
-        await replaceDraft('この下書きは破棄されています（別の画面で破棄した可能性があります）。')
+        await replaceDraft('破棄', 'この下書きは破棄されています（別の画面で破棄した可能性があります）。')
         return
       }
       if (problem.type === 'record-voided') {
-        await replaceDraft('この記録は取消されています（別の画面で取消した可能性があります）。')
+        await replaceDraft('取消', 'この記録は取消されています（別の画面で取消した可能性があります）。')
         return
       }
       if (problem.type === 'encounter-cancelled') {
@@ -730,7 +730,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         }
       }
       if (problem.type === 'draft-already-finalized') {
-        await replaceDraft('この記録は、既に確定されています（別の画面で確定した可能性があります）。')
+        await replaceDraft('確定', 'この記録は、既に確定されています（別の画面で確定した可能性があります）。')
         return
       }
       if (problem.errors.clinicalAt !== undefined) {
@@ -1288,8 +1288,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         setMessage('この下書きは既に破棄されています。画面の文は、まだ保存できていません。残すときは［下書きを保存する］を押してください。')
         return
       }
-      const why = replacedDraft.current?.opened === target.opened ? replacedDraft.current.text : '［下書きを破棄する］を押した後に、下書きが別のものに替わりました。'
-      setMessage(`${why}今の操作では何も破棄していません。${card !== null && card.recordId !== null ? '今は別の下書きを開いています。内容を確かめてください。' : ''}`)
+      // 欄には別の下書きが出ていることがあるので、「この下書き」と書かない
+      const why = replacedDraft.current?.opened === target.opened ? `既に${replacedDraft.current.how}されていました（別の画面で${replacedDraft.current.how}した可能性があります）。` : '別のものに替わりました。'
+      setMessage(`破棄しようとした下書きは、${why}今の操作では何も破棄していません。${card !== null && card.recordId !== null ? '今は別の下書きを開いています。内容を確かめてください。' : ''}`)
       return
     }
     setMessage(null)

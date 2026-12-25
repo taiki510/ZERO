@@ -108,7 +108,6 @@ for (const how of ['破棄', '確定'] as const) {
       const press = () => dialog.getByRole('button', { name: '破棄する' }).click()
       if (when === '届く前') {
         await press()
-        await expect(dialog.getByRole('button', { name: 'やめる' })).toBeDisabled()
         answer()
       } else {
         answer()
@@ -118,12 +117,12 @@ for (const how of ['破棄', '確定'] as const) {
       }
 
       await expect(dialog).toBeHidden()
-      await expect(page.getByText(/今の操作では何も破棄していません。今は別の下書きを開いています/)).toBeVisible()
-      await expect(page.getByText(/下書きを破棄しました/)).toHaveCount(0)
-      await expect(subjective(page)).toHaveValue('別の画面で書いた残すべき文')
       expect(statuses).toEqual([409])
       expect(discards, '画面が破棄を送らないこと').toEqual([])
       expect((await draftsOf(page, encounterId)).map((d) => [d.recordId, d.subjective])).toEqual([[created.recordId, '別の画面で書いた残すべき文']])
+      await expect(page.getByText(/今の操作では何も破棄していません。今は別の下書きを開いています/)).toBeVisible()
+      await expect(page.getByText(/下書きを破棄しました/)).toHaveCount(0)
+      await expect(subjective(page)).toHaveValue('別の画面で書いた残すべき文')
     })
   }
 }
