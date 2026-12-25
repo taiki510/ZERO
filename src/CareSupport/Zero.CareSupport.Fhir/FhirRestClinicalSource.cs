@@ -51,6 +51,8 @@ public sealed class FhirRestClinicalSource : IClinicalSource
 
     private static readonly string LabCategory = FhirSearchValues.Token(ZeroFhirNamespaces.DiagnosticServiceSection, ZeroFhirNamespaces.LaboratoryCategoryCode);
 
+    private static readonly string FollowUpCategory = FhirSearchValues.Token(ZeroFhirNamespaces.AppointmentReason, ZeroFhirNamespaces.FollowUpCategoryCode);
+
     private static readonly JsonSerializerOptions StrictFhir = new JsonSerializerOptions().ForFhir(ModelInfo.ModelInspector);
 
     private readonly IFhirReadPort _port;
@@ -259,6 +261,59 @@ public sealed class FhirRestClinicalSource : IClinicalSource
     }
 
     /// <summary>
+    /// 次回の目安の読み（docs/specs/next-visit-follow-up.md 4.5節）。全員の目安を読み終えてから、基にする目安が予定を読んだ範囲より古い患者だけの予定を、基準の日から読み直す。
+    /// どちらも100人ずつの束で、応答の確かめは予定・受診・検査と同じ関数を通す（読み直した予定も、別の患者のものが混ざれば連携元が読めない）。
+    /// </summary>
+    public async Task<IReadOnlyList<SourceNextVisitHistory>> ReadNextVisitGuidesAsync(
+        IReadOnlyList<SourcePatientHandle> patients, DateOnly since, DateOnly appointmentsSince, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(patients);
+        var results = new SourceNextVisitHistory?[patients.Count];
+        var reread = new List<(int Index, IReadOnlyList<NextVisitGuideFact> Guides, DateOnly From)>();
+        foreach (var chunk in Enumerable.Range(0, patients.Count).Chunk(MaxPatientsPerBatch))
+        {
+            var bundles = await BatchAsync(chunk.Select(i => CategoryScoped("ServiceRequest", patients[i], FollowUpCategory, "authored", since)).ToList(), cancellationToken);
+            for (var j = 0; j < chunk.Length; j++)
+            {
+                var patient = patients[chunk[j]];
+                var received = GuidesOf(bundles[j], patient);
+                try
+                {
+                    var guides = FhirFacts.ToNextVisitGuides(received, since);
+                    results[chunk[j]] = new SourceNextVisitHistory.Read(patient, new NextVisitGuideFacts(guides, null));
+                    if (NextVisitRules.Choose(guides).Guide is { } guide && guide.BaseDate < appointmentsSince)
+                    {
+                        reread.Add((chunk[j], guides, guide.BaseDate));
+                    }
+                }
+                catch (ClinicalSourceRecordMalformedException)
+                {
+                    results[chunk[j]] = new SourceNextVisitHistory.Malformed(patient);
+                }
+            }
+        }
+
+        foreach (var chunk in reread.Chunk(MaxPatientsPerBatch))
+        {
+            var bundles = await BatchAsync(chunk.Select(x => PatientScoped("Appointment", patients[x.Index], x.From)).ToList(), cancellationToken);
+            for (var j = 0; j < chunk.Length; j++)
+            {
+                var (index, guides, from) = chunk[j];
+                try
+                {
+                    results[index] = new SourceNextVisitHistory.Read(patients[index], new NextVisitGuideFacts(guides, AppointmentsOf(bundles[j], patients[index], from)));
+                }
+                catch (ClinicalSourceRecordMalformedException)
+                {
+                    results[index] = new SourceNextVisitHistory.Malformed(patients[index]);
+                }
+            }
+        }
+
+        return EnsureAnswersPatients(patients, results);
+    }
+
+    /// <summary>
     /// 8.4 の (1) の照らし（鍵）。並べ替えをした処理とは別に、要求と結果を同じ添字で読むだけで確かめる（位置の数え直しをしない）。
     /// 数が違う・結果がない・別の鍵に答えた結果があれば、連携元が読めないとする（HZ-208）。
     /// </summary>
@@ -322,6 +377,23 @@ public sealed class FhirRestClinicalSource : IClinicalSource
         return checkedResults;
     }
 
+    /// <summary>次回の目安の読みの、同じ照らし。</summary>
+    private static List<SourceNextVisitHistory> EnsureAnswersPatients(IReadOnlyList<SourcePatientHandle> patients, SourceNextVisitHistory?[] results)
+    {
+        var checkedResults = new List<SourceNextVisitHistory>(patients.Count);
+        for (var i = 0; i < patients.Count; i++)
+        {
+            if (results[i] is not { } result || result.Patient != patients[i])
+            {
+                throw new ClinicalSourceUnavailableException("束の次回の目安の読みの結果が、求めた患者に答えていません。");
+            }
+
+            checkedResults.Add(result);
+        }
+
+        return checkedResults;
+    }
+
     private bool SystemMatches(SourcePatientKey key) => string.Equals(key.System, _patientIdentifierSystem, StringComparison.Ordinal);
 
     private static FhirReadRequest PatientRequest(SourcePatientKey key) =>
@@ -335,14 +407,20 @@ public sealed class FhirRestClinicalSource : IClinicalSource
         ]);
 
     private static FhirReadRequest LabScoped(string resourceType, SourcePatientHandle patient, string dateParameter, DateOnly since) =>
+        CategoryScoped(resourceType, patient, LabCategory, dateParameter, since);
+
+    private static FhirReadRequest CategoryScoped(string resourceType, SourcePatientHandle patient, string category, string dateParameter, DateOnly since) =>
         new(resourceType, null,
         [
             new("patient", FhirSearchValues.Escape(patient.SourceId)),
-            new("category", LabCategory),
+            new("category", category),
             new(dateParameter, "ge" + since.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
         ]);
 
-    /// <summary>患者の検査の指示の検索の結果。すべての指示の subject がその患者でなければ、連携元が読めない（8.2 の5、AC6）。</summary>
+    /// <summary>
+    /// 患者の検査の指示の検索の結果。すべての指示の subject がその患者でなければ、連携元が読めない（8.2 の5、AC6）。
+    /// category が検査でないもの（次回の目安など）が混ざっていても同じ（目安を「結果のない検査」と読み違えない。next-visit-follow-up.md 4.5節）。
+    /// </summary>
     private static List<ServiceRequest> OrdersOf(Bundle bundle, SourcePatientHandle patient)
     {
         var orders = Resources<ServiceRequest>(bundle).ToList();
@@ -351,7 +429,25 @@ public sealed class FhirRestClinicalSource : IClinicalSource
             throw new ClinicalSourceUnavailableException("連携元の検査の指示の検索の結果に、求めた患者のものでない指示があります。");
         }
 
+        if (orders.Any(o => !FhirFacts.HasCategory(o, ZeroFhirNamespaces.DiagnosticServiceSection, ZeroFhirNamespaces.LaboratoryCategoryCode)))
+        {
+            throw new ClinicalSourceUnavailableException("連携元の検査の指示の検索の結果に、検査の指示でないものがあります。");
+        }
+
         return orders;
+    }
+
+    /// <summary>患者の次回の目安の検索の結果。すべての subject がその患者で、すべてが次回の目安でなければ、連携元が読めない（8.2 の5、AC6、next-visit-follow-up.md 4.5節）。</summary>
+    private static List<ServiceRequest> GuidesOf(Bundle bundle, SourcePatientHandle patient)
+    {
+        var guides = Resources<ServiceRequest>(bundle).ToList();
+        if (guides.Any(g => !IsOf(g.Subject, patient)))
+        {
+            throw new ClinicalSourceUnavailableException("連携元の次回の目安の検索の結果に、求めた患者のものでない目安があります。");
+        }
+
+        FhirFacts.EnsureNextVisitGuides(guides);
+        return guides;
     }
 
     /// <summary>患者の検査の報告の検索の結果。すべての報告の subject がその患者でなければ、連携元が読めない（8.2 の5、AC6）。</summary>

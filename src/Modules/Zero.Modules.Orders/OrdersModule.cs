@@ -139,6 +139,7 @@ public static class OrdersModule
         services.AddScoped<IEncounterLabOrdersForBilling, LabOrdersForBilling>();
         // 検査結果の取り込みと照合（#533、docs/specs/lab-results-import.md）。
         services.AddScoped<LabResultStore>();
+        services.AddScoped<IStandardApiNextVisitGuideReads, StandardApiNextVisitGuideReads>(); // 標準 API の次回の目安の読み（#561、next-visit-follow-up.md 4.1。使うのは FhirApi だけ）
         services.AddScoped<IStandardApiLabReads, StandardApiLabReads>(); // 標準 API の検査の指示と結果の有無の読み（#562、missed-lab-follow-up.md 4.1。使うのは FhirApi だけ）
         services.AddScoped<IPatientTimelineSource, LabReportTimelineSource>(); // 検査結果（#534、lab-results-review.md 6.8）
         // Orders の設定（目立たせる日数。lab-results-review.md 5.6。次回の目安の「過ぎた」の日数。next-visit-guide.md 6.8 の4）。

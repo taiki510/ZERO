@@ -75,7 +75,8 @@ internal static class FhirClients
         new HashSet<FhirScope>
         {
             FhirScope.Parse("system/Patient.rs"), FhirScope.Parse("system/Appointment.rs"), FhirScope.Parse("system/Encounter.rs"),
-            // 検査の指示と結果の有無（#562、ADR-0060）。検索だけで、1件の読みは持たせない。検査以外の種類を足すときは、ここに読ませてよいかを設計で決め直す。
+            // 検査の指示と結果の有無（#562、ADR-0060）と、次回の目安（#561、ADR-0064。同じ ServiceRequest で、category が FOLLOWUP）。検索だけで、1件の読みは持たせない。
+            // 範囲は資源の種類ごとにしか決められない（ServiceRequest を持つと両方を読める）。ほかの種類を足すとき・外部のアプリに開けるときは、読ませてよいかを設計で決め直す。
             FhirScope.Parse("system/ServiceRequest.s"), FhirScope.Parse("system/DiagnosticReport.s"),
         },
         new HashSet<Operation> { Operation.CareTaskRead, Operation.CareExtractionRun, Operation.CareTaskHandle, Operation.CareEnrollmentManage });

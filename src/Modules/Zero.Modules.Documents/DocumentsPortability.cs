@@ -28,7 +28,7 @@ internal sealed record PortableTable(string Name, string Key, params (string Col
 {
     public string Table => "documents." + Name;
 
-    public PortableItemType ItemType { get; } = new("documents." + Name, $"documents/{Name}.ndjson", Columns.Select(c => Camel(c.Column)).ToList(), SinceFormatVersion: 33);
+    public PortableItemType ItemType { get; } = new("documents." + Name, $"documents/{Name}.ndjson", Columns.Select(c => Camel(c.Column)).ToList(), SinceFormatVersion: 34);
 
     /// <summary>同じ値の行が2つあってはならない列の組（DB の主キー・一意と同じ）。</summary>
     public IReadOnlyList<string[]> UniqueKeys { get; } =

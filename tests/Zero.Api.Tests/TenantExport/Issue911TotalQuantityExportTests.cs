@@ -106,7 +106,7 @@ public sealed class Issue911TotalQuantityExportTests : TenantExportTestBase
         var (target, folder) = await RoundTripAsync(x.S.Tenant);
 
         Assert.Equal(before, await TotalsAsync(target.Database, x.S.Tenant.Id));
-        Assert.Equal(PreviousFormatVersion + 11 /* #550（文書と様式、版33）の PR で1つ足した */, (int?)ManifestOf(folder)["formatVersion"]); // 投与総量は版23で足し、#546（問診）が版24に、#543（会計連携の検査・栄養指導の明細）が版25に、#949（検査結果への対応）が版26に、#541（処方箋の発行・交付・始末）が版27に、#547（記録のひな形）が版28に、#535（O欄への引用）が版29に、#562（検査漏れの列）が版30に、#609（患者の背景）が版31に、#557（台帳の登録の確かめと主担当の履歴）が版32に上げた（#546・#543・#949・#541・#547・#535・#562 の PR で合わせた）
+        Assert.Equal(PreviousFormatVersion + 12, (int?)ManifestOf(folder)["formatVersion"]); // 投与総量は版23で足し、#546（問診）が版24に、#543（会計連携の検査・栄養指導の明細）が版25に、#949（検査結果への対応）が版26に、#541（処方箋の発行・交付・始末）が版27に、#547（記録のひな形）が版28に、#535（O欄への引用）が版29に、#562（検査漏れの列）が版30に、#609（患者の背景）が版31に、#557（台帳の登録の確かめと主担当の履歴）が版32に、#561（次回の目安による抽出の列）が版33に、#550（文書と様式）が版34に上げた（#546・#543・#949・#541・#547・#535・#562 の PR で合わせた）
         var rows = RowsOf(folder, LineFile);
         var insulin = Assert.Single(rows, IsInsulinWithTotal);
         Assert.Equal("3.0000", Text(insulin["totalAmount"])); // 量と同じく小数点以下4桁の10進の文字列（X1）

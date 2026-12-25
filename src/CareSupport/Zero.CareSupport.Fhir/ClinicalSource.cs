@@ -5,7 +5,8 @@ namespace Zero.CareSupport.Fhir;
 /// <summary>
 /// 連携元の口（docs/specs/care-followup.md 4.2節、ADR-0027）。診療支援層が本体（または既存の電子カルテ）から読むものは、この口だけを通す。
 /// FHIR R4 の検索に対応する読み方だけを持つ：患者を鍵で引く（Patient?identifier=）、患者の予定（Appointment?patient=&amp;date=ge）、
-/// 患者の受診（Encounter?patient=&amp;date=ge）、患者の検査の指示と結果の有無（ServiceRequest・DiagnosticReport。ADR-0060、docs/specs/missed-lab-follow-up.md 4.4）。
+/// 患者の受診（Encounter?patient=&amp;date=ge）、患者の検査の指示と結果の有無（ServiceRequest・DiagnosticReport。ADR-0060、docs/specs/missed-lab-follow-up.md 4.4）、
+/// 患者の次回の目安（ServiceRequest。ADR-0064、docs/specs/next-visit-follow-up.md 4.5）。
 /// 病名・検査の値・検査の名前・処方・観察は口に持たない（読めなければ抽出の条件に紛れ込まない。F-23）。
 /// 連携元そのものが読めない（接続できない、時間切れ、応答の形が不正）ときは <see cref="ClinicalSourceUnavailableException"/> を出す。
 /// 1人の患者の記録の形が正しくないときは、<see cref="FindPatientAsync"/> は <see cref="SourceState.Malformed"/> を返し、
@@ -52,6 +53,26 @@ public interface IClinicalSource
     /// 1人の記録の形の崩れは <see cref="SourceLabHistory.Malformed"/>。連携元が読めない・別の患者の指示や報告が混ざっていれば <see cref="ClinicalSourceUnavailableException"/>。
     /// </summary>
     Task<IReadOnlyList<SourceLabHistory>> ReadLabHistoriesAsync(IReadOnlyList<SourcePatientHandle> patients, DateOnly since, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 患者の次回の目安をまとめて読む（next-visit-follow-up.md 4.5）。<paramref name="patients"/> と同じ長さ・同じ並びで返し、各結果は答えた患者（Patient）を持つ。
+    /// 目安は、基準の日が <paramref name="since"/> 以後のもの。基にする目安（<see cref="NextVisitRules.Choose"/>）の基準の日が <paramref name="appointmentsSince"/>（予定を読んだ範囲の始まり）より
+    /// 前の患者だけ、基準の日からの予定をもう一度読む（読まないと、それより古い来院せず・取り消しを見落とし、本体の一覧と違う答えになる）。
+    /// 呼ぶのは、次回の目安の条件を使っていて、連携元の状態が「読める」、本人の照らしに合う患者だけ。受診・予定を読み終えた後に呼ぶ。
+    /// 1人の記録の形の崩れは <see cref="SourceNextVisitHistory.Malformed"/>。連携元が読めない・別の患者の目安や、目安でない ServiceRequest が混ざっていれば <see cref="ClinicalSourceUnavailableException"/>。
+    /// </summary>
+    Task<IReadOnlyList<SourceNextVisitHistory>> ReadNextVisitGuidesAsync(
+        IReadOnlyList<SourcePatientHandle> patients, DateOnly since, DateOnly appointmentsSince, CancellationToken cancellationToken);
+}
+
+/// <summary>次回の目安の読みの結果1つ。どの患者に答えたか（<see cref="Patient"/>）を持つ（HZ-208 と同じ照らし）。</summary>
+public abstract record SourceNextVisitHistory(SourcePatientHandle Patient)
+{
+    /// <summary>読めた。</summary>
+    public sealed record Read(SourcePatientHandle Patient, NextVisitGuideFacts Facts) : SourceNextVisitHistory(Patient);
+
+    /// <summary>この患者の目安・予定の記録の形が崩れている（この登録だけを読めないとする）。</summary>
+    public sealed record Malformed(SourcePatientHandle Patient) : SourceNextVisitHistory(Patient);
 }
 
 /// <summary>検査の指示と結果の読みの結果1つ。どの患者に答えたか（<see cref="Patient"/>）を持つ（HZ-208 と同じ照らし）。</summary>
