@@ -304,7 +304,8 @@ internal static partial class LabResultsEndpoints
             .Distinct().Select(PatientId.From).ToList();
         var banners = await patients.GetBannersAsync(patientIds, ct);
         // 取り消した結び付けの値を差し込んだ文書（documents.md 6.7。#550）。医師だけが読むこの口にだけ足す（結果への対応の一覧には足さない）。
-        var documents = (await documentUses.ListAsync(unlinkNotices.Select(n => new LabResultLinkRef(n.LinkId)).ToList(), ct)).ToLookup(d => d.LinkId.Value);
+        var documents = (await documentUses.ListAsync(
+            unlinkNotices.Select(n => new UnlinkedLabResult(new LabResultLinkRef(n.LinkId), new LabReportRef(n.ReportId), PatientId.From(n.PatientId), n.UnlinkedAt)).ToList(), ct)).ToLookup(d => d.LinkId.Value);
         var names = await StaffRefsAsync(staffDirectory, page.Select(r => r.Summary.ReviewerStaffId).Concat(unlinkNotices.Select(n => n.UnlinkedBy))
             .Concat(documents.SelectMany(g => g).Select(d => d.FinalizedBy).OfType<StaffId>().Select(s => s.Value)), ct);
         // 取り消した結び付けを指す指示（#536。結果への対応の設計メモ 6.7）：知らせに、指示ごとの状態と、取消の時点で患者に伝えていたか（contactedPatient）を添える

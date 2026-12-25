@@ -504,6 +504,13 @@ internal sealed partial class DocumentService(
     public Task<IResult> ReadAsync(Guid id, HttpContext http, CancellationToken ct) => ReadAsync(id, http, async document =>
     {
         var physician = await CanReadContentAsync(ct);
+        if (physician)
+        {
+            // 中身と revision は別の文で読むので、間に保存が入ると「古い中身＋新しい revision」になり、見ていない中身を確定できてしまう（6.5）。
+            // 書き込みと同じ文書のロックの下で読み、いつも同じ保存の中身と revision を返す（7.1）。
+            await store.LockDocumentAsync(id, ct);
+        }
+
         var draft = physician ? (await store.PatientAsync(document.PatientId, ct)).LiveDraft(id) : null;
         var content = draft is not null && draft.Author == store.CurrentStaff.Value ? await store.DraftContentAsync(draft.Key, ct) : null;
         var facts = (await reader.LoadAsync(new PatientId(document.PatientId), content, ct))!;

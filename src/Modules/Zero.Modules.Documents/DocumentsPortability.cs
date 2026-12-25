@@ -23,12 +23,28 @@ public static class DocumentsPortability
     }
 }
 
-/// <summary>書き出しの1つの表。列の型の1文字は u＝uuid、t＝文字、i＝整数、b＝真偽、d＝日付、z＝時刻、x＝バイト列。後ろの ? は NULL になれる列。</summary>
+/// <summary>書き出しの1つの表。列の型の1文字は u＝uuid、t＝文字、i＝整数、s＝小さい整数（smallint）、b＝真偽、d＝日付、z＝時刻、x＝バイト列。後ろの ? は NULL になれる列。</summary>
 internal sealed record PortableTable(string Name, string Key, params (string Column, string Type)[] Columns)
 {
     public string Table => "documents." + Name;
 
     public PortableItemType ItemType { get; } = new("documents." + Name, $"documents/{Name}.ndjson", Columns.Select(c => Camel(c.Column)).ToList(), SinceFormatVersion: 33);
+
+    /// <summary>同じ値の行が2つあってはならない列の組（DB の主キー・一意と同じ）。</summary>
+    public IReadOnlyList<string[]> UniqueKeys { get; } =
+        Key == "id" || Columns.All(c => c.Column != "id") ? [Key.Split(", ")] : [["id"], Key.Split(", ")];
+
+    /// <summary>
+    /// ほかの所の値の写しの列か（11節の X8）。元の入口（処方の補足・測定の項目の名前・職員の氏名など）は、文書の入口が拒む文字も受け付ける。同じ検査をかけると正しい書き出しを
+    /// 戻せなくなるので、出所との一致（X2）と、欄の値の決まり（<c>documents.manual_value</c>）と、要約値（X5）で守る。
+    /// </summary>
+    public bool IsCopied(string column) => column switch
+    {
+        "physician_name" => true,
+        "value_text" or "value2_text" => true,
+        "item_code" or "item_name" or "unit" or "text" => Name is "draft_source" or "version_source",
+        _ => false,
+    };
 
     public string ColumnList => string.Join(", ", Columns.Select(c => c.Column));
 
@@ -81,20 +97,20 @@ internal sealed class DocumentsPortableSection(
 {
     private static readonly (string, string)[] ContentColumns =
     [
-        ("field_no", "i"), ("kind", "t"), ("text", "t?"), ("value_text", "t?"), ("value2_text", "t?"), ("value_date", "d?"), ("checked", "b?"), ("copied_from_version_id", "u?"),
-        ("copied_from_field_no", "i?"),
+        ("field_no", "s"), ("kind", "t"), ("text", "t?"), ("value_text", "t?"), ("value2_text", "t?"), ("value_date", "d?"), ("checked", "b?"), ("copied_from_version_id", "u?"),
+        ("copied_from_field_no", "s?"),
     ];
 
     private static readonly (string, string)[] SourceColumns =
     [
-        ("field_no", "i"), ("field_kind", "t"), ("position", "i"), ("source_kind", "t"), ("source_id", "u"), ("source2_id", "u?"), ("preinterview_version_id", "u?"), ("lab_report_id", "u?"),
+        ("field_no", "s"), ("field_kind", "t"), ("position", "s"), ("source_kind", "t"), ("source_id", "u"), ("source2_id", "u?"), ("preinterview_version_id", "u?"), ("lab_report_id", "u?"),
         ("lab_link_id", "u?"), ("lab_result_version", "i?"), ("lab_source_id", "u?"), ("item_code", "t?"), ("item_name", "t?"), ("value_text", "t?"), ("value2_text", "t?"), ("unit", "t?"),
         ("measured_at", "z?"), ("recorded_by", "u?"), ("collected_on", "d?"), ("source_version_number", "i?"), ("source_finalized_at", "z?"), ("text", "t?"), ("text_schema", "i?"),
         ("inserted_at", "z"), ("inserted_by", "u"),
     ];
 
     private static readonly (string, string)[] DraftColumns =
-        [("document_id", "u"), ("version_number", "i"), ("attempt_number", "i"), ("patient_id", "u"), ("template_version_id", "u")];
+        [("document_id", "u"), ("version_number", "i"), ("attempt_number", "s"), ("patient_id", "u"), ("template_version_id", "u")];
 
     private static readonly (string, string)[] VersionColumns = [("version_id", "u"), ("document_id", "u"), ("patient_id", "u"), ("template_version_id", "u")];
 
@@ -102,52 +118,52 @@ internal sealed class DocumentsPortableSection(
         ("created_at", "z"), ("created_by", "u"), ("updated_at", "z"), ("updated_by", "u"));
 
     private static readonly PortableTable TemplateVersion = new("template_version", "template_id, version_number", ("id", "u"), ("template_id", "u"), ("version_number", "i"),
-        ("previous_version_number", "i?"), ("title", "t"), ("identity_field_no", "i"), ("identity_kind", "t"), ("created_at", "z"), ("created_by", "u"), ("request_id", "u"));
+        ("previous_version_number", "i?"), ("title", "t"), ("identity_field_no", "s"), ("identity_kind", "t"), ("created_at", "z"), ("created_by", "u"), ("request_id", "u"));
 
-    private static readonly PortableTable TemplateField = new("template_field", "version_id, field_no", ("version_id", "u"), ("field_no", "i"), ("field_key", "t"), ("kind", "t"), ("label", "t"),
+    private static readonly PortableTable TemplateField = new("template_field", "version_id, field_no", ("version_id", "u"), ("field_no", "s"), ("field_key", "t"), ("kind", "t"), ("label", "t"),
         ("role", "t?"), ("required", "b"), ("unit_text", "t?"), ("value_origin", "t?"), ("measurement_item_id", "u?"));
 
-    private static readonly PortableTable TemplateChoice = new("template_choice", "version_id, field_no, choice_no", ("version_id", "u"), ("field_no", "i"), ("kind", "t"), ("choice_no", "i"),
+    private static readonly PortableTable TemplateChoice = new("template_choice", "version_id, field_no, choice_no", ("version_id", "u"), ("field_no", "s"), ("kind", "t"), ("choice_no", "s"),
         ("choice_key", "t"), ("label", "t"));
 
-    private static readonly PortableTable TemplateLab = new("template_field_lab_item", "version_id, field_no, source_id, item_code", ("version_id", "u"), ("field_no", "i"), ("kind", "t"),
+    private static readonly PortableTable TemplateLab = new("template_field_lab_item", "version_id, field_no, source_id, item_code", ("version_id", "u"), ("field_no", "s"), ("kind", "t"),
         ("source_id", "u"), ("item_code", "t"));
 
     private static readonly PortableTable Document = new("document", "id", ("id", "u"), ("patient_id", "u"), ("encounter_id", "u"), ("kind", "t"), ("template_id", "u"), ("created_at", "z"),
         ("created_by", "u"), ("request_id", "u"));
 
-    private static readonly PortableTable Draft = new("document_draft", "document_id, version_number, attempt_number", [.. DraftColumns, ("previous_attempt_number", "i?"), ("author", "u"),
+    private static readonly PortableTable Draft = new("document_draft", "document_id, version_number, attempt_number", [.. DraftColumns, ("previous_attempt_number", "s?"), ("author", "u"),
         ("base_version_id", "u?"), ("base_version_number", "i?"), ("correction_reason", "t?"), ("correction_request_id", "u?"), ("revision", "i"), ("entry_date", "d?"), ("plan_round_kind", "t?"),
-        ("plan_round_number", "i?"), ("created_at", "z"), ("last_saved_at", "z"), ("finalized_version_id", "u?")]);
+        ("plan_round_number", "s?"), ("created_at", "z"), ("last_saved_at", "z"), ("finalized_version_id", "u?")]);
 
     private static readonly PortableTable DraftField = new("draft_field", "document_id, version_number, attempt_number, field_no", [.. DraftColumns, .. ContentColumns]);
 
-    private static readonly PortableTable DraftChoice = new("draft_choice", "document_id, version_number, attempt_number, field_no, choice_no", [.. DraftColumns, ("field_no", "i"), ("kind", "t"),
-        ("choice_no", "i"), ("selected", "b")]);
+    private static readonly PortableTable DraftChoice = new("draft_choice", "document_id, version_number, attempt_number, field_no, choice_no", [.. DraftColumns, ("field_no", "s"), ("kind", "t"),
+        ("choice_no", "s"), ("selected", "b")]);
 
     private static readonly PortableTable DraftSource = new("draft_source", "document_id, version_number, attempt_number, field_no, position", [("id", "u"), .. DraftColumns, .. SourceColumns,
         ("added_revision", "i"), ("removed_revision", "i?")]);
 
     private static readonly PortableTable Version = new("document_version", "document_id, version_number", ("id", "u"), ("document_id", "u"), ("patient_id", "u"), ("version_number", "i"),
-        ("template_version_id", "u"), ("draft_attempt_number", "i"), ("finalized_by", "u"), ("finalized_at", "z"), ("finalized_from_revision", "i"), ("finalize_request_id", "u"),
-        ("correction_reason", "t?"), ("entry_date", "d?"), ("plan_round_kind", "t?"), ("plan_round_number", "i?"), ("patient_demographics_version", "i"), ("facility_profile_version_id", "u?"),
+        ("template_version_id", "u"), ("draft_attempt_number", "s"), ("finalized_by", "u"), ("finalized_at", "z"), ("finalized_from_revision", "i"), ("finalize_request_id", "u"),
+        ("correction_reason", "t?"), ("entry_date", "d?"), ("plan_round_kind", "t?"), ("plan_round_number", "s?"), ("patient_demographics_version", "i"), ("facility_profile_version_id", "u?"),
         ("physician_name", "t"), ("content_schema", "i"), ("content_sha256", "x"));
 
     private static readonly PortableTable VersionField = new("version_field", "version_id, field_no", [.. VersionColumns, .. ContentColumns]);
 
-    private static readonly PortableTable VersionChoice = new("version_choice", "version_id, field_no, choice_no", [.. VersionColumns, ("field_no", "i"), ("kind", "t"), ("choice_no", "i"),
+    private static readonly PortableTable VersionChoice = new("version_choice", "version_id, field_no, choice_no", [.. VersionColumns, ("field_no", "s"), ("kind", "t"), ("choice_no", "s"),
         ("selected", "b")]);
 
     private static readonly PortableTable VersionSource = new("version_source", "version_id, field_no, position", [("id", "u"), .. VersionColumns, .. SourceColumns]);
 
-    private static readonly PortableTable Discard = new("draft_discard", "document_id, version_number, attempt_number", ("document_id", "u"), ("version_number", "i"), ("attempt_number", "i"),
+    private static readonly PortableTable Discard = new("draft_discard", "document_id, version_number, attempt_number", ("document_id", "u"), ("version_number", "i"), ("attempt_number", "s"),
         ("reason", "t"), ("discarded_by", "u"), ("discarded_at", "z"), ("request_id", "u"));
 
     private static readonly PortableTable Cancellation = new("document_cancellation", "document_id", ("document_id", "u"), ("cancelled_version_id", "u"), ("cancelled_version_number", "i"),
         ("reason", "t"), ("cancelled_by", "u"), ("cancelled_at", "z"), ("request_id", "u"));
 
     private static readonly PortableTable Ack = new("document_notice_ack", "version_id, field_no, kind, observed_id", ("id", "u"), ("version_id", "u"), ("document_id", "u"), ("patient_id", "u"),
-        ("field_no", "i"), ("kind", "t"), ("observed_id", "u"), ("acknowledged_by", "u"), ("acknowledged_at", "z"), ("request_id", "u"));
+        ("field_no", "s"), ("kind", "t"), ("observed_id", "u"), ("acknowledged_by", "u"), ("acknowledged_at", "z"), ("request_id", "u"));
 
     internal static readonly IReadOnlyList<PortableTable> Tables =
     [
@@ -182,7 +198,24 @@ internal sealed class DocumentsPortableSection(
         return Task.CompletedTask;
     }
 
-    private static List<PortedRow> Read(IPortableReader reader, PortableTable table) => reader.Rows(table.ItemType).Select(row =>
+    private static List<PortedRow> Read(IPortableReader reader, PortableTable table)
+    {
+        var rows = reader.Rows(table.ItemType).Select(row => ReadRow(row, table)).ToList();
+
+        // 行の重なりは、DB の一意に当たる前に、規則の符号で拒む（値や ID を例外の文に出さない）。
+        foreach (var key in table.UniqueKeys)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var row in rows)
+            {
+                row.Require(seen.Add(string.Join('\n', key.Select(c => Convert.ToString(row.Values[c], CultureInfo.InvariantCulture)))), key[^1], "value.duplicate");
+            }
+        }
+
+        return rows;
+    }
+
+    private static PortedRow ReadRow(PortableRow row, PortableTable table)
     {
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var (column, type) in table.Columns)
@@ -193,19 +226,20 @@ internal sealed class DocumentsPortableSection(
                 'u' => row.Uuid(field),
                 't' => row.Text(field),
                 'i' => row.Number32(field),
+                's' => (int)row.Number16(field), // 桁が落ちて別の番号に一致しないよう、列の型の範囲で読む
                 'b' => row.Bool(field),
                 'd' => row.Date(field),
                 'z' => new DateTimeOffset(row.Timestamp(field), TimeSpan.Zero),
                 _ => row.Hex(field),
             });
-            if (values[column] is string text && !DocumentText.IsAllowed(text, Multiline.Contains(column)))
+            if (values[column] is string text && !(table.IsCopied(column) ? DocumentText.IsStorable(text) : DocumentText.IsAllowed(text, Multiline.Contains(column))))
             {
                 throw row.Violation(field, "documents.text_characters"); // X8
             }
         }
 
         return new PortedRow(row, values);
-    }).ToList();
+    }
 
     // ---- 取り込み ----
 

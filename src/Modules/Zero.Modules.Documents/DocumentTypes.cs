@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 
 namespace Zero.Modules.Documents;
 
@@ -163,6 +164,22 @@ internal static class DocumentText
             {
                 return false;
             }
+        }
+
+        return true;
+    }
+
+    /// <summary>DB にそのまま入る文字か（NUL と対でないサロゲートがない）。ほかの所の値の写しに使う。</summary>
+    public static bool IsStorable(string text)
+    {
+        for (var i = 0; i < text.Length;)
+        {
+            if (!Rune.TryGetRuneAt(text, i, out var rune) || rune.Value == 0)
+            {
+                return false;
+            }
+
+            i += rune.Utf16SequenceLength;
         }
 
         return true;

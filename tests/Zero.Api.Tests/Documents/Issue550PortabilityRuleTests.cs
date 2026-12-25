@@ -143,6 +143,13 @@ public sealed class Issue550PortabilityRuleTests : Issue550Base, IAsyncLifetime
     [InlineData("X7 写した元が見つからない", "documents.copied_from")]
     [InlineData("X8 見つからない基本情報の版", "documents.demographics_version")]
     [InlineData("知らない text_schema", "documents.text_schema_unknown")]
+    [InlineData("X8 文書の文に見えない文字", "documents.text_characters")]
+    [InlineData("X8 写しに見えない文字を足す", "documents.source_copy")]
+    [InlineData("X8 写しに NUL", "documents.text_characters")]
+    [InlineData("行の重なり：文書", "value.duplicate")]
+    [InlineData("行の重なり：下書きの差し込み", "value.duplicate")]
+    [InlineData("行の重なり：版の番号", "value.duplicate")]
+    [InlineData("桁の範囲の外の試みの番号", "value.out_of_range")]
     public async Task DOC27_HZ308_a_tampered_row_is_refused_by_the_rule_that_guards_it_even_when_the_digest_was_rebuilt(string tamper, string rule)
     {
         var x = await SeedAsync();
@@ -181,13 +188,27 @@ public sealed class Issue550PortabilityRuleTests : Issue550Base, IAsyncLifetime
                 Edit(x.Folder, "document_version", _ => true, r => r["patientDemographicsVersion"] = 900);
                 Rehash(x.Folder, x.LetterVersion);
                 break;
+            case "X8 文書の文に見えない文字": Edit(x.Folder, "draft_field", r => (string?)r["documentId"] == x.Plan && r["text"] is not null, r => r["text"] = "架空の\u200B書き換え"); break;
+            case "X8 写しに見えない文字を足す": Letter(x.Disease, r => r["text"] = LetterText + "\u200B"); break;
+            case "X8 写しに NUL": Draft(x.Hba1c, r => r["itemName"] = "架空\0"); break;
+            case "行の重なり：文書": Rewrite(x.Folder, FileOf("document"), rows => [.. rows, rows[0].DeepClone().AsObject()]); break;
+            case "行の重なり：下書きの差し込み": Rewrite(x.Folder, FileOf("draft_source"), rows => [.. rows, rows[0].DeepClone().AsObject()]); break;
+            case "行の重なり：版の番号":
+                Rewrite(x.Folder, FileOf("document_version"), rows =>
+                {
+                    var twin = rows[0].DeepClone().AsObject();
+                    twin["id"] = Unknown;
+                    return [.. rows, twin];
+                });
+                break;
+            case "桁の範囲の外の試みの番号": Edit(x.Folder, "document_draft", r => (string?)r["documentId"] == x.Plan, r => r["attemptNumber"] = 65537); break;
             default: Letter(x.Disease, r => r["textSchema"] = 900); break;
         }
 
         var (exit, output, target) = await ImportAsync(x.Folder);
         Assert.True(exit != 0, $"細工した書き出しが入った：{tamper}");
         Assert.Equal(rule, Assert.Single(Regex.Matches(output, @"規則 (\S+) ").Select(m => m.Groups[1].Value).Distinct()));
-        foreach (var secret in new[] { x.W.P1, x.W.P2, x.Letter, x.Plan, x.Weight.Id, x.OtherWeight.Id, Unknown, LetterText, "架空の書き換え", "8.3" }) Assert.DoesNotContain(secret, output, StringComparison.OrdinalIgnoreCase);
+        foreach (var secret in new[] { x.W.P1, x.W.P2, x.Letter, x.Plan, x.Weight.Id, x.OtherWeight.Id, Unknown, LetterText, "架空の書き換え", "8.3", "65537" }) Assert.DoesNotContain(secret, output, StringComparison.OrdinalIgnoreCase);
         Assert.Equal("0", (await TextsAsync(target.Database, "SELECT count(*) FROM documents.document")).Single());
     }
 

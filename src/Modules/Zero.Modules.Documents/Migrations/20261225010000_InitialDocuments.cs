@@ -373,7 +373,7 @@ public sealed class InitialDocuments : Migration
                 WHERE removed_revision IS NULL AND field_kind IN ('value','blood_pressure');
             CREATE UNIQUE INDEX uq_draft_source_live ON documents.draft_source (tenant_id, document_id, version_number, attempt_number, field_no, source_kind, source_id)
                 WHERE removed_revision IS NULL;
-            CREATE INDEX ix_draft_source_lab_link ON documents.draft_source (tenant_id, lab_link_id) WHERE lab_link_id IS NOT NULL;
+            CREATE INDEX ix_draft_source_lab_report ON documents.draft_source (tenant_id, lab_report_id) WHERE lab_report_id IS NOT NULL;
             """);
 
         // ---- 確定した版・取消・破棄・知らせを確かめた記録（5.5・5.7節） ----
@@ -476,7 +476,7 @@ public sealed class InitialDocuments : Migration
                     REFERENCES documents.template_field (tenant_id, version_id, field_no, kind)
             );
             CREATE UNIQUE INDEX uq_version_source_single_value ON documents.version_source (tenant_id, version_id, field_no) WHERE field_kind IN ('value','blood_pressure');
-            CREATE INDEX ix_version_source_lab_link ON documents.version_source (tenant_id, lab_link_id) WHERE lab_link_id IS NOT NULL;
+            CREATE INDEX ix_version_source_lab_report ON documents.version_source (tenant_id, lab_report_id) WHERE lab_report_id IS NOT NULL;
 
             CREATE TABLE documents.draft_discard (
                 tenant_id uuid NOT NULL,

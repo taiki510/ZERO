@@ -257,14 +257,20 @@ public readonly record struct DocumentRef : IGuidIdentifier<DocumentRef>
 public sealed record LabResultDocumentUse(
     LabResultLinkRef LinkId, DocumentRef DocumentId, string Kind, int VersionNumber, StaffId? FinalizedBy, bool IsCurrent, bool Cancelled, bool Draft);
 
+/// <summary>取り消した結び付け1つ（文書を探す材料）。報告と患者で探すのは、同じ患者へ結び付け直した値を、差し込んだときの結び付けの ID だけでは見つけられないため。</summary>
+public sealed record UnlinkedLabResult(LabResultLinkRef LinkId, LabReportRef ReportId, PatientId PatientId, DateTimeOffset UnlinkedAt);
+
 /// <summary>
 /// 結び付けの取消の知らせ（確認メモ 6.7 の unlinkNotices）に文書を添えるための口（documents.md 4・6.7）。Orders が定め、Documents が実装する
 /// （Orders は Documents を参照できないため）。登録がなければ起動を止める（知らせが黙って空にならないように）。
 /// </summary>
 public interface ILabResultDocumentUses
 {
-    /// <summary>渡した結び付けの値を差し込んでいる文書の版（古い版・取消した文書を含む）と、生きている下書き（外した差し込みと破棄した下書きは除く）。</summary>
-    Task<IReadOnlyList<LabResultDocumentUse>> ListAsync(IReadOnlyCollection<LabResultLinkRef> links, CancellationToken cancellationToken);
+    /// <summary>
+    /// 取り消した結び付けに頼っていた文書の版（古い版・取消した文書を含む）と、生きている下書き（外した差し込みと破棄した下書きは除く）。
+    /// その患者の文書に、その報告の値が、取消より前に入っていたもの。前の結び付けのときに差し込み、結び付け直しで「今の値」に戻っていた文書も含む。
+    /// </summary>
+    Task<IReadOnlyList<LabResultDocumentUse>> ListAsync(IReadOnlyCollection<UnlinkedLabResult> unlinked, CancellationToken cancellationToken);
 }
 
 /// <summary>検査結果の値の版の事実（文書の差し込みの取り込みの照らし。documents.md 11節の X2）。</summary>
