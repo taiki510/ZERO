@@ -94,7 +94,7 @@ REQ-701 の表に、継続管理の行として足す（`PermissionTable` の `c
   9. 連携元そのものが読めないときは、途中まで読めた結果を使わず、何も作らず・閉じず・更新せず、読めなかったことを出す。1人の記録の形が崩れているだけなら、その登録だけを「台帳の要確認」にし、ほかの患者は拾う。
   10. 同じ医療機関の抽出は同時に1つだけ動く。
   11. 一覧には最後に抽出した日時と、今日まだ抽出していないことを出す。
-- 3つ目の条件（次回の目安）は REQ-813 で足す（#561。まだ作っていない）。
+- 3つ目の条件（次回の目安）は REQ-813（#561 で作った。日数を設定する画面はまだない）。
 - 値の例（医師の確認前。設定の候補で、既定は「使わない」）：
 
   | 設定 | 例 | 出典 |
@@ -123,7 +123,7 @@ REQ-701 の表に、継続管理の行として足す（`PermissionTable` の `c
      - 前の登録で対応済みにしていて事実が変わっていなくても、条件に当たれば一度は新しい作業を作る。前の登録の閉じた作業を「閉じた後も条件に当たり続けている患者」の欄に出さない。
      - いまの登録の作業を閉じた後は、3〜5 のとおりにする。
      - 前の登録の開いた作業が残っている間は、1 のとおり新しい作業を作らず、それを閉じた後の抽出で作る。
-- 次回の目安で拾った作業は、3 の代わりに REQ-813 の5 で決める。4 の欄は、REQ-813 の6 のとおり、設定を変えただけでは消さない（#561。まだ作っていない）。
+- 次回の目安で拾った作業は、3 の代わりに REQ-813 の5 で決める。4 の欄は、REQ-813 の6 のとおり、設定を変えただけでは消さない（#561 で作った。受診中断の作業のすべてに当てる）。
 - 値の例（医師の確認前）：拾い直しの日数 30日。【推測】：つながらないまま閉じた患者に、ひと月おいてもう一度連絡を試みる区切り。
 - 作ってあるもの：1〜5（#273）。試験：`HZ203_db_allows_only_one_open_task_per_patient_and_kind`・`HZ203_db_allows_a_new_open_task_after_the_previous_one_is_cancelled`（`CareDatabaseTests`）、`HZ203_cancelled_task_does_not_block_a_new_task_for_the_same_patient`・`HZ203_S27_done_task_with_same_facts_is_not_repicked_but_shown_as_still_matching_after_close`・`HZ203_S27_done_task_with_same_facts_is_repicked_after_the_configured_days`・`HZ203_retraction_after_close_makes_the_done_task_repickable_without_waiting`・`AC_CASE02_v4_patient_who_missed_the_booked_appointment_gets_a_new_task_when_the_fact_changed`（`CareThroughTimeTests`）。6（#1019）。試験（`Issue1019ReenrollmentExportTests`）：`AC2_HZ203_reenrolled_patient_gets_a_task_of_the_new_enrollment_and_is_not_suppressed_by_the_task_of_the_previous_enrollment`・`AC2_HZ203_closing_the_task_of_the_new_enrollment_suppresses_it_and_points_to_its_own_task_and_the_export_can_be_imported`・`AC2_export_can_be_imported_when_the_open_task_of_the_previous_enrollment_is_closed_after_the_patient_was_enrolled_again`・`AC2_any_order_of_enroll_end_extract_close_and_cancel_keeps_references_in_the_same_enrollment_and_the_export_importable`。
 - 根拠：E2 の S26・S27（HZ-203）、設計メモ 3.5・6.4。拾い直しの日数の値は【推測】。6 は【推測】。妥当と考える理由：登録し直すのは管理を始め直すことで、前の登録で「他院へ移った」などで閉じた判断を引き継ぐと、戻ってきた患者を漏らす。代わりに、前の登録で対応したばかりの患者をもう一度拾うことがあるが、職員が見て閉じれば済み、漏らすより害が小さい。検査漏れ（REQ-812）も同じ決め方。
@@ -205,7 +205,7 @@ REQ-701 の表に、継続管理の行として足す（`PermissionTable` の `c
      - 本人が受診を望まない：メモ必須。
      - 連絡がつかない：連絡の試みが1件以上あるときだけ選べる。
      - その他：メモ必須。
-     - 「受診を確かめた」は、次回の目安で拾った作業では、上の印があるだけでは足りず、REQ-813 の6 で決める（#561。まだ作っていない）。
+     - 「受診を確かめた」は、次回の目安で拾った作業では、上の印があるだけでは足りず、REQ-813 の6 で決める（#561 で作った）。
   2. 取り消しの理由の一覧：誤って作った・重複・その他（メモ必須）。
   3. 閉じた職員・日時・閉じ方・メモが残る。閉じた作業は書き換えず、開いた状態に戻さない（誤りは REQ-807 の5の誤記の印と、REQ-804 の拾い直しで扱う）。
   4. 連携元が読めず予約を確かめられないときは「予約あり」で閉じられない（「その他」で閉じる道は残る）。
@@ -283,7 +283,7 @@ REQ-701 の表に、継続管理の行として足す（`PermissionTable` の `c
   7. 拾えないもの（目安を記録していない受診、来院しなかった予約だけの患者、別の用件の予約がある患者、目安を記録した最後の受診から1,200日を過ぎた患者、台帳にいない患者）と、目安の後に受診していても新しい目安がなければ拾うことを、いつも示す。
   8. 目安のメモ・記録した医師を、継続管理に出さない。
 - 値の例（医師の確認前）：14日（`open-questions.md` V-03 と同じ考え方）。【推測】
-- 作ってあるもの：なし（#561 で作る）。
+- 作ってあるもの：1〜8 の API と、閉じる窓で「受診を確かめた」を選べるかの出し分け（#561）。**まだ作っていないもの**：日数（2）を設定する画面の行、詳細の「いまの目安」の表示、受診だけがあった作業を閉じた後の案内、管理栄養士から診察の予約を引き継ぐ案内、拾えないもの（7）を表の上の1行に入れること（画面の設計が先。全文は今の画面の表の下に出る）。試験（`Issue561*`）：`NB1_…`・`NB6_…`（1・3）、`NB2_…`・`NB11_…`（2）、`NB8_…`（4）、`NB9_…`・`NB10_scene_3_closed_as_other_…`（5）、`NB10_…`・`NB16_…`（6）、`NB11_the_conditions_say_…`（7）、`NB4_…`（8）、順番を変えた確かめ `NB13_…`、書き出し `NB14_…`。危険事象との結び付けは `hazards.md` の HZ-236〜250。
 - 根拠：公開資料：[R-SaMD] F-23。正本：[V]（Notion 01・07 の「受診中断」）。設計：`docs/specs/next-visit-follow-up.md`、ADR-0064。5・6 は【推測】：受診と予約の事実だけで閉じた後の扱いを決めると、目安を過ぎた漏れと、来院しなかった患者が見えなくなるため。
 - 医療機器プログラムの見通し：F-23 の事務的な条件に限れば非該当側（断定はできない）。目安の日は医師が決めた日付で、ソフトは計算も提案もしない。
 - リスク目安：A（漏れ、患者の取り違え。HZ-202・HZ-218）
