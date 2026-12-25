@@ -24,6 +24,9 @@ internal enum FhirQueryKind
     /// <summary>検査の指示（docs/specs/missed-lab-follow-up.md 4.2節）。</summary>
     ServiceRequestSearch,
 
+    /// <summary>次回の目安（同じ ServiceRequest で、category が FOLLOWUP。docs/specs/next-visit-follow-up.md 4.3節）。</summary>
+    FollowUpRequestSearch,
+
     /// <summary>検査結果の報告の有無（同）。</summary>
     DiagnosticReportSearch,
 }
@@ -118,7 +121,7 @@ internal static partial class FhirQueryParser
         {
             "Patient" => ParsePatientSearch(request.Parameters),
             "Appointment" => ParsePatientScopedSearch(FhirQueryKind.AppointmentSearch, type, request.Parameters, AppointmentStatuses),
-            "ServiceRequest" => ParseLabSearch(FhirQueryKind.ServiceRequestSearch, type, request.Parameters, "authored", "occurrence"),
+            "ServiceRequest" => ParseServiceRequestSearch(type, request.Parameters),
             "DiagnosticReport" => ParseLabSearch(FhirQueryKind.DiagnosticReportSearch, type, request.Parameters, "date"),
             _ => ParsePatientScopedSearch(FhirQueryKind.EncounterSearch, type, request.Parameters, EncounterStatuses),
         }, null, null, null);
@@ -287,10 +290,47 @@ internal static partial class FhirQueryParser
     }
 
     /// <summary>
+    /// ServiceRequest の検索。category が検査（LAB）か次回の目安（FOLLOWUP）かで、読むもの・監査の種類・受ける引数が違う（next-visit-follow-up.md 4.3・4.4節）。
+    /// ほかの引数の誤りより先に category を見る：拒否は引数の確かめ（400）より先に記録するので、誤った引数の付いた目安の検索も「目安の検索の拒否」として残す。
+    /// category がちょうど1つで FOLLOWUP と読めないときは、検査の指示の検索として扱う（誤りの文はそちらが出す）。
+    /// </summary>
+    private static FhirQuery ParseServiceRequestSearch(string type, IReadOnlyList<KeyValuePair<string, string>> parameters)
+    {
+        var categories = parameters.Where(p => string.Equals(p.Key, "category", StringComparison.Ordinal)).Select(p => p.Value).ToList();
+        if (categories.Count != 1 || !IsCategory(categories[0], ZeroFhirNamespaces.AppointmentReason, ZeroFhirNamespaces.FollowUpCategoryCode))
+        {
+            return ParseLabSearch(FhirQueryKind.ServiceRequestSearch, type, parameters, "authored", "occurrence");
+        }
+
+        var query = ParseCategorySearch(FhirQueryKind.FollowUpRequestSearch, type, parameters, "authored");
+        if (query.Error is null && query.To is not null)
+        {
+            // 黙って無視すると、求めたより広い期間を返す。
+            return query with { To = null, Error = "次回の目安の authored は、下限（ge・gt）だけを受け付けます。" };
+        }
+
+        return query;
+    }
+
+    /// <summary>
     /// 検査の指示・報告の検索（docs/specs/missed-lab-follow-up.md 4.2節）。<c>patient</c> と <c>category</c>（検査〈LAB〉だけ）をちょうど1つずつ、
-    /// 日付の引数は <paramref name="dateNames"/> のどれか1種類を0〜2個。category を必須にするのは、後でほかの種類（栄養指導の依頼など）を足したときに検査の読みへ混ざらないため。
+    /// 日付の引数は <paramref name="dateNames"/> のどれか1種類を0〜2個。category を必須にするのは、同じ資源のほかの種類（次回の目安。#561）が検査の読みへ混ざらないため。
     /// </summary>
     private static FhirQuery ParseLabSearch(FhirQueryKind kind, string type, IReadOnlyList<KeyValuePair<string, string>> parameters, params string[] dateNames)
+    {
+        var categories = parameters.Where(p => string.Equals(p.Key, "category", StringComparison.Ordinal)).Select(p => p.Value).ToList();
+        var query = ParseCategorySearch(kind, type, parameters, dateNames);
+        if (query.Error is not null || (categories.Count == 1 && IsCategory(categories[0], ZeroFhirNamespaces.DiagnosticServiceSection, ZeroFhirNamespaces.LaboratoryCategoryCode)))
+        {
+            return query;
+        }
+
+        var allowed = kind == FhirQueryKind.ServiceRequestSearch ? "検査（v2-0074 の LAB）か次回の目安（v2-0276 の FOLLOWUP）" : "検査（v2-0074 の LAB）";
+        return query with { Error = $"category は{allowed}をちょうど1つ、<system>|<符号> の形で指定してください。" };
+    }
+
+    /// <summary>patient をちょうど1つ、category、日付の引数（<paramref name="dateNames"/> のどれか1種類を0〜2個）を取る検索の共通の部分。category の中身は呼ぶ側が確かめる。</summary>
+    private static FhirQuery ParseCategorySearch(FhirQueryKind kind, string type, IReadOnlyList<KeyValuePair<string, string>> parameters, params string[] dateNames)
     {
         var query = new FhirQuery(kind, type, FhirInteraction.Search);
         var patients = parameters.Where(p => string.Equals(p.Key, "patient", StringComparison.Ordinal)).Select(p => p.Value).ToList();
@@ -310,12 +350,6 @@ internal static partial class FhirQueryParser
             return query with { Error = "知らない検索の引数があります。" };
         }
 
-        var categories = parameters.Where(p => string.Equals(p.Key, "category", StringComparison.Ordinal)).Select(p => p.Value).ToList();
-        if (categories.Count != 1 || !IsLaboratoryCategory(categories[0]))
-        {
-            return query with { Error = "category は検査（v2-0074 の LAB）をちょうど1つ、<system>|<符号> の形で指定してください。" };
-        }
-
         var used = dateNames.Where(n => parameters.Any(p => string.Equals(p.Key, n, StringComparison.Ordinal))).ToList();
         if (used.Count > 1)
         {
@@ -333,13 +367,13 @@ internal static partial class FhirQueryParser
         return query with { From = from, To = to, OrderPeriod = period };
     }
 
-    private static bool IsLaboratoryCategory(string value)
+    private static bool IsCategory(string value, string system, string code)
     {
         var alternatives = SplitUnescaped(value, ',');
         var parts = alternatives is { Count: 1 } ? SplitUnescaped(alternatives[0], '|') : null;
         return parts is { Count: 2 }
-            && string.Equals(Unescape(parts[0]), ZeroFhirNamespaces.DiagnosticServiceSection, StringComparison.Ordinal)
-            && string.Equals(Unescape(parts[1]), ZeroFhirNamespaces.LaboratoryCategoryCode, StringComparison.Ordinal);
+            && string.Equals(Unescape(parts[0]), system, StringComparison.Ordinal)
+            && string.Equals(Unescape(parts[1]), code, StringComparison.Ordinal);
     }
 
     private const string PatientReferenceError = "patient は患者の ID（Patient/<id> か <id>）を1つだけ指定してください。";

@@ -21,6 +21,15 @@ public static class ZeroFhirNamespaces
     /// <summary>DiagnosticReport.identifier.system（検査結果の報告のID。同 4.2）。</summary>
     public const string LabReport = ZeroFhirCanonical.SidBase + "lab-report";
 
+    /// <summary>ServiceRequest.identifier.system（次回の目安のID。docs/specs/next-visit-follow-up.md 4.2）。</summary>
+    public const string NextVisitGuide = ZeroFhirCanonical.SidBase + "next-visit-guide";
+
+    /// <summary>次回の目安の ServiceRequest.category の符号の体系（HL7 v2 の予約の理由の表。本体の名前空間ではない）。符号は <see cref="FollowUpCategoryCode"/> だけを使う（同 4.2）。</summary>
+    public const string AppointmentReason = "http://terminology.hl7.org/CodeSystem/v2-0276";
+
+    /// <summary>再診（A follow up visit from a previous appointment）の符号。</summary>
+    public const string FollowUpCategoryCode = "FOLLOWUP";
+
     /// <summary>
     /// ServiceRequest・DiagnosticReport の category の符号の体系（HL7 v2 の検査部門の表。本体の名前空間ではない）。符号は <see cref="LaboratoryCategoryCode"/> だけを使う（同 4.2）。
     /// </summary>

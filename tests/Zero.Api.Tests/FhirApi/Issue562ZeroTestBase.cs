@@ -96,6 +96,12 @@ public abstract class Issue562ZeroTestBase : Issue533LabResultTestBase
     protected override void ConfigureHost(IWebHostBuilder builder)
     {
         base.ConfigureHost(builder);
+        AddSpyAndProbe(builder, Spy);
+    }
+
+    /// <summary>連携元を本体（zero）にし、口の包みと探り口を足す。土台の違う試験（Issue561ZeroTestBase）からも使う。</summary>
+    protected internal static void AddSpyAndProbe(IWebHostBuilder builder, PortSpy spy)
+    {
         builder.UseSetting("CareSupport:Sources:kakuu-01:Kind", "zero");
         builder.ConfigureTestServices(services =>
         {
@@ -106,7 +112,7 @@ public abstract class Issue562ZeroTestBase : Issue533LabResultTestBase
                 var inner = (IFhirReadPort)(original.ImplementationInstance
                     ?? original.ImplementationFactory?.Invoke(provider)
                     ?? ActivatorUtilities.CreateInstance(provider, original.ImplementationType!));
-                return new SpyPort(inner, Spy);
+                return new SpyPort(inner, spy);
             }, original.Lifetime));
             services.AddSingleton<IStartupFilter>(new ProbeFilter());
         });
@@ -150,7 +156,7 @@ public abstract class Issue562ZeroTestBase : Issue533LabResultTestBase
                 .Select(p => new KeyValuePair<string, string>(p.GetProperty("name").GetString()!, p.GetProperty("value").GetString()!)).ToList());
     }
 
-    protected sealed record FhirResult(int Status, string Json)
+    protected internal sealed record FhirResult(int Status, string Json)
     {
         public JsonNode Node => JsonNode.Parse(Json)!;
 
@@ -181,11 +187,11 @@ public abstract class Issue562ZeroTestBase : Issue533LabResultTestBase
         return new FhirResult((int)json["status"]!, (string)json["json"]!);
     }
 
-    protected static Task<FhirResult> FhirAsync(Browser browser, string resourceType, string? id, params (string Name, string Value)[] parameters) =>
+    protected internal static Task<FhirResult> FhirAsync(Browser browser, string resourceType, string? id, params (string Name, string Value)[] parameters) =>
         SendProbeAsync(browser, Probe, EntryBody(resourceType, id, parameters));
 
     /// <summary>範囲（scope）を限った架空のクライアントで読む。</summary>
-    protected static Task<FhirResult> LimitedAsync(Browser browser, string[] scopes, string resourceType, params (string Name, string Value)[] parameters)
+    protected internal static Task<FhirResult> LimitedAsync(Browser browser, string[] scopes, string resourceType, params (string Name, string Value)[] parameters)
     {
         var body = EntryBody(resourceType, null, parameters);
         body["scopes"] = new JsonArray(scopes.Select(s => (JsonNode?)JsonValue.Create(s)).ToArray());
@@ -193,7 +199,7 @@ public abstract class Issue562ZeroTestBase : Issue533LabResultTestBase
     }
 
     /// <summary>束の読み。entry ごとの (HTTP の状態, 中身)。</summary>
-    protected static async Task<List<(int Status, FhirResult Result)>> BatchAsync(Browser browser, params (string ResourceType, (string Name, string Value)[] Parameters)[] entries)
+    protected internal static async Task<List<(int Status, FhirResult Result)>> BatchAsync(Browser browser, params (string ResourceType, (string Name, string Value)[] Parameters)[] entries)
     {
         var body = new JsonObject { ["entries"] = new JsonArray(entries.Select(e => (JsonNode?)EntryBody(e.ResourceType, null, e.Parameters)).ToArray()) };
         var response = await SendProbeAsync(browser, BatchProbe, body);

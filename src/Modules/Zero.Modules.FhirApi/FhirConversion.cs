@@ -17,7 +17,8 @@ namespace Zero.Modules.FhirApi;
 /// <summary>
 /// 業務の型から FHIR R4 への変換（docs/specs/fhir-read-api.md 6節。ADR-0003）。FHIR の形を内部の型にしない。
 /// 出さないもの：住所・郵便番号・電話番号・死亡・同一人物の疑いの印・版の一覧（Patient）、メモ・職員が書いた理由の文・出来事の一覧・作った職員・冪等キー（Appointment）、
-/// 受付の理由・来院の種類（Encounter）。検査の名前・符号・検体・緊急の印・指示した医師・院内か外注か（ServiceRequest）、検査の名前・値・検査会社・受付番号（DiagnosticReport）。Practitioner の参照は出さず、担当医は表示名だけ。
+/// 受付の理由・来院の種類（Encounter）。検査の名前・符号・検体・緊急の印・指示した医師・院内か外注か（ServiceRequest）、検査の名前・値・検査会社・受付番号（DiagnosticReport）、
+/// メモとその有無・期間の指定・記録した医師・記録した時刻・取り除きの理由・版の番号（次回の目安の ServiceRequest）。Practitioner の参照は出さず、担当医は表示名だけ。
 /// </summary>
 internal static class FhirConversion
 {
@@ -198,6 +199,36 @@ internal static class FhirConversion
         };
     }
 
+    /// <summary>
+    /// 次回の目安（docs/specs/next-visit-follow-up.md 4.2節、ADR-0064）。要素は 4.2節の表のものだけ。
+    /// authoredOn は基準の日（受付の診療日。記録した時刻ではない）、occurrence は目安の日で、active のときだけ出す。
+    /// </summary>
+    public static ServiceRequest ToFollowUpRequest(StandardNextVisitGuide guide)
+    {
+        ArgumentNullException.ThrowIfNull(guide);
+        var id = guide.GuideId.Value.ToString();
+        return new ServiceRequest
+        {
+            Id = id,
+            Identifier = [new Identifier(ZeroFhirNamespaces.NextVisitGuide, id)],
+            Status = guide.Status switch
+            {
+                StandardNextVisitGuideStatus.Set => RequestStatus.Active,
+                StandardNextVisitGuideStatus.Withdrawn => RequestStatus.Revoked,
+                StandardNextVisitGuideStatus.EnteredInError => RequestStatus.EnteredInError,
+                _ => throw new InvalidOperationException("次回の目安の状態が一覧にありません。"),
+            },
+            Intent = RequestIntent.Plan,
+            Category = [new CodeableConcept { Coding = [new Coding(ZeroFhirNamespaces.AppointmentReason, ZeroFhirNamespaces.FollowUpCategoryCode)] }],
+            Subject = new ResourceReference("Patient/" + guide.PatientId.Value),
+            Encounter = new ResourceReference("Encounter/" + guide.EncounterId.Value),
+            AuthoredOn = guide.BaseDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            Occurrence = guide is { Status: StandardNextVisitGuideStatus.Set, TargetDate: { } target }
+                ? new FhirDateTime(target.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture))
+                : null,
+        };
+    }
+
     /// <summary>結果の報告の有無。要素は 4.2節の表のものだけ。status は final（ZERO の報告は途中かどうかを持たない）。</summary>
     public static DiagnosticReport ToDiagnosticReport(StandardLabReport report)
     {
@@ -292,7 +323,7 @@ internal static class FhirConversion
     public static CapabilityStatement Capability() => new()
     {
         Status = PublicationStatus.Active,
-        Date = "2026-12-24",
+        Date = "2026-12-25",
         Kind = CapabilityStatementKind.Instance,
         FhirVersion = FHIRVersion.N4_0_1,
         Format = ["json"],
@@ -331,6 +362,9 @@ internal static class FhirConversion
     private const string PatientCountDocumentation =
         "件数だけの検索（_summary=count が必須。患者の一覧は返さない）。phonetic は読みの全体が空白を除いて同じ、birthdate は日付だけ。両方を渡すと両方に当たる数。identifier とは組み合わせられず、束の entry にもできない。";
 
+    private const string ServiceRequestCategoryDocumentation =
+        "必須でちょうど1つ。検査の指示（v2-0074 の LAB）か、次回の目安（v2-0276 の FOLLOWUP）。互いの検索には混ざらない。FOLLOWUP では authored（目安を記録した受診の日）の下限だけを受け、occurrence と authored の上限は 400。";
+
     private static CapabilityStatement.ResourceComponent CapabilityResource(
         string type, CapabilityStatement.TypeRestfulInteraction[] interactions, params (string Name, SearchParamType Type)[] searchParams) => new()
     {
@@ -340,7 +374,12 @@ internal static class FhirConversion
         {
             Name = p.Name,
             Type = p.Type,
-            Documentation = p.Name is "phonetic" or "birthdate" ? PatientCountDocumentation : null,
+            Documentation = p.Name switch
+            {
+                "phonetic" or "birthdate" => PatientCountDocumentation,
+                "category" when type == "ServiceRequest" => ServiceRequestCategoryDocumentation,
+                _ => null,
+            },
         }).ToList(),
     };
 

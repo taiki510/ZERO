@@ -88,19 +88,44 @@ public sealed record ExtractionSettings(int? OverdueDays, int? SinceLastVisitDay
     /// <summary>検査の日から結果がないまま何日たったら拾うか（C3。missed-lab-follow-up.md 5.1）。null は「使わない」。</summary>
     public int? LabOverdueDays { get; init; }
 
-    /// <summary>受診中断の条件（C1・C2）のどちらかを使っているか。使っていなければ、受診中断の作業の印・件数・「閉じた後も」に触らない（missed-lab-follow-up.md 5.4）。</summary>
-    public bool VisitConditionInUse => OverdueDays is not null || SinceLastVisitDays is not null;
+    /// <summary>次回の目安の日を過ぎて何日たっても予約がなければ拾うか（C4。next-visit-follow-up.md 5.1）。null は「使わない」（目安も読まない）。</summary>
+    public int? NextVisitOverdueDays { get; init; }
+
+    /// <summary>受診中断の条件（C1・C2・C4）のどれかを使っているか。使っていなければ、受診中断の作業の印・件数・「閉じた後も」に触らない（missed-lab-follow-up.md 5.4）。</summary>
+    public bool VisitConditionInUse => OverdueDays is not null || SinceLastVisitDays is not null || NextVisitOverdueDays is not null;
 
     /// <summary>条件が1つも使われていないか（6.1 の1。連携元を読まない）。</summary>
     public bool NoConditionInUse => !VisitConditionInUse && LabOverdueDays is null;
 }
 
-/// <summary>同じ台帳の登録・同じ種類の一番新しい閉じた作業（6.4節。登録をまたいで選ばない。#1019）。</summary>
+/// <summary>
+/// 受診中断の作業を拾った理由（care.task_trigger の行）のうち、いまも残っているかを決めるのに使う値（next-visit-follow-up.md 5.4節）。
+/// </summary>
+/// <param name="Condition">条件。</param>
+/// <param name="Reference">基準の予定・受診・目安の参照。</param>
+/// <param name="ReferenceDate">基準の日付（予定の日・最後の受診の日・目安の日）。</param>
+/// <param name="ThresholdDays">拾ったときの日数の設定。</param>
+public sealed record VisitReason(ConditionKind Condition, string? Reference, DateOnly ReferenceDate, int ThresholdDays);
+
+/// <summary>患者の開いた受診中断の作業。</summary>
+/// <param name="CreatedOn">作った日（日本時間）。</param>
+/// <param name="Reasons">拾った理由。</param>
+public sealed record OpenVisitTask(DateOnly CreatedOn, IReadOnlyList<VisitReason> Reasons);
+
+/// <summary>同じ台帳の登録の、閉じた受診中断の作業（6.4節。前の登録のものを渡さない。#1019）。</summary>
+/// <param name="TaskId">作業。</param>
 /// <param name="Status">閉じた状態（Done か Cancelled）。</param>
+/// <param name="CreatedOn">作った日（日本時間）。</param>
+/// <param name="ClosedAt">閉じた日時。</param>
 /// <param name="ClosedOn">閉じた日（日本時間）。</param>
+/// <param name="Outcome">閉じ方（取り消した作業では null）。</param>
+/// <param name="AppointmentRef">「対応済み（予約あり）」のときの予約。</param>
 /// <param name="CreatedFingerprint">作ったときの事実の指紋。</param>
 /// <param name="RetractedAfterClose">閉じた後に、その作業の連絡に誤記の印が付いたか。</param>
-public sealed record ClosedTaskInfo(CareTaskStatus Status, DateOnly ClosedOn, string CreatedFingerprint, bool RetractedAfterClose);
+/// <param name="Reasons">拾った理由。</param>
+public sealed record ClosedVisitTask(
+    Guid TaskId, CareTaskStatus Status, DateOnly CreatedOn, DateTimeOffset ClosedAt, DateOnly ClosedOn, TaskOutcome? Outcome, string? AppointmentRef,
+    string CreatedFingerprint, bool RetractedAfterClose, IReadOnlyList<VisitReason> Reasons);
 
 /// <summary>拾った理由（care.task_trigger の1行）。</summary>
 public sealed record Trigger(ConditionKind Condition, ReferenceBasis Basis, SourceRef? Reference, DateOnly ReferenceDate, int ThresholdDays, int ElapsedDays);

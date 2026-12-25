@@ -67,6 +67,8 @@ export type TaskRow = {
   /** 理由の外の、いま当たる指示の数と、理由の指示がすべて済んだか（検査の結果なしの作業だけ。最後の抽出のもの）。 */
   readonly uncoveredOrderCount: number | null
   readonly labReasonsResolved: boolean | null
+  /** 「受診を確かめた」で閉じられるか。サーバーが閉じる操作と同じ規則で決める（next-visit-follow-up.md 5.5・7.3）。画面で印から組み直さない。 */
+  readonly visitConfirmable: boolean
   readonly otherOpenTasks: readonly OtherOpenTask[]
   readonly createdAt: string
   readonly closedAt: string | null
@@ -387,6 +389,7 @@ function parseRow(v: unknown): TaskRow {
     matchStateAsOf: strOrNull(o.matchStateAsOf),
     uncoveredOrderCount: numOrNull(o.uncoveredOrderCount),
     labReasonsResolved: typeof o.labReasonsResolved === 'boolean' ? o.labReasonsResolved : null,
+    visitConfirmable: o.visitConfirmable === true,
     otherOpenTasks: arr(o.otherOpenTasks).map((t) => {
       const x = obj(t, 'otherOpenTask')
       return { taskId: str(x.taskId, 'otherOpenTask.taskId'), kind: str(x.kind, 'otherOpenTask.kind'), assignee: parseAssignee(x.assignee) }

@@ -326,9 +326,15 @@ function blockedOutcomes(detail: TaskDetail): Partial<Record<Outcome, string>> {
     return { ...(why !== null ? { lab_resolved: why } : {}), ...(noContact ? { unreachable: '選べません：連絡の記録がありません。' } : {}) }
   }
   return {
-    ...(detail.matchState !== 'no_longer_matching'
-      ? { visit_confirmed: '条件に当たらなくなった印がないため選べません。受診を確かめたなら、次の抽出で印が付いてから閉じるか、その他とメモで閉じてください' }
-      : {}),
+    ...(detail.visitConfirmable
+      ? {}
+      : {
+          // 次回の目安で拾った作業は、目安が変わった・取り除かれただけでも条件に当たらなくなるので、印があっても選べないことがある（next-visit-follow-up.md 5.5）。
+          visit_confirmed:
+            detail.matchState === 'no_longer_matching'
+              ? '先の予約も、作業の後の受診も、抽出で確かめられていないため選べません。その他とメモで閉じるか、作業を取り消してください'
+              : '条件に当たらなくなった印がないため選べません。受診を確かめたなら、次の抽出で印が付いてから閉じるか、その他とメモで閉じてください',
+        }),
     ...(noContact ? { unreachable: '連絡の記録がないため選べません' } : {}),
   }
 }

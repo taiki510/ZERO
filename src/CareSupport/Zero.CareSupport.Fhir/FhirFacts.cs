@@ -1,6 +1,7 @@
 using System.Globalization;
 using Hl7.Fhir.Model;
 using Zero.CareSupport.Core;
+using Zero.Kernel.Fhir;
 
 namespace Zero.CareSupport.Fhir;
 
@@ -131,6 +132,61 @@ public static class FhirFacts
     }
 
     /// <summary>
+    /// 1人の患者の次回の目安の事実（docs/specs/next-visit-follow-up.md 4.5節の読み替え）。基準の日が <paramref name="since"/> 以後のものを、参照の順で返す。
+    /// 知らない状態・active なのに目安の日がない・基準の日がない・論理IDがない・違う目安が同じ参照を持つ、は、その患者の記録の形の崩れとする（「目安なし」と読むと、過ぎた患者を黙って落とす）。
+    /// </summary>
+    public static IReadOnlyList<NextVisitGuideFact> ToNextVisitGuides(IEnumerable<ServiceRequest> guides, DateOnly since)
+    {
+        ArgumentNullException.ThrowIfNull(guides);
+        var facts = guides.Select(ToNextVisitGuide).Where(g => g.BaseDate >= since).OrderBy(g => g.Ref.Value, StringComparer.Ordinal).ToList();
+        return facts.Select(g => g.Ref).Distinct().Count() == facts.Count
+            ? facts
+            : throw new ClinicalSourceRecordMalformedException("連携元の違う次回の目安が、同じ参照を持っています。");
+    }
+
+    private static NextVisitGuideFact ToNextVisitGuide(ServiceRequest guide)
+    {
+        if (string.IsNullOrEmpty(guide.Id) || guide.AuthoredOnElement is not { } authored)
+        {
+            throw new ClinicalSourceRecordMalformedException("連携元の次回の目安に、論理IDか基準の日がありません。");
+        }
+
+        var state = guide.Status switch
+        {
+            RequestStatus.Active => NextVisitGuideState.Set,
+            RequestStatus.Revoked or RequestStatus.Completed => NextVisitGuideState.Withdrawn,
+            RequestStatus.EnteredInError => NextVisitGuideState.EnteredInError,
+            _ => throw new ClinicalSourceRecordMalformedException("連携元の次回の目安の状態が読めません。"),
+        };
+        DateOnly? target = (state, guide.Occurrence) switch
+        {
+            (NextVisitGuideState.Set, FhirDateTime at) => DayOf(at),
+            (NextVisitGuideState.Set, _) => throw new ClinicalSourceRecordMalformedException("連携元の次回の目安に、目安の日がありません。"),
+            _ => null,
+        };
+        return new NextVisitGuideFact(RefOf(guide.Identifier, guide.Id), state, DayOf(authored), target);
+    }
+
+    /// <summary>この category を持つか（同じ ServiceRequest で、検査の指示と次回の目安を見分ける）。</summary>
+    public static bool HasCategory(ServiceRequest request, string system, string code)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return request.Category.Any(c => c.Coding.Any(x => string.Equals(x.System, system, StringComparison.Ordinal) && string.Equals(x.Code, code, StringComparison.Ordinal)));
+    }
+
+    /// <summary>
+    /// 届いたものがすべて次回の目安（category が FOLLOWUP で intent が plan）でなければ、連携元が読めない（next-visit-follow-up.md 4.5節の種類の照らし。検査の指示を目安と読み違えない）。
+    /// </summary>
+    public static void EnsureNextVisitGuides(IEnumerable<ServiceRequest> guides)
+    {
+        ArgumentNullException.ThrowIfNull(guides);
+        if (guides.Any(g => g.Intent != RequestIntent.Plan || !HasCategory(g, ZeroFhirNamespaces.AppointmentReason, ZeroFhirNamespaces.FollowUpCategoryCode)))
+        {
+            throw new ClinicalSourceUnavailableException("連携元の次回の目安の検索の結果に、次回の目安でないものがあります。");
+        }
+    }
+
+    /// <summary>
     /// 検査の結果の報告の事実（4.4）。結果のない状態（registered・cancelled・entered-in-error・unknown）の報告は空。
     /// 結び付いた指示ごとに1つ。指示への結び付けがなければ、指示の参照が null の事実を1つ。
     /// </summary>
@@ -196,7 +252,7 @@ public static class FhirFacts
 
         return at.Value is { Length: > 10 } && at.TryToDateTimeOffset(TimeSpan.FromHours(9), out var time)
             ? JapanDate(time)
-            : throw new ClinicalSourceRecordMalformedException("連携元の検査の記録の日付が読めません。");
+            : throw new ClinicalSourceRecordMalformedException("連携元の検査の記録か次回の目安の日付が読めません。");
     }
 
     private static SourceRef RefOf(List<Identifier> identifiers, string? id)
@@ -204,6 +260,6 @@ public static class FhirFacts
         var value = identifiers.FirstOrDefault(i => !string.IsNullOrEmpty(i.Value))?.Value ?? (string.IsNullOrEmpty(id) ? null : "id:" + id);
         return SourceRef.TryCreate(value, out var sourceRef)
             ? sourceRef
-            : throw new ClinicalSourceRecordMalformedException("連携元の予定・受診・検査の参照の形が正しくありません。");
+            : throw new ClinicalSourceRecordMalformedException("連携元の予定・受診・検査・次回の目安の参照の形が正しくありません。");
     }
 }
