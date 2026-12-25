@@ -305,6 +305,39 @@ export type PreviewOrder = {
   readonly identityDiffers: boolean
 }
 
+/** 別の報告で取り消した、同じ検体と見なせる結び付け（6.2.1）。取り消した報告が別の患者に結び付いているかは返らない。 */
+export type SameSpecimenUnlink = {
+  /** 取り消した結び付けの ID。窓に出したものを、結び付けるときに送る（7.5）。 */
+  readonly linkId: string
+  readonly sourceName: string
+  readonly accessionNo: string
+  readonly collectedOn: string
+  readonly sameCollectedOn: boolean
+  readonly sameOrder: boolean
+  readonly unlinkedAt: string
+  readonly unlinkedBy: StaffRef | null
+  readonly byMe: boolean
+  readonly reason: string
+  readonly nowLinkedToThisPatient: boolean
+}
+
+function sameSpecimenUnlink(value: unknown): SameSpecimenUnlink {
+  const r = rec(value)
+  return {
+    linkId: str(r.linkId, '取り消した結び付け'),
+    sourceName: str(r.sourceName, '検査会社'),
+    accessionNo: str(r.accessionNo, '受付番号'),
+    collectedOn: str(r.collectedOn, '採取日'),
+    sameCollectedOn: bool(r.sameCollectedOn, '採取日が同じ印'),
+    sameOrder: bool(r.sameOrder, '指示が同じ印'),
+    unlinkedAt: str(r.unlinkedAt, '取り消した日時'),
+    unlinkedBy: optStaff(r.unlinkedBy),
+    byMe: r.byMe === true,
+    reason: str(r.reason, '取消の理由'),
+    nowLinkedToThisPatient: bool(r.nowLinkedToThisPatient, '結び付け直した印'),
+  }
+}
+
 /** 結果の側と選んだ患者を並べたもの。違いの印はサーバーの判定のまま（画面で比べ直さない。13.2 の5）。 */
 export type LinkPreview = {
   readonly patientId: PatientId
@@ -325,6 +358,8 @@ export type LinkPreview = {
   readonly fileOrderRef: string | null
   readonly orderRefDiffersWithoutOrder: boolean
   readonly orders: readonly PreviewOrder[]
+  /** 取消の新しい順。並びがない応答は使わない（取消を知らせずに結び付けさせない）。 */
+  readonly sameSpecimenUnlinks: readonly SameSpecimenUnlink[]
 }
 
 export function getLinkPreview(reportId: string, patient: PatientId, accessReason: AccessReason | null): Promise<ApiResult<LinkPreview>> {
@@ -365,6 +400,7 @@ export function getLinkPreview(reportId: string, patient: PatientId, accessReaso
           identityDiffers: bool(o.identityDiffers, '違いの印'),
         }
       }),
+      sameSpecimenUnlinks: list(r.sameSpecimenUnlinks).map(sameSpecimenUnlink),
     }
   })
 }
@@ -382,6 +418,8 @@ export type LinkBody = {
   readonly reviewerStaffId: string | null
   readonly expectedLinkNo: number
   readonly reason: string | null
+  /** 窓に出した、別の報告の取消（sameSpecimenUnlinks）の linkId。サーバーが今の取消と照らす（6.3 の6）。 */
+  readonly sameSpecimenUnlinkIds: readonly string[]
 }
 
 export function postLink(reportId: string, body: LinkBody): Promise<ApiResult<{ linkNo: number }>> {

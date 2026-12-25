@@ -367,6 +367,6 @@ public abstract class Issue536LabFollowUpTestBase : Issue534LabReviewTestBase
     protected async Task RelinkAsync(LfCtx f, string reportId, string patientId)
     {
         var next = (int)await CountAsync("SELECT count(*) FROM orders.lab_result_link WHERE report_id = @r", ("r", Guid.Parse(reportId))) + 1;
-        AssertSuccess(await LinkAsync(f.Clerk, reportId, patientId, await DemographicsVersionOfAsync(f.Clerk, patientId), next, null, f.V.DoctorAId, reason: "検査会社に確かめた"));
+        AssertSuccess(await LinkSeeingUnlinksAsync(f.Clerk, reportId, patientId, await DemographicsVersionOfAsync(f.Clerk, patientId), next, null, f.V.DoctorAId, reason: "検査会社に確かめた"));
     }
 }
