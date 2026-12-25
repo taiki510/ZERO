@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 行のある DB への移行の試験は、実装者が足す（設計メモ 9.2）。
 /// </summary>
 [Trait("Issue", "561")]
-[Trait("Status", "Pending")]
 public sealed class Issue561DatabaseTests : Issue561Base
 {
     private const string Check = PostgresErrorCodes.CheckViolation;

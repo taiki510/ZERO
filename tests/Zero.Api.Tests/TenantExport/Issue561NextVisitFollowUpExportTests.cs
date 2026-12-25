@@ -19,7 +19,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 架空のデータだけを使う。
 /// </summary>
 [Trait("Issue", "561")]
-[Trait("Status", "Pending")]
 public sealed class Issue561NextVisitFollowUpExportTests : TenantExportTestBase
 {
     private const string Care = "/api/care";

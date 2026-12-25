@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 記録の形の崩れと途中の失敗（NB-12 のうち架空の連携元）、日を進める通し（NB-15）。実装前の受入テスト。土台と推測は <see cref="Issue561Base"/>。
 /// </summary>
 [Trait("Issue", "561")]
-[Trait("Status", "Pending")]
 public sealed class Issue561PickAndRepickTests : Issue561Base
 {
     // ======================= NB-2 日数の境目 =======================

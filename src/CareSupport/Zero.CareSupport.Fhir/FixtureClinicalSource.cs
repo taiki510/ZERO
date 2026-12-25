@@ -236,7 +236,7 @@ public sealed class FixtureClinicalSource : IClinicalSource
         for (var i = 0; i < patients.Count; i++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var read = ReadLab<ServiceRequest>(patients[i], r => (r.Subject, r.Category), 2);
+            var read = ReadCategory<ServiceRequest>(patients[i], r => (r.Subject, r.Category), Laboratory, 2);
             try
             {
                 orders[i] = LabOrderSet.Merge(read, since);
@@ -259,7 +259,7 @@ public sealed class FixtureClinicalSource : IClinicalSource
 
             try
             {
-                results.Add(own.With(patients[i], own.ReportsFrom is null ? null : ReadLab<DiagnosticReport>(patients[i], r => (r.Subject, r.Category), 1)));
+                results.Add(own.With(patients[i], own.ReportsFrom is null ? null : ReadCategory<DiagnosticReport>(patients[i], r => (r.Subject, r.Category), Laboratory, 1)));
             }
             catch (ClinicalSourceRecordMalformedException)
             {
@@ -270,7 +270,59 @@ public sealed class FixtureClinicalSource : IClinicalSource
         return System.Threading.Tasks.Task.FromResult<IReadOnlyList<SourceLabHistory>>(results);
     }
 
-    private List<T> ReadLab<T>(SourcePatientHandle patient, Func<T, (ResourceReference? Subject, List<CodeableConcept> Category)> of, int reads)
+    /// <summary>
+    /// 次回の目安の読み（docs/specs/next-visit-follow-up.md 4.5節）。本体の口と同じ2段：全員の目安（1人1件）を先に、基にする目安が予定を読んだ範囲より古い患者だけの予定を後に読む。
+    /// </summary>
+    public async Task<IReadOnlyList<SourceNextVisitHistory>> ReadNextVisitGuidesAsync(
+        IReadOnlyList<SourcePatientHandle> patients, DateOnly since, DateOnly appointmentsSince, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(patients);
+        var guides = new IReadOnlyList<NextVisitGuideFact>?[patients.Count];
+        for (var i = 0; i < patients.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var read = ReadCategory<ServiceRequest>(patients[i], r => (r.Subject, r.Category), FollowUp, 1);
+            FhirFacts.EnsureNextVisitGuides(read);
+            try
+            {
+                guides[i] = FhirFacts.ToNextVisitGuides(read, since);
+            }
+            catch (ClinicalSourceRecordMalformedException)
+            {
+                guides[i] = null;
+            }
+        }
+
+        var results = new List<SourceNextVisitHistory>(patients.Count);
+        for (var i = 0; i < patients.Count; i++)
+        {
+            if (guides[i] is not { } own)
+            {
+                results.Add(new SourceNextVisitHistory.Malformed(patients[i]));
+                continue;
+            }
+
+            try
+            {
+                var fromBase = NextVisitRules.Choose(own).Guide is { } guide && guide.BaseDate < appointmentsSince
+                    ? await ReadAppointmentsAsync(patients[i], guide.BaseDate, cancellationToken)
+                    : null;
+                results.Add(new SourceNextVisitHistory.Read(patients[i], new NextVisitGuideFacts(own, fromBase)));
+            }
+            catch (ClinicalSourceRecordMalformedException)
+            {
+                results.Add(new SourceNextVisitHistory.Malformed(patients[i]));
+            }
+        }
+
+        return results;
+    }
+
+    private static readonly (string System, string Code) Laboratory = (ZeroFhirNamespaces.DiagnosticServiceSection, ZeroFhirNamespaces.LaboratoryCategoryCode);
+    private static readonly (string System, string Code) FollowUp = (ZeroFhirNamespaces.AppointmentReason, ZeroFhirNamespaces.FollowUpCategoryCode);
+
+    private List<T> ReadCategory<T>(
+        SourcePatientHandle patient, Func<T, (ResourceReference? Subject, List<CodeableConcept> Category)> of, (string System, string Code) kind, int reads)
         where T : Resource
     {
         var reference = "Patient/" + patient.SourceId;
@@ -283,7 +335,7 @@ public sealed class FixtureClinicalSource : IClinicalSource
 
             return _resources.Values.OfType<T>().Where(r => of(r) is var (subject, category)
                 && string.Equals(subject?.Reference, reference, StringComparison.Ordinal)
-                && category.Any(c => c.Coding.Any(x => x.System == ZeroFhirNamespaces.DiagnosticServiceSection && x.Code == ZeroFhirNamespaces.LaboratoryCategoryCode))).ToList();
+                && category.Any(c => c.Coding.Any(x => x.System == kind.System && x.Code == kind.Code))).ToList();
         }
     }
 

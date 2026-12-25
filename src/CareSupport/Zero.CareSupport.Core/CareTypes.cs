@@ -108,7 +108,7 @@ public enum TaskOutcome
     Unreachable,
     Other,
 
-    /// <summary>受診を確かめた（作業に「条件に当たらなくなった」の印があるときだけ。12.11 の7）。</summary>
+    /// <summary>受診を確かめた（使えるときは <see cref="ExtractionRules.VisitConfirmable"/> が決める。12.11 の7、next-visit-follow-up.md 5.5）。</summary>
     VisitConfirmed,
 
     /// <summary>本人が受診を望まない（メモ必須。12.11 の7）。</summary>
@@ -137,6 +137,9 @@ public enum ConditionKind
 
     /// <summary>C3 検査の結果なし（指示と結果の有無・日付だけ。検査の名前・値は使わない。ADR-0060）。</summary>
     LabOrderWithoutResult,
+
+    /// <summary>C4 次回の目安を過ぎたのに予約がない（docs/specs/next-visit-follow-up.md 5.1。目安の日・状態と予定の有無だけ。ADR-0064）。作業の種類は受診中断のまま。</summary>
+    NextVisitUnbooked,
 }
 
 /// <summary>拾った理由の基準（5.2節の care.task_trigger.reference_basis）。</summary>
@@ -153,6 +156,9 @@ public enum ReferenceBasis
 
     /// <summary>C3 の検査の指示。日付は基準の日（検査の日、または次に受診した日）。</summary>
     LabOrder,
+
+    /// <summary>C4 の次回の目安。日付は目安の日。</summary>
+    NextVisitGuide,
 }
 
 /// <summary>管理の種類（5.1節）。#273 では糖尿病だけ。</summary>
@@ -254,12 +260,12 @@ public static class CareCodes
         [typeof(ConditionKind)] = 
         [
             (ConditionKind.AppointmentOverdue, "appointment_overdue"), (ConditionKind.SinceLastVisit, "since_last_visit"),
-            (ConditionKind.LabOrderWithoutResult, "lab_order_without_result"),
+            (ConditionKind.LabOrderWithoutResult, "lab_order_without_result"), (ConditionKind.NextVisitUnbooked, "next_visit_unbooked"),
         ],
         [typeof(ReferenceBasis)] = 
         [
             (ReferenceBasis.Appointment, "appointment"), (ReferenceBasis.LastVisit, "last_visit"), (ReferenceBasis.NoVisitInLookback, "no_visit_in_lookback"),
-            (ReferenceBasis.LabOrder, "lab_order"),
+            (ReferenceBasis.LabOrder, "lab_order"), (ReferenceBasis.NextVisitGuide, "next_visit_guide"),
         ],
         [typeof(CareProgram)] = [(CareProgram.Diabetes, "diabetes")],
         [typeof(EnrollmentStatus)] = [(EnrollmentStatus.Active, "active"), (EnrollmentStatus.Ended, "ended")],

@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.FhirApi;
 /// 設計メモ docs/specs/next-visit-follow-up.md 4.1〜4.4。実装前の受入テスト。土台と推測は <see cref="Issue561ZeroTestBase"/>。
 /// </summary>
 [Trait("Issue", "561")]
-[Trait("Status", "Pending")]
 public sealed class Issue561GuideReadTests : Issue561ZeroTestBase
 {
     private const string GuidesSearched = "fhir.follow_up_requests_searched";

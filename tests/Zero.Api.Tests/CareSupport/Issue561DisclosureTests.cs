@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 別の患者の鍵で閉じる（NB-7 のうち）。実装前の受入テスト。土台と推測は <see cref="Issue561Base"/>。
 /// </summary>
 [Trait("Issue", "561")]
-[Trait("Status", "Pending")]
 public sealed class Issue561DisclosureTests : Issue561Base
 {
     /// <summary>空白・区切りを除き、全角の数字を半角にした文（文言の細部に左右されないように、語で照らす）。</summary>

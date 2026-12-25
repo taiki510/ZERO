@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 24b・24c は、設計のレビュー（PR #1162 のコード R1。#561 の申し送り）で足すとされた場面：理由の予定が400日の外に出た後に、先の予約・受診ができた。
 /// </summary>
 [Trait("Issue", "561")]
-[Trait("Status", "Pending")]
 public sealed class Issue561ScenarioTests : Issue561Base
 {
     /// <summary>閉じた後の抽出：作らず欄にも出ない・作らず欄に出る・作る。</summary>

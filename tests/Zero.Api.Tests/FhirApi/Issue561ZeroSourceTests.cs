@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.FhirApi;
 /// 抽出と、作業の詳細（その場で読み直す別の道）の両方で見る。実装前の受入テスト。土台と推測は <see cref="Issue561ZeroTestBase"/>。
 /// </summary>
 [Trait("Issue", "561")]
-[Trait("Status", "Pending")]
 public sealed class Issue561ZeroSourceTests : Issue561ZeroTestBase
 {
     private sealed record Two(Zc C, Pat P1, Pat P2, string E1, string E2);

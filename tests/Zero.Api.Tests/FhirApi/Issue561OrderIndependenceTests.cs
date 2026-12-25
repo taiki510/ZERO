@@ -25,7 +25,6 @@ namespace Zero.Api.Tests.FhirApi;
 /// 落ちたら種と操作の列（操作・患者の番号・日付・応答の番号。氏名などの値は出さない）を出す。実装前の受入テスト。架空のデータだけ。
 /// </summary>
 [Trait("Issue", "561")]
-[Trait("Status", "Pending")]
 public sealed class Issue561OrderIndependenceTests : Issue561ZeroTestBase
 {
     private const int Patients = 3;

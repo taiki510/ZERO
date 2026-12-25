@@ -309,6 +309,7 @@ public sealed class Issue557EnrollmentExportTests : TenantExportTestBase
     {
         var x = await SceneAsync();
         var folder = await ExportOkAsync(x.C.Tenant);
+        Issue345FormatVersionTests.MakeVersion32(folder); // 後の版で足した列（#561、版33）を先に除き、台帳の登録の列とファイルだけの違いにする（#561 の PR で足した）
         Rewrite(folder, EnrollmentFile, rows =>
         {
             foreach (var row in rows) Assert.True(row.Remove("confirmedLookupId"));

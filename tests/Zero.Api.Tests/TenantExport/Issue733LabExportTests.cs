@@ -593,7 +593,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
         // （#470・#534・#539・#910・#545・#538 の PR で合わせた）。#911（処方の行の投与総量）が版23に上げたので7つ先（#911 の PR で合わせた）、
         // #546（問診）が版24に上げたので8つ先（#546 の PR で合わせた）、#543（会計連携の検査・栄養指導の明細）が版25に上げたので9つ先（#543 の PR で合わせた）。
         // #562（検査漏れの抽出）が版30に上げたので14先（#562 の PR で合わせた）
-        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 17, $"形の版が、検査の版 {PreviousFormatVersion + 1} の16先（#470 の病名の取消、#534 の検査結果の訂正・確認、#539 の次回の目安、#910 の医療機関の届け出た情報、#545 の手での戻しと受付の設定、#538 の栄養指導の記録、#911 の処方の行の投与総量、#546 の問診、#543 の会計連携の検査・栄養指導の明細、#949 の検査結果への対応、#541 の処方箋、#547 の記録のひな形、#535 のO欄への引用、#562 の検査漏れの抽出、#609 の患者の背景、#557 の台帳の登録の確かめと主担当の履歴の版）になっていない（20.6）：{manifest["formatVersion"]}");
+        Assert.True((int)manifest["formatVersion"]! == PreviousFormatVersion + 18, $"形の版が、検査の版 {PreviousFormatVersion + 1} の17先（#470 の病名の取消、#534 の検査結果の訂正・確認、#539 の次回の目安、#910 の医療機関の届け出た情報、#545 の手での戻しと受付の設定、#538 の栄養指導の記録、#911 の処方の行の投与総量、#546 の問診、#543 の会計連携の検査・栄養指導の明細、#949 の検査結果への対応、#541 の処方箋、#547 の記録のひな形、#535 のO欄への引用、#562 の検査漏れの抽出、#609 の患者の背景、#557 の台帳の登録の確かめと主担当の履歴、#561 の次回の目安による抽出の列の版）になっていない（20.6）：{manifest["formatVersion"]}");
         var excluded = manifest["scope"]!["excluded"]!.AsArray().Select(a => (string?)a!["area"]).ToArray();
         Assert.DoesNotContain("orders_lab", excluded);
         Assert.DoesNotContain(manifest["externalReferences"]!.AsArray(), r => ((string?)r!["target"] ?? "").StartsWith("orders.lab", StringComparison.Ordinal));

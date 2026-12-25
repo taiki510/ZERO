@@ -285,7 +285,8 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
         // 予定・受診・検査の検索：患者のいる・いないを決め、いる患者を範囲（from・to の組）ごとに読む。最も広い範囲でまとめて読まない（6.2節・H11）。
         var scopedIds = queries.Where(q => q is
         {
-            Kind: FhirQueryKind.AppointmentSearch or FhirQueryKind.EncounterSearch or FhirQueryKind.ServiceRequestSearch or FhirQueryKind.DiagnosticReportSearch,
+            Kind: FhirQueryKind.AppointmentSearch or FhirQueryKind.EncounterSearch or FhirQueryKind.ServiceRequestSearch or FhirQueryKind.DiagnosticReportSearch
+                or FhirQueryKind.FollowUpRequestSearch,
         }).Select(q => q!.Patient!.Value).Distinct().ToList();
         var existing = scopedIds.Count == 0 ? new HashSet<PatientId>() : await patients.ExistingAsync(scopedIds, ct);
         var appointments = new Dictionary<(DateOnly? From, DateOnly? To), IReadOnlyDictionary<PatientId, IReadOnlyList<AppointmentSnapshot>>>();
@@ -315,6 +316,14 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
         {
             labReports[group.Key] = await services.GetRequiredService<IStandardApiLabReads>()
                 .ListReportsForPatientsAsync(group.Select(q => q!.Patient!.Value).Distinct().ToList(), group.Key.From, group.Key.To, MaxResults + 1, ct);
+        }
+
+        // 次回の目安（docs/specs/next-visit-follow-up.md 4節）。基準の日の下限だけで絞る（上限は解釈の段で 400）。
+        var guides = new Dictionary<ValueTuple<DateOnly?>, IReadOnlyDictionary<PatientId, IReadOnlyList<StandardNextVisitGuide>>>();
+        foreach (var group in queries.Where(q => q is { Kind: FhirQueryKind.FollowUpRequestSearch } && existing.Contains(q.Patient!.Value)).GroupBy(q => ValueTuple.Create(q!.From)))
+        {
+            guides[group.Key] = await services.GetRequiredService<IStandardApiNextVisitGuideReads>()
+                .ListForPatientsAsync(group.Select(q => q!.Patient!.Value).Distinct().ToList(), group.Key.Item1, MaxResults + 1, ct);
         }
 
         // 担当医の表示名は、束の全体でまとめて1回引く。
@@ -386,6 +395,12 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
                         count = rows.Count;
                         resources = count > MaxResults ? [] : rows.Select(FhirConversion.ToServiceRequest).Cast<Resource>().ToList();
                     }
+                    else if (query.Kind == FhirQueryKind.FollowUpRequestSearch)
+                    {
+                        var rows = guides[ValueTuple.Create(query.From)].TryGetValue(patient, out var list) ? list : [];
+                        count = rows.Count;
+                        resources = count > MaxResults ? [] : rows.Select(FhirConversion.ToFollowUpRequest).Cast<Resource>().ToList();
+                    }
                     else if (query.Kind == FhirQueryKind.DiagnosticReportSearch)
                     {
                         var rows = labReports[(query.From, query.To)].TryGetValue(patient, out var list) ? list : [];
@@ -456,6 +471,7 @@ internal sealed partial class FhirReadService(IServiceScopeFactory scopes, ITena
         FhirQueryKind.AppointmentSearch => AuditAction.FhirAppointmentsSearched,
         FhirQueryKind.EncounterSearch => AuditAction.FhirEncountersSearched,
         FhirQueryKind.ServiceRequestSearch => AuditAction.FhirServiceRequestsSearched,
+        FhirQueryKind.FollowUpRequestSearch => AuditAction.FhirFollowUpRequestsSearched,
         FhirQueryKind.DiagnosticReportSearch => AuditAction.FhirDiagnosticReportsSearched,
         // 知らない種類を別の種類として記録しない（足し忘れに気づけるように止める。missed-lab-follow-up.md 4.3節）。
         _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),

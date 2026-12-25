@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.FhirApi;
 /// 場面は docs/specs/next-visit-guide.md 6.7 の帰結の表の20行。本体の行を、実際の標準の読みを通して抽出する（変換と期間の絞りの食い違いも見つける）。実装前の受入テスト。
 /// </summary>
 [Trait("Issue", "561")]
-[Trait("Status", "Pending")]
 public sealed class Issue561SameAnswerTests : Issue561ZeroTestBase
 {
     /// <summary>期待する答え。Encounters は基にする目安の受付（同じ日・同じ目安の日の2つのときだけ2つ。5.1）。載らないなら null。</summary>
