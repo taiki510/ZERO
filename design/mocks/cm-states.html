@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：継続管理の集計の、探していない・確かめていない・読めないとき（#558）</title>
+<link rel="stylesheet" href="cm.css">
+</head>
+<body>
+<!--
+  docs/specs/care-metrics.md 14.4・14.5・14.7 の見本。K9 の中の部分だけを並べた。値はすべて架空。
+-->
+<div class="demo-page">
+  <div>
+    <p class="demo-label">1. 一度も探していない種類。数が0でなくても、列の見出しにいつも出す（見出しは区画の上に留まる）</p>
+    <table class="cm">
+      <thead><tr>
+        <th class="w-label" scope="col"><b>選んだ期間の数</b></th>
+        <th scope="col"><span class="kindname">受診中断</span><span class="sub">30日のうち18日探した（31回）</span></th>
+        <th scope="col"><span class="kindname">検査の結果なし</span><span class="mark caution">この期間は探していない</span><span class="cm-asof">条件を使っていない（31回）</span></th>
+      </tr></thead>
+      <tbody>
+        <tr><th scope="row">拾った作業</th><td><button class="link cm-count">9件</button></td><td><b>探していない</b><span class="cm-asof">0件（漏れがないことにはなりません）</span></td></tr>
+        <tr><th scope="row">開いていた作業</th><td><button class="link cm-count">7件</button></td><td><button class="link cm-count">1件</button><span class="cm-asof">作ってから：中央値 45日・最長 45日</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div>
+    <p class="demo-label">2. 列の見出しの、ほかの理由（重なるときは「。」でつなぐ）</p>
+    <table class="cm">
+      <tbody>
+        <tr><td><span class="mark caution">この期間は探していない</span><span class="cm-asof">抽出をしていない</span></td>
+            <td><span class="mark caution">この期間は探していない</span><span class="cm-asof">条件の設定が読めない（12回）</span></td>
+            <td><span class="mark caution">この期間は探していない</span><span class="cm-asof">連携元を読めなかった（4回）</span></td>
+            <td><span class="mark caution">この期間は探していない</span><span class="cm-asof">条件を使っていない（20回）。条件の設定が読めない（3回）。連携元を読めなかった（1回）</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div>
+    <p class="demo-label">3. 今月を選んだとき（期間が終わっていない）</p>
+    <div class="cm-period"><button>前の月</button><b>2026/12/01〜2026/12/15</b><span class="mark">今日までの途中の数</span><button disabled>次の月</button><button>期間を指定する</button></div>
+  </div>
+  <div>
+    <p class="demo-label">4. いまの数：最後の抽出が片方の種類だけを探した／一度も確かめていない</p>
+    <div class="cm-pane now">
+      <h2>いまの数 <span class="sub">2026/12/20 17:10。選んだ期間によらない</span></h2>
+      <div class="notice caution" role="status"><b>注意</b><span>最後の抽出（2026/12/20 17:02）は「検査の結果なし」を探していません。「検査の結果なし」の「閉じた後も残っている患者」は、前の抽出の数です。</span></div>
+      <table class="cm">
+        <thead><tr><th scope="col"></th><th scope="col"><b>受診中断</b></th><th scope="col"><b>検査の結果なし</b></th></tr></thead>
+        <tbody>
+          <tr><th scope="row">閉じた後も残っている患者</th><td><button class="link cm-count">2件</button><span class="cm-asof">2026/12/20 17:02 の抽出</span></td><td>0件<span class="cm-asof">2026/12/10 17:04 の抽出</span></td></tr>
+          <tr><th scope="row">（別の例）一度も探していない種類</th><td>0件<span class="cm-asof">2026/12/20 17:02 の抽出</span></td><td><span class="mark caution">まだ確かめていない</span></td></tr>
+          <tr><th scope="row">（同）開いている作業</th><td>0件</td><td>0件<span class="cm-asof">一度も探していない</span></td></tr>
+          <tr><th scope="row">（別の例）台帳の要確認</th><td colspan="2"><span class="mark caution">まだ確かめていない</span></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+  <div>
+    <p class="demo-label">5. 期間を指定する（［期間を指定する］を押すと見出しの行の下に出る）。誤りは欄の下</p>
+    <div class="cm-fields">
+      <div><label for="f">始まりの日</label><input id="f" type="text" value="2026/10/01"><span class="field-hint">例：2026/11/01</span></div>
+      <div class="field-error"><label for="t">終わりの日</label><input id="t" type="text" value="2026/12/31" aria-invalid="true"><span class="field-hint">今日まで。始まりの日から366日以内</span><span class="field-msg-error">終わりの日は今日（2026/12/01）までの日で入れてください。</span></div>
+      <button class="primary">この期間で集計する</button><button>やめる</button>
+    </div>
+  </div>
+  <div>
+    <p class="demo-label">6. 読み込み中・失敗（前の期間の数は消す）</p>
+    <p role="status">2026/10/01〜2026/10/31 の数を集計しています…</p>
+    <div class="notice error" role="alert"><b>エラー</b><span>2026/10/01〜2026/10/31 の数を集計できませんでした（0件なのではありません）。通信を確かめて、［数え直す］を押してください。</span></div>
+  </div>
+</div>
+</body>
+</html>

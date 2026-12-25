@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：継続管理の集計の数から開いた一覧（#558）</title>
+<link rel="stylesheet" href="cm.css">
+</head>
+<body>
+<!--
+  docs/specs/care-metrics.md 14.6 の画面 K10（集計から開いた作業）の見本。
+  場面：2026/12/01 09:04、医師が K9 の「期間の終わりに開いていた作業」（受診中断、2026/11、7件）を押した直後。
+  12/01 に1件が閉じられたので、開いている作業と閉じた作業が混ざる。並びは作った日の古い順だけ。値・氏名はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">未確認の結果（3件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+        <li class="indent"><a href="#" aria-current="page">集計</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>集計から開いた作業</h1>
+        <span class="spacer"></span>
+        <button>集計に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="mf-body">
+          <div class="cm-what">
+            <p class="what">受診中断：期間の終わりに開いていた作業　7件</p>
+            <p>期間 2026/11/01〜2026/11/30。2026/12/01 09:04 に読んだ一覧です。集計の後に閉じた作業も入っています。</p>
+          </div>
+          <p>同じ読みの患者がいるかは、この一覧では確かめていません。氏名・生年月日・患者IDで見分けてください。</p>
+          <table class="list mf" aria-label="受診中断：期間の終わりに開いていた作業">
+            <thead><tr><th class="c-patient">患者</th><th class="c-reason">種類と拾った理由</th><th>作った日</th><th>最終受診日</th><th>最後の予定</th><th class="c-who">担当</th><th class="c-contact">連絡</th><th class="c-mark">いまの状態</th></tr></thead>
+            <tbody>
+              <tr class="selected" aria-selected="true">
+                <td><span class="name">架空 龍太郎左衛門</span><span class="line2">カクウ リュウタロウザエモン　<span class="nw">1949/11/30（満77歳）</span>　<span class="nw">男性</span>　<span class="nw">患者ID <span class="mono">0000312</span></span></span></td>
+                <td><span class="kind">受診中断</span><span class="line2">予定の日（2026/10/07）から14日たって、受診がない（14日以上の条件）</span><span class="line2">最後の受診（2026/07/23）から90日（90日以上の条件）</span></td>
+                <td class="nw">2026/10/21</td><td class="nw">2026/07/23</td><td><span class="nw">2026/10/07（水）</span> <span class="nw">来院せず</span></td><td>担当なし</td><td>なし</td><td><b>開いている</b></td>
+              </tr>
+              <tr>
+                <td><span class="name">架空 夏男</span><span class="line2">カクウ ナツオ　<span class="nw">1970/05/08（満56歳）</span>　<span class="nw">男性</span>　<span class="nw">患者ID <span class="mono">0000215</span></span></span><span class="line2">ほかに開いている作業：<b>検査の結果なし</b>（担当なし）</span></td>
+                <td><span class="kind">受診中断</span><span class="line2">予定の日（2026/10/28）から21日たって、受診がない（21日以上の条件）</span></td>
+                <td class="nw">2026/11/18</td><td class="nw">2026/09/30</td><td><span class="nw">2026/12/08（火）</span> <span class="nw">予約済み</span></td><td>架空 美咲</td><td>2回・最後：つながった</td><td><b>対応済み（予約あり）</b><span class="line2">2026/12/01 08:58 に閉じた</span></td>
+              </tr>
+              <tr>
+                <td>連携元で患者を読めない（氏名を出せません）<span class="line2">患者ID <span class="mono">0000404</span></span></td>
+                <td><span class="kind">受診中断</span><span class="line2">最後の受診（2026/08/21）から90日（90日以上の条件）</span></td>
+                <td class="nw">2026/11/19</td><td>分かりません（連携元を読めません）</td><td>分かりません（連携元を読めません）</td><td>架空 看子</td><td>1回・最後：つながらない</td><td><b>開いている</b><span class="line2">連携元で患者を読めない</span></td>
+              </tr>
+              <tr>
+                <td><span class="name">架空 冬美</span><span class="line2">カクウ フユミ　<span class="nw">1982/01/21（満44歳）</span>　<span class="nw">女性</span>　<span class="nw">患者ID <span class="mono">0000187</span></span></span></td>
+                <td><span class="kind">受診中断</span><span class="line2">予定の日（2026/11/03）から21日たって、受診がない（21日以上の条件）</span></td>
+                <td class="nw">2026/11/24</td><td class="nw">2026/10/06</td><td><span class="nw">2026/11/03（火）</span> <span class="nw">来院せず</span></td><td>架空 美咲</td><td>なし</td><td><b>開いている</b></td>
+              </tr>
+            </tbody>
+          </table>
+          <p class="sub">（見本では4件目までを書いた）</p>
+        </div>
+      </div>
+      <div></div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

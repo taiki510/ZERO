@@ -1,0 +1,50 @@
+/*
+ * 継続管理の集計（#558、docs/specs/care-metrics.md 14節）の見本で足す見た目。
+ * 値はすべて visual/tokens.css の変数から読む（mf.css → lab.css → visual/components.css が読み込む）。色や文字の大きさの直接の値を書かない。
+ * 良い・悪いの色、目標の線、前の月との矢印は置かない（14.9）。外部から何も読み込まない。
+ */
+@import url("mf.css");
+
+/* 器：左に選んだ期間の数、右に「いまの数」。区画ごとにスクロールする。右は期間を選んでも変わらない */
+.cm-grid { height: 100%; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 30%); grid-template-rows: auto minmax(0, 1fr); gap: var(--zero-space-1) var(--zero-panel-gap); padding: var(--zero-space-1) var(--zero-space-3) var(--zero-space-2); }
+.cm-top { grid-column: 1 / -1; line-height: var(--zero-line-height-dense); font-size: var(--zero-font-size-sub); display: grid; gap: var(--zero-space-half); }
+.cm-top p { margin: 0; }
+.cm-pane { min-height: 0; overflow: auto; background: var(--zero-color-surface); border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-panel); }
+/* いまの数：太い枠と見出しの言葉で、期間の数と分ける（色で分けない） */
+.cm-pane.now { border-width: var(--zero-border-width-strong); padding: 0 var(--zero-space-2) var(--zero-space-2); }
+.cm-pane .notice { font-size: var(--zero-font-size-sub); line-height: var(--zero-line-height-dense); padding: var(--zero-space-1) var(--zero-space-2); }
+.cm-pane h2 { font-size: var(--zero-font-size-heading-3); margin: var(--zero-space-1) 0; }
+.cm-pane h3 { font-size: var(--zero-font-size-body); margin: var(--zero-space-2) 0 var(--zero-space-half); }
+.cm-period { display: flex; gap: var(--zero-space-2); align-items: center; }
+.cm-period b { white-space: nowrap; }
+
+table.cm { border-collapse: collapse; width: 100%; line-height: var(--zero-line-height-dense); table-layout: fixed; }
+table.cm th, table.cm td { text-align: left; vertical-align: top; font-weight: var(--zero-font-weight-regular); padding: var(--zero-space-half) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); overflow-wrap: anywhere; }
+table.cm .w-label { width: 22%; }
+table.cm .w-now { width: 40%; }
+/* 種類の見出しは区画の上に留める。「この期間は探していない」を、下の数を読む間も見えるようにする */
+table.cm thead th { position: sticky; top: 0; z-index: 2; background: var(--zero-color-header-bg); border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong); }
+table.cm thead .kindname { font-weight: var(--zero-font-weight-bold); margin-right: var(--zero-space-2); }
+table.cm tr.group th { background: var(--zero-color-surface-muted); font-weight: var(--zero-font-weight-bold); }
+table.cm tr.group .sub { font-weight: var(--zero-font-weight-regular); }
+.cm-n { font-family: var(--zero-font-mono); font-variant-numeric: tabular-nums; }
+button.cm-count { font-size: var(--zero-font-size-body); font-family: inherit; }
+/* 内訳：件数を右にそろえる。0件は押せない文字 */
+.cm-break { list-style: none; margin: 0; padding: 0; font-size: var(--zero-font-size-sub); }
+.cm-break li { display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: var(--zero-space-2); }
+.cm-break .link { font-size: var(--zero-font-size-sub); }
+.cm-break.two { display: grid; grid-template-columns: 1fr 1fr; gap: 0 var(--zero-space-4); }
+.cm .mark, .cm-pane .mark { white-space: normal; }
+.cm-lines { font-size: var(--zero-font-size-sub); display: grid; gap: 0; }
+.cm-lines > * { margin: 0; }
+.cm-asof { display: block; font-size: var(--zero-font-size-sub); }
+.cm-ledger { padding: 0 var(--zero-space-2) var(--zero-space-2); }
+.cm-ledger ul { margin: 0; padding-left: var(--zero-space-5); }
+.cm-fields { display: flex; gap: var(--zero-space-3); align-items: flex-start; flex-wrap: wrap; }
+.cm-fields input { width: 9em; }
+.cm-fields > div { display: grid; }
+
+/* 集計から開いた一覧（K10） */
+.cm-what { border: var(--zero-border-width-strong) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-panel); background: var(--zero-color-surface); padding: var(--zero-space-1) var(--zero-space-3); }
+.cm-what p { margin: 0; }
+.cm-what .what { font-weight: var(--zero-font-weight-bold); font-size: var(--zero-font-size-heading-2); }
