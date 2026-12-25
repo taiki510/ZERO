@@ -200,6 +200,8 @@ public sealed class Issue550RoleAuditTests : Issue550Base
             Assert.True((HttpStatusCode.NotFound, HttpStatusCode.NotFound) == (foreign.StatusCode, unknown.StatusCode), $"{op}：{(int)foreign.StatusCode}・{(int)unknown.StatusCode}");
             Assert.True(TenantIsolation.ApiIsolationAssertions.BodiesEqualIgnoringTraceId(await foreign.Content.ReadAsStringAsync(Ct), await unknown.Content.ReadAsStringAsync(Ct)), $"{op}：別の医療機関と見つからない ID で本文が違う");
             Assert.Equal(before, await DocumentsFingerprintAsync(a.Tenant));
+            // 第1版の書きかけを残すと、次の口の場面が open-draft-exists で作れない（設計 6.2）。持ち主の医師が破棄してから次へ進む
+            if (op is "save" or "copies" or "discard" or "finalize") await DiscardDocAsync(a.Doctor, stage.Doc);
         }
 
         var (doc, version) = await FinalPlanAsync(a, goal: "目印第一の目標");
