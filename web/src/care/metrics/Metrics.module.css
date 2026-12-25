@@ -82,6 +82,13 @@
   padding: 0 var(--zero-space-2) var(--zero-space-2);
 }
 
+/* 右の区画の知らせは小さい字（見本 cm.css と同じ。4つの行を下に押し出さない） */
+.now .nowNotice > * {
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+  padding: var(--zero-space-1) var(--zero-space-2);
+}
+
 .pane h2 {
   margin: var(--zero-space-1) 0;
   font-size: var(--zero-font-size-heading-3);
@@ -101,12 +108,19 @@
 
 .table th,
 .table td {
+  /* 列の幅は余白を含めた割合にする（含めないと右の列が狭くなり、見出しの行が2行増えて V-52 の行が 1366×660 で隠れる） */
+  box-sizing: border-box;
   padding: var(--zero-space-half) var(--zero-space-2);
   border-bottom: var(--zero-border-width) solid var(--zero-color-border);
   text-align: left;
   vertical-align: top;
   font-weight: var(--zero-font-weight-regular);
   overflow-wrap: anywhere;
+}
+
+/* 狭い列（いまの数）の印は折り返す（見本 cm.css と同じ。折り返さないと隣の列に重なる） */
+.screen [data-mark] {
+  white-space: normal;
 }
 
 /* 受診中断の列を広くする：条件が3つあり、変化と読めない間の1行が 1366 の幅で折れると、V-52 の行が 1366×660 で隠れる */
@@ -120,6 +134,12 @@
 
 .table .nowColumn {
   width: 40%;
+}
+
+/* いまの数は列が狭い。余白を詰めて、抽出の日付が数字の途中で折れないようにする */
+.now .table th,
+.now .table td {
+  padding-inline: var(--zero-space-1);
 }
 
 /* 種類の見出しは区画の上に留める。「この期間は探していない」を、下の数を読む間も見えるようにする（V-53） */

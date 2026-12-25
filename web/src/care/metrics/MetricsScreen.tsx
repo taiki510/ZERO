@@ -580,7 +580,11 @@ function NowNumbers({ m, onDrill, onOpenList }: { m: Metrics; onDrill: (d: Drill
       <h2>
         いまの数 <span className={styles.sub}>{tokyoDateTime(m.computedAt)}。選んだ期間によらない</span>
       </h2>
-      {notice !== null && <Notice kind="warning">{notice}</Notice>}
+      {notice !== null && (
+        <div className={styles.nowNotice}>
+          <Notice kind="warning">{notice}</Notice>
+        </div>
+      )}
       <table className={styles.table}>
         <thead>
           <tr>
