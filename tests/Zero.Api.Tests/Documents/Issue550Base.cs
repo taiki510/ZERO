@@ -6,6 +6,9 @@ using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
 using Zero.Api.Tests.Orders;
 using Zero.Api.Tests.Records;
+using Zero.Api.Tests.TenantExport;
+using Zero.Kernel.Identifiers;
+using Zero.Modules.Orders;
 
 namespace Zero.Api.Tests.Documents;
 
@@ -56,8 +59,9 @@ public abstract class Issue550Base : Issue535QuotationTestBase
 
     /// <summary>
     /// 場面。P1・P1'（<c>P2</c>）は同じ読み・違う生年月日。Care は療養計画書、Referral は紹介状の様式の ID。Doctor は医師A（検査結果を確認する医師）、DoctorB は別の医師。
+    /// Drugs は読み込んだ薬・用法のマスタの版、Tablet はその版にある錠剤（250mg/錠、小数1桁）の符号。
     /// </summary>
-    protected sealed record World(QCtx Q, MasterIds Drugs, string Care, string Referral)
+    protected sealed record World(QCtx Q, MasterIds Drugs, string Care, string Referral, string Tablet = DrugA)
     {
         public Browser Doctor => Q.Doctor;
         public Browser DoctorB => Q.V.DoctorB;
@@ -75,13 +79,24 @@ public abstract class Issue550Base : Issue535QuotationTestBase
         public string DoctorBId => Q.V.DoctorBStaff.StaffId.ToString();
     }
 
-    protected async Task<World> WorldAsync(string code = "kakuu-01", string name = "架空第一クリニック", int slot = 0)
+    /// <param name="catalogDrugs">
+    /// 書き出し・取り込みの試験では true。薬のマスタを、取り込み先の ZERO も持つ「マスタの目録」の版にする（試験だけの出典の版を指す処方は、取り込みが正しく拒む。tenant-export.md 15.9）。
+    /// </param>
+    protected async Task<World> WorldAsync(string code = "kakuu-01", string name = "架空第一クリニック", int slot = 0, bool catalogDrugs = false)
     {
         var q = await QSetupAsync(code, name, slot);
-        var drugs = await SeedMastersAsync(q.S.Tenant);
+        var drugs = catalogDrugs ? await CatalogMastersAsync(q.Tenant) : await SeedMastersAsync(q.S.Tenant);
         var care = await CreateTemplateOkAsync(q.V.Admin, "care_plan", "架空の療養計画書", CareFields(q));
         var referral = await CreateTemplateOkAsync(q.V.Admin, "referral", "架空の紹介状", ReferralFields());
-        return new World(q, drugs, care, referral);
+        return new World(q, drugs, care, referral, catalogDrugs ? TenantExportTestBase.CatalogDrugA : DrugA);
+    }
+
+    private async Task<MasterIds> CatalogMastersAsync(Guid tenant)
+    {
+        const string version = TenantExportTestBase.CatalogDrugVersion2;
+        await OrdersModule.LoadMasterAsync(Root.Database.OwnerConnectionString, new TenantId(tenant), TenantExportTestBase.CatalogMasterJson(version), Ct);
+        var release = await TenantExportTestBase.CatalogReleaseOfAsync(Root.Database, tenant, version);
+        return new MasterIds(release.DrugRelease, release.UsageRelease);
     }
 
     // ---------- 様式 ----------
@@ -689,9 +704,13 @@ public abstract class Issue550Base : Issue535QuotationTestBase
 
     protected static async Task<(string Id, Src Version)> RxAsync(World w, string encounterId, string patientId, string amount = "1.5")
     {
-        var (id, version) = await FinalizedRxAsync(w.Q.S, w.Drugs, patientId, encounterId, amount);
-        return (id, new Src(RxSource, version));
+        var (id, revision) = await CreateRxOkAsync(w.Doctor, encounterId, patientId);
+        revision = await SaveRxOkAsync(w.Doctor, id, patientId, encounterId, revision, TabletLine(w, amount));
+        return (id, new Src(RxSource, await FinalizeRxOkAsync(w.Doctor, id, patientId, encounterId, revision)));
     }
+
+    /// <summary>1回量・製剤量で、1日3回毎食後、28日の錠剤1行（<see cref="OrdersTestBase.StandardLine"/> と同じ形）。</summary>
+    private static JsonObject TabletLine(World w, string amount) => Line(w.Drugs, 1, w.Tablet, Uniform(amount), Tid, "28");
 
     protected static async Task<Src> CorrectRxAsync(World w, string encounterId, string patientId, string id, string versionId, string amount)
     {
@@ -699,7 +718,7 @@ public abstract class Issue550Base : Issue535QuotationTestBase
         {
             ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId, ["baseVersionId"] = versionId,
         }));
-        var body = RxSaveBody(patientId, encounterId, (int)started["revision"]!, StandardLine(w.Drugs, 1, amount));
+        var body = RxSaveBody(patientId, encounterId, (int)started["revision"]!, TabletLine(w, amount));
         body["correctionReason"] = "架空の理由：量の直し";
         var saved = await ReadAsync(await SaveRxAsync(w.Doctor, id, body));
         return new Src(RxSource, await FinalizeRxOkAsync(w.Doctor, id, patientId, encounterId, (int)saved["revision"]!));

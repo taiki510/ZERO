@@ -17,6 +17,7 @@ public sealed class Issue550DatabaseTests : Issue550Base
     private const string Unique = "23505";
     private const string NotNull = "23502";
     private const string Denied = "42501";
+    private const string GuardedColumn = "ZR001"; // 守る列の書き換え（所有者のトリガー）
 
     // ---------- 接続の補助 ----------
 
@@ -389,8 +390,59 @@ public sealed class Issue550DatabaseTests : Issue550Base
                 Assert.True(1 == await CountAsync("SELECT has_table_privilege('zero_app', @c, @p)::int", ("c", table), ("p", privilege)), $"{table} の {privilege}");
             Assert.True((updatable.Contains(table) ? 1 : 0) == await CountAsync("SELECT has_any_column_privilege('zero_app', @c, 'UPDATE')::int", ("c", table)), $"{table} の UPDATE");
         }
+    }
 
-        foreach (var column in new[] { "id", "tenant_id", "kind" }) Assert.Equal(0, await CountAsync("SELECT has_column_privilege('zero_app', 'documents.template', @c, 'UPDATE')::int", ("c", column)));
+    /// <summary>
+    /// UPDATE を持つ5つの表で、実行用の接続が変えられるのは設計メモ 5.1 の列（名前・使うか・並び順、下書きの中身と確定の印）だけ。ほかの列は、1つずつ書き換えようとしてトリガーに拒まれることを見る。
+    /// 列ごとの権限の付与では守らない：起動時の確かめ（DatabaseRoleGuard の6。ADR-0013、db-roles.md 7節）が列単位の付与を見つけると起動を止めるので、
+    /// どのモジュールも、表単位の UPDATE と、守る列を拒む所有者のトリガーの組にしている（visit-flow.md 5節の共通の決まり。#244・#245 の試験と同じ形）。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-703")]
+    [Trait("Req", "NFR-015-1")]
+    [Trait("Hazard", "HZ-583")]
+    public async Task DOC26_HZ583_the_app_can_change_only_the_columns_of_the_design_table_and_every_other_column_is_refused()
+    {
+        var w = await WorldAsync();
+        var pre = await PreinterviewAsync(w.Q, w.P1, w.E1, (Weight, "72.5"));
+        var open = await SaveDocAsync(w.Doctor, (await PlanAsync(w)).Source("weight", await PreAsync(pre, Weight)));
+        var (care, doc) = (Guid.Parse(w.Care), Guid.Parse(open.Id));
+        var tables = new (string Table, string Key, Guid Id, string[] Editable, string Allowed)[]
+        {
+            ("template", "id", care, ["name", "active", "display_order", "revision", "updated_at", "updated_by"], "name = name || '改', active = false, display_order = display_order + 1, revision = revision + 1"),
+            ("document_draft", "document_id", doc, ["correction_reason", "revision", "entry_date", "plan_round_kind", "plan_round_number", "last_saved_at", "finalized_version_id"], "revision = revision + 1, entry_date = entry_date - 1, last_saved_at = now()"),
+            ("draft_field", "document_id", doc, ["text", "value_text", "value2_text", "value_date", "checked", "copied_from_version_id", "copied_from_field_no"], "text = CASE WHEN kind = 'text' THEN '架空の別の文' END"),
+            ("draft_choice", "document_id", doc, ["selected"], "selected = false"),
+            ("draft_source", "document_id", doc, ["removed_revision"], "removed_revision = added_revision + 1"),
+        };
+        await using var app = await AppAsync(w.Tenant);
+        foreach (var (table, key, id, editable, allowed) in tables)
+        {
+            Assert.True(await app.CountAsync($"SELECT count(*) FROM documents.{table} WHERE {key} = '{id}'") > 0, $"場面の {table} に行がない");
+            Assert.Null(await app.TryAsync(t => t.ExecAsync($"UPDATE documents.{table} SET {allowed} WHERE {key} = @i", ("i", id)))); // 対照：変えられる列は通る
+            var columns = JsonNode.Parse((string)(await ScalarAdminAsync(
+                "SELECT json_object_agg(column_name, data_type)::text FROM information_schema.columns WHERE table_schema = 'documents' AND table_name = @n", ("n", table)))!)!.AsObject();
+            Assert.Empty(editable.Except(columns.Select(c => c.Key))); // 変えられる列の名前が、表の列にある
+            foreach (var (column, type) in columns.Where(c => !editable.Contains(c.Key)))
+            {
+                // 今の値と必ず違う、その型の値
+                var other = (string)type! switch
+                {
+                    "uuid" => "gen_random_uuid()",
+                    "text" => $"coalesce({column}, '') || 'x'",
+                    "smallint" or "integer" => $"coalesce({column}, 0) + 1",
+                    "boolean" => $"NOT coalesce({column}, false)",
+                    "date" => $"coalesce({column}, current_date) + 1",
+                    "timestamp with time zone" => $"coalesce({column}, now()) + interval '1 day'",
+                    var unknown => throw new InvalidOperationException($"{table}.{column} の型 {unknown} の試し方がない"),
+                };
+                var state = await app.TryAsync(t => t.ExecAsync($"UPDATE documents.{table} SET {column} = {other} WHERE {key} = @i", ("i", id)));
+                Assert.True(state == GuardedColumn, $"実行用の接続で documents.{table}.{column} の書き換えが、守る列のトリガーで拒まれない：{state ?? "通った"}");
+            }
+
+            Assert.Equal(Denied, await app.TryAsync(t => t.ExecAsync($"ALTER TABLE documents.{table} DISABLE TRIGGER ALL"))); // トリガーを自分で外せない
+            Assert.Equal(0, await CountAsync("SELECT count(*) FROM pg_attribute WHERE attrelid = @c::regclass AND attacl IS NOT NULL", ("c", "documents." + table)));
+        }
     }
 
     [Fact]

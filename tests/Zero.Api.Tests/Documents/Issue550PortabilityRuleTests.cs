@@ -79,7 +79,7 @@ public sealed class Issue550PortabilityRuleTests : Issue550Base, IAsyncLifetime
     });
 
     /// <summary>細工した版の要約値を、本物の計算（<see cref="DocumentContent.Hash"/>）で作り直す。</summary>
-    private static void Rehash(string folder, string version)
+    internal static void Rehash(string folder, string version)
     {
         static Guid? Id(JsonNode? v) => v is null ? null : Guid.Parse((string)v!);
         static DateTimeOffset? At(JsonNode? v) => v is null ? null : DateTimeOffset.Parse((string)v!, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal);

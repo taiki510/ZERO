@@ -15,8 +15,11 @@ namespace Zero.Api.Tests.Documents;
 ///
 /// 設計メモが決めていなくて推測した点：
 /// E1 ファイルは documents/表の名前.ndjson、行の項目は列の名前の camelCase（今の書き出しと同じ形）。写しの値の列は、引用メモ 5.1 と同じ value_text・unit。
-/// E2 規則の符号は設計メモにない。止めた規則の名前は固定せず、出力に「規則 R 」の形で出ること（目録やハッシュ値の食い違いで止まったのでないこと）と、値・ID が出ないことだけを照らす。
-/// E3 確定した版の中身の細工は、要約値の作り直し方（content_schema の直列化）が設計メモにないので、要約値も一緒に作り直す細工は実装の PR で足す。写しと出所の照らし（X1〜X4）は、要約値のない、確定していない下書きの行で確かめる。
+/// E2 規則の符号は設計メモにないので、実装の後に、細工ごとに止まるべき規則の名前を決めて照らす（別の規則で止まったのを、狙った守りが効いたと読まないため）。
+/// E3 写しと出所の照らし（X1〜X4）は、要約値のない、確定していない下書きの行で確かめる。確定した版の細工のうち、要約値が先に止めてしまうものは、
+///    <see cref="Issue550PortabilityRuleTests.Rehash"/>（本物の計算）で要約値を作り直してから確かめる。
+///
+/// 処方のマスタは、取り込み先の ZERO が持つ「マスタの目録」の版を使う。試験だけの出典で入れたマスタを指す処方は、正しい実装でも取り込めない（tenant-export.md 15.9）。
 /// </summary>
 [Trait("Issue", "550")]
 public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
@@ -104,14 +107,18 @@ public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
     /// <summary>
     /// A（P1、療養計画書）：第1版 → 訂正を破棄 → もう一度訂正し、B から目標を写して第2版 → 第3版の下書きの途中。B（P1、別の受付）：A の第1版から目標を写して第1版（A と写し合う。確かめていない知らせがある）。
     /// C（P1、紹介状）：病名・処方・検査結果・測定値を差し込んで確定し、その後に出所を訂正。D（P1）：確定して取消。
-    /// Open（P1'、療養計画書）：身長・体重・血圧・HbA1c を差し込み、体重を手で直し、選択を選び直した、確定していない下書き（細工の対象）。Gone（P1'）：下書きを破棄。
+    /// E（P1）：D から目標を写して確定し、D の取消の知らせを医師が確かめた（E1）。
+    /// Gone（P1'）：下書きを破棄。Open（P1'、療養計画書）：身長・体重・血圧・HbA1c を差し込み、体重を手で直し、選択を選び直した、確定していない下書き。
+    /// Letter（P1'、紹介状）：病名・処方・検査結果・測定値を差し込んだ、確定していない下書き。Open と Letter が、要約値のない細工の対象。
+    /// Gone と Open は同じ受付・同じ種類なので、Gone を破棄してから Open を作る（6.2 の open-draft-exists）。OtherDbp は P1' の、別の回の予診の拡張期。
     /// </summary>
-    private sealed record Scene(World W, Sources Ours, Sources Theirs, Doc A, string A1, string A2, string B1, string C1, Doc D, string D1, Doc Open, Doc Gone);
+    private sealed record Scene(World W, Sources Ours, Sources Theirs, Src OtherDbp, Doc A, string A1, string A2, string B1, Doc C, string C1, Doc D, string D1, string E1, Doc Open, Doc Letter, Doc Gone);
 
     private async Task<Scene> SeedAsync(string code = "kakuu-01", string name = "架空第一クリニック", int slot = 0)
     {
-        var w = await WorldAsync(code, name, slot);
+        var w = await WorldAsync(code, name, slot, catalogDrugs: true);
         var (ours, theirs) = (await SourcesAsync(w), await SourcesAsync(w, 2));
+        var otherDbp = await PreAsync(await PreinterviewAsync(w.Q, w.P2, await SecondEncounterAsync(w.Q, w.P2), (Sbp, "121"), (Dbp, "66")), Dbp);
         var (a, a1) = await FinalPlanAsync(w, goal: $"目印{code}の目標");
         var (_, b1) = await CopiedPlanAsync(w, a1, await SecondEncounterAsync(w.Q, w.P1), w.P1);
         await DiscardDocAsync(w.Doctor, await CorrectAsync(w.Doctor, a, a1));
@@ -122,16 +129,20 @@ public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
         var a2 = await FinalizeDocAsync(w.Doctor, await SaveDocAsync(w.Doctor, WithValues(again, ours)));
         await SaveDocAsync(w.Doctor, (await CorrectAsync(w.Doctor, a, a2)).Text("goal", "架空の書きかけの訂正"));
 
-        var c1 = await FinalizeDocAsync(w.Doctor, await SaveDocAsync(w.Doctor, WithLists(await LetterAsync(w), ours)));
+        var c = await SaveDocAsync(w.Doctor, WithLists(await LetterAsync(w), ours));
+        var c1 = await FinalizeDocAsync(w.Doctor, c);
         foreach (var change in new[] { "予診の訂正", "検査結果の訂正", "病名の訂正", "処方の取消" }) await ChangeAsync(w, ours, change);
         var (d, d1) = await FinalPlanAsync(w);
+        var (e, e1) = await CopiedPlanAsync(w, d1);
         await CancelDocAsync(w.Doctor, d, d1);
+        await ReadAsync(await AcknowledgeRawAsync(w.Doctor, e, e1, Notices(("goal", "copied_cancelled", d1))));
 
-        var open = await SaveDocAsync(w.Doctor, WithValues(await PlanAsync(w, null, w.E2, w.P2, "架空の目標乙"), theirs));
-        open = await SaveDocAsync(w.Doctor, open.Value("weight", "86.1", w.Today).Select("focus", "exercise").Select("main_disease", "htn"));
         var gone = await PlanAsync(w, null, w.E2, w.P2);
         await DiscardDocAsync(w.Doctor, gone);
-        return new Scene(w, ours, theirs, a, a1, a2, b1, c1, d, d1, open, gone);
+        var open = await SaveDocAsync(w.Doctor, WithValues(await PlanAsync(w, null, w.E2, w.P2, "架空の目標乙"), theirs));
+        open = await SaveDocAsync(w.Doctor, open.Value("weight", "86.1", w.Today).Select("focus", "exercise").Select("main_disease", "htn"));
+        var letter = await SaveDocAsync(w.Doctor, WithLists(await LetterAsync(w, w.E2, w.P2), theirs));
+        return new Scene(w, ours, theirs, otherDbp, a, a1, a2, b1, c, c1, d, d1, e1, open, letter, gone);
     }
 
     // ---------- 往復 ----------
@@ -154,7 +165,7 @@ public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
         var (target, folder) = await RoundTripAsync(x.W);
 
         // 場面に、確かめたい行がある（場面の作り方の誤りを先に落とす）
-        foreach (var table in TemplateTables.Concat(DocumentTables).Where(t => t != "documents.document_notice_ack")) Assert.True(RowsOf(folder, FileOf(table)).Count > 0, $"{table} の行がない");
+        foreach (var table in TemplateTables.Concat(DocumentTables)) Assert.True(RowsOf(folder, FileOf(table)).Count > 0, $"{table} の行がない");
         Assert.Contains(RowsOf(folder, FileOf("documents.version_field")), r => (string?)r["copiedFromVersionId"] == x.B1);
         Assert.Contains(RowsOf(folder, FileOf("documents.version_field")), r => (string?)r["copiedFromVersionId"] == x.A1);
         var files = ManifestOf(folder)["files"]!.AsArray().Select(f => (string)f!["path"]!).ToArray();
@@ -191,7 +202,7 @@ public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
     [Trait("Hazard", "HZ-315")]
     public async Task DOC27_HZ315_the_same_result_in_the_documents_of_both_patients_after_the_report_was_relinked_round_trips()
     {
-        var w = await WorldAsync();
+        var w = await WorldAsync(catalogDrugs: true);
         var report = await ReviewedLabAsync(w, "D-1", person: 2, hba1c: "8.30");
         var value = await LabAsync(report);
         await FinalizeDocAsync(w.Doctor, await SaveDocAsync(w.Doctor, (await PlanAsync(w, null, w.E2, w.P2)).Source("hba1c", value)));
@@ -225,34 +236,45 @@ public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
     [Theory]
     [Trait("Req", "REQ-331")]
     [Trait("Hazard", "HZ-308")]
-    [InlineData("X1 文書の患者を別の患者に")]
-    [InlineData("X1 文書の受付を別の患者の受付に")]
-    [InlineData("X1 差し込みの患者を別の患者に")]
-    [InlineData("X1 下書きの患者を別の患者に")]
-    [InlineData("X2 予診の値を別の患者のものに")]
-    [InlineData("X2 予診の値と差し込みの患者を別の患者のものに")]
-    [InlineData("X2 検査結果を別の患者のものに")]
-    [InlineData("X2 見つからない出所")]
-    [InlineData("X2 写しの値")]
-    [InlineData("X2 写しの単位")]
-    [InlineData("X3 血圧の下を別の人の測定に")]
-    [InlineData("X3 血圧の上と下を入れ替え")]
-    [InlineData("X4 身長の欄に体重")]
-    [InlineData("X4 差し込みのままの値に日付")]
-    [InlineData("X4 様式の氏名の欄を別の欄に")]
-    [InlineData("X5 版の文")]
-    [InlineData("X5 版の要約値")]
-    [InlineData("X5 版の差し込みを1行減らす")]
-    [InlineData("X5 知らない content_schema")]
-    [InlineData("X6 取消した職員を看護師に")]
-    [InlineData("X6 破棄した職員を看護師に")]
-    [InlineData("X7 写した元を別の患者の版に")]
-    [InlineData("X7 写した元を別の欄に")]
-    [InlineData("X8 見つからない基本情報の版")]
-    [InlineData("X8 破棄の理由に制御文字")]
-    [InlineData("X8 様式の欄の名前に制御文字")]
-    [InlineData("知らない text_schema")]
-    public async Task DOC27_HZ308_a_tampered_export_is_refused_by_a_rule_and_nothing_is_written(string tamper)
+    [InlineData("X1 文書の患者を別の患者に", "documents.encounter_patient")]
+    [InlineData("X1 文書の受付を別の患者の受付に", "documents.encounter_patient")]
+    [InlineData("X1 差し込みの患者を別の患者に", "documents.document_patient")]
+    [InlineData("X1 下書きの患者を別の患者に", "documents.document_patient")]
+    [InlineData("X2 予診の値を別の患者のものに", "documents.source_not_of_patient")]
+    [InlineData("X2 予診の値と差し込みの患者を別の患者のものに", "documents.document_patient")]
+    [InlineData("X2 検査結果を別の患者のものに", "documents.source_not_of_patient")]
+    [InlineData("X2 病名を別の患者のものに", "documents.source_not_of_patient")]
+    [InlineData("X2 処方を別の患者のものに", "documents.source_not_of_patient")]
+    [InlineData("X2 見つからない出所", "documents.source_not_of_patient")]
+    [InlineData("X2 写しの値", "documents.source_copy")]
+    [InlineData("X2 写しの単位", "documents.source_copy")]
+    [InlineData("X2 病名の写しの文", "documents.source_copy")]
+    [InlineData("X2 処方の写しの文", "documents.source_copy")]
+    [InlineData("X3 血圧の下を別の人の測定に", "documents.source_not_of_patient")]
+    [InlineData("X3 血圧の下を同じ患者の別の回の測定に", "documents.blood_pressure_pair")]
+    [InlineData("X3 血圧の上と下を入れ替え", "documents.blood_pressure_pair")]
+    [InlineData("X4 身長の欄に体重", "documents.source_field")]
+    [InlineData("X4 様式の検査の欄の単位", "documents.source_unit")]
+    [InlineData("X4 差し込みのままの値に日付", "documents.value_date_not_allowed")]
+    [InlineData("X4 様式の氏名の欄を別の欄に", "template.patient-identity-required")]
+    [InlineData("X5 版の文", "documents.version_content")]
+    [InlineData("X5 版の要約値", "documents.content_sha256")]
+    [InlineData("X5 版の差し込みを1行減らす", "documents.version_content")]
+    [InlineData("X5 知らない content_schema", "documents.content_schema_unknown")]
+    [InlineData("X6 確定した職員を看護師に", "documents.staff_not_physician")]
+    [InlineData("X6 取消した職員を看護師に", "documents.staff_not_physician")]
+    [InlineData("X6 破棄した職員を看護師に", "documents.staff_not_physician")]
+    [InlineData("X6 知らせを確かめた職員を看護師に", "documents.staff_not_physician")]
+    [InlineData("X7 写した元を別の患者の版に", "documents.copied_from")]
+    [InlineData("X7 写した元を別の欄に", "documents.copied_from")]
+    [InlineData("X7 写した元が輪になる", "documents.copied_from_cycle")]
+    [InlineData("X7 確かめた知らせの相手が見つからない", "documents.notice")]
+    [InlineData("X8 見つからない基本情報の版", "documents.demographics_version")]
+    [InlineData("X8 見つからない医療機関の情報の版", "documents.facility_version")]
+    [InlineData("X8 破棄の理由に制御文字", "documents.text_characters")]
+    [InlineData("X8 様式の欄の名前に制御文字", "documents.text_characters")]
+    [InlineData("知らない text_schema", "documents.text_schema_unknown")]
+    public async Task DOC27_HZ308_a_tampered_export_is_refused_by_the_rule_that_guards_it_and_nothing_is_written(string tamper, string rule)
     {
         var x = await SeedAsync();
         var (w, theirs, ours) = (x.W, x.Theirs, x.Ours);
@@ -276,9 +298,20 @@ public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
             row[key] = value;
         }
 
-        // 確定していない下書き（P1'）の、外していない差し込み
-        void Source(Src source, params (string Key, JsonNode? Value)[] edits) => Change("documents.draft_source", r => (string?)r["documentId"] == x.Open.Id && (string?)r["sourceId"] == source.Id && r["removedRevision"] is null,
+        // 確定していない下書き（P1' の Open・Letter）の、外していない差し込み
+        bool IsLive(JsonObject r, Doc doc, Src source) => (string?)r["documentId"] == doc.Id && (string?)r["sourceId"] == source.Id && r["removedRevision"] is null;
+        void SourceOf(Doc doc, Src source, params (string Key, JsonNode? Value)[] edits) => Change("documents.draft_source", r => IsLive(r, doc, source),
             r => { foreach (var (key, value) in edits) Set(r, key, value); });
+        void Source(Src source, params (string Key, JsonNode? Value)[] edits) => SourceOf(x.Open, source, edits);
+
+        // 確定した版の行を変え、要約値を作り直す（要約値の食い違いで先に止まらないように）
+        void Version(string id, Action<JsonObject> edit)
+        {
+            Change("documents.document_version", r => (string?)r["id"] == id, edit);
+            Issue550PortabilityRuleTests.Rehash(folder, id);
+        }
+
+        int FieldNo(string key) => RowsOf(folder, FileOf("documents.template_field")).Where(r => (string?)r["fieldKey"] == key).Select(r => (int)r["fieldNo"]!).Distinct().Single();
 
         switch (tamper)
         {
@@ -289,12 +322,22 @@ public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
             case "X2 予診の値を別の患者のものに": Source(theirs.Height, ("sourceId", ours.Height.Id)); break;
             case "X2 予診の値と差し込みの患者を別の患者のものに": Source(theirs.Height, ("sourceId", ours.Height.Id), ("patientId", w.P1)); break;
             case "X2 検査結果を別の患者のものに": Source(theirs.Hba1c, ("sourceId", ours.Hba1c.Id)); break;
+            case "X2 病名を別の患者のものに": SourceOf(x.Letter, theirs.Disease, ("sourceId", ours.Disease.Id)); break;
+            case "X2 処方を別の患者のものに": SourceOf(x.Letter, theirs.Rx, ("sourceId", ours.Rx.Id)); break;
+            case "X2 病名の写しの文": SourceOf(x.Letter, theirs.Disease, ("text", "架空の書き換え")); break;
+            case "X2 処方の写しの文": SourceOf(x.Letter, theirs.Rx, ("text", "架空の書き換え")); break;
             case "X2 見つからない出所": Source(theirs.Hba1c, ("sourceId", Unknown)); break;
             case "X2 写しの値": Source(theirs.Hba1c, ("valueText", "8.3")); break;
             case "X2 写しの単位": Source(theirs.Height, ("unit", "m")); break;
             case "X3 血圧の下を別の人の測定に": Source(theirs.Sbp, ("source2Id", ours.Dbp.Id)); break;
+            case "X3 血圧の下を同じ患者の別の回の測定に": Source(theirs.Sbp, ("source2Id", x.OtherDbp.Id), ("value2Text", "66")); break;
             case "X3 血圧の上と下を入れ替え": Source(theirs.Sbp, ("sourceId", theirs.Dbp.Id), ("source2Id", theirs.Sbp.Id)); break;
-            case "X4 身長の欄に体重": Source(theirs.Height, ("sourceId", theirs.Weight.Id), ("valueText", "87.3"), ("unit", "kg")); break;
+            case "X4 身長の欄に体重":
+                // 同じ患者の、実在する体重の写しを、列ごとそっくり身長の欄に入れる（欄が受ける出所だけが違う）
+                var weight = RowsOf(folder, FileOf("documents.draft_source")).Single(r => IsLive(r, x.Open, theirs.Weight));
+                Source(theirs.Height, [.. weight.Where(p => p.Key is not ("id" or "fieldNo")).Select(p => (p.Key, p.Value?.DeepClone()))]);
+                break;
+            case "X4 様式の検査の欄の単位": Change("documents.template_field", r => (string?)r["fieldKey"] == "hba1c", r => Set(r, "unitText", "mg/dL")); break;
             case "X4 差し込みのままの値に日付":
                 Change("documents.draft_field", r => (string?)r["documentId"] == x.Open.Id && (string?)r["valueText"] == "8.31", r => Set(r, "valueDate", w.Today)); break;
             case "X4 様式の氏名の欄を別の欄に": Change("documents.template_version", r => (string?)r["templateId"] == w.Care, r => Set(r, "identityFieldNo", 2)); break;
@@ -308,6 +351,11 @@ public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
                 break;
             case "X5 版の差し込みを1行減らす": Rewrite(folder, FileOf("documents.version_source"), rows => { Assert.True(rows.Remove(rows.First(r => (string?)r["versionId"] == x.C1))); return rows; }); break;
             case "X5 知らない content_schema": Change("documents.document_version", r => (string?)r["id"] == x.C1, r => Set(r, "contentSchema", 900)); break;
+            case "X6 確定した職員を看護師に":
+                Change("documents.document_draft", r => (string?)r["documentId"] == x.C.Id, r => Set(r, "author", nurse));
+                Version(x.C1, r => Set(r, "finalizedBy", nurse));
+                break;
+            case "X6 知らせを確かめた職員を看護師に": Change("documents.document_notice_ack", r => (string?)r["versionId"] == x.E1, r => Set(r, "acknowledgedBy", nurse)); break;
             case "X6 取消した職員を看護師に": Change("documents.document_cancellation", r => (string?)r["documentId"] == x.D.Id, r => Set(r, "cancelledBy", nurse)); break;
             case "X6 破棄した職員を看護師に": Change("documents.draft_discard", r => (string?)r["documentId"] == x.Gone.Id, r => Set(r, "discardedBy", nurse)); break;
             case "X7 写した元を別の患者の版に" or "X7 写した元を別の欄に":
@@ -317,34 +365,43 @@ public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
                 Change("documents.draft_field", r => (string?)r["documentId"] == (guidance ? x.A.Id : x.Open.Id) && (int)r["versionNumber"]! == (guidance ? 3 : 1) && no["goal"].Contains((int)r["fieldNo"]!) && r["text"] is not null,
                     r => { Set(r, "copiedFromVersionId", x.A1); Set(r, "copiedFromFieldNo", no[guidance ? "guidance" : "goal"].First()); });
                 break;
-            case "X8 見つからない基本情報の版": Change("documents.document_version", r => (string?)r["id"] == x.C1, r => Set(r, "patientDemographicsVersion", 900)); break;
+            case "X7 写した元が輪になる":
+                // B の第1版は A の第1版からの写し。A の第1版（と、その下書き）の目標を、B の第1版からの写しにする
+                var loop = FieldNo("goal");
+                void Loop(JsonObject r) { Set(r, "copiedFromVersionId", x.B1); Set(r, "copiedFromFieldNo", loop); }
+                Change("documents.draft_field", r => (string?)r["documentId"] == x.A.Id && (int)r["versionNumber"]! == 1 && (int)r["fieldNo"]! == loop, Loop);
+                Change("documents.version_field", r => (string?)r["versionId"] == x.A1 && (int)r["fieldNo"]! == loop, Loop);
+                Issue550PortabilityRuleTests.Rehash(folder, x.A1);
+                break;
+            case "X7 確かめた知らせの相手が見つからない": Change("documents.document_notice_ack", r => (string?)r["versionId"] == x.E1, r => Set(r, "observedId", Unknown)); break;
+            case "X8 見つからない基本情報の版": Version(x.C1, r => Set(r, "patientDemographicsVersion", 900)); break;
+            case "X8 見つからない医療機関の情報の版": Version(x.C1, r => Set(r, "facilityProfileVersionId", Unknown)); break;
             case "X8 破棄の理由に制御文字": Change("documents.draft_discard", r => (string?)r["documentId"] == x.Gone.Id, r => Set(r, "reason", "架空\u0001の理由")); break;
             case "X8 様式の欄の名前に制御文字": Change("documents.template_field", r => (string?)r["fieldKey"] == "goal", r => Set(r, "label", "目\u0001標")); break;
-            case "知らない text_schema": Change("documents.version_source", r => (string?)r["versionId"] == x.C1 && (string?)r["sourceKind"] == "disease", r => Set(r, "textSchema", 900)); break;
+            case "知らない text_schema": SourceOf(x.Letter, theirs.Disease, ("textSchema", 900)); break;
             default: throw new InvalidOperationException(tamper);
         }
 
-        await AssertRefusedAsync(w, folder, tamper, [w.P1, w.P2, x.Open.Id, x.A1, x.C1, .. theirs.Ids, .. ours.Ids, Unknown, "87.3", "8.31", "165.2", "架空の書き換え", "架空の病名", "太郎"]);
+        var refusedBy = await AssertRefusedAsync(w, folder, tamper, [w.P1, w.P2, w.E1, x.Open.Id, x.Letter.Id, x.A1, x.B1, x.C1, x.D1, x.E1, nurse, x.OtherDbp.Id, .. theirs.Ids, .. ours.Ids, Unknown, "87.3", "8.31", "165.2", "架空の書き換え", "架空の病名", "太郎"]);
+        Assert.Equal(rule, refusedBy);
     }
 
     /// <summary>同じ DB に実在する別の医療機関の ID を指す書き出しは、見つからない ID と同じ規則で拒む（あることを知らせない）。</summary>
     [Theory]
     [Trait("Req", "REQ-703")]
     [Trait("Req", "NFR-015-1")]
-    [InlineData("受付")]
-    [InlineData("患者")]
-    [InlineData("予診")]
-    [InlineData("検査結果")]
-    [InlineData("病名")]
-    [InlineData("処方")]
-    [InlineData("写した元")]
-    [InlineData("様式の版")]
-    public async Task DOC27_REQ703_an_id_of_another_clinic_in_the_same_database_is_refused_for_the_same_reason_as_an_unknown_id(string what)
+    [InlineData("受付", "documents.encounter_patient")]
+    [InlineData("患者", "documents.encounter_patient")]
+    [InlineData("予診", "documents.source_not_of_patient")]
+    [InlineData("検査結果", "documents.source_not_of_patient")]
+    [InlineData("病名", "documents.source_not_of_patient")]
+    [InlineData("処方", "documents.source_not_of_patient")]
+    [InlineData("写した元", "documents.copied_from")]
+    [InlineData("様式の版", "documents.template_version")]
+    public async Task DOC27_REQ703_an_id_of_another_clinic_in_the_same_database_is_refused_for_the_same_reason_as_an_unknown_id(string what, string rule)
     {
         var a = await SeedAsync();
         var b = await SeedAsync("kakuu-02", "架空第二クリニック", 50);
-        // 病名・処方は、確定していない紹介状の下書きの行で確かめる
-        var letter = await SaveDocAsync(a.W.Doctor, (await LetterAsync(a.W, a.W.E2, a.W.P2)).List("diseases", a.Theirs.Disease).List("drugs", a.Theirs.Rx));
         // 取り込み先に、別の医療機関（b）が先に入っている形にする
         async Task<(int Exit, string Output)> ImportBesideAsync(string folder)
         {
@@ -375,9 +432,9 @@ public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
                 var row = rows.First(r => what switch
                 {
                     "受付" or "患者" => (string?)r["id"] == a.Open.Id,
-                    "写した元" => (string?)r[key] == value,
+                    "写した元" => (string?)r[key] == value && (string?)r["documentId"] == a.A.Id && (int)r["versionNumber"]! == 3, // 確定した版の写しでない、書きかけの訂正の行
                     "様式の版" => (string?)r["documentId"] == a.Open.Id,
-                    _ => ((string?)r["documentId"] == a.Open.Id || (string?)r["documentId"] == letter.Id) && (string?)r[key] == value,
+                    _ => ((string?)r["documentId"] == a.Open.Id || (string?)r["documentId"] == a.Letter.Id) && (string?)r[key] == value,
                 });
                 row[key] = id;
                 return rows;
@@ -402,7 +459,6 @@ public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
         var (clean, message) = await ImportBesideAsync(await ExportOkAsync(a.W));
         Assert.True(clean == 0, message); // 対照：細工がなければ、別の医療機関の横に入る
         var (theirRules, unknownRules) = (await TamperedAsync(foreign), await TamperedAsync(Unknown));
-        Assert.NotEqual("", unknownRules);
-        Assert.Equal(unknownRules, theirRules);
+        Assert.Equal((rule, rule), (unknownRules, theirRules));
     }
 }

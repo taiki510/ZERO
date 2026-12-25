@@ -98,7 +98,6 @@ public sealed class Issue550RoleAuditTests : Issue550Base
     {
         var w = await WorldAsync();
         var s = await SourcesAsync(w);
-        var draft = await PlanAsync(w, goal: "目印下書きの目標");
         var (cancelled, cancelledVersion) = await FinalPlanAsync(w, goal: "目印取消した文書の目標");
         await ReadAsync(await CancelDocRawAsync(w.Doctor, cancelled, cancelledVersion, "目印取消の理由"));
         var discarded = await PlanAsync(w, goal: "目印破棄した下書きの目標");
@@ -117,6 +116,8 @@ public sealed class Issue550RoleAuditTests : Issue550Base
         var letter = await SaveDocAsync(w.Doctor, (await LetterAsync(w)).Text("purpose", "目印紹介の目的").List("labs", s.Hba1c));
         var letterVersion = await FinalizeDocAsync(w.Doctor, letter);
         await UnlinkOkAsync(w.Q, s.Report, w.P1);
+        // 第1版の書きかけは最後に作る（書きかけがあると、同じ種類の新しい文書は open-draft-exists で作れない。設計 6.2）
+        var draft = await PlanAsync(w, goal: "目印下書きの目標");
 
         string[] marks = ["目印", "72.5", "7.45", .. s.Ids];
         foreach (var (role, browser) in new[] { ("医事職員", w.Clerk), ("看護師", w.Nurse) })
@@ -248,7 +249,9 @@ public sealed class Issue550RoleAuditTests : Issue550Base
         await ChangeAsync(w, s, "予診の訂正");
         await ChangeAsync(w, s, "検査結果の訂正");
         refusals.Add((await FailAsync(await FinalizeRawAsync(w.Doctor, doc), HttpStatusCode.Conflict, "document-source-changed")).Raw);
-        doc = await SaveDocAsync(w.Doctor, doc.Source("weight", null).Source("height", null).Source("bp", null).Source("hba1c", null).Source("fpg", null).Value("weight", "71.95", w.Today));
+        // 差し込みを外す保存と、同じ欄に値を入れる保存は分ける（設計 6.4 の3）
+        doc = await SaveDocAsync(w.Doctor, doc.Source("weight", null).Source("height", null).Source("bp", null).Source("hba1c", null).Source("fpg", null));
+        doc = await SaveDocAsync(w.Doctor, doc.Value("weight", "71.95", w.Today));
         var version = await FinalizeDocAsync(w.Doctor, doc);
         var correction = await CorrectAsync(w.Doctor, doc, version);
         correction.CorrectionReason = "目印ログの訂正の理由";
