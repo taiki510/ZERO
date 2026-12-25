@@ -386,6 +386,28 @@ describe('HZ-528・LI-V24：医師への取消の知らせと、確かめたと�
     expect(d.textContent).not.toContain('下の報告')
   })
 
+  // #1199：前の結び付けだけに関わった医師にも知らせが出る。reviewedByMe・concernsMe・reviewedAt は今の（取り消した）結び付けだけの値なので、どれも当たらない
+  const REVIEWED = '下の報告を確認しています。'
+  const INSTRUCTED = '下の報告に対応を指示しています。'
+  const EARLIER_REMAINING = '下の報告が前にこの患者に結び付いていたときに、確認したか、対応を指示しました。'
+  const EARLIER_THIS = 'あなたは、この結果がこの患者に結び付いていたとき（前の結び付けを含みます）に、確認したか、対応を指示しました。'
+  it.each([
+    ['残っている報告を、今の結び付けで確認した', { basis: 'remaining-report', remaining: [remaining(1), remaining(2, mine)] }, REVIEWED],
+    ['残っている報告に、今の結び付けで対応を指示した', { basis: 'remaining-report', remaining: [remaining(1), remaining(2, { concernsMe: true })] }, INSTRUCTED],
+    ['残っている報告に、前の結び付けでだけ関わった（ほかの医師が確認済み）', { basis: 'remaining-report', remaining: [remaining(1), remaining(2, { reviewState: 'reviewed' })] }, EARLIER_REMAINING],
+    ['取り消した報告を、取り消した結び付けでは確認していない（前の結び付けだけに関わった）', { basis: 'this-report', reviewedAt: null }, EARLIER_THIS],
+  ] as const)('HZ-528・HZ-589：なぜ自分に出ているかの分け（知らせの一覧と窓）：%s', async (_n, over, why) => {
+    const { el, dialog } = await showNotice(notice(over))
+    const region = within(await dialog()).getByRole('region', { name: '確かめる知らせ' })
+    for (const [place, others] of [[el, '下の報告'], [region, '残っている報告']] as const) {
+      const text = squeeze(place.textContent)
+      for (const one of [REVIEWED, INSTRUCTED, EARLIER_REMAINING, EARLIER_THIS]) expect(text.includes(squeeze(one.replace('下の報告', others))), one).toBe(one === why)
+      // 前の結び付けでの確認を、今の確認と読ませない（別の患者の値かもしれない報告を、開かずに済ませない）
+      expect(text.includes('あなたが確認')).toBe(why === REVIEWED)
+      expect(text).not.toContain('確認済みにした結果です')
+    }
+  })
+
   // #1169（PR #1204 のコード M1・画面 U1）。止めは、関わる医師の1人が記録すれば外れ、ほかの関わる医師の知らせは残る。応答からは、もう外れたかが分からない
   it('HZ-546・HZ-572：自分が残していても、ほかの関わる医師が記録すれば担当が対応済みにできることを書き、「残している間は止まる」と言い切らない。自分が関わらない報告は、「今は」自分の記録では変わらないと書く', async () => {
     const { el, dialog } = await showNotice(notice({ basis: 'remaining-report', remaining: [remaining(1, mine), remaining(2)] }))

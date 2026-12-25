@@ -137,7 +137,6 @@ public sealed class Issue1145RemainingResendOrderTests : Issue1145RemainingResen
     [Trait("Hazard", "HZ-528")]
     [Trait("Issue", "1199")]
     [Trait("Hazard", "HZ-589")]
-    [Trait("Status", "Pending")]
     [InlineData(1145)]
     [InlineData(11451)]
     [InlineData(114511)]

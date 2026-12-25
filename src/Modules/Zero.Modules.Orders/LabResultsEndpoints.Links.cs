@@ -643,7 +643,7 @@ internal static partial class LabResultsEndpoints
         // (1) 取り消した（取り消すとした）後に同じ患者に残る報告。取り消した後、この報告が同じ患者に結び付け直されていれば、生きている結び付けの側にだけ出す。
         // (2) 生きている結び付けの側の、前の取消：別の報告のものと、同じ報告を同じ患者に結び付け直したもの。
         // どちらも職員の書いた理由・受付番号を含むので、照合を受け持つ職員（取り込みの閲覧）にだけ返す。ほかの職員（管理栄養士）には、真偽の印だけ。
-        LabResultMatching.LinkFacts FactsOf(LabResultLinkRow l) => new(l.Id, l.ReportId, l.PatientId, l.LabOrderId, report.CollectedOn, report.OrderRefText);
+        LabResultMatching.LinkFacts FactsOf(LabResultLinkRow l) => new(l.Id, l.ReportId, l.LinkNo, l.PatientId, l.LabOrderId, report.CollectedOn, report.OrderRefText);
         var remainingOf = new Dictionary<Guid, List<RemainingReport>>();
         var previousOf = new List<(PatientUndoneLinkRow Undone, LabResultMatching.SameSpecimenGrounds Same, bool SameReport)>();
         if (canSeeMatching)

@@ -34,7 +34,6 @@ public sealed class Issue1199RepeatedUnlinkNoticeExportTests : Issue949FollowUpE
 
     /// <summary>前の結び付けだけに関わった医師の、2回目の取消の既読がある書き出しは、その後に結び付けがどう変わっても戻せる。</summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#1199-3")]
     [InlineData("reviewed", "as-is")]
     [InlineData("instructed", "as-is")]
@@ -66,7 +65,6 @@ public sealed class Issue1199RepeatedUnlinkNoticeExportTests : Issue949FollowUpE
     /// 書き換える先は、どの結び付けにも関わらない医師と、患者2 への結び付け2だけを確認した医師。
     /// </summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "#1199-2")]
     [Trait("Req", "#1199-3")]
     [Trait("Hazard", "HZ-010")]

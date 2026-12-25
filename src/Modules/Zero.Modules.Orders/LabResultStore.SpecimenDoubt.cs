@@ -82,8 +82,8 @@ internal sealed partial class LabResultStore
     {
         var pairs = new List<LabFollowUpDoubtPair>();
         await using var batch = await BatchAsync($"""
-            SELECT x.id, x.report_id, x.patient_id, x.lab_order_id, xr.collected_on, xr.order_ref_text,
-                a.id, a.report_id, a.patient_id, a.lab_order_id, ar.collected_on, ar.order_ref_text,
+            SELECT x.id, x.report_id, x.link_no, x.patient_id, x.lab_order_id, xr.collected_on, xr.order_ref_text,
+                a.id, a.report_id, a.link_no, a.patient_id, a.lab_order_id, ar.collected_on, ar.order_ref_text,
                 EXISTS (SELECT 1 FROM orders.lab_result_unlink_ack k
                         WHERE k.tenant_id = a.tenant_id AND k.link_id = a.id
                           AND (EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.tenant_id = x.tenant_id AND w.link_id = x.id AND w.reviewed_by = k.staff_id)
@@ -99,11 +99,9 @@ internal sealed partial class LabResultStore
               AND (@all OR x.id = ANY(@links))
             """, ct, new NpgsqlParameter("all", links is null), Array("links", NpgsqlDbType.Uuid, links?.ToArray() ?? []));
         await using var reader = await batch.ExecuteReaderAsync(ct);
-        LabResultMatching.LinkFacts Facts(int o) => new(reader.GetGuid(o), reader.GetGuid(o + 1), reader.GetGuid(o + 2), Nullable<Guid>(reader, o + 3),
-            reader.GetFieldValue<DateOnly>(o + 4), NullableString(reader, o + 5));
         while (await reader.ReadAsync(ct))
         {
-            pairs.Add(new LabFollowUpDoubtPair(Facts(0), Facts(6), reader.GetBoolean(12), reader.GetBoolean(13)));
+            pairs.Add(new LabFollowUpDoubtPair(MapLinkFacts(reader, 0), MapLinkFacts(reader, 7), reader.GetBoolean(14), reader.GetBoolean(15)));
         }
 
         return new LabFollowUpDoubts(pairs, links);

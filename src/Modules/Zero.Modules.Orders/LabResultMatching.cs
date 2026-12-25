@@ -62,9 +62,9 @@ internal static class LabResultMatching
 
     /// <summary>
     /// 結び付けと、その報告（6.2.1 の条件の材料。どれも後から変わらない値）。取り消した結び付け、取り消すとしたら何が残るかを見る生きている結び付け、
-    /// 残っている側の結び付け（6.4.1）のどれも、この形で渡す。
+    /// 残っている側の結び付け（6.4.1）のどれも、この形で渡す。LinkNo は報告の中の結び付けの番号（1から。後の結び付けほど大きい）。
     /// </summary>
-    public sealed record LinkFacts(Guid LinkId, Guid ReportId, Guid PatientId, Guid? LinkedOrderId, DateOnly CollectedOn, string? OrderRefText);
+    public sealed record LinkFacts(Guid LinkId, Guid ReportId, short LinkNo, Guid PatientId, Guid? LinkedOrderId, DateOnly CollectedOn, string? OrderRefText);
 
     /// <summary>同じ検体と見なした根拠（採取日が同じ・指示が同じ。少なくとも一方は真）。</summary>
     public readonly record struct SameSpecimenGrounds(bool CollectedOn, bool Order);
@@ -101,15 +101,28 @@ internal static class LabResultMatching
     }
 
     /// <summary>
+    /// 確認したか対応を指示した結び付け <paramref name="involved"/> の中に、<paramref name="link"/> そのものか、同じ報告の、同じ患者への前の結び付けがあるか（6.4.1。#1199）。
+    /// 結び付け直した後、誰も確認しないうちに取り消すと、その結び付けに関わった医師は1人もいない。前の結び付けで値を見た医師に知らせるため、前の結び付けも数える。
+    /// 別の患者への結び付けと、後の結び付け（番号が大きい）は数えない。
+    /// </summary>
+    public static bool InvolvedUpTo(LinkFacts link, IEnumerable<LinkFacts> involved)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        ArgumentNullException.ThrowIfNull(involved);
+        return involved.Any(i => i.ReportId == link.ReportId && i.PatientId == link.PatientId && i.LinkNo <= link.LinkNo);
+    }
+
+    /// <summary>
     /// 取消の知らせに関わる職員か（6.4.1 の「知らせの相手を広げる決まり」）：確認したか対応を指示した結び付け <paramref name="involved"/> の中に、取り消した結び付けそのものか、
-    /// 同じ患者への別の報告の、同じ検体と見なせる結び付けがある。既読の口（7.6）と、書き出しの取り込みの照らしが、どちらも取り消し済みの結び付けを含めて渡す
-    /// （口を通った既読が、必ず取り込めるように）。知らせを出す相手は、これより狭く、別の報告は生きている結び付けだけで決める。
+    /// 同じ報告の同じ患者への前の結び付け（<see cref="InvolvedUpTo"/>）か、同じ患者への別の報告の、同じ検体と見なせる結び付けがある。既読の口（7.6）と、書き出しの取り込みの照らしが、
+    /// どちらも取り消し済みの結び付けを含めて渡す（口を通った既読が、必ず取り込めるように）。知らせを出す相手は、これより狭く、別の報告は今その患者に残っているものだけで決める。
     /// </summary>
     public static bool ConcernsUnlink(LinkFacts undone, IEnumerable<LinkFacts> involved)
     {
         ArgumentNullException.ThrowIfNull(undone);
         ArgumentNullException.ThrowIfNull(involved);
-        return involved.Any(i => i.LinkId == undone.LinkId || SameSpecimen(i, undone) is not null);
+        var own = involved as IReadOnlyCollection<LinkFacts> ?? involved.ToList();
+        return InvolvedUpTo(undone, own) || own.Any(i => SameSpecimen(i, undone) is not null);
     }
 
     /// <summary>

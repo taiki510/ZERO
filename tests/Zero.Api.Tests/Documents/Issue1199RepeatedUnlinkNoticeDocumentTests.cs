@@ -14,7 +14,6 @@ public sealed class Issue1199RepeatedUnlinkNoticeDocumentTests : Issue550Base
         Items(await PendingOkAsync(doctor), "unlinkNotices").Where(n => (string)n["reportId"]! == reportId).ToDictionary(n => (int)n["linkNo"]!);
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-331")]
     [Trait("Hazard", "HZ-589")]
     [Trait("Hazard", "HZ-528")]

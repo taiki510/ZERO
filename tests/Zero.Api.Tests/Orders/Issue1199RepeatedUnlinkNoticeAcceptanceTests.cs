@@ -15,7 +15,7 @@ namespace Zero.Api.Tests.Orders;
 /// R2 「前の」は、取り消した結び付けより番号が小さいもの。後の結び付けを確認した医師に、それより前の取消の知らせは出さない（今と同じ）。
 /// R3 「同じ検体かもしれない別の報告の側」（受入条件3）は、残っている報告 X の、同じ患者への前の結び付けで確認・指示した医師にも、A の取消の知らせを出すこと。
 /// R4 相手を広げても、対応の止めを外せる医師（concernsMe）は広げない（LF-28 のまま）。
-/// 決めていない点（照らさない）：前の結び付けだけに関わった医師の知らせの reviewedAt・followUps[] の中身と、remaining[] の reviewedByMe。
+/// 決めていない点（照らさない）：前の結び付けだけに関わった医師の知らせの followUps[] の中身。reviewedByMe・concernsMe・reviewedAt は、今の（取り消した）結び付けだけの値（【PMの判断】と実装の PR）。
 /// </summary>
 [Trait("Issue", "1199")]
 [Trait("Hazard", "HZ-528")]
@@ -57,7 +57,6 @@ public sealed class Issue1199RepeatedUnlinkNoticeAcceptanceTests : Issue1169Spec
 
     /// <summary>チケットの順。1回目の知らせを、結び付け直す前に読んでも、結び付け直した後（「今は結び付け直されている」の印つき）に読んでも、2回目の取消が届く。</summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-589")]
     [InlineData("reviewed", true)]
@@ -87,12 +86,12 @@ public sealed class Issue1199RepeatedUnlinkNoticeAcceptanceTests : Issue1169Spec
         Assert.Equal((SecondReason, x.D, ByThisReport, false), ((string)notice.Value["unlinkReason"]!, (string)notice.Value["collectedOn"]!, (string)notice.Value["basis"]!,
             FlagOf(notice.Value, "nowLinkedToThisPatient")));
         Assert.Empty(ArrayOf(notice.Value, "remaining"));
+        Assert.Null(notice.Value["reviewedAt"]); // 取り消した結び付け2では確認していない（画面が「確認済みにした結果です」と書かない）
         foreach (var uninvolved in new[] { x.F.DoctorA, x.F.DoctorD }) Assert.Empty(await NoticesAsync(uninvolved)); // どの結び付けにも関わらない医師
     }
 
     /// <summary>1回目の知らせを読んでいなければ、2つの取消が別々に出て、片方を既読にしてももう片方は残る。</summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-589")]
     [InlineData(1)]
@@ -117,7 +116,6 @@ public sealed class Issue1199RepeatedUnlinkNoticeAcceptanceTests : Issue1169Spec
 
     /// <summary>直前の結び付けだけでなく、もっと前の結び付けに関わった医師にも、3回目の取消が届く。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-589")]
     public async Task The_third_undo_reaches_the_reviewers_of_every_earlier_link_to_the_same_patient()
@@ -161,7 +159,6 @@ public sealed class Issue1199RepeatedUnlinkNoticeAcceptanceTests : Issue1169Spec
 
     /// <summary>間に別の患者への結び付けがあっても、患者ごとに分ける：P1 の取消は P1 で確認した医師だけ、P1' の取消は P1' で確認した医師だけ。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-589")]
     [Trait("Hazard", "HZ-010")]
@@ -235,7 +232,6 @@ public sealed class Issue1199RepeatedUnlinkNoticeAcceptanceTests : Issue1169Spec
 
     /// <summary>別の医療機関に、同じ受付番号の報告を同じ順で確認した医師がいても、互いの2回目の取消は出ず、既読は 404 で何も書かない。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-011")]
     [Trait("Hazard", "HZ-589")]
@@ -267,7 +263,6 @@ public sealed class Issue1199RepeatedUnlinkNoticeAcceptanceTests : Issue1169Spec
 
     /// <summary>知らせが出た医師は既読にでき、消える。権限がない・別の患者・使い回し・二重に送った場合は、今の決まりのまま。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-589")]
     public async Task The_doctor_of_the_first_link_can_ack_the_second_undo_once_and_no_one_else_and_no_other_patient_can()
@@ -309,7 +304,6 @@ public sealed class Issue1199RepeatedUnlinkNoticeAcceptanceTests : Issue1169Spec
 
     /// <summary>2回目の知らせを読んでから記録するまでの間に、また結び付け直されても、知らせは消えず、既読にできる。</summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-589")]
     [InlineData(true)]
@@ -329,7 +323,6 @@ public sealed class Issue1199RepeatedUnlinkNoticeAcceptanceTests : Issue1169Spec
 
     /// <summary>残っている X を、X の前の結び付けでだけ確認・指示した医師にも、A の取消が届く。</summary>
     [Theory]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-604-7")]
     [InlineData("reviewed")]
     [InlineData("instructed")]
@@ -345,7 +338,9 @@ public sealed class Issue1199RepeatedUnlinkNoticeAcceptanceTests : Issue1169Spec
         await UndoAsync(x, a, x.P1);
 
         await AssertNoticeAsync(x, x.F.DoctorC, a, ByRemaining, nowLinked: false, resent);
-        Assert.False(FlagOf(Assert.Single(ArrayOf(await NoticeAsync(x.F.DoctorC, a), "remaining")), "concernsMe")); // 今の結び付けには関わっていない（R4）
+        var stays = Assert.Single(ArrayOf(await NoticeAsync(x.F.DoctorC, a), "remaining"));
+        Assert.False(FlagOf(stays, "concernsMe")); // 今の結び付けには関わっていない（R4）
+        Assert.False(FlagOf(stays, "reviewedByMe")); // 前の結び付けでの確認を、今の確認と読ませない（【PMの判断】）
         Assert.Empty(await NoticesAsync(x.F.DoctorD));
         await AckAsync(x, x.F.DoctorC, a);
         await AssertNoNoticeAsync(x.F.DoctorC, a);
@@ -377,7 +372,6 @@ public sealed class Issue1199RepeatedUnlinkNoticeAcceptanceTests : Issue1169Spec
     /// 今の結び付けに関わる医師の既読で外れる。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-605-3")]
     [Trait("Hazard", "HZ-572")]
     public async Task The_ack_of_the_doctor_of_an_earlier_link_does_not_release_the_completion_of_the_follow_up_on_the_remaining_resend()
@@ -390,7 +384,9 @@ public sealed class Issue1199RepeatedUnlinkNoticeAcceptanceTests : Issue1169Spec
         var id = await ReviewAndInstructAsync(x, x.F.DoctorC, resent);
         await UndoAsync(x, a, x.P1);
 
-        Assert.False(FlagOf(Assert.Single(ArrayOf(await NoticeAsync(x.F.DoctorB, a), "remaining")), "concernsMe"));
+        var stays = Assert.Single(ArrayOf(await NoticeAsync(x.F.DoctorB, a), "remaining"));
+        Assert.False(FlagOf(stays, "concernsMe"));
+        Assert.False(FlagOf(stays, "reviewedByMe")); // 医師B が確認したのは、前の結び付け（【PMの判断】）
         await AckAsync(x, x.F.DoctorB, a);
         await AssertDoubtEverywhereAsync(x, resent, id, false);
         await AssertStoppedByDoubtAsync(x, a, () => CompleteAsync(x.F.Nurse, id, x.P1));
