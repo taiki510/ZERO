@@ -10,7 +10,7 @@
   docs/specs/care-metrics.md 14.3 の画面 K9（継続管理の集計）の見本。
   場面：2026/12/01（火）09:00、医師が打合せの前に左の列から開いた直後。期間は既定の前の月（2026/11）。
   最も行が増える組：受診中断は条件の値が途中で変わり、1つの条件の設定が読めなかった間がある（臨床安全の再確認の R1）。
-  検査の結果なしは月の途中から使い始めた。最後の抽出は連携元を読めなかったので、右の2つの数は前の抽出のもの。
+  検査の結果なしは月の途中から使い始めた。11/30 は 17:05 に条件を使って終えた後、17:40 の抽出で連携元を読めなかった。いまの最後の抽出（12/01 08:55）も連携元を読めなかったので、右の2つの数は前の抽出のもの。
   数・氏名・日数はすべて架空。日数の長短・件数の多少に色や印を付けない。
 -->
 <div class="app">
@@ -62,8 +62,8 @@
               <thead>
                 <tr>
                   <th class="w-label" scope="col"><b>選んだ期間の数</b></th>
-                  <th scope="col"><span class="kindname">受診中断</span><span class="sub">30日のうち18日探した（31回）</span></th>
-                  <th scope="col"><span class="kindname">検査の結果なし</span><span class="mark caution">一部の日だけ探した</span><span class="cm-asof">30日のうち9日（14回）。ほかの17回は条件を使っていない</span></th>
+                  <th class="w-visit" scope="col"><span class="kindname">受診中断</span><span class="sub">30日のうち18日探した（31回、最後 2026/11/30）</span></th>
+                  <th scope="col"><span class="kindname">検査の結果なし</span><span class="mark caution">一部の日だけ探した</span><span class="cm-asof">30日のうち9日（14回、最後 2026/11/30）<br>ほかの17回は条件を使っていない</span></th>
                 </tr>
               </thead>
               <tbody>
@@ -84,7 +84,8 @@
                     <span class="mark caution">設定が読めない間があった</span>
                     <ul class="cm-break">
                       <li><span>予定の超過だけ</span><button class="link">5件</button></li>
-                      <li><span>予定の超過と最終受診からの期間</span><button class="link">4件</button></li>
+                      <li><span>最終受診からの期間だけ</span><button class="link">1件</button></li>
+                      <li><span>予定の超過と最終受診からの期間</span><button class="link">3件</button></li>
                     </ul></td>
                   <td>0件<span class="cm-asof">探した9日の中で0件</span></td>
                 </tr>
@@ -144,6 +145,7 @@
               </ul>
               <h3>抽出</h3>
               <p>条件を使って終えた抽出：31回・18日。条件を1つも使っていない抽出：0回。連携元を読めなかった抽出：1回。</p>
+              <p>この期間の最後の抽出：2026/11/30 17:40。条件を使って終えた最後の抽出：2026/11/30 17:05。</p>
               <h3>条件の値の移り変わり（設定を変えた日ではなく、その値で最初に抽出した日）</h3>
               <table class="cm">
                 <thead><tr><th scope="col">いつの抽出から</th><th scope="col">予定の超過</th><th scope="col">最終受診からの期間</th><th scope="col">次回の目安</th><th scope="col">検査の結果なし</th><th scope="col">共通の値</th></tr></thead>

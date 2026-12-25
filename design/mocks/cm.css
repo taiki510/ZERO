@@ -20,7 +20,9 @@
 
 table.cm { border-collapse: collapse; width: 100%; line-height: var(--zero-line-height-dense); table-layout: fixed; }
 table.cm th, table.cm td { text-align: left; vertical-align: top; font-weight: var(--zero-font-weight-regular); padding: var(--zero-space-half) var(--zero-space-2); border-bottom: var(--zero-border-width) solid var(--zero-color-border); overflow-wrap: anywhere; }
-table.cm .w-label { width: 22%; }
+/* 受診中断の列を広くする：条件が3つあり、変化と読めない間の1行が 1366 の幅で折れると、V-52 の行が 1366×660 で隠れる */
+table.cm .w-label { width: 16.5%; }
+table.cm .w-visit { width: 46%; }
 table.cm .w-now { width: 40%; }
 /* 種類の見出しは区画の上に留める。「この期間は探していない」を、下の数を読む間も見えるようにする */
 table.cm thead th { position: sticky; top: 0; z-index: 2; background: var(--zero-color-header-bg); border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong); }
