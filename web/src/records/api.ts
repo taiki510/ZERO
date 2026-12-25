@@ -211,8 +211,9 @@ export type EncounterRecords = {
   readonly otherAddendumDrafts: readonly OtherAddendumDraft[]
 }
 
-export function fetchRecords(encounterId: string): Promise<ApiResult<EncounterRecords>> {
-  return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}/records`, (v) => {
+/** 受付の記録（過去の受付では、患者を開いたときに選んだ理由を付ける）。 */
+export function fetchRecords(encounterId: string, accessReason: string | null = null): Promise<ApiResult<EncounterRecords>> {
+  return call('GET', `/api/encounters/${encodeURIComponent(encounterId)}/records${reasonQuery(accessReason)}`, (v) => {
     const r = rec(v)
     const drafts = list(r.myDrafts).map((x) => {
       const d = rec(x)

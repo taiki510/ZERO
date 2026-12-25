@@ -83,3 +83,5 @@ export function slipPrintRoot(): HTMLElement {
 export const NOTE_HINT = '患者の氏名・電話番号は書かないでください。'
 export const CONTEXT_MISMATCH = 'この画面の患者と処方が合いません。何も記録していません。処方箋の画面を開き直してください。'
 export const DENIED = 'この操作の権限がありません。必要なら管理者に頼んでください。'
+/** 一覧の画面を使えないとき。 */
+export const DENIED_SCREEN = 'この画面を使う権限がありません。必要なら管理者に頼んでください。'

@@ -87,13 +87,13 @@ function sameDayPrior(prior: PriorGuide, baseDate: string): Extract<PriorGuide, 
   return prior.kind === 'set' && prior.baseDate === baseDate ? prior : null
 }
 
-/** 前の目安の行の文。 */
-export function priorText(prior: PriorGuide, baseDate: string, acceptedAt: string): string {
+/** 前の目安の行の文。isToday は、この受付が今日のものか（前の日の受付では、同じ日の別の受付を「本日」と書かない）。 */
+export function priorText(prior: PriorGuide, baseDate: string, acceptedAt: string, isToday: boolean): string {
   if (prior.kind === 'none') return '前の目安：なし'
   if (prior.kind === 'withdrawn') return `前の目安：なし（${shortDay(prior.baseDate, baseDate)} の受診で、次回の目安を出さないことにしました）`
   const who = `${prior.departmentName} ${staffName(prior.recordedBy)}`
   const when = sameDayPrior(prior, baseDate) !== null
-    ? `本日 ${new Date(prior.acceptedAt).getTime() > new Date(acceptedAt).getTime() ? '後' : '先'}の受付（${formatTime(prior.acceptedAt)} ${who}）`
+    ? `${isToday ? '本日 ' : '同じ日の'}${new Date(prior.acceptedAt).getTime() > new Date(acceptedAt).getTime() ? '後' : '先'}の受付（${formatTime(prior.acceptedAt)} ${who}）`
     : `前回（${shortDay(prior.baseDate, baseDate)} ${who}）`
   return `前の目安：${when}${guideText(prior)}`
 }

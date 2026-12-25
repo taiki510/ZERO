@@ -297,7 +297,7 @@ describe('REQ-511 #996 VD-5-14：診察画面の［処方箋を印刷する］�
     const open = vi.fn()
     render(
       <PrescriptionPanel
-        encounterId="e-1" patient={detail as never} encounterStatus="examination_finished" allergyText="" onRereadAllergy={() => undefined}
+        encounterId="e-1" patient={detail as never} encounter={{ encounterId: 'e-1', patientId: 'p-1', status: 'examination_finished', serviceDate: '2026-12-15', acceptedAt: '2026-12-15T00:02:00Z', department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: { staffId: 's-1', displayName: '架空 一郎' } } as never} allergyText="" onRereadAllergy={() => undefined}
         onSummary={() => undefined} onDirtyChange={() => undefined} registerFlush={() => undefined} onOpenSlips={open}
       />,
     )

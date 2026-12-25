@@ -113,11 +113,23 @@ function guideDay(): Json[] {
   return rows
 }
 
+/**
+ * 処方の訂正・取消の印（#1071 PC-V9。prescriptions-ui.md 14.11）のある日：患者を見分ける列が最も押し出されやすい日（longNameDay）の、
+ * 氏名・カナの長い行と印のいちばん多い行に「処方の訂正中」を、氏名・カナの長いもう1行に「処方はすべて取消」を足した日。
+ */
+function correctionDay(): Json[] {
+  const rows = longNameDay()
+  for (const i of [3, 10, 12]) Object.assign(rows[i] as Json, { status: 'examination_finished', prescriptionCorrectionInProgress: true })
+  Object.assign(rows[11] as Json, { status: 'examination_finished', prescriptionsAllCancelled: true })
+  return rows
+}
+
 /** 試験に流す日。名前は試験の名前に入れ、どのデータで確かめたかを読めるようにする。 */
 const days = [
   { name: '印の多い日（氏名・カナの短い患者だけ）', items: markedDay },
   { name: '氏名10字・カナ12〜13字の同じ読みの2人と同一人物の疑いの印のある日', items: longNameDay },
   { name: '診察の後の行に次回の目安の印があり、氏名・カナの長い患者もいる日（#539）', items: guideDay },
+  { name: '氏名・カナの長い行と印のいちばん多い行に、処方の訂正中・処方はすべて取消の印がある日（#1071 PC-V9）', items: correctionDay },
 ] as const
 
 async function serveList(page: Page, items: Json[]): Promise<void> {
@@ -334,6 +346,12 @@ for (const [day, size] of days.flatMap((d) => s1Sizes.map((s) => [d, s] as const
     await page.setViewportSize(size)
     await serveList(page, day.items())
     await openReception(page)
+    if (day.items === correctionDay) {
+      // 印が状態の列に出ていること（出ていない画面を測って通ったことにしない）。見え方は expectRowsSeen が印ごとに確かめる
+      const marks = (text: string) => table(page).locator('tbody [data-mark]').filter({ hasText: text })
+      await expect(marks('処方の訂正中')).toHaveCount(3)
+      await expect(marks('処方はすべて取消')).toHaveCount(1)
+    }
 
     const start = await listArea(page)
     expect(start.scrollLeft, '一覧の区画が、開いたときに横に送られている').toBe(0)

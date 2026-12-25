@@ -6,6 +6,7 @@ import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, use
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
+import { clinicToday } from '../patients/insurance/text'
 import { fetchEncounter, type EncounterStatus } from '../reception/api'
 import { formatServiceDate } from '../reception/format'
 import { Button, formatDate, formatTime, Notice, StateLabel, TextField, ZeroLook } from '../ui'
@@ -44,6 +45,8 @@ type Props = {
   patient: PatientDetail
   encounterStatus: EncounterStatus
   acceptedAt: string
+  /** 受付の日。今日でなければ「本日」と書かない（前の日の受付を、処方の訂正の下書きの一覧から開けるため）。 */
+  serviceDate: string
   encounterLine: string
   /** 画面X が受付を読んだときの次の予約（保存の後は面が読み直す）。応答になければ undefined。 */
   nextAppointment: NextAppointment | null | undefined
@@ -57,7 +60,7 @@ type Phase = { readonly kind: 'idle' } | { readonly kind: 'sending' } | { readon
 
 const idle: Phase = { kind: 'idle' }
 
-export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acceptedAt, encounterLine, nextAppointment, onSummary, onDirtyChange, reloadToken }: Props) {
+export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acceptedAt, serviceDate, encounterLine, nextAppointment, onSummary, onDirtyChange, reloadToken }: Props) {
   const env = useContext(PatientsEnvContext)
   const radioName = useId()
   const headingId = useId()
@@ -407,9 +410,10 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
     }
   }
 
+  const isToday = serviceDate === clinicToday()
   const heading = (
     <h2 id={headingId} ref={headingRef} tabIndex={-1} className={styles.title}>
-      次回の目安（本日 {formatTime(acceptedAt)} の受付）
+      {isToday ? `次回の目安（本日 ${formatTime(acceptedAt)} の受付）` : `次回の目安（${formatDate(serviceDate)} ${formatTime(acceptedAt)} の受付。本日ではありません）`}
     </h2>
   )
 
@@ -475,7 +479,7 @@ export function NextVisitGuidePanel({ encounterId, patient, encounterStatus, acc
         {cancelled && <p className={styles.line}>この受付は取り消したため、この目安は「次回の目安・予約なし」の一覧の判定に使いません。</p>}
         {!cancelled && (
           <div className={styles.prior}>
-            <p className={styles.line}>{priorText(prior, baseDate, acceptedAt)}</p>
+            <p className={styles.line}>{priorText(prior, baseDate, acceptedAt, isToday)}</p>
             {effect !== null && <p className={`${styles.line} ${styles.note}`}>{effect}</p>}
           </div>
         )}

@@ -77,6 +77,11 @@
   margin: var(--zero-space-2) 0;
 }
 
+/* 使う場所の欄の下の案内は、欄の幅で折り返す（長い案内が欄を広げて、名前などの行が2段に折れないように。#1146） */
+.place {
+  width: 12em;
+}
+
 .check {
   display: inline-flex;
   gap: var(--zero-space-1);
