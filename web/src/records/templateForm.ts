@@ -1,4 +1,4 @@
-// 自分のテンプレートの入力（画面 TP。#547。record-templates.md 14.6節）の形と、送る前の確かめ（サーバーの 5.3節と同じ決まり。最後の判断はサーバー）。
+// テンプレートの入力（画面 TP。#547・#992。record-templates.md 14.6節）の形と、送る前の確かめ（サーバーの 5.3節と同じ決まり。最後の判断はサーバー）。
 import { targetSections, type TemplateContent, type TemplateDetail, type TemplateItem, type TemplateKind, type TemplateSection, type TemplateTarget } from './templateApi'
 
 /** 編集中の項目。key は画面の中だけの印（並べ替えても欄の中身が入れ替わらないようにする）。 */
@@ -58,7 +58,11 @@ const choiceLines = (text: string) =>
     .map((l) => l.trim())
     .filter((l) => l !== '')
 
-export type FormErrors = { readonly target?: string; readonly name?: string; readonly order?: string; readonly items?: string; readonly byKey: Readonly<Record<number, string>> }
+/** 項目の中で誤りを出す欄。誤りは直す欄のすぐ下に出し、その欄を変えたらその欄の分だけ消す（UI-6-4）。 */
+export type ItemField = 'label' | 'choices' | 'unit' | 'body'
+export type ItemErrors = Readonly<Partial<Record<ItemField, string>>>
+
+export type FormErrors = { readonly target?: string; readonly name?: string; readonly order?: string; readonly items?: string; readonly byKey: Readonly<Record<number, ItemErrors>> }
 
 export function hasErrors(e: FormErrors): boolean {
   return e.target !== undefined || e.name !== undefined || e.order !== undefined || e.items !== undefined || Object.keys(e.byKey).length > 0
@@ -66,26 +70,41 @@ export function hasErrors(e: FormErrors): boolean {
 
 export const noErrors: FormErrors = { byKey: {} }
 
-function itemError(item: EditItem): string | null {
-  if (item.kind === 'text') {
-    if (item.body.trim() === '') return '文を入れてください。'
-    return item.body.length > 2000 ? '文は2000文字までです。' : null
-  }
-  const label = item.label.trim()
+function labelError(label: string): string | null {
   if (label === '') return '見出しを入れてください。'
-  if (label.length > 40) return '見出しは40文字までです。'
-  if (item.kind === 'number') return item.unit === '' ? '単位を選んでください。' : null
-  const lines = choiceLines(item.choices)
+  return label.length > 40 ? '見出しは40文字までです。' : null
+}
+
+function choicesError(text: string): string | null {
+  const lines = choiceLines(text)
   if (lines.length < 2 || lines.length > 20) return '選択肢は、1行に1つずつ、2個から20個まで入れてください。'
   if (lines.some((l) => l.length > 30)) return '選択肢は1つ30文字までです。'
   return new Set(lines).size === lines.length ? null : '同じ選択肢があります。'
 }
 
+function itemErrors(item: EditItem): ItemErrors {
+  const errors: Partial<Record<ItemField, string>> = {}
+  if (item.kind === 'text') {
+    if (item.body.trim() === '') errors.body = '文を入れてください。'
+    else if (item.body.length > 2000) errors.body = '文は2000文字までです。'
+    return errors
+  }
+  const label = labelError(item.label.trim())
+  if (label !== null) errors.label = label
+  if (item.kind === 'number') {
+    if (item.unit === '') errors.unit = '単位を選んでください。'
+    return errors
+  }
+  const choices = choicesError(item.choices)
+  if (choices !== null) errors.choices = choices
+  return errors
+}
+
 export function validate(form: EditForm): FormErrors {
-  const byKey: Record<number, string> = {}
+  const byKey: Record<number, ItemErrors> = {}
   for (const item of form.items) {
-    const error = itemError(item)
-    if (error !== null) byKey[item.key] = error
+    const errors = itemErrors(item)
+    if (Object.keys(errors).length > 0) byKey[item.key] = errors
   }
   const name = form.name.trim()
   const total = form.items.reduce((n, i) => n + (i.kind === 'text' ? i.body.length : 0), 0)
