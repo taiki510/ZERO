@@ -310,12 +310,17 @@ async function saveUntilDone() {
   for (let i = 0; i < 3 && saveButton()?.disabled === false; i++) await pressSave()
 }
 
-async function sendDiscard() {
+const discardDialog = () => screen.queryByRole('dialog', { name: '下書きを破棄する' })
+/** 理由を入れて［破棄する］を押すまで（窓が閉じるのは待たない）。 */
+async function pressDiscard() {
   fireEvent.click(screen.getByRole('button', { name: '下書きを破棄する' }))
   const dialog = await screen.findByRole('dialog', { name: '下書きを破棄する' })
   fireEvent.change(within(dialog).getByLabelText(/破棄の理由/), { target: { value: '架空の理由：書き直す' } })
   fireEvent.click(within(dialog).getByRole('button', { name: '破棄する' }))
-  await waitFor(() => expect(screen.queryByRole('dialog', { name: '下書きを破棄する' })).toBeNull())
+}
+async function sendDiscard() {
+  await pressDiscard()
+  await waitFor(() => expect(discardDialog()).toBeNull())
 }
 async function discard() {
   await sendDiscard()
@@ -527,6 +532,38 @@ describe('#1173 受入条件3：破棄の応答が分からないとき（HZ-110
     await saveUntilDone()
     expectKeptInNewDraft(server, '読み直しの間に書いた文')
   })
+
+  // 上と同じ場面で、破棄の応答が分からないとき。読み直して空の欄にする作りでも、待つ間に書いた文は消さない。
+  // 読み直さずに前の文を出したままにする作りなら、保存が断られた後の読み直しが止まる（どちらの作りでもよい）。
+  for (const how of ['書くだけ', '書いてすぐ［下書きを保存する］を押す'] as const) {
+    it.each(['lost', 'unknown'] as const)(`破棄は終わっていて応答が %s、その後の読み直しを待つ間（${how}）：欄に書けるなら書いた文が残り、新しい下書きに入る`, async (fault) => {
+      const server = await openWithSavedDraft()
+      server.faults.discard.push(fault)
+      let release = () => {}
+      server.listGate = new Promise((resolve) => {
+        release = resolve
+      })
+      await pressDiscard()
+      await settle()
+      expect(server.drafts[0].state).toBe('discarded')
+      // 読み直しが終わるまで破棄の窓を出しておく作りなら、その間は欄に書けない
+      const wroteWhileWaiting = discardDialog() === null && writable()
+      if (wroteWhileWaiting) {
+        write('応答が分からない間に書いた文')
+        if (how !== '書くだけ' && saveButton()?.disabled === false) await pressSave()
+      }
+      server.listGate = null
+      release()
+      await settle()
+      await waitFor(() => expect(discardDialog()).toBeNull())
+      // 待つ間は欄を閉じる作りなら、読み直した後に書く
+      if (!wroteWhileWaiting) write('応答が分からない間に書いた文')
+      expect(field().value, '読み直しが終わっても、書いた文が欄に残ること').toBe('応答が分からない間に書いた文')
+      await saveUntilDone()
+      expectKeptInNewDraft(server, '応答が分からない間に書いた文')
+      expect(new Set(server.creates().map((c) => c.body?.requestId)).size).toBe(2)
+    })
+  }
 
   it('破棄の後の読み直しに失敗したとき：欄に書けるなら書いた文が残り、書けなければ開き直して書ける', async () => {
     const server = await openWithSavedDraft()
