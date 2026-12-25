@@ -4,12 +4,15 @@
 //     申告の行が2段に収まる（17.9）。V-03 のうち「処方の一覧の最初の2行」は、この変更の前から満たしておらず（#821 の受入条件）、ここでは確かめない
 //   - 診察を始めた後の問診の変更が、開き直さずに60秒の読み直しで出て、その間に履歴の口（閲覧の記録が残る人の口）へ要求を送らない
 //   - ［問診票を見る］の窓を開いても、背後の診察画面の高さが変わらない（窓を面の外に置くと、面が残りの高さを失ってつぶれた）
+// V-QI-11 で満たしていない状態（#546 の試験の PR で見つけた。製品の直しは別）：アレルギーと服用中の薬の両方が確認の後に変わると、まとまりが約40px 高くなり、
+// 1366×660 で予診の血圧の値が参照の面の外に出る。
 // 申告の行を出す条件の表（17.9）の行ごとの確かめは、画面の試験（web/src/questionnaires/*.acceptance.test.tsx）にある。
 // 架空の患者だけを使う。動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e questionnaire-exam
 import type { Browser, Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
 import { appUrl, loginByScreen, restrictToApp, type DevUserId } from './support/devApp.ts'
+import { png } from './support/png.ts'
 
 test.use({ viewport: { width: 1366, height: 768 } })
 
@@ -153,7 +156,7 @@ test('V-QI-04・V-03（処方の一覧の最初の2行は #821。申告の行の
   await doctor.close()
 })
 
-test('V-QI-11・V-04・HZ-408：問診のまとまりが最も高い状態（確認済みのあとにアレルギーの申告が変わり、診察を始めた後の変更もある。長い氏名）でも、まとまりの見出し・アレルギー・服用中の薬と、予診の見出し・血圧の値が、スクロールせずに見える', async ({ browser, page }) => {
+test('V-QI-11（服用中の薬の申告も確認の後に変わった状態は 1366×768 だけ。1366×660 では血圧の値が面の外に出る）・V-04（血圧の値だけ）・HZ-408：確認済みのあとにアレルギーの申告が変わり、診察を始めた後の変更もあるまとまり（長い氏名、画像1枚）で、まとまりの見出し（本日の日時・状態）・アレルギー・服用中の薬と、予診の見出し・血圧の値が、スクロールせずに見える', async ({ browser, page }) => {
   const wait = waitBeforeDayChange(new Date())
   test.setTimeout(180_000 + wait)
   if (wait > 0) await page.waitForTimeout(wait)
@@ -180,12 +183,19 @@ test('V-QI-11・V-04・HZ-408：問診のまとまりが最も高い状態（確
   const created = await apiOk(c, 'POST', `/api/encounters/${encounterId}/questionnaires`, { requestId: crypto.randomUUID(), patientId })
   const path = `/api/questionnaires/${String(created.questionnaireId)}`
   const chief = { itemId: itemOf('chief_complaint'), text: 'のどが渇く。体がだるい' }
+  const medication = itemOf('current_medications')
+  // 画像を1枚添付する（まとまりの「画像 1枚・問診票を見る」の行を出す）
+  const token = (await c.context().cookies()).find((x) => x.name === 'XSRF-TOKEN')?.value ?? ''
+  const attached = await c.request.fetch(`${path}/images?${String(new URLSearchParams({ patientId, encounterId, expectedChangeNumber: '1', kind: 'questionnaire', requestId: crypto.randomUUID() }))}`, {
+    method: 'POST', headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'image/png' }, data: png(0xc0),
+  })
+  expect(attached.status(), '画像の添付').toBe(201)
 
   // 看護師が自分で書き写して確認済みにし（「書き写しと同じ職員」の印が付く）、予診（血圧・脈拍・体重）を記録する
   const nurse = await staffPage(browser, 'dev-nurse')
   const n = nurse.page
   const first = await apiOk(n, 'POST', `${path}/entries`, {
-    requestId: crypto.randomUUID(), patientId, encounterId, expectedChangeNumber: 1, freeText: '', answers: [{ itemId: itemOf('allergies'), presence: 'yes', text: 'ペニシリン（発疹）' }, chief],
+    requestId: crypto.randomUUID(), patientId, encounterId, expectedChangeNumber: 2, freeText: '', answers: [{ itemId: itemOf('allergies'), presence: 'yes', text: 'ペニシリン（発疹）' }, { itemId: medication, presence: 'yes', text: '架空の血圧の薬（朝1錠）' }, chief],
   })
   const confirmed = await apiOk(n, 'POST', `${path}/confirmations`, { requestId: crypto.randomUUID(), patientId, encounterId, expectedChangeNumber: first.changeNumber })
   const measured = (await apiOk(n, 'GET', '/api/measurement-items')).items as { itemId: string; standardKind: string | null; unit: string }[]
@@ -202,10 +212,9 @@ test('V-QI-11・V-04・HZ-408：問診のまとまりが最も高い状態（確
   const doctor = await staffPage(browser, 'dev-doctor')
   const d = doctor.page
   await apiOk(d, 'POST', `/api/encounters/${encounterId}/start-examination`, { patientId })
-  await apiOk(c, 'POST', `${path}/entries`, {
-    requestId: crypto.randomUUID(), patientId, encounterId, expectedChangeNumber: confirmed.changeNumber, freeText: '', answers: [{ itemId: itemOf('allergies'), presence: 'no' }, chief], correctionReason: '紙の丸の読み違い',
+  const allergyChanged = await apiOk(c, 'POST', `${path}/entries`, {
+    requestId: crypto.randomUUID(), patientId, encounterId, expectedChangeNumber: confirmed.changeNumber, freeText: '', answers: [{ itemId: itemOf('allergies'), presence: 'no' }, { itemId: medication, presence: 'yes', text: '架空の血圧の薬（朝1錠）' }, chief], correctionReason: '紙の丸の読み違い',
   })
-  await clerk.close()
 
   await d.reload()
   await d.getByRole('navigation', { name: '業務の行き先' }).getByRole('button', { name: '受付一覧' }).click()
@@ -221,14 +230,32 @@ test('V-QI-11・V-04・HZ-408：問診のまとまりが最も高い状態（確
     await d.setViewportSize(size)
     for (const [what, item] of [
       ['まとまりの見出し', area.getByRole('heading', { name: '問診（患者の申告）' })],
+      ['書いた日時（本日）', area.getByText(/^本日 \d\d:\d\d$/)],
       ['確認の状態', area.getByText('未確認（変更あり）')],
       ['診察を始めた後の変更の印', area.getByText(/診察を始めた後に問診が変わりました/)],
       ['アレルギーの申告', area.getByText('アレルギー（申告）')],
       ['確認済みの時点の値', area.getByText(/確認済みの時点（\d\d:\d\d）は あり：ペニシリン（発疹）/)],
       ['服用中の薬の申告', area.getByText('服用中の薬（申告）')],
+      ['服用中の薬の値', area.getByText(/^あり\s*架空の血圧の薬（朝1錠）$/)],
       ['予診の見出し', pre.getByRole('heading', { name: '予診', exact: true })],
       ['血圧の値', pre.getByText(/138.*82/)],
     ] as const) await expectWhole(item, `${at}${what}`)
   }
+
+  // 服用中の薬も確認の後に変わると、まとまりがさらに1行ずつ高くなる。1366×768 では血圧の値まで見える（1366×660 は見えない。このファイルの頭の注）
+  await apiOk(c, 'POST', `${path}/entries`, {
+    requestId: crypto.randomUUID(), patientId, encounterId, expectedChangeNumber: allergyChanged.changeNumber, freeText: '', answers: [{ itemId: itemOf('allergies'), presence: 'no' }, { itemId: medication, presence: 'no' }, chief], correctionReason: '紙の丸の読み違い',
+  })
+  await clerk.close()
+  await d.setViewportSize({ width: 1366, height: 768 })
+  await d.reload()
+  await d.getByRole('navigation', { name: '業務の行き先' }).getByRole('button', { name: '受付一覧' }).click()
+  await row.click()
+  await row.press('Enter')
+  for (const [what, item] of [
+    ['アレルギーの確認済みの時点の値', area.getByText(/確認済みの時点（\d\d:\d\d）は あり：ペニシリン（発疹）/)],
+    ['服用中の薬の確認済みの時点の値', area.getByText(/確認済みの時点（\d\d:\d\d）は あり：架空の血圧の薬（朝1錠）/)],
+    ['血圧の値', pre.getByText(/138.*82/)],
+  ] as const) await expectWhole(item, `1366×768・2つ変わった ${what}`)
   await doctor.close()
 })

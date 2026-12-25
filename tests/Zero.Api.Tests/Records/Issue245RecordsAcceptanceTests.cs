@@ -398,6 +398,8 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
             ["requestId"] = Guid.NewGuid().ToString(),
             ["patientId"] = patientId,
             ["encounterId"] = encounterId,
+            ["versionNumber"] = 1,
+            ["attemptNumber"] = 1,
             ["expectedRevision"] = revision,
             ["finalizedAt"] = "2000-01-01T00:00:00Z", // 端末から送られた日時・職員は使わない（REQ-320 の2）
             ["finalizedBy"] = Guid.NewGuid().ToString(),
@@ -669,7 +671,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
 
         Assert.Equal(HttpStatusCode.BadRequest, (await SaveAsync(s.Physician, recordId, noPatient)).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await SaveAsync(s.Physician, recordId, noEncounter)).StatusCode);
-        var finalizeBody = new JsonObject { ["requestId"] = Guid.NewGuid().ToString(), ["encounterId"] = encounterId, ["expectedRevision"] = revision };
+        var finalizeBody = new JsonObject { ["requestId"] = Guid.NewGuid().ToString(), ["encounterId"] = encounterId, ["versionNumber"] = 1, ["attemptNumber"] = 1, ["expectedRevision"] = revision };
         Assert.Equal(HttpStatusCode.BadRequest, (await s.Physician.PostAsync($"{Rec}/{recordId}/finalize", finalizeBody)).StatusCode);
 
         Assert.Equal(0, await CountVersionsAsync(s.Tenant));
@@ -814,7 +816,7 @@ public sealed class Issue245RecordsAcceptanceTests : RecordsTestBase
         // 偽造リクエスト対策のトークンなしの書き込みは通らない（ログイン済みでも）
         var noToken = await s.Physician.SendAsync(HttpMethod.Put, $"{Rec}/{recordId}/draft", SaveBody(patientId, encounterId, revision, "x", "", "", ""), withAntiforgery: false);
         Assert.Equal(HttpStatusCode.BadRequest, noToken.StatusCode); // 既存の試験（#234、#244）と同じ。口が別の形で作られて 404・405 になっても通らないようにする
-        var noTokenFinalize = await s.Physician.SendAsync(HttpMethod.Post, $"{Rec}/{recordId}/finalize", new JsonObject { ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedRevision"] = revision }, withAntiforgery: false);
+        var noTokenFinalize = await s.Physician.SendAsync(HttpMethod.Post, $"{Rec}/{recordId}/finalize", new JsonObject { ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId, ["versionNumber"] = 1, ["attemptNumber"] = 1, ["expectedRevision"] = revision }, withAntiforgery: false);
         Assert.Equal(HttpStatusCode.BadRequest, noTokenFinalize.StatusCode);
         var noTokenCreate = await s.Physician.SendAsync(HttpMethod.Post, $"{Enc}/{encounterId}/records", new JsonObject { ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["recordType"] = "physician_soap" }, withAntiforgery: false);
         Assert.Equal(HttpStatusCode.BadRequest, noTokenCreate.StatusCode); // 作成の口にも（口の数だけ置く）

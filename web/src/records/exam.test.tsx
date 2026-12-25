@@ -98,7 +98,7 @@ function fakeServer(server: Server = {}) {
         encounterId: list[1],
         patientId: list[1] === 'e-1' ? (server.encounterPatient ?? 'p-1') : 'p-2',
         finalizedVersions: finalized ? [finalized] : [],
-        myDrafts: created && !finalized ? [{ recordId: 'r-1', versionNumber: 1, revision, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: '2026-12-04T01:30:00Z', ...soap }] : [],
+        myDrafts: created && !finalized ? [{ recordId: 'r-1', versionNumber: 1, attemptNumber: 1, revision, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: '2026-12-04T01:30:00Z', ...soap }] : [],
         otherDrafts: [],
       })
     }

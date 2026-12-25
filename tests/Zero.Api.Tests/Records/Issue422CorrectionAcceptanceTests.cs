@@ -38,7 +38,7 @@ public sealed class Issue422CorrectionAcceptanceTests : Issue422TestBase
 
         // 保存・確定
         revision = await SaveCorrectionOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, revision, "架空の理由：血圧の打ち間違い", "訂正した訴え：血圧 120/80");
-        var finalize = await FinalizeAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, revision);
+        var finalize = await FinalizeAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, revision, versionNumber: 2);
         Assert.Equal(HttpStatusCode.OK, finalize.StatusCode);
         var finalized = (await JsonOf(finalize))!;
         Assert.Equal(2, (int)finalized["versionNumber"]!);
@@ -89,7 +89,7 @@ public sealed class Issue422CorrectionAcceptanceTests : Issue422TestBase
         // 下書きの元は版2（一つ前の版）
         Assert.Equal(v2, (string)(await ListRecordsOkAsync(f.S.Physician, f.EncounterId))["myDrafts"]![0]!["baseVersionId"]!);
         await DiscardOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, 3, 1, 1);
-        var v3 = await CorrectOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, v2, "架空の理由：二回目");
+        var v3 = await CorrectOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, v2, "架空の理由：二回目", attemptNumber: 2);
 
         Assert.Equal(Guid.Parse(v2), (Guid)(await ScalarAdminAsync("SELECT supersedes_version_id FROM records.record_version WHERE id = @i", ("i", Guid.Parse(v3))))!);
         Assert.Equal(v2Row, await VersionRowAsync(v2));
@@ -145,7 +145,7 @@ public sealed class Issue422CorrectionAcceptanceTests : Issue422TestBase
         Assert.Equal(HttpStatusCode.OK, save.StatusCode);
         revision = (int)(await JsonOf(save))!["revision"]!;
 
-        var refused = await FinalizeAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, revision);
+        var refused = await FinalizeAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, revision, versionNumber: 2);
         await AssertProblemAsync(refused, HttpStatusCode.BadRequest, "correction-reason-required");
         Assert.Equal(1, await CountVersionsAsync(f.S.Tenant));
         Assert.Equal(1L, await CountSucceededAuditAsync(f.S.Tenant, "record.finalized")); // 版1の確定だけ
@@ -163,7 +163,7 @@ public sealed class Issue422CorrectionAcceptanceTests : Issue422TestBase
         Assert.Equal(HttpStatusCode.BadRequest, tooLong.StatusCode); // 下書きの CHECK も 500 文字以下（5.2）
         revision = await SaveCorrectionOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, revision, new string('理', 500));
 
-        Assert.Equal(HttpStatusCode.OK, (await FinalizeAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, revision)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await FinalizeAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, revision, versionNumber: 2)).StatusCode);
         Assert.Equal(2, await CountVersionsAsync(f.S.Tenant));
     }
 
@@ -176,7 +176,7 @@ public sealed class Issue422CorrectionAcceptanceTests : Issue422TestBase
         var e = await CreateOkAsync(s.Clerk, CreateBody(p.Id, s));
         var (recordId, revision) = await CreateDraftOkAsync(s.Physician, e, p.Id);
 
-        var body = await CorrectionSaveBodyAsync(p.Id, e, revision, "版1に理由を送る");
+        var body = await CorrectionSaveBodyAsync(p.Id, e, revision, "版1に理由を送る", versionNumber: 1);
         Assert.Equal(HttpStatusCode.BadRequest, (await SaveAsync(s.Physician, recordId, body)).StatusCode); // 6.2：版1の下書きに送ったら 400
         Assert.Equal(revision, Convert.ToInt32(await ScalarAdminAsync("SELECT revision FROM records.record_draft WHERE record_id = @r", ("r", Guid.Parse(recordId))), System.Globalization.CultureInfo.InvariantCulture));
     }
@@ -234,7 +234,7 @@ public sealed class Issue422CorrectionAcceptanceTests : Issue422TestBase
         var before = await RecordTablesFingerprintAsync(f.S.Tenant);
 
         var save = await SaveAsync(other, f.RecordId, await CorrectionSaveBodyAsync(f.PatientId, f.EncounterId, revision, "別の医師の理由", "別の医師が書いた"));
-        var finalize = await FinalizeAsync(other, f.RecordId, f.PatientId, f.EncounterId, revision);
+        var finalize = await FinalizeAsync(other, f.RecordId, f.PatientId, f.EncounterId, revision, versionNumber: 2);
 
         Assert.Equal(HttpStatusCode.Forbidden, save.StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, finalize.StatusCode);
@@ -286,11 +286,11 @@ public sealed class Issue422CorrectionAcceptanceTests : Issue422TestBase
         revision = await SaveCorrectionOkAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, revision, "架空の理由：タブ1", "タブ1の中身");
 
         // タブ1が確定した後、タブ2が古い revision のまま保存・確定しようとする
-        Assert.Equal(HttpStatusCode.OK, (await FinalizeAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, revision)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await FinalizeAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, revision, versionNumber: 2)).StatusCode);
         var v2 = (string)(await ScalarAdminAsync("SELECT id::text FROM records.record_version WHERE record_id = @r AND version_number = 2", ("r", Guid.Parse(f.RecordId))))!;
         var v2Row = await VersionRowAsync(v2);
         var save = await SaveAsync(f.S.Physician, f.RecordId, await CorrectionSaveBodyAsync(f.PatientId, f.EncounterId, revision, "架空の理由：タブ2", "タブ2の中身"));
-        var finalize = await FinalizeAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, revision);
+        var finalize = await FinalizeAsync(f.S.Physician, f.RecordId, f.PatientId, f.EncounterId, revision, versionNumber: 2);
 
         Assert.Equal(HttpStatusCode.Conflict, save.StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, finalize.StatusCode);
@@ -366,7 +366,7 @@ public sealed class Issue422CorrectionAcceptanceTests : Issue422TestBase
 
         var response = operation == "save"
             ? await SaveAsync(s.Physician, r1b, await CorrectionSaveBodyAsync(p1.Id, e1, revision, "P1の画面の理由", "P1の所見"))
-            : await FinalizeAsync(s.Physician, r1b, p1.Id, e1, revision);
+            : await FinalizeAsync(s.Physician, r1b, p1.Id, e1, revision, versionNumber: 2);
 
         await AssertProblemAsync(response, HttpStatusCode.Conflict, "record-context-mismatch");
         Assert.Equal(before, await RecordTablesFingerprintAsync(s.Tenant));

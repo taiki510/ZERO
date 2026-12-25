@@ -27,7 +27,7 @@ public sealed class Issue535QuotationFinalizeTests : Issue535QuotationTestBase
     }
 
     private static Task<HttpResponseMessage> FinalizeRawAsync(QCtx q, Draft draft, Guid? requestId = null) =>
-        FinalizeAsync(q.Doctor, draft.RecordId, draft.PatientId, draft.EncounterId, draft.Revision, requestId);
+        FinalizeAsync(q.Doctor, draft.RecordId, draft.PatientId, draft.EncounterId, draft.Revision, requestId, draft.VersionNumber, draft.AttemptNumber);
 
     // ---------- QT-07：確定 ----------
 

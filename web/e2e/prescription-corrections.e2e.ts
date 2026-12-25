@@ -127,8 +127,8 @@ async function numbered(page: Page, method: string, path: string, body: Json, nu
 async function finishExamination(page: Page, v: Visit): Promise<void> {
   const detail = await apiOk(page, 'GET', `/api/encounters/${v.encounterId}`)
   const record = await apiOk(page, 'POST', `/api/encounters/${v.encounterId}/records`, { requestId: crypto.randomUUID(), patientId: v.patientId, recordType: 'physician_soap' })
-  const saved = await apiOk(page, 'PUT', `/api/records/${String(record.recordId)}/draft`, { ...own(v), expectedRevision: record.revision, clinicalAt: detail.acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '架空の計画' })
-  await apiOk(page, 'POST', `/api/records/${String(record.recordId)}/finalize`, { requestId: crypto.randomUUID(), ...own(v), expectedRevision: saved.revision })
+  const saved = await apiOk(page, 'PUT', `/api/records/${String(record.recordId)}/draft`, { ...own(v), versionNumber: 1, attemptNumber: 1, expectedRevision: record.revision, clinicalAt: detail.acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '架空の計画' })
+  await apiOk(page, 'POST', `/api/records/${String(record.recordId)}/finalize`, { requestId: crypto.randomUUID(), ...own(v), versionNumber: 1, attemptNumber: 1, expectedRevision: saved.revision })
   expect(await statusOf(page, v)).toBe('examination_finished')
 }
 

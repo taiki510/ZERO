@@ -79,10 +79,10 @@ async function prepareVisit(page: Page, name: string, kana: string, birthDate: s
 const soap = (over: Json) => ({ subjective: '', objective: '', assessment: '', plan: '', ...over })
 const context = (v: Visit) => ({ patientId: v.patientId, encounterId: v.encounterId })
 
-/** 下書きを保存して確定する。確定した版の ID を返す。 */
-async function saveAndFinalize(page: Page, v: Visit, recordId: string, revision: unknown, content: Json): Promise<string> {
-  const saved = await apiOk(page, 'PUT', `/api/records/${recordId}/draft`, { ...context(v), expectedRevision: revision, ...content })
-  return String((await apiOk(page, 'POST', `/api/records/${recordId}/finalize`, { requestId: crypto.randomUUID(), ...context(v), expectedRevision: saved.revision })).versionId)
+/** 下書き（既定は第1版の試み1）を保存して確定する。確定した版の ID を返す。 */
+async function saveAndFinalize(page: Page, v: Visit, recordId: string, revision: unknown, content: Json, versionNumber = 1): Promise<string> {
+  const saved = await apiOk(page, 'PUT', `/api/records/${recordId}/draft`, { ...context(v), versionNumber, attemptNumber: 1, expectedRevision: revision, ...content })
+  return String((await apiOk(page, 'POST', `/api/records/${recordId}/finalize`, { requestId: crypto.randomUUID(), ...context(v), versionNumber, attemptNumber: 1, expectedRevision: saved.revision })).versionId)
 }
 
 /** 医師として、その受付の記録を書いて確定する。 */
@@ -344,7 +344,7 @@ test('V-07 の物差しで：追記の訂正の窓（診察画面。氏名とカ
   const created = await apiOk(page, 'POST', `/api/records/${original.recordId}/addenda`, { requestId: crypto.randomUUID(), ...context(v), baseVersionId: original.versionId })
   await saveAndFinalize(page, v, String(created.recordId), created.revision, { ...soap({ subjective: '架空の追記' }), quotations })
   const correction = await apiOk(page, 'POST', `/api/records/${original.recordId}/corrections`, { requestId: crypto.randomUUID(), ...context(v), baseVersionId: original.versionId })
-  await saveAndFinalize(page, v, original.recordId, correction.revision, { ...soap({ subjective: '直した架空の訴え' }), clinicalAt: original.clinicalAt, correctionReason: '架空の理由' })
+  await saveAndFinalize(page, v, original.recordId, correction.revision, { ...soap({ subjective: '直した架空の訴え' }), clinicalAt: original.clinicalAt, correctionReason: '架空の理由' }, 2)
 
   await openExam(page, v)
   await liveAddendum(page, original.recordId).getByRole('button', { name: 'この追記を訂正する' }).click()

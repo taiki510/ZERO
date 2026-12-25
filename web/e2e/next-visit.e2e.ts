@@ -86,8 +86,8 @@ async function finishExamination(page: Page, v: Visit, started = false): Promise
   if (!started) await apiOk(page, 'POST', `/api/encounters/${v.encounterId}/start-examination`, { patientId: v.patientId })
   const detail = await apiOk(page, 'GET', `/api/encounters/${v.encounterId}`)
   const record = await apiOk(page, 'POST', `/api/encounters/${v.encounterId}/records`, { requestId: crypto.randomUUID(), patientId: v.patientId, recordType: 'physician_soap' })
-  const saved = await apiOk(page, 'PUT', `/api/records/${String(record.recordId)}/draft`, { ...own, expectedRevision: record.revision, clinicalAt: detail.acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '架空の計画' })
-  await apiOk(page, 'POST', `/api/records/${String(record.recordId)}/finalize`, { requestId: crypto.randomUUID(), ...own, expectedRevision: saved.revision })
+  const saved = await apiOk(page, 'PUT', `/api/records/${String(record.recordId)}/draft`, { ...own, versionNumber: 1, attemptNumber: 1, expectedRevision: record.revision, clinicalAt: detail.acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '架空の計画' })
+  await apiOk(page, 'POST', `/api/records/${String(record.recordId)}/finalize`, { requestId: crypto.randomUUID(), ...own, versionNumber: 1, attemptNumber: 1, expectedRevision: saved.revision })
 }
 
 /** 準備（API。医師で）：目安を週で記録する。目安の日を返す。 */

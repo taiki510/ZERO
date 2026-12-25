@@ -82,7 +82,7 @@ public abstract class Issue368Base : AppointmentTestBase
         var acceptedAt = (await GetEncounterAsync(physician, encounterId))["acceptedAt"]!.GetValue<DateTimeOffset>();
         var saved = await physician.SendAsync(HttpMethod.Put, $"/api/records/{recordId}/draft", new JsonObject
         {
-            ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedRevision"] = (int)json["revision"]!,
+            ["patientId"] = patientId, ["encounterId"] = encounterId, ["versionNumber"] = 1, ["attemptNumber"] = 1, ["expectedRevision"] = (int)json["revision"]!,
             ["subjective"] = "架空の訴え", ["objective"] = "架空の所見", ["assessment"] = "架空の評価", ["plan"] = "架空の計画",
             ["clinicalAt"] = acceptedAt.ToString("O", Inv),
         });
@@ -93,7 +93,7 @@ public abstract class Issue368Base : AppointmentTestBase
     protected static Task<HttpResponseMessage> FinalizeRecordAsync(Browser physician, string recordId, string patientId, string encounterId, int revision) =>
         physician.PostAsync($"/api/records/{recordId}/finalize", new JsonObject
         {
-            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId, ["expectedRevision"] = revision,
+            ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = patientId, ["encounterId"] = encounterId, ["versionNumber"] = 1, ["attemptNumber"] = 1, ["expectedRevision"] = revision,
         });
 
     protected static async Task FinalizeOkAsync(Browser physician, string encounterId, string patientId)

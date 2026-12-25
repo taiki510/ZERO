@@ -50,6 +50,8 @@ public sealed class Issue548ExportTests : TenantExportTestBase
             {
                 ["patientId"] = patient.Id,
                 ["encounterId"] = encounter,
+                ["versionNumber"] = 1,
+                ["attemptNumber"] = 1,
                 ["expectedRevision"] = (int)json["revision"]!,
                 ["subjective"] = "追記の本文",
                 ["objective"] = "",
@@ -62,6 +64,8 @@ public sealed class Issue548ExportTests : TenantExportTestBase
                 ["requestId"] = Guid.NewGuid().ToString(),
                 ["patientId"] = patient.Id,
                 ["encounterId"] = encounter,
+                ["versionNumber"] = 1,
+                ["attemptNumber"] = 1,
                 ["expectedRevision"] = (int)(await JsonOf(saved))!["revision"]!,
             });
             Assert.Equal(HttpStatusCode.OK, finalized.StatusCode);
@@ -98,6 +102,8 @@ public sealed class Issue548ExportTests : TenantExportTestBase
         {
             ["patientId"] = patient.Id,
             ["encounterId"] = ea,
+            ["versionNumber"] = 2,
+            ["attemptNumber"] = 1,
             ["expectedRevision"] = (int)corrected["revision"]!,
             ["subjective"] = "訂正した訴え",
             ["objective"] = "架空の所見",
@@ -112,6 +118,8 @@ public sealed class Issue548ExportTests : TenantExportTestBase
             ["requestId"] = Guid.NewGuid().ToString(),
             ["patientId"] = patient.Id,
             ["encounterId"] = ea,
+            ["versionNumber"] = 2,
+            ["attemptNumber"] = 1,
             ["expectedRevision"] = (int)(await JsonOf(save))!["revision"]!,
         });
         Assert.Equal(HttpStatusCode.OK, fin.StatusCode);

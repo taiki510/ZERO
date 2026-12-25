@@ -123,8 +123,8 @@ public sealed class Issue548OrderIndependenceTests : Issue548TestBase
                     var live = draft is null ? null : await LiveDraftAsync(draft);
                     if (draft is null || live is null) return;
                     response = op == Op.SaveAddendum
-                        ? await SaveAsync(doctor, draft, AddendumSaveBody(target.Id, target.Encounter, live.Value.Revision, $"追記{random.Next(1000)}"))
-                        : await FinalizeAsync(doctor, draft, target.Id, target.Encounter, live.Value.Revision);
+                        ? await SaveAsync(doctor, draft, AddendumSaveBody(target.Id, target.Encounter, live.Value.Revision, $"追記{random.Next(1000)}", versionNumber: live.Value.Version, attemptNumber: live.Value.Attempt))
+                        : await FinalizeAsync(doctor, draft, target.Id, target.Encounter, live.Value.Revision, versionNumber: live.Value.Version, attemptNumber: live.Value.Attempt);
                     break;
                 }
             case Op.CorrectAddendum:
@@ -166,7 +166,7 @@ public sealed class Issue548OrderIndependenceTests : Issue548TestBase
                     var live = draft is null ? null : await LiveDraftAsync(draft);
                     if (draft is not null && live is not null)
                     {
-                        response = await SaveAsync(doctor, draft, AddendumSaveBody(other.Id, other.Encounter, live.Value.Revision));
+                        response = await SaveAsync(doctor, draft, AddendumSaveBody(other.Id, other.Encounter, live.Value.Revision, versionNumber: live.Value.Version, attemptNumber: live.Value.Attempt));
                         if (response.StatusCode != HttpStatusCode.Conflict) throw new Xunit.Sdk.XunitException($"相手の ID で送った追記の保存が {(int)response.StatusCode}（409 のはず）");
                     }
 

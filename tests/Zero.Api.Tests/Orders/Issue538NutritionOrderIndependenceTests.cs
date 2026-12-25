@@ -122,8 +122,8 @@ public sealed class Issue538NutritionOrderIndependenceTests : Issue538NutritionR
                 response = op switch
                 {
                     Op.Save => await SaveNgAsync(c.Dietitian, recordId, NgSaveBody(patients[k], encounters[k], revision, at, random.Next(2) == 0 ? null : 30 + random.Next(30), "individual",
-                        correctionReason: versionNumber > 1 ? "架空の理由：訂正" : null)),
-                    Op.Finalize => await FinalizeNgAsync(c.Dietitian, recordId, patients[k], encounters[k], revision),
+                        correctionReason: versionNumber > 1 ? "架空の理由：訂正" : null, versionNumber: versionNumber, attemptNumber: attempt)),
+                    Op.Finalize => await FinalizeNgAsync(c.Dietitian, recordId, patients[k], encounters[k], revision, versionNumber: versionNumber, attemptNumber: attempt),
                     _ => await DiscardNgAsync(c.Dietitian, recordId, patients[k], encounters[k], versionNumber, attempt, revision),
                 };
                 break;
@@ -156,9 +156,11 @@ public sealed class Issue538NutritionOrderIndependenceTests : Issue538NutritionR
                 cross = true;
                 var choice = random.Next(4);
                 if (draft is not null && choice == 0)
-                    response = await SaveNgAsync(c.Dietitian, draft[0], NgSaveBody(patients[other], encounters[other], int.Parse(draft[3], CultureInfo.InvariantCulture), at));
+                    response = await SaveNgAsync(c.Dietitian, draft[0], NgSaveBody(patients[other], encounters[other], int.Parse(draft[3], CultureInfo.InvariantCulture), at,
+                        versionNumber: int.Parse(draft[1], CultureInfo.InvariantCulture), attemptNumber: int.Parse(draft[2], CultureInfo.InvariantCulture)));
                 else if (draft is not null && choice == 1)
-                    response = await FinalizeNgAsync(c.Dietitian, draft[0], patients[other], encounters[k], int.Parse(draft[3], CultureInfo.InvariantCulture));
+                    response = await FinalizeNgAsync(c.Dietitian, draft[0], patients[other], encounters[k], int.Parse(draft[3], CultureInfo.InvariantCulture),
+                        versionNumber: int.Parse(draft[1], CultureInfo.InvariantCulture), attemptNumber: int.Parse(draft[2], CultureInfo.InvariantCulture));
                 else if (finalized is not null && choice == 2)
                     response = await VoidNgAsync(c.Dietitian, finalized[0], patients[other], encounters[other], finalized[1]);
                 else if (finalized is not null)
