@@ -178,7 +178,7 @@ async function prepareSoapDraft(page: Page, visit: Visit, subjective: string, ob
   const encounter = await apiOk(page, 'GET', `/api/encounters/${visit.encounterId}`)
   const created = await apiOk(page, 'POST', `/api/encounters/${visit.encounterId}/records`, { requestId: crypto.randomUUID(), patientId: visit.patientId, recordType: 'physician_soap' })
   await apiOk(page, 'PUT', `/api/records/${String(created.recordId)}/draft`, {
-    patientId: visit.patientId, encounterId: visit.encounterId, expectedRevision: created.revision, clinicalAt: encounter.acceptedAt,
+    patientId: visit.patientId, encounterId: visit.encounterId, versionNumber: 1, attemptNumber: 1, expectedRevision: created.revision, clinicalAt: encounter.acceptedAt,
     subjective, objective, assessment: '', plan: '',
   })
 }

@@ -255,12 +255,12 @@ public sealed class Issue1126NutritionDraftListsTests : Issue1126NutritionScreen
             switch (op)
             {
                 case 1 when Pick(r => r.Draft is not null) is { } r:
-                    r.Draft = await SaveNgOkAsync(writers[r.Writer].Browser, r.Id, await SaveBodyOnAsync(r.Patient, r.Encounter, r.Draft!.Value, $"架空の記録 {step}", r.DraftVersion > 1 ? "架空の理由" : null));
+                    r.Draft = await SaveNgOkAsync(writers[r.Writer].Browser, r.Id, await SaveBodyOnAsync(r.Patient, r.Encounter, r.Draft!.Value, $"架空の記録 {step}", r.DraftVersion > 1 ? "架空の理由" : null, r.DraftVersion));
                     Touch(r);
                     break;
                 case 2 when Pick(r => r.Draft is not null) is { } r:
-                    r.Draft = await SaveNgOkAsync(writers[r.Writer].Browser, r.Id, await SaveBodyOnAsync(r.Patient, r.Encounter, r.Draft!.Value, $"架空の記録 {step}", r.DraftVersion > 1 ? "架空の理由" : null));
-                    r.Version = await FinalizeNgOkAsync(writers[r.Writer].Browser, r.Id, r.Patient, r.Encounter, r.Draft!.Value);
+                    r.Draft = await SaveNgOkAsync(writers[r.Writer].Browser, r.Id, await SaveBodyOnAsync(r.Patient, r.Encounter, r.Draft!.Value, $"架空の記録 {step}", r.DraftVersion > 1 ? "架空の理由" : null, r.DraftVersion));
+                    r.Version = await FinalizeNgOkAsync(writers[r.Writer].Browser, r.Id, r.Patient, r.Encounter, r.Draft!.Value, r.DraftVersion);
                     r.VersionNumber = r.DraftVersion;
                     r.Draft = null;
                     break;

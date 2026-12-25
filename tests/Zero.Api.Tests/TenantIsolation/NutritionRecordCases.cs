@@ -12,7 +12,7 @@ internal static class NutritionRecordCaseIds
     public static Guid Of(OtherTenantData b, string key) => b.ResourceIds.TryGetValue(key, out var id) ? id : Guid.NewGuid();
 
     public static object Body(Guid patient, Guid encounter) =>
-        new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, expectedRevision = 1, expectedVersionId = Guid.NewGuid() };
+        new { requestId = Guid.NewGuid(), patientId = patient, encounterId = encounter, versionNumber = 1, attemptNumber = 1, expectedRevision = 1, expectedVersionId = Guid.NewGuid() };
 }
 
 /// <summary>記録の ID を路に持つ書き込みの口（保存・確定・訂正・取消・破棄・既読・取消の確認）の共通の形。</summary>

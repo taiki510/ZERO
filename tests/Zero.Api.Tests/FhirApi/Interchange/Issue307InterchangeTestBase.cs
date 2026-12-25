@@ -144,7 +144,7 @@ public abstract class Issue307InterchangeTestBase : Records.Issue422TestBase, IA
         // 確定した R1（版3）の訂正を始め、本文を保存したまま確定しない（臨床安全レビューの必須 S1。確定していない内容を版4 として出さない）
         var (draftVersion, draftRevision) = await StartCorrectionOkAsync(s.Physician, r1, p1.Id, e1, r1v3);
         Assert.Equal(4, draftVersion); // 場面の前提
-        await SaveCorrectionOkAsync(s.Physician, r1, p1.Id, e1, draftRevision, "架空の理由：確定していない訂正", CorrectionDraftMarker);
+        await SaveCorrectionOkAsync(s.Physician, r1, p1.Id, e1, draftRevision, "架空の理由：確定していない訂正", CorrectionDraftMarker, draftVersion);
 
         return new Scenario(s, p1, p2, p3, p4, r1, r2, r3, r4, r5, r6, r7, e1, s.PhysicianStaff.StaffId, clerk2Staff.StaffId);
     }

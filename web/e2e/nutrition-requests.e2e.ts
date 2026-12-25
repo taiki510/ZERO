@@ -266,7 +266,7 @@ test('V-26（処方の確定は置かない）：依頼の下書きがある診�
   const detail = await apiOk(doctor.page, 'GET', `/api/encounters/${visit.encounterId}`)
   const record = await apiOk(doctor.page, 'POST', `/api/encounters/${visit.encounterId}/records`, { requestId: crypto.randomUUID(), patientId: visit.patientId, recordType: 'physician_soap' })
   const three = '架空の1行目\n架空の2行目\n架空の3行目'
-  await apiOk(doctor.page, 'PUT', `/api/records/${String(record.recordId)}/draft`, { ...own(visit), expectedRevision: record.revision, clinicalAt: detail.acceptedAt, subjective: three, objective: three, assessment: three, plan: three })
+  await apiOk(doctor.page, 'PUT', `/api/records/${String(record.recordId)}/draft`, { ...own(visit), versionNumber: 1, attemptNumber: 1, expectedRevision: record.revision, clinicalAt: detail.acceptedAt, subjective: three, objective: three, assessment: three, plan: three })
   await draftRequest(doctor.page, visit, { purpose: '架空の目的の1行目\n架空の目的の2行目', requestedGuidance: '架空の指導', cautions: '' })
   await openExam(doctor.page, visit)
   const pane = orders(doctor.page).getByRole('tabpanel')

@@ -728,7 +728,7 @@ describe('患者の識別：遅れて届く応答（15.12 の1）', () => {
     await settle(100)
     const before = main().innerHTML
     w.records[0] = correctingRecord('前の人', { requestId: '甲' })
-    await slow.resolve(json({ recordId: '前の人', versionNumber: 2, revision: 1 }, 201))
+    await slow.resolve(json({ recordId: '前の人', versionNumber: 2, attemptNumber: 1, revision: 1 }, 201))
     expect(main().innerHTML).toBe(before)
     expect(page()).not.toContain('【前の人')
     expect(fieldOrNull('S')).toBeNull()

@@ -109,7 +109,7 @@ public sealed class Issue368AppointmentEncounterOrderIndependenceTests : Issue36
                     var accepted = (await GetEncounterAsync(s.Physician, finalizing.Id))["acceptedAt"]!.GetValue<DateTimeOffset>();
                     var saved = await s.Physician.SendAsync(HttpMethod.Put, $"/api/records/{recordId}/draft", new JsonObject
                     {
-                        ["patientId"] = finalizing.PatientId, ["encounterId"] = finalizing.Id, ["expectedRevision"] = (int)json["revision"]!,
+                        ["patientId"] = finalizing.PatientId, ["encounterId"] = finalizing.Id, ["versionNumber"] = 1, ["attemptNumber"] = 1, ["expectedRevision"] = (int)json["revision"]!,
                         ["subjective"] = "架空の訴え", ["objective"] = "", ["assessment"] = "", ["plan"] = "", ["clinicalAt"] = accepted.ToString("O", Inv),
                     });
                     Assert.True((int)saved.StatusCode < 500, $"{(int)saved.StatusCode} {Why()}");

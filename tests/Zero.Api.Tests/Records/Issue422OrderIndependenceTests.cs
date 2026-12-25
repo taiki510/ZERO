@@ -107,7 +107,8 @@ public sealed class Issue422OrderIndependenceTests : Issue422TestBase
                 var live = records.Where(r => r.LiveDraft is not null && (op == Op.Save) == (r.LiveDraft.Value.Version == 1)).ToArray();
                 if (live.Length == 0) return "skip";
                 var r = live[random.Next(live.Length)];
-                var body = SaveBody(target.Id, r.Encounter, r.LiveDraft!.Value.Revision, $"操作{random.Next(1000)}", "", "", "", await AcceptedAtInDbAsync(r.Encounter));
+                var body = SaveBody(target.Id, r.Encounter, r.LiveDraft!.Value.Revision, $"操作{random.Next(1000)}", "", "", "", await AcceptedAtInDbAsync(r.Encounter),
+                    r.LiveDraft.Value.Version, r.LiveDraft.Value.Attempt);
                 if (r.LiveDraft.Value.Version > 1) body["correctionReason"] = "架空の理由";
                 response = await SaveAsync(s.Physician, r.Record, body);
                 break;
@@ -118,7 +119,8 @@ public sealed class Issue422OrderIndependenceTests : Issue422TestBase
                 var live = records.Where(r => r.LiveDraft is not null).ToArray();
                 if (live.Length == 0) return "skip";
                 var r = live[random.Next(live.Length)];
-                response = await FinalizeAsync(s.Physician, r.Record, target.Id, r.Encounter, r.LiveDraft!.Value.Revision);
+                response = await FinalizeAsync(s.Physician, r.Record, target.Id, r.Encounter, r.LiveDraft!.Value.Revision,
+                    versionNumber: r.LiveDraft.Value.Version, attemptNumber: r.LiveDraft.Value.Attempt);
                 break;
             }
 
@@ -173,7 +175,8 @@ public sealed class Issue422OrderIndependenceTests : Issue422TestBase
                 {
                     0 when r.LatestVersion is not null => await StartCorrectionAsync(s.Physician, r.Record, other.Id, otherEncounter, r.LatestVersion),
                     1 when r.LatestVersion is not null => await VoidAsync(s.Physician, r.Record, other.Id, otherEncounter, r.LatestVersion, "架空の理由"),
-                    2 when r.LiveDraft is not null => await FinalizeAsync(s.Physician, r.Record, other.Id, otherEncounter, r.LiveDraft.Value.Revision),
+                    2 when r.LiveDraft is not null => await FinalizeAsync(s.Physician, r.Record, other.Id, otherEncounter, r.LiveDraft.Value.Revision,
+                        versionNumber: r.LiveDraft.Value.Version, attemptNumber: r.LiveDraft.Value.Attempt),
                     _ when r.LiveDraft is not null => await DiscardAsync(s.Physician, r.Record, other.Id, otherEncounter, r.LiveDraft.Value.Version, r.LiveDraft.Value.Attempt, r.LiveDraft.Value.Revision, "架空の理由"),
                     _ => null,
                 };
