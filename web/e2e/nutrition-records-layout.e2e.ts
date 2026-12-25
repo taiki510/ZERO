@@ -483,6 +483,8 @@ test('V-44・V-45（「依頼のある未読」と前回の1件。看護師の�
           await expect(pane, `${at}前に確定した記録`).toContainText('医師の訴え')
           await expect(pane.getByLabel('S（患者の訴え）')).toHaveCount(0)
           await button(pane, 'この受付に新しい記録を書く').click()
+          // ボタンは面の下にあるので、押した直後の面は下へ送られたまま。画面が S にフォーカスを移すと面が先頭に戻る。それを待ってから測る（試験の側では面を送らない）
+          await expect(pane.getByLabel('S（患者の訴え）'), `${at}4欄が出た後、S にフォーカスが移る`).toBeFocused()
         }
         for (const name of ['S（患者の訴え）', 'O（診察・検査で分かったこと）', 'A（評価）', 'P（計画）']) {
           const lines = await visibleLines(pane.getByLabel(name))
