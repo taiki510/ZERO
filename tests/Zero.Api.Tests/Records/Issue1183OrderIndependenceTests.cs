@@ -23,11 +23,8 @@ public sealed class Issue1183OrderIndependenceTests : Issue1183TestBase
     {
         Reread,
         Correct,
-        Correct2,
         Save,
-        Save2,
         Finalize,
-        Finalize2,
         Discard,
         FinalizeOther,
     }
@@ -60,10 +57,10 @@ public sealed class Issue1183OrderIndependenceTests : Issue1183TestBase
         {
             for (var step = 0; step < Steps; step++)
             {
-                var op = (Op)random.Next(Enum.GetValues<Op>().Length);
                 var (tab, side) = (random.Next(2), random.Next(2));
                 var (doc, other) = (docs[side], docs[1 - side]);
                 var seen = tabs[tab, side];
+                var op = Choose(random, live[side], seen);
                 log.Append(CultureInfo.InvariantCulture, $" {step}:{op}:タブ{tab}:記録{side}");
                 var before = await StateAsync(s);
                 switch (op)
@@ -73,33 +70,32 @@ public sealed class Issue1183OrderIndependenceTests : Issue1183TestBase
                         tabs[tab, side] = live[side];
                         break;
 
-                    case Op.Correct or Op.Correct2 when live[side] is null:
+                    case Op.Correct:
                         live[side] = tabs[tab, side] = await CorrectAsync(doc, latest[side]!);
                         break;
 
-                    case Op.Discard when live[side] is { VersionNumber: > 1 } target:
-                        await ThrowAwayAsync(doc, target);
+                    case Op.Discard:
+                        await ThrowAwayAsync(doc, live[side]!);
                         live[side] = tabs[tab, side] = null;
                         break;
 
-                    case Op.FinalizeOther when live[side] is { } target:
-                        var crossed = FinalizeBodyOf(doc, target);
+                    case Op.FinalizeOther:
+                        var crossed = FinalizeBodyOf(doc, live[side]!);
                         (crossed["patientId"], crossed["encounterId"]) = (other.PatientId, other.EncounterId);
                         await AssertProblemAsync(await PostFinalizeAsync(doc, crossed), HttpStatusCode.Conflict, "record-context-mismatch"); // (c)
                         Assert.Equal(before, await StateAsync(s));
                         break;
 
-                    case Op.Save or Op.Save2 or Op.Finalize or Op.Finalize2 when seen is not null:
-                        var saving = op is Op.Save or Op.Save2;
-                        if (!saving && seen.Revision == 1) break; // まだ何も書いていない下書きは、番号と関係なく 400 で断られる
+                    case Op.Save or Op.Finalize:
+                        var saving = op == Op.Save;
                         var text = string.Create(CultureInfo.InvariantCulture, $"操作{step}の文");
-                        var response = saving ? await PutDraftAsync(doc, await SaveBodyOfAsync(doc, seen, text, ReasonOfB)) : await PostFinalizeAsync(doc, FinalizeBodyOf(doc, seen));
+                        var response = saving ? await PutDraftAsync(doc, await SaveBodyOfAsync(doc, seen!, text, ReasonOfB)) : await PostFinalizeAsync(doc, FinalizeBodyOf(doc, seen!));
                         if (seen != live[side])
                         {
                             Assert.Equal(before, await StateAsync(s)); // (a)
                             Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
                             refused++;
-                            if (live[side]?.Revision == seen.Revision) sameRevision++;
+                            if (live[side]?.Revision == seen!.Revision) sameRevision++;
                             break;
                         }
 
@@ -107,18 +103,18 @@ public sealed class Issue1183OrderIndependenceTests : Issue1183TestBase
                         accepted++;
                         if (saving)
                         {
-                            live[side] = tabs[tab, side] = seen with { Revision = (int)body["revision"]!, Text = text, Reason = seen.VersionNumber > 1 ? ReasonOfB : null };
+                            live[side] = tabs[tab, side] = seen! with { Revision = (int)body["revision"]!, Text = text, Reason = seen!.VersionNumber > 1 ? ReasonOfB : null };
                             break;
                         }
 
                         latest[side] = (string)body["versionId"]!;
-                        Assert.Equal(seen.VersionNumber, (int)body["versionNumber"]!);
+                        Assert.Equal(seen!.VersionNumber, (int)body["versionNumber"]!);
                         Assert.Equal(seen.Text, await TextOfVersionAsync(latest[side]!)); // (b)
                         live[side] = tabs[tab, side] = null;
                         break;
 
                     default:
-                        break; // 下書きがなくて行えない操作
+                        throw new InvalidOperationException(op.ToString());
                 }
             }
 
@@ -129,5 +125,17 @@ public sealed class Issue1183OrderIndependenceTests : Issue1183TestBase
         {
             throw new Xunit.Sdk.XunitException($"{log}\n{ex}");
         }
+    }
+
+    /// <summary>今その記録に行える操作から選ぶ（前の下書きを見ているタブの保存・確定が多くなるように重みを付ける）。</summary>
+    private static Op Choose(Random random, Seen? live, Seen? seen)
+    {
+        var ops = new List<Op> { Op.Reread };
+        if (live is null) ops.AddRange([Op.Correct, Op.Correct, Op.Correct]);
+        else ops.Add(Op.FinalizeOther);
+        if (live is { VersionNumber: > 1 }) ops.Add(Op.Discard);
+        if (seen is not null) ops.AddRange([Op.Save, Op.Save, Op.Save]);
+        if (seen is { Revision: > 1 }) ops.AddRange([Op.Finalize, Op.Finalize]); // まだ何も書いていない下書きの確定は、番号と関係なく 400
+        return ops[random.Next(ops.Count)];
     }
 }
