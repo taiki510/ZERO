@@ -39,9 +39,9 @@ public abstract class Issue1145RemainingResendTestBase : Issue536LabFollowUpTest
     protected static readonly string[] PreviousUnlinkFields =
         ["linkId", "sourceName", "accessionNo", "collectedOn", "sameCollectedOn", "sameOrder", "unlinkedAt", "unlinkedBy", "byMe", "reason", "nowLinkedToThisPatient", "sameReport"];
 
-    /// <summary>同 4（1 から linkedBy・byMe を除き、reviewedByMe を足したもの）。</summary>
+    /// <summary>同 4（1 から linkedBy・byMe を除き、reviewedByMe を足したもの）に、#1169 の concernsMe・toldPatient（lab-result-followups.md 6.6b の8）を足したもの。</summary>
     protected static readonly string[] RemainingFields =
-        ["reportId", "linkNo", "sourceName", "accessionNo", "collectedOn", "sameCollectedOn", "sameOrder", "method", "linkedAt", "reviewState", "reviewedByMe"];
+        ["reportId", "linkNo", "sourceName", "accessionNo", "collectedOn", "sameCollectedOn", "sameOrder", "method", "linkedAt", "reviewState", "reviewedByMe", "concernsMe", "toldPatient"];
 
     /// <summary>
     /// P1（指示 O1・O1b）と P1'（同じカナ。指示 O2）。医師A は指示の書き手、医師B・C・D はそうでない医師。Clerk2 は取り消しをする医事職員。D は指示の診療日（5日前）。

@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Orders;
 /// X に関わる医師が確かめたと記録するまで対応済みにさせない（LF-22・LF-23）。伝えた後の疑いと、消える場合（LF-24）。実装より先に qa が書いた。
 /// 返す情報の範囲（LF-25）と医師の知らせ（LF-28）は <see cref="Issue1169SpecimenDoubtInformationTests"/>、順番と同時（LF-26）は <see cref="Issue1169SpecimenDoubtOrderTests"/>。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "1169")]
 [Trait("Hazard", "HZ-572")]
 public sealed class Issue1169SpecimenDoubtAcceptanceTests : Issue1169SpecimenDoubtTestBase

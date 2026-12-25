@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Orders;
 /// #1169（リスクA、HZ-572）の LF-26：A の取消と X の対応済みが同時に届いたときと、操作の順番を乱数（種を固定）で入れ替えても、
 /// 注意・件数・並び・完了の止めが食い違わず、止めを外せる医師が必ずいること（design-and-verification.md の 3.5）。実装より先に qa が書いた。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "1169")]
 [Trait("Hazard", "HZ-572")]
 public sealed class Issue1169SpecimenDoubtOrderTests : Issue1169SpecimenDoubtTestBase

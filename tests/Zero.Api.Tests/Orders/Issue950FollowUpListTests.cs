@@ -54,20 +54,20 @@ public sealed class Issue950FollowUpListTests : Issue536LabFollowUpTestBase
         AssertSuccess(await WithdrawAsync(f.DoctorA, withdrawnCorrected.Id, p1));
         await CorrectAsync("F950-08");
         var stopped = await NewAsync("F950-09");
-        await UnlinkLiveAsync(f, stopped.Report, p1);
+        await UndoAndConfirmAsync(f, stopped.Report, p1);
         var stoppedAcked = await NewAsync("F950-10");
-        await UnlinkLiveAsync(f, stoppedAcked.Report, p1);
+        await UndoAndConfirmAsync(f, stoppedAcked.Report, p1);
         AssertSuccess(await FollowUpUnlinkAckAsync(f.Nurse, stoppedAcked.Id, p1));
         var doneUnlinked = await NewAsync("F950-11", person: 2);
         await DoneAsync(doneUnlinked.Id, f.C.P2);
-        await UnlinkLiveAsync(f, doneUnlinked.Report, f.C.P2);
+        await UndoAndConfirmAsync(f, doneUnlinked.Report, f.C.P2);
         var withdrawnReachedUnlinked = await NewAsync("F950-12");
         await RecordOkAsync(q => AttemptAsync(f.Nurse, withdrawnReachedUnlinked.Id, p1, "reached", 20, q));
         AssertSuccess(await WithdrawAsync(f.DoctorA, withdrawnReachedUnlinked.Id, p1));
-        await UnlinkLiveAsync(f, withdrawnReachedUnlinked.Report, p1);
+        await UndoAndConfirmAsync(f, withdrawnReachedUnlinked.Report, p1);
         var withdrawnUnlinked = await NewAsync("F950-13");
         AssertSuccess(await WithdrawAsync(f.DoctorA, withdrawnUnlinked.Id, p1));
-        await UnlinkLiveAsync(f, withdrawnUnlinked.Report, p1);
+        await UndoAndConfirmAsync(f, withdrawnUnlinked.Report, p1);
         var openCorrected = await NewAsync("F950-14");
         await CorrectAsync("F950-14");
         var openBlockedAcked = await NewAsync("F950-15");
@@ -78,6 +78,18 @@ public sealed class Issue950FollowUpListTests : Issue536LabFollowUpTestBase
         var doctorOpen = await NewAsync("F950-17", kind: f.KindExplain);
         return new Scene(f, pending.Id, unreached.Id, doneCalm.Id, doneCorrected.Id, doneCorrectionAcked.Id, doneBlocked.Id, doneBlockedAcked.Id, withdrawnCorrected.Id,
             stopped.Id, stoppedAcked.Id, doneUnlinked.Id, withdrawnReachedUnlinked.Id, withdrawnUnlinked.Id, openCorrected.Id, openBlockedAcked.Id, clerkOpen.Id, doctorOpen.Id);
+    }
+
+    /// <summary>
+    /// 結び付けを取り消し、その場で、残りの報告も確認している医師Bが取消の知らせを確かめる。場面の報告はどれも同じ患者・同じ指示・同じ採取日なので、確かめないと、
+    /// 残りの指示のすべてに同じ検体の疑い（#1169 の 6.6b）が付いて、6.8 の並びのほかの境界を見分けられない。疑いの付いた指示の並びと件数は、
+    /// Issue950FollowUpListSqlTests（種 951）と Issue1169SpecimenDoubt*Tests が確かめる。
+    /// </summary>
+    private async Task UndoAndConfirmAsync(LfCtx f, string report, string patient)
+    {
+        var linkNo = await LiveLinkNoAsync(report);
+        await UnlinkLiveAsync(f, report, patient);
+        AssertSuccess(await UnlinkAckAsync(f.DoctorB, report, linkNo, patient));
     }
 
     private static string[] Ids(params Guid[] ids) => ids.Select(i => i.ToString()).ToArray();
@@ -257,7 +269,7 @@ public sealed class Issue950FollowUpListTests : Issue536LabFollowUpTestBase
                 case 4:
                     if (await CountAsync("SELECT count(*) FROM orders.lab_result_link l WHERE l.report_id = @r AND NOT EXISTS (SELECT 1 FROM orders.lab_result_unlink u WHERE u.tenant_id = l.tenant_id AND u.link_id = l.id)", ("r", Guid.Parse(target.Report))) == 1)
                     {
-                        await UnlinkLiveAsync(f, target.Report, target.Patient);
+                        await UndoAndConfirmAsync(f, target.Report, target.Patient);
                         ops.Add("結び付けの取消");
                     }
 

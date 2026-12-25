@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 設計は docs/specs/lab-result-followups.md 6.6b の7（表・書き出しの形は変えない。疑いは、既に書き出している行から求まる）。実装より先に qa が、実装者とは独立に書いた。
 /// 患者1：A1 の取消を医師がまだ確かめていない。完了した後に取り消された指示と、開いている指示。患者2：A2 の取消を、X2 を確認した医師が確かめた指示。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Req", "#1169")]
 [Trait("Hazard", "HZ-572")]
 public sealed class Issue1169SpecimenDoubtExportTests : Issue949FollowUpExportTestBase

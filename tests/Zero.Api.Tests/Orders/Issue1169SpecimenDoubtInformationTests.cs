@@ -8,13 +8,12 @@ namespace Zero.Api.Tests.Orders;
 /// 医師の知らせの remaining[] に、止めを外す記録かどうか（concernsMe）と、患者に伝えた記録があるか（toldPatient）を足す（LF-28）。
 /// 関わった医師に頼めないときの抜け道：別の医師が X に指示すると知らせが出て、止めを外せる（画面の設計 FS-13 の API の側）。実装より先に qa が書いた。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "1169")]
 [Trait("Hazard", "HZ-572")]
 public sealed class Issue1169SpecimenDoubtInformationTests : Issue1169SpecimenDoubtTestBase
 {
-    /// <summary>6.6b の8 の後の remaining[] の項目の全部（#1145 の項目に2つ足したもの）。</summary>
-    private static readonly string[] FieldsWithConcern = [.. RemainingFields, "concernsMe", "toldPatient"];
+    /// <summary>6.6b の8 の後の remaining[] の項目の全部（#1145 の項目に2つ足したもの。足した2つは RemainingFields に入れた）。</summary>
+    private static readonly string[] FieldsWithConcern = RemainingFields;
 
     // ---------- LF-25 返す情報 ----------
 
