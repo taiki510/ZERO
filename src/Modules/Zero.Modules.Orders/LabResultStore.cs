@@ -372,7 +372,7 @@ internal sealed partial class LabResultStore(PrescriptionStore db)
         }
 
         await using var batch = await BatchAsync($"""
-            SELECT x.id, x.report_id, x.patient_id, x.lab_order_id, r.collected_on, r.order_ref_text, s.name, r.accession_no, y.unlinked_at, y.unlinked_by, y.reason,
+            SELECT x.id, x.report_id, x.link_no, x.patient_id, x.lab_order_id, r.collected_on, r.order_ref_text, s.name, r.accession_no, y.unlinked_at, y.unlinked_by, y.reason,
                 EXISTS (SELECT 1 FROM orders.lab_result_link l
                         WHERE l.tenant_id = x.tenant_id AND l.report_id = x.report_id AND l.patient_id = x.patient_id AND {LiveLinkCondition})
             FROM orders.lab_result_link x
@@ -385,10 +385,8 @@ internal sealed partial class LabResultStore(PrescriptionStore db)
         await using var reader = await batch.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {
-            var link = new LabResultMatching.LinkFacts(reader.GetGuid(0), reader.GetGuid(1), reader.GetGuid(2), Nullable<Guid>(reader, 3),
-                reader.GetFieldValue<DateOnly>(4), NullableString(reader, 5));
-            result.Add(new PatientUndoneLinkRow(link, reader.GetString(6), reader.GetString(7), reader.GetFieldValue<DateTimeOffset>(8), reader.GetGuid(9),
-                reader.GetString(10), reader.GetBoolean(11)));
+            result.Add(new PatientUndoneLinkRow(MapLinkFacts(reader, 0), reader.GetString(7), reader.GetString(8), reader.GetFieldValue<DateTimeOffset>(9), reader.GetGuid(10),
+                reader.GetString(11), reader.GetBoolean(12)));
         }
 
         return result;
