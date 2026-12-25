@@ -182,6 +182,8 @@ type Draft = {
   rewriteOf: RewriteOf | null
   /** O欄に引用した値（サーバーの写し）。 */
   quotations: readonly Quotation[]
+  /** この画面で開いた回の印。保存しても、画面の文を新しい記録に保存し直しても変わらず、開き直す・別の下書きに替わると変わる（#1173）。 */
+  opened: symbol
 }
 
 function draftOf(mine: MyDraft): Draft {
@@ -197,12 +199,13 @@ function draftOf(mine: MyDraft): Draft {
     savedReason: mine.correctionReason ?? '',
     rewriteOf: mine.rewriteOf,
     quotations: mine.quotations,
+    opened: Symbol('draft'),
   }
 }
 
 /** まだ記録のない、空の下書き（最初の保存で記録を作る）。 */
 function blankDraft(clinicalAt: string): Draft {
-  return { recordId: null, revision: 0, saved: emptySoap, clinicalAt, lastDraftedAt: null, outside: false, versionNumber: 1, attemptNumber: 1, savedReason: '', rewriteOf: null, quotations: [] }
+  return { recordId: null, revision: 0, saved: emptySoap, clinicalAt, lastDraftedAt: null, outside: false, versionNumber: 1, attemptNumber: 1, savedReason: '', rewriteOf: null, quotations: [], opened: Symbol('draft') }
 }
 
 /** 同じ下書き（同じ記録・版・試み）か。 */
@@ -348,7 +351,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const [reasonInput, setReasonInput] = useState('')
   /** 取消の確かめ（画面C1）・破棄の確かめ（画面D1）・書き直しの段（段W1）・版の一覧（段V1）。 */
   const [voidTarget, setVoidTarget] = useState<{ version: FinalizedVersion; index: number; requestId: string; sending: boolean; error: string | null } | null>(null)
-  const [discardOpen, setDiscardOpen] = useState<{ sending: boolean; error: string | null } | null>(null)
+  /** target は窓を開いたときの下書き。送る前に、今の下書きと同じかを照らす（HZ-187）。 */
+  const [discardOpen, setDiscardOpen] = useState<{ target: Draft; sending: boolean; error: string | null } | null>(null)
   const [rewriteOpen, setRewriteOpen] = useState(false)
   const [rewriteSending, setRewriteSending] = useState(false)
   const rewriteEntryRef = useRef<HTMLButtonElement>(null)
@@ -380,6 +384,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   const createRequestId = useRef(newRequestId())
   /** 破棄できたか分からない下書き。後の保存で「破棄済み」と分かっても、画面に書いた文を消さない（#1173）。 */
   const unknownDiscard = useRef<Draft | null>(null)
+  /** 別の画面で片付いていたために、最後に別のものへ替えた下書きと、そのときの知らせ（破棄の窓を閉じるときにもう一度書く）。 */
+  const replacedDraft = useRef<{ opened: symbol; text: string } | null>(null)
   /** 結果が分からない確定（同じ requestId・同じ revision で送り直すだけにする。ADR-0012、14.7節）。 */
   const [unknownFinalize, setUnknownFinalize] = useState<Confirm | null>(null)
   const saving = useRef<Promise<Draft | null> | null>(null)
@@ -686,6 +692,13 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   /** 失敗の応答を受ける（保存・作成で共通）。 */
   const onProblem = useCallback(
     async (problem: Problem, what: string): Promise<void> => {
+      /** 開いている下書きは別の画面で片付いていた：知らせて、読み直した下書き（なければ空）に替える。 */
+      const replaceDraft = async (text: string): Promise<void> => {
+        setMessage(text)
+        if (draftRef.current !== null) replacedDraft.current = { opened: draftRef.current.opened, text }
+        const r = await loadAll()
+        if (r !== null && encounter !== null) takeDraft(r.myDrafts[0], encounter.acceptedAt)
+      }
       if (problem.type === 'record-context-mismatch') {
         setBlock({ kind: 'mismatch' })
         return
@@ -697,15 +710,11 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       // 下書きが別のものに替わると分かった時点で、開いているテンプレートの窓からは入れない（読み直しを待たない。14.8）。
       if (problem.type === 'draft-discarded' || problem.type === 'record-voided' || problem.type === 'draft-already-finalized') setDraftRound((n) => n + 1)
       if (problem.type === 'draft-discarded') {
-        setMessage('この下書きは破棄されています（別の画面で破棄した可能性があります）。')
-        const r = await loadAll()
-        if (r !== null && encounter !== null) takeDraft(r.myDrafts[0], encounter.acceptedAt)
+        await replaceDraft('この下書きは破棄されています（別の画面で破棄した可能性があります）。')
         return
       }
       if (problem.type === 'record-voided') {
-        setMessage('この記録は取消されています（別の画面で取消した可能性があります）。')
-        const r = await loadAll()
-        if (r !== null && encounter !== null) takeDraft(r.myDrafts[0], encounter.acceptedAt)
+        await replaceDraft('この記録は取消されています（別の画面で取消した可能性があります）。')
         return
       }
       if (problem.type === 'encounter-cancelled') {
@@ -721,9 +730,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         }
       }
       if (problem.type === 'draft-already-finalized') {
-        setMessage('この記録は、既に確定されています（別の画面で確定した可能性があります）。')
-        const r = await loadAll()
-        if (r !== null && encounter !== null) takeDraft(r.myDrafts[0], encounter.acceptedAt)
+        await replaceDraft('この記録は、既に確定されています（別の画面で確定した可能性があります）。')
         return
       }
       if (problem.errors.clinicalAt !== undefined) {
@@ -829,10 +836,12 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
             setMessage('この下書きは破棄されています（別の画面で破棄した可能性があります）。')
             return null
           }
+          // 画面が消えた後（ロックなど）は作らない：応答が遅れている間に、同じ端末で別の医師がログインしていることがある。
+          if (!alive.current) return null
           // 画面の文を、新しい記録の下書きとして保存し直す（破棄した記録には書かない）。
           unknownDiscard.current = null
           createRequestId.current = newRequestId()
-          draftRef.current = { ...blankDraft(d.clinicalAt), outside: d.outside }
+          draftRef.current = { ...blankDraft(d.clinicalAt), outside: d.outside, opened: d.opened }
           setDraft(draftRef.current)
           setComposingNew(true) // 確定した記録がある受付でも、新しい記録ができるまで欄を閉じない
           setDraftRound((n) => n + 1)
@@ -1262,16 +1271,28 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
   }
 
   const sendDiscard = async (reason: string) => {
-    const d = draftRef.current
-    if (d === null || d.recordId === null) return
+    if (discardOpen === null) return
+    const target = discardOpen.target
+    // 保存を待つ間から、［やめる］と二度押しを受けない（待った後に破棄を送るため）
+    setDiscardOpen({ target, sending: true, error: null })
     // 保存の途中なら終わるのを待ち、その revision をカードの値として使う（16.6）。
     while (saving.current !== null) await saving.current
-    const card = draftRef.current ?? d
-    if (card.recordId === null) return
     // 前の知らせを残すと、「破棄しました」（前の下書き）と「破棄できませんでした」（この下書き）が並ぶ（確定・訂正の操作と同じく先に消す）
-    setMessage(null)
     setFinalizedNotice(null)
-    setDiscardOpen({ sending: true, error: null })
+    const card = draftRef.current
+    // 破棄するのは、窓を開いたときの下書きだけ。窓を開いてから・保存を待つ間に替わっていたら、何も送らずに知らせる（HZ-187）。
+    if (card === null || card.opened !== target.opened || card.recordId === null) {
+      setDiscardOpen(null)
+      if (card?.opened === target.opened) {
+        // 前の破棄がサーバーでは終わっていて、画面の文を新しい記録に保存し直せなかった
+        setMessage('この下書きは既に破棄されています。画面の文は、まだ保存できていません。残すときは［下書きを保存する］を押してください。')
+        return
+      }
+      const why = replacedDraft.current?.opened === target.opened ? replacedDraft.current.text : '［下書きを破棄する］を押した後に、下書きが別のものに替わりました。'
+      setMessage(`${why}今の操作では何も破棄していません。${card !== null && card.recordId !== null ? '今は別の下書きを開いています。内容を確かめてください。' : ''}`)
+      return
+    }
+    setMessage(null)
     // 破棄の結果が分かるまで、保存（自動の保存・画面を離れる前の保存）を待たせる。待った保存は、替わった後の下書きを読む（#1173）。
     let release = () => {}
     const hold = new Promise<null>((resolve) => {
@@ -1313,7 +1334,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       })
       if (!r.ok) {
         if (r.problem.status === 400) {
-          setDiscardOpen({ sending: false, error: '破棄の理由を入れてください（500文字まで）。' })
+          setDiscardOpen({ target, sending: false, error: '破棄の理由を入れてください（500文字まで）。' })
           return
         }
         if (r.problem.status >= 500 || r.problem.type === 'commit-outcome-unknown') {
@@ -1718,6 +1739,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           ? null
           : `先に、${draftCounts} の下書きを確定か破棄してください`
   const isCorrection = draft.versionNumber > 1
+  /** 破棄の窓に書く下書き。窓を開いた後に下書きが別のものに替わっても、窓は開いたときの下書きを指したままにする（HZ-187）。 */
+  const discardShown = discardOpen === null || discardOpen.target.opened === draft.opened ? draft : discardOpen.target
   const baseVersion = isCorrection ? records.finalizedVersions.find((v) => v.recordId === draft.recordId) : undefined
   // 確定の帯に出す理由は、どの組み合わせでも1つの文だけにする（帯の2行の高さに収める）。
   // 下書きの理由を先にする：下書きは記録の面の外（指示の面）にあり、訂正の理由の欄は4欄のすぐ上に見えているため。
@@ -2367,7 +2390,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
               </span>
               {rewriteInBar && rewriteEntryButton}
               {draft.recordId !== null && (
-                <button type="button" disabled={block !== null || confirm !== null} onClick={() => setDiscardOpen({ sending: false, error: null })}>
+                <button type="button" disabled={block !== null || confirm !== null} onClick={() => setDiscardOpen({ target: draft, sending: false, error: null })}>
                   下書きを破棄する
                 </button>
               )}
@@ -2563,9 +2586,9 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
           title="下書きを破棄する"
           patient={patient}
           lines={[
-            `${encounterLine}　${isCorrection ? `訂正の下書き（第${draft.versionNumber}版）` : draft.rewriteOf !== null ? '書き直しの下書き' : '下書き'}${draft.lastDraftedAt !== null ? `　最後に保存 ${formatTime(draft.lastDraftedAt)}` : ''}`,
+            `${encounterLine}　${discardShown.versionNumber > 1 ? `訂正の下書き（第${discardShown.versionNumber}版）` : discardShown.rewriteOf !== null ? '書き直しの下書き' : '下書き'}${discardShown.lastDraftedAt !== null ? `　最後に保存 ${formatTime(discardShown.lastDraftedAt)}` : ''}`,
             '破棄した下書きは戻せません。破棄したことと理由は記録に残ります。保存していない変更も破棄されます。',
-            ...(isCorrection ? [`元の確定した版（第${draft.versionNumber - 1}版）はそのまま残ります。`] : []),
+            ...(discardShown.versionNumber > 1 ? [`元の確定した版（第${discardShown.versionNumber - 1}版）はそのまま残ります。`] : []),
           ]}
           reasonLabel="破棄の理由*"
           actionLabel="破棄する"

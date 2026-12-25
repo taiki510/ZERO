@@ -1,5 +1,6 @@
-// 下書きの破棄と、その後の書き直しの細かい分かれ（#1173、HZ-110）。受入テスト discardRewrite.acceptance.test.tsx が見ていない場面を確かめる：
-// 破棄できたか分からないまま読み直しも失敗したときの、訂正・書き直し・引用のある下書き／確定した記録がある受付／別の画面での確定・作成／続けての破棄／破棄の途中の保存。
+// 下書きの破棄と、その後の書き直しの細かい分かれ（#1173、HZ-110・HZ-187）。受入テスト discardRewrite.acceptance.test.tsx が見ていない場面を確かめる：
+// 破棄できたか分からないまま読み直しも失敗したときの、訂正・書き直し・引用のある下書き／確定した記録がある受付／別の画面での確定・作成／続けての破棄／破棄の途中の保存／
+// 破棄の窓を開いた後に、開いている下書きが別のものに替わる。
 // 架空の患者だけを使う。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -63,6 +64,11 @@ class FakeServer {
     return this.calls.filter((c) => c.method === method && c.url === url)
   }
 
+  /** 破棄を送った先。 */
+  discarded(): string[] {
+    return this.calls.filter((c) => c.method === 'POST' && c.url.endsWith('/discard')).map((c) => c.url.split('/')[3])
+  }
+
   readonly fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const url = String(input)
     const method = init?.method ?? 'GET'
@@ -82,6 +88,12 @@ class FakeServer {
     }
     if (url === '/api/encounters/e-1/records') return this.create()
     if (url === '/api/records/r-1/discard') return this.discard()
+    // r-1 のほかの下書きは、送れば破棄される（サーバーは、書き手と値がそろっていれば断らない）
+    const other = /^\/api\/records\/(r-[23])\/discard$/.exec(url)
+    if (other) {
+      this.myDrafts = this.myDrafts.filter((d) => d.recordId !== other[1])
+      return json({ recordId: other[1], versionNumber: 1, discardedAt: '2026-12-04T01:35:00Z' })
+    }
     if (url === '/api/records/r-1/draft') return this.saveOld()
     if (url === '/api/records/r-2/draft') return json({ revision: 2, lastDraftedAt: at, clinicalAtOutsideServiceDate: false })
     if (/^\/api\/patients\/p-1/.test(url)) return json(detail)
@@ -136,6 +148,17 @@ async function discardWithoutKnowing(server: FakeServer) {
   await waitFor(() => expect(screen.queryByRole('dialog', { name: '下書きを破棄する' })).toBeNull())
   await settle()
 }
+
+/** r-1 への保存を、呼ぶまで答えない形にする。 */
+function holdSave(server: FakeServer): (answer: Response) => Promise<void> {
+  let resolve: (r: Response) => void = () => {}
+  server.saveOld = () => new Promise((done) => (resolve = done))
+  return async (answer) => {
+    resolve(answer)
+    await settle()
+  }
+}
+const discardDialog = () => screen.queryByRole('dialog', { name: '下書きを破棄する' })
 
 afterEach(() => {
   cleanup()
@@ -287,5 +310,127 @@ describe('#1173 破棄の途中の保存（record-corrections.md 16.6）', () =>
     await settle()
     expect(server.sent('PUT', '/api/records/r-1/draft')).toHaveLength(0)
     expect(server.sent('POST', '/api/encounters/e-1/records')).toHaveLength(0)
+  })
+})
+
+describe('#1173 破棄の窓を開いた後に、開いている下書きが別のものに替わったとき（HZ-187）', () => {
+  /** 別の画面で r-1 を片付け、（あれば）新しい下書き r-3 を保存した。 */
+  const elsewhere = {
+    '別の画面で破棄': { type: 'draft-discarded', versions: [], notice: /この下書きは破棄されています.*何も破棄していません/ },
+    '別の画面で確定': { type: 'draft-already-finalized', versions: [finalized('r-1')], notice: /この記録は、既に確定されています.*何も破棄していません/ },
+  } as const
+  const cases = (Object.keys(elsewhere) as (keyof typeof elsewhere)[]).flatMap((how) => (['応答が返る前', '応答が返った後'] as const).map((when) => [how, when] as const))
+
+  /** 欄に書き足し、保存を送ったまま窓を開き、［破棄する］を押す前か後に、その保存が断られる。 */
+  async function pressAround(server: FakeServer, how: keyof typeof elsewhere, when: '応答が返る前' | '応答が返った後', left: Record<string, unknown>[]) {
+    await open(server)
+    const answer = holdSave(server)
+    write('最初の画面で書き足した文')
+    fireEvent.blur(subjective())
+    const dialog = await openDiscardDialog()
+    expect(server.sent('PUT', '/api/records/r-1/draft')).toHaveLength(1)
+    server.myDrafts = left
+    server.finalizedVersions = [...elsewhere[how].versions]
+    const refused = () => answer(problem(409, elsewhere[how].type))
+    if (when === '応答が返った後') {
+      await refused()
+      // 窓は、開いたときの下書き（10:31 に保存）を指したまま
+      expect(discardDialog()?.textContent).toContain('最後に保存 10:31')
+    }
+    submitDiscard(dialog)
+    await settle()
+    if (when === '応答が返る前') await refused()
+    await waitFor(() => expect(discardDialog(), '窓が黙って残らない').toBeNull())
+    await settle()
+  }
+
+  it.each(cases)('%sして新しい下書きがあり、保存の%sに［破棄する］を押す：新しい下書きへ破棄を送らず、窓を閉じて知らせる', async (how, when) => {
+    const server = new FakeServer([draft()])
+    await pressAround(server, how, when, [draft({ recordId: 'r-3', revision: 7, subjective: '別の画面で書いた残すべき文', lastDraftedAt: '2026-12-04T01:50:00Z' })])
+    expect(server.discarded()).toEqual([])
+    expect(screen.getByText(elsewhere[how].notice).textContent).toContain('今は別の下書きを開いています')
+    expect(screen.queryByText(/下書きを破棄しました/)).toBeNull()
+    expect(subjective().value).toBe('別の画面で書いた残すべき文')
+
+    // 内容を確かめて窓を開き直せば、その下書きを破棄できる
+    submitDiscard(await openDiscardDialog())
+    expect(await screen.findByText(/下書きを破棄しました/)).toBeTruthy()
+    expect(server.discarded()).toEqual(['r-3'])
+  })
+
+  it.each(cases)('%sして残る下書きがなく、保存の%sに［破棄する］を押す：何も送らず、窓を閉じて知らせる', async (how, when) => {
+    const server = new FakeServer([draft()])
+    await pressAround(server, how, when, [])
+    expect(server.discarded()).toEqual([])
+    expect(screen.getByText(elsewhere[how].notice).textContent).not.toContain('別の下書き')
+    expect(screen.queryByText(/下書きを破棄しました/)).toBeNull()
+  })
+
+  it('保存が通って revision だけが進んだときは、同じ下書きを新しい revision で1回だけ破棄する。待つ間は［やめる］と二度押しを受けない', async () => {
+    const server = new FakeServer([draft()])
+    await open(server)
+    const answer = holdSave(server)
+    write('最初の画面で書き足した文')
+    fireEvent.blur(subjective())
+    const dialog = await openDiscardDialog()
+    submitDiscard(dialog)
+    expect((within(dialog).getByRole('button', { name: 'やめる' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((within(dialog).getByRole('button', { name: '破棄する' }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(dialog).getByRole('button', { name: '破棄する' }))
+    server.discard = () => {
+      server.myDrafts = []
+      return json({ recordId: 'r-1', versionNumber: 1, discardedAt: '2026-12-04T01:35:00Z' })
+    }
+    await answer(json({ revision: 4, lastDraftedAt: at, clinicalAtOutsideServiceDate: false }))
+    expect(await screen.findByText(/下書きを破棄しました（/)).toBeTruthy()
+    expect(server.sent('POST', '/api/records/r-1/discard').map((c) => c.body.expectedRevision)).toEqual([4])
+  })
+
+  /** 破棄の結果が分からないまま書き、その保存を送った状態で窓を開いて［破棄する］を押す。 */
+  async function discardAgainWhileSaving(server: FakeServer) {
+    await open(server)
+    await discardWithoutKnowing(server)
+    const answer = holdSave(server)
+    write('分からない間に書いた文')
+    fireEvent.blur(subjective())
+    submitDiscard(await openDiscardDialog())
+    await answer(problem(409, 'draft-discarded'))
+    await waitFor(() => expect(discardDialog()).toBeNull())
+    await settle()
+  }
+
+  it('前の破棄が終わっていて、画面の文を新しい記録に保存し直したとき：窓で見ていた文のままなので、その新しい記録を破棄する', async () => {
+    const server = new FakeServer([draft()])
+    await discardAgainWhileSaving(server)
+    expect(server.sent('PUT', '/api/records/r-2/draft').map((c) => c.body.subjective)).toEqual(['分からない間に書いた文'])
+    expect(server.discarded()).toEqual(['r-1', 'r-2'])
+    expect(screen.getByText(/下書きを破棄しました/)).toBeTruthy()
+    expect(subjective().value).toBe('')
+  })
+
+  it('前の破棄が終わっていて、画面の文を新しい記録に保存し直せなかったとき：窓を閉じて知らせ、文を欄に残す', async () => {
+    const server = new FakeServer([draft()])
+    server.create = () => problem(500, 'internal-error')
+    await discardAgainWhileSaving(server)
+    expect(server.discarded()).toEqual(['r-1'])
+    expect(screen.getByText(/この下書きは既に破棄されています。画面の文は、まだ保存できていません/)).toBeTruthy()
+    expect(screen.queryByText(/下書きを破棄しました/)).toBeNull()
+    expect(subjective().value).toBe('分からない間に書いた文')
+  })
+})
+
+describe('#1173 画面が消えた後（ロックなど）に届いた「破棄済み」（HZ-102）', () => {
+  it('破棄の結果が分からないまま送った保存の応答が、画面が消えた後に届いても、新しい記録を作らない', async () => {
+    const server = new FakeServer([draft()])
+    await open(server)
+    await discardWithoutKnowing(server)
+    const answer = holdSave(server)
+    write('分からない間に書いた文')
+    fireEvent.blur(subjective())
+    expect(server.sent('PUT', '/api/records/r-1/draft')).toHaveLength(1)
+    cleanup()
+    await answer(problem(409, 'draft-discarded'))
+    expect(server.sent('POST', '/api/encounters/e-1/records')).toHaveLength(0)
+    expect(server.sent('PUT', '/api/records/r-2/draft')).toHaveLength(0)
   })
 })
