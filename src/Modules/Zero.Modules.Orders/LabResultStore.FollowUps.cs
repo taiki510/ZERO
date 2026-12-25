@@ -472,13 +472,6 @@ internal sealed partial class LabResultStore
     /// <summary>DB の今の時刻（トランザクションの開始の時刻。未来の日時を拒む。5.3）。</summary>
     public Task<DateTimeOffset> NowAsync(CancellationToken ct) => Db.NowAsync(ct);
 
-    /// <summary>@me が確認したか、指示を出した、取り消した結び付けか（取消の知らせの既読の相手。6.7。確認メモ 7.6 の not-reviewer の条件を広げた）。</summary>
-    public async Task<bool> ReviewedOrInstructedLinkAsync(Guid link, CancellationToken ct) =>
-        (await Db.QueryAsync("""
-            SELECT EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.link_id = @l AND w.reviewed_by = @me)
-                OR EXISTS (SELECT 1 FROM orders.lab_followup x WHERE x.link_id = @l AND x.instructed_by = @me)
-            """, r => r.GetBoolean(0), ct, ("l", link), ("me", CurrentStaff.Value))).Single();
-
     /// <summary>取り消した結び付けを指す指示（指示した医師への知らせの followUps[]。6.7）。</summary>
     public Task<List<LabFollowUpFacts>> FollowUpsOfLinksAsync(IReadOnlyCollection<Guid> reports, CancellationToken ct) =>
         reports.Count == 0 ? Task.FromResult(new List<LabFollowUpFacts>()) : FollowUpsOfReportsAsync(reports, ct);

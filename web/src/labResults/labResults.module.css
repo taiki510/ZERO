@@ -33,6 +33,12 @@
   gap: var(--zero-space-1) var(--zero-space-3);
 }
 
+/* 職員が書いた理由を含む文：改行を残し、切れ目のない長い文は折り返す */
+.asWritten {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* 受診時に説明する結果の件数の行（lab-result-followups.md 13.7 の5） */
 .explain {
   display: flex;
@@ -45,6 +51,12 @@
 /* 受付番号のような識別の値を、行の途中で折り返して2行に割らない（どの報告かを読み違えないため） */
 .nowrap {
   white-space: nowrap;
+}
+
+/* フォーカスを移す知らせ（UI-6-9・7-3） */
+.focusable:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
 }
 
 .reportList {
@@ -109,6 +121,11 @@
   border-radius: var(--zero-radius-panel);
   background: var(--zero-color-surface);
   padding: var(--zero-space-2) var(--zero-space-3);
+}
+
+/* 診察画面の参照の面は幅が狭い：左右の余白を詰め、見出しの印と［確認済みにする］を1段に収める（LI-V19） */
+.reportExam {
+  padding-inline: var(--zero-space-2);
 }
 
 .reportHead {

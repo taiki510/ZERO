@@ -4,6 +4,7 @@
 import { UnexpectedResponseError } from '../auth/session'
 import { parseSummary, type FollowUpSummary } from '../labFollowUps/api'
 import { call, type ApiResult, type StaffRef } from '../patients/api'
+import { parsePreviousUnlink, type PreviousUnlink } from './sameSpecimen'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -97,7 +98,13 @@ export function parseLabValue(v: unknown, fallbackItem?: { itemCode: string; ite
   }
 }
 
-export type LabPoint = LabValue & { readonly reportId: string; readonly collectedOn: string; readonly blockedCorrection: BlockedMark | null }
+export type LabPoint = LabValue & {
+  readonly reportId: string
+  readonly collectedOn: string
+  readonly blockedCorrection: BlockedMark | null
+  /** 同じ検体かもしれない別の報告の、この患者との結び付けが取り消されている（lab-results-import.md 6.4.1。HZ-528）。 */
+  readonly sameSpecimenUnlinked: boolean
+}
 
 export type LabSeries = {
   readonly key: string
@@ -121,6 +128,8 @@ export type LabReportSummary = {
   readonly reviewState: ReviewState
   readonly corrected: boolean
   readonly blockedCorrection: BlockedMark | null
+  /** 同じ検体かもしれない別の報告の、この患者との結び付けが取り消されている（lab-results-import.md 6.4.1。HZ-528）。 */
+  readonly sameSpecimenUnlinked: boolean
   readonly hasUrgentFlag: boolean
   readonly hasOutOfReference: boolean
   /** この報告への対応の指示（生きている結び付けのものだけ。lab-result-followups.md 6.9）。応答になければ null（「指示なし」と読ませない。HZ-575）。 */
@@ -154,7 +163,7 @@ export function parseTable(v: unknown): LabTable {
       otherUnits: others,
       points: list(x.points).map((p) => {
         const pr = rec(p)
-        return { ...parseLabValue(p, { itemCode, itemName }), unit: typeof pr.unit === 'string' ? pr.unit : unit, reportId: str(pr.reportId, '報告'), collectedOn: str(pr.collectedOn, '採取日'), blockedCorrection: blocked(pr.blockedCorrection) }
+        return { ...parseLabValue(p, { itemCode, itemName }), unit: typeof pr.unit === 'string' ? pr.unit : unit, reportId: str(pr.reportId, '報告'), collectedOn: str(pr.collectedOn, '採取日'), blockedCorrection: blocked(pr.blockedCorrection), sameSpecimenUnlinked: pr.sameSpecimenUnlinked === true }
       }),
     }
   })
@@ -171,6 +180,7 @@ export function parseTable(v: unknown): LabTable {
       reviewState: reviewState(rr.reviewState),
       corrected: rr.correctionState === 'corrected',
       blockedCorrection: blocked(rr.blockedCorrection),
+      sameSpecimenUnlinked: rr.sameSpecimenUnlinked === true,
       hasUrgentFlag: rr.hasUrgentFlag === true,
       hasOutOfReference: rr.hasOutOfReference === true,
       followUps: Array.isArray(rr.followUps) ? rr.followUps.map(parseSummary) : null,
@@ -199,6 +209,10 @@ export type LinkRecord = {
   readonly linkedAt: string | null
   readonly reviewer: StaffRef | null
   readonly unlinked: boolean
+  /** 生きている結び付けだけ：別の報告で結び付けの取消あり（真偽だけは管理栄養士にも返る）。 */
+  readonly sameSpecimenUnlinked: boolean
+  /** 生きている結び付けだけ：いまの結び付けの前にあった取消。応答に並びがなければ null（管理栄養士。中身を推測で補わない）。 */
+  readonly previousUnlinks: readonly PreviousUnlink[] | null
   readonly reviews: readonly ReviewRecord[]
 }
 
@@ -237,6 +251,8 @@ export function parseDetail(v: unknown): LabReportDetail {
       linkedAt: optStr(l.linkedAt),
       reviewer: staff(l.reviewer),
       unlinked: isRecord(l.unlink) || typeof l.unlinkedAt === 'string',
+      sameSpecimenUnlinked: l.sameSpecimenUnlinked === true,
+      previousUnlinks: Array.isArray(l.previousUnlinks) ? l.previousUnlinks.map(parsePreviousUnlink) : null,
       reviews: (Array.isArray(l.reviews) ? l.reviews : []).map((w) => {
         const wr = rec(w)
         return {

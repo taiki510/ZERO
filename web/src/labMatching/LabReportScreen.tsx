@@ -10,9 +10,10 @@ import { referenceText } from '../labResults/labText'
 import { formatBirth, sexLabels } from '../patients/format'
 import { ReasonDialog } from '../patients/ReasonDialog'
 import { Button, formatDate, formatDateTime, Mark, Notice, Panel, PatientNumber, StateLabel, ZeroLook } from '../ui'
-import { liveLink, type LinkedPatient, type ReportDetail, type ReportLink } from './api'
+import { PreviousUnlinks } from '../labResults/SameSpecimenNotices'
+import { liveLink, remainingAfterUnlinks, type LinkedPatient, type ReportDetail, type ReportLink } from './api'
 import styles from './labMatching.module.css'
-import { AlreadyUnlinked, CurrentState, IdentityChanged, NoticeArea, type Target } from './parts'
+import { AlreadyUnlinked, CurrentState, IdentityChanged, NoticeArea, RemainsAtPatient, type Target } from './parts'
 import { useAlive, useArrivalFocus, useReportReader, type FreshRead } from './reader'
 import { differingFieldsText, fileSexText, identityChanged, methodText, notWritten, staffText } from './text'
 import { UnlinkDialog, type UnlinkOutcome, type UnlinkSnapshot } from './UnlinkDialog'
@@ -24,16 +25,22 @@ type Props = {
   onBack: () => void
   /** LM2 を開く。 */
   onLink: (reportId: string) => void
+  /** 別の報告をこの画面（LM3）で開く（取り消した後に残っている報告。枠が画面を作り直す）。 */
+  onOpenReport: (reportId: string) => void
   /** いまの結び付けの患者を開く（医師・看護師）。ふつうの患者を開く口を通す。 */
   onOpenPatient: ((patient: LinkedPatient) => void) | null
   /** 結び付けが変わった・変わったかもしれない（左の列の件数を読み直す）。 */
   onChanged: () => void
 }
 
+type UnlinkTarget = Extract<Target, { after: 'unlink' }>
+
 type Message =
   /** 取り消されたかを、報告を読み直して確かめている間。 */
   | { readonly kind: 'checking' }
   | { readonly kind: 'plain'; readonly level: 'done' | 'warning' | 'error'; readonly text: string }
+  /** 取り消したことは分かったが、残る報告を確かめる読み直しに失敗している（読めるまで消さない）。who は「…との結び付けを取り消しました。」。 */
+  | { readonly kind: 'undone-unchecked'; readonly who: string; readonly target: UnlinkTarget }
   | { readonly kind: 'already'; readonly link: ReportLink; readonly live: ReportLink | null }
   | { readonly kind: 'current'; readonly lead: string | null; readonly target: Target; readonly read: FreshRead }
 
@@ -46,7 +53,19 @@ function failedText(r: Exclude<FreshRead, { kind: 'ok' }>): string {
   return '検査結果の報告を読み込めませんでした（結び付いていないのではありません）。'
 }
 
-export function LabReportScreen({ reportId, canMatch, onBack, onLink, onOpenPatient, onChanged }: Props) {
+const remainingUnknownText = '取り消しましたが、同じ検体かもしれない別の報告が残っているかを、確かめられませんでした。'
+
+/** 取り消したと分かっているときの知らせ。読み直せていなければ、残る報告を確かめられていないこととして持つ。 */
+function undoneMessage(who: string, target: UnlinkTarget, read: FreshRead): Message {
+  if (read.kind !== 'ok') return { kind: 'undone-unchecked', who, target }
+  const recorded = read.detail.links.find((l) => l.linkNo === target.linkNo) ?? null
+  // 取り消した後に別の患者に結び付け直されていれば、「照合できなかった結果」にはない。今の患者を出す（PR #1091 コード R5）。
+  if (recorded === null || recorded.unlink === null || liveLink(read.detail) !== null) return { kind: 'current', lead: null, target, read }
+  const more = remainingAfterUnlinks(read.detail).length > 0 ? '同じ検体かもしれない別の報告が残っています。下の注意を読んでください。' : ''
+  return { kind: 'plain', level: 'done', text: `${who}この結果は「照合できなかった結果」にあります。${more}` }
+}
+
+export function LabReportScreen({ reportId, canMatch, onBack, onLink, onOpenReport, onOpenPatient, onChanged }: Props) {
   const alive = useAlive()
   const { read, ask } = useReportReader(reportId)
   const [report, setReport] = useState<Report>({ kind: 'loading' })
@@ -79,7 +98,7 @@ export function LabReportScreen({ reportId, canMatch, onBack, onLink, onOpenPati
     setDialog(null)
     if (outcome.kind === 'cancelled') return
     onChanged()
-    const target: Target = { after: 'unlink', linkNo: link.linkNo, patient: link.patient }
+    const target: UnlinkTarget = { after: 'unlink', linkNo: link.linkNo, patient: link.patient }
     if (outcome.kind === 'not-found') {
       setMessage({ kind: 'plain', level: 'error', text: 'この患者か結果を開けません。一覧に戻ってください。' })
       return
@@ -93,10 +112,7 @@ export function LabReportScreen({ reportId, canMatch, onBack, onLink, onOpenPati
     const who = `${link.patient.name}（患者ID ${link.patient.patientNumber.padStart(7, '0')}）との結び付けを取り消しました。`
     switch (outcome.kind) {
       case 'done':
-        // 取り消した後に別の患者に結び付け直されていれば、「照合できなかった結果」にはない。今の患者を出す（PR #1091 コード R5）。
-        if (recorded !== null && recorded.unlink !== null && live === null) setMessage({ kind: 'plain', level: 'done', text: `${who}この結果は「照合できなかった結果」にあります。` })
-        else if (now === null && !outcome.resend) setMessage({ kind: 'plain', level: 'done', text: who })
-        else setMessage({ kind: 'current', lead: null, target, read: r })
+        setMessage(undoneMessage(who, target, r))
         return
       case 'already-unlinked':
         if (recorded === null) setMessage({ kind: 'current', lead: 'この結び付けは、先に取り消されています。いまの操作では記録していません。', target, read: r })
@@ -128,12 +144,26 @@ export function LabReportScreen({ reportId, canMatch, onBack, onLink, onOpenPati
     const r = await load()
     if (!alive.current) return
     setReloading(false)
-    if (r !== null && message?.kind === 'current') setMessage({ ...message, read: r })
+    if (r === null) return
+    if (message?.kind === 'current') setMessage({ ...message, read: r })
+    // 読めるまでは「確かめられませんでした」を消さない。読めたら、残る報告があることを完了の知らせに続ける
+    if (message?.kind === 'undone-unchecked' && r.kind === 'ok') setMessage(undoneMessage(message.who, message.target, r))
+    refocus((n) => n + 1)
   }
+
+  // ［もう一度読み込む］は、読んでいる間は押せず、読めたら消える。フォーカスがページの外（body）に落ちたら、失敗ならボタンへ、読めたら知らせか見出しへ置く（UI-7-6）。
+  const [refocused, refocus] = useState(0)
+  const retryRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (refocused === 0 || (document.activeElement !== null && document.activeElement !== document.body)) return
+    ;(retryRef.current ?? messageRef.current ?? headingRef.current)?.focus()
+  }, [refocused])
 
   const detail = report.kind === 'ready' ? report.detail : null
   const live = detail === null ? null : liveLink(detail)
   const checking = message?.kind === 'checking'
+  // 取り消した後も前の患者に残っている、同じ検体かもしれない別の報告（患者ごとに1つの注意。6.4.1・13.9）
+  const remains = detail === null ? null : remainingAfterUnlinks(detail).map((g) => <RemainsAtPatient key={g.patient.patientId} group={g} onOpenReport={onOpenReport} />)
   return (
     <section aria-labelledby="lab-report-title" className={styles.screen}>
       <ZeroLook>
@@ -158,6 +188,7 @@ export function LabReportScreen({ reportId, canMatch, onBack, onLink, onOpenPati
             <NoticeArea ref={messageRef}>
               {message.kind === 'checking' && <p role="status">今の状態を確かめています…</p>}
               {message.kind === 'plain' && <Notice kind={message.level}>{message.text}</Notice>}
+              {message.kind === 'undone-unchecked' && <Notice kind="done">{message.who}</Notice>}
               {message.kind === 'already' && (
                 <Notice kind="warning">
                   <AlreadyUnlinked link={message.link} live={message.live} />
@@ -175,10 +206,10 @@ export function LabReportScreen({ reportId, canMatch, onBack, onLink, onOpenPati
             <NoticeArea>
               <Notice kind="error">
                 <span className={styles.line}>
-                  <span>{report.text}</span>
+                  <span>{message?.kind === 'undone-unchecked' ? remainingUnknownText : report.text}</span>
                   {/* 今の状態の文が出ている間は、そのそばの［今の状態を読み直す］を使う（同じ操作を2つ並べない） */}
                   {message?.kind !== 'current' && (
-                    <Button busy={reloading} busyText="読み込んでいます…" onClick={() => void reload()}>
+                    <Button ref={retryRef} busy={reloading} busyText="読み込んでいます…" onClick={() => void reload()}>
                       もう一度読み込む
                     </Button>
                   )}
@@ -196,6 +227,12 @@ export function LabReportScreen({ reportId, canMatch, onBack, onLink, onOpenPati
               <FilePanel detail={detail} linked={live !== null} />
               <Panel title="いまの結び付け" variant="card">
                 <div className={styles.gap}>
+                  {live !== null && (
+                    <>
+                      <PreviousUnlinks undone={live.previousUnlinks} place="report" canUndo={canMatch} />
+                      {remains}
+                    </>
+                  )}
                   {live === null ? (
                     <Notice kind="warning">
                       <span className={styles.stack}>
@@ -230,6 +267,7 @@ export function LabReportScreen({ reportId, canMatch, onBack, onLink, onOpenPati
                       </span>
                     </>
                   )}
+                  {live === null && remains}
                   <PastLinks detail={detail} />
                 </div>
               </Panel>
