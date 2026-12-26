@@ -95,7 +95,7 @@ function WindowHead({ target, row, guide }: { target: EditTarget; row: Preinterv
 }
 
 /** 操作の列。段（送っている・結果が分からない・もう送れない）ごとに、置くボタンを替える。 */
-function WindowActions({ flow, name, busyText, disabled, onSubmit, onCancel }: { flow: EditFlow; name: string; busyText: string; disabled: boolean; onSubmit: () => void; onCancel: () => void }) {
+function WindowActions({ flow, name, busyText, disabled, onSubmit, onCancel }: { flow: EditFlow; name: string; busyText: string; disabled: boolean; /** clicks は click の detail（flow.submit に渡す）。 */ onSubmit: (clicks: number) => void; onCancel: () => void }) {
   const { phase } = flow
   if (phase === 'ended') return <DialogActions cancel={<Button onClick={flow.close}>閉じる</Button>} action={null} />
   const sending = phase === 'sending' || phase === 'resending'
@@ -114,7 +114,7 @@ function WindowActions({ flow, name, busyText, disabled, onSubmit, onCancel }: {
             もう一度送って確かめる
           </Button>
         ) : (
-          <Button key="submit" variant="heavy" busy={phase !== 'edit'} busyText={sending ? busyText : '今の版を読み込んでいます…'} disabled={disabled} onClick={onSubmit}>
+          <Button key="submit" variant="heavy" busy={phase !== 'edit'} busyText={sending ? busyText : '今の版を読み込んでいます…'} disabled={disabled} onClick={(e) => onSubmit(e.detail)}>
             {name}
           </Button>
         )
@@ -284,9 +284,9 @@ export function CorrectPreinterviewDialog({ target, limited, withReason, onClose
       setAsking(true)
     } else flow.close()
   }
-  const submit = () => {
+  const submit = (clicks: number) => {
     if (cannot !== null) return
-    flow.submit({ ...editKey(target, base, reason), measuredAt: measuredAtOf(base, rows, inputs), interview: limited ? null : interviewOf(rows, inputs), measurements: measurementsOf(rows, inputs, confirmed) })
+    flow.submit({ ...editKey(target, base, reason), measuredAt: measuredAtOf(base, rows, inputs), interview: limited ? null : interviewOf(rows, inputs), measurements: measurementsOf(rows, inputs, confirmed) }, clicks)
   }
 
   const n = base.versionNumber
@@ -355,7 +355,7 @@ export function CorrectPreinterviewDialog({ target, limited, withReason, onClose
               <Button ref={stayRef} onClick={back}>
                 閉じずに戻る
               </Button>
-              <Button onClick={() => onClose({ kind: 'close' })}>入力を捨てて閉じる</Button>
+              <Button onClick={flow.leave}>入力を捨てて閉じる</Button>
             </span>
           </Notice>
         ) : (
@@ -427,8 +427,7 @@ function DiffTableRow({ row, text, locked, changed, cleared, error, range, confi
           </>
         ) : (
           <div className={styles.input}>
-            <TextField {...common} type="text" inputMode={row.kind === 'value' ? 'decimal' : undefined} autoComplete="off" numeric className={styles.value} unit={unit ?? undefined} onChange={(e) => onChange(e.target.value)} />
-            {row.kind === 'time' && <span className={styles.muted}>24時間制</span>}
+            <TextField {...common} type="text" inputMode={row.kind === 'value' ? 'decimal' : undefined} autoComplete="off" numeric className={styles.value} unit={unit ?? '24時間制'} onChange={(e) => onChange(e.target.value)} />
             {mark}
           </div>
         )}
@@ -527,7 +526,7 @@ export function VoidPreinterviewDialog({ target, limited, withReason, onClose }:
           {blank && phase === 'edit' && <DialogCannot>理由を入れると［取消にする］を押せます。</DialogCannot>}
         </div>
       )}
-      <WindowActions flow={flow} name="取消にする" busyText="取消しています…" disabled={blank} onSubmit={() => flow.submit(editKey(target, base, reason))} onCancel={flow.close} />
+      <WindowActions flow={flow} name="取消にする" busyText="取消しています…" disabled={blank} onSubmit={(clicks) => flow.submit(editKey(target, base, reason), clicks)} onCancel={flow.close} />
     </Dialog>
   )
 }

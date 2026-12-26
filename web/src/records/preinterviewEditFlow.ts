@@ -1,6 +1,6 @@
 // 予診の訂正・取消の窓に共通の、送信と断りの扱い（docs/specs/preinterview.md 15.6。#531）。
 // 守ること：1回の［訂正を記録する］［取消にする］で1回だけ送る／結果が分からないときは、同じ本文・同じ requestId でだけ送り直す／
-// 送り直しの後は「記録していない」と言い切らない／窓が消えた後に届いた応答では、何もしない（15.7 の5。HZ-104・HZ-131）。
+// 送り直しの後は「記録していない」と言い切らない／409 の後に替わった版へは、続けて押した2回目では送らない／窓が消えた後に届いた応答では、何もしない（15.7 の5。HZ-104・HZ-131）。
 import { useContext, useRef, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type ApiResult, type Problem } from '../patients/api'
@@ -17,6 +17,12 @@ export type EditMessage = { readonly kind: NoticeKind; readonly text: string }
  * rereading：今の版を読み直している。unread：今の版を読めなかった。ended：もう送れない（［閉じる］だけ）。
  */
 export type Phase = 'edit' | 'sending' | 'unknown' | 'resending' | 'rereading' | 'unread' | 'ended'
+
+/**
+ * 窓の中身を今の版に替えてから、マウス・指の押しを受けるまでの長さ（ミリ秒）。替わった中身を読む前に届いた押し（2度押しの2回目）を受けない。
+ * click の detail だけで見分けないのは、間が OS の2度押しの長さ（およそ500ミリ秒）を超えた2回目が、1回目の押しとして届くため。
+ */
+const replacedGuardMs = 1000
 
 const words = {
   correct: {
@@ -57,6 +63,10 @@ export function useEditFlow<B, T>({ what, target, withReason, send, onOk, onLate
   const sent = useRef<B | null>(null)
   const ending = useRef<Outcome>({ kind: 'close' })
   const conflictAgain = useRef(false)
+  /** 409 で、窓を開いたときより新しい版があると分かったか（分かった後は、記録せずに閉じても並びを読み直す）。 */
+  const outdated = useRef(false)
+  /** 窓の中身を今の版に替えた時（替えていなければ null）。 */
+  const replacedAt = useRef<number | null>(null)
 
   const end = (m: EditMessage, outcome: Outcome) => {
     ending.current = outcome
@@ -71,6 +81,7 @@ export function useEditFlow<B, T>({ what, target, withReason, send, onOk, onLate
   /** 今の版を読み直して、窓の中身を替える。読む間も窓は閉じられる（閉じた後に届いた応答は捨てる）。 */
   const readLatest = async (again: boolean): Promise<void> => {
     conflictAgain.current = again
+    outdated.current = true
     setMessage(null)
     setPhase('rereading')
     const failed = (text: string) => {
@@ -88,6 +99,7 @@ export function useEditFlow<B, T>({ what, target, withReason, send, onOk, onLate
       const m = await onLatest(latest, again)
       if (!alive.current || m === 'ended') return
       if (m === 'unread') return failed('予診を読み込めませんでした。')
+      replacedAt.current = performance.now()
       setMessage(m)
       setPhase('edit')
     } catch (error) {
@@ -150,20 +162,37 @@ export function useEditFlow<B, T>({ what, target, withReason, send, onOk, onLate
     }
   }
 
+  /**
+   * ［訂正を記録する］［取消にする］の押しを受けてよいか。同じ場所の同じボタンが、409 の後にまた押せるようになるので、
+   * 替わった中身を見る前の続けての押しでは送らない（UI-5-2・UI-5-6、15.6）。受けなかったときは、窓・入力・知らせをそのまま残す。
+   * clicks は click の detail。キーボードは0で、409 の後はフォーカスが窓へ移っているので、Enter の続けての押しは届かない。
+   */
+  const takesPress = (clicks: number): boolean => {
+    if (clicks === 0 || replacedAt.current === null) return true
+    return clicks === 1 && performance.now() - replacedAt.current >= replacedGuardMs
+  }
+  /** 何も記録せずに閉じる。 */
+  const leave = () => onClose({ kind: outdated.current ? 'outdated' : 'close' })
+
   return {
     phase,
     message,
-    submit: (body: B) => void run(body, false),
+    submit: (body: B, clicks: number) => {
+      if (takesPress(clicks)) void run(body, false)
+    },
     /** 同じ本文・同じ requestId で送り直す。 */
     resend: () => {
       if (sent.current !== null) void run(sent.current, true)
     },
     reread: () => void readLatest(conflictAgain.current),
     end,
+    leave,
     /** 送っている間は閉じられない。結果が分からないまま閉じたら、並びで確かめてもらう。 */
     close: () => {
       if (busy.current) return
-      onClose(phase === 'unknown' ? { kind: 'unresolved', what } : phase === 'ended' ? ending.current : { kind: 'close' })
+      if (phase === 'unknown') onClose({ kind: 'unresolved', what })
+      else if (phase === 'ended' && ending.current.kind !== 'close') onClose(ending.current)
+      else leave()
     },
   }
 }

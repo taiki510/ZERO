@@ -443,7 +443,7 @@ function HistoryList({
         <ol className="history-list" aria-label="記録（診療の日時の新しい順）">
           {entries.map((e) =>
             e.kind === 'preinterview' ? (
-              <li key={`pi:${e.row.versionId}`}>
+              <li key={`pi:${e.row.preinterviewId}`}>
                 <PreinterviewItem row={e.row} editing={preinterviewEditing} />
               </li>
             ) : e.kind === 'lab-order' ? (

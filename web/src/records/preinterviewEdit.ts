@@ -202,6 +202,8 @@ export function interviewOf(rows: readonly DiffRow[], inputs: Inputs): string | 
 /** 窓の終わり方。close は、何も送っていない・知らせの要らない閉じ方（並びも読み直さない）。 */
 export type Outcome =
   | { readonly kind: 'close' }
+  /** 新しい版があると窓で分かった後に、何も記録せずに閉じた（並びに古い値を残さないよう読み直す。完了の知らせは出さない）。 */
+  | { readonly kind: 'outdated' }
   | { readonly kind: 'corrected'; readonly versionNumber: number; readonly at: string }
   | { readonly kind: 'voided'; readonly at: string }
   /** 記録できたか分からないまま閉じた。 */
@@ -237,7 +239,7 @@ function voidedParts(target: EditTarget, at: string, after: AfterEdit): NoticePa
 }
 
 /** 窓を閉じて並びを読み直した後の知らせ。 */
-export function noticeOf(target: EditTarget, outcome: Exclude<Outcome, { kind: 'close' }>, after: AfterEdit): EditNoticeText {
+export function noticeOf(target: EditTarget, outcome: Exclude<Outcome, { kind: 'close' | 'outdated' }>, after: AfterEdit): EditNoticeText {
   const { row } = after
   switch (outcome.kind) {
     case 'corrected': {

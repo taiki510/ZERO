@@ -59,7 +59,8 @@
   padding: var(--zero-space-half) var(--zero-space-2);
   border-bottom: var(--zero-border-width) solid var(--zero-color-border);
   text-align: left;
-  vertical-align: middle;
+  /* 確かめ・誤りの文で行が高くなっても、今の版と訂正後の1行目をそろえる */
+  vertical-align: baseline;
   line-height: var(--zero-line-height-dense);
   overflow-wrap: anywhere;
 }
@@ -94,7 +95,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: var(--zero-space-2);
-  align-items: center;
+  align-items: baseline;
 }
 
 .diff .value {

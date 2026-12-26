@@ -1,5 +1,5 @@
 // 予診の面（docs/specs/preinterview.md、#531）。受付の予診を読み、記録できる職員には入力の欄を出す。
-// 診察画面（画面X）では読むだけ、看護師の予診の画面では入力もする。画面の細部は画面設計担当の確認の前の仮の形（preinterview.md 15節は未記入）。
+// 診察画面（画面X）では読むだけ、看護師の予診の画面では入力もする。
 // 訂正・取消・版の窓は usePreinterviewEditing（15.2〜15.7）。操作に要る値（operations）を渡した画面だけで出す。
 // 決まり（15節の「必ず入れること」）：単位は欄の横に文字で出して選ばせない／範囲の外は「入力の確かめ」で「異常」「高値」と書かず、保存した後に印を付けない／
 // 測った日時と記録した日時を見分けられるように出す／管理栄養士には身長・体重だけを出し「ない」と読ませない。
@@ -257,7 +257,8 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
         ) : (
           <ol className="history-list" aria-label="この受付の予診（測った日時の順）">
             {loaded.rows.map((row) => (
-              <li key={row.versionId}>
+              // 版が替わっても同じ札のままにする（押したボタンのフォーカスを失わない）
+              <li key={row.preinterviewId}>
                 <PreinterviewView row={row} heading={<>予診（測った日時 <At>{formatDateTime(row.measuredAt)}</At>）</>} measuredInHeading quotable={quotable} actions={editing.actionsOf(row, patientId, encounterId)} />
               </li>
             ))}
@@ -266,11 +267,14 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
       {canRecord && items !== null && (
         <form
           aria-label="予診を記録する"
+          className={styles.form}
           onSubmit={(e) => {
             e.preventDefault()
             void save(false)
           }}
         >
+          {/* 札のすぐ下に続く空の欄を、訂正の欄と思わせない（15.3） */}
+          <h3 className={styles.title}>予診を記録する</h3>
           {items.length === 0 && <p className="field-hint">測定の項目が設定されていません。管理者に設定を頼んでください（聞き取りだけを記録できます）。</p>}
           <div className="preinterview-fields">
             {items.map((i) => {

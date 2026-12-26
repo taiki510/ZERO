@@ -57,6 +57,7 @@ export function usePreinterviewEditing({ operations, place, accessReason, reread
   const [opened, setOpened] = useState<{ readonly kind: 'correct' | 'void' | 'versions'; readonly target: EditTarget } | null>(null)
   const [shown, setShown] = useState<Shown | null>(null)
   const [rereading, setRereading] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
   /** 終えた操作の回。読み直しの間に次の操作が終わったら、前の操作の知らせとフォーカスで上書きしない。 */
   const round = useRef(0)
   /** 窓を開くために押したボタン（知らせへフォーカスを移してよいかを見る）。 */
@@ -95,10 +96,33 @@ export function usePreinterviewEditing({ operations, place, accessReason, reread
     }
   }
 
+  /**
+   * 新しい版があると窓で知らせた後に、記録せずに閉じた：札に古い値を残さないよう、並びだけを読み直す（15.6）。
+   * 完了の知らせは出さず、フォーカスは押したボタンに残す。読み直せない・取消されていたときだけ知らせる。
+   * ほかの操作の回（round）は進めない（先に終えた操作の知らせを、途中で捨てないため）。
+   */
+  const refresh = async (target: EditTarget, outcome: Outcome): Promise<void> => {
+    const from = round.current
+    setRefreshing(true)
+    const rows = await reread(withReason)
+    if (!alive.current) return
+    let row = rows?.find((r) => r.preinterviewId === target.row.preinterviewId) ?? null
+    if (rows !== null && row === null) row = await latestOf(target)
+    if (!alive.current) return
+    setRefreshing(false)
+    if (from !== round.current) return
+    const put = (text: EditNoticeText, unread: boolean) => setShown((c) => ({ ...text, n: Math.min(c?.n ?? 0, 0) - 1, target, outcome, unread }))
+    const corrected: EditNoticeText = { kind: 'warning', parts: [{ text: 'この予診は、別の画面で先に訂正されています。' }] }
+    if (rows === null) put(corrected, true)
+    else if (row !== null && row.voiding !== null) put(noticeOf(target, { kind: 'already-voided' }, { row, encounterStatus: null, place, limited: !full }), false)
+    else setShown((c) => (c?.outcome.kind === 'outdated' && c.unread ? { ...c, ...corrected, n: c.n - 1, unread: false } : c)) // ［もう一度読み込む］で読めた
+  }
+
   /** 窓を閉じ、並びを読み直してから、今の状態と照らした知らせを出す（15.6 の「終わったとき」）。 */
   const finish = async (target: EditTarget, outcome: Outcome): Promise<void> => {
     setOpened(null)
     if (outcome.kind === 'close') return
+    if (outcome.kind === 'outdated') return refresh(target, outcome)
     const mine = ++round.current
     setShown(null)
     setRereading(true)
@@ -131,7 +155,7 @@ export function usePreinterviewEditing({ operations, place, accessReason, reread
   const notice = (
     <div ref={slot} tabIndex={-1} className={styles.slot}>
       <ZeroLook>
-        {rereading && <p role="status">予診を読み直しています…</p>}
+        {(rereading || refreshing) && <p role="status">予診を読み直しています…</p>}
         {shown !== null && (
           <Notice kind={shown.kind}>
             {shown.parts.map((p) => (p.strong === true ? <b key={p.text}>{p.text}</b> : <span key={p.text}>{p.text}</span>))}

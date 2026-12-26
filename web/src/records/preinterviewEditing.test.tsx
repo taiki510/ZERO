@@ -1,8 +1,8 @@
 // #531（予診の訂正・取消の画面）の、実装者の試験。受入テスト（preinterview*.acceptance.test.tsx）が見ない、実装で決めた細部と、
 // 実装前の確かめで臨床安全が推奨した3件（送り直しの 409 の後の続き、読み直しの途中で閉じる、取消の1回目の 403）を確かめる。
 // 部品と偽のサーバーは preinterviewEditKit.test.tsx。架空の患者だけを使う。
-import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { MeasurementItem, PreinterviewRow } from './preinterview'
 import { changesText, diffRows, isChanged, measurementsOf, touchedOnly } from './preinterviewEdit'
 import {
@@ -87,6 +87,193 @@ describe('15.6（HZ-104、PI-H7）：結果が分からない後の送り直し�
     expect(sent.map((b) => b.expectedVersionNumber)).toEqual([1, 1, 2])
     expect(sent[2]!.requestId).not.toBe(sent[0]!.requestId)
     expect(kit.of('pi-a').voiding).not.toBeNull()
+  })
+})
+
+describe('15.6（HZ-104、V-PI-12）：409 の後、替わった中身を見る前に続けて押した2回目では送られない。間を置いて押せば送れる', () => {
+  const kinds = {
+    correction: { ready: readyToCorrect, title: correctionTitle, sent: () => corrections(kit), path: correctionPath, unknown: '訂正を記録できたか、確かめられませんでした。', first: '（今は第2版）', again: 'この予診は、今は第2版です。入力は残っています。' },
+    void: { ready: readyToVoid, title: voidTitle, sent: () => voids(kit), path: voidPath, unknown: '取消にできたか、確かめられませんでした。', first: 'まだ取消していません。', again: 'まだ有効な予診です。' },
+  } as const
+  /** 押しの間を測る時計。実際の時間で測ると、混んだ所で「続けて」が「間を置いて」になり、落ちるため。 */
+  let clock = 5_000
+  beforeEach(() => {
+    vi.spyOn(performance, 'now').mockImplementation(() => clock)
+  })
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+  /** マウスの押し（detail は続けて押した回数。間が OS の2度押しの長さを超えた2回目は、1 で届く）。 */
+  const clickBy = (dialog: HTMLElement, name: string, detail: number) => fireEvent.click(button(dialog, name), { detail })
+
+  /** 409 で第2版に替わった窓を作る。どの道でも、最後の押しは［訂正を記録する］［取消にする］と同じ場所。 */
+  async function toReplaced(kind: keyof typeof kinds, way: '最初の送信' | '送り直し' | '［もう一度読み込む］'): Promise<HTMLElement> {
+    const k = kinds[kind]
+    await openNurseP()
+    const dialog = await k.ready()
+    if (way === '送り直し') {
+      once(kit.server, 'POST', k.path, offline)
+      clickBy(dialog, submitName[kind], 1)
+      await expectSays(k.unknown, dialog)
+    }
+    kit.correctedElsewhere('pi-a', { 'i-pulse': '80' })
+    if (way === '［もう一度読み込む］') once(kit.server, 'GET', /\/versions$/, offline)
+    clickBy(dialog, way === '送り直し' ? resendName : submitName[kind], 1)
+    if (way === '［もう一度読み込む］') {
+      await waitFor(() => button(dialog, 'もう一度読み込む'))
+      clickBy(dialog, 'もう一度読み込む', 1)
+    }
+    await expectSays(way === '送り直し' ? k.again : k.first, dialog)
+    return dialog
+  }
+
+  it.each([
+    ['correction', '最初の送信'],
+    ['correction', '送り直し'],
+    ['correction', '［もう一度読み込む］'],
+    ['void', '最初の送信'],
+    ['void', '送り直し'],
+    ['void', '［もう一度読み込む］'],
+  ] as const)('%s・%sの後：2回目（2度押しと数えられるもの・数えられないもの）では送らず、窓・入力・知らせが残る。間を置いた1回の押しでは、今の版の番号で送る', async (kind, way) => {
+    const k = kinds[kind]
+    const dialog = await toReplaced(kind, way)
+    const before = k.sent().length
+    const shown = textOf(dialog)
+    clickBy(dialog, submitName[kind], 2)
+    for (const ms of [0, 150, 350, 499]) {
+      clock += ms // 替わってから 0・150・500・999 ミリ秒
+      clickBy(dialog, submitName[kind], 1)
+    }
+    await settle()
+    expect(k.sent(), '見ていない版へ送った').toHaveLength(before)
+    expect(dialogOf(k.title)).toBe(dialog)
+    expect(textOf(dialog)).toBe(shown)
+    expect(reasonBox(dialog).value).not.toBe('')
+    if (kind === 'correction') expect(field(dialog, '体重').value).toBe('58.4')
+    expect([kit.of('pi-a').versions.length, kit.of('pi-a').voiding]).toEqual([2, null])
+
+    clock += 200
+    clickBy(dialog, submitName[kind], 2) // 連打が続いている間は、時間がたっても受けない
+    await settle()
+    expect(k.sent()).toHaveLength(before)
+    clickBy(dialog, submitName[kind], 1)
+    await dialogClosed(k.title)
+    expect(k.sent()).toHaveLength(before + 1)
+    expect(k.sent().at(-1)!.body.expectedVersionNumber).toBe(2)
+    expect(kind === 'correction' ? kit.of('pi-a').versions.length : kit.of('pi-a').voiding?.reason).toBe(kind === 'correction' ? 3 : '別の患者の予診だった')
+  })
+
+  it.each(['correction', 'void'] as const)('%s：409 がなければ、続けて押した2回目として届いた最初の押しも受ける（押せないボタンを押した直後など）', async (kind) => {
+    await openNurseP()
+    clickBy(await kinds[kind].ready(), submitName[kind], 2)
+    await dialogClosed(kinds[kind].title)
+    expect(kinds[kind].sent()).toHaveLength(1)
+  })
+})
+
+describe('15.6：新しい版があると分かった後に、記録せずに閉じたら、並びを読み直す（古い値を札に残さない）', () => {
+  const correctedNotice = 'この予診は、別の画面で先に訂正されています。'
+  const listPath = /^\/api\/encounters\/e-1\/preinterviews$/
+  const closeAfter = async (kind: 'correction' | 'void', dialog: HTMLElement) => {
+    press(dialog, 'やめる')
+    if (kind === 'correction') press(dialog, '入力を捨てて閉じる')
+    await dialogClosed(kind === 'correction' ? correctionTitle : voidTitle)
+  }
+  const conflicted = async (kind: 'correction' | 'void'): Promise<HTMLElement> => {
+    const dialog = await (kind === 'correction' ? readyToCorrect() : readyToVoid())
+    kit.correctedElsewhere('pi-a', { 'i-weight': '58.8' })
+    press(dialog, submitName[kind])
+    await expectSays('今は第2版', dialog)
+    return dialog
+  }
+
+  it.each([
+    ['correction', '画面P'],
+    ['correction', '過去の記録'],
+    ['void', '画面P'],
+    ['void', '過去の記録'],
+  ] as const)('%s・%s：札が今の値と「訂正あり」になり、完了の知らせは出ず、フォーカスは窓を開いたボタンに残る', async (kind, place) => {
+    await (place === '画面P' ? openNurseP() : openHistoryOfP1())
+    await closeAfter(kind, await conflicted(kind))
+    await waitFor(() => expect(textOf(card('pi-a'))).toContain('58.8kg'))
+    expect(textOf(card('pi-a'))).toContain('訂正あり（第2版）')
+    expect(textOf(card('pi-a'))).not.toContain('584.0')
+    await settle()
+    for (const text of ['予診を訂正しました（', '予診を取消しました（', correctedNotice, '読み直しています']) expect(screenSays(text)).toBe(false)
+    expect(document.activeElement).toBe(within(card('pi-a')).getByRole('button', { name: kind === 'correction' ? '訂正する' : '取消にする' }))
+  })
+
+  it('今の版を読めない段（［もう一度読み込む］）で閉じても、並びを読み直す', async () => {
+    await openNurseP()
+    once(kit.server, 'GET', /\/versions$/, offline)
+    const dialog = await readyToVoid()
+    kit.correctedElsewhere('pi-a', { 'i-weight': '58.8' })
+    press(dialog, submitName.void)
+    await waitFor(() => button(dialog, 'もう一度読み込む'))
+    press(dialog, 'やめる')
+    await waitFor(() => expect(textOf(card('pi-a'))).toContain('58.8kg'))
+  })
+
+  it('409 がないまま［やめる］で閉じたときは、並びを読み直さない', async () => {
+    await openNurseP()
+    const dialog = await readyToVoid()
+    const before = kit.server.calls.length
+    press(dialog, 'やめる')
+    await dialogClosed(voidTitle)
+    await settle()
+    expect(kit.server.calls.length).toBe(before)
+  })
+
+  it('並びも読めなかったら、先に訂正されていることと、読み直す操作を出す。読み直せたら今の値になり、フォーカスは body に落ちない', async () => {
+    await openNurseP()
+    const dialog = await conflicted('void')
+    once(kit.server, 'GET', listPath, offline)
+    await closeAfter('void', dialog)
+    await expectSays(`${correctedNotice}今の並びを読み込めませんでした。`)
+    const retry = screen.getByRole('button', { name: 'もう一度読み込む' })
+    retry.focus()
+    fireEvent.click(retry)
+    await waitFor(() => expect(textOf(card('pi-a'))).toContain('58.8kg'))
+    await waitFor(() => expect(screenSays('今の並びを読み込めませんでした。')).toBe(false))
+    await focusKept()
+  })
+
+  it.each(['画面P', '過去の記録'] as const)('%s：閉じるまでの間に取消されていたら、取消されていると知らせる', async (place) => {
+    await (place === '画面P' ? openNurseP() : openHistoryOfP1())
+    const dialog = await conflicted('correction')
+    kit.voidedElsewhere('pi-a')
+    await closeAfter('correction', dialog)
+    await expectSays('この予診は、すでに取消されています。')
+    await focusKept()
+  })
+
+  it('先に終えた別の予診の訂正の読み直しを待つ間に起きても、その訂正の完了の知らせは出る', async () => {
+    await openNurseP()
+    const held = holder()
+    once(kit.server, 'GET', listPath, (c) => held.hold(c))
+    press(await readyToCorrect('pi-c', '58.6'), submitName.correction)
+    await dialogClosed(correctionTitle)
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    await closeAfter('void', await conflicted('void'))
+    await waitFor(() => expect(textOf(card('pi-a'))).toContain('58.8kg'))
+    await held.deliver(0, (c) => kit.respond(c)!)
+    await expectSays('予診を訂正しました（')
+    expect(screenSays('予診を読み直しています')).toBe(false)
+  })
+
+  it('読み直しの途中で画面が消えたら（ロックなど）、届いた後に要求を1つも送らない', async () => {
+    await openHistoryOfP1()
+    const dialog = await conflicted('void')
+    const held = holder()
+    once(kit.server, 'GET', /^\/api\/record-history\/p-1$/, (c) => held.hold(c))
+    kit.voidedElsewhere('pi-a') // 並びにないので、残っていれば版の読みへ続く
+    await closeAfter('void', dialog)
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    cleanup()
+    const before = kit.server.calls.length
+    await held.deliver(0, (c) => kit.respond(c)!)
+    await settle()
+    expect(kit.server.calls.slice(before).map((c) => `${c.method} ${c.path}`)).toEqual([])
   })
 })
 
