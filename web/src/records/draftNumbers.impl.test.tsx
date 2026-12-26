@@ -610,7 +610,11 @@ describe('REQ-321・HZ-104・HZ-110：断られた理由の知らせと、待つ
     expect(screen.getByText(/訂正を始められませんでした/)).toBeTruthy()
   })
 
-  it.each(['途中だった', '先に終わった'])('［訂正する］が「新しい版がある」で断られ、読み直しが遅い間に新しい記録を書いた。その保存が、読み直しが届いたときに%s：保存できた文が欄に残り、「保存できなかった」と書かない（#1201）', async (when) => {
+  it.each([
+    ['途中だった', '断られた後'],
+    ['先に終わった', '断られた後'],
+    ['先に終わった', '断られる前'],
+  ])('［訂正する］が「新しい版がある」で断られ、読み直しが遅い間に新しい記録を書いた。その保存が、読み直しが届いたときに%s（新しい記録の欄を開いたのは%s）：保存できた文が欄に残り、「保存できなかった」と書かない（#1201）', async (when, opened) => {
     const server = new Fake([], [finalizedRow(1)])
     server.correct = () => problem('version-not-latest')
     let answer: () => void = () => undefined
@@ -624,8 +628,7 @@ describe('REQ-321・HZ-104・HZ-110：断られた理由の知らせと、待つ
     let arrive: () => void = () => undefined
     server.listWaits = new Promise<void>((resolve) => (arrive = resolve))
     server.finalized = [finalizedRow(2)]
-    await press('訂正する')
-    await press('この受付に新しい記録を書く')
+    for (const name of opened === '断られた後' ? ['訂正する', 'この受付に新しい記録を書く'] : ['この受付に新しい記録を書く', '訂正する']) await press(name)
     change(S(), '新しい記録に書き始めた文')
     fireEvent.blur(S())
     await settle()
