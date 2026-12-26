@@ -311,12 +311,15 @@ public abstract class Issue550RecordPrintBase : Issue550PrintBase
         return report;
     }
 
-    /// <summary>報告の今の値を確認し、電話で連絡する対応を指示する（対応の一覧に載る報告を作るため）。</summary>
-    protected async Task ReviewAndInstructAsync(World w, Browser doctor, string report)
+    /// <summary>
+    /// 報告の今の値を確認し、電話で連絡する対応（担当は看護師）を指示する（対応の一覧に載る報告を作るため）。
+    /// 同じ医療機関で2件目を指示するときは、1件目が返した種類の ID を渡す（種類の符号は医療機関に1つ）。
+    /// </summary>
+    protected async Task<Guid> ReviewAndInstructAsync(World w, Browser doctor, string report, Guid? existingKind = null)
     {
         await ReviewCurrentOkAsync(doctor, report, w.P1);
-        var kind = Guid.NewGuid();
-        await ExecAdminAsync("""
+        var kind = existingKind ?? Guid.NewGuid();
+        if (existingKind is null) await ExecAdminAsync("""
             INSERT INTO orders.lab_followup_kind (tenant_id, id, code, name, handling, assignee_role, active, display_order, updated_at, updated_by)
             VALUES (@t, @i, 'phone', '電話で連絡', 'contact', 'nurse', true, 1, now(), @s)
             """, ("t", w.Tenant), ("i", kind), ("s", Guid.Parse(w.DoctorId)));
@@ -327,6 +330,7 @@ public abstract class Issue550RecordPrintBase : Issue550PrintBase
             ["resultIds"] = new JsonArray((await CurrentResultIdsAsync(report)).Select(id => (JsonNode?)id).ToArray()), ["kindId"] = kind.ToString(),
             ["memo"] = null, ["encounterId"] = null, ["completeAtVisit"] = false, ["occurredAt"] = null, ["note"] = null,
         }));
+        return kind;
     }
 
     /// <summary>P1 のどの報告にも関わっていない、新しい医師。n は 71〜79。</summary>

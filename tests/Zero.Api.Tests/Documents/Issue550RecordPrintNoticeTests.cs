@@ -340,23 +340,38 @@ public sealed class Issue550RecordPrintNoticeTests : Issue550RecordPrintBase
         var (a, x) = (await LabAsync(w.Q, "NL-A"), await LabAsync(w.Q, "NL-X"));
         var version = await QuotedAsync(w, w.Doctor, await ValueAsync(a), await ValueAsync(x));
         await RecordPrintOkAsync(c, version);
-        await ReviewAndInstructAsync(w, c, x); // 対応の一覧にも、同じ検体の疑いのある行が出る場面にする
+        // 対応の一覧に、残っている X の対応（items）と、取り消した A の対応の知らせ（unlinkNotices）の両方が出る場面にする。
+        var kind = await ReviewAndInstructAsync(w, c, x);
+        await ReviewAndInstructAsync(w, c, a, kind);
         await UnlinkOkAsync(w.Q, a, w.P1);
-        Assert.Contains(x, (await ReadAsync(await c.GetAsync(Followups))).ToJsonString(), StringComparison.OrdinalIgnoreCase);
         var notices = (await PendingOkAsync(c)).ToJsonString();
         string[] added = ["recordVersions", "documentVersions", "myInvolvement", "myLastPrintedOn", version.VersionId, version.RecordId];
         foreach (var word in added) Assert.Contains(word, notices, StringComparison.OrdinalIgnoreCase); // 対照
 
+        async Task<string?> WithoutAddedAsync(string role, Browser browser, string url)
+        {
+            using var response = await browser.GetAsync(url);
+            var raw = await response.Content.ReadAsStringAsync(Ct);
+            foreach (var word in added) Assert.False(raw.Contains(word, StringComparison.OrdinalIgnoreCase), $"{role} の {url} に {word} が出た");
+            return response.IsSuccessStatusCode ? raw : null;
+        }
+
+        // 対応の一覧。範囲の既定は「自分の職種の分」（lab-result-followups.md 6.8）で、この対応の担当は看護師なので、ほかの職種には範囲を指定して出させる。
+        foreach (var (role, browser, scope) in new[]
+                 {
+                     ("医師", c, "?scope=instructed"), ("医師", c, "?scope=all"), ("看護師", w.Nurse, ""), ("看護師", w.Nurse, "?scope=all"),
+                     ("管理栄養士", w.Dietitian, "?scope=all"), ("医事職員", w.Clerk, "?scope=all"),
+                 })
+        {
+            var list = JsonNode.Parse(await WithoutAddedAsync(role, browser, Followups + scope) ?? throw new Xunit.Sdk.XunitException($"{role} が {Followups}{scope} を読めない"))!;
+            Assert.Equal((x, a), ((string)Assert.Single(Items(list))["reportId"]!, (string)Assert.Single(Items(list, "unlinkNotices"))["reportId"]!)); // 対照
+        }
+
         var read = 0;
         foreach (var (role, browser) in new[] { ("医師", c), ("看護師", w.Nurse), ("管理栄養士", w.Dietitian), ("医事職員", w.Clerk) })
-            foreach (var url in new[] { Followups, $"{Followups}?include=all", $"{Reports}/{a}", $"{Reports}/{x}", $"/api/patients/{w.P1}/lab-results", $"/api/patients/{w.P1}/lab-followups", "/api/lab-reviews/pending?scope=all" })
-            {
-                using var response = await browser.GetAsync(url);
-                var raw = await response.Content.ReadAsStringAsync(Ct);
-                if (response.IsSuccessStatusCode) read++;
-                foreach (var word in added) Assert.False(raw.Contains(word, StringComparison.OrdinalIgnoreCase), $"{role} の {url} に {word} が出た");
-            }
+            foreach (var url in new[] { Followups, $"{Followups}?scope=all&include=closed", $"{Reports}/{a}", $"{Reports}/{x}", $"/api/patients/{w.P1}/lab-results", $"/api/patients/{w.P1}/lab-followups", "/api/lab-reviews/pending?scope=all" })
+                if (await WithoutAddedAsync(role, browser, url) is not null) read++;
 
-        Assert.True(read >= 14, $"読めた応答が {read} 件しかない（場面の誤り）");
+        Assert.True(read >= 20, $"読めた応答が {read} 件しかない（場面の誤り）");
     }
 }
