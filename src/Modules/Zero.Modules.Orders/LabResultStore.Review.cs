@@ -43,7 +43,14 @@ internal sealed record PatientLabValue(
 
 /// <summary>引用した値の報告・項目と、その患者への結び付け（取り消したものを含む。番号の順）。record-quotations.md 4.2。</summary>
 internal sealed record QuotedResultRow(Guid ResultId, Guid ReportId, string ItemCode, string SourceName, Guid[] LinkIds, short[] LinkNumbers, bool Blocked,
-    Guid? BlockedRejectionId, DateTimeOffset? LastUnlinkedAt);
+    Guid? BlockedRejectionId, DateTimeOffset? LastUnlinkedAt)
+{
+    /// <summary>この値の版が、確認の項目に入っている結び付け（documents.md 6.8 の表の7）。</summary>
+    public IReadOnlyCollection<Guid> ReviewedOnLinks { get; init; } = [];
+
+    /// <summary>確認が1つでもある結び付け（どの版を確認したかは問わない）。</summary>
+    public IReadOnlyCollection<Guid> LinksWithReview { get; init; } = [];
+}
 
 /// <summary>検査結果の値の版と、その報告・その患者への結び付け（文書の差し込みの取り込みの照らし。documents.md 11節の X2）。</summary>
 internal sealed record LabValueFactRow(Guid ResultId, Guid ReportId, short VersionNumber, Guid SourceId, string ItemCode, string ItemName, string ValueText, string Unit,
@@ -297,7 +304,10 @@ internal sealed partial class LabResultStore
                  JOIN orders.lab_result_import_rejection fj ON fj.tenant_id = f.tenant_id AND fj.id = f.rejection_id
                  WHERE latest.tenant_id = r.tenant_id AND latest.report_id = r.id AND latest.rejection_id = bc.rejection_id
                  ORDER BY fj.rejected_at, fj.id LIMIT 1),
-                (SELECT max(u.unlinked_at) FROM orders.lab_result_unlink u WHERE u.tenant_id = r.tenant_id AND u.report_id = r.id AND u.patient_id = @p)
+                (SELECT max(u.unlinked_at) FROM orders.lab_result_unlink u WHERE u.tenant_id = r.tenant_id AND u.report_id = r.id AND u.patient_id = @p),
+                ARRAY(SELECT DISTINCT w.link_id FROM orders.lab_result_review_item i JOIN orders.lab_result_review w ON w.tenant_id = i.tenant_id AND w.id = i.review_id
+                      WHERE i.tenant_id = x.tenant_id AND i.result_id = x.id),
+                ARRAY(SELECT DISTINCT w.link_id FROM orders.lab_result_review w WHERE w.tenant_id = r.tenant_id AND w.report_id = r.id)
             FROM orders.lab_result x
             JOIN orders.lab_report r ON r.tenant_id = x.tenant_id AND r.id = x.report_id
             JOIN orders.lab_result_source s ON s.tenant_id = r.tenant_id AND s.id = r.source_id
@@ -306,7 +316,8 @@ internal sealed partial class LabResultStore
             CROSS JOIN LATERAL {BlockedOfReport()} bc
             WHERE x.id = ANY(@ids) AND links.ids IS NOT NULL
             """, r => new QuotedResultRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetString(3), r.GetFieldValue<Guid[]>(4), r.GetFieldValue<short[]>(5), r.GetBoolean(6),
-            Opt<Guid>(r, 7), Opt<DateTimeOffset>(r, 8)), ct, ("p", patient), ("ids", results));
+            Opt<Guid>(r, 7), Opt<DateTimeOffset>(r, 8)) { ReviewedOnLinks = r.GetFieldValue<Guid[]>(9), LinksWithReview = r.GetFieldValue<Guid[]>(10) }, ct,
+            ("p", patient), ("ids", results));
 
     /// <summary>値の版の事実。その患者に結び付いたことのない値・見つからない ID は返さない。訂正で置き換わった版・取り消した結び付けも引ける。</summary>
     public Task<List<LabValueFactRow>> LabValueFactsAsync(Guid patient, Guid[] results, CancellationToken ct) =>

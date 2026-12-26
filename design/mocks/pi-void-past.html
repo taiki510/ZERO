@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：前の日の予診を取消にする窓（#531）</title>
+<link rel="stylesheet" href="pi.css">
+</head>
+<body>
+<!--
+  docs/specs/preinterview.md 15節の見本。過去の記録から、前の日の受付の予診を取消するところ。本日の受付とは案内の文が違う（15.4）。
+  値・氏名・範囲はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 看子　職種：看護師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:12 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#">基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a></li>
+          <li class="indent"><a href="#">予診</a></li>
+          <li class="indent"><a href="#">問診</a></li>
+          <li><a href="#" aria-current="page">過去の記録</a></li>
+          <li><a href="#">検査結果</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>過去の記録　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span class="spacer"></span>
+      </div>
+      <div class="screen-body">
+        <div class="pi-grid"><div class="pi-col">
+          <article class="pi-card" aria-label="予診 2026/11/14">
+            <div class="pi-head"><h3>予診（測った日時 <span class="mono">2026/11/14 09:41</span>）</h3><span class="spacer"></span><button class="quiet">訂正する</button><button class="heavy pi-apart">取消にする</button></div>
+            <ul class="pi-values"><li>血圧（上） 126 mmHg</li><li>血圧（下） 74 mmHg</li><li>脈拍 66 回/分</li><li>体重 71.2 kg</li></ul>
+            <div class="pi-head"><span class="sub">記録した日時 <span class="mono">2026/11/14 09:43</span>　記録した職員：架空 看子（看護師）</span></div>
+          </article>
+        </div></div>
+      </div>
+    </main>
+  </div>
+  <div class="dialog-backdrop">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="t">
+      <h2 id="t" tabindex="-1">予診を取消にする</h2>
+      <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女</div>
+      <div class="ctx">2026/11/14 の受付の予診　第1版（記録：架空 看子 09:43）</div>
+      <p>次の予診を取消にします。元に戻せません。予診は「取消」の印と理由を付けて残ります。受付の状態は変わりません。</p>
+      <div class="dialog-body" role="region" aria-label="取消する予診の内容" tabindex="0">
+        <p>測った日時 <span class="mono">2026/11/14 09:41</span></p>
+        <ul class="pi-values"><li>血圧（上） 126 mmHg</li><li>血圧（下） 74 mmHg</li><li>脈拍 66 回/分</li><li>体重 71.2 kg</li></ul>
+        <p>聞き取り：<span class="pi-pre">変わりなし。</span></p>
+      </div>
+      <p>打ち間違いは［訂正する］で直せます。<b>前の日の受付には、新しく記録できません。別の患者の予診だったときも、正しい患者の本日の受付に入れないでください</b>（今日の値として読まれます）。残す必要があれば、医師に伝えてください。</p>
+      <div><label for="v">取消の理由（200文字まで）</label><p class="sub">取り違えた相手の患者の氏名・患者IDは書かないでください（この患者の記録に残ります）。</p><textarea id="v" rows="1"></textarea></div>
+      <p class="cannot">理由を入れると［取消にする］を押せます。</p>
+      <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy is-disabled" disabled>取消にする</button></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

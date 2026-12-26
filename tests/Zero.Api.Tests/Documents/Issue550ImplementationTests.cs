@@ -15,7 +15,24 @@ public sealed class Issue550ImplementationTests : Issue550Base
         var field = new TemplateField(1, "labs", FieldKinds.LabList, "検査結果", null, false, null, null, null, [], []);
         var rows = perDay.SelectMany((count, i) => Enumerable.Range(0, count)
             .Select(_ => new CandidateRow(new SourceCopy(new SourceRef(SourceKinds.LabResult, Guid.NewGuid(), null)), Day.AddDays(-i), null, null, true, null)));
-        return SourceReader.Cut(field, rows, readTruncated);
+        return SourceReader.Cut(field, rows, readTruncated ? ReadCut.Of(perDay.Select((_, i) => Day.AddDays(-i))) : null);
+    }
+
+    /// <summary>22.3 の K6：口が切った日は、欄の行でなく口が返した行の全部で決める。全部が1日のものなら、行を出して続きの日を返さない（同じ続きを読み続けない）。</summary>
+    [Fact]
+    [Trait("Req", "REQ-331")]
+    [Trait("Hazard", "HZ-598")]
+    public void K6_HZ598_a_read_cut_with_nothing_for_the_field_still_continues_and_a_read_of_one_day_says_there_is_more_without_repeating_it()
+    {
+        var field = new TemplateField(1, "labs", FieldKinds.LabList, "検査結果", null, false, null, null, null, [], []);
+        static CandidateRow Row(int daysBack) => new(new SourceCopy(new SourceRef(SourceKinds.LabResult, Guid.NewGuid(), null)), Day.AddDays(-daysBack), null, null, true, null);
+
+        var none = SourceReader.Cut(field, [], new ReadCut(Day.AddDays(-9), false));
+        Assert.Equal((0, true, (DateOnly?)Day.AddDays(-8)), (none.Rows.Count, none.Truncated, none.NextBefore));
+        var gap = SourceReader.Cut(field, [Row(0), Row(9)], new ReadCut(Day.AddDays(-9), false)); // 最も古い日の行は出さず、次の読みに回す
+        Assert.Equal((1, true, (DateOnly?)Day.AddDays(-8)), (gap.Rows.Count, gap.Truncated, gap.NextBefore));
+        var oneDay = SourceReader.Cut(field, [Row(0), Row(0)], ReadCut.Of([Day, Day]));
+        Assert.Equal((2, true, (DateOnly?)null), (oneDay.Rows.Count, oneDay.Truncated, oneDay.NextBefore));
     }
 
     [Fact]

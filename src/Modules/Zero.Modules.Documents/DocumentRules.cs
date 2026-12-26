@@ -112,9 +112,14 @@ internal static class DocumentRules
         FieldKinds.DiseaseList => source is { Kind: SourceKinds.Disease, Id2: null },
         FieldKinds.PrescriptionList => source is { Kind: SourceKinds.Prescription, Id2: null },
         FieldKinds.LabList => source is { Kind: SourceKinds.LabResult, Id2: null },
-        FieldKinds.MeasurementList => source is { Kind: SourceKinds.Preinterview, Id2: null },
+
+        // 一覧の血圧は上と下の組。片方だけの行は、保存の口が拒む（取り込みは拒まない。組を作る前の版の書き出しを戻せなくなる。11節の X3）。
+        FieldKinds.MeasurementList => source.Kind == SourceKinds.Preinterview && (source.Id2 is null || isBloodPressurePair),
         _ => false,
     };
+
+    /// <summary>血圧の上か下か（一覧では、1つだけを候補に出さず・差し込ませない）。</summary>
+    public static bool IsBloodPressurePart(StandardMeasurementKind? kind) => kind is StandardMeasurementKind.SystolicBloodPressure or StandardMeasurementKind.DiastolicBloodPressure;
 
     /// <summary>欄が受ける出所の種類か（出所を引く前に分かる範囲。引いた後に <see cref="FieldAccepts"/> で決める）。</summary>
     public static bool KindFits(TemplateField field, SourceRef source) => field.Kind switch
@@ -125,7 +130,7 @@ internal static class DocumentRules
             ValueOrigins.Lab => SourceKinds.LabResult,
             _ => string.Empty,
         }),
-        FieldKinds.BloodPressure => FieldAccepts(field, source, null, true, null, null),
+        FieldKinds.BloodPressure or FieldKinds.MeasurementList => FieldAccepts(field, source, null, true, null, null),
         _ => FieldAccepts(field, source, null, false, null, null),
     };
 }
@@ -265,53 +270,6 @@ internal static class DocumentContent
 
     /// <summary>DB の桁（マイクロ秒）の UTC で書く。</summary>
     private static void At(Utf8JsonWriter w, DateTimeOffset? value) => w.WriteStringValue(value?.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.ffffff", CultureInfo.InvariantCulture));
-
-    // ---- 紙の枚数（6.5 の5） ----
-
-    private const int LinesPerPage = 40;
-    private const int LabelWidth = 12;
-    private const int ValueWidth = 34;
-    private const int HeaderLines = 4;
-    public const int MaxPages = 10;
-
-    /// <summary>
-    /// 刷ったときの枚数の見積もり。確定した文書は必ず刷れるよう、紙の型（20.11。A4 の縦、1ページ40段、値の欄は1行34字）より多めに数える。
-    /// 紙を組み立てる部品（6.8。#550 の C）を作るときは、この関数をそこへ移し、実際のページの割り方と1つにする。
-    /// </summary>
-    public static int EstimatePages(TemplateVersion template, ContentRows content)
-    {
-        var lines = HeaderLines;
-        foreach (var field in template.Fields)
-        {
-            var row = content.Fields.FirstOrDefault(f => f.No == field.No);
-            var body = FieldKinds.IsChoice(field.Kind) ? field.Choices.Sum(c => LinesOf(c.Label, ValueWidth - 2))
-                : FieldKinds.IsList(field.Kind) ? content.SourcesOf(field.No).Sum(s => LinesOf(s.Copy.Text ?? $"{s.Copy.ItemName} {s.Copy.Value} {s.Copy.Unit} 0000-00-00", ValueWidth))
-                : row?.Text is { } text ? LinesOf(text, ValueWidth) : 2;
-            lines += Math.Max(LinesOf(field.Label, LabelWidth), Math.Max(body, 1)) + (field.Kind == FieldKinds.Facility ? 2 : 0);
-        }
-
-        return (lines + LinesPerPage - 1) / LinesPerPage;
-    }
-
-    /// <summary>折り返した行の数。全角は1、半角は0.7（幅の広い英字は1）と数える。</summary>
-    internal static int LinesOf(string text, int width) => text.Split('\n').Sum(line =>
-    {
-        var rows = 1;
-        var used = 0;
-        foreach (var rune in line.EnumerateRunes())
-        {
-            var tenths = rune.IsAscii && !"MWmw@%".Contains((char)rune.Value, StringComparison.Ordinal) ? 7 : 10;
-            if (used + tenths > width * 10)
-            {
-                rows++;
-                used = 0;
-            }
-
-            used += tenths;
-        }
-
-        return rows;
-    });
 }
 
 /// <summary>確定した版・下書きの、知らせと渡せない理由（6.7・6.8）。読み・確定・確かめ・一覧は、どれもここの関数で決める。</summary>
@@ -374,34 +332,84 @@ internal static class DocumentState
     public static List<Notice> Sorted(IEnumerable<Notice> notices) => notices.OrderBy(n => n.FieldNo).ThenBy(n => n.Kind, StringComparer.Ordinal).ThenBy(n => n.ObservedId).ToList();
 
     /// <summary>
-    /// 渡せない理由（6.8 の表の順で、最初に当たる1つ）。渡せるなら null。一覧・文書・（後の印刷と交付）が、同じこの関数を呼ぶ。
+    /// 渡せない理由の全部（6.8 の表の順）。空なら渡せる。一覧の <c>handoutBlock</c>・文書の <c>paper</c>・渡すための印刷（送り直しを含む）・交付・<see cref="NeedsAttention"/> が、
+    /// 同じこの関数を呼ぶ。<b>途中でやめずに全部返す</b>（最初の1つだけにすると、後ろの条件が隠れる）。今の生年月日の違いは、呼び出し側が1回だけ読んだ基本情報で決めて渡す。
     /// </summary>
-    public static string? HandoutBlock(PatientDocuments all, VersionRow version, IReadOnlyDictionary<SourceRef, SourceFacts> states, bool birthDateChanged)
+    public static List<string> Blocks(PatientDocuments all, VersionRow version, IReadOnlyDictionary<SourceRef, SourceFacts> states, bool birthDateChanged)
     {
-        if (all.Cancellations.ContainsKey(version.DocumentId))
+        var sources = SourcesOf(all, version, states);
+        var blocks = new List<string>();
+        void When(bool applies, string code)
         {
-            return "document-cancelled";
+            if (applies)
+            {
+                blocks.Add(code);
+            }
         }
 
-        if (all.Latest(version.DocumentId)?.Id != version.Id)
-        {
-            return "version-not-latest";
-        }
-
-        if (all.LiveDraft(version.DocumentId) is not null)
-        {
-            return "correction-in-progress";
-        }
-
-        if (birthDateChanged)
-        {
-            return "patient-birth-date-changed";
-        }
-
-        var codes = all.VersionContents[version.Id].LiveSources.Select(s => states.GetValueOrDefault(s.Copy.Ref)?.Code ?? SourceStateCodes.Unknown).ToHashSet();
-        return codes.Contains(SourceStateCodes.Unknown) ? "document-source-unreadable"
-            : codes.Any(c => c != SourceStateCodes.Current) ? "document-source-changed"
-            : Unacknowledged(all, version, states).Count > 0 ? "document-notices-unacknowledged"
-            : null;
+        When(all.Cancellations.ContainsKey(version.DocumentId), HandoutBlocks.Cancelled);
+        When(all.Latest(version.DocumentId)?.Id != version.Id, HandoutBlocks.NotLatest);
+        When(all.LiveDraft(version.DocumentId) is not null, HandoutBlocks.Correcting);
+        When(birthDateChanged, HandoutBlocks.BirthDate);
+        When(sources.Any(s => s.Code == SourceStateCodes.Unknown), HandoutBlocks.Unreadable);
+        When(sources.Any(s => s.Code is not (SourceStateCodes.Current or SourceStateCodes.Unknown)), HandoutBlocks.SourceChanged);
+        When(sources.Any(s => s.LinkReviewMissing), HandoutBlocks.Unreviewed);
+        When(Unacknowledged(all, version, states).Count > 0, HandoutBlocks.Notices);
+        return blocks;
     }
+
+    /// <summary>版の差し込みの、今の状態。その患者の値でない（確定で止めているので、行の書き換えでしか起きない）ものは、確かめられないとして扱う。</summary>
+    private static List<SourceFacts> SourcesOf(PatientDocuments all, VersionRow version, IReadOnlyDictionary<SourceRef, SourceFacts> states) =>
+        all.VersionContents[version.Id].LiveSources.Select(s => states.GetValueOrDefault(s.Copy.Ref) is { } f && f.Code != SourceStateCodes.NotOfPatient ? f : SourceFacts.Unknown).ToList();
+
+    /// <summary>今の確定版に交付の行がなく、取消していないか（6.10 の件数の undelivered）。</summary>
+    public static bool IsUndelivered(PatientDocuments all, Guid document) =>
+        !all.Cancellations.ContainsKey(document) && all.Latest(document) is { } latest && !all.Handovers[latest.Id].Any();
+
+    /// <summary>
+    /// 文書ごとの「対応が要る」（6.10 の表。医師にだけ返す）。null は「分からない」で、偽や0に読み替えない。
+    /// 交付済みの版で数えないのは、病名の更新（誤りの訂正を含まない superseded）と生年月日の変化の2つだけで、ほかと重なれば数える。
+    /// </summary>
+    public static bool? NeedsAttention(PatientDocuments all, Guid document, IReadOnlyDictionary<SourceRef, SourceFacts> states, Func<VersionRow, bool> birthDateChanged)
+    {
+        if (all.Latest(document) is not { } latest || all.Cancellations.ContainsKey(document) || all.LiveDraft(document) is not null)
+        {
+            return false;
+        }
+
+        var blocks = Blocks(all, latest, states, birthDateChanged(latest));
+        if (blocks.Contains(HandoutBlocks.Unreadable))
+        {
+            return null;
+        }
+
+        if (IsUndelivered(all, document))
+        {
+            return blocks.Count > 0;
+        }
+
+        return blocks.Any(b => b is not (HandoutBlocks.BirthDate or HandoutBlocks.SourceChanged))
+            || all.VersionContents[latest.Id].LiveSources.Any(s => states[s.Copy.Ref] is { Code: not SourceStateCodes.Current } changed
+                && !(s.Copy.Ref.Kind == SourceKinds.Disease && changed is { Code: SourceStateCodes.Superseded, CorrectedSince: false }));
+    }
+
+    /// <summary>版ごとの交付の状態（6.10）。渡した後に訂正され、さらに文書が取消された古い版は「取消」と言う（渡した紙のすべてを使わないと伝えるほうが強いため。21節）。</summary>
+    public static string HandoverState(PatientDocuments all, VersionRow version) =>
+        !all.Handovers[version.Id].Any() ? HandoverStates.NotHanded
+            : all.Cancellations.ContainsKey(version.DocumentId) ? HandoverStates.CancelledAfter
+            : all.Latest(version.DocumentId)!.Id != version.Id ? HandoverStates.CorrectedAfter
+            : HandoverStates.Handed;
+}
+
+/// <summary>渡せない理由の符号（6.8 の表）。</summary>
+internal static class HandoutBlocks
+{
+    public const string Cancelled = "document-cancelled";
+    public const string NotLatest = "version-not-latest";
+    public const string Correcting = "correction-in-progress";
+    public const string BirthDate = "patient-birth-date-changed";
+    public const string Unreadable = "document-source-unreadable";
+    public const string SourceChanged = "document-source-changed";
+    public const string Unreviewed = "lab-result-unreviewed";
+    public const string Notices = "document-notices-unacknowledged";
 }
