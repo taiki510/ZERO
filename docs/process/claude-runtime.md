@@ -127,7 +127,7 @@ Claude transport failed (FileNotFoundError) in receive-launch at run_child:330, 
 | `not named` | エラーにファイル名がない。一時フォルダを作れないとき（空き容量がない場合を含む）はこれになる |
 | `other` | 上のどれでもない。`at` の関数から探す（`workspace` なら作業ディレクトリか `roots`） |
 
-- `claude`・`token`・`shared`・`profile`・`audit_root` は、指す先の途中のフォルダがないときや、リンクの先で失敗したときは `other` と出る。`at` が `receive`・`trusted_profile` なら、これらの項目も確かめる。
+- `shared`・`profile`・`audit_root` は、指す先の途中のフォルダがないときや、リンクの先で失敗したときは `other` と出る。`at` が `receive`・`trusted_profile` なら、この3項目も確かめる。`claude`・`token` は、そのときも項目の名前で出る。
 - `in receive-launch` のような場所が付かず `(FileNotFoundError).` で終わるときは、その側の中継プログラムが古い。管理者が入れ直す。
 - PM の周は、測れない実行先を飛ばして次の実行先を選ぶ。次の周で「続行」に戻っても、失敗した実行先が直ったとは限らない。`ZERO_CLAUDE_RUNTIME=<別名> scripts/usage-check.sh` で実行先ごとに確かめる。
 
