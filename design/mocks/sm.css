@@ -1,0 +1,59 @@
+/*
+ * 職員の管理の画面（#84、docs/specs/staff-administration.md 20節）の見本で足す見た目。
+ * 値はすべて visual/tokens.css の変数から読む（li.css → visual/components.css が読み込む）。色や文字の大きさの直接の値を書かない。
+ * 外部から何も読み込まない。クラスの名前は、部品の CSS と重ならないよう sm- で始める。
+ */
+@import url("li.css");
+
+nav.places .sm-indent a { padding-left: var(--zero-space-6); }
+
+/* 帯1の［自分のアカウント］：確かめていない知らせがあるときだけ、注意の形（2px の破線）にする */
+.band1 button.sm-has-notice { border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border); color: var(--zero-color-caution); background: var(--zero-color-caution-subtle); font-weight: var(--zero-font-weight-bold); }
+
+/* 一覧の氏名の下の利用者ID。どちらも省略しない（VD-6-2） */
+table.list td .sm-id { display: block; font-family: var(--zero-font-mono); max-width: 18em; white-space: normal; overflow-wrap: anywhere; }
+table.list td .sm-name { font-weight: var(--zero-font-weight-bold); }
+table.list td.sm-wrap { white-space: normal; }
+table.list td .sm-marks { display: flex; flex-direction: column; gap: var(--zero-space-half); align-items: flex-start; }
+.sm-sel { font-size: var(--zero-font-size-sub); font-weight: var(--zero-font-weight-bold); }
+.sm-pick { min-width: 3.5em; }
+
+/* 職員の画面（SM2）：札を2列に並べる */
+.sm-cards { display: grid; gap: var(--zero-space-2); padding: var(--zero-space-2) var(--zero-space-4); grid-template-columns: 1fr 1fr; align-items: start; }
+.sm-cards .sm-wide { grid-column: 1 / -1; }
+.sm-col { display: grid; gap: var(--zero-space-2); align-content: start; }
+.sm-kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--zero-space-half) var(--zero-space-4); margin: 0; }
+.sm-kv dt { color: var(--zero-color-text-muted); font-size: var(--zero-font-size-sub); }
+.sm-kv dd { margin: 0; }
+
+/* 最初のログインまでの手順。誰の番かを文字で出す */
+table.sm-steps td:last-child { white-space: nowrap; }
+.sm-turn { font-weight: var(--zero-font-weight-bold); }
+
+/* 窓の中：対象の職員の枠（患者の枠と同じ形）と、前後の表 */
+.dialog .who .mono { font-weight: var(--zero-font-weight-bold); overflow-wrap: anywhere; }
+.dialog textarea { width: 100%; }
+.sm-f { display: grid; gap: var(--zero-space-half); }
+.sm-check { display: flex; gap: var(--zero-space-2); align-items: baseline; font-weight: var(--zero-font-weight-regular); }
+.sm-roles { display: flex; gap: var(--zero-space-1) var(--zero-space-5); flex-wrap: wrap; border: 0; margin: 0; padding: 0; }
+.sm-roles legend { font-weight: var(--zero-font-weight-bold); padding: 0; }
+.sm-notes { margin: 0; padding-left: var(--zero-space-5); }
+/* 付く・外れる職種：2px の実線の枠と太字。赤・注意の色は使わない（誤りではない） */
+.sm-change { display: inline-block; border: var(--zero-border-width-strong) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: 0 var(--zero-space-2); font-weight: var(--zero-font-weight-bold); }
+
+/* 一度だけ出す値（仮のパスワード・鍵） */
+.sm-secret { border: var(--zero-border-width-strong) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: var(--zero-space-2) var(--zero-space-4); font-family: var(--zero-font-mono); font-size: var(--zero-font-size-heading-1); font-weight: var(--zero-font-weight-bold); letter-spacing: 0.1em; background: var(--zero-color-surface); }
+.sm-secret.sm-key { font-size: var(--zero-font-size-body); }
+.sm-qr { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--zero-space-4); align-items: center; }
+.sm-qr .sm-box { width: 176px; height: 176px; border: var(--zero-border-width-strong) solid var(--zero-color-border-strong); display: grid; place-items: center; text-align: center; font-size: var(--zero-font-size-sub); color: var(--zero-color-text-muted); }
+
+/* 自分のアカウントの知らせ：日ごとのまとまり */
+.sm-day { border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: var(--zero-space-2) var(--zero-space-3); display: grid; gap: var(--zero-space-1); margin-bottom: var(--zero-space-2); }
+.sm-day h4 { margin: 0; display: flex; gap: var(--zero-space-3); align-items: center; font-size: var(--zero-font-size-body); }
+.sm-day h4 .spacer { flex: 1; }
+.sm-day ul { margin: 0; padding-left: var(--zero-space-5); }
+.dialog h3 { margin: var(--zero-space-2) 0 var(--zero-space-1); font-size: var(--zero-font-size-heading-3); }
+
+/* 安全設定の確かめ：まとまりの最後に、見たことのチェックを置く */
+.sm-seen { border-top: var(--zero-border-width) solid var(--zero-color-border); padding-top: var(--zero-space-1); }
+table.sm-diff td { vertical-align: top; }
