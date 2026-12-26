@@ -81,6 +81,8 @@ export type History = {
   readonly images: readonly HistoryImage[]
 }
 export type Item = { readonly itemId: string; readonly kind: 'text' | 'presence'; readonly standardKind: StandardKind | null; readonly name: string; readonly displayOrder: number }
+/** 項目の設定の行（7.1。使わない項目も。画面QS）。code は送り直しの照らしだけに使い、画面に出さない。 */
+export type ItemSetting = Item & { readonly code: string; readonly active: boolean; readonly revision: number }
 /** 結び付けを待つ問診（7.5）。前の患者は応答にない。 */
 export type WaitingQuestionnaire = {
   readonly questionnaireId: string
@@ -248,11 +250,11 @@ function parseHistory(value: unknown): History {
 /** 読みの要求の時間切れ（patients/background の読みと同じ値）。書き込みには置かない（画面が先に諦めると「できたか分からない」が増えるため）。 */
 const readTimeoutMs = 20_000
 
-type Request = { method?: 'GET' | 'POST'; body?: BodyInit; contentType?: string; headers?: Record<string, string>; signal?: AbortSignal }
+type Request = { method?: 'GET' | 'POST' | 'PUT'; body?: BodyInit; contentType?: string; headers?: Record<string, string>; signal?: AbortSignal }
 
 /** 要求を1つ送り、結果の種類に分ける。例外は投げない。 */
 async function send<T>(url: string, request: Request, read: (response: Response) => Promise<T>): Promise<Outcome<T>> {
-  const write = request.method === 'POST'
+  const write = request.method !== undefined && request.method !== 'GET'
   const controller = new AbortController()
   const abort = () => controller.abort()
   request.signal?.addEventListener('abort', abort)
@@ -305,15 +307,19 @@ export const waitingImageUrl = (questionnaireId: string, imageId: string) => `/a
 export const misfiledImageUrl = (imageId: string) => `/api/misfiled-questionnaire-images/${id(imageId)}/content`
 export const fetchImage = (url: string, signal: AbortSignal) => send(url, { signal }, (r) => r.blob())
 
-export const readItems = () =>
-  send('/api/questionnaire-items', {}, json((v) =>
-    list(rec(v, 'items').items, 'items').map((x): Item & { active: boolean } => {
-      const r = rec(x, 'item')
-      return {
-        itemId: str(r.itemId, 'itemId'), kind: oneOf(r.kind, ['text', 'presence'] as const, 'item.kind'), standardKind: r.standardKind === null || r.standardKind === undefined ? null : standardKind(r.standardKind),
-        name: str(r.name, 'name'), displayOrder: int(r.displayOrder, 'displayOrder'), active: r.active === true,
-      }
-    }).filter((i) => i.active)))
+const parseItem = (value: unknown): ItemSetting => {
+  const r = rec(value, 'item')
+  return {
+    itemId: str(r.itemId, 'itemId'), code: str(r.code, 'item.code'), kind: oneOf(r.kind, ['text', 'presence'] as const, 'item.kind'),
+    standardKind: r.standardKind === null || r.standardKind === undefined ? null : standardKind(r.standardKind),
+    name: str(r.name, 'name'), displayOrder: int(r.displayOrder, 'displayOrder'), active: r.active === true, revision: int(r.revision, 'item.revision'),
+  }
+}
+const parseItems = json((v) => list(rec(v, 'items').items, 'items').map(parseItem))
+/** 書き写しの欄に使う項目（使うものだけ）。 */
+export const readItems = (): Promise<Outcome<readonly Item[]>> => send('/api/questionnaire-items', {}, async (response) => (await parseItems(response)).filter((i) => i.active))
+/** 項目の設定（使わない項目も。画面QS）。 */
+export const readItemSettings = (): Promise<Outcome<readonly ItemSetting[]>> => send('/api/questionnaire-items?includeInactive=true', {}, parseItems)
 export const readWaiting = () =>
   send('/api/unlinked-questionnaires', {}, json((v) =>
     list(rec(v, 'waiting').items, 'items').map((x): WaitingQuestionnaire => {
@@ -373,3 +379,13 @@ export const createWithImage = (encounterId: string, body: { requestId: string; 
     `/api/encounters/${id(encounterId)}/questionnaires/images?${query({ patientId: body.patientId, kind: body.kind, requestId: body.requestId })}`,
     file, (r) => imageCreated(str(r.questionnaireId, 'questionnaireId'))(r),
   )
+
+// ---- 項目の設定の書き込み（7.1。画面QS。settings.update）。作成の二重は、画面が作って送り直しでも使い回す code の一意で止まる（17.19 の3） ----
+
+export type ItemContent = { readonly name: string; readonly displayOrder: number; readonly active: boolean }
+export type NewItem = { readonly code: string; readonly name: string; readonly kind: 'text' | 'presence'; readonly standardKind: StandardKind | null; readonly displayOrder: number }
+const itemsAdmin = '/api/admin/questionnaire-items'
+export const createItem = (body: NewItem) => post(itemsAdmin, body, (r) => ({ itemId: str(r.itemId, 'itemId') }))
+export const addStandardItems = () => post(`${itemsAdmin}/standard`, {}, (r) => ({ added: int(r.added, 'added') }))
+export const updateItem = (itemId: string, body: ItemContent & { readonly expectedRevision: number }) =>
+  send(`${itemsAdmin}/${id(itemId)}`, { method: 'PUT', body: JSON.stringify(body) }, json((v) => ({ revision: int(rec(v, 'item').revision, 'item.revision') })))

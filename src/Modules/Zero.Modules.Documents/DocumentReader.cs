@@ -1,3 +1,4 @@
+using System.Globalization;
 using Zero.Kernel.Identifiers;
 using Zero.Modules.Access;
 using Zero.Modules.Patients;
@@ -8,7 +9,7 @@ namespace Zero.Modules.Documents;
 /// <summary>1人の患者の文書と、それに付ける印の材料（出所の状態・基本情報の版・職員の氏名）。</summary>
 internal sealed record DocumentFacts(
     PatientDocuments All, IReadOnlyDictionary<SourceRef, SourceFacts> States, PatientMatchIdentity Current,
-    IReadOnlyDictionary<(PatientId Patient, int Version), PatientMatchIdentity> Identities, IReadOnlyDictionary<StaffId, string> Staff)
+    IReadOnlyDictionary<(PatientId Patient, int Version), PatientMatchIdentity> Identities, IReadOnlyDictionary<StaffId, string> Staff, IReadOnlyDictionary<Guid, string> MethodLabels)
 {
     public string? NameOf(Guid staff) => Staff.GetValueOrDefault(new StaffId(staff));
 
@@ -30,7 +31,13 @@ internal sealed record DocumentFacts(
         return changed;
     }
 
-    public string? HandoutBlock(VersionRow v) => DocumentState.HandoutBlock(All, v, States, DemographicsChanged(v).Contains("birth_date"));
+    /// <summary>今の生年月日が、確定の時点と違うか（<see cref="Current"/> は、この読みで1回だけ読んだ値。6.8）。</summary>
+    public bool BirthDateChanged(VersionRow v) => DemographicsChanged(v).Contains("birth_date");
+
+    /// <summary>渡せない理由の、表の順で最初の1つ。渡せるなら null。</summary>
+    public string? HandoutBlock(VersionRow v) => DocumentState.Blocks(All, v, States, BirthDateChanged(v)).FirstOrDefault();
+
+    public bool? NeedsAttention(Guid document) => DocumentState.NeedsAttention(All, document, States, BirthDateChanged);
 }
 
 /// <summary>
@@ -38,8 +45,53 @@ internal sealed record DocumentFacts(
 /// 項目を隠すのでなく応答に入れない。項目を足すときは 8.1 の表に照らす。
 /// </summary>
 internal sealed class DocumentReader(
-    DocumentStore store, SourceReader sources, IPatientIdentityMatching identities, IStaffDirectory staff, IEncounterDirectory encounters)
+    DocumentStore store, SourceReader sources, IPatientIdentityMatching identities, IPatientDirectory patients, IFacilityProfileDirectory facilities, IStaffDirectory staff,
+    IEncounterDirectory encounters, DocumentsSettingStore settings)
 {
+    // ---- 紙（6.8） ----
+
+    /// <summary>渡すための紙（<paramref name="copy"/> なし）か、写しの紙。材料は確定の時点の値だけで、足（文書の番号・出力日時）は入れない。</summary>
+    public async Task<Paper> PaperAsync(DocumentFacts f, VersionRow v, PaperCopy? copy, CancellationToken ct)
+    {
+        var template = f.All.TemplateOf(v);
+        var patient = new PatientId(v.PatientId);
+        var identity = f.Identities[(patient, v.DemographicsVersion)];
+        var facility = v.FacilityProfileVersionId is { } id ? await facilities.GetVersionAsync(FacilityProfileVersionId.From(id), ct) : null;
+        var first = f.All.Versions[v.DocumentId].MinBy(x => x.Number)!;
+        return DocumentPaper.Compose(new PaperInput(template, v, f.All.VersionContents[v.Id], identity, await AddressAsync(template, patient, v.DemographicsVersion, ct), facility,
+            v.EntryDate ?? DocumentHttp.JapanDate(first.FinalizedAt)), copy);
+    }
+
+    /// <summary>様式に住所の欄があるときだけ、その版の住所を読む。</summary>
+    public async Task<string?> AddressAsync(TemplateVersion template, PatientId patient, int version, CancellationToken ct)
+    {
+        if (!template.Has("patient_address") || await patients.GetDemographicsAsync(patient, version, ct) is not { } then)
+        {
+            return null;
+        }
+
+        return string.Join(' ', new[] { then.PostalCode is { Length: > 0 } post ? "〒" + post : null, then.Address }.Where(t => !string.IsNullOrEmpty(t)));
+    }
+
+    /// <summary>写しの紙の、版の状態・登録の変化・欄の状態（6.8）。今の値・結び直した先は入れない。</summary>
+    public static PaperCopy CopyOf(DocumentFacts f, VersionRow v)
+    {
+        var latest = f.All.Latest(v.DocumentId)!;
+        var replaced = latest.Id == v.Id ? null : $"第{latest.Number.ToString(CultureInfo.InvariantCulture)}版に置き換え";
+        var status = f.All.Cancellations.GetValueOrDefault(v.DocumentId) is { } cancelled
+            ? $"取消（{DocumentPaper.Slash(DocumentHttp.JapanDate(cancelled.CancelledAt))}{(replaced is null ? string.Empty : $"。この版は{replaced}")}）"
+            : replaced is null ? "最新" : $"訂正済み（{replaced}）";
+        var changed = f.DemographicsChanged(v) switch
+        {
+            [] => null,
+            ["name"] => "氏名",
+            ["birth_date"] => "生年月日",
+            _ => "氏名と生年月日",
+        };
+        return new PaperCopy("写し　" + status, changed is null ? null : $"※確定の後に、{changed}の登録が変わった", f.States,
+            DocumentState.Notices(f.All, v.DocumentId, f.All.VersionContents[v.Id], f.States));
+    }
+
     /// <summary>患者の文書のすべてと、その出所の今の状態を読む。<paramref name="draft"/> を渡せば、その下書きの差し込みの状態も引く。</summary>
     public async Task<DocumentFacts?> LoadAsync(PatientId patient, ContentRows? draft, CancellationToken ct)
     {
@@ -56,28 +108,90 @@ internal sealed class DocumentReader(
         var people = versions.Select(v => v.FinalizedBy).Concat(all.Drafts.SelectMany(g => g).Select(d => d.Author)).Concat(all.Cancellations.Values.Select(c => c.CancelledBy))
             .Concat(all.Acks.SelectMany(g => g).Select(a => a.AcknowledgedBy)).Concat(all.Documents.Select(d => d.CreatedBy))
             .Concat(all.VersionContents.Values.Append(draft ?? ContentRows.Empty).SelectMany(c => c.LiveSources).Select(s => s.Copy.RecordedBy).OfType<Guid>())
+            .Concat(all.Prints.SelectMany(g => g).Select(p => p.PrintedBy)).Concat(all.Handovers.SelectMany(g => g).Select(h => h.HandedBy))
             .Distinct().Select(StaffId.From).ToList();
-        return new DocumentFacts(all, states, current, then, await staff.GetDisplayNamesAsync(people, ct));
+        var methods = all.Handovers.Count == 0 ? new Dictionary<Guid, string>() : (await store.HandoverMethodsAsync(ct)).ToDictionary(m => m.Id, m => m.Label);
+        return new DocumentFacts(all, states, current, then, await staff.GetDisplayNamesAsync(people, ct), methods);
     }
 
     // ---- 一覧（7.1 の表） ----
 
     public async Task<object> ListBodyAsync(DocumentFacts f, PatientId patient, string? kind, DateOnly today, bool physician, CancellationToken ct)
     {
-        var documents = f.All.Documents.Where(d => kind is null || d.Kind == kind).ToList();
-        var visits = (await encounters.GetManyAsync(documents.Select(d => new EncounterId(d.EncounterId)).Distinct().ToList(), ct)).ToDictionary(e => e.EncounterId.Value);
+        var visits = await VisitsAsync(f, ct);
         var todays = await encounters.ListOfPatientsOnDateAsync([patient], today, ct);
         return new
         {
             patientId = patient.Value,
             todayEncounters = todays.Select(e => new { encounterId = e.EncounterId.Value, acceptedAt = e.AcceptedAt, departmentName = e.DepartmentName }),
-            documents = documents.Select(d => ListRow(f, d, visits[d.EncounterId], today, physician)),
+
+            // 種類で行を絞っても、件数と見直しの時期は患者の全部の文書で決める（document-counts と食い違わせない。7.1）。
+            counts = Counts(f, visits, today, physician),
+            carePlanReview = await ReviewAsync(f, today, ct),
+            documents = f.All.Documents.Where(d => kind is null || d.Kind == kind).Select(d => ListRow(f, d, visits[d.EncounterId], today, physician)),
         };
+    }
+
+    /// <summary>件数だけの応答（7.1 の document-counts）。</summary>
+    public async Task<object> CountsBodyAsync(DocumentFacts f, PatientId patient, DateOnly today, bool physician, CancellationToken ct) =>
+        new { patientId = patient.Value, counts = Counts(f, await VisitsAsync(f, ct), today, physician) };
+
+    private async Task<Dictionary<Guid, EncounterSummary>> VisitsAsync(DocumentFacts f, CancellationToken ct) =>
+        (await encounters.GetManyAsync(f.All.Documents.Select(d => new EncounterId(d.EncounterId)).Distinct().ToList(), ct)).ToDictionary(e => e.EncounterId.Value);
+
+    /// <summary>渡し忘れの件数（6.10）。1つの文書は、未交付か書いている途中のどちらか一方に1回だけ数える。</summary>
+    private static Dictionary<string, object?> Counts(DocumentFacts f, Dictionary<Guid, EncounterSummary> visits, DateOnly today, bool physician)
+    {
+        var undelivered = f.All.Documents.Where(d => DocumentState.IsUndelivered(f.All, d.Id)).ToList();
+        var body = new Dictionary<string, object?>
+        {
+            ["undelivered"] = undelivered.Count,
+            ["undeliveredPreviousEncounters"] = undelivered.Count(d => visits[d.EncounterId].ServiceDate != today),
+            ["inProgress"] = f.All.Documents.Except(undelivered).Count(d => f.All.LiveDraft(d.Id) is not null),
+        };
+        if (physician)
+        {
+            var needs = f.All.Documents.Select(d => f.NeedsAttention(d.Id)).ToList();
+
+            // 1件でも確かめられなければ「分からない」。0件に見せない（HZ-589）。
+            body["needsAttention"] = needs.Contains(null) ? null : needs.Count(n => n == true);
+        }
+
+        return body;
+    }
+
+    /// <summary>療養計画書の見直しの時期（6.10）。取消していない計画ごとの最初の交付日のうち、最も新しいものからの経過。交付がなければ null。</summary>
+    private async Task<object?> ReviewAsync(DocumentFacts f, DateOnly today, CancellationToken ct)
+    {
+        var handed = f.All.Documents.Where(d => d.Kind == DocumentKinds.CarePlan && !f.All.Cancellations.ContainsKey(d.Id))
+            .Select(d => f.All.Versions[d.Id].SelectMany(v => f.All.Handovers[v.Id]).Select(h => (DateOnly?)DocumentHttp.JapanDate(h.HandedAt)).Min()).Max();
+        if (handed is not { } on)
+        {
+            return null;
+        }
+
+        var (setting, unreadable) = await settings.ReadReviewMonthsAsync(ct);
+        var (months, days) = CarePlanReview.Elapsed(on, today);
+        var body = new Dictionary<string, object?>
+        {
+            ["handedOverOn"] = on, ["months"] = months, ["days"] = days, ["highlight"] = setting is { } limit && CarePlanReview.IsDue(on, today, limit), ["highlightAfterMonths"] = setting,
+        };
+        if (unreadable)
+        {
+            body["settingUnreadable"] = true;
+        }
+
+        return body;
     }
 
     private Dictionary<string, object?> ListRow(DocumentFacts f, DocumentRow d, EncounterSummary visit, DateOnly today, bool physician)
     {
         var body = Head(f, d, visit, today);
+        if (physician)
+        {
+            body["needsAttention"] = f.NeedsAttention(d.Id);
+        }
+
         body["draft"] = f.All.LiveDraft(d.Id) is { } draft ? DraftSummary(f, draft) : null;
         body["versions"] = VersionsBody(f, d.Id, physician);
         return body;
@@ -132,15 +246,32 @@ internal sealed class DocumentReader(
         ["handoutBlock"] = f.HandoutBlock(v),
         ["patientDemographicsChanged"] = f.DemographicsChanged(v),
         ["currentDemographicsVersionId"] = f.Current.VersionId.Value,
+        ["handoverState"] = DocumentState.HandoverState(f.All, v),
+
+        // 渡すための印刷だけ。写しの印刷と目的は医師だけに返す（AddCopies。8.1）。
+        ["handoutPrints"] = f.All.Prints[v.Id].Where(p => p.Kind == PrintKinds.Handout).Select(p => new { printNumber = p.Number, printedAt = p.PrintedAt, printedByName = f.NameOf(p.PrintedBy) }),
+        ["handovers"] = f.All.Handovers[v.Id].Select(h => new { handedAt = h.HandedAt, handedByName = f.NameOf(h.HandedBy), methodLabel = f.MethodLabels.GetValueOrDefault(h.MethodId) }),
     };
+
+    private static void AddCopies(DocumentFacts f, VersionRow v, Dictionary<string, object?> body) =>
+        body["copies"] = f.All.Prints[v.Id].Where(p => p.Kind == PrintKinds.Copy)
+            .Select(p => new { printNumber = p.Number, purpose = p.Purpose, printedAt = p.PrintedAt, printedByName = f.NameOf(p.PrintedBy) });
 
     private static object? Round(string? kind, short? number) => kind is null ? null : new { kind, number };
 
     // ---- 文書・版 ----
 
-    public Dictionary<string, object?> DocumentBody(DocumentFacts f, DocumentRow d, EncounterSummary visit, DateOnly today, bool physician, ContentRows? draftContent)
+    /// <param name="paper">今の版が渡せる状態のときだけの、渡す紙の中身（全職種に同じもの。8.1）。</param>
+    public Dictionary<string, object?> DocumentBody(
+        DocumentFacts f, DocumentRow d, EncounterSummary visit, DateOnly today, bool physician, ContentRows? draftContent, Paper? paper)
     {
         var body = Head(f, d, visit, today);
+        body["paper"] = paper;
+        if (physician)
+        {
+            body["needsAttention"] = f.NeedsAttention(d.Id);
+        }
+
         if (f.All.LiveDraft(d.Id) is { } draft)
         {
             var part = DraftSummary(f, draft);
@@ -189,25 +320,21 @@ internal sealed class DocumentReader(
     private static void AddMarks(DocumentFacts f, VersionRow v, Dictionary<string, object?> body)
     {
         var template = f.All.TemplateOf(v);
-        body["needsAttention"] = NeedsAttention(f, v);
+        AddCopies(f, v, body);
         body["sources"] = f.All.VersionContents[v.Id].LiveSources.Select(s =>
         {
             var state = f.States[s.Copy.Ref];
-            return new { fieldKey = template.Field(s.FieldNo).Key, sourceId = s.Copy.Ref.Id, sourceState = ShownState(state), blockedCorrection = state.BlockedRejectionId is not null };
+            return new
+            {
+                fieldKey = template.Field(s.FieldNo).Key, sourceId = s.Copy.Ref.Id, sourceState = ShownState(state), blockedCorrection = state.BlockedRejectionId is not null,
+                linkReviewMissing = state.LinkReviewMissing,
+            };
         });
         body["notices"] = DocumentState.Unacknowledged(f.All, v, f.States).Select(n => NoticeBody(f, template, n));
     }
 
     /// <summary>その患者の値でない（確定で止めているので、行の書き換えでしか起きない）ものは、確かめられないと出す。</summary>
     private static string ShownState(SourceFacts state) => state.Code == SourceStateCodes.NotOfPatient ? SourceStateCodes.Unknown : state.Code;
-
-    /// <summary>出所の変化か、確かめていない知らせがあるか（読めない出所があれば null）。</summary>
-    private static bool? NeedsAttention(DocumentFacts f, VersionRow v)
-    {
-        var codes = f.All.VersionContents[v.Id].LiveSources.Select(s => f.States[s.Copy.Ref].Code).ToHashSet();
-        return codes.Any(c => c is not (SourceStateCodes.Current or SourceStateCodes.Unknown)) || DocumentState.Unacknowledged(f.All, v, f.States).Count > 0 ? true
-            : codes.Contains(SourceStateCodes.Unknown) ? null : false;
-    }
 
     /// <summary>版の中身（医師だけ）。</summary>
     public static Dictionary<string, object?> VersionBody(DocumentFacts f, VersionRow v)
@@ -216,7 +343,7 @@ internal sealed class DocumentReader(
         var body = VersionSummary(f, v);
         body["correctionReason"] = v.CorrectionReason;
         body["physicianName"] = v.PhysicianName;
-        body["needsAttention"] = NeedsAttention(f, v);
+        AddCopies(f, v, body);
         body["fields"] = Fields(f, template, f.All.VersionContents[v.Id]);
         body["notices"] = DocumentState.Unacknowledged(f.All, v, f.States).Select(n => NoticeBody(f, template, n));
         body["acknowledgements"] = f.All.Acks[v.Id].Select(a =>
@@ -305,6 +432,10 @@ internal sealed class DocumentReader(
     {
         var state = f.States[s.Copy.Ref];
         var body = CopyBody(f, s.Copy);
+
+        // 差し込みの行の ID。写しの印刷で「別の患者の値だった」行を確かめた印（acknowledgedUnlinkedSourceIds）に送る（6.8）。
+        body["sourceRowId"] = s.Id;
+        body["linkReviewMissing"] = state.LinkReviewMissing;
         body["sourceState"] = ShownState(state);
         body["blockedCorrection"] = state.BlockedRejectionId is not null;
         body["unlinkedAt"] = state.LastUnlinkedAt;

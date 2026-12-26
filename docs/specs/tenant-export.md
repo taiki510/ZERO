@@ -172,7 +172,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | --- | --- | --- |
 | Access | 職種を変えたのは、その時点で管理者の職種を持つ利用者（操作 `staff.roles.update`） | 確かめる（`role.not_held_at_time`）。同じ時刻の自分の変更は、まだ効いていないとして扱う |
 | Access | 職種の変更の「変更後」は次の変更の「変更前」、最後の「変更後」はいまの職種（変更はロックの下で今の職種から作る） | 確かめる（`access.role_history_inconsistent`）。食い違った履歴では時点の職種を決められないため |
-| Access | 管理者の職種を持ち、利用状態が有効な職員がいる（6.3.3。利用状態は版35から。版34以下は全員を有効と読む） | 何かを書く前に確かめる（`access.no_admin`） |
+| Access | 管理者の職種を持ち、利用状態が有効な職員がいる（6.3.3。利用状態は版36から。版35以下は全員を有効と読む） | 何かを書く前に確かめる（`access.no_admin`） |
 | Patients | 登録・基本情報の訂正・訂正後の確かめ終わりは、その時点で操作 `patient.register` を持つ職員、同一人物の疑いの印を付ける・外すのは `patient.duplicate_flag` | 確かめる（`role.not_held_at_time`） |
 | Patients | 基本情報の版は患者ごとに1から欠けずに続く（今の版の次の番号で足す） | 確かめる（`patients.version_sequence_broken`） |
 | Patients | 「別人として登録」のときに見せた候補は、重複の確かめの結果が `registered_as_distinct` の患者にだけある | 確かめる（`patients.dismissed_without_distinct_registration`） |
@@ -221,10 +221,10 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | スキーマ.表 | 扱い | 項目の種類・作り直しの規則・書き出さない理由 |
 | --- | --- | --- |
 | `tenancy.tenant` | 書き出す（目録） | 目録の `tenant`（ID、コード、表示名、作った日時）。状態は書かない（取り込み先では、取り込みが終わってから有効にする） |
-| `access.user_account` | 一部を書き出す | `access.user`：ID、利用者ID（ログインに使う名前）、氏名、作った日時、利用状態とその版番号・資格情報の版番号・最後のログイン（版35から。32節）。書き出さない列：`password_hash`、`must_change_password`、`temporary_until`、`temporary_issued_by`、`second_factor_secret`・`second_factor_enrolled_by`・`second_factor_last_step`、`unfamiliar_failure_count`・`unfamiliar_window_started_at`・`unfamiliar_locked_until`（認証のデータ）と、6.3節で足す `credential_status`（取り込み先で決まる状態）。取り込みでは、再発行を待つ状態（6.3節）の値で作り直す |
+| `access.user_account` | 一部を書き出す | `access.user`：ID、利用者ID（ログインに使う名前）、氏名、作った日時、利用状態とその版番号・資格情報の版番号・最後のログイン（版36から。32節）。書き出さない列：`password_hash`、`must_change_password`、`temporary_until`、`temporary_issued_by`、`second_factor_secret`・`second_factor_enrolled_by`・`second_factor_last_step`、`unfamiliar_failure_count`・`unfamiliar_window_started_at`・`unfamiliar_locked_until`（認証のデータ）と、6.3節で足す `credential_status`（取り込み先で決まる状態）。取り込みでは、再発行を待つ状態（6.3節）の値で作り直す |
 | `access.staff` | 書き出す | `access.staff` |
 | `access.staff_role_change` | 書き出す | `access.staff_role_change` |
-| `access.user_usage_change` | 書き出す（版35から。32節） | `access.user_usage_change` |
+| `access.user_usage_change` | 書き出す（版36から。32節） | `access.user_usage_change` |
 | `access.session`、`access.password_reset`、`access.login_source_state`、`access.login_source_cleanup` | 書き出さない | 一時的な状態・認証のデータ |
 | `access.auth_event`、`access.authorization_denial` | v1 の範囲外 | 認証と認可の出来事の履歴。監査の記録庫と同じ扱いにするかを M4 で決める（12節の1） |
 | `access.auth_setting`、`access.permission_setting`、`access.permission_setting_change`、`audit.setting_change` | v1 の範囲外 | 医療機関の設定。設定の書き出しは、設定の画面を含めて M4 で範囲に足す。v1 の取り込み先は既定の設定で動く |
@@ -349,10 +349,10 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 
 | 項目の種類 | 項目（JSON の名前） | 並べ方 |
 | --- | --- | --- |
-| `access.user` | `id`, `loginId`, `displayName`, `createdAt`。版35から `usageStatus`, `usageRevision`, `credentialRevision`, `lastLoginAt`（null あり） | `id` |
+| `access.user` | `id`, `loginId`, `displayName`, `createdAt`。版36から `usageStatus`, `usageRevision`, `credentialRevision`, `lastLoginAt`（null あり） | `id` |
 | `access.staff` | `id`, `userId`, `roles`（文字列の配列。保存の順のまま）, `createdAt` | `id` |
 | `access.staff_role_change` | `id`, `staffId`, `changedBy`（利用者ID）, `changedAt`, `rolesBefore`, `rolesAfter`, `reason` | `id` |
-| `access.user_usage_change`（版35から） | `id`, `userId`, `revision`, `statusBefore`, `statusAfter`, `actorKind`, `changedBy`（利用者ID。運用者なら null）, `approvalKind`, `changeRequestId`, `approvedBy`, `reason`, `changedAt` | `id` |
+| `access.user_usage_change`（版36から） | `id`, `userId`, `revision`, `statusBefore`, `statusAfter`, `actorKind`, `changedBy`（利用者ID。運用者なら null）, `approvalKind`, `changeRequestId`, `approvedBy`, `reason`, `changedAt` | `id` |
 | `patients.patient` | `id`, `patientNumber`（検査用の数字を含む整数。保存の値のまま）, `registrationRequestId`, `duplicateCheck`, `registeredAt`, `registeredBy` | `id` |
 | `patients.patient_number_counter` | `lastBody` | （1行） |
 | `patients.demographics_version` | `id`, `patientId`, `version`, `changeKind`, `name`, `nameKana`, `birthDate`, `sex`, `postalCode`, `address`, `phone`, `reason`, `recordedAt`, `recordedBy` | `patientId`, `version` |
@@ -419,7 +419,8 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版32（#557。`care-enrollment.md` 8節。はじめ版31で作ったが、#609 が版31を先に使ったので、その次）：項目の種類 `care/enrollment_primary_staff_change.ndjson`（主担当の変更の履歴）を足した。`care/enrollment.ndjson` に `confirmedLookupId`、`care/source_patient_lookup.ndjson` に `sameKanaCount`・`sameBirthDateCount`・`sameKanaAndBirthDateCount` を足した。読める版は `[1, …, 32]`。版31以下は、確かめの参照なし・数なし・履歴なしとして読む。版31以下を名乗りながらこれらの項目・ファイルを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 17.14。
 - 版33（#561。実装の時点の main の版32（#557）の次）：次回の目安による抽出の列を足した。`care/task.ndjson` の `visitOrBookingFound`、`care/extraction_run.ndjson` の `nextVisitOverdueDays`。拾った理由の条件に `next_visit_unbooked`、基準に `next_visit_guide` が加わる。読める版は `[1, …, 33]`。版32以下は、確かめていない（偽）・使っていない（null）として読む。版32以下を名乗りながらこれらの項目を持つ書き出しは、知らない項目として拒む。取り込みの確かめは 17.15。
 - 版34（#550。はじめ版33で作ったが、#561 が版33を先に使ったので、その次。`documents.md` 11節）：文書と様式の17の項目の種類（`documents/*.ndjson`）を足した。読める版は `[1, …, 34]`。版33以下の書き出しには文書のファイルがなく、0件として読む（文書はこの版と同時に作ったので、知らせは出さない）。版33以下を名乗りながらこれらを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 31節。
-- 版35（#84。実装の時点の main の版34（#550）の次。`staff-administration.md` 14節）：利用者の行（`access/user.ndjson`）に `usageStatus`・`usageRevision`・`credentialRevision`・`lastLoginAt` を、項目の種類 `access/user_usage_change.ndjson`（利用状態の変更の履歴）を足した。読める版は `[1, …, 35]`。版34以下の書き出しは、全員を有効・版0・履歴なし・最後のログインなしとして読む（その版には利用停止がなかったので、知らせは出さない）。版34以下を名乗りながらこれらを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 32節。
+- 版35（#550 の C。`documents.md` 11節）：文書の印刷・交付・渡し方・設定の変更の記録の4つの項目の種類（`documents/document_print.ndjson`・`document_handover.ndjson`・`handover_method.ndjson`・`setting_change.ndjson`）を足した。読める版は `[1, …, 35]`。版34以下の書き出しでは0件として読む（印刷・交付の操作はこの版と同時に作ったので、知らせは出さない）。
+- 版36（#84。はじめ版35で作ったが、#550 の C が版35を先に使ったので、その次。`staff-administration.md` 14節）：利用者の行（`access/user.ndjson`）に `usageStatus`・`usageRevision`・`credentialRevision`・`lastLoginAt` を、項目の種類 `access/user_usage_change.ndjson`（利用状態の変更の履歴）を足した。読める版は `[1, …, 36]`。版35以下の書き出しは、全員を有効・版0・履歴なし・最後のログインなしとして読む（その版には利用停止がなかったので、知らせは出さない）。版35以下を名乗りながらこれらを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 32節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -2656,31 +2657,31 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 ## 31. 文書と様式を範囲に足す（#550）
 
-`documents.md` 11節で決めた17の表を、すべての列（医療機関の ID を除く）で書き出す。部分は `documents` で、`orders` の後に取り込む（差し込みの出所の予診・検査結果・病名・処方が先に入っている必要がある）。列の一覧は `DocumentsPortability.cs` の `Tables` の1か所に置き、表の列とちょうど同じであることを試験が照らす。
+`documents.md` 11節で決めた21の表（A・B の17と、C の印刷・交付・渡し方・設定の変更の記録。`documents.setting` は変更の記録から作り直すので書き出さない）を、すべての列（医療機関の ID を除く）で書き出す。部分は `documents` で、`orders` の後に取り込む（差し込みの出所の予診・検査結果・病名・処方が先に入っている必要がある）。列の一覧は `DocumentsPortability.cs` の `Tables` の1か所に置き、表の列とちょうど同じであることを試験が照らす。
 
-**入れる順**：様式 → 欄・選択肢・検査の項目 → 様式の版（番号順）。文書の行 → 文書ごとに試みの順で、下書き（確定の印なし）→ 欄・選択・差し込み → 破棄 → 版の欄・選択・差し込み → 版 → 知らせの確かめ → 下書きの確定の印。最後に取消。封のトリガーは外さない。
+**入れる順**：様式 → 欄・選択肢・検査の項目 → 様式の版（番号順）。文書の行 → 文書ごとに試みの順で、下書き（確定の印なし）→ 欄・選択・差し込み → 破棄 → 版の欄・選択・差し込み → 版 → 知らせの確かめ → 下書きの確定の印。渡し方 → 印刷 → 交付 → 取消。最後に設定の変更の記録と、そこから作り直す今の設定。封のトリガーは外さない。
 
 **拒む規則**（出力はファイル・行・項目・規則の符号だけ。見つからない ID と、別の医療機関の ID は同じ規則）：
 
 | 確かめ（`documents.md` 11節） | 規則の符号 |
 | --- | --- |
-| X1：受付・文書・下書き・版・子の行の患者が同じ | `documents.encounter_patient`・`documents.document_patient`・`documents.document_missing`・`documents.draft_missing`・`documents.version_missing` |
+| X1：受付・文書・下書き・版・子の行・印刷・交付の患者が同じ。交付の受付の患者も同じ | `documents.encounter_patient`・`documents.document_patient`・`documents.document_missing`・`documents.draft_missing`・`documents.version_missing` |
 | X2：差し込みの出所がその患者の値で、写しの列が出所のとおり。文は作り方の版（`text_schema`）が今と同じときだけ照らし、知らない版は拒む | `documents.source_not_of_patient`・`documents.source_copy`・`documents.text_schema_unknown` |
 | X3：血圧の上と下が、同じ予診の版の収縮期と拡張期 | `documents.blood_pressure_pair` |
-| X4：欄が受ける出所・単位、欄と選択の行が様式と過不足ない、値の書き方、日付は手で入れた・直した値だけ、様式の決まり（API と同じ関数） | `documents.source_field`・`documents.source_unit`・`documents.content_fields`・`documents.content_choices`・`documents.value_source`・`documents.manual_value`・`documents.value_date_not_allowed`・`template.*`・`documents.template_*` |
+| X4：欄が受ける出所・単位、欄と選択の行が様式と過不足ない、値の書き方、日付は手で入れた・直した値だけ、様式の決まり（API と同じ関数）。渡し方の決まりと、窓口で手渡しを使わないにしていないこと | `documents.source_field`・`documents.source_unit`・`documents.content_fields`・`documents.content_choices`・`documents.value_source`・`documents.manual_value`・`documents.value_date_not_allowed`・`template.*`・`documents.template_*`・`documents.handover_method`・`documents.handover_method_required`・`documents.handover_method_missing` |
 | X5：版の中身と確定した下書きの中身が同じ、要約値が作り直した値と同じ、版の番号が1から続く | `documents.version_content`・`documents.content_sha256`・`documents.content_schema_unknown`・`documents.version_sequence`・`documents.version_draft`・`documents.base_version`・`documents.finalized_version` |
-| X6：書いた・確定した・取消した・破棄した・確かめた・差し込んだ職員が、その時点で医師。様式を書いた職員がこの医療機関の職員 | `documents.staff_not_physician`・`documents.staff_missing` |
+| X6：書いた・確定した・取消した・破棄した・確かめた・差し込んだ職員が、その時点で医師。印刷・交付の職員が、その時点で `document.print` を持つ職種。様式を書いた職員がこの医療機関の職員 | `documents.staff_not_physician`・`documents.staff_cannot_print`・`documents.staff_missing` |
 | X7：写した元が同じ患者の療養計画書の、同じ符号の写せる欄で、輪にならない。確かめた知らせの相手がその文書のもの。取消は最新の版だけで、書きかけが残っていない | `documents.copied_from`・`documents.copied_from_cycle`・`documents.notice`・`documents.cancelled_version`・`documents.cancelled_with_draft` |
-| X8：患者の基本情報・医療機関の情報の版がある。文書の入口で受けた文字の決まり（写しの列には、出所の入口より厳しくしないよう、DB に入らない文字だけを拒む） | `documents.demographics_version`・`documents.facility_version`・`documents.text_characters` |
-| 同じキー（ID、番号の組）の行の重なり。小さい整数の列の範囲 | `value.duplicate`・`value.out_of_range` |
+| X8：患者の基本情報・医療機関の情報の版がある。印刷・交付で確かめた基本情報の版は、この患者の版で、氏名が確定の時点と違い、生年月日が同じ。「刷ってあった」交付には、渡すための印刷の行がある。印刷の種類・目的・確かめの組。文書の入口で受けた文字の決まり（写しの列と、設定を変えた理由には、元の入口より厳しくしないよう、DB に入らない文字だけを拒む） | `documents.demographics_version`・`documents.facility_version`・`documents.text_characters`・`documents.acknowledged_demographics`・`documents.handover_not_printed`・`documents.print` |
+| 同じキー（ID、番号の組）の行の重なり。設定の変更の記録が読めて、途切れない。小さい整数の列の範囲 | `value.duplicate`・`value.out_of_range`・`documents.setting_invalid`・`documents.setting_history_inconsistent` |
 
 **残る危険**：下書きと版の、手で書いた文を同じように書き換え、要約値も作り直した細工は見分けられない（要約値は鍵のない SHA-256 で、書き出しの署名ではない。HZ-308 の残りと同じ）。写しと出所の照らしは、出所の側も同じように書き換えた細工には効かない。
 
-**試験**：往復・細工・別の医療機関の ID は `Issue550ExportTests`、当たった規則の符号と、要約値も作り直した細工は `Issue550PortabilityRuleTests`、見えない文字の入った写しの往復は `Issue550ReviewFixTests`。
+**試験**：往復・細工・別の医療機関の ID は `Issue550ExportTests`、当たった規則の符号と、要約値も作り直した細工は `Issue550PortabilityRuleTests`、見えない文字の入った写しの往復は `Issue550ReviewFixTests`。C の表の往復・細工・別の医療機関の ID は `Issue550PrintExportTests`、当たった規則の符号は `Issue550OutputRuleTests`。
 
 ## 32. 職員の利用状態と変更の履歴を範囲に足す（#84）
 
-`staff-administration.md` 14節のうち、実装A（利用状態と、今ある穴）の分。版35。
+`staff-administration.md` 14節のうち、実装A（利用状態と、今ある穴）の分。版36。
 
 **書き出すもの**：利用者の行の4項目（`usageStatus`・`usageRevision`・`credentialRevision`・`lastLoginAt`）と、`access.user_usage_change` の全列（医療機関の ID を除く）。履歴は ID の順に並べる。
 
@@ -2701,4 +2702,4 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 **確かめないもの**：操作した利用者がその時点で管理者だったか（`staff-administration.md` 14節の表にない。職種の変更と利用状態の変更が同じ時刻に並ぶと、正しい書き出しを拒みうる）、履歴の時刻の前後（時計が戻った場合を拒まない）、`lastLoginAt` と登録日時の前後。
 
-**試験**：受入 `Issue84UsageExportTests`（往復、版34の書き出し、`access.no_admin`、履歴の食い違い10件、取り込みの後の再発行と解除）、実装 `Issue84UsageImportRulesTests`（規則の符号と項目、運用者の行の往復）。表の範囲は `TenantExportTableCoverageTests`、形の版は版の数の試験。
+**試験**：受入 `Issue84UsageExportTests`（往復、利用状態を足す前の版の書き出し、`access.no_admin`、履歴の食い違い10件、取り込みの後の再発行と解除）、実装 `Issue84UsageImportRulesTests`（規則の符号と項目、運用者の行の往復）。表の範囲は `TenantExportTableCoverageTests`、形の版は版の数の試験。

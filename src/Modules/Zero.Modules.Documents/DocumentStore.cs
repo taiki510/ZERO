@@ -14,6 +14,12 @@ internal sealed record PatientDocuments(
     IReadOnlyDictionary<Guid, CancellationRow> Cancellations, IReadOnlyDictionary<DraftKey, DiscardRow> Discards, ILookup<Guid, AckRow> Acks,
     IReadOnlyDictionary<Guid, TemplateVersion> Templates)
 {
+    /// <summary>版ごとの印刷（印刷の番号の順）。</summary>
+    public required ILookup<Guid, PrintRow> Prints { get; init; }
+
+    /// <summary>版ごとの交付（渡した順）。</summary>
+    public required ILookup<Guid, HandoverRow> Handovers { get; init; }
+
     public DocumentRow Document(Guid id) => Documents.Single(d => d.Id == id);
 
     public DraftRow? LiveDraft(Guid document) => Drafts[document].SingleOrDefault(d => d.IsLive);
@@ -239,11 +245,107 @@ internal sealed class DocumentStore(DocumentsDb db, ICurrentUser user)
             SELECT version_id, field_no, kind, observed_id, acknowledged_by, acknowledged_at, request_id FROM documents.document_notice_ack WHERE patient_id = @p
             ORDER BY acknowledged_at, id
             """, r => new AckRow(r.GetGuid(0), r.GetInt16(1), r.GetString(2), r.GetGuid(3), r.GetGuid(4), r.GetFieldValue<DateTimeOffset>(5), r.GetGuid(6)), ct, p);
+        var prints = await db.QueryAsync($"SELECT {PrintColumns} FROM documents.document_print WHERE patient_id = @p ORDER BY print_number", MapPrint, ct, p);
+        var handovers = await db.QueryAsync($"SELECT {HandoverColumns} FROM documents.document_handover WHERE patient_id = @p ORDER BY handed_at, id", MapHandover, ct, p);
         var templates = await TemplateVersionsAsync(drafts.Select(d => d.TemplateVersionId).ToHashSet(), ct);
         return new PatientDocuments(patient, documents, drafts.ToLookup(d => d.Key.DocumentId), versions.ToLookup(v => v.DocumentId),
             versions.ToDictionary(v => v.Id, v => new ContentRows(fields[v.Id].ToList(), choices[v.Id].ToList(), sources[v.Id].ToList())),
-            cancellations.ToDictionary(c => c.DocumentId), discards.ToDictionary(x => x.Key), acks.ToLookup(a => a.VersionId), templates);
+            cancellations.ToDictionary(c => c.DocumentId), discards.ToDictionary(x => x.Key), acks.ToLookup(a => a.VersionId), templates)
+        {
+            Prints = prints.ToLookup(x => x.VersionId),
+            Handovers = handovers.ToLookup(h => h.VersionId),
+        };
     }
+
+    // ---- 印刷・交付・渡し方（5.6・7.3） ----
+
+    private const string PrintColumns = "id, version_id, document_id, print_number, print_kind, purpose, layout_version, page_count, composed_sha256, printed_at, printed_by, request_id, "
+        + "acknowledged_demographics_version, unlinked_sources_acknowledged";
+
+    private static PrintRow MapPrint(DbDataReader r) =>
+        new(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), r.GetInt32(3), r.GetString(4), DocumentsDb.Text(r, 5), r.GetInt32(6), r.GetInt32(7), r.GetFieldValue<byte[]>(8),
+            r.GetFieldValue<DateTimeOffset>(9), r.GetGuid(10), r.GetGuid(11), DocumentsDb.Nullable<int>(r, 12), r.GetBoolean(13));
+
+    private const string HandoverColumns = "id, version_id, document_id, encounter_id, method_id, handed_at, handed_by, request_id, acknowledged_demographics_version, not_printed_acknowledged";
+
+    private static HandoverRow MapHandover(DbDataReader r) =>
+        new(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), DocumentsDb.Nullable<Guid>(r, 3), r.GetGuid(4), r.GetFieldValue<DateTimeOffset>(5), r.GetGuid(6), r.GetGuid(7),
+            DocumentsDb.Nullable<int>(r, 8), r.GetBoolean(9));
+
+    /// <summary>このトランザクションの時刻（印刷の行の既定値と同じ。紙の出力日時を行と一致させる）。</summary>
+    public async Task<DateTimeOffset> NowAsync(CancellationToken ct) => (await db.QueryAsync("SELECT now()", r => r.GetFieldValue<DateTimeOffset>(0), ct)).Single();
+
+    public async Task<PrintRow?> PrintByRequestAsync(Guid requestId, CancellationToken ct) =>
+        (await db.QueryAsync($"SELECT {PrintColumns} FROM documents.document_print WHERE printed_by = @me AND request_id = @q", MapPrint, ct, ("me", Me), ("q", requestId))).SingleOrDefault();
+
+    public async Task<HandoverRow?> HandoverByRequestAsync(Guid requestId, CancellationToken ct) =>
+        (await db.QueryAsync($"SELECT {HandoverColumns} FROM documents.document_handover WHERE handed_by = @me AND request_id = @q", MapHandover, ct, ("me", Me), ("q", requestId)))
+        .SingleOrDefault();
+
+    /// <summary>文書・患者は、いつも版の行から取る（受けた値を行に書かない）。</summary>
+    public Task InsertPrintAsync(PrintRow row, VersionRow version, CancellationToken ct) =>
+        db.ExecAsync("""
+            INSERT INTO documents.document_print (id, tenant_id, version_id, document_id, patient_id, print_number, print_kind, purpose, layout_version, page_count, composed_sha256, printed_at,
+                printed_by, request_id, acknowledged_demographics_version, unlinked_sources_acknowledged)
+            VALUES (@i, @t, @v, @d, @p, @n, @k, @purpose::text, @l, @c, @sha, @at, @me, @q, @demo::int, @u)
+            """, ct, ("i", row.Id), ("v", version.Id), ("d", version.DocumentId), ("p", version.PatientId), ("n", row.Number), ("k", row.Kind), ("purpose", row.Purpose),
+            ("l", row.LayoutVersion), ("c", row.PageCount), ("sha", row.ComposedSha256), ("at", row.PrintedAt), ("me", Me), ("q", row.RequestId),
+            ("demo", row.AcknowledgedDemographicsVersion), ("u", row.UnlinkedSourcesAcknowledged));
+
+    public async Task<DateTimeOffset> InsertHandoverAsync(HandoverRow row, VersionRow version, CancellationToken ct) =>
+        (await db.QueryAsync("""
+            INSERT INTO documents.document_handover (id, tenant_id, version_id, document_id, patient_id, encounter_id, method_id, handed_by, request_id, acknowledged_demographics_version,
+                not_printed_acknowledged)
+            VALUES (@i, @t, @v, @d, @p, @e::uuid, @m, @me, @q, @demo::int, @np) RETURNING handed_at
+            """, r => r.GetFieldValue<DateTimeOffset>(0), ct, ("i", row.Id), ("v", version.Id), ("d", version.DocumentId), ("p", version.PatientId), ("e", row.EncounterId),
+            ("m", row.MethodId), ("me", Me), ("q", row.RequestId), ("demo", row.AcknowledgedDemographicsVersion), ("np", row.NotPrintedAcknowledged))).Single();
+
+    /// <summary>
+    /// 渡し方のすべて（使わないものも）。標準の3つがなければ入れてから読む（医療機関を作る口に、このモジュールの行を足さないため）。
+    /// 同時の最初の読みは、符号の一意で1組だけになる。
+    /// </summary>
+    public async Task<List<HandoverMethodRow>> HandoverMethodsAsync(CancellationToken ct)
+    {
+        const string select = "SELECT id, code, label, active, display_order FROM documents.handover_method ORDER BY display_order, code";
+        static HandoverMethodRow Map(DbDataReader r) => new(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetInt32(4));
+        var rows = await db.QueryAsync(select, Map, ct);
+        if (HandoverMethods.Standard.All(s => rows.Any(r => r.Code == s.Code)))
+        {
+            return rows;
+        }
+
+        foreach (var (code, label, order) in HandoverMethods.Standard)
+        {
+            var id = Guid.CreateVersion7();
+            await db.ExecAsync("""
+                INSERT INTO documents.handover_method (id, tenant_id, code, label, display_order, request_id, created_by, updated_by) VALUES (@i, @t, @c, @l, @o, @i, @me, @me)
+                ON CONFLICT (tenant_id, code) DO NOTHING
+                """, ct, ("i", id), ("c", code), ("l", label), ("o", order), ("me", Me));
+        }
+
+        return await db.QueryAsync(select, Map, ct);
+    }
+
+    public async Task<HandoverMethodRow?> HandoverMethodByRequestAsync(Guid requestId, CancellationToken ct) =>
+        (await db.QueryAsync("SELECT id, code, label, active, display_order FROM documents.handover_method WHERE created_by = @me AND request_id = @q",
+            r => new HandoverMethodRow(r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetBoolean(3), r.GetInt32(4)), ct, ("me", Me), ("q", requestId))).SingleOrDefault();
+
+    /// <summary>渡し方の変更を医療機関で1件ずつにする（交付は <see cref="HandoverMethodForShareAsync"/> で行を押さえる）。</summary>
+    public Task LockHandoverMethodsAsync(CancellationToken ct) =>
+        db.ExecAsync("SELECT pg_advisory_xact_lock(hashtextextended('zero.documents.handover_method:' || @t::text, 550))", ct);
+
+    /// <summary>使っている渡し方か。交付の行がコミットされるまで、使わないに変えられないよう行を押さえる。</summary>
+    public async Task<bool> HandoverMethodForShareAsync(Guid id, CancellationToken ct) =>
+        (await db.QueryAsync("SELECT active FROM documents.handover_method WHERE id = @i FOR SHARE", r => r.GetBoolean(0), ct, ("i", id))).SingleOrDefault();
+
+    public Task InsertHandoverMethodAsync(HandoverMethodRow row, Guid requestId, CancellationToken ct) =>
+        db.ExecAsync("""
+            INSERT INTO documents.handover_method (id, tenant_id, code, label, display_order, request_id, created_by, updated_by) VALUES (@i, @t, @c, @l, @o, @q, @me, @me)
+            """, ct, ("i", row.Id), ("c", row.Code), ("l", row.Label), ("o", row.DisplayOrder), ("q", requestId), ("me", Me));
+
+    public Task UpdateHandoverMethodAsync(HandoverMethodRow row, CancellationToken ct) =>
+        db.ExecAsync("UPDATE documents.handover_method SET label = @l, active = @a, display_order = @o, updated_at = now(), updated_by = @me WHERE id = @i", ct,
+            ("i", row.Id), ("l", row.Label), ("a", row.Active), ("o", row.DisplayOrder), ("me", Me));
 
     // ---- 文書の書き込み ----
 

@@ -240,6 +240,11 @@ public sealed partial class AuditAction
     public static readonly AuditAction DocumentSourceDenied = Define("document.source_denied", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction DocumentTemplateSaved = Define("document.template_saved", ChainKind.Audit);
 
+    // 印刷・交付（#550 の C）。DocumentPrinted は渡すための印刷だけで、写しは OutputPrinted（目的つき）。どの版を渡したかは交付の行からたどる。
+    public static readonly AuditAction DocumentPrinted = Define("document.printed", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction DocumentHandedOver = Define("document.handed_over", ChainKind.Audit, requiresPatient: true);
+    public static readonly AuditAction DocumentHandoverMethodSaved = Define("document.handover_method_saved", ChainKind.Audit);
+
     // 次回の目安（#539、docs/specs/next-visit-guide.md 8.2節）。患者IDは目安の行（受付から写した値）から取る。メモ・取り除きの理由は入れない。
     public static readonly AuditAction NextVisitGuideRecorded = Define("next_visit_guide.recorded", ChainKind.Audit, requiresPatient: true);
     public static readonly AuditAction NextVisitGuideRemoved = Define("next_visit_guide.removed", ChainKind.Audit, requiresPatient: true);
@@ -593,6 +598,21 @@ public sealed class AuditTargetType
 
     /// <summary>患者の文書の一覧の閲覧（対象のIDは患者ID。#550、documents.md 9.1）。</summary>
     public static readonly AuditTargetType PatientDocuments = new("patient_documents");
+
+    /// <summary>
+    /// 患者の文書の件数だけの読み（対象のIDは患者ID。#550、documents.md 9.1）。左の列・会計連携・処方箋が患者を開くたびに読むので、文書の一覧を開いた記録と分ける。
+    /// 監査の検索・出力・抽出では人の閲覧と同じに数え、除く条件を作らない。
+    /// </summary>
+    public static readonly AuditTargetType PatientDocumentCounts = new("patient_document_counts");
+
+    /// <summary>文書の印刷（documents.document_print の行。#550）。</summary>
+    public static readonly AuditTargetType DocumentPrint = new("document_print");
+
+    /// <summary>文書の渡し方（documents.handover_method の行。#550）。</summary>
+    public static readonly AuditTargetType DocumentHandoverMethod = new("document_handover_method");
+
+    /// <summary>文書の設定の変更の記録（documents.setting_change の行。#550）。</summary>
+    public static readonly AuditTargetType DocumentsSettingChange = new("documents_setting_change");
 
     /// <summary>医療機関の届け出た情報の版（access.facility_profile_version の行。#910、docs/specs/prescription-slips.md 9.2）。</summary>
     public static readonly AuditTargetType FacilityProfileVersion = new("facility_profile_version");

@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：状態ごとの表示（#84）</title>
+<link rel="stylesheet" href="sm.css">
+</head>
+<body>
+<!--
+  docs/specs/staff-administration.md 20節の見本。20.12 の表のうち、形を見せたいもの。
+  患者の情報は出さない。氏名・利用者ID・医療機関はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 管理子　職種：管理者</span>
+    <span class="spacer"></span>
+    <button>システムの状態</button><button>自分のアカウント</button><button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">会計連携の設定</a></li>
+        <li><a href="#">受付の状態の名前の設定</a></li>
+        <li><a href="#">医療機関の情報の設定</a></li>
+        <li><a href="#">継続管理の設定</a></li>
+        <li><a href="#">検査会社</a></li>
+        <li><a href="#">医療機関のテンプレート</a></li>
+        <li><a href="#">問診の項目の設定</a></li>
+        <li><a href="#">測定の項目の設定</a></li>
+        <li><a href="#">職員の管理</a></li>
+        <li class="sm-indent"><a href="#" aria-current="page">申請（承認待ち 2件）</a></li>
+        <li class="sm-indent"><a href="#">管理者権限の一覧</a></li>
+        <li><a href="#">安全設定の確かめ</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>（見本）状態ごとの表示</h1></div>
+      <div class="screen-body">
+        <div class="li-states"><section><h2>申請を出した（202）</h2><div class="notice info"><b>お知らせ</b><span>架空 栄（nt-sakae）さんの職種を変える申請を出しました（09:01）。<b>まだ変わっていません。</b>別の管理者（架空 守）に承認を頼んでください。期限は 2027/01/02 09:01 です。</span></div></section><section><h2>職種が変わった（200）</h2><div class="notice success"><b>完了</b><span>架空 栄（nt-sakae）さんの職種を変えました（09:01）：管理栄養士 → 管理栄養士・医事職員</span></div></section><section><h2>承認できる人がいない：ほかに管理者がいない</h2><div class="notice caution"><b>注意</b><div class="li-body"><span>申請を出しましたが、承認できる管理者がいません。まだ変わっていません。</span><span>ZERO を動かしている運用者に「管理者が1人なので、申請と承認を同じ人が行えるようにしてほしい」と伝えてください。その後、この申請を自分で承認できます。</span></div></div></section><section><h2>承認できる人がいない：ほかの管理者が停止中</h2><div class="notice caution"><b>注意</b><div class="li-body"><span>申請を出しましたが、承認できる管理者がいません。まだ変わっていません。</span><span>架空 守（mamoru）さんは管理者ですが、利用停止中です（2026/12/25 18:10 架空 管理子「端末をなくした」）。<b>承認のためだけに、停止を解除しないでください。</b>本人がまた使うときは、停止を解除すると承認できます。端末をなくした・だれかに使われたおそれで止めたときは、先に仮のパスワードと認証アプリを替えてください。戻らないときは、運用者に伝えてください。</span></div></div></section><section><h2>承認できる人がいない：停止中の管理者を無効にする申請</h2><div class="notice caution"><b>注意</b><div class="li-body"><span>申請を出しましたが、承認できる管理者がいません。まだ変わっていません。</span><span>架空 守（mamoru）さんは停止のままなので、ログインはできません。<b>停止を解除しないでください。</b>無効にするには、ZERO を動かしている運用者に「架空 守（mamoru）を無効にしてほしい」と伝えてください。無効になったら、この申請は要りません。</span></div></div></section><section><h2>自分が別の画面で先に変えた（409）</h2><div class="notice caution"><b>注意</b><span>あなたが別の画面で先に変更しました（09:00）：利用停止中 → 有効。今の操作は行っていません。理由の入力は残っています。今の内容を確かめてください。</span></div></section><section><h2>承認を押した後に、承認できなくなっていた（409）</h2><div class="notice caution"><b>注意</b><span>承認していません。申請した後に、申請した人（架空 旧子）の職種・利用・パスワードなどが変わりました。必要なら、もう一度申請を出してください。</span></div></section><section><h2>申請と承認を同じ人が行える間（SM1・SM2・SM4・SM6 の上に常に出す）</h2><div class="notice caution"><b>注意</b><span>今は、申請と承認を同じ人が行えます。管理者が2人以上になったら、［申請］の［この決まりを変える］で「別の人が行う」に戻してください。</span></div></section><section><h2>別の職員が先に変えた（409）</h2><div class="notice caution"><b>注意</b><span>別の職員（架空 守）が先に変更しました（09:00）：有効 → 利用停止中。あなたの操作は行っていません。理由の入力は残っています。今の内容を確かめてください。</span></div></section><section><h2>申請者の状態が変わった申請を選んだ帯</h2><div class="selected-bar"><div><b>架空 花子</b>　<span class="mono">ns-hanako</span>　付く：管理者　<span class="state voided">申請者の状態が変わった</span></div><div>承認できません：申請した後に、申請した人（架空 旧子）の職種・利用・パスワードなどが変わりました。必要なら、もう一度申請を出してください。</div><div class="acts"><button>職員を開く</button><span class="spacer"></span><button>却下する</button><button class="heavy" disabled>内容を確かめて承認する</button></div></div></section><section><h2>使える管理者がいなくなる（409 last-admin）</h2><div class="notice error"><b>エラー</b><span>利用を停止できませんでした。ログインできる管理者が1人もいなくなるためです。先に、別の管理者がログインできるようにしてください。</span></div></section><section><h2>停止の結果が分からない</h2><div class="notice caution"><b>注意</b><span>停止できたか、確かめられませんでした。一覧を読み直したところ、架空 一郎（dr-ichiro）さんは、まだ有効です。もう一度［利用を停止する］を押してください。</span></div></section><section><h2>一覧を読み込めない</h2><div class="notice error"><b>エラー</b><span>職員の一覧を読み込めませんでした。［一覧を読み直す］を押してください。下は 08:52 に読んだ内容です。</span></div></section><section><h2>申請がない</h2><p>承認待ちの申請はありません。</p></section><section><h2>申請と承認の決まりを変える窓の中身</h2><div class="notice info"><b>お知らせ</b><span>「同じ人が行える」に変えると、管理者1人だけで、ほかの職員に医師などの職種を付ける・外す、管理者でない無効の職員を戻す、職種に許す操作を変えることができるようになります。変えるには、別の管理者の承認が要ります。</span></div></section></div>
+      </div>
+
+    </main>
+  </div>
+</div>
+
+</body>
+</html>

@@ -54,6 +54,21 @@ public sealed class Issue84DecidedInImplementationTests : Issue84UsageTestBase
     }
 
     [Fact]
+    [Trait("Req", "SA-8")]
+    public async Task An_admin_may_clear_their_own_login_failures_because_no_credential_changes()
+    {
+        var (tenant, admin, adminStaff) = await OneAdminAsync();
+        var before = await StaffUsage.CredentialsAsync(Root, adminStaff.StaffId);
+        using (var unlocked = await UnlockAsync(admin, adminStaff))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, unlocked.StatusCode);
+        }
+
+        Assert.Equal(before, await StaffUsage.CredentialsAsync(Root, adminStaff.StaffId));
+        Assert.Equal(0, await DeniedCountAsync(tenant, CredentialOperation, adminStaff));
+    }
+
+    [Fact]
     [Trait("Req", "SA-5")]
     [Trait("Req", "SA-6")]
     public async Task An_admin_disabling_themselves_is_last_admin_when_alone_and_needs_another_admin_otherwise()

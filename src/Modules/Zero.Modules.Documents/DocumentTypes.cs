@@ -332,5 +332,48 @@ internal sealed record DiscardRow(DraftKey Key, string Reason, Guid DiscardedBy,
 
 internal sealed record AckRow(Guid VersionId, short FieldNo, string Kind, Guid ObservedId, Guid AcknowledgedBy, DateTimeOffset AcknowledgedAt, Guid RequestId);
 
+/// <summary>印刷の種類（5.6）。</summary>
+internal static class PrintKinds
+{
+    /// <summary>患者・渡す相手に渡すための印刷。</summary>
+    public const string Handout = "handout";
+
+    /// <summary>写し（どの版も。目的が要る。医師だけ）。</summary>
+    public const string Copy = "copy";
+}
+
+/// <summary>印刷の行（5.6）。<see cref="ToString"/> は要約値を出さない。</summary>
+internal sealed record PrintRow(
+    Guid Id, Guid VersionId, Guid DocumentId, int Number, string Kind, string? Purpose, int LayoutVersion, int PageCount, byte[] ComposedSha256, DateTimeOffset PrintedAt, Guid PrintedBy,
+    Guid RequestId, int? AcknowledgedDemographicsVersion, bool UnlinkedSourcesAcknowledged)
+{
+    public override string ToString() => $"PrintRow({Id})";
+}
+
+/// <summary>交付の行（5.6）。</summary>
+internal sealed record HandoverRow(
+    Guid Id, Guid VersionId, Guid DocumentId, Guid? EncounterId, Guid MethodId, DateTimeOffset HandedAt, Guid HandedBy, Guid RequestId, int? AcknowledgedDemographicsVersion,
+    bool NotPrintedAcknowledged);
+
+/// <summary>渡し方（7.3）。</summary>
+internal sealed record HandoverMethodRow(Guid Id, string Code, string Label, bool Active, int DisplayOrder);
+
+/// <summary>標準の渡し方。最初の読みで入る。<see cref="InPerson"/> は使わないにできない（DB の CHECK も守る）。</summary>
+internal static class HandoverMethods
+{
+    public const string InPerson = "in_person";
+
+    public static readonly IReadOnlyList<(string Code, string Label, int Order)> Standard = [(InPerson, "窓口で手渡し", 10), ("mail", "郵送", 20), ("other", "その他", 30)];
+}
+
+/// <summary>版ごとの交付の状態（6.10）。</summary>
+internal static class HandoverStates
+{
+    public const string NotHanded = "not-handed";
+    public const string Handed = "handed";
+    public const string CorrectedAfter = "corrected-after-handover";
+    public const string CancelledAfter = "cancelled-after-handover";
+}
+
 /// <summary>知らせ1つ（5.7）。</summary>
 internal readonly record struct Notice(short FieldNo, string Kind, Guid ObservedId);

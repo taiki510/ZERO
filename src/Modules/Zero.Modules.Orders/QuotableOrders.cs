@@ -255,7 +255,20 @@ public readonly record struct DocumentRef : IGuidIdentifier<DocumentRef>
 /// 下書き（<paramref name="Draft"/>）では、<paramref name="FinalizedBy"/> は null、<paramref name="IsCurrent"/>・<paramref name="Cancelled"/> は偽。
 /// </summary>
 public sealed record LabResultDocumentUse(
-    LabResultLinkRef LinkId, DocumentRef DocumentId, string Kind, int VersionNumber, StaffId? FinalizedBy, bool IsCurrent, bool Cancelled, bool Draft);
+    LabResultLinkRef LinkId, DocumentRef DocumentId, string Kind, int VersionNumber, StaffId? FinalizedBy, bool IsCurrent, bool Cancelled, bool Draft)
+{
+    /// <summary>渡すための印刷をした行があるか。写しは <see cref="Copies"/> に分ける（1つにまとめると、紹介先・開示先へ出た紙を見落とす。documents.md 6.7）。</summary>
+    public bool HandoutPrinted { get; init; }
+
+    /// <summary>最後に交付した日（日本の日付）。交付の記録がなければ null。</summary>
+    public DateOnly? LastHandedOverOn { get; init; }
+
+    /// <summary>写しの印刷。目的ごとに1つ。</summary>
+    public IReadOnlyList<LabResultDocumentCopy> Copies { get; init; } = [];
+}
+
+/// <summary>写しを刷った目的（OutputPurpose の符号）と、その目的で最後に刷った日（日本の日付）。</summary>
+public sealed record LabResultDocumentCopy(string Purpose, DateOnly LastPrintedOn);
 
 /// <summary>取り消した結び付け1つ（文書を探す材料）。報告と患者で探すのは、同じ患者へ結び付け直した値を、差し込んだときの結び付けの ID だけでは見つけられないため。</summary>
 public sealed record UnlinkedLabResult(LabResultLinkRef LinkId, LabReportRef ReportId, PatientId PatientId, DateTimeOffset UnlinkedAt);

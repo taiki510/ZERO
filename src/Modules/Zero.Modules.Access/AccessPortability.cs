@@ -263,7 +263,7 @@ internal sealed class PortableStaffCheck(IUnitOfWork unitOfWork) : IPortableStaf
 internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantContext tenantContext) : ITenantPortableSection
 {
     /// <summary>形の版で、利用状態と利用状態の変更の履歴を足した版（#84、docs/specs/staff-administration.md 14節。tenant-export.md 32節）。</summary>
-    internal const int UsageSinceFormatVersion = 35;
+    internal const int UsageSinceFormatVersion = 36;
 
     internal static readonly PortableItemType User = new("access.user", "access/user.ndjson",
         ["id", "loginId", "displayName", "createdAt", "usageStatus", "usageRevision", "credentialRevision", "lastLoginAt"],

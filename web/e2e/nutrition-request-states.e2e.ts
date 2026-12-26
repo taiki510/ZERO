@@ -161,32 +161,35 @@ for (const size of sizes) {
     await doctor.close()
   })
 
-  test(`V-26（「診察終了」から戻した受付）${at}空の欄・書いている途中・保存された後のどれでも、面を送れば目的の欄の2行が読め、操作の3つのボタンにも届く`, async ({ browser, page }) => {
-    await sameDay(page, 120_000)
-    const clerk = await staffPage(browser, 'dev-clerk')
-    const doctor = await staffPage(browser, 'dev-doctor')
-    const visit = await prepareVisit(clerk.page, doctor.page, '架空 春子', kanaOf(6))
-    await clerk.close()
-    await finishAndRevert(doctor.page, visit)
-    await doctor.page.setViewportSize(size)
-    const pane = await openRequests(doctor.page, visit)
-    // 確かめる状態（知らせで指示の面が低くなっている）になっていること
-    await expect(doctor.page.getByText(/この受付は「診察終了」から戻されています/)).toBeVisible()
-    const purpose = pane.getByLabel(/依頼の目的/)
-    await expect(purpose).toBeVisible()
-    await expectTwoLinesByScroll(purpose, `${at}空の`)
-    await purpose.pressSequentially('架空の目的の1行目\n架空の目的の2行目')
-    await expect(pane.getByRole('button', { name: '内容を確かめて確定する' })).toBeEnabled()
-    await expectTwoLinesByScroll(purpose, `${at}書いている途中の`)
-    await expect(pane.getByText(/^保存しました（\d\d:\d\d）$/)).toBeVisible({ timeout: 15_000 })
-    await expectTwoLinesByScroll(purpose, `${at}保存された後の`)
-    for (const name of ['下書きを保存する', '下書きを破棄する', '内容を確かめて確定する']) {
-      const button = pane.getByRole('button', { name })
-      await button.scrollIntoViewIfNeeded()
-      await expect(button, `${at}［${name}］`).toBeInViewport({ ratio: 0.8 })
-    }
-    await doctor.close()
-  })
+  // 氏名の長い患者は見出しの行が2段に折れる（#1106）
+  for (const [who, name, kanaLength] of [['氏名の短い患者', '架空 春子', 6], ['氏名の長い患者', '架空 長名前春子左衛門尉子', 9]] as const) {
+    test(`V-26（「診察終了」から戻した受付。${who}）${at}空の欄・書いている途中・保存された後のどれでも、面を送れば目的の欄の2行が読め、操作の3つのボタンにも届く`, async ({ browser, page }) => {
+      await sameDay(page, 120_000)
+      const clerk = await staffPage(browser, 'dev-clerk')
+      const doctor = await staffPage(browser, 'dev-doctor')
+      const visit = await prepareVisit(clerk.page, doctor.page, name, kanaOf(kanaLength))
+      await clerk.close()
+      await finishAndRevert(doctor.page, visit)
+      await doctor.page.setViewportSize(size)
+      const pane = await openRequests(doctor.page, visit)
+      // 確かめる状態（知らせで指示の面が低くなっている）になっていること
+      await expect(doctor.page.getByText(/この受付は「診察終了」から戻されています/)).toBeVisible()
+      const purpose = pane.getByLabel(/依頼の目的/)
+      await expect(purpose).toBeVisible()
+      await expectTwoLinesByScroll(purpose, `${at}空の`)
+      await purpose.pressSequentially('架空の目的の1行目\n架空の目的の2行目')
+      await expect(pane.getByRole('button', { name: '内容を確かめて確定する' })).toBeEnabled()
+      await expectTwoLinesByScroll(purpose, `${at}書いている途中の`)
+      await expect(pane.getByText(/^保存しました（\d\d:\d\d）$/)).toBeVisible({ timeout: 15_000 })
+      await expectTwoLinesByScroll(purpose, `${at}保存された後の`)
+      for (const name of ['下書きを保存する', '下書きを破棄する', '内容を確かめて確定する']) {
+        const button = pane.getByRole('button', { name })
+        await button.scrollIntoViewIfNeeded()
+        await expect(button, `${at}［${name}］`).toBeInViewport({ ratio: 0.8 })
+      }
+      await doctor.close()
+    })
+  }
 
   test(`HZ-516（取消の後の知らせ）${at}引き受け済みの依頼を取り違えで取消すと、引き受けた人に直接伝える文が、面を送らずに読める`, async ({ browser, page }) => {
     await sameDay(page, 120_000)

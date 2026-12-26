@@ -19,7 +19,7 @@ public sealed class Issue84UsageExportTests : TenantExportTestBase
     private const string UsageFile = "access/user_usage_change.ndjson";
 
     /// <summary>利用状態を足す直前の形の版。</summary>
-    private const int VersionBeforeUsage = 34;
+    private const int VersionBeforeUsage = 35;
 
     /// <summary>利用者の行に足す項目（14節）。</summary>
     private static readonly string[] FieldsAdded = ["usageStatus", "usageRevision", "credentialRevision", "lastLoginAt"];

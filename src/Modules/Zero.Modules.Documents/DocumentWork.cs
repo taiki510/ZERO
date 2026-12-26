@@ -45,7 +45,39 @@ internal sealed class LabResultDocumentUses(DocumentsDb db) : ILabResultDocument
     public async Task<IReadOnlyList<LabResultDocumentUse>> ListAsync(IReadOnlyCollection<UnlinkedLabResult> unlinked, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(unlinked);
-        return unlinked.Count == 0 ? [] : await db.QueryAsync($"""
+        if (unlinked.Count == 0)
+        {
+            return [];
+        }
+
+        var uses = await UsesAsync(unlinked, cancellationToken);
+
+        // 紙が外に出たか（6.7）。渡すための印刷・交付・写し（目的ごと）を分けて読む。1つにまとめると、紹介先・開示先への連絡が漏れる。
+        var ids = uses.Select(u => u.DocumentId.Value).Distinct().ToArray();
+        var printed = (await db.QueryAsync("""
+            SELECT v.document_id, v.version_number, p.purpose, (max(p.printed_at) AT TIME ZONE 'Asia/Tokyo')::date
+            FROM documents.document_print p JOIN documents.document_version v ON v.tenant_id = p.tenant_id AND v.id = p.version_id
+            WHERE p.document_id = ANY(@d) GROUP BY v.document_id, v.version_number, p.print_kind, p.purpose ORDER BY p.purpose
+            """, r => (Key: (r.GetGuid(0), r.GetInt32(1)), Purpose: DocumentsDb.Text(r, 2), On: r.GetFieldValue<DateOnly>(3)), cancellationToken, ("d", ids))).ToLookup(x => x.Key);
+        var handed = (await db.QueryAsync("""
+            SELECT v.document_id, v.version_number, (max(h.handed_at) AT TIME ZONE 'Asia/Tokyo')::date
+            FROM documents.document_handover h JOIN documents.document_version v ON v.tenant_id = h.tenant_id AND v.id = h.version_id
+            WHERE h.document_id = ANY(@d) GROUP BY v.document_id, v.version_number
+            """, r => (Key: (r.GetGuid(0), r.GetInt32(1)), On: r.GetFieldValue<DateOnly>(2)), cancellationToken, ("d", ids))).ToDictionary(x => x.Key, x => x.On);
+        return uses.Select(u =>
+        {
+            var key = (u.DocumentId.Value, u.VersionNumber);
+            return u.Draft ? u : u with
+            {
+                HandoutPrinted = printed[key].Any(p => p.Purpose is null),
+                LastHandedOverOn = handed.TryGetValue(key, out var on) ? on : null,
+                Copies = printed[key].Where(p => p.Purpose is not null).Select(p => new LabResultDocumentCopy(p.Purpose!, p.On)).ToList(),
+            };
+        }).ToList();
+    }
+
+    private async Task<List<LabResultDocumentUse>> UsesAsync(IReadOnlyCollection<UnlinkedLabResult> unlinked, CancellationToken cancellationToken) =>
+        await db.QueryAsync($"""
             SELECT DISTINCT l.link_id, c.id, c.kind, v.version_number, v.finalized_by,
                 NOT EXISTS (SELECT 1 FROM documents.document_version n WHERE n.tenant_id = v.tenant_id AND n.document_id = v.document_id AND n.version_number > v.version_number),
                 EXISTS (SELECT 1 FROM documents.document_cancellation x WHERE x.tenant_id = c.tenant_id AND x.document_id = c.id), false
@@ -61,5 +93,4 @@ internal sealed class LabResultDocumentUses(DocumentsDb db) : ILabResultDocument
                 DocumentsDb.Nullable<Guid>(r, 4) is { } by ? new StaffId(by) : null, r.GetBoolean(5), r.GetBoolean(6), r.GetBoolean(7)),
             cancellationToken, ("l", unlinked.Select(u => u.LinkId.Value).ToArray()), ("r", unlinked.Select(u => u.ReportId.Value).ToArray()),
             ("p", unlinked.Select(u => u.PatientId.Value).ToArray()), ("at", unlinked.Select(u => u.UnlinkedAt.UtcDateTime).ToArray()));
-    }
 }

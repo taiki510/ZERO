@@ -230,6 +230,12 @@ internal static class TenantExportTableCatalog
         ["documents.draft_discard"] = Same("documents.draft_discard"),
         ["documents.document_cancellation"] = Same("documents.document_cancellation"),
         ["documents.document_notice_ack"] = Same("documents.document_notice_ack"),
+        // 印刷・交付・渡し方・設定（#550 の C。形の版35）。いまの設定は、変更の記録から作り直す
+        ["documents.document_print"] = Same("documents.document_print"),
+        ["documents.document_handover"] = Same("documents.document_handover"),
+        ["documents.handover_method"] = Same("documents.handover_method"),
+        ["documents.setting"] = Rebuilt,
+        ["documents.setting_change"] = Same("documents.setting_change"),
 
         ["billing_link.__ef_migrations_history"] = NotTenantData(Migrations),
         ["billing_link.patient_link"] = Same("billing_link.patient_link"),
