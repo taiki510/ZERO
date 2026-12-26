@@ -1,4 +1,5 @@
 // 書き写しの欄の値と、履歴の読みの状態（questionnaire-intake.md 17.5・17.6）。部品（Parts.tsx）と画面で使う。
+import type { KeyboardEvent } from 'react'
 import { standardOrder, type Answer, type History, type Item, type Presence, type Questionnaire } from './api'
 import { difference, droppedText, freeTextName, renamedText, savedAsText, type Difference } from './text'
 
@@ -19,6 +20,13 @@ export function fieldError(f: Field, v: FieldValue): string | null {
   // 選び違いのほうに倒さない：詳細を黙って捨てず、「なし」と薬の名前のまま保存もしない（HZ-614）
   if (v.presence === 'no') return '「なし」なのに詳細が入っています。選びを直すか、詳細を消してください。'
   return null
+}
+
+/** 1行の欄の Enter で保存する。日本語の変換を決める Enter では保存しない（17.12、UI-7-5・UI-7-8）。 */
+export const saveOnEnter = (e: KeyboardEvent<HTMLInputElement>, save: () => void) => {
+  if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return
+  e.preventDefault()
+  save()
 }
 
 export const sameValue = (a: FieldValue, b: FieldValue) => a.presence === b.presence && a.text === b.text
