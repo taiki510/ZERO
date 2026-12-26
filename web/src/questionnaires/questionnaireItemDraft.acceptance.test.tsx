@@ -8,7 +8,7 @@ import {
   answersOf, entriesPath, facilityRow, itemAnswer, itemReads, itemsBody, mainText, mulberry32, otherSaves, sentEntries, serveItems, settle, squeeze, standardRows, type ItemRow, type ItemServer,
 } from './itemsKit.test'
 import {
-  answer, asClerk, checked, disabled, footButton, group, holder, jst, once, openQuestionnaire, passMinute, problem, questionnaire, reply, save, show, type Json,
+  answer, asClerk, checked, disabled, entry, footButton, group, holder, jst, once, openQuestionnaire, passMinute, problem, questionnaire, reply, save, show, type Json,
 } from './testkit.test'
 
 const tobaccoRow = () => facilityRow('tobacco', 'presence', 'たばこ', 10)
@@ -328,13 +328,16 @@ describe('V-QS-6：保存の後に、答えごとに名前を比べて知らせ�
   it.each([
     ['書きかけの欄', () => choose('たばこ', 'なし')],
     ['触っていない欄', () => type(chief(), 'だるい')],
-  ] as const)('保存した問診と、読み直した問診が違う（保存の直後に、別の職員が別の問診に付け替えた）ときは、別の問診の答えの名前と比べて知らせない：%s（臨床安全 R1。HZ-605 と同じ型）', async (_, input) => {
+  ] as const)('保存した問診と、読み直した問診が違う（保存の直後に、別の職員が、版の番号がもっと大きい別の問診に付け替えた）ときは、別の問診の答えの名前と比べて知らせない：%s（臨床安全 R1。HZ-605 と同じ型）', async (_, input) => {
     const server = await open(stored(), [tobaccoRow()])
     input()
     server.rename('item-tobacco', 'お酒')
     once(server, 'POST', entriesPath, async (call) => {
       const response = await server.process(call)
-      server.at['e-1'].questionnaire = questionnaire('q-2', [itemAnswer(tobaccoRow(), 'unknown', null, 'お酒'), answer('chief_complaint', null, '別の問診の主訴')], { changeNumber: 9 })
+      // 別の問診の版は、保存した版より大きくする。同じか小さいと「版が進んでいない」で先に外れ、問診の ID を照らさなくても通ってしまう（PR #1238 のセキュリティ M1・臨床安全 M1）
+      expect(server.at['e-1'].questionnaire).toMatchObject({ questionnaireId: 'q-1', entry: { versionNumber: 2 } })
+      const others = [itemAnswer(tobaccoRow(), 'unknown', null, 'お酒'), answer('chief_complaint', null, '別の問診の主訴')]
+      server.at['e-1'].questionnaire = questionnaire('q-2', others, { changeNumber: 9, entry: entry(others, { versionNumber: 5 }) })
       return response
     })
     save()
