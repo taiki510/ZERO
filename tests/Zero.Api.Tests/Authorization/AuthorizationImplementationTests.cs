@@ -1,5 +1,6 @@
 using System.Net;
 using Npgsql;
+using Zero.Api.Tests.Access;
 using Zero.Api.Tests.Auth;
 using Zero.Modules.Access;
 
@@ -184,30 +185,32 @@ public sealed class AuthorizationImplementationTests : AuthzTestBase
 
     [Fact]
     [Trait("Req", "NFR-006-1")]
-    public async Task NFR006_1_limit_an_admin_who_removes_the_other_admins_role_is_no_longer_stopped_and_the_role_change_is_recorded()
+    [Trait("Req", "NFR-009-1")]
+    [Trait("Req", "SA-13")]
+    [Trait("Issue", "84")]
+    [Trait("Status", "Pending")]
+    public async Task NFR006_1_NFR009_1_an_admin_cannot_remove_the_other_admins_role_alone_and_so_cannot_do_both_the_enrolment_and_the_reset()
     {
-        // 限界の試験（PR #125 のレビュー S-2。authorization.md 7.1節）。防止は「いま、ほかに管理者がいるか」で入り切りするので、
-        // 管理者Aが管理者Bから管理者の職種を外すと、A は1人で同じ利用者の再設定と2つ目の要素の登録の両方を行える。
-        // いまはこれを止めず、職種の変更の記録（変更者・日時・前後・理由）と auth_event の両方の操作の記録で後から見つける。
-        // 塞ぐのは #84 の権限付与の申請と承認（NFR-009。管理者の職種を外す変更も承認の対象にする）。塞いだら、この試験を「止まる」側に書き換える。
+        // #84 の実装Bまでは「限界の試験」だった（PR #125 のレビュー S-2。authorization.md 7.1節）：管理者Aが管理者Bから管理者の職種を外すと、
+        // A は1人で同じ利用者の再設定と2つ目の要素の登録の両方を行えた。管理者の職種を外す変更に別の管理者の承認を求めて（NFR-009）、この道を塞ぐ。
         var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
         var (adminA, _) = await LoggedInAsync(tenant, "test-admin-01", Role.Admin);
         var (_, adminBStaff) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
         var adminB = adminBStaff.StaffId;
         var user = await CreateStaffAsync(tenant, "test-physician-01", "試験 一郎", Role.Physician);
 
-        using var demote = await adminA.SendAsync(HttpMethod.Put, AuthzApi.StaffRoles(adminB), RolesBody(NurseOnly));
+        using var demote = await adminA.SendAsync(HttpMethod.Put, AuthzApi.StaffRoles(adminB), new { roles = NurseOnly, reason = "配置換え（試験）", rolesRevision = 0 });
+        var request = await StaffApproval.AcceptedIdAsync(demote);
+        using var approve = await StaffApproval.ApproveAsync(adminA, request); // 申請した本人は承認できない
         using var enrol = await EnrolAsync(adminA, user);
         using var reset = await ResetAsync(adminA, user);
 
-        Assert.Equal(HttpStatusCode.OK, demote.StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict, approve.StatusCode);
         Assert.Equal(HttpStatusCode.OK, enrol.StatusCode);
-        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
-        var change = Assert.Single(await ReadRoleChangesAsync(tenant, adminB));
-        Assert.Equal("test-admin-01", change.ChangedBy);
-        var events = await ReadAuthAuditAsync(tenant);
-        Assert.Contains(events, e => e.Action is "second_factor.enrol" or "second_factor.replace" && e.SubjectUserId == user.User.UserId && e.Body.Contains("actor=test-admin-01", StringComparison.Ordinal));
-        Assert.Contains(events, e => e.Action == "password.reset" && e.SubjectUserId == user.User.UserId && e.Body.Contains("actor=test-admin-01", StringComparison.Ordinal));
+        Assert.Equal(HttpStatusCode.Conflict, reset.StatusCode);
+        Assert.Empty(await ReadRoleChangesAsync(tenant, adminB));
+        Assert.Equal(("admin", 0), await StaffApproval.RolesAsync(Root, adminB));
+        Assert.DoesNotContain(await ReadAuthAuditAsync(tenant), e => e.Action == "password.reset" && e.SubjectUserId == user.User.UserId);
     }
 
     // ---- 最後の管理者 ----
