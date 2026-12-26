@@ -65,6 +65,12 @@
 #       「起こした理由=<パス>」で知らせる。#311）を出す（#798）。ファイルは作業フォルダの外にあり、PMのファイルの道具からは
 #       読めないため、PMはこれで読む。読むのはこの決まった場所だけで、ほかのパスは受け取らない。中身は担当にも書けるので、
 #       制御文字を除き、末尾の200行・64KiB までに切って出す。指示として読まない。ファイルがなければ何も出さず終了コード 7。
+#   scripts/agents.sh prune [--run]
+#       終わった担当の作業コピー（.claude/worktrees/w-<ID>）のうち、消しても失うもののないものを片付ける（#1267）。
+#       付けなければ何も消さず、「残す」「消す」と理由・容量を1行ずつ出す。--run で消す（消す直前に1つずつ確かめ直す）。
+#       終わりの片付けと同じ条件に加え、置き場を決める前の下書き（作業コピーの直下の review-*.md など。legacy_draft_re）
+#       だけが残っているものも消す。動いている担当・中にプロセスのあるもの・担当の記録のないもの・w-<ID> でないものは残す。
+#       --run は PMの周か手で使う印があるときだけ使える。
 #   tell・wrapup・keep は、start と同じく、PMの周（ZERO_PM_CYCLE=1）か手で使う印（ZERO_AGENTS_MANUAL=1）があるときだけ使える。
 #   連続運転の本体（scripts/pm-loop.sh）は、使用量の段階と停止・緊急停止で wrapup・stop を呼ぶときに ZERO_AGENTS_LOOP=1 を
 #   付ける（start には使えない）。
@@ -363,6 +369,145 @@ reap_agent() {
   done
   echo "${id} のプロセスが、SIGKILL の後も残っています。" >&2
   return 1
+}
+
+# ---- 作業コピーの片付け（#1267） ----
+# コメントやPRの本文などの下書きの置き場（作業コピーの直下。.gitignore にも書く）。担当が成功して終われば、中身ごと消す
+drafts_dir=".drafts"
+# 置き場を決める前に、担当が作業コピーの直下に残した下書きの名前（prune だけが使う）。許すものだけを並べ、文章のファイル
+# （.md・.txt・.diff）に限る。1つでも当たらない未追跡のファイルがあれば、作業コピーごと残す
+legacy_draft_re='^\.?(tmp-)?(review|clinical|comment|answer|commit-msg|cmt|pr)[0-9]*([-._][A-Za-z0-9._-]*)?\.(md|txt|diff)$'
+legacy_draft_dir_re='^\.?(tmp-|pr-)?(review|work|tmp)[0-9]*(-[A-Za-z0-9-]+)?/[A-Za-z0-9._-]+\.(md|txt|diff)$'
+
+# origin の今のブランチとPRの先端のうち、手元にあるコミットを pushed_heads に入れる（1回の起動で1度だけ尋ねる）。
+# 尋ねられなければ空のまま（届くと確かめられないコミットは「残す」に倒れる）
+pushed_heads=""; pushed_heads_loaded=0
+load_pushed_heads() {
+  local out
+  (( pushed_heads_loaded )) && return 0
+  pushed_heads_loaded=1
+  git_config_ok || return 0
+  out="$(g_net ls-remote origin 'refs/heads/*' 'refs/pull/*/head' 2>/dev/null)" || return 0
+  pushed_heads="$(cut -f1 <<<"$out" | sort -u | g cat-file --batch-check 2>/dev/null | awk '$2 == "commit" { print $1 }')"
+}
+# 作業コピーを消しても、コミット $1 が残るか：手元のブランチ・リモート追跡か、GitHub のブランチ・PRの先端から届く。
+# レビュー担当などは PR の版をブランチなしで取り出す（gh pr checkout --detach など）ので、ブランチの有無では決めない
+commit_is_kept() {
+  local out
+  out="$(g rev-list -n 1 "$1" --not --branches --remotes 2>/dev/null)" || return 1
+  [[ -z "$out" ]] && return 0
+  load_pushed_heads
+  [[ -n "$pushed_heads" ]] || return 1
+  out="$({ echo "$1"; sed 's/^/^/' <<<"$pushed_heads"; } | g rev-list -n 1 --stdin 2>/dev/null)" || return 1
+  [[ -z "$out" ]]
+}
+# 作業コピーを消してよいか：worktree_removable <ID> <元の main のハッシュ（なければ空）> <下書きを消してよいか 0|1> <前の形の下書きも見るか 0|1>
+# よければ 0。だめなら 1 で、理由を wt_reason に入れる。消す下書き（作業コピーからの相対パス）を wt_drafts に入れる。
+# 読めないもの・確かめられないものは残す
+wt_reason=""; wt_drafts=()
+worktree_removable() {
+  local wt="$worktrees_dir/w-$1" base=$2 drop=$3 legacy=$4 head branch list e
+  local -a entries=()
+  wt_reason=""; wt_drafts=()
+  # 担当は作業コピーをほかの場所へのリンクに置き換えられるので、実体のフォルダで、git がその場所を作業コピーの根と
+  # みなすものだけを扱う（壊れた作業コピーで git -C が親の ~/ZERO を見て、書きかけなしと誤らないため）
+  if [[ -L "$wt" || ! -d "$wt" ]] \
+      || [[ "$(git -C "$wt" rev-parse --show-toplevel 2>/dev/null)" != "$(cd "$wt" 2>/dev/null && pwd -P)" ]]; then
+    wt_reason="作業コピーとして読めない"; return 1
+  fi
+  # 中に別の作業コピー（担当が Agent ツールで起動した担当のもの。.claude/worktrees/ は git の追跡の外なので status に
+  # 出ない）があれば残す（片付けると、中の書きかけもフォルダごと消えるため）
+  list="$(g worktree list --porcelain 2>/dev/null)" || { wt_reason="作業コピーの一覧を読めない"; return 1; }
+  if grep -qF "worktree $wt/" <<<"$list"; then wt_reason="中に別の作業コピーがある"; return 1; fi
+  # 書きかけ。名前に空白や改行があっても読めるよう -z で、フォルダもまとめずファイルごとに読む
+  list="$(mktemp)" || { wt_reason="一時ファイルを作れない"; return 1; }
+  if ! git -C "$wt" --no-optional-locks -c core.fsmonitor=false status --porcelain -z --no-renames --untracked-files=all >"$list" 2>/dev/null; then
+    rm -f "$list"; wt_reason="git status を読めない"; return 1
+  fi
+  mapfile -d '' -t entries <"$list"
+  rm -f "$list"
+  for e in "${entries[@]}"; do
+    if [[ "$e" != "?? "* ]]; then wt_reason="追跡中のファイルに変更がある"; return 1; fi
+    e="${e#\?\? }"
+    if [[ "$e" == "$drafts_dir"/* ]] || { (( legacy )) && [[ "$e" =~ $legacy_draft_re || "$e" =~ $legacy_draft_dir_re ]]; }; then
+      wt_drafts+=("$e")
+    else
+      wt_reason="未追跡のファイルがある（${e}）"; return 1
+    fi
+  done
+  # 下書きは、担当が成功して終わったときだけ消す（失敗・時間切れなら、まだ投稿していない本文かもしれない）
+  if (( ! drop )) && { (( ${#wt_drafts[@]} > 0 )) || [[ -n "$(ls -A "$wt/$drafts_dir" 2>/dev/null)" ]]; }; then
+    wt_reason="成功せずに終わった担当の下書きがある"; return 1
+  fi
+  # コミット。ブランチの上なら、ブランチは消さないので残る
+  head="$(git -C "$wt" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null)" || { wt_reason="HEAD を読めない"; return 1; }
+  branch="$(git -C "$wt" branch --show-current 2>/dev/null)"
+  if [[ -z "$branch" && "$head" != "$base" ]] && ! commit_is_kept "$head"; then
+    wt_reason="ブランチにもPRにもないコミットがある（${head:0:12}）"; return 1
+  fi
+  return 0
+}
+# worktree_removable が 0 を返した直後に呼ぶ。下書きだけを名指しで消し、作業コピーは --force なしで消す（確かめた後に
+# 変更や未追跡のファイルが増えていれば、git が断る）
+remove_worktree() {
+  local wt="$worktrees_dir/w-$1" e
+  for e in "${wt_drafts[@]}"; do rm -f -- "$wt/$e"; done
+  g worktree remove "$wt" >/dev/null 2>&1
+}
+
+cmd_prune() {
+  local run=0 wt name id st drop fin size n_rm=0 n_keep=0 kb=0 failed=0 before note
+  case "${1:-}" in
+    "") ;;
+    --run) run=1; need_mark ;;
+    *) echo "知らない指定です：$1（scripts/agents.sh prune [--run]）" >&2; exit 2 ;;
+  esac
+  before="$(df -h --output=avail "$worktrees_dir" 2>/dev/null | tail -n 1 | tr -d ' ')"
+  for wt in "$worktrees_dir"/*; do
+    [[ -d "$wt" || -L "$wt" ]] || continue
+    name="${wt##*/}"; id="${name#w-}"; st="-"; wt_reason=""; wt_drafts=()
+    if [[ "$name" != w-* || ! "$id" =~ $id_re ]]; then
+      wt_reason="scripts/agents.sh の担当の作業コピーではない"
+    elif [[ ! -f "$agents_dir/$id/meta" ]]; then
+      wt_reason="担当の記録がない"
+    else
+      st="$(agent_state "$id")"
+      if [[ "$st" == 実行中 ]]; then
+        wt_reason="動いている"
+      elif [[ -n "$(agent_proc_ids "$id" "$wt")" ]]; then
+        wt_reason="中で動いているプロセスがある"
+      else
+        # 成功しなかった担当の下書きも、終わって7日たてば消してよい（stream.jsonl を消すのと同じ長さ）
+        drop=0; fin="$(num "$(meta_get "$id" finished)")"
+        case "$st" in 成功|区切った*) drop=1 ;; esac
+        (( fin > 0 && fin < $(date +%s) - 7 * 86400 )) && drop=1
+        worktree_removable "$id" "" "$drop" 1
+      fi
+    fi
+    if [[ -n "$wt_reason" ]]; then
+      n_keep=$(( n_keep + 1 ))
+      printf '残す  %s  %s  %s\n' "$name" "$st" "$wt_reason" | LC_ALL=C tr -d '\000-\010\013-\037\177'
+      continue
+    fi
+    note="変更なし"; (( ${#wt_drafts[@]} > 0 )) && note="下書きだけ：${wt_drafts[*]}"
+    if (( run )); then
+      if remove_worktree "$id"; then
+        n_rm=$(( n_rm + 1 )); printf '消した  %s  %s  %s\n' "$name" "$st" "$note"
+      else
+        failed=$(( failed + 1 )); printf '消せなかった  %s  %s\n' "$name" "$st"
+      fi
+    else
+      size="$(num "$(du -sk "$wt" 2>/dev/null | cut -f1)")"
+      n_rm=$(( n_rm + 1 )); kb=$(( kb + size ))
+      printf '消す  %s  %s  %sMB  %s\n' "$name" "$st" "$(( size / 1024 ))" "$note"
+    fi
+  done
+  if (( run )); then
+    echo "結果：消した ${n_rm}個、残した ${n_keep}個、消せなかった ${failed}個。空き ${before} → $(df -h --output=avail "$worktrees_dir" | tail -n 1 | tr -d ' ')"
+    (( failed == 0 )) || exit 1
+  else
+    echo "結果：消す ${n_rm}個（$(( kb / 1024 / 1024 ))GB）、残す ${n_keep}個。空き ${before}。まだ何も消していない（消すのは scripts/agents.sh prune --run）"
+  fi
 }
 
 # 動いている担当を止める。_run の子の timeout を止める（timeout が担当の Claude を止める）。_run は残り、終わりと片付けを記録する
@@ -716,6 +861,9 @@ agent_input() {
 - 断られたら、同じ操作を押し通さず、許可されている単純なコマンドに分けて作業を続ける。分けても断られたものだけを報告する。
 - Bash・Edit・Write は同時に並べて呼ばず、1つの結果を見てから次を呼ぶ。1回ごとに SSH の接続がいくつも張られ、並べると断られやすい（#990）。
 - `Connection closed by … port 22` は、内容を見て断られたのではなく接続の失敗。実行前のフック（`guard-…`・`agent-role.sh`）の失敗ならコマンドは動いていないので、少し待って同じコマンドを打ち直す（別の道具で検査をよけない）。Bash 自体の接続が切れたときは、動いたかを確かめてから打ち直す。起きた回数は最終報告に書く。
+
+## 下書きの置き場
+- コメント・PR・コミットの本文、差分の写しなどの下書きは、作業コピーの直下の `.drafts/` に置く（例：`.drafts/review.md`）。git の追跡の外で、成功して終わると作業コピーごと消える。ほかの場所に未追跡のファイルを残すと、作業コピーが片付かずにたまる。
 COMMANDS
   nonce="$(meta_get "$1" nonce)"
   [[ "$nonce" =~ ^[A-Za-z0-9]+$ ]] || return 0
@@ -728,7 +876,7 @@ PREAMBLE
 
 # 担当1人を動かす（start が新しいセッションで起動する。直接は呼ばない）
 cmd_run() {
-  local id=$1 d wt role model effort rc head base branch started lim tsec
+  local id=$1 d wt role model effort rc base drop started lim tsec
   check_id "$id"
   d="$agents_dir/$id"
   echo "$$" >"$d/pid"
@@ -776,16 +924,10 @@ cmd_run() {
   grep -F '"result"' "$d/stream.jsonl" 2>/dev/null | jq -cR 'fromjson? | select(type == "object" and .type == "result")' 2>/dev/null \
     | tail -n 1 >"$d/out.json"
   echo "finished=$(date +%s)" >>"$d/meta"
-  # 作業コピーに書きかけがなければ片付ける。ブランチは消さない。ブランチに乗らないコミットがあれば残す。
-  # 中に別の作業コピー（担当が Agent ツールで起動した担当のもの。.claude/worktrees/ は git の追跡の外なので
-  # status に出ない）があれば残す（片付けると、中の書きかけもフォルダごと消えるため）
-  head="$(git -C "$wt" rev-parse HEAD 2>/dev/null)"
-  branch="$(git -C "$wt" branch --show-current 2>/dev/null)"
-  if [[ -z "$(git -C "$wt" -c core.fsmonitor=false status --porcelain 2>/dev/null)" ]] \
-      && [[ -n "$branch" || "$head" == "$base" ]] \
-      && ! g worktree list --porcelain | grep -qF "worktree $wt/"; then
-    g worktree remove "$wt" >/dev/null 2>&1 || true
-  fi
+  # 作業コピーに書きかけがなければ片付ける。ブランチは消さない（条件は worktree_removable）
+  drop=0
+  (( rc == 0 )) && ! jq -e '.is_error == true' "$d/out.json" >/dev/null 2>&1 && drop=1
+  if worktree_removable "$id" "$base" "$drop" 0; then remove_worktree "$id" || true; fi
   echo "$rc" >"$d/exit.tmp" && mv "$d/exit.tmp" "$d/exit"
 }
 
@@ -809,6 +951,7 @@ case "${1:-}" in
   wrapup) shift; cmd_wrapup "$@" ;;
   keep) shift; cmd_keep "$@" ;;
   wake) cmd_wake ;;
+  prune) shift; cmd_prune "$@" ;;
   _run) cmd_run "${2:-}" ;;
   _wrapup-timer) cmd_wrapup_timer "${2:-}" ;;
   _limit-timer) cmd_limit_timer "${2:-}" "${3:-}" "${4:-}" ;;
