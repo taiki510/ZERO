@@ -395,6 +395,11 @@ public sealed partial class AuditAction
     // ---- 認可・管理の操作（REQ-701 の3・5、NFR-016 の2、tenant-settings.md 5.1。audit の連鎖） ----
     public static readonly AuditAction AuthorizationDenied = Define("authorization.denied", ChainKind.Audit);
     public static readonly AuditAction StaffRolesChanged = Define("staff.roles_changed", ChainKind.Audit);
+    // 利用状態の変更（#84、docs/specs/staff-administration.md 13節）。対象は変更の行 access.user_usage_change。理由・前後の状態は入れない。
+    // staff.reactivated（無効から戻した）は、戻す道と一緒に実装Bで足す。
+    public static readonly AuditAction StaffSuspended = Define("staff.suspended", ChainKind.Audit);
+    public static readonly AuditAction StaffResumed = Define("staff.resumed", ChainKind.Audit);
+    public static readonly AuditAction StaffDisabled = Define("staff.disabled", ChainKind.Audit);
     public static readonly AuditAction SettingsChanged = Define("settings.changed", ChainKind.Audit);
     public static readonly AuditAction InitialAdminCreated = Define("initial_admin.created", ChainKind.Audit);
 
@@ -461,6 +466,9 @@ public sealed class AuditTargetType
     public static readonly AuditTargetType Record = new("record");
     public static readonly AuditTargetType User = new("user");
     public static readonly AuditTargetType Staff = new("staff");
+
+    /// <summary>職員の利用状態の変更（access.user_usage_change の行。#84、docs/specs/staff-administration.md 13節）。</summary>
+    public static readonly AuditTargetType UserUsageChange = new("user_usage_change");
     public static readonly AuditTargetType AuditSettingChange = new("audit_setting_change");
 
     /// <summary>ログインの接続元の記録の片付けの記録（access.login_source_cleanup の行。#188）。</summary>
