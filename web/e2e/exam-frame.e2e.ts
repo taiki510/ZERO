@@ -18,6 +18,7 @@
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { loginByScreen } from './support/devApp.ts'
+import { resizeAndSettle } from './support/layout.ts'
 
 const sizes = {
   small: { width: 1366, height: 660 }, // P-13（ブラウザの枠を除いた 1366×768 の目安）
@@ -1748,8 +1749,7 @@ test('#966 受入条件1・V-01（帯2が最も高くなる患者）：診察画
   await openExam(page, visit)
   await startExamination(page)
   for (const size of [sizes.wide, sizes.small, sizes.standard]) {
-    await page.setViewportSize(size)
-    await page.waitForTimeout(300)
+    await resizeAndSettle(page, size)
     const when = `開いた後に ${size.width}×${size.height} にした`
     await expectPageDoesNotScroll(page)
     const m = await expectBandsClearOf(page, when, examTargets(page, visit.number))
@@ -1946,8 +1946,7 @@ test('#966 2.2・受入条件2・V-01（実装者が足した。識別の段が2
 
   await startExamination(page)
   for (const size of [sizes.small, sizes.wide]) {
-    await page.setViewportSize(size)
-    await page.waitForTimeout(300)
+    await resizeAndSettle(page, size)
     const when = `${size.width}×${size.height}（診察を始めた後）`
     await expectPageDoesNotScroll(page)
     const m = await expectBandsClearOf(page, when, examTargets(page, visit.number))

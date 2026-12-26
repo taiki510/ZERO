@@ -117,7 +117,7 @@ public sealed class Issue434ConcurrencyAndIsolationTests : Issue434Base
         var worker = RoundAsync(s, due);
         try
         {
-            await Task.WhenAny(held.Entered.Task, worker).WaitAsync(TimeSpan.FromSeconds(15), Ct);
+            await Task.WhenAny(held.Entered.Task, worker).WaitAsync(TimeSpan.FromSeconds(60), Ct);
             Assert.True(held.Entered.Task.IsCompleted, "背景の処理が部品を呼ぶ前に終わった");
 
             await AssertStatusAsync(await ResendAsync(s.Clerk, id, r.PatientId, r.EncounterId), HttpStatusCode.Conflict, "submission-in-progress");

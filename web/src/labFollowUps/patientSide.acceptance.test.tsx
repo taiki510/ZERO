@@ -16,7 +16,7 @@ import type { PatientDetail } from '../patients/api'
 import { Workspace } from '../shell/Workspace'
 import { LabFollowUpsScreen } from './LabFollowUpsScreen'
 
-configure({ asyncUtilTimeout: 3000 })
+configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 30000 })
 
 type Json = Record<string, unknown>

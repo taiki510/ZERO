@@ -6,6 +6,7 @@
 // 架空の患者だけを使う。動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e nutrition-records
 import type { Page } from '@playwright/test'
 import { caseMeter, type SceneCount } from './support/caseMeter.ts'
+import { resizeAndSettle } from './support/layout.ts'
 import { expect, test } from './support/test.ts'
 import {
   acceptedRequest, addEncounter, api, apiOk, button, card, draftRecord, expectText, field, finalizedRecord, finalizeRequest, formRadio, hhmm, hiddenBecause, main, minutesField, nav, nHeading, nvHeading,
@@ -453,7 +454,7 @@ test('NG-U19（同僚の記録は置かない）・HZ-519：書きかけがあ�
   await expect(field(d, 'S')).toHaveValue('続きの訴え')
   await field(d, 'P').fill('書き足した計画')
   for (const height of [768, 660]) {
-    await d.setViewportSize({ width: 1366, height })
+    await resizeAndSettle(d, { width: 1366, height })
     await main(d).getByRole('tab', { name: /^確定した記録（2件/ }).click()
     for (const [name, target] of [
       ['書きかけのタブ', main(d).getByRole('tab', { name: /^書きかけ（1件/ })],

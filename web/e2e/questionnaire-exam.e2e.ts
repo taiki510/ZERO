@@ -12,6 +12,7 @@ import type { Browser, Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
 import { appUrl, loginByScreen, restrictToApp, type DevUserId } from './support/devApp.ts'
+import { resizeAndSettle } from './support/layout.ts'
 import { png } from './support/png.ts'
 
 test.use({ viewport: { width: 1366, height: 768 } })
@@ -138,7 +139,7 @@ test('V-QI-04・V-03（処方の一覧の最初の2行は #821。申告の行の
 
   for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }]) {
     const at = `${size.width}×${size.height} `
-    await d.setViewportSize(size)
+    await resizeAndSettle(d, size)
     await expectWhole(d.getByText(/^アレルギー[：:]\s*あり/).first(), `${at}台帳のアレルギー`)
     await expectWhole(declared, `${at}患者の申告の行`)
     // 2段（14px の文字 × 2行と、印の枠・上下の余白）まで。3段になると、処方の一覧をさらに下へ押し出す
@@ -228,7 +229,7 @@ test('V-QI-11・V-04（血圧の値だけ）・HZ-408：確認済みのあとに
   await expect(pre).toContainText('138')
   for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }]) {
     const at = `${size.width}×${size.height} `
-    await d.setViewportSize(size)
+    await resizeAndSettle(d, size)
     for (const [what, item] of [
       ['まとまりの見出し', area.getByRole('heading', { name: '問診（患者の申告）' })],
       ['書いた日時（本日）', area.getByText(/^本日 \d\d:\d\d$/)],
@@ -256,7 +257,7 @@ test('V-QI-11・V-04（血圧の値だけ）・HZ-408：確認済みのあとに
   await expect(pre).toContainText('138')
   for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }]) {
     const at = `${size.width}×${size.height}・2つ変わった `
-    await d.setViewportSize(size)
+    await resizeAndSettle(d, size)
     for (const [what, item] of [
       ['アレルギーの確認済みの時点の値', area.getByText(/確認済みの時点（\d\d:\d\d）は あり：ペニシリン（発疹）/)],
       ['服用中の薬の確認済みの時点の値', area.getByText(/確認済みの時点（\d\d:\d\d）は あり：架空の血圧の薬（朝1錠）/)],
