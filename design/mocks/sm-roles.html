@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：職種を変える（#84）</title>
+<link rel="stylesheet" href="sm.css">
+</head>
+<body>
+<!--
+  docs/specs/staff-administration.md 20節の見本。職種の窓（20.6）。申請になる場合（別の管理者の承認が要る）。
+  患者の情報は出さない。氏名・利用者ID・医療機関はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 管理子　職種：管理者</span>
+    <span class="spacer"></span>
+    <button>自分のアカウント</button><button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">会計連携の設定</a></li>
+        <li><a href="#">受付の状態の名前の設定</a></li>
+        <li><a href="#">医療機関の情報の設定</a></li>
+        <li><a href="#">継続管理の設定</a></li>
+        <li><a href="#">検査会社</a></li>
+        <li><a href="#">医療機関のテンプレート</a></li>
+        <li><a href="#">問診の項目の設定</a></li>
+        <li><a href="#" aria-current="page">職員の管理</a></li>
+        <li class="sm-indent"><a href="#">申請（承認待ち 2件）</a></li>
+        <li class="sm-indent"><a href="#">管理者権限の一覧</a></li>
+        <li><a href="#">安全設定の確かめ</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>職員：架空 栄</h1><span>利用者ID <span class="mono"><b>nt-sakae</b></span></span><span class="state plain">有効</span><span class="spacer"></span><button>読み直す</button><button>職員の管理に戻る</button></div>
+      <div class="screen-body">
+        <div class="sm-cards"><div class="sm-col">
+          <section class="li-card" aria-label="利用"><h2>利用<span class="spacer"></span><button class="heavy">利用を停止する</button></h2>
+            <dl class="sm-kv"><dt>今の状態</dt><dd><span class="state plain">有効</span></dd><dt>最後の変更</dt><dd>まだない</dd></dl>
+            <div class="li-line"><button disabled>無効にする</button><span class="sub">先に利用を停止すると、無効にできます。</span></div></section>
+          <section class="li-card" aria-label="職種"><h2>職種<span class="spacer"></span><button>職種を変える</button></h2><dl class="sm-kv"><dt>今の職種</dt><dd>管理栄養士</dd></dl></section></div>
+          <div class="sm-col"><section class="li-card" aria-label="ログインに使うもの"><h2>ログインに使うもの</h2><dl class="sm-kv"><dt>パスワード</dt><dd>本人が決めたもの</dd><dt>認証アプリ</dt><dd>登録済み</dd></dl></section></div></div>
+      </div>
+
+    </main>
+  </div>
+</div>
+<div class="dialog-backdrop">
+  <div class="dialog" role="dialog" aria-modal="true" aria-label="職種を変える">
+    <h2>職種を変える</h2>
+    <div class="who"><div><span class="sub">対象の職員</span></div><div><span class="name">架空 栄</span>　利用者ID <span class="mono">nt-sakae</span></div><div>職種：管理栄養士　／　利用：有効　／　ログインしていない</div></div>
+    <p>申請を出します。別の管理者（架空 守）が承認するまで、職種は変わりません。</p>
+    <div class="dialog-body"><div class="stack">
+      <fieldset class="sm-roles"><legend>変えた後の職種*（1つ以上）</legend><label class="sm-check"><input type="checkbox">医師</label><label class="sm-check"><input type="checkbox">看護師</label><label class="sm-check"><input type="checkbox" checked>管理栄養士</label><label class="sm-check"><input type="checkbox" checked>医事職員</label><label class="sm-check"><input type="checkbox">管理者</label></fieldset>
+      <table class="rows"><thead><tr><th>今の職種</th><th>変えた後</th><th>変わるところ</th></tr></thead><tbody><tr><td>管理栄養士</td><td>管理栄養士・医事職員</td><td><span class="sm-change">付く：医事職員</span></td></tr></tbody></table>
+      <div class="sm-f"><label for="r2">理由*（500文字まで）</label><textarea id="r2" rows="2">受付の人手が足りない日に、受付も受け持つ</textarea><span class="field-hint">承認する管理者が読みます。患者の名前などは書かないでください。</span></div>
+    </div></div>
+    <div class="acts"><button class="is-focus">やめる</button><span class="spacer"></span><button class="heavy">申請を出す</button></div>
+  </div>
+</div>
+</body>
+</html>

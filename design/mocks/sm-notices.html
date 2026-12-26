@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：自分のアカウント（#84）</title>
+<link rel="stylesheet" href="sm.css">
+</head>
+<body>
+<!--
+  docs/specs/staff-administration.md 20節の見本。SM7（20.9）。医師が受付一覧から帯1のボタンで開いた場面。画面は移らない。
+  患者の情報は出さない。氏名・利用者ID・医療機関はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button class="sm-has-notice">自分のアカウント（知らせ 2件）</button><button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#" aria-current="page">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す</a></li>
+        <li><a href="#">未確認の結果（3件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>受付一覧</h1></div>
+      <div class="screen-body">
+        <div class="list-wrap"><p class="sub">（受付一覧。中身は design/mocks/reception.html）</p></div>
+      </div>
+
+    </main>
+  </div>
+</div>
+<div class="dialog-backdrop">
+  <div class="dialog" role="dialog" aria-modal="true" aria-label="自分のアカウント">
+    <h2>自分のアカウント</h2>
+    <div class="who"><span class="name">架空 一郎</span>　利用者ID <span class="mono">dr-ichiro</span>　職種：医師</div>
+    <p>ほかの人が、あなたのアカウントに行ったことです。<b>覚えのないものがあれば、［確かめたと記録する］を押さずに、行った人でない管理者にすぐ伝えてください。</b></p>
+    <div class="dialog-body">
+      <h3>確かめていない知らせ（2件）</h3>
+      <div class="sm-day"><h4>2026/12/25（金）<span class="spacer"></span><button>この日の2件を確かめたと記録する</button></h4><ul><li>18:20　架空 守（mamoru）が、あなたのパスワードを再設定しました。</li><li>18:24　架空 管理子（kanriko）が、あなたの認証アプリを登録し直しました。</li></ul></div>
+      <h3>確かめた知らせ（90日以内）</h3>
+      <div class="sm-day"><h4>2026/11/02（月）</h4><ul><li>09:10　あなたの職種が変わりました：職種なし → 医師（申請：架空 管理子、承認：架空 守）</li></ul></div>
+    </div>
+    <div class="acts"><button class="is-focus">閉じる</button><span class="spacer"></span><button>パスワードを変える</button></div>
+  </div>
+</div>
+</body>
+</html>

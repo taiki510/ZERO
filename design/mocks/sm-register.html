@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：職員を登録する（#84）</title>
+<link rel="stylesheet" href="sm.css">
+</head>
+<body>
+<!--
+  docs/specs/staff-administration.md 20節の見本。SM3（20.5）。非常勤の医師を登録する場面。
+  患者の情報は出さない。氏名・利用者ID・医療機関はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 管理子　職種：管理者</span>
+    <span class="spacer"></span>
+    <button>自分のアカウント</button><button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">会計連携の設定</a></li>
+        <li><a href="#">受付の状態の名前の設定</a></li>
+        <li><a href="#">医療機関の情報の設定</a></li>
+        <li><a href="#">継続管理の設定</a></li>
+        <li><a href="#">検査会社</a></li>
+        <li><a href="#">医療機関のテンプレート</a></li>
+        <li><a href="#">問診の項目の設定</a></li>
+        <li><a href="#" aria-current="page">職員の管理</a></li>
+        <li class="sm-indent"><a href="#">申請（承認待ち 2件）</a></li>
+        <li class="sm-indent"><a href="#">管理者権限の一覧</a></li>
+        <li><a href="#">安全設定の確かめ</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>職員を登録する</h1><span class="spacer"></span></div>
+      <div class="screen-body">
+        <div class="li-stack">
+          <section class="li-card" aria-label="登録する職員">
+            <div class="sm-f"><label for="n">氏名*</label><input id="n" type="text" value="架空 新太"><span class="field-hint"><b>登録した後は変えられません。</b>過去の記録に、書いた人の名前として出ます。</span></div>
+            <div class="sm-f"><label for="u">利用者ID*</label><input id="u" type="text" class="mono" value="dr-arata"><span class="field-hint"><b>登録した後は変えられません。</b>半角の英小文字・数字と . _ - で、3〜64文字。先頭は英小文字か数字。1人に1つ（「reception1」のように何人かで使うものは登録できません）。</span></div>
+            <fieldset class="sm-roles"><legend>職種*（1つ以上）</legend><label class="sm-check"><input type="checkbox" checked>医師</label><label class="sm-check"><input type="checkbox">看護師</label><label class="sm-check"><input type="checkbox">管理栄養士</label><label class="sm-check"><input type="checkbox">医事職員</label><label class="sm-check"><input type="checkbox">管理者</label></fieldset>
+            <div class="sm-f"><label for="w">理由*（500文字まで）</label><textarea id="w" rows="2">2027年1月に着任する非常勤の医師</textarea><span class="field-hint">承認する管理者が読みます。患者の名前などは書かないでください。</span></div>
+          </section>
+          <section class="li-card" aria-label="登録の後にすること"><h2>登録の後にすること</h2>
+            <ul class="sm-notes"><li>職種は、別の管理者（架空 守）が承認すると付きます。</li><li>仮のパスワードと認証アプリの登録は、2人の管理者が1つずつ行います。どちらを先にしてもかまいません。</li></ul>
+          </section>
+        </div>
+      </div>
+      <div class="screen-foot"><button>やめる</button><span class="spacer"></span><button class="heavy">内容を確かめて登録する</button></div>
+    </main>
+  </div>
+</div>
+
+</body>
+</html>

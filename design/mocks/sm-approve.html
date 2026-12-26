@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：承認の確かめ（#84）</title>
+<link rel="stylesheet" href="sm.css">
+</head>
+<body>
+<!--
+  docs/specs/staff-administration.md 20節の見本。承認の窓（20.7）。医師が付く申請。
+  患者の情報は出さない。氏名・利用者ID・医療機関はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 守　職種：医事職員・管理者</span>
+    <span class="spacer"></span>
+    <button>自分のアカウント</button><button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">会計連携の設定</a></li>
+        <li><a href="#">受付の状態の名前の設定</a></li>
+        <li><a href="#">医療機関の情報の設定</a></li>
+        <li><a href="#">継続管理の設定</a></li>
+        <li><a href="#">検査会社</a></li>
+        <li><a href="#">医療機関のテンプレート</a></li>
+        <li><a href="#">問診の項目の設定</a></li>
+        <li><a href="#">職員の管理</a></li>
+        <li class="sm-indent"><a href="#" aria-current="page">申請（承認待ち 2件）</a></li>
+        <li class="sm-indent"><a href="#">管理者権限の一覧</a></li>
+        <li><a href="#">安全設定の確かめ</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>申請</h1><span class="sub">申請と承認：別の人が行う</span><button class="quiet">この決まりを変える</button><span class="spacer"></span><button>職員の管理に戻る</button></div>
+      <div class="screen-body">
+        <div class="filters"><span class="seg" role="group" aria-label="絞り込み"><button aria-pressed="true">承認待ち（2）</button><button aria-pressed="false">承認できない（1）</button><button aria-pressed="false">済んだもの</button><button aria-pressed="false">すべて</button></span><span class="spacer"></span><span class="sub">09:05 時点の内容</span><button>一覧を読み直す</button></div>
+        <div class="list-wrap"><table class="list"><thead><tr><th></th><th>状態</th><th>申請の中身</th><th>対象の職員</th><th>申請した人</th><th>申請した日時</th></tr></thead><tbody>
+<tr class="selected"><td class="sm-pick"><span class="sm-sel">選択中</span></td><td><span class="state unconfirmed">承認待ち</span></td><td><span class="sm-change">付く：医師</span><span class="li-row2">職種なし → 医師</span></td><td><span class="sm-name">架空 新太</span><span class="sm-id">dr-arata</span></td><td><span class="sm-name">架空 管理子</span><span class="sm-id">kanriko</span></td><td>2026/12/26 08:40<span class="li-row2">期限 2027/01/02 08:40</span></td></tr>
+<tr><td class="sm-pick"></td><td><span class="state unconfirmed">承認待ち</span></td><td>無効から戻す<span class="li-row2">無効 → 有効（医師）</span></td><td><span class="sm-name">架空 三郎</span><span class="sm-id">dr-saburo</span></td><td><span class="sm-name">架空 管理子</span><span class="sm-id">kanriko</span></td><td>2026/12/25 17:20<span class="li-row2">期限 2027/01/01 17:20</span></td></tr>
+        </tbody></table></div>
+      </div>
+      <div class="selected-bar"><div><span class="who"><b>架空 新太</b></span>　利用者ID <span class="mono"><b>dr-arata</b></span>　付く：医師　申請：架空 管理子　理由「2027年1月に着任する非常勤の医師」</div><div class="acts"><button>職員を開く</button><span class="spacer"></span><button>却下する</button><button class="heavy">内容を確かめて承認する</button></div></div>
+    </main>
+  </div>
+</div>
+<div class="dialog-backdrop">
+  <div class="dialog" role="dialog" aria-modal="true" aria-label="申請を承認する">
+    <h2>申請を承認する</h2>
+    <div class="who"><div><span class="sub">対象の職員</span></div><div><span class="name">架空 新太</span>　利用者ID <span class="mono">dr-arata</span></div><div>職種：職種なし　／　利用：有効　／　まだログインしていない</div></div>
+    <p>承認すると、すぐに職種が変わります。戻すには、もう一度申請と承認が要ります。</p>
+    <div class="dialog-body"><div class="stack">
+      <table class="rows"><thead><tr><th>今の職種</th><th>変えた後</th><th>変わるところ</th></tr></thead><tbody><tr><td>職種なし</td><td>医師</td><td><span class="sm-change">付く：医師</span></td></tr></tbody></table>
+      <div class="notice caution"><b>注意</b><span>処方・検査の指示・記録を、医師として確定できるようになります。この人が医師であることを確かめてください。</span></div>
+      <dl class="sm-kv"><dt>申請した人</dt><dd><b>架空 管理子</b>　利用者ID <span class="mono">kanriko</span>（管理者）</dd><dt>申請した日時</dt><dd>2026/12/26 08:40（期限 2027/01/02 08:40）</dd><dt>理由</dt><dd>2027年1月に着任する非常勤の医師</dd></dl>
+    </div></div>
+    <div class="acts"><button class="is-focus">やめる</button><span class="spacer"></span><button class="heavy">承認する</button></div>
+  </div>
+</div>
+</body>
+</html>

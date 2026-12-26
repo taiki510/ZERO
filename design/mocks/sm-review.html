@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：安全設定の確かめ（#84）</title>
+<link rel="stylesheet" href="sm.css">
+</head>
+<body>
+<!--
+  docs/specs/staff-administration.md 20節の見本。SM6（20.11）。前回から半年後の見直し。記録のない差が1件ある。
+  患者の情報は出さない。氏名・利用者ID・医療機関はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 管理子　職種：管理者</span>
+    <span class="spacer"></span>
+    <button>自分のアカウント</button><button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">会計連携の設定</a></li>
+        <li><a href="#">受付の状態の名前の設定</a></li>
+        <li><a href="#">医療機関の情報の設定</a></li>
+        <li><a href="#">継続管理の設定</a></li>
+        <li><a href="#">検査会社</a></li>
+        <li><a href="#">医療機関のテンプレート</a></li>
+        <li><a href="#">問診の項目の設定</a></li>
+        <li><a href="#">職員の管理</a></li>
+        <li class="sm-indent"><a href="#">申請（承認待ち 2件）</a></li>
+        <li class="sm-indent"><a href="#">管理者権限の一覧</a></li>
+        <li><a href="#" aria-current="page">安全設定の確かめ</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>安全設定の確かめ</h1><span class="sub">前回：2026/06/01 10:20 架空 守</span><span class="sub">今の内容：2026/12/26 09:20 時点</span><span class="spacer"></span><button>読み直す</button></div>
+      <div class="screen-body">
+        <div class="li-stack">
+          <section class="li-card" aria-label="変更の記録がない差"><h2>変更の記録がない差（1件）</h2>
+            <div class="notice caution"><b>注意</b><span>ZERO の画面を通らずに変わった跡です。ZERO を動かしている運用者に、すぐ伝えてください。確かめたと記録しても、この差は消えません。</span></div>
+            <table class="rows sm-diff"><thead><tr><th>項目</th><th>前回</th><th>今</th><th>分かっていること</th></tr></thead><tbody><tr><td>ロックまでの失敗の回数</td><td>5回</td><td><b>10回</b></td><td>変えた記録がありません</td></tr></tbody></table>
+            <label class="sm-check sm-seen"><input type="checkbox">この1件を見た</label></section>
+          <section class="li-card" aria-label="医師の職種を付けた・外した"><h2>医師の職種を付けた・外した（2件）</h2>
+            <table class="rows sm-diff"><thead><tr><th>職員</th><th>前回</th><th>今</th><th>変えた人・日時・理由</th></tr></thead><tbody><tr><td><b>架空 新太</b>　<span class="mono">dr-arata</span></td><td>いない</td><td><span class="sm-change">付いた：医師</span></td><td>2026/12/26 09:06　申請：架空 管理子、承認：架空 守「2027年1月に着任する非常勤の医師」</td></tr><tr><td><b>架空 三郎</b>　<span class="mono">dr-saburo</span></td><td>医師（有効）</td><td>医師（<b>無効</b>）</td><td>2026/09/30 18:00　架空 守「退職」</td></tr></tbody></table>
+            <label class="sm-check sm-seen"><input type="checkbox">この2件を見た</label></section>
+          <section class="li-card" aria-label="そのほかの変更"><h2>そのほかの変更（1件）</h2>
+            <table class="rows sm-diff"><thead><tr><th>項目</th><th>前回</th><th>今</th><th>変えた人・日時・理由</th></tr></thead><tbody><tr><td>画面が自動でロックするまでの時間</td><td>10分</td><td><b>15分</b></td><td>2026/10/05 12:40　架空 管理子「診察中にロックがかかるため」</td></tr></tbody></table>
+            <label class="sm-check sm-seen"><input type="checkbox">この1件を見た</label></section>
+          <section class="li-card" aria-label="変わっていない設定"><h2>変わっていない設定（21件）<span class="spacer"></span><button>一覧を開く</button></h2></section>
+        </div>
+      </div>
+      <div class="screen-foot"><span class="cannot">上の3つのまとまりにチェックを入れると、押せます。</span><span class="spacer"></span><button class="heavy" disabled>確かめたと記録する</button></div>
+    </main>
+  </div>
+</div>
+
+</body>
+</html>
