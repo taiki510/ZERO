@@ -95,7 +95,7 @@ internal sealed class Issue550RecordPrintModel
 
         if (live.Count > 0 && versions.Count < 8) options.Add((versions.Count < 3 ? 30 : 6, () => new Step("記録", Quotes: Quotes(1))));
         if (open.Count > 0 && versions.Count < 8) options.Add((4, () => new Step("記録の訂正", Version: Pick(open).Versions[^1], Quotes: Quotes(0))));
-        if (open.Count > 1) options.Add((2, () => new Step("記録の取消", Version: Pick(open).Versions[^1])));
+        if (open.Count > 1) options.Add((6, () => new Step("記録の取消", Version: Pick(open).Versions[^1])));
         if (unreviewed.Count > 0) options.Add((10, () => new Step("確認", Pick(unreviewed), random.Next(4) == 0 ? Printer : Reviewer)));
         if (Reports.Any(r => r.Live is not null)) options.Add((9, () => new Step("結び付けの取消", Pick(Reports.Where(r => r.Live is not null).ToList()))));
         if (loose.Count > 0) options.Add((12, () => new Step("結び直し", Pick(loose))));
