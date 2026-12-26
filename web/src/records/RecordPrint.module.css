@@ -16,7 +16,7 @@
 
 /* 断りの知らせが長いとき（引用が多い）は、この区画の中だけを送り、ボタンを窓の外へ押し出さない */
 .outcome {
-  max-height: 32vh;
+  max-height: 26vh;
   overflow: auto;
 }
 

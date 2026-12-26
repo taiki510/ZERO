@@ -7,7 +7,12 @@ function Line({ line }: { line: CitedLine }) {
   return (
     <li>
       {line.name} {line.version}
-      {line.voided && <StateLabel kind="voided" />}
+      {line.voided && (
+        <>
+          {' '}
+          <StateLabel kind="voided" />
+        </>
+      )}
       {line.state}
       {line.rest}
     </li>

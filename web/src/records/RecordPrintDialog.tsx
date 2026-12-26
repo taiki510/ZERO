@@ -241,7 +241,8 @@ export function RecordPrintDialog({ patient, recordId, versionId, versionNumber,
 
   return (
     <ZeroLook>
-      <Dialog title="記録の版を印刷する" onCancel={onClose} initialFocus={cancelRef}>
+      {/* 広い形：氏名が長い患者で断りの知らせが出たとき、720px では 1366×660 で2つのボタンが窓の外に出る */}
+      <Dialog title="記録の版を印刷する" onCancel={onClose} initialFocus={cancelRef} wide>
         <DialogPatient
           name={patient.name}
           nameKana={patient.nameKana}

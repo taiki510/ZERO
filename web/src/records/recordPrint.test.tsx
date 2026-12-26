@@ -131,6 +131,8 @@ describe('documents.md 20.11：断りと、刷った後', () => {
     await afterPrint()
     expect(printDialog()).toBeNull()
     await waitText(/第1版の印刷を記録し（目的：紹介・情報提供）、印刷の画面を開きました（\d+:\d+）。紙が出たか、氏名と患者番号を確かめてください。/)
+    // 知らせは画面の下に出ることがあるので、フォーカスを移して見える所に送る
+    expect(document.activeElement?.textContent).toContain('の印刷を記録し')
     await openVersion('r-1', 2)
     expect(screenText()).not.toContain('の印刷を記録し')
   })

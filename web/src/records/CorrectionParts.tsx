@@ -103,6 +103,11 @@ export function VersionsPanel({
   /** 刷る窓を開いている版。 */
   const [printing, setPrinting] = useState<VersionContent | null>(null)
   const [printedText, setPrintedText] = useState<string | null>(null)
+  // 刷った後の知らせは、入口のボタンの下（画面の外のことがある）に出るので、窓が閉じたらフォーカスを移して見える所に送る（UI-6-9）
+  const printedRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (printedText !== null) printedRef.current?.focus()
+  }, [printedText])
   const headingRef = useRef<HTMLHeadingElement>(null)
   /** 版を開いた回。後から開いた版の表示を、遅れて届いた前の版の読みで置き換えない（刷る版の取り違えを防ぐ。documents.md 20.13）。 */
   const openRound = useRef(0)
@@ -236,7 +241,11 @@ export function VersionsPanel({
                       >
                         この版を印刷する
                       </Button>
-                      {printedText !== null && <Notice kind="done">{printedText}</Notice>}
+                      {printedText !== null && (
+                        <div ref={printedRef} tabIndex={-1}>
+                          <Notice kind="done">{printedText}</Notice>
+                        </div>
+                      )}
                     </div>
                   )}
                   <p>

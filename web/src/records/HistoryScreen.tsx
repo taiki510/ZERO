@@ -459,7 +459,7 @@ function HistoryList({
               </li>
             ) : e.kind === 'nutrition-record' ? (
               <li key={`ng:${e.row.recordId}:${e.row.versionId ?? 'draft'}`}>
-                <NutritionRecordItem row={e.row} patient={patient} accessReason={accessReason} links={nutrition} print={print} />
+                <NutritionRecordItem row={e.row} patient={patient} accessReason={accessReason} links={nutrition} onOpenLabReport={onOpenLabReport} print={print} />
               </li>
             ) : e.kind === 'nutrition-request' ? (
               <li key={`nr:${e.row.versionId}`}>
@@ -675,7 +675,7 @@ function LabOrderContent({ row }: { row: HistoryLabOrder }) {
  * 栄養指導の記録（nutrition-records.md 15.10）。依頼した医師にだけ「未読」「訂正あり（未読）」「取消（未確かめ）」を出す。
  * ここでは［読んだ］を押せない（ほかの記録と並んで一部だけが見え、読み終えたかを画面で決められない）。取消した記録の中身は開くまで出さない。
  */
-function NutritionRecordItem({ row, patient, accessReason, links, print }: { row: HistoryNutritionRecord; patient: PatientDetail; accessReason: string | null; links?: NutritionLinks; print?: PrintUse }) {
+function NutritionRecordItem({ row, patient, accessReason, links, onOpenLabReport, print }: { row: HistoryNutritionRecord; patient: PatientDetail; accessReason: string | null; links?: NutritionLinks; onOpenLabReport?: (reportId: string) => void; print?: PrintUse }) {
   const draft = row.status === 'draft'
   const [versionsOpen, setVersionsOpen] = useState(false)
   const [now] = useState(() => new Date().toISOString())
@@ -718,7 +718,7 @@ function NutritionRecordItem({ row, patient, accessReason, links, print }: { row
           </Button>
         )}
       </div>
-      {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} place="other" print={print} />}
+      {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} place="other" onOpenLabReport={onOpenLabReport} print={print} />}
     </article>
   )
 }
