@@ -311,7 +311,7 @@ describe('REQ-102：409 questionnaire-changed で今の内容が入力と同じ�
   })
 })
 
-describe('REQ-204・HZ-001：保存の結果が分からないことを、別の患者・同じ患者の別の受付に持ち込まない', () => {
+describe('REQ-204・HZ-006（保存の結果の知らせだけ）：保存の結果が分からないことを、別の患者・同じ患者の別の受付に持ち込まない', () => {
   it.each([['別の患者（架空 栄子）', 'e-2', '栄子の主訴', 'p-2'], ['同じ患者の別の受付', 'e-3', '再受付の主訴', 'p-1']] as const)('%s を開くと、前の知らせも入力も出ず、そこでの 403 に「前の保存」を書かない。送るのは今の患者と受付の分だけ', async (_, key, text, patientId) => {
     const { server, next } = await unknown(arrived)
     await openQuestionnaire(key)
