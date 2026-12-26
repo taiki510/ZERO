@@ -23,8 +23,10 @@ import {
   type OutOfRangeAnswer,
   type PreinterviewRow,
 } from './preinterview'
+import { isHeightOrWeight } from './preinterviewEdit'
 import styles from './PreinterviewPanel.module.css'
 import { At, PreinterviewView } from './PreinterviewView'
+import { useEntryListName, useHeightWeightOnly } from './preinterviewEntry'
 import { TemplateDialog, interviewMaxLength } from './TemplateDialog'
 import { usePreinterviewEditing, type PreinterviewOperations } from './usePreinterviewEditing'
 
@@ -63,7 +65,16 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
   const statusLabels = useStatusLabels()
   const failure = useFailureText()
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' })
-  const [items, setItems] = useState<readonly MeasurementItem[] | null>(null)
+  /** 測定の項目。null は読んでいる間。読めなかったときは、「設定されていない」と言わないように分ける（UI-6-10）。 */
+  const [allItems, setItems] = useState<readonly MeasurementItem[] | 'failed' | null>(null)
+  const [itemsRound, setItemsRound] = useState(0)
+  /** 身長・体重だけを記録できる職員（管理栄養士）：ほかの項目と聞き取りの欄を出さない（送ると 403。15.2）。 */
+  const limited = useHeightWeightOnly()
+  const listName = useEntryListName()
+  const items = allItems === null || allItems === 'failed' ? [] : limited ? allItems.filter((i) => isHeightOrWeight(i.standardKind)) : allItems
+  /** 記録できるものがあるか（身長・体重だけの職員で、その項目がなければ、押しても必ず断られるボタンを出さない）。 */
+  const canSubmit = !limited || items.length > 0
+  const titleRef = useRef<HTMLHeadingElement>(null)
   const [values, setValues] = useState<Record<string, string>>({})
   const [interview, setInterview] = useState('')
   const [measuredAt, setMeasuredAt] = useState(localNow)
@@ -130,7 +141,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
             return r.value.preinterviews
           }
           const mismatch = !r.ok ? r.problem.status === 409 : true
-          setLoaded({ kind: 'failed', message: mismatch ? '開いている患者・受付と予診が合いません。受付一覧から開き直してください。' : '予診を読めませんでした。' })
+          setLoaded({ kind: 'failed', message: mismatch ? `開いている患者・受付と予診が合いません。${listName}から開き直してください。` : '予診を読めませんでした。' })
         } catch (error) {
           if (mine !== reads.current) return newest.current
           setLoaded({ kind: 'failed', message: error instanceof ReasonDeclinedError ? '予診を読めませんでした。この患者を開く理由を選ぶと読めます。' : failure(error, '予診を読めませんでした') })
@@ -140,7 +151,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
       newest.current = run
       return run
     },
-    [encounterId, patientId, failure],
+    [encounterId, patientId, failure, listName],
   )
   const editing = usePreinterviewEditing({ operations, place: 'P', accessReason, reread: load })
   /** 患者・受付が変わった・面が消えた：前に頼んだ応答を捨てる。 */
@@ -156,9 +167,9 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
   useEffect(() => {
     if (!canRecord) return
     void fetchMeasurementItems()
-      .then((r) => setItems(r.ok ? r.value : []))
-      .catch(() => setItems([]))
-  }, [canRecord])
+      .then((r) => setItems(r.ok ? r.value : 'failed'))
+      .catch(() => setItems('failed'))
+  }, [canRecord, itemsRound])
 
   const changeValue = (itemId: string, text: string) => {
     setValues((v) => ({ ...v, [itemId]: text }))
@@ -174,7 +185,6 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
     setRound((n) => n + 1)
   }
   const save = async (confirm: boolean) => {
-    if (items === null) return
     const filled = items.filter((i) => (values[i.itemId] ?? '').trim() !== '')
     const bad = filled.find((i) => !/^\d{1,6}(\.\d{1,2})?$/.test((values[i.itemId] ?? '').trim()))
     if (bad !== undefined) {
@@ -218,13 +228,13 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
         return
       }
       const known: Record<string, string> = {
-        'preinterview-empty': '測定値か聞き取りを入れてください。',
+        'preinterview-empty': limited ? '身長か体重を入れてください。' : '測定値か聞き取りを入れてください。',
         'measurement-value-invalid': '測定値が正しくありません（0以上、決まった小数の桁まで）。',
         'measurement-unit-mismatch': '測定の項目の単位が変わっています。画面を開き直してください。',
         'measurement-item-unknown': '使っていない測定の項目があります。画面を開き直してください。',
         'measured-at-in-future': '測った日時が今より先です。',
         'measured-at-outside-service-date': '測った日時が受付の日と違います。',
-        'preinterview-context-mismatch': '開いている患者・受付と違います。受付一覧から開き直してください。',
+        'preinterview-context-mismatch': `開いている患者・受付と違います。${listName}から開き直してください。`,
         'encounter-cancelled': '取り消された受付です。',
       }
       // 欄の誤りの 400 は、記録していない（6.2 の判定の順）。欄を直せるように、その文を出す
@@ -253,7 +263,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
       )}
       {loaded.kind === 'ok' &&
         (loaded.rows.length === 0 ? (
-          <p>この受付の予診はまだありません。</p>
+          <p>{limited ? 'この受付に、身長・体重の記録はまだありません。' : 'この受付の予診はまだありません。'}</p>
         ) : (
           <ol className="history-list" aria-label="この受付の予診（測った日時の順）">
             {loaded.rows.map((row) => (
@@ -264,7 +274,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
             ))}
           </ol>
         ))}
-      {canRecord && items !== null && (
+      {canRecord && allItems !== null && (
         <form
           aria-label="予診を記録する"
           className={styles.form}
@@ -274,8 +284,30 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
           }}
         >
           {/* 札のすぐ下に続く空の欄を、訂正の欄と思わせない（15.3） */}
-          <h3 className={styles.title}>予診を記録する</h3>
-          {items.length === 0 && <p className="field-hint">測定の項目が設定されていません。管理者に設定を頼んでください（聞き取りだけを記録できます）。</p>}
+          <h3 className={styles.title} ref={titleRef} tabIndex={-1}>
+            予診を記録する
+          </h3>
+          {allItems === 'failed' ? (
+            <Notice kind="error">
+              測定の項目を読み込めませんでした。{' '}
+              <ZeroLook>
+                <Button
+                  onClick={() => {
+                    titleRef.current?.focus() // 読めるとこのボタンは消える（UI-7-6）
+                    setItemsRound((n) => n + 1)
+                  }}
+                >
+                  もう一度読み込む
+                </Button>
+              </ZeroLook>
+            </Notice>
+          ) : (
+            items.length === 0 && (
+              <p className="field-hint">
+                {limited ? '身長・体重の項目が設定されていません。管理者に設定を頼んでください。' : '測定の項目が設定されていません。管理者に設定を頼んでください（聞き取りだけを記録できます）。'}
+              </p>
+            )
+          )}
           <div className="preinterview-fields">
             {items.map((i) => {
               const answer = outOfRange.find((o) => o.itemId === i.itemId)
@@ -298,55 +330,63 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
               )
             })}
           </div>
-          <div className={styles.interview}>
-            <div className={styles.head}>
-              <label htmlFor={interviewId}>聞き取り</label>
-              {undo !== null && <span className={styles.added}>＋{undo.lines}行</span>}
-              {template !== undefined && (
-                <ZeroLook>
-                  <span className={styles.actions}>
-                    {undo !== null && (
-                      <Button variant="quiet" disabled={busy} onClick={undoTemplate}>
-                        入れる前に戻す
+          {limited ? (
+            <p className="field-hint">身長・体重のほかの値と聞き取りは、この画面では扱いません。</p>
+          ) : (
+            <div className={styles.interview}>
+              <div className={styles.head}>
+                <label htmlFor={interviewId}>聞き取り</label>
+                {undo !== null && <span className={styles.added}>＋{undo.lines}行</span>}
+                {template !== undefined && (
+                  <ZeroLook>
+                    <span className={styles.actions}>
+                      {undo !== null && (
+                        <Button variant="quiet" disabled={busy} onClick={undoTemplate}>
+                          入れる前に戻す
+                        </Button>
+                      )}
+                      <Button variant="quiet" disabled={busy} onClick={() => setTemplateOpen(true)}>
+                        テンプレート
                       </Button>
-                    )}
-                    <Button variant="quiet" disabled={busy} onClick={() => setTemplateOpen(true)}>
-                      テンプレート
-                    </Button>
-                  </span>
-                </ZeroLook>
+                    </span>
+                  </ZeroLook>
+                )}
+              </div>
+              <p role="status" className="visually-hidden">
+                {templateStatus}
+              </p>
+              <textarea
+                id={interviewId}
+                ref={interviewRef}
+                value={interview}
+                maxLength={interviewMaxLength}
+                rows={3}
+                onChange={(e) => {
+                  setInterview(e.target.value)
+                  setUndo(null)
+                }}
+              />
+            </div>
+          )}
+          {canSubmit && (
+            <label>
+              測った日時
+              <input type="datetime-local" value={measuredAt} onChange={(e) => setMeasuredAt(e.target.value)} />
+            </label>
+          )}
+          {message !== null && <Notice kind={message.kind === 'success' ? 'info' : message.kind === 'warning' ? 'warning' : 'error'}>{message.text}</Notice>}
+          {canSubmit && (
+            <div className="form-actions">
+              <button type="submit" disabled={busy}>
+                予診を記録する
+              </button>
+              {outOfRange.length > 0 && (
+                <button type="button" disabled={busy} onClick={() => void save(true)}>
+                  値を確かめたので保存する
+                </button>
               )}
             </div>
-            <p role="status" className="visually-hidden">
-              {templateStatus}
-            </p>
-            <textarea
-              id={interviewId}
-              ref={interviewRef}
-              value={interview}
-              maxLength={interviewMaxLength}
-              rows={3}
-              onChange={(e) => {
-                setInterview(e.target.value)
-                setUndo(null)
-              }}
-            />
-          </div>
-          <label>
-            測った日時
-            <input type="datetime-local" value={measuredAt} onChange={(e) => setMeasuredAt(e.target.value)} />
-          </label>
-          {message !== null && <Notice kind={message.kind === 'success' ? 'info' : message.kind === 'warning' ? 'warning' : 'error'}>{message.text}</Notice>}
-          <div className="form-actions">
-            <button type="submit" disabled={busy}>
-              予診を記録する
-            </button>
-            {outOfRange.length > 0 && (
-              <button type="button" disabled={busy} onClick={() => void save(true)}>
-                値を確かめたので保存する
-              </button>
-            )}
-          </div>
+          )}
         </form>
       )}
       {editing.dialog}

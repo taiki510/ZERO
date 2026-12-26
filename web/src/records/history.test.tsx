@@ -133,7 +133,7 @@ describe('画面H：過去の記録（REQ-302）', () => {
   it('REQ-302-2：職種・種類・期間を選んで絞り込むと、その条件を付けて読み直す。始まりが終わりより後なら送らない', async () => {
     const calls = fakeServer((id) => json({ patientId: id, truncated: false, otherDrafts: [], otherItems: [], records: [] }))
     render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
-    await screen.findByText('この患者の確定した記録はまだありません。')
+    await screen.findByText('この患者の確定した記録はありません（取消した記録を除く）。')
     fireEvent.change(screen.getByLabelText('職種'), { target: { value: 'physician' } })
     fireEvent.change(screen.getByLabelText('記録の種類'), { target: { value: 'physician_soap' } })
     fireEvent.change(screen.getByLabelText('診療の日（から）'), { target: { value: '2026-12-05' } })
@@ -148,10 +148,28 @@ describe('画面H：過去の記録（REQ-302）', () => {
     expect(last).toBe('/api/record-history/p-1?profession=physician&recordType=physician_soap&from=2026-12-05&to=2026-12-10')
   })
 
+  it('UI-6-10：取消した記録だけの患者で「記録は1つもない」と読ませない。取消を除いていることと見方を出し、取消を含めた後は出さない', async () => {
+    fakeServer((id, url) => json({ patientId: id, truncated: false, otherDrafts: [], otherItems: [], records: url.includes('includeVoided=true') && !url.includes('profession') ? [{ ...finalized(id, 'r-1', '取消した訴え', '2026-12-04T01:00:00Z'), voiding: { voidedAt: '2026-12-04T02:00:00Z', voidedBy: doctor, reason: '架空の理由' } }] : [] }))
+    render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
+    const how = '取消した記録も見るときは、［取消を表示］に印を付けて［絞り込む］を押してください。'
+    await screen.findByText('この患者の確定した記録はありません（取消した記録を除く）。')
+    expect(screen.getByText(how)).toBeTruthy()
+    // 案内のとおりに操作すると、取消した記録が出る
+    fireEvent.click(screen.getByRole('checkbox', { name: '取消を表示' }))
+    fireEvent.click(screen.getByRole('button', { name: '絞り込む' }))
+    expect(await screen.findByRole('list', { name: /診療の日時の新しい順/ })).toBeTruthy()
+    expect(screen.queryByText(how)).toBeNull()
+    // 取消も含めて0件なら、条件に「取消を含む」が出て、案内は出さない
+    fireEvent.change(screen.getByLabelText('職種'), { target: { value: 'nurse' } })
+    fireEvent.click(screen.getByRole('button', { name: '絞り込む' }))
+    await screen.findByText('条件（職種 看護師、取消を含む）に合う記録はありません。')
+    expect(screen.queryByText(how)).toBeNull()
+  })
+
   it('REQ-302-2・UI-6-10：一覧に当てている条件を一覧の上に出し、欄を変えて［絞り込む］を押していない・期間が逆で当てなかったときは、一覧が前の条件のものだと出す', async () => {
     fakeServer((id) => json({ patientId: id, truncated: false, otherDrafts: [], otherItems: [], records: [] }))
     render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
-    await screen.findByText('この患者の確定した記録はまだありません。')
+    await screen.findByText('この患者の確定した記録はありません（取消した記録を除く）。')
     expect(screen.getByText('一覧の絞り込み：なし（すべての記録）')).toBeTruthy()
     expect(screen.queryByText(/まだ一覧に当てていません/)).toBeNull()
     // 期間を当てる
@@ -173,7 +191,7 @@ describe('画面H：過去の記録（REQ-302）', () => {
     expect(screen.getByText(/下の一覧は「診療の日 2026\/11\/01〜」の条件のものです/)).toBeTruthy()
     // やめると、条件なしに戻る
     fireEvent.click(screen.getByRole('button', { name: '絞り込みをやめる' }))
-    await screen.findByText('この患者の確定した記録はまだありません。')
+    await screen.findByText('この患者の確定した記録はありません（取消した記録を除く）。')
     expect(screen.getByText('一覧の絞り込み：なし（すべての記録）')).toBeTruthy()
     expect(screen.queryByText(/まだ一覧に当てていません/)).toBeNull()
   })
@@ -301,7 +319,7 @@ describe('画面H：前回の処方（REQ-302 の5。#448）', () => {
   it('REQ-302-2：種類の選択肢に「処方」があり、選ぶと recordType=prescription で読み直す', async () => {
     const calls = fakeServer((id) => json({ patientId: id, truncated: false, otherDrafts: [], otherItems: [], records: [] }))
     render(<HistoryScreen patient={patientDetail(taro)} accessReason={null} />)
-    await screen.findByText('この患者の確定した記録はまだありません。')
+    await screen.findByText('この患者の確定した記録はありません（取消した記録を除く）。')
     fireEvent.change(screen.getByLabelText('記録の種類'), { target: { value: 'prescription' } })
     fireEvent.click(screen.getByRole('button', { name: '絞り込む' }))
     await screen.findByText(/一覧の絞り込み：記録の種類 処方/)
