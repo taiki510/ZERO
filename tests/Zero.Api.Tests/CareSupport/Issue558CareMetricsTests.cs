@@ -610,11 +610,53 @@ public sealed class Issue558CareMetricsTests : Issue562Base
             return RawText(copy["enrollments"]!) + RawText(copy["runs"]!) + RawText(copy["conditions"]!) + RawText(copy["tasks"]!);
         }
 
+        // 決まった並びの患者（90〜92）。乱数の操作はこの3人に触れない。登録し直し・割当・連絡・誤記の印・閉じる・取り消すが、
+        // どの種でも必ず1回は通り、誤記の印は連絡した日より後の日に付く（care-metrics.md 5.2の例外）。
+        const int Retracted = 90, Closed = 91, Cancelled = 92;
+        string[] fixedNumbers = [No(Retracted), No(Closed), No(Cancelled)];
+        async Task<Guid> FixedTaskAsync(int n) => (await OpenTaskOrNullAsync(c, n, VisitKind))!.Value;
+        async Task<HttpResponseMessage> RetractAsync(Guid task, string number, Guid attempt) =>
+            await (await As(c.NurseA)).PostAsync($"{Care}/tasks/{task}/contacts/{attempt}/retraction",
+                new JsonObject { ["patientKey"] = Key(number), ["clientRequestId"] = Guid.NewGuid().ToString(), ["reason"] = "別の患者の分（試験）" });
+        async Task<int> NeverContactedAsync(DateOnly on) => N(TasksOf(await MetricsAsync(c, $"from={D(on)}&to={D(on)}"), VisitKind)["neverContactedAtEnd"]);
+
+        async Task FixedStepsAsync(int day)
+        {
+            if (day == 0)
+            {
+                foreach (var n in new[] { Retracted, Closed, Cancelled })
+                {
+                    await AddAsync(c, n, VisitResource($"enc-{n}", n, Today().AddDays(-50)));
+                }
+
+                await RunAsync(c);
+                await SucceedAsync(AssignAsync(c, await FixedTaskAsync(Retracted), No(Retracted), c.NurseB, c.NurseA));
+                await SucceedAsync(ContactAsync(c, await FixedTaskAsync(Retracted), No(Retracted), c.NurseA));
+            }
+            else if (day == 1)
+            {
+                var task = await FixedTaskAsync(Retracted);
+                var before = await NeverContactedAsync(start);
+                await SucceedAsync(RetractAsync(task, No(Retracted), await AttemptIdAsync(c, task)));
+                // 前の日の例外の数が実際に動いた（印が過ぎた日に効いている）。ほかの数は下の照らしで変わらないことを見る。
+                Assert.Equal(before + 1, await NeverContactedAsync(start));
+                await SucceedAsync(CloseAsync(c, await FixedTaskAsync(Closed), No(Closed), c.NurseA));
+                await SucceedAsync(EndEnrollmentAsync(c, Closed));
+            }
+            else if (day == 2)
+            {
+                await SucceedAsync(EnrollAsync(c, No(Closed)));
+                await SucceedAsync(CancelTaskAsync(c, await FixedTaskAsync(Cancelled), No(Cancelled), c.NurseA));
+            }
+        }
+
         for (var day = 0; day < 4; day++)
         {
+            await FixedStepsAsync(day);
             for (var step = 0; step < 6; step++)
             {
-                var open = await QueryAsync("SELECT concat_ws('|', id::text, patient_key_value) FROM care.task WHERE tenant_id=@t AND status='open' ORDER BY patient_key_value", ("t", c.Tenant.Id));
+                var open = (await QueryAsync("SELECT concat_ws('|', id::text, patient_key_value) FROM care.task WHERE tenant_id=@t AND status='open' ORDER BY patient_key_value", ("t", c.Tenant.Id)))
+                    .Where(row => !fixedNumbers.Contains(row.Split('|')[1])).ToList();
                 // 0 登録、1 抽出、2 登録を終える、3 登録し直す、4 割当、5 連絡、6 閉じる、7 取り消す、8 誤記の印。
                 var op = random.Next(open.Count == 0 ? 4 : 9);
                 log.Add($"{day}:{op}");
@@ -642,23 +684,30 @@ public sealed class Issue558CareMetricsTests : Issue562Base
                         if (again.StatusCode == HttpStatusCode.Created) ended.Remove(n);
                     }
                 }
+                else if (op == 8)
+                {
+                    // 誤記の印は、印のない連絡がある開いた作業から選ぶ。
+                    var marked = (await QueryAsync(
+                            "SELECT concat_ws('|', t.id::text, t.patient_key_value, a.id::text) FROM care.task t JOIN care.contact_attempt a ON a.tenant_id=t.tenant_id AND a.task_id=t.id AND a.entry_kind='attempt' "
+                            + "WHERE t.tenant_id=@t AND t.status='open' AND NOT EXISTS (SELECT 1 FROM care.contact_attempt r WHERE r.tenant_id=a.tenant_id AND r.entered_in_error_of=a.id) "
+                            + "ORDER BY t.patient_key_value, a.recorded_at", ("t", c.Tenant.Id)))
+                        .Select(row => row.Split('|')).Where(parts => !fixedNumbers.Contains(parts[1])).ToList();
+                    if (marked.Count > 0)
+                    {
+                        var parts = marked[random.Next(marked.Count)];
+                        await SucceedAsync(RetractAsync(Guid.Parse(parts[0]), parts[1], Guid.Parse(parts[2])));
+                    }
+                }
                 else
                 {
                     var parts = open[random.Next(open.Count)].Split('|');
                     var (task, number) = (Guid.Parse(parts[0]), parts[1]);
-                    if (op == 8 && await Count("SELECT count(*) FROM care.contact_attempt WHERE tenant_id=@t AND task_id=@i", ("t", c.Tenant.Id), ("i", task)) == 0)
-                    {
-                        continue;
-                    }
-
                     var response = op switch
                     {
                         4 => await AssignAsync(c, task, number, c.NurseB, c.NurseA),
                         5 => await ContactAsync(c, task, number, c.NurseA),
                         6 => await CloseAsync(c, task, number, c.NurseA),
-                        7 => await CancelTaskAsync(c, task, number, c.NurseA),
-                        _ => await (await As(c.NurseA)).PostAsync($"{Care}/tasks/{task}/contacts/{await AttemptIdAsync(c, task)}/retraction",
-                            new JsonObject { ["patientKey"] = Key(number), ["clientRequestId"] = Guid.NewGuid().ToString(), ["reason"] = "別の患者の分（試験）" }),
+                        _ => await CancelTaskAsync(c, task, number, c.NurseA),
                     };
                     Assert.True((int)response.StatusCode < 500, $"種 {seed} {string.Join(" ", log)}：{(int)response.StatusCode}");
                 }
