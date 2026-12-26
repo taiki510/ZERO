@@ -38,6 +38,12 @@ public static class RecordsPortability
     /// </summary>
     public const int QuotationSinceFormatVersion = 29;
 
+    /// <summary>
+    /// 記録の版の印刷の2表（records/record_version_print.ndjson・records/record_version_print_lab_link.ndjson）を足した形の版（#550 の D、documents.md 7.4.4。版35は #550 の C）。
+    /// 古い版には記録の印刷がなかったので、0件として読み、知らせは要らない。
+    /// </summary>
+    public const int PrintSinceFormatVersion = 36;
+
     /// <summary>診療録の部分を登録する。AddZeroKernel と、Access・Patients・Reception の書き出し・取り込みの登録の後に呼ぶ。</summary>
     public static IServiceCollection AddRecordsPortability(this IServiceCollection services)
     {
@@ -45,6 +51,7 @@ public static class RecordsPortability
         services.AddScoped<IPortableRecordVersionCheck, PortableRecordVersionCheck>(); // 会計連携の栄養指導の明細の確かめ（billing-medical-data.md 12.10。#543）
         services.AddScoped<IPortableNutritionRecordLinks, PortableNutritionRecordLinks>(); // 依頼の側（Orders）の取り込みが確かめる（nutrition-records.md 10節の (A)）
         services.AddScoped<IPortableRecordQuotationCheck, PortableRecordQuotationCheck>(); // 検査結果の側（Orders）の取り込みが引用の出所と写しを確かめる（record-quotations.md 9.3）
+        services.AddScoped<IPortableRecordPrintCheck, PortableRecordPrintCheck>(); // 検査結果の側（Orders）の取り込みが、印刷の指す結び付けを確かめる（documents.md 7.4.4）
 
         // 文書の取り込みが、差し込んだ予診の値と、様式の欄の測定の項目を照らす（documents.md 11節、#550）。
         services.AddTenantScopedDbContext<RecordsDbContext>(
@@ -54,6 +61,7 @@ public static class RecordsPortability
         services.AddScoped<PreinterviewStore>();
         services.AddScoped<IQuotablePreinterviewValues, QuotablePreinterviewValues>();
         services.AddScoped<IMeasurementItemCatalog, MeasurementItemCatalog>();
+        services.AddScoped<IRecordVersionLabUses, RecordVersionLabUses>(); // Orders の LabResultStore が使う（文書の取り込みが検査結果の値の状態を照らす。取消の知らせには使わない）
         return services;
     }
 }
@@ -114,7 +122,7 @@ internal sealed partial class RecordsPortableSection(
     public IReadOnlyList<PortableItemType> ItemTypes { get; } =
         [
             Record, Draft, Version, Voiding, Discard, MeasurementItem, MeasurementItemChange, Preinterview, PreinterviewVersion, PreinterviewMeasurement, PreinterviewVoiding,
-            NutritionRead, NutritionVoidAck, Template, TemplateItem, TemplateChoice, DraftQuotation, VersionQuotation,
+            NutritionRead, NutritionVoidAck, Template, TemplateItem, TemplateChoice, DraftQuotation, VersionQuotation, VersionPrint, VersionPrintLabLink,
         ];
 
     public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
@@ -147,6 +155,7 @@ internal sealed partial class RecordsPortableSection(
         await ExportNutritionAsync(writer, cancellationToken);
         await ExportRecordTemplatesAsync(writer, cancellationToken);
         await ExportQuotationsAsync(writer, cancellationToken);
+        await ExportPrintsAsync(writer, cancellationToken);
     }
 
     /// <summary>
@@ -359,6 +368,18 @@ internal sealed partial class RecordsPortableSection(
             }
         }
 
+        // 記録の版の印刷（#550 の D、documents.md 7.4.4）
+        var printableVersions = new Dictionary<RecordVersionId, (RecordId Record, PatientId Patient)>();
+        foreach (var version in versions)
+        {
+            if (!printableVersions.TryAdd(version.Id, (version.Record, records[version.Record].Patient)))
+            {
+                throw version.Row.Violation("id", "value.duplicate");
+            }
+        }
+
+        var prints = ReadPrints(reader, printableVersions, staffUses);
+
         // ---- (A)(B) 作成者・確定者が、その時点に医師の記録を書ける職種の、いまの医療機関の職員 ----
         await staffCheck.RequireAllAsync(staffUses, cancellationToken);
 
@@ -443,6 +464,8 @@ internal sealed partial class RecordsPortableSection(
 
             await InsertVoidingAsync(id);
         }
+
+        await InsertPrintsAsync(prints, cancellationToken); // 版の後。取消した記録の印刷も入る（取消の前に刷れる）
 
         Dictionary<(RecordId Record, int Number, int Attempt), DraftFacts> DraftsByAttempt()
         {

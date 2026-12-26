@@ -238,6 +238,9 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         // #535（record-quotations.md 9.1、tenant-export.md 29節。形の版29）：O欄への引用
         ["records/record_draft_quotation.ndjson"] = ["recordId", "versionNumber", "attemptNumber", "addedRevision", "removedRevision", "id", "patientId", "section", "position", "sourceKind", "sourceId", "preinterviewVersionId", "labReportId", "labLinkId", "labResultVersion", "itemName", "valueText", "unit", "measuredAt", "collectedOn", "recordedBy", "quotedAt", "quotedBy"],
         ["records/record_version_quotation.ndjson"] = ["versionId", "recordId", "id", "patientId", "section", "position", "sourceKind", "sourceId", "preinterviewVersionId", "labReportId", "labLinkId", "labResultVersion", "itemName", "valueText", "unit", "measuredAt", "collectedOn", "recordedBy", "quotedAt", "quotedBy"],
+        // #550 の D（documents.md 7.4.4、tenant-export.md 32節。形の版36）：記録の版の印刷
+        ["records/record_version_print.ndjson"] = ["id", "versionId", "recordId", "patientId", "purpose", "layoutVersion", "pageCount", "printedAt", "printedBy"],
+        ["records/record_version_print_lab_link.ndjson"] = ["printId", "patientId", "labReportId", "labLinkId"],
         ["audit/audit_entry.ndjson"] = ["chainKind", "chainSeq", "entryId", "occurredAt", "actorKind", "actorUserId", "action", "outcome", "patientId", "targetType", "targetId", "purpose", "accessReason", "clientAddress", "correlationId", "formatVersion", "prevHash", "entryHash"],
         ["audit/chain_checkpoint.ndjson"] = ["chainKind", "chainSeq", "entryHash", "createdAt", "formatVersion"],
     });

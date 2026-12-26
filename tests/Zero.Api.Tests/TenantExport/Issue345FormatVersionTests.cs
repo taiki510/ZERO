@@ -117,11 +117,29 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         });
     }
 
+    /// <summary>版36で足した記録の版の印刷の2つのファイル（#550 の D、documents.md 7.4.4）。</summary>
+    internal static readonly string[] RecordPrintFiles = ["records/record_version_print.ndjson", "records/record_version_print_lab_link.ndjson"];
+
+    /// <summary>今の書き出しを、版35の形（記録の版の印刷の2つのファイルと目録の行がない。#550 の D より前。tenant-export.md 32節）に直す。</summary>
+    internal static void MakeVersion35(string folder)
+    {
+        foreach (var path in RecordPrintFiles)
+            File.Delete(Path.Combine(folder, path));
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 35;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => RecordPrintFiles.Contains((string?)f!["path"])).ToList())
+                files.Remove(entry);
+        });
+    }
+
     /// <summary>
     /// 今の書き出しを、版33の形（documents/ の17のファイルと目録の行がない。#550 より前）に直す。文書のある場面では、文書なしとして読まれる（#550 の PR で足した。tenant-export.md 31節）。
     /// </summary>
     internal static void MakeVersion33(string folder)
     {
+        MakeVersion35(folder); // 版36の分（#550 の D）
         Directory.Delete(Path.Combine(folder, "documents"), recursive: true);
         RewriteManifest(folder, m =>
         {
@@ -889,7 +907,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(35, (int?)ManifestOf(folder)["formatVersion"]); // #550 の C（文書の印刷・交付・渡し方・設定）で版35、#550（文書と様式）で版34、#561（次回の目安による抽出の列）で版33、#557（台帳の登録の確かめと主担当の履歴）で版32、#609（患者の背景）で版31、#562（検査漏れの列）で版30、#535（O欄への引用）で版29、#547（記録のひな形）で版28、#541（処方箋の発行・交付・始末・出さないの記録）で版27、#949（検査結果への対応）で版26、#543（会計連携の検査・栄養指導の明細）で版25、#546（問診）で版24、#911（処方の行の投与総量）で版23、#538（栄養指導の記録）で版22、#545（手での戻しと受付の設定）で版21、#910（医療機関の届け出た情報）で版20、#539（次回の目安）で版19、#534（検査結果の訂正・確認）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
+        Assert.Equal(36, (int?)ManifestOf(folder)["formatVersion"]); // #550 の D（記録の版の印刷）で版36、#550 の C（文書の印刷・交付・渡し方・設定）で版35、#550（文書と様式）で版34、#561（次回の目安による抽出の列）で版33、#557（台帳の登録の確かめと主担当の履歴）で版32、#609（患者の背景）で版31、#562（検査漏れの列）で版30、#535（O欄への引用）で版29、#547（記録のひな形）で版28、#541（処方箋の発行・交付・始末・出さないの記録）で版27、#949（検査結果への対応）で版26、#543（会計連携の検査・栄養指導の明細）で版25、#546（問診）で版24、#911（処方の行の投与総量）で版23、#538（栄養指導の記録）で版22、#545（手での戻しと受付の設定）で版21、#910（医療機関の届け出た情報）で版20、#539（次回の目安）で版19、#534（検査結果の訂正・確認）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();
