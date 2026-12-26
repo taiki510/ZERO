@@ -196,10 +196,10 @@ internal sealed class PrintRecordVersionCase : ITenantIsolationCase
     public string RoutePattern => "/api/records/{recordId}/versions/{versionId}/prints";
 
     public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
-        clientOfA.PostAsJsonAsync($"/api/records/{b.ResourceIds["record"]}/versions/{Guid.NewGuid()}/prints", Body(b.ResourceIds["patient"]), ct);
+        clientOfA.PostAsJsonAsync($"/api/records/{b.ResourceIds["record"]}/versions/{Guid.NewGuid()}/prints", Body(b.ResourceIds["patient"], b.ResourceIds["encounter"]), ct);
 
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
-        clientOfA.PostAsJsonAsync($"/api/records/{Guid.NewGuid()}/versions/{Guid.NewGuid()}/prints", Body(Guid.NewGuid()), ct);
+        clientOfA.PostAsJsonAsync($"/api/records/{Guid.NewGuid()}/versions/{Guid.NewGuid()}/prints", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
 
-    private static object Body(Guid patient) => new { patientId = patient, purpose = "disclosure_request" };
+    private static object Body(Guid patient, Guid encounter) => new { patientId = patient, encounterId = encounter, purpose = "disclosure_request" };
 }
