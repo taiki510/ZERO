@@ -186,15 +186,16 @@ internal static class QuestionnaireEndpoints
         var answers = await views.AnswersAsync(questionnaireId, ct);
         var images = await views.ImagesAsync(questionnaireId, ct);
         var confirmations = (await views.ConfirmationsAsync(questionnaireId, ct)).Where(c => c.LinkId == link.Id).ToList();
-        var changeNumber = changes.Count == 0 ? 0 : changes[^1].Number;
+        var changeNumber = link.LastChange;
         (changes, versions, images, confirmations) = QuestionnaireViews.AsOf(changeNumber, changes, versions, images, confirmations);
         var links = await d.Store.RowsAsync(new NpgsqlCommand("""
             SELECT l.link_number, l.linked_at, l.linked_by, l.patient_id = @p, u.unlinked_at, u.unlinked_by, u.reason
-            FROM reception.questionnaire_link l LEFT JOIN reception.questionnaire_unlink u ON u.tenant_id = l.tenant_id AND u.link_id = l.id
-            WHERE l.questionnaire_id = @q ORDER BY l.link_number
+            FROM reception.questionnaire_link l
+            LEFT JOIN reception.questionnaire_unlink u ON u.tenant_id = l.tenant_id AND u.link_id = l.id AND u.change_number <= @n
+            WHERE l.questionnaire_id = @q AND l.change_number <= @n ORDER BY l.link_number
             """), x => (Number: x.GetInt32(0), LinkedAt: x.GetFieldValue<DateTimeOffset>(1), LinkedBy: x.GetGuid(2), Same: x.GetBoolean(3),
                 UnlinkedAt: x.IsDBNull(4) ? (DateTimeOffset?)null : x.GetFieldValue<DateTimeOffset>(4), UnlinkedBy: x.IsDBNull(5) ? (Guid?)null : x.GetGuid(5), Reason: x.IsDBNull(6) ? null : x.GetString(6)),
-            ct, ("q", questionnaireId), ("p", link.PatientId));
+            ct, ("q", questionnaireId), ("p", link.PatientId), ("n", changeNumber));
         await views.LoadNamesAsync(
             [.. changes.Select(c => c.By), .. versions.Select(v => v.EnteredBy), .. images.Select(i => i.AttachedBy), .. images.Where(i => i.RemovedBy is not null).Select(i => i.RemovedBy!.Value),
              .. confirmations.Select(c => c.By), .. links.Select(l => l.LinkedBy), .. links.Where(l => l.UnlinkedBy is not null).Select(l => l.UnlinkedBy!.Value)], ct);
@@ -282,8 +283,7 @@ internal static class QuestionnaireEndpoints
     {
         var ct = http.RequestAborted;
         await d.Store.UnitOfWork.BeginAsync(ct);
-        var change = await d.Store.ChangeNumberAsync(questionnaireId, ct);
-        if (change is null || await d.Store.CurrentLinkAsync(questionnaireId, ct) is not null)
+        if (await d.Store.UnlinkedChangeNumberAsync(questionnaireId, ct) is not { } change)
         {
             return await d.NotFoundAsync();
         }
@@ -292,9 +292,11 @@ internal static class QuestionnaireEndpoints
         var versions = await views.VersionsAsync(questionnaireId, ct);
         var answers = await views.AnswersAsync(questionnaireId, ct);
         var images = await views.ImagesAsync(questionnaireId, ct);
+        // 番号を読んだ後に患者へ結び付け直されて書かれた版・画像は、持ち主のない申告として出さない
+        (_, versions, images, _) = QuestionnaireViews.AsOf(change, [], versions, images, []);
         var last = await d.Store.RowsAsync(new NpgsqlCommand("""
-            SELECT unlinked_at, unlinked_by, reason, disposition FROM reception.questionnaire_unlink WHERE questionnaire_id = @q ORDER BY change_number DESC LIMIT 1
-            """), x => (At: x.GetFieldValue<DateTimeOffset>(0), By: x.GetGuid(1), Reason: x.GetString(2), Disposition: x.GetString(3)), ct, ("q", questionnaireId));
+            SELECT unlinked_at, unlinked_by, reason, disposition FROM reception.questionnaire_unlink WHERE questionnaire_id = @q AND change_number <= @n ORDER BY change_number DESC LIMIT 1
+            """), x => (At: x.GetFieldValue<DateTimeOffset>(0), By: x.GetGuid(1), Reason: x.GetString(2), Disposition: x.GetString(3)), ct, ("q", questionnaireId), ("n", change));
         var latest = versions.LastOrDefault();
         await views.LoadNamesAsync([.. versions.Select(v => v.EnteredBy), .. images.Select(i => i.AttachedBy), .. last.Select(l => l.By)], ct);
         d.Recorder.Record(new AuditEvent(AuditAction.QuestionnaireUnlinkedViewed, AuditOutcome.Succeeded) { Target = Target(AuditTargetType.Questionnaire, questionnaireId) });

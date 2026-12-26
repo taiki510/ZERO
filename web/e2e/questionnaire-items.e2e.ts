@@ -414,6 +414,7 @@ test('V-QS-4：使わないにした項目の答えが画面Q と［問診票を
     await apiOk(doctor, 'POST', `/api/encounters/${v.encounterId}/start-examination`, { patientId: v.patientId })
     const dialog = await openQuestionnaireDialog(doctor, v)
     await expect(dialog.getByRole('term').filter({ hasText: item })).toBeVisible()
+    await expect(dialog.getByRole('term').filter({ hasText: item }).locator('xpath=following-sibling::dd[1]')).toHaveText(/^\s*なし/)
 
     await openQuestionnaire(clerk, other)
     await clerk.getByRole('button', { name: '書き写しだけで始める' }).click()
@@ -450,6 +451,7 @@ test('V-QS-9（直し。本物のサーバー）：保存の応答が届かな�
     await editor(admin, before).getByRole('button', { name: '保存する' }).click()
     await expect(admin.getByText(`「${before}」は、入力した内容になっています。`)).toBeVisible()
 
+    await admin.setViewportSize({ width: 1366, height: 660 }) // 知らせの分だけ面が低くなる、低い画面で見る（PR #1238 の画面 R1）
     await startEditing(admin, before)
     const area = editor(admin, before)
     await area.getByRole('textbox', { name: '名前' }).fill(after)

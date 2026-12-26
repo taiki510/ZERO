@@ -25,11 +25,6 @@ body {
   margin: 0;
 }
 
-.lock-screen [role='dialog'] {
-  padding: 1rem;
-  border: 2px solid #1a1a1a;
-}
-
 /* フォーカスの印（UI-7-3）。 */
 button:focus-visible,
 input:focus-visible,
@@ -705,7 +700,7 @@ fieldset.form-row > legend.label {
   font: inherit;
 }
 
-/* ---- ログイン・ロック・パスワード変更（#186。ui-guidelines.md UI-6-9・UI-7-3・UI-8-1・UI-2-6） ---- */
+/* ---- 継続管理の欄（CareTaskScreen・CareTaskDialogs が使っている。認証まわりは #824 で shell/AuthFrame に移した） ---- */
 .field {
   display: flex;
   flex-direction: column;
@@ -719,21 +714,6 @@ fieldset.form-row > legend.label {
   border: 2px solid #555555;
   border-radius: 4px;
   max-width: 24rem;
-}
-
-.login-screen button,
-.lock-screen button {
-  font-size: 1rem;
-  min-height: 2.5rem;
-  padding: 0.375rem 1rem;
-}
-
-/* 「別の利用者でログインする」は再認証と離して、文字だけの操作にする（UI-2-6）。 */
-.switch-user {
-  margin-top: 1.5rem;
-  padding-top: 1rem;
-  border-top: 1px solid #999999;
-  text-align: right;
 }
 
 /* 病名の面（docs/specs/diseases-ui.md 4.1）：マスタにない病名は文字の見た目も変える（斜体にしない。破線の下線）。印の文字「マスタにない病名」と併せて出す。 */

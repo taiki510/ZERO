@@ -1,7 +1,7 @@
 // 問診の項目の設定（画面QS）の、入力の確かめと、読み直した今の内容の見分け（docs/specs/questionnaire-intake.md 17.19 の3〜5）。
 // 画面は「保存した」「していない」を、送った要求の成り行きでなく、読み直した今の内容だけで言う。
 import type { ItemContent, ItemSetting, StandardKind } from './api'
-import { standardNames } from './text'
+import { freeTextName, standardNames } from './text'
 
 export const nameMax = 40
 export const kindText = { presence: 'あり・なし・分からない', text: '文' } as const
@@ -36,6 +36,8 @@ export function nameError(raw: string, items: readonly ItemSetting[], self: stri
   if (name === '') return '名前を入れてください。'
   if (name.length > nameMax) return `名前は ${nameMax}文字までで入れてください（今 ${name.length}文字）。`
   const key = comparable(name)
+  // 書き写しの画面のいちばん下に、いつもある欄。同じ名前の項目があると、どちらに書くか見分けられない（HZ-629）
+  if (key === comparable(freeTextName)) return `「${freeTextName}」は、書き写しの画面にいつもある欄の名前です。別の名前を入れてください。`
   const same = items.filter((i) => i.itemId !== self && comparable(i.name) === key)
   if (same.length > 0 && same.every((i) => !i.active)) return '同じ名前の項目があります（使わない）。その項目を「使う」に戻すか、別の名前を入れてください。'
   return same.length > 0 || Object.values(standardNames).some((n) => comparable(n) === key) ? '同じ名前の項目があります。別の名前を入れてください。' : null
