@@ -83,6 +83,51 @@ internal sealed partial class RecordsPortableSection
     }
 
     /// <summary>
+    /// 測定の項目の名前と変更の履歴を、何も書く前に照らす（17.6、#1244）。ファイルの中だけで決まるので、検証（ValidateAsync）から呼ぶ。
+    /// 項目の名前だけを書き換えると、確定した過去の予診の名前がすべて変わるため、項目と同じ revision の履歴の行の「すべて」と比べる
+    /// （同じ revision の行が重なる細工があるため。通常の操作は、項目と履歴を同じトランザクションで同じ値から書くので、いつも同じ）。
+    /// 項目の ID の重なりと、項目のない履歴は、取り込み（value.duplicate・reference.missing）で拒むので、ここでは最初の行を使い、ない項目は飛ばす。
+    /// </summary>
+    private static void ValidateMeasurementItemNames(IPortableReader reader)
+    {
+        var items = new Dictionary<MeasurementItemId, PortableRow>();
+        foreach (var row in reader.Rows(MeasurementItem))
+        {
+            _ = items.TryAdd(row.Id<MeasurementItemId>("id"), row);
+        }
+
+        var withChanges = new HashSet<MeasurementItemId>();
+        var withCurrentChange = new HashSet<MeasurementItemId>();
+        foreach (var row in reader.Rows(MeasurementItemChange))
+        {
+            var itemId = row.Id<MeasurementItemId>("itemId");
+            if (!items.TryGetValue(itemId, out var item))
+            {
+                continue;
+            }
+
+            _ = withChanges.Add(itemId);
+            if (row.Number32("revision") != item.Number32("revision"))
+            {
+                continue;
+            }
+
+            _ = withCurrentChange.Add(itemId);
+            if (!string.Equals(row.Text("name"), item.Text("name"), StringComparison.Ordinal))
+            {
+                throw item.Violation("name", "records.measurement_item_name_mismatch");
+            }
+        }
+
+        // 履歴が1行でもある項目には、項目と同じ revision の行がある。ない書き出しは、revision をずらして上の照らしをよけたもの。
+        // 履歴が1行もない項目（開発用の種で入れたもの）は拒まない。
+        if (items.FirstOrDefault(i => withChanges.Contains(i.Key) && !withCurrentChange.Contains(i.Key)) is { Value: { } withoutCurrent })
+        {
+            throw withoutCurrent.Violation("revision", "records.measurement_item_without_current_change");
+        }
+    }
+
+    /// <summary>
     /// 予診の取り込み（preinterview.md 14節の表）。受付・職員の取り込みの後（Reception・Access の部分の後）に、記録の取り込みに続けて呼ぶ。
     /// </summary>
     private async Task ImportPreinterviewsAsync(IPortableReader reader, CancellationToken cancellationToken)
@@ -102,37 +147,15 @@ internal sealed partial class RecordsPortableSection
             _ = Numeric2(row, "rangeHigh");
         }
 
-        var itemsWithChanges = new HashSet<MeasurementItemId>();
-        var itemsWithCurrentChange = new HashSet<MeasurementItemId>();
         foreach (var row in reader.Rows(MeasurementItemChange))
         {
-            var itemId = row.Id<MeasurementItemId>("itemId");
-            if (!items.TryGetValue(itemId, out var item))
+            if (!items.ContainsKey(row.Id<MeasurementItemId>("itemId")))
             {
                 throw row.Violation("itemId", "reference.missing");
             }
 
-            // 項目の名前だけを書き換えると、確定した過去の予診の名前がすべて変わる（17.6、#1244）。項目と同じ revision の履歴の行の「すべて」と比べる
-            // （同じ revision の行が重なる細工があるため。通常の操作は、項目と履歴を同じトランザクションで同じ値から書くので、いつも同じ）。
-            _ = itemsWithChanges.Add(itemId);
-            if (row.Number32("revision") == item.Number32("revision"))
-            {
-                _ = itemsWithCurrentChange.Add(itemId);
-                if (!string.Equals(row.Text("name"), item.Text("name"), StringComparison.Ordinal))
-                {
-                    throw item.Violation("name", "records.measurement_item_name_mismatch");
-                }
-            }
-
             // 項目を作る・変えるのは管理者だけ（PreinterviewEndpoints の settings.update）。
             staffUses.Add((row, "changedBy", new PortableStaffUse(row.Id<StaffId>("changedBy"), At(row.Timestamp("changedAt")), Operation.SettingsUpdate)));
-        }
-
-        // 履歴が1行でもある項目には、項目と同じ revision の行がある。ない書き出しは、revision をずらして上の照らしをよけたもの。
-        // 履歴が1行もない項目（開発用の種で入れたもの）は拒まない。
-        if (items.FirstOrDefault(i => itemsWithChanges.Contains(i.Key) && !itemsWithCurrentChange.Contains(i.Key)) is { Value: { } withoutCurrent })
-        {
-            throw withoutCurrent.Violation("revision", "records.measurement_item_without_current_change");
         }
 
         // ---- 予診と受付・患者の組（14節の表の1行目） ----

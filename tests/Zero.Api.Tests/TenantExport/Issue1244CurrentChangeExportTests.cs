@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
 using S = Zero.Api.Tests.Records.Issue1244Support;
 
