@@ -151,18 +151,21 @@ describe('書き込みは通ったが、読み直した今の状態がその答�
     await lost(() => undefined)
     await seen('画像を添付しました（')
   })
-  it('書き写しの保存の後の読み直しで、問診が取り消されていた：「書き写しを保存しました」と書かない', async () => {
+  it.each([
+    ['問診が取り消されていた', (s: Server) => Object.assign(s.at['e-1'], { questionnaire: null, unlinked: [{ questionnaireId: 'q-1', unlinkedAt: jst('10:12'), unlinkedBy: nurse, reason: '別の患者の受付に添付したため' }] }), 'この受付に問診はありません。'],
+    ['別の問診に替わっていた', (s: Server) => Object.assign(s.at['e-1'], { questionnaire: questionnaire('q-9', penicillin) }), '送った後に、この受付の問診が別の問診に替わりました。'],
+  ])('書き写しの保存の後の読み直しで、%s：「書き写しを保存しました」と書かない', async (_, change, message) => {
     const server = serve({ 'e-1': questionnaire('q-1', penicillin) })
     show(asClerk)
     await openQuestionnaire('e-1')
     fireEvent.change(await screen.findByRole('textbox', { name: '主訴' }), { target: { value: 'だるい' } })
     once(server, 'POST', /\/entries$/, async (c) => {
       const r = (await server.answer(c))!
-      Object.assign(server.at['e-1'], { questionnaire: null, unlinked: [{ questionnaireId: 'q-1', unlinkedAt: jst('10:12'), unlinkedBy: nurse, reason: '別の患者の受付に添付したため' }] })
+      change(server)
       return r
     })
     fireEvent.click(footButton('書き写しを保存する'))
-    await seen('この受付に問診はありません。')
+    await seen(message)
     await settle()
     expect(text()).not.toContain('書き写しを保存しました')
   })
@@ -238,6 +241,12 @@ describe('確認済みにする窓の 409 の後：同時に走る履歴の読�
     otherSaves(server, now)
     const changed = server.at['e-1'].questionnaire!
     server.histories['q-1'] = { ...history(changed), entries: [...entries, { ...(changed.entry as Json), changeNumber: 5, unansweredStandardKinds: unansweredOf(now), correctionReason: '紙の読み違い' }] }
+    // 履歴の応答を少し遅らせる：窓が読む履歴の途中で、読み直しの後の履歴の読みが始まり、先の読みが追い越される
+    const before = server.first
+    server.first = async (c) => {
+      if (c.method === 'GET' && /\/history$/.test(c.path)) await new Promise((done) => setTimeout(done, 40))
+      return ((await before(c)) ?? (await server.answer(c)))!
+    }
     fireEvent.click(run(dialog, '確認済みにする'))
     await waitFor(() => expect(dialog.textContent).toContain('内容を読み直しました。見直してから'))
     await settle()
