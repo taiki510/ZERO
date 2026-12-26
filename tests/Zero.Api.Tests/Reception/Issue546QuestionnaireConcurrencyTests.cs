@@ -142,6 +142,137 @@ public sealed class Issue546QuestionnaireConcurrencyTests : Issue546Questionnair
         Assert.Empty(history["images"]!.AsArray());
     }
 
+    // ---- HZ-605・HZ-623：読みの途中に「取消 → 別の患者への結び付け直し → 入力」が全部コミットされる（PR #1213 のセキュリティ P1） ----
+
+    [Theory]
+    [InlineData("questionnaire")]
+    [InlineData("questionnaire/refresh")]
+    [Trait("Req", "REQ-102")]
+    [Trait("Hazard", "HZ-605")]
+    [Trait("Hazard", "HZ-623")]
+    public async Task HZ605_the_link_and_the_change_number_are_read_together_so_an_entry_written_for_another_patient_never_appears(string route)
+    {
+        var w = await WorldAsync();
+        var q = await CreateQOkAsync(w.Clerk, w.P1);
+        var (_, n) = await EntryOkAsync(w.Clerk, q, w.P1, 1, null, Answer(w.Item["allergies"], "yes", "春子の架空薬A"));
+        var token = (string)(await ReadOkAsync(w.Physician, w.P1)).Json["openToken"]!;
+
+        // 変更の番号の表を丸ごとロックする：番号を結び付けと別の文で読んでいると、結び付け（P1）を読んだ後、番号を読むところで待つ
+        var (holder, tx) = await LockTableAsync("reception.questionnaire_state");
+        await using var _ = holder;
+        await using var __ = tx;
+        var path = $"{Enc}/{w.P1.EncounterId}/{route}?patientId={w.P1.PatientId}";
+        var reading = route == "questionnaire" ? w.Physician.GetAsync(path) : w.Physician.SendWithHeaderAsync(HttpMethod.Get, path, null, "X-Zero-Open-Token", token);
+        await WaitUntilBlockedByAsync(holder, reading);
+
+        // その間に、P1 からの取消・P2 への結び付け直し・P2 の受付での入力が、全部コミットされる（番号の表のロックを持つ接続から直に書く）
+        await using (var move = new NpgsqlCommand("""
+            INSERT INTO reception.questionnaire_change (tenant_id, questionnaire_id, change_number, previous_change_number, kind, changed_by, changed_at) VALUES
+              (@t, @q, @n + 1, @n, 'unlinked', @by, clock_timestamp()), (@t, @q, @n + 2, @n + 1, 'linked', @by, clock_timestamp()), (@t, @q, @n + 3, @n + 2, 'entry_saved', @by, clock_timestamp());
+            INSERT INTO reception.questionnaire_unlink (id, tenant_id, link_id, questionnaire_id, encounter_id, patient_id, change_number, change_kind, reason, disposition, unlinked_by, request_id)
+              SELECT gen_random_uuid(), tenant_id, id, questionnaire_id, encounter_id, patient_id, @n + 1, 'unlinked', '別の患者の受付に添付したため', 'awaiting_relink', @by, gen_random_uuid()
+              FROM reception.questionnaire_link WHERE tenant_id = @t AND questionnaire_id = @q;
+            INSERT INTO reception.questionnaire_link (id, tenant_id, questionnaire_id, link_number, change_number, change_kind, encounter_id, patient_id, linked_by, request_id)
+              VALUES (gen_random_uuid(), @t, @q, 2, @n + 2, 'linked', @e2, @p2, @by, gen_random_uuid());
+            INSERT INTO reception.questionnaire_entry_version (id, tenant_id, questionnaire_id, version_number, previous_version_number, change_number, change_kind, free_text, entered_by, request_id)
+              VALUES (gen_random_uuid(), @t, @q, 2, 1, @n + 3, 'entry_saved', '栄子の架空の自由記述', @by, gen_random_uuid());
+            UPDATE reception.questionnaire_state SET last_change_number = @n + 1 WHERE tenant_id = @t AND questionnaire_id = @q;
+            UPDATE reception.questionnaire_state SET last_change_number = @n + 2 WHERE tenant_id = @t AND questionnaire_id = @q;
+            UPDATE reception.questionnaire_state SET last_change_number = @n + 3 WHERE tenant_id = @t AND questionnaire_id = @q;
+            """, holder, tx))
+        {
+            move.Parameters.AddWithValue("t", w.Tenant.Id);
+            move.Parameters.AddWithValue("q", Guid.Parse(q));
+            move.Parameters.AddWithValue("n", n);
+            move.Parameters.AddWithValue("e2", Guid.Parse(w.P2.EncounterId));
+            move.Parameters.AddWithValue("p2", Guid.Parse(w.P2.PatientId));
+            move.Parameters.AddWithValue("by", w.NurseStaff.StaffId);
+            await move.ExecuteNonQueryAsync(Ct);
+        }
+
+        Assert.False(reading.IsCompleted, "読みが、書き込みのコミットより前に終わった（途中のコミットになっていない）");
+        await tx.CommitAsync(Ct);
+
+        var response = await reading;
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var raw = await response.Content.ReadAsStringAsync(Ct);
+        Assert.DoesNotContain("栄子の架空の自由記述", raw, StringComparison.Ordinal);
+
+        // 用意が正しいこと：P2 の受付では、書いた版が読める。P1 の受付には、もう問診がない
+        Assert.Contains("栄子の架空の自由記述", (await ReadOkAsync(w.Physician, w.P2)).Raw, StringComparison.Ordinal);
+        Assert.Null((await ReadOkAsync(w.Physician, w.P1)).Json["questionnaire"]);
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-102")]
+    [Trait("Hazard", "HZ-605")]
+    [Trait("Hazard", "HZ-623")]
+    public async Task HZ605_a_relink_to_another_patient_committed_in_the_middle_of_the_reads_is_left_out_of_the_encounter_read_and_the_history()
+    {
+        var w = await WorldAsync();
+        var q = await CreateQOkAsync(w.Clerk, w.P1);
+        var (_, n) = await EntryOkAsync(w.Clerk, q, w.P1, 1, null, Answer(w.Item["allergies"], "yes", "春子の架空薬A"));
+
+        // どちらの読みも、結び付け（P1）を読んだ後、変更の一覧（画像の表を見る）で待つ
+        var (holder, tx) = await LockTableAsync("reception.questionnaire_image");
+        await using var _ = holder;
+        await using var __ = tx;
+        var reading = ReadAsync(w.Physician, w.P1.EncounterId, w.P1.PatientId);
+        await WaitUntilBlockedByAsync(holder, reading);
+        var history = HistoryAsync(w.Nurse, q, w.P1.PatientId, w.P1.EncounterId);
+        await WaitUntilBlockedByAsync(holder, history, waiting: 2);
+
+        var unlinked = await UnlinkOkAsync(w.Nurse, q, w.P1, n);
+        var linked = await RelinkOkAsync(w.Nurse, w.P2, q, unlinked);
+        await EntryOkAsync(w.Clerk, q, w.P2, linked, "栄子の架空の自由記述", Answer(w.Item["allergies"], "no"));
+        Assert.False(reading.IsCompleted || history.IsCompleted, "読みが、書き込みのコミットより前に終わった");
+        await tx.RollbackAsync(Ct);
+
+        var response = await reading;
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var view = (await JsonOf(response))!["questionnaire"]!;
+        Assert.Equal((n, "unconfirmed", 1, "yes"), Summary(view));
+
+        var past = await history;
+        Assert.Equal(HttpStatusCode.OK, past.StatusCode);
+        var raw = await past.Content.ReadAsStringAsync(Ct);
+        Assert.DoesNotContain("栄子の架空の自由記述", raw, StringComparison.Ordinal);
+        var json = JsonNode.Parse(raw)!;
+        Assert.Equal(n, (int)json["changeNumber"]!);
+        Assert.Equal(1, (int)Assert.Single(json["entries"]!.AsArray())!["versionNumber"]!);
+        var link = Assert.Single(json["links"]!.AsArray())!;
+        Assert.Equal((1, true, null), ((int)link["linkNumber"]!, (bool)link["samePatient"]!, (string?)link["unlinkedAt"]));
+    }
+
+    [Fact]
+    [Trait("Req", "REQ-102")]
+    [Trait("Hazard", "HZ-605")]
+    public async Task HZ605_an_image_attached_for_the_new_patient_in_the_middle_of_the_unlinked_read_does_not_appear_without_an_owner()
+    {
+        var w = await WorldAsync();
+        var q = await CreateQOkAsync(w.Clerk, w.P1);
+        var (_, n) = await EntryOkAsync(w.Clerk, q, w.P1, 1, null, Answer(w.Item["allergies"], "yes"));
+        var unlinked = await UnlinkOkAsync(w.Nurse, q, w.P1, n);
+
+        // 結び付いていないことと版を読んだ後、答えの表で待つ。結び付け直しと画像の添付は答えの表を使わない
+        var (holder, tx) = await LockTableAsync("reception.questionnaire_answer");
+        await using var _ = holder;
+        await using var __ = tx;
+        var reading = UnlinkedDetailAsync(w.Nurse, q);
+        await WaitUntilBlockedByAsync(holder, reading);
+        var linked = await RelinkOkAsync(w.Nurse, w.P2, q, unlinked);
+        await AttachOkAsync(w.Clerk, q, w.P2, linked);
+        Assert.False(reading.IsCompleted, "読みが、書き込みのコミットより前に終わった");
+        await tx.RollbackAsync(Ct);
+
+        var response = await reading;
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var json = (await JsonOf(response))!;
+        Assert.Equal(unlinked, (int)json["changeNumber"]!);
+        Assert.Empty(json["images"]!.AsArray());
+        Assert.Equal("別の患者の受付に添付したため", (string?)json["reason"]);
+    }
+
     private static (int ChangeNumber, string? State, int Version, string? Allergies) Summary(JsonNode view) =>
         ((int)view["changeNumber"]!, (string?)view["confirmation"]!["state"], (int)view["entry"]!["versionNumber"]!, (string?)view["entry"]!["answers"]![0]!["presence"]);
 
@@ -155,17 +286,18 @@ public sealed class Issue546QuestionnaireConcurrencyTests : Issue546Questionnair
         {
             "reception.questionnaire_image" => new NpgsqlCommand("LOCK TABLE reception.questionnaire_image IN ACCESS EXCLUSIVE MODE", holder, tx),
             "reception.questionnaire_answer" => new NpgsqlCommand("LOCK TABLE reception.questionnaire_answer IN ACCESS EXCLUSIVE MODE", holder, tx),
+            "reception.questionnaire_state" => new NpgsqlCommand("LOCK TABLE reception.questionnaire_state IN ACCESS EXCLUSIVE MODE", holder, tx),
             _ => throw new InvalidOperationException(table),
         };
         await command.ExecuteNonQueryAsync(Ct);
         return (holder, tx);
     }
 
-    /// <summary>holder が持つロックを要求が待つまで待つ（上限30秒。固定の待ちで合否を決めない）。要求が先に終われば落とす。</summary>
-    private async Task WaitUntilBlockedByAsync(NpgsqlConnection holder, Task watched)
+    /// <summary>holder が持つロックを要求が（waiting 個）待つまで待つ（上限30秒。固定の待ちで合否を決めない）。要求が先に終われば落とす。</summary>
+    private async Task WaitUntilBlockedByAsync(NpgsqlConnection holder, Task watched, int waiting = 1)
     {
         var until = DateTime.UtcNow.AddSeconds(30);
-        while (await CountAdminAsync("SELECT count(*) FROM pg_stat_activity a WHERE a.datname = current_database() AND @p = ANY(pg_blocking_pids(a.pid))", ("p", holder.ProcessID)) == 0)
+        while (await CountAdminAsync("SELECT count(*) FROM pg_stat_activity a WHERE a.datname = current_database() AND @p = ANY(pg_blocking_pids(a.pid))", ("p", holder.ProcessID)) < waiting)
         {
             Assert.False(watched.IsCompleted, "要求がロックを待たずに終わった");
             Assert.True(DateTime.UtcNow < until, "要求がロックを待たない");

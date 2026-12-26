@@ -122,6 +122,7 @@ internal sealed class QuestionnaireViews(QuestionnaireStore store, IStaffDirecto
     /// <summary>
     /// 読んだ変更の番号までの行だけを残す。READ COMMITTED では文ごとに見える行が違うので、番号を読んだ後に確定した変更が混ざると、
     /// 確かめていない新しい内容が「確認済み」で出うる（HZ-623。PR #933 のコード R1）。番号より後の行は、次の読み直しで番号と一緒に出る。
+    /// 番号は、結び付け（結び付いていないこと）と同じ文で読んだものを渡す。その後に別の患者へ結び付け直されて書かれた版も、ここで落ちる。
     /// </summary>
     public static (List<ChangeRow> Changes, List<VersionRow> Versions, List<ImageRow> Images, List<ConfirmationRow> Confirmations) AsOf(
         int changeNumber, IEnumerable<ChangeRow> changes, IEnumerable<VersionRow> versions, IEnumerable<ImageRow> images, IEnumerable<ConfirmationRow> confirmations) =>
@@ -136,7 +137,7 @@ internal sealed class QuestionnaireViews(QuestionnaireStore store, IStaffDirecto
     public async Task<Dictionary<string, object?>> BuildAsync(LinkRow link, CancellationToken ct)
     {
         var q = link.QuestionnaireId;
-        var changeNumber = await store.ChangeNumberAsync(q, ct) ?? link.ChangeNumber;
+        var changeNumber = link.LastChange; // 結び付けと同じ文で読んだ番号。ここで読み直さない（HZ-605・HZ-623）
         var changes = await ChangesAsync(q, ct);
         var versions = await VersionsAsync(q, ct);
         var answers = await AnswersAsync(q, ct);
