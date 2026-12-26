@@ -350,6 +350,8 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 - 既読の手順：権限 `lab_result.confirm`。取消の行がなければ 404。本文の `patientId` が取り消した結び付けの患者でなければ 409 `lab-result-context-mismatch`（拒否の記録）。自分がその結び付けで確認しておらず、その結び付けに対応の指示も出していなければ 403 `not-reviewer`（後半の条件は M3-07 で足す。`lab-result-followups.md` 6.7。#1145・#1199 で広げた条件は、取り込みメモ 6.4.1）。既に既読なら 200（同じ `requestId` なら同じ結果、別の `requestId` でも二重に書かない）。監査 `lab_report.unlink_notice_acked`。
 - 結び付け直した報告は、新しい結び付けの `reviewer_staff_id` の一覧に「未確認」で出る（REQ-602 の6）。前の結び付けで確認した医師の一覧には、新しい結び付けの確認の対象としては出ない（前の患者の側の確認を引き継がない）。
 
+**記録の版を刷った医師にも出す**（#550 の D。正本は `documents.md` 7.4.4）：その結び付けが生きているときに、その報告を引用した記録の版を刷った医師を、相手に足した（残っている報告の側・前の結び付け・既読の口・件数・取り込みの照らしも同じ）。知らせごとに、なぜ自分に出ているかの `myInvolvement[]`（`reviewed-or-instructed`・`record-printed`）と、引用した版と写しの目的・日の `recordVersions[]` を返す。`remaining[]` の行には、`recordVersions[]` と、差し込んだ文書の `documentVersions[]` を足した。刷っただけの医師では `reviewedAt` は null、`reviewedByMe`・`concernsMe` は偽のまま。表は直接読まず、Records の口 `IRecordVersionLabUses` で受け取る。
+
 知らせには、取り消した結び付けの値を差し込んだ文書の版（渡した古い版・取消した文書を含む）を `documentVersions[]` として添える（#550、`documents.md` 6.7）。口には、取り消した結び付けの ID のほかに報告・患者・取消の時刻を渡す（同じ患者へ結び付け直した値は、差し込んだときの結び付けの ID だけでは見つからないため）。口 `ILabResultDocumentUses` は Orders が定め、Documents が実装する。文書の中身は返さず、医師だけが読む一覧（確認待ちの `unlinkNotices[]`）に限り、管理栄養士・医事職員も読む対応の一覧には足さない。
 
 版ごとに、紙が外に出たかを4つの項目で返す（#550 の C、`documents.md` 6.7）：渡すために刷ったか `handoutPrinted`、渡したか `handedOver` と最後の日 `lastHandedOverOn`、写しの目的ごとの `copies[]`（`purpose`・`lastPrintedOn`）。日付は日本の日付。渡すための印刷と写しは1つにまとめない（写しだけを院外に出した版を「外に出ていない」と読ませないため）。書いている途中の下書きでは偽・null・空。
@@ -396,6 +398,7 @@ A を選ぶ。確認の行は `(tenant_id, link_id, patient_id)` と `(tenant_id
 - 7.3 は複数の患者を出すので、監査は `lab_reviews.pending_viewed`（件数と scope。`patients.md` 5節の表の行。患者ごとの `patient.viewed` は、行を開いたとき 7.1・7.2 で残す）。取消の知らせは前の患者の情報を出すので、`unlinkNotices` に出た患者ごとに `patient.viewed` を残す（lessons「設計メモ・調査」の閲覧の範囲）。`blockedCorrectionNotices` も同じく、出た患者ごとに `patient.viewed` を残す。
 - 照合できなかった一覧（取り込みメモ 7.3）と報告の詳細（7.7）の行に `blockedCorrection` を足す（6.10 の2）。
 - **#1145 で足した項目**（中身と返す条件は取り込みメモ 6.4.1）：7.1 の `reports[]` と各点・7.2 の生きている結び付け・7.3 の `items[]`・時系列の行（6.8）に真偽の `sameSpecimenUnlinked`（この報告と同じ検体かもしれない別の報告の、この患者との結び付けが取り消されている）。7.2 の結び付けに `previousUnlinks[]`・`sameSpecimenLinks[]`（`lab_result.import.view` を持つ職員だけ。管理栄養士の応答には項目ごと入れない）。7.3 の `unlinkNotices[]` に `remaining[]`・`basis`・`nowLinkedToThisPatient`。7.4 の `unlinkNotices` は、広げた相手で一覧と同じ読みから数える。監査は増えない（どれも、その読みが既に `OpenAsync` を通す患者の情報。7.3 の `items[]` に足すのは真偽だけで、識別の欄は増えない）。
+- **#550 の D で足した項目**（6.7）：7.3 の `unlinkNotices[]` に `recordVersions[]`・`myInvolvement[]`、`unlinkNotices[].remaining[]` に `recordVersions[]`・`documentVersions[]`。7.4 の `unlinkNotices` も広げた相手で数える。監査は増えない。
 - **#1169 で足す項目**（定義は `lab-result-followups.md` 6.6b の8）：7.3 の `unlinkNotices[].remaining[]` に真偽の `concernsMe`（読んでいる医師が、残っている報告の今の結び付けを確認したか、対応を指示した）と `toldPatient`（その結び付けの指示で、患者に伝えた記録がある）。監査は増えない（知らせの患者ごとの `patient.viewed` が既にある）。
 
 ## 8. 監査

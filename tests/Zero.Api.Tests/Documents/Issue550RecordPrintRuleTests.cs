@@ -115,6 +115,25 @@ public sealed class Issue550RecordPrintRuleTests : Issue550RecordPrintBase, IAsy
         }
     }
 
+    /// <summary>印刷の窓のための「登録が変わった項目」は、刷れる職員（医師）の版の読みにだけある。ほかの職員の応答には項目ごと入れない（24節の3）。</summary>
+    [Fact]
+    [Trait("Req", "REQ-701")]
+    [Trait("Hazard", "HZ-600")]
+    public async Task DOC32_REQ701_only_a_physician_reads_that_the_registration_changed()
+    {
+        var w = await WorldAsync();
+        var version = await WrittenAsync(w.Doctor, w.P1, w.E1, "架空の訴え");
+        await ChangePatientAsync(w, "架空　花太郎");
+        Assert.Equal(["name"], (await ReadVersionAsync(w.Doctor, version))["patientDemographicsChanged"]!.AsArray().Select(x => (string)x!)); // 対照
+        foreach (var browser in new[] { w.Nurse, w.Dietitian })
+        {
+            using var response = await browser.GetAsync($"{version.Api}/{version.RecordId}/versions/{version.VersionId}");
+            var raw = await response.Content.ReadAsStringAsync(Ct);
+            Assert.True(response.StatusCode == HttpStatusCode.OK && raw.Contains(version.VersionId, StringComparison.OrdinalIgnoreCase), $"版の読みが {(int)response.StatusCode}");
+            Assert.DoesNotContain("patientDemographicsChanged", raw, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+
     // ---------- DB ----------
 
     /// <summary>所有者の接続でも、CHECK を満たす値の書き換え・削除・切り詰めを、追記だけのトリガー（ZR003）が拒む。</summary>
@@ -245,6 +264,7 @@ public sealed class Issue550RecordPrintRuleTests : Issue550RecordPrintBase, IAsy
         await Refused("value.invalid", "purpose", Prints, Set(("purpose", "handout")));
         await Refused("value.out_of_range", "pageCount", Prints, Set(("pageCount", 0)));
         await Refused("value.out_of_range", "layoutVersion", Prints, Set(("layoutVersion", 0)));
+        await Refused("role.not_held_at_time", "printedBy", Prints, Set(("printedBy", w.Q.V.AdminStaff.StaffId.ToString())));
 
         // 結び付けの行
         await Refused("reference.missing", "printId", Links, Set(("printId", Unknown)));
