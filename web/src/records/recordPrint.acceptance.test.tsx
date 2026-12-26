@@ -269,7 +269,7 @@ describe('#550 E1 サーバーが断ったとき：紙を出さず、次にで�
     server.prints = [
       () => {
         server.records[0]!.versions[0]!.quotations = [unlinked('a', 'HbA1c', '7.4'), unlinked('b', '随時血糖', '182')]
-        return problem(409, 'copy-unlinked-unacknowledged', { quotationIds: ['q-b'] })
+        return problem(409, 'copy-unlinked-unacknowledged')
       },
     ]
     run(d)

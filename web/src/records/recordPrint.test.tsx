@@ -1,0 +1,154 @@
+// 記録の版の印刷の窓（#550 の E1）の、実装者の試験。受入テスト（recordPrint*.acceptance.test.tsx）が見ていないところ：版の状態の言葉（紙と同じ）、窓と違う紙、版の読み直し、断りの後の値。架空のデータだけ。
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { afterPrint, checks, choosePurpose, entry, held, json, labQuote, openHistory, openPatient, openPrint, openVersion, p1, p2, paperOf, papersOnPage, pressable, printDialog, printed, problem, record, run, runButton, screenText, squeeze, start, version, waitText, type Json, type Rec } from './recordPrintKit.test'
+
+const open = async (records: Rec[], recordId = 'r-1', n = 1, includeVoided = false) => {
+  const server = start(records)
+  await openHistory(p1, includeVoided)
+  return { server, d: await openPrint(recordId, n) }
+}
+const plain = (d: HTMLElement) => squeeze(d.textContent)
+const corrected = (over: Partial<Rec> = {}, n = 2) => record('r-1', { versions: Array.from({ length: n }, (_, i) => version(`${i + 1}つ目`, i === 0 ? {} : { reason: '架空の理由' })), ...over })
+
+describe('documents.md 7.4・20.11：窓の版の状態は、紙の写しの枠と同じ言葉で出す（取消を先に見る）', () => {
+  it('取り消した記録の古い版（第1版）：「取消（日付。この版は第2版に置き換え）」と出て、「最新」「訂正済み」だけには見えない', async () => {
+    const { d } = await open([corrected({ voided: true })], 'r-1', 1, true)
+    expect(plain(d)).toContain('取消（2026/12/20。この版は第2版に置き換え）')
+    expect(d.querySelector('[data-state="voided"]')?.textContent).toContain('取消')
+    expect(plain(d)).not.toContain('最新')
+  })
+
+  it('取り消した記録の最後の版：「取消（日付）」と出て、「最新」と出ない', async () => {
+    const { d } = await open([corrected({ voided: true })], 'r-1', 2, true)
+    expect(plain(d)).toContain('取消（2026/12/20）')
+    expect(plain(d)).not.toMatch(/最新|置き換え/)
+  })
+
+  it('3つある版の第1版：すぐ次の版でなく、一番新しい版に置き換えられたと出す', async () => {
+    const { d } = await open([corrected({}, 3)])
+    expect(plain(d)).toContain('訂正済み（第3版に置き換え）')
+  })
+})
+
+describe('documents.md 20.13・HZ-006：応答の紙が、窓で確かめた患者・版のものでなければ刷らない', () => {
+  it.each([
+    ['別の患者の紙', () => paperOf(record('r-1', { patient: p2 }), 1)],
+    ['別の版の紙', () => paperOf(corrected(), 2)],
+  ])('%s：刷らず、紙を置かず、送り直しもさせない', async (_, paper) => {
+    const { server, d } = await open([corrected()])
+    server.prints = [() => json({ printId: 'x', printedAt: '2026-12-26T01:31:00Z', paper: paper() }, 201)]
+    run(d)
+    await waitText('開いている患者か版と違う紙が返ったため、紙を出しませんでした。')
+    expect(printed).toHaveLength(0)
+    expect(papersOnPage()).toEqual([])
+    expect(pressable(runButton(printDialog()!))).toBe(false)
+    expect(screen.queryByRole('button', { name: 'もう一度試す' })).toBeNull()
+  })
+
+  it.each([
+    ['写しの枠の項目がない', (page: Json) => delete page.copyText],
+    ['登録の変化の項目がない', (page: Json) => delete page.registrationChangeText],
+    ['本文の行がない', (page: Json) => (page.lines = [])],
+  ])('紙の形が違う（%s）：欠けたまま刷らず、記録ができたか分からないとして出す', async (_, spoil) => {
+    const { server, d } = await open([record('r-1')])
+    const paper = paperOf(record('r-1'), 1)
+    spoil((paper.pages as Json[])[0]!)
+    server.prints = [() => json({ printId: 'x', printedAt: '2026-12-26T01:31:00Z', paper }, 201)]
+    run(d)
+    await waitText('印刷の記録ができたか分かりません。紙は出ていません。')
+    expect(printed).toHaveLength(0)
+  })
+})
+
+describe('documents.md 20.11：窓が読む版', () => {
+  it('窓を開くときに版を読み直し、開いた後に付いた取消の印（別の患者の値）を、押す前に出す。後ろの版の表示も同じ中身になる', async () => {
+    const server = start([record('r-1', { versions: [version('今', { quotations: [labQuote('a', 'HbA1c', '7.4')] })] })])
+    await openHistory(p1)
+    await openVersion('r-1', 1)
+    server.records[0]!.versions[0]!.quotations = [labQuote('a', 'HbA1c', '7.4', { sourceState: 'withdrawn', reportId: null, linkNo: null })]
+    const reads = server.versionReads('r-1-v1')
+    fireEvent.click(entry()!)
+    await waitFor(() => expect(checks(printDialog()!)).toHaveLength(1))
+    expect(server.versionReads('r-1-v1')).toBe(reads + 1)
+    choosePurpose(printDialog()!)
+    expect(pressable(runButton(printDialog()!))).toBe(false)
+    expect(plain(printDialog()!)).toContain('印刷できない理由：別の患者の値の確かめにチェックしていません（1件）')
+  })
+
+  it.each([
+    ['読めない', () => new Response('', { status: 500 })],
+    ['知らせる項目（登録の変化）がない', null],
+  ])('版が%s：目的も［印刷する］も選べず、［読み直す］で出し直せる', async (_, reply) => {
+    const server = start([record('r-1')])
+    await openHistory(p1)
+    await openVersion('r-1', 1)
+    const good = server.session
+    if (reply === null) server.session = { ...good, permissions: good.permissions.filter((p) => p !== 'record.physician.write') }
+    else server.versionRead = reply
+    fireEvent.click(entry()!)
+    await waitText('この版を読み込めませんでした。')
+    const d = printDialog()!
+    expect(within(d).queryAllByRole('radio')).toHaveLength(0)
+    expect(pressable(runButton(d))).toBe(false)
+    server.session = good
+    server.versionRead = null
+    fireEvent.click(within(d).getByRole('button', { name: '読み直す' }))
+    await waitFor(() => expect(within(printDialog()!).getAllByRole('radio')).toHaveLength(3))
+    expect(server.printCalls()).toHaveLength(0)
+  })
+
+  it('409 copy-unlinked-unacknowledged の後の読み直しでは、選んだ目的は残る（確かめのチェックだけ外れる）', async () => {
+    const { server, d } = await open([record('r-1', { versions: [version('今', { quotations: [labQuote('a', 'HbA1c', '7.4')] })] })])
+    server.prints = [
+      () => {
+        server.records[0]!.versions[0]!.quotations = [labQuote('a', 'HbA1c', '7.4', { sourceState: 'withdrawn', reportId: null, linkNo: null })]
+        return problem(409, 'copy-unlinked-unacknowledged')
+      },
+    ]
+    run(d, '開示の求め')
+    await waitFor(() => expect(checks(printDialog()!)).toHaveLength(1))
+    expect((within(printDialog()!).getByRole('radio', { name: '開示の求め' }) as HTMLInputElement).checked).toBe(true)
+    expect(checks(printDialog()!)[0]!.checked).toBe(false)
+  })
+})
+
+describe('documents.md 20.11：断りと、刷った後', () => {
+  it('409 lab-result-unreviewed：止めた引用の値と採取日を、［閉じて結果を開く］の横に出す（どの結果かを探させない）。ほかの引用は並べない', async () => {
+    const { server, d } = await open([record('r-1', { versions: [version('今', { quotations: [labQuote('a', 'HbA1c', '7.4'), labQuote('b', '随時血糖', '182')] })] })])
+    server.prints = [() => problem(409, 'lab-result-unreviewed', { quotationIds: ['q-b'] })]
+    run(d)
+    const link = await within(d).findByRole('button', { name: '閉じて結果を開く（随時血糖　採取 2026/11/20）' })
+    const notice = squeeze(link.closest('[role="alert"]')?.textContent)
+    expect(notice).toContain('随時血糖182%採取2026/11/20')
+    expect(notice).not.toContain('HbA1c')
+  })
+
+  it('印刷の画面を閉じると窓も閉じ、版の横に、記録したことと紙を確かめることを出す（「印刷しました」と言い切らない）。別の版を開くと消える', async () => {
+    const { d } = await open([corrected()])
+    run(d, '紹介・情報提供')
+    await waitFor(() => expect(printed).toHaveLength(1))
+    await afterPrint()
+    expect(printDialog()).toBeNull()
+    await waitText(/第1版の印刷を記録し（目的：紹介・情報提供）、印刷の画面を開きました（\d+:\d+）。紙が出たか、氏名と患者番号を確かめてください。/)
+    await openVersion('r-1', 2)
+    expect(screenText()).not.toContain('の印刷を記録し')
+  })
+
+  it('窓を閉じた後に届いた結果の知らせ：同じ患者のうちは「窓を閉じたため」、別の患者を開いたら「前に開いていた患者」と書き、［この知らせを閉じる］で消える', async () => {
+    const { server, d } = await open([record('r-1')])
+    const wait = held()
+    server.prints = [wait.reply]
+    run(d)
+    await waitFor(() => expect(wait.waiting()).toBe(1))
+    fireEvent.click(within(d).getByRole('button', { name: '閉じる' }))
+    await wait.release(server.created(server.printCalls()[0]!.path))
+    await waitText('印刷の窓を閉じたため、記録の版の印刷の結果を画面に出しませんでした。紙は出ていません。印刷の記録は残っています。')
+    await openPatient(p2)
+    expect(screenText()).toContain('前に開いていた患者の記録の版の印刷の結果を、画面に出しませんでした。')
+    expect(screenText()).not.toContain('印刷の窓を閉じたため')
+    fireEvent.click(screen.getByRole('button', { name: 'この知らせを閉じる' }))
+    expect(screenText()).not.toContain('印刷の結果')
+    expect(document.activeElement).not.toBe(document.body)
+  })
+})

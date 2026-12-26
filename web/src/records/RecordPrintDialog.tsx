@@ -11,7 +11,7 @@ import { ForbiddenError, staffName, type AccessReason, type ApiResult, type Pati
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { ReasonDeclinedError, useAlive, useWithReason } from '../prescriptions/slipFlow'
-import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, formatDateTime, Notice, PatientNumber, StateLabel, ZeroLook } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext, DialogPatient, formatDate, formatDateTime, Notice, PatientNumber, StateLabel, ZeroLook } from '../ui'
 import { fetchVersion, fetchVersions, type RecordVersions, type VersionContent } from './api'
 import { SoapView } from './SoapView'
 import { QuotationBox, QuotationItem } from './QuotationParts'
@@ -384,7 +384,7 @@ function Outcome({ phase, message, boxRef, openResult, onAgain, onReread }: { ph
                 {message.quotations.map((q) => (
                   <li key={q.quotationId} className={styles.noticeLine}>
                     <span>
-                      {valueText([q])}　{q.collectedOn === null ? '' : labName(q).slice(q.itemName.length + 1)}
+                      {valueText([q])}　採取 {q.collectedOn === null ? '不明' : formatDate(q.collectedOn)}
                     </span>
                     {openResult(q)}
                   </li>

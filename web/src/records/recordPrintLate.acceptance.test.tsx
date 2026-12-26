@@ -20,7 +20,7 @@ const DISCARDED = '画面に出しませんでした'
 const late: [string, (s: Server, path: string) => Response | 'lost'][] = [
   ['201', (s, path) => s.created(path)],
   ['409 lab-result-unreviewed', () => problem(409, 'lab-result-unreviewed', { quotationIds: ['q-a'] })],
-  ['409 copy-unlinked-unacknowledged', () => problem(409, 'copy-unlinked-unacknowledged', { quotationIds: ['q-a'] })],
+  ['409 copy-unlinked-unacknowledged', () => problem(409, 'copy-unlinked-unacknowledged')],
   ['409 record-context-mismatch', () => problem(409, 'record-context-mismatch')],
   ['403 access-reason-required', () => problem(403, 'access-reason-required')],
   ['503', () => problem(503, 'quotation-source-unreadable')],
@@ -166,7 +166,7 @@ describe('#550 E1 20.13 刷る版の取り違え：遅れて届いた版の読�
     const again = await versionBody(server, 'r-1', 1)
     const wait = held()
     server.versionRead = () => wait.reply()
-    server.prints = [() => problem(409, 'copy-unlinked-unacknowledged', { quotationIds: ['q-a'] })]
+    server.prints = [() => problem(409, 'copy-unlinked-unacknowledged')]
     fireEvent.click(checks(d)[0]!)
     run(d)
     await waitFor(() => expect(wait.waiting()).toBe(1))
