@@ -69,7 +69,7 @@
 | [0062](0062-count-only-patient-search-in-standard-read.md) | 標準の読みの口に、件数だけを返す患者の検索（読み・生年月日）を足す。患者の一覧は返さず、患者を探すのは本体の検索で行う | 提案 | #557（設計メモ `docs/specs/care-enrollment.md`） |
 | [0063](0063-documents-module-template-versions-and-value-sources.md) | 文書（療養計画書・紹介状など）を新しいモジュール Documents に置き、様式は版の行で、差し込んだ値は「文書の値」と「出所の写し」の両方で持つ。出所が変わった差し込みは直すまで確定できず、印刷と交付は別の記録にする | 提案 | #550（設計メモ `docs/specs/documents.md`） |
 | [0064](0064-next-visit-guide-as-service-request-and-extraction.md) | 次回の目安を計画の `ServiceRequest`（`intent = plan`、`FOLLOWUP`）で診療支援層に渡し、「予約がない」の判定は診療支援層で本体と同じ規則で組む。拾った患者は受診中断の作業の3つ目の理由にし、拾い直しは目安の参照と日の組で、「受診を確かめた」は予定か受診を確かめたときだけにする | 提案 | #561（設計メモ `docs/specs/next-visit-follow-up.md`） |
-| [0065](0065-staff-change-approval-and-admin-counting.md) | 職種の変更はすべて申請と決定の組で行い、管理者の付け外しなどの守る変更は兼務を許していても別の管理者の承認を要する。管理者の利用停止は1人で即時にできるが、停止した人も「別の管理者」に数え続ける | 提案 | #84（設計メモ `docs/specs/staff-administration.md`。`authorization.md` 7.1節の限界を塞ぐ） |
+| [0065](0065-staff-change-approval-and-admin-counting.md) | 職種の変更はすべて申請と決定の組で行い、管理者の付け外しなどの守る変更は兼務を許していても別の管理者の承認を要する。管理者の利用停止は1人で即時にできるが、停止した人も「別の管理者」に数え続ける。申請の後に申請者の状態・職種・資格情報が変わった申請は、二度と承認できない | 提案 | #84（設計メモ `docs/specs/staff-administration.md`。`authorization.md` 7.1節の限界を塞ぐ） |
 
 ## 書き方
 
