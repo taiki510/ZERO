@@ -1,9 +1,12 @@
 // ログイン画面（NFR-001・NFR-002 の画面側、#93・#83）。認証の処理そのものはサーバー（#83）。
 // 入力は医療機関コード・利用者ID・パスワード・ワンタイムコード（認証アプリの6桁）。
-import { Notice } from '../ui'
+import { Button, Notice, TextField } from '../ui'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { login, PasswordChangeRequiredError, type PendingUser, type Session } from '../auth/session'
+import { AuthFrame } from './AuthFrame'
+import styles from './AuthFrame.module.css'
 import { loginErrorMessage } from './loginMessages'
+import { useFocusAfterFailure } from './useFocusAfterFailure'
 
 type Props = {
   onLoggedIn: (session: Session) => void
@@ -25,6 +28,9 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice }: Pr
   const inFlight = useRef(false)
   // 開いたときは最初の空いている欄（医療機関コード）にフォーカスを置く（UI-7-4）。
   const firstField = useRef<HTMLInputElement>(null)
+  const passwordField = useRef<HTMLInputElement>(null)
+  const codeField = useRef<HTMLInputElement>(null)
+  const focusAfterFailure = useFocusAfterFailure()
   useEffect(() => {
     firstField.current?.focus()
   }, [])
@@ -33,6 +39,7 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice }: Pr
     event.preventDefault()
     if (inFlight.current) return
     inFlight.current = true
+    const origin = document.activeElement
     setSubmitting(true)
     setError(null)
     const entered = password
@@ -51,69 +58,73 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice }: Pr
       setError(loginErrorMessage(e))
       inFlight.current = false
       setSubmitting(false)
+      focusAfterFailure({ origin, target: passwordField, cleared: [passwordField, codeField] })
     }
   }
 
   return (
-    <main className="login-screen">
-      <h1>ZERO（試作・架空データ専用）</h1>
-      <form onSubmit={(event) => void handleSubmit(event)} aria-label="ログイン">
-        <h2>ログイン</h2>
+    <AuthFrame productAsHeading>
+      <form className={styles.card} onSubmit={(event) => void handleSubmit(event)} aria-label="ログイン">
+        <h2 className={styles.subtitle}>ログイン</h2>
         {notice !== undefined && (
-          <Notice kind="info">{notice}</Notice>
+          // お知らせの部品は読み上げの役割を持たないので、包んで知らせる（UI-6-8）
+          <div role="status">
+            <Notice kind="info">{notice}</Notice>
+          </div>
         )}
-        <div className="field">
-          <label htmlFor="login-tenant-code">医療機関コード</label>
-          <input
-            id="login-tenant-code"
-            ref={firstField}
-            name="organization"
-            autoComplete="organization"
-            value={tenantCode}
-            onChange={(event) => setTenantCode(event.target.value)}
-          />
+        <TextField
+          label="医療機関コード"
+          fill
+          numeric
+          className={styles.input}
+          ref={firstField}
+          name="organization"
+          autoComplete="organization"
+          value={tenantCode}
+          onChange={(event) => setTenantCode(event.target.value)}
+        />
+        <TextField
+          label="利用者ID"
+          fill
+          numeric
+          className={styles.input}
+          name="username"
+          autoComplete="username"
+          required
+          value={userId}
+          onChange={(event) => setUserId(event.target.value)}
+        />
+        <TextField
+          label="パスワード"
+          fill
+          className={styles.input}
+          ref={passwordField}
+          name="password"
+          type="password"
+          autoComplete="current-password"
+          required
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+        />
+        <TextField
+          label="ワンタイムコード"
+          fill
+          numeric
+          className={styles.input}
+          ref={codeField}
+          name="one-time-code"
+          autoComplete="one-time-code"
+          inputMode="numeric"
+          value={code}
+          onChange={(event) => setCode(event.target.value)}
+        />
+        {error !== null && <Notice kind="error">{error}</Notice>}
+        <div className={styles.actions}>
+          <Button type="submit" variant="primary" busy={submitting} busyText="ログインしています…">
+            ログイン
+          </Button>
         </div>
-        <div className="field">
-          <label htmlFor="login-user-id">利用者ID</label>
-          <input
-            id="login-user-id"
-            name="username"
-            autoComplete="username"
-            required
-            value={userId}
-            onChange={(event) => setUserId(event.target.value)}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="login-password">パスワード</label>
-          <input
-            id="login-password"
-            name="password"
-            type="password"
-            autoComplete="current-password"
-            required
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
-        </div>
-        <div className="field">
-          <label htmlFor="login-code">ワンタイムコード</label>
-          <input
-            id="login-code"
-            name="one-time-code"
-            autoComplete="one-time-code"
-            inputMode="numeric"
-            value={code}
-            onChange={(event) => setCode(event.target.value)}
-          />
-        </div>
-        {error !== null && (
-          <Notice kind="error">{error}</Notice>
-        )}
-        <button type="submit" className="primary" disabled={submitting}>
-          ログイン
-        </button>
       </form>
-    </main>
+    </AuthFrame>
   )
 }

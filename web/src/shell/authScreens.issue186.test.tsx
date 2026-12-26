@@ -14,7 +14,7 @@ describe('#186 認証まわりの画面', () => {
   it('ログイン画面：開いたとき最初の欄にフォーカスがあり、戻された理由は role="status" で出る（UI-7-4、UI-6-8）', () => {
     render(<LoginScreen onLoggedIn={() => {}} notice="セッションが終了しました" />)
     expect(document.activeElement).toBe(screen.getByLabelText('医療機関コード'))
-    expect(screen.getByRole('status').textContent).toBe('お知らせ：セッションが終了しました')
+    expect(screen.getByRole('status').textContent).toBe('お知らせセッションが終了しました')
   })
 
   it('ロック画面：開いたときパスワードの欄にフォーカスがある（UI-7-4）', () => {
@@ -26,9 +26,9 @@ describe('#186 認証まわりの画面', () => {
     render(<ChangePasswordScreen user={{ userId: 'u1' }} onChanged={() => {}} onUnauthorized={() => {}} />)
     expect(screen.getByRole('heading', { level: 1 })).toBeTruthy()
     const next = screen.getByLabelText('新しいパスワード')
-    expect(next.getAttribute('aria-describedby')).toBe('change-next-rule')
-    expect(document.getElementById('change-next-rule')?.textContent).toContain('8〜128文字')
-    expect(document.getElementById('change-next-rule')?.textContent).toContain('よく使われる単純なもの')
+    const rule = document.getElementById(next.getAttribute('aria-describedby') ?? '')
+    expect(rule?.textContent).toContain('8〜128文字')
+    expect(rule?.textContent).toContain('よく使われる単純なもの')
     expect(next.getAttribute('type')).toBe('password')
     fireEvent.click(screen.getByLabelText(/入力を表示する/))
     expect(next.getAttribute('type')).toBe('text')
@@ -45,14 +45,14 @@ describe('#186 認証まわりの画面', () => {
     expect(document.activeElement).toBe(screen.getByLabelText('パスワード'))
   })
 
-  it('パスワード変更：失敗は「エラー：」つきの role="alert" で出て、条件の文は表示と同じ（UI-6-9、UI-8-3）', async () => {
+  it('パスワード変更：失敗は「エラー」の見出しつきの role="alert" で出て、条件の文は表示と同じ（UI-6-9、UI-8-3）', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 400 })))
     render(<ChangePasswordScreen user={{ userId: 'u1' }} onChanged={() => {}} onUnauthorized={() => {}} />)
     fireEvent.change(screen.getByLabelText(/いまのパスワード/), { target: { value: 'oldpass1' } })
     fireEvent.change(screen.getByLabelText('新しいパスワード'), { target: { value: 'password1' } })
     fireEvent.click(screen.getByRole('button', { name: '変更する' }))
     const alert = await waitFor(() => screen.getByRole('alert'))
-    expect(alert.textContent).toContain('エラー：変更できませんでした。')
+    expect(alert.textContent).toContain('エラー変更できませんでした。')
     expect(alert.textContent).toContain('よく使われる単純なもの')
   })
 })
