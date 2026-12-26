@@ -44,7 +44,8 @@ export type DiffRow =
 export const timeId = 'time'
 export const interviewId = 'interview'
 
-const isHeightOrWeight = (kind: string | null) => kind === 'body_height' || kind === 'body_weight'
+/** 身長・体重の標準の項目か（管理栄養士が扱える範囲。名前が「体重」の医療機関の項目は含めない。8節）。 */
+export const isHeightOrWeight = (kind: string | null) => kind === 'body_height' || kind === 'body_weight'
 
 /**
  * 訂正の表の行（15.3 の4）：測った時刻、測定の項目（設定の並び順）、聞き取り。使わない項目は、今の版に値があるときだけ出す。
@@ -234,7 +235,7 @@ function voidedParts(target: EditTarget, at: string, after: AfterEdit): NoticePa
   const tail = { text: tellDoctor(todays) + (after.place === 'H' ? seeVoided : '') } // 画面P には［取消を表示］がない
   if (!todays) return [head, { text: '別の患者の予診だったときも、値を正しい患者の本日の受付に入れないでください。残す必要があれば、医師に伝えてください。', strong: true }, tail]
   if (after.limited)
-    return [head, { text: '別の患者の予診だったときは、正しい患者の身長・体重の記録を、看護師か医師に頼んでください。' }, { text: 'この患者の身長・体重がまだなら、その記録も頼んでください。', strong: true }, tail]
+    return [head, { text: '別の患者の予診だったときは、正しい患者の身長・体重の記録を、看護師か医師に頼んでください。' }, { text: after.place === 'P' ? 'この患者の身長・体重がまだなら、下の欄で記録してください。' : 'この患者の身長・体重がまだなら、その記録も頼んでください。', strong: true }, tail]
   return [head, { text: '別の患者の予診だったときは、正しい患者の本日の受付を開いて、新しく記録してください。' }, { text: waitingText(after), strong: true }, tail]
 }
 

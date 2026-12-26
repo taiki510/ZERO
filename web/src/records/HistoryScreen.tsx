@@ -336,7 +336,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
         <HistoryAlert alert={current.alert} at={current.at} dirty={dirtyKeys.size > 0} busy={rereading} onReread={(discard) => void rereadFromAlert(discard)} />
       )}
       {editing.notice}
-      {current?.kind === 'ok' && <HistoryList preinterviewEditing={editing} history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onReread={reread} onDirtyChange={reportDirty} onOpenLabReport={onOpenLabReport} nutrition={nutrition} />}
+      {current?.kind === 'ok' && <HistoryList preinterviewEditing={editing} history={current.history} appliedText={appliedText} includesVoided={filter.includeVoided === true} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onReread={reread} onDirtyChange={reportDirty} onOpenLabReport={onOpenLabReport} nutrition={nutrition} />}
       {editing.dialog}
       {filterPrompt !== null && (
         <Dialog title="絞り込みを変える前に確かめてください" onCancel={() => setFilterPrompt(null)} initialFocus={stayRef}>
@@ -407,6 +407,7 @@ function HistoryList({
   preinterviewEditing,
   history,
   appliedText,
+  includesVoided,
   patient,
   accessReason,
   canWriteAddendum,
@@ -418,6 +419,8 @@ function HistoryList({
   preinterviewEditing: PreinterviewEditing
   history: RecordHistory
   appliedText: string | null
+  /** 取消した記録も出す条件か。 */
+  includesVoided: boolean
   patient: PatientDetail
   accessReason: string | null
   canWriteAddendum: boolean
@@ -438,7 +441,11 @@ function HistoryList({
       {omittedText !== null && <Notice kind="warning">{omittedText}は、あなたの職種ではこの一覧に出ません（{omittedText}がないという意味ではありません）。</Notice>}
       {history.unknownRecordCount > 0 && <Notice kind="warning">この画面では出せない記録が {history.unknownRecordCount}件あります（種類が分からないため、一覧に出していません）。</Notice>}
       {entries.length === 0 ? (
-        history.unknownRecordCount > 0 ? null : omittedText !== null && appliedText !== null ? null : <p>{appliedText !== null ? `条件（${appliedText}）に合う記録はありません。` : 'この患者の確定した記録はまだありません。'}</p>
+        <>
+          {history.unknownRecordCount > 0 || (omittedText !== null && appliedText !== null) ? null : <p>{appliedText !== null ? `条件（${appliedText}）に合う記録はありません。` : 'この患者の確定した記録はありません（取消した記録を除く）。'}</p>}
+          {/* 取消した記録があるかは、この読みでは分からない。「記録は1つもない」と読ませない（UI-6-10） */}
+          {!includesVoided && <p>取消した記録も見るときは、［取消を表示］に印を付けて［絞り込む］を押してください。</p>}
+        </>
       ) : (
         <ol className="history-list" aria-label="記録（診療の日時の新しい順）">
           {entries.map((e) =>

@@ -5,8 +5,11 @@ import { TooManyRequestsError, UnauthorizedError } from '../auth/session'
  * ログインに失敗したときの知らせ。利用者IDがないのか、パスワードが違うのかを分けて出さない
  * （利用者IDの有無を外から探れないようにするため）。
  */
-export const loginFailedMessage = 'ログインできませんでした。入力した内容を確かめてください。'
-export const loginUnavailableMessage = 'ログインできませんでした。時間をおいてもう一度試してください。'
+export const loginFailedMessage =
+  'ログインできませんでした。医療機関コードと利用者IDを確かめて、パスワードとワンタイムコードを入れ直してください。'
+/** ロック画面の再認証の 401。利用者IDはこの画面では直せないので、文を分ける。 */
+export const reauthFailedMessage = 'ログインできませんでした。パスワードとワンタイムコードを入れ直してください。'
+export const loginUnavailableMessage = 'ログインできませんでした。時間をおいて、パスワードとワンタイムコードを入れ直してください。'
 
 /**
  * ログインの入口の回数の上限に当たったとき（429。authentication.md 12.4節「画面」）。401 とは別の文にする（429 は利用者IDの実在の
@@ -18,9 +21,9 @@ export function tooManyRequestsMessage(retryAfterSeconds: number | null): string
   return `しばらく待ってから試してください${wait}。続くときは管理者に知らせてください。`
 }
 
-/** ログインの失敗を、画面に出す文にする（ログイン画面とロック画面で同じ）。 */
-export function loginErrorMessage(e: unknown): string {
-  if (e instanceof UnauthorizedError) return loginFailedMessage
+/** ログインの失敗を、画面に出す文にする（ログイン画面とロック画面で同じ。401 の文だけは画面ごと）。 */
+export function loginErrorMessage(e: unknown, unauthorizedMessage: string = loginFailedMessage): string {
+  if (e instanceof UnauthorizedError) return unauthorizedMessage
   if (e instanceof TooManyRequestsError) return tooManyRequestsMessage(e.retryAfterSeconds)
   return loginUnavailableMessage
 }

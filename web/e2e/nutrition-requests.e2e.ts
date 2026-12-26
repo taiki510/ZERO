@@ -127,6 +127,24 @@ async function expectOnTop(item: Locator, what: string): Promise<void> {
   })
   expect(onTop, `${what}が覆われていない`).toBe(true)
 }
+/**
+ * 画面の大きさを変えた後、配置の測り直しが済むまで待つ（#714）。
+ * 診察画面は、段の高さと操作の行の留め方を ResizeObserver で測り直す。これは次の描画のときに動くので、大きさを変えた直後は前の大きさの配分のままである。
+ * 欄・面・操作の行の位置が、続けて5回の描画で変わらなくなるのを待つ。合否は見ない（覆われたまま落ち着けば、後の確かめが落ちる）。
+ */
+async function layoutSettled(field: Locator): Promise<void> {
+  await field.evaluate(async (el) => {
+    const area = el.closest('[role="tabpanel"]')!
+    const places = () => JSON.stringify([el, area, ...area.querySelectorAll('button')].map((n) => n.getBoundingClientRect()))
+    let last = ''
+    for (let same = 0; same < 5; ) {
+      await new Promise(requestAnimationFrame)
+      const now = places()
+      same = now === last ? same + 1 : 0
+      last = now
+    }
+  })
+}
 async function openList(page: Page): Promise<void> {
   const place = nav(page).getByRole('button', { name: /^栄養指導の一覧/ })
   await expect(place).toBeVisible()
@@ -275,16 +293,21 @@ test('V-26（処方の確定は置かない）：依頼の下書きがある診�
     await doctor.page.setViewportSize(size)
     const purpose = pane.getByLabel(/依頼の目的/)
     await expect(purpose).toHaveValue('架空の目的の1行目\n架空の目的の2行目')
+    await layoutSettled(purpose)
     // 欄の上の端から2行分の下までが画面の中にあり、覆われていない
-    const seen = await purpose.evaluate((el) => {
+    const { where, ...seen } = await purpose.evaluate((el) => {
       const r = el.getBoundingClientRect()
       const s = getComputedStyle(el)
       const line = s.lineHeight === 'normal' ? parseFloat(s.fontSize) * 1.2 : parseFloat(s.lineHeight)
       const bottom = r.top + parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop) + line * 2
       const on = (y: number) => document.elementFromPoint(r.left + 10, y) === el
-      return { inside: r.top >= 0 && bottom <= Math.min(window.innerHeight, r.bottom + 1), top: on(r.top + 3), second: on(bottom - 2) }
+      // 落ちたときに切り分けるための情報（合否には使わない）
+      const hit = document.elementFromPoint(r.left + 10, bottom - 2)
+      const buttons = [...el.closest('[role="tabpanel"]')!.querySelectorAll('button')].map((b) => `${b.textContent} 上${b.getBoundingClientRect().top.toFixed(1)}`)
+      const where = `2行目の下端 ${bottom.toFixed(1)} にあるもの：${hit === null ? 'なし' : `${hit.tagName}.${hit.className}`}、欄 上${r.top.toFixed(1)} 下${r.bottom.toFixed(1)}、ボタン ${buttons.join('・')}`
+      return { where, inside: r.top >= 0 && bottom <= Math.min(window.innerHeight, r.bottom + 1), top: on(r.top + 3), second: on(bottom - 2) }
     })
-    expect(seen, `${at}目的の欄の2行`).toEqual({ inside: true, top: true, second: true })
+    expect(seen, `${at}目的の欄の2行（${where}）`).toEqual({ inside: true, top: true, second: true })
     for (const name of ['下書きを保存する', '下書きを破棄する', '内容を確かめて確定する']) {
       const b = pane.getByRole('button', { name })
       await expectWhole(b, `${at}［${name}］`)

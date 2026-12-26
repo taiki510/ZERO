@@ -6,12 +6,15 @@
 // この画面に戻る（docs/specs/web-shell.md 2.1節、authentication.md 3.3節）。
 // 「別の利用者でログインする」はログアウトのAPIでサーバーのセッションを終えてからログイン画面に移る（NFR-012 の3）。
 // 終えたことを確かめられなければ、ログイン画面に移らずに知らせる。
-import { Notice } from '../ui'
+import { Button, Notice, TextField } from '../ui'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { login, type PendingUser, type Session } from '../auth/session'
-import { loginErrorMessage } from './loginMessages'
+import { AuthFrame } from './AuthFrame'
+import styles from './AuthFrame.module.css'
+import { loginErrorMessage, reauthFailedMessage } from './loginMessages'
+import { useFocusAfterFailure } from './useFocusAfterFailure'
 
-export const switchUserFailedMessage = 'ログアウトできませんでした。もう一度押してください。'
+export const switchUserFailedMessage = 'ログアウトできませんでした。もう一度［別の利用者でログインする］を押してください。'
 
 type Props = {
   /** ロックした利用者。再認証はこの利用者IDと医療機関コードで行う。 */
@@ -40,7 +43,8 @@ export function LockScreen({ user, onUnlocked, onSwitchUser, reason }: Props) {
   const [code, setCode] = useState('')
   const [tenantCode, setTenantCode] = useState(user.tenantCode ?? '')
   const [error, setError] = useState<string | null>(null)
-  const [submitting, setSubmitting] = useState(false)
+  // 送っている操作。どちらかを送っている間は、両方のボタンを押せなくする。
+  const [pending, setPending] = useState<'reauth' | 'switch' | null>(null)
   // 二重送信を防ぐ。state は次の描画まで変わらないので、同じ描画のうちに続けて送られても止まるよう ref でも持つ。
   // 誤ったパスワードが二重に送られると、失敗が続いたときのロック（NFR-005）の数え方が1回の操作で2つ進むため。
   const inFlight = useRef(false)
@@ -48,6 +52,9 @@ export function LockScreen({ user, onUnlocked, onSwitchUser, reason }: Props) {
   const switching = useRef(false)
   // 開いたときはパスワードの欄にフォーカスを置く（UI-7-4）。
   const passwordField = useRef<HTMLInputElement>(null)
+  const codeField = useRef<HTMLInputElement>(null)
+  const switchButton = useRef<HTMLButtonElement>(null)
+  const focusAfterFailure = useFocusAfterFailure()
   useEffect(() => {
     passwordField.current?.focus()
   }, [])
@@ -56,7 +63,8 @@ export function LockScreen({ user, onUnlocked, onSwitchUser, reason }: Props) {
     event.preventDefault()
     if (inFlight.current || switching.current) return
     inFlight.current = true
-    setSubmitting(true)
+    const origin = document.activeElement
+    setPending('reauth')
     setError(null)
     const entered = password
     const enteredCode = code
@@ -65,84 +73,103 @@ export function LockScreen({ user, onUnlocked, onSwitchUser, reason }: Props) {
     try {
       onUnlocked(await login({ tenantCode, userId: user.userId, password: entered, secondFactorCode: enteredCode }))
     } catch (e: unknown) {
-      setError(loginErrorMessage(e))
+      setError(loginErrorMessage(e, reauthFailedMessage))
       inFlight.current = false
-      setSubmitting(false)
+      setPending(null)
+      focusAfterFailure({ origin, target: passwordField, cleared: [passwordField, codeField] })
     }
   }
 
   async function handleSwitchUser() {
     if (switching.current || inFlight.current) return
     switching.current = true
-    setSubmitting(true)
+    const origin = document.activeElement
+    setPending('switch')
     setError(null)
     try {
       await onSwitchUser()
     } catch {
       setError(switchUserFailedMessage)
       switching.current = false
-      setSubmitting(false)
+      setPending(null)
+      focusAfterFailure({ origin, target: switchButton, cleared: [] })
     }
   }
 
+  const userLabel = user.displayName !== undefined && user.displayName !== '' ? `${user.displayName}（${user.userId}）` : user.userId
+
   return (
-    <main className="lock-screen">
-      <div role="dialog" aria-modal="true" aria-labelledby="lock-title">
-        <h1 id="lock-title">画面ロック</h1>
+    <AuthFrame>
+      <div className={styles.card} role="dialog" aria-modal="true" aria-labelledby="lock-title">
+        <h1 id="lock-title" className={styles.title}>
+          画面ロック
+        </h1>
         <p>{lockMessages[reason]}</p>
         <p>
-          利用者：{user.displayName !== undefined && user.displayName !== '' ? `${user.displayName}（${user.userId}）` : user.userId}
+          利用者：<strong>{userLabel}</strong>
         </p>
-        <form onSubmit={(event) => void handleSubmit(event)}>
+        <form className={styles.form} onSubmit={(event) => void handleSubmit(event)}>
           {user.tenantCode === undefined && (
-            <div className="field">
-              <label htmlFor="lock-tenant-code">医療機関コード</label>
-              <input
-                id="lock-tenant-code"
-                name="organization"
-                autoComplete="organization"
-                value={tenantCode}
-                onChange={(event) => setTenantCode(event.target.value)}
-              />
-            </div>
-          )}
-          <div className="field">
-            <label htmlFor="lock-password">パスワード</label>
-            <input
-              id="lock-password"
-              ref={passwordField}
-              name="password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
+            <TextField
+              label="医療機関コード"
+              fill
+              numeric
+              className={styles.input}
+              name="organization"
+              autoComplete="organization"
+              value={tenantCode}
+              onChange={(event) => setTenantCode(event.target.value)}
             />
-          </div>
-          <div className="field">
-            <label htmlFor="lock-code">ワンタイムコード</label>
-            <input
-              id="lock-code"
-              name="one-time-code"
-              autoComplete="one-time-code"
-              inputMode="numeric"
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-            />
-          </div>
-          {error !== null && (
-            <Notice kind="error">{error}</Notice>
           )}
-          <button type="submit" className="primary" disabled={submitting}>
-            再認証
-          </button>
+          <TextField
+            label="パスワード"
+            fill
+            className={styles.input}
+            ref={passwordField}
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+          <TextField
+            label="ワンタイムコード"
+            fill
+            numeric
+            className={styles.input}
+            ref={codeField}
+            name="one-time-code"
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+          />
+          {error !== null && <Notice kind="error">{error}</Notice>}
+          <div className={styles.actions}>
+            <Button
+              type="submit"
+              variant="primary"
+              busy={pending === 'reauth'}
+              busyText="再認証しています…"
+              disabled={pending !== null}
+            >
+              再認証
+            </Button>
+          </div>
         </form>
-        <div className="switch-user">
-          <button type="button" className="link-button" onClick={() => void handleSwitchUser()}>
+        <div className={styles.switchUser}>
+          <Button
+            ref={switchButton}
+            busy={pending === 'switch'}
+            busyText="ログアウトしています…"
+            disabled={pending !== null}
+            onClick={() => void handleSwitchUser()}
+          >
             別の利用者でログインする
-          </button>
+          </Button>
         </div>
       </div>
-    </main>
+    </AuthFrame>
   )
 }

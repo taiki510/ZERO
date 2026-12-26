@@ -158,9 +158,50 @@ check "移行ファイルの 612, 618 と一緒に、テストのスキップが
 begin; put "tests/A.Tests/ATests.cs" '        Assert.Skip("x");'
 GG_EXPECT="C#のテストをスキップする記述を追加" finish "C# の実行時のスキップ（Assert.Skip。xUnit v3）も検知する" 1 false
 begin; put "tests/A.Tests/ATests.cs" '        Assert.SkipUnless(ok, "x");'
-GG_EXPECT="C#のテストをスキップする記述を追加" finish "C# の条件つきの実行時のスキップ（Assert.SkipUnless・SkipWhen）も検知する" 1 false
+GG_EXPECT="C#のテストをスキップする記述を追加" finish "C# の条件つきの実行時のスキップ（Assert.SkipUnless）も検知する" 1 false
+begin; put "tests/A.Tests/ATests.cs" '        Assert.SkipWhen(cond, "x");'
+GG_EXPECT="C#のテストをスキップする記述を追加" finish "C# の条件つきの実行時のスキップ（Assert.SkipWhen）も検知する" 1 false
 begin; put "tests/A.Tests/ATests.cs" '        Assert.SkipWhen(cond, "x");'
 finish "実行時のスキップも、ラベルがあれば通す" 0 true
+# 試験を CI から外す、xUnit v3 のほかの書き方（#684）。1行ずつ別の変更として、検知の理由まで照らす
+while IFS= read -r line; do
+  begin; put "tests/A.Tests/ATests.cs" "$line"
+  GG_EXPECT="C#のテストをスキップする記述を追加" finish "試験を CI から外す書き方を検知する：${line}" 1 false
+done <<'LINES'
+    [Fact(Explicit = true)]
+    [Fact(Explicit=true)]
+    [Theory(DisplayName = "x", Explicit = OnlyByHand)]
+    [InlineData(1, Explicit = true)]
+        Explicit = true)]
+    [Fact(SkipExceptions = [typeof(IOException)])]
+    [Fact(DisplayName = "x", SkipExceptions = new[] { typeof(IOException) })]
+    [Fact(DisplayName = "x", Skip = Reason)]
+    [Fact(DisplayName = "x", Skip = $"later {Reason}")]
+    [Fact(DisplayName = "x", Skip = @"later")]
+    [Fact(Timeout = 1000, Skip =
+    [Fact(DisplayName = "x", SkipType = typeof(Conditions))]
+    [Fact(DisplayName = "x", SkipUnless = nameof(IsCi))]
+    [Fact(DisplayName = "x", SkipWhen = nameof(IsCloud))]
+    [InlineData(1, Skip = Reason)]
+        new TheoryDataRow<int>(1) { Skip = Reason },
+        new TheoryDataRow<int>(1).WithSkip("later"),
+            .WithSkip(Reason),
+        new TheoryDataRow<int>(1).WithSkip<TheoryDataRow<int>>(Reason),
+        new TheoryDataRow<int>(1).WithExplicit(true),
+        Assert.Skip ("x");
+LINES
+# 名前が似ているだけの、ふつうのコードは検知しない
+while IFS= read -r line; do
+  begin; put "src/Zero.Api/Sample.cs" "$line"
+  finish "試験を外す書き方でないものは検知しない：${line}" 0 false
+done <<'LINES'
+        var page = rows.Skip(offset).Take(limit);
+        var skip = offset ?? 0;
+        if (row.Skip == 0 || row.Explicit == true) return;
+        var picked = rows.Where(Explicit => Explicit.Ok);
+        [StructLayout(LayoutKind.Explicit, Size = 8)]
+        public static explicit operator int(Sample value) => value.Number;
+LINES
 check "関門のファイルの変更は検知する" 1 false \
   ".github/workflows/x.yml::$P"
 check "検知しても、ラベルがあれば通す" 0 true \

@@ -201,8 +201,14 @@ detect() {
   esac
 }
 
-# xUnit v3 の実行時のスキップ（Assert.Skip・SkipWhen・SkipUnless）も、属性の Skip と同じく検知する（#681。それまでは属性だけを見ていた）
-detect "$work/added" "" '\[Fact\(Skip|\[Theory\(Skip|Skip *= *"|Assert\.Skip(When|Unless)?\(' "C#のテストをスキップする記述を追加"
+# C# の試験を飛ばす・CI の既定の流し方から外す書き方（xUnit v3）。
+#   - 属性の最初の引数の Skip と、文字列を渡す Skip = "…"
+#   - 実行時の Assert.Skip・SkipWhen・SkipUnless（#681）
+#   - 属性や理論の行の Skip・SkipType・SkipWhen・SkipUnless・SkipExceptions・Explicit への代入（#684）。
+#     何番目の引数か、値が何か（定数・$"…"・false）を問わず検知する（厳しい側）。比較（==）と => は含めない
+#   - 理論の行の WithSkip・WithExplicit（#684）
+# 行ごとの検査なので、名前と = の間で改行した書き方は見ない（わざと隠す書き方と同じく、レビューで止める）。
+detect "$work/added" "" '\[Fact\(Skip|\[Theory\(Skip|Skip *= *"|Assert\.Skip(When|Unless)?[[:space:]]*\(|\b(Skip(Type|When|Unless|Exceptions)?|Explicit)[[:space:]]*=([^=>]|$)|\bWith(Skip|Explicit)[[:space:]]*[(<]' "C#のテストをスキップする記述を追加"
 detect "$work/added" "" '\b(it|test|describe)\.(skip|todo)\(|\bx(it|describe)\(' "画面のテストをスキップする記述を追加"
 # C# の前処理指令は # の後や語の間に空白を置ける（「# pragma  warning disable」も有効）
 detect "$work/added" "" '#[[:space:]]*pragma[[:space:]]+warning[[:space:]]+disable|SuppressMessage|NoWarn|oxlint-disable|@ts-(ignore|expect-error)' "警告・型検査を抑制する記述を追加"

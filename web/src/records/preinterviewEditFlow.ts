@@ -9,6 +9,7 @@ import { ReasonDeclinedError, useAlive, type WithReason } from '../prescriptions
 import type { NoticeKind } from '../ui'
 import { fetchPreinterviewVersions, type PreinterviewRow } from './preinterview'
 import type { EditTarget, Outcome } from './preinterviewEdit'
+import { useEntryListName } from './preinterviewEntry'
 
 export type EditMessage = { readonly kind: NoticeKind; readonly text: string }
 
@@ -19,7 +20,7 @@ export type EditMessage = { readonly kind: NoticeKind; readonly text: string }
 export type Phase = 'edit' | 'sending' | 'unknown' | 'resending' | 'rereading' | 'unread' | 'ended'
 
 /**
- * 窓の中身を今の版に替えてから、マウス・指の押しを受けるまでの長さ（ミリ秒）。替わった中身を読む前に届いた押し（2度押しの2回目）を受けない。
+ * 窓の中身を今の版に替えてから（その後に受けなかった押しがあれば、最後のその押しから）、マウス・指の押しを受けるまでの長さ（ミリ秒）。替わった中身を読む前に届いた押し（2度押しの2回目）を受けない。
  * click の detail だけで見分けないのは、間が OS の2度押しの長さ（およそ500ミリ秒）を超えた2回目が、1回目の押しとして届くため。
  */
 const replacedGuardMs = 1000
@@ -54,6 +55,7 @@ type Options<B, T> = {
 export function useEditFlow<B, T>({ what, target, withReason, send, onOk, onLatest, onRefused, onClose }: Options<B, T>) {
   const env = useContext(PatientsEnvContext)
   const failure = useFailureText()
+  const listName = useEntryListName()
   const alive = useAlive()
   const [phase, setPhase] = useState<Phase>('edit')
   const [message, setMessage] = useState<EditMessage | null>(null)
@@ -65,7 +67,7 @@ export function useEditFlow<B, T>({ what, target, withReason, send, onOk, onLate
   const conflictAgain = useRef(false)
   /** 409 で、窓を開いたときより新しい版があると分かったか（分かった後は、記録せずに閉じても並びを読み直す）。 */
   const outdated = useRef(false)
-  /** 窓の中身を今の版に替えた時（替えていなければ null）。 */
+  /** 続けての押しを数え始める時：窓の中身を今の版に替えた時か、その後で受けなかった最後の押しの時（替えていなければ null）。 */
   const replacedAt = useRef<number | null>(null)
 
   const end = (m: EditMessage, outcome: Outcome) => {
@@ -119,7 +121,7 @@ export function useEditFlow<B, T>({ what, target, withReason, send, onOk, onLate
         return
       case 'preinterview-context-mismatch':
         // 患者・受付の照合は requestId の判定より前なので、送り直しでは、前の要求が記録されたかは分からない
-        end({ kind: 'error', text: `この画面は、開いている患者・受付と合いません。${again ? words[what].check : '記録していません。'}受付一覧から開き直してください。` }, again ? { kind: 'unresolved', what } : { kind: 'close' })
+        end({ kind: 'error', text: `この画面は、開いている患者・受付と合いません。${again ? words[what].check : '記録していません。'}${listName}から開き直してください。` }, again ? { kind: 'unresolved', what } : { kind: 'close' })
         return
       case 'request-id-reused':
         onClose({ kind: 'unresolved', what })
@@ -165,11 +167,15 @@ export function useEditFlow<B, T>({ what, target, withReason, send, onOk, onLate
   /**
    * ［訂正を記録する］［取消にする］の押しを受けてよいか。同じ場所の同じボタンが、409 の後にまた押せるようになるので、
    * 替わった中身を見る前の続けての押しでは送らない（UI-5-2・UI-5-6、15.6）。受けなかったときは、窓・入力・知らせをそのまま残す。
+   * 受けなかった押しからも数え直す：連打の間隔が短ければ、何回目でも送らない（替わった時から数えるだけだと、約600ミリ秒おきの3回目が通る）。
    * clicks は click の detail。キーボードは0で、409 の後はフォーカスが窓へ移っているので、Enter の続けての押しは届かない。
    */
   const takesPress = (clicks: number): boolean => {
     if (clicks === 0 || replacedAt.current === null) return true
-    return clicks === 1 && performance.now() - replacedAt.current >= replacedGuardMs
+    const now = performance.now()
+    if (clicks === 1 && now - replacedAt.current >= replacedGuardMs) return true
+    replacedAt.current = now
+    return false
   }
   /** 何も記録せずに閉じる。 */
   const leave = () => onClose({ kind: outdated.current ? 'outdated' : 'close' })
