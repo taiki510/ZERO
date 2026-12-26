@@ -112,6 +112,9 @@ public sealed class Issue1145RemainingResendOrderTests : Issue1145RemainingResen
 
     private static Rep[] StayingWith(IEnumerable<Rep> all, Rep a, Lnk l) => all.Where(o => Same(a, l, o)).ToArray();
 
+    /// <summary>知らせの相手（#1199）：その結び付けか、同じ報告の、同じ患者への前の結び付けで、確認したか対応を指示した医師。別の患者への結び付けと、後の結び付けは数えない。</summary>
+    private static bool Concerns(Rep rep, Lnk l, int doctor) => rep.Links.Any(k => k.No <= l.No && k.Person == l.Person && k.Involved.Contains(doctor));
+
     private sealed record Notice(string ReportId, int LinkNo, string Basis, bool NowLinked, string Remaining);
 
     private enum Op { Import, ImportNoRef, Undo, UndoAgain, LinkBack, LinkAnywhere, Review, Instruct, Ack }
@@ -122,6 +125,7 @@ public sealed class Issue1145RemainingResendOrderTests : Issue1145RemainingResen
     ///  I2 印：「取り消され、今その患者に結び付いていない」別の報告の結び付けに当たるときだけ真。previousUnlinks は、結び付け直されたものと、同じ報告の前の取消も含む。
     ///  I3 取り消した結び付けに残りとして出た報告には、必ず印が出る（応答どうしで照らす）。
     ///  I4 知らせ：A を確認・指示した医師（残る報告の有無によらない）と、残る報告を確認・指示した医師のうち、既読にしていない人にだけ出る（PR #1166 の R8）。件数も同じ。
+    ///     どちらの側も、同じ患者への前の結び付けで確認・指示した医師を含む（#1199）。
     ///  I5 既読にしていない知らせが消えるのは、remaining-report の知らせの、残る報告が取り消されたときだけ。
     /// 乱数の前に、どの結果も必ず1回は起きる決まった並びを流す（空振りを防ぐ）。
     /// </summary>
@@ -131,6 +135,8 @@ public sealed class Issue1145RemainingResendOrderTests : Issue1145RemainingResen
     [Trait("Req", "REQ-603")]
     [Trait("Req", "REQ-604-7")]
     [Trait("Hazard", "HZ-528")]
+    [Trait("Issue", "1199")]
+    [Trait("Hazard", "HZ-589")]
     [InlineData(1145)]
     [InlineData(11451)]
     [InlineData(114511)]
@@ -208,8 +214,11 @@ public sealed class Issue1145RemainingResendOrderTests : Issue1145RemainingResen
             reps.SelectMany(a => a.Links.Where(l => l.Undone && !l.Acked.Contains(doctor)).Select(l =>
                 {
                     var stay = StayingWith(reps, a, l);
-                    var mine = l.Involved.Contains(doctor);
-                    return mine || stay.Any(o => o.Live!.Involved.Contains(doctor))
+                    var mine = Concerns(a, l, doctor);
+                    if (mine && !l.Involved.Contains(doctor)) seen.Add("earlier-link");
+                    var staying = stay.Where(o => Concerns(o, o.Live!, doctor)).ToArray();
+                    if (!mine && staying.Length > 0 && !staying.Any(o => o.Live!.Involved.Contains(doctor))) seen.Add("earlier-link-of-the-remaining");
+                    return mine || staying.Length > 0
                         ? new Notice(a.Id, l.No, mine ? ByThisReport : ByRemaining, a.Live?.Person == l.Person, string.Join(',', stay.Select(o => o.Id).Order(StringComparer.Ordinal)))
                         : null;
                 })).OfType<Notice>().OrderBy(n => n.ReportId, StringComparer.Ordinal).ThenBy(n => n.LinkNo).ToList();
@@ -291,7 +300,15 @@ public sealed class Issue1145RemainingResendOrderTests : Issue1145RemainingResen
             await CheckAsync(null, null);
             var firstAck = await AckStep(1);
             await CheckAsync(null, (1, firstAck!));
-            Assert.Superset(new HashSet<string> { "mark", ByThisReport, ByRemaining, ByRemaining + "+back", ByThisReport + "+back", ByThisReport + "+none", "acked", "replaced" }, seen);
+            // 医師B が前の結び付けでだけ確認した X を P1 に戻し、誰も確認しないうちに、別の送り直しと X を取り消す（#1199）
+            await LinkStep(reps[1], 1, null);
+            await CheckAsync(null, null);
+            await CheckAsync(await UndoStep(reps[2]), null);
+            await CheckAsync(await UndoStep(reps[1]), null);
+            Assert.Superset(new HashSet<string>
+            {
+                "mark", ByThisReport, ByRemaining, ByRemaining + "+back", ByThisReport + "+back", ByThisReport + "+none", "acked", "replaced", "earlier-link", "earlier-link-of-the-remaining",
+            }, seen);
 
             for (var step = 0; step < 24; step++)
             {

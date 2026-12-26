@@ -291,6 +291,6 @@ public sealed class Issue550TemplateTests : Issue550Base
         Assert.True(response.IsSuccessStatusCode, raw);
         foreach (var shown in new[] { "HBA1C", "HbA1c", "FPG", "mg/dL" }) Assert.Contains(shown, raw, StringComparison.Ordinal);
         Assert.Contains(w.Q.C.SourceId.ToString(), raw, StringComparison.OrdinalIgnoreCase);
-        foreach (var hidden in new[] { "7.43", w.P1, "Q-1", "カクウ" }) Assert.DoesNotContain(hidden, raw, StringComparison.OrdinalIgnoreCase);
+        foreach (var hidden in new[] { "7.43", w.P1, "Q-1", "カクウ" }) Assert.DoesNotContain(hidden, IdentifierNoise.StripTimingFractions(raw), StringComparison.OrdinalIgnoreCase);
     }
 }

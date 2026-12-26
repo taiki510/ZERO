@@ -150,7 +150,7 @@ public sealed partial class Issue534DisplayAndCorrectionAcceptanceTests : Issue5
         var rejected = await ImportAsync(v.S.Clerk, file);
         Assert.Equal(HttpStatusCode.BadRequest, rejected.Status);
         Assert.Equal("report-identity-changed", CodeOf(rejected));
-        Assert.DoesNotContain("9.90", rejected.Body!.ToJsonString()); // 値は返さない
+        Assert.DoesNotContain("9.90", IdentifierNoise.StripTimingFractions(rejected.Body!.ToJsonString())); // 値は返さない
         Assert.Equal(before, await RowsAsync(v.S.Tenant));
         Assert.Equal(review.Corrections, (await ReviewRowsAsync(v.S.Tenant)).Corrections);
         Assert.Equal(1, await CountAsync("SELECT count(*) FROM orders.lab_result_import_rejection_report WHERE report_id = @r AND reason = 'identity-changed'", ("r", Guid.Parse(reportId))));

@@ -71,6 +71,16 @@ div.conditions ul {
   width: 9%;
 }
 
+/* K10（集計から開いた一覧）：「作った日」の列を足すぶん、患者と理由の列を狭める */
+
+.table.withCreated .colPatient {
+  width: 24%;
+}
+
+.table.withCreated .colReason {
+  width: 18%;
+}
+
 /* 予定の状態：途中で折らずに次の行へ送り、列より長い言葉（「誤って入れた予定」など）だけを列の中で折り返す */
 .whole {
   display: inline-block;

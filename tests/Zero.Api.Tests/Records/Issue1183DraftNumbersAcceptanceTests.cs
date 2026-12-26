@@ -123,7 +123,10 @@ public sealed class Issue1183DraftNumbersAcceptanceTests : Issue1183TestBase
 
         foreach (var name in new[] { "versionNumber", "attemptNumber" })
         {
-            foreach (var bad in new[] { "（なし）", "null", "0", "-1", "1.5", "\"1\"", "2147483648" })
+            string[] bads = ["（なし）", "null", "0", "-1", "1.5", "\"1\"", "2147483648"];
+            // 試みの番号の列は smallint：上限を超える値を桁落ちさせると、65537 が試み1に化けて通る（#1208 のセキュリティ R1）
+            if (name == "attemptNumber") bads = [.. bads, "32768", "65537"];
+            foreach (var bad in bads)
             {
                 var save = await SaveBodyOfAsync(doc, draft, "x", null);
                 var finalize = FinalizeBodyOf(doc, draft);
@@ -190,10 +193,11 @@ public sealed class Issue1183DraftNumbersAcceptanceTests : Issue1183TestBase
 
         foreach (var operation in new[] { "save", "finalize" })
         {
-            async Task<HttpResponseMessage> AsAsync(Browser by, string patientId, string encounterId)
+            async Task<HttpResponseMessage> AsAsync(Browser by, string patientId, string encounterId, int? attemptNumber = null)
             {
                 var body = operation == "save" ? await SaveBodyOfAsync(doc, draft, "x", null) : FinalizeBodyOf(doc, draft);
                 (body["patientId"], body["encounterId"]) = (patientId, encounterId);
+                if (attemptNumber is not null) body["attemptNumber"] = attemptNumber;
                 return operation == "save" ? await PutDraftAsync(doc, body, by) : await PostFinalizeAsync(doc, body, by);
             }
 
@@ -201,6 +205,8 @@ public sealed class Issue1183DraftNumbersAcceptanceTests : Issue1183TestBase
             await AssertProblemAsync(await AsAsync(doc.Author, other.PatientId, doc.EncounterId), HttpStatusCode.Conflict, "record-context-mismatch");
             await AssertProblemAsync(await AsAsync(doc.Author, doc.PatientId, other.EncounterId), HttpStatusCode.Conflict, "record-context-mismatch");
             await AssertProblemAsync(await AsAsync(colleague, doc.PatientId, doc.EncounterId), HttpStatusCode.Forbidden, "not-draft-author");
+            // ない番号を名指ししても同じ 403（409 draft-not-found だと、別の職員に下書きの有無が分かる。#1208 のセキュリティ R2）
+            await AssertProblemAsync(await AsAsync(colleague, doc.PatientId, doc.EncounterId, attemptNumber: 9), HttpStatusCode.Forbidden, "not-draft-author");
             Assert.Equal(HttpStatusCode.Forbidden, (await AsAsync(doc.S.Clerk, doc.PatientId, doc.EncounterId)).StatusCode);
             Assert.Equal(HttpStatusCode.NotFound, (await AsAsync(outsider, doc.PatientId, doc.EncounterId)).StatusCode);
             Assert.Equal(HttpStatusCode.Unauthorized, (await AsAsync(NewBrowser(), doc.PatientId, doc.EncounterId)).StatusCode);

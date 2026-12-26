@@ -203,7 +203,7 @@ public abstract class Issue1092LabReadsTestBase : Issue534LabReviewTestBase
     /// <summary>応答の本文に、渡した文字（患者の情報・値）がどの値としても部分としても出ていないこと。落ちたときに値そのものは出さず、何番目かを出す。</summary>
     protected static void AssertNoneAppears(string raw, params string[] fragments)
     {
-        var leaves = LeafTexts(JsonNode.Parse(raw));
+        var leaves = LeafTexts(JsonNode.Parse(raw)).Select(IdentifierNoise.StripTimingFractions).ToArray(); // 時刻の小数部に当たらないように（#1225）
         for (var i = 0; i < fragments.Length; i++)
         {
             Assert.False(leaves.Any(l => l.Contains(fragments[i], StringComparison.OrdinalIgnoreCase)), $"出てはならない文字（{i + 1} 番目）が応答にある");

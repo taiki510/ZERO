@@ -113,7 +113,7 @@ public sealed class Issue550FinalizeTests : Issue550Base
         Assert.Contains($"\"{field}\"", raw, StringComparison.Ordinal); // 欄と状態を示す
         Assert.Contains(state, raw, StringComparison.Ordinal);
         if (now is not null) Assert.Contains(now.Id, raw, StringComparison.OrdinalIgnoreCase); // 同じ項目の今の値の ID
-        foreach (var value in new[] { "72.5", "73.1", "7.45", "7.95", "架空の病名", "架空薬" }) Assert.DoesNotContain(value, raw, StringComparison.Ordinal);
+        foreach (var value in new[] { "72.5", "73.1", "7.45", "7.95", "架空の病名", "架空薬" }) Assert.DoesNotContain(value, IdentifierNoise.StripTimingFractions(raw), StringComparison.Ordinal);
         Assert.Equal(0, await DocVersionsAsync(w));
 
         var version = await FinalizeDocAsync(w.Doctor, await SaveDocAsync(w.Doctor, Put(await LoadAsync(saved.Id), now)));
@@ -253,7 +253,7 @@ public sealed class Issue550FinalizeTests : Issue550Base
 
         var (raw, problem) = await RefusedAsync(w, doc, 0, HttpStatusCode.Conflict, Unacknowledged, () => FinalizeRawAsync(w.Doctor, doc));
         Assert.True(JsonNode.DeepEquals(Notices(right), NoticesOf(problem)), $"知らせの一覧が違う：{raw}");
-        foreach (var hidden in new[] { "架空の前回の目標", "直した目標", "7.95", "7.40" }) Assert.DoesNotContain(hidden, raw, StringComparison.Ordinal);
+        foreach (var hidden in new[] { "架空の前回の目標", "直した目標", "7.95", "7.40" }) Assert.DoesNotContain(hidden, IdentifierNoise.StripTimingFractions(raw), StringComparison.Ordinal);
         // 足りない・違う・余分は、どれも同じ 409 で何も書かない
         foreach (var wrong in new[]
                  {
