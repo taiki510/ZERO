@@ -70,8 +70,8 @@ public sealed class Issue1244PastNameDisplayTests : Issue550Base
 
         async Task CheckAsync(string when, string[][] versions, string[] waistField, string[] list, (S.Taken Taken, string[] Shown)? added = null)
         {
-            // 患者を診る3つの職種の読み（医師・看護師・管理栄養士）のどれでも同じ
-            foreach (var reader in new[] { s.Q.Doctor, nurse, s.Q.V.Dietitian })
+            // 全部の項目を読める職種（医師・看護師）のどちらでも同じ
+            foreach (var reader in new[] { s.Q.Doctor, nurse })
             {
                 var shown = await S.VersionsShownAsync(reader, first);
                 Assert.Equal(Enumerable.Range(1, versions.Length), shown.Keys);
@@ -83,6 +83,19 @@ public sealed class Issue1244PastNameDisplayTests : Issue550Base
                     Assert.True(byId[voided.Id] is [$"{Waist}=99.0"], $"{when}：{what}の取消した予診が {Join(byId[voided.Id])}");
                     if (added is { } a) Assert.True(Sort(a.Shown).SequenceEqual(byId[a.Taken.Id]), $"{when}：{what}の新しい予診が {Join(byId[a.Taken.Id])}");
                 }
+            }
+
+            // 管理栄養士は標準の身長・体重だけを読む（設計メモ 6.8）：体重の行は同じ名前で出て、身長・体重のない予診は出ない（版の一覧は 404）
+            var dietitian = s.Q.V.Dietitian;
+            static string[] WeightOnly(string[] all) => [.. all.Where(v => v.StartsWith("体重=", StringComparison.Ordinal))];
+            var narrow = await S.VersionsShownAsync(dietitian, first);
+            Assert.Equal(Enumerable.Range(1, versions.Length), narrow.Keys);
+            for (var i = 0; i < versions.Length; i++) Assert.True(WeightOnly(versions[i]).SequenceEqual(narrow[i + 1]), $"{when}：管理栄養士の版の一覧の第{i + 1}版が {Join(narrow[i + 1])}");
+            await S.ExpectAsync(await dietitian.GetAsync($"/api/preinterviews/{voided.Id}/versions?patientId={voided.Visit.PatientId}&encounterId={voided.Visit.EncounterId}"), HttpStatusCode.NotFound, "管理栄養士が、腹囲だけの予診の版を読む");
+            foreach (var (what, byId) in new[] { ("受付ごとの読み", await S.EncounterShownAsync(dietitian, s.Visit)), ("時系列", await S.TimelineShownAsync(dietitian, s.Visit.PatientId)) })
+            {
+                Assert.True(byId.Keys.SequenceEqual([first.Id]), $"{when}：管理栄養士の{what}に出た予診が {byId.Count} 件（1件目の予診だけのはず）");
+                Assert.True(WeightOnly(versions[^1]).SequenceEqual(byId[first.Id]), $"{when}：管理栄養士の{what}が {Join(byId[first.Id])}");
             }
 
             Assert.Equal(list, await QuotableAsync(s));
