@@ -332,6 +332,25 @@ test('V-QS-2（1366×660。見え方。押せない・外れるは画面の試�
   await admin.context().close()
 })
 
+for (const height of [768, 660])
+  test(`V-QS-14（1366×${height}。見え方。HZ-628。止めないことは画面の試験）：項目を足す欄に「食べ物のアレルギー」と打つと、欄の下の文・札の文・［項目を足す］が、送らなくても全部見える`, async ({ browser }) => {
+    const admin = await staffPage(browser, 'dev-admin')
+    await admin.setViewportSize({ width: 1366, height })
+    // 見本 qs-list と同じ数（標準4つと医療機関の項目4つ）。短い名前では、直す前は 1366×768 で2つの文が画面の外に出た
+    await serveList(admin, [...standardList, ...facilityList.map((i, n) => ({ ...i, name: ['たばこを吸うか', '家族の病気', 'お酒を飲むか', '仕事の内容'][n]! }))])
+    await openSettings(admin)
+    const area = card(admin, '項目を足す')
+    await area.getByRole('textbox', { name: '名前' }).click()
+    await admin.keyboard.type('食べ物のアレルギー')
+    await expect(area.getByRole('textbox', { name: '名前' })).toHaveValue('食べ物のアレルギー')
+    await expectSeen([
+      ['名前の欄', area.getByRole('textbox', { name: '名前' })], ['欄の下の文', area.locator('span').filter({ hasText: /^アレルギーと服用中の薬は、標準の項目に書き写します。$/ })],
+      ['札の文', area.getByText(/^アレルギーと服用中の薬は、標準の項目に書き写します。足した項目の答えは、処方の画面に出ません。医師は、診察画面の［問診票を見る］で読めます。$/)],
+      ['［項目を足す］', area.getByRole('button', { name: '項目を足す' })],
+    ])
+    await admin.context().close()
+  })
+
 test('V-QS-3：確認済みの「たばこ：あり」の名前を変えると、画面Q の欄に「書き写したときの名前」、［問診票を見る］は前の名前。別の欄を直して保存すると両方が新しい名前になり、履歴の前の版は前の名前のまま', async ({ browser, page }) => {
   await sameDay(page)
   const mark = suffix()
