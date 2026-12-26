@@ -3,7 +3,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { adminPath, asAdmin, facilityRow, itemAnswer, mainText, serveItems, settle, squeeze, standardRows, type ItemRow, type ItemServer } from './itemsKit.test'
-import { asClerk, group, holder, nav, once, openQuestionnaire, problem, questionnaire, reply, show, type Call } from './testkit.test'
+import { asClerk, checked, holder, nav, once, openQuestionnaire, problem, questionnaire, reply, show, type Call } from './testkit.test'
 
 const heading = '問診の項目の設定'
 const itemsGet = /^\/api\/questionnaire-items$/
@@ -275,7 +275,7 @@ describe('画面Q（17.19 の6）：使わない項目になった入力の、�
     reread()
     await waitFor(() => expect(mainText()).toContain('今は使わない項目です。'))
     expect(screen.queryByRole('button', { name: 'この入力を捨てる' })).toBeNull()
-    expect(group('サプリメント').querySelector<HTMLInputElement>('input[type=radio]')!.checked).toBe(true)
+    expect(checked('サプリメント')).toEqual(['あり'])
     fireEvent.click(screen.getByRole('button', { name: '書き写しを保存する' }))
     await seen('「サプリメント」の答えは、「健康食品」という名前で保存されています。紙と見比べてください。')
   })
