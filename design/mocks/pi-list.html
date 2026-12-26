@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：予診の並びと、訂正・取消の入口（#531）</title>
+<link rel="stylesheet" href="pi.css">
+</head>
+<body>
+<!--
+  docs/specs/preinterview.md 15節の見本。画面P（看護師、10:12）。訂正した直後。取消した予診・自分の予診・別の職員の予診が並ぶ。
+  値・氏名・範囲はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 看子　職種：看護師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:12 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#">基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a></li>
+          <li class="indent"><a href="#" aria-current="page">予診</a></li>
+          <li class="indent"><a href="#">問診</a></li>
+          <li><a href="#">過去の記録</a></li>
+          <li><a href="#">検査結果</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>予診　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span>本日 09:55 受付　糖尿病内科　担当 架空 一郎</span>
+        <span class="spacer"></span>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="pi-grid">
+          <div class="pi-col">
+          <div class="notice success" role="status" tabindex="-1"><b>完了</b><span>予診を訂正しました（10:12）。前の版は［古い版を見る］で読めます。医師には自動で知らせません。診察が始まっているときは、医師に伝えてください。</span></div>
+          <article class="pi-card voided" aria-label="取消した予診 09:58">
+            <div class="pi-head"><h3>予診（測った日時 <span class="mono">2026/12/12 09:58</span>）</h3><span class="state voided">取消</span><span class="spacer"></span><button class="quiet" aria-expanded="false">取消した内容を開く</button></div>
+            <p class="sub">取消：架空 看子 <span class="mono">2026/12/12 10:05</span>　理由：別の患者の予診だった</p>
+          </article>
+          <article class="pi-card" aria-label="予診 10:03">
+            <div class="pi-head"><h3>予診（測った日時 <span class="mono">2026/12/12 10:03</span>）</h3><span class="state">訂正あり（第2版）</span><span class="spacer"></span><button class="quiet">訂正する</button><button class="heavy pi-apart">取消にする</button></div>
+            <ul class="pi-values"><li>血圧（上） 138 mmHg</li><li>血圧（下） 82 mmHg</li><li>脈拍 72 回/分</li><li>体重 58.4 kg</li></ul>
+            <p>聞き取り：<span class="pi-pre">低血糖の症状はなし。食事は間食が増えた。</span></p>
+            <div class="pi-head"><span class="sub">記録した日時 <span class="mono">2026/12/12 10:12</span>　記録した職員：架空 看子（看護師）</span><button class="quiet">古い版を見る</button></div>
+          </article>
+          <article class="pi-card" aria-label="予診 10:08">
+            <div class="pi-head"><h3>予診（測った日時 <span class="mono">2026/12/12 10:08</span>）</h3></div>
+            <ul class="pi-values"><li>血圧（上） 134 mmHg</li><li>血圧（下） 80 mmHg</li></ul>
+            <p class="sub">記録した日時 <span class="mono">2026/12/12 10:09</span>　記録した職員：架空 護（看護師）　訂正・取消は、記録した職員だけができます。</p>
+          </article>
+          <section class="pi-card pi-form" aria-label="予診を記録する">
+            <h2>予診を記録する</h2>
+            <div class="pi-inputs">
+              <label>血圧（上）<input value="">mmHg</label><label>血圧（下）<input value="">mmHg</label><label>脈拍<input value="">回/分</label>
+              <label>体温<input value="">℃</label><label>身長<input value="">cm</label><label>体重<input value="">kg</label>
+              <label>SpO2<input value="">%</label>
+            </div>
+            <div><label for="iv">聞き取り</label><textarea id="iv" rows="2"></textarea></div>
+            <div class="li-line"><label for="ma">測った日時</label><input id="ma" class="mono" value="2026/12/12 10:14"><span class="spacer"></span><button class="primary">予診を記録する</button></div>
+          </section>
+          </div>
+          <aside class="pi-card" aria-label="右の面（今の病名）">
+            <h2>今の病名 <span class="sub">10:12 時点</span></h2>
+            <p>2型糖尿病　<span class="mark">主病</span></p><p>高血圧症</p><p>脂質異常症</p>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+
+</div>
+</body>
+</html>

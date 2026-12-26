@@ -1,0 +1,61 @@
+/*
+ * 予診の訂正・取消と、測定の項目の設定（#531、docs/specs/preinterview.md 15節）の見本で足す見た目。
+ * 札・表・設定の欄は検査会社の設定（LA1）・問診の項目の設定（QS）の見本と同じ形（qs.css → li.css）。
+ * 値はすべて visual/tokens.css の変数から読む。外部から何も読み込まない。クラスの名前は pi- で始める。
+ */
+@import url("qs.css");
+
+/* ---------- 予診の画面 P：左に予診の並びと入力、右に今の病名 ---------- */
+.pi-grid { display: grid; gap: var(--zero-panel-gap); padding: var(--zero-panel-gap) var(--zero-space-4); grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); align-items: start; }
+.pi-col { display: grid; gap: var(--zero-space-2); min-width: 0; }
+.pi-card { background: var(--zero-color-surface); border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-panel); padding: var(--zero-space-2) var(--zero-space-3); display: grid; gap: var(--zero-space-1); min-width: 0; }
+.pi-card.voided { background: var(--zero-color-voided-subtle); }
+.pi-card h2, .pi-card h3, .pi-card p { margin: 0; font-size: var(--zero-font-size-heading-3); }
+.pi-card p { font-size: inherit; }
+.pi-head { display: flex; gap: var(--zero-space-2); align-items: center; flex-wrap: wrap; }
+.pi-head .spacer { flex: 1; }
+.pi-apart { margin-left: var(--zero-space-4); }
+.pi-values { display: flex; gap: var(--zero-space-half) var(--zero-space-4); flex-wrap: wrap; margin: 0; padding: 0; list-style: none; }
+.pi-values li { white-space: nowrap; }
+.pi-band { border-left: var(--zero-indicator-width) solid var(--zero-color-border-strong); padding-left: var(--zero-space-2); }
+.pi-pre { white-space: pre-wrap; }
+.pi-form { display: grid; gap: var(--zero-space-2); }
+.pi-inputs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--zero-space-1) var(--zero-space-2); }
+.pi-inputs label { display: grid; grid-template-columns: 5.5em 4em max-content; gap: var(--zero-space-1); align-items: center; font-weight: var(--zero-font-weight-regular); }
+.pi-inputs input { width: 100%; text-align: right; }
+
+/* ---------- 訂正の窓：今の版と訂正後を同じ行に並べる ---------- */
+table.pi-diff { border-collapse: collapse; width: 100%; table-layout: fixed; }
+table.pi-diff th, table.pi-diff td { border-bottom: var(--zero-border-width) solid var(--zero-color-border); padding: var(--zero-space-half) var(--zero-space-2); text-align: left; vertical-align: baseline; line-height: var(--zero-line-height-dense); }
+table.pi-diff thead th { font-size: var(--zero-font-size-sub); background: var(--zero-color-surface-muted); position: sticky; top: 0; border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong); }
+table.pi-diff thead th:nth-child(1) { width: 7.5em; }
+table.pi-diff thead th:nth-child(2) { width: 32%; }
+table.pi-diff tr.pi-top > * { vertical-align: top; }
+table.pi-diff .pi-in { display: flex; gap: var(--zero-space-2); align-items: baseline; flex-wrap: wrap; }
+table.pi-diff .pi-in input { width: 5.5em; text-align: right; }
+table.pi-diff textarea { width: 100%; }
+table.pi-diff tr.pi-changed th { box-shadow: inset var(--zero-indicator-width) 0 0 var(--zero-color-accent); }
+.pi-changed-mark { border: var(--zero-border-width) solid var(--zero-color-border-strong); border-radius: var(--zero-radius-control); padding: 0 var(--zero-space-1); font-size: var(--zero-font-size-sub); font-weight: var(--zero-font-weight-bold); white-space: nowrap; }
+.pi-check { border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border); border-radius: var(--zero-radius-control); background: var(--zero-color-caution-subtle); padding: var(--zero-space-1) var(--zero-space-2); margin-top: var(--zero-space-1); display: grid; gap: var(--zero-space-half); }
+.pi-check label { font-weight: var(--zero-font-weight-regular); display: flex; gap: var(--zero-space-2); align-items: center; }
+.dialog textarea { width: 100%; }
+.dialog-backdrop { z-index: 10; }
+.dialog-body h3 { margin: 0; font-size: var(--zero-font-size-heading-3); }
+
+/* ---------- 測定の項目の設定 ---------- */
+table.pi-items { table-layout: fixed; }
+table.pi-items td { vertical-align: top; }
+table.pi-items th:nth-child(1) { width: 6em; }
+table.pi-items th:nth-child(3) { width: 6em; }
+table.pi-items th:nth-child(4) { width: 7em; }
+table.pi-items th:nth-child(5) { width: 24%; }
+table.pi-items th:nth-child(6) { width: 7em; }
+table.pi-items th:nth-child(7) { width: 7em; }
+table.pi-items td.num, table.pi-items th.num { text-align: right; padding-right: var(--zero-space-4); }
+.pi-std { font-size: var(--zero-font-size-sub); color: var(--zero-color-text-muted); margin-left: var(--zero-space-2); white-space: nowrap; }
+.pi-edit-fields { display: grid; grid-template-columns: 1.6fr 0.7fr 0.7fr 0.7fr 1fr; gap: var(--zero-space-3); align-items: start; }
+.pi-edit-fields .li-f input, .pi-edit-fields .li-f select { width: 100%; }
+.pi-unitbox { white-space: nowrap; display: flex; gap: var(--zero-space-1); align-items: center; }
+.pi-unitbox input { text-align: right; min-width: 0; }
+.pi-add { display: grid; grid-template-columns: 2fr 1fr 1fr 0.8fr max-content; gap: var(--zero-space-3); align-items: start; }
+.pi-wide { grid-column: 1 / -1; }

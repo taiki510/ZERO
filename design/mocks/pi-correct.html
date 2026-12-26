@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：予診を訂正する窓（#531）</title>
+<link rel="stylesheet" href="pi.css">
+</head>
+<body>
+<!--
+  docs/specs/preinterview.md 15節の見本。体重の打ち間違い（584.0 → 58.4）を直しているところ。左が今の版、右が訂正後。
+  値・氏名・範囲はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 看子　職種：看護師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids">
+      <span><span class="k">患者ID</span><b class="mono pid">0000101</b></span>
+      <span><span class="k">カナ</span>カクウ ハルコ</span>
+      <span class="name">架空 春子</span>
+      <span><span class="k">生年月日</span><span class="mono">1958/03/14</span>（満68歳）</span>
+      <span><span class="k">性別</span>女</span>
+    </div>
+    <div class="marks">
+      <span class="mark">同じ読みの患者あり</span>
+      <span class="mark allergy">アレルギー：あり（薬 1件）</span>
+      <span class="sub stamp">（10:12 時点）</span>
+    </div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+      </ul>
+      <div class="patient-group">
+        <h2>開いている患者<br>架空 春子<br>（<span class="mono">0000101</span>）</h2>
+        <ul>
+          <li><a href="#">基本情報</a></li>
+          <li><a href="#">本日 09:55 の受付</a></li>
+          <li class="indent"><a href="#" aria-current="page">予診</a></li>
+          <li class="indent"><a href="#">問診</a></li>
+          <li><a href="#">過去の記録</a></li>
+          <li><a href="#">検査結果</a></li>
+        </ul>
+      </div>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>予診　対象：患者ID <span class="mono">0000101</span>　架空 春子</h1>
+        <span>本日 09:55 受付　糖尿病内科　担当 架空 一郎</span>
+        <span class="spacer"></span>
+        <button>受付一覧に戻る</button>
+      </div>
+      <div class="screen-body">
+        <div class="pi-grid">
+          <div class="pi-col">
+
+          <article class="pi-card" aria-label="予診 10:03">
+            <div class="pi-head"><h3>予診（測った日時 <span class="mono">2026/12/12 10:03</span>）</h3><span class="spacer"></span><button class="quiet">訂正する</button><button class="heavy pi-apart">取消にする</button></div>
+            <ul class="pi-values"><li>血圧（上） 138 mmHg</li><li>血圧（下） 82 mmHg</li><li>脈拍 72 回/分</li><li>体重 584.0 kg</li></ul>
+            <p>聞き取り：<span class="pi-pre">低血糖の症状はなし。食事は間食が増えた。</span></p>
+            <div class="pi-head"><span class="sub">記録した日時 <span class="mono">2026/12/12 10:04</span>　記録した職員：架空 看子（看護師）</span></div>
+          </article>
+          <section class="pi-card pi-form" aria-label="予診を記録する">
+            <h2>予診を記録する</h2>
+            <div class="pi-inputs">
+              <label>血圧（上）<input value="">mmHg</label><label>血圧（下）<input value="">mmHg</label><label>脈拍<input value="">回/分</label>
+              <label>体温<input value="">℃</label><label>身長<input value="">cm</label><label>体重<input value="">kg</label>
+              <label>SpO2<input value="">%</label>
+            </div>
+            <div><label for="iv">聞き取り</label><textarea id="iv" rows="2"></textarea></div>
+            <div class="li-line"><label for="ma">測った日時</label><input id="ma" class="mono" value="2026/12/12 10:14"><span class="spacer"></span><button class="primary">予診を記録する</button></div>
+          </section>
+          </div>
+          <aside class="pi-card" aria-label="右の面（今の病名）">
+            <h2>今の病名 <span class="sub">10:12 時点</span></h2>
+            <p>2型糖尿病　<span class="mark">主病</span></p><p>高血圧症</p><p>脂質異常症</p>
+          </aside>
+        </div>
+      </div>
+    </main>
+  </div>
+  <div class="dialog-backdrop">
+    <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="t">
+      <h2 id="t" tabindex="-1">予診を訂正する</h2>
+      <div class="who">対象の患者：<span class="name">架空 春子</span>（カクウ ハルコ）　患者ID <b class="mono">0000101</b>　<span class="mono">1958/03/14</span>（満68歳）　女</div>
+      <div class="ctx">2026/12/12 の受付の予診　第1版（記録：架空 看子 10:04）</div>
+      <p>訂正後の内容を第2版として記録します。第1版は「訂正済み」として残ります。別の患者の予診だったときは、訂正でなく［取消にする］を使ってください。</p>
+      <div class="dialog-body" role="region" aria-label="今の版と訂正後の内容" tabindex="0">
+        <table class="pi-diff" aria-label="今の版と訂正後">
+          <thead><tr><th scope="col">項目</th><th scope="col">今の版（第1版）</th><th scope="col">訂正後（第2版）</th></tr></thead>
+          <tbody>
+          <tr><th scope="row">測った時刻</th><td class="pi-now mono">10:03</td><td><div class="pi-in"><input class="mono" value="10:03" aria-label="測った時刻（訂正後）"><span class="field-hint">24時間制</span></div></td></tr>
+          <tr><th scope="row">血圧（上）</th><td class="pi-now">138 mmHg</td><td><div class="pi-in"><input value="138" aria-label="血圧（上）（訂正後）"><span>mmHg</span></div></td></tr>
+          <tr><th scope="row">血圧（下）</th><td class="pi-now">82 mmHg</td><td><div class="pi-in"><input value="82" aria-label="血圧（下）（訂正後）"><span>mmHg</span></div></td></tr>
+          <tr><th scope="row">脈拍</th><td class="pi-now">72 回/分</td><td><div class="pi-in"><input value="72" aria-label="脈拍（訂正後）"><span>回/分</span></div></td></tr>
+          <tr><th scope="row">体温</th><td class="pi-now sub">記録なし</td><td><div class="pi-in"><input value="" aria-label="体温（訂正後）"><span>℃</span></div></td></tr>
+          <tr><th scope="row">身長</th><td class="pi-now sub">記録なし</td><td><div class="pi-in"><input value="" aria-label="身長（訂正後）"><span>cm</span></div></td></tr>
+          <tr class="pi-changed"><th scope="row">体重</th><td class="pi-now">584.0 kg</td><td><div class="pi-in"><input class="is-focus" value="58.4" aria-label="体重（訂正後）"><span>kg</span><span class="pi-changed-mark">変更あり</span></div></td></tr>
+          <tr><th scope="row">SpO2</th><td class="pi-now sub">記録なし</td><td><div class="pi-in"><input value="" aria-label="SpO2（訂正後）"><span>%</span></div></td></tr>
+          <tr class="pi-top"><th scope="row">聞き取り</th><td class="pi-now pi-pre">低血糖の症状はなし。食事は間食が増えた。</td><td><textarea rows="2" aria-label="聞き取り（訂正後）">低血糖の症状はなし。食事は間食が増えた。</textarea></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div><label for="r">訂正の理由（200文字まで）</label><textarea id="r" rows="1">体重の小数点の打ち忘れ</textarea></div>
+      <div class="acts"><button>やめる</button><span class="spacer"></span><button class="heavy">訂正を記録する</button></div>
+    </div>
+  </div>
+</div>
+</body>
+</html>

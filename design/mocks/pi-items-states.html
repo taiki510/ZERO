@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：測定の項目の設定の状態（#531）</title>
+<link rel="stylesheet" href="pi.css">
+</head>
+<body>
+<!--
+  docs/specs/preinterview.md 15節の見本。15.9。数はすべて架空で、勧める値ではない。
+  値・氏名・範囲はすべて架空。
+-->
+<div class="li-states">
+  <section class="li-card"><h2>標準の項目が1つもない</h2>
+    <span>標準の項目がありません。足すまで、予診には測定値を入れられず、聞き取りだけを記録できます。</span>
+    <div class="li-line"><button class="primary">標準の7つの項目を足す</button></div>
+  </section>
+  <section class="li-card"><h2>読み込めない</h2>
+    <div class="notice error"><b>エラー</b><div class="li-body"><span>測定の項目を読み込めませんでした（項目がないのではありません）。</span><div class="li-line"><button>もう一度読み込む</button></div></div></div>
+  </section>
+  <section class="li-card"><h2>範囲を消す</h2>
+    <div class="notice caution"><b>注意</b><div class="li-body"><span>入力の確かめの範囲（30〜200 回/分）を使わないようにします。</span><ul class="qs-notes"><li>桁の打ち間違いがあっても、値の確かめを求めなくなります。</li><li>保存した後に記録・訂正する予診から変わります。記録した予診は変わりません。</li></ul></div></div>
+  </section>
+  <section class="li-card"><h2>「体重」を使わないにする</h2>
+    <div class="notice caution"><b>注意</b><div class="li-body"><span>これから記録する予診に、「体重」の欄が出なくなります。</span><ul class="qs-notes"><li>管理栄養士も「体重」を記録できなくなります。</li><li>記録した値は消えません。「使う」に戻せます。</li></ul></div></div>
+  </section>
+  <section class="li-card"><h2>開いた後に、先に変更されていた</h2>
+    <div class="notice caution"><b>注意</b><span>この項目は、開いた後に変更されていました。まだ保存していません。あなたの入力は残っています。今の内容と見比べて、もう一度［保存する］を押してください。</span></div>
+    <div class="qs-fields">
+      <div class="li-f"><label for="s1">範囲の下限</label><input id="s1" type="text" value="40"><span class="sub">今保存されている内容：35</span></div>
+      <div class="li-f"><label for="s2">範囲の上限</label><input id="s2" type="text" value="200"></div>
+    </div>
+  </section>
+  <section class="li-card"><h2>入力の誤り</h2>
+    <div class="li-f field-error"><label for="s3">範囲の下限（脈拍・回/分）</label><input id="s3" type="text" value="200"><span class="field-msg-error">範囲の下限は、上限（30）以下で入れてください。</span></div>
+    <div class="li-f field-error"><label for="s4">範囲の上限（体重・kg）</label><input id="s4" type="text" value=""><span class="field-msg-error">範囲は下限と上限の両方を入れてください。使わないときは、両方を空にしてください。</span></div>
+    <div class="li-f field-error"><label for="s5">名前</label><input id="s5" type="text" value="体重"><span class="field-msg-error">同じ名前の項目があります。別の名前を入れてください。</span></div>
+  </section>
+  <section class="li-card"><h2>標準の項目の、いつもと違う行</h2>
+    <table class="rows"><thead><tr><th>名前</th><th>状態</th><th>操作</th></tr></thead><tbody>
+      <tr><td>SpO2<span class="pi-std">標準</span></td><td>まだ足していない</td><td><button>足す</button></td></tr>
+      <tr><td>体重<span class="pi-std">標準</span><br><span class="sub">予診の画面での名前：体重（着衣）</span></td><td><span class="state plain">使う</span></td><td><button>変える</button> <button>標準の名前に戻す</button></td></tr>
+    </tbody></table>
+  </section>
+</div>
+</body>
+</html>
