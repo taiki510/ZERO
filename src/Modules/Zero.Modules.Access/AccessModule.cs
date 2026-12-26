@@ -54,7 +54,7 @@ public static class AccessModule
     /// 持っていないことを確かめる）。医療機関の届け出た情報の版（#910、docs/specs/prescription-slips.md 5.1・5.7）。
     /// 関門のファイル（DatabasePrivilegeRules）で性格「確定版」とした access の表は、すべてここに載せる（Issue910FacilityProfileDatabaseTests が確かめる）。
     /// </summary>
-    public static readonly IReadOnlyList<string> AppendOnlyTables = ["access.facility_profile_version"];
+    public static readonly IReadOnlyList<string> AppendOnlyTables = ["access.facility_profile_version", "access.user_usage_change"];
 
     public static IServiceCollection AddAccessModule(this IServiceCollection services)
     {
@@ -67,7 +67,9 @@ public static class AccessModule
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<AuthService>();
         services.AddLoginProtection(); // ログインの入口の守り（#146、authentication.md 12節）
+        services.AddScoped<AdminOperationGuard>(); // 職員・資格情報の操作のロックの順と、操作した人の読み直し（#84、staff-administration.md 7.1）
         services.AddScoped<StaffService>();
+        services.AddScoped<StaffUsageService>();
         services.AddScoped<IStaffDirectory, StaffDirectory>();
         services.AddScoped<IFacilityProfileDirectory, FacilityProfileDirectory>(); // #910（prescription-slips.md 4.2）
         services.AddScoped<IAuthorizationDenialLog, AuthorizationDenialLog>();
@@ -189,7 +191,7 @@ public static class AccessModule
     /// <summary>
     /// 運用者のコマンド：取り込んだ管理者を1人ずつ戻す（docs/specs/tenant-export.md 6.3.2節、ADR-0028 の決定5）。HTTP のAPIにしない。
     /// 所有者の接続で動き、利用者の作成と同じ勧告ロックを取った1つのトランザクションの中で、指定した利用者が再発行を待つ状態で、
-    /// 結びつく職員がいま管理者の職種を持つことを確かめる（取り込んだ管理者ごとに最大1回。通常の医療機関では一度も成功しない）。
+    /// 利用停止・無効でなく、結びつく職員がいま管理者の職種を持つことを確かめる（取り込んだ管理者ごとに最大1回。通常の医療機関では一度も成功しない）。
     /// 反していれば何も変えずに <see cref="InvalidOperationException"/>、パスワードが条件（NFR-003）を満たさなければ <see cref="ArgumentException"/>。
     /// 失敗の文に、ほかの利用者の利用者IDも患者の情報も出さない。パスワードは結果にもログにも出さない。
     /// </summary>
@@ -360,6 +362,8 @@ internal static class AccessOperator
         await unitOfWork.BeginAsync(cancellationToken);
         var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
 
+        // 職員を変える操作と同じ勧告ロックを先に取る（staff-administration.md 7.1 の1 → 2 の順）。
+        await AdminOperationGuard.LockTenantAsync(unitOfWork, tenant, cancellationToken);
         await using (var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended('access.user_account:' || @tenant, 0))", (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
         {
             command.Parameters.AddWithValue("tenant", tenant.Value.ToString());
@@ -416,6 +420,8 @@ internal static class AccessOperator
         var db = scope.ServiceProvider.GetRequiredService<AccessDbContext>();
 
         // 利用者の作成と同じ勧告ロック（同時に呼ばれても1人だけ。6.3.2節）。条件はロックの後に読んだ値で確かめる。
+        // 職員を変える操作と同じ勧告ロックを先に取る（staff-administration.md 7.1 の1 → 2 の順）。
+        await AdminOperationGuard.LockTenantAsync(unitOfWork, tenant, cancellationToken);
         await using (var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended('access.user_account:' || @tenant, 0))", (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
         {
             command.Parameters.AddWithValue("tenant", tenant.Value.ToString());
@@ -424,7 +430,7 @@ internal static class AccessOperator
 
         var user = await db.Users.SingleOrDefaultAsync(u => u.LoginId == id, cancellationToken);
         var admin = StaffRoles.Name(StaffRole.Admin);
-        if (user is null || user.CredentialStatus != CredentialStatuses.AwaitingReissue
+        if (user is null || user.CredentialStatus != CredentialStatuses.AwaitingReissue || user.UsageStatus != UsageStatuses.Active
             || !await db.Staff.AsNoTracking().AnyAsync(s => s.UserId == user.Id && s.Roles.Contains(admin), cancellationToken))
         {
             await unitOfWork.RollbackAsync(cancellationToken);
@@ -448,6 +454,7 @@ internal static class AccessOperator
         user.SecondFactorEnrolledBy = null;
         user.SecondFactorLastStep = null;
         user.CredentialStatus = CredentialStatuses.Active;
+        user.CredentialRevision++;
         db.Events.Add(new AuthEvent { Id = Guid.CreateVersion7(), OccurredAt = now, Action = "imported_admin.reissued", SubjectUserId = user.Id });
         scope.ServiceProvider.GetRequiredService<IAuditRecorder>().Record(
             new AuditEvent(AuditAction.ImportedAdminReissued, AuditOutcome.Succeeded) { Target = AuditTarget.OfUser(user.Id) });

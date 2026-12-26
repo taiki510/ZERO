@@ -91,6 +91,7 @@ internal static class PermissionTable
 
         // 医療機関の管理（管理者だけ）
         new(Operation.StaffRolesUpdate, Operation.StaffRolesRead, X, X, X, X, O),
+        new(Operation.StaffManage, Operation.StaffRead, X, X, X, X, O), // 利用停止・解除・無効化と履歴（#84、staff-administration.md 6.1）
         new(Operation.SettingsUpdate, Operation.SettingsRead, X, X, X, X, O),
         new(Operation.UserCredentialsUpdate, null, X, X, X, X, O),
         new(Operation.AuditVerify, Operation.AuditRead, X, X, X, X, O), // 監査ログ（NFR-017 の2。#86）

@@ -295,25 +295,25 @@ public sealed class Issue550RecordPrintRuleTests : Issue550RecordPrintBase, IAsy
         Assert.True(ok == 0, all);
     }
 
-    /// <summary>形の版35（記録の印刷より前）の書き出しは、印刷0件として入る。版35を名乗って印刷のファイルを持つものは拒む。</summary>
+    /// <summary>形の版36（記録の印刷より前）の書き出しは、印刷0件として入る。版36を名乗って印刷のファイルを持つものは拒む。</summary>
     [Fact]
     [Trait("Hazard", "HZ-301")]
-    public async Task DOC38_HZ301_a_version_35_export_is_read_without_prints_and_one_claiming_35_with_the_files_is_refused()
+    public async Task DOC38_HZ301_a_version_36_export_is_read_without_prints_and_one_claiming_36_with_the_files_is_refused()
     {
         var w = await WorldAsync(catalogDrugs: true);
         await RecordPrintOkAsync(w.Doctor, await QuotedAsync(w, w.Doctor, await ValueAsync(await LabAsync(w.Q, "OV-A"))));
         var folder = await ExportOkAsync(w);
-        Assert.Equal((36, 1, 1), ((int)ManifestOf(folder)["formatVersion"]!, RowsOf(folder, Prints).Count, RowsOf(folder, Links).Count));
+        Assert.Equal((37, 1, 1), ((int)ManifestOf(folder)["formatVersion"]!, RowsOf(folder, Prints).Count, RowsOf(folder, Links).Count));
 
         var old = CopyOf(folder);
-        Issue345FormatVersionTests.MakeVersion35(old);
+        Issue345FormatVersionTests.MakeVersion36(old);
         var target = await NewTargetAsync();
         var (exit, output) = await TenantExportTestBase.ImportAsync(target, old);
         Assert.True(exit == 0, output);
         async Task<string> CountedAsync(TargetSite site, string table) => (await TextsAsync(site.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", w.Tenant))).Single();
         Assert.Equal(("1", "0", "0"), (await CountedAsync(target, "records.record_version"), await CountedAsync(target, PrintTable), await CountedAsync(target, PrintLinkTable)));
 
-        RewriteManifest(folder, m => m["formatVersion"] = 35);
+        RewriteManifest(folder, m => m["formatVersion"] = 36);
         var refused = await NewTargetAsync();
         Assert.NotEqual(0, (await TenantExportTestBase.ImportAsync(refused, folder)).Exit);
         Assert.Equal("0", await CountedAsync(refused, "records.record_version"));

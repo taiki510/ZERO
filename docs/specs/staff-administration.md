@@ -1120,6 +1120,26 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 - 急ぐならAの「自分を対象にした操作の禁止」だけを先に出してもよい。
 - #84 を閉じるのは G の最後の PR。それまでの PR は `Refs #84`。
 
+### 21.1 実装Aで決めたこと
+
+設計に書いていなかった細部と、実装した振る舞い。右の列は確かめている試験。
+
+| 決めたこと | 試験 |
+| --- | --- |
+| 今の版番号で今と同じ状態を求めたら 200 で何も作らない（職種の「同じ組」と同じ） | `Issue84DecidedInImplementationTests.The_same_status_at_the_current_revision_…` |
+| 無効の人を有効・利用停止にする要求は 409 `user-disabled`。`disabled`→`active` の口は実装Bで作る | 同上 |
+| 無効の人の2つ目の要素の**解除**も 409 `user-disabled`（7.3 の登録・再設定・ロックの解除と同じ） | `….Removing_the_second_factor_of_a_disabled_member_…` |
+| 自分の無効化：使える管理者が自分だけなら 409 `last-admin`、ほかにいれば 409 `needs-another-admin`（拒否を記録）。申請は実装Bで作る | `….An_admin_disabling_themselves_…` |
+| ロックを待った後に、操作した人が使える管理者でないかセッションが終わっていれば、403 の符号は `not-allowed`。利用状態・職種・資格情報の操作で同じ | `….A_request_refused_after_waiting_for_the_lock_…` |
+| 自分の失敗のロックの解除は、資格情報を変えないので断らない（8.1 の3つの操作に入れない） | `….An_admin_may_clear_their_own_login_failures_…` |
+| 利用状態の履歴の応答は `{ changes: [...] }`。項目は `usageRevision`・`statusBefore`・`statusAfter`・`changedAt`・`reason`・`actorKind`・`changedBy`・`approvalKind`・`approvedBy`、人は `{ userId, displayName }`（6.5） | `….The_history_is_newest_first_…` |
+| 最後のログインは、ログインに成功したときだけ書く。移行では `auth_event` の最後の成功から埋める（FORCE つきの行単位のセキュリティを、移行の中だけ外して戻す） | `….The_last_login_is_recorded_…`、`Issue84UsageMigrationTests` |
+| 医師コードの対応の一覧に `userId`・`usageStatus` を足す（18節の (i)）。名簿の公開の口 `IStaffDirectory.GetAccountsAsync` を足した。使うのはこの一覧だけ。読めるのは今までどおり `billing.operate.view` の職種（医事・医師・看護師）で、対応づける管理者は、管理者の職種だけでは読めない（#427 からの決まり。#84 では変えない） | `Issue84PhysicianLinkListTests` |
+| 取り込みで拒む規則の符号と、操作した人のその時点の職種を確かめないこと | `Issue84UsageImportRulesTests`、`tenant-export.md` 32節 |
+
+- 承認つきの行が指す申請・決定への外部キー（5.4・5.5）は、その表を作る実装Bで足す。それまで、API は承認つきの行を作らず、取り込みは拒む（`access.usage_approval_unknown`）。
+- `not_issued`（5.1）、`roles_revision`・`registered_by`（5.2）、`PUT …/roles` の `rolesRevision` は、使う実装（B・C）で足す。
+
 ## 22. 未決事項・別のチケットの候補
 
 1. **氏名の変更**（結婚・入力の誤り）。変えると過去の記録の書き手の表示も変わり、別人に見せかけられる。氏名の版を持つ設計が要る。それまでは、登録の誤りは無効化して登録し直す（利用者IDは別のものになる。医師コードは 15節の手順で移す）。

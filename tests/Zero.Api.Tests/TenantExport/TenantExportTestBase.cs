@@ -325,6 +325,7 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
              "second_factor_last_step", "unfamiliar_failure_count", "unfamiliar_window_started_at", "unfamiliar_locked_until", "credential_status"]),
         ("access.staff", "access.staff", "access/staff.ndjson", []),
         ("access.staff_role_change", "access.staff_role_change", "access/staff_role_change.ndjson", []),
+        ("access.user_usage_change", "access.user_usage_change", "access/user_usage_change.ndjson", []), // #84（staff-administration.md 14節）
         ("patients.patient", "patients.patient", "patients/patient.ndjson", []),
         ("patients.patient_number_counter", "patients.patient_number_counter", "patients/patient_number_counter.ndjson", []),
         ("patients.demographics_version", "patients.demographics_version", "patients/demographics_version.ndjson", ["name_kana_key"]),
@@ -372,6 +373,27 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
     protected static readonly IReadOnlySet<string> RenumberedOnImport = new HashSet<string>(StringComparer.Ordinal) { "access.staff_role_change" };
 
     /// <summary>
+    /// 書き出すが、取り込みで値を進める列（staff-administration.md 14節。取り込みは資格情報を捨てるので、資格情報の版を1つ進める。#84）。行の比較からは除き、
+    /// 書き出しの値にちょうど1を足した値になることは Issue84UsageExportTests の SA70_part_A_the_usage_status_and_the_history_survive_the_round_trip_… が確かめる。
+    /// </summary>
+    private static readonly IReadOnlySet<(string Table, string Column)> AdvancedOnImport = new HashSet<(string, string)> { ("access.user_account", "credential_revision") };
+
+    /// <summary>
+    /// 取り込んだ先から書き出し直したときの、ファイルの中身。元のバイト列と同じで、違うのは <see cref="AdvancedOnImport"/> の1項目
+    /// （利用者の credentialRevision がちょうど1つ増える。staff-administration.md 5.1）だけ。
+    /// </summary>
+    protected static byte[] ExpectedAfterImport(string folder, string path)
+    {
+        var bytes = File.ReadAllBytes(Path.Combine(folder, path));
+        if (path != "access/user.ndjson") return bytes;
+        var text = System.Text.Encoding.UTF8.GetString(bytes);
+        var advanced = System.Text.RegularExpressions.Regex.Replace(
+            text, "\"credentialRevision\":([0-9]+)", m => $"\"credentialRevision\":{int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) + 1}");
+        Assert.NotEqual(text, advanced);
+        return System.Text.Encoding.UTF8.GetBytes(advanced);
+    }
+
+    /// <summary>
     /// 行の比較（7.1節の (1)）の対象の表の、その医療機関の全行を、全部の列で比べられる文字列にして読む。書き出さない列は除く（作り直した列は含める）。
     /// 取り込み先で番号を振り直す表（<see cref="RenumberedOnImport"/>）の id は、医療機関の中での番号の順位に置き換える（並びの順まで比べる）。
     /// </summary>
@@ -381,7 +403,8 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         foreach (var (table, _, _, notExported) in InScope)
         {
             // 書き出さないが取り込みで同じ値に入れ直す列（name_kana_key、処方の content_complete など。#447）は落とさずに比べる
-            var drop = string.Concat(notExported.Where(c => c != "name_kana_key" && !OrdersExportCatalog.RebuiltColumns.Contains(c)).Select(c => $" - '{c}'"));
+            var drop = string.Concat(notExported.Where(c => c != "name_kana_key" && !OrdersExportCatalog.RebuiltColumns.Contains(c))
+                .Concat(AdvancedOnImport.Where(c => c.Table == table).Select(c => c.Column)).Select(c => $" - '{c}'"));
             var rank = RenumberedOnImport.Contains(table) ? " || jsonb_build_object('id', row_number() OVER (ORDER BY t.id))" : "";
             var sql = $"SELECT ((to_jsonb(t) - 'tenant_id'{drop}){rank})::text AS j FROM {table} t WHERE t.tenant_id = @t ORDER BY 1";
             result[table] = await TextsAsync(db, sql, ("t", tenantId));
@@ -553,6 +576,12 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
 
         // 記録のひな形（#547）：医療機関のもの（文・選択・数値の項目）と医師のもの。3つの表すべてに行を置く
         await SeedRecordTemplatesAsync(admin1, setup.Physician, marker);
+
+        // 利用状態の変更の履歴（#84。staff-administration.md 14節）：場面のほかの操作をしない職員を、止めて、解いて、また止める（停止中のまま書き出す）
+        var stopped = await CreateStaffAsync(tenant, $"test-user-{slot + 19:D2}", $"架空 看護栄養{marker}", Role.Nurse, Role.Dietitian);
+        await Access.StaffUsage.SuspendOkAsync(Root, admin1, stopped.StaffId);
+        await Access.StaffUsage.ResumeOkAsync(Root, admin1, stopped.StaffId);
+        await Access.StaffUsage.SuspendOkAsync(Root, admin1, stopped.StaffId);
 
         return new Scenario(setup, tenant, marker, slot, admin1, admin2, admin1Staff, admin2Staff,
             [p1.Id, p2.Id, p3.Id, p4.Id], [eFinished1, eBilling, eFinished3, eAccepted, eCancelled, eExam], [r1, r2, r3, r4, r5], appointmentIds);

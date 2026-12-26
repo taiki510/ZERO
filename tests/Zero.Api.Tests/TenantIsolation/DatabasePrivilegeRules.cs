@@ -29,6 +29,9 @@ internal static class DatabasePrivilegeRules
             // 医療機関の届け出た情報の版（#910、docs/specs/prescription-slips.md 5.1・5.7、ADR-0056 の決定4）。追記だけで、確定版・保存期間あり
             // （移行 20261217163618_FacilityProfileVersions が zero_app に SELECT・INSERT だけを与える）。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
             ["access.facility_profile_version"] = ["finalized", "retention"],
+            // 職員の利用状態（停止・解除・無効化）の変更の履歴（#84、docs/specs/staff-administration.md 5.5、ADR-0065）。追記だけで、確定版・保存期間あり
+            // （移行 20261226073115_StaffUsageStatus が zero_app に SELECT・INSERT だけを与える）。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
+            ["access.user_usage_change"] = ["finalized", "retention"],
 
             // 患者と基本情報の版・印などの記録（#87、docs/specs/patients.md 4節）。行を書き換え・削除させない（REQ-201 の2、REQ-208 の1・4、REQ-209 の6）。
             ["patients.patient"] = ["finalized", "retention"],
@@ -411,6 +414,8 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     [InlineData("GRANT DELETE ON audit.audit_entry TO zero_app", "audit.audit_entry：zero_app に DELETE がある")]
     [InlineData("GRANT DELETE ON audit.chain_checkpoint TO PUBLIC", "audit.chain_checkpoint：public に DELETE がある")]
     [InlineData("ALTER TABLE audit.setting_change RENAME TO setting_change_renamed", "audit.setting_change：DBにない表")]
+    // 確定版の表（#84 の職員の利用状態の変更の履歴）も同じ調べ方に載っていること。誰がいつ止めたかを後から書き換えられる変更を止める。
+    [InlineData("GRANT UPDATE ON access.user_usage_change TO zero_app", "access.user_usage_change：zero_app に UPDATE がある")]
     // 確定版の表（#244 の受付と遷移）も同じ調べ方に載っていること。
     [InlineData("GRANT UPDATE ON reception.encounter_status_change TO zero_app", "reception.encounter_status_change：zero_app に UPDATE がある")]
     [InlineData("GRANT UPDATE (same_day_reason) ON reception.encounter TO zero_app_login", "reception.encounter：zero_app_login に UPDATE がある")]

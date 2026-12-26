@@ -76,7 +76,7 @@ internal sealed class PortableRecordPrintCheck(IUnitOfWork unitOfWork, ITenantCo
 }
 
 /// <summary>
-/// 記録の版の印刷の書き出し・取り込み（docs/specs/documents.md 7.4.4、tenant-export.md 32節、#550 の D）。2つの表の全部の列を書き、書き出したまま入れる。
+/// 記録の版の印刷の書き出し・取り込み（docs/specs/documents.md 7.4.4、tenant-export.md 33節、#550 の D）。2つの表の全部の列を書き、書き出したまま入れる。
 /// 刷った職員は**刷った時点で**医師だったことを照らす（後で職種が変わっても拒まない）。時刻の前後は比べない。結び付けが実在するかは Orders の取り込みが見る。
 /// </summary>
 internal sealed partial class RecordsPortableSection

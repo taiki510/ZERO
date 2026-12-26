@@ -38,8 +38,9 @@ internal sealed class MappingOperations(
     {
         var rows = await ledger.ListPhysicianLinksAsync(ct);
         var names = await staff.GetDisplayNamesAsync([.. rows.Select(r => StaffId.From(r.Key)), .. rows.Select(r => r.LinkedBy)], ct);
+        var accounts = await staff.GetAccountsAsync([.. rows.Select(r => StaffId.From(r.Key))], ct);
         await unitOfWork.RollbackAsync(ct);
-        return Results.Ok(new { items = rows.Select(r => PhysicianJson(r, names)).ToList() });
+        return Results.Ok(new { items = rows.Select(r => PhysicianJson(r, names, accounts)).ToList() });
     }
 
     public Task<IResult> LinkPhysicianAsync(JsonElement body, CancellationToken ct) => LinkPhysicianCoreAsync(body, retried: false, ct);
@@ -64,9 +65,10 @@ internal sealed class MappingOperations(
             return await RollbackAsync(invalid, ct);
         }
 
-        // 有効な医師であること（いまの医療機関の、医師の職種を持つ職員。別の医療機関の職員・存在しない職員も同じ答え）。
+        // いまの医療機関の、医師の職種を持つ職員であること（別の医療機関の職員・存在しない職員も同じ答え）。利用停止・無効の医師も通す：
+        // 止める前に診た受付をレセコンへ送るには符号の対応が要り、その人が今ログインできるかとは関係がない（staff-administration.md 15節、#84）。
         await unitOfWork.BeginAsync(ct);
-        if (!await staff.IsActivePhysicianAsync(target!.Value, ct))
+        if (!await staff.HasPhysicianRoleAsync(target!.Value, ct))
         {
             input.Errors["staffId"] = ["この医療機関の医師を選んでください"];
             return await RollbackAsync(input.ErrorResult()!, ct);
@@ -107,14 +109,20 @@ internal sealed class MappingOperations(
         });
         var row = await ledger.FindPhysicianLinkAsync(target.Value, forUpdate: false, ct) ?? throw new InvalidOperationException("足した対応が見えません。");
         var names = await staff.GetDisplayNamesAsync([target.Value, row.LinkedBy], ct);
+        var accounts = await staff.GetAccountsAsync([target.Value], ct);
         await unitOfWork.CommitAsync(ct);
-        return Results.Json(PhysicianJson(row, names), statusCode: StatusCodes.Status201Created);
+        return Results.Json(PhysicianJson(row, names, accounts), statusCode: StatusCodes.Status201Created);
     }
 
-    private static object PhysicianJson(CurrentMapping row, IReadOnlyDictionary<StaffId, string> names) => new
+    /// <summary>
+    /// 対応の1行。同じ氏名の職員（登録し直した医師と古い職員など）を取り違えて符号を付け替えないよう、利用者ID と利用状態を添える（staff-administration.md 15・18節の (i)）。
+    /// </summary>
+    private static object PhysicianJson(CurrentMapping row, IReadOnlyDictionary<StaffId, string> names, IReadOnlyDictionary<StaffId, StaffAccount> accounts) => new
     {
         staffId = row.Key,
         displayName = names.TryGetValue(StaffId.From(row.Key), out var name) ? name : null,
+        userId = accounts.TryGetValue(StaffId.From(row.Key), out var account) ? account.UserId : null,
+        usageStatus = account?.UsageStatus,
         receiptPhysicianCode = row.ReceiptCode,
         linkedAt = row.LinkedAt,
         linkedBy = new { staffId = row.LinkedBy.Value, displayName = names.TryGetValue(row.LinkedBy, out var by) ? by : null },

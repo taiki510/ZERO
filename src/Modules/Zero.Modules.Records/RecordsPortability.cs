@@ -39,10 +39,10 @@ public static class RecordsPortability
     public const int QuotationSinceFormatVersion = 29;
 
     /// <summary>
-    /// 記録の版の印刷の2表（records/record_version_print.ndjson・records/record_version_print_lab_link.ndjson）を足した形の版（#550 の D、documents.md 7.4.4。版35は #550 の C）。
+    /// 記録の版の印刷の2表（records/record_version_print.ndjson・records/record_version_print_lab_link.ndjson）を足した形の版（#550 の D、documents.md 7.4.4。版36は #84）。
     /// 古い版には記録の印刷がなかったので、0件として読み、知らせは要らない。
     /// </summary>
-    public const int PrintSinceFormatVersion = 36;
+    public const int PrintSinceFormatVersion = 37;
 
     /// <summary>診療録の部分を登録する。AddZeroKernel と、Access・Patients・Reception の書き出し・取り込みの登録の後に呼ぶ。</summary>
     public static IServiceCollection AddRecordsPortability(this IServiceCollection services)

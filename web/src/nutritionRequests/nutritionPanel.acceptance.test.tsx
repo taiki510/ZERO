@@ -276,8 +276,9 @@ describe('REQ-412-1・4・HZ-513 依頼を書いて確定する（14.6）', () =
     expect(sent).toHaveLength(1)
     expect(sent[0]!.body).toMatchObject({ patientId: 'p-1', encounterId: 'e-1', expectedRevision: Number(saved.expectedRevision) + 1 })
     expect(typeof sent[0]!.body!.requestId).toBe('string')
-    await waitFor(() => expect(pane().textContent).toContain('引き受け待ち'))
-    expect(tab().textContent).toBe('依頼（下書き 0・確定 2）')
+    // 「引き受け待ち」は確定の前からある依頼（先）にも出ているので、待つ条件にならない。タブの件数は、読み直しの後の効果で届く（#714）
+    await waitFor(() => expect(tab().textContent).toBe('依頼（下書き 0・確定 2）'))
+    expect(pane().textContent).toContain('引き受け待ち')
     expect(purpose().value).toBe('')
   })
 

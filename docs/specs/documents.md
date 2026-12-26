@@ -1658,7 +1658,7 @@ D の受入テストか実装の PR で足す（この PR では一覧を変え�
 | 4 | `remaining[]` の `documentVersions[]` は、書きかけの下書きも出す。`recordVersions[]` は、7.4.4 のとおり出さない | 文書の理由は 7.4.4。記録の書きかけにも同じことが当たる（X の引用は `current` のまま確定できる）ので、7.4.4 の理由「確定が 409 で止まる」は X の側には当てはまらない。設計の決まりは変えずに残した。**見直しが要る** | RecordPrintRule `HZ589_a_draft_document_with_the_resend_is_listed_at_the_side_of_the_resend` |
 | 5 | 刷った医師の知らせに要る事実は、Records の公開の口 `IRecordVersionLabUses` で渡す（Orders が使う） | Orders は Records を参照できるが、表は直接読まない（ADR-0016） | RecordPrintNotice の全部、RecordPrintOrder |
 | 6 | 結び付けの行の `lab_link_id` に外部キーを張らず、取り込みの照らしだけで守る | スキーマをまたぐため（引用と同じ） | RecordPrintRule `DOC38_HZ301_each_tampering_of_a_print_is_refused_by_its_own_rule` |
-| 7 | 書き出しの形の版は 36。規則の符号は `tenant-export.md` 32節 | | RecordPrintExport・RecordPrintRule |
+| 7 | 書き出しの形の版は 37（はじめ 36 で作ったが、#84 が先に使ったので、その次）。規則の符号は `tenant-export.md` 33節 | | RecordPrintExport・RecordPrintRule |
 | 8 | 疑いの取消の (b) は、採取日が違っても、ファイルの指示の識別子が同じなら当たる | `LabResultMatching.SameSpecimen` をそのまま使うため（7.4.2） | RecordPrintRule `R14_HZ528_a_removed_report_of_the_same_order_but_another_collection_day_also_stops_the_print` |
 | 9 | 紙の足の患者番号は、画面と同じ7桁（先頭に 0）にそろえる | `patients-ui.md` 4.1（UI-3-9）。診察券と見比べるため | RecordPrintRule `DOC28_HZ001_the_patient_number_on_the_paper_has_seven_digits_as_on_the_screens` |
 

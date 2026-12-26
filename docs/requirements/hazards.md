@@ -39,6 +39,7 @@
 | HZ-501〜600 | 検査の指示・栄養指導の依頼・検査結果の取り込みと照合（指示の照合、「次回の受診時」の印、記録の確定との関係、セット、結果の患者への結び付け、結果の表示と医師の確認）。処方箋の印刷と交付（REQ-511、`prescription-slips.md`、ADR-0056）。文書の作成と出力（HZ-583〜600。REQ-324 の3・5、REQ-330〜333、`documents.md`、ADR-0063。#550。続きの番号の HZ-600 もここに含める） | REQ-410、REQ-412、REQ-601、REQ-602、REQ-603、REQ-604、`lab-orders-and-nutrition-requests.md`（#532・#537）、`lab-results-import.md`（#533）、`lab-results-review.md`（#534）、ADR-0042、ADR-0045 |
 | HZ-601〜699 | 問診の取り込みと患者の申告（問診票の画像の添付、書き写し、確かめ、結び付けの取消・結び付け直し、別の患者の画像を移す、申告の表示、問診の項目の設定） | REQ-102、REQ-204 の4、REQ-205（申告と台帳の分け）、NFR-036 の4、`questionnaire-intake.md`（#546）、ADR-0054 |
 | HZ-701〜799 | 栄養指導の記録の画面（書き始め、確定、訂正・取消、医師の「読んだ」）。HZ-501〜600 が埋まったため、栄養指導の続きをここに置く（依頼と記録の結び付けは HZ-515〜532） | REQ-304、REQ-306、REQ-412、`nutrition-records.md`（#538・#1126）、ADR-0053 |
+| HZ-801〜899 | 職員の管理と権限（利用停止・無効化、資格情報の管理者の操作、使える管理者を残すこと、止めた医師の仕事の残り） | NFR-006・007・009・010、REQ-701、`staff-administration.md`（#84）、ADR-0065 |
 
 M3 で足す見込みの領域（処方・検査の指示・検査結果の取り込み。記録・受付の流れは M2.5 で HZ-101〜 として足した。たとえば「記録や処方を別の患者の画面で入れる」「検査結果が別の患者に結び付く」「確定した記録が上書きされる」）は、その設計メモを書くときに行を足す。
 
@@ -270,6 +271,19 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 背景出入 | `tests/Zero.Api.Tests/TenantExport/Issue609PatientBackgroundExportTests.cs`（患者の背景の5表の書き出しと取り込み。PB-1〜10。細工は次の2つ。#609） |
 | 背景細工 | `tests/Zero.Api.Tests/TenantExport/Issue609PatientBackgroundTamperTests.cs`（同じ5表の細工した書き出し。PB-5） |
 | 背景細工実装 | `tests/Zero.Api.Tests/TenantExport/Issue609PatientBackgroundTamperImplementationTests.cs`（同じ。実装の試験） |
+
+| 利用変更 | `tests/Zero.Api.Tests/Access/Issue84UsageTransitionTests.cs`（職員の利用停止・解除・無効化の API。#84。下の「利用」の12個は同じ #84） |
+| 利用ログイン | `tests/Zero.Api.Tests/Access/Issue84UsageLoginAndSessionTests.cs`（停止・無効の人のログインとセッション） |
+| 利用資格 | `tests/Zero.Api.Tests/Access/Issue84CredentialTests.cs`（管理者による資格情報の操作） |
+| 利用同時 | `tests/Zero.Api.Tests/Access/Issue84ConcurrencyTests.cs`（2人の管理者の同時の操作） |
+| 利用順番 | `tests/Zero.Api.Tests/Access/Issue84OrderIndependenceTests.cs`（順番を乱数で変える） |
+| 利用DB | `tests/Zero.Api.Tests/Access/Issue84UsageDatabaseTests.cs`（表の制約と権限） |
+| 利用実装 | `tests/Zero.Api.Tests/Access/Issue84DecidedInImplementationTests.cs`・`Issue84UsageMigrationTests.cs`・`tests/Zero.Api.Tests/TenantExport/Issue84UsageImportRulesTests.cs`（実装の試験） |
+| 利用確認者 | `tests/Zero.Api.Tests/Orders/Issue84StoppedReviewerTests.cs`（停止・無効の医師が確認する検査結果） |
+| 利用受付 | `tests/Zero.Api.Tests/Reception/Issue84StoppedPhysicianReceptionTests.cs`（担当医の候補と、残る表示名） |
+| 利用継続管理 | `tests/Zero.Api.Tests/CareSupport/Issue84StoppedAssigneeTests.cs`（継続管理の担当） |
+| 利用医師コード | `tests/Zero.Api.Tests/BillingLink/Issue84StoppedPhysicianLinkTests.cs`（レセコンの医師コードの対応） |
+| 利用出入 | `tests/Zero.Api.Tests/TenantExport/Issue84UsageExportTests.cs`（書き出しと取り込み） |
 
 ## 出典
 
@@ -2151,7 +2165,7 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
   - 書き出しの細工のうち、参照の組み合わせが正しいまま中身だけを正規の値の範囲で書き換えたもの（例：受付と記録の患者をそろって別の患者に書き換え、受付の行も合わせる）は、取り込みの確かめでは見つからない。ハッシュ値は運ぶ途中の壊れを見つけるだけで、改ざんを防ぐ署名ではない（`tenant-export.md` 12節の4。暗号化・署名は M4・本番前に必ず決める）。
   - 承継の移行（他の製品から来るデータ。ID を振り直す）は M4 の別の検証で、この行の対策（ID を保つ）が使えない。そのときに付け替えの取り違えの行を足す。
 - 文書（#550。作成・確定・取り込み・印刷・交付は実装した。画面はまだない）：文書・差し込み・写し・印刷・交付が別の患者に結び付いて入る。対策（`documents.md` 11節の X1〜X4・X7）：文書の患者が受付の患者と同じこと、差し込みの出所が実在してその患者の値で、写しが出所と同じこと、血圧の上下、写した元が同じ患者の療養計画書の版であることを照らし、1つでも反すれば全体を拒む。正しい操作の後にできる形（結び付けの取消の後に残る差し込みなど）は拒まない。確かめている試験（`tests/Zero.Api.Tests/Documents/Issue550<略号>Tests.cs`）：Export `DOC27_HZ308_a_tampered_export_is_refused_by_the_rule_that_guards_it_and_nothing_is_written`（X1〜X4・X7 の細工）・`DOC27_HZ315_the_same_result_in_the_documents_of_both_patients_after_the_report_was_relinked_round_trips`。印刷・交付の患者・版・受付（#550 の C）は PrintExport `DOC27_HZ308_K1_K3_prints_handovers_methods_and_the_setting_made_by_ordinary_operations_round_trip_unchanged`・`DOC27_HZ308_K1_K3_K7_a_tampered_print_handover_or_method_is_refused_and_nothing_is_written`／OutputRule `DOC27_HZ308_each_tampering_of_a_print_a_handover_a_method_or_a_setting_is_refused_by_its_own_rule`。見つけられない細工：差し込んだ時に今の値・確認済みだったか、前の作り方の版で作った病名・処方の文。
-- 確かめている試験（記録の版の印刷。#550 の D、`tests/Zero.Api.Tests/Documents/Issue550<略号>Tests.cs`。対策は `tenant-export.md` 32節）：刷った事実と、刷った医師の既読が往復で変わらないこと、別の患者の記録・報告・結び付けを指す行を拒むこと：RecordPrintExport `DOC38_HZ301_prints_and_the_acknowledgements_of_doctors_who_only_printed_round_trip_unchanged`・RecordPrintExport `DOC38_HZ301_a_tampered_print_link_or_acknowledgement_is_refused_and_nothing_is_written`／RecordPrintRule `DOC38_HZ301_each_tampering_of_a_print_is_refused_by_its_own_rule`。残る危険：刷った後に取り消された報告では、結び付けの行だけを落とした細工を見分けられず、後の取消が刷った医師に出なくなる。
+- 確かめている試験（記録の版の印刷。#550 の D、`tests/Zero.Api.Tests/Documents/Issue550<略号>Tests.cs`。対策は `tenant-export.md` 33節）：刷った事実と、刷った医師の既読が往復で変わらないこと、別の患者の記録・報告・結び付けを指す行を拒むこと：RecordPrintExport `DOC38_HZ301_prints_and_the_acknowledgements_of_doctors_who_only_printed_round_trip_unchanged`・RecordPrintExport `DOC38_HZ301_a_tampered_print_link_or_acknowledgement_is_refused_and_nothing_is_written`／RecordPrintRule `DOC38_HZ301_each_tampering_of_a_print_is_refused_by_its_own_rule`。残る危険：刷った後に取り消された報告では、結び付けの行だけを落とした細工を見分けられず、後の取消が刷った医師に出なくなる。
 
 ### HZ-302 書き出し・取り込みで、他の医療機関のデータが混ざる
 
@@ -2832,10 +2846,10 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 
 - 起こりうること：指示した医師が退職・休みで使っていない医師になった後に、その指示の結果が結び付く（確認する医師は指示の書き手。HZ-506 と同じ型）。
 - 害：正しい患者の結果が、誰にも確認されない。
-- 対策：結び付けは止めない（止めると結果が届かない）。医師なら誰でも確認できる（#534、`lab-results-review.md` 3.3）。確認する医師によらない全部の未確認（`scope=all`）を医師なら誰でも開け、確認する医師が今 `lab_result.confirm` を持たない行（職種を外した職員）を先に並べ、件数（`reviewerInactiveCount`）を出す（6.6、7.3・7.4）。付け替えは REQ-604 の3。この対策は埋もれる危険を「減らす」もので、「防ぐ」ものではない。
-- 確かめている試験（#534。PR #874）：一覧受入 `LV10_mine_lists_only_reports_I_review_or_previously_reviewed_and_all_lists_every_pending_report_that_any_physician_can_review`・`LV10_a_report_whose_reviewer_lost_the_physician_role_is_reviewer_active_false_listed_first_counted_and_reviewable_by_another_physician`・`LV10_order_is_urgent_flag_first_then_oldest_pending_since_and_total_and_urgent_counts_are_correct_beyond_the_limit`・`LV11_pending_since_is_the_link_time_and_moves_to_the_correction_import_time_and_overdue_is_always_false_without_the_setting`・`LV11_with_the_setting_7_a_report_becomes_overdue_on_day_7_and_not_on_day_6`／日数設定 `LV11_*`（5件。読めない設定値は目立たせないに戻る、既定は値なし、医療機関ごと、管理者だけが変えられる）
+- 対策：結び付けは止めない（止めると結果が届かない）。医師なら誰でも確認できる（#534、`lab-results-review.md` 3.3）。確認する医師によらない全部の未確認（`scope=all`）を医師なら誰でも開け、確認する医師が今 `lab_result.confirm` を持たない行（職種を外した職員と、#84 で利用停止・無効にした職員）を先に並べ、件数（`reviewerInactiveCount`）を出す（6.6、7.3・7.4）。利用停止・無効の医師には、手での結び付けで新しく確認を割り当てられない（`staff-administration.md` 15節）。付け替えは REQ-604 の3。この対策は埋もれる危険を「減らす」もので、「防ぐ」ものではない。
+- 確かめている試験（#534。PR #874）：一覧受入 `LV10_mine_lists_only_reports_I_review_or_previously_reviewed_and_all_lists_every_pending_report_that_any_physician_can_review`・`LV10_a_report_whose_reviewer_lost_the_physician_role_is_reviewer_active_false_listed_first_counted_and_reviewable_by_another_physician`・`LV10_order_is_urgent_flag_first_then_oldest_pending_since_and_total_and_urgent_counts_are_correct_beyond_the_limit`・`LV11_pending_since_is_the_link_time_and_moves_to_the_correction_import_time_and_overdue_is_always_false_without_the_setting`・`LV11_with_the_setting_7_a_report_becomes_overdue_on_day_7_and_not_on_day_6`／日数設定 `LV11_*`（5件。読めない設定値は目立たせないに戻る、既定は値なし、医療機関ごと、管理者だけが変えられる）／利用確認者 `SA7_LV10_a_report_whose_reviewer_is_stopped_is_reviewer_active_false_listed_first_counted_and_reviewable_by_another_physician`（利用停止と無効の両方。#84）・`SA7_a_report_cannot_be_assigned_to_a_suspended_physician`
 - まだ確かめていないこと：
-  - #84 までは、職種を外していない退職者を「使っていない医師」と見分けられない。休みは #84 の後も表せない。
+  - 残る危険：職種も外さず、利用停止も無効化もしていない退職者は「使っていない医師」と見分けられない（退職のときに管理者が無効にする運用が要る）。数日の休みは表せない（長い休みは利用停止で表せるが、その間はログインできない）。
   - 目立たせる日数の既定は値なし（ADR-0014）で、ほかの医師が `scope=all` を開かなければ見つからない。
   - 画面（PR #916）：医師の左の列に「未確認の結果（N件）」と、字下げした「全部の未確認（N件。うち使っていない医師 N件）」「知らせ（N件）」を出し、LP の範囲の切り替えでも `scope=all` を開ける。全部の未確認の行には、確認する医師と「（使っていない）」を文字で出す。確かめている試験：`web/src/shell/Workspace.labResults.test.tsx` の「医師の左の列に件数を出し…」（7.4 の件数から3行の文を作る）・「UI-6-10：件数を読めないときは…」・「7節：未確認の結果を確認できない職種（看護師）の左の列には LP を出さない」、`web/src/labResults/labPending.test.tsx` の「3.3：全部の未確認では、確認する医師と、使っていない医師を文字で出す」。使っていない医師の行が実際にある状態と、上限で切った表示（「上の N件を出しています」）は、画面の試験の偽の応答だけで、開発用のアプリでは確かめていない（PR #916 の動作確認・画面の確認の「確かめられなかったこと」。データの用意が重い）。V-09（1366×660・1366×768 で LP の行が3行以上見える）の通し試験はまだない（#534 の残りの申し送りに書いた）。
 
@@ -4002,7 +4016,53 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 確かめている試験：指導記録「NG-U19（…）…」の組、指導の通し「NG-U19…」
 - まだ確かめていないこと：残る危険：タブの件数を見落とす。書き手が不在なら直せない（HZ-531 と同じ）。
 
+## 職員の管理と権限（HZ-801〜899。#84）
+
+`docs/specs/staff-administration.md` 18節の候補 (a)〜(i) のうち、実装A（利用状態と、今ある穴）が受け持つものを足した。(f) は HZ-527 に書いた。(c)（医師を無効にした後に残る仕事）は画面の実装Gと本番前の判断、(g)（職種の取り違え）は実装B・E・G、(h)（承認が進まない）は実装B・G で足す。画面はまだないので、どの行も API の試験だけで、窓の文と見せ方の対策は実装Gで書き足す。
+
+### HZ-801 退職した職員・乗っ取られた人が、入り続ける
+
+- 起こりうること：辞めた職員のアカウントが残る。端末をなくした・乗っ取られたのに、開いているセッションが使われ続ける。止めたつもりが、進行中のログインやほかの端末のセッションが残る。
+- 害：入ってはならない人が患者の情報を読み、別の人の名前で記録・処方を書く。
+- 対策：利用停止・無効化で、ログインとその人のすべてのセッションを同時に止める（`staff-administration.md` 4.1・7.3）。要求ごとにも利用状態を見る（二重の守り）。ログインと停止は同じ行をロックするので、どちらが先でも有効なセッションが残らない。止めた人への応答は、いない人と同じにする。停止したまま資格情報を替えられる。書き出しと取り込みを挟んでも、停止・無効のまま残る。
+- 確かめている試験：利用ログイン `SA1_a_stopped_user_with_the_right_credentials_gets_the_same_401_as_an_unknown_user_and_no_session`・`SA1_failed_logins_while_suspended_neither_count_nor_lock_nor_record_whom_they_were_for`・`SA2_every_session_of_the_stopped_user_ends_with_the_reason_and_the_next_request_is_401_while_others_stay`・`SA2_a_session_left_open_by_mistake_is_still_401_for_a_stopped_user_and_is_ended_by_the_disabling`・`SA3_*`（3つ。ログインが先・停止が先・同時）／利用DB `SA4_*`（行と職種が残る、アプリの接続では消せない）／利用出入 `SA70_part_A_after_the_import_only_an_active_admin_is_reissued_and_the_stopped_people_stay_out_until_resumed`
+- まだ確かめていないこと：残る危険：管理者が止めなければ残る（最終ログインから気づく一覧は実装E）。停止の前に始まっていた要求は最後まで動き、画面に出ている患者の情報は消えない（`staff-administration.md` 17節の6）。止めた人へのログインの試みが誰あてかは記録に残らない（22節の8。本番前）。
+
+### HZ-802 診療中の医師を誤って停止・無効にし、診療が止まる
+
+- 起こりうること：同じ氏名の別の職員と取り違える、急いでいて押し間違える。
+- 害：医師がカルテもアレルギーも見られず、記録と処方を確定できない。
+- 対策：停止は、別の管理者がいなくても1人で直ちに解ける。解いた後は前のパスワードと2つ目の要素でそのまま入れる。1人の管理者が、有効な人をいきなり無効にすることはできない（先に停止。409 `suspend-first`。DB の制約でも拒む）。版番号で、古い画面から送った停止が解除の後に効かないようにする。
+- 確かめている試験：利用変更 `SA5_SA18_the_only_admin_suspends_a_physician_and_resumes_at_once_so_the_physician_logs_in_with_the_same_credentials`・`SA18_disabling_an_active_member_without_the_admin_role_is_409_suspend_first_and_changes_nothing`・`SA5_an_old_revision_is_409_with_the_current_values_and_a_resent_suspension_does_not_work_after_the_resumption`／利用DB `SA18_the_database_accepts_only_the_transitions_actors_and_approvals_of_the_design`
+- まだ確かめていないこと：残る危険：停止から無効まで進めた誤りは、今は戻せない（別の管理者の承認は実装B、運用者のコマンドは実装D）。対象の氏名・利用者ID・職種・今ログイン中かを見せる窓は実装E・G。継続管理の主担当を停止している間に抽出された作業は担当なしになり、解除しても戻らない（利用継続管理 `SA7_a_task_extracted_while_the_primary_member_is_suspended_has_no_assignee_and_stays_so_after_the_resumption_until_reassigned` が今の振る舞いを確かめる）。
+
+### HZ-803 1人の管理者が医師になりすまして、記録・処方を確定する
+
+- 起こりうること：1人の管理者（または乗っ取られた管理者のアカウント）が、もう1人の管理者を止めて「別の管理者」がいないことにし、医師のパスワードの再設定と2つ目の要素の登録の両方を行う。自分の2つ目の要素を自分で付け替える。
+- 害：医師でない人の判断が、医師の名前で確定した記録・処方として残る。
+- 対策：「別の管理者」には利用停止の管理者も数え、1人では減らせないようにする（`staff-administration.md` 4.2）。管理者の職種がある人は、1人の操作では無効にできない（409 `needs-another-admin`）。自分を対象にした再設定・2つ目の要素の登録と解除を断り、拒否を記録する（8.1）。
+- 確かめている試験：利用資格 `SA13_first_half_suspending_the_other_admin_does_not_let_one_admin_take_over_an_account`・`SA8_an_admin_changing_their_own_credentials_through_the_admin_endpoints_is_409_self_target_with_a_denial_record`／利用変更 `SA6_SA13_an_admin_cannot_be_disabled_by_one_admin_while_approval_does_not_exist_yet`／利用順番（種 84・8401・20261226。無効になった管理者がいないことを操作ごとに見る）
+- まだ確かめていないこと：残る危険：職種の変更は、実装Bまで1人の管理者でできる。もう1人から管理者の職種を外せば歯止めが外れることは、限界の試験 `NFR006_1_limit_an_admin_who_removes_the_other_admins_role_is_no_longer_stopped_and_the_role_change_is_recorded`（`AuthorizationImplementationTests`）が今の振る舞いとして固定している（実装Bで「止まる」側に書き換える）。管理者が1人の医療機関では止めず、記録だけを残す（17節の1）。
+
+### HZ-804 使える管理者がいなくなり、誰もログインできない・診療の記録を読めない
+
+- 起こりうること：最後の管理者を停止・降格する。2人の管理者が同時に、互いを停止する・互いの2つ目の要素を外す・互いを再設定する。使える管理者のいない書き出しを取り込む。
+- 害：職員の停止を解く人・失敗のロックを解く人がいなくなり、記録を読めないまま診療する。
+- 対策：停止・無効化・降格は、使える管理者（有効で、パスワードと2つ目の要素がある）が残らないなら 409 `last-admin`。管理者の操作は医療機関ごとに1つずつにし、待った後に、操作した人が今も使える管理者かを読み直す（後の人は 403）。使える管理者にできる人のいない書き出しは取り込まない（`access.no_admin`）。
+- 確かめている試験：利用資格 `SA6_the_last_usable_admin_cannot_drop_the_admin_role_when_the_other_admin_cannot_log_in`／利用同時 `SA31_*`（待つ間にセッションが終わった・職種や2つ目の要素を失った人の要求が 403。互いの操作は、停止・2つ目の要素の解除・職種の変更の組）／利用実装 `An_admin_disabling_themselves_is_last_admin_when_alone_and_needs_another_admin_otherwise`／利用出入 `SA70_part_A_an_export_without_an_active_admin_is_rejected_as_no_admin`
+- まだ確かめていないこと：残る危険：残った1人の管理者が端末をなくす・失敗のロックにかかると、医療機関の中では戻せない（運用者のコマンドは実装D）。
+
+### HZ-805 止めた医師・登録し直した医師の受付を、レセコンへ送れない・別の医師の名前で送る
+
+- 起こりうること：医師コードを対応づける前に医師を停止・無効にして、その受付を送れない。登録の誤りで登録し直した医師と古い職員が同じ氏名で並び、取り違えて符号を付ける。
+- 害：会計が遅れる。別の医師の診療として請求される。
+- 対策：対応づけは、今ログインできるかでなく医師の職種があるかで決め、停止・無効の医師にも付けられる（`staff-administration.md` 15節）。対応の一覧に利用者IDと利用状態を出し、同じ氏名の2人を見分けられるようにする。
+- 確かめている試験：利用医師コード `SA71_a_physician_stopped_before_the_link_can_be_linked_and_relinked_and_the_visit_is_sent_with_the_code`・`SA71_SA9_a_member_without_the_physician_role_or_of_another_tenant_is_still_400_and_nothing_is_linked`・`SA71_a_physician_registered_again_gets_the_same_code_by_the_procedure_of_chapter_15_and_the_export_can_be_imported`
+- まだ確かめていないこと：画面には、まだ利用者IDと利用状態を出していない。残る危険：登録し直した医師に同じ符号を付けるには、古い職員を使っていない符号へ先に付け替える（1回で移す口はない。22節の9）。古い職員の受付の送信が終わる前に付け替えると、後から送り直した中途データが使っていない符号で届く。模擬の相手は知らない符号を拒むが、実際のレセコンの振る舞いは【要確認】。
+
 ## 改訂の記録
+
+- 2026-12-26：職員の利用停止・無効化（#84 の実装A）の実装の PR で、領域「職員の管理と権限」と HZ-801〜805 を足した（`staff-administration.md` 18節の (a)(b)(d)(e)(i)）。HZ-527 に、利用停止・無効の医師の対策と試験を足し、「#84 までは見分けられない」「休みは #84 の後も表せない」を今の残る危険に書き直した（書き手は開発担当）。
 
 - 2026-12-25：継続管理の指標の集計（#558）の危険 HZ-252〜261 を足し、HZ-202・203・212・213・216・217・219・225・227・247 に集計での扱いを書き足した（`care-metrics.md` 9節）。
 - 2026-12-04：患者の識別の HZ-001〜011 で書き始めた（#226）。材料は REQ-201〜209、NFR-027、`docs/specs/patients.md`・`patients-ui.md`、PR #219・#224 のレビュー、#88 への申し送り。
