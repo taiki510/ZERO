@@ -1,0 +1,156 @@
+/* 予診の訂正・取消・版の窓（docs/specs/preinterview.md 15.3〜15.5。見本 design/mocks/pi.css）。 */
+.head,
+.foot,
+.content,
+.versions {
+  display: grid;
+  gap: var(--zero-space-1);
+}
+
+/* 出すもののない間は、間隔も取らない */
+.foot:empty {
+  display: none;
+}
+
+/* 知らせの外側の余白を取らない（内容の区画に行を残す） */
+.foot.foot > * {
+  margin: 0;
+}
+
+.text,
+.note,
+.changes,
+.content p,
+.version p {
+  margin: 0;
+}
+
+.note,
+.muted {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.changes {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.choices {
+  display: flex;
+  gap: var(--zero-space-5);
+  margin-top: var(--zero-space-1);
+}
+
+.pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* ---- 訂正の表：今の版と訂正後を同じ行に並べる ---- */
+.diff {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+
+.diff th,
+.diff td {
+  position: relative;
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  /* 確かめ・誤りの文で行が高くなっても、今の版と訂正後の1行目をそろえる */
+  vertical-align: baseline;
+  line-height: var(--zero-line-height-dense);
+  overflow-wrap: anywhere;
+}
+
+.diff thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.diff thead th:nth-child(1) {
+  width: 7.5em;
+}
+
+.diff thead th:nth-child(2) {
+  width: 32%;
+}
+
+.diff .top > * {
+  vertical-align: top;
+}
+
+/* 変えた行：左の太い線（文字の「変更あり」に添える） */
+.diff .changed th {
+  box-shadow: inset var(--zero-indicator-width) 0 0 var(--zero-color-accent);
+}
+
+.input {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2);
+  align-items: baseline;
+}
+
+.diff .value {
+  width: 5.5em;
+  text-align: right;
+}
+
+.diff .interview {
+  field-sizing: content;
+}
+
+.mark {
+  padding: 0 var(--zero-space-1);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-bold);
+  white-space: nowrap;
+}
+
+/* 入力の確かめ：注意の形（破線の枠）。異常の印ではない */
+.check {
+  display: grid;
+  gap: var(--zero-space-half);
+  margin-top: var(--zero-space-1);
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-caution-subtle);
+}
+
+.check label {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: center;
+}
+
+/* ---- 版の窓 ---- */
+.version {
+  display: grid;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+}
+
+.old {
+  background: var(--zero-color-voided-subtle);
+}
+
+.band {
+  margin: 0;
+  padding-left: var(--zero-space-2);
+  border-left: var(--zero-indicator-width) solid var(--zero-color-border-strong);
+  font-size: var(--zero-font-size-heading-3);
+  font-weight: var(--zero-font-weight-bold);
+}

@@ -6,7 +6,9 @@
 // 読むたびに閲覧の記録（REQ-704）が増えるか、サーバーに新しい口が要る。読むだけで、記録を変えない。表示は記録の内容を変えず、目標値との比較・判断・推奨を足さない（REQ-302 の6）。
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
-import { ForbiddenError, staffName, type PatientDetail, type StaffRef } from '../patients/api'
+import { ForbiddenError, staffName, type AccessReason, type PatientDetail, type StaffRef } from '../patients/api'
+import { parsePatientId } from '../patients/patientId'
+import { ReasonDeclinedError, useAlive, useWithReason } from '../prescriptions/slipFlow'
 import { useFailureText } from '../patients/env'
 import { formatPatientNumber } from '../patients/format'
 import { Button, Dialog, formatDate, formatTime, Notice, StateLabel } from '../ui'
@@ -25,7 +27,9 @@ import { useAddendaDirty } from './addendaDirty'
 import type { Reread } from './AddendumDraftEditor'
 import { draftKey, liveAddendaBadge } from './addendumFormat'
 import styles from './addenda.module.css'
-import { PreinterviewView } from './PreinterviewView'
+import type { PreinterviewRow } from './preinterview'
+import { At, PreinterviewView } from './PreinterviewView'
+import { usePreinterviewEditing, type PreinterviewEditing } from './usePreinterviewEditing'
 import quoteStyles from './quotations.module.css'
 import {
   fetchRecordHistory,
@@ -59,6 +63,10 @@ type Props = {
   nutrition?: NutritionLinks
   /** 開いたときに当てておく絞り込み（［過去の栄養指導をすべて見る］）。 */
   initialFilter?: HistoryFilter
+  /** ログイン中の職員（自分が記録した予診に［訂正する］［取消にする］を出す。preinterview.md 15.2）。 */
+  myStaffId?: string
+  /** 403 access-reason-required のときに開く理由を選ばせる。選ばなければ null。 */
+  askReason?: () => Promise<AccessReason | null>
 }
 
 export type NutritionLinks = {
@@ -91,7 +99,9 @@ const originalLabel = (row: HistoryRow) => `診療の日時 ${formatDateTime(row
 
 const sameFilter = (a: HistoryFilter, b: HistoryFilter) => JSON.stringify(a) === JSON.stringify(b)
 
-export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onOpenLabReport, nutrition, initialFilter = noHistoryFilter }: Props) {
+const noReason = () => Promise.resolve(null)
+
+export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onOpenLabReport, nutrition, initialFilter = noHistoryFilter, myStaffId, askReason }: Props) {
   const failure = useFailureText()
   const [draftFilter, setDraftFilter] = useState<HistoryFilter>(initialFilter)
   const [filter, setFilter] = useState<HistoryFilter>(initialFilter)
@@ -100,7 +110,15 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
   const [rereading, setRereading] = useState(false)
   /** 書きかけの追記があるまま絞り込みを変えようとしているときの、次の条件（確かめの窓）。 */
   const [filterPrompt, setFilterPrompt] = useState<{ readonly next: HistoryFilter; readonly clearing: boolean } | null>(null)
-  const condKey = JSON.stringify([patient.patientId, accessReason, filter])
+  // 開く理由は条件に入れない：窓や読み直しの途中で理由を選んでも、一覧を作り直さない（書きかけの追記が消え、閲覧の記録が2件残るため）
+  const condKey = JSON.stringify([patient.patientId, filter])
+  const alive = useAlive()
+  const { withReason } = useWithReason(accessReason as AccessReason | null, askReason ?? noReason, alive)
+  const asks = askReason !== undefined
+  const reasonNow = useRef(accessReason)
+  useEffect(() => {
+    reasonNow.current = accessReason
+  }, [accessReason])
   const headingRef = useRef<HTMLHeadingElement>(null)
   const stayRef = useRef<HTMLButtonElement>(null)
 
@@ -137,7 +155,8 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
       let refused: string
       let transient = false
       try {
-        const r = await fetchRecordHistory(patient.patientId, accessReason, filter)
+        const read = (reason: string | null) => fetchRecordHistory(patient.patientId, reason, filter)
+        const r = await (asks ? withReason(read) : read(reasonNow.current))
         if (mine !== round.current) return newest.current
         if (r.ok && !hasOtherPatient(r.value, patient.patientId)) {
           const before = stateNow.current?.cond === condKey && stateNow.current.shown.kind === 'ok' ? stateNow.current.shown : null
@@ -161,7 +180,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
         }
       } catch (error) {
         if (mine !== round.current) return newest.current
-        refused = failure(error, '過去の記録を読み込めませんでした')
+        refused = error instanceof ReasonDeclinedError ? '過去の記録を読み込めませんでした。この患者を開く理由を選ぶと読めます。' : failure(error, '過去の記録を読み込めませんでした')
         transient = !(error instanceof UnauthorizedError || error instanceof ForbiddenError)
       }
       const before = stateNow.current
@@ -171,7 +190,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
     })()
     newest.current = run
     return run
-  }, [patient.patientId, accessReason, filter, failure, condKey, dirtyNow])
+  }, [patient.patientId, asks, withReason, filter, failure, condKey, dirtyNow])
 
   /** 絞り込みを変えた・患者が変わった・画面を閉じた：前に頼んだ応答を捨てる。 */
   const dropReads = useCallback(() => {
@@ -192,6 +211,14 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
       if (--rereads.current === 0) setRereading(false)
     }
   }, [load])
+
+  /** 予診の訂正・取消の後の読み直し。書きかけの追記のために前の一覧を残したときも、今の予診は読めていない（null）。 */
+  const rereadPreinterviews = async (): Promise<readonly PreinterviewRow[] | null> => {
+    await reread()
+    const now = stateNow.current?.shown
+    return now?.kind === 'ok' && now.alert === null ? now.history.preinterviews : null
+  }
+  const editing = usePreinterviewEditing({ operations: { patient, myStaffId, editable: true, askReason }, place: 'H', accessReason, reread: rereadPreinterviews })
 
   /** 一覧の上のボタンからの読み直し。成功するとボタンが消えるので、フォーカスを見出しに移す（作った下書きの欄に移っていれば、そのまま）。 */
   const rereadFromAlert = async (discard: readonly string[]) => {
@@ -308,7 +335,9 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
       {current?.kind === 'ok' && current.alert !== null && (
         <HistoryAlert alert={current.alert} at={current.at} dirty={dirtyKeys.size > 0} busy={rereading} onReread={(discard) => void rereadFromAlert(discard)} />
       )}
-      {current?.kind === 'ok' && <HistoryList history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onReread={reread} onDirtyChange={reportDirty} onOpenLabReport={onOpenLabReport} nutrition={nutrition} />}
+      {editing.notice}
+      {current?.kind === 'ok' && <HistoryList preinterviewEditing={editing} history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onReread={reread} onDirtyChange={reportDirty} onOpenLabReport={onOpenLabReport} nutrition={nutrition} />}
+      {editing.dialog}
       {filterPrompt !== null && (
         <Dialog title="絞り込みを変える前に確かめてください" onCancel={() => setFilterPrompt(null)} initialFocus={stayRef}>
           <p>{patient.name}さんの追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。絞り込みを変えると、入れた内容は失われます。</p>
@@ -375,6 +404,7 @@ function mergeEntries(history: RecordHistory): Entry[] {
 }
 
 function HistoryList({
+  preinterviewEditing,
   history,
   appliedText,
   patient,
@@ -385,6 +415,7 @@ function HistoryList({
   onOpenLabReport,
   nutrition,
 }: {
+  preinterviewEditing: PreinterviewEditing
   history: RecordHistory
   appliedText: string | null
   patient: PatientDetail
@@ -412,8 +443,8 @@ function HistoryList({
         <ol className="history-list" aria-label="記録（診療の日時の新しい順）">
           {entries.map((e) =>
             e.kind === 'preinterview' ? (
-              <li key={`pi:${e.row.versionId}`}>
-                <PreinterviewView row={e.row} heading={`診療の日時 ${formatDateTime(e.row.clinicalAt)}　${recordTypeLabels.preinterview}`} />
+              <li key={`pi:${e.row.preinterviewId}`}>
+                <PreinterviewItem row={e.row} editing={preinterviewEditing} />
               </li>
             ) : e.kind === 'lab-order' ? (
               <li key={`lab:${e.row.versionId}`}>
@@ -455,6 +486,12 @@ function HistoryList({
       {history.truncated && <Notice kind="warning">記録が多いため、新しいほうから一部だけを出しています。期間を絞ってください。</Notice>}
     </>
   )
+}
+
+/** 予診の行。訂正・取消の窓には、この行の患者・受付・予診・版を渡す（帯2・列から取り直さない。preinterview.md 15.7 の1）。 */
+function PreinterviewItem({ row, editing }: { row: HistoryPreinterview; editing: PreinterviewEditing }) {
+  const patientId = parsePatientId(row.patientId)
+  return <PreinterviewView row={row} heading={<>診療の日時 <At>{formatDateTime(row.clinicalAt)}</At>　{recordTypeLabels.preinterview}</>} actions={patientId === null ? {} : editing.actionsOf(row, patientId, row.encounterId)} />
 }
 
 function statusLabel(row: HistoryRow): string {

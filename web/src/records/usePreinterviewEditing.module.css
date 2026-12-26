@@ -1,0 +1,13 @@
+/* 予診の並びの上の知らせの置き場（preinterview.md 15.6）。窓を閉じた後のフォーカスの行き先にもなる。 */
+.slot:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.slot p {
+  margin: 0;
+}
+
+.retry {
+  margin-left: var(--zero-space-2);
+}
