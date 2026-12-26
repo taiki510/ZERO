@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-26 PM の周 05:25 UTC（#1241 の残りのレビューと #531 の画面の設計を起こした）
+最終更新：2026-12-26 PM の周 05:31 UTC（#1241 の3役割の要修正が出そろい、直しを architect に起こした）
 
 ## 今の段階
 
@@ -22,7 +22,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 4. #1106（段4・B）：`developer` が実装中。
 5. #1224（段4・B）：残りは実行 VM の `claude-transport.py` の入れ直し（VM の管理者の作業）と実行先ごとの `usage-check.sh`、原因の特定。週次報告・日報で知らせる。
 6. #714（段4）：残り（`careSettings.test.tsx`・`nutritionPanel.acceptance.test.tsx`・`nutrition-requests.e2e.ts` の V-26・撮影集の `record-mixups.e2e.ts:217`）はチケット。
-7. #84（段3・準備・A）：設計メモの PR #1241（ADR-0065。区分2）。セキュリティ・臨床安全は要修正（承認者の人数の条件、復旧後の申請、無効からの戻し方）。`code-reviewer` がレビュー中。出そろったら直しの担当を1回起こす。
+7. #84（段3・準備・A）：設計メモの PR #1241（ADR-0065。区分2）。コード・セキュリティ・臨床安全の3役割が要修正。`architect` が直し中。直った後に3役割の再確認を起こす。
 
 ## 次にやること
 
