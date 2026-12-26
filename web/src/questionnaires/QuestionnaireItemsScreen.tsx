@@ -22,6 +22,8 @@ type Work =
   | { readonly kind: 'standard'; readonly standard: StandardKind }
   | { readonly kind: 'all' }
 
+const isField = (e: Element | null) => e instanceof HTMLInputElement || e instanceof HTMLSelectElement
+const isTouched = (a: Addition) => a.name !== '' || a.kind !== '' || a.order !== null
 const newAddition = (): Addition => ({ name: '', kind: '', order: null, code: `item_${crypto.randomUUID().replaceAll('-', '')}` })
 const now = () => formatTime(Date.now())
 const keyOf = (w: Work) => (w.kind === 'edit' ? `edit:${w.itemId}` : w.kind === 'row' ? `row:${w.itemId}:${w.want}` : w.kind === 'standard' ? `standard:${w.standard}` : w.kind)
@@ -48,8 +50,15 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
   const uncertain = useRef<string | null>(null)
   /** 読み直しもできなかった操作。［もう一度読み込む］で読めたら、今の内容と照らす。 */
   const pending = useRef<{ work: Work; unknown: boolean } | null>(null)
+  /** 応答を待った後に見る、今の入力。読み直せない間も欄は書けるので、押したときの入力で完了を決めたり、書いた文字を戻したりしない。 */
+  const typed = useRef({ edit, addition })
+  useLayoutEffect(() => {
+    typed.current = { edit, addition }
+  })
   const screenRef = useRef<HTMLElement>(null)
   const messageRef = useRef<HTMLDivElement>(null)
+  /** ［もう一度読み込む］を待つ間に、職員が欄へ移っていた。打っている途中なので、知らせへフォーカスを移さない。 */
+  const keepWriting = useRef(false)
   const nameRef = useRef<HTMLInputElement>(null)
   const orderRef = useRef<HTMLInputElement>(null)
   const kindRef = useRef<HTMLSelectElement>(null)
@@ -64,6 +73,9 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
   useEffect(() => {
     if (message === null) return
     const active = document.activeElement
+    const writing = keepWriting.current && isField(active)
+    keepWriting.current = false
+    if (writing) return
     if (active === null || active === document.body || screenRef.current?.contains(active) === true) messageRef.current?.focus()
   }, [message])
 
@@ -106,6 +118,7 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
    * unknown：送った要求が届いたか分からない（送り直しを含む）。conflict：409 questionnaire-item-conflict。
    */
   const settle = (work: Work, list: readonly ItemSetting[], unknown: boolean, conflict = false) => {
+    const { edit, addition } = typed.current
     if (work.kind === 'add') {
       const made = list.find((i) => i.code === work.body.code)
       if (made === undefined) {
@@ -114,7 +127,10 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
         return unknown && !conflict ? say('warning', 'まだ足されていません。入力は残っています。もう一度［項目を足す］を押してください。') : say('error', '足していません。入力は残っています。もう一度［項目を足す］を押してください。')
       }
       uncertain.current = null
-      if (made.name === work.body.name && made.kind === work.body.kind && made.displayOrder === work.body.displayOrder) {
+      const { body } = work
+      // 送った後に、足す欄を直していないか（全部消したのは、直したうちに数えない）
+      const asSent = !isTouched(addition) || (addition.name.trim() === body.name && addition.kind === body.kind && (addition.order === null || parseOrder(addition.order) === body.displayOrder))
+      if (asSent && made.name === body.name && made.kind === body.kind && made.displayOrder === body.displayOrder) {
         clearAddition()
         return say('done', `「${made.name}」を足しました（${now()}）。`)
       }
@@ -146,14 +162,16 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
       return say('error', `「${edit.base.name}」は、一覧にありません。直していた欄を閉じました。`)
     }
     const found = findEdit(edit, work.sent, item, unknown)
-    if (found.kind === 'unchanged')
-      return unknown
-        ? say('warning', '保存できたか、確かめられませんでした。項目を読み直したところ、まだ変わっていません。入力は残っています。もう一度［保存する］を押してください。')
-        : say('warning', '保存していません。入力は残っています。もう一度［保存する］を押してください。')
+    if (found.kind === 'unchanged') {
+      // 元の内容に戻してあれば［保存する］は押せないので、頼まない
+      const next = touchedFields(edit).length === 0 ? '' : '入力は残っています。もう一度［保存する］を押してください。'
+      return say('warning', `${unknown ? '保存できたか、確かめられませんでした。項目を読み直したところ、まだ変わっていません。' : '保存していません。'}${next}`)
+    }
     // revision が進んだので、前の要求が遅れて届いても 409 になり、二重に変わらない
     uncertain.current = null
-    if (found.kind === 'changed') {
+    if (found.kind === 'changed' || found.kind === 'sentOnly') {
       setEdit(found.edit)
+      if (found.kind === 'sentOnly') return say('warning', `「${item.name}」は、前に押したときの内容で保存されています。今の入力は保存していません。今の内容と見比べて、保存するときは、もう一度［保存する］を押してください。`)
       return say('warning', 'この項目は、開いた後に変更されていました。まだ保存していません。あなたの入力は残っています。今の内容と見比べて、もう一度［保存する］を押してください。')
     }
     closeEdit()
@@ -215,6 +233,7 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
     if (list === null || !alive.current) return
     const p = pending.current
     pending.current = null
+    keepWriting.current = isField(document.activeElement)
     if (p !== null) settle(p.work, list, p.unknown)
     else setMessage(null)
   }
@@ -261,14 +280,18 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
   }
 
   const additionOrder = addition.order ?? String(nextOrder(all))
-  const additionTouched = addition.name !== '' || addition.kind !== '' || addition.order !== null
+  const additionTouched = isTouched(addition)
   const additionNameError = additionChecked || hasInvisible(addition.name) ? nameError(addition.name, all, null) : null
-  /** 足す欄で、入力の誤りで止めた回数。誤りの文が画面の下に隠れないように送る。 */
+  /** 足す欄で、入力の誤りで止めた回数。 */
   const [additionStops, setAdditionStops] = useState(0)
-  const addFormRef = useRef<HTMLFormElement>(null)
+  /** 足す欄と、標準の項目へ導く文（HZ-628）の全体。欄に入れたとき・誤りで止めたとき・キーボードで移ったときに、下の文までが見えるように送る（V-QS-14）。 */
+  const addAreaRef = useRef<HTMLDivElement>(null)
+  const showAddArea = () => addAreaRef.current?.scrollIntoView?.({ block: 'nearest' })
   useLayoutEffect(() => {
-    if (additionStops > 0) addFormRef.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [additionStops])
+    if (additionTouched) showAddArea()
+  }, [additionTouched, addition.name, addition.kind, addition.order, additionStops])
+  /** マウスを押している間は送らない（欄やボタンが指の下から動くと、文字を選んでしまう・押せない）。入れ始めたときに送る。 */
+  const pressing = useRef(false)
   const addNameRef = useRef<HTMLInputElement>(null)
   const addOrderRef = useRef<HTMLInputElement>(null)
   const add = (e: FormEvent) => {
@@ -478,8 +501,13 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
                   </Panel>
                   {canUpdate && (
                     <Panel title="項目を足す" variant="card">
-                      <div className={styles.gap}>
-                        <form ref={addFormRef} className={styles.addFields} noValidate onSubmit={add}>
+                      <div
+                        ref={addAreaRef} className={styles.gap} onPointerDown={() => (pressing.current = true)} onPointerUp={() => (pressing.current = false)} onPointerCancel={() => (pressing.current = false)}
+                        onFocus={() => {
+                          if (!pressing.current) showAddArea()
+                        }}
+                      >
+                        <form className={styles.addFields} noValidate onSubmit={add}>
                           <div>
                             <TextField
                               ref={addNameRef} label="名前" hint={`${nameMax}文字まで。例：家族の病気`} fill className={styles.wide} value={addition.name} readOnly={sending !== null} error={additionNameError}

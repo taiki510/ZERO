@@ -632,9 +632,15 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     // 読み終える前に職員が動かしたフォーカスは奪わない
     if (document.activeElement === null || document.activeElement === document.body) focusFirst()
   }, [ready, focusFirst])
+  // 問診を始めた・画像を付けた後に1回だけ移す。focusFirst は項目の一覧を読み直すたびに替わるので、当てた回を覚えておく：
+  // もう一度当てると、書いている間に「あり」へ移り、打った空白で選ばれる。待つ間に職員が移したフォーカスも奪わない（UI-7-6）
+  const focusApplied = useRef(0)
   useEffect(() => {
-    if (focusField > 0) focusFirst()
-  }, [focusField, focusFirst])
+    if (focusField === focusApplied.current || items === 'loading') return
+    focusApplied.current = focusField
+    const active = document.activeElement
+    if (active === null || active === document.body || active === attachRef.current) focusFirst()
+  }, [focusField, focusFirst, items])
   // 窓を閉じた後（やめる・結果が分からないまま閉じる）：開く前のボタンが押せずフォーカスが body に落ちたら、置き直す（UI-7-6）。
   // ［確認済みにする］は、履歴を読む間に押せなくなるので、窓が戻し先を覚えられない
   const hasDialog = dialog !== null

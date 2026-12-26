@@ -1,7 +1,8 @@
 // #546（画面QS：問診の項目の設定）：受入テスト（questionnaireItemSettings.acceptance.test.tsx）の外で、実装で足した振る舞いの試験。
 // 設計は docs/specs/questionnaire-intake.md 17.19 の3〜5 と、画面の設計のコメント 8079148432。
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Workspace } from '../shell/Workspace'
 import { adminPath, asAdmin, facilityRow, itemAnswer, itemsBody, mainText, serveItems, settle, squeeze, standardRows, type ItemRow, type ItemServer } from './itemsKit.test'
 import { asClerk, checked, holder, nav, once, openQuestionnaire, problem, questionnaire, reply, show, type Call } from './testkit.test'
 
@@ -217,6 +218,164 @@ describe('直しの結果が分からないまま送り直して断られた・�
     expect(squeeze(editor().textContent)).toContain('今保存されている内容：10')
     expect(squeeze(editor().textContent)).not.toContain('今保存されている内容：喫煙')
     expect(within(editor()).queryByRole('checkbox')).toBeNull()
+  })
+})
+
+describe('V-QS-9（コードと動作確認の M1）：結果が分からず読み直しもできない間に入力を直しても、その入力が黙って消えず、完了と出ない', () => {
+  const reload = () => fireEvent.click(button(screen.getByRole('main'), 'もう一度読み込む'))
+  const unreadable = (server: ItemServer) => once(server, 'GET', itemsGet, () => problem(500, 'internal-error'))
+  /** 「たばこ」を直して保存し、応答も読み直しも失う。arrive なら、サーバーでは済んでいる。 */
+  async function lose(change: () => void, arrive = true): Promise<ItemServer> {
+    const server = await open()
+    fireEvent.click(button(row('たばこ'), '変える'))
+    change()
+    once(server, 'PUT', /item-tobacco$/, arrive ? processedOnly(server) : offline)
+    unreadable(server)
+    fireEvent.click(button(editor(), '保存する'))
+    await seen('下は、前に読んだ内容です。')
+    return server
+  }
+  const rename = (name: string) => {
+    type(editor(), '名前', name)
+    fireEvent.click(within(editor()).getByRole('checkbox'))
+  }
+
+  it('直す：前の内容は保存されていて、その後に名前を直した。入力を残し、今の入力は保存していないと書く。次の保存で通る', async () => {
+    const server = await lose(() => rename('たばこを吸うか'))
+    type(editor(), '名前', '今もたばこを吸うか')
+    reload()
+    await seen('「たばこを吸うか」は、前に押したときの内容で保存されています。今の入力は保存していません。')
+    expect(mainText()).not.toContain('入力した内容になっています')
+    expect(field(editor(), '名前').value).toBe('今もたばこを吸うか')
+    expect(squeeze(editor().textContent)).toContain('今保存されている内容：たばこを吸うか')
+    fireEvent.click(within(editor()).getByRole('checkbox'))
+    fireEvent.click(button(editor(), '保存する'))
+    await seen('「今もたばこを吸うか」を保存しました（')
+    expect(writes(server).map((c) => [c.body.name, c.body.expectedRevision])).toEqual([['たばこを吸うか', 1], ['今もたばこを吸うか', 2]])
+  })
+
+  it.each([
+    ['並び順を直し始めの値に戻した', () => type(editor(), '並び順', '10'), () => field(editor(), '並び順').value, '10', '今保存されている内容：15'],
+    ['並び順を、読めない文字に書きかえた', () => type(editor(), '並び順', 'あ'), () => field(editor(), '並び順').value, 'あ', '今保存されている内容：15'],
+    ['「使わない」を「使う」に戻した', () => state('on'), () => within(editor()).getByRole<HTMLSelectElement>('combobox', { name: '状態' }).value, 'on', '今保存されている内容：使わない'],
+  ])('直す：前の内容は保存されていて、その後に%s。前の内容へ黙って戻さない', async (_, change, value, kept, saved) => {
+    await lose(() => {
+      type(editor(), '並び順', '15')
+      state('off')
+    })
+    change()
+    reload()
+    await seen('「たばこ」は、前に押したときの内容で保存されています。今の入力は保存していません。')
+    expect(value()).toBe(kept)
+    expect(squeeze(editor().textContent)).toContain(saved)
+    expect(button(editor(), '保存する').disabled).toBe(false)
+  })
+
+  it('直す：届いていなくて、その後に名前を直した。直した名前のまま残り、次はその名前で送る。元の名前に戻していれば、押せないボタンを押すように頼まない', async () => {
+    const server = await lose(() => rename('たばこを吸うか'), false)
+    type(editor(), '名前', '今もたばこを吸うか')
+    reload()
+    await seen('まだ変わっていません。入力は残っています。もう一度［保存する］を押してください。')
+    expect(field(editor(), '名前').value).toBe('今もたばこを吸うか')
+    fireEvent.click(within(editor()).getByRole('checkbox'))
+    once(server, 'PUT', /item-tobacco$/, offline)
+    unreadable(server)
+    fireEvent.click(button(editor(), '保存する'))
+    await seen('下は、前に読んだ内容です。')
+    type(editor(), '名前', 'たばこ')
+    reload()
+    await seen('まだ変わっていません。')
+    expect(mainText()).not.toContain('もう一度［保存する］')
+    expect(itemOf(server, 'item-tobacco').name).toBe('たばこ')
+  })
+
+  it('直す：［もう一度読み込む］の応答を待つ間に打った文字も、別の人の変更の後の読み直しで戻さない。打っている欄からフォーカスを奪わない', async () => {
+    const server = await lose(() => rename('たばこを吸うか'), false)
+    server.rename('item-tobacco', '喫煙')
+    const held = holder()
+    once(server, 'GET', itemsGet, held.hold)
+    reload()
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    field(editor(), '名前').focus()
+    type(editor(), '名前', 'たばこを吸いますか')
+    await held.deliver(0, () => reply(itemsBody(server.rows, true)))
+    await seen('この項目は、開いた後に変更されていました。まだ保存していません。')
+    expect(field(editor(), '名前').value).toBe('たばこを吸いますか')
+    expect(squeeze(editor().textContent)).toContain('今保存されている内容：喫煙')
+    expect(document.activeElement).toBe(field(editor(), '名前'))
+  })
+
+  it('足す：前の内容で足されていて、その後に名前を直した。「足しました」と書かず、入力を残す。次に足すときは別の符号', async () => {
+    const server = await open()
+    fillAdd('運動')
+    once(server, 'POST', /questionnaire-items$/, processedOnly(server))
+    unreadable(server)
+    fireEvent.click(button(addCard(), '項目を足す'))
+    await seen('下は、前に読んだ内容です。')
+    type(addCard(), '名前', '運動の回数')
+    reload()
+    await seen('「運動」は、前に押したときの内容で足されています。今の入力は足していません。')
+    expect(mainText()).not.toContain('を足しました（')
+    expect(field(addCard(), '名前').value).toBe('運動の回数')
+    fireEvent.click(button(addCard(), '項目を足す'))
+    await seen('「運動の回数」を足しました（')
+    expect(server.rows.filter((r) => r.name.startsWith('運動')).map((r) => r.name)).toEqual(['運動', '運動の回数'])
+    const codes = writes(server).map((c) => c.body.code)
+    expect(codes[1]).not.toBe(codes[0])
+  })
+
+  it('足す：前の内容で足されていて、入力を直していなければ、「足しました」と伝えて欄を空にする', async () => {
+    const server = await open()
+    fillAdd('運動')
+    once(server, 'POST', /questionnaire-items$/, processedOnly(server))
+    unreadable(server)
+    fireEvent.click(button(addCard(), '項目を足す'))
+    await seen('下は、前に読んだ内容です。')
+    reload()
+    await seen('「運動」を足しました（')
+    expect(field(addCard(), '名前').value).toBe('')
+    expect(writes(server)).toHaveLength(1)
+  })
+})
+
+describe('V-QS-14・HZ-628（画面の U2）：足す欄に入れると、標準の項目へ導く文までが見えるように送る（見えることは通し試験）', () => {
+  const original = Element.prototype.scrollIntoView
+  afterEach(() => {
+    Element.prototype.scrollIntoView = original
+  })
+  /** 札の文と足す欄の両方を含む部分を送った回数。 */
+  const watch = () => {
+    const sent = vi.fn()
+    Element.prototype.scrollIntoView = function (this: Element) {
+      if (squeeze(this.textContent).includes('標準の項目に書き写します。足した項目の答えは') && this.contains(field(addCard(), '名前'))) sent()
+    }
+    return sent
+  }
+
+  it('名前を打ったとき・キーボードで欄へ移ったときに送る。マウスで押した瞬間には送らない（押している間に欄が動かない）', async () => {
+    await open()
+    const sent = watch()
+    fireEvent.pointerDown(field(addCard(), '名前'))
+    field(addCard(), '名前').focus()
+    expect(sent, 'マウスで押した瞬間').not.toHaveBeenCalled()
+    fireEvent.pointerUp(field(addCard(), '名前'))
+    type(addCard(), '名前', '食べ物のアレルギー')
+    expect(sent, '名前を打った').toHaveBeenCalledTimes(1)
+    within(addCard()).getByRole('combobox', { name: '答えの形' }).focus()
+    expect(sent, 'キーボードで移った').toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('一覧の読みが 401（セキュリティの R1）', () => {
+  it('ログインへ戻す処理を呼び、項目がないと読ませない', async () => {
+    const server = serveItems({}, standardRows())
+    once(server, 'GET', itemsGet, () => problem(401, 'unauthorized'))
+    const onUnauthorized = vi.fn()
+    render(<Workspace session={asAdmin} patient={null} onUnauthorized={onUnauthorized} onLock={() => undefined} onLogout={async () => undefined} />)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+    fireEvent.click(await nav().findByRole('button', { name: heading }))
+    await waitFor(() => expect(onUnauthorized).toHaveBeenCalledTimes(1))
+    expect(mainText()).not.toContain('問診の項目がありません。')
   })
 })
 

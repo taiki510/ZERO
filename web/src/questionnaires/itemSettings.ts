@@ -87,9 +87,18 @@ export function contentOf(e: Edit): ItemContent {
   return { name: touched.includes('name') ? e.name.trim() : e.base.name, displayOrder: touched.includes('order') ? (parseOrder(e.order) ?? e.base.displayOrder) : e.base.displayOrder, active: e.active }
 }
 const sameContent = (a: ItemContent, b: ItemContent) => a.name === b.name && a.displayOrder === b.displayOrder && a.active === b.active
-/** 読み直した今の内容に、触った欄だけを載せ替える。同じになった欄は、触っていない扱いに戻す。 */
-function rebaseEdit(e: Edit, now: ItemSetting): Edit {
+/** 送った後に書き換えた欄（読み直せない間も欄は書ける）。読めない並び順も、書き換えたうちに数える。 */
+function changedSince(e: Edit, sent: ItemContent): EditField[] {
   const touched = touchedFields(e)
+  return [
+    ...((touched.includes('name') ? e.name.trim() : e.base.name) !== sent.name ? ['name' as const] : []),
+    ...((touched.includes('order') ? parseOrder(e.order) : e.base.displayOrder) !== sent.displayOrder ? ['order' as const] : []),
+    ...(e.active !== sent.active ? ['active' as const] : []),
+  ]
+}
+/** 読み直した今の内容に、触った欄だけを載せ替える（送った後に元の内容へ戻した欄も、触った欄）。同じになった欄は、触っていない扱いに戻す。 */
+function rebaseEdit(e: Edit, sent: ItemContent, now: ItemSetting): Edit {
+  const touched = [...touchedFields(e), ...changedSince(e, sent)]
   const next: Edit = {
     base: now, agreed: false, compare: [],
     name: touched.includes('name') ? e.name : now.name, order: touched.includes('order') ? e.order : String(now.displayOrder), active: touched.includes('active') ? e.active : now.active,
@@ -99,18 +108,20 @@ function rebaseEdit(e: Edit, now: ItemSetting): Edit {
 
 /**
  * 保存が断られた・結果が分からないときに、読み直した今の内容から分かること。
- * unknown は、前に送った要求が届いたか分からないこと（届いて済んでいれば saved）。
+ * unknown は、前に送った要求が届いたか分からないこと（届いて済んでいれば saved。送った後に入力を直していれば sentOnly：保存されたのは前の内容だけ）。
+ * e は、読み直しを待った後の、今の入力。
  */
 export type EditFinding =
   | { readonly kind: 'saved' | 'unchanged' | 'renamed' | 'already' }
-  | { readonly kind: 'changed'; readonly edit: Edit }
+  | { readonly kind: 'changed' | 'sentOnly'; readonly edit: Edit }
 export function findEdit(e: Edit, sent: ItemContent, now: ItemSetting, unknown: boolean): EditFinding {
-  if (unknown && sameContent(now, sent)) return { kind: 'saved' }
+  const arrived = unknown && sameContent(now, sent)
+  if (arrived && changedSince(e, sent).length === 0) return { kind: 'saved' }
   if (now.revision === e.base.revision) return { kind: 'unchanged' }
   // 標準の項目が別の名前になっていたら、状態だけの直しを続けさせない（違う名前のまま使うにしない。QS-b）
   if (!hasStandardName(now)) return { kind: 'renamed' }
-  const edit = rebaseEdit(e, now)
-  return edit.compare.length === 0 ? { kind: 'already' } : { kind: 'changed', edit }
+  const edit = rebaseEdit(e, sent, now)
+  return edit.compare.length === 0 ? { kind: 'already' } : { kind: arrived ? 'sentOnly' : 'changed', edit }
 }
 /** 「今の内容：名前「たばこを吸うか」、並び順 10、「使う」。」。標準の項目は状態だけ。 */
 export const nowText = (i: ItemSetting) => (i.standardKind === null ? `今の内容：名前「${i.name}」、並び順 ${i.displayOrder}、「${activeText(i.active)}」。` : `今の内容：「${activeText(i.active)}」。`)
