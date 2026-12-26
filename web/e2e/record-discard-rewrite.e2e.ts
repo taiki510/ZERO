@@ -109,6 +109,8 @@ async function expectKeptInNewDraft(page: Page, visit: Visit, old: Draft, text: 
   const refused = await api(page, 'PUT', `/api/records/${old.recordId}/draft`, {
     patientId: visit.patientId,
     encounterId: visit.encounterId,
+    versionNumber: 1,
+    attemptNumber: 1,
     expectedRevision: old.revision,
     clinicalAt: old.clinicalAt,
     subjective: '破棄した記録への書き込み',

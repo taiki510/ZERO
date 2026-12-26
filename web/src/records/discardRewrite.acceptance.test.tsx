@@ -254,7 +254,7 @@ class FakeServer {
       const base = this.drafts.find((d) => d.recordId === one[1] && d.state === 'finalized')!
       const attemptNumber = this.drafts.filter((d) => d.recordId === one[1] && d.versionNumber === 2).length + 1
       this.drafts.push({ ...base, createRequestId: null, versionNumber: 2, attemptNumber, revision: 1, correctionReason: null, state: 'live' })
-      return json({ recordId: one[1], versionNumber: 2, revision: 1 }, 201)
+      return json({ recordId: one[1], versionNumber: 2, attemptNumber: 1, revision: 1 }, 201)
     }
     const m = /^\/api\/patients\/(p-[12])(\?.*)?$/.exec(url)
     if (m && method === 'GET') return json(detail(m[1] === 'p-2' ? jiro : taro))

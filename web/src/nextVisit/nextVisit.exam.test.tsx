@@ -40,7 +40,7 @@ function server(s: Server = {}) {
           encounterId: id,
           patientId: p.patientId,
           finalizedVersions: [],
-          myDrafts: [{ recordId: `r-${id}`, versionNumber: 1, revision: 1, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '' }],
+          myDrafts: [{ recordId: `r-${id}`, versionNumber: 1, attemptNumber: 1, revision: 1, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '' }],
           otherDrafts: [],
         })
       case '/prescriptions':

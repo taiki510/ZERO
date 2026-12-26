@@ -332,6 +332,8 @@ test('V-43：未読の一覧で、10件・3つの状態・氏名と書いた管�
   await dietitian.close()
   const m = doctor.page
   // 本物の応答の1件を写して10件にする（項目の名前と形は本物のまま。変えるのは、行ごとに違うはずの値だけ）
+  // ID は、サーバーと同じく、読み直しても変わらない値にする。要求のたびに作ると、行を押した後に届いた読み直しの応答で、選択が外れて行も作り直される（#714）
+  const ids = Array.from({ length: 10 }, () => ({ recordId: crypto.randomUUID(), versionId: crypto.randomUUID(), patientId: crypto.randomUUID() }))
   await m.route('**/api/nutrition-records/unread', async (route) => {
     const response = await route.fetch()
     const real = (await response.json()) as { items: (Json & { patient: Json; author: Json; finalizedAt: string })[] }
@@ -339,13 +341,13 @@ test('V-43：未読の一覧で、10件・3つの状態・氏名と書いた管�
     const states = ['unread', 'unread_corrected', 'voided_unacknowledged']
     const items = Array.from({ length: 10 }, (_, i) => ({
       ...one,
-      recordId: crypto.randomUUID(),
-      versionId: crypto.randomUUID(),
+      recordId: ids[i]!.recordId,
+      versionId: ids[i]!.versionId,
       state: states[i % 3],
       versionNumber: i % 3 === 0 ? 1 : 2,
       voidedAt: i % 3 === 2 ? one.finalizedAt : null,
       author: { ...one.author, displayName: LONG_STAFF },
-      patient: { ...one.patient, patientId: crypto.randomUUID(), patientNumber: String(900001 + i), name: '架空 長名前春子左衛門' },
+      patient: { ...one.patient, patientId: ids[i]!.patientId, patientNumber: String(900001 + i), name: '架空 長名前春子左衛門' },
     }))
     return route.fulfill({ response, json: { ...real, items } })
   })

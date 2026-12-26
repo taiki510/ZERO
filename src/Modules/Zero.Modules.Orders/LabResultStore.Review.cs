@@ -32,7 +32,7 @@ internal sealed record LiveReportSummary(
     public bool SameSpecimenUnlinked { get; init; }
 
     /// <summary>同じ検体と見なす条件（6.2.1）の材料。</summary>
-    public LabResultMatching.LinkFacts LinkFacts => new(LinkId, ReportId, PatientId, LabOrderId, CollectedOn, OrderRefText);
+    public LabResultMatching.LinkFacts LinkFacts => new(LinkId, ReportId, LinkNo, PatientId, LabOrderId, CollectedOn, OrderRefText);
 }
 
 /// <summary>患者の今の値の1点（6.3 の CurrentPatientLabValues）。</summary>
@@ -64,11 +64,15 @@ internal sealed record LabReportRevisionRow(short RevisionNo, Guid? CorrectionId
 
 /// <summary>
 /// 取消の知らせ（6.7）。患者は取り消した結び付けの患者。Remaining は、同じ検体かもしれないのに同じ患者に残っている報告（取り込みメモ 6.4.1。#1145）。
-/// ByThisReport は、取り消した結び付けそのもので自分が確認・指示したか（偽なら、残っている報告の側だけ）。
+/// ByThisReport は、取り消した結び付けか、同じ報告の同じ患者への前の結び付けで、自分が確認・指示したか（偽なら、残っている報告の側だけ。#1199）。
+/// ReviewedAt は、取り消した結び付けそのものでの自分の確認。前の結び付けだけに関わった医師では null。
 /// </summary>
-internal sealed record UnlinkNoticeRow(LabResultMatching.LinkFacts Link, short LinkNo, string ItemNames, DateTimeOffset? ReviewedAt, DateTimeOffset UnlinkedAt,
-    Guid UnlinkedBy, string Reason, bool ByThisReport)
+internal sealed record UnlinkNoticeRow(LabResultMatching.LinkFacts Link, string ItemNames, DateTimeOffset? ReviewedAt, DateTimeOffset UnlinkedAt, Guid UnlinkedBy, string Reason)
 {
+    public bool ByThisReport { get; init; }
+
+    public short LinkNo => Link.LinkNo;
+
     public Guid ReportId => Link.ReportId;
 
     public Guid LinkId => Link.LinkId;
@@ -416,6 +420,7 @@ internal sealed partial class LabResultStore
     /// @me が確認したか、対応を指示した（#536。結果への対応の設計メモ 6.7）、取り消した結び付けで、@me がまだ既読にしていないもの。
     /// 確認していない指示した医師の行では、確認の日時は null。
     /// 加えて、同じ検体かもしれない別の報告が同じ患者に結び付いて生きていて、@me がその報告を確認したか対応を指示したもの（取り込みメモ 6.4.1。#1145）。
+    /// どちらの側も、その結び付けだけでなく、同じ報告の同じ患者への前の結び付けで確認・指示した場合を含む（#1199。LabResultMatching.InvolvedUpTo）。
     /// 取り消した報告が同じ患者に結び付け直されていても、結び付けや確認が取消より後でも出す（知らせを漏らさない側に倒す）。
     /// </summary>
     public async Task<List<UnlinkNoticeRow>> UnlinkNoticesForMeAsync(CancellationToken ct)
@@ -423,33 +428,39 @@ internal sealed partial class LabResultStore
         // 候補：まだ既読にしていない取消で、同じ患者のどれかの結び付けに @me が関わっているもの。相手に当たるかは、下で照合の規則を使って決める。
         var candidates = await Db.QueryAsync($"""
             WITH mine AS (
-                SELECT m.id, m.patient_id FROM orders.lab_result_link m
+                SELECT m.patient_id FROM orders.lab_result_link m
                 WHERE EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.tenant_id = m.tenant_id AND w.link_id = m.id AND w.reviewed_by = @me)
                    OR EXISTS (SELECT 1 FROM orders.lab_followup x WHERE x.tenant_id = m.tenant_id AND x.link_id = m.id AND x.instructed_by = @me)
             )
-            SELECT l.id, r.id, u.patient_id, l.lab_order_id, r.collected_on, r.order_ref_text, l.link_no,
+            SELECT l.id, r.id, l.link_no, u.patient_id, l.lab_order_id, r.collected_on, r.order_ref_text,
                 coalesce((SELECT string_agg(cur.item_name, '・' ORDER BY cur.item_no) FROM {CurrentValuesOfReport} cur), ''),
                 (SELECT max(w.reviewed_at) FROM orders.lab_result_review w WHERE w.tenant_id = l.tenant_id AND w.link_id = l.id AND w.reviewed_by = @me),
-                u.unlinked_at, u.unlinked_by, u.reason, EXISTS (SELECT 1 FROM mine WHERE mine.id = l.id)
+                u.unlinked_at, u.unlinked_by, u.reason
             FROM orders.lab_result_unlink u
             JOIN orders.lab_result_link l ON l.tenant_id = u.tenant_id AND l.id = u.link_id
             JOIN orders.lab_report r ON r.tenant_id = l.tenant_id AND r.id = l.report_id
             WHERE EXISTS (SELECT 1 FROM mine WHERE mine.patient_id = u.patient_id)
               AND NOT EXISTS (SELECT 1 FROM orders.lab_result_unlink_ack a WHERE a.tenant_id = u.tenant_id AND a.link_id = u.link_id AND a.staff_id = @me)
             ORDER BY u.unlinked_at, r.id
-            """, r => new UnlinkNoticeRow(
-                new LabResultMatching.LinkFacts(r.GetGuid(0), r.GetGuid(1), r.GetGuid(2), Opt<Guid>(r, 3), r.GetFieldValue<DateOnly>(4), Text(r, 5)),
-                r.GetInt16(6), r.GetString(7), Opt<DateTimeOffset>(r, 8), r.GetFieldValue<DateTimeOffset>(9), r.GetGuid(10), r.GetString(11), r.GetBoolean(12)),
+            """, r => new UnlinkNoticeRow(MapLinkFacts(r, 0), r.GetString(7), Opt<DateTimeOffset>(r, 8), r.GetFieldValue<DateTimeOffset>(9), r.GetGuid(10), r.GetString(11)),
             ct, ("me", CurrentStaff.Value));
 
-        var live = (await LiveLinksOfPatientsAsync(candidates.Select(c => c.PatientId).Distinct().ToList(), ct)).ToLookup(l => l.Link.PatientId);
+        var patients = candidates.Select(c => c.PatientId).Distinct().ToList();
+        var involved = (await LinksInvolvingMeAsync(patients, ct)).ToLookup(l => l.PatientId);
+        var live = (await LiveLinksOfPatientsAsync(patients, ct)).ToLookup(l => l.Link.PatientId);
         var result = new List<UnlinkNoticeRow>();
         foreach (var candidate in candidates)
         {
             var remaining = RemainingAfter(candidate.Link, live[candidate.PatientId]);
-            if (candidate.ByThisReport || remaining.Any(x => x.Row.ReviewedByMe || x.Row.InstructedByMe))
+            var byThisReport = LabResultMatching.InvolvedUpTo(candidate.Link, involved[candidate.PatientId]);
+            if (byThisReport || remaining.Any(x => LabResultMatching.InvolvedUpTo(x.Row.Link, involved[candidate.PatientId])))
             {
-                result.Add(candidate with { Remaining = remaining, NowLinkedToThisPatient = live[candidate.PatientId].Any(l => l.Link.ReportId == candidate.ReportId) });
+                result.Add(candidate with
+                {
+                    ByThisReport = byThisReport,
+                    Remaining = remaining,
+                    NowLinkedToThisPatient = live[candidate.PatientId].Any(l => l.Link.ReportId == candidate.ReportId),
+                });
             }
         }
 

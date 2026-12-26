@@ -19,6 +19,8 @@ export type QuoteContextValue = {
   readonly removes: readonly string[]
   /** 上限の件数に達した。 */
   readonly full: boolean
+  /** 今は受け付けない（記録の確定へ進む間。#1138）。 */
+  readonly paused: boolean
   readonly quote: (values: readonly QuotedValue[]) => void
   /** 参照の面と候補を読み直す（表示している値が古いとき）。 */
   readonly reread: () => void

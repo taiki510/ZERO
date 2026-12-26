@@ -81,6 +81,15 @@ export type PendingRow = IdentityRow & {
   readonly reviewedByMe: boolean
 }
 
+/** 残っている報告の1件。下の2つは、応答になければ null（窓で「読み込めていません」と出し、記録させない。lab-result-followups.md 6.6b の8）。 */
+export type RemainingAfterUnlink = RemainingReport & {
+  readonly reviewedByMe: boolean
+  /** この報告を自分が確認したか、対応を指示した。自分がこの知らせを確かめたと記録すると、この報告への対応を対応済みにできるようになる。 */
+  readonly concernsMe: boolean | null
+  /** この報告の結果を、患者に伝えた記録がある。 */
+  readonly toldPatient: boolean | null
+}
+
 /** 結び付けの取消の知らせ（6.7）。患者は前の患者。 */
 export type UnlinkNotice = IdentityRow & {
   readonly reportId: string
@@ -96,7 +105,7 @@ export type UnlinkNotice = IdentityRow & {
   /** 取り消した報告が、その後この患者に結び付け直されている。 */
   readonly nowLinkedToThisPatient: boolean
   /** 同じ検体かもしれないのに、この患者に結び付いたままの別の報告。並びがない応答は使わない（残りがないように見せない）。 */
-  readonly remaining: readonly (RemainingReport & { readonly reviewedByMe: boolean })[]
+  readonly remaining: readonly RemainingAfterUnlink[]
 }
 
 /** 取り込めていない訂正の知らせ（6.10 の3）。患者は今の結び付けの患者。 */
@@ -164,7 +173,15 @@ export function parsePending(v: unknown): PendingList {
       unlinkReason: optStr(n.unlinkReason),
       basis: n.basis === 'remaining-report' ? 'remaining-report' : 'this-report',
       nowLinkedToThisPatient: n.nowLinkedToThisPatient === true,
-      remaining: list(n.remaining).map((m) => ({ ...parseRemainingReport(m), reviewedByMe: rec(m).reviewedByMe === true })),
+      remaining: list(n.remaining).map((m): RemainingAfterUnlink => {
+        const { reviewedByMe, concernsMe, toldPatient } = rec(m)
+        return {
+          ...parseRemainingReport(m),
+          reviewedByMe: reviewedByMe === true,
+          concernsMe: typeof concernsMe === 'boolean' ? concernsMe : null,
+          toldPatient: typeof toldPatient === 'boolean' ? toldPatient : null,
+        }
+      }),
     }
   })
   const blockedNotices = (Array.isArray(r.blockedCorrectionNotices) ? r.blockedCorrectionNotices : []).map((x): BlockedNotice => {

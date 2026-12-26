@@ -5,13 +5,15 @@
  * disease-input：病名の入れかけがある（下書きがないので保存できない）。disease-unknown：病名を確定できたかどうか分かっていない（diseases-ui.md 7.1）。
  * guide-input・guide-unknown：次回の目安の、保存していない入力・保存できたかどうか分かっていないもの（目安は下書きを持たない。next-visit-guide.md 3.2・14.8）。
  * addendum-input：追記の下書きに保存していない入力がある（追記の下書きは自動では保存しない。#548 の画面の確認の必須3）。
+ * kept-input：別の画面で確定・破棄された下書きに保存できなかった入力が、記録の面に残っている（#1183）。
  */
-export type ExamLeft = 'unsaved' | 'disease-input' | 'disease-unknown' | 'addendum-input' | 'guide-input' | 'guide-unknown'
+export type ExamLeft = 'unsaved' | 'kept-input' | 'disease-input' | 'disease-unknown' | 'addendum-input' | 'guide-input' | 'guide-unknown'
 
 export const examLeftHeads: Record<ExamLeft, string> = {
   'disease-unknown': '病名を確定できたかどうか分かっていません。',
   'guide-unknown': '次回の目安を保存できたかどうか分かっていません。',
   unsaved: '診察の記録の入力を、下書きとして保存できませんでした。',
+  'kept-input': '保存できなかった入力が、記録の面に残っています。',
   'disease-input': '入れかけの病名があります（病名は確定するまで保存されません）。',
   'guide-input': '次回の目安に、保存していない入力があります（目安は自動では保存されません）。',
   'addendum-input': '追記の下書きに、保存していない入力があります（追記の下書きは自動では保存されません）。',

@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：継続管理の集計（#558）</title>
+<link rel="stylesheet" href="cm.css">
+</head>
+<body>
+<!--
+  docs/specs/care-metrics.md 14.3 の画面 K9（継続管理の集計）の見本。
+  場面：2026/12/01（火）09:00、医師が打合せの前に左の列から開いた直後。期間は既定の前の月（2026/11）。
+  最も行が増える組：受診中断は条件の値が途中で変わり、1つの条件の設定が読めなかった間がある（臨床安全の再確認の R1）。
+  検査の結果なしは月の途中から使い始めた。11/30 は 17:05 に条件を使って終えた後、17:40 の抽出で連携元を読めなかった。いまの最後の抽出（12/01 08:55）も連携元を読めなかったので、右の2つの数は前の抽出のもの。
+  数・氏名・日数はすべて架空。日数の長短・件数の多少に色や印を付けない。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 一郎　職種：医師</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">受付一覧</a></li>
+        <li><a href="#">予約一覧</a></li>
+        <li><a href="#">患者を探す（F2）</a></li>
+        <li><a href="#">未確認の結果（3件）</a></li>
+        <li><a href="#">継続管理（対応候補）</a></li>
+        <li class="indent"><a href="#" aria-current="page">集計</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head">
+        <h1>継続管理の集計</h1>
+        <div class="cm-period" role="group" aria-label="集計の期間">
+          <button>前の月</button>
+          <b>2026/11/01〜2026/11/30</b>
+          <button>次の月</button>
+          <button>期間を指定する</button>
+        </div>
+        <span class="spacer"></span>
+        <span class="sub">2026/12/01 09:00 に数えた</span>
+        <button>数え直す</button>
+      </div>
+      <div class="screen-body">
+        <div class="cm-grid">
+          <div class="cm-top">
+            <p>院内の手順の見直しに使う数です。個々の患者の判断や、職員の評価には使いません。どの数も<b>件数で、人数ではありません</b>（同じ患者を2回拾えば2件）。</p>
+            <p><b>抽出の条件を使っていても、拾えない患者・指示があります</b>（台帳に登録していない患者、院内の検査、別の用件の予約がある患者など）。<button class="link">いまの条件での説明を見る</button></p>
+          </div>
+
+          <section class="cm-pane" aria-label="選んだ期間の数" tabindex="0">
+            <table class="cm">
+              <caption class="visually-hidden" hidden>選んだ期間（2026/11/01〜2026/11/30）の作業の数</caption>
+              <thead>
+                <tr>
+                  <th class="w-label" scope="col"><b>選んだ期間の数</b></th>
+                  <th class="w-visit" scope="col"><span class="kindname">受診中断</span><span class="sub">30日のうち18日探した（31回、最後 2026/11/30）</span></th>
+                  <th scope="col"><span class="kindname">検査の結果なし</span><span class="mark caution">一部の日だけ探した</span><span class="cm-asof">30日のうち9日（14回、最後 2026/11/30）<br>ほかの17回は条件を使っていない</span></th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <th scope="row">使っていた条件</th>
+                  <td><div class="cm-lines">
+                    <span>予定の超過：14日 → 21日（2026/11/10 の抽出から）</span>
+                    <span>最終受診からの期間：90日 <span class="mark caution">設定が読めない間があった</span></span>
+                    <span>（2026/11/02 の抽出から、2026/11/05 の前まで）</span>
+                    <span>次回の目安：使っていない</span>
+                  </div></td>
+                  <td><div class="cm-lines"><span>検査の結果なし：使っていない → 14日（2026/11/16 の抽出から）</span></div></td>
+                </tr>
+                <tr class="group"><th colspan="3" scope="colgroup">この期間にしたこと <span class="sub">2026/11/01〜2026/11/30</span></th></tr>
+                <tr>
+                  <th scope="row">拾った作業</th>
+                  <td><button class="link cm-count">9件</button>
+                    <span class="mark caution">設定が読めない間があった</span>
+                    <ul class="cm-break">
+                      <li><span>予定の超過だけ</span><button class="link">5件</button></li>
+                      <li><span>最終受診からの期間だけ</span><button class="link">1件</button></li>
+                      <li><span>予定の超過と最終受診からの期間</span><button class="link">3件</button></li>
+                    </ul></td>
+                  <td>0件<span class="cm-asof">探した9日の中で0件</span></td>
+                </tr>
+                <tr>
+                  <th scope="row">対応済みにした作業<span class="cm-asof sub">受診した人数ではありません</span></th>
+                  <td><ul class="cm-break">
+                      <li><span>予約あり</span><button class="link">3件</button></li>
+                      <li><span>受診を確かめた</span><button class="link">1件</button></li>
+                      <li><span>連絡がつかない</span><button class="link">2件</button></li>
+                      <li><span>ほかの閉じ方（3つ）</span><span>0件</span></li>
+                      <li><b>合計</b><button class="link">6件</button></li>
+                    </ul></td>
+                  <td>0件</td>
+                </tr>
+                <tr class="group"><th colspan="3" scope="colgroup">期間の終わりに残っていた作業 <span class="sub">2026/11/30 が終わった時点（いまの数ではありません）</span></th></tr>
+                <tr>
+                  <th scope="row">開いていた作業</th>
+                  <td><button class="link cm-count">7件</button><span class="cm-asof">作ってから：中央値 6日・最長 40日</span></td>
+                  <td>0件</td>
+                </tr>
+                <tr>
+                  <th scope="row">うち、一度も担当を決めていない</th>
+                  <td><button class="link cm-count">2件</button></td>
+                  <td>0件</td>
+                </tr>
+                <tr class="group"><th colspan="3" scope="colgroup">対応済みにするまでの日数 <span class="sub">この期間に対応済みにした作業だけ。開いたままの作業は入っていません</span></th></tr>
+                <tr>
+                  <th scope="row">担当を決めるまで</th>
+                  <td>中央値 0日・最長 2日<span class="cm-asof">6件の日数。決めないまま閉じた作業：0件</span></td>
+                  <td>対応済みの作業がない</td>
+                </tr>
+                <tr>
+                  <th scope="row">最初に連絡を試みるまで<span class="cm-asof sub">つながったとは限りません</span></th>
+                  <td>中央値 1日・最長 6日<span class="cm-asof">5件の日数。連絡の記録がないまま閉じた作業：1件</span></td>
+                  <td>対応済みの作業がない</td>
+                </tr>
+                <tr>
+                  <th scope="row">閉じるまで</th>
+                  <td>中央値 8日・最長 21日<span class="cm-asof">6件の日数</span></td>
+                  <td>対応済みの作業がない</td>
+                </tr>
+                <tr class="group"><th colspan="3" scope="colgroup">取り消した作業 <span class="sub">2026/11/01〜2026/11/30。日数には入れていません</span></th></tr>
+                <tr>
+                  <th scope="row">取り消した作業</th>
+                  <td><ul class="cm-break"><li><span>重複</span><button class="link">1件</button></li><li><span>ほかの理由（2つ）</span><span>0件</span></li><li><b>合計</b><button class="link">1件</button></li></ul></td>
+                  <td>0件</td>
+                </tr>
+              </tbody>
+            </table>
+            <div class="cm-ledger">
+              <h3>台帳（登録の件数。種類によらない）</h3>
+              <ul>
+                <li>期間の終わりに有効な登録：120件</li>
+                <li>この期間に登録した：6件</li>
+                <li>この期間に終えた：2件（他院へ移った 1件、亡くなった 0件、その他 1件）</li>
+                <li>要確認：3件（2026/11/30 の抽出で確かめた数。いまの数は右）</li>
+              </ul>
+              <h3>抽出</h3>
+              <p>条件を使って終えた抽出：31回・18日。条件を1つも使っていない抽出：0回。連携元を読めなかった抽出：1回。</p>
+              <p>この期間の最後の抽出：2026/11/30 17:40。条件を使って終えた最後の抽出：2026/11/30 17:05。</p>
+              <h3>条件の値の移り変わり（設定を変えた日ではなく、その値で最初に抽出した日）</h3>
+              <table class="cm">
+                <thead><tr><th scope="col">いつの抽出から</th><th scope="col">予定の超過</th><th scope="col">最終受診からの期間</th><th scope="col">次回の目安</th><th scope="col">検査の結果なし</th><th scope="col">共通の値</th></tr></thead>
+                <tbody>
+                  <tr><td>期間の前の最後（2026/10/31）</td><td>14日</td><td>90日</td><td>使っていない</td><td>使っていない</td><td>予定より早い受診を数える日数：7日、対応済みにした後の拾い直し：30日、受診に数える区分：外来（AMB）</td></tr>
+                  <tr><td>2026/11/02（期間の最初の抽出）</td><td>14日</td><td><b>設定が読めない</b></td><td>使っていない</td><td>使っていない</td><td>同じ</td></tr>
+                  <tr><td>2026/11/05</td><td>14日</td><td><b>90日</b></td><td>使っていない</td><td>使っていない</td><td>同じ</td></tr>
+                  <tr><td>2026/11/10</td><td><b>21日</b></td><td>90日</td><td>使っていない</td><td>使っていない</td><td>同じ</td></tr>
+                  <tr><td>2026/11/16</td><td>21日</td><td>90日</td><td>使っていない</td><td><b>14日</b></td><td>同じ</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="cm-pane now" aria-label="いまの数" tabindex="0">
+            <h2>いまの数 <span class="sub">2026/12/01 09:00。選んだ期間によらない</span></h2>
+            <div class="notice caution" role="status"><b>注意</b><span>最後の抽出（2026/12/01 08:55）は連携元を読めませんでした。「閉じた後も残っている患者」と「台帳の要確認」は、前の抽出の数です。その抽出の後に条件に当たった患者は、「開いている作業」にも入っていません。</span></div>
+            <table class="cm">
+              <thead><tr><th scope="col" class="w-now"></th><th scope="col"><b>受診中断</b></th><th scope="col"><b>検査の結果なし</b></th></tr></thead>
+              <tbody>
+                <tr><th scope="row">開いている作業</th><td><button class="link cm-count">6件</button></td><td>0件</td></tr>
+                <tr><th scope="row">うち、担当なし・担当が無効</th><td><button class="link cm-count">3件</button></td><td>0件</td></tr>
+                <tr><th scope="row">閉じた後も残っている患者</th><td><button class="link cm-count">2件</button><span class="cm-asof">2026/11/30 17:05 の抽出</span></td><td>0件<span class="cm-asof">2026/11/30 17:05 の抽出</span></td></tr>
+                <tr><th scope="row">台帳の要確認</th><td colspan="2"><button class="link cm-count">3件</button><span class="cm-asof">2026/11/30 17:05 の抽出</span></td></tr>
+              </tbody>
+            </table>
+            <h3>担当ごとの開いている作業（氏名の順）</h3>
+            <table class="cm counts">
+              <thead><tr><th scope="col" class="w-now">担当</th><th scope="col">受診中断</th><th scope="col">検査の結果なし</th></tr></thead>
+              <tbody>
+                <tr><th scope="row">架空 看子</th><td><button class="link">1件</button></td><td>0件</td></tr>
+                <tr><th scope="row">架空 美咲</th><td><button class="link">2件</button></td><td>0件</td></tr>
+              </tbody>
+            </table>
+          </section>
+        </div>
+      </div>
+      <div></div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

@@ -40,6 +40,7 @@ import {
   type PendingCount,
   type PendingList,
   type PendingRow,
+  type RemainingAfterUnlink,
   type UnlinkNotice,
 } from './pendingApi'
 import { sortRemaining } from './sameSpecimen'
@@ -465,10 +466,23 @@ export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Prop
 const belowText = '下の報告'
 const remainingText = '残っている報告'
 
-/** この知らせが、なぜこの医師に出ているか（basis）。残る報告の側の知らせで「確認済みにした結果です」と読ませない。 */
-function concernText(n: UnlinkNotice, others: string): string | null {
-  if (n.basis === 'remaining-report') return `あなたは、この報告でなく、${others}${n.remaining.some((x) => x.reviewedByMe) ? 'を確認しています。' : 'に対応を指示しています。'}`
-  return n.reviewedAt !== null ? `あなたが ${formatDateTime(n.reviewedAt)} に確認済みにした結果です。` : null
+/**
+ * この知らせが、なぜこの医師に出ているか（basis）。残る報告の側の知らせで「確認済みにした結果です」と読ませない。
+ * 前の結び付けだけに関わった医師にも出る（#1199）。reviewedByMe・concernsMe・reviewedAt は、今の（取り消した）結び付けだけの値なので、どれも当たらなければ
+ * 前の結び付けのことを書く。応答は、前に確認したのか指示したのかを分けないので、文も分けない。
+ */
+function concernText(n: UnlinkNotice, others: string): string {
+  if (n.basis === 'remaining-report') {
+    const why = n.remaining.some((x) => x.reviewedByMe)
+      ? 'を確認しています。'
+      : n.remaining.every((x) => x.concernsMe === false)
+        ? 'が前にこの患者に結び付いていたときに、確認したか、対応を指示しました。'
+        : 'に対応を指示しています。'
+    return `あなたは、この報告でなく、${others}${why}`
+  }
+  if (n.reviewedAt !== null) return `あなたが ${formatDateTime(n.reviewedAt)} に確認済みにした結果です。`
+  // 取り消した結び付けに指示だけを出した医師と、前の結び付けだけに関わった医師。応答では分けられないので、どちらでも正しい文にする
+  return 'あなたは、この結果がこの患者に結び付いていたとき（前の結び付けを含みます）に、確認したか、対応を指示しました。'
 }
 
 /** 患者に伝えたことの文の前半。どの結果をもとに伝えたことかを、残る報告を含めて言う。 */
@@ -486,15 +500,13 @@ function Relinked({ n }: { n: UnlinkNotice }) {
   )
 }
 
-type RemainingItem = UnlinkNotice['remaining'][number]
-
-function remainingState(x: RemainingItem): string {
+function remainingState(x: RemainingAfterUnlink): string {
   if (x.reviewState === 'reviewed') return x.reviewedByMe ? '確認済み（あなたが確認）' : '確認済み'
   return x.reviewState === 'pending-corrected' ? '未確認（訂正あり）' : '未確認'
 }
 
 /** 同じ検体かもしれないのに、この患者に結び付いたままの報告（取り込みメモ 6.4.1。HZ-528）。children は、報告ごとに右に置く操作。 */
-function Remaining({ n, children }: { n: UnlinkNotice; children?: (x: RemainingItem) => ReactNode }) {
+function Remaining({ n, children }: { n: UnlinkNotice; children?: (x: RemainingAfterUnlink) => ReactNode }) {
   if (n.remaining.length === 0) return null
   return (
     <>
@@ -502,7 +514,8 @@ function Remaining({ n, children }: { n: UnlinkNotice; children?: (x: RemainingI
       {sortRemaining(n.remaining).map((x) => (
         <span key={x.reportId} className={styles.noticeLine}>
           <RemainingLine r={x} subject="取り消した結果">
-            {remainingState(x)}。
+            {remainingState(x)}。{x.toldPatient === true && <strong>患者に伝えた記録があります。</strong>}
+            {x.concernsMe === false && 'この報告への対応は、今は、あなたの記録では変わりません。'}
           </RemainingLine>
           {children?.(x)}
         </span>
@@ -540,7 +553,7 @@ function NoticeList({
                   <WhoLine who={n} /> <RowIdentityMarks row={n} />
                 </span>
                 <span className={styles.asWritten}>
-                  {`採取 ${formatDate(n.collectedOn)}　${itemsText(n.itemNames)}。${concernText(n, belowText) ?? ''}${staffText(n.unlinkedBy?.displayName)}が ${formatDateTime(n.unlinkedAt)} に結び付けを取り消しました${n.unlinkReason !== null ? `（理由：${n.unlinkReason}）` : ''}。`}
+                  {`採取 ${formatDate(n.collectedOn)}　${itemsText(n.itemNames)}。${concernText(n, belowText)}${staffText(n.unlinkedBy?.displayName)}が ${formatDateTime(n.unlinkedAt)} に結び付けを取り消しました${n.unlinkReason !== null ? `（理由：${n.unlinkReason}）` : ''}。`}
                 </span>
                 <Relinked n={n} />
                 <Remaining n={n}>
@@ -551,7 +564,7 @@ function NoticeList({
                   )}
                 </Remaining>
                 {n.remaining.length > 0 && (
-                  <span>採り直した正しい検体のこともあります。結果を開いて確かめ、この患者の検体でなければ、［結び付けを確かめる］から取り消してください。</span>
+                  <span>採り直した正しい検体のこともあります。結果を開いて確かめ、この患者の検体でなければ、［結び付けを確かめる］から取り消してください。{n.remaining.some((x) => x.concernsMe === true) && 'まだ判断できないときは、記録せずに残してください。担当が対応済みにできないのは、この結果に関わる医師の誰かが記録するまでです。ほかの医師が記録すると、あなたが残していても、対応済みにできるようになります。'}</span>
                 )}
                 <span>{toldText(n, belowText)}訂正の連絡が要るかを判断してください。</span>
                 <span className={styles.noticeActs}>
@@ -602,14 +615,55 @@ function NoticeList({
   )
 }
 
+/** 文に当てはまる報告だけを、受付番号で名指しする。3件以上は先頭と件数（全部は上の区画で読める）。 */
+function accessionsText(reports: readonly RemainingAfterUnlink[]): string {
+  const sorted = sortRemaining(reports).map((x) => x.accessionNo)
+  return `受付番号 ${sorted.length > 2 ? `${sorted[0]} ほか ${sorted.length - 1}件` : sorted.join(' と ')}`
+}
+
+const GONE = '記録すると、この知らせは消え、元に戻せません。'
+
+/** 記録すると、残っている報告への対応の何が変わるか（lab-results-review.md 13.7。HZ-572）。当てはまる文だけを、当てはまる報告の受付番号で書く。 */
+function AckEffects({ remaining, readable }: { remaining: readonly RemainingAfterUnlink[]; readable: boolean }) {
+  if (!readable)
+    return (
+      <p>
+        {GONE}
+        <strong>残っている報告への対応を読み込めていません。</strong>［やめる］で閉じ、［一覧を読み直す］を押してください。
+      </p>
+    )
+  const mine = remaining.filter((x) => x.concernsMe === true)
+  const told = remaining.filter((x) => x.toldPatient === true)
+  const both = mine.filter((x) => x.toldPatient === true)
+  return (
+    <>
+      {/* 1つ目の文と同じ段落に続ける（段落を分けると、失敗の知らせが出たときに 1366×660 でボタンがはみ出す。LI-V22） */}
+      {mine.length === 0 ? (
+        <p>{GONE}</p>
+      ) : (
+        <p>
+          {GONE}
+          <strong>{accessionsText(mine)} の結果への対応を、担当が対応済みにできるようになります。</strong>
+          この患者の検体でなければ、記録の前に［やめる］で閉じ、その結果を開いて［結び付けを確かめる］から取り消してください。
+        </p>
+      )}
+      {told.length > 0 && <p>{accessionsText(told)} の結果は、患者に伝えた記録があります。伝え直しが要るかを判断してから記録してください。</p>}
+      {both.length > 0 && <p>記録すると、{accessionsText(both)} の対応済みの対応は、担当の一覧の先頭に出なくなります。</p>}
+    </>
+  )
+}
+
 /** 結び付けの取消の知らせを確かめたと記録する窓（13.7。重い操作。最初のフォーカスは［やめる］。見本 lab-notice-confirm.html）。 */
 function UnlinkAckDialog({ notice, busy, onCancel, onSend }: { notice: UnlinkNotice; busy: boolean; onCancel: () => void; onSend: (requestId: string) => Promise<string | null> }) {
   const cancelRef = useRef<HTMLButtonElement>(null)
   // 窓を開いたときに作り、送り直しでは同じものを使う（6.7 の既読は同じ requestId なら同じ結果）。
   const requestId = useRef(crypto.randomUUID())
   const [error, setError] = useState<string | null>(null)
+  // 記録で何が変わるかを読めていなければ、記録させない（担当の止めを外す記録だと知らせないまま、記録させない）
+  const readable = notice.remaining.every((x) => x.concernsMe !== null && x.toldPatient !== null)
   return (
-    <Dialog title="結び付けの取消の知らせを確かめたと記録する" onCancel={busy ? undefined : onCancel} initialFocus={cancelRef}>
+    // 広い形：記録すると何が変わるかの文（スクロールしない所）が最も長く、失敗の知らせも出たとき、720px では 1366×660 で2つのボタンがはみ出す（LI-V22。#1169）
+    <Dialog title="結び付けの取消の知らせを確かめたと記録する" onCancel={busy ? undefined : onCancel} initialFocus={cancelRef} wide>
       <DialogPatient
         name={notice.name}
         nameKana={notice.nameKana}
@@ -636,7 +690,10 @@ function UnlinkAckDialog({ notice, busy, onCancel, onSend }: { notice: UnlinkNot
           </span>
         </div>
       </DialogBody>
-      <p>記録すると、この知らせは消え、元に戻せません。{toldText(notice, remainingText)}訂正の連絡が要るかを判断してから記録してください。</p>
+      <div className={styles.effects}>
+        <AckEffects remaining={notice.remaining} readable={readable} />
+        <p>{toldText(notice, remainingText)}訂正の連絡が要るかを判断してから記録してください。</p>
+      </div>
       {error !== null && <Notice kind="error">{error}</Notice>}
       <DialogActions
         cancel={
@@ -649,6 +706,7 @@ function UnlinkAckDialog({ notice, busy, onCancel, onSend }: { notice: UnlinkNot
             variant="heavy"
             busy={busy}
             busyText="記録しています…"
+            disabled={!readable}
             onClick={() => {
               setError(null)
               void onSend(requestId.current).then(setError)

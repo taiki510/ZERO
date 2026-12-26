@@ -198,7 +198,8 @@ public sealed class Issue543NutritionSendTests : Issue543Base
             var (dietitian, _) = await DietitianOfAsync(r.S);
             var done = await dietitian.PostAsync($"/api/nutrition-records/{recordId}/finalize", new JsonObject
             {
-                ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = r.PatientId, ["encounterId"] = r.EncounterId, ["expectedRevision"] = revision,
+                ["requestId"] = Guid.NewGuid().ToString(), ["patientId"] = r.PatientId, ["encounterId"] = r.EncounterId,
+                ["versionNumber"] = versionNumber, ["attemptNumber"] = attempt, ["expectedRevision"] = revision,
             });
             Assert.Equal(HttpStatusCode.OK, done.StatusCode);
             var md = await SendMdIdAsync(r.X);

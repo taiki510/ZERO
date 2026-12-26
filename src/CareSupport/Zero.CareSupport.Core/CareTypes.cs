@@ -267,6 +267,12 @@ public static class CareCodes
             (ReferenceBasis.Appointment, "appointment"), (ReferenceBasis.LastVisit, "last_visit"), (ReferenceBasis.NoVisitInLookback, "no_visit_in_lookback"),
             (ReferenceBasis.LabOrder, "lab_order"), (ReferenceBasis.NextVisitGuide, "next_visit_guide"),
         ],
+        [typeof(TaskMetric)] =
+        [
+            (TaskMetric.Created, "created"), (TaskMetric.OpenAtEnd, "open_at_end"), (TaskMetric.NeverAssignedAtEnd, "never_assigned_at_end"),
+            (TaskMetric.NeverContactedAtEnd, "never_contacted_at_end"), (TaskMetric.Done, "done"), (TaskMetric.Cancelled, "cancelled"),
+        ],
+        [typeof(RunResult)] = [(RunResult.Completed, "completed"), (RunResult.NoCondition, "no_condition"), (RunResult.SourceFailed, "source_failed")],
         [typeof(CareProgram)] = [(CareProgram.Diabetes, "diabetes")],
         [typeof(EnrollmentStatus)] = [(EnrollmentStatus.Active, "active"), (EnrollmentStatus.Ended, "ended")],
         [typeof(EnrollmentEndReason)] = [(EnrollmentEndReason.Transferred, "transferred"), (EnrollmentEndReason.Deceased, "deceased"), (EnrollmentEndReason.Other, "other")],

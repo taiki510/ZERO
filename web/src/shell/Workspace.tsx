@@ -56,11 +56,15 @@ import { summaryText } from '../patients/background/text'
 import { hhmm, useBackgroundRead, type ReadView } from '../patients/background/useBackgroundRead'
 import { InsuranceNotice, InsuranceSection, type InsuranceFocus, type InsuranceStage } from '../patients/insurance/InsuranceSection'
 import { useInsuranceRead } from '../patients/insurance/useInsuranceRead'
+import { useReasonAsks } from './reasonAsks'
 import { SystemStatusPanel } from './SystemStatusPanel'
 import styles from './Workspace.module.css'
 import { CareListScreen, type OpenTaskRequest } from '../care/CareListScreen'
 import { newCareListCache } from '../care/listCache'
 import { CareTaskScreen } from '../care/CareTaskScreen'
+import { MetricListScreen } from '../care/metrics/MetricListScreen'
+import { MetricsScreen, type ListSection, type MetricsMemo } from '../care/metrics/MetricsScreen'
+import type { Drill } from '../care/metrics/api'
 import { UnbookedListScreen } from '../nextVisit/UnbookedListScreen'
 import type { GuideSource } from '../nextVisit/useGuideSource'
 import { getUnmatchedCount, type UnmatchedCount } from '../labMatching/api'
@@ -123,6 +127,8 @@ type View =
   | 'statusLabelSettings'
   | 'care'
   | 'careTask'
+  | 'careMetrics'
+  | 'careMetricList'
   | 'labPending'
   | 'labResults'
   | 'labFollowUps'
@@ -158,6 +164,9 @@ type LeaveAction = 'move' | 'logout'
 
 /** token：この患者をこの回に開いたことの印。開き直すたび・閉じるたびに変わる（読み直しの応答を、頼んだときの「開いた回」に当てるため）。 */
 type Opened = { ref: PatientRef; detail: PatientDetail; token: number }
+
+/** 帯2の、患者を切り替えた知らせの初め（UI-3-6）。 */
+const SWITCHED = '患者を切り替えました'
 
 type Load = { kind: 'ok'; detail: PatientDetail } | { kind: 'reason' } | { kind: 'failed'; message: string }
 
@@ -420,6 +429,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [careListCache, setCareListCache] = useState(newCareListCache)
   /** 継続管理の作業の詳細（K2）で開いている作業。n は開いた回（開き直すたびに画面を作り直し、前の作業の内容を残さない）。 */
   const [careTask, setCareTask] = useState<(OpenTaskRequest & { n: number; returned?: boolean }) | null>(null)
+  /** 継続管理の集計（K9）。期間とスクロールの位置は画面の中の値だけで持ち、URL・保存領域に入れない（care-metrics.md 14.2）。 */
+  const [metricsRound, setMetricsRound] = useState(0)
+  const [metricsMemo, setMetricsMemo] = useState<MetricsMemo | null>(null)
+  /** 集計から開いた一覧（K10）の指定。n は読み直す回、focusTaskId は K2 から戻ったときに置く行。 */
+  const [metricList, setMetricList] = useState<{ drill: Drill; n: number; focusTaskId: string | null } | null>(null)
+  /** K1 を集計から開いたか（［集計に戻る］を出し、その欄へ寄せる）。 */
+  const [careFromMetrics, setCareFromMetrics] = useState<{ on: boolean; section: ListSection | null }>({ on: false, section: null })
+  /** K2 を開いた元（［一覧に戻る］の行き先）。 */
+  const [careTaskFrom, setCareTaskFrom] = useState<'list' | 'metrics'>('list')
   /** 前に K2 で見出しに出した作業の患者（替わったら知らせる。12.5 の5）。 */
   const [lastCareKey, setLastCareKey] = useState<PatientKey | null>(null)
   /** 連携元の種類（本体のときだけ［本体で患者を開く］を出す。12.11 の1）。 */
@@ -435,9 +453,6 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const registerExamFlush = useCallback((flush: (() => Promise<ExamFlushResult>) | null) => {
     examFlush.current = flush
   }, [])
-  const [reasonPrompt, setReasonPrompt] = useState<{ identity: string; choose: (r: AccessReason) => void; cancel: () => void } | null>(null)
-  /** 処方箋の読みで、今出している開く理由の窓の答え（askSlipReason）。 */
-  const slipReasonAsk = useRef<{ token: number; answer: Promise<AccessReason | null> } | null>(null)
   const [leavePrompt, setLeavePrompt] = useState<{ message: string | readonly string[]; proceed: () => void; action: LeaveAction } | null>(null)
   const stayRef = useRef<HTMLButtonElement>(null)
   /** ログアウトの要求を送っている間（二度押しで二重に送らない。UI-5-6）。ref で同じ描画の中の二度目の押下も止める。 */
@@ -452,6 +467,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const generation = useRef(0)
   /** 開いている途中の要求の世代（なければ null）。開く途中に届いた読み直しの応答も捨てる。 */
   const pendingOpen = useRef<number | null>(null)
+  /** 開く理由の窓（1つ）と、窓を待っている求め（reasonAsks.ts。#1207）。 */
+  const { prompt: reasonPrompt, ask: askReason, showNext: showNextReason, dropWaiting: dropWaitingReasons, endAll: endReasons } = useReasonAsks(pendingOpen)
   /** 読み直しの通し番号。同じ患者の読み直しが重なったときは、最後に頼んだものだけを当てる（古い内容で新しい内容を上書きしない）。 */
   const reloadSeq = useRef(0)
   /**
@@ -508,6 +525,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     onPatientChange?.(opened?.ref ?? null)
   }, [opened, onPatientChange])
 
+  // 画面を移ったら、窓を待っている読みの求めは要らない（読んでいた画面がもうない。移った先に、関係のない理由の窓を後から出さない。#1207）。
+  useEffect(() => dropWaitingReasons('read'), [view, dropWaitingReasons])
+
   // 帯2の変化の知らせは、切り替えた直後の短い間だけ出す（UI-3-6）。
   useEffect(() => {
     if (bannerNotice === null) return
@@ -555,11 +575,12 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     setSlips(keep)
   }, [])
 
-  /** 開いている患者を閉じる。帯2の切り替えの知らせも消す（開いていない患者の氏名を帯2に残さない。UI-3-7）。受付の画面も捨てる。 */
+  /** 開いている患者を閉じる。帯2の切り替えの知らせも消す（開いていない患者の氏名を帯2に残さない。UI-3-7）。受付の画面と、開く理由の求めも捨てる。 */
   const closePatient = useCallback(() => {
     generation.current++
     pendingOpen.current = null
     openedToken.current++
+    endReasons()
     setOpening(null)
     setOpened(null)
     setBannerNotice(null)
@@ -568,7 +589,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     setNutritionRecord(null)
     setNutritionReading(null)
     setNutritionEncounter(null)
-  }, [keepEncounterScreens])
+  }, [keepEncounterScreens, endReasons])
 
   /** 患者を開く（2.2節）。開けたら true。理由の段で［やめる］を選んだら false で、前の患者のまま。 */
   const openPatient = useCallback(
@@ -579,7 +600,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     ): Promise<boolean> => {
       const mine = ++generation.current
       pendingOpen.current = mine
+      // 前に開き始めた患者の、まだ出していない窓は出さない（後から頼んだほうだけを開く）
+      dropWaitingReasons('open')
       setOpenError(null)
+      // 前に切り替えた知らせが残ると、これから開く患者に切り替わったと読める（#1207）
+      setBannerNotice((cur) => (cur !== null && cur.startsWith(SWITCHED) ? null : cur))
       setOpening('患者の基本情報を読み込んでいます…')
       try {
         let reason: AccessReason | null = null
@@ -588,19 +613,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         if (generation.current !== mine) return false
         if (result.kind === 'reason') {
           setOpening(null)
-          const chosen = await new Promise<AccessReason | null>((resolve) =>
-            setReasonPrompt({
-              identity,
-              choose: (r) => {
-                setReasonPrompt(null)
-                resolve(r)
-              },
-              cancel: () => {
-                setReasonPrompt(null)
-                resolve(null)
-              },
-            }),
-          )
+          const chosen = await askReason({ kind: 'open', token: mine, identity })
           if (chosen === null || generation.current !== mine) return false
           reason = chosen
           setOpening('患者の基本情報を読み込んでいます…')
@@ -614,9 +627,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         }
         generation.current++
         const token = ++openedToken.current
+        // 前の患者の求めは要らない。窓が出ていれば閉じる（切り替えた後の帯2の上に、前の患者の窓を残さない。#1207）
+        endReasons()
         setOpenError(null)
         setOpened((previous) => {
-          if (previous === null || previous.ref.patientId !== result.detail.patientId) setBannerNotice(`患者を切り替えました：${result.detail.name}`)
+          if (previous === null || previous.ref.patientId !== result.detail.patientId) setBannerNotice(`${SWITCHED}：${result.detail.name}`)
           return { ref: { patientId: result.detail.patientId, accessReason: reason }, detail: result.detail, token }
         })
         // 開き直したら、受付の画面は、これから開く受付のものだけを残す（受付を名指ししない開き方なら全部捨てる。同じ患者の開き直しでも）。
@@ -638,10 +653,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         setView('patient')
         return true
       } finally {
-        if (pendingOpen.current === mine) pendingOpen.current = null
+        if (pendingOpen.current === mine) {
+          pendingOpen.current = null
+          // 開かずに終わった（やめた・失敗した）。待たせていた、開いている患者の読みの求めを出す
+          showNextReason()
+        }
       }
     },
-    [loadDetail, keepEncounterScreens, discardInsuranceInput, setView],
+    [loadDetail, keepEncounterScreens, discardInsuranceInput, setView, askReason, showNextReason, dropWaitingReasons, endReasons],
   )
 
   // ロックを解いた後など、このタブが覚えている患者を、覚えている理由で読み直す。
@@ -1064,7 +1083,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         if (next === 'nutritionUnread') setNutritionUnreadVisit((n) => n + 1)
         if (next === 'history') setHistoryFilter((h) => ({ filter: noHistoryFilter, n: h.n + 1 }))
         // 行き先の列から継続管理を開いたときは、抽出してから一覧を読む（12.4 の1）。
-        if (next === 'care') setCareList((l) => ({ mode: 'extract', n: l.n + 1 }))
+        if (next === 'care') {
+          setCareList((l) => ({ mode: 'extract', n: l.n + 1 }))
+          setCareFromMetrics({ on: false, section: null })
+        }
+        // 行き先の列から集計を開き直したら、期間を既定（前の月）に戻す（care-metrics.md 14.2）。
+        if (next === 'careMetrics') {
+          setMetricsMemo(null)
+          setMetricsRound((n) => n + 1)
+        }
         // 行き先の列から画面L1 を開いたときは、今日・選びなしから読み直す（billing-link-m3-ui.md 3節）。
         if (next === 'receiptVisits') setReceiptList((l) => ({ date: null, select: null, n: l.n + 1 }))
         // 行き先の列から照合できなかった結果を開いたときは、探している患者・知らせを消して読み直す（lab-results-import.md 13.5）。
@@ -1381,35 +1408,19 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     )
   }
 
-  /** 処方箋の読み・発行で、サーバーが開く理由を求めた（9.2）。選んだ理由は、開いた患者の理由としても持つ（二度聞かない）。 */
+  /**
+   * 開いている患者の読み・発行（処方箋・診察・保険の窓）で、サーバーが開く理由を求めた（9.2）。選んだ理由は、開いた患者の理由としても持つ（二度聞かない）。
+   * 呼んだ時点で別の患者を開いている・閉じているときは、窓を出さずに「選ばずに閉じた」とする（遅れて届いた前の患者の求め。#1207）。
+   */
   const askSlipReason = (): Promise<AccessReason | null> => {
-    if (opened === null) return Promise.resolve(null)
+    if (opened === null || openedToken.current !== opened.token) return Promise.resolve(null)
     const { token, detail } = opened
-    // 2つの読み（紙の一覧と控えなど）が同時に理由を求めても窓は1つ。どちらも同じ答えで進む（先に待っていた方が終わらなくなるのを防ぐ）
-    if (slipReasonAsk.current?.token === token) return slipReasonAsk.current.answer
-    const identity = `患者ID ${formatPatientNumber(detail.patientNumber)}  ${detail.name}  ${detail.nameKana}  ${formatBirth(detail.birthDate, detail.age)}`
-    const answer = new Promise<AccessReason | null>((resolve) =>
-      setReasonPrompt({
-        identity,
-        choose: (reason) => {
-          slipReasonAsk.current = null
-          setReasonPrompt(null)
-          if (openedToken.current !== token) {
-            resolve(null)
-            return
-          }
-          setOpened((cur) => (cur !== null && cur.token === token ? { ...cur, ref: { ...cur.ref, accessReason: reason } } : cur))
-          resolve(reason)
-        },
-        cancel: () => {
-          slipReasonAsk.current = null
-          setReasonPrompt(null)
-          resolve(null)
-        },
-      }),
-    )
-    slipReasonAsk.current = { token, answer }
-    return answer
+    return askReason({
+      kind: 'read',
+      token,
+      identity: `患者ID ${formatPatientNumber(detail.patientNumber)}  ${detail.name}  ${detail.nameKana}  ${formatBirth(detail.birthDate, detail.age)}`,
+      onChosen: (reason) => setOpened((cur) => (cur !== null && cur.token === token ? { ...cur, ref: { ...cur.ref, accessReason: reason } } : cur)),
+    })
   }
 
   /** 発行の応答が、PS を離れた後に届いた。紙の中身は出さず、紙の一覧で確かめてもらう（17.3 の2。HZ-006・007）。 */
@@ -1486,16 +1497,36 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    * 継続管理の一覧から作業の詳細（K2）を開く（12.2 の案C・12.5 の1）。本体の患者が開いていれば閉じる（帯2は「患者を開いていません」）。
    * 保存していない入力があれば、閉じる患者と開く作業の患者の両方を書いて確かめる（UI-3-8）。
    */
-  const openCareTask = (request: OpenTaskRequest) => {
+  const openCareTask = (request: OpenTaskRequest, from?: 'list' | 'metrics') => {
     guard(
       () => {
         closePatient()
         setOpenError(null)
+        if (from !== undefined) setCareTaskFrom(from)
         setCareTask((t) => ({ ...request, n: (t?.n ?? 0) + 1 }))
         setView('careTask')
       },
       `継続管理の作業（${request.name !== null ? `${request.name}さん` : '患者ID で確かめる患者'}）`,
     )
+  }
+
+  const openMetricDrill = (drill: Drill, memo: MetricsMemo) => {
+    setMetricsMemo(memo)
+    setMetricList((l) => ({ drill, n: (l?.n ?? 0) + 1, focusTaskId: null }))
+    setView('careMetricList')
+  }
+  /** 集計の「閉じた後も」「要確認」「説明」から対応候補へ。抽出を動かさずに一覧だけを読む（care-metrics.md 14.2）。 */
+  const openListFromMetrics = (section: ListSection, memo: MetricsMemo) => {
+    setMetricsMemo(memo)
+    setCareListCache(newCareListCache())
+    setCareTask(null)
+    setCareFromMetrics({ on: true, section })
+    setCareList((l) => ({ mode: 'list', n: l.n + 1 }))
+    setView('care')
+  }
+  const backToMetrics = () => {
+    setMetricsRound((n) => n + 1)
+    setView('careMetrics')
   }
 
   /** K2 の［本体で患者を開く］：患者を探す画面を、患者IDを入れて検索した状態で開く。職員が結果を見て選び、共通の口（openPatient）を通る（12.2）。 */
@@ -1880,6 +1911,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 )}
                 {navItem('links', '同一人物の疑いの一覧', PERM.links)}
                 {can(PERM.careExtract) && navItem('care', '継続管理（対応候補）', PERM.careRead)}
+                {can(PERM.careRead) && (
+                  <li>
+                    <ul className={`${styles.list} ${styles.indent}`}>{navItem('careMetrics', '集計', PERM.careRead)}</ul>
+                  </li>
+                )}
                 {navItem('billingSettings', '会計連携の設定', PERM.settingsRead)}
                 {navItem('statusLabelSettings', '受付の状態の名前の設定', PERM.settingsRead)}
                 {navItem('facilityProfile', '医療機関の情報の設定', PERM.settingsRead)}
@@ -1980,7 +2016,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'questionnaire' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          <main ref={mainRef} className={view === 'exam' || view === 'questionnaire' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'careMetrics' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
@@ -2174,8 +2210,25 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   mode={careList.mode}
                   focusTaskId={careTask?.taskId ?? null}
                   canManageEnrollment={can(PERM.careEnrollment)}
-                  onOpenTask={openCareTask}
+                  onOpenTask={(request) => openCareTask(request, 'list')}
                   onSearch={() => go('search')}
+                  focusSection={careFromMetrics.section}
+                  onBackToMetrics={careFromMetrics.on ? backToMetrics : null}
+                />
+              ) : (
+                denied
+              ))}
+            {view === 'careMetrics' &&
+              (can(PERM.careRead) ? <MetricsScreen key={metricsRound} memo={metricsMemo} onDrill={openMetricDrill} onOpenList={openListFromMetrics} /> : denied)}
+            {view === 'careMetricList' &&
+              metricList !== null &&
+              (can(PERM.careRead) ? (
+                <MetricListScreen
+                  key={metricList.n}
+                  drill={metricList.drill}
+                  focusTaskId={metricList.focusTaskId}
+                  onOpenTask={(request) => openCareTask(request, 'metrics')}
+                  onBack={backToMetrics}
                 />
               ) : (
                 denied
@@ -2204,6 +2257,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   canHandle={can(PERM.careHandle)}
                   canManageEnrollment={can(PERM.careEnrollment)}
                   onBack={() => {
+                    if (careTaskFrom === 'metrics' && metricList !== null) {
+                      // 集計から開いた一覧へ戻り、同じ数で読み直して、開いた行にフォーカスを置く（care-metrics.md 14.6）。
+                      setMetricList({ ...metricList, n: metricList.n + 1, focusTaskId: careTask.taskId })
+                      setView('careMetricList')
+                      return
+                    }
+                    // 戻った後の K1 では、欄へ寄せ直さず、開いた行にフォーカスを置く。
+                    setCareFromMetrics((f) => ({ ...f, section: null }))
                     setCareList((l) => ({ mode: 'list', n: l.n + 1 }))
                     setView('care')
                   }}
@@ -2576,7 +2637,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
           </main>
         </div>
         </div>
-        {reasonPrompt !== null && <ReasonDialog identity={reasonPrompt.identity} onChoose={reasonPrompt.choose} onCancel={reasonPrompt.cancel} />}
+        {reasonPrompt !== null && <ReasonDialog key={reasonPrompt.id} identity={reasonPrompt.identity} onChoose={reasonPrompt.choose} onCancel={reasonPrompt.cancel} />}
         {leavePrompt !== null && (
           <Dialog title={leavePrompt.action === 'logout' ? 'ログアウトする前に確かめてください' : '画面を移る前に確かめてください'} onCancel={() => setLeavePrompt(null)} initialFocus={stayRef}>
             {(typeof leavePrompt.message === 'string' ? [leavePrompt.message] : leavePrompt.message).map((line) => (

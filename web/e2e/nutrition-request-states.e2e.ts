@@ -93,8 +93,8 @@ async function finishAndRevert(doctor: Page, v: Visit): Promise<void> {
   const base = `/api/encounters/${v.encounterId}`
   const detail = await apiOk(doctor, 'GET', base)
   const record = await apiOk(doctor, 'POST', `${base}/records`, { requestId: crypto.randomUUID(), patientId: v.patientId, recordType: 'physician_soap' })
-  const saved = await apiOk(doctor, 'PUT', `/api/records/${String(record.recordId)}/draft`, { ...own, expectedRevision: record.revision, clinicalAt: detail.acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '架空の計画' })
-  await apiOk(doctor, 'POST', `/api/records/${String(record.recordId)}/finalize`, { requestId: crypto.randomUUID(), ...own, expectedRevision: saved.revision })
+  const saved = await apiOk(doctor, 'PUT', `/api/records/${String(record.recordId)}/draft`, { ...own, versionNumber: 1, attemptNumber: 1, expectedRevision: record.revision, clinicalAt: detail.acceptedAt, subjective: '架空の訴え', objective: '', assessment: '', plan: '架空の計画' })
+  await apiOk(doctor, 'POST', `/api/records/${String(record.recordId)}/finalize`, { requestId: crypto.randomUUID(), ...own, versionNumber: 1, attemptNumber: 1, expectedRevision: saved.revision })
   const finished = await apiOk(doctor, 'GET', base)
   await apiOk(doctor, 'POST', `${base}/status-reverts`, { requestId: crypto.randomUUID(), patientId: v.patientId, fromStatus: 'examination_finished', toStatus: 'in_examination', expectedSequence: finished.statusSequence, reason: '架空の理由' })
 }

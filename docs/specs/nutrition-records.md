@@ -309,13 +309,13 @@ Records は Orders を参照できない（依存の向き `Reception ← Record
 
 ### 6.2 保存
 
-`PUT /api/nutrition-records/{recordId}/draft`（本文：`patientId`、`encounterId`、`expectedRevision`、`clinicalAt`、`guidanceMinutes`（NULL 可）、`guidanceForm`（NULL 可）、`subjective`・`objective`・`assessment`・`plan`、`correctionReason`（版2以降だけ））
+`PUT /api/nutrition-records/{recordId}/draft`（本文：`patientId`、`encounterId`、`versionNumber`、`attemptNumber`、`expectedRevision`、`clinicalAt`、`guidanceMinutes`（NULL 可）、`guidanceForm`（NULL 可）、`subjective`・`objective`・`assessment`・`plan`、`correctionReason`（版2以降だけ））
 
-VF メモ 6.3 の保存と RC メモ 6.2 のとおり（受付のロックは取らない、下書きの `FOR UPDATE`、照合、作成者、破棄・確定済み、`revision`、`clinicalAtOutsideServiceDate` を返すが止めない）。`guidanceMinutes` は 1〜600 の整数（範囲の外は 400 `guidance-minutes-out-of-range`）、`guidanceForm` は `individual`・`group`（ほかは 400）。本文に知らない項目（引用など）があれば 400。監査 `record.draft_saved`。
+VF メモ 6.3 の保存と RC メモ 6.2 のとおり（受付のロックは取らない、下書きの `FOR UPDATE`、照合、作成者、本文の `versionNumber`・`attemptNumber` の下書きだけを読むこと（最新の下書きではない。#1183）、破棄・確定済み、`revision`、`clinicalAtOutsideServiceDate` を返すが止めない）。`guidanceMinutes` は 1〜600 の整数（範囲の外は 400 `guidance-minutes-out-of-range`）、`guidanceForm` は `individual`・`group`（ほかは 400）。本文に知らない項目（引用など）があれば 400。監査 `record.draft_saved`。
 
 ### 6.3 確定
 
-`POST /api/nutrition-records/{recordId}/finalize`（本文：`requestId`、`patientId`、`encounterId`、`expectedRevision`）
+`POST /api/nutrition-records/{recordId}/finalize`（本文：`requestId`、`patientId`、`encounterId`、`versionNumber`、`attemptNumber`、`expectedRevision`）
 
 VF メモ 6.2 の手順1〜6・8 と RC メモ 6.2 の足したもののとおり。違うところ：
 
@@ -394,7 +394,7 @@ RC メモ 6.1〜6.3・6.5 と同じ手順で、パスを `/api/nutrition-records
 | --- | --- | --- |
 | `POST /api/encounters/{encounterId}/nutrition-records` | `requestId`、`patientId`、`nutritionRequestId`（null 可） | 201：`recordId`、`revision`。6.1 |
 | `PUT /api/nutrition-records/{recordId}/draft` | 6.2 | 200：`revision`、`lastDraftedAt`、`clinicalAtOutsideServiceDate` |
-| `POST /api/nutrition-records/{recordId}/finalize` | `requestId`、`patientId`、`encounterId`、`expectedRevision` | 200：6.3 |
+| `POST /api/nutrition-records/{recordId}/finalize` | `requestId`、`patientId`、`encounterId`、`versionNumber`、`attemptNumber`、`expectedRevision` | 200：6.3 |
 | `POST /api/nutrition-records/{recordId}/corrections` | `requestId`、`patientId`、`encounterId`、`baseVersionId` | 201：`recordId`、`versionNumber`、`revision` |
 | `POST /api/nutrition-records/{recordId}/void` | `requestId`、`patientId`、`encounterId`、`versionId`、`reason` | 200：`recordId`、`voidedAt` |
 | `POST /api/nutrition-records/{recordId}/discard` | `patientId`、`encounterId`、`versionNumber`、`attemptNumber`、`expectedRevision`、`reason` | 200：`recordId`、`versionNumber`、`discardedAt` |

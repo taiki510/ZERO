@@ -88,7 +88,7 @@ function fakeServer(server: Server) {
           encounterId: 'e-1',
           patientId: 'p-1',
           finalizedVersions: [],
-          myDrafts: [{ recordId: 'r-1', versionNumber: 1, revision: 2, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: '2026-12-04T01:30:00Z', subjective: '咳', objective: '', assessment: '', plan: '' }],
+          myDrafts: [{ recordId: 'r-1', versionNumber: 1, attemptNumber: 1, revision: 2, clinicalAt: acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: '2026-12-04T01:30:00Z', subjective: '咳', objective: '', assessment: '', plan: '' }],
           otherDrafts: [],
         })
       if (url === '/api/records/r-1/finalize') return server.recordFinalize?.() ?? problem(500, 'x')

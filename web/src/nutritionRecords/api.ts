@@ -288,7 +288,10 @@ export type Target = { readonly patientId: string; readonly encounterId: string 
 export const createRecord = (encounterId: string, body: { requestId: string; patientId: string; nutritionRequestId: string | null }) =>
   call('POST', `/api/encounters/${enc(encounterId)}/nutrition-records`, (v) => ({ recordId: str(rec(v).recordId, '記録ID') }), body)
 
-export type DraftBody = Target & NutritionContent & { readonly expectedRevision: number; readonly correctionReason?: string }
+/** 保存・確定で名指しする下書きの版と試みの番号（#1183、HZ-104）。 */
+export type DraftNumbers = { readonly versionNumber: number; readonly attemptNumber: number }
+
+export type DraftBody = Target & DraftNumbers & NutritionContent & { readonly expectedRevision: number; readonly correctionReason?: string }
 
 export const saveDraft = (recordId: string, body: DraftBody) =>
   call(
@@ -298,7 +301,7 @@ export const saveDraft = (recordId: string, body: DraftBody) =>
     body,
   )
 
-export const finalizeRecord = (recordId: string, body: Target & { requestId: string; expectedRevision: number }) =>
+export const finalizeRecord = (recordId: string, body: Target & DraftNumbers & { requestId: string; expectedRevision: number }) =>
   call('POST', `/api/nutrition-records/${enc(recordId)}/finalize`, (v) => ({ versionNumber: num(rec(v).versionNumber, '版の番号'), at: str(rec(v).finalizedAt, '確定の日時') }), body)
 
 export const startCorrection = (recordId: string, body: Target & { requestId: string; baseVersionId: string }) =>

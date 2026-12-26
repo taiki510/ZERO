@@ -31,6 +31,7 @@ const row = (who: typeof p1, followUpId: string, over: Json = {}): Json => ({
   linkUnlinked: null,
   correctionMark: null,
   blockedCorrection: null,
+  specimenDoubt: null,
   reportReviewState: 'reviewed',
   ...over,
 })
@@ -70,7 +71,7 @@ function serve(world: World): { url: string; body: Json | null }[] {
       const { items = [], notices = [] } = world
       if (url === '/api/lab-followups/count') return world.count?.() ?? json({ role: items.length, instructed: 0, all: 0, correctionMarks: 0, blockedCorrections: 0, unlinkNotices: notices.length })
       if (url.endsWith('/unlink-acks')) return (await world.ack?.()) ?? json({}, 201)
-      return (await world.list?.(new URLSearchParams(url.split('?')[1]))) ?? json({ totalCount: world.total ?? items.length, correctionMarkCount: 0, blockedCorrectionCount: 0, unlinkNoticeCount: notices.length, items, unlinkNotices: notices })
+      return (await world.list?.(new URLSearchParams(url.split('?')[1]))) ?? json({ totalCount: world.total ?? items.length, correctionMarkCount: 0, blockedCorrectionCount: 0, specimenDoubtCount: 0, unlinkNoticeCount: notices.length, items, unlinkNotices: notices })
     }),
   )
   return calls
@@ -146,7 +147,7 @@ describe('HZ-574 一覧の件数と読み直し（13.3 の1・13.9）', () => {
   })
 
   it('並びのない応答を「0件」と読まない（読み込めないと出す）', async () => {
-    serve({ list: () => json({ totalCount: 3, correctionMarkCount: 0, blockedCorrectionCount: 0, unlinkNoticeCount: 0 }) })
+    serve({ list: () => json({ totalCount: 3, correctionMarkCount: 0, blockedCorrectionCount: 0, specimenDoubtCount: 0, unlinkNoticeCount: 0 }) })
     show('role')
     expect(await screen.findByText(/対応待ちを読み込めませんでした/)).toBeTruthy()
     expect(screen.queryByText(/対応待ちはありません/)).toBeNull()
@@ -172,7 +173,7 @@ describe('HZ-572 一覧の上の知らせの1行は、どの範囲でも、範�
     count: () => json({ role: 0, instructed: 1, all: 1, correctionMarks: 0, blockedCorrections: 0, unlinkNotices: own.length }),
     list: (q) => {
       const notices = q.get('include') === 'closed' ? [] : q.get('scope') === 'instructed' ? mine : own
-      return json({ totalCount: 0, correctionMarkCount: 0, blockedCorrectionCount: 0, unlinkNoticeCount: notices.length, items: [], unlinkNotices: notices })
+      return json({ totalCount: 0, correctionMarkCount: 0, blockedCorrectionCount: 0, specimenDoubtCount: 0, unlinkNoticeCount: notices.length, items: [], unlinkNotices: notices })
     },
   })
 
@@ -296,7 +297,7 @@ describe('FS-7・UI-7-6 失敗の後に［やめる］で窓を閉じ、読み�
     })
     world.list = async () => {
       await hold
-      return json({ totalCount: 0, correctionMarkCount: 0, blockedCorrectionCount: 0, unlinkNoticeCount: 1, items: [], unlinkNotices: world.notices })
+      return json({ totalCount: 0, correctionMarkCount: 0, blockedCorrectionCount: 0, specimenDoubtCount: 0, unlinkNoticeCount: 1, items: [], unlinkNotices: world.notices })
     }
     fireEvent.click(within(dialog).getByRole('button', { name: 'やめる' }))
     const reread = screen.getByRole('button', { name: '一覧を読み直す' })
@@ -403,7 +404,7 @@ describe('HZ-570 一覧から開く指示（LF2 の initialFollowUpId）', () =>
   const session: Session = { userId: 'dev-nurse', displayName: '架空 美咲', roles: ['nurse'], permissions: ['lab_result.respond'], idleTimeoutSeconds: 600 }
 
   it('選んだ指示がこの患者の並びになければ、ほかの指示を代わりに開かずに知らせる。フォーカスは body に落とさない', async () => {
-    const calls = serve({ list: () => json({ patientId: 'p-1', openCount: 1, reports: [{ reportId: 'r-1', followUps: [{ followUpId: 'f-1', name: '電話で連絡', state: 'pending', instructedAt: '2026-12-16T01:20:00+00:00', linkUnlinked: null }] }] }) })
+    const calls = serve({ list: () => json({ patientId: 'p-1', openCount: 1, reports: [{ reportId: 'r-1', followUps: [{ followUpId: 'f-1', name: '電話で連絡', state: 'pending', instructedAt: '2026-12-16T01:20:00+00:00', linkUnlinked: null, specimenDoubt: null }] }] }) })
     render(<LabFollowUpsScreen patient={p1 as unknown as PatientDetail} session={session} initialFollowUpId="f-gone" />)
     expect(await screen.findByText(/一覧で選んだ対応は、この患者の対応の並びにありません/)).toBeTruthy()
     await act(async () => {})

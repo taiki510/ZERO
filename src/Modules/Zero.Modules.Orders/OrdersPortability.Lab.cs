@@ -1149,10 +1149,11 @@ internal sealed partial class OrdersPortableSection
         bool ReviewedOrInstructed(LbUnlinkAckIn ack) =>
             reviews.Values.Any(r => r.Link == ack.Link && r.ReviewedBy == ack.Staff) || followUps.FollowUps.Any(f => f.Link.Id == ack.Link && f.InstructedBy == ack.Staff);
 
-        // 同じ検体かもしれない別の報告の側で確認・指示した職員も通す（取り込みメモ 6.4.1。#1145）。既読の口（7.6）と同じ関数で決め、口を通った既読が必ず取り込めるようにする。
+        // 同じ検体かもしれない別の報告の側（#1145）と、同じ報告の同じ患者への前の結び付け（#1199）で確認・指示した職員も通す（取り込みメモ 6.4.1）。既読の口（7.6）と
+        // 同じ関数で決め、口を通った既読が必ず取り込めるようにする。
         // 取り消し済みの結び付けも含め、時刻の前後・今生きているかは照らさない（既読の後に取り消した・結び付け直した書き出しも正しい）。
         LabResultMatching.LinkFacts FactsOf(LbLinkIn link) =>
-            new(link.Id, link.Report, link.Patient.Value, link.Order?.Value, reports[link.Report].CollectedOn, reports[link.Report].OrderRefText);
+            new(link.Id, link.Report, link.LinkNo, link.Patient.Value, link.Order?.Value, reports[link.Report].CollectedOn, reports[link.Report].OrderRefText);
         bool ConcernsUnlink(LbUnlinkAckIn ack) =>
             LabResultMatching.ConcernsUnlink(FactsOf(links[ack.Link]), reviews.Values.Where(r => r.ReviewedBy == ack.Staff).Select(r => links[r.Link])
                 .Concat(followUps.FollowUps.Where(f => f.InstructedBy == ack.Staff).Select(f => f.Link)).Select(FactsOf));
@@ -1653,7 +1654,7 @@ internal sealed partial class OrdersPortableSection
             }
         }
 
-        // 取消の知らせの既読の職員は、その結び付けか、同じ検体かもしれない別の報告の結び付けで、確認したか対応の指示を出した職員
+        // 取消の知らせの既読の職員は、その結び付け・同じ報告の同じ患者への前の結び付け・同じ検体かもしれない別の報告の結び付けのどれかで、確認したか対応の指示を出した職員
         // （5.5、対応メモ 6.7、取り込みメモ 6.4.1。版25以下は上の時点の職種だけを照らす）。
         foreach (var ack in unlinkAcks.Where(a => withFollowUps && !ConcernsUnlink(a)))
         {

@@ -75,7 +75,7 @@ public sealed class Issue1126NutritionScreenApiTests : Issue1126NutritionScreenT
         var correction = await MineAsync();
         Assert.Equal(2, (int)correction["versionNumber"]!);
         Assert.Null(Field(correction, "draftStartedAt", "訂正の下書き"));
-        await SaveNgOkAsync(c.Dietitian, recordId, await SaveBodyOnAsync(c.P1, c.E1, revision, "訂正した聞き取り", "架空の理由"));
+        await SaveNgOkAsync(c.Dietitian, recordId, await SaveBodyOnAsync(c.P1, c.E1, revision, "訂正した聞き取り", "架空の理由", 2));
         var touched = await MineAsync();
         Assert.Null(Field(touched, "draftStartedAt", "保存した後の訂正の下書き"));
         Assert.True(Time(touched["lastDraftedAt"], "lastDraftedAt") > Time(correction["lastDraftedAt"], "lastDraftedAt"));

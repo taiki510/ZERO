@@ -711,12 +711,12 @@ test('#535 QU-5・HZ-528（確定した記録・版の中身・過去の記録�
   const context = { patientId: p1.patientId, encounterId: p1.encounterId }
   const draft = (await recordsOf(page, p1)).myDrafts[0] as DraftRow
   const recordId = draft.recordId
-  const v1 = await apiOk(page, 'POST', `/api/records/${recordId}/finalize`, { requestId: crypto.randomUUID(), ...context, expectedRevision: draft.revision })
+  const v1 = await apiOk(page, 'POST', `/api/records/${recordId}/finalize`, { requestId: crypto.randomUUID(), ...context, versionNumber: 1, attemptNumber: 1, expectedRevision: draft.revision })
   const correction = await apiOk(page, 'POST', `/api/records/${recordId}/corrections`, { requestId: crypto.randomUUID(), ...context, baseVersionId: v1.versionId })
   const saved = await apiOk(page, 'PUT', `/api/records/${recordId}/draft`, {
-    ...context, expectedRevision: correction.revision, clinicalAt: draft.clinicalAt, subjective: '訂正した架空の訴え', objective: '', assessment: '', plan: '', correctionReason: '架空の理由：書き直した',
+    ...context, versionNumber: 2, attemptNumber: 1, expectedRevision: correction.revision, clinicalAt: draft.clinicalAt, subjective: '訂正した架空の訴え', objective: '', assessment: '', plan: '', correctionReason: '架空の理由：書き直した',
   })
-  await apiOk(page, 'POST', `/api/records/${recordId}/finalize`, { requestId: crypto.randomUUID(), ...context, expectedRevision: saved.revision })
+  await apiOk(page, 'POST', `/api/records/${recordId}/finalize`, { requestId: crypto.randomUUID(), ...context, versionNumber: 2, attemptNumber: 1, expectedRevision: saved.revision })
 
   let quotes: Json[] = []
   let changed = false

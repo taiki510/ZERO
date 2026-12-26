@@ -150,7 +150,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
             return null
           }
           put({ kind: 'ok', history: r.value, at: Date.now(), alert: null })
-          return drafts.map((d) => d.recordId)
+          return drafts.map((d) => d.key)
         }
         // 開いている患者と違う記録が混ざっていたら、書きかけがあっても何も出さない（取り違えの防止を先にする）。
         if (r.ok) refused = '開いている患者と違う記録が返ったため、表示しません。患者を開き直してください。'

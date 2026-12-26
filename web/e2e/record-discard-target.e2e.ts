@@ -100,9 +100,9 @@ for (const how of ['破棄', '確定'] as const) {
       // 別の画面（同じ医師）での操作
       if (how === '破棄')
         await api(page, 'POST', `/api/records/${draft.recordId}/discard`, { ...target, versionNumber: draft.versionNumber, attemptNumber: draft.attemptNumber, expectedRevision: draft.revision, reason: '架空の理由：別の画面' })
-      else await api(page, 'POST', `/api/records/${draft.recordId}/finalize`, { requestId: crypto.randomUUID(), ...target, expectedRevision: draft.revision })
+      else await api(page, 'POST', `/api/records/${draft.recordId}/finalize`, { requestId: crypto.randomUUID(), ...target, versionNumber: draft.versionNumber, attemptNumber: draft.attemptNumber, expectedRevision: draft.revision })
       const created = await api(page, 'POST', `/api/encounters/${encounterId}/records`, { requestId: crypto.randomUUID(), patientId, recordType: 'physician_soap' })
-      await api(page, 'PUT', `/api/records/${String(created.recordId)}/draft`, { ...target, expectedRevision: created.revision, clinicalAt: draft.clinicalAt, subjective: '別の画面で書いた残すべき文', objective: '', assessment: '', plan: '' })
+      await api(page, 'PUT', `/api/records/${String(created.recordId)}/draft`, { ...target, versionNumber: 1, attemptNumber: 1, expectedRevision: created.revision, clinicalAt: draft.clinicalAt, subjective: '別の画面で書いた残すべき文', objective: '', assessment: '', plan: '' })
       send()
 
       const press = () => dialog.getByRole('button', { name: '破棄する' }).click()

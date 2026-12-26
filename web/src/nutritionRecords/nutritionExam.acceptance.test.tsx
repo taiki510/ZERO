@@ -56,7 +56,7 @@ function serveExam(w: World, extra: (c: Call) => Response | Promise<Response> | 
       case 'records':
         return json({
           ...own, finalizedVersions: [], otherDrafts: [],
-          myDrafts: [{ recordId: `soap-${e.encounterId}`, versionNumber: 1, revision: 1, clinicalAt: e.acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: e.acceptedAt, subjective: '医師の書きかけの訴え', objective: '', assessment: '', plan: '' }],
+          myDrafts: [{ recordId: `soap-${e.encounterId}`, versionNumber: 1, attemptNumber: 1, revision: 1, clinicalAt: e.acceptedAt, clinicalAtOutsideServiceDate: false, lastDraftedAt: e.acceptedAt, subjective: '医師の書きかけの訴え', objective: '', assessment: '', plan: '' }],
         })
       case 'prescriptions':
         return json({ ...own, finalized: [], myDrafts: [], otherDrafts: [] })

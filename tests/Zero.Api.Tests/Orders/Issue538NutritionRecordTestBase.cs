@@ -108,12 +108,14 @@ public abstract class Issue538NutritionRecordTestBase : Issue537NutritionTestBas
     protected static JsonObject NgSaveBody(string patientId, string encounterId, int expectedRevision, DateTimeOffset clinicalAt,
         int? minutes = 30, string? form = "individual",
         string s = "架空の聞き取り：間食が多い", string o = "架空の所見：体重 70.0kg（予診の値）", string a = "架空の評価：炭水化物が多い", string p = "架空の計画：間食を週3回までにする",
-        string? correctionReason = null)
+        string? correctionReason = null, int versionNumber = 1, int attemptNumber = 1)
     {
         var body = new JsonObject
         {
             ["patientId"] = patientId,
             ["encounterId"] = encounterId,
+            ["versionNumber"] = versionNumber,
+            ["attemptNumber"] = attemptNumber,
             ["expectedRevision"] = expectedRevision,
             ["clinicalAt"] = clinicalAt.ToString("O", CultureInfo.InvariantCulture),
             ["guidanceMinutes"] = minutes,
@@ -133,17 +135,20 @@ public abstract class Issue538NutritionRecordTestBase : Issue537NutritionTestBas
     protected static async Task<int> SaveNgOkAsync(Browser browser, string recordId, JsonObject body) =>
         (int)(await OkJsonAsync(await SaveNgAsync(browser, recordId, body)))["revision"]!;
 
-    protected static Task<HttpResponseMessage> FinalizeNgAsync(Browser browser, string recordId, string patientId, string encounterId, int expectedRevision, Guid? requestId = null) =>
+    protected static Task<HttpResponseMessage> FinalizeNgAsync(Browser browser, string recordId, string patientId, string encounterId, int expectedRevision, Guid? requestId = null,
+        int versionNumber = 1, int attemptNumber = 1) =>
         browser.PostAsync($"{NRec}/{recordId}/finalize", new JsonObject
         {
             ["requestId"] = (requestId ?? Guid.NewGuid()).ToString(),
             ["patientId"] = patientId,
             ["encounterId"] = encounterId,
+            ["versionNumber"] = versionNumber,
+            ["attemptNumber"] = attemptNumber,
             ["expectedRevision"] = expectedRevision,
         });
 
-    protected static async Task<string> FinalizeNgOkAsync(Browser browser, string recordId, string patientId, string encounterId, int expectedRevision) =>
-        (string)(await OkJsonAsync(await FinalizeNgAsync(browser, recordId, patientId, encounterId, expectedRevision)))["versionId"]!;
+    protected static async Task<string> FinalizeNgOkAsync(Browser browser, string recordId, string patientId, string encounterId, int expectedRevision, int versionNumber = 1) =>
+        (string)(await OkJsonAsync(await FinalizeNgAsync(browser, recordId, patientId, encounterId, expectedRevision, versionNumber: versionNumber)))["versionId"]!;
 
     /// <summary>記録を作り、時間・形・4欄を保存して確定する。(記録ID, 版ID) を返す。</summary>
     protected async Task<(string RecordId, string VersionId)> FinalizedNgAsync(Browser dietitian, string encounterId, string patientId, string? nutritionRequestId,
@@ -168,9 +173,10 @@ public abstract class Issue538NutritionRecordTestBase : Issue537NutritionTestBas
         string reason = "架空の理由：時間の誤記", int minutes = 45, string form = "individual", string s = "訂正した聞き取り")
     {
         var created = await OkJsonAsync(await StartNgCorrectionAsync(dietitian, recordId, patientId, encounterId, baseVersionId), HttpStatusCode.Created);
+        var versionNumber = (int)created["versionNumber"]!;
         var revision = await SaveNgOkAsync(dietitian, recordId,
-            NgSaveBody(patientId, encounterId, (int)created["revision"]!, await EncounterAcceptedAtAsync(encounterId), minutes, form, s, correctionReason: reason));
-        return await FinalizeNgOkAsync(dietitian, recordId, patientId, encounterId, revision);
+            NgSaveBody(patientId, encounterId, (int)created["revision"]!, await EncounterAcceptedAtAsync(encounterId), minutes, form, s, correctionReason: reason, versionNumber: versionNumber));
+        return await FinalizeNgOkAsync(dietitian, recordId, patientId, encounterId, revision, versionNumber);
     }
 
     protected static Task<HttpResponseMessage> VoidNgAsync(Browser browser, string recordId, string patientId, string encounterId, string versionId,

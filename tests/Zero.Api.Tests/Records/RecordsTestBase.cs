@@ -50,13 +50,17 @@ public abstract class RecordsTestBase : ReceptionTestBase
             ? accepted
             : throw new InvalidOperationException("この受付の受付時刻を覚えていません。CreateDraftOkAsync で下書きを作るか、clinicalAt を渡してください。");
 
+    /// <summary>保存の本文。名指しする下書き（版・試み。#1183）は、書き始めの第1版が既定。訂正の下書きには呼ぶ側が番号を渡す。</summary>
     protected static JsonObject SaveBody(string patientId, string encounterId, int expectedRevision,
-        string s = "", string o = "", string a = "", string p = "", DateTimeOffset? clinicalAt = null)
+        string s = "", string o = "", string a = "", string p = "", DateTimeOffset? clinicalAt = null,
+        int versionNumber = 1, int attemptNumber = 1)
     {
         var body = new JsonObject
         {
             ["patientId"] = patientId,
             ["encounterId"] = encounterId,
+            ["versionNumber"] = versionNumber,
+            ["attemptNumber"] = attemptNumber,
             ["expectedRevision"] = expectedRevision,
             ["subjective"] = s,
             ["objective"] = o,
@@ -72,12 +76,15 @@ public abstract class RecordsTestBase : ReceptionTestBase
     protected static Task<HttpResponseMessage> SaveAsync(Browser browser, string recordId, JsonObject body) =>
         browser.SendAsync(HttpMethod.Put, $"{Rec}/{recordId}/draft", body);
 
-    protected static Task<HttpResponseMessage> FinalizeAsync(Browser browser, string recordId, string patientId, string encounterId, int expectedRevision, Guid? requestId = null) =>
+    protected static Task<HttpResponseMessage> FinalizeAsync(Browser browser, string recordId, string patientId, string encounterId, int expectedRevision, Guid? requestId = null,
+        int versionNumber = 1, int attemptNumber = 1) =>
         browser.PostAsync($"{Rec}/{recordId}/finalize", new JsonObject
         {
             ["requestId"] = (requestId ?? Guid.NewGuid()).ToString(),
             ["patientId"] = patientId,
             ["encounterId"] = encounterId,
+            ["versionNumber"] = versionNumber,
+            ["attemptNumber"] = attemptNumber,
             ["expectedRevision"] = expectedRevision,
         });
 

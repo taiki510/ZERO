@@ -64,7 +64,7 @@ export function useDraftEditor(patientId: string, accessReason: string | null, p
       try {
         const r = await fetchEncounterRecords(e.encounter.encounterId, accessReason)
         if (r.ok && r.value.patientId === patientId && r.value.encounterId === e.encounter.encounterId) {
-          latest = r.value.myDrafts.find((d) => d.recordId === e.recordId && d.versionNumber === e.versionNumber) ?? null
+          latest = r.value.myDrafts.find((d) => d.recordId === e.recordId && d.versionNumber === e.versionNumber && d.attemptNumber === e.attemptNumber) ?? null
           gone = latest === null
         }
       } catch (error) {
@@ -91,7 +91,7 @@ export function useDraftEditor(patientId: string, accessReason: string | null, p
       const { reason, ...content } = contentToSave(e)
       patch({ saving: true, failure: null, ...errors })
       try {
-        const r = await saveDraft(e.recordId, { patientId, encounterId: e.encounter.encounterId, expectedRevision: e.revision, ...content, ...(e.versionNumber > 1 ? { correctionReason: reason } : {}) })
+        const r = await saveDraft(e.recordId, { patientId, encounterId: e.encounter.encounterId, versionNumber: e.versionNumber, attemptNumber: e.attemptNumber, expectedRevision: e.revision, ...content, ...(e.versionNumber > 1 ? { correctionReason: reason } : {}) })
         if (!alive.current || now.current?.recordId !== e.recordId) return false
         if (r.ok) {
           patch({ saved: { ...content, reason }, revision: r.value.revision, lastDraftedAt: r.value.lastDraftedAt, outside: r.value.clinicalAtOutsideServiceDate, savedHere: true })
@@ -100,7 +100,7 @@ export function useDraftEditor(patientId: string, accessReason: string | null, p
         const p = r.problem
         if (p.type === 'draft-revision-conflict') {
           await lookAgain(e, typeof p.body.lastDraftedAt === 'string' ? p.body.lastDraftedAt : null)
-        } else if (p.type === 'draft-already-finalized' || p.type === 'draft-discarded' || p.type === 'record-voided') {
+        } else if (p.type === 'draft-already-finalized' || p.type === 'draft-discarded' || p.type === 'draft-not-found' || p.type === 'record-voided') {
           await lookAgain(e, null)
         } else if (p.type === 'guidance-minutes-out-of-range') {
           patch({ minutesError: '1〜600 の整数で入れてください。' })

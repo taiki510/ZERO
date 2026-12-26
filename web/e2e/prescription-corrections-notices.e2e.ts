@@ -118,8 +118,8 @@ test('HZ-140・14.13：1366×768 で、処方の残る「診察終了」の受�
   const own = { patientId: v.patientId, encounterId: v.encounterId }
   const detail = await apiOk(page, 'GET', `/api/encounters/${v.encounterId}`)
   const record = await apiOk(page, 'POST', `/api/encounters/${v.encounterId}/records`, { requestId: crypto.randomUUID(), patientId: v.patientId, recordType: 'physician_soap' })
-  const saved = await apiOk(page, 'PUT', `/api/records/${String(record.recordId)}/draft`, { ...own, expectedRevision: record.revision, clinicalAt: detail.acceptedAt, subjective: '架空の訴え\n'.repeat(8), objective: '', assessment: '架空の評価', plan: '架空の計画' })
-  await apiOk(page, 'POST', `/api/records/${String(record.recordId)}/finalize`, { requestId: crypto.randomUUID(), ...own, expectedRevision: saved.revision })
+  const saved = await apiOk(page, 'PUT', `/api/records/${String(record.recordId)}/draft`, { ...own, versionNumber: 1, attemptNumber: 1, expectedRevision: record.revision, clinicalAt: detail.acceptedAt, subjective: '架空の訴え\n'.repeat(8), objective: '', assessment: '架空の評価', plan: '架空の計画' })
+  await apiOk(page, 'POST', `/api/records/${String(record.recordId)}/finalize`, { requestId: crypto.randomUUID(), ...own, versionNumber: 1, attemptNumber: 1, expectedRevision: saved.revision })
 
   await openExam(page, v)
   const card = page.getByRole('region', { name: '記録（SOAP）' }).getByRole('article').first()

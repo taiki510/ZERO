@@ -358,6 +358,7 @@ public sealed partial class AuditAction
     // 継続管理（診療支援層。#273、docs/specs/care-followup.md 8.4節）。監査の患者の欄は本体の患者IDなので、診療支援層の患者（連携元の患者の鍵）は入れない。
     // どれも患者IDを持たない種類にし、対象（作業・台帳・抽出の実行のID）から患者の鍵をたどる。氏名・電話番号・メモの本文・患者番号は入れない。
     public static readonly AuditAction CareTasksListed = Define("care.tasks_listed", ChainKind.Audit);
+    public static readonly AuditAction CareMetricsViewed = Define("care.metrics_viewed", ChainKind.Audit);
     public static readonly AuditAction CareTaskViewed = Define("care.task_viewed", ChainKind.Audit);
     public static readonly AuditAction CareEnrollmentCreated = Define("care.enrollment_created", ChainKind.Audit);
     public static readonly AuditAction CareEnrollmentPrimaryStaffChanged = Define("care.enrollment_primary_staff_changed", ChainKind.Audit);

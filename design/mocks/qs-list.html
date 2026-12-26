@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：問診の項目の設定（#546）</title>
+<link rel="stylesheet" href="qs.css">
+</head>
+<body>
+<!--
+  画面QS（管理者の設定）。docs/specs/questionnaire-intake.md 17.19。開いた直後。
+  患者の情報は出さない。項目・氏名・医療機関はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 管理子　職種：管理者</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">会計連携の設定</a></li>
+        <li><a href="#">受付の状態の名前の設定</a></li>
+        <li><a href="#">医療機関の情報の設定</a></li>
+        <li><a href="#">継続管理の設定</a></li>
+        <li><a href="#">検査会社</a></li>
+        <li><a href="#">医療機関のテンプレート</a></li>
+        <li><a href="#" aria-current="page">問診の項目の設定</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>問診の項目の設定</h1><span class="spacer"></span></div>
+      <div class="screen-body">
+        <div class="li-stack">
+          <section class="li-card" aria-label="標準の項目">
+            <h2>標準の項目</h2>
+            <table class="rows qs-rows"><thead><tr><th>名前</th><th>答えの形</th><th class="qs-num"></th><th>状態</th><th>操作</th></tr></thead><tbody>
+<tr><td>アレルギー</td><td>あり・なし・分からない</td><td class="qs-num"></td><td><span class="state plain">使う</span></td><td><span class="sub">いつも使います</span></td></tr>
+<tr><td>服用中の薬</td><td>あり・なし・分からない</td><td class="qs-num"></td><td><span class="state plain">使う</span></td><td><span class="sub">いつも使います</span></td></tr>
+<tr><td>主訴</td><td>文</td><td class="qs-num"></td><td><span class="state plain">使う</span></td><td><button>変える</button></td></tr>
+<tr><td>症状が始まった時期</td><td>文</td><td class="qs-num"></td><td><span class="state plain">使う</span></td><td><button>変える</button></td></tr>
+            </tbody></table>
+            <span class="sub">書き写しの画面で、いつもこの順で先に出ます。名前は変えられません。</span>
+          </section>
+          <section class="li-card" aria-label="医療機関の項目">
+            <h2>医療機関の項目</h2>
+            <table class="rows qs-rows"><thead><tr><th>名前</th><th>答えの形</th><th class="qs-num">並び順</th><th>状態</th><th>操作</th></tr></thead><tbody>
+<tr><td>たばこ</td><td>あり・なし・分からない</td><td class="qs-num">10</td><td><span class="state plain">使う</span></td><td><button>変える</button></td></tr>
+<tr><td>家族の病気</td><td>文</td><td class="qs-num">20</td><td><span class="state plain">使う</span></td><td><button>変える</button></td></tr>
+<tr><td>手術・入院をしたこと</td><td>文</td><td class="qs-num">30</td><td><span class="state plain">使う</span></td><td><button>変える</button></td></tr>
+<tr><td>お酒</td><td>あり・なし・分からない</td><td class="qs-num">40</td><td><span class="state voided">使わない</span></td><td><button>変える</button></td></tr>
+            </tbody></table>
+            <span class="sub">「使わない」にした項目で書き写した答えは、消えません。</span>
+          </section>
+          <section class="li-card" aria-label="項目を足す">
+            <h2>項目を足す</h2>
+            <div class="qs-form">
+              <div class="li-f"><label for="a1">名前</label><input id="a1" type="text"><span class="field-hint">40文字まで。例：家族の病気</span></div>
+              <div class="li-f"><label for="a2">答えの形</label><select id="a2"><option>選んでください</option><option>あり・なし・分からない</option><option>文</option></select><span class="field-hint"><b>足した後は変えられません</b></span></div>
+              <div class="li-f"><label for="a3">並び順</label><input id="a3" type="text" value="50"><span class="field-hint">0〜9999。小さい数が上</span></div>
+              <div class="li-f"><label>&nbsp;</label><button class="primary" disabled>項目を足す</button></div>
+            </div>
+            <span><b>アレルギーと服用中の薬は、標準の項目に書き写します。</b>足した項目の答えは、処方の画面に出ません。医師は、診察画面の［問診票を見る］で読めます。</span>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>

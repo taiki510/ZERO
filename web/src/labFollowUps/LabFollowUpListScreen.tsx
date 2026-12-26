@@ -3,7 +3,7 @@
 // - 行と知らせの患者は、応答の行の中の組のまま出す（ほかの行と組み替えない。FS-4・HZ-010）。選んだ行は指示の ID で持ち、読み直しで消えたら選びを外す。
 // - ［患者を開いて対応する］は患者を開く口を通し、選んだ指示の詳細（LF2）を出す（HZ-006・HZ-570。開く処理は枠が持つ）。
 // - 一覧と帯からは何も記録しない（13.2）。書き込むのは、取消の知らせを確かめたと記録する窓だけ。送る患者と指示は知らせのもの（開いている患者ではない）。
-import { useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react'
+import { Fragment, useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react'
 import { rolesText } from '../auth/roles'
 import { UnauthorizedError } from '../auth/session'
 import { itemsText } from '../labResults/labText'
@@ -33,6 +33,7 @@ import {
 import { ackUnlink, type UnlinkAckedBy } from './api'
 import { getFollowUpCount, getFollowUpList, type FollowUpCount, type FollowUpList, type FollowUpNotice, type FollowUpQuery, type FollowUpRow, type FollowUpStaff, type NoticeRecord } from './listApi'
 import styles from './LabFollowUpListScreen.module.css'
+import { doubtMark, doubtNext } from './specimenDoubt'
 import { alreadyAckedText, followUpStateKind, followUpStateText, lostNoteText, METHOD_TEXT, RESULT_TEXT, toldText } from './state'
 
 /** 範囲（13.3 の2）。role は自分の職種の開いているもの、instructed は自分が指示した（医師だけ）、closed は自分の職種の閉じたもの。 */
@@ -84,16 +85,27 @@ function WhoLine({ who }: { who: IdentityRow }) {
   )
 }
 
-/** 確かめの印（13.5 の下の表）。当てはまるものすべてを、取り違えの疑いから順に（13.6 の優先の順）。帯には先頭の1つを出す。 */
-function checksOf(row: FollowUpRow): string[] {
+/** 確かめの印。next は、印の下に出す、次にすることの1行。 */
+type Check = { readonly text: string; readonly next: string | null }
+
+/**
+ * 確かめの印（13.5 の下の表）。当てはまるものすべてを、取り違えの疑いから順に（13.6 の優先の順）。帯には先頭の1つを出す。
+ * 取り違えの疑いもある行では、同じ検体の取消の次の1行を出さない（「伝えないでください」と「伝えてよいか確かめる」を並べない）。
+ */
+function checksOf(row: FollowUpRow, physician: boolean): Check[] {
   const blocked = row.blockedCorrection
+  const suspect = blocked?.identitySuspect === true
+  const plain = (text: string): Check => ({ text, next: null })
   return [
-    ...(blocked?.identitySuspect === true ? ['検体の取り違えの疑い'] : []),
-    ...(blocked !== null ? [`取り込めていない訂正あり${blocked.acknowledged ? '（見たと記録済み）' : ''}`] : []),
-    ...(row.corrected ? ['結果が訂正された'] : []),
-    ...(row.awaitsReview ? ['医師が訂正後の値をまだ確認していません'] : []),
+    ...(suspect ? [plain('検体の取り違えの疑い')] : []),
+    ...(row.specimenDoubt !== null ? [{ text: doubtMark(row.specimenDoubt), next: suspect ? null : doubtNext(row.specimenDoubt, row.state, physician) }] : []),
+    ...(blocked !== null ? [plain(`取り込めていない訂正あり${blocked.acknowledged ? '（見たと記録済み）' : ''}`)] : []),
+    ...(row.corrected ? [plain('結果が訂正された')] : []),
+    ...(row.awaitsReview ? [plain('医師が訂正後の値をまだ確認していません')] : []),
   ]
 }
+
+const checkText = (c: Check) => (c.next === null ? c.text : `${c.text} ${c.next}`)
 
 /** 状態の2段目（13.5 の表）。 */
 function stateDetail(row: FollowUpRow): string | null {
@@ -110,7 +122,8 @@ function stateDetail(row: FollowUpRow): string | null {
   }
 }
 
-const columns: Column<FollowUpRow>[] = [
+/** 列。確かめの印の次の1行だけが、医師とほかの担当で違う。 */
+const columnsFor = (physician: boolean): Column<FollowUpRow>[] => [
   { key: 'patientNumber', header: '患者ID', noWrap: true, sticky: true, cell: (r) => <PatientNumber value={r.patientNumber} /> },
   {
     key: 'name',
@@ -173,16 +186,17 @@ const columns: Column<FollowUpRow>[] = [
     key: 'checks',
     header: '確かめ',
     cell: (r) => {
-      const checks = checksOf(r)
+      const checks = checksOf(r, physician)
       return (
         <span className={`${styles.stack} ${styles.marks}`}>
           {checks.length === 0 ? (
             <span className={styles.sub}>印なし</span>
           ) : (
-            checks.map((text) => (
-              <Mark key={text} kind="caution">
-                {text}
-              </Mark>
+            checks.map((c) => (
+              <Fragment key={c.text}>
+                <Mark kind="caution">{c.text}</Mark>
+                {c.next !== null && <span className={styles.second}>{c.next}</span>}
+              </Fragment>
             ))
           )}
         </span>
@@ -190,6 +204,8 @@ const columns: Column<FollowUpRow>[] = [
     },
   },
 ]
+const staffColumns = columnsFor(false)
+const physicianColumns = columnsFor(true)
 
 export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOpen, onCounts }: Props) {
   const env = useContext(PatientsEnvContext)
@@ -209,6 +225,7 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
     selectedRef.current = selectedId
   }, [selectedId])
 
+  const physician = roles.includes('physician')
   const headingRef = useRef<HTMLHeadingElement>(null)
   const noticesButtonRef = useRef<HTMLButtonElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
@@ -322,7 +339,7 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
   const countLabel = (of: 'role' | 'instructed' | 'unlinkNotices') => (counts === null ? '' : counts === 'error' ? '（件数を読み込めません）' : `（${counts[of]}件）`)
   const scopes: { scope: LabFollowUpScope; label: string }[] = [
     { scope: 'role', label: `${roleName}の対応待ち${countLabel('role')}` },
-    ...(roles.includes('physician') ? [{ scope: 'instructed' as const, label: `自分が指示した${countLabel('instructed')}` }] : []),
+    ...(physician ? [{ scope: 'instructed' as const, label: `自分が指示した${countLabel('instructed')}` }] : []),
     { scope: 'notices', label: `知らせ${countLabel('unlinkNotices')}` },
     { scope: 'closed', label: '閉じたもの' },
   ]
@@ -336,6 +353,7 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
   const headText = (l: FollowUpList) => {
     if (scope === 'notices') return `知らせ ${l.notices.length}件${told.length > 0 ? `（うち患者に伝えていた ${told.length}件）` : ''}`
     const checks = [
+      ...(l.specimenDoubtCount > 0 ? [`検体の確かめ待ち ${l.specimenDoubtCount}件`] : []),
       ...(l.correctionMarkCount > 0 ? [`結果が訂正された ${l.correctionMarkCount}件`] : []),
       ...(l.blockedCorrectionCount > 0 ? [`取り込めていない訂正 ${l.blockedCorrectionCount}件`] : []),
     ]
@@ -445,10 +463,10 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
             <Table
               caption={`${scopes.find((s) => s.scope === scope)?.label ?? ''}。↑↓ で行を選び、Enter で患者を開いて対応します`}
               captionHidden
-              columns={columns}
+              columns={physician ? physicianColumns : staffColumns}
               rows={items}
               rowKey={(r) => r.followUpId}
-              rowLabel={(r) => `${identityText(r)}  ${r.kindName}  ${followUpStateText(r.state, r.unlinkedAt !== null)}  ${checksOf(r).join('、') || '印なし'}`}
+              rowLabel={(r) => `${identityText(r)}  ${r.kindName}  ${followUpStateText(r.state, r.unlinkedAt !== null)}  ${checksOf(r, physician).map(checkText).join('、') || '印なし'}`}
               emptyText={emptyText[scope]}
               selectedKey={selectedId}
               onSelect={(r) => setSelectedId(r.followUpId)}
@@ -480,7 +498,7 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
                 <>
                   <WhoLine who={selected} />
                   <span>{selected.kindName}</span>
-                  {bandCheck(selected)}
+                  {bandCheck(selected, physician)}
                 </>
               )}
             </div>
@@ -500,9 +518,15 @@ export function LabFollowUpListScreen({ roles, initialScope, onScopeChange, onOp
   )
 }
 
-function bandCheck(row: FollowUpRow) {
-  const text = checksOf(row)[0]
-  return text === undefined ? null : <Mark kind="caution">{text}</Mark>
+function bandCheck(row: FollowUpRow, physician: boolean) {
+  const first = checksOf(row, physician)[0]
+  if (first === undefined) return null
+  return (
+    <>
+      <Mark kind="caution">{first.text}</Mark>
+      {first.next !== null && <span className={styles.sub}>{first.next}</span>}
+    </>
+  )
 }
 
 /** 取消・対応・取消の時点の記録（知らせと確かめの窓で同じ中身。値は出さない。6.9）。 */

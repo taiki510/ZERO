@@ -92,6 +92,7 @@ function followUp(over: FollowUp = {}): FollowUp {
     linkUnlinked: null,
     correctionMark: null,
     blockedCorrection: null,
+    specimenDoubt: null, // #1169（6.6b）。疑いがなくても項目は必ずある
     reportReviewState: 'reviewed',
     contactedPatient: null,
     unlinkAcked: null,
