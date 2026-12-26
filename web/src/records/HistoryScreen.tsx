@@ -28,7 +28,7 @@ import type { Reread } from './AddendumDraftEditor'
 import { draftKey, liveAddendaBadge } from './addendumFormat'
 import styles from './addenda.module.css'
 import type { PreinterviewRow } from './preinterview'
-import { PreinterviewView } from './PreinterviewView'
+import { At, PreinterviewView } from './PreinterviewView'
 import { usePreinterviewEditing, type PreinterviewEditing } from './usePreinterviewEditing'
 import quoteStyles from './quotations.module.css'
 import {
@@ -491,7 +491,7 @@ function HistoryList({
 /** 予診の行。訂正・取消の窓には、この行の患者・受付・予診・版を渡す（帯2・列から取り直さない。preinterview.md 15.7 の1）。 */
 function PreinterviewItem({ row, editing }: { row: HistoryPreinterview; editing: PreinterviewEditing }) {
   const patientId = parsePatientId(row.patientId)
-  return <PreinterviewView row={row} heading={`診療の日時 ${formatDateTime(row.clinicalAt)}　${recordTypeLabels.preinterview}`} actions={patientId === null ? {} : editing.actionsOf(row, patientId, row.encounterId)} />
+  return <PreinterviewView row={row} heading={<>診療の日時 <At>{formatDateTime(row.clinicalAt)}</At>　{recordTypeLabels.preinterview}</>} actions={patientId === null ? {} : editing.actionsOf(row, patientId, row.encounterId)} />
 }
 
 function statusLabel(row: HistoryRow): string {

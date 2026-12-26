@@ -1,5 +1,5 @@
 // 予診1件の札（docs/specs/preinterview.md 15.2・15.5）。予診の面（PreinterviewPanel）・過去の記録・引用の元の予診の窓が使う。
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { staffName } from '../patients/api'
 import { Button, formatDateTime, StateLabel } from '../ui'
 import { measurementText, type Measurement, type PreinterviewRow } from './preinterview'
@@ -24,7 +24,7 @@ export type PreinterviewActions = {
 }
 
 /** 値と聞き取り（比較の印・計算値を付けない。REQ-106 の6・7）。quoting は、値の行ごとに［O欄に引用］を出す（record-quotations.md 14.3）。 */
-export function PreinterviewContent({ row, quoting = false, recorded }: { row: PreinterviewRow; quoting?: boolean; /** 値と聞き取りの間に置く行（診察画面の参照の面）。 */ recorded?: React.ReactNode }) {
+export function PreinterviewContent({ row, quoting = false, recorded }: { row: PreinterviewRow; quoting?: boolean; /** 値と聞き取りの間に置く行（診察画面の参照の面）。 */ recorded?: ReactNode }) {
   return (
     <>
       {row.measurements.length > 0 && (
@@ -49,11 +49,19 @@ export function PreinterviewContent({ row, quoting = false, recorded }: { row: P
   )
 }
 
+/** 日時（等幅の数字。VD-3-1）。 */
+export const At = ({ children }: { children: string }) => <span className={styles.at}>{children}</span>
+
 /** 記録した日時と職員。measured は、見出しに測った日時がないときに、測った日時も出す（REQ-106 の4）。 */
 export function RecordedLine({ row, measured = false }: { row: PreinterviewRow; measured?: boolean }) {
   return (
     <span className={styles.sub}>
-      {measured && `測った日時 ${formatDateTime(row.measuredAt)}　`}記録した日時 {formatDateTime(row.recordedAt)}　記録した職員：{staffName(row.recordedBy)}（{professionText[row.profession]}）
+      {measured && (
+        <>
+          測った日時 <At>{formatDateTime(row.measuredAt)}</At>　
+        </>
+      )}
+      記録した日時 <At>{formatDateTime(row.recordedAt)}</At>　記録した職員：{staffName(row.recordedBy)}（{professionText[row.profession]}）
     </span>
   )
 }
@@ -63,7 +71,7 @@ export function RecordedLine({ row, measured = false }: { row: PreinterviewRow; 
  * quotable（診察画面の参照の面だけ）：血圧の上と下を1行にし、値の行ごとに［O欄に引用］を出す。
  * 取消した予診は、どこでも既定で畳む（別の患者の値を今日の値と読ませない。15.5、HZ-133）。開いた状態は覚えない。
  */
-export function PreinterviewView({ row, heading, quotable = false, measuredInHeading = false, actions = {} }: { row: PreinterviewRow; heading: string; quotable?: boolean; measuredInHeading?: boolean; actions?: PreinterviewActions }) {
+export function PreinterviewView({ row, heading, quotable = false, measuredInHeading = false, actions = {} }: { row: PreinterviewRow; heading: ReactNode; quotable?: boolean; measuredInHeading?: boolean; actions?: PreinterviewActions }) {
   const [open, setOpen] = useState(false)
   const { voiding } = row
   const versions = actions.onVersions !== undefined && (
@@ -116,7 +124,7 @@ export function PreinterviewView({ row, heading, quotable = false, measuredInHea
         <>
           <div className={styles.line}>
             <span className={styles.sub}>
-              取消：{staffName(voiding.voidedBy)} {formatDateTime(voiding.voidedAt)}
+              取消：{staffName(voiding.voidedBy)} <At>{formatDateTime(voiding.voidedAt)}</At>
               {voiding.reason !== null && `　理由：${voiding.reason}`}
             </span>
             {versions}

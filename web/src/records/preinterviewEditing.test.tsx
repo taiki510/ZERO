@@ -193,6 +193,55 @@ describe('15.6：断られたとき', () => {
   })
 })
 
+describe('15.3・15.6：欄の誤りと、新規の予診で応答がないとき', () => {
+  it('訂正の理由の欄に、相手の患者を書かない注意が出る', async () => {
+    await openNurseP()
+    expect(says(await openCorrection('pi-a'), '取り違えた相手の患者の氏名・患者IDは書かないでください（この患者の記録に残ります）。')).toBe(true)
+  })
+
+  it('訂正の聞き取りに使えない文字（予診の符号のない、欄の誤りの 400）：「確かめられませんでした」とせず、欄の下に誤りを出して、直して送れる', async () => {
+    await openNurseP()
+    once(kit.server, 'POST', correctionPath, () => reply({ title: 'x', status: 400, errors: { interview: ['使えない文字が含まれています'] } }, 400))
+    const dialog = await readyToCorrect()
+    press(dialog, submitName.correction)
+    await expectSays('使えない文字が含まれています', dialog)
+    expect(within(dialog).queryByRole('button', { name: resendName })).toBeNull()
+    type(field(dialog, '聞き取り'), '架空の聞き取り')
+    expect(says(dialog, '使えない文字が含まれています')).toBe(false)
+    press(dialog, submitName.correction)
+    await dialogClosed(correctionTitle)
+    expect(kit.of('pi-a').versions[1]!.interview).toBe('架空の聞き取り')
+  })
+
+  const createPath = /^\/api\/encounters\/e-1\/preinterviews$/
+  it.each([
+    ['応答がない', offline],
+    ['5xx', () => reply({ title: 'x', status: 500 }, 500)],
+  ] as const)('新規の予診で%s：「記録できませんでした」と言い切らず、並びを読み直して確かめてもらう。届いていれば並びに出る', async (_, answer) => {
+    await openNurseP()
+    const form = screen.getByRole('form', { name: '予診を記録する' })
+    once(kit.server, 'POST', createPath, () => {
+      kit.pis.push(preinterview('pi-new', 'e-1', '2026-12-17T10:19:00', { 'i-pulse': '68' }))
+      return answer()
+    })
+    type(within(form).getByLabelText(/^脈拍/), '68')
+    press(form, '予診を記録する')
+    await expectSays('予診を記録できたか、確かめられませんでした。上の並びに、今の予診があるかを確かめてください。')
+    expect(wholeText()).not.toMatch(denies)
+    await waitFor(() => expect(textOf(card('pi-new'))).toContain('68回/分'))
+  })
+
+  it('新規の予診の聞き取りに使えない文字：サーバーの文を出し、入力を残す', async () => {
+    await openNurseP()
+    const form = screen.getByRole('form', { name: '予診を記録する' })
+    once(kit.server, 'POST', createPath, () => reply({ title: 'x', status: 400, errors: { interview: ['使えない文字が含まれています'] } }, 400))
+    type(within(form).getByLabelText(/^聞き取り/), '架空の聞き取り')
+    press(form, '予診を記録する')
+    await expectSays('使えない文字が含まれています', form)
+    expect(within(form).getByLabelText<HTMLTextAreaElement>(/^聞き取り/).value).toBe('架空の聞き取り')
+  })
+})
+
 describe('15.4・15.6：終わった後の知らせの場合分け', () => {
   it('受付の状態を読めないときは、「予診待ちに戻りません」と言い切らず、受付一覧で確かめてもらう', async () => {
     await openNurseP()

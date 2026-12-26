@@ -52,6 +52,11 @@
   white-space: nowrap;
 }
 
+.at {
+  font-family: var(--zero-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
 .sub {
   color: var(--zero-color-text-muted);
   font-size: var(--zero-font-size-sub);

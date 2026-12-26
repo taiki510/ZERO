@@ -5,7 +5,8 @@
 // 測った日時と記録した日時を見分けられるように出す／管理栄養士には身長・体重だけを出し「ない」と読ませない。
 // 聞き取りの欄はテンプレートを呼び出せる（#993。record-templates.md 14.9節とチケットの画面の設計）。
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import type { AccessReason, PatientDetail } from '../patients/api'
+import { UnauthorizedError } from '../auth/session'
+import { ForbiddenError, type AccessReason, type PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { ReasonDeclinedError, type WithReason } from '../prescriptions/slipFlow'
 import type { PatientId } from '../patients/patientId'
@@ -23,7 +24,7 @@ import {
   type PreinterviewRow,
 } from './preinterview'
 import styles from './PreinterviewPanel.module.css'
-import { PreinterviewView } from './PreinterviewView'
+import { At, PreinterviewView } from './PreinterviewView'
 import { TemplateDialog, interviewMaxLength } from './TemplateDialog'
 import { usePreinterviewEditing, type PreinterviewOperations } from './usePreinterviewEditing'
 
@@ -167,6 +168,11 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
     requestId.current = crypto.randomUUID()
   }
 
+  /** 応答が届かない・分からない断り：記録されていることがあるので、「できませんでした」と言い切らず、並びを読み直して確かめてもらう（HZ-104。15.6）。 */
+  const unclear = () => {
+    setMessage({ kind: 'warning', text: '予診を記録できたか、確かめられませんでした。上の並びに、今の予診があるかを確かめてください。なければ、もう一度［予診を記録する］を押してください。' })
+    setRound((n) => n + 1)
+  }
   const save = async (confirm: boolean) => {
     if (items === null) return
     const filled = items.filter((i) => (values[i.itemId] ?? '').trim() !== '')
@@ -221,9 +227,13 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
         'preinterview-context-mismatch': '開いている患者・受付と違います。受付一覧から開き直してください。',
         'encounter-cancelled': '取り消された受付です。',
       }
-      setMessage({ kind: 'error', text: known[r.problem.type] ?? '予診を記録できませんでした。' })
+      // 欄の誤りの 400 は、記録していない（6.2 の判定の順）。欄を直せるように、その文を出す
+      const text = known[r.problem.type] ?? r.problem.errors.interview ?? r.problem.errors.measuredAt ?? r.problem.errors.measurements
+      if (text === undefined) unclear()
+      else setMessage({ kind: 'error', text })
     } catch (error) {
-      setMessage({ kind: 'error', text: failure(error, '予診を記録できませんでした') })
+      if (error instanceof ForbiddenError || error instanceof UnauthorizedError) setMessage({ kind: 'error', text: failure(error, '予診を記録できませんでした') })
+      else unclear()
     } finally {
       setBusy(false)
     }
@@ -248,7 +258,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
           <ol className="history-list" aria-label="この受付の予診（測った日時の順）">
             {loaded.rows.map((row) => (
               <li key={row.versionId}>
-                <PreinterviewView row={row} heading={`予診（測った日時 ${formatDateTime(row.measuredAt)}）`} measuredInHeading quotable={quotable} actions={editing.actionsOf(row, patientId, encounterId)} />
+                <PreinterviewView row={row} heading={<>予診（測った日時 <At>{formatDateTime(row.measuredAt)}</At>）</>} measuredInHeading quotable={quotable} actions={editing.actionsOf(row, patientId, encounterId)} />
               </li>
             ))}
           </ol>

@@ -49,7 +49,10 @@ import {
   type Range,
 } from './preinterviewEdit'
 import { useEditFlow, type EditFlow } from './preinterviewEditFlow'
-import { PreinterviewContent, RecordedLine } from './PreinterviewView'
+import { At, PreinterviewContent, RecordedLine } from './PreinterviewView'
+
+/** 理由は、版・取消の表示に残る（相手の患者の情報を、この患者の記録に残さない）。 */
+const reasonCaution = '取り違えた相手の患者の氏名・患者IDは書かないでください（この患者の記録に残ります）。'
 
 type WindowProps = {
   readonly target: EditTarget
@@ -75,8 +78,12 @@ function WindowHead({ target, row, guide }: { target: EditTarget; row: Preinterv
       />
       <div className={styles.head}>
         <DialogContext>
-          {serviceDateOf(target.row)} の受付の予診
-          {row !== null && `　第${row.versionNumber}版（記録：${staffName(row.recordedBy)} ${formatTime(row.recordedAt)}）`}
+          <At>{serviceDateOf(target.row)}</At> の受付の予診
+          {row !== null && (
+            <>
+              　第{row.versionNumber}版（記録：{staffName(row.recordedBy)} <At>{formatTime(row.recordedAt)}</At>）
+            </>
+          )}
         </DialogContext>
         {guide}
       </div>
@@ -332,7 +339,11 @@ export function CorrectPreinterviewDialog({ target, limited, withReason, onClose
         )}
         {showTable && limited && <p className={styles.note}>身長・体重のほかの値と聞き取りは、この画面では扱いません。</p>}
       </DialogBody>
-      <ReasonField id={reasonId} label="訂正の理由" value={reason} onChange={setReason} readOnly={locked} maxLength={preinterviewReasonMaxLength} oneLine />
+      <div className={styles.head}>
+        <ReasonField id={reasonId} label="訂正の理由" value={reason} onChange={setReason} readOnly={locked} maxLength={preinterviewReasonMaxLength} oneLine />
+        {/* 知らせが出ている間は省いて、表の行を残す（高さ 660） */}
+        {(phase === 'edit' || phase === 'sending') && message === null && !conflicted && !asking && <p className={styles.note}>{reasonCaution}</p>}
+      </div>
       <div className={styles.foot}>
         {asking ? (
           <Notice kind="warning">
@@ -403,7 +414,7 @@ function DiffTableRow({ row, text, locked, changed, cleared, error, range, confi
     <tr data-row={row.id} className={[changed ? styles.changed : '', row.kind === 'interview' ? styles.top : ''].filter(Boolean).join(' ') || undefined}>
       <th scope="row">{row.label}</th>
       <td className={row.kind === 'interview' ? styles.pre : undefined}>
-        {row.before === '' ? <span className={styles.muted}>記録なし</span> : unit === null ? row.before : `${row.before} ${unit}`}
+        {row.before === '' ? <span className={styles.muted}>記録なし</span> : row.kind === 'time' ? <At>{row.before}</At> : unit === null ? row.before : `${row.before} ${unit}`}
       </td>
       <td>
         {row.kind === 'interview' ? (
@@ -436,8 +447,6 @@ function DiffTableRow({ row, text, locked, changed, cleared, error, range, confi
 }
 
 // ---- 取消の窓 ----
-
-const reasonCaution = '取り違えた相手の患者の氏名・患者IDは書かないでください（この患者の記録に残ります）。'
 
 /** 別の患者の予診だったときの案内（受付の日が本日か前の日かで分ける。15.4）。 */
 function MistakenGuide({ todays, limited, unknown }: { todays: boolean; limited: boolean; unknown: boolean }) {
@@ -497,7 +506,9 @@ export function VoidPreinterviewDialog({ target, limited, withReason, onClose }:
       <DialogBody label="取消にする予診の内容">
         {phase !== 'unread' && phase !== 'rereading' && (
           <div className={styles.content}>
-            <p>測った日時 {formatDateTime(base.measuredAt)}</p>
+            <p>
+              測った日時 <At>{formatDateTime(base.measuredAt)}</At>
+            </p>
             <PreinterviewContent row={base} />
           </div>
         )}
@@ -563,7 +574,7 @@ export function PreinterviewVersionsDialog({ target, limited, withReason, onClos
           <div className={styles.versions}>
             {voiding !== null && (
               <p className={styles.band}>
-                取消した予診です。有効な予診ではありません（取消：{staffName(voiding.voidedBy)} {formatDateTime(voiding.voidedAt)}
+                取消した予診です。有効な予診ではありません（取消：{staffName(voiding.voidedBy)} <At>{formatDateTime(voiding.voidedAt)}</At>
                 {voiding.reason !== null && `　理由：${voiding.reason}`}）
               </p>
             )}
