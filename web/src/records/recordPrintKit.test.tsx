@@ -349,7 +349,7 @@ export async function openVersion(recordId: string, n: number): Promise<void> {
   await pressVersion(recordId, n)
   await waitFor(() => expect(bandOf(recordId)).toContain(`第${n}版`))
 }
-/** 開いている版の見出しの帯（「第1版　訂正済み…」）。 */
+/** 開いている版の見出しの帯（「第1版」と状態の札）。 */
 export const bandOf = (recordId: string) => panelOf(recordId)?.querySelector('.version-band')?.textContent ?? ''
 
 export const PRINT_ENTRY = 'この版を印刷する'
