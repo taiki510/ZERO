@@ -710,17 +710,17 @@ internal static partial class RecordsEndpoints
 
     private static async Task<IResult> VersionsAsync(
         RecordId recordId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, QuotationStore quotations, IPatientVisitInfo visit, IStaffDirectory staffDirectory,
-        IPatientAccessAudit access, INutritionRequestLinks links, IUnitOfWork unitOfWork, CancellationToken ct) =>
-        await VersionsCoreAsync(recordId, null, accessReason, store, nutrition, quotations, visit, staffDirectory, access, links, unitOfWork, ct);
+        IPatientAccessAudit access, INutritionRequestLinks links, IPatientIdentityMatching identities, IUnitOfWork unitOfWork, CancellationToken ct) =>
+        await VersionsCoreAsync(recordId, null, accessReason, store, nutrition, quotations, visit, staffDirectory, access, links, identities, unitOfWork, ct);
 
     private static async Task<IResult> VersionAsync(
         RecordId recordId, RecordVersionId versionId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, QuotationStore quotations, IPatientVisitInfo visit,
-        IStaffDirectory staffDirectory, IPatientAccessAudit access, INutritionRequestLinks links, IUnitOfWork unitOfWork, CancellationToken ct) =>
-        await VersionsCoreAsync(recordId, versionId, accessReason, store, nutrition, quotations, visit, staffDirectory, access, links, unitOfWork, ct);
+        IStaffDirectory staffDirectory, IPatientAccessAudit access, INutritionRequestLinks links, IPatientIdentityMatching identities, IUnitOfWork unitOfWork, CancellationToken ct) =>
+        await VersionsCoreAsync(recordId, versionId, accessReason, store, nutrition, quotations, visit, staffDirectory, access, links, identities, unitOfWork, ct);
 
     private static async Task<IResult> VersionsCoreAsync(
         RecordId recordId, RecordVersionId? versionId, string? accessReason, RecordStore store, NutritionRecordStore nutrition, QuotationStore quotations, IPatientVisitInfo visit,
-        IStaffDirectory staffDirectory, IPatientAccessAudit access, INutritionRequestLinks links, IUnitOfWork unitOfWork, CancellationToken ct)
+        IStaffDirectory staffDirectory, IPatientAccessAudit access, INutritionRequestLinks links, IPatientIdentityMatching identities, IUnitOfWork unitOfWork, CancellationToken ct)
     {
         await unitOfWork.BeginAsync(ct);
         var record = await store.Db.Records.AsNoTracking().SingleOrDefaultAsync(r => r.Id == recordId, ct);
@@ -801,6 +801,8 @@ internal static partial class RecordsEndpoints
             quotations = quoted.OfVersion(v.Id, record.EncounterId, names),
         };
 
+        // 刷る前の窓の材料は、版を刷れる職員（医師）の、1つの版の読みにだけ足す。ほかの職員の応答には項目ごと入れない（documents.md 7.4.2・20.18）。
+        var canPrint = one is not null && await CanPrintAsync(staffDirectory, store.CurrentStaff, ct);
         object result;
         if (one is null)
         {
@@ -841,9 +843,15 @@ internal static partial class RecordsEndpoints
                 objective = one.Objective,
                 assessment = one.Assessment,
                 plan = one.Plan,
-                quotations = quoted.OfVersion(one.Id, record.EncounterId, names),
+                quotations = quoted.OfVersion(one.Id, record.EncounterId, names, forPrint: canPrint),
                 addendumOf,
             };
+            if (canPrint)
+            {
+                var json = JsonSerializer.SerializeToNode(result, NutritionJson)!.AsObject();
+                json["patientDemographicsChanged"] = JsonSerializer.SerializeToNode(await DemographicsChangedAsync(identities, one, ct));
+                result = json;
+            }
         }
 
         if (record.RecordType == RecordCodes.NutritionGuidance)
