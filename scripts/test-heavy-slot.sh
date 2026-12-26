@@ -2,6 +2,7 @@
 # scripts/heavy-slot.sh（担当が手元で流す重い試験の同時実行の上限。#638）の試験。
 # 使い捨ての枠の置き場（ZERO_HEAVY_SLOT_DIR）で、本物の flock を使って確かめる。重い試験そのものは流さない。
 #   - 上限まで取れ、上限に達したら空くまで待ち、待ったことと待った時間を出す
+#   - 待ち始めた順に枠が渡る。待つ人が止められた・待ちの上限で止まったら、その順番は後ろを止めない（#1223）
 #   - 待ちの上限を超えたら、流さずに失敗で返す（永久に待たない）
 #   - 枠を持ったプロセスが止められたら（SIGKILL でも）枠が外れる
 #   - 9>&- を付けて動かした子が残っても、枠は外れる（付けないと外れない＝付ける理由）
@@ -26,14 +27,19 @@ check() {
 }
 
 export ZERO_HEAVY_SLOT_DIR="$T/slots" ZERO_HEAVY_POLL=1
-unset ZERO_HEAVY_SLOTS ZERO_HEAVY_WAIT_MAX ZERO_HEAVY_WAIT_UNTIL
+unset ZERO_HEAVY_SLOTS ZERO_HEAVY_WAIT_UNTIL
+# 順番や枠の外し方が壊れたときに、試験が既定の60分待ち続けず、落ちるようにする（既定の値は 10f で見る）
+export ZERO_HEAVY_WAIT_MAX=60
 
-# 枠を取って、合図のファイルができるまで持ち続けるプロセスを裏で動かす（$1：名前。残りは環境変数の指定）
+# 枠を取って、合図のファイルができるまで持ち続けるプロセスを裏で動かす（$1：名前。残りは環境変数の指定。HOLD_DIR：動かす場所）
+# 取った順を order に書く
 hold() {
   local name="$1"; shift
   env "$@" bash -c '
+    cd "${HOLD_DIR:-.}" || exit 1
     source "$1/scripts/heavy-slot.sh"
     heavy_slot_acquire "持ち主 $2" >"$3/$2.out" 2>&1 || exit 1
+    echo "$2" >>"$3/order"
     touch "$3/$2.got"
     while [[ ! -e "$3/$2.release" ]]; do sleep 0.2 9>&-; done
   ' _ "$src" "$name" "$T" &
@@ -72,7 +78,7 @@ check "待ちの上限を超えたら、試験を流さずに失敗（終了コ�
 start=$SECONDS
 out4b="$(ZERO_HEAVY_SLOTS=1 ZERO_HEAVY_WAIT_UNTIL=$(( $(date +%s) + 2 )) acquire_once 2>&1)"; r4b=$?
 el=$((SECONDS - start))
-check "締め切り（ZERO_HEAVY_WAIT_UNTIL）を過ぎたら、待ちの上限（既定900秒）の前でも、流さずに終了コード75で返す" \
+check "締め切り（ZERO_HEAVY_WAIT_UNTIL）を過ぎたら、待ちの上限（ここでは60秒）の前でも、流さずに終了コード75で返す" \
   '[[ $r4b == 75 && $el -ge 1 && $el -le 6 ]] && grep -q "待ちの上限（締め切り" <<<"$out4b"'
 out5="$(ZERO_HEAVY_SLOTS=2 ZERO_HEAVY_WAIT_MAX=0 acquire_once 2>&1)"; r5=$?
 check "ZERO_HEAVY_SLOTS で上限を変えられる（1つ持たれていても、2つにすれば取れる）" '[[ $r5 == 0 ]] && grep -q "枠 2/2" <<<"$out5"'
@@ -222,7 +228,87 @@ for a in "" "run" "run 説明" "run 説明 --" "run 説明 true" "go 説明 -- t
 done
 check "run の引数の誤り（説明・-- ・コマンドがない、知らない動作）は終了コード2" '[[ $bad == 0 ]]'
 
-# 10. CI のバックエンドのジョブは、ジョブごとに別の仮想マシン（GitHub のホストランナー）で動くので、この枠を通さない（#1054）。
+# 10. 順番（#1223）：待ち始めた順に渡る。止められた・待つのをやめた人の順番は残らず、後ろを止めない。
+#     空きを見に行く間隔を先の人ほど長くするので、順番がなければ（空いた瞬間に見に来た人が取るなら）後の人が先に取る
+# 待っている（番号札を取って、待つ知らせを出した）ことを確かめてから次に進む
+waiting() { local i; for ((i = 0; i < 100; i++)); do grep -q "空くまで待ちます" "$T/$1.out" 2>/dev/null && return 0; sleep 0.1; done; return 1; }
+queue() { local n="$1"; hold "$@"; waiting "$n"; }
+mkdir -p "$T/w1" "$T/w2"
+
+# 10a. 3人が順に待つ
+export ZERO_HEAVY_SLOT_DIR="$T/slots-a"
+hold o0; wait_for "$T/o0.got"
+queue o1 ZERO_HEAVY_POLL=4; q1=$?
+queue o2 ZERO_HEAVY_POLL=2; q2=$?
+queue o3 ZERO_HEAVY_POLL=1; q3=$?
+touch "$T/o1.release" "$T/o2.release" "$T/o3.release"
+: >"$T/order"
+touch "$T/o0.release"
+wait_for "$T/o3.got"
+check "待ち始めた順に枠が渡る（後から来て、短い間隔で見に来る人が先に取らない）" \
+  '[[ "$q1$q2$q3" == 000 && "$(tr "\n" " " <"$T/order")" == "o1 o2 o3 " ]]'
+check "待つ人に、先に待っている人の数を出す" 'grep -q "先に待っている人 0人" "$T/o1.out" && grep -q "先に待っている人 2人" "$T/o3.out"'
+check "枠を取った人の番号札は残らない" '! ls "$T/slots-a"/wait-* >/dev/null 2>&1'
+
+# 10b. 先に待っていた人が、SIGKILL で止められた（sleep の途中。sleep が札を持ち続けない）・待ちの上限でやめた
+export ZERO_HEAVY_SLOT_DIR="$T/slots-b"
+hold p0; wait_for "$T/p0.got"
+queue p1 ZERO_HEAVY_POLL=30; p1pid="${pids[-1]}"
+queue p2 ZERO_HEAVY_WAIT_MAX=2; p2pid="${pids[-1]}"
+queue p3
+sleep 0.5 # p1 が sleep に入るのを待つ（入る前に止めても結果は同じで、確かめが弱くなるだけ）
+kill -9 "$p1pid"; wait "$p1pid" 2>/dev/null
+wait "$p2pid"; p2rc=$?
+left="$(ls "$T/slots-b" | grep -c '^wait-')"
+touch "$T/p3.release" "$T/p0.release"
+wait_for "$T/p3.got"; r=$?
+check "先に待っていた人が止められた（SIGKILL）・待ちの上限でやめたとき、札のファイルが残っていても、次の人がすぐ取れる" \
+  '[[ $p2rc == 1 && $left == 3 && $r == 0 && ! -e "$T/p1.got" && ! -e "$T/p2.got" ]]'
+
+# 10c. 待ちの上限でやめた人が、同じ作業コピーから待ち直すと、前の順番に戻る。期限を過ぎた札には戻れない
+for keep in fresh stale; do
+  export ZERO_HEAVY_SLOT_DIR="$T/slots-$keep"
+  hold "$keep-0"; wait_for "$T/$keep-0.got"
+  queue "$keep-1" HOLD_DIR="$T/w1" ZERO_HEAVY_WAIT_MAX=0; wait "${pids[-1]}"
+  queue "$keep-2" HOLD_DIR="$T/w2" ZERO_HEAVY_POLL=2
+  [[ "$keep" == stale ]] && echo "$(( $(date +%s) - 1801 )) $T/w1" >"$T/slots-$keep/wait-1"
+  queue "$keep-3" HOLD_DIR="$T/w1"
+  touch "$T/$keep-2.release" "$T/$keep-3.release"
+  : >"$T/order"
+  touch "$T/$keep-0.release"
+  wait_for "$T/$keep-2.got"; wait_for "$T/$keep-3.got"
+  cp "$T/order" "$T/order-$keep"
+done
+check "待ちの上限でやめた人が、同じ作業コピーから待ち直すと、前の順番に戻る" \
+  '[[ "$(tr "\n" " " <"$T/order-fresh")" == "fresh-3 fresh-2 " ]] && grep -q "前に待っていた順番" "$T/fresh-3.out"'
+check "30分を過ぎた札の順番には戻れず、後ろに並ぶ" \
+  '[[ "$(tr "\n" " " <"$T/order-stale")" == "stale-2 stale-3 " ]] && ! grep -q "前に待っていた順番" "$T/stale-3.out"'
+
+# 10d. 同じ作業コピーから2つ同時に待っても、待っている人の札は横取りしない（別の番号になる）
+export ZERO_HEAVY_SLOT_DIR="$T/slots-d"
+hold s0; wait_for "$T/s0.got"
+queue s1; queue s2
+check "今も待っている人の番号には、同じ作業コピーからでも割り込めない" \
+  '[[ -e "$T/slots-d/wait-1" && -e "$T/slots-d/wait-2" ]] && ! grep -q "前に待っていた順番" "$T/s2.out"'
+touch "$T/s0.release" "$T/s1.release" "$T/s2.release"
+wait_for "$T/s2.got"
+
+# 10e. verify.sh と同じ set -euo pipefail の下でも、待ってから取れる（途中の条件式の偽で止まらない）。取った後に札の記述子を残さない
+export ZERO_HEAVY_SLOT_DIR="$T/slots-e"
+hold e0; wait_for "$T/e0.got"
+( sleep 2; touch "$T/e0.release" ) &
+pids+=($!)
+oute="$(timeout 30 bash -c 'set -euo pipefail; source "$1/scripts/heavy-slot.sh"; heavy_slot_acquire "厳しい設定"
+  for fd in 5 6 7; do [[ ! -e "/proc/$$/fd/$fd" ]] || echo "残り $fd"; done; echo 続き' _ "$src" 2>&1)"; re=$?
+check "set -euo pipefail の下でも待ってから取れ、順番の記述子（5〜7）を残さない" \
+  '[[ $re == 0 ]] && grep -q "続き" <<<"$oute" && ! grep -q "残り" <<<"$oute"'
+export ZERO_HEAVY_SLOT_DIR="$T/slots"
+
+# 10f. 待ちの上限の既定は、全件の試験1本が枠を持つ時間（#1223 で報告された最長50分）より長い
+wm="$(sed -nE 's/.*ZERO_HEAVY_WAIT_MAX:-([0-9]+)\}.*/\1/p' "$hs")"
+check "待ちの上限の既定が、全件の試験1本が枠を持つ時間（50分）より長い" '[[ -n "$wm" ]] && (( wm > 3000 && wm > heavy_max ))'
+
+# 11. CI のバックエンドのジョブは、ジョブごとに別の仮想マシン（GitHub のホストランナー）で動くので、この枠を通さない（#1054）。
 #     「テスト」の手順の中身と、試験の失敗が失敗で返ることは scripts/test-ci-backend-tests.sh が見る
 CI="$src/.github/workflows/ci.yml"
 check "CI のバックエンドのジョブは、ホストランナーに固定され、枠の設定（ZERO_HEAVY_*）を持たない" \
