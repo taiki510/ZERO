@@ -16,7 +16,6 @@ namespace Zero.Api.Tests.Reception;
 /// 停止・無効の医師が、新しい受付の担当の候補に出ず、過去の記録の表示名は残ること（#84 の実装A。SA-7 のうち受付の候補と職員の名簿の口、SA-4 の表示名。
 /// docs/specs/staff-administration.md 4.1・15）。実装前の受入テスト。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "84")]
 public sealed class Issue84StoppedPhysicianReceptionTests : ReceptionTestBase
 {

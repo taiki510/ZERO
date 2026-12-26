@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Access;
 /// 利用状態の移り変わり、二重送信、入力の誤り、権限、途中で失敗したとき（#84 の実装A。SA-5・SA-9・SA-18、SA-13 の前半と SA-6 のうち実装Aの分。
 /// docs/specs/staff-administration.md 4.1・6.2〜6.4・13）。実装前の受入テスト。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "84")]
 public sealed class Issue84UsageTransitionTests : Issue84UsageTestBase
 {

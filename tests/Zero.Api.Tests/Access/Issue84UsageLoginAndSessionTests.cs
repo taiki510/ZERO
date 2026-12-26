@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Access;
 /// 停止・無効の人がログインできず、有効なセッションも失効すること（#84 の実装A。SA-1・SA-2・SA-3、NFR-007 の2。
 /// docs/specs/staff-administration.md 4.1・4.2 の不変条件4・7.3）。実装前の受入テスト。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "84")]
 public sealed class Issue84UsageLoginAndSessionTests : Issue84UsageTestBase
 {

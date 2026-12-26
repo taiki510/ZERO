@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.BillingLink;
 /// docs/specs/staff-administration.md 15、#84 の実装Aへの申し送り）。実装前の受入テスト。
 /// 対応の一覧に足す利用者IDと利用状態は、項目の名前が設計メモにないので、行の中に値が出ることだけを見る。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "84")]
 public sealed class Issue84StoppedPhysicianLinkTests : Issue427Base
 {

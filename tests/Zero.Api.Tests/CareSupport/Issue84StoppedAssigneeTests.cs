@@ -8,7 +8,6 @@ namespace Zero.Api.Tests.CareSupport;
 /// 停止・無効の職員が、継続管理の担当の候補に出ず、停止中に抽出された作業が担当なしで作られること（#84 の実装A。SA-7 のうち継続管理。
 /// docs/specs/staff-administration.md 15、care-followup.md 6.8）。実装前の受入テスト。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "84")]
 public sealed class Issue84StoppedAssigneeTests : CareTestBase
 {

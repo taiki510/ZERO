@@ -17,7 +17,6 @@ namespace Zero.Api.Tests.Access;
 ///  (5) 資格情報の版は戻らない。応答に 5xx がない
 /// 職種の変更は、実装Bで申請と承認に変わるので並べない。失敗の文には、種と操作の列だけを出す。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "84")]
 public sealed class Issue84OrderIndependenceTests : Issue84UsageTestBase
 {

@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Access;
 /// 停止・無効の人の行と履歴が残り、DB が決まりに反する行を拒むこと（#84 の実装A。SA-4・SA-18、NFR-007 の4。
 /// docs/specs/staff-administration.md 5.1・5.5）。実装前の受入テスト。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "84")]
 public sealed class Issue84UsageDatabaseTests : Issue84UsageTestBase
 {

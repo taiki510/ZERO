@@ -7,7 +7,6 @@ namespace Zero.Api.Tests.Orders;
 /// 確認する医師が停止・無効になった検査結果が、埋もれずに未確認の一覧の先頭に出ること（#84 の実装A。SA-7 のうち LV-10。
 /// docs/specs/staff-administration.md 15、lab-results-review.md 10.1 の LV-10、HZ-527）。実装前の受入テスト。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "84")]
 public sealed class Issue84StoppedReviewerTests : Issue534LabReviewTestBase
 {

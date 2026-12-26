@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 推測：書き出しのファイルは access/user_usage_change.ndjson、項目名は 5.5 の列の名前を camelCase にしたもの（ほかの種類と同じ付け方）。
 /// 拒む規則の符号の名前は設計メモにないので、access.no_admin のほかは「規則の符号つきで拒まれ、何も入らない」ことを見る。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "84")]
 public sealed class Issue84UsageExportTests : TenantExportTestBase
 {

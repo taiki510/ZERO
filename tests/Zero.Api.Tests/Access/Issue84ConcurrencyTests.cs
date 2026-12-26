@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Access;
 /// docs/specs/staff-administration.md 4.2 の不変条件1・6.4・7.1）。実装前の受入テスト。
 /// どちらが先かは、医療機関ごとの勧告ロックを試験が握って要求を1つずつ列に並べ、放すことで決める。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "84")]
 public sealed class Issue84ConcurrencyTests : Issue84UsageTestBase
 {

@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Access;
 /// 管理者による資格情報の操作の決まり（#84 の実装A。SA-8、SA-6 と SA-13 のうち実装Aの分、F2 の2。
 /// docs/specs/staff-administration.md 4.2・5.1・7.3・8.1）。実装前の受入テスト。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "84")]
 public sealed class Issue84CredentialTests : Issue84UsageTestBase
 {
