@@ -142,9 +142,13 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     // 5.3節の「項目の種類」ごとの項目（JSON の名前）。設計メモの表を試験のデータとして書き写したもの（実装の定数は読まない）。
     private static readonly Dictionary<string, string[]> ExpectedKeys = WithBillingLink(new()
     {
-        ["access/user.ndjson"] = ["id", "loginId", "displayName", "createdAt"],
+        // 利用状態・2つの版番号・最後のログイン（#84、staff-administration.md 14節。形の版36）
+        ["access/user.ndjson"] = ["id", "loginId", "displayName", "createdAt", "usageStatus", "usageRevision", "credentialRevision", "lastLoginAt"],
         ["access/staff.ndjson"] = ["id", "userId", "roles", "createdAt"],
         ["access/staff_role_change.ndjson"] = ["id", "staffId", "changedBy", "changedAt", "rolesBefore", "rolesAfter", "reason"],
+        // 利用状態の変更の履歴（#84。形の版36）
+        ["access/user_usage_change.ndjson"] =
+            ["id", "userId", "revision", "statusBefore", "statusAfter", "actorKind", "changedBy", "approvalKind", "changeRequestId", "approvedBy", "reason", "changedAt"],
         // 医療機関の届け出た情報の版（#910、prescription-slips.md 13節。形の版20）。項目の名前は列の名前を camelCase にしたもの
         ["access/facility_profile_version.ndjson"] =
             ["id", "version", "prevVersion", "name", "address", "phone", "prefectureCode", "institutionCode", "recordedAt", "recordedBy", "requestId"],
@@ -511,6 +515,8 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         Check("access/staff.ndjson", "userId", users);
         Check("access/staff_role_change.ndjson", "staffId", staff);
         Check("access/staff_role_change.ndjson", "changedBy", users);
+        Check("access/user_usage_change.ndjson", "userId", users);
+        Check("access/user_usage_change.ndjson", "changedBy", users);
         Check("patients/patient.ndjson", "registeredBy", staff);
         Check("patients/demographics_version.ndjson", "patientId", patients);
         Check("patients/demographics_version.ndjson", "recordedBy", staff);
@@ -957,7 +963,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         foreach (var path in ExpectedKeys.Keys.Where(p => !p.StartsWith("audit/", StringComparison.Ordinal)))
         {
-            Assert.True(File.ReadAllBytes(Path.Combine(original, path)).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(again, path))), $"往復で {path} が変わった");
+            Assert.True(ExpectedAfterImport(original, path).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(again, path))), $"往復で {path} が変わった");
         }
 
         var a = ManifestOf(original);

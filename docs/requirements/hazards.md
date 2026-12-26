@@ -4018,7 +4018,7 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 起こりうること：1人の管理者（または乗っ取られた管理者のアカウント）が、もう1人の管理者を止めて「別の管理者」がいないことにし、医師のパスワードの再設定と2つ目の要素の登録の両方を行う。自分の2つ目の要素を自分で付け替える。
 - 害：医師でない人の判断が、医師の名前で確定した記録・処方として残る。
 - 対策：「別の管理者」には利用停止の管理者も数え、1人では減らせないようにする（`staff-administration.md` 4.2）。管理者の職種がある人は、1人の操作では無効にできない（409 `needs-another-admin`）。自分を対象にした再設定・2つ目の要素の登録と解除を断り、拒否を記録する（8.1）。
-- 確かめている試験：利用資格 `SA13_first_half_suspending_the_other_admin_does_not_let_one_admin_take_over_an_account`・`SA8_an_admin_changing_their_own_credentials_through_the_admin_endpoints_is_409_self_target_with_a_denial_record`／利用変更 `SA6_SA13_an_admin_cannot_be_disabled_by_one_admin_while_approval_does_not_exist_yet`／利用順番（種 20261226。無効になった管理者がいないことを操作ごとに見る）
+- 確かめている試験：利用資格 `SA13_first_half_suspending_the_other_admin_does_not_let_one_admin_take_over_an_account`・`SA8_an_admin_changing_their_own_credentials_through_the_admin_endpoints_is_409_self_target_with_a_denial_record`／利用変更 `SA6_SA13_an_admin_cannot_be_disabled_by_one_admin_while_approval_does_not_exist_yet`／利用順番（種 84・8401・20261226。無効になった管理者がいないことを操作ごとに見る）
 - まだ確かめていないこと：残る危険：職種の変更は、実装Bまで1人の管理者でできる。もう1人から管理者の職種を外せば歯止めが外れることは、限界の試験 `NFR006_1_limit_an_admin_who_removes_the_other_admins_role_is_no_longer_stopped_and_the_role_change_is_recorded`（`AuthorizationImplementationTests`）が今の振る舞いとして固定している（実装Bで「止まる」側に書き換える）。管理者が1人の医療機関では止めず、記録だけを残す（17節の1）。
 
 ### HZ-804 使える管理者がいなくなり、誰もログインできない・診療の記録を読めない

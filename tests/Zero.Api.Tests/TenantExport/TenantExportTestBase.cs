@@ -379,6 +379,21 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
     private static readonly IReadOnlySet<(string Table, string Column)> AdvancedOnImport = new HashSet<(string, string)> { ("access.user_account", "credential_revision") };
 
     /// <summary>
+    /// 取り込んだ先から書き出し直したときの、ファイルの中身。元のバイト列と同じで、違うのは <see cref="AdvancedOnImport"/> の1項目
+    /// （利用者の credentialRevision がちょうど1つ増える。staff-administration.md 5.1）だけ。
+    /// </summary>
+    protected static byte[] ExpectedAfterImport(string folder, string path)
+    {
+        var bytes = File.ReadAllBytes(Path.Combine(folder, path));
+        if (path != "access/user.ndjson") return bytes;
+        var text = System.Text.Encoding.UTF8.GetString(bytes);
+        var advanced = System.Text.RegularExpressions.Regex.Replace(
+            text, "\"credentialRevision\":([0-9]+)", m => $"\"credentialRevision\":{int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) + 1}");
+        Assert.NotEqual(text, advanced);
+        return System.Text.Encoding.UTF8.GetBytes(advanced);
+    }
+
+    /// <summary>
     /// 行の比較（7.1節の (1)）の対象の表の、その医療機関の全行を、全部の列で比べられる文字列にして読む。書き出さない列は除く（作り直した列は含める）。
     /// 取り込み先で番号を振り直す表（<see cref="RenumberedOnImport"/>）の id は、医療機関の中での番号の順位に置き換える（並びの順まで比べる）。
     /// </summary>
@@ -561,6 +576,12 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
 
         // 記録のひな形（#547）：医療機関のもの（文・選択・数値の項目）と医師のもの。3つの表すべてに行を置く
         await SeedRecordTemplatesAsync(admin1, setup.Physician, marker);
+
+        // 利用状態の変更の履歴（#84。staff-administration.md 14節）：場面のほかの操作をしない職員を、止めて、解いて、また止める（停止中のまま書き出す）
+        var stopped = await CreateStaffAsync(tenant, $"test-user-{slot + 19:D2}", $"架空 看護栄養{marker}", Role.Nurse, Role.Dietitian);
+        await Access.StaffUsage.SuspendOkAsync(Root, admin1, stopped.StaffId);
+        await Access.StaffUsage.ResumeOkAsync(Root, admin1, stopped.StaffId);
+        await Access.StaffUsage.SuspendOkAsync(Root, admin1, stopped.StaffId);
 
         return new Scenario(setup, tenant, marker, slot, admin1, admin2, admin1Staff, admin2Staff,
             [p1.Id, p2.Id, p3.Id, p4.Id], [eFinished1, eBilling, eFinished3, eAccepted, eCancelled, eExam], [r1, r2, r3, r4, r5], appointmentIds);

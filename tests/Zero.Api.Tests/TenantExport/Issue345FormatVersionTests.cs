@@ -117,11 +117,38 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
         });
     }
 
+    /// <summary>版36で利用者に足した項目（#84）。</summary>
+    private static readonly string[] UsageFields = ["usageStatus", "usageRevision", "credentialRevision", "lastLoginAt"];
+
+    /// <summary>
+    /// 今の書き出しを、版35の形（利用状態の履歴のファイルと目録の行、利用者の4つの項目がない。#84 より前）に直す。止めた人のいる場面では、全員が有効として読まれる
+    /// （#84 の PR で足した。tenant-export.md 5.4、staff-administration.md 14節）。
+    /// </summary>
+    internal static void MakeVersion35(string folder)
+    {
+        const string changes = "access/user_usage_change.ndjson";
+        File.Delete(Path.Combine(folder, changes));
+        Rewrite(folder, "access/user.ndjson", rows =>
+        {
+            foreach (var row in rows)
+                foreach (var field in UsageFields)
+                    Assert.True(row.Remove(field), $"利用者の行に {field} がない");
+            return rows;
+        });
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 35;
+            var files = m["files"]!.AsArray();
+            files.Remove(files.Single(f => (string?)f!["path"] == changes));
+        });
+    }
+
     /// <summary>
     /// 今の書き出しを、版33の形（documents/ の17のファイルと目録の行がない。#550 より前）に直す。文書のある場面では、文書なしとして読まれる（#550 の PR で足した。tenant-export.md 31節）。
     /// </summary>
     internal static void MakeVersion33(string folder)
     {
+        MakeVersion35(folder); // 版36の分（#84）
         Directory.Delete(Path.Combine(folder, "documents"), recursive: true);
         RewriteManifest(folder, m =>
         {

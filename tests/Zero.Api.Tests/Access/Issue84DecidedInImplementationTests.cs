@@ -129,6 +129,68 @@ public sealed class Issue84DecidedInImplementationTests : Issue84UsageTestBase
     }
 
     [Fact]
+    [Trait("Req", "SA-8")]
+    public async Task After_the_resumption_the_reset_code_gives_the_existing_403_password_change_required_until_the_password_is_changed()
+    {
+        // 仮のパスワードでのログインの答えは前からの約束（#85 の AuthDesignTests と同じ 403）。停止と解除を挟んでも変わらない
+        const string newPassword = "kakuu-atarashii-84-kotoba";
+        var (tenant, admin, _) = await OneAdminAsync();
+        var (admin2, _) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
+        var nurse = await CreateStaffAsync(tenant, "test-user-01", "架空 看護一", Role.Nurse);
+        var start = (await StateAsync(nurse)).CredentialRevision;
+        await SuspendOkAsync(admin, nurse);
+        using var reset = await ResetAsync(admin, nurse);
+        Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+        using var enrol = await EnrolAsync(admin2, nurse);
+        Assert.Equal(HttpStatusCode.OK, enrol.StatusCode);
+        var renewed = nurse.User with { Password = (string)(await JsonOf(reset))!["resetCode"]!, SecondFactorSecret = TenantExport.TenantExportTestBase.Base32Decode((string)(await JsonOf(enrol))!["secret"]!) };
+        Assert.Equal(HttpStatusCode.Unauthorized, (await TryLoginAsync(renewed)).Status); // 停止中は、新しい資格情報でも入れない
+
+        await ResumeOkAsync(admin, nurse);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await TryLoginAsync(nurse.User)).Status); // 前の資格情報では入れない
+        var (browser, status, body) = await TryLoginAsync(renewed);
+        Assert.Equal(HttpStatusCode.Forbidden, status);
+        Assert.True((bool)JsonNode.Parse(body)!["passwordChangeRequired"]!);
+        Assert.Equal(start + 2, (await StateAsync(nurse)).CredentialRevision); // 再設定と2つ目の要素の登録で1つずつ。ログインでは増えない
+        using (var change = await browser.PostAsync(AuthApi.ChangePassword, new { currentPassword = renewed.Password, newPassword }))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, change.StatusCode);
+        }
+
+        Assert.Equal(start + 3, (await StateAsync(nurse)).CredentialRevision);
+        await LoginAgainOkAsync(renewed with { Password = newPassword });
+    }
+
+    [Theory]
+    [InlineData("reset")]
+    [InlineData("enrol")]
+    [Trait("Req", "SA-31")]
+    public async Task An_admin_whose_credentials_were_replaced_while_waiting_is_refused_but_still_has_credentials_so_both_stay_usable(string first)
+    {
+        // 再設定・再登録は、相手のセッションを終えるが資格情報を消さないので、相手も「使える管理者」（4.2）のまま。1人に減るのは停止と2つ目の要素の解除
+        var (tenant, browserA, staffA) = await OneAdminAsync();
+        var (browserB, staffB) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
+        var credentialsA = await StaffUsage.CredentialsAsync(Root, staffA.StaffId);
+        await using var gate = await StaffOperationGate.HoldAsync(Root, tenant.Id);
+        var requestA = first == "reset" ? ResetAsync(browserA, staffB) : EnrolAsync(browserA, staffB);
+        Assert.True(await gate.WaitForWaitersAsync(1, requestA), "A がロックを待たずに終わった");
+        var requestB = StaffUsage.SendAsync(browserB, staffA.StaffId, StaffUsage.Suspended, 0);
+        Assert.True(await gate.WaitForWaitersAsync(2, requestB), "B がロックを待たずに終わった");
+        await gate.ReleaseAsync();
+        using var responseA = await requestA;
+        using var responseB = await requestB;
+
+        Assert.Equal(HttpStatusCode.OK, responseA.StatusCode);
+        await StaffUsage.AssertProblemAsync(responseB, HttpStatusCode.Forbidden, "not-allowed");
+        Assert.Equal(1, await DeniedCountAsync(tenant, ManageOperation, staffB));
+        Assert.True(credentialsA == await StaffUsage.CredentialsAsync(Root, staffA.StaffId), "後の人の操作が、A の資格情報かセッションに残った");
+        Assert.Equal((StaffUsage.Active, 0), ((await StateAsync(staffA)).Status, (await StateAsync(staffA)).Revision));
+        Assert.Equal(2, await StaffUsage.UsableAdminsAsync(Root, tenant.Id));
+        Assert.Equal(HttpStatusCode.OK, await SessionStatusAsync(browserA));
+        Assert.Equal(HttpStatusCode.Unauthorized, await SessionStatusAsync(browserB));
+    }
+
+    [Fact]
     [Trait("Req", "SA-5")]
     public async Task The_history_is_newest_first_with_the_people_and_an_operator_row_has_no_person()
     {
