@@ -187,3 +187,19 @@ internal sealed class RecordVersionCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.GetAsync($"/api/records/{Guid.NewGuid()}/versions/{Guid.NewGuid()}", ct);
 }
+
+// 記録の版の印刷（#550 の D、docs/specs/documents.md 7.4.1）。分離そのものの確かめは Documents/Issue550RecordPrintRoleAuditTests の試験が、実在する版の ID で実際に要求を送って確かめる。
+internal sealed class PrintRecordVersionCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/records/{recordId}/versions/{versionId}/prints";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/records/{b.ResourceIds["record"]}/versions/{Guid.NewGuid()}/prints", Body(b.ResourceIds["patient"], b.ResourceIds["encounter"]), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/records/{Guid.NewGuid()}/versions/{Guid.NewGuid()}/prints", Body(Guid.NewGuid(), Guid.NewGuid()), ct);
+
+    private static object Body(Guid patient, Guid encounter) => new { patientId = patient, encounterId = encounter, purpose = "disclosure_request" };
+}

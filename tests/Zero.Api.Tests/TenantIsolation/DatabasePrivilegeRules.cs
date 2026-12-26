@@ -104,6 +104,11 @@ internal static class DatabasePrivilegeRules
             // O欄への引用（#535、record-quotations.md 5節）。下書きの引用は、外した印を付けるために UPDATE があるので "finalized" にしない（record_draft と同じ）。
             ["records.record_draft_quotation"] = ["retention"],
             ["records.record_version_quotation"] = ["finalized", "retention"],
+            // 記録の版を刷った事実と、刷ったときに生きていた検査結果の結び付け（#550 の D、docs/specs/documents.md 7.4.4）。どちらも追記だけで、確定版・保存期間あり
+            // （移行 20261226082542_RecordVersionPrints が zero_app に SELECT・INSERT だけを与え、所有者の書き換え・削除・TRUNCATE もトリガーが拒む）。
+            // 起動時の確かめの一覧 RecordsModule.AppendOnlyTables と同じ。
+            ["records.record_version_print"] = ["finalized", "retention"],
+            ["records.record_version_print_lab_link"] = ["finalized", "retention"],
 
             // 予診（#531、docs/specs/preinterview.md 5.1節、ADR-0043）。予診・版・測定値・取消は追記だけ（訂正は新しい版、取消は追記の行。REQ-106、REQ-320 の3）。
             // 測定の項目の変更の履歴も追記だけ。設計メモ 5.1 は「監査ログ」とするが、性格 "audit" は監査モジュールの表（AuditModule.AppendOnlyTables）に限るので、
@@ -438,6 +443,11 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     [InlineData("GRANT UPDATE (print_kind) ON documents.document_print TO zero_app", "documents.document_print：zero_app に UPDATE がある")]
     [InlineData("GRANT DELETE ON documents.document_handover TO zero_app_login", "documents.document_handover：zero_app_login に DELETE がある")]
     [InlineData("GRANT UPDATE ON documents.setting_change TO zero_app", "documents.setting_change：zero_app に UPDATE がある")]
+    // 確定版の表（#550 の D の記録の版の印刷と、刷ったときの結び付け）も同じ調べ方に載っていること。
+    [InlineData("GRANT UPDATE (purpose) ON records.record_version_print TO zero_app", "records.record_version_print：zero_app に UPDATE がある")]
+    [InlineData("GRANT DELETE ON records.record_version_print TO zero_app_login", "records.record_version_print：zero_app_login に DELETE がある")]
+    [InlineData("GRANT UPDATE (lab_link_id) ON records.record_version_print_lab_link TO zero_app", "records.record_version_print_lab_link：zero_app に UPDATE がある")]
+    [InlineData("GRANT DELETE ON records.record_version_print_lab_link TO zero_app_login", "records.record_version_print_lab_link：zero_app_login に DELETE がある")]
     public async Task NFR017_1_the_gate_check_catches_update_including_column_level_or_delete_on_an_audit_table(string breakIt, string expected)
     {
         await using var db = new TestDatabase();

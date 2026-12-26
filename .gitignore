@@ -497,3 +497,6 @@ pm.env
 
 # scripts/dev-app.sh の作業場（撮影した画像・手順のファイル・API のログインの記録。#799）
 /.dev-app/
+
+# 担当の下書き（コメント・PR・コミットの本文など。scripts/agents.sh が片付ける。#1267）
+/.drafts/

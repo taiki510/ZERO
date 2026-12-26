@@ -286,7 +286,7 @@ internal static partial class LabResultsEndpoints
 
     private static async Task<IResult> PendingAsync(
         string? scope, int? limit, LabResultStore store, OrdersSettingStore settings, IPatientDirectory patients, IStaffDirectory staffDirectory, IUnitOfWork unitOfWork,
-        IAuditRecorder recorder, ILabResultDocumentUses documentUses, CancellationToken ct)
+        IAuditRecorder recorder, ILabResultDocumentUses documentUses, IRecordVersionLabUses recordUses, CancellationToken ct)
     {
         scope ??= "mine";
         if (scope is not ("mine" or "all") || limit is < 1 or > 500)
@@ -303,11 +303,18 @@ internal static partial class LabResultsEndpoints
         var patientIds = page.Select(r => r.Summary.PatientId).Concat(unlinkNotices.Select(n => n.PatientId)).Concat(blockedNotices.Select(n => n.PatientId))
             .Distinct().Select(PatientId.From).ToList();
         var banners = await patients.GetBannersAsync(patientIds, ct);
-        // 取り消した結び付けの値を差し込んだ文書（documents.md 6.7。#550）。医師だけが読むこの口にだけ足す（結果への対応の一覧には足さない）。
+        // 取り消した結び付けの値と、残っている報告の値を使った、文書の版（documents.md 6.7・7.4.4）と記録の版（同 7.4.4）。#550。
+        // 医師だけが読むこの口にだけ足す（結果への対応の一覧・報告の詳細と共通の RemainingJson には足さない）。
+        var remainingLinks = unlinkNotices.SelectMany(n => n.Remaining).Select(x => x.Row.Link).DistinctBy(l => l.LinkId).ToList();
         var documents = (await documentUses.ListAsync(
-            unlinkNotices.Select(n => new UnlinkedLabResult(new LabResultLinkRef(n.LinkId), new LabReportRef(n.ReportId), PatientId.From(n.PatientId), n.UnlinkedAt)).ToList(), ct)).ToLookup(d => d.LinkId.Value);
+            unlinkNotices.Select(n => new NoticedLabLink(new LabResultLinkRef(n.LinkId), new LabReportRef(n.ReportId), PatientId.From(n.PatientId), n.UnlinkedAt))
+                .Concat(remainingLinks.Select(l => new NoticedLabLink(new LabResultLinkRef(l.LinkId), new LabReportRef(l.ReportId), PatientId.From(l.PatientId), null))).ToList(), ct)).ToLookup(d => d.LinkId.Value);
+        var versionList = await recordUses.ListAsync(unlinkNotices.Select(n => n.Link).Concat(remainingLinks)
+            .Select(l => (PatientId.From(l.PatientId), new LabReportRef(l.ReportId))).Distinct().ToList(), ct);
+        var recordVersions = versionList.ToLookup(v => (v.PatientId.Value, v.ReportId.Value));
+        var printedLinkNumbers = await store.LinkNumbersAsync(versionList.SelectMany(v => v.Prints).Select(p => p.LinkId.Value).Distinct().ToList(), ct);
         var names = await StaffRefsAsync(staffDirectory, page.Select(r => r.Summary.ReviewerStaffId).Concat(unlinkNotices.Select(n => n.UnlinkedBy))
-            .Concat(documents.SelectMany(g => g).Select(d => d.FinalizedBy).OfType<StaffId>().Select(s => s.Value)), ct);
+            .Concat(documents.SelectMany(g => g).Select(d => d.FinalizedBy).OfType<StaffId>().Concat(versionList.Select(v => v.FinalizedBy)).Select(s => s.Value)), ct);
         // 取り消した結び付けを指す指示（#536。結果への対応の設計メモ 6.7）：知らせに、指示ごとの状態と、取消の時点で患者に伝えていたか（contactedPatient）を添える
         // 同じ患者に残っている報告を指す指示（#1169。同 6.6b の8）：患者に伝えた記録があるかを添える
         var noticeFollowUps = (await store.FollowUpsOfLinksAsync(unlinkNotices.SelectMany(n => n.Remaining.Select(x => x.Row.Link.ReportId).Append(n.ReportId)).ToList(), ct))
@@ -374,6 +381,8 @@ internal static partial class LabResultsEndpoints
                 ["unlinkReason"] = n.Reason,
                 // 同じ検体かもしれないのに同じ患者に残っている報告と、どちらの報告の側の知らせか、結び付け直されているか（取り込みメモ 6.4.1。#1145）
                 ["basis"] = n.ByThisReport ? "this-report" : "remaining-report",
+                // なぜ自分に出ているか（documents.md 7.4.4）。刷っただけの医師に「確認か指示をした」と書かせない。
+                ["myInvolvement"] = new[] { n.ReviewedOrInstructed ? "reviewed-or-instructed" : null, n.Printed ? "record-printed" : null }.OfType<string>().ToList(),
                 ["nowLinkedToThisPatient"] = n.NowLinkedToThisPatient,
                 ["remaining"] = n.Remaining.Select(x => With(RemainingJson(x), new Dictionary<string, object?>(StringComparer.Ordinal)
                 {
@@ -382,20 +391,18 @@ internal static partial class LabResultsEndpoints
                     ["concernsMe"] = x.Row.ReviewedByMe || x.Row.InstructedByMe,
                     // 今の結び付けの指示（取り下げたものを含む）のどれかに、患者に伝えた記録があるか
                     ["toldPatient"] = noticeFollowUps[x.Row.Link.LinkId].Any(f => LabFollowUpState.ToldPatient(f).Told),
+                    ["documentVersions"] = documents[x.Row.Link.LinkId].Select(d => DocumentVersionJson(d, names)).ToList(),
+                    ["recordVersions"] = UnlinkNoticeVersions.OfRemaining(recordVersions[(n.PatientId, x.Row.Link.ReportId)], store.CurrentStaff)
+                        .Select(v => RecordVersionJson(v, names)).ToList(),
                 })).ToList(),
                 ["followUps"] = noticeFollowUps[n.LinkId].Select(x => new
                 {
                     followUpId = x.Id, code = x.Kind.Code, name = x.Kind.Name, assigneeRole = x.Kind.AssigneeRole, state = LabFollowUpState.Of(x),
                     contactedPatient = LabFollowUpState.ContactedPatient(x),
                 }).ToList(),
-                ["documentVersions"] = documents[n.LinkId].Select(d => new
-                {
-                    documentId = d.DocumentId, kind = d.Kind, versionNumber = d.VersionNumber, finalizedBy = d.FinalizedBy is { } by ? names(by.Value) : null,
-                    isCurrent = d.IsCurrent, cancelled = d.Cancelled, draft = d.Draft,
-                    // 紙が外に出たか（documents.md 6.7）。渡すための印刷・交付・写しを、分けて返す。
-                    handoutPrinted = d.HandoutPrinted, handedOver = d.LastHandedOverOn is not null, lastHandedOverOn = d.LastHandedOverOn is { } on ? Iso(on) : null,
-                    copies = d.Copies.Select(c => new { purpose = c.Purpose, lastPrintedOn = Iso(c.LastPrintedOn) }).ToList(),
-                }).ToList(),
+                ["documentVersions"] = documents[n.LinkId].Select(d => DocumentVersionJson(d, names)).ToList(),
+                ["recordVersions"] = UnlinkNoticeVersions.OfUnlinked(n, recordVersions[(n.PatientId, n.ReportId)], printedLinkNumbers, store.CurrentStaff)
+                    .Select(v => RecordVersionJson(v, names)).ToList(),
             })).ToList();
             body["blockedCorrectionNotices"] = blockedNotices.Select(s => With(IdentitySet(banners, s.PatientId), new Dictionary<string, object?>(StringComparer.Ordinal)
             {
@@ -420,6 +427,27 @@ internal static partial class LabResultsEndpoints
 
         await unitOfWork.CommitAsync(ct);
         return Results.Ok(body);
+    }
+
+    /// <summary>取消の知らせに出す文書の版（documents.md 6.7）。紙が外に出たかは、渡すための印刷・交付・写しを、分けて返す。</summary>
+    private static object DocumentVersionJson(LabResultDocumentUse d, Func<Guid, object> names) => new
+    {
+        documentId = d.DocumentId, kind = d.Kind, versionNumber = d.VersionNumber, finalizedBy = d.FinalizedBy is { } by ? names(by.Value) : null,
+        isCurrent = d.IsCurrent, cancelled = d.Cancelled, draft = d.Draft,
+        handoutPrinted = d.HandoutPrinted, handedOver = d.LastHandedOverOn is not null, lastHandedOverOn = d.LastHandedOverOn is { } on ? Iso(on) : null,
+        copies = d.Copies.Select(c => new { purpose = c.Purpose, lastPrintedOn = Iso(c.LastPrintedOn) }).ToList(),
+    };
+
+    /// <summary>取消の知らせに出す記録の版（documents.md 7.4.4）。値・4欄・理由は入れない。</summary>
+    private static object RecordVersionJson(NoticedRecordVersion noticed, Func<Guid, object> names)
+    {
+        var v = noticed.Version;
+        return new
+        {
+            recordId = v.RecordId.Value, versionId = v.VersionId.Value, versionNumber = v.VersionNumber, recordType = v.RecordType, serviceDate = Iso(v.ServiceDate),
+            finalizedBy = names(v.FinalizedBy.Value), isCurrent = v.IsCurrent, voided = v.Voided,
+            copies = noticed.Copies.Select(c => new { purpose = c.Purpose, lastPrintedOn = Iso(c.LastPrintedOn), myLastPrintedOn = c.MyLastPrintedOn is { } mine ? Iso(mine) : null }).ToList(),
+        };
     }
 
     private static async Task<IResult> PendingCountAsync(LabResultStore store, IStaffDirectory staffDirectory, IUnitOfWork unitOfWork, CancellationToken ct)
@@ -605,9 +633,9 @@ internal static partial class LabResultsEndpoints
 
         // 確認した医師に加えて、対応を指示した医師も既読にできる（#536。結果への対応の設計メモ 6.7。知らせは指示した医師にも出る）。
         // 同じ検体かもしれない別の報告の側で確認・指示した医師も、その報告が後で取り消されていても通す（取り込みメモ 6.4.1。#1145）。
-        // 同じ報告の、同じ患者への前の結び付けで確認・指示した医師も通す（同。#1199）。
+        // 同じ報告の、同じ患者への前の結び付けで確認・指示した医師も通す（同。#1199）。どちらも、記録の版を刷った医師を含む（documents.md 7.4.4。#550）。
         var facts = new LabResultMatching.LinkFacts(link.Id, report.Id, link.LinkNo, link.PatientId, link.LabOrderId, report.CollectedOn, report.OrderRefText);
-        if (!LabResultMatching.ConcernsUnlink(facts, await store.LinksInvolvingMeAsync([link.PatientId], ct)))
+        if (!LabResultMatching.ConcernsUnlink(facts, (await store.LinksInvolvingMeAsync([link.PatientId], ct)).Select(l => l.Link)))
         {
             await unitOfWork.RollbackAsync(ct);
             return NotReviewer();

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Zero.Kernel.Identifiers;
+using Zero.Kernel.Printing;
 using Zero.Modules.Access;
 using Zero.Modules.Audit;
 using Zero.Modules.Patients;

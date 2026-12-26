@@ -412,7 +412,8 @@ O欄の引用（#535）の扱いは `record-quotations.md` 6.4 に従う：訂�
 | API | 応答 |
 | --- | --- |
 | `GET /api/records/{recordId}/versions?accessReason=` | `patientId`、`recordId`、`encounterId`、`recordType`、`author`、`voiding`（上と同じ。なければ `null`）、`rewriteOf`、`versions`（版の番号の大きい順）：`versionId`、`versionNumber`、`status`（`current`＝最新・`superseded`＝訂正済み・`voided`＝取消したときの版）、`supersededByVersionId`、`finalizedAt`、`finalizedBy`、`correctionReason`、`clinicalAt` |
-| `GET /api/records/{recordId}/versions/{versionId}?accessReason=` | 上の1件の項目 + 4欄・`lastDraftedAt`・`patientDemographicsVersion`。確定した版の行をそのまま返す（REQ-324 の2の前半） |
+| `GET /api/records/{recordId}/versions/{versionId}?accessReason=` | 上の1件の項目 + 4欄・`lastDraftedAt`・`patientDemographicsVersion`。確定した版の行をそのまま返す（REQ-324 の2の前半）。刷れる職員（医師）には、印刷の窓のための `patientDemographicsChanged`（確定の後に登録が変わった項目の符号）と、引用の `sameSpecimenUnlinkExists` も返す（#550 の D。`documents.md` 24節の3） |
+| `POST /api/records/{recordId}/versions/{versionId}/prints` | 版の印刷（REQ-324 の3・5。医師だけ）。`documents.md` 7.4 |
 
 - 状態は版の表と取消の表から読むたびに決める（列に持たない。ADR-0024）。取消した記録の古い版は `superseded` のまま、取消したときの版だけが `voided`。
 - 判定の順は record-history.md 1節と同じ（認証 → 操作の権限 403 → 記録の取得 404（別の医療機関は存在しないのと同じ）→ 閲覧の記録と理由（`IPatientAccessAudit.OpenAsync`）→ 読む）。`versionId` が別の記録の版なら 404。

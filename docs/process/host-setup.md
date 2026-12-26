@@ -432,7 +432,7 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 - CIが GitHub のホストランナーで動いているか（`gh api repos/taiki510/ZERO/actions/runs/<番号>/jobs --jq '.jobs[].runner_name'` の名前が `GitHub Actions` で始まる）。セルフホストランナーが登録されていないことは、オーナーが `taiki510` でログインしたブラウザで `taiki510/ZERO` の Settings → Actions → Runners を開いて確かめる
 - 外部からの書き込みの制限（Settings → Moderation options → Interaction limits）の期限。最長6か月で切れるので、切れる前にオーナーが延長する（今の期限は2027-06-23。ADR-0061）
 - PMの連続運転の記録（`journalctl -u zero-pm-loop.service --since today`）。「使用量を測れなかった」が続いていたら、Claude Code の更新で使用量の行の形が変わった可能性がある（ADR-0011）。「作業コピーが main 以外のブランチにあるか、変更か手元のコミットが残っている」が続いていたら、手順13の終わりのとおり直す。止まった状態が4時間続けば `【連続運転】` の判断待ちの Issue が立つが、`gh` のログインが切れているとそれも届かないので、ここでも確かめる。「書きかけを退避し」が頻繁に出ていたら、PMのサイクルが途中で切れていないか（時間の上限など）を見る
-- 担当（ADR-0025）の様子（`~/ZERO/scripts/agents.sh list --all`）。「中断」「時間切れ」「失敗」が続いていないか。Claude Code の更新で `--agent` の扱いが変わると、担当が起動直後に失敗する（`scripts/agents.sh show <ID>` のエラー出力で確かめる）。`.claude/worktrees/` に、動いていない担当の作業コピーが溜まっていないか
+- 担当（ADR-0025）の様子（`~/ZERO/scripts/agents.sh list --all`）。「中断」「時間切れ」「失敗」が続いていないか。Claude Code の更新で `--agent` の扱いが変わると、担当が起動直後に失敗する（`scripts/agents.sh show <ID>` のエラー出力で確かめる）。`.claude/worktrees/` に、動いていない担当の作業コピーが溜まっていないか（`~/ZERO/scripts/agents.sh prune` で消すものと残すものを出し、確かめてから `ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh prune --run` で消す。#1267）
 - 監視役の記録（`tail -n 50 ~/.local/state/zero/audit.log`）。毎日「監視が終わりました」が出ているか
 - オーナーへの通知（手順13）。連続運転と監視役の記録に「オーナーへの通知を送れませんでした」が続いていないか、「ZERO_NTFY_TOPIC がない」が出ていないか（`journalctl -u zero-pm-loop.service --since today | grep オーナーへの通知`）
 - `docs/status/run-costs.md` の、サイクルの開始時と終了時の使用率。1サイクルの消費が上限の余裕（5時間枠25%、週間枠10%）を超えていたら、上限の既定値の見直しをPMに提案する

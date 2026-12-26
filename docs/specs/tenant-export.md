@@ -245,6 +245,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `records.record_draft` | 書き出す | 確定した後の下書きの行も書き出す（`finalized_version_id` で確定した版を指す） |
 | `records.record_version` | 書き出す | |
 | `records.record_draft_quotation`・`records.record_version_quotation` | 書き出す（形の版29。#535） | O欄への引用（外した引用も）。29節 |
+| `records.record_version_print`・`records.record_version_print_lab_link` | 書き出す（形の版37。#550 の D） | 記録の版を刷った事実と、そのとき生きていた検査結果の結び付け。33節 |
 | `audit.audit_entry`、`audit.chain_checkpoint` | 書き出す（記録庫） | `audit.audit_entry`・`audit.chain_checkpoint`。取り込み先の表には入れない（4.1節） |
 | `patients.background_entry`、`patients.allergy_entry_version`、`patients.medical_history_entry_version`、`patients.outside_medication_entry_version`、`patients.background_section_event` | 書き出す（形の版31。#609） | アレルギー・既往歴・他院の処方薬の件・版・区分の台帳（#89、`docs/specs/patient-background.md` 4節）。全部の列を書き出す。項目の種類と取り込みの確かめは 30節 |
 | `patients.insurance`、`patients.insurance_version`、`patients.insurance_verification`、`patients.insurance_review_acknowledgement` | 書き出す（形の版13。#612） | 保険の記録（#90、`docs/specs/insurance.md` 4節・8節）。全部の列を書き出す。今の版は作り直さない（版の表だけが正本で、今の版は照会で決まる）。項目の種類と取り込みの確かめは 19節。#90 の最初の PR では範囲の外（`excluded` の `patient_insurance`）に置き、#612 で範囲に足した |
@@ -421,6 +422,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版34（#550。はじめ版33で作ったが、#561 が版33を先に使ったので、その次。`documents.md` 11節）：文書と様式の17の項目の種類（`documents/*.ndjson`）を足した。読める版は `[1, …, 34]`。版33以下の書き出しには文書のファイルがなく、0件として読む（文書はこの版と同時に作ったので、知らせは出さない）。版33以下を名乗りながらこれらを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 31節。
 - 版35（#550 の C。`documents.md` 11節）：文書の印刷・交付・渡し方・設定の変更の記録の4つの項目の種類（`documents/document_print.ndjson`・`document_handover.ndjson`・`handover_method.ndjson`・`setting_change.ndjson`）を足した。読める版は `[1, …, 35]`。版34以下の書き出しでは0件として読む（印刷・交付の操作はこの版と同時に作ったので、知らせは出さない）。
 - 版36（#84。はじめ版35で作ったが、#550 の C が版35を先に使ったので、その次。`staff-administration.md` 14節）：利用者の行（`access/user.ndjson`）に `usageStatus`・`usageRevision`・`credentialRevision`・`lastLoginAt` を、項目の種類 `access/user_usage_change.ndjson`（利用状態の変更の履歴）を足した。読める版は `[1, …, 36]`。版35以下の書き出しは、全員を有効・版0・履歴なし・最後のログインなしとして読む（その版には利用停止がなかったので、知らせは出さない）。版35以下を名乗りながらこれらを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 32節。
+- 版37（#550 の D。はじめ版36で作ったが、#84 が版36を先に使ったので、その次。`documents.md` 7.4.4）：記録の版の印刷の2つの項目の種類（`records/record_version_print.ndjson`・`record_version_print_lab_link.ndjson`）を足した。読める版は `[1, …, 37]`。版36以下の書き出しでは0件として読む（印刷の操作はこの版と同時に作ったので、知らせは出さない）。版36以下を名乗りながらこれらを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 33節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -2703,3 +2705,27 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 **確かめないもの**：操作した利用者がその時点で管理者だったか（`staff-administration.md` 14節の表にない。職種の変更と利用状態の変更が同じ時刻に並ぶと、正しい書き出しを拒みうる）、履歴の時刻の前後（時計が戻った場合を拒まない）、`lastLoginAt` と登録日時の前後。
 
 **試験**：受入 `Issue84UsageExportTests`（往復、利用状態を足す前の版の書き出し、`access.no_admin`、履歴の食い違い10件、取り込みの後の再発行と解除）、実装 `Issue84UsageImportRulesTests`（規則の符号と項目、運用者の行の往復）。表の範囲は `TenantExportTableCoverageTests`、形の版は版の数の試験。
+
+## 33. 記録の版の印刷を範囲に足す（#550 の D）
+
+`documents.md` 7.4.4 の2つの表（刷った事実と、刷ったときに生きていた検査結果の結び付け）を、すべての列（医療機関の ID を除く）で書き出す。欠けると、復元した後に結び付けが取り消されても、紙が外に出たことが刷った医師に知らされない。部分は `records` で、記録の版と引用の後に入れる。結び付けの照らしは、検査結果が入った後に `orders` の取り込みの中で行う（`IPortableRecordPrintCheck`）。
+
+| 確かめ | 規則の符号 |
+| --- | --- |
+| 印刷の ID が重ならない。1つの印刷に、同じ報告の行が2つない | `value.duplicate` |
+| 版がその記録のもの。結び付けの行の印刷がある | `reference.missing` |
+| 印刷の患者が記録の患者、結び付けの行の患者が印刷の患者 | `reference.patient_mismatch` |
+| 目的が知っている符号。様式の版と枚数が1以上 | `value.invalid`・`value.out_of_range` |
+| 刷った職員が、**刷った時点で**医師（記録の種類によらない） | `role.not_held_at_time` |
+| 結び付けの行の報告が、刷った版の引用にある | `records.print_link_not_quoted` |
+| 結び付けが検査結果の中にある | `reference.missing` |
+| 結び付けが、その報告・その患者のもの | `orders.record_print_link_mismatch` |
+| 引用した検査結果の報告なのに結び付けの行がないなら、その報告の、その患者への結び付けの取消が1つ以上ある | `orders.record_print_link_missing` |
+
+取消の知らせの既読の照らし（`orders.lab_result_ack_not_reviewer`。26節）では、その結び付けが生きているときに刷った医師も、知らせの相手に数える。
+
+**拒まないもの**：後で取り消された結び付け、後で職種の変わった職員、取り消されている間に刷ったので結び付けの行がない印刷（後で結び付け直されていてもよい）。時刻の前後は比べない（別々のトランザクションの時刻は、正しい書き出しでも逆になりうる）。
+
+**残る危険**：刷った後に取り消された報告では、結び付けの行だけを落とした細工を見分けられない（「取り消されている間に刷った」正しい形と同じになる）。結び付けの番号を、同じ報告・同じ患者の別の回のものに替えた細工も拒まない。
+
+**試験**：往復・細工・別の医療機関は `Issue550RecordPrintExportTests`、当たった規則の符号と版36の読みは `Issue550RecordPrintRuleTests`。

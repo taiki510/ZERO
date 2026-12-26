@@ -37,6 +37,7 @@ internal static partial class RecordsEndpoints
         api.MapPut("/records/{recordId}/draft", SaveAsync).RequireOperation(Operation.PhysicianRecordWrite);
         api.MapPost("/records/{recordId}/finalize", FinalizeAsync).RequireOperation(Operation.PhysicianRecordWrite);
         MapCorrections(api);
+        MapPrints(api);
         MapAddenda(api);
         MapPreinterviews(api);
         MapNutrition(api);

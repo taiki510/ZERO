@@ -83,7 +83,9 @@ PM と担当が毎回読む文書は、実行 VM の `claude-transport.py` が�
 
 ## SSH の接続が断られるとき（#990）
 
-担当の Bash とフックは、1つごとに新しい SSH 接続で作業 VM に戻る。Bash 1回で、直前のフック4本が同時に接続する。sshd は、認証が終わっていない接続が既定で10を超え始めると、新しい接続を確率で断る（`MaxStartups` の既定値 `10:30:100`）。担当が数人いて Bash を並べて打つと届き、`Connection closed by … port 22` と出る。フックは「止める」側に倒れ、コマンドは動かない。
+担当の Bash とフックは、1つごとに新しい SSH 接続で作業 VM に戻る。Bash 1回で、直前のフック4本が同時に接続する（Edit・Write は3本、ほかの道具は2本。ほかにコマンド自体と直後のフックの接続がある）。sshd は、認証が終わっていない接続が既定で10を超え始めると、新しい接続を確率で断る（`MaxStartups` の既定値 `10:30:100`）。担当が数人いて Bash を並べて打つと届き、`Connection closed by … port 22` と出る。`onFailure: block` の付いたフック（`guard-…`・`agent-role.sh`）は「止める」側に倒れ、コマンドは動かない。連絡と使用量のフック（`agent-inbox.sh`・`cloud-agent-budget.sh`）には付いていないので、失敗してもコマンドは動く。
+
+担当には、起動の指示（`scripts/agents.sh`）で、Bash・Edit・Write を並べて呼ばないことと、実行前のフックの接続の失敗は打ち直すことを伝えている。これは減らすための避け方で、直しではない。
 
 - 中継プログラムは、要求を ssh が1バイトも読まずに失敗したときだけ、間を空けて打ち直す（初めの接続から約4秒まで）。受け側は要求を読み終えるまで何も動かさないので、同じコマンドが2回動くことはない。打ち直しても通らなければ、今までどおり失敗で終え、フックはコマンドを止める。途中まで渡った可能性があるときは打ち直さない。
 - 打ち直すと、標準エラーに `SSH failed before the command was sent; retrying.` と出る。その後の出力が普通なら、コマンドは1回だけ動いている。
@@ -98,6 +100,11 @@ PM と担当が毎回読む文書は、実行 VM の `claude-transport.py` が�
 
 - 断られた記録は、作業 VM で `journalctl -u ssh --since today --grep MaxStartups` を実行すると読める。
 - `claude-transport.py` を変えたら、管理者が各実行 VM の `/usr/local/libexec/zero/` に入れ直す。取り込んだだけでは効かない。
+- 入っている版が新しいかは、管理者が実行 VM で、レビュー済みの作業コピーと比べる（何も出なければ同じ）。
+
+  ```bash
+  cmp /usr/local/libexec/zero/claude-transport.py scripts/host/claude-transport.py
+  ```
 
 ## `Claude transport failed` と出るとき（#1224）
 
@@ -120,6 +127,7 @@ Claude transport failed (FileNotFoundError) in receive-launch at run_child:330, 
 | `not named` | エラーにファイル名がない。一時フォルダを作れないとき（空き容量がない場合を含む）はこれになる |
 | `other` | 上のどれでもない。`at` の関数から探す（`workspace` なら作業ディレクトリか `roots`） |
 
+- `shared`・`profile`・`audit_root` は、指す先の途中のフォルダがないときや、リンクの先で失敗したときは `other` と出る。`at` が `receive`・`trusted_profile` なら、この3項目も確かめる。`claude`・`token` は、そのときも項目の名前で出る。
 - `in receive-launch` のような場所が付かず `(FileNotFoundError).` で終わるときは、その側の中継プログラムが古い。管理者が入れ直す。
 - PM の周は、測れない実行先を飛ばして次の実行先を選ぶ。次の周で「続行」に戻っても、失敗した実行先が直ったとは限らない。`ZERO_CLAUDE_RUNTIME=<別名> scripts/usage-check.sh` で実行先ごとに確かめる。
 

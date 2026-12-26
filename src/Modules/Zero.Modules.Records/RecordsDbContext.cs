@@ -224,6 +224,7 @@ internal sealed partial class RecordsDbContext : TenantScopedDbContext
         BuildPreinterviewModel(modelBuilder);
         BuildRecordTemplateModel(modelBuilder);
         BuildQuotationModel(modelBuilder);
+        BuildPrintModel(modelBuilder);
     }
 
     /// <summary>指導の時間（分）の形式の検査（1〜600。指導の時間の目安ではない。nutrition-records.md 5.3）。</summary>

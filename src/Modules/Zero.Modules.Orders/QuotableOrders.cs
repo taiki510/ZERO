@@ -270,8 +270,11 @@ public sealed record LabResultDocumentUse(
 /// <summary>写しを刷った目的（OutputPurpose の符号）と、その目的で最後に刷った日（日本の日付）。</summary>
 public sealed record LabResultDocumentCopy(string Purpose, DateOnly LastPrintedOn);
 
-/// <summary>取り消した結び付け1つ（文書を探す材料）。報告と患者で探すのは、同じ患者へ結び付け直した値を、差し込んだときの結び付けの ID だけでは見つけられないため。</summary>
-public sealed record UnlinkedLabResult(LabResultLinkRef LinkId, LabReportRef ReportId, PatientId PatientId, DateTimeOffset UnlinkedAt);
+/// <summary>
+/// 取消の知らせに出る結び付け1つ（文書を探す材料）。報告と患者で探すのは、同じ患者へ結び付け直した値を、差し込んだときの結び付けの ID だけでは見つけられないため。
+/// </summary>
+/// <param name="UnlinkedAt">取り消した日時。null は、取り消していない（同じ検体かもしれないのに同じ患者に残っている報告。その報告の値の文書を、時刻で絞らず全部）。</param>
+public sealed record NoticedLabLink(LabResultLinkRef LinkId, LabReportRef ReportId, PatientId PatientId, DateTimeOffset? UnlinkedAt);
 
 /// <summary>
 /// 結び付けの取消の知らせ（確認メモ 6.7 の unlinkNotices）に文書を添えるための口（documents.md 4・6.7）。Orders が定め、Documents が実装する
@@ -280,10 +283,11 @@ public sealed record UnlinkedLabResult(LabResultLinkRef LinkId, LabReportRef Rep
 public interface ILabResultDocumentUses
 {
     /// <summary>
-    /// 取り消した結び付けに頼っていた文書の版（古い版・取消した文書を含む）と、生きている下書き（外した差し込みと破棄した下書きは除く）。
+    /// 結び付けの値に頼っていた文書の版（古い版・取消した文書を含む）と、生きている下書き（外した差し込みと破棄した下書きは除く）。
     /// その患者の文書に、その報告の値が、取消より前に入っていたもの。前の結び付けのときに差し込み、結び付け直しで「今の値」に戻っていた文書も含む。
+    /// 残っている報告の下書きも返す：その報告の結び付けは生きているので、下書きの差し込みは「今の値」のままで、書き手に印が出ない。
     /// </summary>
-    Task<IReadOnlyList<LabResultDocumentUse>> ListAsync(IReadOnlyCollection<UnlinkedLabResult> unlinked, CancellationToken cancellationToken);
+    Task<IReadOnlyList<LabResultDocumentUse>> ListAsync(IReadOnlyCollection<NoticedLabLink> links, CancellationToken cancellationToken);
 }
 
 /// <summary>検査結果の値の版の事実（文書の差し込みの取り込みの照らし。documents.md 11節の X2）。</summary>

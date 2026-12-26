@@ -2,6 +2,7 @@ using System.Data.Common;
 using Npgsql;
 using NpgsqlTypes;
 using Zero.Kernel.Identifiers;
+using Zero.Modules.Records;
 
 namespace Zero.Modules.Orders;
 
@@ -56,7 +57,7 @@ internal sealed record NewLabResult(Guid ReportId, string ItemCode, string ItemN
 internal sealed record NewLabResultLink(Guid ReportId, short LinkNo, Guid PatientId, Guid? LabOrderId, Guid ReviewerStaffId, string Method, int DemographicsVersion,
     bool IdentityDiffer, string? Reason, Guid? RequestId);
 
-internal sealed partial class LabResultStore(PrescriptionStore db)
+internal sealed partial class LabResultStore(PrescriptionStore db, IRecordVersionLabUses recordUses)
 {
     private PrescriptionStore Db => db;
 

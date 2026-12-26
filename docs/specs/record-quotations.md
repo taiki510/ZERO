@@ -112,7 +112,8 @@ public interface IQuotableLabValues
 - 識別子は Records の側の型（`LabResultRef`・`LabReportRef`・`LabResultLinkRef`。`IGuidIdentifier`、空の GUID を拒む）で受け渡す。素の `Guid` にしない（Reception の `PreinterviewVersionRef` と同じ理由。公開の口の識別子の試験 `Issue244ReceptionDatabaseTests` の形）。
 - `QuotableLabValue`：`ResultId`・`ReportId`・`LinkId`・`LinkNo`・`VersionNumber`・`ItemCode`・`ItemName`・`ValueText`（届いた文字のまま。HZ-529）・`Unit`（届いた文字。空は「単位なし」）・`CollectedOn`・`ReportedOn`・`SourceName`・`LabFlag`・`ReferenceComparison`・`CorrectionState`・`BlockedCorrection`（bool）・`ReviewState`。中身は `lab-results-review.md` 6.3 の項目と同じで、Orders は同じ照会から作る（別の照会を書かない）。`QuotableLabValuePage` は値の並びと `Truncated`。
 - `QuotedLabValueState`：`Current(QuotableLabValue)`・`Superseded(LabResultRef? CurrentResultId)`（同じ報告・同じ項目に大きい版がある。結び付けは生きている。`CurrentResultId` は同じ報告・同じ `item_code` で版の番号がいちばん大きい値の ID（`lab-results-import.md` 5.3 の `UNIQUE (tenant_id, report_id, item_code, version_number)`）で、Orders が `CurrentPatientLabValues` から返す。同じ照会を通し、別の照会を書かない。今の値を決めるのは出所を持つ Orders で、画面が組み立て直さない。ADR-0052 の決定2。7.3 の `currentSourceId`）・`Withdrawn`（その患者への結び付けが取り消された。報告が別の患者に結び付け直されていても `Withdrawn` で、結び直した先の患者は返さない）・`NotOfPatient`（その患者に結び付いたことのない値、見つからない ID）。`Superseded`・`Withdrawn` には、その値の報告の `BlockedCorrection` も返す。
-- `Current`・`Superseded`・`Withdrawn` に共通の `ReviewedOnLiveLink`（#550 の C、`documents.md` 6.8 の表の7）：生きている結び付けで確認した医師がいるか。`Current` はその値の版が今の結び付けの確認の項目にあるか、`Superseded` は今の結び付けに確認が1つでもあるか。`Withdrawn` ではいつも偽。文書の印刷・交付が使う。記録の引用はまだ使わない（記録の版の印刷でどう扱うかは `documents.md` 14節の11）。
+- `Current`・`Superseded`・`Withdrawn` に共通の `ReviewedOnLiveLink`（#550 の C、`documents.md` 6.8 の表の7）：生きている結び付けで確認した医師がいるか。`Current` はその値の版が今の結び付けの確認の項目にあるか、`Superseded` は今の結び付けに確認が1つでもあるか。`Withdrawn` ではいつも偽。文書の印刷・交付が使う。記録では、版の印刷だけが使う（#550 の D。`documents.md` 7.4.2。引用・確定・読みでは使わない）。
+- 同じく共通の `SameSpecimenUnlinkExists`（#550 の D。`documents.md` 7.4.2 の (b)）：同じ検体かもしれない別の報告の、この患者への結び付けを、一度でも取り消しているか。`Withdrawn` ではいつも偽。使うのは記録の版の印刷と、下の 7.3 の `sameSpecimenUnlinkExists` だけ。
 - 読める範囲は呼んだ要求の医療機関だけ（行単位のセキュリティと共通のフィルタ）。権限の確かめは呼ぶ側（Records）が行う（7節）。
 - Orders の実装がない構成では起動を止める（DI の登録漏れを、引用の候補が黙って空になる形にしない）。
 
@@ -348,6 +349,7 @@ Reception（受付の状態は引用で変わらない）、BillingLink（引用
 - 予診は `sameEncounter`（出所の予診の受付が記録の受付と同じか。候補の `sameEncounter` と同じ意味で、読むときに Records の中で決める）も持ち、検査結果は `null`。本日の値と前回の値を画面が見分けて出すため（14節の1。v0.2）。
 - 予診は `preinterviewVersionId`（引用の行の列。5.1）と `standardKind`（読むときに出所の測定値 → 項目を引いて返す。項目の `standard_kind` は書き換えられない列（`preinterview.md` 5.2 のトリガー）で、測定値の `item_id` も変わらないので、写しの列を足さない。どちらも Records の中）も持ち、検査結果はどちらも `null`。画面が同じ予診の版の血圧の上と下を1行にまとめるため（14.2）。
 - `currentSourceId`：`sourceState = superseded` で、同じ項目の今の値があるときだけ、その出所の ID が入る。ほかは `null`（`current`・`withdrawn`・`unknown`、同じ項目が訂正で消えたとき）。予診は Records が出所の予診の今の版から同じ `item_id` の測定値を引き（4.1）、検査結果は `QuotedLabValueState.Superseded` の `CurrentResultId`（4.2）。「同じ項目の今の値」は出所を持つ側の決まりで決め、画面で項目の鍵を照らして組み立て直さない（ADR-0052 の決定2の「今の値の意味が画面ごとに分かれない」）。引用の表に項目の鍵の写しの列を足さずに済む（5.1・9節を変えない）。architect の決定（PR #875）。
+- `sameSpecimenUnlinkExists`（真偽。#550 の D、`documents.md` 7.4.2）：1つの版の読み（`GET /api/records/{recordId}/versions/{versionId}`）の検査結果の引用に、その版を印刷できる職員（医師）にだけ返す。ほかの読み・ほかの職員の応答には項目ごと入れない。`withdrawn`・`unknown` では偽。
 - 他人の下書きの見え方（REQ-302 の4）は今の下書きの決まりのまま（引用だけ別に見せない）。
 
 ### 7.4 `POST /api/records/{recordId}/finalize`（変える）
@@ -717,7 +719,7 @@ API への頼みへの architect の答え（PR #875 のレビュー。7節・4.
 
 ## 15. 未決事項と残る危険
 
-1. **引用の後の訂正・取消を書き手に知らせるか**（`lab-results-review.md` 11節、`lab-results-import.md` 11節、HZ-133・HZ-528 の申し送り）。この設計は、記録を読むすべての場所で状態の印を出し、訂正の版の確定では古い引用を止めるところまで作る。書き手へ押し出す知らせは作らない。理由：検査結果の訂正・結び付けの取消は、確認する医師と確認した医師に既に知らせが出る（`lab-results-review.md` 6.7・6.10）。予診の訂正・取消は同じ受付の中で起きることが多く、確定の前なら 6.3 で止まる。確定の後の訂正で、引用した医師が確認する医師と違う場合は知らせが届かない。**書き手への知らせは、本番前の後続チケットで扱う**（v0.2。臨床安全レビューの結論：今の段階では許容、実在の患者に使う前には要る。チケットは PM が作る）。
+1. **引用の後の訂正・取消を書き手に知らせるか**（`lab-results-review.md` 11節、`lab-results-import.md` 11節、HZ-133・HZ-528 の申し送り）。この設計は、記録を読むすべての場所で状態の印を出し、訂正の版の確定では古い引用を止めるところまで作る。書き手へ押し出す知らせは作らない。理由：検査結果の訂正・結び付けの取消は、確認する医師と確認した医師に既に知らせが出る（`lab-results-review.md` 6.7・6.10）。予診の訂正・取消は同じ受付の中で起きることが多く、確定の前なら 6.3 で止まる。確定の後の訂正で、引用した医師が確認する医師と違う場合は知らせが届かない。記録の版を**刷った医師**には、結び付けの取消の知らせが出る（#550 の D、`documents.md` 7.4.4）が、書き手への知らせの代わりにはならない。**書き手への知らせは、本番前の後続チケットで扱う**（v0.2。臨床安全レビューの結論：今の段階では許容、実在の患者に使う前には要る。チケットは PM が作る）。
 2. 予診の別の項目だけを訂正しても、引用した測定値は「今の値でない」になる（6.3）。同じ項目・同じ値の新しい測定値に自動で付け替えない。確定の 409 が多すぎると分かったら、画面の［今の値で引用し直す］で足りるかを、CASE-01 の数え直し（M3-23）で見る。
 3. 拒否の記録に、送られた出所と出所の患者を残さない（8節）。取り違えの未遂の調べで出所が要ると分かったら、追記だけの表を Records に足す（lessons の「操作の記録に残る」の形）。
 4. 確定の照らしとコミットの間に、前の受付の予診の訂正・検査会社の訂正が入ると、確定した版に古い引用が残りうる（3.3。ロックを取らない）。その場合も読むときの印がすぐに出る。危険事象の「残る危険」に書く。書き出しの取り込みもこの時点の前後を確かめない（3.3 の「保証しない」、9.3）。

@@ -299,6 +299,9 @@ public sealed class Issue307RoundTripAcceptanceTests : Issue307InterchangeTestBa
         ["records.record_version_quotation.collected_on"] = "書き出さない（O の文に写して出す）",
         ["records.record_version_quotation.recorded_by"] = "書き出さない（O の文に職員の ID で写して出す）",
         ["records.record_version_quotation.quoted_at"] = "書き出さない", ["records.record_version_quotation.quoted_by"] = "書き出さない",
+        // 記録の版を刷った事実と、そのときの検査結果の結び付け（#550 の D。documents.md 7.4.4）：記録の中身でなく、出力の記録。全量書き出しが受け持つ
+        ["records.record_version_print.*"] = "書き出さない（記録を刷った事実。#550）",
+        ["records.record_version_print_lab_link.*"] = "書き出さない（記録を刷った事実。#550）",
         // 予診（測定値・聞き取り）と測定の項目の台帳（この設計の範囲外。11節。#531）
         ["records.measurement_item.*"] = "書き出さない（範囲外）",
         ["records.measurement_item_change.*"] = "書き出さない（範囲外）",

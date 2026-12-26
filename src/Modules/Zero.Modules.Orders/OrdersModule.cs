@@ -172,6 +172,12 @@ public static class OrdersModule
         {
             throw new InvalidOperationException($"オーダーのモジュールが頼る {nameof(ILabResultDocumentUses)} の実装が登録されていません（documents.md 4節）。");
         }
+
+        // なければ、記録の版を刷った医師への知らせが黙って消える（documents.md 7.4.4）。
+        if (!services.IsService(typeof(IRecordVersionLabUses)))
+        {
+            throw new InvalidOperationException($"オーダーのモジュールが頼る {nameof(IRecordVersionLabUses)} の実装が登録されていません（documents.md 7.4.4）。");
+        }
     }
 
     /// <summary>処方とマスタの API を足す（/api の下に）。</summary>

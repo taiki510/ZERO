@@ -76,10 +76,26 @@ internal sealed class QuestionnaireStore(IUnitOfWork unitOfWork, ITenantContext 
     public Task<int?> ChangeNumberAsync(Guid questionnaire, CancellationToken ct) =>
         ScalarAsync<int?>(new NpgsqlCommand("SELECT last_change_number FROM reception.questionnaire_state WHERE questionnaire_id = @q"), ct, ("q", questionnaire));
 
-    private const string LinkColumns = "l.id, l.questionnaire_id, l.link_number, l.change_number, l.encounter_id, l.patient_id, l.linked_by, l.linked_at";
+    /// <summary>
+    /// 問診の今の変更の番号。結び付けと必ず同じ文で読む：別の文で読むと、その間に「取消 → 別の患者への結び付け直し → 入力」が確定したとき、
+    /// 別の患者の受付で書いた版が、前の患者の読みに出る（HZ-605・HZ-623。PR #1213 のセキュリティ P1）。
+    /// </summary>
+    private const string LastChangeOfLink =
+        "COALESCE((SELECT s.last_change_number FROM reception.questionnaire_state s WHERE s.tenant_id = l.tenant_id AND s.questionnaire_id = l.questionnaire_id), l.change_number)";
+
+    private const string LinkColumns = "l.id, l.questionnaire_id, l.link_number, l.change_number, l.encounter_id, l.patient_id, l.linked_by, l.linked_at, " + LastChangeOfLink;
 
     private static LinkRow ReadLink(NpgsqlDataReader r) =>
-        new(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), r.GetInt32(3), r.GetGuid(4), r.GetGuid(5), r.GetGuid(6), r.GetFieldValue<DateTimeOffset>(7));
+        new(r.GetGuid(0), r.GetGuid(1), r.GetInt32(2), r.GetInt32(3), r.GetGuid(4), r.GetGuid(5), r.GetGuid(6), r.GetFieldValue<DateTimeOffset>(7), r.GetInt32(8));
+
+    /// <summary>結び付いていない問診の今の変更の番号（結び付いている・見えなければ null）。結び付いていないことと番号を、同じ文で確かめる。</summary>
+    public Task<int?> UnlinkedChangeNumberAsync(Guid questionnaire, CancellationToken ct) =>
+        ScalarAsync<int?>(new NpgsqlCommand("""
+            SELECT s.last_change_number FROM reception.questionnaire_state s
+            WHERE s.questionnaire_id = @q AND NOT EXISTS (
+              SELECT 1 FROM reception.questionnaire_link l WHERE l.tenant_id = s.tenant_id AND l.questionnaire_id = s.questionnaire_id
+                AND NOT EXISTS (SELECT 1 FROM reception.questionnaire_unlink u WHERE u.tenant_id = l.tenant_id AND u.link_id = l.id))
+            """), ct, ("q", questionnaire));
 
     /// <summary>今の結び付け（取消のない結び付け。0か1）。</summary>
     public Task<LinkRow?> CurrentLinkAsync(Guid questionnaire, CancellationToken ct) =>
@@ -140,6 +156,8 @@ internal sealed class QuestionnaireStore(IUnitOfWork unitOfWork, ITenantContext 
             """), r => new EncounterBrief(r.GetGuid(0), r.GetString(1), r.GetFieldValue<DateOnly>(2)), ct, ("e", encounter));
 }
 
-internal sealed record LinkRow(Guid Id, Guid QuestionnaireId, int LinkNumber, int ChangeNumber, Guid EncounterId, Guid PatientId, Guid LinkedBy, DateTimeOffset LinkedAt);
+/// <summary>結び付け。ChangeNumber は結び付けた変更の番号、LastChange は結び付けと同じ文で読んだ、問診の今の変更の番号。</summary>
+internal sealed record LinkRow(
+    Guid Id, Guid QuestionnaireId, int LinkNumber, int ChangeNumber, Guid EncounterId, Guid PatientId, Guid LinkedBy, DateTimeOffset LinkedAt, int LastChange);
 
 internal sealed record EncounterBrief(Guid PatientId, string Status, DateOnly ServiceDate);
