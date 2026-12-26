@@ -120,7 +120,8 @@ public sealed class Issue550PatientMatchTests : Issue550Base
             using var response = await w.Doctor.GetAsync(url);
             var raw = await response.Content.ReadAsStringAsync(Ct);
             Assert.True(response.IsSuccessStatusCode, $"{url}：{(int)response.StatusCode} {raw}");
-            foreach (var mark in foreign) Assert.False(raw.Contains(mark, StringComparison.OrdinalIgnoreCase), $"{url} に P1' のもの（{mark}）が出た");
+            var searched = IdentifierNoise.StripTimingFractions(raw); // 時刻の秒の小数部が「8.31」に当たらないように（#1225）
+            foreach (var mark in foreign) Assert.False(searched.Contains(mark, StringComparison.OrdinalIgnoreCase), $"{url} に P1' のもの（{mark}）が出た");
             return raw;
         }
 

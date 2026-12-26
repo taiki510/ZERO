@@ -128,7 +128,7 @@ public sealed class Issue550RoleAuditTests : Issue550Base
                 foreach (var tail in new[] { "", "/versions" }) raws.Add(($"{name}{tail}", await RawAsync(await browser.GetAsync(At(target, tail)))));
             foreach (var (place, raw) in raws)
                 foreach (var word in marks.Concat(PhysicianOnlyNames).Append("\"fieldKey\""))
-                    Assert.False(raw.Contains(word, StringComparison.OrdinalIgnoreCase), $"{role} の {place} の応答に {word} が現れた");
+                    Assert.False(IdentifierNoise.StripTimingFractions(raw).Contains(word, StringComparison.OrdinalIgnoreCase), $"{role} の {place} の応答に {word} が現れた");
 
             var json = JsonNode.Parse(list)!;
             Assert.Equal("document-source-changed", BlockOf(VersionIn(DocRowIn(json, letter.Id), letterVersion))); // 理由は符号だけ
@@ -271,7 +271,7 @@ public sealed class Issue550RoleAuditTests : Issue550Base
         // 患者 ID・出所の ID は 409 に出さない（監査は患者 ID の列を持つので、出所の ID だけ）
         string[] values = ["目印", "架空の病名", "太郎", "71.95", "72.5", "87.3", "7.45", "7.95", .. digests];
         foreach (var raw in refusals)
-            foreach (var value in values.Append(theirs.Weight.Id).Append(w.P2)) Assert.False(Decode(raw).Contains(value, StringComparison.OrdinalIgnoreCase), $"409 に {value} が出た");
+            foreach (var value in values.Append(theirs.Weight.Id).Append(w.P2)) Assert.False(IdentifierNoise.StripTimingFractions(Decode(raw)).Contains(value, StringComparison.OrdinalIgnoreCase), $"409 に {value} が出た");
         foreach (var value in values.Append(theirs.Weight.Id)) Assert.False(await AuditRowsContainAsync(w.Q.S.Tenant, value), $"監査に {value} が出た");
         AssertLogsDoNotContain(values);
         // 読みの応答にも要約値を出さない（9.2）

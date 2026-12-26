@@ -57,7 +57,7 @@ public sealed class Issue550SourceTests : Issue550Base
         foreach (var now in new[] { await PreAsync(corrected, Weight), await LabAsync(s.Report, version: 2), newDisease, newRx }) Assert.NotEmpty(RowsOf(all, now.Id));
         var raw = all.ToJsonString(Plain);
         foreach (var old in new[] { s.Weight.Id, s.Hba1c.Id, s.Disease.Id, s.Rx.Id, gone.Id, goneRxVersion.Id, voidedWeight.Id, unlinkedValue.Id, draftRx, "99.9", "9.99", "付け誤りの病名" })
-            Assert.DoesNotContain(old, raw, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(old, IdentifierNoise.StripTimingFractions(raw), StringComparison.OrdinalIgnoreCase);
 
         // 送っても拒む
         foreach (var (field, old) in new[] { ("weight", s.Weight), ("weight", voidedWeight), ("hba1c", s.Hba1c), ("hba1c", unlinkedValue) })

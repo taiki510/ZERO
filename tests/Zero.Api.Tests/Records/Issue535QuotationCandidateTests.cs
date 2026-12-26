@@ -187,7 +187,7 @@ public sealed class Issue535QuotationCandidateTests : Issue535QuotationTestBase
             HttpStatusCode.Conflict, "record-context-mismatch"));
 
         foreach (var leaked in new[] { "58.4", "87.3", "8.30", (await MeasuredAsync(theirs, Weight)).Id, theirReport, q.P2 })
-            Assert.DoesNotContain(leaked, raw, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(leaked, IdentifierNoise.StripTimingFractions(raw), StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -232,7 +232,7 @@ public sealed class Issue535QuotationCandidateTests : Issue535QuotationTestBase
             var denied = await DeniedCountAsync(q.S.Tenant);
             using var response = await CandidatesRawAsync(browser, draft.RecordId, q.P1, q.E1);
             Assert.True(response.StatusCode == HttpStatusCode.Forbidden, $"{role} の候補の読みが {(int)response.StatusCode}");
-            Assert.DoesNotContain("58.4", await response.Content.ReadAsStringAsync(Ct), StringComparison.Ordinal);
+            Assert.DoesNotContain("58.4", IdentifierNoise.StripTimingFractions(await response.Content.ReadAsStringAsync(Ct)), StringComparison.Ordinal);
             Assert.Equal(denied + 1, await DeniedCountAsync(q.S.Tenant));
         }
 

@@ -84,7 +84,7 @@ public sealed class Issue535QuotationExportTests : Records.Issue535QuotationTest
         var (exit, output) = await TenantExportTestBase.ImportAsync(target, folder);
         Assert.True(exit != 0, "細工した書き出しが入った");
         Assert.True(rules.Any(rule => output.Contains($"規則 {rule} ", StringComparison.Ordinal)), $"{string.Join("・", rules)} のどれでもない理由で拒んだ：{output}");
-        foreach (var secret in secrets) Assert.DoesNotContain(secret, output, StringComparison.OrdinalIgnoreCase);
+        foreach (var secret in secrets) Assert.DoesNotContain(secret, IdentifierNoise.StripTimingFractions(output), StringComparison.OrdinalIgnoreCase);
         foreach (var table in new[] { DraftTable, VersionTable, "records.record_draft", "records.clinical_record", "patients.patient" })
             Assert.True((await TextsAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", q.Tenant))).Single() == "0", $"{table} に行が入った");
         Assert.Equal("0", (await TextsAsync(target.Database, "SELECT count(*) FROM tenancy.tenant WHERE id = @t AND status = 'active'", ("t", q.Tenant))).Single());
