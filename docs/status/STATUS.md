@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-26 PM の周 08:52 UTC（#1253 と #1251 にコードレビューを起こした。#531 の受入テストの PR #1254 が出た）
+最終更新：2026-12-26 PM の周 08:55 UTC（#1253 に `gate-change-approved` を付けた。#1251 はコードレビュー中。#531 の受入テストの PR #1254 が出た）
 
 ## 今の段階
 
@@ -16,7 +16,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 
 ## 進行中
 
-0. #1252（main の Secrets の失敗）：誤検知（`feat/84-staff-usage-status` の試験の固定値）。直しの PR #1253（関門の `.gitleaksignore`）はセキュリティ承認、`code-reviewer` が確認中 → 承認なら `gate-change-approved` → 取り込み。
+0. #1252（main の Secrets の失敗）：誤検知（`feat/84-staff-usage-status` の試験の固定値）。直しの PR #1253（関門の `.gitleaksignore`）はコード・セキュリティとも承認し、`gate-change-approved` を付けた。CI が通ったら取り込む（推奨の記録：R1 は #84 にコメント済み、コードの R2 は ADR-0009 の記述の直し）。取り込み後に main の Secrets を確かめる。
 1. #84（段3・A）実装A：`developer` がブランチ `feat/84-staff-usage-status`（`0ef2ff8ff`）の続き。PR が出たら、要る性格の行（関門の `DatabasePrivilegeRules.cs`）を `devops` が同じブランチに足す。取り込み前に試験の固定値を `Kakuu-Pass-<英数字>` の形に直す（#84 のコメント。直さないと main の Secrets がまた落ちる）。#1247 は実装の PR の取り込みの周に閉じる。
 2. #550（段3・A）D：`developer` が `feat/550-record-print` の続き（コードはこれから）。移行ができたら `devops` が性格の2行を足す。印刷の権限は Access に触らず既にある操作で代える（#84 の後に `record.version.print` を足すのをチケットに残す）。#1249 は実装の PR の取り込みの周に閉じる。
 3. #531（段3・A）訂正・取消の画面：受入テストの PR #1254。#1253 の取り込み後に Secrets を流し直し、枠が空きしだい実装前の確かめ（`clinical-safety-reviewer`。#1254 の秘密情報の検査の失敗は1件で、#1252 と同じ原因と見ている）。実装の指示に入れる：V-PI-1 は 1366×660 で約14px足りない（収まらなければ画面設計担当に相談）、管理栄養士に画面Pへの入口がない件（`ux-designer` に問う）、HZ-104・131〜133・181・182 の行は `analyst`。
