@@ -214,6 +214,8 @@ export const typedAsText = (name: string) => `入力したときの名前：${na
 export const copiedAsText = (name: string) => `書き写したときの名前：${name}`
 export const inactiveItemNote = '今は使わない項目です。未入力に戻して保存すると、入れ直せません。'
 export const unlistedItemNote = 'この画面を開いた後に書き写された項目です。使う項目かどうかは、［読み直す］を押すと分かります。'
+/** 項目の一覧を読んだ後に、問診ごと替わった（結び付け直した）。いつ書き写したかは言わず、入れ直せないおそれを残す（HZ-630）。 */
+export const unknownItemNote = '使う項目かどうかは、［読み直す］を押すと分かります。使わない項目だったときは、未入力に戻して保存すると、入れ直せません。'
 export const cannotSaveItemNote = 'この入力は保存できません。残すときは、自由記述に書いてください。'
 export const renamedText = (before: string, now: string) => `「${before}」は「${now}」に名前が変わりました。紙と見比べてください。`
 export const droppedText = (name: string) => `「${name}」は使わない項目になったので、書き写せません。`

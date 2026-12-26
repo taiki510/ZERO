@@ -15,7 +15,7 @@ import {
 } from './api'
 import { ConfirmDialog, LinkDialog, RemoveDialog, TransferDialog, UnlinkDialog, type Operation } from './Dialogs'
 import {
-  cleanForm, draftNotes, emptyValue, fieldError, fieldsOf, hasInput, isAnswered, orphansOf, rebase, sameValue, savedAsNotes, sentNames, storedValue, touched, type Field, type FieldValue, type Form, type HistoryView, type SentNames,
+  cleanForm, draftNotes, emptyValue, fieldError, fieldsOf, hasInput, isAnswered, listedOf, orphansOf, rebase, sameValue, savedAsNotes, sentNames, storedValue, touched, type Field, type FieldValue, type Form, type HistoryView, type Listed, type SentNames,
 } from './fields'
 import { ImageViewer } from './ImageViewer'
 import {
@@ -23,7 +23,7 @@ import {
 } from './Parts'
 import styles from './questionnaire.module.css'
 import {
-  blockedText, cancelledText, closedUnknownText, copiedAsText, failedText, hasNoContent, imageKindText, inactiveItemNote, isBlank, itemsStaleText, lastChange, navText, noPermission, operations, refusalText, standardNames, typedAsText, unlistedItemNote, unanswered, unknownText, valueText,
+  blockedText, cancelledText, closedUnknownText, copiedAsText, failedText, hasNoContent, imageKindText, inactiveItemNote, isBlank, itemsStaleText, lastChange, navText, noPermission, operations, refusalText, standardNames, typedAsText, unlistedItemNote, unanswered, unknownItemNote, unknownText, valueText,
 } from './text'
 import { useQuestionnaireRead, type ReadView } from './useQuestionnaireRead'
 
@@ -91,8 +91,8 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const [items, setItems] = useState<readonly Item[] | 'loading' | 'failed'>(canWrite ? 'loading' : [])
   /** 項目の一覧だけ読み直せていない（欄の名前は、前に読んだもの）。 */
   const [itemsStale, setItemsStale] = useState(false)
-  /** 項目の一覧を読んだときの版にあった答えの項目（null は、一覧を読んだ後の変更をまだ受け取っていない）。 */
-  const [listed, setListed] = useState<ReadonlySet<string> | null>(null)
+  /** 項目の一覧を読んだときの問診（null は、一覧を読んだ後の変更をまだ受け取っていない）。 */
+  const [listed, setListed] = useState<Listed | null>(null)
   /** ［読み直す］の後の、項目の設定と書きかけの食い違いの知らせを、面の先頭に出す（中身は draftNotes が今の状態から決める）。 */
   const [notesOnTop, setNotesOnTop] = useState(false)
   /** 保存された答えの項目の名前が、入れたときと違った（17.19 の6の5）。次の保存・読み直しまで出す。 */
@@ -128,8 +128,11 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const closedRef = useRef<HTMLDivElement>(null)
   const hadDialog = useRef(false)
 
-  /** 一覧を読まずに問診だけを進める前に、今の版の答えの項目を覚える（その後に増えた答えの項目は、使わない項目とは限らない。HZ-630）。 */
-  const rememberListed = (before: Questionnaire | null) => setListed((l) => l ?? answeredItems(before))
+  /**
+   * 問診を進める前に、今の問診を「一覧を読んだときの問診」として覚える（その後に増えた答えの項目は、使わない項目とは限らない。HZ-630）。
+   * 読んだ内容を当てる2か所（adopt と自動の読み直し）だけで呼ぶ。項目の一覧も読めたら、rereadAll が忘れる。
+   */
+  const rememberListed = (before: Questionnaire | null) => setListed((l) => l ?? listedOf(before))
 
   // ---- 読んだ内容を当てる（番号・欄・画像の選びを、同じ更新で進める） ----
   const unlinkedText = (next: QuestionnaireRead): string => {
@@ -142,6 +145,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     const f = latest.current.form
     const q = next.questionnaire
     const saved = latest.current.needsReread === 'saved'
+    rememberListed(latest.current.view?.data?.questionnaire ?? null)
     setNeedsReread(null)
     setOperation((o) => (o?.phase === 'closed' ? null : o))
     // 書きかけの載せ替え。応答の後にすぐ文を作る側が読めるよう、描画を待たずに写す
@@ -247,14 +251,18 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     })
     const next = await reread((d) => {
       applyItems()
-      if (latest.current.items !== listBefore) setListed(null)
-      else rememberListed(latest.current.q)
       apply(d)
+      if (latest.current.items !== listBefore) setListed(null)
     }, along)
     // 問診を読み直せなければ、前の一覧を残す。まだ一覧がなければ、読めた一覧で欄を出す
     if (next === null) void along.then(() => typeof latest.current.items === 'string' && applyItems())
     return next
   }
+  /**
+   * ほかの職員の書き写しが届きうる読み直し（断られた後、確認済みにする窓、結び付けの後）：書きかけがなければ、項目の一覧も読む。
+   * 書きかけがあるときは、欄の名前と並びを知らせなしに替えないよう、問診だけを読む（欄の下の注記で、使う項目か分からないことを出す）。
+   */
+  const rereadForeign = (apply: (next: QuestionnaireRead) => void) => (hasInput(latest.current.form) ? reread(apply) : rereadAll(apply))
   const patientId = patient.patientId
   useEffect(() => {
     if (fromNutrition) return
@@ -393,11 +401,10 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     }
   }
   /** 書き込みが通った後：読み直してから、完了の知らせを出す。 */
-  const succeeded = async (questionnaireId: string, changeNumber: number, done: Message, after?: () => void, sentImage: string | null | 'unlinked' = null) => {
+  const succeeded = async (questionnaireId: string, changeNumber: number, done: Message, after?: () => void, sentImage: string | null | 'unlinked' = null, read: typeof rereadForeign = reread) => {
     noteOwn(questionnaireId, changeNumber)
     setDialog(null)
-    rememberListed(latest.current.q)
-    const next = await reread((d) => adopt(d, true))
+    const next = await read((d) => adopt(d, true))
     if (!live.current) return
     if (next === null) setNeedsReread('other')
     else if (sentImage !== 'unlinked') {
@@ -431,8 +438,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
       if (again) setNeedsReread('other')
       return void say(again ? `${noPermission}前の操作ができたかは、［読み直す］で確かめてください。` : noPermission)
     }
-    rememberListed(latest.current.q)
-    const next = await reread((d) => adopt(d))
+    const next = await rereadForeign((d) => adopt(d))
     if (!live.current) return
     if (next === null) setNeedsReread('other')
     const current = next?.questionnaire ?? null
@@ -585,7 +591,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     let h = await loadHistory(current)
     if (live.current && h !== null && h.changeNumber !== current.changeNumber) {
       // 履歴のほうが新しい：読み直してから開く
-      const next = await reread((d) => adopt(d))
+      const next = await rereadForeign((d) => adopt(d))
       if (next?.questionnaire != null) {
         current = next.questionnaire
         h = await loadHistory(current)
@@ -608,7 +614,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
       if (r.kind === 'ok') setSavedAs([])
       if (r.kind === 'ok') return succeeded(questionnaireId, r.value.changeNumber, { area: 'foot', kind: 'done', text: `問診を確認済みにしました（${now()}）。` })
       if (r.code !== 'questionnaire-changed') return refused('confirm', r, again, 'foot')
-      const next = await reread((d) => adopt(d))
+      const next = await rereadForeign((d) => adopt(d))
       const current = next?.questionnaire ?? null
       if (!live.current) return
       if (current === null) return refused('confirm', r, again, 'foot')
@@ -648,7 +654,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     const requestId = newId()
     void run('link', () => linkQuestionnaire(encounterId, { requestId, patientId, ...value }), async (r, again) => {
       if (r.kind === 'ok')
-        return succeeded(value.questionnaireId, r.value.changeNumber, { area: 'images', kind: 'done', text: `問診を結び付けました（${now()}）。確認は引き継がれていません。画像と書き写しを見比べて、確認済みにしてください。` })
+        return succeeded(value.questionnaireId, r.value.changeNumber, { area: 'images', kind: 'done', text: `問診を結び付けました（${now()}）。確認は引き継がれていません。画像と書き写しを見比べて、確認済みにしてください。` }, undefined, null, rereadForeign)
       if (r.code !== 'questionnaire-changed') return refused('link', r, again, 'images')
       setDialog((d) => ({
         kind: 'link', reload: (d?.kind === 'link' ? d.reload : 0) + 1,
@@ -713,7 +719,8 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     const opened = hadDialog.current
     hadDialog.current = hasDialog
     if (!opened || hasDialog || (operation !== null && operation.phase !== 'closed') || (document.activeElement !== null && document.activeElement !== document.body)) return
-    ;(operation !== null ? closedRef.current : confirmRef.current?.disabled === false ? confirmRef.current : headingRef.current)?.focus()
+    // 窓を閉じるのと知らせを出すのが同じ描画になったら、知らせを先に選ぶ（17.12。見出しに置くと、下の「知らせに移す」が働かない）
+    ;(operation !== null ? closedRef.current : messageRef.current !== null ? messageRef.current : confirmRef.current?.disabled === false ? confirmRef.current : headingRef.current)?.focus()
   }, [hasDialog, operation])
   // 押したボタンが操作の結果で消えたら、知らせにフォーカスを移す（UI-7-6）
   useEffect(() => {
@@ -822,8 +829,12 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     )
   }
 
+  const shownForm = q ?? (detached !== null ? form.base : null)
+  const hasFoot = shownForm !== null && canWrite
+  // 問診がなくなると下の帯ごと消える：帯に出す知らせは、画像の面に出す（理由が分からないまま欄が消え、フォーカスが body に落ちる。UI-4-7・UI-7-6）
+  const messageArea = message?.area === 'foot' && !hasFoot ? 'images' : message?.area
   const messageAt = (area: Message['area']) =>
-    message !== null && message.area === area && (
+    message !== null && messageArea === area && (
       <div ref={messageRef} tabIndex={-1} className={styles.focusable}>
         <Notice kind={message.kind}>{message.text}{message.more?.map((line) => <span key={line} className={styles.noticeLine}>{line}</span>)}</Notice>
       </div>
@@ -947,10 +958,9 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     return [
       ...(copied !== undefined && copied !== f.name ? [copiedAsText(copied)] : []),
       ...(typed !== undefined && typed !== f.name ? [typedAsText(typed)] : []),
-      ...(f.inactive === true ? [inactiveItemNote] : f.unlisted === true ? [unlistedItemNote] : []),
+      ...(f.inactive === true ? [inactiveItemNote] : f.unlisted === 'added' ? [unlistedItemNote] : f.unlisted === 'unknown' ? [unknownItemNote] : []),
     ]
   }
-  const shownForm = q ?? (detached !== null ? form.base : null)
   const missing = shownForm === null || typeof items === 'string' ? [] : standardOrder.filter((k) => shownForm.unansweredStandardKinds.includes(k) && !items.some((i) => i.standardKind === k))
   const entryPane = (
     <section aria-label="患者の申告（書き写し）" className={styles.pane}>
@@ -1022,7 +1032,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   )
 
   const confirmBlocker = q === null ? null : dirty ? '書き写しを保存すると押せます。' : isEmpty ? '画像も書き写しもないので押せません。' : q.confirmation.state === 'confirmed' ? '今の内容は確認済みです。' : null
-  const foot = shownForm !== null && canWrite && (
+  const foot = hasFoot && (
     <footer className={styles.foot}>
       {messageAt('foot')}
       {savedAs.length > 0 && <Notice kind="warning">{savedAs.map((line) => <span key={line} className={styles.noticeLine}>{line}</span>)}</Notice>}
@@ -1060,4 +1070,3 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   )
 }
 const noneSeen: ReadonlySet<string> = new Set()
-const answeredItems = (q: Questionnaire | null): ReadonlySet<string> => new Set((q?.entry?.answers ?? []).map((a) => a.itemId))

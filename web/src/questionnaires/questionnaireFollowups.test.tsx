@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { describe, expect, it, vi } from 'vitest'
 import { asAdmin, facilityRow, itemAnswer, itemReads, itemsBody, otherSaves, serveItems, squeeze, standardRows, type ItemRow } from './itemsKit.test'
 import {
-  answer, asClerk, asDoctor, asNurse, callsTo, checked, confirmation, entry, footButton, group, history, holder, image, jst, nav, nurse, once, openConfirm, openExam, openFromReception, openQuestionnaire, passMinute, penicillin, problem, questionnaire, reply, run, serve, show, unansweredOf,
+  ack, answer, asClerk, asDoctor, asNurse, callsTo, checked, confirmation, entry, footButton, group, history, holder, image, jst, look, nav, nurse, once, openConfirm, openExam, openFromReception, openQuestionnaire, passMinute, penicillin, problem, questionnaire, reply, run, serve, show, unansweredOf,
   type Json, type Server,
 } from './testkit.test'
 import { useQuestionnaireRead } from './useQuestionnaireRead'
@@ -120,6 +120,118 @@ describe('HZ-630・HZ-625：項目の一覧と問診の、片方だけが新し�
   })
 })
 
+const addedLater = 'この画面を開いた後に書き写された項目です'
+const inactiveNote = squeeze('今は使わない項目です。未入力に戻して保存すると、入れ直せません。')
+describe('HZ-630（PR #1265 のコード M1・画面 U1・動作確認 M1）：問診が替わった・断られた後も、使わない項目と使う項目の注記を取り違えない', () => {
+  const offTobacco = { ...tobacco, active: false }
+  const sleep = facilityRow('sleep', 'text', '眠れているか', 20)
+  /** 使わない項目「たばこ」の答えがある、結び付けを待つ問診。 */
+  function wait(server: Server) {
+    const answers = [...penicillin, itemAnswer(offTobacco, 'yes', '1日10本')]
+    const common = { questionnaireId: 'q-9', unlinkedAt: jst('10:12'), unlinkedBy: nurse, reason: '受付の取り違え', disposition: 'awaiting_relink', changeNumber: 6 }
+    server.unlinkedList = [{ ...common, imageCount: 1, hasEntry: true }]
+    server.unlinkedDetail = { 'q-9': { ...common, provenance: 'patient-reported', entry: entry(answers), images: [image('img-w1')], unansweredStandardKinds: unansweredOf(answers) } }
+  }
+  async function link() {
+    fireEvent.click(await screen.findByRole('button', { name: '結び付けを待つ問診から選ぶ' }))
+    const dialog = await screen.findByRole('dialog', { name: '問診を結び付ける' })
+    fireEvent.click(await within(dialog).findByRole('option', { name: /受付の取り違え/ }))
+    await look(1, dialog)
+    fireEvent.click(ack(dialog))
+    fireEvent.click(run(dialog, '問診を結び付ける'))
+    await seen('問診を結び付けました（')
+    await screen.findByRole('group', { name: 'たばこ' })
+  }
+  it('問診のない受付に結び付けた直後：使わない項目の答えに「今は使わない項目です。…入れ直せません。」と出す', async () => {
+    const server = serveItems({}, [...standardRows(), offTobacco])
+    wait(server)
+    show(asNurse)
+    await openQuestionnaire('e-1')
+    await link()
+    expect(text()).toContain(inactiveNote)
+    expect(text()).not.toContain(addedLater)
+  })
+  it('結び付けた後に項目の一覧だけ読めなくても、「開いた後に書き写された」と言わず、入れ直せないおそれを出す', async () => {
+    const server = serveItems({}, [...standardRows(), offTobacco])
+    wait(server)
+    show(asNurse)
+    await openQuestionnaire('e-1')
+    await screen.findByText('この受付に問診はありません。')
+    const before = server.first
+    server.first = (c) => (c.path === '/api/questionnaire-items' ? offline() : before(c))
+    await link()
+    expect(text()).toContain(squeeze('使う項目かどうかは、［読み直す］を押すと分かります。使わない項目だったときは、未入力に戻して保存すると、入れ直せません。'))
+    expect(text()).not.toContain(addedLater)
+  })
+  it.each([['問診のない受付に、別の職員が結び付けた', null], ['別の職員が、別の問診に結び付け直した', questionnaire('q-1', penicillin)]])('%s（60秒ごとの読み直し）：入れ直せないおそれを出し、［読み直す］で決まる。自動の読み直しでは項目の一覧を読まない', async (_, first) => {
+    vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date(jst('10:00')) })
+    const server = serveItems({ 'e-1': first }, [...standardRows(), offTobacco])
+    show(asClerk)
+    await openQuestionnaire('e-1')
+    await (first === null ? screen.findByText('この受付に問診はありません。') : screen.findByRole('group', { name: 'アレルギー' }))
+    server.at['e-1'].questionnaire = questionnaire('q-9', [...penicillin, itemAnswer(offTobacco, 'yes', '1日10本')])
+    await passMinute()
+    await screen.findByRole('group', { name: 'たばこ' })
+    expect(text()).toContain(squeeze('使わない項目だったときは、未入力に戻して保存すると、入れ直せません。'))
+    expect(text()).not.toContain(addedLater)
+    expect(itemReads(server)).toHaveLength(1)
+    reread()
+    await seen(inactiveNote)
+    expect(text()).not.toContain('使う項目かどうかは')
+  })
+  /** 開いた後に足された使う項目に、別の職員が答えを書いた。 */
+  const answered = (server: ReturnType<typeof serveItems>) => {
+    server.rows.push(sleep)
+    otherSaves(server, [...penicillin, itemAnswer(sleep, null, '夜中に起きる')])
+  }
+  const usable = async () => {
+    expect((await screen.findByRole<HTMLInputElement>('textbox', { name: '眠れているか' })).value).toBe('夜中に起きる')
+    await settle()
+    expect(text()).not.toContain('今は使わない項目です')
+    expect(text()).not.toContain('使う項目かどうかは')
+  }
+  it('確認済みにする窓が 409 になり、［やめる］で閉じた後：使う項目を「今は使わない項目です」と言わない', async () => {
+    const server = serveItems({ 'e-1': questionnaire('q-1', penicillin) }, standardRows())
+    show(asNurse)
+    await openQuestionnaire('e-1')
+    const dialog = await openConfirm()
+    answered(server)
+    fireEvent.click(run(dialog, '確認済みにする'))
+    await waitFor(() => expect(dialog.textContent).toContain('内容を読み直しました。見直してから'))
+    fireEvent.click(run(dialog, 'やめる'))
+    await usable()
+  })
+  it('確認済みにする窓を開くときに、履歴のほうが新しくて読み直した：使う項目を「今は使わない項目です」と言わない', async () => {
+    const server = serveItems({ 'e-1': questionnaire('q-1', penicillin) }, standardRows())
+    show(asNurse)
+    await openQuestionnaire('e-1')
+    await ready()
+    answered(server)
+    fireEvent.click(run(await openConfirm(), 'やめる'))
+    await usable()
+  })
+  it('画像の添付が 409 で断られた後：書きかけがなければ項目の一覧も読む。書きかけがあれば読まず、使う項目か分からないことを出す', async () => {
+    const server = serveItems({ 'e-1': questionnaire('q-1', penicillin) }, standardRows())
+    show(asClerk)
+    await openQuestionnaire('e-1')
+    await ready()
+    answered(server)
+    attachFile()
+    await seen('画像は添付していません。最新の内容に読み直しました。')
+    await usable()
+    const late = facilityRow('exercise', 'text', '運動', 30)
+    server.rows.push(late)
+    fireEvent.change(screen.getByRole('textbox', { name: '主訴' }), { target: { value: 'だるい' } })
+    otherSaves(server, [...penicillin, itemAnswer(sleep, null, '夜中に起きる'), itemAnswer(late, null, '歩く')], '10:07')
+    const reads = itemReads(server).length
+    attachFile()
+    await screen.findByRole('textbox', { name: '運動' })
+    expect(text()).toContain(addedLater)
+    expect(text()).not.toContain('今は使わない項目です')
+    expect(itemReads(server)).toHaveLength(reads)
+  })
+})
+
 describe('書き込みは通ったが、読み直した今の状態がその答えと合わないとき、完了と書かない（PR #1125 の推奨）', () => {
   /** 問診のない受付への最初の添付が届いて応答だけが失われ、確かめ直しの前に別の職員が change をした。 */
   async function lost(change: (server: Server) => void) {
@@ -152,7 +264,7 @@ describe('書き込みは通ったが、読み直した今の状態がその答�
     await seen('画像を添付しました（')
   })
   it.each([
-    ['問診が取り消されていた', (s: Server) => Object.assign(s.at['e-1'], { questionnaire: null, unlinked: [{ questionnaireId: 'q-1', unlinkedAt: jst('10:12'), unlinkedBy: nurse, reason: '別の患者の受付に添付したため' }] }), 'この受付に問診はありません。'],
+    ['問診が取り消されていた', (s: Server) => Object.assign(s.at['e-1'], { questionnaire: null, unlinked: [{ questionnaireId: 'q-1', unlinkedAt: jst('10:12'), unlinkedBy: nurse, reason: '別の患者の受付に添付したため' }] }), 'この問診は、この受付から取り消されました（架空 看子、10:12）。'],
     ['別の問診に替わっていた', (s: Server) => Object.assign(s.at['e-1'], { questionnaire: questionnaire('q-9', penicillin) }), '送った後に、この受付の問診が別の問診に替わりました。'],
   ])('書き写しの保存の後の読み直しで、%s：「書き写しを保存しました」と書かない', async (_, change, message) => {
     const server = serve({ 'e-1': questionnaire('q-1', penicillin) })
@@ -168,6 +280,51 @@ describe('書き込みは通ったが、読み直した今の状態がその答�
     await seen(message)
     await settle()
     expect(text()).not.toContain('書き写しを保存しました')
+  })
+  /** 知らせが画面に出て、フォーカスがその知らせにある（body に落ちない。UI-4-7・UI-7-6）。 */
+  const noticed = async (message: string) => {
+    await seen(message)
+    await waitFor(() => expect(squeeze(document.activeElement?.textContent)).toBe(squeeze(`注意${message}`)))
+    expect(text()).toContain('この受付に問診はありません。')
+  }
+  const unlinkedNow = (server: Server) =>
+    Object.assign(server.at['e-1'], { questionnaire: null, unlinked: [{ questionnaireId: 'q-1', unlinkedAt: jst('10:12'), unlinkedBy: nurse, reason: '別の患者の問診票だったため' }] })
+  const unlinkedMessage = 'この問診は、この受付から取り消されました（架空 看子、10:12）。'
+  // 本物のブラウザは、送信中に押せなくなったボタンのフォーカスを body に落とす（jsdom は落とさない）
+  const press = (button: HTMLElement) => {
+    button.focus()
+    fireEvent.click(button)
+    act(() => button.blur())
+  }
+  it('UI-4-7・UI-7-6（PR #1265 の画面 U2）：書き写しの保存の直後に問診が取り消された：下の帯が消えても注意を出し、フォーカスを移す', async () => {
+    const server = serve({ 'e-1': questionnaire('q-1', penicillin) })
+    show(asClerk)
+    await openQuestionnaire('e-1')
+    fireEvent.change(await screen.findByRole('textbox', { name: '主訴' }), { target: { value: 'だるい' } })
+    once(server, 'POST', /\/entries$/, async (c) => {
+      const r = (await server.answer(c))!
+      unlinkedNow(server)
+      return r
+    })
+    press(footButton('書き写しを保存する'))
+    await noticed(unlinkedMessage)
+    expect(text()).not.toContain('書き写しを保存しました')
+  })
+  it.each([['通った直後に取り消された', true], ['取り消された後に送り、409 questionnaire-unlinked で断られた', false]])('UI-4-7・UI-7-6（PR #1265 の画面 U2）：確認済みにする操作が%s：注意を出し、フォーカスを移す', async (_, passed) => {
+    const server = serve({ 'e-1': questionnaire('q-1', penicillin) })
+    show(asNurse)
+    await openQuestionnaire('e-1')
+    await waitFor(() => expect(footButton('確認済みにする').disabled).toBe(false))
+    press(footButton('確認済みにする'))
+    const dialog = await screen.findByRole('dialog', { name: '問診を確認済みにする' })
+    once(server, 'POST', /\/confirmations$/, async (c) => {
+      const r = passed ? (await server.answer(c))! : problem(409, 'questionnaire-unlinked')
+      unlinkedNow(server)
+      return r
+    })
+    press(run(dialog, '確認済みにする'))
+    await noticed(unlinkedMessage)
+    expect(text()).not.toContain('問診を確認済みにしました')
   })
 })
 
@@ -270,7 +427,7 @@ describe('HZ-614（17.18）：［分からない］は詳細を残して送る',
 
 describe('HZ-614・HZ-611（17.9）：処方の面で、「あり」のまま中身だけが変わった申告を、変わっていないと読ませない', () => {
   it.each([
-    ['「あり」のまま薬の名前が変わった', answer('allergies', 'yes', 'セフェム系（発疹）'), '確認の後に中身が変わった', '確認済みの時点は'],
+    ['「あり」のまま薬の名前が変わった', answer('allergies', 'yes', 'セフェム系（発疹）'), '未確認（変更あり）中身が変わった', '確認済みの時点は'],
     ['「あり」から「分からない」に変わった', answer('allergies', 'unknown'), '確認済みの時点はあり', '中身が変わった'],
   ])('%s', async (_, now, has, not) => {
     serve({ 'e-1': questionnaire('q-1', [now], { changeNumber: 4, confirmation: confirmation('changed-after-confirmation', 3, penicillin) }) })
