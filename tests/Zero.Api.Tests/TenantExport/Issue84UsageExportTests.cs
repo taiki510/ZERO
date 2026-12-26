@@ -255,6 +255,7 @@ public sealed class Issue84UsageExportTests : TenantExportTestBase
     private static void MakeVersionBeforeUsage(string folder)
     {
         Assert.Empty(RowsOf(folder, UsageFile));
+        Issue345FormatVersionTests.MakeVersion36(folder); // 後の版で足した記録の版の印刷の2つのファイル（#550 の D、版37）を先に除き、利用状態だけの違いにする（#550 の PR で足した）
         File.Delete(Path.Combine(folder, UsageFile));
         RewriteManifest(folder, m =>
         {

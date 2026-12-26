@@ -31,6 +31,12 @@ internal sealed record LiveReportSummary(
     /// <summary>「別の報告で結び付けの取消あり」の印（取り込みメモ 6.4.1 の API の3。#1145）。読む職員の全員に返す。</summary>
     public bool SameSpecimenUnlinked { get; init; }
 
+    /// <summary>
+    /// 同じ検体かもしれない別の報告の、この患者への結び付けの取消が1つでもあるか（documents.md 7.4.2 の (b)）。<see cref="SameSpecimenUnlinked"/> と違い、別の報告が
+    /// 結び付け直されていても真のまま（結び付け直しだけでは疑いは解けない）。画面の印には使わない。
+    /// </summary>
+    public bool SameSpecimenUnlinkExists { get; init; }
+
     /// <summary>同じ検体と見なす条件（6.2.1）の材料。</summary>
     public LabResultMatching.LinkFacts LinkFacts => new(LinkId, ReportId, LinkNo, PatientId, LabOrderId, CollectedOn, OrderRefText);
 }
@@ -71,12 +77,17 @@ internal sealed record LabReportRevisionRow(short RevisionNo, Guid? CorrectionId
 
 /// <summary>
 /// 取消の知らせ（6.7）。患者は取り消した結び付けの患者。Remaining は、同じ検体かもしれないのに同じ患者に残っている報告（取り込みメモ 6.4.1。#1145）。
-/// ByThisReport は、取り消した結び付けか、同じ報告の同じ患者への前の結び付けで、自分が確認・指示したか（偽なら、残っている報告の側だけ。#1199）。
+/// ByThisReport は、取り消した結び付けか、同じ報告の同じ患者への前の結び付けに、自分が関わったか（偽なら、残っている報告の側だけ。#1199）。
+/// ReviewedOrInstructed・Printed は、なぜ自分に出ているか（確認・指示した、記録の版を刷った。documents.md 7.4.4、#550）。どちらかは必ず真。
 /// ReviewedAt は、取り消した結び付けそのものでの自分の確認。前の結び付けだけに関わった医師では null。
 /// </summary>
 internal sealed record UnlinkNoticeRow(LabResultMatching.LinkFacts Link, string ItemNames, DateTimeOffset? ReviewedAt, DateTimeOffset UnlinkedAt, Guid UnlinkedBy, string Reason)
 {
     public bool ByThisReport { get; init; }
+
+    public bool ReviewedOrInstructed { get; init; }
+
+    public bool Printed { get; init; }
 
     public short LinkNo => Link.LinkNo;
 
@@ -229,7 +240,11 @@ internal sealed partial class LabResultStore
     {
         var rows = await LiveReportRowsAsync(patient, report, ct);
         var undone = (await UndoneLinksOfPatientsAsync(rows.Select(r => r.PatientId).Distinct().ToList(), ct)).ToLookup(u => u.Link.PatientId);
-        return rows.Select(r => SameSpecimenUnlinked(r.LinkFacts, undone[r.PatientId]) ? r with { SameSpecimenUnlinked = true } : r).ToList();
+        return rows.Select(r => r with
+        {
+            SameSpecimenUnlinked = SameSpecimenUnlinked(r.LinkFacts, undone[r.PatientId]),
+            SameSpecimenUnlinkExists = RemovedOfSameSpecimen(r.LinkFacts, undone[r.PatientId]).Any(),
+        }).ToList();
     }
 
     private Task<List<LiveReportSummary>> LiveReportRowsAsync(Guid? patient, Guid? report, CancellationToken ct) =>
@@ -428,21 +443,18 @@ internal sealed partial class LabResultStore
     // ---- 取消の知らせ（5.5・6.7） ----
 
     /// <summary>
-    /// @me が確認したか、対応を指示した（#536。結果への対応の設計メモ 6.7）、取り消した結び付けで、@me がまだ既読にしていないもの。
-    /// 確認していない指示した医師の行では、確認の日時は null。
-    /// 加えて、同じ検体かもしれない別の報告が同じ患者に結び付いて生きていて、@me がその報告を確認したか対応を指示したもの（取り込みメモ 6.4.1。#1145）。
-    /// どちらの側も、その結び付けだけでなく、同じ報告の同じ患者への前の結び付けで確認・指示した場合を含む（#1199。LabResultMatching.InvolvedUpTo）。
+    /// @me が確認したか、対応を指示したか（#536。結果への対応の設計メモ 6.7）、生きているときにその報告を引用した記録の版を刷った（documents.md 7.4.4、#550）、
+    /// 取り消した結び付けで、@me がまだ既読にしていないもの。確認していない医師の行では、確認の日時は null。
+    /// 加えて、同じ検体かもしれない別の報告が同じ患者に結び付いて生きていて、@me がその報告に同じように関わったもの（取り込みメモ 6.4.1。#1145）。
+    /// どちらの側も、その結び付けだけでなく、同じ報告の同じ患者への前の結び付けに関わった場合を含む（#1199。LabResultMatching.InvolvedUpTo）。
     /// 取り消した報告が同じ患者に結び付け直されていても、結び付けや確認が取消より後でも出す（知らせを漏らさない側に倒す）。
     /// </summary>
     public async Task<List<UnlinkNoticeRow>> UnlinkNoticesForMeAsync(CancellationToken ct)
     {
         // 候補：まだ既読にしていない取消で、同じ患者のどれかの結び付けに @me が関わっているもの。相手に当たるかは、下で照合の規則を使って決める。
+        var printed = await PrintedLinksOfMeAsync(ct);
         var candidates = await Db.QueryAsync($"""
-            WITH mine AS (
-                SELECT m.patient_id FROM orders.lab_result_link m
-                WHERE EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.tenant_id = m.tenant_id AND w.link_id = m.id AND w.reviewed_by = @me)
-                   OR EXISTS (SELECT 1 FROM orders.lab_followup x WHERE x.tenant_id = m.tenant_id AND x.link_id = m.id AND x.instructed_by = @me)
-            )
+            WITH mine AS (SELECT m.patient_id FROM orders.lab_result_link m WHERE {InvolvesMe("m")} OR m.id = ANY(@printed))
             SELECT l.id, r.id, l.link_no, u.patient_id, l.lab_order_id, r.collected_on, r.order_ref_text,
                 coalesce((SELECT string_agg(cur.item_name, '・' ORDER BY cur.item_no) FROM {CurrentValuesOfReport} cur), ''),
                 (SELECT max(w.reviewed_at) FROM orders.lab_result_review w WHERE w.tenant_id = l.tenant_id AND w.link_id = l.id AND w.reviewed_by = @me),
@@ -454,21 +466,29 @@ internal sealed partial class LabResultStore
               AND NOT EXISTS (SELECT 1 FROM orders.lab_result_unlink_ack a WHERE a.tenant_id = u.tenant_id AND a.link_id = u.link_id AND a.staff_id = @me)
             ORDER BY u.unlinked_at, r.id
             """, r => new UnlinkNoticeRow(MapLinkFacts(r, 0), r.GetString(7), Opt<DateTimeOffset>(r, 8), r.GetFieldValue<DateTimeOffset>(9), r.GetGuid(10), r.GetString(11)),
-            ct, ("me", CurrentStaff.Value));
+            ct, ("me", CurrentStaff.Value), ("printed", printed));
 
         var patients = candidates.Select(c => c.PatientId).Distinct().ToList();
-        var involved = (await LinksInvolvingMeAsync(patients, ct)).ToLookup(l => l.PatientId);
+        var involved = (patients.Count == 0 ? [] : await LinksInvolvingMeAsync(patients, printed, ct)).ToLookup(l => l.Link.PatientId);
         var live = (await LiveLinksOfPatientsAsync(patients, ct)).ToLookup(l => l.Link.PatientId);
         var result = new List<UnlinkNoticeRow>();
         foreach (var candidate in candidates)
         {
             var remaining = RemainingAfter(candidate.Link, live[candidate.PatientId]);
-            var byThisReport = LabResultMatching.InvolvedUpTo(candidate.Link, involved[candidate.PatientId]);
-            if (byThisReport || remaining.Any(x => LabResultMatching.InvolvedUpTo(x.Row.Link, involved[candidate.PatientId])))
+            (bool This, bool Remaining) By(Func<MyLinkRow, bool> how)
+            {
+                var mine = involved[candidate.PatientId].Where(how).Select(l => l.Link).ToList();
+                return (LabResultMatching.InvolvedUpTo(candidate.Link, mine), remaining.Any(x => LabResultMatching.InvolvedUpTo(x.Row.Link, mine)));
+            }
+
+            var (reviewed, printing) = (By(l => l.ReviewedOrInstructed), By(l => l.Printed));
+            if (reviewed.This || reviewed.Remaining || printing.This || printing.Remaining)
             {
                 result.Add(candidate with
                 {
-                    ByThisReport = byThisReport,
+                    ByThisReport = reviewed.This || printing.This,
+                    ReviewedOrInstructed = reviewed.This || reviewed.Remaining,
+                    Printed = printing.This || printing.Remaining,
                     Remaining = remaining,
                     NowLinkedToThisPatient = live[candidate.PatientId].Any(l => l.Link.ReportId == candidate.ReportId),
                 });
