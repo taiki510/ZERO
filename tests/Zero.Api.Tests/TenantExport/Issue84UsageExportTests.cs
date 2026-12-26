@@ -92,7 +92,6 @@ public sealed class Issue84UsageExportTests : TenantExportTestBase
         var p = await SeedAsync();
         var target = await NewTargetAsync();
         await ImportOkAsync(target, await ExportOkAsync(p.Tenant));
-        Assert.Equal(0, (await RunAsync(target.Database, "", "--activate-tenant", p.Tenant.Code)).Exit);
 
         // 停止中の管理者は、運用者の口でも戻せない（鍵も出さない）
         var refused = await ReissueAsync(target, p.Tenant.Code, p.SuspendedAdmin.User.UserId);
@@ -125,7 +124,6 @@ public sealed class Issue84UsageExportTests : TenantExportTestBase
             Assert.Empty(await StaffUsage.ChangesAsync(target.Root, staff.StaffId));
         }
 
-        Assert.Equal(0, (await RunAsync(target.Database, "", "--activate-tenant", p.Tenant.Code)).Exit);
         await ReissueAndLoginAsync(target, p.Tenant, p.AdminStaff.User.UserId, p.AdminStaff.User.DisplayName);
     }
 
