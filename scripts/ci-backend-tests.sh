@@ -124,7 +124,7 @@ sentinel=$!
 tail -n +1 -s 0.5 -f --pid="$sentinel" "$work/run.out" &
 tail_pid=$!
 run_rc=0
-dotnet test --no-build -c Release "${filter[@]}" --max-threads "$max_threads" --minimum-expected-tests "$expected" >"$work/run.out" 2>&1 || run_rc=$?
+dotnet test --no-build -c Release "${filter[@]}" --output Detailed --max-threads "$max_threads" --minimum-expected-tests "$expected" >"$work/run.out" 2>&1 || run_rc=$?
 kill "$sentinel" 2>/dev/null || true
 wait "$tail_pid" || true
 sentinel=""

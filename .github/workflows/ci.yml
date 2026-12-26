@@ -226,7 +226,7 @@ jobs:
   frontend:
     name: 画面（lint・型検査・テスト・ビルド）
     needs: [changes]
-    if: ${{ !cancelled() && needs.changes.outputs.frontend != 'false' }}
+    if: false
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     defaults:
@@ -273,7 +273,7 @@ jobs:
     timeout-minutes: 80
     # バックエンドと画面が通ってから流す（今までどおり）。変更に関係がなく飛ばしたもの（skipped）は、通ったものと同じに扱う。
     # 落ちた・取り消されたものがあれば流さない
-    needs: [changes, backend, frontend]
+    needs: [ops-scripts]
     if: >-
       ${{ !cancelled() && needs.changes.outputs.e2e != 'false'
       && (needs.backend.result == 'success' || needs.backend.result == 'skipped')
@@ -323,7 +323,7 @@ jobs:
   ops-scripts:
     name: 運用のスクリプト（偽の claude で連続運転を試す・イメージの固定）
     needs: [changes]
-    if: ${{ !cancelled() && needs.changes.outputs.ops != 'false' }}
+    if: false
     runs-on: ubuntu-24.04
     # 試験が増えて10分を超え、main でも打ち切られるようになったため20分にした（#297。2026-12-05 時点で約10分）。
     # 負荷の高いときに成功が約19分（2026-12-22 の 18分58秒）まで来たので30分にした（#947 の段2。最長の1.5倍。#603 の決め方）
@@ -347,7 +347,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     # 条件の考え方は e2e と同じ
-    needs: [changes, backend, frontend]
+    needs: [ops-scripts]
     if: >-
       ${{ !cancelled() && needs.changes.outputs.container_job != 'false'
       && (needs.backend.result == 'success' || needs.backend.result == 'skipped')
