@@ -959,8 +959,17 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：「受付済みなら診察前」と書いた比べや変換が、予診済みを診察中・終了として扱う。予診済みの受付を取り消せない、診察を始められない、FHIR に変換できない。
 - 害：受付一覧・会計連携・診察画面で受付が誤った状態に見え、診察や会計が抜ける。
 - 対策：`preinterview.md` 6.6、`visit-flow.md` 5.1・6.1。状態の符号は Reception の1か所（`EncounterStatusCodeNames`）から読み、画面は `isBeforeExamination` などの比べにまとめた。予診済みは `accepted` と `in_examination` の間の順に置いた。取り込みの遷移の一覧にも足した。
-- 確かめている試験：PI-08・PI-19（`web/src/records/exam.test.tsx`）、受付・FHIR の既存の試験。PI-11：サーバーは `PI11_every_encounter_status_has_a_code_that_round_trips_and_a_fhir_status`、画面は `web/src/records/preinterview.test.ts` の PI-11。取り込みの遷移は `Issue531PreinterviewExportTests` の往復（予診済みを通る3つの道）。
-- まだ確かめていないこと：予診済みからの取消で予約が予約済みに戻ること、予診済みから会計連携へ送れないこと（PI-08 の残り）。`billing/format.ts`・`reception/format.ts` の予診済みの扱いは画面の試験で確かめていない。
+- 確かめている試験：
+  - 診察の開始と記録の確定：`Issue531PreinterviewTests.PI08_start_examination_and_finalize_record_proceed_from_pre_examined`（API）。画面は `web/src/records/exam.test.tsx` の「PI-19（#531）」（予診済みの受付に［診察を始める］が出て、押すまで S の欄は読むだけで、押すと診察の開始を送る）。受付・FHIR の既存の試験。
+  - 受付の取消と予約：`Issue531PreExaminedAppointmentTests.PI08_cancelling_a_pre_examined_encounter_made_from_an_appointment_returns_the_appointment_to_booked`（予診が生きている間は 409 で予約は来院のまま。予診を取り消した後は受付を取り消せて、予約が予約済みに戻る）。
+  - 会計連携：`Issue531PreExaminedBillingTests` の2件（API）。来院の送信と中途データの送信は、予診済みの受付が拒まれ、何も送られない。レセコンで会計済みでも、会計済みの確かめは 409 `encounter-not-finished` で拒まれ、予診済みのまま。
+  - 状態の変換：PI-11。サーバーは `PI11_every_encounter_status_has_a_code_that_round_trips_and_a_fhir_status`、画面は `web/src/records/preinterview.test.ts` の PI-11。
+  - 画面の状態の比べ：`web/src/records/preinterview.test.ts` の「PI-19：予診済みは「診察を始める前」の側に入り…」。会計の表示は `web/src/reception/preExaminedDisplay.issue531.test.ts` の6件（受付一覧の会計連携の列・絞り込み・要対応の件数・待ち時間・取消の可否と、画面Bの案内の、関数が返す値）。
+  - 取り込みの遷移：`Issue531PreinterviewExportTests` の往復（予診済みを通る3つの道）。
+- まだ確かめていないこと：
+  - 来院の送信と中途データの送信で、受付の状態による拒否が予診済みに効くこと。上の試験の予診済みの受付には確定した記録がなく、状態の比べを崩しても2つの送信は拒まれて試験が落ちない。
+  - 会計の結果の照会のときの自動の会計済みが、予診済みの受付を進めないこと。
+  - 会計の表示（`billing/format.ts`・`reception/format.ts`）が、受付一覧と画面Bに出た形。試験は関数が返す値だけを見ている。
 
 ### HZ-135 取り込みで、予診が別の患者・別の日・別の職員に結び付く
 
@@ -3989,3 +3998,4 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-25：#546 の試験の PR #1213 に合わせ、HZ-611・623 に同時の試験を書き、「同時の試験はない」の記述を置き換えた。HZ-611 の V-QI-11 の試験の名前と範囲を直し、アレルギーと服用中の薬が両方変わると 1366×660 で血圧の値が面の外に出る不具合（直していない。#546）を残る危険に書いた。節の冒頭の V-QI-10 の記述を直し、略号に問診同時を足した（書き手は analyst）。
 - 2026-12-25：#1138（診察の記録の確定へ進む保存を待つ間に書き足した文が消える）の実装の PR #1221 に合わせ、HZ-186 に元の記録とその訂正の起こりうること・対策・確かめている試験を足して見出しを広げ、「元の記録の確定は確かめていない」の記述を外した（起こる場面と守り方が追記と同じなので、行を分けない）。HZ-104 に断られた理由の知らせ、HZ-110 に読み直しを待つ間に書いた文の対策と試験を、HZ-187 に試験を1つ足した（書き手は analyst）。
 - 2026-12-26：#1201（下書きが替わった直後に［下書きを破棄する］を押すと、見ていない下書きを破棄しうる）の実装の PR で、HZ-187 に、窓を開く前に替わる順番・対策・確かめている試験・残る危険を足した。同じ PR で扱った PR #1221 の申し送りとして、HZ-102 に画面が消えた後の保存・破棄・読み直しを送らないこと、HZ-110 に先に終わった保存の文を消さないことと書き直しの応答を待つ間の文、HZ-186 に変換の途中の通し試験と、確定へ進む保存に時間切れがないこと（本番前）を書いた（書き手は analyst でなく開発担当）。
+- 2026-12-26：#531 の残りの試験の PR #1240 に合わせ、HZ-134 の「確かめている試験」を API と画面の試験の名前・確かめた範囲に書き分けた。予約が予約済みに戻ることと、画面の試験がないという記述を外し、会計連携の送信の状態の比べ・自動の会計済み・画面に出た形を「まだ確かめていないこと」に残した（書き手は analyst）。
