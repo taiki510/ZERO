@@ -108,11 +108,11 @@ jobs:
           overwrite: true
 
   backend:
-    # 試験を6つの組に分け、別々のランナーで並べて流す（#947・#1054。設計と比べた案は docs/specs/ci-backend-test-split.md）。
+    # 試験を9つの組に分け、別々のランナーで並べて流す（#947・#1054・#1258。設計と比べた案は docs/specs/ci-backend-test-split.md）。
     # 分け方と、全件が流れることの確かめは scripts/ci-backend-tests.sh。組の番号がそこまで届くこと（この欄の形、「テスト」の手順の
     # 形、マトリクスとスクリプトの組の数が同じこと）は scripts/test-ci-backend-tests.sh が確かめるので、書き方を変えるときは合わせて直す。
     # ジョブの ID は変えない：後ろのジョブが見る needs.backend.result はすべての組をまとめた結果で、どれかが落ちれば success にならない
-    name: バックエンド（ビルド・テスト ${{ matrix.part }}/6）
+    name: バックエンド（ビルド・テスト ${{ matrix.part }}/9）
     needs: [changes]
     # !cancelled()：changes が飛ばされた（毎日の全件）・落ちたときも、この条件で決める（ないと一緒に飛ばされる）
     if: ${{ !cancelled() && needs.changes.outputs.backend != 'false' }}
@@ -120,7 +120,7 @@ jobs:
       # 1つの組が落ちても、ほかの組は最後まで流す（落ちた試験の全体を見せ、時間切れの取り消しと紛れさせない）
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6]
+        part: [1, 2, 3, 4, 5, 6, 7, 8, 9]
     runs-on: ubuntu-24.04
     # 上限は止まった試験を打ち切るためのもので、検査の中身ではない（経緯は #603・#946）。
     # 23分は「準備3分＋試験の段の最長13.2分×1.5」を切り上げた値（1.5倍は #603 の決め方。設計の 3.7）。最長が延びたらここも見直す（scripts/test-heavy-slot.sh が式を確かめる）。
