@@ -275,9 +275,10 @@ type RefTab = 'today' | 'past' | 'lab' | 'nutrition' | 'background'
  * quoteExtra は、O の欄の見出しが引用の状態の札で折れて増えた高さ。同じ分だけ記録の面を高くし、O の枠の行数（V-02）を保つ（PR #1016 の M2。
  * 段の割り当ては .soap の --quote-head-extra）。どちらも折れていないとき・3列（1600px 以上。.write が display: contents）のとき・測れないときは
  * null（CSS の割り当てのまま）。
- * 割り当ての比は CSS（.write の 1.1 : 1、知らせ A があるときの 4.2 : 1、記録を書かない .finished の 1 : 1.7）と同じにする。
+ * 割り当ての比は CSS（.write の 1.1 : 1、記録を書かない .finished の 1 : 1.7）と同じにする。戻した受付の知らせがあるときは呼ばない
+ * （指示の面が下限の高さで、残りはすべて記録の面。CSS の .write.withNotice）。
  */
-function compensatedWriteRows(head: HTMLElement, write: HTMLElement, withNotice: boolean, quoteExtra: number, finished: boolean): string | null {
+function compensatedWriteRows(head: HTMLElement, write: HTMLElement, quoteExtra: number, finished: boolean): string | null {
   const headStyle = getComputedStyle(head)
   const tallest = Math.max(0, ...Array.from(head.children).map((el) => (el as HTMLElement).offsetHeight))
   const folded = head.clientHeight - parseFloat(headStyle.paddingTop || '0') - parseFloat(headStyle.paddingBottom || '0') - tallest
@@ -287,7 +288,7 @@ function compensatedWriteRows(head: HTMLElement, write: HTMLElement, withNotice:
   if (writeStyle.display === 'contents') return null
   const gap = parseFloat(writeStyle.rowGap || '0') || 0
   const height = write.clientHeight - gap
-  const share = withNotice ? 4.2 / 5.2 : finished ? 1 / 2.7 : 1.1 / 2.1
+  const share = finished ? 1 / 2.7 : 1.1 / 2.1
   const record = (height + extra) * share + quoteExtra
   const order = height - record
   if (!(height > 0) || !(order > 0)) return null
@@ -1647,7 +1648,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     const write = writeRef.current
     if (!layoutReady || head === null || write === null || typeof ResizeObserver === 'undefined') return
     const measure = () => {
-      write.style.gridTemplateRows = compensatedWriteRows(head, write, noticeInColumn, quoteHeadExtra, recordFinished) ?? ''
+      write.style.gridTemplateRows = (noticeInColumn ? null : compensatedWriteRows(head, write, quoteHeadExtra, recordFinished)) ?? ''
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -2312,16 +2313,17 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         </button>
       </header>
 
-      <div className={styles.panes}>
+      <div className={[styles.panes, columnNotice ? styles.panesWithNotice : ''].filter(Boolean).join(' ')}>
+        {/* 戻した受付の知らせ（「診察中」のとき）：参照の面と記録の面の両方を確かめるよう頼む文なので、1600px 未満では両方の上に置く（14.8） */}
+        {columnNotice && (
+          <div className={styles.noticeSlot}>
+            <Notice kind="info">{revertedNotice}</Notice>
+          </div>
+        )}
         <QuoteContext value={quoting}>{refPane(refTabItems({ today: todayPanel, past: pastPanel, background: backgroundPanel }))}</QuoteContext>
 
         <div ref={writeRef} className={[styles.write, columnNotice ? styles.withNotice : '', recordFinished ? styles.finished : ''].filter(Boolean).join(' ')}>
-          {/*
-            戻した受付の知らせ（「診察中」のとき）と記録の面を1つの列にまとめ、知らせを記録の面の上に置く（14.8。見本 rl-exam.html）。
-            1600px 未満では知らせの分を指示の面から取り、SOAP の欄の高さ（V-02）を保つ。1600px 以上でも知らせは記録の列の上に残る
-          */}
           <div className={styles.soapCol}>
-          {columnNotice && <Notice kind="info">{revertedNotice}</Notice>}
           {/* 記録の面（SOAP の4欄と、記録の状態・診療の日時）。医師がいちばん長くいる所（5.2 の優先順位の2） */}
           <section aria-label="記録（SOAP）" className={styles.recordPane}>
             <div className={styles.recordHead}>
