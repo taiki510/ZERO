@@ -4,8 +4,8 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Call, Json } from '../questionnaires/testkit.test'
 import {
-  button, card, chooseReason, clockAt, confirmBox, corrections, correctionPath, correctionTitle, dialogClosed, dialogOf, dietitian, dietitianA, expectSays, field, focusKept, holder, jstAt, locked, loseAnswer, nowText, nurseA, once, openCorrection, openH, openHistoryOfP1,
-  openP, openVersions, preinterview, press, problem, queryRow, reasonBox, reply, resendName, row, says, screenSays, servePreinterviews, settle, show, standardItems, submitName, textOf, type, wholeText, type Item, type ItemId, type Kit,
+  button, card, cardButton, cardShown, chooseReason, clockAt, confirmBox, corrections, correctionPath, correctionTitle, dialogClosed, dialogOf, dietitian, dietitianA, expectSays, field, focusKept, holder, jstAt, locked, loseAnswer, nowText, nurseA, once, openCorrection, openH, openHistoryOfP1,
+  openP, openVersions, preinterview, press, problem, queryRow, reasonBox, reply, resendName, row, says, screenSays, servePreinterviews, settle, show, standardItems, submitName, textOf, type, versionsTitle, wholeText, type Item, type ItemId, type Kit,
 } from './preinterviewEditKit.test'
 
 const submit = submitName.correction
@@ -81,6 +81,8 @@ describe('V-PI-4（画面P と過去の記録。診察画面は通し試験）�
     expect(text.indexOf('第2版最新（訂正あり）')).toBeLessThan(text.indexOf('第1版訂正済み'))
     for (const part of ['58.4kg', '584.0kg', '体重の小数点の打ち忘れ', '低血糖の症状はなし。']) expect(text).toContain(part)
     press(versions, '閉じる')
+    await dialogClosed(versionsTitle)
+    await focusKept()
     await openH()
     await waitFor(() => expect(textOf(card('pi-a'))).toContain('58.4kg'))
     expect(textOf(card('pi-a'))).not.toContain('584.0')
@@ -304,6 +306,24 @@ describe('V-PI-12：別の画面で先に訂正されていた（409 version-not
     expect(screenSays('権限がありません')).toBe(false)
     const open = dialogOf(correctionTitle)!
     expect([field(open, '体重').value, field(open, '脈拍').value, nowText(open, '脈拍')]).toEqual(['58.4', '67', '67回/分'])
+  })
+})
+
+describe('15.6：版の窓の 403 access-reason-required', () => {
+  it('開く理由を求める設定で、前の日の予診の版を開くと、「権限がない」と言わず、理由を選べば（または選ばずに）版が読める', async () => {
+    start()
+    kit.reasonRequired = true
+    kit.pis.push(preinterview('pi-past', 'e-9', '2026-11-14T09:41:10', { 'i-weight': '712.0' }))
+    kit.correctedElsewhere('pi-past', { 'i-weight': '71.2' })
+    await openHistoryOfP1()
+    await cardShown('pi-past')
+    fireEvent.click(cardButton('pi-past', '古い版を見る')!)
+    const reasonAsked = () => screen.queryByRole('dialog', { name: /この患者を開く理由を選んでください/ }) !== null
+    await waitFor(() => expect(screenSays('712.0 kg') || reasonAsked()).toBe(true))
+    if (reasonAsked()) await chooseReason()
+    await expectSays('第1版　訂正済み（第2版に置き換え）')
+    await expectSays('体重 712.0 kg')
+    expect(screenSays('権限がありません')).toBe(false)
   })
 })
 
