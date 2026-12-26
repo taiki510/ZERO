@@ -70,6 +70,16 @@ public static class ExtractionRules
     }
 
     /// <summary>
+    /// 今日来るはずの予定があるか（6.3節。#1177）：今日の「数える予定」のうち、来院せず（noshow）でないもの。1つでもあれば、時刻を過ぎても、その日のうちは C2 で拾わない。
+    /// 来院・受診済みの印だけで受診の記録がまだないものも含む（受診の記録ができなければ、翌日に拾う）。
+    /// </summary>
+    public static bool IsExpectedToday(DateOnly today, IReadOnlyList<AppointmentFact> appointments)
+    {
+        ArgumentNullException.ThrowIfNull(appointments);
+        return appointments.Any(a => a.StartDate == today && a.State != AppointmentState.NoShow && IsCountedAppointment(a));
+    }
+
+    /// <summary>
     /// 1人の患者を判定する（6.2〜6.6節、docs/specs/next-visit-follow-up.md 5節）。
     /// </summary>
     /// <param name="today">今日（日本時間の日付）。</param>
@@ -110,8 +120,10 @@ public static class ExtractionRules
         if (open is not null)
         {
             var remaining = open.Reasons.Where(r => now.Remains(r, open.CreatedOn)).ToList();
-            var state = triggers.Count > 0 || remaining.Count > 0 ? MatchState.Matching : MatchState.NoLongerMatching;
-            var found = (now.HasUpcoming || now.VisitedSince(open.CreatedOn)) && visitTriggers.Count == 0 && remaining.All(r => r.Condition == ConditionKind.NextVisitUnbooked);
+
+            // 今日の予約だけで C2 に当たらない日は、来院が確かめられるまで、印も「受診を確かめた」も、当たっているときと同じに扱う（next-visit-follow-up.md 5.4・5.5、HZ-219）。
+            var state = triggers.Count > 0 || remaining.Count > 0 || now.IsHeldForToday ? MatchState.Matching : MatchState.NoLongerMatching;
+            var found = (now.HasUpcoming || now.VisitedSince(open.CreatedOn)) && visitTriggers.Count == 0 && !now.IsHeldForToday && remaining.All(r => r.Condition == ConditionKind.NextVisitUnbooked);
             return new PatientDecision(triggers.Count > 0 ? DecisionOutcome.AlreadyOpen : DecisionOutcome.NotMatching, triggers, fingerprint, new VisitTaskMarks(state, found), null);
         }
 
@@ -207,6 +219,7 @@ public static class ExtractionRules
         private readonly NextVisitGuideFacts? _guides;
         private readonly AppointmentFact? _lastCounted;
         private readonly EncounterFact? _lastVisit;
+        private readonly bool _expectedToday;
 
         public Situation(DateOnly today, ExtractionSettings settings, IReadOnlyList<AppointmentFact> appointments, IReadOnlyList<EncounterFact> countedVisits, NextVisitGuideFacts? guides)
         {
@@ -217,6 +230,7 @@ public static class ExtractionRules
             _guides = guides;
             _counted = appointments.Where(IsCountedAppointment).ToList();
             HasUpcoming = _counted.Any(a => a.StartDate > today);
+            _expectedToday = IsExpectedToday(today, appointments);
             _lastCounted = _counted.Where(a => a.StartDate <= today).OrderByDescending(a => a.Start).ThenByDescending(a => a.Ref.Value, StringComparer.Ordinal).FirstOrDefault();
             _lastVisit = countedVisits.Where(e => e.StartDate <= today).OrderByDescending(e => e.Start).ThenByDescending(e => e.Ref.Value, StringComparer.Ordinal).FirstOrDefault();
             Standing = guides is null ? null : NextVisitRules.Evaluate(today, guides, appointments, countedVisits);
@@ -250,13 +264,19 @@ public static class ExtractionRules
                 }
             }
 
-            if (Settings.SinceLastVisitDays is { } sinceLastVisit && SinceLastVisit(sinceLastVisit) is { } trigger)
+            // 今日来るはずの患者は拾わない（#1177）。C1・C4 と、拾った理由が残っているか（Remains）には、今日の予約を使わない。
+            if (!_expectedToday && SinceLastVisitNow() is { } trigger)
             {
                 result.Add(trigger);
             }
 
             return result;
         }
+
+        /// <summary>C2 の日数はたっているのに、今日の予約があるので当たらないだけか。</summary>
+        public bool IsHeldForToday => !HasUpcoming && _expectedToday && SinceLastVisitNow() is not null;
+
+        private Trigger? SinceLastVisitNow() => Settings.SinceLastVisitDays is { } days ? SinceLastVisit(days) : null;
 
         private bool LastCountedIsUnfulfilled => _lastCounted is not null && !IsFulfilled(_lastCounted);
 
