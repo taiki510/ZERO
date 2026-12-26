@@ -177,7 +177,9 @@ describe('#1173 破棄できたか分からず、読み直しも失敗した後�
     write('分からない間に書いた文')
     await pressSave()
     expect(subjective().value).toBe('分からない間に書いた文')
-    expect(screen.getByText(/この下書きは破棄されています/)).toBeTruthy()
+    // 次にすることまで書く（#1201）
+    expect(screen.getByText(/この下書きは破棄されています.*要る文を写してから、［下書きを破棄する］を押して片付けてください。/)).toBeTruthy()
+    expect(screen.queryByText(/破棄できたかどうか確かめられませんでした/)).toBeNull()
     expect(server.sent('POST', '/api/encounters/e-1/records')).toHaveLength(0)
 
     // 破棄の送り直しは、サーバーが前の結果を返す
@@ -203,6 +205,32 @@ describe('#1173 破棄できたか分からず、読み直しも失敗した後�
     expect(server.sent('PUT', '/api/records/r-1/draft')).toHaveLength(1)
     const creates = server.sent('POST', '/api/encounters/e-1/records').map((c) => c.body.requestId)
     expect(new Set(creates).size).toBe(1)
+  })
+})
+
+describe('#1201 破棄できたか分からないことの知らせと、後の保存で分かったこと', () => {
+  it('応答も読み直しも届かなければ、「できませんでした」と言い切らない。保存し直したら「破棄されていて、新しい下書きに保存した」に替える', async () => {
+    const server = new FakeServer([draft()])
+    await open(server)
+    await discardWithoutKnowing(server)
+    expect(screen.getByText(/破棄できたかどうか確かめられませんでした。画面の文は残っています。/)).toBeTruthy()
+    expect(screen.queryByText(/破棄できませんでした/)).toBeNull()
+    write('分からない間に書いた文')
+    await pressSave()
+    expect(server.sent('PUT', '/api/records/r-2/draft')).toHaveLength(1)
+    expect(screen.queryByText(/確かめられませんでした/)).toBeNull()
+    expect(screen.getByText(/前の下書きは破棄されていました。画面の文は、新しい下書きとして保存しました。/)).toBeTruthy()
+  })
+
+  it('保存が通って、破棄が届いていなかったと分かったら、「下書きは破棄されていません」に替える', async () => {
+    const server = new FakeServer([draft()])
+    await open(server)
+    await discardWithoutKnowing(server)
+    server.saveOld = () => json({ revision: 4, lastDraftedAt: at, clinicalAtOutsideServiceDate: false })
+    write('分からない間に書いた文')
+    await pressSave()
+    expect(screen.queryByText(/確かめられませんでした/)).toBeNull()
+    expect(screen.getByText(/下書きは破棄されていません。破棄するときは、もう一度［下書きを破棄する］を押してください。/)).toBeTruthy()
   })
 })
 
@@ -416,6 +444,29 @@ describe('#1173 破棄の窓を開いた後に、開いている下書きが別�
     expect(screen.getByText(/この下書きは既に破棄されています。画面の文は、まだ保存できていません/)).toBeTruthy()
     expect(screen.queryByText(/下書きを破棄しました/)).toBeNull()
     expect(subjective().value).toBe('分からない間に書いた文')
+  })
+})
+
+describe('#1201 前の破棄が終わっていて、別の画面に新しい下書きがあり、画面の文を保存し直せなかったとき', () => {
+  it('2つの文が並び、［下書きを保存する］は押せないので、並べた文から選ぶよう案内する', async () => {
+    const server = new FakeServer([draft()])
+    await open(server)
+    await discardWithoutKnowing(server)
+    server.create = () => {
+      server.myDrafts = [draft({ recordId: 'r-3', subjective: '別の画面で書いた文' })]
+      return json({ type: 'urn:zero:problem:open-draft-exists', title: 'x', status: 409, recordId: 'r-3' }, 409)
+    }
+    const answer = holdSave(server)
+    write('分からない間に書いた文')
+    fireEvent.blur(subjective())
+    submitDiscard(await openDiscardDialog())
+    await answer(problem(409, 'draft-discarded'))
+    await waitFor(() => expect(discardDialog()).toBeNull())
+    await settle()
+    expect(server.discarded()).toEqual(['r-1'])
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '下書きを保存する' }).disabled).toBe(true)
+    expect(screen.getByText(/まだ保存できていません。下に並べた2つの文を見比べて、残すほうを選んでください。/)).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'この画面の入力で保存する' })).toBeTruthy()
   })
 })
 
