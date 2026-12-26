@@ -320,6 +320,7 @@ check "担当の標準入力に、PMの指示の後に連絡の受け取り方�
 OUT="$(printf '範囲を変えます。\033[31m全件の試験は流さない\n' | "$A" tell "$ID7" 2>&1)"; RC=$?
 inb=("$st/$ID7"/inbox/*-tell.txt)
 check "担当の標準入力に、コマンドを1つずつ打つことと、断られたら単純なコマンドに分けることの指示を足す（#811）" 'grep -q "^stdin=## コマンドの打ち方" "$F/agent-$n7.txt" && grep -q "^stdin=- コマンドは1つずつ打つ。つないだ形" "$F/agent-$n7.txt" && grep -q "^stdin=- 断られたら、同じ操作を押し通さず、許可されている単純なコマンドに分けて" "$F/agent-$n7.txt" && ! grep -q "コマンドの打ち方" "$st/$ID7/prompt.txt"'
+check "担当の標準入力に、道具を並べて呼ばないことと、接続の失敗の扱い（打ち直すのは実行前のフックの失敗だけ。検査をよけない）の指示を足す（#990）" 'grep -q "^stdin=- Bash・Edit・Write は同時に並べて呼ばず" "$F/agent-$n7.txt" && grep -q "^stdin=- .Connection closed by … port 22. は.*フック（.guard-….・.agent-role.sh.）の失敗ならコマンドは動いていない.*別の道具で検査をよけない.*動いたかを確かめてから" "$F/agent-$n7.txt"'
 check "tell で受け箱に置く。見出しに合言葉を付け、制御文字を取り除く" '[[ $RC == 0 && -f "${inb[0]}" ]] && head -n 1 "${inb[0]}" | grep -q "^【PMからの連絡 ${nonce7}】（連絡。" && grep -qx "範囲を変えます。\[31m全件の試験は流さない" "${inb[0]}"'
 check "list に未受領の連絡の数を出す" 'a_grep list -- "$ID7  developer  #193  実行中（連絡 未受領1件）"'
 check "show に、送った連絡と未受領を出す" 'a_grep show "$ID7" -- "tell  未受領  範囲を変えます。"'
