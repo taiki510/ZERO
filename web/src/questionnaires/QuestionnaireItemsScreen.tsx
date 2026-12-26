@@ -71,10 +71,11 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
   }, [])
   // 知らせへフォーカスを移す（押したボタンは、結果で消えるか押せなくなる。UI-7-6）。待つ間に画面の外（帯1・左の列）へ移っていたら奪わない
   useEffect(() => {
-    if (message === null) return
+    // 印は、知らせがないときも下ろす（残すと、次の操作の知らせへフォーカスが移らない）
     const active = document.activeElement
     const writing = keepWriting.current && isField(active)
     keepWriting.current = false
+    if (message === null) return
     if (writing) return
     if (active === null || active === document.body || screenRef.current?.contains(active) === true) messageRef.current?.focus()
   }, [message])
@@ -156,7 +157,10 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
       if (conflict) return say('warning', conflictText)
       return say('warning', `${unknown ? `「${name}」を変えられたか、確かめられませんでした。` : `「${name}」は、開いた後に変更されていました。`}今の行を見て、操作を選び直してください。`)
     }
-    if (edit === null) return setMessage(null)
+    if (edit === null) {
+      keepWriting.current = false
+      return setMessage(null)
+    }
     if (item === undefined) {
       closeEdit()
       return say('error', `「${edit.base.name}」は、一覧にありません。直していた欄を閉じました。`)
@@ -230,12 +234,17 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
   const reloadList = async () => {
     if (inFlight.current) return
     const list = await load()
-    if (list === null || !alive.current) return
+    if (!alive.current) return
+    if (list === null) {
+      // 押したボタンは待つ間に押せなくなる。読めないままなら、フォーカスを知らせに置き直す（UI-7-6）
+      if (document.activeElement === null || document.activeElement === document.body) messageRef.current?.focus()
+      return
+    }
     const p = pending.current
     pending.current = null
+    if (p === null) return setMessage(null)
     keepWriting.current = isField(document.activeElement)
-    if (p !== null) settle(p.work, list, p.unknown)
-    else setMessage(null)
+    settle(p.work, list, p.unknown)
   }
 
   // ---- 操作 ----
@@ -290,6 +299,11 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
   useLayoutEffect(() => {
     if (additionTouched) showAddArea()
   }, [additionTouched, addition.name, addition.kind, addition.order, additionStops])
+  // 知らせが［項目を足す］を頼むときは、そのボタンまでが見えるように送る（知らせの分だけ面が低くなる）
+  const editing = edit !== null
+  useLayoutEffect(() => {
+    if (message !== null && additionTouched && !editing) showAddArea()
+  }, [message, additionTouched, editing])
   /** マウスを押している間は送らない（欄やボタンが指の下から動くと、文字を選んでしまう・押せない）。入れ始めたときに送る。 */
   const pressing = useRef(false)
   const addNameRef = useRef<HTMLInputElement>(null)
@@ -328,7 +342,7 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
       <tr>
         <td colSpan={columns}>
           <EditForm
-            edit={edit} asksName={askRename} stopsUsing={stopUsing} nameError={editNameError} orderError={editOrderError} busy={sending !== null} canSave={canSave} nameRef={nameRef} orderRef={orderRef}
+            edit={edit} asksName={askRename} stopsUsing={stopUsing} nameError={editNameError} orderError={editOrderError} busy={sending !== null} canSave={canSave} nameRef={nameRef} orderRef={orderRef} message={message}
             onChange={setEdit} onSubmit={save}
             onCancel={() => {
               pending.current = null
@@ -561,7 +575,7 @@ const ActiveLabel = ({ active }: { active: boolean }) => <StateLabel kind={activ
 const EditRow = ({ children }: { children: ReactNode }) => children
 
 /** 行の下に開く、直す欄。標準の項目は状態だけで、名前の欄を出さない（QS-b）。 */
-function EditForm({ edit, asksName, stopsUsing, nameError: nameProblem, orderError: orderProblem, busy, canSave, nameRef, orderRef, onChange, onSubmit, onCancel }: {
+function EditForm({ edit, asksName, stopsUsing, nameError: nameProblem, orderError: orderProblem, busy, canSave, nameRef, orderRef, message, onChange, onSubmit, onCancel }: {
   edit: Edit
   /** 名前を変えるので、何が起きるかと、聞くことが同じかの確かめを出す（QS-a）。 */
   asksName: boolean
@@ -572,6 +586,8 @@ function EditForm({ edit, asksName, stopsUsing, nameError: nameProblem, orderErr
   canSave: boolean
   nameRef: RefObject<HTMLInputElement | null>
   orderRef: RefObject<HTMLInputElement | null>
+  /** 出ている知らせ（替わったら、［保存する］が見えるように送り直す。知らせの分だけ面が低くなる）。 */
+  message: Message | null
   onChange: (edit: Edit) => void
   onSubmit: (e: FormEvent) => void
   onCancel: () => void
@@ -586,7 +602,7 @@ function EditForm({ edit, asksName, stopsUsing, nameError: nameProblem, orderErr
   // 注意や、409 の後の「今保存されている内容」が出て下が隠れたら、［保存する］までが見えるように送る（V-QS-2）
   useLayoutEffect(() => {
     actionsRef.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [asksName, stopsUsing, base])
+  }, [asksName, stopsUsing, base, message])
   const kept = (field: 'name' | 'order' | 'active', text: string) => edit.compare.includes(field) && touchedFields(edit).includes(field) && <p className={styles.saved}>今保存されている内容：{text}</p>
   return (
     <div role="group" aria-label={`「${base.name}」を変える`} className={styles.edit}>

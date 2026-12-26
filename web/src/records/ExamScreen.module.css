@@ -415,4 +415,11 @@
   .pane :global(.preinterview-panel > h2) {
     margin-block: var(--zero-space-1) var(--zero-space-half);
   }
+
+  /* 予診の札（PreinterviewView）の上の余白と行の間も詰める。アレルギーと服用中の薬の申告が両方変わったまとまりでも、血圧の値が見える（V-QI-11） */
+  .pane :global(.preinterview-panel > .history-list > li > article) {
+    row-gap: var(--zero-space-half);
+    margin-block-start: var(--zero-space-half);
+    padding-block-start: var(--zero-space-half);
+  }
 }
