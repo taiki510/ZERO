@@ -14,7 +14,7 @@ import { differenceOf, type HistoryView } from './fields'
 import { ImageFrame, ImageViewer, SizeToggle } from './ImageViewer'
 import { ConfirmationLabel, EntryLines, Value } from './Parts'
 import styles from './questionnaire.module.css'
-import { imageCounts, imageKindText, imageName, linesOf, nthText, operations, ownChanges, removalText, unknownText, unseenText, versionOf } from './text'
+import { changeWayText, imageCounts, imageKindText, imageName, linesOf, nthText, operations, ownChanges, removalText, unknownText, unseenText, versionOf, type ChangeWay } from './text'
 import { useImage } from './useImage'
 
 /** 画面が送っている操作（1つだけ）。closed は、結果が分からないまま窓を閉じた後。 */
@@ -119,9 +119,12 @@ export function ConfirmDialog({ patient, operation, onCheck, onClose, q, history
   const lines = linesOf(versionOf(q))
   // 確認済みの時点にだけあった項目（消えたもの）も、変わった行として出す
   const gone = (d?.lines ?? []).filter((l) => !lines.some((x) => x.key === l.key)).map((l) => ({ key: l.key, name: l.name, value: l.now }))
-  const rows: { key: string; name: string; value: ReactNode; before: string | null }[] = [...lines, ...gone].map((l) => ({ ...l, value: <Value text={l.value} />, before: d?.lines.find((x) => x.key === l.key)?.before ?? null }))
+  const rows: { key: string; name: string; value: ReactNode; before: string | null; way: ChangeWay }[] = [...lines, ...gone].map((l) => {
+    const changed = d?.lines.find((x) => x.key === l.key)
+    return { key: l.key, name: l.name, value: <Value text={l.value} />, before: changed?.before ?? null, way: changed?.way ?? 'value' }
+  })
   const imageRow = {
-    key: 'images', name: '画像', before: d?.images?.before ?? null,
+    key: 'images', name: '画像', way: 'value' as const, before: d?.images?.before ?? null,
     value: (
       <>
         {q.images.length}枚（{imageCounts(q.images)}）
@@ -167,7 +170,7 @@ export function ConfirmDialog({ patient, operation, onCheck, onClose, q, history
               <tr key={r.key}>
                 <th scope="row">{r.name}</th>
                 <td className={r.before !== null ? styles.strong : undefined}>{r.value}</td>
-                {previous && <td>{r.before === null ? (d === null ? '―' : '同じ') : <><StateLabel kind="plain">変わった</StateLabel>　前：<Value text={r.before} /></>}</td>}
+                {previous && <td>{r.before === null ? (d === null ? '―' : '同じ') : <><StateLabel kind="plain">{changeWayText[r.way]}</StateLabel>　前：<Value text={r.before} /></>}</td>}
               </tr>
             ))}
           </tbody>

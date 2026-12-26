@@ -4,10 +4,10 @@ import { staffName, type StaffRef } from '../patients/api'
 import { Button, Mark, Notice, StateLabel, TextArea, TextField } from '../ui'
 import { formatDateTime, formatTime } from '../ui/format'
 import type { Confirmation, Presence, Questionnaire, Unlinked } from './api'
-import { differenceOf, emptyValue, fieldError, isAnswered, type Field, type FieldValue, type HistoryView } from './fields'
+import { differenceOf, emptyValue, fieldError, isAnswered, type Orphan, type Field, type FieldValue, type HistoryView } from './fields'
 import styles from './questionnaire.module.css'
 import {
-  changeLine, changeReason, confirmerText, imageKindText, lastChange, lastChangeText, linesOf, presenceText, removalText, sameStaff, stateText, unanswered, versionOf, type Difference, type Line,
+  cannotSaveItemNote, changeLine, changeReason, changeWayText, confirmerText, imageKindText, lastChange, lastChangeText, linesOf, presenceText, removalText, sameStaff, stateText, unanswered, valueText, versionOf, type Difference, type Line,
 } from './text'
 
 /** 確認の状態のラベル。どこでも同じ言葉・同じ形（17.6）。 */
@@ -101,7 +101,7 @@ function ChangesTable({ d }: { d: Difference }) {
               <th scope="row">{l.name}</th>
               <td><Value text={l.before} /></td>
               <td className={styles.strong}><Value text={l.now} /></td>
-              <td className={styles.nowrap}><StateLabel kind="plain">変わった</StateLabel></td>
+              <td className={styles.nowrap}><StateLabel kind="plain">{changeWayText[l.way]}</StateLabel></td>
             </tr>
           ))}
         </tbody>
@@ -215,11 +215,13 @@ export function UnlinkedList({ unlinked }: { unlinked: readonly Unlinked[] }) {
 
 // ---- 書き写しの欄 ----
 
-export function EntryField({ field, value, saved, disabled, onChange, onSave }: {
+export function EntryField({ field, value, saved, notes, disabled, onChange, onSave }: {
   field: Field
   value: FieldValue
   /** 今保存されている内容（触った欄と違うときだけ）。 */
   saved: string | null
+  /** 項目の設定が変わったことの注記（17.19 の6の1・2・6）。 */
+  notes: readonly string[]
   disabled: boolean
   onChange: (value: FieldValue) => void
   onSave: () => void
@@ -231,7 +233,12 @@ export function EntryField({ field, value, saved, disabled, onChange, onSave }: 
     e.preventDefault()
     onSave()
   }
-  const savedNote = saved !== null && <p className={styles.saved}>今保存されている内容：{saved}</p>
+  const under = (
+    <>
+      {saved !== null && <p className={styles.saved}>今保存されている内容：{saved}</p>}
+      {notes.map((n) => <p key={n} className={styles.itemNote}>{n}</p>)}
+    </>
+  )
   if (field.kind !== 'presence') {
     const common = { label: field.name, labelHidden: true, fill: true, value: value.text, disabled, error }
     return (
@@ -243,7 +250,7 @@ export function EntryField({ field, value, saved, disabled, onChange, onSave }: 
           ) : (
             <TextField {...common} onChange={(e) => onChange({ presence: null, text: e.target.value })} onKeyDown={enter} className={styles.wideInput} />
           )}
-          {savedNote}
+          {under}
         </div>
       </div>
     )
@@ -271,7 +278,22 @@ export function EntryField({ field, value, saved, disabled, onChange, onSave }: 
           )}
         </div>
         <TextField label={`${field.name}の詳細`} labelHidden value={value.text} disabled={disabled} error={error} onChange={(e) => onChange({ ...value, text: e.target.value })} onKeyDown={enter} fill className={styles.wideInput} />
-        {savedNote}
+        {under}
+      </div>
+    </div>
+  )
+}
+
+/** 書いている間に使わない項目になった入力。読める形で残し、捨てるまで保存を止める（17.19 の6の4）。 */
+export function OrphanField({ orphan, disabled, onDiscard }: { orphan: Orphan; disabled: boolean; onDiscard: () => void }) {
+  const { name, value } = orphan
+  return (
+    <div className={styles.field} role="group" aria-label={name}>
+      <span className={styles.fieldName} aria-hidden="true">{name}</span>
+      <div className={styles.fieldControl}>
+        <p className={styles.orphanValue}>{valueText(value.presence, value.text)}</p>
+        <p className={styles.itemNote}>{cannotSaveItemNote}</p>
+        <div><Button data-discard="" disabled={disabled} onClick={onDiscard}>この入力を捨てる</Button></div>
       </div>
     </div>
   )

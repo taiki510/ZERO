@@ -78,7 +78,7 @@ export function previousValue(q: Questionnaire, kind: 'allergies' | 'current_med
 
 // ---- 項目の並び（標準の4つ → 医療機関の項目 → 自由記述） ----
 
-export type Line = { readonly key: string; readonly name: string; readonly value: string }
+export type Line = { readonly key: string; readonly name: string; readonly value: string; /** 答えを書き写したときの項目の名前。答えがなければ null。 */ readonly answeredAs: string | null }
 type Version = { readonly answers: readonly Answer[]; readonly freeText: string | null; readonly unansweredStandardKinds: readonly StandardKind[] }
 const empty: Version = { answers: [], freeText: null, unansweredStandardKinds: standardOrder }
 
@@ -86,18 +86,24 @@ const empty: Version = { answers: [], freeText: null, unansweredStandardKinds: s
 export function linesOf(v: Version): Line[] {
   return [
     ...standardOrder.map((kind) => {
-      const name = v.answers.find((a) => a.standardKind === kind)?.itemName ?? standardNames[kind]
-      return { key: kind, name, value: standardValue(kind, v.answers, v.unansweredStandardKinds) ?? mismatch }
+      const itemName = v.answers.find((a) => a.standardKind === kind)?.itemName
+      return { key: kind, name: itemName ?? standardNames[kind], value: standardValue(kind, v.answers, v.unansweredStandardKinds) ?? mismatch, answeredAs: v.unansweredStandardKinds.includes(kind) ? null : (itemName ?? null) }
     }),
-    ...v.answers.filter((a) => a.standardKind === null).map((a) => ({ key: a.itemId, name: a.itemName, value: answerText(a) })),
-    ...(v.freeText === null ? [] : [{ key: 'free', name: freeTextName, value: v.freeText }]),
+    ...v.answers.filter((a) => a.standardKind === null).map((a) => ({ key: a.itemId, name: a.itemName, value: answerText(a), answeredAs: a.itemName })),
+    ...(v.freeText === null ? [] : [{ key: 'free', name: freeTextName, value: v.freeText, answeredAs: null }]),
   ]
 }
 export const versionOf = (q: { entry: Entry | null; unansweredStandardKinds: readonly StandardKind[] }): Version => ({ answers: q.entry?.answers ?? [], freeText: q.entry?.freeText ?? null, unansweredStandardKinds: q.unansweredStandardKinds })
 
 // ---- 確認済みのあとの変更 ----
 
-export type ChangedLine = { readonly key: string; readonly name: string; readonly before: string; readonly now: string }
+/**
+ * 変わり方。値が同じでも、書き写したときの項目の名前が違えば変わった項目に数える：確かめた後に問いが別の意味に変わっても、画面には見分けられないので、
+ * 確かめる職員が紙と見比べて決める（17.19 の6の7、HZ-612）。
+ */
+export type ChangeWay = 'value' | 'name' | 'both'
+export const changeWayText: Record<ChangeWay, string> = { value: '変わった', name: '名前が変わった', both: '名前と答えが変わった' }
+export type ChangedLine = { readonly key: string; readonly name: string; readonly before: string; readonly now: string; readonly way: ChangeWay }
 export type Difference = {
   readonly beforeVersion: number | null
   readonly nowVersion: number | null
@@ -133,8 +139,15 @@ export function difference(q: Questionnaire, history: History): Difference | nul
   const was = new Map(linesOf(before ?? empty).map((l) => [l.key, l]))
   const now = new Map(linesOf(versionOf(q)).map((l) => [l.key, l]))
   const keys = [...new Set([...standardOrder, ...now.keys(), ...was.keys()])].sort((a, b) => Number(a === 'free') - Number(b === 'free'))
-  const all = keys.map((key) => ({ key, name: (now.get(key) ?? was.get(key))!.name, before: was.get(key)?.value ?? unanswered, now: now.get(key)?.value ?? unanswered }))
-  const lines = all.filter((l) => l.before !== l.now)
+  const lines = keys.flatMap((key): ChangedLine[] => {
+    const [a, b] = [was.get(key), now.get(key)]
+    const values = { before: a?.value ?? unanswered, now: b?.value ?? unanswered }
+    const common = { key, name: (b ?? a)!.name }
+    // 前と今の両方に答えのある項目だけ、名前も比べる。違えば、前と今のどちらも「（名前）：（値）」と書く
+    if (a !== undefined && b !== undefined && a.answeredAs !== null && b.answeredAs !== null && a.answeredAs !== b.answeredAs)
+      return [{ ...common, before: `${a.answeredAs}：${a.value}`, now: `${b.answeredAs}：${b.value}`, way: values.before === values.now ? 'name' : 'both' }]
+    return values.before === values.now ? [] : [{ ...common, ...values, way: 'value' }]
+  })
 
   const joinedAfter = (i: History['images'][number]) => (i.changeNumber === null ? Date.parse(i.attachedAt) > Date.parse(c.confirmedAt) : i.changeNumber > through)
   const atConfirmed = history.images.filter((i) => !joinedAfter(i) && (i.removal === null || i.removal.changeNumber > through))
@@ -146,9 +159,9 @@ export function difference(q: Questionnaire, history: History): Difference | nul
     removed > swapped ? `${removed - swapped}枚を取り除き` : null,
     added > swapped ? `${added - swapped}枚を追加` : null,
   ].filter((x) => x !== null)
-  const images = removed + added === 0 ? null : { key: 'images', name: '画像', before: `${atConfirmed.length}枚（${imageCounts(atConfirmed)}）`, now: `${q.images.length}枚（${what.join('・')}。${imageCounts(q.images)}）` }
+  const images = removed + added === 0 ? null : { key: 'images', name: '画像', way: 'value' as const, before: `${atConfirmed.length}枚（${imageCounts(atConfirmed)}）`, now: `${q.images.length}枚（${what.join('・')}。${imageCounts(q.images)}）` }
   return {
-    beforeVersion: c.confirmedEntryVersionNumber, nowVersion: q.entry?.versionNumber ?? null, lines, images, unchanged: all.length - lines.length + (images === null ? 1 : 0),
+    beforeVersion: c.confirmedEntryVersionNumber, nowVersion: q.entry?.versionNumber ?? null, lines, images, unchanged: keys.length - lines.length + (images === null ? 1 : 0),
     changes: history.changes.filter((x) => x.changeNumber > through).map((x) => ({ key: x.changeNumber, at: x.at, text: changeLine(history, x), by: x.by, reason: changeReason(history, x) })),
   }
 }
@@ -194,6 +207,17 @@ export const operations: Record<Exclude<OperationName, 'save'>, OperationText> =
 }
 export const unknownText = (name: keyof typeof operations): string => `${operations[name].unknown}［${operations[name].check}］を押してください（${operations[name].twice}）。`
 export const closedUnknownText = (name: keyof typeof operations): string => `${operations[name].unknown}［読み直す］を押して、今の状態を見てください。`
+
+// ---- 項目の設定が変わったとき（17.19 の6） ----
+
+export const typedAsText = (name: string) => `入力したときの名前：${name}`
+export const copiedAsText = (name: string) => `書き写したときの名前：${name}`
+export const inactiveItemNote = '今は使わない項目です。未入力に戻して保存すると、入れ直せません。'
+export const cannotSaveItemNote = 'この入力は保存できません。残すときは、自由記述に書いてください。'
+export const renamedText = (before: string, now: string) => `「${before}」は「${now}」に名前が変わりました。紙と見比べてください。`
+export const droppedText = (name: string) => `「${name}」は使わない項目になったので、書き写せません。`
+export const savedAsText = (before: string, now: string) => `「${before}」の答えは、「${now}」という名前で保存されています。紙と見比べてください。`
+export const itemsStaleText = '問診の項目を読み直せませんでした。欄の名前は、前に読んだものです。［読み直す］を押してください。'
 
 export const noPermission = 'この操作の権限がありません。必要なら管理者に頼んでください。'
 export const cancelledText = 'この受付は取消です。画像の取り除きと、結び付けの取消だけできます。'
