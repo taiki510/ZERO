@@ -31,7 +31,7 @@ const units: Record<string, string> = { 'i-pulse': '/min', 'i-weight': 'kg' }
 /** 送った本文を、省いてよい書き方（interview の null・confirmOutOfRange の false）と並びによらない形にする。 */
 const sentBody = (c: Call | undefined): Json => ({
   ...c?.body, requestId: typeof c?.body.requestId, interview: c?.body.interview ?? null, measuredAt: new Date(String(c?.body.measuredAt)).toISOString(),
-  measurements: ((c?.body.measurements ?? []) as Json[]).map((m) => ({ ...m, confirmOutOfRange: m.confirmOutOfRange === true })).sort((a, b) => String(a.itemId).localeCompare(String(b.itemId))),
+  measurements: ((c?.body.measurements ?? []) as Json[]).map((m): Json => ({ ...m, confirmOutOfRange: m.confirmOutOfRange === true })).sort((a, b) => String(a.itemId).localeCompare(String(b.itemId))),
 })
 /** 窓に、どの患者のどの予診かが出ている（15.7 の6）。 */
 function expectIdentity(dialog: HTMLElement, date: string, version: number): void {
