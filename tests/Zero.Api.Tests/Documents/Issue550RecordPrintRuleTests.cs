@@ -134,6 +134,17 @@ public sealed class Issue550RecordPrintRuleTests : Issue550RecordPrintBase, IAsy
         }
     }
 
+    /// <summary>紙の患者番号も、画面と同じく7桁にそろえる（patients-ui.md 4.1。診察券の番号と見比べるときに、桁の違いで迷わない）。</summary>
+    [Fact]
+    [Trait("Hazard", "HZ-001")]
+    public async Task DOC28_HZ001_the_patient_number_on_the_paper_has_seven_digits_as_on_the_screens()
+    {
+        var w = await WorldAsync();
+        var paper = await RecordPrintOkAsync(w.Doctor, await WrittenAsync(w.Doctor, w.P1, w.E1, "架空の訴え"));
+        Assert.All(PagesOf(paper), page => Assert.Equal("患者番号 " + w.Q.C.N1.PadLeft(7, '0'), (string)page["referenceText"]!));
+        Assert.True(w.Q.C.N1.Length < 7, "場面の誤り：番号が7桁より短くない");
+    }
+
     // ---------- DB ----------
 
     /// <summary>所有者の接続でも、CHECK を満たす値の書き換え・削除・切り詰めを、追記だけのトリガー（ZR003）が拒む。</summary>

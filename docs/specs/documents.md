@@ -1660,5 +1660,6 @@ D の受入テストか実装の PR で足す（この PR では一覧を変え�
 | 6 | 結び付けの行の `lab_link_id` に外部キーを張らず、取り込みの照らしだけで守る | スキーマをまたぐため（引用と同じ） | RecordPrintRule `DOC38_HZ301_each_tampering_of_a_print_is_refused_by_its_own_rule` |
 | 7 | 書き出しの形の版は 36。規則の符号は `tenant-export.md` 32節 | | RecordPrintExport・RecordPrintRule |
 | 8 | 疑いの取消の (b) は、採取日が違っても、ファイルの指示の識別子が同じなら当たる | `LabResultMatching.SameSpecimen` をそのまま使うため（7.4.2） | RecordPrintRule `R14_HZ528_a_removed_report_of_the_same_order_but_another_collection_day_also_stops_the_print` |
+| 9 | 紙の足の患者番号は、画面と同じ7桁（先頭に 0）にそろえる | `patients-ui.md` 4.1（UI-3-9）。診察券と見比べるため | RecordPrintRule `DOC28_HZ001_the_patient_number_on_the_paper_has_seven_digits_as_on_the_screens` |
 
 **受入テストの、必ず落ちる1件**：RecordPrintNotice の `DOC37_HZ600_the_added_items_are_only_in_the_notice_of_the_doctor_and_in_no_other_answer`。足した項目が対応の一覧に出ないことを確かめる前に、「対応の一覧に X が出ている」ことを医師 C で確かめているが、対応の担当は看護師で、一覧は指定がなければ自分の職種の分だけを出すので、医師 C には X が出ない。実装の PR では受入テストの中身を変えないので、テスト担当の直しを待つ。同じ主張は RecordPrintRule `HZ600_the_added_items_are_in_no_scope_of_the_follow_up_list` が、一覧の範囲を指定して確かめる。

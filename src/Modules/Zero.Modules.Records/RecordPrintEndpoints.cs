@@ -108,7 +108,7 @@ internal static partial class RecordsEndpoints
         var addenda = await store.Db.Records.AsNoTracking().CountAsync(a => a.AddendumOfRecordId == record.Id
             && store.Db.Versions.Any(v => v.RecordId == a.Id) && !store.Db.Voidings.Any(x => x.RecordId == a.Id), ct);
         var finalizedBy = (await staffDirectory.GetDisplayNamesAsync([version.FinalizedBy], ct))[version.FinalizedBy];
-        var paper = PaperSheet.Compose(head, PaperFields(version, finalizedBy, original, addenda, quoted)).Issued($"患者番号 {current.PatientNumber}", now);
+        var paper = PaperSheet.Compose(head, PaperFields(version, finalizedBy, original, addenda, quoted)).Issued($"患者番号 {current.PatientNumber.ToString()!.PadLeft(7, '0')}", now);
 
         // 刷った事実（7.4.4）と監査を、同じトランザクションで残してから、中身を返す。
         var print = new RecordVersionPrintRow
