@@ -17,6 +17,8 @@ import {
   type PendingUser,
   type Session,
 } from './auth/session'
+import { AuthFrame } from './shell/AuthFrame'
+import authStyles from './shell/AuthFrame.module.css'
 import { ChangePasswordScreen } from './shell/ChangePasswordScreen'
 import { LockScreen, type LockReason } from './shell/LockScreen'
 import { LoginScreen } from './shell/LoginScreen'
@@ -181,9 +183,11 @@ function App() {
   switch (state.kind) {
     case 'checking':
       return (
-        <main>
-          <p role="status">ログインの状態を確かめています…</p>
-        </main>
+        <AuthFrame>
+          <div className={authStyles.card}>
+            <p role="status">ログインの状態を確かめています…</p>
+          </div>
+        </AuthFrame>
       )
     case 'loggedOut':
       return (

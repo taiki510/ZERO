@@ -1,7 +1,7 @@
 // 受付ごとの問診の読みと、開いたままの画面の60秒ごとの読み直し（questionnaire-intake.md 6.9・17.10、ADR-0032 の決定4・5）。画面Q と診察画面で同じものを使う。
 // 人の口（閲覧の記録が残り、無操作の時刻を進める）は、開いたとき・［読み直す］・自分の書き込みの後にだけ呼ぶ。自動の読み直しは /refresh だけで、失敗しても人の口に切り替えない。
 // この hook は、受付と開いた回（token）を key にした部品の中で使う：患者を切り替えると部品ごと捨て、遅れて届いた応答は使わない（HZ-006・HZ-007）。
-import { useCallback, useContext, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { PatientsEnvContext } from '../patients/env'
 import { readQuestionnaire, type QuestionnaireRead, type Target } from './api'
 
@@ -29,7 +29,7 @@ export type OnAuto = (next: QuestionnaireRead, previous: QuestionnaireRead) => b
 export type QuestionnaireReader = {
   readonly view: ReadView
   /** 人の口で読む。apply は、読めた中身を当てるのと同じ更新で呼ぶ。読めなければ null。 */
-  readonly reread: (apply?: (data: QuestionnaireRead) => void, /** 一緒に当てる、ほかの読み（項目の一覧）。両方が済んでから apply を呼ぶ。 */ along?: Promise<void>) => Promise<QuestionnaireRead | null>
+  readonly reread: (apply?: (data: QuestionnaireRead) => void, /** 一緒に当てる、ほかの読み（項目の一覧）。両方が済んでから apply を呼ぶ。問診が読めなければ待たない。 */ along?: Promise<void>) => Promise<QuestionnaireRead | null>
   /** ほかの読み（画像・履歴）が 403 access-reason-required だった：中身を消す。 */
   readonly block: () => void
 }
@@ -70,7 +70,9 @@ export function useQuestionnaireRead(target: Target | null, onAuto?: OnAuto): Qu
       flight.current = { automatic, controller }
       lastTriedAt.current = Date.now()
       if (!automatic && viewRef.current.data === null) show(loading)
-      const [result] = await Promise.all([readQuestionnaire(t, automatic ? openToken.current : null, controller.signal), along])
+      const result = await readQuestionnaire(t, automatic ? openToken.current : null, controller.signal)
+      // 項目の一覧を待つのは、問診が読めたときだけ。401・403 では待たずに、すぐ中身を消す（待つ間、読めない患者の中身が残る。PR #1238 のセキュリティ R3）
+      if (result.kind === 'ok') await along
       // 画面を離れた・後から別の読みを送った後に届いた応答は捨てる
       if (!live.current || sequence.current !== mine) return null
       flight.current = null
@@ -132,6 +134,12 @@ export function useQuestionnaireRead(target: Target | null, onAuto?: OnAuto): Qu
       window.removeEventListener('focus', resume)
     }
   }, [enabled, read])
+
+  // 開く理由が要ると断られた後に、同じ画面のまま理由が選ばれたら（診察画面の理由の窓）、読み直す。もう一度患者を開き直させない（PR #1214）
+  const accessReason = target?.accessReason ?? null
+  useEffect(() => {
+    if (accessReason !== null && viewRef.current.phase === 'blocked') void read(false)
+  }, [accessReason, read])
 
   const reread = useCallback((apply?: (data: QuestionnaireRead) => void, along?: Promise<void>) => read(false, apply, along), [read])
   return { view, reread, block }
