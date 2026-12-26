@@ -15,7 +15,7 @@
     <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
     <span>利用者：架空 管理子　職種：管理者</span>
     <span class="spacer"></span>
-    <button>自分のアカウント</button><button>ロック</button><button>ログアウト</button>
+    <button>システムの状態</button><button>自分のアカウント</button><button>ロック</button><button>ログアウト</button>
   </header>
   <section class="band2" role="region" aria-label="開いている患者">
     <div class="ids"><span class="sub">患者を開いていません</span></div>
@@ -58,10 +58,12 @@
     <div class="who"><div><span class="sub">対象の職員</span></div><div><span class="name">架空 二郎</span>　利用者ID <span class="mono">dr-jiro</span></div><div>職種：医師　／　利用：利用停止中（2026/12/25 18:10 架空 守「今日で退職」）　／　ログインしていない</div></div>
     <p>もう使わない職員にします。<b>管理者1人では戻せません</b>（戻すには、別の管理者の承認が要ります）。急がなければ、停止のままでかまいません。</p>
     <div class="dialog-body"><div class="stack">
-      <div class="notice caution"><b>注意</b><div class="li-body"><span>次のことは、本人にしかできません。無効にする前に、停止を解除して本人に片付けてもらってください。</span>
-        <ul class="sm-notes"><li>書きかけの記録と処方の、確定と破棄（残ると、その受付を閉じられません）</li><li>確定した記録の取消</li><li>検査の指示・栄養指導の依頼の取消（残ると、次の受付で検査をすることがあります）</li></ul></div></div>
+      <div class="notice caution"><b>注意</b><div class="li-body"><span>次のことは、本人にしかできません。</span>
+        <ul class="sm-notes"><li>書きかけの記録・処方・検査の指示・栄養指導の依頼の、確定と破棄（残ると、その受付を閉じられません。処方と指示は、ほかの医師の記録の確定も止めます）</li><li>確定した記録と処方の、訂正と取消（別の患者に出した処方も、取消せないまま残ります）</li><li>確定した検査の指示・栄養指導の依頼の取消（残ると、次の受付で検査をすることがあります）</li><li>この人が記録した予診の、訂正と取消</li></ul>
+        <span>残っていれば、停止を解除して、<b>本人に</b>片付けてもらってください。本人が来られなくても、ほかの人がこの人の名前で片付けてはいけません（だれが確定したかが、事実と違ってしまいます）。来られないときは、停止のままにするか、残っていることを理由に書いて進んでください。</span></div></div>
       <label class="sm-check"><input type="checkbox">本人に、残っていないことを確かめた（確かめられないときは、そのことを理由に書いた）</label>
-      <div class="sm-f"><label for="r3">理由*（500文字まで）</label><textarea id="r3" rows="2">退職</textarea></div>
+      <p class="sub">この人が確認する検査結果は、ほかの医師が「全部の未確認」から確認できます。医師に伝えてください。</p>
+      <div class="sm-f"><label for="r3">理由*（500文字まで）</label><textarea id="r3" rows="2">退職</textarea><span class="field-hint">本人も、後で［自分のアカウント］で読みます。患者の名前などは書かないでください。</span></div>
     </div></div>
     <p class="cannot">上の欄にチェックを入れると［無効にする］を押せます。</p>
     <div class="acts"><button class="is-focus">やめる</button><span class="spacer"></span><button class="heavy" disabled>無効にする</button></div>

@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：停止を解除する（#84）</title>
+<link rel="stylesheet" href="sm.css">
+</head>
+<body>
+<!--
+  docs/specs/staff-administration.md 20節の見本。停止を解除する窓（20.6）。本人が使うときだけ解除する。
+  患者の情報は出さない。氏名・利用者ID・医療機関はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 管理子　職種：管理者</span>
+    <span class="spacer"></span>
+    <button>システムの状態</button><button>自分のアカウント</button><button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">会計連携の設定</a></li>
+        <li><a href="#">受付の状態の名前の設定</a></li>
+        <li><a href="#">医療機関の情報の設定</a></li>
+        <li><a href="#">継続管理の設定</a></li>
+        <li><a href="#">検査会社</a></li>
+        <li><a href="#">医療機関のテンプレート</a></li>
+        <li><a href="#">問診の項目の設定</a></li>
+        <li><a href="#" aria-current="page">職員の管理</a></li>
+        <li class="sm-indent"><a href="#">申請（承認待ち 2件）</a></li>
+        <li class="sm-indent"><a href="#">管理者権限の一覧</a></li>
+        <li><a href="#">安全設定の確かめ</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>職員：架空 二郎</h1><span>利用者ID <span class="mono"><b>dr-jiro</b></span></span><span class="state unconfirmed">利用停止中</span><span class="spacer"></span><button>職員の管理に戻る</button></div>
+      <div class="screen-body">
+        <div class="sm-cards"><div class="sm-col">
+          <section class="li-card" aria-label="利用"><h2>利用<span class="spacer"></span><button class="heavy">停止を解除する</button></h2>
+            <dl class="sm-kv"><dt>今の状態</dt><dd><span class="state unconfirmed">利用停止中</span></dd><dt>最後の変更</dt><dd>2026/12/25 18:10 架空 守「今日で退職」</dd></dl>
+            <div class="li-line"><button class="heavy">無効にする</button></div></section>
+          <section class="li-card" aria-label="職種"><h2>職種<span class="spacer"></span><button>職種を変える</button></h2><dl class="sm-kv"><dt>今の職種</dt><dd>医師</dd></dl></section></div>
+          <div class="sm-col"><section class="li-card" aria-label="ログインに使うもの"><h2>ログインに使うもの</h2><dl class="sm-kv"><dt>パスワード</dt><dd>本人が決めたもの</dd><dt>認証アプリ</dt><dd>登録済み</dd></dl></section></div></div>
+      </div>
+
+    </main>
+  </div>
+</div>
+<div class="dialog-backdrop">
+  <div class="dialog" role="dialog" aria-modal="true" aria-label="停止を解除する">
+    <h2>停止を解除する</h2>
+    <div class="who"><div><span class="sub">対象の職員</span></div><div><span class="name">架空 二郎</span>　利用者ID <span class="mono">dr-jiro</span></div><div>職種：医師　／　利用：利用停止中（2026/12/25 18:10 架空 守「今日で退職」）　／　ログインしていない</div></div>
+    <p>すぐにログインできるようになります。職種は、今のまま（医師）です。</p>
+    <div class="dialog-body"><div class="stack">
+      <div class="notice caution"><b>注意</b><div class="li-body"><span><b>本人が使うときだけ</b>解除してください。残った記録や指示を片付けるために、ほかの人が使ってはいけません（だれが確定したかが、事実と違ってしまいます）。</span><span>端末をなくした、だれかに使われたおそれで止めたときは、先に仮のパスワードと認証アプリを替えてください。</span></div></div>
+      <div class="sm-f"><label for="r3">理由*（500文字まで）</label><textarea id="r3" rows="2"></textarea><span class="field-hint">本人も、後で［自分のアカウント］で読みます。患者の名前などは書かないでください。</span></div>
+    </div></div>
+    <p class="cannot">理由を入れると［停止を解除する］を押せます。</p>
+    <div class="acts"><button class="is-focus">やめる</button><span class="spacer"></span><button class="heavy" disabled>停止を解除する</button></div>
+  </div>
+</div>
+</body>
+</html>
