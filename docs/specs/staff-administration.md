@@ -114,7 +114,7 @@
 
 ### 4.2 不変条件
 
-「使える管理者」＝管理者の職種があり、`active` で、`credential_status = 'active'`、パスワードと2つ目の要素の鍵の両方がある。
+「使える管理者」＝管理者の職種があり、`active` で、`credential_status = 'active'`、パスワードと2つ目の要素の鍵の両方があり、**仮のパスワードのままなら、その期限が切れていない**（HZ-804。2026-12-26 の決定）。
 「数える管理者」＝管理者の職種があり、`disabled` でなく、`credential_status <> 'not_issued'`。
 
 1. **使える管理者がいつも1人以上いる。** 停止・無効化・降格は、適用した後に0人になるなら 409 `last-admin`。
@@ -129,6 +129,7 @@
 
 - 未発行（`not_issued`）を数えないのは、唯一の管理者が2人目を作るとき、2人目自身を「別の管理者」に数えると、その人に資格情報を渡せず行き詰まるため。未発行に戻る道は作らないので、数を減らす道にはならない。
 - 取り込み後の再発行待ち（`awaiting_reissue`）は今と同じく数える。
+- 仮のパスワードの期限が切れた管理者は、ログインできないので「使える管理者」に数えない（数えると、その人だけを残す降格・停止が通り、誰も入れなくなる）。「数える管理者」には数え続ける（外すと、再設定して24時間待つだけで、1人の管理者が「別の管理者」をいないことにできる）。期限は、判定するときの時刻で見る。
 
 ### 4.3 申請の種類と状態
 
@@ -260,7 +261,7 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 - 申請の種類・対象・求めた値が履歴と同じことは、DB では縛らず、適用の関数を1つにして守り、試験で確かめる（SA-11）。
 - `changed_by` は**申請者**、`approved_by` は承認者、`changed_at` は適用した時刻とする。今の履歴の `changedBy` の意味（変えようと決めた人）が変わらない。
 - 移行で今ある行を `before_approval` にした後、既定値を外す。追記だけを守るトリガーを止めて直す場合は、移行の前の版に行を入れて当てる試験と、移行の後もトリガーで拒まれる試験を置く。
-- `before_approval` の新しい行は、表の所有者（取り込み）以外からの INSERT をトリガーで拒む。
+- `before_approval` の新しい行は、表の所有者以外からの INSERT をトリガーで拒む。ただし、まだ有効にしていない医療機関（`tenancy.tenant.status = 'inactive'`）には入れられる：取り込みは所有者でなく実行用の利用者で書くため（21.2）。
 - `(tenant_id, change_request_id)` を部分の一意の索引にする（1つの申請で1回だけ適用する）。
 
 ### 5.5 `user_usage_change`（利用状態の履歴。追記だけ）
@@ -399,7 +400,7 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 | --- | --- | --- | --- |
 | `GET …/usage/history` | 新しい順の項目：版番号・前後の利用状態・時刻・理由・行為者の種類・操作した人（氏名・利用者ID。運用者は NULL）・承認者（同じ形。なければ NULL）・承認の種類 | 停止した人と理由、「別の職員が先に変更しました」の氏名 | A |
 | `GET …/roles/history` | 項目ごとに、変えた人と承認者の利用者ID、理由 | 同じ氏名の管理者を見分ける | B |
-| `GET /api/admin/staff-changes`・`…/{id}` | 理由、期限、前後（職種・利用状態・兼務・設定の値）、決定（結果・決めた人・時刻・却下の理由）、対象の最後の利用状態の変更（時刻・人・理由）、`approveBlockedBy`（`own_request`・`expired`・`stale`・`requester_changed`・`decided`、承認できるなら NULL。4.3 の順、最後に 4.4） | 一覧・帯・承認の窓。承認できない理由 | B |
+| `GET /api/admin/staff-changes`・`…/{id}` | 理由、期限、前後（職種・利用状態・兼務・設定の値）、決定（結果・決めた人・時刻・却下の理由）、対象の最後の利用状態の変更（時刻・人・理由）、`approveBlockedBy`（`decided`・`expired`・`stale`・`requester_changed`・`own_request`・`last_admin`（適用すると使える管理者が0人になる）・`staff_disabled`（職種の申請の対象が、申請の後に無効になった）・`not_supported`（権限の設定。実装Fまで適用できない）、承認できるなら NULL。4.3 の順、次に 4.4、最後に適用できるか） | 一覧・帯・承認の窓。承認できない理由 | B |
 | `GET /api/admin/approval-policy` | `selfApproval`・`revision`・最後の変更（時刻・人） | ［この決まりを変える］の窓 | B |
 | `GET /api/admin/staff` の全体 | `asOf`、`approversAvailable`、`approval: { guarded, normal }`（この人が今申請したとき、守る変更と、そのほかの申請が、`self` 自分で承認できるか `other_admin` か。4.4 の表） | 押す前に、すぐ変わるか申請になるかを言う。どちらを読むかの分類は下の注 | E |
 | 同じ口の職員ごと | `isMe`、`usableAdmin`・`countedAdmin`（4.2）、`credentials`（状態、仮のパスワードの期限、2つ目の要素の有無、ロックの終わりの時刻、仮のパスワードを出した人と時刻、2つ目の要素を登録した人と時刻）、`credentialActions: { resetPassword, enrolSecondFactor }`（`ok`・`needs_another_admin`・`self_target`・`user_disabled`）、承認待ちの申請の ID・種類・前後・申請した人と時刻・期限、`registeredBy`（登録した人の氏名・利用者ID。運用者が作った人と、記録のない人は NULL）、`lastRolesRequest`（この人を対象にした最後の `roles` の申請：ID・導いた状態（4.3）・前後・申請した人と時刻・期限・決めた人と時刻・却下の理由。なければ NULL）、`ownPendingRequests`（この人が出した承認待ちの申請の数） | 「最初のログインまで」の誰の番か、職種の申請の却下の理由と期限切れ、履歴の「登録した」の行、承認できる人がいないときの頼み先、押せない理由、資格情報を替える前の注意（20.8） | E |
@@ -604,6 +605,7 @@ Audit に足す符号。`audit-integrity-chain.md` 12節の一覧と、監査の
 | 使える管理者にできる人（管理者の職種があり、`active`）が1人以上（`access.no_admin` を狭める） | 不変条件1。古い形の版は全員を `active` と読むので、今と同じ |
 
 - 兼務・権限の設定の申請は、行をそのまま入れる。指す設定がなくても拒まない。承認待ちのまま入った申請は、取り込みの後に承認できない。取り込みは全員の資格情報を消すので、`credential_revision` を書き出しの値に1を足して入れ、申請は初めから `requester_changed` になる（再発行を待たずに決まる）。環境が変わった後に出し直すのが安全なので、これでよい。書き出し → 取り込み → 書き出しを比べる試験では、この項目だけが1つ違うのが正しい。
+- `credentialRevision` は 1,000,000,000 まで受け付ける。操作（1つずつ進む）では届かず、受け付けた後に進め続けても int の上限に届かない値にした（#1257 の申し送り）。`rolesRevision` と `usageRevision` は、履歴の行数と同じことを確かめるので、別の上限は置かない。規則の符号は `tenant-export.md` 34節。
 - 申請の時刻と決定の時刻の前後、期限、共有を思わせる利用者ID、申請者が今も管理者かは、取り込みで確かめない（正しい書き出しを拒むため）。
 - `not_issued` の人も、取り込むと `awaiting_reissue` になる。停止・無効はそのまま残る。`--reissue-imported-admin` は `active` の管理者だけに使えるようにする。
 - 行を鍵でまとめる前に、重なりを規則の符号つきで拒む。
@@ -1135,10 +1137,26 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 | 利用状態の履歴の応答は `{ changes: [...] }`。項目は `usageRevision`・`statusBefore`・`statusAfter`・`changedAt`・`reason`・`actorKind`・`changedBy`・`approvalKind`・`approvedBy`、人は `{ userId, displayName }`（6.5） | `….The_history_is_newest_first_…` |
 | 最後のログインは、ログインに成功したときだけ書く。移行では `auth_event` の最後の成功から埋める（FORCE つきの行単位のセキュリティを、移行の中だけ外して戻す） | `….The_last_login_is_recorded_…`、`Issue84UsageMigrationTests` |
 | 医師コードの対応の一覧に `userId`・`usageStatus` を足す（18節の (i)）。名簿の公開の口 `IStaffDirectory.GetAccountsAsync` を足した。使うのはこの一覧だけ。読めるのは今までどおり `billing.operate.view` の職種（医事・医師・看護師）で、対応づける管理者は、管理者の職種だけでは読めない（#427 からの決まり。#84 では変えない） | `Issue84PhysicianLinkListTests` |
+| 無効の職員の職種を変える要求は 409 `staff-disabled`（SA-19）。先に「有効に戻す」申請が要る。承認の前に対象が無効になった職種の申請も、承認で同じ 409（実装Bで作った） | `Issue84ApprovalRequestTests.SA19_the_roles_of_a_disabled_person_…`、`Issue84ApprovalInvalidationTests` |
+| 理由・本人確認の方法に、NUL と対にならないサロゲートがあれば 400（DB が保存できず 500 になっていた。#1257 の動作確認。実装Bで直した） | `Issue84ApprovalRequestTests.A_reason_that_the_database_cannot_store_…` |
+| パスワードの変更は、利用者の行をロックした後に、セッションと利用状態を読み直す。待つ間に終わっていれば 401 で何も変えない（#1257 の申し送り。実装Bで直した） | `Issue84ApprovalDecidedInImplementationTests.A_password_change_that_waited_…` |
 | 取り込みで拒む規則の符号と、操作した人のその時点の職種を確かめないこと | `Issue84UsageImportRulesTests`、`tenant-export.md` 32節 |
 
 - 承認つきの行が指す申請・決定への外部キー（5.4・5.5）は、その表を作る実装Bで足す。それまで、API は承認つきの行を作らず、取り込みは拒む（`access.usage_approval_unknown`）。
 - `not_issued`（5.1）、`roles_revision`・`registered_by`（5.2）、`PUT …/roles` の `rolesRevision` は、使う実装（B・C）で足す。
+
+### 21.2 実装Bで決めたこと
+
+| 決めたこと | 試験 |
+| --- | --- |
+| **`before_approval` の行は、有効にする前の医療機関にだけ、実行用の利用者からも入れられる。** 5.4 は「取り込みは所有者」と書いていたが、実際の取り込みは実行用の利用者で、1つのトランザクションで書く（`tenant-export.md` 6.2節の5）。医療機関の状態は `zero_app` に SELECT しかなく、作るのも有効にするのも所有者の接続なので、アプリの接続を奪っても、使われている医療機関にこの行は足せない。有効にしていない医療機関には、だれもログインできない | `Issue84ApprovalDecidedInImplementationTests.A_row_older_than_approvals_…`、`Issue84ApprovalDatabaseTests.SA11_the_application_cannot_write_…` |
+| 送り直しの「同じ中身」は、対象・求める値・版番号だけで比べ、理由は比べない。202 の応答に、先に記録した理由が入るので、違えば画面で分かる | `Issue84ApprovalRequestTests.SA19_sending_the_same_change_twice_…` |
+| `approveBlockedBy` に、`last_admin` のほか `staff_disabled`・`not_supported` を足した（6.5）。承認を断る 409 の符号は `staff-disabled`・`not-supported`。却下・取り下げはできる | `….The_preview_says_staff_disabled_…`、`….A_request_for_a_permission_setting_cannot_be_approved_…` |
+| 申請の一覧は新しい順で、上限を置かない（1つの医療機関の職員の数は限られ、承認待ちは対象ごとに1つ）。知らない状態の絞り込みと、形の違う申請の ID は 400 | `….An_unknown_status_or_a_broken_request_id_is_400` |
+| `--allow-self-approval` は、すでに認めていれば何も変えず 0 で終わる。医療機関コードの打ち直しを待つ間はロックを持たず、書く直前に、ロックの下でもう一度確かめる | `Issue84AllowSelfApprovalCommandTests` |
+| 開発用の医療機関は、兼務の履歴がないときに1度だけ、運用者の操作として兼務を認める（21節） | `scripts/dev-app.sh` で確かめた |
+| 書き出し・取り込みの職種の履歴のつながりと「直前の職種」は、時刻でなく番号の順で見る。サーバーの時計が戻った正しい書き出しを拒まないため | `Issue84ApprovalImportRulesTests.A_history_whose_clock_went_back_…` |
+| 取り込みの規則の符号 | `Issue84ApprovalImportRulesTests`、`tenant-export.md` 34節 |
 
 ## 22. 未決事項・別のチケットの候補
 

@@ -131,7 +131,7 @@ public static class PortableStaffChecks
 }
 
 /// <summary>
-/// 時点の職種：その職員の職種の変更の履歴（変更の日時と番号の順）で、その時点より後の最初の変更の「変更前」。なければいまの職種
+/// 時点の職種：その職員の職種の変更の履歴（番号の順）で、その時点より後の最初の変更の「変更前」。なければいまの職種
 /// （tenant-export.md 3.3節の (B)。いまの職種で確かめると、後で職種が変わった職員の過去の行を誤って拒むため）。
 /// </summary>
 internal sealed class StaffRoleTimeline
@@ -143,30 +143,32 @@ internal sealed class StaffRoleTimeline
     {
         _current = staff.ToDictionary(s => s.Staff, s => s.Roles);
         _changes = changes.GroupBy(c => c.Staff)
-            .ToDictionary(g => g.Key, g => g.OrderBy(c => c.At).ThenBy(c => c.Id).Select(c => (c.At, c.Id, c.Before)).ToList());
+            .ToDictionary(g => g.Key, g => g.OrderBy(c => c.Id).Select(c => (c.At, c.Id, c.Before)).ToList());
     }
 
     public bool Exists(StaffId staff) => _current.ContainsKey(staff);
 
+    /// <summary><paramref name="at"/> の時点の職種。同じ時刻の変更は、効いたものとして扱う。</summary>
+    public IReadOnlySet<StaffRole>? RolesAt(StaffId staff, DateTime at) => Before(staff, c => c.At > at);
+
     /// <summary>
-    /// (<paramref name="at"/>, <paramref name="beforeChangeId"/>) の時点の職種。変更の行そのものを確かめるときは、その行の番号を渡す
-    /// （同じ時刻の自分の変更は、まだ効いていないものとして扱う）。ほかの行は、同じ時刻の変更を効いたものとして扱う。
+    /// 番号 <paramref name="changeId"/> の変更の直前の職種（自分の変更も、まだ効いていない）。変更の行そのものを確かめるときに使う。
+    /// 時刻でなく番号の順で見る：サーバーの時計が戻った正しい書き出しを拒まないため（staff-administration.md 14節）。
     /// </summary>
-    public IReadOnlySet<StaffRole>? RolesAt(StaffId staff, DateTime at, long beforeChangeId = long.MaxValue)
+    public IReadOnlySet<StaffRole>? RolesBeforeChange(StaffId staff, long changeId) => Before(staff, c => c.Id >= changeId);
+
+    private IReadOnlySet<StaffRole>? Before(StaffId staff, Func<(DateTime At, long Id, IReadOnlySet<StaffRole> Before), bool> later)
     {
         if (!_current.TryGetValue(staff, out var current))
         {
             return null;
         }
 
-        if (_changes.TryGetValue(staff, out var changes))
+        foreach (var change in _changes.TryGetValue(staff, out var changes) ? changes : [])
         {
-            foreach (var change in changes)
+            if (later(change))
             {
-                if (change.At > at || (change.At == at && change.Id >= beforeChangeId))
-                {
-                    return change.Before;
-                }
+                return change.Before;
             }
         }
 
@@ -257,10 +259,10 @@ internal sealed class PortableStaffCheck(IUnitOfWork unitOfWork) : IPortableStaf
 }
 
 /// <summary>
-/// 利用者の識別と利用状態・職員・職種の変更の履歴・利用状態の変更の履歴（tenant-export.md 4.2節・5.3節・32節）。パスワードのハッシュ値・二要素認証の秘密などは書き出さず、
+/// 利用者の識別と利用状態・職員・申請と決定・職種の変更の履歴・利用状態の変更の履歴（tenant-export.md 4.2節・5.3節・32節・34節）。パスワードのハッシュ値・二要素認証の秘密などは書き出さず、
 /// 取り込み先では再発行を待つ状態で作る（6.3節、ADR-0028 の決定5）。
 /// </summary>
-internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantContext tenantContext) : ITenantPortableSection
+internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITenantContext tenantContext) : ITenantPortableSection
 {
     /// <summary>形の版で、利用状態と利用状態の変更の履歴を足した版（#84、docs/specs/staff-administration.md 14節。tenant-export.md 32節）。</summary>
     internal const int UsageSinceFormatVersion = 36;
@@ -280,10 +282,17 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
         ["id", "userId", "revision", "statusBefore", "statusAfter", "actorKind", "changedBy", "approvalKind", "changeRequestId", "approvedBy", "reason", "changedAt"],
         SinceFormatVersion: UsageSinceFormatVersion);
 
-    internal static readonly PortableItemType Staff = new("access.staff", "access/staff.ndjson", ["id", "userId", "roles", "createdAt"]);
+    internal static readonly PortableItemType Staff = new("access.staff", "access/staff.ndjson", ["id", "userId", "roles", "createdAt", "rolesRevision"],
+        FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal) { ["rolesRevision"] = ApprovalSinceFormatVersion });
 
     internal static readonly PortableItemType RoleChange = new("access.staff_role_change", "access/staff_role_change.ndjson",
-        ["id", "staffId", "changedBy", "changedAt", "rolesBefore", "rolesAfter", "reason"]);
+        ["id", "staffId", "changedBy", "changedAt", "rolesBefore", "rolesAfter", "reason", "changeRequestId", "approvedBy", "approvalKind"],
+        FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["changeRequestId"] = ApprovalSinceFormatVersion,
+            ["approvedBy"] = ApprovalSinceFormatVersion,
+            ["approvalKind"] = ApprovalSinceFormatVersion,
+        });
 
     /// <summary>形の版で、医療機関の届け出た情報の版を足した版（#910、docs/specs/prescription-slips.md 13節。tenant-export.md 22節）。</summary>
     internal const int FacilityProfileSinceFormatVersion = 20;
@@ -295,7 +304,7 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
 
     public string Section => "access";
 
-    public IReadOnlyList<PortableItemType> ItemTypes { get; } = [User, Staff, RoleChange, UsageChange, FacilityProfile];
+    public IReadOnlyList<PortableItemType> ItemTypes { get; } = [User, Staff, ChangeRequest, ChangeDecision, RoleChange, UsageChange, FacilityProfile];
 
     public async Task ExportAsync(IPortableWriter writer, CancellationToken cancellationToken)
     {
@@ -306,9 +315,13 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
             FROM access.user_account WHERE tenant_id = @tenant ORDER BY id
             """,
             cancellationToken);
-        await WriteAsync(writer, Staff, "SELECT id, user_id, roles, created_at FROM access.staff WHERE tenant_id = @tenant ORDER BY id", cancellationToken);
+        await WriteAsync(writer, Staff, "SELECT id, user_id, roles, created_at, roles_revision FROM access.staff WHERE tenant_id = @tenant ORDER BY id", cancellationToken);
+        await ExportChangesAsync(writer, cancellationToken);
         await WriteAsync(writer, RoleChange,
-            "SELECT id, staff_id, changed_by, changed_at, roles_before, roles_after, reason FROM access.staff_role_change WHERE tenant_id = @tenant ORDER BY id",
+            """
+            SELECT id, staff_id, changed_by, changed_at, roles_before, roles_after, reason, change_request_id, approved_by, approval_kind
+            FROM access.staff_role_change WHERE tenant_id = @tenant ORDER BY id
+            """,
             cancellationToken);
         await WriteAsync(writer, UsageChange,
             """
@@ -348,7 +361,7 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
     public async Task ImportAsync(IPortableReader reader, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
-        var (users, staff, changes, usageChanges, profiles) = Parse(reader);
+        var (users, staff, requests, decisions, changes, usageChanges, profiles) = Parse(reader);
 
         var tenant = tenantContext.Required.Value;
         foreach (var (id, user) in users)
@@ -368,9 +381,12 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
 
         foreach (var (id, s) in staff)
         {
-            await ExecuteAsync("INSERT INTO access.staff (id, tenant_id, user_id, roles, created_at) VALUES (@id, @tenant, @user, @roles, @created)",
-                cancellationToken, ("id", id.Value), ("tenant", tenant), ("user", s.User.Value), ("roles", s.Roles), ("created", s.CreatedAt));
+            await ExecuteAsync("INSERT INTO access.staff (id, tenant_id, user_id, roles, created_at, roles_revision) VALUES (@id, @tenant, @user, @roles, @created, @revision)",
+                cancellationToken, ("id", id.Value), ("tenant", tenant), ("user", s.User.Value), ("roles", s.Roles), ("created", s.CreatedAt), ("revision", s.RolesRevision));
         }
+
+        // 履歴が申請と決定を外部キーで指すので、先に入れる（#84）。承認待ちの申請は、上で資格情報の版番号を進めたので、初めから「申請した人が変わった」になる。
+        await ImportChangesAsync([.. requests.Values], [.. decisions.Values], cancellationToken);
 
         // 職種の変更の番号（id）は、取り込み先の連番（IDENTITY）で振り直す（tenant-export.md 3.1節。#384）。書き出しの番号は並びを決めるのにだけ使い、
         // 書き出しの番号の順に入れる（同じ時点の変更の前後は番号の順で決まる：StaffRoleTimeline、StaffEndpoints の履歴）。番号を書き出したまま入れると、
@@ -381,11 +397,12 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
         {
             await ExecuteAsync(
                 """
-                INSERT INTO access.staff_role_change (tenant_id, staff_id, changed_by, changed_at, roles_before, roles_after, reason)
-                VALUES (@tenant, @staff, @by, @at, @before, @after, @reason)
+                INSERT INTO access.staff_role_change (tenant_id, staff_id, changed_by, changed_at, roles_before, roles_after, reason, change_request_id, approved_by, approval_kind)
+                VALUES (@tenant, @staff, @by, @at, @before, @after, @reason, @request::uuid, @approvedBy::uuid, @approval)
                 """,
                 cancellationToken, ("tenant", tenant), ("staff", c.Staff.Value), ("by", c.ChangedBy.Value), ("at", c.At),
-                ("before", c.Before), ("after", c.After), ("reason", c.Reason));
+                ("before", c.Before), ("after", c.After), ("reason", c.Reason),
+                ("request", OrNull(c.Approval.Request)), ("approvedBy", OrNull(c.Approval.ApprovedBy?.Value)), ("approval", c.Approval.Kind));
         }
 
         // 利用状態の変更の履歴（#84）。ID・版番号・時刻・理由は書き出しのまま入れる（番号の振り直しは要らない。版番号は利用者ごと）。
@@ -395,10 +412,11 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
                 """
                 INSERT INTO access.user_usage_change
                     (id, tenant_id, user_id, revision, status_before, status_after, actor_kind, changed_by, approval_kind, change_request_id, approved_by, reason, changed_at)
-                VALUES (@id, @tenant, @user, @revision, @before, @after, @actor, @by, @approval, NULL, NULL, @reason, @at)
+                VALUES (@id, @tenant, @user, @revision, @before, @after, @actor, @by, @approval, @request::uuid, @approvedBy::uuid, @reason, @at)
                 """,
                 cancellationToken, ("id", c.Id), ("tenant", tenant), ("user", c.User.Value), ("revision", c.Revision), ("before", c.Before), ("after", c.After),
-                ("actor", c.ActorKind), ("by", (object?)c.ChangedBy?.Value ?? DBNull.Value), ("approval", c.ApprovalKind), ("reason", c.Reason), ("at", c.At));
+                ("actor", c.ActorKind), ("by", (object?)c.ChangedBy?.Value ?? DBNull.Value), ("approval", c.Approval.Kind),
+                ("request", OrNull(c.Approval.Request)), ("approvedBy", OrNull(c.Approval.ApprovedBy?.Value)), ("reason", c.Reason), ("at", c.At));
         }
 
         // 医療機関の届け出た情報の版（#910）。版の番号の順に入れる（前の版への外部キーがあるため）。DB の CHECK・外部キーも取り込みで働く。
@@ -423,7 +441,7 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
     private sealed record UsageIn(string Status, int Revision, int CredentialRevision, DateTime? LastLoginAt);
 
     /// <summary>取り込む利用状態の変更の1件（値の形を確かめた後）。</summary>
-    private sealed record UsageChangeIn(Guid Id, UserId User, int Revision, string Before, string After, string ActorKind, UserId? ChangedBy, string ApprovalKind, string Reason, DateTime At);
+    private sealed record UsageChangeIn(Guid Id, UserId User, int Revision, string Before, string After, string ActorKind, UserId? ChangedBy, ApprovalIn Approval, string Reason, DateTime At);
 
     /// <summary>利用者の行の利用状態と版番号。足す前の形の版の書き出しでは、全員が有効・版0として読む。</summary>
     private static UsageIn ParseUsage(PortableRow row, bool hasUsage)
@@ -445,9 +463,8 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
             throw row.Violation("usageRevision", "value.out_of_range");
         }
 
-        // 取り込みで1つ進めるので、上限ちょうども入らない。
         var credential = row.Number32("credentialRevision");
-        return credential is >= 0 and < int.MaxValue
+        return credential is >= 0 and <= MaxImportedCredentialRevision
             ? new UsageIn(status, revision, credential, row.NullableTimestamp("lastLoginAt"))
             : throw row.Violation("credentialRevision", "value.out_of_range");
     }
@@ -456,10 +473,11 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
     /// 利用状態の変更の履歴を読み、書き出しの中だけで決まる決まりを確かめる（docs/specs/staff-administration.md 14節、tenant-export.md 32節）：
     /// ID と「利用者・版番号」は重ならない。移り変わりと行為者・承認の組は DB の CHECK と同じ。指す利用者は書き出しの中にいる。
     /// 版番号は1から飛ばずに続き、最初の「前」は有効、「後」は次の「前」とつながり、最後の「後」と版番号は利用者の行と同じ（履歴のない利用者は有効・版0）。
-    /// 承認つきの変更（申請と決定）は、その表を足す実装Bまで作れないので拒む。操作した人のその時点の職種と、変更の時刻の前後は確かめない
+    /// 承認つきの変更は、承認された申請と、対象・申請者・承認した人・版番号まで1つずつ合うことを確かめる。操作した人のその時点の職種と、変更の時刻の前後は確かめない
     /// （時計が戻った端末や同じ時刻の変更の正しい書き出しを拒まないため）。拒む理由には値を出さない。
     /// </summary>
-    private static List<UsageChangeIn> ParseUsageChanges(IPortableReader reader, Dictionary<UserId, (PortableRow Row, UsageIn Usage)> users)
+    private static List<UsageChangeIn> ParseUsageChanges(IPortableReader reader, Dictionary<UserId, (PortableRow Row, UsageIn Usage)> users,
+        Func<StaffId, UserId> userOf, Dictionary<Guid, RequestIn> requests, Dictionary<Guid, DecisionIn> decisions, HashSet<Guid> used)
     {
         var changes = new List<(PortableRow Row, UsageChangeIn Change)>();
         var ids = new HashSet<Guid>();
@@ -513,23 +531,22 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
                 throw row.Violation("changedBy", "reference.missing");
             }
 
-            var approval = row.Text("approvalKind");
-            if (approval is not (UserUsageChange.ApprovalNotRequired or UserUsageChange.ApprovalOperator)
-                || row.NullableUuid("changeRequestId") is not null || row.NullableUuid("approvedBy") is not null)
+            var approval = new ApprovalIn(row.Text("approvalKind"), row.NullableUuid("changeRequestId"), row.NullableId<UserId>("approvedBy"));
+            if (approval.Kind is UserUsageChange.ApprovalNotRequired or UserUsageChange.ApprovalOperator ? approval is not { Request: null, ApprovedBy: null } : !IsApproved(approval, changedBy))
             {
                 throw row.Violation("approvalKind", "access.usage_approval_unknown");
             }
 
-            if ((actor == UserUsageChange.ActorOperator) != (approval == UserUsageChange.ApprovalOperator))
+            if ((actor == UserUsageChange.ActorOperator) != (approval.Kind == UserUsageChange.ApprovalOperator))
             {
                 throw row.Violation("approvalKind", "access.usage_actor_mismatch");
             }
 
-            // 1人の管理者だけでできるのは、停止・停止の解除・停止を経た無効化まで。停止を経ない無効化と、無効からの戻しは、1人の操作の行としては通さない。
+            // 1人の管理者だけでできるのは、停止・停止の解除・停止を経た無効化まで。停止を経ない無効化と、無効からの戻しは、承認か運用者の操作の行だけを通す。
             var allowed = (before, after) switch
             {
                 (UsageStatuses.Active, UsageStatuses.Suspended) or (UsageStatuses.Suspended, UsageStatuses.Active) or (UsageStatuses.Suspended, UsageStatuses.Disabled) => true,
-                (UsageStatuses.Active, UsageStatuses.Disabled) or (UsageStatuses.Disabled, UsageStatuses.Active) => approval == UserUsageChange.ApprovalOperator,
+                (UsageStatuses.Active, UsageStatuses.Disabled) or (UsageStatuses.Disabled, UsageStatuses.Active) => approval.Kind != UserUsageChange.ApprovalNotRequired,
                 _ => false,
             };
             if (!allowed)
@@ -537,13 +554,12 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
                 throw row.Violation("statusAfter", "access.usage_transition_not_allowed");
             }
 
-            var reason = row.Text("reason");
-            if (string.IsNullOrWhiteSpace(reason) || reason.EnumerateRunes().Count() > PermissionSettings.ReasonMaxLength)
-            {
-                throw row.Violation("reason", "value.invalid");
-            }
+            RequireApproved(row, approval, changedBy, requests, decisions, used, request =>
+                request.Kind == (after == UsageStatuses.Disabled ? StaffChangeKinds.Disable : StaffChangeKinds.Reactivate)
+                && after != UsageStatuses.Suspended && (after != UsageStatuses.Active || before == UsageStatuses.Disabled)
+                && userOf(request.Staff!.Value) == user && request.BaseUsageRevision == revision - 1);
 
-            changes.Add((row, new UsageChangeIn(id, user, revision, before, after, actor, changedBy, approval, reason, row.Timestamp("changedAt"))));
+            changes.Add((row, new UsageChangeIn(id, user, revision, before, after, actor, changedBy, approval, ReasonOf(row), row.Timestamp("changedAt"))));
         }
 
         var byUser = changes.GroupBy(c => c.Change.User).ToDictionary(g => g.Key, g => g.OrderBy(c => c.Change.Revision).ToList());
@@ -678,6 +694,7 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
     private static ParsedAccess Parse(IPortableReader reader)
     {
         var hasUsage = FormatVersionOf(reader) >= UsageSinceFormatVersion;
+        var hasApprovals = FormatVersionOf(reader) >= ApprovalSinceFormatVersion;
         var users = new Dictionary<UserId, (PortableRow Row, LoginId LoginId, string DisplayName, DateTime CreatedAt, UsageIn Usage)>();
         foreach (var row in reader.Rows(User))
         {
@@ -689,7 +706,8 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
             }
         }
 
-        var staff = new Dictionary<StaffId, (PortableRow Row, UserId User, string[] Roles, IReadOnlySet<StaffRole> RoleSet, DateTime CreatedAt)>();
+        var roleChangeCounts = reader.Rows(RoleChange).GroupBy(r => r.Id<StaffId>("staffId")).ToDictionary(g => g.Key, g => g.Count());
+        var staff = new Dictionary<StaffId, (PortableRow Row, UserId User, string[] Roles, IReadOnlySet<StaffRole> RoleSet, DateTime CreatedAt, int RolesRevision)>();
         foreach (var row in reader.Rows(Staff))
         {
             var id = row.Id<StaffId>("id");
@@ -700,14 +718,15 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
             }
 
             var roles = row.TextArray("roles");
-            if (!staff.TryAdd(id, (row, user, roles, ParseRoles(row, "roles", roles), row.Timestamp("createdAt"))))
+            var revision = hasApprovals ? row.Number32("rolesRevision") : roleChangeCounts.GetValueOrDefault(id); // 足す前の形の版では、履歴の行数（移行で埋める値と同じ）
+            if (!staff.TryAdd(id, (row, user, roles, ParseRoles(row, "roles", roles), row.Timestamp("createdAt"), revision)))
             {
                 throw row.Violation("id", "value.duplicate");
             }
         }
 
         var staffOfUser = staff.GroupBy(s => s.Value.User).ToDictionary(g => g.Key, g => g.First().Key);
-        var changes = new List<(PortableRow Row, long Id, StaffId Staff, UserId ChangedBy, DateTime At, string[] Before, string[] After, string Reason)>();
+        var changes = new List<(PortableRow Row, long Id, StaffId Staff, UserId ChangedBy, DateTime At, string[] Before, string[] After, string Reason, ApprovalIn Approval)>();
         var changeIds = new HashSet<long>();
         foreach (var row in reader.Rows(RoleChange))
         {
@@ -734,16 +753,34 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
                 throw row.Violation("id", "value.duplicate");
             }
 
-            changes.Add((row, id, target, changedBy, row.Timestamp("changedAt"), before, after, row.Text("reason")));
+            changes.Add((row, id, target, changedBy, row.Timestamp("changedAt"), before, after, row.Text("reason"), RoleApprovalOf(row, hasApprovals, changedBy)));
         }
+
+        // 職種の版番号は、変更のたびに1つ進む（履歴の行数と同じ）。食い違いを通すと、申請の版番号の比べが成り立たない（#84）。
+        foreach (var (id, s) in staff)
+        {
+            if (s.RolesRevision != roleChangeCounts.GetValueOrDefault(id))
+            {
+                throw s.Row.Violation("rolesRevision", "access.roles_revision_mismatch");
+            }
+        }
+
+        var usageOfUser = users.ToDictionary(u => u.Key, u => u.Value.Usage);
+        var requests = ParseRequests(reader, usageOfUser, staff.ToDictionary(s => s.Key, s => new StaffFacts(s.Value.User, s.Value.RolesRevision)));
+        var decisions = ParseDecisions(reader, usageOfUser, requests);
+        var used = new HashSet<Guid>();
 
         // 職種の変更の履歴が、いまの職種とつながっていること（変更の後 ＝ 次の変更の前、最後の変更の後 ＝ いまの職種）。
         // 時点の職種は履歴から決めるので、食い違った履歴では時点の判断が成り立たない（3.3節の (B)）。
         foreach (var group in changes.GroupBy(c => c.Staff))
         {
-            var ordered = group.OrderBy(c => c.At).ThenBy(c => c.Id).ToList();
+            var ordered = group.OrderBy(c => c.Id).ToList();
             for (var i = 0; i < ordered.Count; i++)
             {
+                var (change, index) = (ordered[i], i);
+                RequireApproved(change.Row, change.Approval, change.ChangedBy, requests, decisions, used, request =>
+                    request.Kind == StaffChangeKinds.Roles && request.Staff == group.Key && request.BaseRolesRevision == index
+                    && SameRoles(change.Before, request.BaseRoles) && SameRoles(change.After, request.RequestedRoles));
                 var next = i + 1 < ordered.Count ? ParseRoles(ordered[i + 1].Row, "rolesBefore", ordered[i + 1].Before) : staff[group.Key].RoleSet;
                 if (!ParseRoles(ordered[i].Row, "rolesAfter", ordered[i].After).SetEquals(next))
                 {
@@ -758,19 +795,24 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
             changes.Select(c => (c.Id, c.Staff, c.At, (IReadOnlySet<StaffRole>)ParseRoles(c.Row, "rolesBefore", c.Before))));
         foreach (var change in changes)
         {
-            var roles = staffOfUser.TryGetValue(change.ChangedBy, out var changer) ? timeline.RolesAt(changer, change.At, change.Id) : null;
-            if (roles is null || !StaffRoleTimeline.Allows(roles, Operation.StaffRolesUpdate))
+            // 変更の直前の職種（自分の降格もここでは「直前」なので通る）。承認した人も、承認したときに同じ職種を持っていた（ロックの下で確かめている。#84）。
+            foreach (var (field, person) in new (string, UserId?)[] { ("changedBy", change.ChangedBy), ("approvedBy", change.Approval.ApprovedBy) })
             {
-                throw change.Row.Violation("changedBy", "role.not_held_at_time");
+                if (person is { } user && (!staffOfUser.TryGetValue(user, out var changer) || timeline.RolesBeforeChange(changer, change.Id) is not { } roles
+                    || !StaffRoleTimeline.Allows(roles, Operation.StaffRolesUpdate)))
+                {
+                    throw change.Row.Violation(field, "role.not_held_at_time");
+                }
             }
         }
 
-        var usageChanges = ParseUsageChanges(reader, users.ToDictionary(u => u.Key, u => (u.Value.Row, u.Value.Usage)));
+        var usageChanges = ParseUsageChanges(reader, users.ToDictionary(u => u.Key, u => (u.Value.Row, u.Value.Usage)), id => staff[id].User, requests, decisions, used);
+        RequireHistories(requests, decisions, used);
 
         // 医療機関の届け出た情報の版（#910）。記録した職員の時点の職種は、上で確かめた職種の変更の履歴から決める。
         var profiles = ParseProfiles(reader, timeline);
 
-        return new ParsedAccess(users, staff, changes, usageChanges, profiles);
+        return new ParsedAccess(users, staff, requests, decisions, changes, usageChanges, profiles);
     }
 
     /// <summary>
@@ -786,8 +828,10 @@ internal sealed class AccessPortableSection(IUnitOfWork unitOfWork, ITenantConte
 
     private sealed record ParsedAccess(
         Dictionary<UserId, (PortableRow Row, LoginId LoginId, string DisplayName, DateTime CreatedAt, UsageIn Usage)> Users,
-        Dictionary<StaffId, (PortableRow Row, UserId User, string[] Roles, IReadOnlySet<StaffRole> RoleSet, DateTime CreatedAt)> Staff,
-        List<(PortableRow Row, long Id, StaffId Staff, UserId ChangedBy, DateTime At, string[] Before, string[] After, string Reason)> Changes,
+        Dictionary<StaffId, (PortableRow Row, UserId User, string[] Roles, IReadOnlySet<StaffRole> RoleSet, DateTime CreatedAt, int RolesRevision)> Staff,
+        Dictionary<Guid, RequestIn> Requests,
+        Dictionary<Guid, DecisionIn> Decisions,
+        List<(PortableRow Row, long Id, StaffId Staff, UserId ChangedBy, DateTime At, string[] Before, string[] After, string Reason, ApprovalIn Approval)> Changes,
         List<UsageChangeIn> UsageChanges,
         List<ProfileIn> Profiles);
 

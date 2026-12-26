@@ -135,11 +135,14 @@ public sealed class Browser
 
     public IReadOnlyDictionary<string, string> Cookies => _jar;
 
+    /// <summary>このブラウザがつなぐアプリの DB（準備で直接書く試験用の部品が使う。#84 の PutRolesAsync）。</summary>
+    public TestDatabase? Database { get; init; }
+
     /// <summary>いまの Cookie をそのまま持った別のブラウザ（盗まれた Cookie の再利用を試す）。</summary>
-    public Browser CopyCookies() => new(_client, _jar);
+    public Browser CopyCookies() => new(_client, _jar) { Database = Database };
 
     /// <summary>同じ入れ物（HTTP クライアント）で、指定した Cookie だけを持つ別のブラウザ。</summary>
-    public Browser WithCookies(IDictionary<string, string> cookies) => new(_client, cookies);
+    public Browser WithCookies(IDictionary<string, string> cookies) => new(_client, cookies) { Database = Database };
 
     /// <param name="antiforgeryToken">ヘッダーに付けるトークンを指定の値にする（別のブラウザのトークンを付ける試験）。</param>
     public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, bool withAntiforgery = true, string? antiforgeryToken = null, (string Name, string Value)? extraHeader = null)
@@ -255,7 +258,7 @@ public abstract class AuthTestBase : IAsyncLifetime
     }
 
     protected Browser NewBrowser() =>
-        new(_app.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false }));
+        new(_app.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false })) { Database = _root.Database };
 
     /// <summary>
     /// 接続元（IPアドレス）を指定したブラウザ（#146）。試験用の部品（<see cref="SourceIpStartupFilter"/>）が
@@ -265,7 +268,7 @@ public abstract class AuthTestBase : IAsyncLifetime
     {
         var client = _app.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false });
         client.DefaultRequestHeaders.Add(SourceIpStartupFilter.Header, sourceIp);
-        return new Browser(client);
+        return new Browser(client) { Database = _root.Database };
     }
 
     /// <summary>架空の医療機関を作る（運用者のコマンド。実在する）。</summary>

@@ -31,7 +31,7 @@
 
 ### 2.2 `access.staff_role_change`（職種の変更の記録。追記だけ）
 
-変更した管理者（`changed_by`）、日時、変更前後の職種、理由（1〜500文字）。`zero_app` は INSERT・SELECT だけ。同じ組み合わせへの変更は変更ではないので記録しない（二重送信で増えない）。理由は自由入力なので、ログには出さない。
+申請した管理者（`changed_by`）、適用した日時、変更前後の職種、理由（1〜500文字）と、承認の種類・申請・承認した管理者（#84。`staff-administration.md` 5.4）。職種は、申請の承認を経ないと変わらない。`zero_app` は INSERT・SELECT だけ。同じ組み合わせへの変更は変更ではないので記録しない（二重送信で増えない）。理由は自由入力なので、ログには出さない。
 
 ### 2.3 `access.authorization_denial`（拒否の記録。追記だけ）
 
@@ -56,7 +56,7 @@
 
 ### 3.1 操作の定義（`Operation`）
 
-`Operation` は「識別子・情報の区分・操作の種類（参照・作成・更新・確定）」の組（NFR-008 の1）。REQ-701 の表の行ごとに書く操作と見る操作（識別子の末尾 `.view`）を定義した。限定つきの欄（「食物アレルギーのみ○」など）は、限定の中身を別の操作（`allergy.record.food` など）に分けた。管理の操作（`staff.roles.update`・`staff.roles.read`・`settings.update`・`settings.read`・`user.credentials.update`、#84 で足した `staff.manage`・`staff.read`）は管理者だけ。M3 以降のモジュールは、`Operation` に操作を、`PermissionTable` に行を足してから `.RequireOperation(Operation.X)` で使う（#85 の受入条件6）。
+`Operation` は「識別子・情報の区分・操作の種類（参照・作成・更新・確定）」の組（NFR-008 の1）。REQ-701 の表の行ごとに書く操作と見る操作（識別子の末尾 `.view`）を定義した。限定つきの欄（「食物アレルギーのみ○」など）は、限定の中身を別の操作（`allergy.record.food` など）に分けた。管理の操作（`staff.roles.update`・`staff.roles.read`・`settings.update`・`settings.read`・`user.credentials.update`、#84 で足した `staff.manage`・`staff.read`・`staff.approve`）は管理者だけ。M3 以降のモジュールは、`Operation` に操作を、`PermissionTable` に行を足してから `.RequireOperation(Operation.X)` で使う（#85 の受入条件6）。
 
 見る操作（`.view`）は「その行の書く操作の対象を見る」ことだけを表す。許すのはその行で「○」か「閲」の職種で、「×」「―」の欄は拒み、「△」の欄は設定で書く操作を広げたときだけ許す。たとえば看護師は既定では `patient.register.view` を通らない。患者の基本情報を見るといった、行の書く操作と切り離した参照は、`patient.register.view` を流用せず、参照だけの操作と表の行を別に足す。患者の検索・基本情報の閲覧は `patient.basic.read`（医師・看護師・管理栄養士・医事職員が「○」、管理者は「×」。`Operation.cs`・`PermissionTable.cs`、#87、`patients.md` 5節）として定義済み。ほかの参照が要るときも同じ形で足す（臨床安全レビューの申し送り2「見えない項目を『なし』と表示しない」と合わせて扱う）。
 
@@ -78,8 +78,9 @@
 
 | メソッドとパス | 操作（既定で許す職種） | 入力 | 出力・失敗 |
 | --- | --- | --- | --- |
-| `PUT /api/admin/staff/{staffId}/roles` | `staff.roles.update`（管理者） | `{ roles: [...], reason }`。職種は1つ以上・重ならない既知の名前。理由1〜500文字。知らない項目は 400 | 200 `{ roles }`。見えない職員は 404（別の医療機関も同じ本文）。外した後に使える管理者（`staff-administration.md` 4.2）がいなくなるなら 409 `last-admin`（#84 から、利用停止・無効の管理者と、パスワードか2つ目の要素のない管理者は数えない）。ロックの後に、操作した人が使える管理者でないかセッションが終わっていれば 403 `not-allowed` で拒否を記録する |
+| `PUT /api/admin/staff/{staffId}/roles` | `staff.roles.update`（管理者） | `{ roles: [...], reason, rolesRevision }`。職種は1つ以上・重ならない既知の名前。理由1〜500文字。知らない項目は 400 | #84 から、申請を作って 202（別の管理者の承認で変わる。`staff-administration.md` 6.2）。自分で承認できる医療機関と今と同じ職種は 200 `{ roles, rolesRevision, selfApproval }`。見ている版番号が古ければ 409。見えない職員は 404（別の医療機関も同じ本文）。外した後に使える管理者（`staff-administration.md` 4.2）がいなくなるなら 409 `last-admin`（#84 から、利用停止・無効の管理者と、パスワードか2つ目の要素のない管理者は数えない）。ロックの後に、操作した人が使える管理者でないかセッションが終わっていれば 403 `not-allowed` で拒否を記録する |
 | `GET /api/admin/staff/{staffId}/roles/history` | `staff.roles.read`（管理者） | なし | 変更の記録（変更者の利用者ID、日時、前後、理由）。見えなければ 404 |
+| `GET /api/admin/staff-changes`・`…/{id}`・`POST …/{id}/approve`・`…/reject`・`…/withdraw`・`GET`・`PUT /api/admin/approval-policy` | `staff.read`・`staff.approve`・`staff.manage`（管理者） | 権限の変更の申請・承認・却下・取り下げと、兼務（#84 の実装B） | `staff-administration.md` 4.3・4.4・6節・21.2 |
 | `POST /api/admin/staff/{staffId}/usage`・`GET …/usage/history` | `staff.manage`・`staff.read`（管理者） | 利用停止・解除・無効化と履歴（#84） | `staff-administration.md` 6.2〜6.4・21.1 |
 | `GET /api/settings` | `settings.read`（管理者） | なし | 権限の設定ごとに、キー・操作・候補・既定値・有効な値・出どころ・revision |
 | `PUT /api/settings/{key}` | `settings.update`（管理者） | `{ value, useDefault, expectedRevision, reason }`（tenant-settings.md 8節） | 定義にないキーは 404（医師だけの操作を広げるキーはない）。値・理由の不正は 400。revision の食い違い（二重送信を含む）は 409 といまの値。同じキーへの同時の変更は行のロック（`FOR UPDATE`）で1つずつにし、後の要求は 409 |

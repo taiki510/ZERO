@@ -39,6 +39,11 @@ internal static class DatabasePrivilegeManifest
         // #84（docs/specs/staff-administration.md 5.5）。利用状態の変更の履歴は追記だけ（性格「確定版・保存期間あり」）。
         // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
         ["access.user_usage_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // #84 の実装B（docs/specs/staff-administration.md 5.3・5.4・5.6）。申請・決定・兼務の変更の履歴は追記だけ。兼務の今の値だけは書き換える。
+        ["access.staff_change_request"] = new("SELECT", "INSERT"),
+        ["access.staff_change_decision"] = new("SELECT", "INSERT"),
+        ["access.approval_policy_change"] = new("SELECT", "INSERT"),
+        ["access.approval_policy"] = new("SELECT", "INSERT", "UPDATE"),
         ["access.authorization_denial"] = new("SELECT", "INSERT"),
         ["access.permission_setting"] = new("SELECT", "INSERT", "UPDATE"),
         ["access.permission_setting_change"] = new("SELECT", "INSERT"),

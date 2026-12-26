@@ -145,7 +145,12 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         // 利用状態・2つの版番号・最後のログイン（#84、staff-administration.md 14節。形の版36）
         ["access/user.ndjson"] = ["id", "loginId", "displayName", "createdAt", "usageStatus", "usageRevision", "credentialRevision", "lastLoginAt"],
         ["access/staff.ndjson"] = ["id", "userId", "roles", "createdAt"],
-        ["access/staff_role_change.ndjson"] = ["id", "staffId", "changedBy", "changedAt", "rolesBefore", "rolesAfter", "reason"],
+        ["access/staff_role_change.ndjson"] = ["id", "staffId", "changedBy", "changedAt", "rolesBefore", "rolesAfter", "reason", "changeRequestId", "approvedBy", "approvalKind"],
+        // 申請と決定（#84 の実装B。形の版38）
+        ["access/staff_change_request.ndjson"] =
+            ["id", "kind", "staffId", "baseRoles", "baseRolesRevision", "baseUsageRevision", "requestedRoles", "settingKey", "baseSettingRevision", "baseSettingValue", "requestedSettingValue",
+             "basePolicyRevision", "reason", "requesterUsageRevision", "requesterRolesRevision", "requesterCredentialRevision", "requestedBy", "requestedAt", "expiresAt"],
+        ["access/staff_change_decision.ndjson"] = ["changeRequestId", "outcome", "requestedBy", "decidedBy", "decidedAt", "approvalKind", "reason"],
         // 利用状態の変更の履歴（#84。形の版36）
         ["access/user_usage_change.ndjson"] =
             ["id", "userId", "revision", "statusBefore", "statusAfter", "actorKind", "changedBy", "approvalKind", "changeRequestId", "approvedBy", "reason", "changedAt"],
@@ -518,6 +523,11 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         Check("access/staff.ndjson", "userId", users);
         Check("access/staff_role_change.ndjson", "staffId", staff);
         Check("access/staff_role_change.ndjson", "changedBy", users);
+        Check("access/staff_role_change.ndjson", "approvedBy", users);
+        Check("access/staff_change_request.ndjson", "staffId", staff);
+        Check("access/staff_change_request.ndjson", "requestedBy", users);
+        Check("access/staff_change_decision.ndjson", "requestedBy", users);
+        Check("access/staff_change_decision.ndjson", "decidedBy", users);
         Check("access/user_usage_change.ndjson", "userId", users);
         Check("access/user_usage_change.ndjson", "changedBy", users);
         Check("patients/patient.ndjson", "registeredBy", staff);

@@ -387,14 +387,17 @@ namespace Zero.Modules.Access.Migrations
                 """);
 
             // 「この仕組みより前」の行は、申請も承認も要らない。アプリの接続（zero_app）が新しく書けると承認を飛ばせるので、
-            // 表の所有者（取り込み）のほかからは入れさせない（5.4）。
+            // 使われている医療機関では、表の所有者のほかからは入れさせない（5.4）。取り込みは実行用の利用者で書くので（tenant-export.md 6.2節の5）、
+            // まだ有効にしていない医療機関（取り込みの間だけ。だれもログインできない）には入れられるようにする。医療機関の状態は、
+            // zero_app には SELECT だけがあり、作るのも有効にするのも所有者の接続なので、アプリの接続を奪っても、この条件は作れない。
             migrationBuilder.Sql("""
                 CREATE FUNCTION access.refuse_before_approval() RETURNS trigger
                 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp
                 AS $$
                 BEGIN
-                    IF NOT pg_has_role(current_user, (SELECT relowner FROM pg_class WHERE oid = TG_RELID), 'USAGE') THEN
-                        RAISE EXCEPTION 'before_approval rows can only be written by the owner of the table' USING ERRCODE = 'insufficient_privilege';
+                    IF NOT pg_has_role(current_user, (SELECT relowner FROM pg_class WHERE oid = TG_RELID), 'USAGE')
+                       AND NOT EXISTS (SELECT 1 FROM tenancy.tenant t WHERE t.id = NEW.tenant_id AND t.status = 'inactive') THEN
+                        RAISE EXCEPTION 'before_approval rows can only be written by the owner of the table or while the tenant is being imported' USING ERRCODE = 'insufficient_privilege';
                     END IF;
                     RETURN NEW;
                 END

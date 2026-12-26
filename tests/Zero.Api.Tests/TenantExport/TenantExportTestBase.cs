@@ -88,7 +88,7 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         });
 
         public Browser NewBrowser() =>
-            new(App.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false }));
+            new(App.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false })) { Database = Database };
 
         public async ValueTask DisposeAsync()
         {
@@ -154,8 +154,8 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
 
     protected static async Task ImportOkAsync(TargetSite target, string folder)
     {
-        var (exit, _) = await ImportAsync(target, folder);
-        Assert.Equal(0, exit);
+        var (exit, output) = await ImportAsync(target, folder);
+        Assert.True(exit == 0, $"取り込みが {exit} で終わった：{output}");
     }
 
     /// <summary>取り込んだ管理者を運用者の口で戻す。成功なら鍵（バイト列）を返す。</summary>
@@ -325,6 +325,8 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
              "second_factor_last_step", "unfamiliar_failure_count", "unfamiliar_window_started_at", "unfamiliar_locked_until", "credential_status"]),
         ("access.staff", "access.staff", "access/staff.ndjson", []),
         ("access.staff_role_change", "access.staff_role_change", "access/staff_role_change.ndjson", []),
+        ("access.staff_change_request", "access.staff_change_request", "access/staff_change_request.ndjson", []), // #84 の実装B（staff-administration.md 14節）
+        ("access.staff_change_decision", "access.staff_change_decision", "access/staff_change_decision.ndjson", []),
         ("access.user_usage_change", "access.user_usage_change", "access/user_usage_change.ndjson", []), // #84（staff-administration.md 14節）
         ("patients.patient", "patients.patient", "patients/patient.ndjson", []),
         ("patients.patient_number_counter", "patients.patient_number_counter", "patients/patient_number_counter.ndjson", []),

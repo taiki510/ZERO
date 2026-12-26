@@ -101,7 +101,7 @@ public sealed class Issue84DecidedInImplementationTests : Issue84UsageTestBase
         var requests = new Func<Task<HttpResponseMessage>>[]
         {
             () => StaffUsage.SendAsync(admin, nurse.StaffId, StaffUsage.Suspended, 0),
-            () => admin.SendAsync(HttpMethod.Put, $"/api/admin/staff/{nurse.StaffId}/roles", new { roles = Clerk, reason = "配置換え（試験）" }),
+            () => admin.SendAsync(HttpMethod.Put, $"/api/admin/staff/{nurse.StaffId}/roles", new { roles = Clerk, reason = "配置換え（試験）", rolesRevision = 0 }),
             () => ResetAsync(admin, nurse),
         };
         List<Task<HttpResponseMessage>> waiting = [];
