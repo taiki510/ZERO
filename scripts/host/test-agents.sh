@@ -228,6 +228,59 @@ wait_done "$ID5"
 check "中に別の作業コピーがあれば、作業コピーを残す（中の書きかけを消さない）" '[[ -f "$R/.claude/worktrees/w-$ID5/.claude/worktrees/agent-x/wip.txt" ]]'
 "$A" ack "$ID4" "$ID5"
 
+echo "== 4b. 下書き・PRの版・まとめての片付け（#1267） =="
+W="$R/.claude/worktrees"
+# after <番号> <<'EOF'：担当が、終わる前に作業コピーで動かすコマンド
+after() { cat >"$F/spawn-$1.sh"; }
+run1() { local i; i="$(start "$1" "$2")"; wait_done "$i"; "$A" ack "$i"; echo "$i"; } # run1 <役割> <番号>：起動して終わりまで待つ
+export GIT_AUTHOR_NAME=test GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=test GIT_COMMITTER_EMAIL=t@example.invalid
+# 手元のどの ref からも届かず、GitHub の PR の先端（refs/pull/7/head）からだけ届くコミット
+G clone -q "$T/origin.git" "$T/pr" 2>/dev/null
+G -C "$T/pr" commit -q --allow-empty -m "PRの版"
+G -C "$T/pr" push -q origin HEAD:refs/pull/7/head
+reset_fake
+echo 'mkdir .drafts && echo 本文 >.drafts/review.md' | after 1901
+echo 'mkdir .drafts && echo 本文 >.drafts/review.md; grep -v drafts .gitignore >g; mv g .gitignore; git switch -qc old-ignore; git commit -qam x' | after 1902
+echo 'git fetch -q origin refs/pull/7/head; git checkout -q --detach FETCH_HEAD' | after 1903
+echo 'git fetch -q origin refs/pull/7/head; git checkout -q --detach FETCH_HEAD; git commit -q --allow-empty -m 書きかけ' | after 1904
+echo 'echo 変更 >>README.md; mkdir .drafts; echo 本文 >.drafts/a.md' | after 1905
+echo 'echo 本文 >review-1.md; mkdir .review-1; echo 本文 >".review-1/c.md"' | after 1906
+echo 'echo 本文 >review-1.md; mkdir -p docs; echo 設計 >docs/review-new.md' | after 1907
+echo 'rm .git' | after 1908
+echo 'mkdir .drafts && echo 本文 >.drafts/review.md' | after 1909
+D1="$(run1 code-reviewer 1901)"; D2="$(run1 code-reviewer 1902)"; D3="$(run1 code-reviewer 1903)"
+D4="$(run1 code-reviewer 1904)"; D5="$(run1 developer 1905)"; D6="$(run1 code-reviewer 1906)"
+D7="$(run1 developer 1907)"; D8="$(run1 developer 1908)"
+echo 1 >"$F/agent.rc"; D9="$(run1 code-reviewer 1909)"; rm -f "$F/agent.rc"
+OUT="$(ls "$W")"
+check "下書きの置き場（.drafts/）だけに残して終われば片付ける" '[[ ! -e "$W/w-$D1" ]]'
+check ".gitignore に置き場のない古い版を取り出していても片付ける" '[[ ! -e "$W/w-$D2" ]] && G -C "$R" rev-parse -q --verify old-ignore >/dev/null'
+check "PRの版をブランチなしで取り出して終わっても片付ける" '[[ ! -e "$W/w-$D3" ]]'
+check "ブランチにもPRにもないコミットがあれば残す" '[[ -d "$W/w-$D4" ]]'
+check "追跡中のファイルの変更があれば、下書きごと残す" '[[ -f "$W/w-$D5/.drafts/a.md" ]]'
+check "置き場の外の未追跡のファイルがあれば残す" '[[ -f "$W/w-$D6/review-1.md" && -f "$W/w-$D7/docs/review-new.md" ]]'
+check "作業コピーとして読めない（.git がない）ものは残す" '[[ -d "$W/w-$D8" ]]'
+check "失敗して終わった担当の下書きは残す" '[[ -f "$W/w-$D9/.drafts/review.md" ]]'
+# まとめての片付け。動いている担当（下書きだけ）と、担当のものでない作業コピーも置く
+echo 'echo 本文 >review-1.md' | after 1910
+echo 60 >"$F/sleep-1910"
+D10="$(start code-reviewer 1910)"
+for (( i = 0; i < 40; i++ )); do [[ -f "$W/w-$D10/review-1.md" ]] && break; sleep 0.25; done
+G -C "$R" worktree add -q --detach "$W/agent-y" HEAD
+# 前の版が残した、変更のない PR の版（今の終わりの片付けなら消えるもの）
+G -C "$R" worktree add -q --detach "$W/w-$D3" "$(G -C "$T/pr" rev-parse HEAD)"
+before="$(ls "$W")"
+OUT="$("$A" prune)"; RC=$?
+check "prune は消すものと残すものを出すだけで、何も消さない" '[[ $RC == 0 && "$(ls "$W")" == "$before" && -f "$W/w-$D6/review-1.md" ]] && grep -q "^消す  w-$D3 .*変更なし" <<<"$OUT" && grep -q "^消す  w-$D6 .*下書きだけ" <<<"$OUT" && [[ $(grep -c "^消す " <<<"$OUT") == 2 ]]'
+check "prune は残す理由を出す" 'grep -q "^残す  w-$D4 .*ブランチにもPRにもないコミット" <<<"$OUT" && grep -q "^残す  w-$D5 .*追跡中のファイルに変更" <<<"$OUT" && grep -q "^残す  w-$D7 .*docs/review-new.md" <<<"$OUT" && grep -q "^残す  w-$D8 .*読めない" <<<"$OUT" && grep -q "^残す  w-$D9 .*成功せずに終わった" <<<"$OUT" && grep -q "^残す  w-$D10 .*動いている" <<<"$OUT" && grep -q "^残す  w-$ID5 .*中に別の作業コピー" <<<"$OUT" && grep -q "^残す  agent-y .*担当の作業コピーではない" <<<"$OUT"'
+OUT="$(ZERO_AGENTS_MANUAL= "$A" prune --run 2>&1)"; RC=$?
+check "PMの周の印も手で使う印もなければ prune --run は消さない" '[[ $RC == 4 && "$(ls "$W")" == "$before" ]]'
+OUT="$("$A" prune --run)"; RC=$?
+check "prune --run は「消す」と出したものだけを消す" '[[ $RC == 0 && ! -e "$W/w-$D3" && ! -e "$W/w-$D6" && "$(ls "$W")" == "$(grep -vxF -e "w-$D3" -e "w-$D6" <<<"$before")" && -f "$W/w-$D10/review-1.md" && -f "$W/w-$D7/review-1.md" && -f "$W/w-$ID4/wip.txt" ]]'
+"$A" stop "$D10" >/dev/null; wait_done "$D10"; "$A" ack "$D10"
+rm -f "$F"/spawn-19*.sh "$F"/sleep-1910
+unset GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+
 echo "== 5. 中断の扱い =="
 mkdir -p "$st/20260101T000000Z-developer-192"
 printf 'role=developer\nticket=192\nstarted=1\n' >"$st/20260101T000000Z-developer-192/meta"
@@ -320,6 +373,7 @@ check "担当の標準入力に、PMの指示の後に連絡の受け取り方�
 OUT="$(printf '範囲を変えます。\033[31m全件の試験は流さない\n' | "$A" tell "$ID7" 2>&1)"; RC=$?
 inb=("$st/$ID7"/inbox/*-tell.txt)
 check "担当の標準入力に、コマンドを1つずつ打つことと、断られたら単純なコマンドに分けることの指示を足す（#811）" 'grep -q "^stdin=## コマンドの打ち方" "$F/agent-$n7.txt" && grep -q "^stdin=- コマンドは1つずつ打つ。つないだ形" "$F/agent-$n7.txt" && grep -q "^stdin=- 断られたら、同じ操作を押し通さず、許可されている単純なコマンドに分けて" "$F/agent-$n7.txt" && ! grep -q "コマンドの打ち方" "$st/$ID7/prompt.txt"'
+check "担当の標準入力に、道具を並べて呼ばないことと、接続の失敗の扱い（打ち直すのは実行前のフックの失敗だけ。検査をよけない）の指示を足す（#990）" 'grep -q "^stdin=- Bash・Edit・Write は同時に並べて呼ばず" "$F/agent-$n7.txt" && grep -q "^stdin=- .Connection closed by … port 22. は.*フック（.guard-….・.agent-role.sh.）の失敗ならコマンドは動いていない.*別の道具で検査をよけない.*動いたかを確かめてから" "$F/agent-$n7.txt"'
 check "tell で受け箱に置く。見出しに合言葉を付け、制御文字を取り除く" '[[ $RC == 0 && -f "${inb[0]}" ]] && head -n 1 "${inb[0]}" | grep -q "^【PMからの連絡 ${nonce7}】（連絡。" && grep -qx "範囲を変えます。\[31m全件の試験は流さない" "${inb[0]}"'
 check "list に未受領の連絡の数を出す" 'a_grep list -- "$ID7  developer  #193  実行中（連絡 未受領1件）"'
 check "show に、送った連絡と未受領を出す" 'a_grep show "$ID7" -- "tell  未受領  範囲を変えます。"'

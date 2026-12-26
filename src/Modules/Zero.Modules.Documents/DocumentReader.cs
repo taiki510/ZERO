@@ -1,5 +1,6 @@
 using System.Globalization;
 using Zero.Kernel.Identifiers;
+using Zero.Kernel.Printing;
 using Zero.Modules.Access;
 using Zero.Modules.Patients;
 using Zero.Modules.Reception;
@@ -77,18 +78,10 @@ internal sealed class DocumentReader(
     public static PaperCopy CopyOf(DocumentFacts f, VersionRow v)
     {
         var latest = f.All.Latest(v.DocumentId)!;
-        var replaced = latest.Id == v.Id ? null : $"第{latest.Number.ToString(CultureInfo.InvariantCulture)}版に置き換え";
-        var status = f.All.Cancellations.GetValueOrDefault(v.DocumentId) is { } cancelled
-            ? $"取消（{DocumentPaper.Slash(DocumentHttp.JapanDate(cancelled.CancelledAt))}{(replaced is null ? string.Empty : $"。この版は{replaced}")}）"
-            : replaced is null ? "最新" : $"訂正済み（{replaced}）";
-        var changed = f.DemographicsChanged(v) switch
-        {
-            [] => null,
-            ["name"] => "氏名",
-            ["birth_date"] => "生年月日",
-            _ => "氏名と生年月日",
-        };
-        return new PaperCopy("写し　" + status, changed is null ? null : $"※確定の後に、{changed}の登録が変わった", f.States,
+        var changed = f.DemographicsChanged(v);
+        return new PaperCopy(
+            PaperTexts.CopyStatus(latest.Id == v.Id ? null : latest.Number, f.All.Cancellations.GetValueOrDefault(v.DocumentId)?.CancelledAt),
+            PaperTexts.RegistrationChange(changed.Contains("name"), changed.Contains("birth_date")), f.States,
             DocumentState.Notices(f.All, v.DocumentId, f.All.VersionContents[v.Id], f.States));
     }
 

@@ -13,7 +13,7 @@
    - `gh pr merge` は1回のコマンドで1件ずつ、PR番号を数字で書いて実行する（`&&` でつなぐとフックが止める）。
 2. CIの `gate-guard` が関門の変更を検知していたら、`code-reviewer` と `security-reviewer` の承認を確かめてから `gh pr edit <番号> --add-label gate-change-approved` を付け、CIが通るのを待つ。
 3. 取り込む前に、そのPRのブランチを使っている担当の作業コピーを片付ける（作業コピーがブランチを使っていると、次の手順でローカルのブランチを消せずにエラーになるため）。
-   - `git worktree list` で、PRのブランチを使っている作業コピー（`scripts/agents.sh` の担当は `.claude/worktrees/w-<ID>`、Agent ツールの担当は `.claude/worktrees/agent-<ID>`）を探し、`git worktree remove <パス>` で消す。動いている担当（`scripts/agents.sh list` の実行中）の作業コピーは消さない。`agents.sh` の担当の作業コピーは、終わったときに書きかけがなければ自動で片付く。
+   - `git worktree list` で、PRのブランチを使っている作業コピー（`scripts/agents.sh` の担当は `.claude/worktrees/w-<ID>`、Agent ツールの担当は `.claude/worktrees/agent-<ID>`）を探し、`git worktree remove <パス>` で消す。動いている担当（`scripts/agents.sh list` の実行中）の作業コピーは消さない。`agents.sh` の担当の作業コピーは、終わったときに書きかけがなければ自動で片付く。残ってたまったものは、`scripts/agents.sh prune` で消すものと残すものを確かめてから `scripts/agents.sh prune --run` でまとめて消す（#1267）。
    - 消せなかったとき（未コミットの変更が残っているなど）は、`--force` を付けて消さない。パスと理由をサイクルの記録に書き、そのままにする。
    - 作業コピーを消せたら、Claude Code がその作業コピーと一緒に作ったブランチ `worktree-agent-<ID>` も `git branch -D` で消す。
 4. `gh pr merge <番号> --squash --delete-branch` で取り込む。チケットを終わらせるPRなら、Issueが閉じていなければ閉じ、状態ラベルを外す。設計メモ・受入テストのPR（`Refs #<番号>`）なら、実装のチケットは閉じず、`status:in-progress` だけを外す（`status:ready` は残し、次の周の着手候補に戻す）。取り込んだPRのレビューに推奨の指摘があれば、下の「レビューの推奨と外からの指摘」のとおり記録する。チケットを閉じたら（取り込まずに閉じたときも）、チケットに `【受入条件】全部満たした` か `【受入条件】残したもの：<要点>（<引き継いだチケット>）` のコメントを書き、`scripts/ticket-metrics.sh record <チケット番号>` で `docs/status/ticket-metrics.md` に行を書いて、周の記録と一緒に main に書く（`docs/process/ticket-metrics.md`）。

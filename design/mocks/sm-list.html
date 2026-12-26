@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：職員の一覧（#84）</title>
+<link rel="stylesheet" href="sm.css">
+</head>
+<body>
+<!--
+  docs/specs/staff-administration.md 20節の見本。SM1（20.4）。看護師がロックで入れない場面（管理者、08:52）。
+  患者の情報は出さない。氏名・利用者ID・医療機関はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 管理子　職種：管理者</span>
+    <span class="spacer"></span>
+    <button>システムの状態</button><button>自分のアカウント</button><button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">会計連携の設定</a></li>
+        <li><a href="#">受付の状態の名前の設定</a></li>
+        <li><a href="#">医療機関の情報の設定</a></li>
+        <li><a href="#">継続管理の設定</a></li>
+        <li><a href="#">検査会社</a></li>
+        <li><a href="#">医療機関のテンプレート</a></li>
+        <li><a href="#">問診の項目の設定</a></li>
+        <li><a href="#">測定の項目の設定</a></li>
+        <li><a href="#" aria-current="page">職員の管理</a></li>
+        <li class="sm-indent"><a href="#">申請（承認待ち 2件）</a></li>
+        <li class="sm-indent"><a href="#">管理者権限の一覧</a></li>
+        <li><a href="#">安全設定の確かめ</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>職員の管理</h1><span class="spacer"></span><button class="primary">職員を登録する</button></div>
+      <div class="screen-body">
+        <div class="filters"><span class="seg" role="group" aria-label="絞り込み"><button aria-pressed="true">無効を除く（9）</button><button aria-pressed="false">準備中・承認待ち（2）</button><button aria-pressed="false">利用停止中（1）</button><button aria-pressed="false">無効（1）</button><button aria-pressed="false">すべて（10）</button></span><span class="spacer"></span><span class="sub">08:52 時点の内容</span><button>一覧を読み直す</button><button>CSVで保存する</button></div>
+        <div class="list-wrap"><table class="list"><thead><tr><th></th><th>利用</th><th>氏名・利用者ID</th><th>職種</th><th>ログイン</th><th>印・申請</th></tr></thead><tbody>
+<tr><td class="sm-pick"></td><td><span class="state plain">有効</span></td><td><span class="sm-name">架空 一郎</span><span class="sm-id">dr-ichiro</span></td><td>医師</td><td>ログイン中（最後の操作 08:50）<span class="li-row2 sub">最後のログイン：今日 08:21</span></td><td><div class="sm-marks"></div></td></tr>
+<tr class="selected" aria-selected="true"><td class="sm-pick"><span class="sm-sel">選択中</span></td><td><span class="state plain">有効</span></td><td><span class="sm-name">架空 花子</span><span class="sm-id">ns-hanako</span></td><td>看護師</td><td>ログインしていない<span class="li-row2 sub">最後のログイン：2026/12/25 08:15</span></td><td><div class="sm-marks"><span class="mark caution">ロック中（09:07 まで）</span></div></td></tr>
+<tr><td class="sm-pick"></td><td><span class="state unconfirmed">利用停止中</span></td><td><span class="sm-name">架空 休美</span><span class="sm-id">ns-yasumi</span></td><td>看護師</td><td>ログインしていない<span class="li-row2 sub">最後のログイン：2026/11/28 08:10</span></td><td><div class="sm-marks"></div></td></tr>
+<tr><td class="sm-pick"></td><td><span class="state plain">有効</span></td><td><span class="sm-name">架空 栄</span><span class="sm-id">nt-sakae</span></td><td>管理栄養士</td><td>ログインしていない<span class="li-row2 sub">最後のログイン：2026/12/24 09:02</span></td><td><div class="sm-marks"></div></td></tr>
+<tr><td class="sm-pick"></td><td><span class="state plain">有効</span></td><td><span class="sm-name">架空 一郎</span><span class="sm-id">ck-ichiro</span></td><td>医事職員</td><td>ログイン中（最後の操作 08:51）<span class="li-row2 sub">最後のログイン：今日 08:30</span></td><td><div class="sm-marks"></div></td></tr>
+<tr><td class="sm-pick"></td><td><span class="state plain">有効</span></td><td><span class="sm-name">架空 守</span><span class="sm-id">mamoru</span></td><td>医事職員・管理者</td><td>ログインしていない<span class="li-row2 sub">最後のログイン：2026/12/25 18:03</span></td><td><div class="sm-marks"></div></td></tr>
+<tr><td class="sm-pick"></td><td><span class="state plain">有効</span></td><td><span class="sm-name">架空 受付</span><span class="sm-id">reception1</span></td><td>医事職員</td><td>ログインしていない<span class="li-row2 sub">最後のログイン：2026/12/25 12:40</span></td><td><div class="sm-marks"><span class="mark">共用に見える利用者ID</span></div></td></tr>
+<tr><td class="sm-pick"></td><td><span class="state plain">有効</span></td><td><span class="sm-name">架空 管理子（あなた）</span><span class="sm-id">kanriko</span></td><td>管理者</td><td>ログイン中（最後の操作 08:52）<span class="li-row2 sub">最後のログイン：今日 08:45</span></td><td><div class="sm-marks"></div></td></tr>
+<tr><td class="sm-pick"></td><td><span class="state plain">有効</span></td><td><span class="sm-name">架空 新太</span><span class="sm-id">dr-arata</span></td><td>職種なし</td><td>ログインしていない<span class="li-row2 sub">最後のログイン：まだない</span></td><td><div class="sm-marks"><span class="mark">最初のログインの準備中</span><span>申請：医師を付ける：承認待ち</span></div></td></tr>
+        </tbody></table></div>
+      </div>
+      <div class="selected-bar"><div><span class="who"><b>架空 花子</b></span>　利用者ID <span class="mono"><b>ns-hanako</b></span>　看護師　有効　ロック中（09:07 まで）</div><div class="acts"><button>職員を開く</button><button>ロックを解く</button><span class="spacer"></span><button class="heavy">利用を停止する</button></div></div>
+    </main>
+  </div>
+</div>
+
+</body>
+</html>

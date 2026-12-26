@@ -11,12 +11,21 @@ namespace Zero.Modules.Records;
 
 /// <summary>
 /// 引用の出所の今の状態（docs/specs/record-quotations.md 6.5）。予診は <see cref="Measurement"/>、検査結果は <see cref="Lab"/> に出所の値を持つ
-/// （検査結果は今の値のときだけ）。<see cref="SourceName"/>・<see cref="LinkNumbers"/> は検査結果だけ。
+/// （検査結果は今の値のときだけ）。<see cref="SourceName"/>・<see cref="LinkNumbers"/> と、本体の3つの項目は検査結果だけ。
 /// </summary>
 internal sealed record QuotationSourceState(
     string State, Guid? CurrentSourceId = null, bool BlockedCorrection = false, QuotableMeasurement? Measurement = null, QuotableLabValue? Lab = null,
     string? SourceName = null, IReadOnlyDictionary<LabResultLinkRef, int>? LinkNumbers = null)
 {
+    /// <summary>その報告の、この患者への結び付けを最後に取り消した日時（documents.md 7.4.2 の (a)）。</summary>
+    public DateTimeOffset? LastUnlinkedAt { get; init; }
+
+    /// <summary>同じ検体かもしれない別の報告の、この患者への結び付けの取消があるか（同 (b)）。</summary>
+    public bool SameSpecimenUnlinkExists { get; init; }
+
+    /// <summary>生きている結び付けで確認した医師がいるか（同 7.4.2）。</summary>
+    public bool ReviewedOnLiveLink { get; init; }
+
     public static readonly QuotationSourceState Unknown = new(QuotationCodes.Unknown);
 
     public static readonly QuotationSourceState NotOfPatient = new(QuotationCodes.NotOfPatient);
@@ -127,7 +136,10 @@ internal sealed partial class QuotationStore(
         return result;
 
         static QuotationSourceState OfPatient(string code, QuotedLabValueState.OfPatient s) =>
-            new(code, BlockedCorrection: s.BlockedCorrection, SourceName: s.SourceName, LinkNumbers: s.LinkNumbers);
+            new(code, BlockedCorrection: s.BlockedCorrection, SourceName: s.SourceName, LinkNumbers: s.LinkNumbers)
+            {
+                LastUnlinkedAt = s.LastUnlinkedAt, SameSpecimenUnlinkExists = s.SameSpecimenUnlinkExists, ReviewedOnLiveLink = s.ReviewedOnLiveLink,
+            };
     }
 
     /// <summary>下書きの試みの引用の行（外した行を含む。位置の順）。</summary>
@@ -276,8 +288,22 @@ internal sealed class QuotationView(
     /// <summary>引用の行に出る職員（予診を記録した職員）。名前を引くために呼ぶ側の一覧へ足す。</summary>
     public IEnumerable<StaffId> Staff => ofVersions.Cast<QuotationRow>().Concat(ofDrafts).Where(q => q.RecordedBy is not null).Select(q => q.RecordedBy!.Value);
 
-    public IReadOnlyList<object> OfVersion(RecordVersionId version, EncounterId? encounter, Func<StaffId, object> names) =>
-        ofVersions.Where(q => q.VersionId == version).Select(q => Json(q, encounter, names)).ToList();
+    /// <param name="forPrint">刷る前の窓の材料（同じ検体かもしれない別の報告の取消。documents.md 7.4.2）を足すか。版を刷れる職員（医師）の、1つの版の読みだけ。</param>
+    public IReadOnlyList<object> OfVersion(RecordVersionId version, EncounterId? encounter, Func<StaffId, object> names, bool forPrint = false) =>
+        ofVersions.Where(q => q.VersionId == version).Select(q =>
+        {
+            var json = Json(q, encounter, names);
+            if (forPrint && q.SourceKind == QuotationCodes.LabResult)
+            {
+                json["sameSpecimenUnlinkExists"] = StateOf(q).SameSpecimenUnlinkExists;
+            }
+
+            return (object)json;
+        }).ToList();
+
+    /// <summary>版の引用と今の状態（紙に刷る順）。</summary>
+    public IReadOnlyList<PrintedQuotation> PrintedOf(RecordVersionId version) =>
+        ofVersions.Where(q => q.VersionId == version).Select(q => new PrintedQuotation(q, StateOf(q))).ToList();
 
     public IReadOnlyList<object> OfDraft(RecordDraftRow draft, EncounterId? encounter, Func<StaffId, object> names) =>
         OfDraftRows(draft).Select(q => Json(q, encounter, names)).ToList();
@@ -306,34 +332,34 @@ internal sealed class QuotationView(
     private QuotationSourceState StateOf(QuotationRow row) =>
         states.TryGetValue(row.Source, out var state) && state.State != QuotationCodes.NotOfPatient ? state : QuotationSourceState.Unknown;
 
-    private object Json(QuotationRow q, EncounterId? encounter, Func<StaffId, object> names)
+    private Dictionary<string, object?> Json(QuotationRow q, EncounterId? encounter, Func<StaffId, object> names)
     {
         var state = StateOf(q);
-        return new
+        return new Dictionary<string, object?>(StringComparer.Ordinal)
         {
-            quotationId = q.Id.Value,
-            section = q.Section,
-            position = (int)q.Position,
-            sourceKind = q.SourceKind,
-            sourceId = q.SourceId,
-            itemName = q.ItemName,
-            value = q.ValueText,
-            unit = q.Unit,
-            measuredAt = q.MeasuredAt,
-            collectedOn = q.CollectedOn,
-            recordedBy = q.RecordedBy is { } by ? names(by) : null,
-            sourceName = state.SourceName,
-            reportId = q.LabReportId?.Value,
-            linkNo = q.LabLinkId is { } link && state.LinkNumbers is { } numbers && numbers.TryGetValue(link, out var no) ? no : (int?)null,
-            preinterviewId = state.Measurement?.PreinterviewId.Value,
-            preinterviewVersionId = q.PreinterviewVersionId?.Value,
-            preinterviewEncounterId = state.Measurement?.EncounterId.Value, // ［元の記録を開く］で予診の版の履歴を読むのに要る受付（14.7）
-            standardKind = state.Measurement?.StandardKind,
-            sameEncounter = state.Measurement is { } m ? m.EncounterId == encounter : (bool?)null,
-            quotedAt = q.QuotedAt,
-            sourceState = state.State,
-            blockedCorrection = state.BlockedCorrection,
-            currentSourceId = state.CurrentSourceId,
+            ["quotationId"] = q.Id.Value,
+            ["section"] = q.Section,
+            ["position"] = (int)q.Position,
+            ["sourceKind"] = q.SourceKind,
+            ["sourceId"] = q.SourceId,
+            ["itemName"] = q.ItemName,
+            ["value"] = q.ValueText,
+            ["unit"] = q.Unit,
+            ["measuredAt"] = q.MeasuredAt,
+            ["collectedOn"] = q.CollectedOn,
+            ["recordedBy"] = q.RecordedBy is { } by ? names(by) : null,
+            ["sourceName"] = state.SourceName,
+            ["reportId"] = q.LabReportId?.Value,
+            ["linkNo"] = q.LabLinkId is { } link && state.LinkNumbers is { } numbers && numbers.TryGetValue(link, out var no) ? no : null,
+            ["preinterviewId"] = state.Measurement?.PreinterviewId.Value,
+            ["preinterviewVersionId"] = q.PreinterviewVersionId?.Value,
+            ["preinterviewEncounterId"] = state.Measurement?.EncounterId.Value, // ［元の記録を開く］で予診の版の履歴を読むのに要る受付（14.7）
+            ["standardKind"] = state.Measurement?.StandardKind,
+            ["sameEncounter"] = state.Measurement is { } m ? m.EncounterId == encounter : null,
+            ["quotedAt"] = q.QuotedAt,
+            ["sourceState"] = state.State,
+            ["blockedCorrection"] = state.BlockedCorrection,
+            ["currentSourceId"] = state.CurrentSourceId,
         };
     }
 }

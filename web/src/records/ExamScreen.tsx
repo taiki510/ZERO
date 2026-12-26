@@ -2090,7 +2090,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       )}
       {canReadPreinterview ? (
         <>
-          <PreinterviewPanel encounterId={encounterId} patientId={patient.patientId} accessReason={accessReason} canRecord={false} quotable reloadToken={quoteReload} />
+          <PreinterviewPanel encounterId={encounterId} patientId={patient.patientId} accessReason={accessReason} canRecord={false} quotable reloadToken={quoteReload} operations={{ patient, editable: false, askReason }} />
           {/* 引用のボタンの案内は値の下に置く：上に置くと、問診のまとまりと合わせて血圧を画面の外へ押し出す（V-04・V-QI-11） */}
           <CandidatesNotice kind="preinterview" />
           <EarlierTodayPreinterviews serviceDate={encounter.serviceDate} />

@@ -1,3 +1,17 @@
+/* 新しい予診の入力の欄。札（PreinterviewView）と同じ枠と見出しで分け、すぐ上の札の訂正の欄と思わせない（見本 design/mocks/pi-list.html）。 */
+.form {
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+}
+
+.title {
+  margin: 0 0 var(--zero-space-1);
+  font-size: var(--zero-font-size-heading-3);
+  line-height: var(--zero-line-height-dense);
+}
+
 /* 予診の「聞き取り」の欄（#993）。見出しの行を1行にし、右にテンプレートの操作を置く。幅はこの面のほかの欄（測った日時）と同じ。 */
 .interview {
   display: flex;

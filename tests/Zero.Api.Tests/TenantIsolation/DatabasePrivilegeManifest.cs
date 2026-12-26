@@ -36,6 +36,9 @@ internal static class DatabasePrivilegeManifest
         // #85（docs/specs/authorization.md 2.1〜2.4節）。職員は差し替えを UPDATE で行い、DELETE は与えない。記録の表は追記だけ。
         ["access.staff"] = new("SELECT", "INSERT", "UPDATE"),
         ["access.staff_role_change"] = new("SELECT", "INSERT"),
+        // #84（docs/specs/staff-administration.md 5.5）。利用状態の変更の履歴は追記だけ（性格「確定版・保存期間あり」）。
+        // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
+        ["access.user_usage_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["access.authorization_denial"] = new("SELECT", "INSERT"),
         ["access.permission_setting"] = new("SELECT", "INSERT", "UPDATE"),
         ["access.permission_setting_change"] = new("SELECT", "INSERT"),
@@ -130,6 +133,9 @@ internal static class DatabasePrivilegeManifest
         // 確定した版の引用は追記だけ。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["records.record_draft_quotation"] = new(["SELECT", "INSERT", "UPDATE"], [Retention]),
         ["records.record_version_quotation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // 記録の版の印刷（#550 の D、docs/specs/documents.md 7.4.4）。どちらも追記だけ。
+        ["records.record_version_print"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["records.record_version_print_lab_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #531（docs/specs/preinterview.md 5.1節、ADR-0043）。予診の4つの表は追記だけ（SELECT・INSERT）。測定の項目は UPDATE まで（名前・範囲・順・有効）、
         // 項目の変更の履歴は追記だけ。DELETE はどの表にも与えない。性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。
         ["records.measurement_item"] = new(["SELECT", "INSERT", "UPDATE"]),

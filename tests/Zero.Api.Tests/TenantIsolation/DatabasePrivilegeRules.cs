@@ -29,6 +29,9 @@ internal static class DatabasePrivilegeRules
             // 医療機関の届け出た情報の版（#910、docs/specs/prescription-slips.md 5.1・5.7、ADR-0056 の決定4）。追記だけで、確定版・保存期間あり
             // （移行 20261217163618_FacilityProfileVersions が zero_app に SELECT・INSERT だけを与える）。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
             ["access.facility_profile_version"] = ["finalized", "retention"],
+            // 職員の利用状態（停止・解除・無効化）の変更の履歴（#84、docs/specs/staff-administration.md 5.5、ADR-0065）。追記だけで、確定版・保存期間あり
+            // （移行 20261226073115_StaffUsageStatus が zero_app に SELECT・INSERT だけを与える）。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
+            ["access.user_usage_change"] = ["finalized", "retention"],
 
             // 患者と基本情報の版・印などの記録（#87、docs/specs/patients.md 4節）。行を書き換え・削除させない（REQ-201 の2、REQ-208 の1・4、REQ-209 の6）。
             ["patients.patient"] = ["finalized", "retention"],
@@ -101,6 +104,11 @@ internal static class DatabasePrivilegeRules
             // O欄への引用（#535、record-quotations.md 5節）。下書きの引用は、外した印を付けるために UPDATE があるので "finalized" にしない（record_draft と同じ）。
             ["records.record_draft_quotation"] = ["retention"],
             ["records.record_version_quotation"] = ["finalized", "retention"],
+            // 記録の版を刷った事実と、刷ったときに生きていた検査結果の結び付け（#550 の D、docs/specs/documents.md 7.4.4）。どちらも追記だけで、確定版・保存期間あり
+            // （移行 20261226082542_RecordVersionPrints が zero_app に SELECT・INSERT だけを与え、所有者の書き換え・削除・TRUNCATE もトリガーが拒む）。
+            // 起動時の確かめの一覧 RecordsModule.AppendOnlyTables と同じ。
+            ["records.record_version_print"] = ["finalized", "retention"],
+            ["records.record_version_print_lab_link"] = ["finalized", "retention"],
 
             // 予診（#531、docs/specs/preinterview.md 5.1節、ADR-0043）。予診・版・測定値・取消は追記だけ（訂正は新しい版、取消は追記の行。REQ-106、REQ-320 の3）。
             // 測定の項目の変更の履歴も追記だけ。設計メモ 5.1 は「監査ログ」とするが、性格 "audit" は監査モジュールの表（AuditModule.AppendOnlyTables）に限るので、
@@ -406,6 +414,8 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     [InlineData("GRANT DELETE ON audit.audit_entry TO zero_app", "audit.audit_entry：zero_app に DELETE がある")]
     [InlineData("GRANT DELETE ON audit.chain_checkpoint TO PUBLIC", "audit.chain_checkpoint：public に DELETE がある")]
     [InlineData("ALTER TABLE audit.setting_change RENAME TO setting_change_renamed", "audit.setting_change：DBにない表")]
+    // 確定版の表（#84 の職員の利用状態の変更の履歴）も同じ調べ方に載っていること。誰がいつ止めたかを後から書き換えられる変更を止める。
+    [InlineData("GRANT UPDATE ON access.user_usage_change TO zero_app", "access.user_usage_change：zero_app に UPDATE がある")]
     // 確定版の表（#244 の受付と遷移）も同じ調べ方に載っていること。
     [InlineData("GRANT UPDATE ON reception.encounter_status_change TO zero_app", "reception.encounter_status_change：zero_app に UPDATE がある")]
     [InlineData("GRANT UPDATE (same_day_reason) ON reception.encounter TO zero_app_login", "reception.encounter：zero_app_login に UPDATE がある")]
@@ -433,6 +443,11 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     [InlineData("GRANT UPDATE (print_kind) ON documents.document_print TO zero_app", "documents.document_print：zero_app に UPDATE がある")]
     [InlineData("GRANT DELETE ON documents.document_handover TO zero_app_login", "documents.document_handover：zero_app_login に DELETE がある")]
     [InlineData("GRANT UPDATE ON documents.setting_change TO zero_app", "documents.setting_change：zero_app に UPDATE がある")]
+    // 確定版の表（#550 の D の記録の版の印刷と、刷ったときの結び付け）も同じ調べ方に載っていること。
+    [InlineData("GRANT UPDATE (purpose) ON records.record_version_print TO zero_app", "records.record_version_print：zero_app に UPDATE がある")]
+    [InlineData("GRANT DELETE ON records.record_version_print TO zero_app_login", "records.record_version_print：zero_app_login に DELETE がある")]
+    [InlineData("GRANT UPDATE (lab_link_id) ON records.record_version_print_lab_link TO zero_app", "records.record_version_print_lab_link：zero_app に UPDATE がある")]
+    [InlineData("GRANT DELETE ON records.record_version_print_lab_link TO zero_app_login", "records.record_version_print_lab_link：zero_app_login に DELETE がある")]
     public async Task NFR017_1_the_gate_check_catches_update_including_column_level_or_delete_on_an_audit_table(string breakIt, string expected)
     {
         await using var db = new TestDatabase();

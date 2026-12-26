@@ -136,6 +136,12 @@ public abstract record QuotedLabValueState
         /// （<see cref="Superseded"/>）はその結び付けで1回でも確認した医師で見る。結び付けが取り消された値（<see cref="Withdrawn"/>）では、いつも偽。
         /// </summary>
         public bool ReviewedOnLiveLink { get; init; }
+
+        /// <summary>
+        /// 同じ検体かもしれない別の報告の、その患者への結び付けの取消が1つでもあるか（documents.md 7.4.2 の (b)）。別の報告が結び付け直されていても真のまま。
+        /// 結び付けが取り消された値（<see cref="Withdrawn"/>）では、いつも偽。
+        /// </summary>
+        public bool SameSpecimenUnlinkExists { get; init; }
     }
 
     /// <summary>今の値。</summary>

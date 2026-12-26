@@ -53,6 +53,7 @@ internal static class TenantExportTableCatalog
         ["access.user_account"] = Exported("access.user"), // 一部の列だけ（書き出さない列は TenantExportTestBase.InScope）
         ["access.staff"] = Same("access.staff"),
         ["access.staff_role_change"] = Same("access.staff_role_change"),
+        ["access.user_usage_change"] = Same("access.user_usage_change"),
         ["access.session"] = NotExported("sessions"),
         ["access.password_reset"] = NotExported("credentials"),
         ["access.login_source_state"] = NotExported("transient_state"),
@@ -137,6 +138,9 @@ internal static class TenantExportTableCatalog
         ["records.record_template_choice"] = Same("records.record_template_choice"),
         ["records.record_draft_quotation"] = Same("records.record_draft_quotation"), // #535（tenant-export.md 29節）
         ["records.record_version_quotation"] = Same("records.record_version_quotation"),
+        // 記録の版の印刷（#550 の D、documents.md 7.4.4）
+        ["records.record_version_print"] = Same("records.record_version_print"),
+        ["records.record_version_print_lab_link"] = Same("records.record_version_print_lab_link"),
 
         ["orders.__ef_migrations_history"] = NotTenantData(Migrations),
         ["orders.master_release"] = NotExported("order_masters"), // 版の参照（orders.master_reference）だけを書く（15.2）

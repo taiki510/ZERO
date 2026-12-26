@@ -509,7 +509,7 @@ internal sealed partial class BillingLinkPortableSection(
         foreach (var row in physicianChains.SelectMany(c => c.Value))
         {
             Staff(row, "linkedBy", "linkedAt", Operation.BillingMappingManage);
-            Staff(row, "staffId", "linkedAt", Operation.PhysicianRecordWrite); // 対応づけた時点で医師（IsActivePhysicianAsync）
+            Staff(row, "staffId", "linkedAt", Operation.PhysicianRecordWrite); // 対応づけた時点で医師（HasPhysicianRoleAsync。利用停止・無効の医師も対応づけられる：staff-administration.md 15節）
         }
 
         var departmentChains = Chains(reader.Rows(DepartmentLink), "departmentId");

@@ -236,7 +236,8 @@ internal sealed class PortablePrescriptionCheck(IUnitOfWork unitOfWork, ITenantC
 internal sealed partial class OrdersPortableSection(
     IUnitOfWork unitOfWork, ITenantContext tenantContext, IPortableStaffCheck staffCheck, IPortablePatientCheck patientCheck, IPortableEncounterCheck encounterCheck,
     IPortableFacilityProfileCheck facilityCheck,
-    Zero.Modules.Records.IPortableNutritionRecordLinks nutritionRecordLinks, Zero.Modules.Records.IPortableRecordQuotationCheck recordQuotations)
+    Zero.Modules.Records.IPortableNutritionRecordLinks nutritionRecordLinks, Zero.Modules.Records.IPortableRecordQuotationCheck recordQuotations,
+    Zero.Modules.Records.IPortableRecordPrintCheck recordPrints)
     : ITenantPortableSection
 {
     private const int Since = OrdersPortability.SinceFormatVersion;
@@ -1087,6 +1088,7 @@ internal sealed partial class OrdersPortableSection(
         await ImportDiseasesAsync(reader, releases, cancellationToken);
         await ImportLabAsync(reader, releases, cancellationToken);
         await CheckRecordQuotationsAsync(reader, cancellationToken);
+        await CheckRecordPrintsAsync(reader, cancellationToken);
         await ImportSettingsAsync(reader, cancellationToken);
         await ImportNutritionAsync(reader, cancellationToken);
         await ImportNextVisitGuidesAsync(reader, cancellationToken);

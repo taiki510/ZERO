@@ -29,7 +29,7 @@ export type OnAuto = (next: QuestionnaireRead, previous: QuestionnaireRead) => b
 export type QuestionnaireReader = {
   readonly view: ReadView
   /** 人の口で読む。apply は、読めた中身を当てるのと同じ更新で呼ぶ。読めなければ null。 */
-  readonly reread: (apply?: (data: QuestionnaireRead) => void) => Promise<QuestionnaireRead | null>
+  readonly reread: (apply?: (data: QuestionnaireRead) => void, /** 一緒に当てる、ほかの読み（項目の一覧）。両方が済んでから apply を呼ぶ。 */ along?: Promise<void>) => Promise<QuestionnaireRead | null>
   /** ほかの読み（画像・履歴）が 403 access-reason-required だった：中身を消す。 */
   readonly block: () => void
 }
@@ -61,7 +61,7 @@ export function useQuestionnaireRead(target: Target | null, onAuto?: OnAuto): Qu
   }, [show])
 
   const read = useCallback(
-    async (automatic: boolean, apply?: (data: QuestionnaireRead) => void): Promise<QuestionnaireRead | null> => {
+    async (automatic: boolean, apply?: (data: QuestionnaireRead) => void, along?: Promise<void>): Promise<QuestionnaireRead | null> => {
       const { target: t } = latest.current
       if (t === null || (automatic && (openToken.current === null || flight.current !== null))) return null
       flight.current?.controller.abort()
@@ -70,7 +70,7 @@ export function useQuestionnaireRead(target: Target | null, onAuto?: OnAuto): Qu
       flight.current = { automatic, controller }
       lastTriedAt.current = Date.now()
       if (!automatic && viewRef.current.data === null) show(loading)
-      const result = await readQuestionnaire(t, automatic ? openToken.current : null, controller.signal)
+      const [result] = await Promise.all([readQuestionnaire(t, automatic ? openToken.current : null, controller.signal), along])
       // 画面を離れた・後から別の読みを送った後に届いた応答は捨てる
       if (!live.current || sequence.current !== mine) return null
       flight.current = null
@@ -133,6 +133,6 @@ export function useQuestionnaireRead(target: Target | null, onAuto?: OnAuto): Qu
     }
   }, [enabled, read])
 
-  const reread = useCallback((apply?: (data: QuestionnaireRead) => void) => read(false, apply), [read])
+  const reread = useCallback((apply?: (data: QuestionnaireRead) => void, along?: Promise<void>) => read(false, apply, along), [read])
   return { view, reread, block }
 }

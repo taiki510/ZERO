@@ -453,7 +453,7 @@ namespace Zero.Modules.Access.Migrations
 
                     b.ToTable("session", "access", t =>
                         {
-                            t.HasCheckConstraint("ck_session_end_reason", "end_reason IN ('logout', 'idle', 'absolute', 'replaced', 'password_reset', 'password_changed', 'tenant_inactive')");
+                            t.HasCheckConstraint("ck_session_end_reason", "end_reason IN ('logout', 'idle', 'absolute', 'replaced', 'password_reset', 'password_changed', 'tenant_inactive', 'usage_stopped')");
 
                             t.HasCheckConstraint("ck_session_ended", "(ended_at IS NULL AND end_reason IS NULL) OR (ended_at IS NOT NULL AND end_reason IS NOT NULL)");
 
@@ -571,6 +571,12 @@ namespace Zero.Modules.Access.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<int>("CredentialRevision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("credential_revision");
+
                     b.Property<string>("CredentialStatus")
                         .IsRequired()
                         .ValueGeneratedOnAdd()
@@ -582,6 +588,10 @@ namespace Zero.Modules.Access.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("display_name");
+
+                    b.Property<DateTimeOffset?>("LastLoginAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_login_at");
 
                     b.Property<string>("LoginId")
                         .IsRequired()
@@ -632,6 +642,19 @@ namespace Zero.Modules.Access.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("unfamiliar_window_started_at");
 
+                    b.Property<int>("UsageRevision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("usage_revision");
+
+                    b.Property<string>("UsageStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("active")
+                        .HasColumnName("usage_status");
+
                     b.HasKey("Id")
                         .HasName("pk_user_account");
 
@@ -647,6 +670,8 @@ namespace Zero.Modules.Access.Migrations
                             t.HasCheckConstraint("ck_user_account_active_has_password", "credential_status <> 'active' OR password_hash IS NOT NULL");
 
                             t.HasCheckConstraint("ck_user_account_awaiting_reissue_incomplete", "credential_status <> 'awaiting_reissue' OR password_hash IS NULL OR second_factor_secret IS NULL");
+
+                            t.HasCheckConstraint("ck_user_account_credential_revision", "credential_revision >= 0");
 
                             t.HasCheckConstraint("ck_user_account_credential_status", "credential_status IN ('active', 'awaiting_reissue')");
 
@@ -667,6 +692,107 @@ namespace Zero.Modules.Access.Migrations
                             t.HasCheckConstraint("ck_user_account_temporary_issued_by", "temporary_issued_by IS NULL OR must_change_password");
 
                             t.HasCheckConstraint("ck_user_account_unfamiliar_failure_count", "unfamiliar_failure_count >= 0");
+
+                            t.HasCheckConstraint("ck_user_account_usage_revision", "usage_revision >= 0");
+
+                            t.HasCheckConstraint("ck_user_account_usage_status", "usage_status IN ('active', 'suspended', 'disabled')");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.UserUsageChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ActorKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("actor_kind");
+
+                    b.Property<string>("ApprovalKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("approval_kind");
+
+                    b.Property<Guid?>("ApprovedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("approved_by");
+
+                    b.Property<Guid?>("ChangeRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("change_request_id");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<Guid?>("ChangedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<string>("StatusAfter")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status_after");
+
+                    b.Property<string>("StatusBefore")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status_before");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_user_usage_change");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_user_usage_change_tenant_id_id");
+
+                    b.HasIndex("TenantId", "ApprovedBy")
+                        .HasDatabaseName("ix_user_usage_change_tenant_id_approved_by");
+
+                    b.HasIndex("TenantId", "ChangedBy")
+                        .HasDatabaseName("ix_user_usage_change_tenant_id_changed_by");
+
+                    b.HasIndex("TenantId", "UserId", "Revision")
+                        .IsUnique()
+                        .HasDatabaseName("ix_user_usage_change_tenant_id_user_id_revision");
+
+                    b.ToTable("user_usage_change", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_user_usage_change_actor", "(actor_kind = 'user' AND changed_by IS NOT NULL) OR (actor_kind = 'operator' AND changed_by IS NULL)");
+
+                            t.HasCheckConstraint("ck_user_usage_change_approval", "(approval_kind IN ('not_required', 'operator') AND change_request_id IS NULL AND approved_by IS NULL) OR (approval_kind = 'other_admin' AND change_request_id IS NOT NULL AND approved_by IS NOT NULL AND changed_by IS NOT NULL AND approved_by <> changed_by) OR (approval_kind = 'self' AND change_request_id IS NOT NULL AND approved_by IS NOT NULL AND changed_by IS NOT NULL AND approved_by = changed_by)");
+
+                            t.HasCheckConstraint("ck_user_usage_change_approval_kind", "approval_kind IN ('not_required', 'other_admin', 'self', 'operator')");
+
+                            t.HasCheckConstraint("ck_user_usage_change_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("ck_user_usage_change_not_required", "approval_kind <> 'not_required' OR (status_before, status_after) IN (('active', 'suspended'), ('suspended', 'active'), ('suspended', 'disabled'))");
+
+                            t.HasCheckConstraint("ck_user_usage_change_operator", "(actor_kind = 'operator') = (approval_kind = 'operator')");
+
+                            t.HasCheckConstraint("ck_user_usage_change_reason", "btrim(reason) <> '' AND char_length(reason) <= 500");
+
+                            t.HasCheckConstraint("ck_user_usage_change_revision", "revision >= 1");
+
+                            t.HasCheckConstraint("ck_user_usage_change_transition", "(status_before, status_after) IN (('active', 'suspended'), ('suspended', 'active'), ('suspended', 'disabled'), ('active', 'disabled'), ('disabled', 'active'))");
                         });
                 });
 
@@ -784,6 +910,31 @@ namespace Zero.Modules.Access.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_staff_role_change_staff_tenant_id_staff_id");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.UserUsageChange", b =>
+                {
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ApprovedBy")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_user_usage_change_user_account_tenant_id_approved_by");
+
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ChangedBy")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_user_usage_change_user_account_tenant_id_changed_by");
+
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "UserId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_user_usage_change_user_account_tenant_id_user_id");
                 });
 #pragma warning restore 612, 618
         }

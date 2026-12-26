@@ -355,7 +355,7 @@ public sealed class LoginRateLimitTests : AuthTestBase
         var wrongPassword = await CommandsUpToSourceLockAsync(browser, Body(tenant.Code, user.UserId));
 
         Assert.True(wrongPassword.Count > 4, "SQL を集められていない（ActivitySource の仮定が外れた可能性）：" + string.Join(" | ", wrongPassword));
-        Assert.Contains(wrongPassword, c => c.Contains("access.user_account", StringComparison.Ordinal) && c.Contains("FOR UPDATE", StringComparison.Ordinal));
+        Assert.Contains(wrongPassword, c => c.Contains("access.user_account", StringComparison.Ordinal) && c.Contains("FOR NO KEY UPDATE", StringComparison.Ordinal)); // #84 で、履歴の外部キーの照らしを待たせない強さにそろえた（staff-administration.md 7.1）
         Assert.Equal(wrongPassword, unknownUser);
         Assert.Equal(wrongPassword, unknownClinic);
     }

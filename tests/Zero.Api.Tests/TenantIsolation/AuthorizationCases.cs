@@ -18,6 +18,9 @@ internal static class AuthorizationCaseData
 
     public static object RolesBody => new { roles = Physician, reason = "分離の試験" };
 
+    /// <summary>職員の利用停止（#84）。版番号は、まだ何も変えていない職員の 0。</summary>
+    public static object UsageBody => new { status = "suspended", reason = "分離の試験", usageRevision = 0 };
+
     public static object SettingBody => new { value = Nurse, useDefault = false, expectedRevision = 0, reason = "分離の試験" };
 }
 
@@ -45,6 +48,33 @@ internal sealed class StaffRoleHistoryCase : ITenantIsolationCase
 
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.GetAsync($"/api/admin/staff/{AuthorizationCaseData.NonexistentStaffId}/roles/history", ct);
+}
+
+/// <summary>利用状態の変更（#84）。別の医療機関に実在する職員のIDを渡す。止まらないことは Access/Issue84UsageTransitionTests の SA9_* が確かめる。</summary>
+internal sealed class ChangeStaffUsageCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/admin/staff/{staffId}/usage";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/admin/staff/{b.ResourceIds["staffId"]}/usage", AuthorizationCaseData.UsageBody, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync($"/api/admin/staff/{AuthorizationCaseData.NonexistentStaffId}/usage", AuthorizationCaseData.UsageBody, ct);
+}
+
+internal sealed class StaffUsageHistoryCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/admin/staff/{staffId}/usage/history";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/admin/staff/{b.ResourceIds["staffId"]}/usage/history", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
+        clientOfA.GetAsync($"/api/admin/staff/{AuthorizationCaseData.NonexistentStaffId}/usage/history", ct);
 }
 
 internal sealed class ListPermissionSettingsCase : ITenantIsolationCase

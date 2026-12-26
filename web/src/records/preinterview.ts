@@ -74,6 +74,8 @@ export type MeasurementItem = {
   /** 入力の確かめの範囲（null は使わない）。入力の画面が先に注意を出すためだけに使い、判定はサーバー。 */
   readonly rangeLow: string | null
   readonly rangeHigh: string | null
+  /** 使っている項目か。使わない項目は、使わないものも読むとき（訂正の窓）にだけ返る。 */
+  readonly active: boolean
 }
 
 export type Measurement = {
@@ -102,6 +104,8 @@ export type PreinterviewRow = {
   /** 職種のため一部（聞き取り・身長と体重のほかの測定値）を出していない。 */
   readonly withheld: boolean
   readonly voiding: PreinterviewVoiding | null
+  /** 訂正の理由（版の読みだけで返る。第1版と、管理栄養士の読みでは null）。 */
+  readonly correctionReason: string | null
 }
 
 function measurement(value: unknown): Measurement {
@@ -137,6 +141,7 @@ export function parsePreinterviewRow(value: unknown): PreinterviewRow {
     interview: typeof r.interview === 'string' ? r.interview : null,
     withheld: r.withheld === true,
     voiding: preinterviewVoiding(r.voiding),
+    correctionReason: typeof r.correctionReason === 'string' ? r.correctionReason : null,
   }
 }
 
@@ -172,9 +177,9 @@ export function fetchPreinterviewVersions(
   })
 }
 
-/** 使っている測定の項目（表示の順）。 */
-export function fetchMeasurementItems(): Promise<ApiResult<readonly MeasurementItem[]>> {
-  return call('GET', '/api/measurement-items', (v) =>
+/** 測定の項目（表示の順。サーバーが並べる）。includeInactive は、使わない項目も読む（訂正の窓。今の版に値が残っていることがある）。 */
+export function fetchMeasurementItems(includeInactive = false): Promise<ApiResult<readonly MeasurementItem[]>> {
+  return call('GET', includeInactive ? '/api/measurement-items?includeInactive=true' : '/api/measurement-items', (v) =>
     list(rec(v).items).map((x): MeasurementItem => {
       const i = rec(x)
       return {
@@ -185,6 +190,7 @@ export function fetchMeasurementItems(): Promise<ApiResult<readonly MeasurementI
         decimalPlaces: num(i.decimalPlaces, '小数の桁'),
         rangeLow: typeof i.rangeLow === 'string' ? i.rangeLow : null,
         rangeHigh: typeof i.rangeHigh === 'string' ? i.rangeHigh : null,
+        active: i.active !== false,
       }
     }),
   )
@@ -209,6 +215,22 @@ export function recordPreinterview(encounterId: string, body: RecordPreinterview
     if (!isEncounterStatus(r.encounterStatus)) throw new UnexpectedResponseError('受付の状態の形が違います')
     return { preinterviewId: str(r.preinterviewId, '予診ID'), versionId: str(r.versionId, '版ID'), encounterStatus: r.encounterStatus }
   }, { ...body, interview: body.interview ?? undefined })
+}
+
+/** 訂正・取消の本文に共通の項目。患者・受付・版の番号は、窓に出している予診の値（15.7 の1・2）。 */
+type EditKey = { readonly requestId: string; readonly patientId: PatientId; readonly encounterId: string; readonly expectedVersionNumber: number; readonly reason: string }
+
+export type CorrectPreinterviewBody = EditKey & { readonly measuredAt: string; readonly interview: string | null; readonly measurements: readonly MeasurementInput[] }
+export type VoidPreinterviewBody = EditKey
+
+/** 予診を訂正する（新しい版を足す。前の版は残る。6.3）。測定値と聞き取りは、訂正後の全部を送る。 */
+export function correctPreinterview(preinterviewId: string, body: CorrectPreinterviewBody): Promise<ApiResult<{ readonly versionNumber: number }>> {
+  return call('POST', `/api/preinterviews/${encodeURIComponent(preinterviewId)}/corrections`, (v) => ({ versionNumber: num(rec(v).versionNumber, '版の番号') }), { ...body, interview: body.interview ?? undefined })
+}
+
+/** 予診を取消にする（6.4）。 */
+export function voidPreinterview(preinterviewId: string, body: VoidPreinterviewBody): Promise<ApiResult<{ readonly voidedAt: string }>> {
+  return call('POST', `/api/preinterviews/${encodeURIComponent(preinterviewId)}/void`, (v) => ({ voidedAt: str(rec(v).voidedAt, '取消の日時') }), body)
 }
 
 /** 422 の本文から、範囲の外だった項目（項目ID・値・そのときの範囲）を読む。形が違えば空。 */

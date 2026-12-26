@@ -2,6 +2,7 @@
 // 受付と開いた回（token）を key にして置く：患者・受付を切り替えると、読み・画像・書きかけ・送信中や結果の分からない操作を、丸ごと捨てる（HZ-006・HZ-007・HZ-113）。
 // 送信中に画面を離れたら、応答は使わず、続きの要求（作った問診への画像の移し）も送らない。どの書き込みも、この画面の患者と受付を名指しする。
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { staffName, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
@@ -13,13 +14,17 @@ import {
   type AnswerInput, type History, type ImageKind, type Item, type Outcome, type Questionnaire, type QuestionnaireImage, type QuestionnaireRead, type RemovalReason, type Target,
 } from './api'
 import { ConfirmDialog, LinkDialog, RemoveDialog, TransferDialog, UnlinkDialog, type Operation } from './Dialogs'
-import { cleanForm, fieldError, hasInput, isAnswered, rebase, sameValue, storedValue, type Field, type FieldValue, type Form, type HistoryView } from './fields'
+import {
+  cleanForm, draftNotes, emptyValue, fieldError, fieldsOf, hasInput, isAnswered, orphansOf, rebase, sameValue, savedAsNotes, sentNames, storedValue, touched, type Field, type FieldValue, type Form, type HistoryView, type SentNames,
+} from './fields'
 import { ImageViewer } from './ImageViewer'
 import {
-  ChangesBox, ConfirmationLabel, ConfirmerLine, EntryField, EntryRead, HistoryPanel, MissingField, StaleNotice, TimingMark, UnlinkedList,
+  ChangesBox, ConfirmationLabel, ConfirmerLine, EntryField, EntryRead, HistoryPanel, MissingField, OrphanField, StaleNotice, TimingMark, UnlinkedList,
 } from './Parts'
 import styles from './questionnaire.module.css'
-import { blockedText, cancelledText, closedUnknownText, failedText, freeTextName, hasNoContent, imageKindText, isBlank, lastChange, navText, noPermission, operations, refusalText, standardNames, unanswered, unknownText, valueText } from './text'
+import {
+  blockedText, cancelledText, closedUnknownText, copiedAsText, failedText, hasNoContent, imageKindText, inactiveItemNote, isBlank, itemsStaleText, lastChange, navText, noPermission, operations, refusalText, standardNames, typedAsText, unanswered, unknownText, valueText,
+} from './text'
 import { useQuestionnaireRead, type ReadView } from './useQuestionnaireRead'
 
 type Props = {
@@ -38,7 +43,13 @@ type Props = {
   onStatus: (text: string | null) => void
 }
 
-type Message = { readonly area: 'top' | 'images' | 'foot'; readonly kind: NoticeKind; readonly text: string }
+type Message = {
+  readonly area: 'top' | 'images' | 'foot'
+  readonly kind: NoticeKind
+  readonly text: string
+  /** 続けて書く文（1つずつ行を替える）。項目の設定が変わったこと（17.19 の6の3）。 */
+  readonly more?: readonly string[]
+}
 type OpenDialog =
   | { readonly kind: 'confirm'; readonly q: Questionnaire; readonly history: HistoryView; readonly notice: string | null }
   // q は窓を開いたときの問診。窓を開いた後に届いた変更には当てない（サーバーが 409 で断る）
@@ -56,18 +67,6 @@ type Problem = Extract<Outcome<never>, { kind: 'problem' }>
 type OperationKey = keyof typeof operations
 const notDoneNow: Record<OperationKey, string> = {
   attach: '画像は添付していません。', confirm: '確認済みにしていません。', unlink: '結び付けは取り消していません。', remove: '画像は取り除いていません。', link: '問診は結び付けていません。', transfer: '画像は移していません。', create: '問診は始めていません。',
-}
-
-const fieldsOf = (items: readonly Item[], q: Questionnaire | null): Field[] => {
-  const rank = (kind: string | null) => (kind === null ? standardOrder.length : (standardOrder as readonly string[]).indexOf(kind))
-  const known = [...items].sort((a, b) => rank(a.standardKind) - rank(b.standardKind) || a.displayOrder - b.displayOrder)
-  // 今の版に答えのある、いまは使わない項目も出す（出さずに保存すると、答えが黙って消える）
-  const carried = (q?.entry?.answers ?? []).filter((a) => !known.some((i) => i.itemId === a.itemId))
-  return [
-    ...known.map((i): Field => ({ key: i.itemId, name: i.name, kind: i.kind, standardKind: i.standardKind })),
-    ...carried.map((a): Field => ({ key: a.itemId, name: a.itemName, kind: a.itemKind, standardKind: a.standardKind })),
-    { key: 'free', name: freeTextName, kind: 'free' },
-  ]
 }
 
 export function QuestionnaireScreen({ encounterId, patient, accessReason, canWrite, fromNutrition = false, me, onBack, onDirtyChange, onStatus }: Props) {
@@ -90,11 +89,17 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const [historyOpen, setHistoryOpen] = useState(false)
   const [history, setHistory] = useState<HistoryView>({ status: 'none' })
   const [items, setItems] = useState<readonly Item[] | 'loading' | 'failed'>(canWrite ? 'loading' : [])
+  /** 項目の一覧だけ読み直せていない（欄の名前は、前に読んだもの）。 */
+  const [itemsStale, setItemsStale] = useState(false)
+  /** ［読み直す］の後の、項目の設定と書きかけの食い違いの知らせを、面の先頭に出す（中身は draftNotes が今の状態から決める）。 */
+  const [notesOnTop, setNotesOnTop] = useState(false)
+  /** 保存された答えの項目の名前が、入れたときと違った（17.19 の6の5）。次の保存・読み直しまで出す。 */
+  const [savedAs, setSavedAs] = useState<readonly string[]>([])
   const [encounter, setEncounter] = useState<EncounterDetail | 'loading' | 'failed'>('loading')
 
   const live = useRef(true)
   /** 応答が届いたときに見る、今の状態。 */
-  const latest = useRef<{ form: Form; needsReread: typeof needsReread; detached: string | null; operation: Operation | null; q: Questionnaire | null; view: ReadView | null }>({ form, needsReread, detached, operation, q: null, view: null })
+  const latest = useRef<{ form: Form; needsReread: typeof needsReread; detached: string | null; operation: Operation | null; q: Questionnaire | null; view: ReadView | null; items: typeof items }>({ form, needsReread, detached, operation, q: null, view: null, items })
   const busy = useRef(false)
   const resend = useRef<(() => Promise<void>) | null>(null)
   /** 自分の書き込みが返した変更の番号（ここまでの変更は「変わりました」と知らせない）。番号は問診ごとなので、返した問診と組で持つ（HZ-006・HZ-605）。 */
@@ -104,6 +109,10 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     ownWrite.current = { questionnaireId, changeNumber: o?.questionnaireId === questionnaireId ? Math.max(o.changeNumber, changeNumber) : changeNumber }
   }
   const lastSave = useRef<{ content: string; requestId: string } | null>(null)
+  /** 送った書き写しの、答えごとの前の名前。保存された名前と比べ終えるまで持つ（保存は通ったが読み直せない、応答が届かない、も含む）。 */
+  const sent = useRef<SentNames | null>(null)
+  /** 最後に始めた項目の一覧の読み。追い越された読みの応答で、名前を戻さない。 */
+  const itemsRead = useRef(0)
   const historyFlight = useRef<{ key: string; promise: Promise<History | null> } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const attachRef = useRef<HTMLButtonElement>(null)
@@ -113,6 +122,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const unknownRef = useRef<HTMLDivElement>(null)
   const changesRef = useRef<HTMLHeadingElement>(null)
   const confirmRef = useRef<HTMLButtonElement>(null)
+  const saveRef = useRef<HTMLButtonElement>(null)
   const closedRef = useRef<HTMLDivElement>(null)
   const hadDialog = useRef(false)
 
@@ -129,8 +139,23 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     const saved = latest.current.needsReread === 'saved'
     setNeedsReread(null)
     setOperation((o) => (o?.phase === 'closed' ? null : o))
+    // 書きかけの載せ替え。応答の後にすぐ文を作る側が読めるよう、描画を待たずに写す
+    const place = (form: Form) => {
+      latest.current = { ...latest.current, form }
+      setForm(form)
+    }
+    // 保存が届いていたら、送った答えの名前と、保存された答えの名前を比べる（別の問診の答えとは比べない。HZ-605）
+    const s = sent.current
+    const compareSaved = (dropped: Readonly<Record<string, string>>, arrived: boolean) => {
+      if (q === null) return
+      const newer = s !== null && s.questionnaireId === q.questionnaireId && (q.entry?.versionNumber ?? 0) > s.versionNumber
+      const names = { ...(newer && arrived ? s.names : {}), ...dropped }
+      if (newer && arrived) sent.current = null
+      setSavedAs(savedAsNotes(names, q))
+    }
     if (saved || latest.current.detached !== null || !hasInput(f)) {
-      setForm(cleanForm)
+      compareSaved({}, saved || q?.entry?.enteredBy.staffId === me.staffId)
+      place(cleanForm)
       setReason('')
       setDetached(null)
       setArrival(null)
@@ -142,11 +167,13 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
       return
     }
     if (own) {
-      if (q.entry?.versionNumber === f.base.entry?.versionNumber) setForm({ ...f, base: q })
+      if (q.entry?.versionNumber === f.base.entry?.versionNumber) place({ ...f, base: q })
       return
     }
     const rebased = rebase(f, q)
-    setForm(rebased)
+    // 書いた内容と同じものが保存されていて書きかけでなくなった欄は、名前を比べずに外さない（保存の応答が届かなかったとき。6の5）
+    compareSaved(Object.fromEntries(Object.entries(f.names).filter(([key]) => !(key in rebased.touched))), !hasInput(rebased) || q.entry?.enteredBy.staffId === me.staffId)
+    place(rebased)
     if (!hasInput(rebased)) setReason('')
     setArrival(null)
   }
@@ -169,7 +196,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const data = view.data
   const q = detached !== null ? null : (data?.questionnaire ?? null)
   useLayoutEffect(() => {
-    latest.current = { form, needsReread, detached, operation, q, view }
+    latest.current = { form, needsReread, detached, operation, q, view, items }
   })
 
   useEffect(() => {
@@ -187,16 +214,38 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   }, [])
 
   // ---- 患者の情報を含まない読み（項目）と、受付の行 ----
-  const loadItems = useCallback(async () => {
-    if (!canWrite) return
+  /** 項目の一覧を読む。応答は当てずに、当てる関数を返す（問診と一緒に当てるため。片方だけ新しいと、欄の名前と注記が食い違う。17.19 の6の3）。 */
+  const loadItems = useCallback(async (): Promise<() => void> => {
+    const mine = ++itemsRead.current
     const r = await readItems()
-    if (!live.current) return
-    if (r.kind === 'unauthorized') env.onUnauthorized()
-    setItems(r.kind === 'ok' ? r.value : 'failed')
-  }, [canWrite, env])
+    return () => {
+      if (!live.current || itemsRead.current !== mine) return
+      if (r.kind === 'unauthorized') env.onUnauthorized()
+      const before = latest.current.items
+      const next = r.kind === 'ok' ? r.value : typeof before === 'string' ? 'failed' : before
+      latest.current = { ...latest.current, items: next }
+      setItems(next)
+      setItemsStale(r.kind !== 'ok' && typeof before !== 'string')
+    }
+  }, [env])
   useEffect(() => {
-    void loadItems()
-  }, [loadItems])
+    if (canWrite) void loadItems().then((apply) => apply())
+  }, [canWrite, loadItems])
+  /** 人の操作の読み直しで、問診と項目の一覧を読み、同じ更新で当てる（60秒ごとの読み直しでは、項目の一覧は読まない）。 */
+  const rereadAll = async (apply: (next: QuestionnaireRead) => void): Promise<QuestionnaireRead | null> => {
+    if (!canWrite) return reread(apply)
+    let applyItems = () => {}
+    const along = loadItems().then((f) => {
+      applyItems = f
+    })
+    const next = await reread((d) => {
+      applyItems()
+      apply(d)
+    }, along)
+    // 問診を読み直せなければ、前の一覧を残す。まだ一覧がなければ、読めた一覧で欄を出す
+    if (next === null && typeof latest.current.items === 'string') applyItems()
+    return next
+  }
   const patientId = patient.patientId
   useEffect(() => {
     if (fromNutrition) return
@@ -248,14 +297,14 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const dirty = !savedAway && Object.entries(form.touched).some(([key, v]) => !sameValue(v, storedValue(form.base, key)))
   const touch = (key: string, value: FieldValue) => {
     setMessage((m) => (m?.area === 'foot' ? null : m))
-    setForm((f) => {
-      const base = hasInput(f) ? f.base : q
-      const touched = { ...f.touched }
-      // 元の内容に戻したら、触っていない扱いに戻す
-      if (sameValue(value, storedValue(base, key))) delete touched[key]
-      else touched[key] = value
-      return Object.keys(touched).length === 0 ? cleanForm : { ...f, base, touched }
-    })
+    const name = fields.find((x) => x.key === key)?.name ?? ''
+    setForm((f) => touched(f, q, key, value, name))
+  }
+  const orphans = typeof items === 'string' || savedAway ? [] : orphansOf(form, fields)
+  const notes = typeof items === 'string' || savedAway ? [] : draftNotes(form, fields)
+  const discard = (key: string) => {
+    touch(key, emptyValue)
+    setDiscarded((n) => n + 1)
   }
 
   const blocked = view.phase === 'blocked'
@@ -273,10 +322,26 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   )
 
   // ---- 書き込みの共通の道 ----
+  /**
+   * 送ってから後に、使う人が画面を押した・打った。添付などを待つ間は欄が押せずフォーカスが body にあるので、
+   * フォーカスの場所だけでは、欄を押して打っている人を見分けられない（#1248）。
+   */
+  const usedSinceSend = useRef(false)
+  useEffect(() => {
+    const mark = () => {
+      usedSinceSend.current = true
+    }
+    const events = ['keydown', 'pointerdown'] as const
+    for (const e of events) document.addEventListener(e, mark, true)
+    return () => {
+      for (const e of events) document.removeEventListener(e, mark, true)
+    }
+  }, [])
   const run = async <T,>(name: OperationKey, send: () => Promise<Outcome<T>>, finish: (r: Extract<Outcome<T>, { kind: 'ok' }> | Problem, again: boolean) => Promise<void>, again = false): Promise<void> => {
     // 1つずつ。結果が分からない操作が残っている間は、確かめ直し（again）だけを通す
     if (busy.current || (!again && latest.current.operation !== null)) return
     busy.current = true
+    usedSinceSend.current = false
     setMessage(null)
     setOperation({ name, phase: 'sending', again })
     const result = await send()
@@ -388,7 +453,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const reasonError = reason.trim().length > 200 ? `200文字までにしてください（今 ${reason.trim().length}文字）。` : null
   // 使わなくした項目の持ち越した答えと、同じ種類の新しい項目の答えは、1つの版に一緒に入れられない（HZ-624。サーバーも 400 で断る）
   const doubled = answered.find((f, n) => f.standardKind != null && answered.findIndex((x) => x.standardKind === f.standardKind) !== n)
-  const saveBlocker = !dirty ? '' : doubled !== undefined ? `「${doubled.name}」の答えが2つあります。片方を消すと保存できます。` : problems.length > 0 ? '入力の誤りを直すと保存できます。' : !filled ? '1つ以上の項目を書き写すと保存できます。' : needsReason && reason.trim() === '' ? '直す理由を入れると保存できます。' : reasonError
+  const saveBlocker = !dirty ? '' : orphans.length > 0 ? '使わない項目の入力を捨てると保存できます。' : doubled !== undefined ? `「${doubled.name}」の答えが2つあります。片方を消すと保存できます。` : problems.length > 0 ? '入力の誤りを直すと保存できます。' : !filled ? '1つ以上の項目を書き写すと保存できます。' : needsReason && reason.trim() === '' ? '直す理由を入れると保存できます。' : reasonError
   const canSave = canWrite && !cancelled && !locked && dirty && saveBlocker === null && formBase !== null
   const save = async () => {
     if (!canSave || busy.current || formBase === null) return
@@ -402,7 +467,9 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     // 同じ中身の送り直しは同じ requestId（二重に版を作らない）。中身を変えたら新しくする
     if (lastSave.current?.content !== text) lastSave.current = { content: text, requestId: newId() }
     busy.current = true
+    sent.current = sentNames(formBase, form, answered)
     setMessage(null)
+    setSavedAs([])
     setOperation({ name: 'save', phase: 'sending' })
     const result = await saveEntry(formBase.questionnaireId, { requestId: lastSave.current.requestId, ...content })
     if (!live.current) return
@@ -412,11 +479,17 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     setOperation(null)
   }
   const saved = async (questionnaireId: string, r: Outcome<{ changeNumber: number }>) => {
-    const say = (kindOf: NoticeKind, text: string) => live.current && setMessage({ area: 'foot', kind: kindOf, text })
+    const say = (kindOf: NoticeKind, text: string, more: readonly string[] = []) => live.current && setMessage({ area: 'foot', kind: kindOf, text, more })
+    // 断られた後に読み直した、項目の設定と書きかけの食い違い（知らせは、断りの続きに1回だけ出す）
+    const notesNow = (current: Questionnaire) => {
+      setNotesOnTop(false)
+      const { form: f, items: list } = latest.current
+      return typeof list === 'string' ? [] : draftNotes(f, fieldsOf(list, hasInput(f) ? f.base : current))
+    }
     if (r.kind === 'ok') {
       lastSave.current = null
       noteOwn(questionnaireId, r.value.changeNumber)
-      const next = await reread((d) => {
+      const next = await rereadAll((d) => {
         latest.current = { ...latest.current, needsReread: 'saved' }
         adopt(d)
       })
@@ -430,19 +503,34 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
       env.onForbidden()
       return say('error', noPermission)
     }
+    if (r.code === 'questionnaire-answer-invalid') {
+      // 使わない項目になった入力がある：項目の一覧を読み直し、どの項目かを書く（17.19 の6の3・4）
+      const text = '書き写しを保存できませんでした。入力は残っています。'
+      const itemsBefore = latest.current.items
+      const next = await rereadAll((d) => adopt(d))
+      if (!live.current) return
+      if (next === null) return say('error', `${text}［読み直す］を押して、最新の内容を見てください。`)
+      if (next.questionnaire === null) return
+      // 一覧を読み直せなかったことは、面の先頭の知らせ（itemsStale）が続けて伝える
+      if (latest.current.items === itemsBefore) return say('warning', text)
+      const found = notesNow(next.questionnaire)
+      return say('warning', `${text}問診の項目を読み直しました。${found.length === 0 ? '内容を確かめて、もう一度［書き写しを保存する］を押してください。' : ''}`, found)
+    }
     if (r.status === 400 && r.code !== 'correction-reason-required') return say('error', `保存できませんでした。入力は残っています。${refusalText(r.code, r.status)}`)
-    const next = await reread((d) => adopt(d))
+    const next = await rereadAll((d) => adopt(d))
     if (!live.current) return
     const current = next?.questionnaire ?? null
     // 取り消された（取り消しの文は detached が出す）。読み直せなければ「古い表示」が出る
     if (next !== null && current === null) return
-    if (r.code !== 'questionnaire-changed' || current === null) return say('error', `保存できませんでした。入力は残っています。${refusalText(r.code, r.status)}`)
+    if (r.code !== 'questionnaire-changed' || current === null) return say('error', `保存できませんでした。入力は残っています。${refusalText(r.code, r.status)}`, current === null ? [] : notesNow(current))
+    const found = notesNow(current)
     const who = await whoChanged(current)
     say(
       'error',
       who.self
         ? `この問診は、あなたが先に保存しています（${formatTime(current.lastChangedAt)}）。内容を読み直しました。`
         : `${who.text}が先に変更しました（${lastChange(current)}）。最新の内容に読み直しました。あなたの入力は残っています。最新の内容と見比べてから、もう一度［書き写しを保存する］を押してください。`,
+      found,
     )
   }
 
@@ -463,14 +551,19 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     }
     if (!live.current) return
     busy.current = false
-    setOperation(null)
-    if (latest.current.view?.phase !== 'ok') return
-    setMessage(null)
-    setDialog({ kind: 'confirm', q: current, history: h === null ? { status: 'failed' } : { status: 'ok', data: h }, notice: null })
+    if (latest.current.view?.phase !== 'ok') return setOperation(null)
+    // 応答を待った後の描画では、窓が出てからフォーカスが［やめる］へ移る（Dialog の useEffect）までに間が空き、混むと後ろの画面に残って見える。
+    // flushSync なら、窓を出すのとフォーカスを移すのが、ほかの処理を挟まずに終わる（UI-5-4・7-6）
+    flushSync(() => {
+      setOperation(null)
+      setMessage(null)
+      setDialog({ kind: 'confirm', q: current, history: h === null ? { status: 'failed' } : { status: 'ok', data: h }, notice: null })
+    })
   }
   const confirm = (of: Questionnaire) => {
     const { questionnaireId, body } = base(of.questionnaireId, of.changeNumber, newId())
     void run('confirm', () => confirmQuestionnaire(questionnaireId, body), async (r, again) => {
+      if (r.kind === 'ok') setSavedAs([])
       if (r.kind === 'ok') return succeeded(questionnaireId, r.value.changeNumber, { area: 'foot', kind: 'done', text: `問診を確認済みにしました（${now()}）。` })
       if (r.code !== 'questionnaire-changed') return refused('confirm', r, again, 'foot')
       const next = await reread((d) => adopt(d))
@@ -555,9 +648,17 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     // 読み終える前に職員が動かしたフォーカスは奪わない
     if (document.activeElement === null || document.activeElement === document.body) focusFirst()
   }, [ready, focusFirst])
+  // 問診を始めた・画像を付けた後に1回だけ移す。focusFirst は項目の一覧を読み直すたびに替わるので、当てた回を覚えておく：
+  // もう一度当てると、書いている間に「あり」へ移り、打った空白で選ばれる。待つ間に職員が移したフォーカスも奪わない（UI-7-6）。
+  // 待つ間に押した・打ったときも移さない（フォーカスは下の知らせへ移る。17.12。#1248）
+  const focusApplied = useRef(0)
   useEffect(() => {
-    if (focusField > 0) focusFirst()
-  }, [focusField, focusFirst])
+    if (focusField === focusApplied.current || items === 'loading') return
+    focusApplied.current = focusField
+    if (usedSinceSend.current) return
+    const active = document.activeElement
+    if (active === null || active === document.body || active === attachRef.current) focusFirst()
+  }, [focusField, focusFirst, items])
   // 窓を閉じた後（やめる・結果が分からないまま閉じる）：開く前のボタンが押せずフォーカスが body に落ちたら、置き直す（UI-7-6）。
   // ［確認済みにする］は、履歴を読む間に押せなくなるので、窓が戻し先を覚えられない
   const hasDialog = dialog !== null
@@ -571,6 +672,12 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   useEffect(() => {
     if (message !== null && (document.activeElement === null || document.activeElement === document.body)) messageRef.current?.focus()
   }, [message])
+  // ［この入力を捨てる］は押すと消える：次の［この入力を捨てる］か［書き写しを保存する］へ移す（UI-7-6）
+  const [discarded, setDiscarded] = useState(0)
+  useEffect(() => {
+    if (discarded === 0 || (document.activeElement !== null && document.activeElement !== document.body)) return
+    ;(formRef.current?.querySelector<HTMLElement>('[data-discard]') ?? (saveRef.current?.disabled === false ? saveRef.current : headingRef.current))?.focus()
+  }, [discarded])
   const unknownHere = operation?.phase === 'unknown' && (operation.name === 'attach' || operation.name === 'create') ? operation.name : null
   useEffect(() => {
     if (unknownHere !== null) unknownRef.current?.focus()
@@ -621,7 +728,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     </header>
   )
   const rereadButton = (
-    <Button variant="quiet" disabled={sending} onClick={() => { setMessage(null); if (items === 'failed') { setItems('loading'); void loadItems() } void reread((d) => adopt(d)) }}>
+    <Button variant="quiet" disabled={sending} onClick={() => { setMessage(null); setSavedAs([]); setNotesOnTop(true); void rereadAll((d) => adopt(d)) }}>
       読み直す
     </Button>
   )
@@ -671,7 +778,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const messageAt = (area: Message['area']) =>
     message !== null && message.area === area && (
       <div ref={messageRef} tabIndex={-1} className={styles.focusable}>
-        <Notice kind={message.kind}>{message.text}</Notice>
+        <Notice kind={message.kind}>{message.text}{message.more?.map((line) => <span key={line} className={styles.noticeLine}>{line}</span>)}</Notice>
       </div>
     )
   const closed = operation?.phase === 'closed' && operation.name !== 'save' ? operation.name : null
@@ -786,6 +893,16 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     </section>
   )
 
+  /** 欄の下の注記：書き写したとき・入力したときと、今の項目が違うこと（17.19 の6の1・2・6）。 */
+  const itemNotes = (f: Field): string[] => {
+    const copied = formBase?.entry?.answers.find((a) => a.itemId === f.key)?.itemName
+    const typed = f.kind === 'free' || savedAway ? undefined : form.names[f.key]
+    return [
+      ...(copied !== undefined && copied !== f.name ? [copiedAsText(copied)] : []),
+      ...(typed !== undefined && typed !== f.name ? [typedAsText(typed)] : []),
+      ...(f.inactive === true ? [inactiveItemNote] : []),
+    ]
+  }
   const shownForm = q ?? (detached !== null ? form.base : null)
   const missing = shownForm === null || typeof items === 'string' ? [] : standardOrder.filter((k) => shownForm.unansweredStandardKinds.includes(k) && !items.some((i) => i.standardKind === k))
   const entryPane = (
@@ -797,6 +914,14 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
         {rereadButton}
         {q !== null && <Button variant="quiet" aria-expanded={historyOpen} onClick={() => setHistoryOpen((o) => !o)}>{historyOpen ? '問診の履歴を閉じる' : '問診の履歴を開く'}</Button>}
       </div>
+      {canWrite && (itemsStale || (notesOnTop && notes.length > 0)) && (
+        <div className={styles.paneNotices}>
+          <Notice kind="warning">
+            {itemsStale && <span className={styles.noticeLine}>{itemsStaleText}</span>}
+            {notesOnTop && notes.map((line) => <span key={line} className={styles.noticeLine}>{line}</span>)}
+          </Notice>
+        </div>
+      )}
       <div ref={formRef} className={styles.paneBody}>
         {q === null && detached === null && <p>{canWrite ? '書き写しの欄は、問診を始めると出ます。' : '書き写しはありません。'}</p>}
         {q !== null && (
@@ -834,11 +959,12 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
               const differs = form.compare.includes(f.key) && form.touched[f.key] !== undefined && !sameValue(v, stored)
               return (
                 <EntryField
-                  key={f.key} field={f} value={v} disabled={!editable || (operation !== null && operation.phase === 'sending') || detached !== null || savedAway} onChange={(next) => touch(f.key, next)} onSave={() => void save()}
+                  key={f.key} field={f} value={v} notes={itemNotes(f)} disabled={!editable || (operation !== null && operation.phase === 'sending') || detached !== null || savedAway} onChange={(next) => touch(f.key, next)} onSave={() => void save()}
                   saved={differs ? (isAnswered(f, stored) ? valueText(stored.presence, stored.text === '' ? null : stored.text) : unanswered) : null}
                 />
               )
             })}
+            {orphans.map((o) => <OrphanField key={o.key} orphan={o} disabled={!editable || locked} onDiscard={() => discard(o.key)} />)}
             {needsReason && editable && (
               <TextField label="直す理由（確認済みの問診を直すとき必須。200字まで）" value={reason} disabled={locked} error={reasonError} fill className={styles.wideInput} onChange={(e) => setReason(e.target.value)} />
             )}
@@ -852,8 +978,9 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const foot = shownForm !== null && canWrite && (
     <footer className={styles.foot}>
       {messageAt('foot')}
+      {savedAs.length > 0 && <Notice kind="warning">{savedAs.map((line) => <span key={line} className={styles.noticeLine}>{line}</span>)}</Notice>}
       <div className={styles.row}>
-        <Button variant="primary" disabled={!canSave} busy={sending && operation?.name === 'save'} busyText="保存しています…" onClick={() => void save()}>書き写しを保存する</Button>
+        <Button ref={saveRef} variant="primary" disabled={!canSave} busy={sending && operation?.name === 'save'} busyText="保存しています…" onClick={() => void save()}>書き写しを保存する</Button>
         <span className={styles.footText}>
           {dirty ? <><b>保存していない入力があります。</b> {saveBlocker}</> : shownForm.entry === null ? '書き写しはまだありません。' : `書き写し：第${shownForm.entry.versionNumber}版　${staffName(shownForm.entry.enteredBy)} ${formatTime(shownForm.entry.enteredAt)}`}
         </span>

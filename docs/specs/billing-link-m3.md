@@ -67,7 +67,7 @@ ADR-0035 の選択肢と根拠のとおり。設計メモで決めた細部：
 
 `department_link`・`department_link_current`：同じ形で、`department_id`（Reception の `DepartmentId`）と `receipt_department_code`（`^[0-9A-Za-z]{1,10}$`、`UNIQUE (tenant_id, receipt_department_code)`）。
 
-- 対応づけるとき、ZERO の職員が有効な医師であること（`IStaffDirectory.IsActivePhysicianAsync`）、診療科が実在すること（Reception の公開の読み）を確かめる。
+- 対応づけるとき、ZERO の職員が医師の職種を持つこと（`IStaffDirectory.HasPhysicianRoleAsync`。利用停止・無効の医師も通す：止める前に診た受付をレセコンへ送るには符号が要り、その人が今ログインできるかとは関係がない。#84、`staff-administration.md` 15節）、診療科が実在すること（Reception の公開の読み）を確かめる。
 - 付け替えは理由つきで、送信の行は送ったときの対応の記録（`physician_link_id`・`department_link_id`）を指したまま残る。
 
 `visit_link`（受付の結び付け。ZERO の受付とレセコンの受付の対応。追記だけ）
@@ -197,7 +197,7 @@ Task<ReceiptMarkOutcome> MarkAwaitingBillingAsync(ReceiptVisitMark mark, Cancell
 
 #### 6.1.1 対応表の API の細部（#427 の実装で決めた）
 
-- `POST /api/billing/physician-links` の本文は `{staffId, receiptPhysicianCode, reason}`、`POST /api/billing/department-links` は `{departmentId, receiptDepartmentCode, reason}`。成功は 201 で、いまの対応の1行を返す。`GET` は `{items: [...]}`（医師は `staffId`・`displayName`・`receiptPhysicianCode`・`linkedAt`・`linkedBy`、診療科は `departmentId`・`departmentCode`・`departmentName`・`receiptDepartmentCode`・`linkedAt`・`linkedBy`）。
+- `POST /api/billing/physician-links` の本文は `{staffId, receiptPhysicianCode, reason}`、`POST /api/billing/department-links` は `{departmentId, receiptDepartmentCode, reason}`。成功は 201 で、いまの対応の1行を返す。`GET` は `{items: [...]}`（医師は `staffId`・`displayName`・`userId`（利用者ID）・`usageStatus`（利用状態）・`receiptPhysicianCode`・`linkedAt`・`linkedBy`、診療科は `departmentId`・`departmentCode`・`departmentName`・`receiptDepartmentCode`・`linkedAt`・`linkedBy`）。
 - 400：符号の形、ID の形、有効な医師でない職員（医師の職種がない・いまの医療機関にいない・存在しない）、実在しない診療科（いまの医療機関にない）、付け替えの理由がない・空白だけ・200文字を超える・制御文字（改行・NUL・タブなど）を含む。最初の対応づけの `reason` は使わない（記録の CHECK が「付け替えでなければ理由は NULL」）。
 - 409：`receipt-physician-code-in-use`・`receipt-department-code-in-use`（符号がいまほかの職員・診療科の対応にある）、`physician-link-unchanged`・`department-link-unchanged`（同じ符号への付け替え）。同時の要求で一意制約に当たったら、1回だけやり直して 400・409 にする（5xx にしない）。
 - 付け替えは、いまの対応の行をロックしてから、前の記録を指す記録（理由つき）を足し、いまの対応の `link_id` と符号を書き換える。いまの対応の `tenant_id`・職員・診療科の書き換えはトリガーが SQLSTATE `ZB001` で拒む。

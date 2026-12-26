@@ -1076,6 +1076,108 @@ namespace Zero.Modules.Records.Migrations
                     b.ToTable("record_template", "records");
                 });
 
+            modelBuilder.Entity("Zero.Modules.Records.RecordVersionPrintLabLinkRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("PrintId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("print_id");
+
+                    b.Property<Guid>("LabReportId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("lab_report_id");
+
+                    b.Property<Guid>("LabLinkId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("lab_link_id");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.HasKey("TenantId", "PrintId", "LabReportId")
+                        .HasName("pk_record_version_print_lab_link");
+
+                    b.HasIndex("TenantId", "PatientId", "LabReportId")
+                        .HasDatabaseName("ix_record_version_print_lab_link_report");
+
+                    b.HasIndex("TenantId", "PrintId", "PatientId")
+                        .HasDatabaseName("ix_record_version_print_lab_link_tenant_id_print_id_patient_id");
+
+                    b.ToTable("record_version_print_lab_link", "records");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.RecordVersionPrintRow", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int>("LayoutVersion")
+                        .HasColumnType("integer")
+                        .HasColumnName("layout_version");
+
+                    b.Property<int>("PageCount")
+                        .HasColumnType("integer")
+                        .HasColumnName("page_count");
+
+                    b.Property<Guid>("PatientId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("patient_id");
+
+                    b.Property<DateTimeOffset>("PrintedAt")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("printed_at")
+                        .HasDefaultValueSql("now()");
+
+                    b.Property<Guid>("PrintedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("printed_by");
+
+                    b.Property<string>("Purpose")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("purpose");
+
+                    b.Property<Guid>("RecordId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("record_id");
+
+                    b.Property<Guid>("VersionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("version_id");
+
+                    b.HasKey("TenantId", "Id")
+                        .HasName("pk_record_version_print");
+
+                    b.HasAlternateKey("TenantId", "Id", "PatientId")
+                        .HasName("ak_record_version_print_patient");
+
+                    b.HasIndex("TenantId", "PrintedBy")
+                        .HasDatabaseName("ix_record_version_print_printed_by");
+
+                    b.HasIndex("TenantId", "RecordId", "PatientId")
+                        .HasDatabaseName("ix_record_version_print_tenant_id_record_id_patient_id");
+
+                    b.HasIndex("TenantId", "VersionId", "RecordId")
+                        .HasDatabaseName("ix_record_version_print_tenant_id_version_id_record_id");
+
+                    b.ToTable("record_version_print", "records", t =>
+                        {
+                            t.HasCheckConstraint("ck_record_version_print_layout", "layout_version >= 1 AND page_count >= 1");
+
+                            t.HasCheckConstraint("ck_record_version_print_purpose", "purpose IN ('disclosure_request', 'referral', 'other')");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.Records.RecordVersionQuotationRow", b =>
                 {
                     b.Property<Guid>("TenantId")
@@ -1484,6 +1586,36 @@ namespace Zero.Modules.Records.Migrations
                         .OnDelete(DeleteBehavior.NoAction)
                         .IsRequired()
                         .HasConstraintName("fk_record_template_item_record_template_tenant_id_template_id_");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.RecordVersionPrintLabLinkRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Records.RecordVersionPrintRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "PrintId", "PatientId")
+                        .HasPrincipalKey("TenantId", "Id", "PatientId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fk_record_version_print_lab_link_print");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Records.RecordVersionPrintRow", b =>
+                {
+                    b.HasOne("Zero.Modules.Records.ClinicalRecordRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "RecordId", "PatientId")
+                        .HasPrincipalKey("TenantId", "Id", "PatientId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fk_record_version_print_record_patient");
+
+                    b.HasOne("Zero.Modules.Records.RecordVersionRow", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "VersionId", "RecordId")
+                        .HasPrincipalKey("TenantId", "Id", "RecordId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .IsRequired()
+                        .HasConstraintName("fk_record_version_print_version");
                 });
 
             modelBuilder.Entity("Zero.Modules.Records.RecordVersionRow", b =>

@@ -1,3 +1,73 @@
+/* 予診の札（preinterview.md 15.2。見本 design/mocks/pi-list.html）。札の高さを増やさない（下の入力の最初の欄を画面の中に残す。DC-V6）。 */
+.card {
+  display: grid;
+  gap: var(--zero-space-1);
+  min-width: 0;
+  margin: var(--zero-space-1) 0;
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.voided {
+  background: var(--zero-color-voided-subtle);
+}
+
+.card h3,
+.card p {
+  margin: 0;
+}
+
+.card h3 {
+  font-size: var(--zero-font-size-heading-3);
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  align-items: center;
+}
+
+/* 右の端に寄せる。狭くて入らないときは、［訂正する］と［取消にする］を組のまま次の行へ送る（片方だけだと、訂正の場所に取消が来る。UI-2-6） */
+.actions {
+  display: inline-flex;
+  gap: var(--zero-space-5);
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.values {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-half) var(--zero-space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.values li {
+  white-space: nowrap;
+}
+
+.at {
+  font-family: var(--zero-font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.sub {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.band {
+  padding-left: var(--zero-space-2);
+  border-left: var(--zero-indicator-width) solid var(--zero-color-border-strong);
+  font-weight: var(--zero-font-weight-bold);
+}
+
 /* 聞き取りは、打った改行のまま出す（テンプレートは1項目1行で入る。record-templates.md 14.4。#993）。「聞き取り：」の次の行から始め、1項目目の頭もそろえる。 */
 .interview {
   display: block;

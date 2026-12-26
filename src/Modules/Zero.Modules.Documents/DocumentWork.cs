@@ -33,24 +33,25 @@ internal sealed class DocumentEncounterWork(DocumentsDb db) : IEncounterRecordPr
 /// 取り消した結び付けに頼っていた文書の版（古い版・取消した文書を含む）と、書きかけの下書き（外した行・破棄した下書きを除く）。患者の情報を返さない。
 /// 出所の状態は「報告と患者」で決まる（<see cref="SourceReader"/>）ので、ここも報告と患者で探す（documents.md 6.7）。差し込んだときの結び付けの ID だけで探すと、
 /// 同じ患者へ結び付け直して「今の値」に戻った文書が、結び付け直した側の取消の知らせから落ちる。取消より後に差し込んだ値は、後の結び付けの値なので除く。
+/// 取り消していない結び付け（残っている報告。unlinked_at が NULL）では、その報告の値を差し込んだ文書を、時刻で絞らず全部出す（7.4.4）。
 /// </summary>
 internal sealed class LabResultDocumentUses(DocumentsDb db) : ILabResultDocumentUses
 {
     /// <summary>s は差し込みの行。結び付けの ID が同じなら時刻を問わない（保存と取消がほぼ同時のとき、now() の前後が、実際の順と入れ替わりうる）。</summary>
     private const string Used = """
         JOIN unnest(@l::uuid[], @r::uuid[], @p::uuid[], @at::timestamptz[]) AS l(link_id, report_id, patient_id, unlinked_at)
-            ON s.lab_report_id = l.report_id AND s.patient_id = l.patient_id AND (s.lab_link_id = l.link_id OR s.inserted_at < l.unlinked_at)
+            ON s.lab_report_id = l.report_id AND s.patient_id = l.patient_id AND (l.unlinked_at IS NULL OR s.lab_link_id = l.link_id OR s.inserted_at < l.unlinked_at)
         """;
 
-    public async Task<IReadOnlyList<LabResultDocumentUse>> ListAsync(IReadOnlyCollection<UnlinkedLabResult> unlinked, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<LabResultDocumentUse>> ListAsync(IReadOnlyCollection<NoticedLabLink> links, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(unlinked);
-        if (unlinked.Count == 0)
+        ArgumentNullException.ThrowIfNull(links);
+        if (links.Count == 0)
         {
             return [];
         }
 
-        var uses = await UsesAsync(unlinked, cancellationToken);
+        var uses = await UsesAsync(links, cancellationToken);
 
         // 紙が外に出たか（6.7）。渡すための印刷・交付・写し（目的ごと）を分けて読む。1つにまとめると、紹介先・開示先への連絡が漏れる。
         var ids = uses.Select(u => u.DocumentId.Value).Distinct().ToArray();
@@ -76,7 +77,7 @@ internal sealed class LabResultDocumentUses(DocumentsDb db) : ILabResultDocument
         }).ToList();
     }
 
-    private async Task<List<LabResultDocumentUse>> UsesAsync(IReadOnlyCollection<UnlinkedLabResult> unlinked, CancellationToken cancellationToken) =>
+    private async Task<List<LabResultDocumentUse>> UsesAsync(IReadOnlyCollection<NoticedLabLink> links, CancellationToken cancellationToken) =>
         await db.QueryAsync($"""
             SELECT DISTINCT l.link_id, c.id, c.kind, v.version_number, v.finalized_by,
                 NOT EXISTS (SELECT 1 FROM documents.document_version n WHERE n.tenant_id = v.tenant_id AND n.document_id = v.document_id AND n.version_number > v.version_number),
@@ -91,6 +92,6 @@ internal sealed class LabResultDocumentUses(DocumentsDb db) : ILabResultDocument
             ORDER BY 2, 4
             """, r => new LabResultDocumentUse(new LabResultLinkRef(r.GetGuid(0)), new DocumentRef(r.GetGuid(1)), r.GetString(2), r.GetInt32(3),
                 DocumentsDb.Nullable<Guid>(r, 4) is { } by ? new StaffId(by) : null, r.GetBoolean(5), r.GetBoolean(6), r.GetBoolean(7)),
-            cancellationToken, ("l", unlinked.Select(u => u.LinkId.Value).ToArray()), ("r", unlinked.Select(u => u.ReportId.Value).ToArray()),
-            ("p", unlinked.Select(u => u.PatientId.Value).ToArray()), ("at", unlinked.Select(u => u.UnlinkedAt.UtcDateTime).ToArray()));
+            cancellationToken, ("l", links.Select(u => u.LinkId.Value).ToArray()), ("r", links.Select(u => u.ReportId.Value).ToArray()),
+            ("p", links.Select(u => u.PatientId.Value).ToArray()), ("at", links.Select(u => u.UnlinkedAt?.UtcDateTime).ToArray()));
 }

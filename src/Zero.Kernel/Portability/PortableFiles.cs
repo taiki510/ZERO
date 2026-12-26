@@ -347,11 +347,15 @@ public sealed class PortableFolderReader : IPortableReader
     /// 34：文書の17の表（documents/ の様式5つと文書12）を足した（#550、documents.md 11節、tenant-export.md 31節）。
     /// 35：文書の印刷・交付・渡し方・設定の変更の記録（documents/document_print.ndjson・document_handover.ndjson・handover_method.ndjson・setting_change.ndjson）を足した
     /// （#550 の C、documents.md 11節、tenant-export.md 31節）。
+    /// 36：利用者の利用状態と版番号（access/user.ndjson の usageStatus・usageRevision・credentialRevision・lastLoginAt）と、利用状態の変更の履歴
+    /// （access/user_usage_change.ndjson）を足した（#84、staff-administration.md 14節、tenant-export.md 32節）。
+    /// 37：記録の版の印刷の2つの表（records/record_version_print.ndjson・records/record_version_print_lab_link.ndjson）を足した（#550 の D、documents.md 7.4.4、
+    /// tenant-export.md 33節）。
     /// </summary>
-    public const int CurrentVersion = 35;
+    public const int CurrentVersion = 37;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);

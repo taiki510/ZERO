@@ -16,22 +16,37 @@ public interface IStaffDirectory
 
     /// <summary>
     /// 担当医の候補：医師の職種を持つ、いまの医療機関の職員（docs/specs/visit-flow.md 4.2節。#244 で足した）。表示名の順。
-    /// 利用者の無効化（#84）はまだないので、医師の職種を持つ職員をすべて「有効」として返す。#84 で無効の職員を除く。
+    /// 利用停止・無効の職員（#84、docs/specs/staff-administration.md 15節）は含めない。
     /// </summary>
     Task<IReadOnlyList<StaffSummary>> ListActivePhysiciansAsync(CancellationToken cancellationToken);
 
-    /// <summary>いまの医療機関の、医師の職種を持つ職員か（受付を作るときの担当医の確かめ。visit-flow.md 4.2節）。別の医療機関の職員は false。</summary>
+    /// <summary>
+    /// いまの医療機関の、医師の職種を持つ職員か（受付を作るときの担当医の確かめ。visit-flow.md 4.2節）。別の医療機関の職員と、利用停止・無効の職員は false。
+    /// </summary>
     Task<bool> IsActivePhysicianAsync(StaffId staff, CancellationToken cancellationToken);
 
     /// <summary>
+    /// いまの医療機関の、医師の職種を持つ職員か。利用状態は見ない（docs/specs/staff-administration.md 15節。#84 で足した）。
+    /// 会計連携の医師コードの対応づけだけが使う：診療を行った医師の符号を送るためのもので、その人が今ログインできるかとは関係がない。
+    /// 新しい担当・確認者を決めるときは <see cref="IsActivePhysicianAsync"/> を使う。
+    /// </summary>
+    Task<bool> HasPhysicianRoleAsync(StaffId staff, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// 職員IDの集まりから、利用者ID（ログインに使う名前）と利用状態（active・suspended・disabled）を返す。いまの医療機関にない職員は結果に含めない
+    /// （#84 で足した。会計連携の医師の対応の一覧が、同じ氏名の職員を取り違えないために管理者と医事職員に見せる。患者の画面には出さない）。
+    /// </summary>
+    Task<IReadOnlyDictionary<StaffId, StaffAccount>> GetAccountsAsync(IReadOnlyCollection<StaffId> staff, CancellationToken cancellationToken);
+
+    /// <summary>
     /// いまの医療機関の職員で、その操作を持つか（docs/specs/care-followup.md 6.8節。#273 で足した）。別の医療機関の職員・存在しない職員は false。
-    /// 「△」の欄は医療機関の設定を読み、読めなければ広げない（tenant-settings.md 4.4）。利用者の無効化（#84）はまだないので、#84 の後に無効の職員を false にする。
+    /// 「△」の欄は医療機関の設定を読み、読めなければ広げない（tenant-settings.md 4.4）。利用停止・無効の職員は false（#84）。
     /// </summary>
     Task<bool> CanStaffPerformAsync(StaffId staff, Operation operation, CancellationToken cancellationToken);
 
     /// <summary>
     /// いまの医療機関の、その操作を持つ職員の一覧（担当の候補。care-followup.md 6.8節・12.11 の4）。表示名の順。
-    /// 職種の名前（physician・nurse・dietitian・clerk・admin）を添える。ログインに使う利用者IDは返さない。
+    /// 職種の名前（physician・nurse・dietitian・clerk・admin）を添える。ログインに使う利用者IDは返さない。利用停止・無効の職員は含めない（#84）。
     /// </summary>
     Task<IReadOnlyList<StaffWithRoles>> ListStaffWithOperationAsync(Operation operation, CancellationToken cancellationToken);
 
@@ -49,6 +64,9 @@ public interface IStaffDirectory
 /// <summary>職員IDと表示名。</summary>
 public sealed record StaffSummary(StaffId StaffId, string DisplayName);
 
+/// <summary>職員の利用者IDと利用状態（staff-administration.md 4.1）。</summary>
+public sealed record StaffAccount(string UserId, string UsageStatus);
+
 /// <summary>職員IDと表示名と職種の名前（担当の候補。care-followup.md 12.11 の4）。</summary>
 public sealed record StaffWithRoles(StaffId StaffId, string DisplayName, IReadOnlyList<string> Roles);
 
@@ -61,7 +79,7 @@ internal sealed class StaffDirectory(AccessDbContext db, IUnitOfWork unitOfWork)
         await unitOfWork.BeginAsync(cancellationToken);
         var rows = await db.Staff.AsNoTracking()
             .Where(s => s.Roles.Contains(PhysicianRole))
-            .Join(db.Users.AsNoTracking(), s => s.UserId, u => u.Id, (s, u) => new { s.Id, u.DisplayName })
+            .Join(ActiveUsers(), s => s.UserId, u => u.Id, (s, u) => new { s.Id, u.DisplayName })
             .ToListAsync(cancellationToken);
         return rows.OrderBy(r => r.DisplayName, StringComparer.Ordinal).ThenBy(r => r.Id.Value)
             .Select(r => new StaffSummary(r.Id, r.DisplayName)).ToList();
@@ -70,8 +88,34 @@ internal sealed class StaffDirectory(AccessDbContext db, IUnitOfWork unitOfWork)
     public async Task<bool> IsActivePhysicianAsync(StaffId staff, CancellationToken cancellationToken)
     {
         await unitOfWork.BeginAsync(cancellationToken);
+        return await db.Staff.AsNoTracking().Where(s => s.Id == staff && s.Roles.Contains(PhysicianRole))
+            .Join(ActiveUsers(), s => s.UserId, u => u.Id, (s, u) => s.Id).AnyAsync(cancellationToken);
+    }
+
+    public async Task<bool> HasPhysicianRoleAsync(StaffId staff, CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
         return await db.Staff.AsNoTracking().AnyAsync(s => s.Id == staff && s.Roles.Contains(PhysicianRole), cancellationToken);
     }
+
+    public async Task<IReadOnlyDictionary<StaffId, StaffAccount>> GetAccountsAsync(IReadOnlyCollection<StaffId> staff, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(staff);
+        if (staff.Count == 0)
+        {
+            return new Dictionary<StaffId, StaffAccount>();
+        }
+
+        await unitOfWork.BeginAsync(cancellationToken);
+        var ids = staff.Distinct().ToList();
+        var rows = await db.Staff.AsNoTracking().Where(s => ids.Contains(s.Id))
+            .Join(db.Users.AsNoTracking(), s => s.UserId, u => u.Id, (s, u) => new { s.Id, u.LoginId, u.UsageStatus })
+            .ToListAsync(cancellationToken);
+        return rows.ToDictionary(r => r.Id, r => new StaffAccount(r.LoginId.Value, r.UsageStatus));
+    }
+
+    /// <summary>利用状態が有効な利用者。</summary>
+    private IQueryable<UserAccount> ActiveUsers() => db.Users.AsNoTracking().Where(u => u.UsageStatus == UsageStatuses.Active);
 
     public async Task<bool> CanStaffPerformAsync(StaffId staff, Operation operation, CancellationToken cancellationToken)
     {
@@ -84,7 +128,7 @@ internal sealed class StaffDirectory(AccessDbContext db, IUnitOfWork unitOfWork)
         ArgumentNullException.ThrowIfNull(operation);
         await unitOfWork.BeginAsync(cancellationToken);
         var rows = await db.Staff.AsNoTracking()
-            .Join(db.Users.AsNoTracking(), s => s.UserId, u => u.Id, (s, u) => new { s.Id, s.Roles, u.DisplayName })
+            .Join(ActiveUsers(), s => s.UserId, u => u.Id, (s, u) => new { s.Id, s.Roles, u.DisplayName })
             .ToListAsync(cancellationToken);
         var result = new List<StaffWithRoles>();
         foreach (var row in rows.OrderBy(r => r.DisplayName, StringComparer.Ordinal).ThenBy(r => r.Id.Value))
@@ -110,7 +154,8 @@ internal sealed class StaffDirectory(AccessDbContext db, IUnitOfWork unitOfWork)
 
         await unitOfWork.BeginAsync(cancellationToken);
         var ids = staff.Distinct().ToList();
-        var rows = await db.Staff.AsNoTracking().Where(s => ids.Contains(s.Id)).Select(s => new { s.Id, s.Roles }).ToListAsync(cancellationToken);
+        var rows = await db.Staff.AsNoTracking().Where(s => ids.Contains(s.Id))
+            .Join(ActiveUsers(), s => s.UserId, u => u.Id, (s, u) => new { s.Id, s.Roles }).ToListAsync(cancellationToken);
         foreach (var id in ids)
         {
             var row = rows.FirstOrDefault(r => r.Id == id);

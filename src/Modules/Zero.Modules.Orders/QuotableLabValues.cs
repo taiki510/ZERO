@@ -58,7 +58,7 @@ internal sealed class QuotableLabValues(LabResultStore store, IUnitOfWork unitOf
                 result[id] = new QuotedLabValueState.Current(ToQuotable(value, summary), fact.SourceName, links, summary.Blocked is not null)
                 {
                     BlockedRejectionId = summary.Blocked is null ? null : Rejection(fact), LastUnlinkedAt = fact.LastUnlinkedAt,
-                    ReviewedOnLiveLink = fact.ReviewedOnLinks.Contains(value.LinkId),
+                    ReviewedOnLiveLink = fact.ReviewedOnLinks.Contains(value.LinkId), SameSpecimenUnlinkExists = summary.SameSpecimenUnlinkExists,
                 };
             }
             else
@@ -66,6 +66,7 @@ internal sealed class QuotableLabValues(LabResultStore store, IUnitOfWork unitOf
                 result[id] = new QuotedLabValueState.Superseded(value is null ? null : new LabResultRef(value.ResultId), fact.SourceName, links, summary.Blocked is not null)
                 {
                     BlockedRejectionId = summary.Blocked is null ? null : Rejection(fact), LastUnlinkedAt = fact.LastUnlinkedAt,
+                    SameSpecimenUnlinkExists = summary.SameSpecimenUnlinkExists,
 
                     // 訂正の前の版は、結び付け直した後の確認の項目に入らないので、どの版を確認したかは問わない（documents.md 6.8）。
                     ReviewedOnLiveLink = fact.LinksWithReview.Contains(summary.LinkId),
