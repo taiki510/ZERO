@@ -43,13 +43,13 @@ const item = (itemId: ItemId, standardKind: string | null, name: string, unit: s
   itemId, code: itemId, standardKind, name, unit, decimalPlaces, rangeLow: null, rangeHigh: null, displayOrder, active: true, revision: 1,
 })
 export const standardItems = (): Item[] => [
-  item('i-sys', 'blood_pressure_systolic', '血圧（上）', 'mm[Hg]', 0, 10),
-  item('i-dia', 'blood_pressure_diastolic', '血圧（下）', 'mm[Hg]', 0, 20),
+  item('i-sys', 'systolic_bp', '血圧（上）', 'mm[Hg]', 0, 10),
+  item('i-dia', 'diastolic_bp', '血圧（下）', 'mm[Hg]', 0, 20),
   item('i-pulse', 'pulse_rate', '脈拍', '/min', 0, 30),
   item('i-temp', 'body_temperature', '体温', 'Cel', 1, 40),
   item('i-height', 'body_height', '身長', 'cm', 1, 50),
   item('i-weight', 'body_weight', '体重', 'kg', 1, 60),
-  item('i-spo2', 'oxygen_saturation', 'SpO2', '%', 0, 70),
+  item('i-spo2', 'spo2', 'SpO2', '%', 0, 70),
 ]
 const isHeightOrWeight = (id: ItemId) => id === 'i-height' || id === 'i-weight'
 

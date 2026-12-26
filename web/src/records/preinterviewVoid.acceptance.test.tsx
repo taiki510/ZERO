@@ -1,9 +1,11 @@
 // #531（予診の訂正・取消の画面。リスクA）の受入テスト（実装前。テスト担当）：取消の窓、取消した予診の見せ方、操作の順番を入れ替えた確かめ。
 // docs/specs/preinterview.md 15.4〜15.7 と、確かめの表の V-PI-6・V-PI-11・V-PI-12・V-PI-14（取消の側）。部品と偽のサーバーは preinterviewEditKit.test.tsx。架空の患者だけを使う。
-import { cleanup, fireEvent, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
-import type { Session } from '../auth/session'
+import { PermissionProvider } from '../auth/Can'
+import { parsePatientId } from '../patients/patientId'
 import { openFromReception, type Call } from '../questionnaires/testkit.test'
+import { PreinterviewPanel } from './PreinterviewPanel'
 import {
   button, card, cardShown, clockAt, correctionPath, correctionTitle, dialogClosed, dialogOf, dietitian, dietitianA, expectSays, field, findCard, holder, locked, loseAnswer, nurseA, once, openCorrection, openH, openHistoryOfP1, openP, openVersions, openVoid, physicianA,
   preinterview, press, problem, reasonBox, reply, resendName, says, screenSays, servePreinterviews, settle, show, showVoided, submitName, textOf, type, versionsTitle, voidingBy, voidPath, voids, voidTitle, wholeText, type Kit, type Pi,
@@ -120,12 +122,15 @@ describe('V-PI-6・15.5（HZ-133）：取消した予診の値は、既定でど
     await expectFolded()
   })
 
-  it('管理栄養士（受付一覧を開ける医事職員を兼ねる職員）：血圧だけの有効な予診があるとき「予診はありません」と言い切らず、身長・体重の記録がないとだけ出す', async () => {
+  // 受付一覧の［予診を開く］には preinterview.record が要り、身長・体重だけの職員は（医事職員を兼ねても）画面P に入れない。予診の面だけを、管理栄養士の権限で直に描く
+  it('管理栄養士（予診の面だけを直に描く）：血圧だけの有効な予診があるとき「予診はありません」と言い切らず、身長・体重の記録がないとだけ出す', async () => {
     clockAt('2026-12-17T10:20:00')
     kit = servePreinterviews([voided(dietitian, 'dietitian'), preinterview('pi-bp', 'e-1', '2026-12-17T10:08:00', { 'i-sys': '138' })], { me: dietitian, scope: 'height-weight' })
-    const both: Session = { ...dietitianA, roles: ['dietitian', 'clerk'], permissions: [...dietitianA.permissions, 'appointment.manage', 'appointment.manage.view'] }
-    show(both)
-    await openP('e-1')
+    render(
+      <PermissionProvider permissions={dietitianA.permissions}>
+        <PreinterviewPanel encounterId="e-1" patientId={parsePatientId('p-1')!} accessReason={null} canRecord />
+      </PermissionProvider>,
+    )
     await cardShown('pi-v')
     await expectSays('身長・体重の有効な記録はありません（取消 1件）。')
     expect(screenSays('有効な予診はありません')).toBe(false)
