@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.Access;
 /// 並べていないもの：登録（実装C）と、運用者のコマンド（実装D）。失敗の文には、種と操作の列だけを出す。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84ApprovalOrderIndependenceTests : Issue84ApprovalTestBase
 {
     private const int Steps = 60;

@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 拒む規則の符号の名前は設計メモにないので、「規則の符号つきで拒まれ、何も入らない」ことを見る。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84ApprovalExportTests : TenantExportTestBase
 {
     private const string UserFile = "access/user.ndjson";

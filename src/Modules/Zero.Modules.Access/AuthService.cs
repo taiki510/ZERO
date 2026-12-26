@@ -350,6 +350,9 @@ internal sealed partial class AuthService(
         Changed,
         CurrentPasswordNotConfirmed,
         Rejected,
+
+        /// <summary>待っている間に、利用を止められたか、この要求のセッションが終わっていた。何も変えていない。</summary>
+        SessionEnded,
     }
 
     /// <summary>
@@ -368,6 +371,16 @@ internal sealed partial class AuthService(
         if (user.PasswordHash != stored.PasswordHash)
         {
             matches = user.PasswordHash is { } changedHash && PasswordPolicy.Verify(changedHash, currentPassword, out _); // 照合とロックの間に変わった（R-4）
+        }
+
+        // 行のロックを待っている間に、管理者が利用を止めた・資格情報を替えた（どれも、同じ行をロックしてからセッションを終える）なら、
+        // 終わったセッションの要求にパスワードを変えさせない（#84。乗っ取りを止めた直後に、進行中の要求で鍵を替え直されないように）。
+        if (user.UsageStatus != UsageStatuses.Active || !await db.Sessions.AsNoTracking().AnyAsync(s => s.Id == sessionId && s.EndedAt == null, cancellationToken))
+        {
+            Record("password.change_failed", now, clientAddress, subject: user.Id);
+            Audit(AuditAction.PasswordChangeFailed, user.Id, AuditOutcome.Failed);
+            await SaveAndCommitAsync(cancellationToken);
+            return (ChangePasswordResult.SessionEnded, null);
         }
 
         // 失敗のロックはその要求の接続元の行で確かめ、数える（authentication.md 12.5節。すでにログインしているので、

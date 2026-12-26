@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Access;
 /// 乗っ取られた管理者が出した申請を、その人を止めて復旧した後に、本人の申請として承認してしまわないためのもの。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84ApprovalInvalidationTests : Issue84ApprovalTestBase
 {
     [Theory]

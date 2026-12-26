@@ -188,7 +188,6 @@ public sealed class AuthorizationImplementationTests : AuthzTestBase
     [Trait("Req", "NFR-009-1")]
     [Trait("Req", "SA-13")]
     [Trait("Issue", "84")]
-    [Trait("Status", "Pending")]
     public async Task NFR006_1_NFR009_1_an_admin_cannot_remove_the_other_admins_role_alone_and_so_cannot_do_both_the_enrolment_and_the_reset()
     {
         // #84 の実装Bまでは「限界の試験」だった（PR #125 のレビュー S-2。authorization.md 7.1節）：管理者Aが管理者Bから管理者の職種を外すと、

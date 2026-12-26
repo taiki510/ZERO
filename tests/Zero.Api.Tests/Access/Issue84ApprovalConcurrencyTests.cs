@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Access;
 /// 医療機関ごとの勧告ロックを試験の接続で握り、要求を順に並べてから放す。あわせて、#1257 のセキュリティの指摘 E1（停止と本人のパスワードの変更の重なり）を固定する。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84ApprovalConcurrencyTests : Issue84ApprovalTestBase
 {
     /// <summary>要求を、渡した順に列に並べてから一度に放し、応答の番号を順に返す。</summary>

@@ -335,6 +335,7 @@ internal static class AuthEndpoints
         {
             AuthService.ChangePasswordResult.Changed => Results.NoContent(),
             AuthService.ChangePasswordResult.Rejected => Results.ValidationProblem(new Dictionary<string, string[]> { ["newPassword"] = [reason!] }),
+            AuthService.ChangePasswordResult.SessionEnded => Results.Problem(title: "ログインが終わっています。ログインし直してください", statusCode: StatusCodes.Status401Unauthorized),
             _ => Results.Problem(title: "いまのパスワードを確かめられませんでした", statusCode: StatusCodes.Status403Forbidden),
         };
     }
@@ -342,7 +343,7 @@ internal static class AuthEndpoints
     private static async Task<IResult> ResetPasswordAsync(string userId, PasswordResetRequest body, HttpContext context, AuthService auth, CancellationToken cancellationToken)
     {
         var method = body.IdentityVerificationMethod?.Trim();
-        if (string.IsNullOrEmpty(method) || method.Length > IdentityVerificationMethodMaxLength)
+        if (string.IsNullOrEmpty(method) || method.Length > IdentityVerificationMethodMaxLength || !RequestBody.IsStorable(method))
         {
             return Results.ValidationProblem(new Dictionary<string, string[]>
             {

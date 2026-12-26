@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Access;
 /// 兼務（自分で承認してよい）は既定の「許さない」のまま。兼務の組は <see cref="Issue84SelfApprovalTests"/>、承認できなくなる申請は <see cref="Issue84ApprovalInvalidationTests"/>。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84ApprovalRequestTests : Issue84ApprovalTestBase
 {
     private static readonly string[] UnknownRole = ["nurse", "owner"];

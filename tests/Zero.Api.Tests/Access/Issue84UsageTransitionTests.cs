@@ -110,7 +110,6 @@ public sealed class Issue84UsageTransitionTests : Issue84UsageTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")] // 実装Bで、無効からの戻しが 4xx から「承認待ちの 202」に変わる
     [Trait("Req", "SA-5")]
     public async Task SA5_a_disabled_member_is_neither_resumed_nor_suspended_and_the_same_status_is_not_recorded_again()
     {
@@ -148,7 +147,6 @@ public sealed class Issue84UsageTransitionTests : Issue84UsageTestBase
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    [Trait("Status", "Pending")] // 実装Bで、409 needs-another-admin から「承認待ちの 202」に変わる
     [Trait("Req", "SA-6")]
     [Trait("Req", "SA-13")]
     public async Task SA6_SA13_an_admin_cannot_be_disabled_by_one_admin_and_the_request_waits_for_another(bool suspendedFirst)
@@ -171,7 +169,6 @@ public sealed class Issue84UsageTransitionTests : Issue84UsageTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")] // 実装Bで、自分の無効化が 4xx から「承認待ちの 202」に変わる
     [Trait("Req", "SA-5")]
     public async Task SA5_an_admin_cannot_suspend_or_disable_themselves()
     {

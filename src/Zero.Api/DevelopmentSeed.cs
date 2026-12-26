@@ -133,6 +133,10 @@ internal static class DevelopmentSeed
             await AccessModule.CreateDevelopmentUserAsync(owner, tenant, loginId, displayName, Password, [role], secret, cancellationToken);
         }
 
+        // 兼務（申請した人が自分で承認すること。staff-administration.md 21節、#84）：開発用の医療機関は管理者が1人なので、認めた状態から始める。
+        // 履歴には運用者として残る。開発の途中で画面や API でやめたら、次の投入でも戻さない。
+        var selfApprovalAdded = await SelfApprovalOperator.SeedDevelopmentAsync(owner, tenant, cancellationToken);
+
         // 会計連携の医師・診療科の対応（billing-link-m3.md 6.1、#427）：来院の送信は対応がないと 409 なので、医師の利用者すべてと有効な診療科に入れる。
         var linksAdded = await SeedBillingLinksAsync(owner, tenant, cancellationToken);
 
@@ -154,7 +158,7 @@ internal static class DevelopmentSeed
         var generator = await EnsureGeneratorAsync(owner, tenant, cancellationToken);
         var patients = await SyntheticData.SyntheticPatients.RunAsync(appConnection, tenant, generator.User, generator.Staff, PatientSeed, PatientCount, cancellationToken);
 
-        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0 && followUpKindsAdded == 0 && templatesAdded == 0 && documentTemplatesAdded == 0 && !facilityProfileAdded && patients.Registered == 0 && patients.BackgroundWritten == 0)
+        if (missing.Count == 0 && departmentsAdded == 0 && mastersAdded == 0 && linksAdded == 0 && itemsAdded == 0 && followUpKindsAdded == 0 && templatesAdded == 0 && documentTemplatesAdded == 0 && !facilityProfileAdded && !selfApprovalAdded && patients.Registered == 0 && patients.BackgroundWritten == 0)
         {
             await output.WriteLineAsync($"架空のデータはすでに入っています（医療機関コード {TenantCodeText}）。");
             return 0;

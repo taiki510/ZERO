@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Access;
 /// 兼務（自分で承認してよい）× ほかの管理者の状態 × 変更の種類の全部の組を、組ごとに新しい医療機関で確かめる。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84SelfApprovalTests : Issue84ApprovalTestBase
 {
     /// <summary>ほかの管理者B の状態。</summary>

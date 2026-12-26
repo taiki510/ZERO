@@ -401,10 +401,16 @@ public sealed partial class AuditAction
     public static readonly AuditAction AuthorizationDenied = Define("authorization.denied", ChainKind.Audit);
     public static readonly AuditAction StaffRolesChanged = Define("staff.roles_changed", ChainKind.Audit);
     // 利用状態の変更（#84、docs/specs/staff-administration.md 13節）。対象は変更の行 access.user_usage_change。理由・前後の状態は入れない。
-    // staff.reactivated（無効から戻した）は、戻す道と一緒に実装Bで足す。
     public static readonly AuditAction StaffSuspended = Define("staff.suspended", ChainKind.Audit);
     public static readonly AuditAction StaffResumed = Define("staff.resumed", ChainKind.Audit);
     public static readonly AuditAction StaffDisabled = Define("staff.disabled", ChainKind.Audit);
+    public static readonly AuditAction StaffReactivated = Define("staff.reactivated", ChainKind.Audit); // 無効から有効に戻した
+    // 権限の変更の申請と決定（同13節）。対象は申請の行 access.staff_change_request。兼務の変更の対象は access.approval_policy_change の行。
+    public static readonly AuditAction StaffChangeRequested = Define("staff.change_requested", ChainKind.Audit);
+    public static readonly AuditAction StaffChangeApproved = Define("staff.change_approved", ChainKind.Audit);
+    public static readonly AuditAction StaffChangeRejected = Define("staff.change_rejected", ChainKind.Audit);
+    public static readonly AuditAction StaffChangeWithdrawn = Define("staff.change_withdrawn", ChainKind.Audit);
+    public static readonly AuditAction ApprovalPolicyChanged = Define("approval_policy.changed", ChainKind.Audit);
     public static readonly AuditAction SettingsChanged = Define("settings.changed", ChainKind.Audit);
     public static readonly AuditAction InitialAdminCreated = Define("initial_admin.created", ChainKind.Audit);
 
@@ -474,6 +480,12 @@ public sealed class AuditTargetType
 
     /// <summary>職員の利用状態の変更（access.user_usage_change の行。#84、docs/specs/staff-administration.md 13節）。</summary>
     public static readonly AuditTargetType UserUsageChange = new("user_usage_change");
+
+    /// <summary>権限の変更の申請（access.staff_change_request の行。#84、同13節）。</summary>
+    public static readonly AuditTargetType StaffChangeRequest = new("staff_change_request");
+
+    /// <summary>兼務の変更（access.approval_policy_change の行。#84、同13節）。</summary>
+    public static readonly AuditTargetType ApprovalPolicyChange = new("approval_policy_change");
     public static readonly AuditTargetType AuditSettingChange = new("audit_setting_change");
 
     /// <summary>ログインの接続元の記録の片付けの記録（access.login_source_cleanup の行。#188）。</summary>

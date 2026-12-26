@@ -23,7 +23,6 @@ public sealed class Issue84ApprovalMigrationTests
 
     [Fact]
     [Trait("Issue", "84")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "SA-11")]
     public async Task SA11_the_migration_marks_old_role_changes_counts_them_and_leaves_every_guard_on()
     {

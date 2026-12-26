@@ -54,7 +54,12 @@ public static class AccessModule
     /// 持っていないことを確かめる）。医療機関の届け出た情報の版（#910、docs/specs/prescription-slips.md 5.1・5.7）。
     /// 関門のファイル（DatabasePrivilegeRules）で性格「確定版」とした access の表は、すべてここに載せる（Issue910FacilityProfileDatabaseTests が確かめる）。
     /// </summary>
-    public static readonly IReadOnlyList<string> AppendOnlyTables = ["access.facility_profile_version", "access.user_usage_change"];
+    public static readonly IReadOnlyList<string> AppendOnlyTables = 
+    [
+        "access.facility_profile_version", "access.user_usage_change",
+        // 職種・申請・決定・兼務の履歴（#84 の実装B、staff-administration.md 5.3〜5.6）
+        "access.staff_role_change", "access.staff_change_request", "access.staff_change_decision", "access.approval_policy_change",
+    ];
 
     public static IServiceCollection AddAccessModule(this IServiceCollection services)
     {
@@ -70,6 +75,8 @@ public static class AccessModule
         services.AddScoped<AdminOperationGuard>(); // 職員・資格情報の操作のロックの順と、操作した人の読み直し（#84、staff-administration.md 7.1）
         services.AddScoped<StaffService>();
         services.AddScoped<StaffUsageService>();
+        services.AddScoped<StaffChangeService>(); // 権限の変更の申請と承認（#84 の実装B）
+        services.AddScoped<ApprovalPolicyService>();
         services.AddScoped<IStaffDirectory, StaffDirectory>();
         services.AddScoped<IFacilityProfileDirectory, FacilityProfileDirectory>(); // #910（prescription-slips.md 4.2）
         services.AddScoped<IAuthorizationDenialLog, AuthorizationDenialLog>();
@@ -150,6 +157,7 @@ public static class AccessModule
     {
         AuthEndpoints.Map(api);
         StaffEndpoints.Map(api);
+        StaffChangeEndpoints.Map(api);
         PermissionSettingEndpoints.Map(api);
         FacilityProfileEndpoints.Map(api); // #910（prescription-slips.md 8.2）
         return api;

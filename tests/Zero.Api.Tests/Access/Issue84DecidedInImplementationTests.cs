@@ -70,7 +70,6 @@ public sealed class Issue84DecidedInImplementationTests : Issue84UsageTestBase
 
     [Fact]
     [Trait("Req", "SA-5")]
-    [Trait("Status", "Pending")] // 実装Bで、ほかに管理者がいるときの 409 needs-another-admin が「承認待ちの 202」に変わる
     [Trait("Req", "SA-6")]
     public async Task An_admin_disabling_themselves_is_last_admin_when_alone_and_waits_for_another_admin_otherwise()
     {

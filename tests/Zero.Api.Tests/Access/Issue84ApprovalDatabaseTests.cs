@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Access;
 /// どの表も、まず正しい行が通ることを対照にして、1つずつ崩し、拒まれた理由（SQLSTATE）まで見る。書いた行はすべて取り消す。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84ApprovalDatabaseTests : Issue84ApprovalTestBase
 {
     private const string Check = PostgresErrorCodes.CheckViolation;

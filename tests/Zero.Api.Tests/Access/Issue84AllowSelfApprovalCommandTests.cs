@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.Access;
 /// 推測：断る理由と案内は、ほかの運用者のコマンドと同じ出力（TryRunAsync に渡す書き込み先）に出る。すでに許しているときの答えは設計メモにないので、試さない。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84AllowSelfApprovalCommandTests : Issue84ApprovalTestBase
 {
     private const string Command = "--allow-self-approval";

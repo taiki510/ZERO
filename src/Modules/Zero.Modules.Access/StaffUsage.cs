@@ -9,8 +9,8 @@ using Zero.Modules.Audit;
 namespace Zero.Modules.Access;
 
 /// <summary>
-/// 職員の利用状態の API（#84 の実装A、docs/specs/staff-administration.md 4.1・6.2〜6.4）。利用停止・解除・（管理者でない人の）無効化。
-/// 管理者の職種がある人の無効化と、無効からの戻しは、申請と承認（実装B）ができるまで断る。
+/// 職員の利用状態の API（#84、docs/specs/staff-administration.md 4.1・6.2〜6.4）。利用停止・解除・（管理者でない人の）無効化は即時、
+/// 管理者の職種がある人の無効化と、無効からの戻しは申請になる（<see cref="StaffChangeService"/>）。
 /// </summary>
 internal static class StaffUsageEndpoints
 {
@@ -49,24 +49,10 @@ internal static class StaffUsageEndpoints
         status = string.Empty;
         reason = string.Empty;
         revision = 0;
-        errors = [];
-        if (body.ValueKind != JsonValueKind.Object)
+        errors = RequestBody.Check(body, "{ status, reason, usageRevision }", "status", "reason", "usageRevision");
+        if (RequestBody.Property(body, "status") is { } s && RequestBody.TextOf(s) is { } name && UsageStatuses.IsKnown(name))
         {
-            errors["body"] = ["本文は { status, reason, usageRevision } の形で送ってください。"];
-            return false;
-        }
-
-        foreach (var property in body.EnumerateObject())
-        {
-            if (property.Name is not ("status" or "reason" or "usageRevision"))
-            {
-                errors[property.Name] = ["知らない項目です。"];
-            }
-        }
-
-        if (body.TryGetProperty("status", out var s) && s.ValueKind == JsonValueKind.String && UsageStatuses.IsKnown(s.GetString()))
-        {
-            status = s.GetString()!;
+            status = name;
         }
         else
         {
@@ -75,10 +61,10 @@ internal static class StaffUsageEndpoints
 
         if (!StaffEndpoints.TryReadReason(body, out reason))
         {
-            errors["reason"] = [$"変更の理由を1〜{PermissionSettings.ReasonMaxLength}文字で入力してください（患者の名前など患者情報は書かないでください）。"];
+            errors["reason"] = [StaffEndpoints.ReasonError];
         }
 
-        if (!body.TryGetProperty("usageRevision", out var r) || r.ValueKind != JsonValueKind.Number || !r.TryGetInt32(out revision) || revision < 0)
+        if (!RequestBody.TryReadRevision(body, "usageRevision", out revision))
         {
             errors["usageRevision"] = ["いま見えている利用状態の版番号を、0以上の整数で指定してください。"];
         }
@@ -88,7 +74,7 @@ internal static class StaffUsageEndpoints
 }
 
 /// <summary>利用状態の変更と履歴（要求の範囲ごとに1つ。作業の単位の1本の接続とトランザクションを使う）。</summary>
-internal sealed class StaffUsageService(AccessDbContext db, IUnitOfWork unitOfWork, AdminOperationGuard guard, TimeProvider clock, IAuditRecorder audit)
+internal sealed class StaffUsageService(AccessDbContext db, IUnitOfWork unitOfWork, AdminOperationGuard guard, StaffChangeService changes, TimeProvider clock, IAuditRecorder audit)
 {
     /// <summary>
     /// 履歴の1行。行為者は、管理者なら氏名と利用者ID、運用者のコマンドなら null（<see cref="ActorKind"/> が operator）。承認者は、承認を経た変更だけ。
@@ -140,7 +126,10 @@ internal sealed class StaffUsageService(AccessDbContext db, IUnitOfWork unitOfWo
 
         if (user.UsageStatus == UsageStatuses.Disabled)
         {
-            return await RefuseAsync(StaffProblems.UserDisabled(), cancellationToken); // 無効からの戻しは、申請と承認（実装B）か運用者のコマンド（実装D）
+            // 無効からは、有効に戻すことだけができる（申請と承認。無効→停止は作らない。4.1）。
+            return status == UsageStatuses.Active
+                ? await SubmitAsync(StaffChangeKinds.Reactivate)
+                : await RefuseAsync(StaffProblems.UserDisabled(), cancellationToken);
         }
 
         if (status == UsageStatuses.Disabled && !isAdmin && user.UsageStatus == UsageStatuses.Active)
@@ -155,15 +144,37 @@ internal sealed class StaffUsageService(AccessDbContext db, IUnitOfWork unitOfWo
 
         if (status == UsageStatuses.Disabled && isAdmin)
         {
-            await guard.DenyAsync(Operation.StaffManage, admin);
-            return StaffProblems.NeedsAnotherAdmin("管理者を無効にするには、別の管理者の承認が要ります。急ぐときは利用停止にしてください。");
+            return await SubmitAsync(StaffChangeKinds.Disable); // 守る変更（4.4 の3）。急ぐときは利用停止にする
         }
 
-        var now = clock.GetUtcNow(); // ロックの後に読む（履歴の順と時刻の順をそろえる。7.1）
+        await ApplyAsync(db, audit, user, status, admin, reason, clock.GetUtcNow(), approver: null, UserUsageChange.ApprovalNotRequired, requestId: null, cancellationToken);
+        await db.SaveChangesAsync(cancellationToken);
+        await unitOfWork.CommitAsync(cancellationToken);
+        return Current(user);
+
+        Task<IResult> SubmitAsync(string kind) => changes.SubmitAsync(
+            admin,
+            new StaffChangeRequest
+            {
+                Kind = kind, StaffId = staff.Id, BaseRoles = StaffRoles.ToStored(StaffRoles.FromStored(staff.Roles)), BaseRolesRevision = staff.RolesRevision,
+                BaseUsageRevision = user.UsageRevision, Reason = reason,
+            },
+            selfApproval => Results.Ok(new { usageStatus = user.UsageStatus, usageRevision = user.UsageRevision, selfApproval }),
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// 利用状態を変え、履歴・セッションの終わり・監査を積む（保存とコミットは呼ぶ側）。1人で行う変更と、承認された申請（<see cref="StaffChangeService"/>）の
+    /// 両方がここを通る。<paramref name="now"/> はロックの後に読んだ時刻（履歴の順と時刻の順をそろえる。7.1）。
+    /// </summary>
+    internal static async Task ApplyAsync(
+        AccessDbContext db, IAuditRecorder audit, UserAccount user, string status, UserId changedBy, string reason, DateTimeOffset now, UserId? approver, string approvalKind, Guid? requestId,
+        CancellationToken cancellationToken)
+    {
         var change = new UserUsageChange
         {
             Id = Guid.CreateVersion7(), UserId = user.Id, Revision = user.UsageRevision + 1, StatusBefore = user.UsageStatus, StatusAfter = status,
-            ActorKind = UserUsageChange.ActorUser, ChangedBy = admin, ApprovalKind = UserUsageChange.ApprovalNotRequired, Reason = reason, ChangedAt = now,
+            ActorKind = UserUsageChange.ActorUser, ChangedBy = changedBy, ApprovalKind = approvalKind, ChangeRequestId = requestId, ApprovedBy = approver, Reason = reason, ChangedAt = now,
         };
         db.UserUsageChanges.Add(change);
         user.UsageStatus = status;
@@ -178,14 +189,11 @@ internal sealed class StaffUsageService(AccessDbContext db, IUnitOfWork unitOfWo
             }
         }
 
-        await db.SaveChangesAsync(cancellationToken);
         // 監査ログには変更の行だけを残す。前後の状態と理由（自由記述）は access.user_usage_change に置く（13節）。書けなければ変更も残らない。
         audit.Record(new AuditEvent(ActionOf(change), AuditOutcome.Succeeded)
         {
-            Actor = admin, Target = new AuditTarget(AuditTargetType.UserUsageChange, AuditTargetId.From(change.Id)),
+            Actor = approver ?? changedBy, Target = new AuditTarget(AuditTargetType.UserUsageChange, AuditTargetId.From(change.Id)), // 行為者は適用した人
         });
-        await unitOfWork.CommitAsync(cancellationToken);
-        return Current(user);
     }
 
     /// <summary>利用状態の変更の履歴（新しい順）。職員が見えなければ null。</summary>
@@ -215,7 +223,7 @@ internal sealed class StaffUsageService(AccessDbContext db, IUnitOfWork unitOfWo
     {
         UsageStatuses.Suspended => AuditAction.StaffSuspended,
         UsageStatuses.Disabled => AuditAction.StaffDisabled,
-        _ => AuditAction.StaffResumed, // 停止からの解除だけ（無効からの戻しは、この口では作らない）
+        _ => change.StatusBefore == UsageStatuses.Disabled ? AuditAction.StaffReactivated : AuditAction.StaffResumed,
     };
 
     private async Task<IResult> RefuseAsync(IResult reply, CancellationToken cancellationToken)

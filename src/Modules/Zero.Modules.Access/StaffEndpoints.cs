@@ -6,14 +6,13 @@ using Microsoft.EntityFrameworkCore;
 using Zero.Kernel.Data;
 using Zero.Kernel.Http;
 using Zero.Kernel.Identifiers;
-using Zero.Modules.Audit;
 
 namespace Zero.Modules.Access;
 
 /// <summary>
 /// 職員の職種のAPI（REQ-701 の3・4）。管理者の職種を持つ職員だけが使える（操作 <see cref="Operation.StaffRolesUpdate"/>・<see cref="Operation.StaffRolesRead"/>）。
 /// 別の医療機関の職員を指しても、存在しない職員と同じ 404 にする（REQ-703 の2）。
-/// 権限付与の申請と承認（NFR-009、#84）ができるまでは、管理者1人で職種を変えられる。変更は記録に残す（変更者・日時・前後・理由）。
+/// 職種は、申請と承認を経て変わる（NFR-009、#84 の実装B、staff-administration.md 4.3・4.4）。変更は記録に残す（申請者・承認者・日時・前後・理由）。
 /// </summary>
 internal static class StaffEndpoints
 {
@@ -33,21 +32,12 @@ internal static class StaffEndpoints
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["staffId"] = ["職員IDの形式が正しくありません。"] });
         }
 
-        if (!TryReadRolesBody(body, out var roles, out var reason, out var errors))
+        if (!TryReadRolesBody(body, out var roles, out var reason, out var revision, out var errors))
         {
             return Results.ValidationProblem(errors);
         }
 
-        var admin = SessionClaims.Read(context.User)!.Value.User;
-        var result = await service.ChangeRolesAsync(admin, id, roles, reason, cancellationToken);
-        return result switch
-        {
-            StaffService.ChangeResult.NotFound => NotFoundResults.NotFound(),
-            StaffService.ChangeResult.NotAllowed => StaffProblems.NotAllowed(),
-            StaffService.ChangeResult.LastAdmin => StaffProblems.LastAdmin(
-                "この人から管理者の職種を外すと、使える管理者がいなくなります。先に、ログインできる別の職員に管理者の職種を付けてください。"),
-            _ => Results.Ok(new { roles = StaffRoles.ToStored(roles) }),
-        };
+        return await service.ChangeRolesAsync(SessionClaims.Read(context.User)!.Value.User, id, roles, reason, revision, cancellationToken);
     }
 
     private static async Task<IResult> HistoryAsync(string staffId, StaffService service, CancellationToken cancellationToken)
@@ -61,36 +51,21 @@ internal static class StaffEndpoints
         return history is null ? NotFoundResults.NotFound() : Results.Ok(history);
     }
 
-    /// <summary>本文 <c>{ "roles": ["nurse", ...], "reason": "…" }</c>。職種は1つ以上、重ならない既知の名前。理由は1〜500文字。</summary>
-    internal static bool TryReadRolesBody(JsonElement body, out IReadOnlySet<StaffRole> roles, out string reason, out Dictionary<string, string[]> errors)
+    /// <summary>本文 <c>{ "roles": ["nurse", ...], "reason": "…", "rolesRevision": 0 }</c>。3つとも必須。職種は1つ以上、重ならない既知の名前。理由は1〜500文字。</summary>
+    private static bool TryReadRolesBody(JsonElement body, out IReadOnlySet<StaffRole> roles, out string reason, out int revision, out Dictionary<string, string[]> errors)
     {
         var parsed = new HashSet<StaffRole>();
         roles = parsed;
-        reason = string.Empty;
-        errors = [];
-        if (body.ValueKind != JsonValueKind.Object)
+        errors = RequestBody.Check(body, "{ roles, reason, rolesRevision }", "roles", "reason", "rolesRevision");
+        if (RequestBody.Property(body, "roles") is not { ValueKind: JsonValueKind.Array } list || list.GetArrayLength() == 0)
         {
-            errors["body"] = ["本文は { roles, reason } の形で送ってください。"];
-            return false;
-        }
-
-        foreach (var property in body.EnumerateObject())
-        {
-            if (property.Name is not ("roles" or "reason"))
-            {
-                errors[property.Name] = ["知らない項目です。"];
-            }
-        }
-
-        if (!body.TryGetProperty("roles", out var list) || list.ValueKind != JsonValueKind.Array || list.GetArrayLength() == 0)
-        {
-            errors["roles"] = ["職種を1つ以上、名前の配列で指定してください。職種を外して無権限にする操作は、利用者の無効化（#84）で行います。"];
+            errors["roles"] = ["職種を1つ以上、名前の配列で指定してください。職種を外して無権限にする操作は、利用停止か無効化で行います。"];
         }
         else
         {
             foreach (var item in list.EnumerateArray())
             {
-                if (item.ValueKind != JsonValueKind.String || !StaffRoles.TryParse(item.GetString(), out var role))
+                if (!StaffRoles.TryParse(RequestBody.TextOf(item), out var role))
                 {
                     errors["roles"] = ["知らない職種が含まれています。"];
                     break;
@@ -106,84 +81,100 @@ internal static class StaffEndpoints
 
         if (!TryReadReason(body, out reason))
         {
-            errors["reason"] = [$"変更の理由を1〜{PermissionSettings.ReasonMaxLength}文字で入力してください（患者の名前など患者情報は書かないでください）。"];
+            errors["reason"] = [ReasonError];
+        }
+
+        if (!RequestBody.TryReadRevision(body, "rolesRevision", out revision))
+        {
+            errors["rolesRevision"] = ["いま見えている職種の版番号を、0以上の整数で指定してください。"];
         }
 
         return errors.Count == 0;
     }
 
+    internal static readonly string ReasonError =
+        $"理由を1〜{PermissionSettings.ReasonMaxLength}文字で入力してください（患者の名前など患者情報や、使えない制御文字は書かないでください）。";
+
+    /// <summary>設定・職員の管理の「理由」。前後の空白を除いて1〜500文字。保存できない文字（NUL など）があれば読めないと扱う。</summary>
     internal static bool TryReadReason(JsonElement body, out string reason)
     {
-        reason = body.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString()!.Trim() : string.Empty;
+        reason = RequestBody.Property(body, "reason") is { } r ? RequestBody.TextOf(r)?.Trim() ?? string.Empty : string.Empty;
         return reason.Length is > 0 and <= PermissionSettings.ReasonMaxLength;
     }
 }
 
-/// <summary>職員の職種の変更と記録（要求の範囲ごとに1つ。作業の単位の1本の接続とトランザクションを使う）。</summary>
-internal sealed class StaffService(AccessDbContext db, IUnitOfWork unitOfWork, AdminOperationGuard guard, TimeProvider clock, IAuditRecorder audit)
+/// <summary>職員の職種の変更の申請と、変更の記録（要求の範囲ごとに1つ。作業の単位の1本の接続とトランザクションを使う）。</summary>
+internal sealed class StaffService(AccessDbContext db, IUnitOfWork unitOfWork, AdminOperationGuard guard, StaffChangeService changes)
 {
-    public enum ChangeResult
-    {
-        Changed,
-        Unchanged,
-        NotFound,
-
-        /// <summary>ロックの後に見ると、操作した人がもう使える管理者でないか、要求のセッションが終わっていた（拒否の記録は残した）。</summary>
-        NotAllowed,
-        LastAdmin,
-    }
-
-    public sealed record HistoryEntry(string ChangedBy, DateTimeOffset ChangedAt, IReadOnlyList<string> Before, IReadOnlyList<string> After, string Reason);
+    /// <summary>
+    /// 記録の1行。<see cref="ChangedBy"/> は申請した人の利用者ID（前からある項目）で、同じ人の氏名は <see cref="ChangedByPerson"/> に入れる。
+    /// <see cref="ApprovedBy"/> は承認した人（申請と承認の仕組みより前の変更は null）。
+    /// </summary>
+    public sealed record HistoryEntry(
+        string ChangedBy, DateTimeOffset ChangedAt, IReadOnlyList<string> Before, IReadOnlyList<string> After, string Reason,
+        StaffChangeService.PersonView ChangedByPerson, StaffChangeService.PersonView? ApprovedBy, string ApprovalKind);
 
     /// <summary>
-    /// 職種を差し替える。同じ組み合わせなら何もしない（記録も足さない。二重送信で履歴が増えない）。
-    /// 使える管理者（有効で、資格情報がそろった管理者）が0人になる降格は拒む（職種も設定も変えられず、誰も戻せなくなる。
-    /// docs/specs/staff-administration.md 4.2 の1）。同じ医療機関の職種の変更は、トランザクション限りの勧告ロックで1つずつにし、ロックの後に
-    /// 操作した人を読み直す（<see cref="AdminOperationGuard"/>。2人の管理者が互いに管理者を外して0人になるのを防ぐ）。
+    /// 職種を変える（NFR-009）。判定の順は 6.4：見えない職員 404 → 操作した人の読み直し 403 → 版番号 → 同じ職種 → 無効の職員 → 使える管理者の数。
+    /// 通れば申請になり（202）、兼務の医療機関で自分で承認できる変更なら、その場で適用する（200）。同じ職種を頼まれたら何も作らない。
+    /// 使える管理者（有効で、資格情報がそろった管理者）が0人になる降格は、申請の前に断る（4.2 の1。承認のときにもう一度確かめる）。
     /// </summary>
-    public async Task<ChangeResult> ChangeRolesAsync(UserId admin, StaffId target, IReadOnlySet<StaffRole> roles, string reason, CancellationToken cancellationToken)
+    public async Task<IResult> ChangeRolesAsync(UserId admin, StaffId target, IReadOnlySet<StaffRole> roles, string reason, int revision, CancellationToken cancellationToken)
     {
         await guard.BeginAsync(cancellationToken);
         var staff = await db.Staff.SingleOrDefaultAsync(s => s.Id == target, cancellationToken);
         if (staff is null)
         {
-            await unitOfWork.RollbackAsync(cancellationToken);
-            return ChangeResult.NotFound;
+            return await RefuseAsync(NotFoundResults.NotFound(), cancellationToken);
         }
 
         if (!await guard.LockUsersAsync(admin, staff.UserId, cancellationToken))
         {
             await guard.DenyAsync(Operation.StaffRolesUpdate, admin);
-            return ChangeResult.NotAllowed;
+            return StaffProblems.NotAllowed();
         }
 
         var before = StaffRoles.ToStored(StaffRoles.FromStored(staff.Roles));
         var after = StaffRoles.ToStored(roles);
-        if (before.SequenceEqual(after, StringComparer.Ordinal))
+        var same = before.SequenceEqual(after, StringComparer.Ordinal);
+        if (staff.RolesRevision != revision)
         {
-            await unitOfWork.RollbackAsync(cancellationToken);
-            return ChangeResult.Unchanged;
+            // 応答が届かずに送り直したとき（6.3）：今の職種が求めた職種で、最後に変えたのが自分なら、前の操作が通っている。
+            var last = await db.StaffRoleChanges.AsNoTracking().Where(c => c.StaffId == target).OrderByDescending(c => c.Id).FirstOrDefaultAsync(cancellationToken);
+            return await RefuseAsync(same && last?.ChangedBy == admin ? await CurrentAsync(cancellationToken) : StaffProblems.RolesRevisionMismatch(before, staff.RolesRevision), cancellationToken);
+        }
+
+        if (same)
+        {
+            return await RefuseAsync(await CurrentAsync(cancellationToken), cancellationToken);
+        }
+
+        if (await db.Users.AsNoTracking().AnyAsync(u => u.Id == staff.UserId && u.UsageStatus == UsageStatuses.Disabled, cancellationToken))
+        {
+            return await RefuseAsync(StaffProblems.StaffDisabled(), cancellationToken);
         }
 
         var adminName = StaffRoles.Name(StaffRole.Admin);
-        if (before.Contains(adminName) && !after.Contains(adminName)
-            && !await guard.AnotherUsableAdminExistsAsync(staff.UserId, cancellationToken))
+        if (before.Contains(adminName) && !after.Contains(adminName) && !await guard.AnotherUsableAdminExistsAsync(staff.UserId, cancellationToken))
         {
-            await unitOfWork.RollbackAsync(cancellationToken);
-            return ChangeResult.LastAdmin;
+            return await RefuseAsync(
+                StaffProblems.LastAdmin("この人から管理者の職種を外すと、使える管理者がいなくなります。先に、ログインできる別の職員に管理者の職種を付けてください。"), cancellationToken);
         }
 
-        staff.Roles = after;
-        db.StaffRoleChanges.Add(new StaffRoleChange
+        var request = new StaffChangeRequest
         {
-            StaffId = target, ChangedBy = admin, ChangedAt = clock.GetUtcNow(), RolesBefore = before, RolesAfter = after, Reason = reason,
-        });
-        await db.SaveChangesAsync(cancellationToken);
-        // 監査ログには対象の職員だけを残す。前後の職種と理由（自由記述）は access.staff_role_change に置く（NFR-016 の2、#86）。
-        // 監査の書き込みに失敗したら、職種の変更も残らない（コミットの直前に同じトランザクションで書く。NFR-016 の3）。
-        audit.Record(new AuditEvent(AuditAction.StaffRolesChanged, AuditOutcome.Succeeded) { Actor = admin, Target = AuditTarget.OfStaff(target) });
-        await unitOfWork.CommitAsync(cancellationToken);
-        return ChangeResult.Changed;
+            Kind = StaffChangeKinds.Roles, StaffId = target, BaseRoles = before, BaseRolesRevision = staff.RolesRevision, RequestedRoles = after, Reason = reason,
+        };
+        return await changes.SubmitAsync(admin, request, Current, cancellationToken);
+
+        IResult Current(bool selfApproval) => Results.Ok(new { roles = StaffRoles.ToStored(StaffRoles.FromStored(staff.Roles)), rolesRevision = staff.RolesRevision, selfApproval });
+        async Task<IResult> CurrentAsync(CancellationToken ct) => Current(await db.ApprovalPolicies.AsNoTracking().AnyAsync(p => p.SelfApproval, ct));
+    }
+
+    private async Task<IResult> RefuseAsync(IResult reply, CancellationToken cancellationToken)
+    {
+        await unitOfWork.RollbackAsync(cancellationToken);
+        return reply;
     }
 
     /// <summary>職種の変更の記録（古い順）。職員が見えなければ null。</summary>
@@ -196,14 +187,12 @@ internal sealed class StaffService(AccessDbContext db, IUnitOfWork unitOfWork, A
             return null;
         }
 
-        var rows = await (
-            from change in db.StaffRoleChanges.AsNoTracking()
-            join user in db.Users.AsNoTracking() on change.ChangedBy equals user.Id
-            where change.StaffId == target
-            orderby change.Id
-            select new { user.LoginId, change.ChangedAt, change.RolesBefore, change.RolesAfter, change.Reason })
-            .ToListAsync(cancellationToken);
+        var rows = await db.StaffRoleChanges.AsNoTracking().Where(c => c.StaffId == target).OrderBy(c => c.Id).ToListAsync(cancellationToken);
+        var ids = rows.SelectMany(r => new UserId?[] { r.ChangedBy, r.ApprovedBy }).OfType<UserId>().Distinct().ToList();
+        var people = (await db.Users.AsNoTracking().Where(u => ids.Contains(u.Id)).Select(u => new { u.Id, u.LoginId, u.DisplayName }).ToListAsync(cancellationToken))
+            .ToDictionary(u => u.Id, u => new StaffChangeService.PersonView(u.LoginId.Value, u.DisplayName));
         await unitOfWork.RollbackAsync(cancellationToken);
-        return rows.Select(r => new HistoryEntry(r.LoginId.Value, r.ChangedAt, r.RolesBefore, r.RolesAfter, r.Reason)).ToList();
+        return rows.Select(r => new HistoryEntry(
+            people[r.ChangedBy].UserId, r.ChangedAt, r.RolesBefore, r.RolesAfter, r.Reason, people[r.ChangedBy], r.ApprovedBy is { } by ? people[by] : null, r.ApprovalKind)).ToList();
     }
 }
