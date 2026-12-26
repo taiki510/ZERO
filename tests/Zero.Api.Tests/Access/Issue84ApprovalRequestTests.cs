@@ -46,7 +46,7 @@ public sealed class Issue84ApprovalRequestTests : Issue84ApprovalTestBase
         Assert.Equal(StaffApproval.Lifetime, request.ExpiresAt - request.RequestedAt);
         var requestedAt = Clock.GetUtcNow();
 
-        Clock.Advance(TimeSpan.FromMinutes(10));
+        Clock.Advance(TimeSpan.FromMinutes(5)); // 無操作のロック（既定10分）に掛からない長さ
         await ApproveOkAsync(w.B, id);
 
         var names = string.Join(",", new[] { "nurse", RoleNames.Of(added) }.Order(StringComparer.Ordinal));
@@ -54,7 +54,7 @@ public sealed class Issue84ApprovalRequestTests : Issue84ApprovalTestBase
         var history = Assert.Single(await RoleHistoryAsync(target));
         Assert.Equal((a, (Guid?)b, "other_admin", (Guid?)id, "nurse", names, StaffApproval.Reason),
             (history.ChangedBy, history.ApprovedBy, history.ApprovalKind, history.ChangeRequestId, history.Before, history.After, history.Reason));
-        Assert.InRange(history.ChangedAt - requestedAt.UtcDateTime, TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(10) + TimeSpan.FromSeconds(5)); // 適用した時刻で、申請した時刻でない
+        Assert.InRange(history.ChangedAt - requestedAt.UtcDateTime, TimeSpan.FromMinutes(5) - TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(5) + TimeSpan.FromSeconds(5)); // 適用した時刻で、申請した時刻でない
         Assert.Equal(new DecisionRow(id, "approved", a, b, "other_admin", null), Assert.Single(await DecisionsAsync(w.Tenant)));
         Assert.Equal(bystanderBefore, await RolesOfAsync(bystander));
         Assert.Empty(await RoleHistoryAsync(bystander));
