@@ -184,7 +184,8 @@ public sealed class Issue84OrderIndependenceTests : Issue84UsageTestBase
         var after = await StateAsync(target.Staff);
         if (operation is "self" or "disable-admin")
         {
-            Assert.True(response.StatusCode == HttpStatusCode.Conflict, Because($"{operation} が {(int)response.StatusCode}"));
+            // 管理者の無効化は、実装Bから申請（202）になる。どちらでも、1人の操作では状態が変わらないことを見る
+            Assert.True(response.StatusCode == HttpStatusCode.Conflict || (operation == "disable-admin" && response.StatusCode == HttpStatusCode.Accepted), Because($"{operation} が {(int)response.StatusCode}"));
             Assert.True(before == after, Because($"断られた {operation} で状態が変わった"));
             return;
         }

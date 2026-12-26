@@ -16,7 +16,7 @@ public sealed class Issue84DecidedInImplementationTests : Issue84UsageTestBase
 
     [Fact]
     [Trait("Req", "SA-5")]
-    public async Task The_same_status_at_the_current_revision_is_200_without_a_record_and_leaving_disabled_is_409_user_disabled()
+    public async Task The_same_status_at_the_current_revision_is_200_without_a_record_and_suspending_a_disabled_member_is_409_user_disabled()
     {
         var (tenant, admin, _) = await OneAdminAsync();
         var nurse = await CreateStaffAsync(tenant, "test-user-01", "架空 看護一", Role.Nurse);
@@ -27,9 +27,9 @@ public sealed class Issue84DecidedInImplementationTests : Issue84UsageTestBase
 
         Assert.Empty(await ChangesAsync(nurse));
         var disabled = await DisableOkAsync(admin, nurse);
-        foreach (var status in new[] { StaffUsage.Active, StaffUsage.Suspended })
+        // 無効 → 有効は、実装Bで申請（202）になる（SA5_a_disabled_member_is_neither_resumed_nor_suspended_… と SA10_returning_a_disabled_person_…）
+        using (var refused = await StaffUsage.SendAsync(admin, nurse.StaffId, StaffUsage.Suspended, disabled.Revision))
         {
-            using var refused = await StaffUsage.SendAsync(admin, nurse.StaffId, status, disabled.Revision);
             await StaffUsage.AssertProblemAsync(refused, HttpStatusCode.Conflict, UserDisabled);
         }
 
@@ -70,8 +70,9 @@ public sealed class Issue84DecidedInImplementationTests : Issue84UsageTestBase
 
     [Fact]
     [Trait("Req", "SA-5")]
+    [Trait("Status", "Pending")] // 実装Bで、ほかに管理者がいるときの 409 needs-another-admin が「承認待ちの 202」に変わる
     [Trait("Req", "SA-6")]
-    public async Task An_admin_disabling_themselves_is_last_admin_when_alone_and_needs_another_admin_otherwise()
+    public async Task An_admin_disabling_themselves_is_last_admin_when_alone_and_waits_for_another_admin_otherwise()
     {
         var (tenant, admin, adminStaff) = await OneAdminAsync();
         using (var alone = await StaffUsage.SendAsync(admin, adminStaff.StaffId, StaffUsage.Disabled, 0))
@@ -83,10 +84,11 @@ public sealed class Issue84DecidedInImplementationTests : Issue84UsageTestBase
         await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
         using (var withAnother = await StaffUsage.SendAsync(admin, adminStaff.StaffId, StaffUsage.Disabled, 0))
         {
-            await StaffUsage.AssertProblemAsync(withAnother, HttpStatusCode.Conflict, NeedsAnotherAdmin);
+            using var own = await StaffApproval.ApproveAsync(admin, await StaffApproval.AcceptedIdAsync(withAnother));
+            await StaffUsage.AssertProblemAsync(own, HttpStatusCode.Conflict, NeedsAnotherAdmin);
         }
 
-        Assert.Equal(1, await DeniedCountAsync(tenant, ManageOperation, adminStaff));
+        Assert.Equal(1, await DeniedCountAsync(tenant, "staff.approve", adminStaff));
         Assert.Equal(StaffUsage.Active, (await StateAsync(adminStaff)).Status);
     }
 

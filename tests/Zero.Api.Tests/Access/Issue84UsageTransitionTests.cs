@@ -110,10 +110,11 @@ public sealed class Issue84UsageTransitionTests : Issue84UsageTestBase
     }
 
     [Fact]
+    [Trait("Status", "Pending")] // 実装Bで、無効からの戻しが 4xx から「承認待ちの 202」に変わる
     [Trait("Req", "SA-5")]
     public async Task SA5_a_disabled_member_is_neither_resumed_nor_suspended_and_the_same_status_is_not_recorded_again()
     {
-        // 無効からの戻しは申請と承認（実装B）。無効→停止・同じ状態は作らない（4.1）。応答の番号は設計メモにないので、4xx と、何も変わらないことを見る。
+        // 無効からの戻しは、別の管理者の承認まで効かない（実装B。承認した後は SA10_returning_a_disabled_person_…）。無効→停止・同じ状態は作らない（4.1）。
         var (tenant, admin, _) = await OneAdminAsync();
         await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
         var disabled = await CreateStaffAsync(tenant, "test-nurse-01", "架空 看護一", Role.Nurse);
@@ -126,7 +127,8 @@ public sealed class Issue84UsageTransitionTests : Issue84UsageTestBase
         {
             var before = await StateAsync(staff);
             using var response = await StaffUsage.SendAsync(admin, staff.StaffId, status, before.Revision);
-            StaffUsage.AssertRefused(response, $"{before.Status} → {status}");
+            if (status == StaffUsage.Active) Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+            else await StaffUsage.AssertProblemAsync(response, HttpStatusCode.Conflict, UserDisabled);
             Assert.Equal(before, await StateAsync(staff));
             Assert.Equal(before.Revision, (await ChangesAsync(staff)).Count);
         }
@@ -146,26 +148,30 @@ public sealed class Issue84UsageTransitionTests : Issue84UsageTestBase
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Trait("Status", "Pending")] // 実装Bで、409 needs-another-admin から「承認待ちの 202」に変わる
     [Trait("Req", "SA-6")]
     [Trait("Req", "SA-13")]
-    public async Task SA6_SA13_an_admin_cannot_be_disabled_by_one_admin_while_approval_does_not_exist_yet(bool suspendedFirst)
+    public async Task SA6_SA13_an_admin_cannot_be_disabled_by_one_admin_and_the_request_waits_for_another(bool suspendedFirst)
     {
-        // 実装Aの分：管理者の無効化は申請と承認（実装B）ができるまで、停止していても 409 needs-another-admin。限界の試験の書き換えは実装Bで行う。
+        // 管理者の無効化は、停止していても1人ではできない。申請として残り、申請した本人は承認できない（別の管理者が承認した後は SA10_SA12_disabling_an_admin_…）。
         var (tenant, admin, adminStaff) = await OneAdminAsync();
         var (otherBrowser, other) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
         if (suspendedFirst) await SuspendOkAsync(admin, other);
         var before = await StateAsync(other);
-        var denied = await DeniedCountAsync(tenant, ManageOperation, adminStaff);
+        var denied = await DeniedCountAsync(tenant, "staff.approve", adminStaff);
 
         using var response = await StaffUsage.SendAsync(admin, other.StaffId, StaffUsage.Disabled, before.Revision);
 
-        await StaffUsage.AssertProblemAsync(response, HttpStatusCode.Conflict, NeedsAnotherAdmin);
+        var id = await StaffApproval.AcceptedIdAsync(response);
         Assert.Equal(before, await StateAsync(other));
-        Assert.Equal(denied + 1, await DeniedCountAsync(tenant, ManageOperation, adminStaff));
+        using (var own = await StaffApproval.ApproveAsync(admin, id)) await StaffUsage.AssertProblemAsync(own, HttpStatusCode.Conflict, NeedsAnotherAdmin);
+        Assert.Equal(before, await StateAsync(other));
+        Assert.Equal(denied + 1, await DeniedCountAsync(tenant, "staff.approve", adminStaff));
         Assert.Equal(suspendedFirst ? HttpStatusCode.Unauthorized : HttpStatusCode.OK, await SessionStatusAsync(otherBrowser));
     }
 
     [Fact]
+    [Trait("Status", "Pending")] // 実装Bで、自分の無効化が 4xx から「承認待ちの 202」に変わる
     [Trait("Req", "SA-5")]
     public async Task SA5_an_admin_cannot_suspend_or_disable_themselves()
     {
@@ -175,8 +181,8 @@ public sealed class Issue84UsageTransitionTests : Issue84UsageTestBase
 
         using (var suspend = await StaffUsage.SendAsync(admin, self.StaffId, StaffUsage.Suspended, before.Revision))
             await StaffUsage.AssertProblemAsync(suspend, HttpStatusCode.Conflict, SelfTarget);
-        using (var disable = await StaffUsage.SendAsync(admin, self.StaffId, StaffUsage.Disabled, before.Revision)) // 自分の無効化は申請（実装B）
-            StaffUsage.AssertRefused(disable, "自分の無効化");
+        using (var disable = await StaffUsage.SendAsync(admin, self.StaffId, StaffUsage.Disabled, before.Revision)) // 自分の無効化は、別の管理者の承認まで効かない
+            Assert.Equal(HttpStatusCode.Accepted, disable.StatusCode);
 
         Assert.Equal(before, await StateAsync(self));
         Assert.Empty(await ChangesAsync(self));
