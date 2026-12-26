@@ -296,7 +296,8 @@ describe('V-QS-6：保存の後に、答えごとに名前を比べて知らせ�
       throw new TypeError('offline')
     })
     save()
-    await seen('保存できませんでした')
+    await seen('書き写しを保存できたか確かめられませんでした')
+    expect(mainText()).not.toContain('保存できませんでした')
     expect(savedNotices()).toBe(0)
     reread()
     await seen(savedAs('たばこ', 'お酒'))
@@ -390,13 +391,21 @@ describe('主な防御（書いた答えの問いが、黙って別の問いに�
     let unique = 0
     const operations: string[] = []
     let [notes, notices, quietSaves] = [0, 0, 0]
+    // 選ばれただけでなく、実際に行えた（条件で飛ばされなかった）回数
+    const all = ['入力', '未入力に戻す', '主訴の入力', '名前の変更', '60秒', '読み直す', '保存'] as const
+    type Operation = (typeof all)[number]
+    const done = Object.fromEntries(all.map((o) => [o, 0])) as Record<Operation, number>
+    // 始めの2つは決まった並び：保存されている答えがないうちに入力して未入力に戻す（最初の保存の後は行えないので、乱数に任せると一度も行えない種がある）。
+    // 乱数を使わないので、続く70回の並びは、この2つを足す前と同じ
+    const fixed: readonly Operation[] = ['入力', '未入力に戻す']
 
-    for (let i = 0; i < 70; i++) {
+    for (let i = 0; i < fixed.length + 70; i++) {
       const at = () => `種 ${seed}：${operations.join(' → ')}`
-      const operation = pick(['入力', '入力', '入力', '未入力に戻す', '主訴の入力', '名前の変更', '名前の変更', '60秒', '読み直す', '読み直す', '保存', '保存'] as const)
+      const operation: Operation = fixed[i] ?? pick(['入力', '入力', '入力', '未入力に戻す', '主訴の入力', '名前の変更', '名前の変更', '60秒', '読み直す', '読み直す', '保存', '保存'] as const)
       operations.push(operation)
+      const skipped = (operation === '未入力に戻す' && (stored !== null || draft === null)) || (operation === '保存' && draft === null && !chiefDraft)
       if (operation === '入力') {
-        const presence = pick(['yes', 'no', 'unknown'] as const)
+        const presence = i < fixed.length ? 'yes' : pick(['yes', 'no', 'unknown'] as const)
         choose(shown, labels[presence])
         if (stored?.presence === presence) draft = null
         else draft = { name: draft?.name ?? shown, presence }
@@ -438,6 +447,7 @@ describe('主な防御（書いた答えの問いが、黙って別の問いに�
           notices++
         } else quietSaves++
       }
+      if (!skipped) done[operation]++
       // どの順番でも：欄は最後に読んだ名前で、選びは最後に入れた答え。ずれている間だけ、欄の下に覚えた名前が出る
       const field = fieldText(shown)
       const now = draft ?? stored
@@ -451,6 +461,7 @@ describe('主な防御（書いた答えの問いが、黙って別の問いに�
       expect(field.includes('書き写したときの名前'), at()).toBe(stored !== null && stored.name !== shown)
     }
     // 空振りでないこと
+    for (const o of all) expect(done[o], `「${o}」を一度も行えていない。${operations.join(' → ')}`).toBeGreaterThan(0)
     expect(notes, operations.join(' → ')).toBeGreaterThan(0)
     expect(notices, operations.join(' → ')).toBeGreaterThan(0)
     expect(quietSaves, operations.join(' → ')).toBeGreaterThan(0)
