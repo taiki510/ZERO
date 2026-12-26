@@ -54,7 +54,7 @@ internal static class CareReadEndpoints
                 inUse = settings.SinceLastVisitDays is not null,
                 days = settings.SinceLastVisitDays,
                 source = SourceName(c2Source),
-                text = settings.SinceLastVisitDays is { } d2 ? $"最後の受診から{d2}日以上たち、先の予定がない（{ExtractionRules.LookbackDays}日以内に受診がなければ、すぐに拾う。今日来る予約があれば拾わない）"
+                text = settings.SinceLastVisitDays is { } d2 ? $"最後の受診から{d2}日以上たち、先の予定がない（{ExtractionRules.LookbackDays}日以内に受診がなければすぐ拾う。今日来る患者は除く）"
                     : c2Source == CareSettingSource.FailSafe ? Unreadable : "使っていない",
             },
             new

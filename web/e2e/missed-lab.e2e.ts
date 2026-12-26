@@ -80,7 +80,7 @@ function busyList(): Json[] {
 /** 抽出の条件。項目・符号・文は CareReadEndpoints.cs の写し（符号が違うと、画面は「拾えない漏れの1行」を例のない短い文にする）。 */
 const conditions: { kind: string; name: string; inUse: boolean; days: number | null; source: string; text: string }[] = [
   { kind: 'appointment_overdue', name: '予定の超過', inUse: false, days: null, source: 'stored', text: '使っていない' },
-  { kind: 'since_last_visit', name: '最終受診からの期間', inUse: true, days: 14, source: 'stored', text: '最後の受診から14日以上たち、先の予定がない（400日以内に受診がなければ、すぐに拾う。今日来る予約があれば拾わない）' },
+  { kind: 'since_last_visit', name: '最終受診からの期間', inUse: true, days: 14, source: 'stored', text: '最後の受診から14日以上たち、先の予定がない（400日以内に受診がなければすぐ拾う。今日来る患者は除く）' },
   { kind: 'lab_order_without_result', name: '検査の結果なし', inUse: true, days: 14, source: 'stored', text: '検査の日から14日以上たっても、指示に結び付いた結果がない' },
 ]
 /** 上の2つの条件を使うときの、拾えない漏れの1行の全体（12.3 の表の1行目）。 */

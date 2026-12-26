@@ -109,7 +109,7 @@ public sealed class Issue1177ImplementationTests : Issue561Base
         await UseC1Async(c);
         var conditions = (await JsonOf(await (await As(c.NurseA)).GetAsync($"{Care}/conditions")))!["conditions"]!.AsArray();
         string TextOf(string kind) => (string)conditions.Single(x => (string?)x!["kind"] == kind)!["text"]!;
-        Assert.Equal("最後の受診から42日以上たち、先の予定がない（400日以内に受診がなければ、すぐに拾う。今日来る予約があれば拾わない）", TextOf("since_last_visit"));
+        Assert.Equal("最後の受診から42日以上たち、先の予定がない（400日以内に受診がなければすぐ拾う。今日来る患者は除く）", TextOf("since_last_visit"));
         Assert.Equal("最後の予定の日から14日以上たっても受診がなく、先の予定がない", TextOf("appointment_overdue"));
     }
 }
