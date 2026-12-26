@@ -116,15 +116,15 @@
 }
 
 .nameColumn {
-  width: 32%;
+  width: 31%;
 }
 
 .kindColumn {
-  width: 20%;
+  width: 18%;
 }
 
 .standardKindColumn {
-  width: 30%;
+  width: 28%;
 }
 
 .stateColumn {
@@ -132,7 +132,7 @@
 }
 
 .table .orderCell {
-  width: 10%;
+  width: 8%;
   padding-right: var(--zero-space-4);
   text-align: right;
   font-variant-numeric: tabular-nums;

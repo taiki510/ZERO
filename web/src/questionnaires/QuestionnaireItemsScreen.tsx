@@ -249,7 +249,7 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
   const editOrderError = edit !== null && editChecked && touched.includes('order') && parseOrder(edit.order) === null ? orderError : null
   const askRename = edit !== null && touched.includes('name') && edit.name.trim() !== '' && !hasInvisible(edit.name)
   const stopUsing = edit !== null && edit.base.active && !edit.active
-  const canSave = edit !== null && touched.length > 0 && (!askRename || edit.agreed) && sending === null && failed === null
+  const canSave = edit !== null && touched.length > 0 && (!askRename || edit.agreed) && sending === null && failed === null && !loading
   const save = (e: FormEvent) => {
     e.preventDefault()
     if (edit === null || !canSave) return

@@ -2,7 +2,7 @@
 // 設計は docs/specs/questionnaire-intake.md 17.19 の3〜5 と、画面の設計のコメント 8079148432。
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { adminPath, asAdmin, facilityRow, itemAnswer, mainText, serveItems, settle, squeeze, standardRows, type ItemRow, type ItemServer } from './itemsKit.test'
+import { adminPath, asAdmin, facilityRow, itemAnswer, itemsBody, mainText, serveItems, settle, squeeze, standardRows, type ItemRow, type ItemServer } from './itemsKit.test'
 import { asClerk, checked, holder, nav, once, openQuestionnaire, problem, questionnaire, reply, show, type Call } from './testkit.test'
 
 const heading = '問診の項目の設定'
@@ -157,6 +157,23 @@ describe('直しの結果が分からないまま送り直して断られた・�
     await seen('「たばこ」を保存しました（')
     await seen('下は、前に読んだ内容です。')
     expect(button(row('たばこ'), '変える').disabled).toBe(true)
+  })
+
+  it('404 の後の［もう一度読み込む］を待つ間は、保存を押せない。読めた一覧にその項目がなければ、直す欄を閉じて知らせる', async () => {
+    const server = await open()
+    fireEvent.click(button(row('たばこ'), '変える'))
+    type(editor(), '並び順', '15')
+    once(server, 'PUT', /item-tobacco$/, () => problem(404, 'not-found'))
+    fireEvent.click(button(editor(), '保存する'))
+    await seen('この項目が見つかりません。')
+    const held = holder()
+    once(server, 'GET', itemsGet, held.hold)
+    fireEvent.click(button(screen.getByRole('main'), 'もう一度読み込む'))
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    expect(button(editor(), '保存する').disabled).toBe(true)
+    await held.deliver(0, () => reply(itemsBody(server.rows.filter((r) => r.itemId !== 'item-tobacco'), true)))
+    await seen('「たばこ」は、一覧にありません。直していた欄を閉じました。')
+    expect(screen.queryByRole('group', { name: /を変える$/ })).toBeNull()
   })
 
   it('409 で、一部の欄だけ同じになった：同じになった欄に「今保存されている内容」を添えず、名前の注意も消す', async () => {
