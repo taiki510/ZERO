@@ -329,6 +329,19 @@ public abstract class Issue84UsageTestBase : PatientsTestBase
         return browser;
     }
 
+    /// <summary>
+    /// 再設定で受け取った仮のパスワードでログインする。資格情報が正しくても、答えは 200 でなく 403 `passwordChangeRequired` で、
+    /// 新しいパスワードを決めるためだけのセッションになる（docs/specs/authentication.md の応答の表、NFR-006 の2）。
+    /// </summary>
+    protected async Task<Browser> LoginWithTemporaryPasswordAsync(TestUser user)
+    {
+        var (browser, status, body) = await TryLoginAsync(user);
+        Assert.True(status == HttpStatusCode.Forbidden && RequiresPasswordChange(body), $"{user.UserId} の仮のパスワードでのログインが、新しいパスワードを求める 403 でなく {(int)status}");
+        return browser;
+    }
+
+    protected static bool RequiresPasswordChange(string body) => JsonNode.Parse(body)?["passwordChangeRequired"]?.GetValue<bool>() == true;
+
     protected static async Task<HttpStatusCode> SessionStatusAsync(Browser browser)
     {
         using var response = await browser.GetAsync(AuthApi.Session);

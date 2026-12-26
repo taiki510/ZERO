@@ -99,7 +99,7 @@ public sealed class Issue84CredentialTests : Issue84UsageTestBase
 
         await ResumeOkAsync(admin, physician);
         Assert.Equal(HttpStatusCode.Unauthorized, (await TryLoginAsync(physician.User)).Status); // 前の資格情報では入れない
-        var browser = await LoginAgainOkAsync(renewed);
+        var browser = await LoginWithTemporaryPasswordAsync(renewed);
         using var change = await browser.PostAsync(AuthApi.ChangePassword, new { currentPassword = renewed.Password, newPassword = NewOne });
         Assert.Equal(HttpStatusCode.NoContent, change.StatusCode);
         await LoginAgainOkAsync(renewed with { Password = NewOne });
@@ -146,7 +146,7 @@ public sealed class Issue84CredentialTests : Issue84UsageTestBase
         await ExpectAsync(4, "2つ目の要素の再登録");
 
         var renewed = nurse.User with { Password = (string)(await JsonOf(reset))!["resetCode"]!, SecondFactorSecret = SecretOf((await JsonOf(again))!) };
-        var browser = await LoginAgainOkAsync(renewed);
+        var browser = await LoginWithTemporaryPasswordAsync(renewed);
         await ExpectAsync(4, "仮のパスワードでのログイン");
         using (var bad = await browser.PostAsync(AuthApi.ChangePassword, new { currentPassword = Wrong, newPassword = NewOne })) Assert.Equal(HttpStatusCode.Forbidden, bad.StatusCode);
         await ExpectAsync(4, "断られたパスワードの変更");

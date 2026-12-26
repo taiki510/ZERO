@@ -72,7 +72,8 @@ public sealed class Issue84StoppedPhysicianLinkTests : Issue427Base
         await LinkPhysicianOkAsync(x.Admin, again.StaffId, DoctorCode2);
         await StopAsync(x, status);
 
-        var rows = (await ItemsAsync(await x.Admin.GetAsync(PhysicianLinks))).Select(r => r!.ToJsonString()).ToList();
+        // 一覧を読めるのは会計連携の操作の「閲」の職種（REQ-701 の表。管理者の職種だけの人は読めない）
+        var rows = (await ItemsAsync(await x.S.Clerk.GetAsync(PhysicianLinks))).Select(r => r!.ToJsonString()).ToList();
         var stopped = Assert.Single(rows, r => r.Contains(x.DoctorStaff.StaffId.ToString(), StringComparison.OrdinalIgnoreCase));
         var current = Assert.Single(rows, r => r.Contains(again.StaffId.ToString(), StringComparison.OrdinalIgnoreCase));
 

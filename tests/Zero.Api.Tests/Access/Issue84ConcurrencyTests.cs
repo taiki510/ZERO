@@ -70,8 +70,10 @@ public sealed class Issue84ConcurrencyTests : Issue84UsageTestBase
         Assert.True(credentialsA == await StaffUsage.CredentialsAsync(Root, staffA.StaffId), "後の人の操作が、A の資格情報かセッションに残った");
         Assert.Equal(stateA, await StateAsync(staffA));
         Assert.Equal("admin", await StaffUsage.ScalarAsync(Root, "SELECT array_to_string(roles, ',') FROM access.staff WHERE id = @s", ("s", staffA.StaffId)));
-        Assert.Equal(1, await StaffUsage.UsableAdminsAsync(Root, tenant.Id));
+        // 使える管理者（4.2）が減るのは停止と2つ目の要素の解除だけ。再設定・再登録された B は、セッションは終わるが、パスワードと鍵の両方を持ったまま
+        Assert.Equal(first is "reset" or "enrol" ? 2 : 1, await StaffUsage.UsableAdminsAsync(Root, tenant.Id));
         Assert.Equal(HttpStatusCode.OK, await SessionStatusAsync(browserA)); // 操作した人は必ず1人残る
+        Assert.Equal(HttpStatusCode.Unauthorized, await SessionStatusAsync(browserB));
     }
 
     [Theory]

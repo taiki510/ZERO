@@ -15,6 +15,8 @@ namespace Zero.Api.Tests.Access;
 ///  (3) 今の状態と版番号が、履歴の最後の行と同じで、履歴がつながっている（不変条件5）
 ///  (4) 無効になった人は無効のまま、管理者は1人の操作では無効にならない（不変条件2。無効化の道の分）
 ///  (5) 資格情報の版は戻らない。応答に 5xx がない
+///  (6) 同じ管理者が、同じ人の仮のパスワードと2つ目の要素の鍵の両方を手にしない（SA-13 の前半。もう1人の管理者が停止中でも）。
+///      操作が通るか断られるかは、試験が知っている状態から先に決めて照らす（断られ続けるだけの列を、守れていると読まない）
 /// 職種の変更は、実装Bで申請と承認に変わるので並べない。失敗の文には、種と操作の列だけを出す。
 /// </summary>
 [Trait("Issue", "84")]
@@ -33,6 +35,12 @@ public sealed class Issue84OrderIndependenceTests : Issue84UsageTestBase
         public bool HasFactor { get; set; } = true;
 
         public bool Temporary { get; set; }
+
+        /// <summary>いまの仮のパスワードを出した管理者（<see cref="Temporary"/> の間だけ意味がある）。</summary>
+        public Member? IssuedBy { get; set; }
+
+        /// <summary>いまの2つ目の要素を登録した管理者（準備で作った鍵は null）。</summary>
+        public Member? EnrolledBy { get; set; }
 
         public Browser? Browser { get; set; }
 
@@ -77,6 +85,14 @@ public sealed class Issue84OrderIndependenceTests : Issue84UsageTestBase
         foreach (var operation in new[] { "suspend", "resume", "stale-suspend", "suspend", "disable", "resume" }) await StepAsync(operation, people[0], people[4]);
         await CheckAsync(tenant, people, credentialRevisions);
 
+        // もう1つ：もう1人の管理者を止めて1人になったつもりで、再設定と2つ目の要素の登録の両方を取ろうとする（後の方が断られる）→ 解いて、もう1人が登録する
+        foreach (var (operation, target) in new[] { ("suspend", 1), ("reset", 3), ("enrol", 3), ("resume", 1) }) await StepAsync(operation, people[0], people[target]);
+        await LoginAsync(people[1]);
+        await StepAsync("enrol", people[1], people[3]);
+        await LoginAsync(people[3]);
+        await CheckAsync(tenant, people, credentialRevisions);
+        var fixedSteps = _steps.Count;
+
         for (var i = 0; i < Steps; i++)
         {
             var operation = Operations[random.Next(Operations.Length)];
@@ -99,9 +115,12 @@ public sealed class Issue84OrderIndependenceTests : Issue84UsageTestBase
             await CheckAsync(tenant, people, credentialRevisions);
         }
 
-        // 選ばれない・断られるままの操作があると、並べたことにならない
+        // 選ばれない・断られるままの操作があると、並べたことにならない。乱数の列で断られた分は、断られるはずの状態だったことを1手ずつ照らしてある
         foreach (var operation in new[] { "suspend", "resume", "disable", "reset", "enrol", "remove", "unlock", "login" })
+        {
+            Assert.True(_steps.Skip(fixedSteps).Any(s => s.StartsWith(operation + ":", StringComparison.Ordinal)), Because($"{operation} が乱数の列に1回も出ていない"));
             Assert.True(_succeeded.GetValueOrDefault(operation) > 0, Because($"{operation} が1回も通っていない"));
+        }
     }
 
     /// <summary>セッションの生きている管理者を選ぶ。いなければ、入れる管理者がログインする（不変条件1で必ずいる）。</summary>
@@ -129,9 +148,11 @@ public sealed class Issue84OrderIndependenceTests : Issue84UsageTestBase
         if (!person.HasFactor) return; // 鍵のない人の失敗は数えられてロックになり、この試験の見方と混ざる
         _steps.Add($"login:{person.Staff.User.UserId}");
         var status = (await StateAsync(person.Staff)).Status;
-        var (browser, code, _) = await TryLoginAsync(person.Credentials);
-        Assert.True((status == StaffUsage.Active) == (code == HttpStatusCode.OK), Because($"状態 {status} のログインが {(int)code}"));
-        if (code != HttpStatusCode.OK) return;
+        var (browser, code, body) = await TryLoginAsync(person.Credentials);
+        var expected = status != StaffUsage.Active ? HttpStatusCode.Unauthorized : person.Temporary ? HttpStatusCode.Forbidden : HttpStatusCode.OK; // 仮のパスワードは 403 passwordChangeRequired
+        Assert.True(code == expected, Because($"状態 {status}（仮のパスワード：{person.Temporary}）のログインが {(int)code}"));
+        if (status != StaffUsage.Active) return;
+        Assert.True(person.Temporary == RequiresPasswordChange(body), Because("新しいパスワードを求める答えが、仮のパスワードかどうかと合わない"));
         _succeeded["login"] = _succeeded.GetValueOrDefault("login") + 1;
         person.Browser = browser;
         if (!person.Temporary) return;
@@ -174,6 +195,27 @@ public sealed class Issue84OrderIndependenceTests : Issue84UsageTestBase
             return;
         }
 
+        if (operation is "suspend" or "resume" or "disable")
+        {
+            var moves = operation switch
+            {
+                "suspend" => before.Status == StaffUsage.Active,
+                "resume" => before.Status == StaffUsage.Suspended,
+                _ => before.Status == StaffUsage.Suspended && !target.IsAdmin,
+            };
+            Assert.True(moves == (before != after), Because($"状態 {before.Status} の人への {operation} で、状態が{(moves ? "変わらなかった" : "変わった")}"));
+        }
+        else
+        {
+            var refused = before.Status == StaffUsage.Disabled || operation switch
+            {
+                "reset" => target.HasFactor && target.EnrolledBy == actor,
+                "enrol" => target.Temporary && target.IssuedBy == actor,
+                _ => false,
+            };
+            Assert.True(refused == (response.StatusCode == HttpStatusCode.Conflict) && refused != response.IsSuccessStatusCode, Because($"状態 {before.Status} の人への {operation} が{(refused ? "断られず" : "通らず")} {(int)response.StatusCode}"));
+        }
+
         if (!response.IsSuccessStatusCode)
         {
             Assert.True(before == after, Because($"断られた {operation} で状態か資格情報の版が変わった"));
@@ -187,13 +229,16 @@ public sealed class Issue84OrderIndependenceTests : Issue84UsageTestBase
             case "reset":
                 target.Credentials = target.Credentials with { Password = (string)(await JsonOf(response))!["resetCode"]! };
                 target.Temporary = true;
+                target.IssuedBy = actor;
                 break;
             case "enrol":
                 target.Credentials = target.Credentials with { SecondFactorSecret = TenantExportTestBase.Base32Decode((string)(await JsonOf(response))!["secret"]!) };
                 target.HasFactor = true;
+                target.EnrolledBy = actor;
                 break;
             case "remove":
                 target.HasFactor = false;
+                target.EnrolledBy = null;
                 break;
         }
     }
