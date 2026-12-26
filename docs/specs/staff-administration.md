@@ -1154,7 +1154,7 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 | `approveBlockedBy` に、`last_admin` のほか `staff_disabled`・`not_supported` を足した（6.5）。承認を断る 409 の符号は `staff-disabled`・`not-supported`。却下・取り下げはできる | `….The_preview_says_staff_disabled_…`、`….A_request_for_a_permission_setting_cannot_be_approved_…` |
 | 申請の一覧は新しい順で、上限を置かない（1つの医療機関の職員の数は限られ、承認待ちは対象ごとに1つ）。知らない状態の絞り込みと、形の違う申請の ID は 400 | `….An_unknown_status_or_a_broken_request_id_is_400` |
 | `--allow-self-approval` は、すでに認めていれば何も変えず 0 で終わる。医療機関コードの打ち直しを待つ間はロックを持たず、書く直前に、ロックの下でもう一度確かめる | `Issue84AllowSelfApprovalCommandTests` |
-| 開発用の医療機関は、兼務の履歴がないときに1度だけ、運用者の操作として兼務を認める（21節） | `scripts/dev-app.sh` で確かめた |
+| 開発用の医療機関は、兼務の履歴がないときに1度だけ、運用者の操作として兼務を認める（21節） | 試験なし。`scripts/dev-app.sh` で動かす確かめもまだ（PR の「確かめていないこと」） |
 | 書き出し・取り込みの職種の履歴のつながりと「直前の職種」は、時刻でなく番号の順で見る。サーバーの時計が戻った正しい書き出しを拒まないため | `Issue84ApprovalImportRulesTests.A_history_whose_clock_went_back_…` |
 | 取り込みの規則の符号 | `Issue84ApprovalImportRulesTests`、`tenant-export.md` 34節 |
 
