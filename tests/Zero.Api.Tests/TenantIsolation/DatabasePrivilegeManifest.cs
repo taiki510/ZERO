@@ -252,6 +252,12 @@ internal static class DatabasePrivilegeManifest
         ["documents.draft_discard"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["documents.document_cancellation"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["documents.document_notice_ack"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        // 印刷・交付は追記だけの記録、設定の変更の記録も追記だけ（5.6）。渡し方と今の設定だけ UPDATE。
+        ["documents.document_print"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["documents.document_handover"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["documents.handover_method"] = new("SELECT", "INSERT", "UPDATE"),
+        ["documents.setting"] = new("SELECT", "INSERT", "UPDATE"),
+        ["documents.setting_change"] = new(["SELECT", "INSERT"], [Finalized]),
         ["billing_link.__ef_migrations_history"] = new(),
         ["billing_link.patient_link"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["billing_link.patient_link_current"] = new(["SELECT", "INSERT"], [Retention]),

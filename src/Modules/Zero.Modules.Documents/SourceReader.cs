@@ -16,7 +16,17 @@ internal sealed record SourceFacts(string Code, SourceCopy? Copy = null, SourceR
     /// <summary>今の値の写し（医師に見せる補い。訂正されたときに引く）。</summary>
     public SourceCopy? Current { get; init; }
 
+    /// <summary>報告が確認済みか（差し込み・確定の条件。6.4・6.5）。渡せるかは <see cref="LinkReviewMissing"/> で見る。</summary>
     public bool Reviewed { get; init; } = true;
+
+    /// <summary>
+    /// 検査結果の今の結び付けで確認した医師がいないか（6.8 の表の7）。結び付けが生きている（current・superseded）ときだけ真になる。
+    /// 報告の状態（<see cref="Reviewed"/>）で見ると、同じ報告の別の項目が訂正されただけの文書まで渡せなくなる。
+    /// </summary>
+    public bool LinkReviewMissing { get; init; }
+
+    /// <summary>病名・処方の、差し込んだ版より後に、誤りの訂正があったか（転帰などの更新では真にならない）。検査結果・予診の superseded は、いつも訂正。</summary>
+    public bool CorrectedSince { get; init; } = true;
 
     /// <summary>取り込めていない訂正（知らせ <c>lab_blocked_correction</c> の相手）。</summary>
     public Guid? BlockedRejectionId { get; init; }
@@ -31,6 +41,9 @@ internal sealed record SourceFacts(string Code, SourceCopy? Copy = null, SourceR
     /// <summary>血圧の組が、同じ予診の版の上と下か。</summary>
     public bool IsBloodPressurePair { get; init; }
 
+    /// <summary>血圧の上か下の、1つだけの値か。</summary>
+    public bool IsHalfOfBloodPressure { get; init; }
+
     public static readonly SourceFacts Unknown = new(SourceStateCodes.Unknown);
     public static readonly SourceFacts NotOfPatient = new(SourceStateCodes.NotOfPatient);
 }
@@ -40,6 +53,12 @@ internal sealed record CandidateRow(SourceCopy Copy, DateOnly Date, DateTimeOffs
 
 /// <summary>欄1つの候補。続きは <paramref name="NextBefore"/> を <c>before</c> に渡して読む。</summary>
 internal sealed record FieldCandidates(TemplateField Field, IReadOnlyList<CandidateRow> Rows, bool Truncated, DateOnly? NextBefore);
+
+/// <summary>読みの口が件数で切ったときの、口が返した行の最も古い日と、返した行が1日のものだけか。</summary>
+internal readonly record struct ReadCut(DateOnly Oldest, bool OnlyDay)
+{
+    public static ReadCut? Of(IEnumerable<DateOnly> days) => days.Distinct().ToList() is { Count: > 0 } all ? new ReadCut(all.Min(), all.Count == 1) : null;
+}
 
 /// <summary>
 /// 出所（予診・検査結果・病名・処方）を、持ち主のモジュールの公開の口からだけ読む（documents.md 4・6.3・6.7）。患者は、いつも文書の行の患者を渡す。
@@ -119,11 +138,13 @@ internal sealed partial class SourceReader(
                     {
                         Reviewed = c.Value.ReviewState == LabReviewStates.Reviewed,
                         BlockedRejectionId = c.BlockedRejectionId?.Value,
+                        LinkReviewMissing = !c.ReviewedOnLiveLink,
                     },
                     QuotedLabValueState.Superseded s => new SourceFacts(
                         SourceStateCodes.Superseded, CurrentRef: s.CurrentResultId is { } id ? new SourceRef(SourceKinds.LabResult, id.Value, null) : null)
                     {
                         BlockedRejectionId = s.BlockedRejectionId?.Value,
+                        LinkReviewMissing = !s.ReviewedOnLiveLink,
                     },
 
                     // 検査結果の withdrawn は、結び付けの取消だけ（引用メモ 6.5）。別の患者の値だったことを、名前で分ける。取り込めない訂正の知らせは出さない。
@@ -180,6 +201,7 @@ internal sealed partial class SourceReader(
         return new SourceFacts(code, CopyOf(high.Value, low?.Value), current)
         {
             MeasurementItemId = high.Value.ItemId.Value,
+            IsHalfOfBloodPressure = low is null && DocumentRules.IsBloodPressurePart(high.Value.StandardKind),
             IsBloodPressurePair = low is not null && high.Value.VersionId == low.Value.VersionId
                 && high.Value.StandardKind == StandardMeasurementKind.SystolicBloodPressure && low.Value.StandardKind == StandardMeasurementKind.DiastolicBloodPressure,
         };
@@ -197,6 +219,7 @@ internal sealed partial class SourceReader(
             state is { Status: QuotedOrderStatus.Superseded, CurrentVersionId: { } current } ? new SourceRef(kind, id(current), null) : null)
         {
             CurrentVersionNumber = state.CurrentVersionNumber,
+            CorrectedSince = state.CorrectedSince,
         };
 
     public static SourceCopy CopyOf(QuotablePreinterviewValue high, QuotablePreinterviewValue? low) =>
@@ -252,6 +275,12 @@ internal sealed partial class SourceReader(
             return null;
         }
 
+        // 口が件数で切ったときの、最も古い日（欄に分ける前の、口が返した行の全部で決める。欄ごとに決めると、欄に1件も出ないときに続きへ進めない。22.3 の K6）。
+        ReadCut? measuredCut = measured.Truncated ? ReadCut.Of(measured.Values.Select(v => v.MeasuredOn)) : null;
+        ReadCut? resultsCut = results.Truncated ? ReadCut.Of(results.Values.Select(v => v.CollectedOn)) : null;
+        ReadCut? prescriptionsCut = prescriptions.Truncated ? ReadCut.Of(prescriptions.Orders.Select(p => p.Date)) : null;
+        var pairs = measured.Values.Where(v => v.StandardKind == StandardMeasurementKind.SystolicBloodPressure)
+            .Join(measured.Values.Where(v => v.StandardKind == StandardMeasurementKind.DiastolicBloodPressure), h => h.VersionId, l => l.VersionId, (h, l) => (High: h, Low: l)).ToList();
         return fields.Select(f =>
         {
             switch (f.Kind)
@@ -260,19 +289,20 @@ internal sealed partial class SourceReader(
                     // 病名は患者ごとに数えられる件数なので、すべて返す（before も当てない）。
                     return new FieldCandidates(f, diseases.Select(d => new CandidateRow(CopyOf(SourceKinds.Disease, d, v => v.Value), d.Date, null, null, true, null)).ToList(), false, null);
                 case FieldKinds.PrescriptionList:
-                    return Cut(f, prescriptions.Orders.Select(p => new CandidateRow(CopyOf(SourceKinds.Prescription, p, v => v.Value), p.Date, null, null, true, null)), prescriptions.Truncated);
+                    return Cut(f, prescriptions.Orders.Select(p => new CandidateRow(CopyOf(SourceKinds.Prescription, p, v => v.Value), p.Date, null, null, true, null)), prescriptionsCut);
                 case FieldKinds.BloodPressure:
-                    return Cut(f, measured.Values.Where(v => v.StandardKind == StandardMeasurementKind.SystolicBloodPressure)
-                        .Join(measured.Values.Where(v => v.StandardKind == StandardMeasurementKind.DiastolicBloodPressure), h => h.VersionId, l => l.VersionId,
-                            (h, l) => MeasuredRow(f, h, l)), measured.Truncated);
+                    return Cut(f, pairs.Select(p => MeasuredRow(f, p.High, p.Low)), measuredCut);
                 case FieldKinds.MeasurementList:
-                    return Cut(f, measured.Values.Select(v => MeasuredRow(f, v, null)), measured.Truncated);
+                    // 血圧は上と下の組だけを出す（片方だけの行は、紙で何の値か読み違える。22.3 の K5）。
+                    return Cut(f, pairs.Select(p => MeasuredRow(f, p.High, p.Low))
+                        .Concat(measured.Values.Where(v => !DocumentRules.IsBloodPressurePart(v.StandardKind)).Select(v => MeasuredRow(f, v, null)))
+                        .OrderByDescending(r => r.At).ThenBy(r => r.Copy.Ref.Id), measuredCut);
                 case FieldKinds.LabList:
-                    return Cut(f, results.Values.Select(v => LabRow(f, v)), results.Truncated);
+                    return Cut(f, results.Values.Select(v => LabRow(f, v)), resultsCut);
                 default:
                     return f.Origin == ValueOrigins.Lab
-                        ? Cut(f, results.Values.Where(v => f.LabItems.Contains(new TemplateLabItem(v.SourceId.Value, v.ItemCode))).Select(v => LabRow(f, v)), results.Truncated)
-                        : Cut(f, measured.Values.Where(v => v.ItemId.Value == f.MeasurementItemId).Select(v => MeasuredRow(f, v, null)), measured.Truncated);
+                        ? Cut(f, results.Values.Where(v => f.LabItems.Contains(new TemplateLabItem(v.SourceId.Value, v.ItemCode))).Select(v => LabRow(f, v)), resultsCut)
+                        : Cut(f, measured.Values.Where(v => v.ItemId.Value == f.MeasurementItemId).Select(v => MeasuredRow(f, v, null)), measuredCut);
             }
         }).ToList();
     }
@@ -291,29 +321,25 @@ internal sealed partial class SourceReader(
         return new CandidateRow(copy, value.CollectedOn, null, value.SourceName, reason is null, reason);
     }
 
-    /// <summary>上限の件数を、日の境目で切る。最初の1日だけで上限を超えるときは、その日をすべて入れる。</summary>
-    internal static FieldCandidates Cut(TemplateField field, IEnumerable<CandidateRow> rows, bool readTruncated)
+    /// <summary>
+    /// 上限の件数を、日の境目で切る。最初の1日だけで上限を超えるときは、その日をすべて入れる。
+    /// 読みの口が件数で切ったときは（<paramref name="read"/>）、途中までかもしれない最も古い日の行を出さず、続きをその日から（翌日より前を）読ませる。欄に1件も残らなくても続きの日を返す。
+    /// </summary>
+    internal static FieldCandidates Cut(TemplateField field, IEnumerable<CandidateRow> rows, ReadCut? read)
     {
-        var days = rows.GroupBy(r => r.Date).OrderByDescending(g => g.Key).Select(g => g.ToList()).ToList();
-        var truncated = readTruncated;
-        if (readTruncated && days.Count > 1)
-        {
-            // 読みの口が件数で切ったので、最も古い日は途中までかもしれない。
-            days.RemoveAt(days.Count - 1);
-        }
-
+        // 口が返したのが1日のものだけなら、その日を除くと先へ進めない。行を出し、続きの日を返さない（切れたことは返す）。
+        var oldest = read is { OnlyDay: false } ? read.Value.Oldest : (DateOnly?)null;
         var kept = new List<CandidateRow>();
-        foreach (var day in days)
+        foreach (var day in rows.Where(r => oldest is null || r.Date > oldest).GroupBy(r => r.Date).OrderByDescending(g => g.Key).Select(g => g.ToList()))
         {
             if (kept.Count > 0 && kept.Count + day.Count > DocumentLimits.MaxCandidates)
             {
-                truncated = true;
-                break;
+                return new FieldCandidates(field, kept, true, kept[^1].Date);
             }
 
             kept.AddRange(day);
         }
 
-        return new FieldCandidates(field, kept, truncated, truncated && kept.Count > 0 ? kept[^1].Date : null);
+        return new FieldCandidates(field, kept, read is not null, oldest?.AddDays(1));
     }
 }
