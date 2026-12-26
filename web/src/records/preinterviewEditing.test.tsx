@@ -156,11 +156,31 @@ describe('15.6（HZ-104、V-PI-12）：409 の後、替わった中身を見る�
     clickBy(dialog, submitName[kind], 2) // 連打が続いている間は、時間がたっても受けない
     await settle()
     expect(k.sent()).toHaveLength(before)
+    clock += 1000 // 受けなかった最後の押しから1秒
     clickBy(dialog, submitName[kind], 1)
     await dialogClosed(k.title)
     expect(k.sent()).toHaveLength(before + 1)
     expect(k.sent().at(-1)!.body.expectedVersionNumber).toBe(2)
     expect(kind === 'correction' ? kit.of('pi-a').versions.length : kit.of('pi-a').voiding?.reason).toBe(kind === 'correction' ? 3 : '別の患者の予診だった')
+  })
+
+  // 替わった時から数えるだけだと、約600ミリ秒おきの3回目が「1秒を過ぎた押し」として通っていた（PR #1259 の動作確認 R3）
+  it.each(['correction', 'void'] as const)('%s：受けなかった押しからも数え直す。600ミリ秒おきに何回押しても送らず、1秒あけた押しで送る', async (kind) => {
+    const k = kinds[kind]
+    const dialog = await toReplaced(kind, '最初の送信')
+    const before = k.sent().length
+    for (let i = 0; i < 4; i++) {
+      clock += 600
+      clickBy(dialog, submitName[kind], 1)
+    }
+    await settle()
+    expect(k.sent(), '見ていない版へ送った').toHaveLength(before)
+    expect(dialogOf(k.title)).toBe(dialog)
+    clock += 1000
+    clickBy(dialog, submitName[kind], 1)
+    await dialogClosed(k.title)
+    expect(k.sent()).toHaveLength(before + 1)
+    expect(k.sent().at(-1)!.body.expectedVersionNumber).toBe(2)
   })
 
   it.each(['correction', 'void'] as const)('%s：409 がなければ、続けて押した2回目として届いた最初の押しも受ける（押せないボタンを押した直後など）', async (kind) => {
