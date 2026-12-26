@@ -552,6 +552,11 @@
   grid-template-columns: calc(var(--zero-font-size-sub) * 9) minmax(0, 1fr);
 }
 
+/* 名前は決まった3つだけ。字の幅の端数で9文字が折れないようにする（すき間の中に収まる） */
+.summary .lineRow dt {
+  white-space: nowrap;
+}
+
 /* 高さの低い画面では、長い主訴だけを1行で切る（全文は［問診票を見る］）。アレルギーと服用中の薬は、どの大きさでも切らない（17.8） */
 @media (max-height: 800px) {
   .summary .oneLine {
