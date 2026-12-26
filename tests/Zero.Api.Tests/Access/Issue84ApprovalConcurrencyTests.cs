@@ -169,7 +169,7 @@ public sealed class Issue84ApprovalConcurrencyTests : Issue84ApprovalTestBase
         Assert.Equal(0, await StaffUsage.LiveSessionsAsync(Root, staff.StaffId));
     }
 
-    private Task<HttpResponseMessage> Decide(Browser who, string decision, Guid id) => decision switch
+    private static Task<HttpResponseMessage> Decide(Browser who, string decision, Guid id) => decision switch
     {
         "approve" => StaffApproval.ApproveAsync(who, id),
         "reject" => StaffApproval.RejectAsync(who, id),

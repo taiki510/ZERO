@@ -109,7 +109,7 @@ public sealed class Issue84ApprovalOrderIndependenceTests : Issue84ApprovalTestB
 
         foreach (var operation in new[] { "suspend", "resume", "reset", "enrol", "remove", "disable", "demote", "grant-admin", "physician-to-self" })
             Assert.True(_succeeded.GetValueOrDefault(operation) > 0, Because($"{operation} が1回も受け付けられていない（断られ続けた列を、守れていると読まない）"));
-        Assert.True(_steps.Count(s => s.StartsWith("approve:", StringComparison.Ordinal)) > 0, Because("自分の申請の承認を1回も試していない"));
+        Assert.True(_steps.Any(s => s.StartsWith("approve:", StringComparison.Ordinal)), Because("自分の申請の承認を1回も試していない"));
     }
 
     private async Task AttackAsync(string operation, Member a, Member target, Random random)

@@ -123,7 +123,7 @@ public sealed class Issue84ApprovalExportTests : TenantExportTestBase
         return new Seed(tenant, aStaff, bStaff, staff[3], staff[6], demoted, disabledAdmin, applied, disable, pending);
     }
 
-    private static async Task<List<string>> SnapshotAsync(TestDatabase db, Guid tenant)
+    private static async Task<List<string>> ApprovalRowsAsync(TestDatabase db, Guid tenant)
     {
         var all = new List<string>();
         foreach (var sql in Snapshots) all.AddRange(await TextsAsync(db, sql, ("t", tenant)));
@@ -136,13 +136,13 @@ public sealed class Issue84ApprovalExportTests : TenantExportTestBase
     public async Task SA70_part_B_requests_decisions_and_approved_histories_survive_the_round_trip_but_the_old_requests_cannot_be_approved()
     {
         var s = await SeedAsync();
-        var before = await SnapshotAsync(Root.Database, s.Tenant.Id);
+        var before = await ApprovalRowsAsync(Root.Database, s.Tenant.Id);
         var folder = await ExportOkAsync(s.Tenant);
         var target = await NewTargetAsync();
 
         await ImportOkAsync(target, folder);
 
-        Assert.Equal(before, await SnapshotAsync(target.Database, s.Tenant.Id));
+        Assert.Equal(before, await ApprovalRowsAsync(target.Database, s.Tenant.Id));
         var again = await ExportOkAsync(s.Tenant, target.Database);
         foreach (var file in new[] { RequestFile, DecisionFile, UsageFile, StaffFile }) Assert.Equal(LinesOf(folder, file), LinesOf(again, file));
         Assert.Equal((false, 0), await StaffApproval.PolicyAsync(target.Root, s.Tenant.Id)); // 兼務は書き出さない。取り込んだ先は「許さない」から始まる

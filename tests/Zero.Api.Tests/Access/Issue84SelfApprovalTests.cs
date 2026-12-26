@@ -101,7 +101,7 @@ public sealed class Issue84SelfApprovalTests : Issue84ApprovalTestBase
 
             Assert.True(response.StatusCode == HttpStatusCode.Accepted, $"{because}：承認待ちの 202 のはずが {(int)response.StatusCode}");
             var id = await StaffApproval.AcceptedIdAsync(response);
-            Assert.Equal(other == "usable" ? 1 : 0, (int)(await JsonOf(response))["approversAvailable"]!);
+            Assert.Equal(other == "usable" ? 1 : 0, (int)(await JsonOf(response))!["approversAvailable"]!);
             Assert.True(before == await SnapshotAsync(w, target), $"{because}：承認の前に変わった");
             var denied = await DeniedCountAsync(w.Tenant, ApproveOperation, w.AStaff);
             await AssertApprovalRefusedAsync(w.Tenant, w.A, id, NeedsAnotherAdmin);
@@ -216,7 +216,7 @@ public sealed class Issue84SelfApprovalTests : Issue84ApprovalTestBase
         var w = await TwoAdminsAsync();
         using (var read = await w.A.GetAsync(StaffApproval.PolicyPath))
         {
-            var policy = await JsonOf(read);
+            var policy = (await JsonOf(read))!;
             Assert.Equal((HttpStatusCode.OK, false, 0), (read.StatusCode, (bool)policy["selfApproval"]!, (int)policy["revision"]!));
         }
 

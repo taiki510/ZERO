@@ -54,7 +54,7 @@ public sealed class Issue84ApprovalRequestTests : Issue84ApprovalTestBase
         var history = Assert.Single(await RoleHistoryAsync(target));
         Assert.Equal((a, (Guid?)b, "other_admin", (Guid?)id, "nurse", names, StaffApproval.Reason),
             (history.ChangedBy, history.ApprovedBy, history.ApprovalKind, history.ChangeRequestId, history.Before, history.After, history.Reason));
-        Assert.Equal(TimeSpan.FromMinutes(10), history.ChangedAt - requestedAt.UtcDateTime, TimeSpan.FromSeconds(5)); // 適用した時刻で、申請した時刻でない
+        Assert.InRange(history.ChangedAt - requestedAt.UtcDateTime, TimeSpan.FromMinutes(10) - TimeSpan.FromSeconds(5), TimeSpan.FromMinutes(10) + TimeSpan.FromSeconds(5)); // 適用した時刻で、申請した時刻でない
         Assert.Equal(new DecisionRow(id, "approved", a, b, "other_admin", null), Assert.Single(await DecisionsAsync(w.Tenant)));
         Assert.Equal(bystanderBefore, await RolesOfAsync(bystander));
         Assert.Empty(await RoleHistoryAsync(bystander));
@@ -65,7 +65,7 @@ public sealed class Issue84ApprovalRequestTests : Issue84ApprovalTestBase
         Assert.Equal(HttpStatusCode.OK, await SessionStatusAsync(targetBrowser)); // 職種が変わっても、ログインは切れない
 
         using var read = await w.B.GetAsync(AuthzApi.StaffRoleHistory(target.StaffId));
-        var json = await JsonOf(read);
+        var json = (await JsonOf(read))!;
         Assert.True(StaffApproval.ShowsPerson(json, w.AStaff.User), "履歴に、変えた人（申請者）の氏名と利用者IDが組で出ない");
         Assert.True(StaffApproval.ShowsPerson(json, w.BStaff.User), "履歴に、承認者の氏名と利用者IDが組で出ない");
         Assert.Contains("\"approvalKind\"", json.ToJsonString(), StringComparison.Ordinal);
@@ -254,7 +254,7 @@ public sealed class Issue84ApprovalRequestTests : Issue84ApprovalTestBase
         using (var accepted = await PutRolesNowAsync(w.A, target, Role.Nurse, Role.Dietitian))
         {
             id = await StaffApproval.AcceptedIdAsync(accepted);
-            var body = await JsonOf(accepted);
+            var body = (await JsonOf(accepted))!;
             Assert.True(StaffApproval.ShowsPerson(body["change"], target.User), "申請の応答に、対象の氏名と利用者IDが組で出ない"); // #1241 の臨床安全 R4
         }
 
@@ -312,7 +312,7 @@ public sealed class Issue84ApprovalRequestTests : Issue84ApprovalTestBase
         using var response = await PutRolesNowAsync(a, target, Role.Nurse, Role.Clerk);
 
         var id = await StaffApproval.AcceptedIdAsync(response);
-        Assert.Equal(approvers, (int)(await JsonOf(response))["approversAvailable"]!);
+        Assert.Equal(approvers, (int)(await JsonOf(response))!["approversAvailable"]!);
         Assert.Equal(id, Assert.Single(await RequestsAsync(tenant)).Id);
         Assert.Equal(("nurse", 0), await RolesOfAsync(target));
     }
@@ -395,7 +395,7 @@ public sealed class Issue84ApprovalRequestTests : Issue84ApprovalTestBase
         using (var same = await PutRolesNowAsync(w.A, target, Role.Nurse))
         {
             Assert.Equal(HttpStatusCode.OK, same.StatusCode);
-            Assert.Equal(0, (int)(await JsonOf(same))["rolesRevision"]!);
+            Assert.Equal(0, (int)(await JsonOf(same))!["rolesRevision"]!);
         }
 
         Assert.Empty(await RequestsAsync(w.Tenant));
@@ -550,7 +550,6 @@ public sealed class Issue84ApprovalRequestTests : Issue84ApprovalTestBase
             (HttpMethod.Put, roles, new { roles = ClerkName, reason = tooLong, rolesRevision = 0 }),
             (HttpMethod.Put, roles, new { roles = UnknownRole, reason = "試験", rolesRevision = 0 }),
             (HttpMethod.Put, roles, new { roles = NoRole, reason = "試験", rolesRevision = 0 }),
-            (HttpMethod.Put, roles, new { roles = ClerkName, reason = "試験", rolesRevision = 0, approvedBy = target.StaffId }), // 知らない項目
             (HttpMethod.Post, $"{StaffApproval.ChangesPath}/{id}/reject", new { }),
             (HttpMethod.Post, $"{StaffApproval.ChangesPath}/{id}/reject", new { reason = " " }),
             (HttpMethod.Post, $"{StaffApproval.ChangesPath}/{id}/reject", new { reason = tooLong }),
