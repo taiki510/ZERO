@@ -179,10 +179,13 @@ async function unseen(root: Locator, text: string | RegExp): Promise<string | nu
     let top = 0
     let bottom = window.innerHeight
     for (let p = first.node.parentElement; p !== null && p !== document.documentElement; p = p.parentElement) {
-      if (getComputedStyle(p).overflowY === 'visible') continue
-      const r = p.getBoundingClientRect()
-      top = Math.max(top, r.top)
-      bottom = Math.min(bottom, r.bottom)
+      const style = getComputedStyle(p)
+      if (style.overflowY !== 'visible') {
+        top = Math.max(top, p.getBoundingClientRect().top)
+        bottom = Math.min(bottom, p.getBoundingClientRect().bottom)
+      }
+      // 画面に固定された窓は、その外側の区画の端では切れない
+      if (style.position === 'fixed') break
     }
     const lines = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0)
     if (lines.length === 0) return '文字の行がない'
@@ -220,9 +223,12 @@ const visibleRows = (dialog: Locator) =>
     let top = table.querySelector('thead')?.getBoundingClientRect().bottom ?? 0
     let bottom = window.innerHeight
     for (let p = table.parentElement; p !== null; p = p.parentElement) {
-      if (getComputedStyle(p).overflowY === 'visible') continue
-      top = Math.max(top, p.getBoundingClientRect().top)
-      bottom = Math.min(bottom, p.getBoundingClientRect().bottom)
+      const style = getComputedStyle(p)
+      if (style.overflowY !== 'visible') {
+        top = Math.max(top, p.getBoundingClientRect().top)
+        bottom = Math.min(bottom, p.getBoundingClientRect().bottom)
+      }
+      if (style.position === 'fixed') break
     }
     return [...table.querySelectorAll('tbody tr')].map((r) => r.getBoundingClientRect()).filter((r) => r.top >= top - 1 && r.bottom <= bottom + 1).length
   })
@@ -234,10 +240,12 @@ const visibleLinesAround = (el: Locator) =>
     let top = 0
     let bottom = window.innerHeight
     for (let p = inner.parentElement; p !== null; p = p.parentElement) {
-      if (getComputedStyle(p).overflowY === 'visible') continue
       const ps = getComputedStyle(p)
-      top = Math.max(top, p.getBoundingClientRect().top + parseFloat(ps.paddingTop))
-      bottom = Math.min(bottom, p.getBoundingClientRect().bottom - parseFloat(ps.paddingBottom))
+      if (ps.overflowY !== 'visible') {
+        top = Math.max(top, p.getBoundingClientRect().top + parseFloat(ps.paddingTop))
+        bottom = Math.min(bottom, p.getBoundingClientRect().bottom - parseFloat(ps.paddingBottom))
+      }
+      if (ps.position === 'fixed') break
     }
     return (bottom - top) / line
   })
