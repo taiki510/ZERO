@@ -72,9 +72,10 @@ export async function call<T>(method: 'GET' | 'POST' | 'PUT', url: string, parse
   const type = typeof record.type === 'string' && record.type.startsWith(problemPrefix) ? record.type.slice(problemPrefix.length) : ''
   // 他人の下書きへの保存・確定（not-draft-author。docs/specs/visit-flow.md 14.6節）と、書き手でない記録の訂正・取消・書き直し
   // （not-record-author。record-corrections.md 6.1・6.3・6.4）、書き手でない検査の指示の取消（not-order-author。lab-orders-ui.md 7節）、
-  // 確定した医師でない処方の訂正・取消（not-prescription-author。prescriptions-ui.md 14.10）は、
+  // 確定した医師でない処方の訂正・取消（not-prescription-author。prescriptions-ui.md 14.10）、
+  // 記録した職員でない予診の訂正・取消（not-preinterview-author。preinterview.md 15.6）は、
   // セッションを問い直さず、画面が受けて出し分ける。
-  if (response.status === 403 && type !== 'not-draft-author' && type !== 'not-record-author' && type !== 'not-order-author' && type !== 'not-prescription-author') throw new ForbiddenError(type === 'access-reason-required')
+  if (response.status === 403 && type !== 'not-draft-author' && type !== 'not-record-author' && type !== 'not-order-author' && type !== 'not-prescription-author' && type !== 'not-preinterview-author') throw new ForbiddenError(type === 'access-reason-required')
   if (!response.ok) return { ok: false, problem: { status: response.status, type, body: record, errors: readErrors(record) } }
   return { ok: true, status: response.status, value: parse(json) }
 }

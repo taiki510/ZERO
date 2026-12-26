@@ -1,11 +1,13 @@
 // 予診の面（docs/specs/preinterview.md、#531）。受付の予診を読み、記録できる職員には入力の欄を出す。
 // 診察画面（画面X）では読むだけ、看護師の予診の画面では入力もする。画面の細部は画面設計担当の確認の前の仮の形（preinterview.md 15節は未記入）。
+// 訂正・取消・版の窓は usePreinterviewEditing（15.2〜15.7）。操作に要る値（operations）を渡した画面だけで出す。
 // 決まり（15節の「必ず入れること」）：単位は欄の横に文字で出して選ばせない／範囲の外は「入力の確かめ」で「異常」「高値」と書かず、保存した後に印を付けない／
 // 測った日時と記録した日時を見分けられるように出す／管理栄養士には身長・体重だけを出し「ない」と読ませない。
 // 聞き取りの欄はテンプレートを呼び出せる（#993。record-templates.md 14.9節とチケットの画面の設計）。
-import { useEffect, useId, useRef, useState } from 'react'
-import type { PatientDetail } from '../patients/api'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import type { AccessReason, PatientDetail } from '../patients/api'
 import { useFailureText } from '../patients/env'
+import { ReasonDeclinedError, type WithReason } from '../prescriptions/slipFlow'
 import type { PatientId } from '../patients/patientId'
 import { Button, formatDateTime, fromClinicInputValue, Notice, toClinicInputValue, ZeroLook } from '../ui'
 import { useStatusLabels } from '../reception/statusLabelsContext'
@@ -23,6 +25,7 @@ import {
 import styles from './PreinterviewPanel.module.css'
 import { PreinterviewView } from './PreinterviewView'
 import { TemplateDialog, interviewMaxLength } from './TemplateDialog'
+import { usePreinterviewEditing, type PreinterviewOperations } from './usePreinterviewEditing'
 
 type Props = {
   readonly encounterId: string
@@ -43,6 +46,8 @@ type Props = {
   readonly template?: { readonly patient: PatientDetail; readonly destination: string }
   /** 記録していない入力（測定値・聞き取り）があるか。離れるときの確かめに使う（UI-3-8）。 */
   readonly onDirtyChange?: (dirty: boolean) => void
+  /** 札の［訂正する］［取消にする］［古い版を見る］に要る値（15.2）。渡さなければ、札は読むだけ。 */
+  readonly operations?: PreinterviewOperations
 }
 
 type Loaded = { kind: 'loading' } | { kind: 'failed'; message: string } | { kind: 'ok'; rows: readonly PreinterviewRow[] }
@@ -53,7 +58,7 @@ function localNow(): string {
 }
 
 /** 受付の予診の面。 */
-export function PreinterviewPanel({ encounterId, patientId, accessReason, canRecord, quotable = false, reloadToken = 0, onRecorded, template, onDirtyChange }: Props) {
+export function PreinterviewPanel({ encounterId, patientId, accessReason, canRecord, quotable = false, reloadToken = 0, onRecorded, template, onDirtyChange, operations }: Props) {
   const statusLabels = useStatusLabels()
   const failure = useFailureText()
   const [loaded, setLoaded] = useState<Loaded>({ kind: 'loading' })
@@ -106,27 +111,46 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
   useEffect(() => onDirtyChange?.(dirty), [dirty, onDirtyChange])
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange])
 
-  /** 読み直しの求め（記録した後に進める）。応答は、頼んだときの受付・患者の回にだけ当てる（live。lessons「画面」）。 */
+  /** 読み直しの求め（記録した後に進める）。応答は、頼んだときの受付・患者の回にだけ当てる（reads。lessons「画面」）。 */
   const [round, setRound] = useState(0)
-  useEffect(() => {
-    let live = true
-    fetchPreinterviews(encounterId, patientId, accessReason)
-      .then((r) => {
-        if (!live) return
-        if (!r.ok || r.value.patientId !== patientId || r.value.encounterId !== encounterId) {
+  /** 読みの回。患者・受付が変わった、または後の読み直しに追い越された応答は、回が違うので捨てる。 */
+  const reads = useRef(0)
+  const newest = useRef<Promise<readonly PreinterviewRow[] | null> | null>(null)
+  /** 並びを読む。返すのは、読めた並び（読めなければ null）。追い越された読みは、後の読みの結果を返す（失敗と扱わない）。 */
+  const load = useCallback(
+    (withReason: WithReason): Promise<readonly PreinterviewRow[] | null> => {
+      const mine = ++reads.current
+      const run = (async () => {
+        try {
+          const r = await withReason((reason) => fetchPreinterviews(encounterId, patientId, reason))
+          if (mine !== reads.current) return newest.current
+          if (r.ok && r.value.patientId === patientId && r.value.encounterId === encounterId) {
+            setLoaded({ kind: 'ok', rows: r.value.preinterviews })
+            return r.value.preinterviews
+          }
           const mismatch = !r.ok ? r.problem.status === 409 : true
           setLoaded({ kind: 'failed', message: mismatch ? '開いている患者・受付と予診が合いません。受付一覧から開き直してください。' : '予診を読めませんでした。' })
-          return
+        } catch (error) {
+          if (mine !== reads.current) return newest.current
+          setLoaded({ kind: 'failed', message: error instanceof ReasonDeclinedError ? '予診を読めませんでした。この患者を開く理由を選ぶと読めます。' : failure(error, '予診を読めませんでした') })
         }
-        setLoaded({ kind: 'ok', rows: r.value.preinterviews })
-      })
-      .catch((error: unknown) => {
-        if (live) setLoaded({ kind: 'failed', message: failure(error, '予診を読めませんでした') })
-      })
-    return () => {
-      live = false
-    }
-  }, [encounterId, patientId, accessReason, failure, round, reloadToken])
+        return null
+      })()
+      newest.current = run
+      return run
+    },
+    [encounterId, patientId, failure],
+  )
+  const editing = usePreinterviewEditing({ operations, place: 'P', accessReason, reread: load })
+  /** 患者・受付が変わった・面が消えた：前に頼んだ応答を捨てる。 */
+  const dropReads = useCallback(() => {
+    reads.current++
+    newest.current = null
+  }, [])
+  useEffect(() => {
+    void load((read) => read(accessReason as AccessReason | null))
+    return dropReads
+  }, [load, dropReads, accessReason, round, reloadToken])
 
   useEffect(() => {
     if (!canRecord) return
@@ -209,7 +233,14 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
     <section aria-label="予診" className="preinterview-panel">
       <h2>予診</h2>
       {loaded.kind === 'loading' && <p role="status">予診を読み込んでいます…</p>}
-      {loaded.kind === 'failed' && <Notice kind="error">{loaded.message}</Notice>}
+      {loaded.kind === 'failed' && loaded.message !== '' && <Notice kind="error">{loaded.message}</Notice>}
+      {operations !== undefined && editing.notice}
+      {loaded.kind === 'ok' && loaded.rows.length > 0 && loaded.rows.every((row) => row.voiding !== null) && (
+        // 取消しても受付は「予診済み」のままなので、有効な予診がないことを出し続ける（15.5、HZ-133）。身長・体重だけの職員には、ほかの予診の有無を言い切らない
+        <Notice kind="warning">
+          {loaded.rows.some((row) => row.withheld) ? '身長・体重の有効な記録はありません' : 'この受付に、有効な予診はありません'}（取消 {loaded.rows.length}件）。
+        </Notice>
+      )}
       {loaded.kind === 'ok' &&
         (loaded.rows.length === 0 ? (
           <p>この受付の予診はまだありません。</p>
@@ -217,7 +248,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
           <ol className="history-list" aria-label="この受付の予診（測った日時の順）">
             {loaded.rows.map((row) => (
               <li key={row.versionId}>
-                <PreinterviewView row={row} heading={`予診（測った日時 ${formatDateTime(row.measuredAt)}）`} quotable={quotable} />
+                <PreinterviewView row={row} heading={`予診（測った日時 ${formatDateTime(row.measuredAt)}）`} measuredInHeading quotable={quotable} actions={editing.actionsOf(row, patientId, encounterId)} />
               </li>
             ))}
           </ol>
@@ -304,6 +335,7 @@ export function PreinterviewPanel({ encounterId, patientId, accessReason, canRec
           </div>
         </form>
       )}
+      {editing.dialog}
       {/* 窓は予診の <form> の外に置く。中に置くと、窓の欄の Enter で予診が送られうる（UI-7-5）。 */}
       {templateOpen && template !== undefined && (
         <TemplateDialog
