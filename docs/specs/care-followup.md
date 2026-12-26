@@ -419,6 +419,8 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | --- | --- | --- |
 | `GET /conditions` | 条件ごとに：使っているか、値、設定の出どころ（`stored`・`default`・`failsafe`）、利用者向けの文（例「最後の受診から42日以上たち、先の予定がない」。読めないときは「設定が読めないため、いまは使っていない」）。`limitations`（いつも出す文の一覧）：「診療科で絞っていないので、予定の日の後に別の用件で受診した患者は拾えない」、「診療科で絞っていないので、別の用件・別の診療科の先の予約がある患者は拾えない」、C2 を使っていないときは「予定を取り消して取り直していない患者・次の予定がない患者は拾えない」、条件が2つとも使っていないときは「条件が設定されていないので、何も拾わない」、出どころが `failsafe` の条件があるときは「設定が読めないため、<条件> で拾っていない。設定を確かめてください」。連携元の構成の有無。最後の抽出の日時・結果・件数（台帳の要確認の件数を含む。6.7） | `care.task.read` |
 | `GET /tasks?state=open\|closed&assignee=me\|none\|<staffId>&from=&to=` | 行ごとに：作業のID・`version`、患者（連携元の表示。読めなければ患者番号だけと印）、拾った理由（条件・基準日・条件の値・経過日数。`no_visit_in_lookback` は「400日以内に受診なし」）、最終受診日、最後の予定（日・状態）、担当（無効なら印）、連絡の回数と最後の結果（誤記の印の付いた試みは数えない）、`last_match_state` の印。別の欄に「閉じた後も残っている患者」（6.4）と「台帳の要確認」（6.7） | `care.task.read` |
+| `GET /metrics?from=&to=` | 期間の数と、いまの数（施設全体。患者・作業のIDと氏名は返さない）。期間を省くと前の月。形と数え方は `care-metrics.md` 6節（#558） | `care.task.read` |
+| `GET /tasks?metric=&kind=&from=&to=&breakdown=` | 集計の数に入る作業の一覧。`state`・`assignee` とは一緒に使えない。応答に当てた絞り込み `metric` を足す（`care-metrics.md` 6.2。#558） | `care.task.read` |
 | `GET /tasks/{id}` | 上に加えて：電話番号（連携元）、予定の経過（取り消しの理由を含む）、割当・引継ぎの履歴、連絡の試みの全件、閉じた理由 | `care.task.read` |
 | `GET /tasks/{id}/fhir` | 作業を FHIR R4 の Task（`status`・`intent=order`・`code`・`for`＝患者の識別子・`owner`＝職員の表示・`identifier`）で返す（7.3） | `care.task.read` |
 | `POST /enrollments/search`（本文に `patientKey`） | 台帳の登録（`last_source_state`・`source_state_since` を含む）。今の連携元と照らした状態 `currentSourceState`、職員・主担当・終えた理由・主担当の履歴（#557。`care-enrollment.md` 6.3・11.8）。何も書かない | `care.task.read` |
@@ -461,6 +463,7 @@ C を選ぶ。決め手は、(1) #273 の確かめたいこと（標準の形だ
 | 操作の種類 | 対象 | いつ |
 | --- | --- | --- |
 | `care.tasks_listed` | なし（件数） | 一覧を読んだ |
+| `care.metrics_viewed` | なし | 指標の集計を開いた（#558。期間は残さない。`care-metrics.md` 3.4） |
 | `care.task_viewed` | 作業のID | 詳細・FHIR の形を読んだ |
 | `care.enrollments_searched` | 返した登録ごとに台帳のID。0件のときだけなし（#557。`care-enrollment.md` 6.3） | 患者の鍵で台帳を引いた |
 | `care.enrollment_created`・`care.enrollment_primary_staff_changed`・`care.enrollment_ended` | 台帳のID | 書き込み |

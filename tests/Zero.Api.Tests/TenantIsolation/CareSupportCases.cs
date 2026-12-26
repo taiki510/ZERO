@@ -34,6 +34,20 @@ internal sealed class CareStaffCandidatesCase : ITenantIsolationCase
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }
 
+// 集計（#558）は件数と名前の列だけを返し、IDを受け取らない。別の医療機関の行が数に入らないことは、
+// CareSupport/Issue558CareMetricsTests の MT-12 が2つの医療機関を作って確かめる。
+internal sealed class CareMetricsCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/care/metrics";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.GetAsync("/api/care/metrics", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
 internal sealed class CareTaskListCase : ITenantIsolationCase
 {
     public string Method => "GET";

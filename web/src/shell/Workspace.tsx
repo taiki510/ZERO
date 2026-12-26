@@ -62,6 +62,9 @@ import styles from './Workspace.module.css'
 import { CareListScreen, type OpenTaskRequest } from '../care/CareListScreen'
 import { newCareListCache } from '../care/listCache'
 import { CareTaskScreen } from '../care/CareTaskScreen'
+import { MetricListScreen } from '../care/metrics/MetricListScreen'
+import { MetricsScreen, type ListSection, type MetricsMemo } from '../care/metrics/MetricsScreen'
+import type { Drill } from '../care/metrics/api'
 import { UnbookedListScreen } from '../nextVisit/UnbookedListScreen'
 import type { GuideSource } from '../nextVisit/useGuideSource'
 import { getUnmatchedCount, type UnmatchedCount } from '../labMatching/api'
@@ -124,6 +127,8 @@ type View =
   | 'statusLabelSettings'
   | 'care'
   | 'careTask'
+  | 'careMetrics'
+  | 'careMetricList'
   | 'labPending'
   | 'labResults'
   | 'labFollowUps'
@@ -424,6 +429,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [careListCache, setCareListCache] = useState(newCareListCache)
   /** 継続管理の作業の詳細（K2）で開いている作業。n は開いた回（開き直すたびに画面を作り直し、前の作業の内容を残さない）。 */
   const [careTask, setCareTask] = useState<(OpenTaskRequest & { n: number; returned?: boolean }) | null>(null)
+  /** 継続管理の集計（K9）。期間とスクロールの位置は画面の中の値だけで持ち、URL・保存領域に入れない（care-metrics.md 14.2）。 */
+  const [metricsRound, setMetricsRound] = useState(0)
+  const [metricsMemo, setMetricsMemo] = useState<MetricsMemo | null>(null)
+  /** 集計から開いた一覧（K10）の指定。n は読み直す回、focusTaskId は K2 から戻ったときに置く行。 */
+  const [metricList, setMetricList] = useState<{ drill: Drill; n: number; focusTaskId: string | null } | null>(null)
+  /** K1 を集計から開いたか（［集計に戻る］を出し、その欄へ寄せる）。 */
+  const [careFromMetrics, setCareFromMetrics] = useState<{ on: boolean; section: ListSection | null }>({ on: false, section: null })
+  /** K2 を開いた元（［一覧に戻る］の行き先）。 */
+  const [careTaskFrom, setCareTaskFrom] = useState<'list' | 'metrics'>('list')
   /** 前に K2 で見出しに出した作業の患者（替わったら知らせる。12.5 の5）。 */
   const [lastCareKey, setLastCareKey] = useState<PatientKey | null>(null)
   /** 連携元の種類（本体のときだけ［本体で患者を開く］を出す。12.11 の1）。 */
@@ -1069,7 +1083,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         if (next === 'nutritionUnread') setNutritionUnreadVisit((n) => n + 1)
         if (next === 'history') setHistoryFilter((h) => ({ filter: noHistoryFilter, n: h.n + 1 }))
         // 行き先の列から継続管理を開いたときは、抽出してから一覧を読む（12.4 の1）。
-        if (next === 'care') setCareList((l) => ({ mode: 'extract', n: l.n + 1 }))
+        if (next === 'care') {
+          setCareList((l) => ({ mode: 'extract', n: l.n + 1 }))
+          setCareFromMetrics({ on: false, section: null })
+        }
+        // 行き先の列から集計を開き直したら、期間を既定（前の月）に戻す（care-metrics.md 14.2）。
+        if (next === 'careMetrics') {
+          setMetricsMemo(null)
+          setMetricsRound((n) => n + 1)
+        }
         // 行き先の列から画面L1 を開いたときは、今日・選びなしから読み直す（billing-link-m3-ui.md 3節）。
         if (next === 'receiptVisits') setReceiptList((l) => ({ date: null, select: null, n: l.n + 1 }))
         // 行き先の列から照合できなかった結果を開いたときは、探している患者・知らせを消して読み直す（lab-results-import.md 13.5）。
@@ -1475,16 +1497,36 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
    * 継続管理の一覧から作業の詳細（K2）を開く（12.2 の案C・12.5 の1）。本体の患者が開いていれば閉じる（帯2は「患者を開いていません」）。
    * 保存していない入力があれば、閉じる患者と開く作業の患者の両方を書いて確かめる（UI-3-8）。
    */
-  const openCareTask = (request: OpenTaskRequest) => {
+  const openCareTask = (request: OpenTaskRequest, from?: 'list' | 'metrics') => {
     guard(
       () => {
         closePatient()
         setOpenError(null)
+        if (from !== undefined) setCareTaskFrom(from)
         setCareTask((t) => ({ ...request, n: (t?.n ?? 0) + 1 }))
         setView('careTask')
       },
       `継続管理の作業（${request.name !== null ? `${request.name}さん` : '患者ID で確かめる患者'}）`,
     )
+  }
+
+  const openMetricDrill = (drill: Drill, memo: MetricsMemo) => {
+    setMetricsMemo(memo)
+    setMetricList((l) => ({ drill, n: (l?.n ?? 0) + 1, focusTaskId: null }))
+    setView('careMetricList')
+  }
+  /** 集計の「閉じた後も」「要確認」「説明」から対応候補へ。抽出を動かさずに一覧だけを読む（care-metrics.md 14.2）。 */
+  const openListFromMetrics = (section: ListSection, memo: MetricsMemo) => {
+    setMetricsMemo(memo)
+    setCareListCache(newCareListCache())
+    setCareTask(null)
+    setCareFromMetrics({ on: true, section })
+    setCareList((l) => ({ mode: 'list', n: l.n + 1 }))
+    setView('care')
+  }
+  const backToMetrics = () => {
+    setMetricsRound((n) => n + 1)
+    setView('careMetrics')
   }
 
   /** K2 の［本体で患者を開く］：患者を探す画面を、患者IDを入れて検索した状態で開く。職員が結果を見て選び、共通の口（openPatient）を通る（12.2）。 */
@@ -1869,6 +1911,11 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 )}
                 {navItem('links', '同一人物の疑いの一覧', PERM.links)}
                 {can(PERM.careExtract) && navItem('care', '継続管理（対応候補）', PERM.careRead)}
+                {can(PERM.careRead) && (
+                  <li>
+                    <ul className={`${styles.list} ${styles.indent}`}>{navItem('careMetrics', '集計', PERM.careRead)}</ul>
+                  </li>
+                )}
                 {navItem('billingSettings', '会計連携の設定', PERM.settingsRead)}
                 {navItem('statusLabelSettings', '受付の状態の名前の設定', PERM.settingsRead)}
                 {navItem('facilityProfile', '医療機関の情報の設定', PERM.settingsRead)}
@@ -1969,7 +2016,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'questionnaire' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          <main ref={mainRef} className={view === 'exam' || view === 'questionnaire' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'careMetrics' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
@@ -2163,8 +2210,25 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   mode={careList.mode}
                   focusTaskId={careTask?.taskId ?? null}
                   canManageEnrollment={can(PERM.careEnrollment)}
-                  onOpenTask={openCareTask}
+                  onOpenTask={(request) => openCareTask(request, 'list')}
                   onSearch={() => go('search')}
+                  focusSection={careFromMetrics.section}
+                  onBackToMetrics={careFromMetrics.on ? backToMetrics : null}
+                />
+              ) : (
+                denied
+              ))}
+            {view === 'careMetrics' &&
+              (can(PERM.careRead) ? <MetricsScreen key={metricsRound} memo={metricsMemo} onDrill={openMetricDrill} onOpenList={openListFromMetrics} /> : denied)}
+            {view === 'careMetricList' &&
+              metricList !== null &&
+              (can(PERM.careRead) ? (
+                <MetricListScreen
+                  key={metricList.n}
+                  drill={metricList.drill}
+                  focusTaskId={metricList.focusTaskId}
+                  onOpenTask={(request) => openCareTask(request, 'metrics')}
+                  onBack={backToMetrics}
                 />
               ) : (
                 denied
@@ -2193,6 +2257,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   canHandle={can(PERM.careHandle)}
                   canManageEnrollment={can(PERM.careEnrollment)}
                   onBack={() => {
+                    if (careTaskFrom === 'metrics' && metricList !== null) {
+                      // 集計から開いた一覧へ戻り、同じ数で読み直して、開いた行にフォーカスを置く（care-metrics.md 14.6）。
+                      setMetricList({ ...metricList, n: metricList.n + 1, focusTaskId: careTask.taskId })
+                      setView('careMetricList')
+                      return
+                    }
+                    // 戻った後の K1 では、欄へ寄せ直さず、開いた行にフォーカスを置く。
+                    setCareFromMetrics((f) => ({ ...f, section: null }))
                     setCareList((l) => ({ mode: 'list', n: l.n + 1 }))
                     setView('care')
                   }}

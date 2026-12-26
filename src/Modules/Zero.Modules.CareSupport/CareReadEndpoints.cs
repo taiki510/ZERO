@@ -478,10 +478,27 @@ internal static class CareReadEndpoints
     };
 
     public static async Task<IResult> ListAsync(
-        string? state, string? assignee, string? from, string? to, string? kind, CareDb care, CareSourceResolver sources, CareSettingStore settingsStore, IStaffDirectory staff,
-        IAuditRecorder audit, CancellationToken ct)
+        string? state, string? assignee, string? from, string? to, string? kind, string? metric, string? breakdown, CareDb care, CareSourceResolver sources,
+        CareSettingStore settingsStore, IStaffDirectory staff, IAuditRecorder audit, CancellationToken ct)
     {
         var errors = new Dictionary<string, string[]>();
+        CareMetricsEndpoints.MetricQuery? metricQuery = null;
+        if (metric is not null)
+        {
+            metricQuery = CareMetricsEndpoints.ParseMetricQuery(metric, breakdown, state, assignee, kind, from, to, care.Today(), errors);
+            if (metricQuery is null)
+            {
+                return Results.ValidationProblem(errors);
+            }
+
+            // 集計の数の絞り込みは、下の state・assignee・from・to の道を通らない（開いた作業と閉じた作業が混ざる）。
+            (from, to) = (null, null);
+        }
+        else if (breakdown is not null)
+        {
+            errors["breakdown"] = ["metric と一緒に指定してください"];
+        }
+
         var closedList = state switch
         {
             null or "open" => false,
@@ -547,7 +564,11 @@ internal static class CareReadEndpoints
         var source = await sources.CurrentAsync(ct);
         var (settings, _) = await settingsStore.ReadExtractionSettingsAsync(ct);
         var query = closedList == true ? db.Tasks.AsNoTracking().Where(t => t.Status != Open) : db.Tasks.AsNoTracking().Where(t => t.Status == Open);
-        var tasks = await query.OrderBy(t => t.CreatedAt).ThenBy(t => t.Id).ToListAsync(ct);
+        var tasks = metricQuery is null
+            ? await query.OrderBy(t => t.CreatedAt).ThenBy(t => t.Id).ToListAsync(ct)
+            : (await CareMetricsEndpoints.ReadTasksAsync(db, metricQuery.Period, ct))
+                .Where(t => MetricsRules.Includes(metricQuery.Selector, t.Facts, metricQuery.Period))
+                .Select(t => t.Row).ToList();
         tasks = tasks.Where(t =>
         {
             var on = CareDb.JapanDate(closedList == true ? t.ClosedAt ?? t.CreatedAt : t.CreatedAt);
@@ -556,7 +577,7 @@ internal static class CareReadEndpoints
 
         // 絞り込みの件数は、いつも開いた作業について数える。閉じた作業を読むときも、開いた作業を別に読んで数える
         // （K1 は［閉じた作業］を選んでいる間も、選んでいない絞り込みの件数を出す。12.4。PR #615 の画面の確認の必須5）。
-        var openTasks = closedList == true
+        var openTasks = closedList == true || metricQuery is not null
             ? await db.Tasks.AsNoTracking().Where(t => t.Status == Open).ToListAsync(ct) // 期間（from・to）は閉じた日の範囲なので、開いた作業の件数には当てない（K1 の開いた作業の読みも期間を付けない）
             : tasks;
         // 同じ患者のもう一方の作業を出すために、開いた作業の全部を読む（絞り込み・期間で落とさない。missed-lab-follow-up.md 7.2）。
@@ -589,15 +610,12 @@ internal static class CareReadEndpoints
 
         // 閉じた後も条件に当たり続けている患者（6.4節）と、台帳の要確認（6.7節）
         // 種類ごとに1行で、同じ患者が両方に出てよい（missed-lab-follow-up.md 7.2）。
-        var stillEnrollments = await db.Enrollments.AsNoTracking()
-            .Where(e => e.Status == Active && (e.StillMatchingClosedTaskId != null || e.StillMatchingClosedLabTaskId != null))
-            .OrderBy(e => e.StartedAt).ThenBy(e => e.Id).ToListAsync(ct);
+        var stillEnrollments = await CareMetricsEndpoints.StillMatching(db).OrderBy(e => e.StartedAt).ThenBy(e => e.Id).ToListAsync(ct);
         var stillIds = stillEnrollments.SelectMany(e => new[] { e.StillMatchingClosedTaskId, e.StillMatchingClosedLabTaskId }).OfType<Guid>().ToList();
         var stillTasks = await db.Tasks.AsNoTracking().Where(t => stillIds.Contains(t.Id)).ToDictionaryAsync(t => t.Id, ct);
         var stillMatching = stillEnrollments
             .SelectMany(e => new[] { e.StillMatchingClosedTaskId, e.StillMatchingClosedLabTaskId }.OfType<Guid>().Select(id => (Enrollment: e, Task: stillTasks[id]))).ToList();
-        var needsCheck = await db.Enrollments.AsNoTracking()
-            .Where(e => e.Status == Active && e.LastSourceState != null && e.LastSourceState != "readable").OrderBy(e => e.StartedAt).ToListAsync(ct);
+        var needsCheck = await CareMetricsEndpoints.NeedsCheck(db).OrderBy(e => e.StartedAt).ToListAsync(ct);
         var sinceRuns = needsCheck.Select(e => e.SourceStateSinceRunId).OfType<Guid>().ToList();
         var sinceDates = await db.ExtractionRuns.AsNoTracking().Where(r => sinceRuns.Contains(r.Id)).ToDictionaryAsync(r => r.Id, r => r.AsOfDate, ct);
         var markRuns = tasks.Select(t => t.LastRunId).OfType<Guid>().Distinct().ToList();
@@ -720,6 +738,16 @@ internal static class CareReadEndpoints
             }).ToList(),
             lastRun = lastRun is null ? null : RunBody(lastRun, null),
             ranToday = lastRun is not null && lastRun.AsOfDate == today && lastRun.Outcome == "completed",
+
+            // 当てた集計の数の絞り込み（なければ null）。画面は、何の一覧かを要求の控えでなくこれから出す（care-metrics.md 6.2）。
+            metric = metricQuery is null ? null : new
+            {
+                code = CareCodes.Code(metricQuery.Selector.Metric),
+                kind = CareCodes.Code(metricQuery.Selector.Kind),
+                breakdown = metricQuery.Breakdown,
+                from = CareInput.Iso(metricQuery.Period.From),
+                to = CareInput.Iso(metricQuery.Period.To),
+            },
         });
     }
 
