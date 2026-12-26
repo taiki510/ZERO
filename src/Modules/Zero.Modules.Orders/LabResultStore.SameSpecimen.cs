@@ -13,6 +13,9 @@ internal sealed record PatientLiveLinkRow(LabResultMatching.LinkFacts Link, stri
     public short LinkNo => Link.LinkNo;
 }
 
+/// <summary>職員が関わった結び付けと、関わり方（両方のこともある）。</summary>
+internal sealed record MyLinkRow(LabResultMatching.LinkFacts Link, bool ReviewedOrInstructed, bool Printed);
+
 /// <summary>取り消した（取り消すとした）結び付けの後に、同じ患者に残る報告と、何が同じか。</summary>
 internal sealed record RemainingReport(PatientLiveLinkRow Row, LabResultMatching.SameSpecimenGrounds Same);
 
@@ -80,15 +83,33 @@ internal sealed partial class LabResultStore
         undone.Where(u => LabResultMatching.SameSpecimen(live, u.Link) is not null);
 
     /// <summary>
-    /// 患者への結び付けのうち、@me が確認したか対応を指示したもの（取り消し済みを含む）。取消の知らせの相手と、既読にできる人（7.6）を決めるのに使う。既読の条件は、
-    /// 知らせを読んだ後に残りの報告が取り消されても断らないよう、出す相手より緩くする（6.4.1）。
+    /// 患者への結び付けのうち、@me が関わったもの（取り消し済みを含む）：確認したか対応を指示したもの、生きているときにその報告を引用した記録の版を刷ったもの
+    /// （documents.md 7.4.4、#550）。取消の知らせの相手と、既読にできる人（7.6）を決めるのに使う。既読の条件は、知らせを読んだ後に残りの報告が取り消されても
+    /// 断らないよう、出す相手より緩くする（6.4.1）。
     /// </summary>
-    public async Task<List<LabResultMatching.LinkFacts>> LinksInvolvingMeAsync(IReadOnlyCollection<Guid> patients, CancellationToken ct) =>
-        patients.Count == 0 ? [] : await Db.QueryAsync("""
-            SELECT l.id, l.report_id, l.link_no, l.patient_id, l.lab_order_id, r.collected_on, r.order_ref_text
+    public async Task<List<MyLinkRow>> LinksInvolvingMeAsync(IReadOnlyCollection<Guid> patients, CancellationToken ct) =>
+        patients.Count == 0 ? [] : await LinksInvolvingMeAsync(patients, await PrintedLinksOfMeAsync(ct), ct);
+
+    private Task<List<MyLinkRow>> LinksInvolvingMeAsync(IReadOnlyCollection<Guid> patients, Guid[] printed, CancellationToken ct) => Db.QueryAsync($"""
+        SELECT x.* FROM (
+            SELECT l.id, l.report_id, l.link_no, l.patient_id, l.lab_order_id, r.collected_on, r.order_ref_text, {InvolvesMe("l")} AS reviewed_or_instructed, l.id = ANY(@printed) AS printed
             FROM orders.lab_result_link l JOIN orders.lab_report r ON r.tenant_id = l.tenant_id AND r.id = l.report_id
-            WHERE l.patient_id = ANY(@p)
-              AND (EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.tenant_id = l.tenant_id AND w.link_id = l.id AND w.reviewed_by = @me)
-                   OR EXISTS (SELECT 1 FROM orders.lab_followup x WHERE x.tenant_id = l.tenant_id AND x.link_id = l.id AND x.instructed_by = @me))
-            """, r => MapLinkFacts(r, 0), ct, ("p", patients.ToArray()), ("me", CurrentStaff.Value));
+            WHERE l.patient_id = ANY(@p)) x
+        WHERE x.reviewed_or_instructed OR x.printed
+        """, r => new MyLinkRow(MapLinkFacts(r, 0), r.GetBoolean(7), r.GetBoolean(8)), ct, ("p", patients.ToArray()), ("me", CurrentStaff.Value), ("printed", printed));
+
+    /// <summary>結び付け（別名 <paramref name="link"/>）を @me が確認したか、対応を指示したか。</summary>
+    private static string InvolvesMe(string link) => $"""
+        (EXISTS (SELECT 1 FROM orders.lab_result_review w WHERE w.tenant_id = {link}.tenant_id AND w.link_id = {link}.id AND w.reviewed_by = @me)
+         OR EXISTS (SELECT 1 FROM orders.lab_followup f WHERE f.tenant_id = {link}.tenant_id AND f.link_id = {link}.id AND f.instructed_by = @me))
+        """;
+
+    /// <summary>@me が記録の版を刷ったときに生きていた結び付け（Records が持つ）。</summary>
+    private async Task<Guid[]> PrintedLinksOfMeAsync(CancellationToken ct) => (await recordUses.ListPrintedLinksAsync(CurrentStaff, ct)).Select(l => l.Value).ToArray();
+
+    /// <summary>結び付けの番号。</summary>
+    public async Task<IReadOnlyDictionary<Guid, short>> LinkNumbersAsync(IReadOnlyCollection<Guid> links, CancellationToken ct) =>
+        links.Count == 0 ? new Dictionary<Guid, short>()
+            : (await Db.QueryAsync("SELECT l.id, l.link_no FROM orders.lab_result_link l WHERE l.id = ANY(@l)", r => (Id: r.GetGuid(0), No: r.GetInt16(1)), ct, ("l", links.ToArray())))
+                .ToDictionary(x => x.Id, x => x.No);
 }

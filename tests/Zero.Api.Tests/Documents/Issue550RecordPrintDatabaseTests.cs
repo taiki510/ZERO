@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Documents;
 /// lab_link_id と報告・患者の組が実在することは DB では守れない（スキーマをまたぐ外部キーを張らない）ので、取り込みの試験（<see cref="Issue550RecordPrintExportTests"/>）で見る。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 [Trait("Req", "REQ-324")]
 public sealed class Issue550RecordPrintDatabaseTests : Issue550RecordPrintBase
 {

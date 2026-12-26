@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.Documents;
 /// 形の版（1つ上げる・古い版は0件として読む・古い版を名乗ってファイルを持つものは拒む）は、版の番号が決まってから、既にある版の試験（TenantExport/Issue345FormatVersionTests）に足す。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 [Trait("Req", "REQ-324")]
 public sealed class Issue550RecordPrintExportTests : Issue550RecordPrintBase, IAsyncLifetime
 {

@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Documents;
 /// 確かめていないこと：同じ指示・違う採取日で「同じ検体かもしれない」に当たる場合（当たるかは既にある LabResultMatching.SameSpecimen が決め、その試験は Issue1133・Issue1145 にある。ここでは同じ採取日だけ）。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 [Trait("Req", "REQ-324")]
 public sealed class Issue550RecordPrintSuspicionTests : Issue550RecordPrintBase
 {

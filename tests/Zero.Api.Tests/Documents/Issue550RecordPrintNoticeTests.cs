@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Documents;
 /// 操作の順番を入れ替えて確かめる試験は <see cref="Issue550RecordPrintOrderTests"/>。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 [Trait("Req", "REQ-324")]
 [Trait("Hazard", "HZ-528")]
 public sealed class Issue550RecordPrintNoticeTests : Issue550RecordPrintBase

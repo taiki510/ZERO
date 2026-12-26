@@ -76,6 +76,9 @@ public static class RecordsModule
         // O欄への引用（#535、docs/specs/record-quotations.md）。検査結果の側はオーダーが IQuotableLabValues を実装する。
         services.AddScoped<QuotationStore>();
 
+        // 結び付けの取消の知らせに、引用した記録の版と刷った事実を添える口（#550 の D、documents.md 7.4.4）。オーダーが読む。
+        services.AddScoped<IRecordVersionLabUses, RecordVersionLabUses>();
+
         // 文書（#550、docs/specs/documents.md 4節）が使う、予診の測定値と測定の項目の読み。
         services.AddScoped<IQuotablePreinterviewValues, QuotablePreinterviewValues>();
         services.AddScoped<IMeasurementItemCatalog, MeasurementItemCatalog>();

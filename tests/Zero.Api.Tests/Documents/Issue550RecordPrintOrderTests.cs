@@ -37,7 +37,6 @@ public sealed class Issue550RecordPrintOrderTests : Issue550RecordPrintBase
 
     [Theory]
     [MemberData(nameof(Seeds))]
-    [Trait("Status", "Pending")]
     public async Task DOC37_HZ528_in_any_order_no_suspected_value_is_printed_without_a_review_and_every_doctor_who_printed_is_told(int seed)
     {
         var w = await WorldAsync();

@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Documents;
 /// 取消の疑いの後の未確認（23.2 の R1・R3〜R7・R10・R14〜R16・R18）は <see cref="Issue550RecordPrintSuspicionTests"/>、職種・患者の照合・監査は <see cref="Issue550RecordPrintRoleAuditTests"/>。
 /// </summary>
 [Trait("Issue", "550")]
-[Trait("Status", "Pending")]
 public sealed class Issue550RecordPrintTests : Issue550RecordPrintBase
 {
     private const string Soap = "診察の記録";
