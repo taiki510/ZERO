@@ -392,6 +392,9 @@ internal static partial class LabResultsEndpoints
                 {
                     documentId = d.DocumentId, kind = d.Kind, versionNumber = d.VersionNumber, finalizedBy = d.FinalizedBy is { } by ? names(by.Value) : null,
                     isCurrent = d.IsCurrent, cancelled = d.Cancelled, draft = d.Draft,
+                    // 紙が外に出たか（documents.md 6.7）。渡すための印刷・交付・写しを、分けて返す。
+                    handoutPrinted = d.HandoutPrinted, handedOver = d.LastHandedOverOn is not null, lastHandedOverOn = d.LastHandedOverOn is { } on ? Iso(on) : null,
+                    copies = d.Copies.Select(c => new { purpose = c.Purpose, lastPrintedOn = Iso(c.LastPrintedOn) }).ToList(),
                 }).ToList(),
             })).ToList();
             body["blockedCorrectionNotices"] = blockedNotices.Select(s => With(IdentitySet(banners, s.PatientId), new Dictionary<string, object?>(StringComparer.Ordinal)

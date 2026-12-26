@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：予診の訂正・取消の状態（#531）</title>
+<link rel="stylesheet" href="pi.css">
+</head>
+<body>
+<!--
+  docs/specs/preinterview.md 15節の見本。15.6。範囲・項目は架空。
+  値・氏名・範囲はすべて架空。
+-->
+<div class="li-states">
+  <section class="li-card"><h2>訂正の窓：範囲の外の値がある（押せない）</h2>
+        <table class="pi-diff" aria-label="今の版と訂正後">
+          <thead><tr><th scope="col">項目</th><th scope="col">今の版（第1版）</th><th scope="col">訂正後（第2版）</th></tr></thead>
+          <tbody>
+          <tr><th scope="row">測った時刻</th><td class="pi-now mono">10:03</td><td><div class="pi-in"><input class="mono" value="10:03" aria-label="測った時刻（訂正後）"><span class="field-hint">24時間制</span></div></td></tr>
+          <tr><th scope="row">血圧（上）</th><td class="pi-now">138 mmHg</td><td><div class="pi-in"><input value="138" aria-label="血圧（上）（訂正後）"><span>mmHg</span></div></td></tr>
+          <tr><th scope="row">血圧（下）</th><td class="pi-now">82 mmHg</td><td><div class="pi-in"><input value="82" aria-label="血圧（下）（訂正後）"><span>mmHg</span></div></td></tr>
+          <tr class="pi-changed"><th scope="row">脈拍</th><td class="pi-now">72 回/分</td><td><div class="pi-in"><input value="720" aria-label="脈拍（訂正後）"><span>回/分</span><span class="pi-changed-mark">変更あり</span></div><div class="pi-check" role="group" aria-label="脈拍の入力の確かめ"><span><b>入力の確かめ</b>　720 回/分は、範囲（30〜200 回/分）の外です。</span><label><input type="checkbox"> この値を確かめた</label></div></td></tr>
+          <tr><th scope="row">体温</th><td class="pi-now sub">記録なし</td><td><div class="pi-in"><input value="" aria-label="体温（訂正後）"><span>℃</span></div></td></tr>
+          <tr><th scope="row">身長</th><td class="pi-now sub">記録なし</td><td><div class="pi-in"><input value="" aria-label="身長（訂正後）"><span>cm</span></div></td></tr>
+          <tr class="pi-changed"><th scope="row">体重</th><td class="pi-now">584.0 kg</td><td><div class="pi-in"><input class="is-focus" value="58.4" aria-label="体重（訂正後）"><span>kg</span><span class="pi-changed-mark">変更あり</span></div></td></tr>
+          <tr><th scope="row">SpO2</th><td class="pi-now sub">記録なし</td><td><div class="pi-in"><input value="" aria-label="SpO2（訂正後）"><span>%</span></div></td></tr>
+          <tr class="pi-top"><th scope="row">聞き取り</th><td class="pi-now pi-pre">低血糖の症状はなし。食事は間食が増えた。</td><td><textarea rows="2" aria-label="聞き取り（訂正後）">低血糖の症状はなし。食事は間食が増えた。</textarea></td></tr>
+          </tbody>
+        </table>
+    <p class="cannot"><b>訂正できない理由：脈拍の値を確かめていません。</b></p>
+  </section>
+  <section class="li-card"><h2>版の窓［古い版を見る］</h2>
+    <h3>予診の版</h3>
+    <article class="pi-card"><p class="pi-band"><b>第2版　最新（訂正あり）</b></p>
+      <ul class="pi-values"><li>血圧（上） 138 mmHg</li><li>血圧（下） 82 mmHg</li><li>脈拍 72 回/分</li><li>体重 58.4 kg</li></ul>
+      <p>聞き取り：低血糖の症状はなし。食事は間食が増えた。</p>
+      <p>訂正の理由：体重の小数点の打ち忘れ</p>
+      <p class="sub">測った日時 2026/12/12 10:03　記録した日時 2026/12/12 10:12　記録した職員：架空 看子（看護師）</p></article>
+    <article class="pi-card voided"><p class="pi-band"><b>第1版　訂正済み（第2版に置き換え）</b></p>
+      <ul class="pi-values"><li>血圧（上） 138 mmHg</li><li>血圧（下） 82 mmHg</li><li>脈拍 72 回/分</li><li>体重 584.0 kg</li></ul>
+      <p>聞き取り：低血糖の症状はなし。食事は間食が増えた。</p>
+      <p class="sub">測った日時 2026/12/12 10:03　記録した日時 2026/12/12 10:04　記録した職員：架空 看子（看護師）</p></article>
+    <div class="li-line"><button>閉じる</button></div>
+  </section>
+  <section class="li-card"><h2>訂正の窓：結果が分からない（欄は読むだけ）</h2>
+    <div class="notice caution"><b>注意</b><span>訂正を記録できたか、確かめられませんでした。［もう一度送って確かめる］を押してください。二重には記録しません。</span></div>
+    <div class="li-line"><button>やめる</button><span class="spacer"></span><button class="heavy">もう一度送って確かめる</button></div>
+  </section>
+  <section class="li-card"><h2>訂正の窓：別の画面で先に訂正していた</h2>
+    <div class="notice caution"><b>注意</b><span>この予診は、別の画面であなたが先に訂正しています（今は第2版）。この訂正はまだ記録していません。入力は残っています。左の「今の版」と見比べて、もう一度［訂正を記録する］を押してください。</span></div>
+  </section>
+  <section class="li-card"><h2>訂正の窓：使わない項目の値がある</h2>
+    <table class="pi-diff"><thead><tr><th>項目</th><th>今の版（第1版）</th><th>訂正後（第2版）</th></tr></thead><tbody>
+      <tr><th scope="row">腹囲</th><td class="pi-now">88.5 cm</td><td><div class="pi-in"><input value="88.5" aria-label="腹囲（訂正後）"><span>cm</span></div><span class="field-hint">今は使わない項目です。空にして記録すると、入れ直せません。</span></td></tr>
+      <tr class="pi-changed"><th scope="row">SpO2</th><td class="pi-now">98 %</td><td><div class="pi-in"><input value="" aria-label="SpO2（訂正後）"><span>%</span><span class="pi-changed-mark">値をなくす</span></div></td></tr>
+    </tbody></table>
+  </section>
+  <section class="li-card"><h2>入力のある訂正の窓で［やめる］・Esc</h2>
+    <div class="notice caution"><b>注意</b><div class="li-body"><span>記録していない訂正があります。入力を捨てて閉じますか。</span><div class="li-line"><button>閉じずに戻る</button><button>入力を捨てて閉じる</button></div></div></div>
+  </section>
+  <section class="li-card"><h2>有効な予診が残っていない（画面P・診察画面。下は管理栄養士）</h2>
+    <div class="notice caution"><b>注意</b><span>この受付に、有効な予診はありません（取消 1件）。</span></div>
+    <div class="notice caution"><b>注意</b><span>身長・体重の有効な記録はありません（取消 1件）。</span></div>
+          <article class="pi-card voided" aria-label="取消した予診 09:58">
+            <div class="pi-head"><h3>予診（測った日時 <span class="mono">2026/12/12 09:58</span>）</h3><span class="state voided">取消</span><span class="spacer"></span><button class="quiet" aria-expanded="false">取消した内容を開く</button></div>
+            <p class="sub">取消：架空 看子 <span class="mono">2026/12/12 10:05</span>　理由：別の患者の予診だった</p>
+          </article>
+  </section>
+  <section class="li-card"><h2>取消した直後（画面P。本日の受付）</h2>
+    <div class="notice success" role="status"><b>完了</b><span>予診を取消しました（10:20）。別の患者の予診だったときは、正しい患者の本日の受付を開いて、新しく記録してください。<b>この受付は「予診待ち」に戻りません。この患者の予診がまだなら、下の欄で記録してください。</b>医師には自動で知らせません。診察が始まっているときは、医師に伝えてください。</span></div>
+  </section>
+  <section class="li-card"><h2>取消した直後（過去の記録。前の日の受付）</h2>
+    <div class="notice success" role="status"><b>完了</b><span>予診を取消しました（10:20）。<b>別の患者の予診だったときも、値を正しい患者の本日の受付に入れないでください。残す必要があれば、医師に伝えてください。</b>医師には自動で知らせません。この予診を引用した記録があるときは、医師に伝えてください。取消した予診は、［取消を表示］に印を付けると見られます。</span></div>
+  </section>
+  <section class="li-card"><h2>取消の結果が分からないまま［やめる］（過去の記録）</h2>
+    <div class="notice caution"><b>注意</b><span>［取消を表示］に印を付けて、前の取消が記録されたかは、この予診に「取消」の印が付いているかで確かめてください。</span></div>
+  </section>
+  <section class="li-card"><h2>送り直しは通ったが、別の画面で取消されていた</h2>
+    <div class="notice caution"><b>注意</b><span>訂正は第2版として記録されていますが、この予診は取消されています。</span></div>
+  </section>
+  <section class="li-card"><h2>訂正の窓：押せるとき（ボタンのすぐ上）</h2>
+    <p class="pi-changes">変更 2件：<b>体重、SpO2（値をなくす）</b></p>
+    <div class="li-line"><button>やめる</button><span class="spacer"></span><button class="heavy">訂正を記録する</button></div>
+  </section>
+</div>
+</body>
+</html>

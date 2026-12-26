@@ -6,6 +6,7 @@ using Zero.Kernel.Identifiers;
 using Zero.Kernel.Portability;
 using Zero.Kernel.Tenancy;
 using Zero.Modules.Access;
+using Zero.Modules.Audit;
 using Zero.Modules.Orders;
 using Zero.Modules.Patients;
 using Zero.Modules.Reception;
@@ -23,23 +24,35 @@ public static class DocumentsPortability
     }
 }
 
-/// <summary>書き出しの1つの表。列の型の1文字は u＝uuid、t＝文字、i＝整数、s＝小さい整数（smallint）、b＝真偽、d＝日付、z＝時刻、x＝バイト列。後ろの ? は NULL になれる列。</summary>
+/// <summary>書き出しの1つの表。列の型の1文字は u＝uuid、t＝文字、i＝整数、s＝小さい整数（smallint）、b＝真偽、d＝日付、z＝時刻、x＝バイト列、j＝JSON（書き出しでは文字）。後ろの ? は NULL になれる列。</summary>
 internal sealed record PortableTable(string Name, string Key, params (string Column, string Type)[] Columns)
 {
+    private PortableItemType? _itemType;
+
     public string Table => "documents." + Name;
 
-    public PortableItemType ItemType { get; } = new("documents." + Name, $"documents/{Name}.ndjson", Columns.Select(c => Camel(c.Column)).ToList(), SinceFormatVersion: 34);
+    /// <summary>この表が入った、書き出しの形の版。それより前の版の書き出しは、0件として読む。</summary>
+    public int Since { get; init; } = 34;
+
+    public PortableItemType ItemType => _itemType ??= new("documents." + Name, $"documents/{Name}.ndjson", Columns.Select(c => Camel(c.Column)).ToList(), SinceFormatVersion: Since);
+
+    /// <summary>主キーと <see cref="Key"/> のほかの、DB の一意（要求の番号など）。</summary>
+    public IReadOnlyList<string[]> AlsoUnique { get; init; } = [];
 
     /// <summary>同じ値の行が2つあってはならない列の組（DB の主キー・一意と同じ）。</summary>
-    public IReadOnlyList<string[]> UniqueKeys { get; } =
-        Key == "id" || Columns.All(c => c.Column != "id") ? [Key.Split(", ")] : [["id"], Key.Split(", ")];
+    public IEnumerable<string[]> UniqueKeys => (Key == "id" || Columns.All(c => c.Column != "id") ? [Key.Split(", ")] : new[] { ["id"], Key.Split(", ") }).Concat(AlsoUnique);
+
+    /// <summary>書き出しの SELECT の列。</summary>
+    public string SelectList => string.Join(", ", Columns.Select(c => c.Type[0] == 'j' ? $"{c.Column}::text AS {c.Column}" : c.Column));
 
     /// <summary>
-    /// ほかの所の値の写しの列か（11節の X8）。元の入口（処方の補足・測定の項目の名前・職員の氏名など）は、文書の入口が拒む文字も受け付ける。同じ検査をかけると正しい書き出しを
+    /// 文書の入口の文字の決まりを当てない列か（11節の X8）。ほかの所の値の写し：元の入口（処方の補足・測定の項目の名前・職員の氏名など）は、文書の入口が拒む文字も受け付ける。同じ検査をかけると正しい書き出しを
     /// 戻せなくなるので、出所との一致（X2）と、欄の値の決まり（<c>documents.manual_value</c>）と、要約値（X5）で守る。
+    /// 設定を変えた理由も同じ：入口（職員の設定の共通の口）は長さだけを見るので、タブや CRLF の入った理由が正しい操作で残る（PR #1226 のコード M1）。
     /// </summary>
-    public bool IsCopied(string column) => column switch
+    public bool TakesAnyText(string column) => column switch
     {
+        "reason" => Name is "setting_change",
         "physician_name" => true,
         "value_text" or "value2_text" => true,
         "item_code" or "item_name" or "unit" or "text" => Name is "draft_source" or "version_source",
@@ -165,10 +178,28 @@ internal sealed class DocumentsPortableSection(
     private static readonly PortableTable Ack = new("document_notice_ack", "version_id, field_no, kind, observed_id", ("id", "u"), ("version_id", "u"), ("document_id", "u"), ("patient_id", "u"),
         ("field_no", "s"), ("kind", "t"), ("observed_id", "u"), ("acknowledged_by", "u"), ("acknowledged_at", "z"), ("request_id", "u"));
 
+    /// <summary>印刷・交付・渡し方・設定（#550 の C）を足した形の版。</summary>
+    internal const int PrintsSince = 35;
+
+    private static readonly PortableTable Method = new("handover_method", "code", ("id", "u"), ("code", "t"), ("label", "t"), ("active", "b"), ("display_order", "i"), ("request_id", "u"),
+        ("created_at", "z"), ("created_by", "u"), ("updated_at", "z"), ("updated_by", "u")) { Since = PrintsSince, AlsoUnique = [["created_by", "request_id"]] };
+
+    private static readonly PortableTable Print = new("document_print", "document_id, print_number", ("id", "u"), ("version_id", "u"), ("document_id", "u"), ("patient_id", "u"),
+        ("print_number", "i"), ("print_kind", "t"), ("purpose", "t?"), ("layout_version", "i"), ("page_count", "i"), ("composed_sha256", "x"), ("printed_at", "z"), ("printed_by", "u"),
+        ("request_id", "u"), ("acknowledged_demographics_version", "i?"), ("unlinked_sources_acknowledged", "b")) { Since = PrintsSince, AlsoUnique = [["printed_by", "request_id"]] };
+
+    private static readonly PortableTable Handover = new("document_handover", "id", ("id", "u"), ("version_id", "u"), ("document_id", "u"), ("patient_id", "u"), ("encounter_id", "u?"),
+        ("method_id", "u"), ("handed_at", "z"), ("handed_by", "u"), ("request_id", "u"), ("acknowledged_demographics_version", "i?"), ("not_printed_acknowledged", "b"))
+        { Since = PrintsSince, AlsoUnique = [["handed_by", "request_id"]] };
+
+    /// <summary>今の設定（documents.setting）は、変更の記録から作り直すので書き出さない。</summary>
+    private static readonly PortableTable SettingChange = new("setting_change", "key, revision", ("id", "u"), ("key", "t"), ("revision", "i"), ("old_value", "j?"), ("value", "j?"), ("reason", "t"),
+        ("changed_by", "u"), ("changed_at", "z")) { Since = PrintsSince };
+
     internal static readonly IReadOnlyList<PortableTable> Tables =
     [
         Template, TemplateVersion, TemplateField, TemplateChoice, TemplateLab, Document, Draft, DraftField, DraftChoice, DraftSource, Version, VersionField, VersionChoice, VersionSource,
-        Discard, Cancellation, Ack,
+        Discard, Cancellation, Ack, Method, Print, Handover, SettingChange,
     ];
 
     /// <summary>改行を許す文字の列（文・理由・処方の写しの文）。ほかの文字の列は1行だけ。</summary>
@@ -182,7 +213,7 @@ internal sealed class DocumentsPortableSection(
     {
         foreach (var t in Tables)
         {
-            await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, t.ItemType, $"SELECT {t.ColumnList} FROM {t.Table} WHERE tenant_id = @tenant ORDER BY {t.Key}", cancellationToken);
+            await PortableSql.WriteAsync(unitOfWork, tenantContext, writer, t.ItemType, $"SELECT {t.SelectList} FROM {t.Table} WHERE tenant_id = @tenant ORDER BY {t.Key}", cancellationToken);
         }
     }
 
@@ -230,15 +261,29 @@ internal sealed class DocumentsPortableSection(
                 'b' => row.Bool(field),
                 'd' => row.Date(field),
                 'z' => new DateTimeOffset(row.Timestamp(field), TimeSpan.Zero),
+                'j' => ReadJson(row, field),
                 _ => row.Hex(field),
             });
-            if (values[column] is string text && !(table.IsCopied(column) ? DocumentText.IsStorable(text) : DocumentText.IsAllowed(text, Multiline.Contains(column))))
+            if (values[column] is string text && !(table.TakesAnyText(column) ? DocumentText.IsStorable(text) : DocumentText.IsAllowed(text, Multiline.Contains(column))))
             {
                 throw row.Violation(field, "documents.text_characters"); // X8
             }
         }
 
         return new PortedRow(row, values);
+    }
+
+    private static JsonElement ReadJson(PortableRow row, string field)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(row.Text(field));
+            return document.RootElement.Clone();
+        }
+        catch (JsonException)
+        {
+            throw row.Violation(field, SettingInvalid);
+        }
     }
 
     // ---- 取り込み ----
@@ -364,6 +409,17 @@ internal sealed class DocumentsPortableSection(
         await CheckPeopleAsync(documents, drafts.Values, versions, discards.Values, cancellations, acks,
             draftSources.Concat<IEnumerable<PortedRow>>(versionSources).SelectMany(g => g), ct);
         await CheckVersionReferencesAsync(versions, ct);
+        var methods = await ReadMethodsAsync(reader, ct);
+        var prints = Read(reader, Print);
+        var handovers = Read(reader, Handover);
+        foreach (var r in prints.Concat(handovers))
+        {
+            SamePatient(r);
+            r.Require(versionById.TryGetValue(r.Id("version_id"), out var v) && v.Id("document_id") == r.Id("document_id"), "version_id", "documents.version_missing");
+        }
+
+        await CheckOutputsAsync(prints, handovers, versionById, methods.Select(m => m.Id("id")).ToHashSet(), ct);
+        var settings = await ReadSettingChangesAsync(reader, ct);
 
         // ---- 入れる（封のトリガーを外さずに入る順。11節） ----
         await InsertAsync(Document, documents, ct);
@@ -395,7 +451,121 @@ internal sealed class DocumentsPortableSection(
                 """, ct, ("v", version), ("d", key.DocumentId), ("n", key.Version), ("a", key.Attempt));
         }
 
+        await InsertAsync(Method, methods, ct);
+        await InsertAsync(Print, prints, ct);
+        await InsertAsync(Handover, handovers, ct);
         await InsertAsync(Cancellation, cancellations, ct);
+        await InsertAsync(SettingChange, settings, ct);
+        await PortableSql.ExecuteAsync(unitOfWork, tenantContext, """
+            INSERT INTO documents.setting (tenant_id, key, value, revision, updated_at, updated_by)
+            SELECT DISTINCT ON (key) tenant_id, key, value, revision, changed_at, changed_by FROM documents.setting_change WHERE tenant_id = @tenant ORDER BY key, revision DESC
+            """, ct);
+    }
+
+    // ---- 印刷・交付・渡し方・設定（11節の X1・X4・X6・X8。#550 の C） ----
+
+    private const string SettingInvalid = "documents.setting_invalid";
+
+    /// <summary>渡し方。標準の行がないことは拒まない（最初の読みで入るので、まだ読んでいない医療機関にはない）。</summary>
+    private async Task<List<PortedRow>> ReadMethodsAsync(IPortableReader reader, CancellationToken ct)
+    {
+        var methods = Read(reader, Method);
+        foreach (var m in methods)
+        {
+            m.Require(DocumentText.IsKey(m.Text("code")), "code", "documents.handover_method");
+            m.Require(DocumentText.IsName(m.Text("label")), "label", "documents.handover_method");
+            m.Require(m.Int("display_order") is >= 0 and <= 9999, "display_order", "documents.handover_method");
+            m.Require(m.Text("code") != HandoverMethods.InPerson || m.Bool("active"), "active", "documents.handover_method_required");
+        }
+
+        await RequireStaffAsync(methods.Select(m => (m, "created_by", "created_at")).Concat(methods.Select(m => (m, "updated_by", "updated_at"))), physician: false, ct);
+        return methods;
+    }
+
+    /// <summary>
+    /// 印刷・交付の行。正しい操作の後にできるもの（古い版・取消した文書・出所の変わった版・使わない渡し方・取消した受付・後で職種の変わった職員）は拒まない。時刻の前後は比べない。
+    /// <c>composed_sha256</c> は照らさない（組み立てのコードは版で変わる）。
+    /// </summary>
+    private async Task CheckOutputsAsync(List<PortedRow> prints, List<PortedRow> handovers, Dictionary<Guid, PortedRow> versions, HashSet<Guid> methods, CancellationToken ct)
+    {
+        const string printRule = "documents.print";
+        foreach (var p in prints)
+        {
+            var isCopy = p.Text("print_kind") == PrintKinds.Copy;
+            p.Require(isCopy || p.Text("print_kind") == PrintKinds.Handout, "print_kind", printRule);
+            p.Require(isCopy ? OutputPurpose.TryParse(p.OptText("purpose"), out _) : p.OptText("purpose") is null, "purpose", printRule);
+            p.Require(!isCopy || p.OptInt("acknowledged_demographics_version") is null, "acknowledged_demographics_version", printRule);
+            p.Require(isCopy || !p.Bool("unlinked_sources_acknowledged"), "unlinked_sources_acknowledged", printRule);
+            p.Require(p.Int("print_number") >= 1, "print_number", printRule);
+            p.Require(p.Int("layout_version") >= 1, "layout_version", printRule);
+            p.Require(p.Int("page_count") >= 1, "page_count", printRule);
+            p.Require(((byte[])p.Values["composed_sha256"]!).Length == 32, "composed_sha256", printRule);
+        }
+
+        var handouts = prints.Where(p => p.Text("print_kind") == PrintKinds.Handout).Select(p => p.Id("version_id")).ToHashSet();
+        var encounters = await encounterCheck.GetAsync(handovers.Select(h => h.OptId("encounter_id")).OfType<Guid>().Select(e => new EncounterId(e)).ToHashSet(), ct);
+        foreach (var h in handovers)
+        {
+            h.Require(h.OptId("encounter_id") is not { } e || (encounters.TryGetValue(new EncounterId(e), out var visit) && visit.Patient.Value == h.Id("patient_id")),
+                "encounter_id", "documents.encounter_patient"); // X1
+            h.Require(methods.Contains(h.Id("method_id")), "method_id", "documents.handover_method_missing");
+            h.Require(h.Bool("not_printed_acknowledged") || handouts.Contains(h.Id("version_id")), "not_printed_acknowledged", "documents.handover_not_printed"); // X8
+        }
+
+        // X1・X8：確かめた基本情報の版は、この患者の版で、氏名が確定の時点と違い、生年月日が同じ。
+        var acknowledged = prints.Concat(handovers).Where(r => r.OptInt("acknowledged_demographics_version") is not null).ToList();
+        var identities = await patientCheck.GetMatchIdentitiesAsync(acknowledged.SelectMany(r => new[]
+        {
+            (new PatientId(r.Id("patient_id")), r.Int("acknowledged_demographics_version")), (new PatientId(r.Id("patient_id")), versions[r.Id("version_id")].Int("patient_demographics_version")),
+        }).Distinct().ToList(), ct);
+        foreach (var r in acknowledged)
+        {
+            var patient = new PatientId(r.Id("patient_id"));
+            var then = identities[(patient, versions[r.Id("version_id")].Int("patient_demographics_version"))];
+            r.Require(identities.TryGetValue((patient, r.Int("acknowledged_demographics_version")), out var seen) && seen.Name != then.Name && seen.BirthDate == then.BirthDate,
+                "acknowledged_demographics_version", "documents.acknowledged_demographics");
+        }
+
+        // X6：刷った・渡した時点で document.print を持つ職種（今の職種で照らすと、後で職種の変わった職員の行があるだけで、正しい書き出しを拒む）。
+        await RequireStaffAsync(prints.Select(p => (p, "printed_by", "printed_at")).Concat(handovers.Select(h => (h, "handed_by", "handed_at"))), Operation.DocumentPrint, "documents.staff_cannot_print", ct);
+    }
+
+    /// <summary>設定の変更の記録。いまの定義で読めない値・途切れた記録は拒む（黙って既定に倒さない）。</summary>
+    private async Task<List<PortedRow>> ReadSettingChangesAsync(IPortableReader reader, CancellationToken ct)
+    {
+        var rows = Read(reader, SettingChange);
+        foreach (var r in rows)
+        {
+            r.Require(DocumentsSettingKeys.IsKnown(r.Text("key")), "key", SettingInvalid);
+            r.Require(r.Values["value"] is not JsonElement value || DocumentsSettingKeys.TryParseMonths(value, out _), "value", SettingInvalid);
+            r.Require(r.Text("reason").Trim().Length is >= 1 and <= 500, "reason", SettingInvalid);
+        }
+
+        foreach (var group in rows.GroupBy(r => r.Text("key"), StringComparer.Ordinal))
+        {
+            var (expected, previous) = (1, (JsonElement?)null);
+            foreach (var r in group.OrderBy(r => r.Int("revision")))
+            {
+                var old = (JsonElement?)r.Values["old_value"];
+                r.Require(r.Int("revision") == expected++ && (old is { } a && previous is { } b ? JsonElement.DeepEquals(a, b) : old is null && previous is null),
+                    "revision", "documents.setting_history_inconsistent");
+                previous = (JsonElement?)r.Values["value"];
+            }
+        }
+
+        var staff = await staffCheck.StaffOfUsersAsync(rows.Select(r => new UserId(r.Id("changed_by"))).Distinct().ToList(), ct);
+        foreach (var r in rows)
+        {
+            r.Require(staff.ContainsKey(new UserId(r.Id("changed_by"))), "changed_by", "documents.staff_missing");
+        }
+
+        var uses = await staffCheck.CheckAsync(rows.Select(r => new PortableStaffUse(staff[new UserId(r.Id("changed_by"))], r.At("changed_at"), Operation.SettingsUpdate)).ToList(), ct);
+        for (var i = 0; i < rows.Count; i++)
+        {
+            rows[i].Require(uses[i] == PortableStaffCheckResult.Ok, "changed_by", "documents.staff_missing");
+        }
+
+        return rows;
     }
 
     private sealed record ImportedTemplates(Dictionary<Guid, string> Kinds, Dictionary<Guid, TemplateVersion> Versions);
@@ -669,13 +839,16 @@ internal sealed class DocumentsPortableSection(
             .Concat(acks.Select(r => (r, "acknowledged_by", "acknowledged_at"))).Concat(sources.Select(r => (r, "inserted_by", "inserted_at"))), physician: true, ct);
 
     /// <summary>その時点で医師か（X6）。<paramref name="physician"/> が偽なら、この医療機関の職員かだけを見る。</summary>
-    private async Task RequireStaffAsync(IEnumerable<(PortedRow Row, string Column, string At)> uses, bool physician, CancellationToken ct)
+    private Task RequireStaffAsync(IEnumerable<(PortedRow Row, string Column, string At)> uses, bool physician, CancellationToken ct) =>
+        RequireStaffAsync(uses, physician ? Operation.DocumentWrite : null, physician ? "documents.staff_not_physician" : "documents.staff_missing", ct);
+
+    private async Task RequireStaffAsync(IEnumerable<(PortedRow Row, string Column, string At)> uses, Operation? operation, string rule, CancellationToken ct)
     {
         var list = uses.ToList();
-        var results = await staffCheck.CheckAsync(list.Select(u => new PortableStaffUse(StaffId.From(u.Row.Id(u.Column)), u.Row.At(u.At), physician ? Operation.DocumentWrite : null)).ToList(), ct);
+        var results = await staffCheck.CheckAsync(list.Select(u => new PortableStaffUse(StaffId.From(u.Row.Id(u.Column)), u.Row.At(u.At), operation)).ToList(), ct);
         for (var i = 0; i < list.Count; i++)
         {
-            list[i].Row.Require(results[i] == PortableStaffCheckResult.Ok, list[i].Column, physician ? "documents.staff_not_physician" : "documents.staff_missing");
+            list[i].Row.Require(results[i] == PortableStaffCheckResult.Ok, list[i].Column, rule);
         }
     }
 

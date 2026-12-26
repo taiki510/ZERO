@@ -3,9 +3,9 @@ using System.Net.Http.Json;
 namespace Zero.Api.Tests.TenantIsolation;
 
 // 文書と様式のエンドポイント（#550、docs/specs/documents.md 6節）の分離の事例。ApiIsolationHarnessTests がエンドポイントの一覧と照らす。
-// 実在する別の医療機関の文書・版・受付・様式を渡して「存在しない ID と同じ応答」になることと、一覧・書き出しに出ないことは
-// Documents/Issue550RoleAuditTests.cs（DOC26_NFR015_1_…）が、表の行単位の分離は TenantCatalogTests と Issue550DatabaseTests が確かめる。
-// ResourceIds のキー（無ければ新しい ID）：encounter・patient・document・documentVersion・documentTemplate。
+// 実在する別の医療機関の文書・版・受付・様式・渡し方を渡して「存在しない ID と同じ応答」になることと、一覧・書き出しに出ないことは
+// Documents/Issue550RoleAuditTests.cs・Issue550PrintRoleAuditTests.cs（DOC26_NFR015_1_…）が、表の行単位の分離は TenantCatalogTests と Issue550DatabaseTests が確かめる。
+// ResourceIds のキー（無ければ新しい ID）：encounter・patient・document・documentVersion・documentTemplate・documentHandoverMethod。
 
 /// <summary>道の {…} を、別の医療機関の ID（または存在しない ID）に替えて送る共通の形。</summary>
 internal abstract class DocumentIsolationCase(string method, string pattern) : ITenantIsolationCase
@@ -23,23 +23,49 @@ internal abstract class DocumentIsolationCase(string method, string pattern) : I
     {
         var path = pattern.Replace("{encounterId}", idOf("encounter").ToString(), StringComparison.Ordinal).Replace("{patientId}", idOf("patient").ToString(), StringComparison.Ordinal)
             .Replace("{versionId}", idOf("documentVersion").ToString(), StringComparison.Ordinal)
-            .Replace("{id}", idOf(pattern.Contains("document-templates", StringComparison.Ordinal) ? "documentTemplate" : "document").ToString(), StringComparison.Ordinal);
+            .Replace("{id}", idOf(pattern.Contains("document-templates", StringComparison.Ordinal) ? "documentTemplate"
+                : pattern.Contains("handover-methods", StringComparison.Ordinal) ? "documentHandoverMethod" : "document").ToString(), StringComparison.Ordinal);
         if (method == "GET")
         {
-            return client.GetAsync(path, ct);
+            // 文書を指す読みは、患者と受付のクエリが要る。付けないと 400 で止まり、分離を確かめたことにならない。
+            return client.GetAsync(pattern.StartsWith("/api/documents/", StringComparison.Ordinal) ? $"{path}?patientId={idOf("patient")}&encounterId={idOf("encounter")}" : path, ct);
         }
 
-        var body = new
+        var body = BodyOf(pattern[(pattern.LastIndexOf('/') + 1)..], idOf);
+        if (pattern.StartsWith("/api/documents/", StringComparison.Ordinal))
         {
-            requestId = Guid.NewGuid(), patientId = idOf("patient"), encounterId = idOf("encounter"), expectedRevision = 1, expectedVersionNumber = 1, expectedAttemptNumber = 1,
-            versionId = idOf("documentVersion"), expectedVersion = 1,
-        };
+            (body["patientId"], body["encounterId"]) = (idOf("patient"), idOf("encounter"));
+        }
+
         return method switch
         {
             "PUT" => client.PutAsJsonAsync(path, body, ct),
             "PATCH" => client.PatchAsJsonAsync(path, body, ct),
             _ => client.PostAsJsonAsync(path, body, ct),
         };
+    }
+
+    /// <summary>口ごとに、受け付けられる形の本文（形の誤りの 400 で止まると、分離を確かめたことにならない。PR #1187 のセキュリティ R2）。</summary>
+    private Dictionary<string, object?> BodyOf(string tail, Func<string, Guid> idOf)
+    {
+        var version = idOf("documentVersion");
+        (string, object?)[] values = tail switch
+        {
+            "draft" => [("expectedRevision", 1), ("fields", Array.Empty<object>())],
+            "copies" => [("expectedRevision", 1), ("sourceVersionId", version), ("fieldKeys", new[] { "goal" })],
+            "discard" => [("requestId", Guid.NewGuid()), ("versionNumber", 1), ("attemptNumber", 1), ("reason", "架空の理由")],
+            "finalize" => [("requestId", Guid.NewGuid()), ("expectedRevision", 1), ("acknowledged", Array.Empty<object>())],
+            "corrections" => [("requestId", Guid.NewGuid()), ("baseVersionId", version)],
+            "cancellation" => [("requestId", Guid.NewGuid()), ("versionId", version), ("reason", "架空の理由")],
+            "acknowledgements" => [("requestId", Guid.NewGuid()), ("versionId", version), ("acknowledged", Array.Empty<object>())],
+            "prints" => [("requestId", Guid.NewGuid()), ("versionId", version), ("printKind", "handout")],
+            "handovers" => [("requestId", Guid.NewGuid()), ("versionId", version), ("methodId", idOf("documentHandoverMethod")), ("handoverEncounterId", idOf("encounter"))],
+            "documents" => [("requestId", Guid.NewGuid()), ("patientId", idOf("patient")), ("templateId", idOf("documentTemplate"))],
+            "versions" => [("requestId", Guid.NewGuid()), ("expectedVersion", 1), ("title", "架空の様式"), ("fields", new[] { new { fieldKey = "identity", kind = "patient_identity", label = "患者" } })],
+            "{id}" => pattern.Contains("document-templates", StringComparison.Ordinal) ? [("expectedRevision", 1), ("active", true)] : [("active", true)],
+            _ => throw new InvalidOperationException($"{tail} の本文がない"),
+        };
+        return values.ToDictionary(v => v.Item1, v => v.Item2);
     }
 }
 
@@ -83,6 +109,18 @@ internal sealed class DocumentCopySourcesCase() : DocumentIsolationCase("GET", "
 internal sealed class CreateDocumentCase() : DocumentIsolationCase("POST", "/api/encounters/{encounterId}/documents");
 
 internal sealed class ListPatientDocumentsCase() : DocumentIsolationCase("GET", "/api/patients/{patientId}/documents");
+
+internal sealed class PrintDocumentCase() : DocumentIsolationCase("POST", "/api/documents/{id}/prints");
+
+internal sealed class HandOverDocumentCase() : DocumentIsolationCase("POST", "/api/documents/{id}/handovers");
+
+internal sealed class CountPatientDocumentsCase() : DocumentIsolationCase("GET", "/api/patients/{patientId}/document-counts");
+
+internal sealed class ListDocumentHandoverMethodsCase() : DocumentTemplateCollectionCase("GET", "/api/document-handover-methods/");
+
+internal sealed class CreateDocumentHandoverMethodCase() : DocumentTemplateCollectionCase("POST", "/api/document-handover-methods/");
+
+internal sealed class UpdateDocumentHandoverMethodCase() : DocumentIsolationCase("PATCH", "/api/document-handover-methods/{id}");
 
 internal sealed class AddDocumentTemplateVersionCase() : DocumentIsolationCase("POST", "/api/document-templates/{id}/versions");
 

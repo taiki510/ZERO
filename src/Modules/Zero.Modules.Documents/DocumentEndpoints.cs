@@ -6,7 +6,7 @@ using Zero.Modules.Access;
 
 namespace Zero.Modules.Documents;
 
-/// <summary>文書の口（documents.md 7.1）。印刷・交付・件数の口は後の段（17節の C・D）で足す。</summary>
+/// <summary>文書の口（documents.md 7.1）。</summary>
 internal static class DocumentEndpoints
 {
     public static void Map(IEndpointRouteBuilder api)
@@ -36,7 +36,14 @@ internal static class DocumentEndpoints
             .RequireOperation(Operation.DocumentWrite);
         api.MapGet("/documents/{id:guid}/copy-sources", (Guid id, HttpContext http, DocumentService s, CancellationToken ct) => s.CopySourcesAsync(id, http, ct))
             .RequireOperation(Operation.DocumentWrite);
-        api.MapGet("/patients/{patientId:guid}/documents", (Guid patientId, HttpContext http, DocumentService s, CancellationToken ct) => s.ListAsync(patientId, http, ct))
+        // 写し（copy）は、中身を読める医師だけ（DocumentService.PrintAsync が document.write.view も確かめる。8節）。
+        api.MapPost("/documents/{id:guid}/prints", (Guid id, JsonElement body, HttpContext http, DocumentService s, CancellationToken ct) => s.PrintAsync(id, body, http, ct))
+            .RequireOperation(Operation.DocumentPrint);
+        api.MapPost("/documents/{id:guid}/handovers", (Guid id, JsonElement body, DocumentService s, CancellationToken ct) => s.HandOverAsync(id, body, ct))
+            .RequireOperation(Operation.DocumentPrint);
+        api.MapGet("/patients/{patientId:guid}/document-counts", (Guid patientId, HttpContext http, DocumentService s, CancellationToken ct) => s.CountsAsync(patientId, http, ct))
+            .RequireOperation(Operation.DocumentPrintView);
+        api.MapGet("/patients/{patientId:guid}/documents",(Guid patientId, HttpContext http, DocumentService s, CancellationToken ct) => s.ListAsync(patientId, http, ct))
             .RequireOperation(Operation.DocumentPrintView);
     }
 }

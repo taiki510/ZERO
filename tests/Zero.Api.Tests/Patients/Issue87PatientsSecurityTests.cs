@@ -265,6 +265,7 @@ public sealed class Issue87PatientsAccessReasonTests : PatientsTestBase
             // 保険の組合せ番号の対応（#611、insurance.md 9.5節）。BillingLink のモジュールが足す。組合せ番号のほかに保険の番号・氏名は返さない。
             // 試験は BillingLink/Issue611AcceptanceTests.cs・Issue611SafetyTests.cs・Issue611ImplementationTests.cs。
             // #550（文書）。受付が今日でなければ開く理由が要り、開いた記録を残す（documents.md 9.1）。試験は Documents/Issue550RoleAuditTests.cs（DOC33）と TenantIsolation/DocumentCases.cs。
+            "GET api/patients/{}/document-counts", // 渡し忘れの件数だけ（#550 の C、documents.md 7.1・9.1）。理由と閲覧の記録は Issue550PrintRoleAuditTests
             "GET api/patients/{}/documents",
             "GET api/patients/{}/insurance-combination-links",
             "POST api/patients/{}/insurance-combination-links",

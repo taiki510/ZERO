@@ -212,6 +212,12 @@ internal static class DatabasePrivilegeRules
             ["documents.draft_discard"] = ["finalized", "retention"],
             ["documents.document_cancellation"] = ["finalized", "retention"],
             ["documents.document_notice_ack"] = ["finalized", "retention"],
+            // 印刷と交付の記録（#550 の C、documents.md 5.1・5.6節。移行 20261226010000_DocumentPrints）。追記だけで、確定版・保存期間あり（所有者の書き換え・削除もトリガーが拒む）。
+            // 文書の設定の変更の記録は、5.1節のとおり orders.setting_change と同じく確定版だけ（保存期間は M5 の要求で決める）。
+            // 渡し方（documents.handover_method）と設定の今の値（documents.setting）は UPDATE のある「その他」なので載せない。
+            ["documents.document_print"] = ["finalized", "retention"],
+            ["documents.document_handover"] = ["finalized", "retention"],
+            ["documents.setting_change"] = ["finalized"],
 
             // 会計連携の台帳と患者の対応（#246、docs/specs/visit-flow.md 5.3節）。追記だけ（REQ-501 の4）。いまの対応は M3 で付け替える（UPDATE を足す）が消させない。
             ["billing_link.patient_link"] = ["finalized", "retention"],
@@ -423,6 +429,10 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     [InlineData("GRANT UPDATE (content_sha256) ON documents.document_version TO zero_app", "documents.document_version：zero_app に UPDATE がある")]
     [InlineData("GRANT UPDATE ON documents.template_version TO zero_app", "documents.template_version：zero_app に UPDATE がある")]
     [InlineData("GRANT DELETE ON documents.document_cancellation TO zero_app_login", "documents.document_cancellation：zero_app_login に DELETE がある")]
+    // 確定版の表（#550 の C の印刷・交付・設定の変更の記録）も同じ調べ方に載っていること。
+    [InlineData("GRANT UPDATE (print_kind) ON documents.document_print TO zero_app", "documents.document_print：zero_app に UPDATE がある")]
+    [InlineData("GRANT DELETE ON documents.document_handover TO zero_app_login", "documents.document_handover：zero_app_login に DELETE がある")]
+    [InlineData("GRANT UPDATE ON documents.setting_change TO zero_app", "documents.setting_change：zero_app に UPDATE がある")]
     public async Task NFR017_1_the_gate_check_catches_update_including_column_level_or_delete_on_an_audit_table(string breakIt, string expected)
     {
         await using var db = new TestDatabase();
