@@ -41,12 +41,14 @@ class Fake {
   readonly calls: { method: string; url: string; body: Json }[] = []
   save: (body: Json) => Response | Promise<Response> = () => problem('draft-already-finalized')
   finalize: (body: Json) => Response | Promise<Response> = () => problem('draft-already-finalized')
-  create: () => Response = () => json({ recordId: 'r-9', revision: 1 }, 201)
+  create: () => Response | Promise<Response> = () => json({ recordId: 'r-9', revision: 1 }, 201)
+  /** ［訂正する］の答え。 */
+  correct: () => Response = () => problem('open-draft-exists', { recordId: 'r-1' })
   discard: () => Response | Promise<Response> = () => json({ recordId: 'r-1', versionNumber: 1, discardedAt: at })
   listFails = false
   /** 予診に、O欄に引用できる脈拍を1つ置く。 */
   withPulse = false
-  /** 置いてあれば、受付の記録の読み直しはこれを待ってから答える（遅れて届く読み直し）。 */
+  /** 置いてあれば、受付の記録の読み直しはこれを待ってから、読んだ時点の一覧を答える（遅れて届く読み直し）。 */
   listWaits: Promise<void> | null = null
 
   constructor(drafts: Json[], finalized: Json[] = []) {
@@ -62,9 +64,11 @@ class Fake {
   private async answer(url: string, method: string, body: Json): Promise<Response> {
     this.calls.push({ method, url, body })
     if (url === '/api/encounters/e-1') return json({ encounterId: 'e-1', patientId: 'p-1', serviceDate: '2026-12-12', acceptedAt, department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'return', status: 'in_examination' })
-    if (url === '/api/encounters/e-1/records' && method === 'GET') await this.listWaits
-    if (url === '/api/encounters/e-1/records' && method === 'GET')
-      return this.listFails ? problem('internal-error', {}, 500) : json({ encounterId: 'e-1', patientId: 'p-1', finalizedVersions: this.finalized, myDrafts: this.drafts, otherDrafts: [] })
+    if (url === '/api/encounters/e-1/records' && method === 'GET') {
+      const list = this.listFails ? problem('internal-error', {}, 500) : json({ encounterId: 'e-1', patientId: 'p-1', finalizedVersions: this.finalized, myDrafts: this.drafts, otherDrafts: [] })
+      await this.listWaits
+      return list
+    }
     if (url === '/api/encounters/e-1/records') return this.create()
     if (this.withPulse && url.startsWith('/api/encounters/e-1/preinterviews'))
       return json({ patientId: 'p-1', encounterId: 'e-1', preinterviews: [{ preinterviewId: 'pi-1', versionId: 'pv-1', versionNumber: 1, measuredAt: at, recordedAt: at, recordedBy: doctor, profession: 'nurse', interview: null, withheld: false, voiding: null, measurements: [{ ...pulse, measurementId: 'm-pulse', itemId: 'i-pulse' }] }] })
@@ -72,7 +76,9 @@ class Fake {
     if (/^\/api\/records\/[^/]+\/draft$/.test(url)) return this.save(body)
     if (/^\/api\/records\/[^/]+\/finalize$/.test(url)) return this.finalize(body)
     if (/^\/api\/records\/[^/]+\/discard$/.test(url)) return this.discard()
-    if (/^\/api\/records\/[^/]+\/corrections$/.test(url)) return problem('open-draft-exists', { recordId: 'r-1' })
+    if (/^\/api\/records\/[^/]+\/corrections$/.test(url)) return this.correct()
+    if (url.startsWith('/api/records/rewrite-sources'))
+      return json({ encounterId: 'e-1', patientId: 'p-1', items: [{ recordId: 'r-5', patient: { patientNumber: '99', name: '架空　次郎', nameKana: 'カクウ　ジロウ', birthDate: '1970-01-01' }, clinicalAt: acceptedAt, voidedAt: at, reason: '架空の取り違え' }] })
     return new Response('', { status: 404 })
   }
 }
@@ -112,7 +118,7 @@ describe('REQ-321・HZ-104：保存できなかった入力を画面に残す（
     expect(box.textContent).toContain('訂正の理由：この画面で書いた理由')
     expect(box.textContent).not.toContain('O（') // 変えていない欄は出さない
     expect(S().value).toBe('別の画面の書きかけ')
-    expect(screen.getByText(/別の画面で破棄した可能性があります）。今は訂正の下書き（第2版）を開いています。/)).toBeTruthy()
+    expect(screen.getByText(/別の画面で破棄した可能性があります）。今は別の訂正の下書き（第2版）を開いています。/)).toBeTruthy()
 
     // 保存するものはもうないが、残した入力がある間は「離れると失われる」を知らせる
     expect(view.dirty()).toBe(true)
@@ -604,21 +610,262 @@ describe('REQ-321・HZ-104・HZ-110：断られた理由の知らせと、待つ
     expect(screen.getByText(/訂正を始められませんでした/)).toBeTruthy()
   })
 
-  it('同じ場面で、書き始めた文の保存が途中だった：保存が終わるのを待ち、保存できた文を「保存できなかった」と書かない', async () => {
+  it.each(['途中だった', '先に終わった'])('［訂正する］が「新しい版がある」で断られ、読み直しが遅い間に新しい記録を書いた。その保存が、読み直しが届いたときに%s：保存できた文が欄に残り、「保存できなかった」と書かない（#1201）', async (when) => {
     const server = new Fake([], [finalizedRow(1)])
-    let answer: (r: Response) => void = () => undefined
-    server.save = () => new Promise<Response>((resolve) => (answer = resolve))
-    const arrive = await writeWhileRereading(server)
+    server.correct = () => problem('version-not-latest')
+    let answer: () => void = () => undefined
+    const maySave = new Promise<void>((resolve) => (answer = resolve))
+    server.save = async (body) => {
+      await maySave
+      server.drafts = [draftRow({ recordId: 'r-9', subjective: body.subjective })]
+      return json({ revision: 2, lastDraftedAt: at, clinicalAtOutsideServiceDate: false, quotations: [] })
+    }
+    await open('訂正する')
+    let arrive: () => void = () => undefined
+    server.listWaits = new Promise<void>((resolve) => (arrive = resolve))
+    server.finalized = [finalizedRow(2)]
+    await press('訂正する')
+    await press('この受付に新しい記録を書く')
+    change(S(), '新しい記録に書き始めた文')
     fireEvent.blur(S())
     await settle()
-    await arrive()
-    await settle()
-    expect(S().value).toBe('新しい記録に書き始めた文')
-    await act(async () => answer(json({ revision: 2, lastDraftedAt: at, clinicalAtOutsideServiceDate: false, quotations: [] })))
-    await settle()
+    for (const step of when === '途中だった' ? [arrive, answer] : [answer, arrive]) {
+      await act(async () => step())
+      await settle()
+    }
     expect(server.bodies(/\/draft$/)).toHaveLength(1)
-    expect(S().value).toBe('訂正の書きかけ')
+    expect(S().value).toBe('新しい記録に書き始めた文')
     expect(kept()).toBeNull()
+    expect(screen.getByText(/新しい版があります/)).toBeTruthy()
+    // 続けて書いた文も、同じ下書きの続きとして保存される（別の画面の保存と食い違ったことにならない）
+    change(S(), '新しい記録に書き始めた文の続き')
+    await press('下書きを保存する')
+    expect(server.bodies(/\/draft$/).at(-1)).toMatchObject({ expectedRevision: 2, subjective: '新しい記録に書き始めた文の続き' })
+  })
+
+  it.each(['待つ間に書いた', '書かなかった'])('［取消した記録を写して書き直す］の応答を%s：書いた文は残した入力になり、フォーカスを写した下書きの S へ移さない。書かなければ S へ移す（#1201）', async (how) => {
+    const server = new Fake([])
+    let answer: () => void = () => undefined
+    const mayCreate = new Promise<void>((resolve) => (answer = resolve))
+    server.create = async () => {
+      await mayCreate
+      server.drafts = [draftRow({ recordId: 'r-9', revision: 1, subjective: '写した文', rewriteOf: { recordId: 'r-5', voidedAt: at } })]
+      return json({ recordId: 'r-9', revision: 1 }, 201)
+    }
+    await open()
+    await press('取消した記録を写して書き直す')
+    await screen.findByText(/架空の取り違え/)
+    await press('この記録を写す')
+    act(() => S().focus())
+    if (how === '待つ間に書いた') change(S(), '待つ間に書いた文')
+    await act(async () => answer())
+    await settle()
+    expect(S().value).toBe('写した文')
+    if (how === '待つ間に書いた') {
+      expect(must(kept(), '残した入力').textContent).toContain('待つ間に書いた文')
+      expect(document.activeElement).toBe(kept())
+    } else {
+      expect(kept()).toBeNull()
+      expect(document.activeElement).toBe(S())
+    }
+  })
+})
+
+describe('REQ-320・HZ-187：別の下書きに替わったことの知らせと、破棄の窓（#1201。受入テスト discardSeenDraft.acceptance.test.tsx が見ていない分かれ）', () => {
+  const discardDialog = async () => {
+    await press('下書きを破棄する')
+    return screen.findByRole('dialog', { name: '下書きを破棄する' })
+  }
+  const submit = async (dialog: HTMLElement) => {
+    change(within(dialog).getByLabelText(/破棄の理由/), '架空の理由')
+    fireEvent.click(within(dialog).getByRole('button', { name: '破棄する' }))
+    await settle()
+  }
+  const four = { subjective: '頭が重いという架空の訴え', objective: '架空の所見', assessment: '架空の評価', plan: '架空薬 14単位' }
+
+  it.each([
+    ['4欄が全部同じ', {}],
+    ['O だけが違う', { objective: '架空の所見。追加あり' }],
+    ['A だけが違う', { assessment: '架空の評価。追加あり' }],
+    ['P の末尾だけが違う', { plan: '架空薬 14単位。次回に採血' }],
+  ])('作り直した訂正の下書きに替わった（%s。種類・版・時刻は同じ）：窓に、先に見ていた下書きとは別の下書きだと書く。保存しても、欄を続けて書いても消えない', async (_, over) => {
+    const server = new Fake([correctionRow({ ...four })], [finalizedRow(1)])
+    await open()
+    server.save = () => problem('draft-discarded')
+    server.drafts = [correctionRow({ ...four, attemptNumber: 2, ...over })]
+    change(S(), '書き足した文')
+    await press('下書きを保存する')
+    const dialog = await discardDialog()
+    expect(dialog.textContent).toMatch(/先に見ていた下書きとは別の下書きです（別の画面で書いたもの）/)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'やめる' }))
+
+    server.save = () => json({ revision: 3, lastDraftedAt: at, clinicalAtOutsideServiceDate: false, quotations: [] })
+    change(S(), 'この画面で続けて書いた文')
+    await press('下書きを保存する')
+    expect((await discardDialog()).textContent).toMatch(/とは別の下書きです/)
+  })
+
+  it('自分で［訂正する］を押して始めた訂正の下書きには書かない。断られて、別の画面の訂正の下書きが開いたときは書く', async () => {
+    for (const mine of [true, false]) {
+      const server = new Fake([], [finalizedRow(1)])
+      if (mine) server.correct = () => json({ recordId: 'r-1', versionNumber: 2, attemptNumber: 1, revision: 1 }, 201)
+      await open('訂正する')
+      server.drafts = [correctionRow()]
+      await press('訂正する')
+      expect(S().value).toBe('訂正の書きかけ')
+      const text = (await discardDialog()).textContent
+      if (mine) expect(text).not.toMatch(/別の下書き|別の画面で/)
+      else expect(text).toMatch(/とは別の下書きです/)
+      cleanup()
+    }
+  })
+
+  it('破棄した後に、同じ版で作り直された訂正の下書きが開いた：知らせに「別の訂正の下書き」と書き、面を知らせまで送り、フォーカスを body に落とさない', async () => {
+    const server = new Fake([correctionRow()], [finalizedRow(1)])
+    await open()
+    server.drafts = [correctionRow({ attemptNumber: 2 })]
+    screen.getByRole('button', { name: '下書きを破棄する' }).focus()
+    const dialog = await discardDialog()
+    let arrive: () => void = () => undefined
+    server.listWaits = new Promise<void>((resolve) => (arrive = resolve))
+    await submit(dialog)
+    expect(document.activeElement?.textContent).toMatch(/訂正の下書きを破棄しました/)
+    await act(async () => arrive())
+    await settle()
+    const notice = screen.getByText(/訂正の下書きを破棄しました（10:03）。記録は第1版のままです。今は別の訂正の下書き（第2版）を開いています。内容を確かめてください。/)
+    expect(document.activeElement?.contains(notice)).toBe(true)
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
+  it('残る下書きがない破棄の後も、フォーカスは「破棄しました」の知らせへ移る（body に落とさない）', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    server.drafts = []
+    screen.getByRole('button', { name: '下書きを破棄する' }).focus()
+    await submit(await discardDialog())
+    expect(document.activeElement?.textContent).toMatch(/下書きを破棄しました/)
+    expect(document.activeElement).not.toBe(document.body)
+  })
+
+  it('破棄の応答がなく、確かめたら別の画面で確定されて訂正が始まっていた：確定されたことと、今は訂正の下書きを開いていることを書く', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    server.discard = () => Promise.reject(new TypeError('network'))
+    server.finalized = [finalizedRow(1)]
+    server.drafts = [correctionRow()]
+    await submit(await discardDialog())
+    expect(S().value).toBe('訂正の書きかけ')
+    expect(screen.getByText(/この記録は、既に確定されています（別の画面で確定した可能性があります）。今は訂正の下書き（第2版）を開いています。内容を確かめてください。/)).toBeTruthy()
+    expect((await discardDialog()).textContent).toMatch(/とは別の下書きです/)
+  })
+
+  it('食い違いを並べて見て、自分で［保存されている内容に切り替える］を選んだ同じ下書きには書かない', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    server.save = () => problem('draft-revision-conflict')
+    server.drafts = [draftRow({ revision: 3, subjective: '別の画面で保存した文' })]
+    change(S(), 'この画面の文')
+    await press('下書きを保存する')
+    await press('保存されている内容に切り替える')
+    await press('入力を捨てて切り替える')
+    expect(S().value).toBe('別の画面で保存した文')
+    expect((await discardDialog()).textContent).not.toMatch(/別の下書き/)
+  })
+
+  it('確定はできたが、その後の読み直しに失敗した：確定できたことも出す', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    server.finalize = () => {
+      server.listFails = true
+      return json({ versionId: 'v-1', versionNumber: 1, finalizedAt: at, encounterStatus: 'examination_finished' })
+    }
+    await press('内容を確かめて確定する')
+    await press('確定する')
+    expect(screen.getByText(/診察画面を開けませんでした/)).toBeTruthy()
+    expect(screen.getByText(/確定しました（10:03）/)).toBeTruthy()
+    expect(document.activeElement).not.toBe(document.body)
+  })
+})
+
+describe('HZ-102：画面が消えた後（ロックなど）に届いた応答で、次にログインした人の名前の操作・閲覧を送らない（#1201。PR #1221 のセキュリティ R1・P1）', () => {
+  /** 答えを1回だけ止める。 */
+  const held = () => {
+    let answer: (r: Response) => void = () => undefined
+    const wait = new Promise<Response>((resolve) => (answer = resolve))
+    return { wait, answer: async (r: Response) => { await act(async () => answer(r)); await settle() } }
+  }
+
+  it.each(['失敗した', '通った'])('最初の保存（記録の作成）が%s。その前から順番を待っていた保存を、画面が消えた後に送らない', async (how) => {
+    const server = new Fake([])
+    await open()
+    const create = held()
+    server.create = () => create.wait
+    server.save = () => json({ revision: 2, lastDraftedAt: at, clinicalAtOutsideServiceDate: false, quotations: [] })
+    change(S(), '前の医師が書いた文')
+    fireEvent.blur(S())
+    change(S(), '前の医師が書いた文の続き')
+    await press('内容を確かめて確定する') // 2つ目の保存が順番を待つ
+    cleanup()
+    const before = server.calls.length
+    await create.answer(how === '通った' ? json({ recordId: 'r-9', revision: 1 }, 201) : problem('internal-error', {}, 500))
+    const after = server.calls.slice(before)
+    expect(after.filter((c) => c.method === 'POST'), '記録を作り直さない').toEqual([])
+    expect(after.map((c) => c.body.subjective), '続きを送らない').not.toContain('前の医師が書いた文の続き')
+    expect(after.filter((c) => c.method === 'GET'), '読み直さない').toEqual([])
+  })
+
+  it('［訂正する］が断られ、書き始めた文の保存を待って読み直すところで画面が消えた：読み直さない', async () => {
+    const server = new Fake([], [finalizedRow(1)])
+    const save = held()
+    server.save = () => save.wait
+    await open('訂正する')
+    let arrive: () => void = () => undefined
+    server.listWaits = new Promise<void>((resolve) => (arrive = resolve))
+    await press('訂正する')
+    await press('この受付に新しい記録を書く')
+    change(S(), '前の医師が書いた文')
+    fireEvent.blur(S())
+    await settle()
+    await act(async () => arrive())
+    await settle()
+    cleanup()
+    const before = server.calls.length
+    await save.answer(json({ revision: 2, lastDraftedAt: at, clinicalAtOutsideServiceDate: false, quotations: [] }))
+    expect(server.calls.slice(before)).toEqual([])
+  })
+
+  it.each(['保存', '確定'])('%sの応答が、画面が消えた後に届いた：記録を読み直さない', async (what) => {
+    const server = new Fake([draftRow()])
+    await open()
+    const reply = held()
+    if (what === '保存') {
+      server.save = () => reply.wait
+      change(S(), '前の医師が書いた文')
+      fireEvent.blur(S())
+    } else {
+      server.finalize = () => reply.wait
+      await press('内容を確かめて確定する')
+      await press('確定する')
+    }
+    cleanup()
+    const before = server.calls.length
+    await reply.answer(what === '保存' ? problem('draft-already-finalized') : json({ versionId: 'v-1', versionNumber: 1, finalizedAt: at, encounterStatus: 'examination_finished' }))
+    expect(server.calls.slice(before)).toEqual([])
+  })
+
+  it('破棄の窓で［破棄する］を押し、保存の終わりを待つ間に画面が消えた：破棄を送らない', async () => {
+    const server = new Fake([draftRow()])
+    await open()
+    const save = held()
+    server.save = () => save.wait
+    change(S(), '前の医師が書いた文')
+    fireEvent.blur(S())
+    await press('下書きを破棄する')
+    change(screen.getByLabelText(/破棄の理由/), '架空の理由')
+    await press('破棄する')
+    cleanup()
+    await save.answer(json({ revision: 3, lastDraftedAt: at, clinicalAtOutsideServiceDate: false, quotations: [] }))
+    expect(server.bodies(/\/discard$/)).toEqual([])
   })
 })
 

@@ -190,3 +190,40 @@ for (const by of ['マウスで押している間', 'ボタンへ移って Enter
     await expect(dialog).toContainText(/せきが続く|別の画面で|別の下書き/)
   })
 }
+
+// #1201（実装の試験。開発担当）：別の下書きに替わっていないときは、押し始めてから離すまでに保存の状態の文が変わっても、1回で窓が開く。
+test('欄を書いていて［下書きを破棄する］をマウスで押す：押している間に保存が進んでもボタンが動かず、1回で窓が開く。破棄の後のフォーカスは「破棄しました」の知らせにある（#1201）', async ({ page }) => {
+  test.setTimeout(240000)
+  const { encounterId, draft } = await openWithDraft(page, '頭が重いという架空の訴え')
+  let send = () => {}
+  const maySend = new Promise<void>((resolve) => (send = resolve))
+  await page.route(`**/api/records/${draft.recordId}/draft`, async (route) => {
+    await maySend
+    await route.continue()
+  })
+  const button = page.getByRole('button', { name: '下書きを破棄する' })
+  const bar = page.locator('footer')
+  await subjective(page).click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('に書き足した文')
+  await expect(bar.getByText('保存していない変更があります')).toBeVisible()
+  const at = await button.boundingBox()
+  await button.hover()
+  await page.mouse.down()
+  await expect(bar.getByText('保存しています…')).toBeVisible()
+  expect(await button.boundingBox()).toEqual(at)
+  send()
+  await expect(bar.getByText(/^保存しました（/)).toBeVisible()
+  expect(await button.boundingBox()).toEqual(at)
+  await page.mouse.up()
+
+  const dialog = page.getByRole('dialog', { name: '下書きを破棄する' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).not.toContainText('別の下書き')
+  await dialog.getByLabel(/破棄の理由/).fill('架空の理由')
+  await dialog.getByRole('button', { name: '破棄する' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText(/下書きを破棄しました（/)).toBeInViewport({ ratio: 1 })
+  await expect(page.locator(':focus')).toContainText('下書きを破棄しました（')
+  expect(await draftsOf(page, encounterId)).toEqual([])
+})

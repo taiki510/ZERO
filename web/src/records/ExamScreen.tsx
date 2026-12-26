@@ -627,6 +627,10 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     if (closed && (document.activeElement === null || document.activeElement === document.body)) (recheckButtonRef.current ?? finalizeButtonRef.current)?.focus()
   }, [confirmOpen])
   const backRef = useRef<HTMLButtonElement>(null)
+  // 開けなかった画面に替わると、押したボタンは消える。どこにもフォーカスがなければ見出しへ移す（UI-7-6。#1201）
+  useEffect(() => {
+    if (loadError !== null && (document.activeElement === null || document.activeElement === document.body)) errorTitleRef.current?.focus()
+  }, [loadError])
   /** 記録を取消した後の知らせのまとまりと、残る処方の注意・その［処方の面を開く］（prescriptions-ui.md 14.13）。 */
   const voidedRef = useRef<HTMLDivElement>(null)
   const leftRxRef = useRef<HTMLDivElement>(null)
