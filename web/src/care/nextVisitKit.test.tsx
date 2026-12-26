@@ -92,7 +92,7 @@ export const ended = { enrollmentId: 'en-1', version: 8, status: 'ended', primar
 
 const conditionTexts: Record<string, [string, string]> = {
   appointment_overdue: ['予定の超過', '最後の予定の日から14日以上たっても受診がなく、先の予定がない'],
-  since_last_visit: ['最終受診からの期間', '最後の受診から14日以上たち、先の予定がない（400日以内に受診がなければ、すぐに拾う）'],
+  since_last_visit: ['最終受診からの期間', '最後の受診から14日以上たち、先の予定がない（400日以内に受診がなければ、すぐに拾う。今日来る予約があれば拾わない）'],
   lab_order_without_result: ['検査の結果なし', '検査の日から14日以上たっても、指示に結び付いた結果がない'],
   [C4]: ['次回の目安', '医師が記録した次回の目安の日から14日以上たっても、目安の後の予約がない'],
 }

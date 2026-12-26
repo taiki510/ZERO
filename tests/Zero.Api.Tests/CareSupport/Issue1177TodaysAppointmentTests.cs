@@ -54,7 +54,6 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
     // ======================= 受入条件1：今日の予約があり、まだ来院していない患者を拾わない =======================
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Hazard", "HZ-218")]
     public async Task AC1_a_patient_with_an_appointment_today_and_no_visit_yet_is_not_picked_by_C2_while_a_patient_without_one_is()
     {
@@ -73,7 +72,6 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
 
     /// <summary>遡る期間（400日）に受診がない患者も同じ（C2 の「すぐに拾う」の側）。来院しなければ翌日に「400日以内に受診なし」で拾う。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Hazard", "HZ-202")]
     [Trait("Hazard", "HZ-218")]
     public async Task AC1_AC2_a_patient_with_no_visit_in_the_lookback_is_not_picked_on_the_day_of_the_appointment_but_on_the_next_day()
@@ -91,7 +89,6 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
 
     /// <summary>翌日の予約の状態が何であっても（予約済みのまま・来院せず・取り消し・誤登録・来院の印だけで受診がない）、受診がなければ拾う。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Hazard", "HZ-202")]
     public async Task AC2_a_patient_who_did_not_come_is_picked_on_the_next_day_whatever_the_appointment_became()
     {
@@ -129,7 +126,6 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
     /// 患者2 は 12/17 00:15 の予約（世界標準時では 12/16）で、どちらの時点でも拾わない。
     /// </summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Hazard", "HZ-202")]
     [Trait("Hazard", "HZ-218")]
     public async Task AC1_AC2_today_ends_at_midnight_in_japan_time()
@@ -170,7 +166,6 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
 
     /// <summary>朝は予約済みで拾わなかった患者も、その日のうちに来院せず・取り消し・誤登録になれば、その日の次の抽出で拾う。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Hazard", "HZ-202")]
     public async Task AC3_a_patient_held_in_the_morning_is_picked_on_the_same_day_once_the_appointment_is_no_show_cancelled_or_mistaken()
     {
@@ -186,7 +181,6 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
 
     /// <summary>今日の予約が2つあるとき、来るはずの予約が1つでも残っていれば拾わない（最後の1つだけで決めない）。残らなければ拾う。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Hazard", "HZ-202")]
     [Trait("Hazard", "HZ-218")]
     public async Task AC3_with_two_appointments_today_the_patient_is_held_only_while_one_of_them_is_still_expected()
@@ -225,7 +219,6 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
     [InlineData("noshow")]
     [InlineData("cancelled")]
     [InlineData("next-day")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-809")]
     [Trait("Hazard", "HZ-219")]
     public async Task AC4_on_the_day_of_the_new_appointment_the_open_task_keeps_its_mark_and_cannot_be_closed_as_visited_until_the_patient_comes(string then)
@@ -266,7 +259,6 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
     [InlineData("arrived")]
     [InlineData("checked-in")]
     [InlineData("fulfilled")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-809")]
     [Trait("Hazard", "HZ-219")]
     public async Task AC4_an_appointment_marked_as_arrived_without_a_visit_record_does_not_clear_the_open_task(string status)
@@ -294,7 +286,6 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
     [InlineData("other-in-the-morning", true)]
     [InlineData("cancelled-task", false)]
     [InlineData("cancelled-task", true)]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-804")]
     [Trait("Hazard", "HZ-202")]
     [Trait("Hazard", "HZ-203")]
@@ -327,7 +318,6 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-804")]
     [Trait("Hazard", "HZ-203")]
     public async Task AC2_after_the_task_was_closed_a_patient_who_came_on_the_day_leaves_the_closed_list_and_is_not_picked()
@@ -389,7 +379,6 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
 
     /// <summary>C2 と C4 の両方を使う：今日の予約が予約済みなら、どちらでも拾わない。来院の印だけなら、C4 だけが今のとおり拾う。来なければ翌日、C2 の理由で拾う。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-813")]
     [Trait("Hazard", "HZ-202")]
     [Trait("Hazard", "HZ-218")]
@@ -426,7 +415,6 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
 
     /// <summary>C1 と C2 を組で使う（標準の使い方）：前の予定に来ず、取り直した予約が今日の患者を、どちらでも拾わない。また来なければ、C1 の日数を待たずに翌日 C2 で拾う。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Hazard", "HZ-202")]
     [Trait("Hazard", "HZ-218")]
     public async Task AC1_AC2_with_the_overdue_condition_in_use_the_patient_is_held_on_the_day_and_picked_by_C2_on_the_next_day()
@@ -443,7 +431,6 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
 
     /// <summary>氏名・生年月日が同じ別の患者の今日の予約、別の医療機関の同じ番号の患者の今日の予約は、この患者を隠さない。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Hazard", "HZ-001")]
     [Trait("Hazard", "HZ-202")]
     public async Task SAFETY_an_appointment_today_of_a_namesake_or_of_the_same_number_in_another_clinic_does_not_hide_the_patient()
@@ -471,7 +458,6 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
 
     /// <summary>翌日の抽出が連携元の失敗で止まっても、何も書かず、読めた次の抽出で拾う。続けて2回押しても作業は1つ。</summary>
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Hazard", "HZ-202")]
     public async Task FAILURE_when_the_source_fails_on_the_next_day_nothing_is_written_and_the_patient_is_picked_once_it_recovers()
     {

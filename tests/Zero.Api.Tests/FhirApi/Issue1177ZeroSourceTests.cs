@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.FhirApi;
 public sealed class Issue1177ZeroSourceTests : Issue561ZeroTestBase
 {
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Hazard", "HZ-202")]
     [Trait("Hazard", "HZ-218")]
     public async Task AC1_AC2_AC3_with_the_main_system_as_source_the_morning_list_is_empty_and_only_those_who_did_not_come_are_picked()

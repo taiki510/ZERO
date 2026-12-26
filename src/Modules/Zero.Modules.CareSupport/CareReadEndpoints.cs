@@ -54,7 +54,7 @@ internal static class CareReadEndpoints
                 inUse = settings.SinceLastVisitDays is not null,
                 days = settings.SinceLastVisitDays,
                 source = SourceName(c2Source),
-                text = settings.SinceLastVisitDays is { } d2 ? $"最後の受診から{d2}日以上たち、先の予定がない（{ExtractionRules.LookbackDays}日以内に受診がなければ、すぐに拾う）"
+                text = settings.SinceLastVisitDays is { } d2 ? $"最後の受診から{d2}日以上たち、先の予定がない（{ExtractionRules.LookbackDays}日以内に受診がなければ、すぐに拾う。今日来る予約があれば拾わない）"
                     : c2Source == CareSettingSource.FailSafe ? Unreadable : "使っていない",
             },
             new
@@ -386,8 +386,9 @@ internal static class CareReadEndpoints
     /// 抽出の後の印の文（care-followup.md 6.6、missed-lab-follow-up.md 7.2・12.3・12.8 の2、next-visit-follow-up.md 7.3）。種類で分ける。
     /// 受診中断では、受診も先の予約も確かめていないのに「先の予定か受診がある」と言わない（HZ-219）。
     /// </summary>
-    /// <param name="onlyReasonRemains">いまの条件には当たらず、拾った理由だけが残っているか（<see cref="OnlyReasonRemains"/>）。</param>
-    private static string? MatchStateText(TaskRow task, bool hasGuideReason, bool onlyReasonRemains, bool labInUse)
+    /// <param name="onlyReasonRemains">いまの条件には当たらず、拾った理由が残っているか、今日の予約があるので当たらないだけか（<see cref="OnlyReasonRemains"/>）。</param>
+    /// <param name="expectedToday">今日来るはずの予約があるか（<see cref="ExtractionRules.IsExpectedToday"/>）。その日に来る患者を「先の予約がない」と読んで連絡しないように、文を分ける（#1177、HZ-218）。</param>
+    private static string? MatchStateText(TaskRow task, bool hasGuideReason, bool onlyReasonRemains, bool expectedToday, bool labInUse)
     {
         if (!IsLab(task))
         {
@@ -397,6 +398,7 @@ internal static class CareReadEndpoints
                 "no_longer_matching" when hasGuideReason => "次回の目安が変わったか、取り除かれた。先の予約がなく、受診が戻ったことも確かめられていない",
                 "no_longer_matching" => "条件に当たらなくなった（受診があったか、予定が直された）。どちらかを確かめてから閉じてください",
                 "matching" when task.VisitOrBookingFound => "作業の後に受診があるが、先の予約がない（次回の目安の日は過ぎたまま）",
+                "matching" when onlyReasonRemains && expectedToday => "今日の予約があり、いまの条件には当たらない。その予約の受診は、まだ確かめられていない",
                 "matching" when onlyReasonRemains => "いまの条件には当たらないが、拾った理由が残っている。先の予約がなく、受診が戻ったことも確かめられていない",
                 "out_of_scope" => "管理対象から外れた",
                 "unreadable" => "連携元で患者を読めない",
@@ -427,7 +429,7 @@ internal static class CareReadEndpoints
     private static bool MayHaveOnlyReason(TaskRow task) => task.Status == Open && !IsLab(task) && task.LastMatchState == "matching" && !task.VisitOrBookingFound;
 
     /// <summary>
-    /// いま読んだ事実と設定で、どの条件にも当たらないのに、拾った理由が残っているか（7.3 の表の最後の行）。抽出と同じ関数で決める。
+    /// いま読んだ事実と設定で、どの条件にも当たらないのに、印が matching のままか（拾った理由が残っているか、今日の予約があるので当たらないだけ。7.3 の表の最後の2行）。抽出と同じ関数で決める。
     /// 最後の抽出の後に事実が変わって、印がもう合わないとき（予約が入った、など）は偽（次の抽出が印を直すまで、前の印のまま何も足さない）。
     /// 目安を読めなかった（<paramref name="guides"/> が null なのに条件を使っている）ときも偽。
     /// </summary>
@@ -685,7 +687,7 @@ internal static class CareReadEndpoints
                 contactCount = counted.Count,
                 lastContactResult = counted.LastOrDefault()?.Result,
                 matchState = task.LastMatchState,
-                matchStateText = MatchStateText(task, hasGuideReason, onlyReason, settings.LabOverdueDays is not null),
+                matchStateText = MatchStateText(task, hasGuideReason, onlyReason, ExtractionRules.IsExpectedToday(today, view.Appointments), settings.LabOverdueDays is not null),
                 visitConfirmable = VisitConfirmable(task, hasGuideReason),
                 matchStateAsOf = task.LastRunId is { } markRun && markDates.TryGetValue(markRun, out var markedOn) ? CareInput.Iso(markedOn) : null,
                 uncoveredOrderCount = IsLab(task) ? task.LabUncoveredCount : (int?)null,
@@ -832,7 +834,8 @@ internal static class CareReadEndpoints
                 retraction = retractions.TryGetValue(a.Id, out var r) ? new { reason = r.Note, recordedAt = r.RecordedAt, recordedBy = StaffRef(r.RecordedBy) } : null,
             }).ToList(),
             matchState = task.LastMatchState,
-            matchStateText = MatchStateText(task, hasGuideReason, OnlyReasonRemains(today, settings, view, task, triggers, guide?.Facts), settings.LabOverdueDays is not null),
+            matchStateText = MatchStateText(task, hasGuideReason, OnlyReasonRemains(today, settings, view, task, triggers, guide?.Facts),
+                ExtractionRules.IsExpectedToday(today, view.Appointments), settings.LabOverdueDays is not null),
             visitConfirmable = VisitConfirmable(task, hasGuideReason),
             matchStateAsOf = markedOn is { } marked ? CareInput.Iso(marked) : null,
             uncoveredOrderCount = IsLab(task) ? task.LabUncoveredCount : (int?)null,

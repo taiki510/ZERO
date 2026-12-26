@@ -186,7 +186,6 @@ public sealed class Issue1177OrderIndependenceTests : Issue561Base
     [InlineData(1177)]
     [InlineData(11771)]
     [InlineData(11772)]
-    [Trait("Status", "Pending")]
     [Trait("Req", "REQ-804")]
     [Trait("Req", "REQ-809")]
     [Trait("Hazard", "HZ-202")]
