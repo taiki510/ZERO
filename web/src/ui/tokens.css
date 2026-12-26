@@ -114,4 +114,17 @@
   --slip-line: 0.2mm;
   --slip-line-strong: 0.4mm;
   --slip-line-svg: 0.3;
+
+  /* 記録の版の紙（A4。印字の型。画面の文字の決まり UI-8-1 の外。documents.md 20.11） */
+  --doc-font: 10.5pt;
+  --doc-font-sub: 9pt;
+  --doc-font-name: 13pt;
+  --doc-font-title: 15pt;
+  --doc-row: 5.5mm;
+  --doc-row-name: 8.25mm;
+  --doc-pad-y: 12mm;
+  --doc-pad-x: 15mm;
+  --doc-cell-x: 2mm;
+  --doc-line: 0.2mm;
+  --doc-line-strong: 0.4mm;
 }

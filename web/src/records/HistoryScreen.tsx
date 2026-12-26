@@ -21,7 +21,9 @@ import { RequestTextList } from '../nutritionRequests/RequestParts'
 import { causeText } from '../nutritionRequests/text'
 import { fieldLabels } from '../nutritionRecords/draftEdit'
 import { formText, isUnread, minutesText, readStateText, requestText } from '../nutritionRecords/text'
-import { SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
+import { VersionsPanel, VoidedContent } from './CorrectionParts'
+import { SoapView } from './SoapView'
+import type { LatePrint, PrintUse } from './RecordPrintDialog'
 import { AddendaSection } from './AddendaParts'
 import { useAddendaDirty } from './addendaDirty'
 import type { Reread } from './AddendumDraftEditor'
@@ -67,6 +69,8 @@ type Props = {
   myStaffId?: string
   /** 403 access-reason-required のときに開く理由を選ばせる。選ばなければ null。 */
   askReason?: () => Promise<AccessReason | null>
+  /** 渡されたときだけ（医師）、版の印刷の入口を出す。窓が消えた後に届いた印刷の結果を、枠の知らせに出す（documents.md 7.4・20.13）。 */
+  onLatePrint?: (result: LatePrint) => void
 }
 
 export type NutritionLinks = {
@@ -101,7 +105,7 @@ const sameFilter = (a: HistoryFilter, b: HistoryFilter) => JSON.stringify(a) ===
 
 const noReason = () => Promise.resolve(null)
 
-export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onOpenLabReport, nutrition, initialFilter = noHistoryFilter, myStaffId, askReason }: Props) {
+export function HistoryScreen({ patient, accessReason, canWriteAddendum = false, onDirtyChange, onOpenLabReport, nutrition, initialFilter = noHistoryFilter, myStaffId, askReason, onLatePrint }: Props) {
   const failure = useFailureText()
   const [draftFilter, setDraftFilter] = useState<HistoryFilter>(initialFilter)
   const [filter, setFilter] = useState<HistoryFilter>(initialFilter)
@@ -115,6 +119,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
   const alive = useAlive()
   const { withReason } = useWithReason(accessReason as AccessReason | null, askReason ?? noReason, alive)
   const asks = askReason !== undefined
+  const print: PrintUse | undefined = onLatePrint === undefined ? undefined : { askReason: askReason ?? noReason, onLate: onLatePrint }
   const reasonNow = useRef(accessReason)
   useEffect(() => {
     reasonNow.current = accessReason
@@ -336,7 +341,7 @@ export function HistoryScreen({ patient, accessReason, canWriteAddendum = false,
         <HistoryAlert alert={current.alert} at={current.at} dirty={dirtyKeys.size > 0} busy={rereading} onReread={(discard) => void rereadFromAlert(discard)} />
       )}
       {editing.notice}
-      {current?.kind === 'ok' && <HistoryList preinterviewEditing={editing} history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onReread={reread} onDirtyChange={reportDirty} onOpenLabReport={onOpenLabReport} nutrition={nutrition} />}
+      {current?.kind === 'ok' && <HistoryList preinterviewEditing={editing} history={current.history} appliedText={appliedText} patient={patient} accessReason={accessReason} canWriteAddendum={canWriteAddendum} onReread={reread} onDirtyChange={reportDirty} onOpenLabReport={onOpenLabReport} nutrition={nutrition} print={print} />}
       {editing.dialog}
       {filterPrompt !== null && (
         <Dialog title="絞り込みを変える前に確かめてください" onCancel={() => setFilterPrompt(null)} initialFocus={stayRef}>
@@ -414,6 +419,7 @@ function HistoryList({
   onDirtyChange,
   onOpenLabReport,
   nutrition,
+  print,
 }: {
   preinterviewEditing: PreinterviewEditing
   history: RecordHistory
@@ -425,6 +431,7 @@ function HistoryList({
   onDirtyChange: (key: string, dirty: boolean) => void
   onOpenLabReport?: (reportId: string) => void
   nutrition?: NutritionLinks
+  print?: PrintUse
 }) {
   const entries = mergeEntries(history)
   const omittedText = history.omittedItemTypes.length === 0 ? null : history.omittedItemTypes.map((t) => (t === 'preinterview' ? '予診の一部（身長・体重のほか）' : t === 'lab-report' ? '検査結果' : recordTypeLabels[t])).join('、')
@@ -452,7 +459,7 @@ function HistoryList({
               </li>
             ) : e.kind === 'nutrition-record' ? (
               <li key={`ng:${e.row.recordId}:${e.row.versionId ?? 'draft'}`}>
-                <NutritionRecordItem row={e.row} patient={patient} accessReason={accessReason} links={nutrition} />
+                <NutritionRecordItem row={e.row} patient={patient} accessReason={accessReason} links={nutrition} print={print} />
               </li>
             ) : e.kind === 'nutrition-request' ? (
               <li key={`nr:${e.row.versionId}`}>
@@ -477,6 +484,7 @@ function HistoryList({
                   onReread={onReread}
                   onDirtyChange={onDirtyChange}
                   onOpenLabReport={onOpenLabReport}
+                  print={print}
                 />
               </li>
             ),
@@ -509,6 +517,7 @@ function HistoryItem({
   onReread,
   onDirtyChange,
   onOpenLabReport,
+  print,
 }: {
   row: HistoryRow
   patient: PatientDetail
@@ -518,6 +527,7 @@ function HistoryItem({
   onReread: Reread
   onDirtyChange: (key: string, dirty: boolean) => void
   onOpenLabReport?: (reportId: string) => void
+  print?: PrintUse
 }) {
   const draft = row.status === 'draft'
   const [versionsOpen, setVersionsOpen] = useState(false)
@@ -545,12 +555,12 @@ function HistoryItem({
           引用 {row.quotationCount}件{row.quotationSourceChanged && <span className={quoteStyles.mark}>出所の確かめが要る引用あり</span>}
         </p>
       )}
-      {!draft && (row.versionNumber >= 2 || row.voiding !== null || row.quotationCount > 0) && (
+      {!draft && (row.versionNumber >= 2 || row.voiding !== null || row.quotationCount > 0 || print !== undefined) && (
         <button type="button" aria-expanded={versionsOpen} onClick={() => setVersionsOpen((o) => !o)}>
-          {row.versionNumber >= 2 || row.voiding !== null ? '古い版を見る' : '引用した値を見る'}
+          {row.versionNumber >= 2 || row.voiding !== null ? '古い版を見る' : row.quotationCount > 0 ? '引用した値を見る' : '版を開く'}
         </button>
       )}
-      {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} place="other" onOpenLabReport={onOpenLabReport} />}
+      {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} place="other" onOpenLabReport={onOpenLabReport} print={print} />}
       {!draft && row.versionId !== null && row.encounterId !== null && (
         <AddendaSection
           original={{ recordId: row.recordId, versionId: row.versionId, versionNumber: row.versionNumber, voided: row.voiding !== null, label: originalLabel(row) }}
@@ -564,6 +574,7 @@ function HistoryItem({
           place="other"
           accessReason={accessReason}
           onOpenLabReport={onOpenLabReport}
+          print={print}
           onReread={onReread}
           onDirtyChange={onDirtyChange}
         />
@@ -664,7 +675,7 @@ function LabOrderContent({ row }: { row: HistoryLabOrder }) {
  * 栄養指導の記録（nutrition-records.md 15.10）。依頼した医師にだけ「未読」「訂正あり（未読）」「取消（未確かめ）」を出す。
  * ここでは［読んだ］を押せない（ほかの記録と並んで一部だけが見え、読み終えたかを画面で決められない）。取消した記録の中身は開くまで出さない。
  */
-function NutritionRecordItem({ row, patient, accessReason, links }: { row: HistoryNutritionRecord; patient: PatientDetail; accessReason: string | null; links?: NutritionLinks }) {
+function NutritionRecordItem({ row, patient, accessReason, links, print }: { row: HistoryNutritionRecord; patient: PatientDetail; accessReason: string | null; links?: NutritionLinks; print?: PrintUse }) {
   const draft = row.status === 'draft'
   const [versionsOpen, setVersionsOpen] = useState(false)
   const [now] = useState(() => new Date().toISOString())
@@ -701,13 +712,13 @@ function NutritionRecordItem({ row, patient, accessReason, links }: { row: Histo
         {links?.onWrite !== undefined && links.onWrite.myName === staffName(row.author) && (
           <Button onClick={() => links.onWrite?.open({ encounterId: row.encounterId, recordId: row.recordId, draft })}>栄養指導の画面で開く</Button>
         )}
-        {!draft && (row.versionNumber >= 2 || row.voiding !== null) && (
+        {!draft && (row.versionNumber >= 2 || row.voiding !== null || print !== undefined) && (
           <Button aria-expanded={versionsOpen} onClick={() => setVersionsOpen((o) => !o)}>
-            古い版を見る
+            {row.versionNumber >= 2 || row.voiding !== null ? '古い版を見る' : '版を開く'}
           </Button>
         )}
       </div>
-      {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} place="other" />}
+      {versionsOpen && <VersionsPanel recordId={row.recordId} patient={patient} accessReason={accessReason} onClose={() => setVersionsOpen(false)} place="other" print={print} />}
     </article>
   )
 }

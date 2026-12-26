@@ -4,6 +4,7 @@
 import { UnexpectedResponseError } from '../auth/session'
 import { call, parseIdentityRow, type ApiResult, type IdentityRow, type StaffRef } from '../patients/api'
 import type { BlockedMark, ReviewState } from './api'
+import { parseCitedVersions, parseInvolvement, type CitedVersions } from './citedVersions'
 import { parseRemainingReport, type RemainingReport } from './sameSpecimen'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -82,7 +83,8 @@ export type PendingRow = IdentityRow & {
 }
 
 /** 残っている報告の1件。下の2つは、応答になければ null（窓で「読み込めていません」と出し、記録させない。lab-result-followups.md 6.6b の8）。 */
-export type RemainingAfterUnlink = RemainingReport & {
+export type RemainingAfterUnlink = RemainingReport &
+  CitedVersions & {
   readonly reviewedByMe: boolean
   /** この報告を自分が確認したか、対応を指示した。自分がこの知らせを確かめたと記録すると、この報告への対応を対応済みにできるようになる。 */
   readonly concernsMe: boolean | null
@@ -91,7 +93,10 @@ export type RemainingAfterUnlink = RemainingReport & {
 }
 
 /** 結び付けの取消の知らせ（6.7）。患者は前の患者。 */
-export type UnlinkNotice = IdentityRow & {
+export type UnlinkNotice = IdentityRow &
+  CitedVersions & {
+  /** なぜ自分に出ているか（reviewed-or-instructed・record-printed）。応答になければ null（basis だけで文を決める）。 */
+  readonly myInvolvement: readonly string[] | null
   readonly reportId: string
   readonly linkNo: number
   readonly collectedOn: string
@@ -171,12 +176,15 @@ export function parsePending(v: unknown): PendingList {
       unlinkedAt: str(n.unlinkedAt, '日時'),
       unlinkedBy: staff(n.unlinkedBy),
       unlinkReason: optStr(n.unlinkReason),
+      ...parseCitedVersions(n),
+      myInvolvement: parseInvolvement(n.myInvolvement),
       basis: n.basis === 'remaining-report' ? 'remaining-report' : 'this-report',
       nowLinkedToThisPatient: n.nowLinkedToThisPatient === true,
       remaining: list(n.remaining).map((m): RemainingAfterUnlink => {
         const { reviewedByMe, concernsMe, toldPatient } = rec(m)
         return {
           ...parseRemainingReport(m),
+          ...parseCitedVersions(rec(m)),
           reviewedByMe: reviewedByMe === true,
           concernsMe: typeof concernsMe === 'boolean' ? concernsMe : null,
           toldPatient: typeof toldPatient === 'boolean' ? toldPatient : null,
