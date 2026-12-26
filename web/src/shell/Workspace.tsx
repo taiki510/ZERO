@@ -384,7 +384,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 左の列の「問診（未確認）」に出す確認の状態。問診を読んでいる画面（画面Q・診察画面）が知らせ、離れたら消す（古い状態を残さない）。 */
   const [questionnaireStatus, setQuestionnaireStatus] = useState<string | null>(null)
   /**
-   * 栄養指導の一覧の行から患者を開いた回の、その行の本日の受付（管理栄養士が問診を読む入口。#546 のコメント 5）。
+   * 栄養指導の一覧の行から患者を開いた回の、その行の本日の受付（管理栄養士が問診を読む入口 #546 のコメント 5 と、予診の身長・体重を記録する入口 preinterview.md 15.2）。
    * token は患者を開いた回の印で、別の回（別の患者・開き直し・一覧以外からの開き方）には当てない（HZ-006・HZ-601）。
    */
   const [nutritionEncounter, setNutritionEncounter] = useState<{ token: number; patientId: PatientId; encounterId: string } | null>(null)
@@ -1691,6 +1691,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const nutritionEncounterHere =
     opened !== null && !questionnaireHere && nutritionEncounter !== null && nutritionEncounter.token === opened.token && nutritionEncounter.patientId === opened.ref.patientId ? nutritionEncounter : null
   const questionnaireOf = questionnaireHere ? questionnaire : nutritionEncounterHere
+  /** 予診（画面P）の受付。受付一覧から開いたものか、栄養指導の一覧の行の本日の受付（preinterview.md 15.2）。 */
+  const preinterviewOf = preinterviewHere ? preinterview : nutritionEncounterHere
   const questionnaireLabel = questionnaireStatus === null ? '問診' : `問診（${questionnaireStatus}）`
   /** 開いている患者の回で開いた、栄養指導の依頼（別の患者・別の回のものは出さない）。 */
   const nutritionHere = opened !== null && nutritionOpen !== null && nutritionOpen.token === opened.token ? nutritionOpen : null
@@ -1975,11 +1977,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                       </ul>
                     </li>
                   )}
-                  {/* 栄養指導の一覧から開いた患者の、本日の受付の問診（#546 のコメント 5）。受付の時刻は読まない（管理栄養士に受付の読みの権限がない） */}
-                  {nutritionEncounterHere !== null && can(PERM.questionnaireRead) && (
+                  {/* 栄養指導の一覧から開いた患者の、本日の受付の予診（preinterview.md 15.2）と問診（#546 のコメント 5）。受付の時刻は読まない（管理栄養士に受付の読みの権限がない） */}
+                  {nutritionEncounterHere !== null && (can(PERM.preinterviewRecord) || can(PERM.questionnaireRead)) && (
                     <li>
                       <span className={`${styles.groupTitle} ${styles.subGroupTitle}`}>本日の受付</span>
-                      <ul className={`${styles.list} ${styles.indent}`}>{navItem('questionnaire', questionnaireLabel, PERM.questionnaireRead)}</ul>
+                      <ul className={`${styles.list} ${styles.indent}`}>
+                        {navItem('preinterview', '予診', PERM.preinterviewRecord)}
+                        {navItem('questionnaire', questionnaireLabel, PERM.questionnaireRead)}
+                      </ul>
                     </li>
                   )}
                   {/* 栄養指導（N。nutrition-records.md 15.1）：管理栄養士にはいつも出す。依頼の画面（NQ1）を開いている間も、この項目を今の場所とする */}
@@ -2415,20 +2420,20 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               />
             )}
             {view === 'preinterview' &&
-              preinterview !== null &&
+              preinterviewOf !== null &&
               opened !== null &&
-              opened.ref.patientId === preinterview.patientId &&
+              opened.ref.patientId === preinterviewOf.patientId &&
               (can(PERM.preinterviewRecord) ? (
                 <section aria-labelledby="preinterview-title">
                   <h2 id="preinterview-title">予診　対象：患者ID <PatientNumber value={opened.detail.patientNumber} />　{opened.detail.name}</h2>
                   {/* 段L5：本日の検査（lab-orders-ui.md 9節）。specimen.collect.view（医師・看護師）のときだけ。管理栄養士には出さない（読むと 403 のため） */}
-                  {can(PERM.specimenCollectView) && <LabDueStage key={`lab-due:${preinterview.encounterId}:${opened.token}`} encounterId={preinterview.encounterId} patient={opened.detail} />}
+                  {can(PERM.specimenCollectView) && <LabDueStage key={`lab-due:${preinterviewOf.encounterId}:${opened.token}`} encounterId={preinterviewOf.encounterId} patient={opened.detail} />}
                   {/* 段D6（今の病名。diseases-ui.md 14.6）は、予診の入力の右の面に置く。入力の上に積むと、継続中6件で 1366×660 の入力が画面の外へ押される（DC-V6 の実測） */}
                   <div className={can(PERM.diseaseRead) ? styles.preinterviewColumns : undefined}>
                     <div className={styles.preinterviewMain}>
                       <PreinterviewPanel
-                        key={`${preinterview.encounterId}:${opened.token}`}
-                        encounterId={preinterview.encounterId}
+                        key={`${preinterviewOf.encounterId}:${opened.token}`}
+                        encounterId={preinterviewOf.encounterId}
                         patientId={opened.ref.patientId}
                         accessReason={opened.ref.accessReason}
                         canRecord
@@ -2443,13 +2448,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     </div>
                     {can(PERM.diseaseRead) && (
                       <aside className={styles.preinterviewSide} aria-label="右の面（今の病名）">
-                        <DiseaseReadStage key={`disease-read:${preinterview.encounterId}:${opened.token}`} encounterId={preinterview.encounterId} patient={opened.detail} accessReason={opened.ref.accessReason} />
+                        <DiseaseReadStage key={`disease-read:${preinterviewOf.encounterId}:${opened.token}`} encounterId={preinterviewOf.encounterId} patient={opened.detail} accessReason={opened.ref.accessReason} />
                       </aside>
                     )}
                   </div>
                   <div className="form-actions">
-                    <button type="button" onClick={() => go('reception')}>
-                      受付一覧に戻る
+                    {/* 受付一覧の権限がない管理栄養士は、開いてきた栄養指導の一覧へ（preinterview.md 15.2） */}
+                    <button type="button" onClick={() => go(can(PERM.reception) ? 'reception' : 'nutritionList')}>
+                      {can(PERM.reception) ? '受付一覧に戻る' : '栄養指導の一覧に戻る'}
                     </button>
                   </div>
                 </section>
