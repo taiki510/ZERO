@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { Call, Json } from '../questionnaires/testkit.test'
 import {
-  button, card, chooseReason, clockAt, confirmBox, corrections, correctionPath, correctionTitle, dialogClosed, dialogOf, dietitian, dietitianA, expectSays, field, holder, jstAt, locked, loseAnswer, nowText, nurseA, once, openCorrection, openH, openHistoryOfP1,
+  button, card, chooseReason, clockAt, confirmBox, corrections, correctionPath, correctionTitle, dialogClosed, dialogOf, dietitian, dietitianA, expectSays, field, focusKept, holder, jstAt, locked, loseAnswer, nowText, nurseA, once, openCorrection, openH, openHistoryOfP1,
   openP, openVersions, preinterview, press, problem, queryRow, reasonBox, reply, resendName, row, says, screenSays, servePreinterviews, settle, show, standardItems, submitName, textOf, type, wholeText, type Item, type ItemId, type Kit,
 } from './preinterviewEditKit.test'
 
@@ -66,7 +66,7 @@ describe('V-PI-4（画面P と過去の記録。診察画面は通し試験）�
     await dialogClosed(correctionTitle)
     await expectSays('予診を訂正しました（10:12）。前の版は［古い版を見る］で読めます。医師には自動で知らせません。診察が始まっているときは、医師に伝えてください。')
     await waitFor(() => expect(textOf(document.activeElement)).toContain('予診を訂正しました'))
-    expect(document.activeElement).not.toBe(document.body)
+    await focusKept()
     expect(sentValues(0)).toEqual({ 'i-pulse': 72, 'i-temp': 33, 'i-weight': 58.4 })
     const now = textOf(card('pi-a'))
     expect(now).toContain('58.4kg')
@@ -377,7 +377,7 @@ describe('V-PI-11・15.6（HZ-104、PI-H7）：結果が分からないときは
     await expectSays('前の訂正が記録されたかは、下の予診の版と内容で確かめてください。')
     await waitFor(() => expect(textOf(card('pi-a'))).toContain('58.4kg'))
     expect(screenSays('予診を訂正しました（')).toBe(false)
-    expect(document.activeElement).not.toBe(document.body)
+    await focusKept()
     expect(corrections(kit)).toHaveLength(1)
   })
 
@@ -466,7 +466,7 @@ describe('15.6：送っている間・断られたとき・入力を捨てると
     leave()
     press(dialog, '入力を捨てて閉じる')
     await dialogClosed(correctionTitle)
-    expect(document.activeElement).not.toBe(document.body)
+    await focusKept()
     expect(corrections(kit)).toHaveLength(0)
     // もう一度開くと、捨てた入力は残っていない
     expect(field(await openCorrection('pi-a'), '体重').value).toBe('584.0')
@@ -475,7 +475,7 @@ describe('15.6：送っている間・断られたとき・入力を捨てると
   it('何も書いていなければ、［やめる］ですぐ閉じ、フォーカスは画面に残る', async () => {
     press(await openCorrection('pi-a'), 'やめる')
     await dialogClosed(correctionTitle)
-    expect(document.activeElement).not.toBe(document.body)
+    await focusKept()
   })
 
   it('項目を読めないときは、古い値の欄を出さず、［もう一度読み込む］で読み直す', async () => {
@@ -483,7 +483,8 @@ describe('15.6：送っている間・断られたとき・入力を捨てると
     fireEvent.click(within(card('pi-a')).getByRole('button', { name: '訂正する' }))
     const dialog = await screen.findByRole('dialog', { name: correctionTitle })
     await expectSays('予診を読み込めませんでした。', dialog)
-    expect(within(dialog).queryAllByRole('textbox')).toHaveLength(0)
+    // 理由の欄は出ていてもよい。値と聞き取りの欄がないことだけを見る
+    expect(within(dialog).queryAllByRole('textbox').filter((e) => e !== within(dialog).queryByLabelText(/^訂正の理由/))).toHaveLength(0)
     press(dialog, 'もう一度読み込む')
     await within(dialog).findByRole('table')
     expect(field(dialog, '体重').value).toBe('584.0')

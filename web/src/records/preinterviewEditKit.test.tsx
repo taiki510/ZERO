@@ -292,18 +292,27 @@ export const versionsTitle = '予診の版'
 export const submitName = { correction: '訂正を記録する', void: '取消にする' } as const
 export const resendName = 'もう一度送って確かめる'
 
+/** 札のボタンを押す。ブラウザと同じく、押したボタンにフォーカスを置いてから押す（窓を閉じた後のフォーカスの行き先が、これで決まる）。 */
+async function pressOnCard(id: string, name: string): Promise<void> {
+  const target = within(await cardShown(id)).getByRole('button', { name })
+  target.focus()
+  fireEvent.click(target)
+}
+/** 操作の後、フォーカスが body に落ちていない（V-PI-14。知らせへ移すのは描画の後でもよい）。 */
+export const focusKept = () => waitFor(() => expect(document.activeElement).not.toBe(document.body))
+
 export async function openCorrection(id: string): Promise<HTMLElement> {
-  fireEvent.click(within(await cardShown(id)).getByRole('button', { name: '訂正する' }))
+  await pressOnCard(id, '訂正する')
   const dialog = await screen.findByRole('dialog', { name: correctionTitle })
   await within(dialog).findByRole('table')
   return dialog
 }
 export async function openVoid(id: string): Promise<HTMLElement> {
-  fireEvent.click(within(await cardShown(id)).getByRole('button', { name: '取消にする' }))
+  await pressOnCard(id, '取消にする')
   return screen.findByRole('dialog', { name: voidTitle })
 }
 export async function openVersions(id: string): Promise<HTMLElement> {
-  fireEvent.click(within(await cardShown(id)).getByRole('button', { name: '古い版を見る' }))
+  await pressOnCard(id, '古い版を見る')
   return screen.findByRole('dialog', { name: versionsTitle })
 }
 export const dialogOf = (title: string) => screen.queryByRole('dialog', { name: title })

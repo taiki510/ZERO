@@ -7,7 +7,7 @@ import { parsePatientId } from '../patients/patientId'
 import { openFromReception, type Call } from '../questionnaires/testkit.test'
 import { PreinterviewPanel } from './PreinterviewPanel'
 import {
-  button, card, cardShown, clockAt, correctionPath, correctionTitle, dialogClosed, dialogOf, dietitian, dietitianA, expectSays, field, findCard, holder, locked, loseAnswer, nurseA, once, openCorrection, openH, openHistoryOfP1, openP, openVersions, openVoid, physicianA,
+  button, card, cardShown, clockAt, correctionPath, correctionTitle, dialogClosed, dialogOf, dietitian, dietitianA, expectSays, field, focusKept, findCard, holder, locked, loseAnswer, nurseA, once, openCorrection, openH, openHistoryOfP1, openP, openVersions, openVoid, physicianA,
   preinterview, press, problem, reasonBox, reply, resendName, says, screenSays, servePreinterviews, settle, show, showVoided, submitName, textOf, type, versionsTitle, voidingBy, voidPath, voids, voidTitle, wholeText, type Kit, type Pi,
 } from './preinterviewEditKit.test'
 
@@ -48,7 +48,7 @@ describe('15.4・15.6：取消の窓と、取消した後（画面P）', () => {
     press(dialog, 'やめる')
     await dialogClosed(voidTitle)
     expect(voids(kit)).toHaveLength(0)
-    expect(document.activeElement).not.toBe(document.body)
+    await focusKept()
   })
 
   it('PI-H2（HZ-133）：取消すると、値が並びから隠れて「取消」と理由が残り、受付は予診待ちに戻らないと知らせる。フォーカスは知らせへ移る', async () => {
@@ -59,7 +59,7 @@ describe('15.4・15.6：取消の窓と、取消した後（画面P）', () => {
     await dialogClosed(voidTitle)
     await expectSays('予診を取消しました（10:20）。別の患者の予診だったときは、正しい患者の本日の受付を開いて、新しく記録してください。この受付は「予診待ち」に戻りません。この患者の予診がまだなら、下の欄で記録してください。医師には自動で知らせません。診察が始まっているときは、医師に伝えてください。')
     await waitFor(() => expect(textOf(document.activeElement)).toContain('予診を取消しました'))
-    expect(document.activeElement).not.toBe(document.body)
+    await focusKept()
     const now = textOf(card('pi-a'))
     for (const text of ['取消', '架空看子', '別の患者の予診だった', '取消した内容を開く']) expect(now).toContain(text)
     for (const text of ['584.0', '72回/分', '春子の聞き取り']) expect(now).not.toContain(text)
@@ -193,7 +193,7 @@ describe('V-PI-11・V-PI-12・15.6（取消の側。HZ-104、PI-H7）', () => {
     await expectSays(`${inHistory ? '［取消を表示］に印を付けて、' : ''}前の取消が記録されたかは、この予診に「取消」の印が付いているかで確かめてください。`)
     if (!inHistory) expect(screenSays('［取消を表示］に印を付けて、')).toBe(false)
     expect(screenSays('予診の版と内容で確かめてください')).toBe(false)
-    expect(document.activeElement).not.toBe(document.body)
+    await focusKept()
     expect(voids(kit)).toHaveLength(1)
   })
 
@@ -248,7 +248,7 @@ describe('V-PI-11・V-PI-12・15.6（取消の側。HZ-104、PI-H7）', () => {
     await waitFor(() => expect(findCard('pi-a')).toBeNull())
     await expectSays('予診を取消しました（')
     await waitFor(() => expect(textOf(document.activeElement)).toContain('予診を取消しました'))
-    expect(document.activeElement).not.toBe(document.body)
+    await focusKept()
   })
 })
 
