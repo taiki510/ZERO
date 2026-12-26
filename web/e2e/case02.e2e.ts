@@ -65,6 +65,15 @@ type Fixed = { p2: Person; p2x: Person; cancelDate: string; cancelTime: string; 
 const daysAfter = (date: string, days: number): string => new Date(Date.parse(`${date}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
 const slash = (date: string): string => date.replaceAll('-', '/')
 
+const monthStart = (date: string): string => `${date.slice(0, 8)}01`
+
+/** 今月（1日から今日まで）の、受診中断の対応済みの数（集計の API）。 */
+async function visitDone(page: Page, today: string): Promise<{ total: number; booked: number }> {
+  const m = await apiOk(page, 'GET', `/api/care/metrics?from=${monthStart(today)}&to=${today}`)
+  const done = (m.tasks as { kind: string; done: { total: number; byOutcome: { outcome: string; count: number }[] } }[]).find((t) => t.kind === 'missed_visit_follow_up')!.done
+  return { total: done.total, booked: done.byOutcome.find((o) => o.outcome === 'appointment_booked')?.count ?? 0 }
+}
+
 async function book(page: Page, patient: Person, fixed: { departmentId: string; doctorA: string }, serviceDate: string, startTime: string): Promise<string> {
   const r = await apiOk(page, 'POST', '/api/appointments', {
     requestId: crypto.randomUUID(),
@@ -165,7 +174,7 @@ async function openTasksOf(page: Page, patient: Person): Promise<OpenTask[]> {
   return (list.items as OpenTask[]).filter((t) => t.patient.patientKey.value === patient.key.value)
 }
 
-test('CASE-02：取り消して取り直していない P2 が拾われ、割当・連絡・引継ぎ・予約ありで閉じる・受診まで、同じ読みの P2\' に何も結び付けずに完結する（R1、R3〜R9 の同じ日で確かめられる部分、S1〜S5。R2 と日付の経過は含まない）。操作の数を出す', async ({ page, browser }) => {
+test('CASE-02：取り消して取り直していない P2 が拾われ、割当・連絡・引継ぎ・予約ありで閉じる・受診まで、同じ読みの P2\' に何も結び付けずに完結する（R1、R3〜R9 の同じ日で確かめられる部分、S1〜S5。R2 と日付の経過は含まない）。操作の数を出す。後で集計を開き、閉じた作業が対応済み（予約あり）の数とその一覧に入る（care-metrics.md 8.4）', async ({ page, browser }) => {
   const dateHeader = (await page.request.get('/')).headers()['date']
   expect(dateHeader, 'サーバーの応答に Date の見出しがない').toBeDefined()
   const wait = waitBeforeDayChange(new Date(String(dateHeader)))
@@ -351,6 +360,9 @@ async function runCase(page: Page, browser: Browser, admin: Page): Promise<void>
   const nextAppointment = await book(clerkTerminal.page, p2, fixed, fixed.today, visitTime)
   await clerkTerminal.close()
 
+  // 集計（8.4）：閉じる前の、今月の受診中断の「対応済み」の数（ほかの試験が閉じた分があっても、増えた分で確かめる）。
+  const doneBefore = await visitDone(page, fixed.today)
+
   await meter.scene('場面6の後 予約ありで作業を閉じる', '看護師B')
   await meter.click(careNav)
   await meter.ready(taskRow)
@@ -472,6 +484,23 @@ async function runCase(page: Page, browser: Browser, admin: Page): Promise<void>
   const appointments = (await apiOk(page, 'GET', '/api/appointments')).items as { appointmentId: string; encounterId: string | null; patientId: string }[]
   expect(appointments.filter((a) => a.patientId === p2x.patientId)).toHaveLength(0)
   expect(appointments.find((a) => a.appointmentId === nextAppointment)).toMatchObject({ patientId: p2.patientId, encounterId })
+
+  // ---- 集計（care-metrics.md 8.4。数えない）：閉じた作業が、本物の抽出・API の数と画面に入る ----
+  const doneAfter = await visitDone(page, fixed.today)
+  expect([doneAfter.total, doneAfter.booked]).toEqual([doneBefore.total + 1, doneBefore.booked + 1])
+  await nav.getByRole('button', { name: '集計', exact: true }).click()
+  const period = page.getByRole('group', { name: '集計の期間' })
+  await period.getByRole('button', { name: '次の月' }).click() // 開いた直後は前の月。閉じたのは今月
+  await expect(period).toContainText(`${slash(monthStart(fixed.today))}〜${slash(fixed.today)}`)
+  await expect(period).toContainText('今日までの途中の数')
+  const numbers = page.getByRole('region', { name: '選んだ期間の数' })
+  await expect(numbers.getByRole('button', { name: `受診中断、対応済み${doneAfter.total}件の一覧を開く` })).toBeVisible()
+  await numbers.getByRole('button', { name: `受診中断、対応済み（予約あり）${doneAfter.booked}件の一覧を開く` }).click()
+  await expect(page.getByText(`受診中断：この期間に対応済みにした作業（予約あり）　${doneAfter.booked}件`, { exact: true })).toBeVisible()
+  const listed = page.getByRole('table', { name: /集計から開いた作業/ }).locator('tbody tr')
+  await expect(listed).toHaveCount(doneAfter.booked)
+  await expect(listed.filter({ hasText: p2.number })).toContainText('対応済み（予約あり）')
+  await expect(listed.filter({ hasText: p2x.number })).toHaveCount(0)
 
   // ---- 数（合否にしない） ----
   console.log(`CASE-02 の試し：P2=${p2.patientId} P2'=${p2x.patientId} 作業=${taskId}`)
