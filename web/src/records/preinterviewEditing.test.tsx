@@ -1,0 +1,288 @@
+// #531（予診の訂正・取消の画面）の、実装者の試験。受入テスト（preinterview*.acceptance.test.tsx）が見ない、実装で決めた細部と、
+// 実装前の確かめで臨床安全が推奨した3件（送り直しの 409 の後の続き、読み直しの途中で閉じる、取消の1回目の 403）を確かめる。
+// 部品と偽のサーバーは preinterviewEditKit.test.tsx。架空の患者だけを使う。
+import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it } from 'vitest'
+import type { MeasurementItem, PreinterviewRow } from './preinterview'
+import { changesText, diffRows, isChanged, measurementsOf, touchedOnly } from './preinterviewEdit'
+import {
+  button, card, chooseReason, clockAt, correctionPath, corrections, correctionTitle, dialogClosed, dialogOf, dietitian, dietitianA, expectSays, field, focusKept, holder, nowText, nurseA, once, openCorrection, openH, openHistoryOfP1, openP, openVoid,
+  preinterview, press, problem, reasonBox, reply, resendName, says, screenSays, servePreinterviews, settle, show, submitName, textOf, type, voidPath, voids, voidTitle, wholeText, type Kit,
+} from './preinterviewEditKit.test'
+
+const offline = () => Promise.reject(new TypeError('offline'))
+const denies = /していません|できませんでした/
+let kit: Kit
+
+beforeEach(() => {
+  clockAt('2026-12-17T10:20:00')
+  kit = servePreinterviews([
+    preinterview('pi-a', 'e-1', '2026-12-17T10:03:27', { 'i-pulse': '72', 'i-weight': '584.0' }),
+    preinterview('pi-c', 'e-1', '2026-12-17T10:08:00', { 'i-weight': '586.5' }),
+    preinterview('pi-x', 'e-2', '2026-12-17T10:25:00', { 'i-weight': '61.3' }),
+  ])
+})
+async function openNurseP(): Promise<void> {
+  show(nurseA)
+  await openP('e-1')
+}
+async function readyToCorrect(id = 'pi-a', weight = '58.4'): Promise<HTMLElement> {
+  const dialog = await openCorrection(id)
+  type(field(dialog, '体重'), weight)
+  type(reasonBox(dialog), '小数点の打ち間違い')
+  return dialog
+}
+async function readyToVoid(id = 'pi-a'): Promise<HTMLElement> {
+  const dialog = await openVoid(id)
+  type(reasonBox(dialog), '別の患者の予診だった')
+  return dialog
+}
+
+describe('15.6（HZ-104、PI-H7）：結果が分からない後の送り直しが 409 version-not-latest のとき、職員が今の版を見てから、もう一度押して続けられる', () => {
+  it('訂正：言い切らない文で今の版に替わり、触った入力と理由が残り、［訂正を記録する］に戻る。勝手には送らず、押すと今の版の番号と新しい requestId で送る', async () => {
+    await openNurseP()
+    once(kit.server, 'POST', correctionPath, offline)
+    const dialog = await readyToCorrect()
+    press(dialog, submitName.correction)
+    await expectSays('訂正を記録できたか、確かめられませんでした。', dialog)
+    kit.correctedElsewhere('pi-a', { 'i-pulse': '76' })
+    press(dialog, resendName)
+    await expectSays('この予診は、今は第2版です。入力は残っています。左の「今の版」を確かめ、直っていなければ、もう一度［訂正を記録する］を押してください。', dialog)
+    expect(textOf(dialog)).not.toMatch(denies)
+    expect(nowText(dialog, '脈拍')).toBe('76回/分')
+    expect(field(dialog, '脈拍').value).toBe('76')
+    expect(field(dialog, '体重').value).toBe('58.4')
+    expect(reasonBox(dialog).value).toBe('小数点の打ち間違い')
+    expect(within(dialog).queryByRole('button', { name: resendName })).toBeNull()
+    await settle()
+    expect(corrections(kit), '職員が押す前に、番号だけ替えて送らない').toHaveLength(2)
+
+    press(dialog, submitName.correction)
+    await dialogClosed(correctionTitle)
+    const sent = corrections(kit).map((c) => c.body)
+    expect(sent.map((b) => b.expectedVersionNumber)).toEqual([1, 1, 2])
+    expect(sent[1]!.requestId).toBe(sent[0]!.requestId)
+    expect(sent[2]!.requestId).not.toBe(sent[0]!.requestId)
+    expect(kit.of('pi-a').versions[2]!.values).toEqual({ 'i-pulse': '76', 'i-weight': '58.4' })
+  })
+
+  it('取消：まだ有効だと知らせ、中身が今の版に替わり、理由が残り、［取消にする］に戻る。勝手には送らず、押すと今の版の番号と新しい requestId で送る', async () => {
+    await openNurseP()
+    once(kit.server, 'POST', voidPath, offline)
+    const dialog = await readyToVoid()
+    press(dialog, submitName.void)
+    await expectSays('取消にできたか、確かめられませんでした。', dialog)
+    kit.correctedElsewhere('pi-a', { 'i-weight': '58.4' })
+    press(dialog, resendName)
+    await expectSays('この予診は、開いた後に訂正されています（今は第2版）。まだ有効な予診です。内容を確かめて、もう一度［取消にする］を押してください。', dialog)
+    expect(says(dialog, '体重 58.4 kg')).toBe(true)
+    expect(says(dialog, '584.0')).toBe(false)
+    expect(reasonBox(dialog).value).toBe('別の患者の予診だった')
+    await settle()
+    expect(voids(kit)).toHaveLength(2)
+
+    press(dialog, submitName.void)
+    await dialogClosed(voidTitle)
+    const sent = voids(kit).map((c) => c.body)
+    expect(sent.map((b) => b.expectedVersionNumber)).toEqual([1, 1, 2])
+    expect(sent[2]!.requestId).not.toBe(sent[0]!.requestId)
+    expect(kit.of('pi-a').voiding).not.toBeNull()
+  })
+})
+
+describe('15.7 の3〜5（HZ-131、PI-H8）：409 の後の今の版の読み直しが遅れている間に窓を閉じても、後から届いた版を別の窓・別の患者に当てない', () => {
+  /** 409 の後の、pi-a の版の読みを止める。 */
+  const holdVersions = () => {
+    const held = holder()
+    once(kit.server, 'GET', /^\/api\/preinterviews\/pi-a\/versions$/, (c) => held.hold(c))
+    return held
+  }
+
+  it.each(['correction', 'void'] as const)('%s：閉じて同じ患者の別の予診の窓を開くと、その窓の版・入力・ボタンは変わらない', async (kind) => {
+    await openNurseP()
+    const held = holdVersions()
+    kit.correctedElsewhere('pi-a', { 'i-weight': '583.0' })
+    const first = await (kind === 'correction' ? readyToCorrect() : readyToVoid())
+    press(first, submitName[kind])
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    press(first, 'やめる')
+    await dialogClosed(kind === 'correction' ? correctionTitle : voidTitle)
+
+    const dialog = await readyToCorrect('pi-c', '58.6')
+    await held.deliver(0, (c) => kit.respond(c)!)
+    await settle()
+    expect(dialogOf(correctionTitle)).toBe(dialog)
+    expect(nowText(dialog, '体重')).toBe('586.5kg')
+    expect(field(dialog, '体重').value).toBe('58.6')
+    for (const wrong of ['583.0', '第2版です', '先に訂正しています']) expect(textOf(dialog)).not.toContain(wrong)
+    press(dialog, submitName.correction)
+    await dialogClosed(correctionTitle)
+    expect(kit.of('pi-c').versions.map((v) => v.values['i-weight'])).toEqual(['586.5', '58.6'])
+    expect(kit.of('pi-a').versions.map((v) => v.values['i-weight'])).toEqual(['584.0', '583.0'])
+  })
+
+  it('閉じて別の患者の予診の訂正の窓を開くと、P1 の版は出ず、P2 の予診にだけ書く', async () => {
+    await openNurseP()
+    const held = holdVersions()
+    kit.correctedElsewhere('pi-a', { 'i-weight': '583.0' })
+    const first = await readyToCorrect()
+    press(first, submitName.correction)
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    press(first, 'やめる')
+    await dialogClosed(correctionTitle)
+    await openP('e-2')
+    const dialog = await readyToCorrect('pi-x', '61.5')
+    await held.deliver(0, (c) => kit.respond(c)!)
+    await settle()
+    expect(nowText(dialog, '体重')).toBe('61.3kg')
+    expect(wholeText()).not.toContain('583.0')
+    press(dialog, submitName.correction)
+    await dialogClosed(correctionTitle)
+    expect(corrections(kit).map((c) => [c.path, c.body.patientId, c.body.encounterId])).toEqual([
+      ['/api/preinterviews/pi-a/corrections', 'p-1', 'e-1'],
+      ['/api/preinterviews/pi-x/corrections', 'p-2', 'e-2'],
+    ])
+  })
+})
+
+describe('15.6：断られたとき', () => {
+  it.each([
+    ['権限', () => reply({ title: 'x', status: 403 }, 403), 'この予診を取消にする権限がありません。'],
+    ['記録した職員でない', () => problem(403, 'not-preinterview-author'), '訂正・取消は、記録した職員だけができます。'],
+  ] as const)('取消の1回目の 403（%s）：理由を出して［閉じる］だけにし、閉じても取消したと出さない', async (_, answer, text) => {
+    await openNurseP()
+    once(kit.server, 'POST', voidPath, answer)
+    const dialog = await readyToVoid()
+    press(dialog, submitName.void)
+    await expectSays(text, dialog)
+    for (const name of [submitName.void, resendName, 'やめる']) expect(within(dialog).queryByRole('button', { name })).toBeNull()
+    press(dialog, '閉じる')
+    await dialogClosed(voidTitle)
+    await settle()
+    expect(screenSays('予診を取消しました（')).toBe(false)
+    expect(textOf(card('pi-a'))).toContain('584.0')
+    expect(voids(kit)).toHaveLength(1)
+    await focusKept()
+  })
+
+  it('409 の後に今の版を読めないと、古い版のまま送れず、［もう一度読み込む］で読み直して続けられる', async () => {
+    await openNurseP()
+    kit.correctedElsewhere('pi-a', { 'i-pulse': '76' })
+    once(kit.server, 'GET', /\/versions$/, offline)
+    const dialog = await readyToCorrect()
+    press(dialog, submitName.correction)
+    await waitFor(() => button(dialog, 'もう一度読み込む'))
+    expect(within(dialog).queryByRole('button', { name: submitName.correction })).toBeNull()
+    press(dialog, 'もう一度読み込む')
+    await expectSays('（今は第2版）', dialog)
+    expect(field(dialog, '体重').value).toBe('58.4')
+    expect(reasonBox(dialog).value).toBe('小数点の打ち間違い')
+  })
+
+  it('先に訂正された今の版が、触った欄だけ入力と同じで、ほかの欄が変わっている：「内容は同じ」と言わず、ほかのところが変わっていると知らせて閉じるだけにする', async () => {
+    await openNurseP()
+    const dialog = await readyToCorrect()
+    kit.correctedElsewhere('pi-a', { 'i-weight': '58.4', 'i-pulse': '76' })
+    press(dialog, submitName.correction)
+    await expectSays('この予診は、今は第2版です。あなたが直したところは、今の版と同じです。ほかのところは、今の版で変わっています。', dialog)
+    expect(says(dialog, '内容は、あなたの入力と同じです')).toBe(false)
+    expect(within(dialog).queryByRole('button', { name: submitName.correction })).toBeNull()
+    press(dialog, '閉じる')
+    await dialogClosed(correctionTitle)
+    await focusKept()
+  })
+})
+
+describe('15.4・15.6：終わった後の知らせの場合分け', () => {
+  it('受付の状態を読めないときは、「予診待ちに戻りません」と言い切らず、受付一覧で確かめてもらう', async () => {
+    await openNurseP()
+    const dialog = await readyToVoid()
+    once(kit.server, 'GET', /^\/api\/encounters\/e-1$/, offline)
+    press(dialog, submitName.void)
+    await dialogClosed(voidTitle)
+    await expectSays('予診を取消しました（10:20）。')
+    await expectSays('この受付が「予診待ち」に残っているかは、受付一覧で確かめてください。この患者の予診がまだなら、下の欄で記録してください。')
+    expect(screenSays('「予診待ち」に戻りません')).toBe(false)
+  })
+
+  it('分からないまま閉じた注意に、対象の予診の測った日時を出す', async () => {
+    await openNurseP()
+    once(kit.server, 'POST', voidPath, offline)
+    const dialog = await readyToVoid()
+    press(dialog, submitName.void)
+    await expectSays('取消にできたか、確かめられませんでした。', dialog)
+    press(dialog, 'やめる')
+    await dialogClosed(voidTitle)
+    await expectSays('対象は、測った日時が 2026/12/17 10:03 の予診です。')
+  })
+
+  it('過去の記録で、訂正が記録された後に別の画面で取消されていた：取消されていると知らせ、「予診を訂正しました」と出さない', async () => {
+    await openHistoryOfP1()
+    once(kit.server, 'POST', correctionPath, (c) => {
+      const answer = kit.respond(c)!
+      kit.voidedElsewhere('pi-a')
+      return answer
+    })
+    const dialog = await readyToCorrect()
+    press(dialog, submitName.correction)
+    await dialogClosed(correctionTitle)
+    await expectSays('訂正は第2版として記録されていますが、この予診は取消されています。')
+    expect(screenSays('予診を訂正しました（')).toBe(false)
+  })
+
+  it('管理栄養士の取消：予診の画面を開けないので、正しい患者の記録は看護師か医師に頼む文にし、「予診待ち」に触れない', async () => {
+    cleanup()
+    clockAt('2026-12-17T10:20:00')
+    kit = servePreinterviews([preinterview('pi-d', 'e-1', '2026-12-17T10:03:00', { 'i-weight': '58.4' }, { by: dietitian, profession: 'dietitian' })], { me: dietitian, scope: 'height-weight' })
+    await openHistoryOfP1(dietitianA)
+    const dialog = await openVoid('pi-d')
+    expect(says(dialog, '別の患者の予診だったときは、取消の後、正しい患者の身長・体重の記録を、看護師か医師に頼んでください')).toBe(true)
+    type(reasonBox(dialog), '別の患者の予診だった')
+    press(dialog, submitName.void)
+    await dialogClosed(voidTitle)
+    await expectSays('別の患者の予診だったときは、正しい患者の身長・体重の記録を、看護師か医師に頼んでください。この患者の身長・体重がまだなら、その記録も頼んでください。')
+    expect(screenSays('予診待ち')).toBe(false)
+  })
+
+  it('過去の記録で、訂正の後の読み直しに開く理由が要ることになっても、理由を選べば新しい値になり、一覧を作り直さない（書きかけの追記を失わない）', async () => {
+    await openNurseP()
+    await openH()
+    const list = screen.getByRole('list', { name: '記録（診療の日時の新しい順）' })
+    const dialog = await readyToCorrect()
+    // 日付が変わり、本日の受付がなくなった
+    clockAt('2026-12-18T08:30:00')
+    kit.reasonRequired = true
+    press(dialog, submitName.correction)
+    await chooseReason()
+    await expectSays('予診を訂正しました（')
+    expect(screenSays('権限がありません')).toBe(false)
+    expect(list.isConnected).toBe(true)
+    await waitFor(() => expect(textOf(card('pi-a'))).toContain('58.4kg'))
+    expect(corrections(kit)).toHaveLength(1)
+  })
+})
+
+describe('訂正の表の判定（preinterviewEdit.ts）', () => {
+  const item = (itemId: string, over: Partial<MeasurementItem> = {}): MeasurementItem => ({ itemId, code: itemId, standardKind: null, name: itemId, unit: 'kg', decimalPlaces: 1, rangeLow: null, rangeHigh: null, displayOrder: 1, revision: 1, active: true, ...over }) as MeasurementItem
+  const row = { versionNumber: 1, measuredAt: '2026-12-17T01:03:27Z', interview: '一行目\r\n二行目', measurements: [{ itemId: '体重', itemName: '体重', unit: 'kg', value: '584.0' }, { itemId: '前の項目', itemName: '前の項目', unit: 'kg', value: '1.25' }] } as unknown as PreinterviewRow
+
+  it('「584」と「584.0」、改行の書き方だけの違いは、変更に数えない', () => {
+    const rows = diffRows(row, [item('体重')], false, {})
+    expect(rows.filter((r) => isChanged(r, { 体重: '584', interview: '一行目\n二行目', time: '10:03' }))).toEqual([])
+    expect(touchedOnly(rows, { 体重: '584', time: '10:04' })).toEqual({ time: '10:04' })
+  })
+
+  it('項目の一覧にない値も、行を出して持ち越す（訂正のたびに黙って消えない）', () => {
+    const rows = diffRows(row, [item('体重')], false, {})
+    expect(measurementsOf(rows, {}, {}).map((m) => [m.itemId, m.value])).toEqual([['体重', 584], ['前の項目', 1.25]])
+  })
+
+  it('変更の一覧は、入りきらない名前を「ほか N件」にし、件数は全部を数える', () => {
+    const names = Array.from({ length: 12 }, (_, i) => `架空の長い測定項目${i}`)
+    const rows = diffRows({ ...row, measurements: [] }, names.map((n) => item(n)), true, {})
+    expect(rows).toHaveLength(1) // 身長・体重だけの職員には、ほかの項目を出さない
+    const all = diffRows({ ...row, measurements: [] }, names.map((n) => item(n)), false, {})
+    const text = changesText(all, Object.fromEntries(names.map((n) => [n, '1'])), 1)
+    expect(text).toMatch(/^変更 12件：架空の長い測定項目0、.*ほか \d+件$/)
+  })
+})
