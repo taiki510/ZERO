@@ -82,6 +82,12 @@ async function confirm(title: string) {
   return await screen.findByRole('dialog', { name: `${title}を保存する` })
 }
 
+/**
+ * カードの見出しへフォーカスが移るまで待つ。画面は描画の後の効果で移すので、知らせの文が出た直後（findBy* が戻った時点）は、
+ * まだ移っていないことがある（#714）。
+ */
+const headingFocused = (title: string) => waitFor(() => expect(document.activeElement).toBe(heading(title)))
+
 const send = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: '保存する' }))
 
 describe('#1057 継続管理の日数の設定', () => {
@@ -135,7 +141,7 @@ describe('#1057 継続管理の日数の設定', () => {
     expect(puts[0]).toEqual({ url: `/api/settings/${LAB}`, body: { value: { days: 14 }, expectedRevision: 0, reason: '架空の医師が決めた日数' } })
     expect(card(labTitle).getByText(/今の値：/).textContent).toBe('今の値：14日（第1版）')
     expect(reasonBox(labTitle).value).toBe('')
-    expect(document.activeElement).toBe(heading(labTitle))
+    await headingFocused(labTitle)
 
     fireEvent.change(days(labTitle), { target: { value: '30' } })
     fireEvent.change(reasonBox(labTitle), { target: { value: '架空の理由' } })
@@ -163,7 +169,7 @@ describe('#1057 継続管理の日数の設定', () => {
     expect(card(labTitle).getByText(/今の値：/).textContent).toBe('今の値：21日（第1版）')
     expect(days(labTitle).value).toBe('14')
     expect(reasonBox(labTitle).value).toBe('架空の医師が決めた日数')
-    expect(document.activeElement).toBe(heading(labTitle))
+    await headingFocused(labTitle)
     expect(card(repickTitle).getByText(/今の値：/).textContent).toBe('今の値：使わない（まだ変更していません）')
     expect(days(repickTitle).value).toBe('60')
     send(await confirm(repickTitle))
@@ -186,7 +192,7 @@ describe('#1057 継続管理の日数の設定', () => {
     fireEvent.click(card(labTitle).getByRole('button', { name: '読み直す' }))
     await waitFor(() => expect(saveButton(labTitle).disabled).toBe(false))
     expect(card(labTitle).getByText(/今の値：/).textContent).toBe('今の値：21日（第1版）')
-    expect(document.activeElement).toBe(heading(labTitle))
+    await headingFocused(labTitle)
   })
 
   /** 409 の後の読み直しを、試験が release を呼ぶまで待たせる。 */
@@ -209,9 +215,13 @@ describe('#1057 継続管理の日数の設定', () => {
     enterDays(repickTitle, '60', '架空の理由2')
     send(await confirm(labTitle))
     await card(labTitle).findByText('今の値を読み込んでいます…')
+    // 窓を閉じた後の見出しへの移動が済んでから、呼んだ側が次の操作をする。済む前に別の欄へ移ると、後から見出しに戻る。
+    await headingFocused(labTitle)
     return async () => {
       await act(async () => release())
       await card(labTitle).findByText(/この設定は、先に変更されています/)
+      // 読み直しの後の効果まで流してから、フォーカスを奪っていないことを確かめる。
+      await act(async () => {})
     }
   }
 
