@@ -396,12 +396,15 @@ describe('主な防御（保存できたかを偽らない）：主訴の入力�
     let unique = 0
     let unsettled = false // 前の保存の結果が、まだ分からない
     let [saidSaved, saidUnknown, saidNot] = [0, 0, 0]
-    for (let i = 0; i < 60; i++) {
+    for (let i = 0; i < 120; i++) {
       const at = () => `種 ${seed}：${operations.join(' → ')}`
-      const operation = pick(all)
+      const operation: Operation = pick([...all, '前に送った内容に戻す', '前に送った内容に戻す', '前に送った内容に戻す'])
+      const wasUnsettled = unsettled
+      const saves = !['入力', '前に送った内容に戻す', '別の職員の保存', '読み直す', '読み直しの失敗'].includes(operation)
+      // 保存する操作で、書きかけがなければ、先に書く（飛ばすと、保存の操作が偏って起きなくなる）
+      if (saves && footButton('書き写しを保存する').disabled) type(`主訴${++unique}`)
       const before = chief().value
       const versions = versionOf(server)
-      const canSave = !footButton('書き写しを保存する').disabled
       if (operation === '入力') type(`主訴${++unique}`)
       else if (operation === '前に送った内容に戻す') {
         if (lastSent.chief === null || lastSent.chief === before) continue
@@ -414,18 +417,22 @@ describe('主な防御（保存できたかを偽らない）：主訴の入力�
         await waitFor(() => expect(server.calls.filter((c) => reads.test(c.path)).length, at()).toBeGreaterThan(count))
         if (operation === '読み直す') unsettled = false
       } else {
-        if (!canSave) continue
         const step = { 届いて応答なし: arrived, 届かず応答なし: dropped, 保存: null, 400: forged }[operation]
         // 「届いて応答なし」は、サーバーが断る場面（番号が違う）では起きないので、断られたらその答えを返す
-        next(step === arrived ? async (_, processed) => {
-          const r = await processed()
-          if (r.status >= 300) return r
+        let answeredBack = true
+        next(step === arrived || step === dropped ? async (_, processed) => {
+          const r = step === arrived ? await processed() : null
+          if (r !== null && r.status >= 300) return r
+          answeredBack = false
           throw new TypeError('offline')
         } : step ?? ((_, processed) => processed()))
         const count = sentEntries(server).length
         lastSent.chief = before
         save()
         await waitFor(() => expect(sentEntries(server), at()).toHaveLength(count + 1))
+        await settle(30)
+        // 答えが返れば（断られても、続く読み直しで）分かる。返らなければ、分からないまま
+        unsettled = !answeredBack
       }
       operations.push(operation)
       done[operation]++
@@ -445,18 +452,19 @@ describe('主な防御（保存できたかを偽らない）：主訴の入力�
       }
       if (operation === '保存' && has('書き写しを保存しました')) {
         expect([now, stored], at()).toEqual([before, before])
-        unsettled = false
       }
       if (operation === '届いて応答なし' || operation === '届かず応答なし' || operation === '400') {
         never('書き写しを保存しました', isSaved)
-        // 「保存できませんでした」と言い切ってよいのは、今の内容が入力と違うと分かったときだけ
+        // 答えが返らなかったら、必ず「確かめられませんでした」。言い切らない
+        expect(has(unknownText), at()).toBe(unsettled)
+        if (unsettled) saidUnknown++
         if (has('保存できませんでした')) {
-          expect(stored, at()).not.toBe(before)
-          saidNot++
-        }
-        if (operation !== '400' && has(unknownText)) {
-          unsettled = true
-          saidUnknown++
+          // 前の保存の結果が分からないときに言い切ってよいのは、今の内容が入力と違うと分かったときだけ
+          expect(unsettled, at()).toBe(false)
+          if (wasUnsettled) {
+            expect(stored, at()).not.toBe(before)
+            saidNot++
+          }
         }
       }
       // 分からない知らせが出ているのは、結果の分からない保存が残っているときだけ
