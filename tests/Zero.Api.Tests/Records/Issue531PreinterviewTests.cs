@@ -213,6 +213,58 @@ public sealed partial class Issue531PreinterviewTests : RecordsTestBase
         Assert.Equal("cancelled", await StatusOfAsync(w.S.Clerk, w.EncounterId));
     }
 
+    /// <summary>
+    /// 「記録はすべて取消」の印は医師の記録だけで決め、生きている予診を数えない（設計メモ 6.7）。取消を止める理由には予診が残る。
+    /// 実装の後に、#531 の残りとしてテスト担当が足した。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-106")]
+    [Trait("Req", "REQ-103-5")]
+    public async Task PI10_when_every_physician_record_is_voided_the_all_voided_mark_shows_despite_a_live_preinterview_and_only_the_preinterview_blocks_the_cancel()
+    {
+        var w = await WorldAsync();
+        var preinterview = await RecordOkAsync(w.Nurse, w.EncounterId, Case01Body(w));
+        var (recordId, revision) = await CreateDraftOkAsync(w.S.Physician, w.EncounterId, w.PatientId);
+        revision = await SaveOkAsync(w.S.Physician, recordId, w.PatientId, w.EncounterId, revision, s: "架空の主訴");
+        var finalized = await FinalizeAsync(w.S.Physician, recordId, w.PatientId, w.EncounterId, revision);
+        Assert.Equal(HttpStatusCode.OK, finalized.StatusCode);
+        var versionId = (string)(await JsonOf(finalized))!["versionId"]!;
+        Assert.False(await AllVoidedMarkAsync(w)); // 医師の記録が生きている間は出ない
+
+        var voided = await w.S.Physician.PostAsync($"{Rec}/{recordId}/void", new JsonObject
+        {
+            ["requestId"] = Guid.NewGuid().ToString(),
+            ["patientId"] = w.PatientId,
+            ["encounterId"] = w.EncounterId,
+            ["versionId"] = versionId,
+            ["reason"] = "架空の理由：別の患者の受付に書いた",
+        });
+        Assert.Equal(HttpStatusCode.OK, voided.StatusCode);
+        Assert.True((await JsonOf(voided))!["encounterRecordsAllVoided"]!.GetValue<bool>()); // 記録の取消の応答
+
+        // 予診は生きたまま、受付一覧に印が出る。
+        var (_, raw) = await ListAsync(w.Nurse, w.EncounterId, w.PatientId);
+        Assert.Null(JsonNode.Parse(raw)!["preinterviews"]!.AsArray().Single()!["voiding"]);
+        Assert.Equal("examination_finished", await StatusOfAsync(w.S.Clerk, w.EncounterId));
+        Assert.True(await AllVoidedMarkAsync(w));
+
+        // 受付の取消は、残っている予診だけを理由に断る。
+        var refused = await CancelAsync(w.S.Clerk, w.EncounterId, w.PatientId, "架空の取消");
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        var body = (await JsonOf(refused))!;
+        Assert.EndsWith("encounter-has-records", (string)body["type"]!, StringComparison.Ordinal);
+        Assert.Equal(["preinterview"], body["remainingRecordKinds"]!.AsArray().Select(k => (string)k!).ToArray());
+        Assert.Equal("examination_finished", await StatusOfAsync(w.S.Clerk, w.EncounterId));
+
+        // 予診も取消すと、印は出たままで、取り消せる。
+        Assert.Equal(HttpStatusCode.OK, (await w.Nurse.PostAsync($"{Pre}/{preinterview["preinterviewId"]}/void", VoidBody(w, 1, "別の患者の受付に記録した"))).StatusCode);
+        Assert.True(await AllVoidedMarkAsync(w));
+        Assert.Equal(HttpStatusCode.OK, (await CancelAsync(w.S.Clerk, w.EncounterId, w.PatientId, "架空の取消")).StatusCode);
+    }
+
+    /// <summary>受付一覧の行の「記録はすべて取消」の印（recordsAllVoided）。</summary>
+    private static async Task<bool> AllVoidedMarkAsync(World w) => RowOf(await ListAsync(w.S.Clerk), w.EncounterId)!["recordsAllVoided"]!.GetValue<bool>();
+
     // ---- PI-02・PI-03：単位と値の確かめ（a） ----
 
     [Fact]

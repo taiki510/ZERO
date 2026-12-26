@@ -19,7 +19,7 @@
    - 確かめ方：#272 の比べ方で、台帳の登録の画面（M5-03）ができたら、CASE-02 の前の場面として「診察の後に P2 を台帳に登録する」を足して操作の回数を数える。架空の 300 人の台帳を作る実演で、登録の漏れ（病名に糖尿病があるのに台帳にいない患者）を本体の側の一覧で見つけられるかを見る（HZ-212 の対策の確かめ）。
 2. **受診中断は、予定と受診の事実（日付・状態・区分）だけで拾えば足り、患者ごとの受診の間隔は「1つの日数」と「予定の超過」の組で近似できる（REQ-803）**
    - 外れていたら：患者ごとに間隔が違う（4週ごと・8週ごと・3か月ごと）ことを正しく扱うには、「次回の目安」（REQ-512）を入力に足す（M5-07）か、患者ごとの日数を台帳に持つことになる。後者は台帳の表と設定の形（ADR-0014 の医療機関ごとの設定から、患者ごとの値へ）を作り直す。HZ-218 の害（早く拾いすぎて連絡が増える、遅く拾う）が大きければ、C2 は主な条件にならない。
-   - 根拠の種類：公開資料：[G-中断]（受診中断の定義は資料ごとに違い、保険者の受診勧奨では最終受診から6か月程度の例がある）。AIの推測：糖尿病の再診は4週か8週ごとが多く、C1（予定の超過）がそれを拾い、C2 は予定を立てていない患者の受け皿でよい。作って確かめた結果：E2 の筋書き S01〜S27 と #273 の時間を進める試験（`CareThroughTimeTests`）で、C1・C2 の組が CASE-02 と E2 の (a)〜(c) を拾うことは確かめた。間隔の違う患者の集団での拾いすぎ・拾い漏れは確かめていない。
+   - 根拠の種類：公開資料：[G-中断]（受診中断の定義は資料ごとに違い、保険者の受診勧奨では最終受診から6か月程度の例がある）。AIの推測：糖尿病の再診は4週か8週ごとが多く、C1（予定の超過）がそれを拾い、C2 は予定を立てていない患者の受け皿でよい。作って確かめた結果：E2 の筋書き S01〜S27 と #273 の時間を進める試験（`CareThroughTimeTests`）で、C1・C2 の組が CASE-02 と E2 の (a)〜(c) を拾うことは確かめた。間隔の違う架空の100人（4週34人・8週33人・12週33人）では（報告 `care-followup-through-report.md` 2.3節）、C2 が42日だと、通い続けている8週・12週ごとの66人を次の受診の前に拾った。90日だと最大6人、180日だと0人。一方、来なくなった4週ごとの患者で予約のない人は、90日で62日、180日で152日遅れた。C1 は間隔によらず14日遅れで拾い、拾いすぎはなかった。C1 と C2 を組で使う前提は成り立ったが、1つの日数の C2 では、早すぎと遅すぎを両方は避けられない。患者ごとの間隔は次回の目安（REQ-813）で扱う。66人のうち予約のある人は、来院の前の朝に拾われたもので、#1177 で拾わなくした（同じ集団での数え直しはしていない）。人数の割合は実験で置いた値で、実際の診療所の割合ではない。
    - 確かめ方：架空のデータでの実演。受診の間隔が 4週・8週・12週の患者を混ぜた架空の 100 人を連携元に入れ、C2 を 42日・90日・180日にしたときに拾う人数と、拾うまでの遅れを数える（M5-05 の報告に入れる）。M5-07 で「次回の目安」を入力に足したら、同じ集団で比べる。
 3. **連絡・引継ぎ・閉じる操作は、診療支援層の保存先に持ち、本体の診療録には書き戻さない。指標は、その保存先だけから施設単位で集計できる（REQ-806〜811）**
    - 外れていたら：電話でつながった内容（患者が受診をやめた理由など）を診療録に残す必要がある、と分かれば、本体への書き戻し（ADR-0007 の拡張）か、本体の記録へ転記する手順が要る。指標に本体の情報（HbA1c の値など）が要ると分かれば、それは F-27 の施設単位の集計でも、F-28（目標未達）の区分の入力を読むことになり、OQ-12 のオーナーの判断に戻る。
@@ -83,7 +83,7 @@ REQ-701 の表に、継続管理の行として足す（`PermissionTable` の `c
 - 利用場面：事務の端末（PCのブラウザ）。数日おきに、確実に見る。1回の一覧に出るのは数件〜数十件。【推測】
 - 要求：台帳の患者のうち、受診が途切れた患者を、事務的な条件（予定と受診の日付・状態・区分）だけで拾い、どの条件で拾ったかを見せる。条件の値は医療機関が設定し、設定しなければ何も拾わず、そのことが分かる。
 - 受入条件：
-  1. 条件は2つ。C1「予定の超過」：先の予定がなく、最後の予定が果たされず、その予定の日から設定の日数以上たった。C2「最終受診からの期間」：先の予定がなく、最後の受診から設定の日数以上たった。どちらも、病名・検査値・処方・年齢・性別を使わない。
+  1. 条件は2つ。C1「予定の超過」：先の予定がなく、最後の予定が果たされず、その予定の日から設定の日数以上たった。C2「最終受診からの期間」：先の予定も、今日来るはずの予定（来院せず・取り消し・誤登録でない、今日の予定）もなく、最後の受診から設定の日数以上たった。今日来るはずの患者が来なければ、翌日に拾う（#1177）。どちらも、病名・検査値・処方・年齢・性別を使わない。
   2. 日数は医師が設定できる（設定の区分 `ClinicalRule`）。設定の既定は「使わない」（ADR-0014）。下の「値の例」は設定するときの候補で、既定にしない。
   3. 来院しなかった予約（`noshow`）は「数える予定」に入れ、取り消した予約とは分ける（HZ-201）。誤って登録した受診・取り消した受診は数えない。予定が「受診済み」でも、それを果たした受診がなければ果たしていないとする。
   4. 予定の日の少し前の受診を、その予定を果たしたとみなす幅（前倒しの許容）を設定できる。既定は使わない（0日）。
@@ -99,12 +99,12 @@ REQ-701 の表に、継続管理の行として足す（`PermissionTable` の `c
 
   | 設定 | 例 | 出典 |
   | --- | --- | --- |
-  | C2 最終受診からの日数 | 42日 | 【推測】：4週ごとの再診で、処方が切れてから2週間を一区切りとした CASE-02 の値（28日＋14日。`open-questions.md` の V-03 と同じ考え方） |
+  | C2 最終受診からの日数 | 42日 | 【推測】：4週ごとの再診で、処方が切れてから2週間を一区切りとした CASE-02 の値（28日＋14日。`open-questions.md` の V-03 と同じ考え方）。**4週ごとの患者だけの場合の値**：8週・12週ごとの患者がいると、次の受診の前に拾う（予約を取っていない人など。HZ-218） |
   | C2 最終受診からの日数（別の候補） | 180日 | [G-中断]（自治体の受診勧奨で、最終受診日から6か月程度受診していない人を対象にする例）【要確認】 |
   | C1 予定の日からの日数 | 14日 | 【推測】：V-03（次回の目安の日から14日）と同じ一区切り |
   | 前倒しの許容 | 7日 | 【推測】：予定の週の前に都合で早めに来る受診を、果たしたとみなす幅 |
 
-- 作ってあるもの：1〜11（#273、#417）。試験：`HZ202_E2_S10_S25_C1_alone_does_not_pick_cancelled_or_unbooked_but_C2_does_with_no_visit_in_lookback`・`AC_6_2_inactive_or_deceased_patient_is_out_of_scope_and_both_conditions_give_two_triggers`（`CareImplementationTests`）、`AC_range4_conditions_default_to_unused_and_nothing_is_picked_and_user_is_told`・`AC_range4_conditions_show_value_and_which_condition_picked_the_patient_CASE02_S4`・`AC_range4_unreadable_condition_setting_is_shown_as_unreadable_not_as_not_configured`・`HZ201_noshow_appointment_is_not_treated_like_cancelled_and_is_picked_by_C1`・`HZ_range6_visit_after_the_appointment_for_another_reason_counts_as_a_visit_and_the_limitation_is_shown`・`HZ_phone_visits_are_not_counted_by_default_so_a_phone_only_patient_is_picked`・`AC_E2_S21_fulfilled_appointment_without_encounter_is_not_treated_as_attended`・`AC_source_unreadable_day_extraction_returns_503_and_creates_or_closes_nothing`（`CareThroughTimeTests`）ほか。
+- 作ってあるもの：1〜11（#273、#417）。試験：`HZ202_E2_S10_S25_C1_alone_does_not_pick_cancelled_or_unbooked_but_C2_does_with_no_visit_in_lookback`・`AC_6_2_inactive_or_deceased_patient_is_out_of_scope_and_both_conditions_give_two_triggers`（`CareImplementationTests`）、`AC_range4_conditions_default_to_unused_and_nothing_is_picked_and_user_is_told`・`AC_range4_conditions_show_value_and_which_condition_picked_the_patient_CASE02_S4`・`AC_range4_unreadable_condition_setting_is_shown_as_unreadable_not_as_not_configured`・`HZ201_noshow_appointment_is_not_treated_like_cancelled_and_is_picked_by_C1`・`HZ_range6_visit_after_the_appointment_for_another_reason_counts_as_a_visit_and_the_limitation_is_shown`・`HZ_phone_visits_are_not_counted_by_default_so_a_phone_only_patient_is_picked`・`AC_E2_S21_fulfilled_appointment_without_encounter_is_not_treated_as_attended`・`AC_source_unreadable_day_extraction_returns_503_and_creates_or_closes_nothing`（`CareThroughTimeTests`）ほか。今日来るはずの患者を C2 で拾わないこと（#1177）：`Issue1177TodaysAppointmentTests`・`Issue1177OrderIndependenceTests`・`Issue1177ZeroSourceTests`・`Issue1177ImplementationTests`。
 - 根拠：公開資料：[R-SaMD] F-23（条件を利用者に開示し、施設側で設定する事務的な条件なら非該当側。例示はなく断定できない）。正本：[V]（Notion 11「抽出件数の最大化を目的とせず」「個別の対応期限等は今は固定しない」）。条件の2つの組は E2（`docs/research/e2-population-management-fhir.md` 2.4〜2.6節）。値の例は上の表。
 - 医療機器プログラムの見通し：F-23 で非該当側（断定はできない）。条件に検査値・病名・処方を足すと F-24・F-28 の区分になるので、この要求には入れない（検査漏れは REQ-812。目標未達は OQ-12 で作らない）。
 - リスク目安：A（漏れ。HZ-202・HZ-216〜218）

@@ -238,6 +238,10 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 目安抽出DB | `tests/Zero.Api.Tests/CareSupport/Issue561DatabaseTests.cs`（`care` の表の制約。#561） |
 | 目安抽出出入 | `tests/Zero.Api.Tests/TenantExport/Issue561NextVisitFollowUpExportTests.cs`（書き出しと取り込み。#561） |
 | 目安抽出実装 | `tests/Zero.Api.Tests/CareSupport/Issue561ImplementationTests.cs`（判定の細部・印の文・移行。実装の試験。#561） |
+| 当日の予約 | `tests/Zero.Api.Tests/CareSupport/Issue1177TodaysAppointmentTests.cs`（今日の予約がある患者を最終受診からの期間で拾わず、来なければ翌日に拾う。受入テスト。#1177） |
+| 当日の予約順番 | `tests/Zero.Api.Tests/CareSupport/Issue1177OrderIndependenceTests.cs`（同。操作の順番を乱数（種を固定）で入れ替える。#1177） |
+| 当日の予約本体 | `tests/Zero.Api.Tests/FhirApi/Issue1177ZeroSourceTests.cs`（同。連携元を本体にした抽出。#1177） |
+| 当日の予約実装 | `tests/Zero.Api.Tests/CareSupport/Issue1177ImplementationTests.cs`（印の文・条件の文・ほかの理由の作業の印。実装の試験。#1177） |
 | 目安抽出文 | `tests/Zero.Api.Tests/CareSupport/Issue561ScreenTextTests.cs`（画面に出す文が、実際の抽出と合うこと。#561） |
 | 目安抽出範囲 | `tests/Zero.Api.Tests/FhirApi/Issue561GuideScopeTests.cs`（詳細で目安を読む・出す範囲。#561） |
 | 目安一覧読み | `tests/Zero.Api.Tests/FhirApi/Issue561ListReadTests.cs`（一覧で目安を読む患者。実装の試験。#561） |
@@ -287,6 +291,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 - 確かめている試験（台帳の登録。#557。開いている患者と違う患者を登録しない）：台帳登録 `EN3_lookup_of_patient_a_cannot_enroll_patient_b_and_the_refusal_is_recorded_on_the_lookup`・`EN4_correction_of_any_item_after_the_lookup_refuses_the_enrollment_without_showing_the_new_value`（氏名・カナ・生年月日・性別を1つずつ）・`EN6_a_used_lookup_with_different_content_is_409_and_another_patient_is_also_recorded_as_refused`・`EN23_the_refusal_is_recorded_even_when_the_connection_is_cut_while_refusing`・`ORDER_any_order_of_lookup_enroll_correct_end_and_resend_keeps_every_enrollment_tied_to_its_own_lookup`／台帳登録架空元 `EN4_enrollment_is_refused_and_recorded_when_the_patient_became_unusable_after_the_lookup`・`EN12_in_a_source_that_is_not_the_core_leading_zeros_belong_to_the_number_and_point_to_different_patients`／台帳登録DB `EN15_db_refuses_an_enrollment_pointing_to_a_lookup_of_another_patient_staff_or_tenant_and_a_second_use`・`EN15_db_refuses_to_change_or_clear_the_confirmed_lookup_of_an_enrollment`／台帳登録出入 `EN17_import_refuses_a_tampered_folder_as_a_whole_without_printing_values`／台帳登録画面受入「CE-2：…」の5件（前の患者の確かめ・台帳が、切り替えた後・ロックの後に届いても出さず、送らない）・「11.7 の2：確かめの応答の患者番号が開いている患者と違えば…」・「CE-3：窓に今の値と「変わった」を出し…」／台帳登録画面「CE-4・HZ-001：登録の応答が、別の患者を開いた後・札が外れた後（ロック）に届いても…」
 - 確かめている試験（文書の作成・確定・書き出し。#550 の A・B、`tests/Zero.Api.Tests/Documents/Issue550<略号>Tests.cs`）：PatientMatch `DOC03_HZ583_a_read_with_another_patient_or_encounter_is_a_409_at_every_read_and_a_denial_is_recorded`・`DOC31_HZ583_a_write_with_another_patient_or_another_encounter_is_a_409_changes_nothing_and_a_denial_is_recorded`・`DOC31_HZ583_creating_a_document_checks_the_patient_against_the_encounter_of_the_path`。
 - 確かめている試験（栄養指導の記録の画面。#1126。略号は「栄養指導の記録の画面」の節）：指導読み「NG-U9（NU1）…」（行の患者は、その行の記録の患者。同じ読みの印を出す）、指導記録「NG-U2（確定）・前書き2・HZ-001・HZ-532 …」（確定の窓に氏名・患者ID・生年月日）、指導の通し「HZ-010・HZ-007…」（確定の窓に、そのタブの患者の患者ID）、指導画面API `NG19_the_age_and_the_same_kana_mark_of_an_unread_row_are_those_of_its_own_patient`
+- 確かめている試験（受診中断の抽出。#1177）：当日の予約 `SAFETY_an_appointment_today_of_a_namesake_or_of_the_same_number_in_another_clinic_does_not_hide_the_patient`（氏名・生年月日が同じ別の患者の今日の予約、別の医療機関の同じ患者番号の患者の今日の予約で、この患者が抽出から隠れない）
 - まだ確かめていないこと：
   - 同じ読みの判定は「読みの鍵」の完全一致だけで、小さい字・濁点の違い（ッ／ツ、ヴ／ブ）や聞き違いは印にならない（#222 の1。範囲は architect が決める）。
   - 白黒での見分け、実機の画面での読みやすさ（`patients-ui.md` 12節の画面の確認。`ux-designer` に回っている）。
@@ -965,8 +970,17 @@ M2.5 の一本の流れ（`docs/specs/visit-flow.md`、#243）の設計で書き
 - 起こりうること：「受付済みなら診察前」と書いた比べや変換が、予診済みを診察中・終了として扱う。予診済みの受付を取り消せない、診察を始められない、FHIR に変換できない。
 - 害：受付一覧・会計連携・診察画面で受付が誤った状態に見え、診察や会計が抜ける。
 - 対策：`preinterview.md` 6.6、`visit-flow.md` 5.1・6.1。状態の符号は Reception の1か所（`EncounterStatusCodeNames`）から読み、画面は `isBeforeExamination` などの比べにまとめた。予診済みは `accepted` と `in_examination` の間の順に置いた。取り込みの遷移の一覧にも足した。
-- 確かめている試験：PI-08・PI-19（`web/src/records/exam.test.tsx`）、受付・FHIR の既存の試験。PI-11：サーバーは `PI11_every_encounter_status_has_a_code_that_round_trips_and_a_fhir_status`、画面は `web/src/records/preinterview.test.ts` の PI-11。取り込みの遷移は `Issue531PreinterviewExportTests` の往復（予診済みを通る3つの道）。
-- まだ確かめていないこと：予診済みからの取消で予約が予約済みに戻ること、予診済みから会計連携へ送れないこと（PI-08 の残り）。`billing/format.ts`・`reception/format.ts` の予診済みの扱いは画面の試験で確かめていない。
+- 確かめている試験：
+  - 診察の開始と記録の確定：`Issue531PreinterviewTests.PI08_start_examination_and_finalize_record_proceed_from_pre_examined`（API）。画面は `web/src/records/exam.test.tsx` の「PI-19（#531）」（予診済みの受付に［診察を始める］が出て、押すまで S の欄は読むだけで、押すと診察の開始を送る）。受付・FHIR の既存の試験。
+  - 受付の取消と予約：`Issue531PreExaminedAppointmentTests.PI08_cancelling_a_pre_examined_encounter_made_from_an_appointment_returns_the_appointment_to_booked`（予診が生きている間は 409 で予約は来院のまま。予診を取り消した後は受付を取り消せて、予約が予約済みに戻る）。
+  - 会計連携：`Issue531PreExaminedBillingTests` の2件（API）。来院の送信と中途データの送信は、予診済みの受付が拒まれ、何も送られない。レセコンで会計済みでも、会計済みの確かめは 409 `encounter-not-finished` で拒まれ、予診済みのまま。
+  - 状態の変換：PI-11。サーバーは `PI11_every_encounter_status_has_a_code_that_round_trips_and_a_fhir_status`、画面は `web/src/records/preinterview.test.ts` の PI-11。
+  - 画面の状態の比べ：`web/src/records/preinterview.test.ts` の「PI-19：予診済みは「診察を始める前」の側に入り…」。会計の表示は `web/src/reception/preExaminedDisplay.issue531.test.ts` の6件（受付一覧の会計連携の列・絞り込み・要対応の件数・待ち時間・取消の可否と、画面Bの案内の、関数が返す値）。
+  - 取り込みの遷移：`Issue531PreinterviewExportTests` の往復（予診済みを通る3つの道）。
+- まだ確かめていないこと：
+  - 来院の送信と中途データの送信で、受付の状態による拒否が予診済みに効くこと。上の試験の予診済みの受付には確定した記録がなく、状態の比べを崩しても2つの送信は拒まれて試験が落ちない。
+  - 会計の結果の照会のときの自動の会計済みが、予診済みの受付を進めないこと。
+  - 会計の表示（`billing/format.ts`・`reception/format.ts`）が、受付一覧と画面Bに出た形。試験は関数が返す値だけを見ている。
 
 ### HZ-135 取り込みで、予診が別の患者・別の日・別の職員に結び付く
 
@@ -1514,6 +1528,9 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験（画面の置き場所。#562）：検査漏れ画面「12.3 K1：拾えない漏れの1行と、説明の全文（HZ-202・HZ-216・HZ-227）」の「%s：受診中断と検査の両方の例が出る」（使っている条件の6通りの文）・「1つも使っていない・設定が読めない：例を並べず、何も拾っていないと書く」・「検査の条件を%s：説明の全文が表の下に畳まずに出て、［説明を見る（N件）］で見出しにフォーカスが移る」。全文は架空の説明の文で確かめていて、サーバーの受診中断の文が画面に出ることは通しで見ていない
 - 対策（次回の目安。#561）：3つ目の条件として、台帳の患者のうち、次回の目安の日から決めた日数がたっても、その後の予約がない患者を拾う（REQ-813、`next-visit-follow-up.md` 5.1。既定は使わない）。C2 を使っていなくても、目安のある患者は、予約を取り消した・取らなかったのどちらでも拾える。
 - 確かめている試験（#561）：目安抽出一致 `NB1_all_20_rows_of_the_table_give_the_same_patients_guide_date_encounter_and_category_as_the_list_of_the_main_system`／目安抽出拾い `NB2_the_guide_is_picked_on_the_nth_day_in_japan_time_and_not_on_the_day_before`／目安抽出順番 `NB13_after_every_extraction_in_any_order_the_answers_match_the_main_system_no_overdue_patient_is_lost_and_nobody_absent_can_be_closed_as_visited`／目安抽出文 `The_limitations_do_not_contradict_the_guide_condition_and_call_the_list_by_the_name_on_the_screen`（API の限界の文）／目安一覧設定画面「%s：目安の例が出る」・「R2：%s（予定の超過を使わない）では、予約したが来院しなかった患者も拾えないと書く」・「最終受診からの期間を使うときは、目安の条件を足しても今の文のまま」・「次回の目安だけを使う医療機関で、設定が読めないときは「何も拾っていない」と書く」（表の上の1行）
+- 対策（今日の予約。#1177）：最終受診からの期間（C2）は、今日来るはずの予約がある患者を、その日だけ拾わない（要らない作業を減らすため。HZ-218）。拾い漏れにしないために、来院せず・取り消し・誤登録・仮の予約・空き待ちは数えず、その日のうちに拾う。来なければ、予約の状態が何のままでも翌日に拾う（`care-followup.md` 6.3）。条件の表示の文にも「今日来る患者は除く」と出す。
+- 確かめている試験（#1177）：当日の予約 `AC2_a_patient_who_did_not_come_is_picked_on_the_next_day_whatever_the_appointment_became`（翌日の予約の状態8通り）・`AC2_a_patient_who_did_not_come_is_picked_even_if_nobody_opened_the_list_on_the_day`・`AC1_AC2_a_patient_with_no_visit_in_the_lookback_is_not_picked_on_the_day_of_the_appointment_but_on_the_next_day`・`AC1_AC2_today_ends_at_midnight_in_japan_time`・`AC1_AC2_with_the_overdue_condition_in_use_the_patient_is_held_on_the_day_and_picked_by_C2_on_the_next_day`・`AC2_after_the_task_was_closed_the_patient_is_not_picked_on_the_day_and_is_picked_again_when_she_does_not_come`・`AC3_a_no_show_cancelled_or_mistaken_appointment_today_does_not_hide_the_patient_on_that_day`・`AC3_a_patient_held_in_the_morning_is_picked_on_the_same_day_once_the_appointment_is_no_show_cancelled_or_mistaken`・`AC3_with_two_appointments_today_the_patient_is_held_only_while_one_of_them_is_still_expected`・`AC5_…`（次回の目安・予定の超過の答えは変わらない）・`FAILURE_when_the_source_fails_on_the_next_day_nothing_is_written_and_the_patient_is_picked_once_it_recovers`・`SAFETY_an_appointment_today_of_a_namesake_…`／当日の予約順番 `ORDER_in_any_order_an_expected_patient_gets_no_new_task_and_an_absent_patient_is_never_lost_nor_closed_as_visited`（種3つ）／当日の予約本体 `AC1_AC2_AC3_with_the_main_system_as_source_the_morning_list_is_empty_and_only_those_who_did_not_come_are_picked`／当日の予約実装 `The_text_of_the_condition_says_that_a_patient_expected_today_is_not_picked`
+- 残る危険（#1177）：来なかった患者を見つけるのが最大1日遅れる。別の用件・別の診療科の今日の予約でも、その日は拾わない（診療科で絞っていないため。HZ-216 と同じ形で、1日だけ）。
 - 集計（#558）：画面K9の上の説明で、条件を使っていても拾えない患者・指示があることと、いまの条件での説明への導線を出す（集計画面 `HZ-253・HZ-255：期間といまを分け、開いても抽出を動かさず、null は0件と出さない` は抽出を動かさないことを確かめる。説明の文は撮影で確かめた）。
 - まだ確かめていないこと：C2 も次回の目安の条件も使わない設定（既定）のままだと、この患者は拾えない（対策の限界。使っていないことは条件の表示と `limitations` に出す）。受診を診療科で絞るかは、#273 で「絞らない」と決め、条件の表示に出すことにした（試験は継続通し `HZ_range6_visit_after_the_appointment_for_another_reason_counts_as_a_visit_and_the_limitation_is_shown`）。その結果、予定日の後に別の用件で受診した患者・別の用件の先の予約がある患者が拾えない危険は HZ-216 に分けた。表の上の1行と表の下の全文を、職員が読むか（試験では分からない）。
 
@@ -1531,6 +1548,9 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験（次回の目安。#561）：目安抽出文 `Closing_a_task_that_was_picked_only_by_the_last_visit_lets_the_guide_create_a_new_one`・`S2_3_when_the_last_visit_also_became_too_old_while_the_task_was_open_a_new_task_is_created`
 - 対策（検査漏れの作業。#562）：片付いたかを、作業でなく指示ごとに、患者のいま有効な登録の対応済みの作業で決める。取り消した作業、閉じた後の誤記の印、「結果を確かめた」で閉じた後の結び付けの取消、なくなった予約では、片付いたとしない（`missed-lab-follow-up.md` 5.3）。
 - 確かめている試験（#562）：検査漏れ抽出 `LM7_the_same_order_is_picked_again_when_the_close_no_longer_settles_it`（取消・誤記の印・結び付けの取消の3通り）・`LM7_an_order_closed_with_a_booking_is_picked_again_when_the_booking_is_lost_or_14_days_after_its_day_without_a_result`（予約の取り消し・来院せず・誤登録・予約の後も結果なしの4通り）／検査漏れ順番 `LM14_after_every_extraction_each_overdue_order_is_in_the_open_task_or_counted_outside_it_or_settled_in_the_current_enrollment`（種4つ）／検査漏れ出入 `LM13_import_refuses_a_tampered_missed_lab_row_as_a_whole_and_does_not_show_its_values`（前の登録・別の患者・開いた作業・種類の違う作業を指す「閉じた後も」を拒む）
+- 対策（今日の予約。#1177）：受診の途切れで拾い、予約を取って対応済みで閉じた患者は、その予約の当日、新しい作業を作らず「閉じた後も残っている患者」に出す。来なければ翌日に新しい作業を作る。取り消した作業の後は、欄に出さず、同じ日に作る（`next-visit-follow-up.md` 5.6・5.7 の31〜34）。
+- 確かめている試験（#1177）：当日の予約 `AC2_after_the_task_was_closed_the_patient_is_not_picked_on_the_day_and_is_picked_again_when_she_does_not_come`（閉じ方4通り × 当日の来院せず・翌日）・`AC2_after_the_task_was_closed_a_patient_who_came_on_the_day_leaves_the_closed_list_and_is_not_picked`
+- 残る危険（#1177）：予約を取って閉じた患者が、予約の当日の朝、来院するまで「閉じた後も残っている患者」の欄に出る。欄の行には予約の日が出ないので、閉じた作業を開いて予定の経過を見ないと、その日に来る患者だと分からず、要らない電話をしうる。担当のある作業は増えず、来院すれば次の抽出で欄から消える。欄からも消して漏らすより、害が小さい側に倒した。
 - 集計（#558）：取り消した作業は理由ごとの件数で出し、「閉じた後も残っている患者」は種類ごとの件数と、更新した抽出の日時を付けて出す（集計API `MT1_MT10_架空の1か月の数が手で数えた値と一致し_患者も作業も出ない`・`MT16_いまの数の日時は_その数を更新した抽出の日時で_確かめていなければnull`）。
 - まだ確かめていないこと：本体へ書き戻す場合（#308 の拡張）の判定。事実の指紋が予定の日時を含まないため、日時だけを変えた取り直しで拾い直さない場合は HZ-217 に分けた。「閉じた後も残っている患者」の欄を画面に出すこと（M5-02）。欄の患者には担当がいないので、欄の件数を一覧の上と集計に出して人の目に入るようにする（REQ-805 の4、REQ-811 の1。PR #565 の臨床安全レビュー推奨2）。これも M5-02・M5-04 で確かめる。
 
@@ -1715,8 +1735,10 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 害：早く拾う側では、要らない連絡が増え、職員が一覧を読み飛ばすようになる（アラート過多。Notion 11）。遅く拾う側では、受診の途切れに気づくのが遅れる。
 - 対策：C1（予定の超過）を主に使い、予定のある患者は予定の日を基準に拾う。C2 は予定を立てていない患者の受け皿にする（REQ-803 の1、`care.md` の「外れていたら困る前提」の2）。値の候補を2つ（42日・180日）出典つきで出し、設定の既定は使わない（ADR-0014）。患者ごとの間隔は「次回の目安」による抽出（REQ-813。#561）で扱う：患者ごとの目安の日から数えるので、間隔が違っても同じ日数だけ遅れて拾う。
 - 確かめている試験（#561）：目安抽出拾い `NB15_with_4_8_and_12_week_intervals_everyone_is_picked_n_days_after_the_guide_while_the_last_visit_alone_picks_too_early`（4・8・12週の架空の3人。次回の目安では全員が目安の日から N 日後、C2 だけでは間隔の長い患者を早く拾う）
-- 確かめている試験（C2 だけを使うときの全体）：まだない（C2 の境界は継続通し `AC_boundary_C2_is_picked_at_exactly_42_days_not_at_41_E2_S03_S04` で確かめているが、間隔の違う集団での拾いすぎ・拾い漏れは確かめていない）
-- まだ確かめていないこと：受診の間隔が違う架空の集団での実演（`care.md` の前提2の確かめ方。M5-05 の報告）。#561 で比べたのは3人だけで、集団の大きさでの拾いすぎの数は数えていない。目安を記録していない患者は、今も C2 に頼る。
+- 架空の集団で数えた結果（#559 の報告 `docs/research/care-followup-through-report.md` 2.3節。製品の判定の関数に、4週・8週・12週ごとに通う34・33・33人を1日ずつ当てた。自動の試験ではない）：C2 が42日だと、通い続けている8週・12週ごとの66人を、次の受診の前に拾った（予約のある人は、来院の前に一覧を開いたとき）。90日だと最大6人、180日だと0人。来なくなった4週ごとの患者で予約のない人を拾うのは、90日で62日、180日で152日遅れた。1つの日数では、早すぎと遅すぎを両方は避けられない。次回の目安（14日）と予定の超過（14日）を組で使うと、早すぎは0人、遅れは全員14日だった。
+- 対策（今日の予約。#1177）：上の66人のうち、予約のある人は、予約の当日の朝に拾われていた。C2 は、今日来るはずの予約がある患者を、その日は拾わない（`care-followup.md` 6.3）。開いている作業があれば、印の文に「今日の予約があり…」と出し、「先の予約がない」と読んで、その日に来る患者へ電話しないようにする。
+- 確かめている試験（#1177）：当日の予約 `AC1_a_patient_with_an_appointment_today_and_no_visit_yet_is_not_picked_by_C2_while_a_patient_without_one_is`・`AC1_AC2_a_patient_with_no_visit_in_the_lookback_is_not_picked_on_the_day_of_the_appointment_but_on_the_next_day`・`AC1_AC2_today_ends_at_midnight_in_japan_time`・`AC1_AC2_with_the_overdue_condition_in_use_the_patient_is_held_on_the_day_and_picked_by_C2_on_the_next_day`・`AC3_with_two_appointments_today_the_patient_is_held_only_while_one_of_them_is_still_expected`・`AC5_with_both_conditions_an_appointment_today_holds_only_the_C2_reason`／当日の予約順番 `ORDER_in_any_order_…`（種3つ）／当日の予約本体 `AC1_AC2_AC3_with_the_main_system_as_source_…`／当日の予約実装 `The_mark_says_there_is_an_appointment_today_only_while_the_patient_is_still_expected`
+- まだ確かめていないこと：#1177 で直した後の、同じ集団での数え直し。人数の割合と来院のずれは実験で置いた値で、実際の診療所での割合は分からない。予約を取っていない患者は、今も間隔の長い人を早く拾う。目安を記録していない患者は、今も C2 に頼る。
 
 ### HZ-219 まだ条件に当たる患者の作業を、「受診を確かめた」で閉じる
 
@@ -1728,6 +1750,8 @@ HZ-157〜166 は、受付の状態の手での戻し・表示名・絞り込み�
 - 確かめている試験（#561）：目安抽出場面 `NB10_each_scene_of_the_table_gives_its_mark_its_way_to_close_and_what_the_next_extraction_does`（場面ごとに 200 か 422 か）・`NB10_scene_16_a_task_that_could_be_confirmed_loses_that_when_the_patient_cannot_be_judged_and_the_others_are_still_written`／目安抽出DB `Db_allows_a_found_visit_or_booking_only_on_a_missed_visit_task_that_was_judged`／目安抽出順番 `NB13_…`／継続画面 `#561・HZ-219：…`（印があっても `visitConfirmable` が偽なら選べず、理由の文が出る）
 - 対策（画面。#561、`next-visit-follow-up.md` 12.3）：閉じる窓は、選べない理由を場合ごとに書き分け、受診中断の条件を1つも使っていないと分かっているときと、台帳の登録を終えたときは、［抽出し直す］を案内しない。次回の目安の漏れが残るときは、今の事実と「閉じた後：」を知らせ、受診の日付がなければ受診があったとは書かない。422 で断られた後は、閉じていないことと選び直すことを出す。
 - 確かめている試験（画面と文。#561）：目安閉じる画面「4.1「受診を確かめた」を選べない理由（HZ-219）」の各試験・「4.2 の1段落目（S1）：受診の日付がないのに、受診があると読める文を出さない（HZ-219）」の各試験・「「受診を確かめた」が 422 で断られた：…」／目安画面実装「R1 の後半：受診中断の条件を1つも使っていないとき、効かない［抽出し直す］を頼まない（HZ-219）」の各試験／目安抽出文 `The_text_of_the_mark_only_says_what_was_confirmed`・`S2_2_a_booking_cancelled_after_the_last_extraction_leaves_the_visit_confirmable_without_any_visit_and_a_new_task_is_created`／通し（目安）「V-51：K6 で、…」（知らせの全文と閉じ方の並びが、低い画面でも見える）
+- 対策（今日の予約。#1177）：C2 が今日来るはずの患者を拾わなくなっても、開いている作業の印は、来院が確かめられるまで外さず、「受診を確かめた」では閉じられない。ほかの条件で拾った作業でも、受診の後にまた C2 の日数がたっていれば同じ（`next-visit-follow-up.md` 5.4・5.5、5.7 の31〜35）。
+- 確かめている試験（#1177）：当日の予約 `AC4_on_the_day_of_the_new_appointment_the_open_task_keeps_its_mark_and_cannot_be_closed_as_visited_until_the_patient_comes`（その後に受診・来院せず・取り消し・翌日）・`AC4_an_appointment_marked_as_arrived_without_a_visit_record_does_not_clear_the_open_task`（未確定と、来院の印だけの予約）・`AC5_the_mark_of_a_task_picked_by_the_guide_on_the_day_of_an_appointment_is_unchanged`／当日の予約順番 `ORDER_in_any_order_…`／当日の予約実装 `A_task_whose_patient_lapsed_again_cannot_be_closed_as_visited_just_because_of_an_appointment_today`（予定の超過・次回の目安で拾った作業）・`The_mark_says_there_is_an_appointment_today_only_while_the_patient_is_still_expected`・`The_mark_of_a_task_picked_by_the_overdue_condition_also_says_there_is_an_appointment_today`
 - 残る危険（#561）：閉じる窓の知らせを読んでも、最後の抽出の古い値のまま「受診を確かめた」で閉じられる（画面は知らせるだけで、選ぶことは止めない）。目安の後に予約がある・来院しなかった予約がある状態（目安が「予約なし」でない）では、知らせ自体が出ない。どちらも、抽出の印が古いまま閉じられるという前からある形（HZ-225）。
 - 残る危険（#561）：来院しなかった予定だけの条件（C1）で拾った作業は、その予定が後から「取り消し」「誤登録」に直されると、受診がなくても「条件に当たらなくなった」になり、「受診を確かめた」で閉じられる（`next-visit-follow-up.md` 14節の1）。
 - 集計（#558）：対応済みの数は閉じ方の内訳と並べ、「受診した人数ではありません」を出す。閉じ方ごとに一覧へ降りられる（集計API `MT8_期間のすべての数から降りた一覧の行の数が一致し_件数と行の形は変わらない`）。
@@ -4055,4 +4079,6 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 2026-12-25：#546 の試験の PR #1213 に合わせ、HZ-611・623 に同時の試験を書き、「同時の試験はない」の記述を置き換えた。HZ-611 の V-QI-11 の試験の名前と範囲を直し、アレルギーと服用中の薬が両方変わると 1366×660 で血圧の値が面の外に出る不具合（直していない。#546）を残る危険に書いた。節の冒頭の V-QI-10 の記述を直し、略号に問診同時を足した（書き手は analyst）。
 - 2026-12-25：#1138（診察の記録の確定へ進む保存を待つ間に書き足した文が消える）の実装の PR #1221 に合わせ、HZ-186 に元の記録とその訂正の起こりうること・対策・確かめている試験を足して見出しを広げ、「元の記録の確定は確かめていない」の記述を外した（起こる場面と守り方が追記と同じなので、行を分けない）。HZ-104 に断られた理由の知らせ、HZ-110 に読み直しを待つ間に書いた文の対策と試験を、HZ-187 に試験を1つ足した（書き手は analyst）。
 - 2026-12-26：#546 の画面QS（問診の項目の設定）の実装の PR #1238 に合わせ、`questionnaire-intake.md` 17.19 の8 の候補 QS-a〜e を HZ-626〜630 として足した（試験の名前にある QS-a〜e は、この順でこの番号に当たる）。HZ-610・612・624・625 に、項目の設定・項目の名前・項目の一覧の読み直しの対策と試験、まだ確かめていないことを足し、略号に問診項目設定など6個を足した（書き手は analyst）。同じ PR で、HZ-628 に札の文の試験を足し、「試験はない」の記述を外した（書き手は開発担当）。
+- 2026-12-26：#1177（今日の予約がある患者を C2 で拾わない）の実装の PR で、HZ-001・202・203・218・219 に対策・確かめている試験・残る危険を足した。HZ-218 に #559 の報告 2.3節の架空の100人の結果を写し、「集団での拾いすぎは数えていない」の記述を置き換えた。略号に当日の予約の4つを足した（書き手は開発担当）。
 - 2026-12-26：#1201（下書きが替わった直後に［下書きを破棄する］を押すと、見ていない下書きを破棄しうる）の実装の PR で、HZ-187 に、窓を開く前に替わる順番・対策・確かめている試験・残る危険を足した。同じ PR で扱った PR #1221 の申し送りとして、HZ-102 に画面が消えた後の保存・破棄・読み直しを送らないこと、HZ-110 に先に終わった保存の文を消さないことと書き直しの応答を待つ間の文、HZ-186 に変換の途中の通し試験と、確定へ進む保存に時間切れがないこと（本番前）を書いた（書き手は analyst でなく開発担当）。
+- 2026-12-26：#531 の残りの試験の PR #1240 に合わせ、HZ-134 の「確かめている試験」を API と画面の試験の名前・確かめた範囲に書き分けた。予約が予約済みに戻ることと、画面の試験がないという記述を外し、会計連携の送信の状態の比べ・自動の会計済み・画面に出た形を「まだ確かめていないこと」に残した（書き手は analyst）。

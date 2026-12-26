@@ -89,7 +89,7 @@ function busyList(): Json[] {
 /** 4つの条件を全部使う。名前・文・並びは CareReadEndpoints.cs の写し。 */
 const conditions = [
   { kind: 'appointment_overdue', name: '予定の超過', inUse: true, source: 'stored', text: '最後の予定の日から14日以上たっても受診がなく、先の予定がない' },
-  { kind: 'since_last_visit', name: '最終受診からの期間', inUse: true, source: 'stored', text: '最後の受診から14日以上たち、先の予定がない（400日以内に受診がなければ、すぐに拾う）' },
+  { kind: 'since_last_visit', name: '最終受診からの期間', inUse: true, source: 'stored', text: '最後の受診から14日以上たち、先の予定がない（400日以内に受診がなければすぐ拾う。今日来る患者は除く）' },
   { kind: 'lab_order_without_result', name: '検査の結果なし', inUse: true, source: 'stored', text: '検査の日から14日以上たっても、指示に結び付いた結果がない' },
   { kind: 'next_visit_unbooked', name: '次回の目安', inUse: true, source: 'stored', text: '医師が記録した次回の目安の日から14日以上たっても、目安の後の予約がない' },
 ]
