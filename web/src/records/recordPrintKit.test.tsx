@@ -100,6 +100,10 @@ export class Server {
   prints: Reply[] = []
   /** 1つの版の読みを止める・差し替える（なければ台帳から）。 */
   versionRead: ((id: string) => Response | Promise<Response> | undefined) | null = null
+  /** 患者を開く読みを止める・差し替える（なければ台帳から）。 */
+  detailRead: ((patientId: string) => Response | Promise<Response> | undefined) | null = null
+  /** この台帳にない口の応答（取消の知らせの一覧など）。 */
+  extra: ((call: Call) => Response | undefined) | null = null
   /** どの読みも 401（セッションの失効）。 */
   expired = false
   pages = 1
@@ -182,7 +186,7 @@ export class Server {
     })
   }
 
-  private detail(p: Person): Response {
+  detail(p: Person): Response {
     return json({
       ...p, hasSameKana: true, hasActiveIdentityLink: false, demographicsVersion: { versionId: `v-${p.patientId}`, version: 1, changeKind: 'registration', recordedAt: '2026-12-01T00:00:00Z', recordedBy: doctor }, postalCode: null, address: null, phone: null,
       registeredAt: '2026-12-01T00:00:00Z', registeredBy: doctor, identityLinks: [], pendingCorrectionReview: false, versions: [], identityLinkHistory: [],
@@ -210,6 +214,8 @@ export class Server {
     if (path === '/api/patients/correction-reviews/count') return json({ count: 0 })
     if (path === '/api/system/status') return json({ status: 'ok', instanceId: 'x', instanceCreatedAt: '2026-12-01T00:00:00Z', applicationVersion: '0' })
     if (this.expired) return new Response('', { status: 401 })
+    const extra = this.extra?.(call)
+    if (extra !== undefined) return extra
     if (path === '/api/patients/search') return json({ results: people.filter((p) => Number(p.patientNumber) === Number(call.body.patientNumber)).map((p) => ({ ...p, hasSameKana: true, hasActiveIdentityLink: false })), truncated: false })
     if (method === 'POST' && path.endsWith('/prints')) return (this.prints.shift() ?? (() => this.created(path)))(call)
     const history = /^\/api\/record-history\/([^/]+)$/.exec(path)
@@ -228,7 +234,7 @@ export class Server {
     if (lab) return this.labResults(people.find((p) => p.patientId === lab[1])!)
     const patient = /^\/api\/patients\/([^/]+)$/.exec(path)
     const found = people.find((p) => p.patientId === patient?.[1])
-    if (found !== undefined && method === 'GET') return this.detail(found)
+    if (found !== undefined && method === 'GET') return this.detailRead?.(found.patientId) ?? this.detail(found)
     return new Response('', { status: 404 })
   }
 }
@@ -270,7 +276,8 @@ export function start(records: Rec[], session: Session = physician): Server {
 
 export function stop(): void {
   cleanup()
-  document.getElementById('slip-print')?.remove()
+  // 紙を直に置く作りでも、次の試験に残さない
+  document.body.replaceChildren()
   vi.unstubAllGlobals()
   vi.useRealTimers()
 }
