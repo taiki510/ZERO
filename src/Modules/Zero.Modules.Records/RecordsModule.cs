@@ -39,6 +39,8 @@ public static class RecordsModule
         "records.nutrition_record_read", "records.nutrition_record_void_ack",
         // 確定した版の引用（#535、record-quotations.md 5.1）
         "records.record_version_quotation",
+        // 記録の版を刷った事実（#550、documents.md 7.4.4）
+        "records.record_version_print", "records.record_version_print_lab_link",
     ];
 
     /// <summary>

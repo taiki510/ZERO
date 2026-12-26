@@ -31,6 +31,12 @@ internal sealed record LiveReportSummary(
     /// <summary>「別の報告で結び付けの取消あり」の印（取り込みメモ 6.4.1 の API の3。#1145）。読む職員の全員に返す。</summary>
     public bool SameSpecimenUnlinked { get; init; }
 
+    /// <summary>
+    /// 同じ検体かもしれない別の報告の、この患者への結び付けの取消が1つでもあるか（documents.md 7.4.2 の (b)）。<see cref="SameSpecimenUnlinked"/> と違い、別の報告が
+    /// 結び付け直されていても真のまま（結び付け直しだけでは疑いは解けない）。画面の印には使わない。
+    /// </summary>
+    public bool SameSpecimenUnlinkExists { get; init; }
+
     /// <summary>同じ検体と見なす条件（6.2.1）の材料。</summary>
     public LabResultMatching.LinkFacts LinkFacts => new(LinkId, ReportId, LinkNo, PatientId, LabOrderId, CollectedOn, OrderRefText);
 }
@@ -229,7 +235,11 @@ internal sealed partial class LabResultStore
     {
         var rows = await LiveReportRowsAsync(patient, report, ct);
         var undone = (await UndoneLinksOfPatientsAsync(rows.Select(r => r.PatientId).Distinct().ToList(), ct)).ToLookup(u => u.Link.PatientId);
-        return rows.Select(r => SameSpecimenUnlinked(r.LinkFacts, undone[r.PatientId]) ? r with { SameSpecimenUnlinked = true } : r).ToList();
+        return rows.Select(r => r with
+        {
+            SameSpecimenUnlinked = SameSpecimenUnlinked(r.LinkFacts, undone[r.PatientId]),
+            SameSpecimenUnlinkExists = RemovedOfSameSpecimen(r.LinkFacts, undone[r.PatientId]).Any(),
+        }).ToList();
     }
 
     private Task<List<LiveReportSummary>> LiveReportRowsAsync(Guid? patient, Guid? report, CancellationToken ct) =>

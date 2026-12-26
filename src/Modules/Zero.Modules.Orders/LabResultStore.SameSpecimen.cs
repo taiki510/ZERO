@@ -73,7 +73,11 @@ internal sealed partial class LabResultStore
     /// 「別の報告で結び付けの取消あり」の印（6.4.1 の API の3）：同じ検体と見なせる別の報告の取消が1つ以上あり、そのうち、今その患者に結び付いていないものがある。
     /// </summary>
     public static bool SameSpecimenUnlinked(LabResultMatching.LinkFacts live, IEnumerable<PatientUndoneLinkRow> undone) =>
-        undone.Any(u => !u.NowLinkedToThisPatient && LabResultMatching.SameSpecimen(live, u.Link) is not null);
+        RemovedOfSameSpecimen(live, undone).Any(u => !u.NowLinkedToThisPatient);
+
+    /// <summary>患者の取り消した結び付けのうち、<paramref name="live"/> と同じ検体かもしれない別の報告のもの（結び付け直されているものも含む）。</summary>
+    private static IEnumerable<PatientUndoneLinkRow> RemovedOfSameSpecimen(LabResultMatching.LinkFacts live, IEnumerable<PatientUndoneLinkRow> undone) =>
+        undone.Where(u => LabResultMatching.SameSpecimen(live, u.Link) is not null);
 
     /// <summary>
     /// 患者への結び付けのうち、@me が確認したか対応を指示したもの（取り消し済みを含む）。取消の知らせの相手と、既読にできる人（7.6）を決めるのに使う。既読の条件は、
