@@ -29,6 +29,8 @@ type Key = { recordId: string; versionNumber: number; attemptNumber: number }
 type Text = { subjective: string; plan: string }
 type Live = Key & Text & { revision: number }
 type How = 'discarded' | 'finalized'
+/** 画面を開いたときに欄に出ている（医師が見ていた）下書きの文。 */
+const seenText: Text = { subjective: '頭が重いという架空の訴え', plan: '' }
 const idOf = (k: Key) => `${k.recordId}・第${k.versionNumber}版・試み${k.attemptNumber}`
 
 function gate() {
@@ -59,9 +61,8 @@ class Server {
   private records = 1
 
   constructor(kind: Kind) {
-    const text = { subjective: '頭が重いという架空の訴え', plan: '' }
-    this.live = { recordId: 'r-1', versionNumber: 1, attemptNumber: 1, revision: 3, ...text }
-    if (kind.startsWith('訂正')) this.end('finalized', text)
+    this.live = { recordId: 'r-1', versionNumber: 1, attemptNumber: 1, revision: 3, ...seenText }
+    if (kind.startsWith('訂正')) this.end('finalized', seenText)
     vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) => this.answer(String(input), init?.method ?? 'GET', typeof init?.body === 'string' ? (JSON.parse(init.body) as Json) : {})))
   }
 
@@ -143,8 +144,11 @@ type Kind = (typeof kinds)[number]
 const howOf = (kind: Kind): How => (kind.includes('確定して') ? 'finalized' : 'discarded')
 
 const other: Text = { subjective: 'せきが続くという架空の訴え', plan: '' }
+/** 見ていた下書きと同じ文から始まり、P だけが違う。訂正の下書きはサーバーが最新の版の4欄を写して作るので、作り直した訂正はこの形になりやすい。 */
+const sameStart: Text = { ...seenText, plan: '次回に採血という架空の計画' }
 const settle = (ms = 40) => act(async () => new Promise<void>((resolve) => setTimeout(resolve, ms)))
 const S = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: /^S（患者の訴え）/ })
+const P = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: /^P（/ })
 const discardButton = () => screen.queryByRole<HTMLButtonElement>('button', { name: '下書きを破棄する' })
 const theButton = () => screen.getByRole<HTMLButtonElement>('button', { name: '下書きを破棄する' })
 const theDialog = () => screen.queryByRole('dialog', { name: '下書きを破棄する' })
@@ -199,7 +203,7 @@ async function goThrough() {
 
 /** 書き足して［下書きを破棄する］へ移ったところで、別の画面の操作に当たって保存が断られ、欄が別の下書きに替わる。 */
 async function replaceWhile(server: Server, kind: Kind, move: () => void, text: Text | null = other) {
-  type('この画面で書き足した文')
+  type(`${seenText.subjective}に書き足した文`)
   server.saveGate = gate()
   move()
   await settle()
@@ -332,8 +336,11 @@ describe('REQ-320・HZ-187：替わったことの知らせで、欄に出てい
 })
 
 describe('REQ-320・HZ-187：破棄の窓で、どの下書きを破棄するのかが見分けられる（#1201）', () => {
-  /** 窓の文だけで見分けられる：その下書きに書かれた文の書き出しが出ているか、この画面で書いていたものとは別の下書きだと書いてある。種類と時刻だけでは足りない。 */
-  const told = (text: Text) => new RegExp(`${(text.subjective + text.plan).slice(0, 5)}|別の画面で|別の下書き`)
+  /**
+   * 窓の文だけで見分けられる：その下書きにだけある文の書き出しが出ているか、この画面で書いていたものとは別の下書きだと書いてある。種類と時刻だけでは足りない。
+   * S が見ていた下書きと同じなら、S の書き出しが出ていても見分けられないので、違っている P の文だけを数える。
+   */
+  const told = (text: Text) => new RegExp(`${(text.subjective === seenText.subjective ? text.plan : text.subjective + text.plan).slice(0, 5)}|別の画面で|別の下書き`)
 
   /** 知らせを読んだ後に押し直して窓を開く（替わった直後の1回目の押下は受けない作りでもよいので、間を空けて2回まで押す）。 */
   async function openAfterReading(): Promise<HTMLElement> {
@@ -348,6 +355,7 @@ describe('REQ-320・HZ-187：破棄の窓で、どの下書きを破棄するの
   const fields: [string, Text][] = [
     ['S', other],
     ['P だけ', { subjective: '', plan: '次回に採血という架空の計画' }],
+    ['見ていた下書きと同じ S と、違う P ', sameStart],
   ]
   it.each(kinds.flatMap((kind) => fields.map(([field, text]) => [kind, field, text] as const)))(
     '%s（同じ分に保存。%sに文がある）：知らせの後に開き直した窓で、見ていた下書きと違うものだと分かり、そのまま進めばその下書きだけを破棄できる',
@@ -355,6 +363,7 @@ describe('REQ-320・HZ-187：破棄の窓で、どの下書きを破棄するの
       const server = await open(kind)
       await replaceWhile(server, kind, moveByTab, text)
       const next = idOf(server.live!)
+      expect([S().value, P().value], '欄が替わった').toEqual([text.subjective, text.plan])
       const dialog = await openAfterReading()
       expect(dialog.textContent).toMatch(told(text))
       await goThrough()
@@ -362,14 +371,16 @@ describe('REQ-320・HZ-187：破棄の窓で、どの下書きを破棄するの
     },
   )
 
-  it.each([kinds[0], kinds[2]])('%s。それを知らずにこの画面で破棄して別の下書きが開き、続けて破棄しようとした：窓で、いま破棄したものとは違う下書きだと分かる', async (kind) => {
+  it.each(
+    [kinds[0], kinds[2]].flatMap((kind) => [[kind, '違う S', other] as const, [kind, '見ていた下書きと同じ S と、違う P', sameStart] as const]),
+  )('%s（%s）。それを知らずにこの画面で破棄して別の下書きが開き、続けて破棄しようとした：窓で、いま破棄したものとは違う下書きだと分かる', async (kind, _field, text) => {
     const server = await open(kind)
-    server.end('discarded', other)
+    server.end('discarded', text)
     pressDown()
     await release(1)
     await goThrough()
-    expect(S().value).toBe(other.subjective)
-    expect((await openAfterReading()).textContent).toMatch(told(other))
+    expect([S().value, P().value], '欄が替わった').toEqual([text.subjective, text.plan])
+    expect((await openAfterReading()).textContent).toMatch(told(text))
   })
 
   it('見ていた下書きのままなら、窓に「別の下書き」と書かず、1回押せば開いて、その下書きだけを破棄できる（マウス・キーボード）', async () => {
