@@ -2,7 +2,7 @@
 // 受入条件の試験は *.acceptance.test.tsx（qa が実装より先に書いた）。ここには、受入テストにない振る舞いだけを置く。
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { answer, asClerk, asNurse, callsTo, disabled, entry, footButton, group, image, nav, once, openFromReception, openQuestionnaire, penicillin, problem, questionnaire, serve, show, shownImages, type Json } from './testkit.test'
+import { answer, asClerk, asNurse, callsTo, disabled, entry, footButton, group, image, nav, once, openConfirm, openFromReception, openQuestionnaire, penicillin, problem, questionnaire, run, serve, show, shownImages, type Json } from './testkit.test'
 
 const main = () => within(screen.getByRole('main'))
 const kindOf = (name: string) => screen.getByRole('radio', { name }) as HTMLInputElement
@@ -103,5 +103,25 @@ describe('HZ-605・HZ-006：取り消した受付からも、付け間違えた�
     const actions = within(screen.getByRole('region', { name: '選んだ行の操作' }))
     expect(actions.getByText('取り消した受付です。問診だけを開けます。')).toBeTruthy()
     expect(actions.getAllByRole('button').map((b) => b.textContent)).toEqual(['問診を開く'])
+  })
+})
+
+describe('UI-5-4・UI-7-6：確認済みにする窓は、履歴を待ってから開いても、現れた時点でフォーカスが［やめる］にある', () => {
+  it('窓が現れた瞬間に、フォーカスが後ろの問診の画面に残っていない', async () => {
+    serve({ 'e-1': questionnaire('q-1', penicillin) })
+    show(asNurse)
+    await openQuestionnaire('e-1')
+    // 開いた直後のフォーカスは、未入力の標準の項目（服用中の薬）の選択肢にある
+    await waitFor(() => expect(group('服用中の薬').getAllByRole('radio')).toContain(document.activeElement))
+    // 窓を足した描画の直後（ほかの処理が挟まる前）に呼ばれる。findBy で待つと、混んだときだけ見える隙間を見逃す
+    const atFirst: (Element | null)[] = []
+    const observer = new MutationObserver(() => {
+      if (atFirst.length === 0 && document.querySelector('[role="dialog"]') !== null) atFirst.push(document.activeElement)
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    const dialog = await openConfirm()
+    observer.disconnect()
+    expect(atFirst).toHaveLength(1)
+    expect(atFirst[0]).toBe(run(dialog, 'やめる'))
   })
 })

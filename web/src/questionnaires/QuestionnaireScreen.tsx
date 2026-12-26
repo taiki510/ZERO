@@ -2,6 +2,7 @@
 // 受付と開いた回（token）を key にして置く：患者・受付を切り替えると、読み・画像・書きかけ・送信中や結果の分からない操作を、丸ごと捨てる（HZ-006・HZ-007・HZ-113）。
 // 送信中に画面を離れたら、応答は使わず、続きの要求（作った問診への画像の移し）も送らない。どの書き込みも、この画面の患者と受付を名指しする。
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import { staffName, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
@@ -534,10 +535,14 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     }
     if (!live.current) return
     busy.current = false
-    setOperation(null)
-    if (latest.current.view?.phase !== 'ok') return
-    setMessage(null)
-    setDialog({ kind: 'confirm', q: current, history: h === null ? { status: 'failed' } : { status: 'ok', data: h }, notice: null })
+    if (latest.current.view?.phase !== 'ok') return setOperation(null)
+    // 応答を待った後の描画では、窓が出てからフォーカスが［やめる］へ移る（Dialog の useEffect）までに間が空き、混むと後ろの画面に残って見える。
+    // flushSync なら、窓を出すのとフォーカスを移すのが、ほかの処理を挟まずに終わる（UI-5-4・7-6）
+    flushSync(() => {
+      setOperation(null)
+      setMessage(null)
+      setDialog({ kind: 'confirm', q: current, history: h === null ? { status: 'failed' } : { status: 'ok', data: h }, notice: null })
+    })
   }
   const confirm = (of: Questionnaire) => {
     const { questionnaireId, body } = base(of.questionnaireId, of.changeNumber, newId())

@@ -75,6 +75,35 @@ describe('足す：前に押した要求が届いたか分からないまま、�
   })
 })
 
+describe('HZ-628（17.19 の4）：「項目を足す」の札に、アレルギーと薬は標準の項目に書き写すことを、いつも出す', () => {
+  const always = 'アレルギーと服用中の薬は、標準の項目に書き写します。足した項目の答えは、処方の画面に出ません。医師は、診察画面の［問診票を見る］で読めます。'
+  /** 欄の下の文（名前に「アレルギー」「薬」があるときだけ出る）でなく、札の文が全文で1つある。 */
+  const shown = () => squeeze(addCard().textContent).split(squeeze(always)).length - 1
+
+  it('開いた直後・「アレルギー」のない名前・ある名前・欄の誤り・足した後・ほかの項目を直している間の、どれでも全文が出ている', async () => {
+    await open()
+    expect(shown(), '開いた直後').toBe(1)
+    type(addCard(), '名前', 'かぶれるもの')
+    expect(shown(), '「アレルギー」のない名前').toBe(1)
+    type(addCard(), '名前', '食べ物のアレルギー')
+    expect(shown(), '「アレルギー」のある名前').toBe(1)
+    fireEvent.click(button(addCard(), '項目を足す'))
+    expect(squeeze(addCard().textContent)).toContain('答えの形を選んでください。')
+    expect(shown(), '欄の誤り').toBe(1)
+    fillAdd('かぶれるもの')
+    fireEvent.click(button(addCard(), '項目を足す'))
+    await seen('「かぶれるもの」を足しました（')
+    expect(shown(), '足した後').toBe(1)
+    fireEvent.click(button(row('たばこ'), '変える'))
+    expect(shown(), 'ほかの項目を直している間').toBe(1)
+  })
+
+  it('医療機関の項目がまだ1つもないときも出ている', async () => {
+    await open(standardRows())
+    expect(shown()).toBe(1)
+  })
+})
+
 describe('行の操作（［使うに戻す］［標準の名前に戻す］）が 409・結果不明のとき、読み直した今の行だけで伝える', () => {
   const off = (over: Partial<ItemRow> = {}) => standardRows({ chief_complaint: { active: false, ...over } })
   it('押した結果になっていた（409）：「今「使う」です。もう一度押さなくてかまいません」', async () => {
