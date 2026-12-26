@@ -550,6 +550,7 @@ public sealed class Issue84ApprovalRequestTests : Issue84ApprovalTestBase
             (HttpMethod.Put, roles, new { roles = ClerkName, reason = tooLong, rolesRevision = 0 }),
             (HttpMethod.Put, roles, new { roles = UnknownRole, reason = "試験", rolesRevision = 0 }),
             (HttpMethod.Put, roles, new { roles = NoRole, reason = "試験", rolesRevision = 0 }),
+            (HttpMethod.Put, roles, new { roles = ClerkName, reason = "試験", rolesRevision = 0, approvedBy = target.StaffId }), // 知らない項目
             (HttpMethod.Post, $"{StaffApproval.ChangesPath}/{id}/reject", new { }),
             (HttpMethod.Post, $"{StaffApproval.ChangesPath}/{id}/reject", new { reason = " " }),
             (HttpMethod.Post, $"{StaffApproval.ChangesPath}/{id}/reject", new { reason = tooLong }),
