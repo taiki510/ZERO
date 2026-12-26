@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-25 PM の周 23:56 UTC（#546 の実装、#550 の受入テストの直し、#1233 の実装前の確かめと試験の足しを起動）
+最終更新：2026-12-26 PM の周 00:02 UTC（担当の枠5人が実行中で起動なし。#1232 のレビューは枠待ち）
 
 ## 今の段階
 
@@ -21,7 +21,7 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 3. #546（段3・A）：`developer`（opus・high）が、受入テスト PR #1227（556c23ba）の上で画面QS と S1・S2 を実装中。PR が出たら、レビューの前に `analyst` を同じブランチに起こして HZ-610・612・624・625 と QS-a〜e を合わせる。サーバー側の守りは #1222。
 4. #1177（段3・A）：受入テスト PR #1212 は「足りる」（fb35f095）。#558 の取り込みの後に、そのコミットの上に `developer`（opus・high）。指示に推奨（D4 の残る危険を `hazards.md` に）と、qa の次の一手（PR 本文：文書と HZ-001・202・203・218・219 の行を合わせる、条件の表示の文を決める）を添える。
 5. #1201（段4・A）：受入テスト PR #1233 は実装前の確かめ（臨床安全）が1回目「足りない」（1件）で、`qa` が足し中。次は同じ担当役に確かめさせ（2回目も足りなければ PM が引き取る）、「足りる」なら `developer`（opus・high）。指示に、#1221 の申し送り1（画面が消えた後の保存が別の利用者の名前で送られうる）の試験を実装の PR で足すことと、PR #1233 の qa の指摘（破棄の後に別の下書きが開いても知らせがない）を添える。
-6. #1224（段4・B）：PR #1232（`Refs`。失敗の理由が分かる分）は CI の結果待ち。通ったら `code-reviewer` と `security-reviewer`（最初の security は high）→ `gate-change-approved`。取り込んだ後、各実行 VM の `claude-transport.py` の入れ直し（VM の管理者の作業）と実行先ごとの `usage-check.sh` が要るので週次報告・日報で知らせる。原因は未特定で、チケットは開けておく。
+6. #1224（段4・B）：PR #1232（`Refs`。失敗の理由が分かる分）は CI が関門の変更検知以外は通り、担当の枠が空きしだい `code-reviewer` と `security-reviewer`（最初の security は high）→ `gate-change-approved`。取り込んだ後、各実行 VM の `claude-transport.py` の入れ直し（VM の管理者の作業）と実行先ごとの `usage-check.sh` が要るので週次報告・日報で知らせる。原因は未特定で、チケットは開けておく。
 7. #1225（段4・C）：時々落ちる試験を `developer` が直し中（終わりの検査中）。
 8. #714（段4）：PR #1210 は取り込み済み。残り（`careSettings.test.tsx`・`nutritionPanel.acceptance.test.tsx` など）はチケット。
 
