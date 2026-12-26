@@ -42,8 +42,8 @@ public sealed class Issue1244PastNameDisplayTests : Issue550Base
     private static async Task<string[]> QuotableAsync(Scene s)
     {
         var json = await CandidatesAsync(s.Q.Doctor, s.Record);
-        Assert.False((bool)json["measurementsTruncated"]!);
-        return Sort(json["measurements"]!.AsArray().Select(m => $"{(string)m!["itemName"]!}={(string)m["value"]!}"));
+        Assert.False((bool)json["preinterviewTruncated"]!);
+        return Sort(json["preinterviewMeasurements"]!.AsArray().Select(m => $"{(string)m!["itemName"]!}={(string)m["value"]!}"));
     }
 
     /// <summary>文書の候補の「名前=値」。waist は「腹囲」の項目に結び付けた値の欄、measurements は測定値の一覧の欄。</summary>
