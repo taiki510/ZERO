@@ -17,7 +17,6 @@ namespace Zero.Api.Tests.Records;
 /// 名前が標準と違う標準の種類の項目を「使う」に戻すときに名前を照らすか、名前の照らしのロックがほかの医療機関を待たせないか。
 /// </summary>
 [Trait("Issue", "1244")]
-[Trait("Status", "Pending")]
 public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
 {
     private const string Waist = "腹囲";
@@ -58,6 +57,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
 
     [Theory]
     [Trait("Req", "PI-20")]
+    [Trait("Hazard", "HZ-188")]
     [InlineData("body_weight", "体重（着衣）")]
     [InlineData("body_weight", "腹囲")]
     [InlineData("body_weight", "体重 ")]
@@ -93,6 +93,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
 
     [Theory]
     [Trait("Req", "PI-20")]
+    [Trait("Hazard", "HZ-188")]
     [InlineData("body_weight")]
     [InlineData(Waist)]
     public async Task PI20_put_with_the_same_name_still_changes_range_order_and_active(string target)
@@ -116,6 +117,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
     /// <summary>判定の順（17.2）：項目がない（404）→ 変えられない欄（400）→ 本文の形（400）→ revision（409）→ 標準の種類の重なり（409）。</summary>
     [Fact]
     [Trait("Req", "PI-20")]
+    [Trait("Hazard", "HZ-188")]
     public async Task PI20_a_changed_name_is_refused_before_the_shape_the_revision_and_the_standard_kind_and_after_the_missing_item()
     {
         var c = await ClinicAsync();
@@ -141,6 +143,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
     /// </summary>
     [Theory]
     [Trait("Req", "PI-20")]
+    [Trait("Hazard", "HZ-188")]
     [InlineData("名前がない", """{"displayOrder":10,"active":true,"rangeLow":null,"rangeHigh":null,"expectedRevision":1}""", true)]
     [InlineData("名前が null", """{"name":null,"displayOrder":10,"active":true,"rangeLow":null,"rangeHigh":null,"expectedRevision":1}""", true)]
     [InlineData("名前が数", """{"name":12,"displayOrder":10,"active":true,"rangeLow":null,"rangeHigh":null,"expectedRevision":1}""", true)]
@@ -162,6 +165,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "PI-20")]
+    [Trait("Hazard", "HZ-188")]
     [Trait("Req", "REQ-703")]
     public async Task PI20_other_professions_get_403_and_another_clinic_gets_404_for_a_rename_and_nothing_changes()
     {
@@ -192,6 +196,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
     /// <summary>#1244 の前にできた名前の項目も、読んだ名前をそのまま送れば、範囲を変えられ、使わないにできる。名前は1文字も変わらない（前後の空白も削らない）。</summary>
     [Theory]
     [Trait("Req", "PI-21")]
+    [Trait("Hazard", "HZ-188")]
     [InlineData("body_weight", "着衣の体重", "体重")]
     [InlineData("body_weight", " 体重", "体重")]
     [InlineData("body_weight", "体\u200b重", "体重")]
@@ -222,6 +227,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "PI-24")]
+    [Trait("Hazard", "HZ-188")]
     public async Task PI24_a_standard_kind_is_created_only_with_its_standard_name()
     {
         var c = await ClinicAsync(standard: false);
@@ -240,6 +246,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
 
     [Theory]
     [Trait("Req", "PI-24")]
+    [Trait("Hazard", "HZ-188")]
     [InlineData("幅のない空白", "腹\\u200b囲")]
     [InlineData("前の幅のない空白", "\\u200b腹囲")]
     [InlineData("後ろの幅のない空白", "腹囲\\u200b")]
@@ -266,6 +273,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
     /// <summary>断りすぎない：前後の空白は今のまま削って保存し、中の空白と、正しい組のサロゲート（追加の漢字）は使える。</summary>
     [Theory]
     [Trait("Req", "PI-24")]
+    [Trait("Hazard", "HZ-188")]
     [InlineData(" 腹囲　", "腹囲")]
     [InlineData("腹囲 立位", "腹囲 立位")]
     [InlineData("𠮷野式 腹囲", "𠮷野式 腹囲")]
@@ -279,6 +287,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
 
     [Theory]
     [Trait("Req", "PI-25")]
+    [Trait("Hazard", "HZ-189")]
     [InlineData("腹囲A1（上）", "腹囲A1（上）")]
     [InlineData("腹囲A1（上）", "腹囲Ａ１(上)")]
     [InlineData("腹囲A1（上）", "腹囲 A1 （上）")]
@@ -299,6 +308,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
     /// <summary>#1244 の前にできた、見えない文字の入った名前の項目と同じに見える名前も断る（比べるときに見えない文字を除く）。</summary>
     [Fact]
     [Trait("Req", "PI-25")]
+    [Trait("Hazard", "HZ-189")]
     public async Task PI25_an_old_name_with_an_invisible_character_in_use_blocks_the_clean_name()
     {
         var c = await ClinicAsync();
@@ -313,6 +323,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
     /// <summary>標準の7つの名前は、標準の項目を使っているときも、使わなくしたときも、一度も足していないときも断る。</summary>
     [Theory]
     [Trait("Req", "PI-25")]
+    [Trait("Hazard", "HZ-189")]
     [InlineData("使っている")]
     [InlineData("使わない")]
     [InlineData("足していない")]
@@ -328,6 +339,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "PI-25")]
+    [Trait("Hazard", "HZ-189")]
     public async Task PI25_putting_an_item_back_in_use_is_409_while_one_that_looks_the_same_is_in_use()
     {
         var c = await ClinicAsync();
@@ -353,6 +365,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "PI-25")]
+    [Trait("Hazard", "HZ-189")]
     public async Task PI25_names_already_in_use_twice_another_clinic_and_the_standard_items_are_not_blocked()
     {
         var c = await ClinicAsync();
@@ -381,6 +394,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
     /// <summary>応答が届かず同じ本文を送り直したときは、自分が足した項目と「名前が重なった」とは答えない（17.4、15.9）。</summary>
     [Fact]
     [Trait("Req", "PI-25")]
+    [Trait("Hazard", "HZ-189")]
     public async Task PI25_sending_the_same_item_again_answers_code_exists_with_the_item_already_added()
     {
         var c = await ClinicAsync();
@@ -399,6 +413,7 @@ public sealed class Issue1244MeasurementItemNameTests : RecordsTestBase
     /// </summary>
     [Theory]
     [Trait("Req", "PI-25")]
+    [Trait("Hazard", "HZ-189")]
     [InlineData("足す", "足す")]
     [InlineData("足す", "戻す")]
     [InlineData("戻す", "足す")]

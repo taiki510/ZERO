@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using Npgsql;
 using Zero.Api.Tests.Authorization;
 using static Zero.Api.Tests.TenantExport.TenantExportTestBase;
+using Issue1244Support = Zero.Api.Tests.Records.Issue1244Support;
 
 namespace Zero.Api.Tests.TenantExport;
 
@@ -515,14 +516,14 @@ public sealed class Issue535QuotationExportTests : Records.Issue535QuotationTest
         var draft = await NewDraftAsync(q.Doctor, q.P1, q.E1);
         var body = await QuoteBodyAsync(draft, [weight]);
         var oldName = (string)(await ScalarAdminAsync("SELECT name FROM records.measurement_item WHERE id = @i", ("i", Guid.Parse(q.Items[Weight]))))!;
-        var rename = new JsonObject
-        {
-            ["name"] = "体重（着衣）", ["displayOrder"] = 50, ["active"] = true, ["rangeLow"] = null, ["rangeHigh"] = null,
-            ["expectedRevision"] = (int)await CountAsync("SELECT revision FROM records.measurement_item WHERE id = @i", ("i", Guid.Parse(q.Items[Weight]))),
-        };
+        await ReadAsync(await SaveAsync(q.Doctor, draft.RecordId, body));
 
-        await OverlapAsync("records.measurement_item_change", () => q.V.Admin.SendAsync(HttpMethod.Put, $"/api/admin/measurement-items/{q.Items[Weight]}", rename),
-            () => SaveAsync(q.Doctor, draft.RecordId, body));
+        // 名前の変更は断られるようになった（#1244）ので、重なりは API では起こせない。#1244 の前に重なったときと同じ行（引用は前の名前、変更の時刻 < 引用の時刻）を、管理用の接続で作る
+        var item = q.Items[Weight];
+        var admin = Guid.Parse(await Issue1244Support.TextAsync(Root.Database, "SELECT changed_by FROM records.measurement_item_change WHERE item_id = @i AND revision = 1", ("i", Guid.Parse(item))));
+        await Issue1244Support.RenamedBefore1244Async(Root.Database, item, "体重（着衣）", admin);
+        await Issue1244Support.AsBefore1244Async(Root.Database,
+            $"UPDATE records.measurement_item_change c SET changed_at = x.quoted_at - interval '1 millisecond' FROM {DraftTable} x WHERE c.item_id = @i AND c.name = '体重（着衣）'", ("i", Guid.Parse(item)));
 
         Assert.Equal(oldName, (string)(await QuoteRowAsync(DraftTable, weight.Id))["item_name"]!);
         Assert.Equal(1, await CountAsync($"SELECT count(*) FROM {DraftTable} x JOIN records.measurement_item_change c ON c.name = '体重（着衣）' WHERE x.quoted_at > c.changed_at"));

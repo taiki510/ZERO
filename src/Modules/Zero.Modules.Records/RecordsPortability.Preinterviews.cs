@@ -102,15 +102,37 @@ internal sealed partial class RecordsPortableSection
             _ = Numeric2(row, "rangeHigh");
         }
 
+        var itemsWithChanges = new HashSet<MeasurementItemId>();
+        var itemsWithCurrentChange = new HashSet<MeasurementItemId>();
         foreach (var row in reader.Rows(MeasurementItemChange))
         {
-            if (!items.ContainsKey(row.Id<MeasurementItemId>("itemId")))
+            var itemId = row.Id<MeasurementItemId>("itemId");
+            if (!items.TryGetValue(itemId, out var item))
             {
                 throw row.Violation("itemId", "reference.missing");
             }
 
+            // 項目の名前だけを書き換えると、確定した過去の予診の名前がすべて変わる（17.6、#1244）。項目と同じ revision の履歴の行の「すべて」と比べる
+            // （同じ revision の行が重なる細工があるため。通常の操作は、項目と履歴を同じトランザクションで同じ値から書くので、いつも同じ）。
+            _ = itemsWithChanges.Add(itemId);
+            if (row.Number32("revision") == item.Number32("revision"))
+            {
+                _ = itemsWithCurrentChange.Add(itemId);
+                if (!string.Equals(row.Text("name"), item.Text("name"), StringComparison.Ordinal))
+                {
+                    throw item.Violation("name", "records.measurement_item_name_mismatch");
+                }
+            }
+
             // 項目を作る・変えるのは管理者だけ（PreinterviewEndpoints の settings.update）。
             staffUses.Add((row, "changedBy", new PortableStaffUse(row.Id<StaffId>("changedBy"), At(row.Timestamp("changedAt")), Operation.SettingsUpdate)));
+        }
+
+        // 履歴が1行でもある項目には、項目と同じ revision の行がある。ない書き出しは、revision をずらして上の照らしをよけたもの。
+        // 履歴が1行もない項目（開発用の種で入れたもの）は拒まない。
+        if (items.FirstOrDefault(i => itemsWithChanges.Contains(i.Key) && !itemsWithCurrentChange.Contains(i.Key)) is { Value: { } withoutCurrent })
+        {
+            throw withoutCurrent.Violation("revision", "records.measurement_item_without_current_change");
         }
 
         // ---- 予診と受付・患者の組（14節の表の1行目） ----

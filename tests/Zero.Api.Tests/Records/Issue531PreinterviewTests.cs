@@ -524,13 +524,15 @@ public sealed partial class Issue531PreinterviewTests : RecordsTestBase
         Assert.Equal(HttpStatusCode.Forbidden, (await RecordAsync(dietitian, w.EncounterId, Body(w.PatientId, w.AcceptedAt, "架空の聞き取り", M(w.Item["body_weight"], "kg", 58)))).StatusCode);
         Assert.Equal(denialsBefore + 2, await CountAsync("SELECT count(*) FROM access.authorization_denial"));
 
-        // 独自の「体重」の項目は身長・体重に含めない。
+        // 独自の「体重」の項目は身長・体重に含めない（標準と同じ名前は #1244 で足せなくなったので、別の名前で足し、管理用の接続で #1244 の前にできた行にする）。
         var custom = await w.AdminBrowser.PostAsync(Admin, new JsonObject
         {
-            ["requestId"] = Guid.NewGuid().ToString(), ["code"] = "custom_weight", ["name"] = "体重", ["unit"] = "kg", ["decimalPlaces"] = 1, ["displayOrder"] = 99,
+            ["requestId"] = Guid.NewGuid().ToString(), ["code"] = "custom_weight", ["name"] = "着衣の重さ", ["unit"] = "kg", ["decimalPlaces"] = 1, ["displayOrder"] = 99,
         });
         Assert.Equal(HttpStatusCode.Created, custom.StatusCode);
         var customId = (string)(await JsonOf(custom))!["itemId"]!;
+        await Issue1244Support.RenamedBefore1244Async(Root.Database, customId, "体重",
+            Guid.Parse(await Issue1244Support.TextAsync(Root.Database, "SELECT changed_by FROM records.measurement_item_change WHERE item_id = @i AND revision = 1", ("i", Guid.Parse(customId)))));
         Assert.Equal(HttpStatusCode.Forbidden, (await RecordAsync(dietitian, w.EncounterId, Body(w.PatientId, w.AcceptedAt, null, M(customId, "kg", 58)))).StatusCode);
 
         var hw = await RecordOkAsync(dietitian, w.EncounterId, Body(w.PatientId, w.AcceptedAt, null, M(w.Item["body_height"], "cm", 160), M(w.Item["body_weight"], "kg", JsonNode.Parse("58.4")!)));

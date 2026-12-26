@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Documents;
 /// 5つの読みで、前の値の名前が変わらないことを、決まった並びと、乱数（種は固定）で並べた操作の両方で確かめる。架空のデータだけを使う。
 /// </summary>
 [Trait("Issue", "1244")]
-[Trait("Status", "Pending")]
 public sealed class Issue1244PastNameDisplayTests : Issue550Base
 {
     private const string Waist = "腹囲";
@@ -58,6 +57,7 @@ public sealed class Issue1244PastNameDisplayTests : Issue550Base
 
     [Fact]
     [Trait("Req", "PI-23")]
+    [Trait("Hazard", "HZ-188")]
     [Trait("Req", "REQ-106")]
     public async Task PI23_past_versions_keep_the_name_in_every_reading_after_a_refused_rename_and_a_remade_item()
     {
@@ -154,6 +154,7 @@ public sealed class Issue1244PastNameDisplayTests : Issue550Base
     /// </summary>
     [Theory]
     [Trait("Req", "PI-23")]
+    [Trait("Hazard", "HZ-188")]
     [InlineData(1244)]
     [InlineData(12440)]
     public async Task PI23_every_version_keeps_the_name_it_was_recorded_with_in_any_order_of_item_and_preinterview_operations(int seed)

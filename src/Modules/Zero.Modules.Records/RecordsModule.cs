@@ -133,7 +133,11 @@ public static class RecordsModule
     /// 本物の医療機関では管理者が POST /api/admin/measurement-items/standard で入れる。
     /// </summary>
     internal static Task<int> SeedDevelopmentMeasurementItemsAsync(string ownerConnectionString, TenantId tenant, CancellationToken cancellationToken = default) =>
-        SeedAsync(ownerConnectionString, tenant, async db => (await RecordsEndpoints.AddStandardItemsAsync(db, cancellationToken)).Count, cancellationToken);
+        SeedAsync(ownerConnectionString, tenant, async db =>
+        {
+            await RecordStore.LockMeasurementItemsAsync(db, tenant, cancellationToken);
+            return (await RecordsEndpoints.AddStandardItemsAsync(db, cancellationToken)).Count;
+        }, cancellationToken);
 
     /// <summary>開発用の架空の医療機関に、架空の記録のひな形を足りないものだけ入れる（record-templates.md 16節の A、#547）。所有者の接続で動く。</summary>
     internal static Task<int> SeedDevelopmentRecordTemplatesAsync(

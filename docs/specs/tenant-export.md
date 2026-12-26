@@ -1770,11 +1770,13 @@ Records の部分（`records`）に6つの項目の種類を足した。項目�
 | どの予診にも版1がある | `records.preinterview_without_version` |
 | 取消した職員が予診の作成者と同じ。取消の後に版がない | `records.preinterview_voided_by_not_author`、`records.preinterview_corrected_after_void` |
 | 取り消した受付に、取消していない予診がない（6.7） | `records.preinterview_on_cancelled_encounter` |
+| 測定の項目の名前が、項目と同じ `revision` の変更の履歴の行の**すべて**と同じ（項目の名前だけを書き換えると、過去の予診の名前がすべて変わる。#1244、`preinterview.md` 17.6） | `records.measurement_item_name_mismatch` |
+| 変更の履歴が1行でもある測定の項目には、項目と同じ `revision` の履歴の行がある（履歴が1行もない項目は拒まない。同） | `records.measurement_item_without_current_change` |
 | 作成者・書き手・取消した職員・項目の変更者が書き出しの職員として実在し、時点の職種で操作できた（作成は `preinterview.record.height_weight`、版と取消は版の中身に要る操作、項目の変更は `settings.update`） | `reference.missing`、`role.not_held_at_time` |
 | 版の `recordedProfession` が、時点の職種から決まる値（看護師 → 医師 → 管理栄養士の順。5.3） | `records.preinterview_profession_mismatch` |
 | 遷移 `preinterview_recorded` の `sourceId` が同じ受付の予診の版1で、`changedBy` がその版の書き手（Reception の口 `IPortableEncounterCheck.GetPreinterviewRecordedTransitionsAsync` で読む） | `records.status_source_mismatch`、`records.status_changed_by_mismatch` |
 
-試験は `tests/Zero.Api.Tests/TenantExport/Issue531PreinterviewExportTests.cs`。予診の表は、古い版の試験が使う共通の場面（`TenantExportTestBase.SeedScenarioAsync`）には入れない（予診の遷移が残った古い版の書き出しは、出どころの版がないので拒まれるため。`Issue345FormatVersionTests.MakeVersion9`）。そのため、表の全部の列が書き出しにあることも、この試験の中で確かめる。
+試験は `tests/Zero.Api.Tests/TenantExport/Issue531PreinterviewExportTests.cs`（測定の項目の名前の2行は `Issue1244MeasurementItemNameExportTests.cs`・`Issue1244CurrentChangeExportTests.cs`）。予診の表は、古い版の試験が使う共通の場面（`TenantExportTestBase.SeedScenarioAsync`）には入れない（予診の遷移が残った古い版の書き出しは、出どころの版がないので拒まれるため。`Issue345FormatVersionTests.MakeVersion9`）。そのため、表の全部の列が書き出しにあることも、この試験の中で確かめる。
 
 ## 19. 保険の記録と組合せ番号の対応を範囲に足す（#612。`insurance.md` 8節・9.5節）
 

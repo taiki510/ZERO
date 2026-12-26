@@ -21,14 +21,13 @@ namespace Zero.Api.Tests.Records;
 /// 移行の試験は、名前を変えたことのある項目と予診の入った、移行の前の版の DB に当てる（Issue658AddendumMigrationTests と同じ形）。架空のデータだけを使う。
 /// </summary>
 [Trait("Issue", "1244")]
-[Trait("Status", "Pending")]
 public sealed class Issue1244MeasurementItemNameDatabaseTests : RecordsTestBase
 {
     /// <summary>#1244 の移行の1つ前の版。</summary>
     private const string BeforeImmutableName = "20261222052731_RecordQuotations";
 
     /// <summary>#1244 の移行。名前は実装の PR で決まる（null は最新まで）。決まったらここに書き、後から足される移行が混ざらないようにする。</summary>
-    private const string? ImmutableName = null;
+    private const string? ImmutableName = "20261226195315_MeasurementItemNameImmutable";
 
     /// <summary>1つの文を、その医療機関のトランザクションで流して戻す。断られた SQLSTATE と文を返す（通れば null）。1行も当たらなければ落とす。</summary>
     private static async Task<(string? State, string Message)> TryAsync(string connectionString, Guid tenant, string sql, params (string Name, object Value)[] parameters)
@@ -55,6 +54,7 @@ public sealed class Issue1244MeasurementItemNameDatabaseTests : RecordsTestBase
 
     [Theory]
     [Trait("Req", "PI-22")]
+    [Trait("Hazard", "HZ-188")]
     [InlineData("zero_app")]
     [InlineData("所有者")]
     public async Task PI22_the_database_refuses_any_update_of_the_name_with_ZR001_and_still_allows_range_order_and_active(string role)
@@ -123,6 +123,7 @@ public sealed class Issue1244MeasurementItemNameDatabaseTests : RecordsTestBase
 
     [Fact]
     [Trait("Req", "PI-22")]
+    [Trait("Hazard", "HZ-188")]
     public async Task PI22_the_migration_leaves_renamed_items_and_preinterviews_unchanged_and_refuses_renames_afterwards()
     {
         await using var database = new TestDatabase();

@@ -79,7 +79,7 @@ public interface IMeasurementItemCatalog
 
     /// <summary>
     /// 項目ごとの、これまでに持った名前（今の名前を含む）。書き出しの取り込みが、差し込みの写しの名前を照らすために読む
-    /// （項目の名前は管理者が後から変えられるので、今の名前とだけは照らせない。documents.md 11節の X2）。
+    /// （#1244 の前は管理者が名前を変えられたので、今の名前とだけは照らせない。documents.md 11節の X2）。
     /// </summary>
     Task<IReadOnlyDictionary<MeasurementItemId, IReadOnlySet<string>>> GetNamesEverUsedAsync(CancellationToken cancellationToken);
 }

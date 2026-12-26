@@ -13,7 +13,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 設計メモが決めていないので試験にしていないこと：変更の履歴はあるが、項目と同じ revision の行がない書き出しを拒むか（PR #1250 の臨床安全 R6 の後半）。
 /// </summary>
 [Trait("Issue", "1244")]
-[Trait("Status", "Pending")]
 public sealed class Issue1244MeasurementItemNameExportTests : TenantExportTestBase
 {
     private const string Rule = "records.measurement_item_name_mismatch";
@@ -99,6 +98,7 @@ public sealed class Issue1244MeasurementItemNameExportTests : TenantExportTestBa
 
     [Theory]
     [Trait("Req", "PI-26")]
+    [Trait("Hazard", "HZ-135")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task PI26_names_in_past_preinterviews_are_the_same_after_a_round_trip_including_the_five_shapes_made_before_1244(bool withOldShapes)
@@ -152,6 +152,7 @@ public sealed class Issue1244MeasurementItemNameExportTests : TenantExportTestBa
 
     [Theory]
     [Trait("Req", "PI-26")]
+    [Trait("Hazard", "HZ-135")]
     [InlineData("標準の項目の名前")]
     [InlineData("医療機関の項目の名前")]
     [InlineData("使わない項目の名前")]

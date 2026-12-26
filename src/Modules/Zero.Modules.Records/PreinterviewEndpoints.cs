@@ -945,16 +945,36 @@ internal static partial class RecordsEndpoints
         return true;
     }
 
-    private static string? ReadItemName(RequestBody input)
+    /// <summary>新しい項目の名前（17.3）。後から変えられないので、見えない文字・行の区切りを入口で断る。</summary>
+    private static string? ReadNewItemName(RequestBody input)
     {
         var name = input.String("name", "名前は文字で入れてください")?.Trim();
-        if (string.IsNullOrEmpty(name) || name.Length > 40 || name.Any(char.IsControl))
+        if (name is null || !MeasurementItemNames.IsValidNew(name))
         {
-            input.Errors["name"] = ["名前は1〜40文字で入れてください"];
+            input.Errors["name"] = ["名前は1〜40文字で、改行や見えない文字を使わずに入れてください"];
             return null;
         }
 
         return name;
+    }
+
+    /// <summary>
+    /// 同じに見える名前の照らし（17.4）。相手は、使っているほかの項目と、標準の7つの名前。同じなら 409（相手が項目なら itemId を付ける）。
+    /// 項目の勧告ロック（<see cref="RecordStore.LockMeasurementItemsAsync"/>）を取った後に呼ぶ。
+    /// </summary>
+    private static async Task<IResult?> CheckSameNameAsync(RecordsDbContext db, string name, MeasurementItemId? self, CancellationToken ct)
+    {
+        var key = MeasurementItemNames.LookKey(name);
+        var inUse = await db.MeasurementItems.AsNoTracking().Where(i => i.Active).OrderBy(i => i.DisplayOrder).ThenBy(i => i.Code)
+            .Select(i => new { i.Id, i.Name }).ToListAsync(ct);
+        var same = inUse.FirstOrDefault(i => i.Id != self && MeasurementItemNames.LookKey(i.Name) == key);
+        if (same is null && !MeasurementItemNames.LooksLikeStandard(name))
+        {
+            return null;
+        }
+
+        return Problem(StatusCodes.Status409Conflict, "measurement-item-name-exists", "同じ名前に見える測定の項目があります",
+            same is null ? null : new() { ["itemId"] = same.Id.Value });
     }
 
     private static int ReadDisplayOrder(RequestBody input)
@@ -1010,7 +1030,7 @@ internal static partial class RecordsEndpoints
             input.Errors["code"] = ["符号は英小文字・数字・下線の1〜40文字で入れてください"];
         }
 
-        var name = ReadItemName(input);
+        var name = ReadNewItemName(input);
         string? kindCode = null;
         StandardMeasurementKind? kind = null;
         if (input.Has("standardKind"))
@@ -1044,7 +1064,12 @@ internal static partial class RecordsEndpoints
 
         if (kind is { } standard && input.Errors.Count == 0)
         {
-            var (_, standardUnit, standardPlaces) = MeasurementCodes.Standard(standard);
+            var (standardName, standardUnit, standardPlaces) = MeasurementCodes.Standard(standard);
+            if (!string.Equals(name, standardName, StringComparison.Ordinal))
+            {
+                input.Errors["name"] = [$"この標準の種類の名前は「{standardName}」です"];
+            }
+
             if (standardUnit != unit || standardPlaces != places)
             {
                 input.Errors["unit"] = ["標準の種類の単位・小数の桁と違います"];
@@ -1061,6 +1086,9 @@ internal static partial class RecordsEndpoints
         }
 
         var now = await records.NowAsync(ct);
+        await records.LockMeasurementItemsAsync(ct);
+
+        // 符号の重なりを先に見る。応答が届かず送り直したときに、自分が足した項目と名前が重なったと答えないため（17.4）。
         if (await records.Db.MeasurementItems.AsNoTracking().SingleOrDefaultAsync(i => i.Code == code, ct) is { } existing)
         {
             await unitOfWork.RollbackAsync(ct);
@@ -1071,6 +1099,13 @@ internal static partial class RecordsEndpoints
         {
             await unitOfWork.RollbackAsync(ct);
             return Problem(StatusCodes.Status409Conflict, "measurement-item-standard-kind-exists", "同じ標準の種類の有効な項目があります");
+        }
+
+        // 標準の項目には当てない（種類の重なりで守る。前からある同じ名前の独自の項目のために、標準の項目を足せなくしない）。
+        if (kind is null && await CheckSameNameAsync(records.Db, name!, null, ct) is { } sameName)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return sameName;
         }
 
         var item = new MeasurementItemRow
@@ -1095,6 +1130,7 @@ internal static partial class RecordsEndpoints
     private static async Task<IResult> AddStandardMeasurementItemsAsync(RecordStore records, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
     {
         var now = await records.NowAsync(ct);
+        await records.LockMeasurementItemsAsync(ct);
         var added = await AddStandardItemsAsync(records.Db, ct);
         foreach (var item in added)
         {
@@ -1108,11 +1144,11 @@ internal static partial class RecordsEndpoints
 
     /// <summary>
     /// 有効な標準の項目がない種類だけを、範囲なしで足す（何度呼んでも同じ。7.1）。符号は種類の符号（使っていれば末尾に番号を足す）。
+    /// 呼ぶ前に、項目の勧告ロック（<see cref="RecordStore.LockMeasurementItemsAsync(RecordsDbContext, TenantId, CancellationToken)"/>）を取る。
     /// 開発用の架空の医療機関の準備（--seed-dev-data）からも使う。
     /// </summary>
     internal static async Task<IReadOnlyList<MeasurementItemRow>> AddStandardItemsAsync(RecordsDbContext db, CancellationToken ct)
     {
-        await db.Database.ExecuteSqlAsync($"LOCK TABLE records.measurement_item IN SHARE ROW EXCLUSIVE MODE", ct);
         var existing = await db.MeasurementItems.AsNoTracking().ToListAsync(ct);
         var added = new List<MeasurementItemRow>();
         var order = 10;
@@ -1155,6 +1191,7 @@ internal static partial class RecordsEndpoints
         MeasurementItemId itemId, JsonElement body, RecordStore records, IUnitOfWork unitOfWork, IAuditRecorder recorder, CancellationToken ct)
     {
         var now = await records.NowAsync(ct);
+        await records.LockMeasurementItemsAsync(ct); // 順は「勧告ロック → 行」
         var item = await records.Db.MeasurementItems.FromSql($"SELECT * FROM records.measurement_item WHERE id = {itemId.Value} FOR UPDATE").SingleOrDefaultAsync(ct);
         if (item is null)
         {
@@ -1162,15 +1199,27 @@ internal static partial class RecordsEndpoints
             return NotFoundResults.NotFound();
         }
 
-        if (body.ValueKind == JsonValueKind.Object
-            && body.EnumerateObject().Any(p => p.Name is "unit" or "decimalPlaces" or "code" or "standardKind"))
+        // 変えられない欄。本文は RequestBody を通して読む（UTF-8 として読めない項目の名前・値を 500 にしない）。
+        var input = RequestBody.Read(body, "name", "displayOrder", "active", "rangeLow", "rangeHigh", "expectedRevision", "unit", "decimalPlaces", "code", "standardKind");
+        if (input.Contains("unit") || input.Contains("decimalPlaces") || input.Contains("code") || input.Contains("standardKind"))
         {
             await unitOfWork.RollbackAsync(ct);
             return PreinterviewBadRequest("measurement-item-immutable-field", "単位・小数の桁・符号・標準の種類は変えられません。新しい項目を作ってください");
         }
 
-        var input = RequestBody.Read(body, "name", "displayOrder", "active", "rangeLow", "rangeHigh", "expectedRevision");
-        var name = ReadItemName(input);
+        // 名前は、保存してあるものと文字がすべて同じときだけ通す（17.2、ADR-0066）。変えると、確定した過去の予診の表示も変わるため。
+        // 前後の空白を削らず、長さ・文字も検査しない（#1244 の前にできた名前の項目も、読んだ名前のままなら範囲や「使わない」を変えられる）。
+        var name = input.String("name", "名前は文字で入れてください");
+        if (name is null)
+        {
+            input.Errors.TryAdd("name", ["名前を入れてください"]);
+        }
+        else if (!string.Equals(name, item.Name, StringComparison.Ordinal))
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return PreinterviewBadRequest("measurement-item-immutable-field", "名前は変えられません。新しい項目を作ってください", new() { ["field"] = "name" });
+        }
+
         var order = ReadDisplayOrder(input);
         if (input.Element("active") is not { ValueKind: JsonValueKind.True or JsonValueKind.False })
         {
@@ -1206,7 +1255,13 @@ internal static partial class RecordsEndpoints
             return Problem(StatusCodes.Status409Conflict, "measurement-item-standard-kind-exists", "同じ標準の種類の有効な項目があります");
         }
 
-        item.Name = name!;
+        if (active && !item.Active && MeasurementItemNames.NeedsNameCheck(item) && await CheckSameNameAsync(records.Db, item.Name, item.Id, ct) is { } sameName)
+        {
+            await unitOfWork.RollbackAsync(ct);
+            return sameName;
+        }
+
+        // 受け取った名前は行に入れない（上で同じことを確かめただけ）。
         item.DisplayOrder = order;
         item.Active = active;
         item.RangeLow = low;

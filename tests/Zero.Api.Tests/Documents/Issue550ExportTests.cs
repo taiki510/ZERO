@@ -5,6 +5,7 @@ using Npgsql;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.TenantExport;
 using static Zero.Api.Tests.TenantExport.TenantExportTestBase;
+using Issue1244Support = Zero.Api.Tests.Records.Issue1244Support;
 
 namespace Zero.Api.Tests.Documents;
 
@@ -153,13 +154,10 @@ public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
     public async Task DOC27_HZ308_corrections_discarded_attempts_mutual_copies_cancelled_documents_and_changed_sources_round_trip_unchanged()
     {
         var x = await SeedAsync();
-        // (d) 差し込んで確定した後に、検査会社・測定の項目の名前を変える
+        // (d) 差し込んで確定した後に、検査会社・測定の項目の名前を変える（項目の名前の変更は #1244 で断るようになったので、その前にできた行を管理用の接続で作る）
         var item = x.W.Q.Items[Weight];
-        await ReadAsync(await x.W.Admin.SendAsync(HttpMethod.Put, $"/api/admin/measurement-items/{item}", new JsonObject
-        {
-            ["name"] = "体重（着衣）", ["displayOrder"] = 50, ["active"] = true, ["rangeLow"] = null, ["rangeHigh"] = null,
-            ["expectedRevision"] = (int)await CountAsync("SELECT revision FROM records.measurement_item WHERE id = @i", ("i", Guid.Parse(item))),
-        }));
+        await Issue1244Support.RenamedBefore1244Async(Root.Database, item, "体重（着衣）",
+            Guid.Parse(await Issue1244Support.TextAsync(Root.Database, "SELECT changed_by FROM records.measurement_item_change WHERE item_id = @i AND revision = 1", ("i", Guid.Parse(item)))));
         AssertSuccess(await x.W.Admin.SendAsync(HttpMethod.Put, $"/api/admin/lab-result-sources/{x.W.Q.C.SourceId}", new JsonObject { ["name"] = "架空の別名の検査所", ["active"] = true }));
 
         var (target, folder) = await RoundTripAsync(x.W);
