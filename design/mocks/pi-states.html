@@ -57,15 +57,29 @@
   <section class="li-card"><h2>入力のある訂正の窓で［やめる］・Esc</h2>
     <div class="notice caution"><b>注意</b><div class="li-body"><span>記録していない訂正があります。入力を捨てて閉じますか。</span><div class="li-line"><button>閉じずに戻る</button><button>入力を捨てて閉じる</button></div></div></div>
   </section>
-  <section class="li-card"><h2>有効な予診が残っていない（画面P・診察画面）</h2>
+  <section class="li-card"><h2>有効な予診が残っていない（画面P・診察画面。下は管理栄養士）</h2>
     <div class="notice caution"><b>注意</b><span>この受付に、有効な予診はありません（取消 1件）。</span></div>
+    <div class="notice caution"><b>注意</b><span>身長・体重の有効な記録はありません（取消 1件）。</span></div>
           <article class="pi-card voided" aria-label="取消した予診 09:58">
             <div class="pi-head"><h3>予診（測った日時 <span class="mono">2026/12/12 09:58</span>）</h3><span class="state voided">取消</span><span class="spacer"></span><button class="quiet" aria-expanded="false">取消した内容を開く</button></div>
             <p class="sub">取消：架空 看子 <span class="mono">2026/12/12 10:05</span>　理由：別の患者の予診だった</p>
           </article>
   </section>
-  <section class="li-card"><h2>取消した直後（画面P）</h2>
-    <div class="notice success" role="status"><b>完了</b><span>予診を取消しました（10:20）。別の患者の予診だったときは、正しい患者の受付を開いて、新しく記録してください。医師には自動で知らせません。診察が始まっているときは、医師に伝えてください。</span></div>
+  <section class="li-card"><h2>取消した直後（画面P。本日の受付）</h2>
+    <div class="notice success" role="status"><b>完了</b><span>予診を取消しました（10:20）。別の患者の予診だったときは、正しい患者の本日の受付を開いて、新しく記録してください。<b>この受付は「予診待ち」に戻りません。この患者の予診がまだなら、下の欄で記録してください。</b>医師には自動で知らせません。診察が始まっているときは、医師に伝えてください。</span></div>
+  </section>
+  <section class="li-card"><h2>取消した直後（過去の記録。前の日の受付）</h2>
+    <div class="notice success" role="status"><b>完了</b><span>予診を取消しました（10:20）。<b>別の患者の予診だったときも、値を正しい患者の本日の受付に入れないでください。残す必要があれば、医師に伝えてください。</b>医師には自動で知らせません。この予診を引用した記録があるときは、医師に伝えてください。取消した予診は、［取消を表示］に印を付けると見られます。</span></div>
+  </section>
+  <section class="li-card"><h2>取消の結果が分からないまま［やめる］（過去の記録）</h2>
+    <div class="notice caution"><b>注意</b><span>［取消を表示］に印を付けて、前の取消が記録されたかは、この予診に「取消」の印が付いているかで確かめてください。</span></div>
+  </section>
+  <section class="li-card"><h2>送り直しは通ったが、別の画面で取消されていた</h2>
+    <div class="notice caution"><b>注意</b><span>訂正は第2版として記録されていますが、この予診は取消されています。</span></div>
+  </section>
+  <section class="li-card"><h2>訂正の窓：押せるとき（ボタンのすぐ上）</h2>
+    <p class="pi-changes">変更 2件：<b>体重、SpO2（値をなくす）</b></p>
+    <div class="li-line"><button>やめる</button><span class="spacer"></span><button class="heavy">訂正を記録する</button></div>
   </section>
 </div>
 </body>

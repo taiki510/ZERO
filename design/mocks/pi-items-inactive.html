@@ -2,12 +2,12 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>見本：測定の項目の名前を変える（#531）</title>
+<title>見本：測定の項目を使わないにする（#531）</title>
 <link rel="stylesheet" href="pi.css">
 </head>
 <body>
 <!--
-  docs/specs/preinterview.md 15節の見本。医療機関が足した項目（腹囲）の名前を書き換えたところ。
+  docs/specs/preinterview.md 15節の見本。医療機関が足した項目（腹囲）の範囲を消し、「使わない」にするところ。名前の欄は出さない（#1244）。
   値・氏名・範囲はすべて架空。
 -->
 <div class="app">
@@ -49,24 +49,22 @@
 <tr><td class="num">50</td><td>身長<span class="pi-std">標準</span></td><td>cm</td><td>小数1桁</td><td><span class="sub">使っていない</span></td><td><span class="state plain">使う</span></td><td><button disabled>変える</button></td></tr>
 <tr><td class="num">60</td><td>体重<span class="pi-std">標準</span></td><td>kg</td><td>小数1桁</td><td><span class="sub">使っていない</span></td><td><span class="state plain">使う</span></td><td><button disabled>変える</button></td></tr>
 <tr><td class="num">70</td><td>SpO2<span class="pi-std">標準</span></td><td>%</td><td>整数</td><td><span class="sub">使っていない</span></td><td><span class="state plain">使う</span></td><td><button disabled>変える</button></td></tr>
-<tr><td class="num">80</td><td>腹囲</td><td>cm</td><td>小数1桁</td><td><span class="sub">使っていない</span></td><td><span class="state plain">使う</span></td><td></td></tr>
+<tr><td class="num">80</td><td>腹囲</td><td>cm</td><td>小数1桁</td><td>40〜200 cm</td><td><span class="state plain">使う</span></td><td></td></tr>
 <tr><td colspan="7"><div class="qs-edit" role="group" aria-label="「腹囲」を変える">
   <div class="pi-edit-fields">
-    <div class="li-f"><label for="e0">名前</label><input id="e0" type="text" value="腹囲（立位）"><span class="field-hint">40文字まで</span></div>
+    <div class="li-f"><label>名前</label><span>腹囲</span><span class="field-hint">名前は変えられません。直すときは、この項目を「使わない」にして、新しい名前の項目を足してください</span></div>
     <div class="li-f"><label for="e1">範囲の下限</label><span class="pi-unitbox"><input id="e1" type="text" value="">cm</span></div>
     <div class="li-f"><label for="e2">範囲の上限</label><span class="pi-unitbox"><input id="e2" type="text" value="">cm</span></div>
     <div class="li-f"><label for="e3">並び順</label><input id="e3" type="text" value="80"></div>
-    <div class="li-f"><label for="e4">状態</label><select id="e4"><option>使う</option><option>使わない</option></select></div>
+    <div class="li-f"><label for="e4">状態</label><select id="e4"><option>使う</option><option selected>使わない</option></select></div>
     <span class="field-hint pi-wide">範囲は下限と上限の両方を入れます（小数1桁まで）。使わないときは、両方を空にします。</span>
   </div>
   <div class="notice caution"><b>注意</b><div class="li-body">
-    <span>名前を「腹囲」から「腹囲（立位）」に変えます。</span>
-    <ul class="qs-notes">
-      <li><b>今までに記録した予診も、すべて新しい名前で出ます。</b>医師の記録に引用した値は、引用したときの名前のままです。</li>
-      <li>測るものや測り方が違うときは、名前を変えずに、この項目を「使わない」にして、新しい項目を足してください。</li>
-    </ul>
-    <label class="qs-check"><input type="checkbox">測るものは同じで、言い方だけを直す</label></div></div>
-  <div class="li-line"><button class="primary is-disabled" disabled>保存する</button><button>やめる</button><span class="sub">上の欄にチェックを入れると［保存する］を押せます。</span></div>
+    <span>これから記録する予診に、「腹囲」の欄が出なくなります。</span>
+    <ul class="qs-notes"><li>記録した値は消えません。「使う」に戻せます。</li></ul>
+    <span>入力の確かめの範囲（40〜200 cm）を使わないようにします。</span>
+    <ul class="qs-notes"><li>桁の打ち間違いがあっても、値の確かめを求めなくなります。</li></ul></div></div>
+  <div class="li-line"><button class="primary">保存する</button><button>やめる</button></div>
 </div></td></tr>
 <tr><td class="num">90</td><td>握力</td><td>kg</td><td>小数1桁</td><td><span class="sub">使っていない</span></td><td><span class="state voided">使わない</span></td><td><button disabled>変える</button></td></tr>
             </tbody></table>
@@ -75,7 +73,7 @@
           <section class="li-card" aria-label="項目を足す">
             <h2>項目を足す</h2>
             <div class="pi-add">
-              <div class="li-f"><label for="a1">名前</label><input id="a1" type="text"><span class="field-hint">40文字まで。例：腹囲</span></div>
+              <div class="li-f"><label for="a1">名前</label><input id="a1" type="text"><span class="field-hint">40文字まで。例：腹囲<br><b>足した後は変えられません</b></span></div>
               <div class="li-f"><label for="a2">単位</label><select id="a2"><option>選んでください</option></select><span class="field-hint"><b>足した後は変えられません</b></span></div>
               <div class="li-f"><label for="a3">小数の桁</label><select id="a3"><option>選んでください</option></select><span class="field-hint"><b>足した後は変えられません</b></span></div>
               <div class="li-f"><label for="a4">並び順</label><input id="a4" type="text" value="100"><span class="field-hint">小さい数が先</span></div>

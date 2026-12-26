@@ -39,6 +39,8 @@ table.pi-diff tr.pi-changed th { box-shadow: inset var(--zero-indicator-width) 0
 .pi-check { border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border); border-radius: var(--zero-radius-control); background: var(--zero-color-caution-subtle); padding: var(--zero-space-1) var(--zero-space-2); margin-top: var(--zero-space-1); display: grid; gap: var(--zero-space-half); }
 .pi-check label { font-weight: var(--zero-font-weight-regular); display: flex; gap: var(--zero-space-2); align-items: center; }
 .dialog textarea { width: 100%; }
+/* 押せないときの理由（.cannot）と同じ場所に、押せるときだけ出す */
+.dialog .pi-changes { margin: 0; }
 .dialog-backdrop { z-index: 10; }
 .dialog-body h3 { margin: 0; font-size: var(--zero-font-size-heading-3); }
 

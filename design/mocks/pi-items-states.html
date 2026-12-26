@@ -34,12 +34,13 @@
   <section class="li-card"><h2>入力の誤り</h2>
     <div class="li-f field-error"><label for="s3">範囲の下限（脈拍・回/分）</label><input id="s3" type="text" value="200"><span class="field-msg-error">範囲の下限は、上限（30）以下で入れてください。</span></div>
     <div class="li-f field-error"><label for="s4">範囲の上限（体重・kg）</label><input id="s4" type="text" value=""><span class="field-msg-error">範囲は下限と上限の両方を入れてください。使わないときは、両方を空にしてください。</span></div>
-    <div class="li-f field-error"><label for="s5">名前</label><input id="s5" type="text" value="体重"><span class="field-msg-error">同じ名前の項目があります。別の名前を入れてください。</span></div>
+    <div class="li-f field-error"><label for="s5">名前（項目を足す）</label><input id="s5" type="text" value="体重"><span class="field-msg-error">同じ名前の項目があります。別の名前を入れてください。</span></div>
+    <div class="li-f field-error"><label for="s6">状態（使わない「腹囲」を「使う」に戻す）</label><select id="s6"><option>使う</option></select><span class="field-msg-error">同じ名前の項目を使っています。先に、そちらを「使わない」にしてください。</span></div>
   </section>
   <section class="li-card"><h2>標準の項目の、いつもと違う行</h2>
     <table class="rows"><thead><tr><th>名前</th><th>状態</th><th>操作</th></tr></thead><tbody>
       <tr><td>SpO2<span class="pi-std">標準</span></td><td>まだ足していない</td><td><button>足す</button></td></tr>
-      <tr><td>体重<span class="pi-std">標準</span><br><span class="sub">予診の画面での名前：体重（着衣）</span></td><td><span class="state plain">使う</span></td><td><button>変える</button> <button>標準の名前に戻す</button></td></tr>
+      <tr><td>体重<span class="pi-std">標準</span><br><span class="sub">予診の画面での名前：体重（着衣）</span></td><td><span class="state plain">使う</span></td><td><button>変える</button></td></tr>
     </tbody></table>
   </section>
 </div>
