@@ -126,3 +126,104 @@ for (const how of ['破棄', '確定'] as const) {
     })
   }
 }
+
+// #1201（実装前の受入テスト。qa）：破棄の窓を開く「前」に替わる場面。細かい分かれは web/src/records/discardSeenDraft.acceptance.test.tsx。
+for (const by of ['マウスで押している間', 'ボタンへ移って Enter を押す直前'] as const) {
+  test(`HZ-187：別の画面で下書きを破棄して書き直した。［下書きを破棄する］を${by}に欄が替わっても、書き直した下書きは破棄されず、知らせが見える。開き直した窓で別の下書きだと分かる（#1201）`, async ({ page }) => {
+    test.setTimeout(240000)
+    const { patientId, encounterId, draft } = await openWithDraft(page, '頭が重いという架空の訴え')
+    const target = { patientId, encounterId }
+    const other = 'せきが続くという架空の訴え'
+
+    // 書き足しの保存を、別の画面の操作が終わるまでサーバーへ送らない
+    let send = () => {}
+    const maySend = new Promise<void>((resolve) => (send = resolve))
+    await page.route(`**/api/records/${draft.recordId}/draft`, async (route) => {
+      await maySend
+      await route.continue()
+    })
+    const discards: string[] = []
+    page.on('request', (r) => {
+      if (r.url().endsWith('/discard')) discards.push(r.url())
+    })
+    const button = page.getByRole('button', { name: '下書きを破棄する' })
+    const dialog = page.getByRole('dialog', { name: '下書きを破棄する' })
+    const mouse = by === 'マウスで押している間'
+
+    await subjective(page).click()
+    await page.keyboard.press('End')
+    await page.keyboard.type('に書き足した文')
+    const saveSent = page.waitForRequest((r) => r.method() === 'PUT' && r.url().endsWith(`/api/records/${draft.recordId}/draft`))
+    if (mouse) {
+      await button.hover()
+      await page.mouse.down()
+    } else await button.focus()
+    await saveSent
+
+    // 別の画面（同じ医師）：見ていた下書きを破棄し、新しい下書きを書いて保存する
+    await api(page, 'POST', `/api/records/${draft.recordId}/discard`, { ...target, versionNumber: draft.versionNumber, attemptNumber: draft.attemptNumber, expectedRevision: draft.revision, reason: '架空の理由：別の画面' })
+    const created = await api(page, 'POST', `/api/encounters/${encounterId}/records`, { requestId: crypto.randomUUID(), patientId, recordType: 'physician_soap' })
+    await api(page, 'PUT', `/api/records/${String(created.recordId)}/draft`, { ...target, versionNumber: 1, attemptNumber: 1, expectedRevision: created.revision, clinicalAt: draft.clinicalAt, subjective: other, objective: '', assessment: '', plan: '' })
+    send()
+    await expect(subjective(page)).toHaveValue(other)
+
+    if (mouse) {
+      await button.hover() // 欄が替わると、隣の保存の状態の文が消えてボタンが横に動く。空振りで通らないよう、ボタンの上で離す
+      await page.mouse.up()
+    } else await page.keyboard.press('Enter')
+    await page.waitForTimeout(500) // 窓が開くなら開ききる間
+    if (await dialog.isVisible()) {
+      // 窓が開いたら、文を読まずに最後まで進めても、替わった後の下書きは破棄されないこと
+      await dialog.getByLabel(/破棄の理由/).fill('架空の理由')
+      await dialog.getByRole('button', { name: '破棄する' }).click()
+      await expect(dialog).toBeHidden()
+    }
+    expect(discards.filter((url) => url.includes(String(created.recordId))), '見ていない下書きへ破棄を送らないこと').toEqual([])
+    expect((await draftsOf(page, encounterId)).map((d) => [d.recordId, d.subjective])).toEqual([[created.recordId, other]])
+    await expect(page.getByText(/今は[^。]*下書き[^。]*を開いています/)).toBeInViewport({ ratio: 1 })
+
+    // 知らせを読んだ後に押し直す：窓の文だけで、見ていた下書きとは別のものだと分かる
+    await expect(async () => {
+      if (!(await dialog.isVisible())) await button.click()
+      await expect(dialog).toBeVisible({ timeout: 1000 })
+    }).toPass({ timeout: 15000 })
+    await expect(dialog).toContainText(/せきが続く|別の画面で|別の下書き/)
+  })
+}
+
+// #1201（実装の試験。開発担当）：別の下書きに替わっていないときは、押し始めてから離すまでに保存の状態の文が変わっても、1回で窓が開く。
+test('欄を書いていて［下書きを破棄する］をマウスで押す：押している間に保存が進んでもボタンが動かず、1回で窓が開く。破棄の後のフォーカスは「破棄しました」の知らせにある（#1201）', async ({ page }) => {
+  test.setTimeout(240000)
+  const { encounterId, draft } = await openWithDraft(page, '頭が重いという架空の訴え')
+  let send = () => {}
+  const maySend = new Promise<void>((resolve) => (send = resolve))
+  await page.route(`**/api/records/${draft.recordId}/draft`, async (route) => {
+    await maySend
+    await route.continue()
+  })
+  const button = page.getByRole('button', { name: '下書きを破棄する' })
+  const bar = page.locator('footer')
+  await subjective(page).click()
+  await page.keyboard.press('End')
+  await page.keyboard.type('に書き足した文')
+  await expect(bar.getByText('保存していない変更があります')).toBeVisible()
+  const at = await button.boundingBox()
+  await button.hover()
+  await page.mouse.down()
+  await expect(bar.getByText('保存しています…')).toBeVisible()
+  expect(await button.boundingBox()).toEqual(at)
+  send()
+  await expect(bar.getByText(/^保存しました（/)).toBeVisible()
+  expect(await button.boundingBox()).toEqual(at)
+  await page.mouse.up()
+
+  const dialog = page.getByRole('dialog', { name: '下書きを破棄する' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog).not.toContainText('別の下書き')
+  await dialog.getByLabel(/破棄の理由/).fill('架空の理由')
+  await dialog.getByRole('button', { name: '破棄する' }).click()
+  await expect(dialog).toBeHidden()
+  await expect(page.getByText(/下書きを破棄しました（/)).toBeInViewport({ ratio: 1 })
+  await expect(page.locator(':focus')).toContainText('下書きを破棄しました（')
+  expect(await draftsOf(page, encounterId)).toEqual([])
+})

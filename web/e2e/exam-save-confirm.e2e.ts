@@ -120,6 +120,26 @@ test('HZ-186（元の記録の確定。#1138）：確定へ進む保存を待つ
     await expect(box('P')).toHaveValue('架空の計画')
   })
 
+  await test.step('日本語入力の変換の途中で確定へ進む：変換中の文は、欄と窓で同じ。待つ間に変換を続けても入らない（#1201。ブラウザの機能で起こした変換で、OS の日本語入力ではない）', async () => {
+    const cdp = await page.context().newCDPSession(page)
+    const compose = (text: string) => cdp.send('Input.imeSetComposition', { text, selectionStart: text.length, selectionEnd: text.length })
+    await box('A').click()
+    await compose('へんかんちゅう')
+    await expect(box('A')).toHaveValue('へんかんちゅう')
+    const release = await holdSave()
+    await toConfirm.click()
+    await expect(status).toBeVisible()
+    await compose('まつあいだ')
+    await expect(box('A')).toHaveValue('へんかんちゅう')
+    release()
+    await expect(content).toContainText('へんかんちゅう')
+    await expect(content).not.toContainText('まつあいだ')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(box('A')).toHaveValue('へんかんちゅう')
+    await box('A').fill('')
+  })
+
   await test.step('確定する。読み直しの応答を待つ間に打っても入らない。残った版は窓に出た文と同じ', async () => {
     await toConfirm.click()
     await expect(content).toContainText('架空の計画')
