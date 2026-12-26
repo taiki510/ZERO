@@ -211,8 +211,9 @@
   min-height: var(--zero-control-height);
 }
 
-/* 確かめたと記録する窓の、スクロールしない所の文（記録すると何が変わるか） */
+/* 確かめたと記録する窓の、スクロールしない所の文（記録すると何が変わるか）。行を詰めるのは、文が最も長く、失敗の知らせも出たとき、1366×660 で2つのボタンを窓の中に残すため（LI-V22・DOC-V27） */
 .effects {
+  line-height: var(--zero-line-height-dense);
   display: flex;
   flex-direction: column;
   gap: var(--zero-space-half);
