@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：管理者権限の一覧（#84）</title>
+<link rel="stylesheet" href="sm.css">
+</head>
+<body>
+<!--
+  docs/specs/staff-administration.md 20節の見本。SM5（20.10）。
+  患者の情報は出さない。氏名・利用者ID・医療機関はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 管理子　職種：管理者</span>
+    <span class="spacer"></span>
+    <button>システムの状態</button><button>自分のアカウント</button><button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">会計連携の設定</a></li>
+        <li><a href="#">受付の状態の名前の設定</a></li>
+        <li><a href="#">医療機関の情報の設定</a></li>
+        <li><a href="#">継続管理の設定</a></li>
+        <li><a href="#">検査会社</a></li>
+        <li><a href="#">医療機関のテンプレート</a></li>
+        <li><a href="#">問診の項目の設定</a></li>
+        <li><a href="#">測定の項目の設定</a></li>
+        <li><a href="#">職員の管理</a></li>
+        <li class="sm-indent"><a href="#">申請（承認待ち 2件）</a></li>
+        <li class="sm-indent"><a href="#" aria-current="page">管理者権限の一覧</a></li>
+        <li><a href="#">安全設定の確かめ</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>管理者権限の一覧</h1><span class="sub">09:10 時点の内容</span><span class="spacer"></span><button>CSVで保存する</button></div>
+      <div class="screen-body">
+        <div class="li-stack"><p>管理者だけができることと、できる人です。ZERO を動かしている運用者（サーバーを扱う人）は、この一覧の外です。</p><section class="li-card" aria-label="管理者権限"><table class="rows"><thead><tr><th>できること</th><th>できる人（利用者ID）</th><th>利用</th></tr></thead><tbody><tr><td>職員を見る・CSVで保存する</td><td>架空 管理子 <span class="mono">kanriko</span><br>架空 守 <span class="mono">mamoru</span></td><td>有効<br>有効</td></tr><tr><td>職員の登録・利用の停止・無効化・申請</td><td>架空 管理子 <span class="mono">kanriko</span><br>架空 守 <span class="mono">mamoru</span></td><td>有効<br>有効</td></tr><tr><td>申請の承認と却下</td><td>架空 管理子 <span class="mono">kanriko</span><br>架空 守 <span class="mono">mamoru</span></td><td>有効<br>有効</td></tr><tr><td>職種を変える申請</td><td>架空 管理子 <span class="mono">kanriko</span><br>架空 守 <span class="mono">mamoru</span></td><td>有効<br>有効</td></tr><tr><td>パスワード・認証アプリ・ロックの操作</td><td>架空 管理子 <span class="mono">kanriko</span><br>架空 守 <span class="mono">mamoru</span></td><td>有効<br>有効</td></tr><tr><td>設定を見る・変える</td><td>架空 管理子 <span class="mono">kanriko</span><br>架空 守 <span class="mono">mamoru</span></td><td>有効<br>有効</td></tr><tr><td>安全設定を確かめたと記録する</td><td>架空 管理子 <span class="mono">kanriko</span><br>架空 守 <span class="mono">mamoru</span></td><td>有効<br>有効</td></tr><tr><td>監査の記録を見る・検証する</td><td>架空 管理子 <span class="mono">kanriko</span><br>架空 守 <span class="mono">mamoru</span></td><td>有効<br>有効</td></tr><tr><td>会計連携の医師・診療科の対応表</td><td>架空 管理子 <span class="mono">kanriko</span><br>架空 守 <span class="mono">mamoru</span></td><td>有効<br>有効</td></tr></tbody></table></section></div>
+      </div>
+
+    </main>
+  </div>
+</div>
+
+</body>
+</html>

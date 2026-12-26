@@ -1,8 +1,11 @@
 // #546（問診の画面）の、実装で決めたこと（docs/specs/questionnaire-intake.md 17.18）の画面の試験。実装のPRで開発担当が書いた。
 // 受入条件の試験は *.acceptance.test.tsx（qa が実装より先に書いた）。ここには、受入テストにない振る舞いだけを置く。
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { answer, asClerk, asNurse, callsTo, disabled, entry, footButton, group, image, nav, once, openFromReception, openQuestionnaire, penicillin, problem, questionnaire, serve, show, shownImages, type Json } from './testkit.test'
+import {
+  answer, asClerk, asNurse, callsTo, checked, disabled, entry, footButton, group, holder, image, nav, once, openConfirm, openFromReception, openQuestionnaire, penicillin, problem, questionnaire, reply, run, serve, show, shownImages,
+  type Call, type Json, type Server,
+} from './testkit.test'
 
 const main = () => within(screen.getByRole('main'))
 const kindOf = (name: string) => screen.getByRole('radio', { name }) as HTMLInputElement
@@ -103,5 +106,104 @@ describe('HZ-605・HZ-006：取り消した受付からも、付け間違えた�
     const actions = within(screen.getByRole('region', { name: '選んだ行の操作' }))
     expect(actions.getByText('取り消した受付です。問診だけを開けます。')).toBeTruthy()
     expect(actions.getAllByRole('button').map((b) => b.textContent)).toEqual(['問診を開く'])
+  })
+})
+
+describe('UI-7-6・UI-6-7（画面の U1）：問診を始めた画面のまま読み直し・保存をしても、書いている欄からフォーカスを移さない（打った空白で「あり」を選ばせない）', () => {
+  const chief = () => screen.getByRole<HTMLInputElement>('textbox', { name: '主訴' })
+  const type = (value: string) => fireEvent.change(chief(), { target: { value } })
+  const marks = () => [...checked('アレルギー'), ...checked('服用中の薬')]
+  /** 始めた・画像を付けた直後は、最初の未入力の標準の項目（アレルギー）の選択肢へ1回だけ移る。 */
+  async function begin(how: '書き写しだけで始める' | '画像の添付'): Promise<Server> {
+    const server = serve()
+    show(asClerk)
+    await openQuestionnaire('e-1')
+    await screen.findByText('この受付に問診はありません。')
+    if (how === '画像の添付') attach()
+    else fireEvent.click(main().getByRole('button', { name: how }))
+    await waitFor(() => expect(group('アレルギー').getAllByRole('radio')).toContain(document.activeElement))
+    return server
+  }
+  /** 保存する。押したボタンは送信中に押せなくなり、本物のブラウザではフォーカスが body に落ちる（jsdom は落とさない）。 */
+  async function press(server: Server, answer: (call: Call) => Response | Promise<Response> | undefined) {
+    const held = holder()
+    let sent: Call | null = null
+    once(server, 'POST', /\/entries$/, (call) => {
+      sent = call
+      return held.hold(call)
+    })
+    footButton('書き写しを保存する').focus()
+    fireEvent.click(footButton('書き写しを保存する'))
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    ;(document.activeElement as HTMLElement).blur()
+    const response = await answer(sent!)
+    await held.deliver(0, () => response!)
+  }
+
+  it.each(['書き写しだけで始める', '画像の添付'] as const)('%s → ［読み直す］の応答を待つ間に主訴を打つ：フォーカスも入力も動かない', async (how) => {
+    const server = await begin(how)
+    const held = holder()
+    once(server, 'GET', /^\/api\/questionnaire-items$/, held.hold)
+    fireEvent.click(main().getAllByRole('button', { name: '読み直す' })[0]!)
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    chief().focus()
+    type('頭が')
+    await held.deliver(0, () => reply({ items: server.items.map((i) => ({ ...i })) }))
+    await waitFor(() => expect(callsTo(server, 'GET', /\/questionnaire$/).length).toBeGreaterThan(1))
+    await act(async () => {})
+    expect(document.activeElement).toBe(chief())
+    expect(chief().value).toBe('頭が')
+    expect(marks()).toEqual([])
+  })
+
+  it.each([
+    ['通った', (server: Server) => (call: Call) => server.answer(call), /書き写しを保存しました/],
+    ['400 で断られた', () => () => problem(400, 'questionnaire-answer-invalid'), /書き写しを保存できませんでした。入力は残っています。/],
+  ] as const)('始めた画面のまま保存が%s後のフォーカスは、未入力の「あり」でなく、知らせにある', async (_, answer, text) => {
+    const server = await begin('書き写しだけで始める')
+    chief().focus()
+    type('頭が痛い')
+    await press(server, answer(server))
+    const notice = await screen.findByText(text)
+    await waitFor(() => expect(document.activeElement?.contains(notice)).toBe(true))
+    expect(marks()).toEqual([])
+  })
+
+  it('始める応答を待つ間に、左の列へ移っていたら、欄へ移さない', async () => {
+    const server = serve()
+    show(asClerk)
+    await openQuestionnaire('e-1')
+    await screen.findByText('この受付に問診はありません。')
+    const held = holder()
+    once(server, 'POST', /\/questionnaires$/, held.hold)
+    fireEvent.click(main().getByRole('button', { name: '書き写しだけで始める' }))
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    const outside = nav().getByRole('button', { name: '受付一覧' })
+    outside.focus()
+    const made = await server.answer(held.pending[0]!.call)
+    await held.deliver(0, () => made!)
+    await screen.findByRole('textbox', { name: '主訴' })
+    await screen.findByText(/問診を始めました/)
+    expect(document.activeElement).toBe(outside)
+  })
+})
+
+describe('UI-5-4・UI-7-6：確認済みにする窓は、履歴を待ってから開いても、現れた時点でフォーカスが［やめる］にある', () => {
+  it('窓が現れた瞬間に、フォーカスが後ろの問診の画面に残っていない', async () => {
+    serve({ 'e-1': questionnaire('q-1', penicillin) })
+    show(asNurse)
+    await openQuestionnaire('e-1')
+    // 開いた直後のフォーカスは、未入力の標準の項目（服用中の薬）の選択肢にある
+    await waitFor(() => expect(group('服用中の薬').getAllByRole('radio')).toContain(document.activeElement))
+    // 窓を足した描画の直後（ほかの処理が挟まる前）に呼ばれる。findBy で待つと、混んだときだけ見える隙間を見逃す
+    const atFirst: (Element | null)[] = []
+    const observer = new MutationObserver(() => {
+      if (atFirst.length === 0 && document.querySelector('[role="dialog"]') !== null) atFirst.push(document.activeElement)
+    })
+    observer.observe(document.body, { childList: true, subtree: true })
+    const dialog = await openConfirm()
+    observer.disconnect()
+    expect(atFirst).toHaveLength(1)
+    expect(atFirst[0]).toBe(run(dialog, 'やめる'))
   })
 })

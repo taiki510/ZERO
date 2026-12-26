@@ -330,6 +330,7 @@
 }
 
 .fieldName {
+  overflow-wrap: anywhere;
   padding-top: var(--zero-space-1);
   font-weight: var(--zero-font-weight-bold);
 }
@@ -365,6 +366,33 @@
   padding-left: var(--zero-space-2);
   border-left: var(--zero-indicator-width) solid var(--zero-color-caution-border);
   font-weight: var(--zero-font-weight-bold);
+}
+
+/* 項目の名前・使わないが、書き写したときと変わったことの注記（17.19 の6） */
+.itemNote {
+  margin: 0;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  overflow-wrap: anywhere;
+}
+
+.orphanValue {
+  margin: 0;
+  font-weight: var(--zero-font-weight-bold);
+  overflow-wrap: anywhere;
+}
+
+/* 書き写しの面の先頭の知らせ：面を下へ送っていても見えるよう、送る領域の外に置く */
+.paneNotices {
+  flex: none;
+  max-height: 40%;
+  overflow: auto;
+  padding: 0 var(--zero-space-3);
+}
+
+.noticeLine {
+  display: block;
+  overflow-wrap: anywhere;
 }
 
 /* 未入力：「なし」と読まれないよう、枠つきの言葉で出す。色は付けない */

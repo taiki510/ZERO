@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>見本：測定の項目の範囲を変える（#531）</title>
+<link rel="stylesheet" href="pi.css">
+</head>
+<body>
+<!--
+  docs/specs/preinterview.md 15節の見本。標準の項目（脈拍）の［変える］。数はすべて架空で、勧める値ではない。
+  値・氏名・範囲はすべて架空。
+-->
+<div class="app">
+  <header class="band1" aria-label="帯1">
+    <span class="product">ZERO</span><span class="env">試作・架空データ専用</span>
+    <span>利用者：架空 管理子　職種：管理者</span>
+    <span class="spacer"></span>
+    <button>ロック</button><button>ログアウト</button>
+  </header>
+  <section class="band2" role="region" aria-label="開いている患者">
+    <div class="ids"><span class="sub">患者を開いていません</span></div>
+    <div class="marks"></div>
+  </section>
+  <div class="below">
+    <nav class="places" aria-label="業務の行き先">
+      <h2>業務</h2>
+      <ul>
+        <li><a href="#">会計連携の設定</a></li>
+        <li><a href="#">受付の状態の名前の設定</a></li>
+        <li><a href="#">医療機関の情報の設定</a></li>
+        <li><a href="#">継続管理の設定</a></li>
+        <li><a href="#">検査会社</a></li>
+        <li><a href="#">医療機関のテンプレート</a></li>
+        <li><a href="#">問診の項目の設定</a></li>
+        <li><a href="#" aria-current="page">測定の項目の設定</a></li>
+      </ul>
+    </nav>
+    <main>
+      <div class="screen-head"><h1>測定の項目の設定</h1><span class="spacer"></span></div>
+      <div class="screen-body">
+        <div class="li-stack">
+          <section class="li-card" aria-label="測定の項目">
+            <h2>測定の項目 <span class="sub">予診の画面に、この順で出ます。</span></h2>
+            <table class="rows pi-items"><thead><tr><th class="num">並び順</th><th>名前</th><th>単位</th><th>小数の桁</th><th>入力の確かめの範囲</th><th>状態</th><th>操作</th></tr></thead><tbody>
+<tr><td class="num">10</td><td>血圧（上）<span class="pi-std">標準</span></td><td>mmHg</td><td>整数</td><td><span class="sub">使っていない</span></td><td><span class="state plain">使う</span></td><td><button disabled>変える</button></td></tr>
+<tr><td class="num">20</td><td>血圧（下）<span class="pi-std">標準</span></td><td>mmHg</td><td>整数</td><td><span class="sub">使っていない</span></td><td><span class="state plain">使う</span></td><td><button disabled>変える</button></td></tr>
+<tr><td class="num">30</td><td>脈拍<span class="pi-std">標準</span></td><td>回/分</td><td>整数</td><td>30〜200 回/分</td><td><span class="state plain">使う</span></td><td></td></tr>
+<tr><td colspan="7"><div class="qs-edit" role="group" aria-label="「脈拍」を変える">
+  <div class="pi-edit-fields">
+    <div class="li-f"><label>名前</label><span>脈拍</span><span class="field-hint">標準の項目の名前は変えられません</span></div>
+    <div class="li-f"><label for="e1">範囲の下限</label><span class="pi-unitbox"><input id="e1" type="text" value="40">回/分</span></div>
+    <div class="li-f"><label for="e2">範囲の上限</label><span class="pi-unitbox"><input id="e2" type="text" value="200">回/分</span></div>
+    <div class="li-f"><label for="e3">並び順</label><input id="e3" type="text" value="30"></div>
+    <div class="li-f"><label for="e4">状態</label><select id="e4"><option>使う</option><option>使わない</option></select></div>
+    <span class="field-hint pi-wide">範囲は下限と上限の両方を入れます（整数）。使わないときは、両方を空にします。</span>
+  </div>
+  <div class="notice caution"><b>注意</b><div class="li-body">
+    <span>入力の確かめの範囲を「30〜200 回/分」から「40〜200 回/分」に変えます。</span>
+    <ul class="qs-notes"><li>保存した後に記録・訂正する予診から使います。記録した予診は変わりません。</li></ul></div></div>
+  <div class="li-line"><button class="primary">保存する</button><button>やめる</button></div>
+</div></td></tr>
+<tr><td class="num">40</td><td>体温<span class="pi-std">標準</span></td><td>℃</td><td>小数1桁</td><td><span class="sub">使っていない</span></td><td><span class="state plain">使う</span></td><td><button disabled>変える</button></td></tr>
+<tr><td class="num">50</td><td>身長<span class="pi-std">標準</span></td><td>cm</td><td>小数1桁</td><td><span class="sub">使っていない</span></td><td><span class="state plain">使う</span></td><td><button disabled>変える</button></td></tr>
+<tr><td class="num">60</td><td>体重<span class="pi-std">標準</span></td><td>kg</td><td>小数1桁</td><td><span class="sub">使っていない</span></td><td><span class="state plain">使う</span></td><td><button disabled>変える</button></td></tr>
+<tr><td class="num">70</td><td>SpO2<span class="pi-std">標準</span></td><td>%</td><td>整数</td><td><span class="sub">使っていない</span></td><td><span class="state plain">使う</span></td><td><button disabled>変える</button></td></tr>
+<tr><td class="num">80</td><td>腹囲</td><td>cm</td><td>小数1桁</td><td><span class="sub">使っていない</span></td><td><span class="state plain">使う</span></td><td><button disabled>変える</button></td></tr>
+<tr><td class="num">90</td><td>握力</td><td>kg</td><td>小数1桁</td><td><span class="sub">使っていない</span></td><td><span class="state voided">使わない</span></td><td><button disabled>変える</button></td></tr>
+            </tbody></table>
+            <span class="sub">範囲を入れた項目は、範囲の外の値を入れた職員に、値の確かめを求めます。保存は止めません。異常の判定や治療の目標ではありません。</span>
+          </section>
+          <section class="li-card" aria-label="項目を足す">
+            <h2>項目を足す</h2>
+            <div class="pi-add">
+              <div class="li-f"><label for="a1">名前</label><input id="a1" type="text"><span class="field-hint">40文字まで。例：腹囲<br><b>足した後は変えられません</b></span></div>
+              <div class="li-f"><label for="a2">単位</label><select id="a2"><option>選んでください</option></select><span class="field-hint"><b>足した後は変えられません</b></span></div>
+              <div class="li-f"><label for="a3">小数の桁</label><select id="a3"><option>選んでください</option></select><span class="field-hint"><b>足した後は変えられません</b></span></div>
+              <div class="li-f"><label for="a4">並び順</label><input id="a4" type="text" value="100"><span class="field-hint">小さい数が先</span></div>
+              <div class="li-f"><label>&nbsp;</label><button class="primary">項目を足す</button></div>
+            </div>
+            <span class="sub">足した項目は、管理栄養士の画面に出ません（管理栄養士が記録し、読めるのは、標準の身長と体重だけです）。</span>
+          </section>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+</body>
+</html>
