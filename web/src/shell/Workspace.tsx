@@ -87,6 +87,7 @@ import { NutritionReadScreen } from '../nutritionRecords/NutritionReadScreen'
 import { NutritionRecordScreen, type NutritionEntry } from '../nutritionRecords/NutritionRecordScreen'
 import { NutritionUnreadScreen, type OpenNutritionRecord } from '../nutritionRecords/NutritionUnreadScreen'
 import { NutritionRequestScreen } from '../nutritionRequests/NutritionRequestScreen'
+import { QuestionnaireItemsScreen } from '../questionnaires/QuestionnaireItemsScreen'
 import { QuestionnaireScreen } from '../questionnaires/QuestionnaireScreen'
 import { NutritionWorklistScreen, type OpenNutritionRequest } from '../nutritionRequests/NutritionWorklistScreen'
 
@@ -152,6 +153,7 @@ type View =
   | 'labLink'
   | 'labReport'
   | 'labSources'
+  | 'questionnaireItems'
 
 /**
  * 照合できなかった結果の一覧（LM1）と、そこから進む画面（LM2・LM3）。探している患者（継続管理の作業から来たとき）と結び付けた後の知らせは、
@@ -369,6 +371,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [followUpDirty, setFollowUpDirty] = useState<'input' | 'unknown' | false>(false)
   /** 画面 TP（記録のテンプレート #547、医療機関のテンプレート #992）の保存していない入力。消すのは画面自身（消えたときと保存できたとき）。 */
   const [templatesDirty, setTemplatesDirty] = useState(false)
+  /** 問診の項目の設定（画面QS）の、保存していない入力。 */
+  const [questionnaireItemsDirty, setQuestionnaireItemsDirty] = useState(false)
   /** 予診の画面（画面P）の、記録していない入力（#993）。面が知らせる。ここで先に「書きかけなし」にはしない。 */
   const [preinterviewDirty, setPreinterviewDirty] = useState(false)
   /** 会計連携（画面B。visit-flow.md 14.8節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
@@ -988,9 +992,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         })
         return
       }
-      // 画面 TP の自分・医療機関のテンプレートの、保存していない入力（患者に結び付かない入力。#547・#992、UI-3-8）。
+      // 画面 TP の自分・医療機関のテンプレートと、問診の項目の設定（画面QS）の、保存していない入力（患者に結び付かない入力。#547・#992・#546、UI-3-8）。
       // ここでは印を消さない。移った先が開かず画面に残ったら、次に離れるときも確かめる（画面が消えれば、画面が印を消す）。
-      if ((view === 'recordTemplates' || view === 'facilityTemplates') && templatesDirty) {
+      if (((view === 'recordTemplates' || view === 'facilityTemplates') && templatesDirty) || (view === 'questionnaireItems' && questionnaireItemsDirty)) {
         const where = target === undefined ? '別の画面' : target
         setLeavePrompt({
           action,
@@ -1038,7 +1042,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
       }
       leaveRest()
     },
-    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty, questionnaireDirty, followUpDirty, templatesDirty, nutritionDirty, preinterviewDirty],
+    [reg, compare, patientDirty, insuranceDirty, insuranceDialogDirty, discardInsuranceInput, opened, view, examDirty, historyDirty, questionnaireDirty, followUpDirty, templatesDirty, questionnaireItemsDirty, nutritionDirty, preinterviewDirty],
   )
 
   /**
@@ -1064,8 +1068,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     (next: View) => {
       // 予診の画面で左の列の［予診］を押しても、何も離れないので確かめない。
       if (next === 'preinterview' && view === 'preinterview') return
-      // テンプレートの画面で、同じ行き先をもう一度押しても何も離れない。
-      if (view === next && (next === 'recordTemplates' || next === 'facilityTemplates')) return
+      // テンプレートの画面と問診の項目の設定で、同じ行き先をもう一度押しても何も離れない。
+      if (view === next && (next === 'recordTemplates' || next === 'facilityTemplates' || next === 'questionnaireItems')) return
       guard(() => {
         setOpenError(null)
         if (next === 'register') {
@@ -1922,6 +1926,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {navItem('careSettings', '継続管理の設定', PERM.settingsRead)}
                 {navItem('labSources', '検査会社', PERM.settingsRead)}
                 {navItem('facilityTemplates', '医療機関のテンプレート', PERM.settingsRead)}
+                {/* 問診の項目の設定（画面QS。questionnaire-intake.md 17.19）：設定の画面の最後 */}
+                {navItem('questionnaireItems', '問診の項目の設定', PERM.settingsRead)}
                 {/* 自分のテンプレート（画面 TP。record-templates.md 14.6）：呼び出す画面のある職種（医師・看護師・管理栄養士）に。「業務」の組の最後 */}
                 {navItem('recordTemplates', '記録のテンプレート', templatePermissionOf(session.permissions))}
               </ul>
@@ -2016,7 +2022,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
             )}
           </nav>
           {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'questionnaire' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'careMetrics' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          <main ref={mainRef} className={view === 'exam' || view === 'questionnaire' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'careMetrics' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
@@ -2587,6 +2593,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 denied
               ))}
             {view === 'labSources' && (can(PERM.settingsRead) ? <LabSourcesScreen canUpdate={can(PERM.settingsUpdate)} /> : denied)}
+            {view === 'questionnaireItems' && (can(PERM.settingsRead) ? <QuestionnaireItemsScreen canUpdate={can(PERM.settingsUpdate)} onDirtyChange={setQuestionnaireItemsDirty} /> : denied)}
             {view === 'labFollowUpList' &&
               (showsFollowUpList ? (
                 <LabFollowUpListScreen

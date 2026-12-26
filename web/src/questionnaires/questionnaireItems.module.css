@@ -1,0 +1,205 @@
+/* 問診の項目の設定（画面QS。questionnaire-intake.md 17.19。見本 design/mocks/qs-*.html・qs.css）。検査会社の設定（LA1）と同じ形。 */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+.head {
+  flex: none;
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 知らせは送る領域の外に置く：下の行で保存しても、直している欄と知らせの両方が見える */
+.notices {
+  flex: none;
+  display: grid;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-1) var(--zero-space-4);
+}
+
+.notices.notices > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.notices:focus-visible,
+.title:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: calc(-1 * var(--zero-focus-width));
+}
+
+.scroll {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+}
+
+.panels {
+  display: grid;
+  gap: var(--zero-panel-gap);
+  padding: var(--zero-panel-gap);
+  align-content: start;
+}
+
+.gap {
+  display: grid;
+  gap: var(--zero-space-1);
+  align-content: start;
+}
+
+.gap p,
+.message {
+  margin: 0;
+}
+
+.message {
+  padding: var(--zero-space-2) var(--zero-space-4);
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+.block {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.sub {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  overflow-wrap: anywhere;
+}
+
+/* 2つの表の列をそろえる。標準の項目には並び順がないので、答えの形の列がその幅も使う。操作の列は、1366 の幅で［標準の名前に戻す］が1行に入る幅を残す */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  line-height: var(--zero-line-height-dense);
+  table-layout: fixed;
+}
+
+.table th,
+.table td {
+  padding: var(--zero-space-half) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.table thead th {
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.table tbody th {
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.nameColumn {
+  width: 31%;
+}
+
+.kindColumn {
+  width: 18%;
+}
+
+.standardKindColumn {
+  width: 28%;
+}
+
+.stateColumn {
+  width: 20%;
+}
+
+.table .orderCell {
+  width: 8%;
+  padding-right: var(--zero-space-4);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* 直している項目：行の下に、横いっぱいで開く */
+.edit {
+  display: grid;
+  gap: var(--zero-space-2);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width-strong) solid var(--zero-color-accent);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+}
+
+.edit form {
+  display: grid;
+  gap: var(--zero-space-2);
+}
+
+.edit p {
+  margin: 0;
+}
+
+/* 注意の上下の余白は、欄の間隔だけにする（低い画面で［保存する］までを見せる。V-QS-2） */
+.edit form > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
+
+.fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 0.8fr) minmax(0, 1.2fr);
+  gap: var(--zero-space-3);
+  align-items: start;
+}
+
+.addFields {
+  display: grid;
+  grid-template-columns: minmax(0, 2.5fr) max-content minmax(0, 1fr) max-content;
+  gap: var(--zero-space-3);
+  align-items: start;
+}
+
+/* ［項目を足す］を、欄の高さにそろえる（ラベル1行ぶん下げる） */
+.addButton {
+  padding-top: calc(var(--zero-font-size-body) * var(--zero-line-height-dense) + var(--zero-space-half));
+}
+
+.wide {
+  width: 100%;
+}
+
+.notes {
+  margin: 0;
+  padding-left: var(--zero-space-4);
+}
+
+.check {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: baseline;
+}
+
+.saved {
+  padding-left: var(--zero-space-2);
+  border-left: var(--zero-indicator-width) solid var(--zero-color-caution-border);
+  font-weight: var(--zero-font-weight-bold);
+  overflow-wrap: anywhere;
+}
