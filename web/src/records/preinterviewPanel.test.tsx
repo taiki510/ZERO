@@ -1,7 +1,8 @@
 // 予診の面（#531、docs/specs/preinterview.md 6.2 の6・15節）の範囲の外の確かめを、偽のAPIで確かめる（#593 のコードのレビュー必須3）。
 // 「値を確かめたので保存する」は、422 で範囲の外と示した値にだけ確かめの印を付け、示していない値に「確かめた」を残さない（REQ-106 の3(b)）。値はすべて架空。
+// 終わりの組は、端末の時間帯が日本以外のときの「測った日時」（#531 の残り）。
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { parsePatientId } from '../patients/patientId'
 import { PreinterviewPanel } from './PreinterviewPanel'
 import { measurementInputs } from './preinterview'
@@ -120,5 +121,56 @@ describe('予診の範囲の外の確かめ（PI-04、REQ-106 の3(b)）', () =>
       { itemId: 'b', unit: '/min', value: 72, confirmOutOfRange: false },
     ])
     expect(measurementInputs(its, { a: '365' }, answers, false)).toEqual([{ itemId: 'a', unit: 'Cel', value: 365, confirmOutOfRange: false }])
+  })
+})
+
+// 端末の時間帯を日本以外にして、予診の面から送る「測った日時」を確かめる（#664 の PR #724 からの申し送り。REQ-106 の4、UW-4-2）。
+const env = (globalThis as unknown as { process: { env: { TZ?: string } } }).process.env
+
+describe.each([
+  ['America/New_York', 19],
+  ['UTC', 0],
+])('REQ-106-4・UW-4-2：端末の時間帯が %s でも、予診の「測った日時」は日本時間として送る', (zone, deviceHour) => {
+  // 日本時間 2026/12/12 09:55:20
+  const now = '2026-12-12T00:55:20Z'
+  let before: string | undefined
+  beforeEach(() => {
+    before = env.TZ
+    env.TZ = zone
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(now) })
+    // 端末の時間帯が本当に変わっていること（変わっていなければ、下の試験は何も確かめない）
+    expect(new Date(now).getHours()).toBe(deviceHour)
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+    if (before === undefined) delete env.TZ
+    else env.TZ = before
+  })
+
+  /** 送った本文の measuredAt（1件だけ送ったことも確かめる）。 */
+  async function sentMeasuredAt(): Promise<string> {
+    fireEvent.change(screen.getByLabelText('聞き取り'), { target: { value: '架空の聞き取り' } })
+    fireEvent.click(screen.getByRole('button', { name: '予診を記録する' }))
+    await screen.findByText(/予診を記録しました/)
+    const posts = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')
+    expect(posts).toHaveLength(1)
+    return (JSON.parse(String(posts[0][1]?.body)) as { measuredAt: string }).measuredAt
+  }
+
+  it('欄を変えずに送ると、欄に出ていた今の日本時間と同じ時点になる', async () => {
+    fakeServer()
+    await openPanel()
+    expect((screen.getByLabelText('測った日時') as HTMLInputElement).value).toBe('2026-12-12T09:55')
+    expect(new Date(await sentMeasuredAt()).toISOString()).toBe('2026-12-12T00:55:00.000Z')
+  })
+
+  it.each([
+    ['2026-12-12T08:10', '2026-12-11T23:10:00.000Z'],
+    ['2026-12-12T00:05', '2026-12-11T15:05:00.000Z'],
+  ])('欄に %s と入れて送ると、その日本時間と同じ時点（%s）になる', async (input, instant) => {
+    fakeServer()
+    await openPanel()
+    fireEvent.change(screen.getByLabelText('測った日時'), { target: { value: input } })
+    expect(new Date(await sentMeasuredAt()).toISOString()).toBe(instant)
   })
 })
