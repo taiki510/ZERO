@@ -133,7 +133,6 @@ public sealed class Issue84DecidedInImplementationTests : Issue84UsageTestBase
     public async Task After_the_resumption_the_reset_code_gives_the_existing_403_password_change_required_until_the_password_is_changed()
     {
         // 仮のパスワードでのログインの答えは前からの約束（#85 の AuthDesignTests と同じ 403）。停止と解除を挟んでも変わらない
-        const string newPassword = "kakuu-atarashii-84-kotoba";
         var (tenant, admin, _) = await OneAdminAsync();
         var (admin2, _) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
         var nurse = await CreateStaffAsync(tenant, "test-user-01", "架空 看護一", Role.Nurse);
@@ -152,13 +151,13 @@ public sealed class Issue84DecidedInImplementationTests : Issue84UsageTestBase
         Assert.Equal(HttpStatusCode.Forbidden, status);
         Assert.True((bool)JsonNode.Parse(body)!["passwordChangeRequired"]!);
         Assert.Equal(start + 2, (await StateAsync(nurse)).CredentialRevision); // 再設定と2つ目の要素の登録で1つずつ。ログインでは増えない
-        using (var change = await browser.PostAsync(AuthApi.ChangePassword, new { currentPassword = renewed.Password, newPassword }))
+        using (var change = await browser.PostAsync(AuthApi.ChangePassword, new { currentPassword = renewed.Password, newPassword = NewOne }))
         {
             Assert.Equal(HttpStatusCode.NoContent, change.StatusCode);
         }
 
         Assert.Equal(start + 3, (await StateAsync(nurse)).CredentialRevision);
-        await LoginAgainOkAsync(renewed with { Password = newPassword });
+        await LoginAgainOkAsync(renewed with { Password = NewOne });
     }
 
     [Theory]
@@ -230,7 +229,7 @@ public sealed class Issue84DecidedInImplementationTests : Issue84UsageTestBase
         Assert.NotEqual(before, after);
 
         Clock.Advance(TimeSpan.FromSeconds(30));
-        using var failed = await NewBrowser().LoginAsync(nurse.User with { Password = "chigau-aikotoba-84" }, Clock.GetUtcNow());
+        using var failed = await NewBrowser().LoginAsync(nurse.User with { Password = Wrong }, Clock.GetUtcNow());
         Assert.Equal(HttpStatusCode.Unauthorized, failed.StatusCode);
         Assert.Equal(after, await LastLoginAsync());
     }
