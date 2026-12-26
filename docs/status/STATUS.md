@@ -4,7 +4,7 @@
 - 起動の仕方：作業 VM の `zero-pm-loop` が PM の周を起こし、Claude Code は専用の実行環境で動く。登録と切り替えは `docs/process/claude-runtime.md` を参照。
 - 同時に動かす担当の上限：`ZERO_AGENTS_MAX`（既定5。`scripts/agents.sh` が断る）
 
-最終更新：2026-12-26 PM の周 08:38 UTC（main の Secrets の失敗を #1252 にして devops を起こした）
+最終更新：2026-12-26 PM の周 08:44 UTC（#1252 の直しの PR #1253 にセキュリティのレビューを起こした）
 
 ## 今の段階
 
@@ -16,12 +16,12 @@ M2 の残り・M3・M5 の残り（並行。ROADMAP の「順序」）。M3 の�
 
 ## 進行中
 
-0. #1252（main の Secrets が 08:07 UTC から失敗）：`devops` が原因の特定と直し。
-1. #84（段3・A）実装A：`developer` がブランチ `feat/84-staff-usage-status`（`0ef2ff8ff`）の続き。PR が出たら、要る性格の行（関門の `DatabasePrivilegeRules.cs`）を `devops` が同じブランチに足す。#1247 は実装の PR の取り込みの周に閉じる。
+0. #1252（main の Secrets の失敗）：誤検知と判明（`feat/84-staff-usage-status` の試験の固定値）。直しは PR #1253（関門の `.gitleaksignore`）。`security-reviewer` が確認中。枠が空きしだい `code-reviewer`（#1251 より先）→ `gate-change-approved` → 取り込み。
+1. #84（段3・A）実装A：`developer` がブランチ `feat/84-staff-usage-status`（`0ef2ff8ff`）の続き。PR が出たら、要る性格の行（関門の `DatabasePrivilegeRules.cs`）を `devops` が同じブランチに足す。取り込み前に試験の固定値を `Kakuu-Pass-<英数字>` の形に直す（#84 のコメント。直さないと main の Secrets がまた落ちる）。#1247 は実装の PR の取り込みの周に閉じる。
 2. #550（段3・A）D：`developer` が `feat/550-record-print` の続き（コードはこれから）。移行ができたら `devops` が性格の2行を足す。印刷の権限は Access に触らず既にある操作で代える（#84 の後に `record.version.print` を足すのをチケットに残す）。#1249 は実装の PR の取り込みの周に閉じる。
 3. #531（段3・A）訂正・取消の画面：`qa` が受入テストの続き（`test/531-preinterview-correction-screens`）。PR が出たら実装前の確かめ（臨床安全）。
 4. #1244（段4・A）：`qa` が受入テストの続き（`test/1244-measurement-item-name`）。PR が出たら実装前の確かめ。
-5. #1228（段3・B・M5）：PR #1251。CI は通った。担当の枠が空きしだい `code-reviewer`（新しい着手より先）。
+5. #1228（段3・B・M5）：PR #1251。CI は通った。担当の枠が空きしだい #1253 の後に `code-reviewer`（新しい着手より先）。
 6. #1224（段4・B）：残りは実行 VM の `claude-transport.py` の入れ直し（VM の管理者の作業）と実行先ごとの `usage-check.sh`、原因の特定。週次報告で知らせる。
 7. #714（段4）：残り（`careSettings.test.tsx`・`nutritionPanel.acceptance.test.tsx`・`nutrition-requests.e2e.ts` の V-26・`record-mixups.e2e.ts:217`）はチケット。
 
