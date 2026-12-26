@@ -1134,7 +1134,7 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 | 自分の失敗のロックの解除は、資格情報を変えないので断らない（8.1 の3つの操作に入れない） | `….An_admin_may_clear_their_own_login_failures_…` |
 | 利用状態の履歴の応答は `{ changes: [...] }`。項目は `usageRevision`・`statusBefore`・`statusAfter`・`changedAt`・`reason`・`actorKind`・`changedBy`・`approvalKind`・`approvedBy`、人は `{ userId, displayName }`（6.5） | `….The_history_is_newest_first_…` |
 | 最後のログインは、ログインに成功したときだけ書く。移行では `auth_event` の最後の成功から埋める（FORCE つきの行単位のセキュリティを、移行の中だけ外して戻す） | `….The_last_login_is_recorded_…`、`Issue84UsageMigrationTests` |
-| 医師コードの対応の一覧に `userId`・`usageStatus` を足す（18節の (i)）。名簿の公開の口 `IStaffDirectory.GetAccountsAsync` を足した。使うのはこの一覧だけ | `Issue84StoppedPhysicianLinkTests` |
+| 医師コードの対応の一覧に `userId`・`usageStatus` を足す（18節の (i)）。名簿の公開の口 `IStaffDirectory.GetAccountsAsync` を足した。使うのはこの一覧だけ。読めるのは今までどおり `billing.operate.view` の職種（医事・医師・看護師）で、対応づける管理者は、管理者の職種だけでは読めない（#427 からの決まり。#84 では変えない） | `Issue84PhysicianLinkListTests` |
 | 取り込みで拒む規則の符号と、操作した人のその時点の職種を確かめないこと | `Issue84UsageImportRulesTests`、`tenant-export.md` 32節 |
 
 - 承認つきの行が指す申請・決定への外部キー（5.4・5.5）は、その表を作る実装Bで足す。それまで、API は承認つきの行を作らず、取り込みは拒む（`access.usage_approval_unknown`）。
