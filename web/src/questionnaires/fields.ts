@@ -5,7 +5,7 @@ import { difference, droppedText, freeTextName, renamedText, savedAsText, type D
 /** 1つの欄の入力。あり・なし・分からないと詳細は、合わせて1つの欄として扱う（コメント 3-B）。 */
 export type FieldValue = { readonly presence: Presence | null; readonly text: string; /** ［なし］を選んで消した詳細（選び直したら戻す）。 */ readonly kept?: string }
 export const emptyValue: FieldValue = { presence: null, text: '' }
-export type Field = { readonly key: string; readonly name: string; readonly kind: 'presence' | 'text' | 'free'; readonly standardKind?: string | null; /** 今は使わない項目。今の版に答えがあるので出している（未入力に戻して保存すると、入れ直せない）。 */ readonly inactive?: boolean }
+export type Field = { readonly key: string; readonly name: string; readonly kind: 'presence' | 'text' | 'free'; readonly standardKind?: string | null; /** 今は使わない項目。今の版に答えがあるので出している（未入力に戻して保存すると、入れ直せない）。 */ readonly inactive?: boolean; /** 前に読んだ項目の一覧にない（一覧を読んだ後に、ほかの職員が書き写した答え）。使う項目かは、一覧を読み直すまで分からない。 */ readonly unlisted?: boolean }
 export const isAnswered = (f: Field, v: FieldValue) => (f.kind === 'presence' ? v.presence !== null : v.text.trim() !== '')
 export const maxLength = (f: Field) => (f.kind === 'free' ? 4000 : 1000)
 /** 送れない入力の文。なければ null。 */
@@ -26,15 +26,19 @@ export const storedValue = (q: Questionnaire | null, key: string): FieldValue =>
   return a === undefined ? emptyValue : { presence: a.presence, text: a.text ?? '' }
 }
 
-/** 書き写しの欄の並び：標準の4つ → 医療機関の項目 → いまは使わない項目の答え → 自由記述（17.5）。 */
-export const fieldsOf = (items: readonly Item[], q: Questionnaire | null): Field[] => {
+/**
+ * 書き写しの欄の並び：標準の4つ → 医療機関の項目 → いまは使わない項目の答え → 自由記述（17.5）。
+ * listed は、項目の一覧を読んだときの版にあった答えの項目。一覧にも listed にもない答えは、一覧を読んだ後に足された項目かもしれないので、
+ * 「使わない」と決めつけない（使う項目を未入力に戻させない。HZ-630）。null なら、一覧を読んだ後の変更をまだ受け取っていない。
+ */
+export const fieldsOf = (items: readonly Item[], q: Questionnaire | null, listed: ReadonlySet<string> | null = null): Field[] => {
   const rank = (kind: string | null) => (kind === null ? standardOrder.length : (standardOrder as readonly string[]).indexOf(kind))
   const known = [...items].sort((a, b) => rank(a.standardKind) - rank(b.standardKind) || a.displayOrder - b.displayOrder)
   // 今の版に答えのある、いまは使わない項目も出す（出さずに保存すると、答えが黙って消える）
   const carried = (q?.entry?.answers ?? []).filter((a) => !known.some((i) => i.itemId === a.itemId))
   return [
     ...known.map((i): Field => ({ key: i.itemId, name: i.name, kind: i.kind, standardKind: i.standardKind })),
-    ...carried.map((a): Field => ({ key: a.itemId, name: a.itemName, kind: a.itemKind, standardKind: a.standardKind, inactive: true })),
+    ...carried.map((a): Field => ({ key: a.itemId, name: a.itemName, kind: a.itemKind, standardKind: a.standardKind, ...(listed === null || listed.has(a.itemId) ? { inactive: true } : { unlisted: true }) })),
     { key: 'free', name: freeTextName, kind: 'free' },
   ]
 }
@@ -88,7 +92,7 @@ export function draftNotes(f: Form, fields: readonly Field[]): string[] {
   const renamed = fields.flatMap((x) => {
     const typed = f.names[x.key]
     // 使わない項目の答えの欄は書き写したときの名前で出るので、項目の名前が変わったとは言えない（欄の下の注記だけを出す）
-    return typed === undefined || x.kind === 'free' || x.inactive === true || typed === x.name ? [] : [renamedText(typed, x.name)]
+    return typed === undefined || x.kind === 'free' || x.inactive === true || x.unlisted === true || typed === x.name ? [] : [renamedText(typed, x.name)]
   })
   return [...orphansOf(f, fields).map((o) => droppedText(o.name)), ...renamed]
 }

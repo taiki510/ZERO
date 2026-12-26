@@ -23,7 +23,7 @@ import {
 } from './Parts'
 import styles from './questionnaire.module.css'
 import {
-  blockedText, cancelledText, closedUnknownText, copiedAsText, failedText, hasNoContent, imageKindText, inactiveItemNote, isBlank, itemsStaleText, lastChange, navText, noPermission, operations, refusalText, standardNames, typedAsText, unanswered, unknownText, valueText,
+  blockedText, cancelledText, closedUnknownText, copiedAsText, failedText, hasNoContent, imageKindText, inactiveItemNote, isBlank, itemsStaleText, lastChange, navText, noPermission, operations, refusalText, standardNames, typedAsText, unlistedItemNote, unanswered, unknownText, valueText,
 } from './text'
 import { useQuestionnaireRead, type ReadView } from './useQuestionnaireRead'
 
@@ -91,6 +91,8 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const [items, setItems] = useState<readonly Item[] | 'loading' | 'failed'>(canWrite ? 'loading' : [])
   /** 項目の一覧だけ読み直せていない（欄の名前は、前に読んだもの）。 */
   const [itemsStale, setItemsStale] = useState(false)
+  /** 項目の一覧を読んだときの版にあった答えの項目（null は、一覧を読んだ後の変更をまだ受け取っていない）。 */
+  const [listed, setListed] = useState<ReadonlySet<string> | null>(null)
   /** ［読み直す］の後の、項目の設定と書きかけの食い違いの知らせを、面の先頭に出す（中身は draftNotes が今の状態から決める）。 */
   const [notesOnTop, setNotesOnTop] = useState(false)
   /** 保存された答えの項目の名前が、入れたときと違った（17.19 の6の5）。次の保存・読み直しまで出す。 */
@@ -113,7 +115,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const sent = useRef<SentNames | null>(null)
   /** 最後に始めた項目の一覧の読み。追い越された読みの応答で、名前を戻さない。 */
   const itemsRead = useRef(0)
-  const historyFlight = useRef<{ key: string; promise: Promise<History | null> } | null>(null)
+  const historyFlight = useRef<{ key: string; version: string; promise: Promise<History | null> } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
   const attachRef = useRef<HTMLButtonElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
@@ -125,6 +127,9 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   const saveRef = useRef<HTMLButtonElement>(null)
   const closedRef = useRef<HTMLDivElement>(null)
   const hadDialog = useRef(false)
+
+  /** 一覧を読まずに問診だけを進める前に、今の版の答えの項目を覚える（その後に増えた答えの項目は、使わない項目とは限らない。HZ-630）。 */
+  const rememberListed = (before: Questionnaire | null) => setListed((l) => l ?? answeredItems(before))
 
   // ---- 読んだ内容を当てる（番号・欄・画像の選びを、同じ更新で進める） ----
   const unlinkedText = (next: QuestionnaireRead): string => {
@@ -183,6 +188,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     const [a, b] = [previous.questionnaire, next.questionnaire]
     const same = a !== null && b !== null && a.questionnaireId === b.questionnaireId
     if (same && b.changeNumber < a.changeNumber) return false
+    rememberListed(a)
     const own = b !== null && b.questionnaireId === ownWrite.current?.questionnaireId && b.changeNumber <= ownWrite.current.changeNumber
     if ((a === null && b === null) || (same && a.changeNumber === b.changeNumber) || own) return true
     const f = latest.current.form
@@ -234,16 +240,19 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   /** 人の操作の読み直しで、問診と項目の一覧を読み、同じ更新で当てる（60秒ごとの読み直しでは、項目の一覧は読まない）。 */
   const rereadAll = async (apply: (next: QuestionnaireRead) => void): Promise<QuestionnaireRead | null> => {
     if (!canWrite) return reread(apply)
+    const listBefore = latest.current.items
     let applyItems = () => {}
     const along = loadItems().then((f) => {
       applyItems = f
     })
     const next = await reread((d) => {
       applyItems()
+      if (latest.current.items !== listBefore) setListed(null)
+      else rememberListed(latest.current.q)
       apply(d)
     }, along)
     // 問診を読み直せなければ、前の一覧を残す。まだ一覧がなければ、読めた一覧で欄を出す
-    if (next === null && typeof latest.current.items === 'string') applyItems()
+    if (next === null) void along.then(() => typeof latest.current.items === 'string' && applyItems())
     return next
   }
   const patientId = patient.patientId
@@ -262,11 +271,15 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   // ---- 履歴（人の操作のときだけ読む。6.9） ----
   const loadHistory = useCallback(
     (of: Questionnaire): Promise<History | null> => {
-      const key = `${of.questionnaireId}:${of.changeNumber}:${latest.current.view?.humanReads ?? 0}`
+      const version = `${of.questionnaireId}:${of.changeNumber}`
+      const key = `${version}:${latest.current.view?.humanReads ?? 0}`
       if (historyFlight.current?.key === key) return historyFlight.current.promise
       setHistory({ status: 'loading' })
       const promise = readHistory(of.questionnaireId, { patientId, encounterId, accessReason }).then((r) => {
-        if (!live.current || historyFlight.current?.key !== key) return null
+        if (!live.current) return null
+        // 追い越されたら画面には当てない。同じ版を読む後の読みがあれば、その答えを使う（読めたのに「読み込めませんでした」と出さない）
+        const later = historyFlight.current
+        if (later?.key !== key) return later?.version === version ? later.promise : null
         if (r.kind === 'ok') {
           setHistory({ status: 'ok', data: r.value })
           return r.value
@@ -277,7 +290,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
         if (r.kind === 'problem' && r.code === 'access-reason-required') block()
         return null
       })
-      historyFlight.current = { key, promise }
+      historyFlight.current = { key, version, promise }
       return promise
     },
     [accessReason, block, encounterId, env, patientId],
@@ -291,7 +304,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   // ---- 書き写しの欄 ----
   const fresh = !hasInput(form)
   const formBase = fresh ? q : form.base
-  const fields = items === 'loading' || items === 'failed' ? [] : fieldsOf(items, formBase)
+  const fields = items === 'loading' || items === 'failed' ? [] : fieldsOf(items, formBase, listed)
   const valueOf = (key: string) => form.touched[key] ?? storedValue(formBase, key)
   const savedAway = needsReread === 'saved'
   const dirty = !savedAway && Object.entries(form.touched).some(([key, v]) => !sameValue(v, storedValue(form.base, key)))
@@ -323,7 +336,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
 
   // ---- 書き込みの共通の道 ----
   /**
-   * 送ってから後に、使う人が画面を押した・打った。添付などを待つ間は欄が押せずフォーカスが body にあるので、
+   * 画面を開いてから（送った後は、送ってから）、使う人が画面を押した・打った。添付などを待つ間は欄が押せずフォーカスが body にあるので、
    * フォーカスの場所だけでは、欄を押して打っている人を見分けられない（#1248）。
    */
   const usedSinceSend = useRef(false)
@@ -380,15 +393,29 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     }
   }
   /** 書き込みが通った後：読み直してから、完了の知らせを出す。 */
-  const succeeded = async (questionnaireId: string, changeNumber: number, done: Message, after?: () => void) => {
+  const succeeded = async (questionnaireId: string, changeNumber: number, done: Message, after?: () => void, sentImage: string | null | 'unlinked' = null) => {
     noteOwn(questionnaireId, changeNumber)
     setDialog(null)
+    rememberListed(latest.current.q)
     const next = await reread((d) => adopt(d, true))
     if (!live.current) return
     if (next === null) setNeedsReread('other')
+    else if (sentImage !== 'unlinked') {
+      // 送り直しには前と同じ答えが返るので、読み直した今の状態が答えと合うときだけ完了と書く（PR #1125 のコード・セキュリティ・臨床安全の推奨）
+      const gone = goneText(next, questionnaireId, sentImage)
+      if (gone !== null) return setMessage({ area: done.area, kind: 'warning', text: gone })
+    }
     after?.()
     setMessage(done)
   }
+  /** 通った書き込みの問診・画像が、読み直した今の状態にない。あれば null。 */
+  const goneText = (next: QuestionnaireRead, questionnaireId: string, imageId: string | null = null): string | null => {
+    const current = next.questionnaire
+    if (current === null) return unlinkedText(next)
+    if (current.questionnaireId !== questionnaireId) return '送った後に、この受付の問診が別の問診に替わりました。今の内容を見てから、もう一度操作してください。'
+    return imageId === null || current.images.some((i) => i.imageId === imageId) ? null : '送った画像は、その後に取り除かれています。問診の履歴で確かめてください。'
+  }
+  const markCancelled = () => setEncounter((e) => (typeof e === 'object' ? { ...e, status: 'cancelled' } : e))
   /** 誰が変えたか（履歴の最後の変更。読めなければ職員の名前を書かない）。 */
   const whoChanged = async (current: Questionnaire): Promise<{ self: boolean; text: string }> => {
     const by = (await loadHistory(current))?.changes.at(-1)?.by
@@ -396,7 +423,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   }
   /** 断られた：完了と出さず、窓を閉じ、読み直して理由を書く。自動では送り直さない。 */
   const refused = async (name: OperationKey, problem: Problem, again: boolean, area: Message['area']) => {
-    const say = (text: string) => live.current && setMessage({ area, kind: 'error', text })
+    const say = (text: string, kindOf: NoticeKind = 'error') => live.current && setMessage({ area, kind: kindOf, text })
     if (problem.code === 'access-reason-required') return block()
     setDialog(null)
     if (problem.status === 403) {
@@ -404,16 +431,25 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
       if (again) setNeedsReread('other')
       return void say(again ? `${noPermission}前の操作ができたかは、［読み直す］で確かめてください。` : noPermission)
     }
+    rememberListed(latest.current.q)
     const next = await reread((d) => adopt(d))
     if (!live.current) return
     if (next === null) setNeedsReread('other')
     const current = next?.questionnaire ?? null
-    if (problem.code === 'questionnaire-changed' && current !== null) {
-      if (again) return void say(`${operations[name].notDone}問診が変わっています（${lastChange(current)}）。最新の内容を見てから、もう一度操作してください。`)
-      const who = await whoChanged(current)
-      return void say(`${who.self ? 'この問診は、あなたが先に変更しています' : `${who.text}が先に変更しました`}（${lastChange(current)}）。${notDoneNow[name]}最新の内容に読み直しました。見てから、もう一度操作してください。`)
+    if (problem.code === 'encounter-cancelled') {
+      // 開いた後に受付が取り消された：取消の受付の表示に替える（取り除きと、結び付けの取消だけが残る。17.11）
+      markCancelled()
+      return void say(`${notDoneNow[name]}この受付は、画面を開いた後に取り消されました。`, 'warning')
     }
-    if (name !== 'link' && next !== null && current === null && (problem.code === 'questionnaire-unlinked' || problem.code === 'questionnaire-context-mismatch')) return void say(unlinkedText(next))
+    if (problem.code === 'questionnaire-changed' && current !== null) {
+      if (again) return void say(`${operations[name].notDone}問診が変わっています（${lastChange(current)}）。最新の内容を見てから、もう一度操作してください。`, 'warning')
+      const who = await whoChanged(current)
+      return void say(`${who.self ? 'この問診は、あなたが先に変更しています' : `${who.text}が先に変更しました`}（${lastChange(current)}）。${notDoneNow[name]}最新の内容に読み直しました。見てから、もう一度操作してください。`, 'warning')
+    }
+    if (name !== 'link' && next !== null && current === null && (problem.code === 'questionnaire-unlinked' || problem.code === 'questionnaire-context-mismatch')) return void say(unlinkedText(next), 'warning')
+    // 確かめ直しで、送り直しの照らしより前に断られた：前の操作が済んでいることもあるので、していないと言い切らない
+    if (again && (problem.status === 400 || problem.status === 404 || problem.code === 'questionnaire-unlinked' || problem.code === 'questionnaire-context-mismatch'))
+      return void say(`${operations[name].unknown}${next === null ? '［読み直す］を押して、今の状態を見てください。' : '内容を読み直しました。今の状態を見てください。'}`)
     say(problem.code === 'questionnaire-context-mismatch' ? `患者と受付の組が合いません。${notDoneNow[name]}患者を開き直してから、もう一度操作してください。` : refusalText(problem.code, problem.status))
   }
 
@@ -432,7 +468,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
         setKind('questionnaire')
         setSelected(r.value.imageId)
         setFocusField((n) => n + 1)
-      })
+      }, r.value.imageId)
     })
   }
   const start = () => {
@@ -484,7 +520,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     const notesNow = (current: Questionnaire) => {
       setNotesOnTop(false)
       const { form: f, items: list } = latest.current
-      return typeof list === 'string' ? [] : draftNotes(f, fieldsOf(list, hasInput(f) ? f.base : current))
+      return typeof list === 'string' ? [] : draftNotes(f, fieldsOf(list, hasInput(f) ? f.base : current, listed))
     }
     if (r.kind === 'ok') {
       lastSave.current = null
@@ -494,6 +530,8 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
         adopt(d)
       })
       if (live.current && next === null) setNeedsReread('saved')
+      const gone = next === null ? null : goneText(next, questionnaireId)
+      if (gone !== null) return say('warning', gone)
       return say('done', `書き写しを保存しました（${now()}）。`)
     }
     if (r.kind === 'unauthorized') return env.onUnauthorized()
@@ -520,13 +558,17 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     const next = await rereadAll((d) => adopt(d))
     if (!live.current) return
     const current = next?.questionnaire ?? null
+    if (r.code === 'encounter-cancelled') {
+      markCancelled()
+      return say('warning', '保存できませんでした。入力は残っています。この受付は、画面を開いた後に取り消されました。')
+    }
     // 取り消された（取り消しの文は detached が出す）。読み直せなければ「古い表示」が出る
     if (next !== null && current === null) return
     if (r.code !== 'questionnaire-changed' || current === null) return say('error', `保存できませんでした。入力は残っています。${refusalText(r.code, r.status)}`, current === null ? [] : notesNow(current))
     const found = notesNow(current)
     const who = await whoChanged(current)
     say(
-      'error',
+      'warning',
       who.self
         ? `この問診は、あなたが先に保存しています（${formatTime(current.lastChangedAt)}）。内容を読み直しました。`
         : `${who.text}が先に変更しました（${lastChange(current)}）。最新の内容に読み直しました。あなたの入力は残っています。最新の内容と見比べてから、もう一度［書き写しを保存する］を押してください。`,
@@ -587,7 +629,9 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     const { questionnaireId, body } = base(of.questionnaireId, of.changeNumber, newId())
     void run('remove', () => removeImage(questionnaireId, imageId, { ...body, ...value }), async (r, again) => {
       if (r.kind === 'problem') return refused('remove', r, again, 'images')
-      await succeeded(questionnaireId, r.value.changeNumber, { area: 'images', kind: 'done', text: `画像を取り除きました（${now()}）。` })
+      // 別の患者の画像を取り除いても、その画像から書き写した申告は残る（HZ-606）
+      const left = value.reasonKind === 'wrong_patient' && of.entry !== null ? '書き写した申告は残っています。別の患者の申告でないか、紙と見比べてください。' : ''
+      await succeeded(questionnaireId, r.value.changeNumber, { area: 'images', kind: 'done', text: `画像を取り除きました（${now()}）。${left}` })
     })
   }
   const unlink = (of: Questionnaire, value: { reason: string; disposition: 'awaiting_relink' | 'set_aside' }) => {
@@ -597,7 +641,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
       // 取り消した問診の書きかけは残さない（窓で知らせてある）
       setForm(cleanForm)
       setHistoryOpen(false)
-      await succeeded(questionnaireId, r.value.changeNumber, { area: 'images', kind: 'done', text: `結び付けを取り消しました（${now()}）。` })
+      await succeeded(questionnaireId, r.value.changeNumber, { area: 'images', kind: 'done', text: `結び付けを取り消しました（${now()}）。` }, undefined, 'unlinked')
     })
   }
   const link = (value: { questionnaireId: string; expectedChangeNumber: number }) => {
@@ -619,7 +663,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     const send = onQuestionnaire(of, (id, n) => transferImage(id, { ...base(id, n, requestId).body, sourceImageId }))
     void run('transfer', send, async (r, again) => {
       if (r.kind === 'problem') return refused('transfer', r, again, 'images')
-      await succeeded(r.value.questionnaireId, r.value.changeNumber, { area: 'images', kind: 'done', text: `画像を移しました（${now()}）。画像の氏名・生年月日を、下の「見比べる患者」と見比べてください。` }, () => setSelected(r.value.imageId))
+      await succeeded(r.value.questionnaireId, r.value.changeNumber, { area: 'images', kind: 'done', text: `画像を移しました（${now()}）。画像の氏名・生年月日を、下の「見比べる患者」と見比べてください。` }, () => setSelected(r.value.imageId), r.value.imageId)
     })
   }
 
@@ -646,7 +690,10 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     if (!ready || firstFocus.current) return
     firstFocus.current = true
     // 読み終える前に職員が動かしたフォーカスは奪わない
-    if (document.activeElement === null || document.activeElement === document.body) focusFirst()
+    if (document.activeElement !== null && document.activeElement !== document.body) return
+    // 読み込み中に打った・押した人の欄・ボタンへは移さない：続けて打った空白で「あり」が選ばれ、紙にない申告が残る（17.12。HZ-610。#1248 と同じ形）
+    if (usedSinceSend.current && latest.current.q?.confirmation.state !== 'changed-after-confirmation') headingRef.current?.focus()
+    else focusFirst()
   }, [ready, focusFirst])
   // 問診を始めた・画像を付けた後に1回だけ移す。focusFirst は項目の一覧を読み直すたびに替わるので、当てた回を覚えておく：
   // もう一度当てると、書いている間に「あり」へ移り、打った空白で選ばれる。待つ間に職員が移したフォーカスも奪わない（UI-7-6）。
@@ -900,7 +947,7 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     return [
       ...(copied !== undefined && copied !== f.name ? [copiedAsText(copied)] : []),
       ...(typed !== undefined && typed !== f.name ? [typedAsText(typed)] : []),
-      ...(f.inactive === true ? [inactiveItemNote] : []),
+      ...(f.inactive === true ? [inactiveItemNote] : f.unlisted === true ? [unlistedItemNote] : []),
     ]
   }
   const shownForm = q ?? (detached !== null ? form.base : null)
@@ -1004,12 +1051,13 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     <>
       {dialog?.kind === 'confirm' && <ConfirmDialog {...common} q={dialog.q} history={dialog.history} notice={dialog.notice} seen={seenIds} receptionText={receptionText} me={me} onConfirm={() => confirm(dialog.q)} />}
       {dialog?.kind === 'remove' && (
-        <RemoveDialog {...common} image={dialog.image} n={dialog.n} src={image?.imageId === dialog.image.imageId ? shownSrc : null} last={dialog.last} onRemove={(v) => remove(dialog.q, dialog.image.imageId, v)} onUnlink={() => setDialog({ kind: 'unlink', q: dialog.q })} />
+        <RemoveDialog {...common} image={dialog.image} n={dialog.n} src={image?.imageId === dialog.image.imageId ? shownSrc : null} last={dialog.last} hasEntry={dialog.q.entry !== null} onRemove={(v) => remove(dialog.q, dialog.image.imageId, v)} onUnlink={() => setDialog({ kind: 'unlink', q: dialog.q })} />
       )}
       {dialog?.kind === 'unlink' && <UnlinkDialog {...common} q={dialog.q} receptionText={receptionText} unsaved={dirty} onUnlink={(v) => unlink(dialog.q, v)} />}
       {dialog?.kind === 'link' && <LinkDialog {...common} receptionText={receptionText} reload={dialog.reload} notice={dialog.notice} onLink={link} />}
-      {dialog?.kind === 'transfer' && <TransferDialog {...common} receptionText={receptionText} onTransfer={(id) => transfer(dialog.q, id)} />}
+      {dialog?.kind === 'transfer' && <TransferDialog {...common} receptionText={receptionText} q={dialog.q} onTransfer={(id) => transfer(dialog.q, id)} />}
     </>,
   )
 }
 const noneSeen: ReadonlySet<string> = new Set()
+const answeredItems = (q: Questionnaire | null): ReadonlySet<string> => new Set((q?.entry?.answers ?? []).map((a) => a.itemId))

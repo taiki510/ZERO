@@ -4,8 +4,8 @@
 //     申告の行が2段に収まる（17.9）。V-03 のうち「処方の一覧の最初の2行」は、この変更の前から満たしておらず（#821 の受入条件）、ここでは確かめない
 //   - 診察を始めた後の問診の変更が、開き直さずに60秒の読み直しで出て、その間に履歴の口（閲覧の記録が残る人の口）へ要求を送らない
 //   - ［問診票を見る］の窓を開いても、背後の診察画面の高さが変わらない（窓を面の外に置くと、面が残りの高さを失ってつぶれた）
-// V-QI-11 で満たしていない状態（#546 の試験の PR で見つけた。製品の直しは別）：アレルギーと服用中の薬の両方が確認の後に変わると、まとまりが約40px 高くなり、
-// 1366×660 で予診の血圧の値が参照の面の外に出る。
+// V-QI-11 は、アレルギーと服用中の薬の両方が確認の後に変わった状態（まとまりが最も高い）まで、1366×660 と 1366×768 で確かめる。
+// 薬の名前がいくつも並ぶような長い申告では、申告を切らずに折り返すので、血圧の値は面の外に出うる（申告を先に読ませる。17.8）。
 // 申告の行を出す条件の表（17.9）の行ごとの確かめは、画面の試験（web/src/questionnaires/*.acceptance.test.tsx）にある。
 // 架空の患者だけを使う。動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e questionnaire-exam
 import type { Browser, Locator, Page } from '@playwright/test'
@@ -156,7 +156,7 @@ test('V-QI-04・V-03（処方の一覧の最初の2行は #821。申告の行の
   await doctor.close()
 })
 
-test('V-QI-11（服用中の薬の申告も確認の後に変わった状態は 1366×768 だけ。1366×660 では血圧の値が面の外に出る）・V-04（血圧の値だけ）・HZ-408：確認済みのあとにアレルギーの申告が変わり、診察を始めた後の変更もあるまとまり（長い氏名、画像1枚）で、まとまりの見出し（本日の日時・状態）・アレルギー・服用中の薬と、予診の見出し・血圧の値が、スクロールせずに見える', async ({ browser, page }) => {
+test('V-QI-11・V-04（血圧の値だけ）・HZ-408：確認済みのあとにアレルギーの申告が変わり（続けて服用中の薬の申告も変わり）、診察を始めた後の変更もあるまとまり（長い氏名、画像1枚）で、まとまりの見出し（本日の日時・状態）・アレルギー・服用中の薬と、予診の見出し・血圧の値が、スクロールせずに見える', async ({ browser, page }) => {
   const wait = waitBeforeDayChange(new Date())
   test.setTimeout(180_000 + wait)
   if (wait > 0) await page.waitForTimeout(wait)
@@ -182,7 +182,8 @@ test('V-QI-11（服用中の薬の申告も確認の後に変わった状態は 
   const itemOf = (kind: string) => items.find((i) => i.standardKind === kind)!.itemId
   const created = await apiOk(c, 'POST', `/api/encounters/${encounterId}/questionnaires`, { requestId: crypto.randomUUID(), patientId })
   const path = `/api/questionnaires/${String(created.questionnaireId)}`
-  const chief = { itemId: itemOf('chief_complaint'), text: 'のどが渇く。体がだるい' }
+  // 長い主訴は1行で切れる（高さを足さない）
+  const chief = { itemId: itemOf('chief_complaint'), text: 'のどが渇く。体がだるい。夜中に何度もトイレに起きる。足の先がしびれて、階段を上るとふらつく' }
   const medication = itemOf('current_medications')
   // 画像を1枚添付する（まとまりの「画像 1枚・問診票を見る」の行を出す）
   const token = (await c.context().cookies()).find((x) => x.name === 'XSRF-TOKEN')?.value ?? ''
@@ -242,20 +243,25 @@ test('V-QI-11（服用中の薬の申告も確認の後に変わった状態は 
     ] as const) await expectWhole(item, `${at}${what}`)
   }
 
-  // 服用中の薬も確認の後に変わると、まとまりがさらに1行ずつ高くなる。1366×768 では血圧の値まで見える（1366×660 は見えない。このファイルの頭の注）
+  // 服用中の薬も確認の後に変わると、まとまりがさらに高くなる。それでも、2つの前の値と血圧の値が見える
   await apiOk(c, 'POST', `${path}/entries`, {
     requestId: crypto.randomUUID(), patientId, encounterId, expectedChangeNumber: allergyChanged.changeNumber, freeText: '', answers: [{ itemId: itemOf('allergies'), presence: 'no' }, { itemId: medication, presence: 'no' }, chief], correctionReason: '紙の丸の読み違い',
   })
   await clerk.close()
-  await d.setViewportSize({ width: 1366, height: 768 })
   await d.reload()
   await d.getByRole('navigation', { name: '業務の行き先' }).getByRole('button', { name: '受付一覧' }).click()
   await row.click()
   await row.press('Enter')
-  for (const [what, item] of [
-    ['アレルギーの確認済みの時点の値', area.getByText(/確認済みの時点（\d\d:\d\d）は あり：ペニシリン（発疹）/)],
-    ['服用中の薬の確認済みの時点の値', area.getByText(/確認済みの時点（\d\d:\d\d）は あり：架空の血圧の薬（朝1錠）/)],
-    ['血圧の値', pre.getByText(/138.*82/)],
-  ] as const) await expectWhole(item, `1366×768・2つ変わった ${what}`)
+  await expect(area).toContainText('架空の血圧の薬')
+  await expect(pre).toContainText('138')
+  for (const size of [{ width: 1366, height: 660 }, { width: 1366, height: 768 }]) {
+    const at = `${size.width}×${size.height}・2つ変わった `
+    await d.setViewportSize(size)
+    for (const [what, item] of [
+      ['アレルギーの確認済みの時点の値', area.getByText(/確認済みの時点（\d\d:\d\d）は あり：ペニシリン（発疹）/)],
+      ['服用中の薬の確認済みの時点の値', area.getByText(/確認済みの時点（\d\d:\d\d）は あり：架空の血圧の薬（朝1錠）/)],
+      ['血圧の値', pre.getByText(/138.*82/)],
+    ] as const) await expectWhole(item, `${at}${what}`)
+  }
   await doctor.close()
 })

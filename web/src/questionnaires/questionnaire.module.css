@@ -383,9 +383,10 @@
 }
 
 /* 書き写しの面の先頭の知らせ：面を下へ送っていても見えるよう、送る領域の外に置く */
+/* 低い画面で2つの知らせが並んでも、最後の行「紙と見比べてください。」まで切れない高さ（1366×660） */
 .paneNotices {
   flex: none;
-  max-height: 40%;
+  max-height: 60%;
   overflow: auto;
   padding: 0 var(--zero-space-3);
 }
@@ -544,6 +545,20 @@
 
 .summary .lines {
   gap: 0;
+}
+
+/* 項目の名前（申告の付いた9文字）の幅だけを取り、値に残りを渡す（「変わった」と確認済みの時点の値が3行に折れない。V-QI-11） */
+.summary .lineRow {
+  grid-template-columns: calc(var(--zero-font-size-sub) * 9) minmax(0, 1fr);
+}
+
+/* 高さの低い画面では、長い主訴だけを1行で切る（全文は［問診票を見る］）。アレルギーと服用中の薬は、どの大きさでも切らない（17.8） */
+@media (max-height: 800px) {
+  .summary .oneLine {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
 }
 
 .summary .timing {

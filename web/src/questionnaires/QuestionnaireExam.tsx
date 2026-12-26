@@ -84,7 +84,7 @@ export function QuestionnaireSummary({ reader, target, patient, receptionText, o
               return (
                 <div key={kind} className={styles.lineRow}>
                   <dt>{label}</dt>
-                  <dd>
+                  <dd className={kind === 'chief_complaint' ? styles.oneLine : undefined}>
                     {value === unanswered ? <span className={styles.unanswered}>{unanswered}</span> : value}
                     {before !== null && <span className={styles.sub}>　<b>変わった</b>　確認済みの時点（{before.at}）は {before.text}</span>}
                   </dd>
@@ -170,6 +170,7 @@ export function DeclaredAllergy({ reader }: { reader: QuestionnaireReader }) {
   const before = previousValue(q, 'allergies')
   const bareNo = (a: { presence: Presence | null; text: string | null } | undefined) => a?.presence === 'no' && (a.text ?? '') === ''
   const worthy = before !== null && before.before.answered && !bareNo(before.before)
+  const sameChoice = worthy && value !== unanswered && before.before.presence !== null && answers.find((a) => a.standardKind === 'allergies')?.presence === before.before.presence
   if (value !== unanswered && !worthy && bareNo(answers.find((a) => a.standardKind === 'allergies'))) return null
   return (
     <p className={styles.declared}>
@@ -177,7 +178,8 @@ export function DeclaredAllergy({ reader }: { reader: QuestionnaireReader }) {
       <span className={styles.declaredState}>
         <ConfirmationLabel q={q} />
         {/* 中身は左の面のまとまりに出す。ここは2段に収める（17.9。1366 の幅で、間の空きを入れると3段になる） */}
-        {worthy && <span className={styles.nowrap}>確認済みの時点は{before.before.presence === null || before.before.presence === 'no' ? before.text : presenceText[before.before.presence]}</span>}
+        {/* 選びが同じまま薬の名前などが変わったときに「確認済みの時点は あり」とだけ書くと、変わっていないと読む */}
+        {worthy && <span className={styles.nowrap}>{sameChoice ? '確認の後に中身が変わった' : <>確認済みの時点は{before.before.presence === null || before.before.presence === 'no' ? before.text : presenceText[before.before.presence]}</>}</span>}
         {view.staleAt !== null && <StateLabel kind="plain">古い表示</StateLabel>}
       </span>
     </p>

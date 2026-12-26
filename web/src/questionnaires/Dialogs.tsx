@@ -187,12 +187,14 @@ export function ConfirmDialog({ patient, operation, onCheck, onClose, q, history
 const removalReasons: readonly RemovalReason[] = ['wrong_patient', 'unreadable', 'duplicate', 'other']
 const reasonTooLong = (reason: string) => (reason.trim().length > 200 ? `200文字までにしてください（今 ${reason.trim().length}文字）。` : null)
 
-export function RemoveDialog({ patient, operation, onCheck, onClose, image, n, src, last, onRemove, onUnlink }: Common & {
+export function RemoveDialog({ patient, operation, onCheck, onClose, image, n, src, last, hasEntry, onRemove, onUnlink }: Common & {
   image: QuestionnaireImage
   n: number
   src: string | null
   /** 生きている画像の最後の1枚か。 */
   last: boolean
+  /** 書き写しがあるか（画像を取り除いても残る）。 */
+  hasEntry: boolean
   onRemove: (value: { reasonKind: RemovalReason; reason?: string; disposition?: 'awaiting_transfer' | 'set_aside' }) => void
   onUnlink: () => void
 }) {
@@ -229,7 +231,7 @@ export function RemoveDialog({ patient, operation, onCheck, onClose, image, n, s
             </fieldset>
             {reasonKind !== null && (
               <p className={styles.result}>
-                {wrong ? 'この患者の画面からは開けなくなり、移す先を待つ画像の一覧に移ります。正しい患者の受付の問診から移せます。' : 'この問診の履歴に、取り除いた理由つきで残ります。'}
+                {wrong ? 'この患者の画面からは開けなくなり、移す先を待つ画像の一覧に移ります。正しい患者の受付の問診から移せます。' + (hasEntry ? '書き写した申告は残ります。別の患者の申告なら、取り除いた後に直してください。' : '') : 'この問診の履歴に、取り除いた理由つきで残ります。'}
               </p>
             )}
             {wrong && (
@@ -421,7 +423,7 @@ export function LinkDialog({ patient, operation, onCheck, onClose, receptionText
   )
 }
 
-export function TransferDialog({ patient, operation, onCheck, onClose, receptionText, onTransfer }: Common & { receptionText: string; onTransfer: (sourceImageId: string) => void }) {
+export function TransferDialog({ patient, operation, onCheck, onClose, receptionText, q, onTransfer }: Common & { receptionText: string; /** 移す先の問診（なければ、移すと新しくできる）。 */ q: Questionnaire | null; onTransfer: (sourceImageId: string) => void }) {
   const list = useLoaded<MisfiledImage[]>('list', readMisfiled)
   const [selected, setSelected] = useState<string | null>(null)
   const [seen, setSeen] = useState<string | null>(null)
@@ -438,7 +440,11 @@ export function TransferDialog({ patient, operation, onCheck, onClose, reception
       name="transfer" wide title="取り除いた画像を、この問診に移す" patient={patient} patientLabel="対象の患者（移す先）" context={receptionText === '' ? null : <DialogContext><span>{receptionText}</span></DialogContext>}
       action="この問診へ移す" busyText="画像を移しています…" cannot={reasonText === null ? null : `移せない理由：${reasonText}`} operation={operation} onCheck={onCheck} onClose={onClose} onRun={() => image !== null && onTransfer(image.imageId)}
     >
-      <p>選んだ画像を、この患者の問診に移します。移すと、この問診の確認は「未確認（変更あり）」になります。</p>
+      <p>
+        {q === null
+          ? 'この受付に、まだ問診はありません。選んだ画像を移すと、この患者の問診が新しくでき、「未確認」から始まります。'
+          : `選んだ画像を、この患者の問診に移します。${q.confirmation.state === 'unconfirmed' ? '確認は「未確認」のままです。' : '移すと、この問診の確認は「未確認（変更あり）」になります。'}`}
+      </p>
       <DialogBody label="移す先を待つ画像">
         <div className={styles.compare}>
           <div>
