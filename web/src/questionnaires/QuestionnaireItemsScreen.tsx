@@ -263,6 +263,12 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
   const additionOrder = addition.order ?? String(nextOrder(all))
   const additionTouched = addition.name !== '' || addition.kind !== '' || addition.order !== null
   const additionNameError = additionChecked || hasInvisible(addition.name) ? nameError(addition.name, all, null) : null
+  /** 足す欄で、入力の誤りで止めた回数。誤りの文が画面の下に隠れないように送る。 */
+  const [additionStops, setAdditionStops] = useState(0)
+  const addFormRef = useRef<HTMLFormElement>(null)
+  useLayoutEffect(() => {
+    if (additionStops > 0) addFormRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [additionStops])
   const addNameRef = useRef<HTMLInputElement>(null)
   const addOrderRef = useRef<HTMLInputElement>(null)
   const add = (e: FormEvent) => {
@@ -270,9 +276,11 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
     if (!additionTouched || edit !== null || sending !== null || failed !== null) return
     setAdditionChecked(true)
     const displayOrder = parseOrder(additionOrder)
-    if (nameError(addition.name, all, null) !== null) return addNameRef.current?.focus()
-    if (addition.kind === '') return kindRef.current?.focus()
-    if (displayOrder === null) return addOrderRef.current?.focus()
+    const wrongName = nameError(addition.name, all, null) !== null
+    if (wrongName || addition.kind === '' || displayOrder === null) {
+      ;(wrongName ? addNameRef : addition.kind === '' ? kindRef : addOrderRef).current?.focus()
+      return setAdditionStops((n) => n + 1)
+    }
     const body: NewItem = { code: addition.code, name: addition.name.trim(), kind: addition.kind, standardKind: null, displayOrder }
     void run({ kind: 'add', body }, () => createItem(body), () => ({ kind: 'done', lines: [`「${body.name}」を足しました（${now()}）。`] }))
   }
@@ -471,7 +479,7 @@ export function QuestionnaireItemsScreen({ canUpdate, onDirtyChange }: { canUpda
                   {canUpdate && (
                     <Panel title="項目を足す" variant="card">
                       <div className={styles.gap}>
-                        <form className={styles.addFields} noValidate onSubmit={add}>
+                        <form ref={addFormRef} className={styles.addFields} noValidate onSubmit={add}>
                           <div>
                             <TextField
                               ref={addNameRef} label="名前" hint={`${nameMax}文字まで。例：家族の病気`} fill className={styles.wide} value={addition.name} readOnly={sending !== null} error={additionNameError}
@@ -547,10 +555,10 @@ function EditForm({ edit, asksName, stopsUsing, nameError: nameProblem, orderErr
   useEffect(() => {
     ;(standard ? stateRef : nameRef).current?.focus()
   }, [standard, nameRef])
-  // 注意が出て下が隠れたら、［保存する］までが見えるように送る（V-QS-2）
+  // 注意や、409 の後の「今保存されている内容」が出て下が隠れたら、［保存する］までが見えるように送る（V-QS-2）
   useLayoutEffect(() => {
     actionsRef.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [asksName, stopsUsing])
+  }, [asksName, stopsUsing, base])
   const kept = (field: 'name' | 'order' | 'active', text: string) => edit.compare.includes(field) && touchedFields(edit).includes(field) && <p className={styles.saved}>今保存されている内容：{text}</p>
   return (
     <div role="group" aria-label={`「${base.name}」を変える`} className={styles.edit}>

@@ -88,7 +88,7 @@
   overflow-wrap: anywhere;
 }
 
-/* 2つの表の列をそろえる。標準の項目には並び順がないので、答えの形の列がその幅も使う */
+/* 2つの表の列をそろえる。標準の項目には並び順がないので、答えの形の列がその幅も使う。操作の列は、1366 の幅で［標準の名前に戻す］が1行に入る幅を残す */
 .table {
   width: 100%;
   border-collapse: collapse;
@@ -116,26 +116,23 @@
 }
 
 .nameColumn {
-  width: 34%;
-}
-
-.kindColumn {
-  width: 22%;
-}
-
-.standardKindColumn {
   width: 32%;
 }
 
-.stateColumn {
-  width: 18%;
+.kindColumn {
+  width: 20%;
 }
 
-.standard .stateColumn {
-  width: 18%;
+.standardKindColumn {
+  width: 30%;
+}
+
+.stateColumn {
+  width: 20%;
 }
 
 .table .orderCell {
+  width: 10%;
   padding-right: var(--zero-space-4);
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -175,7 +172,7 @@
 
 .addFields {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1.6fr) minmax(0, 0.9fr) max-content;
+  grid-template-columns: minmax(0, 2.5fr) max-content minmax(0, 1fr) max-content;
   gap: var(--zero-space-3);
   align-items: start;
 }

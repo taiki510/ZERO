@@ -129,15 +129,62 @@ describe('V-QS-7（QS-b）：標準の4つの項目は名前を変えられず�
     expect(writes(server).map((c) => [c.body.name, c.body.active])).toEqual([[name, false], [name, true]])
   })
 
-  it('標準の種類の行がない：「まだ足していない」と［足す］で、決まった名前・形・種類の項目を1つだけ足す', async () => {
-    const server = await open(standardRows({ current_medications: null }))
-    const row = await rowOf('標準の項目', '服用中の薬')
+  // 名前・形・並び順は、サーバーの StandardItems と同じ（画面の設計のコメント 8079148432 の2）
+  it.each([
+    ['chief_complaint', '主訴', 'text', 1], ['onset', '症状が始まった時期', 'text', 2], ['current_medications', '服用中の薬', 'presence', 3], ['allergies', 'アレルギー', 'presence', 4],
+  ] as const)('標準の種類（%s）の行がない：「まだ足していない」と［足す］で、決まった名前・形・種類・並び順の項目を1つだけ足す', async (kind, name, form, displayOrder) => {
+    const server = await open(standardRows({ [kind]: null }))
+    const row = await rowOf('標準の項目', name)
     expect(squeeze(row.textContent)).toContain('まだ足していない')
     press(row, '足す')
     await waitFor(() => expect(writes(server)).toHaveLength(1))
-    expect(writes(server)[0]).toMatchObject({ method: 'POST', path: adminPath, body: { name: '服用中の薬', kind: 'presence', standardKind: 'current_medications', code: 'current_medications', displayOrder: expect.any(Number) } })
-    await waitFor(async () => expect(squeeze((await rowOf('標準の項目', '服用中の薬')).textContent)).toContain('いつも使います'))
-    expect(server.rows.filter((r) => r.standardKind === 'current_medications')).toHaveLength(1)
+    expect(writes(server)[0]).toMatchObject({ method: 'POST', path: adminPath, body: { name, kind: form, standardKind: kind, code: kind, displayOrder } })
+    await waitFor(async () => expect(squeeze((await rowOf('標準の項目', name)).textContent)).not.toContain('まだ足していない'))
+    if (form === 'presence') expect(squeeze((await rowOf('標準の項目', name)).textContent)).toContain('いつも使います')
+    expect(server.rows.filter((r) => r.standardKind === kind)).toHaveLength(1)
+  })
+
+  const optional = [
+    ['chief_complaint', '主訴', 'これから書き写す問診に、欄が出ません。診察画面の「主訴（申告）」は、書き写していない問診では「未入力」と出ます。'],
+    ['onset', '症状が始まった時期', 'これから書き写す問診に、欄が出ません。'],
+  ] as const
+  const buttonsOf = (row: HTMLElement) => within(row).getAllByRole('button').map((b) => b.textContent)
+  it.each(optional)('%s も、使わない・別の名前・その両方のとき、次に進む操作を1つだけ置き、［変える］を出さない。両方なら名前を先に戻させる（実装前の確かめの臨床安全の点1）', async (kind, name, text) => {
+    await open(standardRows({ [kind]: { active: false } }))
+    let row = await rowOf('標準の項目', name)
+    expect(squeeze(row.textContent)).toContain(text)
+    expect(buttonsOf(row)).toEqual(['使うに戻す'])
+    cleanup()
+
+    await open(standardRows({ [kind]: { name: '花粉症' } }))
+    row = await rowOf('標準の項目', name)
+    expect(squeeze(row.textContent)).toContain('書き写しの画面での名前：花粉症')
+    expect(buttonsOf(row)).toEqual(['標準の名前に戻す'])
+    cleanup()
+
+    const server = await open(standardRows({ [kind]: { name: '花粉症', active: false } }))
+    row = await rowOf('標準の項目', name)
+    expect(squeeze(row.textContent)).toContain('標準の名前に戻すと、使うに戻せます。')
+    expect(buttonsOf(row)).toEqual(['標準の名前に戻す'])
+    press(row, '標準の名前に戻す')
+    await waitFor(async () => expect(buttonsOf(await rowOf('標準の項目', name))).toEqual(['使うに戻す']))
+    press(await rowOf('標準の項目', name), '使うに戻す')
+    await waitFor(async () => expect(buttonsOf(await rowOf('標準の項目', name))).toEqual(['変える']))
+    // どの時点でも、違う名前のまま使う状態にしていない
+    expect(writes(server).map((c) => [c.body.name, c.body.active])).toEqual([[name, false], [name, true]])
+  })
+
+  it('主訴の状態を直している間に別の名前になり、保存が 409：直す欄を閉じて［標準の名前に戻す］だけを出す（違う名前のまま保存させない）', async () => {
+    const server = await open(standardRows())
+    const group = await edit('標準の項目', '主訴')
+    select(group, '状態', '使わない')
+    server.rename('item-chief_complaint', '花粉症')
+    fireEvent.click(saveButton(group))
+    await seen('「主訴」は、開いた後に名前が変更されていました。今の状態は「使う」です。先に［標準の名前に戻す］を押してください。')
+    expect(screen.queryByRole('group', { name: /を変える$/ })).toBeNull()
+    expect(buttonsOf(await rowOf('標準の項目', '主訴'))).toEqual(['標準の名前に戻す'])
+    expect(writes(server)).toHaveLength(1)
+    await focusKept()
   })
 
   it('同じ標準の種類の項目が2つ：使うものを上に出し、使わないものには操作を置かない（HZ-624）', async () => {
@@ -266,7 +313,12 @@ describe('入力が不正（17.19 の3・5。QS-d）：送らずに、理由を�
   }
   const taken = '同じ名前の項目があります。別の名前を入れてください。'
   const takenInactive = '同じ名前の項目があります（使わない）。その項目を「使う」に戻すか、別の名前を入れてください。'
+  const invisible = '名前に、目に見えない文字が入っています。名前を消して、手で入れ直してください。'
   it.each([
+    // 見えない文字の違いだけの名前は、同じ名前の欄が2つ並んで見える（PR #1218 のセキュリティ R2。文は画面の設計のコメント 8079148432 の3）
+    ['見えない文字（ゼロ幅の空白）が入っている', 'たば\u200bこ', '50', invisible],
+    ['見えない文字（文字の向きを変える印）が入っている', '運動\u202e', '50', invisible],
+    ['見えない文字だけ', '\u200b\u200b', '50', invisible],
     ['長い（41文字）', 'あ'.repeat(41), '50', '名前は40文字までで入れてください（今41文字）。'],
     ['同じ名前', 'たばこ', '50', taken],
     ['同じ名前（前後の空白）', '　たばこ ', '50', taken],
@@ -286,8 +338,6 @@ describe('入力が不正（17.19 の3・5。QS-d）：送らずに、理由を�
   it.each([
     ['名前が空白だけ', '　', 'あり・なし・分からない'],
     ['答えの形を選んでいない', '運動', null],
-    // 見えない文字の違いだけの名前は、同じ名前の欄が2つ並んで見える（PR #1218 のセキュリティ R2。断る文は設計にない）
-    ['見えない文字（ゼロ幅の空白）が入っている', 'たば\u200bこ', 'あり・なし・分からない'],
   ])('足す：%s（送らないことだけを見る）', async (_, name, kind) => {
     const server = await open([...standardRows(), ...facility()])
     await tryAdd(name, '50', kind)
@@ -307,6 +357,36 @@ describe('入力が不正（17.19 の3・5。QS-d）：送らずに、理由を�
     type(group, '並び順', '15')
     expect(squeeze(group.textContent)).not.toContain('同じ名前の項目があります')
     expect(writes(server)).toEqual([])
+  })
+})
+
+describe('直すときの見えない文字（画面の設計のコメント 8079148432 の3）', () => {
+  it('見えない文字を入れると、押す前から理由を出し、名前の注意とチェックを出さず、押しても送らない', async () => {
+    const server = await open([...standardRows(), ...facility()])
+    const group = await edit('医療機関の項目', 'たばこ')
+    type(group, '名前', 'たば\u200bこ')
+    expect(squeeze(group.textContent)).toContain('名前に、目に見えない文字が入っています。名前を消して、手で入れ直してください。')
+    expect(same(group)).toBeNull()
+    expect(squeeze(group.textContent)).not.toContain('に変えます。')
+    fireEvent.click(saveButton(group))
+    await settle()
+    expect(writes(server)).toEqual([])
+    expect(document.activeElement).toBe(field(group, '名前'))
+  })
+
+  it('前から見えない文字のある項目は、名前に触らなければ、並び順だけを保存できる。その横に、見た目が同じ名前は足させない', async () => {
+    const name = 'たば\u200bこ'
+    const server = await open([...standardRows(), facilityRow('tobacco', 'presence', name, 10)])
+    const where = await card('項目を足す')
+    type(where, '名前', 'たばこ')
+    select(where, '答えの形', '文')
+    press(where, '項目を足す')
+    expect(squeeze(where.textContent)).toContain('同じ名前の項目があります。')
+    const group = await edit('医療機関の項目', name)
+    type(group, '並び順', '15')
+    expect(squeeze(group.textContent)).not.toContain('目に見えない文字')
+    fireEvent.click(saveButton(group))
+    await waitFor(() => expect(writes(server).map((c) => c.body)).toEqual([{ name, displayOrder: 15, active: true, expectedRevision: 1 }]))
   })
 })
 
@@ -363,7 +443,7 @@ describe('V-QS-9：ほかの人が先に変えた・結果が分からないと�
     expect(writes(server).at(-1)!.body).toEqual({ name: 'たばこを吸うか', displayOrder: 15, active: true, expectedRevision: 2 })
   })
 
-  it('409 の後、今の内容が入力と同じ：「まだ保存していません」と書かない（PR #1218 のコード R1。代わりの文は設計にない）', async () => {
+  it('409 の後、今の内容が入力と同じ：「まだ保存していません」と書かず、今の内容を書いて直す欄を閉じる（PR #1218 のコード R1。文は画面の設計のコメント 8079148432 の1）', async () => {
     const server = await open([...standardRows(), ...facility()])
     const group = await rename('たばこを吸うか')
     server.rename('item-tobacco', 'たばこを吸うか')
@@ -371,6 +451,21 @@ describe('V-QS-9：ほかの人が先に変えた・結果が分からないと�
     await waitFor(() => expect(itemReads(server).length).toBeGreaterThan(1))
     await settle()
     expect(mainText()).not.toContain('まだ保存していません')
+    expect(writes(server)).toHaveLength(1)
+    await seen('「たばこを吸うか」は、開いた後に変更されていました。今の内容は、あなたの入力と同じです。もう一度保存しなくてかまいません。')
+    await seen('今の内容：名前「たばこを吸うか」、並び順 10、「使う」。')
+    expect(screen.queryByRole('group', { name: /を変える$/ })).toBeNull()
+    expect(mainText()).not.toContain('を保存しました')
+    await focusKept()
+  })
+
+  it('409 の後、名前は入力と同じだが、触っていない状態が「使わない」に変わっていた：直す欄を閉じるので、今の状態を書く', async () => {
+    const server = await open([...standardRows(), ...facility()])
+    const group = await rename('たばこを吸うか')
+    Object.assign(itemOf(server, 'item-tobacco'), { name: 'たばこを吸うか', active: false, revision: 2 })
+    fireEvent.click(saveButton(group))
+    await seen('今の内容：名前「たばこを吸うか」、並び順 10、「使わない」。')
+    expect(screen.queryByRole('group', { name: /を変える$/ })).toBeNull()
     expect(writes(server)).toHaveLength(1)
   })
 
