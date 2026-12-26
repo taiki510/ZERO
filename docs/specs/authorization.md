@@ -56,7 +56,7 @@
 
 ### 3.1 操作の定義（`Operation`）
 
-`Operation` は「識別子・情報の区分・操作の種類（参照・作成・更新・確定）」の組（NFR-008 の1）。REQ-701 の表の行ごとに書く操作と見る操作（識別子の末尾 `.view`）を定義した。限定つきの欄（「食物アレルギーのみ○」など）は、限定の中身を別の操作（`allergy.record.food` など）に分けた。管理の操作（`staff.roles.update`・`staff.roles.read`・`settings.update`・`settings.read`・`user.credentials.update`）は管理者だけ。M3 以降のモジュールは、`Operation` に操作を、`PermissionTable` に行を足してから `.RequireOperation(Operation.X)` で使う（#85 の受入条件6）。
+`Operation` は「識別子・情報の区分・操作の種類（参照・作成・更新・確定）」の組（NFR-008 の1）。REQ-701 の表の行ごとに書く操作と見る操作（識別子の末尾 `.view`）を定義した。限定つきの欄（「食物アレルギーのみ○」など）は、限定の中身を別の操作（`allergy.record.food` など）に分けた。管理の操作（`staff.roles.update`・`staff.roles.read`・`settings.update`・`settings.read`・`user.credentials.update`、#84 で足した `staff.manage`・`staff.read`）は管理者だけ。M3 以降のモジュールは、`Operation` に操作を、`PermissionTable` に行を足してから `.RequireOperation(Operation.X)` で使う（#85 の受入条件6）。
 
 見る操作（`.view`）は「その行の書く操作の対象を見る」ことだけを表す。許すのはその行で「○」か「閲」の職種で、「×」「―」の欄は拒み、「△」の欄は設定で書く操作を広げたときだけ許す。たとえば看護師は既定では `patient.register.view` を通らない。患者の基本情報を見るといった、行の書く操作と切り離した参照は、`patient.register.view` を流用せず、参照だけの操作と表の行を別に足す。患者の検索・基本情報の閲覧は `patient.basic.read`（医師・看護師・管理栄養士・医事職員が「○」、管理者は「×」。`Operation.cs`・`PermissionTable.cs`、#87、`patients.md` 5節）として定義済み。ほかの参照が要るときも同じ形で足す（臨床安全レビューの申し送り2「見えない項目を『なし』と表示しない」と合わせて扱う）。
 
@@ -78,12 +78,13 @@
 
 | メソッドとパス | 操作（既定で許す職種） | 入力 | 出力・失敗 |
 | --- | --- | --- | --- |
-| `PUT /api/admin/staff/{staffId}/roles` | `staff.roles.update`（管理者） | `{ roles: [...], reason }`。職種は1つ以上・重ならない既知の名前。理由1〜500文字。知らない項目は 400 | 200 `{ roles }`。見えない職員は 404（別の医療機関も同じ本文）。最後の管理者から管理者を外すと 409 |
+| `PUT /api/admin/staff/{staffId}/roles` | `staff.roles.update`（管理者） | `{ roles: [...], reason }`。職種は1つ以上・重ならない既知の名前。理由1〜500文字。知らない項目は 400 | 200 `{ roles }`。見えない職員は 404（別の医療機関も同じ本文）。外した後に使える管理者（`staff-administration.md` 4.2）がいなくなるなら 409 `last-admin`（#84 から、利用停止・無効の管理者と、パスワードか2つ目の要素のない管理者は数えない）。ロックの後に、操作した人が使える管理者でないかセッションが終わっていれば 403 `not-allowed` で拒否を記録する |
 | `GET /api/admin/staff/{staffId}/roles/history` | `staff.roles.read`（管理者） | なし | 変更の記録（変更者の利用者ID、日時、前後、理由）。見えなければ 404 |
+| `POST /api/admin/staff/{staffId}/usage`・`GET …/usage/history` | `staff.manage`・`staff.read`（管理者） | 利用停止・解除・無効化と履歴（#84） | `staff-administration.md` 6.2〜6.4・21.1 |
 | `GET /api/settings` | `settings.read`（管理者） | なし | 権限の設定ごとに、キー・操作・候補・既定値・有効な値・出どころ・revision |
 | `PUT /api/settings/{key}` | `settings.update`（管理者） | `{ value, useDefault, expectedRevision, reason }`（tenant-settings.md 8節） | 定義にないキーは 404（医師だけの操作を広げるキーはない）。値・理由の不正は 400。revision の食い違い（二重送信を含む）は 409 といまの値。同じキーへの同時の変更は行のロック（`FOR UPDATE`）で1つずつにし、後の要求は 409 |
 
-職種を空にして無権限にする操作は、このAPIでは受け付けない（利用者の無効化は #84）。権限付与の申請と承認（NFR-009）は #84 で作る。それまでは管理者1人で職種を変えられ、変更は 2.2 の記録に残る。
+職種を空にして無権限にする操作は、このAPIでは受け付けない（利用停止と無効化は `POST …/usage`。#84）。権限付与の申請と承認（NFR-009）は #84 で作る。それまでは管理者1人で職種を変えられ、変更は 2.2 の記録に残る。
 
 `NotFoundResults.NotFound()`（Kernel）は、要求ごとの追跡ID（traceId）を含まない固定の本文にした。別の医療機関の職員を指したときと存在しない職員を指したときで、本文が1バイトも変わらないようにするため（受入テストが本文の完全一致を求める）。
 
@@ -97,7 +98,8 @@
 
 - 再設定：いまの2つ目の要素の鍵をこの管理者が登録していれば 409（別の管理者が行う）。
 - 2つ目の要素の登録：いま有効な仮のパスワードをこの管理者が発行していれば 409。
-- 管理者が自分自身に行う場合は対象にしない。
+- 「別の管理者」は、管理者の職種があって無効でない人を数える（利用停止の人も数える。1人の管理者が、もう1人を止めて歯止めを外せないようにするため。#84）。
+- 管理者が自分自身に行うことは、#84 から 409 `self-target` で断る。
 - **管理者が1人しかいない医療機関では止めない**（別の管理者がいないため）。#121 の仮の方針（監査を条件に受け入れる）に従い、どちらの操作も操作した管理者つきで `access.auth_event` に残る（#86 で監査ログの連鎖に移す）。利用者への通知は作っていない（通知の仕組みがない）。#121 の答え次第で見直す。
   - #274（医療機関の書き出しの取り込み）でも、この判定と「別の管理者」の数え方は変えない（`docs/specs/tenant-export.md` 6.3.3）。取り込んだ管理者は、全員を運用者のコマンド `--reissue-imported-admin` で本人と一緒に戻し、管理者のアカウントと人が1対1のまま始める。取り込んだ医療機関でも、まだ戻っていない管理者は今までどおり「別の管理者」に数えられる。
 - 再設定と2つ目の要素の登録は、どちらも対象の利用者の行をロック（`SELECT … FOR UPDATE`）してから行を読み直し、判定する。同じ管理者が2つを同時に送っても、後の要求は先の要求が確定した値を見るので、片方だけが通る（PR #125 のレビュー S-1。試験 `NFR006_1_the_same_admin_sending_the_reset_and_the_enrolment_at_once_gets_only_one_of_them`）。
