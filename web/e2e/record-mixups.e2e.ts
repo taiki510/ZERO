@@ -7,7 +7,7 @@
 // 医師が1人しか入っていない開発用のデータで「別の医師」を作るため、HZ-102 の試験は管理者の職種の変更の操作（PUT /api/admin/staff/{id}/roles）で
 // 架空の看護師（dev-nurse）を一時的に医師の職種にし、試験の最後に必ず看護師に戻す（ほかの試験の担当医の選択肢を変えないため）。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e（CI は ci.yml の e2e）。
-import type { Page } from '@playwright/test'
+import type { Page, Request } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { appUrl, loginByScreen, restrictToApp } from './support/devApp.ts'
 
@@ -104,6 +104,27 @@ async function saveDraftByScreen(page: Page): Promise<void> {
     await expect(page.locator('.save-state')).toContainText('保存しました', { timeout: 2000 })
   }).toPass({ timeout: 30000 })
   await expect(saveButton).toBeDisabled()
+}
+
+/**
+ * タブの読み込みがすべて終わるまで待つための見張り。タブを作った直後に呼ぶ。返る関数は、出した API の要求に全部答えが返り、
+ * 1秒のあいだ新しい要求がなければ戻る。本文の欄が出た時点では、後に続く読み込みがまだ残っていることがある。
+ */
+function trackApiRequests(page: Page): () => Promise<void> {
+  const pending = new Set<Request>()
+  let lastChange = Date.now()
+  const track = (request: Request, done: boolean) => {
+    if (!new URL(request.url()).pathname.startsWith('/api/')) return
+    if (done) pending.delete(request)
+    else pending.add(request)
+    lastChange = Date.now()
+  }
+  page.on('request', (r) => track(r, false))
+  page.on('requestfinished', (r) => track(r, true))
+  page.on('requestfailed', (r) => track(r, true))
+  return async () => {
+    await expect.poll(() => pending.size === 0 && Date.now() - lastChange >= 1000, { message: 'タブの読み込みが終わらない', timeout: 30000 }).toBe(true)
+  }
 }
 
 async function expectReadOnly(page: Page): Promise<void> {
@@ -264,13 +285,20 @@ test('NFR-012 の3・HZ-102：医師Aが下書きを書いたままロックし�
     await saveDraftByScreen(page)
     const draftOfA = (await recordsOf(page, visit.encounterId)).myDrafts[0]!
     const staleSave = await page.context().newPage()
+    const staleSaveLoaded = trackApiRequests(staleSave)
     await staleSave.goto('/')
     await openExam(staleSave, visit)
     await expect(staleSave.getByLabel('S（患者の訴え）')).toHaveValue('Aの訴え：数日前からのだるさ')
     const staleFinalize = await page.context().newPage()
+    const staleFinalizeLoaded = trackApiRequests(staleFinalize)
     await staleFinalize.goto('/')
     await openExam(staleFinalize, visit)
     await expect(staleFinalize.getByLabel('S（患者の訴え）')).toHaveValue('Aの訴え：数日前からのだるさ')
+
+    // 残すタブの読み込みが終わってからロックする。途中でロック・ログアウトすると、残りの読み込みが 403・401 になって
+    // そのタブがログイン画面になり、下の①②の操作ができない（#714）。
+    await staleSaveLoaded()
+    await staleFinalizeLoaded()
 
     // ロック → 別の利用者でログインする → 医師B（dev-nurse。今は医師の職種）が認証する。
     // 帯1の［ロック］（手動のロック）。別のタブ（上の2つ）は、ロックを知らないまま前の画面が残る（共用の端末で起こりうる）。
