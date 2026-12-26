@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Zero.Kernel.Identifiers;
+using Zero.Modules.Access;
 using Zero.Modules.Audit;
 using Zero.Modules.Patients;
 using Zero.Modules.Reception;
@@ -64,7 +65,7 @@ internal sealed partial class DocumentService
         await unitOfWork.BeginAsync(ct);
         if (kind == PrintKinds.Copy && !await CanReadContentAsync(ct))
         {
-            return Results.StatusCode(StatusCodes.Status403Forbidden);
+            return await ForbidAsync(Operation.DocumentWriteView);
         }
 
         var purposeCode = body.String("purpose", "目的が正しくありません");

@@ -46,11 +46,13 @@ internal sealed record PortableTable(string Name, string Key, params (string Col
     public string SelectList => string.Join(", ", Columns.Select(c => c.Type[0] == 'j' ? $"{c.Column}::text AS {c.Column}" : c.Column));
 
     /// <summary>
-    /// ほかの所の値の写しの列か（11節の X8）。元の入口（処方の補足・測定の項目の名前・職員の氏名など）は、文書の入口が拒む文字も受け付ける。同じ検査をかけると正しい書き出しを
+    /// 文書の入口の文字の決まりを当てない列か（11節の X8）。ほかの所の値の写し：元の入口（処方の補足・測定の項目の名前・職員の氏名など）は、文書の入口が拒む文字も受け付ける。同じ検査をかけると正しい書き出しを
     /// 戻せなくなるので、出所との一致（X2）と、欄の値の決まり（<c>documents.manual_value</c>）と、要約値（X5）で守る。
+    /// 設定を変えた理由も同じ：入口（職員の設定の共通の口）は長さだけを見るので、タブや CRLF の入った理由が正しい操作で残る（PR #1226 のコード M1）。
     /// </summary>
-    public bool IsCopied(string column) => column switch
+    public bool TakesAnyText(string column) => column switch
     {
+        "reason" => Name is "setting_change",
         "physician_name" => true,
         "value_text" or "value2_text" => true,
         "item_code" or "item_name" or "unit" or "text" => Name is "draft_source" or "version_source",
@@ -262,7 +264,7 @@ internal sealed class DocumentsPortableSection(
                 'j' => ReadJson(row, field),
                 _ => row.Hex(field),
             });
-            if (values[column] is string text && !(table.IsCopied(column) ? DocumentText.IsStorable(text) : DocumentText.IsAllowed(text, Multiline.Contains(column))))
+            if (values[column] is string text && !(table.TakesAnyText(column) ? DocumentText.IsStorable(text) : DocumentText.IsAllowed(text, Multiline.Contains(column))))
             {
                 throw row.Violation(field, "documents.text_characters"); // X8
             }

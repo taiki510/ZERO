@@ -140,6 +140,63 @@ public sealed class Issue550OutputRuleTests : Issue550PrintBase, IAsyncLifetime
         Assert.True(ok == 0, log);
     }
 
+    /// <summary>
+    /// 設定を変えた理由の入口（職員の設定の共通の口）は、タブ・CRLF・ゼロ幅の文字・並びを変える印も受け付ける。変更の記録は直せないので、取り込みが拒むと、その医療機関の書き出しを二度と戻せない（X8）。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-333")]
+    [Trait("Hazard", "HZ-308")]
+    public async Task DOC27_X8_a_reason_of_a_setting_change_with_a_tab_a_line_break_or_an_invisible_character_does_not_stop_the_import()
+    {
+        var w = await WorldAsync(catalogDrugs: true);
+        string[] reasons = ["架空の理由\t表から貼った", "架空の理由\r\n2行目", "架空の\u200B理由", "架空の\u202E理由\u2028次"];
+        foreach (var (reason, revision) in reasons.Select((r, i) => (r, i)))
+        {
+            AssertSuccess(await w.Admin.SendAsync(HttpMethod.Put, AuthzApi.Setting(ReviewSetting), new { value = 4 + revision, useDefault = false, expectedRevision = revision, reason }));
+        }
+
+        var folder = await ExportAsync(w);
+        Assert.Equal(reasons, RowsOf(folder, "documents/setting_change.ndjson").OrderBy(r => (int)r["revision"]!).Select(r => (string)r["reason"]!)); // 直されずに残っている
+        var (exit, output) = await ImportToNewTargetAsync(folder);
+        Assert.True(exit == 0, output);
+    }
+
+    /// <summary>
+    /// 写しを刷ろうとして断られたことは、口の権限で断る職員（管理栄養士）だけでなく、口を通ってから断る職員（看護師・医事職員）でも、拒否の記録と監査に1件ずつ残る（REQ-701 の5）。
+    /// 要求の患者・文書の ID は残さない。医師が刷れたときは増えない。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "REQ-701")]
+    [Trait("Req", "REQ-332")]
+    [Trait("Hazard", "HZ-600")]
+    public async Task DOC19_REQ701_5_every_refused_copy_leaves_one_denial_and_one_audit_entry_whatever_the_role()
+    {
+        var w = await WorldAsync();
+        var (doc, version) = await FinalPlanAsync(w);
+        Task<long> Denials() => CountAsync("SELECT count(*) FROM access.authorization_denial WHERE tenant_id = @t", ("t", w.Tenant));
+        Task<long> Audits() => CountAsync("SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND action = 'authorization.denied' AND outcome = 'denied'", ("t", w.Tenant));
+        Task<long> OfContent(Guid staff) => CountAsync("SELECT count(*) FROM access.authorization_denial WHERE tenant_id = @t AND operation = 'document.write.view' AND actor_user_id = (SELECT user_id FROM access.staff WHERE id = @s)", ("t", w.Tenant), ("s", staff));
+
+        foreach (var (browser, staff) in new[] { (w.Nurse, w.Q.NurseStaff.StaffId), (w.Clerk, w.Q.S.ClerkStaffId), (w.Dietitian, (Guid?)null) })
+        {
+            for (var n = 1; n <= 2; n++)
+            {
+                var (denials, audits) = (await Denials(), await Audits());
+                Assert.Equal(HttpStatusCode.Forbidden, (await CopyPrintRawAsync(browser, doc, version)).StatusCode);
+                Assert.Equal((denials + 1, audits + 1), (await Denials(), await Audits()));
+                if (staff is { } id) Assert.Equal(n, await OfContent(id));
+            }
+        }
+
+        Assert.Equal(0, await CountAsync("""
+            SELECT (SELECT count(*) FROM audit.audit_entry a WHERE a.tenant_id = @t AND a.action = 'authorization.denied' AND (a.patient_id IS NOT NULL OR a.target_id IS NOT NULL))
+                 + (SELECT count(*) FROM access.authorization_denial d WHERE d.tenant_id = @t AND (to_jsonb(d)::text LIKE '%' || @p || '%' OR to_jsonb(d)::text LIKE '%' || @d || '%'))
+            """, ("t", w.Tenant), ("p", w.P1), ("d", doc.Id)));
+        var before = (await Denials(), await Audits());
+        await CopyPrintOkAsync(w.Doctor, doc, version);
+        Assert.Equal(before, (await Denials(), await Audits()));
+    }
+
     /// <summary>刷った後に職種の変わった職員の行は拒まない（X6）。役割の変更は印刷より後の時刻でなければ、試験の場面にならない。</summary>
     [Fact]
     [Trait("Req", "REQ-332")]

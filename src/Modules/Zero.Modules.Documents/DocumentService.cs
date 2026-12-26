@@ -18,7 +18,8 @@ namespace Zero.Modules.Documents;
 /// </summary>
 internal sealed partial class DocumentService(
     DocumentStore store, SourceReader sources, DocumentReader reader, IEncounterProgress progress, IEncounterDirectory encounters, IPatientAccessAudit access,
-    IPatientIdentityMatching identities, IFacilityProfileDirectory facilities, IStaffDirectory staff, IAuditRecorder audit, IUnitOfWork unitOfWork, IServiceProvider services)
+    IPatientIdentityMatching identities, IFacilityProfileDirectory facilities, IStaffDirectory staff, IAuthorizationDenialLog denials, IAuditRecorder audit, IUnitOfWork unitOfWork,
+    IServiceProvider services)
 {
     /// <summary>拒否の記録の上限の時間（要求の取り消しとは切り離す。接続を切って記録を避けられないようにする）。</summary>
     private static readonly TimeSpan DenialRecordTimeout = TimeSpan.FromSeconds(10);
@@ -39,6 +40,21 @@ internal sealed partial class DocumentService(
     {
         using var timeout = new CancellationTokenSource(DenialRecordTimeout);
         await audit.RecordFailureAsync(new AuditEvent(AuditAction.DocumentSourceDenied, AuditOutcome.Denied) { Patient = new PatientId(patient), Target = target }, timeout.Token);
+    }
+
+    /// <summary>
+    /// 口の権限は通ったが、中身に要る操作がない職員を断る。口の認可の仕組みの外なので、口で断るときと同じ2つの記録（拒否の記録と監査）を自分で残す（REQ-701 の5）。
+    /// 文書を読む前に断るので、要求の患者・文書の ID は入れない。
+    /// </summary>
+    private async Task<IResult> ForbidAsync(Operation operation)
+    {
+        using var timeout = new CancellationTokenSource(DenialRecordTimeout);
+        await unitOfWork.RollbackAsync(timeout.Token);
+        await unitOfWork.BeginAsync(timeout.Token);
+        await denials.RecordAsync(operation.Id, timeout.Token);
+        audit.Record(new AuditEvent(AuditAction.AuthorizationDenied, AuditOutcome.Denied));
+        await unitOfWork.CommitAsync(timeout.Token);
+        return Results.StatusCode(StatusCodes.Status403Forbidden);
     }
 
     private static IResult ContextMismatch() => Conflict("document-context-mismatch", "開いている患者・受付が、この文書と違います");

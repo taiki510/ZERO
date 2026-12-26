@@ -2668,7 +2668,7 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | X5：版の中身と確定した下書きの中身が同じ、要約値が作り直した値と同じ、版の番号が1から続く | `documents.version_content`・`documents.content_sha256`・`documents.content_schema_unknown`・`documents.version_sequence`・`documents.version_draft`・`documents.base_version`・`documents.finalized_version` |
 | X6：書いた・確定した・取消した・破棄した・確かめた・差し込んだ職員が、その時点で医師。印刷・交付の職員が、その時点で `document.print` を持つ職種。様式を書いた職員がこの医療機関の職員 | `documents.staff_not_physician`・`documents.staff_cannot_print`・`documents.staff_missing` |
 | X7：写した元が同じ患者の療養計画書の、同じ符号の写せる欄で、輪にならない。確かめた知らせの相手がその文書のもの。取消は最新の版だけで、書きかけが残っていない | `documents.copied_from`・`documents.copied_from_cycle`・`documents.notice`・`documents.cancelled_version`・`documents.cancelled_with_draft` |
-| X8：患者の基本情報・医療機関の情報の版がある。印刷・交付で確かめた基本情報の版は、この患者の版で、氏名が確定の時点と違い、生年月日が同じ。「刷ってあった」交付には、渡すための印刷の行がある。印刷の種類・目的・確かめの組。文書の入口で受けた文字の決まり（写しの列には、出所の入口より厳しくしないよう、DB に入らない文字だけを拒む） | `documents.demographics_version`・`documents.facility_version`・`documents.text_characters`・`documents.acknowledged_demographics`・`documents.handover_not_printed`・`documents.print` |
+| X8：患者の基本情報・医療機関の情報の版がある。印刷・交付で確かめた基本情報の版は、この患者の版で、氏名が確定の時点と違い、生年月日が同じ。「刷ってあった」交付には、渡すための印刷の行がある。印刷の種類・目的・確かめの組。文書の入口で受けた文字の決まり（写しの列と、設定を変えた理由には、元の入口より厳しくしないよう、DB に入らない文字だけを拒む） | `documents.demographics_version`・`documents.facility_version`・`documents.text_characters`・`documents.acknowledged_demographics`・`documents.handover_not_printed`・`documents.print` |
 | 同じキー（ID、番号の組）の行の重なり。設定の変更の記録が読めて、途切れない。小さい整数の列の範囲 | `value.duplicate`・`value.out_of_range`・`documents.setting_invalid`・`documents.setting_history_inconsistent` |
 
 **残る危険**：下書きと版の、手で書いた文を同じように書き換え、要約値も作り直した細工は見分けられない（要約値は鍵のない SHA-256 で、書き出しの署名ではない。HZ-308 の残りと同じ）。写しと出所の照らしは、出所の側も同じように書き換えた細工には効かない。

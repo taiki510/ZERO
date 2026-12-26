@@ -25,10 +25,16 @@ internal sealed record Paper(int LayoutVersion, int PageCount, IReadOnlyList<Pap
     {
         Pages = Pages.Select(p => p with
         {
-            ReferenceText = string.Create(CultureInfo.InvariantCulture, $"{document.ToString("D")[..8].ToUpperInvariant()}-{printNumber}"),
+            ReferenceText = ReferenceOf(document, printNumber),
             IssuedText = string.Create(CultureInfo.InvariantCulture, $"出力 {DocumentHttp.JapanTime(at):yyyy/MM/dd HH:mm}"),
         }).ToList(),
     };
+
+    /// <summary>
+    /// 文書の番号（6.8）：ID の先頭8文字・末尾4文字・印刷の番号。ID の先頭は作った時刻なので、約65秒の間に作った別の患者の文書と同じになる。乱数の末尾を足して見分ける。
+    /// </summary>
+    internal static string ReferenceOf(Guid document, int printNumber) =>
+        string.Create(CultureInfo.InvariantCulture, $"{document.ToString("D")[..8].ToUpperInvariant()}-{document.ToString("D")[^4..].ToUpperInvariant()}-{printNumber}");
 
     private static readonly JsonSerializerOptions HashOptions = new(JsonSerializerDefaults.Web);
 
