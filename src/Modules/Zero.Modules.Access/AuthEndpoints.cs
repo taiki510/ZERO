@@ -357,14 +357,9 @@ internal static class AuthEndpoints
 
         var admin = SessionClaims.Read(context.User)!.Value.User;
         var reset = await auth.ResetPasswordAsync(admin, target, method, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
-        return reset.Outcome switch
-        {
-            AdminCredentialOutcome.NotFound => NotFoundResults.NotFound(),
-            AdminCredentialOutcome.NeedsAnotherAdmin => NeedsAnotherAdmin(),
-
+        return Refusal(reset.Outcome)
             // 仮の値は、本人の2つ目の要素と合わせたときだけ、新しいパスワードを決めるためのセッションになる（authentication.md 7.4節）。
-            _ => Results.Ok(new { resetCode = reset.Value.Code, expiresAt = reset.Value.ExpiresAt }),
-        };
+            ?? Results.Ok(new { resetCode = reset.Value.Code, expiresAt = reset.Value.ExpiresAt });
     }
 
     /// <summary>
@@ -381,9 +376,9 @@ internal static class AuthEndpoints
 
         var current = SessionClaims.Read(context.User)!.Value;
         var result = await auth.UnlockAsync(current.User, target, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
-        if (result.Outcome != AdminCredentialOutcome.Done)
+        if (Refusal(result.Outcome) is { } refusal)
         {
-            return NotFoundResults.NotFound();
+            return refusal;
         }
 
         var key = LoginKey.Of(Zero.Modules.Tenancy.TenantCode.Parse(current.TenantCode), target);
@@ -395,10 +390,20 @@ internal static class AuthEndpoints
         return Results.NoContent();
     }
 
-    /// <summary>同じ管理者が、同じ利用者のパスワードの再設定と2つ目の要素の登録の両方を行おうとした（なりすましの防止）。</summary>
-    private static IResult NeedsAnotherAdmin() => Results.Problem(
-        title: "この利用者の2つ目の要素（またはパスワード）を、あなたが登録（再設定）したばかりです。もう一方は別の管理者が行ってください。",
-        statusCode: StatusCodes.Status409Conflict);
+    /// <summary>管理者の資格情報の操作を断るときの応答（staff-administration.md 6.4）。断らないなら null。</summary>
+    private static IResult? Refusal(AdminCredentialOutcome outcome) => outcome switch
+    {
+        AdminCredentialOutcome.Done => null,
+        AdminCredentialOutcome.NotFound => NotFoundResults.NotFound(),
+        // 同じ管理者が、同じ利用者のパスワードの再設定と2つ目の要素の登録の両方を行おうとした（なりすましの防止）。
+        AdminCredentialOutcome.NeedsAnotherAdmin => StaffProblems.NeedsAnotherAdmin(
+            "この利用者の2つ目の要素（またはパスワード）を、あなたが登録（再設定）したばかりです。もう一方は別の管理者が行ってください。"),
+        AdminCredentialOutcome.NotAllowed => StaffProblems.NotAllowed(),
+        AdminCredentialOutcome.SelfTarget => StaffProblems.SelfTarget(
+            "自分の資格情報はここでは変えられません。パスワードは自分のパスワードの変更で変え、2つ目の要素は別の管理者に頼んでください。"),
+        AdminCredentialOutcome.UserDisabled => StaffProblems.UserDisabled(),
+        _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, null),
+    };
 
     private static async Task<IResult> EnrolSecondFactorAsync(string userId, HttpContext context, AuthService auth, CancellationToken cancellationToken)
     {
@@ -409,9 +414,9 @@ internal static class AuthEndpoints
 
         var current = SessionClaims.Read(context.User)!.Value;
         var result = await auth.EnrolSecondFactorAsync(current.User, target, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
-        if (result.Outcome != AdminCredentialOutcome.Done)
+        if (Refusal(result.Outcome) is { } refusal)
         {
-            return result.Outcome == AdminCredentialOutcome.NotFound ? NotFoundResults.NotFound() : NeedsAnotherAdmin();
+            return refusal;
         }
 
         var enrolled = result.Value;
@@ -432,9 +437,7 @@ internal static class AuthEndpoints
         }
 
         var admin = SessionClaims.Read(context.User)!.Value.User;
-        return await auth.RemoveSecondFactorAsync(admin, target, context.Connection.RemoteIpAddress?.ToString(), cancellationToken)
-            ? Results.NoContent()
-            : NotFoundResults.NotFound();
+        return Refusal(await auth.RemoveSecondFactorAsync(admin, target, context.Connection.RemoteIpAddress?.ToString(), cancellationToken)) ?? Results.NoContent();
     }
 
     /// <summary>

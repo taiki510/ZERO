@@ -142,9 +142,13 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
     // 5.3節の「項目の種類」ごとの項目（JSON の名前）。設計メモの表を試験のデータとして書き写したもの（実装の定数は読まない）。
     private static readonly Dictionary<string, string[]> ExpectedKeys = WithBillingLink(new()
     {
-        ["access/user.ndjson"] = ["id", "loginId", "displayName", "createdAt"],
+        // 利用状態・2つの版番号・最後のログイン（#84、staff-administration.md 14節。形の版36）
+        ["access/user.ndjson"] = ["id", "loginId", "displayName", "createdAt", "usageStatus", "usageRevision", "credentialRevision", "lastLoginAt"],
         ["access/staff.ndjson"] = ["id", "userId", "roles", "createdAt"],
         ["access/staff_role_change.ndjson"] = ["id", "staffId", "changedBy", "changedAt", "rolesBefore", "rolesAfter", "reason"],
+        // 利用状態の変更の履歴（#84。形の版36）
+        ["access/user_usage_change.ndjson"] =
+            ["id", "userId", "revision", "statusBefore", "statusAfter", "actorKind", "changedBy", "approvalKind", "changeRequestId", "approvedBy", "reason", "changedAt"],
         // 医療機関の届け出た情報の版（#910、prescription-slips.md 13節。形の版20）。項目の名前は列の名前を camelCase にしたもの
         ["access/facility_profile_version.ndjson"] =
             ["id", "version", "prevVersion", "name", "address", "phone", "prefectureCode", "institutionCode", "recordedAt", "recordedBy", "requestId"],
@@ -291,7 +295,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         var manifest = ManifestOf(folder);
         Assert.Equal("zero.tenant-export", (string?)manifest["format"]);
-        Assert.Equal(35, (int?)manifest["formatVersion"]); // #550 の C（文書の印刷・交付・渡し方・設定）で版35、#550（文書と様式）で版34、#561（次回の目安による抽出の列）で版33、#557（台帳の登録の確かめと主担当の履歴）で版32、#609（患者の背景）で版31、#562 の検査漏れの列で版30。#535 のO欄への引用で版29。#547 の記録のひな形で版28。#541 の処方箋の発行・交付・始末・出さないの記録で版27。#949 の検査結果への対応で版26。#543 の会計連携の検査・栄養指導の明細で版25。#546 の問診で版24。#911 の処方の行の投与総量で版23。#538 の栄養指導の記録で版22。#545 の手での戻しと受付の設定で版21。#910 の医療機関の届け出た情報で版20。#539 の次回の目安で版19。#534 の検査結果の訂正・確認で版18。#470 の病名の取消で版17。#733 の検査で版16。#548 の追記で版15。#530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
+        Assert.Equal(36, (int?)manifest["formatVersion"]); // #84（利用状態と変更の履歴）で版36、#550 の C（文書の印刷・交付・渡し方・設定）で版35、#550（文書と様式）で版34、#561（次回の目安による抽出の列）で版33、#557（台帳の登録の確かめと主担当の履歴）で版32、#609（患者の背景）で版31、#562 の検査漏れの列で版30。#535 のO欄への引用で版29。#547 の記録のひな形で版28。#541 の処方箋の発行・交付・始末・出さないの記録で版27。#949 の検査結果への対応で版26。#543 の会計連携の検査・栄養指導の明細で版25。#546 の問診で版24。#911 の処方の行の投与総量で版23。#538 の栄養指導の記録で版22。#545 の手での戻しと受付の設定で版21。#910 の医療機関の届け出た情報で版20。#539 の次回の目安で版19。#534 の検査結果の訂正・確認で版18。#470 の病名の取消で版17。#733 の検査で版16。#548 の追記で版15。#530 の受付の保険の選択と資格確認で版14。#612 の保険で版13（#609 が先に版を上げたらその次）。 // 予約の表（#345）・受付の appointmentId（#368）・会計連携の台帳（#433）・自動の処理の行と主体の種類（#434）・送った病名の明細（#467）・処方とマスタの版の参照（#447）・会計の結果と会計済み（#542）・病名（#554）・予診（#531）・継続管理（#560）・処方の取消（#540）を足して版を上げた（tenant-export.md 5.4・14.6・15.6、billing-automation.md 15.3）
         Assert.True(Guid.TryParse((string?)manifest["exportId"], out _));
         Assert.Matches(@"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z$", (string?)manifest["createdAt"] ?? "");
         Assert.Equal(s.Tenant.Id.ToString(), (string?)manifest["tenant"]!["id"]);
@@ -511,6 +515,8 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         Check("access/staff.ndjson", "userId", users);
         Check("access/staff_role_change.ndjson", "staffId", staff);
         Check("access/staff_role_change.ndjson", "changedBy", users);
+        Check("access/user_usage_change.ndjson", "userId", users);
+        Check("access/user_usage_change.ndjson", "changedBy", users);
         Check("patients/patient.ndjson", "registeredBy", staff);
         Check("patients/demographics_version.ndjson", "patientId", patients);
         Check("patients/demographics_version.ndjson", "recordedBy", staff);
@@ -957,7 +963,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
 
         foreach (var path in ExpectedKeys.Keys.Where(p => !p.StartsWith("audit/", StringComparison.Ordinal)))
         {
-            Assert.True(File.ReadAllBytes(Path.Combine(original, path)).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(again, path))), $"往復で {path} が変わった");
+            Assert.True(ExpectedAfterImport(original, path).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(again, path))), $"往復で {path} が変わった");
         }
 
         var a = ManifestOf(original);

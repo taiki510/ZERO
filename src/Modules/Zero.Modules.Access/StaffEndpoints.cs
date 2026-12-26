@@ -3,11 +3,9 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.EntityFrameworkCore;
-using Npgsql;
 using Zero.Kernel.Data;
 using Zero.Kernel.Http;
 using Zero.Kernel.Identifiers;
-using Zero.Kernel.Tenancy;
 using Zero.Modules.Audit;
 
 namespace Zero.Modules.Access;
@@ -24,6 +22,8 @@ internal static class StaffEndpoints
         var staff = api.MapGroup("/admin/staff/{staffId}");
         staff.MapPut("/roles", ChangeRolesAsync).RequireOperation(Operation.StaffRolesUpdate);
         staff.MapGet("/roles/history", HistoryAsync).RequireOperation(Operation.StaffRolesRead);
+        staff.MapPost("/usage", StaffUsageEndpoints.ChangeAsync).RequireOperation(Operation.StaffManage);
+        staff.MapGet("/usage/history", StaffUsageEndpoints.HistoryAsync).RequireOperation(Operation.StaffRead);
     }
 
     private static async Task<IResult> ChangeRolesAsync(string staffId, JsonElement body, HttpContext context, StaffService service, CancellationToken cancellationToken)
@@ -43,9 +43,9 @@ internal static class StaffEndpoints
         return result switch
         {
             StaffService.ChangeResult.NotFound => NotFoundResults.NotFound(),
-            StaffService.ChangeResult.LastAdmin => Results.Problem(
-                title: "医療機関の最後の管理者から管理者の職種は外せません。先に別の職員に管理者の職種を付けてください。",
-                statusCode: StatusCodes.Status409Conflict),
+            StaffService.ChangeResult.NotAllowed => StaffProblems.NotAllowed(),
+            StaffService.ChangeResult.LastAdmin => StaffProblems.LastAdmin(
+                "この人から管理者の職種を外すと、使える管理者がいなくなります。先に、ログインできる別の職員に管理者の職種を付けてください。"),
             _ => Results.Ok(new { roles = StaffRoles.ToStored(roles) }),
         };
     }
@@ -120,13 +120,16 @@ internal static class StaffEndpoints
 }
 
 /// <summary>職員の職種の変更と記録（要求の範囲ごとに1つ。作業の単位の1本の接続とトランザクションを使う）。</summary>
-internal sealed class StaffService(AccessDbContext db, IUnitOfWork unitOfWork, ITenantContext tenantContext, TimeProvider clock, IAuditRecorder audit)
+internal sealed class StaffService(AccessDbContext db, IUnitOfWork unitOfWork, AdminOperationGuard guard, TimeProvider clock, IAuditRecorder audit)
 {
     public enum ChangeResult
     {
         Changed,
         Unchanged,
         NotFound,
+
+        /// <summary>ロックの後に見ると、操作した人がもう使える管理者でないか、要求のセッションが終わっていた（拒否の記録は残した）。</summary>
+        NotAllowed,
         LastAdmin,
     }
 
@@ -134,23 +137,24 @@ internal sealed class StaffService(AccessDbContext db, IUnitOfWork unitOfWork, I
 
     /// <summary>
     /// 職種を差し替える。同じ組み合わせなら何もしない（記録も足さない。二重送信で履歴が増えない）。
-    /// 医療機関の最後の管理者から管理者を外す変更は拒む（管理者がいなくなると、職種も設定も変えられなくなる）。
-    /// 同じ医療機関の職種の変更は、トランザクション限りの勧告ロックで1つずつにする（2人の管理者が互いに管理者を外して0人になるのを防ぐ）。
+    /// 使える管理者（有効で、資格情報がそろった管理者）が0人になる降格は拒む（職種も設定も変えられず、誰も戻せなくなる。
+    /// docs/specs/staff-administration.md 4.2 の1）。同じ医療機関の職種の変更は、トランザクション限りの勧告ロックで1つずつにし、ロックの後に
+    /// 操作した人を読み直す（<see cref="AdminOperationGuard"/>。2人の管理者が互いに管理者を外して0人になるのを防ぐ）。
     /// </summary>
     public async Task<ChangeResult> ChangeRolesAsync(UserId admin, StaffId target, IReadOnlySet<StaffRole> roles, string reason, CancellationToken cancellationToken)
     {
-        await unitOfWork.BeginAsync(cancellationToken);
-        await using (var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended('access.staff.roles:' || @tenant, 0))", (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
-        {
-            command.Parameters.AddWithValue("tenant", tenantContext.Required.Value.ToString());
-            await command.ExecuteScalarAsync(cancellationToken);
-        }
-
+        await guard.BeginAsync(cancellationToken);
         var staff = await db.Staff.SingleOrDefaultAsync(s => s.Id == target, cancellationToken);
         if (staff is null)
         {
             await unitOfWork.RollbackAsync(cancellationToken);
             return ChangeResult.NotFound;
+        }
+
+        if (!await guard.LockUsersAsync(admin, staff.UserId, cancellationToken))
+        {
+            await guard.DenyAsync(Operation.StaffRolesUpdate, admin);
+            return ChangeResult.NotAllowed;
         }
 
         var before = StaffRoles.ToStored(StaffRoles.FromStored(staff.Roles));
@@ -163,7 +167,7 @@ internal sealed class StaffService(AccessDbContext db, IUnitOfWork unitOfWork, I
 
         var adminName = StaffRoles.Name(StaffRole.Admin);
         if (before.Contains(adminName) && !after.Contains(adminName)
-            && !await db.Staff.AnyAsync(s => s.Id != target && s.Roles.Contains(adminName), cancellationToken))
+            && !await guard.AnotherUsableAdminExistsAsync(staff.UserId, cancellationToken))
         {
             await unitOfWork.RollbackAsync(cancellationToken);
             return ChangeResult.LastAdmin;

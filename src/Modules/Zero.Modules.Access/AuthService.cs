@@ -40,17 +40,24 @@ internal sealed partial class AuthService(
     TimeProvider clock,
     IAuditRecorder audit,
     MissingLoginRecordLimiter missingLoginRecords,
+    AdminOperationGuard guard,
     ILogger<AuthService> logger)
 {
-    private const string LockUserSql = "SELECT 1 FROM access.user_account WHERE id = @id FOR UPDATE";
+    /// <summary>利用停止・無効化で終えたセッションの理由（docs/specs/staff-administration.md 7.3）。</summary>
+    internal const string UsageStoppedReason = "usage_stopped";
+
+    // 利用者の行のロックは FOR NO KEY UPDATE（staff-administration.md 7.1）。キーの列は変えないので足り、ほかの処理の外部キーの照らし（FOR KEY SHARE）と
+    // ぶつからない。ログイン・停止・再設定どうしは、これでも1つずつになる。
+    private const string LockUserSql = "SELECT 1 FROM access.user_account WHERE id = @id FOR NO KEY UPDATE";
 
     // ログインの手順の読み取り（12.7節の2。3つの失敗で同じ文を送る）。どれも行単位のセキュリティの下で、いまの医療機関の行だけを見る。
     // ログインIDで利用者を引く照会は、医療機関を取り違えると別の医療機関の利用者として照合が進むので、アプリの側でも医療機関の条件を入れる
     // （tenant-isolation.md 2節の併用。#183）。医療機関が分からないときは NoTenant を渡し、同じ文で0行を受け取る。
     // 再発行を待つ利用者（取り込んだ利用者。tenant-export.md 6.3.1節）は、ログインの候補にしない。利用者がいないときと同じく、ダミーと照合して
     // 同じ 401 にする（応答の中身・時間で状態を探らせない）。失敗の回数とロックは数えない（数える対象のパスワードがない）。
-    private const string FindLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE tenant_id = @tenant AND login_id = @login AND credential_status = 'active'";
-    private const string LockLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE id = @id AND credential_status = 'active' FOR UPDATE";
+    // 利用停止・無効の人（#84、staff-administration.md 7.3）も同じ：候補にせず、記録も「利用者がいない」と同じになる。
+    private const string FindLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE tenant_id = @tenant AND login_id = @login AND credential_status = 'active' AND usage_status = 'active'";
+    private const string LockLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE id = @id AND credential_status = 'active' AND usage_status = 'active' FOR NO KEY UPDATE";
     private const string LockSourceRowSql = "SELECT consecutive_failures, locked_until, last_failure_at, last_success_at FROM access.login_source_state WHERE user_id = @user AND source = @source FOR UPDATE";
     private const string InsertSourceRowSql = "INSERT INTO access.login_source_state (tenant_id, user_id, source) VALUES (@tenant, @user, @source) ON CONFLICT DO NOTHING";
     private const string WriteSourceRowSql = "UPDATE access.login_source_state SET consecutive_failures = @failures, locked_until = @locked, last_failure_at = @failed, last_success_at = @succeeded WHERE user_id = @user AND source = @source";
@@ -90,10 +97,15 @@ internal sealed partial class AuthService(
 
         var now = clock.GetUtcNow();
         var policy = await AuthPolicy.ReadAsync(unitOfWork, tenantContext.Current, cancellationToken);
+        var user = await db.Users.AsNoTracking().SingleAsync(u => u.Id == session.UserId, cancellationToken);
         string? endReason = null;
         if (!await tenantDirectory.IsActiveAsync(tenant, cancellationToken))
         {
             endReason = "tenant_inactive"; // tenant-isolation.md 3.1節の4
+        }
+        else if (user.UsageStatus != UsageStatuses.Active)
+        {
+            endReason = UsageStoppedReason; // 停止・無効化がセッションを終え損ねても使わせない、二重の守り（staff-administration.md 7.3）
         }
         else if (now - session.LastActivityAt >= policy.IdleLockAfter)
         {
@@ -113,7 +125,6 @@ internal sealed partial class AuthService(
             return null;
         }
 
-        var user = await db.Users.AsNoTracking().SingleAsync(u => u.Id == session.UserId, cancellationToken);
         var state = session.LockedAt is not null ? SessionState.Locked
             : session.Kind == SessionKind.PasswordChange ? SessionState.PasswordChangeRequired
             : SessionState.Active;
@@ -190,7 +201,7 @@ internal sealed partial class AuthService(
         // 重い照合（PBKDF2）は、DBの接続を持っていない間に行う（#147、Claude Security F3）。利用者がいなければダミーと照合する。
         var verified = candidate is null ? VerifyDummyOutsideTransaction(password) : VerifyOutsideTransaction(candidate, password);
 
-        // tx2：利用者の行を FOR UPDATE でロックする。照合とロックの間にパスワードが変わっていたら、取り消して（ロックと接続を手放して）
+        // tx2：利用者の行を FOR NO KEY UPDATE でロックする。照合とロックの間にパスワードが変わっていたら、取り消して（ロックと接続を手放して）
         // 変わった後の値で接続の外で照合し直す（セキュリティレビュー R-4、#147）。利用者がいなければ、存在しないIDで同じ文を送る（0行）。
         var attempts = 0;
         while (true)
@@ -298,6 +309,7 @@ internal sealed partial class AuthService(
         row.ConsecutiveFailures = 0;
         row.LastSuccessAt = now;
         user.SecondFactorLastStep = step;
+        user.LastLoginAt = now;
         if (verified.Rehashed is { } rehashed && !user.MustChangePassword)
         {
             user.PasswordHash = rehashed;
@@ -396,6 +408,7 @@ internal sealed partial class AuthService(
         }
 
         user.PasswordHash = PasswordPolicy.Hash(newPassword!);
+        user.CredentialRevision++;
         user.MustChangePassword = false;
         user.TemporaryUntil = null;
         user.TemporaryIssuedBy = null;
@@ -422,25 +435,24 @@ internal sealed partial class AuthService(
     /// </summary>
     public async Task<AdminCredentialResult<(string Code, DateTimeOffset ExpiresAt)>> ResetPasswordAsync(UserId adminId, LoginId target, string identityVerificationMethod, string? clientAddress, CancellationToken cancellationToken)
     {
-        await unitOfWork.BeginAsync(cancellationToken);
-        var user = await FindAndLockAsync(target, cancellationToken);
+        var (refusal, user) = await FindAndLockAsync(adminId, target, selfAllowed: false, cancellationToken);
         if (user is null)
         {
-            await unitOfWork.RollbackAsync(cancellationToken);
-            return AdminCredentialResult<(string, DateTimeOffset)>.NotFound;
+            return AdminCredentialResult<(string, DateTimeOffset)>.Refused(refusal);
         }
 
         var now = clock.GetUtcNow();
-        if (user.Id != adminId && SecondFactorWasEnrolledBy(user, adminId) && await AnotherAdminExistsAsync(adminId, cancellationToken))
+        if (SecondFactorWasEnrolledBy(user, adminId) && await guard.AnotherCountedAdminExistsAsync(adminId, cancellationToken))
         {
             await unitOfWork.RollbackAsync(cancellationToken);
             LogImpersonationGuard(logger, adminId.Value, user.Id.Value);
-            return AdminCredentialResult<(string, DateTimeOffset)>.NeedsAnotherAdmin;
+            return AdminCredentialResult<(string, DateTimeOffset)>.Refused(AdminCredentialOutcome.NeedsAnotherAdmin);
         }
 
         var temporary = TemporaryCode.New();
         var expiresAt = now + AuthPolicy.TemporaryPasswordLifetime;
         user.PasswordHash = PasswordPolicy.Hash(temporary);
+        user.CredentialRevision++;
         user.MustChangePassword = true;
         user.TemporaryUntil = expiresAt;
         user.TemporaryIssuedBy = adminId;
@@ -477,25 +489,24 @@ internal sealed partial class AuthService(
     /// </summary>
     public async Task<AdminCredentialResult<(byte[] Secret, LoginId LoginId)>> EnrolSecondFactorAsync(UserId adminId, LoginId target, string? clientAddress, CancellationToken cancellationToken)
     {
-        await unitOfWork.BeginAsync(cancellationToken);
-        var user = await FindAndLockAsync(target, cancellationToken);
+        var (refusal, user) = await FindAndLockAsync(adminId, target, selfAllowed: false, cancellationToken);
         if (user is null)
         {
-            await unitOfWork.RollbackAsync(cancellationToken);
-            return AdminCredentialResult<(byte[], LoginId)>.NotFound;
+            return AdminCredentialResult<(byte[], LoginId)>.Refused(refusal);
         }
 
         var now = clock.GetUtcNow();
-        if (user.Id != adminId && TemporaryPasswordWasIssuedBy(user, adminId, now) && await AnotherAdminExistsAsync(adminId, cancellationToken))
+        if (TemporaryPasswordWasIssuedBy(user, adminId, now) && await guard.AnotherCountedAdminExistsAsync(adminId, cancellationToken))
         {
             await unitOfWork.RollbackAsync(cancellationToken);
             LogImpersonationGuard(logger, adminId.Value, user.Id.Value);
-            return AdminCredentialResult<(byte[], LoginId)>.NeedsAnotherAdmin;
+            return AdminCredentialResult<(byte[], LoginId)>.Refused(AdminCredentialOutcome.NeedsAnotherAdmin);
         }
 
         var secret = OneTimeCode.NewSecret();
         var action = user.SecondFactorSecret is null ? "second_factor.enrol" : "second_factor.replace";
         user.SecondFactorSecret = secret;
+        user.CredentialRevision++;
         user.SecondFactorEnrolledBy = adminId;
         user.SecondFactorLastStep = null;
         CredentialStatuses.CompleteReissueIfReady(user); // 取り込んだ利用者：パスワードがすでにあれば、そろったので有効にする（6.3.1節）
@@ -515,20 +526,19 @@ internal sealed partial class AuthService(
     /// セッションを一覧する前に利用者の行をロックする（#148、Claude Security F7）。ログインも同じ行をロックしてからセッションを作るので、
     /// 進行中のログインがあればその確定を待ち、確定したセッションも終える。解除が先に確定すれば、後のログインは2つ目の要素がなく失敗する。
     /// </summary>
-    public async Task<bool> RemoveSecondFactorAsync(UserId adminId, LoginId target, string? clientAddress, CancellationToken cancellationToken)
+    public async Task<AdminCredentialOutcome> RemoveSecondFactorAsync(UserId adminId, LoginId target, string? clientAddress, CancellationToken cancellationToken)
     {
-        await unitOfWork.BeginAsync(cancellationToken);
-        var user = await FindAndLockAsync(target, cancellationToken);
+        var (refusal, user) = await FindAndLockAsync(adminId, target, selfAllowed: false, cancellationToken);
         if (user is null)
         {
-            await unitOfWork.RollbackAsync(cancellationToken);
-            return false;
+            return refusal;
         }
 
         if (user.SecondFactorSecret is not null)
         {
             var now = clock.GetUtcNow();
             user.SecondFactorSecret = null;
+            user.CredentialRevision++;
             user.SecondFactorEnrolledBy = null;
             user.SecondFactorLastStep = null;
             foreach (var session in await db.Sessions.Where(s => s.UserId == user.Id && s.EndedAt == null).ToListAsync(cancellationToken))
@@ -541,7 +551,7 @@ internal sealed partial class AuthService(
         }
 
         await SaveAndCommitAsync(cancellationToken);
-        return true;
+        return AdminCredentialOutcome.Done;
     }
 
     // ---- 部品 ----
@@ -579,30 +589,48 @@ internal sealed partial class AuthService(
     // 管理者が1人しかいない医療機関では別の管理者がいないので、#121 の仮の方針（記録を条件に受け入れる）に従い、止めずに記録だけを残す。
 
     /// <summary>
-    /// 管理者の操作の対象の利用者を見つけ、行をロックしてから読み直す。見えなければ null。
+    /// 管理者の資格情報の操作の始まり（staff-administration.md 6.4・7.1）。医療機関ごとの勧告ロックを取り、対象の利用者を見つけ、対象と操作した人の
+    /// 行をロックしてから、操作した人と対象を読み直す。断るときは利用者を返さず、理由を返す（作業の単位は閉じてある）。順は、
+    /// 対象が見えない → 操作した人がもう使える管理者でない（拒否を記録）→ 自分が対象（拒否を記録）→ 無効の人。
+    /// <para>
     /// なりすましの防止は「もう一方をこの管理者が行ったか」を行から読んで決めるので、ロックの前に読んだ値で決めると、
     /// 同じ管理者が再設定と2つ目の要素の登録を同時に送ったときに、どちらも相手の書く前の行を見て通ってしまう
     /// （PR #125 のレビュー S-1）。ロックの後に読めば、後の要求は先の要求の確定した値を見る（READ COMMITTED でも、
     /// ロックを待った後の文は待った相手の確定を見る）。
+    /// </para>
     /// </summary>
-    private async Task<UserAccount?> FindAndLockAsync(LoginId target, CancellationToken cancellationToken)
+    private async Task<(AdminCredentialOutcome Refusal, UserAccount? User)> FindAndLockAsync(UserId adminId, LoginId target, bool selfAllowed, CancellationToken cancellationToken)
     {
+        await guard.BeginAsync(cancellationToken);
         var ids = await db.Users.AsNoTracking().Where(u => u.LoginId == target).Select(u => u.Id).ToListAsync(cancellationToken);
         if (ids.Count == 0)
         {
-            return null;
+            await unitOfWork.RollbackAsync(cancellationToken);
+            return (AdminCredentialOutcome.NotFound, null);
         }
 
         var userId = ids.Single();
-        await LockUserRowAsync(userId, cancellationToken);
-        return await db.Users.SingleAsync(u => u.Id == userId, cancellationToken);
-    }
+        if (!await guard.LockUsersAsync(adminId, userId, cancellationToken))
+        {
+            await guard.DenyAsync(Operation.UserCredentialsUpdate, adminId);
+            return (AdminCredentialOutcome.NotAllowed, null);
+        }
 
-    /// <summary>この管理者のほかに、管理者の職種を持つ職員がいるか。</summary>
-    private async Task<bool> AnotherAdminExistsAsync(UserId adminId, CancellationToken cancellationToken)
-    {
-        var admin = StaffRoles.Name(StaffRole.Admin);
-        return await db.Staff.AsNoTracking().AnyAsync(s => s.UserId != adminId && s.Roles.Contains(admin), cancellationToken);
+        if (userId == adminId && !selfAllowed)
+        {
+            // 1人の管理者が自分の資格情報を付け替えられると、置いていったセッションだけで乗っ取りを固定できる（8.1、#85 の F2）。
+            await guard.DenyAsync(Operation.UserCredentialsUpdate, adminId);
+            return (AdminCredentialOutcome.SelfTarget, null);
+        }
+
+        var user = await db.Users.SingleAsync(u => u.Id == userId, cancellationToken);
+        if (user.UsageStatus == UsageStatuses.Disabled)
+        {
+            await unitOfWork.RollbackAsync(cancellationToken);
+            return (AdminCredentialOutcome.UserDisabled, null);
+        }
+
+        return (AdminCredentialOutcome.Done, user);
     }
 
     /// <summary>いまの2つ目の要素の鍵を登録したのが、この管理者か。</summary>
@@ -708,12 +736,11 @@ internal sealed partial class AuthService(
     /// </summary>
     public async Task<AdminCredentialResult<IReadOnlyList<(SourceKey Source, DateTimeOffset LastSuccessAt)>>> UnlockAsync(UserId adminId, LoginId target, string? clientAddress, CancellationToken cancellationToken)
     {
-        await unitOfWork.BeginAsync(cancellationToken);
-        var user = await FindAndLockAsync(target, cancellationToken); // ログインと同じ順（利用者の行を先にロック。7.5節）
+        // 利用者の行を、接続元の行より先にロックする（ログインと同じ順。7.5節）。自分のロックの解除は、資格情報を変えないので断らない。
+        var (refusal, user) = await FindAndLockAsync(adminId, target, selfAllowed: true, cancellationToken);
         if (user is null)
         {
-            await unitOfWork.RollbackAsync(cancellationToken);
-            return AdminCredentialResult<IReadOnlyList<(SourceKey, DateTimeOffset)>>.NotFound;
+            return AdminCredentialResult<IReadOnlyList<(SourceKey, DateTimeOffset)>>.Refused(refusal);
         }
 
         var now = clock.GetUtcNow();
@@ -931,9 +958,7 @@ internal sealed partial class AuthService(
 /// <summary>管理者による資格情報の操作の結果。</summary>
 internal sealed record AdminCredentialResult<T>(AdminCredentialOutcome Outcome, T Value)
 {
-    public static AdminCredentialResult<T> NotFound => new(AdminCredentialOutcome.NotFound, default!);
-
-    public static AdminCredentialResult<T> NeedsAnotherAdmin => new(AdminCredentialOutcome.NeedsAnotherAdmin, default!);
+    public static AdminCredentialResult<T> Refused(AdminCredentialOutcome outcome) => new(outcome, default!);
 
     public static AdminCredentialResult<T> Done(T value) => new(AdminCredentialOutcome.Done, value);
 }
@@ -947,6 +972,15 @@ internal enum AdminCredentialOutcome
 
     /// <summary>同じ管理者が、同じ利用者の再設定と2つ目の要素の登録を続けて行おうとした。</summary>
     NeedsAnotherAdmin,
+
+    /// <summary>ロックの後に見ると、操作した人がもう使える管理者でないか、要求のセッションが終わっていた（拒否の記録は残した）。</summary>
+    NotAllowed,
+
+    /// <summary>自分の資格情報を、管理者の操作で変えようとした（拒否の記録は残した。staff-administration.md 8.1）。</summary>
+    SelfTarget,
+
+    /// <summary>対象が無効の人（staff-administration.md 7.3）。</summary>
+    UserDisabled,
 }
 
 /// <summary>管理者の再設定で渡す仮の値。読み違えにくい英数字12文字（英字と数字を必ず含む）。</summary>
