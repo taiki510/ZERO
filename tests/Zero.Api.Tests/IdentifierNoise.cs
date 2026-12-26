@@ -15,11 +15,23 @@ public static partial class IdentifierNoise
     /// <summary>GUID（8-4-4-4-12 の16進）を空白1つに置き換える。空白にするので、前後の文字がつながって新しい並びを作らない。</summary>
     public static string StripGuids(string text) => GuidPattern().Replace(text, " ");
 
-    /// <summary>GUID を取り除いた text に fragment が（部分一致で）含まれるか。fragment 自身が GUID なら、取り除かずに探す。</summary>
+    [GeneratedRegex(@"(?<=\d{2}:\d{2}:\d{2})\.\d+|(?<=\d)\.\d+(?=ms\b)")]
+    private static partial Regex TimingFractionPattern();
+
+    /// <summary>
+    /// 実行のたびに変わる小数部だけを取り除く：時刻の秒より下（<c>12:00:28.3141</c> → <c>12:00:28</c>）と、経過時間（<c>8.3145ms</c> → <c>8ms</c>）。
+    /// 検査値などの小数（<c>8.31</c>）を部分一致で探すとき、これらに偶然当たって落ちないようにする（#1225）。ほかの文字は変えない。
+    /// </summary>
+    public static string StripTimingFractions(string text) => TimingFractionPattern().Replace(text, "");
+
+    /// <summary>
+    /// GUID を取り除いた text に fragment が（部分一致で）含まれるか。fragment 自身が GUID なら、取り除かずに探す。
+    /// fragment が時刻（<c>:</c> を含む）でなければ、<see cref="StripTimingFractions"/> もしてから探す。
+    /// </summary>
     public static bool ContainsOutsideIds(string text, string fragment) =>
         Guid.TryParse(fragment, out _)
             ? text.Contains(fragment, StringComparison.OrdinalIgnoreCase)
-            : StripGuids(text).Contains(fragment, StringComparison.Ordinal);
+            : StripGuids(fragment.Contains(':') ? text : StripTimingFractions(text)).Contains(fragment, StringComparison.Ordinal);
 
     /// <summary>GUID を取り除いた text に、word が単語の境（\b）で含まれるか。word 自身が GUID なら、取り除かずに（大文字小文字を区別せずに）探す。</summary>
     public static bool ContainsWordOutsideIds(string text, string word) =>

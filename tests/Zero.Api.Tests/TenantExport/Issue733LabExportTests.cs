@@ -413,7 +413,7 @@ public sealed class Issue733LabExportTests : TenantExportTestBase
     private static void AssertNoValues(string output, LbScenario x)
     {
         foreach (var fragment in new[] { "太郎", "太朗", "花子", "ｶｸｳ", "カクウ", "架空検査", "7.40", "123456789", "result-0001", "架空 結果", "HbA1c", "A-1", "B-2", x.P1, x.P2, x.P3, x.O1, x.O2, x.R1, x.R2 })
-            Assert.True(!output.Contains(fragment, StringComparison.Ordinal), $"出力に値が出た：{fragment}");
+            Assert.True(!IdentifierNoise.StripTimingFractions(output).Contains(fragment, StringComparison.Ordinal), $"出力に値が出た：{fragment}");
     }
 
     /// <summary>場面の中の ID と受付番号・送付番号（出力に出してはならない値。20.8）。</summary>

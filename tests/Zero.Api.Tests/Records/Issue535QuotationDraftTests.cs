@@ -367,7 +367,7 @@ public sealed class Issue535QuotationDraftTests : Issue535QuotationTestBase
         await FailAsync(await QuoteRawAsync(q.Doctor, draft, mine, theirs), HttpStatusCode.Conflict, "quotation-source-not-of-patient");
         await QuoteAsync(q.Doctor, draft, mine);
 
-        var log = string.Join('\n', Logs.Lines);
+        var log = IdentifierNoise.StripTimingFractions(string.Join('\n', Logs.Lines)); // ログの時刻と経過時間の小数部に当たらないように（#1225）
         foreach (var secret in new[] { "8.3777", "架空　太郎", "カクウ", "HbA1c", "架空の所見" }) Assert.DoesNotContain(secret, log, StringComparison.Ordinal);
     }
 

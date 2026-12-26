@@ -160,6 +160,7 @@ public abstract class PatientsTestBase : AuthzTestBase
     /// ただし text が UUID として読めるとき（レセコン側の識別子 dataRef など）は、uuid の列も探す。uuid の列に入りうるのは UUID の形の値だけで、
     /// 36文字の一致は偶然では起きないため。大文字小文字は区別しない（uuid の列は小文字で表される）。
     /// それ以外の列（text・jsonb・数値など。今後増える列を含む）は、すべて探す。列の名前（JSON のキー）は探さない。
+    /// jsonb などの中に書かれた時刻の秒の小数部は、取り除いてから探す（<c>8.31</c> が時刻に当たらないように。#1225）。text に <c>:</c> があれば取り除かない。
     /// </summary>
     protected async Task<bool> AuditRowsContainAsync(TestTenant tenant, string text) =>
         await ScalarAsync(AuditRowsContainSql, ("t", tenant.Id), ("s", text), ("u", Guid.TryParse(text, out _))) > 0;
@@ -169,7 +170,9 @@ public abstract class PatientsTestBase : AuthzTestBase
         FROM audit.audit_entry e
         CROSS JOIN LATERAL jsonb_each_text(to_jsonb(e)) AS c(name, value)
         WHERE e.tenant_id = @t
-          AND (regexp_replace(c.value, '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', ' ', 'g') LIKE '%' || @s || '%' OR (@u AND lower(c.value) LIKE '%' || lower(@s) || '%'))
+          AND (regexp_replace(
+                  CASE WHEN strpos(@s, ':') > 0 THEN c.value ELSE regexp_replace(c.value, '(\d\d:\d\d:\d\d)\.\d+', '\1', 'g') END,
+                  '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', ' ', 'g') LIKE '%' || @s || '%' OR (@u AND lower(c.value) LIKE '%' || lower(@s) || '%'))
           AND c.name NOT IN (
             SELECT a.attname FROM pg_attribute a
             WHERE a.attrelid = 'audit.audit_entry'::regclass AND a.attnum > 0 AND NOT a.attisdropped
