@@ -429,7 +429,7 @@ public sealed class TenantExportIsolationTests : TenantExportTestBase
             Assert.Equal([a.Id.ToString()], await TenantsOfAsync(target.Database));
             var again = await ExportOkAsync(a, target.Database);
             foreach (var path in LinesOf(folder, "manifest.json").Length == 0 ? [] : FilesOf(folder).Where(p => p != "manifest.json" && !p.StartsWith("audit/", StringComparison.Ordinal)))
-                Assert.True(File.ReadAllBytes(Path.Combine(folder, path)).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(again, path))), $"書き出し直しで {path} が変わった");
+                Assert.True(ExpectedAfterImport(folder, path).AsSpan().SequenceEqual(File.ReadAllBytes(Path.Combine(again, path))), $"書き出し直しで {path} が変わった");
         }
         catch (XunitException ex)
         {

@@ -13,6 +13,7 @@ import { Button, Dialog, Notice } from '../ui'
 import { formatDateTime } from './historyFormat'
 import { FinalizedQuotations } from './QuotationParts'
 import { revealBelowHeader } from './reveal'
+import styles from './CorrectionParts.module.css'
 import { blankReason, reasonMaxLength, versionBand, versionStatusText, voidingBand } from './correctionFormat'
 import {
   fetchRewriteSources,
@@ -29,9 +30,9 @@ import {
   type Voiding,
 } from './api'
 
-export function ReasonHint({ value }: { value: string }) {
-  const left = reasonMaxLength - value.length
-  return left < reasonMaxLength * 0.1 ? <p className="field-hint">あと {left} 文字</p> : null
+export function ReasonHint({ value, maxLength = reasonMaxLength }: { value: string; maxLength?: number }) {
+  const left = maxLength - value.length
+  return left < maxLength * 0.1 ? <p className="field-hint">あと {left} 文字</p> : null
 }
 
 /** 4欄を読むだけで出す。欄の名前は記録の種類で違う（栄養指導の記録は soapLabelsOf('nutrition_guidance')。nutrition-records.md 15.5）。quotations は O の文の後に並べる引用（record-quotations.md 14.2）。 */
@@ -252,12 +253,34 @@ export function PatientLine({ patient }: { patient: PatientDetail }) {
 }
 
 /** 理由の欄（取消・破棄・訂正）。Enter では送らない。readOnly は、もう送れない入力を写せる形で残すとき・同じ理由で送り直すとき。 */
-export function ReasonField({ id, label, value, onChange, readOnly, inputRef }: { id: string; label: string; value: string; onChange: (v: string) => void; readOnly?: boolean; inputRef?: Ref<HTMLTextAreaElement> }) {
+export function ReasonField({
+  id,
+  label,
+  value,
+  onChange,
+  readOnly,
+  inputRef,
+  maxLength = reasonMaxLength,
+  oneLine = false,
+}: {
+  id: string
+  label: string
+  value: string
+  onChange: (v: string) => void
+  readOnly?: boolean
+  inputRef?: Ref<HTMLTextAreaElement>
+  /** 上限の文字数（医師の記録は500、予診は200。preinterview.md 15.10）。 */
+  maxLength?: number
+  /** 見出し・1行の欄・残りの文字数を横に並べる（高さ 660 の画面で、窓の内容の区画に行を残すため。preinterview.md 15.3）。 */
+  oneLine?: boolean
+}) {
   return (
-    <div className="reason-field">
-      <label htmlFor={id}>{label}（500文字まで）</label>
-      <textarea id={id} ref={inputRef} rows={2} value={value} maxLength={reasonMaxLength} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />
-      <ReasonHint value={value} />
+    <div className={oneLine ? styles.oneLine : 'reason-field'}>
+      <label htmlFor={id}>
+        {label}（{maxLength}文字まで）
+      </label>
+      <textarea id={id} ref={inputRef} rows={oneLine ? 1 : 2} value={value} maxLength={maxLength} readOnly={readOnly} onChange={(e) => onChange(e.target.value)} />
+      <ReasonHint value={value} maxLength={maxLength} />
     </div>
   )
 }

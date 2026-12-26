@@ -1,0 +1,137 @@
+using Microsoft.AspNetCore.Http;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+using Zero.Kernel.Data;
+using Zero.Kernel.Identifiers;
+using Zero.Kernel.Tenancy;
+using Zero.Modules.Audit;
+
+namespace Zero.Modules.Access;
+
+/// <summary>
+/// 管理者が職員・利用者を変える操作（職種、利用状態、資格情報）の入り口の決まり（docs/specs/staff-administration.md 7.1）。
+/// どの操作も同じ順でロックを取り、ロックの後に「操作した人が今も使える管理者で、その要求のセッションが終わっていないか」を読み直す。
+/// <list type="number">
+/// <item><see cref="BeginAsync"/>：医療機関ごとの勧告ロック（<see cref="LockTenantSql"/>）。2人以上の利用者の行に触るのは、これを取った処理だけ。</item>
+/// <item><see cref="LockUsersAsync"/>：対象と操作した人の利用者の行を ID の順に FOR NO KEY UPDATE。続けて操作した人を読み直す。</item>
+/// <item>セッション → 監査の連鎖（コミットの直前）。</item>
+/// </list>
+/// ログインと本人のパスワードの変更は、本人の1行だけに触るので、2から入ってよい。
+/// </summary>
+internal sealed class AdminOperationGuard(
+    AccessDbContext db, IUnitOfWork unitOfWork, ITenantContext tenantContext, ICurrentUser currentUser, IAuthorizationDenialLog denials, IAuditRecorder audit)
+{
+    /// <summary>医療機関ごとの勧告ロック（職種の変更が前から使っている鍵）。運用者の処理（<see cref="AccessOperator"/>）も同じ文で取る。</summary>
+    internal const string LockTenantSql = "SELECT pg_advisory_xact_lock(hashtextextended('access.staff.roles:' || @tenant, 0))";
+
+    private const string LockUsersSql = "SELECT id FROM access.user_account WHERE id = ANY(@ids) ORDER BY id FOR NO KEY UPDATE";
+
+    /// <summary>
+    /// 拒否の記録は要求の取り消し（接続の切断）と切り離す（<see cref="OperationDenialRecorder"/> と同じ。切断で記録を避けられないように）。
+    /// </summary>
+    private static readonly TimeSpan DenialTimeout = TimeSpan.FromSeconds(10);
+
+    /// <summary>作業の単位を始め、医療機関ごとの勧告ロックを取る（7.1 の1）。</summary>
+    public async Task BeginAsync(CancellationToken cancellationToken)
+    {
+        await unitOfWork.BeginAsync(cancellationToken);
+        await LockTenantAsync(unitOfWork, tenantContext.Required, cancellationToken);
+    }
+
+    internal static async Task LockTenantAsync(IUnitOfWork unitOfWork, TenantId tenant, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(LockTenantSql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+        command.Parameters.AddWithValue("tenant", tenant.Value.ToString());
+        await command.ExecuteScalarAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// 対象と操作した人の利用者の行をロックし（7.1 の3）、操作した人が今も使える管理者で、この要求のセッションが終わっていなければ true。
+    /// false なら、呼ぶ側は <see cref="DenyAsync"/> で拒否を記録して 403 を返す。待っている間に自分が止められた・職種や鍵を失った・
+    /// セッションを終えられた要求を、ここで止める（2人の管理者が互いを同時に操作しても、使える管理者が1人は残る）。
+    /// </summary>
+    public async Task<bool> LockUsersAsync(UserId actor, UserId target, CancellationToken cancellationToken)
+    {
+        await using (var command = new NpgsqlCommand(LockUsersSql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
+        {
+            command.Parameters.AddWithValue("ids", new[] { actor.Value, target.Value }.Distinct().ToArray());
+            await command.ExecuteScalarAsync(cancellationToken);
+        }
+
+        return currentUser.UserId == actor && currentUser.SessionId is { } session
+            && await db.Sessions.AsNoTracking().AnyAsync(s => s.Id == session && s.UserId == actor && s.EndedAt == null, cancellationToken)
+            && await UsableAdmins().AnyAsync(u => u.Id == actor, cancellationToken);
+    }
+
+    /// <summary>
+    /// 「使える管理者」（4.2）：管理者の職種があり、利用状態が有効で、資格情報がそろっている利用者。
+    /// </summary>
+    private IQueryable<UserAccount> UsableAdmins()
+    {
+        var admin = StaffRoles.Name(StaffRole.Admin);
+        return db.Users.AsNoTracking().Where(u =>
+            u.UsageStatus == UsageStatuses.Active && u.CredentialStatus == CredentialStatuses.Active && u.PasswordHash != null && u.SecondFactorSecret != null
+            && db.Staff.Any(s => s.UserId == u.Id && s.Roles.Contains(admin)));
+    }
+
+    /// <summary>この人のほかに、使える管理者がいるか（不変条件1：止める・無効にする・管理者の職種を外す前に確かめる）。</summary>
+    public Task<bool> AnotherUsableAdminExistsAsync(UserId user, CancellationToken cancellationToken) =>
+        UsableAdmins().AnyAsync(u => u.Id != user, cancellationToken);
+
+    /// <summary>
+    /// この人のほかに、「数える管理者」（4.2：管理者の職種があり、無効でない）がいるか。停止した管理者も数える：数えないと、1人の管理者が
+    /// ほかの管理者を止めて「自分しかいない」ことにし、再設定と2つ目の要素の登録の両方を行えてしまう。再発行を待つ管理者（取り込んだ人）も数える。
+    /// </summary>
+    public Task<bool> AnotherCountedAdminExistsAsync(UserId user, CancellationToken cancellationToken)
+    {
+        var admin = StaffRoles.Name(StaffRole.Admin);
+        return db.Users.AsNoTracking().AnyAsync(
+            u => u.Id != user && u.UsageStatus != UsageStatuses.Disabled && db.Staff.Any(s => s.UserId == u.Id && s.Roles.Contains(admin)), cancellationToken);
+    }
+
+    /// <summary>
+    /// ここまでの作業を取り消し、拒否を記録する（口の認可の外で断るとき。REQ-701 の5）。access.authorization_denial の行と監査ログの行を、
+    /// 口の認可の拒否（<see cref="OperationDenialRecorder"/>）と同じ形で、1つのトランザクションで書く。書けなければ例外になり、操作は残らない。
+    /// </summary>
+    public async Task DenyAsync(Operation operation, UserId actor)
+    {
+        using var timeout = new CancellationTokenSource(DenialTimeout);
+        await unitOfWork.RollbackAsync(timeout.Token);
+        db.ChangeTracker.Clear();
+        await denials.RecordAsync(operation.Id, timeout.Token);
+        audit.Record(new AuditEvent(AuditAction.AuthorizationDenied, AuditOutcome.Denied) { Actor = actor });
+        await unitOfWork.CommitAsync(timeout.Token);
+    }
+}
+
+/// <summary>職員の管理の失敗の応答（docs/specs/staff-administration.md 6.4）。画面が場合を分けられるよう、type の末尾に符号を付ける。</summary>
+internal static class StaffProblems
+{
+    /// <summary>ロックの後に見ると、操作した人がもう使える管理者でないか、その要求のセッションが終わっていた。</summary>
+    public static IResult NotAllowed() => Problem(StatusCodes.Status403Forbidden, "not-allowed", "この操作はできません。ほかの管理者があなたの権限かログインを変えた可能性があります。ログインし直して確かめてください。");
+
+    public static IResult SelfTarget(string title) => Problem(StatusCodes.Status409Conflict, "self-target", title);
+
+    public static IResult UserDisabled() => Problem(StatusCodes.Status409Conflict, "user-disabled", "この利用者は無効です。この操作はできません。");
+
+    public static IResult SuspendFirst() => Problem(StatusCodes.Status409Conflict, "suspend-first", "有効な利用者をそのまま無効にはできません。先に利用停止にしてください。");
+
+    public static IResult LastAdmin(string title) => Problem(StatusCodes.Status409Conflict, "last-admin", title);
+
+    public static IResult NeedsAnotherAdmin(string title) => Problem(StatusCodes.Status409Conflict, "needs-another-admin", title);
+
+    public static IResult RevisionMismatch(string usageStatus, int usageRevision) => Problem(
+        StatusCodes.Status409Conflict, "revision-mismatch", "ほかの操作で利用状態が変わっています。今の状態を確かめてから、やり直してください。",
+        ("usageStatus", usageStatus), ("usageRevision", usageRevision));
+
+    private static IResult Problem(int status, string code, string title, params (string Name, object Value)[] extensions)
+    {
+        var body = new Dictionary<string, object?>(StringComparer.Ordinal) { ["type"] = "urn:zero:problem:" + code, ["title"] = title, ["status"] = status };
+        foreach (var (name, value) in extensions)
+        {
+            body[name] = value;
+        }
+
+        return Results.Json(body, contentType: "application/problem+json", statusCode: status);
+    }
+}

@@ -372,6 +372,11 @@ public sealed class Issue535QuotationKindPermissionTests : Issue535QuotationTest
 
         public Task<bool> IsActivePhysicianAsync(StaffId staff, CancellationToken cancellationToken) => inner.IsActivePhysicianAsync(staff, cancellationToken);
 
+        public Task<bool> HasPhysicianRoleAsync(StaffId staff, CancellationToken cancellationToken) => inner.HasPhysicianRoleAsync(staff, cancellationToken);
+
+        public Task<IReadOnlyDictionary<StaffId, StaffAccount>> GetAccountsAsync(IReadOnlyCollection<StaffId> staff, CancellationToken cancellationToken) =>
+            inner.GetAccountsAsync(staff, cancellationToken);
+
         public async Task<bool> CanStaffPerformAsync(StaffId staff, Operation operation, CancellationToken cancellationToken) =>
             operation != control.Denied && await inner.CanStaffPerformAsync(staff, operation, cancellationToken);
 

@@ -53,6 +53,7 @@ internal static class TenantExportTableCatalog
         ["access.user_account"] = Exported("access.user"), // 一部の列だけ（書き出さない列は TenantExportTestBase.InScope）
         ["access.staff"] = Same("access.staff"),
         ["access.staff_role_change"] = Same("access.staff_role_change"),
+        ["access.user_usage_change"] = Same("access.user_usage_change"),
         ["access.session"] = NotExported("sessions"),
         ["access.password_reset"] = NotExported("credentials"),
         ["access.login_source_state"] = NotExported("transient_state"),

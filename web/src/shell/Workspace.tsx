@@ -2433,6 +2433,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                         accessReason={opened.ref.accessReason}
                         canRecord
                         onDirtyChange={setPreinterviewDirty}
+                        operations={{ patient: opened.detail, myStaffId: session.staffId, editable: true, askReason: askSlipReason }}
                         template={
                           can(PERM.preinterviewInterview)
                             ? { patient: opened.detail, destination: `入れる先：${hereTime === null || hereTime === 'failed' ? 'この受付' : encounterHeading}の予診の聞き取り` }
@@ -2502,6 +2503,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   patient={opened.detail}
                   accessReason={opened.ref.accessReason}
                   initialFilter={historyFilter.filter}
+                  myStaffId={session.staffId}
+                  askReason={askSlipReason}
                   nutrition={{
                     onRead: showsNutritionUnread ? readNutritionRecord : undefined,
                     onWrite: can(PERM.nutrition) ? { myName: session.displayName, open: (row) => openNutritionRecord({ kind: 'record', ...row }) } : undefined,

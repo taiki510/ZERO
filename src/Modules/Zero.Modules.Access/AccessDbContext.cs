@@ -38,6 +38,9 @@ internal sealed class AccessDbContext : TenantScopedDbContext
 
     public DbSet<StaffRoleChange> StaffRoleChanges => Set<StaffRoleChange>();
 
+    /// <summary>利用状態の変更の履歴（#84、docs/specs/staff-administration.md 5.5）。追記だけ。</summary>
+    public DbSet<UserUsageChange> UserUsageChanges => Set<UserUsageChange>();
+
     public DbSet<AuthorizationDenial> Denials => Set<AuthorizationDenial>();
 
     public DbSet<PermissionSettingRecord> PermissionSettingValues => Set<PermissionSettingRecord>();
@@ -83,6 +86,10 @@ internal sealed class AccessDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_user_account_credential_status", $"credential_status IN ('{CredentialStatuses.Active}', '{CredentialStatuses.AwaitingReissue}')");
                 t.HasCheckConstraint("ck_user_account_active_has_password", $"credential_status <> '{CredentialStatuses.Active}' OR password_hash IS NOT NULL");
                 t.HasCheckConstraint("ck_user_account_awaiting_reissue_incomplete", $"credential_status <> '{CredentialStatuses.AwaitingReissue}' OR password_hash IS NULL OR second_factor_secret IS NULL");
+                // 利用状態と版番号（#84、docs/specs/staff-administration.md 5.1）。
+                t.HasCheckConstraint("ck_user_account_usage_status", $"usage_status IN ({UsageStatuses.SqlList})");
+                t.HasCheckConstraint("ck_user_account_usage_revision", "usage_revision >= 0");
+                t.HasCheckConstraint("ck_user_account_credential_revision", "credential_revision >= 0");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).HasConversion(userId).ValueGeneratedNever();
@@ -91,6 +98,9 @@ internal sealed class AccessDbContext : TenantScopedDbContext
             entity.HasIndex(x => new { x.TenantId, x.LoginId }).IsUnique();
             entity.Property(x => x.DisplayName).IsRequired();
             entity.Property(x => x.CredentialStatus).IsRequired().HasDefaultValue(CredentialStatuses.Active);
+            entity.Property(x => x.UsageStatus).IsRequired().HasDefaultValue(UsageStatuses.Active);
+            entity.Property(x => x.UsageRevision).HasDefaultValue(0);
+            entity.Property(x => x.CredentialRevision).HasDefaultValue(0);
             entity.Property(x => x.CreatedAt).IsRequired();
             entity.Property(x => x.SecondFactorEnrolledBy).HasConversion(userId);
             entity.Property(x => x.TemporaryIssuedBy).HasConversion(userId);
@@ -101,7 +111,7 @@ internal sealed class AccessDbContext : TenantScopedDbContext
             entity.ToTable("session", t =>
             {
                 t.HasCheckConstraint("ck_session_kind", "kind IN ('full', 'password_change')");
-                t.HasCheckConstraint("ck_session_end_reason", "end_reason IN ('logout', 'idle', 'absolute', 'replaced', 'password_reset', 'password_changed', 'tenant_inactive')");
+                t.HasCheckConstraint("ck_session_end_reason", "end_reason IN ('logout', 'idle', 'absolute', 'replaced', 'password_reset', 'password_changed', 'tenant_inactive', 'usage_stopped')");
                 t.HasCheckConstraint("ck_session_ended", "(ended_at IS NULL AND end_reason IS NULL) OR (ended_at IS NOT NULL AND end_reason IS NOT NULL)");
             });
             entity.HasKey(x => x.Id);
@@ -248,6 +258,48 @@ internal sealed class AccessDbContext : TenantScopedDbContext
                 .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<UserUsageChange>(entity =>
+        {
+            // 制約は docs/specs/staff-administration.md 5.5。CHECK は NULL で素通りしないよう、NULL になれる列は IS NULL・IS NOT NULL で書く。
+            // 承認つきの変更が指す申請・決定への外部キーは、その表を作る実装Bで足す。
+            entity.ToTable("user_usage_change", t =>
+            {
+                t.HasCheckConstraint("ck_user_usage_change_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("ck_user_usage_change_revision", "revision >= 1");
+                t.HasCheckConstraint("ck_user_usage_change_transition",
+                    "(status_before, status_after) IN (('active', 'suspended'), ('suspended', 'active'), ('suspended', 'disabled'), ('active', 'disabled'), ('disabled', 'active'))");
+                t.HasCheckConstraint("ck_user_usage_change_actor",
+                    "(actor_kind = 'user' AND changed_by IS NOT NULL) OR (actor_kind = 'operator' AND changed_by IS NULL)");
+                t.HasCheckConstraint("ck_user_usage_change_approval_kind", "approval_kind IN ('not_required', 'other_admin', 'self', 'operator')");
+                t.HasCheckConstraint("ck_user_usage_change_operator", "(actor_kind = 'operator') = (approval_kind = 'operator')");
+                t.HasCheckConstraint("ck_user_usage_change_not_required",
+                    "approval_kind <> 'not_required' OR (status_before, status_after) IN (('active', 'suspended'), ('suspended', 'active'), ('suspended', 'disabled'))");
+                t.HasCheckConstraint("ck_user_usage_change_approval",
+                    "(approval_kind IN ('not_required', 'operator') AND change_request_id IS NULL AND approved_by IS NULL) "
+                    + "OR (approval_kind = 'other_admin' AND change_request_id IS NOT NULL AND approved_by IS NOT NULL AND changed_by IS NOT NULL AND approved_by <> changed_by) "
+                    + "OR (approval_kind = 'self' AND change_request_id IS NOT NULL AND approved_by IS NOT NULL AND changed_by IS NOT NULL AND approved_by = changed_by)");
+                t.HasCheckConstraint("ck_user_usage_change_reason", reason);
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.HasAlternateKey(x => new { x.TenantId, x.Id });
+            entity.Property(x => x.UserId).HasConversion(userId).IsRequired();
+            entity.Property(x => x.ChangedBy).HasConversion(userId);
+            entity.Property(x => x.ApprovedBy).HasConversion(userId);
+            entity.Property(x => x.StatusBefore).IsRequired();
+            entity.Property(x => x.StatusAfter).IsRequired();
+            entity.Property(x => x.ActorKind).IsRequired();
+            entity.Property(x => x.ApprovalKind).IsRequired();
+            entity.Property(x => x.Reason).IsRequired();
+            entity.HasIndex(x => new { x.TenantId, x.UserId, x.Revision }).IsUnique();
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.UserId })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChangedBy })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.ApprovedBy })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<AuthorizationDenial>(entity =>
         {
             entity.ToTable("authorization_denial", t =>
@@ -318,6 +370,23 @@ internal static class CredentialStatuses
     }
 }
 
+/// <summary>利用状態の符号（docs/specs/staff-administration.md 4.1）。DB の CHECK と同じ一覧。</summary>
+internal static class UsageStatuses
+{
+    /// <summary>有効。</summary>
+    public const string Active = "active";
+
+    /// <summary>利用停止（一時的。ログインできない。「数える管理者」には数える）。</summary>
+    public const string Suspended = "suspended";
+
+    /// <summary>無効（もう使わない。「数える管理者」に数えない）。</summary>
+    public const string Disabled = "disabled";
+
+    public const string SqlList = $"'{Active}', '{Suspended}', '{Disabled}'";
+
+    public static bool IsKnown(string? value) => value is Active or Suspended or Disabled;
+}
+
 /// <summary>
 /// 利用者（ログインの単位）。access.user_account。行単位のセキュリティがかかる（移行の SQL）。
 /// 利用者IDの一意は医療機関の中だけ（<c>UNIQUE (tenant_id, login_id)</c>）。
@@ -370,6 +439,21 @@ internal sealed class UserAccount : ITenantScoped
     public DateTimeOffset? UnfamiliarWindowStartedAt { get; set; }
 
     public DateTimeOffset? UnfamiliarLockedUntil { get; set; }
+
+    /// <summary>利用状態（<see cref="UsageStatuses"/>。docs/specs/staff-administration.md 4.1）。変えるときは <see cref="UserUsageChange"/> を同じトランザクションで足す。</summary>
+    public string UsageStatus { get; set; } = UsageStatuses.Active;
+
+    /// <summary>利用状態の版番号（変えるたびに1つ増やす。履歴の最後の行の版番号と同じ）。</summary>
+    public int UsageRevision { get; set; }
+
+    /// <summary>
+    /// 資格情報の版番号（5.1節）。再設定、2つ目の要素の登録・再登録・解除、本人のパスワードの変更、運用者の再発行のたびに1つ増やす。
+    /// ログインのときのハッシュ値の作り直しと、失敗・ロックでは増やさない。
+    /// </summary>
+    public int CredentialRevision { get; set; }
+
+    /// <summary>最後にログインに成功した時刻。</summary>
+    public DateTimeOffset? LastLoginAt { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }
 }
@@ -536,6 +620,48 @@ internal sealed class StaffRoleChange : ITenantScoped
     public string[] RolesAfter { get; set; } = [];
 
     public required string Reason { get; set; }
+}
+
+/// <summary>
+/// 利用状態の変更の履歴（access.user_usage_change。追記だけ：zero_app には INSERT と SELECT だけ。docs/specs/staff-administration.md 5.5）。
+/// 監査ログはこの行を対象として指す。理由は自由入力なのでログ・監査ログには出さない。
+/// </summary>
+internal sealed class UserUsageChange : ITenantScoped
+{
+    public const string ActorUser = "user";
+    public const string ActorOperator = "operator";
+    public const string ApprovalNotRequired = "not_required";
+    public const string ApprovalOtherAdmin = "other_admin";
+    public const string ApprovalSelf = "self";
+    public const string ApprovalOperator = "operator";
+
+    public Guid Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public UserId UserId { get; set; }
+
+    /// <summary>適用した後の <see cref="UserAccount.UsageRevision"/>。</summary>
+    public int Revision { get; set; }
+
+    public required string StatusBefore { get; set; }
+
+    public required string StatusAfter { get; set; }
+
+    public required string ActorKind { get; set; }
+
+    /// <summary>操作した利用者（運用者のコマンドなら null）。</summary>
+    public UserId? ChangedBy { get; set; }
+
+    public required string ApprovalKind { get; set; }
+
+    public Guid? ChangeRequestId { get; set; }
+
+    public UserId? ApprovedBy { get; set; }
+
+    public required string Reason { get; set; }
+
+    public DateTimeOffset ChangedAt { get; set; }
 }
 
 /// <summary>
