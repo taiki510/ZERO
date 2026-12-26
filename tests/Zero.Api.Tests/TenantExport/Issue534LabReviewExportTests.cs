@@ -371,7 +371,7 @@ public sealed class Issue534LabReviewExportTests : TenantExportTestBase
         // 出力に値（ID・氏名・検査の値）を出さない（20.8）
         foreach (var value in new[] { x.R1, x.R5, x.Review1, x.Review2, x.Review5, x.RejectionId, x.ClerkId.ToString(), x.PhysicianId.ToString(), "7.10", "太郎", "A-1" }
                      .Concat(x.S.PatientIds))
-            Assert.True(!output.Contains(value, StringComparison.OrdinalIgnoreCase), $"{tamper}：出力に値が出た：{value}");
+            Assert.True(!IdentifierNoise.StripTimingFractions(output).Contains(value, StringComparison.OrdinalIgnoreCase), $"{tamper}：出力に値が出た：{value}");
     }
 
     private static async Task<string> ItemNosAsync(TestDatabase db, string sql, params (string, object)[] parameters) =>

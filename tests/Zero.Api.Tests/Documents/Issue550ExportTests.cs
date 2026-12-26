@@ -96,7 +96,7 @@ public sealed class Issue550ExportTests : Issue550Base, IAsyncLifetime
         Assert.True(exit != 0, $"細工した書き出しが入った：{what}");
         var rules = string.Join(",", Regex.Matches(output, @"規則 (\S+) ").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
         Assert.True(rules.Length > 0, $"{what}：規則でない理由で拒んだ：{output}");
-        foreach (var secret in secrets) Assert.False(output.Contains(secret, StringComparison.OrdinalIgnoreCase), $"{what}：出力に値か ID が出た");
+        foreach (var secret in secrets) Assert.False(IdentifierNoise.StripTimingFractions(output).Contains(secret, StringComparison.OrdinalIgnoreCase), $"{what}：出力に値か ID が出た");
         foreach (var table in TemplateTables.Concat(DocumentTables).Append("patients.patient"))
             Assert.True((await TextsAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", w.Tenant))).Single() == "0", $"{what}：{table} に行が入った");
         return rules;

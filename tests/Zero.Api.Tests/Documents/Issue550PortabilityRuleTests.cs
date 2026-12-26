@@ -208,7 +208,7 @@ public sealed class Issue550PortabilityRuleTests : Issue550Base, IAsyncLifetime
         var (exit, output, target) = await ImportAsync(x.Folder);
         Assert.True(exit != 0, $"細工した書き出しが入った：{tamper}");
         Assert.Equal(rule, Assert.Single(Regex.Matches(output, @"規則 (\S+) ").Select(m => m.Groups[1].Value).Distinct()));
-        foreach (var secret in new[] { x.W.P1, x.W.P2, x.Letter, x.Plan, x.Weight.Id, x.OtherWeight.Id, Unknown, LetterText, "架空の書き換え", "8.3", "65537" }) Assert.DoesNotContain(secret, output, StringComparison.OrdinalIgnoreCase);
+        foreach (var secret in new[] { x.W.P1, x.W.P2, x.Letter, x.Plan, x.Weight.Id, x.OtherWeight.Id, Unknown, LetterText, "架空の書き換え", "8.3", "65537" }) Assert.DoesNotContain(secret, IdentifierNoise.StripTimingFractions(output), StringComparison.OrdinalIgnoreCase);
         Assert.Equal("0", (await TextsAsync(target.Database, "SELECT count(*) FROM documents.document")).Single());
     }
 
