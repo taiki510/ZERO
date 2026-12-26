@@ -226,10 +226,11 @@ public sealed class AuditChainIntegrityTests : AuditTestBase
             staff.Add(await CreateStaffAsync(a, $"test-nurse-{i:D2}", $"試験 看護{i:D2}", Role.Nurse));
         }
 
+        var revision = await AllowSelfApprovalAndReadRolesRevisionAsync(admin, staff[0].StaffId); // 全員が1回目の変更なので、版番号は同じ 0
         // 同じ医療機関で20本の書き込みを同時に走らせる
         var statuses = await Task.WhenAll(staff.Select(async s =>
         {
-            using var response = await admin.SendAsync(HttpMethod.Put, AuthzApi.StaffRoles(s.StaffId), new { roles = NurseAndClerk, reason = "試験のため" });
+            using var response = await admin.SendAsync(HttpMethod.Put, AuthzApi.StaffRoles(s.StaffId), new { roles = NurseAndClerk, reason = "試験のため", rolesRevision = revision });
             return response.StatusCode;
         }));
 

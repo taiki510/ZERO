@@ -777,15 +777,16 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
             var ordered = group.OrderBy(c => c.Id).ToList();
             for (var i = 0; i < ordered.Count; i++)
             {
-                var (change, index) = (ordered[i], i);
-                RequireApproved(change.Row, change.Approval, change.ChangedBy, requests, decisions, used, request =>
-                    request.Kind == StaffChangeKinds.Roles && request.Staff == group.Key && request.BaseRolesRevision == index
-                    && SameRoles(change.Before, request.BaseRoles) && SameRoles(change.After, request.RequestedRoles));
                 var next = i + 1 < ordered.Count ? ParseRoles(ordered[i + 1].Row, "rolesBefore", ordered[i + 1].Before) : staff[group.Key].RoleSet;
                 if (!ParseRoles(ordered[i].Row, "rolesAfter", ordered[i].After).SetEquals(next))
                 {
                     throw ordered[i].Row.Violation("rolesAfter", "access.role_history_inconsistent");
                 }
+
+                var (change, index) = (ordered[i], i);
+                RequireApproved(change.Row, change.Approval, change.ChangedBy, requests, decisions, used, request =>
+                    request.Kind == StaffChangeKinds.Roles && request.Staff == group.Key && request.BaseRolesRevision == index
+                    && SameRoles(change.Before, request.BaseRoles) && SameRoles(change.After, request.RequestedRoles));
             }
         }
 
