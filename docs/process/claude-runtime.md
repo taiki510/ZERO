@@ -99,6 +99,30 @@ PM と担当が毎回読む文書は、実行 VM の `claude-transport.py` が�
 - 断られた記録は、作業 VM で `journalctl -u ssh --since today --grep MaxStartups` を実行すると読める。
 - `claude-transport.py` を変えたら、管理者が各実行 VM の `/usr/local/libexec/zero/` に入れ直す。取り込んだだけでは効かない。
 
+## `Claude transport failed` と出るとき（#1224）
+
+中継プログラムが失敗すると、標準エラーに1行出して終了コード125で終わる。`scripts/usage-check.sh` は、同じ行を「測れない」の理由（`--kv` の `reason=`）にも入れる。
+
+```text
+Claude transport failed (FileNotFoundError) in receive-launch at run_child:330, file: claude.
+```
+
+- `in`：失敗した側。`launch` は作業 VM、`receive-launch` は実行 VM。`shell` は実行 VM、`receive-shell` は作業 VM（担当の Bash とフック）。
+- `at`：失敗した関数と行。行番号は、その VM に入っている版のもの。
+- `file`：パスの代わりの決まった名前。パスとエラーの文は秘密を含みうるので出さない。
+
+| `file` | 確かめるもの |
+| --- | --- |
+| `receiver config` | 受け側の設定（`/etc/zero/claude-runtime.json`・`claude-workspace.json`） |
+| `claude`・`token`・`shared`・`profile`・`audit_root` | 受け側の設定の同じ名前の項目が指すファイル・フォルダ（その中のファイルも含む） |
+| `WARP egress guard` | `/etc/zero/wake-egress.nft` |
+| `ssh`・`bash`・`curl`・`systemctl`・`mountpoint` | その名前のコマンド |
+| `not named` | エラーにファイル名がない。一時フォルダを作れないとき（空き容量がない場合を含む）はこれになる |
+| `other` | 上のどれでもない。`at` の関数から探す（`workspace` なら作業ディレクトリか `roots`） |
+
+- `in receive-launch` のような場所が付かず `(FileNotFoundError).` で終わるときは、その側の中継プログラムが古い。管理者が入れ直す。
+- PM の周は、測れない実行先を飛ばして次の実行先を選ぶ。次の周で「続行」に戻っても、失敗した実行先が直ったとは限らない。`ZERO_CLAUDE_RUNTIME=<別名> scripts/usage-check.sh` で実行先ごとに確かめる。
+
 ## 担当の Bash で止まる形（#799）
 
 プロファイルは `blockReadsOutsideWorkingDirectories` と `blockWritesOutsideWorkingDirectories` を有効にする（`install-claude-profile.sh`）。読み取りの範囲は、Bash のコマンドの字面から読む先を確かめる。確かめられない形は「人に尋ねる」になり、PM・担当は `--permission-prompts none` で動くので、尋ねずに断られる（承認する人はいない）。2026-12-15 に担当の実行環境で確かめた、止まる形と代わりの形：

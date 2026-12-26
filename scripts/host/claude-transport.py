@@ -16,6 +16,7 @@ import tempfile
 import termios
 import threading
 import time
+import traceback
 
 
 MAX_INPUT = 64 * 1024 * 1024
@@ -90,6 +91,10 @@ STANDING_HEADER = (
     "ここにある文書と節は読み直さなくてよい。ここにない節が要るときは、その節だけを読む。\n")
 SESSION_ENV = ("ZERO_PM_CYCLE", "ZERO_AGENT_ROLE", "ZERO_AGENT_ID", "ZERO_AGENT_RECHECK",
                "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS")
+# Fixed names printed in place of a path when a file operation fails (#1224).
+FILE_NAMES = {"ssh": "ssh", "/bin/bash": "bash", "/usr/bin/mountpoint": "mountpoint",
+              "/usr/bin/systemctl": "systemctl", "/usr/bin/curl": "curl",
+              "/etc/zero/wake-egress.nft": "WARP egress guard"}
 SHELL_ENV = SESSION_ENV + ("CLAUDE_PROJECT_DIR", "CLAUDE_CODE_SESSION_ID",
                            "CLAUDE_ENV_FILE", "CLAUDE_EFFORT")
 
@@ -412,7 +417,33 @@ def documents_for(args, env):
     return None
 
 
+def failure_place(error):
+    """Say where the transport failed, using only names written in this file.
+
+    The error text and paths can be private, so neither is ever printed.
+    """
+    place = ""
+    if sys.argv[1:2] and sys.argv[1] in ("launch", "shell", "receive-launch", "receive-shell"):
+        place = f" in {sys.argv[1]}"
+    own = [frame for frame in traceback.extract_tb(error.__traceback__)
+           if frame.filename == failure_place.__code__.co_filename]
+    if own:
+        place += f" at {own[-1].name}:{own[-1].lineno}"
+    if isinstance(error, OSError) and isinstance(error.filename, (str, bytes)):
+        path = Path(os.fsdecode(error.filename))
+        # A file below a known directory is reported as that directory.
+        known = (FILE_NAMES[str(item)] for item in (path, *path.parents) if str(item) in FILE_NAMES)
+        place += f", file: {next(known, 'other')}"
+    elif isinstance(error, FileNotFoundError):
+        # tempfile raises this without a file name, also when the disk is full.
+        place += ", file: not named"
+    return place
+
+
 def receive(mode, config):
+    for name in ("claude", "token", "shared", "profile", "audit_root"):
+        if isinstance(config.get(name), str):
+            FILE_NAMES[config[name]] = name
     stream = sys.stdin.fileno()
     request = json.loads(read_frame(stream, MAX_HEADER))
     names = SESSION_ENV if mode == "receive-launch" else SHELL_ENV
@@ -477,6 +508,7 @@ def main():
 
         signal.signal(signal.SIGHUP, disconnected)
         signal.signal(signal.SIGTERM, disconnected)
+        FILE_NAMES[args[0]] = "receiver config"
         with open(args[0], encoding="utf-8") as config:
             return receive(mode, json.load(config))
     if mode == "launch":
@@ -496,5 +528,5 @@ if __name__ == "__main__":
         sys.exit(main())
     except (EOFError, OSError, ValueError, TypeError, IndexError, KeyError, subprocess.SubprocessError) as error:
         # Error values can contain private paths or the request itself.
-        print(f"Claude transport failed ({type(error).__name__}).", file=sys.stderr)
+        print(f"Claude transport failed ({type(error).__name__}){failure_place(error)}.", file=sys.stderr)
         sys.exit(125)

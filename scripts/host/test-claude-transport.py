@@ -395,6 +395,50 @@ class TransportTest(unittest.TestCase):
                 self.assertEqual(usage("fixture-alpha", "--kv").returncode, 4)
                 self.assertFalse(calls.exists())
 
+    def test_usage_check_names_the_missing_file_without_its_path(self):
+        config = self.root / ".config/zero"
+        config.mkdir(parents=True)
+        (config / "claude-runtimes").write_text("runtime\n")
+        openssh = self.root / "ssh"
+        openssh.write_text(f'#!/bin/bash\nexec "{sys.executable}" "{TRANSPORT}" receive-launch "{self.config}"\n')
+        settings = json.loads(self.config.read_text())
+        usage_check = TRANSPORT.parents[1] / "usage-check.sh"
+
+        def usage():
+            out = subprocess.run(["bash", usage_check, "--kv"], capture_output=True, text=True,
+                                 env={**self.env, "ZERO_CLAUDE_RUNTIME": "runtime"})
+            self.assertEqual(out.returncode, 4, out.stderr)
+            self.assertNotIn(str(self.root), out.stdout + out.stderr)
+            self.assertNotIn("private-name", out.stdout + out.stderr)
+            return out
+
+        # The fake CLI runs but prints no usage: the transport itself is healthy.
+        self.assertIn("rate_limit_event", usage().stdout)
+        for name, function in (("token", "receive"), ("claude", "run_child")):
+            with self.subTest(missing=name):
+                missing = {**settings, name: str(self.root / "private-name")}
+                self.config.write_text(json.dumps(missing))
+                out = usage()
+                pattern = (rf"Claude transport failed \(FileNotFoundError\) in receive-launch "
+                           rf"at {function}:[0-9]+, file: {name}\.")
+                self.assertRegex(out.stderr, pattern)
+                self.assertRegex(out.stdout, rf"(?m)^reason=.*{pattern}")
+        self.config.unlink()
+        self.assertIn("file: receiver config.", usage().stdout)
+
+    def test_failure_place_never_prints_an_unknown_path(self):
+        spec = importlib.util.spec_from_file_location("transport", TRANSPORT)
+        transport = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(transport)
+        transport.FILE_NAMES["/known/profile"] = "profile"
+        for error, place in (
+                (FileNotFoundError(2, "secret text", "/private/name"), ", file: other"),
+                (PermissionError(13, "secret text", "/known/profile/bin/git"), ", file: profile"),
+                (FileNotFoundError(2, "No usable temporary directory in ['/private']"), ", file: not named"),
+                (ValueError("secret text"), "")):
+            with self.subTest(error=type(error).__name__, place=place):
+                self.assertEqual(transport.failure_place(error), place)
+
     def test_disconnect_cancels_receiver(self):
         pid_path = self.work / "pid"
         request = {"cwd": str(self.work), "env": {},
