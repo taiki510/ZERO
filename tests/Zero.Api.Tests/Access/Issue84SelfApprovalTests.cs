@@ -13,7 +13,7 @@ namespace Zero.Api.Tests.Access;
 public sealed class Issue84SelfApprovalTests : Issue84ApprovalTestBase
 {
     /// <summary>ほかの管理者B の状態。</summary>
-    private static readonly string[] Others = ["none", "usable", "suspended", "no-factor", "disabled"];
+    private static readonly string[] Others = ["none", "usable", "suspended", "no-factor", "expired-password", "disabled"];
 
     protected override void ConfigureHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
     {
@@ -37,6 +37,7 @@ public sealed class Issue84SelfApprovalTests : Issue84ApprovalTestBase
         {
             (b, bStaff) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
             if (other == "suspended") await SuspendOkAsync(a, bStaff);
+            if (other == "expired-password") a = await ExpireTemporaryPasswordAsync(a, bStaff, aStaff);
             if (other == "disabled") await StaffUsage.DisableByOperatorInDbAsync(Root, bStaff.StaffId);
             if (other == "no-factor")
             {
@@ -52,7 +53,7 @@ public sealed class Issue84SelfApprovalTests : Issue84ApprovalTestBase
     /// <summary>この組が作れるか。B を対象にする変更は、数える管理者B がいるときだけ。</summary>
     private static bool Applies(string change, bool dual, string other) => change switch
     {
-        "remove-admin" or "disable-admin" => other is "usable" or "suspended" or "no-factor",
+        "remove-admin" or "disable-admin" => other is "usable" or "suspended" or "no-factor" or "expired-password",
         "allow-dual" => !dual,
         _ => true,
     };
@@ -83,7 +84,7 @@ public sealed class Issue84SelfApprovalTests : Issue84ApprovalTestBase
             var w = await WorldAsync($"kakuu-84{(char)('a' + number++)}", dual, other);
             var target = await TargetAsync(w, change);
             var before = await SnapshotAsync(w, target);
-            var counted = other is "usable" or "suspended" or "no-factor"; // 停止中・2つ目の要素のない管理者も「別の管理者」に数える（SA-13）
+            var counted = other is "usable" or "suspended" or "no-factor" or "expired-password"; // 停止中・2つ目の要素のない・仮のパスワードの期限が切れた管理者も「別の管理者」に数える（SA-13、HZ-804 の決定）
             var immediate = dual && (!guarded || !counted);
 
             using var response = await SendAsync(w, change, target);
@@ -264,6 +265,8 @@ public sealed class Issue84SelfApprovalTests : Issue84ApprovalTestBase
     [InlineData("none", true)]
     [InlineData("suspended", true)]
     [InlineData("no-factor", true)]
+    [InlineData("expired-password", false)]
+    [InlineData("expired-password", true)]
     [InlineData("disabled", true)]
     [Trait("Req", "SA-6")]
     public async Task SA6_the_only_usable_admin_cannot_drop_their_own_role_or_disable_themselves(string other, bool dual)
@@ -278,7 +281,33 @@ public sealed class Issue84SelfApprovalTests : Issue84ApprovalTestBase
 
         Assert.Equal(before, await SnapshotAsync(w, w.AStaff));
         Assert.Equal(counts, await RowCountsAsync(w.Tenant));
-        Assert.Equal(1, await StaffUsage.UsableAdminsAsync(Root, w.Tenant.Id));
+        Assert.Equal(1, await StaffUsage.UsableAdminsAsync(Root, w.Tenant.Id, Clock.GetUtcNow()));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    [Trait("Req", "SA-6")]
+    [Trait("Req", "SA-19")]
+    public async Task SA6_an_approval_that_would_leave_no_usable_admin_is_409_last_admin_even_though_the_request_was_allowed(bool disable)
+    {
+        // 7.2 の5：申請したときには B がいたので受け付けられた。その後に B が無効になると、兼務を許しているので A は自分で承認できる立場になり、
+        // 承認の時点で使える管理者を数え直さないと、管理者が0人になる
+        var w = await WorldAsync("kakuu-84", dual: true, "usable");
+        var leave = disable ? await RequestUsageAsync(w.A, w.AStaff, StaffUsage.Disabled) : await RequestRolesAsync(w.A, w.AStaff, Role.Physician);
+        await ApproveOkAsync(w.UsableB, await RequestUsageAsync(w.A, w.Other, StaffUsage.Disabled));
+        Assert.Equal(StaffUsage.Disabled, (await StateAsync(w.Other)).Status);
+        var before = await SnapshotAsync(w, w.AStaff);
+        var counts = await RowCountsAsync(w.Tenant);
+
+        var detail = await StaffApproval.DetailAsync(w.A, leave);
+        Assert.Equal((StaffApproval.Pending, "last_admin", false), ((string?)detail["status"], (string?)detail["approveBlockedBy"], (bool)detail["canApprove"]!));
+        await AssertApprovalRefusedAsync(w.Tenant, w.A, leave, LastAdmin);
+
+        Assert.Equal(before, await SnapshotAsync(w, w.AStaff));
+        Assert.Equal(counts, await RowCountsAsync(w.Tenant));
+        Assert.Equal(1, await StaffUsage.UsableAdminsAsync(Root, w.Tenant.Id, Clock.GetUtcNow()));
+        Assert.Equal(HttpStatusCode.OK, await SessionStatusAsync(w.A));
     }
 
     [Theory]

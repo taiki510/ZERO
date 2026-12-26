@@ -354,7 +354,7 @@ public sealed class Issue84ApprovalOrderIndependenceTests : Issue84ApprovalTestB
 
     private async Task CheckInvariantsAsync()
     {
-        Assert.True(await StaffUsage.UsableAdminsAsync(Root, _tenant.Id) >= 1, Because("使える管理者がいない"));
+        Assert.True(await StaffUsage.UsableAdminsAsync(Root, _tenant.Id, Clock.GetUtcNow()) >= 1, Because("使える管理者がいない"));
         foreach (var person in _people)
         {
             var (state, changes) = (await StateAsync(person.Staff), await ChangesAsync(person.Staff));

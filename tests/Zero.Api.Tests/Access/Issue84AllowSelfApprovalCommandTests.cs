@@ -79,6 +79,7 @@ public sealed class Issue84AllowSelfApprovalCommandTests : Issue84ApprovalTestBa
     [InlineData("usable")]
     [InlineData("suspended")]
     [InlineData("no-factor")]
+    [InlineData("expired-password")] // 再設定して24時間待つだけで、1人の管理者が「ほかに管理者がいない」ことにできてはいけない（HZ-804 の決定）
     [Trait("Req", "SA-43")]
     [Trait("Req", "SA-13")]
     public async Task SA43_the_command_refuses_while_another_admin_still_counts_and_says_who_stopped_them(string state)
@@ -93,6 +94,7 @@ public sealed class Issue84AllowSelfApprovalCommandTests : Issue84ApprovalTestBa
             Assert.True(removed.IsSuccessStatusCode, $"2つ目の要素の解除が {(int)removed.StatusCode}");
         }
 
+        if (state == "expired-password") await ExpireTemporaryPasswordAsync(c, w.BStaff, w.AStaff);
         await StaffUsage.DisableByOperatorInDbAsync(Root, cStaff.StaffId);
 
         var (exit, output) = await RunAsync(w.Tenant);
@@ -102,8 +104,11 @@ public sealed class Issue84AllowSelfApprovalCommandTests : Issue84ApprovalTestBa
         Assert.Contains(w.AStaff.User.UserId, output, StringComparison.Ordinal); // 残っている「数える管理者」
         Assert.Contains(w.BStaff.User.UserId, output, StringComparison.Ordinal);
         if (state == "usable") return;
-        Assert.Contains(cStaff.User.UserId, output, StringComparison.Ordinal);
-        Assert.Contains(Clock.GetUtcNow().Year.ToString(CultureInfo.InvariantCulture), output, StringComparison.Ordinal); // いつ
+        if (state is "suspended" or "no-factor") // 12節が出すと決めているのは、停止と2つ目の要素の解除。再設定を出すかは書かれていない
+        {
+            Assert.Contains(cStaff.User.UserId, output, StringComparison.Ordinal);
+            Assert.Contains(Clock.GetUtcNow().Year.ToString(CultureInfo.InvariantCulture), output, StringComparison.Ordinal); // いつ
+        }
 
         // 戻らない人を無効に確定した後は、通る（コマンドで確定する道は実装D）
         await StaffUsage.DisableByOperatorInDbAsync(Root, w.BStaff.StaffId);
@@ -111,13 +116,16 @@ public sealed class Issue84AllowSelfApprovalCommandTests : Issue84ApprovalTestBa
         Assert.Equal((true, 1), await StaffApproval.PolicyAsync(Root, w.Tenant.Id));
     }
 
-    [Fact]
+    [Theory]
+    [InlineData("suspended")]
+    [InlineData("expired-password")]
     [Trait("Req", "SA-43")]
-    public async Task SA43_the_command_refuses_when_the_only_counted_admin_cannot_be_used()
+    public async Task SA43_the_command_refuses_when_the_only_counted_admin_cannot_be_used(string state)
     {
-        // 残った1人は停止中。使える人がいないのに兼務を許しても、だれも承認できない（先に --recover-admin で戻す）
+        // 残った1人は、停止中か、仮のパスワードの期限が切れている。使える人がいないのに兼務を許しても、だれも承認できない（先に --recover-admin で戻す）
         var w = await TwoAdminsAsync();
-        await SuspendOkAsync(w.A, w.BStaff);
+        if (state == "suspended") await SuspendOkAsync(w.A, w.BStaff);
+        else await ExpireTemporaryPasswordAsync(w.A, w.BStaff, w.AStaff);
         await StaffUsage.DisableByOperatorInDbAsync(Root, w.AStaff.StaffId);
         Assert.NotEqual(0, (await RunAsync(w.Tenant)).Exit);
         await AssertNotAllowedAsync(w.Tenant);

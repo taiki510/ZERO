@@ -228,6 +228,17 @@ public abstract class Issue84ApprovalTestBase : Issue84UsageTestBase
         return new Admins(tenant, a, aStaff, b, bStaff);
     }
 
+    /// <summary>
+    /// 管理者のパスワードを再設定し、仮のパスワードの期限（24時間）が切れるまで進める。その人は「使える管理者」でなくなるが、「数える管理者」のまま（HZ-804 の決定）。
+    /// 時計を進めるとほかの人のセッションも切れるので、<paramref name="loginAgain"/> が入り直す。
+    /// </summary>
+    protected async Task<Browser> ExpireTemporaryPasswordAsync(Browser resetBy, TestStaff target, TestStaff loginAgain)
+    {
+        using (var reset = await ResetAsync(resetBy, target)) Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+        Clock.Advance(TimeSpan.FromHours(25));
+        return await LoginAgainOkAsync(loginAgain.User);
+    }
+
     protected Task<TestStaff> NurseAsync(TestTenant tenant, int number = 1) =>
         CreateStaffAsync(tenant, $"test-nurse-{number:00}", $"架空 看護{number}", Role.Nurse);
 

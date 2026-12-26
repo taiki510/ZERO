@@ -291,15 +291,24 @@ public sealed class Issue84ApprovalRequestTests : Issue84ApprovalTestBase
     [InlineData("alone", 0)]
     [InlineData("suspended", 0)]
     [InlineData("no-factor", 0)]
+    [InlineData("expired-password", 0)] // 仮のパスワードの期限が切れた管理者は、入れないので承認できない（HZ-804 の決定）
+    [InlineData("temporary-password", 1)] // 期限の内なら、まだ入れる
     [InlineData("usable", 1)]
     [Trait("Req", "SA-17")]
     public async Task SA17_the_answer_says_how_many_admins_can_approve_and_the_change_is_still_recorded(string other, int approvers)
     {
-        var (tenant, a, _) = await OneAdminAsync();
+        var (tenant, a, aStaff) = await OneAdminAsync();
         if (other != "alone")
         {
             var (_, bStaff) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
             if (other == "suspended") await SuspendOkAsync(a, bStaff);
+            if (other == "expired-password") a = await ExpireTemporaryPasswordAsync(a, bStaff, aStaff);
+            if (other == "temporary-password")
+            {
+                using var reset = await ResetAsync(a, bStaff);
+                Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
+            }
+
             if (other == "no-factor")
             {
                 using var removed = await RemoveFactorAsync(a, bStaff);
@@ -631,6 +640,7 @@ public sealed class Issue84ApprovalRequestTests : Issue84ApprovalTestBase
     [
         (ReadOperation, () => who.GetAsync(StaffApproval.ChangesPath)),
         (ReadOperation, () => who.GetAsync(StaffApproval.DetailPath(change))),
+        (ReadOperation, () => who.GetAsync(StaffApproval.PolicyPath)), // 兼務の設定と、最後に変えた管理者を返す
         (ApproveOperation, () => StaffApproval.ApproveAsync(who, change)),
         (ApproveOperation, () => StaffApproval.RejectAsync(who, change)),
         (ManageOperation, () => StaffApproval.WithdrawAsync(who, change)),
