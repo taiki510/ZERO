@@ -188,6 +188,39 @@ describe('UI-7-6・UI-6-7（画面の U1）：問診を始めた画面のまま�
   })
 })
 
+describe('#1248（17.12）：添付・始める応答を待つ間に画面を押した・打ったら、終わった後に「あり」へフォーカスを移さない', () => {
+  const uses = {
+    // 待つ間の欄は押せない。押せない欄を押した pointerdown も、使っている印にする
+    '押せない主訴の欄を押す': () => fireEvent.pointerDown(screen.queryByRole('textbox', { name: '主訴' }) ?? document.body),
+    'キーを打つ': () => fireEvent.keyDown(document.body, { key: 'a' }),
+  }
+  const cases = [
+    ['画像の添付（2枚目からの問診）', () => questionnaire('q-1', penicillin), /\/images$/, attach, /画像を添付しました/],
+    ['画像の添付（問診のない受付）', null, /\/questionnaires\/images$/, attach, /画像を添付しました/],
+    ['書き写しだけで始める', null, /\/questionnaires$/, () => fireEvent.click(main().getByRole('button', { name: '書き写しだけで始める' })), /問診を始めました/],
+  ] as const
+  describe.each(cases)('%s', (_, existing, path, start, done) => {
+    it.each(Object.keys(uses) as (keyof typeof uses)[])('待つ間に%s：フォーカスは「あり」でなく知らせにある（打った空白で選ばれない）', async (use) => {
+      const server = serve(existing === null ? {} : { 'e-1': existing() })
+      show(asClerk)
+      await openQuestionnaire('e-1')
+      if (existing === null) await screen.findByText('この受付に問診はありません。')
+      else await waitFor(() => expect(group('服用中の薬').getAllByRole('radio')).toContain(document.activeElement))
+      const held = holder()
+      once(server, 'POST', path, held.hold)
+      start()
+      await waitFor(() => expect(held.pending).toHaveLength(1))
+      // 本物のブラウザでは、押せなくなった欄・ボタンからフォーカスが body に落ちる（jsdom は落とさない）
+      ;(document.activeElement as HTMLElement).blur()
+      uses[use]()
+      const made = await server.answer(held.pending[0]!.call)
+      await held.deliver(0, () => made!)
+      const notice = await screen.findByText(done)
+      await waitFor(() => expect(document.activeElement?.contains(notice)).toBe(true))
+    })
+  })
+})
+
 describe('UI-5-4・UI-7-6：確認済みにする窓は、履歴を待ってから開いても、現れた時点でフォーカスが［やめる］にある', () => {
   it('窓が現れた瞬間に、フォーカスが後ろの問診の画面に残っていない', async () => {
     serve({ 'e-1': questionnaire('q-1', penicillin) })

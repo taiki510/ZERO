@@ -322,10 +322,26 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
   )
 
   // ---- 書き込みの共通の道 ----
+  /**
+   * 送ってから後に、使う人が画面を押した・打った。添付などを待つ間は欄が押せずフォーカスが body にあるので、
+   * フォーカスの場所だけでは、欄を押して打っている人を見分けられない（#1248）。
+   */
+  const usedSinceSend = useRef(false)
+  useEffect(() => {
+    const mark = () => {
+      usedSinceSend.current = true
+    }
+    const events = ['keydown', 'pointerdown'] as const
+    for (const e of events) document.addEventListener(e, mark, true)
+    return () => {
+      for (const e of events) document.removeEventListener(e, mark, true)
+    }
+  }, [])
   const run = async <T,>(name: OperationKey, send: () => Promise<Outcome<T>>, finish: (r: Extract<Outcome<T>, { kind: 'ok' }> | Problem, again: boolean) => Promise<void>, again = false): Promise<void> => {
     // 1つずつ。結果が分からない操作が残っている間は、確かめ直し（again）だけを通す
     if (busy.current || (!again && latest.current.operation !== null)) return
     busy.current = true
+    usedSinceSend.current = false
     setMessage(null)
     setOperation({ name, phase: 'sending', again })
     const result = await send()
@@ -633,11 +649,13 @@ export function QuestionnaireScreen({ encounterId, patient, accessReason, canWri
     if (document.activeElement === null || document.activeElement === document.body) focusFirst()
   }, [ready, focusFirst])
   // 問診を始めた・画像を付けた後に1回だけ移す。focusFirst は項目の一覧を読み直すたびに替わるので、当てた回を覚えておく：
-  // もう一度当てると、書いている間に「あり」へ移り、打った空白で選ばれる。待つ間に職員が移したフォーカスも奪わない（UI-7-6）
+  // もう一度当てると、書いている間に「あり」へ移り、打った空白で選ばれる。待つ間に職員が移したフォーカスも奪わない（UI-7-6）。
+  // 待つ間に押した・打ったときも移さない（フォーカスは下の知らせへ移る。17.12。#1248）
   const focusApplied = useRef(0)
   useEffect(() => {
     if (focusField === focusApplied.current || items === 'loading') return
     focusApplied.current = focusField
+    if (usedSinceSend.current) return
     const active = document.activeElement
     if (active === null || active === document.body || active === attachRef.current) focusFirst()
   }, [focusField, focusFirst, items])
