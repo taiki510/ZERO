@@ -271,7 +271,8 @@ public abstract class Issue550RecordPrintBase : Issue550PrintBase
     protected static JsonObject VersionRowOf(JsonNode node, Rv version) =>
         VersionsOf(node).SingleOrDefault(v => (string)v["versionId"]! == version.VersionId) ?? throw new Xunit.Sdk.XunitException("recordVersions に、その版がちょうど1つない");
 
-    protected static string[] InvolvementOf(JsonNode notice) => [.. notice["myInvolvement"]!.AsArray().Select(x => (string)x!).Order(StringComparer.Ordinal)];
+    protected static string[] InvolvementOf(JsonNode notice) =>
+        [.. (notice["myInvolvement"] as JsonArray ?? throw new Xunit.Sdk.XunitException("取消の知らせに myInvolvement がない")).Select(x => (string)x!).Order(StringComparer.Ordinal)];
 
     /// <summary>copies[] を (目的, 最後の日, 自分の最後の日) で。</summary>
     protected static (string Purpose, string Last, string? Mine)[] CopiesOf(JsonNode version) =>
