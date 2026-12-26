@@ -230,6 +230,9 @@ public sealed class Issue550PrintDatabaseTests : Issue550PrintBase
             Assert.True(await owner.TryAsync(t => t.ExecAsync($"UPDATE {table} SET {set}")) is not null, $"所有者の接続で {table} の {set} が通った");
         }
 
+        // 実行用の2つの接続は、読んだ表のロックを持ったままなので、所有者の TRUNCATE の前に閉じる（閉じないと、守りでなくロック待ちで止まる）
+        await app.DisposeAsync();
+        await foreign.DisposeAsync();
         foreach (var table in OutputTables)
         {
             Assert.True(await owner.TryAsync(t => t.ExecAsync($"DELETE FROM {table}")) is not null, $"所有者の接続で {table} の行を消せた");

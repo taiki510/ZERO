@@ -69,6 +69,77 @@ public sealed class Issue550RelinkedPrintTests : Issue550PrintBase
         Assert.True(await NeedsAttentionAsync(w, doc)); // 交付済みでも数える
     }
 
+    // ---------- #1199 と、印刷・交付が重なるとき ----------
+
+    /// <summary>
+    /// 結び付け1を医師A が確認 → 文書を渡す・写しを紹介先に出す → 取消（医師A は知らせを既読） → 同じ患者へ結び付け直す → 誰も確認しないうちに、もう一度取消。
+    /// 紙は 6.8 の表の7では止まらない（結び付け直す前に外へ出ている）ので、2回目の知らせで気づけることが頼り（documents.md 14節の4、22.2）。
+    /// 1回目の知らせを、結び付け直す前に読んでも、「今は同じ患者に結び付け直されている」の印が付いた後に読んでも、2回目は出る。
+    /// </summary>
+    [Theory]
+    [Trait("Issue", "1199")]
+    [Trait("Hazard", "HZ-528")]
+    [Trait("Hazard", "HZ-596")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DOC17_HZ589_the_second_cancellation_before_anyone_reviews_tells_the_physician_of_the_first_link_what_was_handed_over_and_what_went_out_as_a_copy(bool readBeforeRelinking)
+    {
+        var w = await WorldAsync();
+        var s = await SourcesAsync(w); // 医師A が確認
+        var (given, givenVersion) = await LabPlanAsync(w, ("hba1c", s.Hba1c));
+        await PrintAndHandOverAsync(w, given, givenVersion);
+        var (copied, copiedVersion) = await LabPlanAsync(w, ("hba1c", s.Hba1c));
+        await CopyPrintOkAsync(w.DoctorB, copied, copiedVersion, "referral");
+        var (kept, _) = await LabPlanAsync(w, ("hba1c", s.Hba1c)); // 対照：紙が外に出ていない
+        // 渡した日と写しを刷った日を、今日と違う別々の日に置く（知らせの日が、今日や取消の日でなく、それぞれの行の日であること）
+        var (handedOn, copiedOn) = (DaysFrom(w.Today, -3), DaysFrom(w.Today, -2));
+        await SetHandedAtAsync(givenVersion, TokyoTime(handedOn));
+        await ExecAdminAsync("SET session_replication_role = replica; UPDATE documents.document_print SET printed_at = @a WHERE version_id = @v",
+            ("a", TokyoTime(copiedOn).ToUniversalTime()), ("v", Guid.Parse(copiedVersion)));
+        await RelinkUnreviewedAsync(w, s.Report, acknowledge: readBeforeRelinking);
+        if (!readBeforeRelinking) AssertSuccess(await UnlinkAckAsync(w.Doctor, s.Report, 1, w.P1));
+        Assert.Empty(Items(await PendingOkAsync(w.Doctor), "unlinkNotices")); // 1回目は既読。結び付け直しただけでは出ない
+
+        await UnlinkOkAsync(w.Q, s.Report, w.P1);
+
+        var notice = Assert.Single(Items(await PendingOkAsync(w.Doctor), "unlinkNotices"));
+        Assert.Equal((s.Report, 2, w.P1), ((string)notice["reportId"]!, (int)notice["linkNo"]!, (string)notice["patientId"]!));
+        Assert.Equal(
+            new[] { $"{given.Id} 1 True True {handedOn} ", $"{copied.Id} 1 False False  referral:{copiedOn}", $"{kept.Id} 1 False False  " }.Order(StringComparer.Ordinal),
+            (await UnlinkedDocumentsAsync(w.Doctor, s.Report)).Select(OutsideOf).Order(StringComparer.Ordinal));
+        Assert.Empty(Items(await PendingOkAsync(w.DoctorB), "unlinkNotices")); // 写しを刷っただけの医師には、直接は知らせない（14節の4）
+    }
+
+    /// <summary>J3：結び付け直した後に医師B が確認して渡した版は、もう一度の取消で、医師B だけでなく、前の結び付けで確認した医師A の知らせにも、同じ中身で出る。</summary>
+    [Fact]
+    [Trait("Issue", "1199")]
+    [Trait("Hazard", "HZ-528")]
+    public async Task J3_DOC17_HZ589_the_version_handed_over_after_the_second_review_is_named_the_same_to_the_physician_of_the_first_link_and_of_the_second()
+    {
+        var w = await WorldAsync();
+        var s = await SourcesAsync(w); // 医師A が確認
+        var (doc, version) = await LabPlanAsync(w, ("hba1c", s.Hba1c));
+        await RelinkUnreviewedAsync(w, s.Report);
+        await ReviewCurrentOkAsync(w.DoctorB, s.Report, w.P1);
+        await PrintAndHandOverAsync(w, doc, version);
+        var handedOn = DaysFrom(w.Today, -1);
+        await SetHandedAtAsync(version, TokyoTime(handedOn));
+
+        await UnlinkOkAsync(w.Q, s.Report, w.P1);
+
+        foreach (var physician in new[] { w.Doctor, w.DoctorB })
+        {
+            var notice = Assert.Single(Items(await PendingOkAsync(physician), "unlinkNotices"));
+            Assert.Equal((s.Report, 2, w.P1), ((string)notice["reportId"]!, (int)notice["linkNo"]!, (string)notice["patientId"]!));
+            Assert.Equal($"{doc.Id} 1 True True {handedOn} ", OutsideOf(Assert.Single(await UnlinkedDocumentsAsync(physician, s.Report))));
+        }
+    }
+
+    /// <summary>知らせの1行の「文書 版 渡すために刷った 渡した 最後に渡した日 写しの目的:日」。</summary>
+    private static string OutsideOf(JsonObject row) =>
+        $"{(string)row["documentId"]!} {(int)row["versionNumber"]!} {(bool)row["handoutPrinted"]!} {(bool)row["handedOver"]!} {(string?)row["lastHandedOverOn"]} " +
+        string.Join(',', row["copies"]!.AsArray().Select(c => $"{(string)c!["purpose"]!}:{(string)c["lastPrintedOn"]!}"));
+
     // ---------- J2 ----------
 
     [Fact]

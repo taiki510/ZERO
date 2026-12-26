@@ -14,7 +14,8 @@ namespace Zero.Api.Tests.Documents;
 /// A・B の表と規則は <see cref="Issue550ExportTests"/>・<see cref="Issue550PortabilityRuleTests"/>。
 ///
 /// 設計メモが決めていなくて推測した点：ファイルは documents/表の名前.ndjson、項目は列の名前の camelCase（今の書き出しと同じ形）。
-/// 規則の符号は設計メモにないので、「規則で拒む」「何も書かない」「出力に ID が出ない」までを照らす。どの規則で止まるかは、実装の後に符号の名前を決めて照らす（1回目の E2 と同じ）。
+/// 規則の符号は設計メモにないので、実装の後に決まった名前（<see cref="Issue550OutputRuleTests"/> と同じもの）で照らす。
+/// 断った取り込みは、取り込み先に無効の医療機関を残す（tenant-export.md 6節）。同じ取り込み先に2つ目の細工を入れると「既にある」で断られ、名乗った規則を確かめないので、細工1つごとに新しい取り込み先を使う。
 /// </summary>
 [Trait("Issue", "550")]
 public sealed class Issue550PrintExportTests : Issue550PrintBase, IAsyncLifetime
@@ -104,17 +105,18 @@ public sealed class Issue550PrintExportTests : Issue550PrintBase, IAsyncLifetime
         Assert.Equal(await TextsAsync(Root.Database, settings, ("t", w.Tenant)), await TextsAsync(target.Database, settings, ("t", w.Tenant)));
     }
 
-    /// <summary>規則で拒み、何も書かず、出力に ID・値が出ないこと。当たった規則の名前を返す。</summary>
-    private static async Task<string> RefusedAsync(TargetSite target, World w, string folder, string what, params string[] secrets)
+    /// <summary>新しい取り込み先に入れると、ちょうど <paramref name="rule"/> の規則で拒み、何も書かず、出力に ID・値が出ないこと。</summary>
+    private async Task RefusedAsync(World w, string folder, string what, string rule, params string[] secrets)
     {
+        var target = await NewTargetAsync();
         var (exit, output) = await TenantExportTestBase.ImportAsync(target, folder);
         Assert.True(exit != 0, $"細工した書き出しが入った：{what}");
         var rules = string.Join(",", Regex.Matches(output, @"規則 (\S+) ").Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal));
-        Assert.True(rules.Length > 0, $"{what}：規則でない理由で拒んだ：{output}");
-        foreach (var secret in secrets) Assert.False(output.Contains(secret, StringComparison.OrdinalIgnoreCase), $"{what}：出力に値か ID が出た");
+        Assert.True(rules == rule, $"{what}：規則 {rule} のはずが「{rules}」で拒んだ：{output}");
+        foreach (var secret in secrets) // 測定の値のような短い数字は、一時フォルダの名前などと偶然重ならない照らし方にする
+            Assert.False(secret.All(char.IsAsciiDigit) ? IdentifierNoise.ContainsNumber(output, secret) : output.Contains(secret, StringComparison.OrdinalIgnoreCase), $"{what}：出力に値か ID が出た");
         foreach (var table in Tables.Append("patients.patient"))
             Assert.True((await TextsAsync(target.Database, $"SELECT count(*) FROM {table} WHERE tenant_id = @t", ("t", w.Tenant))).Single() == "0", $"{what}：{table} に行が入った");
-        return rules;
     }
 
     private static void Change(string folder, string file, Func<JsonObject, bool> which, params (string Key, JsonNode? Value)[] edits)
@@ -219,6 +221,10 @@ public sealed class Issue550PrintExportTests : Issue550PrintBase, IAsyncLifetime
         Assert.True(await RegistrationHoldsAsync(namedVersion, (int?)Assert.Single(await HandoverRowsAsync(namedVersion))["acknowledged_demographics_version"]), "場面の誤り：確かめた版が X8 を満たさない");
         // (j)・K3：刷った看護師と渡した医事職員が、管理者だけになる
         foreach (var staff in new[] { w.Q.NurseStaff.StaffId, w.Q.S.ClerkStaffId }) await PutRolesAsync(w.Admin, staff, "架空の理由：職種の変更", Role.Admin);
+        // 職種の変更の日時は試験の固定の時計で、印刷・交付は DB の now() で入る。刷った後に変わった並びになるよう、DB の今にそろえる（#609 の PB8 と同じ）
+        foreach (var staff in new[] { w.Q.NurseStaff.StaffId, w.Q.S.ClerkStaffId })
+            await ExecAdminAsync("UPDATE access.staff_role_change SET changed_at = now() WHERE id = (SELECT max(id) FROM access.staff_role_change WHERE staff_id = @n)", ("n", staff));
+        await ShiftServiceDateAsync(w.E2, 1); // 場面のためにずらした診療日を戻す（受付の行だけをずらした形は、受付の取り込みの規則に当たる）。受付なしで記録した交付は残る
 
         var folder = await ExportOkAsync(w);
         var target = await NewTargetAsync();
@@ -265,7 +271,6 @@ public sealed class Issue550PrintExportTests : Issue550PrintBase, IAsyncLifetime
         await PrintOkAsync(w.Clerk, old, oldVersion);
         var upperName = (string)(await ScalarAdminAsync("SELECT name FROM records.measurement_item WHERE id = @i", ("i", Guid.Parse(w.Q.Items[Sbp]))))!;
         var folder = await ExportOkAsync(w);
-        var target = await NewTargetAsync();
 
         foreach (var (what, edits) in new (string, (string, JsonNode?)[])[]
                  {
@@ -275,11 +280,12 @@ public sealed class Issue550PrintExportTests : Issue550PrintBase, IAsyncLifetime
         {
             var wrong = CopyOf(folder);
             ChangePair(wrong, old, oldVersion, edits);
-            await RefusedAsync(target, w, wrong, what, w.P1, old.Id, oldVersion, sbp.Id, dbp.Id, otherDbp.Id, "138");
+            await RefusedAsync(w, wrong, what, "documents.blood_pressure_pair", w.P1, old.Id, oldVersion, sbp.Id, dbp.Id, otherDbp.Id, "138");
         }
 
         var single = CopyOf(folder);
         ChangePair(single, old, oldVersion, ("source2Id", null), ("value2Text", null), ("itemName", upperName));
+        var target = await NewTargetAsync();
         await ImportsAsync(target, single, "組の行と、上だけの行");
         Assert.Equal("82|", string.Join('|', await TextsAsync(target.Database, "SELECT coalesce(value2_text, '') FROM documents.version_source WHERE tenant_id = @t ORDER BY 1 DESC", ("t", w.Tenant)))); // 組の行と、上だけの行
     }
@@ -302,7 +308,7 @@ public sealed class Issue550PrintExportTests : Issue550PrintBase, IAsyncLifetime
     // ---------- 細工 ----------
 
     /// <summary>
-    /// 拒む側（X1・X4・X6・X8）。1つの正しい書き出しを写しては1か所だけ直し、どれも規則で拒まれて何も書かれないことと、最後に、直していない書き出しが同じ取り込み先に入ることを見る（止まった理由が細工であることの対照）。
+    /// 拒む側（X1・X4・X6・X8）。1つの正しい書き出しを写しては1か所だけ直し、どれも、その細工の規則で拒まれて何も書かれないことと、最後に、直していない書き出しが入ることを見る（止まった理由が細工であることの対照）。
     /// P1 の基本情報：第1版（確定の時点）、第2版（氏名と、誤った生年月日）、第3版（氏名だけが違う。確かめた版）。第4版は P1' にだけある。
     /// </summary>
     [Fact]
@@ -331,41 +337,44 @@ public sealed class Issue550PrintExportTests : Issue550PrintBase, IAsyncLifetime
             (int)await CountAsync("SELECT max(version)::bigint FROM patients.demographics_version WHERE patient_id = @p", ("p", Guid.Parse(w.P2)))));
 
         var folder = await ExportOkAsync(w);
-        var target = await NewTargetAsync();
         string[] secrets = [w.P1, w.P2, w.E1, w.E2, doc.Id, version, unprinted, dietitian, admin, b.E1, b.P1, foreign.Id, foreignVersion, foreignMethod, Unknown, "太郎"];
         bool Handout(JsonObject r) => OfVersion(r, version) && (string?)r["printKind"] == "handout";
         bool Handed(JsonObject r) => OfVersion(r, version);
-        async Task<string> Tampered(string what, string file, Func<JsonObject, bool> which, params (string Key, JsonNode? Value)[] edits)
+        async Task Tampered(string what, string rule, string file, Func<JsonObject, bool> which, params (string Key, JsonNode? Value)[] edits)
         {
             var copy = CopyOf(folder);
             Change(copy, file, which, edits);
-            return await RefusedAsync(target, w, copy, what, secrets);
+            await RefusedAsync(w, copy, what, rule, secrets);
         }
+
+        const string patient = "documents.document_patient", demographics = "documents.acknowledged_demographics", cannotPrint = "documents.staff_cannot_print";
 
         foreach (var (name, file, which) in new (string, string, Func<JsonObject, bool>)[] { ("印刷", Prints, Handout), ("交付", Handovers, Handed) })
         {
-            await Tampered($"X1 {name}の患者を P1' に", file, which, ("patientId", w.P2));
+            await Tampered($"X1 {name}の患者を P1' に", patient, file, which, ("patientId", w.P2));
             foreach (var (what, number) in new[] { ("X8 確定の時点の版（氏名が同じ）", 1), ("X8 生年月日の違う途中の版", 2), ("X1 P1' にだけある番号の版", 4), ("X8 どこにもない版", 900) })
-                await Tampered($"{what}を確かめた{name}", file, which, ("acknowledgedDemographicsVersion", number));
-            await Tampered($"X6 {name}の職員を、その時点で管理栄養士だった職員に", file, which, (file == Prints ? "printedBy" : "handedBy", dietitian));
-            await Tampered($"X6 {name}の職員を、その時点で管理者だけだった職員に", file, which, (file == Prints ? "printedBy" : "handedBy", admin));
+                await Tampered($"{what}を確かめた{name}", demographics, file, which, ("acknowledgedDemographicsVersion", number));
+            await Tampered($"X6 {name}の職員を、その時点で管理栄養士だった職員に", cannotPrint, file, which, (file == Prints ? "printedBy" : "handedBy", dietitian));
+            await Tampered($"X6 {name}の職員を、その時点で管理者だけだった職員に", cannotPrint, file, which, (file == Prints ? "printedBy" : "handedBy", admin));
         }
 
-        await Tampered("X1 交付の受付を P1' の受付に", Handovers, Handed, ("encounterId", w.E2));
-        await Tampered("X8 渡すために刷った行がないのに「刷ってあった」交付", Prints, Handout, ("printKind", "copy"), ("purpose", "referral"), ("acknowledgedDemographicsVersion", null));
-        await Tampered("X4 窓口で手渡しを使わない", HandoverMethods, r => (string?)r["code"] == "in_person", ("active", false));
+        await Tampered("X1 交付の受付を P1' の受付に", "documents.encounter_patient", Handovers, Handed, ("encounterId", w.E2));
+        await Tampered("X8 渡すために刷った行がないのに「刷ってあった」交付", "documents.handover_not_printed", Prints, Handout, ("printKind", "copy"), ("purpose", "referral"), ("acknowledgedDemographicsVersion", null));
+        await Tampered("X4 窓口で手渡しを使わない", "documents.handover_method_required", HandoverMethods, r => (string?)r["code"] == "in_person", ("active", false));
 
         // 別の医療機関に実在する ID は、見つからない ID と同じ規則で拒む
-        foreach (var (what, file, which, key, id) in new (string, string, Func<JsonObject, bool>, string, string)[]
+        foreach (var (what, rule, file, which, key, id) in new (string, string, string, Func<JsonObject, bool>, string, string)[]
                  {
-                     ("交付の受付", Handovers, Handed, "encounterId", b.E1), ("交付の患者", Handovers, Handed, "patientId", b.P1), ("交付の渡し方", Handovers, Handed, "methodId", foreignMethod),
-                     ("交付の版", Handovers, Handed, "versionId", foreignVersion), ("印刷の版", Prints, Handout, "versionId", foreignVersion), ("印刷の患者", Prints, Handout, "patientId", b.P1),
+                     ("交付の受付", "documents.encounter_patient", Handovers, Handed, "encounterId", b.E1), ("交付の患者", patient, Handovers, Handed, "patientId", b.P1),
+                     ("交付の渡し方", "documents.handover_method_missing", Handovers, Handed, "methodId", foreignMethod), ("交付の版", "documents.version_missing", Handovers, Handed, "versionId", foreignVersion),
+                     ("印刷の版", "documents.version_missing", Prints, Handout, "versionId", foreignVersion), ("印刷の患者", patient, Prints, Handout, "patientId", b.P1),
                  })
         {
-            var (foreignRule, unknownRule) = (await Tampered($"{what}を別の医療機関の ID に", file, which, (key, id)), await Tampered($"{what}を見つからない ID に", file, which, (key, Unknown)));
-            Assert.True(foreignRule == unknownRule, $"{what}：別の医療機関の ID（{foreignRule}）と、見つからない ID（{unknownRule}）で、拒む理由が違う");
+            await Tampered($"{what}を別の医療機関の ID に", rule, file, which, (key, id));
+            await Tampered($"{what}を見つからない ID に", rule, file, which, (key, Unknown));
         }
 
+        var target = await NewTargetAsync();
         await ImportsAsync(target, folder, "直していない書き出し"); // 対照
         await AssertSameRowsAsync(w, target);
     }

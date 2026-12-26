@@ -271,6 +271,51 @@ public sealed class Issue550PrintTests : Issue550PrintBase
         Assert.Single(await PrintRowsAsync(version));
     }
 
+    // ---------- 二度押し：同じ要求の印刷を同時に2回 ----------
+
+    /// <summary>
+    /// 同じ requestId の印刷が同時に2つ届いても、印刷の行・番号・操作の記録は1つで、2つの応答は同じ紙（同じ番号・同じ出力日時）。
+    /// 2つを確かに重ねるため、文書の受付のロックを先に持ち、2つの要求が待ったことを見てから放す（続けて送った場合は、出所の変化の試験の対照で見ている）。
+    /// </summary>
+    [Theory]
+    [Trait("Req", "REQ-332")]
+    [Trait("Hazard", "HZ-104")]
+    [InlineData("handout")]
+    [InlineData("copy")]
+    public async Task DOC23_HZ104_the_same_print_request_arriving_twice_at_the_same_time_makes_one_row_and_both_answers_are_the_same_paper(string kind)
+    {
+        var w = await WorldAsync();
+        var (doc, version) = await FinalPlanAsync(w);
+        var (request, before) = (Guid.NewGuid(), await OutputAuditsAsync(w));
+        Task<HttpResponseMessage> Send() => Task.Run(() => kind == "copy" ? CopyPrintRawAsync(w.Doctor, doc, version, requestId: request) : PrintRawAsync(w.Clerk, doc, version, requestId: request), Ct);
+
+        Task<HttpResponseMessage>[] sent;
+        await using (var connection = new NpgsqlConnection(Root.Database.AdminConnectionString))
+        {
+            await connection.OpenAsync(Ct);
+            await using var transaction = await connection.BeginTransactionAsync(Ct);
+            await using var hold = new NpgsqlCommand("SELECT 1 FROM reception.encounter_state WHERE encounter_id = @e FOR UPDATE", connection, transaction);
+            hold.Parameters.AddWithValue("e", Guid.Parse(doc.EncounterId));
+            Assert.Equal(1, await hold.ExecuteScalarAsync(Ct));
+            sent = [Send(), Send()];
+            var until = DateTime.UtcNow.AddSeconds(15);
+            while (!sent.Any(t => t.IsCompleted) && await CountAsync("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'") < 2)
+            {
+                Assert.True(DateTime.UtcNow < until, "2つの印刷の要求が、受付のロックを待たない");
+                await Task.Delay(20, Ct);
+            }
+        }
+
+        var answers = await Task.WhenAll(sent);
+
+        Assert.Equal([HttpStatusCode.OK, HttpStatusCode.Created], answers.Select(a => a.StatusCode).Order());
+        var papers = new[] { await PrintedAsync(answers[0]), await PrintedAsync(answers[1]) };
+        Assert.True(JsonNode.DeepEquals(papers[0], papers[1]), "同時に送った2つの応答の紙が違う");
+        var row = Assert.Single(await PrintRowsAsync(version));
+        Assert.Equal((kind, 1, (string)papers[0]["printId"]!), ((string)row["print_kind"]!, (int)row["print_number"]!, (string)row["id"]!));
+        Assert.Equal(kind == "copy" ? (before.Handout, before.Copy + 1, before.Handover) : (before.Handout + 1, before.Copy, before.Handover), await OutputAuditsAsync(w));
+    }
+
     // ---------- 氏名の確かめ ----------
 
     [Fact]

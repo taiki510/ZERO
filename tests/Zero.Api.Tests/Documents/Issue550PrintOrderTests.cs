@@ -247,7 +247,8 @@ public sealed class Issue550PrintOrderTests : Issue550PrintBase
                     doc.Cancelled = true;
                     return;
                 }
-            case Op.Acknowledge when versions.Where(v => v == v.Document.Versions[^1] && v.Document is { Cancelled: false, Correction: null } && v.Lab?.Blocked is { } b && !v.Acknowledged.Contains(b)).ToList() is { Count: > 0 } open:
+            // 結び付けを取り消した値には、取り込めていない訂正の知らせが出ない（6.7）ので、確かめるものがない。結び付け直せば、また出る
+            case Op.Acknowledge when versions.Where(v => v == v.Document.Versions[^1] && v.Document is { Cancelled: false, Correction: null } && v.Lab is { Linked: true, Blocked: { } b } && !v.Acknowledged.Contains(b)).ToList() is { Count: > 0 } open:
                 {
                     var v = Pick(open);
                     await ReadAsync(await AcknowledgeRawAsync(w.Doctor, v.Document.Doc, v.Id, NoticesOf(await RowAsync(w.Doctor, v.Document.Doc, v.Id))));

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Zero.Api.Tests.Auth;
 
 namespace Zero.Api.Tests.Documents;
@@ -136,7 +137,7 @@ public sealed class Issue550NoticeAndCandidateTests : Issue550PrintBase
             var before = await DocumentsFingerprintAsync(w.Tenant);
             var (raw, _) = await FailAsync(await SaveRawAsync(w.Doctor, Pairs(await LoadAsync(letter.Id), wrong)), HttpStatusCode.BadRequest, "source-field-mismatch");
             Assert.True(before == await DocumentsFingerprintAsync(w.Tenant), $"{what}：400 なのに行が変わった");
-            Assert.DoesNotContain("138", raw, StringComparison.Ordinal);
+            IdentifierNoise.AssertNumberNotShown("138", Regex.Unescape(raw), $"{what}の応答"); // ID・時刻の数字と偶然重なっても落ちない照らし方
         }
 
         // 別の患者の組は、患者の照らしで止まる

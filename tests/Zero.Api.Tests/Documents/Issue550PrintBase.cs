@@ -236,8 +236,12 @@ public abstract class Issue550PrintBase : Issue550Base
         await LinkAgainAsync(w, report, linkNo + 1);
     }
 
+    /// <summary>
+    /// 画面と同じ手順で結び付け直す。同じ採取日の別の報告に取消がある患者では、その取消を読んだ印を付けて送る（付けなければ 409。#1133。守りそのものは Issue1133 の試験が確かめる）。
+    /// </summary>
     protected static async Task LinkAgainAsync(World w, string report, int linkNo, string? patientId = null) =>
-        AssertSuccess(await LinkNoOrderAsync(w.Q.C, report, patientId ?? w.P1, expectedLinkNo: linkNo, reason: "結び直し（試験の理由）"));
+        AssertSuccess(await LinkSeeingUnlinksAsync(w.Clerk, report, patientId ?? w.P1, await DemographicsVersionOfAsync(w.Clerk, patientId ?? w.P1), linkNo,
+            reviewer: w.Q.C.S.PhysicianStaff.StaffId, reason: "結び直し（試験の理由）"));
 
     /// <summary>取消の知らせ（その報告・その結び付け）の documentVersions[]。browser はその結び付けを確認した医師。</summary>
     protected static async Task<JsonObject[]> UnlinkedDocumentsAsync(Browser browser, string report)
