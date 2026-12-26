@@ -1818,6 +1818,8 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
           </button>
         </header>
         <div className={styles.panes}>
+          {/* 読み込みの後の知らせの場所。子の並びをそろえ、指示の面（.write の中）を作り直さない */}
+          {false}
           {refPane(refTabItems(null))}
           <div className={styles.write}>
             <section aria-label="記録（SOAP）" className={styles.recordPane}>
