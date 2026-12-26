@@ -58,7 +58,8 @@ export function RecordedLine({ row, measured = false }: { row: PreinterviewRow; 
     <span className={styles.sub}>
       {measured && (
         <>
-          測った日時 <At>{formatDateTime(row.measuredAt)}</At>　
+          測った日時 <At>{formatDateTime(row.measuredAt)}</At>
+          {'　'}
         </>
       )}
       記録した日時 <At>{formatDateTime(row.recordedAt)}</At>　記録した職員：{staffName(row.recordedBy)}（{professionText[row.profession]}）

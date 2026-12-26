@@ -1,12 +1,12 @@
 // #531（予診の訂正・取消の画面）の、実装者の試験。受入テスト（preinterview*.acceptance.test.tsx）が見ない、実装で決めた細部と、
 // 実装前の確かめで臨床安全が推奨した3件（送り直しの 409 の後の続き、読み直しの途中で閉じる、取消の1回目の 403）を確かめる。
 // 部品と偽のサーバーは preinterviewEditKit.test.tsx。架空の患者だけを使う。
-import { cleanup, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, screen, waitFor, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { MeasurementItem, PreinterviewRow } from './preinterview'
 import { changesText, diffRows, isChanged, measurementsOf, touchedOnly } from './preinterviewEdit'
 import {
-  button, card, chooseReason, clockAt, correctionPath, corrections, correctionTitle, dialogClosed, dialogOf, dietitian, dietitianA, expectSays, field, focusKept, holder, nowText, nurseA, once, openCorrection, openH, openHistoryOfP1, openP, openVoid,
+  button, card, chooseReason, clockAt, correctionPath, corrections, correctionTitle, dialogClosed, dialogOf, dietitian, dietitianA, expectSays, field, focusKept, holder, nowText, nurseA, once, openCorrection, openH, openHistoryOfP1, openP, openVersions, openVoid,
   preinterview, press, problem, reasonBox, reply, resendName, says, screenSays, servePreinterviews, settle, show, submitName, textOf, type, voidPath, voids, voidTitle, wholeText, type Kit,
 } from './preinterviewEditKit.test'
 
@@ -142,6 +142,86 @@ describe('15.7 の3〜5（HZ-131、PI-H8）：409 の後の今の版の読み直
       ['/api/preinterviews/pi-a/corrections', 'p-1', 'e-1'],
       ['/api/preinterviews/pi-x/corrections', 'p-2', 'e-2'],
     ])
+  })
+})
+
+describe('15.7 の3〜5：守りを1つずつ外して落ちる試験がなかった所', () => {
+  const versionsPath = /\/versions$/
+
+  it.each(['correction', 'void'] as const)('%s：描き直しの前に2回目の押しが届いても、1回だけ送る', async (kind) => {
+    await openNurseP()
+    const dialog = await (kind === 'correction' ? readyToCorrect() : readyToVoid())
+    const target = button(dialog, submitName[kind])
+    await act(async () => {
+      target.click()
+      target.click()
+    })
+    await dialogClosed(kind === 'correction' ? correctionTitle : voidTitle)
+    expect(kind === 'correction' ? corrections(kit) : voids(kit)).toHaveLength(1)
+  })
+
+  it('409 の後の今の版の読み直しの途中で画面が消えたら（ロックなど）、届いた後に要求を1つも送らない', async () => {
+    await openNurseP()
+    kit.correctedElsewhere('pi-a', { 'i-pulse': '76' })
+    const held = holder()
+    once(kit.server, 'GET', versionsPath, (c) => held.hold(c))
+    press(await readyToCorrect(), submitName.correction)
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    cleanup()
+    const before = kit.server.calls.length
+    await held.deliver(0, (c) => kit.respond(c)!)
+    await settle()
+    expect(kit.server.calls.slice(before).map((c) => `${c.method} ${c.path}`)).toEqual([])
+  })
+
+  /** 版の読みが、別の患者・別の予診の版を返した。 */
+  const wrongs = [
+    ['別の患者', { patientId: 'p-2' }],
+    ['同じ患者の別の予診', { preinterviewId: 'pi-c' }],
+  ] as const
+  const answerWrong = (over: object) =>
+    once(kit.server, 'GET', versionsPath, () =>
+      reply({ patientId: 'p-1', encounterId: 'e-1', preinterviewId: 'pi-a', voiding: null, versions: [{ versionId: 'x-v9', versionNumber: 9, measuredAt: '2026-12-17T01:25:00Z', recordedAt: '2026-12-17T01:26:00Z', recordedBy: { staffId: 'n-1', displayName: '架空 看子' }, profession: 'nurse', measurements: [{ measurementId: 'x', itemId: 'i-weight', itemName: '体重', standardKind: 'body_weight', unit: 'kg', value: '99.9' }], interview: null, correctionReason: null }], ...over }),
+    )
+  it.each(wrongs)('版の読みの応答が%sのもの：409 の後の窓にも、版の窓にも、その値を出さず、読めなかったとして読み直してもらう', async (_, over) => {
+    await openNurseP()
+    kit.correctedElsewhere('pi-a', { 'i-pulse': '76' })
+    answerWrong(over)
+    const dialog = await readyToCorrect()
+    press(dialog, submitName.correction)
+    await expectSays('予診を読み込めませんでした。', dialog)
+    expect(wholeText()).not.toContain('99.9')
+    expect(within(dialog).queryByRole('button', { name: submitName.correction })).toBeNull()
+    press(dialog, 'やめる')
+    await dialogClosed(correctionTitle)
+
+    await openP('e-1') // 第2版の札にして、版の窓を開く
+    await waitFor(() => expect(textOf(card('pi-a'))).toContain('76回/分'))
+    answerWrong(over)
+    const versions = await openVersions('pi-a')
+    await expectSays('予診を読み込めませんでした。', versions)
+    expect(wholeText()).not.toContain('99.9')
+  })
+
+  it('続けて2件を訂正し、先の読み直しが後から届いても、並びを古い値に戻さず、知らせを上書きしない', async () => {
+    await openNurseP()
+    const held = holder()
+    let old: Response | undefined
+    once(kit.server, 'GET', /^\/api\/encounters\/e-1\/preinterviews$/, (c) => {
+      old = kit.respond(c)
+      return held.hold(c)
+    })
+    press(await readyToCorrect(), submitName.correction)
+    await dialogClosed(correctionTitle)
+    await waitFor(() => expect(held.pending).toHaveLength(1))
+    press(await readyToCorrect('pi-c', '58.6'), submitName.correction)
+    await dialogClosed(correctionTitle)
+    await waitFor(() => expect(textOf(card('pi-c'))).toContain('58.6kg'))
+    await held.deliver(0, () => old!)
+    await settle()
+    expect(textOf(card('pi-c'))).toContain('58.6kg')
+    expect(textOf(card('pi-a'))).toContain('58.4kg')
+    expect(screen.getAllByText(/予診を訂正しました（/)).toHaveLength(1)
   })
 })
 

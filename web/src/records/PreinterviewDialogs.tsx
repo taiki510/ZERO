@@ -78,12 +78,15 @@ function WindowHead({ target, row, guide }: { target: EditTarget; row: Preinterv
       />
       <div className={styles.head}>
         <DialogContext>
-          <At>{serviceDateOf(target.row)}</At> の受付の予診
-          {row !== null && (
-            <>
-              　第{row.versionNumber}版（記録：{staffName(row.recordedBy)} <At>{formatTime(row.recordedAt)}</At>）
-            </>
-          )}
+          {/* 並べる部品（flex）の中なので、1つの要素にまとめる（分けると、間に空きが付く） */}
+          <span>
+            <At>{serviceDateOf(target.row)}</At> の受付の予診
+            {row !== null && (
+              <>
+                {'　'}第{row.versionNumber}版（記録：{staffName(row.recordedBy)} <At>{formatTime(row.recordedAt)}</At>）
+              </>
+            )}
+          </span>
         </DialogContext>
         {guide}
       </div>
