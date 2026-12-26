@@ -154,7 +154,7 @@ export class Server {
       records: shown.map((r) => {
         const addenda = mine.filter((a) => a.of === r.recordId)
         const seen = addenda.filter((a) => includeVoided || !a.voided)
-        return r.recordType === 'nutrition_guidance' ? this.row(r) : { ...this.row(r), addenda: seen.map((a) => ({ ...this.row(a), writtenByMe: true, addendumOfVersionNumber: 1 })), voidedAddendumCount: addenda.length - seen.length }
+        return r.recordType === 'nutrition_guidance' ? this.row(r) : { ...this.row(r), addenda: seen.map((a) => ({ ...this.row(a), writtenByMe: true, addendumOfVersionNumber: 1, ...(a.draft ? { attemptNumber: 1, revision: 1 } : {}) })), voidedAddendumCount: addenda.length - seen.length }
       }),
     })
   }
@@ -300,11 +300,12 @@ export async function openHistory(p: Person, includeVoided = false): Promise<voi
   await openPatient(p)
   fireEvent.click(nav().getByRole('button', { name: /過去の記録/ }))
   await screen.findByRole('heading', { level: 1, name: new RegExp(`過去の記録：${p.name}`) })
-  await screen.findByRole('list', { name: /診療の日時の新しい順/ })
-  if (!includeVoided) return
+  if (!includeVoided) {
+    await screen.findByRole('list', { name: /診療の日時の新しい順/ })
+    return
+  }
   fireEvent.click(screen.getByRole('checkbox', { name: '取消を表示' }))
   fireEvent.click(screen.getByRole('button', { name: '絞り込む' }))
-  await waitText('一覧の絞り込み：取消を表示')
   await screen.findByRole('list', { name: /診療の日時の新しい順/ })
 }
 
@@ -313,42 +314,48 @@ export const cardOf = (recordId: string) => {
   if (found === null) throw new Error(`記録 ${recordId} の行がない`)
   return found
 }
-const panel = () => screen.getByRole('region', { name: /^版の一覧/ })
+/** いちばん内側の行が recordId のもの（元の記録の行の中に、追記の行がある）。 */
+const owned = (recordId: string, e: HTMLElement) => e.closest('[data-record-id], [data-addendum-record-id]') === cardOf(recordId)
+/** その記録の、開いている版の一覧（複数の行で開いていることがある。追記の一覧は、追記の行の直下＝行の外に出る。見出しの ID は今の画面のもの）。 */
+const panelOf = (recordId: string) => document.getElementById(`versions-${recordId}`)?.closest('section') ?? null
 
 /** その行の、版の一覧を開くボタン（推測 K2）。中に入れ子の追記の行のボタンは数えない。 */
 export function versionsButton(recordId: string): HTMLElement | null {
   const card = cardOf(recordId)
-  return within(card).queryAllByRole('button').find((b) => /版|引用した値を見る/.test(b.textContent ?? '') && !/印刷/.test(b.textContent ?? '') && b.closest('[data-record-id], [data-addendum-record-id]') === card) ?? null
+  return within(card).queryAllByRole('button').find((b) => /版|引用した値を見る/.test(b.textContent ?? '') && !/印刷/.test(b.textContent ?? '') && owned(recordId, b)) ?? null
 }
 
 /** 版の一覧を開き（開いていれば、そのまま）、第 n 版の［この版を開く］を押す。中身が出るのは待たない。 */
 export async function pressVersion(recordId: string, n: number): Promise<void> {
-  if (screen.queryByRole('region', { name: /^版の一覧/ }) === null) {
+  if (panelOf(recordId) === null) {
     const open = versionsButton(recordId)
     expect(open, `記録 ${recordId} に、版を開くボタンがない（どの確定した版も刷れる。7.4）`).not.toBeNull()
     fireEvent.click(open!)
   }
-  await waitFor(() => expect(within(panel()).getAllByRole('row').length).toBeGreaterThan(1))
-  const row = within(panel()).getAllByRole('row').find((r) => squeeze(r.textContent).startsWith(`第${n}版`))
+  await waitFor(() => expect(panelOf(recordId)?.querySelectorAll('tr').length ?? 0).toBeGreaterThan(1))
+  const row = within(panelOf(recordId)!).getAllByRole('row').find((r) => squeeze(r.textContent).startsWith(`第${n}版`))
   expect(row, `第${n}版の行`).toBeDefined()
   fireEvent.click(within(row!).getByRole('button', { name: 'この版を開く' }))
 }
 
 export async function openVersion(recordId: string, n: number): Promise<void> {
   await pressVersion(recordId, n)
-  await waitFor(() => expect(panel().querySelector('.version-band')?.textContent).toContain(`第${n}版`))
+  await waitFor(() => expect(bandOf(recordId)).toContain(`第${n}版`))
 }
+/** 開いている版の見出しの帯（「第1版　訂正済み…」）。 */
+export const bandOf = (recordId: string) => panelOf(recordId)?.querySelector('.version-band')?.textContent ?? ''
 
 export const PRINT_ENTRY = 'この版を印刷する'
 export const entry = () => screen.queryByRole('button', { name: PRINT_ENTRY })
+const entryOf = (recordId: string) => screen.queryAllByRole('button', { name: PRINT_ENTRY }).find((b) => panelOf(recordId)?.contains(b)) ?? null
 
 /** 印刷の窓（題は設計で決まっていないので、窓の中の操作で見分ける）。 */
 export const printDialog = () => screen.queryAllByRole('dialog').find((d) => within(d).queryByRole('button', { name: '印刷する' }) !== null || /印刷/.test(d.querySelector('h1, h2, h3')?.textContent ?? '')) ?? null
 
 export async function openPrint(recordId: string, n: number): Promise<HTMLElement> {
   await openVersion(recordId, n)
-  await waitFor(() => expect(pressable(entry())).toBe(true))
-  fireEvent.click(entry()!)
+  await waitFor(() => expect(pressable(entryOf(recordId)), `［${PRINT_ENTRY}］がない`).toBe(true))
+  fireEvent.click(entryOf(recordId)!)
   await waitFor(() => {
     const d = printDialog()
     expect(d, '印刷の窓が開かない').not.toBeNull()
@@ -389,13 +396,13 @@ export async function closeDialog(): Promise<void> {
 }
 
 /** 試験が放すまで止めておく応答。 */
-export function held(): { reply: () => Promise<Response>; waiting: () => number; release: (r: Response | 'lost') => Promise<void> } {
+export function held(): { reply: () => Promise<Response>; waiting: () => number; release: (r: Response | 'lost', at?: number) => Promise<void> } {
   const pending: { ok: (r: Response) => void; cut: (e: unknown) => void }[] = []
   return {
     reply: () => new Promise<Response>((ok, cut) => pending.push({ ok, cut })),
     waiting: () => pending.length,
-    release: async (r) => {
-      const one = pending.shift()
+    release: async (r, at = 0) => {
+      const [one] = pending.splice(at, 1)
       if (one === undefined) throw new Error('止めている応答がない')
       await act(async () => {
         if (r === 'lost') one.cut(new TypeError('Failed to fetch'))
