@@ -140,13 +140,17 @@ public static class StaffUsage
             FROM access.staff s JOIN access.user_account u ON u.tenant_id = s.tenant_id AND u.id = s.user_id WHERE s.id = @s
             """, ("s", staffId)))!;
 
-    /// <summary>「使える管理者」（設計メモ 4.2）の数。実装の数え方を使わず、試験の中で数える。</summary>
-    public static async Task<long> UsableAdminsAsync(ZeroApiFactory root, Guid tenant) =>
+    /// <summary>
+    /// 「使える管理者」（設計メモ 4.2）の数。実装の数え方を使わず、試験の中で数える。
+    /// <paramref name="now"/> を渡すと、仮のパスワードの期限が切れた人を数えない（HZ-804 の決定。実装Bから）。
+    /// </summary>
+    public static async Task<long> UsableAdminsAsync(ZeroApiFactory root, Guid tenant, DateTimeOffset? now = null) =>
         (long)(await ScalarAsync(root,
             """
             SELECT count(*) FROM access.staff s JOIN access.user_account u ON u.tenant_id = s.tenant_id AND u.id = s.user_id
             WHERE s.tenant_id = @t AND 'admin' = ANY (s.roles) AND u.usage_status = 'active' AND u.credential_status = 'active' AND u.password_hash IS NOT NULL AND u.second_factor_secret IS NOT NULL
-            """, ("t", tenant)))!;
+              AND (@any OR u.temporary_until IS NULL OR u.temporary_until > @n)
+            """, ("t", tenant), ("any", now is null), ("n", (now ?? DateTimeOffset.UnixEpoch).UtcDateTime)))!;
 
     /// <summary>
     /// 有効な利用者を、運用者の承認で無効にした状態を DB に作る。実装Aでは、管理者の職種がある人を無効にする API の道がまだない（実装B）ので、

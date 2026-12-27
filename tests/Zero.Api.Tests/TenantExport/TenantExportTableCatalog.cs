@@ -54,6 +54,8 @@ internal static class TenantExportTableCatalog
         ["access.staff"] = Same("access.staff"),
         ["access.staff_role_change"] = Same("access.staff_role_change"),
         ["access.user_usage_change"] = Same("access.user_usage_change"),
+        ["access.staff_change_request"] = Same("access.staff_change_request"),
+        ["access.staff_change_decision"] = Same("access.staff_change_decision"),
         ["access.session"] = NotExported("sessions"),
         ["access.password_reset"] = NotExported("credentials"),
         ["access.login_source_state"] = NotExported("transient_state"),
@@ -61,6 +63,8 @@ internal static class TenantExportTableCatalog
         ["access.auth_event"] = Excluded("auth_history"),
         ["access.authorization_denial"] = Excluded("auth_history"),
         ["access.auth_setting"] = Excluded("settings"),
+        ["access.approval_policy"] = Excluded("settings"), // #84。取り込んだ先は「兼務を認めない」から始める（staff-administration.md 14節）
+        ["access.approval_policy_change"] = Excluded("settings"),
         ["access.permission_setting"] = Excluded("settings"),
         ["access.permission_setting_change"] = Excluded("settings"),
         // 医療機関の届け出た情報の版（#910、prescription-slips.md 13節。tenant-export.md 22節、形の版20）。全列を書き出す。

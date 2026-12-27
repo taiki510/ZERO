@@ -18,6 +18,8 @@ namespace Zero.Api;
 /// （docs/specs/fhir-interchange.md 6節、<see cref="Zero.Modules.FhirApi.Interchange.FhirExport"/>。HTTP の口からは起動しない。ADR-0033・ADR-0040）</item>
 /// <item><c>--reissue-imported-admin &lt;医療機関コード&gt; &lt;利用者ID&gt;</c>：取り込んだ管理者を1人ずつ、本人と一緒に戻す（同 6.3.2節。
 /// パスワードは標準入力から1行で読む）</item>
+/// <item><c>--allow-self-approval &lt;医療機関コード&gt; --reason &lt;理由&gt;</c>：管理者が1人だけの医療機関で、申請した人が自分で承認することを認める
+/// （docs/specs/staff-administration.md 12節、<see cref="SelfApprovalCommand"/>。医療機関コードを標準入力で打ち直す）</item>
 /// <item><c>--seed-dev-data</c>：架空の医療機関・利用者・患者を入れる（開発・試験の構成で、開発用DBにだけ。<see cref="DevelopmentSeed"/>、#164・#91）</item>
 /// <item><c>--generate-synthetic-patients &lt;医療機関コード&gt; &lt;件数&gt; &lt;種&gt;</c>：指定した医療機関に、同じ種から同じ架空の患者を入れる
 /// （開発・試験の構成で、開発用DBにだけ。docs/specs/synthetic-patients.md 5.3節、#91）</item>
@@ -122,6 +124,11 @@ internal static class OperatorCommands
                 return 0;
             }
 
+            if (args.Contains(SelfApprovalCommand.Name, StringComparer.Ordinal))
+            {
+                return await SelfApprovalCommand.RunAsync(Required(configuration, "ZeroMigration"), args, input, output, cancellationToken);
+            }
+
             if (ValuesAfter(args, "--create-initial-admin", 3) is { } admin)
             {
                 var owner = Required(configuration, "ZeroMigration");
@@ -185,7 +192,7 @@ internal static class OperatorCommands
 
     private static bool IsOperatorCommand(string[] args) =>
         args.Any(a => a is "--migrate" or "--create-tenant" or "--deactivate-tenant" or "--create-initial-admin" or DevelopmentSeed.Command
-            or "--export-tenant" or "--import-tenant" or "--activate-tenant" or "--reissue-imported-admin" or "--export-fhir" or DevelopmentSeed.GenerateCommand);
+            or "--export-tenant" or "--import-tenant" or "--activate-tenant" or "--reissue-imported-admin" or "--export-fhir" or SelfApprovalCommand.Name or DevelopmentSeed.GenerateCommand);
 
     private static string[]? ValuesAfter(string[] args, string name, int count)
     {

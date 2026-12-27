@@ -16,10 +16,14 @@ internal static class AuthorizationCaseData
 
     private static readonly string[] Nurse = ["nurse"];
 
-    public static object RolesBody => new { roles = Physician, reason = "分離の試験" };
+    public static object RolesBody => new { roles = Physician, reason = "分離の試験", rolesRevision = 0 };
 
     /// <summary>職員の利用停止（#84）。版番号は、まだ何も変えていない職員の 0。</summary>
     public static object UsageBody => new { status = "suspended", reason = "分離の試験", usageRevision = 0 };
+
+    public static object RejectBody => new { reason = "分離の試験" };
+
+    public static object PolicyBody => new { selfApproval = true, revision = 0, reason = "分離の試験" };
 
     public static object SettingBody => new { value = Nurse, useDefault = false, expectedRevision = 0, reason = "分離の試験" };
 }
@@ -75,6 +79,69 @@ internal sealed class StaffUsageHistoryCase : ITenantIsolationCase
 
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.GetAsync($"/api/admin/staff/{AuthorizationCaseData.NonexistentStaffId}/usage/history", ct);
+}
+
+/// <summary>
+/// 権限の変更の申請（#84）。別の医療機関に実在する申請のID（<c>changeId</c>）を渡す。別の医療機関の管理者が、申請を見る・承認する・却下する・取り下げることができないことは、
+/// Access/Issue84ApprovalRequestTests・Issue84ApprovalDatabaseTests が実際に送って確かめる。
+/// </summary>
+internal abstract class StaffChangeCase(string method, string suffix, object? body) : ITenantIsolationCase
+{
+    public string Method => method;
+
+    public string RoutePattern => "/api/admin/staff-changes/{changeId}" + suffix;
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) => SendAsync(clientOfA, b.ResourceIds["changeId"].ToString(), ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => SendAsync(clientOfA, AuthorizationCaseData.NonexistentStaffId, ct);
+
+    private Task<HttpResponseMessage> SendAsync(HttpClient client, string id, CancellationToken ct) =>
+        method == "GET" ? client.GetAsync($"/api/admin/staff-changes/{id}{suffix}", ct) : client.PostAsJsonAsync($"/api/admin/staff-changes/{id}{suffix}", body, ct);
+}
+
+internal sealed class ReadStaffChangeCase() : StaffChangeCase("GET", "", null);
+
+internal sealed class ApproveStaffChangeCase() : StaffChangeCase("POST", "/approve", null);
+
+internal sealed class RejectStaffChangeCase() : StaffChangeCase("POST", "/reject", AuthorizationCaseData.RejectBody);
+
+internal sealed class WithdrawStaffChangeCase() : StaffChangeCase("POST", "/withdraw", null);
+
+internal sealed class ListStaffChangesCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/admin/staff-changes/";
+
+    // いまの医療機関の申請だけを返す。対象を指定する入力はない。
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) => clientOfA.GetAsync("/api/admin/staff-changes", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class ReadApprovalPolicyCase : ITenantIsolationCase
+{
+    public string Method => "GET";
+
+    public string RoutePattern => "/api/admin/approval-policy";
+
+    // いまの医療機関の値だけを返す。対象を指定する入力はない。
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) => clientOfA.GetAsync("/api/admin/approval-policy", ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
+}
+
+internal sealed class ChangeApprovalPolicyCase : ITenantIsolationCase
+{
+    public string Method => "PUT";
+
+    public string RoutePattern => "/api/admin/approval-policy";
+
+    // いまの医療機関の値だけを変える。対象を指定する入力はない。
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PutAsJsonAsync("/api/admin/approval-policy", AuthorizationCaseData.PolicyBody, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }
 
 internal sealed class ListPermissionSettingsCase : ITenantIsolationCase

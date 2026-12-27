@@ -23,6 +23,126 @@ namespace Zero.Modules.Access.Migrations
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Zero.Modules.Access.ApprovalPolicyChange", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("ActorKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("actor_kind");
+
+                    b.Property<string>("ApprovalKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("approval_kind");
+
+                    b.Property<Guid?>("ApprovedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("approved_by");
+
+                    b.Property<Guid?>("ChangeRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("change_request_id");
+
+                    b.Property<DateTimeOffset>("ChangedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("changed_at");
+
+                    b.Property<Guid?>("ChangedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("changed_by");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<bool>("SelfApprovalAfter")
+                        .HasColumnType("boolean")
+                        .HasColumnName("self_approval_after");
+
+                    b.Property<bool>("SelfApprovalBefore")
+                        .HasColumnType("boolean")
+                        .HasColumnName("self_approval_before");
+
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_approval_policy_change");
+
+                    b.HasAlternateKey("TenantId", "Id")
+                        .HasName("ak_approval_policy_change_tenant_id_id");
+
+                    b.HasIndex("TenantId", "ApprovedBy")
+                        .HasDatabaseName("ix_approval_policy_change_tenant_id_approved_by");
+
+                    b.HasIndex("TenantId", "ChangeRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_approval_policy_change_tenant_id_change_request_id")
+                        .HasFilter("change_request_id IS NOT NULL");
+
+                    b.HasIndex("TenantId", "ChangedBy")
+                        .HasDatabaseName("ix_approval_policy_change_tenant_id_changed_by");
+
+                    b.HasIndex("TenantId", "Revision")
+                        .IsUnique()
+                        .HasDatabaseName("ix_approval_policy_change_tenant_id_revision");
+
+                    b.HasIndex("TenantId", "ChangeRequestId", "ChangedBy")
+                        .HasDatabaseName("ix_approval_policy_change_tenant_id_change_request_id_changed_");
+
+                    b.ToTable("approval_policy_change", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_approval_policy_change_actor", "(actor_kind = 'user' AND changed_by IS NOT NULL) OR (actor_kind = 'operator' AND changed_by IS NULL)");
+
+                            t.HasCheckConstraint("ck_approval_policy_change_allow", "NOT self_approval_after OR approval_kind IN ('other_admin', 'operator')");
+
+                            t.HasCheckConstraint("ck_approval_policy_change_approval", "(approval_kind IN ('not_required', 'operator') AND change_request_id IS NULL AND approved_by IS NULL) OR (approval_kind = 'other_admin' AND change_request_id IS NOT NULL AND approved_by IS NOT NULL AND changed_by IS NOT NULL AND approved_by <> changed_by) OR (approval_kind = 'self' AND change_request_id IS NOT NULL AND approved_by IS NOT NULL AND changed_by IS NOT NULL AND approved_by = changed_by)");
+
+                            t.HasCheckConstraint("ck_approval_policy_change_different", "self_approval_before <> self_approval_after");
+
+                            t.HasCheckConstraint("ck_approval_policy_change_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("ck_approval_policy_change_operator", "(actor_kind = 'operator') = (approval_kind = 'operator')");
+
+                            t.HasCheckConstraint("ck_approval_policy_change_reason", "btrim(reason) <> '' AND char_length(reason) <= 500");
+
+                            t.HasCheckConstraint("ck_approval_policy_change_revision", "revision >= 1");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.ApprovalPolicyRecord", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
+                    b.Property<bool>("SelfApproval")
+                        .HasColumnType("boolean")
+                        .HasColumnName("self_approval");
+
+                    b.HasKey("TenantId")
+                        .HasName("pk_approval_policy");
+
+                    b.ToTable("approval_policy", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_approval_policy_revision", "revision >= 1");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.Access.AuthEvent", b =>
                 {
                     b.Property<Guid>("Id")
@@ -461,6 +581,183 @@ namespace Zero.Modules.Access.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Zero.Modules.Access.StaffChangeDecision", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("ChangeRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("change_request_id");
+
+                    b.Property<string>("ApprovalKind")
+                        .HasColumnType("text")
+                        .HasColumnName("approval_kind");
+
+                    b.Property<DateTimeOffset>("DecidedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("decided_at");
+
+                    b.Property<Guid>("DecidedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("decided_by");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("outcome");
+
+                    b.Property<string>("Reason")
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<Guid>("RequestedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("requested_by");
+
+                    b.HasKey("TenantId", "ChangeRequestId")
+                        .HasName("pk_staff_change_decision");
+
+                    b.HasIndex("TenantId", "DecidedBy")
+                        .HasDatabaseName("ix_staff_change_decision_tenant_id_decided_by");
+
+                    b.HasIndex("TenantId", "ChangeRequestId", "RequestedBy")
+                        .HasDatabaseName("ix_staff_change_decision_tenant_id_change_request_id_requested");
+
+                    b.ToTable("staff_change_decision", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_staff_change_decision_approval", "(outcome = 'approved' AND approval_kind IS NOT NULL AND ((approval_kind = 'other_admin' AND decided_by <> requested_by) OR (approval_kind = 'self' AND decided_by = requested_by))) OR (outcome <> 'approved' AND approval_kind IS NULL)");
+
+                            t.HasCheckConstraint("ck_staff_change_decision_outcome", "outcome IN ('approved', 'rejected', 'withdrawn')");
+
+                            t.HasCheckConstraint("ck_staff_change_decision_reason", "(outcome = 'rejected' AND reason IS NOT NULL AND btrim(reason) <> '' AND char_length(reason) <= 500) OR (outcome <> 'rejected' AND reason IS NULL)");
+
+                            t.HasCheckConstraint("ck_staff_change_decision_withdrawn", "outcome <> 'withdrawn' OR decided_by = requested_by");
+                        });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.StaffChangeRequest", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<int?>("BasePolicyRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("base_policy_revision");
+
+                    b.PrimitiveCollection<string[]>("BaseRoles")
+                        .HasColumnType("text[]")
+                        .HasColumnName("base_roles");
+
+                    b.Property<int?>("BaseRolesRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("base_roles_revision");
+
+                    b.Property<int?>("BaseSettingRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("base_setting_revision");
+
+                    b.Property<string>("BaseSettingValue")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("base_setting_value");
+
+                    b.Property<int?>("BaseUsageRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("base_usage_revision");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<DateTimeOffset>("RequestedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("requested_at");
+
+                    b.Property<Guid>("RequestedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("requested_by");
+
+                    b.PrimitiveCollection<string[]>("RequestedRoles")
+                        .HasColumnType("text[]")
+                        .HasColumnName("requested_roles");
+
+                    b.Property<string>("RequestedSettingValue")
+                        .HasColumnType("jsonb")
+                        .HasColumnName("requested_setting_value");
+
+                    b.Property<int>("RequesterCredentialRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("requester_credential_revision");
+
+                    b.Property<int>("RequesterRolesRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("requester_roles_revision");
+
+                    b.Property<int>("RequesterUsageRevision")
+                        .HasColumnType("integer")
+                        .HasColumnName("requester_usage_revision");
+
+                    b.Property<string>("SettingKey")
+                        .HasColumnType("text")
+                        .HasColumnName("setting_key");
+
+                    b.Property<Guid?>("StaffId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("staff_id");
+
+                    b.HasKey("TenantId", "Id")
+                        .HasName("pk_staff_change_request");
+
+                    b.HasAlternateKey("TenantId", "Id", "RequestedBy")
+                        .HasName("ak_staff_change_requests_tenant_id_id_requested_by");
+
+                    b.HasIndex("TenantId", "RequestedAt")
+                        .HasDatabaseName("ix_staff_change_request_tenant_id_requested_at");
+
+                    b.HasIndex("TenantId", "RequestedBy")
+                        .HasDatabaseName("ix_staff_change_request_tenant_id_requested_by");
+
+                    b.HasIndex("TenantId", "StaffId")
+                        .HasDatabaseName("ix_staff_change_request_tenant_id_staff_id");
+
+                    b.ToTable("staff_change_request", "access", t =>
+                        {
+                            t.HasCheckConstraint("ck_staff_change_request_base_revisions", "coalesce(base_roles_revision, 0) >= 0 AND coalesce(base_usage_revision, 0) >= 0 AND coalesce(base_setting_revision, 0) >= 0 AND coalesce(base_policy_revision, 0) >= 0");
+
+                            t.HasCheckConstraint("ck_staff_change_request_base_roles", "base_roles IS NULL OR (base_roles <@ ARRAY['physician', 'nurse', 'dietitian', 'clerk', 'admin']::text[] AND access.text_array_is_distinct(base_roles))");
+
+                            t.HasCheckConstraint("ck_staff_change_request_columns", "(kind IN ('roles') AND staff_id IS NOT NULL AND base_roles IS NOT NULL AND base_roles_revision IS NOT NULL AND base_usage_revision IS NULL AND requested_roles IS NOT NULL AND setting_key IS NULL AND base_setting_revision IS NULL AND base_setting_value IS NULL AND requested_setting_value IS NULL AND base_policy_revision IS NULL) OR (kind IN ('disable', 'reactivate') AND staff_id IS NOT NULL AND base_roles IS NOT NULL AND base_roles_revision IS NOT NULL AND base_usage_revision IS NOT NULL AND requested_roles IS NULL AND setting_key IS NULL AND base_setting_revision IS NULL AND base_setting_value IS NULL AND requested_setting_value IS NULL AND base_policy_revision IS NULL) OR (kind IN ('self_approval') AND staff_id IS NULL AND base_roles IS NULL AND base_roles_revision IS NULL AND base_usage_revision IS NULL AND requested_roles IS NULL AND setting_key IS NULL AND base_setting_revision IS NULL AND base_setting_value IS NULL AND requested_setting_value IS NULL AND base_policy_revision IS NOT NULL) OR (kind IN ('permission_setting') AND staff_id IS NULL AND base_roles IS NULL AND base_roles_revision IS NULL AND base_usage_revision IS NULL AND requested_roles IS NULL AND setting_key IS NOT NULL AND base_setting_revision IS NOT NULL AND requested_setting_value IS NOT NULL AND base_policy_revision IS NULL)");
+
+                            t.HasCheckConstraint("ck_staff_change_request_expires_at", "expires_at > requested_at");
+
+                            t.HasCheckConstraint("ck_staff_change_request_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("ck_staff_change_request_kind", "kind IN ('roles', 'disable', 'reactivate', 'self_approval', 'permission_setting')");
+
+                            t.HasCheckConstraint("ck_staff_change_request_reason", "btrim(reason) <> '' AND char_length(reason) <= 500");
+
+                            t.HasCheckConstraint("ck_staff_change_request_requested_roles", "requested_roles IS NULL OR (cardinality(requested_roles) >= 1 AND requested_roles <@ ARRAY['physician', 'nurse', 'dietitian', 'clerk', 'admin']::text[] AND access.text_array_is_distinct(requested_roles) AND NOT (requested_roles <@ base_roles AND base_roles <@ requested_roles))");
+
+                            t.HasCheckConstraint("ck_staff_change_request_requester_revisions", "requester_usage_revision >= 0 AND requester_roles_revision >= 0 AND requester_credential_revision >= 0");
+                        });
+                });
+
             modelBuilder.Entity("Zero.Modules.Access.StaffRecord", b =>
                 {
                     b.Property<Guid>("Id")
@@ -475,6 +772,12 @@ namespace Zero.Modules.Access.Migrations
                         .IsRequired()
                         .HasColumnType("text[]")
                         .HasColumnName("roles");
+
+                    b.Property<int>("RolesRevision")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("roles_revision");
 
                     b.Property<Guid>("TenantId")
                         .HasColumnType("uuid")
@@ -499,6 +802,8 @@ namespace Zero.Modules.Access.Migrations
                             t.HasCheckConstraint("ck_staff_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
 
                             t.HasCheckConstraint("ck_staff_roles", "roles <@ ARRAY['physician', 'nurse', 'dietitian', 'clerk', 'admin']::text[] AND access.text_array_is_distinct(roles)");
+
+                            t.HasCheckConstraint("ck_staff_roles_revision", "roles_revision >= 0");
                         });
                 });
 
@@ -510,6 +815,19 @@ namespace Zero.Modules.Access.Migrations
                         .HasColumnName("id");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("ApprovalKind")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("approval_kind");
+
+                    b.Property<Guid?>("ApprovedBy")
+                        .HasColumnType("uuid")
+                        .HasColumnName("approved_by");
+
+                    b.Property<Guid?>("ChangeRequestId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("change_request_id");
 
                     b.Property<DateTimeOffset>("ChangedAt")
                         .HasColumnType("timestamp with time zone")
@@ -545,14 +863,27 @@ namespace Zero.Modules.Access.Migrations
                     b.HasKey("Id")
                         .HasName("pk_staff_role_change");
 
+                    b.HasIndex("TenantId", "ApprovedBy")
+                        .HasDatabaseName("ix_staff_role_change_tenant_id_approved_by");
+
+                    b.HasIndex("TenantId", "ChangeRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_staff_role_change_tenant_id_change_request_id")
+                        .HasFilter("change_request_id IS NOT NULL");
+
                     b.HasIndex("TenantId", "ChangedBy")
                         .HasDatabaseName("ix_staff_role_change_tenant_id_changed_by");
 
                     b.HasIndex("TenantId", "StaffId")
                         .HasDatabaseName("ix_staff_role_change_tenant_id_staff_id");
 
+                    b.HasIndex("TenantId", "ChangeRequestId", "ChangedBy")
+                        .HasDatabaseName("ix_staff_role_change_tenant_id_change_request_id_changed_by");
+
                     b.ToTable("staff_role_change", "access", t =>
                         {
+                            t.HasCheckConstraint("ck_staff_role_change_approval", "(approval_kind = 'before_approval' AND change_request_id IS NULL AND approved_by IS NULL) OR (approval_kind = 'other_admin' AND change_request_id IS NOT NULL AND approved_by IS NOT NULL AND changed_by IS NOT NULL AND approved_by <> changed_by) OR (approval_kind = 'self' AND change_request_id IS NOT NULL AND approved_by IS NOT NULL AND changed_by IS NOT NULL AND approved_by = changed_by)");
+
                             t.HasCheckConstraint("ck_staff_role_change_reason", "btrim(reason) <> '' AND char_length(reason) <= 500");
 
                             t.HasCheckConstraint("ck_staff_role_change_roles_after", "roles_after <@ ARRAY['physician', 'nurse', 'dietitian', 'clerk', 'admin']::text[] AND access.text_array_is_distinct(roles_after) AND cardinality(roles_after) >= 1");
@@ -767,8 +1098,16 @@ namespace Zero.Modules.Access.Migrations
                     b.HasIndex("TenantId", "ApprovedBy")
                         .HasDatabaseName("ix_user_usage_change_tenant_id_approved_by");
 
+                    b.HasIndex("TenantId", "ChangeRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_user_usage_change_tenant_id_change_request_id")
+                        .HasFilter("change_request_id IS NOT NULL");
+
                     b.HasIndex("TenantId", "ChangedBy")
                         .HasDatabaseName("ix_user_usage_change_tenant_id_changed_by");
+
+                    b.HasIndex("TenantId", "ChangeRequestId", "ChangedBy")
+                        .HasDatabaseName("ix_user_usage_change_tenant_id_change_request_id_changed_by");
 
                     b.HasIndex("TenantId", "UserId", "Revision")
                         .IsUnique()
@@ -794,6 +1133,30 @@ namespace Zero.Modules.Access.Migrations
 
                             t.HasCheckConstraint("ck_user_usage_change_transition", "(status_before, status_after) IN (('active', 'suspended'), ('suspended', 'active'), ('suspended', 'disabled'), ('active', 'disabled'), ('disabled', 'active'))");
                         });
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.ApprovalPolicyChange", b =>
+                {
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ApprovedBy")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_approval_policy_change_user_account_tenant_id_approved_by");
+
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ChangedBy")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_approval_policy_change_user_account_tenant_id_changed_by");
+
+                    b.HasOne("Zero.Modules.Access.StaffChangeRequest", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ChangeRequestId", "ChangedBy")
+                        .HasPrincipalKey("TenantId", "Id", "RequestedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_approval_policy_change_staff_change_request_tenant_id_chang");
                 });
 
             modelBuilder.Entity("Zero.Modules.Access.AuthEvent", b =>
@@ -882,6 +1245,43 @@ namespace Zero.Modules.Access.Migrations
                         .HasConstraintName("fk_session_user_account_tenant_id_user_id");
                 });
 
+            modelBuilder.Entity("Zero.Modules.Access.StaffChangeDecision", b =>
+                {
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "DecidedBy")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_staff_change_decision_user_account_tenant_id_decided_by");
+
+                    b.HasOne("Zero.Modules.Access.StaffChangeRequest", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ChangeRequestId", "RequestedBy")
+                        .HasPrincipalKey("TenantId", "Id", "RequestedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_staff_change_decision_staff_change_request_tenant_id_change");
+                });
+
+            modelBuilder.Entity("Zero.Modules.Access.StaffChangeRequest", b =>
+                {
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "RequestedBy")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_staff_change_request_user_account_tenant_id_requested_by");
+
+                    b.HasOne("Zero.Modules.Access.StaffRecord", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "StaffId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_staff_change_request_staff_tenant_id_staff_id");
+                });
+
             modelBuilder.Entity("Zero.Modules.Access.StaffRecord", b =>
                 {
                     b.HasOne("Zero.Modules.Access.UserAccount", null)
@@ -897,6 +1297,13 @@ namespace Zero.Modules.Access.Migrations
                 {
                     b.HasOne("Zero.Modules.Access.UserAccount", null)
                         .WithMany()
+                        .HasForeignKey("TenantId", "ApprovedBy")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_staff_role_change_user_account_tenant_id_approved_by");
+
+                    b.HasOne("Zero.Modules.Access.UserAccount", null)
+                        .WithMany()
                         .HasForeignKey("TenantId", "ChangedBy")
                         .HasPrincipalKey("TenantId", "Id")
                         .OnDelete(DeleteBehavior.Restrict)
@@ -910,6 +1317,13 @@ namespace Zero.Modules.Access.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_staff_role_change_staff_tenant_id_staff_id");
+
+                    b.HasOne("Zero.Modules.Access.StaffChangeRequest", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ChangeRequestId", "ChangedBy")
+                        .HasPrincipalKey("TenantId", "Id", "RequestedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_staff_role_change_staff_change_requests_tenant_id_change_re");
                 });
 
             modelBuilder.Entity("Zero.Modules.Access.UserUsageChange", b =>
@@ -935,6 +1349,13 @@ namespace Zero.Modules.Access.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_user_usage_change_user_account_tenant_id_user_id");
+
+                    b.HasOne("Zero.Modules.Access.StaffChangeRequest", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "ChangeRequestId", "ChangedBy")
+                        .HasPrincipalKey("TenantId", "Id", "RequestedBy")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .HasConstraintName("fk_user_usage_change_staff_change_requests_tenant_id_change_re");
                 });
 #pragma warning restore 612, 618
         }
