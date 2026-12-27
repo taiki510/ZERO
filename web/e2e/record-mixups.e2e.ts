@@ -286,7 +286,11 @@ test('NFR-012 の3・HZ-102：医師Aが下書きを書いたままロックし�
       const admin = await context.newPage()
       await admin.goto('/')
       await loginByScreen(admin, 'dev-admin')
-      await apiOk(admin, 'PUT', `/api/admin/staff/${nurseStaffId!}/roles`, { roles, reason })
+      // 見ている職種の版番号（履歴の行数と同じ）を添える。開発用の医療機関は兼務を認めているので、管理者が自分で承認した形ですぐ変わる（#84）。
+      const path = `/api/admin/staff/${nurseStaffId!}/roles`
+      const history = (await apiOk(admin, 'GET', `${path}/history`)) as unknown as unknown[]
+      const changed = await apiOk(admin, 'PUT', path, { roles, reason, rolesRevision: history.length })
+      expect(changed.rolesRevision, '職種の変更が承認待ちのままになっている').toBe(history.length + 1)
     } finally {
       await context.close()
     }

@@ -186,11 +186,16 @@ public sealed partial class Operation
     /// <summary>職員の職種と、その変更の記録を見る。</summary>
     public static readonly Operation StaffRolesRead = Define("staff.roles.read", "staff.roles", OperationAction.Read);
 
-    /// <summary>職員の管理：利用停止・解除・無効化（#84、docs/specs/staff-administration.md 6.1）。登録・申請は後の実装で足す。</summary>
+    /// <summary>職員の管理：利用停止・解除・無効化、申請の取り下げ、兼務の設定（#84、docs/specs/staff-administration.md 6.1）。登録は後の実装で足す。</summary>
     public static readonly Operation StaffManage = Define("staff.manage", "staff", OperationAction.Update);
 
-    /// <summary>職員の利用状態の履歴を見る（#84。一覧・出力は後の実装で足す）。</summary>
+    /// <summary>職員の利用状態の履歴と、権限の変更の申請を見る（#84。職員の一覧・出力は後の実装で足す）。</summary>
     public static readonly Operation StaffRead = Define("staff.read", "staff", OperationAction.Read);
+
+    /// <summary>
+    /// 権限の変更の申請を承認・却下する（NFR-009、#84）。自分の申請を自分で承認してよいかは、操作の権限とは別に、兼務の設定と管理者の数で決める（4.4）。
+    /// </summary>
+    public static readonly Operation StaffApprove = Define("staff.approve", "staff.change", OperationAction.Confirm);
 
     /// <summary>医療機関の設定（権限に関わるもの）を変える（tenant-settings.md 5.2）。</summary>
     public static readonly Operation SettingsUpdate = Define("settings.update", "settings", OperationAction.Update);

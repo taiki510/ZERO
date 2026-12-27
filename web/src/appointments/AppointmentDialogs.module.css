@@ -1,0 +1,48 @@
+/* 予約の窓（AP4 来院せずにする・AP5 予約を取り消す・AP6 来院せずを戻す）。枠・患者・操作の列は共通部品（ui/Dialog.module.css）が決める。 */
+
+/* 使い分けの文（どの操作を選ぶか） */
+.notes {
+  padding-left: var(--zero-space-5);
+}
+
+/* AP5 のスクロールする区画の中の並び */
+.content {
+  display: grid;
+  gap: var(--zero-space-2);
+}
+
+.line {
+  margin: 0;
+}
+
+.hint {
+  margin: 0;
+  color: var(--zero-color-text-muted);
+}
+
+/* 4つを横に並べる（縦に積むと、1366×660 で下の3つがスクロールの下に隠れ、1つしかないように見える） */
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-half) var(--zero-space-4);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choices legend {
+  padding: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.choice {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: baseline;
+}
+
+/* 理由の欄：窓の幅いっぱい */
+.reason {
+  flex: 1 1 auto;
+  min-width: 0;
+}

@@ -225,6 +225,8 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `access.staff` | 書き出す | `access.staff` |
 | `access.staff_role_change` | 書き出す | `access.staff_role_change` |
 | `access.user_usage_change` | 書き出す（版36から。32節） | `access.user_usage_change` |
+| `access.staff_change_request`・`access.staff_change_decision` | 書き出す（版38から。34節） | `access.staff_change_request`・`access.staff_change_decision` |
+| `access.approval_policy`・`access.approval_policy_change` | 範囲外（設定） | 取り込んだ先は「兼務を認めない」から始める（`staff-administration.md` 14節） |
 | `access.session`、`access.password_reset`、`access.login_source_state`、`access.login_source_cleanup` | 書き出さない | 一時的な状態・認証のデータ |
 | `access.auth_event`、`access.authorization_denial` | v1 の範囲外 | 認証と認可の出来事の履歴。監査の記録庫と同じ扱いにするかを M4 で決める（12節の1） |
 | `access.auth_setting`、`access.permission_setting`、`access.permission_setting_change`、`audit.setting_change` | v1 の範囲外 | 医療機関の設定。設定の書き出しは、設定の画面を含めて M4 で範囲に足す。v1 の取り込み先は既定の設定で動く |
@@ -282,6 +284,8 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
   access/staff.ndjson
   access/staff_role_change.ndjson
   access/user_usage_change.ndjson
+  access/staff_change_request.ndjson
+  access/staff_change_decision.ndjson
   patients/patient.ndjson
   patients/patient_number_counter.ndjson
   patients/demographics_version.ndjson
@@ -352,7 +356,9 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | --- | --- | --- |
 | `access.user` | `id`, `loginId`, `displayName`, `createdAt`。版36から `usageStatus`, `usageRevision`, `credentialRevision`, `lastLoginAt`（null あり） | `id` |
 | `access.staff` | `id`, `userId`, `roles`（文字列の配列。保存の順のまま）, `createdAt` | `id` |
-| `access.staff_role_change` | `id`, `staffId`, `changedBy`（利用者ID）, `changedAt`, `rolesBefore`, `rolesAfter`, `reason` | `id` |
+| `access.staff_role_change` | `id`, `staffId`, `changedBy`（利用者ID）, `changedAt`, `rolesBefore`, `rolesAfter`, `reason`。版38から `changeRequestId`・`approvedBy`（利用者ID）・`approvalKind`。`access.staff` にも版38から `rolesRevision` | `id` |
+| `access.staff_change_request`（版38から） | `id`, `kind`, `staffId`, `baseRoles`, `baseRolesRevision`, `baseUsageRevision`, `requestedRoles`, `settingKey`, `baseSettingRevision`, `baseSettingValue`・`requestedSettingValue`（JSON の文字列表現）, `basePolicyRevision`, `reason`, `requesterUsageRevision`, `requesterRolesRevision`, `requesterCredentialRevision`, `requestedBy`（利用者ID）, `requestedAt`, `expiresAt` | `id` |
+| `access.staff_change_decision`（版38から） | `changeRequestId`, `outcome`, `requestedBy`・`decidedBy`（利用者ID）, `decidedAt`, `approvalKind`, `reason` | `changeRequestId` |
 | `access.user_usage_change`（版36から） | `id`, `userId`, `revision`, `statusBefore`, `statusAfter`, `actorKind`, `changedBy`（利用者ID。運用者なら null）, `approvalKind`, `changeRequestId`, `approvedBy`, `reason`, `changedAt` | `id` |
 | `patients.patient` | `id`, `patientNumber`（検査用の数字を含む整数。保存の値のまま）, `registrationRequestId`, `duplicateCheck`, `registeredAt`, `registeredBy` | `id` |
 | `patients.patient_number_counter` | `lastBody` | （1行） |
@@ -423,6 +429,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版35（#550 の C。`documents.md` 11節）：文書の印刷・交付・渡し方・設定の変更の記録の4つの項目の種類（`documents/document_print.ndjson`・`document_handover.ndjson`・`handover_method.ndjson`・`setting_change.ndjson`）を足した。読める版は `[1, …, 35]`。版34以下の書き出しでは0件として読む（印刷・交付の操作はこの版と同時に作ったので、知らせは出さない）。
 - 版36（#84。はじめ版35で作ったが、#550 の C が版35を先に使ったので、その次。`staff-administration.md` 14節）：利用者の行（`access/user.ndjson`）に `usageStatus`・`usageRevision`・`credentialRevision`・`lastLoginAt` を、項目の種類 `access/user_usage_change.ndjson`（利用状態の変更の履歴）を足した。読める版は `[1, …, 36]`。版35以下の書き出しは、全員を有効・版0・履歴なし・最後のログインなしとして読む（その版には利用停止がなかったので、知らせは出さない）。版35以下を名乗りながらこれらを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 32節。
 - 版37（#550 の D。はじめ版36で作ったが、#84 が版36を先に使ったので、その次。`documents.md` 7.4.4）：記録の版の印刷の2つの項目の種類（`records/record_version_print.ndjson`・`record_version_print_lab_link.ndjson`）を足した。読める版は `[1, …, 37]`。版36以下の書き出しでは0件として読む（印刷の操作はこの版と同時に作ったので、知らせは出さない）。版36以下を名乗りながらこれらを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 33節。
+- 版38（#84 の実装B。`staff-administration.md` 14節）：権限の変更の申請と決定の2つの項目の種類（`access/staff_change_request.ndjson`・`staff_change_decision.ndjson`）と、職員の `rolesRevision`、職種の変更の履歴の `changeRequestId`・`approvedBy`・`approvalKind` を足した。読める版は `[1, …, 38]`。版37以下の書き出しは、職種の変更をすべて「申請と承認の仕組みより前」（`before_approval`）、`rolesRevision` を履歴の行数、申請と決定を0件として読む（その版には申請がなかったので、知らせは出さない）。版37以下を名乗りながらこれらを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 34節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -2696,12 +2703,12 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 | 確かめ | 規則の符号 |
 | --- | --- |
 | 管理者の職種を持ち、利用状態が有効な利用者が1人以上いる | `access.no_admin` |
-| 利用状態が知られた値、版番号が0以上（履歴の版番号は1以上）、`credentialRevision` が上限より小さい、理由が空白だけでなく500文字以下 | `value.invalid`・`value.out_of_range`・`value.required` |
+| 利用状態が知られた値、版番号が0以上（履歴の版番号は1以上）、`credentialRevision` が上限（版38から 1,000,000,000。`staff-administration.md` 14節）以下、理由が空白だけでなく500文字以下 | `value.invalid`・`value.out_of_range`・`value.required` |
 | 履歴の ID と、「利用者と版番号」の組が重ならない（行をまとめる前に見る） | `value.duplicate` |
 | 履歴の対象・操作した利用者が、書き出しの中にいる | `reference.missing` |
 | 行為者の種類と操作した利用者・承認の種類の組が正しい（管理者なら利用者があり、運用者なら利用者がなく、承認の種類も運用者） | `access.usage_actor_mismatch` |
-| 移り変わりが決めた5つのどれかで、停止を経ない無効化と無効からの戻しは運用者の行だけ | `access.usage_transition_not_allowed` |
-| 承認つきの行（別の管理者・自分の承認、申請の ID、承認者）がない。申請と決定の表は実装Bで足すので、今の版では作れない | `access.usage_approval_unknown` |
+| 移り変わりが決めた5つのどれかで、停止を経ない無効化と無効からの戻しは、承認つき（版38から）か運用者の行だけ | `access.usage_transition_not_allowed` |
+| 承認の種類・申請の ID・承認者の組が正しい（承認の要らない行と運用者の行は、申請も承認者もない。版38から、承認つきの行を34節の規則で受け付ける） | `access.usage_approval_unknown` |
 | 履歴が版番号1から飛ばず、最初の「前」が有効で、「後」と次の「前」がつながり、最後の「後」と版番号が利用者の行と同じ。履歴のない利用者は有効・版0 | `access.usage_history_inconsistent` |
 
 **確かめないもの**：操作した利用者がその時点で管理者だったか（`staff-administration.md` 14節の表にない。職種の変更と利用状態の変更が同じ時刻に並ぶと、正しい書き出しを拒みうる）、履歴の時刻の前後（時計が戻った場合を拒まない）、`lastLoginAt` と登録日時の前後。
@@ -2728,6 +2735,34 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 **拒まないもの**：後で取り消された結び付け、後で職種の変わった職員、取り消されている間に刷ったので結び付けの行がない印刷（後で結び付け直されていてもよい）。時刻の前後は比べない（別々のトランザクションの時刻は、正しい書き出しでも逆になりうる）。
 
-**残る危険**：刷った後に取り消された報告では、結び付けの行だけを落とした細工を見分けられない（「取り消されている間に刷った」正しい形と同じになる）。結び付けの番号を、同じ報告・同じ患者の別の回のものに替えた細工も拒まない。
+**残る危険**：刷った後に取り消された報告では、結び付けの行だけを落とした細工を見分けられない（「取り消されている間に刷った」正しい形と同じになる）。結び付けの番号を、同じ報告・同じ患者の別の回のものに替えた細工も拒まない。印刷の行を、結び付けの行ごと落とした細工（刷ったことが消える）と、刷った職員を、その時点で医師だった別の医師に替えた細工（後の取消の知らせが、刷った医師でなくその医師に出る）も見分けられない（PR #1237 のセキュリティ R2）。書き出しの署名は 12節の4。
 
 **試験**：往復・細工・別の医療機関は `Issue550RecordPrintExportTests`、当たった規則の符号と版36の読みは `Issue550RecordPrintRuleTests`。
+
+## 34. 権限の変更の申請と承認を範囲に足す（#84 の実装B）
+
+`staff-administration.md` 14節のうち、実装B（申請と承認）の分。版38。申請・決定は、すべての列（医療機関の ID を除く）を書き出す。欠けると、取り込んだ先で、誰が権限の変更を承認したかをたどれなくなる。
+
+**入れる順**：利用者 → 職員 → 申請 → 決定 → 職種の変更の履歴 → 利用状態の変更の履歴。履歴が、申請と決定を外部キーで指すため。申請・決定の ID・時刻・理由は書き出しのまま入れる。承認待ちの申請は、取り込みで申請者の `credential_revision` が1つ進むので、初めから「申請した人が変わった」になり、承認できない（出し直す）。
+
+| 確かめ | 規則の符号 |
+| --- | --- |
+| 申請の ID、決定の申請の ID が重ならない。1つの申請を指す履歴が2つない（どれも、行をまとめる前に見る） | `value.duplicate` |
+| 種類・結果が知っている符号。求める職種が空でなく、前と違う。期限が申請の時刻より後。理由が空白だけでなく500文字以下で、保存できない文字がない | `value.invalid` |
+| 種類ごとの項目の有無（`staff-administration.md` 5.3 の表） | `access.staff_change_fields_mismatch` |
+| 対象の職員・申請した人・決めた人・申請が、書き出しの中にいる | `reference.missing` |
+| 申請者の3つの版番号と、申請したときの対象の版番号が、今の版番号以下（先の番号を通すと、番号が追いついたときに承認待ちへ戻る） | `access.staff_change_revision_ahead` |
+| 決定の申請者が申請と同じ。承認の種類・却下の理由・自分か別の人かの組が正しい | `access.staff_change_decision_mismatch` |
+| 職種の変更の承認の種類・申請の ID・承認者の組が正しい | `access.role_change_approval_unknown` |
+| 承認を持つ履歴が、承認された申請とその決定に合う（種類・対象・前後・申請者・承認者・承認の種類と、下の「申請の版番号」）。承認された職種・無効化・戻しの申請に、適用した履歴が1つある | `access.staff_change_history_mismatch` |
+| 職種の変更を申請した人と承認した人が、その変更の直前に管理者だった（番号の順で見る） | `role.not_held_at_time` |
+| 職員の `rolesRevision` が、職種の変更の履歴の行数と同じ | `access.roles_revision_mismatch` |
+
+**申請の版番号**（申請に写した「前」の版番号と、履歴の行の番号）：承認の側が「前提が変わった」とする条件（`staff-administration.md` 4.3）と同じにする。食い違うと、正しい操作でできた書き出しを取り込めない。
+
+- 職種の変更：申請の版番号の、ちょうど次の変更。
+- 無効化・無効からの戻し：申請の版番号より後の変更で、間に「無効にした・無効から戻した」行がない。停止・解除は、間にいくつあってもよい（無効化を申請した後に、急いで停止してから承認するのは正しい操作）。
+
+**確かめないもの**：兼務・権限の設定の承認済みの申請に対の履歴があるか（行き先の履歴が範囲外）、申請と決定の時刻の前後、決定が期限の前か、申請者が今も管理者か、無効化・戻しを承認した人のその時点の職種（32節と同じ理由）。
+
+**試験**：受入 `Issue84ApprovalExportTests`（往復、足す前の版、食い違い19件、資格情報の版番号の上限）、実装 `Issue84ApprovalImportRulesTests`（規則の符号と項目、時計が戻った書き出し、申請と承認の間に停止・解除を挟んだ無効化の往復、間に無効・戻しを挟んだ細工）。

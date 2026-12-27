@@ -358,7 +358,7 @@ describe('HZ-528・LI-V24：医師への取消の知らせと、確かめたと�
     }
     return { el, opened, dialog }
   }
-  const TELL = '患者に伝えたことがあれば、訂正の連絡が要るかを判断し'
+  const TELL = '患者に伝えたことや、渡した紙・写しがあれば、訂正の連絡が要るかを判断し'
   const mine = { reviewState: 'reviewed', reviewedByMe: true, concernsMe: true }
 
   it.each([

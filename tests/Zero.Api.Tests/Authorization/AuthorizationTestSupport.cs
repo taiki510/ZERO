@@ -459,12 +459,50 @@ public abstract class AuthzTestBase : AuthTestBase
         Assert.DoesNotContain(FictionalPatientName, text, StringComparison.Ordinal);
     }
 
-    protected static object RolesBody(string[] roles) => new { roles, reason = "試験のため" };
+    protected static object RolesBody(string[] roles, int rolesRevision = 0) => new { roles, reason = "試験のため", rolesRevision };
 
-    protected static async Task PutRolesAsync(Browser admin, Guid staffId, string reason, params Role[] roles)
+    /// <summary>
+    /// 職種を変える準備の操作（変更そのものを確かめる試験は、Access の Issue84Approval* にある）。職種の変更は、別の管理者の承認で適用される（#84）。
+    /// 承認の流れを試さない場面のために、この医療機関を「申請した人が自分で承認できる」（兼務）にしてから変える。兼務でも、管理者の職種を付ける・外すなどの守る変更は、
+    /// ほかの管理者がいれば、その人の承認が要るので、<paramref name="approver"/> を渡す。
+    /// </summary>
+    protected static async Task PutRolesApprovedAsync(Browser admin, Browser? approver, Guid staffId, string reason, params Role[] roles)
     {
-        using var response = await admin.SendAsync(HttpMethod.Put, AuthzApi.StaffRoles(staffId), new { roles = roles.Select(RoleNames.Of).ToArray(), reason });
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var revision = await AllowSelfApprovalAndReadRolesRevisionAsync(admin, staffId);
+        using var response = await admin.SendAsync(HttpMethod.Put, AuthzApi.StaffRoles(staffId), new { roles = roles.Select(RoleNames.Of).ToArray(), reason, rolesRevision = revision });
+        if (approver is null)
+        {
+            Assert.True(response.StatusCode == HttpStatusCode.OK, $"職種の変更が {(int)response.StatusCode}（202 なら、ほかの管理者の承認が要る場面）");
+            return;
+        }
+
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var change = System.Text.Json.Nodes.JsonNode.Parse(await response.Content.ReadAsStringAsync(Ct))!["change"]!["id"]!;
+        using var approved = await approver.PostAsync($"/api/admin/staff-changes/{change}/approve");
+        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+    }
+
+    /// <summary>承認する別の管理者が要らない場面の <see cref="PutRolesApprovedAsync"/>。</summary>
+    protected static Task PutRolesAsync(Browser admin, Guid staffId, string reason, params Role[] roles) => PutRolesApprovedAsync(admin, null, staffId, reason, roles);
+
+    /// <summary>この職員の医療機関に、運用者が兼務を認めた状態を作り（すでにあれば何もしない）、今の職種の版番号を返す。</summary>
+    protected static async Task<int> AllowSelfApprovalAndReadRolesRevisionAsync(Browser admin, Guid staffId)
+    {
+        var database = admin.Database ?? throw new InvalidOperationException("DB の分からないブラウザ");
+        await using var connection = new NpgsqlConnection(database.AdminConnectionString);
+        await connection.OpenAsync(Ct);
+        await using var command = new NpgsqlCommand(
+            """
+            WITH allowed AS (
+                INSERT INTO access.approval_policy (tenant_id, self_approval, revision) SELECT tenant_id, true, 1 FROM access.staff WHERE id = @s
+                ON CONFLICT (tenant_id) DO NOTHING RETURNING tenant_id),
+            recorded AS (
+                INSERT INTO access.approval_policy_change (id, tenant_id, self_approval_before, self_approval_after, revision, actor_kind, approval_kind, reason, changed_at)
+                SELECT gen_random_uuid(), tenant_id, false, true, 1, 'operator', 'operator', '試験の準備', now() FROM allowed)
+            SELECT roles_revision FROM access.staff WHERE id = @s
+            """, connection);
+        command.Parameters.AddWithValue("s", staffId);
+        return (int)(await command.ExecuteScalarAsync(Ct))!;
     }
 
     protected static Task<HttpResponseMessage> PutSettingAsync(Browser admin, string key, object value, int expectedRevision = 0) =>

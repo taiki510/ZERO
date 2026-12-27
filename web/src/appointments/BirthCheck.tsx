@@ -2,6 +2,7 @@
 // 生年月日を入れさせ、開いている患者の生年月日と合うまで実行のボタンを押せなくする。この照らしは画面だけのもので、サーバーには送らない。
 import { useId, type ReactNode, type Ref } from 'react'
 import { checkBirth } from './format'
+import styles from './BirthCheck.module.css'
 
 type Props = {
   /** 欄の名前（「聞いた生年月日」「来院した方の生年月日」）。 */
@@ -25,11 +26,11 @@ export function BirthCheck({ label, lead, mismatchText, birthDate, value, onChan
   const id = useId()
   const state = checkBirth(value, birthDate)
   return (
-    <div className="notice notice-warning birth-check">
+    <div className={`notice notice-warning ${styles.check}`}>
       <p>
         <strong className="notice-label">注意：</strong>同じ読みの患者（または同一人物の疑いの印のある患者）がいます。{lead}
       </p>
-      <div className="form-row">
+      <div className={`form-row ${styles.row}`}>
         <label htmlFor={id} className="label">
           {label}*
         </label>

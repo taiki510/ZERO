@@ -145,6 +145,9 @@ public sealed class Browser
 
     public IReadOnlyDictionary<string, string> Cookies => _jar;
 
+    /// <summary>このブラウザがつなぐアプリの DB（準備で直接書く試験用の部品が使う。#84 の PutRolesAsync）。</summary>
+    public TestDatabase? Database { get; init; }
+
     /// <summary>
     /// この画面が表示している利用者（「医療機関コード/利用者ID」）。まだ決まっていなければ null（ヘッダーを付けずに送る）。
     /// 成功したログインの応答でその利用者になり（画面は別の利用者のログインでページを読み込み直す）、
@@ -153,18 +156,18 @@ public sealed class Browser
     public string? ScreenUser { get; private set; }
 
     /// <summary>いまの Cookie をそのまま持った別のブラウザ（盗まれた Cookie の再利用を試す）。</summary>
-    public Browser CopyCookies() => new(_client, new Dictionary<string, string>(_jar), ScreenUser);
+    public Browser CopyCookies() => new(_client, new Dictionary<string, string>(_jar), ScreenUser) { Database = Database };
 
     /// <summary>同じ入れ物（HTTP クライアント）で、指定した Cookie だけを持つ別のブラウザ。</summary>
     /// <param name="showing">Cookie の持ち主のブラウザ。表示している利用者を引き継ぐ（省くと、このブラウザのもの）。</param>
     public Browser WithCookies(IDictionary<string, string> cookies, Browser? showing = null) =>
-        new(_client, new Dictionary<string, string>(cookies), (showing ?? this).ScreenUser);
+        new(_client, new Dictionary<string, string>(cookies), (showing ?? this).ScreenUser) { Database = Database };
 
     /// <summary>
     /// 同じブラウザの別のタブ。Cookie の入れ物は共有し（どちらかのログイン・ログアウトが両方に効く）、表示している利用者はタブごとに持つ。
     /// 片方で別の利用者がログインすると、もう片方は前の利用者を表示したままの「前のタブ」になる。
     /// </summary>
-    public Browser OpenTab() => new(_client, _jar, ScreenUser);
+    public Browser OpenTab() => new(_client, _jar, ScreenUser) { Database = Database };
 
     /// <param name="antiforgeryToken">ヘッダーに付けるトークンを指定の値にする（別のブラウザのトークンを付ける試験）。</param>
     /// <param name="extraHeader">足すヘッダー。<see cref="AuthApi.ScreenUserHeader"/> を渡すと、いまの利用者の代わりにその値だけを送る。</param>
@@ -306,7 +309,7 @@ public abstract class AuthTestBase : IAsyncLifetime
     }
 
     protected Browser NewBrowser() =>
-        new(_app.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false }));
+        new(_app.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false })) { Database = _root.Database };
 
     /// <summary>
     /// 接続元（IPアドレス）を指定したブラウザ（#146）。試験用の部品（<see cref="SourceIpStartupFilter"/>）が
@@ -316,7 +319,7 @@ public abstract class AuthTestBase : IAsyncLifetime
     {
         var client = _app.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false, AllowAutoRedirect = false });
         client.DefaultRequestHeaders.Add(SourceIpStartupFilter.Header, sourceIp);
-        return new Browser(client);
+        return new Browser(client) { Database = _root.Database };
     }
 
     /// <summary>架空の医療機関を作る（運用者のコマンド。実在する）。</summary>

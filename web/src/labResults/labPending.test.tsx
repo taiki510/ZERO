@@ -250,7 +250,7 @@ describe('REQ-602-4・HZ-522 LP の知らせ（13.7）', () => {
     // 前の患者の組は知らせの中の組のまま（LS-7）
     expect(list.textContent).toContain('前の患者：患者ID 0000102')
     expect(list.textContent).toContain('1961/07/02（満65歳）')
-    expect(list.textContent).toContain('この結果をもとに患者に伝えたことがあれば、訂正の連絡が要るかを判断してください。')
+    expect(list.textContent).toContain('この結果をもとに患者に伝えたことや、渡した紙・写しがあれば、訂正の連絡が要るかを判断してください。')
     // identity-changed は取り違えの疑いの文に差し替える（13.7。PR #835 の臨床安全の推奨1）
     expect(list.textContent).toContain('患者・検体の情報が前の報告と違う訂正です。この結果がこの患者のものかを、検査会社に確かめてください。')
   })

@@ -6,6 +6,9 @@ import type { VersionRow, Voiding } from './api'
 /** 取消・破棄・訂正の理由の上限（record-corrections.md 5.3）。 */
 export const reasonMaxLength = 500
 
+/** 訂正の理由の欄の注意（理由は記録に残り、版を読む人の全員に見える。documents.md 20.10）。 */
+export const correctionReasonCaution = 'ほかの患者の氏名・患者IDは書かないでください'
+
 /** 理由が空・空白だけ（全角の空白を含む）か。 */
 export function blankReason(reason: string): boolean {
   return reason.trim() === ''

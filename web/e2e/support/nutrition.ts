@@ -268,6 +268,8 @@ export async function openPatient(page: Page, v: Visit): Promise<void> {
   await button(page, '探す').click()
   await page.getByRole('row').filter({ hasText: v.number }).press('Enter')
   await expect(page.getByRole('region', { name: '開いている患者' })).toContainText(v.number)
+  // 同じ患者を開き直すときは、帯の患者番号が押す前から合っている。開き終わる前に次の行き先を押すと、後から基本情報の画面に戻されるので、画面が出るまで待つ
+  await expect(page.getByRole('heading', { level: 1, name: /^基本情報：/ })).toBeVisible()
 }
 /** 管理栄養士：依頼の一覧から依頼の画面（NQ1）を開く。 */
 export async function openRequest(dietitian: Page, v: Visit): Promise<void> {

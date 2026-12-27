@@ -9,7 +9,7 @@ import { Button, Dialog, formatTime, Notice } from '../ui'
 import styles from './addenda.module.css'
 import { AddendumSoap } from './AddendumContent'
 import { addendumBillingNote, cannotFinalizeQuotation, draftKey, outcomeUnknown, staleVersionNote } from './addendumFormat'
-import { blankReason } from './correctionFormat'
+import { blankReason, correctionReasonCaution } from './correctionFormat'
 import { PatientLine, ReasonDialogFrame, ReasonField } from './CorrectionParts'
 import { CarriedQuotations } from './QuotationParts'
 import { applyChangedStates, type Quotation } from './quotations'
@@ -451,6 +451,7 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
             <ReasonField
               id={`addendum-${draft.recordId}-reason`}
               label="訂正の理由*"
+              caution={correctionReasonCaution}
               value={reason}
               inputRef={reasonRef}
               readOnly={readOnly}

@@ -1,0 +1,15 @@
+/* 取消の知らせの、その結果を載せた文書・記録の版（1版1行。長ければ折り返す） */
+.box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-half);
+  min-width: 0;
+}
+
+.lines {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-half);
+  margin: 0;
+  padding-left: var(--zero-space-4);
+}

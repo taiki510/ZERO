@@ -1,6 +1,7 @@
 // 栄養指導の下書き・訂正の下書き（docs/specs/nutrition-records.md 15.5・15.7）。4欄・時間・形は空で始まり、依頼・前回・値を写す操作は置かない。
 import type { PatientDetail } from '../patients/api'
 import { fieldMaxLength } from '../records/api'
+import { correctionReasonCaution } from '../records/correctionFormat'
 import { Button, formatDate, formatTime, Notice, StateLabel, TextArea, TextField } from '../ui'
 import { fieldLabels, isStartTime, letters, type Editing } from './draftEdit'
 import styles from './nutrition.module.css'
@@ -80,7 +81,7 @@ export function DraftPane({ editor, editing: e, now, patient, paused, saves, onD
         )}
         {correction && (
           <TextField
-            label="訂正の理由（必須）"
+            label={`訂正の理由（必須。500文字まで。${correctionReasonCaution}）`}
             value={v.reason}
             readOnly={locked}
             maxLength={500}

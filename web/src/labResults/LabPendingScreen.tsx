@@ -29,6 +29,8 @@ import {
   ZeroLook,
   type Column,
 } from '../ui'
+import { CitedVersionList } from './CitedVersions'
+import { myPrintsText } from './citedVersions'
 import { ReportMarks, ReviewStateLabel } from './LabReport'
 import { blockedReasonText, itemsText } from './labText'
 import {
@@ -50,12 +52,16 @@ import styles from './LabPendingScreen.module.css'
 /** 範囲（13.7 の絞り込みの行）。notices は［知らせ］（中身は scope=mine の応答の知らせ）。 */
 export type LabPendingScope = 'mine' | 'all' | 'notices'
 
+export type OpenPatientHistory = { patientId: PatientId; identity: string; name: string; withVoided: boolean }
+
 export type OpenLabReport = { patientId: PatientId; identity: string; name: string; reportId: string }
 
 type Props = {
   initialScope: LabPendingScope
   /** 行・知らせから結果を開く（患者を開く口を通し、開いた後に LR でこの報告を開く。LS-4）。 */
   onOpenReport: (target: OpenLabReport) => void
+  /** 知らせの患者を開き、過去の記録を出す（引用した記録の版を確かめる・刷るため。documents.md 23節）。withVoided は、取り消した記録も出す。 */
+  onOpenHistory?: (target: OpenPatientHistory) => void
   /** 一覧・知らせが変わった（左の列の件数を読み直す）。 */
   onChanged: () => void
 }
@@ -95,7 +101,7 @@ function WhoLine({ who }: { who: PendingRow | UnlinkNotice | BlockedNotice }) {
   )
 }
 
-export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Props) {
+export function LabPendingScreen({ initialScope, onOpenReport, onOpenHistory, onChanged }: Props) {
   const env = useContext(PatientsEnvContext)
   const [scope, setScope] = useState<LabPendingScope>(initialScope)
   const [data, setData] = useState<Loaded | null>(null)
@@ -418,7 +424,14 @@ export function LabPendingScreen({ initialScope, onOpenReport, onChanged }: Prop
             />
           )}
           {list !== null && scope === 'notices' && (
-            <NoticeList list={list} sending={sending} onOpen={open} onAckBlocked={(n) => void ackBlocked(n)} onAckUnlink={setConfirmTarget} />
+            <NoticeList
+              list={list}
+              sending={sending}
+              onOpen={open}
+              onOpenHistory={onOpenHistory === undefined ? undefined : (n) => onOpenHistory({ patientId: n.patientId, identity: identityText(n), name: n.name, withVoided: citedRecords(n).some((v) => v.cancelled !== false) })}
+              onAckBlocked={(n) => void ackBlocked(n)}
+              onAckUnlink={setConfirmTarget}
+            />
           )}
         </div>
         {/* ⑤ 選んだ行の帯（一覧のときだけ）。確認済みにする操作は置かない（UI-5-9） */}
@@ -485,10 +498,39 @@ function concernText(n: UnlinkNotice, others: string): string {
   return 'あなたは、この結果がこの患者に結び付いていたとき（前の結び付けを含みます）に、確認したか、対応を指示しました。'
 }
 
-/** 患者に伝えたことの文の前半。どの結果をもとに伝えたことかを、残る報告を含めて言う。 */
+/** この結果か、残っている報告を引用した記録の版。 */
+const citedRecords = (n: UnlinkNotice) => [n, ...n.remaining].flatMap((x) => x.recordVersions ?? [])
+
+/** 自分が、この結果か残っている報告を引用した記録を刷ったこと。どの検体の結果を載せた紙かを、受付番号で分ける。 */
+function printedText(n: UnlinkNotice, others: string): string {
+  const own = myPrintsText(n)
+  const texts = [
+    ...(own === null ? [] : [`あなたは、この結果を引用した記録を印刷しました（${own}）。`]),
+    ...sortRemaining(n.remaining).flatMap((x) => {
+      const mine = myPrintsText(x)
+      return mine === null ? [] : [`あなたは、受付番号 ${x.accessionNo} の結果を引用した記録を印刷しました（${mine}）。この結果と同じ検体かもしれない結果です。`]
+    }),
+  ]
+  if (texts.length > 0) return texts.join('')
+  return `あなたは、${n.remaining.length > 0 ? `この結果か、${others}` : 'この結果'}を引用した記録を印刷しました。`
+}
+
+/** なぜこの医師に出ているか。していないことを「した」と書かない（myInvolvement。documents.md 7.4.4）。 */
+function involvedText(n: UnlinkNotice, others: string): string {
+  if (n.myInvolvement === null) return concernText(n, others)
+  const acted = n.myInvolvement.includes('reviewed-or-instructed')
+  const printed = n.myInvolvement.includes('record-printed')
+  if (!acted && !printed) return 'この結果に関わる医師として、あなたに出しています。'
+  // 刷ったので basis が this-report になり、確認・指示は残っている報告だけのことがある。応答では分けられないので、どちらでも正しい文にする
+  const unsure = printed && n.basis === 'this-report' && n.reviewedAt === null && n.remaining.length > 0
+  const action = !acted ? '' : unsure ? `あなたは、この結果か、${others}を、確認したか、対応を指示しました。` : concernText(n, others)
+  return `${action}${printed ? printedText(n, others) : ''}`
+}
+
+/** 患者に伝えたこと・渡した紙の文の前半。どの結果をもとに伝えたことかを、残る報告を含めて言う。 */
 function toldText(n: UnlinkNotice, others: string): string {
   const source = n.basis === 'remaining-report' ? `${others}の結果` : n.remaining.length > 0 ? `この結果や${others}の結果` : 'この結果'
-  return `${source}をもとに患者に伝えたことがあれば、`
+  return `${source}をもとに患者に伝えたことや、渡した紙・写しがあれば、`
 }
 
 function Relinked({ n }: { n: UnlinkNotice }) {
@@ -512,13 +554,16 @@ function Remaining({ n, children }: { n: UnlinkNotice; children?: (x: RemainingA
     <>
       <strong>同じ検体かもしれない別の報告が、この患者に結び付いたままです（{n.remaining.length}件）。</strong>
       {sortRemaining(n.remaining).map((x) => (
-        <span key={x.reportId} className={styles.noticeLine}>
-          <RemainingLine r={x} subject="取り消した結果">
-            {remainingState(x)}。{x.toldPatient === true && <strong>患者に伝えた記録があります。</strong>}
-            {x.concernsMe === false && 'この報告への対応は、今は、あなたの記録では変わりません。'}
-          </RemainingLine>
-          {children?.(x)}
-        </span>
+        <div key={x.reportId} className={styles.remaining}>
+          <div className={styles.noticeLine}>
+            <RemainingLine r={x} subject="取り消した結果">
+              {remainingState(x)}。{x.toldPatient === true && <strong>患者に伝えた記録があります。</strong>}
+              {x.concernsMe === false && 'この報告への対応は、今は、あなたの記録では変わりません。'}
+            </RemainingLine>
+            {children?.(x)}
+          </div>
+          <CitedVersionList versions={x} />
+        </div>
       ))}
     </>
   )
@@ -529,12 +574,14 @@ function NoticeList({
   list,
   sending,
   onOpen,
+  onOpenHistory,
   onAckBlocked,
   onAckUnlink,
 }: {
   list: PendingList
   sending: string | null
   onOpen: (n: BlockedNotice | UnlinkNotice, reportId: string) => void
+  onOpenHistory?: (n: UnlinkNotice) => void
   onAckBlocked: (n: BlockedNotice) => void
   onAckUnlink: (n: UnlinkNotice) => void
 }) {
@@ -553,8 +600,9 @@ function NoticeList({
                   <WhoLine who={n} /> <RowIdentityMarks row={n} />
                 </span>
                 <span className={styles.asWritten}>
-                  {`採取 ${formatDate(n.collectedOn)}　${itemsText(n.itemNames)}。${concernText(n, belowText)}${staffText(n.unlinkedBy?.displayName)}が ${formatDateTime(n.unlinkedAt)} に結び付けを取り消しました${n.unlinkReason !== null ? `（理由：${n.unlinkReason}）` : ''}。`}
+                  {`採取 ${formatDate(n.collectedOn)}　${itemsText(n.itemNames)}。${involvedText(n, belowText)}${staffText(n.unlinkedBy?.displayName)}が ${formatDateTime(n.unlinkedAt)} に結び付けを取り消しました${n.unlinkReason !== null ? `（理由：${n.unlinkReason}）` : ''}。`}
                 </span>
+                <CitedVersionList versions={n} />
                 <Relinked n={n} />
                 <Remaining n={n}>
                   {(x) => (
@@ -568,6 +616,11 @@ function NoticeList({
                 )}
                 <span>{toldText(n, belowText)}訂正の連絡が要るかを判断してください。</span>
                 <span className={styles.noticeActs}>
+                  {onOpenHistory !== undefined && citedRecords(n).length > 0 && (
+                    <Button disabled={sending !== null} onClick={() => onOpenHistory(n)}>
+                      患者を開いて過去の記録を見る
+                    </Button>
+                  )}
                   <Button disabled={sending !== null} onClick={() => onAckUnlink(n)}>
                     確かめたと記録する
                   </Button>
@@ -683,11 +736,12 @@ function UnlinkAckDialog({ notice, busy, onCancel, onSend }: { notice: UnlinkNot
           <Relinked n={notice} />
           <Remaining n={notice} />
           <span>
-            検査：採取 {formatDate(notice.collectedOn)}　{itemsText(notice.itemNames)}。{concernText(notice, remainingText)}
+            検査：採取 {formatDate(notice.collectedOn)}　{itemsText(notice.itemNames)}。{involvedText(notice, remainingText)}
           </span>
           <span className={styles.asWritten}>
             {`取消：${staffText(notice.unlinkedBy?.displayName)}　${formatDateTime(notice.unlinkedAt)}${notice.unlinkReason !== null ? `（理由：${notice.unlinkReason}）` : ''}`}
           </span>
+          <CitedVersionList versions={notice} />
         </div>
       </DialogBody>
       <div className={styles.effects}>
