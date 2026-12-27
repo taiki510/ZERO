@@ -317,6 +317,8 @@ test('DOC-V1・V6・V7・V17（HZ-104・HZ-110・HZ-408 のうち、画面の大
   await openExam(m, v)
   await expect(documentsTab(m)).toHaveText('文書（下書き 1）')
   await expectSeen('診察画面 768：', [...(['S', 'O', 'A', 'P'] as const).map((l): [string, Locator] => [`${l}の欄`, field(m, l)]), ['文書のタブ', documentsTab(m)], ['確定の帯の文書の下書き', m.getByText(/文書の下書き：1件/)]])
+  await documentsTab(m).click()
+  await expect(button(orders(m), '続きを書く')).toBeVisible()
   await snap(m, 'exam-documents')
   await doctor.close()
 })

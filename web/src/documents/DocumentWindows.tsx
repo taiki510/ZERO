@@ -60,7 +60,10 @@ export function FinalizeDialog({ session, w, patient, onOpenResult }: { session:
     <Dialog title={`${doc.title}を確定する`} onCancel={session.closeWindow} focusTitle>
       <PatientFrame patient={patient} />
       <DialogContext>
-        <span>{visitText(doc.encounter)}</span>
+        <span>
+          {visitText(doc.encounter)}
+          {doc.encounter.departmentName === null ? '' : `　${doc.encounter.departmentName}`}
+        </span>
         <span>
           {doc.title}　第{draft.versionNumber}版
         </span>

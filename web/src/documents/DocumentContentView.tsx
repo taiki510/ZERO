@@ -46,6 +46,7 @@ export function FieldContent({ content, f }: { content: DocumentContent; f: Docu
             <SourceMarks marks={sourceMarks(f.label, s)} />
           </div>
         ))}
+      {f.copied?.unchanged === true && <span className={styles.tag}>前回から写したまま</span>}
       {f.copied !== null && <SourceMarks marks={copiedMarks(f.copied)} />}
     </>
   )

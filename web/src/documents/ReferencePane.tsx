@@ -207,6 +207,7 @@ function FieldCandidateView({ f, list, session, s, onOpenResult }: { f: Document
     <section className={styles.cand}>
       <h3 tabIndex={-1} data-focus={`candidates:${f.fieldKey}`}>
         {f.label}
+        {f.unitText === null ? '' : `（${f.unitText}）`}
         {now !== null && <span className={styles.sub}>今の値：{now}。差し込むと入れ替わります</span>}
       </h3>
       {list === undefined || list.items.length === 0 ? <p>この患者の{f.label}の記録はありません。</p> : null}
