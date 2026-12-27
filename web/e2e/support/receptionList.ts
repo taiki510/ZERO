@@ -229,9 +229,44 @@ export async function seenInArea(l: Locator, area: Area): Promise<{ inside: bool
   )
 }
 
+/** 要素の下の端が区画の見える範囲に入るまで、一覧の区画を縦に送る（入っていれば送らない）。 */
+async function scrollBottomIntoArea(l: Locator, area: Area): Promise<void> {
+  await l.evaluate((el, bottom) => {
+    let n: HTMLElement | null = (el.closest('table') as HTMLTableElement).parentElement
+    while (n !== null && !/(auto|scroll)/.test(getComputedStyle(n).overflowY)) n = n.parentElement
+    if (n !== null) n.scrollTop += Math.max(0, Math.ceil(el.getBoundingClientRect().bottom - bottom))
+  }, area.bottom)
+}
+
+/** 要素の文字の1行目の、左の端・真ん中・右の端の点（縦は字の真ん中）が、列の見出しにもほかの列にも覆われていない。 */
+async function firstLineOnTop(l: Locator): Promise<boolean> {
+  return l.evaluate((el) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const lines = Array.from(range.getClientRects()).filter((q) => q.width > 0 && q.height > 0)
+    const top = Math.min(...lines.map((q) => q.y))
+    const first = lines.filter((q) => q.y < top + 4)
+    return (
+      first.length > 0 &&
+      first.every((q) =>
+        [q.x + 1, q.x + q.width / 2, q.right - 1].every((x) => {
+          const hit = document.elementFromPoint(x, q.y + q.height / 2)
+          return hit !== null && el.contains(hit)
+        }),
+      )
+    )
+  })
+}
+
+/** 行の全部が一度に見えることを求める画面の幅（V-05 の行の数の対象。1366×768・1366×660・1920×1080）。これより狭い画面・拡大では、高い行を縦に送って読む。 */
+const fullRowWidth = 1366
+
 /**
  * すべての行について、患者を見分ける列（患者ID・氏名・カナ、birth のときは生年月日・性別も）のますの文字と取り違えの印が見え、
  * status のときは状態のラベルと状態の列のすべての印も見えることを確かめる。
+ * 行を列の見出しのすぐ下に合わせて、一度に見る。ただし 1366 より狭い画面（125% の拡大の 1093×614 など）で、行が一覧の見える高さを超えるときは、
+ * 状態のラベルと印を1つずつ、下の端が見えるまで縦に送って確かめ、その同じ位置で患者ID と氏名の1行目も見えていることを求める
+ * （印を別の行の患者のものと読まないため。HZ-010。#1310 の画面の設計の相談への答え2の3節。同時に見えない高さになったら、緩めずに画面の設計へ戻す）。
  */
 export async function expectRowsSeen(page: Page, label: string, check: { birth: boolean; status: boolean }): Promise<void> {
   const status = await columnIndex(page, '状態')
@@ -242,6 +277,21 @@ export async function expectRowsSeen(page: Page, label: string, check: { birth: 
     await scrollRowToTop(page, i)
     const area = await listArea(page)
     const r = bodyRows(page).nth(i)
+    const height = (await r.boundingBox())?.height ?? Number.NaN
+    const tall = height > area.bottom - area.top + 1
+    if (tall) expect(page.viewportSize()?.width ?? 0, `${label}：行 ${i + 1} の高さ ${Math.round(height)}px が、一覧の見える高さ ${Math.round(area.bottom - area.top)}px を超える`).toBeLessThan(fullRowWidth)
+    /** 状態の列の中のもの（l）が見える。高い行では、縦に送って、患者ID・氏名と一緒に見る。 */
+    const seenWithPatient = async (l: Locator, what: string) => {
+      if (tall) {
+        await scrollRowToTop(page, i)
+        await scrollBottomIntoArea(l, area)
+        for (const [name, c] of identity.filter(([name]) => name === '患者ID' || name.startsWith('氏名'))) {
+          expect(await firstLineOnTop(r.locator('td').nth(c)), `${label}：行 ${i + 1} の${what}が見えるまで縦に送ると、「${name}」の1行目が見えない`).toBe(true)
+        }
+      }
+      const seen = await seenInArea(l, area)
+      expect(seen.inside && seen.onTop, `${label}：行 ${i + 1} の${what}が見えない（${seen.x}〜${seen.right}px）`).toBe(true)
+    }
     // 患者を見分ける列（取り違えの印を含む）を、状態の列も、ほかの列も覆っていない
     for (const [name, c] of identity) {
       const seen = await seenInArea(r.locator('td').nth(c), area)
@@ -256,17 +306,68 @@ export async function expectRowsSeen(page: Page, label: string, check: { birth: 
     // 1段目：受付の状態のラベル（取消の行は「取消」。UI-4-3）
     const stateLabel = cell.locator('[data-state]')
     await expect(stateLabel, `${label}：行 ${i + 1} に状態のラベルがない`).toHaveCount(1)
-    const s = await seenInArea(stateLabel, area)
-    expect(s.inside && s.onTop, `${label}：行 ${i + 1} の状態のラベル「${await stateLabel.textContent()}」が見えない（${s.x}〜${s.right}px）`).toBe(true)
+    await seenWithPatient(stateLabel, `状態のラベル「${await stateLabel.textContent()}」`)
     // 2段目：注意の印（資格確認：確認できなかった・要対応：記録はすべて取消）・本日の検査あり・ほかの印のすべて
     const marks = cell.locator('[data-mark]')
     const n = await marks.count()
     for (let m = 0; m < n; m++) {
       const mark = marks.nth(m)
-      const seen = await seenInArea(mark, area)
-      expect(seen.inside && seen.onTop, `${label}：行 ${i + 1} の印「${await mark.textContent()}」が見えない（${seen.x}〜${seen.right}px）`).toBe(true)
+      await seenWithPatient(mark, `印「${await mark.textContent()}」`)
     }
   }
+}
+
+/**
+ * すべての行について、会計連携の文字が区画の中に全部入り、状態の列に掛からず、何にも覆われていない。
+ * acrossOnly：横の位置だけを見る（左に留めた列にも状態の列にも掛からない）。1093×614 では、いちばん長い文の行が区画の高さを超えるため。
+ */
+export async function expectBillingRead(page: Page, label: string, acrossOnly = false): Promise<void> {
+  const billing = await columnIndex(page, '会計連携')
+  const status = await columnIndex(page, '状態')
+  const count = await bodyRows(page).count()
+  for (let i = 0; i < count; i++) {
+    await scrollRowToTop(page, i)
+    const area = await listArea(page)
+    const cells = bodyRows(page).nth(i).locator('td')
+    const text = (await cells.nth(billing).textContent()) ?? ''
+    expect(text, `${label}：行 ${i + 1} の会計連携が空`).not.toBe('')
+    const seen = await seenInArea(cells.nth(billing), area)
+    const statusBox = await cells.nth(status).boundingBox()
+    expect(seen.right, `${label}：行 ${i + 1} の会計連携「${text}」の右の端が、状態の列に掛かっている`).toBeLessThanOrEqual(Math.round((statusBox?.x ?? 0) - area.left))
+    if (acrossOnly) {
+      const nameBox = await cells.nth((await identityColumns(page)).at(-1)?.[1] ?? 0).boundingBox()
+      expect(seen.x, `${label}：行 ${i + 1} の会計連携「${text}」の左の端が、左に留めた列に掛かっている`).toBeGreaterThanOrEqual(Math.round((nameBox?.x ?? 0) + (nameBox?.width ?? 0) - area.left))
+      continue
+    }
+    expect(seen.inside && seen.onTop, `${label}：行 ${i + 1} の会計連携「${text}」が全部は見えない（${seen.x}〜${seen.right}px）`).toBe(true)
+  }
+}
+
+/**
+ * すべての行について、会計連携の文字の左の端が、左に留めた列（患者ID・氏名・カナ）の下に px より多く隠れず、右の端が区画の中にあって状態の列にも掛からない。
+ * 右の端まで送った位置で使う。最初の1字がまるごと隠れると「未送信」が「送信」と逆の意味に読めるため、上限は1字の半分（8px）にする
+ * （HZ-107。#1310 の画面の設計の相談への答え2の2節）。横に送る前の位置では expectBillingRead が全部読めることを確かめる。
+ */
+export async function expectBillingHiddenAtMost(page: Page, label: string, px: number): Promise<number> {
+  const billing = await columnIndex(page, '会計連携')
+  const status = await columnIndex(page, '状態')
+  const last = (await identityColumns(page)).at(-1)?.[1] ?? 0
+  const count = await bodyRows(page).count()
+  let most = 0
+  for (let i = 0; i < count; i++) {
+    await scrollRowToTop(page, i)
+    const area = await listArea(page)
+    const cells = bodyRows(page).nth(i).locator('td')
+    const text = (await cells.nth(billing).textContent()) ?? ''
+    const seen = await seenInArea(cells.nth(billing), area)
+    const stuck = await cells.nth(last).boundingBox()
+    const statusBox = await cells.nth(status).boundingBox()
+    const hidden = Math.max(0, (stuck?.x ?? Number.NaN) + (stuck?.width ?? Number.NaN) - area.left - seen.x)
+    expect(hidden, `${label}：行 ${i + 1} の会計連携「${text}」の左の端が、左に留めた列に隠れる幅`).toBeLessThanOrEqual(px)
+    expect(seen.right, `${label}：行 ${i + 1} の会計連携「${text}」の右の端が、状態の列に掛かっている`).toBeLessThanOrEqual(Math.round((statusBox?.x ?? Number.NaN) - area.left))
+    most = Math.max(most, hidden)
+  }
+  return most
 }
 
 /** 状態の列を右の端に留めているか（共通部品の表が、患者を見分ける列と両方入るかを測って決める）。 */

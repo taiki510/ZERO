@@ -13,7 +13,7 @@ import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, NetworkError } from '../patients/api'
 import { RowIdentityMarks } from '../patients/RowIdentityMarks'
 import { PatientsEnvContext, useFailureText } from '../patients/env'
-import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
+import { formatBirth, formatDate, formatPatientNumber, sexLabels } from '../patients/format'
 import { Button, Dialog, formatDateOf, Mark, Notice, PatientNumber, StateLabel, Table, ZeroLook, type Column, type MarkKind } from '../ui'
 import { cancelEncounter, fetchEncounters, refreshEncounters, type EncounterList, type EncounterRow, type EncounterStatus, type StatusLabels } from './api'
 import { InsuranceDialog } from './InsuranceDialog'
@@ -539,41 +539,55 @@ export function ReceptionListScreen({ onOpenPatient, onSearch, onOpenExam, onOpe
 
   const columns: Column<EncounterRow>[] = [
     {
+      // 受付時刻と待ち時間は1つの列の2段にする（会計連携を横に送らずに読める場所に置く幅を空けるため。#1310）
       key: 'accepted',
-      header: '受付',
+      header: '受付・待ち',
       noWrap: true,
       cell: (row) => (
         <>
-          {formatTime(row.acceptedAt)}
-          {row.appointmentId !== null && <span className={styles.appointment}>予約</span>}
+          <span className={styles.line}>
+            {formatTime(row.acceptedAt)}
+            {row.appointmentId !== null && <span className={styles.appointment}>予約</span>}
+          </span>
+          <span className={styles.line}>{list === null ? '―' : waitingText(row, list.serverNow)}</span>
         </>
       ),
     },
-    { key: 'waiting', header: '待ち', noWrap: true, cell: (row) => (list === null ? '―' : waitingText(row, list.serverNow)) },
-    // 患者ID と氏名・カナは、一覧を横にスクロールしても左に留める（ui-writing.md UW-6-6、HZ-010。PR #828 の申し送り R1）。
-    // 患者ID〜生年月日（年齢）は、右の端に留める状態の列に覆わせない（keepClear。入らない幅では状態の列を留めない。PR #872 の S2）
-    { key: 'patientNumber', header: '患者ID', noWrap: true, sticky: true, keepClear: true, cell: (row) => <PatientNumber value={row.patientNumber} /> },
+    // 患者ID・氏名・カナは、一覧を横にスクロールしても左に留める（ui-writing.md UW-6-6、HZ-010。PR #828 の申し送り R1）。
+    // 患者ID〜生年月日・性別は、右の端に留める状態の列に覆わせない（keepClear。入らない幅では状態の列を留めない。PR #872 の S2）。
+    // 「選択中」は患者ID の下に出す（先頭の列は2段なので、置くと選んだ行だけ3段になる。左に留める列なので横に送っても見える。#1310）
+    { key: 'patientNumber', header: '患者ID', noWrap: true, sticky: true, keepClear: true, showsSelected: true, cell: (row) => <PatientNumber value={row.patientNumber} /> },
     {
-      // 氏名とカナは1つの列にまとめる（会計連携を横に送らずに読める場所に置く幅を空けるため。#1310）。上から氏名・カナ・取り違えの印。
-      // どちらも省略せず、全角12字で折り返す（取り違え防止の手がかりなので字は落とさない。VD-6-2、#965）
+      // 氏名もカナも省略せず、全角12字で折り返す（長い氏名・カナの日にも状態の列と両方が区画に入るように。取り違え防止の手がかりなので字は落とさない。VD-6-2、#965）
       key: 'name',
-      header: '氏名・カナ',
+      header: '氏名',
       sticky: true,
       keepClear: true,
       cell: (row) => (
         <>
           <span className={styles.person}>{row.name}</span>
-          <span className={styles.person}>{row.nameKana}</span>
           <RowIdentityMarks row={row} />
         </>
       ),
     },
-    { key: 'birth', header: '生年月日（年齢）', noWrap: true, keepClear: true, cell: (row) => formatBirth(row.birthDate, row.age) },
-    { key: 'sex', header: '性別', noWrap: true, keepClear: true, cell: (row) => sexLabels[row.sex] },
+    { key: 'kana', header: 'カナ', sticky: true, keepClear: true, cell: (row) => <span className={styles.person}>{row.nameKana}</span> },
+    {
+      // 生年月日と、年齢・性別を1つの列の2段にする（UI-3-1 と同じ順。段の中では折り返さない。#1310）
+      key: 'birth',
+      header: '生年月日・性別',
+      noWrap: true,
+      keepClear: true,
+      cell: (row) => (
+        <>
+          <span className={styles.line}>{formatDate(row.birthDate)}</span>
+          <span className={styles.line}>{`満${row.age}歳・${sexLabels[row.sex]}`}</span>
+        </>
+      ),
+    },
     {
       key: 'billing',
       header: '会計連携',
-      // 性別のすぐ右に置き、できれば右の端に留めた状態の列に覆わせない（1366 の幅で横に送らずに読めるように。#1310）
+      // 生年月日・性別のすぐ右に置き、できれば右の端に留めた状態の列に覆わせない（1366 の幅で横に送らずに読めるように。#1310）
       preferClear: true,
       cell: (row) => {
         const billing = billingCell(row)

@@ -38,6 +38,11 @@ export type Column<T> = {
    * 覆っているあいだは onStickyEndChange の covering で知らせるので、画面は「一部が隠れています」などを出すこと（文が途中で切れて別の意味に読めるため）。
    */
   preferClear?: boolean
+  /**
+   * 選んでいる行の「選択中」の文字を出す列（ますの中身の下の段）。1つの表で1列だけにする。指定のない表では先頭の列に出す。
+   * 先頭の列の中身が2段で、「選択中」を足すと選んだ行だけ高くなる表が、行の患者を見分ける1段の列（患者ID など）に移すために使う（#1310）。
+   */
+  showsSelected?: boolean
 }
 
 type Props<T> = {
@@ -50,7 +55,7 @@ type Props<T> = {
   rowLabel: (row: T) => string
   /** 空のときの文：空であることと、絞り込みの条件を書く（UI-6-10）。読み込みの失敗は表の代わりに知らせ（Notice）を出す。 */
   emptyText: string
-  /** 選んでいる行のキー。先頭の列に「選択中」の文字を出す（色だけにしない。5.5節）。 */
+  /** 選んでいる行のキー。先頭の列（showsSelected の列があればその列）に「選択中」の文字を出す（色だけにしない。5.5節）。 */
   selectedKey?: string | null
   /** 取消の行（灰系の地と補足の色の文字）。状態の列にも「取消」のラベルを出すこと（UI-4-3）。 */
   isVoided?: (row: T) => boolean
@@ -97,6 +102,8 @@ export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, 
     if (hasStickyEnd) stickyChangeRef.current?.(endState !== 'none', endState === 'covering')
   }, [hasStickyEnd, endState])
   const interactive = onSelect !== undefined || onOpen !== undefined
+  // 「選択中」を出す列：指定がなければ先頭の列
+  const selectedColumn = Math.max(0, columns.findIndex((c) => c.showsSelected === true))
   const move = (index: number) => {
     const to = Math.max(0, Math.min(rows.length - 1, index))
     refs.current[to]?.focus()
@@ -217,7 +224,7 @@ export function Table<T>({ caption, columns, rows, rowKey, rowLabel, emptyText, 
               {columns.map((c, ci) => (
                 <td key={c.key} className={cellClass(c, endPinned)} style={stickyStyle(c, lefts)}>
                   {c.cell(row)}
-                  {ci === 0 && selected && <span className={styles.selectedText}>選択中</span>}
+                  {ci === selectedColumn && selected && <span className={styles.selectedText}>選択中</span>}
                 </td>
               ))}
             </tr>

@@ -142,10 +142,10 @@ const navigation = () => screen.getByRole('navigation', { name: '業務の行き
 const band = () => screen.getByRole('region', { name: '選んだ行の操作' })
 const bodyRows = () => within(screen.getByRole('table', { name: /本日の受付/ })).getAllByRole('row').slice(1)
 const selectedRows = () => bodyRows().filter((r) => r.getAttribute('aria-selected') === 'true')
-/** 行の列（見出しの順：受付・待ち・患者ID・氏名・カナ（1つの列）・生年月日（年齢）・性別・会計連携・診療科・担当医・来院・状態。#1310）。 */
+/** 行の列（見出しの順：受付・待ち（1つの列）、患者ID、氏名、カナ、生年月日・性別（1つの列）、会計連携、診療科、担当医、来院、状態。#1310）。 */
 const cell = (r: HTMLElement, index: number) => within(r).getAllByRole('cell')[index] as HTMLElement
-const STATUS = 10
-const BILLING = 6
+const STATUS = 9
+const BILLING = 5
 
 /** 受付一覧を開く。ログインの直後の行き先（3.5）で既に開いていても、行き先から開き直して同じ状態にする。 */
 async function openReception() {
@@ -356,12 +356,12 @@ describe('#819 受入条件（器の見た目の決まり）・#775 の1：状�
     expect(cell(rows[2], BILLING).querySelector('[data-mark]')).toBeNull()
   })
 
-  it('#819 画面の設計④：一覧は決めた列と順（氏名とカナは1つの列、会計連携は性別の右。#1310）で、表の名前は読み上げで「本日の受付（受付時刻の早い順）。↑↓ で行を選び、Enter で開きます」', async () => {
+  it('#819 画面の設計④：一覧は決めた列と順（受付と待ち、生年月日と性別は1つの列。会計連携はその右。#1310）で、表の名前は読み上げで「本日の受付（受付時刻の早い順）。↑↓ で行を選び、Enter で開きます」', async () => {
     fakeServer({ lists: [() => json(listBody([row(taro)]))] })
     renderWorkspace()
     await openReception()
     const table = screen.getByRole('table', { name: '本日の受付（受付時刻の早い順）。↑↓ で行を選び、Enter で開きます' })
-    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['受付', '待ち', '患者ID', '氏名・カナ', '生年月日（年齢）', '性別', '会計連携', '診療科', '担当医', '来院', '状態'])
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['受付・待ち', '患者ID', '氏名', 'カナ', '生年月日・性別', '会計連携', '診療科', '担当医', '来院', '状態'])
   })
 })
 

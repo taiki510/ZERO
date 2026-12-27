@@ -62,7 +62,9 @@ test('REQ-103・REQ-105-1：受付を作り、同じ日・同じ診療科の二�
   const rows = page.getByRole('row').filter({ hasText: kana })
   await expect(rows).toHaveCount(2)
   await expect(rows.nth(0)).toContainText(number)
-  await expect(rows.nth(0)).toContainText('1980/01/01（満')
+  // 生年月日と、年齢・性別は1つのますの2段（#1310）
+  await expect(rows.nth(0).getByText('1980/01/01', { exact: true })).toBeVisible()
+  await expect(rows.nth(0).getByText(/^満\d+歳・(男|女|その他|不明)$/)).toBeVisible()
   await expect(rows.nth(0)).toContainText('受付済み')
   await expect(rows.nth(0)).toContainText('―（診察の後）')
 

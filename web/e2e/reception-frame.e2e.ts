@@ -288,7 +288,7 @@ for (const size of [
     const count = await bodyRows(page).count()
     for (let i = 0; i < count; i++) {
       const r = bodyRows(page).nth(i)
-      const statusCell = r.locator('td').nth(10)
+      const statusCell = r.locator('td').nth(9)
       const marks = await statusCell.locator('[data-mark]').evaluateAll((ms) => ms.map((m) => ({ text: m.textContent ?? '', top: Math.round(m.getBoundingClientRect().top) })))
       expect(marks.length, `行 ${i + 1} の状態の列に2段目の印がない（#530 の後はすべての行に資格確認の印がある）`).toBeGreaterThan(0)
       // PR #872 の臨床安全の必須 S1 の直しで変えた（元は「すべての印が1行に並ぶ」）。状態の列を、1366 の幅でも横に送らずに見える幅（右の端に留める）に
@@ -485,7 +485,7 @@ test('#819 PM の回答の2・UW-6-6・R1（HZ-010）：1366×768 で一覧が�
   const after = await listViewport(page)
   const visibleX = (b: Box) => b.x >= after.x - 1 && b.x + b.width <= after.x + after.width + 1
   const r = bodyRows(page).nth(1)
-  for (const [label, index] of [['患者ID', 2], ['氏名・カナ', 3]] as const) {
+  for (const [label, index] of [['患者ID', 1], ['氏名', 2], ['カナ', 3]] as const) {
     const box = await boxOf(r.locator('td').nth(index))
     expect(visibleX(box), `右端まで送ると「${label}」の列が一覧の区画から外れる（R1。HZ-010）`).toBe(true)
   }

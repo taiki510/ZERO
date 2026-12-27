@@ -12,8 +12,8 @@
 // 同じ読みの2人と同一人物の疑いの印、カナ12字の患者）の両方で、
 //   - S1・M1：1366×768・1366×660・1920×1080（100%・スクロールバーなし）の横に送る前の位置で、すべての行の状態のラベルと印が区画の中に見え、
 //     患者を見分ける列も覆われない。1366 の幅では、生年月日・性別の列と状態の列の間に、縦のスクロールバー（約17px）より大きい余りがある
-//   - S2・M2：1366×768 で縦のスクロールバーが出たときも状態の列を留める（longNameDay では狭める形で）。1093×614 で縦のスクロールバーが出たときは留めない
-//     （1280×720・1242×698 は、データによって留める・留めないが変わる。どちらでも患者を見分ける列は覆わない）
+//   - S2・M2：1366×768 で縦のスクロールバーが出たときも状態の列を留める（longNameDay では狭める形で）。氏名・カナの長い日の 1093×614 で縦のスクロールバーが出たときは留めない
+//     （1280×720・1242×698・氏名の短い日の 1093×614 は、データによって留める・留めないが変わる。どちらでも患者を見分ける列は覆わない）
 //   - S2：縦のスクロールバーが幅を取る場合（区画の右と下にスクロールバーと同じ幅の枠を足して、見える幅を狭める）と、
 //     1366 の 110%・125% の拡大に当たる 1242×698・1093×614、1280×720 で、患者を見分ける列のますの文字が、左の端・真ん中・右の端の
 //     どの点でも覆われていない。状態の列を留めているときはすべての印が見え、留めていないときは見出しの行の件数が見える
@@ -24,7 +24,7 @@
 // 受付一覧の中身は、ブラウザの中で GET /api/encounters の応答だけを差し替える（reception-frame.e2e.ts と同じ形。応答は visit-flow.md 7.1節の今の形）。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e reception-first-view
 import { expect, test } from './support/test.ts'
-import { type Json, markedDay, longNameDay, longKanaDay, serveList, table, bodyRows, openReception, scrollbarPx, takeScrollbarSpace, columnIndex, listArea, scrollRowToTop, positionNames, scrollAcross, seenInArea, expectRowsSeen, statusPinned, birthToStatusGap, statusFit } from './support/receptionList.ts'
+import { type Json, markedDay, longNameDay, longKanaDay, serveList, table, bodyRows, openReception, scrollbarPx, takeScrollbarSpace, columnIndex, listArea, positionNames, scrollAcross, expectBillingRead, expectBillingHiddenAtMost, expectRowsSeen, statusPinned, birthToStatusGap, statusFit } from './support/receptionList.ts'
 
 /**
  * 次回の目安の印（#539。next-visit-guide.md 14.4）のある日：longNameDay の診察の後の行すべてに、予約なし（注意の形）・予約あり・
@@ -94,32 +94,28 @@ for (const [day, size] of days.flatMap((d) => s1Sizes.map((s) => [d, s] as const
     test.info().annotations.push({ type: '生年月日・性別と状態の列の間', description: `${size.width}×${size.height}：${Math.round(gap.statusLeft - gap.birthRight)}px（状態の列の形：${await statusFit(page)}）` })
     expect(gap.statusLeft - gap.birthRight, `${size.width}×${size.height}：生年月日・性別の列と状態の列の間が ${scrollbarPx}px 以下`).toBeGreaterThan(scrollbarPx)
 
-    // 会計連携の列がどこまで入るか
-    const billing = await columnIndex(page, '会計連携')
-    await scrollRowToTop(page, 0)
-    const area = await listArea(page)
-    const b = await seenInArea(bodyRows(page).first().locator('td').nth(billing), area)
-    test.info().annotations.push({ type: '横に送る前の位置', description: `${size.width}×${size.height}：一覧の区画の幅 ${start.clientWidth}px・表の幅 ${start.scrollWidth}px。会計連携の列は ${b.x}〜${b.right}px（${b.inside ? '区画の中' : '区画の外'}）` })
-    if (size.width >= 1920) expect(b.inside && b.onTop, '1920×1080 で、会計連携の列が横に送る前の位置で見えない').toBe(true)
+    // 会計連携は、どの大きさでも、横に送る前の位置で全行が全部読める（#1310）
+    test.info().annotations.push({ type: '横に送る前の位置', description: `${size.width}×${size.height}：一覧の区画の幅 ${start.clientWidth}px・表の幅 ${start.scrollWidth}px` })
+    await expectBillingRead(page, `${size.width}×${size.height}（${positionNames.start}）`)
     // 会計連携の要対応は、見出しの行の件数でも知らせる
     await expect(page.getByText(/会計連携の要対応：\d+件/)).toBeVisible()
 
-    // 横に送っても、状態の列と患者を見分ける列は見えたまま（右の端では状態の列は本来の位置に戻る。会計連携の列も見える）
+    // 横に送っても、状態の列と患者を見分ける列は見えたまま（右の端では状態の列は本来の位置に戻る。会計連携は、左に留めた列に最初の1字の半分（8px）まで隠れてよい）
     if (start.scrollWidth > start.clientWidth) {
       await scrollAcross(page, 'birth')
       await expectRowsSeen(page, `${size.width}×${size.height}（${positionNames.birth}）`, { birth: true, status: true })
       await scrollAcross(page, 'end')
       await expectRowsSeen(page, `${size.width}×${size.height}（${positionNames.end}）`, { birth: false, status: true })
-      await scrollRowToTop(page, 0)
-      const end = await seenInArea(bodyRows(page).first().locator('td').nth(billing), await listArea(page))
-      expect(end.inside && end.onTop, '右の端まで送っても会計連携の列が見えない').toBe(true)
+      const hidden = await expectBillingHiddenAtMost(page, `${size.width}×${size.height}（${positionNames.end}）`, 8)
+      test.info().annotations.push({ type: positionNames.end, description: `${size.width}×${size.height}：会計連携の文字が左に留めた列に隠れる幅は最大 ${hidden.toFixed(1)}px` })
     }
   })
 }
 
 // S2：区画が 1366×768 の 100% より狭いとき。pinned は、状態の列を留めることを求める大きさ（1366×768 で縦のスクロールバーが出たとき。S2 の直すこと2）と、
-// 留めないことを求める大きさ（1093×614：患者を見分ける列と状態の列が入らない。部品の守りが働くこと）。null はどちらでもよく、どちらでも患者を見分ける列は覆わない。
-// 印の多い日（markedDay）の 1093×614・スクロールバーなしは、#1310 で受付と待ち、生年月日と性別をそれぞれ1列にまとめて幅が空き、狭める形で留まるようになったので null にした（PM の記録）。
+// 留めないことを求める大きさと日（氏名・カナの長い日の 1093×614：患者を見分ける列と状態の列が入らない。部品の守りが働くこと）。null はどちらでもよく、どちらでも患者を見分ける列は覆わない。
+// 印の多い日（markedDay）の 1093×614 は、#1310 で受付と待ち、生年月日と性別をそれぞれ1列にまとめて幅が空き、狭める形で留まるようになったので null にした
+// （スクロールバーなしは PM の記録、スクロールバー 17px は画面の設計の相談への答え2）。留めると印が4段の行は一覧の見える高さを超えるので、縦に送って確かめる（expectRowsSeen）。
 // 氏名・カナの長い日（longNameDay）は、1366×768 でスクロールバーが出たとき（状態の列を狭める形で留めることを求める。M1・M2）と、
 // 1280×720 でスクロールバーが出たとき（狭める形でも入らず、留めない幅）と、1093×614 で流す。
 for (const c of [
@@ -130,7 +126,7 @@ for (const c of [
   { width: 1280, height: 720, scrollbar: true, pinned: null, day: days[1], note: '1280×720 の画面で縦のスクロールバーが出た' },
   { width: 1242, height: 698, scrollbar: true, pinned: null, day: days[0], note: '1366×768 を 110% に拡大し、縦のスクロールバーが出た' },
   { width: 1093, height: 614, scrollbar: false, pinned: null, day: days[0], note: '1366×768 を 125% に拡大した' },
-  { width: 1093, height: 614, scrollbar: true, pinned: false, day: days[0], note: '1366×768 を 125% に拡大し、縦のスクロールバーが出た' },
+  { width: 1093, height: 614, scrollbar: true, pinned: null, day: days[0], note: '1366×768 を 125% に拡大し、縦のスクロールバーが出た' },
   { width: 1093, height: 614, scrollbar: true, pinned: false, day: days[1], note: '1366×768 を 125% に拡大し、縦のスクロールバーが出た' },
 ] as const) {
   test(`PR #872 S2・M2・HZ-010・HZ-146・HZ-501：${c.day.name}に、${c.note}（${c.width}×${c.height}${c.scrollbar ? '、スクロールバー 17px' : ''}）とき、患者ID・氏名と取り違えの印・カナ・生年月日・性別のますの文字を状態の列が覆わない。${c.pinned === true ? '状態の列を右の端に留め、印がすべて見える' : c.pinned === false ? '状態の列は留めず、横に送って見え、見出しの行の件数が出る' : '状態の列は留めれば印がすべて見え、留めなければ横に送って見え、見出しの行の件数が出る'}`, async ({ page }) => {
@@ -213,15 +209,17 @@ for (const c of [
   })
 }
 
-// P-3：状態の列が留まっていない幅（1093×614）では見出しの行に文が出る。留まる幅（1366×768）では出ない。
+// P-3：状態の列が留まっていない幅（1093×614、縦のスクロールバー 17px）では見出しの行に文が出る。留まる幅（1366×768）では出ない。
+// 1093×614 では一覧が必ず縦にあふれるので、縦のスクロールバーが出た幅で見る（スクロールバーなしは #1310 で留まるようになった。その幅は reception-billing-column が見る）。
 for (const c of [
-  { width: 1366, height: 768, shown: false },
-  { width: 1093, height: 614, shown: true },
+  { width: 1366, height: 768, scrollbar: false, shown: false },
+  { width: 1093, height: 614, scrollbar: true, shown: true },
 ] as const) {
-  test(`#965 V-05 P-3：カナ22字の日（${c.width}×${c.height}）に、見出しの行の「状態の列は右にあります（横に送ると見えます）」が${c.shown ? '出る（状態の列を留めていない）' : '出ない（状態の列を留めている）'}`, async ({ page }) => {
+  test(`#965 V-05 P-3：カナ22字の日（${c.width}×${c.height}${c.scrollbar ? '、スクロールバー 17px' : ''}）に、見出しの行の「状態の列は右にあります（横に送ると見えます）」が${c.shown ? '出る（状態の列を留めていない）' : '出ない（状態の列を留めている）'}`, async ({ page }) => {
     await page.setViewportSize({ width: c.width, height: c.height })
     await serveList(page, longKanaDay())
     await openReception(page)
+    if (c.scrollbar) await takeScrollbarSpace(page)
     expect(await statusPinned(page)).toBe(!c.shown)
     const note = page.getByText('状態の列は右にあります（横に送ると見えます）')
     if (c.shown) await expect(note).toBeVisible()

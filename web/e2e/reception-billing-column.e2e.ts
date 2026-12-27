@@ -14,6 +14,7 @@ import { expect, test } from './support/test.ts'
 import {
   bodyRows,
   columnIndex,
+  expectBillingRead,
   expectRowsSeen,
   identityColumns,
   listArea,
@@ -82,32 +83,6 @@ async function scrollRight(page: Page, px: number): Promise<void> {
     while (n !== null && !/(auto|scroll)/.test(getComputedStyle(n).overflowX)) n = n.parentElement
     if (n !== null) n.scrollLeft = x
   }, px)
-}
-
-/**
- * すべての行について、会計連携の文字が区画の中に全部入り、状態の列に掛からず、何にも覆われていない。
- * acrossOnly：横の位置だけを見る（左に留めた列にも状態の列にも掛からない）。1093×614 では、いちばん長い文の行が区画の高さを超えるため。
- */
-async function expectBillingRead(page: Page, label: string, acrossOnly = false): Promise<void> {
-  const billing = await columnIndex(page, '会計連携')
-  const status = await columnIndex(page, '状態')
-  const count = await bodyRows(page).count()
-  for (let i = 0; i < count; i++) {
-    await scrollRowToTop(page, i)
-    const area = await listArea(page)
-    const cells = bodyRows(page).nth(i).locator('td')
-    const text = (await cells.nth(billing).textContent()) ?? ''
-    expect(text, `${label}：行 ${i + 1} の会計連携が空`).not.toBe('')
-    const seen = await seenInArea(cells.nth(billing), area)
-    const statusBox = await cells.nth(status).boundingBox()
-    expect(seen.right, `${label}：行 ${i + 1} の会計連携「${text}」の右の端が、状態の列に掛かっている`).toBeLessThanOrEqual(Math.round((statusBox?.x ?? 0) - area.left))
-    if (acrossOnly) {
-      const nameBox = await cells.nth((await identityColumns(page)).at(-1)?.[1] ?? 0).boundingBox()
-      expect(seen.x, `${label}：行 ${i + 1} の会計連携「${text}」の左の端が、左に留めた列に掛かっている`).toBeGreaterThanOrEqual(Math.round((nameBox?.x ?? 0) + (nameBox?.width ?? 0) - area.left))
-      continue
-    }
-    expect(seen.inside && seen.onTop, `${label}：行 ${i + 1} の会計連携「${text}」が全部は見えない（${seen.x}〜${seen.right}px）`).toBe(true)
-  }
 }
 
 /**
@@ -188,6 +163,8 @@ const narrow = [
   { width: 1280, height: 720, scrollbar: false, day: days[1], pinnedNow: false },
   { width: 1280, height: 720, scrollbar: true, day: days[1], pinnedNow: false },
   { width: 1242, height: 698, scrollbar: true, day: days[1], pinnedNow: false },
+  // スクロールバーなしの長い日：reception-first-view の #965 P-3 をスクロールバー 17px の条件に替えた分を、ここで埋める（画面の設計の相談への答え2の1節）
+  { width: 1093, height: 614, scrollbar: false, day: days[1], pinnedNow: false },
   { width: 1093, height: 614, scrollbar: true, day: days[1], pinnedNow: false },
 ] as const
 
@@ -202,7 +179,7 @@ async function openNarrow(page: Page, c: (typeof narrow)[number]): Promise<Json[
 
 for (const c of narrow) {
   const label = `${c.width}×${c.height}${c.scrollbar ? '・縦のスクロールバー 17px' : ''}`
-  test(`【回帰】#1310 受入条件3・HZ-010・HZ-146・HZ-501：${c.day.name}、${label}：${c.pinnedNow ? '状態の列は今と同じく右の端に留まり、' : ''}患者を見分ける項目がどの位置でも覆われず省略されず、状態のラベルと印が、留まっていれば横に送る前に、留まっていなければ送って見える`, async ({ page }) => {
+  test(`【回帰】#1310 受入条件3・HZ-010・HZ-146・HZ-501：${c.day.name}、${label}：${c.pinnedNow ? '状態の列は今と同じく右の端に留まり、' : ''}患者を見分ける項目がどの位置でも覆われず省略されず、状態のラベルと印が、留まっていれば横に送る前に、留まっていなければ送って見える（一覧の見える高さを超える行は、縦に送って確かめる）`, async ({ page }) => {
     const items = await openNarrow(page, c)
     const pinned = await statusPinned(page)
     test.info().annotations.push({ type: '状態の列', description: `${c.day.name}・${label}：${pinned ? `留めた（${await statusFit(page)}）` : '留めない'}` })
