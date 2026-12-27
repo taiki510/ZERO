@@ -85,9 +85,12 @@ compute_row() {
   issue="$(gh issue view "$n" --json number,title,url,labels,state,stateReason,closedAt,createdAt,body,comments)" \
     || die "チケット #${n} を読めません。"
   jq -e '.url | test("/issues/[0-9]+$")' <<<"$issue" >/dev/null || die "#${n} はチケットではありません（PRの番号は、そのPRが閉じるか参照するチケットの番号に直す）。"
-  title="$(jq -r '.title' <<<"$issue")"
-  kind="$(jq -r '[.labels[].name | select(startswith("type:")) | sub("^type:";"")] | join("・")' <<<"$issue")"
-  risk="$(jq -r '[.labels[].name | select(startswith("risk:")) | sub("^risk:";"")] | join("・")' <<<"$issue")"
+  # この関数の jq は、失敗したら必ず die する（set -e がないので、続けると欄が空の行が書かれる。#1291）。
+  # 大きくなりうる JSON（PRの本文など）は、引数（--argjson）でなく標準入力で渡す（1つの引数は128KBまで）
+  local err="#${n} の記録を組み立てられません（jq の失敗）。"
+  title="$(jq -r '.title' <<<"$issue")" || die "$err"
+  kind="$(jq -r '[.labels[].name | select(startswith("type:")) | sub("^type:";"")] | join("・")' <<<"$issue")" || die "$err"
+  risk="$(jq -r '[.labels[].name | select(startswith("risk:")) | sub("^risk:";"")] | join("・")' <<<"$issue")" || die "$err"
 
   # このチケットのPRの候補：本文に Closes・Fixes・Resolves・Refs #N があるか、取り込むとこのチケットを閉じるもの
   # （検索の上限に達したら、本当のPRが漏れているかもしれないので止める）
@@ -98,26 +101,31 @@ compute_row() {
       ((.body // "") | test("(?i)(close[sd]?|fix(e[sd])?|resolve[sd]?|refs?)[ \t]*:?[ \t]*#" + ($n|tostring) + "(?![0-9])"))
       or ([.closingIssuesReferences[]?.number] | index($n)))
     | .closes = (([.closingIssuesReferences[]?.number] | index($n)) != null
-      or ((.body // "") | test("(?i)(close[sd]?|fix(e[sd])?|resolve[sd]?)[ \t]*:?[ \t]*#" + ($n|tostring) + "(?![0-9])")))]' <<<"$prs")"
+      or ((.body // "") | test("(?i)(close[sd]?|fix(e[sd])?|resolve[sd]?)[ \t]*:?[ \t]*#" + ($n|tostring) + "(?![0-9])")))]' <<<"$prs")" || die "$err"
 
   # チケットのPR：閉じるPRと、題に #N がある Refs のPR（このチケットの設計メモ・受入テストなど。PRの題には
   # チケットの番号を書く決まり）。題に #N がない Refs のPRは、別のチケットのPRが「関連」として並べたもの
   # （例：#243 の設計メモ #251 が Refs #244〜#247 と並べた）なので数えない
-  prs="$(jq --argjson n "$n" '[.[] | select(.closes or ((.title // "") | test("#" + ($n|tostring) + "(?![0-9])")))]' <<<"$prs")"
-  mapfile -t pr_nums < <(jq -r '.[].number' <<<"$prs")
+  prs="$(jq --argjson n "$n" '[.[] | select(.closes or ((.title // "") | test("#" + ($n|tostring) + "(?![0-9])")))]' <<<"$prs")" || die "$err"
+  local pr_list
+  pr_list="$(jq -r '.[].number' <<<"$prs")" || die "$err"
+  pr_nums=()
+  [[ -z "$pr_list" ]] || mapfile -t pr_nums <<<"$pr_list"
 
   # 着手：status:in-progress が最初に付いた時刻と、チケットのPRを作った最初の時刻の、早いほう
   # （設計メモや受入テストのPRを、ラベルを付ける前に出すことがあるため。例：#87）
   # GitHub に尋ねられなければ止める（0件として記録すると、誤った数字が正しい値のように残るため）
   timeline="$(gh api --paginate "repos/{owner}/{repo}/issues/$n/timeline")" || die "#${n} のラベルの履歴を読めません。"
   timeline="$(jq -s 'add // []' <<<"$timeline")" || die "#${n} のラベルの履歴を読めません。"
-  started="$(jq -r --argjson prs "$prs" '[(.[] | select(.event == "labeled" and .label.name == "status:in-progress") | .created_at),
-      ($prs[].createdAt) | select(. != null) | fromdateiso8601] | min // empty' <<<"$timeline")"
+  started="$(jq -rn 'input as $prs | input | [(.[] | select(.event == "labeled" and .label.name == "status:in-progress") | .created_at),
+      ($prs[].createdAt) | select(. != null) | fromdateiso8601] | min // empty' <<<"$prs $timeline")" || die "$err"
   # 取り込み：チケットを閉じるPRが取り込まれた最後の時刻（なければ、チケットを閉じた時刻）
-  merged="$(jq -r '[.[] | select(.closes and .mergedAt != null) | .mergedAt] | sort | last // empty' <<<"$prs")"
-  [[ -n "$merged" ]] || merged="$(jq -r 'if .state == "CLOSED" then .closedAt else empty end' <<<"$issue")"
+  merged="$(jq -r '[.[] | select(.closes and .mergedAt != null) | .mergedAt] | sort | last // empty' <<<"$prs")" || die "$err"
+  if [[ -z "$merged" ]]; then
+    merged="$(jq -r 'if .state == "CLOSED" then .closedAt else empty end' <<<"$issue")" || die "$err"
+  fi
   merged="$(epoch "$merged")"
-  closed_reason="$(jq -r '.stateReason // ""' <<<"$issue")"
+  closed_reason="$(jq -r '.stateReason // ""' <<<"$issue")" || die "$err"
 
   local span="-"
   if [[ -n "$started" && -n "$merged" ]] && (( merged >= started )); then
@@ -132,7 +140,7 @@ compute_row() {
     comments="$(jq -s 'add // []' <<<"$comments")" || die "PR #${p} のコメントを読めません。"
     ngs="$(jq -r --arg re "$review_re" '.[] | (.body // "") as $b | .created_at as $t
         | [$b | match($re; "g") | select(.captures[1].string == "要修正") | .captures[0].string] | .[] | "\($t)\t\(.)"' \
-        <<<"$comments")"
+        <<<"$comments")" || die "$err"
     [[ -n "$ngs" ]] || continue
     while IFS=$'\t' read -r t role; do
       te="$(num "$(epoch "$t")")"
@@ -202,17 +210,21 @@ compute_row() {
   fi
 
   # 受入条件：PMがチケットに書いた最後の【受入条件】のコメント
-  local accept
-  accept="$(jq -r '[.comments[] | (.body // "") | capture("(?:^|\n)[ \t#]*【受入条件】[ \t]*(?<v>[^\n]*)") | .v] | last // empty' <<<"$issue")"
+  local accept checked bugs
+  accept="$(jq -r '[.comments[] | (.body // "") | capture("(?:^|\n)[ \t#]*【受入条件】[ \t]*(?<v>[^\n]*)") | .v] | last // empty' <<<"$issue")" || die "$err"
   if [[ -z "$accept" ]]; then
     if [[ "$closed_reason" == NOT_PLANNED ]]; then accept="取り込まずに閉じた"
-    elif jq -e '(.body // "") | (test("- \\[[xX]\\]") and (test("- \\[ \\]") | not))' <<<"$issue" >/dev/null; then accept="全部満たした（チェック欄）"
-    else accept="記録なし"; fi
+    else
+      checked="$(jq -r '(.body // "") | (test("- \\[[xX]\\]") and (test("- \\[ \\]") | not))' <<<"$issue")" || die "$err"
+      if [[ "$checked" == true ]]; then accept="全部満たした（チェック欄）"; else accept="記録なし"; fi
+    fi
   fi
+  # printf の引数の中で呼ぶと、失敗しても行が出るので、先に変数に入れる
+  bugs="$(bug_cell "$n")" || die "$err"
 
   printf '| #%s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |\n' \
     "$n" "$(cell "$title")" "$(cell "${kind:--}・${risk:--}")" "$(jst "$started" || true)" "$(jst "$merged" || true)" \
-    "$span" "$agents_cell" "$usage_cell" "$redo_cell" "$rounds_cell" "$(cell "${accept:0:80}")" "$(bug_cell "$n")"
+    "$span" "$agents_cell" "$usage_cell" "$redo_cell" "$rounds_cell" "$(cell "${accept:0:80}")" "$bugs"
 }
 
 # 取り込み後の不具合：本文に「取り込み後の不具合：#N」と書いたチケット（docs/process/ticket-metrics.md）
@@ -221,7 +233,8 @@ load_bugs() {
   [[ -n "$bugs_json" ]] && return 0
   bugs_json="$(gh issue list --state all --limit 1000 --json number,body)" || die "不具合のチケットを読めません。"
   bugs_json="$(jq '[.[] | {number, refs: [(.body // "") | match("(?:^|\n)[ \t\\-*]*取り込み後の不具合[ \t]*[：:]([^\n]*)"; "g")
-      | .captures[0].string | match("#([0-9]+)"; "g") | .captures[0].string | tonumber]} | select(.refs | length > 0)]' <<<"$bugs_json")"
+      | .captures[0].string | match("#([0-9]+)"; "g") | .captures[0].string | tonumber]} | select(.refs | length > 0)]' <<<"$bugs_json")" \
+    || die "不具合のチケットを読めません。"
 }
 bug_cell() {
   load_bugs
@@ -260,14 +273,15 @@ cmd_record() {
 }
 
 cmd_update() {
-  local tmp line n
+  local tmp line n bugs
   ensure_file
   load_bugs
   tmp="$(mktemp)"
   while IFS= read -r line; do
     if [[ "$line" =~ ^\|\ \#([0-9]+)\ \| ]]; then
       n="${BASH_REMATCH[1]}"
-      line="$(sed 's/| [^|]* |$//' <<<"$line")| $(bug_cell "$n") |"
+      bugs="$(bug_cell "$n")" || { rm -f "$tmp"; die "#${n} の不具合を数え直せません。"; }
+      line="$(sed 's/| [^|]* |$//' <<<"$line")| $bugs |"
     fi
     printf '%s\n' "$line"
   done <"$metrics_file" >"$tmp"
