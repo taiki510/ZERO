@@ -38,7 +38,8 @@ const department = { id: 'dep-1', code: '01', name: '内科' }
 
 type Reply = Response | 'network'
 type Server = {
-  md: Record<string, unknown>
+  /** 中途データの状態。null なら、台帳の応答に中途データの状態がない（古い応答）。 */
+  md: Record<string, unknown> | null
   changed: boolean
   /** 受付の患者（帯2の患者と違う受付が返る場面に使う）。 */
   encounterPatient: string
@@ -52,7 +53,7 @@ type Server = {
   ledgerReads: number
 }
 
-function serve(init: Partial<Server> & { md: Record<string, unknown> }): Server {
+function serve(init: Partial<Server> & Pick<Server, 'md'>): Server {
   const s: Server = { changed: false, encounterPatient: 'p-1', encounterStatus: 'awaiting_billing', ledger: 'ok', blockers: [], requests: 0, replies: [], sent: [], ledgerReads: 0, ...init }
   const visitAttempt = { submissionId: 's-visit-1', attemptNumber: 1, mode: 'send', startedAt: '2026-12-18T01:50:00Z', finishedAt: '2026-12-18T01:51:00Z', outcome: 'accepted', errorCode: null, unknownCause: null }
   const stateNow = () => ({
@@ -72,23 +73,26 @@ function serve(init: Partial<Server> & { md: Record<string, unknown> }): Server 
     receiptVisitCancellation: null,
     visitCancellation: null,
   })
-  const mdNow = () => ({
-    status: 'not_submitted',
-    previousAttemptNotDelivered: false,
-    rejectionCategory: null,
-    needsInquiry: false,
-    submissionId: null,
-    lastAttempt: null,
-    warningCode: null,
-    partialRegistered: [],
-    awaitingBillingMark: 'not_tried',
-    changedAfterSubmission: null,
-    deletion: null,
-    resendRequired: null,
-    cancelledDiseaseCount: 0,
-    serverNow,
-    ...s.md,
-  })
+  const mdNow = () =>
+    s.md === null
+      ? null
+      : {
+          status: 'not_submitted',
+          previousAttemptNotDelivered: false,
+          rejectionCategory: null,
+          needsInquiry: false,
+          submissionId: null,
+          lastAttempt: null,
+          warningCode: null,
+          partialRegistered: [],
+          awaitingBillingMark: 'not_tried',
+          changedAfterSubmission: null,
+          deletion: null,
+          resendRequired: null,
+          cancelledDiseaseCount: 0,
+          serverNow,
+          ...s.md,
+        }
   vi.stubGlobal(
     'fetch',
     vi.fn(async (input: RequestInfo | URL, request?: RequestInit) => {
@@ -119,7 +123,7 @@ function serve(init: Partial<Server> & { md: Record<string, unknown> }): Server 
           mode: 'submission',
           visitLink: { externalVisitRef: 'V-0001', owner: 'zero', linkedAt: '2026-12-18T01:51:00Z', linkedBy: clerkStaff },
           medicalData: md,
-          medicalDataDeletion: md.deletion === null ? null : { submissionId: 's-del-1', targetSubmissionId: 's-md-1', status: md.deletion, needsInquiry: false, lastAttempt: null },
+          medicalDataDeletion: md === null || md.deletion === null ? null : { submissionId: 's-del-1', targetSubmissionId: 's-md-1', status: md.deletion, needsInquiry: false, lastAttempt: null },
         })
       }
       if (url.startsWith('/api/encounters/e-1/medical-data-preview'))
@@ -556,6 +560,95 @@ describe('14.5・14.16：200 が返っても、台帳を読み直せるまで「
     s.md = { status: 'unknown', submissionId: 's-md-1' }
     release()
     await waitFor(() => expect(button('中途データを照会する')).not.toBeNull())
+  })
+})
+
+describe('14.5：最後に読めた台帳で結果が片付いていなければ、台帳を読み直せない間も注意を残す（#1326。受入テストが決めていない場面。HZ-107）', () => {
+  const failReading = async (s: Server) => {
+    s.ledger = '500'
+    await reloadLosingFocus()
+    await readFailed()
+  }
+  const count = (text: string, part: string) => text.split(part).length - 1
+
+  it.each([
+    ['相違', { status: 'conflict', submissionId: 's-md-1', differentItems: ['registered_at'] }, '最後に読めたときは「相違」で、レセコンに内容の違う中途データがありました。', NOT_ENTER],
+    ['中途データの状態がない応答', null, '前に読んだときも状態が分からず、レセコンに入っているかもしれません。', NOT_ENTER],
+    ['知らない削除の状態', { ...ops.delete.md, deletion: 'some_new_value' }, '削除の状態が分かりませんでした。', NOT_BY_HAND],
+  ])('%s：注意が残り、前に読んだ状態・表・操作は出さない。フォーカスは注意に置く。受理と読み直せたら消え、また失敗しても残さない', async (_name, md, last, caution) => {
+    const s = serve({ md })
+    await openBilling()
+    await failReading(s)
+    const text = norm(await section())
+    expect(text).toContain('状態を読めません')
+    expect(text).toContain(last)
+    expect(text).toContain(caution)
+    expect(page()).not.toMatch(CLAIM)
+    nothingStale()
+    expect(button('中途データを照会する')).toBeNull()
+    expect(button('中途データを確かめて送り直す')).toBeNull()
+    await waitFor(() => expect(norm(document.activeElement)).toContain(caution))
+
+    s.ledger = 'ok'
+    s.md = { ...ops.delete.md }
+    await reload()
+    await within(await section()).findByRole('table')
+    expect(norm(await section())).not.toContain('読み直せていません')
+    await failReading(s)
+    expect(screen.queryByRole('region', { name: /^3\. 中途データ/ })).toBeNull()
+  })
+
+  it('送れたか分からないまま窓を閉じ、台帳でも「不明」なら、同じ注意を2つ重ねず、［送られたか確かめる］の側に1つだけ残す', async () => {
+    const s = serve({ md: {}, replies: [() => 'network'] })
+    await openBilling()
+    await sendFirst()
+    await within(await screen.findByRole('dialog')).findByRole('button', { name: SENT })
+    await confirmIn('やめる')
+    await dialogClosed()
+    s.md = { status: 'unknown', submissionId: 's-md-1' }
+    await reload()
+    await waitFor(async () => expect(norm(await section())).toContain('要対応：不明'))
+    await failReading(s)
+    expect(count(norm(await section()), '手で入れないでください')).toBe(1)
+    expect(button(SENT)).not.toBeNull()
+  })
+
+  it('削除できたか分からず、台帳でも削除が「不明」なら、同じ注意を2つ重ねず、［削除されたか確かめる］の側に1つだけ残す', async () => {
+    const s = serve({ md: { ...ops.delete.md }, changed: true, replies: [() => html(504)] })
+    await openBilling()
+    await run('delete')
+    s.md = { ...ops.delete.md, deletion: 'unknown' }
+    await reload()
+    await waitFor(async () => expect(norm(await section())).toContain('削除の結果が不明'))
+    await failReading(s)
+    expect(count(norm(await section()), NOT_BY_HAND)).toBe(1)
+    expect(button(ops.delete.retry)).not.toBeNull()
+  })
+
+  it('［レセコンで直した］が記録されたか分からない間に、台帳で削除が「不明」になっていたら（別の職員が削除した）、記録の知らせに加えて「手で直したり入れたりしないで」も残す', async () => {
+    const s = serve({ md: { ...ops.fixed.md }, changed: true, replies: [() => html(504)] })
+    await openBilling()
+    await run('fixed')
+    s.md = { ...ops.fixed.md, deletion: 'unknown' }
+    await reload()
+    await waitFor(async () => expect(norm(await section())).toContain('削除の結果が不明'))
+    await failReading(s)
+    expect(norm(await section())).toContain(NOT_BY_HAND)
+    expect(button(ops.fixed.retry)).not.toBeNull()
+  })
+
+  it('「不明」の受付の照会が分からないまま（504）台帳も読み直せず、読み直せた後にもう一度照会すると、同じ鍵で送る', async () => {
+    const s = serve({ md: { status: 'unknown', submissionId: 's-md-1' }, replies: [() => html(504), () => json({ status: 'unknown', submissionId: 's-md-1', serverNow })] })
+    await openBilling()
+    await press('中途データを照会する')
+    await waitFor(async () => expect(norm(await section())).toContain('照会できたかどうか確かめられませんでした'))
+    await failReading(s)
+    s.ledger = 'ok'
+    await reload()
+    await within(await section()).findByRole('table')
+    await press('中途データを照会する')
+    await waitFor(() => expect(s.sent).toHaveLength(2))
+    expect(s.sent[1]).toEqual(s.sent[0])
   })
 })
 
