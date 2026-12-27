@@ -1158,9 +1158,9 @@ function CorrectDialog({ who, dialog, onCancel, onConfirm }: { who: InsuranceWho
       </DialogBody>
       <DialogActions
         cancel={
-          <button type="button" ref={cancelRef} onClick={onCancel} disabled={dialog.sending}>
+          <Button ref={cancelRef} onClick={onCancel} disabled={dialog.sending}>
             やめる
-          </button>
+          </Button>
         }
         action={
           <Button variant="heavy" busy={dialog.sending} busyText="訂正しています…" onClick={onConfirm}>
@@ -1213,9 +1213,9 @@ function RetractDialog({
       {dialog.phase === 'input' && empty && <DialogCannot>理由を入れると［取り消す］を押せます。</DialogCannot>}
       <DialogActions
         cancel={
-          <button type="button" ref={cancelRef} onClick={onCancel} disabled={dialog.phase === 'sending'}>
+          <Button ref={cancelRef} onClick={onCancel} disabled={dialog.phase === 'sending'}>
             {dialog.phase === 'unknown' || dialog.phase === 'mismatch' ? '閉じる' : 'やめる'}
-          </button>
+          </Button>
         }
         action={
           dialog.phase === 'unknown' ? (
@@ -1271,9 +1271,9 @@ function AckDialog({ who, dialog, onCancel, onConfirm }: { who: InsuranceWho; di
       {dialog.error !== null && <Notice kind="error">{dialog.error}</Notice>}
       <DialogActions
         cancel={
-          <button type="button" ref={cancelRef} onClick={onCancel} disabled={dialog.sending}>
+          <Button ref={cancelRef} onClick={onCancel} disabled={dialog.sending}>
             やめる
-          </button>
+          </Button>
         }
         action={
           <Button variant="heavy" busy={dialog.sending} busyText="記録しています…" onClick={onConfirm}>

@@ -65,6 +65,8 @@ type Props = {
   onOpenHistory?: () => void
   /** 節K1（アレルギー）・節K2（既往歴・他院の処方薬）。docs/specs/patient-background.md 13.4・13.5節。 */
   background?: ReactNode
+  /** 節K1・K2 の記録・訂正の段が開いているか（開いている間は、主な操作をその段の1つだけにする。VD-2-1）。 */
+  backgroundFormOpen?: boolean
   /** 節I（保険・資格確認。docs/specs/insurance.md 13.4節）。「C.保険・資格確認」の区画として基本情報の後に置く。 */
   insurance?: ReactNode
   /** 画面Cの保険の知らせ（13.4節）。送る区画の先頭に、あるときだけ出す。 */
@@ -95,7 +97,7 @@ function fieldValue(d: Demographics, field: string): string {
 const PERM_APPOINTMENT_VIEW = 'appointment.manage.view'
 const PERM_APPOINTMENT_NUTRITION_VIEW = 'appointment.manage.nutrition.view'
 
-export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, guideSource = null, onGuideSourceClosed, onShowEncounter, onSearch, onOpenHistory, background, insurance, insuranceNotice }: Props) {
+export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, guideSource = null, onGuideSourceClosed, onShowEncounter, onSearch, onOpenHistory, background, backgroundFormOpen = false, insurance, insuranceNotice }: Props) {
   const canViewAll = useHasPermission(PERM_APPOINTMENT_VIEW)
   const canViewNutrition = useHasPermission(PERM_APPOINTMENT_NUTRITION_VIEW)
   const canViewAppointments = canViewAll || canViewNutrition
@@ -243,7 +245,7 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
               // 患者が違う予約は使わない（起きないはずの食い違い）
               acceptFrom={acceptFrom !== null && acceptFrom.row.patientId === detail.patientId ? acceptFrom : null}
               comparing={compare !== null}
-              otherFormOpen={mode !== 'view' || creatingAppointment}
+              otherFormOpen={mode !== 'view' || creatingAppointment || backgroundFormOpen}
               onDirtyChange={setAcceptDirty}
               onAccepted={rereadAppointments}
               onShowEncounter={onShowEncounter}
