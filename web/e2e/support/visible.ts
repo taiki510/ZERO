@@ -10,8 +10,19 @@ export async function hiddenBecause(target: Locator): Promise<string | null> {
     const boxes = Array.from(range.getClientRects()).filter((r) => r.width > 0 && r.height > 0)
     if (boxes.length === 0 || el instanceof HTMLTextAreaElement || el instanceof HTMLButtonElement) boxes.push(el.getBoundingClientRect())
     const clip = { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight }
+    // position: fixed の要素（窓の後ろの幕）は画面を基準に置かれ、その外側の区画（main など）では切り取られない（CSS の決まり。#823）。
+    // 窓の中の区画での切り取りと、画面の端は、今までどおり数える。transform などで fixed の基準になる祖先があれば、そこからまた数える。
+    let outsideFixed = false
     for (let n: Element | null = el; n !== null && n !== document.documentElement; n = n.parentElement) {
       const style = getComputedStyle(n)
+      if (outsideFixed) {
+        const holdsFixed =
+          [style.transform, style.translate, style.scale, style.rotate, style.perspective, style.filter, style.backdropFilter].some((v) => v !== 'none' && v !== '') ||
+          /transform|translate|scale|rotate|perspective|filter/.test(style.willChange) ||
+          /paint|layout|strict|content/.test(style.contain)
+        if (!holdsFixed) continue
+      }
+      outsideFixed = style.position === 'fixed'
       if (n === el || (style.overflowX === 'visible' && style.overflowY === 'visible')) continue
       const r = n.getBoundingClientRect()
       if (style.overflowX !== 'visible') {
