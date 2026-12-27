@@ -19,7 +19,6 @@ namespace Zero.Api.Tests.Auth;
 /// - 値が空の X-Zero-Screen-User は、「ヘッダーがない」（400）と「一致しない」（401）のどちらでもよい（中継機が空のヘッダーを落とすことがある）。通さないことだけを見る。
 /// - 「type なし」の 401 は、urn:zero: で始まる type がないこと（標準の RFC の URL は付いてよい）。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "1287")]
 [Trait("Req", "NFR-012-3")]
 public sealed class Issue1287SessionUserMatchTests : PatientsTestBase

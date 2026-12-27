@@ -14,7 +14,6 @@ namespace Zero.Api.Tests.Auth;
 /// (1) 答えが <see cref="Issue1287Model"/> の期待と同じ、(2) 書けた行・閲覧の記録・監査の「誰が」は、いつもそのタブが表示している利用者、(3) 断られた操作では DB の何も変わらない、を確かめる。
 /// 落ちたら、種と操作の列（氏名・ID の値は出さない）を文に出す。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "1287")]
 [Trait("Req", "NFR-012-3")]
 [Trait("Req", "NFR-007")]

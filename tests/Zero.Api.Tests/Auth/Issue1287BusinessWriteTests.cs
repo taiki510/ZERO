@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Auth;
 /// 次にログインした人は同じ医療機関の医師と医事職員を兼ね、どの操作もできる（権限や医療機関の違いで断られたのを、照合の効果と取り違えないため）。
 /// 断られて DB の何も変わらないこと（業務の行・監査ログ・拒否の記録・後の利用者の無操作の時刻）と、本人がそのタブでログインし直せば、同じ本文が通ることを見る。
 /// </summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "1287")]
 [Trait("Req", "NFR-012-3")]
 [Trait("Req", "NFR-007")]
@@ -73,7 +72,6 @@ public sealed class Issue1287BusinessWriteTests : Issue541SlipTestBase
 }
 
 /// <summary>SU-3 の続き：記録の版の印刷の記録と、検査結果のファイルの取り込み（JSON でない本文）。準備の部品が別の系統なので、クラスを分けた。</summary>
-[Trait("Status", "Pending")]
 [Trait("Issue", "1287")]
 [Trait("Req", "NFR-012-3")]
 [Trait("Req", "NFR-007")]
