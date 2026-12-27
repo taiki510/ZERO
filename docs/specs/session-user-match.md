@@ -3,7 +3,7 @@
 - チケット：#1287（リスクA）
 - 関連する要求：NFR-012 の3、NFR-007、REQ-701、REQ-704 の1
 - 関連するADR・設計メモ：ADR-0067（この設計の決定）、ADR-0005、`authentication.md` 3・7・9節、`web-shell.md` 2・3節、`authorization.md`、`record-corrections.md` 16.6
-- 状態：設計（未実装）。実装すると `authentication.md`・`web-shell.md` の該当の節を書き直す（9節）
+- 状態：準備（9節の1つ目のPR。画面が利用者を申告する）まで実装。サーバーの照合と画面の扱い（2つ目のPR）は未実装で、いまは申告を送るだけで何も断らない。2つ目を実装すると `authentication.md`・`web-shell.md` の該当の節を書き直す（9節）
 
 ## 1. 目的と、いま起きること
 

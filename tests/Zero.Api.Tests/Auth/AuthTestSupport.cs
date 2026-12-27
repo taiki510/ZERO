@@ -50,6 +50,9 @@ public static class AuthApi
     public const string AntiforgeryCookie = "XSRF-TOKEN";
     public const string AntiforgeryHeader = "X-XSRF-TOKEN";
 
+    /// <summary>画面が表示している利用者の申告（「医療機関コード/利用者ID」。session-user-match.md 3.1節、#1287）。</summary>
+    public const string ScreenUserHeader = "X-Zero-Screen-User";
+
     /// <summary>
     /// 認証なしで応答してよいエンドポイント（NFR-001 の3）。死活確認など患者情報を含まないものだけ。
     /// 実装側にも同じ一覧がコードとして明示されること（受入条件3）。
@@ -121,6 +124,7 @@ public static class Totp
 /// <summary>
 /// ブラウザの代わり。Cookie を自分で保つので、「再読み込み」「別のタブ」（同じ入れ物で呼び直す）と、
 /// 「Cookie の値を別の端末に持ち出す」（<see cref="CopyCookies"/>）を区別して試せる。
+/// 画面と同じに、表示している利用者をヘッダーで申告する（session-user-match.md 3.1節。#1287）。
 /// </summary>
 public sealed class Browser
 {
@@ -128,9 +132,15 @@ public sealed class Browser
     private readonly Dictionary<string, string> _jar;
 
     public Browser(HttpClient client, IDictionary<string, string>? cookies = null)
+        : this(client, cookies is null ? [] : new Dictionary<string, string>(cookies), null)
+    {
+    }
+
+    private Browser(HttpClient client, Dictionary<string, string> jar, string? screenUser)
     {
         _client = client;
-        _jar = cookies is null ? [] : new Dictionary<string, string>(cookies);
+        _jar = jar;
+        ScreenUser = screenUser;
     }
 
     public IReadOnlyDictionary<string, string> Cookies => _jar;
@@ -138,13 +148,29 @@ public sealed class Browser
     /// <summary>このブラウザがつなぐアプリの DB（準備で直接書く試験用の部品が使う。#84 の PutRolesAsync）。</summary>
     public TestDatabase? Database { get; init; }
 
+    /// <summary>
+    /// この画面が表示している利用者（「医療機関コード/利用者ID」）。まだ決まっていなければ null（ヘッダーを付けずに送る）。
+    /// 成功したログインの応答でその利用者になり（画面は別の利用者のログインでページを読み込み直す）、
+    /// セッションの確認の応答では、まだ決まっていないときだけ決まる（起動時の確認。後の確認では替わらない）。
+    /// </summary>
+    public string? ScreenUser { get; private set; }
+
     /// <summary>いまの Cookie をそのまま持った別のブラウザ（盗まれた Cookie の再利用を試す）。</summary>
-    public Browser CopyCookies() => new(_client, _jar) { Database = Database };
+    public Browser CopyCookies() => new(_client, new Dictionary<string, string>(_jar), ScreenUser) { Database = Database };
 
     /// <summary>同じ入れ物（HTTP クライアント）で、指定した Cookie だけを持つ別のブラウザ。</summary>
-    public Browser WithCookies(IDictionary<string, string> cookies) => new(_client, cookies) { Database = Database };
+    /// <param name="showing">Cookie の持ち主のブラウザ。表示している利用者を引き継ぐ（省くと、このブラウザのもの）。</param>
+    public Browser WithCookies(IDictionary<string, string> cookies, Browser? showing = null) =>
+        new(_client, new Dictionary<string, string>(cookies), (showing ?? this).ScreenUser) { Database = Database };
+
+    /// <summary>
+    /// 同じブラウザの別のタブ。Cookie の入れ物は共有し（どちらかのログイン・ログアウトが両方に効く）、表示している利用者はタブごとに持つ。
+    /// 片方で別の利用者がログインすると、もう片方は前の利用者を表示したままの「前のタブ」になる。
+    /// </summary>
+    public Browser OpenTab() => new(_client, _jar, ScreenUser) { Database = Database };
 
     /// <param name="antiforgeryToken">ヘッダーに付けるトークンを指定の値にする（別のブラウザのトークンを付ける試験）。</param>
+    /// <param name="extraHeader">足すヘッダー。<see cref="AuthApi.ScreenUserHeader"/> を渡すと、いまの利用者の代わりにその値だけを送る。</param>
     public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, bool withAntiforgery = true, string? antiforgeryToken = null, (string Name, string Value)? extraHeader = null)
     {
         using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
@@ -152,6 +178,9 @@ public sealed class Browser
         if (_jar.Count > 0) request.Headers.Add("Cookie", string.Join("; ", _jar.Select(kv => $"{kv.Key}={kv.Value}")));
         if (antiforgeryToken is not null) request.Headers.Add(AuthApi.AntiforgeryHeader, antiforgeryToken);
         else if (withAntiforgery && _jar.TryGetValue(AuthApi.AntiforgeryCookie, out var token)) request.Headers.Add(AuthApi.AntiforgeryHeader, token);
+        // ログインとセッションの確認には付けない（画面の出口と同じ。session-user-match.md 4.1節の1）。
+        if (ScreenUser is { } screenUser && path is not (AuthApi.Login or AuthApi.Session) && extraHeader?.Name != AuthApi.ScreenUserHeader)
+            request.Headers.Add(AuthApi.ScreenUserHeader, screenUser);
         if (body is HttpContent raw) request.Content = raw; // 形の崩れた本文をそのまま送る試験（#221）
         else if (body is not null) request.Content = JsonContent.Create(body);
 
@@ -168,7 +197,29 @@ public sealed class Browser
             if (value.Length == 0 || expired) _jar.Remove(name); else _jar[name] = value;
         }
 
+        if (path == AuthApi.Login || (path == AuthApi.Session && ScreenUser is null)) ScreenUser = await UserOfAsync(response) ?? ScreenUser;
         return response;
+    }
+
+    /// <summary>セッションの応答（業務画面に進める 200、ロック中の 200、新しいパスワードが要る 403）の利用者。ほかの応答は null。</summary>
+    private static async Task<string?> UserOfAsync(HttpResponseMessage response)
+    {
+        if (response.StatusCode is not (HttpStatusCode.OK or HttpStatusCode.Forbidden)) return null;
+        // 本文は読み込み済み（SendAsync の既定）なので、試験がもう一度読める。
+        var text = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+        JsonNode? body;
+        try
+        {
+            body = JsonNode.Parse(text);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+
+        return body is JsonObject o && o["tenantCode"]?.GetValue<string>() is { } tenant && o["userId"]?.GetValue<string>() is { } user
+            ? $"{tenant}/{user}"
+            : null;
     }
 
     public Task<HttpResponseMessage> GetAsync(string path) => SendAsync(HttpMethod.Get, path);

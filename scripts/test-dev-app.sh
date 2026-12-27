@@ -463,8 +463,11 @@ check "api：ログインが続いていれば入り直さない（同じ刻み�
   '[[ $st -eq 0 ]] && ! grep -q "api/auth/login" "$work/log.curl" && curl_called "-X GET"'
 check "api：URL は、このアプリ（compose が出した 127.0.0.1 のポート）の api/ の下" 'grep -qF "http://127.0.0.1:43210/api/patients" "$work/log.curl"'
 check "api：GET には偽造リクエスト対策のトークンを付けない" '! grep -q "X-XSRF-TOKEN" "$work/log.curl"'
+check "api：GET にも、画面の利用者（医療機関コード/利用者ID）の申告を付ける（#1287）" \
+  'grep -F "api/patients" "$work/log.curl" | grep -qF "X-Zero-Screen-User: kakuu-dev/dev-doctor"'
 FAKE_SESSION=200 run_api --as dev-nurse POST /api/patients '{"name":"x"}'
 check "api：--as の利用者で、利用者ごとのログインの記録を使う" '[[ -f "$c/.dev-app/api/dev-nurse.cookies" ]]'
+check "api：--as の利用者を申告する（#1287）" 'grep -F "api/patients" "$work/log.curl" | grep -qF "X-Zero-Screen-User: kakuu-dev/dev-nurse"'
 check "api：GET 以外は、記録のトークンを X-XSRF-TOKEN に付け、本文を JSON で送る" \
   'curl_called "-X POST -H X-XSRF-TOKEN:" && grep -qF "Content-Type: application/json" "$work/log.curl" && curl_called "--data-binary"'
 mkdir -p "$c/.dev-app/tasks"

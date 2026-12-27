@@ -16,6 +16,9 @@
 //   POST /api/auth/logout  ：サーバーのセッションを終える（204）
 //   POST /api/auth/password：body { currentPassword, newPassword }（204）
 // POST にはヘッダー X-XSRF-TOKEN（Cookie の XSRF-TOKEN の値）を付ける（ログインの偽造の対策を含む）。
+// このヘッダーと、画面が表示している利用者の申告（X-Zero-Screen-User）は、通信の出口（http.ts）が付ける。
+// ログインとセッションの確認には、利用者を申告しない（docs/specs/session-user-match.md 4.1 の1）。
+import { sendRequest } from './http'
 
 /** ログイン中の利用者の情報。サーバーの応答を検証したものだけをこの型にする。 */
 export type Session = {
@@ -171,26 +174,12 @@ async function readState(response: Response): Promise<SessionState> {
 
 /** いまのセッションの状態を問い合わせる。未ログイン・失効なら UnauthorizedError。 */
 export async function fetchSessionState(signal?: AbortSignal): Promise<SessionState> {
-  const response = await fetch('/api/auth/session', { signal, credentials: 'same-origin' })
+  const response = await sendRequest('/api/auth/session', { signal, anonymous: true })
   return readState(response)
 }
 
-/** 偽造リクエスト対策のトークン（サーバーが Cookie の XSRF-TOKEN で渡す）。なければ空。 */
-export function requestToken(): string {
-  for (const part of document.cookie.split(';')) {
-    const [name, ...rest] = part.trim().split('=')
-    if (name === 'XSRF-TOKEN') return decodeURIComponent(rest.join('='))
-  }
-  return ''
-}
-
-function post(url: string, body: unknown = {}): Promise<Response> {
-  return fetch(url, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': requestToken() },
-    body: JSON.stringify(body),
-  })
+function post(url: string, body: unknown = {}, anonymous = false): Promise<Response> {
+  return sendRequest(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), anonymous })
 }
 
 /** ログインの入力。パスワードとワンタイムコードは送るだけで、保存領域（localStorage・sessionStorage・Cookie）には書かない。 */
@@ -209,7 +198,7 @@ export type Credentials = {
  * パスワードの変更）は、失効の後は認可が先に 401 にするので取り直さない（401 でログイン画面に移る）。
  */
 async function refreshRequestToken(): Promise<void> {
-  await fetch('/api/auth/session', { credentials: 'same-origin' })
+  await sendRequest('/api/auth/session', { anonymous: true })
 }
 
 /**
@@ -219,7 +208,7 @@ async function refreshRequestToken(): Promise<void> {
  */
 export async function login(credentials: Credentials): Promise<Session> {
   await refreshRequestToken()
-  const state = await readState(await post('/api/auth/login', credentials))
+  const state = await readState(await post('/api/auth/login', credentials, true))
   if (state.kind === 'passwordChange') throw new PasswordChangeRequiredError(state.user)
   if (state.kind !== 'active') throw new UnexpectedResponseError('ログインの応答の形が違います')
   return state.session

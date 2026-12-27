@@ -17,7 +17,7 @@
 import type { Browser, Page } from '@playwright/test'
 import { waitBeforeDayChange, appointmentTimes } from './support/caseClock.ts'
 import { caseMeter, formatCounts } from './support/caseMeter.ts'
-import { appUrl, type DevUserId, loginByScreen, restrictToApp } from './support/devApp.ts'
+import { apiHeaders, appUrl, loginByScreen, restrictToApp, type DevUserId } from './support/devApp.ts'
 import { expect, test } from './support/test.ts'
 
 test.use({ viewport: { width: 1366, height: 768 } })
@@ -25,10 +25,9 @@ test.use({ viewport: { width: 1366, height: 768 } })
 type Json = Record<string, unknown>
 
 async function api(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: Json }> {
-  const token = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
   const response = await page.request.fetch(path, {
     method,
-    headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'application/json' },
+    headers: { ...(await apiHeaders(page)), 'Content-Type': 'application/json' },
     data: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await response.text()

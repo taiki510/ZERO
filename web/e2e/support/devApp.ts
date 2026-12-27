@@ -171,6 +171,22 @@ export async function unlockByScreen(page: Page, userId: DevUserId = 'dev-doctor
 }
 
 /**
+ * 通し試験が、そのページでログインしている利用者として API を直接呼ぶとき（page.request）に付けるヘッダー。
+ * 偽造リクエスト対策のトークンと、画面が表示している利用者の申告（docs/specs/session-user-match.md 3.1。#1287）。
+ * 画面の出口（web/src/auth/http.ts）と同じものを付ける。読み（GET）にも申告が要るので、読むときも使う。
+ * ログインしていなければ、申告は付かない。試験の側でヘッダーを組み立てず、必ずこれを使う。
+ */
+export async function apiHeaders(page: Page): Promise<Record<string, string>> {
+  const response = await page.request.get(`${appUrl()}api/auth/session`)
+  const user = (await response.json().catch(() => null)) as { tenantCode?: string; userId?: string } | null
+  const token = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
+  return {
+    'X-XSRF-TOKEN': token,
+    ...(user?.tenantCode === undefined || user.userId === undefined ? {} : { 'X-Zero-Screen-User': `${user.tenantCode}/${user.userId}` }),
+  }
+}
+
+/**
  * 無操作のロックを起こす。ページの時計（page.clock.install をページを開く前に呼んでおく）を、
  * サーバーが答えた自動ロックの時間より先へ進める。
  */

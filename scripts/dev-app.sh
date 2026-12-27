@@ -806,6 +806,8 @@ cmd_api() {
     [[ -n "$token" ]] || die "偽造リクエスト対策のトークンがありません（ログインの記録 $jar を消して試し直してください）"
     args+=(-H "X-XSRF-TOKEN: $token")
   fi
+  # 画面と同じに、表示している利用者を「医療機関コード/利用者ID」で申告する（docs/specs/session-user-match.md 3.1。#1287）
+  args+=(-H "X-Zero-Screen-User: $DEV_TENANT/$user")
   if [[ -n "$body" ]]; then
     args+=(-H 'Content-Type: application/json')
     if [[ "$body" == @* ]]; then

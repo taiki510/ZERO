@@ -12,15 +12,14 @@
 import type { Browser, Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
-import { appUrl, loginByScreen, restrictToApp, type DevUserId } from './support/devApp.ts'
+import { apiHeaders, appUrl, loginByScreen, restrictToApp, type DevUserId } from './support/devApp.ts'
 import { expectSeen } from './support/visible.ts'
 
 test.use({ viewport: { width: 1366, height: 768 } })
 
 type Json = Record<string, unknown>
 async function apiOk(page: Page, method: string, path: string, body?: unknown): Promise<Json> {
-  const token = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
-  const response = await page.request.fetch(path, { method, headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'application/json' }, data: body === undefined ? undefined : JSON.stringify(body) })
+  const response = await page.request.fetch(path, { method, headers: { ...(await apiHeaders(page)), 'Content-Type': 'application/json' }, data: body === undefined ? undefined : JSON.stringify(body) })
   const text = await response.text()
   expect(response.status(), `${method} ${path}`).toBeLessThan(400)
   return (text === '' ? {} : JSON.parse(text)) as Json

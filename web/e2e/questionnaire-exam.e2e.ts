@@ -11,7 +11,7 @@
 import type { Browser, Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
-import { appUrl, loginByScreen, restrictToApp, type DevUserId } from './support/devApp.ts'
+import { apiHeaders, appUrl, loginByScreen, restrictToApp, type DevUserId } from './support/devApp.ts'
 import { resizeAndSettle } from './support/layout.ts'
 import { png } from './support/png.ts'
 
@@ -20,10 +20,9 @@ test.use({ viewport: { width: 1366, height: 768 } })
 type Json = Record<string, unknown>
 
 async function apiOk(page: Page, method: string, path: string, body?: unknown): Promise<Json> {
-  const token = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
   const response = await page.request.fetch(path, {
     method,
-    headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'application/json' },
+    headers: { ...(await apiHeaders(page)), 'Content-Type': 'application/json' },
     data: body === undefined ? undefined : JSON.stringify(body),
   })
   expect(response.status(), `${method} ${path}`).toBeLessThan(400)
@@ -187,9 +186,8 @@ test('V-QI-11・V-04（血圧の値だけ）・HZ-408：確認済みのあとに
   const chief = { itemId: itemOf('chief_complaint'), text: 'のどが渇く。体がだるい。夜中に何度もトイレに起きる。足の先がしびれて、階段を上るとふらつく' }
   const medication = itemOf('current_medications')
   // 画像を1枚添付する（まとまりの「画像 1枚・問診票を見る」の行を出す）
-  const token = (await c.context().cookies()).find((x) => x.name === 'XSRF-TOKEN')?.value ?? ''
   const attached = await c.request.fetch(`${path}/images?${String(new URLSearchParams({ patientId, encounterId, expectedChangeNumber: '1', kind: 'questionnaire', requestId: crypto.randomUUID() }))}`, {
-    method: 'POST', headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'image/png' }, data: png(0xc0),
+    method: 'POST', headers: { ...(await apiHeaders(c)), 'Content-Type': 'image/png' }, data: png(0xc0),
   })
   expect(attached.status(), '画像の添付').toBe(201)
 
