@@ -942,19 +942,27 @@ describe('#822 L1 レセコンの受付：日付の欄と、読めなかった�
 // ---------------------------------------------------------------------------
 
 describe('#822 L2 照らし合わせる：くい違いと操作の見せ方（HZ-108）', () => {
-  it('識別情報がくい違う行は、並べた表に注意の印（data-mark="caution"）を出し、作る・結び付ける操作を出さない', async () => {
-    scene({ rows: () => [receiptRow('RS0001', '09:02', taro, { identityMatch: 'mismatch', receiptIdentity: { nameKana: 'カクウ　タロウ', birthDate: '1975-05-05' } })] })
+  // どの項目が違うかは、画面で比べ直さない（サーバーの identityMatch だけを使う。billing-link-m3.md 6.4）。印は「照らし合わせ」の行の文に付く。
+  it.each<[string, string, string, boolean]>([
+    ['', 'mismatch', '合わない', true],
+    ['', 'not_comparable', '比べられない', true],
+    ['【回帰】', 'match', '合う', false],
+  ])('%sサーバーの照らし合わせの結果が %s なら、並べた表の「照らし合わせ」の行は「%s」（注意の印：%s）。合わない・比べられないなら、作る・結び付ける操作を出さない', async (_mark, identityMatch, text, caution) => {
+    const same = identityMatch === 'match'
+    scene({ rows: () => [receiptRow('RS0001', '09:02', taro, { identityMatch, ...(same ? {} : { receiptIdentity: { nameKana: 'カクウ　タロウ', birthDate: identityMatch === 'mismatch' ? '1975-05-05' : null } }) })] })
     await openL1()
     await loaded()
     fireEvent.click(rowOf('RS0001'))
     fireEvent.click(within(band()!).getByRole('button', { name: '照らし合わせる' }))
     const table = await screen.findByRole('table', { name: /並べた表/ })
-    // どの項目が違うかは、その行に印が付いて分かる
-    const birth = within(table)
+    const result = within(table)
       .getAllByRole('row')
-      .find((r) => flat(r).includes('1980/01/01') && flat(r).includes('1975/05/05'))
-    expect(birth?.querySelector('[data-mark="caution"]')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'ZERO の受付を作る' })).toBeNull()
+      .find((r) => flat(r).startsWith('照らし合わせ'))
+    expect(flat(result)).toContain(text)
+    const mark = result?.querySelector('[data-mark="caution"]') ?? null
+    expect(mark !== null).toBe(caution)
+    if (caution) expect(flat(mark)).toContain(text)
+    expect(screen.queryByRole('button', { name: 'ZERO の受付を作る' }) !== null).toBe(same)
     expect(screen.queryByRole('button', { name: /に結び付ける$/ })).toBeNull()
   })
 
