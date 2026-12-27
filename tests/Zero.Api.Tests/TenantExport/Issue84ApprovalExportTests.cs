@@ -22,8 +22,8 @@ public sealed class Issue84ApprovalExportTests : TenantExportTestBase
     private const string RequestFile = "access/staff_change_request.ndjson";
     private const string DecisionFile = "access/staff_change_decision.ndjson";
 
-    /// <summary>申請と承認を足す直前の形の版（実装A）。</summary>
-    private const int VersionBeforeApproval = 36;
+    /// <summary>申請と承認を足す直前の形の版（tenant-export.md 5.4節。版36が実装A、版37が #550 の D、版38が申請と承認）。</summary>
+    private const int VersionBeforeApproval = 37;
 
     private const string NobodyId = "d0000000-0000-4000-8000-0000000000d0";
     private const string Secret = "本人の家庭の事情のため（試験）"; // 理由は自由記述。断りの出力に出してはいけない
@@ -71,7 +71,7 @@ public sealed class Issue84ApprovalExportTests : TenantExportTestBase
 
     /// <summary>
     /// 14節の状態のうち実装Bで作れるものの全部：期限切れ・申請者が降格した・却下・取り下げ・適用済みの職種・無効になった管理者・無効から戻った人・停止中の人・
-    /// 承認済みの兼務・承認済みの権限の設定・承認待ち（資格情報の版が 0 でない申請者のものも）。
+    /// 承認済みの兼務・兼務で自分が承認した職種・承認済みの権限の設定・承認待ち（資格情報の版が 0 でない申請者のものも）。
     /// </summary>
     private async Task<Seed> SeedAsync()
     {
@@ -102,6 +102,7 @@ public sealed class Issue84ApprovalExportTests : TenantExportTestBase
         await StaffUsage.DisableOkAsync(Root, a, staff[4].StaffId);
         await OkAsync(StaffApproval.ApproveAsync(b, await RequestUsageAsync(a, staff[4], StaffUsage.Active)));
         await StaffUsage.SuspendOkAsync(Root, a, staff[5].StaffId);
+        await RequestAsync(b, staff[7], Role.Clerk); // 守る変更でない申請の承認待ち。兼務を許した後だと、すぐ適用されて（200）承認待ちにならない（4.4）
         using (var policy = await StaffApproval.PutPolicyAsync(a, true, 0)) await OkAsync(StaffApproval.ApproveAsync(b, await StaffApproval.AcceptedIdAsync(policy)));
         await ExecAsync(Root.Database,
             """
@@ -118,7 +119,7 @@ public sealed class Issue84ApprovalExportTests : TenantExportTestBase
             SELECT tenant_id, id, 'approved', requested_by, @b, now(), 'other_admin' FROM access.staff_change_request WHERE tenant_id = @t AND kind = 'permission_setting' ORDER BY id LIMIT 1
             """, ("t", tenant.Id), ("b", await StaffUsage.UserIdAsync(Root, bStaff.StaffId)));
         var pending = await RequestAsync(a, staff[6], Role.Nurse, Role.Admin);
-        await RequestAsync(b, staff[7], Role.Clerk);
+        await OkAsync(StaffApproval.PutRolesAsync(a, staff[8].StaffId, 0, Secret, Role.Clerk)); // 兼務なので、自分で承認してすぐ適用される
         return new Seed(tenant, aStaff, bStaff, staff[3], staff[6], demoted, disabledAdmin, applied, disable, pending);
     }
 
@@ -136,6 +137,7 @@ public sealed class Issue84ApprovalExportTests : TenantExportTestBase
     {
         var s = await SeedAsync();
         var before = await ApprovalRowsAsync(Root.Database, s.Tenant.Id);
+        Assert.Equal(2, before.Count(r => r.Contains("\"approval_kind\": \"self\"", StringComparison.Ordinal))); // 自分で承認した決定と、その職種の履歴も往復に入っている
         var folder = await ExportOkAsync(s.Tenant);
         var target = await NewTargetAsync();
 
