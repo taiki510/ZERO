@@ -19,7 +19,7 @@ import { QuotationBox, QuotationItem } from './QuotationParts'
 import { groupQuotations, valueText, type Quotation } from './quotations'
 import { RecordPaper } from './RecordPaper'
 import { printPurposes, printVersion, purposeText, type PrintBody, type PrintedPaper, type PrintPurpose } from './recordPrintApi'
-import { beforePrintText, labName, paperMatches, printStateText, recordTitle, registrationChangeTexts, texts } from './recordPrintText'
+import { beforePrintText, labName, paperMatches, paperStateNotice, printStateText, recordTitle, registrationChangeTexts, texts } from './recordPrintText'
 import styles from './RecordPrint.module.css'
 
 /** 窓が消えた後に届いた結果のうち、知らせるもの。断られた（記録がない）ものは知らせない。 */
@@ -48,7 +48,7 @@ type Phase =
   | { readonly kind: 'unknown' }
   /** もう送れない（閉じるだけ）。 */
   | { readonly kind: 'stopped' }
-  | { readonly kind: 'printing'; readonly paper: PrintedPaper }
+  | { readonly kind: 'printing'; readonly paper: PrintedPaper; readonly changed: string | null }
 
 type Props = {
   readonly patient: PatientDetail
@@ -60,7 +60,8 @@ type Props = {
   readonly use: PrintUse
   readonly onClose: () => void
   /** 印刷の画面を閉じた（刷ったか、やめたかは分からない）。 */
-  readonly onPrinted: (purpose: PrintPurpose, at: Date) => void
+  /** changed は、窓で見た版の状態と紙の状態が違うときの知らせ（同じなら null）。 */
+  readonly onPrinted: (purpose: PrintPurpose, at: Date, changed: string | null) => void
   /** 窓が読み直した中身（窓の後ろの版の表示を、窓と同じ中身にする）。 */
   readonly onReread: (list: RecordVersions, content: VersionContent) => void
   readonly onOpenLabReport?: (reportId: string) => void
@@ -134,8 +135,9 @@ export function RecordPrintDialog({ patient, recordId, versionId, versionNumber,
   })
   useEffect(() => {
     if (phase.kind !== 'printing') return
+    const { changed } = phase
     const { printId } = phase.paper
-    const after = () => afterRef.current(sent.current?.purpose ?? 'other', new Date())
+    const after = () => afterRef.current(sent.current?.purpose ?? 'other', new Date(), changed)
     window.addEventListener('afterprint', after)
     if (printed.current !== printId) {
       printed.current = printId
@@ -194,7 +196,7 @@ export function RecordPrintDialog({ patient, recordId, versionId, versionNumber,
     if (result === 'declined') return resend ? setPhase({ kind: 'unknown' }) : refuse('ready', [texts.declined], false)
     if (result.ok) {
       if (!paperMatches(result.value, patient, versionNumber)) return refuse('stopped', [texts.otherPaper], false)
-      return setPhase({ kind: 'printing', paper: result.value })
+      return setPhase({ kind: 'printing', paper: result.value, changed: shown === null ? null : paperStateNotice(result.value, stateOf(shown).text) })
     }
     const { type, status, body: answer } = result.problem
     if (type === 'lab-result-unreviewed') {
@@ -325,10 +327,16 @@ function toggled(prev: ReadonlySet<string>, id: string, on: boolean): ReadonlySe
   return next
 }
 
-/** 刷る記録と版。版の状態は、紙の写しの枠と同じ文。 */
-function Target({ shown: { list, content, recordType } }: { shown: Shown }) {
+/** 窓に出している版の状態（紙の写しの枠と同じ文）。 */
+function stateOf({ list, content }: Shown): { readonly text: string; readonly latest: number } {
   const latest = Math.max(...list.versions.map((v) => v.versionNumber))
-  const state = printStateText(content, list.voiding, latest)
+  return { text: printStateText(content, list.voiding, latest), latest }
+}
+
+/** 刷る記録と版。 */
+function Target({ shown }: { shown: Shown }) {
+  const { content, recordType } = shown
+  const { text: state, latest } = stateOf(shown)
   return (
     <DialogContext>
       <span>

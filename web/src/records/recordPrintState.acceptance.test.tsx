@@ -22,7 +22,7 @@ async function print(records: Rec[], n: number, between: (r: Rec) => void, inclu
   return server
 }
 
-describe('#550 E2a DOC-V21・HZ-004（記録の版の印刷。窓を開いている間の訂正・取消の知らせだけ）', () => {
+describe('#550 E2a DOC-V21・HZ-104（記録の版の印刷。窓を開いている間の訂正・取消の知らせだけ）', () => {
   it.each<[string, (r: Rec) => void, string]>([
     ['訂正された', (r) => r.versions.push(version('訂正')), '写し　訂正済み（第2版に置き換え）'],
     ['取消された', (r) => { r.voided = true }, '写し　取消（2026/12/20）'],

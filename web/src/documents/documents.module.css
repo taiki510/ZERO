@@ -1,0 +1,408 @@
+/* 文書を書く画面（DW）・診察画面の「文書」の面・文書の窓（docs/specs/documents.md 20節。見本 design/mocks/do.css）。 */
+/* 見出しの行と操作の帯は動かず、左の参照と右の欄がそれぞれスクロールする（20.4）。 */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+  background: var(--zero-color-bg);
+}
+
+.head,
+.foot {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.head {
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.foot {
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.sub {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* 確定できない理由と確定のボタンは1組で右端に置く。理由が長くてもボタンは縮めない */
+.finalize {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--zero-space-3);
+  min-width: 24em;
+}
+
+.finalize > button {
+  flex: none;
+}
+
+/* 左が読む面、右が書く面 */
+.grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: var(--zero-panel-gap);
+  padding: var(--zero-panel-gap);
+}
+
+.ref {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: var(--zero-border-width) solid var(--zero-color-border);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-surface);
+  line-height: var(--zero-line-height-dense);
+}
+
+.pane p {
+  margin: 0;
+}
+
+.pane h3 {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+}
+
+.pane .group {
+  margin-top: var(--zero-space-3);
+}
+
+.sheet {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  border: var(--zero-border-width-strong) dashed var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-panel);
+  background: var(--zero-color-draft-subtle);
+}
+
+.sheetHead {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--zero-space-3);
+  align-items: center;
+  padding: var(--zero-space-1) var(--zero-space-3);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border-strong);
+}
+
+.fields {
+  min-height: 0;
+  overflow: auto;
+  padding: 0 var(--zero-space-3) var(--zero-space-3);
+}
+
+.notice {
+  margin: var(--zero-space-2) 0;
+}
+
+.notice:focus-visible,
+.title:focus-visible,
+.line:focus-visible,
+.cand h3:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+/* 欄：左に欄の名前、右に値と出所。1欄を1本の線で区切る */
+.field {
+  display: grid;
+  grid-template-columns: 8.5em minmax(0, 1fr);
+  gap: var(--zero-space-half) var(--zero-space-3);
+  align-items: start;
+  padding: var(--zero-space-2) 0;
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border-control);
+}
+
+.name {
+  padding-top: var(--zero-space-1);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.name small {
+  display: block;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.in {
+  display: grid;
+  gap: var(--zero-space-1);
+  min-width: 0;
+}
+
+.line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  align-items: center;
+}
+
+.item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--zero-space-half) var(--zero-space-2);
+  align-items: center;
+}
+
+.item > div {
+  grid-column: 1 / -1;
+}
+
+.num,
+.date,
+.text {
+  box-sizing: border-box;
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  padding: var(--zero-space-half) var(--zero-space-2);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-size: var(--zero-font-size-body);
+}
+
+.num {
+  width: 5.5em;
+  font-family: var(--zero-font-mono);
+  text-align: right;
+}
+
+.date {
+  width: 8.5em;
+  font-family: var(--zero-font-mono);
+}
+
+.text {
+  display: block;
+  width: 100%;
+  font-family: var(--zero-font-sans);
+  line-height: var(--zero-line-height-body);
+  resize: vertical;
+}
+
+.num:read-only,
+.date:read-only,
+.text:read-only {
+  background: var(--zero-color-surface-muted);
+}
+
+.num[aria-invalid='true'],
+.date[aria-invalid='true'],
+.text[aria-invalid='true'] {
+  border: var(--zero-border-width-strong) solid var(--zero-color-danger);
+}
+
+.num:focus-visible,
+.date:focus-visible,
+.text:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.error {
+  color: var(--zero-color-danger);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 値の出どころと、写したままの札：文字が主。色を付けない（20.5） */
+.origin {
+  font-size: var(--zero-font-size-sub);
+  overflow-wrap: anywhere;
+}
+
+.tag {
+  display: inline-block;
+  border: var(--zero-border-width) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+  padding: 0 var(--zero-space-1);
+  background: var(--zero-color-surface);
+  font-size: var(--zero-font-size-sub);
+  white-space: nowrap;
+}
+
+/* 出所が変わった印：注意の形。「別の患者の値だった」は線を太くする（赤にしない。UI-8-4） */
+.warn {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  border-radius: var(--zero-radius-control);
+  padding: var(--zero-space-1) var(--zero-space-2);
+  background: var(--zero-color-caution-subtle);
+}
+
+.warn > b {
+  color: var(--zero-color-caution);
+}
+
+.strong {
+  border-width: var(--zero-indicator-width);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 前回の計画（写す元）と、差し込む値の候補 */
+.prev {
+  display: grid;
+  grid-template-columns: 1.5em minmax(0, 1fr);
+  gap: var(--zero-space-half) var(--zero-space-2);
+  align-items: start;
+  padding: var(--zero-space-2) 0;
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.bottom {
+  position: sticky;
+  bottom: calc(-1 * var(--zero-space-2));
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  align-items: center;
+  padding: var(--zero-space-2) 0;
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+
+.cand {
+  display: grid;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) 0;
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+}
+
+.cand h3 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--zero-space-2);
+  align-items: baseline;
+}
+
+.candRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--zero-space-2);
+  align-items: center;
+  padding: var(--zero-space-1) 0;
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.candRow > .origin {
+  grid-column: 1;
+}
+
+.candRow > button,
+.candRow > .tag {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+}
+
+/* 読むだけの中身の表 */
+.content {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.content th,
+.content td {
+  padding: var(--zero-table-cell-padding-y) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  line-height: var(--zero-line-height-dense);
+  overflow-wrap: anywhere;
+  text-align: left;
+  vertical-align: top;
+}
+
+.content th {
+  width: 9em;
+  background: var(--zero-color-surface-muted);
+}
+
+/* 改行を入れた文は、読む所でも改行を残す */
+.contentText {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+/* 窓の中 */
+.dialogBody {
+  display: grid;
+  gap: var(--zero-space-3);
+  align-content: start;
+}
+
+.dialogBody p {
+  margin: 0;
+}
+
+.checks {
+  display: grid;
+  gap: var(--zero-space-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.checks legend {
+  padding: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.check {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: baseline;
+}
+
+/* 診察画面の「文書」の面 */
+.examPane {
+  display: grid;
+  gap: var(--zero-space-2);
+  align-content: start;
+  padding: var(--zero-space-2) 0;
+}
+
+.examPane p {
+  margin: 0;
+}
+
+.examRow {
+  display: grid;
+  gap: var(--zero-space-half);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  background: var(--zero-color-surface);
+}
+
+/* 設定の月数を過ぎたことだけを、注意の形で示す（事実だけ。20.3） */
+.over {
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  border-radius: var(--zero-radius-control);
+  padding: 0 var(--zero-space-1);
+  color: var(--zero-color-caution);
+  font-weight: var(--zero-font-weight-bold);
+}
