@@ -242,8 +242,9 @@ button.danger {
 /*
  * ---- 受付一覧の形（画面R1 から始まった一覧の形）と受付の段（画面R2）・取消のダイアログ（画面R3）。docs/specs/visit-flow.md 14.3〜14.5節 ----
  * 受付一覧（R1）そのものは #819 で器に載せ替え、reception/ReceptionListScreen.module.css と共通部品に移した。
- * ここに残る reception-*・selected-band*・selected-row・cancelled-row・billing-attention・row-marks は、予約一覧・レセコンの受付・
- * 患者の予約・継続管理の一覧などがまだ使っている（それぞれの画面の載せ替えで移す）。
+ * 予約一覧（AP1）も #823 で載せ替え、appointments/AppointmentListScreen.module.css に移した。
+ * ここに残る reception-*・selected-band*・selected-row・cancelled-row・billing-attention・row-marks は、レセコンの受付・
+ * 患者の予約（画面Cの中の節）・継続管理の一覧などがまだ使っている（それぞれの画面の載せ替えで移す）。
  */
 .reception-head {
   display: flex;
@@ -479,30 +480,9 @@ fieldset.form-row > legend.label {
   font-variant-numeric: tabular-nums;
 }
 
-/* 予約一覧の「要対応」「要確認」の行（appointments.md 13.3）。文字に加えて注意の枠を状態の列に付け、行の左端にも印の線を引く（赤は使わない。UI-8-4）。 */
+/* 患者の予約（画面AP2）の「要対応」「要確認」の行（appointments.md 13.3。予約一覧は #823 で器に載せ替えた）。文字に加えて注意の枠を状態の列に付け、行の左端にも印の線を引く（赤は使わない。UI-8-4）。 */
 .attention-row > td:first-child {
   border-left: 4px solid #1a1a1a;
-}
-
-/* 本人の確かめ（HZ-205。13.5・13.6）の枠と、ダイアログの使い分けの文。 */
-.birth-check .form-row {
-  margin-bottom: 0.25rem;
-}
-
-.dialog-notes {
-  margin: 0.25rem 0 0.5rem;
-  padding-left: 1.25rem;
-}
-
-.date-input {
-  width: 8.5rem;
-}
-
-.appointment-attention {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem 1rem;
-  align-items: center;
 }
 
 /* 帯2のアレルギーの表示（#89。docs/specs/patient-background.md 13.3節）。文は省略せずに折り返す（UI-8-6）。

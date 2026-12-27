@@ -1,0 +1,273 @@
+/*
+ * 予約一覧（画面AP1）。器は受付一覧と同じ一覧の型（docs/specs/experience-design.md 4節・5.3、visual-design.md 6節。#823 の画面の設計）。
+ * 本体の高さいっぱいに置き（Workspace の mainWork）、上から ①見出しの行 ②日付と担当医の行 ③知らせ ④一覧 ⑤選んだ行の帯。
+ * ページはスクロールさせず、④の区画だけが縦横にスクロールする。①②③⑤は動かない。値は受付一覧（ReceptionListScreen.module.css）にそろえる。
+ */
+.screen {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--zero-color-bg);
+}
+
+/* ① 見出しの行：1段目に画面の名前・件数、2段目に何時時点・読み直し・要対応と要確認の件数 */
+.head {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+/* 項目の間でだけ折り返す（項目の中では折り返さない） */
+.headLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  line-height: var(--zero-line-height-dense);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-1);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.headItem {
+  white-space: nowrap;
+}
+
+/* 要対応・要確認の件数：太字の文字（件数の読み取り失敗も同じ形で、0件と見分ける文にする） */
+.attention {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--zero-space-2);
+  font-weight: var(--zero-font-weight-bold);
+  white-space: nowrap;
+}
+
+/* 状態の列が留まっていないときの補足（注意の知らせにしない。淡い文字） */
+.pinNote {
+  color: var(--zero-color-text-muted);
+}
+
+.asOf {
+  color: var(--zero-color-text-muted);
+  white-space: nowrap;
+}
+
+/* ② 日付と担当医の行 */
+.filters {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--zero-space-1) var(--zero-space-5);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  background: var(--zero-color-surface);
+}
+
+.dates {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--zero-space-2);
+}
+
+/* 日付の欄と、その下の誤りの文 */
+.dateField {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-half);
+}
+
+.filter {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--zero-space-2);
+  white-space: nowrap;
+}
+
+.control {
+  box-sizing: border-box;
+  min-height: var(--zero-control-height);
+  padding: 0 var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-surface);
+  color: var(--zero-color-text);
+  font-family: var(--zero-font-sans);
+  font-size: var(--zero-font-size-body);
+  /* 欄の幅は、選んでいる値の長さに合わせる（受付一覧と同じ）。日付の欄は .date が幅を決める */
+  field-sizing: content;
+}
+
+.control:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+/* 日付の欄：2026/12/06 が入る幅。数字の幅をそろえる */
+.date {
+  field-sizing: fixed;
+  width: calc(var(--zero-font-size-body) * 7.5);
+  font-variant-numeric: tabular-nums;
+}
+
+.date[aria-invalid='true'] {
+  border: var(--zero-border-width-strong) solid var(--zero-color-safety);
+}
+
+.dateError {
+  color: var(--zero-color-safety);
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* ③ 知らせ：一覧の区画の上に置き、一覧と一緒にスクロールさせない（出ている間は一覧が短くなる） */
+.notices {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-2) var(--zero-space-4) 0;
+}
+
+/* ④ 一覧：残りの高さを取り、この区画の中だけを縦横にスクロールする。列の見出しは表の部品が上に留める */
+.list {
+  /* ますの余白は受付一覧と同じ（1366 の幅で、患者を見分ける列と右の端に留める状態の列の両方を収める） */
+  --zero-table-cell-padding-y: var(--zero-space-half);
+  --zero-table-cell-padding-x: var(--zero-space-1);
+  flex: 1 1 auto;
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  /* ↑ で行を移ったとき、選んだ行が留めた列の見出しの下に隠れない分 */
+  scroll-padding-block-start: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense) + var(--zero-space-2));
+  background: var(--zero-color-surface);
+}
+
+/*
+ * 行の高さを、選んだときの高さ（「選択中」と中身の2段）にそろえておく。選んで行が伸びると下の行がずれ、
+ * 続けて押した2回目が隣の行に当たって、別の患者の予約を選びうる（HZ-010）。
+ */
+.list tbody td {
+  height: calc((var(--zero-font-size-body) + var(--zero-font-size-sub)) * var(--zero-line-height-dense));
+}
+
+.message {
+  margin: 0;
+  padding: var(--zero-space-3) var(--zero-space-4);
+  color: var(--zero-color-text-muted);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+/* カナの列：省略せず全角12字で折り返す（受付一覧と同じ。#965） */
+.kana {
+  display: block;
+  width: max-content;
+  max-width: calc(var(--zero-font-size-body) * 12);
+  overflow-wrap: anywhere;
+}
+
+/*
+ * 状態の列の注意の印（「要対応：予約日を過ぎて未処理（予約済み）」）：「（」の前で折り、2段で全部の文字を出す（単語の途中では折らない）。
+ * 幅は、いちばん長い1段（14px の文字14個）と印の余白・枠が入るまで。
+ */
+.list [data-mark='caution'] {
+  width: max-content;
+  max-width: calc(var(--zero-font-size-sub) * 16);
+  white-space: normal;
+  word-break: keep-all;
+}
+
+/* 氏名・カナの長い患者がいて、患者を見分ける列と状態の列が区画に両方入らないとき（表が data-sticky-end-fit="compact" を付ける）：3段に折って列を狭める */
+.list table[data-sticky-end-fit='compact'] [data-mark='caution'] {
+  max-width: calc(var(--zero-font-size-sub) * 12);
+}
+
+/* ⑤ 選んだ行の帯：本体の下に留める。上に 2px の濃い線 */
+.band {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  padding: var(--zero-space-1) var(--zero-space-4);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface);
+}
+
+/* 選んだ行の患者と予約。どの行でも2行分の高さを取り、行を移ってもボタンの位置を変えない */
+.bandIdentity {
+  margin: 0;
+  min-height: calc(var(--zero-font-size-heading-2) * var(--zero-line-height-dense) * 2);
+  font-size: var(--zero-font-size-heading-2);
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+/* 操作を出さない理由（ボタンの上）。理由のない行でも、いちばん長い文（食い違いの文）の高さを取る */
+.bandNote {
+  margin: 0;
+  min-height: calc(var(--zero-font-size-body) * var(--zero-line-height-dense) * 2);
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.bandRequest {
+  color: var(--zero-color-text);
+  font-size: var(--zero-font-size-body);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* ボタンの並び。左に開く・進めるボタン、右の端に［予約を取り消す］（間は刻み5以上。VD-4-2）。選んでいないときも高さを取る */
+.bandActions {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--zero-space-5);
+  min-height: var(--zero-control-height);
+}
+
+.bandOpens {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-2);
+}
+
+/* 高さの低い画面（1366×768・1366×660）：受付一覧と同じく、見出しの行・日付の行・帯の余白を刻みの半分にして一覧へ回す */
+@media (max-height: 800px) {
+  .head {
+    gap: var(--zero-space-half);
+    padding-block: var(--zero-space-half);
+  }
+
+  .filters {
+    padding-block: var(--zero-space-half);
+  }
+
+  .band {
+    gap: var(--zero-space-half);
+    padding-block: var(--zero-space-half);
+  }
+}
+
+/* 1366×660 では、さらに日付と担当医の欄を小さい操作の高さ（28px）にする */
+@media (max-height: 700px) {
+  .control {
+    min-height: var(--zero-control-height-small);
+  }
+}
