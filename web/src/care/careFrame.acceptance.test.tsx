@@ -371,14 +371,205 @@ describe('K1：閉じた日の欄（設計 2節。VD-5-9）', () => {
 
   it.each(['2026/13/40', '2026/02/30', '12月1日', ''])('誤り「%s」では読み直さず、形を欄に書き、前の一覧を残す', async (value) => {
     const { calls, before } = await openClosed()
+    const used = closedDate().value
     fireEvent.change(closedDate(), { target: { value } })
     fireEvent.keyDown(closedDate(), { key: 'Enter' })
     fireEvent.blur(closedDate())
     await settled()
     expect(lists(calls)).toHaveLength(before)
     expect(screenText()).toMatch(/閉じた日は\d{4}\/\d{2}\/\d{2}の形で入れてください。/)
+    expect(screenText(), 'いまの一覧がどの日からか').toContain(`一覧に使う日は${used}のままです。`)
     expect(screen.getByRole('row', { name: /P-0004/ })).toBeTruthy()
     expect(screen.queryByText(/作業はありません/)).toBeNull()
+  })
+})
+
+// ================================================================================================================
+describe('K1：閉じた日が誤ったまま、ほかの操作をしたとき（#825 の画面の設計の答えの2節。UI-6-10・UI-6-11。一覧は、いつも最後に正しく入った日で読む）', () => {
+  /** 閉じた日ごとに別の患者を返す（12/01 から：冬美、12/05 から：初夫、既定の日から：夏男）。どの日の一覧が出ているかを、出ている患者で見分ける。 */
+  const p5 = patientView('P-0005', '架空　初夫', 'カクウ　ハツオ')
+  const byDay = (url: string): Json[] => {
+    if (!url.includes('state=closed')) return listFor(url)
+    return [url.includes('from=2026-12-01') ? closedRow('t-4', p4) : url.includes('from=2026-12-05') ? closedRow('t-5', p5) : closedRow('t-2', p2)]
+  }
+  const typeDay = (value: string) => {
+    closedDate().focus()
+    fireEvent.change(closedDate(), { target: { value } })
+  }
+  const enterDay = (value: string) => {
+    typeDay(value)
+    fireEvent.keyDown(closedDate(), { key: 'Enter' })
+    closedDate().blur()
+  }
+  const wrongText = /閉じた日は\d{4}\/\d{2}\/\d{2}の形で入れてください。一覧に使う日は2026\/12\/01のままです。/
+  const expectNoError = () => expect(screenText()).not.toMatch(/閉じた日は\d{4}|一覧に使う日は/)
+  const expectWrongKept = (value: string) => {
+    expect(closedDate().value, '欄の誤った文字').toBe(value)
+    expect(screenText()).toMatch(wrongText)
+    expect(screen.queryByText(/作業はありません/)).toBeNull()
+  }
+  /** 出ている一覧が、その患者の1行だけであること。 */
+  const expectOnlyRow = (name: RegExp) => {
+    expect(screen.getAllByRole('row', { name: /P-000/ })).toHaveLength(1)
+    expect(screen.getByRole('row', { name })).toBeTruthy()
+  }
+  const from1201 = expect.stringMatching(/state=closed.*from=2026-12-01/)
+
+  /** ［閉じた作業］で、正しい日（2026/12/01。既定の日ではない）を入れて読んだところ。 */
+  async function openFrom1201(over: Server = {}) {
+    const calls = fakeServer({ list: (url) => json(listBody(byDay(url), [toCheck('09')])), ...over })
+    renderWorkspace()
+    await openList()
+    fireEvent.click(filterButton('閉じた作業'))
+    await screen.findByRole('row', { name: /P-0002/ })
+    enterDay('2026/12/01')
+    await screen.findByRole('row', { name: /P-0004/ })
+    await settled()
+    return calls
+  }
+  /** その後に誤った日を入れたところ。 */
+  async function openWrong(value: string, over: Server = {}) {
+    const calls = await openFrom1201(over)
+    const before = lists(calls).length
+    enterDay(value)
+    await settled()
+    expectWrongKept(value)
+    expectOnlyRow(/P-0004/)
+    expect(lists(calls), '誤った日では読み直さない').toHaveLength(before)
+    return { calls, before }
+  }
+  const wrongDays = ['12月1日', ''] as const
+
+  it.each(wrongDays)('誤り「%s」のまま［抽出し直す］を押すと、抽出し、最後に正しく入った日で1回だけ読む。欄の文字と誤りの文は、抽出の間も後も残る', async (value) => {
+    const held = deferred<Response>()
+    const { calls, before } = await openWrong(value, { extraction: (n) => (n === 2 ? held.promise : json({ runId: 'r-1', outcome: 'completed' })) })
+    press('抽出し直す')
+    await waitFor(() => expect(extractions(calls)).toHaveLength(2))
+    await settled()
+    expectWrongKept(value)
+    expect(lists(calls)).toHaveLength(before)
+    await act(async () => held.resolve(json({ runId: 'r-1', outcome: 'completed' })))
+    await screen.findByRole('row', { name: /P-0004/ })
+    await settled()
+    expectWrongKept(value)
+    expectOnlyRow(/P-0004/)
+    expect(extractions(calls)).toHaveLength(2)
+    expect(lists(calls).slice(before)).toEqual([from1201])
+  })
+
+  it.each(wrongDays)('抽出の応答を待つ間に誤り「%s」を入れても、抽出の後に、最後に正しく入った日で1回だけ読む', async (value) => {
+    const held = deferred<Response>()
+    const calls = await openFrom1201({ extraction: (n) => (n === 2 ? held.promise : json({ runId: 'r-1', outcome: 'completed' })) })
+    const before = lists(calls).length
+    press('抽出し直す')
+    await waitFor(() => expect(extractions(calls)).toHaveLength(2))
+    enterDay(value)
+    await settled()
+    expect(lists(calls), '抽出の間は一覧を読まない').toHaveLength(before)
+    await act(async () => held.resolve(json({ runId: 'r-1', outcome: 'completed' })))
+    await screen.findByRole('row', { name: /P-0004/ })
+    await settled()
+    expectWrongKept(value)
+    expectOnlyRow(/P-0004/)
+    expect(lists(calls).slice(before)).toEqual([from1201])
+  })
+
+  it.each(wrongDays)('誤り「%s」のまま、押してある［閉じた作業］をもう一度押すと、最後に正しく入った日で読み直し、欄の文字と誤りの文は残る', async (value) => {
+    const { calls, before } = await openWrong(value)
+    press('閉じた作業', screen.getByRole('group', { name: '絞り込み' }))
+    await waitFor(() => expect(lists(calls).length).toBeGreaterThan(before))
+    await screen.findByRole('row', { name: /P-0004/ })
+    await settled()
+    expectWrongKept(value)
+    expectOnlyRow(/P-0004/)
+    expect(lists(calls).slice(before)).toEqual([from1201])
+  })
+
+  it.each(wrongDays)('誤り「%s」のまま台帳の登録を終えると、その後の一覧も、最後に正しく入った日で読む', async (value) => {
+    const { calls, before } = await openWrong(value)
+    press('登録を終える', screen.getByRole('region', { name: /台帳の要確認/ }))
+    const dialog = await screen.findByRole('dialog', { name: '台帳の登録を終える' })
+    fireEvent.click(within(dialog).getByRole('radio', { name: '死亡' }))
+    press('登録を終える', dialog)
+    await waitFor(() => expect(lists(calls).length).toBeGreaterThan(before))
+    await screen.findByRole('row', { name: /P-0004/ })
+    await settled()
+    expectWrongKept(value)
+    expectOnlyRow(/P-0004/)
+    expect(lists(calls).slice(before)).toEqual([from1201])
+  })
+
+  /** 欄が最後の正しい日に戻り、誤りの文がなく、その日の一覧が出ている。 */
+  const expectBackTo1201 = async (calls: Call[]) => {
+    await screen.findByRole('row', { name: /P-0004/ })
+    await settled()
+    expect(closedDate().value).toBe('2026/12/01')
+    expectNoError()
+    expectOnlyRow(/P-0004/)
+    expect(lists(calls).at(-1)).toEqual(from1201)
+  }
+
+  it.each(wrongDays)('誤り「%s」のまま［自分の作業］を押すと、止めずに切り替わり、欄と誤りの文が消える。［閉じた作業］に戻ると、欄も一覧も最後に正しく入った日', async (value) => {
+    const { calls, before } = await openWrong(value)
+    press('自分の作業', screen.getByRole('group', { name: '絞り込み' }))
+    await screen.findByRole('row', { name: /P-0003/ })
+    await settled()
+    expect(lists(calls).slice(before)).toEqual([expect.stringContaining('assignee=me')])
+    expect(screen.queryByLabelText(/閉じた日/)).toBeNull()
+    expectNoError()
+    expectOnlyRow(/P-0003/)
+    press('閉じた作業', screen.getByRole('group', { name: '絞り込み' }))
+    await expectBackTo1201(calls)
+  })
+
+  it.each(wrongDays.flatMap((value) => [[value, 'そのまま', false], [value, '種類を選び直してから', true]] as const))(
+    '誤り「%s」のまま、%s作業を開いて［一覧に戻る］と、欄も一覧も最後に正しく入った日',
+    async (value, _, chooseKind) => {
+      const { calls } = await openWrong(value)
+      if (chooseKind) {
+        fireEvent.change(screen.getByRole('combobox', { name: '種類' }), { target: { value: 'missed_visit_follow_up' } })
+        expectWrongKept(value)
+      }
+      await openTask(/P-0004/)
+      press('一覧に戻る')
+      await expectBackTo1201(calls)
+    },
+  )
+
+  it.each([
+    ['［抽出し直す］を押す', '抽出し直す'],
+    ['［自分の作業］を押し、［閉じた作業］に戻る', '自分の作業'],
+  ])('新しい正しい日を入れ、Enter を押さずに%sと、最後に出る一覧は新しい日のもの', async (_, name) => {
+    const calls = await openFrom1201()
+    const field = closedDate()
+    typeDay('2026/12/05')
+    expect(document.activeElement, '場面：欄に打っている').toBe(field)
+    press(name) // ここで欄を離れる
+    if (name === '抽出し直す') await waitFor(() => expect(extractions(calls)).toHaveLength(2))
+    else {
+      await screen.findByRole('row', { name: /P-0003/ })
+      press('閉じた作業', screen.getByRole('group', { name: '絞り込み' }))
+    }
+    await screen.findByRole('row', { name: /P-0005/ })
+    await settled()
+    expect(closedDate().value).toBe('2026/12/05')
+    expectNoError()
+    expectOnlyRow(/P-0005/)
+    expect(lists(calls).at(-1)).toMatch(/state=closed.*from=2026-12-05/)
+  })
+
+  it.each([
+    ['新しい日', '2026/12/05', '2026-12-05', /P-0005/],
+    ['最後に正しく入った日と同じ日', '2026/12/01', '2026-12-01', /P-0004/],
+  ])('誤りの後に正しい日（%s）を入れると、誤りの文が消え、その日の一覧が出る', async (_, value, from, shown) => {
+    const { calls } = await openWrong('12月1日')
+    enterDay(value)
+    await screen.findByRole('row', { name: shown })
+    await settled()
+    expect(closedDate().value).toBe(value)
+    expectNoError()
+    expectOnlyRow(shown)
+    expect(lists(calls).at(-1)).toContain(`from=${from}`)
   })
 })
 
@@ -633,6 +824,151 @@ describe('K4：連絡の記録の日付・時刻の欄と、失敗したとき�
     await screen.findByText(/連絡を記録しました/)
     const [a, b] = posts(calls, '/contacts').map((c) => c.body as Json)
     expect(b).toEqual(a)
+  })
+
+  // ---- 書いている間にもう一度［連絡を記録する］を押したとき（#825 の画面の設計の答えの1節。二重に記録しない・入力を黙って消さない） ----
+
+  /** いま出ている書式（2つあれば落ちる）と、その中身。押し直しで作り直されても、画面に出ているものを読む。 */
+  const formNow = () => screen.getByRole('group', { name: /への連絡を記録する/ })
+  const formValues = () => {
+    const form = formNow()
+    const checked = within(form).getAllByRole<HTMLInputElement>('radio').filter((r) => r.checked)
+    return [
+      within(form).getByLabelText<HTMLInputElement>(/試みた日/).value,
+      within(form).getByLabelText<HTMLInputElement>(/時刻/).value,
+      ...checked.map((r) => squeeze(r.closest('label')?.textContent ?? null)),
+      within(form).getByRole<HTMLTextAreaElement>('textbox', { name: /メモ/ }).value,
+    ]
+  }
+  const written = ['2026/12/01', '09:55', '郵送', 'つながらない', '折り返しを依頼（試験）']
+  /** 5つの欄を、どれも開いたときと違う値にする。 */
+  async function openWritten(over: Server = {}) {
+    const opened = await openContact(over)
+    opened.fill('2026/12/01', '09:55')
+    fireEvent.click(within(opened.form).getByRole('radio', { name: '郵送' }))
+    fireEvent.change(within(opened.form).getByRole('textbox', { name: /メモ/ }), { target: { value: written[4] } })
+    expect(formValues(), '場面：5つの欄を書いた').toEqual(written)
+    return opened
+  }
+  const expectFocusOnDate = () => waitFor(() => expect(document.activeElement).toBe(within(formNow()).getByLabelText(/試みた日/)))
+  /** 最初の書き込みだけ answer を返し、2回目からは記録できる。 */
+  const failFirst = (answer: () => Answer): Server => {
+    let first = true
+    return {
+      post: (url) => {
+        if (!url.endsWith('/contacts') || !first) return undefined
+        first = false
+        return answer()
+      },
+    }
+  }
+
+  it('書いている途中でもう一度［連絡を記録する］を押しても、書式は1つのままで5つの値が残り、「試みた日」に戻るだけで、何も送らない', async () => {
+    const { calls } = await openWritten()
+    press('連絡を記録する')
+    await expectFocusOnDate()
+    await settled()
+    expect(formValues()).toEqual(written)
+    expect(posts(calls, '/contacts')).toHaveLength(0)
+    expect(button('連絡を記録する').hasAttribute('aria-expanded'), '押しても閉じないので、開閉のボタンとして読み上げさせない').toBe(false)
+  })
+
+  it('日の形の誤りが出ているときにもう一度［連絡を記録する］を押しても、誤りの文と入れた文字が残る', async () => {
+    const { fill } = await openWritten()
+    fill('12月1日', '09:55')
+    await waitFor(() => expect(screenText()).toMatch(/試みた日は\d{4}\/\d{2}\/\d{2}の形で入れてください。/))
+    press('連絡を記録する')
+    await expectFocusOnDate()
+    await settled()
+    expect(formValues()).toEqual(['12月1日', ...written.slice(1)])
+    expect(screenText()).toMatch(/試みた日は\d{4}\/\d{2}\/\d{2}の形で入れてください。/)
+  })
+
+  it.each<[string, () => Answer]>([
+    ['応答なし', lost],
+    ['500', () => json({}, 500)],
+    ['422 attempted-at-in-future', () => problem(422, 'attempted-at-in-future')],
+  ])('失敗（%s）の後にもう一度［連絡を記録する］を押しても、失敗の文と入力が残り、送り直しの本文は clientRequestId を含めて全部同じ（同じ連絡を2件残さない）', async (_, answer) => {
+    const failures = () => screenText().match(/記録できませんでした|記録しませんでした|未来の日時は入れられません/g)?.length ?? 0
+    const { calls } = await openWritten(failFirst(answer))
+    const without = failures() // 欄の説明としていつも出ている文
+    press('記録する', formNow())
+    await waitFor(() => expect(failures()).toBeGreaterThan(without))
+    await settled()
+    const shown = failures()
+    press('連絡を記録する')
+    await expectFocusOnDate()
+    await settled()
+    expect(formValues()).toEqual(written)
+    expect(failures(), '失敗の知らせと欄の誤り').toBe(shown)
+    expect(posts(calls, '/contacts')).toHaveLength(1)
+    press('記録する', formNow())
+    await screen.findByText(/連絡を記録しました/)
+    const [a, b, ...more] = posts(calls, '/contacts').map((c) => c.body as Json)
+    expect(typeof a.clientRequestId).toBe('string')
+    expect(b).toEqual(a)
+    expect(more).toHaveLength(0)
+  })
+
+  /** ［記録する］の応答を待つ間に［連絡を記録する］を押したところまで進め、何も起きないことを確かめる。 */
+  async function pressWhileSending(answer: () => Answer) {
+    const held = deferred<void>()
+    const { calls } = await openWritten(failFirst(() => held.promise.then(answer)))
+    press('記録する', formNow())
+    await waitFor(() => expect(posts(calls, '/contacts')).toHaveLength(1))
+    press('連絡を記録する')
+    await settled()
+    expect(posts(calls, '/contacts')).toHaveLength(1)
+    expect(formValues()).toEqual(written)
+    expect(document.activeElement, 'フォーカスは押したボタンに残す').toBe(button('連絡を記録する'))
+    await act(async () => held.resolve())
+    return calls
+  }
+
+  it('送っている間にもう一度［連絡を記録する］を押しても何も起きず、記録できたら書式が閉じて完了の知らせが出て、フォーカスは body に落ちない', async () => {
+    const calls = await pressWhileSending(() => json({}))
+    await screen.findByText(/連絡を記録しました（09:55\s*郵送・つながらない）/)
+    await settled()
+    expect(screen.queryByRole('group', { name: /への連絡を記録する/ })).toBeNull()
+    expect(document.activeElement).not.toBe(document.body)
+    expect(posts(calls, '/contacts')).toHaveLength(1)
+  })
+
+  it.each<[string, () => Answer]>([
+    ['応答なし', lost],
+    ['500', () => json({}, 500)],
+  ])('送っている間にもう一度［連絡を記録する］を押し、その後に失敗（%s）しても、入力と失敗の知らせが残り、送り直しの本文は全部同じ', async (_, answer) => {
+    const calls = await pressWhileSending(answer)
+    await screen.findByText(/記録できませんでした/)
+    await settled()
+    expect(formValues()).toEqual(written)
+    press('記録する', formNow())
+    await screen.findByText(/連絡を記録しました/)
+    const [a, b, ...more] = posts(calls, '/contacts').map((c) => c.body as Json)
+    expect(b).toEqual(a)
+    expect(more).toHaveLength(0)
+  })
+
+  it.each([
+    ['失敗して［やめる］で閉じた後', true],
+    ['記録できた後', false],
+  ])('%sに［連絡を記録する］を押すと、結果とメモが空の新しい書式になり、前と違う clientRequestId で送る', async (_, failed) => {
+    const { calls } = await openWritten(failed ? failFirst(lost) : {})
+    press('記録する', formNow())
+    await screen.findByText(failed ? /記録できませんでした/ : /連絡を記録しました/)
+    await settled()
+    if (failed) press('やめる', formNow())
+    await waitFor(() => expect(screen.queryByRole('group', { name: /への連絡を記録する/ })).toBeNull())
+    press('連絡を記録する')
+    await expectFocusOnDate()
+    for (const name of ['つながった', 'つながらない', '伝言を残した', '番号が違う', 'その他']) expect(within(formNow()).getByRole('radio', { name })).toHaveProperty('checked', false)
+    expect(formValues().at(-1), 'メモ').toBe('')
+    fireEvent.click(within(formNow()).getByRole('radio', { name: 'つながった' }))
+    press('記録する', formNow())
+    await waitFor(() => expect(posts(calls, '/contacts')).toHaveLength(2))
+    const [a, b] = posts(calls, '/contacts').map((c) => c.body as Json)
+    expect(typeof b.clientRequestId).toBe('string')
+    expect(b.clientRequestId).not.toBe(a.clientRequestId)
   })
 })
 

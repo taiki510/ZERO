@@ -78,6 +78,8 @@ type Server = {
   candidates?: Json[]
   /** 抽出の応答を、これが解けるまで返さない。 */
   extraction?: Promise<void>
+  /** 一覧の応答を、これが解けるまで返さない（試験の途中で付け替える）。 */
+  hold?: Promise<void>
 }
 
 async function serveCare(page: Page, server: Server): Promise<string[]> {
@@ -102,6 +104,7 @@ async function serveCare(page: Page, server: Server): Promise<string[]> {
     if (path.endsWith('/staff-candidates')) return reply(route, { items: server.candidates ?? [] })
     if (path.endsWith('/tasks')) {
       lists.push(url.search)
+      await server.hold
       const items = url.searchParams.get('state') === 'closed' ? [closedTask] : manyRows()
       return reply(route, {
         items, counts: { all: 20, unassigned: 1, mine: 0 }, stillMatchingAfterClose: [], lastRun: { runAt: '2026-12-22T09:12:00+09:00' }, ranToday: true,
@@ -197,6 +200,74 @@ test('#825：K1 で、最初の抽出を待たずに［閉じた作業］を押�
   await expect(page.getByText(/作業はありません/)).toHaveCount(0)
   await expect(closed).toHaveAttribute('aria-pressed', 'true')
   expect(lists, '抽出の後に1回だけ、選んだ絞り込みで読む').toEqual([expect.stringContaining('state=closed')])
+})
+
+test('#825：K1 で閉じた日を打ち、そのまま［自分の作業］か［抽出し直す］を押しても、欄を離れたときの誤りの文や読み直しでボタンが動かず、押したことになる（誤った日・新しい正しい日。看護師。1366×768）', async ({ page }) => {
+  await page.setViewportSize(sizes[0])
+  const server: Server = {}
+  let runs = 0
+  page.on('request', (request) => {
+    if (request.url().endsWith('/api/care/extraction-runs')) runs++
+  })
+  const lists = await openList(page, 'dev-nurse', server)
+  await expect(openTable(page)).toBeVisible()
+  const filters = page.getByRole('group', { name: '絞り込み' })
+  const field = page.getByLabel(/閉じた日/)
+  const closedRow = page.getByRole('row', { name: /0056288/ })
+  for (const [typed, when] of [
+    ['12月1日', '誤りの文が出てから'],
+    ['2026/12/01', '新しい日の一覧が出てから'],
+    ['2026/12/01', '新しい日の一覧を読む間に'],
+  ] as const) {
+    for (const name of ['自分の作業', '抽出し直す'] as const) {
+      const label = `「${typed}」を打ち、［${name}］の上でマウスを下げ、${when}上げる`
+      await test.step(label, async () => {
+        // 最後に正しく入った日を 2026/12/02 にそろえる
+        await filters.getByRole('button', { name: '閉じた作業' }).click()
+        await field.fill('2026/12/02')
+        await field.press('Enter')
+        await expect.poll(() => lists.at(-1)).toContain('from=2026-12-02')
+        await expect(closedRow).toBeVisible()
+        await field.fill(typed)
+        await layoutSettled(page)
+
+        const target = page.getByRole('button', { name, exact: true })
+        const place = async () => {
+          const b = await target.boundingBox()
+          return b === null ? null : { x: Math.round(b.x), y: Math.round(b.y), width: Math.round(b.width) }
+        }
+        const before = await place()
+        const [listsBefore, runsBefore] = [lists.length, runs]
+        let release: () => void = () => undefined
+        if (when === '新しい日の一覧を読む間に') server.hold = new Promise<void>((resolve) => (release = resolve))
+        await target.hover()
+        await page.mouse.down() // ここで欄を離れる
+        if (typed === '12月1日') await expect(page.getByText(/閉じた日は.*の形で入れてください/)).toBeVisible()
+        else await expect.poll(() => lists.slice(listsBefore), '欄を離れたら新しい日で読む').toEqual([expect.stringContaining('from=2026-12-01')])
+        if (server.hold === undefined) await expect(closedRow).toBeVisible()
+        else {
+          await expect(closedRow).toHaveCount(0)
+          expect.soft(await filters.innerText(), '読み込みの間に前の件数を出さない').not.toMatch(/\d+件/)
+        }
+        await layoutSettled(page)
+        expect.soft(await place(), `${label}：ボタンの位置`).toEqual(before)
+        await page.mouse.up()
+        server.hold = undefined
+        release()
+
+        if (name === '自分の作業') {
+          await expect(target, label).toHaveAttribute('aria-pressed', 'true')
+          await expect.poll(() => lists.at(-1)).toContain('assignee=me')
+          await expect(openTable(page)).toBeVisible()
+        } else {
+          await expect.poll(() => runs, label).toBe(runsBefore + 1)
+          await expect.poll(() => lists.length).toBeGreaterThan(listsBefore + (typed === '12月1日' ? 0 : 1))
+          expect(lists.at(-1), '最後に正しく入った日で読む').toContain(typed === '12月1日' ? 'from=2026-12-02' : 'from=2026-12-01')
+          await expect(closedRow).toBeVisible()
+        }
+      })
+    }
+  }
 })
 
 // ---- K2 ----
