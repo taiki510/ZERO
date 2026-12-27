@@ -280,7 +280,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 予診栄養受入 | `web/src/records/preinterviewDietitianVisits.acceptance.test.tsx`（同じ入口。同じ患者に本日の受付が2つある場面が中心。受入テスト。同じ） |
 | 通し（予診訂正） | `web/e2e/preinterview-corrections.e2e.ts`（V-PI-1〜6・11。本物のブラウザとサーバー） |
 
-| 利用変更 | `tests/Zero.Api.Tests/Access/Issue84UsageTransitionTests.cs`（職員の利用停止・解除・無効化の API。#84。下の「利用」の12個は同じ #84） |
+| 利用変更 | `tests/Zero.Api.Tests/Access/Issue84UsageTransitionTests.cs`（職員の利用停止・解除・無効化の API。#84。下の「利用」で始まる行は同じ #84） |
 | 利用ログイン | `tests/Zero.Api.Tests/Access/Issue84UsageLoginAndSessionTests.cs`（停止・無効の人のログインとセッション） |
 | 利用資格 | `tests/Zero.Api.Tests/Access/Issue84CredentialTests.cs`（管理者による資格情報の操作） |
 | 利用同時 | `tests/Zero.Api.Tests/Access/Issue84ConcurrencyTests.cs`（2人の管理者の同時の操作） |
@@ -292,6 +292,15 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 利用継続管理 | `tests/Zero.Api.Tests/CareSupport/Issue84StoppedAssigneeTests.cs`（継続管理の担当） |
 | 利用医師コード | `tests/Zero.Api.Tests/BillingLink/Issue84StoppedPhysicianLinkTests.cs`（レセコンの医師コードの対応） |
 | 利用出入 | `tests/Zero.Api.Tests/TenantExport/Issue84UsageExportTests.cs`（書き出しと取り込み） |
+| 利用認可 | `tests/Zero.Api.Tests/Authorization/AuthorizationImplementationTests.cs`（認可の実装の試験） |
+| 利用申請 | `tests/Zero.Api.Tests/Access/Issue84ApprovalRequestTests.cs`（申請・承認・却下・取り下げ） |
+| 利用兼務 | `tests/Zero.Api.Tests/Access/Issue84SelfApprovalTests.cs`（誰が承認できるか。兼務の設定） |
+| 利用承認不可 | `tests/Zero.Api.Tests/Access/Issue84ApprovalInvalidationTests.cs`（承認できなくなる申請） |
+| 利用申請同時 | `tests/Zero.Api.Tests/Access/Issue84ApprovalConcurrencyTests.cs`（同時の承認・却下） |
+| 利用申請順番 | `tests/Zero.Api.Tests/Access/Issue84ApprovalOrderIndependenceTests.cs`（順番を乱数で変える） |
+| 利用申請DB | `tests/Zero.Api.Tests/Access/Issue84ApprovalDatabaseTests.cs`（申請・決定の表の制約と権限） |
+| 利用コマンド | `tests/Zero.Api.Tests/Access/Issue84AllowSelfApprovalCommandTests.cs`（運用者の `--allow-self-approval`） |
+| 利用承認出入 | `tests/Zero.Api.Tests/TenantExport/Issue84ApprovalExportTests.cs`（申請・承認の書き出しと取り込み） |
 
 ## 出典
 
@@ -4098,7 +4107,9 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 
 ## 職員の管理と権限（HZ-801〜899。#84）
 
-`docs/specs/staff-administration.md` 18節の候補 (a)〜(i) のうち、実装A（利用状態と、今ある穴）が受け持つものを足した。(f) は HZ-527 に書いた。(c)（医師を無効にした後に残る仕事）は画面の実装Gと本番前の判断、(g)（職種の取り違え）は実装B・E・G、(h)（承認が進まない）は実装B・G で足す。画面はまだないので、どの行も API の試験だけで、窓の文と見せ方の対策は実装Gで書き足す。
+`docs/specs/staff-administration.md` 18節の候補 (a)〜(i) のうち、実装A（利用状態と、今ある穴）と実装B（申請と承認）が受け持つものを足した。(f) は HZ-527 に書いた。(c)（医師を無効にした後に残る仕事）は画面の実装Gと本番前の判断で足す。(g) は HZ-806、(h) は HZ-807。画面はまだないので、どの行も API・DB・運用者のコマンドの試験だけで、窓の文と見せ方の対策は実装Gで書き足す。
+
+下の「守る変更」は、管理者の職種を付ける・外す、管理者を無効にする・戻す、自分への医師の職種の付与、兼務を許す変更をいう（`staff-administration.md` 4.4節）。「兼務」は、申請した管理者が自分で承認してよいとする医療機関の設定で、既定は許さない。
 
 ### HZ-801 退職した職員・乗っ取られた人が、入り続ける
 
@@ -4112,25 +4123,25 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 
 - 起こりうること：同じ氏名の別の職員と取り違える、急いでいて押し間違える。
 - 害：医師がカルテもアレルギーも見られず、記録と処方を確定できない。
-- 対策：停止は、別の管理者がいなくても1人で直ちに解ける。解いた後は前のパスワードと2つ目の要素でそのまま入れる。1人の管理者が、有効な人をいきなり無効にすることはできない（先に停止。409 `suspend-first`。DB の制約でも拒む）。版番号で、古い画面から送った停止が解除の後に効かないようにする。
-- 確かめている試験：利用変更 `SA5_SA18_the_only_admin_suspends_a_physician_and_resumes_at_once_so_the_physician_logs_in_with_the_same_credentials`・`SA18_disabling_an_active_member_without_the_admin_role_is_409_suspend_first_and_changes_nothing`・`SA5_an_old_revision_is_409_with_the_current_values_and_a_resent_suspension_does_not_work_after_the_resumption`／利用DB `SA18_the_database_accepts_only_the_transitions_actors_and_approvals_of_the_design`
-- まだ確かめていないこと：残る危険：停止から無効まで進めた誤りは、今は戻せない（別の管理者の承認は実装B、運用者のコマンドは実装D）。対象の氏名・利用者ID・職種・今ログイン中かを見せる窓は実装E・G。継続管理の主担当を停止している間に抽出された作業は担当なしになり、解除しても戻らない（利用継続管理 `SA7_a_task_extracted_while_the_primary_member_is_suspended_has_no_assignee_and_stays_so_after_the_resumption_until_reassigned` が今の振る舞いを確かめる）。
+- 対策：停止は、別の管理者がいなくても1人で直ちに解ける。解いた後は前のパスワードと2つ目の要素でそのまま入れる。1人の管理者が、有効な人をいきなり無効にすることはできない（先に停止。409 `suspend-first`。DB の制約でも拒む）。管理者の無効化は、別の管理者の承認まで効かない。無効まで進めた誤りは、戻しを申請し、承認されれば戻る（管理者でない人の戻しは、兼務を許していれば1人でできる）。版番号で、古い画面から送った停止が解除の後に効かないようにする。
+- 確かめている試験：利用変更 `SA5_SA18_the_only_admin_suspends_a_physician_and_resumes_at_once_so_the_physician_logs_in_with_the_same_credentials`・`SA18_disabling_an_active_member_without_the_admin_role_is_409_suspend_first_and_changes_nothing`・`SA5_an_old_revision_is_409_with_the_current_values_and_a_resent_suspension_does_not_work_after_the_resumption`／利用DB `SA18_the_database_accepts_only_the_transitions_actors_and_approvals_of_the_design`／利用申請 `SA10_returning_a_disabled_person_waits_for_another_admin_and_old_sessions_stay_dead`（看護師と管理者）・`SA10_SA12_disabling_an_admin_waits_for_another_admin_and_ends_their_sessions_when_applied`
+- まだ確かめていないこと：医師の職種の人を戻す場面に絞った試験はない（戻しの道は職種で分かれない）。残る危険：戻しは承認されるまで効かない。兼務を許していない、管理者が1人の医療機関では、運用者が兼務を許す（`--allow-self-approval`）まで戻せない。運用者が直接戻すコマンドは実装D。対象の氏名・利用者ID・職種・今ログイン中かを見せる窓は実装E・G。継続管理の主担当を停止している間に抽出された作業は担当なしになり、解除しても戻らない（利用継続管理 `SA7_a_task_extracted_while_the_primary_member_is_suspended_has_no_assignee_and_stays_so_after_the_resumption_until_reassigned` が今の振る舞いを確かめる）。
 
 ### HZ-803 1人の管理者が医師になりすまして、記録・処方を確定する
 
 - 起こりうること：1人の管理者（または乗っ取られた管理者のアカウント）が、もう1人の管理者を止めて「別の管理者」がいないことにし、医師のパスワードの再設定と2つ目の要素の登録の両方を行う。自分の2つ目の要素を自分で付け替える。
 - 害：医師でない人の判断が、医師の名前で確定した記録・処方として残る。
-- 対策：「別の管理者」には利用停止の管理者も数え、1人では減らせないようにする（`staff-administration.md` 4.2）。管理者の職種がある人は、1人の操作では無効にできない（409 `needs-another-admin`）。自分を対象にした再設定・2つ目の要素の登録と解除を断り、拒否を記録する（8.1）。
-- 確かめている試験：利用資格 `SA13_first_half_suspending_the_other_admin_does_not_let_one_admin_take_over_an_account`・`SA8_an_admin_changing_their_own_credentials_through_the_admin_endpoints_is_409_self_target_with_a_denial_record`／利用変更 `SA6_SA13_an_admin_cannot_be_disabled_by_one_admin_while_approval_does_not_exist_yet`／利用順番（種 84・8401・20261226。無効になった管理者がいないことを操作ごとに見る）
-- まだ確かめていないこと：残る危険：職種の変更は、実装Bまで1人の管理者でできる。もう1人から管理者の職種を外せば歯止めが外れることは、限界の試験 `NFR006_1_limit_an_admin_who_removes_the_other_admins_role_is_no_longer_stopped_and_the_role_change_is_recorded`（`AuthorizationImplementationTests`）が今の振る舞いとして固定している（実装Bで「止まる」側に書き換える）。管理者が1人の医療機関では止めず、記録だけを残す（17節の1）。
+- 対策：「別の管理者」には利用停止・2つ目の要素のない・仮のパスワードの期限が切れた管理者も数え、1人では減らせないようにする（`staff-administration.md` 4.2）。守る変更は申請になり、別の管理者が承認するまで効かない（申請した本人の承認は 409 `needs-another-admin`）。申請した人の利用状態・資格情報・職種が動いた申請は、元に戻っても承認できない。兼務を許すには別の管理者の承認か、数える管理者が1人のときの運用者のコマンドが要る。承認した人のない適用と、申請・決定の記録の書き換えは DB でも拒む。自分を対象にした再設定・2つ目の要素の登録と解除を断り、拒否を記録する（8.1）。
+- 確かめている試験：利用資格 `SA13_first_half_suspending_the_other_admin_does_not_let_one_admin_take_over_an_account`・`SA8_an_admin_changing_their_own_credentials_through_the_admin_endpoints_is_409_self_target_with_a_denial_record`／利用認可 `NFR006_1_NFR009_1_an_admin_cannot_remove_the_other_admins_role_alone_and_so_cannot_do_both_the_enrolment_and_the_reset`／利用変更 `SA6_SA13_an_admin_cannot_be_disabled_by_one_admin_and_the_request_waits_for_another`／利用申請 `SA10_SA11_a_role_change_has_no_effect_until_another_admin_approves_and_the_history_names_both_people`・`SA12_the_requester_cannot_approve_their_own_change_while_dual_role_is_not_allowed`／利用兼務 `SA12_every_combination_of_dual_role_other_admins_and_change_has_the_approver_of_the_table`・`SA12_whether_the_requester_may_approve_is_decided_by_the_values_at_approval_time`・`SA16_allowing_the_dual_role_takes_two_admins_and_stopping_it_takes_one`／利用承認不可 `SA14_a_change_cannot_be_approved_after_anything_about_the_requester_moved_even_if_it_moved_back`／利用コマンド `SA43_the_command_refuses_while_another_admin_still_counts_and_says_who_stopped_them`／利用申請DB `SA11_the_database_refuses_an_applied_change_that_no_other_admin_really_approved`・`SA11_the_application_can_only_append_to_the_approval_records`・`SA16_the_database_refuses_a_policy_change_to_true_without_another_admin_or_the_operator`／利用申請順番 `SA30_one_admin_alone_can_never_remove_the_others_become_a_physician_or_take_over_an_account`／利用承認出入 `SA70_part_B_requests_decisions_and_approved_histories_survive_the_round_trip_but_the_old_requests_cannot_be_approved`／利用順番（種 84・8401・20261226。無効になった管理者がいないことを操作ごとに見る）
+- まだ確かめていないこと：順番を入れ替える試験に、職員の登録（実装C）と運用者のコマンド（実装D）は並べていない。残る危険（17節）：管理者が1人の医療機関では、ほかの職員の再設定と2つ目の要素の登録を止めず、記録だけを残す。兼務を許した医療機関では、数える管理者がほかにいなければ守る変更も1人で適用され（記録は `self`）、管理者が2人以上いても自分以外への医師の職種の付与は1人でできる。管理者2人が示し合わせれば何でもできる。共用の端末で承認する管理者がログインしたまま離れると、申請した人が承認を押せる。ほかの管理者への知らせは実装E。
 
 ### HZ-804 使える管理者がいなくなり、誰もログインできない・診療の記録を読めない
 
 - 起こりうること：最後の管理者を停止・降格する。2人の管理者が同時に、互いを停止する・互いの2つ目の要素を外す・互いを再設定する。使える管理者のいない書き出しを取り込む。
 - 害：職員の停止を解く人・失敗のロックを解く人がいなくなり、記録を読めないまま診療する。
-- 対策：停止・無効化・降格は、使える管理者（有効で、パスワードと2つ目の要素がある）が残らないなら 409 `last-admin`。管理者の操作は医療機関ごとに1つずつにし、待った後に、操作した人が今も使える管理者かを読み直す（後の人は 403）。使える管理者にできる人のいない書き出しは取り込まない（`access.no_admin`）。
-- 確かめている試験：利用資格 `SA6_the_last_usable_admin_cannot_drop_the_admin_role_when_the_other_admin_cannot_log_in`／利用同時 `SA31_*`（待つ間にセッションが終わった・職種や2つ目の要素を失った人の要求が 403。互いの操作は、停止・2つ目の要素の解除・職種の変更の組）／利用実装 `An_admin_disabling_themselves_is_last_admin_when_alone_and_needs_another_admin_otherwise`／利用出入 `SA70_part_A_an_export_without_an_active_admin_is_rejected_as_no_admin`
-- まだ確かめていないこと：残る危険：残った1人の管理者が端末をなくす・失敗のロックにかかると、医療機関の中では戻せない（運用者のコマンドは実装D）。
+- 対策：停止・無効化・降格は、使える管理者（有効で、パスワードと2つ目の要素があり、仮のパスワードのままならその期限が切れていない）が残らないなら 409 `last-admin`。申請の承認でも、適用する時点で数え直す。管理者の操作は医療機関ごとに1つずつにし、待った後に、操作した人が今も使える管理者かを読み直す（後の人は 403）。使える管理者にできる人のいない書き出しは取り込まない（`access.no_admin`）。
+- 確かめている試験：利用資格 `SA6_the_last_usable_admin_cannot_drop_the_admin_role_when_the_other_admin_cannot_log_in`／利用同時 `SA31_*`（待つ間にセッションが終わった・職種や2つ目の要素を失った人の要求が 403。互いの操作は、停止・2つ目の要素の解除・職種の変更の組）／利用実装 `An_admin_disabling_themselves_is_last_admin_when_alone_and_waits_for_another_admin_otherwise`／利用兼務 `SA6_the_only_usable_admin_cannot_drop_their_own_role_or_disable_themselves`・`SA6_an_approval_that_would_leave_no_usable_admin_is_409_last_admin_even_though_the_request_was_allowed`・`SA6_SA12_an_admin_can_leave_only_when_another_usable_admin_approves`／利用申請同時 `SA6_SA15_two_admins_removing_each_other_at_once_leave_one_usable_admin`／利用申請順番 `SA30_any_order_of_requests_approvals_and_account_operations_keeps_the_invariants`／利用コマンド `SA43_the_command_refuses_when_the_only_counted_admin_cannot_be_used`／利用出入 `SA70_part_A_an_export_without_an_active_admin_is_rejected_as_no_admin`
+- まだ確かめていないこと：残る危険：残った1人の管理者が端末をなくす・失敗のロックにかかると、医療機関の中では戻せない（運用者のコマンドは実装D）。仮のパスワードの期限は時刻で切れるので、操作がなくても使える管理者は減る。
 
 ### HZ-805 止めた医師・登録し直した医師の受付を、レセコンへ送れない・別の医師の名前で送る
 
@@ -4140,7 +4151,25 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 確かめている試験：利用医師コード `SA71_a_physician_stopped_before_the_link_can_be_linked_and_relinked_and_the_visit_is_sent_with_the_code`・`SA71_SA9_a_member_without_the_physician_role_or_of_another_tenant_is_still_400_and_nothing_is_linked`・`SA71_a_physician_registered_again_gets_the_same_code_by_the_procedure_of_chapter_15_and_the_export_can_be_imported`
 - まだ確かめていないこと：画面には、まだ利用者IDと利用状態を出していない。残る危険：登録し直した医師に同じ符号を付けるには、古い職員を使っていない符号へ先に付け替える（1回で移す口はない。22節の9）。古い職員の受付の送信が終わる前に付け替えると、後から送り直した中途データが使っていない符号で届く。模擬の相手は知らない符号を拒むが、実際のレセコンの振る舞いは【要確認】。
 
+### HZ-806 職種を取り違えて付け、医師でない人が処方・確定できる
+
+- 起こりうること：同じ氏名の別の職員を選ぶ、付ける職種を間違える、古い一覧を見て送る。承認する人が、中身を取り違えて承認する。
+- 害：医師でない人の判断が、確定した記録・処方になる。必要な職種が外れ、診療の仕事ができない。
+- 対策：承認待ちになる変更は、承認されるまで効かない。承認する人に、対象と申請者の氏名・利用者ID・今の職種・利用状態と、変える前後・理由を返す。版番号で、古い一覧からの送信を 409 にする。同じ職員の承認待ちは、種類ごとに1つ。申請の後に対象の職種が動いた申請は承認できない。履歴に、申請した人と承認した人が残る。
+- 確かめている試験：利用申請 `SA19_the_change_shows_target_requester_reason_before_and_after_so_that_a_namesake_is_not_approved_by_mistake`・`SA10_SA11_a_role_change_has_no_effect_until_another_admin_approves_and_the_history_names_both_people`・`SA19_asking_for_the_same_roles_creates_nothing_and_an_old_roles_revision_is_409_with_the_current_values`・`SA19_sending_the_same_change_twice_returns_the_same_request_and_a_different_one_is_409_change_pending`／利用承認不可 `SA14_a_new_change_made_while_the_old_one_is_blocked_stays_the_only_pending_one_after_the_requester_returns`・`SA14_a_usage_change_is_stale_when_the_roles_moved_and_a_role_change_does_not_apply_to_a_person_disabled_meanwhile`
+- まだ確かめていないこと：画面の見せ方（実装G）。残る危険：承認する人が中身を見ずに承認すれば止まらない。兼務を許した医療機関では、2人目の目を通らずに適用される変更がある（HZ-803）。ほかの管理者への知らせは実装E。
+
+### HZ-807 承認が進まず、着任した医師や戻った職員が働けない
+
+- 起こりうること：承認できる管理者がいない（1人だけ、ほかは停止中など）。承認待ちに気づかないまま期限が切れる。申請した人の資格情報などが動き、承認できなくなる。
+- 害：医師が記録・処方を確定できず、診療が滞る。
+- 対策：申請の応答で、承認できる管理者の数を返す。承認できない申請は、理由（`approveBlockedBy`）を返し、出し直せる。対象の本人も承認できる。却下には理由が残る。期限は7日。承認できる人がいない医療機関は、運用者が兼務を許す。
+- 確かめている試験：利用申請 `SA17_the_answer_says_how_many_admins_can_approve_and_the_change_is_still_recorded`・`SA12_the_person_the_change_is_about_may_approve_it_when_they_are_a_usable_admin`・`SA19_a_rejected_change_never_applies_and_keeps_who_rejected_it_and_why`／利用承認不可 `SA14_a_change_expires_after_seven_days_and_can_only_be_made_again`・`SA19_canApprove_is_true_exactly_when_the_approval_goes_through`／利用コマンド `SA42_SA43_the_operator_can_allow_the_dual_role_when_exactly_one_admin_counts_and_it_is_recorded_as_the_system`
+- まだ確かめていないこと：残る危険：画面も知らせもまだないので、承認する人は一覧の API を読まないと承認待ちに気づかない（実装E・G）。数える管理者がほかにいる間は、その人が入れなくても運用者のコマンドで兼務を許せない（停止の解除や再設定で戻すか、実装Dのコマンドで無効にする）。
+
 ## 改訂の記録
+
+- 2026-12-27：職種の変更などの申請と承認（#84 の実装B、PR #1283）に合わせて、HZ-802〜804 の対策・試験・残る危険を直し、HZ-806（`staff-administration.md` 18節の (g)）・HZ-807（(h)）を足した。
 
 - 2026-12-26：職員の利用停止・無効化（#84 の実装A）の実装の PR で、領域「職員の管理と権限」と HZ-801〜805 を足した（`staff-administration.md` 18節の (a)(b)(d)(e)(i)）。HZ-527 に、利用停止・無効の医師の対策と試験を足し、「#84 までは見分けられない」「休みは #84 の後も表せない」を今の残る危険に書き直した（書き手は開発担当）。
 
