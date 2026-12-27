@@ -108,11 +108,11 @@ const panelHeight = (page: Page) =>
     return el.clientHeight - parseFloat(s.paddingTop) - parseFloat(s.paddingBottom)
   })
 
-/** V-RL-12・13：5つのタブのどれでも中身が 48px 以上。処方の面を開いた時点（送らない）で、帯2と同じアレルギーの文が全部読める。 */
+/** V-RL-12・13：6つのタブ（処方・検査・病名・依頼・次回の目安・文書）のどれでも中身が 48px 以上。処方の面を開いた時点（送らない）で、帯2と同じアレルギーの文が全部読める。 */
 async function expectOrdersPane(page: Page, at: string): Promise<void> {
   const tabs = orders(page).getByRole('tab')
-  await expect(tabs, `${at}タブの数`).toHaveCount(5)
-  for (let i = 0; i < 5; i++) {
+  await expect(tabs, `${at}タブの数`).toHaveCount(6)
+  for (let i = 0; i < 6; i++) {
     await tabs.nth(i).click()
     expect(await panelHeight(page), `${at}${i + 1}番目のタブの中身の高さ`).toBeGreaterThanOrEqual(48)
   }

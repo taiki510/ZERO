@@ -322,8 +322,18 @@ public abstract class Issue550Base : Issue535QuotationTestBase
             ["fields"] = new JsonArray(doc.Fields.Select(f => (JsonNode?)f.DeepClone()).ToArray()),
         };
         if (doc.CorrectionReason is not null) body["correctionReason"] = doc.CorrectionReason;
+        return Named(body, doc);
+    }
+
+    /// <summary>画面で見ている下書きの版・試みの番号を本文に入れる（#1306。6.4・6.5）。</summary>
+    protected static JsonObject WithDraftNumbers(JsonObject body, Doc doc)
+    {
+        (body["versionNumber"], body["attemptNumber"]) = (doc.Version, doc.Attempt);
         return body;
     }
+
+    /// <summary>保存・写し・確定の本文。番号を必ず求める実装（#1306）になったら番号を入れる（<see cref="DocumentDraftNumbers"/>）。</summary>
+    private static JsonObject Named(JsonObject body, Doc doc) => DocumentDraftNumbers.InBodies ? WithDraftNumbers(body, doc) : body;
 
     protected static Task<HttpResponseMessage> SaveRawAsync(Browser browser, Doc doc, JsonObject? body = null) =>
         browser.SendAsync(HttpMethod.Put, $"{Docs}/{doc.Id}/draft", body ?? SaveBodyOf(doc));
@@ -336,11 +346,11 @@ public abstract class Issue550Base : Issue535QuotationTestBase
         return await LoadAsync(doc.Id);
     }
 
-    protected static JsonObject FinalizeBody(Doc doc, JsonArray? acknowledged = null, Guid? requestId = null) => new()
+    protected static JsonObject FinalizeBody(Doc doc, JsonArray? acknowledged = null, Guid? requestId = null) => Named(new()
     {
         ["requestId"] = (requestId ?? Guid.NewGuid()).ToString(), ["patientId"] = doc.PatientId, ["encounterId"] = doc.EncounterId,
         ["expectedRevision"] = doc.Revision, ["acknowledged"] = acknowledged?.DeepClone() ?? new JsonArray(),
-    };
+    }, doc);
 
     protected static Task<HttpResponseMessage> FinalizeRawAsync(Browser browser, Doc doc, JsonArray? acknowledged = null, Guid? requestId = null) =>
         browser.PostAsync($"{Docs}/{doc.Id}/finalize", FinalizeBody(doc, acknowledged, requestId));
@@ -388,11 +398,13 @@ public abstract class Issue550Base : Issue535QuotationTestBase
     protected static async Task CancelDocAsync(Browser browser, Doc doc, string versionId) => await ReadAsync(await CancelDocRawAsync(browser, doc, versionId));
 
     protected static Task<HttpResponseMessage> CopyRawAsync(Browser browser, Doc doc, string sourceVersionId, string[] fieldKeys, params string[] overwrite) =>
-        browser.PostAsync($"{Docs}/{doc.Id}/draft/copies", new JsonObject
-        {
-            ["patientId"] = doc.PatientId, ["encounterId"] = doc.EncounterId, ["expectedRevision"] = doc.Revision, ["sourceVersionId"] = sourceVersionId,
-            ["fieldKeys"] = new JsonArray(fieldKeys.Select(k => (JsonNode?)k).ToArray()), ["overwrite"] = new JsonArray(overwrite.Select(k => (JsonNode?)k).ToArray()),
-        });
+        browser.PostAsync($"{Docs}/{doc.Id}/draft/copies", CopyBody(doc, sourceVersionId, fieldKeys, overwrite));
+
+    protected static JsonObject CopyBody(Doc doc, string sourceVersionId, string[] fieldKeys, params string[] overwrite) => Named(new()
+    {
+        ["patientId"] = doc.PatientId, ["encounterId"] = doc.EncounterId, ["expectedRevision"] = doc.Revision, ["sourceVersionId"] = sourceVersionId,
+        ["fieldKeys"] = new JsonArray(fieldKeys.Select(k => (JsonNode?)k).ToArray()), ["overwrite"] = new JsonArray(overwrite.Select(k => (JsonNode?)k).ToArray()),
+    }, doc);
 
     protected async Task<Doc> CopyAsync(Browser browser, Doc doc, string sourceVersionId, string[] fieldKeys, params string[] overwrite)
     {
@@ -457,7 +469,7 @@ public abstract class Issue550Base : Issue535QuotationTestBase
                 body["sourceVersionId"] = s.Source;
                 body["fieldKeys"] = new JsonArray("goal");
                 body["overwrite"] = new JsonArray();
-                return (HttpMethod.Post, $"{Docs}/{doc.Id}/draft/copies", body);
+                return (HttpMethod.Post, $"{Docs}/{doc.Id}/draft/copies", Named(body, doc));
             case "discard":
                 body["versionNumber"] = doc.Version;
                 body["attemptNumber"] = doc.Attempt;
@@ -466,7 +478,7 @@ public abstract class Issue550Base : Issue535QuotationTestBase
             case "finalize":
                 body["expectedRevision"] = doc.Revision;
                 body["acknowledged"] = s.Notices?.DeepClone() ?? new JsonArray();
-                return (HttpMethod.Post, $"{Docs}/{doc.Id}/finalize", body);
+                return (HttpMethod.Post, $"{Docs}/{doc.Id}/finalize", Named(body, doc));
             case "corrections":
                 body["baseVersionId"] = s.Version;
                 return (HttpMethod.Post, $"{Docs}/{doc.Id}/corrections", body);

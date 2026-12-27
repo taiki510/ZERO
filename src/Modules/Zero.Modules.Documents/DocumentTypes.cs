@@ -249,6 +249,12 @@ internal sealed record DocumentRow(Guid Id, Guid PatientId, Guid EncounterId, st
 
 internal sealed record DraftKey(Guid DocumentId, int Version, short Attempt);
 
+/// <summary>要求が名指しした下書き（画面が見ているもの）。revision は下書きごとに1から数えるので、revision だけでは別の下書きと見分けられない（6.4 の1。HZ-104）。</summary>
+internal readonly record struct DraftNumbers(int Version, int Attempt)
+{
+    public bool Names(DraftKey key) => key.Version == Version && key.Attempt == Attempt;
+}
+
 internal sealed record DraftRow(
     DraftKey Key, Guid PatientId, Guid TemplateVersionId, Guid Author, Guid? BaseVersionId, string? CorrectionReason, Guid? CorrectionRequestId, int Revision,
     DateOnly? EntryDate, string? RoundKind, short? RoundNumber, DateTimeOffset LastSavedAt, Guid? FinalizedVersionId, bool Discarded)
