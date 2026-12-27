@@ -45,6 +45,8 @@ type Props = {
 export function MeasurementItemsScreen({ canUpdate, onDirtyChange }: Props) {
   const env = useContext(PatientsEnvContext)
   const [items, setItems] = useState<readonly ItemSetting[] | null>(null)
+  /** 今出している一覧を読んだ時刻（読み直しに失敗したとき、「古い表示」に添える。UI-6-11）。 */
+  const [readAt, setReadAt] = useState('')
   const [failed, setFailed] = useState<'forbidden' | 'other' | null>(null)
   const [loading, setLoading] = useState(false)
   const [message, setMessage] = useState<Message | null>(null)
@@ -77,6 +79,7 @@ export function MeasurementItemsScreen({ canUpdate, onDirtyChange }: Props) {
   /** 押したときにフォーカスがあった所。待つ間に職員がほかへ移っていたら、フォーカスを奪わない。 */
   const pressed = useRef<Element | null>(null)
   const messageRef = useRef<HTMLDivElement>(null)
+  const titleRef = useRef<HTMLHeadingElement>(null)
   const changeButtons = useRef(new Map<string, HTMLButtonElement>())
   const lowRef = useRef<HTMLInputElement>(null)
   const highRef = useRef<HTMLInputElement>(null)
@@ -99,7 +102,7 @@ export function MeasurementItemsScreen({ canUpdate, onDirtyChange }: Props) {
     const free = () => document.activeElement === null || document.activeElement === document.body
     if (!free() && document.activeElement !== pressed.current) return
     ;(focusOn.to === 'row' ? changeButtons.current.get(focusOn.itemId) : focusOn.to === 'state' ? stateRef.current : focusOn.to === 'addName' ? addNameRef.current : null)?.focus()
-    if (free() || document.activeElement === pressed.current) messageRef.current?.focus()
+    if (free() || document.activeElement === pressed.current) (messageRef.current ?? titleRef.current)?.focus() // 知らせごと消えた（読み直せた）ときは、見出しへ（UI-7-6）
   }, [focusOn])
 
   /** 一覧を読む。読めなければ null（前に読めた一覧は残す）。後から始めた読みがあれば、応答を使わない。開いている欄（edit）には触らない。 */
@@ -111,6 +114,7 @@ export function MeasurementItemsScreen({ canUpdate, onDirtyChange }: Props) {
     setLoading(false)
     if (r.kind === 'ok') {
       setItems(r.value)
+      setReadAt(now())
       setFailed(null)
       return r.value
     }
@@ -401,7 +405,7 @@ export function MeasurementItemsScreen({ canUpdate, onDirtyChange }: Props) {
         <tr key={`${item.itemId}-edit`}>
           <td colSpan={7}>
             <EditForm
-              edit={edit} errors={errors} stateError={stateError} effects={effectsOf(edit)} message={message} busy={sending !== null} canSave={canSave} saveName={retry ? 'もう一度保存する' : '保存する'}
+              edit={edit} errors={errors} stateError={stateError} effects={failed === null ? effectsOf(edit) : []} stale={failed !== null} message={message} busy={sending !== null} canSave={canSave} saveName={retry ? 'もう一度保存する' : '保存する'}
               refs={{ low: lowRef, high: highRef, order: orderRef, active: stateRef }} onChange={setEdit} onSubmit={save} onSavePress={guardPress} onCancel={() => cancel(item.itemId)}
             />
           </td>
@@ -456,7 +460,7 @@ export function MeasurementItemsScreen({ canUpdate, onDirtyChange }: Props) {
           <span className={styles.line}>
             <span>
               {failed === 'forbidden' ? 'この画面を使う権限がありません。必要なら管理者に頼んでください。' : '測定の項目を読み込めませんでした（項目がないのではありません）。'}
-              {items !== null && '下は、前に読んだ内容です。'}
+              {items !== null && `下は、古い表示です（${readAt} 時点）。読み直せるまで、変える・足す・保存する操作はできません。`}
             </span>
             <Button busy={loading} busyText="読み込んでいます…" onClick={() => void reloadList()}>
               もう一度読み込む
@@ -470,7 +474,7 @@ export function MeasurementItemsScreen({ canUpdate, onDirtyChange }: Props) {
     <ZeroLook>
       <section aria-labelledby="measurement-items-title" className={styles.screen}>
         <div className={styles.head}>
-          <h1 id="measurement-items-title" className={styles.title}>
+          <h1 ref={titleRef} tabIndex={-1} id="measurement-items-title" className={styles.title}>
             測定の項目の設定
           </h1>
         </div>
@@ -567,12 +571,14 @@ export function MeasurementItemsScreen({ canUpdate, onDirtyChange }: Props) {
 }
 
 /** 行の下に開く、直す欄。名前の欄は置かない（HZ-188）。保存すると何が起きるかを、欄の下に出す。 */
-function EditForm({ edit, errors, stateError, effects, message, busy, canSave, saveName, refs, onChange, onSubmit, onSavePress, onCancel }: {
+function EditForm({ edit, errors, stateError, effects, stale, message, busy, canSave, saveName, refs, onChange, onSubmit, onSavePress, onCancel }: {
   edit: Edit
   errors: EditErrors
   /** 「使う」に戻せない理由（HZ-189）。 */
   stateError: string | null
   effects: readonly Effect[]
+  /** 今の内容を読み直せていない。前に読んだ値を、今の値として出さない（UI-6-11）。 */
+  stale: boolean
   /** 出ている知らせ（替わったら、［保存する］が見えるように送り直す。知らせの分だけ面が低くなる）。 */
   message: Message | null
   busy: boolean
@@ -592,13 +598,13 @@ function EditForm({ edit, errors, stateError, effects, message, busy, canSave, s
     lowRef.current?.focus()
   }, [lowRef])
   // 欄・知らせ・［保存する］が一緒に見えるように送る。入りきらないときは［保存する］までを見せる（V-MS-2）
-  const shown = [...effects.flatMap((x) => [x.head, ...x.notes]), errors.low, errors.high, errors.order, stateError, saveName].join('|')
+  const shown = [...effects.flatMap((x) => [x.head, ...x.notes]), errors.low, errors.high, errors.order, stateError, saveName, String(stale)].join('|')
   useLayoutEffect(() => {
     groupRef.current?.scrollIntoView?.({ block: 'nearest' })
     actionsRef.current?.scrollIntoView?.({ block: 'nearest' })
   }, [shown, base, message])
   const touched = touchedFields(edit)
-  const kept = (field: EditField, text: string) => edit.compare.includes(field) && touched.includes(field) && <p className={styles.saved}>{`今保存されている内容：${text}`}</p>
+  const kept = (field: EditField, text: string) => (stale || edit.compare.includes(field)) && touched.includes(field) && <p className={styles.saved}>{`今保存されている内容：${stale ? '読み込めていません' : text}`}</p>
   const saved = (value: string | null) => (value === null ? '空（範囲を使っていない）' : shownValue(value))
   const unit = unitLabels[base.unit]
   const inputMode = base.decimalPlaces === 0 ? 'numeric' : 'decimal'

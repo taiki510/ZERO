@@ -4,7 +4,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { mainText, settle, squeeze } from '../questionnaires/itemsKit.test'
 import { holder, once, problem, reply } from '../questionnaires/testkit.test'
-import { addCard, edit, editing, field, itemPost, itemPut, itemsGet, listBody, main, notEditing, open, ownRow, press, pressAfterLooking, puts, rowOf, saveButton, select, standardRows, textOf, type, usual, type ItemRow } from './measurementItemsKit.test'
+import { addCard, edit, editing, field, heading, itemPost, itemPut, itemsGet, listBody, main, notEditing, open, ownRow, press, pressAfterLooking, puts, rowOf, saveButton, select, standardRows, textOf, type, usual, type ItemRow } from './measurementItemsKit.test'
 
 const seen = (text: string) => waitFor(() => expect(mainText()).toContain(squeeze(text)))
 const changeButton = async (name: string) => within(await rowOf(name)).getByRole<HTMLButtonElement>('button', { name: '変える' })
@@ -19,6 +19,9 @@ describe('REQ-106・#531（HZ-132）：一覧の読み直しと［変える］�
     press(editing(), '保存する')
     await seen('保存できたか、確かめられませんでした。')
     expect(saveButton(editing()).disabled).toBe(true) // 今の内容を読めるまでは、保存できない
+    // UI-6-11：前に読んだ値を「今の値」と出さない。残す表には、古い表示と時刻を添える
+    expect(squeeze(editing().textContent)).toContain('今保存されている内容：読み込めていません')
+    expect(mainText()).toMatch(/下は、古い表示です（\d\d:\d\d時点）。/)
 
     server.changeElsewhere('item-waist', { rangeLow: '50.0', rangeHigh: '180.0' })
     press(main(), 'もう一度読み込む')
@@ -73,11 +76,12 @@ describe('REQ-106・#531（HZ-132）：一覧の読み直しと［変える］�
     once(server, 'GET', itemsGet, fail)
     press(card, '項目を足す')
     await seen('「足囲」を足しました')
-    await seen('下は、前に読んだ内容です。')
+    await seen('下は、古い表示です')
     expect((await changeButton('腹囲')).disabled).toBe(true)
     press(main(), 'もう一度読み込む')
     await waitFor(async () => expect((await changeButton('腹囲')).disabled).toBe(false))
     expect(await textOf('足囲')).toContain('使っていない')
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('heading', { name: heading, level: 1 }))) // ［もう一度読み込む］は知らせごと消える（UI-7-6）
   })
 })
 
