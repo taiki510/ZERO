@@ -166,6 +166,10 @@ export function contentText(content: DocumentContent, f: DocumentField): string 
 export const originOf = (f: Pick<DocumentField, 'value' | 'value2' | 'source'>): ValueOrigin =>
   f.source === null ? (f.value === null ? 'empty' : 'manual') : f.value === f.source.value && f.value2 === f.source.value2 ? 'inserted' : 'edited'
 
+const originNames: Record<Exclude<ValueOrigin, 'empty'>, string> = { inserted: '差し込み', edited: '手で直した', manual: '手で入れた' }
+/** 候補の見出しの「今の値」（20.5）。差し込んだままの値には、入れ替わることを書かない（見本 do-values.html）。 */
+export const currentValueText = (value: string, origin: Exclude<ValueOrigin, 'empty'>): string => `今の値：${value}（${originNames[origin]}）${origin === 'inserted' ? '' : '。差し込むと入れ替わります'}`
+
 /** 値の由来の1行（20.5）。文字で区別し、色を付けない。 */
 export function originText(origin: ValueOrigin, source: FieldSource | null): string {
   if (origin === 'empty') return 'まだ入れていません'

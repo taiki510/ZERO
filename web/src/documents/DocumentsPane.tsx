@@ -7,22 +7,41 @@ import { createDocument, fetchActiveTemplates, type DocumentRow, type TemplateCh
 import styles from './documents.module.css'
 import type { CountsState, DocumentsUse, ExamDocuments } from './examDocuments'
 import { LIST_UNREAD, mismatchText, REVIEW_REASON, REVIEW_UNREAD, reviewText } from './text'
+import { focusIsLost } from './writeView'
 
 /** 療養計画書の直前の交付（26.3）。事実だけを出し、見直しを勧める文は書かない（12節）。 */
 export function CarePlanReviewLine({ counts, onReread }: { counts: CountsState; onReread?: () => void }) {
-  if (counts.kind === 'loading') return <p>療養計画書の直前の交付：読み込んでいます…</p>
-  if (counts.kind === 'reason') return <p>{REVIEW_REASON}</p>
-  if (counts.kind === 'failed')
+  const lineRef = useRef<HTMLParagraphElement>(null)
+  const content = () => {
+    if (counts.kind === 'loading') return '療養計画書の直前の交付：読み込んでいます…'
+    if (counts.kind === 'reason') return REVIEW_REASON
+    if (counts.kind === 'failed')
+      return (
+        <>
+          {REVIEW_UNREAD}{' '}
+          {onReread !== undefined && (
+            <Button
+              onClick={() => {
+                lineRef.current?.focus() // 押すと消えるので、先にこの行へ移す（UI-7-6）
+                onReread()
+              }}
+            >
+              読み直す
+            </Button>
+          )}
+        </>
+      )
+    const { line, highlight, settingUnreadable } = reviewText(counts.counts.review)
     return (
-      <p>
-        {REVIEW_UNREAD} {onReread !== undefined && <Button onClick={onReread}>読み直す</Button>}
-      </p>
+      <>
+        {line} {highlight !== null && <span className={styles.over}>{highlight}</span>}
+        {settingUnreadable && '見直しの月数の設定を読み込めませんでした。'}
+      </>
     )
-  const { line, highlight, settingUnreadable } = reviewText(counts.counts.review)
+  }
   return (
-    <p>
-      {line} {highlight !== null && <span className={styles.over}>{highlight}</span>}
-      {settingUnreadable && '見直しの月数の設定を読み込めませんでした。'}
+    <p ref={lineRef} tabIndex={-1} className={styles.reviewLine}>
+      {content()}
     </p>
   )
 }
@@ -49,7 +68,14 @@ const failureText = (p: Problem): string => {
 export function DocumentsPane({ encounterId, patientId, documents, use, cancelled, saveBefore }: Props) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
-  const [choosing, setChoosing] = useState<{ templates: readonly TemplateChoice[]; picked: string } | null>(null)
+  const [choosing, setChoosing] = useState<{ templates: readonly TemplateChoice[]; picked: string; carePlan: boolean } | null>(null)
+  const selectRef = useRef<HTMLSelectElement>(null)
+  const carePlanRef = useRef<HTMLButtonElement>(null)
+  const otherRef = useRef<HTMLButtonElement>(null)
+  /** 様式を選ぶ所を開いたばかり（書けるようになったら、選ぶ欄へ移す）。 */
+  const opening = useRef(false)
+  /** 様式を選ぶ所を［やめる］で閉じた後に戻るボタン（開いたボタン）。 */
+  const backTo = useRef<'carePlan' | 'other' | null>(null)
   const [arrived] = useState(use.back)
   const alive = useRef(false)
   const working = useRef(false)
@@ -75,8 +101,21 @@ export function DocumentsPane({ encounterId, patientId, documents, use, cancelle
     latest.current.onArrived()
   }, [arrived])
   useEffect(() => {
-    if (note !== null && (document.activeElement === null || document.activeElement === document.body)) noteRef.current?.focus()
+    if (note !== null && focusIsLost()) noteRef.current?.focus()
   }, [note])
+  // 様式を選ぶ所は、押した2つのボタンと入れ替わる。待つ間に職員が別の所へ移っていれば奪わない（UI-7-6・UI-7-9）
+  const isChoosing = choosing !== null
+  useEffect(() => {
+    if (isChoosing) {
+      if (busy || !opening.current) return
+      opening.current = false
+      if (focusIsLost()) selectRef.current?.focus()
+      return
+    }
+    const at = backTo.current
+    backTo.current = null
+    if (at !== null) (at === 'carePlan' ? carePlanRef : otherRef).current?.focus()
+  }, [isChoosing, busy])
 
   /** 二重に送らない。先に診察の書きかけを保存し、残れば移らない（20.3）。 */
   const run = async (work: () => Promise<void>) => {
@@ -129,11 +168,14 @@ export function DocumentsPane({ encounterId, patientId, documents, use, cancelle
       const own = r.value.filter((t) => (t.kind === 'care_plan') === carePlan)
       if (own.length === 0) return setNote({ text: `使っている${carePlan ? '療養計画書' : 'ほかの文書'}の様式がありません。管理者に頼んでください。`, openDraft: null })
       if (carePlan && own.length === 1) return create(own[0]!.templateId, own[0]!.title)
-      setChoosing({ templates: own, picked: own[0]!.templateId })
+      // 2つ以上なら、先頭を選んだ状態にしない（様式は作った後に変えられない。20.3）
+      opening.current = true
+      setChoosing({ templates: own, picked: own.length === 1 ? own[0]!.templateId : '', carePlan })
     })
 
   const { list, counts } = documents
-  const rows = list.kind === 'ok' ? list.list.documents.filter((d) => d.encounterId === encounterId) : []
+  // 破棄した下書きは行にしない（保存の時刻も確定の時刻もなく、開けるものもない。documents.md 27節の12）
+  const rows = list.kind === 'ok' ? list.list.documents.filter((d) => d.encounterId === encounterId && d.status !== 'discarded') : []
   return (
     <div className={styles.examPane}>
       {arrived !== null && arrived.notice !== null && (
@@ -143,16 +185,17 @@ export function DocumentsPane({ encounterId, patientId, documents, use, cancelle
       )}
       {choosing === null ? (
         <span className={styles.line}>
-          <Button busy={busy} busyText="開いています…" disabled={cancelled} onClick={() => void start(true)}>
+          <Button ref={carePlanRef} busy={busy} busyText="開いています…" disabled={cancelled} onClick={() => void start(true)}>
             療養計画書を作る
           </Button>
-          <Button disabled={busy || cancelled} onClick={() => void start(false)}>
+          <Button ref={otherRef} disabled={busy || cancelled} onClick={() => void start(false)}>
             ほかの文書を作る
           </Button>
         </span>
       ) : (
         <div className={styles.examRow}>
-          <SelectField label="作る文書の様式" value={choosing.picked} disabled={busy} onChange={(e) => setChoosing({ ...choosing, picked: e.target.value })}>
+          <SelectField ref={selectRef} label="作る文書の様式" value={choosing.picked} disabled={busy} onChange={(e) => setChoosing({ ...choosing, picked: e.target.value })}>
+            {choosing.templates.length > 1 && <option value="">選んでください</option>}
             {choosing.templates.map((t) => (
               <option key={t.templateId} value={t.templateId}>
                 {t.name}
@@ -160,10 +203,16 @@ export function DocumentsPane({ encounterId, patientId, documents, use, cancelle
             ))}
           </SelectField>
           <span className={styles.line}>
-            <Button disabled={busy} onClick={() => setChoosing(null)}>
+            <Button
+              disabled={busy}
+              onClick={() => {
+                backTo.current = choosing.carePlan ? 'carePlan' : 'other'
+                setChoosing(null)
+              }}
+            >
               やめる
             </Button>
-            <Button busy={busy} busyText="作っています…" onClick={() => void run(() => create(choosing.picked, choosing.templates.find((t) => t.templateId === choosing.picked)!.title))}>
+            <Button busy={busy} busyText="作っています…" disabled={choosing.picked === ''} onClick={() => void run(() => create(choosing.picked, choosing.templates.find((t) => t.templateId === choosing.picked)!.title))}>
               この様式で作る
             </Button>
           </span>
@@ -186,7 +235,15 @@ export function DocumentsPane({ encounterId, patientId, documents, use, cancelle
       {(list.kind === 'loading' || list.kind === 'idle') && <p role="status">文書を読み込んでいます…</p>}
       {list.kind === 'failed' && (
         <Notice kind="error">
-          {LIST_UNREAD} <Button onClick={documents.reloadList}>読み直す</Button>
+          {LIST_UNREAD}{' '}
+          <Button
+            onClick={() => {
+              document.getElementById('exam-tab-documents')?.focus() // 押すと消えるので、先に移す
+              documents.reloadList()
+            }}
+          >
+            読み直す
+          </Button>
         </Notice>
       )}
       {list.kind === 'ok' && rows.length === 0 && <p>この受付の文書はありません。</p>}

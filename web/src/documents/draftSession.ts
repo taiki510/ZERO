@@ -9,7 +9,7 @@ import {
   type Candidate, type CopySource, type DocumentField, type DocumentRead, type DraftNumbers, type FinalizeBody, type FinalizedVersion, type MyDraft, type SentField, type Target,
 } from './api'
 import {
-  draftInputOf, editableFields, emptyRequired, fieldInvalid, hasContent, headInvalid, sameField, sameHead, sentEntryDate, sentField, sentRound,
+  draftInputOf, editableFields, emptyRequired, fieldInvalid, hasContent, headInvalid, roundBlank, sameField, sameHead, sentEntryDate, sentField, sentRound,
   type DraftInput, type FieldInput, type HeadInput, type SourceChange,
 } from './draftInput'
 import * as T from './text'
@@ -36,7 +36,9 @@ export type SaveState = { readonly kind: 'clean' | 'saving' } | { readonly kind:
 export type FieldWait = { readonly state: 'waiting' | 'unknown'; readonly blank: boolean }
 /** もう書けない下書き（26.7・20.13）。 */
 export type Blocked =
-  | { readonly kind: 'mismatch' | 'discarded' | 'done'; readonly text: string }
+  | { readonly kind: 'mismatch' | 'discarded'; readonly text: string }
+  /** この画面の確定・破棄が済んだが、ほかの窓が開いていて診察画面へ戻っていない。 */
+  | { readonly kind: 'done'; readonly text: string; readonly ended: 'finalized' | 'discarded' }
   | { readonly kind: 'finalized'; readonly text: string; readonly version: FinalizedVersion | null }
   | { readonly kind: 'unread'; readonly text: string; readonly during: 'save' | 'finalize' }
 
@@ -82,10 +84,11 @@ export type SessionState = {
   readonly candidates: Loadable<Readonly<Record<string, FieldCandidateList>>>
   readonly candidatesAt: Date | null
   readonly copySources: Loadable<readonly CopySource[]>
-  /** フォーカスの行き先（番号が変わったら1回だけ当てる）。ask の間は、職員が別の欄へ移っていれば奪わない。 */
-  readonly focus: { readonly n: number; readonly at: string; readonly ask: boolean } | null
+  /** フォーカスの行き先（番号が変わったら1回だけ当てる）。ask が true なら職員が別の欄へ移っていれば奪わず、'lost' ならフォーカスがどこにもないときだけ当てる。 */
+  readonly focus: { readonly n: number; readonly at: string; readonly ask: FocusAsk } | null
 }
 
+export type FocusAsk = boolean | 'lost'
 type Outcome<V> = { readonly kind: 'ok'; readonly value: V } | { readonly kind: 'problem'; readonly problem: Problem } | { readonly kind: 'forbidden' } | { readonly kind: 'unknown' }
 type Step = 'ok' | 'refused' | 'dropped'
 /** 届いたか分からない書き込み。sent が null なら、届いたことは分かっていて、読み直しだけが済んでいない。 */
@@ -139,6 +142,7 @@ export function finalizeBlock(s: SessionState): string | null {
   if (Object.keys(s.waits).length > 0) return '差し込みか写しの途中です'
   const wrong = invalidFields(s)[0]
   if (wrong !== undefined) return `${wrong.label} の入力を直してください`
+  if (roundBlank(input.head)) return `${draft.fields.find((f) => f.kind === 'plan_round')?.label ?? '継続'} の「何回目」が空です`
   if (headInvalid(input.head)) return '記入日か回の入力を直してください'
   const empty = emptyRequired(draft.fields, input)
   return empty.length === 0 ? null : `${empty.map((f) => f.label).join('、')} が空です`
@@ -182,9 +186,11 @@ export class DraftSession {
     this.s = { ...this.s, ...patch }
     for (const f of this.listeners) f()
   }
-  private focusOn(at: string, ask: boolean): void {
+  private focusOn(at: string, ask: FocusAsk): void {
     this.set({ focus: { n: ++this.focusCount, at, ask } })
   }
+  /** 押すと消えるボタンが、次の行き先を先に求める（UI-7-6）。 */
+  readonly focusTo = (at: 'heading' | 'tab'): void => this.focusOn(at, false)
 
   // ---- 開く・閉じる ----
 
@@ -395,6 +401,8 @@ export class DraftSession {
     this.uncertain = null
     this.revision = mine.revision
     this.apply(doc, u.force)
+    // 届いたかが分かったので、「保存されたか分かりません」を残さない（残っている入力は、保存の状態が別に言う）
+    if (this.s.save.kind === 'failed') this.set({ save: { kind: 'clean' } })
     if (!arrived && u.what !== 'save')
       this.set(u.what === 'copy' ? { copyNote: '写せませんでした。もう一度押してください。' } : { fieldNotes: { ...this.s.fieldNotes, ...Object.fromEntries(u.force.map((k) => [k, '差し込みは保存されていませんでした。もう一度押してください。'])) } })
     return true
@@ -431,7 +439,8 @@ export class DraftSession {
     this.stopTimer()
     const finalizing = this.s.window !== null || this.s.preparing
     this.set({ conflict: { theirs: doc === null ? { kind: 'idle' } : { kind: 'ready', value: doc } }, window: null, preparing: false, waits: {}, finalizeNote: null, save: { kind: 'failed', text: T.CONFLICT } })
-    if (finalizing) this.focusOn('notice', false)
+    // 自動の保存なら、書いている欄から奪わない。押した［下書きを保存する］が押せなくなったときだけ、知らせへ移す
+    this.focusOn('notice', finalizing ? false : 'lost')
   }
 
   /** 見ていた下書きが、確定か破棄で終わっていた（26.7）。版の有無で見分け、文書の status では見ない。 */
@@ -480,9 +489,11 @@ export class DraftSession {
     if (!this.alive || step !== 'dropped') return
     this.set({ waits: without(this.s.waits, [fieldKey]), fieldNotes: { ...this.s.fieldNotes, [fieldKey]: `${change.add === null ? '差し込みを外せませんでした。' : '差し込めませんでした。'}前の保存が済んでいません。` } })
   }
-  /** 結果が分からない欄の［読み直す］。 */
-  readonly reread = (): void => {
-    if (!isLocked(this.s)) void this.enqueue(() => this.settle())
+  /** 結果が分からない欄の［読み直す］。分かれば知らせごと消えるので、その欄へ移す。 */
+  readonly reread = async (fieldKey: string): Promise<void> => {
+    if (isLocked(this.s)) return
+    await this.enqueue(() => this.settle())
+    if (this.alive && this.s.blocked === null && this.s.conflict === null) this.focusOn(fieldKey, 'lost')
   }
 
   readonly copy = async (source: CopySource, keys: readonly string[]): Promise<void> => {
@@ -523,6 +534,7 @@ export class DraftSession {
     this.set({ copying: false, ...(step === 'dropped' && this.s.copyNote === null ? { copyNote: T.COPY_AFTER_SAVE_FAILED } : {}) })
     const first = this.s.draft?.fields.find((f) => keys.includes(f.fieldKey))
     if (step === 'ok' && first !== undefined) this.focusOn(first.fieldKey, true)
+    else if (step !== 'ok' && this.s.blocked === null && this.s.conflict === null) this.focusOn('copy-note', 'lost')
   }
 
   // ---- 重なり ----
@@ -530,6 +542,7 @@ export class DraftSession {
   readonly compare = async (): Promise<void> => {
     if (this.s.conflict === null) return
     this.set({ conflict: { theirs: { kind: 'loading' } } })
+    this.focusOn('tab', false)
     const doc = await this.read()
     if (!this.alive || this.s.conflict === null) return
     if (doc !== null && !this.isSameDraft(doc)) return this.stopGone('save', doc)
@@ -595,12 +608,25 @@ export class DraftSession {
   readonly closeWindow = (): void => {
     const w = this.s.window
     if (w === null) return
-    if (w.phase === 'sending' || w.phase === 'unknown') this.set({ window: { ...w, open: false } })
-    else {
+    if (w.phase === 'sending' || w.phase === 'unknown') {
+      // 押したボタンはまだ押せないので、確かめ直す操作のある知らせへ移す
+      this.set({ window: { ...w, open: false } })
+      this.focusOn('notice', false)
+    } else {
       this.set({ window: null })
       this.focusOn('button:finalize', false)
       if (isDirty(this.s)) this.schedule()
     }
+  }
+
+  /**
+   * 確定・破棄を終えた：診察画面の「文書」の面へ戻って知らせる（26.0）。窓を閉じた後に分かったときも同じ。ほかの窓（開く理由を選ぶ窓など）が
+   * 開いていれば、その下で画面を替えず、ここで知らせて、札と面を終わった形にする（UI-4-1）。
+   */
+  private finish(text: string, ended: 'finalized' | 'discarded', open: boolean): void {
+    if (open || document.querySelector('[role="dialog"]') === null) return this.env?.onDone(text)
+    this.set({ window: null, discard: null, blocked: { kind: 'done', text, ended } })
+    this.focusOn('notice', true)
   }
 
   /** 確定を送る。結果が分からない後は、同じ本文をもう一度送って確かめる。 */
@@ -609,16 +635,12 @@ export class DraftSession {
     if (w === null || w.phase === 'sending' || w.phase === 'stuck' || w.draft.notices.some((n) => !w.checks.has(noticeKey(n)))) return
     const recheck = w.phase === 'unknown'
     this.set({ window: { ...w, phase: 'sending', alert: null, rechecking: recheck } })
+    if (!w.open) this.focusOn('notice', false)
     const acknowledged = w.draft.notices.map((n) => ({ fieldKey: n.fieldKey, kind: n.kind, observedId: n.observedId }))
     const out = await this.attempt(() => finalizeDocument(this.documentId, { ...w.body, acknowledged }))
     if (!this.alive) return this.late('確定', out, false)
     const open = this.s.window?.open ?? false
-    if (out.kind === 'ok') {
-      const text = T.finalizedText(w.doc.title, out.value.versionNumber, new Date())
-      if (open) return this.env?.onDone(text)
-      this.set({ window: null, blocked: { kind: 'done', text } })
-      return this.focusOn('notice', true)
-    }
+    if (out.kind === 'ok') return this.finish(T.finalizedText(w.doc.title, out.value.versionNumber, new Date()), 'finalized', open)
     const code = out.kind === 'problem' ? out.problem.type : ''
     if (out.kind === 'unknown' && !recheck) return this.set({ window: { ...this.s.window!, phase: 'unknown', alert: T.FINALIZE_UNKNOWN } })
     if (out.kind === 'problem' && (await this.stopFor(out.problem, 'finalize'))) return
@@ -673,6 +695,7 @@ export class DraftSession {
     const d = this.s.discard
     if (d === null) return
     this.set({ discard: d.phase === 'confirm' ? null : { ...d, open: false } })
+    if (d.phase !== 'confirm') this.focusOn('notice', false)
   }
   readonly discard = async (reason: string): Promise<void> => {
     const d = this.s.discard
@@ -685,12 +708,7 @@ export class DraftSession {
     const out = await this.attempt(() => discardDocumentDraft(this.documentId, { ...this.target, ...this.numbers!, requestId: d.requestId, reason }))
     if (!this.alive) return this.late('破棄', out, false)
     const open = this.s.discard?.open ?? false
-    if (out.kind === 'ok') {
-      const text = `${this.s.doc?.title ?? '文書'}の下書きを破棄しました（${formatTime(new Date())}）。`
-      if (open) return this.env?.onDone(text)
-      this.set({ discard: null, blocked: { kind: 'done', text } })
-      return this.focusOn('notice', true)
-    }
+    if (out.kind === 'ok') return this.finish(`${this.s.doc?.title ?? '文書'}の下書きを破棄しました（${formatTime(new Date())}）。`, 'discarded', open)
     // 確かめ直しが断られても、最初の送信が届いていることがある。破棄していないとは言い切らない
     if (out.kind === 'unknown' || (recheck && (out.kind === 'forbidden' || out.problem.type === ''))) return this.set({ discard: { ...d, open, phase: 'unknown', alert: '破棄できたか分かりません。' } })
     if (out.kind === 'problem' && (await this.stopFor(out.problem, 'save'))) return
@@ -738,12 +756,17 @@ export class DraftSession {
     const now = this.s.candidates.kind === 'ready' ? this.s.candidates.value[fieldKey] : undefined
     if (now === undefined || now.nextBefore === null || now.more === 'loading') return
     put({ more: 'loading' })
+    const at = `candidates:${fieldKey}` // 読み足し終えるとボタンが消えることがある
     const out = await this.attempt(() => this.withReason((reason) => fetchCandidates(this.documentId, this.target, reason, now.nextBefore)))
     if (!this.alive) return
     const found = out.kind === 'ok' ? out.value.find((f) => f.fieldKey === fieldKey) : undefined
-    if (found === undefined) return put({ more: 'failed' })
+    if (found === undefined) {
+      put({ more: 'failed' })
+      return this.focusOn(at, 'lost')
+    }
     const known = new Set(now.items.map((c) => c.sourceId))
     put({ items: [...now.items, ...found.candidates.filter((c) => !known.has(c.sourceId))], nextBefore: found.truncated ? found.nextBefore : null, more: 'idle' })
+    this.focusOn(at, 'lost')
   }
   readonly loadCopySources = async (): Promise<void> => {
     if (this.s.copySources.kind === 'loading') return

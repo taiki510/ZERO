@@ -2,9 +2,9 @@
 import { useId, type ReactNode } from 'react'
 import { todayIso } from '../billing/receiptFormat'
 import type { PatientDetail } from '../patients/api'
-import { Button, formatDate, Notice } from '../ui'
+import { Button, formatDate, Notice, TextArea, TextField } from '../ui'
 import type { DocumentField, FieldSource } from './api'
-import { dateError, datable, inputOrigin, maxTextLength, roundError, textError, valueError, type FieldInput } from './draftInput'
+import { dateError, datable, inputOrigin, maxTextLength, roundBlank, roundError, textError, valueError, type FieldInput } from './draftInput'
 import type { DraftSession, SessionState } from './draftSession'
 import { isLocked } from './draftSession'
 import { SourceMarks } from './DocumentContentView'
@@ -30,29 +30,10 @@ function Row({ label, notes, children }: { label: string; notes?: readonly strin
   )
 }
 
-const FieldError = ({ id, text }: { id: string; text: string | null }) =>
-  text === null ? null : (
-    <div id={id} className={styles.error}>
-      {text}
-    </div>
-  )
-
 /** 日付の欄。入れる前から例を出し、今日も出所の日付も自動で入れない（HZ-597）。 */
-function DateInput({ label, value, readOnly, onChange, focusKey }: { label: string; value: string; readOnly: boolean; onChange: (v: string) => void; focusKey?: string }) {
-  const id = useId()
-  const error = dateError(value)
-  return (
-    <>
-      <span className={styles.line}>
-        <input type="text" inputMode="numeric" aria-label={label} className={styles.date} value={value} readOnly={readOnly} aria-invalid={error !== null || undefined} aria-describedby={`${id}-hint ${id}-error`} data-focus={focusKey} onChange={(e) => onChange(e.target.value)} />
-        <span id={`${id}-hint`} className={styles.sub}>
-          {dateHint()}
-        </span>
-      </span>
-      <FieldError id={`${id}-error`} text={error} />
-    </>
-  )
-}
+const DateInput = ({ label, value, readOnly, onChange, focusKey }: { label: string; value: string; readOnly: boolean; onChange: (v: string) => void; focusKey?: string }) => (
+  <TextField label={label} labelHidden numeric inputMode="numeric" className={styles.date} hint={dateHint()} error={dateError(value)} value={value} readOnly={readOnly} data-focus={focusKey} onChange={(e) => onChange(e.target.value)} />
+)
 
 export function DraftSheet({ session, s, patient, onOpenResult, onShowCandidates }: SheetProps) {
   const { draft, input } = s
@@ -88,7 +69,6 @@ export function DraftSheet({ session, s, patient, onOpenResult, onShowCandidates
 function RoundRow({ f, session, s, locked, notes }: { f: DocumentField; session: DraftSession; s: SessionState; locked: boolean; notes: readonly string[] }) {
   const id = useId()
   const { head } = s.input
-  const error = roundError(head)
   return (
     <Row label={f.label} notes={notes}>
       <span className={styles.line} role="radiogroup" aria-label={f.label}>
@@ -99,12 +79,21 @@ function RoundRow({ f, session, s, locked, notes }: { f: DocumentField; session:
           <input type="radio" name={id} checked={head.roundKind === 'continuation'} disabled={locked} onChange={() => session.typeHead({ roundKind: 'continuation' })} /> 継続
         </label>
         {head.roundKind === 'continuation' && (
-          <span>
-            <input type="text" inputMode="numeric" className={styles.num} aria-label="何回目" aria-describedby={`${id}-error`} aria-invalid={error !== null || undefined} value={head.roundNumber} readOnly={locked} onChange={(e) => session.typeHead({ roundNumber: e.target.value })} /> 回目
-          </span>
+          <TextField
+            label="何回目"
+            labelHidden
+            numeric
+            inputMode="numeric"
+            className={styles.num}
+            unit="回目"
+            hint={roundBlank(head) ? '2〜999 の数字（例：2）' : undefined}
+            error={roundBlank(head) ? null : roundError(head)}
+            value={head.roundNumber}
+            readOnly={locked}
+            onChange={(e) => session.typeHead({ roundNumber: e.target.value })}
+          />
         )}
       </span>
-      <FieldError id={`${id}-error`} text={error} />
     </Row>
   )
 }
@@ -123,7 +112,7 @@ function InputRow({ f, value, session, s, locked, notes, onOpenResult, onShowCan
       {wait?.state === 'waiting' && <div className={styles.origin}>{wait.blank ? '差し込みを保存しています…' : '写しています…'}</div>}
       {wait?.state === 'unknown' && (
         <Notice kind="warning">
-          {wait.blank ? '差し込めたか分かりません。' : '写せたか分かりません。'} <Button onClick={session.reread}>読み直す</Button>
+          {wait.blank ? '差し込めたか分かりません。' : '写せたか分かりません。'} <Button onClick={() => void session.reread(f.fieldKey)}>読み直す</Button>
         </Notice>
       )}
       {note !== undefined && <Notice kind="warning">{note}</Notice>}
@@ -133,8 +122,7 @@ function InputRow({ f, value, session, s, locked, notes, onOpenResult, onShowCan
     const error = textError(value)
     return (
       <Row label={f.label} notes={notes}>
-        <textarea className={styles.text} rows={2} aria-label={f.label} aria-describedby={errorId} aria-invalid={error !== null || undefined} value={value.text} readOnly={stopped} data-focus={f.fieldKey} onChange={(e) => type({ text: e.target.value })} />
-        <FieldError id={errorId} text={error} />
+        <TextArea label={f.label} labelHidden fill rows={2} error={error} value={value.text} readOnly={stopped} data-focus={f.fieldKey} onChange={(e) => type({ text: e.target.value })} />
         {value.text.length > maxTextLength - 100 && error === null && <div className={styles.origin}>あと {maxTextLength - value.text.length}文字</div>}
         <CopiedLine f={f} typed={value.text !== (f.text ?? '')} />
         {waiting}
@@ -202,31 +190,28 @@ function InputRow({ f, value, session, s, locked, notes, onOpenResult, onShowCan
   const blank = wait?.blank === true
   const origin = inputOrigin(f, value)
   const error = blank ? null : valueError(f, value)
-  const num = (label: string, key: 'value' | 'value2', focus: boolean) => (
-    <input
-      type="text"
-      inputMode="decimal"
-      className={styles.num}
-      aria-label={label}
-      aria-describedby={`${errorId} ${id}-origin`}
-      aria-invalid={error !== null || undefined}
-      value={blank ? '' : value[key]}
-      readOnly={stopped}
-      data-focus={focus ? f.fieldKey : undefined}
-      onChange={(e) => type({ [key]: e.target.value })}
-    />
-  )
+  const bloodPressure = f.kind === 'blood_pressure'
+  const describedBy = [bloodPressure && error !== null ? errorId : '', blank ? '' : `${id}-origin`].filter(Boolean).join(' ') || undefined
+  const common = { labelHidden: true, numeric: true, inputMode: 'decimal', className: styles.num, readOnly: stopped, describedBy } as const
   return (
     <Row label={f.label} notes={notes}>
-      <span className={styles.line}>
-        {f.kind === 'blood_pressure' ? (
-          <>
-            上 {num(`${f.label}の上`, 'value', true)} ／ 下 {num(`${f.label}の下`, 'value2', false)}
-          </>
+      <div className={styles.valueLine}>
+        {bloodPressure ? (
+          // 上と下で1つの誤りを言うので、文は2つの欄の下に1つだけ置く
+          <div className={styles.pressure}>
+            <span className={styles.line}>
+              上 <TextField {...common} label={`${f.label}の上`} invalid={error !== null} value={blank ? '' : value.value} data-focus={f.fieldKey} onChange={(e) => type({ value: e.target.value })} />
+              ／ 下 <TextField {...common} label={`${f.label}の下`} invalid={error !== null} unit={unitLabel(f.unitText)} value={blank ? '' : value.value2} onChange={(e) => type({ value2: e.target.value })} />
+            </span>
+            {error !== null && (
+              <span id={errorId} className={styles.error}>
+                {error}
+              </span>
+            )}
+          </div>
         ) : (
-          num(`${f.label}の値`, 'value', true)
+          <TextField {...common} label={`${f.label}の値`} unit={unitLabel(f.unitText)} error={error} value={blank ? '' : value.value} data-focus={f.fieldKey} onChange={(e) => type({ value: e.target.value })} />
         )}
-        {unitLabel(f.unitText)}
         <span className={styles.spacer} />
         {f.valueOrigin !== 'manual' && show}
         {f.source !== null && !blank && (
@@ -234,8 +219,7 @@ function InputRow({ f, value, session, s, locked, notes, onOpenResult, onShowCan
             差し込みを外す
           </Button>
         )}
-      </span>
-      <FieldError id={errorId} text={error} />
+      </div>
       {!blank && datable(origin) && (
         <>
           <span className={styles.line}>

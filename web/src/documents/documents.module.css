@@ -97,14 +97,21 @@
 
 .sheet {
   min-height: 0;
-  display: grid;
-  grid-template-rows: auto minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   border: var(--zero-border-width-strong) dashed var(--zero-color-border-strong);
   border-radius: var(--zero-radius-panel);
   background: var(--zero-color-draft-subtle);
 }
 
+/* もう下書きでない文書（確定・破棄を済ませた）：下書きの形（破線の枠と地）を外す */
+.ended {
+  border-style: solid;
+  background: var(--zero-color-surface);
+}
+
 .sheetHead {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   gap: 0 var(--zero-space-3);
@@ -113,7 +120,17 @@
   border-bottom: var(--zero-border-width) solid var(--zero-color-border-strong);
 }
 
+/* 知らせは欄の区画の外に置き、欄を下へ送っても見える（UI-6-9）。長いときも欄を見える高さに残し、知らせの中で送る */
+.notices {
+  flex: none;
+  max-height: 55%;
+  overflow: auto;
+  padding: var(--zero-space-1) var(--zero-space-3);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border-strong);
+}
+
 .fields {
+  flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
   padding: 0 var(--zero-space-3) var(--zero-space-3);
@@ -124,6 +141,9 @@
 }
 
 .notice:focus-visible,
+.notices:focus-visible,
+.reviewLine:focus-visible,
+.copyNote:focus-visible,
 .title:focus-visible,
 .line:focus-visible,
 .cand h3:focus-visible {
@@ -177,58 +197,32 @@
   grid-column: 1 / -1;
 }
 
-.num,
-.date,
-.text {
-  box-sizing: border-box;
-  border: var(--zero-border-width) solid var(--zero-color-border-control);
-  border-radius: var(--zero-radius-control);
-  padding: var(--zero-space-half) var(--zero-space-2);
-  background: var(--zero-color-surface);
-  color: var(--zero-color-text);
-  font-size: var(--zero-font-size-body);
+/* 値の行：欄（単位・誤りの文を含む）が左、操作が右 */
+.valueLine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-2);
+  align-items: flex-start;
 }
 
+.pressure {
+  display: grid;
+  gap: var(--zero-space-half);
+}
+
+/* 欄の幅だけを決める。枠・誤りの形・読むだけの形は共通の欄（TextField）が持つ */
 .num {
   width: 5.5em;
-  font-family: var(--zero-font-mono);
   text-align: right;
 }
 
 .date {
   width: 8.5em;
-  font-family: var(--zero-font-mono);
-}
-
-.text {
-  display: block;
-  width: 100%;
-  font-family: var(--zero-font-sans);
-  line-height: var(--zero-line-height-body);
-  resize: vertical;
-}
-
-.num:read-only,
-.date:read-only,
-.text:read-only {
-  background: var(--zero-color-surface-muted);
-}
-
-.num[aria-invalid='true'],
-.date[aria-invalid='true'],
-.text[aria-invalid='true'] {
-  border: var(--zero-border-width-strong) solid var(--zero-color-danger);
-}
-
-.num:focus-visible,
-.date:focus-visible,
-.text:focus-visible {
-  outline: var(--zero-focus-width) solid var(--zero-color-focus);
-  outline-offset: var(--zero-focus-offset);
 }
 
 .error {
-  color: var(--zero-color-danger);
+  color: var(--zero-color-safety);
+  font-size: var(--zero-font-size-sub);
   font-weight: var(--zero-font-weight-bold);
 }
 

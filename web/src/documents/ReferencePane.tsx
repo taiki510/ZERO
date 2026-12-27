@@ -1,12 +1,12 @@
 // 文書を書く画面の左の面：前回の計画（写す）・差し込む値・病名と処方・見比べる内容（docs/specs/documents.md 20.4・20.5・26.7）。
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button, formatDate, formatTime, Notice, SelectField, Tabs, type TabItem } from '../ui'
 import type { Candidate, CopySource, DocumentField } from './api'
-import { hasContent } from './draftInput'
+import { hasContent, inputOrigin } from './draftInput'
 import { isLocked, type DraftSession, type FieldCandidateList, type SessionState } from './draftSession'
 import { ContentTable, FieldContent } from './DocumentContentView'
 import styles from './documents.module.css'
-import { amount, candidateOrigin, isCopyable, isValueKind, refusedReason, resultName, sourceAmount, sourceDate } from './text'
+import { amount, candidateOrigin, currentValueText, isCopyable, isValueKind, refusedReason, resultName, sourceAmount, sourceDate } from './text'
 import { focusField, insertable, refTabOf, type RefTab } from './writeView'
 
 type Props = { session: DraftSession; s: SessionState; tab: RefTab; onTab: (tab: RefTab) => void; onOpenResult: (reportId: string | null) => void }
@@ -76,12 +76,21 @@ function Previous({ session, s }: { session: DraftSession; s: SessionState }) {
   const [versionId, setVersionId] = useState<string | null>(null)
   const [picked, setPicked] = useState<readonly string[]>([])
   const [asking, setAsking] = useState(false)
+  // 確かめを出す・やめると、押したボタンが入れ替わって消える。次に押すものへ移す（UI-7-6）
+  const next = useRef<'cancel' | 'copy' | null>(null)
+  const cancelRef = useRef<HTMLButtonElement>(null)
+  const copyRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const at = next.current
+    next.current = null
+    if (at !== null) (at === 'cancel' ? cancelRef : copyRef).current?.focus()
+  }, [asking])
   const all = s.copySources
   if (all.kind === 'idle' || all.kind === 'loading') return <p role="status">前回の計画を読み込んでいます…</p>
   if (all.kind === 'failed')
     return (
       <Notice kind="error">
-        前回の計画を読み込めませんでした。ないとは限りません。 <Button onClick={() => void session.loadCopySources()}>読み直す</Button>
+        前回の計画を読み込めませんでした。ないとは限りません。 <Reread session={session} load={session.loadCopySources} />
       </Notice>
     )
   const source: CopySource | undefined = all.value.find((v) => v.versionId === versionId) ?? all.value[0]
@@ -156,18 +165,40 @@ function Previous({ session, s }: { session: DraftSession; s: SessionState }) {
           </div>
         ))}
       <div className={styles.bottom}>
-        {s.copyNote !== null && <Notice kind="warning">{s.copyNote}</Notice>}
+        {s.copyNote !== null && (
+          <div className={styles.copyNote} tabIndex={-1} data-focus="copy-note">
+            <Notice kind="warning">{s.copyNote}</Notice>
+          </div>
+        )}
         {asking && lost.length > 0 ? (
           <>
             <span>次の欄の今の文は消えます：{lost.map((f) => f.label).join('、')}</span>
-            <Button onClick={() => setAsking(false)}>やめる</Button>
+            <Button
+              ref={cancelRef}
+              onClick={() => {
+                next.current = 'copy'
+                setAsking(false)
+              }}
+            >
+              やめる
+            </Button>
             <Button disabled={off} onClick={run}>
               置き換えて写す
             </Button>
           </>
         ) : (
           <>
-            <Button disabled={off || keys.length === 0} busy={s.copying} busyText="写しています…" onClick={() => (lost.length > 0 ? setAsking(true) : run())}>
+            <Button
+              ref={copyRef}
+              disabled={off || keys.length === 0}
+              busy={s.copying}
+              busyText="写しています…"
+              onClick={() => {
+                if (lost.length === 0) return run()
+                next.current = 'cancel'
+                setAsking(true)
+              }}
+            >
               {`選んだ欄を写す（${keys.length}）`}
             </Button>
             <span className={styles.sub}>写した後に、今回の計画として直してください。</span>
@@ -178,13 +209,25 @@ function Previous({ session, s }: { session: DraftSession; s: SessionState }) {
   )
 }
 
+/** 左の面の［読み直す］。押すと消えるので、選んでいるタブへ移してから読む。 */
+const Reread = ({ session, load }: { session: DraftSession; load: () => Promise<void> }) => (
+  <Button
+    onClick={() => {
+      session.focusTo('tab')
+      void load()
+    }}
+  >
+    読み直す
+  </Button>
+)
+
 function Values({ session, s, fields, onOpenResult }: { session: DraftSession; s: SessionState; fields: readonly DocumentField[]; onOpenResult: (reportId: string | null) => void }) {
   const c = s.candidates
   if (c.kind === 'idle' || c.kind === 'loading') return <p role="status">差し込む値を読み込んでいます…</p>
   if (c.kind === 'failed')
     return (
       <Notice kind="error">
-        予診・検査結果を読み込めませんでした。ないとは限りません。 <Button onClick={() => void session.loadCandidates()}>読み直す</Button>
+        予診・検査結果を読み込めませんでした。ないとは限りません。 <Reread session={session} load={session.loadCandidates} />
       </Notice>
     )
   return (
@@ -202,13 +245,16 @@ function FieldCandidateView({ f, list, session, s, onOpenResult }: { f: Document
   const off = isLocked(s) || s.conflict !== null || wait !== undefined
   const input = s.input.fields[f.fieldKey]
   const now = !isValueKind(f.kind) || input === undefined || input.value.trim() === '' || wait?.blank === true ? null : amount(input.value, f.kind === 'blood_pressure' ? input.value2 : null, f.unitText)
-  const inserted = (c: Candidate) => wait?.blank !== true && [f.source, ...f.sources].some((x) => x?.sourceId === c.sourceId && x.source2Id === c.source2Id)
+  const origin = now === null || input === undefined ? 'empty' : inputOrigin(f, input)
+  // 手で直した値は、もう差し込んだ値でない。その候補には、元の値へ戻すための［差し込む］を出す（20.5。見本 do-values.html）
+  const kept = isValueKind(f.kind) && origin !== 'inserted' ? [] : [f.source, ...f.sources]
+  const inserted = (c: Candidate) => wait?.blank !== true && kept.some((x) => x?.sourceId === c.sourceId && x.source2Id === c.source2Id)
   return (
     <section className={styles.cand}>
       <h3 tabIndex={-1} data-focus={`candidates:${f.fieldKey}`}>
         {f.label}
         {f.unitText === null ? '' : `（${f.unitText}）`}
-        {now !== null && <span className={styles.sub}>今の値：{now}。差し込むと入れ替わります</span>}
+        {now !== null && origin !== 'empty' && <span className={styles.sub}>{currentValueText(now, origin)}</span>}
       </h3>
       {list === undefined || list.items.length === 0 ? <p>この患者の{f.label}の記録はありません。</p> : null}
       {list?.items.map((c) => (

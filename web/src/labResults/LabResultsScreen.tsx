@@ -74,10 +74,20 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
   // 渡された報告が、もうこの患者の結果にない。職員が報告を選ぶまで出す（確認の後などの、結び付けが変わった知らせが出ていれば、重ねない）。
   const missing = initialReportId !== undefined && table.kind === 'ok' && openReportId === null && sideNotice === null && !table.table.reports.some((r) => r.reportId === initialReportId)
   const missingRef = useRef<HTMLDivElement>(null)
+  const headingRef = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     // 押したボタンは前の画面・読み直しの間に消えている。職員がこの画面の外の欄などへ移っていたら、動かさない（UI-7-6）
-    if (missing && (document.activeElement === null || document.activeElement === document.body)) missingRef.current?.focus()
+    // 見出しにあるのは、開いた時に下の効果が置いたもの（職員が移った所ではない）なので、知らせへ移す
+    const active = document.activeElement
+    if (missing && (active === null || active === document.body || active === headingRef.current)) missingRef.current?.focus()
   }, [missing])
+  // ほかの画面のボタンから開くと、押したボタンは消えている。開いて読み終えるまで（見出しは読み終えると作り直される）、見出しへ移す（UI-7-6）
+  const arriving = useRef(true)
+  useEffect(() => {
+    if (!arriving.current) return
+    if (table.kind !== 'loading') arriving.current = false
+    if (document.activeElement === null || document.activeElement === document.body) headingRef.current?.focus()
+  }, [table.kind])
   const missingNotice = missing && (
     <div ref={missingRef} tabIndex={-1} className={styles.focusable}>
       <Notice kind="warning">
@@ -88,7 +98,7 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
   )
 
   const heading = (
-    <h2>
+    <h2 ref={headingRef} tabIndex={-1} className={styles.focusable}>
       検査結果　対象：患者ID <PatientNumber value={patient.patientNumber} />　{patient.name}
     </h2>
   )

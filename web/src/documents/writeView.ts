@@ -14,3 +14,9 @@ export const insertable = (f: DocumentField): boolean => (isValueKind(f.kind) &&
 export function focusField(fieldKey: string): void {
   document.querySelector<HTMLElement>(`[data-part="document-write"] [data-focus="${CSS.escape(fieldKey)}"]`)?.focus()
 }
+
+/** フォーカスがどこにもないか（押したボタンが消えて body に落ちた、押せなくなったボタンに残っている）。職員が別の所へ移っていれば偽（UI-7-6・UI-7-9）。 */
+export function focusIsLost(): boolean {
+  const active = document.activeElement
+  return active === null || active === document.body || active.matches(':disabled')
+}

@@ -11,7 +11,7 @@ import { DraftSession, finalizeBlock, invalidFields, isDirty, isLocked, type Ses
 import { DraftSheet } from './DraftSheet'
 import { ReferencePane } from './ReferencePane'
 import { CONFLICT, DRAFT_UNREAD, isCopyable, visitText } from './text'
-import { focusField, refTabOf, type RefTab } from './writeView'
+import { focusField, focusIsLost, refTabOf, type RefTab } from './writeView'
 
 type Props = {
   patient: PatientDetail
@@ -84,6 +84,7 @@ export function DocumentWriteScreen({ patient, documentId, target, accessReason,
   const locked = isLocked(s)
   const why = ready && s.blocked === null && s.window === null ? (s.conflict !== null ? '別の画面で先に保存されています' : finalizeBlock(s)) : null
   const canCheck = ready && !locked && why === null
+  const ended = endedOf(s)
   return (
     <ZeroLook>
       <section className={styles.screen} aria-labelledby="document-write-title" ref={root} data-part="document-write">
@@ -104,9 +105,9 @@ export function DocumentWriteScreen({ patient, documentId, target, accessReason,
           <section className={styles.ref} aria-label="参照">
             {ready && <ReferencePane session={session} s={s} tab={tab} onTab={setPicked} onOpenResult={onOpenResult} />}
           </section>
-          <section className={styles.sheet} aria-label="文書の欄">
+          <section className={ended === null ? styles.sheet : `${styles.sheet} ${styles.ended}`} aria-label="文書の欄">
             <div className={styles.sheetHead}>
-              <StateLabel kind="draft" />
+              {ready && (ended ?? <StateLabel kind="draft" />)}
               {s.draft !== null && <b>第{s.draft.versionNumber}版</b>}
               <SaveText s={s} />
               <span className={styles.spacer} />
@@ -114,12 +115,20 @@ export function DocumentWriteScreen({ patient, documentId, target, accessReason,
                 下書きを破棄する
               </Button>
             </div>
-            <div className={styles.fields}>
-              <Notices session={session} s={s} onReopenPatient={onReopenPatient} />
+            {/* 知らせは欄と一緒に送らない（下の欄を書いている間も見える。UI-6-9・UI-4-7） */}
+            <Notices session={session} s={s} onReopenPatient={onReopenPatient} />
+            <div className={styles.fields} data-part="document-fields">
               {s.load.kind === 'loading' && <p role="status">下書きを読み込んでいます…</p>}
               {s.load.kind === 'failed' && (
                 <Notice kind="error">
-                  {DRAFT_UNREAD} <Button onClick={() => void session.reload()}>読み直す</Button>
+                  {DRAFT_UNREAD} <Button
+                    onClick={() => {
+                      session.focusTo('heading')
+                      void session.reload()
+                    }}
+                  >
+                    読み直す
+                  </Button>
                 </Notice>
               )}
               {s.load.kind === 'stopped' && <Notice kind="error">{s.load.text}</Notice>}
@@ -146,6 +155,13 @@ export function DocumentWriteScreen({ patient, documentId, target, accessReason,
       {s.discard?.open === true && <DiscardDialog session={session} s={s} patient={patient} />}
     </ZeroLook>
   )
+}
+
+/** もう下書きでない文書の、状態の札。下書きのままなら null（同じ文書を「確定しました」と「下書き」の両方に見せない。UI-4-1・UI-4-2）。 */
+function endedOf({ blocked }: SessionState) {
+  if (blocked === null || blocked.kind === 'mismatch') return null
+  if (blocked.kind === 'unread') return <StateLabel kind="plain">確定か破棄（確かめられません）</StateLabel>
+  return blocked.kind === 'finalized' || (blocked.kind === 'done' && blocked.ended === 'finalized') ? <StateLabel kind="confirmed" /> : <StateLabel kind="voided">破棄</StateLabel>
 }
 
 /** 保存の状態（右の面の見出しと、下の帯に出す）。 */
@@ -206,13 +222,13 @@ function Notices({ session, s, onReopenPatient }: { session: DraftSession; s: Se
       </Notice>,
     )
   return items.length === 0 ? null : (
-    <div className={styles.notice} tabIndex={-1} data-focus="notice">
+    <div className={styles.notices} tabIndex={-1} data-focus="notice">
       {items}
     </div>
   )
 }
 
-/** 保管役が求めたフォーカスを、番号ごとに1回だけ当てる。ask のときは、職員が別の欄・窓へ移っていれば奪わない（20.14）。 */
+/** 保管役が求めたフォーカスを、番号ごとに1回だけ当てる。ask のときは、職員が別の欄・窓へ移っていれば奪わない（20.14。'lost' は、どこにもないときだけ）。 */
 function useFocusRequest(s: SessionState, root: React.RefObject<HTMLElement | null>): void {
   const done = useRef(0)
   const { focus } = s
@@ -221,7 +237,8 @@ function useFocusRequest(s: SessionState, root: React.RefObject<HTMLElement | nu
     done.current = focus.n
     const active = document.activeElement
     const moved = active !== null && active !== document.body && (active.closest('[role="dialog"]') !== null || active.matches('input, textarea, select') || !(root.current?.contains(active) ?? false))
-    if (focus.ask && moved) return
+    if (focus.ask === 'lost' ? !focusIsLost() : focus.ask && moved) return
+    if (focus.at === 'tab') return root.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus()
     if (focus.at !== 'first') {
       if (focus.at !== 'notice') return focusField(focus.at)
       const notice = root.current?.querySelector<HTMLElement>('[data-focus="notice"]')

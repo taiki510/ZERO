@@ -71,6 +71,8 @@ export function valueError(f: DocumentField, input: FieldInput): string | null {
 export const datable = (origin: ValueOrigin) => origin === 'edited' || origin === 'manual'
 export const maxTextLength = 1000
 export const textError = (input: FieldInput): string | null => (input.text.length > maxTextLength ? `${maxTextLength}文字までで入れてください（今 ${input.text.length}文字）` : null)
+/** 継続を選んだが、何回目かをまだ入れていない。誤りの形にはせず、確定できない理由にだけ出す（UI-6-4）。 */
+export const roundBlank = (head: HeadInput): boolean => head.roundKind === 'continuation' && head.roundNumber.trim() === ''
 export const roundError = (head: HeadInput): string | null =>
   head.roundKind !== 'continuation' || /^([2-9]|[1-9]\d{1,2})$/.test(head.roundNumber.trim().normalize('NFKC')) ? null : '継続の何回目かを、2〜999 の数字で入れてください（例：2）'
 

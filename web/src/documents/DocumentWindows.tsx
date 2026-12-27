@@ -81,21 +81,23 @@ export function FinalizeDialog({ session, w, patient, onOpenResult }: { session:
         <div className={styles.dialogBody}>
           <p>次の内容を確定します。確定した後は、訂正でだけ直せます。</p>
           {draft.notices.length > 0 && (
-            <fieldset className={styles.checks} disabled={phase !== 'confirm'}>
-              <legend>確定の前に、1件ずつ確かめてください</legend>
-              {draft.notices.map((n) => {
-                const { fact, confirm } = noticeText(n)
-                return (
-                  <label key={noticeKey(n)} className={styles.check}>
-                    <input type="checkbox" checked={w.checks.has(noticeKey(n))} onChange={(e) => session.check(noticeKey(n), e.target.checked)} />
-                    <span>
-                      <b>{label(n.fieldKey)}</b>：{fact}
-                      {confirm}
-                    </span>
-                  </label>
-                )
-              })}
-            </fieldset>
+            <Notice kind="warning">
+              <fieldset className={styles.checks} disabled={phase !== 'confirm'}>
+                <legend>次の知らせを確かめてください（{draft.notices.length}件）。</legend>
+                {draft.notices.map((n) => {
+                  const { fact, confirm } = noticeText(n)
+                  return (
+                    <label key={noticeKey(n)} className={styles.check}>
+                      <input type="checkbox" checked={w.checks.has(noticeKey(n))} onChange={(e) => session.check(noticeKey(n), e.target.checked)} />
+                      <span>
+                        {label(n.fieldKey)}：{fact}
+                        <b>{confirm}</b>
+                      </span>
+                    </label>
+                  )
+                })}
+              </fieldset>
+            </Notice>
           )}
           {copied.length > 0 && <p>前回から写したままの欄：{copied.map((f) => f.label).join('、')}</p>}
           {copiedUnknown.length > 0 && <p>前回から写した欄のうち、直したか確かめられない欄：{copiedUnknown.map((f) => f.label).join('、')}</p>}
