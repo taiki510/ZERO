@@ -236,8 +236,8 @@ describe('画面AP1：予約一覧（13.3。REQ-101 の3・4・7、HZ-201）', (
     expect(state(2)).toBe('予約済み')
     expect(state(3)).toBe('取り消し（患者の都合）')
     expect(state(4)).toBe('来院せず')
-    expect(rows[3].className).toContain('cancelled-row') // 取り消しは灰系の背景
-    expect(rows[4].className).not.toContain('cancelled-row') // 来院せずは灰にしない（HZ-201）
+    expect(rows[3].getAttribute('data-voided')).toBe('true') // 取り消しは灰系の背景（共通の一覧の印。#823 の画面の設計 8節）
+    expect(rows[4].getAttribute('data-voided')).toBeNull() // 来院せずは灰にしない（HZ-201）
     expect(within(rows[0]).getAllByRole('cell')[0].textContent).toBe('09:00〜09:15') // 終了は開始＋長さ
     expect(screen.getByText('10:42 時点の内容')).toBeTruthy() // サーバーの時刻（端末の時計ではない）
   })
@@ -306,7 +306,7 @@ describe('予約日を過ぎて未処理（overdue。13.3・13.4、HZ-201）', (
     expect(screen.getByText(/予約日を過ぎて未処理の予約 3件/)).toBeTruthy()
     const row = screen.getAllByRole('row')[1]
     expect(within(row).getByText('要対応：予約日を過ぎて未処理（予約済み）')).toBeTruthy()
-    expect(row.className).toContain('attention')
+    expect(within(row).getByText('要対応：予約日を過ぎて未処理（予約済み）').closest('[data-mark]')?.getAttribute('data-mark')).toBe('caution') // 注意の枠（#823 の画面の設計 8節）
     selectRow(/12381/)
     const buttons = within(band()).getAllByRole('button').map((b) => b.textContent)
     expect(buttons[0]).toBe('来院せずにする')
@@ -703,7 +703,7 @@ describe('予約と受付の食い違い・受付の取消（13.10・13.12。HZ-
     expect(screen.getByText(/受付と食い違いのある予約 1件/)).toBeTruthy()
     const row = screen.getAllByRole('row')[1]
     expect(within(row).getByText('要確認：受付と食い違い（予約は来院）')).toBeTruthy()
-    expect(row.className).toContain('attention')
+    expect(within(row).getByText('要確認：受付と食い違い（予約は来院）').closest('[data-mark]')?.getAttribute('data-mark')).toBe('caution') // 注意の枠（#823 の画面の設計 8節）
     selectRow(/12340/)
     const names = within(band()).getAllByRole('button').map((b) => b.textContent)
     expect(names).not.toContain('来院せずにする')

@@ -3,6 +3,9 @@
 // 選んだ行は予約IDで覚え、読み直した後に同じ予約がなければ選びを外す（添字で覚えると、並びが変わったときに別の予約の操作になる）。
 // 来院せずにする・戻す・取り消すは、患者を開かずにダイアログで行う（受付の取消 画面R3 と同じ扱い。13.2）。予約から受付は、患者を開いてから画面Cの段で行う。
 // 自動の反映はしない。出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
+// 器は受付一覧と同じ一覧の型（#823 の画面の設計）：①見出しの行 ②日付と担当医の行 ③知らせ ④一覧（ここだけスクロール）⑤選んだ行の帯。
+// 見出し・日付の欄・担当医・列は、いま出ている行を読んだときの条件（shown）から出す。頼んだ条件（request）から出すと、別の日の読み込みに失敗したとき、
+// 前の日の行が、頼んだ日の見出しの下に残る（HZ-010・HZ-201）。
 import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useHasPermission } from '../auth/permissions'
 import { UnauthorizedError } from '../auth/session'
@@ -10,14 +13,14 @@ import { ForbiddenError, NetworkError } from '../patients/api'
 import { RowIdentityMarks } from '../patients/RowIdentityMarks'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
-import { Notice, PatientNumber } from '../ui'
+import { Button, Mark, Notice, PatientNumber, StateLabel, Table, ZeroLook, type Column } from '../ui'
 import { fetchOptions, type ReceptionOptions } from '../reception/api'
 import { formatServiceDate, formatTime } from '../reception/format'
 import { fetchAppointments, fetchOverdueAppointments, type AppointmentList, type AppointmentListRow, type AppointmentStatus } from './api'
 import { CancelAppointmentDialog, NoShowDialog, RevertNoShowDialog, type DialogTarget } from './AppointmentDialogs'
 import { APPOINTMENT_PERM } from './permissions'
 import { appointmentStatusLabels, appointmentText, addDays, kindLabels, parseDateInput, physicianText, statusCell, timeRange } from './format'
-
+import styles from './AppointmentListScreen.module.css'
 
 type Props = {
   /** 行の患者を開く（patients-ui.md 2.2 の口。開いた後は画面Cの予約の節）。 */
@@ -28,8 +31,17 @@ type Props = {
   onShowEncounter: (encounterId: string | null) => void
 }
 
-type Load = { kind: 'loading' } | { kind: 'ok' } | { kind: 'failed'; message: string }
+/** 読み込みの状態。changing：一覧を選び直す読み込み（日付・担当医・表示の切り替え）だったか。 */
+type Load = { kind: 'loading' } | { kind: 'ok' } | { kind: 'failed'; reason: 'forbidden' | 'date' | 'network' | 'server'; changing: boolean }
 type Mode = { view: 'daily'; date: string | null; physician: string | null } | { view: 'overdue' }
+/** 出ている一覧と、それを読んだときの条件。 */
+type Shown = { list: AppointmentList; mode: Mode }
+/**
+ * 読み込みの求め。keep：選んでいた予約を選び直す（なければ選びを外す）。偽なら今の時刻に一番近い予約を選ぶ。
+ * focus：読んだ後に、選んだ行へフォーカスを移す。origin：求めたときにフォーカスのあった要素（待つ間に職員が別の所へ移っていたら、フォーカスを奪わない）。
+ * 画面を開いたときの読み込みでは origin を持たず、いつも移す。
+ */
+type Request = { n: number; mode: Mode; keep: boolean; focus: boolean; origin?: Element | null }
 type DialogState = { kind: 'noshow' | 'cancel' | 'revert'; target: DialogTarget } | null
 
 const statusOrder: readonly AppointmentStatus[] = ['booked', 'arrived', 'fulfilled', 'noshow', 'cancelled']
@@ -88,6 +100,27 @@ const actionLabels: Record<Action, string> = {
   cancel: '予約を取り消す',
 }
 
+/** 状態の列（画面の設計④の表）：来院せずは灰にしない。取り消しだけを灰系にし、要対応・要確認は注意の印にする（HZ-201・HZ-206）。 */
+function StatusCell({ row }: { row: AppointmentListRow }) {
+  const state = statusCell(row)
+  if (state.attention) return <Mark kind="caution">{state.text}</Mark>
+  return row.status === 'cancelled' ? <StateLabel kind="voided">{state.text}</StateLabel> : <StateLabel kind="plain">{state.text}</StateLabel>
+}
+
+/** 出ている一覧の名前（別の一覧の読み込みに失敗したときの知らせに使う）。 */
+function listName({ list, mode }: Shown): string {
+  return mode.view === 'overdue' ? '予約日を過ぎて未処理' : list.date === null ? '予約一覧' : formatServiceDate(list.date)
+}
+
+/** 読み込みの失敗の文。別の一覧を選んで失敗したときは、残っているのが前に読んだ一覧であることを、その名前で書く。 */
+function failureMessage(load: Extract<Load, { kind: 'failed' }>, shown: Shown | null): string {
+  if (load.reason === 'forbidden') return 'この画面を使う権限がありません。必要なら管理者に頼んでください。'
+  if (load.reason === 'date') return '日付は 2026/12/06 か 20261206 の形で入れてください。'
+  const how = load.reason === 'network' ? '通信を確かめて、' : '時間をおいて、'
+  if (load.changing && shown !== null) return `予約一覧を読み込めませんでした。${how}もう一度選んでください。出ているのは、前に読んだ一覧（${listName(shown)}）です。`
+  return `予約一覧を読み込めませんでした。${how}［一覧を読み直す］を押してください。`
+}
+
 /** 今の時刻に一番近い予約の行（初めに選ぶ行。13.15）。 */
 function nearest(items: readonly AppointmentListRow[], serverNow: string | null): string | null {
   if (items.length === 0) return null
@@ -108,8 +141,7 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
   const canOpen = useHasPermission(APPOINTMENT_PERM.read)
   const canReception = useHasPermission('appointment.manage.view')
   const env = useContext(PatientsEnvContext)
-  const [mode, setMode] = useState<Mode>({ view: 'daily', date: null, physician: null })
-  const [list, setList] = useState<AppointmentList | null>(null)
+  const [shown, setShown] = useState<Shown | null>(null)
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [dialog, setDialog] = useState<DialogState>(null)
@@ -117,18 +149,35 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
   const [dateInput, setDateInput] = useState('')
   const [dateError, setDateError] = useState<string | null>(null)
   const [options, setOptions] = useState<ReceptionOptions | null>(null)
-  const [request, setRequest] = useState<{ n: number; focus: boolean; keep: boolean }>({ n: 0, focus: true, keep: false })
-  const [focusTarget, setFocusTarget] = useState<{ id: string; n: number } | null>(null)
-  const rowRefs = useRef(new Map<string, HTMLTableRowElement>())
-  const selectedRef = useRef<string | null>(null)
+  const [request, setRequest] = useState<Request>({ n: 0, mode: { view: 'daily', date: null, physician: null }, keep: false, focus: true })
+  const [focusTarget, setFocusTarget] = useState<{ key: string; n: number } | null>(null)
+  /** フォーカスを求めた読み込みが終わった回（行へ移せず、押したボタンも消えていれば、見出しへ移す）。 */
+  const [settled, setSettled] = useState(0)
+  /** 状態の列が右の端に留まっているか（表が知らせる）。留まっていないとき、見出しの行に「右にあります」を出す。 */
+  const [statusPinned, setStatusPinned] = useState(false)
+  const titleRef = useRef<HTMLHeadingElement>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+  const focusCount = useRef(0)
+  /** 今の値。遅れて届いた応答の続きは、送ったときの描画の値を持っているので、選び・窓・読み込みの状態はここから読む（HZ-010）。 */
+  const latest = useRef<{ selectedId: string | null; shown: Shown | null; dialog: DialogState; loading: boolean }>({ selectedId: null, shown: null, dialog: null, loading: true })
   useEffect(() => {
-    selectedRef.current = selectedId
-  }, [selectedId])
+    latest.current = { selectedId, shown, dialog, loading: load.kind === 'loading' }
+  }, [selectedId, shown, dialog, load])
 
-  /** 読み直す。keep：選んでいた予約を選び直す（なければ選びを外す）。 */
-  const reload = useCallback((after?: { focus?: boolean; keep?: boolean }) => {
+  const focusRow = useCallback((key: string) => setFocusTarget({ key, n: ++focusCount.current }), [])
+
+  /**
+   * 出ている一覧を読み直す（別の一覧の読み込みに失敗した後も、出ている方を読む）。選んでいた予約は選び直す。
+   * 読み込みの途中なら、同じ求めをもう一度読む（窓の応答が遅れて届いたときに、職員が選び直した日付を取り消さない）。
+   */
+  const reload = useCallback((after?: { focus?: boolean }) => {
+    const { shown: now, loading } = latest.current
+    const focus = after?.focus ?? false
+    const origin = document.activeElement
     setLoad({ kind: 'loading' })
-    setRequest((r) => ({ n: r.n + 1, focus: after?.focus ?? false, keep: after?.keep ?? true }))
+    setRequest((r) =>
+      loading ? { ...r, n: r.n + 1, focus: r.focus || focus, origin: r.focus ? r.origin : origin } : { n: r.n + 1, mode: now?.mode ?? r.mode, keep: true, focus, origin },
+    )
   }, [])
 
   useEffect(() => {
@@ -145,29 +194,37 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
 
   useEffect(() => {
     let live = true
+    const { mode } = request
+    const settle = () => {
+      if (request.focus) setSettled((n) => n + 1)
+    }
+    const fail = (reason: Extract<Load, { kind: 'failed' }>['reason']) => {
+      const kept = latest.current.shown
+      setLoad({ kind: 'failed', reason, changing: !request.keep })
+      // 欄の日付を、残っている行の日に戻す（打った日のまま残すと、前の日の行をその日の予約と読む）
+      if (kept !== null && kept.list.date !== null) setDateInput(formatServiceDate(kept.list.date).slice(0, 10))
+      settle()
+    }
     const get = mode.view === 'overdue' ? fetchOverdueAppointments() : fetchAppointments(mode.date, mode.physician)
     get
       .then((r) => {
         if (!live) return
         if (!r.ok) {
-          setLoad({
-            kind: 'failed',
-            message: r.problem.status === 400 ? '日付は 2026/12/06 か 20261206 の形で入れてください。' : '予約一覧を読み込めませんでした。通信を確かめて、［一覧を読み直す］を押してください。',
-          })
+          fail(r.problem.status === 400 ? 'date' : 'network')
           return
         }
         const items = r.value.items
-        const wanted = selectedRef.current
-        const chosen = request.keep
-          ? wanted !== null && items.some((i) => i.appointmentId === wanted)
-            ? wanted
-            : null
-          : nearest(items, r.value.serverNow)
-        setList(r.value)
+        const wanted = latest.current.selectedId
+        const chosen = request.keep ? (items.some((i) => i.appointmentId === wanted) ? wanted : null) : nearest(items, r.value.serverNow)
+        const active = document.activeElement
+        const free = request.origin === undefined || active === null || active === document.body || active === request.origin || listRef.current?.contains(active) === true
+        setShown({ list: r.value, mode })
         setLoad({ kind: 'ok' })
         setSelectedId(chosen)
+        setDateError(null)
         if (r.value.date !== null) setDateInput(formatServiceDate(r.value.date).slice(0, 10))
-        if (request.focus && chosen !== null) setFocusTarget({ id: chosen, n: request.n })
+        if (request.focus && chosen !== null && free) focusRow(chosen)
+        settle()
       })
       .catch((e: unknown) => {
         if (!live) return
@@ -177,43 +234,45 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
         }
         if (e instanceof ForbiddenError) {
           env.onForbidden()
-          setLoad({ kind: 'failed', message: 'この画面を使う権限がありません。必要なら管理者に頼んでください。' })
+          fail('forbidden')
           return
         }
-        setLoad({
-          kind: 'failed',
-          message:
-            e instanceof NetworkError
-              ? '予約一覧を読み込めませんでした。通信を確かめて、［一覧を読み直す］を押してください。'
-              : '予約一覧を読み込めませんでした。時間をおいて、［一覧を読み直す］を押してください。',
-        })
+        fail(e instanceof NetworkError ? 'network' : 'server')
       })
     return () => {
       live = false
     }
-  }, [request, mode, env])
+  }, [request, env, focusRow])
 
+  // 押したボタンや、フォーカスのあった行が、読んだ結果で消えたとき（0件・［表示する］・来院せずにした行）：body に落とさず、見出しへ移す（UI-7-6）。
+  // 残った別の行へは移さない（行へ移すと、その行の患者が選ばれる。HZ-010）。行へ移すときは、表の部品が先に移し終えている。
   useLayoutEffect(() => {
-    if (focusTarget !== null) rowRefs.current.get(focusTarget.id)?.focus()
-  }, [focusTarget])
+    if (settled > 0 && (document.activeElement === null || document.activeElement === document.body)) titleRef.current?.focus()
+  }, [settled])
 
+  const list = shown?.list ?? null
   const items = list?.items ?? []
   const selected = items.find((i) => i.appointmentId === selectedId) ?? null
   const busy = load.kind === 'loading'
   const today = list?.serverToday ?? null
-  const overdueView = mode.view === 'overdue'
+  const overdueView = shown?.mode.view === 'overdue'
   const shownDate = list?.date ?? null
   const asOf = list?.serverNow == null ? null : formatTime(list.serverNow)
 
+  /** 一覧を選び直す。読み込みの間は受けない（ボタンを押せない形にしても、フォーカスを残すために disabled にしないので、ここで止める）。 */
   const changeMode = (next: Mode) => {
     setDone(null)
+    setDateError(null)
     setLoad({ kind: 'loading' })
-    setSelectedId(null)
-    setMode(next)
-    setRequest((r) => ({ n: r.n + 1, focus: true, keep: false }))
+    setRequest((r) => ({ n: r.n + 1, mode: next, keep: false, focus: true, origin: document.activeElement }))
+  }
+  const ifIdle = (run: () => void) => () => {
+    if (!busy) run()
   }
 
-  const goDate = (date: string | null) => changeMode({ view: 'daily', date, physician: mode.view === 'daily' ? mode.physician : null })
+  /** 担当医の欄に出す値：読み込みの間は選んだ値、ふだんは出ている一覧の値。 */
+  const modeNow = busy || shown === null ? request.mode : shown.mode
+  const goDate = (date: string | null) => changeMode({ view: 'daily', date, physician: modeNow.view === 'daily' ? modeNow.physician : null })
 
   const submitDate = () => {
     const iso = parseDateInput(dateInput)
@@ -221,15 +280,7 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
       setDateError('日付は 2026/12/06 か 20261206 の形で入れてください')
       return
     }
-    setDateError(null)
     goDate(iso)
-  }
-
-  const select = (index: number) => {
-    const row = items[Math.max(0, Math.min(items.length - 1, index))]
-    if (row === undefined) return
-    setSelectedId(row.appointmentId)
-    rowRefs.current.get(row.appointmentId)?.focus()
   }
 
   const targetOf = (row: AppointmentListRow): DialogTarget => ({ row, patient: row, today: today ?? '' })
@@ -269,231 +320,269 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
     if (first !== undefined) run(first, row)
   }
 
-  const physicianFilter = mode.view === 'daily' ? mode.physician : null
+  const physicianFilter = shown?.mode.view === 'daily' ? shown.mode.physician : null
   const physicianName = options?.physicians.find((p) => p.staffId === physicianFilter)?.displayName ?? null
   const counts = statusOrder.map((s) => `${appointmentStatusLabels[s]} ${items.filter((i) => i.status === s).length}`).join('・')
 
-  const closeDialog = (outcome: { kind: 'done'; text: string } | { kind: 'stale' } | { kind: 'closed' }) => {
-    setDialog(null)
-    if (outcome.kind === 'done') {
-      setDone(outcome.text)
-      reload({ focus: true, keep: true })
-    } else if (outcome.kind === 'stale') {
-      reload({ focus: true, keep: true })
-    } else if (selectedId !== null) {
-      rowRefs.current.get(selectedId)?.focus()
-    }
+  /**
+   * 窓を閉じた後に、一覧の行へフォーカスを戻してよいか。窓が開いたままならよい。
+   * 送信の途中で窓を閉じ、応答が後から届いたときは、フォーカスが一覧の中か body に残っているときだけ（別の窓・日付の欄などから奪わない）。
+   */
+  const mayFocusRow = (from: DialogState) => {
+    if (latest.current.dialog === from) return true
+    const active = document.activeElement
+    return latest.current.dialog === null && (active === null || active === document.body || listRef.current?.contains(active) === true)
   }
 
+  /** from の窓が終わった。ほかの窓は閉じず、選びは今のものを使う（送信中に閉じて別の患者を選んでいることがある。HZ-010・HZ-201）。 */
+  const closeDialog = (from: DialogState, outcome: { kind: 'done'; text: string } | { kind: 'stale' } | { kind: 'closed' }) => {
+    const focus = mayFocusRow(from)
+    setDialog((now) => (now === from ? null : now))
+    // 窓を開いたボタンは読み直しの間は押せない（フォーカスを受け取れない）ので、先に、いま選んでいる行へ戻しておく（UI-7-6）
+    if (focus && latest.current.selectedId !== null) focusRow(latest.current.selectedId)
+    if (outcome.kind === 'done') setDone(outcome.text)
+    if (outcome.kind !== 'closed') reload({ focus })
+  }
+
+  /** 断られて一覧を読み直す。窓が開いていればフォーカスは窓に残し、閉じた後に届いたときだけ、消えた行のフォーカスを拾う。 */
+  const reloadStale = (from: DialogState) => reload({ focus: latest.current.dialog !== from && mayFocusRow(from) })
+
+  const columns: Column<AppointmentListRow>[] = [
+    ...(overdueView ? [{ key: 'date', header: '予約の日', noWrap: true, cell: (row: AppointmentListRow) => formatServiceDate(row.serviceDate) }] : []),
+    { key: 'time', header: '時刻', noWrap: true, cell: (row) => timeRange(row) },
+    // 患者ID・氏名・カナは横に送っても左に留め、患者ID〜性別は、右の端に留める状態の列に覆わせない（受付一覧と同じ。HZ-010）
+    { key: 'patientNumber', header: '患者ID', noWrap: true, sticky: true, keepClear: true, cell: (row) => <PatientNumber value={row.patientNumber} /> },
+    {
+      key: 'name',
+      header: '氏名',
+      sticky: true,
+      keepClear: true,
+      cell: (row) => (
+        <>
+          <span className={styles.nowrap}>{row.name}</span>
+          <RowIdentityMarks row={row} />
+        </>
+      ),
+    },
+    { key: 'kana', header: 'カナ', sticky: true, keepClear: true, cell: (row) => <span className={styles.kana}>{row.nameKana}</span> },
+    { key: 'birth', header: '生年月日（年齢）', noWrap: true, keepClear: true, cell: (row) => formatBirth(row.birthDate, row.age) },
+    { key: 'sex', header: '性別', noWrap: true, keepClear: true, cell: (row) => sexLabels[row.sex] },
+    { key: 'department', header: '診療科', noWrap: true, cell: (row) => row.department.name },
+    { key: 'physician', header: '担当医', noWrap: true, cell: (row) => physicianText(row) },
+    { key: 'kind', header: '種類', noWrap: true, cell: (row) => kindLabels[row.kind] },
+    { key: 'status', header: '状態', stickyEnd: true, cell: (row) => <StatusCell row={row} /> },
+    { key: 'memo', header: 'メモ', noWrap: true, cell: (row) => (row.hasMemo ? 'あり' : '') },
+  ]
+
   return (
-    <section aria-labelledby="appointments-title">
-      <div className="reception-head">
-        <h1 id="appointments-title">{overdueView ? '予約一覧：予約日を過ぎて未処理' : '予約一覧'}</h1>
-        {overdueView ? (
-          <button type="button" onClick={() => goDate(null)}>
-            日ごとの一覧に戻る
-          </button>
-        ) : (
-          <>
-            <button type="button" disabled={busy || shownDate === null} onClick={() => shownDate !== null && goDate(addDays(shownDate, -1))}>
-              前の日
-            </button>
-            <label htmlFor="appointments-date" className="visually-hidden">
-              予約の日
-            </label>
-            <input
-              id="appointments-date"
-              className="date-input"
-              value={dateInput}
-              aria-describedby="appointments-date-hint"
-              onChange={(e) => setDateInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                  e.preventDefault()
-                  submitDate()
-                }
-              }}
-              onBlur={() => {
-                const iso = parseDateInput(dateInput)
-                if (iso !== null && iso !== shownDate) goDate(iso)
-              }}
-            />
-            <span id="appointments-date-hint">
-              {shownDate !== null && formatServiceDate(shownDate).slice(10)}
-              {shownDate !== null && today !== null && shownDate !== today && <strong>（本日ではありません）</strong>}
-            </span>
-            <button type="button" disabled={busy || shownDate === null} onClick={() => shownDate !== null && goDate(addDays(shownDate, 1))}>
-              次の日
-            </button>
-            <button type="button" disabled={busy} onClick={() => goDate(null)}>
-              今日
-            </button>
-            {options !== null && (
+    <section aria-labelledby="appointments-title" className={styles.screen}>
+      <ZeroLook>
+        {/* ① 見出しの行（留める） */}
+        <div className={styles.head}>
+          <div className={styles.headLine}>
+            <h1 id="appointments-title" ref={titleRef} tabIndex={-1} className={styles.title}>
+              {overdueView ? '予約一覧：予約日を過ぎて未処理' : '予約一覧'}
+            </h1>
+            {list !== null && (
               <>
-                <label htmlFor="appointments-physician">担当医</label>
-                <select
-                  id="appointments-physician"
-                  value={physicianFilter ?? ''}
-                  onChange={(e) => changeMode({ view: 'daily', date: shownDate, physician: e.target.value === '' ? null : e.target.value })}
-                >
-                  <option value="">すべて</option>
-                  {options.physicians.map((p) => (
-                    <option key={p.staffId} value={p.staffId}>
-                      {p.displayName ?? '（名前のない職員）'}
-                    </option>
-                  ))}
-                </select>
+                <span className={styles.headItem}>
+                  予約 {items.length}件（{counts}）
+                </span>
+                {physicianFilter !== null && <span className={styles.headItem}>担当 {physicianName ?? '選んだ医師'} だけを表示</span>}
+                {!fullView && <span className={styles.headItem}>栄養指導の予約だけを表示しています</span>}
               </>
             )}
-          </>
-        )}
-        <span role="status" className="reception-asof">
-          {busy ? '読み込んでいます…' : asOf === null ? '' : load.kind === 'failed' ? `${asOf} 時点の内容（読み直しに失敗）` : `${asOf} 時点の内容`}
-        </span>
-        <button type="button" onClick={() => reload({ keep: true })} disabled={busy}>
-          一覧を読み直す
-        </button>
-      </div>
-      {dateError !== null && <p className="field-error">{dateError}</p>}
-      {list !== null && (
-        <>
-          <p>
-            予約 {items.length}件（{counts}）{physicianFilter !== null && `　担当 ${physicianName ?? '選んだ医師'} だけを表示`}
-            {!fullView && '　栄養指導の予約だけを表示しています'}
-          </p>
-          <p className="reception-attention appointment-attention">
-            <span>
-              {list.overdueCount === null ? '要対応：予約日を過ぎて未処理の予約の件数を読み込めません' : `要対応：予約日を過ぎて未処理の予約 ${list.overdueCount}件`}
-            </span>
-            {!overdueView && (
-              <button type="button" disabled={busy} onClick={() => changeMode({ view: 'overdue' })}>
-                表示する
-              </button>
-            )}
-            <span>{list.mismatchCount === null ? '要確認：受付と食い違いのある予約の件数を読み込めません' : `要確認：受付と食い違いのある予約 ${list.mismatchCount}件`}</span>
-          </p>
-        </>
-      )}
-      {done !== null && <Notice kind="done">{done}</Notice>}
-      {load.kind === 'failed' && <Notice kind="error">{load.message}</Notice>}
-      {list === null && busy && <p role="status">予約を読み込んでいます…</p>}
-      {list !== null && items.length === 0 && load.kind === 'ok' && (
-        <p>
-          {overdueView
-            ? '予約日を過ぎて未処理の予約はありません。'
-            : `${shownDate === null ? '' : formatServiceDate(shownDate)}の予約はありません${physicianFilter !== null ? `（担当 ${physicianName ?? '選んだ医師'} だけを表示）` : ''}。`}
-        </p>
-      )}
-      {items.length > 0 && (
-        <div className="table-scroll reception-scroll">
-          <table className="patient-table reception-table">
-            <caption className="visually-hidden">
-              {overdueView ? '予約日を過ぎて未処理の予約（予約の日の古い順）' : '予約（開始時刻の順）'}。↑↓ で行を選び、Enter で既定の操作をします
-            </caption>
-            <thead>
-              <tr>
-                {overdueView && <th scope="col">予約の日</th>}
-                <th scope="col">時刻</th>
-                <th scope="col">患者ID</th>
-                <th scope="col">氏名</th>
-                <th scope="col">カナ</th>
-                <th scope="col">生年月日（年齢）</th>
-                <th scope="col">性別</th>
-                <th scope="col">診療科</th>
-                <th scope="col">担当医</th>
-                <th scope="col">種類</th>
-                <th scope="col">状態</th>
-                <th scope="col">メモ</th>
-              </tr>
-            </thead>
-            <tbody>
-              {items.map((row, index) => {
-                const state = statusCell(row)
-                const isSelected = row.appointmentId === selectedId
-                return (
-                  <tr
-                    key={row.appointmentId}
-                    ref={(el) => {
-                      if (el === null) rowRefs.current.delete(row.appointmentId)
-                      else rowRefs.current.set(row.appointmentId, el)
-                    }}
-                    tabIndex={isSelected || (selectedId === null && index === 0) ? 0 : -1}
-                    aria-selected={isSelected}
-                    aria-label={`${overdueView ? `${formatServiceDate(row.serviceDate)} ` : ''}${timeRange(row)}  ${rowIdentity(row)}  ${kindLabels[row.kind]}  ${state.text}`}
-                    className={`selectable-row${isSelected ? ' selected-row' : ''}${row.status === 'cancelled' && !row.encounterMismatch ? ' cancelled-row' : ''}${state.attention ? ' attention-row' : ''}`}
-                    onClick={(e) => {
-                      // 選んだ行にフォーカスも移す（ダイアログを閉じたときに、前にフォーカスのあった別の行へ戻って選びが替わらないように）
-                      setSelectedId(row.appointmentId)
-                      e.currentTarget.focus()
-                    }}
-                    onFocus={() => setSelectedId(row.appointmentId)}
-                    onDoubleClick={() => defaultAction(row)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'ArrowDown') {
-                        e.preventDefault()
-                        select(index + 1)
-                      } else if (e.key === 'ArrowUp') {
-                        e.preventDefault()
-                        select(index - 1)
-                      } else if (e.key === 'Enter' && e.target === e.currentTarget) {
-                        e.preventDefault()
-                        defaultAction(row)
-                      }
-                    }}
-                  >
-                    {overdueView && <td className="nowrap">{formatServiceDate(row.serviceDate)}</td>}
-                    <td className="nowrap">{timeRange(row)}</td>
-                    <td className="nowrap">
-                      <PatientNumber value={row.patientNumber} />
-                    </td>
-                    <td className="nowrap">
-                      {row.name}
-                      <RowIdentityMarks row={row} />
-                    </td>
-                    <td className="nowrap">{row.nameKana}</td>
-                    <td className="nowrap">{formatBirth(row.birthDate, row.age)}</td>
-                    <td className="nowrap">{sexLabels[row.sex]}</td>
-                    <td className="nowrap">{row.department.name}</td>
-                    <td className="nowrap">{physicianText(row)}</td>
-                    <td className="nowrap">{kindLabels[row.kind]}</td>
-                    <td className={state.attention ? 'billing-attention' : undefined}>{state.text}</td>
-                    <td className="nowrap">{row.hasMemo ? 'あり' : ''}</td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {selected !== null && band !== null && today !== null && (
-        <section aria-label="選んだ行の操作" className="selected-band">
-          <p className="selected-band-identity">
-            選んだ行：患者ID <PatientNumber value={selected.patientNumber} />　{selected.name}（{selected.nameKana}）{formatBirth(selected.birthDate, selected.age)}
-            {appointmentText(selected, today)}　{statusCell(selected).text}
-          </p>
-          {band.note !== null && <p className="field-hint">{band.note}</p>}
-          <div className="form-actions">
-            {band.left.filter(visible).map((a) => (
-              <button key={a} type="button" disabled={busy} onClick={() => run(a, selected)}>
-                {actionLabels[a]}
-              </button>
-            ))}
-            <span className="spacer" />
-            {band.right.map((a) => (
-              <button key={a} type="button" className="danger" disabled={busy} onClick={() => run(a, selected)}>
-                {actionLabels[a]}
-              </button>
-            ))}
           </div>
-        </section>
-      )}
-      {dialog?.kind === 'noshow' && <NoShowDialog target={dialog.target} onClose={closeDialog} onStale={() => reload({ keep: true })} />}
-      {dialog?.kind === 'revert' && <RevertNoShowDialog target={dialog.target} onClose={closeDialog} onStale={() => reload({ keep: true })} />}
+          <div className={styles.headLine}>
+            <span role="status" className={styles.asOf}>
+              {busy ? '読み込んでいます…' : asOf === null ? '' : load.kind === 'failed' ? `${asOf} 時点の内容（読み直しに失敗）` : `${asOf} 時点の内容`}
+            </span>
+            {/* 読み込みの間も disabled にせず、押しても何もしない形にして、フォーカスをボタンに残す（受付一覧と同じ。UI-7-6） */}
+            <Button aria-disabled={busy || undefined} onClick={ifIdle(() => reload())}>
+              一覧を読み直す
+            </Button>
+            {list !== null && (
+              <>
+                <span className={styles.attention}>
+                  <span>{list.overdueCount === null ? '要対応：予約日を過ぎて未処理の予約の件数を読み込めません' : `要対応：予約日を過ぎて未処理の予約 ${list.overdueCount}件`}</span>
+                  {!overdueView && (
+                    <Button variant="quiet" aria-disabled={busy || undefined} onClick={ifIdle(() => changeMode({ view: 'overdue' }))}>
+                      表示する
+                    </Button>
+                  )}
+                </span>
+                <span className={styles.attention}>{list.mismatchCount === null ? '要確認：受付と食い違いのある予約の件数を読み込めません' : `要確認：受付と食い違いのある予約 ${list.mismatchCount}件`}</span>
+              </>
+            )}
+            {items.length > 0 && !statusPinned && <span className={[styles.headItem, styles.pinNote].join(' ')}>状態の列は右にあります（横に送ると見えます）</span>}
+          </div>
+        </div>
+        {/* ② 日付と担当医の行（留める）。何を出すかを選ぶ操作を並べる。一覧をまだ読めていない間は出さない（どの日を起点にするかが決まらない） */}
+        {list !== null && (
+          <div className={styles.filters}>
+            {overdueView ? (
+              <Button aria-disabled={busy || undefined} onClick={ifIdle(() => goDate(null))}>
+                日ごとの一覧に戻る
+              </Button>
+            ) : (
+              <>
+                <div className={styles.dates}>
+                  <Button variant="quiet" aria-disabled={busy || shownDate === null || undefined} onClick={ifIdle(() => shownDate !== null && goDate(addDays(shownDate, -1)))}>
+                    前の日
+                  </Button>
+                  <div className={styles.dateField}>
+                    <span className={styles.filter}>
+                      <label htmlFor="appointments-date" className="visually-hidden">
+                        予約の日
+                      </label>
+                      <input
+                        id="appointments-date"
+                        className={`${styles.control} ${styles.date}`}
+                        value={dateInput}
+                        aria-invalid={dateError !== null || undefined}
+                        aria-describedby={dateError === null ? 'appointments-date-hint' : 'appointments-date-error appointments-date-hint'}
+                        onChange={(e) => setDateInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                            e.preventDefault()
+                            submitDate()
+                          }
+                        }}
+                        onBlur={() => {
+                          const iso = parseDateInput(dateInput)
+                          const asked = busy && request.mode.view === 'daily' ? request.mode.date : shownDate
+                          if (iso !== null && iso !== asked) goDate(iso)
+                        }}
+                      />
+                      <span id="appointments-date-hint">
+                        {shownDate !== null && formatServiceDate(shownDate).slice(10)}
+                        {shownDate !== null && today !== null && shownDate !== today && <strong>（本日ではありません）</strong>}
+                      </span>
+                    </span>
+                    {dateError !== null && (
+                      <span id="appointments-date-error" className={styles.dateError}>
+                        {dateError}
+                      </span>
+                    )}
+                  </div>
+                  <Button variant="quiet" aria-disabled={busy || shownDate === null || undefined} onClick={ifIdle(() => shownDate !== null && goDate(addDays(shownDate, 1)))}>
+                    次の日
+                  </Button>
+                  <Button variant="quiet" aria-disabled={busy || undefined} onClick={ifIdle(() => goDate(null))}>
+                    今日
+                  </Button>
+                </div>
+                {options !== null && (
+                  <span className={styles.filter}>
+                    <label htmlFor="appointments-physician">担当医</label>
+                    <select
+                      id="appointments-physician"
+                      className={styles.control}
+                      value={modeNow.view === 'daily' ? (modeNow.physician ?? '') : ''}
+                      onChange={(e) => changeMode({ view: 'daily', date: modeNow.view === 'daily' && busy ? modeNow.date : shownDate, physician: e.target.value === '' ? null : e.target.value })}
+                    >
+                      <option value="">すべて</option>
+                      {options.physicians.map((p) => (
+                        <option key={p.staffId} value={p.staffId}>
+                          {p.displayName ?? '（名前のない職員）'}
+                        </option>
+                      ))}
+                    </select>
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+        )}
+        {/* ③ 知らせ（あるときだけ）。一覧と一緒にスクロールさせない */}
+        {(done !== null || load.kind === 'failed') && (
+          <div className={styles.notices}>
+            {done !== null && <Notice kind="done">{done}</Notice>}
+            {load.kind === 'failed' && <Notice kind="error">{failureMessage(load, shown)}</Notice>}
+          </div>
+        )}
+        {/* ④ 一覧（残りの高さ。この区画の中だけスクロールし、列の見出しは留める） */}
+        <div className={styles.list} ref={listRef}>
+          {list === null && busy && (
+            <p role="status" className={styles.message}>
+              予約を読み込んでいます…
+            </p>
+          )}
+          {list !== null && items.length === 0 && load.kind === 'ok' && (
+            <p className={styles.message}>
+              {overdueView
+                ? '予約日を過ぎて未処理の予約はありません。'
+                : `${shownDate === null ? '' : formatServiceDate(shownDate)}の予約はありません${physicianFilter !== null ? `（担当 ${physicianName ?? '選んだ医師'} だけを表示）` : ''}。`}
+            </p>
+          )}
+          {items.length > 0 && (
+            <Table
+              caption={`${overdueView ? '予約日を過ぎて未処理の予約（予約の日の古い順）' : '予約（開始時刻の順）'}。↑↓ で行を選び、Enter で既定の操作をします`}
+              captionHidden
+              columns={columns}
+              onStickyEndChange={setStatusPinned}
+              rows={items}
+              rowKey={(row) => row.appointmentId}
+              rowLabel={(row) => `${overdueView ? `${formatServiceDate(row.serviceDate)} ` : ''}${timeRange(row)}  ${rowIdentity(row)}  ${kindLabels[row.kind]}  ${statusCell(row).text}`}
+              emptyText=""
+              selectedKey={selectedId}
+              isVoided={(row) => row.status === 'cancelled' && !row.encounterMismatch}
+              onSelect={(row) => {
+                // 選んだ行にフォーカスも移す（ダイアログを閉じたときに、前にフォーカスのあった別の行へ戻って選びが替わらないように）
+                setSelectedId(row.appointmentId)
+                focusRow(row.appointmentId)
+              }}
+              onRowFocus={(row) => setSelectedId(row.appointmentId)}
+              onOpen={defaultAction}
+              focusRequest={focusTarget}
+              onFocusRequestHandled={() => setFocusTarget(null)}
+            />
+          )}
+        </div>
+        {/* ⑤ 選んだ行の帯（下に留める）。予約が0件の日は出さない */}
+        {items.length > 0 && (
+          <section aria-label="選んだ行の操作" className={styles.band}>
+            {/* 識別の文と理由の文は、短い行でも長い行の分（2行ずつ）の高さを取る。行を移っても帯の高さとボタンの位置が変わらない（UI-2-6） */}
+            <p className={styles.bandIdentity}>
+              {selected === null || today === null ? (
+                '予約を選んでいません。一覧の行を選んでください。'
+              ) : (
+                <>
+                  選んだ行：患者ID <PatientNumber value={selected.patientNumber} />
+                  {`　${selected.name}（${selected.nameKana}）　${formatBirth(selected.birthDate, selected.age)}　${sexLabels[selected.sex]}　${appointmentText(selected, today)}　${statusCell(selected).text}`}
+                </>
+              )}
+            </p>
+            {/* 操作を出さない理由。食い違いの文だけは、次にすることを頼む文なので強くする */}
+            <p className={[styles.bandNote, selected?.encounterMismatch === true ? styles.bandRequest : ''].filter(Boolean).join(' ')}>{band?.note}</p>
+            <div className={styles.bandActions}>
+              <div className={styles.bandOpens}>
+                {selected !== null &&
+                  band !== null &&
+                  band.left.filter(visible).map((a, i) => (
+                    <Button key={a} variant={i === 0 ? 'primary' : 'normal'} disabled={busy} onClick={() => run(a, selected)}>
+                      {actionLabels[a]}
+                    </Button>
+                  ))}
+              </div>
+              {selected !== null &&
+                band !== null &&
+                band.right.map((a) => (
+                  <Button key={a} variant="heavy" disabled={busy} onClick={() => run(a, selected)}>
+                    {actionLabels[a]}
+                  </Button>
+                ))}
+            </div>
+          </section>
+        )}
+      </ZeroLook>
+      {dialog?.kind === 'noshow' && <NoShowDialog target={dialog.target} onClose={(o) => closeDialog(dialog, o)} onStale={() => reloadStale(dialog)} />}
+      {dialog?.kind === 'revert' && <RevertNoShowDialog target={dialog.target} onClose={(o) => closeDialog(dialog, o)} onStale={() => reloadStale(dialog)} />}
       {dialog?.kind === 'cancel' && (
         <CancelAppointmentDialog
           target={dialog.target}
-          onClose={closeDialog}
-          onStale={() => reload({ keep: true })}
+          onClose={(o) => closeDialog(dialog, o)}
+          onStale={() => reloadStale(dialog)}
           onSwitchToNoShow={() => setDialog({ kind: 'noshow', target: dialog.target })}
           onShowEncounter={canReception ? onShowEncounter : undefined}
         />

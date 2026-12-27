@@ -1,0 +1,4 @@
+/* 本人の確かめ（HZ-205。appointments.md 13.5・13.6）の枠の中の欄の行。index.css の .form-row の下の余白を詰める */
+.check .row {
+  margin-bottom: var(--zero-space-1);
+}
