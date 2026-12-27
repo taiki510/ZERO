@@ -97,13 +97,55 @@ const noInputs: DialogInputs = { reason: '', ended: '', source: '' }
 /** 409 で閉じたダイアログの入力を、同じ操作の対象（件・分類）のダイアログを開き直したときに戻すための鍵。 */
 type Kept = { readonly key: string; readonly inputs: DialogInputs }
 
-/** 知らせを出したら、知らせにフォーカスを置く（13.7節。ダイアログを閉じて元の要素が無くなったとき。UI-7-6）。 */
-function useFocusOnNotice(message: { kind: 'done' | 'error'; text: string; focus?: boolean } | null) {
-  const ref = useRef<HTMLDivElement>(null)
+type SectionMessage = { kind: 'done' | 'error'; text: string; focus?: boolean }
+
+/**
+ * 記録の結果の知らせ（札の先頭）を、押した場所から見えるようにする（UI-6-9・UI-4-7・UI-7-6。#820）。成功でも失敗でも同じ。
+ * - フォーカスが body に落ちていれば、知らせへ移す。focus の付いた知らせ（409 で窓を閉じた。13.7節）は、いつも移す。
+ * - フォーカスが、押したボタンか窓を開いたボタンに残っていれば、フォーカスは動かさず、知らせが見える所まで送る。
+ * - ほかの所へ移っていれば（待つ間に別の欄を書き始めた、知らせの後に次の段や窓を開いたなど）、何もしない。
+ * 知らせを出した直後と、読み直した結果が届いた後（押したボタンのあった行が消える・描き直される）の両方で見る。窓が開いている間は、閉じるまで待つ。
+ */
+function useNoticeInSight(message: SectionMessage | null, dialogOpen: boolean, formOpen: boolean, view: unknown) {
+  const noticeRef = useRef<HTMLDivElement>(null)
+  /** 操作を始めたボタン（窓から送る操作では、窓を開いたボタン）。 */
+  const origin = useRef<Element | null>(null)
+  const handled = useRef<{ message: SectionMessage; view: unknown; formOpen: boolean; seen: boolean; done: boolean } | null>(null)
   useEffect(() => {
-    if (message?.focus === true) ref.current?.focus()
-  }, [message])
-  return ref
+    if (message === null) {
+      handled.current = null
+      return
+    }
+    const first = handled.current?.message !== message
+    if (first) handled.current = { message, view, formOpen, seen: false, done: false }
+    const now = handled.current
+    const notice = noticeRef.current
+    if (now === null || now.done || notice === null) return
+    // 知らせを見せた後に、次の段か窓を開いた：そこから引き離さない
+    if (now.seen && (dialogOpen || (formOpen && !now.formOpen))) now.done = true
+    if (dialogOpen || now.done) return
+    now.seen = true
+    const at = document.activeElement
+    if ((first && message.focus === true) || at === null || at === document.body) notice.focus({ preventScroll: true })
+    if (notice.contains(document.activeElement) || at === origin.current) notice.scrollIntoView?.({ block: 'nearest' })
+    if (view !== now.view) now.done = true
+  }, [message, dialogOpen, formOpen, view])
+  const markOrigin = () => {
+    origin.current = document.activeElement
+  }
+  return { noticeRef, markOrigin }
+}
+
+/** 1件ごとの操作。［取り消す］は重い操作の形で右端に置き、よく使う操作から 24px 以上離す（折れて次の段に落ちても同じ。UI-2-6・VD-4-2）。 */
+function EntryActions({ onRetract, children }: { onRetract: () => void; children: ReactNode }) {
+  return (
+    <div className={styles.entryActions}>
+      <span className={styles.usual}>{children}</span>
+      <Button variant="heavy" className={styles.retract} onClick={onRetract}>
+        取り消す
+      </Button>
+    </div>
+  )
 }
 
 /** 書き込みを送り、結果を Outcome にする。401 は onUnauthorized、通信の失敗は「分からない」として扱う。 */
@@ -238,8 +280,8 @@ export function AllergySection({
   const [editing, setEditing] = useState<{ category: Category; entry: AllergyEntry; cause: string; symptom: string } | null>(null)
   const [dialog, setDialog] = useState<AllergyDialog | null>(null)
   const [kept, setKept] = useState<Kept | null>(null)
-  const [message, setMessage] = useState<{ kind: 'done' | 'error'; text: string; focus?: boolean } | null>(null)
-  const noticeRef = useFocusOnNotice(message)
+  const [message, setMessage] = useState<SectionMessage | null>(null)
+  const { noticeRef, markOrigin } = useNoticeInSight(message, dialog !== null, adding !== null || editing !== null, view)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState<readonly HistoryItem[] | 'loading' | 'failed' | null>(null)
@@ -247,6 +289,7 @@ export function AllergySection({
   /** fromDialog：確かめのダイアログから送ったときの、ダイアログの鍵と入力。409 ならダイアログを閉じて入力を残す（13.7節）。 */
   const run = async (op: () => Promise<ApiResult<WriteMeta>>, done: string, after: () => void, fromDialog?: Kept) => {
     if (busy) return
+    if (fromDialog === undefined) markOrigin()
     setBusy(true)
     setMessage(null)
     const r = await send(op, onUnauthorized)
@@ -279,7 +322,10 @@ export function AllergySection({
     return () => onEditingChange?.(false)
   }, [formOpen, onEditingChange])
 
-  const openDialog = (d: AllergyDialog) => setDialog(d)
+  const openDialog = (d: AllergyDialog) => {
+    markOrigin()
+    setDialog(d)
+  }
   const initialOf = (d: AllergyDialog): DialogInputs => (kept !== null && kept.key === allergyDialogKey(d) ? kept.inputs : noInputs)
 
   const showHistory = async () => {
@@ -354,10 +400,9 @@ export function AllergySection({
                                 {e.version > 1 && `　訂正あり（第${e.version}版）`}
                               </span>
                               {writable && (
-                                <span className={styles.actions}>
+                                <EntryActions onRetract={() => openDialog({ kind: 'retract', category, entry: e })}>
                                   <Button onClick={() => setEditing({ category, entry: e, cause: e.cause, symptom: e.symptom ?? '' })}>直す</Button>
-                                  <Button onClick={() => openDialog({ kind: 'retract', category, entry: e })}>取り消す</Button>
-                                </span>
+                                </EntryActions>
                               )}
                             </div>
                           ),
@@ -649,8 +694,8 @@ export function MedicalSectionView({
   const [editing, setEditing] = useState<{ section: MedicalSection; entry: MedicalEntry; form: MedForm } | null>(null)
   const [dialog, setDialog] = useState<MedDialog | null>(null)
   const [kept, setKept] = useState<Kept | null>(null)
-  const [message, setMessage] = useState<{ kind: 'done' | 'error'; text: string; focus?: boolean } | null>(null)
-  const noticeRef = useFocusOnNotice(message)
+  const [message, setMessage] = useState<SectionMessage | null>(null)
+  const { noticeRef, markOrigin } = useNoticeInSight(message, dialog !== null, adding !== null || editing !== null, view)
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState<readonly HistoryItem[] | 'loading' | 'failed' | null>(null)
 
@@ -668,6 +713,7 @@ export function MedicalSectionView({
   /** fromDialog：確かめのダイアログから送ったときの、ダイアログの鍵と入力。409 ならダイアログを閉じて入力を残す（13.7節。節K1 と同じ）。 */
   const run = async (op: () => Promise<ApiResult<WriteMeta>>, done: string, after: () => void, fromDialog?: Kept) => {
     if (busy) return
+    if (fromDialog === undefined) markOrigin()
     setBusy(true)
     setMessage(null)
     const r = await send(op, onUnauthorized)
@@ -696,6 +742,11 @@ export function MedicalSectionView({
     return () => onEditingChange?.(false)
   }, [formOpen, onEditingChange])
 
+  const openDialog = (d: MedDialog) => {
+    markOrigin()
+    setDialog(d)
+  }
+
   if (hidden) {
     return (
       <Panel title="既往歴・他院の処方薬：この職種では表示しない" headingId="medical-title">
@@ -718,7 +769,7 @@ export function MedicalSectionView({
       editing !== null && editing.entry.entryId === e.entryId ? (
         <li key={e.entryId} className={styles.form}>
           <MedFormFields section={section} form={editing.form} setForm={(f) => setEditing({ ...editing, form: f })} />
-          <Button disabled={!formReady(section, editing.form)} onClick={() => setDialog({ kind: 'correct', section, entry: e, form: editing.form })}>
+          <Button disabled={!formReady(section, editing.form)} onClick={() => openDialog({ kind: 'correct', section, entry: e, form: editing.form })}>
             訂正を確かめる
           </Button>
           <Button onClick={() => setEditing(null)}>
@@ -735,7 +786,7 @@ export function MedicalSectionView({
               : e.lastCheckedOn !== null && `　最終確認 ${formatDate(e.lastCheckedOn)}`}
           </span>
           {writable && (
-            <span className={styles.actions}>
+            <EntryActions onRetract={() => openDialog({ kind: 'retract', section, entry: e })}>
               {!discontinued && (
                 <Button disabled={busy} onClick={() => void run(() => reconfirmEntry(who.patientId, e.entryId, e.versionId), '「変わりない」を記録しました。', () => undefined)}>
                   変わりない
@@ -745,14 +796,11 @@ export function MedicalSectionView({
                 直す
               </Button>
               {outside && !discontinued && (
-                <Button onClick={() => setDialog({ kind: 'discontinue', entry: e })}>
+                <Button onClick={() => openDialog({ kind: 'discontinue', entry: e })}>
                   服用終了にする
                 </Button>
               )}
-              <Button onClick={() => setDialog({ kind: 'retract', section, entry: e })}>
-                取り消す
-              </Button>
-            </span>
+            </EntryActions>
           )}
         </li>
       )
@@ -813,7 +861,7 @@ export function MedicalSectionView({
             </Button>
             {s.entries.length === 0 && (
               <>
-                <Button onClick={() => setDialog({ kind: 'none', section, stateEventId: s.stateEventId })}>
+                <Button onClick={() => openDialog({ kind: 'none', section, stateEventId: s.stateEventId })}>
                   {s.noneConfirmation !== null ? 'なし（確認済み）を記録し直す' : 'なし（確認済み）を記録する'}
                 </Button>
               </>

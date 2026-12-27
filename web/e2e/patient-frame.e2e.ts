@@ -644,3 +644,264 @@ test('#820・V-01（帯1の利用者の氏名を除く。実装者が足した�
     ['［別人として登録する］', main(page).getByRole('button', { name: '別人として登録する' })],
   ])
 })
+
+// ───────────────────────── 画面の確認 U1・U2 と動作確認 M1 の直し（実装者が足した試験） ─────────────────────────
+
+/** 書き込みへの答え。ok ならサーバーの中身を変えて 201、ほかは断る。 */
+type Turn = 'ok' | 500
+const allergyEntry = (id: string, cause: string): Json => ({ entryId: id, versionId: `v-${id}`, version: 1, cause, symptom: '全身の発疹', recordedAt: '2026-12-01T00:00:00Z', recordedBy: staff })
+const drugEntry = (i: number): Json => ({
+  entryId: `o-${i}`, versionId: `v-o-${i}`, version: 1, conditionName: null, period: null, note: null, drugName: `架空薬${i}番錠（試験用）`, dosage: '1日2回　朝夕食後', prescriber: { kind: 'institution', name: '架空第二クリニック' },
+  source: 'self_report', endedPeriod: null, lastCheckedOn: null, discontinuedOn: null, discontinuedBy: null, recordedAt: '2026-12-01T00:00:00Z', recordedBy: staff,
+})
+
+/** 薬のアレルギー2件と、他院の薬6件（服用中5件・服用終了1件）の患者。書き込みは turns の順に答え、読み直しは書き込みの後の中身を返す。 */
+async function serveBackground(page: Page, turns: Turn[]): Promise<{ sent: () => number; reads: () => number }> {
+  const allergies: Record<string, Json[]> = { drug: [allergyEntry('d-1', allergyCause), allergyEntry('d-2', '架空薬ビー錠（試験用）')], food: [], other: [] }
+  let active = [1, 2, 3, 4, 5].map(drugEntry)
+  let sent = 0
+  let reads = 0
+  await page.route(new RegExp(`/api/patients/${plain.patientId}/(allergies|medical-background)`), async (route) => {
+    const { pathname } = new URL(route.request().url())
+    const allergy = pathname.includes('/allergies')
+    if (route.request().method() === 'GET') {
+      reads++
+      if (!allergy)
+        return reply(route, { status: 200, body: { ...medicalOf(plain), outsideMedications: { status: 'active_present', stateEventId: 's-o', noneConfirmation: null, activeEntries: active, discontinuedEntries: [{ ...drugEntry(9), endedPeriod: '2026年11月', discontinuedOn: '2026-12-01', discontinuedBy: staff }] } } })
+      return reply(route, {
+        status: 200,
+        body: { ...allergiesOf(plain), categories: Object.entries(allergies).map(([category, entries]) => ({ category, status: entries.length > 0 ? 'present' : 'unconfirmed', stateEventId: entries.length > 0 ? `s-${category}` : null, noneConfirmation: null, entries })) },
+      })
+    }
+    if (turns[sent++] !== 'ok') return reply(route, { status: 500, body: {} })
+    const retracted = /\/entries\/([^/]+)\/retraction$/.exec(pathname)?.[1]
+    if (retracted !== undefined) {
+      for (const c of Object.keys(allergies)) allergies[c] = (allergies[c] ?? []).filter((e) => e.entryId !== retracted)
+      active = active.filter((e) => e.entryId !== retracted)
+    } else if (allergy) allergies.other?.push(allergyEntry('x-1', String((route.request().postDataJSON() as Json).cause)))
+    return reply(route, { status: 201, body: { versionId: 'v-new', stateEventId: 's-new', recordedBy: staff } })
+  })
+  return { sent: () => sent, reads: () => reads }
+}
+
+async function openAsNurse(page: Page): Promise<void> {
+  await page.goto('/')
+  await loginByScreen(page, 'dev-nurse')
+  await openPatient(page, plain)
+}
+
+for (const size of sizes) {
+  test(`#820・UI-6-9・UI-4-7・UI-7-6（実装者が足した試験）：${size.width}×${size.height}、看護師が、アレルギーの札で記録に失敗・記録・取り消し、他院の薬の札で「変わりない」に失敗・記録・取り消しをした後、読み直しが終わっても、結果の知らせが全部見え、フォーカスは知らせにある。取り消しの窓の中で失敗したときは、窓を閉じた後に見える`, async ({ page }) => {
+    await page.setViewportSize(size)
+    await servePatients(page)
+    const server = await serveBackground(page, [500, 'ok', 'ok', 500, 'ok', 'ok', 500])
+    await openAsNurse(page)
+    const allergy = page.getByRole('region', { name: /^アレルギー/ })
+    const medical = page.getByRole('region', { name: /^既往歴・他院の処方薬/ })
+    await expect(medical.getByText(/架空薬5番錠/)).toHaveCount(1)
+
+    /** 操作し、結果の知らせと、その後の読み直しを待ってから照らす。 */
+    const after = async (what: string, card: Locator, text: string, act: () => Promise<void>) => {
+      const [sent, reads] = [server.sent(), server.reads()]
+      await act()
+      const notice = card.getByText(text, { exact: true })
+      await expect(notice, what).toHaveCount(1)
+      expect(server.sent(), what).toBe(sent + 1)
+      await expect.poll(server.reads, { message: `${what}：読み直し` }).toBeGreaterThan(reads)
+      await page.waitForTimeout(200) // 読み直した結果の描き直しと、フォーカスの後片付けを待つ
+      await expectSeen([[`${what}の知らせ`, notice]])
+      expect(await notice.evaluate((e) => document.activeElement?.contains(e) === true && document.activeElement !== document.body), `${what}の後のフォーカス`).toBe(true)
+    }
+    const failed = '記録できませんでした。時間をおいてもう一度操作してください。'
+    const retract = async (item: Locator) => {
+      await item.getByRole('button', { name: '取り消す' }).click()
+      const dialog = page.getByRole('dialog')
+      await dialog.getByLabel('取り消す理由（必須）').fill('試験の誤記')
+      await dialog.getByRole('button', { name: '取り消す', exact: true }).click()
+    }
+
+    const other = allergy.getByRole('row').filter({ has: page.getByRole('rowheader', { name: 'その他', exact: true }) })
+    await other.getByRole('button', { name: '＋その他のアレルギーを記録する' }).click()
+    await other.getByLabel('原因（必須）').fill('架空の花粉')
+    const record = () => other.getByRole('button', { name: '記録する', exact: true }).click()
+    await after('アレルギーの記録に失敗', allergy, failed, record)
+    await expect(other.getByLabel('原因（必須）')).toHaveValue('架空の花粉')
+    await after('アレルギーの記録', allergy, 'その他のアレルギーを記録しました。', record)
+    await after('アレルギーの取り消し', allergy, '取り消しました。', () => retract(other))
+
+    const last = medical.getByRole('listitem').filter({ hasText: '架空薬5番錠' })
+    const same = () => last.getByRole('button', { name: '変わりない' }).click()
+    await after('「変わりない」に失敗', medical, failed, same)
+    await after('「変わりない」', medical, '「変わりない」を記録しました。', same)
+    await after('他院の薬の取り消し', medical, '取り消しました。', () => retract(last))
+
+    // 窓の中で失敗すると、知らせは窓の後ろに出る。窓を閉じたら見える所まで送り、フォーカスは窓を開いたボタンに戻す
+    const fourth = medical.getByRole('listitem').filter({ hasText: '架空薬4番錠' })
+    await retract(fourth)
+    await expect(medical.getByText(failed, { exact: true })).toHaveCount(1)
+    await page.getByRole('dialog').getByRole('button', { name: 'やめる' }).click()
+    await expect(page.getByRole('dialog')).toHaveCount(0)
+    await page.waitForTimeout(100)
+    await expectSeen([['窓を閉じた後の、取り消しの失敗の知らせ', medical.getByText(failed, { exact: true })]])
+    await expect(fourth.getByRole('button', { name: '取り消す' })).toBeFocused()
+  })
+}
+
+test('#820・UI-7-6・UI-6-9（実装者が足した試験）：1366×660、アレルギーの記録の応答を待つ間に別の欄を書き始めたら、結果が届いても、フォーカスも画面も動かさない', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 660 })
+  await servePatients(page)
+  const server = await serveBackground(page, ['ok'])
+  let open: () => void = () => undefined
+  const wait = new Promise<void>((r) => (open = r))
+  await page.route(`**/api/patients/${plain.patientId}/allergies/entries`, async (route) => {
+    await wait
+    return route.fallback()
+  })
+  await openAsNurse(page)
+  const allergy = page.getByRole('region', { name: /^アレルギー/ })
+  await allergy.getByRole('button', { name: '＋その他のアレルギーを記録する' }).click()
+  await allergy.getByLabel('原因（必須）').fill('架空の花粉')
+  await allergy.getByRole('button', { name: '記録する', exact: true }).click()
+  const medical = page.getByRole('region', { name: /^既往歴・他院の処方薬/ })
+  await medical.getByRole('button', { name: '＋他院の薬を記録する' }).click()
+  const name = medical.getByLabel('薬の名前（必須）')
+  await name.pressSequentially('架空')
+  const reads = server.reads()
+  open()
+  await expect(allergy.getByText('その他のアレルギーを記録しました。')).toHaveCount(1)
+  await expect.poll(server.reads).toBeGreaterThan(reads)
+  await page.waitForTimeout(200)
+  await page.keyboard.type('薬')
+  await expect(name).toHaveValue('架空薬')
+  await expectSeen([['書いている欄', name]])
+})
+
+/** ボタンの間（横に並べば左右、折れれば上下）。 */
+const gapOf = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
+  Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width), b.y - (a.y + a.height), a.y - (b.y + b.height))
+
+for (const size of [{ width: 1366, height: 768 }, { width: 1024, height: 768 }]) {
+  test(`#820・UI-2-6・VD-4-2・VD-5-1（実装者が足した試験）：${size.width}×${size.height}${size.width === 1024 ? '（札が細く、ボタンが折れる幅）' : ''}、アレルギーと他院の薬の1件ごとの［取り消す］は、同じ札のほかのどのボタンからも（上下も）24px 以上離れ、太い枠の重い操作の形で出る`, async ({ page }) => {
+    await page.setViewportSize(size)
+    await servePatients(page)
+    await serveBackground(page, [])
+    await openAsNurse(page)
+    const items = [
+      ['アレルギー', page.getByRole('region', { name: /^アレルギー/ }).getByRole('button', { name: '取り消す', exact: true }), 2, ['直す']],
+      ['他院の薬', page.getByRole('region', { name: /^既往歴・他院の処方薬/ }).getByRole('button', { name: '取り消す', exact: true }), 6, ['変わりない', '直す', '服用終了にする']],
+    ] as const
+    let wrapped = 0
+    for (const [card, retracts, count, usual] of items) {
+      await expect(retracts).toHaveCount(count)
+      for (let i = 0; i < count; i++) {
+        const group = retracts.nth(i).locator('..')
+        const own = await retracts.nth(i).boundingBox()
+        for (const other of await page.getByRole('region', { name: card === 'アレルギー' ? /^アレルギー/ : /^既往歴・他院の処方薬/ }).getByRole('button').all()) {
+          const text = await other.textContent()
+          const box = await other.boundingBox()
+          if (own === null || box === null) throw new Error('ボタンの位置が測れない')
+          if (text !== '取り消す') expect(gapOf(box, own), `${card} ${i + 1}件目の［取り消す］と［${text}］の間`).toBeGreaterThanOrEqual(24)
+        }
+        const border = (l: Locator) => l.evaluate((e) => parseFloat(getComputedStyle(e).borderTopWidth))
+        const names = card === '他院の薬' && i === count - 1 ? ['直す'] : usual // 最後の1件は服用終了
+        await expect(group.getByRole('button')).toHaveCount(names.length + 1)
+        for (const name of names) {
+          const button = group.getByRole('button', { name, exact: true })
+          const box = await button.boundingBox()
+          if (own === null || box === null) throw new Error('ボタンの位置が測れない')
+          expect(await border(retracts.nth(i)), `${card} ${i + 1}件目：［取り消す］の枠`).toBeGreaterThan(await border(button))
+          if (own.y >= box.y + box.height) wrapped++
+        }
+      }
+    }
+    if (size.width === 1024) expect(wrapped, 'ボタンが折れていない（場面が空振り）').toBeGreaterThan(0)
+  })
+}
+
+/** 予約の多い患者：今日の1件と、これからの9件。選んだ予約の操作は、表の下に出る。 */
+const manyAppointments = (p: Person) => Array.from({ length: 10 }, (_, i) => appt(p, { appointmentId: `a-${i}`, serviceDate: `2026-12-${15 + i}` }))
+const windows = [
+  { opener: '来院せずにする', op: 'no-show', row: '2026/12/15', denied: /来院せずにできませんでした/, unknown: /来院せずにできたかどうか確かめられませんでした/ },
+  { opener: '予約を取り消す', op: 'cancel', row: '2026/12/24', denied: /予約を取り消せませんでした/, unknown: /予約を取り消せたかどうか確かめられませんでした/ },
+] as const
+
+/** 予約の札で窓を開いて実行を押す。応答は、返した関数を呼ぶまで届かない。 */
+async function sendFromCard(page: Page, w: (typeof windows)[number], status: 403 | 500): Promise<() => void> {
+  let open: () => void = () => undefined
+  const wait = new Promise<void>((r) => (open = r))
+  let sent = 0
+  await page.unroute(`**/api/appointments/*/${w.op}`)
+  await page.route(`**/api/appointments/*/${w.op}`, (route) => {
+    sent++
+    return reply(route, { status, body: {}, wait })
+  })
+  await bookings(page).getByRole('row').filter({ hasText: w.row }).click()
+  await bookings(page).getByRole('button', { name: w.opener }).click()
+  const dialog = page.getByRole('dialog', { name: w.opener })
+  if (w.op === 'cancel') await dialog.getByRole('radio', { name: '患者の都合' }).check()
+  await dialog.getByRole('button', { name: w.op === 'cancel' ? '取り消す' : '来院せずにする', exact: true }).click()
+  await expect.poll(() => sent).toBe(1)
+  return open
+}
+
+for (const size of sizes) {
+  test(`#820・HZ-201・UI-6-9（実装者が足した試験）：${size.width}×${size.height}、予約が10件ある患者で、［来院せずにする］［予約を取り消す］を送信中に Esc で閉じた後に 403・500 が届くと（500 が出てから閉じたときも）、予約の札の先頭の失敗の知らせが全部見え、フォーカスは body に落ちない`, async ({ page }) => {
+    await page.setViewportSize(size)
+    await servePatients(page, { appointments: manyAppointments })
+    await login(page)
+    await openPatient(page, plain)
+    await expect(bookings(page).getByRole('row')).toHaveCount(11)
+    for (const w of windows)
+      for (const how of ['送信中に閉じて 403', '送信中に閉じて 500', '500 が出てから閉じる'] as const) {
+        const what = `${w.opener}・${how}`
+        const open = await sendFromCard(page, w, how === '送信中に閉じて 403' ? 403 : 500)
+        const dialog = page.getByRole('dialog')
+        if (how === '500 が出てから閉じる') {
+          open()
+          await expect(dialog.getByRole('status')).toContainText('確かめられませんでした')
+        }
+        await page.keyboard.press('Escape')
+        await expect(dialog).toHaveCount(0)
+        open()
+        const notice = bookings(page).getByText(how === '送信中に閉じて 403' ? w.denied : w.unknown)
+        await expect(notice, what).toHaveCount(1)
+        await page.waitForTimeout(200) // 予約の読み直しと、フォーカスの後片付けを待つ
+        await expectSeen([[what, notice]])
+        expect(await onBody(page), `${what}の後のフォーカス`).toBe(false)
+      }
+  })
+}
+
+test('#820・UI-6-9（実装者が足した試験）：1366×768、予約の窓を送信中に閉じ、別の予約の窓を開いている間に 403 が届いたら、その窓を閉じた後に、失敗の知らせが見える。ほかの札の欄を書いている間に届いたら、画面を動かさない', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await servePatients(page, { appointments: manyAppointments })
+  await login(page)
+  await openPatient(page, plain)
+  const [noShow, cancel] = windows
+  const first = await sendFromCard(page, noShow, 403)
+  await page.keyboard.press('Escape')
+  await bookings(page).getByRole('row').filter({ hasText: cancel.row }).click()
+  await bookings(page).getByRole('button', { name: cancel.opener }).click()
+  const dialog = page.getByRole('dialog', { name: cancel.opener })
+  first()
+  const notice = bookings(page).getByText(noShow.denied)
+  await expect(notice).toHaveCount(1)
+  await expect(dialog).toBeVisible()
+  expect(await focusIn(dialog), '開いている窓からフォーカスを奪わない').toBe(true)
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await page.waitForTimeout(100)
+  await expectSeen([['窓を閉じた後の、前の予約の失敗の知らせ', notice]])
+
+  const second = await sendFromCard(page, cancel, 403)
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '住所・電話番号を変更する' }).click()
+  const address = page.getByRole('form', { name: '住所・電話番号の変更' }).getByRole('textbox', { name: '住所' })
+  await address.click()
+  const before = await address.boundingBox()
+  second()
+  await expect(bookings(page).getByText(cancel.denied)).toHaveCount(1)
+  await page.waitForTimeout(100)
+  await expect(address).toBeFocused()
+  expect(await address.boundingBox(), '書いている欄が動いた').toEqual(before)
+})

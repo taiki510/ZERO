@@ -59,6 +59,11 @@
   min-width: var(--zero-space-5);
 }
 
+/* 失敗の知らせを見える所まで送ったとき、区画の端にくっつけない */
+.failures {
+  scroll-margin-block: var(--zero-space-2);
+}
+
 /* 知らせにフォーカスを移したときの印（UI-7-3） */
 .focusable:focus-visible {
   outline: var(--zero-focus-width) solid var(--zero-color-focus);

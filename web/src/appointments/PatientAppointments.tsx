@@ -91,8 +91,24 @@ export function PatientAppointmentsSection({ detail, state, reload, onSearch, on
     rescueFocus()
   }, [state])
 
+  // 失敗の知らせは札の先頭に出るが、予約の多い患者では、押したボタン（表の下）から見えない。知らせが足されたら、見える所まで送る（UI-6-9）。
+  // フォーカスは動かさない。窓が開いている間は、閉じるまで待つ。ほかの札や入力の欄へ移っていれば、書いている所・読んでいる所を動かさないため送らない。
+  // 窓の後片付け（開く前の場所へフォーカスを戻し、そこまで送る）の後に見るため、useEffect に置く。
+  const failuresRef = useRef<HTMLDivElement>(null)
+  const shownFailures = useRef(0)
+  useEffect(() => {
+    // 次の操作で消した分は、窓が開いている間でも数え直す（数え直さないと、次の失敗を「足された」と見ない）
+    shownFailures.current = Math.min(shownFailures.current, failures.length)
+    if (dialog !== null || failures.length === shownFailures.current) return
+    shownFailures.current = failures.length
+    const at = document.activeElement
+    const lost = at === null || at === document.body
+    const inCard = headingRef.current?.closest('section')?.contains(at) === true
+    if (lost || (inCard && at?.matches('input, select, textarea') !== true)) failuresRef.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [failures, dialog])
+
   const today = state.kind === 'ok' ? state.serverToday : null
-  const items = state.kind === 'ok' ? state.items : []
+  const items =state.kind === 'ok' ? state.items : []
   const upcoming = today === null ? [] : items.filter((r) => r.serviceDate >= today)
   const past = today === null ? [] : [...items.filter((r) => r.serviceDate < today)].reverse()
   const selected = items.find((r) => r.appointmentId === selectedId) ?? null
@@ -199,11 +215,15 @@ export function PatientAppointmentsSection({ detail, state, reload, onSearch, on
         ) : undefined
       }
     >
-      {failures.map((f, i) => (
-        <Notice key={i} kind={f.kind === 'denied' ? 'error' : 'warning'}>
-          {f.text}
-        </Notice>
-      ))}
+      {failures.length > 0 && (
+        <div ref={failuresRef} className={styles.failures}>
+          {failures.map((f, i) => (
+            <Notice key={i} kind={f.kind === 'denied' ? 'error' : 'warning'}>
+              {f.text}
+            </Notice>
+          ))}
+        </div>
+      )}
       {created !== null && (
         <div ref={createdRef} tabIndex={-1} className={styles.focusable}>
           {created.mismatch ? (
