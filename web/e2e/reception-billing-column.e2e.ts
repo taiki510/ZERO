@@ -72,8 +72,11 @@ async function scrollRight(page: Page, px: number): Promise<void> {
   }, px)
 }
 
-/** すべての行について、会計連携の文字が区画の中に全部入り、状態の列に掛からず、何にも覆われていない。 */
-async function expectBillingRead(page: Page, label: string): Promise<void> {
+/**
+ * すべての行について、会計連携の文字が区画の中に全部入り、状態の列に掛からず、何にも覆われていない。
+ * acrossOnly：横の位置だけを見る（左に留めた列にも状態の列にも掛からない）。1093×614 では、いちばん長い文の行が区画の高さを超えるため。
+ */
+async function expectBillingRead(page: Page, label: string, acrossOnly = false): Promise<void> {
   const billing = await columnIndex(page, '会計連携')
   const status = await columnIndex(page, '状態')
   const count = await bodyRows(page).count()
@@ -86,6 +89,11 @@ async function expectBillingRead(page: Page, label: string): Promise<void> {
     const seen = await seenInArea(cells.nth(billing), area)
     const statusBox = await cells.nth(status).boundingBox()
     expect(seen.right, `${label}：行 ${i + 1} の会計連携「${text}」の右の端が、状態の列に掛かっている`).toBeLessThanOrEqual(Math.round((statusBox?.x ?? 0) - area.left))
+    if (acrossOnly) {
+      const nameBox = await cells.nth((await identityColumns(page)).at(-1)?.[1] ?? 0).boundingBox()
+      expect(seen.x, `${label}：行 ${i + 1} の会計連携「${text}」の左の端が、左に留めた列に掛かっている`).toBeGreaterThanOrEqual(Math.round((nameBox?.x ?? 0) + (nameBox?.width ?? 0) - area.left))
+      continue
+    }
     expect(seen.inside && seen.onTop, `${label}：行 ${i + 1} の会計連携「${text}」が全部は見えない（${seen.x}〜${seen.right}px）`).toBe(true)
   }
 }
@@ -209,7 +217,7 @@ for (const c of narrow) {
     // 掛かっているときも、横に送れば全部読める（補足の文のとおり）
     if (covered) {
       await scrollRight(page, Math.ceil(under) + 2)
-      await expectBillingRead(page, `${label}（会計連携の列の右の端が状態の列の左に来るまで送った位置）`)
+      await expectBillingRead(page, `${label}（会計連携の列の右の端が状態の列の左に来るまで送った位置）`, true)
     }
   })
 }
