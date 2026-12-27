@@ -301,6 +301,7 @@ M3 で足す見込みの領域（処方・検査の指示・検査結果の取�
 | 利用申請DB | `tests/Zero.Api.Tests/Access/Issue84ApprovalDatabaseTests.cs`（申請・決定の表の制約と権限） |
 | 利用コマンド | `tests/Zero.Api.Tests/Access/Issue84AllowSelfApprovalCommandTests.cs`（運用者の `--allow-self-approval`） |
 | 利用承認出入 | `tests/Zero.Api.Tests/TenantExport/Issue84ApprovalExportTests.cs`（申請・承認の書き出しと取り込み） |
+| 利用承認規則 | `tests/Zero.Api.Tests/TenantExport/Issue84ApprovalImportRulesTests.cs`（同じ取り込みの規則。実装の試験） |
 
 ## 出典
 
@@ -4107,7 +4108,7 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 
 ## 職員の管理と権限（HZ-801〜899。#84）
 
-`docs/specs/staff-administration.md` 18節の候補 (a)〜(i) のうち、実装A（利用状態と、今ある穴）と実装B（申請と承認）が受け持つものを足した。(f) は HZ-527 に書いた。(c)（医師を無効にした後に残る仕事）は画面の実装Gと本番前の判断で足す。(g) は HZ-806、(h) は HZ-807。画面はまだないので、どの行も API・DB・運用者のコマンドの試験だけで、窓の文と見せ方の対策は実装Gで書き足す。
+`docs/specs/staff-administration.md` 18節の候補 (a)〜(i) のうち、実装A（利用状態と、今ある穴）と実装B（申請と承認）が受け持つものを足した。(f) は HZ-527 に書いた。(c)（医師を無効にした後に残る仕事）は画面の実装Gと本番前の判断で足す。(g) は HZ-806、(h) は HZ-807。候補になかった HZ-808 は、PR #1283 のレビューで足した。画面はまだないので、どの行も API・DB・運用者のコマンドの試験だけで、窓の文と見せ方の対策は実装Gで書き足す。
 
 下の「守る変更」は、管理者の職種を付ける・外す、管理者を無効にする・戻す、自分への医師の職種の付与、兼務を許す変更をいう（`staff-administration.md` 4.4節）。「兼務」は、申請した管理者が自分で承認してよいとする医療機関の設定で、既定は許さない。
 
@@ -4157,7 +4158,7 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 害：医師でない人の判断が、確定した記録・処方になる。必要な職種が外れ、診療の仕事ができない。
 - 対策：承認待ちになる変更は、承認されるまで効かない。承認する人に、対象と申請者の氏名・利用者ID・今の職種・利用状態と、変える前後・理由を返す。版番号で、古い一覧からの送信を 409 にする。同じ職員の承認待ちは、種類ごとに1つ。申請の後に対象の職種が動いた申請は承認できない。履歴に、申請した人と承認した人が残る。
 - 確かめている試験：利用申請 `SA19_the_change_shows_target_requester_reason_before_and_after_so_that_a_namesake_is_not_approved_by_mistake`・`SA10_SA11_a_role_change_has_no_effect_until_another_admin_approves_and_the_history_names_both_people`・`SA19_asking_for_the_same_roles_creates_nothing_and_an_old_roles_revision_is_409_with_the_current_values`・`SA19_sending_the_same_change_twice_returns_the_same_request_and_a_different_one_is_409_change_pending`／利用承認不可 `SA14_a_new_change_made_while_the_old_one_is_blocked_stays_the_only_pending_one_after_the_requester_returns`・`SA14_a_usage_change_is_stale_when_the_roles_moved_and_a_role_change_does_not_apply_to_a_person_disabled_meanwhile`
-- まだ確かめていないこと：画面の見せ方（実装G）。残る危険：承認する人が中身を見ずに承認すれば止まらない。兼務を許した医療機関では、2人目の目を通らずに適用される変更がある（HZ-803）。ほかの管理者への知らせは実装E。
+- まだ確かめていないこと：画面の見せ方（実装G）。残る危険：承認する人が中身を見ずに承認すれば止まらない。兼務を許した医療機関では、2人目の目を通らずに適用される変更がある（HZ-803）。職種の申請が残ったまま対象の人を無効にし、7日の期限のうちに戻すと、その申請はまた承認できる（`staff-administration.md` 4.2 の6）。古い事情のまま承認すれば、要らない職種が付く。承認にはそのときも決まった人の承認が要り、応答に申請の日時・理由と、対象の利用状態の変更が出る。この並びに絞った試験はない。ほかの管理者への知らせは実装E。
 
 ### HZ-807 承認が進まず、着任した医師や戻った職員が働けない
 
@@ -4167,7 +4168,17 @@ HZ-501 への追記（#533）：結果が今結び付いている指示（`Resul
 - 確かめている試験：利用申請 `SA17_the_answer_says_how_many_admins_can_approve_and_the_change_is_still_recorded`・`SA12_the_person_the_change_is_about_may_approve_it_when_they_are_a_usable_admin`・`SA19_a_rejected_change_never_applies_and_keeps_who_rejected_it_and_why`／利用承認不可 `SA14_a_change_expires_after_seven_days_and_can_only_be_made_again`・`SA19_canApprove_is_true_exactly_when_the_approval_goes_through`／利用コマンド `SA42_SA43_the_operator_can_allow_the_dual_role_when_exactly_one_admin_counts_and_it_is_recorded_as_the_system`
 - まだ確かめていないこと：残る危険：画面も知らせもまだないので、承認する人は一覧の API を読まないと承認待ちに気づかない（実装E・G）。数える管理者がほかにいる間は、その人が入れなくても運用者のコマンドで兼務を許せない（停止の解除や再設定で戻すか、実装Dのコマンドで無効にする）。
 
+### HZ-808 職員の停止・無効化を正しく行ったのに、その医療機関の書き出しを取り込めない（復元・移行ができない）
+
+- 起こりうること：管理者が別の管理者の無効化を申請し、急ぐのですぐ停止し、その後で別の管理者が承認する。承認の側は通すのに、取り込みの規則が「申請のちょうど次の変更」を求めて、書き出しの全体を拒む。操作のときには何も起きず、復元・移行のときに初めて分かる。履歴は追記だけなので、後から直せない（PR #1283 のレビューの必須。取り込む前に見つけて直した）。
+- 害：移った先・復元した先で、その医療機関の全患者の診療録・処方を読めず、書けない（HZ-307 と同じ害。原因は、予約でなく職員の履歴の1行）。
+- 対策：取り込みの規則を、承認の側が「前提が変わった」（`stale`）とする条件と同じにする（`staff-administration.md` 4.3・14節、`tenant-export.md` 34節）。間の停止・解除は通し、間に無効・戻しのある細工は拒む。両方のコードに、変えるときは一緒に変えると書いた。
+- 確かめている試験：利用承認規則 `SA14_SA70_a_disabling_approved_after_the_person_was_suspended_or_resumed_meanwhile_survives_the_round_trip`（間が、停止／停止・解除／停止・解除・停止）・`SA14_SA70_a_person_disabled_returned_and_disabled_again_with_suspensions_between_survives_the_round_trip`・`SA14_SA70_an_approval_with_a_disabling_or_a_return_between_the_request_and_the_change_is_rejected`
+- まだ確かめていないこと：残る危険：2つの条件は別々のコードにあり、片方だけ変えると同じことが起きる。乱数で並べた操作の後に書き出して取り込む試験はないので、上の並びのほかは確かめていない。
+
 ## 改訂の記録
+
+- 2026-12-27：PR #1283 のレビューを受けて、HZ-808（正しい操作でできた職員の履歴のために取り込めない）を足し、HZ-806 に、無効から戻した人の古い申請がまた承認できることを残る危険として書いた（書き手は開発担当）。
 
 - 2026-12-27：職種の変更などの申請と承認（#84 の実装B、PR #1283）に合わせて、HZ-802〜804 の対策・試験・残る危険を直し、HZ-806（`staff-administration.md` 18節の (g)）・HZ-807（(h)）を足した。
 

@@ -19,6 +19,7 @@ public sealed class Issue84ApprovalImportRulesTests : TenantExportTestBase
     private const string RoleFile = "access/staff_role_change.ndjson";
     private const string RequestFile = "access/staff_change_request.ndjson";
     private const string DecisionFile = "access/staff_change_decision.ndjson";
+    private const string UsageFile = "access/user_usage_change.ndjson";
 
     private sealed record Seed(TestTenant Tenant, TestStaff A, TestStaff B, TestStaff Nurse, Guid Request);
 
@@ -127,5 +128,104 @@ public sealed class Issue84ApprovalImportRulesTests : TenantExportTestBase
         var (exit, output) = await ImportAsync(target, folder);
         Assert.Equal(1, exit);
         Assert.Contains("の項目 changeRequestId が規則 access.staff_change_history_mismatch に反しています", output, StringComparison.Ordinal);
+    }
+
+    /// <summary>管理者 A が <paramref name="target"/> の利用の変更を申請し、<paramref name="between"/> の停止・解除を挟んでから、管理者 B が承認する（4.3、SA-14 の正しい操作）。</summary>
+    private async Task<Guid> ApproveUsageAfterAsync(Browser a, Browser b, TestStaff target, string status, params string[] between)
+    {
+        using var response = await StaffUsage.SendAsync(a, target.StaffId, status, (await StaffUsage.StateAsync(Root, target.StaffId)).Revision);
+        var id = await StaffApproval.AcceptedIdAsync(response);
+        foreach (var step in between)
+        {
+            await StaffUsage.ChangeOkAsync(Root, a, target.StaffId, step);
+        }
+
+        using var approved = await StaffApproval.ApproveAsync(b, id);
+        Assert.Equal(HttpStatusCode.OK, approved.StatusCode);
+        return id;
+    }
+
+    [Theory]
+    [InlineData(2, StaffUsage.Suspended)]
+    [InlineData(3, StaffUsage.Suspended, StaffUsage.Active)]
+    [InlineData(4, StaffUsage.Suspended, StaffUsage.Active, StaffUsage.Suspended)]
+    [Trait("Req", "SA-14")]
+    [Trait("Req", "NFR-009-2")]
+    [Trait("Hazard", "HZ-808")]
+    public async Task SA14_SA70_a_disabling_approved_after_the_person_was_suspended_or_resumed_meanwhile_survives_the_round_trip(int revision, params string[] between)
+    {
+        var tenant = await CreateTenantAsync("kakuu-84", "架空八四医院");
+        var (a, _) = await LoggedInAsync(tenant, "test-admin-01", Role.Admin);
+        var (b, _) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
+        var target = await CreateStaffAsync(tenant, "test-admin-03", "架空 管理三", Role.Admin);
+        await ApproveUsageAfterAsync(a, b, target, StaffUsage.Disabled, between);
+        var before = await StaffUsage.ChangesAsync(Root, target.StaffId);
+        Assert.Equal(revision, before.Count);
+
+        var folder = await ExportOkAsync(tenant);
+        var imported = await NewTargetAsync();
+        await ImportOkAsync(imported, folder);
+
+        var state = await StaffUsage.StateAsync(imported.Root, target.StaffId);
+        Assert.Equal((StaffUsage.Disabled, revision), (state.Status, state.Revision));
+        Assert.Equal(before, await StaffUsage.ChangesAsync(imported.Root, target.StaffId));
+        var again = await ExportOkAsync(tenant, imported.Database);
+        foreach (var file in new[] { RequestFile, DecisionFile, UsageFile }) Assert.Equal(LinesOf(folder, file), LinesOf(again, file));
+    }
+
+    /// <summary>
+    /// 1：停止、2：無効（申請の「前」は 0）、3：戻し（同 2）、4：停止、5：もう一度の無効（同 3）。
+    /// </summary>
+    private async Task<(TestTenant Tenant, TestStaff Target, Guid Reactivation, Guid SecondDisabling)> DisabledTwiceAsync()
+    {
+        var tenant = await CreateTenantAsync("kakuu-84", "架空八四医院");
+        var (a, _) = await LoggedInAsync(tenant, "test-admin-01", Role.Admin);
+        var (b, _) = await LoggedInAsync(tenant, "test-admin-02", Role.Admin);
+        var target = await CreateStaffAsync(tenant, "test-admin-03", "架空 管理三", Role.Admin);
+        await ApproveUsageAfterAsync(a, b, target, StaffUsage.Disabled, StaffUsage.Suspended);
+        var reactivation = await ApproveUsageAfterAsync(a, b, target, StaffUsage.Active);
+        var second = await ApproveUsageAfterAsync(a, b, target, StaffUsage.Disabled, StaffUsage.Suspended);
+        return (tenant, target, reactivation, second);
+    }
+
+    [Fact]
+    [Trait("Req", "SA-14")]
+    [Trait("Req", "NFR-009-2")]
+    [Trait("Hazard", "HZ-808")]
+    public async Task SA14_SA70_a_person_disabled_returned_and_disabled_again_with_suspensions_between_survives_the_round_trip()
+    {
+        var (tenant, person, _, _) = await DisabledTwiceAsync();
+        var before = await StaffUsage.ChangesAsync(Root, person.StaffId);
+        var imported = await NewTargetAsync();
+        await ImportOkAsync(imported, await ExportOkAsync(tenant));
+        Assert.Equal(5, before.Count);
+        Assert.Equal(before, await StaffUsage.ChangesAsync(imported.Root, person.StaffId));
+    }
+
+    [Theory]
+    [InlineData(true, 0)] // 前の無効と戻しの両方を挟む
+    [InlineData(true, 2)] // 戻しだけを挟む（すぐ前の境目）
+    [InlineData(true, 5)] // 自分の適用より前でない
+    [InlineData(false, 1)] // 戻しの申請が、無効にした行より前
+    [Trait("Req", "SA-14")]
+    [Trait("Hazard", "HZ-808")]
+    public async Task SA14_SA70_an_approval_with_a_disabling_or_a_return_between_the_request_and_the_change_is_rejected(bool secondDisabling, int baseRevision)
+    {
+        // 承認の側では「前提が変わった」（stale）で断られる並び。停止・解除を許す条件が、ここまで緩んでいないこと
+        var (tenant, _, reactivation, second) = await DisabledTwiceAsync();
+        var id = (secondDisabling ? second : reactivation).ToString();
+        var folder = Clone(await ExportOkAsync(tenant));
+        Rewrite(folder, RequestFile, rows =>
+        {
+            rows.Single(r => (string?)r["id"] == id)["baseUsageRevision"] = baseRevision;
+            return rows;
+        });
+
+        var target = await NewTargetAsync();
+        var (exit, output) = await ImportAsync(target, folder);
+        Assert.Equal(1, exit);
+        Assert.Contains(UsageFile, output, StringComparison.Ordinal);
+        Assert.Contains("の項目 changeRequestId が規則 access.staff_change_history_mismatch に反しています", output, StringComparison.Ordinal);
+        Assert.Equal(0, await CountAsync(target.Database, "SELECT count(*) FROM access.user_account"));
     }
 }

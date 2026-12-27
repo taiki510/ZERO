@@ -111,6 +111,7 @@ internal sealed class StaffChangeFacts
                 return Staff[request.StaffId!.Value].RolesRevision != request.BaseRolesRevision;
             case StaffChangeKinds.Disable or StaffChangeKinds.Reactivate:
                 // 停止と解除だけなら「変わった」にしない。無効化を申請した後に急いで止めても、申請を出し直さずに済ませる（4.3）。
+                // 書き出しの取り込み（AccessPortability の ParseUsageChanges）も同じ条件で照らすので、変えるときは両方を変える。
                 var staff = Staff[request.StaffId!.Value];
                 return staff.RolesRevision != request.BaseRolesRevision
                        || UsageChanges[staff.UserId].Any(c => c.Revision > request.BaseUsageRevision && (c.StatusBefore == UsageStatuses.Disabled || c.StatusAfter == UsageStatuses.Disabled));

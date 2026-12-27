@@ -473,7 +473,9 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
     /// 利用状態の変更の履歴を読み、書き出しの中だけで決まる決まりを確かめる（docs/specs/staff-administration.md 14節、tenant-export.md 32節）：
     /// ID と「利用者・版番号」は重ならない。移り変わりと行為者・承認の組は DB の CHECK と同じ。指す利用者は書き出しの中にいる。
     /// 版番号は1から飛ばずに続き、最初の「前」は有効、「後」は次の「前」とつながり、最後の「後」と版番号は利用者の行と同じ（履歴のない利用者は有効・版0）。
-    /// 承認つきの変更は、承認された申請と、対象・申請者・承認した人・版番号まで1つずつ合うことを確かめる。操作した人のその時点の職種と、変更の時刻の前後は確かめない
+    /// 承認つきの変更は、承認された申請と、対象・申請者・承認した人まで1つずつ合うことを確かめる。申請の版番号は、承認の側の「前提が変わった」
+    /// （<see cref="StaffChangeFacts"/> の IsStale）と同じ条件で照らす：申請の後に停止・解除を挟んだ承認は正しく、無効にした・無効から戻した行を挟んだものは拒む。
+    /// どちらかの条件を変えるときは、両方を変える（食い違うと、正しい書き出しを取り込めない）。操作した人のその時点の職種と、変更の時刻の前後は確かめない
     /// （時計が戻った端末や同じ時刻の変更の正しい書き出しを拒まないため）。拒む理由には値を出さない。
     /// </summary>
     private static List<UsageChangeIn> ParseUsageChanges(IPortableReader reader, Dictionary<UserId, (PortableRow Row, UsageIn Usage)> users,
@@ -557,7 +559,7 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
             RequireApproved(row, approval, changedBy, requests, decisions, used, request =>
                 request.Kind == (after == UsageStatuses.Disabled ? StaffChangeKinds.Disable : StaffChangeKinds.Reactivate)
                 && after != UsageStatuses.Suspended && (after != UsageStatuses.Active || before == UsageStatuses.Disabled)
-                && userOf(request.Staff!.Value) == user && request.BaseUsageRevision == revision - 1);
+                && userOf(request.Staff!.Value) == user && request.BaseUsageRevision < revision); // 間の行は、下で版番号の順に照らす
 
             changes.Add((row, new UsageChangeIn(id, user, revision, before, after, actor, changedBy, approval, ReasonOf(row), row.Timestamp("changedAt"))));
         }
@@ -567,11 +569,23 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
         {
             var status = UsageStatuses.Active;
             var revision = 0;
+            var lastDisabling = 0; // 無効にした・無効から戻した最後の行の版番号（なければ 0）
             foreach (var (row, change) in byUser.TryGetValue(user, out var own) ? own : [])
             {
                 if (change.Revision != revision + 1 || change.Before != status)
                 {
                     throw row.Violation(change.Revision != revision + 1 ? "revision" : "statusBefore", "access.usage_history_inconsistent");
+                }
+
+                // 申請した後、この行より前に、無効にした・無効から戻した行があれば、承認のときに「前提が変わった」で断られているはず。
+                if (change.Approval.Request is { } request && requests[request].BaseUsageRevision < lastDisabling)
+                {
+                    throw row.Violation("changeRequestId", "access.staff_change_history_mismatch");
+                }
+
+                if (change.Before == UsageStatuses.Disabled || change.After == UsageStatuses.Disabled)
+                {
+                    lastDisabling = change.Revision;
                 }
 
                 (status, revision) = (change.After, change.Revision);
