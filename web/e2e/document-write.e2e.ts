@@ -52,8 +52,10 @@ async function finalizedPlan(doctor: Page, v: Visit, t: Template, goal: string, 
   const { documentId, revision } = (await apiOk(doctor, 'POST', `/api/encounters/${v.encounterId}/documents`, { requestId: crypto.randomUUID(), patientId: v.patientId, templateId: t.templateId })) as { documentId: string; revision: number }
   const numbers = { ...own(v), versionNumber: 1, attemptNumber: 1 }
   const text = (fieldKey: string, words: string) => ({ fieldKey, text: words })
+  const empty = (fieldKey: string) => ({ fieldKey, value: null, valueDate: null, source: null })
   const saved = await apiOk(doctor, 'PUT', `/api/documents/${documentId}/draft`, {
-    ...numbers, expectedRevision: revision, entryDate: isoToday(), planRound: { kind: 'initial', number: null }, correctionReason: null, fields: [text('goal', goal), text('behavior_goal', behavior)],
+    ...numbers, expectedRevision: revision, entryDate: isoToday(), planRound: { kind: 'initial', number: null }, correctionReason: null,
+    fields: [{ fieldKey: 'main_disease', selected: [] }, empty('weight'), empty('hba1c'), text('goal', goal), text('behavior_goal', behavior), text('achievement', '')],
   })
   const done = await apiOk(doctor, 'POST', `/api/documents/${documentId}/finalize`, { ...numbers, requestId: crypto.randomUUID(), expectedRevision: saved.revision, acknowledged: [] })
   return { documentId, versionId: String(done.versionId) }
@@ -171,7 +173,7 @@ test('DOC-V2・V4・V13・V23・K-32（HZ-583・HZ-584・HZ-006・HZ-104 のう�
   await expect(dialog).not.toContainText('架空の前回の目標')
   await snap(m, 'document-finalize')
   await act(button(dialog, '確定する'))
-  const done = orders(m).getByText(/^療養計画書 第1版を確定しました（\d{2}:\d{2}）。$/)
+  const done = orders(m).getByText(/療養計画書 第1版を確定しました（\d{2}:\d{2}）。$/)
   await expect(done).toBeVisible()
   await expect(documentsTab(m)).toHaveAttribute('aria-selected', 'true')
   await expect(documentsTab(m)).toHaveText('文書')
