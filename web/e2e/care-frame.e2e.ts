@@ -257,6 +257,7 @@ test('#825：K4 で記録に失敗しても（応答なし・422）、知らせ�
   await form.getByLabel(/時刻/).fill('09:55')
   await form.getByRole('radio', { name: 'つながらない' }).check()
   await form.getByRole('textbox', { name: /メモ/ }).fill(memo)
+  await expect(form.getByRole('button', { name: '記録する' }), '場面：入れた内容で記録できる').toBeEnabled()
   for (const [when, text] of [
     ['応答なし', /記録できませんでした/],
     ['422', /記録しませんでした/],
