@@ -264,6 +264,47 @@ describe('画面X：診察画面（REQ-303、REQ-320、visit-flow.md 14.6節）'
   })
 })
 
+// 作成者の照らし（403 not-draft-author）を画面がどう扱うか。前の医師のタブが残る通し試験（web/e2e/record-mixups.e2e.ts）は、利用者の照合（#1287）で
+// 先に断られるようになり、この扱いを通らなくなったので、ここで確かめる（docs/specs/session-user-match.md 8.1 の SU-19・8.3）。
+describe('SU-19（#1287。HZ-102）：下書きの保存・確定が 403 not-draft-author で断られると、記録の欄が読むだけになる', () => {
+  const refusedNotice = 'この下書きは別の利用者のものなので、保存・確定できません。'
+  const expectReadOnlyKept = async (calls: Call[], text: string) => {
+    expect((await screen.findByRole('alert')).textContent).toContain(refusedNotice)
+    for (const label of [/^S（/, /^O（/, /^A（/, /^P（/]) expect(field(label).readOnly).toBe(true)
+    expect(field(/^S（/).value).toBe(text) // 書いた文は消えない（別に写し取れる）
+    expect((screen.getByRole('button', { name: '下書きを保存する' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: '内容を確かめて確定する' }) as HTMLButtonElement).disabled).toBe(true)
+    // 自動の保存（3秒）も止まる
+    const writes = calls.filter((c) => c.method !== 'GET').length
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 3300))
+    })
+    expect(calls.filter((c) => c.method !== 'GET')).toHaveLength(writes)
+  }
+
+  it('保存', async () => {
+    const calls = fakeServer({ saves: [() => problem(403, 'not-draft-author')] })
+    await openExamOf(/架空　太郎/)
+    await screen.findByRole('heading', { name: /診察　対象/ })
+    fireEvent.change(field(/^S（/), { target: { value: '断られた入力' } })
+    fireEvent.click(screen.getByRole('button', { name: '下書きを保存する' }))
+    await expectReadOnlyKept(calls, '断られた入力')
+  })
+
+  it('確定：確かめの窓は閉じ、確定した記録は増えない', async () => {
+    const calls = fakeServer({ finalizes: [() => problem(403, 'not-draft-author')] })
+    await openExamOf(/架空　太郎/)
+    await screen.findByRole('heading', { name: /診察　対象/ })
+    fireEvent.change(field(/^S（/), { target: { value: '確定を断られた入力' } })
+    fireEvent.click(screen.getByRole('button', { name: '内容を確かめて確定する' }))
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '記録を確定する' })).getByRole('button', { name: '確定する' }))
+    await expectReadOnlyKept(calls, '確定を断られた入力')
+    expect(screen.queryByRole('dialog', { name: '記録を確定する' })).toBeNull()
+    expect(calls.filter((c) => c.url === '/api/records/r-1/finalize')).toHaveLength(1)
+    expect(screen.queryByText(/確定しました/)).toBeNull()
+  })
+})
+
 describe('画面X：別の画面で保存されたとき（UI-6-7、visit-flow.md 14.6節）', () => {
   it('HZ-104：409 draft-revision-conflict なら、保存されている内容とこの画面の入力を並べ、選ぶまで自動の保存を止める。［この画面の入力で保存する］は読み直した revision で送る', async () => {
     const calls = fakeServer({ saves: [() => json({ revision: 2, lastDraftedAt: '2026-12-04T01:31:00Z', clinicalAtOutsideServiceDate: false }), () => problem(409, 'draft-revision-conflict', { currentRevision: 1 })] })

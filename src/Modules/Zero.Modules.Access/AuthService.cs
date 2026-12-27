@@ -83,8 +83,10 @@ internal sealed partial class AuthService(
     /// <summary>
     /// Cookie が指すセッションを確かめる。失効・終了・医療機関の無効・利用者の不一致なら null。
     /// <paramref name="touch"/> が true（業務のAPIの要求）で、ロック中でなく業務画面に進めるセッションなら、無操作の時刻を進める。
+    /// ただし、<paramref name="screenUser"/>（画面の申告。照合しない口では null）がセッションの利用者と一致しなければ進めない：断る要求が、
+    /// 後の利用者の失効を遅らせないため（session-user-match.md 3.2節。断るのは呼ぶ側のミドルウェア）。
     /// </summary>
-    public async Task<ValidatedSession?> ValidateAsync(TenantId tenant, Guid sessionId, UserId userId, bool touch, string? clientAddress, CancellationToken cancellationToken)
+    public async Task<ValidatedSession?> ValidateAsync(TenantId tenant, Guid sessionId, UserId userId, bool touch, ScreenUserClaim? screenUser, string? clientAddress, CancellationToken cancellationToken)
     {
         await tenantContext.SetAsync(tenant, cancellationToken);
         await unitOfWork.BeginAsync(cancellationToken);
@@ -129,7 +131,7 @@ internal sealed partial class AuthService(
         var state = session.LockedAt is not null ? SessionState.Locked
             : session.Kind == SessionKind.PasswordChange ? SessionState.PasswordChangeRequired
             : SessionState.Active;
-        if (touch && state == SessionState.Active)
+        if (touch && state == SessionState.Active && screenUser?.Check(user.LoginId) is null or ScreenUserCheck.Matched)
         {
             session.LastActivityAt = now;
         }

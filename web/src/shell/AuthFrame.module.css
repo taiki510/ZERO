@@ -83,9 +83,18 @@
   min-height: var(--zero-control-height-small);
 }
 
+/* 知らせの中の段落（利用者が替わったとき） */
+.paragraphs {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+}
+
 /* 主なボタンは左 */
 .actions {
   display: flex;
+  /* 見えるまで送ったとき、画面の下端に付けない */
+  scroll-margin-bottom: var(--zero-space-4);
 }
 
 /* 「別の利用者でログインする」は、再認証と区切り線で離して右に置く（UI-2-6） */
