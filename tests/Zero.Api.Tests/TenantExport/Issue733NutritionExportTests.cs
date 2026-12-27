@@ -265,7 +265,7 @@ public sealed class Issue733NutritionExportTests : TenantExportTestBase
             using var reset = await admin1.PostAsync(AuthApi.AdminResetPassword(userId), new { identityVerificationMethod = "窓口で確認（試験）" });
             Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
             var resetCode = (await JsonOf(reset))!["resetCode"]!.GetValue<string>();
-            using var enrol = await admin2.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + userId, new { });
+            using var enrol = await admin2.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + userId, AuthApi.EnrollSecondFactorBody);
             Assert.Equal(HttpStatusCode.OK, enrol.StatusCode);
             var user = one.User with { SecondFactorSecret = Base32Decode((string)(await JsonOf(enrol))!["secret"]!) };
             var browser = target.NewBrowser();

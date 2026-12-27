@@ -111,7 +111,7 @@ public sealed class AuthorizationImplementationTests : AuthzTestBase
         admin.PostAsync(AuthApi.AdminResetPassword(user.User.UserId), new { identityVerificationMethod = "窓口で職員証を確認" });
 
     private static Task<HttpResponseMessage> EnrolAsync(Browser admin, TestStaff user) =>
-        admin.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + user.User.UserId, new { });
+        admin.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + user.User.UserId, AuthApi.EnrollSecondFactorBody);
 
     [Fact]
     [Trait("Req", "NFR-006-1")]

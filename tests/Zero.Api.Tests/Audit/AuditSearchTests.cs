@@ -340,7 +340,7 @@ public sealed class AuditSearchTests : AuditTestBase
             Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
         }
 
-        using (var enrol = await adminA.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + user.UserId, new { }))
+        using (var enrol = await adminA.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + user.UserId, AuthApi.EnrollSecondFactorBody))
         {
             Assert.Equal(HttpStatusCode.OK, enrol.StatusCode); // 管理者が1人なので止まらない
         }

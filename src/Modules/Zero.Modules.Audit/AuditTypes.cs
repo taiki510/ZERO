@@ -400,6 +400,8 @@ public sealed partial class AuditAction
     // ---- 認可・管理の操作（REQ-701 の3・5、NFR-016 の2、tenant-settings.md 5.1。audit の連鎖） ----
     public static readonly AuditAction AuthorizationDenied = Define("authorization.denied", ChainKind.Audit);
     public static readonly AuditAction StaffRolesChanged = Define("staff.roles_changed", ChainKind.Audit);
+    // 職員の登録（#84 の実装C、docs/specs/staff-administration.md 13節）。対象は職員。氏名・利用者ID・理由は入れない。
+    public static readonly AuditAction StaffRegistered = Define("staff.registered", ChainKind.Audit);
     // 利用状態の変更（#84、docs/specs/staff-administration.md 13節）。対象は変更の行 access.user_usage_change。理由・前後の状態は入れない。
     public static readonly AuditAction StaffSuspended = Define("staff.suspended", ChainKind.Audit);
     public static readonly AuditAction StaffResumed = Define("staff.resumed", ChainKind.Audit);

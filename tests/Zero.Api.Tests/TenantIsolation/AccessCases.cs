@@ -71,10 +71,10 @@ internal sealed class EnrolSecondFactorCase : ITenantIsolationCase
     public string RoutePattern => "/api/auth/second-factor/{userId}";
 
     public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
-        clientOfA.PutAsJsonAsync($"/api/auth/second-factor/{AccessCaseData.OtherTenantLoginId}", new { }, ct);
+        clientOfA.PutAsJsonAsync($"/api/auth/second-factor/{AccessCaseData.OtherTenantLoginId}", Auth.AuthApi.EnrollSecondFactorBody, ct);
 
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
-        clientOfA.PutAsJsonAsync($"/api/auth/second-factor/{AccessCaseData.NonexistentLoginId}", new { }, ct);
+        clientOfA.PutAsJsonAsync($"/api/auth/second-factor/{AccessCaseData.NonexistentLoginId}", Auth.AuthApi.EnrollSecondFactorBody, ct);
 }
 
 internal sealed class RemoveSecondFactorCase : ITenantIsolationCase
