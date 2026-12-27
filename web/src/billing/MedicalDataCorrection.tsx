@@ -5,16 +5,16 @@
 // ［中途データを削除する］［レセコンで直した］［削除を送り直す］の鍵は、確かめの窓を開くたびに作り、結果が分かるまで作り直さない（二重に送らない。HZ-107）。
 // 会計済みの受付では［レセコンで直した］を主の操作にし、［中途データを削除する］は間を空けた別の組に、すすめないことを書いて置く（14.8。UI-2-6）。API は止めない。
 // 取消した病名の数（cancelledDiseaseCount）は注意を出すかの判断にだけ使い、画面に数を出さない（14.9）。削除で病名が消える・消えないとは書かない（14.8）。
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { UnauthorizedError } from '../auth/session'
-import { ForbiddenError, NetworkError, staffName, type ApiResult, type PatientDetail } from '../patients/api'
+import { ForbiddenError, staffName, type ApiResult, type PatientDetail } from '../patients/api'
 import { formatBirth, sexLabels } from '../patients/format'
 import { clinicToday } from '../patients/insurance/text'
 import type { ChangedAfterSubmission, EncounterDetail, MedicalDataView } from '../reception/api'
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, Mark, Notice, PatientNumber, ZeroLook, formatDateOf, formatTime } from '../ui'
 import { deleteMedicalData, recordFixedAtReceipt, resendDeletion } from './api'
-import { deletionCaution, type Blocker } from './medicalData'
+import { deletionCaution, mayBeAtReceipt, resultPending, type Blocker } from './medicalData'
 import styles from './MedicalDataCorrection.module.css'
 
 type Op = 'delete' | 'fixed' | 'redelete'
@@ -48,7 +48,26 @@ type Props = {
   onReload: () => void
   /** 削除を送っている間・結果が分からない間（窓を閉じた後も）は真（呼ぶ側の「送らない検査」の枠の文を合わせる。billing-link-m3-ui.md 14.3）。 */
   onDeletionPending: (pending: boolean) => void
+  /** 画面B が台帳を読み直せなかった間は、結果が分からない操作の知らせと確かめ直しだけを出す（billing-link-m3-ui.md 14.5。#1309）。 */
+  unread: boolean
+  /** 操作の後（受け付けられた・確かめ直しが断られた）の読み直しの間。読み直す前の状態から、レセコンを直す指示を出さない。 */
+  rereading: boolean
+  /** 画面B が台帳を読むたびに増える（読めたら、受け付けられた操作の結果は台帳の状態が答える）。 */
+  reloadToken: number
+  /** 確かめの窓を開いた（前の送信の「受理しました」などの知らせを、今の操作の結果と並べない）。 */
+  onStart: () => void
+  /** 結果が分からないままの操作があるかを知らせる（台帳を読み直せなくても、呼ぶ側がこの節を残す）。 */
+  onUnsure: (unsure: CorrectionUnsure) => void
 }
+
+/**
+ * 結果が分からないままか：unknown は確かめ直しを出している間、reread は確かめ直しが断られた後と、操作が受け付けられて台帳をまだ読み直せていない間
+ * （200 は受け付けただけで、レセコンでの結果は台帳が答える）。なければ null。
+ */
+export type CorrectionUnsure = 'unknown' | 'reread' | null
+
+/** unreadText は、台帳を読み直せないときに代わりに出す文。結果を台帳が答える知らせ（受け付けられた・確かめ直しが断られた）だけが持つ。 */
+type Told = { readonly text: string; readonly unreadText?: string }
 
 /** 削除できる中途データの状態（billing-link-m3.md 12.4。受理・警告つき受理・一部だけ登録）。 */
 const deletable: readonly string[] = ['accepted', 'accepted_with_warning', 'partial']
@@ -75,6 +94,18 @@ const doneTexts: Record<Op, (time: string) => string> = {
   redelete: (t) => `中途データの削除を送り直しました（${t}）。結果は「中途データの削除」の文で確かめてください。`,
 }
 
+/**
+ * 操作は受け付けられた（200）が、台帳を読み直せないときの文。200 の中身は「不明」のことがあり（同じ鍵には今の状態が返る）、受け付けたことしか分からないので、
+ * 結果を読めるまで手で直させない（HZ-107）。
+ */
+const doneUnreadTexts: Record<Op, (time: string) => string> = {
+  delete: (t) =>
+    `中途データの削除を送りました（${t}）。中途データの状態をまだ読み直せていないため、レセコンで削除されたかは分かりません。［状態を読み直す］で確かめるまで、レセコンの中途データを手で直したり入れたりしないでください。`,
+  fixed: (t) => `レセコンで直したと記録しました（${t}）。中途データの状態は、まだ読み直せていません。［状態を読み直す］を押してください。`,
+  redelete: (t) =>
+    `中途データの削除を送り直しました（${t}）。中途データの状態をまだ読み直せていないため、レセコンで削除されたかは分かりません。［状態を読み直す］で確かめるまで、レセコンの中途データを手で直したり入れたりしないでください。`,
+}
+
 const failTexts: Record<Op, string> = { delete: '中途データを削除できませんでした', fixed: '記録できませんでした', redelete: '中途データの削除を送り直せませんでした' }
 
 /** 409 の種類ごとの文（diseases-ui.md 14.16 の表。どれも、何も送っていない・書いていないことを先に書く）。 */
@@ -97,6 +128,46 @@ function conflictText(op: Op, type: string | undefined): string {
       return 'この画面は、開いている患者・受付と合いません。何も送っていません。受付一覧から開き直してください。'
     default:
       return `${failTexts[op]}（何も変えていません）。状態を読み直しました。中途データの状態を確かめてから、もう一度操作してください。`
+  }
+}
+
+/** 結果が分からない間に台帳も読み直せないときに足す文（画面のほかの所に、手で直すのを止める文がない。HZ-107）。 */
+const unknownUnreadTexts: Record<Op, string> = {
+  delete: '中途データの状態も読み直せていません。結果が分かるまで、レセコンの中途データを手で直したり入れたりしないでください。',
+  fixed: '中途データの状態も読み直せていません。',
+  redelete: '中途データの状態も読み直せていません。結果が分かるまで、レセコンの中途データを手で直したり入れたりしないでください。',
+}
+
+/**
+ * 結果が分からない操作を確かめ直して、断られたときの文（diseases-ui.md 14.16）。最初の操作はサーバーで済んでいるかもしれないので、「何も変えていません」
+ * 「送っていません」「記録していません」と書かない（信じてレセコンに手で入れ直すと二重になる。HZ-107）。済んだかは、読み直した台帳の状態が答える。
+ */
+function recheckFailure(op: Op, status: number, type: string): Told {
+  const again = op === 'fixed' ? 'もう一度は記録しませんでした。' : 'もう一度は送りませんでした。'
+  const what = { delete: '削除されたか', fixed: '記録されたか', redelete: '削除を送り直せたか' }[op]
+  const reason = (): string => {
+    if (status === 403) return `この操作の権限がないため、${what}どうかを確かめられませんでした。必要なら管理者に頼んでください。`
+    if (status !== 409) return `${what}どうかを確かめられませんでした。`
+    switch (type) {
+      case 'no-prescriptions-to-resend':
+        return `この受付には、ZERO から送り直せる処方・病名・検査・栄養指導がないため、${again}`
+      case 'encounter-cancelled':
+        return `この受付は取り消されているため、${again}`
+      case 'record-context-mismatch':
+        return `この画面は、開いている患者・受付と合わないため、${again}受付一覧から開き直してください。`
+      default:
+        return '確かめ直しは受け付けられませんでした。'
+    }
+  }
+  if (op === 'fixed')
+    return {
+      text: `${reason()}最初の記録が残ったかは、読み直した「送った後に変わった」の印で確かめてください（記録が残っていれば、印は消えます）。`,
+      unreadText: `${reason()}中途データの状態も読み直せなかったため、最初の記録が残ったかは、まだ分かりません。［状態を読み直す］を押して確かめてください。`,
+    }
+  const first = op === 'delete' ? '最初の削除' : '最初の送り直し'
+  return {
+    text: `${reason()}${first}がレセコンに届いたかは、読み直した中途データの状態で確かめてください。確かめるまで、レセコンの中途データを手で直したり入れたりしないでください。`,
+    unreadText: `${reason()}中途データの状態も読み直せなかったため、${first}がレセコンに届いたかは、まだ分かりません。［状態を読み直す］で確かめるまで、レセコンの中途データを手で直したり入れたりしないでください。`,
   }
 }
 
@@ -143,10 +214,21 @@ export function MedicalDataCorrection({
   onForbidden,
   onReload,
   onDeletionPending,
+  unread,
+  rereading,
+  reloadToken,
+  onStart,
+  onUnsure,
 }: Props) {
   const [pending, setPending] = useState<Pending | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [done, setDone] = useState<string | null>(null)
+  const [error, setError] = useState<Told | null>(null)
+  const [done, setDone] = useState<Told | null>(null)
+  // 台帳を読めたら、受け付けられた操作の結果は台帳の状態が答える。台帳でも不明・送信中なら、次に読めないときのために注意を持ち続ける（HZ-107）
+  const [seenToken, setSeenToken] = useState(reloadToken)
+  if (seenToken !== reloadToken) {
+    setSeenToken(reloadToken)
+    if (done?.unreadText !== undefined && !resultPending(md)) setDone({ text: done.text })
+  }
   const statusLabels = useStatusLabels()
   const sending = useRef(false)
   const uid = useId()
@@ -169,11 +251,18 @@ export function MedicalDataCorrection({
   // ［レセコンで直した］は、もう手で直した後の記録なので数えない
   const deletionPending = pending !== null && pending.phase !== 'confirm' && pending.op !== 'fixed'
   useEffect(() => onDeletionPending(deletionPending), [deletionPending, onDeletionPending])
+  const recheckRefused = error?.unreadText !== undefined
+  const unsure: CorrectionUnsure = pending !== null && (pending.phase === 'unknown' || pending.phase === 'retrying') ? 'unknown' : recheckRefused || done?.unreadText !== undefined ? 'reread' : null
+  // 描く前に知らせる（読み直す前の「受理」などを一瞬でも出さない）
+  useLayoutEffect(() => onUnsure(unsure), [unsure, onUnsure])
   if (md === null) return null
 
   const settled = encounter.status === 'settled'
   // 削除した後は、比べて直す相手がレセコンにない。削除の途中・不明の間は「手で直さないで」と食い違う（14.8）
-  const cancelledDiseases = md.cancelledDiseaseCount !== null && md.cancelledDiseaseCount > 0 && md.deletion !== 'deleted' && md.deletion !== 'deleting' && md.deletion !== 'unknown'
+  // 台帳にまだ出ていなくても、この画面から削除を送って結果が分からない間は同じ（台帳で削除が不明のときと同じにする。PR #1067 の動作確認 R7）。
+  // 操作の後の読み直しの間・台帳を読み直せない間も、古い状態から指示を出さない。拒否・届かなかったで、レセコンに中途データがないときも、比べる相手がない（14.8）
+  const noInstruction = deletionPending || rereading || unread
+  const cancelledDiseases = !noInstruction && mayBeAtReceipt(md) && md.cancelledDiseaseCount !== null && md.cancelledDiseaseCount > 0 && md.deletion !== 'deleting' && md.deletion !== 'unknown'
   const { canDelete, canFix, canRedelete } = availableOps(md, changedAfterSubmission !== null, deletionSubmissionId)
   const ops = canOperate && encounter.status !== 'cancelled'
   const day = formatDateOf(`${encounter.serviceDate}T00:00:00+09:00`)
@@ -184,6 +273,7 @@ export function MedicalDataCorrection({
     if (target === null) return
     setError(null)
     setDone(null)
+    onStart()
     // 窓を開くたびに新しい鍵（前の操作の鍵を使い回さない。HZ-111）
     setPending({ op, submissionId: target, key: crypto.randomUUID(), phase: 'confirm' })
   }
@@ -211,34 +301,35 @@ export function MedicalDataCorrection({
       else r = await resendDeletion(p.submissionId, patient.patientId, encounterId, p.key)
       if (r.ok) {
         setPending(null)
-        setDone(doneTexts[p.op](formatTime(new Date())))
+        const at = formatTime(new Date())
+        setDone({ text: doneTexts[p.op](at), unreadText: doneUnreadTexts[p.op](at) })
         focusOn(ids.done)
+        // 読み直しがすぐ失敗しても節を外させないよう、描いた後（上の useLayoutEffect）を待たずに知らせる
+        onUnsure('reread')
         onReload()
         return
       }
-      if (r.problem.status === 503) {
+      // 500 系は中継機の時間切れなども含み、サーバーで済んだかが分からない（送信と同じ。同じ鍵・同じ本文で確かめ直す。HZ-107）
+      if (r.problem.status >= 500) {
         unknown()
         return
       }
       setPending(null)
-      setError(conflictText(p.op, r.problem.type))
+      setError(retry ? recheckFailure(p.op, r.problem.status, r.problem.type) : { text: conflictText(p.op, r.problem.type) })
       focusOn(ids.error)
       onReload()
     } catch (e) {
-      if (e instanceof NetworkError) {
-        unknown()
-        return
-      }
-      setPending(null)
       if (e instanceof UnauthorizedError) {
+        setPending(null)
         onUnauthorized()
-        return
-      }
-      if (e instanceof ForbiddenError) {
+      } else if (e instanceof ForbiddenError) {
+        setPending(null)
         onForbidden()
-        setError('この操作の権限がありません。必要なら管理者に頼んでください。')
-      } else setError(`${failTexts[p.op]}。時間をおいてもう一度試してください。`)
-      focusOn(ids.error)
+        setError(retry ? recheckFailure(p.op, 403, '') : { text: 'この操作の権限がありません。必要なら管理者に頼んでください。' })
+        focusOn(ids.error)
+        // 最初の操作が済んだかは、読み直した台帳の状態が答える
+        if (retry) onReload()
+      } else unknown() // 応答が届かない・形が読めない：結果が分からない
     } finally {
       sending.current = false
     }
@@ -285,37 +376,38 @@ export function MedicalDataCorrection({
           {`比べるのは、レセコンのこの受付（${day}）の病名です。`}
         </Notice>
       )}
-      {md.deletion !== null && deletionTexts[md.deletion] !== undefined && (
+      {!noInstruction && md.deletion !== null && deletionTexts[md.deletion] !== undefined && (
         <p className={md.deletion === 'deleting' || md.deletion === 'deleted' ? 'billing-guide' : 'billing-attention billing-guide'}>
           {deletionTexts[md.deletion]}
           {md.deletion === 'deleted' && md.resendRequired === false && '送り直すものはありません（送った内容がすべて取消されています）。'}
         </p>
       )}
       <ZeroLook>
-        {done !== null && (
-          <Notice kind="done">
-            <span id={ids.done} tabIndex={-1}>
-              {done}
+        {done !== null && (!unread || done.unreadText !== undefined) && (
+          <Notice kind={unread ? 'warning' : 'done'}>
+            <span id={ids.done} tabIndex={-1} data-hold="">
+              {unread ? done.unreadText : done.text}
             </span>
           </Notice>
         )}
-        {error !== null && (
-          <Notice kind="error">
-            <span id={ids.error} tabIndex={-1}>
-              {error}
+        {error !== null && (!unread || recheckRefused) && (
+          <Notice kind={recheckRefused ? 'warning' : 'error'}>
+            <span id={ids.error} tabIndex={-1} data-hold="">
+              {unread ? error.unreadText : error.text}
             </span>
           </Notice>
         )}
         {pending !== null && (pending.phase === 'unknown' || pending.phase === 'retrying') && (
           <Notice kind="warning">
-            {unknownTexts[pending.op]}{' '}
-            <Button id={ids.retry} variant="primary" busy={pending.phase === 'retrying'} busyText="確かめています…" onClick={() => void send(pending)}>
+            {unknownTexts[pending.op]}
+            {unread && unknownUnreadTexts[pending.op]}{' '}
+            <Button id={ids.retry} data-hold="" variant="primary" busy={pending.phase === 'retrying'} busyText="確かめています…" onClick={() => void send(pending)}>
               {retryLabels[pending.op]}
             </Button>
           </Notice>
         )}
         {/* 結果が分からない間は、ほかの操作を出さない（確かめ直しだけにする） */}
-        {ops && (canDelete || canFix || canRedelete) && !inFlight && (
+        {!unread && ops && (canDelete || canFix || canRedelete) && !inFlight && (
           <>
             {settled ? (
               <div className={styles.ops}>
