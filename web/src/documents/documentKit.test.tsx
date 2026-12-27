@@ -294,13 +294,13 @@ export class Desk {
     return {
       documentId: d.documentId, patientId: d.patient.patientId, kind: d.kind, title: templateOf(d).title, createdAt: d.savedAt, createdByName: d.author.name,
       encounter: { encounterId: d.encounterId, acceptedAt: e.acceptedAt, serviceDate: e.serviceDate, isToday: e.serviceDate === TODAY, departmentName: '糖尿病内科' },
-      status: d.fixed === null ? d.status : 'finalized', cancelledAt: null, cancelledByName: null,
+      status: d.fixed === null ? d.status : 'correcting', cancelledAt: null, cancelledByName: null,
     }
   }
   protected draftHead = (d: Doc): Json => ({ kind: d.fixed === null ? 'new' : 'correction', authorName: d.author.name, lastSavedAt: d.savedAt, isMine: d.author.id === ME.id, versionNumber: d.number, attemptNumber: d.attempt })
   protected version = (d: Doc): Json => ({
     versionId: versionIdOf(d), versionNumber: d.number, title: templateOf(d).title, entryDate: d.entryDate, planRound: d.planRound, finalizedAt: d.finalizedAt, finalizedByName: d.author.name, isCurrent: d.status === 'finalized', handoutBlock: null,
-    patientDemographicsChanged: [], currentDemographicsVersionId: `v-${d.patient.patientId}`, handoverState: 'undelivered', handoutPrints: [], handovers: [], correctionReason: null, copies: [], notices: [],
+    patientDemographicsChanged: [], currentDemographicsVersionId: `v-${d.patient.patientId}`, handoverState: 'not-handed', handoutPrints: [], handovers: [], correctionReason: null, copies: [], notices: [],
   })
   protected hasVersion = (d: Doc) => d.status === 'finalized' || d.status === 'cancelled' || d.fixed !== null
   /** 今の確定版の見え方（訂正の下書きの間は、確定している方の中身）。 */
@@ -771,7 +771,7 @@ describe('#550 E2a 受入テストの部品（偽のサーバー）', () => {
     desk.correctedElsewhere('doc-3', 1)
     await refused(send('PUT', '/api/documents/doc-3/draft', { ...own, expectedRevision: 1, fields: cells() }), 409, 'no-open-draft')
     expect(desk.find('doc-3').cells.goal).toEqual({ text: CORRECTING })
-    expect(desk.document(desk.find('doc-3'))).toMatchObject({ status: 'finalized', draft: { kind: 'correction', versionNumber: 2, attemptNumber: 1, revision: 1 }, version: { versionId: 'doc-3-v1', versionNumber: 1 } })
+    expect(desk.document(desk.find('doc-3'))).toMatchObject({ status: 'correcting', draft: { kind: 'correction', versionNumber: 2, attemptNumber: 1, revision: 1 }, version: { versionId: 'doc-3-v1', versionNumber: 1 } })
     expect(JSON.stringify(desk.document(desk.find('doc-3')).version)).toContain(ELSEWHERE)
   })
 })

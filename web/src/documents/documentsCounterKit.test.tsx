@@ -603,6 +603,25 @@ export async function shut(d: HTMLElement | null): Promise<void> {
   fireEvent.click(within(d!).getAllByRole('button', { name: /^(やめる|閉じる|まだ渡さない（閉じる）)$/ })[0]!)
   await pause()
 }
+/** その文の近くの、その名前のボタン（文とボタンを両方含む、いちばん内側の要素から探す）。 */
+export function near(text: string, name: string | RegExp): HTMLElement | null {
+  const t = squeeze(text)
+  let at = [...document.body.querySelectorAll<HTMLElement>('*')].filter((e) => squeeze(e.textContent).includes(t)).findLast((e) => ![...e.children].some((c) => squeeze(c.textContent).includes(t))) ?? null
+  while (at !== null && at !== document.body) {
+    const found = within(at).queryAllByRole('button', { name })
+    if (found.length > 0) return found[0]!
+    at = at.parentElement
+  }
+  return null
+}
+export const reasonDialog = () => win(/この患者を開く理由/)
+export async function giveReason(): Promise<void> {
+  await waitFor(() => expect(reasonDialog(), '開く理由の窓が出ない').not.toBeNull())
+  fireEvent.click(within(reasonDialog()!).getByRole('radio', { name: '文書の作成' }))
+  fireEvent.click(within(reasonDialog()!).getByRole('button', { name: '開く' }))
+}
+export const REASON = 'document_preparation'
+export const sessionAsked = (c: Counter) => c.of((x) => x.path === '/api/auth/session').length
 export const lastSent = (c: Counter, match: (x: Call) => boolean) => c.of(match).at(-1)!.body
 export const NO_HAND = '紙が手元にあれば、渡さないでください。'
 export const HANDED = '交付を記録しました'
