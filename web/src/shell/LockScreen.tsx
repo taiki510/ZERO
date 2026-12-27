@@ -8,7 +8,7 @@
 // 終えたことを確かめられなければ、ログイン画面に移らずに知らせる。
 import { Button, Notice, TextField } from '../ui'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { login, type PendingUser, type Session } from '../auth/session'
+import { login, PasswordChangeRequiredError, type PendingUser, type Session } from '../auth/session'
 import { AuthFrame } from './AuthFrame'
 import styles from './AuthFrame.module.css'
 import { loginErrorMessage, reauthFailedMessage } from './loginMessages'
@@ -20,6 +20,8 @@ type Props = {
   /** ロックした利用者。再認証はこの利用者IDと医療機関コードで行う。 */
   user: PendingUser & { readonly displayName?: string }
   onUnlocked: (session: Session) => void
+  /** 再認証はできたが、新しいパスワードを決める必要がある（ロックの間に管理者が再設定した）。 */
+  onPasswordChangeRequired: (user: PendingUser) => void
   /** サーバーのセッションを終える。失敗したら例外にする（ログイン画面に移らない）。 */
   onSwitchUser: () => Promise<void>
   /**
@@ -38,7 +40,7 @@ const lockMessages: Readonly<Record<LockReason, string>> = {
   server: 'この画面はロックされています。続けるには再認証してください。',
 }
 
-export function LockScreen({ user, onUnlocked, onSwitchUser, reason }: Props) {
+export function LockScreen({ user, onUnlocked, onPasswordChangeRequired, onSwitchUser, reason }: Props) {
   const [password, setPassword] = useState('')
   const [code, setCode] = useState('')
   const [tenantCode, setTenantCode] = useState(user.tenantCode ?? '')
@@ -73,6 +75,10 @@ export function LockScreen({ user, onUnlocked, onSwitchUser, reason }: Props) {
     try {
       onUnlocked(await login({ tenantCode, userId: user.userId, password: entered, secondFactorCode: enteredCode }))
     } catch (e: unknown) {
+      if (e instanceof PasswordChangeRequiredError) {
+        onPasswordChangeRequired(e.user)
+        return
+      }
       setError(loginErrorMessage(e, reauthFailedMessage))
       inFlight.current = false
       setPending(null)

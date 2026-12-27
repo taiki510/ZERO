@@ -18,12 +18,12 @@ describe('#186 認証まわりの画面', () => {
   })
 
   it('ロック画面：開いたときパスワードの欄にフォーカスがある（UI-7-4）', () => {
-    render(<LockScreen user={{ userId: 'u1', tenantCode: 't' }} reason="manual" onUnlocked={() => {}} onSwitchUser={async () => {}} />)
+    render(<LockScreen user={{ userId: 'u1', tenantCode: 't' }} reason="manual" onUnlocked={() => {}} onPasswordChangeRequired={() => {}} onSwitchUser={async () => {}} />)
     expect(document.activeElement).toBe(screen.getByLabelText('パスワード'))
   })
 
   it('パスワード変更：見出しは h1、条件が入力前から出ており、入力を表示する切り替えがある（UI-6-4）', () => {
-    render(<ChangePasswordScreen user={{ userId: 'u1' }} onChanged={() => {}} onUnauthorized={() => {}} />)
+    render(<ChangePasswordScreen user={{ userId: 'u1' }} onChanged={() => {}} onUnauthorized={() => {}} onUserSwitched={() => {}} />)
     expect(screen.getByRole('heading', { level: 1 })).toBeTruthy()
     const next = screen.getByLabelText('新しいパスワード')
     const rule = document.getElementById(next.getAttribute('aria-describedby') ?? '')
@@ -40,14 +40,14 @@ describe('#186 認証まわりの画面', () => {
   })
 
   it('ロック画面：医療機関コードの欄があっても、開いたときパスワードの欄にフォーカスがある（UI-7-4）', () => {
-    render(<LockScreen user={{ userId: 'u1' }} reason="manual" onUnlocked={() => {}} onSwitchUser={async () => {}} />)
+    render(<LockScreen user={{ userId: 'u1' }} reason="manual" onUnlocked={() => {}} onPasswordChangeRequired={() => {}} onSwitchUser={async () => {}} />)
     expect(screen.getByLabelText('医療機関コード')).toBeTruthy()
     expect(document.activeElement).toBe(screen.getByLabelText('パスワード'))
   })
 
   it('パスワード変更：失敗は「エラー」の見出しつきの role="alert" で出て、条件の文は表示と同じ（UI-6-9、UI-8-3）', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 400 })))
-    render(<ChangePasswordScreen user={{ userId: 'u1' }} onChanged={() => {}} onUnauthorized={() => {}} />)
+    render(<ChangePasswordScreen user={{ userId: 'u1' }} onChanged={() => {}} onUnauthorized={() => {}} onUserSwitched={() => {}} />)
     fireEvent.change(screen.getByLabelText(/いまのパスワード/), { target: { value: 'oldpass1' } })
     fireEvent.change(screen.getByLabelText('新しいパスワード'), { target: { value: 'password1' } })
     fireEvent.click(screen.getByRole('button', { name: '変更する' }))

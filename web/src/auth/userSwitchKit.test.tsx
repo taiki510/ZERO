@@ -5,14 +5,13 @@
 //   - 知らせの文は【画面の設計】（#1287 のコメント）のとおり。1文字でも違えば落ちる
 // ファイルの名前が *.test.tsx なのは questionnaires/testkit.test.tsx と同じ理由（CI の判定）。架空の利用者・医療機関・患者だけを使う。
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import type { ComponentType } from 'react'
 import { describe, expect, it, vi } from 'vitest'
 import App from '../App'
 import { asClerk, asNurse, openQuestionnaire, problem, questionnaire, reply, serve, type Call, type Server } from '../questionnaires/testkit.test'
 import type { Session } from './session'
 
-/** ページを読み込み直す関数を渡せる App（4.3）。型だけを広げる：渡す口は実装のPRで App に足す。 */
-export const AppWithReload: ComponentType<{ reloadPage?: () => void }> = App
+/** ページを読み込み直す関数を渡せる App（4.3）。 */
+export const AppWithReload = App
 
 export const hanako = { ...asClerk, tenantCode: 'kakuu-01' } as Session
 /** 同じ医療機関の、別の利用者。 */

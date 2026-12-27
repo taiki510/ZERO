@@ -311,10 +311,19 @@ internal static class AuthEndpoints
         }
     }
 
+    /// <summary>
+    /// セッションを終える。認証なしの口なのでミドルウェアは照らさず、ここで同じ比べ方をする（session-user-match.md 3.2節）：画面の申告がいまの
+    /// セッションの利用者と違えば、セッションを終えずに 401。申告がなければ（まだ誰にも結び付いていない画面）、いまのセッションを終える。
+    /// </summary>
     private static async Task<IResult> LogoutAsync(HttpContext context, AuthService auth, CancellationToken cancellationToken)
     {
         if (SessionClaims.Read(context.User) is { } current)
         {
+            if (ScreenUserClaim.Read(context.Request, current.TenantCode).Check(LoginId.Parse(context.User.FindFirstValue(SessionClaims.LoginId)!)) == ScreenUserCheck.Mismatched)
+            {
+                return ScreenUserClaim.Refuse(context, ScreenUserCheck.Mismatched, current.User);
+            }
+
             await auth.EndCurrentTenantSessionAsync(current.Session, "logout", context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
         }
 
