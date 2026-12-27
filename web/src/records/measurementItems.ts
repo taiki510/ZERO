@@ -317,5 +317,6 @@ export function findAdded(body: NewItem, items: readonly ItemSetting[]): { reado
   if (item === undefined) return { kind: 'none' }
   return { kind: item.name === body.name && item.unit === body.unit && item.decimalPlaces === body.decimalPlaces ? 'same' : 'other', item }
 }
-/** 前にも同じ名前の項目があったか（足し直し。範囲も、文書の様式の結び付きも引き継がれない。HZ-132・HZ-190）。 */
-export const replaces = (made: ItemSetting, items: readonly ItemSetting[]) => items.some((i) => i.itemId !== made.itemId && !i.active && looksLike(i.name, made.name))
+/** 前にも同じ名前か、同じ標準の種類（違う名前になっていたもの）の項目があったか（足し直し。範囲も、文書の様式の結び付きも引き継がれない。HZ-132・HZ-190）。 */
+export const replaces = (made: ItemSetting, items: readonly ItemSetting[]) =>
+  items.some((i) => i.itemId !== made.itemId && !i.active && (looksLike(i.name, made.name) || (made.standardKind !== null && i.standardKind === made.standardKind)))
