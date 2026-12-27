@@ -158,17 +158,26 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
   const titleRef = useRef<HTMLHeadingElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
   const focusCount = useRef(0)
-  const latest = useRef<{ selectedId: string | null; shown: Shown | null }>({ selectedId: null, shown: null })
+  /** 今の値。遅れて届いた応答の続きは、送ったときの描画の値を持っているので、選び・窓・読み込みの状態はここから読む（HZ-010）。 */
+  const latest = useRef<{ selectedId: string | null; shown: Shown | null; dialog: DialogState; loading: boolean }>({ selectedId: null, shown: null, dialog: null, loading: true })
   useEffect(() => {
-    latest.current = { selectedId, shown }
-  }, [selectedId, shown])
+    latest.current = { selectedId, shown, dialog, loading: load.kind === 'loading' }
+  }, [selectedId, shown, dialog, load])
 
   const focusRow = useCallback((key: string) => setFocusTarget({ key, n: ++focusCount.current }), [])
 
-  /** 出ている一覧を読み直す（別の一覧の読み込みに失敗した後も、出ている方を読む）。選んでいた予約は選び直す。 */
+  /**
+   * 出ている一覧を読み直す（別の一覧の読み込みに失敗した後も、出ている方を読む）。選んでいた予約は選び直す。
+   * 読み込みの途中なら、同じ求めをもう一度読む（窓の応答が遅れて届いたときに、職員が選び直した日付を取り消さない）。
+   */
   const reload = useCallback((after?: { focus?: boolean }) => {
+    const { shown: now, loading } = latest.current
+    const focus = after?.focus ?? false
+    const origin = document.activeElement
     setLoad({ kind: 'loading' })
-    setRequest((r) => ({ n: r.n + 1, mode: latest.current.shown?.mode ?? r.mode, keep: true, focus: after?.focus ?? false, origin: document.activeElement }))
+    setRequest((r) =>
+      loading ? { ...r, n: r.n + 1, focus: r.focus || focus, origin: r.focus ? r.origin : origin } : { n: r.n + 1, mode: now?.mode ?? r.mode, keep: true, focus, origin },
+    )
   }, [])
 
   useEffect(() => {
@@ -315,13 +324,28 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
   const physicianName = options?.physicians.find((p) => p.staffId === physicianFilter)?.displayName ?? null
   const counts = statusOrder.map((s) => `${appointmentStatusLabels[s]} ${items.filter((i) => i.status === s).length}`).join('・')
 
-  const closeDialog = (outcome: { kind: 'done'; text: string } | { kind: 'stale' } | { kind: 'closed' }) => {
-    setDialog(null)
-    // 窓を開いたボタンは読み直しの間は押せない（フォーカスを受け取れない）ので、先に、選んでいる行へ戻しておく（UI-7-6）
-    if (selected !== null) focusRow(selected.appointmentId)
-    if (outcome.kind === 'done') setDone(outcome.text)
-    if (outcome.kind !== 'closed') reload({ focus: true })
+  /**
+   * 窓を閉じた後に、一覧の行へフォーカスを戻してよいか。窓が開いたままならよい。
+   * 送信の途中で窓を閉じ、応答が後から届いたときは、フォーカスが一覧の中か body に残っているときだけ（別の窓・日付の欄などから奪わない）。
+   */
+  const mayFocusRow = (from: DialogState) => {
+    if (latest.current.dialog === from) return true
+    const active = document.activeElement
+    return latest.current.dialog === null && (active === null || active === document.body || listRef.current?.contains(active) === true)
   }
+
+  /** from の窓が終わった。ほかの窓は閉じず、選びは今のものを使う（送信中に閉じて別の患者を選んでいることがある。HZ-010・HZ-201）。 */
+  const closeDialog = (from: DialogState, outcome: { kind: 'done'; text: string } | { kind: 'stale' } | { kind: 'closed' }) => {
+    const focus = mayFocusRow(from)
+    setDialog((now) => (now === from ? null : now))
+    // 窓を開いたボタンは読み直しの間は押せない（フォーカスを受け取れない）ので、先に、いま選んでいる行へ戻しておく（UI-7-6）
+    if (focus && latest.current.selectedId !== null) focusRow(latest.current.selectedId)
+    if (outcome.kind === 'done') setDone(outcome.text)
+    if (outcome.kind !== 'closed') reload({ focus })
+  }
+
+  /** 断られて一覧を読み直す。窓が開いていればフォーカスは窓に残し、閉じた後に届いたときだけ、消えた行のフォーカスを拾う。 */
+  const reloadStale = (from: DialogState) => reload({ focus: latest.current.dialog !== from && mayFocusRow(from) })
 
   const columns: Column<AppointmentListRow>[] = [
     ...(overdueView ? [{ key: 'date', header: '予約の日', noWrap: true, cell: (row: AppointmentListRow) => formatServiceDate(row.serviceDate) }] : []),
@@ -552,13 +576,13 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
           </section>
         )}
       </ZeroLook>
-      {dialog?.kind === 'noshow' && <NoShowDialog target={dialog.target} onClose={closeDialog} onStale={() => reload()} />}
-      {dialog?.kind === 'revert' && <RevertNoShowDialog target={dialog.target} onClose={closeDialog} onStale={() => reload()} />}
+      {dialog?.kind === 'noshow' && <NoShowDialog target={dialog.target} onClose={(o) => closeDialog(dialog, o)} onStale={() => reloadStale(dialog)} />}
+      {dialog?.kind === 'revert' && <RevertNoShowDialog target={dialog.target} onClose={(o) => closeDialog(dialog, o)} onStale={() => reloadStale(dialog)} />}
       {dialog?.kind === 'cancel' && (
         <CancelAppointmentDialog
           target={dialog.target}
-          onClose={closeDialog}
-          onStale={() => reload()}
+          onClose={(o) => closeDialog(dialog, o)}
+          onStale={() => reloadStale(dialog)}
           onSwitchToNoShow={() => setDialog({ kind: 'noshow', target: dialog.target })}
           onShowEncounter={canReception ? onShowEncounter : undefined}
         />

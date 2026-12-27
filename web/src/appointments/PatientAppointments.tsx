@@ -108,8 +108,9 @@ export function PatientAppointmentsSection({ detail, state, reload, onAccept, on
     setDialog({ kind: a, target: { row, patient: detail, today } })
   }
 
-  const close = (outcome: { kind: 'done'; text: string } | { kind: 'stale' } | { kind: 'closed' }) => {
-    setDialog(null)
+  /** from の窓だけを閉じる（送信中に閉じて別の予約の窓を開いていたら、遅れて届いた応答でその窓を閉じない）。 */
+  const close = (from: typeof dialog, outcome: { kind: 'done'; text: string } | { kind: 'stale' } | { kind: 'closed' }) => {
+    setDialog((now) => (now === from ? null : now))
     if (outcome.kind === 'done') setDone(outcome.text)
     if (outcome.kind !== 'closed') reload()
   }
@@ -244,10 +245,10 @@ export function PatientAppointmentsSection({ detail, state, reload, onAccept, on
           </div>
         </div>
       )}
-      {dialog?.kind === 'noshow' && <NoShowDialog target={dialog.target} onClose={close} onStale={reload} />}
-      {dialog?.kind === 'revert' && <RevertNoShowDialog target={dialog.target} onClose={close} onStale={reload} />}
+      {dialog?.kind === 'noshow' && <NoShowDialog target={dialog.target} onClose={(o) => close(dialog, o)} onStale={reload} />}
+      {dialog?.kind === 'revert' && <RevertNoShowDialog target={dialog.target} onClose={(o) => close(dialog, o)} onStale={reload} />}
       {dialog?.kind === 'cancel' && (
-        <CancelAppointmentDialog target={dialog.target} onClose={close} onStale={reload} onSwitchToNoShow={() => setDialog({ kind: 'noshow', target: dialog.target })} />
+        <CancelAppointmentDialog target={dialog.target} onClose={(o) => close(dialog, o)} onStale={reload} onSwitchToNoShow={() => setDialog({ kind: 'noshow', target: dialog.target })} />
       )}
     </section>
   )

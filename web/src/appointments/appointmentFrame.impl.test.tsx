@@ -1,6 +1,7 @@
 // #823（予約を器に載せ替える）の実装で足した試験。受入テスト（appointmentFrame.acceptance.test.tsx）の外の振る舞いだけを置く。
 // - 別の一覧（別の日・担当医・予約日を過ぎて未処理）の読み込みに失敗したとき、残っている行と、見出し・日付・担当医が食い違わない（HZ-010・HZ-201）
 // - 窓で送ったときの 403 を、終わったように見せない
+// - 送信中に窓を閉じて別の患者を選んだ後に応答が届いても、選んだ患者・開いている窓・選び直した日付が変わらない（HZ-010・HZ-201）
 // - #1273：［予約する］を続けて押しても、替わった［それでも予約する］を押したことにならない（HZ-205）
 // API の形は appointments.md 7.1節・8.1節（web/src/appointments/api.ts の型）のまま返す。架空の患者だけを使う。
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -45,7 +46,7 @@ const day = (items: Json[], extra: Json = {}) => ({ serverToday: '2026-12-06', s
 
 type Call = { method: string; url: string; body: Json | null }
 
-function fakeServer(server: { list: (url: string, n: number) => Response | Promise<Response>; post?: (url: string, n: number) => Response | Promise<Response> }) {
+function fakeServer(server: { list: (url: string, n: number) => Response | Promise<Response>; post?: (url: string, n: number) => Response | Promise<Response>; ofPatient?: Json[] }) {
   const calls: Call[] = []
   let lists = 0
   let sent = 0
@@ -60,7 +61,7 @@ function fakeServer(server: { list: (url: string, n: number) => Response | Promi
       if (url === '/api/reception/options') return json(options)
       if (method === 'POST') return server.post?.(url, sent++) ?? new Response('', { status: 404 })
       if (url.startsWith('/api/appointments')) return server.list(url, lists++)
-      if (/^\/api\/patients\/[^/?]+\/appointments/.test(url)) return json({ serverToday: '2026-12-06', items: [] })
+      if (/^\/api\/patients\/[^/?]+\/appointments/.test(url)) return json({ serverToday: '2026-12-06', items: server.ofPatient ?? [] })
       if (url.startsWith('/api/encounters')) return json({ serviceDate: '2026-12-06', serverNow: '2026-12-06T01:42:00Z', items: [] })
       const p = [taro, hanako].find((x) => new RegExp(`^/api/patients/${x.patientId}(\\?|$)`).test(url))
       if (p === undefined) return new Response('', { status: 404 })
@@ -187,6 +188,165 @@ describe('#823 予約の窓で送ったときの 403（権限がない。画面�
     expect(posts(calls)).toHaveLength(1)
     expect(screen.getByRole('dialog', { name: '来院せずにする' })).toBe(dialog)
     expect(screen.queryByText(/来院せずにしました/)).toBeNull()
+  })
+})
+
+describe('#823 送信中に窓を閉じ、応答が後から届いても、選んだ患者・開いている窓・選び直した日付は変わらない（HZ-010・HZ-201）', () => {
+  const windows = [
+    { title: '来院せずにする', run: '来院せずにする', status: 'booked', result: 'noshow', done: /^来院せずにしました：患者ID 0012340 / },
+    { title: '予約を取り消す', run: '取り消す', status: 'booked', result: 'cancelled', done: /^予約を取り消しました（登録の誤り）：患者ID 0012340 / },
+    { title: '来院せずを戻す', run: '来院せずを戻す', status: 'noshow', result: 'booked', done: /^来院せずを戻しました：患者ID 0012340 / },
+  ]
+  type Window = (typeof windows)[number]
+
+  const row = (number: RegExp) => screen.getByRole('row', { name: number })
+  const openWindow = async (w: Window) => {
+    press(within(band()).getByRole('button', { name: w.title }))
+    return await screen.findByRole('dialog', { name: w.title })
+  }
+
+  /** 太郎の窓で実行を押し、応答を待つ間に Esc で窓を閉じたところまで。answer で応答を届ける。 */
+  async function sentAndClosed(w: Window) {
+    let answer: (r: Response) => void = () => undefined
+    let lists = 0
+    const calls = fakeServer({
+      list: (url) => {
+        lists++
+        // 読み直しでは並びも入れ替える（花子が先）
+        const items = [appt(taro, { status: lists === 1 ? w.status : w.result }), appt(hanako, { startTime: '14:00', status: w.status })]
+        const asked = /date=(\d{4}-\d{2}-\d{2})/.exec(url)?.[1] ?? '2026-12-06'
+        return json(day(lists === 1 ? items : items.reverse(), { date: asked }))
+      },
+      post: () => new Promise<Response>((resolve) => (answer = resolve)),
+    })
+    await openList()
+    fireEvent.click(row(/0012340/))
+    const dialog = await openWindow(w)
+    if (w.title === '予約を取り消す') fireEvent.click(within(dialog).getByLabelText('登録の誤り'))
+    press(within(dialog).getByRole('button', { name: w.run }))
+    await waitFor(() => expect(posts(calls)).toHaveLength(1))
+    expect(posts(calls)[0]?.body?.patientId).toBe('p-1')
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    return { calls, answer: (r: Response) => act(async () => answer(r)) }
+  }
+  const ok = (w: Window) => json({ appointmentId: 'a-p-1', status: w.result, lastSequence: 2 })
+  const settled = () => screen.findByText('10:42 時点の内容')
+
+  const bandIsHanako = () => {
+    expect(band().textContent).toContain('0012365')
+    expect(band().textContent).toContain('試験　花子')
+    expect(band().textContent).not.toContain('0012340')
+    expect(row(/0012365/).getAttribute('aria-selected')).toBe('true')
+  }
+
+  for (const w of windows) {
+    for (const how of ['クリック', '↓'] as const) {
+      it(`${w.title}：${how}で別の患者を選んだ後に終わったと届いても、帯・［患者を開く］はその患者のまま`, async () => {
+        const { calls, answer } = await sentAndClosed(w)
+        if (how === 'クリック') fireEvent.click(row(/0012365/))
+        else fireEvent.keyDown(row(/0012340/), { key: 'ArrowDown' })
+        bandIsHanako()
+        await answer(ok(w))
+        expect(await screen.findByText(w.done)).toBeTruthy()
+        await settled()
+        expect(listUrls(calls)).toHaveLength(2)
+        bandIsHanako()
+        expect(document.activeElement).toBe(row(/0012365/))
+        press(within(band()).getByRole('button', { name: '患者を開く' }))
+        await waitFor(() => expect(calls.some((c) => c.url.startsWith('/api/patients/p-3'))).toBe(true))
+        expect(calls.filter((c) => c.url.startsWith('/api/patients/p-1'))).toHaveLength(0)
+      })
+    }
+
+    it(`${w.title}：別の患者の同じ窓を開いた後に届いても、その窓を閉じず、フォーカスも奪わない。その窓の実行は、その患者に送る`, async () => {
+      const { calls, answer } = await sentAndClosed(w)
+      fireEvent.click(row(/0012365/))
+      const second = await openWindow(w)
+      await answer(ok(w))
+      expect(await screen.findByText(w.done)).toBeTruthy()
+      await settled()
+      expect(screen.getByRole('dialog', { name: w.title })).toBe(second)
+      expect(second.textContent).toContain('0012365')
+      expect(second.contains(document.activeElement)).toBe(true)
+      bandIsHanako()
+      if (w.title === '予約を取り消す') fireEvent.click(within(second).getByLabelText('登録の誤り'))
+      press(within(second).getByRole('button', { name: w.run }))
+      await waitFor(() => expect(posts(calls)).toHaveLength(2))
+      expect(posts(calls)[1]?.url).toContain('/api/appointments/a-p-3/')
+      expect(posts(calls)[1]?.body?.patientId).toBe('p-3')
+    })
+  }
+
+  it('別の患者を選んだ後に断られたと届いても（409）、一覧を読み直し、選びはその患者のまま', async () => {
+    const { calls, answer } = await sentAndClosed(windows[0])
+    fireEvent.click(row(/0012365/))
+    await answer(problem(409, 'appointment-changed', { appointmentStatus: 'arrived' }))
+    await waitFor(() => expect(listUrls(calls)).toHaveLength(2))
+    await settled()
+    bandIsHanako()
+    expect(screen.queryByText(/来院せずにしました/)).toBeNull()
+  })
+
+  it('日付の欄へ移っていたら、フォーカスを行へ移さない（打ちかけの日付が消えない）', async () => {
+    const { answer } = await sentAndClosed(windows[0])
+    fireEvent.click(row(/0012365/))
+    act(() => dateField().focus())
+    await answer(ok(windows[0]))
+    await screen.findByText(windows[0].done)
+    await settled()
+    expect(document.activeElement).toBe(dateField())
+    bandIsHanako()
+  })
+
+  it('［次の日］を読んでいる間に届いても、選び直した日を取り消さない', async () => {
+    let answer: (r: Response) => void = () => undefined
+    const calls = fakeServer({
+      list: (url, n) => (n === 1 ? new Promise<Response>(() => undefined) : json(day([appt(n === 0 ? taro : hanako)], { date: /date=(\d{4}-\d{2}-\d{2})/.exec(url)?.[1] ?? '2026-12-06' }))),
+      post: () => new Promise<Response>((resolve) => (answer = resolve)),
+    })
+    await openList()
+    const dialog = await openWindow(windows[0])
+    press(within(dialog).getByRole('button', { name: '来院せずにする' }))
+    await waitFor(() => expect(posts(calls)).toHaveLength(1))
+    fireEvent.keyDown(dialog, { key: 'Escape' })
+    press(screen.getByRole('button', { name: '次の日' }))
+    await waitFor(() => expect(listUrls(calls)).toHaveLength(2))
+    await act(async () => answer(ok(windows[0])))
+    await settled()
+    const urls = listUrls(calls)
+    expect(urls).toHaveLength(3)
+    expect(urls[1]).toContain('date=2026-12-07')
+    expect(urls[2]).toBe(urls[1])
+    expect(dateField().value).toBe('2026/12/07')
+    expect(band().textContent).toContain('0012365')
+    expect(screen.getByText(windows[0].done)).toBeTruthy()
+  })
+
+  it('患者の基本情報の中の予約：別の予約の窓を開いた後に届いても、その窓を閉じない', async () => {
+    let answer: (r: Response) => void = () => undefined
+    const calls = fakeServer({
+      list: () => json(day([appt(taro)])),
+      post: () => new Promise<Response>((resolve) => (answer = resolve)),
+      ofPatient: [appt(taro), appt(taro, { appointmentId: 'a-late', startTime: '15:00' })],
+    })
+    await openList()
+    press(within(band()).getByRole('button', { name: '患者を開く' }))
+    await screen.findByRole('table', { name: 'これからの予約（日時の早い順）' })
+    fireEvent.click(screen.getByRole('row', { name: /10:00/ }))
+    const group = () => screen.getByRole('group', { name: '選んだ予約の操作' })
+    press(within(group()).getByRole('button', { name: '来院せずにする' }))
+    const first = await screen.findByRole('dialog', { name: '来院せずにする' })
+    press(within(first).getByRole('button', { name: '来院せずにする' }))
+    await waitFor(() => expect(posts(calls)).toHaveLength(1))
+    fireEvent.keyDown(first, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('row', { name: /15:00/ }))
+    press(within(group()).getByRole('button', { name: '来院せずにする' }))
+    const second = await screen.findByRole('dialog', { name: '来院せずにする' })
+    await act(async () => answer(ok(windows[0])))
+    expect(await screen.findByText(windows[0].done)).toBeTruthy()
+    expect(screen.getByRole('dialog', { name: '来院せずにする' })).toBe(second)
+    expect(second.textContent).toContain('15:00')
   })
 })
 
