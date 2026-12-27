@@ -157,6 +157,12 @@ export function changePassword() {
   press('変更する')
 }
 
+/** 帯1の［ログアウト］。書きかけがあるので、確かめの窓（UI-3-8）で「入力を捨ててログアウトする」を選ぶ。 */
+export function logOut() {
+  press('ログアウト')
+  press('入力を捨ててログアウトする')
+}
+
 const chief = () => screen.queryByRole('textbox', { name: '主訴' }) as HTMLInputElement | null
 export const typed = 'だるい（架空の書きかけ）'
 /** P1（架空 春子）の問診を開いて、主訴を書きかける（保存しない）。 */

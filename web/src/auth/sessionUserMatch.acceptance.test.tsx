@@ -11,7 +11,7 @@ import { callsTo } from '../questionnaires/testkit.test'
 import { reportActivity, UnauthorizedError, type Session } from './session'
 import {
   AppWithReload, changePassword, claimOf, elsewhere, expectChangedNotice, expectExpiredNotice, expectNothingLeft, expectStillTyping, expired, hanako, hanakoTyping, held, holdOnce, jiro,
-  lockDialogOf, logInAs, loginForm, mismatch, openAndType, passwordForm, press, reauthenticateAs, serveSessions, settle, stateReply, workspace, workspaceOf, type Auth, type Held, type Kind,
+  lockDialogOf, logInAs, logOut, loginForm, mismatch, openAndType, passwordForm, press, reauthenticateAs, serveSessions, settle, stateReply, workspace, workspaceOf, type Auth, type Held, type Kind,
 } from './userSwitchKit.test'
 
 const others: readonly (readonly [string, Session])[] = [['別の利用者', jiro], ['別の医療機関の同じ利用者ID の人', elsewhere]]
@@ -38,7 +38,7 @@ describe('SU-12（#1287）：401 session-user-mismatch を受けたら、ログ�
       ['［読み直す］', () => press('読み直す')],
       ['操作が続いていることの知らせ', operate],
       ['帯1の［ロック］', () => press('ロック')],
-      ['帯1の［ログアウト］', () => press('ログアウト')],
+      ['帯1の［ログアウト］', () => logOut()],
     ]
     it.each(others.flatMap(([who, other]) => triggers.map(([name, act_]) => [`${name}：${who}`, other, act_] as const)))('%s', async (_, other, trigger) => {
       const { auth, reloadPage } = await hanakoTyping()
@@ -209,7 +209,7 @@ describe('SU-14（#1287）：1回のページの読み込みは、1人の利用�
   /** 花子の画面から、別の人が入れる2つの道。ログイン画面へは、帯1の［ログアウト］を通って行く。 */
   const ways: readonly (readonly [string, () => Promise<void>, (auth: Auth, next: Exclude<Held, null>) => Promise<void>])[] = [
     ['ログアウトした後のログイン画面', async () => {
-      press('ログアウト')
+      logOut()
       await loginForm()
     }, logInAs],
     ['ロック画面の再認証', async () => {
@@ -439,7 +439,7 @@ describe('SU-15（#1287）：セッションの問い合わせで、利用者が
       const late = holdOnce(auth, 'GET', /^\/api\/auth\/session$/)
       back()
       await late.held()
-      press('ログアウト')
+      logOut()
       await logInAs(auth, held(hanako))
       await workspaceOf(hanako)
       await openAndType()
