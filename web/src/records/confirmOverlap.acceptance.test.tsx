@@ -273,7 +273,7 @@ describe.each(places)('#1296 %s の追記の確定：保存を待つ間に、離
   })
 
   it('保存を待つ間に、別の追記の破棄の窓を開いた：確定の窓を重ねず、破棄の窓とそのフォーカスを残す', async () => {
-    const { server, hold } = await open([addendumKinds[0].make(),correcting(addendum('a-2', { objective: '別の所見' }), { reason: '架空の理由' })])
+    const { server, hold } = await open([addendumKinds[0].make(), correcting(addendum('a-2', { objective: '別の所見' }), { reason: '架空の理由' })])
     type(field('a-1', 'O'), written)
     await settle()
     const release = hold(/^PUT \/api\/records\/a-1\/draft$/)
