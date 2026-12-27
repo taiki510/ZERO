@@ -9,6 +9,7 @@ import { ForbiddenError, NetworkError, type ApiResult, type PatientId } from '..
 import { formatBirth, formatDate, formatPatientNumber, sexLabels, type Sex } from '../format'
 import { Button, Dialog, DialogActions, DialogBody, DialogPatient, Mark, Notice, Panel, SelectField, TextArea, TextField, ZeroLook } from '../../ui'
 import { Choice, Choices } from '../Choices'
+import { takesPress } from '../pressGuard'
 import {
   allergySources,
   categoryLabels,
@@ -99,17 +100,26 @@ type Kept = { readonly key: string; readonly inputs: DialogInputs }
 
 type SectionMessage = { kind: 'done' | 'error'; text: string; focus?: boolean }
 
+/** 続けての押しを受けない範囲：この節の2枚の札。片方の結果で段や窓が閉じると、もう片方のボタンが押した場所に来ることがある。 */
+const guardedCards = ['allergy-title', 'medical-title'].map((id) => `section[aria-labelledby~="${id}"]`).join(', ')
+
 /**
  * 記録の結果の知らせ（札の先頭）を、押した場所から見えるようにする（UI-6-9・UI-4-7・UI-7-6。#820）。成功でも失敗でも同じ。
  * - フォーカスが body に落ちていれば、知らせへ移す。focus の付いた知らせ（409 で窓を閉じた。13.7節）は、いつも移す。
  * - フォーカスが、押したボタンか窓を開いたボタンに残っていれば、フォーカスは動かさず、知らせが見える所まで送る。
  * - ほかの所へ移っていれば（待つ間に別の欄を書き始めた、知らせの後に次の段や窓を開いたなど）、何もしない。
  * 知らせを出した直後と、読み直した結果が届いた後（押したボタンのあった行が消える・描き直される）の両方で見る。窓が開いている間は、閉じるまで待つ。
+ *
+ * 結果が届くと、画面を送る・段や窓が閉じることで、押した場所に別の件のボタンが来る。続けて押した2回目で別の件に記録しないよう、
+ * 結果が届いた直後と、送った・読み直した直後は、2枚の札のボタンの続けての押しを受けない（UI-5-6・HZ-406。pressGuard.ts）。
+ * 受けなかったら、フォーカスを知らせへ移す（押したボタンに残すと、続く Enter・Space で別の件に記録される）。
  */
 function useNoticeInSight(message: SectionMessage | null, dialogOpen: boolean, formOpen: boolean, view: unknown) {
   const noticeRef = useRef<HTMLDivElement>(null)
   /** 操作を始めたボタン（窓から送る操作では、窓を開いたボタン）。 */
   const origin = useRef<Element | null>(null)
+  /** 結果が届いた・画面を送った時刻。 */
+  const shiftedAt = useRef<number | null>(null)
   const handled = useRef<{ message: SectionMessage; view: unknown; formOpen: boolean; seen: boolean; done: boolean } | null>(null)
   useEffect(() => {
     if (message === null) {
@@ -125,15 +135,38 @@ function useNoticeInSight(message: SectionMessage | null, dialogOpen: boolean, f
     if (now.seen && (dialogOpen || (formOpen && !now.formOpen))) now.done = true
     if (dialogOpen || now.done) return
     now.seen = true
+    shiftedAt.current = performance.now()
     const at = document.activeElement
     if ((first && message.focus === true) || at === null || at === document.body) notice.focus({ preventScroll: true })
     if (notice.contains(document.activeElement) || at === origin.current) notice.scrollIntoView?.({ block: 'nearest' })
     if (view !== now.view) now.done = true
   }, [message, dialogOpen, formOpen, view])
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const button = e.target instanceof Element ? e.target.closest('button') : null
+      // 確かめの窓は札の中に描かれるが、窓の中のボタンは動かないので対象にしない
+      if (button === null || button.closest('[role="dialog"]') !== null || button.closest(guardedCards) === null) return
+      if (takesPress(shiftedAt, e.detail)) {
+        // 間を置いて押した：そこからのダブルクリックを、前の結果の続きと数えない
+        if (e.detail !== 0) shiftedAt.current = null
+        return
+      }
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      noticeRef.current?.focus({ preventScroll: true })
+    }
+    // 画面の部品より先に受けて止める
+    document.addEventListener('click', onClick, true)
+    return () => document.removeEventListener('click', onClick, true)
+  }, [])
   const markOrigin = () => {
     origin.current = document.activeElement
   }
-  return { noticeRef, markOrigin }
+  /** 結果が届いたとき、描き直す前に呼ぶ（描き直してから知らせを見せるまでの間の押しも受けない）。 */
+  const markResult = () => {
+    shiftedAt.current = performance.now()
+  }
+  return { noticeRef, markOrigin, markResult }
 }
 
 /** 1件ごとの操作。［取り消す］は重い操作の形で右端に置き、よく使う操作から 24px 以上離す（折れて次の段に落ちても同じ。UI-2-6・VD-4-2）。 */
@@ -281,7 +314,7 @@ export function AllergySection({
   const [dialog, setDialog] = useState<AllergyDialog | null>(null)
   const [kept, setKept] = useState<Kept | null>(null)
   const [message, setMessage] = useState<SectionMessage | null>(null)
-  const { noticeRef, markOrigin } = useNoticeInSight(message, dialog !== null, adding !== null || editing !== null, view)
+  const { noticeRef, markOrigin, markResult } = useNoticeInSight(message, dialog !== null, adding !== null || editing !== null, view)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState<readonly HistoryItem[] | 'loading' | 'failed' | null>(null)
@@ -293,6 +326,7 @@ export function AllergySection({
     setBusy(true)
     setMessage(null)
     const r = await send(op, onUnauthorized)
+    markResult()
     setBusy(false)
     onWritten()
     if (r.ok) {
@@ -695,7 +729,7 @@ export function MedicalSectionView({
   const [dialog, setDialog] = useState<MedDialog | null>(null)
   const [kept, setKept] = useState<Kept | null>(null)
   const [message, setMessage] = useState<SectionMessage | null>(null)
-  const { noticeRef, markOrigin } = useNoticeInSight(message, dialog !== null, adding !== null || editing !== null, view)
+  const { noticeRef, markOrigin, markResult } = useNoticeInSight(message, dialog !== null, adding !== null || editing !== null, view)
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState<readonly HistoryItem[] | 'loading' | 'failed' | null>(null)
 
@@ -717,6 +751,7 @@ export function MedicalSectionView({
     setBusy(true)
     setMessage(null)
     const r = await send(op, onUnauthorized)
+    markResult()
     setBusy(false)
     onWritten()
     if (r.ok) {
@@ -788,7 +823,7 @@ export function MedicalSectionView({
           {writable && (
             <EntryActions onRetract={() => openDialog({ kind: 'retract', section, entry: e })}>
               {!discontinued && (
-                <Button disabled={busy} onClick={() => void run(() => reconfirmEntry(who.patientId, e.entryId, e.versionId), '「変わりない」を記録しました。', () => undefined)}>
+                <Button disabled={busy} onClick={() => void run(() => reconfirmEntry(who.patientId, e.entryId, e.versionId), `「${(outside ? e.drugName : e.conditionName) ?? ''}」の「変わりない」を記録しました。`, () => undefined)}>
                   変わりない
                 </Button>
               )}
@@ -813,7 +848,7 @@ export function MedicalSectionView({
           <p className={styles.text}>
             <NoneLine none={s.noneConfirmation} withLastChecked />
             {writable && (
-              <Button disabled={busy} onClick={() => void run(() => reconfirmNone(who.patientId, section, s.stateEventId), '「なし（確認済み）」を変わりないと記録しました。', () => undefined)}>
+              <Button disabled={busy} onClick={() => void run(() => reconfirmNone(who.patientId, section, s.stateEventId), `${sectionLabels[section]}の「なし（確認済み）」を変わりないと記録しました。`, () => undefined)}>
                 変わりない
               </Button>
             )}

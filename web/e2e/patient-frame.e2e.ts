@@ -655,10 +655,10 @@ const drugEntry = (i: number): Json => ({
   source: 'self_report', endedPeriod: null, lastCheckedOn: null, discontinuedOn: null, discontinuedBy: null, recordedAt: '2026-12-01T00:00:00Z', recordedBy: staff,
 })
 
-/** 薬のアレルギー2件と、他院の薬6件（服用中5件・服用終了1件）の患者。書き込みは turns の順に答え、読み直しは書き込みの後の中身を返す。 */
-async function serveBackground(page: Page, turns: Turn[]): Promise<{ sent: () => number; reads: () => number }> {
+/** 薬のアレルギー2件と、他院の薬（服用中 drugs 件・服用終了1件）の患者。書き込みは turns の順に答え、読み直しは書き込みの後の中身を返す。 */
+async function serveBackground(page: Page, turns: Turn[], drugs = 5): Promise<{ sent: () => number; reads: () => number }> {
   const allergies: Record<string, Json[]> = { drug: [allergyEntry('d-1', allergyCause), allergyEntry('d-2', '架空薬ビー錠（試験用）')], food: [], other: [] }
-  let active = [1, 2, 3, 4, 5].map(drugEntry)
+  let active = Array.from({ length: drugs }, (_, i) => drugEntry(i + 1))
   let sent = 0
   let reads = 0
   await page.route(new RegExp(`/api/patients/${plain.patientId}/(allergies|medical-background)`), async (route) => {
@@ -684,6 +684,9 @@ async function serveBackground(page: Page, turns: Turn[]): Promise<{ sent: () =>
   return { sent: () => sent, reads: () => reads }
 }
 
+/** 結果が届いてから1秒は続けての押しを受けない（pressGuard.ts）。次の操作は、職員が間を置いて押したものにする。 */
+const pause = (page: Page) => page.waitForTimeout(1200)
+
 async function openAsNurse(page: Page): Promise<void> {
   await page.goto('/')
   await loginByScreen(page, 'dev-nurse')
@@ -702,6 +705,7 @@ for (const size of sizes) {
 
     /** 操作し、結果の知らせと、その後の読み直しを待ってから照らす。 */
     const after = async (what: string, card: Locator, text: string, act: () => Promise<void>) => {
+      await pause(page)
       const [sent, reads] = [server.sent(), server.reads()]
       await act()
       const notice = card.getByText(text, { exact: true })
@@ -732,10 +736,11 @@ for (const size of sizes) {
     const last = medical.getByRole('listitem').filter({ hasText: '架空薬5番錠' })
     const same = () => last.getByRole('button', { name: '変わりない' }).click()
     await after('「変わりない」に失敗', medical, failed, same)
-    await after('「変わりない」', medical, '「変わりない」を記録しました。', same)
+    await after('「変わりない」', medical, '「架空薬5番錠（試験用）」の「変わりない」を記録しました。', same)
     await after('他院の薬の取り消し', medical, '取り消しました。', () => retract(last))
 
     // 窓の中で失敗すると、知らせは窓の後ろに出る。窓を閉じたら見える所まで送り、フォーカスは窓を開いたボタンに戻す
+    await pause(page)
     const fourth = medical.getByRole('listitem').filter({ hasText: '架空薬4番錠' })
     await retract(fourth)
     await expect(medical.getByText(failed, { exact: true })).toHaveCount(1)
@@ -905,3 +910,63 @@ test('#820・UI-6-9（実装者が足した試験）：1366×768、予約の窓�
   await expect(address).toBeFocused()
   expect(await address.boundingBox(), '書いている欄が動いた').toEqual(before)
 })
+
+// ───────────────────────── 動作確認 M2 の直し（実装者が足した試験） ─────────────────────────
+
+for (const size of [...sizes, wide]) {
+  for (const turn of ['ok', 500] as const) {
+    test(`#820・UI-5-6・HZ-406（実装者が足した試験）：${size.width}×${size.height}、他院の薬の［変わりない］を押し、${turn === 'ok' ? '記録した' : '失敗した'}知らせを見せるために画面が送られて、押した場所に別の薬の［変わりない］が来ても、続けて押した2回目では送らない。間を置いて押せば、その薬に送る`, async ({ page }) => {
+      await page.setViewportSize(size)
+      await servePatients(page)
+      await serveBackground(page, [turn, turn, 'ok'], 12)
+      const sent: string[] = []
+      page.on('request', (q) => {
+        const id = /\/entries\/([^/]+)\/reconfirmation$/.exec(new URL(q.url()).pathname)?.[1]
+        if (id !== undefined) sent.push(id)
+      })
+      await openAsNurse(page)
+      const medical = page.getByRole('region', { name: /^既往歴・他院の処方薬/ })
+      const same = (i: number) => medical.getByRole('listitem').filter({ hasText: `架空薬${i}番錠` }).getByRole('button', { name: '変わりない' })
+      const middle = async (i: number) => {
+        const b = await same(i).boundingBox()
+        if (b === null) throw new Error('ボタンの位置が測れない')
+        return { x: b.x + b.width / 2, y: b.y + b.height / 2 }
+      }
+      const notice = medical.getByText(turn === 'ok' ? '「架空薬8番錠（試験用）」の「変わりない」を記録しました。' : '記録できませんでした。時間をおいてもう一度操作してください。', { exact: true })
+
+      // 1回押して、知らせを見せた後の並びを知る。知らせはいつも同じ高さに出るので、次に押したときも同じ並びになる
+      await same(8).scrollIntoViewIfNeeded()
+      await same(8).click()
+      await expect(notice).toHaveCount(1)
+      await pause(page)
+      await expectSeen([['1回目の知らせ', notice]])
+      const other = await middle(3)
+
+      // 8件目の［変わりない］を、送られた後に3件目の［変わりない］が来る高さに置いて押す
+      const from = (await middle(8)).y - other.y
+      await medical.evaluate((e, by) => {
+        let area: Element | null = e
+        while (area !== null && !(area.scrollHeight > area.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(area).overflowY))) area = area.parentElement
+        area?.scrollBy(0, by)
+      }, from)
+      const at = await middle(8)
+      expect(Math.abs(at.y - other.y), '8件目を、狙った高さに置けていない（場面が空振り）').toBeLessThan(3)
+      await page.mouse.click(at.x, at.y)
+      await expect.poll(() => sent).toEqual(['o-8', 'o-8'])
+      await expect.poll(async () => Math.abs((await middle(3)).y - at.y), { message: '3件目が、押した場所に来ていない（場面が空振り）' }).toBeLessThan(10)
+
+      // ダブルクリックの2回目（同じ点）と、続く Enter
+      await page.mouse.click(at.x, at.y, { clickCount: 2 })
+      await page.keyboard.press('Enter')
+      await page.waitForTimeout(200)
+      expect(sent, '別の薬に送った').toEqual(['o-8', 'o-8'])
+      await expectSeen([['2回目を受けなかった後の知らせ', notice]])
+      expect(await notice.evaluate((e) => document.activeElement?.contains(e) === true && document.activeElement !== document.body), 'フォーカスが知らせにない').toBe(true)
+
+      await pause(page)
+      await page.mouse.click(at.x, at.y)
+      await expect(medical.getByText('「架空薬3番錠（試験用）」の「変わりない」を記録しました。', { exact: true })).toHaveCount(1)
+      expect(sent).toEqual(['o-8', 'o-8', 'o-3'])
+    })
+  }
+}
