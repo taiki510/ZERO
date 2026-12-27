@@ -1176,7 +1176,7 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 | `not_issued` で、パスワードと鍵の両方がある行も CHECK で拒む | `awaiting_reissue` と同じ。`active` にする処理が抜けたら、そこで止まる | `….SA21_the_credential_status_…` |
 
 - **`credentialRevision` の上限の往復の限界**：取り込みは版を1つ進めるので、上限（1,000,000,000）ちょうどの書き出しは1回だけ入り、入れた先からの次の書き出しは `value.out_of_range` で拒まれる。上限をどこに置いても、ちょうどの値では同じになる。操作では届かない値なので限界として認め、`Issue84RegistrationExportTests.SA70_the_largest_accepted_credential_revision_…` で固定した。
-- 運用者のコマンドが鍵を出すとき（`--create-initial-admin`・`--reissue-imported-admin`、実装Dの `--recover-admin`）に `second_factor_change` に行を足すかは、決めていない（5.8 は運用者の行を許すが、登録には本人確認の方法が必須で、今のコマンドは方法を受け取らない）。実装Cでは、API の操作だけを試す。
+- 運用者のコマンドが鍵を出すとき（`--create-initial-admin`・`--reissue-imported-admin`、実装Dの `--recover-admin`）に `second_factor_change` に行を足すかは、決めていない（5.8 は運用者の行を許すが、登録には本人確認の方法が必須で、今のコマンドは方法を受け取らない）。実装Cでは、API の操作だけを試す。`--recover-admin` は 21.5節で決めた（残す）。
 
 ### 21.4 実装Cで決めたこと
 
