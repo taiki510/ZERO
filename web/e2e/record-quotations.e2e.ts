@@ -15,7 +15,7 @@
 // 設計メモが名前（role と accessible name）を決めていない所は、下の「画面の部品」の1か所にまとめた。実装の名前に合わせるのはここだけにする。
 import type { Browser, Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
-import { appUrl, loginByScreen, restrictToApp } from './support/devApp.ts'
+import { apiHeaders, appUrl, loginByScreen, restrictToApp } from './support/devApp.ts'
 
 test.use({ viewport: { width: 1366, height: 768 } })
 
@@ -30,10 +30,9 @@ function uniqueKana(): string {
 type Json = Record<string, unknown>
 
 async function api(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: Json }> {
-  const token = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
   const response = await page.request.fetch(path, {
     method,
-    headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'application/json' },
+    headers: { ...(await apiHeaders(page)), 'Content-Type': 'application/json' },
     data: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await response.text()

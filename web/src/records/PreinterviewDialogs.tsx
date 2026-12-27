@@ -33,6 +33,7 @@ import {
   isCleared,
   isConfirmed,
   isTodays,
+  lostInputText,
   measuredAtOf,
   measurementsOf,
   preinterviewReasonMaxLength,
@@ -190,8 +191,10 @@ export function CorrectPreinterviewDialog({ target, limited, withReason, onClose
       // 範囲・使う／使わないも変わっていることがあるので、項目も読み直す
       const next = await readItems()
       if (next.kind !== 'ok') return 'unread'
-      const kept = touchedOnly(rows, inputs) // 触った欄だけを残す。触っていない欄は今の版の値になり、値の変わった欄の確かめは外れる
+      const touched = touchedOnly(rows, inputs) // 触った欄だけを残す。触っていない欄は今の版の値になり、値の変わった欄の確かめは外れる
       const after = diffRows(latest, next.items, limited, {})
+      const lost = lostInputText(rows, touched, after)
+      const kept = Object.fromEntries(Object.entries(touched).filter(([id]) => after.some((r) => r.id === id)))
       const replaced = after.some((r) => kept[r.id] === undefined && r.before !== (rows.find((x) => x.id === r.id)?.before ?? ''))
       setItems(next)
       setBase(latest)
@@ -201,15 +204,15 @@ export function CorrectPreinterviewDialog({ target, limited, withReason, onClose
       setConflicted(true)
       const n = latest.versionNumber
       if (!after.some((r) => isChanged(r, kept))) {
-        const text = `この予診は、今は第${n}版です。${replaced ? 'あなたが直したところは、今の版と同じです。ほかのところは、今の版で変わっています。' : '内容は、あなたの入力と同じです。'}`
-        flow.end({ kind: 'info', text }, { kind: 'same', text })
+        const text = `この予診は、今は第${n}版です。${lost !== '' ? `${lost}あなたの入力は、この予診に残っていません。残す必要があれば、管理者に項目の設定を確かめてください。` : replaced ? 'あなたが直したところは、今の版と同じです。ほかのところは、今の版で変わっています。' : '内容は、あなたの入力と同じです。'}`
+        flow.end({ kind: lost !== '' ? 'warning' : 'info', text }, { kind: 'same', text, lost: lost !== '' })
         return 'ended'
       }
       return {
         kind: 'warning',
         text: again
-          ? `この予診は、今は第${n}版です。入力は残っています。左の「今の版」を確かめ、直っていなければ、もう一度［訂正を記録する］を押してください。`
-          : `この予診は、別の画面であなたが先に訂正しています（今は第${n}版）。この訂正はまだ記録していません。入力は残っています。左の「今の版」と見比べて、もう一度［訂正を記録する］を押してください。`,
+          ? `この予診は、今は第${n}版です。${lost}${lost === '' ? '' : 'ほかの'}入力は残っています。左の「今の版」を確かめ、直っていなければ、もう一度［訂正を記録する］を押してください。`
+          : `この予診は、別の画面であなたが先に訂正しています（今は第${n}版）。この訂正はまだ記録していません。${lost}${lost === '' ? '' : 'ほかの'}入力は残っています。左の「今の版」と見比べて、もう一度［訂正を記録する］を押してください。`,
       }
     },
     onRefused: (problem) => {

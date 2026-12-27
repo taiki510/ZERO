@@ -1,7 +1,8 @@
 // 問診（docs/specs/questionnaire-intake.md 6・7節）のAPIを呼ぶ口。形の正本は設計メモ。
 // 読みも書き込みも、今の患者と受付をいつも名指しする（サーバーの照合の前提。6.1・7.3）。応答は使う項目だけを確かめて型にする。
 // 画像（Blob）・添付（生の本文）・60秒ごとの読み直し（見出しの印）があるので、JSON だけの共通の口（patients/api.ts の call）は使わない。
-import { requestToken, UnexpectedResponseError } from '../auth/session'
+import { sendRequest } from '../auth/http'
+import { UnexpectedResponseError } from '../auth/session'
 import { parseStaff, problemPrefix, type StaffRef } from '../patients/api'
 
 export type StandardKind = 'allergies' | 'current_medications' | 'chief_complaint' | 'onset'
@@ -261,11 +262,10 @@ async function send<T>(url: string, request: Request, read: (response: Response)
   if (request.signal?.aborted === true) abort()
   const timer = write ? undefined : window.setTimeout(abort, readTimeoutMs)
   try {
-    const response = await fetch(url, {
-      method: request.method ?? 'GET',
-      credentials: 'same-origin',
-      headers: { ...(write ? { 'Content-Type': request.contentType ?? 'application/json', 'X-XSRF-TOKEN': requestToken() } : {}), ...request.headers },
-      ...(request.body === undefined ? {} : { body: request.body }),
+    const response = await sendRequest(url, {
+      method: request.method,
+      headers: { ...(write ? { 'Content-Type': request.contentType ?? 'application/json' } : {}), ...request.headers },
+      body: request.body,
       signal: controller.signal,
     })
     if (response.status === 401) return { kind: 'unauthorized' }

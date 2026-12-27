@@ -1,3 +1,4 @@
+import { sendRequest } from './auth/http'
 import { UnauthorizedError } from './auth/session'
 
 /** GET /api/system/status の応答（バックエンドの SystemStatus と同じ形）。 */
@@ -22,7 +23,7 @@ export class SystemStatusUnavailableError extends Error {
 }
 
 export async function fetchSystemStatus(signal?: AbortSignal): Promise<SystemStatus> {
-  const response = await fetch('/api/system/status', { signal, credentials: 'same-origin' })
+  const response = await sendRequest('/api/system/status', { signal })
   if (response.status === 401) throw new UnauthorizedError()
   if (!response.ok) throw new SystemStatusUnavailableError(response.status)
   return (await response.json()) as SystemStatus

@@ -10,7 +10,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { caseMeter } from './support/caseMeter.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
-import { loginByScreen } from './support/devApp.ts'
+import { apiHeaders, loginByScreen } from './support/devApp.ts'
 import { layoutSettled } from './support/layout.ts'
 import { expect, test } from './support/test.ts'
 
@@ -298,10 +298,9 @@ for (const c of [
 // ======================================================================
 
 async function api(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: Json }> {
-  const token = (await page.context().cookies()).find((x) => x.name === 'XSRF-TOKEN')?.value ?? ''
   const response = await page.request.fetch(path, {
     method,
-    headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'application/json' },
+    headers: { ...(await apiHeaders(page)), 'Content-Type': 'application/json' },
     data: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await response.text()
@@ -352,10 +351,9 @@ async function importAndLink(page: Page, source: string, accession: string, p: P
     'T,1',
     '',
   ].join('\n')
-  const token = (await page.context().cookies()).find((x) => x.name === 'XSRF-TOKEN')?.value ?? ''
   const imported = await page.request.fetch('/api/lab-result-imports', {
     method: 'POST',
-    headers: { 'X-XSRF-TOKEN': token },
+    headers: await apiHeaders(page),
     multipart: { requestId: crypto.randomUUID(), file: { name: `${accession}.csv`, mimeType: 'text/csv', buffer: Buffer.from(file, 'utf8') } },
   })
   expect(imported.status(), '架空の検査結果の取り込み').toBeLessThan(400)

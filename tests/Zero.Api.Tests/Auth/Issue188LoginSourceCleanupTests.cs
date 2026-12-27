@@ -756,7 +756,7 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
         Assert.Equal(HttpStatusCode.OK, login.StatusCode);
         await SetUnfamiliarLockAsync(user, TimeSpan.FromMinutes(30), failureCount: 6);
         var rowsBefore = await CountAsync($"SELECT count(*) FROM {Sources} WHERE tenant_id = @t", ("t", tenant.Id));
-        var fromNew = NewBrowser(Ip(40)).WithCookies(new Dictionary<string, string>(familiar.Cookies)); // 同じセッションで、行のない接続元から送る
+        var fromNew = NewBrowser(Ip(40)).WithCookies(new Dictionary<string, string>(familiar.Cookies), familiar); // 同じセッションで、行のない接続元から送る
 
         using var response = await fromNew.PostAsync(AuthApi.ChangePassword, new { currentPassword = user.Password, newPassword = NewOne });
 

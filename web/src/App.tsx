@@ -8,6 +8,7 @@
 // サーバーはロック中のセッションに業務のAPIを使わせず、再読み込み・別のタブでもロック中と答える。
 // サーバーに知らせられなかったときも、画面は業務画面を消したままにする。
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { bindUser } from './auth/http'
 import {
   fetchSessionState,
   lockSession,
@@ -55,6 +56,8 @@ function App() {
     const controller = new AbortController()
     fetchSessionState(controller.signal)
       .then((server) => {
+        // 画面を出す前に結び付ける（業務画面は、出した直後から読みを送る）。
+        bindUser(server.kind === 'active' ? server.session : server.user)
         if (server.kind === 'active') setState({ kind: 'active', session: server.session, patient: null })
         else if (server.kind === 'locked') setState({ kind: 'locked', user: server.user, patient: null, reason: 'server' })
         else setState({ kind: 'passwordChange', user: server.user })
@@ -129,7 +132,10 @@ function App() {
 
   useIdleTimer(idleTimeoutMs, handleIdle, state.kind === 'active', handleActivity)
 
+  // 起動時にログインしていなければ、最初のログインでページを利用者に結び付ける。2回目からは、別の利用者でも
+  // 結び付きを変えない（bindUser。docs/specs/session-user-match.md 4.3）。
   const handleLoggedIn = useCallback((session: Session) => {
+    bindUser(session)
     lockNotified.current = false
     setState({ kind: 'active', session, patient: null })
   }, [])
@@ -191,6 +197,7 @@ function App() {
   }, [])
 
   const handlePasswordChangeRequired = useCallback((user: PendingUser) => {
+    bindUser(user)
     setState({ kind: 'passwordChange', user })
   }, [])
 

@@ -8,7 +8,7 @@
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e lab-matching
 import type { Locator, Page, Route } from '@playwright/test'
 import { waitBeforeDayChange } from './support/caseClock.ts'
-import { loginByScreen, type DevUserId } from './support/devApp.ts'
+import { apiHeaders, loginByScreen, type DevUserId } from './support/devApp.ts'
 import { expect, test } from './support/test.ts'
 
 type Json = Record<string, unknown>
@@ -74,8 +74,7 @@ async function fullRows(rows: Locator): Promise<number> {
 // ---- 準備（公開の API） ----
 
 async function api(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: Json }> {
-  const token = (await page.context().cookies()).find((x) => x.name === 'XSRF-TOKEN')?.value ?? ''
-  const response = await page.request.fetch(path, { method, headers: { 'X-XSRF-TOKEN': token }, ...(body === undefined ? {} : { data: body }) })
+  const response = await page.request.fetch(path, { method, headers: await apiHeaders(page), ...(body === undefined ? {} : { data: body }) })
   const text = await response.text()
   return { status: response.status(), json: (text === '' ? {} : JSON.parse(text)) as Json }
 }
@@ -122,8 +121,7 @@ function fileOf(source: string, reports: FileReport[]): { name: string; mimeType
   return { name: `${source}-${batch}.csv`, mimeType: 'text/csv', buffer: Buffer.from(text, 'utf8') }
 }
 async function importByApi(page: Page, source: string, reports: FileReport[]): Promise<void> {
-  const token = (await page.context().cookies()).find((x) => x.name === 'XSRF-TOKEN')?.value ?? ''
-  const r = await page.request.fetch('/api/lab-result-imports', { method: 'POST', headers: { 'X-XSRF-TOKEN': token }, multipart: { requestId: crypto.randomUUID(), file: fileOf(source, reports) } })
+  const r = await page.request.fetch('/api/lab-result-imports', { method: 'POST', headers: await apiHeaders(page), multipart: { requestId: crypto.randomUUID(), file: fileOf(source, reports) } })
   expect(r.status(), '架空の検査結果の取り込み').toBeLessThan(400)
 }
 /** 日付をまたぐ時間帯をよけ、管理者で架空の検査会社を登録し、医事職員でログインする。 */
