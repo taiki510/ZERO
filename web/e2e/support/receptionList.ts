@@ -1,6 +1,6 @@
 // 受付一覧（画面R1）の配置を本物のブラウザで測る通し試験の、共通の部品：架空の一覧の日と、区画・ます・覆いの測り方。
 // reception-first-view.e2e.ts（#872・#965）にあったものを、中身を変えずに移した（#1310。reception-billing-column.e2e.ts と分け合い、測り方の写しを作らない）。
-// 移したときに変えたのは identityColumns だけ（氏名とカナが1つの列でも2つの列でも、同じ中身を確かめる）。
+// 移したときに変えたのは identityColumns だけ（氏名とカナが1つの列でも2つの列でも、同じ中身を確かめる）。生年月日・年齢・性別は「生年月日・性別」の1つの列で測る（#1310 の画面の設計の D 案）。
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect } from './test.ts'
 import { loginByScreen } from './devApp.ts'
@@ -129,7 +129,7 @@ export async function columnIndex(page: Page, header: string): Promise<number> {
   return index
 }
 
-/** 患者を見分ける、左に留める列：患者ID と、氏名・カナ（#1310 で1つの列にまとめる。まとめる前は「氏名」「カナ」の2列）。 */
+/** 患者を見分ける、左に留める列：患者ID・氏名・カナ（#1310 の D 案で2列のまま。1つの列「氏名・カナ」にまとめた版でも同じ中身を見る）。 */
 export async function identityColumns(page: Page): Promise<[string, number][]> {
   const headers = await table(page).locator('thead th').allTextContents()
   const names = headers.includes('氏名・カナ') ? ['患者ID', '氏名・カナ'] : ['患者ID', '氏名', 'カナ']
@@ -170,14 +170,14 @@ export async function scrollRowToTop(page: Page, i: number): Promise<void> {
 export type Position = 'start' | 'birth' | 'status' | 'end'
 export const positionNames: Record<Position, string> = {
   start: '横に送る前の位置',
-  birth: '生年月日（年齢）の列が左に留めた列のすぐ右に来るまで送った位置',
+  birth: '生年月日・性別の列が左に留めた列のすぐ右に来るまで送った位置',
   status: '状態の列の右の端が区画の右の端に来るまで送った位置',
   end: '右の端まで送った位置',
 }
 
 /**
  * 一覧の区画を横に送る。列の本来の位置は、見出しの行のますの幅を左から足して測る（留めた列は描く位置が動くため）。
- * birth：左に留めた列（患者ID・氏名・カナ）が左の端に留まり、生年月日（年齢）の列がそのすぐ右に来る位置（その列の本来の左の端 − 留めた列の幅の和）。
+ * birth：左に留めた列（患者ID・氏名・カナ）が左の端に留まり、生年月日・性別の列がそのすぐ右に来る位置（その列の本来の左の端 − 留めた列の幅の和）。
  * status：状態の列の本来の右の端が、区画の右の端に来る位置。
  */
 export async function scrollAcross(page: Page, to: Position): Promise<void> {
@@ -194,7 +194,7 @@ export async function scrollAcross(page: Page, to: Position): Promise<void> {
       let statusRight = 0
       for (const th of Array.from((t as HTMLTableElement).tHead?.rows[0]?.cells ?? [])) {
         const w = th.getBoundingClientRect().width
-        if (th.textContent === '生年月日（年齢）') birthLeft = x
+        if (th.textContent === '生年月日・性別') birthLeft = x
         if (th.dataset.sticky !== undefined) stuck += w
         x += w
         if (th.textContent === '状態') statusRight = x
@@ -230,13 +230,13 @@ export async function seenInArea(l: Locator, area: Area): Promise<{ inside: bool
 }
 
 /**
- * すべての行について、患者を見分ける列（患者ID・氏名・カナ、birth のときは生年月日（年齢）も）のますの文字と取り違えの印が見え、
+ * すべての行について、患者を見分ける列（患者ID・氏名・カナ、birth のときは生年月日・性別も）のますの文字と取り違えの印が見え、
  * status のときは状態のラベルと状態の列のすべての印も見えることを確かめる。
  */
 export async function expectRowsSeen(page: Page, label: string, check: { birth: boolean; status: boolean }): Promise<void> {
   const status = await columnIndex(page, '状態')
   const identity = await identityColumns(page)
-  if (check.birth) identity.push(['生年月日（年齢）', await columnIndex(page, '生年月日（年齢）')])
+  if (check.birth) identity.push(['生年月日・性別', await columnIndex(page, '生年月日・性別')])
   const count = await bodyRows(page).count()
   for (let i = 0; i < count; i++) {
     await scrollRowToTop(page, i)
@@ -274,11 +274,11 @@ export async function statusPinned(page: Page): Promise<boolean> {
   return (await table(page).getAttribute('data-sticky-end')) === 'pinned'
 }
 
-/** 横に送る前の位置での、生年月日（年齢）の列の右の端と、状態の列の左の端の間（区画の左の端から測る）。 */
+/** 横に送る前の位置での、生年月日・性別の列の右の端と、状態の列の左の端の間（区画の左の端から測る）。 */
 export async function birthToStatusGap(page: Page): Promise<{ birthRight: number; statusLeft: number }> {
   return table(page).evaluate((t) => {
     const cells = Array.from((t as HTMLTableElement).tHead?.rows[0]?.cells ?? [])
-    const birth = cells.find((th) => th.textContent === '生年月日（年齢）')
+    const birth = cells.find((th) => th.textContent === '生年月日・性別')
     const status = cells.find((th) => th.textContent === '状態')
     return { birthRight: birth?.getBoundingClientRect().right ?? 0, statusLeft: status?.getBoundingClientRect().left ?? 0 }
   })

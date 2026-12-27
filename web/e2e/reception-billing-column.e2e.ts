@@ -1,13 +1,15 @@
 // 実装前の受入テスト（通し試験）。リスクA。実装より先に、実装者とは別に qa が書いた（#1310：受付一覧の会計連携を、1366 の幅で横に送らずに読める場所へ移す）。
-// 照らしたもの：#1310 の受入条件2・3と【画面の設計】のコメント（2026-12-27）の1節・4節の表、experience-design.md 7節の V-05、billing-link-m3-ui.md 6.3・14.7。
+// 照らしたもの：#1310 の受入条件2・3と【画面の設計】のコメント（2026-12-27）の4節の表、列の置き方を直した「【画面の設計】相談への答え」（D 案）の1節・4節、
+//   experience-design.md 7節の V-05、billing-link-m3-ui.md 6.3・14.7。
 //   - 会計連携の文字が、横に送る前に全部読め、右の端に留めた状態の列に覆われない（1366×768・1366×660・1920×1080、縦のスクロールバーあり・なし）
-//   - 同じ日・同じ位置で、患者ID・氏名・カナ・生年月日（年齢）・性別・取り違えの印が覆われず省略されず、状態のラベルと印も右の端の内側で切れない（HZ-001・HZ-010・HZ-146・HZ-501）
+//   - 同じ日・同じ位置で、患者ID・氏名・カナ・生年月日・年齢・性別・取り違えの印が覆われず省略されず、状態のラベルと印も右の端の内側で切れない（HZ-001・HZ-010・HZ-146・HZ-501）
 //   - 状態の列が留まる幅が今より狭くならない。留めた状態の列が会計連携に掛かる形のときだけ、見出しに補足の文が出る
+//   - 選んだ行の「選択中」が患者ID の下に出て、行の高さを変えず、横に送っても見える（D 案の4節の「足してほしい確かめ」）
 // 行の数（V-05）は reception-frame.e2e.ts、内訳の数え方は web/src/reception/billingAttention.acceptance.test.tsx。
 // 名前の頭の【回帰】は、今の版でも通る守りの試験。それ以外は、実装がないので今の版では落ちる。
 // 一覧の中身は GET /api/encounters の応答だけを差し替える（reception-first-view.e2e.ts と同じ日・同じ測り方。患者は架空の値）。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e reception-billing-column
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import {
   bodyRows,
@@ -63,6 +65,16 @@ async function billingUnderStatus(page: Page): Promise<number> {
   })
 }
 
+/** 要素の文字が何段に分かれているか（文字の矩形の上の端を、4px 以上離れたら別の段と数える）。 */
+async function textLines(l: Locator): Promise<number> {
+  return l.evaluate((el) => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const tops = Array.from(range.getClientRects()).filter((q) => q.width > 0 && q.height > 0).map((q) => q.top).sort((a, b) => a - b)
+    return tops.filter((y, i) => i === 0 || y - (tops[i - 1] as number) >= 4).length
+  })
+}
+
 /** 一覧の区画を、横に px だけ送る。 */
 async function scrollRight(page: Page, px: number): Promise<void> {
   await table(page).evaluate((t, x) => {
@@ -98,10 +110,13 @@ async function expectBillingRead(page: Page, label: string, acrossOnly = false):
   }
 }
 
-/** すべての行について、氏名・カナの字が落ちず（省略記号・はみ出しなし）、性別も見える。取り違えの印は、その行の患者の分だけ出る。 */
+/**
+ * すべての行について、氏名・カナの字が落ちず（省略記号・はみ出しなし）、「生年月日・性別」のますに、その患者の生年月日（1段目）と年齢・性別（2段目）が
+ * 段の中で折り返さずに出て、見える。取り違えの印は、その行の患者の分だけ出る。
+ */
 async function expectIdentityComplete(page: Page, items: readonly Json[], label: string): Promise<void> {
   const columns = await identityColumns(page)
-  const sex = await columnIndex(page, '性別')
+  const birth = await columnIndex(page, '生年月日・性別')
   for (const [i, item] of items.entries()) {
     await scrollRowToTop(page, i)
     const r = bodyRows(page).nth(i)
@@ -119,8 +134,11 @@ async function expectIdentityComplete(page: Page, items: readonly Json[], label:
     expect(text, `${label}：行 ${i + 1} のカナ`).toContain(String(item.nameKana))
     const marks = [item.hasSameKana === true ? '同じ読みの患者あり' : null, item.hasActiveIdentityLink === true ? '同一人物の疑い' : null].filter((m) => m !== null)
     expect(await r.locator('[data-mark="identity"]').allTextContents(), `${label}：行 ${i + 1} の取り違えの印`).toEqual(marks)
-    const seen = await seenInArea(r.locator('td').nth(sex), await listArea(page))
-    expect(seen.inside && seen.onTop, `${label}：行 ${i + 1} の性別が見えない、または覆われている（${seen.x}〜${seen.right}px）`).toBe(true)
+    const birthCell = r.locator('td').nth(birth)
+    expect(await birthCell.textContent(), `${label}：行 ${i + 1} の生年月日・性別`).toBe(`${String(item.birthDate).replaceAll('-', '/')}満${String(item.age)}歳・${item.sex === 'female' ? '女' : '男'}`)
+    expect(await textLines(birthCell), `${label}：行 ${i + 1} の生年月日・性別の段の数`).toBe(2)
+    const seen = await seenInArea(birthCell, await listArea(page))
+    expect(seen.inside && seen.onTop, `${label}：行 ${i + 1} の生年月日・性別が見えない、または覆われている（${seen.x}〜${seen.right}px）`).toBe(true)
   }
 }
 
@@ -202,10 +220,10 @@ for (const c of narrow) {
 
 for (const c of narrow) {
   const label = `${c.width}×${c.height}${c.scrollbar ? '・縦のスクロールバー 17px' : ''}`
-  test(`#1310 画面の設計1節・HZ-107：${c.day.name}、${label}：会計連携は性別のすぐ右にあり、留めた状態の列に掛かるときだけ見出しに「会計連携の列の一部が…」が出て、掛からないときは横に送らずに全部読める。見出しの件数はどちらでも出る`, async ({ page }) => {
+  test(`#1310 画面の設計1節・HZ-107：${c.day.name}、${label}：会計連携は「生年月日・性別」の列のすぐ右にあり、留めた状態の列に掛かるときだけ見出しに「会計連携の列の一部が…」が出て、掛からないときは横に送らずに全部読める。見出しの件数はどちらでも出る`, async ({ page }) => {
     await openNarrow(page, c)
     // 列の位置（移していない版では、会計連携がいつも右の外にあり、下の確かめが別の意味になる）
-    expect(await columnIndex(page, '会計連携'), '会計連携の列が性別のすぐ右にない').toBe((await columnIndex(page, '性別')) + 1)
+    expect(await columnIndex(page, '会計連携'), '会計連携の列が「生年月日・性別」のすぐ右にない').toBe((await columnIndex(page, '生年月日・性別')) + 1)
     const pinned = await statusPinned(page)
     const under = await billingUnderStatus(page)
     const covered = pinned && under > 0
@@ -218,6 +236,86 @@ for (const c of narrow) {
     if (covered) {
       await scrollRight(page, Math.ceil(under) + 2)
       await expectBillingRead(page, `${label}（会計連携の列の右の端が状態の列の左に来るまで送った位置）`, true)
+    }
+  })
+}
+
+// 「選択中」の置き場（D 案の1節・4節の「足してほしい確かめ」）。先頭の列（受付・待ち）に置くと3段になり、選んだ行だけ伸びて一覧の行が動く。
+// 患者ID は左に留める列なので、横に送っても「選択中」が見える。
+
+/** i 行目を、列の見出しのすぐ下まで送ってから、患者ID のますを押して選ぶ。 */
+async function selectRow(page: Page, i: number): Promise<Locator> {
+  await scrollRowToTop(page, i)
+  const r = bodyRows(page).nth(i)
+  await r.locator('td').nth(await columnIndex(page, '患者ID')).click()
+  await expect(r).toHaveAttribute('aria-selected', 'true')
+  return r
+}
+
+/** 「選択中」は一覧に1つだけで、選んだ行の患者ID のますの、患者ID の文字の下にある。 */
+async function expectSelectedUnderNumber(page: Page, r: Locator, item: Json, label: string): Promise<Locator> {
+  await expect(table(page).getByText('選択中', { exact: true }), `${label}：「選択中」の数`).toHaveCount(1)
+  const cell = r.locator('td').nth(await columnIndex(page, '患者ID'))
+  const mark = cell.getByText('選択中', { exact: true })
+  await expect(mark, `${label}：「選択中」が患者ID のますにない`).toHaveCount(1)
+  const number = await cell.getByText(String(item.patientNumber).padStart(7, '0'), { exact: true }).boundingBox()
+  const box = await mark.boundingBox()
+  expect(box?.y ?? 0, `${label}：「選択中」が患者ID の下の段にない`).toBeGreaterThanOrEqual((number?.y ?? Number.NaN) + (number?.height ?? Number.NaN) - 4)
+  return mark
+}
+
+test('#1310 D 案・V-05：短い氏名だけの日、1366×660：印が1段の行と2段の行を順に選ぶと、「選択中」が選んだ行の患者ID の下にだけ出て、行の高さは変わらない（選んだ行の太い罫線の分の 2px まで）', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 660 })
+  const items = markedDay()
+  await serveList(page, items)
+  await openReception(page)
+  const status = await columnIndex(page, '状態')
+  const heightOf = async (i: number) => (await bodyRows(page).nth(i).boundingBox())?.height ?? Number.NaN
+  // 状態の列の印（[data-mark]）が何段に並んでいるか
+  const markLines = (i: number) =>
+    bodyRows(page).nth(i).locator('td').nth(status).evaluate((td) => new Set(Array.from(td.querySelectorAll('[data-mark]')).map((m) => Math.round(m.getBoundingClientRect().top))).size)
+
+  // 開いたときは先頭の行が選ばれているので、先頭の行は、ほかの行を選んだ後で確かめる
+  const order = [...items.keys()].slice(1).concat(0)
+  const checked = new Set<number>()
+  for (const [n, i] of order.entries()) {
+    if (n === order.length - 1) await expect(bodyRows(page).nth(0)).toHaveAttribute('aria-selected', 'false')
+    const label = `行 ${i + 1}`
+    const before = await heightOf(i)
+    const lines = await markLines(i)
+    const r = await selectRow(page, i)
+    await expectSelectedUnderNumber(page, r, items[i] as Json, label)
+    expect(Math.abs((await heightOf(i)) - before), `${label}（印 ${lines}段。選ぶ前 ${before}px・選んだ後 ${await heightOf(i)}px）の高さが、選ぶと変わる`).toBeLessThanOrEqual(2)
+    checked.add(lines)
+  }
+  // 名乗った場面（印が1段の行と2段の行）を、どちらも選んでいる
+  expect([...checked]).toEqual(expect.arrayContaining([1, 2]))
+})
+
+for (const day of days) {
+  test(`#1310 D 案・HZ-010：${day.name}、1366×768：横に送っても（右の端まで）、選んだ行の患者ID・氏名・カナと「選択中」が覆われずに見える`, async ({ page }) => {
+    await page.setViewportSize({ width: 1366, height: 768 })
+    const items = day.items()
+    await serveList(page, items)
+    await openReception(page)
+    // 先頭の行、同じ読みの行、氏名・カナと印のいちばん長い行
+    for (const i of [0, 1, 10]) {
+      await scrollAcross(page, 'start')
+      const r = await selectRow(page, i)
+      for (const to of ['start', 'end'] as const) {
+        await scrollAcross(page, to)
+        await scrollRowToTop(page, i)
+        const label = `行 ${i + 1}（${positionNames[to]}）`
+        const area = await listArea(page)
+        // 横に送っていない画面を測って通ったことにしない
+        if (to === 'end') expect(area.scrollLeft, `${label}：一覧が横に送れていない（表 ${area.scrollWidth}px・区画 ${area.clientWidth}px）`).toBeGreaterThan(0)
+        const mark = await seenInArea(await expectSelectedUnderNumber(page, r, items[i] as Json, label), area)
+        expect(mark.inside && mark.onTop, `${label}：「選択中」が見えない、または覆われている（${mark.x}〜${mark.right}px）`).toBe(true)
+        for (const [name, c] of await identityColumns(page)) {
+          const seen = await seenInArea(r.locator('td').nth(c), area)
+          expect(seen.inside && seen.onTop, `${label}：「${name}」が見えない、または覆われている（${seen.x}〜${seen.right}px）`).toBe(true)
+        }
+      }
     }
   })
 }

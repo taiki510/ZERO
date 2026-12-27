@@ -1,5 +1,6 @@
 // 実装前の受入テスト。リスクA。実装より先に、実装者とは別に qa が書いた（#1310：受付一覧の会計連携の、要対応の内訳と列の置き方）。
-// 照らしたもの：#1310 の受入条件と【画面の設計】のコメント（2026-12-27。1節の列の並び、2節の内訳の数え方、4節の確かめの表）。
+// 照らしたもの：#1310 の受入条件と【画面の設計】のコメント（2026-12-27。2節の内訳の数え方、4節の確かめの表）、
+// 列の並びを直した「【画面の設計】相談への答え」（D 案。1節の列の並び、4節の受入テストの直し）。
 // 危険事象：HZ-107（「届かなかった」と読むと、レセコンに入っている分をもう一度入れる・要対応を見落とす）。
 // 名前の頭の【回帰】は、今の版でも通る守りの試験（実装の後も通ること）。それ以外は、実装がないので今の版では落ちる。
 // 列の幅・覆い・行の数は jsdom では測れないので、web/e2e/reception-billing-column.e2e.ts に置いた。
@@ -358,13 +359,13 @@ describe('#1310 受入条件1（画面）：見出しの内訳・列・「会計
   })
 })
 
-describe('#1310 画面の設計1節（受入条件2・3）：列の並びと、氏名・カナの列', () => {
-  it('列は 受付・待ち・患者ID・氏名・カナ・生年月日（年齢）・性別・会計連携・診療科・担当医・来院・状態 の順（氏名とカナは1つの列）', async () => {
+describe('#1310 画面の設計（D 案）1節（受入条件2・3）：列の並びと、患者を見分ける列', () => {
+  it('列は「受付・待ち」「患者ID」「氏名」「カナ」「生年月日・性別」「会計連携」「診療科」「担当医」「来院」「状態」の10列で、この順', async () => {
     await openReception([item(1, '架空　春子', 'カクウ　ハルコ')])
-    expect(headers()).toEqual(['受付', '待ち', '患者ID', '氏名・カナ', '生年月日（年齢）', '性別', '会計連携', '診療科', '担当医', '来院', '状態'])
+    expect(headers()).toEqual(['受付・待ち', '患者ID', '氏名', 'カナ', '生年月日・性別', '会計連携', '診療科', '担当医', '来院', '状態'])
   })
 
-  it('HZ-001・HZ-010：同じ読みの2人のますに、その人の氏名・カナ・取り違えの印がこの順で全部入り、別の患者の値が混ざらない。見出しの下の値もずれない', async () => {
+  it('HZ-001・HZ-010：同じ読みの2人の行に、その人の氏名と取り違えの印（この順で1つのます）・カナ・生年月日・年齢・性別が全部入り、別の患者の値が混ざらない。見出しの下の値もずれない。「選択中」は選んだ行の患者ID のますにだけ出る', async () => {
     const people = [
       { name: '架空川原　美知恵莉子', kana: 'カクウガワ　ジュンイチロウ', over: { hasSameKana: true, hasActiveIdentityLink: true, billing: visit({ status: 'partial' }) }, marks: ['同じ読みの患者あり', '同一人物の疑い'], billing: '要対応：一部だけ登録' },
       { name: '架空河原　美知恵莉子', kana: 'カクウガワ　ジュンイチロウ', over: { hasSameKana: true, billing: linked() }, marks: ['同じ読みの患者あり'], billing: '結び付け済み／中途データ：未送信' },
@@ -373,14 +374,21 @@ describe('#1310 画面の設計1節（受入条件2・3）：列の並びと、�
     await openReception(people.map((p, i) => item(i + 1, p.name, p.kana, p.over)))
     const rows = bodyRows()
     expect(rows).toHaveLength(people.length)
+    expect(within(table()).getAllByText('選択中')).toHaveLength(1)
     people.forEach((p, i) => {
       const r = rows[i] as HTMLElement
-      const person = cellOf(r, '氏名・カナ')
-      expect(person.textContent, `行 ${i + 1}`).toBe([p.name, p.kana, ...p.marks].join(''))
+      const person = cellOf(r, '氏名')
+      expect(person.textContent, `行 ${i + 1}`).toBe([p.name, ...p.marks].join(''))
+      expect(cellOf(r, 'カナ').textContent, `行 ${i + 1}`).toBe(p.kana)
       expect(Array.from(person.querySelectorAll('[data-mark="identity"]')).map((m) => m.textContent)).toEqual(p.marks)
-      expect(cellOf(r, '患者ID').textContent).toBe(String(131001 + i).padStart(7, '0'))
-      expect(cellOf(r, '生年月日（年齢）').textContent).toBe(`19${51 + i}/0${i + 2}/15（満${75 - i}歳）`)
-      expect(cellOf(r, '性別').textContent).toBe(i % 2 === 0 ? '男' : '女')
+      // 開いたときは先頭の行が選ばれている
+      expect(r.getAttribute('aria-selected')).toBe(i === 0 ? 'true' : 'false')
+      expect(cellOf(r, '患者ID').textContent).toBe(`${String(131001 + i).padStart(7, '0')}${i === 0 ? '選択中' : ''}`)
+      // 1段目に生年月日、2段目に年齢と性別（段が分かれて見えることは通し試験で測る）
+      const birth = cellOf(r, '生年月日・性別')
+      const lines = [`19${51 + i}/0${i + 2}/15`, `満${75 - i}歳・${i % 2 === 0 ? '男' : '女'}`]
+      expect(birth.textContent, `行 ${i + 1}`).toBe(lines.join(''))
+      for (const line of lines) expect(within(birth).getByText(line), `行 ${i + 1}`).toBeTruthy()
       expect(cellOf(r, '会計連携').textContent).toBe(p.billing)
     })
   })
