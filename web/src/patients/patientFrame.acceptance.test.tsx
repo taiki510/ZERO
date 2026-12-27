@@ -486,6 +486,34 @@ describe('#820 C 患者の基本情報：「本日」の札（画面の設計2�
     expect(calls.filter((c) => c.url.includes('/appointments'))).toHaveLength(0)
   })
 
+  const dietitian = ['patient.basic.read', 'appointment.manage.nutrition', 'appointment.manage.nutrition.view']
+
+  it('画面の設計2節・REQ-107：栄養指導の予約だけを見る職員（管理栄養士）には、0件のとき「本日の栄養指導の予約はありません。」と出し、「本日の予約はありません。」とは出さない。［受付する］もない', async () => {
+    fakeServer()
+    renderWorkspace(dietitian)
+    await openPatient(jiro)
+    expect(await within(todayCard()).findByText('本日の栄養指導の予約はありません。')).toBeTruthy()
+    expect(flat(main())).not.toContain('本日の予約はありません。')
+    expect(acceptButtons().map((b) => b.textContent)).toEqual([])
+  })
+
+  for (const [status, label] of [
+    ['booked', '予約済み'],
+    ['noshow', '来院せず'],
+  ] as const) {
+    it(`画面の設計2節・REQ-107：管理栄養士には、本日の栄養指導の予約（${label}）の行は出すが、受け付けるボタンも［受付する］も画面のどこにもない（「予約」の札でその予約を選んでも出ない）`, async () => {
+      fakeServer({ ofPatient: of([appt(jiro, { kind: 'nutrition_guidance', status })]) })
+      renderWorkspace(dietitian)
+      await openPatient(jiro)
+      const line = (await within(todayCard()).findByText(/10:00/)).closest('tr') as HTMLElement
+      for (const value of ['栄養指導', label]) expect(flat(line)).toContain(value)
+      expect(flat(todayCard())).not.toContain('予約はありません')
+      expect(acceptButtons().map((b) => b.textContent)).toEqual([])
+      fireEvent.click(within(bookingCard()).getByRole('row', { name: /10:00/ }))
+      expect(acceptButtons().map((b) => b.textContent)).toEqual([])
+    })
+  }
+
   it('HZ-206：受付と食い違う予約の行は「要確認：」を出し、その行に操作を置かない', async () => {
     fakeServer({ ofPatient: of([appt(jiro, { status: 'arrived', encounterId: 'e-1', encounterMismatch: true })]) })
     renderWorkspace()
@@ -960,10 +988,18 @@ describe('#820 予約一覧の3つの窓：閉じた後の失敗と、結果が�
   })
 })
 
-describe('#820 C の予約の札の3つの窓：閉じた後の失敗（画面の設計9節。UI-6-12・UI-7-6）', () => {
-  async function sentAndClosed(w: Win) {
+describe('#820 C の予約の札の3つの窓：閉じた後の失敗と、結果が分からないとき（画面の設計9節。HZ-201・UI-6-12・UI-7-6）', () => {
+  /** saved は、送った操作がサーバーに届いていたときの、送った後の予約（省けば届いていない＝元のまま）。 */
+  async function sendWindow(w: Win, saved: Json = {}) {
     const answer = deferred<Response>()
-    const calls = fakeServer({ ofPatient: (id) => json({ serverToday: TODAY, items: id === 'p-1' ? [appt(taro, { status: w.status })] : [] }), post: () => answer.promise })
+    let now: Json = { status: w.status }
+    const calls = fakeServer({
+      ofPatient: (id) => json({ serverToday: TODAY, items: id === 'p-1' ? [appt(taro, now)] : [] }),
+      post: () => {
+        now = { ...now, ...saved }
+        return answer.promise
+      },
+    })
     renderWorkspace()
     await openPatient(taro)
     fireEvent.click(await within(bookingCard()).findByRole('row', { name: /10:00/ }))
@@ -971,10 +1007,60 @@ describe('#820 C の予約の札の3つの窓：閉じた後の失敗（画面�
     await screen.findByRole('dialog', { name: w.title })
     submitWindow(w)
     await waitFor(() => expect(calls.filter((c) => c.method === 'POST' && c.url.startsWith('/api/appointments/'))).toHaveLength(1))
+    return { answer, reads: () => calls.filter((c) => c.method === 'GET' && c.url.startsWith('/api/patients/p-1/appointments')).length }
+  }
+
+  async function sentAndClosed(w: Win) {
+    const { answer } = await sendWindow(w)
     fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
     return { answer }
   }
+
+  /** 札の中の 10:00 の予約の行の文字（ボタンの文字を除く。［来院せずを戻して…］を状態と読み違えないため）。 */
+  const lineText = (card: HTMLElement) => {
+    const line = within(card).getAllByRole('row').find((r) => r.textContent?.includes('10:00'))?.cloneNode(true) as HTMLElement
+    line.querySelectorAll('button').forEach((b) => b.remove())
+    return flat(line)
+  }
+  /** 送った操作がサーバーに届いていたとき、読み直した後の状態の文字と、「本日」の札で受け付けるボタン。 */
+  const saved = {
+    来院せずにする: { over: { status: 'noshow' }, before: '予約済み', after: '来院せず', accepts: [revertAccept] },
+    予約を取り消す: { over: { status: 'cancelled', cancelReasonKind: 'entered_in_error' }, before: '予約済み', after: '取り消し', accepts: [] },
+    来院せずを戻す: { over: { status: 'booked' }, before: '来院せず', after: '予約済み', accepts: [accept] },
+  } satisfies Record<Win['title'], { over: Json; before: string; after: string; accepts: string[] }>
+
+  for (const w of windows)
+    for (const how of ['［やめる］', 'Esc'] as const) {
+      it(`HZ-201：${w.title}：結果が分からないまま${how}で閉じたら、患者の予約を1回読み直し、予約の札の先頭に「分からない」と患者・予約を知らせる。サーバーで済んでいた変更は「本日」と「予約」の両方の札に出る。フォーカスを body に落とさない`, async () => {
+        const expected = saved[w.title]
+        const { answer, reads } = await sendWindow(w, expected.over)
+        await act(async () => answer.reject(new TypeError('offline')))
+        await inDialog().findByText(/確かめられませんでした/)
+        await settle()
+        const before = reads()
+        for (const card of [todayCard(), bookingCard()]) expect(lineText(card)).toContain(expected.before)
+        if (how === 'Esc') fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+        else press(inDialog().getByRole('button', { name: 'やめる' }))
+        expect(screen.queryByRole('dialog')).toBeNull()
+
+        await waitFor(() => {
+          for (const card of [todayCard(), bookingCard()]) {
+            expect(lineText(card)).toContain(expected.after)
+            expect(lineText(card)).not.toContain(expected.before)
+          }
+        })
+        await settle()
+        expect(reads()).toBe(before + 1)
+        expect(acceptButtons().map((b) => b.textContent).filter((t) => t !== '受付する')).toEqual(expected.accepts)
+        // 知らせは、読み直した後も予約の札の先頭（予約の行より前）に残る
+        const notice = await failureNotice(w, 'unknown', 'status')
+        failureText(notice, w, 'unknown')
+        expect(bookingCard().contains(notice)).toBe(true)
+        expect(notice.compareDocumentPosition(within(bookingCard()).getByRole('row', { name: /10:00/ })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+        expect(document.activeElement).not.toBe(document.body)
+      })
+    }
 
   for (const w of windows) {
     for (const f of failures.slice(0, 2)) {
