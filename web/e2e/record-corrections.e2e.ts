@@ -6,7 +6,7 @@
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e --grep HZ-108（CI は ci.yml の e2e）。
 import type { Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
-import { loginByScreen } from './support/devApp.ts'
+import { apiHeaders, loginByScreen } from './support/devApp.ts'
 
 test.use({ viewport: { width: 1366, height: 768 } })
 
@@ -21,10 +21,9 @@ function uniqueKana(): string {
 type Json = Record<string, unknown>
 
 async function api(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: Json }> {
-  const token = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
   const response = await page.request.fetch(path, {
     method,
-    headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'application/json' },
+    headers: { ...(await apiHeaders(page)), 'Content-Type': 'application/json' },
     data: body === undefined ? undefined : JSON.stringify(body),
   })
   return { status: response.status(), json: (await response.json()) as Json }

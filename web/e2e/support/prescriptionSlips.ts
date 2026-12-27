@@ -1,5 +1,6 @@
 // 処方箋の画面の通し試験（prescription-slips.e2e.ts と prescription-slips-remaining.e2e.ts）の部品。架空の患者だけを使う。
 import type { Locator, Page, Route } from '@playwright/test'
+import { apiHeaders } from './devApp.ts'
 import { expect } from './test.ts'
 
 const letters = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワ'
@@ -13,10 +14,9 @@ export function uniqueKana(): string {
 export type Json = Record<string, unknown>
 
 export async function apiOk(page: Page, method: string, path: string, body?: unknown): Promise<Json> {
-  const token = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
   const response = await page.request.fetch(path, {
     method,
-    headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'application/json' },
+    headers: { ...(await apiHeaders(page)), 'Content-Type': 'application/json' },
     data: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await response.text()

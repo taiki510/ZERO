@@ -12,7 +12,7 @@ import type { Browser, Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
 import { caseMeter, formatCounts, type SceneCount } from './support/caseMeter.ts'
-import { appUrl, loginByScreen, restrictToApp, type DevUserId } from './support/devApp.ts'
+import { apiHeaders, appUrl, loginByScreen, restrictToApp, type DevUserId } from './support/devApp.ts'
 import { K_TARGETS } from './support/kTargets.ts'
 import { png } from './support/png.ts'
 
@@ -27,10 +27,9 @@ const notEntered = '未入力（まだ書き写していません）'
 const ackName = '画像の氏名・生年月日が、上の患者と合っていることを確かめた'
 
 async function api(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: Json }> {
-  const token = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
   const response = await page.request.fetch(path, {
     method,
-    headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'application/json' },
+    headers: { ...(await apiHeaders(page)), 'Content-Type': 'application/json' },
     data: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await response.text()

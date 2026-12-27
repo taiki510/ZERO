@@ -3,7 +3,7 @@
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e record-templates
 import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
-import { loginByScreen } from './support/devApp.ts'
+import { apiHeaders, loginByScreen } from './support/devApp.ts'
 import { snap } from './support/album.ts'
 import { layoutSettled, resizeAndSettle } from './support/layout.ts'
 
@@ -12,10 +12,9 @@ test.use({ viewport: { width: 1366, height: 768 } })
 type Json = Record<string, unknown>
 
 async function apiOk(page: Page, method: string, path: string, body?: unknown): Promise<Json> {
-  const token = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
   const response = await page.request.fetch(path, {
     method,
-    headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'application/json' },
+    headers: { ...(await apiHeaders(page)), 'Content-Type': 'application/json' },
     data: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await response.text()

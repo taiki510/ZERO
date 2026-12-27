@@ -6,6 +6,7 @@
 // 医師は本人にだけ知らせが出るので、予備の利用者に替えない（staffPage は exact で入る）。
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e lab-specimen-doubt
 import type { Browser, Locator, Page } from '@playwright/test'
+import { apiHeaders } from './support/devApp.ts'
 import { api, apiOk, main, nav, sameDay, staffPage, suffix, uniqueKana, type Json, type Staff } from './support/nutrition.ts'
 import { expect, test } from './support/test.ts'
 
@@ -38,10 +39,9 @@ async function ensureClerkKind(admin: Page): Promise<void> {
 async function importLinked(clerk: Page, source: string, tag: string, p: Json, kana: string, name: string, versionId: string, reviewer: string, day: string): Promise<Report> {
   const accession = `${source}-${tag}`
   const file = [`H,ZLR,1,${source},B-${accession},${day}T09:00:00+09:00`, ['R', accession, '', '', name, kana, '1961-07-02', 'M', day, day, 'HBA1C', 'HbA1c', 'N', '7.40', '%', '4.6', '6.2', '', 'H'].join(','), 'T,1', ''].join('\n')
-  const token = (await clerk.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
   const imported = await clerk.request.fetch('/api/lab-result-imports', {
     method: 'POST',
-    headers: { 'X-XSRF-TOKEN': token },
+    headers: await apiHeaders(clerk),
     multipart: { requestId: crypto.randomUUID(), file: { name: `${accession}.csv`, mimeType: 'text/csv', buffer: Buffer.from(file, 'utf8') } },
   })
   expect(imported.status(), '架空の検査結果の取り込み').toBeLessThan(400)

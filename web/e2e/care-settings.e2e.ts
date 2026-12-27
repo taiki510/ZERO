@@ -7,7 +7,7 @@
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e care-settings
 import type { Locator, Page } from '@playwright/test'
 import { snap } from './support/album.ts'
-import { loginByScreen } from './support/devApp.ts'
+import { apiHeaders, loginByScreen } from './support/devApp.ts'
 import { expect, test } from './support/test.ts'
 
 const labTitle = '検査の結果がない指示を拾う日数'
@@ -46,12 +46,11 @@ async function openConfirm(page: Page, title: string): Promise<Locator> {
 
 /** 3つの設定を既定（使わない）へ戻す。 */
 async function restore(page: Page): Promise<void> {
-  const token = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
-  const rows = (await (await page.request.get('/api/settings')).json()) as { key: string; revision: number }[]
+  const rows = (await (await page.request.get('/api/settings', { headers: await apiHeaders(page) })).json()) as { key: string; revision: number }[]
   for (const key of ['care.extraction.next_visit_overdue_days', 'care.extraction.lab_overdue_days', 'care.extraction.repick_after_close_days']) {
     const revision = rows.find((r) => r.key === key)?.revision ?? 0
     const response = await page.request.put(`/api/settings/${key}`, {
-      headers: { 'X-XSRF-TOKEN': token },
+      headers: await apiHeaders(page),
       data: { useDefault: true, expectedRevision: revision, reason: '架空の通し試験（#1057）の後始末' },
     })
     expect(response.status()).toBe(200)

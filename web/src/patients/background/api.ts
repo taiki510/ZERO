@@ -1,7 +1,8 @@
 // アレルギー・既往歴・他院の処方薬の API（docs/specs/patient-background.md 6・7節）を呼ぶ口。API の形の正本は設計メモ。
 // 読む口は AbortController で取り消せる（8.1節の20秒の時間切れ）。自動の読み直し（refresh）は、人の口の応答の openToken を
 // 見出し X-Zero-Open-Token に付ける（URL に入れない）。応答は使う項目だけを確かめて型にし、形が違えば UnexpectedResponseError にする。
-import { requestToken, UnauthorizedError, UnexpectedResponseError } from '../../auth/session'
+import { sendRequest } from '../../auth/http'
+import { UnauthorizedError, UnexpectedResponseError } from '../../auth/session'
 import { call, ForbiddenError, NetworkError, parseStaff, problemPrefix, type ApiResult, type PatientId, type StaffRef } from '../api'
 import { parsePatientId } from '../patientId'
 
@@ -323,9 +324,7 @@ export async function readBackground<T>(
   const url = `/api/patients/${encodeURIComponent(patientId)}/${kind}${refresh ? '/refresh' : ''}${qs === '' ? '' : `?${qs}`}`
   let response: Response
   try {
-    response = await fetch(url, {
-      method: 'GET',
-      credentials: 'same-origin',
+    response = await sendRequest(url, {
       headers: refresh && options.refreshToken !== null ? { 'X-Zero-Open-Token': options.refreshToken ?? '' } : {},
       signal: options.signal,
     })
@@ -401,4 +400,4 @@ export function reconfirmNone(patientId: PatientId, section: MedicalSection, exp
   return call('POST', `${base(patientId)}/medical-background/sections/${path}/none-reconfirmations`, parseWrite, { patientId, expectedStateEventId })
 }
 
-export { ForbiddenError, NetworkError, requestToken }
+export { ForbiddenError, NetworkError }
