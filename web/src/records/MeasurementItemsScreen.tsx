@@ -659,7 +659,7 @@ function EditForm({ edit, errors, stateError, effects, stale, message, busy, can
           <Button disabled={busy} onClick={onCancel}>
             やめる
           </Button>
-          {base.lastChange !== null && <span className={styles.sub}>{`最後の変更：${formatDateTime(base.lastChange.changedAt)}　${staffName(base.lastChange.changedBy)}`}</span>}
+          {!stale && base.lastChange !== null && <span className={styles.sub}>{`最後の変更：${formatDateTime(base.lastChange.changedAt)}　${staffName(base.lastChange.changedBy)}`}</span>}
         </div>
       </form>
     </div>
