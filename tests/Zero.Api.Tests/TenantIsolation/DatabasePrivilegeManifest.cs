@@ -35,14 +35,14 @@ internal static class DatabasePrivilegeManifest
         ["access.auth_setting"] = new("SELECT"),
         // #85（docs/specs/authorization.md 2.1〜2.4節）。職員は差し替えを UPDATE で行い、DELETE は与えない。記録の表は追記だけ。
         ["access.staff"] = new("SELECT", "INSERT", "UPDATE"),
-        ["access.staff_role_change"] = new("SELECT", "INSERT"),
+        ["access.staff_role_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         // #84（docs/specs/staff-administration.md 5.5）。利用状態の変更の履歴は追記だけ（性格「確定版・保存期間あり」）。
         // 性格の正本は DatabasePrivilegeRules（関門のファイル）で、ここはその写し。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
         ["access.user_usage_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
-        // #84 の実装B（docs/specs/staff-administration.md 5.3・5.4・5.6）。申請・決定・兼務の変更の履歴は追記だけ。兼務の今の値だけは書き換える。
-        ["access.staff_change_request"] = new("SELECT", "INSERT"),
-        ["access.staff_change_decision"] = new("SELECT", "INSERT"),
-        ["access.approval_policy_change"] = new("SELECT", "INSERT"),
+        // #84 の実装B（docs/specs/staff-administration.md 5.3・5.4・5.6）。申請・決定・兼務の変更の履歴は追記だけ（性格「確定版・保存期間あり」。上の職種の履歴も同じ。正本は DatabasePrivilegeRules）。兼務の今の値だけは書き換える。
+        ["access.staff_change_request"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["access.staff_change_decision"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
+        ["access.approval_policy_change"] = new(["SELECT", "INSERT"], [Finalized, Retention]),
         ["access.approval_policy"] = new("SELECT", "INSERT", "UPDATE"),
         ["access.authorization_denial"] = new("SELECT", "INSERT"),
         ["access.permission_setting"] = new("SELECT", "INSERT", "UPDATE"),

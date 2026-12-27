@@ -32,6 +32,14 @@ internal static class DatabasePrivilegeRules
             // 職員の利用状態（停止・解除・無効化）の変更の履歴（#84、docs/specs/staff-administration.md 5.5、ADR-0065）。追記だけで、確定版・保存期間あり
             // （移行 20261226073115_StaffUsageStatus が zero_app に SELECT・INSERT だけを与える）。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
             ["access.user_usage_change"] = ["finalized", "retention"],
+            // 職種の変更の履歴・権限の変更の申請・その決定・兼務の設定の変更の履歴（#84 の実装B、docs/specs/staff-administration.md 5.3・5.4・5.6、ADR-0065）。
+            // 追記だけで、確定版・保存期間あり（誰が申請し、誰が承認したかを書き換えさせない。移行 20261226211703_StaffChangeApproval と、職種の履歴は
+            // 20261202014643_StaffRolesAndOperationAuthorization が zero_app に SELECT・INSERT だけを与える）。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
+            // 兼務の今の値（access.approval_policy）は UPDATE のある「その他」なので載せない。
+            ["access.staff_role_change"] = ["finalized", "retention"],
+            ["access.staff_change_request"] = ["finalized", "retention"],
+            ["access.staff_change_decision"] = ["finalized", "retention"],
+            ["access.approval_policy_change"] = ["finalized", "retention"],
 
             // 患者と基本情報の版・印などの記録（#87、docs/specs/patients.md 4節）。行を書き換え・削除させない（REQ-201 の2、REQ-208 の1・4、REQ-209 の6）。
             ["patients.patient"] = ["finalized", "retention"],
@@ -416,6 +424,11 @@ public sealed class DatabasePrivilegeRulesDatabaseGateTests(ZeroApiFactory facto
     [InlineData("ALTER TABLE audit.setting_change RENAME TO setting_change_renamed", "audit.setting_change：DBにない表")]
     // 確定版の表（#84 の職員の利用状態の変更の履歴）も同じ調べ方に載っていること。誰がいつ止めたかを後から書き換えられる変更を止める。
     [InlineData("GRANT UPDATE ON access.user_usage_change TO zero_app", "access.user_usage_change：zero_app に UPDATE がある")]
+    // 確定版の表（#84 の実装B の職種の履歴・申請・決定・兼務の変更の履歴）も同じ調べ方に載っていること。申請の中身や承認した人を後から書き換えられる変更を止める。
+    [InlineData("GRANT UPDATE ON access.staff_change_request TO zero_app", "access.staff_change_request：zero_app に UPDATE がある")]
+    [InlineData("GRANT UPDATE (decided_by) ON access.staff_change_decision TO zero_app", "access.staff_change_decision：zero_app に UPDATE がある")]
+    [InlineData("GRANT DELETE ON access.approval_policy_change TO zero_app_login", "access.approval_policy_change：zero_app_login に DELETE がある")]
+    [InlineData("GRANT UPDATE (approved_by) ON access.staff_role_change TO zero_app", "access.staff_role_change：zero_app に UPDATE がある")]
     // 確定版の表（#244 の受付と遷移）も同じ調べ方に載っていること。
     [InlineData("GRANT UPDATE ON reception.encounter_status_change TO zero_app", "reception.encounter_status_change：zero_app に UPDATE がある")]
     [InlineData("GRANT UPDATE (same_day_reason) ON reception.encounter TO zero_app_login", "reception.encounter：zero_app_login に UPDATE がある")]
