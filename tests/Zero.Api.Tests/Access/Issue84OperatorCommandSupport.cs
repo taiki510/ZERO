@@ -103,8 +103,9 @@ public static class StaffOperator
               'usage:' || (SELECT count(*) FROM access.user_usage_change WHERE tenant_id = @t), 'roles:' || (SELECT count(*) FROM access.staff_role_change WHERE tenant_id = @t),
               'policy:' || (SELECT count(*) FROM access.approval_policy_change WHERE tenant_id = @t), 'factor:' || (SELECT count(*) FROM access.second_factor_change WHERE tenant_id = @t),
               'reset:' || (SELECT count(*) FROM access.password_reset WHERE tenant_id = @t), 'decision:' || (SELECT count(*) FROM access.staff_change_decision WHERE tenant_id = @t),
+              'operator:' || (SELECT count(*) FROM access.operator_account_action WHERE tenant_id = @t),
               'audit:' || (SELECT count(*) FROM audit.audit_entry WHERE tenant_id = @t AND action IN
-                ('user.unlocked_by_operator', 'admin.recovered', 'staff.suspended', 'staff.resumed', 'staff.disabled', 'staff.reactivated', 'approval_policy.changed')))
+                ('user.unlocked_by_operator', 'user.source_trusted_by_operator', 'admin.recovered', 'staff.suspended', 'staff.resumed', 'staff.disabled', 'staff.reactivated', 'approval_policy.changed')))
             """, ("t", tenant)))!;
 
     /// <summary>解除・復旧の理由の行（5.10節。残した順）。</summary>
