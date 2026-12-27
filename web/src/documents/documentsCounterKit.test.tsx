@@ -24,8 +24,8 @@ export * from './documentKit.test'
 
 const base = ['patient.basic.read', 'patient.basic.read.view', 'appointment.manage', 'appointment.manage.view', 'billing.operate.view', 'prescription.print', 'prescription.print.view']
 const printing = ['document.print', 'document.print.view']
-const sessionOf = (role: string, displayName: string, permissions: string[]): Session => ({ userId: `dev-${role}`, displayName, roles: [role], permissions, idleTimeoutSeconds: 600 })
-export const doctor: Session = { ...doctorSession, permissions: [...new Set([...doctorSession.permissions, ...base])] }
+const sessionOf = (role: string, displayName: string, permissions: string[]): Session => ({ userId: `dev-${role}`, tenantCode: 'kakuu-01', displayName, roles: [role], permissions, idleTimeoutSeconds: 600 })
+export const doctor: Session = { ...doctorSession, tenantCode: 'kakuu-01', permissions: [...new Set([...doctorSession.permissions, ...base])] }
 export const nurse = sessionOf('nurse', '架空 看子', [...base, 'record.history.read', 'record.history.read.view', ...printing])
 export const clerk = sessionOf('clerk', '架空 事務子', [...base, 'billing.operate', ...printing])
 /** 文書の権限のない職員。患者は検索から開く。 */
@@ -66,6 +66,8 @@ export class Counter extends Desk {
   reasonNeeded = false
   /** セッションが切れた（どの口も 401）。 */
   expired = false
+  /** サーバーのセッションがロック中（別のタブでロックした場合を含む）。業務の口は 403 を返す。 */
+  locked = false
   /** 交付・印刷などの時刻（10:20 から1分ずつ進める）。 */
   private minute = 0
 
@@ -360,7 +362,12 @@ export class Counter extends Desk {
   /** ログイン・受付・患者・会計連携・処方箋（文書のほかは、今の API の形のまま）。 */
   protected override exam(call: Call): Response {
     const { path, method } = call
-    if (path === '/api/auth/session') return json(this.session)
+    if (path === '/api/auth/session') return json(this.locked ? { locked: true, userId: this.session.userId, tenantCode: this.session.tenantCode } : this.session)
+    if (path === '/api/auth/lock') this.locked = true
+    if (path === '/api/auth/login') {
+      this.locked = false
+      return json(this.session)
+    }
     if (path.startsWith('/api/auth/')) return new Response(null, { status: 204 })
     if (path === '/api/encounters') return json({ serviceDate, serverNow: NOW, items: this.visits.filter((v) => v.serviceDate === TODAY && !v.cancelled).map((v) => encounterRow(v.encounterId, v.patient, { ...this.shown(v.patient), acceptedAt: v.acceptedAt, department: { id: `dep-${v.departmentName}`, code: '01', name: v.departmentName }, status: 'examination_finished' })) })
     if (path === '/api/patients/search') return json({ results: [haruko, haruko2].filter((p) => Number(p.patientNumber) === Number(call.body.patientNumber)).map((p) => ({ ...p, ...this.shown(p) })), truncated: false })
@@ -390,6 +397,7 @@ export class Counter extends Desk {
   /** 失効したら、どの口も 401。 */
   readonly guarded = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     if (this.expired) return new Response('', { status: 401 })
+    if (this.locked && !String(input).includes('/api/auth/')) return problem(403, 'session-locked')
     return this.fetch(input, init)
   }
 }
