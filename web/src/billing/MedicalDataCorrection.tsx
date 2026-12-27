@@ -14,7 +14,7 @@ import type { ChangedAfterSubmission, EncounterDetail, MedicalDataView } from '.
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, Mark, Notice, PatientNumber, ZeroLook, formatDateOf, formatTime } from '../ui'
 import { deleteMedicalData, recordFixedAtReceipt, resendDeletion } from './api'
-import { deletionCaution, type Blocker } from './medicalData'
+import { deletionCaution, mayBeAtReceipt, resultPending, type Blocker } from './medicalData'
 import styles from './MedicalDataCorrection.module.css'
 
 type Op = 'delete' | 'fixed' | 'redelete'
@@ -50,17 +50,24 @@ type Props = {
   onDeletionPending: (pending: boolean) => void
   /** 画面B が台帳を読み直せなかった間は、結果が分からない操作の知らせと確かめ直しだけを出す（billing-link-m3-ui.md 14.5。#1309）。 */
   unread: boolean
-  /** 確かめ直しが断られた後の読み直しの間。読み直す前の状態から、レセコンを直す指示を出さない。 */
+  /** 操作の後（受け付けられた・確かめ直しが断られた）の読み直しの間。読み直す前の状態から、レセコンを直す指示を出さない。 */
   rereading: boolean
+  /** 画面B が台帳を読むたびに増える（読めたら、受け付けられた操作の結果は台帳の状態が答える）。 */
+  reloadToken: number
+  /** 確かめの窓を開いた（前の送信の「受理しました」などの知らせを、今の操作の結果と並べない）。 */
+  onStart: () => void
   /** 結果が分からないままの操作があるかを知らせる（台帳を読み直せなくても、呼ぶ側がこの節を残す）。 */
   onUnsure: (unsure: CorrectionUnsure) => void
 }
 
-/** 結果が分からないままか：unknown は確かめ直しを出している間、rechecked は確かめ直しが断られた後（届いたかは、読み直した台帳が答える）。なければ null。 */
-export type CorrectionUnsure = 'unknown' | 'rechecked' | null
+/**
+ * 結果が分からないままか：unknown は確かめ直しを出している間、reread は確かめ直しが断られた後と、操作が受け付けられて台帳をまだ読み直せていない間
+ * （200 は受け付けただけで、レセコンでの結果は台帳が答える）。なければ null。
+ */
+export type CorrectionUnsure = 'unknown' | 'reread' | null
 
-/** unreadText は、結果が分からない操作の確かめ直しが断られた知らせだけが持つ（台帳を読み直せなかったときの文）。 */
-type Failure = { readonly text: string; readonly unreadText?: string }
+/** unreadText は、台帳を読み直せないときに代わりに出す文。結果を台帳が答える知らせ（受け付けられた・確かめ直しが断られた）だけが持つ。 */
+type Told = { readonly text: string; readonly unreadText?: string }
 
 /** 削除できる中途データの状態（billing-link-m3.md 12.4。受理・警告つき受理・一部だけ登録）。 */
 const deletable: readonly string[] = ['accepted', 'accepted_with_warning', 'partial']
@@ -85,6 +92,18 @@ const doneTexts: Record<Op, (time: string) => string> = {
   delete: (t) => `中途データの削除を送りました（${t}）。結果は「中途データの削除」の文で確かめてください。`,
   fixed: (t) => `レセコンで直したと記録しました（${t}）。`,
   redelete: (t) => `中途データの削除を送り直しました（${t}）。結果は「中途データの削除」の文で確かめてください。`,
+}
+
+/**
+ * 操作は受け付けられた（200）が、台帳を読み直せないときの文。200 の中身は「不明」のことがあり（同じ鍵には今の状態が返る）、受け付けたことしか分からないので、
+ * 結果を読めるまで手で直させない（HZ-107）。
+ */
+const doneUnreadTexts: Record<Op, (time: string) => string> = {
+  delete: (t) =>
+    `中途データの削除を送りました（${t}）。中途データの状態をまだ読み直せていないため、レセコンで削除されたかは分かりません。［状態を読み直す］で確かめるまで、レセコンの中途データを手で直したり入れたりしないでください。`,
+  fixed: (t) => `レセコンで直したと記録しました（${t}）。中途データの状態は、まだ読み直せていません。［状態を読み直す］を押してください。`,
+  redelete: (t) =>
+    `中途データの削除を送り直しました（${t}）。中途データの状態をまだ読み直せていないため、レセコンで削除されたかは分かりません。［状態を読み直す］で確かめるまで、レセコンの中途データを手で直したり入れたりしないでください。`,
 }
 
 const failTexts: Record<Op, string> = { delete: '中途データを削除できませんでした', fixed: '記録できませんでした', redelete: '中途データの削除を送り直せませんでした' }
@@ -123,7 +142,7 @@ const unknownUnreadTexts: Record<Op, string> = {
  * 結果が分からない操作を確かめ直して、断られたときの文（diseases-ui.md 14.16）。最初の操作はサーバーで済んでいるかもしれないので、「何も変えていません」
  * 「送っていません」「記録していません」と書かない（信じてレセコンに手で入れ直すと二重になる。HZ-107）。済んだかは、読み直した台帳の状態が答える。
  */
-function recheckFailure(op: Op, status: number, type: string): Failure {
+function recheckFailure(op: Op, status: number, type: string): Told {
   const again = op === 'fixed' ? 'もう一度は記録しませんでした。' : 'もう一度は送りませんでした。'
   const what = { delete: '削除されたか', fixed: '記録されたか', redelete: '削除を送り直せたか' }[op]
   const reason = (): string => {
@@ -197,11 +216,19 @@ export function MedicalDataCorrection({
   onDeletionPending,
   unread,
   rereading,
+  reloadToken,
+  onStart,
   onUnsure,
 }: Props) {
   const [pending, setPending] = useState<Pending | null>(null)
-  const [error, setError] = useState<Failure | null>(null)
-  const [done, setDone] = useState<string | null>(null)
+  const [error, setError] = useState<Told | null>(null)
+  const [done, setDone] = useState<Told | null>(null)
+  // 台帳を読めたら、受け付けられた操作の結果は台帳の状態が答える。台帳でも不明・送信中なら、次に読めないときのために注意を持ち続ける（HZ-107）
+  const [seenToken, setSeenToken] = useState(reloadToken)
+  if (seenToken !== reloadToken) {
+    setSeenToken(reloadToken)
+    if (done?.unreadText !== undefined && !resultPending(md)) setDone({ text: done.text })
+  }
   const statusLabels = useStatusLabels()
   const sending = useRef(false)
   const uid = useId()
@@ -225,7 +252,7 @@ export function MedicalDataCorrection({
   const deletionPending = pending !== null && pending.phase !== 'confirm' && pending.op !== 'fixed'
   useEffect(() => onDeletionPending(deletionPending), [deletionPending, onDeletionPending])
   const recheckRefused = error?.unreadText !== undefined
-  const unsure: CorrectionUnsure = pending !== null && (pending.phase === 'unknown' || pending.phase === 'retrying') ? 'unknown' : recheckRefused ? 'rechecked' : null
+  const unsure: CorrectionUnsure = pending !== null && (pending.phase === 'unknown' || pending.phase === 'retrying') ? 'unknown' : recheckRefused || done?.unreadText !== undefined ? 'reread' : null
   // 描く前に知らせる（読み直す前の「受理」などを一瞬でも出さない）
   useLayoutEffect(() => onUnsure(unsure), [unsure, onUnsure])
   if (md === null) return null
@@ -233,9 +260,9 @@ export function MedicalDataCorrection({
   const settled = encounter.status === 'settled'
   // 削除した後は、比べて直す相手がレセコンにない。削除の途中・不明の間は「手で直さないで」と食い違う（14.8）
   // 台帳にまだ出ていなくても、この画面から削除を送って結果が分からない間は同じ（台帳で削除が不明のときと同じにする。PR #1067 の動作確認 R7）。
-  // 確かめ直しが断られた後の読み直しの間・台帳を読み直せない間も、古い状態から指示を出さない
+  // 操作の後の読み直しの間・台帳を読み直せない間も、古い状態から指示を出さない。拒否・届かなかったで、レセコンに中途データがないときも、比べる相手がない（14.8）
   const noInstruction = deletionPending || rereading || unread
-  const cancelledDiseases = !noInstruction && md.cancelledDiseaseCount !== null && md.cancelledDiseaseCount > 0 && md.deletion !== 'deleted' && md.deletion !== 'deleting' && md.deletion !== 'unknown'
+  const cancelledDiseases = !noInstruction && mayBeAtReceipt(md) && md.cancelledDiseaseCount !== null && md.cancelledDiseaseCount > 0 && md.deletion !== 'deleting' && md.deletion !== 'unknown'
   const { canDelete, canFix, canRedelete } = availableOps(md, changedAfterSubmission !== null, deletionSubmissionId)
   const ops = canOperate && encounter.status !== 'cancelled'
   const day = formatDateOf(`${encounter.serviceDate}T00:00:00+09:00`)
@@ -246,6 +273,7 @@ export function MedicalDataCorrection({
     if (target === null) return
     setError(null)
     setDone(null)
+    onStart()
     // 窓を開くたびに新しい鍵（前の操作の鍵を使い回さない。HZ-111）
     setPending({ op, submissionId: target, key: crypto.randomUUID(), phase: 'confirm' })
   }
@@ -273,7 +301,8 @@ export function MedicalDataCorrection({
       else r = await resendDeletion(p.submissionId, patient.patientId, encounterId, p.key)
       if (r.ok) {
         setPending(null)
-        setDone(doneTexts[p.op](formatTime(new Date())))
+        const at = formatTime(new Date())
+        setDone({ text: doneTexts[p.op](at), unreadText: doneUnreadTexts[p.op](at) })
         focusOn(ids.done)
         onReload()
         return
@@ -352,10 +381,10 @@ export function MedicalDataCorrection({
         </p>
       )}
       <ZeroLook>
-        {!unread && done !== null && (
-          <Notice kind="done">
-            <span id={ids.done} tabIndex={-1}>
-              {done}
+        {done !== null && (!unread || done.unreadText !== undefined) && (
+          <Notice kind={unread ? 'warning' : 'done'}>
+            <span id={ids.done} tabIndex={-1} data-hold={done.unreadText !== undefined ? '' : undefined}>
+              {unread ? done.unreadText : done.text}
             </span>
           </Notice>
         )}
