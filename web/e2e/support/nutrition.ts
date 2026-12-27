@@ -4,17 +4,16 @@
 import type { Browser, Locator, Page } from '@playwright/test'
 import { expect, test } from './test.ts'
 import { waitBeforeDayChange } from './caseClock.ts'
-import { appUrl, loginByScreen, restrictToApp, type DevUserId } from './devApp.ts'
+import { apiHeaders, appUrl, loginByScreen, restrictToApp, type DevUserId } from './devApp.ts'
 
 export type Json = Record<string, unknown>
 
 // ---- API と職員 ----
 
 export async function api(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: Json }> {
-  const token = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
   const response = await page.request.fetch(path, {
     method,
-    headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'application/json' },
+    headers: { ...(await apiHeaders(page)), 'Content-Type': 'application/json' },
     data: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await response.text()
@@ -196,10 +195,9 @@ export async function importLab(admin: Page, clerk: Page, v: Visit, birthDate: s
     `T,${labItems.length}`,
     '',
   ].join('\n')
-  const token = (await clerk.context().cookies()).find((x) => x.name === 'XSRF-TOKEN')?.value ?? ''
   const imported = await clerk.request.fetch('/api/lab-result-imports', {
     method: 'POST',
-    headers: { 'X-XSRF-TOKEN': token },
+    headers: await apiHeaders(clerk),
     multipart: { requestId: newId(), file: { name: `${accession}.csv`, mimeType: 'text/csv', buffer: Buffer.from(file, 'utf8') } },
   })
   expect(imported.status(), '架空の検査結果の取り込み').toBeLessThan(400)

@@ -1,7 +1,8 @@
 // 患者のAPI（docs/specs/patients.md 5節）を呼ぶ口。APIの形の正本は patients.md。
 // 応答は使う項目だけを確かめて型にする。形が違えば UnexpectedResponseError にし、推測で補わない。
 // 対象の患者は、いつもパスの患者ID（内部の uuid）で指す（サーバーのセッションに「開いている患者」を持たない。patients-ui.md 2.2節）。
-import { requestToken, UnauthorizedError, UnexpectedResponseError } from '../auth/session'
+import { sendRequest } from '../auth/http'
+import { UnauthorizedError, UnexpectedResponseError } from '../auth/session'
 import { isSex, type Sex } from './format'
 import { parsePatientId, type PatientId } from './patientId'
 
@@ -57,12 +58,7 @@ export async function call<T>(method: 'GET' | 'POST' | 'PUT', url: string, parse
   let response: Response
   const writes = method !== 'GET'
   try {
-    response = await fetch(url, {
-      method,
-      credentials: 'same-origin',
-      headers: writes ? { 'Content-Type': 'application/json', 'X-XSRF-TOKEN': requestToken() } : {},
-      ...(writes ? { body: JSON.stringify(body ?? {}) } : {}),
-    })
+    response = await sendRequest(url, writes ? { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) } : { method })
   } catch {
     throw new NetworkError()
   }

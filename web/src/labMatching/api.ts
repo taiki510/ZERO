@@ -1,7 +1,8 @@
 // 検査結果の取り込みと照合の API（docs/specs/lab-results-import.md 7節）を呼ぶ口。API の形の正本は設計メモ 7節。
 // 応答は使う項目だけを確かめて型にする。形が違えば UnexpectedResponseError にし、推測で補わない。
 // 7.4・7.7 の応答の reportId・patientId は、ここでは照らさない（照らす相手は画面が開いている報告・選んだ患者。13.2 の2。画面の側で照らす）。
-import { requestToken, UnauthorizedError, UnexpectedResponseError } from '../auth/session'
+import { sendRequest } from '../auth/http'
+import { UnauthorizedError, UnexpectedResponseError } from '../auth/session'
 import { parseLabValue, type LabValue, type ReviewState } from '../labResults/api'
 import { parsePreviousUnlink, parseRemainingReport, parseSameSpecimenUnlink, sortRemaining, type PreviousUnlink, type RemainingReport, type SameSpecimenUnlink } from '../labResults/sameSpecimen'
 import { call, ForbiddenError, NetworkError, parseStaff, problemPrefix, type AccessReason, type ApiResult, type StaffRef } from '../patients/api'
@@ -476,7 +477,7 @@ export async function postImport(file: File, requestId: string): Promise<ImportO
   let response: Response
   try {
     // Content-Type は付けない（ブラウザが区切りつきで付ける）。
-    response = await fetch('/api/lab-result-imports', { method: 'POST', credentials: 'same-origin', headers: { 'X-XSRF-TOKEN': requestToken() }, body: form })
+    response = await sendRequest('/api/lab-result-imports', { method: 'POST', body: form })
   } catch {
     throw new NetworkError()
   }

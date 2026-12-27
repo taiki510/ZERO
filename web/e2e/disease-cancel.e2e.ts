@@ -12,7 +12,7 @@
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e（CI は ci.yml の e2e）。
 import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
-import { loginByScreen } from './support/devApp.ts'
+import { apiHeaders, loginByScreen } from './support/devApp.ts'
 
 const letters = 'アイウエオカキクケコサシスセソタチツテトナニヌネノハヒフヘホマミムメモヤユヨラリルレロワ'
 
@@ -25,10 +25,9 @@ function uniqueKana(extra = ''): string {
 type Json = Record<string, unknown>
 
 async function api(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: Json; text: string }> {
-  const token = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
   const response = await page.request.fetch(path, {
     method,
-    headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'application/json' },
+    headers: { ...(await apiHeaders(page)), 'Content-Type': 'application/json' },
     data: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await response.text()

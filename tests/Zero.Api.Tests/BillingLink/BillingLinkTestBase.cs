@@ -213,7 +213,7 @@ public abstract class BillingLinkTestBase : RecordsTestBase
     protected static Task<HttpResponseMessage> GetBillingAsync(Browser browser, string encounterId) => browser.GetAsync($"{Enc}/{encounterId}/billing-submissions");
 
     /// <summary>
-    /// 途中で切れる POST（B-16）。Browser は取り消しの合図を渡す口を持たないので、中の HttpClient を反射で取り出し、同じ Cookie・偽造リクエスト対策のヘッダーで送る。
+    /// 途中で切れる POST（B-16）。Browser は取り消しの合図を渡す口を持たないので、中の HttpClient を反射で取り出し、同じ Cookie・偽造リクエスト対策・画面の利用者のヘッダーで送る。
     /// 既存の試験の道具（Auth/AuthTestSupport.cs）は変えない。
     /// </summary>
     protected static async Task<HttpResponseMessage> PostAbortableAsync(Browser browser, string path, JsonObject body, CancellationToken abort)
@@ -222,6 +222,7 @@ public abstract class BillingLinkTestBase : RecordsTestBase
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(path, UriKind.Relative)) { Content = System.Net.Http.Json.JsonContent.Create(body) };
         request.Headers.Add("Cookie", string.Join("; ", browser.Cookies.Select(kv => $"{kv.Key}={kv.Value}")));
         if (browser.Cookies.TryGetValue(AuthApi.AntiforgeryCookie, out var token)) request.Headers.Add(AuthApi.AntiforgeryHeader, token);
+        if (browser.ScreenUser is { } screenUser) request.Headers.Add(AuthApi.ScreenUserHeader, screenUser);
         return await client.SendAsync(request, abort);
     }
 

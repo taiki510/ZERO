@@ -9,7 +9,7 @@
 // 動かし方：scripts/dev-app.sh up の後に scripts/dev-app.sh e2e lab-remaining-resend
 import type { Locator, Page } from '@playwright/test'
 import { waitBeforeDayChange } from './support/caseClock.ts'
-import { loginByScreen } from './support/devApp.ts'
+import { apiHeaders, loginByScreen } from './support/devApp.ts'
 import { expect, test } from './support/test.ts'
 
 type Json = Record<string, unknown>
@@ -109,8 +109,7 @@ const frame = (d: Locator, p: Person, action: string): [string, Locator][] => [
 // ---- 準備（公開の API） ----
 
 async function apiOk(page: Page, method: string, path: string, body?: unknown): Promise<Json> {
-  const token = (await page.context().cookies()).find((x) => x.name === 'XSRF-TOKEN')?.value ?? ''
-  const response = await page.request.fetch(path, { method, headers: { 'X-XSRF-TOKEN': token }, ...(body === undefined ? {} : { data: body }) })
+  const response = await page.request.fetch(path, { method, headers: await apiHeaders(page), ...(body === undefined ? {} : { data: body }) })
   const text = await response.text()
   expect(response.status(), `${method} ${path}`).toBeLessThan(400)
   return (text === '' ? {} : JSON.parse(text)) as Json
@@ -154,10 +153,9 @@ async function importLinked(page: Page, s: Site, tag: string, collectedOn: strin
     `T,${ITEMS.length}`,
     '',
   ].join('\n')
-  const token = (await page.context().cookies()).find((x) => x.name === 'XSRF-TOKEN')?.value ?? ''
   const imported = await page.request.fetch('/api/lab-result-imports', {
     method: 'POST',
-    headers: { 'X-XSRF-TOKEN': token },
+    headers: await apiHeaders(page),
     multipart: { requestId: crypto.randomUUID(), file: { name: `${accession}.csv`, mimeType: 'text/csv', buffer: Buffer.from(file, 'utf8') } },
   })
   expect(imported.status(), '架空の検査結果の取り込み').toBeLessThan(400)

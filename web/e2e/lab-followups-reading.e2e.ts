@@ -11,7 +11,7 @@
 import type { Locator, Page } from '@playwright/test'
 import { snap } from './support/album.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
-import { loginByScreen } from './support/devApp.ts'
+import { apiHeaders, loginByScreen } from './support/devApp.ts'
 import { expect, test } from './support/test.ts'
 
 type Json = Record<string, unknown>
@@ -45,8 +45,7 @@ const dayBefore = (days: number) => new Intl.DateTimeFormat('sv-SE', { timeZone:
 const pick = (from: string, n: number) => Array.from({ length: n }, () => from[Math.floor(Math.random() * from.length)]).join('')
 
 async function api(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: Json }> {
-  const token = (await page.context().cookies()).find((x) => x.name === 'XSRF-TOKEN')?.value ?? ''
-  const response = await page.request.fetch(path, { method, headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'application/json' }, data: body === undefined ? undefined : JSON.stringify(body) })
+  const response = await page.request.fetch(path, { method, headers: { ...(await apiHeaders(page)), 'Content-Type': 'application/json' }, data: body === undefined ? undefined : JSON.stringify(body) })
   const text = await response.text()
   return { status: response.status(), json: (text === '' ? {} : JSON.parse(text)) as Json }
 }
@@ -102,10 +101,9 @@ async function send(page: Page, source: string, accession: string, kana: string,
     `T,${ITEMS.length}`,
     '',
   ].join('\n')
-  const token = (await page.context().cookies()).find((x) => x.name === 'XSRF-TOKEN')?.value ?? ''
   const imported = await page.request.fetch('/api/lab-result-imports', {
     method: 'POST',
-    headers: { 'X-XSRF-TOKEN': token },
+    headers: await apiHeaders(page),
     multipart: { requestId: crypto.randomUUID(), file: { name: `${accession}.csv`, mimeType: 'text/csv', buffer: Buffer.from(file, 'utf8') } },
   })
   return imported.status()

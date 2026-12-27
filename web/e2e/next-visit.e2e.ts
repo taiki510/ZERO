@@ -12,7 +12,7 @@ import { expect, test } from './support/test.ts'
 import { snap } from './support/album.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
 import { caseMeter, formatCounts } from './support/caseMeter.ts'
-import { loginByScreen } from './support/devApp.ts'
+import { apiHeaders, loginByScreen } from './support/devApp.ts'
 import { K_TARGETS } from './support/kTargets.ts'
 import { resizeAndSettle } from './support/layout.ts'
 
@@ -21,10 +21,9 @@ test.use({ viewport: { width: 1366, height: 768 } })
 type Json = Record<string, unknown>
 
 async function api(page: Page, method: string, path: string, body?: unknown): Promise<{ status: number; json: Json }> {
-  const token = (await page.context().cookies()).find((c) => c.name === 'XSRF-TOKEN')?.value ?? ''
   const response = await page.request.fetch(path, {
     method,
-    headers: { 'X-XSRF-TOKEN': token, 'Content-Type': 'application/json' },
+    headers: { ...(await apiHeaders(page)), 'Content-Type': 'application/json' },
     data: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await response.text()
