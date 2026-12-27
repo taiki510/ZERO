@@ -3,8 +3,8 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  box, candidate, candidatesRead, checkButton, copyCheck, copyPost, createPost, dateBox, discardPost, docTab, documentRead, earlier, focusKept, haruko2, insert, locked, openRef, openWriting, orders, page, pause, plan, press, pressable, problem, refPane, row, saveButton, savePut, sentField, server500, sheet,
-  squeeze, start, TODAY, type, typeDate, waitPage, writing, type Call, type Desk, type Doc,
+  box, candidate, candidatesRead, checkButton, copyCheck, copyPost, CORRECTING, createPost, dateBox, discardPost, docTab, documentRead, earlier, ELSEWHERE, focusKept, haruko2, insert, json, locked, openRef, openWriting, orders, page, pause, plan, press, pressable, problem, refPane, row, saveButton, savePut, sentField, server500, sheet,
+  squeeze, start, stop, TODAY, type, typeDate, waitPage, writing, type Call, type Desk, type Doc,
 } from './documentKit.test'
 
 vi.setConfig({ testTimeout: 30000 })
@@ -13,7 +13,10 @@ vi.setConfig({ testTimeout: 30000 })
 const AUTO = { timeout: 9000 }
 const rowText = (label: string) => squeeze(row(label).textContent)
 /** 送った保存・写しの expectedRevision が、いつも前の応答の値（1つずつ順に送っている）。 */
-const expectChained = (calls: readonly Call[], from = 1) => expect(calls.map((c) => c.body.expectedRevision)).toEqual(calls.map((_, i) => from + i))
+const expectChained = (calls: readonly Call[], from = 1) => {
+  expect(calls.map((c) => c.body.expectedRevision)).toEqual(calls.map((_, i) => from + i))
+  for (const c of calls) expect([c.body.versionNumber, c.body.attemptNumber]).toEqual([1, 1]) // 見ている下書きの番号（#1306）
+}
 /** 差し込み・外すの保存は、値を何も送らない（6.4 の3）。 */
 const expectNoValue = (c: Call | undefined, key: string) => {
   const f = sentField(c, key)
@@ -326,7 +329,7 @@ describe('DOC-V4・HZ-593 前回の計画から写す', () => {
   })
 })
 
-describe('HZ-110・HZ-004 保存の衝突・失敗・結果が分からない（20.5・DOC-V12）', () => {
+describe('HZ-110・HZ-104 保存の衝突・失敗・結果が分からない（20.5・DOC-V12）', () => {
   it('別の画面で先に保存されていた：入力を残し、見比べるか、保存されている内容に替えるかを選ばせる', async () => {
     const desk = start([plan('doc-1')])
     await openWriting()
@@ -400,7 +403,79 @@ describe('HZ-110・HZ-004 保存の衝突・失敗・結果が分からない（
   })
 })
 
-describe('HZ-013 患者の取り違えの 409：残して止める（20.13）', () => {
+describe('HZ-104・HZ-110 書いている間に、別の画面で確定・破棄された（409 no-open-draft。26.7）', () => {
+  const FINALIZED = 'この文書は、別の画面で先に確定されています（10:18）。入力は残っていますが、保存できません。確定した内容を確かめてください。'
+  const DISCARDED = 'この下書きは、別の画面で破棄されています。入力は残っていますが、保存できません。'
+  const byAuto = async () => undefined // 最後の入力から3秒で、自動の保存が送る
+  const byInsert = async () => insert('58.4')
+  const byCopy = async () => {
+    await openRef(/^前回の計画/)
+    await waitFor(() => expect(copyCheck('指導の内容')).not.toBeNull())
+    fireEvent.click(copyCheck('指導の内容')!)
+    press(/^選んだ欄を写す/, refPane())
+  }
+  it.each<[string, string, (d: Desk) => void, () => Promise<void>, string]>([
+    ['確定', '自動の保存', (d) => d.finalizedElsewhere('doc-1'), byAuto, FINALIZED],
+    ['破棄', '自動の保存', (d) => d.discardedElsewhere('doc-1'), byAuto, DISCARDED],
+    ['確定', '差し込み', (d) => d.finalizedElsewhere('doc-1'), byInsert, FINALIZED],
+    ['確定', '写しの前の保存', (d) => d.finalizedElsewhere('doc-1'), byCopy, FINALIZED],
+    ['確定の後の訂正の書きかけ（revision は同じ。#1306）', '自動の保存', (d) => d.correctedElsewhere('doc-1', 1), byAuto, FINALIZED],
+  ])('%s・%s：入力を読むだけで残して知らせ、保存を繰り返さない', async (state, _op, meanwhile, go, text) => {
+    const desk = start([plan('doc-1'), earlier()])
+    await openWriting()
+    type(box('行動の目標'), '保存できなかった入力')
+    meanwhile(desk)
+    const stored = JSON.stringify(desk.find('doc-1'))
+    await go()
+    await waitFor(() => expect(page()).toContain(squeeze(text)), AUTO)
+    if (state !== '破棄') await waitPage(ELSEWHERE) // 確定されている内容を出す
+    expect(box('行動の目標').value).toBe('保存できなかった入力')
+    expect(locked(box('行動の目標'))).toBe(true)
+    expect(box('達成の目標').value).not.toBe(CORRECTING)
+    expect(page()).not.toMatch(/第\d+版を確定しました/)
+    for (const name of ['下書きを保存する', '内容を確かめて確定する', '下書きを破棄する']) expect(pressable(screen.queryByRole('button', { name })), name).toBe(false)
+    expect(desk.of(copyPost)).toEqual([])
+    const sent = desk.writes().length
+    await pause(3500) // 自動の保存の間隔を超えて待つ
+    expect(desk.writes()).toHaveLength(sent)
+    expect(sent).toBe(1)
+    expect(JSON.stringify(desk.find('doc-1'))).toBe(stored)
+  })
+
+  it('もう保存できない下書きの画面から離れられる。保存を送り直さず、黙って捨てない', async () => {
+    const desk = start([plan('doc-1')])
+    await openWriting()
+    type(box('行動の目標'), '保存できなかった入力')
+    desk.finalizedElsewhere('doc-1')
+    fireEvent.click(saveButton())
+    await waitPage(FINALIZED)
+    press('診察に戻る')
+    const dialog = await screen.findByRole('dialog') // 保存できない入力があるので、離れる前に確かめる（20.4）
+    expect(writing()).toBe(true)
+    fireEvent.click(within(dialog).getAllByRole('button').find((b) => /消|捨て|離れ|移る|診察に戻る/.test(b.textContent ?? ''))!)
+    await waitFor(() => expect(docTab()?.getAttribute('aria-selected')).toBe('true'))
+    expect(desk.of(savePut)).toHaveLength(1)
+  })
+})
+
+describe('HZ-006・HZ-101 前の受付の文書を書いている（20.4）', () => {
+  it('見出しの受付に日付と「（本日の受付ではありません）」が出る。本日の受付には出ない', async () => {
+    const desk = start([plan('doc-1')])
+    await openWriting()
+    expect(page()).not.toContain('本日の受付ではありません')
+    stop()
+
+    const before = start([plan('doc-1')], (d) => {
+      const e = { encounterId: 'e-1', acceptedAt: '2026-12-11T00:55:00Z', serviceDate: '2026-12-11', isToday: false, departmentName: '糖尿病内科' }
+      d.answer(documentRead, () => json({ ...d.document(d.find('doc-1')), encounter: e }), true)
+    })
+    await openWriting()
+    await waitFor(() => expect(page()).toMatch(/2026\/12\/11（金）09:55の受付（本日の受付ではありません）/))
+    expect([...desk.writes(), ...before.writes()]).toEqual([])
+  })
+})
+
+describe('HZ-008・HZ-101 患者の取り違えの 409：残して止める（20.13）', () => {
   it.each<[string, (d: Desk) => Promise<void>]>([
     ['保存の document-context-mismatch', async (d) => {
       d.answer(savePut, () => problem(409, 'document-context-mismatch'))

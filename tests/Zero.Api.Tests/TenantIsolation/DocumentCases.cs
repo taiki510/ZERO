@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using Zero.Api.Tests.Documents;
 
 namespace Zero.Api.Tests.TenantIsolation;
 
@@ -65,7 +66,9 @@ internal abstract class DocumentIsolationCase(string method, string pattern) : I
             "{id}" => pattern.Contains("document-templates", StringComparison.Ordinal) ? [("expectedRevision", 1), ("active", true)] : [("active", true)],
             _ => throw new InvalidOperationException($"{tail} の本文がない"),
         };
-        return values.ToDictionary(v => v.Item1, v => v.Item2);
+        var body = values.ToDictionary(v => v.Item1, v => v.Item2);
+        if (DocumentDraftNumbers.InBodies && (tail is "draft" or "copies" or "finalize")) (body["versionNumber"], body["attemptNumber"]) = (1, 1);
+        return body;
     }
 }
 

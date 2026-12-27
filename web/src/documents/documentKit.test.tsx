@@ -111,8 +111,13 @@ export type Doc = {
   author: { id: string; name: string }
   status: 'draft' | 'finalized' | 'cancelled' | 'discarded'
   revision: number
-  /** 今の版の番号。 */
+  /** 今の版の番号。訂正の下書きの間は、その下書きの版の番号。 */
   number: number
+  /** 下書きの試みの番号（訂正をやめて始め直すと1つ増える）。 */
+  attempt: number
+  /** 訂正の下書きの間だけ：確定している今の版（number - 1）の中身。 */
+  fixed: { cells: Record<string, Cell>; finalizedAt: string | null } | null
+  correctionReason: string | null
   entryDate: string | null
   planRound: { kind: 'initial' | 'continuation'; number: number | null } | null
   cells: Record<string, Cell>
@@ -120,10 +125,11 @@ export type Doc = {
   finalizedAt: string | null
 }
 const templateOf = (d: Pick<Doc, 'kind'>) => TEMPLATES.find((t) => t.kind === d.kind)!
-export const versionIdOf = (d: Doc) => `${d.documentId}-v${d.number}`
+/** 今の確定版の ID（訂正の下書きの間も、確定している方）。 */
+export const versionIdOf = (d: Doc) => `${d.documentId}-v${d.fixed === null ? d.number : d.number - 1}`
 /** 書きかけの療養計画書。必須の欄は埋まっている。 */
 export const plan = (documentId: string, over: Partial<Doc> = {}): Doc => ({
-  documentId, kind: 'care_plan', patient: haruko, encounterId: 'e-1', author: ME, status: 'draft', revision: 1, number: 1, entryDate: TODAY, planRound: { kind: 'continuation', number: 2 },
+  documentId, kind: 'care_plan', patient: haruko, encounterId: 'e-1', author: ME, status: 'draft', revision: 1, number: 1, attempt: 1, fixed: null, correctionReason: null, entryDate: TODAY, planRound: { kind: 'continuation', number: 2 },
   cells: { main_disease: { selected: ['diabetes'] }, goal: { text: '架空の今回の目標' } }, savedAt: '2026-12-12T01:14:00Z', finalizedAt: null, ...over,
 })
 export const letter = (documentId: string, over: Partial<Doc> = {}): Doc => plan(documentId, { kind: 'referral', entryDate: null, planRound: null, cells: { purpose: { text: '架空の紹介の目的' } }, ...over })
@@ -132,6 +138,10 @@ export const earlier = (documentId = 'doc-aug', over: Partial<Doc> = {}): Doc =>
   encounterId: 'e-old', status: 'finalized', entryDate: '2026-08-27', planRound: { kind: 'initial', number: null }, finalizedAt: '2026-08-27T02:00:00Z', savedAt: '2026-08-27T01:50:00Z',
   cells: { main_disease: { selected: ['diabetes'] }, goal: { text: '前回の目標の文' }, behavior_goal: { text: '前回の行動の文' }, focus: { selected: ['diet'] }, guidance: { text: '前回の指導の文' }, achievement: { text: '前回の達成の文' } }, ...over,
 })
+
+/** 別の画面で書いた目標、別の画面の訂正の書きかけ。 */
+export const ELSEWHERE = '別の画面で書いた目標'
+export const CORRECTING = '別の画面の訂正の書きかけ'
 
 export type Call = { method: string; path: string; params: URLSearchParams; body: Json }
 type Answer = Response | Promise<Response>
@@ -169,6 +179,29 @@ export class Desk {
     const d = this.docs.find((x) => x.documentId === id)
     if (d === undefined) throw new Error(`文書 ${id} が台帳にない`)
     return d
+  }
+
+  // ---- 別の画面（別のタブ・別の医師）での操作。この画面には知らせない ----
+
+  /** 別の画面が保存した（目標を書き換え、revision が1つ進む）。 */
+  savedElsewhere(id: string, goal = ELSEWHERE) {
+    const d = this.find(id)
+    Object.assign(d, { cells: { ...d.cells, goal: { text: goal } }, revision: d.revision + 1 })
+  }
+  /** 別の画面が、違う内容で保存して確定した（10:18）。 */
+  finalizedElsewhere(id: string, goal = ELSEWHERE) {
+    this.savedElsewhere(id, goal)
+    Object.assign(this.find(id), { status: 'finalized', finalizedAt: '2026-12-12T01:18:00Z' })
+  }
+  /** 別の画面が破棄した（別の医師も破棄できる）。 */
+  discardedElsewhere(id: string) {
+    this.find(id).status = 'discarded'
+  }
+  /** 別の画面が確定し、続けて訂正を書きかけた。revision は、この画面が見ているものと同じにできる（#1306）。 */
+  correctedElsewhere(id: string, revision: number, goal = CORRECTING) {
+    this.finalizedElsewhere(id)
+    const d = this.find(id)
+    Object.assign(d, { status: 'draft', number: 2, attempt: 1, revision, fixed: { cells: d.cells, finalizedAt: d.finalizedAt }, cells: { ...d.cells, goal: { text: goal } }, correctionReason: '架空の訂正の理由', finalizedAt: null })
   }
 
   // ---- 応答を差し替える・止める（既定では1回だけ） ----
@@ -226,7 +259,7 @@ export class Desk {
     const doc = this.docs.find((x) => versionId.startsWith(`${x.documentId}-v`))
     if (doc === undefined) return undefined
     const number = Number(versionId.slice(versionId.lastIndexOf('v') + 1))
-    return { doc, number, state: doc.status === 'cancelled' ? 'cancelled' : doc.number > number ? 'superseded' : 'current' }
+    return { doc, number, state: doc.status === 'cancelled' ? 'cancelled' : versionIdOf(doc) !== versionId ? 'superseded' : 'current' }
   }
   private sourceBody(s: Source): Json {
     const current = s.state === 'superseded' ? { ...copyBody(s), sourceId: `${s.sourceId}-next`, value: '99.9' } : null
@@ -260,36 +293,38 @@ export class Desk {
     return {
       documentId: d.documentId, patientId: d.patient.patientId, kind: d.kind, title: templateOf(d).title, createdAt: d.savedAt, createdByName: d.author.name,
       encounter: { encounterId: d.encounterId, acceptedAt: e.acceptedAt, serviceDate: e.serviceDate, isToday: e.serviceDate === TODAY, departmentName: '糖尿病内科' },
-      status: d.status, cancelledAt: null, cancelledByName: null,
+      status: d.fixed === null ? d.status : 'finalized', cancelledAt: null, cancelledByName: null,
     }
   }
-  private draftHead = (d: Doc): Json => ({ kind: 'new', authorName: d.author.name, lastSavedAt: d.savedAt, isMine: d.author.id === ME.id, versionNumber: 1, attemptNumber: 1 })
+  private draftHead = (d: Doc): Json => ({ kind: d.fixed === null ? 'new' : 'correction', authorName: d.author.name, lastSavedAt: d.savedAt, isMine: d.author.id === ME.id, versionNumber: d.number, attemptNumber: d.attempt })
   private version = (d: Doc): Json => ({
     versionId: versionIdOf(d), versionNumber: d.number, title: templateOf(d).title, entryDate: d.entryDate, planRound: d.planRound, finalizedAt: d.finalizedAt, finalizedByName: d.author.name, isCurrent: d.status === 'finalized', handoutBlock: null,
     patientDemographicsChanged: [], currentDemographicsVersionId: `v-${d.patient.patientId}`, handoverState: 'undelivered', handoutPrints: [], handovers: [], correctionReason: null, copies: [], notices: [],
   })
-  private hasVersion = (d: Doc) => d.status === 'finalized' || d.status === 'cancelled'
+  private hasVersion = (d: Doc) => d.status === 'finalized' || d.status === 'cancelled' || d.fixed !== null
+  /** 今の確定版の見え方（訂正の下書きの間は、確定している方の中身）。 */
+  private fixedOf = (d: Doc): Doc => (d.fixed === null ? d : { ...d, status: 'finalized', number: d.number - 1, cells: d.fixed.cells, finalizedAt: d.fixed.finalizedAt, fixed: null })
   document(d: Doc): Json {
     return {
       ...this.head(d), paper: null, needsAttention: false,
-      draft: d.status !== 'draft' ? null : { ...this.draftHead(d), revision: d.revision, entryDate: d.entryDate, planRound: d.planRound, correctionReason: null, templateVersionId: templateOf(d).versionId, fields: this.fields(d), notices: this.notices(d) },
-      version: this.hasVersion(d) ? { ...this.version(d), physicianName: d.author.name, fields: this.fields(d), acknowledgements: [] } : null,
+      draft: d.status !== 'draft' ? null : { ...this.draftHead(d), revision: d.revision, entryDate: d.entryDate, planRound: d.planRound, correctionReason: d.correctionReason, templateVersionId: templateOf(d).versionId, fields: this.fields(d), notices: this.notices(d) },
+      version: this.hasVersion(d) ? { ...this.version(this.fixedOf(d)), physicianName: d.author.name, fields: this.fields(this.fixedOf(d)), acknowledgements: [] } : null,
     }
   }
   private ofPatient = (id: string) => this.docs.filter((d) => d.patient.patientId === id)
   counts(patientId: string): Json {
     const mine = this.ofPatient(patientId)
     const drafts = mine.filter((d) => d.status === 'draft')
-    const undelivered = mine.filter((d) => d.status === 'finalized')
+    const undelivered = mine.filter((d) => d.status === 'finalized' || d.fixed !== null)
     return {
-      undelivered: undelivered.length, undeliveredPreviousEncounters: undelivered.filter((d) => ENCOUNTERS[d.encounterId]!.serviceDate !== TODAY).length, inProgress: drafts.length, needsAttention: 0,
+      undelivered: undelivered.length, undeliveredPreviousEncounters: undelivered.filter((d) => ENCOUNTERS[d.encounterId]!.serviceDate !== TODAY).length, inProgress: drafts.filter((d) => d.fixed === null).length, needsAttention: 0,
       draftsByEncounter: [...new Set(drafts.map((d) => d.encounterId))].map((encounterId) => ({ encounterId, drafts: drafts.filter((d) => d.encounterId === encounterId).length })), ...this.countsOver,
     }
   }
   countsBody = (patientId: string): Json => ({ patientId, counts: this.counts(patientId), carePlanReview: this.review[patientId] ?? null })
   listBody = (patientId: string): Json => ({
     ...this.countsBody(patientId), todayEncounters: Object.entries(ENCOUNTERS).filter(([, e]) => e.patient.patientId === patientId && e.serviceDate === TODAY).map(([encounterId, e]) => ({ encounterId, acceptedAt: e.acceptedAt, departmentName: '糖尿病内科' })),
-    documents: this.ofPatient(patientId).map((d) => ({ ...this.head(d), needsAttention: false, draft: d.status === 'draft' ? this.draftHead(d) : null, versions: this.hasVersion(d) ? [{ ...this.version(d), sources: [] }] : [] })),
+    documents: this.ofPatient(patientId).map((d) => ({ ...this.head(d), needsAttention: false, draft: d.status === 'draft' ? this.draftHead(d) : null, versions: this.hasVersion(d) ? [{ ...this.version(this.fixedOf(d)), sources: [] }] : [] })),
   })
   private candidates(d: Doc, before: string | null): Json {
     return {
@@ -369,7 +404,7 @@ export class Desk {
     if (unreviewed.length > 0) return problem(409, 'lab-result-unreviewed', { sources: unreviewed.map(row) })
     const key = (n: Json) => `${String(n.fieldKey)}/${String(n.kind)}/${String(n.observedId)}`
     if (!same(this.notices(d).map(key).sort(), ((b.acknowledged ?? []) as Json[]).map(key).sort())) return problem(409, 'document-notices-unacknowledged', { notices: this.notices(d) })
-    Object.assign(d, { status: 'finalized', finalizedAt: NOW })
+    Object.assign(d, { status: 'finalized', finalizedAt: NOW, fixed: null })
     return json({ versionId: versionIdOf(d), versionNumber: d.number })
   }
 
@@ -397,9 +432,12 @@ export class Desk {
     const d = this.docs.find((x) => x.documentId === op?.[1])
     if (op === null || d === undefined) return none()
     if (b.patientId !== d.patient.patientId || b.encounterId !== d.encounterId) return problem(409, 'document-context-mismatch')
-    if (d.status !== 'draft') return problem(409, 'no-open-draft')
+    // 版・試みの番号は、どの口でも必ず要り、生きている下書きのものでなければ断る（#1306。6.4・6.5）
+    for (const name of ['versionNumber', 'attemptNumber']) if (!Number.isInteger(b[name])) return json({ status: 400, errors: { [name]: ['整数で指定してください'] } }, 400)
+    if (d.status !== 'draft' || b.versionNumber !== d.number || b.attemptNumber !== d.attempt) return problem(409, 'no-open-draft')
     if (op[2] === 'draft/discard') {
-      d.status = 'discarded'
+      if (d.fixed === null) d.status = 'discarded'
+      else Object.assign(d, { status: 'finalized', number: d.number - 1, ...d.fixed, fixed: null })
       return reply({ documentId: d.documentId })
     }
     if (d.author.id !== ME.id) return problem(403, 'not-draft-author')
@@ -423,7 +461,7 @@ export class Desk {
     if (one[2] === '/source-candidates') return json(this.candidates(d, params.get('before')))
     if (one[2] === '/copy-sources')
       return json({ sources: this.ofPatient(d.patient.patientId).filter((x) => x !== d && x.kind === 'care_plan' && x.status === 'finalized').map((x) => ({ ...this.version(x), documentId: x.documentId, fields: this.fields(x) })) })
-    if (one[2] === '/versions') return json({ versions: this.hasVersion(d) ? [this.version(d)] : [] })
+    if (one[2] === '/versions') return json({ versions: this.hasVersion(d) ? [this.version(this.fixedOf(d))] : [] })
     return json(this.document(d))
   }
 
@@ -641,11 +679,17 @@ export async function insert(text: string): Promise<void> {
 export async function openWriting(goal = '架空の今回の目標', p: Person = haruko, title = '療養計画書'): Promise<void> {
   await openExam(p)
   await openDocTab()
+  await continueWriting(title)
+  if (title === '療養計画書') await waitFor(() => expect(box('達成の目標').value).toBe(goal))
+}
+/** X の文書の面で、その題の文書の［続きを書く］を押す。 */
+export async function continueWriting(title: string): Promise<void> {
   await waitFor(() => expect(around(docPane(), /^続きを書く/, title), `「${title}」の［続きを書く］がない`).not.toBeNull())
   press(/^続きを書く/, around(docPane(), /^続きを書く/, title)!)
   await waitFor(() => expect(sheet().querySelector('textarea')).not.toBeNull())
-  if (title === '療養計画書') await waitFor(() => expect(box('達成の目標').value).toBe(goal))
 }
+/** 紹介状（開き終わったことは、紹介の目的の欄で見る）。 */
+export const LETTER_TITLE = '診療情報提供書'
 export const refPane = () => screen.getByRole('region', { name: '参照' })
 /** 前回の計画の、写す欄のチェック（見本では「行動の目標を写す」）。 */
 export const copyCheck = (label: string) => within(refPane()).queryByRole<HTMLInputElement>('checkbox', { name: new RegExp(`^${label}`) })
@@ -690,7 +734,7 @@ describe('#550 E2a 受入テストの部品（偽のサーバー）', () => {
       const r = await desk.fetch(path, { method, body: JSON.stringify(body) })
       return { status: r.status, body: (await r.json()) as Json }
     }
-    const own = { patientId: 'p-1', encounterId: 'e-1' }
+    const own = { patientId: 'p-1', encounterId: 'e-1', versionNumber: 1, attemptNumber: 1 }
     const cells = (over: Record<string, Json> = {}) =>
       CARE.filter(editable).map((s) => ({ fieldKey: s.fieldKey, ...(s.kind === 'text' ? { text: s.fieldKey === 'goal' ? '架空の目標' : '' } : s.kind === 'multi_choice' ? { selected: s.fieldKey === 'main_disease' ? ['diabetes'] : [] } : s.kind === 'value' ? { value: null, value2: null, valueDate: null, source: null } : { checked: false }), ...over[s.fieldKey] }))
     const save = (revision: number, over: Record<string, Json> = {}, more: Json = {}) => send('PUT', '/api/documents/doc-1/draft', { ...own, expectedRevision: revision, entryDate: TODAY, planRound: { kind: 'initial', number: null }, correctionReason: null, fields: cells(over), ...more })
@@ -699,6 +743,8 @@ describe('#550 E2a 受入テストの部品（偽のサーバー）', () => {
 
     await refused(save(1, {}, { patientId: 'p-2' }), 409, 'document-context-mismatch')
     await refused(save(9), 409, 'draft-revision-conflict')
+    for (const other of [{ versionNumber: 2 }, { attemptNumber: 2 }]) await refused(save(1, {}, other), 409, 'no-open-draft')
+    expect((await save(1, {}, { versionNumber: undefined })).status).toBe(400)
     await refused(save(1, { weight: from('w-other') }), 409, 'document-source-not-of-patient')
     await refused(save(1, { hba1c: from('a-new') }), 409, 'lab-result-unreviewed')
     await refused(save(1, { weight: { ...from('w-today'), value: '58.4' } }), 400, 'value-with-source-change')
@@ -716,5 +762,13 @@ describe('#550 E2a 受入テストの部品（偽のサーバー）', () => {
     expect(await finalize(notices, 'q-2')).toEqual(passed)
     await refused(finalize(notices, 'q-3'), 409, 'no-open-draft')
     expect(desk.countsBody('p-1').counts).toMatchObject({ inProgress: 0, draftsByEncounter: [] })
+
+    // 別の画面で確定して訂正を書きかけた：revision が同じでも、第1版を名指しした書き込みは届かない
+    desk.docs.push(plan('doc-3'))
+    desk.correctedElsewhere('doc-3', 1)
+    await refused(send('PUT', '/api/documents/doc-3/draft', { ...own, expectedRevision: 1, fields: cells() }), 409, 'no-open-draft')
+    expect(desk.find('doc-3').cells.goal).toEqual({ text: CORRECTING })
+    expect(desk.document(desk.find('doc-3'))).toMatchObject({ status: 'finalized', draft: { kind: 'correction', versionNumber: 2, attemptNumber: 1, revision: 1 }, version: { versionId: 'doc-3-v1', versionNumber: 1 } })
+    expect(JSON.stringify(desk.document(desk.find('doc-3')).version)).toContain(ELSEWHERE)
   })
 })

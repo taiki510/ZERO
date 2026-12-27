@@ -4,7 +4,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  box, candidatesRead, copyCheck, copyPost, copySourcesRead, discardPost, docPane, documentRead, earlier, finalizeDialog, finalizePost, haruko2, insert, leaveAndEnd, letter, locked, openDocTab, openFinalize, openRef, openWriting, page, pause, plan, press, problem, refPane, saveButton, savePut, sheet, squeeze,
+  box, candidatesRead, continueWriting, copyCheck, copyPost, copySourcesRead, discardPost, documentRead, earlier, finalizeDialog, finalizePost, haruko2, insert, leaveAndEnd, letter, LETTER_TITLE, locked, openDocTab, openFinalize, openRef, openWriting, page, pause, plan, press, problem, refPane, saveButton, savePut, sheet, squeeze,
   start, type, unmount, checkButton, waitPage, writing, type Call, type Desk, type Doc, type Held,
 } from './documentKit.test'
 
@@ -87,6 +87,42 @@ describe.each(['成功', '失敗'] as const)('DOC-V13・HZ-006・HZ-007 前の�
   })
 })
 
+// 患者の照合だけでは止まらない（20.13 の3）。患者だけで照らす作りなら、療養計画書への応答が、同じ患者の紹介状に当たる。
+describe.each(['成功', '失敗'] as const)('DOC-V13・HZ-007 療養計画書への応答（%s）が、同じ患者の紹介状を開いた後に届く', (result) => {
+  it.each(acts.filter((a) => result === '成功' || a.match !== savePut).map((a) => [a.name, a] as const))('%s：窓が開かず、画面が移らず、紹介状の欄・版が変わらない', async (_n, a) => {
+    // 版の番号が療養計画書のものに入れ替わったことが分かるように、紹介状の revision を離しておく
+    const { desk, held } = await begin(a, [letter('doc-l', { revision: 7 })])
+    const end = () => (result === '成功' ? held.release() : held.answer(a.refuse()))
+    await closeAny()
+    press('診察に戻る')
+    await pause(200)
+    const moved = !writing() // 書きかけの保存を待ってから移る作りでは、先に届ける
+    if (!moved) await end()
+    await waitFor(() => expect(writing()).toBe(false))
+    await openDocTab()
+    await continueWriting(LETTER_TITLE)
+    await waitFor(() => expect(box('紹介の目的').value).toBe('架空の紹介の目的'))
+    if (moved) await end()
+    await pause()
+
+    expect(writing()).toBe(true)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(box('紹介の目的').value).toBe('架空の紹介の目的')
+    expect(box('経過').value).toBe('')
+    expect(locked(box('経過'))).toBe(false)
+    const shown = squeeze(sheet().textContent) + [...sheet().querySelectorAll('textarea, input')].map((e) => (e as HTMLInputElement).value).join('')
+    for (const word of ['前の患者の目標', '前の患者に打った文', '前回の指導の文', '58.4', '59.6']) expect(shown, word).not.toContain(squeeze(word))
+    if (moved) expect(page()).not.toContain('を確定しました')
+
+    type(box('経過'), '紹介状に打った文')
+    fireEvent.click(saveButton())
+    await waitFor(() => expect(desk.find('doc-l').cells.course?.text).toBe('紹介状に打った文'))
+    const saved = desk.of(savePut).filter((c) => c.path.includes('doc-l'))
+    expect(saved.map((c) => [c.body.patientId, c.body.encounterId, c.body.versionNumber, c.body.attemptNumber, c.body.expectedRevision])).toEqual([['p-1', 'e-1', 1, 1, 7]])
+    expect(JSON.stringify(desk.find('doc-1').cells)).not.toContain('紹介状に打った文')
+  })
+})
+
 describe('DOC-V13・HZ-110 捨てた書き込みの結果を、黙って消さない（20.13 の5）', () => {
   it('確定の応答が、別の患者を開いた後に届いた：枠で知らせ、前の患者の氏名を出さない', async () => {
     const { held } = await begin(acts.find((a) => a.name === '確定')!, [other()])
@@ -102,10 +138,7 @@ describe('DOC-V13・HZ-110 捨てた書き込みの結果を、黙って消さ�
     await closeAny()
     press('診察に戻る')
     await openDocTab()
-    await waitFor(() => expect(squeeze(docPane().textContent)).toContain('診療情報提供書'))
-    const rows = within(docPane()).getAllByRole('button', { name: '続きを書く' })
-    fireEvent.click(rows.at(-1)!) // 残る下書きは紹介状だけ
-    await waitFor(() => expect(sheet().querySelector('textarea')).not.toBeNull())
+    await continueWriting(LETTER_TITLE)
     await waitFor(() => expect(box('紹介の目的').value).toBe('架空の紹介の目的'))
     await held.release()
     await waitFor(() => expect(page()).toMatch(/療養計画書（.*の受付）の確定の結果を、画面に出しませんでした。/))

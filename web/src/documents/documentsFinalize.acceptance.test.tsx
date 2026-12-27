@@ -3,7 +3,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  box, candidate, checkButton, confirmButton, docTab, documentRead, earlier, finalizeDialog, finalizePost, focusKept, focusText, locked, noticeChecks, openFinalize, openRef, openWriting, page, pause, plan, press, pressable, problem, row, savePut, server500, sheet, squeeze, start, tabText, TODAY, type,
+  box, candidate, checkButton, confirmButton, CORRECTING, docTab, documentRead, earlier, ELSEWHERE, finalizeDialog, finalizePost, focusKept, focusText, locked, noticeChecks, openFinalize, openRef, openWriting, page, pause, plan, press, pressable, problem, row, savePut, server500, sheet, squeeze, start, tabText, TODAY, type,
   waitPage, writing, type Desk, type Doc, type Json,
 } from './documentKit.test'
 
@@ -24,8 +24,24 @@ const DONE = '療養計画書第1版を確定しました（10:20）'
 const CHANGED = '確かめている間に内容が変わりました。もう一度確かめてください。'
 /** 確定していないと言い切る文。結果が分からない間は、どれも出さない。 */
 const DENIED = /確定していません|確定できませんでした/
+/** 確定したのが自分の要求だと言い切る文（第N版を確定しました）。200 が返ったときだけ書く。 */
+const CLAIMED = /第\d+版を確定しました/
+const NOT_THE_WINDOW = '確定の窓で確かめた内容と違うことがあります。確定した内容を確かめてください。'
+const DISCARDED = 'この下書きは、別の画面で破棄されています。入力は残っていますが、保存できません。'
+/** もう書けない下書き：打った入力は読むだけで残り、保存も確定も押せず、自動の保存も送らない（26.7）。 */
+const expectDead = async (desk: Desk, typed: string) => {
+  expect(finalizeDialog()).toBeNull()
+  expect(writing()).toBe(true)
+  expect(box('行動の目標').value).toBe(typed)
+  expect(locked(box('行動の目標'))).toBe(true)
+  for (const name of ['下書きを保存する', '内容を確かめて確定する', '下書きを破棄する']) expect(pressable(screen.queryByRole('button', { name })), name).toBe(false)
+  await focusKept()
+  const sent = desk.writes().length
+  await pause(3500) // 自動の保存の間隔を超えて待つ
+  expect(desk.writes()).toHaveLength(sent)
+}
 
-describe('DOC-V5・HZ-004 窓に出た内容と、確定される版が同じ', () => {
+describe('DOC-V5・HZ-104 窓に出た内容と、確定される版が同じ', () => {
   it('保存してから下書きを読み直し、その1つの応答から窓を作る。写したままの欄・日付なしの値を並べ、読んだ版の番号で確定する', async () => {
     const desk = start([rich(), earlier()])
     await openWriting()
@@ -41,7 +57,7 @@ describe('DOC-V5・HZ-004 窓に出た内容と、確定される版が同じ', 
 
     press('確定する', finalizeDialog()!)
     await waitPage(DONE)
-    expect(desk.of(finalizePost).map((c) => c.body)).toEqual([{ requestId: expect.any(String) as string, patientId: 'p-1', encounterId: 'e-1', expectedRevision: 2, acknowledged: [] }])
+    expect(desk.of(finalizePost).map((c) => c.body)).toEqual([{ requestId: expect.any(String) as string, patientId: 'p-1', encounterId: 'e-1', versionNumber: 1, attemptNumber: 1, expectedRevision: 2, acknowledged: [] }])
     expect(desk.find('doc-1')).toMatchObject({ status: 'finalized', cells: { behavior_goal: { text: '確定の直前に打った文' } } })
   })
 
@@ -145,6 +161,79 @@ describe('DOC-V5・HZ-004 窓に出た内容と、確定される版が同じ', 
     await waitFor(() => expect(focusText()).toContain(DONE))
     await waitFor(() => expect(tabText()).toBe('文書')) // 書いている途中の数が減る
     expect(page()).not.toContain('印刷して渡せます') // 渡す画面は E2b（26.0）
+  })
+})
+
+describe('DOC-V5・HZ-104・HZ-110 確定の窓を開いている間に、その下書きが別の画面で変わった（26.7）', () => {
+  /** 窓を開いた後に、別の画面での操作を起こし、［確定する］を押す。 */
+  const press2 = async (meanwhile: (d: Desk) => void) => {
+    const desk = start([rich(), earlier()])
+    await openWriting()
+    type(box('行動の目標'), '残すべき入力')
+    await openFinalize()
+    meanwhile(desk)
+    press('確定する', finalizeDialog()!)
+    return desk
+  }
+
+  it('違う内容で保存されていた（409 draft-revision-conflict）：確定の要求は1回だけで、下書きのまま。重なりを知らせ、入力が残る', async () => {
+    const desk = await press2((d) => d.savedElsewhere('doc-1'))
+    await waitPage('この下書きは、別の画面で先に保存されています。入力は残っています。')
+    await pause()
+    expect(finalizeDialog()).toBeNull()
+    expect(desk.of(finalizePost)).toHaveLength(1) // 新しい revision を読み直して、自動で送り直さない
+    expect(desk.find('doc-1')).toMatchObject({ status: 'draft', cells: { goal: { text: ELSEWHERE } } })
+    expect(box('行動の目標').value).toBe('残すべき入力')
+    expect(box('達成の目標').value).toBe(goal.text)
+    expect(locked(box('行動の目標'))).toBe(false)
+    expect(page()).not.toMatch(CLAIMED)
+    await focusKept()
+  })
+
+  it('違う内容で確定されていた（409 no-open-draft）：「確定しました」と書かず、確定されている内容を出して確かめさせる', async () => {
+    const desk = await press2((d) => d.finalizedElsewhere('doc-1'))
+    await waitPage('この文書は、別の画面で先に確定されています（10:18）。')
+    await waitPage(NOT_THE_WINDOW)
+    await waitPage(ELSEWHERE)
+    expect(page()).not.toMatch(CLAIMED)
+    expect(desk.of(finalizePost)).toHaveLength(1)
+    expect(desk.find('doc-1').cells.goal?.text).toBe(ELSEWHERE)
+    await expectDead(desk, '残すべき入力')
+  })
+
+  it('別の医師に破棄されていた（409 no-open-draft）：破棄されたことを知らせる', async () => {
+    const desk = await press2((d) => d.discardedElsewhere('doc-1'))
+    await waitPage(DISCARDED)
+    expect(page()).not.toMatch(CLAIMED)
+    expect(page()).not.toContain('先に確定されています')
+    expect(desk.of(finalizePost)).toHaveLength(1)
+    await expectDead(desk, '残すべき入力')
+  })
+
+  it('確定され、訂正が書きかけだった（revision は同じ。#1306）：窓を開いたときの番号のまま送り、見ていない訂正の書きかけを確定しない', async () => {
+    const desk = await press2((d) => d.correctedElsewhere('doc-1', d.find('doc-1').revision))
+    await waitPage('この文書は、別の画面で先に確定されています（10:18）。')
+    await waitPage(ELSEWHERE)
+    expect(desk.of(finalizePost).map((c) => [c.body.versionNumber, c.body.attemptNumber])).toEqual([[1, 1]])
+    expect(desk.find('doc-1')).toMatchObject({ status: 'draft', number: 2, cells: { goal: { text: CORRECTING } }, correctionReason: '架空の訂正の理由' })
+    expect(page()).not.toMatch(CLAIMED)
+    expect(box('達成の目標').value).toBe(goal.text) // 訂正の書きかけを、第1版の欄に入れない
+    await expectDead(desk, '残すべき入力')
+  })
+})
+
+describe('DOC-V13・HZ-008・HZ-101 確定が患者の取り違えの 409：窓を閉じ、残して止める（20.13・26.7）', () => {
+  it.each(['document-context-mismatch', 'document-source-not-of-patient'])('%s：欄は読むだけ、自動の保存が止まり、［患者を開き直す］だけを置く', async (code) => {
+    const desk = start([rich(), earlier()], (d) => d.answer(finalizePost, () => problem(409, code)))
+    await openWriting()
+    type(box('行動の目標'), '残すべき入力')
+    await openFinalize()
+    press('確定する', finalizeDialog()!)
+    await waitPage('の患者か受付が合いません。確定していません。')
+    expect(screen.getByRole('button', { name: '患者を開き直す' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /確定されたか確かめる|もう一度/ })).toBeNull()
+    expect(desk.of(finalizePost)).toHaveLength(1)
+    await expectDead(desk, '残すべき入力')
   })
 })
 
@@ -254,7 +343,7 @@ describe('DOC-V7・HZ-586・HZ-593 知らせを1件ずつ確かめ、変わっ�
   })
 })
 
-describe('DOC-V12・HZ-004 確定の結果が分からない間（26.4）', () => {
+describe('DOC-V12・HZ-104 確定の結果が分からない間（26.4）', () => {
   /** 確定を送り、応答だけを失う。effect が真なら、サーバーでは確定している。 */
   const unknown = async (effect: boolean, prepare: (d: Desk) => void = () => undefined) => {
     const desk = start([rich(), earlier()], (d) => { prepare(d); d.lose(finalizePost, effect) })
@@ -309,20 +398,61 @@ describe('DOC-V12・HZ-004 確定の結果が分からない間（26.4）', () =
     press('確定されたか確かめる')
     await waitFor(() => expect(desk.of(finalizePost)).toHaveLength(2))
     await pause()
-    // 読み直した状態で答えてよい（確定済みと出る）。言い切ってはいけないのは「していない」と、読めないのに「した」
+    // 自分の要求に 200 が返っていないので、読み直して確定済みでも「確定しました」とは書かない（別の画面が違う内容で確定したこともある。HZ-104）
     expect(page()).not.toMatch(DENIED)
-    const unsure = /確定できたか(分かりません|確かめられませんでした)/.test(page())
-    expect(state === '確定していた' ? page().includes(DONE) || unsure : unsure && !page().includes(DONE)).toBe(true)
+    expect(page()).not.toMatch(CLAIMED)
+    if (state === '確定していた') {
+      expect(page()).toContain('この文書は確定されています（10:20）。別の画面で確定したこともあるので、確定した内容を確かめてください。')
+      expect(page()).toContain(goal.text)
+    } else expect(page()).toMatch(/確定できたか(分かりません|確かめられませんでした)/)
     expect(desk.docs.filter((d) => d.encounterId === 'e-1')).toHaveLength(1)
   })
 
-  it('確かめ直しが 409 no-open-draft：読み直した状態（確定済み）で答える', async () => {
-    const desk = await unknown(true)
-    desk.answer(finalizePost, () => problem(409, 'no-open-draft'))
+  // 自分の確定が届いていれば、本物のサーバーは同じ requestId に 200 を返す。409 no-open-draft になるのは、届かないうちに下書きが別の画面で終わったとき（DocumentService.FinalizeAsync）
+  it('届かないうちに、別の画面が違う内容で確定していた：確かめ直しは 409 no-open-draft。「確定しました」と書かず、確定されている内容を出して確かめさせる', async () => {
+    const desk = await unknown(false)
+    desk.finalizedElsewhere('doc-1')
     press('確定されたか確かめる')
-    await waitPage('第1版を確定しました')
-    expect(page()).not.toMatch(DENIED)
+    await waitPage('この文書は、別の画面で先に確定されています（10:18）。')
+    await waitPage(NOT_THE_WINDOW)
+    await waitPage(ELSEWHERE) // 確定されている内容
+    expect(page()).not.toMatch(CLAIMED)
+    expect(page()).not.toMatch(/確定できたか分かりません/) // もう分かっている
     expect(desk.of(finalizePost)).toHaveLength(2)
+    expect(desk.of(finalizePost)[1]!.body).toEqual(desk.of(finalizePost)[0]!.body)
+    await expectDead(desk, '')
+  })
+
+  it('届かないうちに、別の医師が破棄していた：「確定しました」とも「分かりません」のままともせず、破棄されたことを知らせる', async () => {
+    const desk = await unknown(false)
+    desk.discardedElsewhere('doc-1')
+    press('確定されたか確かめる')
+    await waitPage(DISCARDED)
+    expect(page()).not.toMatch(CLAIMED)
+    expect(page()).not.toMatch(/確定できたか分かりません|確定されています/)
+    await expectDead(desk, '')
+  })
+
+  it('届かないうちに、別の画面が確定して訂正を書きかけていた（revision は同じ。#1306）：訂正の書きかけを確定せず、欄にも出さない', async () => {
+    const desk = await unknown(false)
+    desk.correctedElsewhere('doc-1', desk.find('doc-1').revision)
+    press('確定されたか確かめる')
+    await waitPage('この文書は、別の画面で先に確定されています（10:18）。')
+    expect(page()).not.toMatch(CLAIMED)
+    expect(box('達成の目標').value).not.toBe(CORRECTING)
+    expect(desk.find('doc-1')).toMatchObject({ status: 'draft', number: 2, cells: { goal: { text: CORRECTING } } })
+    await expectDead(desk, '')
+  })
+
+  it('届かないうちに、別の画面が保存していた：確かめ直しは 409 draft-revision-conflict。新しい番号で送り直さず、重なりを知らせる', async () => {
+    const desk = await unknown(false)
+    desk.savedElsewhere('doc-1')
+    press('確定されたか確かめる')
+    await waitPage('この下書きは、別の画面で先に保存されています。')
+    expect(page()).not.toMatch(CLAIMED)
+    expect(desk.of(finalizePost)).toHaveLength(2)
+    expect(desk.of(finalizePost)[1]!.body).toEqual(desk.of(finalizePost)[0]!.body)
+    expect(desk.find('doc-1')).toMatchObject({ status: 'draft', cells: { goal: { text: ELSEWHERE } } })
   })
 
   it('届いていなかった確定の確かめ直しが 409 lab-result-unreviewed：頭を「確定できたか確かめられませんでした。」にし、読み直して下書きのままなら、また書ける', async () => {
