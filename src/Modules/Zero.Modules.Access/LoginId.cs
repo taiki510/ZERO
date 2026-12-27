@@ -14,9 +14,17 @@ internal sealed partial record LoginId
     /// <summary>DB の CHECK 制約と同じ正規表現。</summary>
     internal const string Pattern = "^[a-z0-9][a-z0-9._-]{2,63}$";
 
+    internal const string SharingError = "この利用者IDは、何人かで共有するものに見えます。1人ずつの利用者IDにしてください（例：姓と名を点でつなぐ）。";
+
     private LoginId(string value) => Value = value;
 
     public string Value { get; }
+
+    /// <summary>
+    /// 共有を思わせる利用者IDか（docs/specs/staff-administration.md 6.2、NFR-010 の1）。全体が役割の名前か、その後ろに数字だけを付けたもの。
+    /// 新しく作るとき（登録の口と --create-initial-admin）だけ断る。ログインと取り込みでは見ない（既にある人が入れなくなり、正しい書き出しが戻せなくなる）。
+    /// </summary>
+    public bool SuggestsSharing => Shared().IsMatch(Value);
 
     public static bool TryParse(string? text, [NotNullWhen(true)] out LoginId? id)
     {
@@ -38,4 +46,7 @@ internal sealed partial record LoginId
 
     [GeneratedRegex(Pattern, RegexOptions.CultureInvariant)]
     private static partial Regex Format();
+
+    [GeneratedRegex(@"^(admin|administrator|root|guest|user|system|operator|support|staff|doctor|nurse|reception)[0-9]*\z", RegexOptions.CultureInvariant)]
+    private static partial Regex Shared();
 }

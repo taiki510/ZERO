@@ -12,12 +12,13 @@ namespace Zero.Modules.Access;
 /// <summary>
 /// 職員の職種のAPI（REQ-701 の3・4）。管理者の職種を持つ職員だけが使える（操作 <see cref="Operation.StaffRolesUpdate"/>・<see cref="Operation.StaffRolesRead"/>）。
 /// 別の医療機関の職員を指しても、存在しない職員と同じ 404 にする（REQ-703 の2）。
-/// 職種は、申請と承認を経て変わる（NFR-009、#84 の実装B、staff-administration.md 4.3・4.4）。変更は記録に残す（申請者・承認者・日時・前後・理由）。
+/// 職員の登録（#84 の実装C）は <see cref="StaffRegistrationEndpoints"/>。職種は、申請と承認を経て変わる（NFR-009、#84 の実装B、staff-administration.md 4.3・4.4）。変更は記録に残す（申請者・承認者・日時・前後・理由）。
 /// </summary>
 internal static class StaffEndpoints
 {
     public static void Map(IEndpointRouteBuilder api)
     {
+        api.MapPost("/admin/staff", StaffRegistrationEndpoints.RegisterAsync).RequireOperation(Operation.StaffManage);
         var staff = api.MapGroup("/admin/staff/{staffId}");
         staff.MapPut("/roles", ChangeRolesAsync).RequireOperation(Operation.StaffRolesUpdate);
         staff.MapGet("/roles/history", HistoryAsync).RequireOperation(Operation.StaffRolesRead);
@@ -54,9 +55,25 @@ internal static class StaffEndpoints
     /// <summary>本文 <c>{ "roles": ["nurse", ...], "reason": "…", "rolesRevision": 0 }</c>。3つとも必須。職種は1つ以上、重ならない既知の名前。理由は1〜500文字。</summary>
     private static bool TryReadRolesBody(JsonElement body, out IReadOnlySet<StaffRole> roles, out string reason, out int revision, out Dictionary<string, string[]> errors)
     {
-        var parsed = new HashSet<StaffRole>();
-        roles = parsed;
         errors = RequestBody.Check(body, "{ roles, reason, rolesRevision }", "roles", "reason", "rolesRevision");
+        roles = ReadRoles(body, errors);
+        if (!TryReadReason(body, out reason))
+        {
+            errors["reason"] = [ReasonError];
+        }
+
+        if (!RequestBody.TryReadRevision(body, "rolesRevision", out revision))
+        {
+            errors["rolesRevision"] = ["いま見えている職種の版番号を、0以上の整数で指定してください。"];
+        }
+
+        return errors.Count == 0;
+    }
+
+    /// <summary>本文の <c>roles</c>：1つ以上、重ならない既知の名前。違えば <paramref name="errors"/> に足す（登録と職種の変更で同じ決まり）。</summary>
+    internal static IReadOnlySet<StaffRole> ReadRoles(JsonElement body, Dictionary<string, string[]> errors)
+    {
+        var parsed = new HashSet<StaffRole>();
         if (RequestBody.Property(body, "roles") is not { ValueKind: JsonValueKind.Array } list || list.GetArrayLength() == 0)
         {
             errors["roles"] = ["職種を1つ以上、名前の配列で指定してください。職種を外して無権限にする操作は、利用停止か無効化で行います。"];
@@ -79,17 +96,7 @@ internal static class StaffEndpoints
             }
         }
 
-        if (!TryReadReason(body, out reason))
-        {
-            errors["reason"] = [ReasonError];
-        }
-
-        if (!RequestBody.TryReadRevision(body, "rolesRevision", out revision))
-        {
-            errors["rolesRevision"] = ["いま見えている職種の版番号を、0以上の整数で指定してください。"];
-        }
-
-        return errors.Count == 0;
+        return parsed;
     }
 
     internal static readonly string ReasonError =

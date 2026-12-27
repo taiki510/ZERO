@@ -92,7 +92,6 @@ public sealed class Issue84RegistrationExportTests : TenantExportTestBase
     [InlineData("approved-as-admin-disabling-requested-suspended-resumed-then-approved")]
     [InlineData("approved-role-changed-while-suspended")]
     [InlineData("dual-role-applied-at-once-then-suspended-disabled-and-returned")]
-    [Trait("Status", "Pending")]
     [Trait("Req", "SA-14")]
     [Trait("Req", "SA-21")]
     public async Task SA70_part_C_a_registration_with_other_operations_in_between_survives_the_round_trip(string sequence)
@@ -192,7 +191,6 @@ public sealed class Issue84RegistrationExportTests : TenantExportTestBase
     // ---- 登録した人のすべての状態 ----
 
     [Fact]
-    [Trait("Status", "Pending")]
     [Trait("Req", "SA-23")]
     [Trait("Req", "NFR-010-1")]
     public async Task SA70_part_C_people_registered_through_the_api_in_every_state_survive_with_the_person_who_registered_them()
@@ -267,7 +265,6 @@ public sealed class Issue84RegistrationExportTests : TenantExportTestBase
     // ---- 細工と、古い形の版 ----
 
     [Fact]
-    [Trait("Status", "Pending")]
     public async Task SA70_part_C_a_person_registered_by_somebody_who_is_not_in_the_export_is_rejected_and_nothing_is_written()
     {
         var w = await WorldAsync();
@@ -289,7 +286,6 @@ public sealed class Issue84RegistrationExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     public async Task SA70_part_C_a_person_registered_by_somebody_who_was_not_an_admin_is_imported_as_it_is()
     {
         // 登録した時点の職種は確かめない（14節）。確かめると、時計の戻りや古い版から来た正しい書き出しを拒みうる
@@ -309,7 +305,6 @@ public sealed class Issue84RegistrationExportTests : TenantExportTestBase
     }
 
     [Fact]
-    [Trait("Status", "Pending")]
     public async Task SA70_part_C_an_export_of_the_version_before_registrations_is_read_with_nobody_as_the_person_who_registered()
     {
         var w = await WorldAsync();

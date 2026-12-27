@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Access;
 /// </summary>
 [Trait("Issue", "84")]
 [Trait("Req", "SA-25")]
-[Trait("Status", "Pending")]
 public sealed class Issue84SecondFactorVerificationTests : Issue84RegistrationTestBase
 {
     private const string Method = "対面で職員証を確認（試験）";

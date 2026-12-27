@@ -287,7 +287,7 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 
 ### 5.7 利用者だけの行を作らせない
 
-`user_account` に、コミットのときに確かめる制約トリガー（DEFERRABLE INITIALLY DEFERRED）を置き、同じ医療機関に対応する `staff` の行がなければ拒む。登録・運用者のコマンド・取り込みは、どれも同じトランザクションで職員も作る。実装Cで、今あるデータと試験の準備にこれに反するものがないかを先に照会で確かめる。
+`user_account` に、コミットのときに確かめる制約トリガー（DEFERRABLE INITIALLY DEFERRED）を置き、同じ医療機関に対応する `staff` の行がなければ拒む。登録・運用者のコマンド・取り込みは、どれも同じトランザクションで職員も作る。今あるデータについての扱いは 21.4節。
 
 ### 5.8 そのほかの表
 
@@ -464,7 +464,7 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 
 1. 管理者Aが登録する（`not_issued`）。
 2. 管理者Aがパスワードを再設定して仮のパスワードを渡し、管理者Bが2つ目の要素を登録する（または逆）。同じ人が両方を行うのは、今の歯止めで 409 になる。ほかに数える管理者がいなければ、1人で両方できる。
-3. 両方がそろった操作と同じトランザクションで `active` にする（`CompleteReissueIfReady` を `not_issued` にも当てる）。
+3. 両方がそろった操作と同じトランザクションで `active` にする（取り込みの再発行と同じ `CredentialStatuses.CompleteIfReady` を `not_issued` にも当てる）。
 4. 本人がログインし、パスワードを変える（今の `must_change_password`）。
 
 職種の承認と2は、どちらが先でもよい。承認の前にログインしても、できることはない。
@@ -1177,6 +1177,18 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 
 - **`credentialRevision` の上限の往復の限界**：取り込みは版を1つ進めるので、上限（1,000,000,000）ちょうどの書き出しは1回だけ入り、入れた先からの次の書き出しは `value.out_of_range` で拒まれる。上限をどこに置いても、ちょうどの値では同じになる。操作では届かない値なので限界として認め、`Issue84RegistrationExportTests.SA70_the_largest_accepted_credential_revision_…` で固定した。
 - 運用者のコマンドが鍵を出すとき（`--create-initial-admin`・`--reissue-imported-admin`、実装Dの `--recover-admin`）に `second_factor_change` に行を足すかは、決めていない（5.8 は運用者の行を許すが、登録には本人確認の方法が必須で、今のコマンドは方法を受け取らない）。実装Cでは、API の操作だけを試す。
+
+### 21.4 実装Cで決めたこと
+
+| 決めたこと | 試験 |
+| --- | --- |
+| `staff` の `user_id`・`registered_by`・`register_request_id`・`created_at` は、作った後に、どの接続からも書き換えられない（トリガー `trg_staff_origin_immutable`、SQLSTATE `42501`）。アプリの利用者は、職種を変えるために `staff` の UPDATE を持つので、権限だけでは止まらない。`user_id` を付け替えて職員のない利用者を残す道（5.7 のトリガーは `user_account` の側だけを見る）もふさぐ | `Issue84RegistrationDecidedInImplementationTests.Who_registered_a_person_cannot_be_rewritten_…` |
+| 送り直しで返す申請は、登録と同じ時刻・同じ人の、版0からの申請（同じ時刻に出し直したものがあれば、先に作ったほう）で見つける。申請を指す列は足さない | `….Sending_a_registration_again_returns_its_own_request_…`、`Issue84ApprovalOrderIndependenceTests.SA30_any_order_with_registrations_…` |
+| 職員のない利用者のいる書き出しは、取り込みで `access.user_without_staff`（利用者の行の `id`）として断る。DB のトリガーもコミットで断るが、行を指せない | `Issue84RegistrationImportRulesTests` |
+| 登録の口の 201・200 には、いつも `approversAvailable` と `selfApproval` を入れる。承認待ちでなければ `approversAvailable` は `null` | `Issue84RegistrationTests.SA12_the_first_role_…` |
+| 今ある「職員のない利用者」は、移行で探さず、止めない。制約トリガーは、置いた後に書いた行だけを見る。利用者を作る道は、`--create-initial-admin`・取り込み・開発用の種で、どれも前から職員と一緒に作っているので、残っていない見込み。残っていれば、その人は職種がなく何もできず、次の書き出しの取り込みで止まる | 試験なし（推測） |
+
+- 取り込んだ先で、登録した人のいる行は `registered_by` だけを持つ。同じ `requestId` をもう一度送ると、送り直しでなく新しい登録になり、利用者IDの重なりで 409 `login-id-taken` になる（2人にはならない）。
 
 ## 22. 未決事項・別のチケットの候補
 

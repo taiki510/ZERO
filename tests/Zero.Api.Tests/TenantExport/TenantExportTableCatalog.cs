@@ -51,13 +51,14 @@ internal static class TenantExportTableCatalog
 
         ["access.__ef_migrations_history"] = NotTenantData(Migrations),
         ["access.user_account"] = Exported("access.user"), // 一部の列だけ（書き出さない列は TenantExportTestBase.InScope）
-        ["access.staff"] = Same("access.staff"),
+        ["access.staff"] = Same("access.staff"), // 登録の要求の番号は書き出さない（TenantExportTestBase.InScope）
         ["access.staff_role_change"] = Same("access.staff_role_change"),
         ["access.user_usage_change"] = Same("access.user_usage_change"),
         ["access.staff_change_request"] = Same("access.staff_change_request"),
         ["access.staff_change_decision"] = Same("access.staff_change_decision"),
         ["access.session"] = NotExported("sessions"),
         ["access.password_reset"] = NotExported("credentials"),
+        ["access.second_factor_change"] = NotExported("credentials"), // #84 の実装C。取り込んだ先では、2つ目の要素を登録し直す（staff-administration.md 14節）
         ["access.login_source_state"] = NotExported("transient_state"),
         ["access.login_source_cleanup"] = NotExported("transient_state"),
         ["access.auth_event"] = Excluded("auth_history"),

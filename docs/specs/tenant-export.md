@@ -222,12 +222,12 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | --- | --- | --- |
 | `tenancy.tenant` | 書き出す（目録） | 目録の `tenant`（ID、コード、表示名、作った日時）。状態は書かない（取り込み先では、取り込みが終わってから有効にする） |
 | `access.user_account` | 一部を書き出す | `access.user`：ID、利用者ID（ログインに使う名前）、氏名、作った日時、利用状態とその版番号・資格情報の版番号・最後のログイン（版36から。32節）。書き出さない列：`password_hash`、`must_change_password`、`temporary_until`、`temporary_issued_by`、`second_factor_secret`・`second_factor_enrolled_by`・`second_factor_last_step`、`unfamiliar_failure_count`・`unfamiliar_window_started_at`・`unfamiliar_locked_until`（認証のデータ）と、6.3節で足す `credential_status`（取り込み先で決まる状態）。取り込みでは、再発行を待つ状態（6.3節）の値で作り直す |
-| `access.staff` | 書き出す | `access.staff` |
+| `access.staff` | 書き出す（登録した人は版39から。35節） | `access.staff`。書き出さない列：`register_request_id`（登録の送り直しの照らしにだけ使う番号） |
 | `access.staff_role_change` | 書き出す | `access.staff_role_change` |
 | `access.user_usage_change` | 書き出す（版36から。32節） | `access.user_usage_change` |
 | `access.staff_change_request`・`access.staff_change_decision` | 書き出す（版38から。34節） | `access.staff_change_request`・`access.staff_change_decision` |
 | `access.approval_policy`・`access.approval_policy_change` | 範囲外（設定） | 取り込んだ先は「兼務を認めない」から始める（`staff-administration.md` 14節） |
-| `access.session`、`access.password_reset`、`access.login_source_state`、`access.login_source_cleanup` | 書き出さない | 一時的な状態・認証のデータ |
+| `access.session`、`access.password_reset`、`access.second_factor_change`、`access.login_source_state`、`access.login_source_cleanup` | 書き出さない | 一時的な状態・認証のデータ |
 | `access.auth_event`、`access.authorization_denial` | v1 の範囲外 | 認証と認可の出来事の履歴。監査の記録庫と同じ扱いにするかを M4 で決める（12節の1） |
 | `access.auth_setting`、`access.permission_setting`、`access.permission_setting_change`、`audit.setting_change` | v1 の範囲外 | 医療機関の設定。設定の書き出しは、設定の画面を含めて M4 で範囲に足す。v1 の取り込み先は既定の設定で動く |
 | `patients.patient` | 書き出す | `patients.patient` |
@@ -355,8 +355,8 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | 項目の種類 | 項目（JSON の名前） | 並べ方 |
 | --- | --- | --- |
 | `access.user` | `id`, `loginId`, `displayName`, `createdAt`。版36から `usageStatus`, `usageRevision`, `credentialRevision`, `lastLoginAt`（null あり） | `id` |
-| `access.staff` | `id`, `userId`, `roles`（文字列の配列。保存の順のまま）, `createdAt` | `id` |
-| `access.staff_role_change` | `id`, `staffId`, `changedBy`（利用者ID）, `changedAt`, `rolesBefore`, `rolesAfter`, `reason`。版38から `changeRequestId`・`approvedBy`（利用者ID）・`approvalKind`。`access.staff` にも版38から `rolesRevision` | `id` |
+| `access.staff` | `id`, `userId`, `roles`（文字列の配列。保存の順のまま）, `createdAt`。版38から `rolesRevision`。版39から `registeredBy`（利用者ID。運用者が作った人は null） | `id` |
+| `access.staff_role_change` | `id`, `staffId`, `changedBy`（利用者ID）, `changedAt`, `rolesBefore`, `rolesAfter`, `reason`。版38から `changeRequestId`・`approvedBy`（利用者ID）・`approvalKind` | `id` |
 | `access.staff_change_request`（版38から） | `id`, `kind`, `staffId`, `baseRoles`, `baseRolesRevision`, `baseUsageRevision`, `requestedRoles`, `settingKey`, `baseSettingRevision`, `baseSettingValue`・`requestedSettingValue`（JSON の文字列表現）, `basePolicyRevision`, `reason`, `requesterUsageRevision`, `requesterRolesRevision`, `requesterCredentialRevision`, `requestedBy`（利用者ID）, `requestedAt`, `expiresAt` | `id` |
 | `access.staff_change_decision`（版38から） | `changeRequestId`, `outcome`, `requestedBy`・`decidedBy`（利用者ID）, `decidedAt`, `approvalKind`, `reason` | `changeRequestId` |
 | `access.user_usage_change`（版36から） | `id`, `userId`, `revision`, `statusBefore`, `statusAfter`, `actorKind`, `changedBy`（利用者ID。運用者なら null）, `approvalKind`, `changeRequestId`, `approvedBy`, `reason`, `changedAt` | `id` |
@@ -430,6 +430,7 @@ M2.5 の後に列が足された表（`encounter.identityLinkAcknowledged` な�
 - 版36（#84。はじめ版35で作ったが、#550 の C が版35を先に使ったので、その次。`staff-administration.md` 14節）：利用者の行（`access/user.ndjson`）に `usageStatus`・`usageRevision`・`credentialRevision`・`lastLoginAt` を、項目の種類 `access/user_usage_change.ndjson`（利用状態の変更の履歴）を足した。読める版は `[1, …, 36]`。版35以下の書き出しは、全員を有効・版0・履歴なし・最後のログインなしとして読む（その版には利用停止がなかったので、知らせは出さない）。版35以下を名乗りながらこれらを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 32節。
 - 版37（#550 の D。はじめ版36で作ったが、#84 が版36を先に使ったので、その次。`documents.md` 7.4.4）：記録の版の印刷の2つの項目の種類（`records/record_version_print.ndjson`・`record_version_print_lab_link.ndjson`）を足した。読める版は `[1, …, 37]`。版36以下の書き出しでは0件として読む（印刷の操作はこの版と同時に作ったので、知らせは出さない）。版36以下を名乗りながらこれらを持つ書き出しは、知らない項目の種類として拒む。中身と取り込みの確かめは 33節。
 - 版38（#84 の実装B。`staff-administration.md` 14節）：権限の変更の申請と決定の2つの項目の種類（`access/staff_change_request.ndjson`・`staff_change_decision.ndjson`）と、職員の `rolesRevision`、職種の変更の履歴の `changeRequestId`・`approvedBy`・`approvalKind` を足した。読める版は `[1, …, 38]`。版37以下の書き出しは、職種の変更をすべて「申請と承認の仕組みより前」（`before_approval`）、`rolesRevision` を履歴の行数、申請と決定を0件として読む（その版には申請がなかったので、知らせは出さない）。版37以下を名乗りながらこれらを持つ書き出しは、知らない項目・項目の種類として拒む。取り込みの確かめは 34節。
+- 版39（#84 の実装C。`staff-administration.md` 14節）：職員の `registeredBy`（API で登録した管理者）を足した。読める版は `[1, …, 39]`。版38以下の書き出しは、だれが登録したか分からないもの（null）として読む。版38以下を名乗りながらこの項目を持つ書き出しは、知らない項目として拒む。取り込みの確かめは 35節。
 - 版5（#434、BL-8。実装の PR で入れる予定）：会計連携の自動の処理の3つの項目の種類（`billing_link.auto_send_request`・`auto_send_outcome`・`auto_resend_stop`）と、送信・試行・照合の実行の主体の種類の項目（`requestedByKind`・`startedByKind`・`initiator`）と、受付の遷移の主体の種類 `reception.encounter_status_change.changedByKind`（`staff`・`system`）を足す。版1〜4の行の主体の種類は `staff` として読む。`billing_link.status_changed_by_mismatch` は主体の種類の対応を確かめる形に変わり、設定の変更の記録の値はキーごとに確かめ、取り込みは自動の処理を止める行（`imported`・`tenant-imported`）を足す。中身と取り込みの確かめは `docs/specs/billing-automation.md` 15.3。
 
 ## 6. 書き出しと取り込みの流れ
@@ -2766,3 +2767,18 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 **確かめないもの**：兼務・権限の設定の承認済みの申請に対の履歴があるか（行き先の履歴が範囲外）、申請と決定の時刻の前後、決定が期限の前か、申請者が今も管理者か、無効化・戻しを承認した人のその時点の職種（32節と同じ理由）。
 
 **試験**：受入 `Issue84ApprovalExportTests`（往復、足す前の版、食い違い19件、資格情報の版番号の上限）、実装 `Issue84ApprovalImportRulesTests`（規則の符号と項目、時計が戻った書き出し、申請と承認の間に停止・解除を挟んだ無効化の往復、間に無効・戻しを挟んだ細工）。
+
+## 35. 職員を登録した人を範囲に足す（#84 の実装C）
+
+`staff-administration.md` 14節のうち、実装C（登録）の分。版39。`access.staff` に `registeredBy`（API で登録した管理者の利用者ID）を足す。欠けると、取り込んだ先で、誰がその人を登録したかをたどれなくなる（NFR-010 の3）。
+
+| 確かめ | 規則の符号 |
+| --- | --- |
+| 登録した人が、書き出しの中にいる | `reference.missing` |
+| どの利用者にも、対応する職員がある（版によらず確かめる。利用者の行の `id` を指す） | `access.user_without_staff` |
+
+**確かめないもの**：登録した人の、登録した時点や今の職種（正しい書き出しを、時計の戻りや古い版のために拒まない）。氏名・利用者IDの、登録の口だけの決まり（氏名の40文字・見えない文字・共有を思わせる利用者ID。前からいる人の書き出しを戻せなくなる）。
+
+**書き出さないもの**：`register_request_id`（取り込んだ先では、前の送り直しは新しい登録として扱われ、利用者IDの重なりで断られる）、`access.second_factor_change`（認証のデータ。`password_reset` と同じ）、資格情報の状態（`not_issued` の人も、取り込むと `awaiting_reissue` になる）。
+
+**試験**：受入 `Issue84RegistrationExportTests`（登録と承認の間に別の操作を挟んだ往復13とおり、どの状態の人も残る往復、指す人のいない細工、足す前の版、登録の口なら断る氏名・利用者IDの往復）、実装 `Issue84RegistrationImportRulesTests`（職員の行を1つ抜いた書き出し）。

@@ -12,7 +12,6 @@ namespace Zero.Api.Tests.Access;
 /// 登録した人が入れるまで（資格情報）は <see cref="Issue84RegistrationCredentialTests"/>。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84RegistrationTests : Issue84RegistrationTestBase
 {
     protected override void ConfigureHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)

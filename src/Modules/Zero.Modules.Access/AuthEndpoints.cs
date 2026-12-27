@@ -38,6 +38,9 @@ internal sealed record ChangePasswordRequest(string? CurrentPassword, string? Ne
 
 internal sealed record PasswordResetRequest(string? IdentityVerificationMethod);
 
+/// <summary>2つ目の要素の登録・再登録（#84 の実装C、staff-administration.md 8.2）。本人確認の方法は必須（記録に残す）。</summary>
+internal sealed record SecondFactorEnrolRequest(string? IdentityVerificationMethod);
+
 /// <summary>認証のAPI（docs/specs/authentication.md 7節）。</summary>
 internal static class AuthEndpoints
 {
@@ -340,15 +343,20 @@ internal static class AuthEndpoints
         };
     }
 
+    /// <summary>本人確認の方法（再設定と、2つ目の要素の登録・再登録で同じ決まり）。前後の空白を除いて1〜200文字。形が違う・保存できない文字があれば null。</summary>
+    private static string? ReadIdentityVerification(string? text) =>
+        text?.Trim() is { Length: > 0 and <= IdentityVerificationMethodMaxLength } method && RequestBody.IsStorable(method) ? method : null;
+
+    private static IResult InvalidIdentityVerification() => Results.ValidationProblem(new Dictionary<string, string[]>
+    {
+        ["identityVerificationMethod"] = [$"本人確認の方法を1〜{IdentityVerificationMethodMaxLength}文字で入力してください。"],
+    });
+
     private static async Task<IResult> ResetPasswordAsync(string userId, PasswordResetRequest body, HttpContext context, AuthService auth, CancellationToken cancellationToken)
     {
-        var method = body.IdentityVerificationMethod?.Trim();
-        if (string.IsNullOrEmpty(method) || method.Length > IdentityVerificationMethodMaxLength || !RequestBody.IsStorable(method))
+        if (ReadIdentityVerification(body.IdentityVerificationMethod) is not { } method)
         {
-            return Results.ValidationProblem(new Dictionary<string, string[]>
-            {
-                ["identityVerificationMethod"] = [$"本人確認の方法を1〜{IdentityVerificationMethodMaxLength}文字で入力してください。"],
-            });
+            return InvalidIdentityVerification();
         }
 
         if (!LoginId.TryParse(userId, out var target))
@@ -406,15 +414,20 @@ internal static class AuthEndpoints
         _ => throw new ArgumentOutOfRangeException(nameof(outcome), outcome, null),
     };
 
-    private static async Task<IResult> EnrolSecondFactorAsync(string userId, HttpContext context, AuthService auth, CancellationToken cancellationToken)
+    private static async Task<IResult> EnrolSecondFactorAsync(string userId, SecondFactorEnrolRequest body, HttpContext context, AuthService auth, CancellationToken cancellationToken)
     {
+        if (ReadIdentityVerification(body.IdentityVerificationMethod) is not { } method)
+        {
+            return InvalidIdentityVerification();
+        }
+
         if (!LoginId.TryParse(userId, out var target))
         {
             return Results.ValidationProblem(new Dictionary<string, string[]> { ["userId"] = ["利用者IDの形式が正しくありません。"] });
         }
 
         var current = SessionClaims.Read(context.User)!.Value;
-        var result = await auth.EnrolSecondFactorAsync(current.User, target, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
+        var result = await auth.EnrolSecondFactorAsync(current.User, target, method, context.Connection.RemoteIpAddress?.ToString(), cancellationToken);
         if (Refusal(result.Outcome) is { } refusal)
         {
             return refusal;

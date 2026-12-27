@@ -131,7 +131,7 @@ GET・HEAD・OPTIONS 以外のAPIは、`/api` のまとまり（`RequireAntiforg
 
 ### 7.5 2つ目の要素の登録・再登録・解除（NFR-002 の2）
 
-- `PUT /api/auth/second-factor/{userId}`（管理者）：新しい秘密の鍵を作り、`{ secret, otpauthUri }` を返す（本人がその場で認証アプリに読み込ませる）。既にあれば再登録。`second_factor.enrol`・`second_factor.replace` を記録。その利用者のセッションはすべて終える（端末をなくした・乗っ取りを疑ったときの再登録で、入っている者を残さない。セキュリティレビュー R-2。管理者が自分を再登録したときは自分のセッションも終わる）。
+- `PUT /api/auth/second-factor/{userId}`（管理者）：本文 `{ identityVerificationMethod }`（1〜200文字。再設定と同じ決まり。#84 の実装C）が必須で、なければ 400 で何も変えない。登録・再登録・解除は、行った管理者・本人確認の方法とともに `access.second_factor_change` に残す（鍵は入れない。`staff-administration.md` 5.8）。新しい秘密の鍵を作り、`{ secret, otpauthUri }` を返す（本人がその場で認証アプリに読み込ませる）。既にあれば再登録。`second_factor.enrol`・`second_factor.replace` を記録。その利用者のセッションはすべて終える（端末をなくした・乗っ取りを疑ったときの再登録で、入っている者を残さない。セキュリティレビュー R-2。管理者が自分を再登録したときは自分のセッションも終わる）。
 - `DELETE /api/auth/second-factor/{userId}`（管理者）：解除し、その利用者のセッションを終える。`second_factor.remove` を記録。登録・再登録と同じく、セッションを一覧する前に利用者の行をロックする（ログインも同じ行をロックしてからセッションを作るので、進行中のログインの確定を待ち、そのセッションも終える。#148、Claude Security F7）。
 - 自分を対象にした登録・再登録・解除、無効の人への登録・再登録・解除は断る（7.8節）。
 - 2つ目の要素がない利用者はログインできない（NFR-003 の2。「登録の手続きに必要な範囲の画面」は、管理者の登録で代える。本人がパスワードだけで自分の端末を登録できる経路を作らないため）。
@@ -141,10 +141,10 @@ GET・HEAD・OPTIONS 以外のAPIは、`/api` のまとまり（`RequireAntiforg
 ### 7.6 初期の管理者（NFR-060 の1）
 
 - 医療機関の作成と同じく運用者のコマンド：`Zero.Api --create-initial-admin <医療機関コード> <利用者ID> <氏名>`。パスワードは標準入力から1行で読む（起動の引数・環境変数で受け取らない）。対話の端末では打った文字を表示しない。所有者の接続で動く。HTTP のAPIにしない（医療機関を作った直後に外から管理者を取られないため。tenant-isolation.md 3.4節）。
-- その医療機関に利用者が1人でもいれば失敗する（一度だけ）。同時に呼ばれても、トランザクション限りの勧告ロックで1人だけになる。パスワードの条件（NFR-003）を満たさなければ失敗する。
+- その医療機関に利用者が1人でもいれば失敗する（一度だけ）。共有を思わせる利用者ID（`admin`・`nurse01` など。`staff-administration.md` 6.2）も断る（#84 の実装C）。同時に呼ばれても、トランザクション限りの勧告ロックで1人だけになる。パスワードの条件（NFR-003）を満たさなければ失敗する。
 - 2つ目の要素の鍵を作り、`otpauth://` の URI を一度だけ表示する（運用者が管理者本人の認証アプリに登録する）。この出力は秘密。`docker compose run` で動かすときは `--rm` を付ける（付けないと、止まったコンテナの記録に鍵が残る）。コマンドも表示の直前にその旨を出す。パスワードは表示にもログにも出さない（`InitialAdminTests` がコマンドの出力を照らす）。
 - 既定のパスワードを持つ利用者は同梱しない（移行は利用者を作らない）。
-- 医療機関の書き出しを取り込んだ医療機関（利用者がいるが、全員が再発行を待つ状態）では、このコマンドは使えない（利用者がいるため）。取り込んだ管理者は、全員を別の運用者のコマンド `--reissue-imported-admin` で戻す（`docs/specs/tenant-export.md` 6.3節。この節の約束は変えない）。#274 で、`access.user_account` に資格情報の状態 `credential_status`（`active`・`awaiting_reissue`）を足し、`password_hash` を NULL を許す列にした。再発行を待つ利用者はログインの候補にせず（利用者がいないときと同じ 401・同じダミーの照合。失敗の回数とロックは数えない）、管理者の再設定と2つ目の要素の登録で、パスワードと鍵の両方がそろった操作と同じトランザクションで `active` にする（`CredentialStatuses.CompleteReissueIfReady`）。認証の出来事の一覧に `imported_admin.reissued` を足した。
+- 医療機関の書き出しを取り込んだ医療機関（利用者がいるが、全員が再発行を待つ状態）では、このコマンドは使えない（利用者がいるため）。取り込んだ管理者は、全員を別の運用者のコマンド `--reissue-imported-admin` で戻す（`docs/specs/tenant-export.md` 6.3節。この節の約束は変えない）。#274 で、`access.user_account` に資格情報の状態 `credential_status`（`active`・`awaiting_reissue`）を足し、`password_hash` を NULL を許す列にした。再発行を待つ利用者はログインの候補にせず（利用者がいないときと同じ 401・同じダミーの照合。失敗の回数とロックは数えない）、管理者の再設定と2つ目の要素の登録で、パスワードと鍵の両方がそろった操作と同じトランザクションで `active` にする（`CredentialStatuses.CompleteIfReady`。#84 の実装Cから、API で登録した人の「未発行」`not_issued` も同じ道で `active` になる。`staff-administration.md` 8.2）。認証の出来事の一覧に `imported_admin.reissued` を足した。
 
 ### 7.7 本人のパスワードの変更 `POST /api/auth/password`
 
