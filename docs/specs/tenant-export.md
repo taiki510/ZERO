@@ -227,8 +227,8 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>   （取
 | `access.user_usage_change` | 書き出す（版36から。32節） | `access.user_usage_change` |
 | `access.staff_change_request`・`access.staff_change_decision` | 書き出す（版38から。34節） | `access.staff_change_request`・`access.staff_change_decision` |
 | `access.approval_policy`・`access.approval_policy_change` | 範囲外（設定） | 取り込んだ先は「兼務を認めない」から始める（`staff-administration.md` 14節） |
-| `access.session`、`access.password_reset`、`access.second_factor_change`、`access.login_source_state`、`access.login_source_cleanup` | 書き出さない | 一時的な状態・認証のデータ |
-| `access.auth_event`、`access.authorization_denial` | v1 の範囲外 | 認証と認可の出来事の履歴。監査の記録庫と同じ扱いにするかを M4 で決める（12節の1） |
+| `access.session`、`access.password_reset`、`access.login_source_state`、`access.login_source_cleanup` | 書き出さない | 一時的な状態・認証のデータ |
+| `access.auth_event`、`access.authorization_denial`、`access.second_factor_change` | v1 の範囲外 | 認証と認可の出来事の履歴（`second_factor_change` は 35節）。監査の記録庫と同じ扱いにするかを M4 で決める（12節の1） |
 | `access.auth_setting`、`access.permission_setting`、`access.permission_setting_change`、`audit.setting_change` | v1 の範囲外 | 医療機関の設定。設定の書き出しは、設定の画面を含めて M4 で範囲に足す。v1 の取り込み先は既定の設定で動く |
 | `patients.patient` | 書き出す | `patients.patient` |
 | `patients.patient_number_counter` | 書き出す | `patients.patient_number_counter`（1行）。患者番号の最大値から計算できるが、将来、破棄の手順（ADR-0013）で患者が消えると最大値が下がり、同じ患者番号を別の患者に振り直す危険があるので、作り直さず書き出す。取り込みでは「書き出した値」と「取り込んだ患者番号の最大の本体」の大きいほうにする |
@@ -628,7 +628,7 @@ Zero.Api --reissue-imported-admin <医療機関コード> <利用者ID>
 
 ## 12. 未決事項
 
-1. **取り込み先での過去の監査ログの扱い**（M4）：記録庫を、取り込み先の別の表に読み取りだけで入れて検索できるようにするか。入れるなら、稼働中の連鎖とは別の表にし、計算済みのハッシュ値を持つ行を書くのは取り込みの手順だけにする（2.3節）。`access.auth_event`・`access.authorization_denial` も同じときに決める。T-25 で記録の版のハッシュ値の連鎖（ADR-0024）ができたら、その連鎖も同じ問いを持つ（取り込み先で連鎖を続けるか、記録庫にするか）ので、T-25 の設計で決める。監査ログの保存期間の要求（NFR-017・NFR-029・NFR-040）と合わせる。
+1. **取り込み先での過去の監査ログの扱い**（M4）：記録庫を、取り込み先の別の表に読み取りだけで入れて検索できるようにするか。入れるなら、稼働中の連鎖とは別の表にし、計算済みのハッシュ値を持つ行を書くのは取り込みの手順だけにする（2.3節）。`access.auth_event`・`access.authorization_denial`・`access.second_factor_change` も同じときに決める。T-25 で記録の版のハッシュ値の連鎖（ADR-0024）ができたら、その連鎖も同じ問いを持つ（取り込み先で連鎖を続けるか、記録庫にするか）ので、T-25 の設計で決める。監査ログの保存期間の要求（NFR-017・NFR-029・NFR-040）と合わせる。
 2. **同じ DB での取り込みのやり直し**（M4）：失敗の後に無効のまま残った医療機関を、同じ DB で片付けてやり直せるようにするか。
 3. **認証の再発行の手順**：6.3節で決めた（code レビューの必須2を受けて、未決から外した）。手順書は M4。
 4. **書き出したファイルの守り**（M4・本番前に必ず決める）：暗号化、署名（改ざんの検出）、置き場所と消し方。v1 はフォルダの権限だけで、ハッシュ値は運ぶ途中の壊れを見つけるだけ。書き出しのフォルダに書ける者は、目録の件数とハッシュ値を書き直せば、型として正しい値（たとえば取り込んだ職員の職種に管理者を足す）を拒まれずに入れられる。8節の5 の細工の試験は参照の細工を拒むが、正規の値の範囲の書き換えは試験では防げないので、署名で扱う（セキュリティのレビューの推奨2・3）。実際の受け渡しの方法と置き場所が決まる M4 で、本番前の受入条件にする。
@@ -2779,6 +2779,6 @@ DB の CHECK は文字の値の長さしか見ない（`ck_lab_report_subject_na
 
 **確かめないもの**：登録した人の、登録した時点や今の職種（正しい書き出しを、時計の戻りや古い版のために拒まない）。氏名・利用者IDの、登録の口だけの決まり（氏名の40文字・見えない文字・共有を思わせる利用者ID。前からいる人の書き出しを戻せなくなる）。
 
-**書き出さないもの**：`register_request_id`（取り込んだ先では、前の送り直しは新しい登録として扱われ、利用者IDの重なりで断られる）、`access.second_factor_change`（認証のデータ。`password_reset` と同じ）、資格情報の状態（`not_issued` の人も、取り込むと `awaiting_reissue` になる）。
+**書き出さないもの**：`register_request_id`（取り込んだ先では、前の送り直しは新しい登録として扱われ、利用者IDの重なりで断られる）、`access.second_factor_change`（2つ目の要素の登録・再登録・解除の記録。鍵は持たない。追記だけで残す記録なので、`auth_event` と同じく範囲の外（目録の `scope.excluded` の `auth_history`）とし、移った先で欠けることが目録で分かるようにする。範囲に足すかは M4 で決める。12節の1）、資格情報の状態（`not_issued` の人も、取り込むと `awaiting_reissue` になる）。
 
 **試験**：受入 `Issue84RegistrationExportTests`（登録と承認の間に別の操作を挟んだ往復13とおり、どの状態の人も残る往復、指す人のいない細工、足す前の版、登録の口なら断る氏名・利用者IDの往復）、実装 `Issue84RegistrationImportRulesTests`（職員の行を1つ抜いた書き出し）。

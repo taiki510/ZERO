@@ -592,7 +592,7 @@ Audit に足す符号。`audit-integrity-chain.md` 12節の一覧と、監査の
 
 `registeredBy`（誰が登録したか。NFR-010 の3）は、取り込み先にも残す。送り直しの照らしにだけ使う `register_request_id` は書き出さないので、5.2 の CHECK は片向きにしてある。指す利用者が書き出しの中にいることだけを確かめ（`reference.missing`）、登録した時点の職種は確かめない。
 
-書き出さないもの：`approval_policy`・`approval_policy_change`・`auth_setting_change`（Access の設定は今の書き出しの範囲外。書き出しメモ 5節の表。取り込んだ先は兼務 `false` から始まり、管理者が1人なら `--allow-self-approval` を使う。設定を範囲に足すときに一緒に足す）、`second_factor_change`・`user_notice_ack`（認証のデータ。ADR-0028 で外している）、`security_review`（取り込んだ先で「前回なし」から始める。環境が変わったので、確かめ直すのが安全）、`register_request_id`。
+書き出さないもの：`approval_policy`・`approval_policy_change`・`auth_setting_change`（Access の設定は今の書き出しの範囲外。書き出しメモ 5節の表。取り込んだ先は兼務 `false` から始まり、管理者が1人なら `--allow-self-approval` を使う。設定を範囲に足すときに一緒に足す）、`second_factor_change`（認証の出来事の履歴。鍵は持たない。`auth_event` と同じく書き出しの範囲外で、目録の `scope.excluded` の `auth_history` に載る。`tenant-export.md` 35節）、`user_notice_ack`（認証のデータ。ADR-0028 で外している）、`security_review`（取り込んだ先で「前回なし」から始める。環境が変わったので、確かめ直すのが安全）、`register_request_id`。
 
 `permission_setting_change` に足す3列（5.9）も、この表がもともと範囲の外なので書き出さない。
 

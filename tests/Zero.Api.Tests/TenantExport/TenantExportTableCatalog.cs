@@ -58,10 +58,11 @@ internal static class TenantExportTableCatalog
         ["access.staff_change_decision"] = Same("access.staff_change_decision"),
         ["access.session"] = NotExported("sessions"),
         ["access.password_reset"] = NotExported("credentials"),
-        ["access.second_factor_change"] = NotExported("credentials"), // #84 の実装C。取り込んだ先では、2つ目の要素を登録し直す（staff-administration.md 14節）
         ["access.login_source_state"] = NotExported("transient_state"),
         ["access.login_source_cleanup"] = NotExported("transient_state"),
         ["access.auth_event"] = Excluded("auth_history"),
+        // #84 の実装C。書き出さない。鍵は持たず、認証の出来事の履歴（性格「確定版・保存期間あり」）なので、範囲の外として目録に見せる（staff-administration.md 14節、tenant-export.md 35節）
+        ["access.second_factor_change"] = Excluded("auth_history"),
         ["access.authorization_denial"] = Excluded("auth_history"),
         ["access.auth_setting"] = Excluded("settings"),
         ["access.approval_policy"] = Excluded("settings"), // #84。取り込んだ先は「兼務を認めない」から始める（staff-administration.md 14節）
