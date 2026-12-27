@@ -560,3 +560,87 @@ for (const size of sizes) {
     }
   })
 }
+
+// 1920×1080 は札が3列になる別の配置なので（PatientScreen.module.css の min-width: 1600px）、受入テストの2つの大きさ（どちらも幅 1366）とは別に確かめる。
+const wide = { width: 1920, height: 1080 }
+
+test('#820・V-06（実装者が足した試験）：1920×1080、医事職員が、最も長い氏名・アレルギー「あり」・本日の予約2件の患者を開いた直後に、見出し・本日の予約の2行と［この予約で受け付ける］・氏名・生年月日・アレルギーの状態が、送らずに全部見え、札が3列に並ぶ', async ({ page }) => {
+  await page.setViewportSize(wide)
+  await servePatients(page, { appointments: (p) => [appt(p, { appointmentId: 'a-1', startTime: '10:00' }), appt(p, { appointmentId: 'a-2', startTime: '14:30', kind: 'nutrition_guidance' })] })
+  await login(page)
+  await openPatient(page, longest)
+  const line = (time: string) => today(page).getByRole('row').filter({ hasText: time })
+  await expect(line('10:00')).toHaveCount(1)
+  const info = page.getByRole('region', { name: '患者の情報' })
+  const allergy = page.getByRole('region', { name: /^アレルギー/ })
+  await expect(allergy).toContainText(allergyCause)
+  await expectSeen([
+    ['見出しの行', heading(page)],
+    ['「本日」の見出し', today(page).getByRole('heading', { name: /2026\/12\/15（火）/ })],
+    ['10:00 の予約の時刻', line('10:00').getByText(/10:00/)],
+    ['14:30 の予約の時刻', line('14:30').getByText(/14:30/)],
+    ['10:00 の［この予約で受け付ける］', line('10:00').getByRole('button', { name: 'この予約で受け付ける' })],
+    ['14:30 の［この予約で受け付ける］', line('14:30').getByRole('button', { name: 'この予約で受け付ける' })],
+    ['氏名', info.getByText(longest.name, { exact: true })],
+    ['生年月日と年齢', info.getByText(birth(longest), { exact: true })],
+    ['アレルギーの状態「あり」', allergy.getByText('あり', { exact: true })],
+  ])
+  // 3列：保険の札が、患者の情報・アレルギーと同じ段の右に並ぶ（2列なら次の段に落ちる）
+  const [i, a, h] = [await info.boundingBox(), await allergy.boundingBox(), await page.getByRole('region', { name: /^保険/ }).first().boundingBox()]
+  if (i === null || a === null || h === null) throw new Error('札の位置が測れない')
+  expect([Math.abs(a.y - i.y) <= 1, Math.abs(h.y - i.y) <= 1, i.x + i.width <= a.x, a.x + a.width <= h.x, h.x + h.width <= wide.width], '3列に並んでいない').toEqual([true, true, true, true, true])
+})
+
+test('#820・V-01（帯1の利用者の氏名を除く。実装者が足した試験）：1920×1080、A・B1・B2・C・G・H のどれでも、中身を最後まで送った後に、帯1の職種とロック・帯2の患者の識別・列の現在の項目（C を除く）・見出しの行・操作の帯が全部見える', async ({ page }) => {
+  await page.setViewportSize(wide)
+  await servePatients(page, { appointments: (p) => Array.from({ length: 12 }, (_, i) => appt(p, { appointmentId: `a-${i}`, serviceDate: `2026-12-${16 + i}` })), register: () => candidates(people.slice(2, 14)) })
+  await login(page)
+  /** 本体の中の、スクロールする区画（とページ全体）を最後まで送ってから照らす。送れた区画の数を返す。 */
+  const check = async (screen: string, patient: Person | null, extra: [string, Locator][]): Promise<number> => {
+    const moved = await page.evaluate(() => {
+      window.scrollTo(0, document.documentElement.scrollHeight)
+      const areas = [...document.querySelectorAll('main, main *')].filter((e) => e.scrollHeight > e.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(e).overflowY))
+      for (const e of areas) e.scrollTop = e.scrollHeight
+      return areas.filter((e) => e.scrollTop > 0).length
+    })
+    const items: [string, Locator][] = [
+      ['帯1の職種', page.getByRole('banner').getByText(/職種：/)],
+      ['帯1の［ロック］', page.getByRole('banner').getByRole('button', { name: 'ロック' })],
+      ['見出しの行', heading(page)],
+      ...extra,
+    ]
+    // C を開いている間は、列に現在の項目がない版もあるので、列は確かめない（受入テストと同じ）
+    if (screen !== 'C') items.push(['列の現在の項目', page.getByRole('navigation', { name: '業務の行き先' }).locator('[aria-current="page"]')])
+    if (patient !== null)
+      items.push(
+        ['帯2の患者ID', openBanner(page).getByText(num7(patient), { exact: true })],
+        ['帯2の氏名', openBanner(page).getByText(patient.name, { exact: true })],
+        ['帯2の生年月日と年齢', openBanner(page).getByText(birth(patient))],
+      )
+    await test.step(screen, () => expectSeen(items.map(([name, l]): [string, Locator] => [`${screen}：${name}`, l])))
+    return moved
+  }
+
+  await openPatient(page, longest)
+  await expect(bookings(page).getByRole('row')).toHaveCount(13)
+  expect(await check('C', longest, []), 'C の中身が送られていない（場面が空振り）').toBeGreaterThan(0)
+  await nav(page, /^訂正の確かめ待ち/).click()
+  await expect(band(page)).toBeVisible()
+  await check('G', longest, [['［患者を開く］', band(page).getByRole('button', { name: '患者を開く' })]])
+  await nav(page, '同一人物の疑いの一覧').click()
+  await expect(main(page).getByRole('button', { name: new RegExp(num7(people[17] as Person)) })).toHaveCount(1)
+  await check('H', longest, [])
+  await nav(page, /患者を探す/).click()
+  await page.getByLabel('カナ（先頭から）').fill('シケン')
+  await page.keyboard.press('Enter')
+  await expect(band(page)).toBeVisible()
+  await check('A', longest, [['［患者を開く］', band(page).getByRole('button', { name: '患者を開く' })]])
+  await fillRegistration(page)
+  await check('B1', null, [['［登録する］', main(page).getByRole('button', { name: '登録する', exact: true })]])
+  await main(page).getByRole('button', { name: '登録する', exact: true }).click()
+  await expect(b2Heading(page)).toBeVisible()
+  await check('B2', null, [
+    ['［入力に戻る］', main(page).getByRole('button', { name: '入力に戻る' })],
+    ['［別人として登録する］', main(page).getByRole('button', { name: '別人として登録する' })],
+  ])
+})
