@@ -142,7 +142,7 @@ async function reviewByApi(page: Page, s: Site, r: Report): Promise<void> {
 async function openMatching(page: Page, r: Report): Promise<void> {
   await nav(page).getByRole('button', { name: /^照合できなかった結果/ }).click()
   await main(page).getByRole('textbox', { name: /受付番号/ }).fill(r.accession)
-  await main(page).getByRole('button', { name: '患者を開く', exact: true }).click()
+  await main(page).getByRole('button', { name: '開く', exact: true }).click()
   await expect(page.getByRole('heading', { name: /^検査結果の報告/, level: 1 })).toBeVisible()
   await expect(main(page)).toContainText(r.accession)
 }
