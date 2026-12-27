@@ -72,9 +72,14 @@ internal static class StaffAccountOperator
             return true;
         }, cancellationToken);
 
-    /// <summary>復旧してよいかを、パスワードを求める前に確かめ、対象の人を返す（書く直前に、ロックの後でもう一度確かめる）。</summary>
-    public static Task<Person> PreviewRecoveryAsync(string ownerConnectionString, TenantId tenant, string loginId, IReadOnlyList<string> suspend, CancellationToken cancellationToken) =>
-        RunAsync(ownerConnectionString, tenant, locked: false, async work => (await work.LoadRecoveryAsync(loginId, suspend, cancellationToken)).Target.Person, cancellationToken);
+    /// <summary>復旧してよいかを、パスワードを求める前に確かめ、戻す人と止める人を返す（書く直前に、ロックの後でもう一度確かめる）。</summary>
+    public static Task<(Person Target, IReadOnlyList<Person> Suspend)> PreviewRecoveryAsync(
+        string ownerConnectionString, TenantId tenant, string loginId, IReadOnlyList<string> suspend, CancellationToken cancellationToken) =>
+        RunAsync(ownerConnectionString, tenant, locked: false, async work =>
+        {
+            var (target, others) = await work.LoadRecoveryAsync(loginId, suspend, cancellationToken);
+            return (target.Person, (IReadOnlyList<Person>)others.Select(o => o.Person).ToList());
+        }, cancellationToken);
 
     /// <summary>無効から戻してよい人か（管理者でなく、無効）。違えば断る。</summary>
     public static void EnsureCanReactivate(Person person)
@@ -243,7 +248,7 @@ internal static class StaffAccountOperator
         var shaped = text.All(c => char.IsAsciiHexDigit(c) || c is '.' or ':');
         return shaped && IPAddress.TryParse(text, out var address) && (address.AddressFamily == AddressFamily.InterNetworkV6 || address.ToString() == text)
             ? address
-            : throw new ArgumentException("--trust-source には、1つの完全な IP アドレスを指定してください（例：192.0.2.10）。範囲や省略した書き方は使えません。何も変えていません。", nameof(text));
+            : throw new ArgumentException("--trust-source には、1つの完全な IP アドレスを指定してください（例：192.0.2.10）。範囲や省略した書き方は使えません。何も変えていません。");
     }
 
     // ---- 共通 ----

@@ -110,6 +110,7 @@ public sealed class Issue84OperatorCommandImplementationTests : Issue84OperatorT
             var (exit, output, error) = await CapturedAsync(new StringReader(StaffOperator.Temporary + "\n"), args);
 
             Assert.True(exit == 1, $"{place}：断るはずが {exit}");
+            Assert.DoesNotContain("Parameter", error, StringComparison.Ordinal); // 内部の引数の名前を出さない
             Assert.True(error.Contains("何も変えていません", StringComparison.Ordinal) || place is "医療機関コードの場所" or "長すぎる理由", $"{place}：何も変えていないことを言っていない：{error}");
             foreach (var typed in new[] { Misplaced, StaffOperator.ReasonMark, StaffOperator.Temporary, Address })
                 Assert.False((error + output).Contains(typed, StringComparison.OrdinalIgnoreCase), $"{place}：打った値が出ている");
@@ -142,6 +143,49 @@ public sealed class Issue84OperatorCommandImplementationTests : Issue84OperatorT
         Assert.Contains("SQLSTATE P0001", error, StringComparison.Ordinal);
         foreach (var hidden in new[] { "audit is broken", StaffOperator.ReasonMark, StaffOperator.Temporary, Address, target.User.UserId, name, (await UserIdOf(target)).ToString() })
             Assert.DoesNotContain(hidden, error, StringComparison.OrdinalIgnoreCase);
+    }
+
+    // ---- 戻せない管理者 ----
+
+    [Theory]
+    [InlineData("not_issued", "2人の管理者が分けて渡します")]
+    [InlineData("awaiting_reissue", "--reissue-imported-admin を使ってください")]
+    [Trait("Req", "SA-40")]
+    public async Task SA40_an_admin_who_cannot_be_recovered_is_refused_with_the_way_to_go_before_the_password_is_asked(string credentials, string way)
+    {
+        // DB の CHECK も止めるが、それだけだと「SQLSTATE」としか出ず、運用者は次にすることが分からない
+        var w = await TwoAdminsAsync();
+        await StaffUsage.ExecAsync(Root, $"UPDATE access.user_account SET credential_status = '{credentials}', password_hash = NULL, second_factor_secret = NULL, second_factor_enrolled_by = NULL WHERE id = '{await UserIdOf(w.BStaff)}'");
+        var input = new DuringPrompt(() => Task.CompletedTask, StaffOperator.Temporary);
+
+        var (exit, _, error) = await CapturedAsync(input, StaffOperator.Recover, w.Tenant.Code, w.BStaff.User.UserId, "--reason", StaffOperator.Reason);
+
+        Assert.Equal(1, exit);
+        Assert.False(input.WasAsked, "断ると分かっているのに、パスワードを求めた");
+        Assert.Contains(way, error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    [Trait("Req", "SA-40")]
+    public async Task SA40_the_names_of_the_people_to_be_stopped_are_shown_before_the_password_is_asked()
+    {
+        // 利用者IDを1文字違えて別の人を止める誤りに、変える前に気づけるように
+        var w = await TwoAdminsAsync();
+        var nurse = await NurseAsync(w.Tenant);
+        var before = await SnapshotAsync(w.Tenant);
+
+        var (exit, output, _) = await CapturedAsync(new StringReader(""), // パスワードを入れずにやめる
+            StaffOperator.Recover, w.Tenant.Code, w.BStaff.User.UserId, "--suspend", w.AStaff.User.UserId, "--suspend", nurse.User.UserId, "--reason", StaffOperator.Reason);
+
+        Assert.Equal(1, exit);
+        var shown = output[..output.IndexOf("仮のパスワードを1行で入力", StringComparison.Ordinal)];
+        foreach (var person in new[] { w.BStaff, w.AStaff, nurse })
+        {
+            var name = (string)(await StaffUsage.ScalarAsync(Root, "SELECT display_name FROM access.user_account WHERE id = @u", ("u", await UserIdOf(person))))!;
+            Assert.Contains($"- {person.User.UserId}（{name}）", shown, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(before, await SnapshotAsync(w.Tenant));
     }
 
     // ---- 打ち直しの間の変化 ----

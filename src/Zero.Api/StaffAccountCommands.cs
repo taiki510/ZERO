@@ -61,10 +61,16 @@ internal static class StaffAccountCommands
 
         async Task<int> RecoverAsync()
         {
-            var person = await StaffAccountOperator.PreviewRecoveryAsync(ownerConnectionString, tenant.Id, args[2], options.Suspend, cancellationToken);
+            var (person, stopping) = await StaffAccountOperator.PreviewRecoveryAsync(ownerConnectionString, tenant.Id, args[2], options.Suspend, cancellationToken);
             await output.WriteLineAsync("戻す管理者：");
             await output.WriteLineAsync(Describe(person));
-            await output.WriteLineAsync("本人と確かめたうえで、仮のパスワードを1行で入力してください（本人に伝えるもの。24時間だけ使え、最初のログインで本人が変えます。画面には表示せず、記録にも残しません）：");
+            await output.WriteLineAsync(stopping.Count == 0 ? "一緒に止める人：なし" : "一緒に止める人：");
+            foreach (var other in stopping)
+            {
+                await output.WriteLineAsync(Describe(other));
+            }
+
+            await output.WriteLineAsync("違う人がいれば、Ctrl+C でやめてください（まだ何も変えていません）。本人と確かめたうえで、仮のパスワードを1行で入力してください（本人に伝えるもの。24時間だけ使え、最初のログインで本人が変えます。画面には表示せず、記録にも残しません）：");
             var password = await OperatorCommands.ReadSecretLineAsync(input, cancellationToken);
             var result = await StaffAccountOperator.RecoverAdminAsync(ownerConnectionString, tenant.Id, code, args[2], options.Suspend, password, options.Reason, cancellationToken);
 
