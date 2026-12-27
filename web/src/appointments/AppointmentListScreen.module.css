@@ -123,7 +123,10 @@
   border: var(--zero-border-width-strong) solid var(--zero-color-safety);
 }
 
+/* 幅を数えない（文の長さで［次の日］［今日］の位置を動かさない） */
 .dateError {
+  width: 0;
+  white-space: nowrap;
   color: var(--zero-color-safety);
   font-size: var(--zero-font-size-sub);
   font-weight: var(--zero-font-weight-bold);
@@ -182,18 +185,18 @@
 
 /*
  * 状態の列の注意の印（「要対応：予約日を過ぎて未処理（予約済み）」）：「（」の前で折り、2段で全部の文字を出す（単語の途中では折らない）。
- * 幅は、いちばん長い1段（14px の文字14個）と印の余白・枠が入るまで。
+ * 幅は、いちばん長い1段（14px の文字14個）が入るまで（余白と枠は別。折り返した印は、上限いっぱいの幅を取る）。
  */
 .list [data-mark='caution'] {
   width: max-content;
-  max-width: calc(var(--zero-font-size-sub) * 16);
+  max-width: calc(var(--zero-font-size-sub) * 14.25);
   white-space: normal;
   word-break: keep-all;
 }
 
 /* 氏名・カナの長い患者がいて、患者を見分ける列と状態の列が区画に両方入らないとき（表が data-sticky-end-fit="compact" を付ける）：3段に折って列を狭める */
 .list table[data-sticky-end-fit='compact'] [data-mark='caution'] {
-  max-width: calc(var(--zero-font-size-sub) * 12);
+  max-width: calc(var(--zero-font-size-sub) * 11.25);
 }
 
 /* ⑤ 選んだ行の帯：本体の下に留める。上に 2px の濃い線 */
@@ -265,8 +268,17 @@
   }
 }
 
-/* 1366×660 では、さらに日付と担当医の欄を小さい操作の高さ（28px）にする */
+/* 1366×660 では、さらに日付と担当医の欄を小さい操作の高さ（28px）にし、見出しの行と帯の段の間を詰めて、一覧に6行を見せる */
 @media (max-height: 700px) {
+  .head,
+  .band {
+    gap: 0;
+  }
+
+  .band {
+    padding-top: 0;
+  }
+
   .control {
     min-height: var(--zero-control-height-small);
   }

@@ -20,9 +20,11 @@
   color: var(--zero-color-text-muted);
 }
 
+/* 4つを横に並べる（縦に積むと、1366×660 で下の3つがスクロールの下に隠れ、1つしかないように見える） */
 .choices {
-  display: grid;
-  gap: var(--zero-space-half);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-half) var(--zero-space-4);
   margin: 0;
   padding: 0;
   border: 0;
