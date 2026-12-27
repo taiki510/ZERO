@@ -274,7 +274,12 @@ async function expectDialog(page: Page, [now, after]: readonly [string, string],
     ['［作業を閉じる］', dialog.getByRole('button', { name: '作業を閉じる', exact: true })],
     ...extra,
   ])
-  const height = await dialog.getByRole('group', { name: /^閉じ方/ }).evaluate((group) => {
+  expect.soft(await choicesHeight(dialog), '閉じ方の並びの見える高さ').toBeGreaterThanOrEqual(96)
+}
+
+/** 閉じ方の並びの、見えている高さ。 */
+async function choicesHeight(dialog: Locator): Promise<number> {
+  return dialog.getByRole('group', { name: /^閉じ方/ }).evaluate((group) => {
     const r = group.getBoundingClientRect()
     let top = Math.max(0, r.top)
     let bottom = Math.min(window.innerHeight, r.bottom)
@@ -286,7 +291,6 @@ async function expectDialog(page: Page, [now, after]: readonly [string, string],
     }
     return Math.max(0, bottom - top)
   })
-  expect.soft(height, '閉じ方の並びの見える高さ').toBeGreaterThanOrEqual(96)
 }
 
 /** 最も長い文（1段落目の3＋エ）になる作業。 */
@@ -354,6 +358,46 @@ for (const size of sizes) {
     await expect(dialog, 'もう一方の作業がある場面になっている').toContainText(/「検査の結果なし」の作業（.*）は、開いたままです。/)
     await expectRefused(page, [STALE, STAYS])
   })
+}
+
+// ---- K6：拾わない場面の文と、今日の予約がある患者の理由の文（#1058） ----
+
+const NOT_PICKED_ENDED = '台帳の登録を終えているので、受診が途切れたままでも拾いません。一覧の「閉じた後も残っている患者」にも出ません。'
+const TODAY_APPOINTMENT =
+  '選べません：今日の予約がありますが、最後の抽出（2026/12/25）では、その受診をまだ確かめられていません。受診が記録された後に、一覧の［抽出し直す］を押すと選べることがあります。'
+const otherOpen = [{ taskId: 't-lab', kind: LAB, assignee }]
+const bookedGuide = guide({ state: 'booked', overdue: false, category: null, latestVisitAfterBase: null })
+
+for (const size of [sizes[1]]) {
+  for (const scene of [
+    { label: '登録を終えた患者', over: { visitConfirmable: false, enrollment: { enrollmentId: 'en-1', version: 8, status: 'ended', primaryStaff: staff }, nextVisitGuide: bookedGuide }, text: `閉じた後：${NOT_PICKED_ENDED}` },
+    {
+      label: '今日の予約がある患者',
+      over: { visitConfirmable: false, nextVisitGuide: bookedGuide, appointments: [{ appointmentRef: 'ap-t', date: '2026-12-25', start: '2026-12-25T16:00:00+09:00', status: 'booked', cancelReason: null }] },
+      text: TODAY_APPOINTMENT,
+    },
+  ])
+    test(`#1058：K6 で、${at(size)} の、${scene.label}（もう一方の作業あり・「その他」でメモなし）で、患者・種類・決めた文・ボタンが見え、閉じ方の並びが96px以上見える（看護師）`, async ({ page }) => {
+      await page.setViewportSize(size)
+      const dialog = await openCloseDialog(page, { ...scene.over, otherOpenTasks: otherOpen })
+      await dialog.getByRole('radio', { name: /その他/ }).check()
+      // 理由の文は閉じ方の並びの中にある（スクロールして読む）。知らせは並びの外。
+      const inChoices = scene.text.startsWith('選べません')
+      const text = whole(dialog, scene.text.replace(/^閉じた後：/, ''))
+      await expect(text).toHaveCount(1)
+      await expect.poll(async () => ((await text.textContent()) ?? '').replace(/\s+/g, '')).toContain(scene.text)
+      if (inChoices) await text.scrollIntoViewIfNeeded()
+      await expectSeen([
+        ['患者ID', dialog.getByText('0056101', { exact: true })],
+        ['氏名', dialog.getByText(/^架空川原\s美知恵莉$/)],
+        ['種類', dialog.getByText('受診中断', { exact: true })],
+        ['決めた文', text],
+        ['［やめる］', dialog.getByRole('button', { name: 'やめる' })],
+        ['［作業を閉じる］', dialog.getByRole('button', { name: '作業を閉じる', exact: true })],
+        ['押せない理由', dialog.getByText(/この閉じ方はメモが要ります/)],
+      ])
+      expect.soft(await choicesHeight(dialog), '閉じ方の並びの見える高さ').toBeGreaterThanOrEqual(96)
+    })
 }
 
 // ---- 出してはいけないもの ----

@@ -240,15 +240,26 @@ describe('4.2 の2段落目（S2）：閉じた後にどうなるかを、言い
     ['「出さない」', withdrawn],
     ['目安の記録がない', noGuide],
     ['まだ日数がたっていない（overdue が偽）', guide({ overdue: false })],
-    ['読めない', unread('source-unavailable')],
     ['条件を使っていない', unread('condition-not-in-use')],
     ['設定が読めない', unread('setting-unreadable')],
-    ['応答に目安がない', null],
   ] as [string, Json | null][])('漏れが残っていると言えないときは、知らせごと出ない：%s', async (_label, nextVisitGuide) => {
     const { dialog } = await openClose({ tasks: [visitTask({ nextVisitGuide })], repick: 30 })
     expectAfter(dialog, null)
     choose(dialog, /その他/)
     expectAfter(dialog, null)
+  })
+
+  // #1058：患者の記録を読めないときは、目安の漏れの知らせは出さず、拾わないことだけを書く。
+  it.each([
+    ['読めない', unread('source-unavailable')],
+    ['応答に目安がない', null],
+  ] as [string, Json | null][])('目安を読めないとき（%s）は、漏れの知らせを出さず、拾わないと書く', async (_label, nextVisitGuide) => {
+    const { dialog } = await openClose({ tasks: [visitTask({ nextVisitGuide })], repick: 30 })
+    choose(dialog, /その他/)
+    const text = dialogText(dialog)
+    expect(text).toContain('閉じた後：この患者の記録をいまは読めないので、受診が途切れたままでも拾いません。一覧の「閉じた後も残っている患者」にも出ません。')
+    expect(text).not.toContain('次回の目安の後の予約')
+    expect(text).not.toMatch(PICKS_UP)
   })
 
   it('検査の結果なしの作業の窓には、目安の知らせを出さない', async () => {

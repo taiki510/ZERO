@@ -193,6 +193,59 @@ public sealed class Issue561ScreenTextTests : Issue561Base
         Assert.Equal(1, await VisitTaskCountAsync(c, 1));
     }
 
+    // ======================= #1058：取り消す窓・誤記の印の窓の「拾う」の文と、実際の抽出 =======================
+
+    /// <summary>
+    /// 窓の文が「できません・拾い直しません」の場面（登録を終えた・受診中断の条件なし）では、作業ができず欄にも出ない。
+    /// 登録中で条件に当たる場面（「できます・拾い直すことがあります」）では、できる。窓の文そのものは web/src/care/visitWindowText.test.tsx。
+    /// </summary>
+    [Theory]
+    [InlineData("cancel", "ended")]
+    [InlineData("cancel", "condition-off")]
+    [InlineData("cancel", "active")]
+    [InlineData("retract", "ended")]
+    [InlineData("retract", "condition-off")]
+    [InlineData("retract", "active")]
+    [Trait("Req", "REQ-804")]
+    [Trait("Req", "REQ-809")]
+    [Trait("Hazard", "HZ-231")]
+    public async Task After_cancelling_or_retracting_the_next_extraction_does_what_the_dialog_said(string action, string state)
+    {
+        var (c, task) = await PickedByGuideAsync();
+        Assert.Equal(HttpStatusCode.Created, (await ContactAsync(c, task, No(1), c.NurseA)).StatusCode);
+        if (action == "retract") await CloseOkAsync(c, task, 1);
+        if (state == "ended") await EndEnrollmentOkAsync(c, 1);
+        if (state == "condition-off") await UseC4Async(c, null);
+
+        Clock.Advance(TimeSpan.FromSeconds(1));
+        if (action == "cancel")
+        {
+            Assert.Equal(HttpStatusCode.OK, (await CancelTaskAsync(c, task, No(1), c.NurseA)).StatusCode);
+        }
+        else
+        {
+            var attempt = (Guid)(await Db("SELECT id FROM care.contact_attempt WHERE task_id=@i AND entry_kind='attempt'", ("i", task)))!;
+            var response = await (await As(c.NurseA)).PostAsync($"{Care}/tasks/{task}/contacts/{attempt}/retraction", new JsonObject
+            {
+                ["patientKey"] = Key(No(1)), ["clientRequestId"] = Guid.NewGuid().ToString(), ["reason"] = "別の患者に電話していた",
+            });
+            Assert.Equal(HttpStatusCode.Created, response.StatusCode);
+        }
+
+        GoTo(Dec(18));
+        if (state == "active")
+        {
+            await AssertPickedAsync(c, 1, task);
+        }
+        else
+        {
+            await RunAsync(c);
+            Assert.Null(await OpenTaskOrNullAsync(c, 1, VisitKind));
+            Assert.Empty(await ListedAsync(c, 1));
+            Assert.Equal(1, await VisitTaskCountAsync(c, 1));
+        }
+    }
+
     // ======================= 3節 印の文（一覧と詳細で同じ） =======================
 
     private async Task<string?> MarkTextAsync(Ctx c, Guid task)

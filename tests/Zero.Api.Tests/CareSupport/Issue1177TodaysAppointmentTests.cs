@@ -332,6 +332,56 @@ public sealed class Issue1177TodaysAppointmentTests : Issue561Base
         await AssertNotPickedAsync(c, 1, null);
     }
 
+    /// <summary>
+    /// 5.7 の35：C2 の理由がない作業（C1 か C4 で拾った）を、作業の後の受診で閉じた後、その受診からまた C2 の日数がたった日に予約がある。当日は作らない。
+    /// C4 で拾った作業は「閉じた後も」の欄に出て、C1 で拾った作業は欄にも出ない（作業の後の受診で理由が消えている）。来なければ、どちらも翌日に作る。
+    /// </summary>
+    [Theory]
+    [InlineData("C1")]
+    [InlineData("C4")]
+    [Trait("Req", "REQ-804")]
+    [Trait("Hazard", "HZ-202")]
+    [Trait("Hazard", "HZ-218")]
+    public async Task S35_a_task_without_a_C2_reason_closed_after_a_visit_is_held_on_the_day_and_picked_on_the_next_day(string pickedBy)
+    {
+        Ctx c;
+        Guid task;
+        DateOnly visit;
+        int days;
+        if (pickedBy == "C4")
+        {
+            (c, task) = await PickedByGuideAsync();
+            days = 60; // 作業を作った日（12/16。最後の受診から43日）には C2 に当たらない長さ
+            await UseSinceLastVisitAsync(c, days);
+            visit = Dec(18);
+        }
+        else
+        {
+            c = await SetUpCareAsync();
+            GoTo(Dec(1)); // 11/01 の受診から30日（C2 の42日より前）。11/16 の予定に来なかった（C1 の14日）
+            await UseC1Async(c);
+            await UseSinceLastVisitAsync(c, Days);
+            days = Days;
+            await AddLapsedAsync(c, 1, Appt("ap-0", 1, new DateOnly(2026, 11, 16), "noshow"));
+            task = await AssertPickedAsync(c, 1);
+            visit = Dec(3);
+        }
+
+        Assert.DoesNotContain(LastVisitCondition, (await VisitReasonsAsync(task)).Select(r => r.Condition));
+        var due = visit.AddDays(days);
+        GoTo(visit);
+        await PutSourceAsync(c, VisitResource("enc-1-after", 1, visit), Appt("ap-next", 1, due));
+        await RunAsync(c);
+        await CloseOkAsync(c, task, 1);
+
+        GoTo(due);
+        await AssertNotPickedAsync(c, 1, pickedBy == "C4" ? task : null);
+
+        GoTo(due.AddDays(1));
+        var second = await AssertPickedAsync(c, 1, task);
+        Assert.Equal([LastVisitCondition], (await VisitReasonsAsync(second)).Select(r => r.Condition));
+    }
+
     // ======================= 受入条件5：直すのは C2 だけ =======================
 
     /// <summary>C4（次回の目安）だけを使うときの、今日の予約の状態ごとの答えは今のまま（next-visit-follow-up.md 5.1 の3。来院・受診済みは数えない）。</summary>

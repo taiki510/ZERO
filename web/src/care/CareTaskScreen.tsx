@@ -12,7 +12,7 @@ import { AssignDialog, CancelDialog, CloseDialog, RetractDialog } from './CareTa
 import type { OpenTaskRequest } from './CareListScreen'
 import { kindLabel, LAB_KIND, ownerText, taskHeading } from './labFollowUp'
 import { BeforeContact, LabOrders, LabMark } from './LabSections'
-import { visitMarkText } from './nextVisitGuide'
+import { visitMarkText, type VisitConditions } from './nextVisitGuide'
 import { NextVisitSection, NutritionHandoff } from './NextVisitSection'
 import {
   appointmentStatusLabel,
@@ -47,8 +47,8 @@ type Props = {
   /** 本体の［検査結果］を開ける職種か・検査の指示の中身を見られる職種か（連絡する前に確かめることの文。12.4）。 */
   canReadLabResults: boolean
   canReadLabOrders: boolean
-  /** 受診中断の条件を1つも使っていないと分かっているか（閉じる窓の、選べない理由の文に使う）。 */
-  visitConditionsOff: boolean
+  /** 受診中断の条件を使っているかの、条件の表示から分かること（閉じる・取り消す・誤記の印の窓の文に使う）。 */
+  visitConditions: VisitConditions
   /** 本体の診察の予約を見られる職種か・診察の予約を取れず栄養指導の予約だけを取れる職種か（予約への案内を出し分ける。next-visit-follow-up.md 12.2）。 */
   canViewAppointments: boolean
   booksNutritionOnly: boolean
@@ -106,7 +106,7 @@ function attemptedAtOf(form: ContactForm): string | null {
   return Number.isNaN(new Date(iso).getTime()) ? null : iso
 }
 
-export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterClose, canReadLabResults, canReadLabOrders, visitConditionsOff, canViewAppointments, booksNutritionOnly, onOpenTask, expectedKey, sameKana, previousKey, sourceKind, canHandle, canManageEnrollment, onBack, onOpenInMain, onOpenUnmatched, onPatientShown }: Props) {
+export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterClose, canReadLabResults, canReadLabOrders, visitConditions, canViewAppointments, booksNutritionOnly, onOpenTask, expectedKey, sameKana, previousKey, sourceKind, canHandle, canManageEnrollment, onBack, onOpenInMain, onOpenUnmatched, onPatientShown }: Props) {
   const env = useContext(PatientsEnvContext)
   const [view, setView] = useState<View>({ kind: 'loading' })
   const [notice, setNotice] = useState<{ kind: 'done' | 'error' | 'warning'; text: string } | null>(null)
@@ -641,6 +641,7 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
             <RetractDialog
               detail={detail}
               attempt={dialog.attempt}
+              visitConditions={visitConditions}
               send={send}
               onCancel={() => setDialog(null)}
               onDone={(failure) => {
@@ -654,7 +655,7 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
               detail={detail}
               canManageEnrollment={canManageEnrollment}
               repickAfterClose={repickAfterClose}
-              visitConditionsOff={visitConditionsOff}
+              visitConditions={visitConditions}
               send={send}
               onReload={() => void load(false)}
               onCancel={() => setDialog(null)}
@@ -667,6 +668,7 @@ export function CareTaskScreen({ taskId, kind, switched, returned, repickAfterCl
           {dialog?.kind === 'cancel' && (
             <CancelDialog
               detail={detail}
+              visitConditions={visitConditions}
               send={send}
               onCancel={() => setDialog(null)}
               onDone={(failure) => {
