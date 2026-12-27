@@ -371,6 +371,252 @@ describe('14.5・14.16：結果が分からない間に台帳を読み直せな�
   })
 })
 
+/** ［状態を読み直す］を押す。本物のブラウザでは、読み直しの間に押せなくなったボタンからフォーカスが body に落ちる（jsdom では残るので、外して合わせる）。 */
+const reloadLosingFocus = async () => {
+  await reload()
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  expect(document.activeElement).toBe(document.body)
+}
+const pendingLedger = (s: Server) => {
+  let release = () => undefined as void
+  s.ledger = new Promise<void>((resolve) => (release = resolve))
+  return () => release()
+}
+const SEND = '中途データを確かめて送る'
+const SENT = '送られたか確かめる'
+const NOT_ENTER = '［状態を読み直す］で確かめるまで、レセコンに手で入れないでください（二重になります）。'
+const sendFirst = async () => {
+  await press(SEND)
+  await confirmIn('中途データを送る')
+}
+/** 200 の応答（中身は、その時の中途データの状態）。 */
+const sentAs = (status: string) => () => json({ status, submissionId: 's-md-1', awaitingBillingMark: 'marked', serverNow, partialRegistered: [], deletion: null })
+
+describe('14.5・14.16：200 が返っても、台帳を読み直せるまで「手で入れないで」を残す（HZ-107。PR #1317 の必須。200 の中身は「不明」のことがある）', () => {
+  const paths = ['最初の送信の 200', '窓の中の確かめ直しの 200', '台帳を読めない間の確かめ直しの 200'] as const
+  it.each(paths.flatMap((path) => (['unknown', 'sending', 'accepted', 'rejected'] as const).map((status) => [path, status] as const)))('送信：%s（%s）の後に台帳を読み直せない：注意が残り、受理なら受理したことも残る。読み直せたら台帳の状態に替わる', async (path, status) => {
+    const s = serve({ md: {}, replies: path === '最初の送信の 200' ? [sentAs(status)] : [() => html(504), sentAs(status)] })
+    await openBilling()
+    if (path === '最初の送信の 200') s.ledger = '500'
+    await sendFirst()
+    if (path !== '最初の送信の 200') {
+      await within(await screen.findByRole('dialog')).findByRole('button', { name: SENT })
+      s.ledger = '500'
+      if (path === '窓の中の確かめ直しの 200') await confirmIn(SENT)
+      else {
+        await confirmIn('やめる')
+        await dialogClosed()
+        await reload()
+        await readFailed()
+        await press(SENT)
+      }
+    }
+    await dialogClosed()
+    await waitFor(() => expect(norm(document.activeElement)).toContain(NOT_ENTER))
+    await readFailed()
+
+    const text = norm(await section())
+    expect(text).toContain(NOT_ENTER)
+    if (status === 'accepted') expect(text).toContain('レセコンが受理しました。')
+    else {
+      expect(text).toContain('結果は分かりません')
+      expect(text).not.toContain('受理')
+    }
+    expect(page()).not.toMatch(CLAIM)
+    expect(text).not.toContain('未送信')
+    expect(screen.queryByRole('table')).toBeNull()
+    expect(button(SEND)).toBeNull()
+    expect(button(SENT)).toBeNull()
+
+    s.ledger = 'ok'
+    s.md = { status, submissionId: 's-md-1' }
+    await reloadLosingFocus()
+    await within(await section()).findByRole('table')
+    expect(norm(await section())).not.toContain('まだ読み直せていない')
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body))
+
+    // 台帳でも結果が分からなければ、次に読めなくなっても注意を残す。結果が分かっていれば、前の節を残さない
+    s.ledger = '500'
+    await reload()
+    await readFailed()
+    if (status === 'unknown' || status === 'sending') expect(norm(await section())).toContain(NOT_ENTER)
+    else expect(screen.queryByRole('region', { name: /^3\. 中途データ/ })).toBeNull()
+    expect(s.sent).toHaveLength(path === '最初の送信の 200' ? 1 : 2)
+  })
+
+  it.each((Object.keys(ops) as OpName[]).flatMap((op) => (['最初の操作の 200', '確かめ直しの後だけ読めない', '確かめ直しの前も後も読めない'] as const).map((path) => [op, path] as const)))(
+    '［%s］：%s：受け付けたことと、手で直さない注意が残る。読み直せたら完了の知らせに替わる',
+    async (op, path) => {
+      const s = serve({ md: { ...ops[op].md, cancelledDiseaseCount: 1 }, changed: true, replies: path === '最初の操作の 200' ? [() => json({})] : [() => html(504), () => json({})] })
+      await openBilling()
+      if (path === '最初の操作の 200') s.ledger = '500'
+      await run(op)
+      if (path !== '最初の操作の 200') {
+        s.ledger = '500'
+        if (path === '確かめ直しの前も後も読めない') {
+          await reload()
+          await readFailed()
+        }
+        await press(ops[op].retry)
+      }
+      await waitFor(() => expect(norm(document.activeElement)).toMatch(ops[op].done))
+      await readFailed()
+
+      const text = norm(await section())
+      expect(text).toMatch(ops[op].done)
+      expect(text).toContain('まだ読み直せて')
+      expect(text).toContain('［状態を読み直す］')
+      if (op !== 'fixed') {
+        expect(text).toContain(NOT_BY_HAND)
+        expect(text).toContain('レセコンで削除されたかは分かりません')
+      }
+      expect(page()).not.toMatch(CLAIM)
+      expect(button(ops[op].retry)).toBeNull()
+      nothingStale()
+
+      s.ledger = 'ok'
+      if (op === 'fixed') s.changed = false
+      else s.md = { ...s.md, deletion: 'unknown' }
+      await reloadLosingFocus()
+      await within(await section()).findByRole('table')
+      expect(norm(await section())).toMatch(ops[op].done)
+      expect(norm(await section())).not.toContain('まだ読み直せて')
+      await waitFor(() => expect(document.activeElement).not.toBe(document.body))
+
+      // 削除の結果が台帳でも不明なら、次に読めなくなっても注意を残す
+      s.ledger = '500'
+      await reload()
+      await readFailed()
+      if (op === 'fixed') expect(screen.queryByRole('region', { name: /^3\. 中途データ/ })).toBeNull()
+      else expect(norm(await section())).toContain(NOT_BY_HAND)
+    },
+  )
+
+  it.each(Object.keys(ops) as OpName[])('UI-7-6_［%s］：台帳を読めない間に確かめ直して 200、読み直しが遅れて成功：待つ間も節が消えず、完了の知らせが出て、フォーカスがそこにある', async (op) => {
+    const s = serve({ md: { ...ops[op].md, cancelledDiseaseCount: 1 }, changed: true, replies: [() => html(504), () => json({})] })
+    await openBilling()
+    await run(op)
+    s.ledger = '500'
+    await reload()
+    await readFailed()
+    const release = pendingLedger(s)
+    await press(ops[op].retry)
+    await waitFor(() => expect(norm(document.activeElement)).toMatch(ops[op].done))
+    if (op !== 'fixed') expect(norm(await section())).toContain(NOT_BY_HAND)
+    nothingStale()
+    if (op === 'fixed') s.changed = false
+    else s.md = { ...s.md, deletion: 'deleted', resendRequired: true }
+    release()
+    await within(await section()).findByRole('table')
+    const done = within(await section()).getByText(ops[op].done)
+    expect(done.closest('[data-kind]')?.getAttribute('data-kind')).toBe('done')
+    expect(norm(done)).not.toContain('まだ読み直せて')
+    expect(document.activeElement).toBe(done)
+    if (op !== 'fixed') expect(norm(await section())).toContain('削除済み（送り直していない）')
+  })
+
+  it('前の送信の「レセコンが受理しました」を、後の削除の知らせと並べない', async () => {
+    const s = serve({ md: {}, changed: true })
+    s.replies.push(
+      () => {
+        s.md = { ...ops.delete.md }
+        return sentAs('accepted')()
+      },
+      () => json({}),
+    )
+    await openBilling()
+    await sendFirst()
+    await waitFor(() => expect(norm(document.activeElement)).toContain('レセコンが受理しました。'))
+    await run('delete')
+    await waitFor(() => expect(norm(document.activeElement)).toMatch(ops.delete.done))
+    expect(page()).not.toContain('レセコンが受理しました。')
+  })
+
+  it('削除が 200 の後、読み直しが終わるまで、古い「受理」と、病名を比べてレセコンを直す指示を出さない', async () => {
+    const s = serve({ md: { ...ops.delete.md, cancelledDiseaseCount: 1 }, changed: true, replies: [() => json({})] })
+    await openBilling()
+    const release = pendingLedger(s)
+    await run('delete')
+    await waitFor(() => expect(norm(document.activeElement)).toMatch(ops.delete.done))
+    expect(norm(await section())).toContain('状態を読み直しています…')
+    expect(norm(await section())).not.toMatch(/受理|病名が取消されました/)
+    s.md = { ...s.md, deletion: 'deleted', resendRequired: true }
+    release()
+    await waitFor(async () => expect(norm(await section())).toContain('削除済み'))
+  })
+
+  it('送信が 200（不明）の後、読み直しが終わるまで、古い「未送信」を出さない', async () => {
+    const s = serve({ md: {}, replies: [sentAs('unknown')] })
+    await openBilling()
+    const release = pendingLedger(s)
+    await sendFirst()
+    await waitFor(() => expect(norm(document.activeElement)).toContain('中途データを送りました'))
+    expect(norm(await section())).toContain('状態を読み直しています…')
+    expect(norm(await section())).not.toContain('未送信')
+    s.md = { status: 'unknown', submissionId: 's-md-1' }
+    release()
+    await waitFor(() => expect(button('中途データを照会する')).not.toBeNull())
+  })
+})
+
+describe('UI-7-6：台帳の読み直しが続けて失敗しても、フォーカスを body に落とさない（14.5）', () => {
+  it.each([
+    ['送信の結果が分からない', 'network', '404'],
+    ['送信の結果が分からない', '500', '500'],
+    ['削除の結果が分からない', '500', 'network'],
+    ['削除の確かめ直しが断られた', '500', '500'],
+    ['削除が 200', '500', '500'],
+  ] as const)('%s（%s → %s）：2回目の失敗の後も、残した確かめ直しか知らせに置く', async (scene, first, second) => {
+    const replies: (() => Reply)[] = scene === '削除が 200' ? [() => json({})] : [() => html(504), () => problem(409, 'nothing-to-delete')]
+    const s = serve({ md: scene.startsWith('送信') ? {} : { ...ops.delete.md }, changed: !scene.startsWith('送信'), replies })
+    await openBilling()
+    if (scene.startsWith('送信')) {
+      await sendFirst()
+      await within(await screen.findByRole('dialog')).findByRole('button', { name: SENT })
+      await confirmIn('やめる')
+      await dialogClosed()
+      s.ledger = first
+    } else if (scene === '削除が 200') {
+      s.ledger = first
+      await run('delete')
+      await readFailed()
+    } else {
+      await run('delete')
+      s.ledger = first
+      if (scene === '削除の確かめ直しが断られた') {
+        await press(ops.delete.retry)
+        await readFailed()
+      }
+    }
+    const held = () => {
+      const active = document.activeElement
+      expect(active?.hasAttribute('data-hold'), norm(active)).toBe(true)
+    }
+    for (const ledger of [first, second, second]) {
+      s.ledger = ledger
+      const reads = s.ledgerReads
+      await reloadLosingFocus()
+      await waitFor(() => expect(s.ledgerReads).toBe(reads + 1))
+      await waitFor(held)
+    }
+    expect(page()).toMatch(READ_FAILED)
+  })
+
+  it('【広げすぎの防止】待つ間に職員が別のところへ移したフォーカスは奪わない', async () => {
+    const s = serve({ md: { ...ops.delete.md }, changed: true, replies: [() => html(504)] })
+    await openBilling()
+    await run('delete')
+    s.ledger = '500'
+    await reload()
+    await readFailed()
+    await reload()
+    const elsewhere = within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' })
+    elsewhere.focus()
+    await waitFor(() => expect(screen.getByRole('button', { name: RELOAD })).toHaveProperty('disabled', false))
+    expect(document.activeElement).toBe(elsewhere)
+  })
+})
+
 describe('14.6：医師コードの誤り（符号14）で拒否された後の次の手（#1309）', () => {
   const rejected = { status: 'rejected', rejectionCategory: 'business_error', submissionId: 's-md-1', lastAttempt: { submissionId: 's-md-1', attemptNumber: 1, mode: 'send', startedAt: '2026-12-18T02:19:00Z', finishedAt: '2026-12-18T02:20:00Z', outcome: 'rejected', errorCode: '14', unknownCause: null } }
   const RESEND = '中途データを確かめて送り直す'
@@ -408,6 +654,20 @@ describe('14.6：医師コードの誤り（符号14）で拒否された後の�
     expect(text).toContain(`${ASK_ADMIN}対応づけが直ってから送り直してください`)
     expect(text).not.toContain(AGAIN)
     expect(text).not.toContain('レセコンで入れてください')
+    // 拒否ではレセコンに比べる病名がない。「直ってから送り直して」の横に、逆の手（病名を比べてレセコンを直す）を並べない（14.8）
+    expect(text).not.toContain('病名が取消されました')
+    expect(text).not.toContain('ZERO の内容に直してください')
+  })
+
+  it.each([
+    ['拒否（符号14 以外）', { ...rejected, lastAttempt: { ...rejected.lastAttempt, errorCode: 'E02' } }, false],
+    ['前回は届かなかった', { status: 'not_submitted', submissionId: 's-md-1', previousAttemptNotDelivered: true }, false],
+    ['一部だけ登録', { status: 'partial', submissionId: 's-md-1', partialRegistered: ['diseases'] }, true],
+    ['削除をレセコンが受け付けなかった', { status: 'accepted', submissionId: 's-md-1', deletion: 'rejected' }, true],
+  ])('14.8_病名の取消の注意は、レセコンに中途データがある・ありうるときだけ出す（%s：%#）', async (_name, md, shown) => {
+    serve({ md: { ...md, cancelledDiseaseCount: 1 } })
+    await openBilling()
+    expect(norm(await section()).includes('病名が取消されました')).toBe(shown)
   })
 
   it.each([

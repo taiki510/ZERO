@@ -348,12 +348,13 @@ export function MedicalDataSection(props: Props) {
 
   // 台帳を読み直せなかった・読み直せたときに、押していたボタンが消えて（押せなくなって）body に落ちたフォーカスを、残した知らせ・確かめ直しに置く（UI-7-6）。
   // 続けて読み直せなかったときは unread が変わらないので、読み直しが終わったこと（busy）でも見る
-  const readSeen = useRef({ unread, busy })
+  const readSeen = useRef({ unread, busy, holding })
   useEffect(() => {
     const before = readSeen.current
-    readSeen.current = { unread, busy }
+    readSeen.current = { unread, busy, holding }
     if (before.unread === unread && !(unread && before.busy && !busy)) return
-    if (!holding) return
+    // 読み直せたときは、結果を台帳が答えたので残すものがなくなっていても、直前まで残していた知らせに置く
+    if (!holding && !before.holding) return
     const active = document.activeElement
     if (active !== null && active !== document.body) return
     const title = document.getElementById(ids.title)
@@ -692,7 +693,7 @@ export function MedicalDataSection(props: Props) {
         {!unread && visitNote}
         {message !== null && shownMessage !== null && (
           <Notice kind={unread ? 'warning' : message.kind}>
-            <span id={ids.message} tabIndex={-1} data-hold={message.unreadText === undefined ? undefined : ''}>
+            <span id={ids.message} tabIndex={-1} data-hold="">
               {shownMessage}
             </span>
           </Notice>

@@ -304,6 +304,8 @@ export function MedicalDataCorrection({
         const at = formatTime(new Date())
         setDone({ text: doneTexts[p.op](at), unreadText: doneUnreadTexts[p.op](at) })
         focusOn(ids.done)
+        // 読み直しがすぐ失敗しても節を外させないよう、描いた後（上の useLayoutEffect）を待たずに知らせる
+        onUnsure('reread')
         onReload()
         return
       }
@@ -383,14 +385,14 @@ export function MedicalDataCorrection({
       <ZeroLook>
         {done !== null && (!unread || done.unreadText !== undefined) && (
           <Notice kind={unread ? 'warning' : 'done'}>
-            <span id={ids.done} tabIndex={-1} data-hold={done.unreadText !== undefined ? '' : undefined}>
+            <span id={ids.done} tabIndex={-1} data-hold="">
               {unread ? done.unreadText : done.text}
             </span>
           </Notice>
         )}
         {error !== null && (!unread || recheckRefused) && (
           <Notice kind={recheckRefused ? 'warning' : 'error'}>
-            <span id={ids.error} tabIndex={-1} data-hold={recheckRefused ? '' : undefined}>
+            <span id={ids.error} tabIndex={-1} data-hold="">
               {unread ? error.unreadText : error.text}
             </span>
           </Notice>
