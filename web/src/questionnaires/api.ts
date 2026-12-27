@@ -356,7 +356,7 @@ const imageCreated = (questionnaireId: string) => (r: Json) => ({ questionnaireI
 export const createQuestionnaire = (encounterId: string, body: { requestId: string; patientId: string }) =>
   post(`/api/encounters/${id(encounterId)}/questionnaires`, body, (r) => ({ questionnaireId: str(r.questionnaireId, 'questionnaireId'), changeNumber: int(r.changeNumber, 'changeNumber') }))
 export const saveEntry = (questionnaireId: string, body: WriteBase & { freeText: string | null; answers: readonly AnswerInput[]; correctionReason?: string }) =>
-  post(`/api/questionnaires/${id(questionnaireId)}/entries`, body, changeNumberOf)
+  post(`/api/questionnaires/${id(questionnaireId)}/entries`, body, (r) => ({ ...changeNumberOf(r), versionNumber: int(r.versionNumber, 'versionNumber') }))
 export const confirmQuestionnaire = (questionnaireId: string, body: WriteBase) => post(`/api/questionnaires/${id(questionnaireId)}/confirmations`, body, changeNumberOf)
 export const removeImage = (questionnaireId: string, imageId: string, body: WriteBase & { reasonKind: RemovalReason; reason?: string; disposition?: 'awaiting_transfer' | 'set_aside' }) =>
   post(`/api/questionnaires/${id(questionnaireId)}/images/${id(imageId)}/removal`, body, changeNumberOf)

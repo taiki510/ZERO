@@ -96,7 +96,9 @@ describe('書き写しの保存が失敗したときの扱い（17.5・17.11）�
     fireEvent.click(button)
     await waitFor(() => expect(held.pending).toHaveLength(1))
     await held.fail()
-    expect(screen.getByText(/保存できませんでした。入力は残っています。/)).toBeTruthy()
+    // 応答が届かなかっただけで、サーバーでは保存できているかもしれない。「できなかった」と言い切らない（2026-12-26 の画面の設計の1）
+    expect(screen.getByText(/書き写しを保存できたか確かめられませんでした。入力は残っています。/)).toBeTruthy()
+    expect(screen.queryByText(/保存できませんでした/)).toBeNull()
     expect(chief().value).toBe('だるい')
     expect(screen.queryByText(/書き写しを保存しました/)).toBeNull()
     save()
