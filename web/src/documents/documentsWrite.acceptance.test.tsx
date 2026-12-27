@@ -1,6 +1,6 @@
 // #550 E2a 文書を書く画面 DW（docs/specs/documents.md 20.4・20.5・20.13・26.3、20.17 の DOC-V2・V3・V4・V12・V16・V24 のうち DW の分）の受入テスト。実装より先に qa が書いた。部品と推測した点は documentKit.test.tsx。
 // 画面の大きさ（DOC-V1・V6・V17）と、実物のサーバーの候補（DOC-V2）は、実装の PR の通し試験で確かめる（26.6）。
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
   box, candidate, candidatesRead, checkButton, copyCheck, copyPost, createPost, dateBox, discardPost, docTab, documentRead, earlier, focusKept, haruko2, insert, locked, openRef, openWriting, orders, page, pause, plan, press, pressable, problem, refPane, row, saveButton, savePut, sentField, server500, sheet,
@@ -100,6 +100,7 @@ describe('DOC-V3・HZ-583・HZ-585 差し込む・入れ替える・外す', () 
     await waitFor(() => expect(box('体重').value).toBe('59.6'))
     expect(rowText('体重')).toMatch(/差し込み.*予診.*体重.*2026\/08\/27/)
     expect(locked(box('体重'))).toBe(false)
+    await waitFor(() => expect(row('体重').contains(document.activeElement), '差し込んだ欄へフォーカスを移す（20.14）').toBe(true))
 
     const saves = desk.of(savePut)
     expectChained(saves)
@@ -125,15 +126,18 @@ describe('DOC-V3・HZ-583・HZ-585 差し込む・入れ替える・外す', () 
     expect(row('体重').contains(document.activeElement)).toBe(true)
   })
 
-  it('読み直しを待つ間に別の欄へ打った文を、読み直した下書きで消さない', async () => {
+  it('読み直しを待つ間に別の欄へ打った文を、読み直した下書きで消さず、移っていた欄からフォーカスを奪わない', async () => {
     const desk = start([plan('doc-1')])
     await openWriting()
     const held = desk.hold(documentRead)
     await insert('7.4')
     await waitFor(() => expect(held.arrived()).toBe(true))
+    act(() => box('指導の内容').focus())
     type(box('指導の内容'), '待つ間に打った文')
     await held.release()
     await waitFor(() => expect(box('HbA1c').value).toBe('7.4'))
+    await pause()
+    expect(document.activeElement).toBe(box('指導の内容'))
     expect(box('指導の内容').value).toBe('待つ間に打った文')
     fireEvent.click(saveButton())
     await waitFor(() => expect(desk.find('doc-1').cells.guidance?.text).toBe('待つ間に打った文'))
