@@ -225,6 +225,29 @@ test('DOC-V2・V4・V13・V23・K-32（HZ-583・HZ-584・HZ-006・HZ-104 のう�
   await button(orders(m), '続きを書く').click()
   await expect(heading(m)).toBeVisible()
 
+  // HZ-110（動作確認 Q2）：差し込みから通信が途切れ、その間に書いた文は、［読み直す］の後に何も押さなくても保存される
+  await reference(m).getByRole('tab', { name: '差し込む値' }).click()
+  const insertWeight = reference(m).getByRole('button', { name: /^差し込む：体重 64\.2 kg/ })
+  await expect(insertWeight).toBeVisible()
+  let cut = 0
+  await m.route(/\/api\/documents\//, (route) => {
+    cut += 1
+    return route.abort()
+  })
+  await insertWeight.click()
+  const again = button(sheet(m), '読み直す')
+  await expect(again).toBeVisible()
+  const lost = cut
+  await sheet(m).getByLabel('行動の目標').fill('途切れている間に書いた文')
+  await expect.poll(() => cut, { message: '自動の保存も失敗した' }).toBeGreaterThan(lost)
+  await expect(notices(m).getByRole('alert')).toBeVisible()
+  await m.unroute(/\/api\/documents\//)
+  await again.click()
+  await expect(sheet(m).getByText('差し込みは保存されていませんでした。もう一度押してください。')).toBeVisible()
+  await expect(sheet(m).getByText(/^保存しました（/)).toBeVisible({ timeout: 15_000 }) // 3秒の自動の保存
+  const stored = await apiOk(m, 'GET', `${writes.at(-1)!.path.replace(/\/draft$/, '')}?patientId=${v.patientId}&encounterId=${v.encounterId}`)
+  expect(JSON.stringify(stored.draft ?? stored), '途切れている間に書いた文が、サーバーにない').toContain('途切れている間に書いた文')
+
   // V13：保存の応答が遅れている間に、同じ読みの別の患者を開く。前の患者の内容も、確定の窓も出ない
   await sheet(m).getByLabel('達成の目標').fill('前の患者の書きかけ')
   await fillHead(m)
@@ -282,7 +305,20 @@ test('DOC-V1・V6・V7・V17（HZ-104・HZ-110・HZ-408 のうち、画面の大
   }
   // V1：保存に失敗した間も同じ
   await m.route(/\/api\/documents\/[^/]+\/draft$/, (route) => route.fulfill({ status: 503, contentType: 'application/problem+json', body: '{"status":503}' }))
-  await sheet(m).getByLabel('達成の状況').fill('保存できない文')
+  // 下の端で書いている欄は、自動の保存の失敗の知らせが上に出ても、押し下げられて隠れない（動作確認 R3。1366×660）
+  await m.setViewportSize(SIZES[1])
+  const writingAt = sheet(m).getByLabel('達成の状況')
+  await writingAt.fill('下の端で書いている文')
+  const below = () => writingAt.evaluate((e) => Math.round(e.getBoundingClientRect().bottom - e.closest('[data-part="document-fields"]')!.getBoundingClientRect().bottom))
+  await writingAt.evaluate((e) => {
+    const area = e.closest('[data-part="document-fields"]')!
+    area.scrollTop += e.getBoundingClientRect().bottom - area.getBoundingClientRect().bottom
+  })
+  expect(Math.abs(await below()), '書いている欄を、区画の下の端に置けていない').toBeLessThanOrEqual(1)
+  await expect(notices(m).getByRole('alert')).toBeVisible()
+  expect(await below(), '知らせが出て、書いている欄が区画の下に隠れた').toBeLessThanOrEqual(1)
+  await expect(writingAt).toBeFocused()
+  await writingAt.fill('保存できない文')
   await button(m, '下書きを保存する').click()
   await expect(sheet(m).getByText('保存できていません').first()).toBeVisible()
   for (const size of SIZES) {

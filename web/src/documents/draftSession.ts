@@ -302,6 +302,13 @@ export class DraftSession {
     this.timer = null
     if (this.alive && !isLocked(this.s) && this.s.conflict === null && this.canSend()) void this.enqueue(() => this.writeSave(null, '保存', true))
   }
+  /**
+   * 列に並べたときに止めた時計を、列が空いたら入れ直す。送れる入力が残っているのに、保存も始まらず失敗の知らせもない、という間を作らない
+   * （［読み直す］で知らせが消えた後・送らなかった操作の後。HZ-110）。保存に失敗した後は、知らせが出ているので繰り返さない。
+   */
+  private resume(): void {
+    if (this.pending === 0 && this.timer === null && this.s.save.kind !== 'failed' && this.canSend()) this.schedule()
+  }
   /** 送れる入力の変わりがあるか（直すまで送れない欄しか変わっていなければ、送らない）。 */
   private canSend(): boolean {
     const { s } = this
@@ -322,6 +329,7 @@ export class DraftSession {
         return 'refused'
       } finally {
         this.pending--
+        this.resume()
       }
     })
     this.tail = step
@@ -714,6 +722,7 @@ export class DraftSession {
     if (out.kind === 'problem' && (await this.stopFor(out.problem, 'save'))) return
     const why = `破棄できませんでした。${out.kind === 'forbidden' ? 'この操作をする権限がありません。' : because(titleOf(out.problem))}`
     this.set({ discard: open ? { ...d, open, phase: 'confirm', alert: why } : null, finalizeNote: open ? null : why })
+    this.resume() // 破棄を送るときに止めた自動の保存
   }
 
   // ---- 離れる ----

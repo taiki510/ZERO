@@ -1,6 +1,6 @@
 // 文書を書く画面（DW。docs/specs/documents.md 20.4・20.5・20.7・20.13・26節）。左が読む面、右が書く面。
 // 保存・差し込み・写し・確定の順と、遅れて届いた応答の扱いは draftSession.ts が持つ。ここは描くことと、フォーカスだけを受け持つ。
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { PatientDetail } from '../patients/api'
 import { Button, formatTime, Notice, PatientNumber, StateLabel, ZeroLook } from '../ui'
 import type { Target } from './api'
@@ -62,6 +62,7 @@ export function DocumentWriteScreen({ patient, documentId, target, accessReason,
     if (showsCandidates && session.get().candidates.kind === 'idle') void session.loadCandidates()
   }, [showsCandidates, session])
 
+  useKeepWritingPlace(root)
   useFocusRequest(s, root)
 
   const showCandidates = (fieldKey: string) => {
@@ -226,6 +227,21 @@ function Notices({ session, s, onReopenPatient }: { session: DraftSession; s: Se
       {items}
     </div>
   )
+}
+
+/** 知らせが出て欄の区画が低くなったら、書いている欄の隠れた分だけ送る（下の端で書いている欄が、知らせの高さだけ下がって隠れる）。 */
+function useKeepWritingPlace(root: React.RefObject<HTMLElement | null>): void {
+  const height = useRef(0)
+  useLayoutEffect(() => {
+    const area = root.current?.querySelector<HTMLElement>('[data-part="document-fields"]')
+    if (area == null) return
+    const lost = height.current - area.clientHeight
+    height.current = area.clientHeight
+    const at = document.activeElement
+    if (lost <= 0 || at === null || !area.contains(at)) return
+    const hidden = at.getBoundingClientRect().bottom - area.getBoundingClientRect().bottom
+    if (hidden > 0) area.scrollTop += Math.min(hidden, lost)
+  })
 }
 
 /** 保管役が求めたフォーカスを、番号ごとに1回だけ当てる。ask のときは、職員が別の欄・窓へ移っていれば奪わない（20.14。'lost' は、どこにもないときだけ）。 */

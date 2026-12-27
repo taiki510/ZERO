@@ -447,3 +447,89 @@ describe('Q1 破棄した文書を、状態のない行として残さない（2
     await act(async () => undefined)
   })
 })
+
+describe('HZ-110 Q2 送れる入力が残っているのに、保存も始まらず失敗の知らせもない、という間を作らない（20.5・27節の18）', () => {
+  const goalText = (desk: Desk) => desk.find('doc-1').cells.behavior_goal?.text ?? ''
+  const rereadButton = () => within(row('体重')).queryByRole('button', { name: '読み直す' })
+  /** 何も打たず、どこも押さずに待つ。3秒の自動の保存で文がサーバーに残り、同じ保存を繰り返さない。 */
+  const savedByItself = async (desk: Desk, text: string) => {
+    expect(goalText(desk), '待つ前から保存されていて、確かめになっていない').not.toBe(text)
+    await waitFor(() => expect(goalText(desk)).toBe(text), { timeout: 12000 })
+    await waitFor(() => expect(heads()).toContain('保存しました'))
+    const sent = desk.of(savePut).length
+    await pause(3300)
+    expect(desk.of(savePut)).toHaveLength(sent)
+    expect(page()).not.toContain('保存していない入力があります')
+  }
+  const arrivals = [['届いていた', true], ['届いていなかった', false]] as const
+
+  it.each(arrivals)('差し込みの応答がなく（%s）、その間に書いた文の自動の保存も失敗した：［読み直す］の後、何も打たなくても保存する', async (_n, arrived) => {
+    const desk = start([mine()])
+    await openWriting()
+    desk.lose(savePut, arrived)
+    await insert('58.4')
+    await waitFor(() => expect(rereadButton()).not.toBeNull())
+    desk.answer(documentRead, server500)
+    const reads = desk.of(documentRead).length
+    change('途切れている間に書いた文')
+    await waitFor(() => expect(desk.of(documentRead).length).toBe(reads + 1), { timeout: 12000 }) // 自動の保存は、先に読み直して決めようとして失敗する
+    await waitFor(() => expect(heads()).toContain('保存できていません'))
+    hit('読み直す', row('体重'))
+    await waitFor(() => expect(rereadButton()).toBeNull())
+    expect(box('体重').value).toBe(arrived ? '58.4' : '')
+    expect(page()).not.toContain('保存されたか分かりません')
+    expect(box('行動の目標').value).toBe('途切れている間に書いた文')
+    await savedByItself(desk, '途切れている間に書いた文')
+  })
+  it('書いてすぐ差し込んだ保存が届かなかった：［読み直す］の後、何も打たなくても保存する', async () => {
+    const desk = start([mine()])
+    await openWriting()
+    change('差し込む直前に書いた文')
+    desk.lose(savePut, false)
+    await insert('58.4')
+    await waitFor(() => expect(rereadButton()).not.toBeNull())
+    hit('読み直す', row('体重'))
+    await waitPage('差し込みは保存されていませんでした。')
+    await savedByItself(desk, '差し込む直前に書いた文')
+  })
+  it('［読み直す］も失敗した：直前に書いた文は、何も打たなくても保存する', async () => {
+    const desk = start([mine()])
+    await openWriting()
+    desk.answer(documentRead, server500)
+    await insert('58.4') // 保存は届き、その後の読み直しだけが失敗
+    await waitFor(() => expect(rereadButton()).not.toBeNull())
+    change('読み直す直前に書いた文')
+    desk.answer(documentRead, server500)
+    hit('読み直す', row('体重'))
+    await savedByItself(desk, '読み直す直前に書いた文')
+  })
+  it('写しが断られ、待っていた差し込みを送らなかった：待つ間に書いた文は、何も打たなくても保存する', async () => {
+    const desk = start([mine(), earlier()])
+    await openWriting()
+    await openRef(/^前回の計画/)
+    await waitFor(() => expect(copyCheck('指導の内容')).not.toBeNull())
+    fireEvent.click(copyCheck('指導の内容')!)
+    const held = desk.hold(copyPost, false)
+    hit(/^選んだ欄を写す/, refPane())
+    await waitFor(() => expect(held.arrived()).toBe(true))
+    change('写しを待つ間に書いた文')
+    await insert('58.4')
+    await held.answer(json({ status: 400 }, 400))
+    await waitPage('差し込めませんでした。前の保存が済んでいません。')
+    expect(desk.of(savePut)).toHaveLength(0)
+    await savedByItself(desk, '写しを待つ間に書いた文')
+  })
+  it('破棄が断られた：直前に書いた文は、窓を閉じた後に何も打たなくても保存する', async () => {
+    const desk = start([mine()])
+    await openWriting()
+    change('破棄をやめて残す文')
+    desk.answer(discardPost, () => json({ status: 400 }, 400))
+    press('下書きを破棄する')
+    const dialog = await screen.findByRole('dialog')
+    type(within(dialog).getByRole('textbox'), '架空の理由')
+    fireEvent.click(within(dialog).getByRole('button', { name: /破棄する$/ }))
+    await waitPage('破棄できませんでした。')
+    hit(/^(やめる|閉じる)$/, dialog)
+    await savedByItself(desk, '破棄をやめて残す文')
+  })
+})
