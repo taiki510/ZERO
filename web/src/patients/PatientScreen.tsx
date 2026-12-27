@@ -1,7 +1,8 @@
 // 画面C：患者の基本情報（docs/specs/patients-ui.md 4.5〜4.9節）。画面D（住所・電話番号の変更）、
 // 画面E（氏名・カナ・生年月日・性別の訂正）、確かめ待ちの記録、変更・訂正の履歴、B2 から開いたときの「開いて確かめる段」を含む。
+// 器（#820 の画面の設計2・3節）：見出しの行だけを留め、「本日」の札と2列（広い画面は3列）の札を送る。操作の結果の知らせは、押した札の先頭に出す（UI-6-9）。
 // 表示はいつも、業務画面の枠が1回で読んだ詳細（include=versions,identityLinkHistory）から描く。書き込みの後は読み直す。
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Can } from '../auth/Can'
 import type { PatientId } from './patientId'
 import {
@@ -20,13 +21,16 @@ import {
 import { digitsOnly, formatBirth, formatDate, formatDateTime, formatPatientNumber, normalizeKana, orNone, parseBirthDate, sameText, sexLabels, sexOrder, storedKana, storedName, type Sex } from './format'
 import { AddLinkDialog, RemoveLinkDialog } from './LinkDialogs'
 import { useFailureText } from './env'
-import { Dialog, Notice, PatientNumber } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogPatient, Mark, Notice, Panel, PatientNumber, Table, TextField, ZeroLook, type Column } from '../ui'
 import { EnrollmentCard } from '../care/enrollment/EnrollmentCard'
-import { AcceptPanel } from '../reception/AcceptPanel'
 import { useHasPermission } from '../auth/permissions'
 import { fetchPatientAppointments, type AppointmentRow } from '../appointments/api'
 import type { GuideSource } from '../nextVisit/useGuideSource'
 import { PatientAppointmentsSection, type PatientAppointmentsState } from '../appointments/PatientAppointments'
+import { Choice } from './Choices'
+import { TodayCard } from './TodayCard'
+import frame from './PatientFrame.module.css'
+import styles from './PatientScreen.module.css'
 
 export type CompareRequest = {
   /** 登録しようとしている内容（B1 の入力）。 */
@@ -55,15 +59,17 @@ type Props = {
   onGuideSourceClosed?: () => void
   /** ［受付一覧で見る］（受付一覧を開き、その受付を選ぶ）。 */
   onShowEncounter?: (encounterId: string | null) => void
-  /** ［患者を探し直す］（F2 と同じ）。 */
+  /** ［患者を探す画面に戻る］と、予約を作る段の［患者を探し直す］（F2 と同じ）。 */
   onSearch?: () => void
   /** ［過去の記録を見る］（画面H。権限のない職種には渡さない）。 */
   onOpenHistory?: () => void
   /** 節K1（アレルギー）・節K2（既往歴・他院の処方薬）。docs/specs/patient-background.md 13.4・13.5節。 */
   background?: ReactNode
+  /** 節K1・K2 の記録・訂正の段が開いているか（開いている間は、主な操作をその段の1つだけにする。VD-2-1）。 */
+  backgroundFormOpen?: boolean
   /** 節I（保険・資格確認。docs/specs/insurance.md 13.4節）。「C.保険・資格確認」の区画として基本情報の後に置く。 */
   insurance?: ReactNode
-  /** 画面Cの保険の知らせ（13.4節）。見出しの行の直下に、あるときだけ出す。 */
+  /** 画面Cの保険の知らせ（13.4節）。送る区画の先頭に、あるときだけ出す。 */
   insuranceNotice?: ReactNode
 }
 
@@ -71,9 +77,11 @@ type Mode = 'view' | 'contact' | 'identity'
 
 type Message = { kind: 'done' | 'warning' | 'error'; text: string } | null
 
+/** 知らせを出す場所（操作した札）。食い違いの確かめは囲みが消えるので、囲みのあった場所に出す。 */
+type Place = 'basic' | 'links' | 'review'
+
 const PERM_REGISTER = 'patient.register'
 const PERM_FLAG = 'patient.duplicate_flag'
-const PERM_ACCEPT = 'appointment.manage'
 
 function fieldValue(d: Demographics, field: string): string {
   switch (field) {
@@ -89,7 +97,7 @@ function fieldValue(d: Demographics, field: string): string {
 const PERM_APPOINTMENT_VIEW = 'appointment.manage.view'
 const PERM_APPOINTMENT_NUTRITION_VIEW = 'appointment.manage.nutrition.view'
 
-export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, guideSource = null, onGuideSourceClosed, onShowEncounter, onSearch, onOpenHistory, background, insurance, insuranceNotice }: Props) {
+export function PatientScreen({ detail, reload, notices, compare, onOpenOther, onDirtyChange, onReviewRecorded, acceptFrom = null, guideSource = null, onGuideSourceClosed, onShowEncounter, onSearch, onOpenHistory, background, backgroundFormOpen = false, insurance, insuranceNotice }: Props) {
   const canViewAll = useHasPermission(PERM_APPOINTMENT_VIEW)
   const canViewNutrition = useHasPermission(PERM_APPOINTMENT_NUTRITION_VIEW)
   const canViewAppointments = canViewAll || canViewNutrition
@@ -114,41 +122,69 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
       live = false
     }
   }, [detail.patientId, canViewAppointments, appointmentsRequest])
-  /** 受付の段の結び付ける予約（予約一覧から、または画面Cの予約の節から）。患者が違う予約は使わない（起きないはずの食い違い）。 */
-  const [acceptAppointment, setAcceptAppointment] = useState<{ row: AppointmentRow; today: string } | null>(
-    acceptFrom !== null && acceptFrom.row.patientId === detail.patientId ? acceptFrom : null,
-  )
-  const [acceptAbort, setAcceptAbort] = useState<string | null>(null)
   const [mode, setMode] = useState<Mode>('view')
-  const [message, setMessage] = useState<Message>(null)
+  const [message, setMessage] = useState<{ place: Place; kind: 'done' | 'warning' | 'error'; text: string } | null>(null)
   const [dialog, setDialog] = useState<null | { kind: 'link' } | { kind: 'unlink'; link: IdentityLink } | { kind: 'ack'; version: Version; before: Version | undefined }>(null)
   const [showRemoved, setShowRemoved] = useState(false)
-  /** 受付を作る段（画面R2。visit-flow.md 14.4節）を開いているか、入力があるか、受け付けた後の残る知らせ。 */
-  const [accepting, setAccepting] = useState(acceptFrom !== null && acceptFrom.row.patientId === detail.patientId)
+  /** 受付の段（「本日」の札の中。visit-flow.md 14.4節）に入力があるか。 */
   const [acceptDirty, setAcceptDirty] = useState(false)
-  /** 予約を作る段（画面AP3）に、職員が入れた入力があるか（UI-3-8・appointments.md 13.2。別の患者を開く前に知らせる）。 */
+  /** 予約を作る段（画面AP3）を開いているか、職員が入れた入力があるか（UI-3-8・appointments.md 13.2。別の患者を開く前に知らせる）。 */
+  const [creatingAppointment, setCreatingAppointment] = useState(guideSource !== null)
   const [createAppointmentDirty, setCreateAppointmentDirty] = useState(false)
-  const [accepted, setAccepted] = useState<string | null>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
-  const acceptedRef = useRef<HTMLDivElement>(null)
+  const messageRef = useRef<HTMLDivElement>(null)
+  const contactRef = useRef<HTMLButtonElement>(null)
+  const identityRef = useRef<HTMLButtonElement>(null)
+  /** 操作の後に、body に落ちたフォーカスを知らせへ拾うか（保存した直後と、読み直してボタンがなくなった後の両方で見る。UI-7-6）。 */
+  const rescue = useRef(false)
+  const [settled, setSettled] = useState(0)
 
   useEffect(() => {
     headingRef.current?.focus()
   }, [detail.patientId])
 
   useEffect(() => {
-    onDirtyChange(mode !== 'view' || (accepting && acceptDirty) || createAppointmentDirty)
-  }, [mode, accepting, acceptDirty, createAppointmentDirty, onDirtyChange])
+    onDirtyChange(mode !== 'view' || acceptDirty || createAppointmentDirty)
+  }, [mode, acceptDirty, createAppointmentDirty, onDirtyChange])
 
-  // 受け付けた後は、フォーカスを残る知らせに移す（14.4節）。
+  // ほかの所へ移っていれば奪わない。窓の後片付け（開く前の場所へ戻す）の後に見るため、useEffect に置く。
   useEffect(() => {
-    if (accepted !== null) acceptedRef.current?.focus()
-  }, [accepted])
+    if (rescue.current && (document.activeElement === null || document.activeElement === document.body)) messageRef.current?.focus()
+  }, [message, dialog, mode, detail, settled])
+  useEffect(() => {
+    rescue.current = false
+  }, [settled])
 
-  const afterWrite = async (text: Message) => {
+  /** D・E1 の［やめる］で閉じた後に、開いたボタンへフォーカスを戻す。 */
+  const cancelled = useRef<Mode>('view')
+  useLayoutEffect(() => {
+    if (mode !== 'view' || cancelled.current === 'view') return
+    const target = cancelled.current === 'contact' ? contactRef.current : identityRef.current
+    cancelled.current = 'view'
+    target?.focus()
+  }, [mode])
+
+  const show = (place: Place, text: NonNullable<Message>) => {
+    rescue.current = true
+    setMessage({ place, ...text })
+  }
+  const afterWrite = async (place: Place, text: NonNullable<Message>) => {
     setDialog(null)
-    setMessage(text)
+    show(place, text)
     await reload()
+    setSettled((n) => n + 1)
+  }
+  const messageAt = (place: Place) =>
+    message !== null &&
+    message.place === place && (
+      <div ref={messageRef} tabIndex={-1} className={styles.focusable}>
+        <Notice kind={message.kind}>{message.text}</Notice>
+      </div>
+    )
+  const rereadAppointments = useCallback(() => setAppointmentsRequest((n) => n + 1), [])
+  const edit = (next: Mode) => {
+    setMessage(null)
+    setMode(next)
   }
 
   const versionsOldFirst = [...detail.versions].sort((a, b) => a.version - b.version)
@@ -156,276 +192,244 @@ export function PatientScreen({ detail, reload, notices, compare, onOpenOther, o
   const removed = detail.identityLinkHistory.filter((l) => l.removal !== null)
 
   return (
-    <section aria-labelledby="patient-title">
-      <h1 id="patient-title" ref={headingRef} tabIndex={-1}>
-        基本情報：{detail.name}（患者ID <PatientNumber value={detail.patientNumber} />）
-      </h1>
-      {insuranceNotice}
-      {onOpenHistory !== undefined && (
-        <p>
-          <button type="button" onClick={onOpenHistory}>
-            過去の記録を見る
-          </button>
-        </p>
-      )}
-      {accepted !== null && (
-        <div ref={acceptedRef} tabIndex={-1}>
-          <Notice kind="done">{accepted}</Notice>
+    <section aria-labelledby="patient-title" className={frame.screen}>
+      <ZeroLook>
+        <div className={frame.head}>
+          <h1 id="patient-title" ref={headingRef} tabIndex={-1} className={frame.title}>
+            基本情報：{detail.name}（患者ID <PatientNumber value={detail.patientNumber} />）
+          </h1>
+          <span className={frame.spacer} />
+          <span className={frame.headActions}>
+            {onOpenHistory !== undefined && <Button onClick={onOpenHistory}>過去の記録を見る</Button>}
+            {onSearch !== undefined && <Button onClick={onSearch}>患者を探す画面に戻る</Button>}
+          </span>
         </div>
-      )}
-      {acceptAbort !== null && <Notice kind="error">{acceptAbort}</Notice>}
-      {compare === null && !accepting && (
-        <Can permission={PERM_ACCEPT}>
-          <div className="form-actions">
-            <button
-              type="button"
-              onClick={() => {
-                setAccepted(null)
-                setAcceptAbort(null)
-                setAcceptAppointment(null)
-                setAccepting(true)
-              }}
-            >
-              受付する
-            </button>
+        <div className={`${frame.area} ${styles.area}`}>
+          <div className={styles.stack}>
+            {insuranceNotice}
+            {notices.map((n, i) => (
+              <Notice key={i} kind="done">
+                {n}
+              </Notice>
+            ))}
+            {messageAt('review')}
+            {pending.length > 0 && (
+              <Panel title="基本情報の訂正あり：レセコンと、検査会社などに渡した情報との食い違いを確かめてください">
+                {pending.map((v) => {
+                  const before = versionsOldFirst.find((x) => x.version === v.version - 1)
+                  return (
+                    <div key={v.versionId}>
+                      <p className={styles.text}>
+                        {formatDateTime(v.recordedAt)} {staffName(v.recordedBy)}　理由：{v.reason ?? 'なし'}
+                      </p>
+                      <ul className={styles.list}>
+                        {v.changedFields.map((f) => (
+                          <li key={f}>
+                            {fieldLabels[f] ?? f}：{before ? fieldValue(before, f) : '―'} → {fieldValue(v, f)}
+                          </li>
+                        ))}
+                      </ul>
+                      <Can permission={PERM_REGISTER}>
+                        <Button onClick={() => setDialog({ kind: 'ack', version: v, before })}>食い違いを確かめたと記録する</Button>
+                      </Can>
+                    </div>
+                  )
+                })}
+              </Panel>
+            )}
+            {compare !== null && <ComparePanel detail={detail} compare={compare} />}
+            <TodayCard
+              detail={detail}
+              appointments={appointments}
+              canViewAppointments={canViewAppointments}
+              // 患者が違う予約は使わない（起きないはずの食い違い）
+              acceptFrom={acceptFrom !== null && acceptFrom.row.patientId === detail.patientId ? acceptFrom : null}
+              comparing={compare !== null}
+              otherFormOpen={mode !== 'view' || creatingAppointment || backgroundFormOpen}
+              onDirtyChange={setAcceptDirty}
+              onAccepted={rereadAppointments}
+              onShowEncounter={onShowEncounter}
+              onOpenOther={onOpenOther}
+            />
+            <div className={styles.cards}>
+              <Panel
+                title="患者の情報"
+                actions={
+                  mode === 'view' ? (
+                    <Can permission={PERM_REGISTER}>
+                      <Button ref={contactRef} disabled={compare !== null} onClick={() => edit('contact')}>
+                        住所・電話番号を変更する
+                      </Button>
+                    </Can>
+                  ) : undefined
+                }
+              >
+                {messageAt('basic')}
+                {mode === 'view' ? (
+                  <>
+                    <dl className={styles.fields}>
+                      <dt>氏名</dt>
+                      <dd className={styles.strong}>{detail.name}</dd>
+                      <dt>カナ</dt>
+                      <dd>{detail.nameKana}</dd>
+                      <dt>生年月日</dt>
+                      <dd className={styles.strong}>{formatBirth(detail.birthDate, detail.age)}</dd>
+                      <dt>性別</dt>
+                      <dd>{sexLabels[detail.sex]}</dd>
+                      <dt>郵便番号</dt>
+                      <dd>{orNone(detail.postalCode)}</dd>
+                      <dt>住所</dt>
+                      <dd>{orNone(detail.address)}</dd>
+                      <dt>電話番号</dt>
+                      <dd>{orNone(detail.phone)}</dd>
+                      <dt>登録</dt>
+                      <dd>
+                        {formatDateTime(detail.registeredAt)} {staffName(detail.registeredBy)}
+                      </dd>
+                    </dl>
+                    <Can permission={PERM_REGISTER}>
+                      <div className={styles.actions}>
+                        <Button ref={identityRef} disabled={compare !== null} onClick={() => edit('identity')}>
+                          氏名・生年月日・性別を訂正する
+                        </Button>
+                        {compare !== null && <span className={styles.hint}>先に、同じ人かどうかを決めてください。</span>}
+                      </div>
+                    </Can>
+                  </>
+                ) : (
+                  <EditForm
+                    key={mode}
+                    mode={mode}
+                    detail={detail}
+                    onCancel={() => {
+                      cancelled.current = mode
+                      setMode('view')
+                    }}
+                    reload={reload}
+                    onSaved={(text) => {
+                      setMode('view')
+                      show('basic', { kind: 'done', text })
+                      setSettled((n) => n + 1)
+                    }}
+                  />
+                )}
+              </Panel>
+              <div className={styles.cell}>{background}</div>
+              <div className={styles.cell}>{insurance}</div>
+              {canViewAppointments && (
+                <PatientAppointmentsSection
+                  detail={detail}
+                  state={appointments}
+                  reload={rereadAppointments}
+                  onSearch={() => onSearch?.()}
+                  onCreatingChange={setCreatingAppointment}
+                  onCreateDirtyChange={setCreateAppointmentDirty}
+                  guideSource={guideSource}
+                  onGuideSourceClosed={onGuideSourceClosed}
+                />
+              )}
+              <Panel
+                title="同一人物の疑い"
+                headingId="links-title"
+                actions={
+                  <Can permission={PERM_FLAG}>
+                    <Button onClick={() => setDialog({ kind: 'link' })}>同一人物の疑いの印を付ける</Button>
+                  </Can>
+                }
+              >
+                {messageAt('links')}
+                {detail.identityLinks.length === 0 ? (
+                  <p className={styles.text}>同一人物の疑いの印はありません。</p>
+                ) : (
+                  <ul className={styles.links}>
+                    {detail.identityLinks.map((l) => (
+                      <li key={l.linkId}>
+                        <LinkLine link={l} onOpenOther={onOpenOther} />
+                        <Can permission={PERM_FLAG}>
+                          <Button onClick={() => setDialog({ kind: 'unlink', link: l })}>印を外す</Button>
+                        </Can>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                {removed.length > 0 && (
+                  <>
+                    <div className={styles.actions}>
+                      <Button variant="quiet" aria-expanded={showRemoved} onClick={() => setShowRemoved((v) => !v)}>
+                        {showRemoved ? '外した印を隠す' : `外した印を表示（${removed.length}件）`}
+                      </Button>
+                    </div>
+                    {showRemoved && (
+                      <ul className={styles.links}>
+                        {removed.map((l) => (
+                          <li key={l.linkId}>
+                            <LinkLine link={l} onOpenOther={onOpenOther} removed />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
+                )}
+              </Panel>
+              <div className={styles.cell}>
+                <EnrollmentCard detail={detail} reloadPatient={reload} blockedReason={compare !== null ? '先に、同じ人かどうかを決めてください。' : undefined} />
+              </div>
+              <div className={styles.full}>
+                <History detail={detail} />
+              </div>
+            </div>
           </div>
-        </Can>
-      )}
-      {accepting && (
-        <AcceptPanel
-          key={acceptAppointment?.row.appointmentId ?? 'none'}
-          target={{
-            patientId: detail.patientId,
-            patientNumber: detail.patientNumber,
-            name: detail.name,
-            nameKana: detail.nameKana,
-            birthDate: detail.birthDate,
-            age: detail.age,
-            sex: detail.sex,
-            hasSameKana: detail.hasSameKana,
-            linkedPatients: detail.identityLinks.flatMap((l) =>
-              l.otherPatient === null ? [] : [{ patientId: l.otherPatient.patientId, patientNumber: l.otherPatient.patientNumber, name: l.otherPatient.name }],
-            ),
-          }}
-          fromAppointment={acceptAppointment?.row ?? null}
-          todays={!canViewAppointments ? null : appointments.kind === 'ok' ? appointments.items : appointments.kind}
-          today={acceptAppointment?.today ?? (appointments.kind === 'ok' ? appointments.serverToday : null)}
-          onAbort={(text) => {
-            setAccepting(false)
-            setAcceptAppointment(null)
-            setAcceptAbort(text)
-          }}
-          onShowEncounter={onShowEncounter}
-          onCancel={() => {
-            setAccepting(false)
-            setAcceptAppointment(null)
-          }}
-          onAccepted={(text) => {
-            setAccepting(false)
-            setAcceptAppointment(null)
-            setAccepted(text)
-            setAppointmentsRequest((n) => n + 1)
-          }}
-          onOpenOther={(patientId, identity, name) => onOpenOther(patientId, identity, name ?? identity)}
-          onDirtyChange={setAcceptDirty}
-        />
-      )}
-      {notices.map((n, i) => (
-        <Notice key={i} kind="done">
-          {n}
-        </Notice>
-      ))}
-      {message !== null && <Notice kind={message.kind}>{message.text}</Notice>}
-      {compare !== null && <ComparePanel detail={detail} compare={compare} />}
+        </div>
 
-      {pending.length > 0 && (
-        <section aria-labelledby="pending-title" className="panel">
-          <h2 id="pending-title">基本情報の訂正あり：レセコンと、検査会社などに渡した情報との食い違いを確かめてください</h2>
-          {pending.map((v) => {
-            const before = versionsOldFirst.find((x) => x.version === v.version - 1)
-            return (
-              <div key={v.versionId}>
-                <p>
-                  {formatDateTime(v.recordedAt)} {staffName(v.recordedBy)}　理由：{v.reason ?? 'なし'}
-                </p>
-                <ul>
-                  {v.changedFields.map((f) => (
-                    <li key={f}>
-                      {fieldLabels[f] ?? f}：{before ? fieldValue(before, f) : '―'} → {fieldValue(v, f)}
-                    </li>
-                  ))}
-                </ul>
-                <Can permission={PERM_REGISTER}>
-                  <button type="button" onClick={() => setDialog({ kind: 'ack', version: v, before })}>
-                    食い違いを確かめたと記録する
-                  </button>
-                </Can>
-              </div>
-            )
-          })}
-        </section>
-      )}
-
-      {background}
-
-      <section aria-labelledby="basic-title" className="panel">
-        <h2 id="basic-title">基本情報</h2>
-        {mode === 'view' ? (
-          <>
-            <dl className="basic-fields">
-              <dt>氏名</dt>
-              <dd>{detail.name}</dd>
-              <dt>カナ</dt>
-              <dd>{detail.nameKana}</dd>
-              <dt>生年月日</dt>
-              <dd>{formatBirth(detail.birthDate, detail.age)}</dd>
-              <dt>性別</dt>
-              <dd>{sexLabels[detail.sex]}</dd>
-              <dt>郵便番号</dt>
-              <dd>{orNone(detail.postalCode)}</dd>
-              <dt>住所</dt>
-              <dd>{orNone(detail.address)}</dd>
-              <dt>電話番号</dt>
-              <dd>{orNone(detail.phone)}</dd>
-              <dt>登録</dt>
-              <dd>
-                {formatDateTime(detail.registeredAt)} {staffName(detail.registeredBy)}
-              </dd>
-            </dl>
-            <Can permission={PERM_REGISTER}>
-              <div className="form-actions">
-                <button type="button" disabled={compare !== null} onClick={() => { setMessage(null); setMode('contact') }}>
-                  住所・電話番号を変更する
-                </button>
-                <span className="spacer" />
-                <button type="button" disabled={compare !== null} onClick={() => { setMessage(null); setMode('identity') }}>
-                  氏名・生年月日・性別を訂正する
-                </button>
-              </div>
-              {compare !== null && <p className="field-hint">先に、同じ人かどうかを決めてください。</p>}
-            </Can>
-          </>
-        ) : (
-          <EditForm
-            key={mode}
-            mode={mode}
+        {dialog?.kind === 'link' && (
+          <AddLinkDialog patient={detail} onClose={() => setDialog(null)} onDone={(text) => void afterWrite('links', { kind: 'done', text })} />
+        )}
+        {dialog?.kind === 'unlink' && (
+          <RemoveLinkDialog patient={detail} link={dialog.link} onClose={() => setDialog(null)} onDone={(text) => void afterWrite('links', { kind: 'done', text })} />
+        )}
+        {dialog?.kind === 'ack' && (
+          <AckDialog
             detail={detail}
-            onCancel={() => setMode('view')}
-            reload={reload}
-            onSaved={(text) => {
-              setMode('view')
-              setMessage({ kind: 'done', text })
+            version={dialog.version}
+            before={dialog.before}
+            onClose={() => setDialog(null)}
+            onDone={(text) => {
+              onReviewRecorded()
+              void afterWrite('review', { kind: 'done', text })
             }}
           />
         )}
-      </section>
-
-      {insurance}
-
-      {canViewAppointments && (
-        <PatientAppointmentsSection
-          detail={detail}
-          state={appointments}
-          reload={() => setAppointmentsRequest((n) => n + 1)}
-          onSearch={() => onSearch?.()}
-          onCreateDirtyChange={setCreateAppointmentDirty}
-          guideSource={guideSource}
-          onGuideSourceClosed={onGuideSourceClosed}
-          onAccept={(row) => {
-            if (appointments.kind !== 'ok') return
-            setAccepted(null)
-            setAcceptAbort(null)
-            setAcceptAppointment({ row, today: appointments.serverToday })
-            setAccepting(true)
-          }}
-        />
-      )}
-      <section aria-labelledby="links-title" className="panel">
-        <h2 id="links-title">同一人物の疑い</h2>
-        {detail.identityLinks.length === 0 ? (
-          <p>同一人物の疑いの印はありません。</p>
-        ) : (
-          <ul className="link-list">
-            {detail.identityLinks.map((l) => (
-              <li key={l.linkId}>
-                <LinkLine link={l} onOpenOther={onOpenOther} />
-                <Can permission={PERM_FLAG}>
-                  <button type="button" onClick={() => setDialog({ kind: 'unlink', link: l })}>
-                    印を外す
-                  </button>
-                </Can>
-              </li>
-            ))}
-          </ul>
-        )}
-        <Can permission={PERM_FLAG}>
-          <button type="button" onClick={() => setDialog({ kind: 'link' })}>
-            同一人物の疑いの印を付ける
-          </button>
-        </Can>
-        {removed.length > 0 && (
-          <>
-            <button type="button" aria-expanded={showRemoved} onClick={() => setShowRemoved((v) => !v)}>
-              {showRemoved ? '外した印を隠す' : `外した印を表示（${removed.length}件）`}
-            </button>
-            {showRemoved && (
-              <ul className="link-list">
-                {removed.map((l) => (
-                  <li key={l.linkId}>
-                    <strong className="tag">外した印</strong>
-                    <LinkLine link={l} onOpenOther={onOpenOther} />
-                    <span>
-                      外した職員：{staffName(l.removal!.removedBy)}（{formatDateTime(l.removal!.removedAt)}）　外した理由：{l.removal!.reason}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </>
-        )}
-      </section>
-
-      <EnrollmentCard detail={detail} reloadPatient={reload} blockedReason={compare !== null ? '先に、同じ人かどうかを決めてください。' : undefined} />
-
-      <History detail={detail} />
-
-      {dialog?.kind === 'link' && (
-        <AddLinkDialog patient={detail} onClose={() => setDialog(null)} onDone={(text) => void afterWrite({ kind: 'done', text })} />
-      )}
-      {dialog?.kind === 'unlink' && (
-        <RemoveLinkDialog patient={detail} link={dialog.link} onClose={() => setDialog(null)} onDone={(text) => void afterWrite({ kind: 'done', text })} />
-      )}
-      {dialog?.kind === 'ack' && (
-        <AckDialog
-          detail={detail}
-          version={dialog.version}
-          before={dialog.before}
-          onClose={() => setDialog(null)}
-          onDone={(text) => {
-            onReviewRecorded()
-            void afterWrite({ kind: 'done', text })
-          }}
-        />
-      )}
+      </ZeroLook>
     </section>
   )
 }
 
-function LinkLine({ link, onOpenOther }: { link: IdentityLink; onOpenOther: (patientId: PatientId, identity: string, name: string) => void }) {
+/** 印の1件：相手の患者／付けた職員と理由（外した印は、外した職員と理由も）。 */
+function LinkLine({ link, onOpenOther, removed = false }: { link: IdentityLink; onOpenOther: (patientId: PatientId, identity: string, name: string) => void; removed?: boolean }) {
   const o = link.otherPatient
   return (
-    <span>
-      相手：
-      {o === null ? (
-        '（表示できない患者）'
-      ) : (
-        <button type="button" className="link-button" onClick={() => onOpenOther(o.patientId, `患者ID ${formatPatientNumber(o.patientNumber)}  ${o.name}  ${o.nameKana}  ${formatDate(o.birthDate)}`, o.name)}>
-          患者ID {formatPatientNumber(o.patientNumber)}
-        </button>
+    <div className={styles.link}>
+      <span className={styles.line}>
+        {removed && <Mark kind="caution">外した印</Mark>}
+        相手：
+        {o === null ? (
+          '（表示できない患者）'
+        ) : (
+          <Button variant="quiet" onClick={() => onOpenOther(o.patientId, `患者ID ${formatPatientNumber(o.patientNumber)}  ${o.name}  ${o.nameKana}  ${formatDate(o.birthDate)}`, o.name)}>
+            患者ID {formatPatientNumber(o.patientNumber)}
+          </Button>
+        )}
+        {o !== null && ` ${o.name}  ${o.nameKana}  ${formatDate(o.birthDate)}  ${sexLabels[o.sex]}`}
+      </span>
+      <span className={styles.line}>
+        付けた職員：{staffName(link.createdBy)}（{formatDateTime(link.createdAt)}）　理由：{link.reason}
+      </span>
+      {removed && link.removal !== null && (
+        <span className={styles.line}>
+          外した職員：{staffName(link.removal.removedBy)}（{formatDateTime(link.removal.removedAt)}）　外した理由：{link.removal.reason}
+        </span>
       )}
-      {o !== null && ` ${o.name}  ${o.nameKana}  ${formatDate(o.birthDate)}  ${sexLabels[o.sex]}`}
-      　付けた職員：{staffName(link.createdBy)}（{formatDateTime(link.createdAt)}）　理由：{link.reason}
-    </span>
+    </div>
   )
 }
 
@@ -447,11 +451,8 @@ function ComparePanel({ detail, compare }: { detail: PatientDetail; compare: Com
   const differs = rows.some((r) => !r.same && !empty(r.mine) && !empty(r.theirs))
   const incomparable = rows.some((r) => empty(r.mine) !== empty(r.theirs))
   return (
-    <section aria-labelledby="compare-title" className="panel panel-attention">
-      <h2 id="compare-title" ref={headingRef} tabIndex={-1}>
-        登録の途中です：入力した内容と、開いた患者（患者ID {formatPatientNumber(detail.patientNumber)}）を比べてください（まだ登録していません）
-      </h2>
-      <table className="compare-table">
+    <Panel variant="today" headingRef={headingRef} title={`登録の途中です：入力した内容と、開いた患者（患者ID ${formatPatientNumber(detail.patientNumber)}）を比べてください（まだ登録していません）`}>
+      <table className={styles.table}>
         <thead>
           <tr>
             <th scope="col">項目</th>
@@ -466,27 +467,25 @@ function ComparePanel({ detail, compare }: { detail: PatientDetail; compare: Com
               <th scope="row">{r.label}</th>
               <td>{orNone(r.mine)}</td>
               <td>{orNone(r.theirs)}</td>
-              <td>{empty(r.mine) || empty(r.theirs) ? (empty(r.mine) && empty(r.theirs) ? '' : '比べられない') : r.same ? '' : <strong className="tag">違う</strong>}</td>
+              <td>{empty(r.mine) || empty(r.theirs) ? (empty(r.mine) && empty(r.theirs) ? '' : '比べられない') : r.same ? '' : <Mark kind="caution">違う</Mark>}</td>
             </tr>
           ))}
         </tbody>
       </table>
-      {incomparable && <p>比べられない項目があります（片方だけに入っている項目）。</p>}
-      <p>
+      {incomparable && <p className={styles.text}>比べられない項目があります（片方だけに入っている項目）。</p>}
+      <p className={styles.text}>
         {differs
           ? '住所・電話番号などが違います。同じ人かどうかを、診察券、以前に来院したことがあるか、資格確認書などで本人に確かめてください。'
           : '入力した内容と、開いた患者の内容は同じです。本人に確かめてから［同じ人だった：登録をやめる］を押してください。'}
       </p>
-      <div className="form-actions">
-        <button type="button" onClick={compare.onDifferent}>
-          別の人だった：登録に戻る
-        </button>
-        <span className="spacer" />
-        <button type="button" className="danger" onClick={compare.onSame}>
+      <div className={styles.actions}>
+        <Button onClick={compare.onDifferent}>別の人だった：登録に戻る</Button>
+        <span className={styles.spacer} />
+        <Button variant="heavy" onClick={compare.onSame}>
           同じ人だった：登録をやめる
-        </button>
+        </Button>
       </div>
-    </section>
+    </Panel>
   )
 }
 
@@ -650,8 +649,27 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
   }
 
   const locked = sending || unknown !== null
-  const err = (f: string) => (errors[f] ? <span className="field-error">{errors[f]}</span> : null)
-  const changed = (yes: boolean) => (yes ? <strong className="tag">変更あり</strong> : null)
+  const changed = (yes: boolean) => (yes ? <Mark kind="caution">変更あり</Mark> : null)
+  /** 1行：項目／いまの内容／入れる欄。欄の名前は、行の見出しと同じ（読み上げに付ける）。 */
+  const line = (label: string, now: ReactNode, field: ReactNode, mark?: ReactNode) => (
+    <tr>
+      <th scope="row">{label}</th>
+      <td>{now}</td>
+      <td>
+        {field}
+        {mark}
+      </td>
+    </tr>
+  )
+  const text = (label: string, value: string, onChange: (v: string) => void, error: string | undefined) => ({
+    label,
+    labelHidden: true,
+    fill: true,
+    className: styles.input,
+    value,
+    error,
+    onChange: (e: { target: { value: string } }) => onChange(e.target.value),
+  })
 
   return (
     <form
@@ -666,147 +684,80 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
         }
       }}
     >
-      <h3>{mode === 'contact' ? '住所・電話番号を変更する' : '氏名・生年月日・性別を訂正する'}</h3>
+      <h3 className={styles.subtitle}>{mode === 'contact' ? '住所・電話番号を変更する' : '氏名・生年月日・性別を訂正する'}</h3>
       {notice !== null && <Notice kind={notice.kind}>{notice.text}</Notice>}
-      {unknown !== null && (
-        <Notice kind="warning">保存できたかどうか確かめられませんでした。［保存されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には保存されません）。</Notice>
-      )}
-      <fieldset disabled={locked} className="plain">
-        <table className="compare-table">
+      <fieldset disabled={locked} className={styles.plain}>
+        <table className={styles.table}>
           <thead>
             <tr>
               <th scope="col">項目</th>
               <th scope="col">いまの内容</th>
-              <th scope="col">{mode === 'contact' ? '変更後' : '訂正後'}</th>
+              <th scope="col" className={styles.inputColumn}>
+                {mode === 'contact' ? '変更後' : '訂正後'}
+              </th>
             </tr>
           </thead>
           <tbody>
             {mode === 'contact' ? (
               <>
-                <tr>
-                  <th scope="row">
-                    <label htmlFor="edit-postal">郵便番号</label>
-                  </th>
-                  <td>{orNone(detail.postalCode)}</td>
-                  <td>
-                    <input id="edit-postal" ref={firstRef} className="id-input" value={postal} onChange={(e) => setPostal(e.target.value)} />
-                    {err('postalCode')}
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row">
-                    <label htmlFor="edit-address">住所</label>
-                  </th>
-                  <td>{orNone(detail.address)}</td>
-                  <td>
-                    <input id="edit-address" className="wide" value={address} onChange={(e) => setAddress(e.target.value)} />
-                    {err('address')}
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row">
-                    <label htmlFor="edit-phone">電話番号</label>
-                  </th>
-                  <td>{orNone(detail.phone)}</td>
-                  <td>
-                    <input id="edit-phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
-                    {err('phone')}
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row">
-                    <label htmlFor="edit-reason">理由（任意）</label>
-                  </th>
-                  <td />
-                  <td>
-                    <input id="edit-reason" className="wide" value={reason} onChange={(e) => setReason(e.target.value)} />
-                  </td>
-                </tr>
+                {line('郵便番号', orNone(detail.postalCode), <TextField ref={firstRef} {...text('郵便番号', postal, setPostal, errors.postalCode)} />)}
+                {line('住所', orNone(detail.address), <TextField {...text('住所', address, setAddress, errors.address)} />)}
+                {line('電話番号', orNone(detail.phone), <TextField {...text('電話番号', phone, setPhone, errors.phone)} />)}
+                {line('理由（任意）', '', <TextField {...text('理由（任意）', reason, setReason, undefined)} />)}
               </>
             ) : (
               <>
-                <tr>
-                  <th scope="row">
-                    <label htmlFor="edit-name">氏名</label>
-                  </th>
-                  <td>{detail.name}</td>
-                  <td>
-                    <input id="edit-name" ref={firstRef} value={name} onChange={(e) => setName(e.target.value)} />
-                    {changed(nameChanged)}
-                    {err('name')}
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row">
-                    <label htmlFor="edit-kana">カナ</label>
-                  </th>
-                  <td>{detail.nameKana}</td>
-                  <td>
-                    <input id="edit-kana" value={kana} onChange={(e) => setKana(e.target.value)} onBlur={() => setKana(storedKana(kana))} />
-                    {changed(kanaChanged)}
-                    {err('nameKana')}
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row">
-                    <label htmlFor="edit-birth">生年月日</label>
-                  </th>
-                  <td>{formatBirth(detail.birthDate, detail.age)}</td>
-                  <td>
-                    <input id="edit-birth" value={birth} onChange={(e) => setBirth(e.target.value)} />
-                    <span className="field-echo">{birthParsed.kind === 'ok' ? `→ ${formatBirth(birthParsed.iso, birthParsed.age)}` : ''}</span>
-                    {changed(birthParsed.kind === 'ok' && birthChanged)}
-                    {err('birthDate')}
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row">性別</th>
-                  <td>{sexLabels[detail.sex]}</td>
-                  <td role="radiogroup" aria-label="訂正後の性別">
+                {line('氏名', detail.name, <TextField ref={firstRef} {...text('氏名', name, setName, errors.name)} />, changed(nameChanged))}
+                {line('カナ', detail.nameKana, <TextField {...text('カナ', kana, setKana, errors.nameKana)} onBlur={() => setKana(storedKana(kana))} />, changed(kanaChanged))}
+                {line(
+                  '生年月日',
+                  formatBirth(detail.birthDate, detail.age),
+                  <TextField {...text('生年月日', birth, setBirth, errors.birthDate)} hint={birthParsed.kind === 'ok' ? `→ ${formatBirth(birthParsed.iso, birthParsed.age)}` : undefined} />,
+                  changed(birthParsed.kind === 'ok' && birthChanged),
+                )}
+                {line(
+                  '性別',
+                  sexLabels[detail.sex],
+                  <div role="radiogroup" aria-label="訂正後の性別" className={styles.sexes}>
                     {sexOrder.map((s) => (
-                      <label key={s} className="choice">
+                      <Choice key={s}>
                         <input type="radio" name="edit-sex" checked={sex === s} onChange={() => setSex(s)} />
                         {sexLabels[s]}
-                      </label>
+                      </Choice>
                     ))}
-                    {changed(sex !== detail.sex)}
-                  </td>
-                </tr>
-                <tr>
-                  <th scope="row">
-                    <label htmlFor="edit-reason">訂正の理由*</label>
-                  </th>
-                  <td />
-                  <td>
-                    <input id="edit-reason" className="wide" value={reason} onChange={(e) => setReason(e.target.value)} />
-                    {err('reason')}
-                  </td>
-                </tr>
+                  </div>,
+                  changed(sex !== detail.sex),
+                )}
+                {line('訂正の理由*', '', <TextField {...text('訂正の理由*', reason, setReason, errors.reason)} />)}
               </>
             )}
           </tbody>
         </table>
       </fieldset>
-      <div className="form-actions">
-        <button type="button" onClick={onCancel} disabled={sending}>
+      {/* 押すボタンの名前を挙げる知らせは、そのボタンのすぐ上に出す（UI-6-2） */}
+      {unknown !== null && (
+        <Notice kind="warning">保存できたかどうか確かめられませんでした。［保存されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には保存されません）。</Notice>
+      )}
+      <div className={styles.actions}>
+        <Button onClick={onCancel} disabled={sending}>
           やめる
-        </button>
-        <span className="spacer" />
+        </Button>
+        <span className={styles.spacer} />
         {unknown !== null ? (
-          <button type="button" className="primary" disabled={sending} onClick={() => void send(unknown)}>
+          <Button variant="primary" disabled={sending} onClick={() => void send(unknown)}>
             保存されたか確かめる
-          </button>
+          </Button>
         ) : mode === 'contact' ? (
-          <button type="submit" className="primary" disabled={sending}>
-            {sending ? '保存しています…' : '保存する'}
-          </button>
+          <Button type="submit" variant="primary" busy={sending} busyText="保存しています…">
+            保存する
+          </Button>
         ) : (
           <>
-            {!changedIdentity && <span className="field-hint">変えた項目がありません。</span>}
-            {changedIdentity && reason.trim() === '' && <span className="field-hint">訂正の理由を入れてください。</span>}
-            <button type="button" className="primary" disabled={!changedIdentity || reason.trim() === '' || sending} onClick={() => void toConfirm()}>
+            {!changedIdentity && <span className={styles.hint}>変えた項目がありません。</span>}
+            {changedIdentity && reason.trim() === '' && <span className={styles.hint}>訂正の理由を入れてください。</span>}
+            <Button variant="primary" disabled={!changedIdentity || reason.trim() === '' || sending} onClick={() => void toConfirm()}>
               訂正の内容を確かめる
-            </button>
+            </Button>
           </>
         )}
       </div>
@@ -835,28 +786,31 @@ function CorrectionConfirm(props: { detail: PatientDetail; body: CorrectionBody;
   const fields = (['name', 'nameKana', 'birthDate', 'sex'] as const).filter((f) => body[f] !== detail[f])
   return (
     <Dialog title="訂正の内容を確かめてください" onCancel={props.onCancel} initialFocus={cancelRef}>
-      <p>
-        対象の患者：{detail.name}（患者ID {formatPatientNumber(detail.patientNumber)}、生年月日 {formatBirth(detail.birthDate, detail.age)}）
-      </p>
-      <ul>
-        {fields.map((f) => (
-          <li key={f}>
-            {fieldLabels[f]}：{fieldValue(detail, f)} → {fieldValue(body, f)}
-          </li>
-        ))}
-      </ul>
-      <p>訂正の理由：{body.reason}</p>
-      <p>訂正すると、受付・会計の担当に、レセコンと検査会社などに渡した情報との食い違いを確かめる知らせが出ます。</p>
-      {same !== null && <Notice kind="warning">{same}</Notice>}
-      <div className="dialog-actions">
-        <button type="button" ref={cancelRef} onClick={props.onCancel}>
-          やめる
-        </button>
-        <span className="spacer" />
-        <button type="button" className="danger" disabled={props.sending} onClick={props.onConfirm}>
-          訂正する
-        </button>
-      </div>
+      <DialogPatient name={detail.name} nameKana={detail.nameKana} patientNumber={formatPatientNumber(detail.patientNumber)} birth={formatBirth(detail.birthDate, detail.age)} sex={sexLabels[detail.sex]} />
+      <DialogBody label="訂正の内容">
+        <ul className={styles.list}>
+          {fields.map((f) => (
+            <li key={f}>
+              {fieldLabels[f]}：{fieldValue(detail, f)} → {fieldValue(body, f)}
+            </li>
+          ))}
+        </ul>
+        <p>訂正の理由：{body.reason}</p>
+        <p>訂正すると、受付・会計の担当に、レセコンと検査会社などに渡した情報との食い違いを確かめる知らせが出ます。</p>
+        {same !== null && <Notice kind="warning">{same}</Notice>}
+      </DialogBody>
+      <DialogActions
+        cancel={
+          <Button ref={cancelRef} onClick={props.onCancel}>
+            やめる
+          </Button>
+        }
+        action={
+          <Button variant="heavy" disabled={props.sending} onClick={props.onConfirm}>
+            訂正する
+          </Button>
+        }
+      />
     </Dialog>
   )
 }
@@ -889,29 +843,32 @@ function AckDialog(props: { detail: PatientDetail; version: Version; before: Ver
   }
   return (
     <Dialog title="食い違いを確かめたと記録する" onCancel={props.onClose} initialFocus={cancelRef}>
-      <p>
-        対象の患者：{detail.name}（患者ID {formatPatientNumber(detail.patientNumber)}、生年月日 {formatBirth(detail.birthDate, detail.age)}）
-      </p>
-      <p>
-        {formatDateTime(version.recordedAt)} の訂正（{staffName(version.recordedBy)}）
-      </p>
-      <ul>
-        {version.changedFields.map((f) => (
-          <li key={f}>
-            {fieldLabels[f] ?? f}：{before ? fieldValue(before, f) : '―'} → {fieldValue(version, f)}
-          </li>
-        ))}
-      </ul>
+      <DialogPatient name={detail.name} nameKana={detail.nameKana} patientNumber={formatPatientNumber(detail.patientNumber)} birth={formatBirth(detail.birthDate, detail.age)} sex={sexLabels[detail.sex]} />
+      <DialogBody label="確かめた訂正の内容">
+        <p>
+          {formatDateTime(version.recordedAt)} の訂正（{staffName(version.recordedBy)}）
+        </p>
+        <ul className={styles.list}>
+          {version.changedFields.map((f) => (
+            <li key={f}>
+              {fieldLabels[f] ?? f}：{before ? fieldValue(before, f) : '―'} → {fieldValue(version, f)}
+            </li>
+          ))}
+        </ul>
+      </DialogBody>
       {error !== null && <Notice kind="error">{error}</Notice>}
-      <div className="dialog-actions">
-        <button type="button" ref={cancelRef} onClick={props.onClose}>
-          やめる
-        </button>
-        <span className="spacer" />
-        <button type="button" className="danger" disabled={sending} onClick={() => void submit()}>
-          記録する
-        </button>
-      </div>
+      <DialogActions
+        cancel={
+          <Button ref={cancelRef} onClick={props.onClose}>
+            やめる
+          </Button>
+        }
+        action={
+          <Button variant="heavy" disabled={sending} onClick={() => void submit()}>
+            記録する
+          </Button>
+        }
+      />
     </Dialog>
   )
 }
@@ -967,44 +924,38 @@ function historyRows(detail: PatientDetail): HistoryRow[] {
   return rows.sort((a, b) => (a.at < b.at ? 1 : a.at > b.at ? -1 : 0))
 }
 
+const historyColumns: Column<HistoryRow & { id: string }>[] = [
+  { key: 'at', header: '日時', noWrap: true, cell: (r) => formatDateTime(r.at) },
+  { key: 'op', header: '操作', cell: (r) => r.op },
+  { key: 'staff', header: '職員', cell: (r) => r.staff },
+  { key: 'field', header: '項目', noWrap: true, cell: (r) => r.field },
+  { key: 'before', header: '前', cell: (r) => r.before },
+  { key: 'after', header: '後', cell: (r) => r.after },
+  { key: 'reason', header: '理由', cell: (r) => r.reason },
+]
+
 function History({ detail }: { detail: PatientDetail }) {
   const [all, setAll] = useState(false)
-  const rows = historyRows(detail)
+  const rows = historyRows(detail).map((r, i) => ({ ...r, id: String(i) }))
   const shown = all ? rows : rows.slice(0, 10)
   return (
-    <section aria-labelledby="history-title" className="panel">
-      <h2 id="history-title">変更・訂正の履歴</h2>
-      <table className="patient-table">
-        <thead>
-          <tr>
-            <th scope="col">日時</th>
-            <th scope="col">操作</th>
-            <th scope="col">職員</th>
-            <th scope="col">項目</th>
-            <th scope="col">前</th>
-            <th scope="col">後</th>
-            <th scope="col">理由</th>
-          </tr>
-        </thead>
-        <tbody>
-          {shown.map((r, i) => (
-            <tr key={i}>
-              <td>{formatDateTime(r.at)}</td>
-              <td>{r.op}</td>
-              <td>{r.staff}</td>
-              <td>{r.field}</td>
-              <td>{r.before}</td>
-              <td>{r.after}</td>
-              <td>{r.reason}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+    <Panel title="変更・訂正の履歴">
+      <Table
+        caption="変更・訂正の履歴（新しい順）"
+        captionHidden
+        columns={historyColumns}
+        rows={shown}
+        rowKey={(r) => r.id}
+        rowLabel={(r) => `${formatDateTime(r.at)}  ${r.op}  ${r.field}`}
+        emptyText="変更・訂正の履歴はありません。"
+      />
       {!all && rows.length > 10 && (
-        <button type="button" onClick={() => setAll(true)}>
-          すべて表示（{rows.length}件）
-        </button>
+        <div className={styles.actions}>
+          <Button variant="quiet" onClick={() => setAll(true)}>
+            すべて表示（{rows.length}件）
+          </Button>
+        </div>
       )}
-    </section>
+    </Panel>
   )
 }

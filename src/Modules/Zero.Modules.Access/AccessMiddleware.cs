@@ -13,6 +13,8 @@ namespace Zero.Modules.Access;
 /// 認証の後、認可の前に動く（docs/specs/authentication.md 3.3節、tenant-isolation.md 3.1節の2）。
 /// <list type="number">
 /// <item>Cookie が指すサーバーのセッションを確かめる。終了・失効・医療機関の無効なら、認証していない要求として扱い、Cookie を消す。</item>
+/// <item>画面が表示している利用者の申告（<see cref="ScreenUserClaim"/>）を、セッションの利用者と照らす。違えば、認可・本文の読み取り・業務の処理に
+/// 進まずに断る。対象は AllowAnonymous の目印のないすべての口（session-user-match.md 3.2節。口ごとに付けないので、付け忘れない）。</item>
 /// <item>セッションの状態（業務画面に進める・ロック中・新しいパスワードが要る）と、いまの職種を認証情報に足す。認可はこれで決める
 /// （職種は要求ごとに DB から読むので、変更は次の要求から効く。REQ-701 の3）。</item>
 /// <item>業務のAPIの要求（無操作の時刻を進めない目印のないもの）なら、無操作の時刻を進める。</item>
@@ -29,22 +31,30 @@ internal static class AccessMiddleware
             var endpoint = context.GetEndpoint();
             // 業務のAPI（認証が要るもの）の要求だけを操作と数える。認証なしで応答するもの（システムの稼働状態・セッションの確認など）は
             // 業務の操作ではないので、目印がなくても進めない（authentication.md 3.3節の3）。
+            var anonymous = endpoint?.Metadata.GetMetadata<IAllowAnonymous>() is not null;
             var touch = endpoint is not null
                         && context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase)
                         && endpoint.Metadata.GetMetadata<DoesNotExtendSessionMetadata>() is null
-                        && endpoint.Metadata.GetMetadata<IAllowAnonymous>() is null;
+                        && !anonymous;
+            var screenUser = anonymous ? null : ScreenUserClaim.Read(context.Request, cookie.TenantCode);
 
             ValidatedSession? validated;
             await using (var scope = context.RequestServices.GetRequiredService<IServiceScopeFactory>().CreateAsyncScope())
             {
                 validated = await scope.ServiceProvider.GetRequiredService<AuthService>()
-                    .ValidateAsync(cookie.Tenant, cookie.Session, cookie.User, touch, context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
+                    .ValidateAsync(cookie.Tenant, cookie.Session, cookie.User, touch, screenUser, context.Connection.RemoteIpAddress?.ToString(), context.RequestAborted);
             }
 
             if (validated is null)
             {
                 await context.SignOutAsync(SessionClaims.Scheme);
                 context.User = new ClaimsPrincipal(new ClaimsIdentity());
+            }
+            else if (screenUser?.Check(validated.LoginId) is { } check and not ScreenUserCheck.Matched)
+            {
+                // 状態（ロック中など）より先に答える。後の利用者がロック中でも、前の利用者の画面には「利用者が替わった」と伝える。
+                await ScreenUserClaim.Refuse(context, check, cookie.User).ExecuteAsync(context);
+                return;
             }
             else
             {

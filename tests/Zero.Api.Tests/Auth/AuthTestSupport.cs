@@ -174,7 +174,8 @@ public sealed class Browser
 
     /// <param name="antiforgeryToken">ヘッダーに付けるトークンを指定の値にする（別のブラウザのトークンを付ける試験）。</param>
     /// <param name="extraHeader">足すヘッダー。<see cref="AuthApi.ScreenUserHeader"/> を渡すと、いまの利用者の代わりにその値だけを送る。</param>
-    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, bool withAntiforgery = true, string? antiforgeryToken = null, (string Name, string Value)? extraHeader = null)
+    /// <param name="claims">申告のヘッダーの値の並び（空なら付けない、2つ以上なら同じ名前のヘッダーを重ねる）。省くと、画面が表示している利用者（#1287）。</param>
+    public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, bool withAntiforgery = true, string? antiforgeryToken = null, (string Name, string Value)? extraHeader = null, IReadOnlyList<string>? claims = null)
     {
         using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
         if (extraHeader is { } extra) request.Headers.Add(extra.Name, extra.Value);
@@ -182,7 +183,11 @@ public sealed class Browser
         if (antiforgeryToken is not null) request.Headers.Add(AuthApi.AntiforgeryHeader, antiforgeryToken);
         else if (withAntiforgery && _jar.TryGetValue(AuthApi.AntiforgeryCookie, out var token)) request.Headers.Add(AuthApi.AntiforgeryHeader, token);
         // ログインとセッションの確認には付けない（画面の出口と同じ。session-user-match.md 4.1節の1）。
-        if (ScreenUser is { } screenUser && path is not (AuthApi.Login or AuthApi.Session) && extraHeader?.Name != AuthApi.ScreenUserHeader)
+        if (claims is not null)
+        {
+            if (claims.Count > 0) Assert.True(request.Headers.TryAddWithoutValidation(AuthApi.ScreenUserHeader, claims));
+        }
+        else if (ScreenUser is { } screenUser && path is not (AuthApi.Login or AuthApi.Session) && extraHeader?.Name != AuthApi.ScreenUserHeader)
             request.Headers.Add(AuthApi.ScreenUserHeader, screenUser);
         if (body is HttpContent raw) request.Content = raw; // 形の崩れた本文をそのまま送る試験（#221）
         else if (body is not null) request.Content = JsonContent.Create(body);
@@ -230,6 +235,10 @@ public sealed class Browser
     /// <summary>ヘッダーを1つ足して送る（#146：中継のヘッダー X-Forwarded-For の試験）。</summary>
     public Task<HttpResponseMessage> SendWithHeaderAsync(HttpMethod method, string path, object? body, string header, string value) =>
         SendAsync(method, path, body, extraHeader: (header, value));
+
+    /// <summary>申告のヘッダーを、渡した値だけにして送る（渡さなければヘッダーなし。#1287：付け忘れ・形の崩れた値・二重の値）。</summary>
+    public Task<HttpResponseMessage> SendClaimingAsync(HttpMethod method, string path, object? body, params string[] claims) =>
+        SendAsync(method, path, body, claims: claims);
 
     public Task<HttpResponseMessage> PostAsync(string path, object? body = null) => SendAsync(HttpMethod.Post, path, body ?? new { });
 

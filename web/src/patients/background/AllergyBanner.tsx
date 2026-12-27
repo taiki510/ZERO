@@ -7,6 +7,7 @@ import { type Allergies } from './api'
 import { names, summaryText } from './text'
 import { hhmm, type ReadView } from './useBackgroundRead'
 import { allergyLook, allergyMarkClass } from './allergyMark'
+import styles from './AllergyBanner.module.css'
 
 /** 相手の印の範囲の言い方（範囲の外を「ない」と読ませない。13.3節）。 */
 function scopeWord(a: Allergies): string {
@@ -28,22 +29,22 @@ export function AllergyBanner({ view, linkedFromDetail, changedAt, onDismissChan
   if (view.phase === 'off') return null
   if (view.phase === 'loading') {
     return (
-      <div className="allergy-banner">
-        <span className={`allergy-banner-text ${allergyMarkClass('loading')}`}>アレルギー：読み込んでいます…</span>
+      <div className={styles.banner}>
+        <span className={allergyMarkClass('loading')}>アレルギー：読み込んでいます…</span>
       </div>
     )
   }
   if (view.phase === 'failed' || view.phase === 'stale') {
     return (
-      <div className="allergy-banner" role="alert">
-        <span className={`allergy-banner-text ${allergyMarkClass('error')}`}>
+      <div className={styles.banner} role="alert">
+        <span className={allergyMarkClass('error')}>
           {view.phase === 'stale' ? `アレルギー：読み直せていません（最後に読めたのは ${hhmm(view.lastReadAt)}）` : 'アレルギー：読み込めなかった（記録がないのではない）'}
         </span>
         <button type="button" onClick={onReread}>
           読み直す
         </button>
         {linkedFromDetail.map((l) => (
-          <span key={l.patientId} className="allergy-banner-partner allergy-banner-partner-error">
+          <span key={l.patientId} className={`${styles.sub} ${styles.error}`}>
             相手（患者ID {formatPatientNumber(l.patientNumber)}）のアレルギーを読み込めなかった
           </span>
         ))}
@@ -54,29 +55,29 @@ export function AllergyBanner({ view, linkedFromDetail, changedAt, onDismissChan
   const text = summaryText(a)
   const marked = a.linkedPatients.filter((l) => l.allergyInVisibleScope !== 'not_present')
   return (
-    <div className="allergy-banner">
-      <button type="button" className={`allergy-banner-text allergy-banner-button ${allergyMarkClass(allergyLook(view))}`} onClick={onOpenSection}>
+    <div className={styles.banner}>
+      <button type="button" className={`${styles.button} ${allergyMarkClass(allergyLook(view))}`} onClick={onOpenSection}>
         {text}
       </button>
-      <span className="allergy-banner-time">（{hhmm(view.readAt)} 時点）</span>
+      <span className={styles.sub}>（{hhmm(view.readAt)} 時点）</span>
       {marked.slice(0, 2).map((l) =>
         l.allergyInVisibleScope === 'present' ? (
-          <span key={l.patientId} className="allergy-banner-partner">
+          <span key={l.patientId} className={styles.sub}>
             相手（患者ID {formatPatientNumber(l.patientNumber)}）に{scopeWord(a)}の記録あり
           </span>
         ) : (
-          <span key={l.patientId} className="allergy-banner-partner allergy-banner-partner-error">
+          <span key={l.patientId} className={`${styles.sub} ${styles.error}`}>
             相手（患者ID {formatPatientNumber(l.patientNumber)}）のアレルギーを読み込めなかった
           </span>
         ),
       )}
       {marked.length > 2 && (
-        <span className="allergy-banner-partner">
+        <span className={styles.sub}>
           ほか {marked.length - 2} 人（アレルギーの記録あり {marked.slice(2).filter((l) => l.allergyInVisibleScope === 'present').length} 人）
         </span>
       )}
       {changedAt !== null && (
-        <span role="status" className="allergy-banner-changed">
+        <span role="status" className={styles.changed}>
           アレルギーの記録が変わりました（{changedAt}）
           <button type="button" className="link-button" onClick={onDismissChanged}>
             閉じる

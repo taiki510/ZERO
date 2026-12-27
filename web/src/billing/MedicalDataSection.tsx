@@ -5,7 +5,7 @@
 // - 鍵は窓を開くたびに作り、結果が分かるまで同じ鍵・同じ本文で送る（HZ-107）。結果が分からない間は、ほかの送る操作を出さない。
 // - 下見の患者・受付が、開いている患者・受付と違えば、表も窓も出さない。閉じた後に届いた応答は捨てる（HZ-106）。
 // 削除・レセコンで直した の操作は MedicalDataCorrection.tsx（diseases-ui.md 14.16）。出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, staffName, type ApiResult, type PatientDetail } from '../patients/api'
 import { formatBirth, sexLabels } from '../patients/format'
@@ -34,7 +34,7 @@ import {
 import { fetchMedicalDataPreview, inquireMedicalData, resendSameMedicalData, submitMedicalData, type Ledger } from './api'
 import { LabsNotSent, MedicalDataTable, RequestsNotice } from './MedicalDataContents'
 import { MedicalDataCorrection, type CorrectionUnsure } from './MedicalDataCorrection'
-import { mayBeAtReceipt, physicianGuideOf, requestsText, resultPending, sendTurnOf, stopOf, visitMissing, type MedicalDataPreview, type SendTurn } from './medicalData'
+import { mayBeAtReceipt, notEnterText, physicianGuideOf, requestsText, resultPending, sendTurnOf, stopOf, unreadCaution, visitMissing, type MedicalDataPreview, type SendTurn } from './medicalData'
 import styles from './MedicalData.module.css'
 
 type Props = {
@@ -49,8 +49,8 @@ type Props = {
   /** 画面B が読み直し中・ほかの確かめの窓を開いている間は押させない。 */
   busy: boolean
   /**
-   * 画面B が台帳を読み直せなかった（ledger・encounter は前に読んだ値）。結果が分からない操作の知らせと確かめ直しだけを残し、状態・表・ほかの操作は出さない
-   * （残すものがなければ節ごと出さない。14.5。#1309。HZ-107）。
+   * 画面B が台帳を読み直せなかった（ledger・encounter は前に読んだ値）。結果が分からない操作の知らせと確かめ直し、最後に読めた台帳で結果が分からなかったときの
+   * 注意だけを残し、状態・表・ほかの操作は出さない（残すものがなければ節ごと出さない。14.5。#1309・#1326。HZ-107）。
    */
   unread: boolean
   /** 来院の側に、今する操作（送信・照会・送り直し）がある。あれば、こちらの操作を主の形（塗り）にしない（主な操作は画面に1つ）。 */
@@ -118,18 +118,17 @@ const notSentText = '中途データを送れませんでした（1つも送っ�
  * 台帳を読み直せないときは、受理でもほかの状態でも、確かめるまで手で入れさせない（HZ-107）。
  */
 function sentMessage(status: MedicalDataView['status'], at: string): Message {
-  const hold = '［状態を読み直す］で確かめるまで、レセコンに手で入れないでください（二重になります）。'
   return status === 'accepted'
     ? {
         kind: 'done',
         text: `中途データを送りました（${at}）。レセコンが受理しました。`,
-        unreadText: `中途データを送りました（${at}）。レセコンが受理しました。中途データの状態は、まだ読み直せていません。${hold}`,
+        unreadText: `中途データを送りました（${at}）。レセコンが受理しました。中途データの状態は、まだ読み直せていません。${notEnterText}`,
         untilRead: true,
       }
     : {
         kind: 'warning',
         text: `中途データを送りました（${at}）。結果は下の状態を確かめてください。`,
-        unreadText: `中途データを送りました（${at}）。中途データの状態をまだ読み直せていないため、結果は分かりません。${hold}`,
+        unreadText: `中途データを送りました（${at}）。中途データの状態をまだ読み直せていないため、結果は分かりません。${notEnterText}`,
         untilRead: true,
       }
 }
@@ -195,7 +194,7 @@ function conflictMessage(op: SendOp, type: string): Message {
  */
 function recheckMessage(status: number, type: string): Message {
   const unreadTail =
-    '中途データの状態も読み直せなかったため、最初の送信がレセコンに届いたかは、まだ分かりません。［状態を読み直す］で確かめるまで、レセコンに手で入れないでください（二重になります）。'
+    `中途データの状態も読み直せなかったため、最初の送信がレセコンに届いたかは、まだ分かりません。${notEnterText}`
   const tail = '最初の送信がレセコンに届いたかは、読み直した中途データの状態で確かめてください。「受理」「送信中」「不明」なら、レセコンに手で入れないでください（二重になります）。'
   const reason = (): string => {
     if (status === 403) return 'この操作の権限がないため、送られたかどうかを確かめられませんでした。必要なら管理者に頼んでください。'
@@ -270,15 +269,23 @@ export function MedicalDataSection(props: Props) {
   const [correctionUnsure, setCorrectionUnsure] = useState<CorrectionUnsure>(null)
   /** 送り直しが「内容が変わった」で止まった送信（次の窓は、これを置き換える新しい世代で送る）。 */
   const [renewFor, setRenewFor] = useState<string | null>(null)
-  // 台帳を読めたら、受け付けられた送信の結果は台帳の状態が答える。台帳でも不明・送信中なら、次に読めないときのために注意を持ち続ける（HZ-107）
+  // 台帳を読めたら、受け付けられた送信の結果は台帳の状態が答える。台帳でも不明・送信中なら、次に読めないときの注意は台帳の状態から出す（unreadCaution。HZ-107）
   const [seenToken, setSeenToken] = useState(reloadToken)
   if (seenToken !== reloadToken) {
     setSeenToken(reloadToken)
-    if (message?.untilRead === true && !resultPending(md)) setMessage({ kind: message.kind, text: message.text })
+    if (message?.untilRead === true) setMessage({ kind: message.kind, text: message.text })
   }
+  // 台帳を読み直せなくなったら、まだ送っていない窓は捨てる（注意の手前に重い操作を残さない。隠すだけだと、読み直せたときに古い内容の窓がまた開く。14.5）。
+  // 送っている間の窓と、結果が分からない送信（unsure）の鍵は残す
+  if (unread && win?.phase === 'confirm') setWin(null)
   const alive = useRef(true)
   const seq = useRef(0)
   const working = useRef(false)
+  /** 今、台帳を読み直せていないか（下見を待った後に見る）。 */
+  const unreadNow = useRef(unread)
+  useLayoutEffect(() => {
+    unreadNow.current = unread
+  }, [unread])
   const inquiryKey = useRef<{ target: string; key: string } | null>(null)
   /** 止まる理由の 409 の後、読み直した下見に理由がなければ出す文。 */
   const afterRead = useRef<Message | null>(null)
@@ -299,8 +306,14 @@ export function MedicalDataSection(props: Props) {
     }
   }, [])
 
-  /** 結果が分からない操作の知らせか確かめ直しがある。台帳を読み直せない間は、これだけを残す（なければ、画面B の読み込みの失敗だけにする）。 */
-  const holding = win?.unsure === true || message?.unreadText !== undefined || correctionUnsure !== null
+  /** この画面から送った中途データの、結果が分からない知らせか確かめ直しがある（どれも「レセコンに手で入れないで」を含む）。 */
+  const sendUnsure = win?.unsure === true || message?.unreadText !== undefined
+  /** 最後に読めた台帳で結果が分からなかったときの注意（台帳を読み直せない間だけ出す。#1326）。 */
+  const caution = unreadCaution(md)
+  /** 台帳を読み直せない間に残すものがある（なければ、画面B の読み込みの失敗だけにする）。 */
+  const holding = sendUnsure || correctionUnsure !== null || caution !== null
+  // 同じ注意を持つ知らせが必ず出ているときだけ重ねない（［レセコンで直した］の知らせには「手で直さない」注意がないので、直しの知らせがあるだけでは省かない）
+  const showCaution = unread && caution !== null && !(caution.about === 'send' ? sendUnsure : deletionPending)
 
   const onCorrectionUnsure = useCallback((next: CorrectionUnsure) => {
     setCorrectionUnsure(next)
@@ -357,6 +370,8 @@ export function MedicalDataSection(props: Props) {
     if (!holding && !before.holding) return
     const active = document.activeElement
     if (active !== null && active !== document.body) return
+    // 送っている間の窓が開いていれば、フォーカスは窓が中に戻す（後ろの注意へ移さない。UI-7-6）
+    if (document.querySelector('[role="dialog"]') !== null) return
     const title = document.getElementById(ids.title)
     const hold = title?.closest('section')?.querySelector('[data-hold]')
     if (hold instanceof HTMLElement) hold.focus()
@@ -430,7 +445,8 @@ export function MedicalDataSection(props: Props) {
     working.current = false
     if (!alive.current) return
     setOpening(false)
-    if (next === null) return
+    // 待つ間に台帳を読み直せなくなった：窓を開かず、残した注意のフォーカスも動かさない（14.5。UI-5-11）
+    if (next === null || unreadNow.current) return
     if (next.kind === 'ok' && next.preview.blockers.length === 0) {
       setWin({ op, key: crypto.randomUUID(), submissionId: md.submissionId, preview: next.preview, phase: 'confirm', unsure: false, open: true })
       return
@@ -465,7 +481,8 @@ export function MedicalDataSection(props: Props) {
     setWin({ ...w, phase: 'sending' })
     const unknown = () => {
       setWin({ ...w, phase: 'unknown', unsure: true })
-      focusOn(w.open ? 'unknown' : 'retry')
+      // 台帳を読み直せない間は窓を出さず、節に確かめ直しを残す（showRetry）
+      focusOn(w.open && !unreadNow.current ? 'unknown' : 'retry')
     }
     let r: ApiResult<MedicalDataView>
     try {
@@ -707,6 +724,13 @@ export function MedicalDataSection(props: Props) {
             </Button>
           </Notice>
         )}
+        {showCaution && (
+          <Notice kind="warning">
+            <span tabIndex={-1} data-hold="">
+              {caution.text}
+            </span>
+          </Notice>
+        )}
         {!unread && view.kind === 'mismatch' && (
           <Notice kind="error">
             <span id={message === null ? ids.message : undefined} tabIndex={-1}>
@@ -799,7 +823,7 @@ export function MedicalDataSection(props: Props) {
             {beside}
           </div>
         )}
-        {opening && <p role="status">中途データの内容を読み直しています…</p>}
+        {!unread && opening && <p role="status">中途データの内容を読み直しています…</p>}
         {inquiring && <p role="status">照会しています…</p>}
         {!unread && !cancelled && view.kind === 'loading' && <p role="status">中途データの内容を読み込んでいます…</p>}
         {!unread && preview !== null && !missing && (

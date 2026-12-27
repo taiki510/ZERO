@@ -1345,7 +1345,11 @@ describe('#90 確かめ待ちの一覧（画面G）の保険の行（13.9。REQ-
     expect(text(retracted)).toContain('取消')
     // 表にない kind の行は落とさず、対象に「不明な種類（符号）」と出す（件数と行の数を合わせる）。
     expect(text(unknown)).toContain('不明な種類（future_kind）')
-    expect(within(unknown).getByRole('button', { name: /開く：/ })).toBeTruthy()
+    // 開くボタンは、行を選んで出る帯に置く（#820）
+    fireEvent.click(unknown)
+    const band = within(screen.getByRole('region', { name: '選んだ行の操作' }))
+    expect(band.getByText(/不明な種類（future_kind）/)).toBeTruthy()
+    expect(band.getByRole('button', { name: '患者を開く' })).toBeTruthy()
     expect(within(table).getAllByRole('row')).toHaveLength(5)
     // 一覧から直接確かめを記録する操作は置かない。
     expect(screen.queryByRole('button', { name: '食い違いを確かめたと記録する' })).toBeNull()
@@ -1367,7 +1371,8 @@ describe('#90 確かめ待ちの一覧（画面G）の保険の行（13.9。REQ-
     })
     renderTab()
     const table = await openReviews()
-    fireEvent.click(within(table).getByRole('button', { name: /開く：/ }))
+    fireEvent.click(rowOf(table, '09:51'))
+    fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '患者を開く' }))
     const dialog = await screen.findByRole('dialog', { name: /この患者を開く理由を選んでください/ })
     fireEvent.click(within(dialog).getByRole('radio', { name: 'その他' }))
     fireEvent.click(within(dialog).getByRole('button', { name: '開く' }))

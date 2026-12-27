@@ -134,7 +134,7 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
     [env],
   )
 
-  /** 受付・対応・台帳を読み直す。後から頼んだ読み直しだけを当てる（古い内容で新しい内容を上書きしない）。読めなければ前の内容を出さない（結果が分からない中途データの操作の知らせと確かめ直しだけは残す。#1309）。 */
+  /** 受付・対応・台帳を読み直す。後から頼んだ読み直しだけを当てる（古い内容で新しい内容を上書きしない）。読めなければ前の内容を出さない（中途データの結果が分からないときの注意と確かめ直しだけは残す。#1309・#1326）。 */
   const load = useCallback(async () => {
     const mine = ++seq.current
     try {

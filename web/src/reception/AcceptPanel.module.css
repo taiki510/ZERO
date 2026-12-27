@@ -1,0 +1,46 @@
+/* 受付の段（画面R2）。患者の「本日」の札の中に開くので、枠は札が決め、段は上の線で区切る（#820 の画面の設計2節）。 */
+.panel {
+  display: grid;
+  gap: var(--zero-space-2);
+  padding-top: var(--zero-space-2);
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.title {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-2);
+  line-height: var(--zero-line-height-dense);
+}
+
+.text {
+  margin: 0;
+}
+
+/* 診療科・担当医・来院の種類：幅があれば横に並べる */
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2) var(--zero-space-6);
+  align-items: flex-start;
+}
+
+.reason {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2) var(--zero-space-3);
+  align-items: center;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.hint {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}

@@ -93,8 +93,7 @@ button {
   font-weight: 600;
 }
 
-.field-hint,
-.field-echo {
+.field-hint {
   font-size: 0.875rem;
   margin-left: 0.5rem;
 }
@@ -154,18 +153,6 @@ button.danger {
   padding: 0.25rem 1rem;
 }
 
-.search-fields {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: 0.5rem 1rem;
-}
-
-.search-fields label {
-  display: flex;
-  flex-direction: column;
-}
-
 .patient-table,
 .compare-table {
   border-collapse: collapse;
@@ -194,30 +181,10 @@ button.danger {
   overflow: auto;
 }
 
-/*
- * B2（重複の疑いの確かめ。patients-ui.md 4.3節）：1366×768 でも、見出し「まだ登録していません」と3つの操作の行が
- * 同時に見えるように、候補の表だけをスクロールさせ、操作の行は画面の下に留める。
- */
-.b2-table {
-  max-height: max(10rem, calc(100vh - 28rem));
-}
-
-.b2-actions {
-  position: sticky;
-  bottom: 0;
-  padding: 0.5rem 0;
-  border-top: 1px solid #888888;
-  background: #ffffff;
-}
-
 .panel {
   margin: 1rem 0;
   padding: 0.5rem 1rem;
   border: 1px solid #888888;
-}
-
-.panel-attention {
-  border: 3px solid #1a1a1a;
 }
 
 .dialog-backdrop {
@@ -243,8 +210,9 @@ button.danger {
  * ---- 受付一覧の形（画面R1 から始まった一覧の形）と受付の段（画面R2）・取消のダイアログ（画面R3）。docs/specs/visit-flow.md 14.3〜14.5節 ----
  * 受付一覧（R1）そのものは #819 で器に載せ替え、reception/ReceptionListScreen.module.css と共通部品に移した。
  * 予約一覧（AP1）も #823 で載せ替え、appointments/AppointmentListScreen.module.css に移した。
- * ここに残る reception-*・selected-band*・selected-row・cancelled-row・billing-attention・row-marks は、レセコンの受付・
- * 患者の予約（画面Cの中の節）・継続管理の一覧などがまだ使っている（それぞれの画面の載せ替えで移す）。
+ * 患者を探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑いの一覧と、受付の段（R2）・患者の予約（AP2・AP3）も #820 で載せ替えた。
+ * ここに残る reception-*・selected-band*・selected-row・billing-attention・row-marks は、レセコンの受付・
+ * 継続管理の一覧などがまだ使っている（それぞれの画面の載せ替えで移す）。
  */
 .reception-head {
   display: flex;
@@ -300,16 +268,6 @@ fieldset.form-row > legend.label {
 .selected-row {
   background: #e8f0fe;
   outline: 2px solid #1a1a1a;
-}
-
-/* 取消の受付は灰系の背景（ui-guidelines 4節の「取消」。打ち消し線は使わない）。 */
-.cancelled-row {
-  background: #ececec;
-  color: #444444;
-}
-
-.cancelled-row.selected-row {
-  background: #dcdcdc;
 }
 
 /* 会計連携の要対応（拒否・不明・前回届かなかった）は、文字に加えて注意の枠（赤は使わない。UI-6-9・8-4）。 */
@@ -478,96 +436,6 @@ fieldset.form-row > legend.label {
 .settlement-invoices .number-cell {
   text-align: right;
   font-variant-numeric: tabular-nums;
-}
-
-/* 患者の予約（画面AP2）の「要対応」「要確認」の行（appointments.md 13.3。予約一覧は #823 で器に載せ替えた）。文字に加えて注意の枠を状態の列に付け、行の左端にも印の線を引く（赤は使わない。UI-8-4）。 */
-.attention-row > td:first-child {
-  border-left: 4px solid #1a1a1a;
-}
-
-/* 帯2のアレルギーの表示（#89。docs/specs/patient-background.md 13.3節）。文は省略せずに折り返す（UI-8-6）。
-   状態ごとの印の形（あり・未確認・なし・読み込めなかった）は patients/background/AllergyMark.module.css（処方の面の先頭の文と共通。#666）。 */
-.allergy-banner {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.25rem 0.75rem;
-  margin: 0;
-}
-.allergy-banner-button {
-  border: 1px solid transparent;
-  background: none;
-  padding: 0.1rem 0.4rem;
-  font: inherit;
-  text-align: left;
-  white-space: normal;
-  cursor: pointer;
-}
-.allergy-banner-time {
-  font-size: 0.875rem;
-}
-.allergy-banner-partner {
-  font-size: 0.875rem;
-}
-.allergy-banner-partner-error {
-  color: #b00020;
-  font-weight: bold;
-}
-.allergy-banner-changed {
-  font-weight: bold;
-}
-
-/* 節K1・K2（13.4・13.5節）。 */
-.background-table {
-  border-collapse: collapse;
-  width: 100%;
-}
-.background-table th,
-.background-table td {
-  border: 1px solid #ccc;
-  padding: 0.25rem 0.5rem;
-  vertical-align: top;
-  text-align: left;
-}
-.background-hidden {
-  color: #555;
-}
-.background-present {
-  color: #9b1c1c;
-}
-.background-heading {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-}
-.background-heading h2 {
-  margin-right: 0;
-}
-.background-who {
-  font-size: 1.25rem;
-  font-weight: bold;
-}
-.background-time {
-  font-size: 0.875rem;
-  font-weight: normal;
-  margin-left: 0.5rem;
-}
-.background-entry,
-.background-form {
-  margin: 0.25rem 0;
-}
-.background-form label {
-  display: block;
-  margin: 0.25rem 0;
-}
-.background-actions {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-left: 0.5rem;
-}
-.background-actions .spacer {
-  width: 2rem;
 }
 
 /* ---- 過去の記録（画面H）。docs/specs/record-history.md ---- */

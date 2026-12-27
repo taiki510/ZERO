@@ -104,7 +104,8 @@ test('REQ-201・202・208・209：登録・重複の疑いの確かめ・連絡�
   await expect(registeringBanner).toContainText('新しい患者を登録しています')
   await expect(registeringBanner).not.toContainText('患者を切り替えました')
 
-  // 別人として登録する（REQ-202 の2）。
+  // 別人として登録する（REQ-202 の2）。候補の画面が出た直後1秒の押しは受けない（#820 の画面の設計6節）ので、読む間を置いてから押す。
+  await page.waitForTimeout(1200)
   await page.getByRole('button', { name: '別人として登録する' }).click()
   const second = await registeredNumber(page)
   expect(second).not.toBe(first)
@@ -115,7 +116,7 @@ test('REQ-201・202・208・209：登録・重複の疑いの確かめ・連絡�
   await page.getByLabel('住所', { exact: true }).fill('架空県架空市7-7')
   await page.getByRole('button', { name: '保存する' }).click()
   await expect(page.getByText('保存しました（住所・電話番号）。')).toBeVisible()
-  const basic = page.getByRole('region', { name: '基本情報', exact: true })
+  const basic = page.getByRole('region', { name: '患者の情報', exact: true })
   await expect(basic).toContainText('架空 試験')
   await expect(basic).toContainText(kana)
   await expect(basic).toContainText('架空県架空市7-7')
@@ -189,7 +190,7 @@ test("12節の6'・6・8：応答が届かなくても同じ内容で送り直�
   await expect(confirm.getByRole('listitem')).toHaveCount(1)
   await confirm.getByRole('button', { name: '訂正する' }).click()
   await expect(page.getByText(/訂正しました（氏名）。/)).toBeVisible()
-  const basic = page.getByRole('region', { name: '基本情報', exact: true })
+  const basic = page.getByRole('region', { name: '患者の情報', exact: true })
   await expect(basic).toContainText('架空　訂正')
   await expect(basic).toContainText('架空県架空市8-8')
   await expect(basic).toContainText('00000000000')
@@ -220,6 +221,7 @@ test("12節の5・9'：別のタブで同じ人が先に登録されたら「増
   await other.goto('/')
   await register(other, kana, '架空県架空市1-3')
   await expect(other.getByRole('heading', { name: /まだ登録していません/ })).toBeVisible()
+  await other.waitForTimeout(1200) // 候補の画面が出た直後1秒の押しは受けない（#820 の画面の設計6節）
   await other.getByRole('button', { name: '別人として登録する' }).click()
   const second = await registeredNumber(other)
 
@@ -243,7 +245,7 @@ test("12節の5・9'：別のタブで同じ人が先に登録されたら「増
   await expect(other.getByText('保存しました（住所・電話番号）。')).toBeVisible()
 
   await openByNumber(page, first)
-  const basic = page.getByRole('region', { name: '基本情報', exact: true })
+  const basic = page.getByRole('region', { name: '患者の情報', exact: true })
   await expect(basic).toContainText('架空県架空市タブ1')
   await expect(page.getByRole('region', { name: '変更・訂正の履歴' })).not.toContainText('架空県架空市タブ2')
   await openByNumber(page, second)

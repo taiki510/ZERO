@@ -1192,7 +1192,7 @@ describe('実装で足した：画面Cの予約の節（13.5・13.12。HZ-206）
     fireEvent.keyDown(await screen.findByRole('row', { name: /患者ID 0012340/ }), { key: 'Enter' })
     await screen.findByRole('heading', { name: /基本情報：架空　太郎/ })
 
-    const row = await screen.findByRole('row', { name: /要確認：受付と食い違い（予約は来院）/ })
+    const row = await within(screen.getByRole('region', { name: '予約' })).findByRole('row', { name: /要確認：受付と食い違い（予約は来院）/ })
     fireEvent.click(row)
     const group = screen.getByRole('group', { name: '選んだ予約の操作' })
     expect(within(group).queryByRole('button')).toBeNull()

@@ -70,7 +70,7 @@ function ordinaryDay(): Json[] {
 }
 
 /** 「予約日を過ぎて未処理」の一覧（12列。全行の状態が長い）。 */
-const overdueList = () => Array.from({ length: 14 }, (_, i) => row(i, { serviceDate: `2026-12-0${(i % 9) + 1}`, overdue: true, ...(i < 2 ? sameKana : {}) }))
+const overdueList = (longName = false) => Array.from({ length: 14 }, (_, i) => row(i, { serviceDate: `2026-12-0${(i % 9) + 1}`, overdue: true, ...(i === 0 && longName ? { ...longest, hasSameKana: true } : i < 2 ? sameKana : {}) }))
 
 function listBody(items: Json[], over: Json = {}): Json {
   return { serverToday: TODAY, serverNow: `${TODAY}T00:00:00Z`, date: TODAY, overdueCount: 14, mismatchCount: items.filter((x) => x.encounterMismatch === true).length, items, ...over }
@@ -90,7 +90,7 @@ async function serveList(page: Page, answer: (url: URL, n: number) => Answer): P
 }
 
 const serveDays = (page: Page, items: () => Json[] = ordinaryDay) =>
-  serveList(page, (url) => ({ body: url.searchParams.get('view') === 'overdue' ? listBody(overdueList(), { date: null }) : listBody(items(), { date: url.searchParams.get('date') ?? TODAY }) }))
+  serveList(page, (url) => ({ body: url.searchParams.get('view') === 'overdue' ? listBody(overdueList(items()[0]?.name === longest.name), { date: null }) : listBody(items(), { date: url.searchParams.get('date') ?? TODAY }) }))
 
 const main = (page: Page) => page.getByRole('main')
 const nav = (page: Page) => page.getByRole('navigation', { name: '業務の行き先' })
@@ -159,13 +159,17 @@ const onBody = (page: Page) => page.evaluate(() => document.activeElement === nu
 
 // ───────────────────────── 患者の識別と配置 ─────────────────────────
 
+// #820（画面の設計9節・10節）：V-58 の 1920×1080 と、最も長い氏名（21字・カナ23字）が先頭の日を足した。
 for (const size of [
   { width: 1366, height: 660 },
   { width: 1366, height: 768 },
-]) {
-  test(`#823・V-01・画面の設計9節：${size.width}×${size.height}、医事職員が予約一覧を開いた直後に、帯1（職種・ロック）・帯2（空）・列の現在の項目・見出しの行・日付と絞り込みの行・列の見出し・選んだ行の帯の患者の識別とボタンが、送らずに全部見える`, async ({ page }) => {
+  { width: 1920, height: 1080 },
+])
+  for (const who of ['ふつうの日', '最も長い氏名の日'] as const) {
+  const items = () => (who === 'ふつうの日' ? ordinaryDay() : [row(0, { ...longest, hasSameKana: true }), ...ordinaryDay().slice(1)])
+  test(`#823・#820・V-01・V-58（日ごとの一覧を開いた直後）・画面の設計9節：${size.width}×${size.height}、${who}、医事職員が予約一覧を開いた直後に、帯1（職種・ロック）・帯2（空）・列の現在の項目・見出しの行・日付と絞り込みの行・列の見出し・選んだ行の帯の患者の識別とボタンが、送らずに全部見える`, async ({ page }) => {
     await page.setViewportSize(size)
-    await serveDays(page)
+    await serveDays(page, items)
     await openAppointments(page)
     await expectPageDoesNotScroll(page)
     const banner = page.getByRole('banner')
@@ -193,7 +197,8 @@ for (const size of [
     await expect(nav(page).locator('[aria-current="page"]')).toHaveText('予約一覧')
     // 開いたときに選ばれている行（先頭。準備した値）の識別の文が、全部見えている
     const sentence = band(page).getByText(/^選んだ行：患者ID 0082300/)
-    await expect(sentence).toContainText('選んだ行：患者ID 0082300　長谷川試　験久美子郎（ハセガワシケン　クミコロウ）　1958/03/14（満68歳）　女　本日 09:00〜09:15')
+    const identity = who === 'ふつうの日' ? '長谷川試　験久美子郎（ハセガワシケン　クミコロウ）　1958/03/14（満68歳）' : `${longest.name as string}（${longest.nameKana as string}）　1950/01/10（満76歳）`
+    await expect(sentence).toContainText(`選んだ行：患者ID 0082300　${identity}　女　本日 09:00〜09:15`)
     expect(await hiddenBecause(sentence), '帯の識別の文の全部が見えない').toBeNull()
 
     for (const f of await bodyRows(page).first().locator('td').evaluateAll((tds) => tds.map((td) => getComputedStyle(td).fontSize))) expect(f, '一覧の文字の大きさ（VD-3-2）').toBe('16px')
@@ -203,19 +208,24 @@ for (const size of [
     const head = await boxOf(table(page).locator('thead tr'))
     const rows = await bodyRows(page).evaluateAll((trs) => trs.map((tr) => tr.getBoundingClientRect()).map((r) => ({ top: r.top, bottom: r.bottom })))
     const seen = rows.filter((r) => r.top >= head.y + head.height - 1 && r.bottom <= area.bottom + 1).length
-    test.info().annotations.push({ type: '行の数', description: `${size.width}×${size.height}：全部見えている行 ${seen}行` })
-    console.log(`計測 #823 ${size.width}×${size.height}：全部見えている行 ${seen}行`)
+    test.info().annotations.push({ type: '行の数', description: `${size.width}×${size.height} ${who}：全部見えている行 ${seen}行` })
+    console.log(`計測 #823 ${size.width}×${size.height} ${who}：全部見えている行 ${seen}行`)
   })
 }
 
 for (const size of [
   { width: 1366, height: 768, mustPin: true },
   { width: 1366, height: 660, mustPin: true },
+  { width: 1920, height: 1080, mustPin: true },
   { width: 1093, height: 614, mustPin: false }, // 1366×768 を 125% に拡大した幅
-]) {
-  test(`#823・HZ-010・HZ-201：${size.width}×${size.height} で、日ごと・「予約日を過ぎて未処理」のどちらの一覧でも、状態の文字は、患者の列（患者ID〜性別）を覆わずに右の端で全部読めるか、「状態の列は右にあります」と出て右へ送ると患者ID・氏名・カナと一緒に全部読める`, async ({ page }) => {
+])
+  for (const who of ['ふつうの日', '最も長い氏名の日'] as const) {
+  const items = () => (who === 'ふつうの日' ? ordinaryDay() : [row(0, { ...longest, hasSameKana: true }), ...ordinaryDay().slice(1)])
+  // 最も長い氏名では、1366 の幅で留められるかは氏名の幅しだい（画面の設計④の「覆わない指定」が決める）。どちらになっても全部読めることを確かめる。
+  const mustPin = size.mustPin && who === 'ふつうの日'
+  test(`#823・HZ-010・HZ-201：${size.width}×${size.height}、${who}（V-58 の状態の列。#820）で、日ごと・「予約日を過ぎて未処理」のどちらの一覧でも、状態の文字は、患者の列（患者ID〜性別）を覆わずに右の端で全部読めるか、「状態の列は右にあります」と出て右へ送ると患者ID・氏名・カナと一緒に全部読める`, async ({ page }) => {
     await page.setViewportSize({ width: size.width, height: size.height })
-    await serveDays(page)
+    await serveDays(page, items)
     await openAppointments(page)
     const patientColumns = ['患者ID', '氏名', 'カナ', '生年月日（年齢）', '性別']
     for (const which of ['日ごと', '予約日を過ぎて未処理'] as const) {
@@ -226,7 +236,7 @@ for (const size of [
       const pinned = (await table(page).getAttribute('data-sticky-end')) === 'pinned'
       test.info().annotations.push({ type: '状態の列', description: `${which} ${size.width}：${pinned ? '留めている' : '留めていない'}、横のはみ出し ${start.overflow}px` })
       console.log(`計測 #823 ${which} ${size.width}×${size.height}：状態の列を${pinned ? '留めている' : '留めていない'}、横のはみ出し ${start.overflow}px`)
-      if (size.mustPin && which === '日ごと') expect(pinned, '1366 の幅の日ごとの一覧で、状態の列を右の端に留めていない').toBe(true)
+      if (mustPin && which === '日ごと') expect(pinned, '1366 の幅の日ごとの一覧で、状態の列を右の端に留めていない').toBe(true)
       await expect(notice).toHaveCount(pinned ? 0 : 1)
       if (!pinned) expect(await hiddenBecause(notice)).toBeNull()
 
