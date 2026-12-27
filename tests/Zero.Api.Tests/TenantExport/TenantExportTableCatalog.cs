@@ -51,7 +51,7 @@ internal static class TenantExportTableCatalog
 
         ["access.__ef_migrations_history"] = NotTenantData(Migrations),
         ["access.user_account"] = Exported("access.user"), // 一部の列だけ（書き出さない列は TenantExportTestBase.InScope）
-        ["access.staff"] = Same("access.staff"),
+        ["access.staff"] = Same("access.staff"), // 登録の要求の番号は書き出さない（TenantExportTestBase.InScope）
         ["access.staff_role_change"] = Same("access.staff_role_change"),
         ["access.user_usage_change"] = Same("access.user_usage_change"),
         ["access.staff_change_request"] = Same("access.staff_change_request"),
@@ -61,6 +61,8 @@ internal static class TenantExportTableCatalog
         ["access.login_source_state"] = NotExported("transient_state"),
         ["access.login_source_cleanup"] = NotExported("transient_state"),
         ["access.auth_event"] = Excluded("auth_history"),
+        // #84 の実装C。書き出さない。鍵は持たず、認証の出来事の履歴（性格「確定版・保存期間あり」）なので、範囲の外として目録に見せる（staff-administration.md 14節、tenant-export.md 35節）
+        ["access.second_factor_change"] = Excluded("auth_history"),
         ["access.authorization_denial"] = Excluded("auth_history"),
         ["access.auth_setting"] = Excluded("settings"),
         ["access.approval_policy"] = Excluded("settings"), // #84。取り込んだ先は「兼務を認めない」から始める（staff-administration.md 14節）

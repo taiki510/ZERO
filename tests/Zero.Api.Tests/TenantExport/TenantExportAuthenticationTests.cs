@@ -34,7 +34,7 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
     private static async Task<(HttpStatusCode Reset, HttpStatusCode Enrol, string? ResetCode, byte[]? Secret)> ResetAndEnrolAsync(Browser admin, string userId)
     {
         using var reset = await admin.PostAsync(AuthApi.AdminResetPassword(userId), new { identityVerificationMethod = "窓口で確認（試験）" });
-        using var enrol = await admin.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + userId, new { });
+        using var enrol = await admin.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + userId, AuthApi.EnrollSecondFactorBody);
         var code = reset.IsSuccessStatusCode ? (await JsonOf(reset))?["resetCode"]?.GetValue<string>() : null;
         var secret = enrol.IsSuccessStatusCode ? Base32Decode((string)(await JsonOf(enrol))!["secret"]!) : null;
         return (reset.StatusCode, enrol.StatusCode, code, secret);
@@ -300,12 +300,12 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
         var (adminB, _) = await ReissueAndLoginAsync(target, tenant, UserOf(b!), b!.User.DisplayName);
 
         using var reset = await adminA.PostAsync(AuthApi.AdminResetPassword(UserOf(p)), new { identityVerificationMethod = "窓口で確認（試験）" });
-        using var enrolByTheSame = await adminA.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + UserOf(p), new { });
+        using var enrolByTheSame = await adminA.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + UserOf(p), AuthApi.EnrollSecondFactorBody);
         Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
         Assert.Equal(HttpStatusCode.Conflict, enrolByTheSame.StatusCode); // A 1人で両方を行うと片方が 409
         Assert.Equal("awaiting_reissue", await CredentialStatusAsync(target, tenant, UserOf(p)));
 
-        using var enrolByTheOther = await adminB.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + UserOf(p), new { }); // A が再設定、B が登録と分ければ通る
+        using var enrolByTheOther = await adminB.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + UserOf(p), AuthApi.EnrollSecondFactorBody); // A が再設定、B が登録と分ければ通る
         Assert.Equal(HttpStatusCode.OK, enrolByTheOther.StatusCode);
         Assert.Equal("active", await CredentialStatusAsync(target, tenant, UserOf(p)));
     }
@@ -449,7 +449,7 @@ public sealed class TenantExportAuthenticationTests : TenantExportTestBase
         using var reset = await adminA.PostAsync(AuthApi.AdminResetPassword(UserOf(p)), new { identityVerificationMethod = "窓口で確認（試験）" }); // 二要素認証の鍵のない利用者への再設定
         Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
         var code = (await JsonOf(reset))!["resetCode"]!.GetValue<string>();
-        using var enrol = await adminB.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + UserOf(p), new { }); // 別の管理者が登録
+        using var enrol = await adminB.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + UserOf(p), AuthApi.EnrollSecondFactorBody); // 別の管理者が登録
         Assert.Equal(HttpStatusCode.OK, enrol.StatusCode);
         var user = new TestUser(tenant, UserOf(p), p.User.DisplayName, code, Base32Decode((string)(await JsonOf(enrol))!["secret"]!), false);
 

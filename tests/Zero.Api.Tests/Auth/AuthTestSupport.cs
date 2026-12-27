@@ -38,6 +38,9 @@ public static class AuthApi
     public const string ChangePassword = "/api/auth/password";
     public const string EnrollSecondFactor = "/api/auth/second-factor";
 
+    /// <summary>2つ目の要素の登録の本文。本人確認の方法は #84 の実装Cで必須になる（docs/specs/staff-administration.md 8.2）。架空の値。</summary>
+    public static object EnrollSecondFactorBody => new { identityVerificationMethod = "窓口で職員証を確認（試験）" };
+
     // PR #115 のレビューで足した：画面の操作を知らせ、サーバーの無操作の時刻を進める（authentication.md 3.3節の5）
     public const string Activity = "/api/auth/activity";
 
