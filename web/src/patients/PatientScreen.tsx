@@ -692,7 +692,9 @@ function EditForm({ mode, detail, onCancel, onSaved, reload }: EditProps) {
             <tr>
               <th scope="col">項目</th>
               <th scope="col">いまの内容</th>
-              <th scope="col">{mode === 'contact' ? '変更後' : '訂正後'}</th>
+              <th scope="col" className={styles.inputColumn}>
+                {mode === 'contact' ? '変更後' : '訂正後'}
+              </th>
             </tr>
           </thead>
           <tbody>

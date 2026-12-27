@@ -150,7 +150,7 @@ function NoneLine({ none, withLastChecked }: { none: NoneConfirmation; withLastC
 function SectionWho({ who, readAt }: { who: Who; readAt: string | null }) {
   return (
     <span className={styles.who}>
-      ：{who.name}（患者ID {formatPatientNumber(who.patientNumber)}）{readAt !== null && <span className={styles.time}>（{readAt} 時点）</span>}
+      {who.name}（患者ID {formatPatientNumber(who.patientNumber)}）{readAt !== null && <span className={styles.time}>（{readAt} 時点）</span>}
     </span>
   )
 }

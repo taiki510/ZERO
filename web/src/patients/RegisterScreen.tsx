@@ -3,7 +3,7 @@
 // 状態（入力と requestId）は業務画面の枠が持つ。候補を開いて確かめる間（4.3節）も、入力と requestId を捨てないため。
 import { useEffect, useLayoutEffect, useRef, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import { NetworkError, parseCandidates, parseRegistered, registerPatient, searchPatients, type Candidate, type Registered } from './api'
-import { useFailureText } from './env'
+import { identityText, useFailureText } from './env'
 import { formatBirth, normalizeKana, parseBirthDate, sameText, sexLabels, sexOrder } from './format'
 import { fieldOrder, validateForm, type RegForm, type RegState } from './registration'
 import { Button, Mark, Notice, PatientNumber, TextField, ZeroLook } from '../ui'
@@ -371,7 +371,7 @@ function CandidatesTable({ state, onOpenCandidate }: { state: RegState; onOpenCa
       </tbody>
       {state.candidates.map((c) => (
         <tbody key={c.patientId} data-candidate>
-          <tr className={styles.first}>
+          <tr className={styles.first} aria-label={identityText(c)}>
             <td>
               <PatientNumber value={c.patientNumber} />
               {state.addedIds.includes(c.patientId) && <Mark kind="caution">増えた</Mark>}

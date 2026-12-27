@@ -499,3 +499,35 @@ for (const place of ['予約一覧', 'C の予約の札'] as const) {
     expect(await onBody(page), '403 の後').toBe(false)
   })
 }
+
+// ───────────────────────── 実装者が足した試験（受入テストの中身は変えていない） ─────────────────────────
+
+test('#820・HZ-205（実装者が足した試験）：1366×660、最も長い氏名・本日の予約で、予約を取り消す窓の「その他」を選んだ直後に、理由の欄・押せない理由・［取り消す］が、送らずに見える。フォーカスは選んだ種類のまま', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 660 })
+  await servePatients(page, { appointments: (p) => [appt(p)] })
+  await login(page)
+  await openPatient(page, longest)
+  await bookings(page).getByRole('row').filter({ hasText: '10:00' }).click()
+  await bookings(page).getByRole('button', { name: '予約を取り消す' }).click()
+  const dialog = page.getByRole('dialog', { name: '予約を取り消す' })
+  await dialog.getByRole('radio', { name: 'その他' }).check()
+  await expectSeen([
+    ['理由の欄', dialog.getByRole('textbox', { name: /^理由/ })],
+    ['押せない理由', dialog.getByText('「その他」のときは理由を入れると［取り消す］を押せます')],
+    ['［取り消す］', dialog.getByRole('button', { name: '取り消す', exact: true })],
+  ])
+  await expect(dialog.getByRole('radio', { name: 'その他' })).toBeFocused()
+})
+
+test('#820（実装者が足した試験）：1366×768、今の住所が長い患者でも、住所・電話番号を変更する段の欄は、入れた値を読める幅（表の4割より広い）がある', async ({ page }) => {
+  await page.setViewportSize({ width: 1366, height: 768 })
+  await servePatients(page)
+  await page.route(`**/api/patients/${longest.patientId}`, (route) => reply(route, { status: 200, body: { ...detailOf(longest), address: '架空県架空市架空町1-2-3 架空マンション架空館101号室' } }))
+  await login(page)
+  await openPatient(page, longest)
+  await page.getByRole('button', { name: '住所・電話番号を変更する' }).click()
+  const form = page.getByRole('form', { name: '住所・電話番号の変更' })
+  const table = await form.getByRole('table').boundingBox()
+  const input = await form.getByRole('textbox', { name: '住所' }).boundingBox()
+  expect((input?.width ?? 0) / (table?.width ?? 1)).toBeGreaterThan(0.4)
+})

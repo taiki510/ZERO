@@ -165,7 +165,7 @@ async function openList(page: Page): Promise<void> {
 async function openReport(page: Page, accession: string): Promise<void> {
   await openList(page)
   await main(page).getByRole('textbox', { name: /受付番号/ }).fill(accession)
-  await main(page).getByRole('button', { name: '開く', exact: true }).click()
+  await main(page).getByRole('button', { name: '患者を開く', exact: true }).click()
   await expect(page.getByRole('heading', { name: /^検査結果の報告/, level: 1 })).toBeVisible()
   await expect(main(page)).toContainText(accession)
 }
@@ -520,7 +520,7 @@ for (const size of sizes) {
       },
     })
     await main(page).getByRole('textbox', { name: /受付番号/ }).fill(accession)
-    await main(page).getByRole('button', { name: '開く', exact: true }).click()
+    await main(page).getByRole('button', { name: '患者を開く', exact: true }).click()
     await main(page).getByRole('button', { name: '結び付けを取り消す' }).click()
     const d = unlinkDialog(page)
     const items = async (): Promise<[string, Locator][]> => [...(await whoIn(d)), ['実行のボタン', d.getByRole('button', { name: /取り消/ }).last()]]

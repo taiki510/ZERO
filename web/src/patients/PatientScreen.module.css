@@ -136,6 +136,11 @@
   border: 0;
 }
 
+/* 入れる欄の列。広げないと、いまの内容が長いとき（住所など）に欄がつぶれて、入れた値が読めない */
+.table .inputColumn {
+  width: 50%;
+}
+
 .input {
   width: 100%;
   min-width: 0;

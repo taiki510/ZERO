@@ -294,7 +294,9 @@ async function openOtherTerminal(browser: Browser, p1x: Prepared): Promise<{ pag
   await page.keyboard.press('F2')
   await page.getByLabel('カナ（先頭から）').fill('カクウ ハルコ')
   await page.keyboard.press('Enter')
-  await page.getByRole('row').filter({ hasText: '1955/02/20' }).getByRole('button', { name: '開く' }).click()
+  // 行を選び、選んだ行の帯の［患者を開く］で開く（#820）
+  await page.getByRole('row').filter({ hasText: '1955/02/20' }).click()
+  await page.getByRole('region', { name: '選んだ行の操作' }).getByRole('button', { name: '患者を開く' }).click()
   // 受付のない患者を開くとき理由を求めるかは医療機関の設定による。求められたら「来院の準備」を選ぶ。
   const reason = page.getByRole('dialog', { name: /この患者を開く理由/ })
   const opened = page.getByRole('heading', { name: new RegExp(`患者ID ${p1x.number}`) }).first()
@@ -499,7 +501,9 @@ test('CASE-01（場面1〜5・7・9 と9の後）：取り違えず、予約か�
   const doctorResults = page.getByRole('row').filter({ hasText: 'カクウ' })
   await meter.ready(doctorResults.nth(1))
   await expect(doctorResults).toHaveCount(2) // 医師Aの端末でも P1' が候補に出る（固定する条件）
-  await meter.click(page.getByRole('row').filter({ hasText: '1958/06/10' }).getByRole('button', { name: '開く' }))
+  // 行を選び、選んだ行の帯の［患者を開く］で開く（#820。2件目以降をマウスで開くときは、行ごとの［開く］より1手増える）
+  await meter.click(page.getByRole('row').filter({ hasText: '1958/06/10' }))
+  await meter.click(page.getByRole('region', { name: '選んだ行の操作' }).getByRole('button', { name: '患者を開く' }))
   await meter.ready(page.getByRole('heading', { name: new RegExp(`患者ID ${p1.number}`) }).first())
   await expect(page.getByRole('banner')).toContainText(p1.number)
   await meter.click(nav.getByRole('button', { name: '受付一覧' }))
