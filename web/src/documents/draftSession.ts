@@ -23,6 +23,8 @@ export type SessionEnv = {
   /** サーバーが開く理由を求めたときに聞く（選ばずに閉じたら null）。 */
   readonly askReason: () => Promise<string | null>
   readonly onUnauthorized: () => void
+  /** 403 を受けた。まずセッションを問い直す（別のタブでロックされていれば、患者の情報を消してロック画面に替わる。UI-6-6）。 */
+  readonly onForbidden: () => void
   readonly onLate: (late: LateWrite) => void
   /** 確定・破棄を終えた。診察画面の「文書」の面へ戻って知らせる。 */
   readonly onDone: (notice: string) => void
@@ -227,6 +229,13 @@ export class DraftSession {
     }
   }
 
+  /** 401・403 を枠に知らせる。画面が消えた後と、開く理由の求め（権限の断りではない）では知らせない。 */
+  private noteRefused(e: unknown): void {
+    if (!this.alive) return
+    if (e instanceof UnauthorizedError) this.env?.onUnauthorized()
+    else if (e instanceof ForbiddenError && !e.reasonRequired) this.env?.onForbidden()
+  }
+
   private async attempt<V>(run: () => Promise<ApiResult<V>>): Promise<Outcome<V>> {
     try {
       const r = await run()
@@ -234,7 +243,7 @@ export class DraftSession {
       // 符号のない 5xx は、書いた後に落ちたこともある。断られたとは言い切らない（HZ-104）
       return r.problem.status >= 500 && r.problem.type === '' ? { kind: 'unknown' } : { kind: 'problem', problem: r.problem }
     } catch (e) {
-      if (e instanceof UnauthorizedError && this.alive) this.env?.onUnauthorized()
+      this.noteRefused(e)
       return { kind: e instanceof ForbiddenError ? 'forbidden' : 'unknown' }
     }
   }
@@ -442,7 +451,8 @@ export class DraftSession {
         else if (version !== null && version.versionNumber < seen) version = null
         blocked =
           version === null ? { kind: 'discarded', text: T.DISCARDED_ELSEWHERE } : { kind: 'finalized', version, text: during === 'recheck' ? T.finalizedSomehow(version.finalizedAt) : T.finalizedElsewhere(version.finalizedAt, mode) }
-      } catch {
+      } catch (e) {
+        this.noteRefused(e)
         // 版を読めない：確定か破棄かを言い切らず、［読み直す］を残す
       }
     }

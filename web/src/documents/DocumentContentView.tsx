@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { formatDate } from '../ui'
 import type { DocumentContent, DocumentField } from './api'
 import styles from './documents.module.css'
-import { contentText, copiedMarks, isListKind, isValueKind, listItemText, originOf, originText, sourceMarks, type SourceMark } from './text'
+import { contentText, copiedAs, copiedMarks, copiedTag, isListKind, isValueKind, listItemText, originOf, originText, sourceMarks, type SourceMark } from './text'
 
 /** 出所の印。値を読む所のすべてに出す（文字が主。色と枠は補助）。 */
 export function SourceMarks({ marks, children }: { marks: readonly SourceMark[]; children?: ReactNode }) {
@@ -35,6 +35,7 @@ function ValueOriginLines({ f }: { f: DocumentField }) {
 
 /** 1つの欄の中身。 */
 export function FieldContent({ content, f }: { content: DocumentContent; f: DocumentField }) {
+  const as = copiedAs(f.copied)
   return (
     <>
       <div className={styles.contentText}>{contentText(content, f)}</div>
@@ -46,7 +47,7 @@ export function FieldContent({ content, f }: { content: DocumentContent; f: Docu
             <SourceMarks marks={sourceMarks(f.label, s)} />
           </div>
         ))}
-      {f.copied?.unchanged === true && <span className={styles.tag}>前回から写したまま</span>}
+      {as !== null && as !== 'edited' && <span className={styles.tag}>{copiedTag[as]}</span>}
       {f.copied !== null && <SourceMarks marks={copiedMarks(f.copied)} />}
     </>
   )

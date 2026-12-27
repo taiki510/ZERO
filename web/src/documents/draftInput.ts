@@ -36,8 +36,18 @@ export const sameHead = (a: HeadInput, b: HeadInput): boolean => a.entryDate ===
 
 const blankToNull = (v: string): string | null => (v.trim() === '' ? null : v.trim().normalize('NFKC'))
 
+/**
+ * 値の欄の、比べる・送る値の組。全角の数字などを直すのは、手で打った値だけ。差し込んだ値と文字のまま同じなら、検査会社から届いた文字のまま扱う
+ * （サーバーは文字のまま比べる。直して送ると、触っていない値が「手で直した・日付なし」に変わるか、下書き全体が断られる。HZ-587・HZ-110）。
+ */
+function valuesOf(f: DocumentField, input: FieldInput): { readonly value: string | null; readonly value2: string | null } {
+  const { source } = f
+  if (source !== null && input.value === (source.value ?? '') && input.value2 === (source.value2 ?? '')) return { value: source.value, value2: source.value2 }
+  return { value: blankToNull(input.value), value2: blankToNull(input.value2) }
+}
+
 /** 今の入力での、値の由来（読んだ時の由来でなく、打った値と差し込んだ値を比べる）。 */
-export const inputOrigin = (f: DocumentField, input: FieldInput): ValueOrigin => originOf({ source: f.source, value: blankToNull(input.value), value2: blankToNull(input.value2) })
+export const inputOrigin = (f: DocumentField, input: FieldInput): ValueOrigin => originOf({ source: f.source, ...valuesOf(f, input) })
 
 const futureDate = () => `今日より後の日付は入れられません（例：${formatDate(todayIso())}）`
 const badDate = () => `日付の形が違います（例：${formatDate(todayIso())}）`
@@ -50,7 +60,7 @@ export function dateError(text: string): string | null {
 
 /** 値の欄の誤り（サーバーの決まりと同じ。CheckValue）。 */
 export function valueError(f: DocumentField, input: FieldInput): string | null {
-  const [value, value2] = [blankToNull(input.value), blankToNull(input.value2)]
+  const { value, value2 } = valuesOf(f, input)
   if (f.source !== null && value === null && value2 === null) return '差し込んだ値を消すときは、［差し込みを外す］を押してください'
   if (f.kind === 'blood_pressure' && (value === null) !== (value2 === null)) return '上と下の両方を入れてください'
   if (inputOrigin(f, input) === 'inserted') return null
@@ -87,8 +97,7 @@ export function sentField(f: DocumentField, input: FieldInput, change: SourceCha
   if (change !== null) return { fieldKey, value: null, value2: null, valueDate: null, source: change.add === null ? null : refOf(change.add) }
   return {
     fieldKey,
-    value: blankToNull(input.value),
-    value2: blankToNull(input.value2),
+    ...valuesOf(f, input),
     valueDate: datable(inputOrigin(f, input)) ? parseDateInput(input.valueDate) : null,
     source: f.source === null ? null : refOf(f.source),
   }

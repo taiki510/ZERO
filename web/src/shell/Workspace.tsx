@@ -2296,6 +2296,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   env={{
                     askReason: askSlipReason,
                     onUnauthorized,
+                    onForbidden: env.onForbidden,
                     onLate: (late) => setDocumentLate({ token: documentHere.token, late }),
                     onDone: (notice) => backToExamDocuments(documentHere.token, documentHere.encounterId, notice),
                   }}
@@ -2575,6 +2576,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                         onOpen: (documentId) => openDocument(opened.token, exam.encounterId, documentId),
                         onLate: (late) => setDocumentLate({ token: opened.token, late }),
                         onUnauthorized,
+                        onForbidden: env.onForbidden,
                       }
                     : undefined
                 }

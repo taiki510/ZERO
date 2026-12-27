@@ -92,6 +92,7 @@ export function DocumentsPane({ encounterId, patientId, documents, use, cancelle
     } catch (e) {
       if (!alive.current) return
       if (e instanceof UnauthorizedError) latest.current.onUnauthorized()
+      else if (e instanceof ForbiddenError && !e.reasonRequired) latest.current.onForbidden()
       setNote({ text: e instanceof ForbiddenError ? '文書を作る権限がありません。必要なら管理者に頼んでください。' : '様式を読み込めませんでした。', openDraft: null })
     } finally {
       working.current = false

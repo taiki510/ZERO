@@ -107,6 +107,12 @@ export function sourceMarks(label: string, s: FieldSource): SourceMark[] {
   return marks
 }
 
+/** 写した欄が、写したままか。サーバーが比べられなかったときに、「直した」とも「写したまま」とも言い切らない（HZ-593）。 */
+export type CopiedAs = 'unchanged' | 'edited' | 'unknown'
+export const copiedTag: Record<CopiedAs, string> = { unchanged: '前回から写したまま', edited: '写した後に直した', unknown: '前回から写した（直したか確かめられない）' }
+/** 保存してある中身について。写していない欄は null。 */
+export const copiedAs = (copied: DocumentField['copied']): CopiedAs | null => (copied === null ? null : copied.unchanged === null ? 'unknown' : copied.unchanged ? 'unchanged' : 'edited')
+
 /** 写した元の印（20.10）。 */
 export function copiedMarks(copied: NonNullable<DocumentField['copied']>): SourceMark[] {
   const from = copied.from === null ? '写した元の療養計画書' : `${formatDate(copied.from.date)} の療養計画書`

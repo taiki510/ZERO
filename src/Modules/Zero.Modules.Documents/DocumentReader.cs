@@ -398,9 +398,9 @@ internal sealed class DocumentReader(
 
         if (FieldKinds.IsChoice(t.Kind))
         {
-            var selected = content.Choices.Where(c => c.FieldNo == t.No && c.Selected).Select(c => c.ChoiceNo).ToHashSet();
+            var selected = SelectedKeys(t, content);
             body["choices"] = t.Choices.Select(c => new { choiceKey = c.Key, label = c.Label });
-            body["selected"] = t.Choices.Where(c => selected.Contains(c.No)).Select(c => c.Key);
+            body["selected"] = t.Choices.Select(c => c.Key).Where(selected.Contains);
         }
 
         if (FieldKinds.IsValue(t.Kind))
@@ -421,14 +421,32 @@ internal sealed class DocumentReader(
         if (row.CopiedVersionId is { } copied)
         {
             var from = f.All.Version(copied);
-            var original = f.All.VersionContents[copied];
             body["copiedSourceState"] = DocumentState.CopiedState(f.All, copied);
             body["copiedFrom"] = from is null ? null : OtherVersion(f, from);
-            body["copiedUnchanged"] = t.Kind == FieldKinds.Text ? original.Field(row.CopiedFieldNo!.Value).Text == row.Text : (bool?)null;
+            body["copiedUnchanged"] = from is null ? null : IsCopyUnchanged(f, t, row, content, from);
         }
 
         return body;
     }).ToList();
+
+    /// <summary>
+    /// 写した欄が、写した元と同じままか（documents.md 6.4・20.5。HZ-593）。写せるのは文と選択の欄だけ（<see cref="FieldRoles.IsCopyable"/>）で、ほかの種類は比べずに null にする。
+    /// 選択の番号は様式の版ごとに変わりうるので、選んだ符号の集まりで比べる（写すときと同じ。CopyAsync）。
+    /// </summary>
+    private static bool? IsCopyUnchanged(DocumentFacts f, TemplateField field, FieldRow row, ContentRows content, VersionRow from)
+    {
+        var (original, no) = (f.All.VersionContents[from.Id], row.CopiedFieldNo!.Value);
+        return FieldKinds.IsChoice(field.Kind) ? SelectedKeys(field, content).SetEquals(SelectedKeys(f.All.TemplateOf(from).Field(no), original))
+            : field.Kind == FieldKinds.Text ? original.Field(no).Text == row.Text
+            : null;
+    }
+
+    /// <summary>選んである選択肢の符号。</summary>
+    private static HashSet<string> SelectedKeys(TemplateField field, ContentRows content)
+    {
+        var selected = content.Choices.Where(c => c.FieldNo == field.No && c.Selected).Select(c => c.ChoiceNo).ToHashSet();
+        return field.Choices.Where(c => selected.Contains(c.No)).Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+    }
 
     public static bool IsEdited(FieldRow row, SourceRow source) => row.Value != source.Copy.Value || row.Value2 != source.Copy.Value2;
 

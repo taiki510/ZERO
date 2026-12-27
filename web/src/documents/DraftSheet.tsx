@@ -10,7 +10,7 @@ import { isLocked } from './draftSession'
 import { SourceMarks } from './DocumentContentView'
 import styles from './documents.module.css'
 import { OpenResultButton } from './DocumentWindows'
-import { copiedMarks, fixedFieldText, isChoiceKind, isListKind, isValueKind, listItemText, originText, sourceMarks, unitLabel } from './text'
+import { copiedAs, copiedMarks, copiedTag, fixedFieldText, isChoiceKind, isListKind, isValueKind, listItemText, originText, sourceMarks, unitLabel } from './text'
 import { focusField } from './writeView'
 
 const dateHint = () => `例：${formatDate(todayIso())}`
@@ -131,13 +131,12 @@ function InputRow({ f, value, session, s, locked, notes, onOpenResult, onShowCan
   )
   if (f.kind === 'text') {
     const error = textError(value)
-    const edited = f.copied !== null && (f.copied.unchanged !== true || value.text !== (f.text ?? ''))
     return (
       <Row label={f.label} notes={notes}>
         <textarea className={styles.text} rows={2} aria-label={f.label} aria-describedby={errorId} aria-invalid={error !== null || undefined} value={value.text} readOnly={stopped} data-focus={f.fieldKey} onChange={(e) => type({ text: e.target.value })} />
         <FieldError id={errorId} text={error} />
         {value.text.length > maxTextLength - 100 && error === null && <div className={styles.origin}>あと {maxTextLength - value.text.length}文字</div>}
-        <CopiedLine f={f} edited={edited} />
+        <CopiedLine f={f} typed={value.text !== (f.text ?? '')} />
         {waiting}
       </Row>
     )
@@ -164,7 +163,7 @@ function InputRow({ f, value, session, s, locked, notes, onOpenResult, onShowCan
           ))}
         </span>
         {f.kind === 'single_choice' && <div className={styles.origin}>1つだけ選びます</div>}
-        <CopiedLine f={f} edited={f.copied !== null && (f.copied.unchanged !== true || !same)} />
+        <CopiedLine f={f} typed={!same} />
         {waiting}
       </Row>
     )
@@ -270,14 +269,15 @@ function Marks({ f, src, onOpenResult }: { f: DocumentField; src: FieldSource; o
   )
 }
 
-/** 写した欄の札と、写した元（注意の形にしない。写すこと自体は正しい操作。20.5）。 */
-function CopiedLine({ f, edited }: { f: DocumentField; edited: boolean }) {
-  if (f.copied === null) return null
+/** 写した欄の札と、写した元（注意の形にしない。写すこと自体は正しい操作。20.5）。typed は、読んだ下書きから入力を変えているか。 */
+function CopiedLine({ f, typed }: { f: DocumentField; typed: boolean }) {
+  const as = copiedAs(f.copied)
+  if (f.copied === null || as === null) return null
   const { from } = f.copied
   return (
     <>
       <div className={styles.line}>
-        <span className={styles.tag}>{edited ? '写した後に直した' : '前回から写したまま'}</span>
+        <span className={styles.tag}>{copiedTag[typed ? 'edited' : as]}</span>
         {from !== null && (
           <span className={styles.origin}>
             写した元：{formatDate(from.date)} 第{from.number}版

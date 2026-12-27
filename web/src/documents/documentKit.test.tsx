@@ -155,6 +155,7 @@ const ENCOUNTERS: Record<string, { patient: Person; serviceDate: string; accepte
   'e-old': { patient: haruko, serviceDate: '2026-08-27', acceptedAt: '2026-08-27T00:55:00Z' },
 }
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+const sameSet = (a: readonly string[] = [], b: readonly string[] = []) => same([...a].sort(), [...b].sort())
 const none = () => new Response('', { status: 404 })
 
 export class Desk {
@@ -283,7 +284,7 @@ export class Desk {
       if (from !== undefined)
         Object.assign(body, {
           copiedSourceState: from.state, copiedFrom: { id: from.doc.documentId, number: from.number, currentNumber: from.doc.number, date: from.doc.entryDate },
-          copiedUnchanged: s.kind === 'text' ? from.doc.cells[s.fieldKey]?.text === cell.text : null,
+          copiedUnchanged: s.kind === 'text' ? from.doc.cells[s.fieldKey]?.text === cell.text : choices !== undefined ? sameSet(from.doc.cells[s.fieldKey]?.selected, cell.selected) : null,
         })
       return body
     })
@@ -371,6 +372,8 @@ export class Desk {
           if (source !== undefined) inserted.push({ fieldKey: s.fieldKey, id: `row-${id}`, sourceId: id })
         } else {
           const source = this.sources.find((x) => x.sourceId === id)
+          // 差し込んだ値は文字のまま比べ、違えば「手で入れる値」の決まりを当てる（CheckValue）
+          if (f.value != null && source?.value !== f.value && !/^[<>]?\d+(\.\d+)?$/.test(String(f.value))) return problem(400, 'value-invalid', { fieldKey: s.fieldKey })
           if (typeof f.valueDate === 'string' && f.valueDate > TODAY) return problem(400, 'value-date-in-future')
           if (f.valueDate != null && source?.value === f.value) return problem(400, 'value-date-not-allowed')
           next[s.fieldKey] = { value: (f.value as string | null | undefined) || null, valueDate: (f.valueDate as string | null | undefined) ?? null, source: id }
@@ -554,15 +557,15 @@ const documents = ['document.write', 'document.write.view', 'document.print', 'd
 export const doctorSession: Session = { ...examPhysician, permissions: [...examPhysician.permissions, ...documents] }
 export const withoutDocuments: Session = examPhysician
 
-/** 時計（Date だけ）を 10:20 に止めて、台帳のある画面を出す。 */
-export function start(docs: Doc[] = [], prepare: (d: Desk) => void = () => undefined, session: Session = doctorSession): Desk {
+/** 時計（Date だけ）を 10:20 に止めて、台帳のある画面を出す。asked は、枠に知らせた 401・403 を見る試験だけが渡す。 */
+export function start(docs: Doc[] = [], prepare: (d: Desk) => void = () => undefined, session: Session = doctorSession, asked: { onUnauthorized?: () => void; onForbidden?: () => void } = {}): Desk {
   configure({ asyncUtilTimeout: 5000 })
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(NOW) })
   const desk = new Desk()
   desk.docs = docs
   prepare(desk)
   vi.stubGlobal('fetch', vi.fn(desk.fetch))
-  const view = render(<Workspace session={session} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
+  const view = render(<Workspace session={session} patient={null} onUnauthorized={asked.onUnauthorized ?? (() => undefined)} onForbidden={asked.onForbidden} onLock={() => undefined} onLogout={async () => undefined} />)
   unmount = view.unmount
   return desk
 }

@@ -7,7 +7,7 @@ import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogContext,
 import { ContentTable } from './DocumentContentView'
 import styles from './documents.module.css'
 import { noticeKey, type DraftSession, type FinalizeWindow, type SessionState } from './draftSession'
-import { FINALIZE_UNKNOWN, isValueKind, noticeText, originOf, resultName, sourceAmount, sourceDate, visitText } from './text'
+import { copiedAs, FINALIZE_UNKNOWN, isValueKind, noticeText, originOf, resultName, sourceAmount, sourceDate, visitText } from './text'
 
 const CLOSABLE = '閉じても、記録は進んでいることがあります。閉じた後は、「文書」の面で確かめてください。'
 
@@ -53,7 +53,8 @@ export function FinalizeDialog({ session, w, patient, onOpenResult }: { session:
   const { draft, doc, phase } = w
   const label = (key: string) => draft.fields.find((f) => f.fieldKey === key)?.label ?? key
   const unchecked = [...new Set(draft.notices.filter((n) => !w.checks.has(noticeKey(n))).map((n) => label(n.fieldKey)))]
-  const copied = draft.fields.filter((f) => f.copied?.unchanged === true)
+  const copied = draft.fields.filter((f) => copiedAs(f.copied) === 'unchanged')
+  const copiedUnknown = draft.fields.filter((f) => copiedAs(f.copied) === 'unknown')
   const undated = draft.fields.filter((f) => isValueKind(f.kind) && ['edited', 'manual'].includes(originOf(f)) && f.valueDate === null)
   const sending = phase === 'sending'
   return (
@@ -97,6 +98,7 @@ export function FinalizeDialog({ session, w, patient, onOpenResult }: { session:
             </fieldset>
           )}
           {copied.length > 0 && <p>前回から写したままの欄：{copied.map((f) => f.label).join('、')}</p>}
+          {copiedUnknown.length > 0 && <p>前回から写した欄のうち、直したか確かめられない欄：{copiedUnknown.map((f) => f.label).join('、')}</p>}
           {undated.length > 0 && <p>日付なしの値：{undated.map((f) => f.label).join('、')}</p>}
           <ContentTable content={draft} />
         </div>

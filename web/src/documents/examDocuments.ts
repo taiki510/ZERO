@@ -17,6 +17,8 @@ export type DocumentsUse = {
   /** 作成の応答が、画面を離れた後に届いた。 */
   readonly onLate: (late: LateWrite | null) => void
   readonly onUnauthorized: () => void
+  /** 403 を受けた。まずセッションを問い直す（UI-6-6）。開く理由の求めでは呼ばない。 */
+  readonly onForbidden: () => void
 }
 
 export type CountsState = { readonly kind: 'loading' } | { readonly kind: 'failed' } | { readonly kind: 'reason' } | { readonly kind: 'ok'; readonly counts: DocumentCounts }
@@ -47,6 +49,13 @@ export function useExamDocuments(patientId: string, accessReason: string | null,
     latest.current = { askReason, use }
   })
 
+  /** 401・403 を枠に知らせる（画面が残っているときだけ）。 */
+  const noteRefused = useCallback((e: unknown) => {
+    if (!alive.current) return
+    if (e instanceof UnauthorizedError) latest.current.use?.onUnauthorized()
+    else if (e instanceof ForbiddenError && !e.reasonRequired) latest.current.use?.onForbidden()
+  }, [])
+
   const loadCounts = useCallback(async () => {
     const mine = ++round.current
     let next: CountsState = { kind: 'failed' }
@@ -55,10 +64,10 @@ export function useExamDocuments(patientId: string, accessReason: string | null,
       if (r.ok && r.value.patientId === patientId) next = { kind: 'ok', counts: r.value.counts }
     } catch (e) {
       if (e instanceof ForbiddenError && e.reasonRequired) next = { kind: 'reason' }
-      if (e instanceof UnauthorizedError && alive.current) latest.current.use?.onUnauthorized()
+      noteRefused(e)
     }
     if (alive.current && mine === round.current) setCounts(next)
-  }, [patientId])
+  }, [patientId, noteRefused])
 
   const loadList = useCallback(async () => {
     const mine = ++round.current
@@ -71,12 +80,12 @@ export function useExamDocuments(patientId: string, accessReason: string | null,
     try {
       await readWith(reason.current)
     } catch (e) {
-      if (e instanceof UnauthorizedError && alive.current) latest.current.use?.onUnauthorized()
+      noteRefused(e)
       if (e instanceof ForbiddenError && e.reasonRequired && alive.current) {
         const chosen = (await latest.current.askReason?.()) ?? null
         if (chosen !== null && alive.current) {
           reason.current = chosen
-          await readWith(chosen).catch(() => undefined)
+          await readWith(chosen).catch(noteRefused)
         }
       }
     }
@@ -90,7 +99,7 @@ export function useExamDocuments(patientId: string, accessReason: string | null,
     }
     setList({ kind: 'ok', list: value })
     setCounts({ kind: 'ok', counts: value.counts })
-  }, [patientId])
+  }, [patientId, noteRefused])
 
   const openList = useCallback(() => {
     if (!enabled || listed.current) return
