@@ -77,7 +77,7 @@ public sealed class Issue1287SessionUserMatchTests : PatientsTestBase
     }
 
     /// <summary>口ごとに送り、期待と違う答えを全部集めて落とす（最初の1つで止めると、漏れた口の全体が分からない）。</summary>
-    private static async Task EveryEndpointAnswersAsync(string expected, IReadOnlyList<(string Method, string Pattern)> endpoints, Func<HttpMethod, string, object?, Task<HttpResponseMessage>> send)
+    private static async Task EveryEndpointAnswersAsync(string expected, List<(string Method, string Pattern)> endpoints, Func<HttpMethod, string, object?, Task<HttpResponseMessage>> send)
     {
         var wrong = new List<string>();
         foreach (var (method, pattern) in endpoints)
@@ -273,7 +273,8 @@ public sealed class Issue1287SessionUserMatchTests : PatientsTestBase
         // 裏付け：次郎のタブは同じ患者を開けて、閲覧の記録は1行だけ増え、次郎の名前になる
         var before = await ViewsOfAsync(people, patient.Id);
         await OpenAsync(now, patient.Id);
-        Assert.Equal([.. before, people.Jiro.UserId], await ViewsOfAsync(people, patient.Id));
+        var after = await ViewsOfAsync(people, patient.Id);
+        Assert.Equal([.. before, people.Jiro.UserId], after);
         Assert.DoesNotContain(people.Jiro.UserId, before);
     }
 
@@ -428,7 +429,8 @@ public sealed class Issue1287SessionUserMatchTests : PatientsTestBase
         foreach (var (method, path, content) in new[] { (HttpMethod.Get, $"{Api}/correction-reviews/count", (object?)null), (HttpMethod.Post, Api, body), (HttpMethod.Post, AuthApi.Lock, new { }) })
         {
             using var response = await tab.SendClaimingAsync(method, path, content, claims);
-            Assert.True(accepted.Contains(await AnswerAsync(response)), $"{what}：{method} {path} が {await AnswerAsync(response)}");
+            var answer = await AnswerAsync(response);
+            Assert.True(accepted.Contains(answer), $"{what}：{method} {path} が {answer}");
         }
 
         using (var logout = await tab.SendClaimingAsync(HttpMethod.Post, AuthApi.Logout, new { }, claims))

@@ -143,7 +143,7 @@ public sealed class Issue1287OrderIndependenceTests : RecordsTestBase
     }
 
     /// <summary>操作の対象（患者・受付・下書き）を用意する。準備は、別のブラウザの医事職員が行う。</summary>
-    private async Task<(Func<Task<HttpResponseMessage>> Send, OpenDraft? Draft)> PrepareAsync(Run run, string kind, Browser tab, Clinic clinic, string? shown)
+    private static async Task<(Func<Task<HttpResponseMessage>> Send, OpenDraft? Draft)> PrepareAsync(Run run, string kind, Browser tab, Clinic clinic, string? shown)
     {
         async Task<string> NewPatientAsync() => (await RegisterOkAsync(clinic.S.Clerk, Person(++run.NextPerson))).Id;
         switch (kind)
