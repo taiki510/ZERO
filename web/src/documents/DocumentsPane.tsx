@@ -218,9 +218,12 @@ function Row({ d, busy, onOpen }: { d: DocumentRow; busy: boolean; onOpen: () =>
           </>
         )}
         {draft !== null && draft.isMine && draft.kind === 'new' && (
-          <Button disabled={busy} onClick={onOpen}>
-            続きを書く
-          </Button>
+          <>
+            <span className={styles.spacer} />
+            <Button disabled={busy} onClick={onOpen}>
+              続きを書く
+            </Button>
+          </>
         )}
       </span>
       {draft !== null && !draft.isMine && <span>書き手：{draft.authorName ?? '（氏名を読めません）'}</span>}
