@@ -955,7 +955,8 @@ test('CASE-01（場面1〜11）：取り違えず、予約からの受付、資�
   await meter.type(booking.getByLabel(/^長さ/), '15')
   const memo = booking.getByLabel(/^メモ/)
   await meter.click(memo)
-  await meter.type(memo, '採血の準備')
+  // 二重入力（ZERO の中）：次回に採血があることは場面6の検査の指示として ZERO にあり、この予約の段にも「次回の検査」と出ているのに、メモに打ち直した。
+  await meter.type(memo, '採血の準備', { inZero: ['次回の検査'] })
   // 同じ読みの患者がいるので、来院した方に聞いた生年月日を入れる（本人の確かめ。写す入力ではないので二重入力に数えない）
   const heard = booking.getByLabel('聞いた生年月日')
   await meter.click(heard)
