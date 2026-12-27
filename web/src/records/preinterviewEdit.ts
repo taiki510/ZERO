@@ -101,6 +101,17 @@ export function touchedOnly(rows: readonly DiffRow[], inputs: Inputs): Inputs {
   return Object.fromEntries(rows.filter((r) => isChanged(r, inputs)).map((r) => [r.id, inputOf(r, inputs)]))
 }
 
+/**
+ * 触っていた欄のうち、読み直した表にないもの：管理者が「使わない」にした項目（今の版に値がないので、行がなくなる）。
+ * 記録できない入力なので、黙って消さず、名前と入れた値を知らせる（PR #1259 の臨床安全 R2。HZ-133）。なければ空文字。
+ */
+export function lostInputText(rows: readonly DiffRow[], kept: Inputs, after: readonly DiffRow[]): string {
+  const lost = rows.filter((r) => kept[r.id] !== undefined && !after.some((a) => a.id === r.id))
+  if (lost.length === 0) return ''
+  const values = lost.map((r) => `「${r.label}」（入れた値：${inputOf(r, kept).trim()}${r.kind === 'value' ? ` ${unitLabels[r.unit]}` : ''}）`)
+  return `${values.join('、')}は、使わない項目に変わったので記録できません。`
+}
+
 /** 「8:05」「08:05」を「08:05」にする。時刻でなければ null。 */
 function normalTime(text: string): string | null {
   const m = /^(\d{1,2}):(\d{2})$/.exec(text)
@@ -210,7 +221,8 @@ export type Outcome =
   /** 記録できたか分からないまま閉じた。 */
   | { readonly kind: 'unresolved'; readonly what: 'correct' | 'void' }
   | { readonly kind: 'already-voided' }
-  | { readonly kind: 'same'; readonly text: string }
+  /** 今の版と同じで、記録するものがない。lost は、使わない項目になって記録できなかった入力がある。 */
+  | { readonly kind: 'same'; readonly text: string; readonly lost?: boolean }
 
 export type NoticePart = { readonly text: string; readonly strong?: boolean }
 export type EditNoticeText = { readonly kind: NoticeKind; readonly parts: readonly NoticePart[] }
@@ -260,6 +272,6 @@ export function noticeOf(target: EditTarget, outcome: Exclude<Outcome, { kind: '
     case 'already-voided':
       return { kind: 'info', parts: [{ text: `この予診は、すでに取消されています。${after.place === 'H' ? seeVoided : ''}` }] }
     case 'same':
-      return { kind: 'info', parts: [{ text: outcome.text }] }
+      return { kind: outcome.lost === true ? 'warning' : 'info', parts: [{ text: outcome.text }] }
   }
 }

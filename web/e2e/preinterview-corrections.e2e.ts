@@ -11,6 +11,7 @@
 import type { Browser, Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { addAllergy, apiOk, button, expectText, hiddenBecause, main, nav, openExam, prepareVisit, rowOf, sameDay, staffPage, uniqueKana, type Json, type Staff, type Visit } from './support/nutrition.ts'
+import { unseen } from './support/visible.ts'
 
 const dayMs = 24 * 3600_000
 const heights = [660, 768] as const
@@ -151,52 +152,6 @@ async function holdSend(page: Page): Promise<{ fail: () => Promise<void> }> {
 
 // ---- 送らずに見えるか ----
 
-const literal = (text: string) => strip(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-/**
- * root の中の文（要素の切れ目と空白によらない。正規表現は空白を除いた文に当てる）の全部の行が、画面とスクロールする区画の中にあり、
- * 上に何も重なっていないか。見えていれば null。
- */
-async function unseen(root: Locator, text: string | RegExp): Promise<string | null> {
-  return root.evaluate((el, source) => {
-    const places: { node: Node; offset: number }[] = []
-    let all = ''
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-      const s = node.textContent ?? ''
-      for (let offset = 0; offset < s.length; offset++) {
-        if (/\s/.test(s[offset]!)) continue
-        all += s[offset]
-        places.push({ node, offset })
-      }
-    }
-    const found = new RegExp(source).exec(all)
-    if (found === null) return 'その文がない'
-    const first = places[found.index]!
-    const last = places[found.index + found[0].length - 1]!
-    const range = document.createRange()
-    range.setStart(first.node, first.offset)
-    range.setEnd(last.node, last.offset + 1)
-    let top = 0
-    let bottom = window.innerHeight
-    for (let p = first.node.parentElement; p !== null && p !== document.documentElement; p = p.parentElement) {
-      const style = getComputedStyle(p)
-      if (style.overflowY !== 'visible') {
-        top = Math.max(top, p.getBoundingClientRect().top)
-        bottom = Math.min(bottom, p.getBoundingClientRect().bottom)
-      }
-      // 画面に固定された窓は、その外側の区画の端では切れない
-      if (style.position === 'fixed') break
-    }
-    const lines = [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0)
-    if (lines.length === 0) return '文字の行がない'
-    for (const r of lines) {
-      if (r.top < top - 1 || r.bottom > bottom + 1) return `はみ出している（上${Math.round(r.top)} 下${Math.round(r.bottom)}、見える範囲 上${Math.round(top)} 下${Math.round(bottom)}）`
-      const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2)
-      if (hit === null || !el.contains(hit)) return `ほかの要素（${hit?.tagName ?? 'なし'}）が重なっている`
-    }
-    return null
-  }, typeof text === 'string' ? literal(text) : text.source)
-}
 /** 窓が画面に収まり、文・理由の欄・ボタンの全部が見えていること。ボタンは、挙げたものだけが窓にある。 */
 async function expectWindow(dialog: Locator, at: string, texts: readonly (string | RegExp)[], buttons: readonly string[] | null): Promise<void> {
   for (const t of texts) expect.soft(await unseen(dialog, t), `${at}：「${String(t)}」の全部が見えない`).toBeNull()
