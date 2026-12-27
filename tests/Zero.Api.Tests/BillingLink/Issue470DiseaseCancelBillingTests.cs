@@ -409,6 +409,16 @@ public sealed class Issue470DiseaseCancelBillingTests : Issue467Base
         await AssertNoUnmarkedCancelledVersionAsync(r, submission, v, "取消の後に送った");
     }
 
+    /// <summary>接続 @p に（ほかの待ちを挟むものも含めて）止められている接続の数。</summary>
+    private const string BlockedBy = """
+        WITH RECURSIVE chain(pid) AS (
+            SELECT a.pid FROM pg_stat_activity a WHERE a.datname = current_database() AND @p = ANY(pg_blocking_pids(a.pid))
+            UNION
+            SELECT a.pid FROM pg_stat_activity a JOIN chain c ON c.pid = ANY(pg_blocking_pids(a.pid)) WHERE a.datname = current_database()
+        )
+        SELECT count(*) FROM chain
+        """;
+
     [Fact]
     [Trait("Req", "REQ-406-13")]
     [Trait("Hazard", "HZ-127")]
@@ -430,10 +440,20 @@ public sealed class Issue470DiseaseCancelBillingTests : Issue467Base
         }
 
         var cancelling = CancelDiseaseApiAsync(r, d, v);
-        await Task.Delay(500, Ct);
-        Assert.False(cancelling.IsCompleted, "取消が患者の病名の勧告ロックで待たない（6.0 の鍵と違う鍵を使っている）");
+        // 固定の時間でなく、取消が holder の鍵で待ちに入ったことを DB で見てから送る（#714。混むと、待ちに入る前に「待っている」と数えたり、
+        // 取消の待ちがアプリの lock_timeout の5秒を超えて 503 になったりする）
+        var waiting = DateTime.UtcNow.AddSeconds(60);
+        while (await AdminCountAsync(BlockedBy, ("p", holder.ProcessID)) == 0)
+        {
+            Assert.False(cancelling.IsCompleted, "取消が患者の病名の勧告ロックで待たない（6.0 の鍵と違う鍵を使っている）");
+            Assert.True(DateTime.UtcNow < waiting, "取消が患者の病名の勧告ロックの待ちに入らない");
+            await Task.Delay(20, Ct);
+        }
+
+        // 送信が終わるか、送信も（取消の後ろで）待ちに入ったら、取消を進める。どちらにもならなくても3秒で進める（どの順でも成り立つことを見るので、合否には使わない）
         var sending = SendMdAsync(r.R);
-        await Task.WhenAny(sending, Task.Delay(3000, Ct));
+        var proceed = DateTime.UtcNow.AddSeconds(3);
+        while (!sending.IsCompleted && DateTime.UtcNow < proceed && await AdminCountAsync(BlockedBy, ("p", holder.ProcessID)) < 2) await Task.Delay(20, Ct);
         await tx.RollbackAsync(Ct); // 止めていた取消を進める
         await cancelling;
         var state = await StateAsync(await SeenAgainAsync(r, await sending), HttpStatusCode.OK);

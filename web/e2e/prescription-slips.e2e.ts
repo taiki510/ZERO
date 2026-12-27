@@ -15,6 +15,7 @@ import { readFileSync } from 'node:fs'
 import type { Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { loginByScreen } from './support/devApp.ts'
+import { resizeAndSettle } from './support/layout.ts'
 import {
   afterPrint, apiOk, correct, holdIssue, logout, measureSheets, openPrintDialog, openSlips, papers, prepareVisit, prescribe, printArea, printed, recordPrints, uniqueKana,
   type Json, type Visit,
@@ -349,7 +350,7 @@ test('PS-V1：同じ読みの患者がいて氏名とカナが長い患者の、
   const dialog = await openPrintDialog(page)
   const seen = async (when: string, buttons: string[], notice?: RegExp) => {
     for (const height of [660, 768]) {
-      await page.setViewportSize({ width: 1366, height })
+      await resizeAndSettle(page, { width: 1366, height })
       const at = `${when}（1366×${height}）`
       for (const text of [p1.name, p1.number, /1975\/04\/05（満\d+歳）/]) await expect(dialog.getByText(text).first(), at).toBeInViewport({ ratio: 1 })
       for (const name of buttons) await expect(dialog.getByRole('button', { name }), `${at}：［${name}］`).toBeInViewport({ ratio: 1 })

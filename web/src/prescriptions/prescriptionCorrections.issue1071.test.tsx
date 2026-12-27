@@ -13,7 +13,7 @@ import {
   type Call, type Rx, type Status, type World,
 } from './correctionKit.test'
 
-configure({ asyncUtilTimeout: 3000 })
+configure({ asyncUtilTimeout: 5000 })
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)

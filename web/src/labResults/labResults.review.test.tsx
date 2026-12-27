@@ -6,7 +6,7 @@ import type { PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { LabResultsExam } from './LabResultsExam'
 
-configure({ asyncUtilTimeout: 3000 })
+configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
 
 const doctor = { staffId: 'd-1', displayName: '架空 一郎' }

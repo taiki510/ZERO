@@ -107,12 +107,20 @@ async function saveDraftByScreen(page: Page): Promise<void> {
 }
 
 /**
- * タブの読み込みがすべて終わるまで待つための見張り。タブを作った直後に呼ぶ。返る関数は、出した API の要求に全部答えが返り、
- * 1秒のあいだ新しい要求がなければ戻る。本文の欄が出た時点では、後に続く読み込みがまだ残っていることがある。
+ * 残すタブの読み込みを見張り、止めるためのもの。タブを作った直後に呼ぶ。
+ * hold：出した API の要求に全部答えが返り、1秒のあいだ新しい要求がなくなるまで待ち、その時点から後の API の要求をサーバーへ送らずに
+ *   ためる。本文の欄が出た時点では、後に続く読み込みがまだ残っていることがある。読み込みが終わった後も、画面は60秒ごとに自動で読み直す。
+ * release：ためた要求をサーバーへ送り、その後の要求は止めない。
  */
-function trackApiRequests(page: Page): () => Promise<void> {
+async function holdableApiRequests(page: Page): Promise<{ hold: () => Promise<void>; release: () => void }> {
   const pending = new Set<Request>()
   let lastChange = Date.now()
+  let held: Promise<void> | undefined
+  let release: () => void = () => undefined
+  await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
+    await held
+    await route.fallback()
+  })
   const track = (request: Request, done: boolean) => {
     if (!new URL(request.url()).pathname.startsWith('/api/')) return
     if (done) pending.delete(request)
@@ -122,8 +130,23 @@ function trackApiRequests(page: Page): () => Promise<void> {
   page.on('request', (r) => track(r, false))
   page.on('requestfinished', (r) => track(r, true))
   page.on('requestfailed', (r) => track(r, true))
-  return async () => {
-    await expect.poll(() => pending.size === 0 && Date.now() - lastChange >= 1000, { message: 'タブの読み込みが終わらない', timeout: 30000 }).toBe(true)
+  const hold = async () => {
+    // 「終わった」と判定したその場で止め始める（判定と止めの間に、自動の読み直しが入らないように）。
+    const holdIfIdle = () => {
+      if (pending.size > 0 || Date.now() - lastChange < 1000) return false
+      held = new Promise((resolve) => {
+        release = resolve
+      })
+      return true
+    }
+    await expect.poll(holdIfIdle, { message: 'タブの読み込みが終わらない', timeout: 30000 }).toBe(true)
+  }
+  return {
+    hold,
+    release: () => {
+      held = undefined
+      release()
+    },
   }
 }
 
@@ -285,20 +308,20 @@ test('NFR-012 の3・HZ-102：医師Aが下書きを書いたままロックし�
     await saveDraftByScreen(page)
     const draftOfA = (await recordsOf(page, visit.encounterId)).myDrafts[0]!
     const staleSave = await page.context().newPage()
-    const staleSaveLoaded = trackApiRequests(staleSave)
+    const staleSaveRequests = await holdableApiRequests(staleSave)
     await staleSave.goto('/')
     await openExam(staleSave, visit)
     await expect(staleSave.getByLabel('S（患者の訴え）')).toHaveValue('Aの訴え：数日前からのだるさ')
     const staleFinalize = await page.context().newPage()
-    const staleFinalizeLoaded = trackApiRequests(staleFinalize)
+    const staleFinalizeRequests = await holdableApiRequests(staleFinalize)
     await staleFinalize.goto('/')
     await openExam(staleFinalize, visit)
     await expect(staleFinalize.getByLabel('S（患者の訴え）')).toHaveValue('Aの訴え：数日前からのだるさ')
 
-    // 残すタブの読み込みが終わってからロックする。途中でロック・ログアウトすると、残りの読み込みが 403・401 になって
-    // そのタブがログイン画面になり、下の①②の操作ができない（#714）。
-    await staleSaveLoaded()
-    await staleFinalizeLoaded()
+    // 残すタブの読み込みが終わってからロックし、医師Bのログインが済むまで、残すタブの自動の読み直しも止めておく。
+    // ロックからログインまでの間に読みがサーバーへ届くと、403・401 になってそのタブがログイン画面になり、下の①②の操作ができない（#714）。
+    await staleSaveRequests.hold()
+    await staleFinalizeRequests.hold()
 
     // ロック → 別の利用者でログインする → 医師B（dev-nurse。今は医師の職種）が認証する。
     // 帯1の［ロック］（手動のロック）。別のタブ（上の2つ）は、ロックを知らないまま前の画面が残る（共用の端末で起こりうる）。
@@ -309,6 +332,8 @@ test('NFR-012 の3・HZ-102：医師Aが下書きを書いたままロックし�
     await expect(page.getByRole('form', { name: 'ログイン' })).toBeVisible()
     await loginByScreen(page, 'dev-nurse', { exact: true })
     await expect(page.getByRole('banner')).toContainText('医師')
+    staleSaveRequests.release()
+    staleFinalizeRequests.release()
 
     // Bが同じ受付の診察画面を開く：Aの下書きは読めず（書いた医師がいることだけ分かる）、Bが書くと別の記録になる。
     await openExam(page, visit)

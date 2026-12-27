@@ -74,6 +74,19 @@ internal sealed class RecordStore(RecordsDbContext db, IUnitOfWork unitOfWork, I
         await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, {RecordsModule.RecordLockSeed}))", ct);
     }
 
+    /// <summary>
+    /// 測定の項目を足す・変える操作を、医療機関ごとに1件ずつにする勧告ロック（トランザクションの終わりで外れる。preinterview.md 17.4）。同時の2人が同じに見える名前を
+    /// 使わないようにする。表のロックにしないのは、ほかの医療機関の操作と取り込みを待たせないため。予診の記録はこのロックを取らないので待たない。
+    /// </summary>
+    public Task LockMeasurementItemsAsync(CancellationToken ct) => LockMeasurementItemsAsync(db, tenant.Required, ct);
+
+    /// <summary>開発用の種の道具（<see cref="RecordsModule"/>）からも使う形。</summary>
+    internal static async Task LockMeasurementItemsAsync(RecordsDbContext db, TenantId tenant, CancellationToken ct)
+    {
+        var key = $"records.measurement_item:{tenant.Value}";
+        await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", ct);
+    }
+
     /// <summary>その下書きの試みを破棄したか。</summary>
     public Task<RecordDraftDiscardRow?> DiscardOfAsync(RecordDraftRow draft, CancellationToken ct) =>
         db.Discards.AsNoTracking().SingleOrDefaultAsync(

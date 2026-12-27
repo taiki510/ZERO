@@ -12,6 +12,7 @@ import { waitBeforeDayChange } from './support/caseClock.ts'
 import { caseMeter, formatCounts } from './support/caseMeter.ts'
 import { loginByScreen } from './support/devApp.ts'
 import { K_TARGETS } from './support/kTargets.ts'
+import { resizeAndSettle } from './support/layout.ts'
 import { expect, test } from './support/test.ts'
 
 test.use({ viewport: { width: 1366, height: 768 } })
@@ -113,7 +114,7 @@ const identityParts = (dialog: Locator, p: Person): (readonly [string, Locator])
 
 async function bothHeights(page: Page, when: string, dialog: Locator, parts: readonly (readonly [string, Locator])[]): Promise<void> {
   for (const height of [768, 660]) {
-    await page.setViewportSize({ width: 1366, height })
+    await resizeAndSettle(page, { width: 1366, height })
     const over = await dialog.evaluate((d) => d.scrollHeight - d.clientHeight)
     await expectSeen(page, `1366×${height}、${when}`, parts)
     expect(over, `1366×${height}、${when}、窓の全体がスクロールする`).toBeLessThanOrEqual(1)
@@ -279,7 +280,7 @@ test('CE-5・UI-5-4：似た患者がいない患者で［確かめて台帳に�
     if (r.method() === 'POST' && new URL(r.url()).pathname === '/api/care/enrollments') sent++
   })
   for (const [width, height] of [[1366, 768], [1920, 1080]] as const) {
-    await page.setViewportSize({ width, height })
+    await resizeAndSettle(page, { width, height })
     for (const gap of [100, 200]) {
       for (const at of ['中央', '左の端', '右の端'] as const) {
         const button = enrollButton(page)

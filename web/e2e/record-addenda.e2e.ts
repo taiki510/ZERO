@@ -10,6 +10,7 @@ import type { Browser, Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
 import { appUrl, loginByScreen, restrictToApp } from './support/devApp.ts'
+import { resizeAndSettle } from './support/layout.ts'
 
 // 押す相手がないときに、試験の持ち時間を使い切らずに落とす
 test.use({ viewport: { width: 1366, height: 768 }, actionTimeout: 20_000 })
@@ -276,7 +277,7 @@ async function recordPre(nurse: Page, v: Visit): Promise<Pre> {
  */
 async function measure(page: Page, dialog: Locator, v: Visit, when: string, action: string, notice?: Locator): Promise<void> {
   for (const height of [768, 660]) {
-    await page.setViewportSize({ width: 1366, height })
+    await resizeAndSettle(page, { width: 1366, height })
     const at = `1366×${height}、${when}`
     const line = dialog.locator('p').filter({ hasText: `患者ID ${v.number}` })
     await expect(line, at).toHaveCount(1)
