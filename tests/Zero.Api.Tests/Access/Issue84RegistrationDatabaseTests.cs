@@ -72,11 +72,18 @@ public sealed class Issue84RegistrationDatabaseTests : Issue84RegistrationTestBa
         Assert.Equal((null, false), await CommitAsync(connection, tenant.Id, User(tenant.Id, together), Staff(tenant.Id, together))); // 同じトランザクションで後から職員を入れれば通る
         Assert.Equal(1L, await StaffUsage.ScalarAsync(Root, "SELECT count(*) FROM access.user_account WHERE tenant_id = @t", ("t", tenant.Id)));
 
-        // 2人のうち1人だけに職員がある・別の医療機関の職員では、代わりにならない
+        // 2人のうち1人だけに職員があっても、通らない
         var (first, second) = (Guid.NewGuid(), Guid.NewGuid());
         Assert.Equal((Check, true), await CommitAsync(connection, tenant.Id, User(tenant.Id, first), User(tenant.Id, second), Staff(tenant.Id, first)));
+
+        // 別の医療機関の職員では、代わりにならない。この利用者を指す別の医療機関の職員は、そのままでは行単位のセキュリティが、途中で医療機関を切り替えても外部キーが、その場で拒む
+        Assert.Equal((NoPrivilege, false), await CommitAsync(connection, tenant.Id, User(tenant.Id, first), Staff(other.Id, first)));
+        Assert.Equal((ForeignKey, false), await CommitAsync(connection, tenant.Id, User(tenant.Id, first), $"SELECT set_config('zero.tenant_id', {Q(other.Id)}, true);", Staff(other.Id, first)));
+
+        // 別の医療機関に、職員のある同じIDの利用者がいても同じ。利用者のIDは全体で1つなので、コミットの前に拒まれる
         Assert.Equal((null, false), await CommitAsync(connection, other.Id, User(other.Id, first), Staff(other.Id, first)));
-        Assert.Equal((Check, true), await CommitAsync(connection, tenant.Id, User(tenant.Id, first)));
+        Assert.Equal((Unique, false), await CommitAsync(connection, tenant.Id, User(tenant.Id, first)));
+        Assert.Equal((Check, true), await CommitAsync(connection, tenant.Id, User(tenant.Id, second))); // 別の医療機関に職員がいる状態で、職員のない利用者はやはりコミットで拒まれる
         Assert.Equal(1L, await StaffUsage.ScalarAsync(Root, "SELECT count(*) FROM access.user_account WHERE tenant_id = @t", ("t", tenant.Id)));
         Assert.Equal(0L, await StaffUsage.ScalarAsync(Root,
             "SELECT count(*) FROM access.user_account u WHERE NOT EXISTS (SELECT 1 FROM access.staff s WHERE s.tenant_id = u.tenant_id AND s.user_id = u.id)"));

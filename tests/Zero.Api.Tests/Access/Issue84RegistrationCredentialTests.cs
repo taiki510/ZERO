@@ -145,18 +145,28 @@ public sealed class Issue84RegistrationCredentialTests : Issue84RegistrationTest
         using (var demote = await PutRolesNowAsync(a, aStaff, Role.Clerk)) await StaffUsage.AssertProblemAsync(demote, HttpStatusCode.Conflict, LastAdmin);
         using (var suspendSelf = await StaffUsage.SendAsync(a, aStaff.StaffId, StaffUsage.Disabled, 0)) StaffUsage.AssertRefused(suspendSelf, "最後の管理者の無効化");
         using (var stillAlone = await PutRolesNowAsync(a, nurse, Role.Nurse, Role.Admin)) Assert.Equal(HttpStatusCode.OK, stillAlone.StatusCode);
-        using (var back = await PutRolesNowAsync(a, nurse, Role.Nurse)) Assert.True(back.StatusCode is HttpStatusCode.OK or HttpStatusCode.Accepted);
+        // 看護師は資格情報があるので、付けた時から数える。外すのは守る変更で、兼務でも別の管理者の承認が要る（4.4）。対象の本人が承認できる（4.3）
+        await ApproveOkAsync(await LoginAgainOkAsync(nurse.User), await RequestRolesAsync(a, nurse, Role.Nurse));
+        Assert.Equal(1, await StaffUsage.UsableAdminsAsync(Root, tenant.Id, Clock.GetUtcNow()));
 
         var user = await IssueOkAsync(a, a, second.Staff); // ほかに数える管理者がいないので、1人で両方できる
         var (b, _) = await FirstLoginOkAsync(user);
 
         // 入れるようになったら、管理者として数える：守る変更には、もう1人の承認が要る
-        Assert.True(await StaffUsage.UsableAdminsAsync(Root, tenant.Id, Clock.GetUtcNow()) >= 2);
+        Assert.Equal(2, await StaffUsage.UsableAdminsAsync(Root, tenant.Id, Clock.GetUtcNow()));
         a = await LoginAgainOkAsync(aStaff.User);
         await ApproveOkAsync(b, await RequestRolesAsync(a, nurse, Role.Nurse, Role.Admin, Role.Clerk));
+        await ApproveOkAsync(b, await RequestRolesAsync(a, nurse, Role.Nurse)); // 下の確かめで、別の管理者が2人目だけになるように戻す
+        Assert.Equal(2, await StaffUsage.UsableAdminsAsync(Root, tenant.Id, Clock.GetUtcNow()));
+
+        // 2人目の資格情報を、1人で取り替えられない。鍵を登録したのは自分なので、パスワードを出せない。鍵を外して出し直しても、今度は鍵を登録できない
+        using (var reset = await ResetAsync(a, second.Staff)) await StaffUsage.AssertProblemAsync(reset, HttpStatusCode.Conflict, NeedsAnotherAdmin);
+        using (var removed = await RemoveFactorAsync(a, second.Staff)) Assert.True(removed.IsSuccessStatusCode);
         await ResetOkAsync(a, second.Staff, user);
         using var both = await EnrolAsync(a, second.Staff);
-        await StaffUsage.AssertProblemAsync(both, HttpStatusCode.Conflict, NeedsAnotherAdmin); // 2人目の資格情報を、1人で取り替えられない
+        await StaffUsage.AssertProblemAsync(both, HttpStatusCode.Conflict, NeedsAnotherAdmin);
+        var left = await RowAsync(tenant, NewUser);
+        Assert.Equal((true, false), (left.HasPassword, left.HasFactor)); // 断られた操作で、鍵は付かない
     }
 
     [Fact]
