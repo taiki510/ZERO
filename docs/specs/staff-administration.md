@@ -293,7 +293,7 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 
 | 表 | 中身 | 権限 |
 | --- | --- | --- |
-| `second_factor_change` | 2つ目の要素の登録・再登録・解除：対象、種類、行った人（運用者は NULL）、本人確認の方法（登録・再登録で必須、1〜200文字）、時刻。鍵は入れない | 追記だけ |
+| `second_factor_change` | 2つ目の要素の登録・再登録・解除：対象、種類、行った人（運用者は NULL）、本人確認の方法（管理者による登録・再登録で必須、1〜200文字）、時刻。鍵は入れない。運用者のコマンドの行は、方法の代わりに 5.10 の行を指す | 追記だけ |
 | `user_notice_ack` | 本人が知らせを確かめた記録。主キー `(tenant_id, user_id, item_kind, item_id)` | 追記だけ |
 | `auth_setting_change` | 11.1 | 追記だけ |
 | `security_review` | 11.2 | 追記だけ |
@@ -312,6 +312,34 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 
 - 今ある行（実装Fの前に、管理者1人で変えた行も含む）は `before_approval` にし、移行の後は既定値を外す。`before_approval` の新しい行をトリガーで拒むこと、追記だけを守るトリガーを止める移行の試験も、5.4 と同じにする。
 - `changed_by` は申請者、`changed_at` は適用した時刻とする。
+
+### 5.10 `operator_account_action`（運用者がアカウントに行ったこと。追記だけ。実装D）
+
+`--unlock-user` と `--recover-admin` の理由を残す表。利用状態が変わらないとき（ロックの解除、有効なままの管理者の復旧）は `user_usage_change` に行を足せず、監査ログには理由を入れない（13節）ので、別の表が要る。1回のコマンドで1行。
+
+| 列 | 型 | 制約 |
+| --- | --- | --- |
+| `id` | uuid | 監査の対象にする。空の値を CHECK で拒む |
+| `tenant_id`・`user_id` | uuid NOT NULL → 利用者 | 対象の人。`(tenant_id, id, user_id)` で一意（下の外部キーの参照先） |
+| `kind` | text NOT NULL | `unlocked`（`--unlock-user`）・`recovered`（`--recover-admin`） |
+| `trusted_source` | cidr NULL | `--trust-source` で認めた接続元。形は `login_source_state.source` と同じ（IPv4 は /32、IPv6 は今の `SourceKey` のとおり。CHECK も同じ条件）。`unlocked` のときだけ値を持てる |
+| `reason` | text NOT NULL | 前後の空白を除いて1〜500文字 |
+| `performed_at` | timestamptz NOT NULL | 7.1 の1のロックを取った後に読む |
+
+- **アプリの利用者（`zero_app`）には SELECT だけを与える。** 書くのは所有者の接続で動くコマンドだけなので、アプリの接続を奪っても、運用者が行ったように見せる行を足せない。読むのは知らせ（9節）と差の一覧（11.2）。
+- 行った人の列は置かない。どの行も運用者のもので、個人は運用の記録に書く（12節）。
+- `second_factor_change` に `operator_action_id` uuid NULL を足し、`(tenant_id, operator_action_id, user_id)` → この表の `(tenant_id, id, user_id)` の外部キーと、`operator_action_id` の部分の一意の索引（1回のコマンドで鍵は1つ）を置く。`ck_second_factor_change_method` は次の3つのどれかに替える。
+
+  | 行 | `kind` | `changed_by` | `identity_verification_method` | `operator_action_id` |
+  | --- | --- | --- | --- | --- |
+  | 解除 | `removed` | （今のまま、問わない） | NULL | NULL |
+  | 管理者による登録・再登録 | ほか | NOT NULL | NOT NULL、1〜200文字 | NULL |
+  | 運用者による登録・再登録 | ほか | NULL | NULL | NOT NULL |
+
+  理由（500文字まで）を200文字の列に写さず、行を指すだけにする。理由のない運用者の鍵の行は DB が拒む。
+- `password_reset` は変えない。`reset_by` を必須のままにし、運用者の行は入れない。仮のパスワードを出し直したことは `recovered` の行が表す。`reset_by` を NULL でよくすると、「管理者が、どの方法で本人を確かめたか」が必ずあるという表の約束が弱まり、同じ出来事と理由が2か所に残る。
+- `auth_event` にも書かない（出来事の一覧の CHECK を変えない）。復旧で終える対象の人のセッションの `end_reason` は、今ある `password_reset` を使う。
+- 比べた案：(a) `second_factor_change`・`password_reset` に理由の列を足す。解除には当てる行がなく、3つ目の置き場が要る。(b) `user_usage_change` に「変わらない」行を許す。版番号・履歴のつながり・取り込みの規則（14節）が崩れる。(c) 監査ログに理由を入れる。中身を入れない決まり（REQ-704 の2）に反する。
 
 ## 6. API
 
@@ -477,10 +505,11 @@ CHECK：`approved` なら `approval_kind` が NOT NULL で、ほかは NULL。`o
 
 | 相手 | 知らせること | 元の表 |
 | --- | --- | --- |
-| 本人 | ほかの人が自分に行ったこと：パスワードの再設定、2つ目の要素の登録・再登録・解除、職種の変更、停止・解除・無効化・戻し | `password_reset`・`second_factor_change`・`staff_role_change`・`user_usage_change` |
+| 本人 | ほかの人が自分に行ったこと：パスワードの再設定、2つ目の要素の登録・再登録・解除、職種の変更、停止・解除・無効化・戻し、運用者によるロックの解除・接続元の承認・管理者の復旧 | `password_reset`・`second_factor_change`・`staff_role_change`・`user_usage_change`・`operator_account_action` |
 | ほかの使える管理者（行った人以外） | 自分で承認された職種の変更と権限の設定の変更、管理者の停止と解除、運用者のコマンドによる変更。実装Fからは、`auth.*` の設定の変更と、安全設定を確かめたという記録も | 上に加えて `permission_setting_change`・`approval_policy_change`・（実装F）`auth_setting_change`・`security_review` |
 
 - `GET /api/auth/notices` は、元の表を読んで組み立てる。知らせの表は作らない（書き漏れが起きないように）。項目は `kind`・`id`・`occurredAt`・行った人の氏名・申請者と承認者・`acknowledged`（あて先・対象・前後など、文を組み立てる項目は 6.5）。直近90日の分を返す。
+- 運用者による復旧の知らせは、`operator_account_action` の1行から1つの項目として作る（「運用者が、仮のパスワードと新しい2つ目の要素の鍵を出し直した」）。同じ復旧の `second_factor_change` の行（`operator_action_id` がある行）は出さない。`trusted_source` がある行は、認めた接続元も出す。
 - `auth.*` の変更と確かめた記録を知らせるのは、差の一覧（11.2）の基準が最後の確かめだけだから。変えた人が自分で「確かめた」にすると、次の一覧にはその変更が出ず、ほかの管理者が気づく場所がない。
 - 確かめたことは項目ごとに残す。「ここまで読んだ」という時刻では残さない（遅れて確定した行を読んだことにしてしまう）。同じ項目の送り直しは 200。自分あてでない項目は 404。
 - 確かめた後も90日は「自分のアカウントの記録」として見られる。
@@ -532,6 +561,7 @@ UTF-8（BOM つき）、見出しは日本語、値はすべて引用符で囲�
 | 申請（`staff_change_request`） | 対象がその申請の `staff.change_requested` | `requested_by` |
 | 申請を経ない利用状態の変更・兼務をやめる変更・`auth.*` の変更 | 対象がその行の `staff.suspended` など・`approval_policy.changed`・`settings.changed` | `changed_by`。運用者のコマンドは行為者の種類 `system` |
 | `security_review` | 対象がその行の `settings.security_reviewed` | 確かめた人 |
+| `operator_account_action` | 対象がその行の `user.unlocked_by_operator`（`unlocked`）か `admin.recovered`（`recovered`）。`trusted_source` がある行は `user.source_trusted_by_operator` も。ない行に `user.source_trusted_by_operator` があれば差に出す | 行為者の種類 `system` |
 
 - 監査は Audit の公開の口（`IAuditTrailLookup`。対象の種類を受け、操作の符号・対象のID・行為者の種類・行為者・成否を返す。Access の対象の種類に限り、患者の項目は返さない）で読む。
 - **前回からの期間で切らず、全部の行を照らす**（職員の変更は年に数十件）。履歴の時刻はロックの後、監査の時刻はコミットの直前なので、時刻で切ると、確かめた時刻をまたぐ変更で誤った差が出続ける。
@@ -553,18 +583,20 @@ REQ-701 の△（職種に許す範囲を広げる・狭める設定）は、変
 | コマンド | すること | 断る条件 |
 | --- | --- | --- |
 | `--unlock-user <医療機関> <利用者ID> --reason …` | ロックを解く。`--trust-source <アドレス>` を付けると、その接続元を「なじみの接続元」にする | 利用者が有効でない |
-| `--recover-admin <医療機関> <利用者ID> [--suspend <利用者ID>]… --reason …` | 管理者を `active` に戻し、仮のパスワード（標準入力）と新しい2つ目の要素の鍵を発行し、セッションを終える。`--suspend` を付けると、**同じトランザクションで**その人を停止し、セッションを終える（何人でも指定できる） | 管理者の職種がない。再発行待ち（`--reissue-imported-admin` を使う）。戻す人自身を `--suspend` に指定した |
+| `--recover-admin <医療機関> <利用者ID> [--suspend <利用者ID>]… --reason …` | 管理者を `active` に戻し、仮のパスワード（標準入力）と新しい2つ目の要素の鍵を発行し、セッションを終える。`--suspend` を付けると、**同じトランザクションで**その人を停止し、セッションを終える（何人でも指定できる） | 管理者の職種がない。再発行待ち（`--reissue-imported-admin` を使う）。未発行（8.2 の手順で渡す）。戻す人自身を `--suspend` に指定した。`--suspend` の人が見つからない（**すでに停止・無効の人は断らない**。下） |
 | `--reactivate-user <医療機関> <利用者ID> --reason …` | 誤って無効にした、管理者でない職員を `active` に戻す。資格情報は変えない（診療にすぐ戻れる） | 無効でない。管理者の職種がある（`--recover-admin` を使う） |
-| `--disable-user <医療機関> <利用者ID> --reason …` | 無効にする。管理者が2人だけの診療所で、停止した管理者の無効化を確定できないときに使う（画面は 20.12 の「承認できる人がいないとき」でここへ案内する） | 使える管理者が0人になる |
+| `--disable-user <医療機関> <利用者ID> --reason …` | 無効にする。管理者が2人だけの診療所で、停止した管理者の無効化を確定できないときに使う（画面は 20.12 の「承認できる人がいないとき」でここへ案内する）。管理者でない人にも、停止を経ずに使える。すでに無効なら、何も変えずに 0 で終わる | 使える管理者が0人になる |
 | `--allow-self-approval <医療機関> --reason …` | 兼務を `true` にする（4.4） | **数える管理者**が1人だけでない、またはその人が使えない。断るときは、残っている数える管理者の利用者IDと、それぞれの最後の停止・2つ目の要素の解除（誰が・いつ。`user_usage_change` と `auth_event` から）を出す |
 
 - どのコマンドも、7.1 の1のロックを取ってから条件を読む。停止・無効にするコマンドは、変えた後に使える管理者が1人以上いることを確かめる（戻す・解くコマンドは、0人のときにこそ使うので確かめない）。
 - **動いている乗っ取りからの復旧は、`--recover-admin B --suspend A` の1回で行う。** 2回に分けると、間にAがBをまた停止し、使える管理者がAだけになって、Aを止めるコマンドが断られ続ける（Aの側は自動で繰り返せる）。1つのトランザクションなら、ロックを待っていたAの要求は、後で「使える管理者でない」として 403 になる。アプリを止めなくてよい。Aの無効化は、落ち着いてから申請か `--disable-user` で行う。
+- **`--suspend` の約束は「終わりに、名指しした全員が止まっている」。** 有効な人は停止し、すでに停止・無効の人は、状態・履歴・監査に何も足さずに通す。同じ人を2回書いても1回と同じ。断ると、乗っ取った側が、名指しされそうな仲間を先に停止・解除し続けるだけで、復旧のコマンド全体を断らせ続けられる。初めから止まっていた人は、いつ・だれが止めたかを出力に出す（乗っ取った側が止めた人を、運用者が止めたと取り違えないため）。
+- **終了コード**：求めた状態になっていれば 0、断ったら 1。断ったときは何も変えず、記録も残さない。
 - `--disable-user`・`--reactivate-user`・`--allow-self-approval` は、変える前に、対象の氏名・職種・今の利用状態と、最後の利用状態の変更（誰が・いつ・理由）を出し、対象の利用者ID（`--allow-self-approval` は医療機関コード）を標準入力で打ち直させてから変える。頼んできた管理者自身が相手を止めた直後だと分かるようにするため。
 - どのコマンドも、最後に、残した監査の記録の連鎖の番号と日時を出し、「実行した人・端末と一緒に運用の記録に書く」よう案内する（行為者が `system` だけになるため。`--reissue-imported-admin` と同じ。書き出しメモ 6.3.2節）。
 - 秘密（仮のパスワード・鍵）の扱いは `--create-initial-admin` と同じ（標準入力で受け、鍵は一度だけ出し、ログに出さない）。
 - **`--unlock-user` は、動いているアプリのメモリには届かない。** なじみの接続元の記憶（認証メモ 12.4）は、起動のときと画面からの解除でしか DB から作り直されない。攻撃者がログインIDごとの枠（L2）を埋め続けているときは、コマンドの後にアプリを起動し直す。コマンドは最後にこの案内を出す。
-- `--trust-source` は、公開アドレスが変わった直後（認証メモ 12.12）のためのもの。解除だけでは、攻撃が続くとまたロックされる。`login_source_state` の `last_success_at` を今の時刻にするので、この列の意味は「成功した、または運用者が認めた時刻」に広がる。認めたことは監査に残す。使えるのは1つのアドレスで、範囲は受けない（IPv6 は今の `SourceKey` と同じ上位64ビット）。
+- `--trust-source` は、公開アドレスが変わった直後（認証メモ 12.12）のためのもの。解除だけでは、攻撃が続くとまたロックされる。`login_source_state` の `last_success_at` を今の時刻にするので、この列の意味は「成功した、または運用者が認めた時刻」に広がる。認めたことは、解除とは別の符号 `user.source_trusted_by_operator` で監査に残し、アドレスは 5.10 の行に残す。使えるのは1つのアドレスで、範囲は受けない（IPv6 は今の `SourceKey` と同じ上位64ビット）。
 - 使う順番（誰がどの場面でどれを使うか、本人確認の仕方）を `docs/operations/` の手順書に書く（実装D）。
 
 ## 13. 監査
@@ -580,9 +612,10 @@ Audit に足す符号。`audit-integrity-chain.md` 12節の一覧と、監査の
 | `approval_policy.changed`・`settings.changed`（今ある） | 兼務・設定 | 適用した人 / `approval_policy_change`・`auth_setting_change` の行（権限の設定は、申請） |
 | `staff.listed`・`staff.exported` | 一覧と出力（権限の一覧も） | 管理者 / 医療機関 |
 | `settings.security_reviewed`（設定メモ 5.1・5.3 の符号） | 差を確かめた | 管理者 / `security_review` の行 |
-| `user.unlocked_by_operator`・`admin.recovered` | 運用者のコマンド | `system` / 利用者 |
+| `user.unlocked_by_operator`・`admin.recovered` | 運用者のコマンド `--unlock-user`・`--recover-admin` | `system` / `operator_account_action` の行 |
+| `user.source_trusted_by_operator` | `--unlock-user` に `--trust-source` を付けたとき。`user.unlocked_by_operator` に**加えて**1件 | `system` / 同じ行 |
 
-- 理由・前後の値は監査ログに入れず、5節の表に置く。対象のIDから、その行と職員をたどれる。対象を職員でなく変更の行にするのは、11.2 で行ごとに照らすため。対象の種類（申請、利用状態の変更、兼務の変更、`auth.*` の変更、確かめ）を Audit に足す。
+- 理由・前後の値は監査ログに入れず、5節の表に置く。対象のIDから、その行と職員をたどれる。対象を職員でなく変更の行にするのは、11.2 で行ごとに照らすため。対象の種類（申請、利用状態の変更、兼務の変更、`auth.*` の変更、確かめ、運用者がアカウントに行ったこと）を Audit に足す。
 - `staff.roles_changed` の行為者は、これまで変更した管理者だった。兼務では同じ人になる。別の人が承認したときは承認者で、申請者は `staff.change_requested` に残る。
 - 固定の抽出 `reset_and_enrol` は変えない。歯止めを抜けた場合（管理者が1人の医療機関）に気づく手段として残す。
 
@@ -592,7 +625,7 @@ Audit に足す符号。`audit-integrity-chain.md` 12節の一覧と、監査の
 
 `registeredBy`（誰が登録したか。NFR-010 の3）は、取り込み先にも残す。送り直しの照らしにだけ使う `register_request_id` は書き出さないので、5.2 の CHECK は片向きにしてある。指す利用者が書き出しの中にいることだけを確かめ（`reference.missing`）、登録した時点の職種は確かめない。
 
-書き出さないもの：`approval_policy`・`approval_policy_change`・`auth_setting_change`（Access の設定は今の書き出しの範囲外。書き出しメモ 5節の表。取り込んだ先は兼務 `false` から始まり、管理者が1人なら `--allow-self-approval` を使う。設定を範囲に足すときに一緒に足す）、`second_factor_change`（認証の出来事の履歴。鍵は持たない。`auth_event` と同じく書き出しの範囲外で、目録の `scope.excluded` の `auth_history` に載る。`tenant-export.md` 35節）、`user_notice_ack`（認証のデータ。ADR-0028 で外している）、`security_review`（取り込んだ先で「前回なし」から始める。環境が変わったので、確かめ直すのが安全）、`register_request_id`。
+書き出さないもの：`approval_policy`・`approval_policy_change`・`auth_setting_change`（Access の設定は今の書き出しの範囲外。書き出しメモ 5節の表。取り込んだ先は兼務 `false` から始まり、管理者が1人なら `--allow-self-approval` を使う。設定を範囲に足すときに一緒に足す）、`second_factor_change`（認証の出来事の履歴。鍵は持たない。`auth_event` と同じく書き出しの範囲外で、目録の `scope.excluded` の `auth_history` に載る。`tenant-export.md` 35節）、`operator_account_action`（同じ区分。接続元と、運用者の理由を含む。`tenant-export.md` 5節の表に行を足す）、`user_notice_ack`（認証のデータ。ADR-0028 で外している）、`security_review`（取り込んだ先で「前回なし」から始める。環境が変わったので、確かめ直すのが安全）、`register_request_id`。
 
 `permission_setting_change` に足す3列（5.9）も、この表がもともと範囲の外なので書き出さない。
 
@@ -665,6 +698,8 @@ Audit に足す符号。`audit-integrity-chain.md` 12節の一覧と、監査の
 7. 運用者をだまして `--disable-user` を打たせれば、ほかの管理者を数から外せる。変える前に最後の停止（誰が・いつ）を出し（12節）、手順書で本人確認を求めるが、機械では止まらない。
 8. 退職した職員の書きかけの記録と、取消せない処方・指示・予診・栄養指導の記録が残る（15節）。停止や無効の人を戻してほかの人が使うことも、2人の管理者がそろえば機械では止まらない。監査と、本人・ほかの管理者への知らせ（9節）に残る。
 9. 共用の端末で、承認する管理者がログインしたまま離れると、申請した人が自分で承認を押せる。自動ロックで減らすだけである（22節の7）。
+10. 運用者をだまして `--trust-source` に攻撃する側の接続元を認めさせると、その接続元は30日間、なじみのない接続元の合計のロックを受けない。その接続元からの続けての失敗のロックは残り、パスワードと2つ目の要素も要る。認めたことは、監査・本人とほかの管理者への知らせに残る。取り消すコマンドは作らない。
+11. 管理者が全員、本人として戻れない診療所（1人だけの管理者の死亡など）は、どのコマンドでも管理者を持てない。`--recover-admin` は本人に渡すもので、ほかの人が使うために使ってはならない（22節の13）。
 
 ## 18. 危険事象の候補
 
@@ -716,8 +751,8 @@ Audit に足す符号。`audit-integrity-chain.md` 12節の一覧と、監査の
 | SA-30 | 順番を変える試験（下） | B |
 | SA-31 | 同時の操作：AとBが互いの2つ目の要素を外す、AがBを停止するのとBがAの再設定・2つ目の要素の解除をする、AとBが互いを再設定する。どれも、どちらの順でもデッドロックにならず、後の人は 403 で拒否の記録が残り、使える管理者が1人以上いる。ロックを待つ間にセッションを終えられた要求も 403 | A |
 | SA-40 | 唯一の管理者を `--recover-admin` で戻せる。前のパスワード・鍵・セッションは使えない。**止めた側の管理者Aが、Bの停止を繰り返し送り続けている間でも**、`--recover-admin B --suspend A` の1回でBが戻り、Aの後の要求はすべて通らない | D |
-| SA-41 | `--unlock-user` の後に入れる。`--trust-source` の接続元は、攻撃が続いても止められない | D |
-| SA-42 | コマンドが監査に `system` で残り、連鎖の番号と日時が出る。変える前に最後の利用状態の変更が出て、打ち直しが違えば何も変わらない。出力とログに秘密が1回を超えて出ない | B・D |
+| SA-41 | `--unlock-user` の後に入れる。`--trust-source` の接続元は、攻撃が続いても止められない。認めたことを、監査だけでただの解除と見分けられる | D |
+| SA-42 | コマンドが監査に `system` で残り、連鎖の番号と日時が出る。どのコマンドの理由も、監査の対象の行に残る。変える前に最後の利用状態の変更が出て、打ち直しが違えば何も変わらない。出力とログに秘密が1回を超えて出ない | B・D |
 | SA-43 | `--allow-self-approval` は数える管理者が2人以上なら断る。**もう1人が停止中のとき、もう1人の2つ目の要素が外されているとき**も断り、誰がいつ止めた・外したかを出す。もう1人を `--disable-user` で無効にした後は通る（この場合だけ D） | B・D |
 | SA-44 | 兼務 `false` で別の管理者が承認できない間に、誤って停止から無効まで進めた医師を、`--reactivate-user` で戻すと、前のパスワードと鍵でログインし、書きかけの記録を確定できる。管理者の職種がある人・無効でない人には断る | D |
 | SA-50 | 一覧の項目（6.5 を含む）、無効の人が含まれること、登録した人（運用者が作った人は NULL）、`lastRolesRequest` が承認待ち・承認済み・却下（理由）・取り下げ・期限切れ・前提が変わったの1つずつで正しいこと、`ownPendingRequests`、CSV の式の無害化。今ログイン中かが、無操作の時間を過ぎたセッションでは `none` になる | E |
@@ -1176,7 +1211,7 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 | `not_issued` で、パスワードと鍵の両方がある行も CHECK で拒む | `awaiting_reissue` と同じ。`active` にする処理が抜けたら、そこで止まる | `….SA21_the_credential_status_…` |
 
 - **`credentialRevision` の上限の往復の限界**：取り込みは版を1つ進めるので、上限（1,000,000,000）ちょうどの書き出しは1回だけ入り、入れた先からの次の書き出しは `value.out_of_range` で拒まれる。上限をどこに置いても、ちょうどの値では同じになる。操作では届かない値なので限界として認め、`Issue84RegistrationExportTests.SA70_the_largest_accepted_credential_revision_…` で固定した。
-- 運用者のコマンドが鍵を出すとき（`--create-initial-admin`・`--reissue-imported-admin`、実装Dの `--recover-admin`）に `second_factor_change` に行を足すかは、決めていない（5.8 は運用者の行を許すが、登録には本人確認の方法が必須で、今のコマンドは方法を受け取らない）。実装Cでは、API の操作だけを試す。`--recover-admin` は 21.5節で決めた（残す）。
+- 運用者のコマンドが鍵を出すとき（`--create-initial-admin`・`--reissue-imported-admin`、実装Dの `--recover-admin`）に `second_factor_change` に行を足すかは、決めていない（運用者の行には、理由を持つ 5.10 の行が要る。`--create-initial-admin`・`--reissue-imported-admin` は理由を受け取らない）。実装Cでは、API の操作だけを試す。`--recover-admin` は 21.5節で決めた（残す）。
 
 ### 21.4 実装Cで決めたこと
 
@@ -1198,7 +1233,7 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 | --- | --- | --- |
 | `--recover-admin` は、失敗によるロックも解く。有効な管理者にも、同じ人にもう一度でも使え、前の仮のパスワードと鍵は使えなくなる。すでに有効なら、利用状態の履歴の行は足さない（監査の `admin.recovered` は残す） | 電話の紛失では、利用状態は有効のままである。鍵を写し損ねたときに、出し直せる必要がある | `Issue84RecoverAdminCommandTests.SA40_the_only_admin_comes_back_…`・`….SA40_running_the_command_twice_…` |
 | `--recover-admin` が受けるパスワードは仮のもの。ログインすると、新しいパスワードへの変更を求める | 12節が「仮のパスワード」と書いている。運用者が知っているパスワードを使い続けさせない | `….SA40_the_only_admin_comes_back_…` |
-| `--recover-admin` の鍵の発行は、`second_factor_change` に `changed_by` なし（運用者）で残す。理由が500文字でも断らない（本人確認の方法の列は200文字までなので、理由をそのまま写せない） | 9節・5.8 のとおり、本人が「いつ、だれが鍵を替えたか」を後から分かるようにする | `….SA40_the_new_key_is_kept_in_the_second_factor_history_…` |
+| `--recover-admin` の鍵の発行は、`second_factor_change` に `changed_by` なし（運用者）で残す。本人確認の方法は空にし、理由を持つ 5.10 の行を指す。理由が500文字でも断らない | 9節・5.8 のとおり、本人が「いつ、だれが鍵を替えたか」を後から分かるようにする | `….SA40_the_new_key_is_kept_in_the_second_factor_history_…` |
 | `--suspend` に書いた人のうち1人でも見つからない・別の医療機関の人なら、全体を断って何も変えない | 止めたつもりの人が動き続けるのを防ぐ | `….SA40_a_recovery_that_cannot_be_done_exactly_as_asked_…` |
 | 知らないオプション、値のないオプション、空の理由・501文字の理由は断り、何も変えない | `--suspend` の書き誤りを黙って読み飛ばすと、乗っ取った人が残る | `….SA40_a_recovery_that_…`・`Issue84OperatorCommandCommonTests.SA42_without_a_usable_reason_…` |
 | 利用者IDの打ち直しを待つ間は、勧告ロックを持たない。打ち直しの後にロックを取り、断る条件と、画面に出した利用状態が変わっていないことを確かめ直す。変わっていたら、何も変えずに断る | 待つ間ロックを持つと、診療所の職員の管理が運用者の入力まで止まる。確かめ直さないと、見せたものと違う状態を変える（最後の管理者を無効にする、別の管理者が改めて無効にした人を戻す） | `Issue84DisableAndReactivateCommandTests.SA43_the_last_usable_admin_is_checked_again_…`・`….SA44_if_somebody_acts_while_the_operator_is_typing_…` |
@@ -1206,14 +1241,53 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 | `--trust-source` は、1つの完全なアドレスだけを受ける。範囲（`/24`・`/64`）、`192.0.2` のような省略した書き方、空は断る | `IPAddress.Parse` は省略した書き方を別のアドレスとして読む。違う接続元を認めてしまう | `Issue84UnlockUserCommandTests.SA41_a_person_who_is_not_active_or_an_address_…` |
 | `--disable-user`・`--reactivate-user` を2回目に使っても、履歴と監査は増えない | 打ち直しで、変えた時刻と理由が動かないようにする | `Issue84DisableAndReactivateCommandTests.SA42_running_the_command_a_second_time_…` |
 
-次の点は設計にも試験にも決めていない。実装の前か、実装のPRで決めて、この節に足す。
+#### 実装の前に決めたこと
 
-- **`--unlock-user` と、有効な管理者への `--recover-admin` の理由を残す場所がない。** 13節は理由を監査に入れず、5節の表に置くとしているが、この2つには書く行がない（`user_usage_change` は状態が変わらないと足せない）。必須にした理由が、運用者の画面の外に残らない。
-- `password_reset` の `reset_by` は必須なので、運用者による再発行を残せない。9節の本人への知らせに出すかも決まっていない。
-- まだ資格情報を発行していない（`not_issued`）管理者、すでに停止・無効の人を指した `--suspend`、管理者でない有効な人への `--disable-user`（画面と同じく停止を先に求めるか）を、通すか断るか。
-- `--trust-source` で認めたことを、監査でどう見分けるか（符号は `user.unlocked_by_operator` だけ）。
-- すでに無効の人への `--disable-user` の終了コードと文（すでに有効な人への `--reactivate-user` は、12節の「無効でない」で断る）。
-- `--create-initial-admin`・`--reissue-imported-admin` が出す鍵も `second_factor_change` に残すか（21.3節の最後の項目。`--recover-admin` だけを上で決めた）。
+PR #1325 の実装前の確かめ（セキュリティ）で、実装を書き始める前に決めるとされた4点（2026-12-27、設計担当）。DB の形は 5.10、振る舞いは 12節、監査は 13節が正本。
+
+| 問い | 決めたこと | 理由 |
+| --- | --- | --- |
+| 1. `--trust-source` を監査で見分ける形 | 解除の `user.unlocked_by_operator` に加えて、`user.source_trusted_by_operator` を1件残す。アドレスは監査に入れず、5.10 の `trusted_source` に残す。出力には両方の番号と日時を出す | 符号だけで探せる。`login_source_state` の値は、本人の次のログインや片付けで上書き・削除されるので、認めた事実の置き場にならない |
+| 2. 理由の残し場所 | 表 `operator_account_action` を足す（5.10）。`--unlock-user`・`--recover-admin` が通ったら、利用状態やロックが変わったかによらず毎回1行を残し、監査の対象をその行にする。`password_reset` には運用者の行を入れない | 13節の「対象の ID から理由の行をたどれる」を、4つのコマンドのすべてで成り立たせる。後から行ごとに監査と照らせる（11.2） |
+| 3. すでに停止・無効の人の `--suspend` | 通す（0）。その人の状態・履歴・監査に何も足さない。見つからない人・別の医療機関の人は、これまでどおり全体を断る | 12節の「`--suspend` の約束」 |
+| 4a. 未発行の管理者への `--recover-admin` | 断る（1）。パスワードか鍵の片方だけがある人も同じ。文で 8.2 の手順を案内する | 最初の資格情報は、2人の管理者が分けて渡す決まり（8.2）がある。運用者が1回で両方を渡すと、これを飛ばす。未発行の人は「数える管理者」でもなく、戻す相手ではない。ほかの管理者が入れないなら、その人を先に戻す |
+| 4b. 管理者でない有効な人への `--disable-user` | 通す（0）。停止を先に求めない。履歴は `active`→`disabled` の1行（承認の種類 `operator`。5.5 の CHECK は今のままで通る） | 停止を経る決まり（4.1）は、1人では戻せない押し違いを防ぐもの。コマンドには、氏名などの表示と打ち直し、`--reactivate-user` がある。管理者への使い方とも揃う |
+| 4c. すでに無効の人への `--disable-user` | 0 で終わる。打ち直しを求めず、何も変えず、記録も残さない。氏名・職種と、最後の変更（だれが・いつ・理由）と、何も変えていないことを出す。打ち直しを待つ間に無効になった場合は、上の表のとおり断る（1） | 求めた状態になっている。`--allow-self-approval` の2回目（21.2節）と同じ。**`--reactivate-user` を無効でない人に使うのは、12節のとおり断る（1）** |
+
+- `--unlock-user` は、ロックが掛かっていない人にも通し（0）、行と監査を毎回残す。画面からの解除（解けたときだけ記録する）とは違う。`--trust-source` は、ロックの有無によらず接続元を認めるため。
+- 理由の行・監査・資格情報・利用状態は、これまでどおり1つのトランザクションで書く。
+- **DB の形が増える**：移行が1つ（5.10 の表、`second_factor_change` の列・外部キー・索引・CHECK の差し替え）。`AccessDbContext` とそのスナップショット、`DatabasePrivilegeManifest`（`SELECT` だけ）、`DatabasePrivilegeRules`（`second_factor_change` と同じ性格。関門のファイルなので `gate-change-approved` が要る）、`AccessModule.AppendOnlyTables`、`TenantExportTableCatalog`、`information-assets.md`、`tenant-export.md` 5節、`audit-integrity-chain.md` 12節を同じ PR で直す。
+- **#1287 との重なり**：#1287 は DB を変えない（`session-user-match.md`）ので、移行とスナップショットはぶつからない。重なるのは `AuthService` のコードだけ。実装Dは新しいファイルに置き、`AuthService` からはロックを解く処理を取り出すだけにする。#1287 が先に main に入れば、取り込んでから取り出す。
+- ADR は要らない。ADR-0065 と、監査に中身を入れない決まり（ADR-0012、13節）の中の形である。
+
+#### 上の決めに合わせて、試験で直すこと・足すこと
+
+実装の PR のブランチに、テスト担当が入れる。どれも `Pending` の試験か新しい試験で、今 main で通っている試験の期待値は変えない。
+
+| 番号 | 場所 | 確かめること |
+| --- | --- | --- |
+| D-1（直す） | `AssertAuditedAsync` で `user.unlocked_by_operator`・`admin.recovered` を見ている4か所（`…CommonTests` の1つ目、`…RecoverAdminCommandTests` の1つ目、`…UnlockUserCommandTests` の2つ） | 監査の対象を、利用者の ID から、その回の `operator_account_action` の行の ID に替える。その行の `user_id`・`kind`・`reason` が、名指しした人・コマンド・渡した理由と同じ |
+| D-2（直す） | `StaffOperator.SnapshotAsync` | 新しい表の行数と、監査の `user.source_trusted_by_operator` も数える（断った・壊れたときに何も残らないことが、この2つにも当たる） |
+| D-3（直す） | `…RecoverAdminCommandTests.SA42_the_password_is_never_shown_…` | 秘密を探す表に `access.operator_account_action` を足す |
+| D-4（直す） | `….SA40_the_new_key_is_kept_…` | 鍵の行の本人確認の方法が NULL で、`operator_action_id` が、500文字の理由を全部持つ行を指す。`password_reset` の行は増えない |
+| D-5（直す） | `Issue84OperatorCommandOrderTests` | 管理者でない有効な人への `--disable-user` を飛ばす条件を消し、通る（0）とする。すでに無効の人は 0 で何も変わらない。`--recover-admin` に、すでに停止・無効の人も `--suspend` で付ける |
+| D-6（足す） | `…UnlockUserCommandTests` | `--trust-source` を付けたときだけ `user.source_trusted_by_operator` が1件あり、付けないときは0件。どちらも `user.unlocked_by_operator` は1件。2件の対象は同じ行で、番号と日時が両方とも出力に出る。`trusted_source` が認めた鍵（`192.0.2.10/32`、`2001:db8:1:2::/64`、IPv4 射影は IPv4 の形）で、付けないときは NULL。監査の行にアドレスが出ない |
+| D-7（足す） | `…UnlockUserCommandTests`・`…RecoverAdminCommandTests` | ロックのない人への `--unlock-user` と、有効なままの管理者への `--recover-admin` でも理由の行が残る。違う理由で2回使うと、2行と監査2件が、それぞれの理由で残る |
+| D-8（足す） | `…RecoverAdminCommandTests` | `--recover-admin B --suspend A --suspend C` で、C が (a) 停止中 (b) 無効 (c) **AによるCの停止が、コマンドより先に勧告ロックで待っている**、の3つとも 0。B が戻り、A と C は止まったまま、C の状態・版番号・履歴・監査は、コマンドの前（(c) は A の停止が済んだ時点）から増えない。(a)(b) は C を止めた人が出力に出る。`--suspend A --suspend A` でも A の履歴は1行 |
+| D-9（足す） | `….SA40_a_recovery_that_…` の場合分け | 未発行の管理者（両方ない・パスワードだけ・鍵だけ）は 1 で、何も変わらず、鍵も出ない |
+| D-10（足す） | `…DisableAndReactivateCommandTests` | 管理者でない有効な医師を1回で無効にできる（0）。セッションが終わり、履歴は `active`→`disabled` の1行。`--reactivate-user` で、前の資格情報のまま戻る |
+| D-11（直す） | `….SA42_running_the_command_a_second_time_…` | 2回目の終了コードを決める。`--disable-user` は 0 で、入力が空でも打ち直しを求めずに終わり、最後の変更（だれが・いつ・理由）を出す。`--reactivate-user` は 1 |
+| D-12（足す） | 同じ試験のクラス | `--disable-user` の打ち直しの間に、(a) 対象の停止が解かれた (b) 別の管理者が対象を無効にした、のどちらも 1 で、コマンドは何も変えない |
+| D-13（足す） | DB の試験 | 5.10 の CHECK を NULL を含めて1つずつ。アプリの接続では、表への INSERT・UPDATE・DELETE が 42501、理由の行を指さない運用者の鍵の行が 23514、別の人・別の医療機関の理由の行を指す鍵の行が 23503。別の医療機関からは見えない |
+| D-14（足す） | 移行の試験 | 移行の前の版に、管理者による登録・再登録・解除の行を入れて当てると、行が変わらずに通る |
+| D-15（推奨） | 共通の部品 | 断ったときの標準エラーに、渡したパスワードが出ない |
+
+わざと壊して落ちるかを見る箇所（12節の守りごと）：`user.source_trusted_by_operator` を書かない → D-6。すでに止まっている `--suspend` を断る → D-8。未発行を通す → D-9。確かめ直しで、画面に出した状態との比べを外す → D-12。
+
+#### 残した未決
+
+- `--create-initial-admin`・`--reissue-imported-admin` が出す鍵も `second_factor_change` に残すか（21.3節の最後の項目）。残すなら、この2つにも理由を受け取らせて 5.10 の種類を足す。実装Dでは残さない。
+- 運用者によるロックの解除・接続元の承認・復旧を、本人に知らせる文（20.9 の表に行がない）。画面設計担当が、G2 の前に足す。
 
 ## 22. 未決事項・別のチケットの候補
 
@@ -1229,3 +1303,4 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 10. ほかのモジュールの設定への、履歴・監査との照合（11.2、設定メモ 5.3）。設定モジュール（ADR-0014）を作るチケットの受入条件に入れる。
 11. 非常時用アカウント（#63、OQ-08）は扱わない。
 12. **`auth.*` の設定と権限の設定を変える画面**（20.16）。実装F で口ができるが、P1〜P9 に画面がない。F の後のチケットにする。それまでは API だけで変える。
+13. **本番前**：管理者の全員が本人として戻れなくなった診療所（17節の11）に、新しい管理者を立てる手順。だれの依頼を、どの確かめで受けるかの決まりが先に要る。今は、管理者を2人以上置くことを手順書で勧める。
