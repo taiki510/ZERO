@@ -339,8 +339,8 @@ test('DOC-V29：記録の訂正の理由の欄（診察の記録・追記・栄�
   await dietitian.close()
 })
 
-// ここから下は、PR #1282 の画面の確認（U1・U3）の直しに、実装者が足した試験。
-test('DOC-V21・V26：刷る前の知らせの1行が注意の形（破線の枠と地の色）で出る。窓を閉じた後に届いた印刷の結果の知らせが、同じ患者の過去の記録を下へ送った所から見え、フォーカスを奪わない（1366×768 と 1366×660）', async ({ browser, page }) => {
+// ここから下は、PR #1282 の画面の確認（U1・U3）と動作確認（R2）の直しに、実装者が足した試験。
+test('DOC-V21・V26：刷る前の知らせの1行が注意の形（破線の枠と地の色）で出る。窓を閉じた後に届いた印刷の結果の知らせが、同じ患者の過去の記録を下へ送った所から見え、フォーカスを奪わない。マウスで閉じても面が動かず、［この版を印刷する］が見えたまま（1366×768 と 1366×660）', async ({ browser, page }) => {
   await sameDay(page, 120_000)
   const clerk = await staffPage(browser, 'dev-clerk')
   const doctor = await staffPage(browser, 'dev-doctor')
@@ -401,8 +401,17 @@ test('DOC-V21・V26：刷る前の知らせの1行が注意の形（破線の枠
     // 面をさらに送っても見えたままで、閉じると消える
     await main(m).evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
     await expectSeen(`${at}一番下まで送った後 `, [['知らせ', notice]])
-    await button(main(m), 'この知らせを閉じる').click()
+    // 刷り直すボタンが見える所へ戻して閉じる。面が一番上へ戻ると、ボタンは画面の外に出る
+    await entry.evaluate((el) => el.scrollIntoView({ block: 'center' }))
+    await expectSeen(`${at}閉じる前 `, [['知らせ', notice], ['［この版を印刷する］', entry]])
+    // click() は、押す前に、留めたボタンの元の位置へ面を送ろうとする。人が押したときの動きを測るため、見えている所をマウスで押す
+    const close = (await button(main(m), 'この知らせを閉じる').boundingBox())!
+    const y = (await entry.boundingBox())!.y
+    await m.mouse.click(close.x + close.width / 2, close.y + close.height / 2)
     await expect(notice).toHaveCount(0)
+    await expectSeen(`${at}閉じた後 `, [['［この版を印刷する］', entry]])
+    expect(Math.abs((await entry.boundingBox())!.y - y), `${at}閉じた後に、［この版を印刷する］の位置がずれた（px）`).toBeLessThan(5)
+    await expect(main(m).getByRole('heading').first(), `${at}閉じた後のフォーカス`).toBeFocused()
     await m.unroute(/\/prints$/)
   }
   await doctor.close()

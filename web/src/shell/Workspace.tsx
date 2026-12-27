@@ -1780,14 +1780,15 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
 
   /** ［この知らせを閉じる］：押したボタンは知らせと一緒に消えるので、今出ている画面の見出しに移す（UI-7-6）。どの画面でも出る知らせなので、見出しは本体から探す。 */
   const mainRef = useRef<HTMLElement>(null)
-  const focusMainHeading = () => {
+  const focusMainHeading = (options?: FocusOptions) => {
     const target = mainRef.current?.querySelector<HTMLElement>('h1, h2') ?? mainRef.current
     if (target == null) return
     if (!target.hasAttribute('tabindex')) target.tabIndex = -1
-    target.focus()
+    target.focus(options)
   }
   const closeLate = (clear: () => void) => {
-    focusMainHeading()
+    // 面は動かさない：留めた知らせは、面を下へ送った所で押す。一番上へ戻すと、知らせが頼む［この版を印刷する］が画面の外に出る
+    focusMainHeading({ preventScroll: true })
     clear()
   }
   // 取消の知らせから過去の記録へ移った後。待つ間に別の所へ移っていたら奪わない。
@@ -2085,9 +2086,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {slipLate} <Button onClick={() => closeLate(() => setSlipLate(null))}>この知らせを閉じる</Button>
               </Notice>
             )}
-            {/* 押したボタンは、記録と版の一覧の下（面を送った先）にある。面の上に留めて、送った所からも見えるようにする（UI-4-7）。書いている欄からフォーカスは奪わない */}
+            {/* 押したボタンは、記録と版の一覧の下（面を送った先）にある。過去の記録では面の上に留めて、送った所からも見えるようにする（UI-4-7）。書いている欄からフォーカスは奪わない。
+                ほかの画面では留めない：継続管理の「この作業の患者」や報告の見出しなど、同じ所に留まる見出しを隠す（HZ-006） */}
             {printLateText !== null && (
-              <div className={styles.lateNotice}>
+              <div className={view === 'history' ? styles.lateNotice : undefined}>
                 <Notice kind="warning">
                   {printLateText} <Button onClick={() => closeLate(() => setPrintLate(null))}>この知らせを閉じる</Button>
                 </Notice>

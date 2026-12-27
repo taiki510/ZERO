@@ -1,7 +1,10 @@
 // 記録の版の印刷の窓（#550 の E1）の、実装者の試験。受入テスト（recordPrint*.acceptance.test.tsx）が見ていないところ：版の状態の言葉（紙と同じ）、窓と違う紙、版の読み直し、断りの後の値。架空のデータだけ。
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { afterPrint, checks, choosePurpose, entry, held, json, labQuote, openHistory, openPatient, openPrint, openVersion, p1, p2, paperOf, papersOnPage, pressable, printDialog, printed, problem, record, run, runButton, screenText, squeeze, start, version, waitText, type Json, type Rec } from './recordPrintKit.test'
+import { lostOnLockText } from '../questionnaires/text'
+import type { PatientRef } from '../shell/PatientBanner'
+import { Workspace } from '../shell/Workspace'
+import { afterPrint, checks, choosePurpose, entry, held, json, labQuote, nav, openHistory, openPatient, openPrint, openVersion, p1, p2, paperOf, papersOnPage, physician, pressable, printDialog, printed, problem, record, run, runButton, screenText, squeeze, start, version, waitText, type Json, type Rec } from './recordPrintKit.test'
 
 const open = async (records: Rec[], recordId = 'r-1', n = 1, includeVoided = false) => {
   const server = start(records)
@@ -192,5 +195,27 @@ describe('documents.md 20.11：断りと、刷った後', () => {
     fireEvent.click(screen.getByRole('button', { name: 'この知らせを閉じる' }))
     expect(screenText()).not.toContain('印刷の結果')
     expect(document.activeElement).not.toBe(document.body)
+  })
+
+  it('HZ-006：ロックで消えた問診の入力の知らせ（#546）と、遅れた印刷の結果の知らせは、どちらも出る。片方を閉じても、もう片方は残る', async () => {
+    const server = start([record('r-1')])
+    cleanup()
+    render(<Workspace session={physician} patient={{ patientId: p1.patientId, accessReason: null } as PatientRef} questionnaireLost onUnauthorized={() => undefined} onLock={() => undefined} onLogout={() => Promise.resolve()} />)
+    await waitText(lostOnLockText)
+    await screen.findByRole('region', { name: '開いている患者' })
+    fireEvent.click(nav().getByRole('button', { name: /過去の記録/ }))
+    await screen.findByRole('list', { name: /診療の日時の新しい順/ })
+    const d = await openPrint('r-1', 1)
+    const wait = held()
+    server.prints = [wait.reply]
+    run(d)
+    await waitFor(() => expect(wait.waiting()).toBe(1))
+    fireEvent.click(within(d).getByRole('button', { name: '閉じる' }))
+    await wait.release(server.created(server.printCalls()[0]!.path))
+    await waitText('印刷の窓を閉じたため、記録の版の印刷の結果を画面に出しませんでした。')
+    expect(screenText()).toContain(squeeze(lostOnLockText))
+    fireEvent.click(screen.getByRole('button', { name: 'この知らせを閉じる' }))
+    expect(screenText()).not.toContain('印刷の結果')
+    expect(screenText()).toContain(squeeze(lostOnLockText))
   })
 })
