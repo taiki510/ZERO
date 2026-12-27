@@ -14,7 +14,7 @@ import type { ChangedAfterSubmission, EncounterDetail, MedicalDataView } from '.
 import { useStatusLabels } from '../reception/statusLabelsContext'
 import { Button, Dialog, DialogActions, DialogBody, DialogContext, DialogPatient, Mark, Notice, PatientNumber, ZeroLook, formatDateOf, formatTime } from '../ui'
 import { deleteMedicalData, recordFixedAtReceipt, resendDeletion } from './api'
-import { deletionCaution, mayBeAtReceipt, resultPending, type Blocker } from './medicalData'
+import { deletionCaution, mayBeAtReceipt, type Blocker } from './medicalData'
 import styles from './MedicalDataCorrection.module.css'
 
 type Op = 'delete' | 'fixed' | 'redelete'
@@ -223,12 +223,14 @@ export function MedicalDataCorrection({
   const [pending, setPending] = useState<Pending | null>(null)
   const [error, setError] = useState<Told | null>(null)
   const [done, setDone] = useState<Told | null>(null)
-  // 台帳を読めたら、受け付けられた操作の結果は台帳の状態が答える。台帳でも不明・送信中なら、次に読めないときのために注意を持ち続ける（HZ-107）
+  // 台帳を読めたら、受け付けられた操作の結果は台帳の状態が答える。台帳でも不明・送信中なら、次に読めないときの注意は台帳の状態から出す（呼ぶ側の unreadCaution。HZ-107）
   const [seenToken, setSeenToken] = useState(reloadToken)
   if (seenToken !== reloadToken) {
     setSeenToken(reloadToken)
-    if (done?.unreadText !== undefined && !resultPending(md)) setDone({ text: done.text })
+    if (done?.unreadText !== undefined) setDone({ text: done.text })
   }
+  // 台帳を読み直せなくなったら、まだ送っていない確かめの窓は捨てる（送る窓と同じ。billing-link-m3-ui.md 14.5）
+  if (unread && pending?.phase === 'confirm') setPending(null)
   const statusLabels = useStatusLabels()
   const sending = useRef(false)
   const uid = useId()
