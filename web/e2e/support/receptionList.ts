@@ -148,7 +148,8 @@ export async function listArea(page: Page): Promise<Area> {
     const el = n ?? document.documentElement
     const r = el.getBoundingClientRect()
     const left = r.x + el.clientLeft
-    const head = (t as HTMLTableElement).tHead?.getBoundingClientRect()
+    // 上に留まるのは見出しのます（th）で、thead は一覧を縦に送ると上へ流れる。留まっているますの下の端から測る（#1310）
+    const head = (t as HTMLTableElement).tHead?.rows[0]?.cells[0]?.getBoundingClientRect()
     return { left, right: left + el.clientWidth, top: head?.bottom ?? r.y, bottom: r.y + el.clientTop + el.clientHeight, scrollLeft: el.scrollLeft, scrollWidth: el.scrollWidth, clientWidth: el.clientWidth }
   })
 }
@@ -290,7 +291,7 @@ export async function expectRowsSeen(page: Page, label: string, check: { birth: 
         }
       }
       const seen = await seenInArea(l, area)
-      expect(seen.inside && seen.onTop, `${label}：行 ${i + 1} の${what}が見えない（${seen.x}〜${seen.right}px）`).toBe(true)
+      expect(seen.inside && seen.onTop, `${label}：行 ${i + 1} の${what}が見えない（${seen.x}〜${seen.right}px。行の高さ ${height.toFixed(1)}px・一覧の見える高さ ${(area.bottom - area.top).toFixed(1)}px）`).toBe(true)
     }
     // 患者を見分ける列（取り違えの印を含む）を、状態の列も、ほかの列も覆っていない
     for (const [name, c] of identity) {

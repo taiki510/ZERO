@@ -297,7 +297,7 @@ WCAG 2.2 の相対輝度の式で計算した（文字は 4.5:1 以上、入力�
 | 通常 | 行の下に `border` の1px の線 |
 | 触れたとき | `neutral-50` の地 |
 | フォーカス | 行の外側に `focus` の枠 |
-| 選んでいる | `accent-subtle` の地、上下に `accent` の2px の線、先頭の列に「選択中」の文字（`aria-selected="true"`） |
+| 選んでいる | `accent-subtle` の地、上下に `accent` の2px の線、先頭の列（または、行の患者を見分ける患者ID の列）に「選択中」の文字（`aria-selected="true"`） |
 | 取消 | `voided-subtle` の地、`text-muted` の文字、状態の列に「取消」のラベル（UI-4-3） |
 
 - 左の行き先の列・タブで選んでいるもの：左（タブは下）に `accent` の4px の線、太字、地の色。
