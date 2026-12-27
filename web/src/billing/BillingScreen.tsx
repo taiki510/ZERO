@@ -71,7 +71,10 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
   const statusLabels = useStatusLabels()
   const env = useContext(PatientsEnvContext)
   const canOperate = useHasPermission(PERM.operate)
-  const [encounter, setEncounter] = useState<EncounterDetail | null>(null)
+  const [readEncounter, setEncounter] = useState<EncounterDetail | null>(null)
+  /** 最後の読み直しが失敗した（readEncounter・ledger は前に読んだ値で、画面には出さない）。 */
+  const [unread, setUnread] = useState(false)
+  const encounter = unread ? null : readEncounter
   const [link, setLink] = useState<PatientLink | null>(null)
   const [ledger, setLedger] = useState<Ledger | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -131,23 +134,31 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
     [env],
   )
 
-  /** 受付・対応・台帳を読み直す。後から頼んだ読み直しだけを当てる（古い内容で新しい内容を上書きしない）。読めなければ前の内容を出さない。 */
+  /** 受付・対応・台帳を読み直す。後から頼んだ読み直しだけを当てる（古い内容で新しい内容を上書きしない）。読めなければ前の内容を出さない（中途データの結果が分からないときの注意と確かめ直しだけは残す。#1309・#1326）。 */
   const load = useCallback(async () => {
     const mine = ++seq.current
     try {
       const [e, l, g] = await Promise.all([fetchEncounter(encounterId), fetchLink(patient.patientId), fetchLedger(encounterId)])
       if (!alive.current || seq.current !== mine) return
+      const failed = [e, l, g].find((x) => !x.ok)
       if (!e.ok || !l.ok || !g.ok) {
-        setEncounter(null)
-        setLoadError('この受付の会計連携を開けませんでした。受付一覧から開き直してください。')
+        setUnread(true)
+        // 500 系は一時の失敗のことがある。開き直させると、結果が分からない送信の確かめ直し（同じ鍵）が失われる（HZ-107）
+        setLoadError(
+          failed !== undefined && !failed.ok && failed.problem.status >= 500
+            ? '会計連携の状態を読み込めませんでした。少し待ってから、［状態を読み直す］を押してください。'
+            : 'この受付の会計連携を開けませんでした。受付一覧から開き直してください。',
+        )
         return
       }
       // 受付の患者が帯2の患者と違えば、何も出さない（取り違えを防ぐ。14.2節）。
       if (e.value.patientId !== patient.patientId) {
         setEncounter(null)
+        setLedger(null)
         setLoadError('この受付は、開いている患者のものではありません。受付一覧から開き直してください。')
         return
       }
+      setUnread(false)
       setEncounter(e.value)
       setLink(l.value)
       setLedger(g.value)
@@ -157,7 +168,7 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
       if (g.value.state.submissionId !== null) setPending((p) => (p?.op === 'send' ? null : p))
     } catch (error) {
       if (!alive.current || seq.current !== mine) return
-      setEncounter(null)
+      setUnread(true)
       const text = failure(error, '会計連携の状態を読み込めませんでした')
       setLoadError(text === '' ? null : text)
     } finally {
@@ -509,6 +520,34 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
     </header>
   )
 
+  const busy = loading || inquiring || confirm !== null || linkConfirm !== null
+  /** 来院の側に今する操作がある（中途データの操作を主の形にしない。14.6）。 */
+  const visitActionable = guide !== null && canOperate && (pending !== null || ((guide.action === 'send' || guide.action === 'resend') && !guide.actionDisabled) || guide.action === 'inquire')
+  /**
+   * 中途データの節。台帳を読み直せなかったときも、どちらの描き方でも同じ親の下に同じ key で置いて、作り直さない：結果が分からない送信の鍵と
+   * 「手で入れないで」の知らせを失わせない（billing-link-m3-ui.md 14.5。#1309。HZ-107）。
+   */
+  const medicalSection = readEncounter !== null && ledger !== null && (
+    <MedicalDataSection
+      // 別の患者・別の受付では作り直す（前の下見・鍵・窓を持ち越さない。HZ-106）
+      key={`${patient.patientId}:${encounterId}`}
+      encounterId={encounterId}
+      patient={patient}
+      encounter={readEncounter}
+      ledger={ledger}
+      accessReason={accessReason}
+      canOperate={canOperate}
+      busy={busy}
+      unread={unread}
+      visitActionable={visitActionable}
+      reloadToken={readCount}
+      focusToken={sectionFocus}
+      onUnauthorized={env.onUnauthorized}
+      onForbidden={env.onForbidden}
+      onReload={reload}
+    />
+  )
+
   if (encounter === null || state === null || guide === null) {
     return (
       <section aria-labelledby="billing-title" className="billing-screen">
@@ -523,11 +562,11 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
         ) : (
           <p role="status">会計連携の状態を読み込んでいます…</p>
         )}
+        {medicalSection}
       </section>
     )
   }
 
-  const busy = loading || inquiring || confirm !== null || linkConfirm !== null
   const statusText = visitBillingCell({ status: encounter.status, billing: state })
   const visitStop = receiptVisitStop(state)
   const sameDayText = (s: SameDay): ReactNode => (
@@ -537,9 +576,6 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
     </>
   )
   const showSameDay = sameDay ?? (state.status === 'not_submitted' && state.sameDayVisitSubmittedElsewhere ? { encounterId: null, acceptedAt: null } : null)
-
-  /** 来院の側に今する操作がある（中途データの操作を主の形にしない。14.6）。 */
-  const visitActionable = canOperate && (pending !== null || ((guide.action === 'send' || guide.action === 'resend') && !guide.actionDisabled) || guide.action === 'inquire')
 
   let actionButton: ReactNode = null
   if (pending !== null) {
@@ -676,25 +712,7 @@ export function BillingScreen({ encounterId, patient, accessReason, onBack, onOp
         <div className="form-actions">{actionButton}</div>
       </section>
 
-      {ledger !== null && (
-        <MedicalDataSection
-          // 別の患者・別の受付では作り直す（前の下見・鍵・窓を持ち越さない。HZ-106）
-          key={`${patient.patientId}:${encounterId}`}
-          encounterId={encounterId}
-          patient={patient}
-          encounter={encounter}
-          ledger={ledger}
-          accessReason={accessReason}
-          canOperate={canOperate}
-          busy={busy}
-          visitActionable={visitActionable}
-          reloadToken={readCount}
-          focusToken={sectionFocus}
-          onUnauthorized={env.onUnauthorized}
-          onForbidden={env.onForbidden}
-          onReload={reload}
-        />
-      )}
+      {medicalSection}
 
       <section aria-labelledby="billing-ledger-title" className="billing-part">
         <h3 id="billing-ledger-title">4. 来院の送信の記録</h3>

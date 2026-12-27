@@ -2,7 +2,7 @@
  * アレルギーの印の形（docs/specs/visual-design.md 5.4節の表）。帯2の印（AllergyBanner）と、診察画面の処方の面の先頭の文
  * （ExamScreen）が同じクラスを使い、同じ患者・同じ時点で形が食い違わないようにする（experience-design.md 5.2、HZ-408）。
  * 形は状態ごとに変え、毎回同じ赤い枠を出さない（「あり」を見落とさない。HZ-401。赤は安全の印だけ。UI-8-4）。
- * 選び方は .mark と状態の2つを重ね、帯2のボタンの枠を消す古い規則（index.css の .allergy-banner-button）より強くする。
+ * 選び方は .mark と状態の2つを重ね、帯2のボタンの文字の形（AllergyBanner.module.css の .button の font）より強くする。
  */
 .mark {
   padding: var(--zero-space-half) var(--zero-space-2);

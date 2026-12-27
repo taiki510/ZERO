@@ -52,6 +52,12 @@
   font-size: var(--zero-font-size-heading-2);
 }
 
+/* 見出しの横の補足 */
+.note {
+  color: var(--zero-color-text);
+  line-height: var(--zero-line-height-dense);
+}
+
 .spacer {
   flex: 1;
 }

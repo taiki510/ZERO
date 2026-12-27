@@ -77,11 +77,11 @@ describe('#550 E1 DOC-V27（知らせと窓の文。窓に収まるかは通し�
   const handout = '療養計画書 第3版（最新）　確定 架空 一郎　渡すために刷った。渡した記録はありません'
   const draft = '下書き（確定していません）'
 
-  it('取り消した報告の版：「誰がいつ取り消したか」の次に、見出しと、1版1行で、渡した → 写しを刷った → 渡すために刷った → 下書き → 印刷の記録がない版（畳む）の順に出す。両方の版は、渡したことと、目的ごとの写しを並べる。確かめの窓では、スクロールする区画の中に同じ並びを出す', async () => {
+  it('取り消した報告の版：「誰がいつ取り消したか」の次に、見出しと、1版1行で、渡した → 写しを刷った → 渡すために刷った → 下書き → 印刷の記録がない版（畳む。名前は下の試験）の順に出す。両方の版は、渡したことと、目的ごとの写しを並べる。確かめの窓では、スクロールする区画の中に同じ並びを出す', async () => {
     const { text, region, outside } = await show(notice({ documentVersions: docs, recordVersions: [rec('r-none', { serviceDate: '2026-12-01' })] }))
     expect(text).toMatch(/この結果を載せた文書・記録（\d+件）/)
     for (const t of [text, region]) {
-      expectInOrder(t, [handed, copied, handout, draft, '印刷の記録がない版 2件'])
+      expectInOrder(t, [handed, copied, handout, draft, '印刷の記録がない版 2件（取り消した後の印刷は数えていません）'])
       expect(t).toContain(squeeze('紹介状 第2版（最新）　確定 架空 一郎'))
       expect(t).toContain(squeeze('患者に渡した（最後 2026/12/15）'))
       expect(t).toContain(squeeze('写しを刷った（開示の求め　最後 2026/12/16）'))
@@ -94,6 +94,17 @@ describe('#550 E1 DOC-V27（知らせと窓の文。窓に収まるかは通し�
     expect(text.split('渡した記録はありません')).toHaveLength(3)
     expect(outside).not.toContain(squeeze(HEAD))
     expect(outside).not.toContain(squeeze('第1版（最新）'))
+  })
+
+  // PR #1282 の臨床安全 R1：取り消した報告の copies は、取り消した後に確かめて刷った写しと、結び付け直した後に刷った紙を数えない（6.7）。畳む行が「印刷の記録がない」とだけ書くと、紙が外に出ていないと読まれる。
+  it('#550 E2a HZ-589 畳む行の名前：取り消した報告の版は、取り消した結び付けでの印刷だけを数えたことを書く。全部の印刷を数える、残っている報告の版は今の文のまま', async () => {
+    const { text, region } = await show(notice({ recordVersions: [rec('r-none')], remaining: [remaining('SPC-4102', { recordVersions: [rec('r-x'), rec('r-y')] })] }))
+    for (const t of [text, region]) {
+      expect(t).toContain(squeeze('取り消した結び付けでの印刷の記録がない版 1件（取り消した後の印刷は数えていません）'))
+      expect(t).toContain(squeeze('印刷の記録がない版 2件'))
+      expect(t).not.toContain(squeeze('版 2件（取り消した後の'))
+      expect(t.split(squeeze('取り消した結び付けでの印刷の記録がない版'))).toHaveLength(2)
+    }
   })
 
   it('記録の版：種類・記録の日付・版・状態・確定した人と、目的・最後の日・自分の日を出す。自分が刷っていなければ「あなたは」を出さない', async () => {

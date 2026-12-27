@@ -396,7 +396,7 @@ public sealed class Issue433BillingLinkExportTests : Issue543Base, IAsyncLifetim
         using var reset = await admin1.PostAsync(AuthApi.AdminResetPassword("test-user-01"), new { identityVerificationMethod = "窓口で確認（試験）" });
         Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
         var resetCode = (await JsonOf(reset))!["resetCode"]!.GetValue<string>();
-        using var enrol = await admin2.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/test-user-01", new { });
+        using var enrol = await admin2.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/test-user-01", AuthApi.EnrollSecondFactorBody);
         Assert.Equal(HttpStatusCode.OK, enrol.StatusCode);
         var user = new TestUser(s.Tenant, "test-user-01", "架空 事務一", resetCode, Base32Decode((string)(await JsonOf(enrol))!["secret"]!), IsAdmin: false);
         var clerk = target.NewBrowser();

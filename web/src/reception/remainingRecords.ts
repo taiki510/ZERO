@@ -12,6 +12,7 @@ const kindNames: Record<string, string> = {
   disease: '病名',
   nutrition_request: '栄養指導の依頼',
   next_visit_guide: '次回の目安',
+  document: '文書',
 }
 
 const nameOf = (k: unknown): string => (typeof k === 'string' && Object.hasOwn(kindNames, k) ? kindNames[k] : undefined) ?? 'ほかの記録'

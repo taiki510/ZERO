@@ -40,6 +40,9 @@ internal static class DatabasePrivilegeRules
             ["access.staff_change_request"] = ["finalized", "retention"],
             ["access.staff_change_decision"] = ["finalized", "retention"],
             ["access.approval_policy_change"] = ["finalized", "retention"],
+            // 2つ目の要素の登録・再登録・解除の記録（#84 の実装C、docs/specs/staff-administration.md 5.8）。追記だけで、確定版・保存期間あり（誰がどの方法で本人を確かめて登録したかを書き換えさせない。
+            // 移行 20261227062006_StaffRegistration が zero_app に SELECT・INSERT だけを与える）。起動時の確かめの一覧 AccessModule.AppendOnlyTables にも載っている。
+            ["access.second_factor_change"] = ["finalized", "retention"],
 
             // 患者と基本情報の版・印などの記録（#87、docs/specs/patients.md 4節）。行を書き換え・削除させない（REQ-201 の2、REQ-208 の1・4、REQ-209 の6）。
             ["patients.patient"] = ["finalized", "retention"],

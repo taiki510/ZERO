@@ -585,7 +585,7 @@ describe('K3・K6・K7：担当と閉じる（12.5〜12.7）', () => {
     expect(within(dialog).getByRole('radio', { name: '終えない' })).toHaveProperty('checked', false)
     expect(within(dialog).getByRole('button', { name: '作業を閉じる' })).toHaveProperty('disabled', true) // 台帳をどうするかを選ぶまで
     fireEvent.click(within(dialog).getByRole('radio', { name: '終える' }))
-    expect(within(dialog).getByText(/台帳の登録も終える/)).toBeTruthy() // 「閉じる内容」の行
+    expect(within(dialog).getByText(/対応済み（他院へ移った）・台帳の登録も終える/)).toBeTruthy() // 「閉じる内容」の行
     click('作業を閉じる', dialog)
     await waitFor(() => expect(posts(calls, '/close')).toHaveLength(1))
     expect(posts(calls, '/close')[0].body).toMatchObject({ patientKey: { value: 'P-0002' }, outcome: 'transferred', endEnrollment: { expectedVersion: 7 } })

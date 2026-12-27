@@ -161,6 +161,9 @@ export async function loginByScreen(page: Page, userId: DevUserId = 'dev-doctor'
   await form.getByLabel('医療機関コード').fill(devTenant)
   await form.getByLabel('利用者ID').fill(actual)
   await submitWithFreshCode(form, actual, 'ログイン')
+  // 前と別の利用者がログインすると、画面はページを読み込み直す（session-user-match.md 4.3）。その途中で戻ると、続く page.goto や
+  // page.evaluate が読み込み直しとぶつかるので、業務画面の帯が出るまで待つ。
+  await page.getByRole('banner').waitFor()
   loggedInAs.set(page, actual)
 }
 
@@ -171,9 +174,12 @@ export async function unlockByScreen(page: Page, userId: DevUserId = 'dev-doctor
 }
 
 /**
- * 通し試験が、そのページでログインしている利用者として API を直接呼ぶとき（page.request）に付けるヘッダー。
- * 偽造リクエスト対策のトークンと、画面が表示している利用者の申告（docs/specs/session-user-match.md 3.1。#1287）。
- * 画面の出口（web/src/auth/http.ts）と同じものを付ける。読み（GET）にも申告が要るので、読むときも使う。
+ * 通し試験が API を直接呼ぶとき（page.request）に付けるヘッダー：偽造リクエスト対策のトークンと、利用者の申告
+ * （docs/specs/session-user-match.md 3.1。#1287）。読み（GET）にも申告が要るので、読むときも使う。
+ * 申告に入れるのは、画面が表示している利用者ではなく、呼んだ時点の Cookie の持ち主（セッションの問い合わせの答え）。画面の出口
+ * （web/src/auth/http.ts）は、ページに結び付いた利用者を申告する。2つは、別のタブで別の利用者がログインすると食い違う。
+ * そのため、「前の利用者のタブ」からの操作の再現には使わない：サーバーの照合をいつも通ってしまい、断られることを確かめたことにならない。
+ * 前のタブの操作は、画面から送る（例：session-user-match.e2e.ts）。
  * ログインしていなければ、申告は付かない。試験の側でヘッダーを組み立てず、必ずこれを使う。
  */
 export async function apiHeaders(page: Page): Promise<Record<string, string>> {

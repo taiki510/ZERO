@@ -95,28 +95,55 @@ const enrolled = (d: TaskDetail) => d.enrollment?.status === 'active'
 const CLOSE_AS_OTHER = '受診を本体で確かめたなら、「その他」とメモで閉じてください。'
 const visitConditions = ['appointment_overdue', 'since_last_visit', GUIDE_CONDITION]
 
-/** 受診中断の条件を1つも使っていないと、条件の表示から分かっているか（読めていなければ偽）。使っていなければ、抽出し直しても選べるようにならない。 */
-export function visitConditionsOff(c: Conditions | null): boolean {
+/** 受診中断の条件を使っているかの、条件の表示から分かること。unknown は、まだ読めていない・読めなかった・応答に足りない。 */
+export type VisitConditions = 'inUse' | 'off' | 'settingUnreadable' | 'unknown'
+
+export function visitConditionsState(c: Conditions | null): VisitConditions {
   const visits = c?.conditions.filter((x) => x.kind !== null && visitConditions.includes(x.kind)) ?? []
-  return visits.length === visitConditions.length && visits.every((x) => !x.inUse)
+  if (visits.some((x) => x.inUse)) return 'inUse'
+  if (visits.length !== visitConditions.length) return 'unknown'
+  return visits.some((x) => x.source === 'failsafe') ? 'settingUnreadable' : 'off'
 }
 
 /** 条件を1つも使っていない間は、抽出し直しても印が変わらない。効かない操作を頼まず、いま閉じる道を書く。 */
 const CONDITIONS_OFF = `受診中断の条件をいまは1つも使っていないので、抽出し直しても変わりません。${CLOSE_AS_OTHER}`
 
+/** 抽出が「数える予定」にする状態のうち、来院せず（noshow）でないもの（ExtractionRules.IsExpectedToday と同じ）。 */
+const EXPECTED_STATES: readonly string[] = ['pending', 'booked', 'arrived', 'checked-in', 'fulfilled']
+
+/** 今日の予約があり、先の予約がないか（「先の予約がなく」と書くと、今日の予約と食い違って読める。#1058）。今日はサーバーの今日。 */
+function expectedTodayOnly(d: TaskDetail): boolean {
+  const today = d.serverToday
+  if (today === null) return false
+  const expected = d.appointments.some((a) => a.date === today && EXPECTED_STATES.includes(a.status))
+  return expected && !d.appointments.some((a) => a.date > today && (a.status === 'noshow' || EXPECTED_STATES.includes(a.status)))
+}
+
 /**
- * 「受診を確かめた」を選べない理由。選べるなら null。選べるかはサーバーの visitConfirmable だけで決め、印は理由の文を分けるのにだけ使う。
- * conditionsOff は、受診中断の条件を1つも使っていないと分かっているか（visitConditionsOff。読めていなければ偽で、［抽出し直す］を案内する今までの文）。
+ * 「受診を確かめた」を選べない理由。選べるなら null。選べるかはサーバーの visitConfirmable だけで決め、印と今日の予約は理由の文を分けるのにだけ使う。
+ * 条件を使っているかが分からないときは、［抽出し直す］を案内する文にする。
  */
-export function visitConfirmedBlocked(d: TaskDetail, conditionsOff: boolean): string | null {
+export function visitConfirmedBlocked(d: TaskDetail, conditions: VisitConditions): string | null {
   if (d.visitConfirmable) return null
   if (!enrolled(d)) return `選べません：台帳の登録を終えているため、抽出で確かめられません。${CLOSE_AS_OTHER}`
-  if (d.matchState === 'no_longer_matching')
-    return '選べません：次回の目安が変わったか、取り除かれただけです。先の予約がなく、受診が戻ったことも確かめられていません。いまの目安を見て、連絡が要らなければ「その他」とメモで閉じてください。'
-  if (d.matchState === 'matching')
-    return `選べません：最後の抽出${asOfText(d)}では、先の予約がなく、受診が戻ったことも確かめられていません。${conditionsOff ? CONDITIONS_OFF : '予約や受診が後から入ったなら、一覧の［抽出し直す］の後に選べることがあります。'}`
+  // 条件を1つも使っていないときと、設定が読めないときは、抽出し直しても印が変わらない。
+  const stopped = conditions === 'off' || conditions === 'settingUnreadable'
+  const today = expectedTodayOnly(d)
+  if (d.matchState === 'no_longer_matching') {
+    const why = today ? '今日の予約の受診は、まだ確かめられていません。' : '先の予約がなく、受診が戻ったことも確かめられていません。'
+    return `選べません：次回の目安が変わったか、取り除かれただけです。${why}いまの目安を見て、連絡が要らなければ「その他」とメモで閉じてください。`
+  }
+  if (d.matchState === 'matching') {
+    const lead = today
+      ? `今日の予約がありますが、最後の抽出${asOfText(d)}では、その受診をまだ確かめられていません。`
+      : `最後の抽出${asOfText(d)}では、先の予約がなく、受診が戻ったことも確かめられていません。`
+    const next = today
+      ? '受診が記録された後に、一覧の［抽出し直す］を押すと選べることがあります。'
+      : '予約や受診が後から入ったなら、一覧の［抽出し直す］の後に選べることがあります。'
+    return `選べません：${lead}${stopped ? CONDITIONS_OFF : next}`
+  }
   if (d.matchState === 'unreadable' || d.matchState === 'out_of_scope') return `選べません：最後の抽出で、この患者の記録を確かめられませんでした。${CLOSE_AS_OTHER}`
-  return `選べません：この作業は、作った後の抽出でまだ確かめていません。${conditionsOff ? CONDITIONS_OFF : '一覧の［抽出し直す］の後に選べることがあります。'}`
+  return `選べません：この作業は、作った後の抽出でまだ確かめていません。${stopped ? CONDITIONS_OFF : '一覧の［抽出し直す］の後に選べることがあります。'}`
 }
 
 const asOfText = (d: TaskDetail) => (d.matchStateAsOf === null ? '' : `（${slashDate(d.matchStateAsOf)}）`)
@@ -157,4 +184,99 @@ export function guideAfterClose(d: TaskDetail, outcome: string | null, endEnroll
       ? `台帳の登録も${endEnrollment === 'end' ? '終えるので' : '終えると'}、${SILENT}`
       : '次の抽出の後もこのままなら、新しい作業になるか、一覧の「閉じた後も残っている患者」に出ます。欄に出るだけのときは、担当が付きません。'
   return { fact: factText(d, g), after }
+}
+
+// ---- 閉じる・取り消す・誤記の印の窓の、「拾う」かどうかの文（#1058。missed-lab-follow-up.md 12.6 の受診中断版） ----
+// 「拾う」「新しい作業ができる」と読める文は、拾う条件がそろっていると分かっているときだけ出す（HZ-231）。値がない・知らない値は、拾うと書かない側に倒す。
+
+type VisitScene = 'ended' | 'off' | 'settingUnreadable' | 'sourceState' | 'unreadable' | 'unknown' | 'notConfirmed' | 'picks'
+
+/** 次回の目安を読めなくても、この理由なら、患者の記録が読めないとは言わない（条件・台帳の側で決まる）。 */
+const NOT_PATIENT_REASONS: readonly (string | null)[] = ['condition-not-in-use', 'setting-unreadable', 'enrollment-ended']
+
+/** 上から見て、最初に当たる場面。目安が読めていれば、条件の表示によらず、条件を使っている（目安は条件を使うときだけ読む）。 */
+function visitScene(d: TaskDetail, conditions: VisitConditions): VisitScene {
+  if (!enrolled(d)) return 'ended'
+  const guide = d.nextVisitGuide
+  const guideRead = guide?.readable === true
+  if (!guideRead && conditions === 'off') return 'off'
+  if (!guideRead && conditions === 'settingUnreadable') return 'settingUnreadable'
+  if (d.patient.readable && d.patient.sourceState !== 'readable') return 'sourceState'
+  if (!d.patient.readable || (!guideRead && !NOT_PATIENT_REASONS.includes(guide?.unreadableReason ?? null))) return 'unreadable'
+  if (!guideRead && conditions === 'unknown') return 'unknown'
+  // 検査の記録の形の崩れなど、この作業の応答に出ない理由で判定されなかった患者。閉じた作業の印は閉じる前のものなので使わない。
+  if (d.status === 'open' && (d.matchState === 'unreadable' || d.matchState === 'out_of_scope')) return 'notConfirmed'
+  return 'picks'
+}
+
+const stateText = (d: TaskDetail) => sourceStateText(d.patient) ?? '連携元での状態が不明'
+
+/** K7 の注意の文に続ける文。 */
+export function visitCancelText(d: TaskDetail, conditions: VisitConditions): string {
+  switch (visitScene(d, conditions)) {
+    case 'ended':
+      return 'ただし、台帳の登録を終えているので、新しい作業はできません。'
+    case 'off':
+      return 'ただし、受診中断の条件をいまは1つも使っていないので、新しい作業はできません。'
+    case 'settingUnreadable':
+      return 'ただし、受診中断の条件の設定が読めないので、新しい作業はできません。'
+    case 'sourceState':
+      return `ただし、${stateText(d)}のため、新しい作業はできません。`
+    case 'unreadable':
+      return 'ただし、この患者の記録をいまは読めないので、新しい作業はできません。受診と予約は、本体で確かめてください。'
+    case 'unknown':
+      return '受診中断の条件を使っているかを確かめられないので、新しい作業ができるかは分かりません。'
+    case 'notConfirmed':
+      return '最後の抽出でこの患者の記録を確かめられなかったので、新しい作業ができるかは分かりません。'
+    case 'picks':
+      return '次の抽出で条件に当たれば、新しい作業ができます。'
+  }
+}
+
+/** K5 の、拾い直しの文。対応済みの作業だけ（開いている・取り消した作業は、印を付けても拾い直しが変わらないので null）。 */
+export function visitRetractText(d: TaskDetail, conditions: VisitConditions): string | null {
+  if (d.status !== 'done') return null
+  switch (visitScene(d, conditions)) {
+    case 'ended':
+      return '印を付けても、拾い直しません（台帳の登録を終えているため）。'
+    case 'off':
+      return '印を付けても、いまは拾い直しません（受診中断の条件を1つも使っていないため）。'
+    case 'settingUnreadable':
+      return '印を付けても、いまは拾い直しません（受診中断の条件の設定が読めないため）。'
+    case 'sourceState':
+      return `印を付けても、いまは拾い直しません（${stateText(d)}のため）。`
+    case 'unreadable':
+      return '印を付けても、いまは拾い直しません（この患者の記録を読めないため）。'
+    case 'unknown':
+      return '印を付けた後に拾い直すかは、分かりません（受診中断の条件を使っているかを確かめられないため）。'
+    case 'notConfirmed':
+    case 'picks':
+      // 同じ患者の新しい作業や、後から閉じた作業があると拾い直さない（画面はそのどちらも知らない）ので、言い切らない。
+      return '次の抽出で条件に当たれば、拾い直すことがあります。'
+  }
+}
+
+const NOT_PICKED = '受診が途切れたままでも拾いません。一覧の「閉じた後も残っている患者」にも出ません。'
+
+/**
+ * K6 の「閉じた後：」の文のうち、目安の漏れの知らせ（guideAfterClose）が出ないときの、拾わない場面のもの。出さないときは null。
+ * 分からない場面と拾う場面では出さない（この窓は、拾うとも書いていない）。
+ */
+export function visitNotPickedText(d: TaskDetail, conditions: VisitConditions, outcome: string | null, endEnrollment: 'end' | 'keep' | null): string | null {
+  if (d.kind !== VISIT_KIND || outcome === 'appointment_booked') return null
+  const scene = visitScene(d, conditions)
+  if (scene === 'ended') return `台帳の登録を終えているので、${NOT_PICKED}`
+  if (outcome === 'transferred' && endEnrollment !== 'keep') return `台帳の登録も${endEnrollment === 'end' ? '終えるので' : '終えると'}、${NOT_PICKED}`
+  switch (scene) {
+    case 'off':
+      return `受診中断の条件をいまは1つも使っていないので、${NOT_PICKED}`
+    case 'settingUnreadable':
+      return `受診中断の条件の設定が読めないので、${NOT_PICKED}`
+    case 'sourceState':
+      return `${stateText(d)}のため、${NOT_PICKED}`
+    case 'unreadable':
+      return `この患者の記録をいまは読めないので、${NOT_PICKED}`
+    default:
+      return null
+  }
 }

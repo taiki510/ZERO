@@ -353,11 +353,12 @@ public sealed class PortableFolderReader : IPortableReader
     /// tenant-export.md 33節）。
     /// 38：権限の変更の申請と決定（access/staff_change_request.ndjson・staff_change_decision.ndjson）と、職員の職種の版番号 rolesRevision、職種の変更の履歴の
     /// changeRequestId・approvedBy・approvalKind を足した（#84 の実装B、staff-administration.md 14節、tenant-export.md 34節）。
+    /// 39：職員を登録した人（access/staff.ndjson の registeredBy）を足した（#84 の実装C、staff-administration.md 14節、tenant-export.md 35節）。
     /// </summary>
-    public const int CurrentVersion = 38;
+    public const int CurrentVersion = 39;
 
     /// <summary>読める形の版の一覧（5.4節）。古い版は、その版の後に足した項目の種類を0件として読む（<see cref="PortableItemType.SinceFormatVersion"/>）。</summary>
-    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38];
+    public static readonly IReadOnlyList<int> ReadableVersions = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39];
 
     private const string ManifestPath = "manifest.json";
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);

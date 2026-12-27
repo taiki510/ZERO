@@ -216,8 +216,8 @@ public sealed class LoginTests : AuthTestBase
         var browser = NewBrowser();
         using var adminLogin = await browser.LoginAsync(admin, Clock.GetUtcNow());
 
-        using var enrol = await browser.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + user.UserId, new { });
-        using var replace = await browser.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + user.UserId, new { });
+        using var enrol = await browser.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + user.UserId, AuthApi.EnrollSecondFactorBody);
+        using var replace = await browser.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + user.UserId, AuthApi.EnrollSecondFactorBody);
         using var remove = await browser.SendAsync(HttpMethod.Delete, AuthApi.EnrollSecondFactor + "/" + user.UserId);
 
         Assert.All(new[] { enrol, replace, remove }, r => Assert.True(r.IsSuccessStatusCode, $"登録・再登録・解除の操作が成功しない：{(int)r.StatusCode}"));

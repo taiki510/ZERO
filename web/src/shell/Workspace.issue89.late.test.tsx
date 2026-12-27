@@ -432,3 +432,91 @@ describe('#89 確かめのダイアログから送って 409 を受けたとき�
     expect(writes.bodies[1]).toMatchObject({ expectedVersionId: 'ov-latest', endedPeriod: '2026年11月' })
   })
 })
+
+describe('#820 結果が届いた後の続けての押しで、別の件に記録しない（UI-5-6・HZ-406。PR #1315 の動作確認の M2。実装者が書いた試験）', () => {
+  /** 他院の薬2件（架空薬B・架空薬E）と、薬のアレルギー1件の患者。 */
+  function twoDrugs(write?: () => Response) {
+    const body = () => {
+      const b = medicalBody('p-1', 'present', '架空薬B')
+      const [first] = b.outsideMedications.activeEntries
+      return { ...b, outsideMedications: { ...b.outsideMedications, activeEntries: [first, { ...first, entryId: 'o-second', versionId: 'ov-second', drugName: '架空薬E' }] } }
+    }
+    return fakeServer({ allergy: (id) => json(allergyBody(id, 'present')), medical: () => json(body()), write })
+  }
+  const same = (drug: string) => within(within(k2()).getAllByRole('listitem').find((l) => l.textContent?.includes(drug)) as HTMLElement).getByRole('button', { name: '変わりない' })
+  const settle = () => act(async () => new Promise((r) => setTimeout(r, 0)))
+  /** 時計（performance.now）だけを進める。待ちの実時間に左右されないようにする。 */
+  function clock() {
+    let ahead = 0
+    const real = performance.now.bind(performance)
+    const start = real()
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => start + ahead)
+    return { forward: (ms: number) => (ahead += ms), restore: () => spy.mockRestore() }
+  }
+
+  for (const [where, open] of [
+    ['患者の基本情報', () => openByNumber('12340', /基本情報：試験　太郎/)],
+    ['診察画面', () => openExamOf(/試験　太郎/)],
+  ] as const) {
+    for (const result of ['成功', '失敗'] as const) {
+      it(`${where}・${result}：［変わりない］の後、別の薬の［変わりない］を続けて押しても（ダブルクリックの2回目・1回ずつの速い押し）送らず、フォーカスを知らせへ移す。受けなかった押しからも1秒を数え直し、間を置いた押しは送る`, async () => {
+        const time = clock()
+        try {
+          const writes = twoDrugs(result === '成功' ? undefined : () => json({}, 500))
+          renderTab()
+          await open()
+          await waitFor(() => expect(k2().textContent).toContain('架空薬E'))
+          fireEvent.click(same('架空薬E'), { detail: 1 })
+          const text = result === '成功' ? '「架空薬E」の「変わりない」を記録しました。' : '記録できませんでした。時間をおいてもう一度操作してください。'
+          const notice = await within(k2()).findByText(text)
+          await settle()
+          expect(writes).toHaveLength(1)
+          expect(writes[0]).toContain('/entries/o-second/')
+
+          for (const detail of [2, 1, 1]) {
+            time.forward(600)
+            same('架空薬B').focus()
+            fireEvent.click(same('架空薬B'), { detail })
+            await settle()
+            expect(writes, `detail ${detail}`).toHaveLength(1)
+            expect(document.activeElement?.contains(notice), `detail ${detail}`).toBe(true)
+            expect(document.activeElement).not.toBe(document.body)
+          }
+          time.forward(1100)
+          fireEvent.click(same('架空薬B'), { detail: 1 })
+          await waitFor(() => expect(writes).toHaveLength(2))
+          expect(writes[1]).toContain('/entries/o-p-1/')
+        } finally {
+          time.restore()
+        }
+      })
+    }
+  }
+
+  it('アレルギーの札で記録した後、段が閉じて押した場所に来た他院の薬の［変わりない］にも送らない。間を置いて押した後のダブルクリックは、続けての押しと数えない。窓の中のボタンは止めない', async () => {
+    const time = clock()
+    try {
+      const writes = twoDrugs()
+      renderTab()
+      await openByNumber('12340', /基本情報：試験　太郎/)
+      await waitFor(() => expect(k2().textContent).toContain('架空薬E'))
+      fireEvent.click(within(k1()).getByRole('button', { name: '＋その他のアレルギーを記録する' }), { detail: 1 })
+      fireEvent.change(within(k1()).getByLabelText('原因（必須）'), { target: { value: '架空の実' } })
+      fireEvent.click(within(k1()).getByRole('button', { name: '記録する' }), { detail: 1 })
+      await within(k1()).findByText('その他のアレルギーを記録しました。')
+      await settle()
+      fireEvent.click(same('架空薬B'), { detail: 2 })
+      await settle()
+      expect(writes).toHaveLength(1)
+
+      time.forward(1100)
+      fireEvent.click(within(k1()).getByRole('button', { name: '直す' }), { detail: 1 })
+      fireEvent.click(within(k1()).getByRole('button', { name: '訂正を確かめる' }), { detail: 2 })
+      const dialog = await screen.findByRole('dialog')
+      fireEvent.click(within(dialog).getByRole('button', { name: '訂正する' }), { detail: 2 })
+      await waitFor(() => expect(writes).toHaveLength(2))
+    } finally {
+      time.restore()
+    }
+  })
+})

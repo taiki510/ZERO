@@ -47,6 +47,18 @@ internal sealed class AdminOperationGuard(
     }
 
     /// <summary>
+    /// 利用者を作る・再発行するときだけの勧告ロック（7.1 の2）。<see cref="LockTenantAsync"/> の後に取る。登録の口と、運用者の処理
+    /// （<see cref="AccessOperator"/>）が同じ関数で取るので、同じ利用者IDの確かめと作成は1つずつになる。
+    /// </summary>
+    internal static async Task LockNewUsersAsync(IUnitOfWork unitOfWork, TenantId tenant, CancellationToken cancellationToken)
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT pg_advisory_xact_lock(hashtextextended('access.user_account:' || @tenant, 0))", (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction);
+        command.Parameters.AddWithValue("tenant", tenant.Value.ToString());
+        await command.ExecuteScalarAsync(cancellationToken);
+    }
+
+    /// <summary>
     /// 対象と操作した人の利用者の行をロックし（7.1 の3）、操作した人が今も使える管理者で、この要求のセッションが終わっていなければ true。
     /// false なら、呼ぶ側は <see cref="DenyAsync"/> で拒否を記録して 403 を返す。待っている間に自分が止められた・職種や鍵を失った・
     /// セッションを終えられた要求を、ここで止める（2人の管理者が互いを同時に操作しても、使える管理者が1人は残る）。
@@ -80,8 +92,9 @@ internal sealed class AdminOperationGuard(
             && (u.TemporaryUntil == null || u.TemporaryUntil > now));
 
     /// <summary>
-    /// 「数える管理者」（4.2）：管理者の職種があり、無効でない利用者。停止した人、仮のパスワードの期限が切れた人、再発行を待つ人（取り込んだ人）も数える：
-    /// 数えないと、1人の管理者がほかの管理者を止める・再設定するだけで「自分しかいない」ことにできてしまう。
+    /// 「数える管理者」（4.2）：管理者の職種があり、無効でも未発行でもない利用者。停止した人、仮のパスワードの期限が切れた人、再発行を待つ人（取り込んだ人）も数える：
+    /// 数えないと、1人の管理者がほかの管理者を止める・再設定するだけで「自分しかいない」ことにできてしまう。未発行の人（登録したが、まだ一度も
+    /// 資格情報がそろっていない）は数えない：数えると、唯一の管理者が、2人目自身を「別の管理者」とされて、2人目に資格情報を渡せない。未発行に戻る道はない。
     /// </summary>
     public IQueryable<UserAccount> CountedAdmins() => CountedAdmins(db);
 
@@ -89,7 +102,7 @@ internal sealed class AdminOperationGuard(
     internal static IQueryable<UserAccount> CountedAdmins(AccessDbContext db)
     {
         var admin = StaffRoles.Name(StaffRole.Admin);
-        return db.Users.AsNoTracking().Where(u => u.UsageStatus != UsageStatuses.Disabled && db.Staff.Any(s => s.UserId == u.Id && s.Roles.Contains(admin)));
+        return db.Users.AsNoTracking().Where(u => u.UsageStatus != UsageStatuses.Disabled && u.CredentialStatus != CredentialStatuses.NotIssued && db.Staff.Any(s => s.UserId == u.Id && s.Roles.Contains(admin)));
     }
 
     /// <summary>この人のほかに、使える管理者がいるか（不変条件1：止める・無効にする・管理者の職種を外す前に確かめる）。</summary>
@@ -149,6 +162,13 @@ internal static class StaffProblems
 
     public static IResult ChangePending(Guid changeId) => Problem(
         StatusCodes.Status409Conflict, "change-pending", "同じ対象への別の申請が、承認を待っています。その申請を確かめてください。", ("changeId", changeId));
+
+    /// <summary>登録：同じ要求の番号が、違う中身か違う人の登録で使われている（6.3）。</summary>
+    public static IResult RequestIdReused() => Problem(
+        StatusCodes.Status409Conflict, "request-id-reused", "この送信の番号は、別の内容の登録で使われています。職員の一覧で登録の結果を確かめてから、入力し直してください。");
+
+    public static IResult LoginIdTaken() => Problem(
+        StatusCodes.Status409Conflict, "login-id-taken", "この利用者IDは、すでに使われています（無効にした職員の利用者IDも使えません）。別の利用者IDを入力してください。");
 
     public static IResult NotRequester() => Problem(StatusCodes.Status403Forbidden, "not-requester", "申請を取り下げられるのは、申請した人だけです。");
 
