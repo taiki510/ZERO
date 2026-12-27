@@ -190,7 +190,8 @@ describe('REQ-204：ロックで書きかけが消えたことを、別の利用
     await navigation()
     await settle()
     expect(screen.getByRole('banner').textContent).toContain(theirs.displayName)
-    nothingSaid()
+    expect(document.body.textContent).not.toMatch(/画面のロックで消えています|だるい/) // 受付一覧には、本日の受付の患者が出てよい
+    expect(screen.queryByRole('heading', { name: /開いている患者/ })).toBeNull()
     expect(reloadPage).toHaveBeenCalledTimes(1)
   })
 })

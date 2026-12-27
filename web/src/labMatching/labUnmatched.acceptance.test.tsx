@@ -2,8 +2,9 @@
 // 実装より先に、実装者とは別に qa が書いた（実装前の受入テスト）。架空のデータだけを使う。
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import App from '../App'
+import { resetBoundUser } from '../auth/http'
 import type { Session } from '../auth/session'
+import { AppWithReload } from '../auth/userSwitchKit.test'
 import * as kit from './testkit.test'
 import { birthOf, button, careReply, clerk, dietitian, field, isCount, isList, json, kept, linkHeading, main, nav, navText, numberOf, nurse, openCareTask, openList, p1, p1b, p3, press, problem, rowOf, rows, screenText, seen, serve, settle, show, squeeze, unlink, withCare, world, type World } from './testkit.test'
 
@@ -306,19 +307,26 @@ describe('REQ-602・LI-V7：継続管理の作業から開く（探している�
     expect(kept()).not.toMatch(/冬美|フユミ|0000187/)
   })
 
+  // 別の職員がログインしたときは、同じページのまま業務画面に進まず、ページを読み込み直す（session-user-match.md 4.3。#1287 で期待値が変わった）。
+  // ① 読み込み直しを1回頼み、その間、業務画面も患者も出ない。② 読み込み直しの代わりに、画面を外し、ページと利用者の結び付きを消して描き直す。
   it.each(['ロックして同じ職員が解く', 'ログアウトして別の職員がログインする'])('%s と消える（PR #1091 セキュリティ R5）', async (scene) => {
     const w = careWorld()
     const session = withCare(clerk)
     const next: Session = scene.startsWith('ロック') ? session : { ...session, userId: 'dev-clerk-02', displayName: '架空 次の人' }
+    let current = session
+    const reloadPage = vi.fn()
     const on = w.on
     w.on = (c, d) => {
-      if (c.path === '/api/auth/session') return json(session)
-      if (c.path === '/api/auth/login') return json(next)
+      if (c.path === '/api/auth/session') return json(current)
+      if (c.path === '/api/auth/login') {
+        current = next
+        return json(current)
+      }
       if (c.path.startsWith('/api/auth/')) return new Response(null, { status: 204 })
       return on?.(c, d)
     }
     serve(w)
-    render(<App />)
+    const { unmount } = render(<AppWithReload reloadPage={reloadPage} />)
     await screen.findByRole('navigation', { name: '業務の行き先' })
     await openCareTask()
     await press('照合できなかった結果を開く', main())
@@ -335,8 +343,16 @@ describe('REQ-602・LI-V7：継続管理の作業から開く（探している�
       const form = await screen.findByRole('form', { name: 'ログイン' })
       for (const [label, value] of [['医療機関コード', 'kakuu'], ['利用者ID', 'dev-clerk-02'], ['パスワード', 'dummy'], ['ワンタイムコード', '123456']] as const) fireEvent.change(within(form).getByLabelText(label), { target: { value } })
       await press('ログイン', form)
+      await waitFor(() => expect(reloadPage).toHaveBeenCalledTimes(1))
+      expect(screen.queryByRole('navigation', { name: '業務の行き先' })).toBeNull()
+      expect(screenText()).not.toMatch(/冬美|フユミ|0000187|探している患者/)
+      unmount()
+      resetBoundUser()
+      render(<AppWithReload reloadPage={reloadPage} />)
     }
     await screen.findByRole('navigation', { name: '業務の行き先' })
+    expect(screen.getByRole('banner').textContent).toContain(next.displayName)
+    expect(reloadPage).toHaveBeenCalledTimes(scene.startsWith('ロック') ? 0 : 1)
     await openList()
     expect(screenText()).not.toMatch(/探している患者/)
     expect(kept()).not.toMatch(/冬美|フユミ|0000187/)

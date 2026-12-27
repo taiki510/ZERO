@@ -21,7 +21,7 @@ namespace Zero.Api.Tests.Auth;
 [Trait("Req", "REQ-704-1")]
 public sealed class Issue1287OrderIndependenceTests : RecordsTestBase
 {
-    private const int Steps = 70;
+    private const int Steps = 180;
 
     public static TheoryData<int> Seeds => [1287, 309, 112, 2026];
 
@@ -235,7 +235,7 @@ internal sealed class Issue1287Model
     public static readonly string[] LeavesRow = [OpenPatient, RegisterPatient, CreateEncounter, CreateRecord, FinalizeRecord];
 
     /// <summary>選ばれやすさ。ログインを多めにして、入れ替わりと「また自分に戻る」を起こす。</summary>
-    private static readonly string[] Weighted = [Login, Login, Login, Login, Login, Login, Logout, Lock, .. ReadsAndWrites, .. ReadsAndWrites, CreateRecord, FinalizeRecord];
+    private static readonly string[] Weighted = [Login, Login, Login, Login, Login, Login, Login, Logout, Lock, .. ReadsAndWrites, .. ReadsAndWrites, CreateRecord, FinalizeRecord, FinalizeRecord];
 
     private readonly Dictionary<string, int> _drafts = new(StringComparer.Ordinal);
 
