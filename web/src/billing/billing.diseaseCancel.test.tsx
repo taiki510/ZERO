@@ -134,7 +134,7 @@ function fakeServer(encounterStatus: 'awaiting_billing' | 'settled', md: ReturnT
       if (url === '/api/encounters' && method === 'GET') return json({ serviceDate: '2026-12-18', serverNow, items: [row] })
       if (url === '/api/encounters/e-1')
         return json({ encounterId: 'e-1', patientId: 'p-1', serviceDate: '2026-12-18', acceptedAt, department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'first', status: encounterStatus })
-      if (url === '/api/encounters/e-1/billing-submissions' && method === 'GET') return json({ state, attempts: [visitState.lastAttempt], medicalData: md })
+      if (url === '/api/encounters/e-1/billing-submissions' && method === 'GET') return json({ correctionContentsVersion: 'ccv-1', state, attempts: [visitState.lastAttempt], medicalData: md })
       if (url === '/api/encounters/e-1/medical-data-preview') return json(preview())
       if (url === '/api/encounters/e-1/settlement') return json({ settlement: { state: 'none', inquiryId: null, inquiredAt: null, inquiredBy: null, cause: null, candidateCount: null, invoices: [], confirmation: null, allowedActions: ['inquire'] } })
       if (url === '/api/patients/p-1/receipt-system-link') return json({ externalPatientNumber: '12345', linkedAt: '2026-12-01T00:00:00Z', linkedBy: clerkStaff, verification: 'not_verified' })

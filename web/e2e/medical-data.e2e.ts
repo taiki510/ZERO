@@ -272,3 +272,82 @@ test('MD-V1・MD-V2・MD-V5：1366×660 と 1366×768 で、送る操作・依�
     await page.getByRole('button', { name: '受付一覧に戻る' }).click()
   }
 })
+
+// #1327（画面の設計の2節・5節）：［レセコンで直した］の窓。3段落になり、患者を長い氏名・カナで出しても、ボタンが画面の外へ出ない。
+// 「送った後に変わったところ」が5つ全部の状態は、本物の台帳の応答のその項目だけを差し替えて作る（受理した中途データと、受付・患者は本物）。
+// 記録の要求はサーバーに届けず、本物が返す断り（409 contents-changed）で答える（この試験では何も記録しない）。
+test('#1327・V-07（［レセコンで直した］の窓の開いた直後・記録中と、結果が分からない間の節）：1366×660 と 1366×768 で、患者・3つの段落・［やめる］・記録の操作がスクロールせずに見え、同じ場所の2度押しで2件送らず窓も開き直さない', async ({ page }) => {
+  test.setTimeout(240000)
+  await page.goto('/')
+  const v = await prepareAcceptedVisit(page, '試験 長い名前の太郎左衛門之助輔', uniqueKana('ナガイナマエノタロウザエモンノスケ'), ['架空の病名'])
+  await openBilling(page, v)
+  await sendButton(page).click()
+  await page.getByRole('dialog', { name: '中途データを送る' }).getByRole('button', { name: '中途データを送る' }).click()
+  await expect(section(page).getByText(/^中途データを送りました/)).toBeFocused()
+  await page.getByRole('button', { name: '受付一覧に戻る' }).click()
+
+  await page.route(`**/api/encounters/${v.encounterId}/billing-submissions`, async (route) => {
+    const response = await route.fetch()
+    const ledger = (await response.json()) as { state: Json }
+    const changedAfterSubmission = { parts: ['records', 'prescriptions', 'diseases', 'lab_orders', 'nutrition'], lastChangedAt: new Date().toISOString() }
+    await route.fulfill({ response, json: { ...ledger, state: { ...ledger.state, changedAfterSubmission } } })
+  })
+
+  for (const height of [660, 768]) {
+    await page.setViewportSize({ width: 1366, height })
+    const at = `1366×${height}`
+    let sent = 0
+    let release: () => void = () => undefined
+    const held = new Promise<void>((r) => (release = r))
+    await page.route('**/billing-manual-resolutions', async (route) => {
+      sent++
+      await held
+      await route.fulfill({ status: 409, contentType: 'application/problem+json', body: JSON.stringify({ type: 'urn:zero:problem:contents-changed', title: 'x', status: 409 }) })
+    })
+
+    await openBilling(page, v)
+    await section(page).getByRole('button', { name: 'レセコンで直した', exact: true }).click()
+    const d = page.getByRole('dialog')
+    const run = d.getByRole('button', { name: 'レセコンで直したと記録する' })
+    const items: [string, Locator][] = [
+      ['患者ID', d.getByText(v.number).first()],
+      ['氏名', d.getByText(v.name).first()],
+      ['生年月日と年齢', d.getByText(/1958\/04\/02（満\d+歳）/).first()],
+      ['変わったところ', d.getByText('送った後に変わったところ：診察の記録（表には出ません）、処方、病名、検査の指示、栄養指導の記録', { exact: true })],
+      ['何を記録するか', d.getByText(/^レセコンの、この受付（.+）の中途データを、画面の表の内容（\d\d:\d\d 時点）に直したと記録します。送った後に変わった印が消えます。$/)],
+      ['見比べていなければやめる', d.getByText(/^レセコンを直した後に、表の内容が変わっていることがあります。見比べていなければ、［やめる］を押して、表とレセコンを見比べてください。$/)],
+      ['やめる', d.getByRole('button', { name: 'やめる' })],
+      ['記録の操作', run],
+    ]
+    await wholeInView(items, `${at} 開いた直後`)
+
+    const box = (await run.boundingBox())!
+    const point = [box.x + box.width / 2, box.y + box.height / 2] as const
+    await page.mouse.click(...point)
+    await expect.poll(() => sent, `${at}：1回目の押しで送られる`).toBe(1)
+    await wholeInView(items.filter(([name]) => name !== '記録の操作'), `${at} 記録中`)
+    // 記録中に、同じ場所をもう一度押す。答えが返って窓が閉じた 150ms 後にも、もう一度押す
+    await page.mouse.click(...point)
+    release()
+    await expect(d).toBeHidden()
+    await page.waitForTimeout(150)
+    await page.mouse.click(...point)
+    await expect(section(page).getByText(/^表を読んだ後に ZERO の内容が変わったため、記録していません。/)).toBeVisible()
+    await expect(d, `${at}：2度押しで窓が開き直さない`).toBeHidden()
+    expect(sent, `${at}：記録の要求は1件`).toBe(1)
+
+    // 結果が分からない間：窓は閉じ、節に知らせと確かめ直しの操作が見える。新しい記録の操作は出ない
+    await page.unroute('**/billing-manual-resolutions')
+    await page.route('**/billing-manual-resolutions', (route) => route.abort('connectionreset'))
+    await section(page).getByRole('button', { name: 'レセコンで直した', exact: true }).click()
+    await run.click()
+    const retry = section(page).getByRole('button', { name: '記録されたか確かめる' })
+    await expect(retry).toBeVisible()
+    await expect(d).toBeHidden()
+    await wholeInView([['知らせ', section(page).getByText(/^記録できたかどうか確かめられませんでした。/)], ['確かめ直し', retry]], `${at} 結果が分からない間`)
+    await expect(section(page).getByRole('button', { name: 'レセコンで直した', exact: true })).toHaveCount(0)
+
+    await page.unroute('**/billing-manual-resolutions')
+    await page.getByRole('button', { name: '受付一覧に戻る' }).click()
+  }
+})

@@ -457,11 +457,14 @@ public sealed class Issue431AuthorizationAndLogTests : Issue431Base
         Assert.Equal(HttpStatusCode.Unauthorized, (await ResolveAsync(anonymous, r.EncounterId, r.PatientId, "fixed_at_receipt", md)).StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, (await CancelReceiptVisitAsync(anonymous, r.EncounterId, r.PatientId)).StatusCode);
 
+        // 「印がない」の 400（#1327）で通らないように、正しい印を付ける（#1327 の実装の前は、台帳に印がないので付けない）
+        var resolution = new JsonObject { ["patientId"] = r.PatientId, ["kind"] = "fixed_at_receipt", ["submissionId"] = md, ["idempotencyKey"] = Guid.NewGuid().ToString() };
+        if (await CurrentCorrectionVersionAsync(r.S.Clerk, r.EncounterId) is { } version) resolution[ExpectedCorrectionVersion] = version;
         var before = await Written431Async(r.S.Tenant);
         foreach (var (path, body) in new[]
         {
             ($"{Billing}/{md}/deletions", new JsonObject { ["patientId"] = r.PatientId, ["encounterId"] = r.EncounterId, ["idempotencyKey"] = Guid.NewGuid().ToString() }),
-            ($"{Enc}/{r.EncounterId}/billing-manual-resolutions", new JsonObject { ["patientId"] = r.PatientId, ["kind"] = "fixed_at_receipt", ["submissionId"] = md, ["idempotencyKey"] = Guid.NewGuid().ToString() }),
+            ($"{Enc}/{r.EncounterId}/billing-manual-resolutions", resolution),
             ($"{Enc}/{r.EncounterId}/receipt-visit-cancellations", new JsonObject { ["patientId"] = r.PatientId, ["reason"] = "架空の理由", ["idempotencyKey"] = Guid.NewGuid().ToString() }),
         })
         {

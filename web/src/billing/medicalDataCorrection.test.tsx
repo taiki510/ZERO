@@ -151,6 +151,7 @@ function scene(opts: { encounterStatus?: 'awaiting_billing' | 'settled'; md?: Md
       if (url === '/api/encounters/e-1/billing-submissions') {
         ledgerReads++
         return json({
+          correctionContentsVersion: 'ccv-1', // 職員が見た内容の印（#1327）。［レセコンで直した］の本文に入れる
           state,
           attempts: [state.lastAttempt],
           visitLink: { externalVisitRef: 'V-0001', owner: 'zero', linkedAt: '2026-12-18T01:51:00Z', linkedBy: clerkStaff },
