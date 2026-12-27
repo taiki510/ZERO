@@ -4,7 +4,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import {
-  box, candidatesRead, copyCheck, copyPost, copySourcesRead, discardPost, docPane, documentRead, earlier, finalizeDialog, finalizePost, haruko2, insert, letter, locked, openDocTab, openFinalize, openRef, openWriting, page, pause, plan, press, problem, refPane, saveButton, savePut, sheet, squeeze,
+  box, candidatesRead, copyCheck, copyPost, copySourcesRead, discardPost, docPane, documentRead, earlier, finalizeDialog, finalizePost, haruko2, insert, leaveAndEnd, letter, locked, openDocTab, openFinalize, openRef, openWriting, page, pause, plan, press, problem, refPane, saveButton, savePut, sheet, squeeze,
   start, type, unmount, checkButton, waitPage, writing, type Call, type Desk, type Doc, type Held,
 } from './documentKit.test'
 
@@ -67,11 +67,7 @@ describe.each(['成功', '失敗'] as const)('DOC-V13・HZ-006・HZ-007 前の�
   it.each(acts.filter((a) => result === '成功' || a.match !== savePut).map((a) => [a.name, a] as const))('%s：窓が開かず、画面が移らず、今の患者の欄・版が変わらない。前の患者の氏名を出さない', async (_n, a) => {
     const { desk, held } = await begin(a, [other()])
     await closeAny()
-    const leaving = openWriting('次の患者の目標', haruko2)
-    await pause(100)
-    await (result === '成功' ? held.release() : held.answer(a.refuse()))
-    await leaving
-    await pause()
+    await leaveAndEnd(() => (result === '成功' ? held.release() : held.answer(a.refuse())), '次の患者の目標')
     expect(screen.getByRole('region', { name: '開いている患者' }).textContent).toContain(haruko2.name)
     expect(writing()).toBe(true)
     expect(screen.queryByRole('dialog')).toBeNull()
@@ -95,10 +91,7 @@ describe('DOC-V13・HZ-110 捨てた書き込みの結果を、黙って消さ�
   it('確定の応答が、別の患者を開いた後に届いた：枠で知らせ、前の患者の氏名を出さない', async () => {
     const { held } = await begin(acts.find((a) => a.name === '確定')!, [other()])
     await closeAny()
-    const leaving = openWriting('次の患者の目標', haruko2)
-    await pause(100)
-    await held.release()
-    await leaving
+    await leaveAndEnd(held.release, '次の患者の目標')
     await waitPage('別の患者を開いたため、前の患者の文書の操作')
     await waitPage('前の患者の「文書」を開いて確かめてください。')
     expect(page()).not.toContain('架空春子')
@@ -136,10 +129,7 @@ describe('DOC-V13・HZ-110 捨てた書き込みの結果を、黙って消さ�
 
   it('成功した自動の保存は、知らせない', async () => {
     const { held } = await begin(acts[0]!, [other()])
-    const leaving = openWriting('次の患者の目標', haruko2)
-    await pause(100)
-    await held.release()
-    await leaving
+    await leaveAndEnd(held.release, '次の患者の目標')
     await pause()
     expect(page()).not.toContain('結果を画面に出しませんでした')
     expect(page()).not.toContain('最後の入力を保存できませんでした')

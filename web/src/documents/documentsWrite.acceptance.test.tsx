@@ -536,7 +536,7 @@ describe('HZ-006・HZ-110 操作の順番を変えても、書いた文書と入
     }
     await openWriting()
     const names = Object.keys(ops)
-    for (const name of [...Array.from({ length: 8 }, () => names[Math.floor(next() * names.length)]!), '応答を遅らせて差し込む', '患者を替える', '保存を失敗させる', '患者を替える', '差し込む', '保存する']) {
+    for (const name of [...Array.from({ length: 8 }, () => names[Math.floor(next() * names.length)]!), '打つ', '応答を遅らせて差し込む', '患者を替える', '保存を失敗させる', '患者を替える', '差し込む', '保存する']) {
       steps.push(name)
       const where = `種 ${seed}：${steps.join(' → ')}`
       await ops[name]!()

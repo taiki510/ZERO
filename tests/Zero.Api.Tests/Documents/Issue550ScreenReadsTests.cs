@@ -234,6 +234,7 @@ public sealed class Issue550ScreenReadsTests : Issue550PrintBase
         Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
         foreach (var word in new[] { DraftsName, ReviewName, w.E1 }) Assert.DoesNotContain(word, raw, StringComparison.OrdinalIgnoreCase);
         var told = await ReadAsync(await w.Doctor.GetAsync($"{Api}/{w.P1}/document-counts?accessReason=result_followup"));
+        Assert.True(told["counts"]![DraftsName] is JsonArray, $"理由を付けた件数の口の counts に {DraftsName} の並びがない");
         Assert.Equal((w.E1, 1), ((string)told["counts"]![DraftsName]![0]!["encounterId"]!, (int)told["counts"]![DraftsName]![0]!["drafts"]!)); // 理由があれば、前の受付の下書きが分かる
 
         var outside = await other.Doctor.GetAsync($"{Api}/{w.P1}/document-counts");

@@ -550,7 +550,7 @@ export const press = (name: string | RegExp, within_: HTMLElement = document.bod
 export async function openExam(p: Person = haruko): Promise<void> {
   fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
   fireEvent.click(await screen.findByRole('row', { name: new RegExp(p.name) }))
-  fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '診察画面を開く' }))
+  fireEvent.click(await within(screen.getByRole('region', { name: '選んだ行の操作' })).findByRole('button', { name: '診察画面を開く' }))
   await screen.findByRole('region', { name: '今回の指示' })
   await waitFor(() => expect(screen.getByRole('region', { name: '開いている患者' }).textContent).toContain(p.name))
   await waitFor(() => expect(orderTab(/^処方/)).toBeTruthy())
@@ -649,6 +649,19 @@ export async function openWriting(goal = '架空の今回の目標', p: Person =
 export const refPane = () => screen.getByRole('region', { name: '参照' })
 /** 前回の計画の、写す欄のチェック（見本では「行動の目標を写す」）。 */
 export const copyCheck = (label: string) => within(refPane()).queryByRole<HTMLInputElement>('checkbox', { name: new RegExp(`^${label}`) })
+/**
+ * 今の文書を離れて同じ読みの別の患者の文書を開き、止めていた応答を end で届ける。応答を待たずに移る作りなら、別の患者の文書が出た後に届ける。
+ * 書きかけの保存を待ってから移る作りなら、届くまで受付一覧が出ないので、先に届ける。
+ */
+export async function leaveAndEnd(end: () => Promise<void>, goal: string): Promise<void> {
+  fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
+  await pause(200)
+  const moved = screen.queryByRole('row', { name: new RegExp(haruko2.name) }) !== null
+  if (!moved) await end()
+  await openWriting(goal, haruko2)
+  if (moved) await end()
+  await pause()
+}
 export const saveButton = () => screen.getByRole('button', { name: '下書きを保存する' })
 export const checkButton = () => screen.getByRole('button', { name: '内容を確かめて確定する' })
 export const finalizeDialog = () => screen.queryAllByRole('dialog').find((d) => /確定する/.test(`${d.getAttribute('aria-label') ?? ''}${d.querySelector('h1, h2, h3')?.textContent ?? ''}`)) ?? null

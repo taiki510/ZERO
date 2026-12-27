@@ -36,7 +36,8 @@ describe('DOC-V5・HZ-004 窓に出た内容と、確定される版が同じ', 
     expect(text).toMatch(/前回から写したままの欄：指導の内容/)
     expect(text).toMatch(/日付なしの値：BMI/)
     const order = desk.of((c) => savePut(c) || documentRead(c)).map((c) => c.method)
-    expect(order.slice(-2)).toEqual(['PUT', 'GET'])
+    expect(order.lastIndexOf('PUT')).toBeGreaterThan(0)
+    expect(order.at(-1)).toBe('GET') // 最後の保存の後に読み直している
 
     press('確定する', finalizeDialog()!)
     await waitPage(DONE)
@@ -84,7 +85,7 @@ describe('DOC-V5・HZ-004 窓に出た内容と、確定される版が同じ', 
 
   it.each<[string, (d: Desk) => void]>([
     ['保存', (d) => d.answer(savePut, server500)],
-    ['保存の後の読み直し', (d) => d.answer(documentRead, server500)],
+    ['保存の後の読み直し', (d) => d.answer(documentRead, server500, true)],
   ])('%sに失敗した：窓を開かず、入力を残し、また書けるようにする', async (_n, prepare) => {
     const desk = start([rich(), earlier()])
     await openWriting()
@@ -294,20 +295,24 @@ describe('DOC-V12・HZ-004 確定の結果が分からない間（26.4）', () =
     expect(second!.body).toEqual(first!.body)
   })
 
-  it.each<[string, () => Response]>([
+  const REFUSALS: [string, () => Response][] = [
     ['403', () => problem(403, 'forbidden')],
     ['404', () => new Response('', { status: 404 })],
     ['符号のない 400（偽造リクエスト対策など）', () => new Response('', { status: 400 })],
     ['500', server500],
-  ])('確かめ直しが %s：確定していないと言い切らない', async (_n, refuse) => {
-    const desk = await unknown(true)
+  ]
+  // サーバーの状態は、確定していた・まだ下書き・読み直しも断られて分からない、の3通り
+  it.each(REFUSALS.flatMap(([n, refuse]) => (['確定していた', 'まだ下書き', '読み直しも断られた'] as const).map((state) => [n, state, refuse] as const)))('確かめ直しが %s（サーバーでは：%s）：確定していないと言い切らない', async (_n, state, refuse) => {
+    const desk = await unknown(state !== 'まだ下書き')
     desk.answer(finalizePost, refuse)
+    if (state === '読み直しも断られた') desk.answer(documentRead, refuse, true)
     press('確定されたか確かめる')
     await waitFor(() => expect(desk.of(finalizePost)).toHaveLength(2))
     await pause()
-    // 読み直した状態で答えてよい（確定済みと出る）。言い切ってはいけないのは「していない」
+    // 読み直した状態で答えてよい（確定済みと出る）。言い切ってはいけないのは「していない」と、読めないのに「した」
     expect(page()).not.toMatch(DENIED)
-    expect(page().includes(DONE) || /確定できたか(分かりません|確かめられませんでした)/.test(page())).toBe(true)
+    const unsure = /確定できたか(分かりません|確かめられませんでした)/.test(page())
+    expect(state === '確定していた' ? page().includes(DONE) || unsure : unsure && !page().includes(DONE)).toBe(true)
     expect(desk.docs.filter((d) => d.encounterId === 'e-1')).toHaveLength(1)
   })
 

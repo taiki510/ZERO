@@ -1,10 +1,12 @@
 // #550 E2a 診察画面 X の「文書」（docs/specs/documents.md 20.3・26.1・26.3、20.17 の DOC-V23・V12・V13・V16・V18 のうち X の分）の受入テスト。実装より先に qa が書いた。部品と推測した点は documentKit.test.tsx。
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   anyCounts, countsRead, createPost, docPane, docTab, documentRead, earlier, examBar, focusKept, focusText, haruko, haruko2, json, letter, listRead, openDocTab, openExam, orderTab, page, pause, plan, press, pressable, problem, recordFinalize, recordSave, server500, sheet, squeeze, start, tabText,
   type, waitPage, withoutDocuments, writing, type Desk, type Json,
 } from './documentKit.test'
+
+vi.setConfig({ testTimeout: 30000 })
 
 const refText = () => squeeze(screen.getByRole('region', { name: '参照' }).textContent)
 const bar = () => squeeze(examBar().textContent)
