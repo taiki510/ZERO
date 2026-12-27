@@ -1,0 +1,116 @@
+/* 患者の「予約」の札（画面AP2）と、予約を作る段（画面AP3）。札の枠は共通部品（ui/Panel）が決める。半分の幅の札に入る形にする（#820 の画面の設計3節）。 */
+.subtitle {
+  margin: var(--zero-space-2) 0 var(--zero-space-1);
+  font-size: var(--zero-font-size-heading-3);
+  line-height: var(--zero-line-height-dense);
+}
+
+.text {
+  margin: 0;
+}
+
+/* 1つのますの中の2段（日と時刻、診療科と担当医） */
+.line {
+  display: block;
+}
+
+/* 予約の多い患者・狭い画面でも、札の幅を押し広げず、表だけを横に送る。列の見出しは本体の区画でなく札の中に置く */
+.table {
+  position: relative;
+  overflow-x: auto;
+}
+
+/* 状態の印の長い文は、札の幅に合わせて折り返す */
+.table [data-mark='caution'] {
+  white-space: normal;
+}
+
+/* 選んだ予約の操作：札の中の帯。上に 2px の濃い線 */
+.band {
+  display: grid;
+  gap: var(--zero-space-1);
+  margin-top: var(--zero-space-2);
+  padding-top: var(--zero-space-2);
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+}
+
+.bandIdentity {
+  margin: 0;
+  font-weight: var(--zero-font-weight-bold);
+  line-height: var(--zero-line-height-dense);
+}
+
+.bandNote {
+  margin: 0;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2);
+  align-items: center;
+}
+
+.spacer {
+  flex: 1;
+  min-width: var(--zero-space-5);
+}
+
+/* 知らせにフォーカスを移したときの印（UI-7-3） */
+.focusable:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+/* 予約を作る段：入力の段は濃い枠で囲み、読むだけの所と見分ける */
+.create {
+  display: grid;
+  gap: var(--zero-space-3);
+  margin-bottom: var(--zero-space-3);
+  padding: var(--zero-space-2) var(--zero-space-3);
+  border: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  border-radius: var(--zero-radius-control);
+}
+
+.createTitle {
+  margin: 0;
+  font-size: var(--zero-font-size-heading-3);
+  line-height: var(--zero-line-height-dense);
+}
+
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2) var(--zero-space-4);
+  align-items: flex-start;
+}
+
+.dateField {
+  display: grid;
+  gap: var(--zero-space-1);
+  justify-items: start;
+}
+
+.guide {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2);
+  align-items: center;
+}
+
+.hint {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.memo {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sendArea {
+  min-width: 0;
+}

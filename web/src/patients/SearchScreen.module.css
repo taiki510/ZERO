@@ -1,0 +1,27 @@
+/* 検索の行（画面A）。欄の下の誤り・補足で、［探す］の位置を動かさない（上にそろえる） */
+.fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2) var(--zero-space-4);
+  align-items: flex-start;
+}
+
+/* ラベルの1行分を下げ、ボタンを欄の高さにそろえる */
+.submit {
+  padding-top: calc(var(--zero-font-size-body) * var(--zero-line-height-dense) + var(--zero-space-half));
+}
+
+.hint {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+  line-height: var(--zero-line-height-dense);
+}
+
+.error {
+  color: var(--zero-color-safety);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.count {
+  border-top: var(--zero-border-width) solid var(--zero-color-border);
+}

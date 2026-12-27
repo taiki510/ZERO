@@ -1,0 +1,86 @@
+/* 登録（画面B1・B2）。器（見出しの行・送る区画・下の帯）は PatientFrame.module.css。 */
+.fields {
+  display: grid;
+  gap: var(--zero-space-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* 1段。欄の下の誤り・補足で、隣の欄の位置を動かさない */
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-3) var(--zero-space-6);
+  align-items: flex-start;
+}
+
+.grow {
+  flex: 1 1 480px;
+  max-width: 800px;
+}
+
+.long {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.early {
+  margin: var(--zero-space-2) 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.hint {
+  margin: 0;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 候補の表の区画：見出しへフォーカスを戻しても、送った位置は動かさない */
+.candidates {
+  scroll-padding-block-start: calc(var(--zero-font-size-sub) * var(--zero-line-height-dense) + var(--zero-space-2));
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  line-height: var(--zero-line-height-dense);
+}
+
+.table th,
+.table td {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  text-align: left;
+  vertical-align: top;
+}
+
+.table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 「登録しようとしている内容」「既に登録されている患者」の見出しの行 */
+.table .group th {
+  border-top: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+}
+
+/* 1人の始まり */
+.table .first td {
+  border-top: var(--zero-border-width) solid var(--zero-color-border-strong);
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.checked {
+  display: block;
+  font-size: var(--zero-font-size-sub);
+  font-weight: var(--zero-font-weight-bold);
+}
