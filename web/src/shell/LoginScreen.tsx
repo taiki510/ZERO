@@ -1,7 +1,7 @@
 // ログイン画面（NFR-001・NFR-002 の画面側、#93・#83）。認証の処理そのものはサーバー（#83）。
 // 入力は医療機関コード・利用者ID・パスワード・ワンタイムコード（認証アプリの6桁）。
 import { Button, Notice, TextField } from '../ui'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent } from 'react'
 import { login, PasswordChangeRequiredError, type PendingUser, type Session } from '../auth/session'
 import { AuthFrame } from './AuthFrame'
 import styles from './AuthFrame.module.css'
@@ -14,9 +14,18 @@ type Props = {
   onPasswordChangeRequired?: (user: PendingUser) => void
   /** 起動時にセッションを確かめられなかったときなどの知らせ。 */
   notice?: string
+  /** 別のタブで別の利用者がログインしたため、前の画面を終えた（docs/specs/session-user-match.md 4.2）。知らせの文はどこから来ても同じ。 */
+  userSwitched?: boolean
 }
 
-export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice }: Props) {
+/** 利用者が替わったときの知らせ（文言と段落は、#1287 の【画面の設計】）。1366×660 で［ログイン］まで見える長さなので、変えるときは測り直す。 */
+const userSwitchedParagraphs = [
+  '別のタブで別の利用者がログインし、この画面は終わり、保存していない入力は消えました。',
+  'ここでログインすると、その人の画面も終わり、保存していない入力が消えます。まだ使っていれば、先に保存を頼んでください。',
+  '直前の操作（登録・確定・印刷など）は、やり直す前に済んだか確かめてください。',
+]
+
+export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice, userSwitched = false }: Props) {
   const [tenantCode, setTenantCode] = useState('')
   const [userId, setUserId] = useState('')
   const [password, setPassword] = useState('')
@@ -34,6 +43,12 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice }: Pr
   useEffect(() => {
     firstField.current?.focus()
   }, [])
+  // 知らせと誤りが両方出ると、低い画面（1366×660）では誤りの文と［ログイン］が下に切れるので、見えるまで送る。
+  // フォーカスを移した後に送る（この順に書く。useFocusAfterFailure も同じ描画の後に働く）。
+  const actionsRow = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (error !== null) actionsRow.current?.scrollIntoView?.({ block: 'nearest' })
+  }, [error])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -66,6 +81,15 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice }: Pr
     <AuthFrame productAsHeading>
       <form className={styles.card} onSubmit={(event) => void handleSubmit(event)} aria-label="ログイン">
         <h2 className={styles.subtitle}>ログイン</h2>
+        {userSwitched && (
+          <Notice kind="warning">
+            <div className={styles.paragraphs}>
+              {userSwitchedParagraphs.map((text) => (
+                <p key={text}>{text}</p>
+              ))}
+            </div>
+          </Notice>
+        )}
         {notice !== undefined && (
           // お知らせの部品は読み上げの役割を持たないので、包んで知らせる（UI-6-8）
           <div role="status">
@@ -119,7 +143,7 @@ export function LoginScreen({ onLoggedIn, onPasswordChangeRequired, notice }: Pr
           onChange={(event) => setCode(event.target.value)}
         />
         {error !== null && <Notice kind="error">{error}</Notice>}
-        <div className={styles.actions}>
+        <div className={styles.actions} ref={actionsRow}>
           <Button type="submit" variant="primary" busy={submitting} busyText="ログインしています…">
             ログイン
           </Button>
