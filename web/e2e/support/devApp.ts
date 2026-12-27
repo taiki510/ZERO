@@ -161,6 +161,9 @@ export async function loginByScreen(page: Page, userId: DevUserId = 'dev-doctor'
   await form.getByLabel('医療機関コード').fill(devTenant)
   await form.getByLabel('利用者ID').fill(actual)
   await submitWithFreshCode(form, actual, 'ログイン')
+  // 前と別の利用者がログインすると、画面はページを読み込み直す（session-user-match.md 4.3）。その途中で戻ると、続く page.goto や
+  // page.evaluate が読み込み直しとぶつかるので、業務画面の帯が出るまで待つ。
+  await page.getByRole('banner').waitFor()
   loggedInAs.set(page, actual)
 }
 
