@@ -4,6 +4,7 @@ using Npgsql;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.TenantExport;
 using static Zero.Api.Tests.TenantExport.TenantExportTestBase;
+using Issue1244Support = Zero.Api.Tests.Records.Issue1244Support;
 
 namespace Zero.Api.Tests.Documents;
 
@@ -165,11 +166,9 @@ public sealed class Issue550ReviewFixTests : Issue550Base, IAsyncLifetime
     {
         var w = await WorldAsync(catalogDrugs: true);
         var item = w.Q.Items[Weight];
-        await ReadAsync(await w.Admin.SendAsync(HttpMethod.Put, $"/api/admin/measurement-items/{item}", new JsonObject
-        {
-            ["name"] = $"体{Invisible}重", ["displayOrder"] = 50, ["active"] = true, ["rangeLow"] = null, ["rangeHigh"] = null,
-            ["expectedRevision"] = (int)await CountAsync("SELECT revision FROM records.measurement_item WHERE id = @i", ("i", Guid.Parse(item))),
-        }));
+        // 項目の名前は #1244 で変えられなくなり、見えない文字も断るようになったので、その前にできた行を管理用の接続で作る
+        await Issue1244Support.RenamedBefore1244Async(Root.Database, item, $"体{Invisible}重",
+            Guid.Parse(await Issue1244Support.TextAsync(Root.Database, "SELECT changed_by FROM records.measurement_item_change WHERE item_id = @i AND revision = 1", ("i", Guid.Parse(item)))));
         await ExecAdminAsync("UPDATE access.user_account SET display_name = display_name || @z WHERE tenant_id = @t", ("z", $"{Invisible}架"), ("t", w.Tenant));
         var weight = await PreAsync(await PreinterviewAsync(w.Q, w.P1, w.E1, (Weight, "72.5")), Weight);
         var (rx, revision) = await CreateRxOkAsync(w.Doctor, w.E1, w.P1);

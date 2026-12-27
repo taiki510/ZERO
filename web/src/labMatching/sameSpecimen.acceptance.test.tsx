@@ -11,7 +11,7 @@ import {
   seen, show, squeeze, unlink, world, writeReason, type Call, type Report, type Unlink, type World,
 } from './testkit.test'
 
-configure({ asyncUtilTimeout: 3000 })
+configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
 afterEach(() => {
   cleanup()

@@ -8,6 +8,7 @@ import type { Browser, Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
 import { appUrl, loginByScreen, restrictToApp, type DevUserId } from './support/devApp.ts'
+import { resizeAndSettle } from './support/layout.ts'
 
 test.use({ viewport: { width: 1366, height: 768 } })
 
@@ -272,19 +273,23 @@ test('V-26（処方の確定は置かない）：依頼の下書きがある診�
   const pane = orders(doctor.page).getByRole('tabpanel')
   for (const size of sizes) {
     const at = `${size.width}×${size.height}：`
-    await doctor.page.setViewportSize(size)
+    await resizeAndSettle(doctor.page, size)
     const purpose = pane.getByLabel(/依頼の目的/)
     await expect(purpose).toHaveValue('架空の目的の1行目\n架空の目的の2行目')
     // 欄の上の端から2行分の下までが画面の中にあり、覆われていない
-    const seen = await purpose.evaluate((el) => {
+    const { where, ...seen } = await purpose.evaluate((el) => {
       const r = el.getBoundingClientRect()
       const s = getComputedStyle(el)
       const line = s.lineHeight === 'normal' ? parseFloat(s.fontSize) * 1.2 : parseFloat(s.lineHeight)
       const bottom = r.top + parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop) + line * 2
       const on = (y: number) => document.elementFromPoint(r.left + 10, y) === el
-      return { inside: r.top >= 0 && bottom <= Math.min(window.innerHeight, r.bottom + 1), top: on(r.top + 3), second: on(bottom - 2) }
+      // 落ちたときに切り分けるための情報（合否には使わない）
+      const hit = document.elementFromPoint(r.left + 10, bottom - 2)
+      const buttons = [...el.closest('[role="tabpanel"]')!.querySelectorAll('button')].map((b) => `${b.textContent} 上${b.getBoundingClientRect().top.toFixed(1)}`)
+      const where = `2行目の下端 ${bottom.toFixed(1)} にあるもの：${hit === null ? 'なし' : `${hit.tagName}.${hit.className}`}、欄 上${r.top.toFixed(1)} 下${r.bottom.toFixed(1)}、ボタン ${buttons.join('・')}`
+      return { where, inside: r.top >= 0 && bottom <= Math.min(window.innerHeight, r.bottom + 1), top: on(r.top + 3), second: on(bottom - 2) }
     })
-    expect(seen, `${at}目的の欄の2行`).toEqual({ inside: true, top: true, second: true })
+    expect(seen, `${at}目的の欄の2行（${where}）`).toEqual({ inside: true, top: true, second: true })
     for (const name of ['下書きを保存する', '下書きを破棄する', '内容を確かめて確定する']) {
       const b = pane.getByRole('button', { name })
       await expectWhole(b, `${at}［${name}］`)

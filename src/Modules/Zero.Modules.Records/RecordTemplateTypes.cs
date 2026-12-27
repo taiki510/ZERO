@@ -102,14 +102,11 @@ internal static class RecordTemplateContent
     /// 1行の文字（名前・見出し・選択肢）：前後の空白がなく、空でない。制御文字（Cc）・見えない／向きを変える書式の文字（Cf）・行と段落の区切り（Zl・Zp）を拒む。
     /// </summary>
     private static bool IsValidLine(string text, int maxLength) =>
-        text.Length >= 1 && text.Length <= maxLength && text == text.Trim() && !text.EnumerateRunes().Any(IsForbidden);
+        text.Length >= 1 && text.Length <= maxLength && text == text.Trim() && !text.EnumerateRunes().Any(RecordText.IsForbidden);
 
     /// <summary>決まった文：空白だけでなく、改行（\n）のほかの上の文字を含まない。</summary>
     private static bool IsValidBody(string body) =>
-        body.Length <= MaxBodyLength && !string.IsNullOrWhiteSpace(body) && !body.EnumerateRunes().Any(r => r.Value != '\n' && IsForbidden(r));
-
-    private static bool IsForbidden(Rune rune) =>
-        Rune.GetUnicodeCategory(rune) is UnicodeCategory.Control or UnicodeCategory.Format or UnicodeCategory.LineSeparator or UnicodeCategory.ParagraphSeparator;
+        body.Length <= MaxBodyLength && !string.IsNullOrWhiteSpace(body) && !body.EnumerateRunes().Any(r => r.Value != '\n' && RecordText.IsForbidden(r));
 
     /// <summary>項目の並びの誤りの文（なければ null）。名前は <see cref="IsValidName"/> で確かめる。</summary>
     public static string? CheckItems(string target, IReadOnlyList<TemplateItemContent> items)

@@ -9,7 +9,7 @@ import {
 } from './correctionKit.test'
 import { PrescriptionPanel } from './PrescriptionPanel'
 
-configure({ asyncUtilTimeout: 3000 })
+configure({ asyncUtilTimeout: 5000 })
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)

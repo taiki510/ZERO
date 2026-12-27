@@ -161,6 +161,7 @@ internal sealed partial class RecordsPortableSection(
     /// <summary>
     /// ファイルの中だけで決まる取消・書き直しの決まり（#422、record-corrections.md 13節）を、何も書く前に確かめる：取消は記録の最新の版を指し、
     /// 書き直しの記録は、ファイルにある取消（同じ患者・同じ書き手）を指す。元の DB では起きない形なので拒む。
+    /// 測定の項目の名前と変更の履歴の照らし（#1244、preinterview.md 17.6）もここで確かめる。
     /// </summary>
     public Task ValidateAsync(IPortableReader reader, CancellationToken cancellationToken)
     {
@@ -241,6 +242,7 @@ internal sealed partial class RecordsPortableSection(
             }
         }
 
+        ValidateMeasurementItemNames(reader);
         return Task.CompletedTask;
     }
 

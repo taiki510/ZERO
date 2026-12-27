@@ -503,7 +503,7 @@ describe('11.7 の4：開いたボタンの二度押しで登録まで進まな�
     expect(go).toHaveProperty('disabled', true)
     fireEvent.click(go, { detail: 2 })
     expect(enrolls(calls)).toHaveLength(0)
-    await waitFor(() => expect(go).toHaveProperty('disabled', false), { timeout: 2000 })
+    await waitFor(() => expect(go).toHaveProperty('disabled', false))
   })
 })
 

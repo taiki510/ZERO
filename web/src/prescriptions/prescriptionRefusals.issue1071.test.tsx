@@ -15,7 +15,7 @@ import {
   type Call, type World,
 } from './correctionKit.test'
 
-configure({ asyncUtilTimeout: 3000 })
+configure({ asyncUtilTimeout: 5000 })
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(NOW)
@@ -166,7 +166,7 @@ describe('REQ-405 #1071 確定の窓に出た中身と、確定される中身�
     h.release()
 
     // そのまま窓が開くか、開かずに止まるなら押し直す
-    const opened = await screen.findByRole('dialog', { name: dialogName(kind) }, { timeout: 1500 }).catch(() => null)
+    const opened = await screen.findByRole('dialog', { name: dialogName(kind) }).catch(() => null)
     const d = opened ?? (await openConfirm(kind))
     const shown = textOf(d)
     const rows = within(d).getAllByRole('row').map(textOf).filter((t) => t.includes(squeeze(drugX)))

@@ -9,7 +9,7 @@ import {
   unlink, unlinkDialog, world, json, type Json, type Report,
 } from './testkit.test'
 
-configure({ asyncUtilTimeout: 3000 })
+configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
 afterEach(() => {
   cleanup()

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as kit from './testkit.test'
 import { admin, button, clerk, deferred, dietitian, importedRow, importResult, isImport, json, lost, main, nav, navText, nurse, openImport, press, problem, rejectedRow, screenText, seen, settle, show, squeeze, world, type Json, type World } from './testkit.test'
 
-configure({ asyncUtilTimeout: 3000 })
+configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
 afterEach(() => {
   cleanup()

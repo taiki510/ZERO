@@ -112,7 +112,7 @@ internal sealed partial class RecordsDbContext
     }
 }
 
-/// <summary>測定の項目（医療機関ごと。5.2）。単位・桁・符号・種類は書き換えない（所有者のトリガーが拒む）。行は消さない。</summary>
+/// <summary>測定の項目（医療機関ごと。5.2）。名前・単位・桁・符号・種類は書き換えない（所有者のトリガーが拒む。名前は #1244、ADR-0066）。行は消さない。</summary>
 internal sealed class MeasurementItemRow : ITenantScoped
 {
     public MeasurementItemId Id { get; set; }
