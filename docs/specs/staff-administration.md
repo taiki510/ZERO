@@ -1161,6 +1161,23 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 | 取り込みで、無効化・戻しの申請の版番号を、4.3 の `stale` と同じ条件で照らす（14節） | `Issue84ApprovalImportRulesTests.SA14_SA70_*` |
 | 取り込みの規則の符号 | `Issue84ApprovalImportRulesTests`、`tenant-export.md` 34節 |
 
+### 21.3 実装Cの受入テストで決めたこと
+
+設計に書いていなかった細部を、受入テスト（実装より先に書いた試験）で次のとおりに決めた。実装で合わないと分かったら、試験とこの表を一緒に直す（試験の中身はテスト担当が直す）。
+
+| 決めたこと | 理由 | 試験 |
+| --- | --- | --- |
+| 登録の 201・200 の `change` は、申請の1件（`GET /api/admin/staff-changes/{id}`）と同じ形。承認待ちなら `approversAvailable` も入れる | 登録も申請を作るので、承認できる人がいないこと（SA-17）が、202 の口と同じように分かる必要がある | `Issue84RegistrationTests.SA21_a_registered_person_…`・`SA12_the_first_role_…` |
+| 送り直しの「同じ中身」は、利用者ID・氏名・職種（並びは問わない）・**理由**を、整えた後の値で比べる。200 には、その時点の申請の状態を入れる | `requestId` は1回の送信の印。職種の申請の送り直し（21.2。理由は比べない）と違い、画面が中身を変えて送るなら新しい `requestId` を作る | `….SA22_sending_the_same_registration_again_…`・`….SA22_the_same_request_id_with_other_contents_…` |
+| 氏名の40文字は、Unicode の符号位置で数える（補助面の漢字も1文字） | DB の `char_length`・取り込みの数え方と同じにする。符号単位（UTF-16）で数えると、同じ見た目の長さの氏名で、通る人と通らない人が出る | `….SA22_a_name_of_exactly_forty_characters_…` |
+| `second_factor_change` の列は `id`・`user_id`・`kind`・`changed_by`・`identity_verification_method`・`changed_at`。`kind` は `enrolled`（鍵のない人への登録。解除の後も含む）・`re_enrolled`（鍵のある人への登録）・`removed` | 5.8 は中身だけを決めていた | `Issue84SecondFactorVerificationTests`・`Issue84RegistrationDatabaseTests.SA25_…` |
+| 外す鍵がないときの解除は、記録を残さない | 今の監査と同じ（何も変わらない） | `….SA25_enrolling_replacing_and_removing_…` |
+| 職員のない利用者を拒むトリガー（5.7）は、SQLSTATE `23514`（check_violation）で、コミットのときに拒む | ほかの CHECK と同じ扱いにし、試験が理由まで照らせるようにする | `….SA20_a_user_without_a_member_of_staff_…` |
+| `not_issued` で、パスワードと鍵の両方がある行も CHECK で拒む | `awaiting_reissue` と同じ。`active` にする処理が抜けたら、そこで止まる | `….SA21_the_credential_status_…` |
+
+- **`credentialRevision` の上限の往復の限界**：取り込みは版を1つ進めるので、上限（1,000,000,000）ちょうどの書き出しは1回だけ入り、入れた先からの次の書き出しは `value.out_of_range` で拒まれる。上限をどこに置いても、ちょうどの値では同じになる。操作では届かない値なので限界として認め、`Issue84RegistrationExportTests.SA70_the_largest_accepted_credential_revision_…` で固定した。
+- 運用者のコマンドが鍵を出すとき（`--create-initial-admin`・`--reissue-imported-admin`、実装Dの `--recover-admin`）に `second_factor_change` に行を足すかは、決めていない（5.8 は運用者の行を許すが、登録には本人確認の方法が必須で、今のコマンドは方法を受け取らない）。実装Cでは、API の操作だけを試す。
+
 ## 22. 未決事項・別のチケットの候補
 
 1. **氏名の変更**（結婚・入力の誤り）。変えると過去の記録の書き手の表示も変わり、別人に見せかけられる。氏名の版を持つ設計が要る。それまでは、登録の誤りは無効化して登録し直す（利用者IDは別のものになる。医師コードは 15節の手順で移す）。

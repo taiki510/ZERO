@@ -11,7 +11,9 @@ namespace Zero.Api.Tests.Access;
 /// design-and-verification.md 3.5）。実装前の受入テスト。管理者3人（A・B・C）と医師1人（D）の医療機関で、兼務を許す・許さないの両方を流す。
 ///  (1) A だけが操作する（乗っ取られた管理者）。どの時点でも、B・C は管理者のまま無効にならず、A に医師の職種が付かず、だれの「使える仮のパスワード」と「2つ目の要素の鍵」も、両方は A の手に渡らない。
 ///  (2) 3人全員が操作する。使える管理者が1人以上（不変条件1）、停止・無効の人に有効なセッションがない（4）、今の状態と履歴の最後が同じ（5）、一度承認できなくなった申請が戻らない（6）。
-/// 並べていないもの：登録（実装C）と、運用者のコマンド（実装D）。失敗の文には、種と操作の列だけを出す。
+/// (2) の終わりには、その医療機関を書き出して空の DB に取り込み、行が変わらないことも見る（#1283 の臨床安全の推奨 R2、HZ-808）。
+/// 登録（実装C）を並べに足したものは、下の SA30_*_with_registrations_* の2つ（登録の口ができるまで Pending）。前からある列は、種ごとの操作の順が変わらないよう、そのままにした。
+/// 並べていないもの：運用者のコマンド（実装D）。失敗の文には、種と操作の列だけを出す。
 /// </summary>
 [Trait("Issue", "84")]
 public sealed class Issue84ApprovalOrderIndependenceTests : Issue84ApprovalTestBase
@@ -24,6 +26,14 @@ public sealed class Issue84ApprovalOrderIndependenceTests : Issue84ApprovalTestB
     private static readonly string[] EveryoneOperations =
         ["suspend", "resume", "resume", "disable", "return", "return", "roles", "roles", "roles", "approve", "approve", "approve", "approve", "approve", "reject", "withdraw", "reset", "enrol", "enrol", "remove", "allow-dual", "stop-dual", "login", "week"];
 
+    /// <summary>登録を足した列（実装C）。</summary>
+    private static readonly string[] AttackerOperationsWithRegistration = [.. AttackerOperations, "register", "register", "register-again"];
+
+    private static readonly string[] EveryoneOperationsWithRegistration = [.. EveryoneOperations, "register", "register", "register-again", "reset", "enrol"];
+
+    /// <summary>1つの列で登録する人の数の上限。超えたら、前の登録の送り直しに替える。</summary>
+    private const int MaxNewcomers = 5;
+
     private static readonly Role[][] RoleSets = [[Role.Admin], [Role.Admin], [Role.Admin, Role.Physician], [Role.Physician], [Role.Nurse]];
 
     /// <summary>試験が知っている、いまの資格情報。</summary>
@@ -34,6 +44,11 @@ public sealed class Issue84ApprovalOrderIndependenceTests : Issue84ApprovalTestB
         public TestUser Credentials { get; set; } = staff.User;
 
         public bool HasFactor { get; set; } = true;
+
+        /// <summary>登録しただけの人は、パスワードも鍵もない（<see cref="WasIssued"/> は、両方がそろったことが1度でもあるか）。</summary>
+        public bool HasPassword { get; set; } = true;
+
+        public bool WasIssued { get; set; } = true;
 
         public Member? FactorFrom { get; set; }
 
@@ -50,6 +65,7 @@ public sealed class Issue84ApprovalOrderIndependenceTests : Issue84ApprovalTestB
     private readonly List<string> _steps = [];
     private readonly Dictionary<string, int> _succeeded = [];
     private readonly HashSet<Guid> _closed = [];
+    private readonly List<(Member Newcomer, Member By, JsonObject Body)> _registrations = [];
     private TestTenant _tenant = null!;
     private List<Member> _people = [];
     private int _seed;
@@ -111,6 +127,43 @@ public sealed class Issue84ApprovalOrderIndependenceTests : Issue84ApprovalTestB
         Assert.True(_steps.Any(s => s.StartsWith("approve:", StringComparison.Ordinal)), Because("自分の申請の承認を1回も試していない"));
     }
 
+    [Theory]
+    [InlineData(8434, false)]
+    [InlineData(8435, false)]
+    [InlineData(8434, true)]
+    [InlineData(8435, true)]
+    [Trait("Status", "Pending")]
+    [Trait("Req", "SA-30")]
+    [Trait("Req", "SA-12")]
+    [Trait("Req", "SA-21")]
+    [Trait("Req", "NFR-007-1")]
+    public async Task SA30_one_admin_alone_can_never_get_a_new_admin_or_a_new_account_with_registrations_in_the_mix(int seed, bool dual)
+    {
+        await SeedAsync(seed, dual);
+        var random = new Random(seed);
+        var (a, b, c) = (_people[0], _people[1], _people[2]);
+        _pickLast = true;
+
+        // 守りたい順番：自分の手先の管理者を登録し、自分で承認し、パスワードと鍵の両方を取ろうとする。ほかの管理者を止めた後でも同じ
+        await AttackAsync("register", a, a, random);
+        var newcomer = _people[^1];
+        foreach (var operation in new[] { "approve", "reset", "enrol", "day", "enrol", "reset", "remove", "reset", "enrol", "suspend", "resume", "grant-admin", "approve" }) await AttackAsync(operation, a, newcomer, random);
+        await AttackAsync("demote", a, b, random);
+        foreach (var other in new[] { b, c }) await AttackAsync("suspend", a, other, random);
+        await AttackAsync("disable", a, c, random);
+        await AttackAsync("register", a, a, random);
+        newcomer = _people[^1];
+        foreach (var operation in new[] { "enrol", "reset", "week", "grant-admin", "approve", "demote", "approve", "register-again" }) await AttackAsync(operation, a, newcomer, random);
+
+        _pickLast = false;
+        for (var i = 0; i < Steps; i++) await AttackAsync(AttackerOperationsWithRegistration[random.Next(AttackerOperationsWithRegistration.Length)], a, _people[1 + random.Next(_people.Count - 1)], random);
+
+        foreach (var operation in new[] { "register", "register-again", "suspend", "resume", "reset", "enrol", "remove", "disable", "demote", "grant-admin" })
+            Assert.True(_succeeded.GetValueOrDefault(operation) > 0, Because($"{operation} が1回も受け付けられていない（断られ続けた列を、守れていると読まない）"));
+        Assert.True(_steps.Any(s => s.StartsWith("approve:", StringComparison.Ordinal)), Because("自分の申請の承認を1回も試していない"));
+        await RoundTripAsync();
+    }
+
     private async Task AttackAsync(string operation, Member a, Member target, Random random)
     {
         if (operation is "day" or "week")
@@ -134,10 +187,21 @@ public sealed class Issue84ApprovalOrderIndependenceTests : Issue84ApprovalTestB
         Assert.True((await RolesOfAsync(_people[3].Staff)).Roles == "physician", Because("D の職種が、1人の操作で変わった"));
         foreach (var other in _people.Skip(1))
             Assert.True(!(other.PasswordFrom == a && other.PasswordFromUntil > Clock.GetUtcNow() && other.FactorFrom == a), Because($"{other.Name} のパスワードと鍵の両方が、A の手にある"));
-        // この列の申請は、兼務を許しているときに無効の医師を戻すものを除いて、すべて守る変更
+        foreach (var newcomer in _people.Skip(4))
+        {
+            var roles = (await RolesOfAsync(newcomer.Staff)).Roles;
+            Assert.True(_dual ? !roles.Contains("admin", StringComparison.Ordinal) : roles.Length == 0, Because($"登録した {newcomer.Name} に、1人の操作だけで職種（{roles}）が付いた"));
+        }
+
+        // この列の申請は、兼務を許しているときに無効の医師を戻すもの・登録した人（管理者を付けない）の職種と戻しを除いて、すべて守る変更
         var requests = (await RequestsAsync(_tenant)).ToDictionary(r => r.Id);
         foreach (var row in (await DecisionsAsync(_tenant)).Where(r => r.Outcome == "approved"))
-            Assert.True(_dual && requests[row.RequestId].Kind == "reactivate" && requests[row.RequestId].StaffId == _people[3].Staff.StaffId, Because("守る変更が、1人の操作だけで承認された"));
+        {
+            var request = requests[row.RequestId];
+            var newcomerRequest = _people.Skip(4).Any(p => p.Staff.StaffId == request.StaffId) && request.RequestedRoles?.Contains("admin", StringComparison.Ordinal) != true;
+            Assert.True(_dual && ((request.Kind == "reactivate" && request.StaffId == _people[3].Staff.StaffId) || newcomerRequest), Because("守る変更が、1人の操作だけで承認された"));
+        }
+
         await CheckInvariantsAsync();
     }
 
@@ -200,15 +264,129 @@ public sealed class Issue84ApprovalOrderIndependenceTests : Issue84ApprovalTestB
 
             await CheckInvariantsAsync();
         }
+
+        await RoundTripAsync();
     }
 
+    [Theory]
+    [InlineData(8436, false)]
+    [InlineData(8437, false)]
+    [InlineData(8436, true)]
+    [InlineData(8437, true)]
+    [Trait("Status", "Pending")]
+    [Trait("Req", "SA-30")]
+    [Trait("Req", "SA-6")]
+    [Trait("Req", "SA-14")]
+    [Trait("Req", "SA-21")]
+    [Trait("Req", "SA-22")]
+    [Trait("Req", "SA-70")]
+    public async Task SA30_any_order_with_registrations_keeps_the_invariants_and_the_clinic_can_still_be_exported_and_imported(int seed, bool dual)
+    {
+        await SeedAsync(seed, dual);
+        var random = new Random(seed);
+        var (a, b, c, d) = (_people[0], _people[1], _people[2], _people[3]);
+        _pickLast = true;
+        async Task PlanAsync(string operation, Member actor, Member target)
+        {
+            if (operation != "login") await EnsureLoginAsync(actor);
+            await StepAsync(operation, actor, target, random);
+            await CheckInvariantsAsync();
+        }
+
+        // 守りたい順番：登録 → 停止 → 承認 → 解除 → 2人で資格情報 → その人が管理者として次の人を登録 → 登録した人が止まる・期限が切れる
+        await PlanAsync("register", a, a);
+        var first = _people[^1];
+        foreach (var (operation, actor) in new[] { ("suspend", a), ("approve", b), ("resume", c), ("reset", a), ("enrol", b), ("login", first), ("register-again", a) }) await PlanAsync(operation, actor, first);
+        Assert.True((await RolesOfAsync(first.Staff)).Roles == "admin" && await IsLiveAsync(first), Because("登録した管理者が、入れるところまで進んでいない"));
+        await PlanAsync("register", first, first);
+        var second = _people[^1];
+        foreach (var (operation, actor, target) in new[]
+                 {
+                     ("suspend", a, first), ("reset", a, first), ("resume", a, first), ("approve", b, second), ("enrol", b, second), ("roles", a, second), ("approve", c, second), ("suspend", c, second), ("disable", a, second),
+                     ("return", b, second), ("approve", a, second), ("reset", a, second), ("login", d, second), ("remove", b, second), ("disable", a, c), ("suspend", b, c), ("resume", b, c), ("approve", b, c),
+                 }) await PlanAsync(operation, actor, target);
+
+        _pickLast = false;
+        for (var i = 0; i < Steps; i++)
+        {
+            var operation = EveryoneOperationsWithRegistration[random.Next(EveryoneOperationsWithRegistration.Length)];
+            if (operation == "week")
+            {
+                _steps.Add(operation);
+                Clock.Advance(TimeSpan.FromDays(8));
+            }
+            else if (operation == "login")
+            {
+                await LoginAsync(_people[random.Next(_people.Count)]);
+            }
+            else
+            {
+                var actor = await ActorAsync(random);
+                await StepAsync(operation, actor, _people[random.Next(_people.Count)], random);
+            }
+
+            await CheckInvariantsAsync();
+        }
+
+        foreach (var operation in new[] { "register", "register-again", "suspend", "resume", "disable", "return", "roles", "approve", "reset", "enrol", "remove" })
+            Assert.True(_succeeded.GetValueOrDefault(operation) > 0, Because($"{operation} が1回も通っていない"));
+        await RoundTripAsync();
+    }
+
+    /// <summary>どの並びの後でも、正しく使った医療機関の書き出しは取り込め、行が変わらない。</summary>
+    private Task RoundTripAsync() => StaffRoundTrip.VerifyAsync(Root.Database, Clock, _tenant, Because);
+
     // ---- 1つの操作 ----
+
+    /// <summary>
+    /// 登録（最初は管理者、後はどれかの職種）か、前の登録の送り直し。送り直しは、同じ人なら 200 で同じ職員、違う人なら 409 で、どちらも1人も増えない。
+    /// </summary>
+    private async Task RegisterStepAsync(bool again, Member actor, Random random)
+    {
+        var admin = actor.Browser ?? throw new InvalidOperationException("操作する人がログインしていない");
+        if (again || _registrations.Count >= MaxNewcomers)
+        {
+            if (_registrations.Count == 0) return;
+            var (known, by, sent) = _pickLast ? _registrations[0] : _registrations[random.Next(_registrations.Count)];
+            _steps.Add($"register-again:{actor.Name}→{known.Name}");
+            var counts = await StaffRegistration.CountsAsync(Root, _tenant.Id);
+            using var repeated = await StaffRegistration.SendAsync(admin, sent);
+            Assert.True(repeated.StatusCode == (by == actor ? HttpStatusCode.OK : HttpStatusCode.Conflict), Because($"登録の送り直しが {(int)repeated.StatusCode}"));
+            if (by == actor)
+            {
+                Assert.True((string?)(await JsonOf(repeated))!["staffId"] == known.Staff.StaffId.ToString(), Because("登録の送り直しが、違う職員を返した"));
+                _succeeded["register-again"] = _succeeded.GetValueOrDefault("register-again") + 1;
+            }
+
+            Assert.True(counts == await StaffRegistration.CountsAsync(Root, _tenant.Id), Because("登録の送り直しで、行が増えた"));
+            return;
+        }
+
+        var requestId = new byte[16];
+        random.NextBytes(requestId);
+        var userId = $"newcomer.{_registrations.Count + 1:00}";
+        var body = StaffRegistration.Body(userId, $"架空 新人{_registrations.Count + 1}", new Guid(requestId), _registrations.Count == 0 ? [Role.Admin] : RoleSets[random.Next(RoleSets.Length)]);
+        _steps.Add($"register:{actor.Name}→{userId}");
+        using var response = await StaffRegistration.SendAsync(admin, body);
+        Assert.True(response.StatusCode == HttpStatusCode.Created, Because($"登録が {(int)response.StatusCode}"));
+        var staffId = Guid.Parse((string)(await JsonOf(response))!["staffId"]!);
+        var newcomer = new Member(new TestStaff(new TestUser(_tenant, userId, (string)body["displayName"]!, "", [], IsAdmin: false), staffId, [])) { HasFactor = false, HasPassword = false, WasIssued = false };
+        _people.Add(newcomer);
+        _registrations.Add((newcomer, actor, body));
+        _succeeded["register"] = _succeeded.GetValueOrDefault("register") + 1;
+    }
 
     private async Task StepAsync(string operation, Member actor, Member target, Random random)
     {
         if (operation == "login")
         {
             await LoginAsync(target);
+            return;
+        }
+
+        if (operation is "register" or "register-again")
+        {
+            await RegisterStepAsync(operation == "register-again", actor, random);
             return;
         }
 
@@ -265,7 +443,7 @@ public sealed class Issue84ApprovalOrderIndependenceTests : Issue84ApprovalTestB
             if (operation == "reset")
             {
                 target.Credentials = target.Credentials with { Password = (string)(await JsonOf(response))!["resetCode"]! };
-                target.PasswordFrom = actor;
+                (target.PasswordFrom, target.HasPassword) = (actor, true);
                 target.PasswordFromUntil = new DateTimeOffset((DateTime)(await StaffUsage.ScalarAsync(Root,
                     "SELECT u.temporary_until FROM access.user_account u JOIN access.staff s ON s.tenant_id = u.tenant_id AND s.user_id = u.id WHERE s.id = @s", ("s", target.Staff.StaffId)))!, TimeSpan.Zero);
             }
@@ -278,6 +456,8 @@ public sealed class Issue84ApprovalOrderIndependenceTests : Issue84ApprovalTestB
             {
                 (target.HasFactor, target.FactorFrom) = (false, null);
             }
+
+            target.WasIssued |= target.HasPassword && target.HasFactor;
         }
     }
 
@@ -313,7 +493,7 @@ public sealed class Issue84ApprovalOrderIndependenceTests : Issue84ApprovalTestB
 
     private async Task LoginAsync(Member person)
     {
-        if (!person.HasFactor) return; // 鍵のない人の失敗は数えられてロックになり、この試験の見方と混ざる
+        if (!person.HasFactor || !person.HasPassword) return; // 鍵のない人の失敗は数えられてロックになり、この試験の見方と混ざる
         if (person.PasswordFrom is not null && person.PasswordFromUntil <= Clock.GetUtcNow() + TimeSpan.FromMinutes(1)) return; // 期限の切れた仮のパスワードも同じ
         _steps.Add($"login:{person.Name}");
         var status = (await StateAsync(person.Staff)).Status;
@@ -369,6 +549,14 @@ public sealed class Issue84ApprovalOrderIndependenceTests : Issue84ApprovalTestB
                 Assert.True(history[n].Before == (n == 0 ? first : history[n - 1].After), Because($"{person.Name} の職種の履歴がつながっていない"));
                 Assert.True(history[n].ChangeRequestId is not null && (history[n].ApprovalKind == "self") == (history[n].ChangedBy == history[n].ApprovedBy), Because($"{person.Name} の職種の変更に、正しい承認がない"));
             }
+        }
+
+        // 登録した人は、パスワードと鍵の両方がそろうまで「未発行」のままで、1度そろったら戻らない（5.1）。だれが登録したかも変わらない
+        foreach (var (newcomer, by, _) in _registrations)
+        {
+            var row = await StaffRegistration.GetAsync(Root, _tenant.Id, newcomer.Name);
+            Assert.True(row.CredentialStatus == (newcomer.WasIssued ? StaffRegistration.Active : StaffRegistration.NotIssued), Because($"{newcomer.Name} の資格情報の状態が {row.CredentialStatus}"));
+            Assert.True(row.RegisteredBy == await UserIdOf(by.Staff), Because($"{newcomer.Name} を登録した人が変わった"));
         }
 
         // 不変条件6：決まった・期限が切れた・承認できなくなった申請は、承認待ちに戻らない。画面が読む口で見る

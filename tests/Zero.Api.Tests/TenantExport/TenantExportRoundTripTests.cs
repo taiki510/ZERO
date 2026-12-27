@@ -1001,7 +1001,7 @@ public sealed partial class TenantExportRoundTripTests : TenantExportTestBase
         using var reset = await admin1.PostAsync(AuthApi.AdminResetPassword(physicianId), new { identityVerificationMethod = "窓口で確認（試験）" });
         Assert.Equal(HttpStatusCode.OK, reset.StatusCode);
         var resetCode = (await JsonOf(reset))!["resetCode"]!.GetValue<string>();
-        using var enrol = await admin2.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + physicianId, new { });
+        using var enrol = await admin2.SendAsync(HttpMethod.Put, AuthApi.EnrollSecondFactor + "/" + physicianId, AuthApi.EnrollSecondFactorBody);
         Assert.Equal(HttpStatusCode.OK, enrol.StatusCode);
         var secret = Base32Decode((string)(await JsonOf(enrol))!["secret"]!);
         var physician = target.NewBrowser();
