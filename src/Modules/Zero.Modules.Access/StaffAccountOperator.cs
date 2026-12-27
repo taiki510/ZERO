@@ -254,6 +254,7 @@ internal static class StaffAccountOperator
     /// </summary>
     private static async Task<T> RunAsync<T>(string ownerConnectionString, TenantId tenant, bool locked, Func<Work, Task<T>> work, CancellationToken cancellationToken)
     {
+        Work? state = null;
         try
         {
             await using var services = AccessOperator.OwnerServices(ownerConnectionString);
@@ -273,7 +274,7 @@ internal static class StaffAccountOperator
             }
 
             // 時刻はロックの後に読む（履歴の順と時刻の順をそろえる。7.1）。
-            var state = new Work(
+            state = new Work(
                 scope.ServiceProvider.GetRequiredService<AccessDbContext>(), unitOfWork, scope.ServiceProvider.GetRequiredService<IAuditRecorder>(), tenant, TimeProvider.System.GetUtcNow(), locked);
             var result = await work(state);
             if (!state.Committed)
@@ -289,8 +290,10 @@ internal static class StaffAccountOperator
         }
         catch (Exception ex) when (ex is DbUpdateException or NpgsqlException)
         {
-            var state = ((ex as PostgresException) ?? (ex.InnerException as PostgresException))?.SqlState;
-            throw new InvalidOperationException($"DB の処理に失敗しました（{(state is null ? "接続の失敗" : "SQLSTATE " + state)}）。何も変えていません。時間をおいて、もう一度使ってください。", ex);
+            var code = ((ex as PostgresException) ?? (ex.InnerException as PostgresException))?.SqlState;
+            throw new InvalidOperationException(
+                $"DB の処理に失敗しました（{(code is null ? "接続の失敗" : "SQLSTATE " + code)}）。"
+                + (state is { Committed: true } ? "変更は済んでいます。職員の今の状態を確かめてください。" : "何も変えていません。時間をおいて、もう一度使ってください。"), ex);
         }
     }
 
