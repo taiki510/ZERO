@@ -107,12 +107,29 @@ type Sent = { url: string; body: Record<string, unknown> }
 /** POST の応答を、送られた順に返す（足りなければ最後のものを繰り返す）。'network' は通信の失敗。 */
 type Reply = Response | 'network'
 
+type Gate = { readonly wait: Promise<void>; readonly open: () => void }
+const gate = (): Gate => {
+  let open: () => void = () => undefined
+  const wait = new Promise<void>((resolve) => (open = resolve))
+  return { wait, open }
+}
+type Live = {
+  md: ReturnType<typeof medicalData>
+  state: ReturnType<typeof visitState>
+  version: string | null
+  diseaseName: string
+  ledgerGate: Gate | null
+  previewGates: Gate[]
+  readonly reads: string[]
+}
+
 function scene(opts: { encounterStatus?: 'awaiting_billing' | 'settled'; md?: Md; changed?: boolean; blockers?: unknown[] | 'unreadable'; replies?: (() => Reply)[] }) {
   const sent: Sent[] = []
   let ledgerReads = 0
   const replies = opts.replies ?? [() => json({})]
-  const state = visitState(opts.changed ?? true)
-  const md = medicalData(opts.md ?? {})
+  /** 途中で変えられる値（次の応答から効く）。gates は、下見の応答を呼ばれた順に待たせる。reads は台帳・下見の要求と応答の順。 */
+  const live: Live = { md: medicalData(opts.md ?? {}), state: visitState(opts.changed ?? true), version: 'ccv-1', diseaseName: '架空病名', ledgerGate: null, previewGates: [], reads: [] }
+  const { md, state } = live
   const status = opts.encounterStatus ?? 'awaiting_billing'
   const row = {
     encounterId: 'e-1',
@@ -150,8 +167,12 @@ function scene(opts: { encounterStatus?: 'awaiting_billing' | 'settled'; md?: Md
         return json({ encounterId: 'e-1', patientId: 'p-1', serviceDate: '2026-12-18', acceptedAt, department: { id: 'dep-1', code: '01', name: '内科' }, attendingPhysician: doctor, visitKind: 'first', status })
       if (url === '/api/encounters/e-1/billing-submissions') {
         ledgerReads++
+        live.reads.push('台帳を頼む')
+        if (live.ledgerGate !== null) await live.ledgerGate.wait
+        live.reads.push('台帳が届く')
+        const { md, state } = live
         return json({
-          correctionContentsVersion: 'ccv-1', // 職員が見た内容の印（#1327）。［レセコンで直した］の本文に入れる
+          correctionContentsVersion: live.version, // 職員が見た内容の印（#1327）。［レセコンで直した］の本文に入れる
           state,
           attempts: [state.lastAttempt],
           visitLink: { externalVisitRef: 'V-0001', owner: 'zero', linkedAt: '2026-12-18T01:51:00Z', linkedBy: clerkStaff },
@@ -163,7 +184,10 @@ function scene(opts: { encounterStatus?: 'awaiting_billing' | 'settled'; md?: Md
       if (url === '/api/encounters/e-1/medical-data-preview') {
         if (opts.blockers === 'unreadable') throw new TypeError('Failed to fetch')
         const blockers = opts.blockers ?? []
-        return json(preview({ blockers, contentsVersion: blockers.length === 0 ? 'cv-1' : null }))
+        live.reads.push('下見を頼む')
+        const name = live.diseaseName // 頼んだ時点の内容（待たせている間に変わった分は入らない）
+        await live.previewGates.shift()?.wait
+        return json(preview({ diseases: [{ ...preview().diseases[0], name }], blockers, contentsVersion: blockers.length === 0 ? 'cv-1' : null }))
       }
       if (url === '/api/encounters/e-1/settlement') return json({ settlement: { state: 'none', inquiryId: null, inquiredAt: null, inquiredBy: null, cause: null, candidateCount: null, invoices: [], confirmation: null, allowedActions: ['inquire'] } })
       if (url === '/api/patients/p-1/receipt-system-link') return json({ externalPatientNumber: '12345', linkedAt: '2026-12-01T00:00:00Z', linkedBy: clerkStaff, verification: 'not_verified' })
@@ -171,7 +195,7 @@ function scene(opts: { encounterStatus?: 'awaiting_billing' | 'settled'; md?: Md
       return new Response('', { status: 404 })
     }),
   )
-  return { sent, ledgerReads: () => ledgerReads }
+  return { sent, live, ledgerReads: () => ledgerReads }
 }
 
 const clerk: Session = {
@@ -476,5 +500,112 @@ describe('BL-5・14.16：結果が分からないとき・二重に送らない�
     expect(s.sent).toHaveLength(1)
     await act(async () => release(json({})))
     await screen.findByText(/中途データの削除を送りました/)
+  })
+})
+
+describe('#1327：［レセコンで直した］を、職員が見た内容と照らす（実装の試験。受入テストは correctionContentsVersion.acceptance.test.tsx）', () => {
+  const button = (name: string) => screen.queryByRole('button', { name })
+  const reread = async () => {
+    await waitFor(() => expect(button('状態を読み直す')?.getAttribute('aria-disabled')).not.toBe('true'))
+    fireEvent.click(screen.getByRole('button', { name: '状態を読み直す' }))
+  }
+  const run = async () => {
+    fireEvent.click(await ready('レセコンで直した'))
+    return within(await dialog()).getByRole('button', { name: 'レセコンで直したと記録する' })
+  }
+  const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 50)))
+
+  // 逆の順（下見が先・並行）だと、その間に訂正が入ったとき、古い表と新しい印の組になり、見ていない内容が照らしを通る（HZ-111）
+  it('読みの順：開いたときも読み直しでも、台帳が届いてから下見を頼む。下見を読み終えるまで［レセコンで直した］を押せない', async () => {
+    const { live } = scene({})
+    live.ledgerGate = gate()
+    const first = gate()
+    live.previewGates.push(first)
+    render(<Workspace session={clerk} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
+    fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
+    fireEvent.click(await screen.findByRole('row', { name: /架空\s太郎/ }))
+    fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '会計連携を開く' }))
+    await waitFor(() => expect(live.reads).toEqual(['台帳を頼む']))
+    await settle()
+    expect(live.reads).toEqual(['台帳を頼む'])
+    await act(async () => live.ledgerGate!.open())
+    await waitFor(() => expect(live.reads).toEqual(['台帳を頼む', '台帳が届く', '下見を頼む']))
+    expect(await screen.findByRole('button', { name: 'レセコンで直した' })).toHaveProperty('disabled', true)
+    await act(async () => first.open())
+    await ready('レセコンで直した')
+
+    // 読み直し：台帳の印だけが新しい間（表は前のまま）は押せない
+    live.ledgerGate = gate()
+    const second = gate()
+    live.previewGates.push(second)
+    live.reads.length = 0
+    live.version = 'ccv-2'
+    await reread()
+    await waitFor(() => expect(live.reads).toEqual(['台帳を頼む']))
+    await settle()
+    expect(live.reads).toEqual(['台帳を頼む'])
+    await act(async () => live.ledgerGate!.open())
+    await waitFor(() => expect(live.reads).toEqual(['台帳を頼む', '台帳が届く', '下見を頼む']))
+    await settle()
+    expect(screen.getByRole('button', { name: 'レセコンで直した' })).toHaveProperty('disabled', true)
+    await act(async () => second.open())
+    await ready('レセコンで直した')
+  })
+
+  it.each(['accepted_with_warning', 'partial'])('409 の後に印が消え、中途データが %s でも、足した内容をレセコンから消すよう書く（追記の2節）', async (status) => {
+    const s = scene({
+      replies: [
+        () => {
+          s.live.version = 'ccv-2'
+          s.live.state = visitState(false)
+          s.live.md = medicalData({ status, cancelledDiseaseCount: 0 })
+          return problem(409, 'contents-changed')
+        },
+      ],
+    })
+    await openBilling()
+    fireEvent.click(await run())
+    const text =
+      '表を読んだ後に ZERO の内容が変わったため、記録していません。今の内容の表とレセコンを見比べ、違うところをレセコンで直してください。レセコンを直したときに足した内容が今の表になければ、レセコンから消してください。「送った後に変わった」の印は消えたので、直した後の記録は要りません。'
+    await waitFor(() => expect(norm(screen.getByRole('alert'))).toBe(`エラー${text}`))
+    expect(button('レセコンで直した')).toBeNull()
+    expect(s.sent).toHaveLength(1)
+  })
+
+  it('窓を開いた後に始まった読み直しの下見が、409 の後に届いても、前の表を出さない', async () => {
+    const s = scene({ replies: [() => problem(409, 'contents-changed')] })
+    await openBilling()
+    const record = await run()
+    const [late, next] = [gate(), gate()]
+    s.live.previewGates.push(late, next)
+    await reread() // 窓の後ろの読み直し：台帳は届き、下見が待たされている
+    await waitFor(() => expect(s.live.reads.at(-1)).toBe('下見を頼む'))
+    s.live.diseaseName = '架空の今の病名'
+    s.live.version = 'ccv-2'
+    s.live.ledgerGate = gate()
+    fireEvent.click(record)
+    await waitFor(() => expect(s.sent).toHaveLength(1))
+    expect(s.sent[0].body.expectedCorrectionContentsVersion).toBe('ccv-1')
+    await act(async () => late.open())
+    await settle()
+    const section = screen.getByRole('region', { name: /^3\. 中途データ/ })
+    expect(within(section).queryByRole('table')).toBeNull()
+    expect(norm(section)).toContain('中途データの内容を読み込んでいます…')
+    await act(async () => s.live.ledgerGate!.open())
+    await act(async () => next.open())
+    expect(norm(await within(section).findByRole('table'))).toContain('架空の今の病名')
+    await ready('レセコンで直した')
+  })
+
+  it('台帳の印だけを読めないときは、押せない理由と次の手を出し、読み直せたら押せる', async () => {
+    const s = scene({})
+    s.live.version = null
+    const section = await openBilling()
+    await waitFor(() => expect(norm(section)).toContain('中途データの状態を一部読めないため、押せません。［状態を読み直す］を押してください。'))
+    expect(screen.getByRole('button', { name: 'レセコンで直した' })).toHaveProperty('disabled', true)
+    s.live.version = 'ccv-1'
+    await reread()
+    await ready('レセコンで直した')
+    expect(norm(section)).not.toContain('押せません')
   })
 })
