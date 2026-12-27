@@ -53,6 +53,9 @@ internal sealed class RequestBody
         return new RequestBody(properties, errors);
     }
 
+    /// <summary>その項目が本文にあるか（null でも、あれば true）。</summary>
+    public bool Contains(string name) => _properties.ContainsKey(name);
+
     public bool Has(string name) => _properties.TryGetValue(name, out var value) && value.ValueKind != JsonValueKind.Null;
 
     public JsonElement? Element(string name) => _properties.TryGetValue(name, out var value) && value.ValueKind != JsonValueKind.Null ? value : null;

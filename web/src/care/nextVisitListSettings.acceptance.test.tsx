@@ -241,9 +241,13 @@ describe('6節 設定：次回の目安の日数のカード', () => {
     await card(guideTitle).findByText('今の値を読み込んでいます…')
     expect(card(guideTitle).queryByText(/今の値：/)).toBeNull()
     expect(save(guideTitle).disabled).toBe(true)
+    // 窓を閉じた後の見出しへの移動は、描画の後の効果で起きる。済む前に別の欄へ移ると、後から見出しに戻る（#714）
+    await waitFor(() => expect(document.activeElement).toBe(card(guideTitle).getByRole('heading', { name: guideTitle })))
     reason(labTitle).focus()
     await act(async () => slow.resolve(undefined))
     await card(guideTitle).findByText(/この設定は、先に変更されています/)
+    // 読み直しの後の効果まで流してから、フォーカスを奪っていないことを確かめる
+    await act(async () => {})
     expect(current(guideTitle)).toBe('今の値：21日（第2版）')
     expect(days(guideTitle).value).toBe('28')
     expect(document.activeElement).toBe(reason(labTitle))
