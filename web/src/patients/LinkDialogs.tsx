@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from 'react'
 import { addIdentityLink, removeIdentityLink, searchPatients, staffName, type IdentityLink, type IdentityRow, type PatientDetail } from './api'
 import { formatBirth, formatDateTime, formatPatientNumber, normalizePatientNumberInput, sexLabels } from './format'
 import { rowMarks, useFailureText } from './env'
-import { Dialog, Notice, PatientNumber } from '../ui'
+import { Button, Dialog, DialogActions, DialogBody, DialogCannot, DialogPatient, Notice, PatientNumber, TextArea, TextField } from '../ui'
+import styles from './PatientScreen.module.css'
 
 type AddProps = {
   patient: PatientDetail
@@ -95,109 +96,109 @@ export function AddLinkDialog({ patient, onClose, onDone }: AddProps) {
 
   return (
     <Dialog title="同一人物の疑いの印を付ける" onCancel={onClose} initialFocus={inputRef}>
-      {suggestions.length > 0 && (
-        <div>
-          <p>同じカナ・生年月日の患者：</p>
-          {suggestions.map((s) => (
-            <button
-              key={s.patientId}
-              type="button"
-              onClick={() => {
-                setNumber(s.patientNumber)
-                setOther(null)
-              }}
-            >
-              患者ID {formatPatientNumber(s.patientNumber)}（{s.name}）を入れる
-            </button>
-          ))}
+      <DialogPatient name={patient.name} nameKana={patient.nameKana} patientNumber={formatPatientNumber(patient.patientNumber)} birth={formatBirth(patient.birthDate, patient.age)} sex={sexLabels[patient.sex]} label="この患者" />
+      <DialogBody label="相手の患者と理由">
+        {suggestions.length > 0 && (
+          <div>
+            <p>同じカナ・生年月日の患者：</p>
+            <div className={styles.actions}>
+              {suggestions.map((s) => (
+                <Button
+                  key={s.patientId}
+                  onClick={() => {
+                    setNumber(s.patientNumber)
+                    setOther(null)
+                  }}
+                >
+                  患者ID {formatPatientNumber(s.patientNumber)}（{s.name}）を入れる
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className={styles.lookup}>
+          <TextField
+            label="相手の患者ID"
+            numeric
+            size={10}
+            ref={inputRef}
+            value={number}
+            error={fieldError}
+            onChange={(e) => {
+              setNumber(e.target.value)
+              setOther(null)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                e.preventDefault()
+                void show()
+              }
+            }}
+          />
+          <span className={styles.lookupButton}>
+            <Button onClick={() => void show()}>表示する</Button>
+          </span>
         </div>
-      )}
-      <div className="form-row">
-        <label htmlFor="link-number">相手の患者ID</label>
-        <input
-          id="link-number"
-          ref={inputRef}
-          className="id-input"
-          value={number}
-          onChange={(e) => {
-            setNumber(e.target.value)
-            setOther(null)
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-              e.preventDefault()
-              void show()
-            }
-          }}
-        />
-        <button type="button" onClick={() => void show()}>
-          表示する
-        </button>
-        {fieldError !== null && <span className="field-error">{fieldError}</span>}
-      </div>
-      {other !== null && (
-        <table className="compare-table">
-          <thead>
-            <tr>
-              <th scope="col" />
-              <th scope="col">この患者</th>
-              <th scope="col">相手</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <th scope="row">患者ID</th>
-              <td>
-                <PatientNumber value={patient.patientNumber} />
-              </td>
-              <td>
-                <PatientNumber value={other.patientNumber} />
-              </td>
-            </tr>
-            <tr>
-              <th scope="row">氏名</th>
-              <td>{patient.name}</td>
-              <td>{other.name}</td>
-            </tr>
-            <tr>
-              <th scope="row">カナ</th>
-              <td>{patient.nameKana}</td>
-              <td>{other.nameKana}</td>
-            </tr>
-            <tr>
-              <th scope="row">生年月日</th>
-              <td>{formatBirth(patient.birthDate, patient.age)}</td>
-              <td>{formatBirth(other.birthDate, other.age)}</td>
-            </tr>
-            <tr>
-              <th scope="row">性別</th>
-              <td>{sexLabels[patient.sex]}</td>
-              <td>{sexLabels[other.sex]}</td>
-            </tr>
-            <tr>
-              <th scope="row">印</th>
-              <td>{rowMarks({ hasSameKana: patient.hasSameKana, hasActiveIdentityLink: patient.identityLinks.length > 0 })}</td>
-              <td>{rowMarks(other)}</td>
-            </tr>
-          </tbody>
-        </table>
-      )}
-      <div className="form-row">
-        <label htmlFor="link-reason">理由*</label>
-        <textarea id="link-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
-      </div>
-      <p>印を付けても、記録・受付・アレルギーなどはどちらにも移りません。</p>
-      {blocked !== null && <p className="field-hint">{blocked}</p>}
+        {other !== null && (
+          <table className={styles.table}>
+            <thead>
+              <tr>
+                <th scope="col" />
+                <th scope="col">この患者</th>
+                <th scope="col">相手</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">患者ID</th>
+                <td>
+                  <PatientNumber value={patient.patientNumber} />
+                </td>
+                <td>
+                  <PatientNumber value={other.patientNumber} />
+                </td>
+              </tr>
+              <tr>
+                <th scope="row">氏名</th>
+                <td>{patient.name}</td>
+                <td>{other.name}</td>
+              </tr>
+              <tr>
+                <th scope="row">カナ</th>
+                <td>{patient.nameKana}</td>
+                <td>{other.nameKana}</td>
+              </tr>
+              <tr>
+                <th scope="row">生年月日</th>
+                <td>{formatBirth(patient.birthDate, patient.age)}</td>
+                <td>{formatBirth(other.birthDate, other.age)}</td>
+              </tr>
+              <tr>
+                <th scope="row">性別</th>
+                <td>{sexLabels[patient.sex]}</td>
+                <td>{sexLabels[other.sex]}</td>
+              </tr>
+              <tr>
+                <th scope="row">印</th>
+                <td>{rowMarks({ hasSameKana: patient.hasSameKana, hasActiveIdentityLink: patient.identityLinks.length > 0 })}</td>
+                <td>{rowMarks(other)}</td>
+              </tr>
+            </tbody>
+          </table>
+        )}
+        <TextArea label="理由*" fill value={reason} onChange={(e) => setReason(e.target.value)} />
+        <p>印を付けても、記録・受付・アレルギーなどはどちらにも移りません。</p>
+      </DialogBody>
       {error !== null && <Notice kind="error">{error}</Notice>}
-      <div className="dialog-actions">
-        <button type="button" onClick={onClose}>
-          やめる
-        </button>
-        <span className="spacer" />
-        <button type="button" className="danger" disabled={blocked !== null || sending} onClick={() => void submit()}>
-          {sending ? '印を付けています…' : '印を付ける'}
-        </button>
-      </div>
+      {blocked !== null && <DialogCannot>{blocked}</DialogCannot>}
+      <DialogActions
+        cancel={<Button onClick={onClose}>やめる</Button>}
+        action={
+          <Button variant="heavy" disabled={blocked !== null} busy={sending} busyText="印を付けています…" onClick={() => void submit()}>
+            印を付ける
+          </Button>
+        }
+      />
     </Dialog>
   )
 }
@@ -243,62 +244,65 @@ export function RemoveLinkDialog({ patient, link, onClose, onDone }: RemoveProps
   // 相手の otherPatient には年齢と印がないので、両方とも年齢と「印」の行を出さない（4.8節）。
   return (
     <Dialog title="同一人物の疑いの印を外す" onCancel={onClose} initialFocus={cancelRef}>
-      <table className="compare-table">
-        <thead>
-          <tr>
-            <th scope="col" />
-            <th scope="col">この患者</th>
-            <th scope="col">相手</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <th scope="row">患者ID</th>
-            <td>
-              <PatientNumber value={patient.patientNumber} />
-            </td>
-            <td>{o ? <PatientNumber value={o.patientNumber} /> : '―'}</td>
-          </tr>
-          <tr>
-            <th scope="row">氏名</th>
-            <td>{patient.name}</td>
-            <td>{o?.name ?? '―'}</td>
-          </tr>
-          <tr>
-            <th scope="row">カナ</th>
-            <td>{patient.nameKana}</td>
-            <td>{o?.nameKana ?? '―'}</td>
-          </tr>
-          <tr>
-            <th scope="row">生年月日</th>
-            <td>{formatBirth(patient.birthDate)}</td>
-            <td>{o ? formatBirth(o.birthDate) : '―'}</td>
-          </tr>
-          <tr>
-            <th scope="row">性別</th>
-            <td>{sexLabels[patient.sex]}</td>
-            <td>{o ? sexLabels[o.sex] : '―'}</td>
-          </tr>
-        </tbody>
-      </table>
-      <p>
-        付けた職員：{staffName(link.createdBy)}（{formatDateTime(link.createdAt)}）　付けた理由：{link.reason}
-      </p>
-      <div className="form-row">
-        <label htmlFor="unlink-reason">外す理由*</label>
-        <textarea id="unlink-reason" value={reason} onChange={(e) => setReason(e.target.value)} />
-      </div>
-      {reason.trim() === '' && <p className="field-hint">外す理由を入れてください。</p>}
+      <DialogPatient name={patient.name} nameKana={patient.nameKana} patientNumber={formatPatientNumber(patient.patientNumber)} birth={formatBirth(patient.birthDate, patient.age)} sex={sexLabels[patient.sex]} label="この患者" />
+      <DialogBody label="印の2人と理由">
+        <table className={styles.table}>
+          <thead>
+            <tr>
+              <th scope="col" />
+              <th scope="col">この患者</th>
+              <th scope="col">相手</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">患者ID</th>
+              <td>
+                <PatientNumber value={patient.patientNumber} />
+              </td>
+              <td>{o ? <PatientNumber value={o.patientNumber} /> : '―'}</td>
+            </tr>
+            <tr>
+              <th scope="row">氏名</th>
+              <td>{patient.name}</td>
+              <td>{o?.name ?? '―'}</td>
+            </tr>
+            <tr>
+              <th scope="row">カナ</th>
+              <td>{patient.nameKana}</td>
+              <td>{o?.nameKana ?? '―'}</td>
+            </tr>
+            <tr>
+              <th scope="row">生年月日</th>
+              <td>{formatBirth(patient.birthDate)}</td>
+              <td>{o ? formatBirth(o.birthDate) : '―'}</td>
+            </tr>
+            <tr>
+              <th scope="row">性別</th>
+              <td>{sexLabels[patient.sex]}</td>
+              <td>{o ? sexLabels[o.sex] : '―'}</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          付けた職員：{staffName(link.createdBy)}（{formatDateTime(link.createdAt)}）　付けた理由：{link.reason}
+        </p>
+        <TextArea label="外す理由*" fill value={reason} onChange={(e) => setReason(e.target.value)} />
+      </DialogBody>
       {error !== null && <Notice kind="error">{error}</Notice>}
-      <div className="dialog-actions">
-        <button type="button" ref={cancelRef} onClick={onClose}>
-          やめる
-        </button>
-        <span className="spacer" />
-        <button type="button" className="danger" disabled={reason.trim() === '' || sending} onClick={() => void submit()}>
-          {sending ? '印を外しています…' : '印を外す'}
-        </button>
-      </div>
+      {reason.trim() === '' && <DialogCannot>外す理由を入れてください。</DialogCannot>}
+      <DialogActions
+        cancel={
+          <Button ref={cancelRef} onClick={onClose}>
+            やめる
+          </Button>
+        }
+        action={
+          <Button variant="heavy" disabled={reason.trim() === ''} busy={sending} busyText="印を外しています…" onClick={() => void submit()}>
+            印を外す
+          </Button>
+        }
+      />
     </Dialog>
   )
 }

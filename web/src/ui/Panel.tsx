@@ -15,6 +15,10 @@ type Props = {
   variant?: 'pane' | 'card' | 'today'
   /** 下書きの面（破線の枠と下書きの地）。見出しの横に「下書き」の文字を必ず出す（UI-4-1。地の色だけで表さない）。 */
   draft?: boolean
+  /** 見出しのすぐ横に置く補足（どの患者のものか、何時の時点の内容か）。見出しの文字には入れず、枠の名前（読み上げ）には含める。 */
+  titleNote?: ReactNode
+  /** 見出しの id（帯2など、枠の外からこの見出しへ移すとき）。省けば作る。 */
+  headingId?: string
   /** 見出しの右に置く、その枠の操作。 */
   actions?: ReactNode
   /** 操作の結果が出たとき、見出しへフォーカスを移す画面が渡す（UI-6-5・7-6）。渡すと、見出しにフォーカスを置けるようになる（Tab の止まりは増えない）。 */
@@ -23,15 +27,22 @@ type Props = {
 }
 
 /** 区切りの枠。入力欄・ボタン・表は、地（bg）の上でなくこの枠（surface）の上に置く（2.7節）。 */
-export function Panel({ title, level = 2, variant = 'pane', draft = false, actions, headingRef, children }: Props) {
-  const id = useId()
+export function Panel({ title, level = 2, variant = 'pane', draft = false, titleNote, headingId, actions, headingRef, children }: Props) {
+  const made = useId()
+  const id = headingId ?? made
+  const noteId = `${made}-note`
   const Heading = level === 2 ? 'h2' : 'h3'
   return (
-    <section aria-labelledby={id} className={[styles.panel, styles[variant], draft ? styles.draft : ''].filter(Boolean).join(' ')}>
+    <section aria-labelledby={titleNote === undefined ? id : `${id} ${noteId}`} className={[styles.panel, styles[variant], draft ? styles.draft : ''].filter(Boolean).join(' ')}>
       <div className={styles.head}>
-        <Heading id={id} ref={headingRef} tabIndex={headingRef !== undefined ? -1 : undefined} className={styles.title}>
+        <Heading id={id} ref={headingRef} tabIndex={headingRef !== undefined || headingId !== undefined ? -1 : undefined} className={styles.title}>
           {title}
         </Heading>
+        {titleNote !== undefined && (
+          <span id={noteId} className={styles.note}>
+            {titleNote}
+          </span>
+        )}
         {draft && <StateLabel kind="draft" />}
         {actions !== undefined && (
           <>

@@ -6,8 +6,10 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useHasPermission } from '../../auth/permissions'
 import { UnauthorizedError } from '../../auth/session'
 import { ForbiddenError, NetworkError, type ApiResult, type PatientId } from '../api'
-import { formatDate, formatPatientNumber } from '../format'
-import { Dialog, Notice } from '../../ui'
+import { formatBirth, formatDate, formatPatientNumber, sexLabels, type Sex } from '../format'
+import { Button, Dialog, DialogActions, DialogBody, DialogPatient, Mark, Notice, Panel, SelectField, TextArea, TextField, ZeroLook } from '../../ui'
+import { Choice, Choices } from '../Choices'
+import { takesPress } from '../pressGuard'
 import {
   allergySources,
   categoryLabels,
@@ -38,8 +40,23 @@ import {
 } from './api'
 import { medicalStatusLine, tokyoDateTime } from './text'
 import { hhmm, type ReadView } from './useBackgroundRead'
+import styles from './Sections.module.css'
 
-type Who = { readonly patientId: PatientId; readonly name: string; readonly patientNumber: string; readonly accessReason: string | null }
+type Who = {
+  readonly patientId: PatientId
+  readonly name: string
+  readonly patientNumber: string
+  readonly accessReason: string | null
+  /** 確かめの窓の患者の枠に出す、残りの識別情報（開いている患者の詳細の値）。 */
+  readonly identity?: { readonly nameKana: string; readonly birthDate: string; readonly age: number; readonly sex: Sex }
+}
+
+/** 確かめの窓の患者の枠（5.9節の2。UI-5-1）。 */
+function WhoFrame({ who }: { who: Who }) {
+  if (who.identity === undefined) return null
+  const { nameKana, birthDate, age, sex } = who.identity
+  return <DialogPatient name={who.name} nameKana={nameKana} patientNumber={formatPatientNumber(who.patientNumber)} birth={formatBirth(birthDate, age)} sex={sexLabels[sex]} />
+}
 
 const staffName = (s: { displayName: string | null }) => s.displayName ?? '（職員）'
 
@@ -81,13 +98,87 @@ const noInputs: DialogInputs = { reason: '', ended: '', source: '' }
 /** 409 で閉じたダイアログの入力を、同じ操作の対象（件・分類）のダイアログを開き直したときに戻すための鍵。 */
 type Kept = { readonly key: string; readonly inputs: DialogInputs }
 
-/** 知らせを出したら、知らせにフォーカスを置く（13.7節。ダイアログを閉じて元の要素が無くなったとき。UI-7-6）。 */
-function useFocusOnNotice(message: { kind: 'done' | 'error'; text: string; focus?: boolean } | null) {
-  const ref = useRef<HTMLDivElement>(null)
+type SectionMessage = { kind: 'done' | 'error'; text: string; focus?: boolean }
+
+/** 続けての押しを受けない範囲：この節の2枚の札。片方の結果で段や窓が閉じると、もう片方のボタンが押した場所に来ることがある。 */
+const guardedCards = ['allergy-title', 'medical-title'].map((id) => `section[aria-labelledby~="${id}"]`).join(', ')
+
+/**
+ * 記録の結果の知らせ（札の先頭）を、押した場所から見えるようにする（UI-6-9・UI-4-7・UI-7-6。#820）。成功でも失敗でも同じ。
+ * - フォーカスが body に落ちていれば、知らせへ移す。focus の付いた知らせ（409 で窓を閉じた。13.7節）は、いつも移す。
+ * - フォーカスが、押したボタンか窓を開いたボタンに残っていれば、フォーカスは動かさず、知らせが見える所まで送る。
+ * - ほかの所へ移っていれば（待つ間に別の欄を書き始めた、知らせの後に次の段や窓を開いたなど）、何もしない。
+ * 知らせを出した直後と、読み直した結果が届いた後（押したボタンのあった行が消える・描き直される）の両方で見る。窓が開いている間は、閉じるまで待つ。
+ *
+ * 結果が届くと、画面を送る・段や窓が閉じることで、押した場所に別の件のボタンが来る。続けて押した2回目で別の件に記録しないよう、
+ * 結果が届いた直後と、送った・読み直した直後は、2枚の札のボタンの続けての押しを受けない（UI-5-6・HZ-406。pressGuard.ts）。
+ * 受けなかったら、フォーカスを知らせへ移す（押したボタンに残すと、続く Enter・Space で別の件に記録される）。
+ */
+function useNoticeInSight(message: SectionMessage | null, dialogOpen: boolean, formOpen: boolean, view: unknown) {
+  const noticeRef = useRef<HTMLDivElement>(null)
+  /** 操作を始めたボタン（窓から送る操作では、窓を開いたボタン）。 */
+  const origin = useRef<Element | null>(null)
+  /** 結果が届いた・画面を送った時刻。 */
+  const shiftedAt = useRef<number | null>(null)
+  const handled = useRef<{ message: SectionMessage; view: unknown; formOpen: boolean; seen: boolean; done: boolean } | null>(null)
   useEffect(() => {
-    if (message?.focus === true) ref.current?.focus()
-  }, [message])
-  return ref
+    if (message === null) {
+      handled.current = null
+      return
+    }
+    const first = handled.current?.message !== message
+    if (first) handled.current = { message, view, formOpen, seen: false, done: false }
+    const now = handled.current
+    const notice = noticeRef.current
+    if (now === null || now.done || notice === null) return
+    // 知らせを見せた後に、次の段か窓を開いた：そこから引き離さない
+    if (now.seen && (dialogOpen || (formOpen && !now.formOpen))) now.done = true
+    if (dialogOpen || now.done) return
+    now.seen = true
+    shiftedAt.current = performance.now()
+    const at = document.activeElement
+    if ((first && message.focus === true) || at === null || at === document.body) notice.focus({ preventScroll: true })
+    if (notice.contains(document.activeElement) || at === origin.current) notice.scrollIntoView?.({ block: 'nearest' })
+    if (view !== now.view) now.done = true
+  }, [message, dialogOpen, formOpen, view])
+  useEffect(() => {
+    const onClick = (e: MouseEvent) => {
+      const button = e.target instanceof Element ? e.target.closest('button') : null
+      // 確かめの窓は札の中に描かれるが、窓の中のボタンは動かないので対象にしない
+      if (button === null || button.closest('[role="dialog"]') !== null || button.closest(guardedCards) === null) return
+      if (takesPress(shiftedAt, e.detail)) {
+        // 間を置いて押した：そこからのダブルクリックを、前の結果の続きと数えない
+        if (e.detail !== 0) shiftedAt.current = null
+        return
+      }
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      noticeRef.current?.focus({ preventScroll: true })
+    }
+    // 画面の部品より先に受けて止める
+    document.addEventListener('click', onClick, true)
+    return () => document.removeEventListener('click', onClick, true)
+  }, [])
+  const markOrigin = () => {
+    origin.current = document.activeElement
+  }
+  /** 結果が届いたとき、描き直す前に呼ぶ（描き直してから知らせを見せるまでの間の押しも受けない）。 */
+  const markResult = () => {
+    shiftedAt.current = performance.now()
+  }
+  return { noticeRef, markOrigin, markResult }
+}
+
+/** 1件ごとの操作。［取り消す］は重い操作の形で右端に置き、よく使う操作から 24px 以上離す（折れて次の段に落ちても同じ。UI-2-6・VD-4-2）。 */
+function EntryActions({ onRetract, children }: { onRetract: () => void; children: ReactNode }) {
+  return (
+    <div className={styles.entryActions}>
+      <span className={styles.usual}>{children}</span>
+      <Button variant="heavy" className={styles.retract} onClick={onRetract}>
+        取り消す
+      </Button>
+    </div>
+  )
 }
 
 /** 書き込みを送り、結果を Outcome にする。401 は onUnauthorized、通信の失敗は「分からない」として扱う。 */
@@ -107,16 +198,16 @@ async function send(run: () => Promise<ApiResult<WriteMeta>>, onUnauthorized: ()
   }
 }
 
-function SourceSelect({ id, value, onChange, sources }: { id: string; value: string; onChange: (v: string) => void; sources: readonly string[] }) {
+function SourceSelect({ value, onChange, sources }: { value: string; onChange: (v: string) => void; sources: readonly string[] }) {
   return (
-    <select id={id} value={value} onChange={(e) => onChange(e.target.value)}>
+    <SelectField label="出どころ（必須）" value={value} onChange={(e) => onChange(e.target.value)}>
       <option value="">選んでください</option>
       {sources.map((s) => (
         <option key={s} value={s}>
           {sourceLabels[s]}
         </option>
       ))}
-    </select>
+    </SelectField>
   )
 }
 
@@ -129,28 +220,29 @@ function NoneLine({ none, withLastChecked }: { none: NoneConfirmation; withLastC
   )
 }
 
-/** 読めない・読み直せていないときに節の中身の代わりに出す（13.9）。 */
-/** 節の見出しの隣に出す対象の患者（UI-3-7）。見出し（h2）には入れず、節の名前（aria-labelledby）には含める。
+/** 節の見出しの隣に出す対象の患者（UI-3-7）と、読んだ時刻。見出し（h2）には入れず、節の名前（aria-labelledby）には含める。
  * 患者画面の見出し（h1）と同じ「患者ID」の見出しを増やさないため。 */
-function SectionWho({ id, who }: { id: string; who: Who }) {
+function SectionWho({ who, readAt }: { who: Who; readAt: string | null }) {
   return (
-    <span id={id} className="background-who">
-      ：{who.name}（患者ID {formatPatientNumber(who.patientNumber)}）
+    <span className={styles.who}>
+      {who.name}（患者ID {formatPatientNumber(who.patientNumber)}）{readAt !== null && <span className={styles.time}>（{readAt} 時点）</span>}
     </span>
   )
 }
 
+/** 読めない・読み直せていないときに節の中身の代わりに出す（13.9）。 */
 function Unreadable({ title, view, onReread }: { title: string; view: ReadView<unknown>; onReread: () => void }) {
-  if (view.phase === 'loading') return <p role="status">{title}を読み込んでいます…</p>
+  if (view.phase === 'loading')
+    return (
+      <p role="status" className={styles.text}>
+        {title}を読み込んでいます…
+      </p>
+    )
   const text = view.phase === 'stale' ? `読み直せていません（最後に読めたのは ${hhmm(view.lastReadAt)}）` : '読み込めなかった（記録がないのではない）'
   return (
-    <div className="notice notice-error" role="alert">
-      <strong className="notice-label">エラー：</strong>
-      {title}：{text}
-      <button type="button" onClick={onReread}>
-        読み直す
-      </button>
-    </div>
+    <Notice kind="error">
+      {title}：{text} <Button onClick={onReread}>読み直す</Button>
+    </Notice>
   )
 }
 
@@ -177,7 +269,7 @@ function HistoryList({ items, groupLabel }: { items: readonly HistoryItem[]; gro
   }
   if (items.length === 0) return <p>履歴はありません。</p>
   return (
-    <ul className="background-history">
+    <ul className={styles.history}>
       {items.map((h, i) => (
         <li key={i}>
           {tokyoDateTime(h.recordedAt)}　{staffName(h.recordedBy)}　［{groupLabel(h.group)}］{kindText(h)}
@@ -202,15 +294,18 @@ export function AllergySection({
   onWritten,
   onReread,
   onUnauthorized,
-  headingRef,
+  onEditingChange,
 }: {
   who: Who
   view: ReadView<Allergies>
   onWritten: () => void
   onReread: () => void
   onUnauthorized: () => void
-  headingRef?: React.RefObject<HTMLHeadingElement | null>
+  /** 記録・訂正の段を開いているか（開いている間は、画面の主な操作をその段の1つだけにする。VD-2-1）。 */
+  onEditingChange?: (editing: boolean) => void
 }) {
+  /** 帯2のアレルギーの印から、この見出しへフォーカスを移す（見出しにフォーカスを置けるようにする）。 */
+  const headingRef = useRef<HTMLHeadingElement>(null)
   const canRecord = useHasPermission('allergy.record')
   const canFood = useHasPermission('allergy.record.food')
   const canWrite = (c: Category) => (c === 'food' ? canFood : canRecord)
@@ -218,8 +313,8 @@ export function AllergySection({
   const [editing, setEditing] = useState<{ category: Category; entry: AllergyEntry; cause: string; symptom: string } | null>(null)
   const [dialog, setDialog] = useState<AllergyDialog | null>(null)
   const [kept, setKept] = useState<Kept | null>(null)
-  const [message, setMessage] = useState<{ kind: 'done' | 'error'; text: string; focus?: boolean } | null>(null)
-  const noticeRef = useFocusOnNotice(message)
+  const [message, setMessage] = useState<SectionMessage | null>(null)
+  const { noticeRef, markOrigin, markResult } = useNoticeInSight(message, dialog !== null, adding !== null || editing !== null, view)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState<readonly HistoryItem[] | 'loading' | 'failed' | null>(null)
@@ -227,9 +322,11 @@ export function AllergySection({
   /** fromDialog：確かめのダイアログから送ったときの、ダイアログの鍵と入力。409 ならダイアログを閉じて入力を残す（13.7節）。 */
   const run = async (op: () => Promise<ApiResult<WriteMeta>>, done: string, after: () => void, fromDialog?: Kept) => {
     if (busy) return
+    if (fromDialog === undefined) markOrigin()
     setBusy(true)
     setMessage(null)
     const r = await send(op, onUnauthorized)
+    markResult()
     setBusy(false)
     onWritten()
     if (r.ok) {
@@ -252,7 +349,17 @@ export function AllergySection({
     }
   }
 
-  const openDialog = (d: AllergyDialog) => setDialog(d)
+  const formOpen = adding !== null || editing !== null
+  useEffect(() => {
+    onEditingChange?.(formOpen)
+    // 節が消えたら（別の患者・別の画面）、開いていたことを残さない
+    return () => onEditingChange?.(false)
+  }, [formOpen, onEditingChange])
+
+  const openDialog = (d: AllergyDialog) => {
+    markOrigin()
+    setDialog(d)
+  }
   const initialOf = (d: AllergyDialog): DialogInputs => (kept !== null && kept.key === allergyDialogKey(d) ? kept.inputs : noInputs)
 
   const showHistory = async () => {
@@ -267,179 +374,147 @@ export function AllergySection({
   }
 
   return (
-    <section aria-labelledby="allergy-title allergy-who" className="panel background-section">
-      <div className="background-heading">
-        <h2 id="allergy-title" ref={headingRef} tabIndex={-1}>
-          アレルギー
-        </h2>
-        <SectionWho id="allergy-who" who={who} />
-        {view.phase === 'ok' && <span className="background-time">（{hhmm(view.readAt)} 時点）</span>}
-      </div>
-      {message !== null && (
-        <div ref={noticeRef} tabIndex={-1}>
-          <Notice kind={message.kind}>{message.text}</Notice>
-        </div>
-      )}
-      {view.phase !== 'ok' ? (
-        view.phase === 'off' ? null : <Unreadable title="アレルギー" view={view} onReread={onReread} />
-      ) : (
-        <>
-          <table className="background-table">
-            <thead>
-              <tr>
-                <th scope="col">分類</th>
-                <th scope="col">状態</th>
-                <th scope="col">内容</th>
-                <th scope="col">操作</th>
-              </tr>
-            </thead>
-            <tbody>
-              {categoryOrder.map((category) => {
-                const c = view.data.categories.find((x) => x.category === category)
-                if (c === undefined) {
+    <ZeroLook>
+      <Panel title="アレルギー" headingId="allergy-title" headingRef={headingRef} titleNote={<SectionWho who={who} readAt={view.phase === 'ok' ? hhmm(view.readAt) : null} />}>
+        {message !== null && (
+          <div ref={noticeRef} tabIndex={-1} className={styles.focusable}>
+            <Notice kind={message.kind}>{message.text}</Notice>
+          </div>
+        )}
+        {view.phase !== 'ok' ? (
+          view.phase === 'off' ? null : <Unreadable title="アレルギー" view={view} onReread={onReread} />
+        ) : (
+          <>
+            <table className={styles.table}>
+              <thead>
+                <tr>
+                  <th scope="col">分類</th>
+                  <th scope="col">状態</th>
+                  <th scope="col">内容</th>
+                </tr>
+              </thead>
+              <tbody>
+                {categoryOrder.map((category) => {
+                  const c = view.data.categories.find((x) => x.category === category)
+                  if (c === undefined) {
+                    return (
+                      <tr key={category}>
+                        <th scope="row">{categoryLabels[category]}</th>
+                        <td colSpan={2} className={styles.hidden}>
+                          この職種では表示しない
+                        </td>
+                      </tr>
+                    )
+                  }
+                  const writable = canWrite(category)
                   return (
                     <tr key={category}>
                       <th scope="row">{categoryLabels[category]}</th>
-                      <td colSpan={3} className="background-hidden">
-                        この職種では表示しない
+                      <td className={styles.status}>
+                        {c.status === 'present' ? <Mark kind="allergy">あり</Mark> : c.status === 'none_confirmed' ? <Mark kind="neutral">なし（確認済み）</Mark> : <Mark kind="caution">未確認（記録がありません）</Mark>}
+                      </td>
+                      <td>
+                        {c.entries.map((e) =>
+                          editing !== null && editing.entry.entryId === e.entryId ? (
+                            <div key={e.entryId} className={styles.form}>
+                              <p className={styles.text}>分類（{categoryLabels[category]}）は変えられません。分類を誤ったときは取り消して、正しい分類で記録し直してください。</p>
+                              <TextField label="原因（必須）" value={editing.cause} onChange={(ev) => setEditing({ ...editing, cause: ev.target.value })} />
+                              <TextField label="症状" value={editing.symptom} onChange={(ev) => setEditing({ ...editing, symptom: ev.target.value })} />
+                              <div className={styles.actions}>
+                                <Button variant="primary" disabled={editing.cause.trim() === ''} onClick={() => openDialog({ kind: 'correct', category: editing.category, entry: e, cause: editing.cause, symptom: editing.symptom })}>
+                                  訂正を確かめる
+                                </Button>
+                                <Button onClick={() => setEditing(null)}>やめる</Button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div key={e.entryId} className={styles.entry}>
+                              <span>
+                                {e.cause}　症状：{e.symptom ?? '記録なし'}　記録：{staffName(e.recordedBy)} {tokyoDateTime(e.recordedAt)}
+                                {e.version > 1 && `　訂正あり（第${e.version}版）`}
+                              </span>
+                              {writable && (
+                                <EntryActions onRetract={() => openDialog({ kind: 'retract', category, entry: e })}>
+                                  <Button onClick={() => setEditing({ category, entry: e, cause: e.cause, symptom: e.symptom ?? '' })}>直す</Button>
+                                </EntryActions>
+                              )}
+                            </div>
+                          ),
+                        )}
+                        {c.noneConfirmation !== null && <NoneLine none={c.noneConfirmation} withLastChecked={false} />}
+                        {adding !== null && adding.category === category && (
+                          <div className={styles.form}>
+                            <h3 className={styles.subtitle}>
+                              {categoryLabels[category]}のアレルギーを記録する：{who.name}（患者ID {formatPatientNumber(who.patientNumber)}）
+                            </h3>
+                            <TextField label="原因（必須）" value={adding.cause} error={errors.cause} onChange={(ev) => setAdding({ ...adding, cause: ev.target.value })} />
+                            <TextField label="症状" value={adding.symptom} onChange={(ev) => setAdding({ ...adding, symptom: ev.target.value })} />
+                            {adding.cause.trim() === '' && <p className={styles.hint}>原因を入れると記録できます。</p>}
+                            <div className={styles.actions}>
+                              <Button
+                                variant="primary"
+                                disabled={busy || adding.cause.trim() === ''}
+                                onClick={() =>
+                                  void run(
+                                    () => createAllergy(who.patientId, adding.requestId, { category, cause: adding.cause, symptom: adding.symptom.trim() === '' ? null : adding.symptom }),
+                                    `${categoryLabels[category]}のアレルギーを記録しました。`,
+                                    () => setAdding(null),
+                                  )
+                                }
+                              >
+                                記録する
+                              </Button>
+                              <Button onClick={() => setAdding(null)}>やめる</Button>
+                            </div>
+                          </div>
+                        )}
+                        {writable && (
+                          <div className={styles.apart}>
+                            <Button onClick={() => setAdding({ category, cause: '', symptom: '', requestId: newRequestId() })}>＋{categoryLabels[category]}のアレルギーを記録する</Button>
+                            {c.entries.length === 0 && (
+                              <Button onClick={() => openDialog({ kind: 'none', category, stateEventId: c.stateEventId })}>{c.noneConfirmation !== null ? 'なし（確認済み）を記録し直す' : 'なし（確認済み）を記録する'}</Button>
+                            )}
+                          </div>
+                        )}
                       </td>
                     </tr>
                   )
-                }
-                const writable = canWrite(category)
-                return (
-                  <tr key={category}>
-                    <th scope="row">{categoryLabels[category]}</th>
-                    <td>
-                      {c.status === 'present' ? <strong className="background-present">あり</strong> : c.status === 'none_confirmed' ? 'なし（確認済み）' : '未確認（記録がありません）'}
-                    </td>
-                    <td>
-                      {c.entries.map((e) =>
-                        editing !== null && editing.entry.entryId === e.entryId ? (
-                          <div key={e.entryId} className="background-form">
-                            <p>分類（{categoryLabels[category]}）は変えられません。分類を誤ったときは取り消して、正しい分類で記録し直してください。</p>
-                            <label>
-                              原因（必須）
-                              <input value={editing.cause} onChange={(ev) => setEditing({ ...editing, cause: ev.target.value })} />
-                            </label>
-                            <label>
-                              症状
-                              <input value={editing.symptom} onChange={(ev) => setEditing({ ...editing, symptom: ev.target.value })} />
-                            </label>
-                            <button type="button" disabled={editing.cause.trim() === ''} onClick={() => openDialog({ kind: 'correct', category: editing.category, entry: e, cause: editing.cause, symptom: editing.symptom })}>
-                              訂正を確かめる
-                            </button>
-                            <button type="button" onClick={() => setEditing(null)}>
-                              やめる
-                            </button>
-                          </div>
-                        ) : (
-                          <div key={e.entryId} className="background-entry">
-                            <span>
-                              {e.cause}　症状：{e.symptom ?? '記録なし'}　記録：{staffName(e.recordedBy)} {tokyoDateTime(e.recordedAt)}
-                              {e.version > 1 && `　訂正あり（第${e.version}版）`}
-                            </span>
-                            {writable && (
-                              <span className="background-actions">
-                                <button type="button" onClick={() => setEditing({ category, entry: e, cause: e.cause, symptom: e.symptom ?? '' })}>
-                                  直す
-                                </button>
-                                <button type="button" onClick={() => openDialog({ kind: 'retract', category, entry: e })}>
-                                  取り消す
-                                </button>
-                              </span>
-                            )}
-                          </div>
-                        ),
-                      )}
-                      {c.noneConfirmation !== null && <NoneLine none={c.noneConfirmation} withLastChecked={false} />}
-                      {adding !== null && adding.category === category && (
-                        <div className="background-form">
-                          <h3>
-                            {categoryLabels[category]}のアレルギーを記録する：{who.name}（患者ID {formatPatientNumber(who.patientNumber)}）
-                          </h3>
-                          <label>
-                            原因（必須）
-                            <input value={adding.cause} onChange={(ev) => setAdding({ ...adding, cause: ev.target.value })} />
-                          </label>
-                          {errors.cause !== undefined && <p className="field-error">{errors.cause}</p>}
-                          <label>
-                            症状
-                            <input value={adding.symptom} onChange={(ev) => setAdding({ ...adding, symptom: ev.target.value })} />
-                          </label>
-                          {adding.cause.trim() === '' && <p className="field-hint">原因を入れると記録できます。</p>}
-                          <button
-                            type="button"
-                            className="primary"
-                            disabled={busy || adding.cause.trim() === ''}
-                            onClick={() =>
-                              void run(
-                                () => createAllergy(who.patientId, adding.requestId, { category, cause: adding.cause, symptom: adding.symptom.trim() === '' ? null : adding.symptom }),
-                                `${categoryLabels[category]}のアレルギーを記録しました。`,
-                                () => setAdding(null),
-                              )
-                            }
-                          >
-                            記録する
-                          </button>
-                          <button type="button" onClick={() => setAdding(null)}>
-                            やめる
-                          </button>
-                        </div>
-                      )}
-                    </td>
-                    <td>
-                      {writable && (
-                        <span className="background-actions">
-                          <button type="button" onClick={() => setAdding({ category, cause: '', symptom: '', requestId: newRequestId() })}>
-                            ＋{categoryLabels[category]}のアレルギーを記録する
-                          </button>
-                          {c.entries.length === 0 && (
-                            <>
-                              <span className="spacer" />
-                              <button type="button" onClick={() => openDialog({ kind: 'none', category, stateEventId: c.stateEventId })}>
-                                {c.noneConfirmation !== null ? 'なし（確認済み）を記録し直す' : 'なし（確認済み）を記録する'}
-                              </button>
-                            </>
-                          )}
-                        </span>
-                      )}
-                    </td>
-                  </tr>
-                )
-              })}
-            </tbody>
-          </table>
-          <button type="button" onClick={() => (history === null ? void showHistory() : setHistory(null))}>
-            {history === null ? '履歴を表示' : '履歴を閉じる'}
-          </button>
-          {history === 'loading' && <p role="status">履歴を読み込んでいます…</p>}
-          {history === 'failed' && <Notice kind="error">履歴を読み込めませんでした（記録がないのではありません）。</Notice>}
-          {Array.isArray(history) && <HistoryList items={history} groupLabel={(g) => categoryLabels[g as Category] ?? g} />}
-        </>
-      )}
-      {dialog !== null && (
-        <AllergyDialogView
-          key={allergyDialogKey(dialog)}
-          who={who}
-          dialog={dialog}
-          initial={initialOf(dialog)}
-          busy={busy}
-          onCancel={() => setDialog(null)}
-          onRun={(op, done, inputs) =>
-            void run(
-              op,
-              done,
-              () => {
-                setDialog(null)
-                setEditing(null)
-              },
-              { key: allergyDialogKey(dialog), inputs },
-            )
-          }
-        />
-      )}
-    </section>
+                })}
+              </tbody>
+            </table>
+            <div className={styles.actions}>
+              <Button variant="quiet" onClick={() => (history === null ? void showHistory() : setHistory(null))}>
+                {history === null ? '履歴を表示' : '履歴を閉じる'}
+              </Button>
+            </div>
+            {history === 'loading' && <p role="status">履歴を読み込んでいます…</p>}
+            {history === 'failed' && <Notice kind="error">履歴を読み込めませんでした（記録がないのではありません）。</Notice>}
+            {Array.isArray(history) && <HistoryList items={history} groupLabel={(g) => categoryLabels[g as Category] ?? g} />}
+          </>
+        )}
+        {dialog !== null && (
+          <AllergyDialogView
+            key={allergyDialogKey(dialog)}
+            who={who}
+            dialog={dialog}
+            initial={initialOf(dialog)}
+            busy={busy}
+            onCancel={() => setDialog(null)}
+            onRun={(op, done, inputs) =>
+              void run(
+                op,
+                done,
+                () => {
+                  setDialog(null)
+                  setEditing(null)
+                },
+                { key: allergyDialogKey(dialog), inputs },
+              )
+            }
+          />
+        )}
+      </Panel>
+    </ZeroLook>
   )
 }
 
@@ -464,73 +539,79 @@ function AllergyDialogView({
   const first = useRef<HTMLButtonElement>(null)
   const target = `${who.name}（患者ID ${formatPatientNumber(who.patientNumber)}）`
   const label = categoryLabels[dialog.category]
+  const cancel = (
+    <Button ref={first} onClick={onCancel}>
+      やめる
+    </Button>
+  )
   if (dialog.kind === 'correct') {
     return (
       <Dialog title={`${label}のアレルギーを訂正する：${target}`} onCancel={onCancel}>
-        <p>
-          前：{dialog.entry.cause}　症状：{dialog.entry.symptom ?? '記録なし'}
-        </p>
-        <p>
-          後：{dialog.cause}　症状：{dialog.symptom.trim() === '' ? '記録なし' : dialog.symptom}
-        </p>
-        <div className="dialog-actions">
-          <button type="button" onClick={onCancel}>
-            やめる
-          </button>
-          <span className="spacer" />
-          <button
-            type="button"
-            className="primary"
-            disabled={busy}
-            onClick={() =>
-              onRun(
-                () => correctEntry(who.patientId, true, dialog.entry.entryId, dialog.entry.versionId, { category: dialog.category, cause: dialog.cause, symptom: dialog.symptom.trim() === '' ? null : dialog.symptom }),
-                '訂正しました。',
-              )
-            }
-          >
-            訂正する
-          </button>
-        </div>
+        <WhoFrame who={who} />
+        <DialogBody label="訂正の前と後">
+          <p>
+            前：{dialog.entry.cause}　症状：{dialog.entry.symptom ?? '記録なし'}
+          </p>
+          <p>
+            後：{dialog.cause}　症状：{dialog.symptom.trim() === '' ? '記録なし' : dialog.symptom}
+          </p>
+        </DialogBody>
+        <DialogActions
+          cancel={cancel}
+          action={
+            <Button
+              variant="primary"
+              disabled={busy}
+              onClick={() =>
+                onRun(
+                  () => correctEntry(who.patientId, true, dialog.entry.entryId, dialog.entry.versionId, { category: dialog.category, cause: dialog.cause, symptom: dialog.symptom.trim() === '' ? null : dialog.symptom }),
+                  '訂正しました。',
+                )
+              }
+            >
+              訂正する
+            </Button>
+          }
+        />
       </Dialog>
     )
   }
   if (dialog.kind === 'retract') {
     return (
       <Dialog title={`${label}のアレルギーの記録を取り消す：${target}`} onCancel={onCancel}>
-        <p>
-          {dialog.entry.cause}　症状：{dialog.entry.symptom ?? '記録なし'}
-        </p>
-        <label>
-          取り消す理由（必須）
-          <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
-        </label>
-        <div className="dialog-actions">
-          <button type="button" onClick={onCancel}>
-            やめる
-          </button>
-          <span className="spacer" />
-          <button type="button" className="danger" disabled={busy || reason.trim() === ''} onClick={() => onRun(() => retractEntry(who.patientId, true, dialog.entry.entryId, dialog.entry.versionId, reason), '取り消しました。')}>
-            取り消す
-          </button>
-        </div>
+        <WhoFrame who={who} />
+        <DialogBody label="取り消す記録と理由">
+          <p>
+            {dialog.entry.cause}　症状：{dialog.entry.symptom ?? '記録なし'}
+          </p>
+          <TextArea label="取り消す理由（必須）" fill value={reason} onChange={(e) => setReason(e.target.value)} />
+        </DialogBody>
+        <DialogActions
+          cancel={cancel}
+          action={
+            <Button variant="heavy" disabled={busy || reason.trim() === ''} onClick={() => onRun(() => retractEntry(who.patientId, true, dialog.entry.entryId, dialog.entry.versionId, reason), '取り消しました。')}>
+              取り消す
+            </Button>
+          }
+        />
       </Dialog>
     )
   }
   return (
     <Dialog title={`${label}のアレルギー「なし（確認済み）」を記録する：${target}`} onCancel={onCancel} initialFocus={first}>
-      <p>{label}のアレルギーがないことを確かめたときだけ記録してください。</p>
-      <label htmlFor="none-source">出どころ（必須）</label>
-      <SourceSelect id="none-source" value={source} onChange={setSource} sources={allergySources} />
-      <div className="dialog-actions">
-        <button type="button" ref={first} onClick={onCancel}>
-          やめる
-        </button>
-        <span className="spacer" />
-        <button type="button" className="primary" disabled={busy || source === ''} onClick={() => onRun(() => confirmNone(who.patientId, { category: dialog.category }, dialog.stateEventId, source), `${label}のアレルギー「なし（確認済み）」を記録しました。`)}>
-          なし（確認済み）を記録する
-        </button>
-      </div>
+      <WhoFrame who={who} />
+      <DialogBody label="確かめることと出どころ">
+        <p>{label}のアレルギーがないことを確かめたときだけ記録してください。</p>
+        <SourceSelect value={source} onChange={setSource} sources={allergySources} />
+      </DialogBody>
+      <DialogActions
+        cancel={cancel}
+        action={
+          <Button variant="primary" disabled={busy || source === ''} onClick={() => onRun(() => confirmNone(who.patientId, { category: dialog.category }, dialog.stateEventId, source), `${label}のアレルギー「なし（確認済み）」を記録しました。`)}>
+            なし（確認済み）を記録する
+          </Button>
+        }
+      />
     </Dialog>
   )
 }
@@ -575,56 +656,30 @@ function formReady(section: MedicalSection, f: MedForm): boolean {
 
 function MedFormFields({ section, form, setForm }: { section: MedicalSection; form: MedForm; setForm: (f: MedForm) => void }) {
   const set = (k: keyof MedForm) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value })
+  const source = <SourceSelect value={form.source} onChange={(v) => setForm({ ...form, source: v })} sources={medicalSources} />
   return section === 'medical_history' ? (
     <>
-      <label>
-        病名（必須）
-        <input value={form.conditionName} onChange={set('conditionName')} />
-      </label>
-      <label>
-        時期
-        <input value={form.period} onChange={set('period')} />
-      </label>
-      <label>
-        補足
-        <input value={form.note} onChange={set('note')} />
-      </label>
-      <label>
-        出どころ（必須）
-        <SourceSelect id="med-source" value={form.source} onChange={(v) => setForm({ ...form, source: v })} sources={medicalSources} />
-      </label>
+      <TextField label="病名（必須）" value={form.conditionName} onChange={set('conditionName')} />
+      <TextField label="時期" value={form.period} onChange={set('period')} />
+      <TextField label="補足" value={form.note} onChange={set('note')} />
+      {source}
     </>
   ) : (
     <>
-      <label>
-        薬の名前（必須）
-        <input value={form.drugName} onChange={set('drugName')} />
-      </label>
-      <label>
-        用法・用量
-        <input value={form.dosage} onChange={set('dosage')} />
-      </label>
-      <fieldset>
-        <legend>処方元（必須）</legend>
-        <label>
+      <TextField label="薬の名前（必須）" value={form.drugName} onChange={set('drugName')} />
+      <TextField label="用法・用量" value={form.dosage} onChange={set('dosage')} />
+      <Choices legend="処方元（必須）">
+        <Choice>
           <input type="radio" name="prescriber" checked={form.prescriberKind === 'institution'} onChange={() => setForm({ ...form, prescriberKind: 'institution' })} />
           医療機関
-        </label>
-        <label>
+        </Choice>
+        <Choice>
           <input type="radio" name="prescriber" checked={form.prescriberKind === 'otc_supplement'} onChange={() => setForm({ ...form, prescriberKind: 'otc_supplement', prescriberName: '' })} />
           市販薬・サプリメント
-        </label>
-        {form.prescriberKind === 'institution' && (
-          <label>
-            医療機関の名前（必須）
-            <input value={form.prescriberName} onChange={set('prescriberName')} />
-          </label>
-        )}
-      </fieldset>
-      <label>
-        出どころ（必須）
-        <SourceSelect id="out-source" value={form.source} onChange={(v) => setForm({ ...form, source: v })} sources={medicalSources} />
-      </label>
+        </Choice>
+        {form.prescriberKind === 'institution' && <TextField label="医療機関の名前（必須）" value={form.prescriberName} onChange={set('prescriberName')} />}
+      </Choices>
+      {source}
     </>
   )
 }
@@ -654,6 +709,7 @@ export function MedicalSectionView({
   onReread,
   onUnauthorized,
   collapsible = false,
+  onEditingChange,
 }: {
   who: Who
   view: ReadView<MedicalBackground>
@@ -663,6 +719,8 @@ export function MedicalSectionView({
   onReread: () => void
   onUnauthorized: () => void
   collapsible?: boolean
+  /** 記録・訂正の段を開いているか（節K1 と同じ）。 */
+  onEditingChange?: (editing: boolean) => void
 }) {
   const writable = useHasPermission('allergy.record')
   const [collapsed, setCollapsed] = useState(false)
@@ -670,8 +728,8 @@ export function MedicalSectionView({
   const [editing, setEditing] = useState<{ section: MedicalSection; entry: MedicalEntry; form: MedForm } | null>(null)
   const [dialog, setDialog] = useState<MedDialog | null>(null)
   const [kept, setKept] = useState<Kept | null>(null)
-  const [message, setMessage] = useState<{ kind: 'done' | 'error'; text: string; focus?: boolean } | null>(null)
-  const noticeRef = useFocusOnNotice(message)
+  const [message, setMessage] = useState<SectionMessage | null>(null)
+  const { noticeRef, markOrigin, markResult } = useNoticeInSight(message, dialog !== null, adding !== null || editing !== null, view)
   const [busy, setBusy] = useState(false)
   const [history, setHistory] = useState<readonly HistoryItem[] | 'loading' | 'failed' | null>(null)
 
@@ -689,9 +747,11 @@ export function MedicalSectionView({
   /** fromDialog：確かめのダイアログから送ったときの、ダイアログの鍵と入力。409 ならダイアログを閉じて入力を残す（13.7節。節K1 と同じ）。 */
   const run = async (op: () => Promise<ApiResult<WriteMeta>>, done: string, after: () => void, fromDialog?: Kept) => {
     if (busy) return
+    if (fromDialog === undefined) markOrigin()
     setBusy(true)
     setMessage(null)
     const r = await send(op, onUnauthorized)
+    markResult()
     setBusy(false)
     onWritten()
     if (r.ok) {
@@ -710,11 +770,23 @@ export function MedicalSectionView({
     }
   }
 
+  const formOpen = adding !== null || editing !== null
+  useEffect(() => {
+    onEditingChange?.(formOpen)
+    // 節が消えたら（別の患者・別の画面）、開いていたことを残さない
+    return () => onEditingChange?.(false)
+  }, [formOpen, onEditingChange])
+
+  const openDialog = (d: MedDialog) => {
+    markOrigin()
+    setDialog(d)
+  }
+
   if (hidden) {
     return (
-      <section aria-labelledby="medical-title" className="panel background-section">
-        <h2 id="medical-title">既往歴・他院の処方薬：この職種では表示しない</h2>
-      </section>
+      <Panel title="既往歴・他院の処方薬：この職種では表示しない" headingId="medical-title">
+        {null}
+      </Panel>
     )
   }
 
@@ -730,17 +802,17 @@ export function MedicalSectionView({
             : '未確認（記録がありません）'
     const entryRow = (e: MedicalEntry, discontinued: boolean) =>
       editing !== null && editing.entry.entryId === e.entryId ? (
-        <li key={e.entryId} className="background-form">
+        <li key={e.entryId} className={styles.form}>
           <MedFormFields section={section} form={editing.form} setForm={(f) => setEditing({ ...editing, form: f })} />
-          <button type="button" disabled={!formReady(section, editing.form)} onClick={() => setDialog({ kind: 'correct', section, entry: e, form: editing.form })}>
+          <Button disabled={!formReady(section, editing.form)} onClick={() => openDialog({ kind: 'correct', section, entry: e, form: editing.form })}>
             訂正を確かめる
-          </button>
-          <button type="button" onClick={() => setEditing(null)}>
+          </Button>
+          <Button onClick={() => setEditing(null)}>
             やめる
-          </button>
+          </Button>
         </li>
       ) : (
-        <li key={e.entryId} className="background-entry">
+        <li key={e.entryId} className={styles.entry}>
           <span>
             {discontinued && <strong>服用終了　</strong>}
             {entryText(section, e)}　出どころ：{sourceLabels[e.source] ?? e.source}
@@ -749,63 +821,58 @@ export function MedicalSectionView({
               : e.lastCheckedOn !== null && `　最終確認 ${formatDate(e.lastCheckedOn)}`}
           </span>
           {writable && (
-            <span className="background-actions">
+            <EntryActions onRetract={() => openDialog({ kind: 'retract', section, entry: e })}>
               {!discontinued && (
-                <button type="button" disabled={busy} onClick={() => void run(() => reconfirmEntry(who.patientId, e.entryId, e.versionId), '「変わりない」を記録しました。', () => undefined)}>
+                <Button disabled={busy} onClick={() => void run(() => reconfirmEntry(who.patientId, e.entryId, e.versionId), `「${(outside ? e.drugName : e.conditionName) ?? ''}」の「変わりない」を記録しました。`, () => undefined)}>
                   変わりない
-                </button>
+                </Button>
               )}
-              <button type="button" onClick={() => setEditing({ section, entry: e, form: formOf(e) })}>
+              <Button onClick={() => setEditing({ section, entry: e, form: formOf(e) })}>
                 直す
-              </button>
+              </Button>
               {outside && !discontinued && (
-                <button type="button" onClick={() => setDialog({ kind: 'discontinue', entry: e })}>
+                <Button onClick={() => openDialog({ kind: 'discontinue', entry: e })}>
                   服用終了にする
-                </button>
+                </Button>
               )}
-              <button type="button" onClick={() => setDialog({ kind: 'retract', section, entry: e })}>
-                取り消す
-              </button>
-            </span>
+            </EntryActions>
           )}
         </li>
       )
     return (
-      <div className="background-block">
-        <h3>
+      <div className={styles.block}>
+        <h3 className={styles.subtitle}>
           {sectionLabels[section]}　状態：{statusText}
         </h3>
         {s.noneConfirmation !== null && (
-          <p>
+          <p className={styles.text}>
             <NoneLine none={s.noneConfirmation} withLastChecked />
             {writable && (
-              <button type="button" disabled={busy} onClick={() => void run(() => reconfirmNone(who.patientId, section, s.stateEventId), '「なし（確認済み）」を変わりないと記録しました。', () => undefined)}>
+              <Button disabled={busy} onClick={() => void run(() => reconfirmNone(who.patientId, section, s.stateEventId), `${sectionLabels[section]}の「なし（確認済み）」を変わりないと記録しました。`, () => undefined)}>
                 変わりない
-              </button>
+              </Button>
             )}
           </p>
         )}
         {s.entries.length > 0 && (
           <>
-            {outside && <h4>服用中</h4>}
-            <ul>{s.entries.map((e) => entryRow(e, false))}</ul>
+            {outside && <h4 className={styles.subtitle}>服用中</h4>}
+            <ul className={styles.entries}>{s.entries.map((e) => entryRow(e, false))}</ul>
           </>
         )}
         {outside && s.discontinuedEntries.length > 0 && (
           <>
-            <h4>服用終了（{s.discontinuedEntries.length}件）</h4>
-            <ul>{s.discontinuedEntries.map((e) => entryRow(e, true))}</ul>
+            <h4 className={styles.subtitle}>服用終了（{s.discontinuedEntries.length}件）</h4>
+            <ul className={styles.entries}>{s.discontinuedEntries.map((e) => entryRow(e, true))}</ul>
           </>
         )}
         {adding !== null && adding.section === section && (
-          <div className="background-form">
-            <h4>
+          <div className={styles.form}>
+            <h4 className={styles.subtitle}>
               {outside ? '他院の薬を記録する' : '既往を記録する'}：{who.name}（患者ID {formatPatientNumber(who.patientNumber)}）
             </h4>
             <MedFormFields section={section} form={adding.form} setForm={(f) => setAdding({ ...adding, form: f })} />
-            <button
-              type="button"
-              className="primary"
+            <Button variant="primary"
               disabled={busy || !formReady(section, adding.form)}
               onClick={() =>
                 void run(
@@ -816,91 +883,89 @@ export function MedicalSectionView({
               }
             >
               記録する
-            </button>
-            <button type="button" onClick={() => setAdding(null)}>
+            </Button>
+            <Button onClick={() => setAdding(null)}>
               やめる
-            </button>
+            </Button>
           </div>
         )}
         {writable && (
-          <p className="background-actions">
-            <button type="button" onClick={() => setAdding({ section, form: emptyForm, requestId: newRequestId() })}>
+          <div className={styles.apart}>
+            <Button onClick={() => setAdding({ section, form: emptyForm, requestId: newRequestId() })}>
               {outside ? '＋他院の薬を記録する' : '＋既往を記録する'}
-            </button>
+            </Button>
             {s.entries.length === 0 && (
               <>
-                <span className="spacer" />
-                <button type="button" onClick={() => setDialog({ kind: 'none', section, stateEventId: s.stateEventId })}>
+                <Button onClick={() => openDialog({ kind: 'none', section, stateEventId: s.stateEventId })}>
                   {s.noneConfirmation !== null ? 'なし（確認済み）を記録し直す' : 'なし（確認済み）を記録する'}
-                </button>
+                </Button>
               </>
             )}
-          </p>
+          </div>
         )}
       </div>
     )
   }
 
   return (
-    <section aria-labelledby="medical-title medical-who" className="panel background-section">
-      <div className="background-heading">
-        <h2 id="medical-title">既往歴・他院の処方薬</h2>
-        <SectionWho id="medical-who" who={who} />
-        {view.phase === 'ok' && <span className="background-time">（{hhmm(view.readAt)} 時点）</span>}
-      </div>
-      {message !== null && (
-        <div ref={noticeRef} tabIndex={-1}>
-          <Notice kind={message.kind}>{message.text}</Notice>
-        </div>
-      )}
-      {view.phase !== 'ok' ? (
-        view.phase === 'off' ? null : <Unreadable title="既往歴・他院の処方薬" view={view} onReread={onReread} />
-      ) : collapsible && collapsed ? (
-        <p>
-          {medicalStatusLine(view.data)}　（{hhmm(view.readAt)} 時点）
-          <button type="button" onClick={() => setCollapsed(false)}>
-            開く
-          </button>
-        </p>
-      ) : (
-        <>
-          {collapsible && (
-            <button type="button" onClick={() => setCollapsed(true)}>
-              畳む
-            </button>
-          )}
-          {sectionBlock('medical_history', view.data.medicalHistory)}
-          {sectionBlock('outside_medication', view.data.outsideMedications)}
-          <button type="button" onClick={() => (history === null ? void showHistory() : setHistory(null))}>
-            {history === null ? '履歴を表示' : '履歴を閉じる'}
-          </button>
-          {history === 'loading' && <p role="status">履歴を読み込んでいます…</p>}
-          {history === 'failed' && <Notice kind="error">履歴を読み込めませんでした（記録がないのではありません）。</Notice>}
-          {Array.isArray(history) && <HistoryList items={history} groupLabel={(g) => sectionLabels[g as MedicalSection] ?? g} />}
-        </>
-      )}
-      {dialog !== null && (
-        <MedDialogView
-          key={medDialogKey(dialog)}
-          who={who}
-          dialog={dialog}
-          initial={kept !== null && kept.key === medDialogKey(dialog) ? kept.inputs : noInputs}
-          busy={busy}
-          onCancel={() => setDialog(null)}
-          onRun={(op, done, inputs) =>
-            void run(
-              op,
-              done,
-              () => {
-                setDialog(null)
-                setEditing(null)
-              },
-              { key: medDialogKey(dialog), inputs },
-            )
-          }
-        />
-      )}
-    </section>
+    <ZeroLook>
+      <Panel title="既往歴・他院の処方薬" headingId="medical-title" titleNote={<SectionWho who={who} readAt={view.phase === 'ok' ? hhmm(view.readAt) : null} />}>
+        {message !== null && (
+          <div ref={noticeRef} tabIndex={-1} className={styles.focusable}>
+            <Notice kind={message.kind}>{message.text}</Notice>
+          </div>
+        )}
+        {view.phase !== 'ok' ? (
+          view.phase === 'off' ? null : <Unreadable title="既往歴・他院の処方薬" view={view} onReread={onReread} />
+        ) : collapsible && collapsed ? (
+          <p>
+            {medicalStatusLine(view.data)}　（{hhmm(view.readAt)} 時点）
+            <Button onClick={() => setCollapsed(false)}>
+              開く
+            </Button>
+          </p>
+        ) : (
+          <>
+            {collapsible && (
+              <Button onClick={() => setCollapsed(true)}>
+                畳む
+              </Button>
+            )}
+            {sectionBlock('medical_history', view.data.medicalHistory)}
+            {sectionBlock('outside_medication', view.data.outsideMedications)}
+            <div className={styles.footer}>
+              <Button variant="quiet" onClick={() => (history === null ? void showHistory() : setHistory(null))}>
+                {history === null ? '履歴を表示' : '履歴を閉じる'}
+              </Button>
+            </div>
+            {history === 'loading' && <p role="status">履歴を読み込んでいます…</p>}
+            {history === 'failed' && <Notice kind="error">履歴を読み込めませんでした（記録がないのではありません）。</Notice>}
+            {Array.isArray(history) && <HistoryList items={history} groupLabel={(g) => sectionLabels[g as MedicalSection] ?? g} />}
+          </>
+        )}
+        {dialog !== null && (
+          <MedDialogView
+            key={medDialogKey(dialog)}
+            who={who}
+            dialog={dialog}
+            initial={kept !== null && kept.key === medDialogKey(dialog) ? kept.inputs : noInputs}
+            busy={busy}
+            onCancel={() => setDialog(null)}
+            onRun={(op, done, inputs) =>
+              void run(
+                op,
+                done,
+                () => {
+                  setDialog(null)
+                  setEditing(null)
+                },
+                { key: medDialogKey(dialog), inputs },
+              )
+            }
+          />
+        )}
+      </Panel>
+    </ZeroLook>
   )
 }
 
@@ -925,54 +990,58 @@ function MedDialogView({
   const onRun = (op: () => Promise<ApiResult<WriteMeta>>, done: string) => runWith(op, done, { reason, ended, source })
   const target = `${who.name}（患者ID ${formatPatientNumber(who.patientNumber)}）`
   const actions = (label: string, disabled: boolean, op: () => Promise<ApiResult<WriteMeta>>, done: string, danger = false) => (
-    <div className="dialog-actions">
-      <button type="button" onClick={onCancel}>
-        やめる
-      </button>
-      <span className="spacer" />
-      <button type="button" className={danger ? 'danger' : 'primary'} disabled={busy || disabled} onClick={() => onRun(op, done)}>
-        {label}
-      </button>
-    </div>
+    <DialogActions
+      cancel={<Button onClick={onCancel}>やめる</Button>}
+      action={
+        <Button variant={danger ? 'heavy' : 'primary'} disabled={busy || disabled} onClick={() => onRun(op, done)}>
+          {label}
+        </Button>
+      }
+    />
   )
   switch (dialog.kind) {
     case 'correct':
       return (
         <Dialog title={`${sectionLabels[dialog.section]}を訂正する：${target}`} onCancel={onCancel}>
-          <p>前：{entryText(dialog.section, dialog.entry)}　出どころ：{sourceLabels[dialog.entry.source]}</p>
-          <p>後：{bodyText(dialog.section, dialog.form)}　出どころ：{sourceLabels[dialog.form.source]}</p>
+          <WhoFrame who={who} />
+          <DialogBody label="訂正の前と後">
+            <p>前：{entryText(dialog.section, dialog.entry)}　出どころ：{sourceLabels[dialog.entry.source]}</p>
+            <p>後：{bodyText(dialog.section, dialog.form)}　出どころ：{sourceLabels[dialog.form.source]}</p>
+          </DialogBody>
           {actions('訂正する', false, () => correctEntry(who.patientId, false, dialog.entry.entryId, dialog.entry.versionId, { section: dialog.section, ...bodyOf(dialog.section, dialog.form) }), '訂正しました。')}
         </Dialog>
       )
     case 'retract':
       return (
         <Dialog title={`${sectionLabels[dialog.section]}の記録を取り消す：${target}`} onCancel={onCancel}>
-          <p>{entryText(dialog.section, dialog.entry)}</p>
-          <label>
-            取り消す理由（必須）
-            <textarea value={reason} onChange={(e) => setReason(e.target.value)} />
-          </label>
+          <WhoFrame who={who} />
+          <DialogBody label="取り消す記録と理由">
+            <p>{entryText(dialog.section, dialog.entry)}</p>
+            <TextArea label="取り消す理由（必須）" fill value={reason} onChange={(e) => setReason(e.target.value)} />
+          </DialogBody>
           {actions('取り消す', reason.trim() === '', () => retractEntry(who.patientId, false, dialog.entry.entryId, dialog.entry.versionId, reason), '取り消しました。', true)}
         </Dialog>
       )
     case 'discontinue':
       return (
         <Dialog title={`他院の薬を服用終了にする：${target}`} onCancel={onCancel}>
-          <p>{entryText('outside_medication', dialog.entry)}</p>
-          <p>服用終了にすると、服用中に戻せません。誤ったときは取り消して、服用中の薬として記録し直してください。</p>
-          <label>
-            服用終了の時期（任意。例：2026年11月）
-            <input value={ended} onChange={(e) => setEnded(e.target.value)} />
-          </label>
+          <WhoFrame who={who} />
+          <DialogBody label="終了にする薬と時期">
+            <p>{entryText('outside_medication', dialog.entry)}</p>
+            <p>服用終了にすると、服用中に戻せません。誤ったときは取り消して、服用中の薬として記録し直してください。</p>
+            <TextField label="服用終了の時期（任意。例：2026年11月）" value={ended} onChange={(e) => setEnded(e.target.value)} />
+          </DialogBody>
           {actions('服用終了にする', false, () => discontinueEntry(who.patientId, dialog.entry.entryId, dialog.entry.versionId, opt(ended)), '服用終了にしました。')}
         </Dialog>
       )
     case 'none':
       return (
         <Dialog title={`${sectionLabels[dialog.section]}「なし（確認済み）」を記録する：${target}`} onCancel={onCancel}>
-          <p>{dialog.section === 'medical_history' ? '既往歴がないこと' : '他院で処方された薬・市販薬を服用していないこと'}を確かめたときだけ記録してください。</p>
-          <label htmlFor="med-none-source">出どころ（必須）</label>
-          <SourceSelect id="med-none-source" value={source} onChange={setSource} sources={medicalSources} />
+          <WhoFrame who={who} />
+          <DialogBody label="確かめることと出どころ">
+            <p>{dialog.section === 'medical_history' ? '既往歴がないこと' : '他院で処方された薬・市販薬を服用していないこと'}を確かめたときだけ記録してください。</p>
+            <SourceSelect value={source} onChange={setSource} sources={medicalSources} />
+          </DialogBody>
           {actions('なし（確認済み）を記録する', source === '', () => confirmNone(who.patientId, { section: dialog.section }, dialog.stateEventId, source), '「なし（確認済み）」を記録しました。')}
         </Dialog>
       )

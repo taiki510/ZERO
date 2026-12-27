@@ -1,4 +1,12 @@
-/* 本人の確かめ（HZ-205。appointments.md 13.5・13.6）の枠の中の欄の行。index.css の .form-row の下の余白を詰める */
-.check .row {
-  margin-bottom: var(--zero-space-1);
+/* 本人の確かめ（HZ-205。appointments.md 13.5・13.6）の枠の中。枠は共通の知らせ（ui/Notice）。 */
+.lead {
+  margin: 0;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-4);
+  align-items: flex-end;
+  margin: var(--zero-space-1) 0;
 }

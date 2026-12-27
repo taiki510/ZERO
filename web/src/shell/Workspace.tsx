@@ -175,6 +175,15 @@ type LeaveAction = 'move' | 'logout'
 /** token：この患者をこの回に開いたことの印。開き直すたび・閉じるたびに変わる（読み直しの応答を、頼んだときの「開いた回」に当てるため）。 */
 type Opened = { ref: PatientRef; detail: PatientDetail; token: number }
 
+/** 節K1・K2（アレルギー・既往歴）に渡す、開いている患者。 */
+const backgroundWho = ({ ref, detail }: Opened) => ({
+  patientId: ref.patientId,
+  name: detail.name,
+  patientNumber: detail.patientNumber,
+  accessReason: ref.accessReason,
+  identity: { nameKana: detail.nameKana, birthDate: detail.birthDate, age: detail.age, sex: detail.sex },
+})
+
 /** 帯2の、患者を切り替えた知らせの初め（UI-3-6）。 */
 const SWITCHED = '患者を切り替えました'
 
@@ -359,6 +368,9 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [historyFilter, setHistoryFilter] = useState<{ filter: HistoryFilter; n: number; /** 移ったらフォーカスを見出しに置く（押したボタンが前の画面と一緒に消える入口。UI-7-6）。 */ toHeading?: true }>({ filter: noHistoryFilter, n: 0 })
   const [searchFocus, setSearchFocus] = useState(0)
   const [patientDirty, setPatientDirty] = useState(false)
+  /** 患者の基本情報の、アレルギー・既往歴の節で、記録・訂正の段を開いているか（主な操作を1つにする）。 */
+  const [allergyEditing, setAllergyEditing] = useState(false)
+  const [medicalEditing, setMedicalEditing] = useState(false)
   /** 節I（保険・資格確認）のダイアログ（取り消すの理由）に、保存していない入力があるか（insurance.md 13.6節。UI-3-8）。 */
   const [insuranceDialogDirty, setInsuranceDialogDirty] = useState(false)
   /** 節Iの入力の段。token は開いた回の印で、別の回（別の患者・開き直し）には当てない。患者を探す画面へ移って戻っても残す。 */
@@ -2093,8 +2105,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               </div>
             )}
           </nav>
-          {/* 作業の型（診察画面）と一覧の型（受付一覧。#819、予約一覧。#823）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'careMetrics' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          {/* 作業の型（診察画面）と一覧の型（受付一覧。#819、予約一覧。#823）、患者の画面（探す・登録・基本情報・訂正の確かめ待ち・同一人物の疑い。#820）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
+          <main ref={mainRef} className={view === 'exam' || view === 'patient' || view === 'search' || view === 'register' || view === 'reviews' || view === 'links' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'careMetrics' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
@@ -2421,18 +2433,21 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                     onFocusDone={clearInsuranceFocus}
                   />
                 }
+                backgroundFormOpen={allergyEditing || medicalEditing}
                 background={
                   <>
                     <AllergySection
-                      who={{ patientId: opened.ref.patientId, name: opened.detail.name, patientNumber: opened.detail.patientNumber, accessReason: opened.ref.accessReason }}
+                      who={backgroundWho(opened)}
                       view={allergy.view}
+                      onEditingChange={setAllergyEditing}
                       onWritten={() => allergy.reread('R3')}
                       onReread={() => allergy.reread('retry')}
                       onUnauthorized={onUnauthorized}
                     />
                     <MedicalSectionView
-                      who={{ patientId: opened.ref.patientId, name: opened.detail.name, patientNumber: opened.detail.patientNumber, accessReason: opened.ref.accessReason }}
+                      who={backgroundWho(opened)}
                       view={medical.view}
+                      onEditingChange={setMedicalEditing}
                       hidden={!can(PERM.allergy)}
                       onWritten={() => medical.reread('R3')}
                       onReread={() => medical.reread('retry')}
@@ -2485,7 +2500,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 }
                 background={
                   <MedicalSectionView
-                    who={{ patientId: opened.ref.patientId, name: opened.detail.name, patientNumber: opened.detail.patientNumber, accessReason: opened.ref.accessReason }}
+                    who={backgroundWho(opened)}
                     view={medical.view}
                     hidden={!can(PERM.allergy)}
                     onWritten={() => medical.reread('R3')}

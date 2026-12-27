@@ -13,12 +13,13 @@ import { ForbiddenError, NetworkError } from '../patients/api'
 import { RowIdentityMarks } from '../patients/RowIdentityMarks'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, formatPatientNumber, sexLabels } from '../patients/format'
-import { Button, Mark, Notice, PatientNumber, StateLabel, Table, ZeroLook, type Column } from '../ui'
+import { Button, Notice, PatientNumber, Table, ZeroLook, type Column } from '../ui'
 import { fetchOptions, type ReceptionOptions } from '../reception/api'
 import { formatServiceDate, formatTime } from '../reception/format'
 import { fetchAppointments, fetchOverdueAppointments, type AppointmentList, type AppointmentListRow, type AppointmentStatus } from './api'
-import { CancelAppointmentDialog, NoShowDialog, RevertNoShowDialog, type DialogTarget } from './AppointmentDialogs'
+import { CancelAppointmentDialog, NoShowDialog, RevertNoShowDialog, type DialogOutcome, type DialogTarget, type LateFailure } from './AppointmentDialogs'
 import { APPOINTMENT_PERM } from './permissions'
+import { StatusCell } from './StatusCell'
 import { appointmentStatusLabels, appointmentText, addDays, kindLabels, parseDateInput, physicianText, statusCell, timeRange } from './format'
 import styles from './AppointmentListScreen.module.css'
 
@@ -100,13 +101,6 @@ const actionLabels: Record<Action, string> = {
   cancel: '予約を取り消す',
 }
 
-/** 状態の列（画面の設計④の表）：来院せずは灰にしない。取り消しだけを灰系にし、要対応・要確認は注意の印にする（HZ-201・HZ-206）。 */
-function StatusCell({ row }: { row: AppointmentListRow }) {
-  const state = statusCell(row)
-  if (state.attention) return <Mark kind="caution">{state.text}</Mark>
-  return row.status === 'cancelled' ? <StateLabel kind="voided">{state.text}</StateLabel> : <StateLabel kind="plain">{state.text}</StateLabel>
-}
-
 /** 出ている一覧の名前（別の一覧の読み込みに失敗したときの知らせに使う）。 */
 function listName({ list, mode }: Shown): string {
   return mode.view === 'overdue' ? '予約日を過ぎて未処理' : list.date === null ? '予約一覧' : formatServiceDate(list.date)
@@ -146,6 +140,8 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [dialog, setDialog] = useState<DialogState>(null)
   const [done, setDone] = useState<string | null>(null)
+  /** 窓を閉じた後に分かった失敗・結果の分からない操作（送った予約の患者つき）。次の操作まで消さない。別の窓の完了の知らせで上書きもしない。 */
+  const [failures, setFailures] = useState<readonly LateFailure[]>([])
   const [dateInput, setDateInput] = useState('')
   const [dateError, setDateError] = useState<string | null>(null)
   const [options, setOptions] = useState<ReceptionOptions | null>(null)
@@ -157,6 +153,7 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
   const [statusPinned, setStatusPinned] = useState(false)
   const titleRef = useRef<HTMLHeadingElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
+  const bandRef = useRef<HTMLElement>(null)
   const focusCount = useRef(0)
   /** 今の値。遅れて届いた応答の続きは、送ったときの描画の値を持っているので、選び・窓・読み込みの状態はここから読む（HZ-010）。 */
   const latest = useRef<{ selectedId: string | null; shown: Shown | null; dialog: DialogState; loading: boolean }>({ selectedId: null, shown: null, dialog: null, loading: true })
@@ -259,9 +256,14 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
   const shownDate = list?.date ?? null
   const asOf = list?.serverNow == null ? null : formatTime(list.serverNow)
 
+  const clearNotices = () => {
+    setDone(null)
+    setFailures([])
+  }
+
   /** 一覧を選び直す。読み込みの間は受けない（ボタンを押せない形にしても、フォーカスを残すために disabled にしないので、ここで止める）。 */
   const changeMode = (next: Mode) => {
-    setDone(null)
+    clearNotices()
     setDateError(null)
     setLoad({ kind: 'loading' })
     setRequest((r) => ({ n: r.n + 1, mode: next, keep: false, focus: true, origin: document.activeElement }))
@@ -286,7 +288,7 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
   const targetOf = (row: AppointmentListRow): DialogTarget => ({ row, patient: row, today: today ?? '' })
 
   const run = (action: Action, row: AppointmentListRow) => {
-    setDone(null)
+    clearNotices()
     switch (action) {
       case 'accept':
       case 'revertAccept':
@@ -326,26 +328,44 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
 
   /**
    * 窓を閉じた後に、一覧の行へフォーカスを戻してよいか。窓が開いたままならよい。
-   * 送信の途中で窓を閉じ、応答が後から届いたときは、フォーカスが一覧の中か body に残っているときだけ（別の窓・日付の欄などから奪わない）。
+   * 送信の途中で窓を閉じ、応答が後から届いたときは、フォーカスが一覧・帯の中か body に残っているときだけ（別の窓・日付の欄などから奪わない）。
+   * 帯のボタン（窓を開いたボタン）は、読み直しの間は押せなくなってフォーカスを失うので、選んでいる行へ移しておく。
    */
   const mayFocusRow = (from: DialogState) => {
     if (latest.current.dialog === from) return true
     const active = document.activeElement
-    return latest.current.dialog === null && (active === null || active === document.body || listRef.current?.contains(active) === true)
+    return latest.current.dialog === null && (active === null || active === document.body || listRef.current?.contains(active) === true || bandRef.current?.contains(active) === true)
+  }
+  /** いま選んでいる行へフォーカスを移す（選んでいなければ見出し）。 */
+  const focusSelected = () => {
+    if (latest.current.selectedId !== null) focusRow(latest.current.selectedId)
+    else titleRef.current?.focus()
   }
 
   /** from の窓が終わった。ほかの窓は閉じず、選びは今のものを使う（送信中に閉じて別の患者を選んでいることがある。HZ-010・HZ-201）。 */
-  const closeDialog = (from: DialogState, outcome: { kind: 'done'; text: string } | { kind: 'stale' } | { kind: 'closed' }) => {
+  const closeDialog = (from: DialogState, outcome: DialogOutcome) => {
     const focus = mayFocusRow(from)
     setDialog((now) => (now === from ? null : now))
     // 窓を開いたボタンは読み直しの間は押せない（フォーカスを受け取れない）ので、先に、いま選んでいる行へ戻しておく（UI-7-6）
-    if (focus && latest.current.selectedId !== null) focusRow(latest.current.selectedId)
+    if (focus) focusSelected()
     if (outcome.kind === 'done') setDone(outcome.text)
+    // 取り消せているかもしれないまま、前の状態の行だけを残さない（#820 の画面の設計9節）
+    if (outcome.kind === 'unknown') setFailures((now) => [...now, { kind: 'unknown', text: outcome.text }])
     if (outcome.kind !== 'closed') reload({ focus })
   }
 
-  /** 断られて一覧を読み直す。窓が開いていればフォーカスは窓に残し、閉じた後に届いたときだけ、消えた行のフォーカスを拾う。 */
-  const reloadStale = (from: DialogState) => reload({ focus: latest.current.dialog !== from && mayFocusRow(from) })
+  /** 断られて一覧を読み直す。窓が開いていればフォーカスは窓に残し、閉じた後に届いたときだけ、消えた行・押せなくなるボタンのフォーカスを拾う。 */
+  const reloadStale = (from: DialogState) => {
+    const focus = latest.current.dialog !== from && mayFocusRow(from)
+    if (focus) focusSelected()
+    reload({ focus })
+  }
+
+  /** 窓を閉じた後に届いた失敗。開いている別の窓と選んでいる行は変えない。 */
+  const lateFailure = (from: DialogState, failure: LateFailure) => {
+    setFailures((now) => [...now, failure])
+    if (failure.kind === 'unknown') reloadStale(from)
+  }
 
   const columns: Column<AppointmentListRow>[] = [
     ...(overdueView ? [{ key: 'date', header: '予約の日', noWrap: true, cell: (row: AppointmentListRow) => formatServiceDate(row.serviceDate) }] : []),
@@ -495,9 +515,14 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
           </div>
         )}
         {/* ③ 知らせ（あるときだけ）。一覧と一緒にスクロールさせない */}
-        {(done !== null || load.kind === 'failed') && (
+        {(done !== null || failures.length > 0 || load.kind === 'failed') && (
           <div className={styles.notices}>
             {done !== null && <Notice kind="done">{done}</Notice>}
+            {failures.map((f, i) => (
+              <Notice key={i} kind={f.kind === 'denied' ? 'error' : 'warning'}>
+                {f.text}
+              </Notice>
+            ))}
             {load.kind === 'failed' && <Notice kind="error">{failureMessage(load, shown)}</Notice>}
           </div>
         )}
@@ -541,7 +566,7 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
         </div>
         {/* ⑤ 選んだ行の帯（下に留める）。予約が0件の日は出さない */}
         {items.length > 0 && (
-          <section aria-label="選んだ行の操作" className={styles.band}>
+          <section aria-label="選んだ行の操作" ref={bandRef} className={styles.band}>
             {/* 識別の文と理由の文は、短い行でも長い行の分（2行ずつ）の高さを取る。行を移っても帯の高さとボタンの位置が変わらない（UI-2-6） */}
             <p className={styles.bandIdentity}>
               {selected === null || today === null ? (
@@ -576,13 +601,14 @@ export function AppointmentListScreen({ onOpenPatient, onAccept, onShowEncounter
           </section>
         )}
       </ZeroLook>
-      {dialog?.kind === 'noshow' && <NoShowDialog target={dialog.target} onClose={(o) => closeDialog(dialog, o)} onStale={() => reloadStale(dialog)} />}
-      {dialog?.kind === 'revert' && <RevertNoShowDialog target={dialog.target} onClose={(o) => closeDialog(dialog, o)} onStale={() => reloadStale(dialog)} />}
+      {dialog?.kind === 'noshow' && <NoShowDialog target={dialog.target} onClose={(o) => closeDialog(dialog, o)} onStale={() => reloadStale(dialog)} onLateFailure={(f) => lateFailure(dialog, f)} />}
+      {dialog?.kind === 'revert' && <RevertNoShowDialog target={dialog.target} onClose={(o) => closeDialog(dialog, o)} onStale={() => reloadStale(dialog)} onLateFailure={(f) => lateFailure(dialog, f)} />}
       {dialog?.kind === 'cancel' && (
         <CancelAppointmentDialog
           target={dialog.target}
           onClose={(o) => closeDialog(dialog, o)}
           onStale={() => reloadStale(dialog)}
+          onLateFailure={(f) => lateFailure(dialog, f)}
           onSwitchToNoShow={() => setDialog({ kind: 'noshow', target: dialog.target })}
           onShowEncounter={canReception ? onShowEncounter : undefined}
         />
