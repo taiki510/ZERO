@@ -13,7 +13,7 @@ namespace Zero.Api.Tests.Access;
 public sealed class Issue84OperatorCommandCommonTests : Issue84OperatorTestBase
 {
     /// <summary>通るはずのコマンド1つ。<see cref="Args"/> は理由の前まで。</summary>
-    private sealed record Case(Admins W, TestStaff Target, string[] Args, string Input, string Action, string? UsageAction);
+    private sealed record Case(Admins W, TestStaff Target, string[] Args, string Input, string? UsageAction);
 
     /// <summary>
     /// B は A に止められ、看護師1はロックされ、看護師2は A に無効にされている。コマンドの対象は、戻す・無効にする・解くのそれぞれに合う人。
@@ -28,10 +28,8 @@ public sealed class Issue84OperatorCommandCommonTests : Issue84OperatorTestBase
         await LockByFailuresAsync(locked.User);
         var target = command switch { StaffOperator.Unlock => locked, StaffOperator.Reactivate => disabled, _ => w.BStaff };
         string[] args = [command, w.Tenant.Code, target.User.UserId, .. command == StaffOperator.Recover ? ["--suspend", w.AStaff.User.UserId] : Array.Empty<string>()];
-        return new Case(w, target, args, (command == StaffOperator.Recover ? StaffOperator.Temporary : target.User.UserId) + "\n", command switch
-        {
-            StaffOperator.Unlock => "user.unlocked_by_operator", StaffOperator.Recover => "admin.recovered", StaffOperator.Disable => "staff.disabled", _ => "staff.reactivated",
-        }, command switch { StaffOperator.Disable => "staff.disabled", StaffOperator.Reactivate => "staff.reactivated", _ => null });
+        return new Case(w, target, args, (command == StaffOperator.Recover ? StaffOperator.Temporary : target.User.UserId) + "\n",
+            command switch { StaffOperator.Disable => "staff.disabled", StaffOperator.Reactivate => "staff.reactivated", _ => null });
     }
 
     private Task<(int Exit, string Output)> RunAsync(Case c) => StaffOperator.RunAsync(Root, c.Input, [.. c.Args, "--reason", StaffOperator.Reason]);
@@ -59,11 +57,34 @@ public sealed class Issue84OperatorCommandCommonTests : Issue84OperatorTestBase
         var (exit, output) = await RunAsync(c);
 
         Assert.True(exit == 0, output);
-        var auditTarget = c.UsageAction is null ? await UserIdOf(c.Target) : (await ChangesAsync(c.Target))[^1].Id;
-        await StaffOperator.AssertAuditedAsync(Root, c.W.Tenant, c.Action, auditTarget, output);
+        if (c.UsageAction is null) await StaffOperator.AssertActionAuditedAsync(Root, c.Target, command, output);
+        else await StaffOperator.AssertAuditedAsync(Root, c.W.Tenant, c.UsageAction, (await ChangesAsync(c.Target))[^1].Id, output);
+        Assert.Equal(c.UsageAction is null ? 1 : 0, (await StaffOperator.ActionsAsync(Root, c.W.Tenant)).Count); // 無効化・戻しの理由は、利用状態の履歴にある
         Assert.Equal(0L, await StaffUsage.ScalarAsync(Root, "SELECT count(*) FROM audit.audit_entry x WHERE strpos(to_jsonb(x)::text, @m) > 0", ("m", StaffOperator.ReasonMark))); // 理由は監査に入れない（13節）
         Assert.Equal(otherBefore, await SnapshotAsync(other));
         Assert.Equal((StaffUsage.Active, bystanderBefore), ((await StateAsync(bystander)).Status, await StaffUsage.CredentialsAsync(Root, bystander.StaffId)));
+    }
+
+    [Theory]
+    [InlineData(StaffOperator.Unlock)]
+    [InlineData(StaffOperator.Recover)]
+    [Trait("Req", "SA-42")]
+    public async Task SA42_the_reason_is_kept_every_time_even_when_nobody_was_locked_or_stopped(string command)
+    {
+        // 利用状態もロックも変わらないと、ほかの履歴には何も残らない。頼んだ人と本人確認の方法（理由）が、使うたびに残る（21.5節の2）
+        var (tenant, _, admin) = await OneAdminAsync();
+        string[] reasons = ["1回目の理由（試験）", "2回目の理由（試験）"];
+        foreach (var reason in reasons)
+        {
+            var (exit, output) = await StaffOperator.RunAsync(Root, command == StaffOperator.Recover ? StaffOperator.Temporary + "\n" : "", command, tenant.Code, admin.User.UserId, "--reason", reason);
+            Assert.True(exit == 0, output);
+            await StaffOperator.AssertActionAuditedAsync(Root, admin, command, output, reason);
+        }
+
+        Assert.Equal(reasons, (await StaffOperator.ActionsAsync(Root, tenant)).Select(r => r.Reason));
+        Assert.Equal(2, await AuditCountAsync(tenant, command == StaffOperator.Recover ? StaffOperator.RecoveredAction : StaffOperator.UnlockedAction));
+        Assert.Empty(await ChangesAsync(admin));
+        Assert.Equal(StaffUsage.Active, (await StateAsync(admin)).Status);
     }
 
     [Theory]
@@ -86,7 +107,7 @@ public sealed class Issue84OperatorCommandCommonTests : Issue84OperatorTestBase
         foreach (var (args, number) in mistakes.Select((m, i) => (m, i)))
         {
             var (exit, _) = await StaffOperator.RunAsync(Root, c.Input, args);
-            Assert.True(exit != 0, $"{number} 番目の誤った引数が 0 で終わった");
+            Assert.True(exit == 1, $"{number} 番目の誤った引数が {exit} で終わった");
             Assert.True(before == await SnapshotAsync(c.W.Tenant), $"{number} 番目の誤った引数で、何かが変わった");
         }
 

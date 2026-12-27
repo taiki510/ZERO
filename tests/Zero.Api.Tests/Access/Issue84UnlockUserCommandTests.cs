@@ -68,7 +68,7 @@ public sealed class Issue84UnlockUserCommandTests : Issue84OperatorTestBase
     [Trait("Req", "SA-41")]
     public async Task SA41_the_locked_person_can_log_in_with_the_same_password_and_key_and_everything_else_stays(bool admin)
     {
-        var (tenant, doctor) = await LockedDoctorAsync(admin ? Role.Admin : Role.Physician);
+        var (_, doctor) = await LockedDoctorAsync(admin ? Role.Admin : Role.Physician);
         var credentials = await StaffUsage.CredentialsAsync(Root, doctor.StaffId);
 
         var (exit, output) = await UnlockAsync(doctor);
@@ -76,7 +76,7 @@ public sealed class Issue84UnlockUserCommandTests : Issue84OperatorTestBase
         Assert.True(exit == 0, output);
         Assert.True(credentials == await StaffUsage.CredentialsAsync(Root, doctor.StaffId), "解除だけで、資格情報かその版かセッションが変わった");
         Assert.Empty(await ChangesAsync(doctor));
-        await StaffOperator.AssertAuditedAsync(Root, tenant, "user.unlocked_by_operator", await UserIdOf(doctor), output);
+        await StaffOperator.AssertActionAuditedAsync(Root, doctor, StaffOperator.Unlock, output);
         Assert.Matches("再起動|起動し直", output); // 動いているアプリの記憶（L2）には届かない、の案内
         Assert.Equal(HttpStatusCode.OK, await LoginFromAsync(doctor.User, Clinic));
     }
@@ -116,7 +116,6 @@ public sealed class Issue84UnlockUserCommandTests : Issue84OperatorTestBase
         var (exit, output) = await UnlockAsync(doctor, "--trust-source", trusted);
 
         Assert.True(exit == 0, output);
-        await StaffOperator.AssertAuditedAsync(Root, tenant, "user.unlocked_by_operator", await UserIdOf(doctor), output);
         for (var round = 2; round < 5; round++)
         {
             await AttackAsync(doctor.User, round);
@@ -128,6 +127,29 @@ public sealed class Issue84UnlockUserCommandTests : Issue84OperatorTestBase
         await AttackAsync(bystander.User, 6);
         Assert.Equal(HttpStatusCode.Unauthorized, await LoginFromAsync(bystander.User, from));
         Assert.Equal(1L, await StaffUsage.ScalarAsync(Root, "SELECT count(*) FROM access.login_source_state WHERE last_success_at IS NOT NULL AND tenant_id = @t", ("t", tenant.Id)));
+    }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData("192.0.2.10", "192.0.2.10/32")]
+    [InlineData("2001:db8:1:2::10", "2001:db8:1:2::/64")]
+    [InlineData("::ffff:192.0.2.10", "192.0.2.10/32")]
+    [Trait("Req", "SA-41")]
+    [Trait("Req", "SA-42")]
+    public async Task SA41_trusting_a_source_is_audited_apart_from_the_release_and_the_address_is_kept_only_beside_the_reason(string? trusted, string? stored)
+    {
+        // だまされて攻撃者の接続元を認めたとき、監査の符号だけで見つけ、理由の行で、どこを認めたかが分かる（21.5節の1）
+        var (tenant, doctor) = await LockedDoctorAsync();
+
+        var (exit, output) = await UnlockAsync(doctor, trusted is null ? [] : ["--trust-source", trusted]);
+
+        Assert.True(exit == 0, output);
+        var row = await StaffOperator.AssertActionAuditedAsync(Root, doctor, StaffOperator.Unlock, output, trusted: stored);
+        Assert.Equal((1L, trusted is null ? 0L : 1L), (await AuditCountAsync(tenant, StaffOperator.UnlockedAction), await AuditCountAsync(tenant, StaffOperator.SourceTrustedAction)));
+        if (trusted is null) return;
+        await StaffOperator.AssertAuditedAsync(Root, tenant, StaffOperator.SourceTrustedAction, row.Id, output); // 対象は同じ行。番号と日時は、2件とも出る
+        foreach (var address in new[] { trusted, stored!, stored!.Split('/')[0] }) // 監査には入れない（画面の操作の行は、使った端末の接続元を持つので除く）
+            Assert.Equal(0L, await StaffUsage.ScalarAsync(Root, "SELECT count(*) FROM audit.audit_entry x WHERE tenant_id = @t AND actor_kind = 'system' AND strpos(to_jsonb(x)::text, @m) > 0", ("t", tenant.Id), ("m", address)));
     }
 
     [Theory]
@@ -164,7 +186,7 @@ public sealed class Issue84UnlockUserCommandTests : Issue84OperatorTestBase
         var (exit, _) = await StaffOperator.RunAsync(Root, "",
             [StaffOperator.Unlock, tenant.Code, mistake switch { "nobody" => "nobody.at.all", "only-in-another-clinic" => "only.there", _ => doctor.User.UserId }, .. options, "--reason", StaffOperator.Reason]);
 
-        Assert.NotEqual(0, exit);
+        Assert.Equal(1, exit);
         Assert.Equal(before, (await SnapshotAsync(tenant), await SnapshotAsync(other)));
     }
 

@@ -60,7 +60,7 @@ public sealed class Issue84RecoverAdminCommandTests : Issue84OperatorTestBase
         Assert.True(after.CredentialRevision > before.CredentialRevision, "資格情報の版が進んでいない"); // 前に出していた申請を承認できなくするため（4.3 の順4）
         Assert.Equal(roles, await RolesOfAsync(admin)); // 職種は変えない
         Assert.Equal(changes + (returned ? 1 : 0), (await ChangesAsync(admin)).Count); // 有効のままだった人の履歴に、変わっていない行を足さない
-        await StaffOperator.AssertAuditedAsync(Root, tenant, "admin.recovered", await UserIdOf(admin), output);
+        await StaffOperator.AssertActionAuditedAsync(Root, admin, StaffOperator.Recover, output);
         if (returned)
         {
             var change = await StaffOperator.AssertLastChangeByOperatorAsync(Root, admin, before.Status, StaffUsage.Active);
@@ -102,12 +102,10 @@ public sealed class Issue84RecoverAdminCommandTests : Issue84OperatorTestBase
         var key = StaffOperator.KeyOf(output);
         Assert.Equal(2, output.Split(key).Length); // ちょうど1回
         Assert.Contains("--rm", output, StringComparison.Ordinal); // 鍵がコンテナの記録に残ることへの注意（--create-initial-admin と同じ）
-        foreach (var table in new[] { "audit.audit_entry", "access.auth_event", "access.user_usage_change", "access.second_factor_change", "access.password_reset" })
+        foreach (var table in new[] { "audit.audit_entry", "access.auth_event", "access.user_usage_change", "access.second_factor_change", "access.password_reset", "access.operator_account_action" })
         {
             foreach (var secret in new[] { StaffOperator.Temporary, key })
-#pragma warning disable CA2100 // 表の名前は、上の定数だけ
                 Assert.Equal(0L, await StaffUsage.ScalarAsync(Root, $"SELECT count(*) FROM {table} x WHERE strpos(to_jsonb(x)::text, @s) > 0", ("s", secret)));
-#pragma warning restore CA2100
         }
 
         Assert.DoesNotContain(Logs.Lines, l => l.Contains(StaffOperator.Temporary, StringComparison.Ordinal) || l.Contains(key, StringComparison.Ordinal));
@@ -118,13 +116,17 @@ public sealed class Issue84RecoverAdminCommandTests : Issue84OperatorTestBase
     public async Task SA40_the_new_key_is_kept_in_the_second_factor_history_as_issued_by_the_operator_even_with_the_longest_reason()
     {
         // 本人への知らせ（9節、実装E）は、この表から作る。ここに残さないと、運用者が鍵を替えたことが本人に伝わらない（#1312 のセキュリティの推奨）。
-        // 理由は500文字まで、この表の本人確認の方法は200文字までなので、長い理由でも断らない
+        // 理由（500文字まで）は本人確認の方法の列（200文字まで）に写さず、理由の行を指す（5.10節）
         var (tenant, _, admin) = await OneAdminAsync();
-        var (exit, output) = await StaffOperator.RunAsync(Root, StaffOperator.Temporary + "\n", StaffOperator.Recover, tenant.Code, admin.User.UserId, "--reason", new string('長', 500));
+        var reason = new string('長', 500);
+        var (exit, output) = await StaffOperator.RunAsync(Root, StaffOperator.Temporary + "\n", StaffOperator.Recover, tenant.Code, admin.User.UserId, "--reason", reason);
         Assert.True(exit == 0, output);
 
+        var action = await StaffOperator.AssertActionAuditedAsync(Root, admin, StaffOperator.Recover, output, reason);
         var change = Assert.Single(await StaffRegistration.SecondFactorChangesAsync(Root, tenant.Id));
-        Assert.Equal((await UserIdOf(admin), StaffRegistration.ReEnrolled, (Guid?)null), (change.UserId, change.Kind, change.ChangedBy));
+        Assert.Equal(new SecondFactorChangeRow(await UserIdOf(admin), StaffRegistration.ReEnrolled, null, null), change);
+        Assert.Equal(action.Id, await StaffUsage.ScalarAsync(Root, "SELECT operator_action_id FROM access.second_factor_change WHERE tenant_id = @t", ("t", tenant.Id)));
+        Assert.Equal(0L, await StaffUsage.ScalarAsync(Root, "SELECT count(*) FROM access.password_reset WHERE tenant_id = @t", ("t", tenant.Id))); // 管理者による再設定の表には入れない
     }
 
     // ---- 動いている乗っ取りから戻す ----
@@ -230,6 +232,73 @@ public sealed class Issue84RecoverAdminCommandTests : Issue84OperatorTestBase
         Assert.Equal(StaffUsage.Active, (await StateAsync(nurse)).Status); // 名指ししていない人は止まらない
     }
 
+    [Theory]
+    [InlineData("suspended")]
+    [InlineData("disabled")]
+    [InlineData("suspended-by-A-just-before-the-command")]
+    [Trait("Req", "SA-40")]
+    public async Task SA40_a_person_to_suspend_who_is_already_stopped_does_not_hold_up_the_recovery_and_nothing_is_added_to_them(string state)
+    {
+        // A の仲間 C を、A が先に止めておくだけで、復旧の全体を断らせられない（21.5節の3）
+        var w = await TwoAdminsAsync();
+        var (_, c) = await ThirdAdminAsync(w.Tenant);
+        var (stopper, stopperStaff) = await LoggedInAsync(w.Tenant, "test-admin-04", Role.Admin); // コマンドに名前の出ない人。出力に出れば、履歴から読んだと分かる
+        if (state is "suspended" or "disabled") await StaffUsage.ChangeOkAsync(Root, stopper, c.StaffId, StaffUsage.Suspended, "先に止めた（試験）");
+        if (state == "disabled") await ApproveOkAsync(w.B, await RequestUsageAsync(stopper, c, StaffUsage.Disabled));
+        await SuspendOkAsync(w.A, w.BStaff);
+        var before = (await StateAsync(c), await ChangesAsync(c));
+
+        TestUser recovered;
+        string output;
+        if (state.StartsWith("suspended-by-A", StringComparison.Ordinal))
+        {
+            await using var gate = await StaffOperationGate.HoldAsync(Root, w.Tenant.Id);
+            var stopping = StaffUsage.SendAsync(w.A.CopyCookies(), c.StaffId, StaffUsage.Suspended, 0);
+            Assert.True(await gate.WaitForWaitersAsync(1, stopping), "A の停止が、医療機関の勧告ロックを待たずに終わった");
+            var command = Task.Run(() => StaffOperator.RecoverOkAsync(Root, w.BStaff, w.AStaff, c), Ct);
+            Assert.True(await gate.WaitForWaitersAsync(2, command), "コマンドが、医療機関の勧告ロックを待たずに終わった");
+            await gate.ReleaseAsync();
+            using (var stopped = await stopping.WaitAsync(TimeSpan.FromSeconds(60), Ct)) Assert.Equal(HttpStatusCode.OK, stopped.StatusCode);
+            (recovered, output) = await command.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+            var byA = Assert.Single(await ChangesAsync(c)); // A の停止の1行だけ。運用者の行は足されない
+            Assert.Equal((StaffUsage.Suspended, "user", w.AStaff.User.UserId), (byA.After, byA.ActorKind, byA.ChangedBy));
+            Assert.Equal((StaffUsage.Suspended, 1), ((await StateAsync(c)).Status, (await StateAsync(c)).Revision));
+        }
+        else
+        {
+            (recovered, output) = await StaffOperator.RecoverOkAsync(Root, w.BStaff, w.AStaff, c);
+            Assert.Equal(before.Item1, await StateAsync(c));
+            Assert.Equal(before.Item2, await ChangesAsync(c));
+            Assert.Equal((state, stopperStaff.User.UserId), ((await StateAsync(c)).Status, before.Item2[^1].ChangedBy));
+            var day = (string)(await StaffUsage.ScalarAsync(Root, "SELECT to_char(changed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM access.user_usage_change WHERE id = @i", ("i", before.Item2[^1].Id)))!;
+            Assert.Contains(stopperStaff.User.UserId, output, StringComparison.Ordinal); // 運用者が止めたと取り違えない
+            Assert.Contains(day, output, StringComparison.Ordinal); // 試験の時計の日。コマンドの監査の日時（本物の時計）とは違う
+        }
+
+        Assert.Equal((await ChangesAsync(c)).Count, (int)(long)(await StaffUsage.ScalarAsync(Root,
+            "SELECT count(*) FROM audit.audit_entry a JOIN access.user_usage_change u ON u.tenant_id = a.tenant_id AND u.id = a.target_id WHERE u.user_id = @u AND a.action LIKE 'staff.%'", ("u", await UserIdOf(c))))!);
+        Assert.Equal(0, await StaffUsage.LiveSessionsAsync(Root, c.StaffId));
+        await StaffOperator.AssertActionAuditedAsync(Root, w.BStaff, StaffOperator.Recover, output);
+        await StaffOperator.AssertLastChangeByOperatorAsync(Root, w.AStaff, StaffUsage.Active, StaffUsage.Suspended);
+        Assert.Equal(0, await StaffUsage.LiveSessionsAsync(Root, w.AStaff.StaffId));
+        await StaffOperator.AssertLastChangeByOperatorAsync(Root, w.BStaff, StaffUsage.Suspended, StaffUsage.Active);
+        await ComeBackAsync(recovered);
+    }
+
+    [Fact]
+    [Trait("Req", "SA-40")]
+    public async Task SA40_naming_the_same_person_twice_suspends_them_once()
+    {
+        var w = await TwoAdminsAsync();
+        await SuspendOkAsync(w.A, w.BStaff);
+
+        await StaffOperator.RecoverOkAsync(Root, w.BStaff, w.AStaff, w.AStaff);
+
+        Assert.Single(await ChangesAsync(w.AStaff));
+        var change = await StaffOperator.AssertLastChangeByOperatorAsync(Root, w.AStaff, StaffUsage.Active, StaffUsage.Suspended);
+        await StaffOperator.AssertAuditedAsync(Root, w.Tenant, "staff.suspended", change.Id, null);
+    }
+
     [Fact]
     [Trait("Req", "SA-40")]
     [Trait("Req", "SA-14")]
@@ -253,6 +322,9 @@ public sealed class Issue84RecoverAdminCommandTests : Issue84OperatorTestBase
     [InlineData("nobody")]
     [InlineData("only-in-another-clinic")]
     [InlineData("awaiting-reissue")]
+    [InlineData("not-issued")] // 登録しただけの管理者。最初の資格情報は、2人の管理者が分けて渡す（8.2節）
+    [InlineData("not-issued-with-only-a-password")]
+    [InlineData("not-issued-with-only-a-key")]
     [InlineData("suspend-the-same-person")]
     [InlineData("suspend-nobody")]
     [InlineData("suspend-somebody-of-another-clinic")]
@@ -272,6 +344,15 @@ public sealed class Issue84RecoverAdminCommandTests : Issue84OperatorTestBase
         if (mistake == "awaiting-reissue")
             Assert.Equal(1, await StaffUsage.ExecAsync(Root,
                 "UPDATE access.user_account SET credential_status = 'awaiting_reissue', password_hash = NULL, second_factor_secret = NULL, second_factor_enrolled_by = NULL WHERE id = @u", ("u", await UserIdOf(w.BStaff))));
+        if (mistake.StartsWith("not-issued", StringComparison.Ordinal))
+        {
+            Assert.Equal(1, await StaffUsage.ExecAsync(Root,
+                """
+                UPDATE access.user_account SET credential_status = 'not_issued', password_hash = CASE WHEN @p THEN password_hash END,
+                       second_factor_secret = CASE WHEN @k THEN second_factor_secret END, second_factor_enrolled_by = CASE WHEN @k THEN second_factor_enrolled_by END WHERE id = @u
+                """, ("u", await UserIdOf(w.BStaff)), ("p", mistake.EndsWith("password", StringComparison.Ordinal)), ("k", mistake.EndsWith("key", StringComparison.Ordinal))));
+        }
+
         var (a, b) = (w.AStaff.User.UserId, w.BStaff.User.UserId);
         string[] options = mistake switch
         {
@@ -289,7 +370,7 @@ public sealed class Issue84RecoverAdminCommandTests : Issue84OperatorTestBase
 
         var (exit, output) = await StaffOperator.RunAsync(Root, password + "\n", [StaffOperator.Recover, w.Tenant.Code, target, .. options, "--reason", StaffOperator.Reason]);
 
-        Assert.NotEqual(0, exit);
+        Assert.Equal(1, exit);
         Assert.Equal(before, (await SnapshotAsync(w.Tenant), await SnapshotAsync(other)));
         Assert.DoesNotContain("otpauth://", output, StringComparison.Ordinal); // 使えない鍵を渡さない
     }

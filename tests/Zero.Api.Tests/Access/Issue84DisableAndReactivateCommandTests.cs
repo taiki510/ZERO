@@ -81,7 +81,7 @@ public sealed class Issue84DisableAndReactivateCommandTests : Issue84OperatorTes
 
         var (exit, _) = await StaffOperator.ConfirmedAsync(Root, StaffOperator.Disable, tenant, admin.User.UserId);
 
-        Assert.NotEqual(0, exit);
+        Assert.Equal(1, exit);
         Assert.Equal(before, await SnapshotAsync(tenant));
     }
 
@@ -97,10 +97,62 @@ public sealed class Issue84DisableAndReactivateCommandTests : Issue84OperatorTes
         var (exit, _) = await StaffOperator.RunAsync(Root, input, StaffOperator.Disable, w.Tenant.Code, w.BStaff.User.UserId, "--reason", StaffOperator.Reason);
 
         Assert.True(input.WasAsked, "打ち直しを求めずに進んだ");
-        Assert.NotEqual(0, exit);
+        Assert.Equal(1, exit);
         Assert.Equal(new UsageState(StaffUsage.Active, 0, 0), await StateAsync(w.BStaff));
         Assert.Equal(1, await StaffUsage.UsableAdminsAsync(Root, w.Tenant.Id));
         Assert.Equal(HttpStatusCode.OK, await SessionStatusAsync(w.B));
+    }
+
+    [Fact]
+    [Trait("Req", "SA-43")]
+    [Trait("Req", "SA-42")]
+    [Trait("Req", "SA-44")]
+    public async Task SA43_an_active_person_who_is_not_an_admin_is_disabled_at_once_and_can_come_back_with_the_same_credentials()
+    {
+        // 停止を先に求めない（21.5節の4b）。押し違えても、運用者がそのまま戻せる
+        var (tenant, _, _) = await OneAdminAsync();
+        var (doctorBrowser, doctor) = await LoggedInAsync(tenant, "test-doctor-01", Role.Physician);
+
+        var output = await StaffOperator.ConfirmedOkAsync(Root, StaffOperator.Disable, doctor);
+
+        Assert.Single(await ChangesAsync(doctor));
+        var change = await StaffOperator.AssertLastChangeByOperatorAsync(Root, doctor, StaffUsage.Active, StaffUsage.Disabled);
+        await StaffOperator.AssertAuditedAsync(Root, tenant, "staff.disabled", change.Id, output);
+        Assert.Equal(HttpStatusCode.Unauthorized, await SessionStatusAsync(doctorBrowser));
+        Assert.Equal(0, await StaffUsage.LiveSessionsAsync(Root, doctor.StaffId));
+        await AssertCannotLoginAsync(doctor.User, "無効にした医師");
+
+        var credentials = await StaffUsage.CredentialsAsync(Root, doctor.StaffId);
+        await StaffOperator.ConfirmedOkAsync(Root, StaffOperator.Reactivate, doctor);
+        Assert.True(credentials == await StaffUsage.CredentialsAsync(Root, doctor.StaffId), "戻しただけで、資格情報かその版が変わった");
+        await LoginAgainOkAsync(doctor.User);
+    }
+
+    [Theory]
+    [InlineData("resumed")]
+    [InlineData("disabled")]
+    [Trait("Req", "SA-42")]
+    public async Task SA42_if_the_person_was_changed_while_the_operator_is_typing_they_are_not_disabled_over_that(string meanwhile)
+    {
+        // 見せたのは「停止中」の人。待つ間に、停止が解かれた・別の管理者が無効にした。見せたものと違う状態の人を無効にしない
+        var w = await TwoAdminsAsync();
+        var nurse = await NurseAsync(w.Tenant);
+        await SuspendOkAsync(w.A, nurse);
+        var afterwards = "";
+        var input = new DuringPrompt(async () =>
+        {
+            if (meanwhile == "resumed") await ResumeOkAsync(w.B, nurse);
+            else await DisableOkAsync(w.B, nurse);
+            afterwards = await SnapshotAsync(w.Tenant);
+        }, nurse.User.UserId);
+
+        var (exit, _) = await StaffOperator.RunAsync(Root, input, StaffOperator.Disable, w.Tenant.Code, nurse.User.UserId, "--reason", StaffOperator.Reason);
+
+        Assert.True(input.WasAsked, "打ち直しを求めずに進んだ");
+        Assert.Equal(1, exit);
+        Assert.Equal(afterwards, await SnapshotAsync(w.Tenant));
+        var changes = await ChangesAsync(nurse);
+        Assert.Equal((2, meanwhile == "resumed" ? StaffUsage.Active : StaffUsage.Disabled, w.BStaff.User.UserId), (changes.Count, changes[^1].After, changes[^1].ChangedBy));
     }
 
     // ---- 戻す（SA-44） ----
@@ -157,7 +209,7 @@ public sealed class Issue84DisableAndReactivateCommandTests : Issue84OperatorTes
         var (exit, _) = await StaffOperator.ConfirmedAsync(Root, StaffOperator.Reactivate, tenant,
             who switch { "nobody" => "nobody.at.all", "only-in-another-clinic" => there.User.UserId, _ => person.User.UserId });
 
-        Assert.NotEqual(0, exit);
+        Assert.Equal(1, exit);
         Assert.Equal(before, (await SnapshotAsync(tenant), await SnapshotAsync(other)));
     }
 
@@ -183,7 +235,7 @@ public sealed class Issue84DisableAndReactivateCommandTests : Issue84OperatorTes
         var (exit, _) = await StaffOperator.RunAsync(Root, input, StaffOperator.Reactivate, w.Tenant.Code, nurse.User.UserId, "--reason", StaffOperator.Reason);
 
         Assert.True(input.WasAsked, "打ち直しを求めずに進んだ");
-        Assert.NotEqual(0, exit);
+        Assert.Equal(1, exit);
         var changes = await ChangesAsync(nurse);
         Assert.Equal(meanwhile == "suspended" ? StaffUsage.Suspended : StaffUsage.Disabled, (await StateAsync(nurse)).Status);
         Assert.Equal((meanwhile == "suspended" ? 4 : 5, "user"), (changes.Count, changes[^1].ActorKind));
@@ -217,7 +269,7 @@ public sealed class Issue84DisableAndReactivateCommandTests : Issue84OperatorTes
         {
             var (exit, output) = await StaffOperator.RunAsync(Root, typed, command, w.Tenant.Code, target.User.UserId, "--reason", StaffOperator.Reason);
 
-            Assert.True(exit != 0, $"打ち直しが違うのに 0 で終わった（{typed.Trim()}）");
+            Assert.True(exit == 1, $"打ち直しが違うのに {exit} で終わった（{typed.Trim()}）");
             Assert.Equal(before, await SnapshotAsync(w.Tenant));
             foreach (var shown in new[] { target.User.UserId, target.User.DisplayName, cStaff.User.UserId, day, Why }) Assert.Contains(shown, output, StringComparison.Ordinal);
             Assert.DoesNotContain("前の理由（試験）", output, StringComparison.Ordinal); // 最後の変更だけ
@@ -230,10 +282,10 @@ public sealed class Issue84DisableAndReactivateCommandTests : Issue84OperatorTes
     }
 
     [Theory]
-    [InlineData(StaffOperator.Disable)]
-    [InlineData(StaffOperator.Reactivate)]
+    [InlineData(StaffOperator.Disable, 0)] // 求めた状態になっている
+    [InlineData(StaffOperator.Reactivate, 1)] // 無効でない人は断る
     [Trait("Req", "SA-42")]
-    public async Task SA42_running_the_command_a_second_time_adds_no_second_change(string command)
+    public async Task SA42_running_the_command_a_second_time_adds_no_second_change(string command, int expected)
     {
         var w = await TwoAdminsAsync();
         var nurse = await NurseAsync(w.Tenant);
@@ -242,9 +294,35 @@ public sealed class Issue84DisableAndReactivateCommandTests : Issue84OperatorTes
         await StaffOperator.ConfirmedOkAsync(Root, command, nurse);
         var before = await SnapshotAsync(w.Tenant);
 
-        await StaffOperator.ConfirmedAsync(Root, command, w.Tenant, nurse.User.UserId); // 終わりの番号は設計メモにないので、何も変わらないことだけを見る
+        var (exit, output) = await StaffOperator.ConfirmedAsync(Root, command, w.Tenant, nurse.User.UserId);
 
+        Assert.True(exit == expected, $"2回目が {exit} で終わった：{output}");
         Assert.Equal(before, await SnapshotAsync(w.Tenant));
+    }
+
+    [Theory]
+    [InlineData("an-admin")]
+    [InlineData("the-operator")]
+    [Trait("Req", "SA-42")]
+    public async Task SA42_disabling_a_person_who_is_already_disabled_ends_well_without_asking_and_shows_who_did_it_when_and_why(string by)
+    {
+        var (tenant, a, admin) = await OneAdminAsync();
+        var nurse = await NurseAsync(tenant);
+        if (by == "an-admin") await DisableOkAsync(a, nurse);
+        else await StaffOperator.ConfirmedOkAsync(Root, StaffOperator.Disable, nurse);
+        var last = (await ChangesAsync(nurse))[^1];
+        var day = (string)(await StaffUsage.ScalarAsync(Root, "SELECT to_char(changed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM access.user_usage_change WHERE id = @i", ("i", last.Id)))!;
+        var before = await SnapshotAsync(tenant);
+        var input = new DuringPrompt(() => Task.CompletedTask, "");
+
+        var (exit, output) = await StaffOperator.RunAsync(Root, input, StaffOperator.Disable, tenant.Code, nurse.User.UserId, "--reason", "別の理由（試験）"); // 前の理由が、渡した理由の写しでなく履歴から出ることを見る
+
+        Assert.True(exit == 0, output);
+        Assert.False(input.WasAsked, "何も変えないのに、打ち直しを求めた");
+        foreach (var shown in new[] { nurse.User.UserId, nurse.User.DisplayName, day, last.Reason }) Assert.Contains(shown, output, StringComparison.Ordinal);
+        Assert.Matches("nurse|看護師", output);
+        Assert.Matches(by == "an-admin" ? admin.User.UserId : "operator|運用者", output);
+        Assert.Equal(before, await SnapshotAsync(tenant));
     }
 
     [Theory]

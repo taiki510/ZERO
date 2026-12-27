@@ -19,6 +19,11 @@ public sealed class Issue84OperatorCommandOrderTests : Issue84OperatorTestBase
 {
     private const int Steps = 50;
 
+    // 1回以上起きたことを確かめる、コマンドの場面（操作の名前だけでは分からないもの）
+    private const string DisableAgain = "すでに無効の人の無効化";
+    private const string DisableActiveNonAdmin = "管理者でない有効な人の無効化";
+    private const string RecoverWithStopped = "すでに止まっている人を --suspend に付けた復旧：";
+
     private static readonly string[] Operations =
     [
         "suspend", "suspend", "resume", "disable", "return", "roles", "roles", "approve", "approve", "approve",
@@ -76,28 +81,32 @@ public sealed class Issue84OperatorCommandOrderTests : Issue84OperatorTestBase
         // 守りたい順番を1つずつ：乗っ取りからの復旧 → 止めた人の無効化を承認 → また戻す → 運用者が無効化 → また戻す。医師の誤った無効化 → 運用者が戻す。最後の1人は無効にできない
         foreach (var (operation, actor, target) in new[]
                  {
-                     ("suspend", a, b), (StaffOperator.Recover, a, b), ("disable", b, a), ("approve", c, a), (StaffOperator.Reactivate, b, a), (StaffOperator.Unlock, b, a), (StaffOperator.Recover, a, a),
-                     ("suspend", b, a), (StaffOperator.Disable, b, a), (StaffOperator.Recover, a, a),
-                     ("suspend", b, d), ("disable", b, d), ("return", b, d), (StaffOperator.Reactivate, b, d), (StaffOperator.Unlock, b, d), ("roles", b, d),
+                     ("suspend", a, b), (StaffOperator.Recover, a, b), ("disable", b, a), ("approve", c, a), (StaffOperator.Recover, a, b), (StaffOperator.Disable, b, a), (StaffOperator.Reactivate, b, a), (StaffOperator.Unlock, b, a), (StaffOperator.Recover, a, a),
+                     ("suspend", b, a), (StaffOperator.Recover, a, c), (StaffOperator.Disable, b, a), (StaffOperator.Recover, a, a),
+                     ("suspend", b, d), ("disable", b, d), ("return", b, d), (StaffOperator.Reactivate, b, d), (StaffOperator.Unlock, b, d), ("roles", b, d), (StaffOperator.Disable, b, d), (StaffOperator.Reactivate, b, d),
                      ("suspend", b, a), ("suspend", b, c), (StaffOperator.Disable, a, b), ("resume", b, c),
                  }) await StepAsync(operation, actor, target, random, true);
-        foreach (var operation in new[] { "suspend", "resume", "disable", "return", "roles", "approve", StaffOperator.Disable, StaffOperator.Reactivate, StaffOperator.Recover, StaffOperator.Unlock })
+        foreach (var operation in new[] { "suspend", "resume", "disable", "return", "roles", "approve", StaffOperator.Disable, StaffOperator.Reactivate, StaffOperator.Recover, StaffOperator.Unlock,
+                     DisableAgain, DisableActiveNonAdmin, RecoverWithStopped + StaffUsage.Suspended, RecoverWithStopped + StaffUsage.Disabled })
             Assert.True(_succeeded.Contains(operation), Because($"{operation} が1回も通っていない"));
 
         for (var i = 0; i < Steps; i++)
-            await StepAsync(Operations[random.Next(Operations.Length)], await ActorAsync(random), _people[random.Next(_people.Count)], random, false);
+        {
+            var operation = Operations[random.Next(Operations.Length)];
+            var actor = operation == StaffOperator.Recover ? _people[random.Next(_people.Count)] : await ActorAsync(random); // 復旧では、一緒に止める人。だれでも、どの状態でもよい
+            await StepAsync(operation, actor, _people[random.Next(_people.Count)], random, false);
+        }
 
         await StaffRoundTrip.VerifyAsync(Root.Database, Clock, _tenant, Because);
     }
 
-    /// <summary><paramref name="actor"/> は、画面の操作ではその管理者。`--recover-admin` では、一緒に止める人（対象と同じか、有効でなければ付けない）。</summary>
+    /// <summary><paramref name="actor"/> は、画面の操作ではその管理者。`--recover-admin` では、一緒に止める人（対象と同じなら付けない）。</summary>
     private async Task StepAsync(string operation, Member actor, Member target, Random random, bool planned)
     {
         _steps.Add($"{operation}:{actor.Name}→{target.Name}");
         var (state, roles) = (await StateAsync(target.Staff), (await RolesOfAsync(target.Staff)).Roles);
         if (operation.StartsWith("--", StringComparison.Ordinal))
         {
-            if (operation == StaffOperator.Disable && state.Status == StaffUsage.Active && !IsAdmin(roles)) return; // 管理者でない有効な人を、停止を経ずに無効にできるかは設計メモにない
             await CommandAsync(operation, actor, target, state, roles);
         }
         else
@@ -127,13 +136,14 @@ public sealed class Issue84OperatorCommandOrderTests : Issue84OperatorTestBase
 
     private async Task CommandAsync(string command, Member other, Member target, UsageState state, string roles)
     {
-        var suspend = command == StaffOperator.Recover && other != target && (await StateAsync(other.Staff)).Status == StaffUsage.Active ? other : null;
+        var suspend = command == StaffOperator.Recover && other != target ? other : null; // すでに停止・無効の人も付ける
+        var otherBefore = await StateAsync(other.Staff);
         var stays = 0L;
         foreach (var person in _people.Where(p => p != target))
             if (IsAdmin((await RolesOfAsync(person.Staff)).Roles) && (await StateAsync(person.Staff)).Status == StaffUsage.Active) stays++;
         var expected = command switch
         {
-            StaffOperator.Disable => state.Status != StaffUsage.Disabled && stays > 0,
+            StaffOperator.Disable => state.Status == StaffUsage.Disabled || stays > 0, // すでに無効なら、何も変えずに通る
             StaffOperator.Reactivate => state.Status == StaffUsage.Disabled && !IsAdmin(roles),
             StaffOperator.Recover => IsAdmin(roles),
             _ => state.Status == StaffUsage.Active,
@@ -144,24 +154,24 @@ public sealed class Issue84OperatorCommandOrderTests : Issue84OperatorTestBase
             ? await StaffOperator.RecoverAsync(Root, target.Staff, StaffOperator.Temporary, suspend is null ? [] : [suspend.Staff])
             : await StaffOperator.ConfirmedAsync(Root, command, _tenant, target.Name);
 
-        if (command == StaffOperator.Disable && state.Status == StaffUsage.Disabled) // すでに無効の人への終わりの番号は設計メモにない
+        Assert.True(exit == (expected ? 0 : 1), Because($"{command} が {exit}（通るはず：{expected}）"));
+        var alreadyDisabled = command == StaffOperator.Disable && state.Status == StaffUsage.Disabled;
+        if (alreadyDisabled) _succeeded.Add(DisableAgain);
+        if (!expected || alreadyDisabled)
         {
-            Assert.True(before == await StaffOperator.SnapshotAsync(Root, _tenant.Id), Because("すでに無効の人への無効化で、何かが変わった"));
-            return;
-        }
-
-        Assert.True(expected == (exit == 0), Because($"{command} が {exit}（通るはず：{expected}）"));
-        if (!expected)
-        {
-            Assert.True(before == await StaffOperator.SnapshotAsync(Root, _tenant.Id), Because($"断られた {command} で、何かが変わった"));
+            Assert.True(before == await StaffOperator.SnapshotAsync(Root, _tenant.Id), Because($"断られた・すでに求めた状態だった {command} で、何かが変わった"));
             return;
         }
 
         _succeeded.Add(command);
+        if (command == StaffOperator.Disable && state.Status == StaffUsage.Active && !IsAdmin(roles)) _succeeded.Add(DisableActiveNonAdmin);
         if (command != StaffOperator.Recover) return;
         target.Credentials = target.Staff.User with { Password = StaffOperator.Temporary, SecondFactorSecret = TenantExportTestBase.Base32Decode(StaffOperator.KeyOf(output)) };
         (target.Browser, target.Credentials) = await ComeBackAsync(target.Credentials);
-        if (suspend is not null) Assert.True((await StateAsync(suspend.Staff)).Status == StaffUsage.Suspended, Because($"一緒に止めるはずの {suspend.Name} が止まっていない"));
+        if (suspend is null) return;
+        var stopped = otherBefore.Status == StaffUsage.Active ? otherBefore with { Status = StaffUsage.Suspended, Revision = otherBefore.Revision + 1 } : otherBefore; // すでに止まっていた人は、何も変わらない
+        Assert.True(stopped == await StateAsync(suspend.Staff), Because($"一緒に止める {suspend.Name} が {stopped.Status}（版 {stopped.Revision}）になっていない"));
+        if (otherBefore.Status != StaffUsage.Active) _succeeded.Add($"{RecoverWithStopped}{otherBefore.Status}");
     }
 
     private static bool IsAdmin(string roles) => roles.Split(',').Contains("admin", StringComparer.Ordinal);

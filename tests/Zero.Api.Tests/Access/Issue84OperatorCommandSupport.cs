@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
+using Npgsql;
 using Zero.Api.Tests.Auth;
 using Zero.Api.Tests.Authorization;
 using Zero.Api.Tests.TenantExport;
@@ -15,6 +16,9 @@ namespace Zero.Api.Tests.Access;
 // コマンドが出した仮のパスワードは試験の中で期限が切れず、API が出した仮のパスワードは、コマンドから見ると期限が切れている。
 // 架空のデータだけを使う。
 
+/// <summary>運用者がアカウントに行ったことの1行（access.operator_account_action。5.10節）。</summary>
+public sealed record OperatorAction(Guid Id, Guid UserId, string Kind, string? TrustedSource, string Reason);
+
 /// <summary>運用者のコマンドを呼ぶ・残したものを読む関数。</summary>
 public static class StaffOperator
 {
@@ -23,6 +27,11 @@ public static class StaffOperator
     public const string Reactivate = "--reactivate-user";
     public const string Disable = "--disable-user";
     public const string AllowSelfApproval = "--allow-self-approval";
+
+    /// <summary>監査の符号（13節）。</summary>
+    public const string UnlockedAction = "user.unlocked_by_operator";
+    public const string SourceTrustedAction = "user.source_trusted_by_operator";
+    public const string RecoveredAction = "admin.recovered";
 
     /// <summary>理由。監査や出力に出たかを探せるよう、ほかに現れない印を入れておく。</summary>
     public const string ReasonMark = "試験の印ZR";
@@ -98,9 +107,36 @@ public static class StaffOperator
                 ('user.unlocked_by_operator', 'admin.recovered', 'staff.suspended', 'staff.resumed', 'staff.disabled', 'staff.reactivated', 'approval_policy.changed')))
             """, ("t", tenant)))!;
 
+    /// <summary>解除・復旧の理由の行（5.10節。残した順）。</summary>
+    public static async Task<IReadOnlyList<OperatorAction>> ActionsAsync(ZeroApiFactory root, TestTenant tenant)
+    {
+        await using var connection = await StaffUsage.OpenAdminAsync(root);
+        await using var command = new NpgsqlCommand(
+            "SELECT id, user_id, kind, trusted_source::text, reason FROM access.operator_account_action WHERE tenant_id = @t ORDER BY performed_at, id", connection);
+        command.Parameters.AddWithValue("t", tenant.Id);
+        await using var reader = await command.ExecuteReaderAsync(Ct);
+        var rows = new List<OperatorAction>();
+        while (await reader.ReadAsync(Ct)) rows.Add(new OperatorAction(reader.GetGuid(0), reader.GetGuid(1), reader.GetString(2), reader.IsDBNull(3) ? null : reader.GetString(3), reader.GetString(4)));
+        return rows;
+    }
+
+    /// <summary>
+    /// 解除・復旧の理由の行が、この理由で1行だけ残り（名指しした人・コマンドの種類・認めた接続元も合う）、監査の対象がその行であること（5.10・13節）。行を返す。
+    /// <paramref name="trusted"/> は、`--trust-source` で認めた接続元の、保存の形。
+    /// </summary>
+    public static async Task<OperatorAction> AssertActionAuditedAsync(ZeroApiFactory root, TestStaff target, string command, string? output, string reason = Reason, string? trusted = null)
+    {
+        var tenant = target.User.Tenant;
+        var row = Assert.Single(await ActionsAsync(root, tenant), r => r.Reason == reason);
+        var (kind, action) = command == Unlock ? ("unlocked", UnlockedAction) : ("recovered", RecoveredAction);
+        Assert.Equal((await StaffUsage.UserIdAsync(root, target.StaffId), kind, trusted), (row.UserId, row.Kind, row.TrustedSource));
+        await AssertAuditedAsync(root, tenant, action, row.Id, output);
+        return row;
+    }
+
     /// <summary>
     /// 監査に、この操作が1行だけ、行為者 system で残り、その連鎖の番号と日時（秒まで、協定世界時）が出力にあること。
-    /// <paramref name="target"/> は、利用状態の変更なら履歴の行、解除・復旧なら利用者（13節）。
+    /// <paramref name="target"/> は、利用状態の変更なら履歴の行、解除・復旧なら理由の行（5.10・13節）。
     /// </summary>
     public static async Task AssertAuditedAsync(ZeroApiFactory root, TestTenant tenant, string action, Guid target, string? output)
     {

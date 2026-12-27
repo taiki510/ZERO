@@ -1239,7 +1239,7 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 | 利用者IDの打ち直しを待つ間は、勧告ロックを持たない。打ち直しの後にロックを取り、断る条件と、画面に出した利用状態が変わっていないことを確かめ直す。変わっていたら、何も変えずに断る | 待つ間ロックを持つと、診療所の職員の管理が運用者の入力まで止まる。確かめ直さないと、見せたものと違う状態を変える（最後の管理者を無効にする、別の管理者が改めて無効にした人を戻す） | `Issue84DisableAndReactivateCommandTests.SA43_the_last_usable_admin_is_checked_again_…`・`….SA44_if_somebody_acts_while_the_operator_is_typing_…` |
 | 変える前に出す氏名と理由は、制御文字（ESC・改行など）をそのまま出さない。今ある `--allow-self-approval` にも当てる | 氏名と理由は、乗っ取った管理者が書ける。端末の表示を消す・偽の行を足すと、「頼んできた人が直前に止めた」ことが隠れる | `….SA42_a_name_or_a_reason_with_control_characters_…` |
 | `--trust-source` は、1つの完全なアドレスだけを受ける。範囲（`/24`・`/64`）、`192.0.2` のような省略した書き方、空は断る | `IPAddress.Parse` は省略した書き方を別のアドレスとして読む。違う接続元を認めてしまう | `Issue84UnlockUserCommandTests.SA41_a_person_who_is_not_active_or_an_address_…` |
-| `--disable-user`・`--reactivate-user` を2回目に使っても、履歴と監査は増えない | 打ち直しで、変えた時刻と理由が動かないようにする | `Issue84DisableAndReactivateCommandTests.SA42_running_the_command_a_second_time_…` |
+| `--disable-user`・`--reactivate-user` を2回目に使っても、履歴と監査は増えない（終了コードは下の 4c） | 打ち直しで、変えた時刻と理由が動かないようにする | `Issue84DisableAndReactivateCommandTests.SA42_running_the_command_a_second_time_…` |
 
 #### 実装の前に決めたこと
 
@@ -1262,25 +1262,25 @@ PR #1325 の実装前の確かめ（セキュリティ）で、実装を書き�
 
 #### 上の決めに合わせて、試験で直すこと・足すこと
 
-実装の PR のブランチに、テスト担当が入れる。どれも `Pending` の試験か新しい試験で、今 main で通っている試験の期待値は変えない。
+実装前の受入テストの PR（#1325）に、テスト担当が入れた。どれも `Pending` の試験か新しい試験で、今 main で通っている試験の期待値は変えていない。断る場合の終了コードは、12節に合わせて 1 を確かめる（監査が書けないときは、0 でないことだけを見る）。
 
-| 番号 | 場所 | 確かめること |
+| 番号 | 試験 | 確かめること |
 | --- | --- | --- |
-| D-1（直す） | `AssertAuditedAsync` で `user.unlocked_by_operator`・`admin.recovered` を見ている4か所（`…CommonTests` の1つ目、`…RecoverAdminCommandTests` の1つ目、`…UnlockUserCommandTests` の2つ） | 監査の対象を、利用者の ID から、その回の `operator_account_action` の行の ID に替える。その行の `user_id`・`kind`・`reason` が、名指しした人・コマンド・渡した理由と同じ |
+| D-1（直す） | `StaffOperator.AssertActionAuditedAsync`。使う試験は `Issue84OperatorCommandCommonTests.SA42_the_command_is_audited_…`、`Issue84RecoverAdminCommandTests.SA40_the_only_admin_comes_back_…`、`Issue84UnlockUserCommandTests.SA41_the_locked_person_can_log_in_…`・`….SA41_trusting_a_source_is_audited_apart_…` | 監査の対象を、利用者の ID から、その回の `operator_account_action` の行の ID に替える。その行の `user_id`・`kind`・`reason` が、名指しした人・コマンド・渡した理由と同じ |
 | D-2（直す） | `StaffOperator.SnapshotAsync` | 新しい表の行数と、監査の `user.source_trusted_by_operator` も数える（断った・壊れたときに何も残らないことが、この2つにも当たる） |
-| D-3（直す） | `…RecoverAdminCommandTests.SA42_the_password_is_never_shown_…` | 秘密を探す表に `access.operator_account_action` を足す |
-| D-4（直す） | `….SA40_the_new_key_is_kept_…` | 鍵の行の本人確認の方法が NULL で、`operator_action_id` が、500文字の理由を全部持つ行を指す。`password_reset` の行は増えない |
+| D-3（直す） | `Issue84RecoverAdminCommandTests.SA42_the_password_is_never_shown_…` | 秘密を探す表に `access.operator_account_action` を足す |
+| D-4（直す） | `Issue84RecoverAdminCommandTests.SA40_the_new_key_is_kept_…` | 鍵の行の本人確認の方法が NULL で、`operator_action_id` が、500文字の理由を全部持つ行を指す。`password_reset` の行は増えない |
 | D-5（直す） | `Issue84OperatorCommandOrderTests` | 管理者でない有効な人への `--disable-user` を飛ばす条件を消し、通る（0）とする。すでに無効の人は 0 で何も変わらない。`--recover-admin` に、すでに停止・無効の人も `--suspend` で付ける |
-| D-6（足す） | `…UnlockUserCommandTests` | `--trust-source` を付けたときだけ `user.source_trusted_by_operator` が1件あり、付けないときは0件。どちらも `user.unlocked_by_operator` は1件。2件の対象は同じ行で、番号と日時が両方とも出力に出る。`trusted_source` が認めた鍵（`192.0.2.10/32`、`2001:db8:1:2::/64`、IPv4 射影は IPv4 の形）で、付けないときは NULL。監査の行にアドレスが出ない |
-| D-7（足す） | `…UnlockUserCommandTests`・`…RecoverAdminCommandTests` | ロックのない人への `--unlock-user` と、有効なままの管理者への `--recover-admin` でも理由の行が残る。違う理由で2回使うと、2行と監査2件が、それぞれの理由で残る |
-| D-8（足す） | `…RecoverAdminCommandTests` | `--recover-admin B --suspend A --suspend C` で、C が (a) 停止中 (b) 無効 (c) **AによるCの停止が、コマンドより先に勧告ロックで待っている**、の3つとも 0。B が戻り、A と C は止まったまま、C の状態・版番号・履歴・監査は、コマンドの前（(c) は A の停止が済んだ時点）から増えない。(a)(b) は C を止めた人が出力に出る。`--suspend A --suspend A` でも A の履歴は1行 |
-| D-9（足す） | `….SA40_a_recovery_that_…` の場合分け | 未発行の管理者（両方ない・パスワードだけ・鍵だけ）は 1 で、何も変わらず、鍵も出ない |
-| D-10（足す） | `…DisableAndReactivateCommandTests` | 管理者でない有効な医師を1回で無効にできる（0）。セッションが終わり、履歴は `active`→`disabled` の1行。`--reactivate-user` で、前の資格情報のまま戻る |
-| D-11（直す） | `….SA42_running_the_command_a_second_time_…` | 2回目の終了コードを決める。`--disable-user` は 0 で、入力が空でも打ち直しを求めずに終わり、最後の変更（だれが・いつ・理由）を出す。`--reactivate-user` は 1 |
-| D-12（足す） | 同じ試験のクラス | `--disable-user` の打ち直しの間に、(a) 対象の停止が解かれた (b) 別の管理者が対象を無効にした、のどちらも 1 で、コマンドは何も変えない |
-| D-13（足す） | DB の試験 | 5.10 の CHECK を NULL を含めて1つずつ。アプリの接続では、表への INSERT・UPDATE・DELETE が 42501、理由の行を指さない運用者の鍵の行が 23514、別の人・別の医療機関の理由の行を指す鍵の行が 23503。別の医療機関からは見えない |
-| D-14（足す） | 移行の試験 | 移行の前の版に、管理者による登録・再登録・解除の行を入れて当てると、行が変わらずに通る |
-| D-15（推奨） | 共通の部品 | 断ったときの標準エラーに、渡したパスワードが出ない |
+| D-6（足す） | `Issue84UnlockUserCommandTests.SA41_trusting_a_source_is_audited_apart_…` | `--trust-source` を付けたときだけ `user.source_trusted_by_operator` が1件あり、付けないときは0件。どちらも `user.unlocked_by_operator` は1件。2件の対象は同じ行で、番号と日時が両方とも出力に出る。`trusted_source` が認めた鍵（`192.0.2.10/32`、`2001:db8:1:2::/64`、IPv4 射影は IPv4 の形）で、付けないときは NULL。監査の行にアドレスが出ない |
+| D-7（足す） | `Issue84OperatorCommandCommonTests.SA42_the_reason_is_kept_every_time_…` | ロックのない人への `--unlock-user` と、有効なままの管理者への `--recover-admin` でも理由の行が残る。違う理由で2回使うと、2行と監査2件が、それぞれの理由で残る |
+| D-8（足す） | `Issue84RecoverAdminCommandTests.SA40_a_person_to_suspend_who_is_already_stopped_…`・`….SA40_naming_the_same_person_twice_…` | `--recover-admin B --suspend A --suspend C` で、C が (a) 停止中 (b) 無効 (c) **AによるCの停止が、コマンドより先に勧告ロックで待っている**、の3つとも 0。B が戻り、A と C は止まったまま、C の状態・版番号・履歴・監査は、コマンドの前（(c) は A の停止が済んだ時点）から増えない。(a)(b) は C を止めた人が出力に出る。`--suspend A --suspend A` でも A の履歴は1行 |
+| D-9（足す） | `Issue84RecoverAdminCommandTests.SA40_a_recovery_that_cannot_be_done_…` の `not-issued*` | 未発行の管理者（両方ない・パスワードだけ・鍵だけ）は 1 で、何も変わらず、鍵も出ない |
+| D-10（足す） | `Issue84DisableAndReactivateCommandTests.SA43_an_active_person_who_is_not_an_admin_…` | 管理者でない有効な医師を1回で無効にできる（0）。セッションが終わり、履歴は `active`→`disabled` の1行。`--reactivate-user` で、前の資格情報のまま戻る |
+| D-11（直す） | `Issue84DisableAndReactivateCommandTests.SA42_running_the_command_a_second_time_…`・`….SA42_disabling_a_person_who_is_already_disabled_…` | 2回目の終了コードを決める。`--disable-user` は 0 で、入力が空でも打ち直しを求めずに終わり、最後の変更（だれが・いつ・理由）を出す。`--reactivate-user` は 1 |
+| D-12（足す） | `Issue84DisableAndReactivateCommandTests.SA42_if_the_person_was_changed_while_…` | `--disable-user` の打ち直しの間に、(a) 対象の停止が解かれた (b) 別の管理者が対象を無効にした、のどちらも 1 で、コマンドは何も変えない |
+| D-13（足す） | `Issue84OperatorActionDatabaseTests.SA42_*` の3つ | 5.10 の CHECK を NULL を含めて1つずつ。アプリの接続では、表への INSERT・UPDATE・DELETE が 42501、理由の行を指さない運用者の鍵の行が 23514、別の人・別の医療機関の理由の行を指す鍵の行が 23503。別の医療機関からは見えない |
+| D-14（足す） | `Issue84OperatorActionDatabaseTests.The_migration_keeps_…` | 移行の前の版に、管理者による登録・再登録・解除の行を入れて当てると、行が変わらずに通る |
+| D-15（推奨） | `Issue84OperatorCommandConsoleTests.SA42_the_password_given_to_the_recovery_…` | 断ったときの標準エラーに、渡したパスワードが出ない |
 
 わざと壊して落ちるかを見る箇所（12節の守りごと）：`user.source_trusted_by_operator` を書かない → D-6。すでに止まっている `--suspend` を断る → D-8。未発行を通す → D-9。確かめ直しで、画面に出した状態との比べを外す → D-12。
 
