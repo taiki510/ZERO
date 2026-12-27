@@ -45,6 +45,8 @@ const path = '/api/encounters/e-1/billing-manual-resolutions'
 
 type Reply = Response | 'network'
 type Sent = { url: string; body: Json }
+/** 下見（中途データの内容の表）の応答。ok のほかは、どれも表を読めない。 */
+type PreviewReply = 'ok' | '500' | 'network' | '403' | 'reason' | 'other-patient' | 'other-encounter'
 type Gate = { readonly wait: Promise<void>; readonly open: () => void }
 const gate = (): Gate => {
   let open: () => void = () => undefined
@@ -66,6 +68,7 @@ type Server = {
   ledger: 'ok' | 'network' | '500'
   ledgerGate: Gate | null
   previewGate: Gate | null
+  preview: PreviewReply
   replies: (() => Reply | Promise<Reply>)[]
   readonly sent: Sent[]
   ledgerReads: number
@@ -85,6 +88,7 @@ function serve(init: Partial<Server> & { replies: Server['replies'] }): Server {
     ledger: 'ok',
     ledgerGate: null,
     previewGate: null,
+    preview: 'ok',
     sent: [],
     ledgerReads: 0,
     ...init,
@@ -161,9 +165,13 @@ function serve(init: Partial<Server> & { replies: Server['replies'] }): Server {
       }
       if (url.startsWith('/api/encounters/e-1/medical-data-preview')) {
         if (server.previewGate !== null) await server.previewGate.wait
+        if (server.preview === 'network') throw new TypeError('Failed to fetch')
+        if (server.preview === '500') return html(500)
+        if (server.preview === '403') return problem(403, 'forbidden')
+        if (server.preview === 'reason') return problem(403, 'access-reason-required')
         return json({
-          patientId: 'p-1',
-          encounterId: 'e-1',
+          patientId: server.preview === 'other-patient' ? 'p-2' : 'p-1',
+          encounterId: server.preview === 'other-encounter' ? 'e-2' : 'e-1',
           externalPatientNumber: 'RS0001',
           contentsVersion: 'preview-cv',
           drugs: [],
@@ -195,13 +203,13 @@ const clerk: Session = {
   idleTimeoutSeconds: 600,
 }
 
-async function openBilling() {
+async function openBilling(readable = true) {
   render(<Workspace session={clerk} patient={null} onUnauthorized={() => undefined} onLock={() => undefined} onLogout={async () => undefined} />)
   fireEvent.click(within(screen.getByRole('navigation', { name: '業務の行き先' })).getByRole('button', { name: '受付一覧' }))
   fireEvent.click(await screen.findByRole('row', { name: /架空\s太郎/ }))
   fireEvent.click(within(screen.getByRole('region', { name: '選んだ行の操作' })).getByRole('button', { name: '会計連携を開く' }))
   const found = await screen.findByRole('region', { name: /^3\. 中途データ/ })
-  await within(found).findByRole('table')
+  if (readable) await within(found).findByRole('table')
   vi.setSystemTime(new Date(pressedAt))
 }
 
@@ -527,6 +535,79 @@ describe('#1327 受入条件1・2：409 contents-changed（画面の設計の3�
         expect(text).not.toContain('レセコンで直してください')
         expect(text).not.toContain('消してください')
       }
+    },
+  )
+})
+
+describe('#1327 受入条件1：中途データの内容の表を読めないとき、［レセコンで直した］を押せない（画面の設計の4節・5節。HZ-111）', () => {
+  const WHY = '中途データの内容を読めると、押せます。'
+  const unreadable = '中途データの内容を読めませんでした。通信を確かめて、［状態を読み直す］を押してください。'
+  const mismatch = 'この受付の内容を表示できません（開いている患者と合いません）。受付一覧から開き直してください。'
+  // 台帳は、どれも印つきで読めている（読めないのは表だけ）。3つ目は、表の所に出る今ある文（読み終えたことの目印）
+  const cases: [string, PreviewReply, string][] = [
+    ['500', '500', unreadable],
+    ['通信の失敗', 'network', unreadable],
+    ['403（権限がない）', '403', unreadable],
+    ['403（開く理由が要る）', 'reason', '中途データの内容を読めませんでした。この患者を開く理由が要ります。受付一覧から患者を開き直し、開く理由を選んでください。'],
+    ['別の患者の応答', 'other-patient', mismatch],
+    ['同じ患者の別の受付の応答', 'other-encounter', mismatch],
+  ]
+  /** 読み終えても表がなく、押せず、理由が出て、押しても窓も要求もない。 */
+  const cannotPress = async (s: Server, shown: string, disease: string) => {
+    await waitFor(() => expect(notices()).toContainEqual(['エラー', shown]))
+    await waitFor(() => expect(button(REREAD)?.getAttribute('aria-disabled')).not.toBe('true')) // 読み込み中だから押せないのではない
+    const sentBefore = s.sent.length
+    expect(within(section()).queryByRole('table')).toBeNull()
+    expect(norm(section())).not.toContain(disease)
+    expect(screen.getByRole('button', { name: OPEN })).toHaveProperty('disabled', true)
+    expect(norm(section())).toContain(WHY)
+    fireEvent.click(screen.getByRole('button', { name: OPEN }))
+    await pause(50)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(s.sent).toHaveLength(sentBefore)
+  }
+  /** 次に表を読めたら、理由が消えて押せ、その表と組の印を送る。 */
+  const canPressAfterReading = async (s: Server, disease: string, version: string) => {
+    const sentBefore = s.sent.length
+    s.preview = 'ok'
+    await reread()
+    await waitFor(() => expect(norm(within(section()).getByRole('table'))).toContain(disease))
+    await waitFor(() => expect(screen.getByRole('button', { name: OPEN })).toHaveProperty('disabled', false))
+    expect(norm(section())).not.toContain(WHY)
+    await record()
+    await waitFor(() => expect(s.sent).toHaveLength(sentBefore + 1))
+    expect(s.sent[sentBefore].body.expectedCorrectionContentsVersion).toBe(version)
+  }
+
+  it.each(cases)('画面を開いたときに表を読めない（%s）：押せず、理由が出て、窓も要求もない。次に読めたら押せる', async (_name, preview, shown) => {
+    const s = serve({ preview, replies: [() => json({})] })
+    await openBilling(false)
+    await cannotPress(s, shown, '架空の前の病名')
+    await canPressAfterReading(s, '架空の前の病名', 'ccv-1')
+  })
+
+  it.each(cases)('前の表を見た後に医師が訂正し、読み直すと台帳だけが新しい（表は %s）：新しい印で記録させない。次に読めたら押せる', async (_name, preview, shown) => {
+    const s = serve({ replies: [() => json({})] })
+    await openBilling()
+    changeLater(s)
+    s.preview = preview
+    await reread()
+    await cannotPress(s, shown, '架空の前の病名')
+    await canPressAfterReading(s, '架空の今の病名', 'ccv-2')
+  })
+
+  it.each(ways.flatMap((way) => cases.map(([name, preview, shown]) => [way[0], name, way, preview, shown] as const)))(
+    '409 contents-changed の後（%s）の読み直しで、台帳は読めて表だけ読めない（%s）：断りの文は替えず、押せない。次に読めたら押せる',
+    async (_way, _name, [, kind, first, viaRetry], preview, shown) => {
+      const s = await refused(viaRetry, {}, changeLater, (server) => {
+        server.preview = preview
+        server.replies.push(() => json({}))
+      })
+      await waitFor(() => expect(notices()).toContainEqual([kind, `${first}${NEXT}`]))
+      await cannotPress(s, shown, '架空の前の病名')
+      expect(notices()).toContainEqual([kind, `${first}${NEXT}`])
+      await canPressAfterReading(s, '架空の今の病名', 'ccv-2')
+      expect(s.sent[s.sent.length - 1].body.idempotencyKey).not.toBe(s.sent[0].body.idempotencyKey)
     },
   )
 })
