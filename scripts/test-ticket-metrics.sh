@@ -338,6 +338,48 @@ has "使用量の記録がない担当の人数を添える" "使用量の記録
 has "補足の担当の人数には、使用量の記録がない担当も入る" "担当 \$19.85（11人）" "$out"
 lacks "使用量の記録がない役割の行は出さない" "| ux-designer |" "$out"
 
+echo "5. PRの本文が大きいチケット（1つの引数の上限 128KB を超える。#1291）"
+issue 66 CLOSED COMPLETED 2026-12-10T05:00:00Z '本文' '[]'
+cat >"$F/timeline-66.json" <<'EOF'
+[{"event":"labeled","label":{"name":"status:in-progress"},"created_at":"2026-12-10T00:00:00Z"}]
+EOF
+jq -n '[{number: 660, title: "実装（#66）", body: ("Closes #66\n" + ("x" * 300000)), mergedAt: "2026-12-10T05:00:00Z",
+  state: "MERGED", createdAt: "2026-12-10T01:00:00Z", closingIssuesReferences: [{number: 66}]}]' >"$F/prs-66.json"
+out="$("$S" row 66 2>"$T/err66")"; rc=$?
+[[ $rc == 0 ]] && ok "終了コード 0" || ng "終了コード $rc"
+has "着手・取り込み・所要が出る" "| 2026-12-10 09:00 | 2026-12-10 14:00 | 5.0時間 |" "$out"
+[[ ! -s "$T/err66" ]] && ok "エラーを出さない" || ng "標準エラー：$(cat "$T/err66")"
+
+echo "6. 途中の jq が失敗したら、行を書かずに止まる（#1291）"
+# N 回目の jq だけを失敗させる偽の jq。N を1から順に増やし、全部の呼び出しを1つずつ落とす。
+# 担当の記録を読む jq（失敗は「記録なし」として扱う）が混ざらないように、担当の記録のない HOME で動かす
+real_jq="$(command -v jq)"
+mkdir -p "$T/badjq" "$T/nohome"
+cat >"$T/badjq/jq" <<EOF
+#!/usr/bin/env bash
+c=\$(( \$(cat "$T/jqcount") + 1 )); echo "\$c" >"$T/jqcount"
+[[ \$c == "\$ZT_JQ_FAIL_AT" ]] && exit 5
+exec "$real_jq" "\$@"
+EOF
+chmod +x "$T/badjq/jq"
+# break_each <説明> <ticket-metrics.sh の引数>...
+break_each() {
+  local label=$1 i=0 rc bad="" before; shift
+  before="$(cat "$M")"
+  while (( i < 100 )); do
+    i=$(( i + 1 )); echo 0 >"$T/jqcount"
+    HOME="$T/nohome" PATH="$T/badjq:$PATH" ZT_JQ_FAIL_AT=$i "$S" "$@" >/dev/null 2>&1; rc=$?
+    (( $(cat "$T/jqcount") >= i )) || break   # i 回目の jq はなかった＝全部落とし終えた
+    [[ $rc != 0 && "$(cat "$M")" == "$before" ]] || bad+=" ${i}回目(rc=$rc)"
+    printf '%s\n' "$before" >"$M"
+  done
+  printf '%s\n' "$before" >"$M"
+  if (( i > 1 && i < 100 )) && [[ -z "$bad" ]]; then ok "$label（$(( i - 1 ))回の呼び出し）"; else ng "$label：$bad（i=$i）"; fi
+}
+break_each "record：PRとコメントのあるチケット" record 50
+break_each "record：受入条件をチェック欄から読むチケット" record 54
+break_each "update" update
+
 echo
 echo "通った ${pass}、通らなかった ${fail}"
 (( fail == 0 ))
