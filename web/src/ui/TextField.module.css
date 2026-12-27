@@ -79,7 +79,9 @@
 }
 
 .unit {
+  flex: none; /* 幅が足りないときは欄を縮め、単位は割らない（「回/分」が2行になると読み違える） */
   font-size: var(--zero-font-size-body);
+  white-space: nowrap;
 }
 
 /* 誤り：2px の安全の色の枠と、欄のすぐ下の太字の文（VD-5-4） */
