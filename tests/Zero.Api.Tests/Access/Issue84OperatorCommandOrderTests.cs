@@ -73,20 +73,20 @@ public sealed class Issue84OperatorCommandOrderTests : Issue84OperatorTestBase
         var random = new Random(seed);
         var (a, b, c, d) = (_people[0], _people[1], _people[2], _people[3]);
 
-        // 守りたい順番を1つずつ：乗っ取りからの復旧 → 止めた人の無効化 → また戻す。医師の誤った無効化 → 運用者が戻す
+        // 守りたい順番を1つずつ：乗っ取りからの復旧 → 止めた人の無効化を承認 → また戻す → 運用者が無効化 → また戻す。医師の誤った無効化 → 運用者が戻す。最後の1人は無効にできない
         foreach (var (operation, actor, target) in new[]
                  {
-                     ("suspend", a, b), (StaffOperator.Recover, a, b), ("disable", b, a), (StaffOperator.Disable, b, a), (StaffOperator.Reactivate, b, a), (StaffOperator.Unlock, b, a), (StaffOperator.Recover, c, a),
-                     ("roles", b, d), ("suspend", b, d), ("disable", b, d), ("return", b, d), (StaffOperator.Reactivate, b, d), (StaffOperator.Unlock, b, d), ("approve", c, d),
+                     ("suspend", a, b), (StaffOperator.Recover, a, b), ("disable", b, a), ("approve", c, a), (StaffOperator.Reactivate, b, a), (StaffOperator.Unlock, b, a), (StaffOperator.Recover, a, a),
+                     ("suspend", b, a), (StaffOperator.Disable, b, a), (StaffOperator.Recover, a, a),
+                     ("suspend", b, d), ("disable", b, d), ("return", b, d), (StaffOperator.Reactivate, b, d), (StaffOperator.Unlock, b, d), ("roles", b, d),
                      ("suspend", b, a), ("suspend", b, c), (StaffOperator.Disable, a, b), ("resume", b, c),
                  }) await StepAsync(operation, actor, target, random, true);
-        foreach (var operation in new[] { "suspend", "resume", "disable", "return", "roles", StaffOperator.Disable, StaffOperator.Reactivate, StaffOperator.Recover, StaffOperator.Unlock })
+        foreach (var operation in new[] { "suspend", "resume", "disable", "return", "roles", "approve", StaffOperator.Disable, StaffOperator.Reactivate, StaffOperator.Recover, StaffOperator.Unlock })
             Assert.True(_succeeded.Contains(operation), Because($"{operation} が1回も通っていない"));
 
         for (var i = 0; i < Steps; i++)
             await StepAsync(Operations[random.Next(Operations.Length)], await ActorAsync(random), _people[random.Next(_people.Count)], random, false);
 
-        Assert.True(_succeeded.Contains("approve"), Because("承認が1回も通っていない"));
         await StaffRoundTrip.VerifyAsync(Root.Database, Clock, _tenant, Because);
     }
 

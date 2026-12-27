@@ -1190,6 +1190,31 @@ P1〜P9 は、この文書のほかの節と実装のチケットが指す番号
 
 - 取り込んだ先で、登録した人のいる行は `registered_by` だけを持つ。同じ `requestId` をもう一度送ると、送り直しでなく新しい登録になり、利用者IDの重なりで 409 `login-id-taken` になる（2人にはならない）。
 
+### 21.5 実装Dの受入テストで決めたこと
+
+12節に書いていなかった細部を、受入テスト（実装より先に書いた試験）で次のとおりに決めた。実装で合わないと分かったら、試験とこの表を一緒に直す（試験の中身はテスト担当が直す）。
+
+| 決めたこと | 理由 | 試験 |
+| --- | --- | --- |
+| `--recover-admin` は、失敗によるロックも解く。有効な管理者にも、同じ人にもう一度でも使え、前の仮のパスワードと鍵は使えなくなる。すでに有効なら、利用状態の履歴の行は足さない（監査の `admin.recovered` は残す） | 電話の紛失では、利用状態は有効のままである。鍵を写し損ねたときに、出し直せる必要がある | `Issue84RecoverAdminCommandTests.SA40_the_only_admin_comes_back_…`・`….SA40_running_the_command_twice_…` |
+| `--recover-admin` が受けるパスワードは仮のもの。ログインすると、新しいパスワードへの変更を求める | 12節が「仮のパスワード」と書いている。運用者が知っているパスワードを使い続けさせない | `….SA40_the_only_admin_comes_back_…` |
+| `--recover-admin` の鍵の発行は、`second_factor_change` に `changed_by` なし（運用者）で残す。理由が500文字でも断らない（本人確認の方法の列は200文字までなので、理由をそのまま写せない） | 9節・5.8 のとおり、本人が「いつ、だれが鍵を替えたか」を後から分かるようにする | `….SA40_the_new_key_is_kept_in_the_second_factor_history_…` |
+| `--suspend` に書いた人のうち1人でも見つからない・別の医療機関の人なら、全体を断って何も変えない | 止めたつもりの人が動き続けるのを防ぐ | `….SA40_a_recovery_that_cannot_be_done_exactly_as_asked_…` |
+| 知らないオプション、値のないオプション、空の理由・501文字の理由は断り、何も変えない | `--suspend` の書き誤りを黙って読み飛ばすと、乗っ取った人が残る | `….SA40_a_recovery_that_…`・`Issue84OperatorCommandCommonTests.SA42_without_a_usable_reason_…` |
+| 利用者IDの打ち直しを待つ間は、勧告ロックを持たない。打ち直しの後にロックを取り、断る条件と、画面に出した利用状態が変わっていないことを確かめ直す。変わっていたら、何も変えずに断る | 待つ間ロックを持つと、診療所の職員の管理が運用者の入力まで止まる。確かめ直さないと、見せたものと違う状態を変える（最後の管理者を無効にする、別の管理者が改めて無効にした人を戻す） | `Issue84DisableAndReactivateCommandTests.SA43_the_last_usable_admin_is_checked_again_…`・`….SA44_if_somebody_acts_while_the_operator_is_typing_…` |
+| 変える前に出す氏名と理由は、制御文字（ESC・改行など）をそのまま出さない。今ある `--allow-self-approval` にも当てる | 氏名と理由は、乗っ取った管理者が書ける。端末の表示を消す・偽の行を足すと、「頼んできた人が直前に止めた」ことが隠れる | `….SA42_a_name_or_a_reason_with_control_characters_…` |
+| `--trust-source` は、1つの完全なアドレスだけを受ける。範囲（`/24`・`/64`）、`192.0.2` のような省略した書き方、空は断る | `IPAddress.Parse` は省略した書き方を別のアドレスとして読む。違う接続元を認めてしまう | `Issue84UnlockUserCommandTests.SA41_a_person_who_is_not_active_or_an_address_…` |
+| `--disable-user`・`--reactivate-user` を2回目に使っても、履歴と監査は増えない | 打ち直しで、変えた時刻と理由が動かないようにする | `Issue84DisableAndReactivateCommandTests.SA42_running_the_command_a_second_time_…` |
+
+次の点は設計にも試験にも決めていない。実装の前か、実装のPRで決めて、この節に足す。
+
+- **`--unlock-user` と、有効な管理者への `--recover-admin` の理由を残す場所がない。** 13節は理由を監査に入れず、5節の表に置くとしているが、この2つには書く行がない（`user_usage_change` は状態が変わらないと足せない）。必須にした理由が、運用者の画面の外に残らない。
+- `password_reset` の `reset_by` は必須なので、運用者による再発行を残せない。9節の本人への知らせに出すかも決まっていない。
+- まだ資格情報を発行していない（`not_issued`）管理者、すでに停止・無効の人を指した `--suspend`、管理者でない有効な人への `--disable-user`（画面と同じく停止を先に求めるか）を、通すか断るか。
+- `--trust-source` で認めたことを、監査でどう見分けるか（符号は `user.unlocked_by_operator` だけ）。
+- すでに無効の人への `--disable-user` の終了コードと文（すでに有効な人への `--reactivate-user` は、12節の「無効でない」で断る）。
+- `--create-initial-admin`・`--reissue-imported-admin` が出す鍵も `second_factor_change` に残すか（21.3節の最後の項目。`--recover-admin` だけを上で決めた）。
+
 ## 22. 未決事項・別のチケットの候補
 
 1. **氏名の変更**（結婚・入力の誤り）。変えると過去の記録の書き手の表示も変わり、別人に見せかけられる。氏名の版を持つ設計が要る。それまでは、登録の誤りは無効化して登録し直す（利用者IDは別のものになる。医師コードは 15節の手順で移す）。
