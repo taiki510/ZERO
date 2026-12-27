@@ -229,6 +229,8 @@ export function MedicalDataCorrection({
     setSeenToken(reloadToken)
     if (done?.unreadText !== undefined) setDone({ text: done.text })
   }
+  // 台帳を読み直せなくなったら、まだ送っていない確かめの窓は捨てる（送る窓と同じ。billing-link-m3-ui.md 14.5）
+  if (unread && pending?.phase === 'confirm') setPending(null)
   const statusLabels = useStatusLabels()
   const sending = useRef(false)
   const uid = useId()

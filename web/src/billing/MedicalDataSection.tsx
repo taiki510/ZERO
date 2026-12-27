@@ -5,7 +5,7 @@
 // - 鍵は窓を開くたびに作り、結果が分かるまで同じ鍵・同じ本文で送る（HZ-107）。結果が分からない間は、ほかの送る操作を出さない。
 // - 下見の患者・受付が、開いている患者・受付と違えば、表も窓も出さない。閉じた後に届いた応答は捨てる（HZ-106）。
 // 削除・レセコンで直した の操作は MedicalDataCorrection.tsx（diseases-ui.md 14.16）。出し分けは表示の補助で、許可の判断はサーバーが行う（ADR-0005）。
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, staffName, type ApiResult, type PatientDetail } from '../patients/api'
 import { formatBirth, sexLabels } from '../patients/format'
@@ -275,9 +275,17 @@ export function MedicalDataSection(props: Props) {
     setSeenToken(reloadToken)
     if (message?.untilRead === true) setMessage({ kind: message.kind, text: message.text })
   }
+  // 台帳を読み直せなくなったら、まだ送っていない窓は捨てる（注意の手前に重い操作を残さない。隠すだけだと、読み直せたときに古い内容の窓がまた開く。14.5）。
+  // 送っている間の窓と、結果が分からない送信（unsure）の鍵は残す
+  if (unread && win?.phase === 'confirm') setWin(null)
   const alive = useRef(true)
   const seq = useRef(0)
   const working = useRef(false)
+  /** 今、台帳を読み直せていないか（下見を待った後に見る）。 */
+  const unreadNow = useRef(unread)
+  useLayoutEffect(() => {
+    unreadNow.current = unread
+  }, [unread])
   const inquiryKey = useRef<{ target: string; key: string } | null>(null)
   /** 止まる理由の 409 の後、読み直した下見に理由がなければ出す文。 */
   const afterRead = useRef<Message | null>(null)
@@ -362,6 +370,8 @@ export function MedicalDataSection(props: Props) {
     if (!holding && !before.holding) return
     const active = document.activeElement
     if (active !== null && active !== document.body) return
+    // 送っている間の窓が開いていれば、フォーカスは窓が中に戻す（後ろの注意へ移さない。UI-7-6）
+    if (document.querySelector('[role="dialog"]') !== null) return
     const title = document.getElementById(ids.title)
     const hold = title?.closest('section')?.querySelector('[data-hold]')
     if (hold instanceof HTMLElement) hold.focus()
@@ -435,7 +445,8 @@ export function MedicalDataSection(props: Props) {
     working.current = false
     if (!alive.current) return
     setOpening(false)
-    if (next === null) return
+    // 待つ間に台帳を読み直せなくなった：窓を開かず、残した注意のフォーカスも動かさない（14.5。UI-5-11）
+    if (next === null || unreadNow.current) return
     if (next.kind === 'ok' && next.preview.blockers.length === 0) {
       setWin({ op, key: crypto.randomUUID(), submissionId: md.submissionId, preview: next.preview, phase: 'confirm', unsure: false, open: true })
       return
@@ -470,7 +481,8 @@ export function MedicalDataSection(props: Props) {
     setWin({ ...w, phase: 'sending' })
     const unknown = () => {
       setWin({ ...w, phase: 'unknown', unsure: true })
-      focusOn(w.open ? 'unknown' : 'retry')
+      // 台帳を読み直せない間は窓を出さず、節に確かめ直しを残す（showRetry）
+      focusOn(w.open && !unreadNow.current ? 'unknown' : 'retry')
     }
     let r: ApiResult<MedicalDataView>
     try {
@@ -811,7 +823,7 @@ export function MedicalDataSection(props: Props) {
             {beside}
           </div>
         )}
-        {opening && <p role="status">中途データの内容を読み直しています…</p>}
+        {!unread && opening && <p role="status">中途データの内容を読み直しています…</p>}
         {inquiring && <p role="status">照会しています…</p>}
         {!unread && !cancelled && view.kind === 'loading' && <p role="status">中途データの内容を読み込んでいます…</p>}
         {!unread && preview !== null && !missing && (
