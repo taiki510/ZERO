@@ -34,7 +34,10 @@ export type FlowRecord =
   | { kind: 'shot'; spec: string; test: string; testId: string; testIndex: number; seq: number; name: string; files: string[] }
   | { kind: 'result'; spec: string; test: string; status: string }
 
-/** 試験のファイルの名前（flow.e2e.ts → flow）。 */
+/**
+ * 試験のファイルの名前（flow.e2e.ts → flow）。撮影集のフォルダ名になるので、英小文字・数字・- だけにする
+ * （置き場の形は scripts/album-publish.sh。albumSpecNames.test.ts が確かめる。#1334）。
+ */
 export const specName = (info: TestInfo): string => basename(info.file).replace(/\.e2e\.ts$/, '')
 
 const indexFile = (dir: string): string => join(dir, 'flows', 'index.jsonl')

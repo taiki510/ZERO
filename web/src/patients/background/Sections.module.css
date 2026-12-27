@@ -1,0 +1,152 @@
+/* 節K1（アレルギー）・節K2（既往歴・他院の処方薬）。患者の基本情報の半分の幅の札と、診察画面の参照の面の両方で使う（#820 の画面の設計3節）。 */
+.who {
+  overflow-wrap: anywhere;
+}
+
+.time {
+  color: var(--zero-color-text-muted);
+}
+
+.text {
+  margin: 0;
+}
+
+.hint {
+  margin: 0;
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 知らせを見える所まで送ったとき、区画の端にくっつけない（フォーカスの枠も切れない） */
+.focusable {
+  scroll-margin-block: var(--zero-space-2);
+}
+
+.focusable:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  line-height: var(--zero-line-height-dense);
+}
+
+.table th,
+.table td {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.table thead th {
+  background: var(--zero-color-surface-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.table tbody th {
+  white-space: nowrap;
+}
+
+/* 「未確認（記録がありません）」は「（」の前で2段に折る。印は折れない部品なので、ここで折れるようにする（折れないと、列からはみ出して内容の列のボタンの下に隠れる） */
+.table .status {
+  width: 180px;
+  min-width: 90px;
+  max-width: 180px;
+}
+
+.table .status > span {
+  white-space: normal;
+  word-break: keep-all;
+}
+
+.hidden {
+  color: var(--zero-color-text-muted);
+}
+
+/* 1件：中身の下の段に、その件の操作を置く */
+.entry {
+  margin-bottom: var(--zero-space-1);
+  overflow-wrap: anywhere;
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2);
+  align-items: center;
+  margin-top: var(--zero-space-1);
+}
+
+/* 1件ごとの操作：左によく使う操作、右端に［取り消す］。折れて次の段に落ちても、間は 24px 以上のまま */
+.entryActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-5);
+  align-items: center;
+  margin-top: var(--zero-space-1);
+}
+
+.usual {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2);
+}
+
+.entryActions .retract {
+  margin-left: auto;
+}
+
+/* 記録のボタンの下に置く［履歴を表示］。くっつけない */
+.footer {
+  margin-top: var(--zero-space-3);
+}
+
+/* 「＋…を記録する」と「なし（確認済み）…」は、押し間違えないよう 24px 以上離す（画面の設計3節） */
+.apart {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-6);
+  align-items: center;
+  margin-top: var(--zero-space-1);
+}
+
+/* 最後の1件の［取り消す］と、その下の「＋…を記録する」も離す */
+.entry + .apart,
+.entries + .apart {
+  margin-top: var(--zero-space-5);
+}
+
+.form {
+  display: grid;
+  gap: var(--zero-space-2);
+  justify-items: start;
+  margin: var(--zero-space-1) 0;
+  padding: var(--zero-space-2);
+  border: var(--zero-border-width) solid var(--zero-color-border-control);
+  border-radius: var(--zero-radius-control);
+}
+
+.block + .block {
+  margin-top: var(--zero-space-3);
+}
+
+.subtitle {
+  margin: 0 0 var(--zero-space-1);
+  font-size: var(--zero-font-size-body);
+  line-height: var(--zero-line-height-dense);
+}
+
+.entries {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.history {
+  margin: var(--zero-space-1) 0 0;
+  padding-left: var(--zero-space-5);
+}

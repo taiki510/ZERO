@@ -1,0 +1,198 @@
+/* 患者の基本情報（画面C）の札の並びと中身。器（見出しの行・送る区画）は PatientFrame.module.css（#820 の画面の設計2・3節）。 */
+.area {
+  padding: var(--zero-space-2) var(--zero-space-4) var(--zero-space-4);
+  background: var(--zero-color-bg);
+}
+
+.stack {
+  display: grid;
+  gap: var(--zero-space-3);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* 札の並び：1366 で2列、1920 で3列。読む順（左 → 右、上 → 下）と Tab の順を合わせる（UI-7-2） */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--zero-space-3);
+  align-items: start;
+}
+
+.cell {
+  display: grid;
+  gap: var(--zero-space-3);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.full {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 1600px) {
+  .cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 1000px) {
+  .cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.focusable:focus-visible {
+  outline: var(--zero-focus-width) solid var(--zero-color-focus);
+  outline-offset: var(--zero-focus-offset);
+}
+
+.text {
+  margin: 0;
+}
+
+.muted {
+  color: var(--zero-color-text-muted);
+}
+
+.subtitle {
+  margin: 0 0 var(--zero-space-2);
+  font-size: var(--zero-font-size-body);
+}
+
+.time {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 項目と値。値は、項目の列をそろえた右に置く */
+.fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--zero-space-half) var(--zero-space-4);
+  margin: 0;
+  line-height: var(--zero-line-height-dense);
+}
+
+.fields dt {
+  color: var(--zero-color-text-muted);
+  font-weight: var(--zero-font-weight-regular);
+}
+
+.fields dd {
+  margin: 0;
+  font-family: inherit;
+  overflow-wrap: anywhere;
+}
+
+.fields .strong {
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2) var(--zero-space-3);
+  align-items: center;
+  margin-top: var(--zero-space-2);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.hint {
+  color: var(--zero-color-text-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+/* 前と後・入力と登録済みを見比べる表 */
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  line-height: var(--zero-line-height-dense);
+}
+
+.table th,
+.table td {
+  padding: var(--zero-space-1) var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+  text-align: left;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.table thead th {
+  border-bottom: var(--zero-border-width-strong) solid var(--zero-color-border-strong);
+  background: var(--zero-color-surface-muted);
+  font-size: var(--zero-font-size-sub);
+}
+
+.table tbody th {
+  white-space: nowrap;
+}
+
+.plain {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+/* 入れる欄の列。広げないと、いまの内容が長いとき（住所など）に欄がつぶれて、入れた値が読めない */
+.table .inputColumn {
+  width: 50%;
+}
+
+.input {
+  width: 100%;
+  min-width: 0;
+}
+
+.sexes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+/* 印の1件：相手の患者と、付けた職員・理由の2段 */
+.links {
+  display: grid;
+  gap: var(--zero-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.links li {
+  display: flex;
+  gap: var(--zero-space-2);
+  align-items: flex-start;
+  padding-bottom: var(--zero-space-2);
+  border-bottom: var(--zero-border-width) solid var(--zero-color-border);
+}
+
+.link {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.line {
+  display: block;
+}
+
+.list {
+  margin: var(--zero-space-1) 0;
+  padding-left: var(--zero-space-5);
+}
+
+/* 相手の患者IDの欄と［表示する］ */
+.lookup {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-2);
+  align-items: flex-start;
+}
+
+/* ラベルの1行分を下げ、ボタンを欄の高さにそろえる */
+.lookupButton {
+  padding-top: calc(var(--zero-font-size-body) * var(--zero-line-height-dense) + var(--zero-space-half));
+}

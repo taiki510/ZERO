@@ -1,6 +1,7 @@
 // 本人の確かめ（HZ-205。docs/specs/appointments.md 13.5・13.6）：同じ読みの患者がいる・同一人物の疑いの印がある患者のときだけ、
 // 生年月日を入れさせ、開いている患者の生年月日と合うまで実行のボタンを押せなくする。この照らしは画面だけのもので、サーバーには送らない。
-import { useId, type ReactNode, type Ref } from 'react'
+import type { ReactNode, Ref } from 'react'
+import { Notice, TextField } from '../ui'
 import { checkBirth } from './format'
 import styles from './BirthCheck.module.css'
 
@@ -23,37 +24,27 @@ type Props = {
 }
 
 export function BirthCheck({ label, lead, mismatchText, birthDate, value, onChange, disabled, inputRef, mismatchAction, remedy }: Props) {
-  const id = useId()
   const state = checkBirth(value, birthDate)
+  const format = '19800101 か 1980/01/01 の形で入れてください'
   return (
-    <div className={`notice notice-warning ${styles.check}`}>
-      <p>
-        <strong className="notice-label">注意：</strong>同じ読みの患者（または同一人物の疑いの印のある患者）がいます。{lead}
-      </p>
-      <div className={`form-row ${styles.row}`}>
-        <label htmlFor={id} className="label">
-          {label}*
-        </label>
-        <input
-          id={id}
+    <Notice kind="warning">
+      <p className={styles.lead}>同じ読みの患者（または同一人物の疑いの印のある患者）がいます。{lead}</p>
+      <div className={styles.row}>
+        <TextField
+          label={`${label}*`}
+          hint={state === 'empty' ? format : state === 'match' ? 'この患者と合っています' : undefined}
+          error={state === 'invalid' ? `生年月日は ${format}` : state === 'mismatch' ? mismatchText : null}
           ref={inputRef}
           value={value}
           disabled={disabled}
           inputMode="numeric"
           autoComplete="off"
-          aria-describedby={`${id}-result`}
-          aria-invalid={state === 'mismatch' || state === 'invalid'}
+          size={12}
           onChange={(e) => onChange(e.target.value)}
         />
-        <span id={`${id}-result`} className={state === 'match' ? 'field-hint' : state === 'empty' ? 'field-hint' : 'field-error'}>
-          {state === 'empty' && '19800101 か 1980/01/01 の形で入れてください'}
-          {state === 'invalid' && '生年月日は 19800101 か 1980/01/01 の形で入れてください'}
-          {state === 'match' && 'この患者と合っています'}
-          {state === 'mismatch' && mismatchText}
-        </span>
         {state === 'mismatch' && mismatchAction}
       </div>
-      {state === 'mismatch' && remedy !== undefined && <p className="field-hint">{remedy}</p>}
-    </div>
+      {state === 'mismatch' && remedy !== undefined && <p className={styles.lead}>{remedy}</p>}
+    </Notice>
   )
 }

@@ -1,0 +1,32 @@
+/*
+ * 帯2のアレルギーの表示（#89。docs/specs/patient-background.md 13.3節）。文は省略せずに折り返す（UI-8-6）。
+ * 状態ごとの印の形（あり・未確認・なし・読み込めなかった）は AllergyMark.module.css（処方の面の先頭の文と共通。#666）。
+ */
+.banner {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  margin: 0;
+}
+
+/* 印の枠・地・余白は AllergyMark.module.css が決める。ここではボタンの既定の文字の形だけを消す */
+.button {
+  font: inherit;
+  text-align: left;
+  white-space: normal;
+  cursor: pointer;
+}
+
+.sub {
+  font-size: var(--zero-font-size-sub);
+}
+
+.error {
+  color: var(--zero-color-safety);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.changed {
+  font-weight: var(--zero-font-weight-bold);
+}

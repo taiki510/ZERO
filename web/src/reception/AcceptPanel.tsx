@@ -1,11 +1,11 @@
-// 画面R2：受付を作る（docs/specs/visit-flow.md 14.4節）。患者の基本情報（画面C）の中の入力の段。
+// 画面R2：受付を作る（docs/specs/visit-flow.md 14.4節）。患者の基本情報（画面C）の「本日」の札の中に開く入力の段（#820）。
 // 患者を開かずに受付を作る経路は置かない（受付の対象の患者を帯2と同じ患者に限る。UI-3-7）。
 // 3つの欄（診療科・担当医・来院の種類）には既定の値を入れない（前の患者の値や既定の値のまま、見ずに送られることを防ぐ）。
 // requestId は段を開くたびに作り、結果が分からない失敗では入力を変えさせずに同じ requestId・同じ内容で送り直す（7.1節）。
 // 予約から受け付ける形（docs/specs/appointments.md 13.6）：結び付ける予約を見せ、診療科・担当医に予約の値を入れ（14.4 の例外）、
 // 同じ読みの患者・同一人物の疑いの印がある患者では来院した方の生年月日を照らさせる（HZ-205）。本日の予約がある患者を［受付する］から
 // 開いたときは、どの予約で受け付けるか（予約なしを含む）を選ばせる（HZ-204）。
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import type { AppointmentRow } from '../appointments/api'
 import { BirthCheck } from '../appointments/BirthCheck'
 import { appointmentText, checkBirth, kindLabels, timeRange } from '../appointments/format'
@@ -13,7 +13,9 @@ import { NetworkError } from '../patients/api'
 import { useFailureText } from '../patients/env'
 import { formatBirth, formatDate, formatPatientNumber, sexLabels, type Sex } from '../patients/format'
 import type { PatientId } from '../patients/patientId'
-import { Notice, PatientNumber } from '../ui'
+import { Choice, Choices } from '../patients/Choices'
+import { Button, Notice, PatientNumber, SelectField, TextField } from '../ui'
+import styles from './AcceptPanel.module.css'
 import {
   createEncounter,
   existingAcceptedAt,
@@ -350,6 +352,7 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
     }
   }
 
+  const titleId = useId()
   const reasonTrimmed = reason.trim()
   const ackMissing = needsAck && !acknowledged
 
@@ -357,13 +360,13 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
   if (options === null && optionsError === null) return <p role="status">受付の選択肢を読み込んでいます…</p>
 
   return (
-    <section aria-labelledby="accept-title" className="panel panel-attention" onKeyDown={locked ? undefined : onEnter}>
-      <h2 id="accept-title">
+    <section aria-labelledby={titleId} className={styles.panel} onKeyDown={locked ? undefined : onEnter}>
+      <h3 id={titleId} className={styles.title}>
         {appointment !== null ? '受付を作る（予約から）' : '受付を作る'}　対象：患者ID <PatientNumber value={target.patientNumber} />　{target.name}（{target.nameKana}）
         {formatBirth(target.birthDate, target.age)}
         {target.sex !== undefined ? `　${sexLabels[target.sex]}` : ''}
-      </h2>
-      {appointmentContext && <p>本人の確かめ：来院した方の診察券の患者ID、または氏名と生年月日を、上の対象の患者と照らしてください。</p>}
+      </h3>
+      {appointmentContext && <p className={styles.text}>本人の確かめ：来院した方の診察券の患者ID、または氏名と生年月日を、上の対象の患者と照らしてください。</p>}
       {needsBirth && (
         <BirthCheck
           label="来院した方の生年月日"
@@ -382,10 +385,9 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
         <Notice kind="warning">この患者の本日の予約を読み込めませんでした。予約のある患者は、予約一覧から受け付けてください。</Notice>
       )}
       {choices.length > 0 && !withoutAppointment && (
-        <fieldset className="plain form-row">
-          <legend className="label">この患者には本日の予約があります。どれで受け付けますか*</legend>
+        <Choices legend="この患者には本日の予約があります。どれで受け付けますか*" column>
           {choices.map((c, i) => (
-            <label key={c.appointmentId} className="choice">
+            <Choice key={c.appointmentId}>
               <input
                 ref={i === 0 ? choiceRef : undefined}
                 type="radio"
@@ -398,32 +400,27 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
                 }}
               />
               {`${timeRange(c)} ${c.department.name}${c.attendingPhysician === null ? '' : ` 担当 ${c.attendingPhysician.displayName ?? ''}`} ${kindLabels[c.kind]}${c.status === 'noshow' ? '（来院せず）' : ''} の予約で受け付ける`}
-            </label>
+            </Choice>
           ))}
-          <label className="choice">
+          <Choice>
             <input type="radio" name="accept-appointment" checked={choice === 'none'} disabled={locked} onChange={() => setChoice('none')} />
             予約なしで受け付ける
-          </label>
-        </fieldset>
+          </Choice>
+        </Choices>
       )}
       {appointment !== null && (
         <div>
-          <p>
+          <p className={styles.text}>
             <strong>結び付ける予約：{appointmentText(appointment, today)}</strong>
             {appointment.hasMemo ? '（予約のメモあり）' : ''}
           </p>
           {others.length > 0 && (
-            <p>
+            <p className={styles.text}>
               この患者の本日のほかの予約：
               {others.map((o) => `${timeRange(o)} ${kindLabels[o.kind]}（${o.status === 'noshow' ? '来院せず' : o.status === 'arrived' ? '来院' : '予約済み'}）`).join('、')}
             </p>
           )}
-          {revert && (
-            <div className="notice notice-warning">
-              <strong className="notice-label">注意：</strong>
-              この予約は「来院せず」になっています。受け付けると、来院せずを戻してから受け付けます（戻したことは予約の履歴に残ります）。
-            </div>
-          )}
+          {revert && <Notice kind="warning">この予約は「来院せず」になっています。受け付けると、来院せずを戻してから受け付けます（戻したことは予約の履歴に残ります）。</Notice>}
         </div>
       )}
       {optionsError !== null && <Notice kind="error">{optionsError}</Notice>}
@@ -431,60 +428,37 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
       {options !== null && (
         <>
           {needsAck && (
-            <fieldset className="plain form-row">
-              <legend className="label">同一人物の疑いの印があります</legend>
-              <label className="choice">
+            <Choices legend="同一人物の疑いの印があります">
+              <Choice>
                 <input ref={ackRef} type="checkbox" checked={acknowledged} disabled={locked} onChange={(e) => setAcknowledged(e.target.checked)} />
                 この患者（患者ID {formatPatientNumber(target.patientNumber)}）で受け付ける
-              </label>
+              </Choice>
               {links.map((l) => {
                 const name = 'name' in l ? (l.name as string | null) : null
                 return (
-                  <button
-                    key={l.patientId}
-                    type="button"
-                    disabled={phase === 'sending'}
-                    onClick={() => onOpenOther(l.patientId, `患者ID ${formatPatientNumber(l.patientNumber)}`, name)}
-                  >
+                  <Button key={l.patientId} disabled={phase === 'sending'} onClick={() => onOpenOther(l.patientId, `患者ID ${formatPatientNumber(l.patientNumber)}`, name)}>
                     相手の患者（患者ID {formatPatientNumber(l.patientNumber)}）を開く
-                  </button>
+                  </Button>
                 )
               })}
-            </fieldset>
+            </Choices>
           )}
-          <fieldset className="plain form-row" aria-describedby={errors.departmentId ? 'accept-dept-error' : undefined}>
-            <legend className="label">診療科*</legend>
-            {options.departments.map((d, i) => (
-              <label key={d.id} className="choice">
-                <input
-                  ref={i === 0 ? firstRef : undefined}
-                  type="radio"
-                  name="accept-department"
-                  value={d.id}
-                  checked={departmentId === d.id}
-                  disabled={locked}
-                  onChange={() => setDepartmentId(d.id)}
-                />
-                {d.name}
-              </label>
-            ))}
-            {appointment !== null && departmentId !== '' && departmentId === prefilledValues.departmentId && <span className="field-hint">（予約の値）</span>}
-            {errors.departmentId && (
-              <span id="accept-dept-error" className="field-error">
-                {errors.departmentId}
-              </span>
-            )}
-          </fieldset>
-          <div className="form-row">
-            <label htmlFor="accept-physician" className="label">
-              担当医*
-            </label>
-            <select
-              id="accept-physician"
+          <div className={styles.fields}>
+            <Choices legend="診療科*" error={errors.departmentId} hint={appointment !== null && departmentId !== '' && departmentId === prefilledValues.departmentId ? '（予約の値）' : undefined}>
+              {options.departments.map((d, i) => (
+                <Choice key={d.id}>
+                  <input ref={i === 0 ? firstRef : undefined} type="radio" name="accept-department" value={d.id} checked={departmentId === d.id} disabled={locked} onChange={() => setDepartmentId(d.id)} />
+                  {d.name}
+                </Choice>
+              ))}
+            </Choices>
+            <SelectField
+              label="担当医*"
               ref={physicianRef}
               value={physician}
               disabled={locked}
-              aria-describedby={errors.attendingPhysician ? 'accept-physician-error' : undefined}
+              error={errors.attendingPhysician}
+              hint={appointment !== null && physician !== '' && physician === prefilledValues.physician ? '（予約の値）' : undefined}
               onChange={(e) => setPhysician(e.target.value)}
             >
               <option value="">選んでください</option>
@@ -493,80 +467,47 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
                   {s.displayName ?? '（名前のない職員）'}
                 </option>
               ))}
-            </select>
-            {appointment !== null && physician !== '' && physician === prefilledValues.physician && <span className="field-hint">（予約の値）</span>}
-            {errors.attendingPhysician && (
-              <span id="accept-physician-error" className="field-error">
-                {errors.attendingPhysician}
-              </span>
-            )}
+            </SelectField>
+            <Choices legend="来院の種類*" error={errors.visitKind}>
+              {(['first', 'return'] as const).map((k, i) => (
+                <Choice key={k}>
+                  <input ref={i === 0 ? visitRef : undefined} type="radio" name="accept-visit-kind" value={k} checked={visitKind === k} disabled={locked} onChange={() => setVisitKind(k)} />
+                  {visitKindLabels[k]}
+                </Choice>
+              ))}
+            </Choices>
           </div>
-          <fieldset className="plain form-row" aria-describedby={errors.visitKind ? 'accept-visit-error' : undefined}>
-            <legend className="label">来院の種類*</legend>
-            {(['first', 'return'] as const).map((k, i) => (
-              <label key={k} className="choice">
-                <input
-                  ref={i === 0 ? visitRef : undefined}
-                  type="radio"
-                  name="accept-visit-kind"
-                  value={k}
-                  checked={visitKind === k}
-                  disabled={locked}
-                  onChange={() => setVisitKind(k)}
-                />
-                {visitKindLabels[k]}
-              </label>
-            ))}
-            {errors.visitKind && (
-              <span id="accept-visit-error" className="field-error">
-                {errors.visitKind}
-              </span>
-            )}
-          </fieldset>
           {sameDay !== null && sameDayActive && (
-            <div className="notice notice-warning" role="status">
-              <p>
-                <strong className="notice-label">注意：</strong>
+            <Notice kind="warning">
+              <p className={styles.text}>
                 この患者には、本日すでに同じ診療科（{options.departments.find((d) => d.id === sameDay.departmentId)?.name ?? '選んだ診療科'}）の受付があります
                 {sameDay.acceptedAt !== null ? `（${formatTime(sameDay.acceptedAt)} 受付）` : ''}。
               </p>
-              <div className="form-row">
-                <label htmlFor="accept-reason">二つ目の受付を作るときは、理由を入れてください（{REASON_MAX}文字まで）</label>
-                <input
-                  id="accept-reason"
-                  ref={reasonRef}
-                  className="wide"
-                  value={reason}
-                  disabled={locked}
-                  aria-describedby="accept-reason-hint"
-                  onChange={(e) => setReason(e.target.value)}
-                />
-              </div>
-              <p id="accept-reason-hint" className="field-hint">
-                {reasonTrimmed === ''
-                  ? '理由を入れると［理由を付けて受付する］を押せます'
-                  : reasonTrimmed.length > REASON_MAX
-                    ? `理由は${REASON_MAX}文字以内で入れてください（いま ${reasonTrimmed.length}文字）`
-                    : `${reasonTrimmed.length}／${REASON_MAX}文字`}
-              </p>
-              {errors.sameDayReason && <span className="field-error">{errors.sameDayReason}</span>}
-            </div>
+              <TextField
+                label={`二つ目の受付を作るときは、理由を入れてください（${REASON_MAX}文字まで）`}
+                fill
+                className={styles.reason}
+                ref={reasonRef}
+                value={reason}
+                disabled={locked}
+                error={errors.sameDayReason}
+                hint={
+                  reasonTrimmed === ''
+                    ? '理由を入れると［理由を付けて受付する］を押せます'
+                    : reasonTrimmed.length > REASON_MAX
+                      ? `理由は${REASON_MAX}文字以内で入れてください（いま ${reasonTrimmed.length}文字）`
+                      : `${reasonTrimmed.length}／${REASON_MAX}文字`
+                }
+                onChange={(e) => setReason(e.target.value)}
+              />
+            </Notice>
           )}
           {appointmentProblem !== null && (
-            <div className="notice notice-error" role="alert">
-              <strong className="notice-label">エラー：</strong>
-              {appointmentProblem.text}
-              {appointmentProblem.next === 'without' && (
-                <button type="button" onClick={sendWithout}>
-                  予約なしで受け付ける
-                </button>
-              )}
-              {appointmentProblem.next === 'show' && onShowEncounter !== undefined && (
-                <button type="button" onClick={() => onShowEncounter(appointmentProblem.encounterId ?? null)}>
-                  受付一覧で見る
-                </button>
-              )}
-            </div>
+            <Notice kind="error">
+              {appointmentProblem.text}{' '}
+              {appointmentProblem.next === 'without' && <Button onClick={sendWithout}>予約なしで受け付ける</Button>}
+              {appointmentProblem.next === 'show' && onShowEncounter !== undefined && <Button onClick={() => onShowEncounter(appointmentProblem.encounterId ?? null)}>受付一覧で見る</Button>}
+            </Notice>
           )}
           {formError !== null && <Notice kind="error">{formError}</Notice>}
           {phase === 'unknown' && (
@@ -574,43 +515,28 @@ export function AcceptPanel({ target, onCancel, onAccepted, onOpenOther, onDirty
               受付できたかどうか確かめられませんでした。［受付されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には受け付けません）。
             </Notice>
           )}
-          <div className="form-actions">
-            <button type="button" onClick={onCancel} disabled={phase !== 'input'}>
+          <div className={styles.actions}>
+            <Button onClick={onCancel} disabled={phase !== 'input'}>
               やめる
-            </button>
-            <span className="spacer" />
-            {ackMissing && <span className="field-hint">先に、この患者で受け付けるかを選んでください</span>}
-            {needsChoice && <span className="field-hint">先に、どの予約で受け付けるかを選んでください</span>}
-            {!birthOk && <span className="field-hint">来院した方の生年月日が対象の患者と合うと押せます</span>}
+            </Button>
+            <span className={styles.spacer} />
+            {ackMissing && <span className={styles.hint}>先に、この患者で受け付けるかを選んでください</span>}
+            {needsChoice && <span className={styles.hint}>先に、どの予約で受け付けるかを選んでください</span>}
+            {!birthOk && <span className={styles.hint}>来院した方の生年月日が対象の患者と合うと押せます</span>}
             {phase === 'unknown' ? (
-              <button type="button" className="primary" onClick={() => lastBody.current !== null && void send(lastBody.current)}>
+              <Button variant="primary" onClick={() => lastBody.current !== null && void send(lastBody.current)}>
                 受付されたか確かめる
-              </button>
+              </Button>
             ) : (
-              <button
-                type="button"
-                className="primary"
-                disabled={
-                  phase === 'sending' ||
-                  empty ||
-                  ackMissing ||
-                  needsChoice ||
-                  !birthOk ||
-                  todaysLoading ||
-                  (sameDayActive && (reasonTrimmed === '' || reasonTrimmed.length > REASON_MAX))
-                }
+              <Button
+                variant="primary"
+                busy={phase === 'sending'}
+                busyText="受け付けています…"
+                disabled={empty || ackMissing || needsChoice || !birthOk || todaysLoading || (sameDayActive && (reasonTrimmed === '' || reasonTrimmed.length > REASON_MAX))}
                 onClick={submit}
               >
-                {phase === 'sending'
-                  ? '受け付けています…'
-                  : sameDayActive
-                    ? '理由を付けて受付する'
-                    : revert
-                      ? '来院せずを戻して受け付ける'
-                      : appointmentContext
-                        ? '受け付ける'
-                        : '受付する'}
-              </button>
+                {sameDayActive ? '理由を付けて受付する' : revert ? '来院せずを戻して受け付ける' : appointmentContext ? '受け付ける' : '受付する'}
+              </Button>
             )}
           </div>
         </>
