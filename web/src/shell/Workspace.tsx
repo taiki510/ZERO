@@ -31,6 +31,7 @@ import { leaveExamLines } from '../records/leaveExam'
 import { PreinterviewPanel } from '../records/PreinterviewPanel'
 import { noHistoryFilter, type HistoryFilter } from '../records/api'
 import { HistoryScreen } from '../records/HistoryScreen'
+import type { LatePrint } from '../records/RecordPrintDialog'
 import { TemplateManageScreen } from '../records/TemplateManageScreen'
 import { fetchEncounter, type EncounterRow } from '../reception/api'
 import { ReceptionListScreen } from '../reception/ReceptionListScreen'
@@ -74,7 +75,7 @@ import { LabReportScreen } from '../labMatching/LabReportScreen'
 import { LabSourcesScreen } from '../labMatching/LabSourcesScreen'
 import { LabUnmatchedScreen, type LinkedNotice, type SearchedPatient } from '../labMatching/LabUnmatchedScreen'
 import { navCountText } from '../labMatching/text'
-import { LabPendingScreen, type LabPendingScope, type OpenLabReport } from '../labResults/LabPendingScreen'
+import { LabPendingScreen, type LabPendingScope, type OpenLabReport, type OpenPatientHistory } from '../labResults/LabPendingScreen'
 import { LabResultsScreen } from '../labResults/LabResultsScreen'
 import { LabFollowUpListScreen, type LabFollowUpScope, type OpenLabFollowUp } from '../labFollowUps/LabFollowUpListScreen'
 import { LabFollowUpsScreen } from '../labFollowUps/LabFollowUpsScreen'
@@ -355,7 +356,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 未読の一覧を開いた回。一覧を出したまま左の列の［栄養指導の記録・未読］をもう一度押したときも、読み直す。 */
   const [nutritionUnreadVisit, setNutritionUnreadVisit] = useState(0)
   /** 過去の記録を、種類で絞って開く（［過去の栄養指導をすべて見る］）。左の列から開いたら絞らない。 */
-  const [historyFilter, setHistoryFilter] = useState<{ filter: HistoryFilter; n: number }>({ filter: noHistoryFilter, n: 0 })
+  const [historyFilter, setHistoryFilter] = useState<{ filter: HistoryFilter; n: number; /** 移ったらフォーカスを見出しに置く（押したボタンが前の画面と一緒に消える入口。UI-7-6）。 */ toHeading?: true }>({ filter: noHistoryFilter, n: 0 })
   const [searchFocus, setSearchFocus] = useState(0)
   const [patientDirty, setPatientDirty] = useState(false)
   /** 節I（保険・資格確認）のダイアログ（取り消すの理由）に、保存していない入力があるか（insurance.md 13.6節。UI-3-8）。 */
@@ -420,6 +421,8 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [examRxFocus, setExamRxFocus] = useState<{ token: number; prescriptionId: string } | null>(null)
   /** 処方箋の発行の応答が、画面を離れた後に届いた（17.3 の2）。 */
   const [slipLate, setSlipLate] = useState<string | null>(null)
+  /** 記録の版の印刷の結果が、窓が消えた後に届いた（documents.md 20.13）。token は、刷った患者を開いた回。 */
+  const [printLate, setPrintLate] = useState<{ token: number; result: LatePrint } | null>(null)
   /**
    * 左の列の受付の見出し（「本日 09:55 の受付」。experience-design.md 3.3）に出す、その受付の受付時刻。受付一覧の行から開くときは行の時刻を
    * 持ち回り、受付IDだけで開いたとき（会計連携の中の移動・レセコンの受付から）は受付を読んで出す。'failed' は読めなかった。
@@ -1192,6 +1195,17 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     }, `${target.name}さん`)
   }
 
+  /** 取消の知らせの患者を開いて、過去の記録を出す（引用した記録の版を確かめるため）。取り消した版が載っていれば、取消した記録も出す。 */
+  const openNoticeHistory = (target: OpenPatientHistory) => {
+    guard(() => {
+      void openPatient(target.patientId, target.identity).then((ok) => {
+        if (!ok) return
+        setHistoryFilter((h) => ({ filter: { ...noHistoryFilter, includeVoided: target.withVoided }, n: h.n + 1, toHeading: true }))
+        setView('history')
+      })
+    }, `${target.name}さん`)
+  }
+
   /** 開いている患者の検査結果の画面（LR）を開く（左の列の［検査結果］・過去の記録の行の［検査結果の画面で開く］。同じ患者なので患者は開き直さない）。 */
   const openLabResults = (reportId: string | null) => {
     if (opened === null) return
@@ -1775,14 +1789,32 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
 
   /** ［この知らせを閉じる］：押したボタンは知らせと一緒に消えるので、今出ている画面の見出しに移す（UI-7-6）。どの画面でも出る知らせなので、見出しは本体から探す。 */
   const mainRef = useRef<HTMLElement>(null)
-  const closeSlipLate = () => {
+  const focusMainHeading = (options?: FocusOptions) => {
     const target = mainRef.current?.querySelector<HTMLElement>('h1, h2') ?? mainRef.current
-    if (target != null) {
-      if (!target.hasAttribute('tabindex')) target.tabIndex = -1
-      target.focus()
-    }
-    setSlipLate(null)
+    if (target == null) return
+    if (!target.hasAttribute('tabindex')) target.tabIndex = -1
+    target.focus(options)
   }
+  const closeLate = (clear: () => void) => {
+    // 面は動かさない：留めた知らせは、面を下へ送った所で押す。一番上へ戻すと、知らせが頼む［この版を印刷する］が画面の外に出る
+    focusMainHeading({ preventScroll: true })
+    clear()
+  }
+  // 取消の知らせから過去の記録へ移った後。待つ間に別の所へ移っていたら奪わない。
+  useEffect(() => {
+    if (view !== 'history' || historyFilter.toHeading !== true) return
+    if (document.activeElement === null || document.activeElement === document.body) focusMainHeading()
+  }, [view, historyFilter])
+  /** 刷った患者を出しているかは、描くときに見る（知らせを出した後に別の患者へ移っても、今の患者の結果と読ませない。HZ-006）。 */
+  const printLateText =
+    printLate === null
+      ? null
+      : [
+          opened?.token === printLate.token ? '印刷の窓を閉じたため、記録の版の印刷の結果を画面に出しませんでした。' : '前に開いていた患者の記録の版の印刷の結果を、画面に出しませんでした。',
+          '紙は出ていません。',
+          printLate.result === 'recorded' ? '印刷の記録は残っています。' : '印刷の記録が残っていることがあります。',
+          `紙が要るときは、${opened?.token === printLate.token ? '' : 'その患者を開いて'}過去の記録で版を開き、もう一度印刷してください。`,
+        ].join('')
 
   const denied = <Notice kind="error">この画面を使う権限がありません。必要なら管理者に頼んでください。</Notice>
   const bannerPatient =
@@ -2056,14 +2088,23 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
               </div>
             )}
           </nav>
-          {/* 作業の型（診察画面）と一覧の型（受付一覧。#819）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
-          <main ref={mainRef} className={view === 'exam' || view === 'questionnaire' || view === 'reception' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'careMetrics' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
+          {/* 作業の型（診察画面）と一覧の型（受付一覧。#819、予約一覧。#823）は、本体の高さいっぱいに画面を置き、画面の中の区画ごとにスクロールする */}
+          <main ref={mainRef} className={view === 'exam' || view === 'questionnaire' || view === 'reception' || view === 'appointments' || view === 'labPending' || view === 'labFollowUpList' || view === 'unbooked' || view === 'nutritionList' || view === 'nutritionRequest' || view === 'nutritionRecord' || view === 'nutritionUnread' || view === 'nutritionReading' || view === 'recordTemplates' || view === 'facilityTemplates' || view === 'slips' || view === 'slipAttention' || view === 'openCorrections' || view === 'patientSlips' || view === 'labImport' || view === 'labSources' || view === 'questionnaireItems' || view === 'measurementItems' || view === 'careMetrics' || labMatchingViews.includes(view) ? styles.mainWork : styles.main}>
             {opening !== null && <p role="status">{opening}</p>}
             {openError !== null && <Notice kind="error">{openError}</Notice>}
             {slipLate !== null && (
               <Notice kind="warning">
-                {slipLate} <Button onClick={closeSlipLate}>この知らせを閉じる</Button>
+                {slipLate} <Button onClick={() => closeLate(() => setSlipLate(null))}>この知らせを閉じる</Button>
               </Notice>
+            )}
+            {/* 押したボタンは、記録と版の一覧の下（面を送った先）にある。過去の記録では面の上に留めて、送った所からも見えるようにする（UI-4-7）。書いている欄からフォーカスは奪わない。
+                ほかの画面では留めない：継続管理の「この作業の患者」や報告の見出しなど、同じ所に留まる見出しを隠す（HZ-006） */}
+            {printLateText !== null && (
+              <div className={view === 'history' ? styles.lateNotice : undefined}>
+                <Notice kind="warning">
+                  {printLateText} <Button onClick={() => closeLate(() => setPrintLate(null))}>この知らせを閉じる</Button>
+                </Notice>
+              </div>
             )}
             {lostNotice && <Notice kind="warning">{lostOnLockText}</Notice>}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
@@ -2549,13 +2590,14 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   canWriteAddendum={can(PERM.recordWrite)}
                   onDirtyChange={setHistoryDirty}
                   onOpenLabReport={(reportId) => openLabResults(reportId)}
+                  onLatePrint={can(PERM.recordWrite) ? (result) => setPrintLate({ token: opened.token, result }) : undefined}
                 />
               ) : (
                 denied
               ))}
             {view === 'labPending' &&
               (can(PERM.labPending) ? (
-                <LabPendingScreen key={labPending.n} initialScope={labPending.scope} onOpenReport={openLabReport} onChanged={loadLabCount} />
+                <LabPendingScreen key={labPending.n} initialScope={labPending.scope} onOpenReport={openLabReport} onOpenHistory={can(PERM.history) ? openNoticeHistory : undefined} onChanged={loadLabCount} />
               ) : (
                 denied
               ))}

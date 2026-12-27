@@ -183,7 +183,7 @@
 | `stale_before` | timestamptz | NOT NULL。条件の境目（`now() - 720時間`）。これより前の失敗・成功しかない行を消した |
 | `deleted_count` | integer | NOT NULL、CHECK `deleted_count BETWEEN 1 AND 5000` |
 
-- `zero_app` は SELECT・INSERT だけ（追記だけ）。性格は「その他」（`access.password_reset`・`access.staff_role_change` と同じ扱い）。
+- `zero_app` は SELECT・INSERT だけ（追記だけ）。性格は「その他」（`access.password_reset` と同じ扱い）。
 - 接続元・利用者IDは残さない（どの行を消したかは残さない。消した行は判定に使われない状態で、出来事は `access.auth_event` に残っているため）。
 - EF のモデルには入れず、移行の SQL で作り、背後の処理が SQL で書く（実装で選んだ。`access.login_source_state` と同じ扱いで、片付けの処理の SQL を1か所にまとめるため）。
 

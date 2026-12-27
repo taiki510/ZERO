@@ -48,7 +48,7 @@ public sealed class Issue427ImplementationTests : Issue427Base
         var s = await SetUpReceptionAsync();
         var (admin, _) = await AdminAsync(s);
         var (_, former) = await LoginStaffAsync(s.Tenant, "test-user-14", "架空 医師二", Role.Physician);
-        using var changed = await admin.SendAsync(HttpMethod.Put, $"/api/admin/staff/{former.StaffId}/roles", new { roles = NurseOnly, reason = "架空の理由：職種の変更" });
+        using var changed = await admin.SendAsync(HttpMethod.Put, $"/api/admin/staff/{former.StaffId}/roles", new { roles = NurseOnly, reason = "架空の理由：職種の変更", rolesRevision = await AllowSelfApprovalAndReadRolesRevisionAsync(admin, former.StaffId) });
         Assert.True(changed.IsSuccessStatusCode, $"職種の変更が {(int)changed.StatusCode}");
 
         var response = await PostPhysicianLinkAsync(admin, former.StaffId, "D0009");

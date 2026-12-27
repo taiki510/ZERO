@@ -13,6 +13,7 @@ import { AddendumDraftEditor, type AddendumDraftCard, type Reread } from './Adde
 import { addendumBand, draftKey, liveAddendaBadge, outcomeUnknown, staleVersionNote, withdrawnInAddendum } from './addendumFormat'
 import { ReasonDialogFrame, VersionsPanel, VoidedContent } from './CorrectionParts'
 import { CarriedQuotations, FinalizedQuotations } from './QuotationParts'
+import type { PrintUse } from './RecordPrintDialog'
 import quoteStyles from './quotations.module.css'
 import { revealBelowHeader } from './reveal'
 import { createAddendum, startCorrection, voidRecord, type AddendumEntry } from './api'
@@ -43,6 +44,8 @@ type Props = {
   readonly place: 'own' | 'other'
   readonly accessReason: string | null
   readonly onOpenLabReport?: (reportId: string) => void
+  /** 版を刷れる職員（医師）の過去の記録だけが渡す。 */
+  readonly print?: PrintUse
   /** 一覧を読み直す。読めなかった・差し替えなかったときは null。 */
   readonly onReread: Reread
   /** 書きかけの有無を、下書きの鍵（draftKey）ごとに知らせる。 */
@@ -58,7 +61,7 @@ type Message = {
 
 type VoidTarget = { readonly addendum: AddendumEntry; readonly versionId: string; readonly requestId: string; readonly sending: boolean; readonly error: string | null; readonly unknown: boolean }
 
-export function AddendaSection({ original, patient, encounterId, addenda, myDrafts, otherDraftAuthors, hiddenVoidedCount = 0, canWrite, place, accessReason, onOpenLabReport, onReread, onDirtyChange }: Props) {
+export function AddendaSection({ original, patient, encounterId, addenda, myDrafts, otherDraftAuthors, hiddenVoidedCount = 0, canWrite, place, accessReason, onOpenLabReport, print, onReread, onDirtyChange }: Props) {
   const failure = useFailureText()
   const [starting, setStarting] = useState(false)
   const [message, setMessage] = useState<Message | null>(null)
@@ -230,7 +233,7 @@ export function AddendaSection({ original, patient, encounterId, addenda, myDraf
     a.quotations === null || a.quotations.length === 0 ? null : (
       <FinalizedQuotations quotations={a.quotations} place={place} patient={patient} accessReason={accessReason} onOpenLabReport={onOpenLabReport} advice={advice} />
     )
-  const versions = { patient, accessReason, place, onOpenLabReport }
+  const versions = { patient, accessReason, place, onOpenLabReport, print }
 
   return (
     <section className="addenda" aria-label={`${original.label}の追記`} data-original-record-id={original.recordId}>
@@ -363,7 +366,7 @@ function correctionRefused(type: string, reread: boolean): Message {
   }
 }
 
-type VersionsView = { readonly patient: PatientDetail; readonly accessReason: string | null; readonly place: 'own' | 'other'; readonly onOpenLabReport?: (reportId: string) => void }
+type VersionsView = { readonly patient: PatientDetail; readonly accessReason: string | null; readonly place: 'own' | 'other'; readonly onOpenLabReport?: (reportId: string) => void; readonly print?: PrintUse }
 
 /** 時系列（件数だけの応答）の追記の引用の件数と印。元の記録の件数には足さない（record-quotations.md 14.7）。 */
 function QuotationCount({ addendum: a }: { addendum: AddendumEntry }) {
@@ -377,12 +380,12 @@ function QuotationCount({ addendum: a }: { addendum: AddendumEntry }) {
 
 /**
  * ［この追記の古い版を見る］と、その版の一覧（画面の設計の3節）。記録を読める職種の全部に出す。訂正すると前の版が一覧から消えるため。
- * 値の返らない画面（過去の記録）の、引用のある第1版は［引用した値を見る］。閉じたら、押したボタンへフォーカスを戻す（UI-7-6）。
+ * 値の返らない画面（過去の記録）の、引用のある第1版は［引用した値を見る］。刷れる職員（医師）には、ほかの第1版にも［この追記の版を開く］を出す（どの確定した版も刷れるように。documents.md 7.4）。閉じたら、押したボタンへフォーカスを戻す（UI-7-6）。
  */
 function useVersions(a: AddendumEntry, view: VersionsView) {
   const [open, setOpen] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
-  const name = a.versionNumber >= 2 ? 'この追記の古い版を見る' : a.quotations === null && a.quotationCount > 0 ? '引用した値を見る' : null
+  const name = a.versionNumber >= 2 ? 'この追記の古い版を見る' : a.quotations === null && a.quotationCount > 0 ? '引用した値を見る' : view.print !== undefined ? 'この追記の版を開く' : null
   return {
     button: name !== null && (
       <Button ref={buttonRef} aria-expanded={open} onClick={() => setOpen((o) => !o)}>

@@ -1333,6 +1333,41 @@ EXTRA_ENV="$SV_ENV ZERO_LOOP_IDLE_WAIT_SEC=3" run_loop 1
 check "区切りを頼み済み（期限の前）の担当では起こさない" '! grep -q "developer-511" "$st/pm-wake.log"'
 check "区切りの期限を過ぎても動いている担当、期限の読めない・遠すぎる区切りの記録を置いた担当では、出来事が出る" 'grep -qP "\t無言\t20261205T010000Z-developer-512\t" "$st/pm-wake.log" && grep -qP "\t無言\t20261205T010000Z-developer-513\t" "$st/pm-wake.log" && grep -qP "\t無言\t20261205T010000Z-developer-515\t" "$st/pm-wake.log"'
 check "stream.jsonl のない担当では、持ち時間の超過・無言・成果の後の出来事を作らない" '! grep -q "developer-514" "$st/pm-wake.log"'
+# 終わりの検査中（#1037）：始まって60分までは、無言・成果の後も動いているで起こさない。過ぎたら起こす。持ち時間の超過は検査中でも起こす
+for p in "${spids[@]}"; do kill "$p" 2>/dev/null; done; spids=(); rm -rf "$st/agents"/* "$st/pm-wake.log"
+mkdir -p "$T/x/stub/.claude/hooks"
+printf '#!/usr/bin/env bash\nwhile :; do sleep 0.2; done\n' >"$T/x/stub/.claude/hooks/require-verify.sh"
+sv_hook() { ZERO_AGENT_ID="$1" setsid bash "$T/x/stub/.claude/hooks/require-verify.sh" </dev/null >/dev/null 2>&1 & spids+=($!); }
+sv_agent 20261205T010000Z-developer-541 -1200 3600 pr -700 -1000; sv_hook 20261205T010000Z-developer-541
+sv_agent 20261205T010000Z-developer-542 -1200 3600 pr -700 -1000
+sv_agent 20261205T010000Z-developer-543 -1200 60 pr -5; sv_hook 20261205T010000Z-developer-543
+EXTRA_ENV="$SV_ENV ZERO_LOOP_IDLE_WAIT_SEC=3" run_loop 1
+check "終わりの検査中の担当では、無言・成果の後も動いているで起こさない（検査中でない担当は、同じ条件で両方とも起こす）" '! grep -q "developer-541" "$st/pm-wake.log" && grep -qP "\t無言\t20261205T010000Z-developer-542\t" "$st/pm-wake.log" && grep -qP "\t成果の後も動いている\t20261205T010000Z-developer-542\t" "$st/pm-wake.log"'
+check "終わりの検査中でも、持ち時間の超過では起こす" 'grep -qP "\t持ち時間を超えた\t20261205T010000Z-developer-543\t" "$st/pm-wake.log"'
+# 既定の60分：始まりの時刻を差し替えて、本物の supervise_in_end_hook の境目を見る
+eh() { bash -c "$(sed -n '/^supervise_end_hook=/,/^\[\[/p; /^supervise_in_end_hook() {/,/^}/p' "$R/scripts/pm-loop.sh")"'
+  repo=/nonexistent; agent_end_hook_since() { [[ -z "$A" ]] || echo $(( $(date +%s) - A )); }; supervise_in_end_hook x' ; }
+check "検査中とみなすのは、始まって60分まで（既定）" 'A=3500 eh && ! A=3601 eh && ! A="" eh'
+EXTRA_ENV="$SV_ENV ZERO_LOOP_IDLE_WAIT_SEC=3 ZERO_SUPERVISE_END_HOOK_SEC=1" run_loop 1
+check "検査中の間に起こさなかった担当も、検査が決めた長さを過ぎて続いていれば、無言・成果の後も動いているで起こす" 'grep -qP "\t無言\t20261205T010000Z-developer-541\t" "$st/pm-wake.log" && grep -qP "\t成果の後も動いている\t20261205T010000Z-developer-541\t" "$st/pm-wake.log"'
+# 成果（push）は、担当の開始より後のプッシュだけ（#1037）。追跡ブランチの記録は担当の作業コピーの .git からたどる
+for p in "${spids[@]}"; do kill "$p" 2>/dev/null; done; spids=(); rm -rf "$st/agents"/* "$st/pm-wake.log"
+# sv_push <ID> <記録の時刻（今からの秒数）> <記録の文>：担当の作業コピーと、origin の追跡ブランチの記録を作る
+sv_push() {
+  local w="$T/x/wt-${1##*-}" g="$T/x/git-${1##*-}" z=0000000000000000000000000000000000000000
+  mkdir -p "$w" "$g/worktrees/w" "$g/logs/refs/remotes/origin/fix"
+  echo "gitdir: $g/worktrees/w" >"$w/.git"; echo "../.." >"$g/worktrees/w/commondir"; echo "ref: refs/heads/fix/1" >"$g/worktrees/w/HEAD"
+  printf '%s %s t <t@example.invalid> %s +0000\t%s\n' "$z" "${z//0/1}" "$(( $(date +%s) + $2 ))" "$3" >>"$g/logs/refs/remotes/origin/fix/1"
+  sed -i "s|^worktree=.*|worktree=$w|" "$st/agents/$1/meta"
+}
+sv_agent 20261205T010000Z-developer-551 -1200 3600 push -5; sv_push 20261205T010000Z-developer-551 -30000 "update by push"
+sv_agent 20261205T010000Z-developer-552 -1200 3600 push -5; sv_push 20261205T010000Z-developer-552 -1000 "update by push"
+sv_agent 20261205T010000Z-developer-553 -1200 3600 push -5; sv_push 20261205T010000Z-developer-553 -1000 "fetch origin: fast-forward"
+sv_agent 20261205T010000Z-developer-554 -1200 60 push -5; sv_push 20261205T010000Z-developer-554 -30000 "update by push"
+EXTRA_ENV="$SV_ENV ZERO_LOOP_IDLE_WAIT_SEC=3" run_loop 1
+check "起動前のプッシュだけのブランチの担当、取得で追跡ブランチが進んだだけの担当では、成果の後も動いているで起こさない" '! grep -qE "developer-55[13]" "$st/pm-wake.log"'
+check "起動後のプッシュから決めた時間が過ぎても動いている担当では、今までどおり起こす" 'grep -qP "\t成果の後も動いている\t20261205T010000Z-developer-552\t" "$st/pm-wake.log"'
+check "起動前のプッシュは「最後のプッシュ」には今までどおり出し、成果は「なし」と書く" 'grep -qP "\t持ち時間を超えた\t20261205T010000Z-developer-554\t.*\t最後のプッシュ [0-9-]+ [0-9:]+\t成果（push）なし$" "$st/pm-wake.log"'
 # 終わった担当の行は1回だけ書き、PMが ack するまで周ごとに足さない
 for p in "${spids[@]}"; do kill "$p" 2>/dev/null; done; spids=(); rm -rf "$st/agents"/*
 cat >"$F/pm.hook" <<EOF

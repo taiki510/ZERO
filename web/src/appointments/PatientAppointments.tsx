@@ -2,12 +2,12 @@
 // 開いている患者に結び付く。別の患者を開いたら、この節と段は作り直され（画面Cの key に開いた回の印を入れる）、入力も予約も引き継がない（13.2）。
 // 予約は患者を開いてからだけ作る。同じ読みの患者・同一人物の疑いの印がある患者では、聞いた生年月日を照らすまで予約できない（HZ-205）。
 // 作った後の残る知らせの識別情報と印は、201 の応答（サーバーが予約した患者）の値で出す（HZ-205）。
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useHasPermission } from '../auth/permissions'
 import { NetworkError, type IdentityRow, type PatientDetail } from '../patients/api'
 import { rowMarks, useFailureText } from '../patients/env'
 import { formatBirth, formatDate, formatPatientNumber, sexLabels } from '../patients/format'
-import { Notice, PatientNumber } from '../ui'
+import { Button, Notice, PatientNumber } from '../ui'
 import { fetchOptions, type ReceptionOptions } from '../reception/api'
 import { formatServiceDate } from '../reception/format'
 import { GuideAndBooked, GuideSourceFrame } from '../nextVisit/GuideSourceParts'
@@ -108,8 +108,9 @@ export function PatientAppointmentsSection({ detail, state, reload, onAccept, on
     setDialog({ kind: a, target: { row, patient: detail, today } })
   }
 
-  const close = (outcome: { kind: 'done'; text: string } | { kind: 'stale' } | { kind: 'closed' }) => {
-    setDialog(null)
+  /** from の窓だけを閉じる（送信中に閉じて別の予約の窓を開いていたら、遅れて届いた応答でその窓を閉じない）。 */
+  const close = (from: typeof dialog, outcome: { kind: 'done'; text: string } | { kind: 'stale' } | { kind: 'closed' }) => {
+    setDialog((now) => (now === from ? null : now))
     if (outcome.kind === 'done') setDone(outcome.text)
     if (outcome.kind !== 'closed') reload()
   }
@@ -180,15 +181,14 @@ export function PatientAppointmentsSection({ detail, state, reload, onAccept, on
       {done !== null && <Notice kind="done">{done}</Notice>}
       {canWrite && !creating && (
         <div className="form-actions">
-          <button
-            type="button"
+          <Button
             onClick={() => {
               setCreated(null)
               setCreating(true)
             }}
           >
             予約を作る
-          </button>
+          </Button>
         </div>
       )}
       {creating && (
@@ -229,25 +229,26 @@ export function PatientAppointmentsSection({ detail, state, reload, onAccept, on
           <div className="form-actions">
             {band.left
               .filter((a) => a === 'accept' || canWrite)
-              .map((a) => (
-                <button key={a} type="button" onClick={() => run(a, selected)}>
+              .map((a, i) => (
+                // 予約を作る段が開いている間は、主な操作（1つの画面に1つ。VD-2-1）を［予約する］にする
+                <Button key={a} variant={i === 0 && !creating ? 'primary' : 'normal'} onClick={() => run(a, selected)}>
                   {a === 'accept' ? (selected.status === 'noshow' ? '来院せずを戻して受け付ける' : 'この予約で受け付ける') : a === 'noshow' ? '来院せずにする' : '来院せずを戻す'}
-                </button>
+                </Button>
               ))}
             <span className="spacer" />
             {canWrite &&
               band.right.map((a) => (
-                <button key={a} type="button" className="danger" onClick={() => run(a, selected)}>
+                <Button key={a} variant="heavy" onClick={() => run(a, selected)}>
                   予約を取り消す
-                </button>
+                </Button>
               ))}
           </div>
         </div>
       )}
-      {dialog?.kind === 'noshow' && <NoShowDialog target={dialog.target} onClose={close} onStale={reload} />}
-      {dialog?.kind === 'revert' && <RevertNoShowDialog target={dialog.target} onClose={close} onStale={reload} />}
+      {dialog?.kind === 'noshow' && <NoShowDialog target={dialog.target} onClose={(o) => close(dialog, o)} onStale={reload} />}
+      {dialog?.kind === 'revert' && <RevertNoShowDialog target={dialog.target} onClose={(o) => close(dialog, o)} onStale={reload} />}
       {dialog?.kind === 'cancel' && (
-        <CancelAppointmentDialog target={dialog.target} onClose={close} onStale={reload} onSwitchToNoShow={() => setDialog({ kind: 'noshow', target: dialog.target })} />
+        <CancelAppointmentDialog target={dialog.target} onClose={(o) => close(dialog, o)} onStale={reload} onSwitchToNoShow={() => setDialog({ kind: 'noshow', target: dialog.target })} />
       )}
     </section>
   )
@@ -268,6 +269,8 @@ type Phase = 'input' | 'sending' | 'unknown'
 type Field = 'serviceDate' | 'startTime' | 'durationMinutes' | 'departmentId' | 'kind' | 'memo'
 
 const MEMO_MAX = 500
+/** ［予約する］が［それでも予約する］に替わった後、続けて押した2回目を受けない長さ（知らせを読む前に2件目を入れない。#1273）。 */
+const REPLACED_GUARD_MS = 1000
 const kinds: readonly AppointmentKind[] = ['consultation', 'test_only', 'nutrition_guidance']
 
 /** 画面AP3：予約を作る（13.5。確かめの重さは「軽い」で、ダイアログを出さない）。 */
@@ -292,6 +295,8 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
   const lastBody = useRef<CreateAppointmentBody | null>(null)
   const heardRef = useRef<HTMLInputElement>(null)
   const sameDayRef = useRef<HTMLDivElement>(null)
+  /** ［予約する］が［それでも予約する］に替わった時刻（受けなかった押しがあれば、最後のその押し）。 */
+  const replacedAt = useRef<number | null>(null)
   const dateRef = useRef<HTMLInputElement>(null)
   const startRef = useRef<HTMLInputElement>(null)
   const durationRef = useRef<HTMLInputElement>(null)
@@ -375,9 +380,25 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
   const empty = options !== null && options.departments.length === 0
 
   // 409 で［予約する］が［それでも予約する］に入れ替わると、フォーカスが失われる。知らせに移して、読んでから選べるようにする（UI-7-6 の考え）。
-  useEffect(() => {
-    if (sameDay !== null) sameDayRef.current?.focus()
+  // 描き直しと同じ番で移す（後の番に回すと、間に入った続けての Enter が、替わったボタンを押す。#1273）。
+  useLayoutEffect(() => {
+    if (sameDay === null) return
+    replacedAt.current = performance.now()
+    sameDayRef.current?.focus()
   }, [sameDay])
+
+  /**
+   * ［それでも予約する］の押しを受けてよいか。同じ場所の［予約する］を続けて押した2回目では、知らせを読む前に2件目の予約が入る（#1273）。
+   * 読みの後の予診の直しと同じ形（records/preinterviewEditFlow.ts）：続けての押し（2回目以降）と、替わってから1秒までの押しは受けず、
+   * 受けなかった押しから数え直す。キーボードの押し（detail が 0）は、フォーカスが知らせに移った後に職員がボタンまで進んだものなので受ける。
+   */
+  const takesPress = (clicks: number): boolean => {
+    if (clicks === 0 || replacedAt.current === null) return true
+    const now = performance.now()
+    if (clicks === 1 && now - replacedAt.current >= REPLACED_GUARD_MS) return true
+    replacedAt.current = now
+    return false
+  }
 
   const send = async (body: CreateAppointmentBody) => {
     lastBody.current = body
@@ -522,9 +543,7 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
           lead="電話のときは、相手に生年月日を言ってもらい、入れてください。"
           mismatchText={`開いている患者の生年月日（${formatDate(detail.birthDate)}）と合いません。別の患者かもしれません。`}
           mismatchAction={
-            <button type="button" onClick={onSearch}>
-              患者を探し直す
-            </button>
+            <Button onClick={onSearch}>患者を探し直す</Button>
           }
           birthDate={detail.birthDate}
           value={heard}
@@ -556,8 +575,7 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
             {/* 目安の日は候補として出すだけで、初めから入れない（14.5）。過ぎた日は予約できないので、候補に出さない */}
             {guide !== null && today !== null && guide.targetDate >= today && (
               <>
-                <button
-                  type="button"
+                <Button
                   disabled={locked}
                   onClick={() => {
                     setDate(formatDate(guide.targetDate))
@@ -566,7 +584,7 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
                   }}
                 >
                   {formatServiceDate(guide.targetDate)}を入れる
-                </button>
+                </Button>
                 <span className="field-hint">次回の目安の日</span>
               </>
             )}
@@ -642,23 +660,23 @@ function CreateAppointmentPanel({ detail, today, onCancel, onSearch, onCreated, 
             <Notice kind="warning">予約できたかどうか確かめられませんでした。［予約されたか確かめる］を押してください（同じ内容でもう一度送ります。二重には予約しません）。</Notice>
           )}
           <div className="form-actions">
-            <button type="button" onClick={onCancel} disabled={phase === 'sending'}>
+            <Button onClick={onCancel} disabled={phase === 'sending'}>
               やめる
-            </button>
+            </Button>
             <span className="spacer" />
             {!birthOk && <span className="field-hint">聞いた生年月日が開いている患者と合うと押せます</span>}
             {phase === 'unknown' ? (
-              <button type="button" className="primary" onClick={() => lastBody.current !== null && void send(lastBody.current)}>
+              <Button variant="primary" onClick={() => lastBody.current !== null && void send(lastBody.current)}>
                 予約されたか確かめる
-              </button>
+              </Button>
             ) : sameDay !== null ? (
-              <button type="button" className="primary" disabled={locked || !birthOk} onClick={() => submit(true)}>
+              <Button variant="primary" disabled={locked || !birthOk} onClick={(e) => takesPress(e.detail) && submit(true)}>
                 それでも予約する
-              </button>
+              </Button>
             ) : (
-              <button type="button" className="primary" disabled={locked || empty || !birthOk} onClick={() => submit(false)}>
-                {phase === 'sending' ? '予約しています…' : '予約する'}
-              </button>
+              <Button variant="primary" busy={phase === 'sending'} busyText="予約しています…" disabled={locked || empty || !birthOk} onClick={() => submit(false)}>
+                予約する
+              </Button>
             )}
           </div>
         </>

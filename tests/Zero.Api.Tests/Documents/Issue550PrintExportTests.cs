@@ -220,7 +220,8 @@ public sealed class Issue550PrintExportTests : Issue550PrintBase, IAsyncLifetime
         await HandOverOkAsync(w, w.Clerk, named, namedVersion, demographics: now);
         Assert.True(await RegistrationHoldsAsync(namedVersion, (int?)Assert.Single(await HandoverRowsAsync(namedVersion))["acknowledged_demographics_version"]), "場面の誤り：確かめた版が X8 を満たさない");
         // (j)・K3：刷った看護師と渡した医事職員が、管理者だけになる
-        foreach (var staff in new[] { w.Q.NurseStaff.StaffId, w.Q.S.ClerkStaffId }) await PutRolesAsync(w.Admin, staff, "架空の理由：職種の変更", Role.Admin);
+        var (approver, _) = await StaffOfAsync(w.Q.S.Tenant, Role.Admin, 49); // 管理者の職種を付けるので、別の管理者の承認が要る（#84）
+        foreach (var staff in new[] { w.Q.NurseStaff.StaffId, w.Q.S.ClerkStaffId }) await PutRolesApprovedAsync(w.Admin, approver, staff, "架空の理由：職種の変更", Role.Admin);
         // 職種の変更の日時は試験の固定の時計で、印刷・交付は DB の now() で入る。刷った後に変わった並びになるよう、DB の今にそろえる（#609 の PB8 と同じ）
         foreach (var staff in new[] { w.Q.NurseStaff.StaffId, w.Q.S.ClerkStaffId })
             await ExecAdminAsync("UPDATE access.staff_role_change SET changed_at = now() WHERE id = (SELECT max(id) FROM access.staff_role_change WHERE staff_id = @n)", ("n", staff));

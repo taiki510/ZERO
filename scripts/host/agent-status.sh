@@ -15,7 +15,8 @@
 #   agent_counts_as_stall <状態> 同じチケットの「2回目の止まり」に数える終わり方なら 0（設計メモの3.4「数える終わり方」）
 #   agent_last_activity <ID>    最後に動いた時刻（stream.jsonl の更新時刻。今より先は今に丸める。なければ空）
 #   agent_recent_tools <ID> <数> 最後の数手の道具（時刻<TAB>道具<TAB>要約<TAB>済み|実行中）
-#   agent_last_push <ID>        最後のプッシュの時刻（なければ 0）
+#   agent_last_push <ID> [push-only]  最後のプッシュの時刻（なければ 0）。取得（fetch）で追跡ブランチが進んだ時刻も含む。
+#                               push-only なら、この機械からのプッシュの記録だけを見る
 #   agent_last_output <ID>      頼んだ成果（meta の deliver）が出た最後の時刻（なければ空）
 #   agent_usage <ID>            ここまでの使用量（入力<TAB>出力。トークン数。読めなければ空）
 #   agent_wrapup_active <ID>    区切りを頼み済みで、その期限が過ぎていなければ 0
@@ -285,9 +286,9 @@ agent_format_tool() {
 # 担当が最後にプッシュした時刻（なければ 0）。担当の作業コピーの HEAD（ブランチ、またはブランチなしのコミット）を
 # ファイルから読み、origin の追跡ブランチの記録（git が push・fetch のたびに書く reflog）から時刻を拾う。
 # 今より先の時刻は捨てる（担当が書き換えられるファイルなので、未来の時刻で見張りを止められないようにする）。
-# 作業コピーの git のコマンドは動かさない
+# 作業コピーの git のコマンドは動かさない。2つ目の引数が push-only なら、git push が書いた行（update by push）だけを見る
 agent_last_push() {
-  local wt gd common head branch logs best=0 ts f now
+  local wt gd common head branch logs best=0 ts f now only=${2:-}
   now=$(date +%s)
   wt="$(as_meta "$1" worktree)"
   [[ -n "$wt" && -f "$wt/.git" ]] || { echo 0; return; }
@@ -301,12 +302,12 @@ agent_last_push() {
   if [[ "$head" =~ ^ref:\ refs/heads/(.+)$ ]]; then
     branch="${BASH_REMATCH[1]}"
     [[ "$branch" != *..* && -f "$logs/$branch" ]] || { echo 0; return; }
-    ts="$(awk -F'\t' -v now="$now" '{ n = split($1, a, " "); if (a[n-1] ~ /^[0-9]+$/ && a[n-1] + 0 <= now + 0) print a[n-1] }' "$logs/$branch" | sort -n | tail -n 1)"
+    ts="$(awk -F'\t' -v now="$now" -v only="$only" '{ n = split($1, a, " "); if ((only == "" || $2 ~ /^update by push/) && a[n-1] ~ /^[0-9]+$/ && a[n-1] + 0 <= now + 0) print a[n-1] }' "$logs/$branch" | sort -n | tail -n 1)"
     [[ "$ts" =~ ^[0-9]+$ ]] && best=$ts
   elif [[ "$head" =~ ^[0-9a-f]{40}$ ]]; then
     # ブランチなしで「git push origin HEAD:<ブランチ>」とした場合：今の HEAD を新しい値として記録した行を探す
     while IFS= read -r -d '' f; do
-      ts="$(awk -F'\t' -v h="$head" -v now="$now" '{ n = split($1, a, " "); if (a[2] == h && a[n-1] ~ /^[0-9]+$/ && a[n-1] + 0 <= now + 0) print a[n-1] }' "$f" | sort -n | tail -n 1)"
+      ts="$(awk -F'\t' -v h="$head" -v now="$now" -v only="$only" '{ n = split($1, a, " "); if ((only == "" || $2 ~ /^update by push/) && a[2] == h && a[n-1] ~ /^[0-9]+$/ && a[n-1] + 0 <= now + 0) print a[n-1] }' "$f" | sort -n | tail -n 1)"
       [[ "$ts" =~ ^[0-9]+$ ]] && (( ts > best )) && best=$ts
     done < <(find "$logs" -type f -print0 2>/dev/null)
   fi
@@ -314,7 +315,8 @@ agent_last_push() {
 }
 
 # 頼んだ成果（meta の deliver）が出た最後の時刻。none と、見つからないときは空。push は、成功した git push の結果と
-# agent_last_push の新しい方。stream-json では道具の呼び出し（assistant の tool_use）と結果（user の tool_result）が
+# agent_last_push（push-only）の新しい方。ただし後者は、担当の開始（meta の started）より後のものだけを数える。既にあるPRの
+# ブランチで直す担当では、前の担当のプッシュが同じ記録に残っているため（#1037）。stream-json では道具の呼び出し（assistant の tool_use）と結果（user の tool_result）が
 # 別の行に出て、結果の行にはコマンドの文がないので、2段で読む（設計メモの3.2）：
 #   1. gh pr・gh issue・git push を含む行に絞り、成果の種類に合う Bash の tool_use の id を集める
 #   2. id ごとにその id を含む行を拾い、is_error でない tool_result の行の timestamp を成果の時刻にする
@@ -355,8 +357,8 @@ agent_last_output() {
       | select(.type == "tool_use" and .name == "Bash" and ((.input.command // "") | tostring | test($re))) | .id // empty' 2>/dev/null | sort -u)
   fi
   if [[ "$deliver" == push ]]; then
-    push="$(agent_last_push "$id")"
-    (( push > best )) && best=$push
+    push="$(agent_last_push "$id" push-only)"
+    (( push > $(as_num "$(as_meta "$id" started)") && push > best )) && best=$push
   fi
   (( best > 0 )) && echo "$best"
   return 0

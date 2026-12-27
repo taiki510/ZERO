@@ -120,9 +120,44 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     /// <summary>版37で足した記録の版の印刷の2つのファイル（#550 の D、documents.md 7.4.4）。</summary>
     internal static readonly string[] RecordPrintFiles = ["records/record_version_print.ndjson", "records/record_version_print_lab_link.ndjson"];
 
-    /// <summary>今の書き出しを、版36の形（記録の版の印刷の2つのファイルと目録の行がない。#550 の D より前。tenant-export.md 33節）に直す。</summary>
+    /// <summary>版38で足した申請と決定のファイル（#84 の実装B、staff-administration.md 14節）。</summary>
+    internal static readonly string[] StaffChangeFiles = ["access/staff_change_request.ndjson", "access/staff_change_decision.ndjson"];
+
+    /// <summary>
+    /// 今の書き出しを、版37の形（申請・決定のファイルと目録の行、職員の職種の版番号、職種の変更の承認の3項目がない。#84 の実装Bより前。tenant-export.md 34節）に直す。
+    /// 利用状態の履歴の承認の項目は版36からあるので残る：承認つきの無効化・戻しのある場面では、版37を名乗れない（申請がないので拒まれる）。
+    /// </summary>
+    internal static void MakeVersion37(string folder)
+    {
+        foreach (var path in StaffChangeFiles)
+            File.Delete(Path.Combine(folder, path));
+        RewriteManifest(folder, m =>
+        {
+            m["formatVersion"] = 37;
+            var files = m["files"]!.AsArray();
+            foreach (var entry in files.Where(f => StaffChangeFiles.Contains((string?)f!["path"])).ToList())
+                files.Remove(entry);
+        });
+        foreach (var (file, fields) in new (string, string[])[]
+                 { ("access/staff.ndjson", ["rolesRevision"]), ("access/staff_role_change.ndjson", ["changeRequestId", "approvedBy", "approvalKind"]) })
+        {
+            Rewrite(folder, file, rows =>
+            {
+                foreach (var row in rows)
+                    foreach (var field in fields)
+                        Assert.True(row.Remove(field), $"{file} の行に {field} がない");
+                return rows;
+            });
+        }
+    }
+
+    /// <summary>
+    /// 今の書き出しを、版36の形（記録の版の印刷の2つのファイルと目録の行がない。#550 の D より前。tenant-export.md 33節）に直す。版38の分（#84 の実装B）は先に
+    /// <see cref="MakeVersion37"/> で戻す。
+    /// </summary>
     internal static void MakeVersion36(string folder)
     {
+        MakeVersion37(folder);
         foreach (var path in RecordPrintFiles)
             File.Delete(Path.Combine(folder, path));
         RewriteManifest(folder, m =>
@@ -934,7 +969,7 @@ public sealed class Issue345FormatVersionTests : TenantExportTestBase
     {
         var s = await SeedScenarioAsync("kakuu-01", "架空第一クリニック", "", 0);
         var folder = await ExportOkAsync(s.Tenant);
-        Assert.Equal(37, (int?)ManifestOf(folder)["formatVersion"]); // #550 の D（記録の版の印刷）で版37、#84（利用状態と変更の履歴）で版36、#550 の C（文書の印刷・交付・渡し方・設定）で版35、#550（文書と様式）で版34、#561（次回の目安による抽出の列）で版33、#557（台帳の登録の確かめと主担当の履歴）で版32、#609（患者の背景）で版31、#562（検査漏れの列）で版30、#535（O欄への引用）で版29、#547（記録のひな形）で版28、#541（処方箋の発行・交付・始末・出さないの記録）で版27、#949（検査結果への対応）で版26、#543（会計連携の検査・栄養指導の明細）で版25、#546（問診）で版24、#911（処方の行の投与総量）で版23、#538（栄養指導の記録）で版22、#545（手での戻しと受付の設定）で版21、#910（医療機関の届け出た情報）で版20、#539（次回の目安）で版19、#534（検査結果の訂正・確認）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
+        Assert.Equal(38, (int?)ManifestOf(folder)["formatVersion"]); // #84 の実装B（申請と決定、承認）で版38、#550 の D（記録の版の印刷）で版37、#84（利用状態と変更の履歴）で版36、#550 の C（文書の印刷・交付・渡し方・設定）で版35、#550（文書と様式）で版34、#561（次回の目安による抽出の列）で版33、#557（台帳の登録の確かめと主担当の履歴）で版32、#609（患者の背景）で版31、#562（検査漏れの列）で版30、#535（O欄への引用）で版29、#547（記録のひな形）で版28、#541（処方箋の発行・交付・始末・出さないの記録）で版27、#949（検査結果への対応）で版26、#543（会計連携の検査・栄養指導の明細）で版25、#546（問診）で版24、#911（処方の行の投与総量）で版23、#538（栄養指導の記録）で版22、#545（手での戻しと受付の設定）で版21、#910（医療機関の届け出た情報）で版20、#539（次回の目安）で版19、#534（検査結果の訂正・確認）で版18、#470（病名の取消）で版17、#733（検査の指示・セット・結果）で版16、#548（記録の追記）で版15、#530（受付の保険の選択と資格確認）で版14、#612（保険）で版13。 // #434 で版5、#467 で版6、#447 で版7、#542 で版8、#554 で版9、#531 で版10、#560 で版11、#540 で版12に上げた
         var old = Clone(folder);
         MakeVersion1(old, keepAppointmentFiles: false);
         var target = await NewTargetAsync();

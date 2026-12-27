@@ -1,0 +1,35 @@
+/*
+ * 記録の版を刷るときの見え方（docs/specs/documents.md 20.8・20.11）。main.tsx から読み、どの画面でも効かせる。
+ * アプリの画面を隠すことと、刷る中身がないときの断りは、処方箋と共通（prescriptions/slipPrint.css）。
+ * 用紙は種類ごとに分ける。紙だけに当てると、body の頭に処方箋の A5 の空のページが先に出るので、中身がある間は body にも当てる。
+ */
+@media screen {
+  #record-print {
+    display: none;
+  }
+}
+
+@media print {
+  @page record-print {
+    size: A4 portrait;
+    margin: 0;
+  }
+
+  body:has(#record-print:not(:empty)),
+  #record-print [data-record-sheet] {
+    page: record-print;
+  }
+
+  #record-print:not(:empty) ~ #slip-print-refusal {
+    display: none;
+  }
+
+  #record-print [data-record-sheet] {
+    break-after: page;
+    break-inside: avoid;
+  }
+
+  #record-print [data-record-sheet]:last-child {
+    break-after: auto;
+  }
+}

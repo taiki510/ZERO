@@ -11,7 +11,6 @@ namespace Zero.Api.Tests.Orders;
 /// </summary>
 public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBase
 {
-    private static readonly string[] AdminOnly = ["admin"];
 
     // ---------- LV-9 ----------
 
@@ -148,8 +147,7 @@ public sealed class Issue534PendingListAcceptanceTests : Issue534LabReviewTestBa
         AssertSuccess(await UnlinkAsync(v.S.Clerk, inactive, 1, v.C.P1));
         AssertSuccess(await LinkAsync(v.S.Clerk, inactive, v.C.P1, await DemographicsVersionOfAsync(v.S.Clerk, v.C.P1), 2, null, v.DoctorBStaff.StaffId));
         // 医師Bの職種を医師から管理者に変える（access.staff_role_change を書く既存の口）
-        var change = await v.Admin.SendAsync(HttpMethod.Put, AuthzApi.StaffRoles(v.DoctorBStaff.StaffId), new { roles = AdminOnly, reason = "試験のため" });
-        Assert.Equal(HttpStatusCode.OK, change.StatusCode);
+        await PutRolesAsync(v.Admin, v.DoctorBStaff.StaffId, "試験のため", Role.Admin);
 
         var list = await PendingOkAsync(v.DoctorA, "all");
         var items = Items(list);

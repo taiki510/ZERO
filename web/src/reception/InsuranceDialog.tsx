@@ -12,7 +12,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { ForbiddenError, NetworkError, type AccessReason } from '../patients/api'
 import { rowMarks, useFailureText } from '../patients/env'
 import { formatBirth, formatDate, sexLabels } from '../patients/format'
-import { Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
+import { Button, Dialog, formatDateOf, Notice, PatientNumber } from '../ui'
 import type { EncounterRow } from './api'
 import { formatTime } from './format'
 import {
@@ -341,9 +341,9 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
       {loadError !== null && (
         <Notice kind="error">
           {loadError}{' '}
-          <button type="button" onClick={load} disabled={busy}>
+          <Button onClick={load} disabled={busy}>
             読み直す
-          </button>
+          </Button>
         </Notice>
       )}
       {loaded === null && loadError === null && <p>読み込んでいます…</p>}
@@ -361,9 +361,9 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
                   <>
                     <p>保険はまだ選ばれていません。</p>
                     <div className="form-actions">
-                      <button type="button" onClick={() => void submitSelection('none')} disabled={busy || !nothingChosen} aria-describedby={nothingChosen ? undefined : 'insurance-none-hint'}>
+                      <Button onClick={() => void submitSelection('none')} disabled={busy || !nothingChosen} aria-describedby={nothingChosen ? undefined : 'insurance-none-hint'}>
                         保険なしで受け付ける
-                      </button>
+                      </Button>
                       {!nothingChosen && (
                         <span id="insurance-none-hint" className="field-hint">
                           下で保険を選んでいる間は押せません。
@@ -394,9 +394,9 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
                 )}
                 {hasSelection && (
                   <div className="form-actions">
-                    <button type="button" onClick={() => void submitSelection('clear')} disabled={busy}>
+                    <Button onClick={() => void submitSelection('clear')} disabled={busy}>
                       保険の選択を外す
-                    </button>
+                    </Button>
                   </div>
                 )}
                 {noticeAt('clear')}
@@ -442,9 +442,9 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
                   })}
                 </fieldset>
                 <div className="form-actions">
-                  <button type="button" onClick={() => void submitSelection('select')} disabled={busy || nothingChosen} aria-describedby={nothingChosen ? 'insurance-choose-hint' : undefined}>
+                  <Button onClick={() => void submitSelection('select')} disabled={busy || nothingChosen} aria-describedby={nothingChosen ? 'insurance-choose-hint' : undefined}>
                     この保険で受け付ける
-                  </button>
+                  </Button>
                   {nothingChosen && (
                     <span id="insurance-choose-hint" className="field-hint">
                       主保険か公費を1つ以上選ぶと押せます。{hasSelection ? '今の選択を外すときは［保険の選択を外す］を押してください。' : ''}
@@ -522,9 +522,9 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
                 </fieldset>
                 {outcome === 'verified' && target?.kind === 'none' && <p className="field-hint">確認できたときは、確かめた保険を選んでください。</p>}
                 <div className="form-actions">
-                  <button type="button" onClick={() => void submitCheck()} disabled={busy || !checkReady}>
+                  <Button onClick={() => void submitCheck()} disabled={busy || !checkReady}>
                     資格確認を記録する
-                  </button>
+                  </Button>
                 </div>
                 {noticeAt('check')}
               </section>
@@ -549,9 +549,9 @@ export function InsuranceDialog({ row, pastServiceDate = null, accessReason = nu
         </>
       )}
       <div className="form-actions">
-        <button type="button" onClick={() => onClose(changed)} disabled={busy}>
+        <Button onClick={() => onClose(changed)} disabled={busy}>
           閉じる
-        </button>
+        </Button>
       </div>
     </Dialog>
   )

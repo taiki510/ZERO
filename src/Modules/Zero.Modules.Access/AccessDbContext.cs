@@ -41,6 +41,16 @@ internal sealed class AccessDbContext : TenantScopedDbContext
     /// <summary>利用状態の変更の履歴（#84、docs/specs/staff-administration.md 5.5）。追記だけ。</summary>
     public DbSet<UserUsageChange> UserUsageChanges => Set<UserUsageChange>();
 
+    /// <summary>権限の変更の申請と決定（#84 の実装B、staff-administration.md 5.3・5.4）。どちらも追記だけ。</summary>
+    public DbSet<StaffChangeRequest> StaffChangeRequests => Set<StaffChangeRequest>();
+
+    public DbSet<StaffChangeDecision> StaffChangeDecisions => Set<StaffChangeDecision>();
+
+    /// <summary>兼務の今の値と、変更の履歴（5.6。履歴は追記だけ）。</summary>
+    public DbSet<ApprovalPolicyRecord> ApprovalPolicies => Set<ApprovalPolicyRecord>();
+
+    public DbSet<ApprovalPolicyChange> ApprovalPolicyChanges => Set<ApprovalPolicyChange>();
+
     public DbSet<AuthorizationDenial> Denials => Set<AuthorizationDenial>();
 
     public DbSet<PermissionSettingRecord> PermissionSettingValues => Set<PermissionSettingRecord>();
@@ -173,6 +183,7 @@ internal sealed class AccessDbContext : TenantScopedDbContext
         });
 
         BuildAuthorizationModel(modelBuilder, userId);
+        StaffChangeModel.Build(modelBuilder, userId);
         BuildFacilityProfileModel(modelBuilder);
     }
 
@@ -226,6 +237,7 @@ internal sealed class AccessDbContext : TenantScopedDbContext
             {
                 t.HasCheckConstraint("ck_staff_roles", $"roles <@ {roleNames} AND access.text_array_is_distinct(roles)");
                 t.HasCheckConstraint("ck_staff_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("ck_staff_roles_revision", "roles_revision >= 0");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).ValueGeneratedNever();
@@ -233,6 +245,7 @@ internal sealed class AccessDbContext : TenantScopedDbContext
             entity.Property(x => x.UserId).HasConversion(userId).IsRequired();
             entity.HasIndex(x => new { x.TenantId, x.UserId }).IsUnique();
             entity.Property(x => x.Roles).IsRequired();
+            entity.Property(x => x.RolesRevision).HasDefaultValue(0);
             entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.UserId })
                 .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
         });
@@ -244,14 +257,22 @@ internal sealed class AccessDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_staff_role_change_roles_before", $"roles_before <@ {roleNames} AND access.text_array_is_distinct(roles_before)");
                 t.HasCheckConstraint("ck_staff_role_change_roles_after", $"roles_after <@ {roleNames} AND access.text_array_is_distinct(roles_after) AND cardinality(roles_after) >= 1");
                 t.HasCheckConstraint("ck_staff_role_change_reason", reason);
+                t.HasCheckConstraint("ck_staff_role_change_approval", StaffChangeModel.ApprovalCheck("approval_kind = 'before_approval'"));
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).UseIdentityAlwaysColumn();
             entity.Property(x => x.ChangedBy).HasConversion(userId).IsRequired();
+            entity.Property(x => x.ApprovedBy).HasConversion(userId);
+            entity.Property(x => x.ApprovalKind).IsRequired();
             entity.Property(x => x.RolesBefore).IsRequired();
             entity.Property(x => x.RolesAfter).IsRequired();
             entity.Property(x => x.Reason).IsRequired();
             entity.HasIndex(x => new { x.TenantId, x.StaffId });
+            entity.HasIndex(x => new { x.TenantId, x.ChangeRequestId }).IsUnique().HasFilter("change_request_id IS NOT NULL"); // 1つの申請は1回だけ適用する
+            entity.HasOne<StaffChangeRequest>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChangeRequestId, x.ChangedBy })
+                .HasPrincipalKey(q => new { q.TenantId, q.Id, q.RequestedBy }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.ApprovedBy })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<StaffRecord>().WithMany().HasForeignKey(x => new { x.TenantId, x.StaffId })
                 .HasPrincipalKey(s => new { s.TenantId, s.Id }).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChangedBy })
@@ -261,7 +282,7 @@ internal sealed class AccessDbContext : TenantScopedDbContext
         modelBuilder.Entity<UserUsageChange>(entity =>
         {
             // 制約は docs/specs/staff-administration.md 5.5。CHECK は NULL で素通りしないよう、NULL になれる列は IS NULL・IS NOT NULL で書く。
-            // 承認つきの変更が指す申請・決定への外部キーは、その表を作る実装Bで足す。
+            // 承認つきの変更が指す決定への外部キーは、移行 StaffChangeApproval の SQL（StaffChangeDecision の説明）。
             entity.ToTable("user_usage_change", t =>
             {
                 t.HasCheckConstraint("ck_user_usage_change_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
@@ -292,6 +313,9 @@ internal sealed class AccessDbContext : TenantScopedDbContext
             entity.Property(x => x.ApprovalKind).IsRequired();
             entity.Property(x => x.Reason).IsRequired();
             entity.HasIndex(x => new { x.TenantId, x.UserId, x.Revision }).IsUnique();
+            entity.HasIndex(x => new { x.TenantId, x.ChangeRequestId }).IsUnique().HasFilter("change_request_id IS NOT NULL"); // 1つの申請は1回だけ適用する
+            entity.HasOne<StaffChangeRequest>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChangeRequestId, x.ChangedBy })
+                .HasPrincipalKey(q => new { q.TenantId, q.Id, q.RequestedBy }).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.UserId })
                 .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChangedBy })
@@ -595,13 +619,17 @@ internal sealed class StaffRecord : ITenantScoped
 
     public string[] Roles { get; set; } = [];
 
+    /// <summary>職種の版番号（変えるたびに1つ増やす。変更の記録の行数と同じ。staff-administration.md 5.2）。</summary>
+    public int RolesRevision { get; set; }
+
     public DateTimeOffset CreatedAt { get; set; }
 }
 
 /// <summary>
 /// 職種の変更の記録（REQ-701 の3。access.staff_role_change。追記だけ：zero_app には INSERT と SELECT だけ）。
-/// 変更した管理者・日時・変更前後の職種・理由を残す。理由は自由入力なのでログには出さない（tenant-settings.md 5.1 と同じ）。
-/// 監査のモジュール（#86）ができたら、出来事の記録を監査ログにも積み、この行を対象として指す。
+/// 申請した管理者（<see cref="ChangedBy"/>）・承認した管理者・適用した日時・変更前後の職種・理由を残す（staff-administration.md 5.4）。
+/// 理由は自由入力なのでログには出さない（tenant-settings.md 5.1 と同じ）。承認の種類「この仕組みより前」の新しい行をアプリの接続から拒むトリガーと、
+/// 決定への外部キーは、移行 StaffChangeApproval の SQL で作っている。
 /// </summary>
 internal sealed class StaffRoleChange : ITenantScoped
 {
@@ -620,6 +648,13 @@ internal sealed class StaffRoleChange : ITenantScoped
     public string[] RolesAfter { get; set; } = [];
 
     public required string Reason { get; set; }
+
+    public Guid? ChangeRequestId { get; set; }
+
+    public UserId? ApprovedBy { get; set; }
+
+    /// <summary><see cref="ApprovalKinds.OtherAdmin"/>・<see cref="ApprovalKinds.Self"/>・<see cref="ApprovalKinds.BeforeApproval"/>。</summary>
+    public required string ApprovalKind { get; set; }
 }
 
 /// <summary>

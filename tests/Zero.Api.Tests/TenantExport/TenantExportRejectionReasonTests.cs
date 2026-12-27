@@ -158,9 +158,11 @@ public sealed class TenantExportRejectionReasonTests : TenantExportTestBase
                             ["id"] = 900000, ["staffId"] = physician, ["changedBy"] = admin,
                             ["changedAt"] = later.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'", CultureInfo.InvariantCulture),
                             ["rolesBefore"] = new JsonArray("nurse"), ["rolesAfter"] = new JsonArray("physician"), ["reason"] = "試験の細工",
+                            ["changeRequestId"] = null, ["approvedBy"] = null, ["approvalKind"] = "before_approval",
                         });
                         return rows;
                     });
+                    AddRolesRevision(tampered, physician, 1);
                     break;
                 }
 
@@ -193,14 +195,17 @@ public sealed class TenantExportRejectionReasonTests : TenantExportTestBase
                         {
                             ["id"] = 900000, ["staffId"] = physician, ["changedBy"] = admin, ["changedAt"] = FormatTimestamp(toNurse),
                             ["rolesBefore"] = new JsonArray("physician"), ["rolesAfter"] = new JsonArray("nurse"), ["reason"] = "試験の細工",
+                            ["changeRequestId"] = null, ["approvedBy"] = null, ["approvalKind"] = "before_approval",
                         });
                         rows.Add(new JsonObject
                         {
                             ["id"] = 900001, ["staffId"] = physician, ["changedBy"] = admin, ["changedAt"] = FormatTimestamp(toPhysician),
                             ["rolesBefore"] = new JsonArray("nurse"), ["rolesAfter"] = new JsonArray("physician"), ["reason"] = "試験の細工",
+                            ["changeRequestId"] = null, ["approvedBy"] = null, ["approvalKind"] = "before_approval",
                         });
                         return rows;
                     });
+                    AddRolesRevision(tampered, physician, 2);
                     break;
                 }
 
@@ -235,4 +240,12 @@ public sealed class TenantExportRejectionReasonTests : TenantExportTestBase
 
         Assert.Equal(3, await CountAsync(target.Database, "SELECT count(*) FROM access.staff_role_change WHERE tenant_id = @t", ("t", s.Tenant.Id)));
     }
+
+    /// <summary>足した履歴の行の数だけ、職員の職種の版番号を進める（合わないと、時点の職種より前に、版番号の規則で拒まれる。#84）。</summary>
+    private static void AddRolesRevision(string folder, string staffId, int added) => Rewrite(folder, "access/staff.ndjson", rows =>
+    {
+        var row = rows.Single(r => (string?)r["id"] == staffId);
+        row["rolesRevision"] = (int)row["rolesRevision"]! + added;
+        return rows;
+    });
 }

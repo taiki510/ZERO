@@ -153,6 +153,9 @@ supervise_quiet="${ZERO_SUPERVISE_QUIET_SEC:-1200}"
 supervise_after_output="${ZERO_SUPERVISE_AFTER_OUTPUT_SEC:-900}"
 [[ "$supervise_quiet" =~ ^[1-9][0-9]*$ ]] || supervise_quiet=1200
 [[ "$supervise_after_output" =~ ^[1-9][0-9]*$ ]] || supervise_after_output=900
+# 終わりの検査（require-verify.sh）の最中とみなして起こさない長さ。フックの時間の上限（60分）に合わせる（#1037）
+supervise_end_hook="${ZERO_SUPERVISE_END_HOOK_SEC:-3600}"
+[[ "$supervise_end_hook" =~ ^[1-9][0-9]*$ ]] || supervise_end_hook=3600
 wake_file="$state_dir/pm-wake.txt"
 wake_log="$state_dir/pm-wake.log"
 wake_seen="$state_dir/pm-wake-seen"
@@ -483,10 +486,17 @@ agent_finished_since() {
 }
 
 # ---- 担当の見張り（#311。docs/specs/agent-supervision.md の3.3） ----
+# 終わりの検査中（始まって60分まで）の担当では、無言・成果の後も動いているで起こさない（#1037）
+supervise_in_end_hook() {
+  local since
+  since="$(agent_end_hook_since "$1" "$repo/.claude/worktrees/w-$1")"
+  [[ "$since" =~ ^[0-9]+$ ]] && (( $(date +%s) - since < supervise_end_hook ))
+}
+
 # 動いている担当を見て、PMを起こす出来事（持ち時間を超えた・無言・成果の後も動いている・プッシュのないまま
 # ZERO_STALL_AGENT_SEC）と、周が始まった後に終わった担当を、pm-wake.txt に1行ずつ書く。同じ出来事（キー）は
 # pm-wake-seen に記録して1回だけ。新しい出来事（終わったを除く）があれば 0、なければ 1。
-# 担当の記録のファイルを読むだけで、作業コピーのスクリプトは動かさない。担当の作業から取った文は無害化する
+# 担当の記録のファイルとプロセスの一覧を読むだけで、作業コピーのスクリプトは動かさない。担当の作業から取った文は無害化する。
 supervise_agents() {
   local since=${1:-0} now id started box la push out key ev d new=1
   local -A seen=()
@@ -523,12 +533,13 @@ supervise_agents() {
     la="$(agent_last_activity "$id")"
     if [[ "$la" =~ ^[0-9]+$ ]] && (( now - la >= supervise_quiet )); then
       key="quiet:$id:$la"
-      [[ -z "${seen[$key]:-}" ]] && { events+=("無言"$'\t'"$id"); seen[$key]=$now; new=0; }
+      # 検査中かは、起こすときだけ調べる（プロセスを一覧するため）。起こさなかったキーは記録せず、検査が60分を過ぎたら起こす
+      [[ -z "${seen[$key]:-}" ]] && ! supervise_in_end_hook "$id" && { events+=("無言"$'\t'"$id"); seen[$key]=$now; new=0; }
     fi
     out="$(agent_last_output "$id")"
     if [[ "$out" =~ ^[0-9]+$ ]] && (( now - out >= supervise_after_output )); then
       key="done:$id:$out"
-      [[ -z "${seen[$key]:-}" ]] && { events+=("成果の後も動いている"$'\t'"$id"); seen[$key]=$now; new=0; }
+      [[ -z "${seen[$key]:-}" ]] && ! supervise_in_end_hook "$id" && { events+=("成果の後も動いている"$'\t'"$id"); seen[$key]=$now; new=0; }
     fi
     # プッシュのないまま ZERO_STALL_AGENT_SEC（止まりの知らせと同じ基準とキー）。まずPMに渡し、オーナーへの知らせは
     # PMが渡されて1時間手を打たないときなどに絞る（stall-watch.sh。code-reviewer の申し送り N1）

@@ -1,0 +1,101 @@
+/* 記録の版の印刷の窓（docs/specs/documents.md 20.11）と、版の一覧の入口・完了の知らせ。 */
+
+/* 版の一覧の中の入口と、刷った後の知らせ */
+.entry {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--zero-space-1);
+  margin: var(--zero-space-1) 0;
+}
+
+/* 注意の形（破線の枠・淡い地・太字）：刷る前に読む事実 */
+.caution {
+  margin: 0;
+  padding: var(--zero-space-1) var(--zero-space-3);
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-caution-subtle);
+  font-weight: var(--zero-font-weight-bold);
+}
+
+/* 印刷の前に読む知らせがあること：スクロールしない所に1行。引用は開いた直後に見えないことがあり、手がかりはこの行だけになる */
+.before {
+  flex: none;
+}
+
+/* 断りの知らせが長いとき（引用が多い）は、この区画の中だけを送り、ボタンを窓の外へ押し出さない */
+.outcome {
+  max-height: 26vh;
+  overflow: auto;
+}
+
+.noticeLine {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+}
+
+.results {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  margin: var(--zero-space-1) 0;
+  padding: 0;
+  list-style: none;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-2);
+}
+
+.content h5,
+.content p {
+  margin: 0;
+}
+
+.content h5 {
+  font-size: var(--zero-font-size-body);
+}
+
+.facts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-1);
+  list-style: none;
+}
+
+.purposes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--zero-space-1) var(--zero-space-5);
+  border: 0;
+  padding: 0;
+}
+
+.purposes legend {
+  float: left;
+  padding: 0;
+  font-weight: var(--zero-font-weight-bold);
+}
+
+.purposes label,
+.check {
+  display: flex;
+  align-items: baseline;
+  gap: var(--zero-space-2);
+}
+
+.doubt {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--zero-space-1) var(--zero-space-3);
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-caution-subtle);
+  padding: var(--zero-space-half) var(--zero-space-2);
+}

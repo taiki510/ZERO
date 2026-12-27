@@ -64,14 +64,15 @@ import {
   type Soap,
   type SoapField,
 } from './api'
-import { ReasonDialogFrame, ReasonField, RewritePanel, SoapView, VersionsPanel, VoidedContent } from './CorrectionParts'
+import { ReasonDialogFrame, ReasonField, RewritePanel, VersionsPanel, VoidedContent } from './CorrectionParts'
+import { SoapView } from './SoapView'
 import { AddendaSection } from './AddendaParts'
 import { KeptInputs, type KeptInput } from './KeptInputs'
 import { useAddendaDirty } from './addendaDirty'
 import { examLeftHeads, type ExamLeft } from './leaveExam'
 import { draftKey, liveAddendaBadge, liveAddendaText, liveAddendumWho } from './addendumFormat'
 import { revealBelowHeader } from './reveal'
-import { blankReason } from './correctionFormat'
+import { blankReason, correctionReasonCaution } from './correctionFormat'
 import { ObjectiveBox } from './ObjectiveBox'
 import { QuoteContext, useQuotationCandidates, type QuoteContextValue } from './quotationContext'
 import {
@@ -2493,7 +2494,7 @@ quotes={quoteRows} savedCount={quoteGroups.length} pendingCount={pending.adds.le
               </QuoteContext>
               {isCorrection && (
                 <div className="correction-reason" data-record-editor="">
-                  <ReasonField id="correction-reason" label="訂正の理由*" value={reasonInput} readOnly={readOnly} onChange={(v) => setReasonInput(v)} />
+                  <ReasonField id="correction-reason" label="訂正の理由*" caution={correctionReasonCaution} value={reasonInput} readOnly={readOnly} onChange={(v) => setReasonInput(v)} />
                   <p className="field-hint">訂正を確定するには理由が要ります（何を、なぜ直したか）</p>
                   {baseVersion !== undefined && (
                     <details className="base-version">

@@ -31,7 +31,7 @@
 
 ### 2.2 `access.staff_role_change`（職種の変更の記録。追記だけ）
 
-変更した管理者（`changed_by`）、日時、変更前後の職種、理由（1〜500文字）。`zero_app` は INSERT・SELECT だけ。同じ組み合わせへの変更は変更ではないので記録しない（二重送信で増えない）。理由は自由入力なので、ログには出さない。
+申請した管理者（`changed_by`）、適用した日時、変更前後の職種、理由（1〜500文字）と、承認の種類・申請・承認した管理者（#84。`staff-administration.md` 5.4）。職種は、申請の承認を経ないと変わらない。`zero_app` は INSERT・SELECT だけ。同じ組み合わせへの変更は変更ではないので記録しない（二重送信で増えない）。理由は自由入力なので、ログには出さない。
 
 ### 2.3 `access.authorization_denial`（拒否の記録。追記だけ）
 
@@ -56,7 +56,7 @@
 
 ### 3.1 操作の定義（`Operation`）
 
-`Operation` は「識別子・情報の区分・操作の種類（参照・作成・更新・確定）」の組（NFR-008 の1）。REQ-701 の表の行ごとに書く操作と見る操作（識別子の末尾 `.view`）を定義した。限定つきの欄（「食物アレルギーのみ○」など）は、限定の中身を別の操作（`allergy.record.food` など）に分けた。管理の操作（`staff.roles.update`・`staff.roles.read`・`settings.update`・`settings.read`・`user.credentials.update`、#84 で足した `staff.manage`・`staff.read`）は管理者だけ。M3 以降のモジュールは、`Operation` に操作を、`PermissionTable` に行を足してから `.RequireOperation(Operation.X)` で使う（#85 の受入条件6）。
+`Operation` は「識別子・情報の区分・操作の種類（参照・作成・更新・確定）」の組（NFR-008 の1）。REQ-701 の表の行ごとに書く操作と見る操作（識別子の末尾 `.view`）を定義した。限定つきの欄（「食物アレルギーのみ○」など）は、限定の中身を別の操作（`allergy.record.food` など）に分けた。管理の操作（`staff.roles.update`・`staff.roles.read`・`settings.update`・`settings.read`・`user.credentials.update`、#84 で足した `staff.manage`・`staff.read`・`staff.approve`）は管理者だけ。M3 以降のモジュールは、`Operation` に操作を、`PermissionTable` に行を足してから `.RequireOperation(Operation.X)` で使う（#85 の受入条件6）。
 
 見る操作（`.view`）は「その行の書く操作の対象を見る」ことだけを表す。許すのはその行で「○」か「閲」の職種で、「×」「―」の欄は拒み、「△」の欄は設定で書く操作を広げたときだけ許す。たとえば看護師は既定では `patient.register.view` を通らない。患者の基本情報を見るといった、行の書く操作と切り離した参照は、`patient.register.view` を流用せず、参照だけの操作と表の行を別に足す。患者の検索・基本情報の閲覧は `patient.basic.read`（医師・看護師・管理栄養士・医事職員が「○」、管理者は「×」。`Operation.cs`・`PermissionTable.cs`、#87、`patients.md` 5節）として定義済み。ほかの参照が要るときも同じ形で足す（臨床安全レビューの申し送り2「見えない項目を『なし』と表示しない」と合わせて扱う）。
 
@@ -78,8 +78,9 @@
 
 | メソッドとパス | 操作（既定で許す職種） | 入力 | 出力・失敗 |
 | --- | --- | --- | --- |
-| `PUT /api/admin/staff/{staffId}/roles` | `staff.roles.update`（管理者） | `{ roles: [...], reason }`。職種は1つ以上・重ならない既知の名前。理由1〜500文字。知らない項目は 400 | 200 `{ roles }`。見えない職員は 404（別の医療機関も同じ本文）。外した後に使える管理者（`staff-administration.md` 4.2）がいなくなるなら 409 `last-admin`（#84 から、利用停止・無効の管理者と、パスワードか2つ目の要素のない管理者は数えない）。ロックの後に、操作した人が使える管理者でないかセッションが終わっていれば 403 `not-allowed` で拒否を記録する |
+| `PUT /api/admin/staff/{staffId}/roles` | `staff.roles.update`（管理者） | `{ roles: [...], reason, rolesRevision }`。職種は1つ以上・重ならない既知の名前。理由1〜500文字。知らない項目は 400 | #84 から、申請を作って 202（別の管理者の承認で変わる。`staff-administration.md` 6.2）。自分で承認できる医療機関と今と同じ職種は 200 `{ roles, rolesRevision, selfApproval }`。見ている版番号が古ければ 409。見えない職員は 404（別の医療機関も同じ本文）。外した後に使える管理者（`staff-administration.md` 4.2）がいなくなるなら 409 `last-admin`（#84 から、利用停止・無効の管理者と、パスワードか2つ目の要素のない管理者は数えない）。ロックの後に、操作した人が使える管理者でないかセッションが終わっていれば 403 `not-allowed` で拒否を記録する |
 | `GET /api/admin/staff/{staffId}/roles/history` | `staff.roles.read`（管理者） | なし | 変更の記録（変更者の利用者ID、日時、前後、理由）。見えなければ 404 |
+| `GET /api/admin/staff-changes`・`…/{id}`・`POST …/{id}/approve`・`…/reject`・`…/withdraw`・`GET`・`PUT /api/admin/approval-policy` | `staff.read`・`staff.approve`・`staff.manage`（管理者） | 権限の変更の申請・承認・却下・取り下げと、兼務（#84 の実装B） | `staff-administration.md` 4.3・4.4・6節・21.2 |
 | `POST /api/admin/staff/{staffId}/usage`・`GET …/usage/history` | `staff.manage`・`staff.read`（管理者） | 利用停止・解除・無効化と履歴（#84） | `staff-administration.md` 6.2〜6.4・21.1 |
 | `GET /api/settings` | `settings.read`（管理者） | なし | 権限の設定ごとに、キー・操作・候補・既定値・有効な値・出どころ・revision |
 | `PUT /api/settings/{key}` | `settings.update`（管理者） | `{ value, useDefault, expectedRevision, reason }`（tenant-settings.md 8節） | 定義にないキーは 404（医師だけの操作を広げるキーはない）。値・理由の不正は 400。revision の食い違い（二重送信を含む）は 409 といまの値。同じキーへの同時の変更は行のロック（`FOR UPDATE`）で1つずつにし、後の要求は 409 |
@@ -104,19 +105,13 @@
   - #274（医療機関の書き出しの取り込み）でも、この判定と「別の管理者」の数え方は変えない（`docs/specs/tenant-export.md` 6.3.3）。取り込んだ管理者は、全員を運用者のコマンド `--reissue-imported-admin` で本人と一緒に戻し、管理者のアカウントと人が1対1のまま始める。取り込んだ医療機関でも、まだ戻っていない管理者は今までどおり「別の管理者」に数えられる。
 - 再設定と2つ目の要素の登録は、どちらも対象の利用者の行をロック（`SELECT … FOR UPDATE`）してから行を読み直し、判定する。同じ管理者が2つを同時に送っても、後の要求は先の要求が確定した値を見るので、片方だけが通る（PR #125 のレビュー S-1。試験 `NFR006_1_the_same_admin_sending_the_reset_and_the_enrolment_at_once_gets_only_one_of_them`）。
 
-### 7.1 限界：管理者は、ほかの管理者を外して1人になることで、この防止を外せる
+### 7.1 ほかの管理者を外して1人になる道は、承認で塞いだ（#84 の実装B）
 
-防止は「いま、ほかに管理者の職種を持つ職員がいるか」で入り切りする。一方で、管理者は `PUT /api/admin/staff/{staffId}/roles` で、ほかの管理者から管理者の職種を外せる（自分が残るので、最後の管理者の 409 にはならない）。そのため管理者Aは、次の手順で別の管理者がいる医療機関でも防止を外せる（PR #125 のセキュリティレビュー S-2・コードレビュー 推奨2）。
+防止は「いま、ほかに管理者の職種を持つ職員がいるか」で入り切りする。#84 の実装Bより前は、管理者Aが1人で管理者Bから管理者の職種を外し、その後に同じ利用者の2つ目の要素の登録とパスワードの再設定の両方を行えた（PR #125 のセキュリティレビュー S-2・コードレビュー 推奨2）。
 
-1. 管理者Bの職種から管理者を外す（200）。
-2. 同じ利用者の2つ目の要素を登録し、続けてパスワードを再設定する（どちらも 200）。Aはその利用者としてログインできる。
-3. 必要なら、あとでBを管理者に戻す。
+実装Bから、管理者の職種を付ける・外す変更、管理者の無効化・戻し、自分への医師の職種の付与は申請になり、別の管理者が承認するまで効かない（`staff-administration.md` 4.2・4.4節）。上の手順の1で止まることを、試験 `NFR006_1_NFR009_1_an_admin_cannot_remove_the_other_admins_role_alone_and_so_cannot_do_both_the_enrolment_and_the_reset`（`AuthorizationImplementationTests`）が確かめている。
 
-この段階ではコードで閉じない。閉じる案（ほかの管理者から管理者の職種を外す変更を拒む、外してから一定の時間は防止を入れたままにする、など）は、どれも「権限を外す・付ける操作を誰が承認するか」の決め方そのもので、NFR-009 の権限付与の申請と承認（#84）で決めることだから。とくに、ほかの管理者から管理者の職種を外せなくすると、乗っ取られた管理者を残りの管理者が外せなくなり、かえって危ない。
-
-それまでの見つけ方：手順の1は `access.staff_role_change`（変更者・日時・前後・理由）に、手順の2は `access.auth_event`（操作した管理者つき）に残る。「管理者の職種を外した管理者が、その後に同じ利用者の再設定と2つ目の要素の登録の両方を行った」ことを、2つの記録の突き合わせで拾える。#86 で、監査ログの条件による抽出 `reset_and_enrol`（同じ管理者が、同じ利用者の再設定と2つ目の要素の登録・再登録の両方を行った記録を拾う。値を持たない固定の条件）として拾えるようにした（`docs/specs/audit-integrity-chain.md` 12節）。
-
-塞ぐのは #84（設計は `staff-administration.md` 4.2・4.4節。停止した管理者も「別の管理者」に数え、降格と無効化は別の管理者の承認を要する。受入条件に「管理者の職種を外す・付ける変更、自分自身への医師・管理者の職種の付与は、別の管理者の承認を要する」を足す）。#121 の判断材料にもこの限界を足した。手順どおりに防止が外れることを、限界の試験 `NFR006_1_limit_an_admin_who_removes_the_other_admins_role_is_no_longer_stopped_and_the_role_change_is_recorded` で固定している。#84 で塞いだら、この試験を「止まる」側に書き換える。
+残る限界は `staff-administration.md` 17節（管理者が1人の医療機関、兼務を許した医療機関、管理者2人が示し合わせた場合）と、`docs/requirements/hazards.md` の HZ-803。見つけ方として、監査ログの条件による抽出 `reset_and_enrol`（同じ管理者が、同じ利用者の再設定と2つ目の要素の登録・再登録の両方を行った記録を拾う。値を持たない固定の条件。`docs/specs/audit-integrity-chain.md` 12節）は、そのまま使う。
 
 ## 8. 受入テスト（PR #125）の仮定のうち、採ったもの
 

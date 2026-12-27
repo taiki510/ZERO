@@ -324,14 +324,16 @@ public sealed class AuditSearchTests : AuditTestBase
     [Trait("Req", "NFR-019-2")]
     public async Task Pm_note_same_admin_resetting_and_re_enrolling_the_same_user_after_removing_the_other_admin_is_flagged()
     {
-        // docs/specs/authorization.md 7.1節：管理者Aが、別の管理者Bの管理者の職種を外して1人になれば、防止（409）を外せる。
+        // docs/specs/authorization.md 7.1節：管理者Bの管理者の職種が外れて、管理者Aが1人になれば、防止（409）は働かない（#84 から、外すには B の承認が要る）。
         // その上で行われた「同じ利用者への再設定と2つ目の要素の再登録」を、条件の抽出で拾えること（抽出の名前 reset_and_enrol は仮定）
         var tenant = await CreateTenantAsync("kakuu-01", "架空第一クリニック");
         var (adminA, staffA) = await LoggedInAdminAsync(tenant, "test-admin-01");
         var staffB = await CreateStaffAsync(tenant, "test-admin-02", "試験 管理者B", Role.Admin);
         var user = await CreateUserAsync(tenant, "test-user-01", "試験 太郎");
         var control = await CreateUserAsync(tenant, "test-user-02", "試験 花子");
-        await PutRolesAsync(adminA, staffB.StaffId, "試験のため", Role.Nurse); // Bから管理者を外す（200）
+        var adminB = NewBrowser();
+        using (var login = await adminB.LoginAsync(staffB.User, Clock.GetUtcNow())) Assert.Equal(HttpStatusCode.OK, login.StatusCode);
+        await PutRolesApprovedAsync(adminA, adminB, staffB.StaffId, "試験のため", Role.Nurse); // Bから管理者を外す（B の承認で変わる）
 
         using (var reset = await adminA.PostAsync(AuthApi.AdminResetPassword(user.UserId), new { identityVerificationMethod = "窓口で確認" }))
         {

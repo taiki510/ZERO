@@ -19,7 +19,8 @@ namespace Zero.Modules.Access;
 /// ログインと本人のパスワードの変更は、本人の1行だけに触るので、2から入ってよい。
 /// </summary>
 internal sealed class AdminOperationGuard(
-    AccessDbContext db, IUnitOfWork unitOfWork, ITenantContext tenantContext, ICurrentUser currentUser, IAuthorizationDenialLog denials, IAuditRecorder audit)
+    AccessDbContext db, IUnitOfWork unitOfWork, ITenantContext tenantContext, ICurrentUser currentUser, IAuthorizationDenialLog denials, IAuditRecorder audit,
+    TimeProvider clock)
 {
     /// <summary>医療機関ごとの勧告ロック（職種の変更が前から使っている鍵）。運用者の処理（<see cref="AccessOperator"/>）も同じ文で取る。</summary>
     internal const string LockTenantSql = "SELECT pg_advisory_xact_lock(hashtextextended('access.staff.roles:' || @tenant, 0))";
@@ -50,11 +51,14 @@ internal sealed class AdminOperationGuard(
     /// false なら、呼ぶ側は <see cref="DenyAsync"/> で拒否を記録して 403 を返す。待っている間に自分が止められた・職種や鍵を失った・
     /// セッションを終えられた要求を、ここで止める（2人の管理者が互いを同時に操作しても、使える管理者が1人は残る）。
     /// </summary>
-    public async Task<bool> LockUsersAsync(UserId actor, UserId target, CancellationToken cancellationToken)
+    public Task<bool> LockUsersAsync(UserId actor, UserId target, CancellationToken cancellationToken) => LockUsersAsync(actor, [target], cancellationToken);
+
+    /// <summary>操作した人のほかに2人以上（対象と申請者）をロックするとき。ロックはまとめて、ID の順に取る。</summary>
+    public async Task<bool> LockUsersAsync(UserId actor, IReadOnlyCollection<UserId> others, CancellationToken cancellationToken)
     {
         await using (var command = new NpgsqlCommand(LockUsersSql, (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
         {
-            command.Parameters.AddWithValue("ids", new[] { actor.Value, target.Value }.Distinct().ToArray());
+            command.Parameters.AddWithValue("ids", others.Append(actor).Select(u => u.Value).Distinct().ToArray());
             await command.ExecuteScalarAsync(cancellationToken);
         }
 
@@ -64,14 +68,28 @@ internal sealed class AdminOperationGuard(
     }
 
     /// <summary>
-    /// 「使える管理者」（4.2）：管理者の職種があり、利用状態が有効で、資格情報がそろっている利用者。
+    /// 「使える管理者」（4.2）：管理者の職種があり、利用状態が有効で、資格情報がそろっている利用者。仮のパスワードの期限が切れた人は、
+    /// ログインできず、ほかの管理者の再設定なしには戻れないので数えない（HZ-804）。
     /// </summary>
-    private IQueryable<UserAccount> UsableAdmins()
+    public IQueryable<UserAccount> UsableAdmins() => UsableAdmins(db, clock.GetUtcNow());
+
+    /// <inheritdoc cref="UsableAdmins()"/>
+    internal static IQueryable<UserAccount> UsableAdmins(AccessDbContext db, DateTimeOffset now) =>
+        CountedAdmins(db).Where(u =>
+            u.UsageStatus == UsageStatuses.Active && u.CredentialStatus == CredentialStatuses.Active && u.PasswordHash != null && u.SecondFactorSecret != null
+            && (u.TemporaryUntil == null || u.TemporaryUntil > now));
+
+    /// <summary>
+    /// 「数える管理者」（4.2）：管理者の職種があり、無効でない利用者。停止した人、仮のパスワードの期限が切れた人、再発行を待つ人（取り込んだ人）も数える：
+    /// 数えないと、1人の管理者がほかの管理者を止める・再設定するだけで「自分しかいない」ことにできてしまう。
+    /// </summary>
+    public IQueryable<UserAccount> CountedAdmins() => CountedAdmins(db);
+
+    /// <inheritdoc cref="CountedAdmins()"/>
+    internal static IQueryable<UserAccount> CountedAdmins(AccessDbContext db)
     {
         var admin = StaffRoles.Name(StaffRole.Admin);
-        return db.Users.AsNoTracking().Where(u =>
-            u.UsageStatus == UsageStatuses.Active && u.CredentialStatus == CredentialStatuses.Active && u.PasswordHash != null && u.SecondFactorSecret != null
-            && db.Staff.Any(s => s.UserId == u.Id && s.Roles.Contains(admin)));
+        return db.Users.AsNoTracking().Where(u => u.UsageStatus != UsageStatuses.Disabled && db.Staff.Any(s => s.UserId == u.Id && s.Roles.Contains(admin)));
     }
 
     /// <summary>この人のほかに、使える管理者がいるか（不変条件1：止める・無効にする・管理者の職種を外す前に確かめる）。</summary>
@@ -79,15 +97,10 @@ internal sealed class AdminOperationGuard(
         UsableAdmins().AnyAsync(u => u.Id != user, cancellationToken);
 
     /// <summary>
-    /// この人のほかに、「数える管理者」（4.2：管理者の職種があり、無効でない）がいるか。停止した管理者も数える：数えないと、1人の管理者が
-    /// ほかの管理者を止めて「自分しかいない」ことにし、再設定と2つ目の要素の登録の両方を行えてしまう。再発行を待つ管理者（取り込んだ人）も数える。
+    /// この人のほかに、「数える管理者」がいるか（再設定と2つ目の要素の登録の両方を、1人の管理者が行うのを止める。8節）。
     /// </summary>
-    public Task<bool> AnotherCountedAdminExistsAsync(UserId user, CancellationToken cancellationToken)
-    {
-        var admin = StaffRoles.Name(StaffRole.Admin);
-        return db.Users.AsNoTracking().AnyAsync(
-            u => u.Id != user && u.UsageStatus != UsageStatuses.Disabled && db.Staff.Any(s => s.UserId == u.Id && s.Roles.Contains(admin)), cancellationToken);
-    }
+    public Task<bool> AnotherCountedAdminExistsAsync(UserId user, CancellationToken cancellationToken) =>
+        CountedAdmins().AnyAsync(u => u.Id != user, cancellationToken);
 
     /// <summary>
     /// ここまでの作業を取り消し、拒否を記録する（口の認可の外で断るとき。REQ-701 の5）。access.authorization_denial の行と監査ログの行を、
@@ -123,6 +136,38 @@ internal static class StaffProblems
     public static IResult RevisionMismatch(string usageStatus, int usageRevision) => Problem(
         StatusCodes.Status409Conflict, "revision-mismatch", "ほかの操作で利用状態が変わっています。今の状態を確かめてから、やり直してください。",
         ("usageStatus", usageStatus), ("usageRevision", usageRevision));
+
+    public static IResult RolesRevisionMismatch(IReadOnlyList<string> roles, int rolesRevision) => Problem(
+        StatusCodes.Status409Conflict, "revision-mismatch", "ほかの操作で職種が変わっています。今の職種を確かめてから、やり直してください。",
+        ("roles", roles), ("rolesRevision", rolesRevision));
+
+    public static IResult PolicyRevisionMismatch(bool selfApproval, int revision) => Problem(
+        StatusCodes.Status409Conflict, "revision-mismatch", "ほかの操作でこの設定が変わっています。今の値を確かめてから、やり直してください。",
+        ("selfApproval", selfApproval), ("revision", revision));
+
+    public static IResult StaffDisabled() => Problem(StatusCodes.Status409Conflict, "staff-disabled", "この職員は無効です。先に有効に戻してから、職種を変えてください。");
+
+    public static IResult ChangePending(Guid changeId) => Problem(
+        StatusCodes.Status409Conflict, "change-pending", "同じ対象への別の申請が、承認を待っています。その申請を確かめてください。", ("changeId", changeId));
+
+    public static IResult NotRequester() => Problem(StatusCodes.Status403Forbidden, "not-requester", "申請を取り下げられるのは、申請した人だけです。");
+
+    public static IResult AlreadyDecided(StaffChangeService.DecisionView decision) => Problem(
+        StatusCodes.Status409Conflict, "already-decided", "この申請は、すでに決まっています。", ("decision", decision));
+
+    /// <summary>申請を承認できない理由（<see cref="StaffChangeBlocks"/>）の応答。申請の状態は、状態の名前をそのまま符号にする（6.4）。</summary>
+    public static IResult Blocked(string block) => block switch
+    {
+        StaffChangeBlocks.OwnRequest => NeedsAnotherAdmin("自分の申請です。別の管理者の承認が要ります。"),
+        StaffChangeBlocks.LastAdmin => LastAdmin("適用すると、使える管理者がいなくなるため、承認できません。"),
+        StaffChangeBlocks.StaffDisabled => StaffDisabled(),
+        StaffChangeBlocks.Expired => Problem(StatusCodes.Status409Conflict, block, "申請から7日が過ぎています。要るなら、申請し直してください。"),
+        StaffChangeBlocks.Stale => Problem(StatusCodes.Status409Conflict, block, "申請の後に、対象の職種や利用状態が変わっています。取り下げるか却下して、要るなら申請し直してください。"),
+        StaffChangeBlocks.RequesterChanged => Problem(
+            StatusCodes.Status409Conflict, block, "申請の後に、申請した人の職種・利用状態・ログインに使うものが変わっています。取り下げるか却下して、要るなら申請し直してください。"),
+        StaffChangeBlocks.NotSupported => Problem(StatusCodes.Status409Conflict, "not-supported", "この種類の申請は、まだ承認できません。"),
+        _ => throw new ArgumentOutOfRangeException(nameof(block), block, null),
+    };
 
     private static IResult Problem(int status, string code, string title, params (string Name, object Value)[] extensions)
     {

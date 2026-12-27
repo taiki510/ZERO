@@ -36,8 +36,7 @@ public sealed class Issue950FollowUpListSqlTests : Issue536LabFollowUpTestBase
         // 時計を進めると、開いていたセッションは無操作で終わる。管理者と、読む看護師は、進めた後にログインする
         var (admin, _) = await StaffOfAsync(f.S.Tenant, Role.Admin, 48);
         var (nurse, _) = await StaffOfAsync(f.S.Tenant, Role.Nurse, 49);
-        var change = await admin.SendAsync(HttpMethod.Put, AuthzApi.StaffRoles(callerStaff.StaffId), new { roles = ClerkNames, reason = "試験のため" });
-        Assert.Equal(HttpStatusCode.OK, change.StatusCode);
+        await PutRolesAsync(admin, callerStaff.StaffId, "試験のため", Role.Clerk);
         // 職種を変えると、その職員のセッションは終わる。同じ利用者でログインし直す（同じ30秒の間の確認コードは使い回せないので、次のコードで）
         var again = NewBrowser();
         // ちょうど30秒後にする。31秒後だと、今が区切りの29秒目以降のとき2つ先のコードになり、受け付けの幅（前後1つ）から外れて401になる

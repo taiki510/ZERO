@@ -166,6 +166,13 @@
   gap: var(--zero-space-1);
 }
 
+/* 残っている報告の1件：呼び方と操作の行の下に、その報告を載せた版を並べる */
+.remaining {
+  display: flex;
+  flex-direction: column;
+  gap: var(--zero-space-half);
+}
+
 /* 職員が書いた理由を含む文：改行を残し、切れ目のない長い文は折り返す */
 .asWritten {
   white-space: pre-wrap;
@@ -204,8 +211,9 @@
   min-height: var(--zero-control-height);
 }
 
-/* 確かめたと記録する窓の、スクロールしない所の文（記録すると何が変わるか） */
+/* 確かめたと記録する窓の、スクロールしない所の文（記録すると何が変わるか）。行を詰めるのは、文が最も長く、失敗の知らせも出たとき、1366×660 で2つのボタンを窓の中に残すため（LI-V22・DOC-V27） */
 .effects {
+  line-height: var(--zero-line-height-dense);
   display: flex;
   flex-direction: column;
   gap: var(--zero-space-half);

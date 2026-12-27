@@ -5,6 +5,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { EncounterRow } from './api'
 import { InsuranceDialog } from './InsuranceDialog'
+import { Button } from '../ui'
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -554,5 +555,37 @@ describe('M6：操作の結果の知らせを、押したボタンのすぐ下�
     const done = (await screen.findByText('保険の選択を外しました。この受付は「保険なし」になります。')).closest('[role="status"]') as HTMLElement
     expect(screen.getByRole('region', { name: '今の選択' }).contains(done)).toBe(true)
     expect(screen.getByRole('region', { name: '保険を選ぶ' }).contains(done)).toBe(false)
+  })
+})
+
+// #823 の画面の設計 6節（実装前の受入テスト。テスト担当）：素のボタンを共通部品に置き換えるだけで、文言・操作は変えない。
+describe('#823：この窓のボタンは、すべて共通部品の通常の形（VD-5-14。主な操作・重い操作の形を置かない）', () => {
+  /** この窓の、共通部品の通常の形でないボタンの名前。 */
+  function notNormal(): string[] {
+    const sample = render(<Button variant="normal">見本</Button>)
+    const normal = (sample.container.querySelector('button') as HTMLButtonElement).className
+    sample.unmount()
+    return within(screen.getByRole('dialog')).getAllByRole('button').filter((b) => b.className !== normal).map((b) => b.textContent ?? '')
+  }
+
+  it('保険を選んである受付：［保険の選択を外す］［この保険で受け付ける］［資格確認を記録する］［閉じる］', async () => {
+    fakeServer([])
+    render(<InsuranceDialog row={row} onClose={() => undefined} />)
+    for (const name of ['保険の選択を外す', 'この保険で受け付ける', '資格確認を記録する', '閉じる']) expect(await screen.findByRole('button', { name })).toBeTruthy()
+    expect(notNormal()).toEqual([])
+  })
+
+  it('まだ選んでいない受付：［保険なしで受け付ける］', async () => {
+    fakeServer([], { encounter: freshEncounter })
+    render(<InsuranceDialog row={row} onClose={() => undefined} />)
+    expect(await screen.findByRole('button', { name: '保険なしで受け付ける' })).toBeTruthy()
+    expect(notNormal()).toEqual([])
+  })
+
+  it('読み込みに失敗した窓：［読み直す］', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => json({}, 500)))
+    render(<InsuranceDialog row={row} onClose={() => undefined} />)
+    expect(await screen.findByRole('button', { name: '読み直す' })).toBeTruthy()
+    expect(notNormal()).toEqual([])
   })
 })
