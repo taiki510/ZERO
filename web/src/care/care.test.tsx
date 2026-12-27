@@ -458,14 +458,14 @@ describe('K4・書き込みと患者の照合（12.6・12.8。HZ-006、REQ-204 �
     click(/連絡を記録する/)
     let form = await screen.findByRole('group', { name: /連絡を記録する/ })
     fireEvent.click(within(form).getByRole('radio', { name: 'つながらない' }))
-    fireEvent.change(within(form).getByRole('textbox'), { target: { value: '折り返しを依頼（試験）' } })
+    fireEvent.change(within(form).getByRole('textbox', { name: /メモ/ }), { target: { value: '折り返しを依頼（試験）' } })
     click('記録する', form)
     expect(await screen.findByText(/画面の患者と作業の患者が一致しないため、記録しませんでした/)).toBeTruthy()
     await waitFor(() => expect(screen.queryByRole('group', { name: /連絡を記録する/ })).toBeNull()) // 書式は閉じた
     expect(posts(calls, '/contacts')).toHaveLength(1) // 自動の送り直しをしない
     click(/連絡を記録する/)
     form = await screen.findByRole('group', { name: /連絡を記録する/ })
-    expect(within(form).getByRole('textbox')).toHaveProperty('value', '') // 入力は消えている
+    expect(within(form).getByRole('textbox', { name: /メモ/ })).toHaveProperty('value', '') // 入力は消えている
     for (const radio of within(form).getAllByRole('radio', { name: /つながらない/ })) expect(radio).toHaveProperty('checked', false)
   })
 
