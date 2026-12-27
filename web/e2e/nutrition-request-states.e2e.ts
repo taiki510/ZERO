@@ -9,6 +9,7 @@ import type { Browser, Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
 import { appUrl, loginByScreen, restrictToApp, type DevUserId } from './support/devApp.ts'
+import { resizeAndSettle } from './support/layout.ts'
 
 type Json = Record<string, unknown>
 type Visit = { number: string; patientId: string; encounterId: string }
@@ -260,7 +261,7 @@ test('UI-2-5：栄養指導の一覧で、氏名の短い行を選んでも長�
   const dietitian = await staffPage(browser, 'dev-dietitian')
   const d = dietitian.page
   for (const size of [...sizes, { width: 1920, height: 1080 }]) {
-    await d.setViewportSize(size)
+    await resizeAndSettle(d, size)
     const left: number[] = []
     for (const v of [short, long]) {
       await rowOf(d, v).click()

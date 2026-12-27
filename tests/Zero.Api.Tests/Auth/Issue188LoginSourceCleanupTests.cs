@@ -548,7 +548,8 @@ public sealed class Issue188LoginSourceCleanupTests : AuthTestBase
         await IsolationDb.ScalarAsync(login, $"SELECT 1 FROM {Sources} WHERE source = @s::cidr FOR UPDATE", loginTx, ("s", locked)); // ログインの tx2 が行をロック中
 
         var run = CleanTenantAsync(tenant);
-        var finished = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(10), Ct));
+        // 行のロックは下の Rollback まで握ったままなので、待つ作りなら、上限を延ばしても通らない（ロックの待ちの上限で失敗すれば1行も消えず、下の照らしで落ちる）。上限は混んだランナーに合わせる（#714）
+        var finished = await Task.WhenAny(run, Task.Delay(TimeSpan.FromSeconds(60), Ct));
         Assert.True(finished == run, "片付けが行のロックを待っている（SKIP LOCKED で飛ばすこと）");
         await run;
         Assert.Equal([locked], await SourcesOfAsync(tenant));

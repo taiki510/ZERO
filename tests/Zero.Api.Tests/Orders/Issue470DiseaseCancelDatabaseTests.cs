@@ -260,8 +260,15 @@ public sealed class Issue470DiseaseCancelDatabaseTests : Issue470DiseaseCancelBa
 
         // アプリの取消（15.5.1 の手順4）も同じ鍵で待ち、鍵を放すと進む
         var cancelling = CancelDiseaseAsync(f.S.Physician, f.D1.ToString(), f.P1.ToString(), f.E1.ToString(), f.D1V2.ToString());
-        await Task.Delay(700, Ct);
-        Assert.False(cancelling.IsCompleted, "取消の API が、定数から組んだ患者の病名の鍵で待たない");
+        // 固定の時間でなく、取消が holder の鍵で待ちに入ったことを DB で見る（#714。混むと、鍵に届く前でも「終わっていない」で通ってしまう）
+        var until = DateTime.UtcNow.AddSeconds(60);
+        while (await CountAsync("SELECT count(*) FROM pg_stat_activity a WHERE a.datname = current_database() AND @p = ANY(pg_blocking_pids(a.pid))", ("p", holder.ProcessID)) == 0)
+        {
+            Assert.False(cancelling.IsCompleted, "取消の API が、定数から組んだ患者の病名の鍵で待たない");
+            Assert.True(DateTime.UtcNow < until, "取消の API が、定数から組んだ患者の病名の鍵の待ちに入らない");
+            await Task.Delay(20, Ct);
+        }
+
         await tx.RollbackAsync(Ct);
         var response = await cancelling;
         Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);

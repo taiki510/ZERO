@@ -3,6 +3,7 @@
 // 撮影集（scripts/dev-app.sh album --grep 狭くなった）では、3つの画面を撮る。
 // 2つめの試験は、画面の確認 U9（「依頼なし」の注意が、長い依頼の下に隠れる）の直しを守る。
 import { snap } from './support/album.ts'
+import { resizeAndSettle } from './support/layout.ts'
 import { expect, test } from './support/test.ts'
 import {
   acceptedRequest, apiOk, button, card, correctedRecord, finalizedRecord, finalizeRequest, hiddenBecause, main, openByNav, openFromUnread, own, prepareLongPatient, readRecord, sameDay, short, soap, staffPage, startExamination, wordsSeen,
@@ -43,7 +44,7 @@ test('狭くなった所の直し：書き始める前の帯は、依頼の目�
     })
   for (const size of [{ width: 1366, height: 660 }, ...sizes]) {
     const at = `${size.width}×${size.height}：`
-    await d.setViewportSize(size)
+    await resizeAndSettle(d, size)
     await without.check()
     const none = await band()
     expect.soft(none.words, `${at}「依頼なし」を選んだことが帯に出ない`).toContain('依頼なし')
@@ -70,7 +71,7 @@ test('狭くなった所の直し：書き始める前の帯は、依頼の目�
   const words = '外食の回数の書き誤り。夕方の間食の時刻も、持参した記録で直した架空の理由。'
   await reason.fill(words)
   for (const size of sizes) {
-    await d.setViewportSize(size)
+    await resizeAndSettle(d, size)
     const box = (await reason.boundingBox())!
     expect.soft(box.width, `${size.width}×${size.height}：訂正の理由の欄の幅`).toBeGreaterThanOrEqual(MOCK_REASON_WIDTH)
     expect.soft(await hiddenBecause(reason), `${size.width}×${size.height}：訂正の理由の欄の全部が見えない`).toBeNull()
@@ -139,7 +140,7 @@ test('HZ-532 依頼の目的が1000字でも、「依頼なし」を選んだ直
   ] as const
   for (const size of [{ width: 1366, height: 660 }, ...sizes]) {
     const at = `${size.width}×${size.height}：`
-    await d.setViewportSize(size)
+    await resizeAndSettle(d, size)
     await pick.check()
     // 人が「依頼なし」の行まで送って押す形にする：行が面のいちばん下に見えている所から押す（下に出る注意が、最も隠れやすい）
     await without.evaluate((el) => el.closest('label')!.scrollIntoView({ block: 'end' }))

@@ -2,12 +2,12 @@
 // 画面の守り：応答の先頭の encounterId・patientId が開いた受付と違えば「読み込めませんでした」にし、別の患者の処方を出さない（PU-3・HZ-007）。
 // 遅れて届いたマスタ（薬の検索）の応答で、後から打った検索の候補を上書きしない。書き込みの本文には開いた受付の値だけを入れる（PU-1）。
 // 臨床安全のレビュー（PR #443）の推奨8：マスタの読みを遅らせる試験と、応答の患者・受付が違うときの「読み込めませんでした」の試験（一覧・写す元の候補）。架空の患者だけを使う。
-import { act, cleanup, configure, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, configure, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { PatientDetail } from '../patients/api'
 import { PrescriptionPanel } from './PrescriptionPanel'
 
-configure({ asyncUtilTimeout: 3000 })
+configure({ asyncUtilTimeout: 5000 })
 
 const doctor = { staffId: 'd-1', displayName: '架空 一郎' }
 
@@ -170,9 +170,8 @@ describe('PU-3：遅れて届いたマスタの応答', () => {
     show()
     const box = await screen.findByRole('combobox', { name: '薬' })
     fireEvent.change(box, { target: { value: '架空古' } })
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 300))
-    })
+    // 古い検索の要求が出るまで待つ（出る前に打ち直すと、遅れて届く応答がなく、何も確かめずに通る。#714）
+    await waitFor(() => expect(releaseOld).not.toBeNull())
     fireEvent.change(box, { target: { value: '架空新' } })
     expect(await screen.findByRole('option', { name: /架空新しい薬/ })).toBeTruthy()
     await act(async () => {
@@ -193,9 +192,7 @@ describe('PU-1：書き込みの本文には開いた受付の値だけ', () => 
     })
     show()
     fireEvent.click(await screen.findByRole('button', { name: '新しい処方を書く' }))
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 50))
-    })
+    await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true))
     const post = calls.find((c) => c.method === 'POST')
     expect(post?.url).toBe('/api/encounters/e-1/prescriptions')
     expect(post?.body?.patientId).toBe('p-1')

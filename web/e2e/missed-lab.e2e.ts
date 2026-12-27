@@ -9,6 +9,7 @@
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { loginByScreen, type DevUserId } from './support/devApp.ts'
+import { resizeAndSettle } from './support/layout.ts'
 import { expectSeen, hiddenBecause } from './support/visible.ts'
 
 type Json = Record<string, unknown>
@@ -225,7 +226,7 @@ test('V-15：K1 の表で、日付と曜日のある最後の予定・担当・�
   Object.assign(items[6] as Json, { lastAppointment: lastAppointment('2026-11-30', 'entered-in-error'), assignee: nurse })
   const table = await openList(page, 'dev-nurse', { items })
   for (const width of [1366, 1440, 1536, 1600, 1680, 1920]) {
-    await page.setViewportSize({ width, height: 768 })
+    await resizeAndSettle(page, { width, height: 768 })
     expect.soft(await cellsOverflowing(table.locator('tbody tr')), `幅 ${width}`).toEqual([])
   }
 })

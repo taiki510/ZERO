@@ -14,6 +14,7 @@ import { waitBeforeDayChange } from './support/caseClock.ts'
 import { caseMeter, formatCounts } from './support/caseMeter.ts'
 import { loginByScreen } from './support/devApp.ts'
 import { K_TARGETS } from './support/kTargets.ts'
+import { resizeAndSettle } from './support/layout.ts'
 
 test.use({ viewport: { width: 1366, height: 768 } })
 
@@ -364,7 +365,7 @@ async function checkFinalizeWindow(page: Page, dialog: Locator, v: Visit, birth:
   const patient = dialog.getByText(new RegExp(`患者ID ${v.number}\\s+${v.name.replace(' ', '\\s')}（.*）${birth}（満\\d+歳）`))
   const pinned = async (when: string, button: string, more: readonly (readonly [string, Locator])[] = []) => {
     for (const height of [768, 660]) {
-      await page.setViewportSize({ width: 1366, height })
+      await resizeAndSettle(page, { width: 1366, height })
       const size = await content.evaluate((d) => ({ inner: d.scrollHeight, seen: d.clientHeight }))
       const over = await dialog.evaluate((d) => d.scrollHeight - d.clientHeight)
       console.log(`計測 V-07 1366×${height} ${shot} ${when}：中身の区画の見える高さ ${size.seen}px（中身 ${size.inner}px）、窓のはみ出し ${over}px`)

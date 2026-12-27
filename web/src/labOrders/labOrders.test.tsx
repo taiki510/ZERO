@@ -6,7 +6,7 @@ import type { PatientDetail } from '../patients/api'
 import { LabOrderPanel, type LabSummary } from './LabOrderPanel'
 import { LabDueStage } from './LabDueStage'
 
-configure({ asyncUtilTimeout: 3000 })
+configure({ asyncUtilTimeout: 5000 })
 vi.setConfig({ testTimeout: 20000 })
 
 const doctor = { staffId: 'd-1', displayName: '架空 一郎' }

@@ -5,6 +5,7 @@ import type { Locator, Page } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { loginByScreen } from './support/devApp.ts'
 import { snap } from './support/album.ts'
+import { layoutSettled, resizeAndSettle } from './support/layout.ts'
 
 test.use({ viewport: { width: 1366, height: 768 } })
 
@@ -79,12 +80,9 @@ async function openExam(page: Page, visit: Visit): Promise<void> {
   await expect(page.getByRole('button', { name: '状態を戻す' })).toBeVisible()
 }
 
-/** 画面の配置が決まるまで待つ。記録の面と指示の面の割り当ては ResizeObserver で決まるので、画面の大きさを変えた直後は前の大きさの割り当てが残る。 */
-const settled = (page: Page) => page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-
 /** 欄の高さ（配置が決まってから測る）。 */
 async function fieldHeights(page: Page, letters: readonly ('S' | 'O' | 'A' | 'P')[]): Promise<number[]> {
-  await settled(page)
+  await layoutSettled(page)
   return Promise.all(letters.map(async (l) => (await field(page, l).boundingBox())!.height))
 }
 
@@ -154,7 +152,7 @@ test('REQ-304・#547：自分のテンプレートを作り、診察で入れて
 
   // TV-3 のうち S・O だけに足した場合（4欄と引用4件の状態は、下の TV-3 の試験）：入れた後も4欄の高さは縮まず、記録の面の見出しの行は、2つのボタンまで1行に収まる（診療の日時の［直す］と同じ行）。
   for (const height of [768, 660]) {
-    await page.setViewportSize({ width: 1366, height })
+    await resizeAndSettle(page, { width: 1366, height })
     const middle = async (name: string) => {
       const box = (await page.getByRole('button', { name, exact: true }).boundingBox())!
       return box.y + box.height / 2
@@ -347,7 +345,7 @@ test('#547 の TV-3：引用4件の O と4欄に文を足した状態でも、O 
   }
   const heights = () => fieldHeights(page, ['S', 'A', 'P'])
   for (const height of [768, 660]) {
-    await page.setViewportSize({ width: 1366, height })
+    await resizeAndSettle(page, { width: 1366, height })
     await oneLine()
     const before = await heights()
     await page.getByRole('button', { name: 'テンプレート', exact: true }).click()
@@ -392,7 +390,7 @@ test('#547：別の画面で先に保存されていたとき、内容を見る�
   const view = page.getByRole('button', { name: '保存されている内容を見る' })
   await expect(view).toBeFocused()
   // 同じ点を2回押す。読んだ後にボタンが増えても［見る］は動かず、2回目が別の操作に当たらない。中央では見つからないので左寄りを押す。
-  await page.setViewportSize({ width: 1366, height: 768 })
+  await resizeAndSettle(page, { width: 1366, height: 768 })
   const before = (await view.boundingBox())!
   const point = { x: before.x + before.width * 0.2, y: before.y + before.height / 2 }
   await page.mouse.click(point.x, point.y)

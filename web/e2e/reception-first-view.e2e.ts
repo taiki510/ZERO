@@ -25,6 +25,7 @@
 import type { Locator, Page, Route } from '@playwright/test'
 import { expect, test } from './support/test.ts'
 import { loginByScreen } from './support/devApp.ts'
+import { layoutSettled } from './support/layout.ts'
 
 type Json = Record<string, unknown>
 
@@ -170,7 +171,7 @@ async function takeScrollbarSpace(page: Page): Promise<void> {
   }, scrollbarPx)
   await expect.poll(async () => (await listArea(page)).clientWidth, 'スクロールバーの分だけ区画の見える幅が狭まらない').toBe(before - scrollbarPx)
   // 表は大きさの変わった次の描画の前に留める形を決め直す（Table の useStickyEndPinned）。その描き直しが済むまで待つ
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 100)))))
+  await layoutSettled(page)
 }
 
 /** 列の名前から、行のますの番号を引く（列の並びが変わっても、試験が別の列を見ないように）。 */

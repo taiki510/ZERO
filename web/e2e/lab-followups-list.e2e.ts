@@ -11,6 +11,7 @@ import type { Locator, Page } from '@playwright/test'
 import { caseMeter } from './support/caseMeter.ts'
 import { waitBeforeDayChange } from './support/caseClock.ts'
 import { loginByScreen } from './support/devApp.ts'
+import { layoutSettled } from './support/layout.ts'
 import { expect, test } from './support/test.ts'
 
 type Json = Record<string, unknown>
@@ -173,7 +174,7 @@ async function takeScrollbarSpace(page: Page): Promise<void> {
     if (n !== null) n.style.borderRight = '17px solid rgb(200 200 200)'
   })
   await expect.poll(async () => (await listArea(page)).clientWidth, 'スクロールバーの分だけ区画の見える幅が狭まらない').toBe(before - 17)
-  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 100)))))
+  await layoutSettled(page)
 }
 
 /** 行ごとに見えるはずの状態と印（文字）。 */
