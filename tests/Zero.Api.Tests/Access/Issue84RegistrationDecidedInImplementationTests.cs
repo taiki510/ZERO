@@ -50,6 +50,29 @@ public sealed class Issue84RegistrationDecidedInImplementationTests : Issue84Reg
     }
 
     /// <summary>
+    /// 唯一の管理者は、兼務を許された後に、2人目の管理者を、登録から最初のログインまで1人で作れる（未発行の人を「別の管理者」に数えない。4.2・8.2）。
+    /// 2人目の資格情報がそろった後は数えるので、鍵を登録した管理者は、もうパスワードを出せない。
+    /// </summary>
+    [Fact]
+    [Trait("Req", "SA-24")]
+    [Trait("Req", "SA-6")]
+    public async Task The_only_admin_issues_both_credentials_to_a_second_admin_once_and_never_again()
+    {
+        var (tenant, a, _) = await OneAdminAsync();
+        await StaffApproval.AllowSelfApprovalInDbAsync(Root, tenant.Id);
+        var second = await RegisterOkAsync(tenant, a, NewUser, NewName, Role.Admin);
+        Assert.Equal(("admin", 1), await StaffApproval.RolesAsync(Root, second.Staff.StaffId)); // 申請と承認を1人で行えた
+        Assert.Equal(1, await StaffUsage.UsableAdminsAsync(Root, tenant.Id, Clock.GetUtcNow()));
+
+        var user = await IssueOkAsync(a, a, second.Staff);
+
+        await FirstLoginOkAsync(user);
+        Assert.Equal(2, await StaffUsage.UsableAdminsAsync(Root, tenant.Id, Clock.GetUtcNow()));
+        using var again = await ResetAsync(a, second.Staff); // 鍵を登録した本人なので、パスワードはもう出せない
+        await StaffUsage.AssertProblemAsync(again, HttpStatusCode.Conflict, "needs-another-admin");
+    }
+
+    /// <summary>
     /// 登録の申請を取り下げ、同じ時刻に（時計が止まった・戻ったとき）別の職種で出し直した後の送り直しは、登録のときの申請を返す。出し直した申請と取り違えて 409 にも 500 にもしない。
     /// </summary>
     [Fact]
