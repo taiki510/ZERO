@@ -173,7 +173,7 @@ export class Desk {
   /** 患者1の診察の記録の文（保存で変わる）。 */
   soap = { subjective: '架空の訴え', objective: '', assessment: '', plan: '' }
   private readonly rules: Rule[] = []
-  private readonly done = new Map<string, Json>()
+  protected readonly done = new Map<string, Json>()
   private made = 0
 
   find(id: string): Doc {
@@ -256,13 +256,13 @@ export class Desk {
     }
     return found
   }
-  private copied(versionId: string): { doc: Doc; number: number; state: 'current' | 'superseded' | 'cancelled' } | undefined {
+  protected copied(versionId: string): { doc: Doc; number: number; state: 'current' | 'superseded' | 'cancelled' } | undefined {
     const doc = this.docs.find((x) => versionId.startsWith(`${x.documentId}-v`))
     if (doc === undefined) return undefined
     const number = Number(versionId.slice(versionId.lastIndexOf('v') + 1))
     return { doc, number, state: doc.status === 'cancelled' ? 'cancelled' : versionIdOf(doc) !== versionId ? 'superseded' : 'current' }
   }
-  private sourceBody(s: Source): Json {
+  protected sourceBody(s: Source): Json {
     const current = s.state === 'superseded' ? { ...copyBody(s), sourceId: `${s.sourceId}-next`, value: '99.9' } : null
     return { ...copyBody(s), sourceRowId: `row-${s.sourceId}`, linkReviewMissing: s.linkReviewMissing, sourceState: s.state, blockedCorrection: s.blocked !== null, unlinkedAt: s.state === 'unlinked' ? '2026-12-12T01:00:00Z' : null, currentValue: current, currentVersionNumber: current === null ? 1 : 2 }
   }
@@ -289,7 +289,7 @@ export class Desk {
       return body
     })
   }
-  private head(d: Doc): Json {
+  protected head(d: Doc): Json {
     const e = ENCOUNTERS[d.encounterId]!
     return {
       documentId: d.documentId, patientId: d.patient.patientId, kind: d.kind, title: templateOf(d).title, createdAt: d.savedAt, createdByName: d.author.name,
@@ -297,14 +297,14 @@ export class Desk {
       status: d.fixed === null ? d.status : 'finalized', cancelledAt: null, cancelledByName: null,
     }
   }
-  private draftHead = (d: Doc): Json => ({ kind: d.fixed === null ? 'new' : 'correction', authorName: d.author.name, lastSavedAt: d.savedAt, isMine: d.author.id === ME.id, versionNumber: d.number, attemptNumber: d.attempt })
-  private version = (d: Doc): Json => ({
+  protected draftHead = (d: Doc): Json => ({ kind: d.fixed === null ? 'new' : 'correction', authorName: d.author.name, lastSavedAt: d.savedAt, isMine: d.author.id === ME.id, versionNumber: d.number, attemptNumber: d.attempt })
+  protected version = (d: Doc): Json => ({
     versionId: versionIdOf(d), versionNumber: d.number, title: templateOf(d).title, entryDate: d.entryDate, planRound: d.planRound, finalizedAt: d.finalizedAt, finalizedByName: d.author.name, isCurrent: d.status === 'finalized', handoutBlock: null,
     patientDemographicsChanged: [], currentDemographicsVersionId: `v-${d.patient.patientId}`, handoverState: 'undelivered', handoutPrints: [], handovers: [], correctionReason: null, copies: [], notices: [],
   })
-  private hasVersion = (d: Doc) => d.status === 'finalized' || d.status === 'cancelled' || d.fixed !== null
+  protected hasVersion = (d: Doc) => d.status === 'finalized' || d.status === 'cancelled' || d.fixed !== null
   /** 今の確定版の見え方（訂正の下書きの間は、確定している方の中身）。 */
-  private fixedOf = (d: Doc): Doc => (d.fixed === null ? d : { ...d, status: 'finalized', number: d.number - 1, cells: d.fixed.cells, finalizedAt: d.fixed.finalizedAt, fixed: null })
+  protected fixedOf = (d: Doc): Doc => (d.fixed === null ? d : { ...d, status: 'finalized', number: d.number - 1, cells: d.fixed.cells, finalizedAt: d.fixed.finalizedAt, fixed: null })
   document(d: Doc): Json {
     return {
       ...this.head(d), paper: null, needsAttention: false,
@@ -312,7 +312,7 @@ export class Desk {
       version: this.hasVersion(d) ? { ...this.version(this.fixedOf(d)), physicianName: d.author.name, fields: this.fields(this.fixedOf(d)), acknowledgements: [] } : null,
     }
   }
-  private ofPatient = (id: string) => this.docs.filter((d) => d.patient.patientId === id)
+  protected ofPatient = (id: string) => this.docs.filter((d) => d.patient.patientId === id)
   counts(patientId: string): Json {
     const mine = this.ofPatient(patientId)
     const drafts = mine.filter((d) => d.status === 'draft')
@@ -345,7 +345,7 @@ export class Desk {
 
   // ---- 書き込み（断る順は本物と同じ） ----
 
-  private save(d: Doc, b: Json): Response {
+  protected save(d: Doc, b: Json): Response {
     if (b.expectedRevision !== d.revision) return problem(409, 'draft-revision-conflict')
     const sent = (b.fields ?? []) as Json[]
     const specs = templateOf(d).fields.filter(editable)
@@ -395,7 +395,7 @@ export class Desk {
     d.revision += 1
     return json({ revision: d.revision, notCopied: [] })
   }
-  private finalize(d: Doc, b: Json): Response {
+  protected finalize(d: Doc, b: Json): Response {
     if (b.expectedRevision !== d.revision) return problem(409, 'draft-revision-conflict')
     const empty = templateOf(d).fields.filter((s) => s.required && (s.kind === 'text' ? !d.cells[s.fieldKey]?.text : s.kind === 'multi_choice' ? !d.cells[s.fieldKey]?.selected?.length : s.kind === 'entry_date' ? d.entryDate === null : d.planRound === null))
     if (empty.length > 0) return problem(400, 'document-incomplete', { fields: empty.map((s) => s.fieldKey) })
@@ -411,7 +411,7 @@ export class Desk {
     return json({ versionId: versionIdOf(d), versionNumber: d.number })
   }
 
-  private write(call: Call): Response {
+  protected write(call: Call): Response {
     const b = call.body
     const made = /^\/api\/encounters\/([^/]+)\/documents$/.exec(call.path)
     const key = typeof b.requestId === 'string' ? `${call.path}#${b.requestId}` : null
@@ -451,7 +451,7 @@ export class Desk {
     return result
   }
 
-  private read(call: Call): Response {
+  protected read(call: Call): Response {
     const { path, params } = call
     if (path === '/api/document-templates')
       return json({ templates: this.templates.map((t, i) => ({ ...t, active: true, displayOrder: i + 1, revision: 1, versionNumber: 1, fields: t.fields.map((f) => ({ ...f, choices: f.choices ?? [], measurementItemId: null, labItems: [] })) })) })
@@ -469,7 +469,7 @@ export class Desk {
   }
 
   /** 診察画面のほかの口（文書のほかは、今の API の形のまま）。 */
-  private exam(call: Call): Response {
+  protected exam(call: Call): Response {
     const { path, method, body } = call
     if (path === '/api/patients/correction-reviews/count') return json({ count: 0 })
     if (path === '/api/system/status') return json({ status: 'ok', instanceId: 'x', instanceCreatedAt: '2026-01-01T00:00:00Z', applicationVersion: '0' })
