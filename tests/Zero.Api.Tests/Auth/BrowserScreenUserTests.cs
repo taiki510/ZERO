@@ -22,7 +22,7 @@ public sealed class BrowserScreenUserTests
         var browser = server.NewBrowser();
         Assert.Null(await server.ClaimAsync(browser, Business));
 
-        await server.LogInAsync(browser, "test-user-01");
+        await FakeServer.LogInAsync(browser, "test-user-01");
         Assert.Null(server.LastClaim);
         Assert.Equal(Hanako, await server.ClaimAsync(browser, Business));
         Assert.Equal(Hanako, await server.ClaimAsync(browser, AuthApi.Logout));
@@ -34,10 +34,10 @@ public sealed class BrowserScreenUserTests
     {
         using var server = new FakeServer();
         var later = server.NewBrowser();
-        await server.LogInAsync(later, "test-user-01");
+        await FakeServer.LogInAsync(later, "test-user-01");
         var oldTab = later.OpenTab();
 
-        await server.LogInAsync(later, "test-user-02");
+        await FakeServer.LogInAsync(later, "test-user-02");
 
         Assert.Equal(later.Cookies[AuthApi.SessionCookie], oldTab.Cookies[AuthApi.SessionCookie]);
         Assert.Equal(Jiro, await server.ClaimAsync(later, Business));
@@ -52,7 +52,7 @@ public sealed class BrowserScreenUserTests
     {
         using var server = new FakeServer();
         var browser = server.NewBrowser();
-        await server.LogInAsync(browser, "test-user-01");
+        await FakeServer.LogInAsync(browser, "test-user-01");
         var reopened = server.NewBrowser().WithCookies(new Dictionary<string, string>(browser.Cookies));
         Assert.Null(await server.ClaimAsync(reopened, Business));
         await server.ClaimAsync(reopened, AuthApi.Session);
@@ -65,7 +65,7 @@ public sealed class BrowserScreenUserTests
     {
         using var server = new FakeServer();
         var browser = server.NewBrowser();
-        await server.LogInAsync(browser, "test-user-01");
+        await FakeServer.LogInAsync(browser, "test-user-01");
         using var response = await browser.SendWithHeaderAsync(HttpMethod.Get, Business, null, AuthApi.ScreenUserHeader, Jiro);
         Assert.Equal(Jiro, server.LastClaim);
     }
@@ -83,7 +83,7 @@ public sealed class BrowserScreenUserTests
 
         public Browser NewBrowser() => new(_client);
 
-        public async Task LogInAsync(Browser browser, string userId)
+        public static async Task LogInAsync(Browser browser, string userId)
         {
             using var response = await browser.PostAsync(AuthApi.Login, new { userId });
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
