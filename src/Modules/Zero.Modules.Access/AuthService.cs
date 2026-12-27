@@ -55,7 +55,8 @@ internal sealed partial class AuthService(
     // （tenant-isolation.md 2節の併用。#183）。医療機関が分からないときは NoTenant を渡し、同じ文で0行を受け取る。
     // 再発行を待つ利用者（取り込んだ利用者。tenant-export.md 6.3.1節）は、ログインの候補にしない。利用者がいないときと同じく、ダミーと照合して
     // 同じ 401 にする（応答の中身・時間で状態を探らせない）。失敗の回数とロックは数えない（数える対象のパスワードがない）。
-    // 利用停止・無効の人（#84、staff-administration.md 7.3）も同じ：候補にせず、記録も「利用者がいない」と同じになる。
+    // 利用停止・無効の人（#84、staff-administration.md 7.3）と、未発行の人（登録したが資格情報がそろっていない。同 8.2）も同じ：候補にせず、
+    // 記録も「利用者がいない」と同じになる。
     private const string FindLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE tenant_id = @tenant AND login_id = @login AND credential_status = 'active' AND usage_status = 'active'";
     private const string LockLoginCandidateSql = "SELECT id, password_hash, must_change_password FROM access.user_account WHERE id = @id AND credential_status = 'active' AND usage_status = 'active' FOR NO KEY UPDATE";
     private const string LockSourceRowSql = "SELECT consecutive_failures, locked_until, last_failure_at, last_success_at FROM access.login_source_state WHERE user_id = @user AND source = @source FOR UPDATE";
@@ -82,8 +83,10 @@ internal sealed partial class AuthService(
     /// <summary>
     /// Cookie が指すセッションを確かめる。失効・終了・医療機関の無効・利用者の不一致なら null。
     /// <paramref name="touch"/> が true（業務のAPIの要求）で、ロック中でなく業務画面に進めるセッションなら、無操作の時刻を進める。
+    /// ただし、<paramref name="screenUser"/>（画面の申告。照合しない口では null）がセッションの利用者と一致しなければ進めない：断る要求が、
+    /// 後の利用者の失効を遅らせないため（session-user-match.md 3.2節。断るのは呼ぶ側のミドルウェア）。
     /// </summary>
-    public async Task<ValidatedSession?> ValidateAsync(TenantId tenant, Guid sessionId, UserId userId, bool touch, string? clientAddress, CancellationToken cancellationToken)
+    public async Task<ValidatedSession?> ValidateAsync(TenantId tenant, Guid sessionId, UserId userId, bool touch, ScreenUserClaim? screenUser, string? clientAddress, CancellationToken cancellationToken)
     {
         await tenantContext.SetAsync(tenant, cancellationToken);
         await unitOfWork.BeginAsync(cancellationToken);
@@ -128,7 +131,7 @@ internal sealed partial class AuthService(
         var state = session.LockedAt is not null ? SessionState.Locked
             : session.Kind == SessionKind.PasswordChange ? SessionState.PasswordChangeRequired
             : SessionState.Active;
-        if (touch && state == SessionState.Active)
+        if (touch && state == SessionState.Active && screenUser?.Check(user.LoginId) is null or ScreenUserCheck.Matched)
         {
             session.LastActivityAt = now;
         }
@@ -469,7 +472,7 @@ internal sealed partial class AuthService(
         user.MustChangePassword = true;
         user.TemporaryUntil = expiresAt;
         user.TemporaryIssuedBy = adminId;
-        CredentialStatuses.CompleteReissueIfReady(user); // 取り込んだ利用者：鍵がすでにあれば、そろったので有効にする（6.3.1節）
+        CredentialStatuses.CompleteIfReady(user); // 取り込んだ・登録した利用者：鍵がすでにあれば、そろったので有効にする（6.3.1節、staff-administration.md 8.2）
         if (await ClearLocksAsync(user, now, cancellationToken))
         {
             // 失敗のロックも解ける（すべての接続元と、なじみのない接続元の合計。12.5節）。誰が解いたかを追えるよう、操作した管理者を付けて残す
@@ -499,8 +502,9 @@ internal sealed partial class AuthService(
     /// <summary>
     /// 2つ目の要素の登録・再登録（NFR-002 の2）。新しい秘密の鍵を返す。対象が見えなければ null。
     /// その利用者のセッションはすべて終える（端末をなくした・乗っ取りを疑ったときの再登録で、入っている者を残さない。セキュリティレビュー R-2）。
+    /// 本人確認の方法は、再設定と同じく必須で、access.second_factor_change に残す（#84 の実装C、staff-administration.md 8.2）。
     /// </summary>
-    public async Task<AdminCredentialResult<(byte[] Secret, LoginId LoginId)>> EnrolSecondFactorAsync(UserId adminId, LoginId target, string? clientAddress, CancellationToken cancellationToken)
+    public async Task<AdminCredentialResult<(byte[] Secret, LoginId LoginId)>> EnrolSecondFactorAsync(UserId adminId, LoginId target, string identityVerificationMethod, string? clientAddress, CancellationToken cancellationToken)
     {
         var (refusal, user) = await FindAndLockAsync(adminId, target, selfAllowed: false, cancellationToken);
         if (user is null)
@@ -522,12 +526,17 @@ internal sealed partial class AuthService(
         user.CredentialRevision++;
         user.SecondFactorEnrolledBy = adminId;
         user.SecondFactorLastStep = null;
-        CredentialStatuses.CompleteReissueIfReady(user); // 取り込んだ利用者：パスワードがすでにあれば、そろったので有効にする（6.3.1節）
+        CredentialStatuses.CompleteIfReady(user); // 取り込んだ・登録した利用者：パスワードがすでにあれば、そろったので有効にする（6.3.1節、staff-administration.md 8.2）
         foreach (var session in await db.Sessions.Where(s => s.UserId == user.Id && s.EndedAt == null).ToListAsync(cancellationToken))
         {
             End(session, "replaced", now);
         }
 
+        db.SecondFactorChanges.Add(new SecondFactorChange
+        {
+            Id = Guid.CreateVersion7(), UserId = user.Id, Kind = action == "second_factor.enrol" ? SecondFactorChange.Enrolled : SecondFactorChange.ReEnrolled,
+            ChangedBy = adminId, IdentityVerificationMethod = identityVerificationMethod, ChangedAt = now,
+        });
         Record(action, now, clientAddress, subject: user.Id, actor: adminId);
         Audit(action == "second_factor.enrol" ? AuditAction.SecondFactorEnrol : AuditAction.SecondFactorReplace, adminId, target: user.Id);
         await SaveAndCommitAsync(cancellationToken);
@@ -559,6 +568,7 @@ internal sealed partial class AuthService(
                 End(session, "replaced", now);
             }
 
+            db.SecondFactorChanges.Add(new SecondFactorChange { Id = Guid.CreateVersion7(), UserId = user.Id, Kind = SecondFactorChange.Removed, ChangedBy = adminId, ChangedAt = now });
             Record("second_factor.remove", now, clientAddress, subject: user.Id, actor: adminId);
             Audit(AuditAction.SecondFactorRemove, adminId, target: user.Id);
         }

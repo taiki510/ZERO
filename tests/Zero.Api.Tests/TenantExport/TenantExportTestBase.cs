@@ -323,7 +323,7 @@ public abstract partial class TenantExportTestBase : Records.RecordsTestBase, IA
         ("access.user_account", "access.user", "access/user.ndjson",
             ["password_hash", "must_change_password", "temporary_until", "temporary_issued_by", "second_factor_secret", "second_factor_enrolled_by",
              "second_factor_last_step", "unfamiliar_failure_count", "unfamiliar_window_started_at", "unfamiliar_locked_until", "credential_status"]),
-        ("access.staff", "access.staff", "access/staff.ndjson", []),
+        ("access.staff", "access.staff", "access/staff.ndjson", ["register_request_id"]), // #84 の実装C：送り直しの照らしにだけ使う番号（staff-administration.md 14節）
         ("access.staff_role_change", "access.staff_role_change", "access/staff_role_change.ndjson", []),
         ("access.staff_change_request", "access.staff_change_request", "access/staff_change_request.ndjson", []), // #84 の実装B（staff-administration.md 14節）
         ("access.staff_change_decision", "access.staff_change_decision", "access/staff_change_decision.ndjson", []),

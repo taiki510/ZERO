@@ -59,6 +59,7 @@ public static class AccessModule
         "access.facility_profile_version", "access.user_usage_change",
         // 職種・申請・決定・兼務の履歴（#84 の実装B、staff-administration.md 5.3〜5.6）
         "access.staff_role_change", "access.staff_change_request", "access.staff_change_decision", "access.approval_policy_change",
+        "access.second_factor_change", // 2つ目の要素の登録・再登録・解除（#84 の実装C、同 5.8）
     ];
 
     public static IServiceCollection AddAccessModule(this IServiceCollection services)
@@ -74,6 +75,7 @@ public static class AccessModule
         services.AddLoginProtection(); // ログインの入口の守り（#146、authentication.md 12節）
         services.AddScoped<AdminOperationGuard>(); // 職員・資格情報の操作のロックの順と、操作した人の読み直し（#84、staff-administration.md 7.1）
         services.AddScoped<StaffService>();
+        services.AddScoped<StaffRegistrationService>(); // 職員の登録（#84 の実装C）
         services.AddScoped<StaffUsageService>();
         services.AddScoped<StaffChangeService>(); // 権限の変更の申請と承認（#84 の実装B）
         services.AddScoped<ApprovalPolicyService>();
@@ -188,6 +190,11 @@ public static class AccessModule
     {
         ArgumentNullException.ThrowIfNull(tenantCode);
         var id = LoginId.TryParse(loginId, out var parsed) ? parsed : throw new ArgumentException("利用者IDの形式が正しくありません（半角の英小文字・数字・点・下線・ハイフンで3〜64文字）。", nameof(loginId));
+        if (id.SuggestsSharing)
+        {
+            throw new ArgumentException(LoginId.SharingError, nameof(loginId));
+        }
+
         var secret = OneTimeCode.NewSecret();
         await AccessOperator.CreateUserAsync(ownerConnectionString, tenant, id, displayName, password, [StaffRole.Admin], secret, requireNoUsers: true, TimeProvider.System, cancellationToken);
         return new InitialAdmin(OneTimeCode.ToBase32(secret), OneTimeCode.OtpAuthUri(secret, tenantCode.Value, id));
@@ -372,11 +379,7 @@ internal static class AccessOperator
 
         // 職員を変える操作と同じ勧告ロックを先に取る（staff-administration.md 7.1 の1 → 2 の順）。
         await AdminOperationGuard.LockTenantAsync(unitOfWork, tenant, cancellationToken);
-        await using (var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended('access.user_account:' || @tenant, 0))", (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
-        {
-            command.Parameters.AddWithValue("tenant", tenant.Value.ToString());
-            await command.ExecuteScalarAsync(cancellationToken);
-        }
+        await AdminOperationGuard.LockNewUsersAsync(unitOfWork, tenant, cancellationToken);
 
         if (requireNoUsers && await db.Users.AnyAsync(cancellationToken))
         {
@@ -430,11 +433,7 @@ internal static class AccessOperator
         // 利用者の作成と同じ勧告ロック（同時に呼ばれても1人だけ。6.3.2節）。条件はロックの後に読んだ値で確かめる。
         // 職員を変える操作と同じ勧告ロックを先に取る（staff-administration.md 7.1 の1 → 2 の順）。
         await AdminOperationGuard.LockTenantAsync(unitOfWork, tenant, cancellationToken);
-        await using (var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended('access.user_account:' || @tenant, 0))", (NpgsqlConnection)unitOfWork.Connection, (NpgsqlTransaction)unitOfWork.Transaction))
-        {
-            command.Parameters.AddWithValue("tenant", tenant.Value.ToString());
-            await command.ExecuteScalarAsync(cancellationToken);
-        }
+        await AdminOperationGuard.LockNewUsersAsync(unitOfWork, tenant, cancellationToken);
 
         var user = await db.Users.SingleOrDefaultAsync(u => u.LoginId == id, cancellationToken);
         var admin = StaffRoles.Name(StaffRole.Admin);

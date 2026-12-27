@@ -21,6 +21,9 @@ internal static class AuthorizationCaseData
     /// <summary>職員の利用停止（#84）。版番号は、まだ何も変えていない職員の 0。</summary>
     public static object UsageBody => new { status = "suspended", reason = "分離の試験", usageRevision = 0 };
 
+    /// <summary>職員の登録（#84 の実装C）。</summary>
+    public static object RegisterBody => new { userId = "bunri.kakuu", displayName = "分離 架空", roles = Nurse, reason = "分離の試験", requestId = Guid.NewGuid() };
+
     public static object RejectBody => new { reason = "分離の試験" };
 
     public static object PolicyBody => new { selfApproval = true, revision = 0, reason = "分離の試験" };
@@ -66,6 +69,22 @@ internal sealed class ChangeStaffUsageCase : ITenantIsolationCase
 
     public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) =>
         clientOfA.PostAsJsonAsync($"/api/admin/staff/{AuthorizationCaseData.NonexistentStaffId}/usage", AuthorizationCaseData.UsageBody, ct);
+}
+
+/// <summary>
+/// 職員の登録（#84 の実装C）。いまの医療機関にだけ作る。本文に職員や医療機関を指す入力はない（<c>requestId</c> と利用者IDは、別の医療機関で使われていても見えず、
+/// 登録を妨げない。Access/Issue84RegistrationTests の SA20_isolation_* が実際に送って確かめる）。
+/// </summary>
+internal sealed class RegisterStaffCase : ITenantIsolationCase
+{
+    public string Method => "POST";
+
+    public string RoutePattern => "/api/admin/staff";
+
+    public Task<HttpResponseMessage> SendTargetingOtherTenantAsync(HttpClient clientOfA, OtherTenantData b, CancellationToken ct) =>
+        clientOfA.PostAsJsonAsync("/api/admin/staff", AuthorizationCaseData.RegisterBody, ct);
+
+    public Task<HttpResponseMessage>? SendWithNonexistentIdAsync(HttpClient clientOfA, CancellationToken ct) => null;
 }
 
 internal sealed class StaffUsageHistoryCase : ITenantIsolationCase

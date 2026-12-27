@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Zero.Kernel.Data;
 using Zero.Kernel.Identifiers;
 
@@ -46,6 +47,9 @@ internal sealed class AccessDbContext : TenantScopedDbContext
 
     public DbSet<StaffChangeDecision> StaffChangeDecisions => Set<StaffChangeDecision>();
 
+    /// <summary>2つ目の要素の登録・再登録・解除の記録（#84 の実装C、5.8）。追記だけ。</summary>
+    public DbSet<SecondFactorChange> SecondFactorChanges => Set<SecondFactorChange>();
+
     /// <summary>兼務の今の値と、変更の履歴（5.6。履歴は追記だけ）。</summary>
     public DbSet<ApprovalPolicyRecord> ApprovalPolicies => Set<ApprovalPolicyRecord>();
 
@@ -91,11 +95,13 @@ internal sealed class AccessDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_user_account_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
                 t.HasCheckConstraint("ck_user_account_second_factor_enrolled_by", "second_factor_enrolled_by IS NULL OR second_factor_secret IS NOT NULL");
                 t.HasCheckConstraint("ck_user_account_temporary_issued_by", "temporary_issued_by IS NULL OR must_change_password");
-                // 資格情報の状態（docs/specs/tenant-export.md 6.3.1節）。有効ならパスワードを持つ。再発行を待つ間は、パスワードと鍵の両方はそろわない
-                // （そろった操作と同じトランザクションで active にする）。
-                t.HasCheckConstraint("ck_user_account_credential_status", $"credential_status IN ('{CredentialStatuses.Active}', '{CredentialStatuses.AwaitingReissue}')");
+                // 資格情報の状態（docs/specs/tenant-export.md 6.3.1節、staff-administration.md 5.1）。有効ならパスワードを持つ。再発行を待つ間と未発行の間は、
+                // パスワードと鍵の両方はそろわない（そろった操作と同じトランザクションで active にする）。
+                t.HasCheckConstraint("ck_user_account_credential_status",
+                    $"credential_status IN ('{CredentialStatuses.Active}', '{CredentialStatuses.AwaitingReissue}', '{CredentialStatuses.NotIssued}')");
                 t.HasCheckConstraint("ck_user_account_active_has_password", $"credential_status <> '{CredentialStatuses.Active}' OR password_hash IS NOT NULL");
                 t.HasCheckConstraint("ck_user_account_awaiting_reissue_incomplete", $"credential_status <> '{CredentialStatuses.AwaitingReissue}' OR password_hash IS NULL OR second_factor_secret IS NULL");
+                t.HasCheckConstraint("ck_user_account_not_issued_incomplete", $"credential_status <> '{CredentialStatuses.NotIssued}' OR password_hash IS NULL OR second_factor_secret IS NULL");
                 // 利用状態と版番号（#84、docs/specs/staff-administration.md 5.1）。
                 t.HasCheckConstraint("ck_user_account_usage_status", $"usage_status IN ({UsageStatuses.SqlList})");
                 t.HasCheckConstraint("ck_user_account_usage_revision", "usage_revision >= 0");
@@ -171,6 +177,29 @@ internal sealed class AccessDbContext : TenantScopedDbContext
                 .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
         });
 
+        modelBuilder.Entity<SecondFactorChange>(entity =>
+        {
+            entity.ToTable("second_factor_change", t =>
+            {
+                t.HasCheckConstraint("ck_second_factor_change_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
+                t.HasCheckConstraint("ck_second_factor_change_kind", $"kind IN ('{SecondFactorChange.Enrolled}', '{SecondFactorChange.ReEnrolled}', '{SecondFactorChange.Removed}')");
+                // 登録・再登録には本人確認の方法が要り、解除には入れない。NULL で素通りしないよう、IS NOT NULL を先に書く。
+                t.HasCheckConstraint("ck_second_factor_change_method",
+                    $"(kind = '{SecondFactorChange.Removed}' AND identity_verification_method IS NULL) OR (kind <> '{SecondFactorChange.Removed}' AND identity_verification_method IS NOT NULL "
+                    + "AND btrim(identity_verification_method) <> '' AND char_length(identity_verification_method) <= 200)");
+            });
+            entity.HasKey(x => x.Id);
+            entity.Property(x => x.Id).ValueGeneratedNever();
+            entity.Property(x => x.UserId).HasConversion(userId).IsRequired();
+            entity.Property(x => x.Kind).IsRequired();
+            entity.Property(x => x.ChangedBy).HasConversion(userId);
+            entity.HasIndex(x => new { x.TenantId, x.UserId });
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.UserId })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.ChangedBy })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
+        });
+
         modelBuilder.Entity<AuthSettingRecord>(entity =>
         {
             entity.ToTable("auth_setting", t =>
@@ -238,6 +267,8 @@ internal sealed class AccessDbContext : TenantScopedDbContext
                 t.HasCheckConstraint("ck_staff_roles", $"roles <@ {roleNames} AND access.text_array_is_distinct(roles)");
                 t.HasCheckConstraint("ck_staff_id_not_empty", "id <> '00000000-0000-0000-0000-000000000000'");
                 t.HasCheckConstraint("ck_staff_roles_revision", "roles_revision >= 0");
+                // 片向き：取り込んだ人は、登録した人だけを持つ（要求の番号は書き出さない。staff-administration.md 5.2・14節）。
+                t.HasCheckConstraint("ck_staff_register_request", "register_request_id IS NULL OR registered_by IS NOT NULL");
             });
             entity.HasKey(x => x.Id);
             entity.Property(x => x.Id).ValueGeneratedNever();
@@ -246,6 +277,12 @@ internal sealed class AccessDbContext : TenantScopedDbContext
             entity.HasIndex(x => new { x.TenantId, x.UserId }).IsUnique();
             entity.Property(x => x.Roles).IsRequired();
             entity.Property(x => x.RolesRevision).HasDefaultValue(0);
+            // だれが登録したかは、登録のときに1度だけ書く。後から変えようとすると、EF が保存を断る。
+            entity.Property(x => x.RegisteredBy).HasConversion(userId).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Throw);
+            entity.Property(x => x.RegisterRequestId).Metadata.SetAfterSaveBehavior(PropertySaveBehavior.Throw);
+            entity.HasIndex(x => new { x.TenantId, x.RegisterRequestId }).IsUnique().HasFilter("register_request_id IS NOT NULL"); // 二重に送られた登録で2人を作らない
+            entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.RegisteredBy })
+                .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne<UserAccount>().WithMany().HasForeignKey(x => new { x.TenantId, x.UserId })
                 .HasPrincipalKey(u => new { u.TenantId, u.Id }).OnDelete(DeleteBehavior.Restrict);
         });
@@ -383,11 +420,17 @@ internal static class CredentialStatuses
     /// <summary>取り込んだ利用者の、再発行を待つ状態（ログインできない。パスワードと鍵の両方はそろっていない）。</summary>
     public const string AwaitingReissue = "awaiting_reissue";
 
-    /// <summary>再発行を待つ利用者に、パスワードと鍵の両方がそろったら有効にする（そろえた操作と同じトランザクションで。6.3.1節）。</summary>
-    public static void CompleteReissueIfReady(UserAccount user)
+    /// <summary>
+    /// 未発行（API で登録したが、パスワードと鍵がまだそろっていない。#84、staff-administration.md 5.1・8.2。ログインできない）。登録だけが作り、
+    /// 一度有効になったら戻らない。<see cref="AwaitingReissue"/> と分けるのは、取り込んだ管理者を戻す運用者のコマンドを、普通の医療機関で使えなくするため。
+    /// </summary>
+    public const string NotIssued = "not_issued";
+
+    /// <summary>再発行を待つ利用者・未発行の利用者に、パスワードと鍵の両方がそろったら有効にする（そろえた操作と同じトランザクションで。6.3.1節、8.2）。</summary>
+    public static void CompleteIfReady(UserAccount user)
     {
         ArgumentNullException.ThrowIfNull(user);
-        if (user.CredentialStatus == AwaitingReissue && user.PasswordHash is not null && user.SecondFactorSecret is not null)
+        if (user.CredentialStatus is AwaitingReissue or NotIssued && user.PasswordHash is not null && user.SecondFactorSecret is not null)
         {
             user.CredentialStatus = Active;
         }
@@ -414,7 +457,8 @@ internal static class UsageStatuses
 /// <summary>
 /// 利用者（ログインの単位）。access.user_account。行単位のセキュリティがかかる（移行の SQL）。
 /// 利用者IDの一意は医療機関の中だけ（<c>UNIQUE (tenant_id, login_id)</c>）。
-/// 職種と権限は、利用者に結びつく職員（<see cref="StaffRecord"/>）が持つ（#85）。
+/// 職種と権限は、利用者に結びつく職員（<see cref="StaffRecord"/>）が持つ（#85）。職員のない利用者は、コミットのときに DB が拒む
+/// （制約トリガー trg_user_account_requires_staff。移行の SQL。#84、staff-administration.md 5.7）。
 /// 2つ目の要素の秘密の鍵は、照合のために元の値で持つ（パスワードと違い、ハッシュにできない）。DB の権限で守る【限界。authentication.md 9節】。
 /// </summary>
 internal sealed class UserAccount : ITenantScoped
@@ -427,10 +471,10 @@ internal sealed class UserAccount : ITenantScoped
 
     public required string DisplayName { get; set; }
 
-    /// <summary>パスワードのハッシュ値。取り込んだ利用者は、再発行されるまで持たない（tenant-export.md 6.3.1節）。</summary>
+    /// <summary>パスワードのハッシュ値。取り込んだ利用者は再発行されるまで、登録した利用者は最初の再設定まで持たない（tenant-export.md 6.3.1節、staff-administration.md 8.2）。</summary>
     public string? PasswordHash { get; set; }
 
-    /// <summary>資格情報の状態（<see cref="CredentialStatuses"/>）。再発行を待つ状態は取り込みだけが作る。</summary>
+    /// <summary>資格情報の状態（<see cref="CredentialStatuses"/>）。再発行を待つ状態は取り込みだけ、未発行は登録だけが作る。</summary>
     public string CredentialStatus { get; set; } = CredentialStatuses.Active;
 
     /// <summary>管理者が再設定した後、本人が新しいパスワードを決めるまで true（NFR-006 の2）。</summary>
@@ -590,6 +634,37 @@ internal sealed class PasswordResetRecord : ITenantScoped
 }
 
 /// <summary>
+/// 2つ目の要素の登録・再登録・解除の記録（access.second_factor_change。追記だけ。#84 の実装C、docs/specs/staff-administration.md 5.8）。
+/// だれが・だれの・何を・どう本人を確かめて行ったか。鍵は入れない。本人確認の方法は自由入力なので、ログ・監査ログには出さない。
+/// </summary>
+internal sealed class SecondFactorChange : ITenantScoped
+{
+    /// <summary>鍵のない人への登録（解除の後も含む）。</summary>
+    public const string Enrolled = "enrolled";
+
+    /// <summary>鍵のある人への登録（新しい鍵に替えた）。</summary>
+    public const string ReEnrolled = "re_enrolled";
+
+    public const string Removed = "removed";
+
+    public Guid Id { get; set; }
+
+    public TenantId TenantId { get; private set; }
+
+    public UserId UserId { get; set; }
+
+    public required string Kind { get; set; }
+
+    /// <summary>行った管理者（運用者のコマンドなら null）。</summary>
+    public UserId? ChangedBy { get; set; }
+
+    /// <summary>本人確認の方法（登録・再登録で必須。1〜200文字）。</summary>
+    public string? IdentityVerificationMethod { get; set; }
+
+    public DateTimeOffset ChangedAt { get; set; }
+}
+
+/// <summary>
 /// 医療機関ごとの認証の設定（access.auth_setting。NULL は既定値）。設定のモジュール（tenant-settings.md、ADR-0014）ができるまでの
 /// 仮の置き場所で、値の範囲は tenant-settings.md 7.2 のとおり CHECK 制約で守る。zero_app は読むだけ（変えるのは運用者）。
 /// </summary>
@@ -608,6 +683,7 @@ internal sealed class AuthSettingRecord : ITenantScoped
 /// 職員（access.staff）。利用者1人に1人（<c>UNIQUE (tenant_id, user_id)</c>）。職種（REQ-701 の4：複数を持てる）は名前の配列で持ち、
 /// 名前の一覧と重なりがないことを CHECK 制約で守る（access.text_array_is_distinct は移行の SQL で作る関数）。
 /// 職種の変更は <see cref="StaffRoleChange"/> に残す。職種が空の職員は、どの操作も行えない（NFR-008 の3）。
+/// どの利用者の職員か、だれが・どの要求で登録したかは、作った後に変えられない（トリガー trg_staff_origin_immutable。移行の SQL。#84）。
 /// </summary>
 internal sealed class StaffRecord : ITenantScoped
 {
@@ -621,6 +697,12 @@ internal sealed class StaffRecord : ITenantScoped
 
     /// <summary>職種の版番号（変えるたびに1つ増やす。変更の記録の行数と同じ。staff-administration.md 5.2）。</summary>
     public int RolesRevision { get; set; }
+
+    /// <summary>API で登録した人（#84 の実装C、5.2）。運用者が作った人と、この項目より前の人は null。登録の後は変えない。</summary>
+    public UserId? RegisteredBy { get; set; }
+
+    /// <summary>登録の要求の番号（二重送信の照らし。書き出さない）。</summary>
+    public Guid? RegisterRequestId { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }
 }

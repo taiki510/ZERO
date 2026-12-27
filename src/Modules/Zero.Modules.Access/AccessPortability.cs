@@ -282,8 +282,16 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
         ["id", "userId", "revision", "statusBefore", "statusAfter", "actorKind", "changedBy", "approvalKind", "changeRequestId", "approvedBy", "reason", "changedAt"],
         SinceFormatVersion: UsageSinceFormatVersion);
 
-    internal static readonly PortableItemType Staff = new("access.staff", "access/staff.ndjson", ["id", "userId", "roles", "createdAt", "rolesRevision"],
-        FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal) { ["rolesRevision"] = ApprovalSinceFormatVersion });
+    /// <summary>形の版で、登録した人を足した版（#84 の実装C、docs/specs/staff-administration.md 14節。tenant-export.md 35節）。</summary>
+    internal const int RegistrationSinceFormatVersion = 39;
+
+    /// <summary>職員。登録の要求の番号（register_request_id）は、送り直しの照らしにだけ使うので書き出さない。</summary>
+    internal static readonly PortableItemType Staff = new("access.staff", "access/staff.ndjson", ["id", "userId", "roles", "createdAt", "rolesRevision", "registeredBy"],
+        FieldsSinceFormatVersion: new Dictionary<string, int>(StringComparer.Ordinal)
+        {
+            ["rolesRevision"] = ApprovalSinceFormatVersion,
+            ["registeredBy"] = RegistrationSinceFormatVersion,
+        });
 
     internal static readonly PortableItemType RoleChange = new("access.staff_role_change", "access/staff_role_change.ndjson",
         ["id", "staffId", "changedBy", "changedAt", "rolesBefore", "rolesAfter", "reason", "changeRequestId", "approvedBy", "approvalKind"],
@@ -315,7 +323,7 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
             FROM access.user_account WHERE tenant_id = @tenant ORDER BY id
             """,
             cancellationToken);
-        await WriteAsync(writer, Staff, "SELECT id, user_id, roles, created_at, roles_revision FROM access.staff WHERE tenant_id = @tenant ORDER BY id", cancellationToken);
+        await WriteAsync(writer, Staff, "SELECT id, user_id, roles, created_at, roles_revision, registered_by FROM access.staff WHERE tenant_id = @tenant ORDER BY id", cancellationToken);
         await ExportChangesAsync(writer, cancellationToken);
         await WriteAsync(writer, RoleChange,
             """
@@ -381,8 +389,9 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
 
         foreach (var (id, s) in staff)
         {
-            await ExecuteAsync("INSERT INTO access.staff (id, tenant_id, user_id, roles, created_at, roles_revision) VALUES (@id, @tenant, @user, @roles, @created, @revision)",
-                cancellationToken, ("id", id.Value), ("tenant", tenant), ("user", s.User.Value), ("roles", s.Roles), ("created", s.CreatedAt), ("revision", s.RolesRevision));
+            await ExecuteAsync("INSERT INTO access.staff (id, tenant_id, user_id, roles, created_at, roles_revision, registered_by) VALUES (@id, @tenant, @user, @roles, @created, @revision, @registeredBy::uuid)",
+                cancellationToken, ("id", id.Value), ("tenant", tenant), ("user", s.User.Value), ("roles", s.Roles), ("created", s.CreatedAt), ("revision", s.RolesRevision),
+                ("registeredBy", OrNull(s.RegisteredBy?.Value)));
         }
 
         // 履歴が申請と決定を外部キーで指すので、先に入れる（#84）。承認待ちの申請は、上で資格情報の版番号を進めたので、初めから「申請した人が変わった」になる。
@@ -709,6 +718,7 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
     {
         var hasUsage = FormatVersionOf(reader) >= UsageSinceFormatVersion;
         var hasApprovals = FormatVersionOf(reader) >= ApprovalSinceFormatVersion;
+        var hasRegistrations = FormatVersionOf(reader) >= RegistrationSinceFormatVersion;
         var users = new Dictionary<UserId, (PortableRow Row, LoginId LoginId, string DisplayName, DateTime CreatedAt, UsageIn Usage)>();
         foreach (var row in reader.Rows(User))
         {
@@ -721,7 +731,7 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
         }
 
         var roleChangeCounts = reader.Rows(RoleChange).GroupBy(r => r.Id<StaffId>("staffId")).ToDictionary(g => g.Key, g => g.Count());
-        var staff = new Dictionary<StaffId, (PortableRow Row, UserId User, string[] Roles, IReadOnlySet<StaffRole> RoleSet, DateTime CreatedAt, int RolesRevision)>();
+        var staff = new Dictionary<StaffId, (PortableRow Row, UserId User, string[] Roles, IReadOnlySet<StaffRole> RoleSet, DateTime CreatedAt, int RolesRevision, UserId? RegisteredBy)>();
         foreach (var row in reader.Rows(Staff))
         {
             var id = row.Id<StaffId>("id");
@@ -733,9 +743,28 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
 
             var roles = row.TextArray("roles");
             var revision = hasApprovals ? row.Number32("rolesRevision") : roleChangeCounts.GetValueOrDefault(id); // 足す前の形の版では、履歴の行数（移行で埋める値と同じ）
-            if (!staff.TryAdd(id, (row, user, roles, ParseRoles(row, "roles", roles), row.Timestamp("createdAt"), revision)))
+
+            // だれが登録したか（#84 の実装C）。書き出しの中にいることだけを確かめる。登録した時点の職種は確かめない（staff-administration.md 14節）。
+            // 運用者が作った人と、足す前の形の版の書き出しでは null。
+            var registeredBy = hasRegistrations ? row.NullableId<UserId>("registeredBy") : null;
+            if (registeredBy is { } by && !users.ContainsKey(by))
+            {
+                throw row.Violation("registeredBy", "reference.missing");
+            }
+
+            if (!staff.TryAdd(id, (row, user, roles, ParseRoles(row, "roles", roles), row.Timestamp("createdAt"), revision, registeredBy)))
             {
                 throw row.Violation("id", "value.duplicate");
+            }
+        }
+
+        // 職員のない利用者は、どの道でも作られない（NFR-007 の1）。DB もコミットのときに拒む（user_account のトリガー。5.7）が、行を指して先に断る。
+        var usersWithStaff = staff.Values.Select(s => s.User).ToHashSet();
+        foreach (var (id, user) in users)
+        {
+            if (!usersWithStaff.Contains(id))
+            {
+                throw user.Row.Violation("id", "access.user_without_staff");
             }
         }
 
@@ -843,7 +872,7 @@ internal sealed partial class AccessPortableSection(IUnitOfWork unitOfWork, ITen
 
     private sealed record ParsedAccess(
         Dictionary<UserId, (PortableRow Row, LoginId LoginId, string DisplayName, DateTime CreatedAt, UsageIn Usage)> Users,
-        Dictionary<StaffId, (PortableRow Row, UserId User, string[] Roles, IReadOnlySet<StaffRole> RoleSet, DateTime CreatedAt, int RolesRevision)> Staff,
+        Dictionary<StaffId, (PortableRow Row, UserId User, string[] Roles, IReadOnlySet<StaffRole> RoleSet, DateTime CreatedAt, int RolesRevision, UserId? RegisteredBy)> Staff,
         Dictionary<Guid, RequestIn> Requests,
         Dictionary<Guid, DecisionIn> Decisions,
         List<(PortableRow Row, long Id, StaffId Staff, UserId ChangedBy, DateTime At, string[] Before, string[] After, string Reason, ApprovalIn Approval)> Changes,

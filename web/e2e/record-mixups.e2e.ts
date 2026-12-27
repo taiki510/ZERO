@@ -1,6 +1,8 @@
 // 記録の画面の取り違えの通し試験（#309。リスクB）。本物のブラウザと手元で起動したアプリで、次の3つを確かめる。
 //   HZ-101（NFR-027 の4）：2つのタブで別の患者の受付を開いたままの保存・確定が、もう片方の患者の記録に書かれない
-//   HZ-102（NFR-012 の3）：ロックの後に別の医師が認証したとき、前の医師の下書きを保存・確定できない（403 not-draft-author）
+//   HZ-102（NFR-012 の3。前の医師の残ったタブからの保存・確定だけ）：ロックの後に別の医師が認証したとき、残ったタブの操作は、画面の利用者とセッションの利用者が
+//     違うので断られ（401 session-user-mismatch。#1287）、前の医師の下書きは変わらず版もできない。別の医師が自分の画面から前の医師の下書きを書こうとした場合の
+//     作成者の照らし（403 not-draft-author）は、ここでは確かめない。API の試験（NFR012_3_a_second_physician_…）と、画面の試験（session-user-match.md の SU-19）が受け持つ
 //   HZ-104（REQ-320 の5）：確定の応答だけが落ちたとき、同じ requestId・同じ revision での送り直しだけが出て、版は1つのまま
 // 記録の書き込みのAPIの形は API の受入テスト（Issue245RecordsAcceptanceTests）が受け持つ。ここでは「画面から出る要求」が守られることを見る。
 // 架空の患者だけを使う（カナは毎回ちがう値にする）。画面の大きさは 1366×768（診療所の標準の端末）。
@@ -108,17 +110,20 @@ async function saveDraftByScreen(page: Page): Promise<void> {
 /**
  * 残すタブの読み込みを見張り、止めるためのもの。タブを作った直後に呼ぶ。
  * hold：出した API の要求に全部答えが返り、1秒のあいだ新しい要求がなくなるまで待ち、その時点から後の API の要求をサーバーへ送らずに
- *   ためる。本文の欄が出た時点では、後に続く読み込みがまだ残っていることがある。読み込みが終わった後も、画面は60秒ごとに自動で読み直す。
+ *   ためる（pass に合う要求だけは通す）。本文の欄が出た時点では、後に続く読み込みがまだ残っていることがある。読み込みが終わった後も、画面は60秒ごとに自動で読み直す。
  * release：ためた要求をサーバーへ送り、その後の要求は止めない。
  */
-async function holdableApiRequests(page: Page): Promise<{ hold: () => Promise<void>; release: () => void }> {
+async function holdableApiRequests(page: Page): Promise<{ hold: (pass: { method: string; path: RegExp }) => Promise<void>; release: () => void }> {
   const pending = new Set<Request>()
   let lastChange = Date.now()
   let held: Promise<void> | undefined
+  let passing: { method: string; path: RegExp } | undefined
   let release: () => void = () => undefined
   await page.route((url) => url.pathname.startsWith('/api/'), async (route) => {
-    await held
-    await route.fallback()
+    const request = route.request()
+    const passes = passing !== undefined && request.method() === passing.method && passing.path.test(new URL(request.url()).pathname)
+    if (!passes) await held
+    await route.fallback().catch(() => undefined) // 画面が終わって、要求が取り消された後
   })
   const track = (request: Request, done: boolean) => {
     if (!new URL(request.url()).pathname.startsWith('/api/')) return
@@ -129,7 +134,8 @@ async function holdableApiRequests(page: Page): Promise<{ hold: () => Promise<vo
   page.on('request', (r) => track(r, false))
   page.on('requestfinished', (r) => track(r, true))
   page.on('requestfailed', (r) => track(r, true))
-  const hold = async () => {
+  const hold = async (pass: { method: string; path: RegExp }) => {
+    passing = pass
     // 「終わった」と判定したその場で止め始める（判定と止めの間に、自動の読み直しが入らないように）。
     const holdIfIdle = () => {
       if (pending.size > 0 || Date.now() - lastChange < 1000) return false
@@ -257,7 +263,7 @@ test('NFR-027 の4・HZ-101：2つのタブで別の患者の受付を開き、�
   await expect(tab2.getByText('診察終了', { exact: true })).toHaveCount(0)
 })
 
-test('NFR-012 の3・HZ-102：医師Aが下書きを書いたままロックし、医師Bが認証した後は、Aの下書きを保存・確定できず（403 not-draft-author）、読むだけになる', async ({ page, browser }) => {
+test('NFR-012 の3・HZ-102（前の医師の残ったタブからの操作だけ。作成者の照らし 403 not-draft-author は API の試験と SU-19）：医師Aが下書きを書いたままロックし、医師Bが認証した後は、残っていたAのタブの保存・確定が断られ（401 session-user-mismatch）、ログイン画面で終わり、Aの下書きは変わらず版もできない', async ({ page, browser }) => {
   test.setTimeout(360000)
   await page.goto('/')
 
@@ -323,8 +329,13 @@ test('NFR-012 の3・HZ-102：医師Aが下書きを書いたままロックし�
 
     // 残すタブの読み込みが終わってからロックし、医師Bのログインが済むまで、残すタブの自動の読み直しも止めておく。
     // ロックからログインまでの間に読みがサーバーへ届くと、403・401 になってそのタブがログイン画面になり、下の①②の操作ができない（#714）。
-    await staleSaveRequests.hold()
-    await staleFinalizeRequests.hold()
+    // 止めるのは、下の①②の応答が返るまで。①の保存と②の確定の要求だけは通す。ほかの要求（自動の読み直し、タブに戻ったときの問い合わせ）が
+    // 先に届くと、そこで利用者の違いに気づいてログイン画面になり、確かめたい操作ができない（#1287）。②の確かめの窓は、止める前に開いておく。
+    await staleFinalize.getByRole('button', { name: '内容を確かめて確定する' }).click()
+    const staleDialog = staleFinalize.getByRole('dialog', { name: '記録を確定する' })
+    await expect(staleDialog.getByRole('button', { name: '確定する' })).toBeEnabled()
+    await staleSaveRequests.hold({ method: 'PUT', path: /^\/api\/records\/[^/]+\/draft$/ })
+    await staleFinalizeRequests.hold({ method: 'POST', path: /^\/api\/records\/[^/]+\/finalize$/ })
 
     // ロック → 別の利用者でログインする → 医師B（dev-nurse。今は医師の職種）が認証する。
     // 帯1の［ロック］（手動のロック）。別のタブ（上の2つ）は、ロックを知らないまま前の画面が残る（共用の端末で起こりうる）。
@@ -335,8 +346,6 @@ test('NFR-012 の3・HZ-102：医師Aが下書きを書いたままロックし�
     await expect(page.getByRole('form', { name: 'ログイン' })).toBeVisible()
     await loginByScreen(page, 'dev-nurse', { exact: true })
     await expect(page.getByRole('banner')).toContainText('医師')
-    staleSaveRequests.release()
-    staleFinalizeRequests.release()
 
     // Bが同じ受付の診察画面を開く：Aの下書きは読めず（書いた医師がいることだけ分かる）、Bが書くと別の記録になる。
     await openExam(page, visit)
@@ -348,27 +357,37 @@ test('NFR-012 の3・HZ-102：医師Aが下書きを書いたままロックし�
     expect(recordsForB.otherDrafts.map((d) => d.recordId)).toEqual([draftOfA.recordId])
     expect(JSON.stringify(recordsForB)).not.toContain('Aの訴え')
 
-    // ① Aの画面（残っていたタブ）が、今のセッション（B）のまま保存する：403 not-draft-author で断られ、読むだけになる。
+    // 終わった前の医師のタブ：ログイン画面と「利用者が替わった」の知らせだけで、Aの下書きもBの書き足しも残らない。
+    const expectEnded = async (stale: Page) => {
+      await expect(stale.getByRole('form', { name: 'ログイン' })).toBeVisible()
+      await expect(stale.getByRole('status')).toHaveCount(1)
+      await expect(stale.getByRole('status')).toContainText('別のタブで別の利用者がログインし、この画面は終わり、保存していない入力は消えました。')
+      await expect(stale.getByLabel('S（患者の訴え）')).toHaveCount(0)
+      await expect(stale.locator('body')).not.toContainText(/Aの訴え|Bが書き足した訴え/)
+    }
+
+    // ① Aの画面（残っていたタブ）が、今のセッション（B）のまま保存する：画面の利用者（A）と違うので断られ、ログイン画面で終わる。
     const saves: number[] = []
     staleSave.on('response', (r) => {
       if (r.request().method() === 'PUT' && /\/api\/records\/[^/]+\/draft$/.test(new URL(r.url()).pathname)) saves.push(r.status())
     })
     await staleSave.getByLabel('S（患者の訴え）').fill('Bが書き足した訴え')
     await staleSave.getByLabel('S（患者の訴え）').blur()
-    await expect(staleSave.getByText(/この下書きは別の利用者のものなので、保存・確定できません/)).toBeVisible()
-    expect(saves).toEqual([403])
-    await expectReadOnly(staleSave)
+    await expectEnded(staleSave)
+    expect(saves).toEqual([401])
+    staleSaveRequests.release()
 
-    // ② 別の残っていたタブで、確定する：403 で断られ、版はできず、読むだけになる。
+    // ② 別の残っていたタブで、確定する：同じく断られ、版はできず、ログイン画面で終わる。
     const finalizes: number[] = []
     staleFinalize.on('response', (r) => {
       if (r.request().method() === 'POST' && /\/api\/records\/[^/]+\/finalize$/.test(new URL(r.url()).pathname)) finalizes.push(r.status())
     })
-    await staleFinalize.getByRole('button', { name: '内容を確かめて確定する' }).click()
-    await staleFinalize.getByRole('dialog', { name: '記録を確定する' }).getByRole('button', { name: '確定する' }).click()
-    await expect(staleFinalize.getByText(/この下書きは別の利用者のものなので、保存・確定できません/)).toBeVisible()
-    expect(finalizes).toEqual([403])
-    await expectReadOnly(staleFinalize)
+    await staleDialog.getByRole('button', { name: '確定する' }).click()
+    await expectEnded(staleFinalize)
+    expect(finalizes).toEqual([401])
+    staleFinalizeRequests.release()
+    // Bのタブは、そのまま使える（Bのセッションは終わっていない）。
+    await expect(page.getByRole('form', { name: 'ログイン' })).toHaveCount(0)
 
     // Aの下書きは変わらず、版はできず、受付は診察中のまま（Bの側から見ても、Aの側から見ても）。
     expect((await recordsOf(page, visit.encounterId)).finalizedVersions).toHaveLength(0)
