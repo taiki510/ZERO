@@ -61,7 +61,47 @@ describe('documents.md 20.13・HZ-006：応答の紙が、窓で確かめた患�
   })
 })
 
+/** 刷る内容の区画（4欄と、そのほかに紙に刷られる中身）。 */
+const contentOf = (d: HTMLElement) => squeeze(within(d).getByRole('region', { name: '刷る内容' }).textContent)
+
+describe('documents.md 7.4.3・20.11：4欄のほかに紙に刷られる中身も、刷る前に窓で見える', () => {
+  it('栄養指導の記録：指導の時間と形が、「刷る内容」の区画の中、S の前に出る（紙には「指導の時間」「指導の形」が刷られる）', async () => {
+    const { d } = await open([record('r-n', { recordType: 'nutrition_guidance' })], 'r-n')
+    expect(contentOf(d)).toMatch(/時間30分個別.*r-nの訴え/)
+    expect(contentOf(d)).not.toContain('追記した元の記録')
+  })
+
+  it('追記：追記した元の記録の版が出る。時間と形は出ない', async () => {
+    const { d } = await open([record('r-1'), record('a-1', { recordType: 'physician_addendum', of: 'r-1' })], 'a-1')
+    expect(contentOf(d)).toMatch(/追記した元の記録第1版.*a-1の訴え/)
+    expect(contentOf(d)).not.toContain('時間')
+  })
+
+  it('診察の記録：どちらも出ない', async () => {
+    const { d } = await open([record('r-1')])
+    expect(contentOf(d)).not.toMatch(/時間|追記した元の記録/)
+  })
+})
+
 describe('documents.md 20.11：窓が読む版', () => {
+  it.each([
+    ['別の患者の版', { patientId: 'p-2' }],
+    ['別の記録の版', { recordId: 'r-9' }],
+    ['別の版', { versionId: 'r-1-v9' }],
+  ])('%s が返ったら、中身も目的も出さず、［印刷する］を押せない', async (_, over) => {
+    const server = start([record('r-1')])
+    await openHistory(p1)
+    await openVersion('r-1', 1)
+    const good = (await (await server.fetch('/api/records/r-1/versions/r-1-v1')).json()) as Json
+    server.versionRead = () => json({ ...good, ...over, subjective: '違う版の訴え' })
+    fireEvent.click(entry()!)
+    await waitText('この版を読み込めませんでした。開いている患者の記録ではありません。')
+    const d = printDialog()!
+    expect(plain(d)).not.toContain('違う版の訴え')
+    expect(within(d).queryAllByRole('radio')).toHaveLength(0)
+    expect(pressable(runButton(d))).toBe(false)
+  })
+
   it('窓を開くときに版を読み直し、開いた後に付いた取消の印（別の患者の値）を、押す前に出す。後ろの版の表示も同じ中身になる', async () => {
     const server = start([record('r-1', { versions: [version('今', { quotations: [labQuote('a', 'HbA1c', '7.4')] })] })])
     await openHistory(p1)

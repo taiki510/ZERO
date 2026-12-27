@@ -496,6 +496,8 @@ export type VersionContent = Soap &
     readonly recordId: string
     /** 栄養指導の時間と形（ほかの記録では null）。 */
     readonly guidance: Guidance | null
+    /** 追記した元の記録の版の番号（追記だけ。版の印刷の窓が使う。documents.md 20.11）。ほかの記録と、応答にないときは null。 */
+    readonly addendumOfVersionNumber: number | null
     /** 確定の後に変わった患者の登録の項目（医師の読みだけにある。ほかの職種の読みでは null）。 */
     readonly demographicsChanged: { readonly name: boolean; readonly birthDate: boolean } | null
   }
@@ -507,6 +509,7 @@ export function fetchVersion(recordId: string, versionId: string, accessReason: 
   return call('GET', `/api/records/${encodeURIComponent(recordId)}/versions/${encodeURIComponent(versionId)}${reasonQuery(accessReason)}`, (v) => {
     const r = rec(v)
     const changed = r.patientDemographicsChanged
+    const base = typeof r.addendumOf === 'object' && r.addendumOf !== null ? (r.addendumOf as Record<string, unknown>).versionNumber : null
     return {
       ...soap(r),
       ...versionRow(r),
@@ -514,6 +517,7 @@ export function fetchVersion(recordId: string, versionId: string, accessReason: 
       patientId: str(r.patientId, '患者ID'),
       recordId: str(r.recordId, '記録ID'),
       guidance: r.recordType === 'nutrition_guidance' ? parseGuidance(r) : null,
+      addendumOfVersionNumber: typeof base === 'number' ? base : null,
       demographicsChanged: Array.isArray(changed) ? { name: changed.includes('name'), birthDate: changed.includes('birth_date') } : null,
     }
   })

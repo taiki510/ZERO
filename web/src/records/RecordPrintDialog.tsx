@@ -7,6 +7,7 @@ import { useContext, useEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { fieldLabels as nutritionFieldLabels } from '../nutritionRecords/draftEdit'
+import { formText, minutesText } from '../nutritionRecords/text'
 import { ForbiddenError, staffName, type AccessReason, type ApiResult, type PatientDetail } from '../patients/api'
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
@@ -251,7 +252,7 @@ export function RecordPrintDialog({ patient, recordId, versionId, versionNumber,
           sex={sexLabels[patient.sex]}
         />
         {shown !== null && <Target shown={shown} />}
-        {doubtful.length > 0 && <p className={styles.before}>{beforePrintText(doubtful)}</p>}
+        {doubtful.length > 0 && <p className={`${styles.caution} ${styles.before}`}>{beforePrintText(doubtful)}</p>}
         <Outcome phase={phase} message={message} boxRef={noticeRef} openResult={openResult} onAgain={again} onReread={() => void load(null)} />
         {phase.kind === 'loading' && <p role="status">版を読み込んでいます…</p>}
         {shown !== null && phase.kind !== 'loading' && (
@@ -303,8 +304,9 @@ async function readShown(recordId: string, versionId: string, patient: PatientDe
   const content = one.value
   if (value.patientId !== patient.patientId || value.recordId !== recordId || content.patientId !== patient.patientId || content.recordId !== recordId || content.versionId !== versionId)
     return `${LOAD_FAILED}開いている患者の記録ではありません。`
-  // 刷る前に知らせる項目が応答にないときは、「知らせることがない」と読ませずに止める
-  const told = content.demographicsChanged !== null && content.quotations.every((q) => q.sourceKind !== 'lab_result' || q.sameSpecimenUnlinkExists !== null)
+  // 刷る前に知らせる項目・紙に刷られる項目が応答にないときは、「ない」と読ませずに止める
+  const whole = (value.recordType !== 'nutrition_guidance' || content.guidance !== null) && (value.recordType !== 'physician_addendum' || content.addendumOfVersionNumber !== null)
+  const told = whole && content.demographicsChanged !== null && content.quotations.every((q) => q.sourceKind !== 'lab_result' || q.sameSpecimenUnlinkExists !== null)
   if (value.encounterId === null || value.recordType === null || value.liveAddendumCount === null || !told) return LOAD_FAILED
   return { list: value, content, encounterId: value.encounterId, recordType: value.recordType, liveAddendumCount: value.liveAddendumCount }
 }
@@ -433,11 +435,18 @@ function PrintContent({ shown, checked, locked, onCheck, openResult }: { shown: 
   return (
     <div className={styles.content}>
       {facts.length > 0 && (
-        <ul className={styles.facts}>
+        <ul className={`${styles.caution} ${styles.facts}`}>
           {facts.map((t) => (
             <li key={t}>{t}</li>
           ))}
         </ul>
+      )}
+      {/* 4欄のほかに紙に刷られる中身（documents.md 7.4.3）。刷る医師は書き手でないことがあるので、窓で見てから刷れるようにする */}
+      {content.addendumOfVersionNumber !== null && <p>追記した元の記録　第{content.addendumOfVersionNumber}版</p>}
+      {content.guidance !== null && (
+        <p>
+          時間 {minutesText(content.guidance.guidanceMinutes)}　{formText(content.guidance.guidanceForm)}
+        </p>
       )}
       <SoapView
         soap={content}

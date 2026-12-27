@@ -1,7 +1,8 @@
 // 取消の知らせ・確かめの窓に出す、その結果を載せた文書・記録の版（#550 の E1 の画面の設計の追記、documents.md 23節）の、実装者の試験。架空のデータだけ。
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PatientsEnvContext } from '../patients/env'
+import { held, json, nav, openHistory, p1, p2, record, settle, start } from '../records/recordPrintKit.test'
 import { LabPendingScreen, type OpenPatientHistory } from './LabPendingScreen'
 
 type Json = Record<string, unknown>
@@ -109,5 +110,57 @@ describe('#550 E1 documents.md 23節：読めない並びと、患者を開く�
     const [el] = await show(over, opened)
     fireEvent.click(within(el!).getByRole('button', { name: '患者を開いて過去の記録を見る', hidden: true }))
     expect(opened).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ patientId: 'p-1', name: '架空　太郎', withVoided }))
+  })
+})
+
+describe('#550 E1 documents.md 20.10：紙が外に出た事実だけを太字にする', () => {
+  const strongOf = (line: HTMLElement) => [...line.querySelectorAll('strong')].map((x) => squeeze(x.textContent))
+  const copy = { purpose: 'referral', lastPrintedOn: '2026-12-18' }
+  it.each([
+    ['渡して、写しも刷った文書：2つとも太字', { documentVersions: [doc({ copies: [copy] })] }, ['患者に渡した（最後2026/12/17）', '写しを刷った（紹介・情報提供最後2026/12/18）']],
+    ['写しを刷った記録', { recordVersions: [rec()] }, ['写しを刷った（紹介・情報提供最後2026/12/18）']],
+    ['残っている報告の、写しを刷った記録', { remaining: [remaining({ recordVersions: [rec()] })] }, ['写しを刷った（紹介・情報提供最後2026/12/18）']],
+    ['渡すために刷っただけの文書：太字にしない', { documentVersions: [doc({ handedOver: false, lastHandedOverOn: null })] }, []],
+  ] as [string, Json, string[]][])('%s', async (_, over, strong) => {
+    for (const area of await show(over)) {
+      expect(strongOf(lineOf(area))).toEqual(strong)
+      expect(squeeze(lineOf(area).textContent)).toContain('確定架空一郎')
+    }
+  })
+})
+
+describe('#550 E1 UI-7-6：［患者を開いて過去の記録を見る］の後のフォーカス', () => {
+  async function press() {
+    const server = start([record('r-1'), record('r-2', { patient: p2, encounterId: 'enc-2' })])
+    const list = { totalCount: 0, urgentCount: 0, highlightAfterDays: null, highlightAfterDaysSource: 'default', items: [], unlinkNotices: [{ ...notice({ recordVersions: [rec()] }), ...p2 }], blockedCorrectionNotices: [] }
+    server.extra = (c) =>
+      c.path === '/api/lab-reviews/pending/count' ? json({ mine: 0, all: 0, reviewerInactive: 0, unlinkNotices: 1, blockedCorrectionNotices: 0 }) : c.path === '/api/lab-reviews/pending' ? json(list) : undefined
+    await openHistory(p1)
+    fireEvent.click(nav().getByRole('button', { name: /^知らせ/ }))
+    const button = await screen.findByRole('button', { name: '患者を開いて過去の記録を見る' })
+    const wait = held()
+    server.detailRead = (id) => (id === p2.patientId ? wait.reply() : undefined)
+    button.focus()
+    fireEvent.click(button)
+    await waitFor(() => expect(wait.waiting()).toBe(1))
+    return { open: () => wait.release(server.detail(p2)) }
+  }
+  const heading = () => screen.findByRole('heading', { level: 1, name: new RegExp(`過去の記録：${p2.name}`) })
+
+  it('押したボタンは画面と一緒に消えるので、「過去の記録：…」の見出しに移す（body に落とさない）', async () => {
+    const { open } = await press()
+    await open()
+    const h = await heading()
+    await waitFor(() => expect(document.activeElement).toBe(h))
+  })
+
+  it('待つ間に別の所へ移っていたら、奪わない', async () => {
+    const { open } = await press()
+    const elsewhere = nav().getByRole('button', { name: /患者を探す/ })
+    elsewhere.focus()
+    await open()
+    await heading()
+    await settle()
+    expect(document.activeElement).toBe(elsewhere)
   })
 })

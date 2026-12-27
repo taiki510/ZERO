@@ -346,7 +346,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 未読の一覧を開いた回。一覧を出したまま左の列の［栄養指導の記録・未読］をもう一度押したときも、読み直す。 */
   const [nutritionUnreadVisit, setNutritionUnreadVisit] = useState(0)
   /** 過去の記録を、種類で絞って開く（［過去の栄養指導をすべて見る］）。左の列から開いたら絞らない。 */
-  const [historyFilter, setHistoryFilter] = useState<{ filter: HistoryFilter; n: number }>({ filter: noHistoryFilter, n: 0 })
+  const [historyFilter, setHistoryFilter] = useState<{ filter: HistoryFilter; n: number; /** 移ったらフォーカスを見出しに置く（押したボタンが前の画面と一緒に消える入口。UI-7-6）。 */ toHeading?: true }>({ filter: noHistoryFilter, n: 0 })
   const [searchFocus, setSearchFocus] = useState(0)
   const [patientDirty, setPatientDirty] = useState(false)
   /** 節I（保険・資格確認）のダイアログ（取り消すの理由）に、保存していない入力があるか（insurance.md 13.6節。UI-3-8）。 */
@@ -1172,7 +1172,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     guard(() => {
       void openPatient(target.patientId, target.identity).then((ok) => {
         if (!ok) return
-        setHistoryFilter((h) => ({ filter: { ...noHistoryFilter, includeVoided: target.withVoided }, n: h.n + 1 }))
+        setHistoryFilter((h) => ({ filter: { ...noHistoryFilter, includeVoided: target.withVoided }, n: h.n + 1, toHeading: true }))
         setView('history')
       })
     }, `${target.name}さん`)
@@ -1761,14 +1761,21 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
 
   /** ［この知らせを閉じる］：押したボタンは知らせと一緒に消えるので、今出ている画面の見出しに移す（UI-7-6）。どの画面でも出る知らせなので、見出しは本体から探す。 */
   const mainRef = useRef<HTMLElement>(null)
-  const closeLate = (clear: () => void) => {
+  const focusMainHeading = () => {
     const target = mainRef.current?.querySelector<HTMLElement>('h1, h2') ?? mainRef.current
-    if (target != null) {
-      if (!target.hasAttribute('tabindex')) target.tabIndex = -1
-      target.focus()
-    }
+    if (target == null) return
+    if (!target.hasAttribute('tabindex')) target.tabIndex = -1
+    target.focus()
+  }
+  const closeLate = (clear: () => void) => {
+    focusMainHeading()
     clear()
   }
+  // 取消の知らせから過去の記録へ移った後。待つ間に別の所へ移っていたら奪わない。
+  useEffect(() => {
+    if (view !== 'history' || historyFilter.toHeading !== true) return
+    if (document.activeElement === null || document.activeElement === document.body) focusMainHeading()
+  }, [view, historyFilter])
   /** 刷った患者を出しているかは、描くときに見る（知らせを出した後に別の患者へ移っても、今の患者の結果と読ませない。HZ-006）。 */
   const printLateText =
     printLate === null
@@ -2059,10 +2066,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {slipLate} <Button onClick={() => closeLate(() => setSlipLate(null))}>この知らせを閉じる</Button>
               </Notice>
             )}
+            {/* 押したボタンは、記録と版の一覧の下（面を送った先）にある。面の上に留めて、送った所からも見えるようにする（UI-4-7）。書いている欄からフォーカスは奪わない */}
             {printLateText !== null && (
-              <Notice kind="warning">
-                {printLateText} <Button onClick={() => closeLate(() => setPrintLate(null))}>この知らせを閉じる</Button>
-              </Notice>
+              <div className={styles.lateNotice}>
+                <Notice kind="warning">
+                  {printLateText} <Button onClick={() => closeLate(() => setPrintLate(null))}>この知らせを閉じる</Button>
+                </Notice>
+              </div>
             )}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
             {view === 'reception' &&

@@ -338,3 +338,72 @@ test('DOC-V29：記録の訂正の理由の欄（診察の記録・追記・栄�
   await doctor.close()
   await dietitian.close()
 })
+
+// ここから下は、PR #1282 の画面の確認（U1・U3）の直しに、実装者が足した試験。
+test('DOC-V21・V26：刷る前の知らせの1行が注意の形（破線の枠と地の色）で出る。窓を閉じた後に届いた印刷の結果の知らせが、同じ患者の過去の記録を下へ送った所から見え、フォーカスを奪わない（1366×768 と 1366×660）', async ({ browser, page }) => {
+  await sameDay(page, 120_000)
+  const clerk = await staffPage(browser, 'dev-clerk')
+  const doctor = await staffPage(browser, 'dev-doctor')
+  const m = doctor.page
+  const v = await prepareLongPatient(clerk.page)
+  await clerk.close()
+  await startExamination(m, v)
+  const many = (what: string) => `${what}の長い文。`.repeat(80)
+  const r = await finalizePhysician(m, v, { subjective: many('訴え'), objective: many('所見'), assessment: many('評価'), plan: many('計画') })
+  await m.route(new RegExp(`/api/records/${r.recordId}/versions/${r.versionId}(\\?|$)`), async (route) => {
+    const response = await route.fetch()
+    const quotation = {
+      quotationId: crypto.randomUUID(), section: 'objective', position: 1, sourceKind: 'lab_result', sourceId: crypto.randomUUID(), itemName: 'HbA1c', value: '7.4', unit: '%', measuredAt: null, collectedOn: '2026-11-20', recordedBy: null, sourceName: '架空検査センター',
+      reportId: crypto.randomUUID(), linkNo: 1, preinterviewId: null, preinterviewVersionId: null, preinterviewEncounterId: null, standardKind: null, sameEncounter: null, quotedAt: '2026-12-10T01:00:00Z', sourceState: 'current', blockedCorrection: false, currentSourceId: null, sameSpecimenUnlinkExists: true,
+    }
+    await route.fulfill({ response, json: { ...((await response.json()) as Json), quotations: [quotation] } })
+  })
+  for (const size of SIZES) {
+    const at = `${size.width}×${size.height} `
+    await m.setViewportSize(size)
+    await openVersion(m, v, r.recordId)
+    const dialog = await openWindow(m)
+    const line = dialog.getByText(/印刷の前に読む知らせが1件あります/)
+    await expect(line).toBeVisible()
+    const look = await line.evaluate((el) => {
+      const s = getComputedStyle(el)
+      return { border: [s.borderTopStyle, s.borderRightStyle, s.borderBottomStyle, s.borderLeftStyle], width: parseFloat(s.borderTopWidth), ground: s.backgroundColor, around: getComputedStyle(el.closest('[role="dialog"]')!).backgroundColor }
+    })
+    expect(look.border, `${at}知らせの1行に破線の枠がない`).toEqual(['dashed', 'dashed', 'dashed', 'dashed'])
+    expect(look.width).toBeGreaterThan(0)
+    expect(look.ground, `${at}知らせの1行に地の色がない`).not.toBe(look.around)
+    expect(look.ground).not.toBe('rgba(0, 0, 0, 0)')
+
+    // 応答（本物のサーバーの 201）を止めたまま窓を閉じ、同じ患者の過去の記録のまま受け取る
+    await choose(dialog, '紹介・情報提供')
+    let release: () => void = () => undefined
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    await m.route(/\/prints$/, async (route) => {
+      const response = await route.fetch()
+      await gate
+      await route.fulfill({ response })
+    })
+    const before = await prints(m)
+    const late = m.waitForResponse((x) => x.url().endsWith('/prints'))
+    await button(dialog, '印刷する').click()
+    await dialog.getByRole('button', { name: '閉じる', exact: true }).click()
+    await expect(m.getByRole('dialog')).toHaveCount(0)
+    const entry = button(main(m), 'この版を印刷する')
+    await expect(entry).toBeFocused()
+    expect(await main(m).evaluate((el) => el.scrollTop), `${at}場面：入口のボタンが、面を下へ送った先にない`).toBeGreaterThan(size.height)
+    release()
+    await late
+    const notice = m.getByText(/印刷の窓を閉じたため、記録の版の印刷の結果を画面に出しませんでした。/)
+    await expect(notice).toBeVisible()
+    await expectSeen(`${at}遅れた結果 `, [['知らせ', notice], ['［この知らせを閉じる］', button(main(m), 'この知らせを閉じる')], ['［この版を印刷する］', entry]])
+    await expect(entry).toBeFocused()
+    expect(await prints(m)).toBe(before)
+    // 面をさらに送っても見えたままで、閉じると消える
+    await main(m).evaluate((el) => el.scrollTo({ top: el.scrollHeight }))
+    await expectSeen(`${at}一番下まで送った後 `, [['知らせ', notice]])
+    await button(main(m), 'この知らせを閉じる').click()
+    await expect(notice).toHaveCount(0)
+    await m.unroute(/\/prints$/)
+  }
+  await doctor.close()
+})

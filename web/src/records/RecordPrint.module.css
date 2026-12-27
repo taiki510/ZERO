@@ -9,9 +9,19 @@
   margin: var(--zero-space-1) 0;
 }
 
-/* 印刷の前に読む知らせがあること：スクロールしない所に1行 */
-.before {
+/* 注意の形（破線の枠・淡い地・太字）：刷る前に読む事実 */
+.caution {
+  margin: 0;
+  padding: var(--zero-space-1) var(--zero-space-3);
+  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
+  border-radius: var(--zero-radius-control);
+  background: var(--zero-color-caution-subtle);
   font-weight: var(--zero-font-weight-bold);
+}
+
+/* 印刷の前に読む知らせがあること：スクロールしない所に1行。引用は開いた直後に見えないことがあり、手がかりはこの行だけになる */
+.before {
+  flex: none;
 }
 
 /* 断りの知らせが長いとき（引用が多い）は、この区画の中だけを送り、ボタンを窓の外へ押し出さない */
@@ -55,12 +65,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--zero-space-1);
-  margin: 0;
-  padding: var(--zero-space-1) var(--zero-space-3);
-  border: var(--zero-border-width-strong) dashed var(--zero-color-caution-border);
-  border-radius: var(--zero-radius-control);
-  background: var(--zero-color-caution-subtle);
-  font-weight: var(--zero-font-weight-bold);
   list-style: none;
 }
 

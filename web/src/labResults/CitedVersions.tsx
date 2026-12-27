@@ -1,4 +1,5 @@
 // 結び付けの取消の知らせ・確かめの窓に出す、その結果を載せた文書・記録の版の並び（documents.md 23節。#550 の画面の設計 2節）。
+import { Fragment } from 'react'
 import { Notice, StateLabel } from '../ui'
 import { citedLines, hasPrintedVoided, type CitedLine, type CitedVersions } from './citedVersions'
 import styles from './CitedVersions.module.css'
@@ -14,7 +15,13 @@ function Line({ line }: { line: CitedLine }) {
         </>
       )}
       {line.state}
-      {line.rest}
+      {line.by}
+      {line.facts.map((f, i) => (
+        <Fragment key={f.text}>
+          {i === 0 ? '　' : '。'}
+          {f.strong ? <strong>{f.text}</strong> : f.text}
+        </Fragment>
+      ))}
     </li>
   )
 }

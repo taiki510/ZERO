@@ -105,6 +105,8 @@ export function parseInvolvement(value: unknown): readonly string[] | null {
 
 const kindNames: Partial<Record<string, string>> = { care_plan: '療養計画書', referral: '紹介状', other: 'その他の文書' }
 
+export type Fact = { readonly text: string; readonly strong: boolean }
+
 /** 並びの1行。voided は「第N版」のすぐ後に取消の札を出す。group は並びの順（4 は畳む）。 */
 export type CitedLine = {
   readonly key: string
@@ -112,7 +114,10 @@ export type CitedLine = {
   readonly version: string
   readonly voided: boolean
   readonly state: string
-  readonly rest: string
+  /** 確定した職員、または下書きであること。 */
+  readonly by: string
+  /** 刷った・渡した事実。strong は、紙が外に出たこと（患者に渡した・写しを刷った）。訂正の連絡が要るかを決める事実なので太字で出す。 */
+  readonly facts: readonly Fact[]
   readonly group: 0 | 1 | 2 | 3 | 4
 }
 
@@ -123,20 +128,23 @@ function stateOf(v: VersionState): { voided: boolean; state: string } {
 }
 
 const copyText = (c: Copy): string => `写しを刷った（${purposeText(c.purpose)}　最後 ${formatDate(c.lastPrintedOn)}${c.myLastPrintedOn === null ? '' : `、あなたは ${formatDate(c.myLastPrintedOn)}`}）`
+const out = (text: string): Fact => ({ text, strong: true })
+const plain = (text: string): Fact => ({ text, strong: false })
 const finalizedText = (name: string | null): string => `　確定 ${name ?? '不明な職員'}`
 
 function documentLine(d: DocumentVersion): CitedLine {
   const head = { key: `document:${d.documentId}:${d.versionNumber}`, name: kindNames[d.kind] ?? `不明な種類の文書（${d.kind}）`, version: `第${d.versionNumber}版` }
-  if (d.draft) return { ...head, voided: false, state: '', rest: '　下書き（確定していません）', group: 3 }
+  if (d.draft) return { ...head, voided: false, state: '', by: '　下書き（確定していません）', facts: [], group: 3 }
   const facts = [
-    ...(d.handedOver ? [d.lastHandedOverOn === null ? '患者に渡した' : `患者に渡した（最後 ${formatDate(d.lastHandedOverOn)}）`] : d.handoutPrinted ? ['渡すために刷った'] : []),
-    ...d.copies.map(copyText),
-    ...(d.handedOver ? [] : d.handoutPrinted ? ['渡した記録はありません'] : d.copies.length > 0 ? ['患者に渡した記録はありません'] : []),
+    ...(d.handedOver ? [out(d.lastHandedOverOn === null ? '患者に渡した' : `患者に渡した（最後 ${formatDate(d.lastHandedOverOn)}）`)] : d.handoutPrinted ? [plain('渡すために刷った')] : []),
+    ...d.copies.map((c) => out(copyText(c))),
+    ...(d.handedOver ? [] : d.handoutPrinted ? [plain('渡した記録はありません')] : d.copies.length > 0 ? [plain('患者に渡した記録はありません')] : []),
   ]
   return {
     ...head,
     ...stateOf(d),
-    rest: `${finalizedText(d.finalizedBy)}${facts.length > 0 ? `　${facts.join('。')}` : ''}`,
+    by: finalizedText(d.finalizedBy),
+    facts,
     group: d.handedOver ? 0 : d.copies.length > 0 ? 1 : d.handoutPrinted ? 2 : 4,
   }
 }
@@ -147,7 +155,8 @@ function recordLine(r: RecordVersion): CitedLine {
     name: `${recordName(r.recordType)} ${formatDate(r.serviceDate)}`,
     version: `第${r.versionNumber}版`,
     ...stateOf(r),
-    rest: `${finalizedText(r.finalizedBy)}${r.copies.length > 0 ? `　${r.copies.map(copyText).join('。')}` : ''}`,
+    by: finalizedText(r.finalizedBy),
+    facts: r.copies.map((c) => out(copyText(c))),
     group: r.copies.length > 0 ? 1 : 4,
   }
 }
