@@ -4,7 +4,7 @@ import { staffName, type StaffRef } from '../patients/api'
 import { Button, Mark, Notice, StateLabel, TextArea, TextField } from '../ui'
 import { formatDateTime, formatTime } from '../ui/format'
 import type { Confirmation, Presence, Questionnaire, Unlinked } from './api'
-import { differenceOf, emptyValue, fieldError, isAnswered, type Orphan, type Field, type FieldValue, type HistoryView } from './fields'
+import { differenceOf, emptyValue, fieldError, isAnswered, saveOnEnter, type Orphan, type Field, type FieldValue, type HistoryView } from './fields'
 import styles from './questionnaire.module.css'
 import {
   cannotSaveItemNote, changeLine, changeReason, changeWayText, confirmerText, imageKindText, lastChange, lastChangeText, linesOf, presenceText, removalText, sameStaff, stateText, unanswered, valueText, versionOf, type Difference, type Line,
@@ -227,12 +227,7 @@ export function EntryField({ field, value, saved, notes, disabled, onChange, onS
   onSave: () => void
 }) {
   const error = fieldError(field, value)
-  // 1行の欄の Enter で保存する。日本語の変換を決める Enter では保存しない（17.12）
-  const enter = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key !== 'Enter' || e.nativeEvent.isComposing || e.keyCode === 229) return
-    e.preventDefault()
-    onSave()
-  }
+  const enter = (e: KeyboardEvent<HTMLInputElement>) => saveOnEnter(e, onSave)
   const under = (
     <>
       {saved !== null && <p className={styles.saved}>今保存されている内容：{saved}</p>}

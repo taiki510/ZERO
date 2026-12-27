@@ -459,7 +459,7 @@ function expectWithinTarget(scene: SceneCount, k: string): void {
   expect(scene.screenChanges, `${k} の画面の移り変わり`).toBeLessThanOrEqual(target.screenChanges)
 }
 
-test('V-QI-10（K-29・K-30・K-31。画像1枚の問診）：受付一覧から、添付して主訴を書き写すまで4手、確認済みにするまで5手（どちらも画面の移り変わり1回）。診察を始めた医師は、操作なしでアレルギーと服用中の薬の申告が読め、画像は2手で開いて閉じる', async ({ browser, page }) => {
+test('V-QI-10（K-29・K-30・K-31。画像1枚の問診）：受付一覧から、添付して主訴を書き写すまで4手、確認済みにするまで5手（どちらも画面の移り変わり1回）。診察を始めた医師は、操作なしでアレルギーと服用中の薬の申告（この場面ではどちらも「未入力」）が読め、画像は2手で開いて閉じる', async ({ browser, page }) => {
   await sameDay(page, 300_000)
   await prepareItems(browser)
   const clerk = await staffPage(browser, 'dev-clerk')
@@ -527,6 +527,8 @@ test('V-QI-10（K-29・K-30・K-31。画像1枚の問診）：受付一覧から
         await expectWhole(item, `${size.width}×${size.height}：${label}`)
         await expectOnTop(item, `${size.width}×${size.height}：${label}`)
       }
+      // 書き写したのは主訴だけ。答えのない項目が、空欄や「なし」でなく「未入力」と読める（問診を見ていないのに「なし」と受け取らせない）
+      await expect(term.locator('xpath=following-sibling::dd[1]'), `${size.width}×${size.height}：${label} の値`).toHaveText('未入力')
     }
   }
   const reading = caseMeter(d)

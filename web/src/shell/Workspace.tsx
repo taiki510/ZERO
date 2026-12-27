@@ -89,6 +89,7 @@ import { NutritionUnreadScreen, type OpenNutritionRecord } from '../nutritionRec
 import { NutritionRequestScreen } from '../nutritionRequests/NutritionRequestScreen'
 import { QuestionnaireItemsScreen } from '../questionnaires/QuestionnaireItemsScreen'
 import { QuestionnaireScreen } from '../questionnaires/QuestionnaireScreen'
+import { lostOnLockText } from '../questionnaires/text'
 import { NutritionWorklistScreen, type OpenNutritionRequest } from '../nutritionRequests/NutritionWorklistScreen'
 
 type Props = {
@@ -99,6 +100,10 @@ type Props = {
   /** 403 を受けた：セッションを問い直し、ロック中ならロック画面に移す（UI-6-6）。 */
   onForbidden?: () => void
   onPatientChange?: (patient: PatientRef | null) => void
+  /** 問診の画面の保存していない入力が、同じ利用者のロックで消えた後か（questionnaire-intake.md 17.16 の Q3）。 */
+  questionnaireLost?: boolean
+  /** 問診の画面に、保存していない入力があるか（ロックで消えたことを、解いた後に知らせるため）。 */
+  onQuestionnaireDirtyChange?: (dirty: boolean) => void
   /** 帯1の「ロック」（UI-2-3）。自動ロックと同じ経路で、サーバーにロックを知らせてロック画面に移す（App が行う）。 */
   onLock: () => void
   /**
@@ -282,7 +287,7 @@ function landingView(roles: readonly string[], can: (permission: string) => bool
 /** 画面 TP（記録のテンプレート）を出す権限：使う場所（医師の記録・予診の聞き取り・栄養指導の記録）のどれかを書けること。 */
 const templatePermissionOf = (permissions: readonly string[]): string => [PERM.recordWrite, PERM.preinterviewInterview].find((p) => permissions.includes(p)) ?? PERM.nutrition
 
-export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, onLock, onLogout }: Props) {
+export function Workspace({ session, patient, onUnauthorized, onForbidden, onPatientChange, questionnaireLost = false, onQuestionnaireDirtyChange, onLock, onLogout }: Props) {
   const can = useCallback((p: string) => session.permissions.includes(p), [session.permissions])
   // 覚えていた患者を開き直すとき（ロックを解いた後など）は、今のまま基本情報（3.5 の例外）
   const [view, setViewOnly] = useState<View>(() => (patient !== null ? 'patient' : landingView(session.roles, (p) => session.permissions.includes(p))))
@@ -290,7 +295,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   const [labSearched, setLabSearched] = useState<SearchedPatient | null>(null)
   /** 結び付けた後に一覧（LM1）に出す知らせ。 */
   const [labLinked, setLabLinked] = useState<LinkedNotice | null>(null)
+  /** ロックで問診の書きかけが消えた知らせ。問診を開いた・別の患者を開いた・患者を閉じたら消す（時間では消さない。UI-4-7）。 */
+  const [lostNotice, setLostNotice] = useState(questionnaireLost)
   const setView = useCallback((next: View) => {
+    if (next === 'questionnaire') setLostNotice(false)
     if (!labMatchingViews.includes(next)) {
       setLabSearched(null)
       setLabLinked(null)
@@ -381,6 +389,13 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
   /** 問診（画面Q。questionnaire-intake.md 17節）で開いている受付。帯2の患者の受付だけ。別の患者を開いたら閉じる。 */
   const [questionnaire, setQuestionnaire] = useState<{ encounterId: string; patientId: PatientId } | null>(null)
   const [questionnaireDirty, setQuestionnaireDirty] = useState(false)
+  const reportQuestionnaireDirty = useCallback(
+    (dirty: boolean) => {
+      setQuestionnaireDirty(dirty)
+      onQuestionnaireDirtyChange?.(dirty)
+    },
+    [onQuestionnaireDirtyChange],
+  )
   /** 左の列の「問診（未確認）」に出す確認の状態。問診を読んでいる画面（画面Q・診察画面）が知らせ、離れたら消す（古い状態を残さない）。 */
   const [questionnaireStatus, setQuestionnaireStatus] = useState<string | null>(null)
   /**
@@ -588,6 +603,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
     setOpening(null)
     setOpened(null)
     setBannerNotice(null)
+    setLostNotice(false)
     keepEncounterScreens(null)
     setNutritionOpen(null)
     setNutritionRecord(null)
@@ -635,7 +651,10 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
         endReasons()
         setOpenError(null)
         setOpened((previous) => {
-          if (previous === null || previous.ref.patientId !== result.detail.patientId) setBannerNotice(`${SWITCHED}：${result.detail.name}`)
+          if (previous === null || previous.ref.patientId !== result.detail.patientId) {
+            setBannerNotice(`${SWITCHED}：${result.detail.name}`)
+            setLostNotice(false)
+          }
           return { ref: { patientId: result.detail.patientId, accessReason: reason }, detail: result.detail, token }
         })
         // 開き直したら、受付の画面は、これから開く受付のものだけを残す（受付を名指ししない開き方なら全部捨てる。同じ患者の開き直しでも）。
@@ -2035,6 +2054,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                 {slipLate} <Button onClick={closeSlipLate}>この知らせを閉じる</Button>
               </Notice>
             )}
+            {lostNotice && <Notice kind="warning">{lostOnLockText}</Notice>}
             {view === 'home' && <SystemStatusPanel onUnauthorized={onUnauthorized} />}
             {view === 'reception' &&
               (can(PERM.reception) ? (
@@ -2475,7 +2495,7 @@ export function Workspace({ session, patient, onUnauthorized, onForbidden, onPat
                   fromNutrition={!questionnaireHere}
                   me={{ staffId: session.staffId, displayName: session.displayName }}
                   onBack={() => go(questionnaireHere ? 'reception' : 'nutritionList')}
-                  onDirtyChange={setQuestionnaireDirty}
+                  onDirtyChange={reportQuestionnaireDirty}
                   onStatus={setQuestionnaireStatus}
                 />
               ) : (
