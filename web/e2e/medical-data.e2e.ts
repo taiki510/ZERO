@@ -367,7 +367,7 @@ test('#1327・HZ-111：［レセコンで直した］の窓を開いている間
   await page.getByRole('dialog', { name: '中途データを送る' }).getByRole('button', { name: '中途データを送る' }).click()
   await expect(section(page).getByText(/^中途データを送りました/)).toBeFocused()
 
-  const other = async (user: string): Promise<Page> => {
+  const other = async (user: 'dev-dietitian' | 'dev-doctor'): Promise<Page> => {
     const context = await browser.newContext({ baseURL: new URL(page.url()).origin })
     const opened = await context.newPage()
     await opened.goto('/')
