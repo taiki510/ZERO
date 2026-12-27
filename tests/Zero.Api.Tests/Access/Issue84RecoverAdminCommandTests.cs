@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Access;
 /// どのコマンドにも共通の決まり（監査、理由、別の医療機関、途中で止まる）は Issue84OperatorCommandCommonTests が見る。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84RecoverAdminCommandTests : Issue84OperatorTestBase
 {
     // ---- 入れなくなった管理者を戻す ----

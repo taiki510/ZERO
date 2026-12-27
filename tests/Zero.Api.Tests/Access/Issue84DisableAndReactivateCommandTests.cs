@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Access;
 /// 戻した医師が書きかけの記録を確定できること（SA-44 の本体）は Records の Issue84ReactivatedPhysicianRecordTests が見る。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84DisableAndReactivateCommandTests : Issue84OperatorTestBase
 {
     // ---- 無効にする（SA-43） ----

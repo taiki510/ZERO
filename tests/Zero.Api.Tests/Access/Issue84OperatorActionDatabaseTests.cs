@@ -15,7 +15,6 @@ namespace Zero.Api.Tests.Access;
 /// どれも、まず正しい行が通ることを対照にして、1つずつ崩し、拒まれた理由（SQLSTATE）まで見る。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84OperatorActionDatabaseTests : Issue84OperatorTestBase
 {
     private const string Check = PostgresErrorCodes.CheckViolation;

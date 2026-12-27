@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.TenantExport;
 /// 並びを乱数で変えた後の往復は、Access の Issue84OperatorCommandOrderTests が見る。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84OperatorCommandExportTests : Issue84OperatorTestBase
 {
     [Theory]

@@ -9,7 +9,6 @@ namespace Zero.Api.Tests.Access;
 /// 監査に system で残って番号と日時が出ること、理由と引数の形、別の医療機関が変わらないこと、途中で失敗したら何も残らないこと、職員の操作と1つずつになることを、コマンドごとに見る。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84OperatorCommandCommonTests : Issue84OperatorTestBase
 {
     /// <summary>通るはずのコマンド1つ。<see cref="Args"/> は理由の前まで。</summary>

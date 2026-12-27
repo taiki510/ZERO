@@ -15,7 +15,6 @@ namespace Zero.Api.Tests.Access;
 /// 最初の3つの試験は（医療機関、利用者ID）ごとの回数の制限（L2）に当たらない構成で、失敗のロックだけを見る。L2 は再起動の試験が既定の値で見る。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84UnlockUserCommandTests : Issue84OperatorTestBase
 {
     private const string Clinic = "192.0.2.10";

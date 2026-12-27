@@ -10,7 +10,6 @@ namespace Zero.Api.Tests.Records;
 /// docs/specs/staff-administration.md 4.1・12節・15節）。実装前の受入テスト。断る条件は Access の Issue84DisableAndReactivateCommandTests が見る。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 public sealed class Issue84ReactivatedPhysicianRecordTests : RecordsTestBase
 {
     [Fact]

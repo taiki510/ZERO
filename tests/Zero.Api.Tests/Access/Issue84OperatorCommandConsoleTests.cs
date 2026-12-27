@@ -7,7 +7,6 @@ namespace Zero.Api.Tests.Access;
 /// 標準エラーはプロセスに1つなので、ほかの試験と重ねずに動かす集まりに入れる。
 /// </summary>
 [Trait("Issue", "84")]
-[Trait("Status", "Pending")]
 [Collection(nameof(Issue307ConsoleCapture))]
 public sealed class Issue84OperatorCommandConsoleTests : Issue84OperatorTestBase
 {
