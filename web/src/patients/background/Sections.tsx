@@ -850,9 +850,11 @@ export function MedicalSectionView({
             )}
             {sectionBlock('medical_history', view.data.medicalHistory)}
             {sectionBlock('outside_medication', view.data.outsideMedications)}
-            <Button variant="quiet" onClick={() => (history === null ? void showHistory() : setHistory(null))}>
-              {history === null ? '履歴を表示' : '履歴を閉じる'}
-            </Button>
+            <div className={styles.footer}>
+              <Button variant="quiet" onClick={() => (history === null ? void showHistory() : setHistory(null))}>
+                {history === null ? '履歴を表示' : '履歴を閉じる'}
+              </Button>
+            </div>
             {history === 'loading' && <p role="status">履歴を読み込んでいます…</p>}
             {history === 'failed' && <Notice kind="error">履歴を読み込めませんでした（記録がないのではありません）。</Notice>}
             {Array.isArray(history) && <HistoryList items={history} groupLabel={(g) => sectionLabels[g as MedicalSection] ?? g} />}

@@ -531,3 +531,32 @@ test('#820（実装者が足した試験）：1366×768、今の住所が長い�
   const input = await form.getByRole('textbox', { name: '住所' }).boundingBox()
   expect((input?.width ?? 0) / (table?.width ?? 1)).toBeGreaterThan(0.4)
 })
+
+for (const size of sizes) {
+  test(`#820・UI-3-7（実装者が足した試験）：${size.width}×${size.height}、アレルギーを記録できる看護師で、分類ごとの状態の印（あり・なし（確認済み）・未確認）が全部見え、記録のボタンに隠れない`, async ({ page }) => {
+    await page.setViewportSize(size)
+    await servePatients(page)
+    await page.route(`**/api/patients/${plain.patientId}/allergies**`, (route) => {
+      const body = allergiesOf(plain)
+      const categories = body.categories as Json[]
+      categories[2] = { ...categories[2], status: 'none_confirmed', stateEventId: 's-3', noneConfirmation: { stateEventId: 's-3', confirmedAt: '2026-12-01T00:00:00Z', confirmedOn: '2026-12-01', source: 'self_report', confirmedBy: staff, lastCheckedOn: null } }
+      return reply(route, { status: 200, body })
+    })
+    await page.goto('/')
+    await loginByScreen(page, 'dev-nurse')
+    await openPatient(page, plain)
+    const card = page.getByRole('region', { name: /^アレルギー/ })
+    await expect(card.getByRole('button', { name: '＋食物のアレルギーを記録する' })).toBeVisible()
+    for (const [category, status] of [['薬', 'あり'], ['食物', '未確認（記録がありません）'], ['その他', 'なし（確認済み）']] as const) {
+      const row = card.getByRole('row').filter({ has: page.getByRole('rowheader', { name: category, exact: true }) })
+      const mark = row.getByText(status, { exact: true })
+      const button = row.getByRole('button', { name: `＋${category}のアレルギーを記録する` })
+      await button.scrollIntoViewIfNeeded()
+      await mark.scrollIntoViewIfNeeded()
+      await expectSeen([[`${category}の印`, mark]])
+      const [m, b] = [await mark.boundingBox(), await button.boundingBox()]
+      if (m === null || b === null) throw new Error('印かボタンの位置が測れない')
+      expect(m.x + m.width <= b.x || m.y + m.height <= b.y, `${category}の印とボタンが重なる`).toBe(true)
+    }
+  })
+}
