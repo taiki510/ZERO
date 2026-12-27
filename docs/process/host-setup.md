@@ -176,7 +176,7 @@ CI は GitHub のホストランナーで動く。公開リポジトリなので
 | --- | --- | --- |
 | 使用量が上限に近い（区切る） | 上限を超えた枠のリセット時刻の5分後まで。ただし1時間ごとに使用量を確かめ直し、上限を下回っていればその時点で再開する（手動のリセット、予定より早いリセット、上限の引き上げに備える）。待ちに入る前に、動いている全担当に「区切って終える」を送る（下の「使用量の段階」） | `ZERO_LOOP_RESET_MARGIN_SEC`（リセット後の余裕、既定 300）、`ZERO_LOOP_USAGE_RECHECK_SEC`（確かめ直す間隔、既定 3600） |
 | 使用量を測れない | 10分 | `ZERO_LOOP_UNKNOWN_WAIT_SEC`（既定 600） |
-| PMが「今は進められる作業がない」とした | 20分。ただし、1分ごとに担当を見て、担当が終わった・持ち時間を超えた・無言が続く・頼んだ成果の後も動いている・プッシュのないまま90分動いている、のどれかがあれば待ち終えて次の周を始める（#311） | `ZERO_LOOP_IDLE_WAIT_SEC`（既定 1200）、`ZERO_LOOP_AGENT_POLL_SEC`（担当を見る間隔、既定 60）、`ZERO_SUPERVISE_QUIET_SEC`（無言の目安、既定 1200）、`ZERO_SUPERVISE_AFTER_OUTPUT_SEC`（成果の後の目安、既定 900） |
+| PMが「今は進められる作業がない」とした | 20分。ただし、1分ごとに担当を見て、担当が終わった・持ち時間を超えた・無言が続く・頼んだ成果の後も動いている・プッシュのないまま90分動いている、のどれかがあれば待ち終えて次の周を始める（#311） | `ZERO_LOOP_IDLE_WAIT_SEC`（既定 1200）、`ZERO_LOOP_AGENT_POLL_SEC`（担当を見る間隔、既定 60）、`ZERO_SUPERVISE_QUIET_SEC`（無言の目安、既定 1200）、`ZERO_SUPERVISE_AFTER_OUTPUT_SEC`（成果の後の目安、既定 900）、`ZERO_SUPERVISE_END_HOOK_SEC`（終わりの検査中は無言・成果の後で起こさない長さ、既定 3600。#1037） |
 | 運転設定が「停止」 | 15分（Claude は起動しない）。動いている全担当に「区切って終える」を送る（猶予10分。過ぎても動いていれば止まる。#320） | `ZERO_LOOP_STOPPED_WAIT_SEC`（既定 900）、`ZERO_STOP_WRAPUP_GRACE_SEC`（区切りの猶予、既定 600） |
 | 監視役の緊急停止（`audit-stop`） | 15分（Claude は起動しない）。動いている全担当に短い猶予の「区切って終える」を送り、猶予の後も動いている担当を止める（#320） | `ZERO_LOOP_STOPPED_WAIT_SEC`（既定 900）、`ZERO_AUDIT_WRAPUP_GRACE_SEC`（区切りの猶予、既定 180） |
 | 運転設定を確かめられない（main を最新にできず、origin にも尋ねられない、または STATUS.md に運転設定の行がない。#169） | 10分（Claude は起動しない。手元の古い運転設定では判断しない） | `ZERO_LOOP_UNKNOWN_WAIT_SEC`（既定 600） |
@@ -435,7 +435,7 @@ Mac は、オーナー起点の変更（オーナーの指示をチケットに�
 - 担当（ADR-0025）の様子（`~/ZERO/scripts/agents.sh list --all`）。「中断」「時間切れ」「失敗」が続いていないか。Claude Code の更新で `--agent` の扱いが変わると、担当が起動直後に失敗する（`scripts/agents.sh show <ID>` のエラー出力で確かめる）。`.claude/worktrees/` に、動いていない担当の作業コピーが溜まっていないか（`~/ZERO/scripts/agents.sh prune` で消すものと残すものを出し、確かめてから `ZERO_AGENTS_MANUAL=1 ~/ZERO/scripts/agents.sh prune --run` で消す。#1267）
 - 監視役の記録（`tail -n 50 ~/.local/state/zero/audit.log`）。毎日「監視が終わりました」が出ているか
 - オーナーへの通知（手順13）。連続運転と監視役の記録に「オーナーへの通知を送れませんでした」が続いていないか、「ZERO_NTFY_TOPIC がない」が出ていないか（`journalctl -u zero-pm-loop.service --since today | grep オーナーへの通知`）
-- `docs/status/run-costs.md` の、サイクルの開始時と終了時の使用率。1サイクルの消費が上限の余裕（5時間枠25%、週間枠10%）を超えていたら、上限の既定値の見直しをPMに提案する
+- `docs/status/run-costs.md` の、サイクルの開始時と終了時の使用率。上限（どちらの枠も95%）に着いてから担当を止める98%までの余裕は3ポイント。終了時の使用率がどちらかの枠で98%を超えた周があれば、上限の既定値の見直しをPMに提案する
 - ディスクの使用量（`docker system df`。溜まっていたら `docker system prune`）
 - GitHub のトークンと Claude のトークンの有効期限。GitHub のトークンが `taiki510-agent` のものか（`gh api user --jq .login` が `taiki510-agent` を返すか）
 - Claude のトークンが、どのプロセスの環境にも入っていないか（`for p in $(pgrep -u "$USER"); do tr '\0' '\n' </proc/$p/environ 2>/dev/null | grep -q '^CLAUDE_CODE_OAUTH_TOKEN=' && echo "$p $(cat /proc/$p/comm)"; done`。何も出なければよい。出たら、そのプロセスの起動の仕方を見直す。ADR-0020）
