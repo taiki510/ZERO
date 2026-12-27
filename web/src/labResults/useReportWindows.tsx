@@ -46,6 +46,8 @@ type Args = {
   /** 診察画面で開いている受付（検査結果の画面では null）。 */
   visit: ExamVisit | null
   onReviewed?: () => void
+  /** 画面が開いた時に自分でフォーカスを置く見出し。職員が移った所ではないので、窓を閉じた後にここへ戻っていても、対応の欄へ移す。 */
+  arrivalRef?: RefObject<HTMLElement | null>
 }
 
 export type ReportWindows = {
@@ -76,7 +78,7 @@ function showFirstLine(lines: HTMLElement) {
   first.scrollIntoView?.({ block: 'nearest' })
 }
 
-export function useReportWindows({ patient, accessReason, table, detail, openReportId, reload, canConfirm, followUps, visit, onReviewed }: Args): ReportWindows {
+export function useReportWindows({ patient, accessReason, table, detail, openReportId, reload, canConfirm, followUps, visit, onReviewed, arrivalRef }: Args): ReportWindows {
   const [win, setWin] = useState<Window | null>(null)
   const [notice, setNotice] = useState<ReportNotice | null>(null)
   const [listNotice, setListNotice] = useState<ListNotice | null>(null)
@@ -118,7 +120,8 @@ export function useReportWindows({ patient, accessReason, table, detail, openRep
   useEffect(() => {
     if (!wantFocus.current || win !== null || table.kind === 'loading' || detail.kind === 'loading') return
     wantFocus.current = false
-    if (document.activeElement !== null && document.activeElement !== document.body) return
+    const active = document.activeElement
+    if (active !== null && active !== document.body && active !== arrivalRef?.current) return
     const lines = linesRef.current
     if (lines === null) rereadRef.current?.focus()
     else {

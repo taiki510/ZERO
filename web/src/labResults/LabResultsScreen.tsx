@@ -58,6 +58,7 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
     [initialReportId],
   )
   const { table, detail, openReportId, openReport, reload } = useLabResults(patient.patientId, undefined, choose, accessReason)
+  const headingRef = useRef<HTMLHeadingElement>(null)
   const { notice, listNotice: sideNotice, clearNotices, readOnly, openConfirm, followUp, rereadRef, windows } = useReportWindows({
     patient,
     accessReason,
@@ -69,12 +70,12 @@ export function LabResultsScreen({ patient, canConfirm, accessReason = null, ini
     followUps,
     visit: null,
     onReviewed,
+    arrivalRef: headingRef,
   })
 
   // 渡された報告が、もうこの患者の結果にない。職員が報告を選ぶまで出す（確認の後などの、結び付けが変わった知らせが出ていれば、重ねない）。
   const missing = initialReportId !== undefined && table.kind === 'ok' && openReportId === null && sideNotice === null && !table.table.reports.some((r) => r.reportId === initialReportId)
   const missingRef = useRef<HTMLDivElement>(null)
-  const headingRef = useRef<HTMLHeadingElement>(null)
   useEffect(() => {
     // 押したボタンは前の画面・読み直しの間に消えている。職員がこの画面の外の欄などへ移っていたら、動かさない（UI-7-6）
     // 見出しにあるのは、開いた時に下の効果が置いたもの（職員が移った所ではない）なので、知らせへ移す
