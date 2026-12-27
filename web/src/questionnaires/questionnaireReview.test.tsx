@@ -128,7 +128,7 @@ describe('HZ-625（コード M2）：保存し終えた古い申告が、「保�
       return Promise.reject(new TypeError('offline'))
     })
     save()
-    await screen.findByText(/保存できませんでした。入力は残っています。/)
+    await screen.findByText(/書き写しを保存できたか確かめられませんでした。入力は残っています。/)
     reread()
     await waitFor(() => expect(footButton('書き写しを保存する').disabled).toBe(true))
 

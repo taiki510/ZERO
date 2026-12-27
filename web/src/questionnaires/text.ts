@@ -208,6 +208,19 @@ export const operations: Record<Exclude<OperationName, 'save'>, OperationText> =
 export const unknownText = (name: keyof typeof operations): string => `${operations[name].unknown}［${operations[name].check}］を押してください（${operations[name].twice}）。`
 export const closedUnknownText = (name: keyof typeof operations): string => `${operations[name].unknown}［読み直す］を押して、今の状態を見てください。`
 
+// ---- 書き写しの保存の結果が分からないとき（17.11・17.17 の 3-C）。できた・できなかったと言い切らない ----
+
+const saveUnknown = '書き写しを保存できたか確かめられませんでした。入力は残っています。'
+export const saveUnknownText = `${saveUnknown}通信を確かめて、もう一度［書き写しを保存する］を押してください（二重には保存しません）。`
+/** 送り直しが断られ、今の状態も読めない。 */
+export const saveUnknownRereadText = `${saveUnknown}［読み直す］を押して、今の状態を見てください。`
+export const savePreviousText = '前の保存ができたかは、［読み直す］で確かめてください。'
+export const sameAsInputText = '今の内容は、あなたの入力と同じです。もう一度保存しなくてかまいません。'
+export const inputSavedText = '書き写しは保存されています。'
+export const overwrittenText = (entry: Entry) => `あなたの書き写しは保存されましたが、その後に別の職員（${staffName(entry.enteredBy)}）が書き写しを直しています（${formatTime(entry.enteredAt)}）。今の内容を見てください。`
+/** 保存していない書き写しがロックで消えた後に、業務の枠が出す。どの患者の問診かは書かない（17.16 の Q3）。 */
+export const lostOnLockText = '問診の画面に、保存していない入力がありました。画面のロックで消えています。問診を開き直して、直した内容が入っているか確かめてください。'
+
 // ---- 項目の設定が変わったとき（17.19 の6） ----
 
 export const typedAsText = (name: string) => `入力したときの名前：${name}`
