@@ -1,6 +1,6 @@
 // #822（段2-4 会計連携を器に載せ替える。リスクA：患者を見分ける表示＝会計連携・レセコンの受付・確かめの窓の患者の置き方と、会計に進める操作）の
 // 実装前の受入テスト。テスト担当が実装より先に、実装者とは独立に書いた。
-// 照らしたもの：#822 の受入条件と【画面の設計】のコメント（2〜6節・8節の「担当 qa」の行）、docs/specs/billing-link-m3-ui.md 3・4・14節、ui-guidelines.md（UI-5・6・7-6）、
+// 照らしたもの：#822 の受入条件と【画面の設計】のコメント（2〜6節・8節の「担当 qa」の行）と【画面の設計】追記（会計済み・符号14 の扱い）、docs/specs/billing-link-m3-ui.md 3・4・14節、ui-guidelines.md（UI-5・6・7-6）、
 // visual-design.md（VD-5-9）、PR #1067 の申し送り。
 // 試験の名前の頭の【回帰】は、載せ替えの前から通る試験（振る舞いを変えない約束の確かめ）。頭に付いていないものは、実装がないと落ちる。
 // 見えるか・重なるか・送っても残るかは jsdom では測れないので、web/e2e/billing-frame.e2e.ts に置いた。
@@ -216,6 +216,8 @@ function scene(o: Scene = {}) {
         if (method === 'POST') return json({ ...md(), ...o.mdAfter })
       }
       if (/^\/api\/billing-submissions\/[^/]+\/inquiries$/.test(url)) return (await scripted('POST inquiries')) ?? json(state)
+      // 同じ世代の送り直し（中途データの拒否・届かなかったの後）。台本のある試験だけが使う
+      if (/^\/api\/billing-submissions\/[^/]+\/resends$/.test(url)) return (await scripted('POST resends')) ?? new Response('', { status: 404 })
       if (/^\/api\/patients\/[^/]+\/receipt-system-link$/.test(url)) {
         const reply = await scripted(`${method} receipt-system-link`)
         if (reply !== null) return reply
@@ -279,6 +281,8 @@ afterEach(() => {
 
 // ---------------------------------------------------------------------------
 // 送らない検査の枠（4節の動作確認 R4。8節「『受理された後に』の文が、送れる状態でだけ出る」）
+// 順番の文を出すのは、次のすべてに当たるときだけ（#822 の【画面の設計】追記）：未送信・届かなかった・拒否・削除の後のどれか、止まる理由がない、会計済みでない、
+// 「すべてレセコンで入れる」案内（医師コードの拒否＝符号14 で、送った後に内容が変わっていないとき。#1309）を出していない。
 // ---------------------------------------------------------------------------
 
 const ENTER_AFTER = 'この受付で採った検査だけ、中途データが受理された後に、レセコンで入れてください。採ったかどうかは、看護師に確かめてください。'
@@ -289,21 +293,89 @@ const notSentBox = (el: HTMLElement) => flat(within(el).getByRole('group', { nam
 const LAB_CODE_MISSING = { code: 'lab-claim-code-missing', lines: [{ labOrderId: 'lo-1', versionId: 'lv-9', orderItemNo: 1, testName: '架空血糖' }] }
 const SEND = '中途データを確かめて送る'
 const attemptMd = { submissionId: 's-md-1', attemptNumber: 1, mode: 'send', startedAt: '2026-12-18T02:19:00Z', finishedAt: '2026-12-18T02:20:00Z', outcome: 'rejected', errorCode: '14', unknownCause: null }
+/** レセコンの拒否。符号は模擬のレセコンが中途データに返す本物の値：13 は知らない診療科、14 は知らない医師コード。 */
+const rejectedMd = (errorCode: '13' | '14'): Json => ({ status: 'rejected', rejectionCategory: 'business_error', submissionId: 's-md-1', lastAttempt: { ...attemptMd, errorCode } })
+const RESEND = '中途データを確かめて送り直す'
+/** 止まる理由がなく、送る操作を押せる状態（状態・送る操作の名前）。 */
+const sendable: [string, Json, string][] = [
+  ['未送信', {}, SEND],
+  ['届かなかった', { submissionId: 's-md-1', previousAttemptNotDelivered: true, lastAttempt: { ...attemptMd, outcome: 'not_delivered', errorCode: null } }, RESEND],
+  ['拒否（符号14 以外）', rejectedMd('13'), RESEND],
+  ['削除の後（送り直していない）', { status: 'accepted', submissionId: 's-md-1', deletion: 'deleted', resendRequired: true }, '新しい内容で送り直す'],
+]
+/** 節の枠と、開いた送る窓の枠の両方が、その文か（窓は開いたままにする）。 */
+async function expectBoxes(section: HTMLElement, button: string, text: string) {
+  const open = await ready(button)
+  expect(notSentBox(section)).toContain(text)
+  fireEvent.click(open)
+  expect(notSentBox(await screen.findByRole('dialog'))).toContain(text)
+}
 
 describe('#822 送らない検査の枠：送れるときだけ「受理された後に」と順番を書く（HZ-107・HZ-168）', () => {
-  it.each([
-    ['未送信', {}, SEND],
-    ['届かなかった', { submissionId: 's-md-1', previousAttemptNotDelivered: true, lastAttempt: { ...attemptMd, outcome: 'not_delivered', errorCode: null } }, '中途データを確かめて送り直す'],
-    ['拒否', { status: 'rejected', submissionId: 's-md-1', lastAttempt: attemptMd }, '中途データを確かめて送り直す'],
-    ['削除の後（送り直していない）', { status: 'accepted', submissionId: 's-md-1', deletion: 'deleted', resendRequired: true }, '新しい内容で送り直す'],
-  ])('送れる状態の%sでは、節の枠にも送る窓の枠にも、中途データが受理された後に入れると書く', async (_name, md, button) => {
+  it.each(sendable)('送れる状態の%sでは、節の枠にも送る窓の枠にも、中途データが受理された後に入れると書く', async (_name, md, button) => {
     scene({ md })
+    await expectBoxes(await openBilling(), button, ENTER_AFTER)
+  })
+
+  // 送信をすすめない受付で順番の文を出すと、来ない受理を待って入れ忘れる（HZ-168）か、受理させるために送って、手で入れた分と二重になる（HZ-107）
+  it.each(sendable)('【回帰】会計済みの受付の%sでは、送れる状態でも、節の枠にも送る窓の枠にも「受理された後に」を出さず、今までの文のままにする', async (_name, md, button) => {
+    scene({ md, encounterStatus: 'settled' })
     const section = await openBilling()
-    const open = await ready(button)
-    expect(notSentBox(section)).toContain(ENTER_AFTER)
-    fireEvent.click(open)
-    const dialog = await screen.findByRole('dialog')
-    expect(notSentBox(dialog)).toContain(ENTER_AFTER)
+    await ready(button)
+    expect(flat(section)).toContain('会計済みの受付です。中途データの送信をすすめません')
+    expect(flat(document.body)).not.toContain(AFTER)
+    await expectBoxes(section, button, ENTER_NOW)
+    expect(flat(document.body)).not.toContain(AFTER)
+  })
+
+  it('【回帰】医師コードの拒否（符号14）で、送った後に内容が変わっていなければ、節の枠にも送る窓の枠にも「受理された後に」を出さない（すべてレセコンで入れる案内と食い違わせない）', async () => {
+    scene({ md: rejectedMd('14') })
+    const section = await openBilling()
+    await ready(RESEND)
+    expect(flat(section)).toContain('下の表「この受付の内容」をすべて、レセコンで入れてください。')
+    expect(flat(document.body)).not.toContain(AFTER)
+    await expectBoxes(section, RESEND, ENTER_NOW)
+    expect(flat(document.body)).not.toContain(AFTER)
+  })
+
+  it.each<[string, Scene]>([
+    ['「送った後に変わった」の印がある', { md: rejectedMd('14'), visit: { changedAfterSubmission: { parts: ['records'], lastChangedAt: '2026-12-18T05:34:00Z' } } }],
+    ['送った病名が取消されている', { md: { ...rejectedMd('14'), cancelledDiseaseCount: 1 } }],
+  ])('医師コードの拒否（符号14）でも、送った後に内容が変わっていれば（%s）、節の枠にも送る窓の枠にも、受理された後に入れると書く', async (_name, o) => {
+    scene(o)
+    const section = await openBilling()
+    await ready(RESEND)
+    expect(flat(section)).toContain('対応づけが直ってから送り直してください')
+    await expectBoxes(section, RESEND, ENTER_AFTER)
+  })
+
+  it('状態の移り変わり：医師コードの拒否（符号14）の送り直しが「内容が変わった」で断られたら、「受理された後に」のない文から、受理された後に入れる文に替わる（節の枠と送る窓の枠）', async () => {
+    const { posts } = scene({ md: rejectedMd('14'), replies: { 'POST resends': [() => problem(409, 'source-changed-since-submission')] } })
+    const section = await openBilling()
+    await expectBoxes(section, RESEND, ENTER_NOW)
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '中途データを送り直す' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(posts()).toHaveLength(1)
+    await waitFor(() => expect(flat(section)).toContain('対応づけが直ってから送り直してください'))
+    await expectBoxes(section, RESEND, ENTER_AFTER)
+  })
+
+  // 理由が片付くまで送れず、「受理された後」が来るかも決まっていない。符号と行の形は、サーバーの下見（PlanAsync）が返すもの
+  it.each<[string, Json]>([
+    ['確定した医師の記録がない', { code: 'no-finalized-record' }],
+    ['処方の訂正の途中', { code: 'open-prescription-correction' }],
+    ['確定していない処方・検査の指示がある', { code: 'open-order-drafts' }],
+    ['確定していない栄養指導の記録がある', { code: 'open-nutrition-record-drafts', lines: { count: 1, authors: [{ staffId: 'n-1', displayName: '架空 栄養士一' }] } }],
+    ['医師の対応づけがない', { code: 'physician-link-missing' }],
+    ['診療科の対応づけがない', { code: 'department-link-missing' }],
+  ])('【回帰】未送信でも、止まる理由が「待つ」だけ（%s）なら「受理された後に」を出さず、今までの文のままにする', async (_name, blocker) => {
+    scene({ blockers: [blocker] })
+    const section = await openBilling()
+    await within(section).findByRole('table')
+    expect(flat(section)).toContain('上の理由が片付くと送れます。')
+    expect(screen.getByRole('button', { name: SEND })).toHaveProperty('disabled', true)
+    expect(notSentBox(section)).toContain(ENTER_NOW)
+    expect(flat(document.body)).not.toContain(AFTER)
   })
 
   const sent = { status: 'accepted', submissionId: 's-md-1', awaitingBillingMark: 'marked' }
@@ -318,7 +390,7 @@ describe('#822 送らない検査の枠：送れるときだけ「受理され�
     ['削除の結果が不明', { ...sent, deletion: 'unknown' }, [], HOLD],
     // 中途データは送られないので「受理された後」が来ない。順番の文を出すと、採った検査が会計から漏れる（HZ-168）
     ['手で入れるしかない受付（未送信）', {}, [LAB_CODE_MISSING], ENTER_NOW],
-    ['手で入れるしかない受付（拒否の後）', { status: 'rejected', submissionId: 's-md-1', lastAttempt: attemptMd }, [LAB_CODE_MISSING], ENTER_NOW],
+    ['手で入れるしかない受付（拒否の後）', rejectedMd('14'), [LAB_CODE_MISSING], ENTER_NOW],
   ])('【回帰】送れない状態の%sでは「受理された後に」を出さず、今までの文のままにする', async (_name, md, blockers, text) => {
     scene({ md, blockers })
     const section = await openBilling()
