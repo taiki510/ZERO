@@ -226,8 +226,54 @@ describe.each(places)('#1296 %s の追記の確定：保存を待つ間に、離
     expectNeverConfirmed(server)
   })
 
+  // 離れる前の確かめは閉じていて、前の患者の画面はまだ残りうる時点。ほかの窓の有無を見るだけの直しは、ここで落ちる
+  it.each(addendumKinds)('$name：離れる前の確かめで［入力を捨てて移る］を押し、移った先の患者を読む間に保存が終わった：前の患者の確定の窓を開かない。次の患者の画面に替わった後も開かない', async (kind) => {
+    const { server, hold } = await open([kind.make()])
+    type(field('a-1', 'O'), written)
+    await settle()
+    const release = hold(/^PUT \/api\/records\/a-1\/draft$/)
+    const releaseOther = hold(/^GET \/api\/patients\/p-2(\?|$)/)
+    await press(button(card(), kind.press))
+    expect(server.posts(/\/a-1\/draft$/)).toHaveLength(1)
+    await openOther()
+    await press(button(await dialog(leaveTitle), '入力を捨てて移る'))
+    expect(server.calls.some((c) => c.url.startsWith('/api/patients/p-2'))).toBe(true) // 移り始めている
+    expect(screen.queryByRole('heading', { name: /基本情報：架空　花子/ })).toBeNull() // まだ読めていない
+    noDialog()
+    await release()
+    noDialog()
+    expectNeverConfirmed(server)
+    await releaseOther()
+    await screen.findByRole('heading', { name: /基本情報：架空　花子/ })
+    noDialog()
+    expect(banner().textContent).toContain('架空　花子')
+    expectNeverConfirmed(server)
+  })
+
+  it.each(addendumKinds)('$name：離れる前の確かめで［入力を捨ててログアウトする］を押し、ログアウトの応答を待つ間に保存が終わった：確定の窓を開かない', async (kind) => {
+    const { server, hold, onLogout } = await open([kind.make()])
+    let loggedOut: () => void = () => undefined
+    vi.mocked(onLogout).mockReturnValueOnce(new Promise<void>((resolve) => (loggedOut = resolve)))
+    type(field('a-1', 'O'), written)
+    await settle()
+    const release = hold(/^PUT \/api\/records\/a-1\/draft$/)
+    await press(button(card(), kind.press))
+    expect(server.posts(/\/a-1\/draft$/)).toHaveLength(1)
+    await logout()
+    await press(button(await dialog(logoutTitle), '入力を捨ててログアウトする'))
+    expect(onLogout).toHaveBeenCalledTimes(1)
+    noDialog()
+    await release()
+    noDialog()
+    expectNeverConfirmed(server)
+    loggedOut()
+    await settle()
+    noDialog()
+    expectNeverConfirmed(server)
+  })
+
   it('保存を待つ間に、別の追記の破棄の窓を開いた：確定の窓を重ねず、破棄の窓とそのフォーカスを残す', async () => {
-    const { server, hold } = await open([addendumKinds[0].make(), correcting(addendum('a-2', { objective: '別の所見' }), { reason: '架空の理由' })])
+    const { server, hold } = await open([addendumKinds[0].make(),correcting(addendum('a-2', { objective: '別の所見' }), { reason: '架空の理由' })])
     type(field('a-1', 'O'), written)
     await settle()
     const release = hold(/^PUT \/api\/records\/a-1\/draft$/)
