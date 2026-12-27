@@ -25,8 +25,10 @@ async function expectSeen(at: string, items: [string, Locator][]): Promise<void>
 
 type Template = { templateId: string; name: string }
 const sourceIds = async (admin: Page): Promise<string[]> => ((await apiOk(admin, 'GET', '/api/admin/lab-result-sources')).items as { sourceId: string }[]).map((s) => s.sourceId)
+/** 様式に足す「重点を置く領域」（前回から写せる選択の欄）。 */
+const FOCUS: Json = { fieldKey: 'focus', kind: 'multi_choice', label: '重点を置く領域', role: 'focus_area', required: false, choices: [{ choiceKey: 'diet', label: '食事' }, { choiceKey: 'exercise', label: '運動' }] }
 /** 体重（予診）と HbA1c（渡した検査会社の検査結果）を差し込める療養計画書の様式。 */
-async function addTemplate(admin: Page, labSourceId: string): Promise<Template> {
+async function addTemplate(admin: Page, labSourceId: string, extra: Json[] = []): Promise<Template> {
   const items = (await apiOk(admin, 'GET', '/api/measurement-items')).items as { itemId: string; standardKind: string | null }[]
   const name = `療養計画書（架空の差し込み ${suffix()}）`
   const f = (fieldKey: string, kind: string, label: string, over: Json = {}): Json => ({ fieldKey, kind, label, role: null, required: false, ...over })
@@ -42,20 +44,21 @@ async function addTemplate(admin: Page, labSourceId: string): Promise<Template> 
       f('goal', 'text', '達成の目標', { role: 'goal', required: true }),
       f('behavior_goal', 'text', '行動の目標', { role: 'behavior_goal' }),
       f('achievement', 'text', '達成の状況', { role: 'achievement' }),
+      ...extra,
       f('physician', 'physician', '医師'),
     ],
   })
   return { templateId: String(made.templateId), name }
 }
 /** 前回の計画（確定した第1版）。版の ID も返す。 */
-async function finalizedPlan(doctor: Page, v: Visit, t: Template, goal: string, behavior: string): Promise<{ documentId: string; versionId: string }> {
+async function finalizedPlan(doctor: Page, v: Visit, t: Template, goal: string, behavior: string, extra: Json[] = []): Promise<{ documentId: string; versionId: string }> {
   const { documentId, revision } = (await apiOk(doctor, 'POST', `/api/encounters/${v.encounterId}/documents`, { requestId: crypto.randomUUID(), patientId: v.patientId, templateId: t.templateId })) as { documentId: string; revision: number }
   const numbers = { ...own(v), versionNumber: 1, attemptNumber: 1 }
   const text = (fieldKey: string, words: string) => ({ fieldKey, text: words })
   const empty = (fieldKey: string) => ({ fieldKey, value: null, valueDate: null, source: null })
   const saved = await apiOk(doctor, 'PUT', `/api/documents/${documentId}/draft`, {
     ...numbers, expectedRevision: revision, entryDate: isoToday(), planRound: { kind: 'initial', number: null }, correctionReason: null,
-    fields: [{ fieldKey: 'main_disease', selected: [] }, empty('weight'), empty('hba1c'), text('goal', goal), text('behavior_goal', behavior), text('achievement', '')],
+    fields: [{ fieldKey: 'main_disease', selected: [] }, empty('weight'), empty('hba1c'), text('goal', goal), text('behavior_goal', behavior), text('achievement', ''), ...extra],
   })
   const done = await apiOk(doctor, 'POST', `/api/documents/${documentId}/finalize`, { ...numbers, requestId: crypto.randomUUID(), expectedRevision: saved.revision, acknowledged: [] })
   return { documentId, versionId: String(done.versionId) }
@@ -320,5 +323,58 @@ test('DOC-V1・V6・V7・V17（HZ-104・HZ-110・HZ-408 のうち、画面の大
   await documentsTab(m).click()
   await expect(button(orders(m), '続きを書く')).toBeVisible()
   await snap(m, 'exam-documents')
+  await doctor.close()
+})
+
+test('DOC-V4・HZ-593・UI-6-6：本物のサーバーで、写した選択の欄が「前回から写したまま」と出て確定の窓にも並び、直すと外れる。別のタブで画面をロックした後に文書を保存しようとすると、ロック画面に移り、患者の情報が消える', async ({ browser, page }) => {
+  await sameDay(page, 180_000)
+  const [admin, clerk, doctor] = [await staffPage(browser, 'dev-admin'), await staffPage(browser, 'dev-clerk'), await staffPage(browser, 'dev-doctor')]
+  const m = doctor.page
+  const v = await prepareVisit(clerk.page, '架空 重点花子', '1963-04-05', uniqueKana())
+  const code = `F${suffix()}`
+  await apiOk(admin.page, 'POST', '/api/admin/lab-result-sources', { code, name: `架空検査センター ${code}`, format: 'zero-fictional-v1', active: true })
+  const template = await addTemplate(admin.page, (await sourceIds(admin.page))[0]!, [FOCUS])
+  for (const s of [admin, clerk]) await s.close()
+  await startExamination(m, v)
+  await finalizedPlan(m, v, template, '架空の前回の目標', '架空の前回の行動', [{ fieldKey: 'focus', selected: ['diet'] }])
+  await openExam(m, v)
+  await writeNew(m, template)
+
+  // HZ-593：写した選択の欄を、サーバーが比べて返す
+  await reference(m).getByRole('checkbox', { name: '達成の目標を写す' }).check()
+  await reference(m).getByRole('checkbox', { name: '重点を置く領域を写す' }).check()
+  await button(reference(m), '選んだ欄を写す（2）').click()
+  await expect(sheet(m).getByRole('checkbox', { name: '食事' })).toBeChecked()
+  await expect(sheet(m).getByText('前回から写したまま')).toHaveCount(2)
+  await expect(sheet(m).getByText('写した後に直した')).toHaveCount(0)
+  await sheet(m).getByRole('radio', { name: '初回' }).check()
+  await sheet(m).getByLabel('記入日').fill(slash(isoToday()))
+  await expect(check(m)).not.toHaveAttribute('aria-disabled', 'true')
+  await check(m).click()
+  const dialog = finalizeWindow(m)
+  await expect(dialog.getByText('前回から写したままの欄：達成の目標、重点を置く領域')).toBeVisible()
+  await m.setViewportSize({ width: 1920, height: 1080 })
+  await snap(m, 'document-copied-finalize')
+  await m.setViewportSize(SIZES[0])
+  await button(dialog, 'やめる').click()
+  await sheet(m).getByRole('checkbox', { name: '運動' }).check()
+  await button(m, '下書きを保存する').click()
+  await saved(m)
+  await expect(sheet(m).getByText('写した後に直した')).toHaveCount(1)
+  await check(m).click()
+  await expect(dialog.getByText('前回から写したままの欄：達成の目標', { exact: true })).toBeVisible()
+  await button(dialog, 'やめる').click()
+
+  // UI-6-6：別のタブでロックした。このタブはまだ知らないので、次の要求の 403 で問い直す
+  const other = await m.context().newPage()
+  await other.goto('/')
+  await other.getByRole('banner').getByRole('button', { name: 'ロック' }).click()
+  await expect(other.getByRole('dialog', { name: '画面ロック' })).toBeVisible()
+  await expect(heading(m)).toContainText(v.name)
+  await sheet(m).getByLabel('行動の目標').fill('ロックの後に打った文')
+  await button(m, '下書きを保存する').click()
+  await expect(m.getByRole('dialog', { name: '画面ロック' })).toBeVisible()
+  const left = squeeze(await m.locator('body').innerText())
+  for (const words of [v.name, v.number, '架空の前回の目標', 'ロックの後に打った文']) expect(left, `ロック画面に「${words}」が残った`).not.toContain(squeeze(words))
   await doctor.close()
 })

@@ -203,12 +203,17 @@ describe('UI-6-6 文書の画面が 403 を受けたら、枠にセッション�
   })
 
   const reads = refusals.filter((r) => ['件数の読み', '一覧の読み', '下書きの読み', '候補の読み', '写す元の読み'].includes(r.name)).map((r) => [r.name, r] as const)
-  it.each(reads)('%s が開く理由を求める 403：権限の断りではないので、呼ばない', async (_n, r) => {
+  it.each(reads)('%s が開く理由を求める 403：権限の断りではないので、理由を選ばずに閉じても呼ばない', async (_n, r) => {
     const { desk, onForbidden, onUnauthorized } = watched(r, (d) => d.answer(r.match, reasonAsked))
     void r.go(desk).catch(() => undefined)
     await waitFor(() => expect(desk.of(r.match).length).toBeGreaterThan(0))
     if (r.match === anyCounts) await waitFor(() => expect(tabText()).toBe('文書（読めません）'))
-    else await screen.findByRole('dialog', { name: /この患者を開く理由/ })
+    else {
+      const dialog = await screen.findByRole('dialog', { name: /この患者を開く理由/ })
+      await pause()
+      expect(onForbidden).not.toHaveBeenCalled()
+      press('やめる', dialog) // 理由を選ばずに閉じても、権限の断りにはしない
+    }
     await pause()
     expect(onForbidden).not.toHaveBeenCalled()
     expect(onUnauthorized).not.toHaveBeenCalled()
