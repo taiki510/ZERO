@@ -2,9 +2,11 @@
 // 新しい追記（第1版）と、追記の訂正（第2版以降）で同じ部品を使う。要求の版・試み・revision は、このカードの下書きの値をそのまま送る（RC-2）。
 // 結果が分からないとき（応答がない・5xx・符号のない 400）は「できなかった」と言い切らず、確定は同じ requestId・同じ revision で送り直す。
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { UnauthorizedError } from '../auth/session'
 import { ForbiddenError, type PatientDetail, type Problem } from '../patients/api'
 import { useFailureText } from '../patients/env'
+import { useWindowGate } from '../shell/leaving'
 import { Button, Dialog, formatTime, Notice } from '../ui'
 import styles from './addenda.module.css'
 import { AddendumSoap } from './AddendumContent'
@@ -241,11 +243,18 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
     }
   }
 
+  const windowGate = useWindowGate()
   const openConfirm = async () => {
+    const mayOpen = windowGate()
     // 引用がある下書きは、変更がなくても保存し、その応答の値を窓に出す（画面H の一覧には値がない。確定する値の全部を見せる。UI-5-1）。
     const quoted = draft.quotationCount > 0
     const done: SavedDraft | null = dirty || quoted ? await save(true) : { versionNumber: draft.versionNumber, attemptNumber: draft.attemptNumber, revision, form: saved, reason: savedReason, quotations: draft.quotations }
     if (done === null) return
+    // 待つ間に離れようとした・ほかの窓が出た：確定の窓を開かず、欄を書ける形に戻す（UI-5-11。#1296）
+    if (!mayOpen()) {
+      setPhase({ kind: 'idle' })
+      return
+    }
     if (quoted && done.quotations === null) {
       setPhase({ kind: 'idle' })
       fail('引用した値を読めなかったため、確定へ進めません。一覧を読み直してから、もう一度試してください。')
@@ -254,8 +263,11 @@ export function AddendumDraftEditor({ draft, base, label, originalVersionNumber,
     const quotations = done.quotations ?? []
     const stopped = quotations.some((q) => q.sourceState === 'superseded' || q.sourceState === 'withdrawn')
     if (finalizeRequest.current?.revision !== done.revision) finalizeRequest.current = { revision: done.revision, id: crypto.randomUUID() }
-    setMessage(null)
-    setPhase({ kind: 'confirm', content: done, sending: false, requestId: finalizeRequest.current.id, quotations, mode: stopped ? 'stopped' : 'ready', text: stopped ? cannotFinalizeQuotation('changed', isCorrection) : null })
+    const requestId = finalizeRequest.current.id
+    flushSync(() => {
+      setMessage(null)
+      setPhase({ kind: 'confirm', content: done, sending: false, requestId, quotations, mode: stopped ? 'stopped' : 'ready', text: stopped ? cannotFinalizeQuotation('changed', isCorrection) : null })
+    })
   }
 
   const finalizeName = isCorrection ? '訂正を確定する' : '確定する'

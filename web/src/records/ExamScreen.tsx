@@ -11,6 +11,7 @@ import { ForbiddenError, NetworkError, staffName, type AccessReason, type ApiRes
 import { PatientsEnvContext } from '../patients/env'
 import { formatBirth, sexLabels } from '../patients/format'
 import { Button, Dialog, formatDate, formatDateOf, formatDateTime, fromClinicInputValue, Mark, Notice, PatientNumber, StateLabel, Tabs, toClinicInputValue, type TabItem } from '../ui'
+import { useWindowGate } from '../shell/leaving'
 import { TemplateDialog } from './TemplateDialog'
 import { sectionLetters } from './templateText'
 import styles from './ExamScreen.module.css'
@@ -640,6 +641,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     confirmWasOpen.current = confirmOpen
     if (closed && (document.activeElement === null || document.activeElement === document.body)) (recheckButtonRef.current ?? finalizeButtonRef.current)?.focus()
   }, [confirmOpen])
+  const windowGate = useWindowGate()
   const backRef = useRef<HTMLButtonElement>(null)
   // 開けなかった画面に替わると、押したボタンは消える。どこにもフォーカスがなければ見出しへ移す（UI-7-6。#1201）
   useEffect(() => {
@@ -1216,6 +1218,7 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
     if (draft !== null && takePress(clicks)) setDiscardOpen({ target: draft, sending: false, error: null })
   }
   const openConfirm = async () => {
+    const mayOpen = windowGate()
     setMessage(null)
     setFinalizedNotice(null)
     // 窓に出す内容と確定の revision を同じ保存の結果から取るので、押してから窓が開くまでは書けなくする（#1138）
@@ -1230,7 +1233,9 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       if (d.opened !== pressed) return
       // 保存を待つあいだに依頼を書き始めた：窓を開かない（止まる理由は確定の帯に出ている。HZ-511）
       if (nrOpenRef.current) return
-      setConfirm({
+      // 待つ間に離れようとした・ほかの窓が出た：確定の窓を開かない（UI-5-11。#1296）
+      if (!mayOpen()) return
+      const next: Confirm = {
         recordId: d.recordId,
         revision: d.revision,
         attemptNumber: d.attemptNumber,
@@ -1243,9 +1248,14 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
         rewriteOf: d.rewriteOf,
         quotations: d.quotations,
         stop: null,
+      }
+      // 窓を開くのと同じ描き直しで外す（窓を開いている間は confirm が欄を止める）
+      flushSync(() => {
+        setConfirm(next)
+        setToConfirm(false)
       })
     } finally {
-      // 窓を開くのと同じ描き直しで外す（窓を開いている間は confirm が欄を止める）。進めなかったときは、また書ける
+      // 進めなかったときは、また書ける
       toConfirmRef.current = false
       setToConfirm(false)
     }
@@ -1946,15 +1956,18 @@ export function ExamScreen({ encounterId, patient, onBack, onDirtyChange, regist
       setRevertOpen(true)
       return
     }
+    const mayOpen = windowGate()
     setRevertSaving(true)
     try {
       const saved = await saveBoth()
       if (saved.length === 0) {
+        // 待つ間に離れようとした・確定の窓などが出た：窓を重ねない（UI-5-11。#1296）
+        if (!mayOpen()) return
         // 保存の間はボタンが押せない形になり、フォーカスが body に落ちている。窓は開いた時点のフォーカスを「閉じたら戻す先」として覚えるので、
         // 先に押せる形に戻してフォーカスを［状態を戻す］に置き直してから開く（UI-7-6。PR #924 の動作確認の Q3）
         flushSync(() => setRevertSaving(false))
         revertButtonRef.current?.focus()
-        setRevertOpen(true)
+        flushSync(() => setRevertOpen(true))
         return
       }
       const notReverted = '状態を戻していません。'
