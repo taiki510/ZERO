@@ -102,7 +102,8 @@ export function VersionsPanel({
   const [opened, setOpened] = useState<{ versionId: string; content: VersionContent | null; message: string | null } | null>(null)
   /** 刷る窓を開いている版。 */
   const [printing, setPrinting] = useState<VersionContent | null>(null)
-  const [printedText, setPrintedText] = useState<string | null>(null)
+  /** 刷った後の知らせ。changed は、窓で見た版の状態と紙の状態が違ったこと。 */
+  const [printedText, setPrintedText] = useState<{ readonly text: string; readonly changed: string | null } | null>(null)
   // 刷った後の知らせは、入口のボタンの下（画面の外のことがある）に出るので、窓が閉じたらフォーカスを移して見える所に送る（UI-6-9）
   const printedRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -243,7 +244,8 @@ export function VersionsPanel({
                       </Button>
                       {printedText !== null && (
                         <div ref={printedRef} tabIndex={-1}>
-                          <Notice kind="done">{printedText}</Notice>
+                          <Notice kind="done">{printedText.text}</Notice>
+                          {printedText.changed !== null && <Notice kind="warning">{printedText.changed}</Notice>}
                         </div>
                       )}
                     </div>
@@ -273,9 +275,9 @@ export function VersionsPanel({
           use={print}
           onOpenLabReport={onOpenLabReport}
           onClose={() => setPrinting(null)}
-          onPrinted={(purpose, at) => {
+          onPrinted={(purpose, at, changed) => {
             setPrinting(null)
-            setPrintedText(printedNotice(printing.versionNumber, purpose, at))
+            setPrintedText({ text: printedNotice(printing.versionNumber, purpose, at), changed })
           }}
           onReread={(data, content) => {
             setState((cur) => (cur.kind === 'ok' ? { ...cur, data } : cur))

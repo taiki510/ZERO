@@ -20,12 +20,12 @@ type FrameProps = {
   fill?: boolean
 }
 
-function useFrame({ hint, error }: FrameProps) {
+function useFrame({ hint, error }: FrameProps, outside: { describedBy?: string; invalid?: boolean } = {}) {
   const id = useId()
   const hintId = hint !== undefined ? `${id}-hint` : undefined
   const errorId = error !== undefined && error !== null && error !== '' ? `${id}-error` : undefined
-  const describedBy = [errorId, hintId].filter(Boolean).join(' ') || undefined
-  return { id, hintId, errorId, describedBy, invalid: errorId !== undefined }
+  const describedBy = [errorId, hintId, outside.describedBy].filter(Boolean).join(' ') || undefined
+  return { id, hintId, errorId, describedBy, invalid: errorId !== undefined || outside.invalid === true }
 }
 
 function Frame({ frame, props, wide = false, children }: { frame: ReturnType<typeof useFrame>; props: FrameProps & { labelNote?: string }; /** 欄を枠の幅いっぱいに広げる（複数行の欄）。 */ wide?: boolean; children: ReactNode }) {
@@ -57,14 +57,18 @@ type TextFieldProps = FrameProps &
   Omit<InputHTMLAttributes<HTMLInputElement>, 'id' | 'aria-invalid' | 'aria-describedby'> & {
     /** 数値・ID の欄：等幅の字体と数字（UI-8-5）。 */
     numeric?: boolean
+    /** 欄の外に置いた説明（値の出どころなど）の id。誤りと条件の後に読み上げる。 */
+    describedBy?: string
+    /** 誤りの文を欄の外の1か所に置くとき（血圧の上と下のように、2つの欄で1つの誤りを言う）に、枠だけを誤りの形にする。文の id は describedBy で渡す。 */
+    invalid?: boolean
     /** 欄の要素（作った直後や誤りのときにフォーカスを移すなど）。 */
     ref?: Ref<HTMLInputElement>
   }
 
 /** 1行の入力欄。読むだけの欄（readOnly）は淡い地にし、書き換えられないことを hint に書く（5.2節）。 */
-export function TextField({ label, hint, error, unit, labelHidden, fill, numeric = false, className, ...rest }: TextFieldProps) {
+export function TextField({ label, hint, error, unit, labelHidden, fill, numeric = false, describedBy, invalid, className, ...rest }: TextFieldProps) {
   const props = { label, hint, error, unit, labelHidden, fill }
-  const frame = useFrame(props)
+  const frame = useFrame(props, { describedBy, invalid })
   return (
     <Frame frame={frame} props={props}>
       <input

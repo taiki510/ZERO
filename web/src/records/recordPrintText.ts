@@ -55,6 +55,12 @@ export function paperMatches(paper: PrintedPaper, patient: PatientDetail, versio
   return paper.pages.every((p) => p.referenceText === reference && p.versionText === `第${versionNumber}版`)
 }
 
+/** 窓で見た版の状態と、紙に出た状態（写しの枠の文）が違えば、刷った後に出す知らせ。同じなら null（窓を開いている間の訂正・取消。20.11）。 */
+export function paperStateNotice(paper: PrintedPaper, seen: string): string | null {
+  const { copyText } = paper.pages[0]
+  return copyText === null || copyText === `写し　${seen}` ? null : `刷る間に、版の状態が変わりました。紙には「${copyText}」と出ています。この版を渡してよいか確かめてください。`
+}
+
 export const texts = {
   unknown: '印刷の記録ができたか分かりません。紙は出ていません。',
   /** 結果が分からない後の送り直しが断られた。最初の送信のことは、断られても分からないまま。 */

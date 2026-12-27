@@ -26,7 +26,8 @@ function Line({ line }: { line: CitedLine }) {
   )
 }
 
-export function CitedVersionList({ versions }: { versions: CitedVersions }) {
+/** withdrawn は、取り消した報告の版の並び（畳む行の名前で、取り消した後の印刷を数えていないことを言う。23節）。 */
+export function CitedVersionList({ versions, withdrawn = false }: { versions: CitedVersions; withdrawn?: boolean }) {
   const lines = citedLines(versions)
   const shown = lines.filter((x) => x.group !== 4)
   const folded = lines.filter((x) => x.group === 4)
@@ -46,7 +47,7 @@ export function CitedVersionList({ versions }: { versions: CitedVersions }) {
           )}
           {folded.length > 0 && (
             <details>
-              <summary>印刷の記録がない版 {folded.length}件</summary>
+              <summary>{withdrawn ? `取り消した結び付けでの印刷の記録がない版 ${folded.length}件（取り消した後の印刷は数えていません）` : `印刷の記録がない版 ${folded.length}件`}</summary>
               <ul className={styles.lines}>
                 {folded.map((x) => (
                   <Line key={x.key} line={x} />

@@ -125,9 +125,17 @@ internal sealed class DocumentReader(
         };
     }
 
-    /// <summary>件数だけの応答（7.1 の document-counts）。</summary>
-    public async Task<object> CountsBodyAsync(DocumentFacts f, PatientId patient, DateOnly today, bool physician, CancellationToken ct) =>
-        new { patientId = patient.Value, counts = Counts(f, await VisitsAsync(f, ct), today, physician) };
+    /// <summary>件数だけの応答（7.1 の document-counts）。見直しの時期は、診察画面が一覧を読まずに出せるように、医師にだけ足す（26.2）。</summary>
+    public async Task<object> CountsBodyAsync(DocumentFacts f, PatientId patient, DateOnly today, bool physician, CancellationToken ct)
+    {
+        var body = new Dictionary<string, object?> { ["patientId"] = patient.Value, ["counts"] = Counts(f, await VisitsAsync(f, ct), today, physician) };
+        if (physician)
+        {
+            body["carePlanReview"] = await ReviewAsync(f, today, ct);
+        }
+
+        return body;
+    }
 
     private async Task<Dictionary<Guid, EncounterSummary>> VisitsAsync(DocumentFacts f, CancellationToken ct) =>
         (await encounters.GetManyAsync(f.All.Documents.Select(d => new EncounterId(d.EncounterId)).Distinct().ToList(), ct)).ToDictionary(e => e.EncounterId.Value);
@@ -148,6 +156,9 @@ internal sealed class DocumentReader(
 
             // 1件でも確かめられなければ「分からない」。0件に見せない（HZ-589）。
             body["needsAttention"] = needs.Contains(null) ? null : needs.Count(n => n == true);
+
+            // inProgress は患者の単位で、未交付の版の訂正中を含まない。診察画面の「この受付の書きかけ」は、こちらで数える（26.1・26.2）。
+            body["draftsByEncounter"] = f.All.Documents.Where(d => f.All.LiveDraft(d.Id) is not null).GroupBy(d => d.EncounterId).Select(g => new { encounterId = g.Key, drafts = g.Count() });
         }
 
         return body;
@@ -387,9 +398,9 @@ internal sealed class DocumentReader(
 
         if (FieldKinds.IsChoice(t.Kind))
         {
-            var selected = content.Choices.Where(c => c.FieldNo == t.No && c.Selected).Select(c => c.ChoiceNo).ToHashSet();
+            var selected = SelectedKeys(t, content);
             body["choices"] = t.Choices.Select(c => new { choiceKey = c.Key, label = c.Label });
-            body["selected"] = t.Choices.Where(c => selected.Contains(c.No)).Select(c => c.Key);
+            body["selected"] = t.Choices.Select(c => c.Key).Where(selected.Contains);
         }
 
         if (FieldKinds.IsValue(t.Kind))
@@ -410,14 +421,32 @@ internal sealed class DocumentReader(
         if (row.CopiedVersionId is { } copied)
         {
             var from = f.All.Version(copied);
-            var original = f.All.VersionContents[copied];
             body["copiedSourceState"] = DocumentState.CopiedState(f.All, copied);
             body["copiedFrom"] = from is null ? null : OtherVersion(f, from);
-            body["copiedUnchanged"] = t.Kind == FieldKinds.Text ? original.Field(row.CopiedFieldNo!.Value).Text == row.Text : (bool?)null;
+            body["copiedUnchanged"] = from is null ? null : IsCopyUnchanged(f, t, row, content, from);
         }
 
         return body;
     }).ToList();
+
+    /// <summary>
+    /// 写した欄が、写した元と同じままか（documents.md 6.4・20.5。HZ-593）。写せるのは文と選択の欄だけ（<see cref="FieldRoles.IsCopyable"/>）で、ほかの種類は比べずに null にする。
+    /// 選択の番号は様式の版ごとに変わりうるので、選んだ符号の集まりで比べる（写すときと同じ。CopyAsync）。
+    /// </summary>
+    private static bool? IsCopyUnchanged(DocumentFacts f, TemplateField field, FieldRow row, ContentRows content, VersionRow from)
+    {
+        var (original, no) = (f.All.VersionContents[from.Id], row.CopiedFieldNo!.Value);
+        return FieldKinds.IsChoice(field.Kind) ? SelectedKeys(field, content).SetEquals(SelectedKeys(f.All.TemplateOf(from).Field(no), original))
+            : field.Kind == FieldKinds.Text ? original.Field(no).Text == row.Text
+            : null;
+    }
+
+    /// <summary>選んである選択肢の符号。</summary>
+    private static HashSet<string> SelectedKeys(TemplateField field, ContentRows content)
+    {
+        var selected = content.Choices.Where(c => c.FieldNo == field.No && c.Selected).Select(c => c.ChoiceNo).ToHashSet();
+        return field.Choices.Where(c => selected.Contains(c.No)).Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+    }
 
     public static bool IsEdited(FieldRow row, SourceRow source) => row.Value != source.Copy.Value || row.Value2 != source.Copy.Value2;
 
@@ -429,6 +458,12 @@ internal sealed class DocumentReader(
         // 差し込みの行の ID。写しの印刷で「別の患者の値だった」行を確かめた印（acknowledgedUnlinkedSourceIds）に送る（6.8）。
         body["sourceRowId"] = s.Id;
         body["linkReviewMissing"] = state.LinkReviewMissing;
+        if (s.Copy.Ref.Kind == SourceKinds.LabResult)
+        {
+            // 確認の画面へ進む行き先（26.2）。検査結果でなければ項目を入れない。
+            body["reportId"] = s.Copy.LabReportId;
+        }
+
         body["sourceState"] = ShownState(state);
         body["blockedCorrection"] = state.BlockedRejectionId is not null;
         body["unlinkedAt"] = state.LastUnlinkedAt;
